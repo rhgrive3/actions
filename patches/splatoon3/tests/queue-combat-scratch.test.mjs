@@ -7,14 +7,18 @@ import {adaptBuildSource} from '../../../scripts/inkwave-source-composition.mjs'
 import {paintRollerReleaseFootprint} from '../runtime/weapon-edgecases.mjs';
 import {installClock,runSimulation} from '../runtime/clock.mjs';
 import {sweptWorldHit} from '../runtime/weapons-collision.mjs';
+import {specialAllowsMainWeapon} from '../runtime/special-presentation-owner.mjs';
 
 const root=new URL('../../../',import.meta.url);
 const read=p=>fs.readFileSync(new URL(p,root),'utf8');
-function pure(source,names,math=Math){return vm.runInNewContext(source.replace(/export /g,'')+'\n;({'+names+'})',{Math:math});}
+function pure(source,names,math=Math,bindings={}){return vm.runInNewContext(source.replace(/export /g,'')+'\n;({'+names+'})',{Math:math,...bindings});}
 
 test('Dualies geometric integration retains exact slice velocities including changes during collision callbacks',()=>{
   const path='patches/splatoon3/runtime/catalog-dualies-motion.mjs';
-  const now=pure(read(path),'integrateCatalogDualies,catalogDualiesPeakSpeed,catalogDualiesIntervalDistance');
+  const dependency="import { specialAllowsMainWeapon } from './special-presentation-owner.mjs';";
+  const raw=read(path);assert.equal(raw.split(dependency).length,2);
+  const source=raw.replace(dependency,'');
+  const now=pure(source,'integrateCatalogDualies,catalogDualiesPeakSpeed,catalogDualiesIntervalDistance',Math,{specialAllowsMainWeapon});
   const old={integrateCatalogDualies(actor,dt,isSquid,jumped,radius){
     const motion=actor.weaponRunner.catalogState.roll,active=Math.min(dt,Math.max(0,motion.dur-motion.t));
     const count=Math.max(1,Math.ceil(now.catalogDualiesPeakSpeed(motion)*active/Math.max(.02,radius*.5))),slice=dt/count;
@@ -30,7 +34,7 @@ test('Dualies geometric integration retains exact slice velocities including cha
     assert.deepEqual(outputs[1],outputs[0]);
   }
   let logs=0;const math=Object.create(Math);math.log=(...a)=>{logs++;return Math.log(...a);};
-  const kernel=pure(read(path),'integrateCatalogDualies',math),motion={kd:.88,startup:0,dur:.4,t:0,distance:4,direction:{x:0,z:1}};
+  const kernel=pure(source,'integrateCatalogDualies',math,{specialAllowsMainWeapon}),motion={kd:.88,startup:0,dur:.4,t:0,distance:4,direction:{x:0,z:1}};
   kernel.integrateCatalogDualies({weapon:{catalogRecord:{family:'dualies'}},weaponRunner:{catalogState:{roll:motion}},form:'kid',vel:{},_integrateMovementStep(){}},1/30,false,false,.05);
   assert.equal(logs,1);
 });
