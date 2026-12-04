@@ -12,6 +12,7 @@ import { installOfflineOffscreenBudget, installAttractBotBudget } from './offlin
 import { installIntermediateTickBudget } from './intermediate-tick-budget.mjs';
 import { installDistanceOffscreenThrottle } from './distance-offscreen-throttle.mjs';
 import { installKidShadowProxy } from './kid-shadow-proxy.mjs';
+import { installHiddenFormMatrixBudget } from './hidden-form-matrix-budget.mjs';
 import { touchPrimary } from '../../src/core/device.js';
 import { SourceBank, SourcePose } from '../../src/game/motion/source-bank.js';
 import { installMotionWasm } from './motion-kernel.mjs';
@@ -46,6 +47,7 @@ export function installQuality(profile){
       if (this._iwComposerPass) this._iwComposerWorldReady = true;
     };
   }
+  installHiddenFormMatrixBudget(api,G,THREE);
   if (THREE.Skeleton?.prototype && !THREE.Skeleton.prototype._iwFastSkeletonUpdate) {
     THREE.Skeleton.prototype._iwFastSkeletonUpdate = true;
     const _ident = new THREE.Matrix4(), _offMat = new THREE.Matrix4();
