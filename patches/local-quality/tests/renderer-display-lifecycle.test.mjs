@@ -3,14 +3,28 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import { parse } from '../../loading-cache/vendor/acorn.mjs';
+import * as THREE from '../../../inkwave-public/vendor/three/build/three.module.js';
 import { adaptBuildSource } from '../../../scripts/inkwave-source-composition.mjs';
 
 const path = process.env.INKWAVE_RENDERER_TEST_SOURCE || new URL('../../../inkwave-public/src/core/renderer.js', import.meta.url);
 const source = adaptBuildSource('src/core/renderer.js', fs.readFileSync(path, 'utf8'));
 const declaration = parse(source, { ecmaVersion: 'latest', sourceType: 'module' }).body
   .find(node => node.type === 'ExportNamedDeclaration' && node.declaration?.id?.name === 'Renderer').declaration;
+// Match the production renderer's new module dependencies in the extracted
+// method VM. Load the real implementation using the same vendored Three.js.
+const fusionContext = vm.createContext({console});
+const fusionThree = new vm.SyntheticModule(Object.keys(THREE), function () {
+  for (const key of Object.keys(THREE)) this.setExport(key, THREE[key]);
+}, {context: fusionContext});
+const fusionModule = new vm.SourceTextModule(fs.readFileSync(new URL('../grade-output-fusion.mjs', import.meta.url), 'utf8'), {context: fusionContext});
+await fusionModule.link(specifier => {
+  assert.equal(specifier, 'three');
+  return fusionThree;
+});
+await fusionModule.evaluate();
+const {setupGradeOutputFusion, disposeGradeOutputFusion} = fusionModule.namespace;
 function methods(globals = {}) {
-  const context = vm.createContext({ console, G: {}, ...globals });
+  const context = vm.createContext({ console, G: {}, setupGradeOutputFusion, disposeGradeOutputFusion, ...globals });
   return Object.fromEntries(declaration.body.body.filter(node => node.kind === 'method').map(node =>
     [node.key.name, vm.runInContext('(function' + source.slice(node.value.start, node.value.end) + ')', context)]));
 }

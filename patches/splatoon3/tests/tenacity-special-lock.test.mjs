@@ -18,6 +18,10 @@ async function world({ fullRuntime = true, matchOwner = true, lateOwner = false 
   };
   const f = await fixture({ fullRuntime, adaptNative, adaptRuntime: adaptBuildSource,
     extraExports: `export { Match${lateOwner ? ', claimTenacityOwner' : ''} } from './inkwave-public/src/game/match.js';` });
+  // This resource-only fixture has no collision blocks. Exercise the real
+  // capsule admission method against that explicit empty geometry.
+  const emptyPhysics = new f.Physics({ blocks: [], queryBlocks(_x1, _z1, _x2, _z2, out) { out.length = 0; return out; } });
+  f.G.physics.bodyFits = emptyPhysics.bodyFits.bind(emptyPhysics);
   const a = f.make(), enemies = [f.make(), f.make()];
   for (const enemy of enemies) enemy.team = 1;
   const m = matchOwner ? new f.Match({}) : { playing() { return this.state === 'playing'; }, canRespawn() { return false; } };

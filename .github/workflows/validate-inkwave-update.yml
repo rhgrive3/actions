@@ -699,6 +699,7 @@ jobs:
             /patches/
             /scripts/
             /server/
+            /account/
             /tests/
             /tools/
             !/tools/inkwave-modeler/
