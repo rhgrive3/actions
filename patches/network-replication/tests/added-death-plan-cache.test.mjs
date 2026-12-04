@@ -6,13 +6,14 @@ const cache=`  const plans=state(nm).deathPlans;
   let cached=plans.get(proof[2]),same=!!cached;
   if(same)for(let i=3;i<=10;i++)if(cached.keys[i-3]!==proof[i]){same=false;break;}
   if(!same){
-    cached={keys:proof.slice(3,11),plan:deathBlastPlan(position,proof[9],DEATH_PAINT_SPEC)};
+    const keys=proof.slice(3,11);
+    cached={keys,plan:deathBlastPlan(position,proof[9],DEATH_PAINT_SPEC),fingerprint:JSON.stringify(keys)};
     plans.set(proof[2],cached);
     if(plans.size>8)plans.delete(plans.keys().next().value);
   }
   const row = cached.plan[proof[11]];`;
 async function load(before=false){let calls=0;const f=await actualModule('patches/network-replication/paint-authority.mjs',{
- transform:s=>before?s.replace(cache,'  const row = deathBlastPlan(position, proof[9], DEATH_PAINT_SPEC)[proof[11]];'):s,
+ transform:s=>{if(!before)return s;assert.equal(s.split(cache).length,2,'exactly one current cached plan owner');return s.replace(cache,'  const row = deathBlastPlan(position, proof[9], DEATH_PAINT_SPEC)[proof[11]];').replace('return previous.fingerprint === cached.fingerprint;','return previous.fingerprint === JSON.stringify(proof.slice(3,11));');},
  extra:'export {state};',overrides:{'../splatoon3/runtime/death-blast.mjs':{deathBlastPlan(...args){calls++;return deathBlastPlan(...args);}}}});return{...f,get calls(){return calls;}};}
 function net(){return{s:{_members:new Map([['peer',true],['other',true]]),hostId:'peer'},cfg:{id:'match'},byNid:new Map([[1,{nid:1,owner:'peer',remote:true,team:0,net:{lastLife:3},pos:{x:0,y:0,z:0}}],[2,{nid:2,owner:'other',team:1}]])};}
 function stamp(module,index,{nid=1,life=3,generation=0,seed=.4,position={x:0,y:0,z:0},attacker=2,team=1}={}){
