@@ -12,6 +12,7 @@ import { parse } from '../../loading-cache/vendor/acorn.mjs';
 import { adaptBuildSource } from '../../../scripts/inkwave-source-composition.mjs';
 import { reverseShotRelease } from '../runtime/shooter-movement.mjs';
 import { rollingHeadingActive } from '../runtime/movement-physics.mjs';
+import { specialAllowsMainWeapon, specialAllowsSubWeapon } from '../runtime/special-presentation-owner.mjs';
 // #1651 added one native scoped Charger; retain the exact prior65+95 roster.
 function assertProductionRoster(order,weapons) {
   const canonical=[...MAIN_WEAPON_CATALOG.records.map(r=>r.id),...ALTERNATE_WEAPON_KITS.map(r=>r.id)];
@@ -55,7 +56,7 @@ test('build hook is single-use and preserves special/superjump and roller preced
   const raw=actorSource(),code=adaptBuildSource('src/game/actor.js',raw),face=faceMethod(code);
   assert.equal(face.source,faceMethod(adaptSource('src/game/actor.js',raw)).source,
     'later production overlays preserve the movement and Brella facing owner');
-  const special=face.method.value.body.body.find(n=>n.type==='IfStatement'&&code.slice(n.test.start,n.test.end)==='this.specialActive || this.superJumpState');
+  const special=face.method.value.body.body.find(n=>n.type==='IfStatement'&&code.slice(n.test.start,n.test.end)==='(this.specialActive && !specialAllowsMainWeapon(this)) || this.superJumpState');
   assert.ok(special,'special/superjump own the first facing branch');
   // Grounded rolling follows the stick; the held swing before rolling keeps aim.
   const rolling=special.alternate,held=rolling?.alternate,guard=held?.alternate;
@@ -75,10 +76,10 @@ test('build hook is single-use and preserves special/superjump and roller preced
 });
 test('actual Actor facing executes higher-priority owners before held Brella admission',async()=>{
   const f=await setup(),code=adaptBuildSource('src/game/actor.js',actorSource()),{method,source}=faceMethod(code);
-  const special=method.value.body.body.find(n=>n.type==='IfStatement'&&code.slice(n.test.start,n.test.end)==='this.specialActive || this.superJumpState');
+  const special=method.value.body.body.find(n=>n.type==='IfStatement'&&code.slice(n.test.start,n.test.end)==='(this.specialActive && !specialAllowsMainWeapon(this)) || this.superJumpState');
   const rolling=special.alternate;
-  const compile=(text,guard=heldBrellaGuardFacing)=>new Function('PLAYER','clamp','angleDiff','TAU','reverseShotRelease','heldBrellaGuardFacing','heldFireAimFacing','rollingHeadingActive',
-    'return (class {'+text+'}).prototype._face;')(f.PLAYER,f.clamp,f.angleDiff,Math.PI*2,reverseShotRelease,guard,heldFireAimFacing,rollingHeadingActive);
+  const compile=(text,guard=heldBrellaGuardFacing)=>new Function('PLAYER','clamp','angleDiff','TAU','reverseShotRelease','heldBrellaGuardFacing','heldFireAimFacing','rollingHeadingActive','specialAllowsMainWeapon','specialAllowsSubWeapon',
+    'return (class {'+text+'}).prototype._face;')(f.PLAYER,f.clamp,f.angleDiff,Math.PI*2,reverseShotRelease,guard,heldFireAimFacing,rollingHeadingActive,specialAllowsMainWeapon,specialAllowsSubWeapon);
   const without=(node)=>source.slice(0,node.test.start-method.start)+'false'+source.slice(node.test.end-method.start);
   const cases=[...IDS.flatMap(id=>[
     {name:id+' guard',id,target:.8,guard:1,pose:1},

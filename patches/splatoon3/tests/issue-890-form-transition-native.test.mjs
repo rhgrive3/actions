@@ -4,12 +4,15 @@ import { fixture } from './source-fixture.mjs';
 
 const afterAdmission = `    const started=(this.s3JumpSerial||0)!==before;
     if(started && this.alive && this.form==='kid' && !this.superJumpState &&
-       !this.specialActive && !this.climbing) {`;
+       specialAllowsMainWeapon(this) && !this.climbing) {`;
 async function world(old = false) {
   const f = await fixture({ productionComposition: true, fullRuntime: true, realProjectiles: true,
     extraExports: "export { normalJumpHoldState } from './patches/splatoon3/runtime/normal-jump-hold.mjs';",
-    adaptRuntime: (rel, source) => old && rel === 'patches/splatoon3/runtime/normal-jump-hold.mjs'
-      ? source.replace(afterAdmission, '    if(ordinary && this.s3JumpSerial!==before && !this.superJumpState) {') : source,
+    adaptRuntime: (rel, source) => {
+      if (!old || rel !== 'patches/splatoon3/runtime/normal-jump-hold.mjs') return source;
+      assert.equal(source.split(afterAdmission).length,2,'exact current jump admission owner');
+      return source.replace(afterAdmission, '    if(ordinary && this.s3JumpSerial!==before && !this.superJumpState) {');
+    },
   });
   const level = new f.Level({ bounds: { minX: -20, maxX: 20, minZ: -20, maxZ: 20 },
     spawnPads: [[-10, 0, 0], [10, 0, 0]], spawnBarrier: 0, half: [],
