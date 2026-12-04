@@ -20,7 +20,9 @@ const directPredecessor = Object.freeze({
 export const composed=(rel,before=false)=>{
   const predecessor=before&&directPredecessor[rel];
   const source=predecessor?fs.readFileSync(new URL(predecessor,import.meta.url),'utf8'):raw(rel);
-  return adaptBuildSource(rel,source,{queueVisualWorld20261031:!before});
+  // This A/B isolates the historical visual-world owner. The November audit
+  // deliberately changes degenerate IK outputs and requires the later owner.
+  return adaptBuildSource(rel,source,{queueVisualWorld20261031:!before,auditFixes20261122:false,nonWasmWaste:false});
 };
 export function declaration(source,klass,key){
  const ast=parse(source,{ecmaVersion:'latest',sourceType:'module'});let found;

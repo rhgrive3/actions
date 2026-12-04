@@ -297,7 +297,7 @@ test('GPU-13: s3-projectile-shapes and s3-ink-sheets dispose InstancedMeshes, us
 // ---------------------------------------------------------------------------
 // GPU-14: special-vfx-kit, special-vfx, special-models, private-tracking-render, health-bars
 // ---------------------------------------------------------------------------
-test('GPU-14a: SpecialVfxKit uses markAttributeRange, limits empty RibbonPool to 4*itemSize, and reuses ShapePool free list', () => {
+test('GPU-14a: SpecialVfxKit uses markAttributeRange, limits empty RibbonPool to 4*itemSize, and isolates escaped ShapePool leases', () => {
   const root = new THREE.Scene();
   const kit = new SpecialVfxKit(THREE, root, 1);
 
@@ -327,21 +327,21 @@ test('GPU-14a: SpecialVfxKit uses markAttributeRange, limits empty RibbonPool to
   kit.sparks.update(0.016);
   assert.equal(kit.sparks.aPos.updateRanges[0], sparkPosRange, 'SpritePool reuses dirty range');
 
-  // ShapePool free list reuses retired Float32Array(16) buffers while keeping fresh public handles
+  // ShapePool's public typed arrays escape with their handles. Reusing one
+  // would let a retired owner mutate live attributes. Keep all upload checks.
   const pool = kit.beams;
-  assert.ok(Array.isArray(pool.free));
   const r1 = pool.addRaw(0.05, 1,2,3,4, 5,6,7,8, 9,10,11,12, 13,14,15,16);
   r1._vacAngle = 1.25;
   r1._vacTime = 0.02;
   const v1 = r1.v;
-  pool.update(0.1); // expires r1 -> retires v1 into pool.free
+  pool.update(0.1); // retires r1 without invalidating an escaped handle
   assert.equal(pool.recs.length, 0);
-  assert.equal(pool.free.length, 1);
-  assert.equal(pool.free[0], v1);
-  assert.equal(r1.v, null);
+  assert.equal(r1.v, v1);
   const r2 = pool.add(0.5, new Float32Array(16));
   assert.notEqual(r2, r1, 'ShapePool allocates a fresh public handle');
-  assert.equal(r2.v, v1, 'ShapePool reuses Float32Array(16)');
+  assert.notEqual(r2.v, v1, 'ShapePool must not recycle a publicly escaped Float32Array(16)');
+  v1[0] = 999;
+  assert.equal(r2.v[0], 0, 'stale writes cannot modify a live lease');
   assert.equal(r2._vacAngle, undefined, 'custom properties on retired handle do not leak');
   assert.equal(r2._vacTime, undefined, 'custom properties on retired handle do not leak');
   r1.dead = true; // simulating stale endTrack() marking an already-retired handle dead

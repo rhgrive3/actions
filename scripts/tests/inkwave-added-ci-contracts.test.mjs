@@ -32,6 +32,8 @@ test('required checks keep their identities and cancellation cannot skip the req
 const profile=['/*','!/*/','/.github/','/inkwave-public/','/patches/','/scripts/','/server/','/tests/','/tools/','!/tools/inkwave-modeler/','/reports/','/docs/'];
 // Only Validate core executes the CircleCI parity gate that reads this config.
 const coreProfile=[...profile.slice(0,3),'/.circleci/config.yml',...profile.slice(3)];
+// Patch shards import account client art and account dev middleware.
+const patchProfile=profile.flatMap(p=>p==='/server/'?[p,'/account/']:[p]);
 // The build job consumes only the checked-in ink-volume source under reports.
 const buildProfile=profile.flatMap(p=>p==='/reports/'?[p,'!/reports/*','/reports/ink-volume/','!/reports/ink-volume/*','/reports/ink-volume/source/']:[p]);
 // Keep the original profiles exact for the other jobs. These two reviewed
@@ -48,7 +50,7 @@ function checkouts(source){return [...source.matchAll(/      - uses: actions\/ch
 function assertCurrentCheckouts(name,source,count){
  const blocks=checkouts(source);assert.equal(blocks.length,count);
  if(name==='validate-inkwave-update.yml')assert.equal(blocks.filter(({job})=>job==='validate_core').length,1,'one native core checkout');
- for(const {job,block}of blocks){if(block.includes('ref: 83f27e5d59db944458a85122a95d1154e3543393')){assert.doesNotMatch(block,/filter:|sparse-checkout/);continue;}assert.match(block,/filter: blob:none/);assert.match(block,/sparse-checkout-cone-mode: false/);const actual=/sparse-checkout: \|\n((?:            .*\n)*)/.exec(block)?.[1].trim().split('\n').map(x=>x.trim());assert.deepEqual(actual,name==='validate-inkwave-update.yml'&&job==='admission_preflight'?admissionProfile:name==='validate-inkwave-update.yml'&&job==='build_site'?buildAuditProfile:name==='validate-inkwave-update.yml'&&job==='validate_core'?coreAuditProfile:name==='inkwave-main-weapons.yml'?weaponProfile:profile,name+' '+job);assert.match(block,/ref: \$\{\{|ref: 83f27e5d59db944458a85122a95d1154e3543393/);}
+ for(const {job,block}of blocks){if(block.includes('ref: 83f27e5d59db944458a85122a95d1154e3543393')){assert.doesNotMatch(block,/filter:|sparse-checkout/);continue;}assert.match(block,/filter: blob:none/);assert.match(block,/sparse-checkout-cone-mode: false/);const actual=/sparse-checkout: \|\n((?:            .*\n)*)/.exec(block)?.[1].trim().split('\n').map(x=>x.trim());assert.deepEqual(actual,name==='validate-inkwave-update.yml'&&job==='admission_preflight'?admissionProfile:name==='validate-inkwave-update.yml'&&job==='build_site'?buildAuditProfile:name==='validate-inkwave-update.yml'&&job==='validate_core'?coreAuditProfile:name==='validate-inkwave-update.yml'&&job==='patch_tests'?patchProfile:name==='inkwave-main-weapons.yml'?weaponProfile:profile,name+' '+job);assert.match(block,/ref: \$\{\{|ref: 83f27e5d59db944458a85122a95d1154e3543393/);}
 }
 test('current sparse checkouts retain the complete input closure and historical baseline stays full',()=>{
  for(const[name,count]of[['validate-inkwave-update.yml',11],['inkwave-main-weapons.yml',4]])assertCurrentCheckouts(name,read(name),count);
@@ -61,6 +63,8 @@ test('exact job-bound sparse profiles reject missing, unexpected and misplaced C
   source.replace('            /package-lock.json\n',''),
   source.replace('            /package-lock.json\n','            /package.json\n'),
   source.replace('            /package-lock.json\n','            /package-lock.json\n            /package-lock.json\n'),
+  source.replace('            /account/\n',''),
+  source.replace('            /account/\n','            /account/\n            /account/\n'),
   source.replace(circle,''),
   source.replace(circle,circle+'            /unexpected-input/\n'),
   source.replace(circle,circle+circle),
