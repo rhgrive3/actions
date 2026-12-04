@@ -7,8 +7,15 @@ function compile(name,source,bindings={}){return new Function(...Object.keys(bin
 function node(){const values={},classes=new Set(),children=new Map(),attrs={},counts={writes:0,queries:0,reads:0};let text='';const style={};Object.defineProperty(style,'transform',{enumerable:true,get:()=>values.transform||'',set:v=>{counts.writes++;values.transform=v;}});return{style,counts,values,classes,attrs,dataset:{},classList:{toggle(k,v){if(v)classes.add(k);else classes.delete(k);}},querySelector(s){counts.queries++;if(!children.has(s))children.set(s,node());return children.get(s);},setAttribute(k,v){attrs[k]=v;},getAttribute(k){counts.reads++;return attrs[k];},get textContent(){return text;},set textContent(v){counts.writes++;text=v;},get firstChild(){return this.querySelector('first');}};}
 for(const row of Object.values(before.rows))test('frozen composed UI oracle '+row.file+' has its recorded digest',()=>assert.equal(crypto.createHash('sha256').update(row.source).digest('hex'),row.sha256));
 function aim(source){const root=node(),trail=root.querySelector('.iw-pv-aim__trail');trail.attrs.d='M20 90 L300 90';let exp=0;const math=Object.create(Math);math.exp=v=>{exp++;return Math.exp(v);};const factory=compile('previewAimAssist',source,{h:()=>root,frameSVG:x=>x,SQUID:'',K:'#000',clamp,tr:x=>x,Math:math});return{preview:factory({value:0}),root,trail,exp:()=>exp};}
-for(const hz of [12,30,60,120])test('actual aim preview retains every SVG frame at '+hz+'Hz without path reads',()=>{
- const a=aim(before.rows.previewAimAssist.source),b=aim(current('previewAimAssist'));
+// The audited production preview resets on crossing a sweep boundary, not
+// within an arbitrary 0.02 phase window. Keep the frozen digest and coordinate
+// calculation, but independently repair its reference path lifecycle.
+const oldAim=before.rows.previewAimAssist.source;
+assert.equal(oldAim.split('t = (t + dt / 2.6) % 1;').length,2);
+assert.equal(oldAim.split('if (t < 0.02)').length,2);
+const wrapOracle=oldAim.replace('t = (t + dt / 2.6) % 1;','const previousPhase = t; t = (previousPhase + dt / 2.6) % 1; const crossed = Math.floor(previousPhase + dt / 2.6) > 0;').replace('if (t < 0.02)','if (crossed)');
+for(const hz of [12,30,60,120])test('actual aim preview retains corrected per-sweep SVG frames at '+hz+'Hz without path reads',()=>{
+ const a=aim(wrapOracle),b=aim(current('previewAimAssist'));
  for(let frame=0;frame<hz*12;frame++){const value=frame<hz*3?0:frame<hz*6?.6:frame<hz*9?1:0;a.preview.set(value);b.preview.set(value);const dt=frame%71===0?.19:1/hz;a.preview.tick(dt);b.preview.tick(dt);assert.deepEqual(b.trail.attrs,a.trail.attrs);assert.deepEqual(b.root.querySelector('.iw-pv-aim__x').attrs,a.root.querySelector('.iw-pv-aim__x').attrs);}
  assert.equal(b.trail.counts.reads,0);assert.ok(a.trail.counts.reads>0);assert.ok(b.exp()<a.exp());
 });
