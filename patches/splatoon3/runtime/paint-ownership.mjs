@@ -602,6 +602,7 @@ function claimAncillaryCells(paint, g, tn, dT, contract) {
     const yLo = -(ext > down ? ext : down);
     for (let n2 = 0; n2 < mask.pieces.length; n2++) {
       const piece = mask.pieces[n2];
+      if (floorSettled && piece.type !== 3) continue;
       const box = pieceCellBox(mask, piece, pad);
       const bi0 = Math.max(i0, Math.ceil((box[0] + lu) / cu - 0.5)), bi1 = Math.min(i1, Math.floor((box[1] + lu) / cu - 0.5));
       const bj0 = Math.max(j0, Math.ceil((box[2] + lv) / cv - 0.5)), bj1 = Math.min(j1, Math.floor((box[3] + lv) / cv - 0.5));

@@ -21,7 +21,7 @@ export function resolveEffectiveQuality(settings, mobile) {
   return Object.freeze({
     ...base,
     paintAtlas: Math.min(base.paintAtlas, 2048),
-    shadowSize: Math.min(base.shadowSize, 2048),
+    shadowSize: Math.min(base.shadowSize, name === 'medium' ? 1024 : 2048),
     particles: Math.min(base.particles, 0.7),
     msaa: 0,
     ao: false,
@@ -56,50 +56,82 @@ export function updateFXQuality(fx, targetMultiplier, THREE_LIB = THREE) {
 
   // 1. Droplets pool
   if (fx.dMesh) {
+    const savedDropMat = fx.dMesh.material || null;
     fx.root?.remove(fx.dMesh);
     fx.dGeo?.dispose?.();
-    fx.dMesh.material?.dispose?.();
     if (typeof fx._initDrops === 'function') {
       fx._initDrops(Math.round(2600 * q));
+      if (savedDropMat && fx.dMesh && fx.dMesh.material !== savedDropMat) {
+        fx.dMesh.material?.dispose?.();
+        fx.dMesh.material = savedDropMat;
+      }
+      if (savedDropMat?.uniforms) fx._dropU = savedDropMat.uniforms;
       if (fx._qualityDropSource) fx._qualityDropSource = Array(fx.dCap).fill(null);
       if (fx._qualityDropGeneration) fx._qualityDropGeneration = new Uint32Array(fx.dCap);
+    } else {
+      savedDropMat?.dispose?.();
     }
   }
 
   // 2. Sprites pools (puffs + glows)
+  const savedPuffMat = fx.puffs?.mesh?.material || null;
   if (fx.puffs?.mesh) {
     fx.root?.remove(fx.puffs.mesh);
     fx.puffs.geo?.dispose?.();
-    fx.puffs.mesh.material?.dispose?.();
   }
+  const savedGlowMat = fx.glows?.mesh?.material || null;
   if (fx.glows?.mesh) {
     fx.root?.remove(fx.glows.mesh);
     fx.glows.geo?.dispose?.();
-    fx.glows.mesh.material?.dispose?.();
   }
   if (typeof fx._initSprites === 'function') {
     fx._initSprites(Math.round(520 * q), Math.round(300 * q));
+    if (savedPuffMat && fx.puffs?.mesh && fx.puffs.mesh.material !== savedPuffMat) {
+      fx.puffs.mesh.material?.dispose?.();
+      fx.puffs.mesh.material = savedPuffMat;
+    }
+    if (savedGlowMat && fx.glows?.mesh && fx.glows.mesh.material !== savedGlowMat) {
+      fx.glows.mesh.material?.dispose?.();
+      fx.glows.mesh.material = savedGlowMat;
+    }
+  } else {
+    savedPuffMat?.dispose?.();
+    savedGlowMat?.dispose?.();
   }
 
   // 3. Rings pool
+  const savedRingMat = fx.rings?.mesh?.material || null;
   if (fx.rings?.mesh) {
     fx.root?.remove(fx.rings.mesh);
     fx.rings.geo?.dispose?.();
-    fx.rings.mesh.material?.dispose?.();
   }
   if (typeof fx._initRings === 'function') {
     fx._initRings(Math.round(300 * q));
+    if (savedRingMat && fx.rings?.mesh && fx.rings.mesh.material !== savedRingMat) {
+      fx.rings.mesh.material?.dispose?.();
+      fx.rings.mesh.material = savedRingMat;
+    }
+    if (savedRingMat?.uniforms) fx._ringU = savedRingMat.uniforms;
+  } else {
+    savedRingMat?.dispose?.();
   }
 
   // 4. Ambient motes
   if (fx.motes) {
     const prevMoteCol = fx._moteU?.uCol?.value?.clone?.();
+    const savedMoteMat = fx.motes.material || null;
     fx.root?.remove(fx.motes);
     fx.motes.geometry?.dispose?.();
-    fx.motes.material?.dispose?.();
     if (typeof fx._initMotes === 'function') {
       fx._initMotes(Math.round(300 * q));
+      if (savedMoteMat && fx.motes && fx.motes.material !== savedMoteMat) {
+        fx.motes.material?.dispose?.();
+        fx.motes.material = savedMoteMat;
+      }
+      if (savedMoteMat?.uniforms) fx._moteU = savedMoteMat.uniforms;
       if (prevMoteCol && fx._moteU?.uCol?.value) fx._moteU.uCol.value.copy(prevMoteCol);
+    } else {
+      savedMoteMat?.dispose?.();
     }
   }
 

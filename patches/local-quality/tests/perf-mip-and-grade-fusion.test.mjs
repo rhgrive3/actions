@@ -349,7 +349,7 @@ test('paint-regional-mips: multisampled prevRenderTarget (samples: 4) restores _
   assert.equal(lastFbo2.fbo, fallbackFbo, 'must fall back to __webglFramebuffer when __webglMultisampledFramebuffer is absent');
 });
 
-test('paint-regional-mips: disjoint distant tiles stay partial without full-atlas fallback, and >8 tiles fall back', async () => {
+test('paint-regional-mips: disjoint distant tiles stay partial without full-atlas fallback, and >16 tiles fall back', async () => {
   const { installPaintRegionalMips } = await loadModuleWithThree('patches/local-quality/paint-regional-mips.mjs');
   const h = createMockPaintHarness({ N: 2048, withState: true });
   installPaintRegionalMips(h.MockPaintSystem);
@@ -377,33 +377,35 @@ test('paint-regional-mips: disjoint distant tiles stay partial without full-atla
     [1792, 1792, 256, 256],
   ]);
 
-  // Exactly 8 disjoint tiles across the atlas: still partial!
+  // Exactly 16 disjoint tiles across the atlas (25% <= 35%): still partial!
   paint.quads = 0;
-  for (let t = 0; t < 8; t++) {
-    const px = t * 256 + 64, py = t * 256 + 64;
+  for (let t = 0; t < 16; t++) {
+    const tx = t % 8, ty = Math.floor(t / 8) * 3;
+    const px = tx * 256 + 64, py = ty * 256 + 64;
     h.addQuadPixels(paint, px, py, px + 32, py + 32);
   }
   paint._mipRequested = true;
   h.calls.copyTexSubImage2D.length = 0;
   paint._drawQuads();
-  assert.equal(h.calls.fullRegen, 0, '8 disjoint tiles must stay on partial path');
-  assert.equal(h.calls.copyTexSubImage2D.filter(c => c.level === 0).length, 8);
+  assert.equal(h.calls.fullRegen, 0, '16 disjoint tiles must stay on partial path');
+  assert.equal(h.calls.copyTexSubImage2D.filter(c => c.level === 0).length, 16);
   assert.equal(s.partial, 2);
 
-  // 9 disjoint tiles (> 8): must fall back to full atlas mipmap!
+  // 17 disjoint tiles (> 16): must fall back to full atlas mipmap!
   paint.quads = 0;
-  for (let t = 0; t < 8; t++) {
-    const px = t * 256 + 64, py = t * 256 + 64;
+  for (let t = 0; t < 16; t++) {
+    const tx = t % 8, ty = Math.floor(t / 8) * 3;
+    const px = tx * 256 + 64, py = ty * 256 + 64;
     h.addQuadPixels(paint, px, py, px + 32, py + 32);
   }
-  h.addQuadPixels(paint, 64, 1792 + 64, 96, 1792 + 96); // 9th tile: (0, 7)
+  h.addQuadPixels(paint, 64, 1792 + 64, 96, 1792 + 96); // 17th tile: (0, 7)
   paint._mipRequested = true;
   paint._drawQuads();
-  assert.equal(s.full, 1, '9 dirty tiles (>8) must trigger full-atlas fallback');
+  assert.equal(s.full, 1, '17 dirty tiles (>16) must trigger full-atlas fallback');
   assert.equal(s.dirtyCount, 0, 'bitset resets after full fallback');
 });
 
-test('paint-regional-mips: N=512 4-tile stays partial and 5-tile 25%-area triggers full fallback', async () => {
+test('paint-regional-mips: N=512 5-tile (31.25% area) stays partial and 6-tile (>35% area) triggers full fallback', async () => {
   const { installPaintRegionalMips } = await loadModuleWithThree('patches/local-quality/paint-regional-mips.mjs');
   const h = createMockPaintHarness({ N: 512, withState: true });
   installPaintRegionalMips(h.MockPaintSystem);
@@ -414,29 +416,31 @@ test('paint-regional-mips: N=512 4-tile stays partial and 5-tile 25%-area trigge
   assert.equal(s.size, 128, 'N=512 uses 128px tiles');
   assert.equal(s.grid, 4, 'N=512 has 4x4=16 tiles');
 
-  // 4 tiles = exactly 25% area (4 * 128^2 === 512^2 * 0.25) -> stays partial
-  for (let t = 0; t < 4; t++) {
-    const px = t * 128 + 32, py = t * 128 + 32;
-    h.addQuadPixels(paint, px, py, px + 16, py + 16);
-  }
-  paint._mipRequested = true;
-  h.calls.copyTexSubImage2D.length = 0;
-  paint._drawQuads();
-  assert.equal(s.partial, 1, '4 tiles (25% area) must remain partial');
-  assert.equal(s.full, 0);
-  assert.equal(h.calls.copyTexSubImage2D.filter(c => c.level === 0).length, 4);
-
-  // 5 tiles (> 25% area even though <= 8 tiles) -> triggers full fallback
-  paint.quads = 0;
+  // 5 tiles = 31.25% area (5 * 128^2 <= 512^2 * 0.35) -> stays partial
   for (let t = 0; t < 4; t++) {
     const px = t * 128 + 32, py = t * 128 + 32;
     h.addQuadPixels(paint, px, py, px + 16, py + 16);
   }
   h.addQuadPixels(paint, 32, 3 * 128 + 32, 48, 3 * 128 + 48); // 5th tile: (0, 3)
   paint._mipRequested = true;
+  h.calls.copyTexSubImage2D.length = 0;
   paint._drawQuads();
-  assert.equal(s.full, 1, '5 tiles on N=512 (>25% area) must trigger full fallback');
-  assert.equal(s.partial, 1, '5 tiles on N=512 must not increment partial counter');
+  assert.equal(s.partial, 1, '5 tiles (31.25% area) must remain partial');
+  assert.equal(s.full, 0);
+  assert.equal(h.calls.copyTexSubImage2D.filter(c => c.level === 0).length, 5);
+
+  // 6 tiles (37.5% > 35% area even though <= 16 tiles) -> triggers full fallback
+  paint.quads = 0;
+  for (let t = 0; t < 4; t++) {
+    const px = t * 128 + 32, py = t * 128 + 32;
+    h.addQuadPixels(paint, px, py, px + 16, py + 16);
+  }
+  h.addQuadPixels(paint, 32, 3 * 128 + 32, 48, 3 * 128 + 48); // 5th tile: (0, 3)
+  h.addQuadPixels(paint, 3 * 128 + 32, 32, 3 * 128 + 48, 48); // 6th tile: (3, 0)
+  paint._mipRequested = true;
+  paint._drawQuads();
+  assert.equal(s.full, 1, '6 tiles on N=512 (>35% area) must trigger full fallback');
+  assert.equal(s.partial, 1, '6 tiles on N=512 must not increment partial counter');
   assert.equal(paint._mipRequested, true, 'native full mipmap request remains active on fallback');
   assert.equal(s.dirtyCount, 0);
 });

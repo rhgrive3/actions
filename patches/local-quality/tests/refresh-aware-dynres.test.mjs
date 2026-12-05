@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {adaptRefreshAwareDynRes} from '../refresh-aware-dynres-adapter.mjs';
+import {installPlatformGame} from '../platform-game.mjs';
 import vm from 'node:vm';
 
 // Exact Game._dynRes 2026-10-28 e67 body, with existing platform adapter's
@@ -57,7 +58,7 @@ const source = `
 `;
 function replaceOnce(code, a, b, why) {const i=code.indexOf(a);assert.ok(i>=0,why);assert.equal(code.indexOf(a,i+1),-1,why);return code.slice(0,i)+b+code.slice(i+a.length);}
 function fn(modified) {const body=modified?adaptRefreshAwareDynRes('src/main.js',source,replaceOnce):source;return vm.runInNewContext(`({${body}})._dynRes`,{document:{hidden:false},dynamicResolutionBudget: hz=>({overloadFrameSeconds:1/(hz*5/6),headroomFrameSeconds:1/(hz*58/60)})});}
-function simulate({modified=false,touch=true,hz=30,total=40,frameDt,frameRate='display',selectedCap=0}={}) {
+function simulate({modified=false,touch=true,hz=30,total=40,frameDt,workDt,frameRate='display',selectedCap=0}={}) {
   const run=fn(modified),transitions=[];let time=0;
   const R={dynScale:1,setDynamicScale(v){transitions.push({seconds:time,from:this.dynScale,to:v});this.dynScale=v;}};
   const g={R,mobile:{touch},settings:{quality:'high',frameRate},_iwLastCap:selectedCap,match:{state:'playing',attract:false}};
@@ -65,7 +66,13 @@ function simulate({modified=false,touch=true,hz=30,total=40,frameDt,frameRate='d
   // synthetic count disconnected from the delivered rAF cadence.
   for(let i=0;time<total-1e-7;i++){
     const dt=frameDt?frameDt(R.dynScale,time):1/hz;
-    assert.ok(dt>0&&dt<.25);time+=dt;run.call(g,dt);
+    assert.ok(dt>0&&dt<.25);time+=dt;
+    if (workDt) {
+      const w=workDt(R.dynScale,time);
+      g._iwWorkAcc=(g._iwWorkAcc||0)+w;
+      g._iwWorkN=(g._iwWorkN||0)+1;
+    }
+    run.call(g,dt);
     assert.ok(i<total*300,'no non-terminating loop');
   }
   return {scale:R.dynScale,transitions,game:g};
@@ -110,6 +117,11 @@ test('new match resets a previous performance trial to avoid stale comparisons',
   g.match={state:'playing'};
   f.call(g,1/30);
   assert.equal(g._dyn._resolutionTrial,null);
+  assert.equal(g._dyn._trialOriginScale,null);
+  assert.equal(g._dyn._trialOriginAvg,null);
+  assert.equal(g._dyn._trialSteps,0);
+  assert.equal(g._iwWorkAcc,0);
+  assert.equal(g._iwWorkN,0);
 });
 
 for(const selectedCap of [45,48]){
@@ -118,6 +130,159 @@ for(const selectedCap of [45,48]){
     assert.equal(h.scale,1);assert.equal(h.transitions.length,0);
   });
 }
+
+test('GPU-bound 2-step trial: when step 1 stays stuck at 30fps but step 2 improves FPS, keep step 2',()=>{
+  const after=simulate({
+    modified:true,
+    touch:true,
+    total:12.1,
+    frameDt:scale=>scale<=0.76?1/45:1/30,
+    workDt:()=>0.008,
+  });
+  assert.deepEqual(after.transitions.map(x=>x.to),[0.875,0.75]);
+  assert.equal(after.scale,0.75);
+  assert.equal(after.game._dyn._noGainCount,0);
+  assert.equal(after.game._dyn._noGainWindows,0);
+  assert.equal(after.game._dyn._trialOriginScale,null);
+  assert.equal(after.game._dyn._trialOriginAvg,null);
+  assert.equal(after.game._dyn._trialSteps,0);
+  assert.ok(after.game._iwWorkN<=4,'work accumulator must reset on each 4s window');
+});
+
+test('physical 30Hz panel with low CPU work: 2nd step with zero gain restores _trialOriginScale (1.0) and enters cooldown',()=>{
+  const after=simulate({
+    modified:true,
+    touch:true,
+    total:13,
+    frameDt:()=>1/30,
+    workDt:()=>0.006,
+  });
+  assert.deepEqual(after.transitions.map(x=>x.to),[0.875,0.75,1]);
+  assert.equal(after.scale,1);
+  assert.equal(after.game._dyn._trialOriginScale,null);
+  assert.equal(after.game._dyn._trialOriginAvg,null);
+  assert.equal(after.game._dyn._trialSteps,0);
+  assert.equal(after.game._dyn._noGainCount,1);
+  assert.equal(after.game._dyn._noGainWindows,4);
+});
+
+test('CPU-bound workload (avgWork >= avg * 0.65): reverts after step 1 without attempting step 2',()=>{
+  const after=simulate({
+    modified:true,
+    touch:true,
+    total:9,
+    frameDt:()=>1/30,
+    workDt:()=>0.026,
+  });
+  assert.deepEqual(after.transitions.map(x=>x.to),[0.875,1]);
+  assert.equal(after.scale,1);
+  assert.equal(after.game._dyn._noGainCount,1);
+  assert.equal(after.game._dyn._noGainWindows,4);
+});
+
+test('unproductive trials escalate cooldown up to 32 windows (128s) max',()=>{
+  const f=fn(true);
+  const g={
+    R:{dynScale:1,setDynamicScale(v){this.dynScale=v;}},
+    mobile:{touch:true},
+    settings:{quality:'high',frameRate:'display'},
+    _iwLastCap:60,
+    match:{state:'playing',attract:false},
+  };
+  const stepWindow=()=>{ for(let i=0;i<121;i++) f.call(g,1/30); };
+  const expected=[4,8,16,32,32];
+  for (const want of expected) {
+    stepWindow(); // triggers step 1
+    assert.equal(g.R.dynScale,0.875);
+    stepWindow(); // no gain -> reverts & sets cooldown
+    assert.equal(g.R.dynScale,1);
+    assert.equal(g._dyn._noGainWindows,want);
+    for (let w=0;w<want-1;w++) {
+      stepWindow();
+      assert.equal(g.R.dynScale,1,'must stay at 1.0 during cooldown');
+    }
+  }
+  assert.equal(g._dyn._noGainCount,4);
+});
+
+test('platform-game: guards _iwLastCap=60 when frameRate()===0 and accumulates _iwWorkAcc/_iwWorkN only on live playing frames',()=>{
+  function makeTarget(){
+    const m=new Map();
+    return {
+      addEventListener(t,cb){ if(!m.has(t)) m.set(t,new Set()); m.get(t).add(cb); },
+      removeEventListener(t,cb){ m.get(t)?.delete(cb); },
+    };
+  }
+  let now=100;
+  const rafs=new Map();
+  let nextId=0;
+  const document=Object.assign(makeTarget(),{hidden:false,documentElement:{lang:'en'},hasFocus:()=>true});
+  const env=Object.assign(makeTarget(),{
+    document,
+    navigator:{},
+    screen:{orientation:makeTarget()},
+    performance:{now:()=>now},
+    Date:{now:()=>now},
+    console,
+    requestAnimationFrame(cb){ const id=++nextId; rafs.set(id,cb); return id; },
+    cancelAnimationFrame(id){ rafs.delete(id); },
+    setTimeout(cb){ const id=++nextId; rafs.set(id,cb); return id; },
+    clearTimeout(id){ rafs.delete(id); },
+  });
+  class FakeGame {
+    constructor(){
+      this.settings={quality:'high',frameRate:'display'};
+      this.mobile={touch:false};
+      this.match={state:'playing',attract:false,paused:false};
+      this.R={dynScale:1};
+      this.fpsAcc=0; this.fpsN=0;
+      this.frameDurationMs=10;
+    }
+    _dynRes(){}
+    _frame(){ now+=this.frameDurationMs; }
+  }
+  const G={mode:'match'};
+  installPlatformGame(FakeGame,G,env);
+  const game=new FakeGame();
+  game._loop();
+
+  const tick=(ts)=>{
+    now=ts;
+    const [[id,cb]]=[...rafs];
+    rafs.delete(id);
+    cb(ts);
+  };
+  // Frame 0: initial RAF establishes baseline (dt === 0 -> skipped by frameDt > 0 guard)
+  tick(100);
+  assert.equal(game._iwLastCap,60,'frameRate()===0 must guard _iwLastCap to 60');
+  assert.equal(game._iwWorkN,undefined);
+
+  // Frame 1: live playing (dt = 16ms -> valid, 10ms work -> 0.01s)
+  tick(116);
+  assert.equal(game._iwLastCap,60,'frameRate()===0 must guard _iwLastCap to 60');
+  assert.equal(game._iwWorkN,1);
+  assert.ok(Math.abs(game._iwWorkAcc-0.01)<1e-6);
+
+  // Frame 2: paused -> must NOT accumulate work
+  game.match.paused=true;
+  tick(132);
+  assert.equal(game._iwWorkN,1);
+
+  // Frame 3: attract -> must NOT accumulate work
+  game.match.paused=false;
+  game.match.attract=true;
+  tick(148);
+  assert.equal(game._iwWorkN,1);
+
+  // Frame 4: live again, 5ms work -> accumulates
+  game.match.attract=false;
+  game.frameDurationMs=5;
+  tick(164);
+  assert.equal(game._iwWorkN,2);
+  assert.ok(Math.abs(game._iwWorkAcc-0.015)<1e-6);
+
+  game.disposePlatform();
+});
 
 // In a complete checkout this also asserts the exact *composition order* of
 // the current main + existing range-frame pacing adapter. The portable replay

@@ -72,13 +72,23 @@ export function adaptQueueUiInput20261029(rel, code) {
       "    if (Math.abs(a - (this._last.a ?? -1)) > 0.004) { this._last.a = a; this.el.style.opacity = a.toFixed(3); }\n    const pinK = smooth(0.62, 1, k).toFixed(3);\n    if (this._last.pinK !== pinK) { this._last.pinK = pinK; this.el.style.setProperty('--pinK', pinK); }", 'pin progress independent of opacity threshold');
   }
   if (rel === 'src/core/renderer.js') {
+    patch(`vec2 ts = texelSize * max( shadowRadius * 0.55, 0.6 );
+\t\t\t\tfloat s9 = 0.0;
+\t\t\t\tfor ( int sx = -1; sx <= 1; sx ++ ) for ( int sy = -1; sy <= 1; sy ++ ) s9 += texture( shadowMap, vec3( shadowCoord.xy + vec2( float( sx ), float( sy ) ) * ts, shadowCoord.z ) );
+\t\t\t\tshadow = s9 * ( 1.0 / 9.0 );`, `vec2 ts = texelSize * max( shadowRadius * 0.55, 0.6 );
+\t\t\t\tshadow = texture( shadowMap, vec3( shadowCoord.xy, shadowCoord.z ) ) * 0.28
+\t\t\t\t\t+ texture( shadowMap, vec3( shadowCoord.xy + vec2( -ts.x, -ts.y ), shadowCoord.z ) ) * 0.18
+\t\t\t\t\t+ texture( shadowMap, vec3( shadowCoord.xy + vec2(  ts.x, -ts.y ), shadowCoord.z ) ) * 0.18
+\t\t\t\t\t+ texture( shadowMap, vec3( shadowCoord.xy + vec2( -ts.x,  ts.y ), shadowCoord.z ) ) * 0.18
+\t\t\t\t\t+ texture( shadowMap, vec3( shadowCoord.xy + vec2(  ts.x,  ts.y ), shadowCoord.z ) ) * 0.18;`, 'noise-free 5-tap star PCF shadow filter');
     patch('    if (qualityChanged) {\n      this.dynScale = 1;\n      this._buildComposer();', `    if (qualityChanged) {
       this.dynScale = 1;
       // Reuse only an otherwise identical, live pipeline. New quality fields
       // automatically force rebuilding until their ownership is reviewed.
+      const REUSABLE = new Set(['pixelRatio', 'shadowSize', 'particles', 'paintAtlas', 'reflectionScale', 'reflectionInterval', 'reflectionActors']);
       const densityOnly = prevQ && !shadowChanged && !this._contextLost && this.composer &&
         Object.keys(prevQ).length === Object.keys(this.q).length &&
-        Object.keys(this.q).every(key => key === 'pixelRatio' || prevQ[key] === this.q[key]) &&
+        Object.keys(this.q).every(key => REUSABLE.has(key) || prevQ[key] === this.q[key]) &&
         this._w === window.innerWidth && this._h === window.innerHeight &&
         typeof this.composer.setPixelRatio === 'function';
       if (densityOnly) {
@@ -86,10 +96,16 @@ export function adaptQueueUiInput20261029(rel, code) {
         const pr = Math.min(window.devicePixelRatio || 1, this.q.pixelRatio, mobileCap);
         this.renderer.setPixelRatio(pr);
         this.composer.setPixelRatio(pr);
+        this.composer.setSize?.(this._w, this._h);
         this._dpr = window.devicePixelRatio || 1;
         this._fxaaTexel(this._w, this._h, pr);
       } else this._buildComposer();`, 'pixel-ratio-only composer continuity');
     patch('    if (qualityChanged || shadowChanged) {\n      this.scene?.traverse', '    if (shadowChanged) {\n      this.scene?.traverse', 'material invalidation follows shadow defines');
+  }
+  if (rel === 'src/config.js') {
+    patch('      shadowSize: Math.min(base.shadowSize, 2048),',
+      "      shadowSize: Math.min(base.shadowSize, name === 'medium' ? 1024 : 2048),",
+      'touch medium shadowSize cap 1024');
   }
   if (rel === 'src/ui/hud-boss.js') {
     patch("    restartAnim(c.el, 'is-bump');", `    if (!c._bumpStarted) { c._bumpStarted = true; c.el.classList.add('is-bump'); }

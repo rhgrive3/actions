@@ -8,6 +8,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { createMap3SignAtlas, MAP3_SIGN_TILES } from './map3-sign-atlas.js';
 import { dressTidewaterLife } from './map3-tidewater-life.js';
 import { dressKelplineLife } from './map3-kelpline-life.js';
+import { G } from '../../core/ctx.js';
 
 const TAU = Math.PI * 2;
 export const MAP3_ART_SKIN_EPSILON = 0.035;
@@ -52,15 +53,23 @@ const unitY = new THREE.Vector3(0, 1, 0);
 const matrix = new THREE.Matrix4(), quaternion = new THREE.Quaternion(), vector = new THREE.Vector3(), scale = new THREE.Vector3();
 
 class ArtBuilder {
-  constructor(stage) { this.stage = stage; this.palette = MAP3_ART_PALETTES[stage.id]; this.buckets = new Map(); this.records = []; this.owner = null; }
+  constructor(stage, quality = 'high') { this.stage = stage; this.palette = MAP3_ART_PALETTES[stage.id]; this.quality = quality; this.buckets = new Map(); this.records = []; this.owner = null; }
   scope(id, constraint, run) {
     const old = this.owner; this.owner = { id, constraint, bounds: new THREE.Box3(), parts: 0 };
-    run(); this.records.push(this.owner); this.owner = old;
+    run(); if (this.owner.parts > 0) this.records.push(this.owner); this.owner = old;
   }
   add(material, geometry, color, position = [0, 0, 0], size = [1, 1, 1], rotation = null) {
     const g = geometry.clone();
     quaternion.identity(); if (rotation?.isQuaternion) quaternion.copy(rotation); else if (rotation) quaternion.setFromEuler(new THREE.Euler(...rotation));
     matrix.compose(vector.fromArray(position), quaternion, scale.fromArray(size)); g.applyMatrix4(matrix);
+    if (this.quality === 'low' && this.owner?.constraint === 'exterior') {
+      g.computeBoundingBox();
+      const bb = g.boundingBox;
+      if (Math.max(bb.max.x - bb.min.x, bb.max.y - bb.min.y, bb.max.z - bb.min.z) < 0.55) {
+        g.dispose();
+        return;
+      }
+    }
     if (!g.index) { const indices = []; for (let i = 0; i < g.attributes.position.count; i++) indices.push(i); g.setIndex(indices); }
     const c = new THREE.Color(color), colors = new Float32Array(g.attributes.position.count * 3);
     for (let i = 0; i < colors.length; i += 3) { colors[i] = c.r; colors[i + 1] = c.g; colors[i + 2] = c.b; }
@@ -69,7 +78,7 @@ class ArtBuilder {
     for (const key of Object.keys(g.attributes)) if (!['position', 'normal', 'uv', 'color'].includes(key)) g.deleteAttribute(key);
     if (!this.buckets.has(material)) this.buckets.set(material, []);
     this.buckets.get(material).push(g);
-    if (this.owner) { g.computeBoundingBox(); this.owner.bounds.union(g.boundingBox); this.owner.parts++; }
+    if (this.owner) { if (!g.boundingBox) g.computeBoundingBox(); this.owner.bounds.union(g.boundingBox); this.owner.parts++; }
   }
   box(mat, col, x, y, z, w, h, d, ry = 0) { this.add(mat, box, col, [x, y, z], [w, h, d], [0, ry, 0]); }
   cylinder(mat, col, x, y, z, radius, height, rotation = null) { this.add(mat, cylinder, col, [x, y, z], [radius, height, radius], rotation); }
@@ -104,8 +113,9 @@ class ArtBuilder {
   finish(group, materials, castShadow) {
     for (const [key, parts] of this.buckets) {
       const geometry = mergeGeometries(parts, false); parts.forEach(g => g.dispose());
-      geometry.computeBoundingBox(); geometry.computeBoundingSphere();
+      geometry.computeBoundingBox();
       const mesh = new THREE.Mesh(geometry, materials[key]); mesh.name = `map3:${this.stage.id}:${key}`;
+      mesh.geometry.computeBoundingSphere(); mesh.frustumCulled = true;
       mesh.castShadow = castShadow && key !== 'glass' && key !== 'glow'; mesh.receiveShadow = key !== 'glow'; group.add(mesh);
     }
     this.buckets.clear(); // release build-only typed arrays after the merge
@@ -472,10 +482,11 @@ function builtSpaceArt(b, layout) {
 }
 
 /** Build original static MAP3 architecture; never mutates level or collision. */
-export function createMap3Art(scene, level, { castShadow = true } = {}) {
+export function createMap3Art(scene, level, { castShadow = true, quality } = {}) {
   const stage = level?.layout?.map3;
   if (!stage || !MAP3_ART_PALETTES[stage.id]) return null;
-  const tex = acquireTextures(), b = new ArtBuilder(stage), group = new THREE.Group();
+  const q = quality ?? G.settings?.quality ?? 'high';
+  const tex = acquireTextures(), b = new ArtBuilder(stage, q), group = new THREE.Group();
   group.name = `map3-art:${stage.id}`;
   const base = { vertexColors: true, roughness: 0.84, metalness: 0, color: 0xffffff };
   const materials = {

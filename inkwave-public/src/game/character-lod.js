@@ -334,6 +334,16 @@ export function farGeometry(geo, target) {
   }
   const g = clusterDecimate(geo, cell, top);
   _farCache.set(geo, g);
+  if (g !== geo && typeof geo.addEventListener === 'function') {
+    const onDispose = () => {
+      if (typeof geo.removeEventListener === 'function') geo.removeEventListener('dispose', onDispose);
+      if (_farCache.get(geo) === g) {
+        _farCache.delete(geo);
+        g.dispose();
+      }
+    };
+    geo.addEventListener('dispose', onDispose);
+  }
   return g;
 }
 export { triCount };

@@ -5,6 +5,7 @@ import { PATTERN } from './maps.js';
 const _v = new THREE.Vector3();
 const _v2 = new THREE.Vector3();
 const UP = new THREE.Vector3(0, 1, 0);
+const PROFILER_ORIG = Symbol.for('inkwave.profilerWrappedOriginal');
 
 export class Level {
   // extra: collision-only boxes from set dressing ({min,max}, or {obox, center, size, rotY} for a turned prop; optional
@@ -127,7 +128,7 @@ export class Level {
   // A static face has one immutable owning block. AABB clipping in splat
   // still admits exactly the same paint; unusual/custom query owners fall back.
   queryFaceBlock(face, out) {
-    if (this.queryBlocks !== Level.prototype.queryBlocks) return null;
+    if ((this.queryBlocks?.[PROFILER_ORIG] || this.queryBlocks) !== Level.prototype.queryBlocks) return null;
     const f = this.faces[face], id = f?.block, b = this.blocks[id];
     if (!b || !Number.isInteger(id) || !b.faces.includes(face) ||
         (Number.isInteger(this.staticBlockCount) && id >= this.staticBlockCount)) return null;
@@ -145,7 +146,7 @@ export class Level {
   // One-cell footprints share a bucket without stamps or nine array copies.
   // Recomputed every probe; dynamic hash rebuilds cannot leave stale buckets.
   queryGroundColumns(x, z, foot, ring, out) {
-    if (this.constructor !== Level || this.queryBlocks !== Level.prototype.queryBlocks ||
+    if (this.constructor !== Level || (this.queryBlocks?.[PROFILER_ORIG] || this.queryBlocks) !== Level.prototype.queryBlocks ||
         this._hxi !== Level.prototype._hxi || this._hzi !== Level.prototype._hzi ||
         !Number.isFinite(x) || !Number.isFinite(z) || !Number.isFinite(foot)) return null;
     const extent = Math.abs(foot), x0 = this._hxi(x - extent), x1 = this._hxi(x + extent);
@@ -186,7 +187,7 @@ export class Level {
 
   // Initialization-only fast path. Derived or overridden worlds retain the ordinary query contract.
   pointInsideGrid(p, exclude = -1) {
-    if(this.constructor!==Level||this.pointInside!==Level.prototype.pointInside||this.queryBlocks!==Level.prototype.queryBlocks||
+    if(this.constructor!==Level||this.pointInside!==Level.prototype.pointInside||(this.queryBlocks?.[PROFILER_ORIG]||this.queryBlocks)!==Level.prototype.queryBlocks||
         !Number.isFinite(p.x)||!Number.isFinite(p.z))return this.pointInside(p,0,exclude);
     const x=this._hxi(p.x-.01),z=this._hzi(p.z-.01);
     if(x!==this._hxi(p.x+.01)||z!==this._hzi(p.z+.01))return this.pointInside(p,0,exclude);
@@ -200,7 +201,7 @@ export class Level {
   // Level/query implementations keep their original pointInside contract.
   queryClearanceBlocks(x, z, radius, out) {
     if (this.constructor !== Level || this.pointInside !== Level.prototype.pointInside ||
-        this.pointInBlock !== Level.prototype.pointInBlock || this.queryBlocks !== Level.prototype.queryBlocks ||
+        this.pointInBlock !== Level.prototype.pointInBlock || (this.queryBlocks?.[PROFILER_ORIG] || this.queryBlocks) !== Level.prototype.queryBlocks ||
         this._hxi !== Level.prototype._hxi || this._hzi !== Level.prototype._hzi ||
         !Number.isFinite(x) || !Number.isFinite(z) || !Number.isFinite(radius) ||
         Math.abs(x) > 1e9 || Math.abs(z) > 1e9 || Math.abs(radius) > 1e6) return null;
@@ -275,7 +276,7 @@ export class Level {
   _faceHidden(f) {
     const nu = Math.max(2, Math.ceil(f.su / 1.25)), nv = Math.max(2, Math.ceil(f.sv / 1.25));
     const canonical = this.constructor === Level && this.pointInside === Level.prototype.pointInside &&
-      this.pointInBlock === Level.prototype.pointInBlock && this.queryBlocks === Level.prototype.queryBlocks &&
+      this.pointInBlock === Level.prototype.pointInBlock && (this.queryBlocks?.[PROFILER_ORIG] || this.queryBlocks) === Level.prototype.queryBlocks &&
       this._hxi === Level.prototype._hxi && this._hzi === Level.prototype._hzi;
     // Exact cell rectangles, bounded to one face; no candidate alias escapes.
     let candidates = null;

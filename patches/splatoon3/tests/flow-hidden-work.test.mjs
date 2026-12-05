@@ -175,9 +175,15 @@ test('#880 reactivation catches current LOD, geometry, form, transform and color
     metrics(api); Object.assign(r.a.s3.flow, { active: true, remaining: 10 }); r.visual();
     assert.equal(api.flowProbe.sync, 1);
     const tier = r.ch.lod.to >= 0 && r.ch.lod.f >= .5 ? r.ch.lod.to : r.ch.lod.tier;
+    const farSet = tier < 2 ? r.ch.lodSets?.[2] : null;
     for (const mesh of r.ch.lodSets[tier].list.filter(m => ['skin','cloth','hair'].includes(m.userData.iwMat))) {
-      const shell = mesh.parent.children.find(x => x.name.startsWith('s3-flow-edge:') && x.geometry?.index === mesh.geometry.index);
-      assert.ok(shell); assert.equal(shell.skeleton, mesh.skeleton); assert.deepEqual(shell.matrix.toArray(), mesh.matrix.toArray());
+      const first = mesh.name.indexOf(':'), last = mesh.name.lastIndexOf(':');
+      const partKey = first >= 0 && last > first ? mesh.name.slice(first + 1, last) : null;
+      const farMesh = partKey && farSet?.meshes?.[partKey]?.userData?.iwMat === mesh.userData.iwMat ? farSet.meshes[partKey] : null;
+      const expectedIndex = (farMesh || mesh).geometry.index;
+      const shell = mesh.parent.children.find(x => x.name === 's3-flow-edge:' + mesh.name);
+      assert.ok(shell); assert.equal(shell.geometry.index, expectedIndex);
+      assert.equal(shell.skeleton, mesh.skeleton); assert.deepEqual(shell.matrix.toArray(), mesh.matrix.toArray());
       assert.equal(shell.visible, r.ch.kid.visible && mesh.visible);
     }
   } finally { api.G.settings.quality = 'high'; r.close(); }

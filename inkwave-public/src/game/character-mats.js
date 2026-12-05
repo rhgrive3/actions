@@ -9,6 +9,7 @@
 //            colour = strand data (t, suckers, sinA) | cap flag (b ≥ 1.5) | gear rgb (r < 0 → team × g).
 //  • weapon plastic: aMat = material class (0 satin, 1 gloss, 2 rubber, 3 metal, 4 lens, 5 LED, 6 print).
 import * as THREE from 'three';
+import { G } from '../core/ctx.js';
 import { FACE_SHADER } from './character-face.js';
 
 const NOISE = /* glsl */`
@@ -171,7 +172,7 @@ export function makeSkinMaterial(u, skinHex) {
   const m = new THREE.MeshPhysicalMaterial({
     color: skinHex, roughness: 0.6, metalness: 0, vertexColors: true, specularIntensity: 0.32,
     sheen: 1, sheenRoughness: 0.85, sheenColor: new THREE.Color('#ffd2c0'),
-    clearcoat: 0.01, clearcoatRoughness: 0.5,   // > 0 keeps USE_CLEARCOAT (wet line, nails, teeth set it per fragment)
+    clearcoat: 0, clearcoatRoughness: 0.5,
   });
   const tone = new THREE.Color(skinHex);
   const lum = tone.r * 0.3 + tone.g * 0.59 + tone.b * 0.11;
@@ -589,9 +590,12 @@ ${EMBLEM}
 `;
 
 export function makeClothMaterial(u) {
+  const q = G.settings?.quality;
+  const lowMed = q === 'low' || q === 'medium';
   const m = new THREE.MeshPhysicalMaterial({
     color: 0xffffff, roughness: 0.82, metalness: 0, vertexColors: true,
-    sheen: 1, sheenRoughness: 0.6, sheenColor: new THREE.Color(1, 1, 1), clearcoat: 1, clearcoatRoughness: 0.3,
+    sheen: lowMed ? 0 : 1, sheenRoughness: 0.6, sheenColor: new THREE.Color(1, 1, 1),
+    clearcoat: lowMed ? 0 : 1, clearcoatRoughness: 0.3,
   });
   m.onBeforeCompile = (shader) => {
     for (const k of ['uHurt', 'uHurtSeed', 'uFlash', 'uTeam', 'uShirt', 'uShorts', 'uShoe', 'uSole', 'uSock', 'uStrap', 'uPattern']) shader.uniforms[k] = u[k];

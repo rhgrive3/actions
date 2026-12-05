@@ -172,3 +172,80 @@ test('offline pause never samples or rescales dynamic resolution; online pause k
   run.call(online, onlineG, { hidden: false }, 1 / 60);
   assert.ok(online._dyn, 'online pause keeps sampling the live controller (the world is still simulated and rendered)');
 });
+
+test('pause-frame-retention reuses _pauseQuad across pause/resume and disposes material exactly once on context loss or dispose()', () => {
+  const retention = fs.readFileSync(new URL('../pause-frame-retention.mjs', import.meta.url), 'utf8')
+    .replace(/^import .*;\s*$/gm, '').replace('export function installPausedFrameRetention', 'function installPausedFrameRetention');
+  const counts = { matCtor: 0, matDispose: 0, snapDispose: 0, baseDispose: 0, draws: 0 };
+  let lost = false, target = null;
+  class Vector2 { set(x, y) { this.x = x; this.y = y; return this; } }
+  class FramebufferTexture {
+    constructor(w, h) { this.image = { width: w, height: h }; }
+    dispose() { counts.snapDispose++; }
+  }
+  class ShaderMaterial {
+    constructor(opts) { counts.matCtor++; Object.assign(this, opts); }
+    dispose() { counts.matDispose++; }
+  }
+  class Quad { constructor(material) { this.material = material; } render() { counts.draws++; } }
+  const THREE = { Vector2, FramebufferTexture, ShaderMaterial, NoBlending: 0, NoColorSpace: '', LinearFilter: 1 };
+  class RenderOwner {
+    dispose() { counts.baseDispose++; }
+  }
+  const install = new Function('THREE', 'FullScreenQuad', retention + '\nreturn installPausedFrameRetention;')(THREE, Quad);
+  install(RenderOwner);
+  install(RenderOwner); // idempotent
+
+  const owner = new RenderOwner();
+  owner.renderer = {
+    getContext: () => ({ isContextLost: () => lost }),
+    getDrawingBufferSize: v => v.set(320, 200),
+    getRenderTarget: () => target,
+    setRenderTarget(v) { target = v; },
+    copyFramebufferToTexture() {},
+    autoClear: false,
+  };
+
+  // Pause -> present -> resume (releasePausedFrame) -> pause -> present reuses quad & ShaderMaterial
+  assert.equal(owner.capturePausedFrame(), true);
+  assert.equal(owner.presentPausedFrame(), true);
+  const firstQuad = owner._pauseQuad;
+  const firstMat = firstQuad.material;
+  assert.equal(counts.matCtor, 1);
+  assert.equal(counts.matDispose, 0);
+
+  owner.releasePausedFrame();
+  assert.equal(owner._pauseSnapshot, null);
+  assert.equal(owner._pauseQuad, firstQuad, 'releasePausedFrame keeps _pauseQuad alive');
+  assert.equal(firstMat.uniforms.tFrame.value, null, 'releasePausedFrame clears tFrame reference');
+  assert.equal(counts.matDispose, 0, 'releasePausedFrame does not dispose ShaderMaterial');
+
+  assert.equal(owner.capturePausedFrame(), true);
+  assert.equal(owner.presentPausedFrame(), true);
+  assert.equal(owner._pauseQuad, firstQuad);
+  assert.equal(counts.matCtor, 1, 'second pause cycle compiles zero new ShaderMaterials');
+
+  // Context loss disposes _pauseQuad material once; recovery recreates it
+  lost = true;
+  assert.equal(owner.presentPausedFrame(), false);
+  assert.equal(owner._pauseQuad, null);
+  assert.equal(counts.matDispose, 1);
+  assert.equal(owner.capturePausedFrame(), false);
+  assert.equal(counts.matDispose, 1, 'repeated context-lost calls do not double-dispose');
+
+  lost = false;
+  assert.equal(owner.capturePausedFrame(), true);
+  assert.equal(owner.presentPausedFrame(), true);
+  assert.equal(counts.matCtor, 2, 'recovery recreates _pauseQuad after context loss');
+  assert.notEqual(owner._pauseQuad, firstQuad);
+
+  // owner.dispose() disposes quad material once and forwards to base dispose()
+  owner.dispose();
+  assert.equal(owner._pauseQuad, null);
+  assert.equal(owner._pauseSnapshot, null);
+  assert.equal(counts.matDispose, 2);
+  assert.equal(counts.baseDispose, 1);
+  owner.dispose();
+  assert.equal(counts.matDispose, 2, 'second owner.dispose() does not double-dispose material');
+  assert.equal(counts.baseDispose, 2);
+});

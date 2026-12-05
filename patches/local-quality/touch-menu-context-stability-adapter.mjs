@@ -87,22 +87,64 @@ export function adaptTouchMenuContextStability(rel, code, replaceOnce) {
     );
     code = replaceOnce(
       code,
-      '    U.uRectCount.value = rects.length;\n  }',
+      '  _writeRects(rects = this.footprint) {\n' +
+      '    const U = this.U;\n' +
+      '    rects.forEach((r, i) => { U.uRects.value[i].set(r.cx, r.cz, r.hx, r.hz); U.uRectAx.value[i].set(r.ax, r.az); });\n' +
       '    U.uRectCount.value = rects.length;\n' +
+      '  }',
+      '  _writeRects(rects = this.footprint) {\n' +
+      '    const U = this.U;\n' +
+      '    const aa = [], ob = [];\n' +
+      '    for (let i = 0; i < rects.length; i++) {\n' +
+      '      const r = rects[i];\n' +
+      '      const ax = r.ax ?? 1, az = r.az ?? 0;\n' +
+      '      const quarterX = Math.abs(az) < 1e-7 && Math.abs(Math.abs(ax) - 1) < 1e-7;\n' +
+      '      const quarterZ = Math.abs(ax) < 1e-7 && Math.abs(Math.abs(az) - 1) < 1e-7;\n' +
+      '      if (r.aligned === true || quarterX || quarterZ) {\n' +
+      '        const hx = quarterZ ? r.hz : r.hx, hz = quarterZ ? r.hx : r.hz;\n' +
+      '        aa.push({ cx: r.cx, cz: r.cz, hx, hz, ax: 1, az: 0, minX: r.cx - hx, maxX: r.cx + hx, minZ: r.cz - hz, maxZ: r.cz + hz });\n' +
+      '      } else {\n' +
+      '        ob.push(r);\n' +
+      '      }\n' +
+      '    }\n' +
+      '    const EPS = 1e-6;\n' +
+      '    const comp = [];\n' +
+      '    for (let i = 0; i < aa.length; i++) {\n' +
+      '      const a = aa[i];\n' +
+      '      let dominated = false;\n' +
+      '      for (let j = 0; j < aa.length; j++) {\n' +
+      '        if (i === j) continue;\n' +
+      '        const b = aa[j];\n' +
+      '        if (b.minX <= a.minX + EPS && b.maxX >= a.maxX - EPS && b.minZ <= a.minZ + EPS && b.maxZ >= a.maxZ - EPS) {\n' +
+      '          const same = a.minX <= b.minX + EPS && a.maxX >= b.maxX - EPS && a.minZ <= b.minZ + EPS && a.maxZ >= b.maxZ - EPS;\n' +
+      '          if (!same || j < i) { dominated = true; break; }\n' +
+      '        }\n' +
+      '      }\n' +
+      '      if (!dominated) comp.push(a);\n' +
+      '    }\n' +
+      '    for (let i = 0; i < ob.length; i++) comp.push(ob[i]);\n' +
+      '    const n = Math.min(comp.length, U.uRects.value.length);\n' +
+      '    for (let i = 0; i < n; i++) {\n' +
+      '      const r = comp[i];\n' +
+      '      U.uRects.value[i].set(r.cx, r.cz, r.hx, r.hz);\n' +
+      '      U.uRectAx.value[i].set(r.ax, r.az);\n' +
+      '    }\n' +
+      '    U.uRectCount.value = n;\n' +
       '    if (U.uDeckBounds) {\n' +
-      '      if (!rects.length) U.uDeckBounds.value.set(1e5, 1e5, 1e5, 1e5);\n' +
+      '      if (!n) U.uDeckBounds.value.set(1e5, 1e5, 1e5, 1e5);\n' +
       '      else {\n' +
       '        let minX = Infinity, minZ = Infinity, maxX = -Infinity, maxZ = -Infinity;\n' +
-      '        for (let i = 0; i < rects.length; i++) {\n' +
-      '          const r = rects[i], ax = Math.abs(r.ax), az = Math.abs(r.az);\n' +
+      '        for (let i = 0; i < n; i++) {\n' +
+      '          const r = comp[i], ax = Math.abs(r.ax), az = Math.abs(r.az);\n' +
       '          const ex = ax * r.hx + az * r.hz, ez = az * r.hx + ax * r.hz;\n' +
       '          if (r.cx - ex < minX) minX = r.cx - ex; if (r.cx + ex > maxX) maxX = r.cx + ex;\n' +
       '          if (r.cz - ez < minZ) minZ = r.cz - ez; if (r.cz + ez > maxZ) maxZ = r.cz + ez;\n' +
       '        }\n' +
       '        U.uDeckBounds.value.set(minX, minZ, maxX, maxZ);\n' +
       '      }\n' +
-      '    }\n  }',
-      'perf: populate tight uDeckBounds AABB in _writeRects'
+      '    }\n' +
+      '  }',
+      'perf: compress duplicate/contained axis-aligned rects and populate tight uDeckBounds AABB in _writeRects'
     );
     code = replaceOnce(
       code,
@@ -115,6 +157,48 @@ export function adaptTouchMenuContextStability(rel, code, replaceOnce) {
       '  float ash = smoothstep(-0.2, 0.45, sdDeck(q));',
       '  float ash = sdRect(q, uDeckBounds) >= 0.45 ? 1.0 : smoothstep(-0.2, 0.45, sdDeck(q));',
       'perf: guard non-marina SEA_FRAG sdDeck(q) with tight uDeckBounds AABB'
+    );
+    code = replaceOnce(
+      code,
+      '  float sm = getShadowMask();',
+      '  float sm = (dEdge > 45.0 || dist > 140.0) ? 1.0 : getShadowMask();',
+      'perf: skip getShadowMask on distant non-marina sea fragments'
+    );
+    code = replaceOnce(
+      code,
+      '  float shadow = getShadowMask();',
+      '  float shadow = (dA > 45.0 || dist > 140.0) ? 1.0 : getShadowMask();',
+      'perf: skip getShadowMask on distant marina sea fragments'
+    );
+    code = replaceOnce(
+      code,
+      '  float dd = sdDeck(worldPosition.xz);',
+      '  float dBv = sdRect(worldPosition.xz, uDeckBounds);\n  float dd = dBv >= 70.0 ? dBv : sdDeck(worldPosition.xz);',
+      'perf: guard SEA_VERT sdDeck with tight uDeckBounds AABB'
+    );
+    code = replaceOnce(
+      code,
+      "    this.terrain.name = 'Terrain';",
+      "    this.terrain.name = 'Terrain';\n    this.terrain.renderOrder = 0.25;",
+      'perf: set Terrain renderOrder = 0.25 for Early-Z rejection'
+    );
+    code = replaceOnce(
+      code,
+      "    this.staticScenery.name = 'FarScenery';",
+      "    this.staticScenery.name = 'FarScenery';\n    this.staticScenery.renderOrder = 0.25;",
+      'perf: set FarScenery renderOrder = 0.25 for Early-Z rejection'
+    );
+    code = replaceOnce(
+      code,
+      "    this.city.name = 'CitySkyline';",
+      "    this.city.name = 'CitySkyline';\n    this.city.renderOrder = 0.25;",
+      'perf: set CitySkyline renderOrder = 0.25 for Early-Z rejection'
+    );
+    code = replaceOnce(
+      code,
+      '    this.trees = treeInst;',
+      '    this.trees = treeInst;\n    this.trees.renderOrder = 0.25;',
+      'perf: set Trees renderOrder = 0.25 for Early-Z rejection'
     );
   }
 
