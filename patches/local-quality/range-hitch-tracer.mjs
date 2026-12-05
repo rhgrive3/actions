@@ -587,6 +587,107 @@ export function installHitchTracer(game, {
     gl:rec.gl || undefined, mem:rec.mem || undefined,
     events:rec.events, cause:rec.cause,
   });
+  const meshLabel = (obj) => {
+    const parts = [];
+    let cur = obj;
+    for (let d = 0; cur && d < 4; d++, cur = cur.parent) {
+      if (cur.isScene) break;
+      if (cur.name) parts.push(cur.name);
+    }
+    if (parts.length) return parts.reverse().join('/');
+    const mat = Array.isArray(obj.material) ? obj.material[0] : obj.material;
+    const matName = mat?.name || mat?.type || 'mat';
+    const geoName = obj.geometry?.name || obj.geometry?.type || 'geo';
+    return geoName + ':' + matName;
+  };
+  const inspectScene = () => {
+    const G = getWorld();
+    const activeScene = (game.showcase?.mode && game.showcase?.scene)
+      ? [game.R?.scene || G.scene, game.showcase.scene].filter(Boolean)
+      : [game.R?.scene || G.scene].filter(Boolean);
+    if (!activeScene.length) return undefined;
+    const actorRoots = new Set((G.match?.actors || []).map(a => a?.character?.root).filter(Boolean));
+    const classifyRoot = (obj) => {
+      for (let cur = obj; cur; cur = cur.parent) {
+        if (actorRoots.has(cur)) return 'characters';
+        if (cur === G.fx?.root) return 'fx';
+        if (cur === G.env?.group || cur === G.env?.sky || cur === G.env?.sea) return 'env';
+        if (cur === G.level?.group) return 'level';
+        if (cur === game.showcase?.scene) return 'showcase';
+        if (cur.name && /^(FX_|fx)/i.test(cur.name)) return 'fx';
+        if (cur.name && /prop|decor|dock|scenery|sea|sky|boat|buoy/i.test(cur.name)) return 'env_props';
+      }
+      if (obj.isSkinnedMesh) return 'characters';
+      return 'other';
+    };
+    let visibleMeshes = 0, visibleTris = 0, shadowCasters = 0, shadowTris = 0, skinnedMeshes = 0, skinnedTris = 0;
+    const byGroup = Object.create(null);
+    const items = [];
+    const seen = new Set();
+    for (const root of activeScene) {
+      const stack = [root];
+      while (stack.length) {
+        const obj = stack.pop();
+        if (!obj || obj.visible === false || seen.has(obj)) continue;
+        seen.add(obj);
+        if (obj.children?.length) {
+          for (let i = obj.children.length - 1; i >= 0; i--) stack.push(obj.children[i]);
+        }
+        if (!(obj.isMesh || obj.isInstancedMesh) || !obj.geometry) continue;
+        const g = obj.geometry;
+        const rawCount = g.index ? g.index.count : (g.attributes?.position?.count || 0);
+        const drStart = Math.max(0, g.drawRange?.start || 0);
+        const drCount = g.drawRange?.count;
+        const drEnd = Number.isFinite(drCount) ? Math.min(rawCount, drStart + Math.max(0, drCount)) : rawCount;
+        const baseTris = Math.floor(Math.max(0, drEnd - drStart) / 3);
+        const inst = obj.isInstancedMesh
+          ? Math.max(0, obj.count | 0)
+          : (g.isInstancedBufferGeometry ? Math.max(0, Number.isFinite(g.instanceCount) ? g.instanceCount : 0) : 1);
+        const tris = baseTris * inst;
+        if (tris <= 0) continue;
+        visibleMeshes++;
+        visibleTris += tris;
+        if (obj.castShadow) { shadowCasters++; shadowTris += tris; }
+        if (obj.isSkinnedMesh) { skinnedMeshes++; skinnedTris += tris; }
+        const grp = classifyRoot(obj);
+        byGroup[grp] = (byGroup[grp] || 0) + tris;
+        const mat = Array.isArray(obj.material) ? obj.material[0] : obj.material;
+        items.push({
+          name: meshLabel(obj),
+          grp,
+          tris,
+          ...(inst > 1 ? { inst, baseTris } : {}),
+          ...(obj.castShadow ? { shadow: true } : {}),
+          ...(obj.isSkinnedMesh ? { skin: true } : {}),
+          ...(obj.frustumCulled === false ? { noCull: true } : {}),
+          mat: mat?.name || mat?.type || undefined,
+        });
+      }
+    }
+    items.sort((a, b) => b.tris - a.tris);
+    const r = game.R?.renderer;
+    const comp = game.R?.composer;
+    const passes = Array.isArray(comp?.passes)
+      ? comp.passes.map(p => ({ name: p?.name || p?.constructor?.name || 'Pass', on: p?.enabled !== false }))
+      : undefined;
+    const pipeline = {
+      ...(passes ? { passes } : {}),
+      shadow: r?.shadowMap ? { on: !!r.shadowMap.enabled, auto: !!r.shadowMap.autoUpdate, size: G.env?.sun?.shadow?.mapSize?.x || undefined } : undefined,
+      rt: comp ? {
+        packed: !!game.R?._composerPacked,
+        samples: comp.renderTarget2?.samples ?? 0,
+        rt1Depth: !!comp.renderTarget1?.depthBuffer,
+      } : undefined,
+    };
+    return {
+      visibleMeshes, visibleTris,
+      shadowCasters, shadowTris,
+      skinnedMeshes, skinnedTris,
+      byGroup: Object.fromEntries(Object.entries(byGroup).sort((a, b) => b[1] - a[1])),
+      topTris: items.slice(0, 12),
+      pipeline,
+    };
+  };
   const result = {
     // Access the exact latest recorded frame without scanning or sorting the
     // rolling history on every sample. Used by the on-device A/B comparator.
@@ -633,6 +734,7 @@ export function installHitchTracer(game, {
           workP50: percent('workMs', .5), workP95: percent('workMs', .95), workP99: percent('workMs', .99),
         } : undefined,
         glPeak: (glPeak.geo || glPeak.tex || glPeak.calls || glPeak.tris) ? { ...glPeak } : undefined,
+        scene: (() => { try { return inspectScene(); } catch { return undefined; } })(),
         timeline: timeline.length ? timeline.slice(-24) : undefined,
         recentHitches:hitches.slice(-12).map(serialize),
         latest:sample.length?serialize(sample.at(-1)):null,
