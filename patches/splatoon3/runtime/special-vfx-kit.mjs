@@ -883,7 +883,7 @@ void main(){
 // A retained instanced pool. Records: { a: Float32Array(16) attribute values, t, life, follow?(rec,dt)->bool }.
 class ShapePool {
   constructor(THREE, name, geometry, cap, attrs, vert, frag, additive, uTime, extra = {}, light = {}) {
-    this.cap = cap; this.recs = []; this.free = []; this.attrs = attrs; this._emptyUploaded = false;
+    this.cap = cap; this.recs = []; this.attrs = attrs; this._emptyUploaded = false;
     const g = new THREE.InstancedBufferGeometry();
     for (const key of Object.keys(geometry.attributes)) g.setAttribute(key, geometry.attributes[key]);
     if (geometry.index) g.setIndex(geometry.index);
@@ -902,14 +902,11 @@ class ShapePool {
     const finish = record.onEnd; record.onEnd = null;
     record.follow = null;
     if (finish) finish();
-    const v = record.v;
-    if (v) {
-      record.v = null;
-      if (this.free && this.free.length < this.cap) this.free.push(v);
-    }
+    // Public records and their typed arrays may outlive this lease. Never recycle
+    // an escaped buffer or invalidate a retired handle; GC owns its lifetime.
   }
   _alloc(life, follow) {
-    const v = (this.free && this.free.pop()) || new Float32Array(16);
+    const v = new Float32Array(16);
     return { v, t: 0, life, follow, dead: false };
   }
   add(life, values, follow = null) {

@@ -31,9 +31,19 @@ test('R-PEN charges fully and spends multiple loaded shots',async()=>{
 test('brush bots flick repeatedly during close combat',async()=>{
  const f=await setup();for(const id of ['s3-brush-mini','s3-brush-normal','s3-brush-heavy']){const s=scenario(f,id,{enemy:true,moving:true});for(let i=0;i<60*5;i++)s.step();s.unsub();assert.ok(s.events.length>=3,id+' '+s.events.length);}
 });
-test('Soituber and LACT paint with short charges while regular charger uses a charged shot on own ink',async()=>{
+test('Soituber and LACT tap-paint; standard charger interleaves tap and longer paint lines on own ink',async()=>{
  const f=await setup();for(const [id,max] of [['s3-charger-keeper',.25],['s3-stringer-short',.25]]){const s=scenario(f,id);for(let i=0;i<60*4;i++)s.step();s.unsub();assert.ok(s.events.some(e=>e.charge<=max),id+' '+JSON.stringify(s.events));}
- const s=scenario(f,'charger');for(let i=0;i<60*4;i++)s.step();s.unsub();assert.ok(s.events.some(e=>e.charge>=.7),JSON.stringify(s.events));
+ const s=scenario(f,'charger');for(let i=0;i<60*4;i++)s.step();s.unsub();
+ // Dedicated charger paint AI uses 0.14 taps and a 0.34 stripe every fourth shot
+ // when ink is healthy. Allow charge quantization at 60 Hz, but detect a
+ // return to the old full-charge paint cadence or loss of the longer stripe.
+ const charges=s.events.map(e=>e.charge),detail=JSON.stringify(s.events);
+ const taps=charges.filter(c=>c>=.10&&c<=.22);
+ const stripes=charges.filter(c=>c>=.30&&c<=.45);
+ assert.ok(charges.length>=4,'expected repeated paint shots: '+detail);
+ assert.ok(taps.length>charges.length/2,'tap paint must dominate: '+detail);
+ assert.ok(stripes.length>=1,'expected an interleaved longer stripe: '+detail);
+ assert.ok(charges.every(c=>Number.isFinite(c)&&c>=0&&c<=.45),'unexpected charge during healthy turf paint: '+detail);
 });
 test('safe enemy ink invokes a bounded floor-aim attempt; visible threats take priority',async()=>{
  const f=await setup();const s=scenario(f,'shooter',{ground:2,moving:true});for(let i=0;i<60*4;i++)s.step();s.unsub();assert.ok(s.trace.some(x=>x.foot&&x.pitch<-.25&&x.pitch>-.6&&x.fire&&x.move>.7&&x.aimDist>3),JSON.stringify(s.trace.slice(0,20)));assert.ok(s.trace.some((x,i)=>i>120&&!x.foot),'attempt is bounded');

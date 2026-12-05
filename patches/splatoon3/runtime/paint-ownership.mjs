@@ -485,10 +485,11 @@ function nextVisitStamp(paint) {
 // (NaN equal to NaN). Grid, owner order and visit state are re-read on every
 // replay through the unchanged body. Drips change with dT and are never kept.
 const sameCacheValue = (a, b) => a === b || (a !== a && b !== b);
-function cellCacheSlot(paint, g, n, n2, tn, dT, settleTn, face, piece) {
+function cellCacheSlot(paint, g, n, n2, tn, dT, face, piece) {
   // Only native source stages (many small wall charts) and only once growth
   // can no longer change ray/bead/satellite shapes; drip ticks re-use them.
-  if (!paint.level?.native || tn < settleTn || dT >= 1 || !face.wall || !g.dripDur || piece.type === 3) return null;
+  if (!paint.level?.native || tn < 1.45 || !face.wall || !g.dripDur || piece.type === 3) return null;
+  if (dT >= 1) return null;
   const entryStride = g.entryStride === 8 ? 8 : 7, slot = n / entryStride;
   const byEntry = g._s3AncillaryCells || (g._s3AncillaryCells = []);
   const pieces = byEntry[slot] || (byEntry[slot] = []);
@@ -592,12 +593,6 @@ function claimAncillaryCells(paint, g, tn, dT, contract) {
     const cellArea = face.cu * face.cv;
     const mask = prepareAncillary(g, face, lu, lv, dn, sdu, sdv, sa, tn, dT, contract);
     if (!mask) continue;
-    const skipSettledNonDrip = !paint.level?.native && floorSettled;
-    if (skipSettledNonDrip) {
-      let hasDrip = false;
-      for (let k = 0; k < mask.pieces.length; k++) if (mask.pieces[k].type === 3) { hasDrip = true; break; }
-      if (!hasDrip) continue;
-    }
     // Visit only cells overlapping a piece box. Dot cores also intersect the
     // cell area between fixed samples, so include the complete half-cell extent.
     const stamp = nextVisitStamp(paint);
@@ -607,13 +602,12 @@ function claimAncillaryCells(paint, g, tn, dT, contract) {
     const yLo = -(ext > down ? ext : down);
     for (let n2 = 0; n2 < mask.pieces.length; n2++) {
       const piece = mask.pieces[n2];
-      if (skipSettledNonDrip && piece.type !== 3) continue;
       const box = pieceCellBox(mask, piece, pad);
       const bi0 = Math.max(i0, Math.ceil((box[0] + lu) / cu - 0.5)), bi1 = Math.min(i1, Math.floor((box[1] + lu) / cu - 0.5));
       const bj0 = Math.max(j0, Math.ceil((box[2] + lv) / cv - 0.5)), bj1 = Math.min(j1, Math.floor((box[3] + lv) / cv - 0.5));
       // An empty box visits no cell; skip the cache bookkeeping too.
       if (bi1 < bi0 || bj1 < bj0) continue;
-      const cache = cellCacheSlot(paint, g, n, n2, tn, dT, settleTn, face, piece);
+      const cache = cellCacheSlot(paint, g, n, n2, tn, dT, face, piece);
       const cells = cache && sameCellCacheKey(cache, face, lu, lv, ext, yLo, pad, bi0, bi1, bj0, bj1, mask, piece) ? cache.cells : null;
       if (cells) {
         for (let k = 0; k < cells.length; k++) {

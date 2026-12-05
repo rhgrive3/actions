@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {assertCurlingTrace} from './fixtures/action-traces/assert-curling.mjs';
 import {readFileSync} from 'node:fs';
 import {collectCurling,collectWave} from './fixtures/action-traces/collect.mjs';
 const reference=JSON.parse(readFileSync(new URL('./fixtures/action-traces/source-recorded.json',import.meta.url),'utf8')).traces;
@@ -11,13 +12,13 @@ test('canonical input preserves different native Curling charges and legal conta
  const short=await collectCurling({holdFrames:6,canonical:true});
  const long=await collectCurling({holdFrames:30,canonical:true});
  const hit=await collectCurling({holdFrames:30,victimAt:[0,0,8.6],canonical:true});
- assert.deepEqual(short,reference.curlingShort);assert.deepEqual(long,reference.curlingLong);assert.deepEqual(hit,reference.curlingContactBlast);
+ assertCurlingTrace(short,reference.curlingShort);assert.deepEqual(long,reference.curlingLong);assert.deepEqual(hit,reference.curlingContactBlast);
  assert.deepEqual(hit.events.filter(e=>e.kind==='hit').map(e=>[e.tick,e.id,e.damage]),[[202,'curling',20],[209,'bomb',180]]);
 });
 test('canonical native resource clocks distinguish same first wire birth on the later action',async()=>{
  const low=await collectCurling({holdFrames:60,initialInk:64.51,probeAt:420,canonical:true});
  const high=await collectCurling({holdFrames:60,initialInk:65.49,probeAt:420,canonical:true});
- assert.deepEqual(low,reference.curlingLow);assert.deepEqual(high,reference.curlingHigh);
+ assertCurlingTrace(low,reference.curlingLow);assertCurlingTrace(high,reference.curlingHigh);
  assert.deepEqual(low.wireBirth,high.wireBirth);assert.equal(low.probe.newBirth,false);assert.equal(high.probe.newBirth,true);
 });
 test('canonical cancelled sub hold stays silent while ordinary release throws',async()=>{

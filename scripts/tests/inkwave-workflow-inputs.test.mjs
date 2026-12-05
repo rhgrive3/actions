@@ -158,7 +158,10 @@ test('review-triggered native jobs and read-only checkouts retain exact source a
   const section=reviewJob(input[key],job),blocks=reviewCheckouts(section);
   for(const block of blocks){
    const changed=block.replace('          persist-credentials: false\n','');assert.notEqual(changed,block);
-   assert.throws(()=>reviewCiContracts({...input,[key]:input[key].replace(block,changed)}),key+'/'+job+' checkout credential guard');
+   // Identical checkout blocks exist in multiple Validate jobs. Mutate only
+   // the selected job, otherwise String.replace can alter an earlier lane.
+   const alteredSection=section.replace(block,changed);
+   assert.throws(()=>reviewCiContracts({...input,[key]:input[key].replace(section,alteredSection)}),key+'/'+job+' checkout credential guard');
   }
  }
  assert.throws(()=>reviewCiContracts({...input,validate:input.validate.replace('git fetch origin "$baseline_sha"','true')}),'baseline read fetch cannot be removed');

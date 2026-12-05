@@ -48,7 +48,9 @@ test('#983 timer clamping and lifecycle cleanup retain their behavior', async ()
   for (const transition of ['death', 'special', 'superjump', 'kid']) {
     const a = f.make(); a.form = 'squid';
     if (transition === 'death') a.alive = false;
-    if (transition === 'special') a.specialActive = 'storm';
+    // Storm now explicitly preserves native swim/roll form. Use a special
+    // that actually cancels native movement for this cancellation control.
+    if (transition === 'special') a.specialActive = {id:'crabTank'};
     if (transition === 'superjump') a.superJumpState = {};
     if (transition === 'kid') a.form = 'kid';
     const state = f.movementState(a), action = {armorTime: 1 / 60, time: 1};

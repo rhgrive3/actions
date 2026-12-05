@@ -212,7 +212,7 @@ export function adaptNonWasmWaste(rel, code, replaceOnce) {
   }
 
   if (rel === 'src/world/environment.js') {
-    // 1. Cache rect-set list in waterHeightAt and replace Math.hypot with Math.sqrt
+    // 1. Cache rect-set list in waterHeightAt while preserving exact Math.hypot boundary arithmetic
     const oldWater =
       '    const M = this._marinaData;\n' +
       '    for (let wi = 0, wn = M ? 2 : 1; wi < wn; wi++) for (const r of M ? (wi === 0 ? M.decks : M.wet) : this.footprint) {\n' +
@@ -241,16 +241,14 @@ export function adaptNonWasmWaste(rel, code, replaceOnce) {
       '        const r = set[ri];\n' +
       '        const qx = r.aligned ? Math.abs(x - (r.waterCx ?? (r.minX + r.maxX) / 2)) - (r.waterHx ?? (r.maxX - r.minX) / 2) : Math.abs((x - r.cx) * r.ax + (z - r.cz) * r.az) - r.hx;\n' +
       '        const qz = r.aligned ? Math.abs(z - (r.waterCz ?? (r.minZ + r.maxZ) / 2)) - (r.waterHz ?? (r.maxZ - r.minZ) / 2) : Math.abs((z - r.cz) * r.ax - (x - r.cx) * r.az) - r.hz;\n' +
-      '        const mx = qx > 0 ? qx : 0, mz = qz > 0 ? qz : 0;\n' +
-      '        const dd = Math.sqrt(mx * mx + mz * mz) + Math.min(qx > qz ? qx : qz, 0);\n' +
-      '        if (dd < d) d = dd;\n' +
+      '        const dd = Math.hypot(Math.max(qx, 0), Math.max(qz, 0)) + Math.min(Math.max(qx, qz), 0);\n' +
+      '        d = Math.min(d, dd);\n' +
       '      }\n' +
       '    }\n' +
       '    let amp = 0.035 + (0.16 - 0.035) * smooth(3, 70, d);\n' +
       '    if (M) {   // sheltered basin (matches basinK in the sea vertex shader)\n' +
       '      const b = this.bounds, qx = Math.abs(x - (b.minX + b.maxX) / 2) - (b.maxX - b.minX) / 2, qz = Math.abs(z - (b.minZ + b.maxZ) / 2) - (b.maxZ - b.minZ) / 2;\n' +
-      '      const mx = qx > 0 ? qx : 0, mz = qz > 0 ? qz : 0;\n' +
-      '      const da = Math.sqrt(mx * mx + mz * mz) + Math.min(qx > qz ? qx : qz, 0);\n' +
+      '      const da = Math.hypot(Math.max(qx, 0), Math.max(qz, 0)) + Math.min(Math.max(qx, qz), 0);\n' +
       '      amp *= 0.45 + 0.55 * smooth(60, 210, da);\n' +
       '    }';
     code = replaceOnce(code, oldWater, newWater, 'nonwasm: cache _waterRectSets and use Math.sqrt in waterHeightAt');
@@ -276,15 +274,13 @@ export function adaptNonWasmWaste(rel, code, replaceOnce) {
       '        for (let si = 0; si < sets.length; si++) for (const r of sets[si]) {\n' +
       '          const qx = r.aligned ? Math.abs(s.x - (r.waterCx ?? (r.minX + r.maxX) / 2)) - (r.waterHx ?? (r.maxX - r.minX) / 2) : Math.abs((s.x - r.cx) * r.ax + (s.z - r.cz) * r.az) - r.hx;\n' +
       '          const qz = r.aligned ? Math.abs(s.z - (r.waterCz ?? (r.minZ + r.maxZ) / 2)) - (r.waterHz ?? (r.maxZ - r.minZ) / 2) : Math.abs((s.z - r.cz) * r.ax - (s.x - r.cx) * r.az) - r.hz;\n' +
-      '          const mx = qx > 0 ? qx : 0, mz = qz > 0 ? qz : 0;\n' +
-      '          const dd = Math.sqrt(mx * mx + mz * mz) + Math.min(qx > qz ? qx : qz, 0);\n' +
-      '          if (dd < d) d = dd;\n' +
+      '          const dd = Math.hypot(Math.max(qx, 0), Math.max(qz, 0)) + Math.min(Math.max(qx, qz), 0);\n' +
+      '          d = Math.min(d, dd);\n' +
       '        }\n' +
       '        amp = 0.035 + (0.16 - 0.035) * smooth(3, 70, d);\n' +
       '        if (M) {\n' +
       '          const b = this.bounds, qx = Math.abs(s.x - (b.minX + b.maxX) / 2) - (b.maxX - b.minX) / 2, qz = Math.abs(s.z - (b.minZ + b.maxZ) / 2) - (b.maxZ - b.minZ) / 2;\n' +
-      '          const mx = qx > 0 ? qx : 0, mz = qz > 0 ? qz : 0;\n' +
-      '          amp *= 0.45 + 0.55 * smooth(60, 210, Math.sqrt(mx * mx + mz * mz) + Math.min(qx > qz ? qx : qz, 0));\n' +
+      '          amp *= 0.45 + 0.55 * smooth(60, 210, Math.hypot(Math.max(qx, 0), Math.max(qz, 0)) + Math.min(Math.max(qx, qz), 0));\n' +
       '        }\n' +
       '        m._waterAmp = amp;\n' +
       '      }\n' +
@@ -306,24 +302,14 @@ export function adaptNonWasmWaste(rel, code, replaceOnce) {
   }
 
   if (rel === 'src/game/physics.js') {
-    // Precompute ray inverse direction components outside the candidate loop
     const oldRayLoopHead =
       '    let best = maxDist, bestK = -1, bestSign = 0, bestB = -1;\n' +
       '    for (let i = 0; i < ids.length; i++) {';
-    const newRayLoopHead =
-      '    let best = maxDist, bestK = -1, bestSign = 0, bestB = -1;\n' +
-      '    const absDx0 = Math.abs(dx0), absDy0 = Math.abs(dy0), absDz0 = Math.abs(dz0);\n' +
-      '    const invDx = absDx0 < 1e-9 ? 0 : 1 / dx0, invDy = absDy0 < 1e-9 ? 0 : 1 / dy0, invDz = absDz0 < 1e-9 ? 0 : 1 / dz0;\n' +
-      '    for (let i = 0; i < ids.length; i++) {';
-    code = replaceOnce(code, oldRayLoopHead, newRayLoopHead, 'nonwasm: hoist raycast inverse direction components');
-
-    // General axis-aligned block fast path inside raycast (skips b.axes[k], 6 dot products, and per-axis divisions + early-out on tmin > best)
     const oldRayAligned =
       '      _o.x = ox; _o.y = oy; _o.z = oz;\n' +
       '      let tmin = -Infinity, tmax = Infinity, kmin = -1, smin = 0, miss = false;';
-    const newRayAligned =
-      '      if (b.aligned === true) {\n' +
-      '        let tmin = -Infinity, tmax = Infinity, kmin = -1, smin = 0, miss = false;\n' +
+    const hasWave345Ray = code.includes(oldRayAligned);
+    const rayAlignedBody =
       '        const hx = b.half.x, hy = b.half.y, hz = b.half.z;\n' +
       '        if (absDx0 < 1e-9) { if (ox < -hx || ox > hx) miss = true; }\n' +
       '        else { let t1 = (-hx - ox) * invDx, t2 = (hx - ox) * invDx, s1 = -1; if (t1 > t2) { const t = t1; t1 = t2; t2 = t; s1 = 1; } tmin = t1; kmin = 0; smin = s1; tmax = t2; if (tmin > tmax || tmin > best) miss = true; }\n' +
@@ -340,10 +326,41 @@ export function adaptNonWasmWaste(rel, code, replaceOnce) {
       '          best = tmin; bestK = kmin; bestSign = smin; bestB = b.id;\n' +
       '        }\n' +
       '        continue;\n' +
-      '      }\n' +
-      '      _o.x = ox; _o.y = oy; _o.z = oz;\n' +
-      '      let tmin = -Infinity, tmax = Infinity, kmin = -1, smin = 0, miss = false;';
-    code = replaceOnce(code, oldRayAligned, newRayAligned, 'nonwasm: fast general aligned AABB slab in raycast');
+      '      }\n';
+    // Precompute ray inverse direction components outside the candidate loop
+    const newRayLoopHead = hasWave345Ray
+      ? '    let best = maxDist, bestK = -1, bestSign = 0, bestB = -1;\n' +
+        '    const absDx0 = Math.abs(dx0), absDy0 = Math.abs(dy0), absDz0 = Math.abs(dz0);\n' +
+        '    const invDx = absDx0 < 1e-9 ? 0 : 1 / dx0, invDy = absDy0 < 1e-9 ? 0 : 1 / dy0, invDz = absDz0 < 1e-9 ? 0 : 1 / dz0;\n' +
+        '    for (let i = 0; i < ids.length; i++) {'
+      : '    let best = maxDist, bestK = -1, bestSign = 0, bestB = -1;\n' +
+        '    const absDx0 = Math.abs(dir.x), absDy0 = Math.abs(dir.y), absDz0 = Math.abs(dir.z);\n' +
+        '    const invDx = absDx0 < 1e-9 ? 0 : 1 / dir.x, invDy = absDy0 < 1e-9 ? 0 : 1 / dir.y, invDz = absDz0 < 1e-9 ? 0 : 1 / dir.z;\n' +
+        '    for (let i = 0; i < ids.length; i++) {';
+    code = replaceOnce(code, oldRayLoopHead, newRayLoopHead, 'nonwasm: hoist raycast inverse direction components');
+
+    // General axis-aligned block fast path inside raycast (skips b.axes[k], 6 dot products, and per-axis divisions + early-out on tmin > best)
+    if (hasWave345Ray) {
+      const newRayAligned =
+        '      if (b.aligned === true) {\n' +
+        '        let tmin = -Infinity, tmax = Infinity, kmin = -1, smin = 0, miss = false;\n' +
+        rayAlignedBody +
+        '      _o.x = ox; _o.y = oy; _o.z = oz;\n' +
+        '      let tmin = -Infinity, tmax = Infinity, kmin = -1, smin = 0, miss = false;';
+      code = replaceOnce(code, oldRayAligned, newRayAligned, 'nonwasm: fast general aligned AABB slab in raycast');
+    } else {
+      const oldRayAlignedRaw =
+        '      _o.copy(origin).sub(b.center);\n' +
+        '      let tmin = -Infinity, tmax = Infinity, kmin = -1, smin = 0, miss = false;';
+      const newRayAlignedRaw =
+        '      _o.copy(origin).sub(b.center);\n' +
+        '      if (b.aligned === true) {\n' +
+        '        let tmin = -Infinity, tmax = Infinity, kmin = -1, smin = 0, miss = false;\n' +
+        '        const ox = _o.x, oy = _o.y, oz = _o.z;\n' +
+        rayAlignedBody +
+        '      let tmin = -Infinity, tmax = Infinity, kmin = -1, smin = 0, miss = false;';
+      code = replaceOnce(code, oldRayAlignedRaw, newRayAlignedRaw, 'nonwasm: fast general aligned AABB slab in raycast');
+    }
   }
 
   if (rel === 'src/audio/audio.js') {

@@ -3,8 +3,8 @@ import {parse} from '../../loading-cache/vendor/acorn.mjs';
 import {adaptBuildSource} from '../../../scripts/inkwave-source-composition.mjs';
 const source=adaptBuildSource('src/main.js',fs.readFileSync(new URL('../../../inkwave-public/src/main.js',import.meta.url),'utf8'));
 const ast=parse(source,{ecmaVersion:'latest',sourceType:'module'}),methods=new Map();
-function walk(n){if(!n||typeof n!=='object')return;if(n.type==='MethodDefinition'&&['_judge','_playMusic','startMatch','startNetMatch','netMatchEnd','quitToMenu'].includes(n.key.name)){assert(!methods.has(n.key.name));methods.set(n.key.name,source.slice(n.start,n.end));}for(const v of Object.values(n))if(Array.isArray(v))v.forEach(walk);else if(v&&typeof v==='object')walk(v);}
-walk(ast);assert.equal(methods.size,6);
+function walk(n){if(!n||typeof n!=='object')return;if(n.type==='MethodDefinition'&&['_judge','_playMusic','startMatch','startNetMatch','netMatchEnd','quitToMenu','_stopLocalLoops'].includes(n.key.name)){assert(!methods.has(n.key.name));methods.set(n.key.name,source.slice(n.start,n.end));}for(const v of Object.values(n))if(Array.isArray(v))v.forEach(walk);else if(v&&typeof v==='object')walk(v);}
+walk(ast);assert.equal(methods.size,7);
 function fixture(won=true){
  let time=0,serial=0;const timers=new Map(),calls=[];
  const clock={setTimeout(fn,delay){const id=++serial;timers.set(id,{fn,at:time+delay});return id;},clearTimeout(id){timers.delete(id);},advance(ms){time+=ms;for(const [id,item] of [...timers])if(item.at<=time){timers.delete(id);item.fn();}}};

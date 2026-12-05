@@ -96,6 +96,10 @@ export function botWeakWeaponCombat(brain, G, actor, dt, move, ctx) {
   if (brain._bombAim || it.sub || wr.aimingSub) return null;
   if (!Number.isFinite(dt) || dt < 0 || !Number.isFinite(ctx.dist) || !Number.isFinite(ctx.range) || !Number.isFinite(ctx.inkFrac)) return null;
 
+  // The navigation owner has already checked floor, clearance and LOS.
+  // Do not replace its route with a weapon-specific direct approach/kite.
+  if (brain.path && brain.pi < brain.path.length && brain._combatDirectTarget !== brain.target) return null;
+  if (brain.target?.pos && Math.abs(brain.target.pos.y - actor.pos.y) >= 0.9) return null;
   let res = null;
   switch (rawFamily) {
     case 'charger':   res = applyChargerCombat(brain, G, actor, dt, move, ctx); break;

@@ -9,7 +9,7 @@ export function installRankedLiveAudioReader() {
     let live = engine.loops.has(r.handle) ? r.handle : null;
     if (!live && requestPlaying) {
       for (const request of engine._sfxReq || []) {
-        if (!request.stopped && request.name === r.name && request.o === r.options && request.o?.actor?.nid === nid) {
+        if (!request.stopped && request.name === r.name && request.handle === r.handle && request.originalOptions === r.options && request.o?.actor?.nid === nid) {
           live = request.live;
           break;
         }

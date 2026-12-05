@@ -902,7 +902,12 @@ export function applyChargerCombat(brain, G, actor, dt, move, ctx) {
     let targetCharge = tuning.fullCharge;
     let maxHold = tuning.maxHoldFar;
 
-    if (dist < tuning.panicDist) {
+    // R-PEN loads a five-round magazine only at full charge. A close target
+    // changes aim hold timing, never the magazine's charge requirement.
+    if (isPencil) {
+      targetCharge = 1;
+      if (dist < tuning.closeDist) maxHold = tuning.maxHoldClose;
+    } else if (dist < tuning.panicDist) {
       targetCharge = tuning.panicCharge;
       maxHold = tuning.maxHoldClose;
     } else if (archetype === 'bamboo' && (brain._bambooComboT || 0) > 0) {

@@ -101,7 +101,9 @@ test('idle SpritePool uploads its warm buffer once and re-uploads on active-to-i
   const pool = makePool(calls);
   const updateCounts = [pool.aPos, pool.aDir, pool.aCol, pool.aPar].map(a => {
     const tracker = { count: 0 };
-    a.addUpdateRange = () => { tracker.count++; };
+    // Production coalesces ranges in-place and signals a GPU upload through needsUpdate.
+    let dirty = a.needsUpdate;
+    Object.defineProperty(a,'needsUpdate',{get(){return dirty;},set(value){dirty=value;if(value===true)tracker.count++;}});
     return tracker;
   });
   pool.update(1 / 60);

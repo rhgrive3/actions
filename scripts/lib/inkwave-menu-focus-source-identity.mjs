@@ -7,6 +7,9 @@ export const HISTORICAL_MENU_INSTALLER_SHA256='c5991f05eaa7b8b81ca43f36d9278237e
 export const ICON_MENU_INSTALLER_SHA256='43c46f4e81cd6f73c27d7c8ba4dc6507561c638b48ef379c341dd4fd88d6e6ac';
 export const SQUIDROLL_MENU_INSTALLER_SHA256='897584395e2e3e070e5d499d1e579c7fd2eb0b5e833e96bff874602a5435aea8';
 export const THROW_PREDICTION_MENU_INSTALLER_SHA256='3628cf5e2435cbd6b28d7f011f1e7d551594cc3a0198b351367203423bdd1966';
+// Exact successor removes only the redundant, already guarded charger install.
+export const DEDUPLICATED_CHARGER_MENU_INSTALLER_SHA256='ce1124f81097b21af94e3e28fc1133e3b5b0b33a5c8a705043355217a12d5b11';
+export const isThrowPredictionMenuInstallerHash=hash=>hash===THROW_PREDICTION_MENU_INSTALLER_SHA256||hash===DEDUPLICATED_CHARGER_MENU_INSTALLER_SHA256;
 export const MENU_ICON_INPUT_SHA256=Object.freeze({
  'patch/runtime/ui-kit-icons.mjs':'d4196644a1867263f6ba22814d7d0174426ec838031c5b3df51e6360d47e2e08',
  'patch/runtime/ui-sub-icons.mjs':'0fe024784718d29fcc552a9f981b4eb78e359cfd4eb6a49e273da4a212978e2d',
@@ -169,6 +172,20 @@ export function restoreThrowPredictionMenuInstaller(source,frozenSquidroll){
  for(const [before,after] of [...mainSelfOcclusionChanges].reverse())source=once(source,after,before);
  assertSquidrollInstaller(source,frozenSquidroll);return source;
 }
+const chargerInstallBefore='  installSelfOcclusion(api);\n  installChargerSurface(api);\n';
+const chargerInstallAfter='  installSelfOcclusion(api);\n';
+export function projectDeduplicatedChargerMenuInstaller(source){
+ assert.equal(hash(source),THROW_PREDICTION_MENU_INSTALLER_SHA256,'Reviewed throw prediction menu installer epoch');
+ const next=once(source,chargerInstallBefore,chargerInstallAfter);
+ assert.equal(hash(next),DEDUPLICATED_CHARGER_MENU_INSTALLER_SHA256,'Reviewed single charger installer epoch');
+ return next;
+}
+export function restoreDeduplicatedChargerMenuInstaller(source){
+ assert.equal(hash(source),DEDUPLICATED_CHARGER_MENU_INSTALLER_SHA256,'Reviewed single charger installer epoch');
+ const prior=once(source,chargerInstallAfter,chargerInstallBefore);
+ assert.equal(hash(prior),THROW_PREDICTION_MENU_INSTALLER_SHA256,'Complete previous throw prediction installer epoch');
+ return prior;
+}
 export function verifyMenuInstallerSourceIdentity(source,manifestDigest,historicalDigest,frozen,iconInputs={},frozenIcon,frozenSquidroll){
  assert.equal(historicalDigest,HISTORICAL_MENU_INSTALLER_SHA256,'Original menu installer pin');
  assert.equal(hash(frozen),HISTORICAL_MENU_INSTALLER_SHA256,'Frozen menu installer epoch');
@@ -183,8 +200,9 @@ export function verifyMenuInstallerSourceIdentity(source,manifestDigest,historic
   restoreReviewedMenuInstaller(source,frozen);epoch='catalogue-kit-icons';
  }else{
   let squidrollInstaller=source;
-  if(observed===THROW_PREDICTION_MENU_INSTALLER_SHA256){
-   squidrollInstaller=restoreThrowPredictionMenuInstaller(source,frozenSquidroll);
+  if(isThrowPredictionMenuInstallerHash(observed)){
+   const prior=observed===DEDUPLICATED_CHARGER_MENU_INSTALLER_SHA256?restoreDeduplicatedChargerMenuInstaller(source):source;
+   squidrollInstaller=restoreThrowPredictionMenuInstaller(prior,frozenSquidroll);
    epoch='catalogue-kit-icons-squidroll-effects-and-throw-prediction';
   }else{
    assert.equal(observed,SQUIDROLL_MENU_INSTALLER_SHA256,'Reviewed Squid Roll menu installer epoch');
@@ -203,7 +221,7 @@ export function verifyMenuInstallerSourceIdentity(source,manifestDigest,historic
   iconHashes[key]=actual;
  }
  const effectHashes={};
- if(observed===SQUIDROLL_MENU_INSTALLER_SHA256||observed===THROW_PREDICTION_MENU_INSTALLER_SHA256)for(const [key,expected] of Object.entries(SQUIDROLL_MENU_INPUT_SHA256)){
+ if(observed===SQUIDROLL_MENU_INSTALLER_SHA256||isThrowPredictionMenuInstallerHash(observed))for(const [key,expected] of Object.entries(SQUIDROLL_MENU_INPUT_SHA256)){
   const input=iconInputs[key];
   assert.ok(input&&typeof input.source==='string','Required Squid Roll effect source: '+key);
   const actual=hash(input.source);
@@ -218,7 +236,7 @@ export function verifyMenuInstallerSourceIdentity(source,manifestDigest,historic
   effectHashes[key]=actual;
  }
  const predictionHashes={};
- if(observed===THROW_PREDICTION_MENU_INSTALLER_SHA256)for(const [key,expected] of Object.entries(THROW_PREDICTION_MENU_INPUT_SHA256)){
+ if(isThrowPredictionMenuInstallerHash(observed))for(const [key,expected] of Object.entries(THROW_PREDICTION_MENU_INPUT_SHA256)){
   const input=iconInputs[key];
   assert.ok(input&&typeof input.source==='string','Required throw prediction source: '+key);
   const actual=hash(input.source);

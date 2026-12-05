@@ -45,7 +45,8 @@ test('each reviewed menu owner site is exact once; drop, duplicate and semantic 
 const oldInstaller=fs.readFileSync(new URL('../fixtures/inkwave-menu-installer-before-icons-1915.mjs.txt',import.meta.url),'utf8');
 const iconInstaller=fs.readFileSync(new URL('../fixtures/inkwave-menu-installer-before-squidroll-20261029.mjs.txt',import.meta.url),'utf8');
 const squidrollInstaller=fs.readFileSync(new URL('../fixtures/inkwave-menu-installer-before-throw-prediction-20261031.mjs.txt',import.meta.url),'utf8');
-const throwPredictionInstaller=fs.readFileSync(new URL('../../patches/splatoon3/runtime/install.mjs',import.meta.url),'utf8');
+const currentInstaller=fs.readFileSync(new URL('../../patches/splatoon3/runtime/install.mjs',import.meta.url),'utf8');
+const throwPredictionInstaller=identity.restoreDeduplicatedChargerMenuInstaller(currentInstaller);
 const iconInputs=Object.fromEntries(Object.entries(MENU_ICON_INPUT_SHA256).map(([key,digest])=>{
  const file=key.replace(/^patch\//,'../../patches/splatoon3/');
  return [key,{source:fs.readFileSync(new URL(file,import.meta.url),'utf8'),manifestDigest:digest}];
@@ -144,6 +145,19 @@ test('throw prediction is an exact reversible successor without relabelling any 
  assert.deepEqual(verified.predictionInputs,THROW_PREDICTION_MENU_INPUT_SHA256);
  assert.deepEqual(verifyMenuInstallerSourceIdentity(squidrollInstaller,hash(squidrollInstaller),HISTORICAL_MENU_INSTALLER_SHA256,oldInstaller,{...iconInputs,...squidrollInputs},iconInstaller).predictionInputs,{});
 });
+test('single charger install is a sealed exact successor and keeps all previous identity guards',()=>{
+ assert.equal(hash(currentInstaller),identity.DEDUPLICATED_CHARGER_MENU_INSTALLER_SHA256);
+ assert.equal(identity.projectDeduplicatedChargerMenuInstaller(throwPredictionInstaller),currentInstaller);
+ assert.equal(identity.restoreDeduplicatedChargerMenuInstaller(currentInstaller),throwPredictionInstaller);
+ assert.equal(currentInstaller.split('  installChargerSurface(api);\n').length,2);
+ assert.throws(()=>identity.restoreDeduplicatedChargerMenuInstaller(currentInstaller+'\n'),/Reviewed single charger installer epoch/);
+ assert.throws(()=>identity.projectDeduplicatedChargerMenuInstaller(throwPredictionInstaller+'\n'),/Reviewed throw prediction menu installer epoch/);
+ assert.deepEqual(verifyThrow(currentInstaller).predictionInputs,THROW_PREDICTION_MENU_INPUT_SHA256);
+ for(const key of Object.keys(allInputs)){
+  const missing={...allInputs};delete missing[key];
+  assert.throws(()=>verifyThrow(currentInstaller,missing),/Required (menu icon|Squid Roll effect|throw prediction) source/);
+ }
+});
 test('throw prediction import, call order, complete predecessor and manifest cannot be weakened',()=>{
  for(const anchor of ["import { installThrowPrediction } from './throw-prediction.mjs';\n",'  installThrowPrediction(api);\n']){
   assert.equal(throwPredictionInstaller.split(anchor).length,2);
@@ -187,7 +201,7 @@ test('actual browser-checker preflight loads the new predecessor and selects eve
  const preflight=checker.slice(start,end).replaceAll('import.meta.url','scriptURL')+'\n({menuInstallerEpoch,files});';
  const pins=JSON.parse(fs.readFileSync(new URL('../inkwave-menu-focus-pins.json',import.meta.url)));
  const files={...pins.inputs,...MENU_ICON_INPUT_SHA256,...SQUIDROLL_MENU_INPUT_SHA256,...THROW_PREDICTION_MENU_INPUT_SHA256,
-  'patch/runtime/menu-layout.mjs':CURRENT_MENU_LAYOUT_SHA256,'patch/runtime/install.mjs':THROW_PREDICTION_MENU_INSTALLER_SHA256};
+  'patch/runtime/menu-layout.mjs':CURRENT_MENU_LAYOUT_SHA256,'patch/runtime/install.mjs':identity.DEDUPLICATED_CHARGER_MENU_INSTALLER_SHA256};
  const run=files=>vm.runInNewContext(preflight,{...identity,fs,path,hash,pins,manifest:{files},repo,scriptURL,URL,assert});
  const receipt=run(files);
  assert.equal(receipt.menuInstallerEpoch.epoch,'catalogue-kit-icons-squidroll-effects-and-throw-prediction');

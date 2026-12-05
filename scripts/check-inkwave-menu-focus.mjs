@@ -8,7 +8,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { createResponsiveAssetServer } from './lib/inkwave-responsive-server.mjs';
 import { clippingVisibility } from './check-inkwave-landscape-fixes.mjs';
-import { ICON_MENU_INSTALLER_SHA256, SQUIDROLL_MENU_INSTALLER_SHA256, THROW_PREDICTION_MENU_INSTALLER_SHA256, MENU_ICON_INPUT_SHA256, SQUIDROLL_MENU_INPUT_SHA256, THROW_PREDICTION_MENU_INPUT_SHA256, verifyMenuInstallerSourceIdentity, verifyMenuLayoutSourceIdentity } from './lib/inkwave-menu-focus-source-identity.mjs';
+import { ICON_MENU_INSTALLER_SHA256, SQUIDROLL_MENU_INSTALLER_SHA256, isThrowPredictionMenuInstallerHash, MENU_ICON_INPUT_SHA256, SQUIDROLL_MENU_INPUT_SHA256, THROW_PREDICTION_MENU_INPUT_SHA256, verifyMenuInstallerSourceIdentity, verifyMenuLayoutSourceIdentity } from './lib/inkwave-menu-focus-source-identity.mjs';
 const repo = fileURLToPath(new URL('../', import.meta.url));
 const arg = name => { const i = process.argv.indexOf(name); return i < 0 ? null : process.argv[i + 1]; };
 const source = path.resolve(arg('--source') || path.join(repo, '.built-site/_site'));
@@ -24,7 +24,7 @@ const menuLayoutEpoch=verifyMenuLayoutSourceIdentity(fs.readFileSync(path.join(r
 const installerSource=fs.readFileSync(path.join(repo,'patches/splatoon3/runtime/install.mjs'),'utf8');
 const frozenInstaller=fs.readFileSync(new URL('./fixtures/inkwave-menu-installer-before-icons-1915.mjs.txt',import.meta.url),'utf8');
 const installerHash=hash(installerSource),iconInputs={};
-const hasThrowPrediction=installerHash===THROW_PREDICTION_MENU_INSTALLER_SHA256;
+const hasThrowPrediction=isThrowPredictionMenuInstallerHash(installerHash);
 const hasSquidroll=hasThrowPrediction||installerHash===SQUIDROLL_MENU_INSTALLER_SHA256;
 const frozenIconInstaller=hasSquidroll?fs.readFileSync(new URL('./fixtures/inkwave-menu-installer-before-squidroll-20261029.mjs.txt',import.meta.url),'utf8'):undefined;
 const frozenSquidrollInstaller=hasThrowPrediction?fs.readFileSync(new URL('./fixtures/inkwave-menu-installer-before-throw-prediction-20261031.mjs.txt',import.meta.url),'utf8'):undefined;

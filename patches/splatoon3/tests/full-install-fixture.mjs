@@ -49,5 +49,12 @@ export async function boot({ blocks = [] } = {}) {
   const close = () => { for (const a of G.actors) a.character.dispose(); G.projectiles.clear(); };
   // Replace the static boxes without re-booting the VM (the ground plane stays).
   const setBlocks = extra => { G.level = buildLevel(extra); G.physics = new Physics(G.level); };
-  return { ...api, profile, make, tick, close, setBlocks };
+  const originalRandom = vm.runInContext('Math.random', context);
+  function setRandom(random) {
+    context.__inkwaveTestRandom = random;
+    vm.runInContext('Math.random = globalThis.__inkwaveTestRandom', context);
+    delete context.__inkwaveTestRandom;
+  }
+  function restoreRandom() { setRandom(originalRandom); }
+  return { ...api, profile, make, tick, close, setBlocks, context, setRandom, restoreRandom };
 }

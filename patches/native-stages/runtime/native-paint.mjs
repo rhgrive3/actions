@@ -49,8 +49,8 @@ const CONTACT_PLANE = .05;
 // FACE_LOCK_PLANE matches the 0.12 m below-plane gate of unlocked splats, so a
 // deck plate overlapping the struck floor by a small step still takes the ink.
 const FACE_LOCK_COS = .999, FACE_LOCK_PLANE = .12;
-export function nativeFaceLockFace(level, faceId) {
- if (!level?.faces || !Number.isInteger(faceId) || faceId < 0) return null;
+export function nativeFaceLockFace(level, faceId, kind) {
+ if (!level?.faces || !Number.isInteger(faceId) || faceId < 0 || kind === 'blast') return null;
  return level.faces[faceId] || null;
 }
 export function nativeFaceLockCoplanar(reference, face, at = null) {

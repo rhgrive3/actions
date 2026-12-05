@@ -3,6 +3,10 @@ import vm from 'node:vm';
 import {geometryFixture} from './geometry-build-fixture.mjs';
 import {baseline,raw,composed,declaration,restore,sameGeometry,directWorldBaseline} from './queue-visual-world-20261031.helper.mjs';
 import {adaptQueueVisualWorld20261031} from '../queue-visual-world-20261031-adapter.mjs';
+import {adaptAuditFixes20261122} from '../audit-fixes-20261122-adapter.mjs';
+import {adaptNonWasmWaste} from '../nonwasm-waste-adapter.mjs';
+import {adaptBuildSource} from '../../../scripts/inkwave-source-composition.mjs';
+import {replaceOnce} from '../adapter.mjs';
 const same=(a,b,expanded=false)=>{
  const x=expanded&&a.index?a.toNonIndexed():a,y=expanded&&b.index?b.toNonIndexed():b;
  assert.deepEqual(Object.keys(x.attributes),Object.keys(y.attributes));
@@ -20,6 +24,8 @@ test('final pass composes each affected module once and preserves direct-source 
  assert.equal(baseline.main,'4423b1ea47a5be387991f3de9a70f900fb4d1b26');
  for(const rel of Object.keys(baseline.modules)){
   const before=composed(rel,true),after=composed(rel);new vm.SourceTextModule(after);
+  const final=adaptBuildSource(rel,raw(rel));
+  assert.equal(adaptNonWasmWaste(rel,adaptAuditFixes20261122(rel,after,replaceOnce),replaceOnce),final,'all later owners retain exact production bytes: '+rel);
   if(directWorldBaseline.modules[rel]){
    assert.equal(after,raw(rel),'migrated owner is authored directly: '+rel);
    assert.equal(adaptQueueVisualWorld20261031(rel,before),before,'adapter no longer rewrites even old direct source: '+rel);

@@ -66,8 +66,8 @@ test('Sparkles and InkTrail forward spans preserve matrix uploads through expira
  for(const cls of ['Sparkles','InkTrail'])for(const hz of [30,60,120]){
   const bind=()=>({_m4:new T.Matrix4(),ZERO_M:new T.Matrix4().makeScale(0,0,0),_q:new T.Quaternion(),_v:new T.Vector3(),_s:new T.Vector3(),UPV:new T.Vector3(0,1,0),eOut3:t=>1-(1-clamp(t))**3,eInOut:t=>{t=clamp(t);return t*t*t*(t*(t*6-15)+10);}});
   const a=compile(old[cls+'.update'],'update',bind()),b=method('src/game/showcase.js',cls,'update',bind());
-  function state(){const rows=[],mesh={count:0,instanceMatrix:{needsUpdate:false},setMatrixAt(i,m){rows.push([i,...m.elements]);}};return{rows,N:8,_iwFxIdle:false,mesh,P:Float32Array.from({length:24},(_,i)=>i/7),A:Float32Array.from([0,1,0,.2,0,9,0,0]),L:Float32Array.from([.1,.5,.3,.4,.7,1,.8,1.2]),S:new Float32Array(8).fill(.4),Y:new Float32Array(8).fill(.7),W:new Float32Array(8).fill(.3),Ln:new Float32Array(8).fill(.2)};}
-  const x=state(),y=state();for(let i=0;i<hz*2;i++){a.call(x,1/hz);b.call(y,1/hz);assert.equal(y.mesh.count,x.mesh.count);assert.deepEqual(y.rows,x.rows);assert.deepEqual(y.A,x.A);x.rows.length=y.rows.length=0;}
+  function state(){const rows=[],mesh={count:0,visible:false,_iwRange:{start:0,count:0},instanceMatrix:{needsUpdate:false,updateRanges:[]},setMatrixAt(i,m){rows.push([i,...m.elements]);}};return{rows,N:8,_iwFxIdle:false,mesh,P:Float32Array.from({length:24},(_,i)=>i/7),A:Float32Array.from([0,1,0,.2,0,9,0,0]),L:Float32Array.from([.1,.5,.3,.4,.7,1,.8,1.2]),S:new Float32Array(8).fill(.4),Y:new Float32Array(8).fill(.7),W:new Float32Array(8).fill(.3),Ln:new Float32Array(8).fill(.2)};}
+  const x=state(),y=state();for(let i=0;i<hz*2;i++){a.call(x,1/hz);b.call(y,1/hz);assert.equal(y.mesh.count,x.mesh.count);assert.deepEqual(y.rows,x.rows);assert.deepEqual(y.A,x.A);assert.equal(y.mesh.visible,y.mesh.count>0);if(y.mesh.count>0)assert.deepEqual(y.mesh.instanceMatrix.updateRanges,[{start:0,count:y.mesh.count*16}]);x.rows.length=y.rows.length=0;}
   assert.equal(y._iwFxIdle,true);
  }
 });

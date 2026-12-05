@@ -145,6 +145,9 @@ export function adaptIssue461Source(rel, code) {
         if (rec.live) { rec.live.stop(fade); rec.live = null; }
       },
     };
+    // Keep the public request identity separate from the mutable options snapshot.
+    rec.handle = h;
+    rec.originalOptions = o;
     this._sfxReq.add(rec);
     this._activateSfxReq(rec);
     return h;
