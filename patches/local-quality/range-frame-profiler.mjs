@@ -69,10 +69,11 @@ export function buildCompactProfilerReport(raw, shooterAB = null) {
   const ab = shooterAB || raw?.shooterAB;
   const pacing = raw?.pacing || raw?.trace?.pacing || undefined;
   const glPeak = raw?.glPeak || raw?.trace?.glPeak || undefined;
+  const scene = raw?.scene || raw?.trace?.scene || undefined;
   const timeline = raw?.timeline || raw?.trace?.timeline || undefined;
   const out = {
     v:1, schema:"inkwave-v1",
-    gpu, pacing, glPeak, frames:frameStats,
+    gpu, pacing, glPeak, scene, frames:frameStats,
     latest:latest ? compactFrame(latest) : undefined,
     hitches:chosen.map(compactFrame),
     timeline:timeline?.length ? timeline.slice(-24) : undefined,
