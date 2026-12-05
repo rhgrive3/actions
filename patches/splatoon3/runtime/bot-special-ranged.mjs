@@ -119,6 +119,7 @@ function inputsOff(c) {
 function resetActivationMemory(m) {
   m.rangedLockTime=0;m.rangedLockTarget=null;
   m.rangedCrabRolling=false;m.rangedCrabRollHold=0;
+  m.inkVacExhaleLost=0;
 }
 function ownState(c) {
   if(c.special==='trizooka')return trizookaState(c.actor)||c.state;
@@ -423,9 +424,31 @@ export function driveRangedSpecial(c) {
     if(s.phase==='exhale'){
       // Preserve the held level while target/aim is lost: a release would fire.
       it.fire=!!s.fireHeld;
-      if(enemy&&c.distance<=32&&Math.abs(c.height)<=12&&aimed(c,.13)&&(s.t||0)>=20/60)it.fire=!s.fireHeld;
-      if(enemy)keepDistance(c,8,22);else roam(c,.75);
+      if(enemy){
+        m.inkVacExhaleLost=0;
+        if(c.distance<=32&&Math.abs(c.height)<=12&&aimed(c,.13)&&(s.t||0)>=20/60)it.fire=!s.fireHeld;
+        keepDistance(c,8,22);
+      }else{
+        m.inkVacExhaleLost=(Number.isFinite(m.inkVacExhaleLost)?m.inkVacExhaleLost:0)+(Number.isFinite(c.dt)&&c.dt>0?c.dt:0);
+        roam(c,.75);
+        if(m.inkVacExhaleLost>=1&&(s.t||0)>=20/60){
+          const seen=recentSighting(c,5);
+          const navGoal=!(c.brain?.target&&!c.visible)?c.world?.nav?.nodes?.[c.brain?.goal]:null;
+          let fallbackPt=null;
+          if(seen&&Math.hypot(seen.x-actor.pos.x,seen.z-actor.pos.z)>.5)fallbackPt=seen;
+          else if(finitePoint(navGoal)&&Math.hypot(navGoal.x-actor.pos.x,navGoal.z-actor.pos.z)>.5)fallbackPt=navGoal;
+          else{
+            const yaw=Number.isFinite(actor.aimYaw)?actor.aimYaw:(Number.isFinite(actor.yaw)?actor.yaw:0);
+            const fb=(m.rangedInkVacFallback ||= {x:0,y:0,z:0});
+            fb.x=actor.pos.x+Math.sin(yaw)*12;fb.y=actor.pos.y;fb.z=actor.pos.z+Math.cos(yaw)*12;
+            fallbackPt=fb;
+          }
+          aim(c,fallbackPt,.4);
+          if(aimed(c,.22))it.fire=!s.fireHeld;
+        }
+      }
     }else{
+      m.inkVacExhaleLost=0;
       const keepInhale=(!!enemy&&c.distance<=30&&Math.abs(c.height)<=10)||(!!flicker&&flickerDist<=30&&flickerHeight<=10);
       it.fire=keepInhale;
       if(enemy)keepDistance(c,7,18);
@@ -441,14 +464,21 @@ export function driveRangedSpecial(c) {
       if(roam(c,.8))it.fire=paintAhead(c);
       return true;
     }
-    if(c.special==='trizooka'){roam(c,.8);return true;}
+    if(c.special==='trizooka'){
+      if(actor.grounded&&actor.groundTeam===1&&!actor.climbing){
+        it.squid=true;
+        if(roam(c,.8))return true;
+        it.squid=false;
+      }
+      roam(c,.8);return true;
+    }
     if(c.special==='inkjet'&&finitePoint(s.origin))flyToward(c,s.origin,.65);
     else if(c.special==='zipcaster'&&s.phase==='ready'){
       // Entering swim cancels a held native charge; releasing ZR in kid form
       // would fire at the last aim after recognition has already been lost.
       it.squid=true;
       if(finitePoint(s.origin)){
-        if(!c.moveToward?.(s.origin,.65)&&!roam(c,.65))stop(c);
+        if(!roam(c,1)&&!c.moveToward?.(s.origin,.65))stop(c);
       }else stop(c);
     }
     else stop(c);
@@ -501,14 +531,25 @@ export function driveRangedSpecial(c) {
       keepDistance(c,Math.min(6,mainRange(c)*.45),mainRange(c)*.9);
       // The native main policy owns charge/release cycles (Stringer/Splatana,
       // Charger and Splatling); a permanent hold never fires release weapons.
-      it.fire=!!c.normalIntent?.fire&&aimed(c,.14);return true;
+      it.fire=!!c.normalIntent?.fire&&aimed(c,.2);return true;
     }
+    const canSwimClose=!!(actor.grounded&&actor.groundTeam===1&&!actor.climbing&&!actor.weaponRunner?.charging&&!actor.weaponRunner?.streaming);
     if((s.inkFuel??150)<15||(s.t||0)<(s.nextHookAt||0)){
+      if(canSwimClose){
+        it.squid=true;
+        if(c.moveToward?.(enemy.pos,.75)||strafe(c,enemy.pos,.65))return true;
+        it.squid=false;
+      }
       if(!c.moveToward?.(enemy.pos,.75)&&!strafe(c,enemy.pos,.65))stop(c);
       return true;
     }
     const point=hookPoint(c);
     if(!point){
+      if(canSwimClose){
+        it.squid=true;
+        if(c.moveToward?.(enemy.pos,.75)||strafe(c,enemy.pos,.65))return true;
+        it.squid=false;
+      }
       if(!c.moveToward?.(enemy.pos,.75)&&!strafe(c,enemy.pos,.65))stop(c);
       return true;
     }
