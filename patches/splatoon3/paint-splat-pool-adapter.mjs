@@ -38,7 +38,7 @@ const SPLAT_ENTRY_POOL_MAX_FACES = ${ENTRY_POOL_MAX_FACES};`, 'splat pool bounds
     const pool = this._splatGrowthPool;
     if (pool?.length) { this._splatPoolStats.growthRecordsReused++; return pool.pop(); }
     this._splatPoolStats.growthRecordsCreated++;
-    return { entries: null, R: 0, team: 0, seed: 0, kind: 0, age: 0, dur: 0, dripDur: 0, cx: 0, cy: 0, cz: 0, paintOwner: null, paintCreditMode: 0, paintOrder: 0, netOrderId: 0 };
+    return { entries: null, R: 0, team: 0, seed: 0, kind: 0, age: 0, dur: 0, dripDur: 0, cx: 0, cy: 0, cz: 0, sAmt: 0, paintOwner: null, paintCreditMode: 0, paintOrder: 0, netOrderId: 0 };
   }
 
   _retainSplatGrowth(g) {
@@ -64,7 +64,7 @@ const SPLAT_ENTRY_POOL_MAX_FACES = ${ENTRY_POOL_MAX_FACES};`, 'splat pool bounds
     }
     this._releaseSplatEntries(g.entries);
     g.entries = null;
-    g.R = g.team = g.seed = g.kind = g.age = g.dur = g.dripDur = g.cx = g.cy = g.cz = 0;
+    g.R = g.team = g.seed = g.kind = g.age = g.dur = g.dripDur = g.cx = g.cy = g.cz = g.sAmt = 0;
     g.paintOwner = null; g.paintCreditMode = 0; g.paintOrder = 0; g.netOrderId = 0;
     // A released lease cannot retain face/cell graphs or a preceding stamp's completion state.
     g._s3AncillaryCells = g._s3AncillaryTemplate = g._s3AncillaryTemplates = g._s3Wobble = g._s3SettledAncillary = null;
@@ -103,6 +103,12 @@ const SPLAT_ENTRY_POOL_MAX_FACES = ${ENTRY_POOL_MAX_FACES};`, 'splat pool bounds
     'splat entry lease');
 
   code = replaceOnce(code,
+    '          const rs = (g.R * (g.dripDur ? DRIP_REACH : REACH[g.kind]) + radius * REACH[kind]);',
+    '          const gReach = REACH[g.kind] + 1.4 * Math.max(0, g.sAmt || 0);\n' +
+    '          const rs = (g.R * (g.dripDur ? Math.max(DRIP_REACH, gReach) : gReach) + radius * (REACH[kind] + 1.4 * Math.max(0, Number.isFinite(sAmt) ? sAmt : 0)));',
+    'include stretch extent in opposing-growth flush radius');
+
+  code = replaceOnce(code,
     '          if (dx * dx + dy * dy + dz * dz < rs * rs) { this._emitGrowth(g, 3, 1, false); this.growing.splice(i, 1); }',
     '          if (dx * dx + dy * dy + dz * dz < rs * rs) { this._emitGrowth(g, 3, 1, false); this.growing.splice(i, 1); this._releaseSplatGrowth(g); }',
     'release forced older growth');
@@ -122,7 +128,8 @@ const SPLAT_ENTRY_POOL_MAX_FACES = ${ENTRY_POOL_MAX_FACES};`, 'splat pool bounds
       g.cx = center.x; g.cy = center.y; g.cz = center.z;
       g.paintOwner = this._paintOwnerContext?.owner || null;
       g.paintCreditMode = this._paintOwnerContext?.mode || 0;
-      g.paintOrder = this._paintCurrentOrder || 0;`, 'reuse growth record');
+      g.paintOrder = this._paintCurrentOrder || 0;
+      g.sAmt = Math.max(0, Number.isFinite(sAmt) ? sAmt : 0);`, 'reuse growth record');
 
   code = replaceOnce(code,
     '      if (opts.instant) this._emitGrowth(g, 3, 1, false);\n      else this.growing.push(g);',

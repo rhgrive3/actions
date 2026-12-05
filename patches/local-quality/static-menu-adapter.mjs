@@ -73,6 +73,10 @@ export function adaptStaticMenuArt(rel, code, replaceOnce) {
       "    if (s === 'loadout') this.showcase.showLoadout(this.profile.weapon || 'shooter', G.teamColors[0], this.profile.style, G.teamColors[1]);",
       "    if (s === 'loadout') this.showcase.hide();",
       'weapon screen no longer constructs an invisible showcase stage');
+    code = replaceOnce(code,
+      "if (self.menus?.current === 'loadout') self.showcase.showLoadout(weapon, G.teamColors[0], self.profile.style, G.teamColors[1]);",
+      "if (self.menus?.current === 'loadout') self.showcase.hide();",
+      'weapon equip on static loadout screen no longer constructs an invisible showcase stage');
     // Returning from a battle enters fully opaque art. Do not allocate eight
     // never-drawn bot rigs just to idle behind it; restore the full demo only
     // if the player actually opens the animated title screen.

@@ -26,6 +26,48 @@ export function adaptTouchMenuContextStability(rel, code, replaceOnce) {
     );
   }
 
+  if (rel === 'src/world/texlib.js') {
+    code = replaceOnce(
+      code,
+      '    dispose() { this.disposed = true; out.dispose(); },\n  };',
+      '    rebake() {\n      if (this.disposed) return;\n' +
+      '      const rGeo = new THREE.BufferGeometry();\n' +
+      "      rGeo.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 3, -1, 0, -1, 3, 0], 3));\n" +
+      '      const rCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);\n' +
+      '      const rUniforms = {\n' +
+      '        uRes: { value: new THREE.Vector2(size, size) }, uScale: { value: 1 }, uMat: { value: 0 }, uOne: { value: 1 },\n' +
+      '        uHRange: { value: new THREE.Vector2() }, uAO: { value: 0.5 },\n' +
+      '      };\n' +
+      '      const rProgs = groups.map((list) => {\n' +
+      '        const fns = list.map(([m, i]) => `void prep${i}(${PREP_SIG}) {\\n  ${m.prep}\\n}\\nvoid surf${i}(${SURF_SIG}) {${m.surf}\\n}`).join(\'\\n\');\n' +
+      "        const sw = (fn, args) => list.map(([, i], k) => `${k ? 'else ' : ''}if (uMat == ${i}) ${fn}${i}(${args});`).join('\\n  ');\n" +
+      "        return raw(GEN_COMMON + fns + GEN_MAIN.replace('PREP_SWITCH', sw('prep', 'uv, P, f, w')).replace('SURF_SWITCH', sw('surf', 'uv, P, n, c, s')), rUniforms);\n" +
+      '      });\n' +
+      '      const rScene = new THREE.Scene();\n' +
+      '      const rQuads = rProgs.map((p) => { const q = new THREE.Mesh(rGeo, p); q.frustumCulled = false; rScene.add(q); return q; });\n' +
+      '      const pRT = renderer.getRenderTarget(), pAuto = renderer.autoClear, pXR = renderer.xr.enabled;\n' +
+      '      try {\n' +
+      '        renderer.autoClear = false; renderer.xr.enabled = false;\n' +
+      '        renderer.initRenderTarget(out);\n' +
+      '        for (const t of out.textures) t.generateMipmaps = false;\n' +
+      '        for (let i = 0; i < L; i++) {\n' +
+      '          const m = activeMaterials[i];\n' +
+      '          rQuads.forEach((q, k) => { q.visible = k === groupOf.get(i); });\n' +
+      '          rUniforms.uMat.value = i; rUniforms.uScale.value = m.scale;\n' +
+      '          rUniforms.uHRange.value.set(m.hr[0], m.hr[1]); rUniforms.uAO.value = m.ao;\n' +
+      '          if (i === L - 1) for (const t of out.textures) t.generateMipmaps = true;\n' +
+      '          renderer.setRenderTarget(out, i); renderer.render(rScene, rCam);\n' +
+      '        }\n' +
+      '      } finally {\n' +
+      '        renderer.setRenderTarget(pRT); renderer.autoClear = pAuto; renderer.xr.enabled = pXR;\n' +
+      '        rProgs.forEach((p) => p.dispose()); rGeo.dispose();\n' +
+      '      }\n' +
+      '    },\n' +
+      '    dispose() { this.disposed = true; out.dispose(); },\n  };',
+      'touch-menu-stability: expose texlib.rebake() for non-battle WebGL context restoration'
+    );
+  }
+
   if (rel === 'src/core/renderer.js') {
     const oldRecovery =
       '  _onContextLost(event) {\n' +
@@ -54,7 +96,9 @@ export function adaptTouchMenuContextStability(rel, code, replaceOnce) {
       '    event?.preventDefault?.(); // allow restoration notification on supporting browsers\n' +
       '    if (this._contextLost) return;\n' +
       '    this._contextLost = true;\n' +
-      '    const inLiveMatch = !!(G.match && !G.match.attract);\n' +
+      "    const startingMatch = G.net?.state === 'starting' ||\n" +
+      '      !!(G.game?._matchFlow && (!G.match || G.match.attract) && G.game.menus?.current == null);\n' +
+      '    const inLiveMatch = !!(G.match && !G.match.attract) || startingMatch;\n' +
       '    this._contextLostInMatch = inLiveMatch;\n' +
       '    if (inLiveMatch) {\n' +
       '      // The CPU turf grid may remain valid but the game-owned GPU atlas no\n' +
@@ -102,6 +146,24 @@ export function adaptTouchMenuContextStability(rel, code, replaceOnce) {
       '    }\n' +
       '    try { this.renderer?.resetState?.(); } catch {}\n' +
       '    try { this.resize?.(); } catch {}\n' +
+      '    // Rebake GPU-only render targets (no CPU pixel backing) so restored\n' +
+      '    // menus/attract/subsequent matches do not render pitch-black surfaces or IBL.\n' +
+      '    try { G.game?.texlib?.rebake?.(); } catch (error) { console.warn(\'[inkwave] texlib rebake on context restore\', error); }\n' +
+      '    try {\n' +
+      '      if (G.env?.setTheme) {\n' +
+      '        G.env.setTheme(G.env.theme);\n' +
+      '        if (G.scene && G.env.envMap) G.scene.environment = G.env.envMap;\n' +
+      '        if (G.game?.showcase?.scene && G.env.envMap) G.game.showcase.scene.environment = G.env.envMap;\n' +
+      '      }\n' +
+      "    } catch (error) { console.warn('[inkwave] env rebake on context restore', error); }\n" +
+      '    try {\n' +
+      '      const lob = G.game?.showcase?.lob;\n' +
+      '      if (lob?.set?._rebakeEnv) {\n' +
+      '        const lobbyEnv = lob.set._rebakeEnv() || lob.set.environment;\n' +
+      '        if (lob.scene && lobbyEnv) lob.scene.environment = lobbyEnv;\n' +
+      '      }\n' +
+      "    } catch (error) { console.warn('[inkwave] lobby env rebake on context restore', error); }\n" +
+      '    try { if (G.match?.attract) G.paint?.clear?.(); } catch {}\n' +
       '  }';
 
     code = replaceOnce(
