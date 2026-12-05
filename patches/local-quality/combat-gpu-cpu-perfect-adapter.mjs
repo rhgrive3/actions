@@ -4,7 +4,7 @@ import { adaptReviewedWave67Gpu } from './reviewed-wave67-gpu-adapter.mjs';
 // and composes cleanly with all upstream queue adapters on main @ dd93aac2c408f746adb0c9aa572ea2f06f3bed43 (Step 145, and d88aa683, e781229b).
 
 function applyIdempotent(code, before, after, replaceOnce, label, composedAfter = null) {
-  if (code.includes(after) || (composedAfter !== null && code.includes(composedAfter))) return code;
+  if (code.includes(after) || (composedAfter !== null && (Array.isArray(composedAfter) ? composedAfter.some(c => code.includes(c)) : code.includes(composedAfter)))) return code;
   return replaceOnce(code, before, after, label);
 }
 
@@ -36,6 +36,11 @@ const WAVE_INK_HALO = `    float halo = smoothstep(0.06, 0.5, amt) * (1.0 - gInk
         base *= mix(vec3(1.0), team * 0.35 + 0.5, halo * 0.55);
       }
     }`;
+
+const WAVE_INK_HALO_GUARDED = WAVE_INK_HALO.replace(
+  '        vec3 Tf = normalize(vFaceTan - vWNorm * dot(vFaceTan, vWNorm)), Bf = cross(vWNorm, Tf);',
+  '        vec3 Tf0 = vFaceTan - vWNorm * dot(vFaceTan, vWNorm); float TfL = dot(Tf0, Tf0);\n        vec3 Tf = TfL > 1e-6 ? Tf0 * inversesqrt(TfL) : normalize(cross(abs(vWNorm.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0), vWNorm));\n        vec3 Bf = cross(vWNorm, Tf);'
+);
 
 export const adaptCombatGpuCpuPerfectTargets = Object.freeze([
   'src/world/inkShading.js',
@@ -106,10 +111,16 @@ export function adaptCombatGpuCpuPerfect(rel, code, replaceOnce, options = {}) {
   }\`;`,
       replaceOnce,
       'GPU-03 close wet-ink coverage gate',
-      WAVE_INK_HALO + `
+      [
+        WAVE_INK_HALO + `
     base = mix(base, gInkCol, gInk);
     }
-  }\`;`
+  }\`;`,
+        WAVE_INK_HALO_GUARDED + `
+    base = mix(base, gInkCol, gInk);
+    }
+  }\`;`,
+      ]
     );
     // GPU-01b: Skip ripple slope/wake normalization when no ripple contributed.
     code = applyIdempotent(
@@ -310,7 +321,10 @@ uniform int uWakeCount;`,
     if (this.shells) { this.shells.dirtyStart = this.shells.cap; this.shells.dirtyEnd = 0; }
     for (const p of [this.puffs, this.glows, this.rings, this.shells, this.beams]) { p.n = 0; p.geo.instanceCount = 0; }`,
       replaceOnce,
-      'GPU-22 reset shell dirty range on clear()'
+      'GPU-22 reset shell dirty range on clear()',
+      `    this._dropColorStart = this.dCap; this._dropColorEnd = 0;
+    if (this.shells) { this.shells.dirtyStart = this.shells.cap; this.shells.dirtyEnd = 0; }
+    for (const p of [this.puffs, this.glows, this.rings, this.shells, this.beams]) { p.n = 0; p.geo.instanceCount = 0; p._netSource?.fill(null); }`
     );
   }
 
@@ -947,8 +961,9 @@ export class SwimWake {`
       const r = PLAYER.radius * 1.7;
       if (d2 < r * r && Math.abs(dy) < 1.2 && d2 > 1e-5) {`;
       // Preserve the original loop, but keep the exact unique source guard.
-      code = replaceOnce(code, postNetBefore, postNetBefore,
-        'CPU-13 preserve live per-pair reads in Match soft-push loop');
+      code = applyIdempotent(code, postNetBefore, postNetBefore, replaceOnce,
+        'CPU-13 preserve live per-pair reads in Match soft-push loop',
+        postNetBefore.replace(' && d2 > 1e-5', ''));
     }
 
     if (rel === 'src/net/netmatch.js') {
@@ -1472,6 +1487,119 @@ export function adaptCombatWave345(rel, code, replaceOnce, options = {}) {
         const o = ox * ax.x + oy * ax.y + oz * ax.z, d = dx0 * ax.x + dy0 * ax.y + dz0 * ax.z, h = k === 0 ? b.half.x : k === 1 ? b.half.y : b.half.z;`,
         replaceOnce,
         'PHY-01a scalar ray bounds and inlined OBB slab dot products in Physics.raycast'
+      );
+      code = applyWave345Compatible(
+        code,
+        `    const ex = origin.x + dir.x * maxDist, ez = origin.z + dir.z * maxDist;
+    // Oriented blocks are enclosed by their original Level-generated AABBs.
+    // Include a conservative epsilon, including at grazing endpoints.
+    // Non-finite reach leaves this test inert rather than rejecting a hit.
+    const ey = origin.y + dir.y * maxDist;
+    const yLo = Math.min(origin.y, ey) - 1e-6;
+    const yHi = Math.max(origin.y, ey) + 1e-6;
+    const xLo = Math.min(origin.x, ex) - 1e-6, xHi = Math.max(origin.x, ex) + 1e-6;
+    const zLo = Math.min(origin.z, ez) - 1e-6, zHi = Math.max(origin.z, ez) + 1e-6;
+    const ids = candidates || this.level.queryBlocks(Math.min(origin.x, ex), Math.min(origin.z, ez), Math.max(origin.x, ex), Math.max(origin.z, ez), this._ids);
+    const blocks = this.level.blocks;
+    let best = maxDist, bestK = -1, bestSign = 0, bestB = -1;
+    const absDx0 = Math.abs(dir.x), absDy0 = Math.abs(dir.y), absDz0 = Math.abs(dir.z);
+    const invDx = absDx0 < 1e-9 ? 0 : 1 / dir.x, invDy = absDy0 < 1e-9 ? 0 : 1 / dir.y, invDz = absDz0 < 1e-9 ? 0 : 1 / dir.z;
+    for (let i = 0; i < ids.length; i++) {
+      const b = blocks[ids[i]];
+      if (!b.solid || (skipGrates && b.grate)) continue;
+      // Most XZ-candidate blocks cannot overlap the ray vertically.
+      // Optional bounds retain compatibility with partial/custom fixtures.
+      if (b.aabbMin?.y > yHi || b.aabbMax?.y < yLo) continue;
+      if (b.aabbMin && (b.aabbMin.x > xHi || b.aabbMax.x < xLo || b.aabbMin.z > zHi || b.aabbMax.z < zLo)) continue;
+      // AABB precheck along the segment (cheap)
+      _o.copy(origin).sub(b.center);
+      if (b.aligned === true) {
+        let tmin = -Infinity, tmax = Infinity, kmin = -1, smin = 0, miss = false;
+        const ox = _o.x, oy = _o.y, oz = _o.z;
+        const hx = b.half.x, hy = b.half.y, hz = b.half.z;
+        if (absDx0 < 1e-9) { if (ox < -hx || ox > hx) miss = true; }
+        else { let t1 = (-hx - ox) * invDx, t2 = (hx - ox) * invDx, s1 = -1; if (t1 > t2) { const t = t1; t1 = t2; t2 = t; s1 = 1; } tmin = t1; kmin = 0; smin = s1; tmax = t2; if (tmin > tmax || tmin > best) miss = true; }
+        if (!miss) {
+          if (absDy0 < 1e-9) { if (oy < -hy || oy > hy) miss = true; }
+          else { let t1 = (-hy - oy) * invDy, t2 = (hy - oy) * invDy, s1 = -1; if (t1 > t2) { const t = t1; t1 = t2; t2 = t; s1 = 1; } if (t1 > tmin) { tmin = t1; kmin = 1; smin = s1; } if (t2 < tmax) tmax = t2; if (tmin > tmax || tmin > best) miss = true; }
+        }
+        if (!miss) {
+          if (absDz0 < 1e-9) { if (oz < -hz || oz > hz) miss = true; }
+          else { let t1 = (-hz - oz) * invDz, t2 = (hz - oz) * invDz, s1 = -1; if (t1 > t2) { const t = t1; t1 = t2; t2 = t; s1 = 1; } if (t1 > tmin) { tmin = t1; kmin = 2; smin = s1; } if (t2 < tmax) tmax = t2; if (tmin > tmax || tmin > best) miss = true; }
+        }
+        if (!miss && tmax >= 0 && tmin >= 0 && tmin <= best) {
+          if (anyHit) { out.hit = true; return out; }
+          best = tmin; bestK = kmin; bestSign = smin; bestB = b.id;
+        }
+        continue;
+      }
+      let tmin = -Infinity, tmax = Infinity, kmin = -1, smin = 0, miss = false;
+      for (let k = 0; k < 3; k++) {
+        const ax = b.axes[k];
+        const o = _o.dot(ax), d = dir.dot(ax), h = k === 0 ? b.half.x : k === 1 ? b.half.y : b.half.z;`,
+        `    const ox0 = origin.x, oy0 = origin.y, oz0 = origin.z;
+    const dx0 = dir.x, dy0 = dir.y, dz0 = dir.z;
+    const ex = ox0 + dx0 * maxDist, ez = oz0 + dz0 * maxDist;
+    // Oriented blocks are enclosed by their original Level-generated AABBs.
+    // Include a conservative epsilon, including at grazing endpoints.
+    // Non-finite reach leaves this test inert rather than rejecting a hit.
+    const ey = oy0 + dy0 * maxDist;
+    const minY = oy0 <= ey ? oy0 : (ey < oy0 ? ey : NaN), maxY = oy0 >= ey ? oy0 : (ey > oy0 ? ey : NaN);
+    const minX = ox0 <= ex ? ox0 : (ex < ox0 ? ex : NaN), maxX = ox0 >= ex ? ox0 : (ex > ox0 ? ex : NaN);
+    const minZ = oz0 <= ez ? oz0 : (ez < oz0 ? ez : NaN), maxZ = oz0 >= ez ? oz0 : (ez > oz0 ? ez : NaN);
+    const yLo = minY - 1e-6, yHi = maxY + 1e-6;
+    const xLo = minX - 1e-6, xHi = maxX + 1e-6;
+    const zLo = minZ - 1e-6, zHi = maxZ + 1e-6;
+    const ids = candidates || this.level.queryBlocks(minX, minZ, maxX, maxZ, this._ids);
+    const blocks = this.level.blocks;
+    let best = maxDist, bestK = -1, bestSign = 0, bestB = -1;
+    const absDx0 = Math.abs(dx0), absDy0 = Math.abs(dy0), absDz0 = Math.abs(dz0);
+    const invDx = absDx0 < 1e-9 ? 0 : 1 / dx0, invDy = absDy0 < 1e-9 ? 0 : 1 / dy0, invDz = absDz0 < 1e-9 ? 0 : 1 / dz0;
+    for (let i = 0; i < ids.length; i++) {
+      const b = blocks[ids[i]];
+      if (!b.solid || (skipGrates && b.grate)) continue;
+      // Most XZ-candidate blocks cannot overlap the ray vertically.
+      // Optional bounds retain compatibility with partial/custom fixtures.
+      if (b.aabbMin?.y > yHi || b.aabbMax?.y < yLo) continue;
+      if (b.aabbMin && (b.aabbMin.x > xHi || b.aabbMax.x < xLo || b.aabbMin.z > zHi || b.aabbMax.z < zLo)) continue;
+      // AABB precheck along the segment (cheap)
+      const ox = ox0 - b.center.x, oy = oy0 - b.center.y, oz = oz0 - b.center.z;
+      if (b.aligned && dx0 === 0 && dy0 === -1 && dz0 === 0 && b.half.y > 0 && b.half.x >= 0 && b.half.z >= 0 && Number.isFinite(ox) && Number.isFinite(oy) && Number.isFinite(oz)) {
+        if (ox < -b.half.x || ox > b.half.x || oz < -b.half.z || oz > b.half.z) continue;
+        const tEnter = (b.half.y - oy) / -1, tExit = (-b.half.y - oy) / -1;
+        if (tExit > tEnter) {
+          if (tEnter < 0 || tEnter > best) continue;
+          if (anyHit) { out.hit = true; return out; }
+          best = tEnter; bestK = 1; bestSign = 1; bestB = b.id;
+          continue;
+        }
+      }
+      if (b.aligned === true) {
+        let tmin = -Infinity, tmax = Infinity, kmin = -1, smin = 0, miss = false;
+        const hx = b.half.x, hy = b.half.y, hz = b.half.z;
+        if (absDx0 < 1e-9) { if (ox < -hx || ox > hx) miss = true; }
+        else { let t1 = (-hx - ox) * invDx, t2 = (hx - ox) * invDx, s1 = -1; if (t1 > t2) { const t = t1; t1 = t2; t2 = t; s1 = 1; } tmin = t1; kmin = 0; smin = s1; tmax = t2; if (tmin > tmax || tmin > best) miss = true; }
+        if (!miss) {
+          if (absDy0 < 1e-9) { if (oy < -hy || oy > hy) miss = true; }
+          else { let t1 = (-hy - oy) * invDy, t2 = (hy - oy) * invDy, s1 = -1; if (t1 > t2) { const t = t1; t1 = t2; t2 = t; s1 = 1; } if (t1 > tmin) { tmin = t1; kmin = 1; smin = s1; } if (t2 < tmax) tmax = t2; if (tmin > tmax || tmin > best) miss = true; }
+        }
+        if (!miss) {
+          if (absDz0 < 1e-9) { if (oz < -hz || oz > hz) miss = true; }
+          else { let t1 = (-hz - oz) * invDz, t2 = (hz - oz) * invDz, s1 = -1; if (t1 > t2) { const t = t1; t1 = t2; t2 = t; s1 = 1; } if (t1 > tmin) { tmin = t1; kmin = 2; smin = s1; } if (t2 < tmax) tmax = t2; if (tmin > tmax || tmin > best) miss = true; }
+        }
+        if (!miss && tmax >= 0 && tmin >= 0 && tmin <= best) {
+          if (anyHit) { out.hit = true; return out; }
+          best = tmin; bestK = kmin; bestSign = smin; bestB = b.id;
+        }
+        continue;
+      }
+      _o.x = ox; _o.y = oy; _o.z = oz;
+      let tmin = -Infinity, tmax = Infinity, kmin = -1, smin = 0, miss = false;
+      for (let k = 0; k < 3; k++) {
+        const ax = b.axes[k];
+        const o = ox * ax.x + oy * ax.y + oz * ax.z, d = dx0 * ax.x + dy0 * ax.y + dz0 * ax.z, h = k === 0 ? b.half.x : k === 1 ? b.half.y : b.half.z;`,
+        replaceOnce,
+        'PHY-01a scalar ray bounds and inlined OBB slab dot products in Physics.raycast (composed nonwasm epoch)'
       );
       code = applyWave345Compatible(
         code,
@@ -4576,6 +4704,16 @@ uniform int uRipCount;`,
 
 // Exact composed epochs retain the earlier queue owners and visual tuning.
 function adaptWholeGpuComposedEpochs(rel, code, replaceOnce, applyWave345Compatible) {
+  if (rel === "src/world/inkShading.js") code = applyWave345Compatible(code, WAVE_INK_HALO_GUARDED, WAVE_INK_HALO_GUARDED, replaceOnce, "GPU-INK-01b bevel-corner tangent-guarded floor halo epoch");
+  if (rel === "src/world/environment.js") {
+    const env05aGuarded = `  vec3 dUp = vec3(d.x, hp, d.z); float dUpL = dot(dUp, dUp);
+  float sd = dUpL > 1e-8 ? max(dot(dUp * inversesqrt(dUpL), uSunDir), 0.0) : 0.0;
+  if (sd > 0.0) {
+    float sd2 = sd * sd;
+    c += uGlowColor * (pow(sd, uGlowParams.x) * uGlowParams.y + (sd2 * sd2 * sd2) * uGlowParams.w);
+  }`;
+    code = applyWave345Compatible(code, env05aGuarded, env05aGuarded, replaceOnce, "GPU-ENV-05a skyGradient zero-vector-guarded sun glow epoch");
+  }
   if (rel === "src/world/inkShading.js") code = applyWave345Compatible(code,
     `      vec3 D = vWPos - Pr.xyz;
       float off = dot(D, vWNorm);

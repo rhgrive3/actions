@@ -20,7 +20,7 @@ import {adaptCombatGpuCpuPerfect,adaptCombatWave345} from '../combat-gpu-cpu-per
 import {adaptLateRoot20261029} from '../queue-late-root-20261029-adapter.mjs';
 import {replaceOnce} from '../adapter.mjs';
 import {reverseReviewedMotionEpoch,reverseReviewedCharacterWave} from './reviewed-motion-epoch.mjs';
-import {reverseReviewedRenderQueueOwner,replayReviewedRenderQueueOwner,reviewedRenderOwnerPaths,reviewedRenderHunkCount} from './reviewed-render-queue-owner.mjs';
+import {reverseReviewedRenderQueueOwner,replayReviewedRenderQueueOwner,reviewedRenderOwnerPaths,reviewedRenderHunkCount,restoreReviewedFirefightBudgetSourceController,adoptReviewedFirefightBudgetSourceController,reviewedFirefightBudgetHunkCount} from './reviewed-render-queue-owner.mjs';
 import {sourceLoadedActorFixture} from '../../splatoon3/tests/source-loaded-actor-fixture.mjs';
 import {adoptReviewedHairDetail,restoreReviewedHairDetail} from './reviewed-hair-detail.mjs';
 import {adoptReviewedCharacterShape,restoreReviewedCharacterShape} from './reviewed-character-shape.mjs';
@@ -299,7 +299,17 @@ test('later render owner reverses all 18 exact hunks and rejects missing, repeat
    assert.equal(sha(historicalOwnerCandidate(rel,currentRaw)),'d08fef1125204550b50023ab19cac07125b744d3d0dfd36f20b5c7f82185d611','separately reviewed current shape and render successor');
    for(const changed of [currentRaw+'\n',currentRaw.slice(1)])assert.throws(()=>restoreReviewedCharacterShape(changed,'raw'),/complete raw character shape input epoch/);
   }
-  const current=historicalOwnerCandidate(rel,renderOwnerRaw),prior=reverseReviewedRenderQueueOwner(current,rel);
+  const composed=historicalOwnerCandidate(rel,renderOwnerRaw);
+  const current=rel==='src/game/motion/source-controller.js'?restoreReviewedFirefightBudgetSourceController(composed):composed;
+  if(rel==='src/game/motion/source-controller.js'){
+   assert.equal(adoptReviewedFirefightBudgetSourceController(current),composed,'firefight-budget source-controller owner round-trips to the complete current composition');
+   for(const changed of [composed+'\n',composed.slice(1)])assert.throws(()=>restoreReviewedFirefightBudgetSourceController(changed),/complete current firefight-budget source-controller owner/);
+   for(let target=0;target<reviewedFirefightBudgetHunkCount;target++)for(const mode of ['missing','duplicate']) {
+    assert.throws(()=>restoreReviewedFirefightBudgetSourceController(composed,(source,anchor,index)=>index!==target?source:
+     mode==='missing'?source.replace(anchor,''):source.replace(anchor,anchor+anchor)),/exact firefight-budget owner count/);
+   }
+  }
+  const prior=reverseReviewedRenderQueueOwner(current,rel);
   assert.notEqual(prior,current,rel+' later owner is exercised');
   assert.equal(replayReviewedRenderQueueOwner(prior,rel),current,rel+' independent complete round trip');
   assert.throws(()=>reverseReviewedRenderQueueOwner(current+'\n',rel),/complete current render owner/);

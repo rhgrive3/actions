@@ -4,14 +4,20 @@ import fs from 'node:fs';
 import {parse} from '../../loading-cache/vendor/acorn.mjs';
 import {adaptBuildSource} from '../../../scripts/inkwave-source-composition.mjs';
 import {adaptQueueUiAudio20261030,UI_AUDIO_CHANGES} from '../queue-ui-audio-20261030-adapter.mjs';
+import {adaptAuditFixes20261122} from '../audit-fixes-20261122-adapter.mjs';
+import {adaptNonWasmWaste} from '../nonwasm-waste-adapter.mjs';
+import {replaceOnce} from '../adapter.mjs';
 const read=rel=>fs.readFileSync(new URL('../../../inkwave-public/'+rel,import.meta.url),'utf8');
 const current=rel=>adaptBuildSource(rel,read(rel));
-function baseline(rel){let code=current(rel).replace('// INKWAVE queue UI/audio 20261030 applied\n','');for(const row of [...UI_AUDIO_CHANGES].reverse())if(row.rel===rel){assert.equal(code.split(row.after).length-1,row.count);code=code.split(row.after).join(row.before);}return code;}
+// Isolate the pre-audit owner boundary where captureMapGyro still carries this
+// batch's exact text, while proving later passes replay to exact production bytes.
+function prior(rel){const code=adaptBuildSource(rel,read(rel),{auditFixes20261122:false,nonWasmWaste:false});assert.equal(adaptNonWasmWaste(rel,adaptAuditFixes20261122(rel,code,replaceOnce),replaceOnce),current(rel),rel+' later passes replay to default production composition');return code;}
+function baseline(rel){let code=prior(rel).replace('// INKWAVE queue UI/audio 20261030 applied\n','');for(const row of [...UI_AUDIO_CHANGES].reverse())if(row.rel===rel){assert.equal(code.split(row.after).length-1,row.count);code=code.split(row.after).join(row.before);}return code;}
 function nodes(code,pred){const found=[];function walk(node){if(!node||typeof node!=='object')return;if(pred(node))found.push(node);for(const v of Object.values(node))if(Array.isArray(v))v.forEach(walk);else if(v&&typeof v==='object')walk(v);}walk(parse(code,{ecmaVersion:'latest',sourceType:'module'}));return found;}
 function named(code,name,kind='FunctionDeclaration'){const node=nodes(code,n=>n.type===kind&&(n.id?.name===name||n.key?.name===name))[0];assert(node,name);return code.slice(node.start,node.end);}
 const method=(code,name)=>named(code,name,'MethodDefinition');
 test('the final UI/audio adapter parses every changed source and rejects duplicate or missing anchors',()=>{
- for(const rel of new Set(UI_AUDIO_CHANGES.map(x=>x.rel))){const after=current(rel),before=baseline(rel);assert.doesNotThrow(()=>parse(after,{ecmaVersion:'latest',sourceType:'module'}));const reapplied=adaptQueueUiAudio20261030(rel,before);
+ for(const rel of new Set(UI_AUDIO_CHANGES.map(x=>x.rel))){const after=current(rel),ownerAfter=prior(rel),before=baseline(rel);assert.doesNotThrow(()=>parse(after,{ecmaVersion:'latest',sourceType:'module'}));const reapplied=adaptQueueUiAudio20261030(rel,before);
   // The separately validated title-budget policy is the only later pass
   // that puts its header before the existing UI/audio marker.
   const marker='// INKWAVE queue UI/audio 20261030 applied\n';
@@ -21,7 +27,7 @@ test('the final UI/audio adapter parses every changed source and rejects duplica
   // Still require exactly one marker, and the title-budget block before it.
   assert.equal(after.split(marker).length-1,1);
   if(rel==='src/main.js'&&after.startsWith(title))assert.ok(after.indexOf(marker)>after.indexOf(title));
-  assert.equal(after.replace(marker,''),reapplied.replace(marker,''));
+  assert.equal(ownerAfter.replace(marker,''),reapplied.replace(marker,''));
   assert.equal((after.match(/INKWAVE queue UI\/audio 20261030 applied/g)||[]).length,1);assert.throws(()=>adaptQueueUiAudio20261030(rel,after),/already applied/);assert.throws(()=>adaptQueueUiAudio20261030(rel,''),/anchor/);}assert.equal(adaptQueueUiAudio20261030('unrelated','keep'),'keep');
 });
 test('per-tween sweep scratch preserves every emitted path through overlapping left/right wipes',()=>{
