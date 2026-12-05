@@ -98,6 +98,8 @@ import { adaptSceneryBounds } from './scenery-bounds-adapter.mjs';
 import { adaptReflSkip } from './refl-skip-adapter.mjs';
 import { adaptFinishTape } from './finish-tape-adapter.mjs';
 import { adaptAudioListener } from './audio-listener-adapter.mjs';
+import { adaptNativeEnvOverdrawSource } from './native-env-overdraw-adapter.mjs';
+import { adaptBossWarmRtSource } from './boss-warm-rt-adapter.mjs';
 
 export const QUALITY_ROOT = fileURLToPath(new URL('./', import.meta.url));
 const IDENTITY_FILES = [
@@ -143,6 +145,8 @@ const IDENTITY_FILES = [
   'reviewed-wave67-gpu-adapter.mjs',
   'render-transfer-optimization-adapter.mjs',
   'input-lens-queue-adapter.mjs',
+  'native-env-overdraw-adapter.mjs',
+  'boss-warm-rt-adapter.mjs',
   'camera-fov-cache-adapter.mjs',
   'cloth-derivative-adapter.mjs',
   'retarget-branch-update-adapter.mjs',
@@ -257,7 +261,8 @@ export function adaptQualitySource(rel, code) {
   const lazy = adaptComposerTarget(rel, adaptDistanceHotpath(rel, painted, replaceOnce), replaceOnce);
   const navigated = adaptMenuNavigationTimer(rel, adaptComposerFormat(rel, lazy, replaceOnce), replaceOnce);
   const botNav = adaptBotNavigation(rel, adaptInkVolumes(rel, adaptClothDerivativeFlow(rel, adaptRuntimeFrameScratch(rel, adaptSceneryBounds(rel, adaptShoeReadTransform(rel, navigated, replaceOnce), replaceOnce), replaceOnce)), replaceOnce), replaceOnce);
-  return adaptMotionSampleFkRange(rel, adaptSettingsUi(rel, adaptEnginePerformanceHotpaths(rel, botNav, replaceOnce), replaceOnce), replaceOnce);
+  const envAdapted = adaptBossWarmRtSource(rel, adaptNativeEnvOverdrawSource(rel, botNav, replaceOnce), replaceOnce);
+  return adaptMotionSampleFkRange(rel, adaptSettingsUi(rel, adaptEnginePerformanceHotpaths(rel, envAdapted, replaceOnce), replaceOnce), replaceOnce);
 }
 
 function adaptQualityLayer(rel, code) {
@@ -1522,8 +1527,57 @@ function clusterTopology(src, cell, sigs) {
       'bypass cached shadows when the renderer shadow pass is disabled');
     code = replaceOnce(code,
       '      if (o.isSkinnedMesh || o.customDepthMaterial || o.morphTargetInfluences) { this.dynamic.add(o); return; }',
-      '      if (o.isSkinnedMesh || o.customDepthMaterial || o.morphTargetInfluences || o.name?.startsWith(\'props:spin:\')) { this.dynamic.add(o); return; }',
-      'classify spinning prop instanced meshes as dynamic shadow casters on first collect');
+      '      if (o.isSkinnedMesh || o.customDepthMaterial || o.morphTargetInfluences || o.name?.startsWith(\'props:spin:\') || o.name?.startsWith(\'Moored_\')) { this.dynamic.add(o); return; }',
+      'classify spinning prop instanced meshes and moored boats as dynamic shadow casters on first collect');
+    code = replaceOnce(code,
+      `    try {
+      if (this.dirty || !sh.map || !this.cache) {`,
+      `    let rebuilt = false;
+    try {
+      if (this.dirty || !sh.map || !this.cache) {`,
+      'track rebuild frame in ShadowCache._render');
+    code = replaceOnce(code,
+      `        if (!ok) { this.enabled = false; sm.needsUpdate = true; return orig.call(sm, lights, scene, camera); }
+        sm.needsUpdate = true;
+      }
+      // 2) restore static depth instead of clearing, then draw only what moves
+      for (const s of this.static) s.o.castShadow = false;
+      const r = this.renderer, clear = r.clear;
+      const w = sh.map.width, hh = sh.map.height;
+      r.clear = () => { this._blitDepth(this.cache, sh.map, w, hh); this._rebindTo(sh.map); };
+      try { orig.call(sm, lights, scene, camera); }
+      finally { r.clear = clear; for (const s of this.static) s.o.castShadow = true; }`,
+      `        if (!ok) { this.enabled = false; sm.needsUpdate = true; return orig.call(sm, lights, scene, camera); }
+        sm.needsUpdate = true;
+        rebuilt = true;
+        this._hasDynInMap = false;
+      }
+      // 2) restore static depth instead of clearing, then draw only what moves
+      const stat = this._statSet || (this._statSet = new Set());
+      stat.clear();
+      for (let i = 0; i < this.static.length; i++) stat.add(this.static[i].o);
+      let hasDynamic = false;
+      const checkDyn = (o) => {
+        if (!hasDynamic && o.castShadow && (o.isMesh || o.isInstancedMesh) && !stat.has(o) && o.visible !== false) hasDynamic = true;
+      };
+      if (typeof scene.traverseVisible === 'function') scene.traverseVisible(checkDyn);
+      else scene.traverse(checkDyn);
+      stat.clear();
+      const w = sh.map.width, hh = sh.map.height;
+      if (!hasDynamic) {
+        if (!rebuilt && this._hasDynInMap) {
+          this._blitDepth(this.cache, sh.map, w, hh);
+          this._rebind();
+          this._hasDynInMap = false;
+        }
+        return;
+      }
+      for (const s of this.static) s.o.castShadow = false;
+      const r = this.renderer, clear = r.clear;
+      r.clear = rebuilt ? () => { this._rebindTo(sh.map); } : () => { this._blitDepth(this.cache, sh.map, w, hh); this._rebindTo(sh.map); };
+      try { orig.call(sm, lights, scene, camera); this._hasDynInMap = true; }
+      finally { r.clear = clear; for (const s of this.static) s.o.castShadow = true; }`,
+      'omit reverse blit on rebuild frame and skip blit when no visible dynamic casters');
     code = replaceOnce(code,
       '  _cullActors(camera) {\n    const out = [];',
       '  _cullActors(camera) {\n    const out = this._skippedOut || (this._skippedOut = []);\n    out.length = 0;',

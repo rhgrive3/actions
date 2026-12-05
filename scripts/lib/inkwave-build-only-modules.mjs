@@ -3,6 +3,8 @@
 // Regression tests require transformer-only exports and reject runtime imports.
 export const BUILD_ONLY_PATCH_MODULES = new Set([
   'patches/local-quality/audit-fixes-20261122-adapter.mjs',
+  'patches/local-quality/native-env-overdraw-adapter.mjs',
+  'patches/local-quality/boss-warm-rt-adapter.mjs',
   'patches/local-quality/reviewed-hotpaths-20261107-adapter.mjs',
   'patches/splatoon3/blaster-reticle-adapter.mjs',
   'patches/local-quality/queue-visual-world-20261031-adapter.mjs',

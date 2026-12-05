@@ -1,5 +1,5 @@
 // Bounded, renderer-independent bookkeeping. Never changes gameplay paint.
-const MAX_AXIS=64,MAX_RECTS=128;
+const MAX_AXIS=64,MAX_RECTS=256;
 /** Pure conservative wet-region bookkeeper; one bounded grid per atlas. */
 export class PaintDryRegions {
   constructor(size, top = 1) {
@@ -87,6 +87,44 @@ export class PaintDryRegions {
       }
     }
   }
+  _rebuildCoarse(block, n, rows) {
+    for(let i=0;i<this.previousCount;i++)this.previous[this.previousKeys[i]]=-1;
+    this.previousCount=0;
+    this.count=0;
+    const exp=this.expiry;
+    for(let by=0;by<rows;by+=block) {
+      const y1=Math.min(rows,by+block);
+      for(let bx=0;bx<n;) {
+        let wet=false;
+        const cx1=Math.min(n,bx+block);
+        for(let y=by;y<y1&&!wet;y++){
+          const row=y*n;
+          for(let x=bx;x<cx1;x++)if(exp[row+x]){wet=true;break;}
+        }
+        if(!wet){bx+=block;continue;}
+        const x0=bx;
+        bx+=block;
+        while(bx<n){
+          const nx1=Math.min(n,bx+block);
+          let nextWet=false;
+          for(let y=by;y<y1&&!nextWet;y++){
+            const row=y*n;
+            for(let x=bx;x<nx1;x++)if(exp[row+x]){nextWet=true;break;}
+          }
+          if(!nextWet)break;
+          bx+=block;
+        }
+        const x1=Math.min(n,bx),key=x0*(n+1)+x1,prev=this.previous[key];
+        if(prev>=0&&this.rects[prev*4+3]===by){this.rects[prev*4+3]=y1;continue;}
+        if(this.count>=MAX_RECTS)return false;
+        const at=this.count++*4;
+        if(prev<0)this.previousKeys[this.previousCount++]=key;
+        this.previous[key]=at/4;
+        this.rects[at]=x0;this.rects[at+1]=by;this.rects[at+2]=x1;this.rects[at+3]=y1;
+      }
+    }
+    return true;
+  }
   rebuild() {
     if(!this.dirty)return false;
     this.dirty=false;this.count=0;this.full=false;
@@ -95,7 +133,7 @@ export class PaintDryRegions {
     for(let i=0;i<this.previousCount;i++)this.previous[this.previousKeys[i]]=-1;
     this.previousCount=0;
     const n=this.axis, rows=Math.min(n,Math.ceil((this.top+1)*.5*n));
-    // Dense or fragmented ink uses the unchanged original single quad.
+    // Dense ink (>= 65% coverage) uses the unchanged original single quad.
     if(this.live>=n*rows*.65){this.full=true;return true;}
     for(let y=0;y<rows;y++) {
       for(let x=0;x<n;) {
@@ -103,7 +141,10 @@ export class PaintDryRegions {
         const x0=x;while(x<n&&this.expiry[y*n+x])x++;
         const x1=x,key=x0*(n+1)+x1, prev=this.previous[key];
         if(prev>=0&&this.rects[prev*4+3]===y){this.rects[prev*4+3]=y+1;continue;}
-        if(this.count>=MAX_RECTS){this.full=true;this.count=0;return true;}
+        if(this.count>=MAX_RECTS){
+          if(this._rebuildCoarse(2,n,rows)||this._rebuildCoarse(4,n,rows))return true;
+          this.full=true;this.count=0;return true;
+        }
         const at=this.count++*4;
         if(prev<0)this.previousKeys[this.previousCount++]=key;
         this.previous[key]=at/4;
@@ -113,4 +154,3 @@ export class PaintDryRegions {
     return true;
   }
 }
-

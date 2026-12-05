@@ -7,6 +7,23 @@ function writeIdentityRange(target, out, start, end) {
  return out;
 }
 
+function writeIdentityDiff(target, out, start, end, dirty) {
+ if(dirty.start===Infinity){
+  while(start<end&&target[out]===start){out++;start++;}
+  if(start<end)dirty.start=out;
+ }
+ if(start<end){
+  let changedEnd=end;
+  while(changedEnd>start&&target[out+changedEnd-start-1]===changedEnd-1)changedEnd--;
+  if(changedEnd>start){
+   writeIdentityRange(target,out,start,changedEnd);
+   if(out+changedEnd-start>dirty.end)dirty.end=out+changedEnd-start;
+  }
+  out+=end-start;
+ }
+ return out;
+}
+
 // Keep every queued write until WebGL consumes it, even if a later selection
 // temporarily removes that tail. It can become visible again without another
 // CPU value change, so dropping pending ranges would expose stale GPU indices.
@@ -173,6 +190,7 @@ export class NativeInkMesh extends THREE.Mesh {
     this._lastReversedDepth = undefined;
     this._lastVisibleCount = 0;
     this._fullDraw = false;
+    this._identityIntact = false;
     // Null means no paint binding (existing callers keep full geometry).
     this._painted = null;
     this._paintedCount = 0;
@@ -522,15 +540,16 @@ export class NativeInkMesh extends THREE.Mesh {
         }
       }
       this.geometry.setDrawRange(0, count);
+      if(dirty.start<dirty.end)this._identityIntact=false;
       publishIndexRange(this._drawIndex,dirty,count);
       this._fullDraw = false;
       return visibleCount;
     }
     if (visibleCount === this.chunks.length) {
-      if (!this._fullDraw) {
-        writeIdentityRange(index,0,0,index.length);
-        dirty.start=0;dirty.end=index.length;
+      if (!this._identityIntact) {
+        writeIdentityDiff(index,0,0,index.length,dirty);
         publishIndexRange(this._drawIndex,dirty,index.length);
+        this._identityIntact = true;
       }
       this.geometry.setDrawRange(0, index.length);
       this._fullDraw = true;
@@ -548,7 +567,12 @@ export class NativeInkMesh extends THREE.Mesh {
       for (let tri = 0; tri < this._triangleTile.length; tri++) {
         if (!this._visible[this._triangleTile[tri]]) continue;
         const i = tri * 3;
-        index[count++]=i;index[count++]=i+1;index[count++]=i+2;
+        if(index[count]!==i||index[count+1]!==i+1||index[count+2]!==i+2){
+          if(dirty.start===Infinity)dirty.start=count;
+          index[count]=i;index[count+1]=i+1;index[count+2]=i+2;
+          dirty.end=count+3;
+        }
+        count+=3;
       }
     } else {
       let first = -1, last = 0;
@@ -558,21 +582,23 @@ export class NativeInkMesh extends THREE.Mesh {
           if (first === -1) { first = starts[k]; last = ends[k]; }
           else if (starts[k] === last) last = ends[k];
           else {
-            count=writeIdentityRange(index,count,first,last);
+            count=writeIdentityDiff(index,count,first,last,dirty);
             first = starts[k]; last = ends[k];
           }
         } else if (first !== -1) {
-          count=writeIdentityRange(index,count,first,last);
+          count=writeIdentityDiff(index,count,first,last,dirty);
           first = -1;
         }
       }
       if (first !== -1) {
-        count=writeIdentityRange(index,count,first,last);
+        count=writeIdentityDiff(index,count,first,last,dirty);
       }
     }
     this.geometry.setDrawRange(0, count);
-    dirty.start=0;dirty.end=count;
-    publishIndexRange(this._drawIndex,dirty,count);
+    if(dirty.start<dirty.end){
+      this._identityIntact=false;
+      publishIndexRange(this._drawIndex,dirty,count);
+    }
     this._fullDraw = false;
     return visibleCount;
   }

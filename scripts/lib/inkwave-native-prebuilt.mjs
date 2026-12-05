@@ -84,7 +84,12 @@ export function admitPrebuiltTextures(stages, admittedIds = new Set(), root = PR
       }
     }
     if (!Object.keys(table).length) { skipped.push(s.id); continue; }
-    const json = Buffer.from(JSON.stringify({schema: 1, id: s.id, sourceSha256: s.sourceSha256, prebuiltTextures: table, prebuiltTexturePacks: packs}));
+    const materialAlpha = {}, opacityChannels = {};
+    for (const [name, mat] of Object.entries(record.manifest.materials || {})) {
+      if (typeof mat?.hasAlpha === 'boolean') materialAlpha[name] = mat.hasAlpha;
+      if (mat?.channels?.opacity === 'r' || mat?.channels?.opacity === 'g') opacityChannels[name] = mat.channels.opacity;
+    }
+    const json = Buffer.from(JSON.stringify({schema: 1, id: s.id, sourceSha256: s.sourceSha256, prebuiltTextures: table, prebuiltTexturePacks: packs, materialAlpha, opacityChannels}));
     out[s.id] = {file: s.id + '/textures.json', bytes: json.length, sha256: sha256(json), json, packs: packs.map(p => p.file)};
   }
   return {textures: out, skipped};

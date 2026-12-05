@@ -153,6 +153,128 @@ export function selectComposerTargetFormat(THREE, renderer, {
   };
 }
 
+function installNonMsaaBloomComposite(THREE, pass) {
+  if (!pass || pass._nonMsaaBloomCompositeInstalled) return pass;
+  if (typeof pass.render !== 'function' || !pass.blendMaterial || !pass.copyUniforms
+    || !pass.renderTargetBright || !Array.isArray(pass.renderTargetsHorizontal)
+    || !pass.compositeMaterial) {
+    return pass;
+  }
+  pass._nonMsaaBloomCompositeInstalled = true;
+
+  const originalRender = pass.render;
+  const originalDispose = pass.dispose;
+  const blurDirX = pass.constructor?.BlurDirectionX || new THREE.Vector2(1, 0);
+  const blurDirY = pass.constructor?.BlurDirectionY || new THREE.Vector2(0, 1);
+
+  const compositeMaterial = new THREE.ShaderMaterial({
+    uniforms: {
+      tBase: { value: null },
+      tDiffuse: { value: null },
+      opacity: { value: 1.0 },
+    },
+    vertexShader: /* glsl */`
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4( position, 1.0 );
+      }`,
+    fragmentShader: /* glsl */`
+      uniform sampler2D tBase;
+      uniform sampler2D tDiffuse;
+      uniform float opacity;
+      varying vec2 vUv;
+      void main() {
+        gl_FragColor = texture2D( tBase, vUv ) + opacity * texture2D( tDiffuse, vUv );
+      }`,
+    blending: THREE.NoBlending,
+    depthTest: false,
+    depthWrite: false,
+    transparent: false,
+  });
+  pass._nonMsaaBloomCompositeMaterial = compositeMaterial;
+
+  pass.render = function (renderer, writeBuffer, readBuffer, deltaTime, maskActive) {
+    if (!(readBuffer?.samples > 0) || this.renderToScreen || !writeBuffer) {
+      this.needsSwap = false;
+      return originalRender.call(this, renderer, writeBuffer, readBuffer, deltaTime, maskActive);
+    }
+
+    this.needsSwap = true;
+
+    renderer.getClearColor(this._oldClearColor);
+    this._oldClearAlpha = renderer.getClearAlpha();
+    const oldAutoClear = renderer.autoClear;
+    renderer.autoClear = false;
+
+    renderer.setClearColor(this.clearColor, 0);
+
+    if (maskActive) renderer.state.buffers.stencil.setTest(false);
+
+    // 1. Extract Bright Areas
+    this.highPassUniforms['tDiffuse'].value = readBuffer.texture;
+    this.highPassUniforms['luminosityThreshold'].value = this.threshold;
+    this._fsQuad.material = this.materialHighPassFilter;
+
+    renderer.setRenderTarget(this.renderTargetBright);
+    renderer.clear();
+    this._fsQuad.render(renderer);
+
+    // 2. Blur All the mips progressively
+    let inputRenderTarget = this.renderTargetBright;
+
+    for (let i = 0; i < this.nMips; i++) {
+      this._fsQuad.material = this.separableBlurMaterials[i];
+
+      this.separableBlurMaterials[i].uniforms['colorTexture'].value = inputRenderTarget.texture;
+      this.separableBlurMaterials[i].uniforms['direction'].value = blurDirX;
+      renderer.setRenderTarget(this.renderTargetsHorizontal[i]);
+      renderer.clear();
+      this._fsQuad.render(renderer);
+
+      this.separableBlurMaterials[i].uniforms['colorTexture'].value = this.renderTargetsHorizontal[i].texture;
+      this.separableBlurMaterials[i].uniforms['direction'].value = blurDirY;
+      renderer.setRenderTarget(this.renderTargetsVertical[i]);
+      renderer.clear();
+      this._fsQuad.render(renderer);
+
+      inputRenderTarget = this.renderTargetsVertical[i];
+    }
+
+    // 3. Composite All the mips
+    this._fsQuad.material = this.compositeMaterial;
+    this.compositeMaterial.uniforms['bloomStrength'].value = this.strength;
+    this.compositeMaterial.uniforms['bloomRadius'].value = this.radius;
+    this.compositeMaterial.uniforms['bloomTintColors'].value = this.bloomTintColors;
+
+    renderer.setRenderTarget(this.renderTargetsHorizontal[0]);
+    renderer.clear();
+    this._fsQuad.render(renderer);
+
+    // 4. Composite bloom over base into non-MSAA writeBuffer with NoBlending
+    compositeMaterial.uniforms.tBase.value = readBuffer.texture;
+    compositeMaterial.uniforms.tDiffuse.value = this.renderTargetsHorizontal[0].texture;
+    compositeMaterial.uniforms.opacity.value = this.copyUniforms?.opacity?.value ?? 1.0;
+    this._fsQuad.material = compositeMaterial;
+
+    if (maskActive) renderer.state.buffers.stencil.setTest(true);
+
+    renderer.setRenderTarget(writeBuffer);
+    this._fsQuad.render(renderer);
+
+    // Restore renderer settings
+    renderer.setClearColor(this._oldClearColor, this._oldClearAlpha);
+    renderer.autoClear = oldAutoClear;
+  };
+
+  pass.dispose = function (...args) {
+    compositeMaterial.dispose();
+    return originalDispose?.apply(this, args);
+  };
+
+  return pass;
+}
+
 export function configureComposerColorTargets(THREE, composer, selection) {
   // The first target receives fullscreen colour passes only. Multisampling
   // that target adds storage and resolves without antialiasing any geometry;
@@ -162,12 +284,14 @@ export function configureComposerColorTargets(THREE, composer, selection) {
   if (!selection?.packed && !selection?.canPack && !sceneSamples && !nativeInkStencil) return composer;
 
   // RenderPass must write the scene to target2; Grade writes to target1.
-  // ScreenFX, when enabled, writes back to target2. Output can also write to
-  // target1 before FXAA: the current Neutral/sRGB output stays nonnegative for
-  // nonnegative inputs, and FXAA reads RGB only. Preserve scene RGB/alpha in
-  // HalfFloat regardless of the preceding frame's enabled-pass swap count.
-  // Eligible HDR generations need the same roles even when an active effect
-  // or a negative grade requires full precision on their first frame.
+  // ScreenFX, when enabled, writes back to target2 (or postTarget2 when MSAA
+  // is active so no post-pass ever writes back into the MSAA scene target).
+  // Output can also write to target1 before FXAA: the current Neutral/sRGB
+  // output stays nonnegative for nonnegative inputs, and FXAA reads RGB only.
+  // Preserve scene RGB/alpha in HalfFloat regardless of the preceding frame's
+  // enabled-pass swap count. Eligible HDR generations need the same roles even
+  // when an active effect or a negative grade requires full precision on their
+  // first frame.
   const sceneTarget = composer?.renderTarget2;
   if (!sceneTarget?.texture) throw new TypeError('composer read target is unavailable');
   // This target receives fullscreen color passes only; the forced scene role
@@ -178,21 +302,97 @@ export function configureComposerColorTargets(THREE, composer, selection) {
   sceneTarget.stencilBuffer = nativeInkStencil;
   sceneTarget.texture.format = THREE.RGBAFormat;
   sceneTarget.texture.type = THREE.HalfFloatType;
+
+  let postTarget2 = null;
+  if (sceneSamples > 0) {
+    const ensurePostTarget2 = () => {
+      if (!postTarget2) {
+        postTarget2 = new THREE.WebGLRenderTarget(
+          composer.renderTarget1.width,
+          composer.renderTarget1.height,
+          {
+            format: THREE.RGBAFormat,
+            type: THREE.HalfFloatType,
+            samples: 0,
+            depthBuffer: false,
+            stencilBuffer: false,
+          },
+        );
+        if (postTarget2.texture) postTarget2.texture.name = 'EffectComposer.postTarget2';
+      }
+      return postTarget2;
+    };
+
+    if (Array.isArray(composer.passes)) {
+      for (const pass of composer.passes) installNonMsaaBloomComposite(THREE, pass);
+    }
+    if (typeof composer.addPass === 'function') {
+      const addPass = composer.addPass;
+      composer.addPass = function (pass, ...rest) {
+        installNonMsaaBloomComposite(THREE, pass);
+        return addPass.call(this, pass, ...rest);
+      };
+    }
+    if (typeof composer.insertPass === 'function') {
+      const insertPass = composer.insertPass;
+      composer.insertPass = function (pass, index, ...rest) {
+        installNonMsaaBloomComposite(THREE, pass);
+        return insertPass.call(this, pass, index, ...rest);
+      };
+    }
+    if (typeof composer.swapBuffers === 'function') {
+      const swapBuffers = composer.swapBuffers;
+      composer.swapBuffers = function (...args) {
+        const result = swapBuffers.apply(this, args);
+        if (this.writeBuffer === this.renderTarget2) {
+          this.writeBuffer = ensurePostTarget2();
+        }
+        return result;
+      };
+    }
+    if (typeof composer.setSize === 'function') {
+      const setSize = composer.setSize;
+      composer.setSize = function (...args) {
+        const result = setSize.apply(this, args);
+        if (postTarget2) {
+          postTarget2.setSize(this.renderTarget1.width, this.renderTarget1.height);
+        }
+        return result;
+      };
+    }
+    if (typeof composer.dispose === 'function') {
+      const dispose = composer.dispose;
+      composer.dispose = function (...args) {
+        if (postTarget2) {
+          postTarget2.dispose();
+          postTarget2 = null;
+        }
+        return dispose.apply(this, args);
+      };
+    }
+  }
+
   // Native reset() clones target1 for both replacements. Reapply the semantic
   // roles before either new target can acquire GPU storage.
-  const reset = composer.reset;
-  composer.reset = function (...args) {
-    const value = reset.apply(this, args);
-    this.renderTarget1.depthBuffer = false;
-    this.renderTarget1.samples = 0;
-    this.renderTarget1.stencilBuffer = false;
-    this.renderTarget2.depthBuffer = true;
-    this.renderTarget2.samples = sceneSamples;
-    this.renderTarget2.stencilBuffer = nativeInkStencil;
-    this.renderTarget2.texture.format = THREE.RGBAFormat;
-    this.renderTarget2.texture.type = THREE.HalfFloatType;
-    return value;
-  };
+  if (typeof composer.reset === 'function') {
+    const reset = composer.reset;
+    composer.reset = function (...args) {
+      const value = reset.apply(this, args);
+      this.renderTarget1.depthBuffer = false;
+      this.renderTarget1.samples = 0;
+      this.renderTarget1.stencilBuffer = false;
+      this.renderTarget2.depthBuffer = true;
+      this.renderTarget2.samples = sceneSamples;
+      this.renderTarget2.stencilBuffer = nativeInkStencil;
+      this.renderTarget2.texture.format = THREE.RGBAFormat;
+      this.renderTarget2.texture.type = THREE.HalfFloatType;
+      if (postTarget2) {
+        postTarget2.dispose();
+        postTarget2 = null;
+      }
+      return value;
+    };
+  }
   // Pass enablement changes swap parity. Restore the semantic target roles
   // each frame so the scene never moves into the unsigned packed target.
   const render = composer.render;
@@ -237,7 +437,7 @@ const RENDER_GRADE_GUARD =
   '    if (gr && gr !== this._gradeSrc && this.grade) {';
 
 const HELPER_ANCHOR = 'const BLOOM = [0.28, 0.45, 2.4];';
-const HELPER_SOURCE = `${composerGradeKeepsPackedTargetNonnegative.toString()}\n\n${selectComposerTargetFormat.toString()}\n\n${configureComposerColorTargets.toString()}\n\n${updateComposerTargetPrecision.toString()}\n\n`;
+const HELPER_SOURCE = `${composerGradeKeepsPackedTargetNonnegative.toString()}\n\n${selectComposerTargetFormat.toString()}\n\n${installNonMsaaBloomComposite.toString()}\n\n${configureComposerColorTargets.toString()}\n\n${updateComposerTargetPrecision.toString()}\n\n`;
 
 const DIRECT_TARGET =
   '    const composerColorTarget = selectComposerTargetFormat(THREE, r, {\n' +
