@@ -1,8 +1,8 @@
 // Optional ?profileRange=1 attribution. Not imported by ordinary gameplay.
 // No gl.finish/readPixels, no blocking GPU queries, no uploaded telemetry.
 // GPU timing measures sampled WebGL scene/compositor commands, NOT display presentation.
-export function createGpuRenderTimer(renderer, { every = 8, maxPending = 3 } = {}) {
-  let gl = null, ext = null, enabled = false, active = null, count = 0;
+export function createGpuRenderTimer(renderer, { every = 7, maxPending = 3 } = {}) {
+  let gl = null, ext = null, enabled = false, active = null, count = 0, lastFrameId = null, sampleThisFrame = false;
   const pending = [];
   let status = 'unsupported';
   try {
@@ -17,8 +17,14 @@ export function createGpuRenderTimer(renderer, { every = 8, maxPending = 3 } = {
   const discard = (item) => { try { gl.deleteQuery(item.query); } catch {} };
   return {
     get status() { return status; },
+    get active() { return !!active; },
     begin(id) {
-      if (!enabled || active || ++count % every !== 0 || pending.length >= maxPending) return false;
+      if (!enabled || active) return false;
+      if (id !== lastFrameId) {
+        lastFrameId = id;
+        sampleThisFrame = (++count % every === 0);
+      }
+      if (!sampleThisFrame || pending.length >= maxPending) return false;
       let query = null;
       try {
         query = gl.createQuery();
@@ -89,6 +95,7 @@ export function createGpuRenderTimer(renderer, { every = 8, maxPending = 3 } = {
 const round = n => Number.isFinite(n) ? Math.round(n * 1000) / 1000 : null;
 const utf8Bytes = text => new TextEncoder().encode(text).byteLength;
 const installedTracers = new WeakMap();
+const PROFILER_ORIG = Symbol.for('inkwave.profilerWrappedOriginal');
 // Compatibility labels refer to one measured call, not nested instrumentation.
 const nativeScopeAliases = Object.freeze({
   'physics-ray': 'world-ray',
@@ -96,7 +103,7 @@ const nativeScopeAliases = Object.freeze({
 });
 
 export function installHitchTracer(game, {
-  env = globalThis, now = () => performance.now(), maxFrames = 360, gpuEvery = 8,
+  env = globalThis, now = () => performance.now(), maxFrames = 360, gpuEvery = 7,
 } = {}) {
   if (!game || typeof game._frame !== 'function') throw new TypeError('Game._frame required');
   if (!Number.isInteger(maxFrames) || maxFrames < 30 || maxFrames > 2000) throw new RangeError('invalid frame capacity');
@@ -284,7 +291,7 @@ export function installHitchTracer(game, {
   };
   const rebind = () => {
     const G = getWorld(), actors = G.match?.actors || [];
-    const sig = [game.match, G.level, G.paint, G.env, G.fx, G.projectiles, G.projectiles?.inkFlight, G.physics, G.nav, G.audio, game.rig, game.R, game.showcase, game.menus, actors.length, actors[0], actors[actors.length - 1]];
+    const sig = [game.match, G.level, Boolean(G.level?.native), G.paint, G.env, G.fx, G.projectiles, G.projectiles?.inkFlight, G.physics, G.nav, G.audio, game.rig, game.R, game.showcase, game.menus, actors.length, actors[0], actors[actors.length - 1]];
     if (rebindSig && rebindSig.length === sig.length && rebindSig.every((v, i) => v === sig[i])) {
       let intact = true;
       for (const prior of stageState.values()) if (prior.owner?.[prior.method] !== prior.wrapper) { intact = false; break; }
@@ -325,16 +332,23 @@ export function installHitchTracer(game, {
         const caller = sampledCaller?.[0] || null;
         const callerChain = sampledCaller?.length ? sampledCaller.join(' <- ') : null;
         const t = rec && !countOnly ? now() : 0;
+        const paintGpuStage = typeof getWorld().paint?._drawQuads === 'function' ? 'paint-atlas-submit' : 'paint';
+        if (rec && name === 'render') {
+          const r = game.R?.renderer;
+          rec.shadowUpdated = Boolean(rec.shadowUpdated) || Boolean(r?.shadowMap?.enabled && (r.shadowMap.autoUpdate || r.shadowMap.needsUpdate));
+        }
         let gpuStarted = false, timer = null;
-        if (rec && (name === 'render' || name === 'paint')) {
+        if (rec && (name === 'render' || name === paintGpuStage)) {
           if (name === 'render') {
             if (!gpuTimer) gpuTimer = createGpuRenderTimer(game.R?.renderer, { every: gpuEvery });
             timer = gpuTimer;
           } else {
-            if (!paintGpuTimer) paintGpuTimer = createGpuRenderTimer(game.R?.renderer, { every: gpuEvery });
+            if (!paintGpuTimer) paintGpuTimer = createGpuRenderTimer(game.R?.renderer, { every: gpuEvery, maxPending: 12 });
             timer = paintGpuTimer;
           }
-          gpuStarted = timer.begin(rec.id);
+          if (!(gpuTimer?.active || paintGpuTimer?.active)) {
+            gpuStarted = timer.begin(rec.id);
+          }
         }
         try {
           return original.apply(this, args);
@@ -356,6 +370,7 @@ export function installHitchTracer(game, {
           }
         }
       };
+      wrapper[PROFILER_ORIG] = original;
       owner[method] = wrapper;
       binding.wrapper = wrapper;
       stageState.set(name, binding);
@@ -382,6 +397,7 @@ export function installHitchTracer(game, {
           }
         }
       };
+      wrapper[PROFILER_ORIG] = original;
       owner[method] = wrapper;
       binding.wrapper = wrapper;
       stageState.set(name, binding);
@@ -420,7 +436,7 @@ export function installHitchTracer(game, {
     const priorActive = active;
     const rec = { id: ++nextId, start: now(), cpu: Object.create(null), calls: Object.create(null),
       sourceCallers: Object.create(null), sourceCallerChains: Object.create(null), nestedFrameCalls: 0,
-      events: pendingEvents.splice(0), gpuMs: null, gpuPaintMs: null };
+      events: pendingEvents.splice(0), gpuMs: null, gpuPaintMs: null, shadowUpdated: null };
     // Read the existing ray/sphere-sweep counters in O(1), without graphics sync.
     // Box queries and capsule-distance work are separate opt-in method counters
     // installed above; the capsule wrapper counts calls without per-call timing.
@@ -486,9 +502,12 @@ export function installHitchTracer(game, {
         // A bounded capture retains its own serialized CPU snapshot, including
         // frames already evicted from the HUD ring. GPU timestamps arrive later.
         const captured = capture?.rowById?.get(result.id);
-        if (captured) captured[field==='gpuMs'?'gpuCommandsMs':'gpuPaintCommandsMs']=round(result.ms);
+        if (captured) {
+          const capField = field === 'gpuMs' ? 'gpuCommandsMs' : 'gpuPaintCommandsMs';
+          captured[capField] = round((captured[capField] || 0) + result.ms);
+        }
         if (rec) {
-          rec[field] = round(result.ms);
+          rec[field] = round((rec[field] || 0) + result.ms);
           rec.cause = classify(rec);
         }
       }
@@ -561,7 +580,7 @@ export function installHitchTracer(game, {
   const serialize = (rec) => ({
     id:rec.id, mode:rec.mode, screen:rec.screen ?? null, stage:rec.stage ?? null, gapMs:round(rec.frameGapMs),
     workMs:round(rec.workMs), targetHz:rec.targetHz, scale:rec.scale,
-    gpuCommandsMs:rec.gpuMs, gpuPaintCommandsMs:rec.gpuPaintMs, longTaskMs:round(rec.longTaskMs),
+    gpuCommandsMs:rec.gpuMs, gpuPaintCommandsMs:rec.gpuPaintMs, shadowUpdated:rec.shadowUpdated, longTaskMs:round(rec.longTaskMs),
     stages:Object.fromEntries(Object.entries(rec.cpu).map(([k,v])=>[k,round(v)])),
     sourceBVH: rec.sourceBVH || null,
     sourceCallers: Object.fromEntries(Object.entries(rec.sourceCallers || {}).map(([method, callers]) => [
@@ -674,7 +693,7 @@ export function installHitchTracer(game, {
       ...(passes ? { passes } : {}),
       shadow: r?.shadowMap ? { on: !!r.shadowMap.enabled, auto: !!r.shadowMap.autoUpdate, size: G.env?.sun?.shadow?.mapSize?.x || undefined } : undefined,
       rt: comp ? {
-        packed: !!game.R?._composerPacked,
+        packed: !!(game.R?._composerUsesPackedTarget ?? game.R?._composerPacked),
         samples: comp.renderTarget2?.samples ?? 0,
         rt1Depth: !!comp.renderTarget1?.depthBuffer,
       } : undefined,

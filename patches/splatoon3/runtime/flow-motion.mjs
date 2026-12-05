@@ -126,7 +126,7 @@ function gate(mesh) {
   beautyRanges.set(mesh.geometry, mesh.geometry.drawRange.count);
   mesh.onBeforeRender = overrideGate; return mesh;
 }
-function geometryView(source, THREE) {
+function geometryView(source, THREE, sphereMargin = 0) {
   // Independent drawRange/VAO identity, actual source vertex/index attributes.
   // Never change a native geometry or duplicate its skinning/vertex buffers.
   const view = new THREE.BufferGeometry();
@@ -136,7 +136,15 @@ function geometryView(source, THREE) {
   view.groups = source.groups.map(group => ({ ...group }));
   view.drawRange = { ...source.drawRange };
   view.boundingBox = source.boundingBox?.clone() ?? null;
-  view.boundingSphere = source.boundingSphere?.clone() ?? null;
+  let sphere = source.boundingSphere?.clone() ?? null;
+  if (sphereMargin > 0) {
+    if (!sphere) {
+      view.computeBoundingSphere();
+      sphere = view.boundingSphere;
+    }
+    if (sphere) sphere.radius += sphereMargin;
+  }
+  view.boundingSphere = sphere;
   borrowedGeometry.add(view); return view;
 }
 function disposeGeometry(geometry) {
@@ -196,18 +204,58 @@ function makeResources(ch, s, THREE) {
   const shellMat = shellMaterial(ch, ch.mats.squid, THREE);
   const squidShell = squidShellView(ch.squid.body, shellMat, THREE), squidView = squidShell.geometry;
   const r = { shown: false, group, glints, alpha, glintGeo, glintMat, ribbonGeo, ribbonMat,
-    ribbons, shellMat, squidShell, kidShells: new Map(), kidSources: new Map(),
+    ribbons, shellMat, squidShell, kidShells: new Map(), kidSources: new Map(), kidFarSources: new Map(),
     shellMaterials: new Map([['squid', shellMat]]), ownedGeometries: [glintGeo, ribbonGeo, squidView], squidSource: ch.squid.body.geometry,
     ownedMaterials: [glintMat, ribbonMat, shellMat] };
   s.resources = r; return r;
+}
+function meshPartKey(mesh) {
+  const name = mesh?.name;
+  if (typeof name === 'string') {
+    const first = name.indexOf(':');
+    const last = name.lastIndexOf(':');
+    if (first >= 0 && last > first) return name.slice(first + 1, last);
+  }
+  return null;
+}
+function findFarMesh(farSource, mesh) {
+  if (!farSource?.list) return null;
+  const kind = mesh.userData?.iwMat;
+  const partKey = meshPartKey(mesh);
+  if (partKey && farSource.meshes?.[partKey]) {
+    const candidate = farSource.meshes[partKey];
+    if (candidate.userData?.iwMat === kind && candidate.geometry) return candidate;
+  }
+  for (const candidate of farSource.list) {
+    if (candidate.userData?.iwMat !== kind || !candidate.geometry) continue;
+    if (partKey && meshPartKey(candidate) !== partKey) continue;
+    return candidate;
+  }
+  return null;
 }
 function ensureKidShells(ch, r, THREE, tier) {
   // Reuse each actual indexed/skinned mesh and its skeleton. No copied rig,
   // AABB proxy or assets. LOD caches are bounded by the Character's three tiers.
   const source = ch.lodSets?.[tier];
-  if (source && r.kidSources.get(tier) !== source) {
+  if (!source) return;
+  const farSource = tier < 2 ? (ch.lodSets?.[2] || null) : null;
+  const sourceChanged = r.kidSources.get(tier) !== source;
+  const farChanged = tier < 2 && (!r.kidFarSources.has(tier) || r.kidFarSources.get(tier) !== farSource);
+  if (sourceChanged || farChanged) {
     // Native quality changes rebuild the source tier objects. Retire stale
-    // siblings before reconnecting, otherwise old geometry would accumulate.
+    // siblings across all cached tiers before reconnecting, otherwise old
+    // geometry would accumulate.
+    if (sourceChanged) {
+      for (const [otherTier, otherSource] of [...r.kidSources.entries()]) {
+        if (otherTier === tier) continue;
+        if (ch.lodSets?.[otherTier] !== otherSource) {
+          for (const { shell } of r.kidShells.get(otherTier) || []) retireShell(r, shell);
+          r.kidShells.delete(otherTier);
+          r.kidSources.delete(otherTier);
+          r.kidFarSources.delete(otherTier);
+        }
+      }
+    }
     for (const { shell } of r.kidShells.get(tier) || []) retireShell(r, shell);
     const shells = [];
     for (const mesh of source.list) {
@@ -218,13 +266,16 @@ function ensureKidShells(ch, r, THREE, tier) {
         mat.uniforms.uLevel = r.shellMat.uniforms.uLevel;
         r.shellMaterials.set(kind, mat); r.ownedMaterials.push(mat);
       }
-      const view = geometryView(mesh.geometry, THREE); r.ownedGeometries.push(view);
+      const farMesh = findFarMesh(farSource, mesh);
+      const geoSource = farMesh?.geometry || mesh.geometry;
+      const view = geometryView(geoSource, THREE, 0.65); r.ownedGeometries.push(view);
       const shell = gate(new THREE.SkinnedMesh(view, r.shellMaterials.get(kind)));
       shell.name = 's3-flow-edge:' + mesh.name; shell.bind(mesh.skeleton, mesh.bindMatrix);
-      shell.frustumCulled = false; shell.renderOrder = 4; shell.matrixAutoUpdate = false; shell.visible = false;
+      shell.frustumCulled = true; shell.renderOrder = 4; shell.matrixAutoUpdate = false; shell.visible = false;
       mesh.parent.add(shell); shells.push({ source: mesh, shell });
     }
     r.kidShells.set(tier, shells); r.kidSources.set(tier, source);
+    if (tier < 2) r.kidFarSources.set(tier, farSource); else r.kidFarSources.delete(tier);
   }
 }
 function syncShell(ch, s, r, THREE, shown) {
@@ -409,10 +460,8 @@ export function installFlowMotion({ THREE, Character, Actor, G }) {
         const state = makeState(this, THREE), resources = state.resources || makeResources(this, state, THREE);
         // Native warmAll builds these same tiers. Build their real borrowed
         // skinning views first so its HDR compile includes every Flow variant.
-        for (let tier = 0; tier < 3; tier++) {
-          this._tierSet?.(tier);
-          ensureKidShells(this, resources, THREE, tier);
-        }
+        for (let tier = 0; tier < 3; tier++) this._tierSet?.(tier);
+        for (let tier = 0; tier < 3; tier++) ensureKidShells(this, resources, THREE, tier);
       }
       return warmAll.call(this, renderer, camera, target, ...rest);
     };

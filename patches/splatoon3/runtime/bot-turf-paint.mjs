@@ -312,9 +312,12 @@ export function botEvaluateTurfPaint(brain, G, actor, move, wantMove, baseYaw, a
       x: 0, y: 0, z: 0, yaw: 0,
       nearOwn: 0, nearEnemy: 0, nearN: 0,
       midOwn: 0, midEnemy: 0, midN: 0,
+      sampledMidOwn: 0, sampledMidEnemy: 0,
       leftNeed: 0, rightNeed: 0, flankBias: 0,
       effOwn: 0, effEnemy: 0, totalN: 0,
       multiActive: false,
+      prevTarget: undefined, prevHp: undefined,
+      wasRespawning: false, prevAlive: undefined,
     };
   }
 
@@ -338,16 +341,29 @@ export function botEvaluateTurfPaint(brain, G, actor, move, wantMove, baseYaw, a
     cache.totalN = midN;
     cache.flankBias = 0;
   } else {
+    const slot = ((actor?.team | 0) * 4 + (actor?.slot | 0)) & 3;
+    brain._iwTurfPerfTick = ((brain._iwTurfPerfTick | 0) + 1);
     const epoch = brain._paintObservationEpoch || 0;
     const dx = actor.pos.x - cache.x, dy = actor.pos.y - cache.y, dz = actor.pos.z - cache.z;
     let dyaw = baseYaw - cache.yaw;
     if (dyaw > Math.PI) dyaw -= Math.PI * 2;
     else if (dyaw < -Math.PI) dyaw += Math.PI * 2;
 
-    if (
-      cache.epoch !== epoch || cache.paint !== paint || cache.team !== actor.team ||
-      dx * dx + dy * dy + dz * dz > 0.64 || Math.abs(dyaw) > 0.28
-    ) {
+    const hardInvalidate = !cache.multiActive || cache.paint !== paint || cache.team !== actor.team;
+    const movedOrTurned = dx * dx + dy * dy + dz * dz > 1.5 * 1.5 || Math.abs(dyaw) > 0.28;
+    const aheadDelta =
+      Math.abs(aheadStats.own - cache.sampledMidOwn) > 0.10 ||
+      Math.abs(aheadStats.enemy - cache.sampledMidEnemy) > 0.10;
+    const isRespawning = !!(actor?.respawnTimer > 0);
+    const emergency =
+      (brain.target !== cache.prevTarget) ||
+      (Number.isFinite(actor?.hp) && Number.isFinite(cache.prevHp) && Math.abs(actor.hp - cache.prevHp) > 15) ||
+      ((!isRespawning && !!cache.wasRespawning) || (cache.prevAlive === false && actor?.alive !== false));
+    const slotMatch = (brain._iwTurfPerfTick & 3) === slot;
+    const shouldResample =
+      hardInvalidate || movedOrTurned || emergency || (cache.epoch !== epoch && (aheadDelta || slotMatch));
+
+    if (shouldResample) {
       cache.epoch = epoch;
       cache.paint = paint;
       cache.team = actor.team;
@@ -355,6 +371,8 @@ export function botEvaluateTurfPaint(brain, G, actor, move, wantMove, baseYaw, a
       cache.y = actor.pos.y;
       cache.z = actor.pos.z;
       cache.yaw = baseYaw;
+      cache.sampledMidOwn = aheadStats.own;
+      cache.sampledMidEnemy = aheadStats.enemy;
       cache.multiActive = true;
 
       const range = Math.max(4, brain._range ? brain._range() : (actor.weapon?.range || 10));
@@ -431,6 +449,10 @@ export function botEvaluateTurfPaint(brain, G, actor, move, wantMove, baseYaw, a
     cache.totalN = cache.nearN + midN;
     cache.effOwn = wSum > 0 ? ownSum / wSum : aheadStats.own;
     cache.effEnemy = wSum > 0 ? enemySum / wSum : aheadStats.enemy;
+    cache.prevTarget = brain.target;
+    cache.prevHp = actor?.hp;
+    cache.wasRespawning = isRespawning;
+    cache.prevAlive = actor?.alive;
   }
 
   // Schmitt-trigger hysteresis so bots finish painting a patch cleanly without 1-frame chatter

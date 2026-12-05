@@ -70,6 +70,7 @@ const FRAG = /* glsl */`
   uniform float uSat;
   uniform vec4 uKill;
   uniform vec4 uCharge;
+  uniform int uTaps;
   varying vec2 vUv;
 
   float luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
@@ -155,11 +156,12 @@ const FRAG = /* glsl */`
     vec3 col;
     if (dot(blurDir, blurDir) > 1e-7) {
       col = vec3(0.0);
-      for (int i = 0; i < TAPS; i++) {
-        float t = float(i) / float(TAPS - 1);
+      for (int i = 0; i < 8; i++) {
+        if (i >= uTaps) break;
+        float t = float(i) / float(max(uTaps - 1, 1));
         col += sceneTap(uv + blurDir * t, ca);
       }
-      col /= float(TAPS);
+      col /= float(max(uTaps, 1));
     } else {
       col = sceneTap(uv, ca);
     }
@@ -546,11 +548,11 @@ export class ScreenFX {
     this.renderer = R.renderer;
     this.time = 0;
     this.lens = new LensInk(this.renderer);
-    this.taps = 0;
+    this.taps = 8;
     this.mat = new THREE.ShaderMaterial({
       name: 'InkwaveScreenFX',
-      defines: { TAPS: 8 },
       uniforms: {
+        uTaps: { value: 8 },
         tDiffuse: { value: null }, tLens: { value: this.lens.rt.texture },
         uRes: { value: new THREE.Vector2(1600, 900) }, uAspect: { value: 16 / 9 }, uTime: { value: 0 },
         uSpeed: { value: 0 }, uSpeedTint: { value: new THREE.Color(1, 1, 1) }, uStretch: { value: 0 },
@@ -814,7 +816,7 @@ export class ScreenFX {
     U.uAspect.value = this._aspect;
     const q = effectiveQuality(G.settings, G.mobile);
     const taps = q.particles >= 1 ? 8 : q.particles >= 0.7 ? 6 : 5;
-    if (taps !== this.taps) { this.taps = taps; this.mat.defines.TAPS = taps; this.mat.needsUpdate = true; }
+    if (taps !== this.taps) { this.taps = taps; U.uTaps.value = taps; }
     this.lens.resize(W, H, q.particles >= 1 ? 1 / 3 : 1 / 4);
 
     // intensity scaling for the intense (motion) effects

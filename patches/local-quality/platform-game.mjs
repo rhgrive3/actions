@@ -322,6 +322,7 @@ export function installPlatformGame(Game, G, env = globalThis, { importProfiler 
       probe?.callback(dt);
       if (watchGuestMatchEnd(game, G, env, r) || game.frozen) { r.simulation.reset(); return; }
       const cap = frameRate();
+      game._iwLastCap = cap > 0 ? cap : 60;
       // The deadline driver already admits one frame per cap slot. A second
       // dt gate would reject legitimate early 90/144 Hz slots after adaptive
       // timer compensation and recreate uneven pacing.
@@ -330,14 +331,22 @@ export function installPlatformGame(Game, G, env = globalThis, { importProfiler 
       game.fpsAcc += frameDt; game.fpsN++;
       if (game.fpsAcc > .5) { game.fps = Math.round(game.fpsN / game.fpsAcc); game.fpsAcc = game.fpsN = 0; }
       game._dynRes(frameDt);
-      const frameStart = probe ? env.performance.now() : 0;
+      const perfNow = env.performance && typeof env.performance.now === 'function' ? () => env.performance.now() : null;
+      const trackWork = !!(perfNow && frameDt > 0 && frameDt <= 0.25 &&
+        game.match?.state === 'playing' && !game.match.attract && !game.match.paused && !env.document?.hidden);
+      const frameStart = (probe || trackWork) && perfNow ? perfNow() : 0;
       const simulation = r.simulation.beforeFrame(dt, elapsed, time);
       // A debt limit can close this session and synchronously replace Match.
       if (!ownsPlatformRuntime(game, r)) return;
       game._platformSimulationOptions = simulation;
       try { game._frame(frameDt); }
       finally { game._platformSimulationOptions = null; r.simulation.afterFrame(); }
-      if (probe) probe.record(frameStart, env.performance.now() - frameStart, {
+      const frameEnd = (probe || trackWork) && perfNow ? perfNow() : 0;
+      if (trackWork) {
+        game._iwWorkAcc = (game._iwWorkAcc || 0) + Math.max(0, frameEnd - frameStart) / 1000;
+        game._iwWorkN = (game._iwWorkN || 0) + 1;
+      }
+      if (probe) probe.record(frameStart, frameEnd - frameStart, {
         frameRateHz: cap || 60,
         refreshHz: 0, // The platform's capped RAF cannot measure raw panel refresh.
         scale: game.R?.dynScale || 1,

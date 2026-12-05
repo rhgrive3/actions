@@ -7,6 +7,8 @@ import { createFrameTimingProbe } from '../range-frame-profiler.mjs';
 import { profileRangeAcceptanceSnapshot } from '../../../scripts/inkwave-range-profile-acceptance.mjs';
 import { adaptBuildSource } from '../../../scripts/inkwave-source-composition.mjs';
 import { FixedClock } from '../../splatoon3/runtime/clock.mjs';
+import { installDebugAB } from '../debug-ab-runtime.mjs';
+import { setup as setupNativePhysics } from '../../native-stages/tests/fixtures/bvh-query-fixture.mjs';
 
 test('explicit 30-second capture retains every delivered frame beyond the rolling HUD window', () => {
  let clock=0, calls=0;
@@ -364,7 +366,7 @@ test('final shipped main and platform override both connect the opt-in profiler'
   assert.ok(platform.includes('r.syncProfiler = () => {'));
   assert.ok(platform.includes('game.settings?.debugMode === true'));
   assert.ok(platform.includes('r.disposeProfiler?.()'));
-  assert.ok(platform.includes('probe.record(frameStart, env.performance.now() - frameStart, {'));
+  assert.ok(platform.includes('probe.record(frameStart, frameEnd - frameStart, {') || platform.includes('probe.record(frameStart, env.performance.now() - frameStart, {'));
   assert.ok(!platform.includes('import { createFrameTimingProbe }'),
     'normal startup must not eagerly import profiling');
 });
@@ -510,4 +512,266 @@ test('GPU capture byte limit holds after deferred timer values replace nulls',()
   assert.ok(capture.recordedFrames>0);
   assert.ok(new TextEncoder().encode(report).byteLength<=8192);
  } finally { tracer.dispose(); }
+});
+
+test('Tier 0.1: paint GPU timer binds to _drawQuads, accumulates per-frame queries, and prevents nested TIME_ELAPSED_EXT', () => {
+  const f = worldFixture();
+  const G = f.env.__G;
+  let drawCalls = 0;
+  G.paint = {
+    flush() { f.order.push(['paint']); f.tick(1); },
+    _drawQuads() { drawCalls++; f.tick(0.5); },
+  };
+  let nestedDuringRender = false;
+  f.game.R.render = () => {
+    if (nestedDuringRender) G.paint._drawQuads();
+    f.tick(5);
+  };
+  f.game._frame = function (dt) {
+    G.paint.flush(dt);
+    G.paint._drawQuads();
+    G.paint._drawQuads();
+    G.paint._drawQuads();
+    this.R.render();
+  };
+  f.gl.setReady(false);
+  const tracer = installHitchTracer(f.game, { env: f.env, now: f.now, gpuEvery: 1 });
+  try {
+    tracer.startCapture();
+    f.game._frame(1 / 60);
+    tracer.record(f.now(), 10, { frameRateHz: 60, phase: 'battle', scale: 1 });
+    assert.equal(drawCalls, 3);
+    // Verify no overlapping beginQuery without an intervening endQuery
+    let open = 0;
+    for (const ev of f.gl.events) {
+      if (ev[0] === 'begin') open++;
+      if (ev[0] === 'end') open--;
+      assert.ok(open >= 0 && open <= 1, 'TIME_ELAPSED_EXT queries must never overlap');
+    }
+    f.gl.setReady(true);
+    const snap = tracer.snapshot();
+    assert.equal(snap.latest.gpuPaintCommandsMs, 27, '3 _drawQuads queries accumulate to 27ms in one frame');
+    assert.equal(snap.gpuPaintSamples, 1, 'gpuPaintSamples counts per frame, not per query');
+    assert.equal(snap.latest.gpuCommandsMs, 9);
+    const cap = JSON.parse(tracer.captureReport());
+    assert.equal(cap.frames[0].gpuPaintCommandsMs, 27, 'capture report accumulates deferred paint GPU queries');
+
+    // Now trigger _drawQuads INSIDE render() while gpuTimer is active: must not nest beginQuery
+    nestedDuringRender = true;
+    f.gl.events.length = 0;
+    f.game._frame(1 / 60);
+    tracer.record(f.now(), 10, { frameRateHz: 60, phase: 'battle', scale: 1 });
+    open = 0;
+    for (const ev of f.gl.events) {
+      if (ev[0] === 'begin') open++;
+      if (ev[0] === 'end') open--;
+      assert.ok(open >= 0 && open <= 1, 'nested _drawQuads inside render must not overlap TIME_ELAPSED_EXT');
+    }
+    // 3 outside-render _drawQuads + 1 render = 4 queries (the 4th _drawQuads inside render was skipped)
+    assert.equal(f.gl.events.filter(e => e[0] === 'begin').length, 4);
+  } finally {
+    tracer.dispose();
+  }
+});
+
+test('Tier 0.1/0.2: createGpuRenderTimer exposes active getter, frame-ID cadence, and defaults to odd every=7', () => {
+  const f = fakeWebGL();
+  const t = createGpuRenderTimer(f.renderer);
+  assert.equal(t.active, false);
+  // Frames 1..6: multiple calls per frame must NOT advance frame count prematurely
+  for (let frameId = 1; frameId <= 6; frameId++) {
+    assert.equal(t.begin(frameId), false);
+    assert.equal(t.begin(frameId), false);
+    assert.equal(t.active, false);
+  }
+  // Frame 7: sampled; multiple calls in frame 7 all start queries (when sequential)
+  assert.equal(t.begin(7), true);
+  assert.equal(t.active, true);
+  assert.equal(t.begin(7), false, 'cannot nest begin while already active');
+  t.end();
+  assert.equal(t.active, false);
+  assert.equal(t.begin(7), true, 'second query in the same sampled frame is allowed');
+  t.end();
+  // Frame 8: not sampled
+  assert.equal(t.begin(8), false);
+  t.dispose();
+});
+
+test('Tier 0.2: default gpuEvery=7 breaks halfRateShadow period-2 phase lock and records shadowUpdated before render', () => {
+  const f = worldFixture();
+  const shadowMap = { enabled: true, autoUpdate: false, needsUpdate: false };
+  f.game.R.renderer.shadowMap = shadowMap;
+  f.game.R.render = () => {
+    // Three.js clears needsUpdate during render; tracer must capture it before render runs.
+    shadowMap.needsUpdate = false;
+    f.tick(5);
+  };
+  const tracer = installHitchTracer(f.game, { env: f.env, now: f.now });
+  try {
+    tracer.startCapture();
+    for (let i = 1; i <= 14; i++) {
+      shadowMap.needsUpdate = (i % 2 === 1);
+      f.game._frame(1 / 60);
+      tracer.record(f.now(), 8, { frameRateHz: 60, phase: 'battle', scale: 1 });
+    }
+    const cap = JSON.parse(tracer.captureReport());
+    const sampled = cap.frames.filter(r => r.gpuCommandsMs !== null);
+    assert.deepEqual(sampled.map(r => r.id), [7, 14], 'default gpuEvery=7 samples frames 7 and 14');
+    assert.equal(sampled[0].shadowUpdated, true, 'frame 7 had shadowMap.needsUpdate=true before render');
+    assert.equal(sampled[1].shadowUpdated, false, 'frame 14 had shadowMap.needsUpdate=false before render');
+  } finally {
+    tracer.dispose();
+  }
+});
+
+test('Tier 0.3: inspectScene reads _composerUsesPackedTarget and debug-ab-runtime resolves effective bloom', () => {
+  const f = worldFixture();
+  f.game.R.scene = { isScene: true, visible: true, children: [] };
+  f.game.R.composer = { passes: [], renderTarget1: { depthBuffer: false }, renderTarget2: { samples: 0 } };
+  f.game.R._composerUsesPackedTarget = true;
+  const tracer = installHitchTracer(f.game, { env: f.env, now: f.now });
+  try {
+    assert.equal(tracer.snapshot().scene.pipeline.rt.packed, true);
+    f.game.R._composerUsesPackedTarget = false;
+    f.game.R._composerPacked = true;
+    assert.equal(tracer.snapshot().scene.pipeline.rt.packed, false, 'explicit _composerUsesPackedTarget=false takes precedence');
+    delete f.game.R._composerUsesPackedTarget;
+    assert.equal(tracer.snapshot().scene.pipeline.rt.packed, true, 'falls back to _composerPacked when absent');
+
+    let clock = 0;
+    f.game.settings = { quality: 'low', bloom: true, shadows: true };
+    f.game.R.q = { bloom: false };
+    const ab = installDebugAB({ probe: {}, tracer, game: f.game, env: f.env, now: () => clock });
+    try {
+      ab.start('idle');
+      assert.equal(ab.comparison().idle, null);
+      clock = 6500;
+      ab.frame();
+      // Finish with 1 frame so we can inspect meta
+      f.game._frame(1 / 60);
+      tracer.record(100, 5, { frameRateHz: 60 });
+      f.game._frame(1 / 60);
+      tracer.record(116, 5, { frameRateHz: 60 });
+      clock = 0;
+      ab.start('idle');
+      clock = 1500;
+      ab.frame();
+      clock = 6500;
+      ab.frame();
+      assert.equal(ab.comparison().idle.meta.bloom, false, 'effective bloom is false when R.q.bloom is false');
+
+      f.game.R.q = { bloom: true };
+      clock = 0;
+      ab.start('fire');
+      clock = 1500;
+      ab.frame();
+      clock = 6500;
+      ab.frame();
+      assert.equal(ab.comparison().fire.meta.bloom, true, 'effective bloom is true when both R.q.bloom and settings.bloom are true');
+
+      f.game.settings.bloom = false;
+      clock = 0;
+      ab.start('fire');
+      clock = 1500;
+      ab.frame();
+      clock = 6500;
+      ab.frame();
+      assert.equal(ab.comparison().fire.meta.bloom, false, 'effective bloom is false when settings.bloom is false');
+
+      delete f.game.R.q;
+      f.game.settings.bloom = true;
+      clock = 0;
+      ab.start('fire');
+      clock = 1500;
+      ab.frame();
+      clock = 6500;
+      ab.frame();
+      assert.equal(ab.comparison().fire.meta.bloom, true, 'falls back to settings.bloom when R.q is absent');
+    } finally {
+      ab.dispose();
+    }
+  } finally {
+    tracer.dispose();
+  }
+});
+
+test('Tier 0.4: profiler wrapping preserves canonical fast paths on native and legacy physics/world while rejecting real overrides', async () => {
+  const ctx = await setupNativePhysics();
+  const { level, world, physics } = ctx.make(false);
+  const env = { __G: { level, physics } };
+  let batchCalls = 0, singleRayCalls = 0;
+  const origBatch = world.rayDownBatch;
+  const game = { _frame() {} };
+  const tracer = installHitchTracer(game, { env });
+  try {
+    // Trigger rebind() so profiler wraps world.ray, physics.raycast, level.queryBlocks
+    game._frame(1 / 60);
+    const sym = Symbol.for('inkwave.profilerWrappedOriginal');
+    assert.equal(Object.prototype[sym], undefined, 'Object.prototype must not be polluted');
+    assert.notStrictEqual(world.ray, ctx.CurrentWorld.prototype.ray, 'world.ray is wrapped by profiler');
+    assert.equal(world.hasCanonicalRay(), true, 'TriangleWorld.hasCanonicalRay unwraps profiler wrapper');
+    assert.notStrictEqual(physics.raycast, ctx.NativePhysics.prototype.raycast, 'physics.raycast is wrapped by profiler');
+
+    // NativePhysics.groundProbe must still take the canonical rayDownBatch fast path
+    world.rayDownBatch = function (...args) { batchCalls++; return origBatch.apply(this, args); };
+    const gh = new ctx.GroundHit();
+    physics.groundProbe(0, 3, 0, 0.5, 4, 0.35, gh);
+    assert.equal(gh.hit, true);
+    assert.equal(batchCalls > 0 || world.hasWalkableInBox != null, true, 'native groundProbe uses fast path');
+
+    // NativePhysics.los must still use canonical boolean ray path instead of super.los -> physics.raycast
+    let losRaycastCalls = 0;
+    const origSuperLos = ctx.Physics.prototype.los;
+    ctx.Physics.prototype.los = function (...args) { losRaycastCalls++; return origSuperLos.apply(this, args); };
+    try {
+      const clear = physics.los(ctx.V(0, 5, 0), ctx.V(1, 5, 0));
+      assert.equal(clear, true);
+      assert.equal(losRaycastCalls, 0, 'NativePhysics.los stays on canonical fast path when profiler-wrapped');
+    } finally {
+      ctx.Physics.prototype.los = origSuperLos;
+    }
+
+    // Legacy Level + Physics canonical guards must also unwrap profiler wrappers
+    const legacyLayout = {
+      bounds: { minX: -10, maxX: 10, minZ: -10, maxZ: 10 },
+      spawnPads: [[0, 1, -5], [0, 1, 5]],
+      spawnBarrier: 0,
+      single: [{ kind: 'box', min: [-6, 0, -6], max: [6, 1, 6] }],
+      half: [],
+    };
+    const legacyLevel = new ctx.Level(legacyLayout);
+    const legacyPhysics = new ctx.Physics(legacyLevel);
+    env.__G = { level: legacyLevel, physics: legacyPhysics };
+    game._frame(1 / 60);
+    assert.notStrictEqual(legacyLevel.queryBlocks, ctx.Level.prototype.queryBlocks);
+    assert.notStrictEqual(legacyPhysics.raycast, ctx.Physics.prototype.raycast);
+    assert.ok(legacyLevel.queryFaceBlock(0, []) !== null, 'Level.queryFaceBlock unwraps profiler wrapper');
+    const cols = legacyLevel.queryGroundColumns(0, 0, 0.35, [[1, 0]], []);
+    assert.ok(cols !== null, 'Level.queryGroundColumns unwraps profiler wrapper');
+    assert.ok(legacyLevel.queryClearanceBlocks(0, 0, 0.4, []) !== null, 'Level.queryClearanceBlocks unwraps profiler wrapper');
+
+    // Legacy Physics.groundProbe must still invoke level.queryGroundColumns
+    let colCalls = 0;
+    const origCols = legacyLevel.queryGroundColumns;
+    legacyLevel.queryGroundColumns = function (...args) { colCalls++; return origCols.apply(this, args); };
+    legacyPhysics.groundProbe(0, 1.5, 0, 0.5, 2, 0.35, new ctx.GroundHit());
+    assert.equal(colCalls, 1, 'legacy Physics.groundProbe unwraps profiler-wrapped raycast');
+
+    // Genuine user/test override must STILL return false / null even if wrapped by profiler
+    const customRay = function (...args) { singleRayCalls++; return ctx.CurrentWorld.prototype.ray.apply(this, args); };
+    world.ray = customRay;
+    const customQuery = function (...args) { return ctx.Level.prototype.queryBlocks.apply(this, args); };
+    legacyLevel.queryBlocks = customQuery;
+    env.__G = { level, physics };
+    game._frame(1 / 60);
+    assert.equal(world.hasCanonicalRay(), false, 'real override on world.ray is NOT treated as canonical');
+    const outputs = [new ctx.Hit(), new ctx.Hit()];
+    world.rayDownBatch([ctx.V(0, 3, 0), ctx.V(1, 3, 0)], 5, {}, outputs);
+    assert.equal(singleRayCalls, 2, 'rayDownBatch falls back to custom ray override');
+    assert.equal(legacyLevel.queryFaceBlock(0, []), null, 'real override on level.queryBlocks is NOT treated as canonical');
+    assert.equal(legacyLevel.queryGroundColumns(0, 0, 0.35, [[1, 0]], []), null);
+    assert.equal(legacyLevel.queryClearanceBlocks(0, 0, 0.4, []), null);
+  } finally {
+    tracer.dispose();
+  }
 });

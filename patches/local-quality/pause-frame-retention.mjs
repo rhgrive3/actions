@@ -6,6 +6,8 @@
 import * as THREE from 'three';
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 
+const PAUSE_QUAD_DISPOSE = Symbol.for('inkwave.pauseFrameRetention.dispose');
+
 function snapshotMaterial() {
   return new THREE.ShaderMaterial({
     uniforms: { tFrame: { value: null } },
@@ -21,6 +23,12 @@ void main() { gl_FragColor = texture2D(tFrame, vUv); }`,
   });
 }
 
+function disposePausedQuad(owner) {
+  if (!owner._pauseQuad) return;
+  owner._pauseQuad.material?.dispose?.();
+  owner._pauseQuad = null;
+}
+
 export function installPausedFrameRetention(Renderer) {
   if (Renderer.prototype.capturePausedFrame) return;
 
@@ -28,14 +36,31 @@ export function installPausedFrameRetention(Renderer) {
     this._pauseSnapshot?.dispose();
     this._pauseSnapshot = null;
     // FullScreenQuad's geometry is shared by Three's postprocessing passes;
-    // do not dispose the shared geometry on each pause/resume.
-    if (this._pauseQuad) this._pauseQuad.material.dispose();
-    this._pauseQuad = null;
+    // keep the quad and its ShaderMaterial alive across pause/resume cycles
+    // so resuming/re-pausing never triggers a synchronous shader recompile.
+    if (this._pauseQuad?.material?.uniforms?.tFrame) {
+      this._pauseQuad.material.uniforms.tFrame.value = null;
+    }
   };
+
+  if (!Renderer.prototype.dispose?.[PAUSE_QUAD_DISPOSE]) {
+    const prevDispose = Renderer.prototype.dispose;
+    const wrappedDispose = function (...args) {
+      this.releasePausedFrame?.();
+      disposePausedQuad(this);
+      return typeof prevDispose === 'function' ? prevDispose.apply(this, args) : undefined;
+    };
+    wrappedDispose[PAUSE_QUAD_DISPOSE] = true;
+    Renderer.prototype.dispose = wrappedDispose;
+  }
 
   Renderer.prototype.capturePausedFrame = function () {
     const r = this.renderer, gl = r?.getContext?.();
-    if (!r || gl?.isContextLost?.()) { this.releasePausedFrame(); return false; }
+    if (!r || gl?.isContextLost?.()) {
+      this.releasePausedFrame();
+      if (gl?.isContextLost?.()) disposePausedQuad(this);
+      return false;
+    }
     const size = r.getDrawingBufferSize(this._pauseBufferSize || (this._pauseBufferSize = new THREE.Vector2()));
     const width = Math.floor(size.x), height = Math.floor(size.y);
     if (width < 1 || height < 1) { this.releasePausedFrame(); return false; }
@@ -69,7 +94,11 @@ export function installPausedFrameRetention(Renderer) {
     const r = this.renderer, snapshot = this._pauseSnapshot;
     if (!r || !snapshot) return false;
     const gl = r.getContext?.();
-    if (gl?.isContextLost?.()) { this.releasePausedFrame(); return false; }
+    if (gl?.isContextLost?.()) {
+      this.releasePausedFrame();
+      disposePausedQuad(this);
+      return false;
+    }
     const size = r.getDrawingBufferSize(this._pauseBufferSize || (this._pauseBufferSize = new THREE.Vector2()));
     if (snapshot.image.width !== Math.floor(size.x) || snapshot.image.height !== Math.floor(size.y)) {
       this.releasePausedFrame();

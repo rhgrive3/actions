@@ -16,7 +16,7 @@ export function adaptCollisionHotpath(rel, code, replaceOnce) {
     // canonical-owner guard and per-probe column acquisition here.
     change('    const len = up + down;\n    let cy = -Infinity, have = false;',
       `    const len = up + down;
-    const columns = Number.isFinite(y + up) && Number.isFinite(len) && this.raycast === Physics.prototype.raycast && this.level.queryGroundColumns?.(
+    const columns = Number.isFinite(y + up) && Number.isFinite(len) && (this.raycast?.[Symbol.for('inkwave.profilerWrappedOriginal')] || this.raycast) === Physics.prototype.raycast && this.level.queryGroundColumns?.(
       x, z, foot, RING, this._groundColumns || (this._groundColumns = []));
     let cy = -Infinity, have = false;`, 'batch legacy vertical ground columns');
     change('    this.raycast(_go, DOWNV, len, h, skipGrates);',

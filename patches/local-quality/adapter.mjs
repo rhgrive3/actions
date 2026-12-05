@@ -222,6 +222,7 @@ const IDENTITY_FILES = [
   'drive-visual-audio-adapter.mjs', 'fx-empty-pools-adapter.mjs',
   'ink-ripple-presentation-adapter.mjs', 'perf-readout-adapter.mjs',
   'queue-world-20261024-adapter.mjs', 'showcase-idle-pools-adapter.mjs',
+  'touch-menu-context-stability-adapter.mjs',
 ];
 
 export function replaceOnce(code, before, after, label) {
@@ -1582,6 +1583,15 @@ function clusterTopology(src, cell, sigs) {
       '  _cullActors(camera) {\n    const out = [];',
       '  _cullActors(camera) {\n    const out = this._skippedOut || (this._skippedOut = []);\n    out.length = 0;',
       'reuse _cullActors skipped array');
+    code = replaceOnce(code,
+      '      if (!list.length || list._root !== root) { list.length = 0; list._root = root; root.traverse((o) => { if ((o.isMesh || o.isInstancedMesh) && o.castShadow) list.push(o); }); }',
+      '      const _tier = a.character?.lod?.tier ?? -1;\n' +
+      '      const _headChildren = a.character?.bones?.head?.children;\n' +
+      '      const _headLen = _headChildren?.length ?? 0;\n' +
+      '      const _headActive = _headChildren?.find?.((c) => !c.isBone && c.visible) || null;\n' +
+      '      const _handWep = a.character?.bones?.handR?.children?.find?.((c) => !c.isBone) || null;\n' +
+      '      if (!list.length || list._root !== root || list._lodTier !== _tier || list._headLen !== _headLen || list._headActive !== _headActive || list._handWep !== _handWep) { list.length = 0; list._root = root; list._lodTier = _tier; list._headLen = _headLen; list._headActive = _headActive; list._handWep = _handWep; root.traverse((o) => { if ((o.isMesh || o.isInstancedMesh) && o.castShadow) list.push(o); }); }',
+      'invalidate actor shadow mesh cache on LOD, headgear, and weapon changes');
   }
 
   if (rel === 'src/world/paint.js') {

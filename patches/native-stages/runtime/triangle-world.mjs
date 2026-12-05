@@ -4,6 +4,7 @@ import {sphereTriangleEntry} from './sphere-triangle-entry.mjs';
 const clamp=(x,a,b)=>x<=a?+a:x>=b?+b:x;
 const V=()=>new THREE.Vector3();
 const _groundOrigin=V(),_groundDown=new THREE.Vector3(0,-1,0);
+const PROFILER_ORIG=Symbol.for('inkwave.profilerWrappedOriginal');
 
 /** Read-only source-triangle BVH. The render model is never substituted with boxes. */
 export class TriangleWorld {
@@ -106,11 +107,11 @@ export class TriangleWorld {
  // Ordered, masked BVH traversal for the nine parallel footprint samples.
  // Each sample keeps ray()'s exact triangle equations and tie winner. Sharing
  // the traversal and triangle setup does not combine or approximate contacts.
- hasCanonicalRay(){return this.ray===CANONICAL_RAY;}
+ hasCanonicalRay(){return (this.ray?.[PROFILER_ORIG]||this.ray)===CANONICAL_RAY;}
  rayDownBatch(origins,far,options,outputs){
   const count=origins.length,{ignoreGrates=false,minNormalY=-2}=options||{};
   if(!this.nodes||this.nodes.length<8){for(let i=0;i<count;i++)outputs[i].hit=false;return outputs;}
-  if(count>30||!(far>0)||!Number.isFinite(far)||options?.anyHit||this.ray!==CANONICAL_RAY){
+  if(count>30||!(far>0)||!Number.isFinite(far)||options?.anyHit||!this.hasCanonicalRay()){
    for(let i=0;i<count;i++)outputs[i].hit=!!this.ray(origins[i],_groundDown,far,options,outputs[i]);
    return outputs;
   }

@@ -54,7 +54,7 @@ function allocate(p) {
  if(!complete)return null;
  return {gl,renderer:r,atlas,target:p.rt,material:p.mat,vertexShader:p.mat.vertexShader,fragmentShader:p.mat.fragmentShader,texture,framebuffer,N,size,grid,tail,
    dirtyTiles:new Uint8Array(grid*grid),dirtyCount:0,dirty:false,forceFull:false,
-   plan:{count:0,xy:new Int32Array(16)},partial:0,full:0,basePixels:0,tailPixels:0};
+   plan:{count:0,xy:new Int32Array(32)},partial:0,full:0,basePixels:0,tailPixels:0};
 }
 function reset(s){if(s.dirtyCount){s.dirtyTiles.fill(0);s.dirtyCount=0;}s.dirty=false;}
 function rect(s,x0,y0,x1,y1){
@@ -102,7 +102,7 @@ function track(s,p){
 function region(s){
  if(!s.dirty||s.forceFull||!s.dirtyCount)return null;
  // Bound extra copies. Broad/dense ink retains one full native rebuild.
- if(s.dirtyCount>8||s.dirtyCount*s.size*s.size>s.N*s.N*.25)return null;
+ if(s.dirtyCount>16||s.dirtyCount*s.size*s.size>s.N*s.N*.35)return null;
  const plan=s.plan,tiles=s.dirtyTiles,grid=s.grid,size=s.size;
  plan.count=0;
  for(let idx=0;idx<tiles.length;idx++){

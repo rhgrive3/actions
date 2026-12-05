@@ -103,6 +103,23 @@ function saveTrace(rows) {
   fs.renameSync(file + '.pending', file);
 }
 function exterior(ch) { return ch.root.getObjectByName('s3-flow-exterior'); }
+function expectedShellGeoSource(ch, shell) {
+  const meshName = shell.name.slice('s3-flow-edge:'.length);
+  const active = shell.parent?.children?.find(x => x !== shell && x.name === meshName) || null;
+  if (!active) return null;
+  const farSet = !meshName.endsWith(':far') ? ch.lodSets?.[2] : null;
+  if (farSet?.list) {
+    const first = meshName.indexOf(':'), last = meshName.lastIndexOf(':');
+    const partKey = first >= 0 && last > first ? meshName.slice(first + 1, last) : null;
+    if (partKey && farSet.meshes?.[partKey]?.userData?.iwMat === active.userData?.iwMat) {
+      return farSet.meshes[partKey];
+    }
+    const far = farSet.list.find(x => x.userData?.iwMat === active.userData?.iwMat
+      && (!partKey || x.name.slice(x.name.indexOf(':') + 1, x.name.lastIndexOf(':')) === partKey));
+    if (far) return far;
+  }
+  return active;
+}
 function fingerprint(ch) {
   const group = exterior(ch);
   return group ? { matrices: Array.from(group.getObjectByName('s3-flow-glints').instanceMatrix.array),
@@ -212,8 +229,10 @@ test('posed indexed shell geometry follows kid/squid, airborne, weapons and LOD 
     const shell = r.ch.root.getObjectByName('s3-flow-edge:kid:hair:game')
       || r.ch.root.getObjectsByProperty('isSkinnedMesh', true).find(x => x.name.startsWith('s3-flow-edge:'));
     assert.ok(shell, 'uses actual skinned geometry');
-    const source = shell.parent.children.find(x => x !== shell && x.geometry?.index === shell.geometry.index && !x.name.startsWith('s3-flow-edge:'));
-    assert.equal(shell.skeleton, source.skeleton); assert.notEqual(shell.geometry, source.geometry);
+    const source = expectedShellGeoSource(r.ch, shell);
+    const activeSource = shell.parent.children.find(x => x !== shell && x.name === shell.name.slice('s3-flow-edge:'.length));
+    assert.ok(source && activeSource);
+    assert.equal(shell.skeleton, activeSource.skeleton); assert.notEqual(shell.geometry, source.geometry);
     assert.equal(shell.geometry.index, source.geometry.index); assert.equal(shell.geometry.attributes.position, source.geometry.attributes.position);
     assert.ok(shell.geometry.index.count > 0);
     // Test a genuinely drawn indexed vertex through the native skinning path;
@@ -310,8 +329,10 @@ test('quality rebuilds replace stale real LOD shells and keep resource counts bo
       assert.equal(shells().length, r.ch.lodSets[r.ch.lod.tier].list
         .filter(x => ['skin', 'cloth', 'hair'].includes(x.userData.iwMat)).length);
       assert.ok(shells().every(shell => !original.has(shell)), 'retired source shells are detached');
-      assert.ok(shells().every(shell => shell.parent.children.some(source => source !== shell
-        && source.geometry?.index === shell.geometry.index && !source.name.startsWith('s3-flow-edge:'))));
+      assert.ok(shells().every(shell => {
+        const geoSource = expectedShellGeoSource(r.ch, shell);
+        return geoSource && geoSource.geometry?.index === shell.geometry.index;
+      }));
     }
   } finally { api.G.settings.quality = 'high'; r.close(); victim.close(); }
 });
@@ -457,13 +478,13 @@ test('active cached Flow tiers only copy matrices when visible, refreshing every
  const api=await production(),r=rig(api),victim=rig(api,'shooter',1);
  try{
   prepare(api,r.a);award(api,r.a,victim.a);for(let i=0;i<30;i++)r.step();
-  for(const tier of [0,1,2]){r.ch.setLod(tier);r.visual();}
+  for(const tier of [2,0,1]){r.ch.setLod(tier);r.visual();}
   const shells=r.ch.root.getObjectsByProperty('isSkinnedMesh',true).filter(o=>o.name.startsWith('s3-flow-edge:'));
   assert(shells.length>0);const counts=new Map();
   for(const shell of shells){const copy=shell.matrix.copy;counts.set(shell,0);shell.matrix.copy=function(m){counts.set(shell,counts.get(shell)+1);return copy.call(this,m);};}
   for(const tier of [0,2,1,0,1,2]){
    r.ch.setLod(tier);for(const shell of shells)counts.set(shell,0);r.visual();
-   for(const shell of shells){assert.equal(counts.get(shell),shell.visible?1:0);if(shell.visible){const source=shell.parent.children.find(o=>o!==shell&&!o.name.startsWith('s3-flow-edge:')&&o.geometry?.index===shell.geometry.index);assert(source);assert.deepEqual(shell.matrix.elements,source.matrix.elements);}}
+   for(const shell of shells){assert.equal(counts.get(shell),shell.visible?1:0);if(shell.visible){const active=shell.parent.children.find(o=>o!==shell&&o.name===shell.name.slice('s3-flow-edge:'.length));const geoSource=expectedShellGeoSource(r.ch,shell);assert(active&&geoSource);assert.equal(shell.geometry.index,geoSource.geometry.index);assert.deepEqual(shell.matrix.elements,active.matrix.elements);}}
   }
  }finally{r.close();victim.close();}
 });

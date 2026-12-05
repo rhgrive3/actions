@@ -36,7 +36,7 @@ export function installDebugAB({ probe, tracer, game, env=globalThis,
       weapon:match?.local?.weapon?.id || match?.local?.weaponId || null,
       actors:match?.actors?.length || 0, matchMode:match?.mode || null,
       quality:settings.quality ?? null, frameRate:settings.frameRate ?? null,
-      shadows:settings.shadows ?? null, bloom:settings.bloom ?? null,
+      shadows:settings.shadows ?? null, bloom:game?.R?.q?.bloom != null ? !!(game.R.q.bloom && settings.bloom) : (settings.bloom ?? null),
       viewport:[game?.R?._w ?? null,game?.R?._h ?? null],
       pixelRatio:renderer?.getPixelRatio?.() ?? null,
       drawingBuffer:[renderer?.domElement?.width ?? null,renderer?.domElement?.height ?? null]};

@@ -8,6 +8,8 @@ const SOURCE_SEAM_STEP=.05;
 const FOOT_RING=Array.from({length:8},(_,i)=>[Math.cos(i/8*Math.PI*2),Math.sin(i/8*Math.PI*2)]);
 const DOWN=new THREE.Vector3(0,-1,0);
 const FOOT_SUPPORT_KEYS=Object.freeze(['block','face','u','v','center','grate']);
+const PROFILER_ORIG=Symbol.for('inkwave.profilerWrappedOriginal');
+const unwrapProfiler=fn=>fn?.[PROFILER_ORIG]||fn;
 /** Preserve the live controller's ground, lifted-body, step and camera APIs. */
 export class NativePhysics extends Physics {
  constructor(level){
@@ -40,7 +42,7 @@ export class NativePhysics extends Physics {
  // anyHit to raycast(), but the native nearest-hit adapter cannot honor that
  // output contract. Query the source BVH and moving OBBs in Boolean mode.
  los(a,b){
-  if(this.raycast!==CANONICAL_NATIVE_RAYCAST||this.dynamic.raycast!==Physics.prototype.raycast||!this.world.hasCanonicalRay?.())return super.los(a,b);
+  if(unwrapProfiler(this.raycast)!==CANONICAL_NATIVE_RAYCAST||unwrapProfiler(this.dynamic.raycast)!==Physics.prototype.raycast||!this.world.hasCanonicalRay?.())return super.los(a,b);
   const dir=this._nativeLosDir||(this._nativeLosDir=new THREE.Vector3());dir.copy(b).sub(a);
   const length=dir.length();if(length<1e-4)return true;
   const far=length-.05;if(!(far>0)||!Number.isFinite(far))return true;
@@ -55,7 +57,7 @@ export class NativePhysics extends Physics {
  // retain the inherited sequential contract, including callbacks/side effects.
  groundProbe(x,y,z,up,down,foot,out,skipGrates=false,stepMin=.12){
   const far=up+down;
-  if(this.raycast!==CANONICAL_NATIVE_RAYCAST||this.dynamic.raycast!==Physics.prototype.raycast||!this.world.rayDownBatch||!this.world.hasCanonicalRay?.()||!(far>0)||!Number.isFinite(far))
+  if(unwrapProfiler(this.raycast)!==CANONICAL_NATIVE_RAYCAST||unwrapProfiler(this.dynamic.raycast)!==Physics.prototype.raycast||!this.world.rayDownBatch||!this.world.hasCanonicalRay?.()||!(far>0)||!Number.isFinite(far))
    return super.groundProbe(x,y,z,up,down,foot,out,skipGrates,stepMin);
   const state=this._groundBatch||(this._groundBatch={origins:Array.from({length:9},()=>new THREE.Vector3()),ringOrigins:null,ringHits:null,hits:Array.from({length:9},()=>new Hit()),options:{ignoreGrates:false}});
   const {origins,hits,options}=state;options.ignoreGrates=skipGrates;

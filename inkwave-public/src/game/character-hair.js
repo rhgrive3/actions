@@ -35,7 +35,7 @@ export const HAIR_LOD_NAMES = ['hero', 'game', 'far'];
 export function hairDetail(lod = 'hero', quality = hairQuality()) {
   const k = QK[quality] ?? 1;
   // far: a few dozen px tall — sized under the far hair target (~1.8k tris) so it is used as-is (never re-clustered)
-  if (lod === 'far') return { lod, k, ringsPerM: 24, radial: 6, tipSteps: 2, squidTipSteps: 2, hatAround: 24, cups: null, locks: false, cap: [24, 5], brow: [4, 4], squid: { around: 24, rows: 16, arm: [8, 6] } };
+  if (lod === 'far') return { lod, k: 1, ringsPerM: 24, radial: 6, tipSteps: 2, squidTipSteps: 2, hatAround: 24, cups: null, locks: false, cap: [24, 5], brow: [4, 4], squid: { around: 24, rows: 16, arm: [8, 6] } };
   if (lod === 'game') {
     // in-match distance (a head is ~60–120 px tall): cups are printed by the shader below ultra (modelled ones would
     // only shimmer at 2–4 px), sections stay round enough for clean silhouettes
