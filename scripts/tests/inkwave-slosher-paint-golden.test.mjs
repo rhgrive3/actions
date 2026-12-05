@@ -10,8 +10,8 @@ import { slosherPaintReceipt as receipt } from '../lib/slosher-paint-receipt.mjs
 const baselineBytes=fs.readFileSync(new URL('../fixtures/slosher-paint-9c070329.json',import.meta.url));
 assert.equal(createHash('sha256').update(baselineBytes).digest('hex'),'d5efddda50f4b97553e67685fd08fc75e273ae0562ce0177780aa3608e32ffad');
 const baseline=JSON.parse(baselineBytes);
-const currentBytes=fs.readFileSync(new URL('../fixtures/slosher-paint-main-20261017.json',import.meta.url));
-assert.equal(createHash('sha256').update(currentBytes).digest('hex'),'979d7699778d6eada4f35e3a1fbbd460d403c0294908bf4dd30b863e7906975a');
+const currentBytes=fs.readFileSync(new URL('../fixtures/slosher-paint-main-20261127.json',import.meta.url));
+assert.equal(createHash('sha256').update(currentBytes).digest('hex'),'7ddc2a7211eeb4c8a753e13bf5a3413afca4142dd2c6f2e57f53057c0766ab3c');
 const currentBaseline=JSON.parse(currentBytes).cases;
 const digest=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const physical=stamps=>stamps.map(({kind,area,footprint,...stamp})=>stamp);
@@ -23,9 +23,9 @@ function assertReceipt(key,row,{archived=false}={}) {
 }
 
 const modes=[
-  ['current',{},'generic',17.375,73.0625],
-  ['legacyScale',{legacyScale:true},'genericLegacyScale',14.875,16.375],
-  ['legacyDepth',{legacyDepth:true},'genericLegacyDepth',21.375,100.125],
+  ['current',{},'generic',17.375,61.0625],
+  ['legacyScale',{legacyScale:true},'genericLegacyScale',14.875,12.8125],
+  ['legacyDepth',{legacyDepth:true},'genericLegacyDepth',21.375,83.375],
 ];
 
 test('Slosher silhouette keeps source dimensions and rejects stale scale and double-counted depth',async()=>{

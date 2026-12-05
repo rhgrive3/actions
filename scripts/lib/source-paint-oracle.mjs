@@ -57,7 +57,26 @@ extensionProfileKinds.forEach((kind,row)=>{
   });
 });
 assert.equal(createHash('sha256').update(extensionBytes).digest('hex'),extensionReference.rgbaSha256,'burst/contact immutable RGBA8 edges');
-const allProfiles=Object.freeze({...reference.profiles,...chargerReference.profiles,...extensionReference.profiles});
+// Trimmed Slosher and Brush/Splatana footprints live in a separate frozen table,
+// keeping the prior 2026-10-17/18 fixtures byte-for-byte immutable.
+const trimmedReferenceBytes=fs.readFileSync(new URL('../fixtures/main-ink-profile-trimmed-20261127.json', import.meta.url));
+assert.equal(createHash('sha256').update(trimmedReferenceBytes).digest('hex'),'2c8c85b7c107f615b70df3d5e0fcf01e1df5b4f86112a915cd86b18779ded573','immutable trimmed slosh/brush silhouette fixture');
+const trimmedReference=JSON.parse(trimmedReferenceBytes);
+assert.equal(trimmedReference.columns,128);
+const trimmedProfileKinds=Object.keys(trimmedReference.profiles);
+assert.deepEqual(trimmedProfileKinds,['ink-slosh','ink-brush']);
+const trimmedBytes=new Uint8Array(128*trimmedProfileKinds.length*4);
+trimmedProfileKinds.forEach((kind,row)=>{
+  const points=trimmedReference.profiles[kind];
+  assert.equal(points.length,128,kind+' profile width');
+  points.forEach(([left,right],column)=>{
+    assert.ok(Number.isInteger(left)&&left>=0&&left<=255&&Number.isInteger(right)&&right>=0&&right<=255,kind+' RGBA8 endpoints');
+    const i=(row*128+column)*4;
+    trimmedBytes[i]=left;trimmedBytes[i+1]=right;trimmedBytes[i+3]=255;
+  });
+});
+assert.equal(createHash('sha256').update(trimmedBytes).digest('hex'),trimmedReference.rgbaSha256,'trimmed slosh/brush immutable RGBA8 edges');
+const allProfiles=Object.freeze({...reference.profiles,...chargerReference.profiles,...extensionReference.profiles,...trimmedReference.profiles});
 const allProfileKinds=Object.keys(allProfiles);
 
 function selectedProfile(stamp) {
