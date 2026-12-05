@@ -186,9 +186,15 @@ export function installGame(Game) {
   if (!hiddenGuestListenerInstalled && globalThis.document?.addEventListener) {
     globalThis.document.addEventListener('visibilitychange', () => {
       const G = context?.G, net = G?.net;
-      if (globalThis.document.hidden && G?.game) G.game._nativeSlowFrames = null;
-      if (!globalThis.document.hidden || !G?.netm || !net || net.isHost || net.state !== 'match' || net._s3HiddenGuestLeft) return;
+      if (!globalThis.document.hidden) {
+        if (net) { net._s3HiddenGuestLeft = false; net._s3HiddenGuestNetm = null; }
+        return;
+      }
+      if (G?.game) G.game._nativeSlowFrames = null;
+      if (!G?.netm || !net || net.isHost || net.state !== 'match') return;
+      if (net._s3HiddenGuestLeft && (!net._s3HiddenGuestNetm || net._s3HiddenGuestNetm === G.netm)) return;
       net._s3HiddenGuestLeft = true;
+      net._s3HiddenGuestNetm = G.netm;
       net.leave(true);
       G.game?.netMatchAborted?.('Disconnected while backgrounded');
     });

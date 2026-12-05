@@ -116,7 +116,15 @@ export function installMusicPlatform(MusicEngine, env = globalThis) {
     }
     r.time = now;
   }
+  function bindContext(m,r){
+    const ctx=m.ctx&&!m.offline?m.ctx:null;
+    if(r.context===ctx)return;
+    r.context?.removeEventListener?.('statechange',r.stateListener);
+    r.context=ctx;
+    r.context?.addEventListener?.('statechange',r.stateListener);
+  }
   function rearm(m,r,trusted=false){
+    bindContext(m,r);
     const current=m.current,media=current?.element;
     if(trusted)r.mediaBlocked=false;
     if(r.mediaBlocked||r.mediaPending||!lifecycle.active||m.offline||m.ctx?.state!=='running'||
@@ -134,12 +142,14 @@ export function installMusicPlatform(MusicEngine, env = globalThis) {
   }
   function ensure(m) {
     if (m._platformMusic) return m._platformMusic;
-    const r = m._platformMusic = { off: null, time: null, restarts: 0, mediaPending:null,mediaBlocked:false,unlock:null };
+    const r = m._platformMusic = { off: null, time: null, restarts: 0, mediaPending:null,mediaBlocked:false,unlock:null,context:null,stateListener:null };
     r.unlock=()=>rearm(m,r,true);
+    r.stateListener=()=>{ if(m._platformMusic===r&&m.ctx?.state==='running')rearm(m,r); };
+    bindContext(m,r);
     for(const type of ['pointerdown','keydown','touchend','click'])env.addEventListener?.(type,r.unlock,{capture:true,passive:true});
     r.off = lifecycle.subscribe({
       suspend() { r.time = m.ctx?.currentTime ?? null; stop(m); },
-      resume() { rebase(m, r); rearm(m,r); if (m.ctx && !m.offline) m._startTimer(); },
+      resume() { bindContext(m,r); rebase(m, r); rearm(m,r); if (m.ctx && !m.offline) m._startTimer(); },
     });
     return r;
   }
@@ -160,7 +170,8 @@ export function installMusicPlatform(MusicEngine, env = globalThis) {
   };
   P.dispose = function (...args) {
     const r=this._platformMusic;r?.off?.();
-    if(r)for(const type of ['pointerdown','keydown','touchend','click'])env.removeEventListener?.(type,r.unlock,true);
+    r?.context?.removeEventListener?.('statechange',r.stateListener);
+    if(r){r.context=null;for(const type of ['pointerdown','keydown','touchend','click'])env.removeEventListener?.(type,r.unlock,true);}
     this._platformMusic = null;
     stop(this); return dispose.apply(this, args);
   };

@@ -98,7 +98,7 @@ function stepSelect(list, value, onChange, label) {
   return s;
 }
 /** Build the panel into the battle-settings match panel. `mode` is the setup mode. */
-export function buildCustomMatchPanel(mode, storage = globalThis.localStorage) {
+export function buildCustomMatchPanel(mode, storage) {
   if (!globalThis.document) return null;
   if (!document.getElementById('s3-custom-css')) document.head.append(el('style', { id: 's3-custom-css', text: CUSTOM_MATCH_CSS }));
   let cfg = readCustomMatch(storage);

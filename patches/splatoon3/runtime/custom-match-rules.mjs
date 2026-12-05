@@ -36,11 +36,14 @@ export function normalizeCustomMatch(raw = {}) {
     presets,
   };
 }
-export function readCustomMatch(storage = globalThis.localStorage) {
+function defaultStorage() {
+  try { return globalThis.localStorage; } catch { return null; }
+}
+export function readCustomMatch(storage = defaultStorage()) {
   try { return normalizeCustomMatch(JSON.parse(storage?.getItem(CUSTOM_MATCH_KEY) || '{}')); }
   catch { return normalizeCustomMatch({}); }
 }
-export function writeCustomMatch(cfg, storage = globalThis.localStorage) {
+export function writeCustomMatch(cfg, storage = defaultStorage()) {
   const value = normalizeCustomMatch(cfg);
   try { storage?.setItem(CUSTOM_MATCH_KEY, JSON.stringify(value)); } catch { /* private mode: keep in memory only */ }
   return value;

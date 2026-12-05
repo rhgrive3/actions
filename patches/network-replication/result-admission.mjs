@@ -5,7 +5,8 @@ export function validResultPacket(packet) {
       !packet.cov.every(n => Number.isFinite(n) && n >= 0 && n <= 1) ||
       (packet.win !== 0 && packet.win !== 1)) return false;
   // Native Turf sendResult omits mode; preserve that older wire representation.
-  if (packet.mode !== undefined && packet.mode !== 'turf' && packet.mode !== 'boss') return false;
+  if (packet.mode !== undefined && packet.mode !== 'turf' && packet.mode !== 'boss' &&
+      packet.mode !== 'zones' && packet.mode !== 'tower' && packet.mode !== 'rainmaker' && packet.mode !== 'clams') return false;
   if (Array.isArray(packet.specialCounts) && packet.specialCounts.length > 8) return false;
   if (packet.st == null) return true;
   if (!Array.isArray(packet.st) || packet.st.length > 8) return false;

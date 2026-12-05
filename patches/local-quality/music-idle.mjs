@@ -4,7 +4,7 @@ export function installMusicIdle(MusicEngine, env = globalThis) {
   const P = MusicEngine.prototype;
   if (Object.hasOwn(P, INSTALLED)) return;
   Object.defineProperty(P, INSTALLED, { value: true });
-  const play = P.play, start = P._startTimer, tick = P._tick, dispose = P.dispose;
+  const play = P.play, preloadFile = P.preloadFile, start = P._startTimer, tick = P._tick, dispose = P.dispose;
   const state = m => m._musicIdle || (m._musicIdle = { enabled: true, wanted: undefined });
   function clearRetirement(s) {
     if (s.retireTimer != null) env.clearTimeout?.(s.retireTimer);
@@ -64,11 +64,19 @@ export function installMusicIdle(MusicEngine, env = globalThis) {
     if (!enabled) {
       clearRetirement(s);
       if (s.wanted === undefined && this.current) s.wanted = { track: this.current.id, opts: { fade: 0.05 } };
+      this._pendingFilePrime = null;
+      this._dropPreload?.();
       for (const p of this.players) p.dispose();
       this.players.length = 0; this.current = null;
       stopTimer(this);
     } else if (s.wanted !== undefined) this.play(s.wanted.track, s.wanted.opts);
   };
+  if (typeof preloadFile === 'function') {
+    P.preloadFile = function (...args) {
+      if (!state(this).enabled) return;
+      return preloadFile.apply(this, args);
+    };
+  }
   P.play = function (track, opts = {}) {
     const s = state(this); s.wanted = { track, opts: { ...opts } };
     if (!s.enabled) return;
