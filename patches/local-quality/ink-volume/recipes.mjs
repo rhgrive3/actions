@@ -153,7 +153,7 @@ export function submitInkVolume(engine,p) {
 // source DrawRadius. Visual only: the drop's queue, fall, paint and network
 // state are read, never written, except the per-frame _iwVolumeDrawn flag the
 // bead renderer reads to skip a drop already drawn here.
-const DROP_VOLUME_ACTORS = Object.freeze({ WeaponSlosherDouble: 's3-slosher-double' });
+const DROP_VOLUME_ACTORS = Object.freeze({});
 const dropProxies = new WeakMap();
 function dropProxyIndex(actor, drawRadius) {
   const d = sharedBucketDraw({ catalog: { r: { sourceActor: actor }, descriptor: { unit: 0 } } });

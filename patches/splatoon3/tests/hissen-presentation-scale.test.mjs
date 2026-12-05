@@ -42,8 +42,8 @@ test('Hissen falling children are not drawn as beads; other weapons keep their b
     child.sourceActor=actor;const before=JSON.stringify(child),matrices=[];
     const mesh={setMatrixAt:(_i,m)=>matrices.push(m.clone()),setColorAt:()=>{}};
     const draw=()=>f.appendSourcedSplashVisuals({_s3SplashDrops:[child]},mesh,new Float32Array(4),new Float32Array(4),new Float32Array(2),0,48,new T.Matrix4(),new T.Quaternion(),new T.Vector3(),new T.Vector3(),new T.Vector3(0,0,1));
-    // Owner request 2026-11-07: Tri-Slosher shows only its ink volume.
-    if(actor==='WeaponSlosherDiffusion'){assert.equal(draw(),0);assert.equal(JSON.stringify(child),before);continue;}
+    // Owner request 2026-11-07 / 2026-12-06: Tri-Slosher and Dread Wringer suppress paint-only falling beads.
+    if(actor==='WeaponSlosherDiffusion'||actor==='WeaponSlosherDouble'){assert.equal(draw(),0);assert.equal(JSON.stringify(child),before);continue;}
     // A drop the ink volume already drew this frame is not drawn twice.
     child._iwVolumeDrawn=true;assert.equal(draw(),0);delete child._iwVolumeDrawn;
     const n=draw();

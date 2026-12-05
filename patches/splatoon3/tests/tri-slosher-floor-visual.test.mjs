@@ -12,12 +12,12 @@ test('Tri-Slosher floor drops use the Bucket visual scale and captured paint hea
   const {G,THREE}=f,system=G.projectiles;
   const color=new THREE.Color('#f80'),matrix=new THREE.Matrix4(),position=new THREE.Vector3(),rotation=new THREE.Quaternion(),scale=new THREE.Vector3();
   const clean=d=>{const c={...d};delete c._iwVolumeDrawn;return JSON.stringify(c);};
-  for(const actor of ['WeaponSlosherDouble','WeaponSlosherLauncher',undefined]){
+  for(const actor of ['WeaponSlosherLauncher',undefined]){
     const d={owner:{color},pos:new THREE.Vector3(1,2,3),vel:new THREE.Vector3(0,-6,0),dirX:1,dirZ:0,
       drawRadius:.2,radius:.94,sourceActor:actor};system._s3SplashDrops=[d];system._draw();
     system.blobs.getMatrixAt(0,matrix);matrix.decompose(position,rotation,scale);
-    assert.ok(Math.abs(scale.x-(actor==='WeaponSlosherLauncher' ? .08 : actor==='WeaponSlosherDouble' ? .1 : .2))<1e-7,
-      'Dread Wringer shares the main sheet scale; unrelated weapons retain their size');
+    assert.ok(Math.abs(scale.x-(actor==='WeaponSlosherLauncher' ? .08 : .2))<1e-7,
+      'unrelated weapons retain their size');
     assert.ok(new THREE.Vector3(0,0,1).applyQuaternion(rotation).y<-.99999,'other weapons retain their direction');
   }
   const hissen={owner:{color,remote:false},pos:new THREE.Vector3(1,2,3),vel:new THREE.Vector3(0,-6,0),
@@ -69,11 +69,7 @@ test('all three Hissen kits reuse the existing non-spherical Slosher shader prof
   }
   const doubleDrop={owner:f.make('s3-slosher-double'),pos:new THREE.Vector3(1,2,3),vel:new THREE.Vector3(0,-4*.96,0),
     dirX:.6,dirZ:.8,radius:.94,drawRadius:.3,sourceActor:'WeaponSlosherDouble',frames:4,seed:.23};
-  system._s3SplashDrops=[doubleDrop];system._draw();assert.equal(mesh.count,1);
-  const position=new THREE.Vector3(),rotation=new THREE.Quaternion(),scale=new THREE.Vector3();
-  mesh.getMatrixAt(0,matrix);matrix.decompose(position,rotation,scale);
-  assert.ok(position.distanceTo(doubleDrop.pos)<1e-6);
-  assert.deepEqual(Array.from(system.blobInkLook.array.slice(0,3)).map(v=>+v.toFixed(6)),INK_LOOK.droplet.slice(0,3));
+  system._s3SplashDrops=[doubleDrop];system._draw();assert.equal(mesh.count,0,'Dread Wringer paint-only drop is suppressed');
   assert.equal(system.blobs,mesh);assert.equal(mesh.geometry,geometry);assert.equal(mesh.material,material);
   assert.deepEqual([mesh.instanceMatrix,mesh.instanceColor,system.blobShape,system.blobInkLook,system.blobFourPetals],buffers,'fixed buffers are reused');
 });
@@ -82,15 +78,17 @@ test('only Hissen floor-child profile changes; other actors retain their bead or
   const f=await fixture({fullRuntime:true,productionComposition:true,realProjectiles:true}),{G,THREE}=f,system=G.projectiles;
   const drop=actor=>({owner:{color:new THREE.Color('#f80')},pos:new THREE.Vector3(1,2,3),vel:new THREE.Vector3(0,-6,0),
     dirX:1,dirZ:0,radius:.94,drawRadius:.3,sourceActor:actor,frames:4,seed:.23});
-  for(const actor of [undefined,'WeaponSlosherDouble','WeaponSlosherLauncher','WeaponSlosherStrong','WeaponSlosherWashtub','WeaponSlosherBathtub']){
+  for(const actor of [undefined,'WeaponSlosherLauncher','WeaponSlosherStrong','WeaponSlosherWashtub','WeaponSlosherBathtub']){
     system._s3SplashDrops=[drop(actor)];system._draw();assert.equal(system.blobs.count,1);
     assert.deepEqual(Array.from(system.blobInkLook.array.slice(0,3)).map(v=>+v.toFixed(6)),INK_LOOK.droplet.slice(0,3),String(actor)+' unchanged bead profile');
     assert.ok(Math.abs(system.blobShape.array[0]-(actor==='WeaponSlosherLauncher'?2.4:1.086))<1e-6,'unrelated tail unchanged');
   }
-  system._s3SplashDrops=Array.from({length:100},()=>drop('WeaponSlosherDouble'));system._draw();assert.equal(system.blobs.count,48,'same per-pass cap');
+  system._s3SplashDrops=Array.from({length:100},()=>drop('WeaponSlosherStrong'));system._draw();assert.equal(system.blobs.count,48,'same per-pass cap');
   G.camera={position:new THREE.Vector3(100,100,100)};system._draw();assert.equal(system.blobs.count,0,'same 30-unit camera cull');
-  G.camera=null;system._s3SplashDrops=[drop('WeaponSlosherDouble')];system._s3SplashDrops[0].owner.remote=true;system._draw();assert.equal(system.blobs.count,0,'same remote-owner rejection');
-  system._s3SplashDrops=[drop('WeaponSlosherDiffusion')];system._draw();assert.equal(system.blobs.count,0,'Hissen beads are suppressed');
+  G.camera=null;system._s3SplashDrops=[drop('WeaponSlosherStrong')];system._s3SplashDrops[0].owner.remote=true;system._draw();assert.equal(system.blobs.count,0,'same remote-owner rejection');
+  for(const actor of ['WeaponSlosherDiffusion','WeaponSlosherDouble']){
+    system._s3SplashDrops=[drop(actor)];system._draw();assert.equal(system.blobs.count,0,actor+' beads are suppressed');
+  }
 });
 
 async function volley(hz,draw){
