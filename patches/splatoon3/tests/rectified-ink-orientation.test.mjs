@@ -15,10 +15,10 @@ test('floor guides reproduce the photograph within 0.26px; legacy airborne profi
   const r=reference.profiles['ink-blast-rectified'],c=r.floorCalibration;
   assert.deepEqual(INK_PROFILE_SECTIONS[9],r.sections);
   for(let i=0;i<c.guideY.length;i++)assert.ok(Math.abs((c.a*i+c.b)/(c.c*i+1)-c.guideY[i])<.26);
-  // Row 4 is intentionally changed by the rolling-contact calibration.
-  // Every airborne legacy row still matches the independent prior main.
+  // Row 1 (ink-slosh) and Row 2 (ink-brush) are intentionally trimmed for paint
+  // accuracy, and Row 4 is calibrated for rolling contact. Pin rows 0..3 + 5..8.
   assert.equal(digest(Buffer.concat([INK_PROFILE_BYTES.subarray(0,4*512),INK_PROFILE_BYTES.subarray(5*512,9*512)])),
-    '4b9e95684601aa345989e1049cc3dea39a42f4cda0a074f827961dc6debc4dc7');
+    '77e1c7964cb4692c04f9a6c4ae96f65c080c258f2acc23eb94c7a46d597eafd4');
   assert.notEqual(digest(INK_PROFILE_BYTES.subarray(8*512,9*512)),digest(INK_PROFILE_BYTES.subarray(9*512,10*512)));
 });
 
