@@ -32,7 +32,7 @@ export function updateStringerChargeHud(hud, weapon, charge) {
   const offset=(hud._chargeC*(1-unit(progress))).toFixed(2);
   if(circle.style.strokeDashoffset!==offset)circle.style.strokeDashoffset=offset;
   if(state.stage!==stage){
-    if(stage===1&&state.stage===0)hud._restart?.(hud.ret,'is-flash');
+    if(stage===1&&state.stage===0){if(hud._restartCssAnimation)hud._restartCssAnimation(hud.ret,'is-flash',hud.ret,'iw-charge-flash');else hud._restart?.(hud.ret,'is-flash');}
     state.stage=stage;
   }
   hud.ret.dataset.chargeStage=stage===0?'first':stage===1?'second':'full';

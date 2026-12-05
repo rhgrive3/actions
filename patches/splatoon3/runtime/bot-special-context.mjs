@@ -143,6 +143,8 @@ export function completeBotSpecialContext(ctx, target, options = {}) {
     ctx.aimChanged = false;
   } else ctx.aligned = false;
 
+  const _safeStart = { x: 0, y: 0, z: 0 }, _safeEnd = { x: 0, y: 0, z: 0 };
+  let _safeOrigin = null, _safeDown = null, _safeProbe = null, _safeSegHit = null;
   ctx.safePath = (point, maxDistance = Infinity, halfWidth = 0.34) => {
     if (!finitePoint(point) || typeof world?.level?.groundHeight !== 'function'
       || typeof world?.physics?.los !== 'function' || !(maxDistance > 0)) return false;
@@ -155,14 +157,24 @@ export function completeBotSpecialContext(ctx, target, options = {}) {
     const maxRise = Math.min(0.35, stepDist * 0.85);
     const width = Math.max(0, Math.min(1, finite(halfWidth, 0.34)));
     let ground = actor.pos.y;
-    const start = { x: 0, y: 0, z: 0 }, end = { x: 0, y: 0, z: 0 };
+    const start = _safeStart, end = _safeEnd;
     const skipGrates = special === 'krakenRoyale' || !!ctx.intent?.squid || actor.form === 'squid';
     // A zero-foot groundProbe still casts its complete nine-ray ring. These
     // already width-sampled path columns need only one downward ray each.
-    const origin = skipGrates ? actor.pos.clone?.() : null;
-    const down = origin?.clone().set(0, -1, 0);
-    const probe = origin ? { point: origin.clone(), normal: origin.clone() } : null;
+    let origin = null, down = null, probe = null;
+    if (skipGrates && typeof actor.pos.clone === 'function') {
+      if (!_safeOrigin) {
+        _safeOrigin = actor.pos.clone();
+        _safeDown = _safeOrigin.clone().set(0, -1, 0);
+        _safeProbe = { point: _safeOrigin.clone(), normal: _safeOrigin.clone(), hit: false };
+      }
+      origin = _safeOrigin; down = _safeDown; probe = _safeProbe;
+    }
     const hasSegment = typeof world.physics.segment === 'function';
+    if (hasSegment && !_safeSegHit) {
+      const mkVec = () => typeof actor.pos.clone === 'function' ? actor.pos.clone() : { x: 0, y: 0, z: 0, set(x, y, z) { this.x = x; this.y = y; this.z = z; return this; }, copy(v) { this.x = v.x; this.y = v.y; this.z = v.z; return this; } };
+      _safeSegHit = { hit: false, dist: Infinity, point: mkVec(), normal: mkVec(), face: -1, block: -1, u: 0, v: 0 };
+    }
     let prevTravel = 0;
     for (let i = 1; i <= samples; i++) {
       const travel = reach * i / samples;
@@ -192,7 +204,7 @@ export function completeBotSpecialContext(ctx, target, options = {}) {
         end.x = actor.pos.x + ux * travel - uz * side; end.y = ground + 0.38; end.z = actor.pos.z + uz * travel + ux * side;
         if (!world.physics.los(start, end)) return false;
         // Unlike perception LOS, segment() includes solid grate/wall contacts.
-        if (hasSegment && world.physics.segment(start, end)?.hit) return false;
+        if (hasSegment) { _safeSegHit.hit = false; _safeSegHit.dist = Infinity; if (world.physics.segment(start, end, _safeSegHit)?.hit) return false; }
       }
       prevTravel = travel;
     }

@@ -6,12 +6,17 @@ import {withNativeDeviceProbe} from './native-device-probe.mjs';
 const DIRECT=new Set(['shooter','dualies','splatling','charger']);
 const life=a=>Math.max(a?.netLife||0,a?.net?.lastLife||0);
 export const directDeviceFamily=a=>DIRECT.has(a?.weapon?.catalogRecord?.family||a?.weapon?.behaviorKind||a?.weapon?.kind);
+function cloneWire(v){
+  if(v===null||typeof v!=='object')return v;
+  if(Array.isArray(v)){const n=v.length,out=new Array(n);for(let i=0;i<n;i++)out[i]=cloneWire(v[i]);return out;}
+  const out={};for(const k of Object.keys(v))out[k]=cloneWire(v[k]);return out;
+}
 export function recordDeviceBirth(nm,proof,event){
   const actor=nm.byNid?.get(proof.actor),system=nm._combatCrabletSystem;
   if(!actor||!system)return;
   const legacy=event?.[1]==='ev'&&event[2]==='weapon:fire'&&actor.weapon?.kind==='charger'&&!actor.weapon.catalogRecord;
   if(!legacy&&event?.[1]!=='p')return;
-  let wire;try{wire=JSON.parse(JSON.stringify(event));if(!(legacy?system.makeDeviceChargerProbe?.(proof,actor):system.makeCrabletCombatProbe?.(actor,wire)))return;}catch{return;}
+  let wire;try{wire=cloneWire(event);}catch{return;}
   births.set(proof,{system,actor,net:actor.net,life:proof.fireLife,session:nm.s,match:nm.match,epoch:nm.cfg?.id,
     peer:nm.peers?.get(actor.owner),owner:actor.owner,wire,legacy,yaw:actor.net?.buf?.at(-1)?.yaw});
 }

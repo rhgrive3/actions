@@ -39,7 +39,13 @@ export class LayoutSample {
     // the target even if its own animation list is empty. Ignore our SVG/ring.
     const top=this.root?.ownerDocument?.documentElement || this.root;
     const animations=top?.getAnimations?.({subtree:true}) || this.root?.getAnimations?.({subtree:true}) || [];
-    this.active = animations.some(a => (a.playState==='running'||a.pending) && !this.ignored?.contains?.(a.effect?.target) && a.effect?.target!==this.ignored);
+    this.active = animations.some(a => {
+      if (a.playState !== 'running' && !a.pending) return false;
+      const animTarget = a.effect?.target;
+      if (this.ignored?.contains?.(animTarget) || animTarget === this.ignored) return false;
+      if (this.target && a.effect?.getTiming?.()?.iterations === Infinity && animTarget !== this.target && !animTarget?.contains?.(this.target)) return false;
+      return true;
+    });
     this.refresh = this.dirty || this.active || !this.observable;
     this.dirty = false;
   }

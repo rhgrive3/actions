@@ -11,6 +11,11 @@ const life=a=>Math.max(a?.netLife||0,a?.net?.lastLife||0);
 function live(nm,r,actor,currentLife=true){return r&&r.nm===nm&&r.actor===actor&&r.net===actor.net&&r.owner===actor.owner&&(!currentLife||r.life===life(actor))&&
  r.session===nm.s&&r.match===nm.match&&r.peer===nm.peers?.get(actor.owner)&&nm.byNid?.get(actor.nid)===actor&&nm.s?._members?.has(actor.owner)&&!nm._disposed;}
 function context(nm,actor){return {nm,actor,net:actor.net,owner:actor.owner,life:life(actor),peer:nm.peers?.get(actor.owner),session:nm.s,match:nm.match};}
+function cloneWire(v){
+  if(v===null||typeof v!=='object')return v;
+  if(Array.isArray(v)){const n=v.length,out=new Array(n);for(let i=0;i<n;i++)out[i]=cloneWire(v[i]);return out;}
+  const out={};for(const k of Object.keys(v))out[k]=cloneWire(v[k]);return out;
+}
 export function recordSpecialDeviceBirth(nm,proof,event){
  const actor=nm.byNid?.get(proof.actor),system=nm._combatCrabletSystem;
  if(!actor||!system)return;
@@ -21,7 +26,7 @@ export function recordSpecialDeviceBirth(nm,proof,event){
  const record={...context(nm,actor),system,source,use,tick:event?._netTick,time:proof.ts,
   canonicalUse,sequence:event?._netSeq};sources.set(proof,record);
  if(event?.[1]!=='p')return;
- let wire;try{wire=JSON.parse(JSON.stringify(event));if(!system.makeCrabletCombatProbe?.(actor,wire))return;}catch{return;}
+ let wire;try{wire=cloneWire(event);}catch{return;}
  record.wire=wire;births.set(proof,record);
 }
 function useFor(nm,proof,record,actor){

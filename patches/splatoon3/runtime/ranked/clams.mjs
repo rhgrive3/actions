@@ -970,9 +970,12 @@ export class ClamsRule {
     const caches = this._botReach || (this._botReach = new Map());
     const clock = this._goalClock || 0;
     let entry = caches.get(actor.id);
-    if (!entry || entry.blocked !== frame.blocked || clock - entry.clock >= BOT_REACH_SECONDS || clock < entry.clock
+    if (!entry) {
+      caches.set(actor.id, entry = { pos: [position[0], position[1], position[2]], clock, blocked: frame.blocked, results: new Map() });
+    } else if (entry.blocked !== frame.blocked || clock - entry.clock >= BOT_REACH_SECONDS || clock < entry.clock
       || this._distanceSq(position, entry.pos) > BOT_REACH_MOVE * BOT_REACH_MOVE) {
-      caches.set(actor.id, entry = { pos: [...position], clock, blocked: frame.blocked, results: new Map() });
+      entry.pos[0] = position[0]; entry.pos[1] = position[1]; entry.pos[2] = position[2];
+      entry.clock = clock; entry.blocked = frame.blocked; entry.results.clear();
     }
     return entry;
   }
@@ -1033,7 +1036,9 @@ export class ClamsRule {
       const canReach = item => reachable(item.pos) && (!sourceFinalClam || frame.botGoalRoute(actor,item.pos) === true);
       let clam = nearest && canReach(nearest) ? nearest : null;
       if (!clam && nearest) {
-        const candidates = this.state.clams.filter(item => item.grounded && (item.kind === 'small' || item.team === actor.team));
+        const candidates = this._botCandidates || (this._botCandidates = []);
+        candidates.length = 0;
+        for (const item of this.state.clams) if (item.grounded && (item.kind === 'small' || item.team === actor.team)) candidates.push(item);
         candidates.sort((a, b) => this._distanceSq(position, a.pos) - this._distanceSq(position, b.pos));
         clam = candidates.find(item => item !== nearest && canReach(item));
       }
