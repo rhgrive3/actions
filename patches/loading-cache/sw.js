@@ -380,13 +380,10 @@ self.addEventListener('fetch', event => {
   event.waitUntil(work.then(() => undefined, () => undefined));
 });
 self.addEventListener('message', event => {
-  if (event.data?.type === 'INKWAVE_SKIP_WAITING') {
-    event.waitUntil(self.skipWaiting());
-    return;
-  }
-  if (event.data?.type !== 'INKWAVE_CACHE_STATUS') return;
-  event.waitUntil((async () => {
-    const ready = !!await complete(BUILD.revision);
-    event.ports?.[0]?.postMessage({ type: 'INKWAVE_CACHE_STATUS', revision: BUILD.revision, offlineReady: ready });
-  })());
+  const type = event.data?.type;
+  if (type === 'INKWAVE_SKIP_WAITING') return event.waitUntil(self.skipWaiting());
+  if (type !== 'INKWAVE_CACHE_STATUS') return;
+  event.waitUntil(complete(BUILD.revision).then(ready =>
+    event.ports?.[0]?.postMessage({ type, revision: BUILD.revision, offlineReady: !!ready })
+  ));
 });
