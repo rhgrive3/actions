@@ -173,11 +173,10 @@ export function appendSourcedSplashVisuals(system, mesh, shapes, inkLook, petals
   for(let i=queue.length-1;i>=0&&count<capacity&&drawn<48;i--){
     const d=queue[i];
     if(!d?.owner?.color||!d.pos||!d.vel||d.owner.remote)continue;
-    // Owner request 2026-11-07 (visual only): Tri-Slosher draws its flight
-    // with the ink volume, so its own falling beads mixed two looks; they are
-    // no longer drawn (paint, fall and count unchanged). Dread Wringer's drop
-    // is drawn by the same volume as its first hit when that owner took it.
-    if(d.sourceActor==='WeaponSlosherDiffusion'||d._iwVolumeDrawn)continue;
+    // Owner request 2026-11-07 / 2026-12-06 (visual only): Tri-Slosher and
+    // Dread Wringer draw their flight with the ink volume, so their paint-only
+    // falling drops are not drawn separately (paint, fall and count unchanged).
+    if(d.sourceActor==='WeaponSlosherDiffusion'||d.sourceActor==='WeaponSlosherDouble'||d._iwVolumeDrawn)continue;
     if(cameraPosition&&cameraPosition.distanceToSquared(d.pos)>900)continue;
     const speed=d.vel.length();
     const tri=d.sourceActor==='WeaponSlosherDiffusion';

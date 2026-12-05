@@ -959,6 +959,11 @@ export function installMainWeaponCatalogRuntime(api, profile) {
       const desc=mode(r,key,j,charge);
       const count=(key==='brush'||key==='horizontal'||key==='vertical')
         ?catalogDepletedUnitCount(u,depleted):finite(u.BulletNum,1);
+      // Dread Wringer's second slosh (Unit 1, UnitDelayFrame=8) re-samples the
+      // player's live camera aim at its actual 8F release so sweeping mid-swing
+      // aims the second volley independently, matching Splatoon 3.
+      const liveUnitAim=key==='slosh'&&r.sourceActor==='WeaponSlosherDouble'&&j>0&&finite(u.UnitDelayFrame,0)>0
+        ?{resolved:false,baseYaw:0,basePitch:0}:null;
       // Revalidate mutable source fields per pellet; only scaled descriptor
       // templates are cached, and the helper verifies its inputs before reuse.
       const depletionCache=depleted&&count>1?{}:null;
@@ -988,7 +993,7 @@ export function installMainWeaponCatalogRuntime(api, profile) {
         // applied to the raw camera step before this actor-specific rate.
         const sweepParams=hasSlosherSweep?weaponParam(r):null;
         const yaw=catalogUnitYawBase(u,key,i,brushLeftToRight)+fan+
-          (hasSlosherSweep
+          (hasSlosherSweep&&!liveUnitAim
             ?bloblobberSweepOffset(s.bloblobberYawStep,blobSweepFrames,
               finite(sweepParams.FrameOffsetDegreeRate,1),
               finite(sweepParams.FrameOffsetMaxDegree,10))/RAD:0)+
@@ -1021,7 +1026,8 @@ export function installMainWeaponCatalogRuntime(api, profile) {
         // each glob's actual birth. Retain the admitted direction, per-index
         // offset and speed draw; landing/falling does not reroll the volley.
         if(key==='slosh'&&p?.catalog?.birthPending){
-          p.catalog.birthPending.sloshLaunch={direction:aim,sourceBaseSpeed:velocity,speed,liftRate};
+          p.catalog.birthPending.sloshLaunch={direction:aim,sourceBaseSpeed:velocity,speed,liftRate,
+            ...(liveUnitAim?{unitAimState:liveUnitAim,yawOffset:yaw,pitchOffset:pitch,sourceLiftRate}:{})};
           if(bodyOrigin)p.catalog.birthPending.originOffset=bodyOrigin;
         }
         // Vertical swing intermediate splashes ride the central Unit 0 glob, as on the native Splat Roller.
@@ -2719,13 +2725,32 @@ export function releaseCatalogBirth(system, projectile, game) {
   if (launch) {
     const unit = state.descriptor.packet;
     const baseSpeed = finite(actor.grounded ? unit.SpawnSpeedGround : unit.SpawnSpeedAir, 1);
-    // Existing S3 slosher action is admitted as one swing. The referenced
-    // sweep technique derives the fan from the change in aim DURING windup;
-    // no source proves that later bubbles adopt arbitrary post-release aim.
-    // Keep the admitted volley direction; update only the sourced ground/air
-    // launch-speed choice at true birth without rerolling its random or lift.
-    if (baseSpeed !== launch.sourceBaseSpeed) {
-      const speed = launch.speed + (baseSpeed - launch.sourceBaseSpeed) * HZ;
+    const speed = launch.speed + (baseSpeed - launch.sourceBaseSpeed) * HZ;
+    if (launch.unitAimState) {
+      const uAim = launch.unitAimState;
+      if (!uAim.resolved) {
+        const d = actor.aimDir;
+        if (d && d.lengthSq() > EPS) {
+          const inv = 1 / Math.sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
+          const dx = d.x * inv, dy = d.y * inv, dz = d.z * inv;
+          uAim.baseYaw = Math.atan2(dx, dz);
+          uAim.basePitch = Math.atan2(dy, Math.hypot(dx, dz));
+        } else {
+          const d0 = launch.direction;
+          uAim.baseYaw = Math.atan2(d0.x, d0.z) - launch.yawOffset * RAD;
+          uAim.basePitch = Math.atan2(d0.y, Math.hypot(d0.x, d0.z)) - launch.pitchOffset * RAD;
+        }
+        uAim.resolved = true;
+      }
+      const shotYaw = uAim.baseYaw + launch.yawOffset * RAD;
+      const shotPitch = uAim.basePitch + launch.pitchOffset * RAD;
+      const cosPitch = Math.cos(shotPitch);
+      const ax = Math.sin(shotYaw) * cosPitch, ay = Math.sin(shotPitch), az = Math.cos(shotYaw) * cosPitch;
+      const liftRate = launch.sourceLiftRate * Math.hypot(ax, az);
+      projectile.vel.set(ax * speed, ay * speed + speed * liftRate, az * speed);
+    } else if (baseSpeed !== launch.sourceBaseSpeed) {
+      // Keep the admitted volley direction for single-unit sloshers; update
+      // only the sourced ground/air launch-speed choice at true birth.
       projectile.vel.copy(launch.direction).multiplyScalar(speed);
       projectile.vel.y += speed * launch.liftRate;
     }
