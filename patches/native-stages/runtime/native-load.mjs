@@ -25,7 +25,7 @@ function canBorrowTexture(texture,data,file,job,renderer) {
  const input=texture&&TEXTURE_INPUTS.get(texture);
  if(!input||!['albedo','opacity'].includes(job.role)||input.data!==data||input.file!==file||input.role!==job.role||input.limit!==job.roleLimit||input.integrity!==JSON.stringify(data.integrity?.[file]))return false;
  if(texture.image!==input.image||input.disposed)return false;
- if(texture.image?.width!==input.width||texture.image?.height!==input.height){
+ if(input.closedAfterUpload||texture.image?.width!==input.width||texture.image?.height!==input.height){
   // ImageBitmap.close() zeros its dimensions after the first upload. Borrow
   // only our own closed input while the same renderer still owns the exact
   // uploaded version. A disposed/reset/lost context or a requested reupload
@@ -293,7 +293,7 @@ export async function loadNativeTextures(id,data,renderer,quality,signal,texture
       }
      }
     }
-    texture.colorSpace=['albedo','emissive'].includes(role)?THREE.SRGBColorSpace:THREE.NoColorSpace;texture.wrapS=texture.wrapT=THREE.RepeatWrapping;texture.anisotropy=Math.min(4,renderer.capabilities.getMaxAnisotropy());texture.needsUpdate=true;rememberTextureInput(texture,data,file,job,renderer);initTextureSafely(renderer,texture);for(const alias of job.aliases)textures.set(alias,texture);texture=null;
+    texture.colorSpace=['albedo','emissive'].includes(role)?THREE.SRGBColorSpace:THREE.NoColorSpace;texture.wrapS=texture.wrapT=THREE.RepeatWrapping;texture.anisotropy=Math.min(4,renderer.capabilities.getMaxAnisotropy());texture.needsUpdate=true;rememberTextureInput(texture,data,file,job,renderer);texture.onUpdate=t=>{t.onUpdate=null;const input=TEXTURE_INPUTS.get(t);if(input)input.closedAfterUpload=true;if(Array.isArray(t.mipmaps))for(const m of t.mipmaps)if(m)m.data=null;};initTextureSafely(renderer,texture);for(const alias of job.aliases)textures.set(alias,texture);texture=null;
     continue;
    }catch(error){
     // Abort and earlier failures still stop the pipeline; otherwise use the pinned PNG.

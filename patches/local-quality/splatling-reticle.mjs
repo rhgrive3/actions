@@ -51,7 +51,9 @@ export function updateSplatlingStages(hud,charge,runner,w){
   // Source threshold crossing is a once-per-charge moment. A brief cosmetic
   // highlight makes catalogue first-stage readiness distinct from full charge.
   // Reuse the native HUD class toggler; no additional DOM nodes or per-tick FX.
-  if(complete&&!prior&&p.second<1-1e-9&&!runner?.streaming)
-   hud._restart?.(hud.ret,'is-first-flash');
+  if(complete&&!prior&&p.second<1-1e-9&&!runner?.streaming) {
+   if(hud._restartCssAnimation)hud._restartCssAnimation(hud.ret,'is-first-flash',hud._chargeEl,'iw-splat-first');
+   else hud._restart?.(hud.ret,'is-first-flash');
+  }
  }
 }

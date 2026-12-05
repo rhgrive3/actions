@@ -24,6 +24,98 @@ export function adaptTouchMenuContextStability(rel, code, replaceOnce) {
       '      }',
       'touch-menu-stability: suppress full-viewport Canvas2D light wipe on touch menu navigation'
     );
+    code = replaceOnce(
+      code,
+      '  _updateCursor(dt) {\n' +
+      '    const C = this._cur, f = this._focus, layout = menuLayoutSample(this, f);\n' +
+      '    // hide while the focused element is still popping in (staggered entrance keeps it transparent);\n' +
+      '    // elements with their own focus ring (tilting cards) opt out with data-cur="own"\n' +
+      '    // on touch, rows and tabs show their own selected state (tint / pill): no console-style ring after a tap\n' +
+      "    const touchOwn = this._input === 'touch' && f && (f.dataset.nav === 'row' || f.dataset.nav === 'tab');\n" +
+      "    const want = !!(f && f.isConnected && !touchOwn && !(this._scr && this._scr.noCursor) && f.dataset.cur !== 'own' && !f.closest('.is-leaving') && parseFloat(layout.opacity(f)) > 0.6);",
+      '  _updateCursor(dt) {\n' +
+      '    const C = this._cur, f = this._focus;\n' +
+      '    // hide while the focused element is still popping in (staggered entrance keeps it transparent);\n' +
+      '    // elements with their own focus ring (tilting cards) opt out with data-cur="own"\n' +
+      '    // on touch, rows and tabs show their own selected state (tint / pill): no console-style ring after a tap\n' +
+      "    const touchOwn = this._input === 'touch' && f && (f.dataset.nav === 'row' || f.dataset.nav === 'tab');\n" +
+      "    const staticNoWant = !f || !f.isConnected || touchOwn || !!(this._scr && this._scr.noCursor) || f.dataset.cur === 'own' || !!f.closest('.is-leaving');\n" +
+      '    if (staticNoWant && (!f || !f.isConnected || C.targetEl === f)) {\n' +
+      "      if (C.on) { this.cursorEl.classList.remove('is-on'); C.on = false; }\n" +
+      '      C.snapNext = true;\n' +
+      '      return;\n' +
+      '    }\n' +
+      '    const layout = menuLayoutSample(this, f);\n' +
+      '    const want = !staticNoWant && parseFloat(layout.opacity(f)) > 0.6;',
+      'touch-menu-stability: skip 60Hz LayoutSample when cursor is hidden on static/own-ring focus'
+    );
+  }
+
+  if (rel === 'src/ui/hud.js') {
+    code = replaceOnce(
+      code,
+      "    this._restart(d.el, 'is-hit');",
+      "    if (this._restartCssAnimation) this._restartCssAnimation(d.el, 'is-hit', d.el.firstElementChild, 'iw-dd-hit'); else this._restart(d.el, 'is-hit');",
+      'perf: reflow-free WAAPI restart for damage direction indicator'
+    );
+    code = replaceOnce(
+      code,
+      "        this._restart(this.sp, 'is-gain');",
+      "        this._spRim ||= this.sp.querySelector?.('.iw-sp__rim');\n" +
+      "        if (this._restartCssAnimation && this._spRim) this._restartCssAnimation(this.sp, 'is-gain', this._spRim, 'iw-s3-sp-gain'); else this._restart(this.sp, 'is-gain');",
+      'perf: reflow-free WAAPI restart for special gain rim pulse'
+    );
+    const oldFlash = "if (full !== L.full) { L.full = full; this.ret.classList.toggle('is-full', full); if (full) this._restart(this.ret, 'is-flash'); }";
+    const newFlash = "if (full !== L.full) { L.full = full; this.ret.classList.toggle('is-full', full); if (full) { if (this._restartCssAnimation) this._restartCssAnimation(this.ret, 'is-flash', this.ret, 'iw-charge-flash'); else this._restart(this.ret, 'is-flash'); } }";
+    const flashCount = code.split(oldFlash).length - 1;
+    if (flashCount !== 2) throw new Error(`INKWAVE perf patch conflict (reflow-free charge flash): expected 2 matches, got ${flashCount}`);
+    code = code.replaceAll(oldFlash, newFlash);
+  }
+
+  if (rel === 'src/world/environment.js') {
+    code = replaceOnce(
+      code,
+      'uniform int uRectCount;',
+      'uniform int uRectCount;\nuniform vec4 uDeckBounds;',
+      'perf: declare uDeckBounds AABB uniform in GLSL_DECK'
+    );
+    code = replaceOnce(
+      code,
+      '      uRects: { value: Array.from({ length: MAX_RECTS }, () => new THREE.Vector4()) }, uRectCount: { value: 0 },',
+      '      uRects: { value: Array.from({ length: MAX_RECTS }, () => new THREE.Vector4()) }, uRectCount: { value: 0 }, uDeckBounds: { value: new THREE.Vector4(1e5, 1e5, 1e5, 1e5) },',
+      'perf: initialize uDeckBounds uniform'
+    );
+    code = replaceOnce(
+      code,
+      '    U.uRectCount.value = rects.length;\n  }',
+      '    U.uRectCount.value = rects.length;\n' +
+      '    if (U.uDeckBounds) {\n' +
+      '      if (!rects.length) U.uDeckBounds.value.set(1e5, 1e5, 1e5, 1e5);\n' +
+      '      else {\n' +
+      '        let minX = Infinity, minZ = Infinity, maxX = -Infinity, maxZ = -Infinity;\n' +
+      '        for (let i = 0; i < rects.length; i++) {\n' +
+      '          const r = rects[i], ax = Math.abs(r.ax), az = Math.abs(r.az);\n' +
+      '          const ex = ax * r.hx + az * r.hz, ez = az * r.hx + ax * r.hz;\n' +
+      '          if (r.cx - ex < minX) minX = r.cx - ex; if (r.cx + ex > maxX) maxX = r.cx + ex;\n' +
+      '          if (r.cz - ez < minZ) minZ = r.cz - ez; if (r.cz + ez > maxZ) maxZ = r.cz + ez;\n' +
+      '        }\n' +
+      '        U.uDeckBounds.value.set(minX, minZ, maxX, maxZ);\n' +
+      '      }\n' +
+      '    }\n  }',
+      'perf: populate tight uDeckBounds AABB in _writeRects'
+    );
+    code = replaceOnce(
+      code,
+      '  float dEdge = sdDeck(p);',
+      '  float dB = sdRect(p, uDeckBounds);\n  float dEdge = dB >= 8.0 ? dB : sdDeck(p);',
+      'perf: guard non-marina SEA_FRAG sdDeck(p) with tight uDeckBounds AABB'
+    );
+    code = replaceOnce(
+      code,
+      '  float ash = smoothstep(-0.2, 0.45, sdDeck(q));',
+      '  float ash = sdRect(q, uDeckBounds) >= 0.45 ? 1.0 : smoothstep(-0.2, 0.45, sdDeck(q));',
+      'perf: guard non-marina SEA_FRAG sdDeck(q) with tight uDeckBounds AABB'
+    );
   }
 
   if (rel === 'src/world/texlib.js') {

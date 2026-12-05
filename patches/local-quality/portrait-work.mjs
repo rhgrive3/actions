@@ -6,7 +6,7 @@ const STRUCTURAL = new Set([
   'legReach', 'faceRest', 'cheekRest', 'xb', 'fing', 'hairBones', 'hairIn', 'hairAx', 'hairA1', 'hairA2',
   'hairPh', 'hairTips', 'hairSpring', '_portraitAppliedStyle', '_portraitSkins', '_portraitState',
   '_portraitObjects', '_portraitWeaponStates',
-  '_portraitUniformState',
+  '_portraitUniformState', 'hairKeys483', 'hairAnatomy483',
 ]);
 
 function copyState(value, seen = new Map()) {
@@ -111,19 +111,36 @@ function restoreWeapon(c, weapon) {
 
 function refreshStyleRig(c, style, api) {
   c.style = style;
-  const rest = api.getRestPositions(style);
-  c.rest = rest;
-  for (const name of api.BONE_NAMES) {
-    const parent = api.BONE_PARENT[name];
-    const bone = c.bones[name];
-    if (parent) bone.position.copy(rest[name]).sub(rest[parent]);
-    else bone.position.copy(rest[name]);
+  let rest, hairMeta;
+  if (api.getHairAnatomy483 && api.HAIR_NATIVE_483) {
+    if (c.hairAnatomy483) { api.releaseHairAnatomy483?.(c.hairAnatomy483); c.hairAnatomy483 = null; }
+    const anatomy = api.getHairAnatomy483(api.HAIR_NATIVE_483(), style);
+    c.hairAnatomy483 = anatomy;
+    hairMeta = anatomy.meta;
+    rest = {};
+    for (const name of api.BONE_NAMES) rest[name] = (api.REST[name] || anatomy.rest[name] || api.HEAD_C483).clone();
+    c.rest = rest;
+    for (const name of api.BONE_NAMES) {
+      const parent = api.BONE_PARENT[name];
+      const bone = c.bones[name];
+      if (parent) bone.position.copy(rest[name]).sub(rest[parent]);
+      else bone.position.copy(rest[name]);
+    }
+    c.skeleton.boneInverses = api.BONE_NAMES.map((name) => new api.THREE.Matrix4().makeTranslation(-rest[name].x, -rest[name].y, -rest[name].z));
+  } else {
+    rest = api.getRestPositions(style);
+    c.rest = rest;
+    for (const name of api.BONE_NAMES) {
+      const parent = api.BONE_PARENT[name];
+      const bone = c.bones[name];
+      if (parent) bone.position.copy(rest[name]).sub(rest[parent]);
+      else bone.position.copy(rest[name]);
+    }
+    c.skeleton.boneInverses = api.getBoneInverses(style).map((matrix) => matrix.clone());
+    hairMeta = api.getHairStyle(style).meta;
   }
-  c.skeleton.boneInverses = api.getBoneInverses(style).map((matrix) => matrix.clone());
   c.skeleton.update();
-
-  const hair = api.getHairStyle(style);
-  c.hairMeta = hair.meta;
+  c.hairMeta = hairMeta;
   const v1 = new api.THREE.Vector3(), v2 = new api.THREE.Vector3(), v3 = new api.THREE.Vector3(), v4 = new api.THREE.Vector3();
   const hc = rest.head.clone().add(api.HEAD_CTR);
   c.hairIn.fill(0); c.hairAx.fill(0); c.hairA1.fill(0); c.hairA2.fill(0);
