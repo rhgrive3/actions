@@ -110,7 +110,7 @@ function* classifyTurfCells(level){
    if(++work%256===0)yield;
    const local=k-f.grid,i=local%f.nu,j=(local-i)/f.nu,u=(i+.5)*f.cu,v=(j+.5)*f.cv;
    P.copy(f.origin).addScaledVector(f.u,u).addScaledVector(f.v,v);
-   let out=!(P.x>=B.minX&&P.x<=B.maxX&&P.z>=B.minZ&&P.z<=B.maxZ)||P.y<=fallY||!level.containsOnFace(f,P,0);
+   let out=!(P.x>=B.minX&&P.x<=B.maxX&&P.z>=B.minZ&&P.z<=B.maxZ)||P.y<=fallY||!level.containsFaceUV(f,u,v);
    if(!out&&plane){
     const list=columns.get(column(P.x,P.z));
     if(list)for(const g of list){
@@ -235,25 +235,93 @@ export class NativeLevel extends Level {
   this._supportOptions.minHitY=minimumY;
   return !!this.triangleWorld.ray(this._probe.set(x,yMax+.001,z),DOWN,yMax-yMin+1,this._supportOptions);
  }
+ _ensureFaceUVIndex(face,verts){
+  const tris=face.triangles,n=tris.length;
+  let idx=face._uvIndex;
+  if(idx&&idx.verts===verts&&idx.len===n)return idx;
+  const uv=new Float64Array(n*6);
+  const ox=face.origin.x,oy=face.origin.y,oz=face.origin.z;
+  const ux=face.u.x,uy=face.u.y,uz=face.u.z,vx=face.v.x,vy=face.v.y,vz=face.v.z;
+  for(let i=0;i<n;i++){
+   const o=tris[i]*9,k=i*6;
+   const dx0=verts[o]-ox,dy0=verts[o+1]-oy,dz0=verts[o+2]-oz;
+   const dx1=verts[o+3]-ox,dy1=verts[o+4]-oy,dz1=verts[o+5]-oz;
+   const dx2=verts[o+6]-ox,dy2=verts[o+7]-oy,dz2=verts[o+8]-oz;
+   uv[k]=dx0*ux+dy0*uy+dz0*uz;uv[k+1]=dx0*vx+dy0*vy+dz0*vz;
+   uv[k+2]=dx1*ux+dy1*uy+dz1*uz;uv[k+3]=dx1*vx+dy1*vy+dz1*vz;
+   uv[k+4]=dx2*ux+dy2*uy+dz2*uz;uv[k+5]=dx2*vx+dy2*vy+dz2*vz;
+  }
+  let grid=null;
+  if(n>16&&face.su>0&&face.sv>0){
+   const cellSize=Math.max(.5,Math.sqrt((face.su*face.sv)/Math.max(1,n*.5)));
+   const gw=Math.max(1,Math.min(128,Math.ceil(face.su/cellSize)));
+   const gh=Math.max(1,Math.min(128,Math.ceil(face.sv/cellSize)));
+   const invCu=gw/face.su,invCv=gh/face.sv,pad=1e-3;
+   const counts=new Uint32Array(gw*gh);
+   for(let i=0;i<n;i++){
+    const k=i*6,u0=uv[k],v0=uv[k+1],u1=uv[k+2],v1=uv[k+3],u2=uv[k+4],v2=uv[k+5];
+    const minU=u0<u1?(u0<u2?u0:u2):(u1<u2?u1:u2),maxU=u0>u1?(u0>u2?u0:u2):(u1>u2?u1:u2);
+    const minV=v0<v1?(v0<v2?v0:v2):(v1<v2?v1:v2),maxV=v0>v1?(v0>v2?v0:v2):(v1>v2?v1:v2);
+    const gx0=Math.max(0,Math.min(gw-1,Math.floor((minU-pad)*invCu)));
+    const gx1=Math.max(0,Math.min(gw-1,Math.floor((maxU+pad)*invCu)));
+    const gy0=Math.max(0,Math.min(gh-1,Math.floor((minV-pad)*invCv)));
+    const gy1=Math.max(0,Math.min(gh-1,Math.floor((maxV+pad)*invCv)));
+    for(let gy=gy0;gy<=gy1;gy++){const row=gy*gw;for(let gx=gx0;gx<=gx1;gx++)counts[row+gx]++;}
+   }
+   const offsets=new Uint32Array(gw*gh+1);
+   for(let c=0;c<counts.length;c++)offsets[c+1]=offsets[c]+counts[c];
+   const items=new Uint32Array(offsets[counts.length]);
+   counts.fill(0);
+   for(let i=0;i<n;i++){
+    const k=i*6,u0=uv[k],v0=uv[k+1],u1=uv[k+2],v1=uv[k+3],u2=uv[k+4],v2=uv[k+5];
+    const minU=u0<u1?(u0<u2?u0:u2):(u1<u2?u1:u2),maxU=u0>u1?(u0>u2?u0:u2):(u1>u2?u1:u2);
+    const minV=v0<v1?(v0<v2?v0:v2):(v1<v2?v1:v2),maxV=v0>v1?(v0>v2?v0:v2):(v1>v2?v1:v2);
+    const gx0=Math.max(0,Math.min(gw-1,Math.floor((minU-pad)*invCu)));
+    const gx1=Math.max(0,Math.min(gw-1,Math.floor((maxU+pad)*invCu)));
+    const gy0=Math.max(0,Math.min(gh-1,Math.floor((minV-pad)*invCv)));
+    const gy1=Math.max(0,Math.min(gh-1,Math.floor((maxV+pad)*invCv)));
+    for(let gy=gy0;gy<=gy1;gy++){const row=gy*gw;for(let gx=gx0;gx<=gx1;gx++){const c=row+gx;items[offsets[c]+counts[c]++]=i;}}
+   }
+   grid={gw,gh,invCu,invCv,offsets,items};
+  }
+  return face._uvIndex={verts,len:n,uv,grid};
+ }
  containsOnFace(face,p,tolerance=.002){
   const rx=p.x-face.origin.x,ry=p.y-face.origin.y,rz=p.z-face.origin.z;
   const a=rx*face.u.x+ry*face.u.y+rz*face.u.z,b=rx*face.v.x+ry*face.v.y+rz*face.v.z;
   if(a< -tolerance||b< -tolerance||a>face.su+tolerance||b>face.sv+tolerance)return false;
-  // Project to the exact source triangle plane, avoiding a rectangular footprint.
-  const scale=-(rx*face.n.x+ry*face.n.y+rz*face.n.z);
-  const px=p.x+face.n.x*scale,py=p.y+face.n.y*scale,pz=p.z+face.n.z*scale,verts=this.triangleWorld.triangles,tris=face.triangles;
-  const pxLo=px-1e-6,pxHi=px+1e-6,pzLo=pz-1e-6,pzHi=pz+1e-6,pyLo=py-1e-6,pyHi=py+1e-6;
-  for(let i=0;i<tris.length;i++){
-   const id=tris[i],o=id*9;
-   const x0=verts[o],x1=verts[o+3],x2=verts[o+6];
-   if((x0>pxHi&&x1>pxHi&&x2>pxHi)||(x0<pxLo&&x1<pxLo&&x2<pxLo))continue;
-   const z0=verts[o+2],z1=verts[o+5],z2=verts[o+8];
-   if((z0>pzHi&&z1>pzHi&&z2>pzHi)||(z0<pzLo&&z1<pzLo&&z2<pzLo))continue;
-   const y0=verts[o+1],y1=verts[o+4],y2=verts[o+7];
-   if((y0>pyHi&&y1>pyHi&&y2>pyHi)||(y0<pyLo&&y1<pyLo&&y2<pyLo))continue;
-   const ax=x2-x0,ay=y2-y0,az=z2-z0,bx=x1-x0,by=y1-y0,bz=z1-z0,cx=px-x0,cy=py-y0,cz=pz-z0;
-   const dot00=ax*ax+ay*ay+az*az,dot01=ax*bx+ay*by+az*bz,dot02=ax*cx+ay*cy+az*cz,
-    dot11=bx*bx+by*by+bz*bz,dot12=bx*cx+by*cy+bz*cz,denom=dot00*dot11-dot01*dot01;
+  // Project to the chart 2D UV plane, invariant to paintCharts plane-distance quantization.
+  const verts=this.triangleWorld.triangles,tris=face.triangles;
+  if(!tris||!tris.length)return false;
+  const idx=this._ensureFaceUVIndex?this._ensureFaceUVIndex(face,verts):null;
+  const uv=idx?.uv,grid=idx?.grid;
+  let list=null,start=0,end=tris.length;
+  if(grid){
+   const gx=Math.max(0,Math.min(grid.gw-1,Math.floor(a*grid.invCu)));
+   const gy=Math.max(0,Math.min(grid.gh-1,Math.floor(b*grid.invCv)));
+   const cell=gy*grid.gw+gx;
+   start=grid.offsets[cell];end=grid.offsets[cell+1];list=grid.items;
+  }
+  const ox=face.origin.x,oy=face.origin.y,oz=face.origin.z;
+  const ux=face.u.x,uy=face.u.y,uz=face.u.z,vx=face.v.x,vy=face.v.y,vz=face.v.z;
+  for(let i=start;i<end;i++){
+   let u0,v0,u1,v1,u2,v2;
+   if(uv){
+    const k=(list?list[i]:i)*6;
+    u0=uv[k];v0=uv[k+1];u1=uv[k+2];v1=uv[k+3];u2=uv[k+4];v2=uv[k+5];
+   }else{
+    const o=tris[i]*9;
+    const dx0=verts[o]-ox,dy0=verts[o+1]-oy,dz0=verts[o+2]-oz;
+    const dx1=verts[o+3]-ox,dy1=verts[o+4]-oy,dz1=verts[o+5]-oz;
+    const dx2=verts[o+6]-ox,dy2=verts[o+7]-oy,dz2=verts[o+8]-oz;
+    u0=dx0*ux+dy0*uy+dz0*uz;v0=dx0*vx+dy0*vy+dz0*vz;
+    u1=dx1*ux+dy1*uy+dz1*uz;v1=dx1*vx+dy1*vy+dz1*vz;
+    u2=dx2*ux+dy2*uy+dz2*uz;v2=dx2*vx+dy2*vy+dz2*vz;
+   }
+   if((u0>a&&u1>a&&u2>a)||(u0<a&&u1<a&&u2<a)||(v0>b&&v1>b&&v2>b)||(v0<b&&v1<b&&v2<b))continue;
+   const ax=u2-u0,ay=v2-v0,bx=u1-u0,by=v1-v0,cx=a-u0,cy=b-v0;
+   const dot00=ax*ax+ay*ay,dot01=ax*bx+ay*by,dot02=ax*cx+ay*cy,
+    dot11=bx*bx+by*by,dot12=bx*cx+by*cy,denom=dot00*dot11-dot01*dot01;
    if(denom===0)continue;
    const inv=1/denom,u=(dot11*dot02-dot01*dot12)*inv,v=(dot00*dot12-dot01*dot02)*inv;
    // Match Three's actual containsPoint expression, including rounding at
@@ -264,13 +332,32 @@ export class NativeLevel extends Level {
   return false;
  }
  containsFaceUV(face,u,v){
-  if(u<0||v<0||u>face.su||v>face.sv)return false;
   // Ranked vehicles keep the existing rectangular dynamic-box contract.
   // Only original static source faces carry a source-triangle polygon.
-  if(face.block>=this.staticBlockCount)return true;
-  const p=this._sampleNative||(this._sampleNative=new THREE.Vector3());
-  p.copy(face.origin).addScaledVector(face.u,u).addScaledVector(face.v,v);
-  return this.containsOnFace(face,p,0);
+  if(face.block>=this.staticBlockCount)return !(u<0||v<0||u>face.su||v>face.sv);
+  if(u< -1e-6||v< -1e-6||u>face.su+1e-6||v>face.sv+1e-6)return false;
+  const verts=this.triangleWorld?.triangles,tris=face.triangles;
+  if(!verts||!tris||!tris.length)return false;
+  const idx=this._ensureFaceUVIndex(face,verts),uv=idx.uv,grid=idx.grid;
+  let list=null,start=0,end=tris.length;
+  if(grid){
+   const gx=Math.max(0,Math.min(grid.gw-1,Math.floor(u*grid.invCu)));
+   const gy=Math.max(0,Math.min(grid.gh-1,Math.floor(v*grid.invCv)));
+   const cell=gy*grid.gw+gx;
+   start=grid.offsets[cell];end=grid.offsets[cell+1];list=grid.items;
+  }
+  const eps=1e-6;
+  for(let i=start;i<end;i++){
+   const k=(list?list[i]:i)*6;
+   const u0=uv[k],v0=uv[k+1],u1=uv[k+2],v1=uv[k+3],u2=uv[k+4],v2=uv[k+5];
+   const e0u=u1-u0,e0v=v1-v0,e1u=u2-u0,e1v=v2-v0;
+   const det=e0u*e1v-e0v*e1u;
+   if(Math.abs(det)<1e-14)continue;
+   const du=u-u0,dv=v-v0,inv=1/det;
+   const bu=(du*e1v-dv*e1u)*inv,bv=(e0u*dv-e0v*du)*inv;
+   if(bu>=-eps&&bv>=-eps&&bu+bv<=1+eps)return true;
+  }
+  return false;
  }
  pointInBlock(b,p,pad=0){return b.nativeFace!==undefined?this.containsOnFace(this.faces[b.nativeFace],p,pad):super.pointInBlock(b,p,pad);}
  pointInside(p,pad=0,exclude=-1){

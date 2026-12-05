@@ -141,7 +141,7 @@ export function nativeInkMaterial(paint, murals, texlib){
   }
  };
  mat.defaultAttributeValues={...mat.defaultAttributeValues,color:[1,1,1],lightUv:[-1,-1]};
- mat.customProgramCacheKey=()=> 'native-ink-overlay-v11'+(detail?'-detail':'');return mat;
+ mat.customProgramCacheKey=()=> 'native-ink-overlay-v12'+(detail?'-detail':'');return mat;
 }
 
 export function nativeInkGeometry(level,paint){return consumeNativeWork(nativeInkGeometrySteps(level,paint));}

@@ -388,7 +388,7 @@ export class TriangleWorld {
   this.queryBox(box.min,box.max,id=>{
    if(!this.triangleOverlapsBounds(id,x0,y0,z0,x1,y1,z1))return;
    this.triangle(id);const distance=this._capsuleDistance(s0,s1,this._triangle);
-   if(distance<=radius)fn(id,distance,this._bestp);
+   if(distance<=radius)fn(id,distance,this._bestp,this._bests);
   });
  }
  capsulePenetration(feet,height=1.45,radius=.38){
