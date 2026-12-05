@@ -9,6 +9,8 @@ import {adaptQueueVisualWorld20261031} from '../queue-visual-world-20261031-adap
 import {adaptQueueUiAudio20261031} from '../queue-ui-audio-20261031-adapter.mjs';
 import {adaptQueueWeapons20261031} from '../queue-weapons-20261031-adapter.mjs';
 import {adaptReviewedHotpaths20261107} from '../reviewed-hotpaths-20261107-adapter.mjs';
+import {adaptAuditFixes20261122} from '../audit-fixes-20261122-adapter.mjs';
+import {adaptNonWasmWaste} from '../nonwasm-waste-adapter.mjs';
 import {adaptDualiesStanceSpread} from '../../splatoon3/dualies-stance-spread-adapter.mjs';
 import {adaptHistoricalCharacter20261026} from '../queue-historical-character-20261026-adapter.mjs';
 import {adaptRemainingVisualQueue20261027} from '../queue-remaining-visual-20261027-adapter.mjs';
@@ -18,7 +20,7 @@ import {adaptCombatGpuCpuPerfect,adaptCombatWave345} from '../combat-gpu-cpu-per
 import {adaptLateRoot20261029} from '../queue-late-root-20261029-adapter.mjs';
 import {replaceOnce} from '../adapter.mjs';
 import {reverseReviewedMotionEpoch,reverseReviewedCharacterWave} from './reviewed-motion-epoch.mjs';
-import {reverseReviewedRenderQueueOwner,replayReviewedRenderQueueOwner,reviewedRenderOwnerPaths,reviewedRenderHunkCount} from './reviewed-render-queue-owner.mjs';
+import {reverseReviewedRenderQueueOwner,replayReviewedRenderQueueOwner,reviewedRenderOwnerPaths,reviewedRenderHunkCount,restoreReviewedFirefightBudgetSourceController,adoptReviewedFirefightBudgetSourceController,reviewedFirefightBudgetHunkCount} from './reviewed-render-queue-owner.mjs';
 import {sourceLoadedActorFixture} from '../../splatoon3/tests/source-loaded-actor-fixture.mjs';
 import {adoptReviewedHairDetail,restoreReviewedHairDetail} from './reviewed-hair-detail.mjs';
 import {adoptReviewedCharacterShape,restoreReviewedCharacterShape} from './reviewed-character-shape.mjs';
@@ -34,9 +36,9 @@ const candidate=(rel,source)=>adaptBuildSource(rel,source);
 // Only the frozen textual boundary uses the preceding composition. Runtime
 // geometry and pose cases below still compare the complete default pipeline.
 function historicalOwnerCandidate(rel,source){
- const prior=adaptBuildSource(rel,source,{queueVisualWorld20261031:false,queueUiAudio20261031:false,queueWeapons20261031:false,dualiesStanceSpread:false,reviewedHotpaths20261107:false});
+ const prior=adaptBuildSource(rel,source,{queueVisualWorld20261031:false,queueUiAudio20261031:false,queueWeapons20261031:false,dualiesStanceSpread:false,reviewedHotpaths20261107:false,auditFixes20261122:false,nonWasmWaste:false});
  const replay=adaptReviewedHotpaths20261107(rel,adaptDualiesStanceSpread(rel,adaptQueueWeapons20261031(rel,adaptQueueUiAudio20261031(rel,adaptQueueVisualWorld20261031(rel,prior))),replaceOnce),replaceOnce);
- assert.equal(replay,candidate(rel,source),rel+' complete later queue replay retains the default production composition');
+ assert.equal(adaptNonWasmWaste(rel,adaptAuditFixes20261122(rel,replay,replaceOnce),replaceOnce),candidate(rel,source),rel+' complete later queue replay retains the default production composition');
  return prior;
 }
 const pair=rel=>[baseline(rel,raw(rel)),candidate(rel,raw(rel))];
@@ -297,7 +299,17 @@ test('later render owner reverses all 18 exact hunks and rejects missing, repeat
    assert.equal(sha(historicalOwnerCandidate(rel,currentRaw)),'d08fef1125204550b50023ab19cac07125b744d3d0dfd36f20b5c7f82185d611','separately reviewed current shape and render successor');
    for(const changed of [currentRaw+'\n',currentRaw.slice(1)])assert.throws(()=>restoreReviewedCharacterShape(changed,'raw'),/complete raw character shape input epoch/);
   }
-  const current=historicalOwnerCandidate(rel,renderOwnerRaw),prior=reverseReviewedRenderQueueOwner(current,rel);
+  const composed=historicalOwnerCandidate(rel,renderOwnerRaw);
+  const current=rel==='src/game/motion/source-controller.js'?restoreReviewedFirefightBudgetSourceController(composed):composed;
+  if(rel==='src/game/motion/source-controller.js'){
+   assert.equal(adoptReviewedFirefightBudgetSourceController(current),composed,'firefight-budget source-controller owner round-trips to the complete current composition');
+   for(const changed of [composed+'\n',composed.slice(1)])assert.throws(()=>restoreReviewedFirefightBudgetSourceController(changed),/complete current firefight-budget source-controller owner/);
+   for(let target=0;target<reviewedFirefightBudgetHunkCount;target++)for(const mode of ['missing','duplicate']) {
+    assert.throws(()=>restoreReviewedFirefightBudgetSourceController(composed,(source,anchor,index)=>index!==target?source:
+     mode==='missing'?source.replace(anchor,''):source.replace(anchor,anchor+anchor)),/exact firefight-budget owner count/);
+   }
+  }
+  const prior=reverseReviewedRenderQueueOwner(current,rel);
   assert.notEqual(prior,current,rel+' later owner is exercised');
   assert.equal(replayReviewedRenderQueueOwner(prior,rel),current,rel+' independent complete round trip');
   assert.throws(()=>reverseReviewedRenderQueueOwner(current+'\n',rel),/complete current render owner/);

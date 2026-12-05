@@ -121,6 +121,9 @@ function boot(source, held = []) {
   if (legacyOwnerMethods) assert.match(legacyOwnerMethods, /async _prepareLegacyMurals\(/);
   const methods = [
     legacyOwnerMethods,
+    // The production attract/quit paths now own local-loop teardown. Keep the
+    // actual helper in composed fixtures, without changing historical epochs.
+    source.includes('  _stopLocalLoops() {') ? section(source, '  _stopLocalLoops() {', '\n  _updateLocalLoops(') : '',
     section(source, '  async _buildWorld(', '\n  // deck slabs over the sea:'),
     section(source, '  _startAttract() {', '\n  _attractShot() {'),
     source.includes('  _beginMatchFlow() {') ? section(source, '  _beginMatchFlow() {', '\n  async startMatch(') : '',

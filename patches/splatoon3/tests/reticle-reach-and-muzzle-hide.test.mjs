@@ -14,6 +14,7 @@ test('composed computeAim + projectiles: Shooter and Dualies stay inRange (and t
   const origRand = Math.random;
   G.projectiles._spread = (d) => d;
   Math.random = () => 0.5;
+  f.setRandom(() => 0.5);
   try {
     function setupPair(weaponId, enemyZ, { turret = false } = {}) {
       G.actors.length = 0;
@@ -98,6 +99,7 @@ test('composed computeAim + projectiles: Shooter and Dualies stay inRange (and t
   } finally {
     G.projectiles._spread = origSpread;
     Math.random = origRand;
+    f.restoreRandom();
     f.close();
   }
 });

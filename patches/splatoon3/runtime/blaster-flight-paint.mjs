@@ -251,10 +251,14 @@ function landSplashDrop(game, drop, hit) {
       const nx = hit.normal.x, ny = hit.normal.y, nz = hit.normal.z;
       const n2 = nx * nx + ny * ny + nz * nz;
       const dot = n2 > 1e-12 ? (drop.dirX * nx + drop.dirZ * nz) / n2 : 0;
-      const tx = drop.dirX - nx * dot, ty = -ny * dot, tz = drop.dirZ - nz * dot;
-      const len = Math.hypot(tx, ty, tz);
-      if (len > 1e-6) drop.next.set(tx / len, ty / len, tz / len);
-      else drop.next.set(drop.dirX, 0, drop.dirZ);
+      if (dot === 0) {
+        drop.next.set(drop.dirX, 0, drop.dirZ);
+      } else {
+        const tx = drop.dirX - nx * dot, ty = (-ny * dot) || 0, tz = drop.dirZ - nz * dot;
+        const len = Math.hypot(tx, ty, tz);
+        if (len > 1e-6) drop.next.set(tx / len, ty / len, tz / len);
+        else drop.next.set(drop.dirX, 0, drop.dirZ);
+      }
       point.addScaledVector(drop.next, -centreBack);
       opts.stretch = drop.next; opts.stretchAmt = amount;
     }

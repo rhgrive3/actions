@@ -9,6 +9,7 @@ import {parse} from '../../loading-cache/vendor/acorn.mjs';
 import {adaptBuildSource} from '../../../scripts/inkwave-source-composition.mjs';
 import {adaptCombatWave345} from '../combat-gpu-cpu-perfect-adapter.mjs';
 import {replaceOnce} from '../adapter.mjs';
+import {adaptReviewedHotpaths20261107} from '../reviewed-hotpaths-20261107-adapter.mjs';
 
 if(!vm.SourceTextModule){
  test('Wave 3–5 native source semantic boundaries',()=>execFileSync(process.execPath,
@@ -27,12 +28,13 @@ if(!vm.SourceTextModule){
  });await composer.evaluate();
  const pairs=new Map();
  const incoming=new Function(fs.readFileSync(new URL('./fixtures/wave345-incoming-db7.mjs.txt',import.meta.url),'utf8'))();
- function pair(rel){
-  if(pairs.has(rel))return pairs.get(rel);
+ function pair(rel,options){
+  const key=options?rel+':'+JSON.stringify(options):rel;
+  if(pairs.has(key))return pairs.get(key);
   const raw=fs.readFileSync(new URL('../../../inkwave-public/'+rel,import.meta.url),'utf8');
-  const before=composer.namespace.adaptBuildSource(rel,raw),after=adaptBuildSource(rel,raw);
+  const before=composer.namespace.adaptBuildSource(rel,raw,options),after=adaptBuildSource(rel,raw,options);
   assert.equal(adaptCombatWave345(rel,before,replaceOnce),after,'only the final Wave pass differs: '+rel);
-  const result={before,after};pairs.set(rel,result);return result;
+  const result={before,after,raw};pairs.set(key,result);return result;
  }
  function nodes(source,predicate){
   const found=[];function visit(n){if(!n||typeof n!=='object')return;if(predicate(n))found.push(n);
@@ -92,8 +94,11 @@ if(!vm.SourceTextModule){
   o._emitGrowth(g,0,1,false);return{output,orders};
  }
  test('native growth emission observes owner/team changes at each actual draw callback boundary',()=>{
-  const p=pair('src/world/paint.js'),before=growth(p.before);assert.deepEqual(before,{output:[[0,1],[1,9]],orders:[42]});
+  const p=pair('src/world/paint.js',{reviewedHotpaths20261107:false}),before=growth(p.before);assert.deepEqual(before,{output:[[0,1],[1,9]],orders:[42]});
   assert.deepEqual(growth(p.after),before);
+  const production=adaptBuildSource('src/world/paint.js',p.raw);
+  assert.equal(adaptReviewedHotpaths20261107('src/world/paint.js',p.after,replaceOnce),production,'only the reviewed hotpaths owner follows Wave 3-5 on src/world/paint.js');
+  assert.deepEqual(growth(production),before);
   assert.notDeepEqual(growth(incoming('src/world/paint.js',p.before,replaceOnce)),before,'incoming hoist misses the next native draw state');
  });
  function locomotion(source,profile=(_bank,name)=>({axis:[1,0,0],stride:name==='ClipB'?4:2})){

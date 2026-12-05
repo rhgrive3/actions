@@ -286,9 +286,6 @@ const TANK_TUBE = `  _s3TankTube(ink, dt) {
     const { len, nx, ny } = basis;
     const flowing = ink < 0.995;
     L.tubePhase = ((L.tubePhase || 0) + dt * (flowing ? 11 : 3)) % (Math.PI * 2000);
-    L.tubeAcc = (L.tubeAcc || 0) + dt;
-    if (L.tubeD && L.tubeAcc < 1 / 30) return;
-    L.tubeAcc = 0;
     const beat = flowing ? 0.55 + 0.45 * Math.max(0, Math.sin(T.t * 8.5)) ** 2 : 0.35;
     const amp = Math.min(5, len * 0.07) * beat;
     let d = '';

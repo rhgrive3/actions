@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {assertCurlingTrace} from './fixtures/action-traces/assert-curling.mjs';
 import {readFileSync} from 'node:fs';
 import {collectCurling,collectBlaster,collectWave,collectRoller} from './fixtures/action-traces/collect.mjs';
 const recorded=JSON.parse(readFileSync(new URL('./fixtures/action-traces/source-recorded.json',import.meta.url),'utf8'));
@@ -10,7 +11,7 @@ const near=(a,b)=>Math.abs(a-b)<1e-8;
 // These traces measure this build's behavior, not retail S3 parity.
 test('identical network snapshot can conceal distinct legal Curling holds',async()=>{
  const short=await collectCurling({holdFrames:6}),long=await collectCurling({holdFrames:30});
- assert.deepEqual(short,recorded.traces.curlingShort);assert.deepEqual(long,recorded.traces.curlingLong);
+ assertCurlingTrace(short,recorded.traces.curlingShort);assert.deepEqual(long,recorded.traces.curlingLong);
  assert.deepEqual(short.beforeRelease,long.beforeRelease);
  assert.ok(near(short.hold,.1)&&near(long.hold,.5));
  assert.equal(short.birth.tick,62);assert.equal(long.birth.tick,62);
@@ -28,7 +29,7 @@ test('a real Curling contact and later blast can both hit the same victim',async
 test('identical Curling birth packets hide distinct ink and later native admission',async()=>{
  const low=await collectCurling({holdFrames:60,initialInk:64.51,probeAt:420});
  const high=await collectCurling({holdFrames:60,initialInk:65.49,probeAt:420});
- assert.deepEqual(low,recorded.traces.curlingLow);assert.deepEqual(high,recorded.traces.curlingHigh);
+ assertCurlingTrace(low,recorded.traces.curlingLow);assertCurlingTrace(high,recorded.traces.curlingHigh);
  assert.deepEqual(low.beforeRelease,high.beforeRelease);assert.deepEqual(low.wireBirth,high.wireBirth);
  assert.ok(near(low.afterBirth.ink,9.51)&&near(high.afterBirth.ink,10.49));
  assert.ok(near(low.afterBirth.recoveryStop,.5)&&near(high.afterBirth.recoveryStop,.5));

@@ -2,11 +2,17 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {adaptBuildSource} from '../../../scripts/inkwave-source-composition.mjs';
+import {adaptResourceSource} from '../resource-adapter.mjs';
+import {replaceOnce} from '../adapter.mjs';
 const read=rel=>fs.readFileSync(new URL('../../../inkwave-public/'+rel,import.meta.url),'utf8');
 const shadow=read('src/core/shadowcache.js'),environment=read('src/world/environment.js');
 test('authored first-pass caster transaction is retained and a changed restoration fails closed',()=>{
+ const resourceSource=adaptResourceSource('src/core/shadowcache.js',shadow,replaceOnce);
+ assert.match(resourceSource,/for \(const \[o, wasCasting\] of dyn\) o\.castShadow = wasCasting/);
  const source=adaptBuildSource('src/core/shadowcache.js',shadow);
- assert.match(source,/for \(const \[o, wasCasting\] of dyn\) o.castShadow = wasCasting/);
+ // Later GPU-19 adapter (combat-gpu-cpu-perfect-adapter.mjs) flattens dyn pairs into _dynList while preserving exact wasCasting restoration.
+ assert.match(source,/dyn\.push\(o, o\.castShadow\); o\.castShadow = false;/);
+ assert.match(source,/for \(let i = 0; i < dyn\.length; i \+= 2\) dyn\[i\]\.castShadow = dyn\[i \+ 1\];/);
  assert.throws(()=>adaptBuildSource('src/core/shadowcache.js',shadow.replace('o.castShadow = wasCasting','o.castShadow = true')),/authored first-pass caster restoration/);
 });
 test('authored cloud scissor and theme transactions must remain exact',()=>{

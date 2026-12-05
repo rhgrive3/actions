@@ -611,7 +611,7 @@ export function installRollerLogic({ WeaponRunner, Actor, G, on, THREE, Hit }, _
     if (state && !starting) state.elapsed += dt;
     if (state && !inp.fire) state.rollHoldBroken = true;
     // Presentation only: a held ZR keeps the released drum down until the roll.
-    if (state) state.holdRoll = inp.fire === true && !state.rollHoldBroken;
+    if (state) state.holdRoll = inp.fire === true;
     // #1056: if ZR was first pressed in the air, touching down in the first
     // five 60Hz frames turns that pending vertical flick into the faster
     // horizontal flick. #1041 grounded-start jump conversions stay separate.

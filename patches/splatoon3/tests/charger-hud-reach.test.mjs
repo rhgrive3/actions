@@ -161,7 +161,7 @@ test('#711 a squid-form charge keep reports the stored full-charge reach', async
 test('#711 non-charger ranges retain their own range owner and ignore charge', async () => {
   const f = await fixedBoot();
   for (const [id, range] of [['shooter', null], ['roller', 6], ['blaster', null]]) {
-    const a = f.make(id), r = id === 'shooter' ? a.weapon.combatRange : (range ?? (a.weapon.range || 12));
+    const a = f.make(id), r = id === 'shooter' ? f.real.s3ReticleReach(a, a.weapon, a.weapon.range || 12) : (range ?? (a.weapon.range || 12));
     const margin = id === 'shooter' ? 0 : .5;
     for (const charge of [0, .6, 1]) {
       assert.equal(f.inRange(a, charge, r + margin - 1e-6), true, `${id} charge ${charge}`);
@@ -259,9 +259,14 @@ test('#858 Splatling HUD reach follows the released charge snapshot and expires 
   assert.equal(f.inRange(a, 0, mid), false, 'completed stream ignores its retained snapshot');
 
   const shooter = f.make('shooter');
-  assert.equal(f.inRange(shooter, 1, shooter.weapon.combatRange), true, 'Shooter keeps its explicit combat reach');
-  assert.equal(f.inRange(shooter, 1, shooter.weapon.combatRange + 1e-6), false, 'Shooter has no inherited half-unit range margin');
-  assert.equal(f.inRange(shooter, 1, shooter.weapon.range), false, 'matchmaking range does not extend combat reach');
+  const shooterReach = P.s3ReticleReach(shooter, shooter.weapon, shooter.weapon.range || 12);
+  assert.ok(shooterReach > shooter.weapon.combatRange && shooterReach < shooter.weapon.range);
+  assert.equal(f.inRange(shooter, 1, shooterReach - 1e-6), true, 'Shooter uses its live flight reach');
+  assert.equal(f.inRange(shooter, 1, shooterReach + 1e-6), false, 'Shooter has no inherited half-unit range margin');
+  assert.equal(f.inRange(shooter, 1, shooter.weapon.range), false, 'matchmaking range does not extend flight reach');
+  const legacy = Object.assign(Object.create(P), { s3ReticleReach: undefined });
+  assert.equal(f.inRange(shooter, 1, shooter.weapon.combatRange - 1e-6, legacy), true);
+  assert.equal(f.inRange(shooter, 1, shooter.weapon.combatRange + 1e-6, legacy), false);
   const charger = f.make('charger'), chargerMid = (P.chargerReach(0) + P.chargerReach(1)) / 2;
   assert.equal(f.inRange(charger, 0, chargerMid), false, 'Charger still uses its installed minimum-charge flight reach');
   assert.equal(f.inRange(charger, 1, chargerMid), true, 'Charger still uses its installed full-charge flight reach');
@@ -314,7 +319,7 @@ test('#937 airborne reticle range is scoped to Slosher and leaves projectile/wea
   const s = f.make('slosher');
   assert.equal(s.weapon.range, 14.5, 'projectile/bot/aim-assist range is unchanged');
   for (const id of ['shooter', 'roller', 'blaster']) {
-    const a = f.make(id), r = id === 'shooter' ? a.weapon.combatRange : id === 'roller' ? 6 : (a.weapon.range || 12);
+    const a = f.make(id), r = id === 'shooter' ? f.real.s3ReticleReach(a, a.weapon, a.weapon.range || 12) : id === 'roller' ? 6 : (a.weapon.range || 12);
     const margin = id === 'shooter' ? 0 : .5;
     assert.equal(a.weapon.reticleRange, undefined, id);
     for (const grounded of [true, false]) {

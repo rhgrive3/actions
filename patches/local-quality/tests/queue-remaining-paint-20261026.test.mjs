@@ -11,6 +11,8 @@ import { adaptCombatWorldQueue20261027 } from '../queue-combat-world-20261027-ad
 import { adaptCombatGpuCpuPerfect } from '../combat-gpu-cpu-perfect-adapter.mjs';
 import { adaptPaintRenderRegions } from '../paint-render-regions-adapter.mjs';
 import { adaptWorldNative20261029 } from '../queue-world-native-20261029-adapter.mjs';
+import { adaptReviewedHotpaths20261107 } from '../reviewed-hotpaths-20261107-adapter.mjs';
+import { adaptAuditFixes20261122 } from '../audit-fixes-20261122-adapter.mjs';
 import { replaceOnce } from '../adapter.mjs';
 import { geometryFixture } from './geometry-build-fixture.mjs';
 
@@ -33,7 +35,7 @@ const nativeContactOwners = [
   ["import { initNativeGrid, layoutNativePaint } from '../../patches/native-stages/runtime/engine.mjs';",
    "import { nativeContactFace, nativeContactCoplanar, nativeFaceLockFace, nativeFaceLockCoplanar } from '../../patches/native-stages/runtime/native-paint.mjs';\nimport { initNativeGrid, layoutNativePaint } from '../../patches/native-stages/runtime/engine.mjs';"],
   ['    const faceIds = Number.isInteger(opts.face) && opts.face >= 0 ? this.level.queryFaceBlock?.(opts.face, this._qb || (this._qb = [])) : null;',
-   '    const contactFace = nativeContactFace(this.level, opts.face, opts.kind);\n    // A native face lock searches the band so coplanar charts of the struck surface are candidates too.\n    const lockFace = contactFace ? null : nativeFaceLockFace(this.level, opts.face);\n    const faceIds = !contactFace && !lockFace && Number.isInteger(opts.face) && opts.face >= 0 ? this.level.queryFaceBlock?.(opts.face, this._qb || (this._qb = [])) : null;'],
+   '    const contactFace = nativeContactFace(this.level, opts.face, opts.kind);\n    // A native face lock searches the band so coplanar charts of the struck surface are candidates too.\n    const lockFace = contactFace ? null : nativeFaceLockFace(this.level, opts.face, opts.kind);\n    const faceIds = !contactFace && !lockFace && Number.isInteger(opts.face) && opts.face >= 0 ? this.level.queryFaceBlock?.(opts.face, this._qb || (this._qb = [])) : null;'],
   ['          if (fid < 0 || (faceOnly >= 0 && fid !== faceOnly)) continue;\n          const f = this.level.faces[fid];\n          if (!f.atlas) continue;',
    '          if (fid < 0 || (!contactFace && !lockFace && faceOnly >= 0 && fid !== faceOnly)) continue;\n          const f = this.level.faces[fid];\n          if (!f.atlas || (contactFace && !nativeContactCoplanar(contactFace, f, center)) || (lockFace && !nativeFaceLockCoplanar(lockFace, f, center))) continue;'],
 ];
@@ -268,7 +270,14 @@ test('paint source adapter is isolated and fail-closed', () => {
   assert.notEqual(cpu, candidate, 'CPU owner is actually exercised');
   assert.notEqual(regional, cpu, 'regional rendering owner is actually exercised');
   assert.notEqual(terminal, regional, 'native mip and stretch-factor owner is actually exercised');
-  const current=adaptBuildSource('src/world/paint.js',fs.readFileSync(path.join(SRC,'src/world/paint.js'),'utf8'));
+  const rawPaint=fs.readFileSync(path.join(SRC,'src/world/paint.js'),'utf8');
+  const production=adaptBuildSource('src/world/paint.js',rawPaint);
+  const current=adaptBuildSource('src/world/paint.js',rawPaint,{reviewedHotpaths20261107:false,auditFixes20261122:false});
+  const withHotpaths=adaptReviewedHotpaths20261107('src/world/paint.js',current,replaceOnce);
+  assert.notEqual(withHotpaths,current,'reviewed hotpaths owner is actually exercised');
+  const withAuditFixes=adaptAuditFixes20261122('src/world/paint.js',withHotpaths,replaceOnce);
+  assert.notEqual(withAuditFixes,withHotpaths,'reviewed audit-fixes owner is actually exercised');
+  assert.equal(withAuditFixes,production,'only the reviewed hotpaths and audit-fixes owners follow the native contact-plane owner');
   const final=replayFinalPaintOwners(terminal),owners=finalPaintOwners();
   assert.equal(owners.length,2,'both reviewed final paint owners are represented');
   assert.notEqual(final,terminal,'reviewed final owner is distinct from the unchanged older chain');

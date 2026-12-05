@@ -52,6 +52,14 @@ test('same-named voices cannot be borrowed from another actor or request object'
   a.options=b.options;assert.equal(f.read(1)[0].registered,false);
   assert.equal(f.read(2)[0].registered,true);
 });
+test('a different public request with the same options cannot lend its registered voice',()=>{
+  const f=fixture(),a=f.add(1),b=f.add(1);
+  const request=[...f.engine._sfxReq].find(x=>x.handle===a.handle);
+  assert.ok(request);assert.notEqual(request.o,a.options,'mutable options remain a private copy');
+  a.handle=b.handle;
+  assert.equal(f.read(1)[0].registered,false);
+  assert.equal(f.read(1)[1].registered,true);
+});
 test('pending and unregistered handles do not qualify even when playing is claimed',()=>{
   const f=fixture(),r=f.add();f.engine.loops.clear();assert.equal(f.read()[0].playing,false);
   f.state.audio.push({nid:3,name:r.name,handle:{playing:true},options:{actor:{nid:3}},volume:1,stops:0});

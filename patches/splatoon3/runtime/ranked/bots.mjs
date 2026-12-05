@@ -376,6 +376,22 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower) {
     it.jump = true; brain.jumpCd = 0.65;
   }
 
+  // A walk edge can end on a raised lip that the native collision step
+  // cannot climb. Objective replanning resets the generic stuck timer, so
+  // recover with ordinary jump input only at a nearby, reachable path node.
+  if (engine.mode === 'clams' && action === 'throw') {
+    const node = G.nav?.nodes?.[brain.path?.[brain.pi]];
+    if (node && a.grounded && specialAllowsMain(a) && brain.jumpCd <= 0
+      && Math.hypot(a.vel.x, a.vel.z) < 0.8
+      && Math.hypot(node.x - a.pos.x, node.z - a.pos.z) < 1.6
+      && node.y - a.pos.y > 0.35
+      && node.y - a.pos.y <= finite(PLAYER?.jumpVel, 8.4) ** 2 / (2 * Math.max(1, finite(PLAYER?.gravity, 25))) + 0.1) {
+      it.squid = false;
+      it.jump = true;
+      brain.jumpCd = 0.65;
+    }
+  }
+
   if (action === 'throw') {
     brain._rankedThrowCd = Math.max(0, finite(brain._rankedThrowCd) - dt);
   } else brain._rankedThrowCd = 0;

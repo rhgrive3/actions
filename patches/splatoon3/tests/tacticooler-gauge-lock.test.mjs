@@ -29,7 +29,9 @@ async function world({ tower = false, matchOwner = false } = {}) {
     m.mode = 'tower';
     m.rankedWorld = { _inTowerVolume: () => true };
   }
-  G.physics = { los: () => true,
+  // The gauge fixture has an analytic floor but no solid capsule blockers.
+  const emptyPhysics = new f.Physics({ blocks: [], queryBlocks(_x1, _z1, _x2, _z2, out) { out.length = 0; return out; } });
+  G.physics = { los: () => true, bodyFits: emptyPhysics.bodyFits.bind(emptyPhysics),
     raycast(_a, _b, _c, h) { h.hit = false; return h; },
     segment(_a, b, h) { h.hit = b.y <= 0; if (h.hit) { h.point.copy(b).setY(0); h.normal.set(0, 1, 0); } return h; } };
   const a = f.make('support'); a.nid = 7; a.owner = 'local'; a.isLocal = true;
