@@ -232,7 +232,7 @@ test('native-paint-tick-batch tracks RT replacement and batches ranked mode name
 
   for (const mode of ['turf', 'zones', 'tower', 'rainmaker', 'clams']) {
     const game = { s3Clock: { advancing: false, finalTick: true }, match: { mode, state: 'playing', ranked: false, paused: false } };
-    const G = { mode: 'match', game, netm: null };
+    const G = { mode: 'match', game, netm: { connected: true } };
     const material = Object.assign(new Material(), {
       vertexShader: 'v',
       fragmentShader: 'f',

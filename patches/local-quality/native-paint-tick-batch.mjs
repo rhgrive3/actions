@@ -28,8 +28,8 @@ function attach(paint, G) {
     if (!pending && paint.rt && paint.rt !== target && paint.rt.texture) target = paint.rt;
     const game = G.game, clock = game?.s3Clock, match = game?.match;
     const accumulator = paint._paintSimulationAccumulator;
-    return !!(clock?.advancing && G.paint === paint && G.mode === 'match' && !G.netm &&
-      match && BATCH_MODES.has(match.mode) && match.state === 'playing' && !match.ranked && !match.paused &&
+    return !!(clock?.advancing && G.paint === paint && G.mode === 'match' &&
+      match && BATCH_MODES.has(match.mode) && match.state === 'playing' && !match.paused &&
       paint.level?.native && !globalThis.document?.hidden && paint.geo === geometry &&
       paint.aPos === positions && positions.length === MAX_QUADS * 8 &&
       paint._paintUsesFixedClock === true && Number.isFinite(accumulator) &&
