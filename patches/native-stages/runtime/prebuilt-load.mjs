@@ -114,5 +114,11 @@ export async function attachPrebuiltTextures(id, data, signal) {
   data.manifest.prebuiltTextures = record.prebuiltTextures;
   data.manifest.prebuiltTexturePacks = record.prebuiltTexturePacks;
   data.manifest.prebuiltTexturesOnly = true;
+  if (record.materialAlpha && typeof record.materialAlpha === 'object') {
+    data.manifest.prebuiltMaterialAlpha = record.materialAlpha;
+  }
+  if (record.opacityChannels && typeof record.opacityChannels === 'object') {
+    data.manifest.prebuiltOpacityChannels = record.opacityChannels;
+  }
   return true;
 }

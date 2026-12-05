@@ -11,6 +11,13 @@ const TEXTURE_INPUTS = new WeakMap();
 // load; decoded pixels, canvases and stage objects never enter this cache.
 const CHANNEL_INFERENCE=new Map(),CHANNEL_INFERENCE_LIMIT=256;
 const TEXTURE_STATE = ['colorSpace','wrapS','wrapT','anisotropy','minFilter','magFilter','generateMipmaps','flipY','premultiplyAlpha'];
+function initTextureSafely(renderer,texture){
+ if(!texture||typeof renderer?.initTexture!=='function')return;
+ try{
+  if(renderer.getContext?.()?.isContextLost?.())return;
+  renderer.initTexture(texture);
+ }catch{}
+}
 function inferredInputs(job) {
  return (job.materials||[]).map(material=>({material,alpha:job.role==='albedo'?material.hasAlpha:undefined,channel:job.role==='opacity'?material.channels?.opacity:undefined}));
 }
@@ -56,7 +63,7 @@ export async function loadNativeData(id,signal,options={}){
  const names={vertices:Float32Array,indices:Uint32Array,triangles:Float32Array,normals:Float32Array,flags:Uint32Array,objectIds:Uint32Array,nodes:Float32Array,order:Uint32Array,triangleFace:Int32Array,mask:Uint8Array};
  const file={triangles:'collision',objectIds:'objects',nodes:'bvh'};const data={manifest,integrity};
  const controller=new AbortController(),abort=()=>controller.abort(signal?.reason);let next=0,failure=null;
- if(signal?.aborted)abort();else signal?.addEventListener('abort',abort,{once:true});
+ if(signal?.aborted)abort();else signal?.addEventListener?.('abort',abort,{once:true});
  const rows=Object.entries(names);
  const worker=async()=>{while(next<rows.length&&!failure){
   if(controller.signal.aborted)throw controller.signal.reason||new DOMException('Aborted','AbortError');
@@ -122,6 +129,23 @@ export function needsExactMipRgba(texture,limit){
  const mips=texture.mipmaps;if(!texture.isCompressedTexture||!BLOCK4_FORMATS.has(texture.format)||!mips?.length)return false;
  const mip=mips[mipIndex(mips,limit)];return !blockDimension(mip.width)||!blockDimension(mip.height);
 }
+function createRgbaLoaderPool(renderer){
+ let rgbaLoader=null,pending=0,released=false,disposed=false;
+ const maybeDispose=()=>{if(released&&!pending&&rgbaLoader&&!disposed){disposed=true;try{rgbaLoader.dispose?.();}catch{}}};
+ return {
+  acquire(baseLoader){
+   if(!rgbaLoader){
+    rgbaLoader=new baseLoader.constructor().setTranscoderPath(new URL('vendor/three/jsm/libs/basis/',globalThis.document?.baseURI||globalThis.location?.href).href).detectSupport(renderer);
+    rgbaLoader.setWorkerLimit?.(1);
+    if(rgbaLoader.workerConfig)for(const key of Object.keys(rgbaLoader.workerConfig))rgbaLoader.workerConfig[key]=false;
+   }
+   pending++;
+   return rgbaLoader;
+  },
+  complete(){pending=Math.max(0,pending-1);maybeDispose();},
+  release(){released=true;maybeDispose();}
+ };
+}
 function parseKtxTexture(loader,bytes,signal,finished=()=>{}){
  return new Promise((resolve,reject)=>{
   let settled=false,completed=false;
@@ -133,7 +157,7 @@ function parseKtxTexture(loader,bytes,signal,finished=()=>{}){
   catch(error){try{settle(reject,error);}finally{complete();}}
  });
 }
-async function prebuiltCompressedTexture(variant,packs,renderer,signal,limit){
+async function prebuiltCompressedTexture(variant,packs,renderer,signal,limit,rgbaPool){
  const entry=ktx2Loader(renderer);entry.pending++;
  const finished=()=>{entry.pending--;releaseKtx2(entry);};
  let loader;
@@ -159,12 +183,11 @@ async function prebuiltCompressedTexture(variant,packs,renderer,signal,limit){
  if(!needsExactMipRgba(texture,limit))return texture;
  const selected=texture.mipmaps[mipIndex(texture.mipmaps,limit)],expected=[selected.width,selected.height];texture.dispose();texture=null;
  if(!retry)throw Error('Invalid compressed base mip requires universal KTX2 source');
- // This short-lived loader is isolated from concurrent compressed jobs;
- // only this exceptional texture uses the existing lossless RGBA32 target.
- const rgbaLoader=new loader.constructor().setTranscoderPath(new URL('vendor/three/jsm/libs/basis/',globalThis.document?.baseURI||globalThis.location?.href).href).detectSupport(renderer);
- rgbaLoader.setWorkerLimit?.(1);
- for(const key of Object.keys(rgbaLoader.workerConfig))rgbaLoader.workerConfig[key]=false;
- texture=await parseKtxTexture(rgbaLoader,retry,signal,()=>rgbaLoader.dispose());
+ // Share one workerLimit:1 RGBA32 loader per load invocation, disposed once
+ // the load and all in-flight RGBA32 parses settle.
+ const pool=rgbaPool||createRgbaLoaderPool(renderer);
+ const rgbaLoader=pool.acquire(loader);
+ texture=await parseKtxTexture(rgbaLoader,retry,signal,()=>{pool.complete();if(!rgbaPool)pool.release();});
  const actual=texture.mipmaps?.[mipIndex(texture.mipmaps,limit)];
  if(texture.format!==THREE.RGBAFormat||!actual||actual.width!==expected[0]||actual.height!==expected[1]){texture.dispose();throw Error('RGBA32 transcode changed selected mip');}
  exactMipRgba.add(texture);return texture;
@@ -188,8 +211,8 @@ export async function loadNativeTextures(id,data,renderer,quality,signal,texture
  // Keep old callers without an object registry compatible.
  const active=Array.isArray(data.manifest.objects)?new Set():null;
  if(active)for(const object of data.manifest.objects)if(object?.active)active.add(object.material);
- const materials=[];
- for(const name of Object.keys(data.manifest.materials))if(!active||active.has(name))materials.push(data.manifest.materials[name]);
+ const materials=[],materialNames=new WeakMap();
+ for(const name of Object.keys(data.manifest.materials))if(!active||active.has(name)){const m=data.manifest.materials[name];materialNames.set(m,name);materials.push(m);}
  for(const src of materials){
   const roles={albedo:src.albedo,opacity:src.maps?.opacity};
   if(quality==='high')Object.assign(roles,{normal:src.maps?.normal,roughness:src.maps?.roughness,emissive:src.maps?.emissive});
@@ -203,7 +226,8 @@ export async function loadNativeTextures(id,data,renderer,quality,signal,texture
  }
  // Index each material once, including unrequested roles that share a selected
  // file. Keep the job's original last-role precedence and material order.
- if(data.manifest.sourceMode==='browser-direct')for(let ordinal=0;ordinal<materials.length;ordinal++){
+ const hasPrebuiltInference=!!(data.manifest.prebuiltMaterialAlpha||data.manifest.prebuiltOpacityChannels);
+ if(data.manifest.sourceMode==='browser-direct'||hasPrebuiltInference)for(let ordinal=0;ordinal<materials.length;ordinal++){
   const m=materials[ordinal],albedo=jobs.get(m.albedo);
   if(albedo){(albedo.materials||(albedo.materials=[])).push(m);albedo._materialOrdinal=ordinal;}
   for(const key of Object.keys(m.maps||{})){
@@ -232,7 +256,7 @@ export async function loadNativeTextures(id,data,renderer,quality,signal,texture
  if(parentSignal?.aborted)abort();else parentSignal?.addEventListener?.('abort',abort,{once:true});
  signal=controller.signal;
  const checkAbort=()=>{if(failure)throw failure;if(signal.aborted)throw new DOMException('Aborted','AbortError');};
- let next=0;const packs=prebuiltPacks(data,rows);
+ let next=0;const packs=prebuiltPacks(data,rows),rgbaPool=createRgbaLoaderPool(renderer);
  const worker=async()=>{try{while(next<rows.length){
   checkAbort();
   const [file,rowJob]=rows[next++],{role}=rowJob;let job=rowJob;
@@ -245,13 +269,31 @@ export async function loadNativeTextures(id,data,renderer,quality,signal,texture
    // at build time; the GPU receives a compressed format.
    let texture;
    try{
-    texture=await prebuiltCompressedTexture(variant,packs,renderer,signal,job.roleLimit);checkAbort();
+    texture=await prebuiltCompressedTexture(variant,packs,renderer,signal,job.roleLimit,rgbaPool);checkAbort();
     // Without a compressed target KTX2Loader still returns a CompressedTexture,
     // holding RGBA32 data in RGBAFormat; the relaxed touch budget only holds
     // for a GPU-compressed format.
     if(fallback&&(!texture.isCompressedTexture||texture.format===THREE.RGBAFormat)&&!exactMipRgba.has(texture))throw Error('KTX2 transcoded uncompressed');
     capMipLevels(texture,job.roleLimit);
-    texture.colorSpace=['albedo','emissive'].includes(role)?THREE.SRGBColorSpace:THREE.NoColorSpace;texture.wrapS=texture.wrapT=THREE.RepeatWrapping;texture.anisotropy=Math.min(4,renderer.capabilities.getMaxAnisotropy());texture.needsUpdate=true;rememberTextureInput(texture,data,file,job,renderer);for(const alias of job.aliases)textures.set(alias,texture);texture=null;
+    if(data.manifest.prebuiltMaterialAlpha&&job.materials){
+     for(const m of job.materials)if(job.aliases.includes(m.albedo)){
+      const name=materialNames.get(m);
+      if(name&&Object.hasOwn(data.manifest.prebuiltMaterialAlpha,name)){
+       const alpha=data.manifest.prebuiltMaterialAlpha[name];
+       if(typeof alpha==='boolean')m.hasAlpha=alpha;
+      }
+     }
+    }
+    if(data.manifest.prebuiltOpacityChannels&&job.materials){
+     for(const m of job.materials)if(job.aliases.includes(m.maps?.opacity)){
+      const name=materialNames.get(m);
+      if(name&&Object.hasOwn(data.manifest.prebuiltOpacityChannels,name)){
+       const ch=data.manifest.prebuiltOpacityChannels[name];
+       if(ch==='r'||ch==='g')(m.channels||(m.channels={})).opacity=ch;
+      }
+     }
+    }
+    texture.colorSpace=['albedo','emissive'].includes(role)?THREE.SRGBColorSpace:THREE.NoColorSpace;texture.wrapS=texture.wrapT=THREE.RepeatWrapping;texture.anisotropy=Math.min(4,renderer.capabilities.getMaxAnisotropy());texture.needsUpdate=true;rememberTextureInput(texture,data,file,job,renderer);initTextureSafely(renderer,texture);for(const alias of job.aliases)textures.set(alias,texture);texture=null;
     continue;
    }catch(error){
     // Abort and earlier failures still stop the pipeline; otherwise use the pinned PNG.
@@ -326,12 +368,12 @@ export async function loadNativeTextures(id,data,renderer,quality,signal,texture
    // closed source. canBorrowTexture checks the owning renderer/version.
    texture.onUpdate=t=>{t.onUpdate=null;const input=TEXTURE_INPUTS.get(t);if(input)input.closedAfterUpload=true;t.image?.close?.();};
   }
-  texture.colorSpace=['albedo','emissive'].includes(role)?THREE.SRGBColorSpace:THREE.NoColorSpace;texture.wrapS=texture.wrapT=THREE.RepeatWrapping;texture.anisotropy=Math.min(4,renderer.capabilities.getMaxAnisotropy());texture.needsUpdate=true;rememberTextureInput(texture,data,file,job,renderer);for(const alias of job.aliases)textures.set(alias,texture);transferred=true;
+  texture.colorSpace=['albedo','emissive'].includes(role)?THREE.SRGBColorSpace:THREE.NoColorSpace;texture.wrapS=texture.wrapT=THREE.RepeatWrapping;texture.anisotropy=Math.min(4,renderer.capabilities.getMaxAnisotropy());texture.needsUpdate=true;rememberTextureInput(texture,data,file,job,renderer);initTextureSafely(renderer,texture);for(const alias of job.aliases)textures.set(alias,texture);transferred=true;
   if(inferenceKey&&inference){CHANNEL_INFERENCE.delete(inferenceKey);CHANNEL_INFERENCE.set(inferenceKey,Object.freeze(inference));while(CHANNEL_INFERENCE.size>CHANNEL_INFERENCE_LIMIT)CHANNEL_INFERENCE.delete(CHANNEL_INFERENCE.keys().next().value);}
   }finally{if(canvas){canvas.width=canvas.height=0;canvas=null;ctx=null;}if(!transferred){bitmap?.close();texture?.dispose();}}
  }}catch(error){if(!failure){failure=error;controller.abort(error);}throw error;}};
  // Bound concurrent full-resolution decode/upload peaks; the same images and filters are used.
-  let results;try{results=await Promise.allSettled(Array.from({length:Math.min(rows.length,textureLimit?2:quality==='high'?2:3)},worker));}finally{packs.release();parentSignal?.removeEventListener?.('abort',abort);}const failed=results.find(r=>r.status==='rejected');
+  let results;try{results=await Promise.allSettled(Array.from({length:Math.min(rows.length,textureLimit?2:quality==='high'?2:3)},worker));}finally{packs.release();rgbaPool.release();parentSignal?.removeEventListener?.('abort',abort);}const failed=results.find(r=>r.status==='rejected');
  if(failed||signal?.aborted){for(const t of new Set(textures.values()))if(!textures._nativeBorrowed.has(t)){t.image?.close?.();t.dispose();}throw failure||failed?.reason||new DOMException('Aborted','AbortError');}
  // The compressed touch profile carries a PNG fallback budget. Its Basis
  // workers otherwise keep their WebAssembly heaps alive throughout battle on

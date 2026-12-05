@@ -19,6 +19,26 @@ function disposeTextures(textures){
  }
  textures.clear();textures._nativeBorrowed?.clear();
 }
+async function precompileOffscreenHdr(G,world){
+ const r=G?.renderer;
+ if(!r||typeof r.compileAsync!=='function')return;
+ const gl=r.getContext?.();
+ if(gl?.isContextLost?.())return;
+ const cam=G?.camera,scene=G?.scene,group=world?.display?.group;
+ if(!group||!cam)return;
+ const target=G?.post?.composer?.renderTarget1||G?.post?.composer?.writeBuffer||G?.post?.composer?.readBuffer||G?.paint?.rt||null;
+ const prevTarget=typeof r.getRenderTarget==='function'?r.getRenderTarget():undefined;
+ let compilePromise;
+ try{
+  if(target&&typeof r.setRenderTarget==='function')r.setRenderTarget(target);
+  compilePromise=scene?r.compileAsync(group,cam,scene):r.compileAsync(group,cam);
+ }catch{
+  return;
+ }finally{
+  try{if(prevTarget!==undefined&&typeof r.setRenderTarget==='function')r.setRenderTarget(prevTarget);}catch{}
+ }
+ try{await compilePromise;}catch{}
+}
 
 /** Keep physics, nav, actors and authoritative CPU paint when quality changes. */
 export async function applyNativeQuality(game,settings,mobile,deps){
@@ -71,6 +91,7 @@ export async function applyNativeQuality(game,settings,mobile,deps){
    world.metrics.quality=quality;world.metrics.textureCount=textures.size;world.metrics.textureLimit=caps.maxDimension;
    delete world.metrics.qualityError;
    textures=null; // ownership transferred to nativeDisplay
+   await precompileOffscreenHdr(G,world);
   }catch(error){
    if(error.name!=='AbortError'&&game.nativeWorld===world&&world.qualityToken===token&&!controller.signal.aborted){
     world.metrics.qualityError=error.message;

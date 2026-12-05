@@ -65,8 +65,14 @@ test('coalesces submissions without changing quad or drying order at 1–4 ticks
   const base = await sequence(), trial = await sequence({ optimized: true });
   assert.deepEqual(trial.frames, base.frames); assert(trial.draws.length < base.draws.length);
 });
-test('online, ranked, boss, paused, hidden and custom hooks retain original submissions', async () => {
-  for (const option of ['network', 'ranked', 'boss', 'paused', 'hidden', 'hook']) {
+test('online and ranked coalesce GPU quad submissions with identical ordering', async () => {
+  for (const option of ['network', 'ranked']) {
+    const base = await sequence({ [option]: true }), trial = await sequence({ [option]: true, optimized: true });
+    assert.deepEqual(trial.frames, base.frames, option); assert(trial.draws.length < base.draws.length, option);
+  }
+});
+test('boss, paused, hidden and custom hooks retain original submissions', async () => {
+  for (const option of ['boss', 'paused', 'hidden', 'hook']) {
     const base = await sequence({ [option]: true }), trial = await sequence({ [option]: true, optimized: true });
     assert.deepEqual(trial.frames, base.frames, option); assert.equal(trial.draws.length, base.draws.length, option);
   }

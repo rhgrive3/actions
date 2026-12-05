@@ -6,6 +6,7 @@ import * as THREE from 'three';
 
 const STEP = 1 / 60;
 const MAX_QUADS = 6000;
+const BATCH_MODES = new Set(['turf', 'zones', 'tower', 'rainmaker', 'clams']);
 const INSTALLED = Symbol.for('inkwave.native-paint-tick-batch.v1');
 const STATE = Symbol.for('inkwave.native-paint-tick-batch.state.v1');
 
@@ -14,19 +15,21 @@ function attach(paint, G) {
   const push = paint._pushQuad, flush = paint.flush, clear = paint.clear;
   if ([advance, draw, push, flush].some(f => typeof f !== 'function')) return null;
   const material = paint.mat, mesh = paint.mesh, geometry = paint.geo;
-  const target = paint.rt, positions = paint.aPos, scene = paint.scene, camera = paint.cam;
+  let target = paint.rt;
+  const positions = paint.aPos, scene = paint.scene, camera = paint.cam;
   if (!material || !mesh || !geometry || !target?.texture || !positions || !scene || !camera) return null;
   const vertexShader = material.vertexShader, fragmentShader = material.fragmentShader, uniforms = material.uniforms;
   let advancing = false, pending = false;
 
-  // This path is deliberately limited to the known, unmodified offline Turf
-  // owner. Any unknown owner, hooks, render target or paint-clock state falls
-  // back to the existing synchronous implementation.
+  // This path is deliberately limited to the known, unmodified local
+  // batch-eligible modes. Any unknown owner, hooks, render target or
+  // paint-clock state falls back to the existing synchronous implementation.
   function ready() {
+    if (!pending && paint.rt && paint.rt !== target && paint.rt.texture) target = paint.rt;
     const game = G.game, clock = game?.s3Clock, match = game?.match;
     const accumulator = paint._paintSimulationAccumulator;
-    return !!(clock?.advancing && G.paint === paint && G.mode === 'match' && !G.netm &&
-      match && match.mode === 'turf' && match.state === 'playing' && !match.ranked && !match.paused &&
+    return !!(clock?.advancing && G.paint === paint && G.mode === 'match' &&
+      match && BATCH_MODES.has(match.mode) && match.state === 'playing' && !match.paused &&
       paint.level?.native && !globalThis.document?.hidden && paint.geo === geometry &&
       paint.aPos === positions && positions.length === MAX_QUADS * 8 &&
       paint._paintUsesFixedClock === true && Number.isFinite(accumulator) &&

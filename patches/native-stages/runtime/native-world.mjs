@@ -54,6 +54,54 @@ function disposeOldWorld(game,snap){
  old(()=>snap.minimap?.dispose?.(),'minimap');
 }
 
+function prewarmShadowDepth(renderer,env,camera){
+ const sm=renderer?.shadowMap;
+ if(!renderer||!sm?.enabled||typeof sm.render!=='function')return false;
+ const gl=renderer.getContext?.();
+ if(gl?.isContextLost?.())return false;
+ if(typeof THREE?.BufferGeometry!=='function'||typeof THREE?.BufferAttribute!=='function'||
+    typeof THREE?.Mesh!=='function'||typeof THREE?.Scene!=='function')return false;
+ const Mat=THREE.MeshBasicMaterial||THREE.MeshDepthMaterial;
+ if(typeof Mat!=='function')return false;
+ let geo,mat,scene,cam,tempLight;
+ const prevTarget=renderer.getRenderTarget?.();
+ const prevAutoUpdate=sm.autoUpdate,prevNeedsUpdate=sm.needsUpdate;
+ try{
+  geo=new THREE.BufferGeometry();
+  geo.setAttribute('position',new THREE.BufferAttribute(new Float32Array([0,0,0,0.01,0,0,0,0.01,0]),3));
+  mat=new Mat();
+  const mesh=new THREE.Mesh(geo,mat);
+  mesh.castShadow=true;mesh.frustumCulled=false;
+  scene=new THREE.Scene();scene.add(mesh);
+  let lights;
+  if(env?.sun?.castShadow){
+   lights=[env.sun];
+  }else if(typeof THREE.DirectionalLight==='function'){
+   tempLight=new THREE.DirectionalLight(0xffffff,1);
+   tempLight.castShadow=true;
+   scene.add(tempLight);scene.add(tempLight.target);
+   lights=[tempLight];
+  }else{
+   return false;
+  }
+  cam=camera||(typeof THREE.PerspectiveCamera==='function'?new THREE.PerspectiveCamera(45,1,0.1,10):null);
+  if(!cam)return false;
+  sm.needsUpdate=true;
+  sm.render(lights,scene,cam);
+  return true;
+ }catch{
+  return false;
+ }finally{
+  try{if(prevTarget!==undefined)renderer.setRenderTarget?.(prevTarget);}catch{}
+  try{sm.autoUpdate=prevAutoUpdate;sm.needsUpdate=prevNeedsUpdate;}catch{}
+  try{scene?.clear?.();}catch{}
+  try{tempLight?.shadow?.map?.dispose?.();}catch{}
+  try{tempLight?.dispose?.();}catch{}
+  try{geo?.dispose?.();}catch{}
+  try{mat?.dispose?.();}catch{}
+ }
+}
+
 function yieldNativeWorld(signal){
  return new Promise((resolve,reject)=>{
   let handle,settled=false;
@@ -96,6 +144,7 @@ export async function buildNativeWorld(game,map,current){
   // otherwise KTX2 would be transcoded to RGBA32 in software. Keep the PNG path.
   if(data.manifest.prebuiltTexturesOnly&&!nativeCompressedTextureSupport(G.renderer)){
    delete data.manifest.prebuiltTextures;delete data.manifest.prebuiltTexturePacks;delete data.manifest.prebuiltTexturesOnly;
+   delete data.manifest.prebuiltMaterialAlpha;delete data.manifest.prebuiltOpacityChannels;
   }
   const {quality,caps:textureCaps}=nativeTextureProfile({settingsQuality:game.settings.quality,tier:gpuTier,touch:!!game.mobile?.touch,
     compressed:!!data.manifest.prebuiltTextures&&nativeCompressedTextureSupport(G.renderer),
@@ -146,6 +195,7 @@ export async function buildNativeWorld(game,map,current){
   finally { r.setRenderTarget(previousTarget); }
   await stageWarmed;
   if(signal.aborted||!current())throw new DOMException('Aborted','AbortError');
+  prewarmShadowDepth(r,G.env,G.camera);
   const stageShaderWarmMilliseconds=performance.now()-stageWarmStart;
   status.update('navigation');await yieldNativeWorld(signal);
   if(signal.aborted||!current())throw new DOMException('Aborted','AbortError');

@@ -5,7 +5,7 @@ import {PaintDryRegions} from './paint-dry-region-grid.mjs';
 
 const INSTALLED = Symbol.for('inkwave.paint-dry-regions.v1');
 const KEY = '_iwPaintDryRegions';
-const MAX_RECTS = 128;
+const MAX_RECTS = 256;
 
 function supportedDryTarget(paint) {
   const m=paint.dryMesh?.material,tex=paint.rt?.texture;
@@ -109,9 +109,8 @@ export function installPaintDryRegions(PaintSystem) {
     }
     const t=s.tracker, drying=this.dryMesh.visible;
     if(drying&&(!Number.isFinite(this._dryU?.uDry?.value)||this._dryU.uDry.value<0)){release(this);return draw.apply(this,args);}
-    // Conservatively under-count every dry step by one UNORM8 unit. Expiry
-    // therefore cannot precede exact-zero wetness on supported RGBA8 targets.
-    const amount=drying?Math.max(0,Math.floor(this._dryU.uDry.value*255-1e-6)):0;
+    // Match exact UNORM8 dry step (avoid under-counting k/255 by 1, which doubled expiry time).
+    const amount=drying?Math.min(255,Math.max(0,Math.floor(this._dryU.uDry.value*255+1e-6))):0;
     const next=t.credit+amount;
     if(drying)t.expire();
     if(this.quads){

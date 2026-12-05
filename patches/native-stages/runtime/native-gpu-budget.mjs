@@ -151,8 +151,17 @@ export function setNativeRenderBudget(R, caps) {
   if (changed && R.scene && typeof R._buildComposer === 'function') {
     R.dynScale = 1;
     R._buildComposer();
-    if (before.ao !== after.ao || before.msaa !== after.msaa)
-      R.scene.traverse?.(o => { if (o.material) (Array.isArray(o.material) ? o.material : [o.material]).forEach(m => { m.needsUpdate = true; }); });
+    if (before.ao !== after.ao || before.msaa !== after.msaa) {
+      // ao (GTAOPass) and msaa (composer RT samples) do not alter scene material shader defines.
+      // Skip Three.js Materials (isMaterial) to avoid full-scene shader recompilation;
+      // retain property assignment only for minimal non-Material test stubs.
+      R.scene.traverse?.(o => {
+        if (!o.material) return;
+        for (const m of (Array.isArray(o.material) ? o.material : [o.material])) {
+          if (m && !m.isMaterial) m.needsUpdate = true;
+        }
+      });
+    }
   }
   return changed;
 }

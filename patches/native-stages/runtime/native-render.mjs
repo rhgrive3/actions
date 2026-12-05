@@ -86,11 +86,21 @@ export function specializeNativeInkSurface(fragment){
  if(setupStart<0||setupEnd<setupStart)return fragment;
  const uvSetup=surface.slice(setupStart,setupEnd)+
   '    gNativeBaseDx=dFdx(tuv);gNativeBaseDy=dFdy(tuv);\n  }\n#endif\n';
+ const specializedSurface=surface
+  .replace('    TexlibSample ts = texlibSample(','    gNativeNormalOnly = gInk >= 1.0 && int(tl.z) != TEXLIB_HEX;\n    TexlibSample ts = texlibSample(')
+  .replace('    ts.normal = vec3(ts.normal.x','    gNativeNormalOnly = false;\n    ts.normal = vec3(ts.normal.x');
  // Evaluate every texture coordinate derivative before the paint-dependent
  // branch; textureGrad inside texlibSample can then run on a partial quad.
  const reordered=fragment.slice(0,start)+uvSetup+fragment.slice(end,split)+
-  '    if(gInk<1.0||gInkKeep>0.0||gTexKeep>0.0){\n'+surface+'    }\n'+fragment.slice(split);
- return reordered.replace(signature,'vec2 gNativeBaseDx=vec2(0.0),gNativeBaseDy=vec2(0.0);\n'+signature)
+  '    if(amt>0.002||l2.a>0.002){\n    if(gInk<1.0||gInkKeep>0.0||gTexKeep>0.0){\n'+specializedSurface+'    }\n    }\n'+fragment.slice(split);
+ const tapDecl='void texlib_tap(';
+ const withNormalOnly=reordered.includes(tapDecl)
+  ? reordered.replace(tapDecl,'bool gNativeNormalOnly=false;\n'+tapDecl)
+  : reordered.replace(signature,'bool gNativeNormalOnly=false;\n'+signature);
+ return withNormalOnly
+  .replace(signature,'vec2 gNativeBaseDx=vec2(0.0),gNativeBaseDy=vec2(0.0);\n'+signature)
+  .replace('  a = textureGrad(tA, p, M * gx, M * gy);','  a = gNativeNormalOnly ? vec4(0.0) : textureGrad(tA, p, M * gx, M * gy);')
+  .replace('  o = textureGrad(tO, p, M * gx, M * gy);','  o = gNativeNormalOnly ? vec4(1.0, 0.8, 0.0, 0.5) : textureGrad(tO, p, M * gx, M * gy);')
   .replace(gradient,'  vec2 gx = gNativeBaseDx, gy = gNativeBaseDy;');
 }
 
@@ -98,7 +108,7 @@ export function nativeInkMaterial(paint, murals, texlib){
  const detail=enableNativePaintDetail(paint);
  const mat=createLevelMaterial(paint.texture,paint.size,murals,{paint,texlib,nativeInkOverlay:true});
  if(detail)mat.userData.nativePaintDetail=detail;
- mat.transparent=true;mat.depthWrite=false;mat.polygonOffset=true;mat.polygonOffsetFactor=-2;mat.polygonOffsetUnits=-2;
+ mat.transparent=true;mat.depthWrite=false;mat.alphaToCoverage=false;mat.polygonOffset=true;mat.polygonOffsetFactor=-2;mat.polygonOffsetUnits=-2;
  const compile=mat.onBeforeCompile;
  mat.onBeforeCompile=shader=>{
   compile(shader);
@@ -114,7 +124,10 @@ export function nativeInkMaterial(paint, murals, texlib){
   // Ink shading uses dFdx/fwidth. Discarding at the start of a non-uniform
   // fragment quad makes those derivatives undefined at the ink edge. Evaluate
   // shading first, then suppress unpainted fragments before writing colour.
-  shader.fragmentShader=shader.fragmentShader.replace('#include <opaque_fragment>','if (texture2D(uPaint, vPaintUv).a < 0.015) discard;\ndiffuseColor.a *= gInk;\n#include <opaque_fragment>');
+  // When detail is active, diffuseColor.a *= gInk already zeroes unpainted
+  // fragments (gInk == 0.0 for amt < 0.015), avoiding a redundant iwPaintSample.
+  shader.fragmentShader=shader.fragmentShader.replace('#include <opaque_fragment>',
+   detail?'diffuseColor.a *= gInk;\n#include <opaque_fragment>':'if (texture2D(uPaint, vPaintUv).a < 0.015) discard;\ndiffuseColor.a *= gInk;\n#include <opaque_fragment>');
   // This overlay never writes depth. A zero-alpha fragment preserves the
   // destination colour/alpha just like discard, including alpha-to-coverage.
   // Avoid shader kills so early stencil rejection can skip physical shading;
@@ -128,7 +141,7 @@ export function nativeInkMaterial(paint, murals, texlib){
   }
  };
  mat.defaultAttributeValues={...mat.defaultAttributeValues,color:[1,1,1],lightUv:[-1,-1]};
- mat.customProgramCacheKey=()=> 'native-ink-overlay-v10'+(detail?'-detail':'');return mat;
+ mat.customProgramCacheKey=()=> 'native-ink-overlay-v11'+(detail?'-detail':'');return mat;
 }
 
 export function nativeInkGeometry(level,paint){return consumeNativeWork(nativeInkGeometrySteps(level,paint));}
@@ -239,8 +252,24 @@ function* nativeDisplayCullingSteps(mesh,tileSize=16,minTriangles=512){
  }
  // Small/local objects already have the renderer's per-object culling.
  if(tiles.length<2)return null;
- for(const tile of tiles){tile.sphere=tile.box.getBoundingSphere(new THREE.Sphere());tile.sphere.radius+=Math.max(1,tile.sphere.radius)*1e-7;}
- const tileOf=ids.BYTES_PER_ELEMENT===2||tiles.length>65536?ids:new Uint16Array(ids);
+ const tileCount=tiles.length,tileSpheres=new Float64Array(tileCount*4),overallBox=new THREE.Box3(),tmpSphere=new THREE.Sphere();
+ for(let i=0;i<tileCount;i++){
+  const box=tiles[i].box;
+  box.getBoundingSphere(tmpSphere);
+  tmpSphere.radius+=Math.max(1,tmpSphere.radius)*1e-7;
+  const j=i*4;
+  tileSpheres[j]=tmpSphere.center.x;tileSpheres[j+1]=tmpSphere.center.y;tileSpheres[j+2]=tmpSphere.center.z;tileSpheres[j+3]=tmpSphere.radius;
+  overallBox.union(box);
+ }
+ const overallCenter=overallBox.getCenter(new THREE.Vector3());
+ const ox=overallCenter.x,oy=overallCenter.y,oz=overallCenter.z;
+ let overallR=0;
+ for(let i=0;i<tileCount;i++){
+  const j=i*4,dx=tileSpheres[j]-ox,dy=tileSpheres[j+1]-oy,dz=tileSpheres[j+2]-oz;
+  overallR=Math.max(overallR,Math.hypot(dx,dy,dz)+tileSpheres[j+3]);
+ }
+ overallR+=Math.max(1,overallR)*1e-6;
+ const tileOf=ids.BYTES_PER_ELEMENT===2||tileCount>65536?ids:new Uint16Array(ids);
  // Source exporters usually keep neighbouring triangles together. Store
  // their tile runs once so a camera switch can copy contiguous source spans
  // instead of comparing and assigning every index individually. Highly
@@ -254,28 +283,63 @@ function* nativeDisplayCullingSteps(mesh,tileSize=16,minTriangles=512){
  const runs=runTiles.length<=tileOf.length/4?{
   tiles:tileOf.constructor.from(runTiles),starts:Uint32Array.from(runStarts),ends:Uint32Array.from(runEnds)
  }:null;
- const index=new THREE.BufferAttribute(source.slice(),1).setUsage(THREE.DynamicDrawUsage);
- g.setIndex(index);
- const view=new THREE.Matrix4(),frustum=new THREE.Frustum(),last=new Float64Array(16),visible=new Uint8Array(tiles.length).fill(1);
- const upload={start:0,count:0},previousVisible=visible.slice();
- let valid=false,coordinateSystem,reversedDepth,disposed=false;
- const select=camera=>{
-  if(disposed)return;
+ const createSlot=(initialArray=source.slice())=>{
+  const attr=new THREE.BufferAttribute(initialArray,1).setUsage(THREE.DynamicDrawUsage);
+  return {
+   index:attr,
+   visible:new Uint8Array(tileCount).fill(1),
+   previousVisible:new Uint8Array(tileCount).fill(1),
+   last:new Float64Array(16),
+   upload:{start:0,count:0},
+   valid:false,
+   coordinateSystem:undefined,
+   reversedDepth:undefined,
+   drawCount:Infinity,
+  };
+ };
+ const primary=createSlot();
+ g.setIndex(primary.index);
+ const view=new THREE.Matrix4(),frustum=new THREE.Frustum();
+ const activePlaneNx=new Float64Array(6),activePlaneNy=new Float64Array(6),activePlaneNz=new Float64Array(6),activePlaneC=new Float64Array(6);
+ let disposed=false;
+ const selectIntoSlot=(slot,camera)=>{
+  if(disposed)return false;
   view.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse).multiply(mesh.matrixWorld);
   const e=view.elements;
-  let same=valid&&coordinateSystem===camera.coordinateSystem&&reversedDepth===camera.reversedDepth;
-  if(same)for(let i=0;i<16;i++)if(!Object.is(e[i],last[i])){same=false;break;}
-  if(same)return;
-  last.set(e);valid=true;coordinateSystem=camera.coordinateSystem;reversedDepth=camera.reversedDepth;
-  frustum.setFromProjectionMatrix(view,coordinateSystem,reversedDepth);
-  let changed=false;
-  for(let i=0;i<tiles.length;i++){
-   const on=frustum.intersectsSphere(tiles[i].sphere)?1:0;
-   if(on!==visible[i])changed=true;
-   visible[i]=on;
+  let same=slot.valid&&slot.coordinateSystem===camera.coordinateSystem&&slot.reversedDepth===camera.reversedDepth;
+  if(same)for(let i=0;i<16;i++)if(!Object.is(e[i],slot.last[i])){same=false;break;}
+  if(same)return false;
+  slot.last.set(e);slot.valid=true;slot.coordinateSystem=camera.coordinateSystem;slot.reversedDepth=camera.reversedDepth;
+  frustum.setFromProjectionMatrix(view,camera.coordinateSystem,camera.reversedDepth);
+  const planes=frustum.planes,visible=slot.visible;
+  let activeCount=0,allOut=false;
+  for(let k=0;k<6;k++){
+   const p=planes[k],nx=p.normal.x,ny=p.normal.y,nz=p.normal.z,c=p.constant;
+   const dist=nx*ox+ny*oy+nz*oz+c;
+   if(dist<-overallR){allOut=true;break;}
+   if(dist<overallR){
+    activePlaneNx[activeCount]=nx;activePlaneNy[activeCount]=ny;activePlaneNz[activeCount]=nz;activePlaneC[activeCount]=c;
+    activeCount++;
+   }
   }
-  if(!changed)return;
-  const target=index.array;
+  let changed=false;
+  if(allOut){
+   for(let i=0;i<tileCount;i++)if(visible[i]!==0){visible[i]=0;changed=true;}
+  }else if(activeCount===0){
+   for(let i=0;i<tileCount;i++)if(visible[i]!==1){visible[i]=1;changed=true;}
+  }else{
+   for(let i=0;i<tileCount;i++){
+    const j=i*4,cx=tileSpheres[j],cy=tileSpheres[j+1],cz=tileSpheres[j+2],negR=-tileSpheres[j+3];
+    let on=1;
+    for(let k=0;k<activeCount;k++){
+     if(activePlaneNx[k]*cx+activePlaneNy[k]*cy+activePlaneNz[k]*cz+activePlaneC[k]<negR){on=0;break;}
+    }
+    if(on!==visible[i])changed=true;
+    visible[i]=on;
+   }
+  }
+  if(!changed)return false;
+  const target=slot.index.array,previousVisible=slot.previousVisible;
   let count=0,dirtyStart=Infinity,dirtyEnd=0;
   if(runs){
    // An unchanged run prefix already has the same packed source order. Skip
@@ -318,20 +382,99 @@ function* nativeDisplayCullingSteps(mesh,tileSize=16,minTriangles=512){
    }
   }
   previousVisible.set(visible);
-  g.setDrawRange(0,count);
+  slot.drawCount=count;
   if(dirtyStart<dirtyEnd){
    // A later camera (e.g. a water reflection) may change the selection before
    // an upload. Preserve all pending writes until WebGL consumes the buffer.
    let start=dirtyStart,end=dirtyEnd;
-   for(const range of index.updateRanges){start=Math.min(start,range.start);end=Math.max(end,range.start+range.count);}
-   upload.start=start;upload.count=end-start;
-   index.clearUpdateRanges();index.updateRanges.push(upload);index.needsUpdate=true;
+   for(const range of slot.index.updateRanges){start=Math.min(start,range.start);end=Math.max(end,range.start+range.count);}
+   slot.upload.start=start;slot.upload.count=end-start;
+   slot.index.clearUpdateRanges();slot.index.updateRanges.push(slot.upload);slot.index.needsUpdate=true;
+  }
+  return true;
+ };
+ const select=camera=>{
+  if(disposed)return;
+  if(g.index!==primary.index)g.index=primary.index;
+  selectIntoSlot(primary,camera);
+  g.setDrawRange(0,primary.drawCount);
+ };
+ const MAX_CAMERA_SLOTS=4;
+ const cameraHits=new WeakMap(),cameraSlots=new Map();
+ let fullIndex=null,shadowSlot=null,shadowHits=0,shadowCoordSys,shadowRevDepth;
+ const lastShadowView=new Float64Array(16);
+ const origDispose=g.dispose;
+ g.dispose=function(){
+  const extras=[primary.index];
+  if(fullIndex)extras.push(fullIndex);
+  if(shadowSlot)extras.push(shadowSlot.index);
+  for(const slot of cameraSlots.values())extras.push(slot.index);
+  const tempNames=[];
+  for(let i=0;i<extras.length;i++){
+   const attr=extras[i];
+   if(attr&&attr!==g.index){
+    const name='__nativeSubIndex'+i;
+    g.attributes[name]=attr;
+    tempNames.push(name);
+   }
+  }
+  try{return origDispose.call(this);}
+  finally{
+   for(const name of tempNames)delete g.attributes[name];
+   cameraSlots.clear();shadowSlot=null;fullIndex=null;
+   g.dispose=origDispose;
   }
  };
  const beforeRender=mesh.onBeforeRender,beforeShadow=mesh.onBeforeShadow;
- mesh.onBeforeRender=function(r,s,c,geometry,material,group){select(c);return beforeRender.call(this,r,s,c,geometry,material,group);};
- mesh.onBeforeShadow=function(r,o,c,shadowCamera,geometry,material,group){select(shadowCamera);return beforeShadow.call(this,r,o,c,shadowCamera,geometry,material,group);};
- return {tiles:tiles.length,select,dispose(){disposed=true;mesh.onBeforeRender=beforeRender;mesh.onBeforeShadow=beforeShadow;}};
+ mesh.onBeforeRender=function(r,s,c,geometry,material,group){
+  if(!r){
+   select(c);
+  }else{
+   let slot=cameraSlots.get(c);
+   if(!slot){
+    const hits=(cameraHits.get(c)||0)+1;
+    cameraHits.set(c,hits);
+    if(hits>=2&&cameraSlots.size<MAX_CAMERA_SLOTS){
+     slot=createSlot();
+     cameraSlots.set(c,slot);
+    }
+   }
+   const activeSlot=slot||primary;
+   selectIntoSlot(activeSlot,c);
+   if(g.index!==activeSlot.index)g.index=activeSlot.index;
+   g.setDrawRange(0,activeSlot.drawCount);
+  }
+  return beforeRender.call(this,r,s,c,geometry,material,group);
+ };
+ mesh.onBeforeShadow=function(r,o,c,shadowCamera,geometry,material,group){
+  if(!r){
+   select(shadowCamera);
+  }else{
+   if(!fullIndex)fullIndex=new THREE.BufferAttribute(source,1);
+   if(shadowSlot){
+    selectIntoSlot(shadowSlot,shadowCamera);
+    if(g.index!==shadowSlot.index)g.index=shadowSlot.index;
+    g.setDrawRange(0,shadowSlot.drawCount);
+   }else{
+    view.multiplyMatrices(shadowCamera.projectionMatrix,shadowCamera.matrixWorldInverse).multiply(mesh.matrixWorld);
+    const e=view.elements;
+    let same=shadowHits>=1&&shadowCoordSys===shadowCamera.coordinateSystem&&shadowRevDepth===shadowCamera.reversedDepth;
+    if(same)for(let i=0;i<16;i++)if(!Object.is(e[i],lastShadowView[i])){same=false;break;}
+    if(same){
+     shadowSlot=createSlot();
+     selectIntoSlot(shadowSlot,shadowCamera);
+     if(g.index!==shadowSlot.index)g.index=shadowSlot.index;
+     g.setDrawRange(0,shadowSlot.drawCount);
+    }else{
+     lastShadowView.set(e);shadowHits=1;shadowCoordSys=shadowCamera.coordinateSystem;shadowRevDepth=shadowCamera.reversedDepth;
+     if(g.index!==fullIndex)g.index=fullIndex;
+     g.setDrawRange(0,Infinity);
+    }
+   }
+  }
+  return beforeShadow.call(this,r,o,c,shadowCamera,geometry,material,group);
+ };
+ return {tiles:tileCount,select,dispose(){disposed=true;mesh.onBeforeRender=beforeRender;mesh.onBeforeShadow=beforeShadow;}};
 }
 
 // Display geometry keeps exporter positions/indices/UVs. Background is culled per
@@ -342,6 +485,73 @@ function* nativeDisplayCullingSteps(mesh,tileSize=16,minTriangles=512){
 export function compactNativeIndices(indices){
  for(let i=indices.length-1;i>=0;i--)if(indices[i]>=65535)return indices;
  return new Uint16Array(indices);
+}
+
+const SHADOW_THEMES=[
+ {name:'day',sunAz:222,sunEl:39},
+ {name:'sunset',sunAz:206,sunEl:15},
+ {name:'golden',sunAz:194,sunEl:28},
+];
+const SHADOW_WATER_Y=-1.6;
+const SHADOW_PAD=1;
+
+function buildThemeShadowFrustums(bounds){
+ if(!bounds||!Number.isFinite(bounds.minX)||!Number.isFinite(bounds.maxX)||!Number.isFinite(bounds.minZ)||!Number.isFinite(bounds.maxZ))return null;
+ const deg=Math.PI/180,m=6,cx=(bounds.minX+bounds.maxX)/2,cz=(bounds.minZ+bounds.maxZ)/2;
+ const target=new THREE.Vector3(cx,0,cz),up=new THREE.Vector3(0,1,0),dir=new THREE.Vector3(),pos=new THREE.Vector3(),look=new THREE.Matrix4(),p=new THREE.Vector3();
+ return SHADOW_THEMES.map(({sunAz,sunEl})=>{
+  const el=sunEl*deg,az=sunAz*deg;
+  dir.set(Math.cos(el)*Math.cos(az),Math.sin(el),Math.cos(el)*Math.sin(az)).normalize();
+  pos.copy(target).addScaledVector(dir,160);
+  look.lookAt(pos,target,up);
+  const inv=new THREE.Matrix4().makeTranslation(pos.x,pos.y,pos.z).multiply(look).invert();
+  let minX=Infinity,maxX=-Infinity,minY=Infinity,maxY=-Infinity,minZ=Infinity,maxZ=-Infinity;
+  for(const x of [bounds.minX-m,bounds.maxX+m])for(const y of [SHADOW_WATER_Y-0.3,14])for(const z of [bounds.minZ-m,bounds.maxZ+m]){
+   p.set(x,y,z).applyMatrix4(inv);
+   if(p.x<minX)minX=p.x;if(p.x>maxX)maxX=p.x;
+   if(p.y<minY)minY=p.y;if(p.y>maxY)maxY=p.y;
+   if(p.z<minZ)minZ=p.z;if(p.z>maxZ)maxZ=p.z;
+  }
+  const near=Math.max(0.5,-maxZ-30),far=-minZ+2;
+  return {inv,minX:minX-SHADOW_PAD,maxX:maxX+SHADOW_PAD,minY:minY-SHADOW_PAD,maxY:maxY+SHADOW_PAD,minZ:-far-SHADOW_PAD,maxZ:-near+SHADOW_PAD};
+ });
+}
+
+function isOutsideAllShadowFrustums(frustums,box,sphere){
+ if(!frustums)return false;
+ const c=new THREE.Vector3();
+ for(const f of frustums){
+  const e=f.inv.elements;
+  if(box){
+   box.getCenter(c);
+   const hx=(box.max.x-box.min.x)*0.5,hy=(box.max.y-box.min.y)*0.5,hz=(box.max.z-box.min.z)*0.5;
+   const lx=e[0]*c.x+e[4]*c.y+e[8]*c.z+e[12],ly=e[1]*c.x+e[5]*c.y+e[9]*c.z+e[13],lz=e[2]*c.x+e[6]*c.y+e[10]*c.z+e[14];
+   const ex=Math.abs(e[0])*hx+Math.abs(e[4])*hy+Math.abs(e[8])*hz;
+   const ey=Math.abs(e[1])*hx+Math.abs(e[5])*hy+Math.abs(e[9])*hz;
+   const ez=Math.abs(e[2])*hx+Math.abs(e[6])*hy+Math.abs(e[10])*hz;
+   if(lx+ex<f.minX||lx-ex>f.maxX||ly+ey<f.minY||ly-ey>f.maxY||lz+ez<f.minZ||lz-ez>f.maxZ)continue;
+   return false;
+  }
+  if(sphere&&Number.isFinite(sphere.radius)){
+   c.copy(sphere.center).applyMatrix4(f.inv);
+   const r=sphere.radius;
+   if(c.x+r<f.minX||c.x-r>f.maxX||c.y+r<f.minY||c.y-r>f.maxY||c.z+r<f.minZ||c.z-r>f.maxZ)continue;
+   return false;
+  }
+  return false;
+ }
+ return true;
+}
+
+export function nativeMaterialProgramSignature(src,{glass=false,alpha=false,underlay=false}={}){
+ const hasAlbedo=src?.albedo?1:0,hasOpacity=src?.maps?.opacity?1:0;
+ const opacityCh=hasOpacity&&(src?.channels?.opacity||'g')==='r'?'r':'g';
+ const primary=`${glass?1:0}-${underlay?1:0}-${alpha?1:0}-${hasAlbedo}-${hasOpacity}-${opacityCh}`;
+ const hasNormal=src?.maps?.normal?1:0,hasRough=src?.maps?.roughness?1:0;
+ const roughCh=hasRough&&(src?.channels?.roughness||'g')==='r'?'r':'g';
+ const hasEmissive=src?.maps?.emissive?1:0;
+ const secondary=`${hasNormal}-${hasRough}-${roughCh}-${hasEmissive}`;
+ return `${primary}|${secondary}`;
 }
 
 /** Split one object's index list by its per-triangle under-ink mask. */
@@ -357,45 +567,94 @@ nativeDisplay.create=(data,textures,quality,options)=>consumeNativeWorkAsync(nat
 function* nativeDisplaySteps(data,textures,quality){
  let liveTextures=textures;
  const {manifest:m,vertices,indices}=data,group=new THREE.Group(),geometries=[],materials=[],cullers=[],cache=new Map();group.name='native-source-display';
+ const shadowFrustums=buildThemeShadowFrustums(m.bounds);
  let completed=false;
  try{
+ const materialSpecs=new Map();
+ for(const o of m.objects){
+  if(!o.active)continue;
+  const src=m.materials[o.material]||{},glass=o.glass||/_Water$/.test(o.material),alpha=src.hasAlpha||!!src.maps?.opacity;
+  const addKey=underlay=>{
+   const key=underlay?o.material+'\u0000ink-underlay':o.material;
+   if(!materialSpecs.has(key))materialSpecs.set(key,{key,source:o.material,src,glass,alpha,underlay,sig:nativeMaterialProgramSignature(src,{glass,alpha,underlay})});
+  };
+  if(o.inkUnderlayMask){
+   let hasMain=false,hasUnder=false;
+   for(let t=0;t<o.inkUnderlayMask.length;t++){if(o.inkUnderlayMask[t])hasUnder=true;else hasMain=true;if(hasMain&&hasUnder)break;}
+   if(hasMain)addKey(false);if(hasUnder)addKey(true);
+  }else addKey(false);
+ }
+ const sortedMaterialSpecs=[...materialSpecs.values()].sort((a,b)=>a.sig<b.sig?-1:a.sig>b.sig?1:a.key<b.key?-1:a.key>b.key?1:0);
+ for(const {key,source,src,glass,alpha,underlay} of sortedMaterialSpecs){
+  const mat=new THREE.MeshStandardMaterial({color:src.albedo?0xffffff:(src.tint||'#c3c3b8'),map:textures.get(src.albedo)||null,
+   side:THREE.DoubleSide,roughness:glass?.24:.78,metalness:glass?.1:0,transparent:glass,opacity:glass?.48:1,depthWrite:!glass,alphaTest:alpha?.3:0});
+  mat.alphaMap=textures.get(src.maps?.opacity)||null;
+  if(quality==='high'){mat.normalMap=textures.get(src.maps?.normal)||null;mat.normalScale.set(.28,.28);mat.roughnessMap=textures.get(src.maps?.roughness)||null;mat.emissiveMap=textures.get(src.maps?.emissive)||null;if(mat.emissiveMap){mat.emissive.set(0xffffff);mat.emissiveIntensity=.13;}}
+  // Carry inferred channels through profile updates: they affect the shader program.
+  const channels={opacity:src.channels?.opacity||'g',rough:src.channels?.roughness||'g'};
+  // Matte source surfaces can interpolate the broad sky lobe too. Ink and
+  // glass retain their view-dependent reflections at full pixel frequency.
+  const roughSpecular=()=>mat.roughness>=.7&&!mat.roughnessMap&&mat.metalness===0;
+  const syncChannelProgram=()=>{
+    mat.onBeforeCompile=shader=>{
+     specializeNativeSourceAmbient(shader,roughSpecular(),true);
+     if(mat.alphaMap&&channels.opacity==='r')shader.fragmentShader=shader.fragmentShader.replace('#include <alphamap_fragment>',THREE.ShaderChunk.alphamap_fragment.replace('.g;','.r;'));
+     if(mat.roughnessMap&&channels.rough==='r')shader.fragmentShader=shader.fragmentShader.replace('#include <roughnessmap_fragment>',THREE.ShaderChunk.roughnessmap_fragment.replace('texelRoughness.g','max(texelRoughness.r, 0.55)'));
+    };
+    mat.customProgramCacheKey=()=>`native-ambient-v5-${roughSpecular()?1:0}-${mat.alphaMap&&channels.opacity==='r'?'r':'g'}-${mat.roughnessMap&&channels.rough==='r'?'r':'g'}`;
+  };
+  syncChannelProgram();
+  mat.defaultAttributeValues={...mat.defaultAttributeValues,nativeNormalCone:[1]};
+  mat.name=source;
+  if(underlay){mat.depthWrite=false;mat.name+='#ink-underlay';}
+  cache.set(key,{mat,channels,syncChannelProgram,source});materials.push(mat);
+ }
+
+ const slots=[],activeBatches=new Map(),tmpBox=new THREE.Box3(),tmpCenter=new THREE.Vector3(),tmpPt=new THREE.Vector3();
  for(const o of m.objects){
   if(!o.active)continue;const src=m.materials[o.material]||{},glass=o.glass||/_Water$/.test(o.material),alpha=src.hasAlpha||!!src.maps?.opacity;
+  const vb=new Float32Array(vertices.buffer,vertices.byteOffset+o.vo*32,o.vc*8);
+  const allIndices=new Uint32Array(indices.buffer,indices.byteOffset+o.io*4,o.ic),underMask=o.inkUnderlayMask;
+  const batchable=!glass&&!alpha&&!underMask&&!o.dynamic&&!o.movable&&!o.animated&&o.ic<512*3&&o.vc<65535;
+  if(batchable){
+   let objBox=null,objSphere=null;
+   if(m.sourceMode==='browser-direct'&&Array.isArray(o.bounds)&&o.bounds.length===2){
+    objBox=tmpBox.set(new THREE.Vector3(...o.bounds[0]),new THREE.Vector3(...o.bounds[1])).clone();
+    objSphere=new THREE.Sphere();objBox.getCenter(objSphere.center);
+    if(o.boundingSphere&&Number.isFinite(o.boundingSphere.radius)){objSphere.radius=o.boundingSphere.radius;}
+    else{let r2=0;for(let i=0;i<o.vc;i++){tmpPt.set(vb[i*8],vb[i*8+1],vb[i*8+2]);r2=Math.max(r2,objSphere.center.distanceToSquared(tmpPt));}objSphere.radius=Math.sqrt(r2);}
+   }else{
+    tmpBox.makeEmpty();
+    for(let i=0;i<o.vc;i++)tmpBox.expandByPoint(tmpPt.set(vb[i*8],vb[i*8+1],vb[i*8+2]));
+    objBox=tmpBox.clone();objSphere=new THREE.Sphere();objBox.getCenter(objSphere.center);
+    let r2=0;for(let i=0;i<o.vc;i++){tmpPt.set(vb[i*8],vb[i*8+1],vb[i*8+2]);r2=Math.max(r2,objSphere.center.distanceToSquared(tmpPt));}
+    objSphere.radius=Math.sqrt(r2);
+   }
+   const subTexelCaster=Number.isFinite(objSphere.radius)&&objSphere.radius<0.025;
+   const castShadow=o.collidable&&!subTexelCaster;
+   const receiveShadow=!(o.background&&isOutsideAllShadowFrustums(shadowFrustums,objBox,objSphere));
+   const batchKey=`${o.material}\u0000${castShadow?1:0}\u0000${receiveShadow?1:0}\u0000${alpha?1:0}`;
+   let batch=activeBatches.get(batchKey);
+   if(!batch||batch.vc+o.vc>=65535){
+    batch={materialKey:o.material,castShadow,receiveShadow,alpha,vc:0,ic:0,items:[]};
+    activeBatches.set(batchKey,batch);
+    slots.push({type:'batch',batch});
+   }
+   batch.items.push({o,vb,ib:allIndices,objBox,objSphere});
+   batch.vc+=o.vc;batch.ic+=o.ic;
+   continue;
+  }
+
   // Display-only triangles hugging a paintable surface form a separate part
   // drawn under the ink overlay (native-ink-underlay.mjs); the rest is unchanged.
-  const allIndices=new Uint32Array(indices.buffer,indices.byteOffset+o.io*4,o.ic),underMask=o.inkUnderlayMask;
   const parts=underMask?splitUnderlayIndices(allIndices,underMask):[{ib:allIndices,underlay:false}];
-  const vb=new Float32Array(vertices.buffer,vertices.byteOffset+o.vo*32,o.vc*8),inter=new THREE.InterleavedBuffer(vb,8);
+  const inter=new THREE.InterleavedBuffer(vb,8);
   // Bounds are final below and nothing raycasts the display: once the GPU
   // holds the vertices/indices, drop these CPU views (Three's disposeArray).
   inter.onUpload(releaseArray);
   for(const {ib,underlay} of parts){
   const key=underlay?o.material+'\u0000ink-underlay':o.material;
-  let mat=cache.get(key)?.mat;
-  if(!mat){
-   mat=new THREE.MeshStandardMaterial({color:src.albedo?0xffffff:(src.tint||'#c3c3b8'),map:textures.get(src.albedo)||null,
-    side:THREE.DoubleSide,roughness:glass?.24:.78,metalness:glass?.1:0,transparent:glass,opacity:glass?.48:1,depthWrite:!glass,alphaTest:alpha?.3:0});
-   mat.alphaMap=textures.get(src.maps?.opacity)||null;
-   if(quality==='high'){mat.normalMap=textures.get(src.maps?.normal)||null;mat.normalScale.set(.28,.28);mat.roughnessMap=textures.get(src.maps?.roughness)||null;mat.emissiveMap=textures.get(src.maps?.emissive)||null;if(mat.emissiveMap){mat.emissive.set(0xffffff);mat.emissiveIntensity=.13;}}
-   // Carry inferred channels through profile updates: they affect the shader program.
-   const channels={opacity:src.channels?.opacity||'g',rough:src.channels?.roughness||'g'};
-   // Matte source surfaces can interpolate the broad sky lobe too. Ink and
-   // glass retain their view-dependent reflections at full pixel frequency.
-   const roughSpecular=()=>mat.roughness>=.7&&!mat.roughnessMap&&mat.metalness===0;
-   const syncChannelProgram=()=>{
-     mat.onBeforeCompile=shader=>{
-      specializeNativeSourceAmbient(shader,roughSpecular(),true);
-      if(mat.alphaMap&&channels.opacity==='r')shader.fragmentShader=shader.fragmentShader.replace('#include <alphamap_fragment>',THREE.ShaderChunk.alphamap_fragment.replace('.g;','.r;'));
-      if(mat.roughnessMap&&channels.rough==='r')shader.fragmentShader=shader.fragmentShader.replace('#include <roughnessmap_fragment>',THREE.ShaderChunk.roughnessmap_fragment.replace('texelRoughness.g','max(texelRoughness.r, 0.55)'));
-     };
-     mat.customProgramCacheKey=()=>`native-ambient-v5-${roughSpecular()?1:0}-${mat.alphaMap&&channels.opacity==='r'?'r':'g'}-${mat.roughnessMap&&channels.rough==='r'?'r':'g'}`;
-   };
-   syncChannelProgram();
-   mat.defaultAttributeValues={...mat.defaultAttributeValues,nativeNormalCone:[1]};
-   mat.name=o.material;
-   if(underlay){mat.depthWrite=false;mat.name+='#ink-underlay';}
-   cache.set(key,{mat,channels,syncChannelProgram,source:o.material});materials.push(mat);
-  }
+  const mat=cache.get(key).mat;
   const g=new THREE.BufferGeometry();
   geometries.push(g);
   const cones=yield* nativeNormalConeSteps(vb,ib);if(cones){g.setAttribute('nativeNormalCone',cones);cones.onUpload(releaseArray);}
@@ -414,7 +673,7 @@ function* nativeDisplaySteps(data,textures,quality){
   mesh.castShadow=o.collidable&&!glass&&!alpha&&!subTexelCaster;
   // After the opaque stage it hugs, before the transparent ink overlay.
   if(underlay)mesh.renderOrder=1;
-  mesh.receiveShadow=!glass;
+  mesh.receiveShadow=glass?false:(o.background?!isOutsideAllShadowFrustums(shadowFrustums,g.boundingBox,sphere):true);
   const culler=!glass&&!alpha?yield* nativeDisplayCullingSteps(mesh):null;
   if(culler)cullers.push(culler);else g.index.onUpload(releaseArray);
   if(glass||alpha){
@@ -426,7 +685,65 @@ function* nativeDisplaySteps(data,textures,quality){
       else if(g.drawRange.start!==drawStart||g.drawRange.count!==drawCount)g.setDrawRange(drawStart,drawCount);
     };
   }
-  mesh.userData.nativeObject=o;if(underlay)mesh.userData.nativeInkUnderlay=true;group.add(mesh);yield;
+  mesh.userData.nativeObject=o;if(underlay)mesh.userData.nativeInkUnderlay=true;slots.push({type:'mesh',mesh});yield;
+  }
+ }
+
+ for(const slot of slots){
+  if(slot.type==='mesh'){group.add(slot.mesh);continue;}
+  const {batch}=slot;
+  const mat=cache.get(batch.materialKey).mat;
+  if(batch.items.length===1){
+   const {o,vb,ib}=batch.items[0];
+   const inter=new THREE.InterleavedBuffer(vb,8);
+   inter.onUpload(releaseArray);
+   const g=new THREE.BufferGeometry();
+   geometries.push(g);
+   const cones=yield* nativeNormalConeSteps(vb,ib);if(cones){g.setAttribute('nativeNormalCone',cones);cones.onUpload(releaseArray);}
+   g.setAttribute('position',new THREE.InterleavedBufferAttribute(inter,3,0));
+   g.setAttribute('normal',new THREE.InterleavedBufferAttribute(inter,3,3));
+   g.setAttribute('uv',new THREE.InterleavedBufferAttribute(inter,2,6));
+   g.setIndex(new THREE.BufferAttribute(compactNativeIndices(ib),1));
+   yield* objectBoundingSphereSteps(g,m.sourceMode==='browser-direct'?o.bounds:null,m.sourceMode==='browser-direct'?o.boundingSphere:null);
+   const mesh=new THREE.Mesh(g,mat);
+   mesh.matrixAutoUpdate=false;
+   mesh.name=o.name;
+   mesh.castShadow=batch.castShadow;
+   mesh.receiveShadow=batch.receiveShadow;
+   const culler=yield* nativeDisplayCullingSteps(mesh);
+   if(culler)cullers.push(culler);else g.index.onUpload(releaseArray);
+   mesh.userData.nativeObject=o;
+   group.add(mesh);
+   yield;
+  }else{
+   const mergedVb=new Float32Array(batch.vc*8),mergedIb=new Uint16Array(batch.ic);
+   let vOff=0,iOff=0;
+   for(const {o,vb,ib} of batch.items){
+    mergedVb.set(vb,vOff*8);
+    for(let k=0;k<ib.length;k++)mergedIb[iOff+k]=ib[k]+vOff;
+    vOff+=o.vc;iOff+=o.ic;
+   }
+   const inter=new THREE.InterleavedBuffer(mergedVb,8);
+   inter.onUpload(releaseArray);
+   const g=new THREE.BufferGeometry();
+   geometries.push(g);
+   const cones=yield* nativeNormalConeSteps(mergedVb,mergedIb);if(cones){g.setAttribute('nativeNormalCone',cones);cones.onUpload(releaseArray);}
+   g.setAttribute('position',new THREE.InterleavedBufferAttribute(inter,3,0));
+   g.setAttribute('normal',new THREE.InterleavedBufferAttribute(inter,3,3));
+   g.setAttribute('uv',new THREE.InterleavedBufferAttribute(inter,2,6));
+   g.setIndex(new THREE.BufferAttribute(mergedIb,1));
+   yield* nativeGeometrySphereSteps(g);
+   const mesh=new THREE.Mesh(g,mat);
+   mesh.matrixAutoUpdate=false;
+   mesh.name=batch.items[0].o.name;
+   mesh.castShadow=batch.castShadow;
+   mesh.receiveShadow=batch.receiveShadow;
+   const culler=yield* nativeDisplayCullingSteps(mesh);
+   if(culler)cullers.push(culler);else g.index.onUpload(releaseArray);
+   mesh.userData.nativeObject=batch.items[0].o;
+   mesh.userData.nativeBatchedObjects=batch.items.map(item=>item.o);
+   group.add(mesh);
+   yield;
   }
  }
  completed=true;
