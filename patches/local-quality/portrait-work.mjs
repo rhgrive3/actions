@@ -363,7 +363,8 @@ export function installPortraitWork(Showcase, G, copyCanvas, overlayModes) {
   Showcase.prototype._portraitStep = function stagedPortraitStep() {
     if (suspendPortraitTask(this, overlayModes, G)) return;
     if (!this._portraitCharacter) return nativePortraitStep.call(this);
-    if (this._warmState !== 'done' || (this._pflight || 0) >= 2 || this._portraitTask) return;
+    const maxInFlight = (G.game?.mobile?.touch || G.mobile?.touch) ? 1 : 2;
+    if (this._warmState !== 'done' || (this._pflight || 0) >= maxInFlight || this._portraitTask) return;
     if (!this._portraitJob) {
       while (this._pq.length && !this._pq[0].cbs.length) this._pq.shift();
       this._portraitJob = this._pq.shift() || null;
