@@ -5,16 +5,29 @@ const percentile = (sorted, pct) => sorted.length
 
 const topEntries = (value, limit=12) => Object.fromEntries(Object.entries(value || {})
   .filter(([,n])=>Number.isFinite(n) && n!==0).sort((a,b)=>Math.abs(b[1])-Math.abs(a[1])).slice(0,limit));
-const compactFrame = row => ({
-  id:row.id, gap:row.gapMs, work:row.workMs, cause:row.cause,
-  bvh:row.sourceBVH || undefined,
-  calls:Object.fromEntries(Object.entries(row.methodCalls || {}).filter(([key,v])=>v && !row.scopeAliases?.[key])),
-  stages:Object.fromEntries(Object.entries(row.stages || {}).sort((a,b)=>b[1]-a[1]).slice(0,8)),
-  scopes:row.topNativeScopes?.slice(0,5) || [],
-  callers:row.sourceCallers || undefined,
-  timing:row.workTiming?.consistent===false ? row.workTiming : undefined,
-  ticks:row.fixedClock ? {n:row.fixedClock.ticks,queued:row.fixedClock.queuedAfterSeconds} : undefined,
-});
+const TRIVIAL_ONCE_CALLS = new Set(['simulation','projectiles','paint','environment','fx','camera','render','showcase','showcase-update','portrait-step','menus','hud']);
+const nonEmptyObj = obj => obj && Object.keys(obj).length ? obj : undefined;
+const compactFrame = row => {
+  const calls = Object.fromEntries(Object.entries(row.methodCalls || {}).filter(([key,v])=>v && !row.scopeAliases?.[key] && !(v === 1 && TRIVIAL_ONCE_CALLS.has(key))));
+  const stages = Object.fromEntries(Object.entries(row.stages || {}).filter(([,v])=>Number.isFinite(v) && v > 0).sort((a,b)=>b[1]-a[1]).slice(0,8));
+  const scopes = row.topNativeScopes?.length ? row.topNativeScopes.slice(0,5) : undefined;
+  const callers = nonEmptyObj(row.sourceCallers);
+  const events = row.events?.length ? row.events : undefined;
+  return {
+    id:row.id, mode:row.mode || undefined, screen:row.screen || undefined, stage:row.stage || undefined,
+    scale:row.scale != null && row.scale !== 1 ? row.scale : undefined,
+    gap:row.gapMs, work:row.workMs, cause:row.cause,
+    gl:row.gl || undefined, mem:row.mem || undefined,
+    bvh:row.sourceBVH || undefined,
+    calls:nonEmptyObj(calls),
+    stages:nonEmptyObj(stages),
+    scopes,
+    callers,
+    ev:events,
+    timing:row.workTiming?.consistent===false ? row.workTiming : undefined,
+    ticks:row.fixedClock ? {n:row.fixedClock.ticks,queued:row.fixedClock.queuedAfterSeconds} : undefined,
+  };
+};
 const compactTrial = trial => trial ? ({
   status:trial.status, frames:trial.frames, fps:trial.observedFPS,
   gap:trial.frameGapMs, work:trial.gameFrameWorkMs,
@@ -54,12 +67,16 @@ export function buildCompactProfilerReport(raw, shooterAB = null) {
   } : undefined;
   const latest = raw?.latest || raw?.trace?.latest;
   const ab = shooterAB || raw?.shooterAB;
+  const pacing = raw?.pacing || raw?.trace?.pacing || undefined;
+  const glPeak = raw?.glPeak || raw?.trace?.glPeak || undefined;
+  const timeline = raw?.timeline || raw?.trace?.timeline || undefined;
   const out = {
     v:1, schema:"inkwave-v1",
-    gpu, frames:frameStats,
+    gpu, pacing, glPeak, frames:frameStats,
     latest:latest ? compactFrame(latest) : undefined,
     hitches:chosen.map(compactFrame),
-    ab:ab ? {
+    timeline:timeline?.length ? timeline.slice(-24) : undefined,
+    ab:ab ? (ab.status === 'unavailable' ? { status: ab.status } : {
       status:ab.status,
       idle:compactTrial(ab.idle), fire:compactTrial(ab.fire),
       delta:ab.delta,
@@ -71,7 +88,7 @@ export function buildCompactProfilerReport(raw, shooterAB = null) {
         cautions:ab.resolutionSweep.cautions,
       } : undefined,
       cautions:ab.cautions,
-    } : undefined,
+    }) : undefined,
     // Shared text must still say where the capture lives (one short line).
     debugModePrivacy:'Device-local only; no automatic upload or retained log.',
   };
@@ -134,6 +151,7 @@ export function createFrameTimingProbe({ now = () => performance.now(), env = gl
           'Frame p95 / p99 / max: '+s.frameP95Ms.toFixed(1)+' / '+s.frameP99Ms.toFixed(1)+' / '+s.frameMaxMs.toFixed(1)+'ms\n' +
           'JS work p95: '+s.workP95Ms.toFixed(1)+'ms | rAF p99: '+s.rafP99Ms.toFixed(1)+'ms\n' +
           'Long frames: '+s.framesOverBudget+'/'+Math.min(dc,maxSamples)+' | scale '+s.dynamicScale.toFixed(2) +
+          (s.trace?.latest?.gl ? '\nWebGL: '+s.trace.latest.gl.calls+' draws / '+s.trace.latest.gl.tris+' tris | geo '+s.trace.latest.gl.geo+' / tex '+s.trace.latest.gl.tex+(s.trace.latest.gl.w ? ' | '+s.trace.latest.gl.w+'x'+s.trace.latest.gl.h : '')+(s.trace.latest.screen ? ' | '+s.trace.latest.screen : '') : '') +
           (s.trace ? '\nGPU paint / render: '+(s.trace.latestGPUPaintMs?.toFixed(1) ?? '?')+' / '+(s.trace.latestGPUCommandsMs?.toFixed(1) ?? '?')+'ms ('+s.trace.gpuPaint+' / '+s.trace.gpu+')'+
             ' | long tasks: '+s.trace.longTaskCount+'\nLast hitch: '+(s.trace.recentHitches.at(-1)?.cause || 'none')+
             (s.trace.latest?.sourceBVH ? '\nSource BVH: '+s.trace.latest.sourceBVH.queries+

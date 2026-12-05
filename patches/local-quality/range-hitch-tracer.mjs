@@ -133,9 +133,55 @@ export function installHitchTracer(game, {
   let active = null, last = null, previousStamp = 0, nextId = 0, disposed = false;
   let longTasks = 0, longTaskSupported = false, observer = null;
   let gpuTimer = null, paintGpuTimer = null; const pendingEvents = [];
+  const timeline = [];
+  let lastScreen = undefined, lastStage = undefined;
+  let glPeak = { geo: 0, tex: 0, calls: 0, tris: 0, progs: 0, w: 0, h: 0, pr: 0 };
+  let rebindSig = null;
+  const lifecycleCleanups = [];
   const stageState = new Map();
   const SOURCE_CALLER_SAMPLE_STRIDE = 512;
   let nestedFrameCalls = 0;
+  const readGlStats = () => {
+    const r = game.R?.renderer;
+    if (!r) return null;
+    const info = r.info, dom = r.domElement;
+    const calls = info?.render?.calls ?? 0, tris = info?.render?.triangles ?? 0;
+    const geo = info?.memory?.geometries ?? 0, tex = info?.memory?.textures ?? 0;
+    const progs = Array.isArray(info?.programs) ? info.programs.length : undefined;
+    const w = dom?.width || 0, h = dom?.height || 0;
+    const pr = typeof r.getPixelRatio === 'function' ? round(r.getPixelRatio()) : undefined;
+    if (geo > glPeak.geo) glPeak.geo = geo;
+    if (tex > glPeak.tex) glPeak.tex = tex;
+    if (calls > glPeak.calls) glPeak.calls = calls;
+    if (tris > glPeak.tris) glPeak.tris = tris;
+    if (progs != null && progs > glPeak.progs) glPeak.progs = progs;
+    if (w) glPeak.w = w;
+    if (h) glPeak.h = h;
+    if (pr != null) glPeak.pr = pr;
+    return { calls, tris, geo, tex, ...(progs != null ? { progs } : {}), ...(w ? { w, h } : {}), ...(pr != null ? { pr } : {}) };
+  };
+  const readMemStats = () => {
+    const out = {};
+    const sc = game.showcase;
+    if (sc?._pcache) out.pcache = sc._pcache.size;
+    if (sc?._pflight) out.pflight = sc._pflight;
+    const used = env?.performance?.memory?.usedJSHeapSize;
+    if (Number.isFinite(used)) out.heapMB = round(used / 1048576);
+    return Object.keys(out).length ? out : null;
+  };
+  const pushTimeline = (ev, extra = null) => {
+    const G = getWorld();
+    const rInfo = game.R?.renderer?.info;
+    const entry = {
+      atMs: round(now()), ev,
+      screen: game.menus?.current ?? null,
+      stage: G.level?.manifest?.id ?? G.level?.layout?.id ?? null,
+      ...(rInfo?.memory ? { geo: rInfo.memory.geometries, tex: rInfo.memory.textures } : {}),
+      ...(extra || {}),
+    };
+    timeline.push(entry);
+    if (timeline.length > 32) timeline.shift();
+  };
 
   const callerFramesFromStack = stack => String(stack || '').split('\n').slice(1)
     .filter(value => !/range-hitch-tracer\.mjs|(?:TriangleWorld\.)?ray\s*\(|NativePhysics\.(?:raycast|los)\s*\(/.test(value))
@@ -154,6 +200,9 @@ export function installHitchTracer(game, {
       ['camera', game.rig, 'update'],
       ['render', game.R, 'render'],
       ['showcase', game.showcase, 'render'],
+      ['showcase-update', game.showcase, 'update'],
+      ['portrait-step', game.showcase, '_portraitStep'],
+      ['menus', game.menus, 'update'],
       ['hud', game, '_updateHud'],
     ];
     // Opt-in live Shooter/paint diagnosis, including the normal Practice Range.
@@ -205,7 +254,21 @@ export function installHitchTracer(game, {
     const item = { event, atMs: active ? round(now() - active.start) : null, ...(data || {}) };
     if (active) active.events.push(item);
     else pendingEvents.push(item);
+    pushTimeline(event, data);
   };
+  const canvasEl = game.R?.renderer?.domElement;
+  if (canvasEl?.addEventListener) {
+    const onLost = () => note('webglcontextlost', { inMatch: !!(getWorld().match && !getWorld().match.attract) });
+    const onRestored = () => note('webglcontextrestored', {});
+    canvasEl.addEventListener('webglcontextlost', onLost);
+    canvasEl.addEventListener('webglcontextrestored', onRestored);
+    lifecycleCleanups.push(() => { canvasEl.removeEventListener('webglcontextlost', onLost); canvasEl.removeEventListener('webglcontextrestored', onRestored); });
+  }
+  if (env?.document?.addEventListener) {
+    const onVis = () => pushTimeline(env.document.hidden ? 'page-hidden' : 'page-visible');
+    env.document.addEventListener('visibilitychange', onVis);
+    lifecycleCleanups.push(() => env.document.removeEventListener('visibilitychange', onVis));
+  }
   const restoreBinding = prior => {
     // Other extensions may retain a wrapper in their own closure. Retired
     // wrappers must become transparent even when they cannot be unlinked.
@@ -220,6 +283,14 @@ export function installHitchTracer(game, {
     } catch {}
   };
   const rebind = () => {
+    const G = getWorld(), actors = G.match?.actors || [];
+    const sig = [game.match, G.level, G.paint, G.env, G.fx, G.projectiles, G.projectiles?.inkFlight, G.physics, G.nav, G.audio, game.rig, game.R, game.showcase, game.menus, actors.length, actors[0], actors[actors.length - 1]];
+    if (rebindSig && rebindSig.length === sig.length && rebindSig.every((v, i) => v === sig[i])) {
+      let intact = true;
+      for (const prior of stageState.values()) if (prior.owner?.[prior.method] !== prior.wrapper) { intact = false; break; }
+      if (intact) return;
+    }
+    rebindSig = sig;
     const owners = stageOwners();
     // World swaps replace stage/actor owners. Do not retain old native actor
     // objects (and their complete Character graphs) just because the debug
@@ -381,6 +452,15 @@ export function installHitchTracer(game, {
         }
       }
       active = priorActive;
+      const curScreen = game.menus?.current ?? null;
+      const curStage = getWorld().level?.manifest?.id ?? getWorld().level?.layout?.id ?? null;
+      if (lastScreen !== undefined && curScreen !== lastScreen) pushTimeline('screen', { from: lastScreen, to: curScreen });
+      if (lastStage !== undefined && curStage !== lastStage) pushTimeline('stage', { from: lastStage, to: curStage });
+      lastScreen = curScreen; lastStage = curStage;
+      rec.screen = curScreen;
+      rec.stage = curStage;
+      rec.gl = readGlStats();
+      rec.mem = readMemStats();
       rec.wrapperWorkMs = round(rec.end - rec.start);
       last = rec;
     }
@@ -479,7 +559,7 @@ export function installHitchTracer(game, {
     }
   };
   const serialize = (rec) => ({
-    id:rec.id, mode:rec.mode, gapMs:round(rec.frameGapMs),
+    id:rec.id, mode:rec.mode, screen:rec.screen ?? null, stage:rec.stage ?? null, gapMs:round(rec.frameGapMs),
     workMs:round(rec.workMs), targetHz:rec.targetHz, scale:rec.scale,
     gpuCommandsMs:rec.gpuMs, gpuPaintCommandsMs:rec.gpuPaintMs, longTaskMs:round(rec.longTaskMs),
     stages:Object.fromEntries(Object.entries(rec.cpu).map(([k,v])=>[k,round(v)])),
@@ -504,6 +584,7 @@ export function installHitchTracer(game, {
           .sort((a,b)=>b[1]-a[1]).slice(0,5)
           .map(([name,ms])=>({name,ms:round(ms)}))
       : [],
+    gl:rec.gl || undefined, mem:rec.mem || undefined,
     events:rec.events, cause:rec.cause,
   });
   const result = {
@@ -547,6 +628,12 @@ export function installHitchTracer(game, {
         longTaskObserver:longTaskSupported?'available':'unsupported',
         longTaskCount:longTasks,
         capturedFrames:sample.length, hitchCount:hitches.length,
+        pacing: sample.length ? {
+          gapP50: percent('frameGapMs', .5), gapP95: percent('frameGapMs', .95), gapP99: percent('frameGapMs', .99),
+          workP50: percent('workMs', .5), workP95: percent('workMs', .95), workP99: percent('workMs', .99),
+        } : undefined,
+        glPeak: (glPeak.geo || glPeak.tex || glPeak.calls || glPeak.tris) ? { ...glPeak } : undefined,
+        timeline: timeline.length ? timeline.slice(-24) : undefined,
         recentHitches:hitches.slice(-12).map(serialize),
         latest:sample.length?serialize(sample.at(-1)):null,
       };
@@ -562,6 +649,8 @@ export function installHitchTracer(game, {
     },
     reset() {
       current.length=0; hitches.length=0; recentTasks.length=0; pendingEvents.length=0;
+      timeline.length=0; lastScreen=undefined; lastStage=undefined; rebindSig=null;
+      glPeak={ geo: 0, tex: 0, calls: 0, tris: 0, progs: 0, w: 0, h: 0, pr: 0 };
       capture = null;
       gpuTimer?.dispose?.();paintGpuTimer?.dispose?.();
       gpuTimer=null;paintGpuTimer=null;
@@ -577,6 +666,9 @@ export function installHitchTracer(game, {
       for(const item of stageState.values()) restoreBinding(item);
       if (installedTracers.get(game) === result) installedTracers.delete(game);
       stageState.clear();
+      rebindSig = null;
+      for (const cleanup of lifecycleCleanups) try { cleanup(); } catch {}
+      lifecycleCleanups.length = 0;
       observer?.disconnect?.();
       gpuTimer?.dispose?.();
       paintGpuTimer?.dispose?.();
