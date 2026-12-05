@@ -2,7 +2,7 @@ import { queueChargerPaintDrop } from './charger-paint-drop.mjs';
 import { catalogChargeStage } from './catalog-charge-stages.mjs';
 import { installCatalogBlasterGuide } from './catalog-blaster-guide.mjs';
 
-import { traceRollingFloor } from './rolling-floor.mjs';
+import { traceRollingFloor, isContinuousRollingGround } from './rolling-floor.mjs';
 import { toxicMistScale } from './toxic-mist.mjs';
 import { brushRollIgnoresEnemyInk } from './brush-roll-ink.mjs';
 import { paintCatalogBlasterBurst } from './catalog-blaster-paint.mjs';
@@ -1829,6 +1829,9 @@ export function installMainWeaponCatalogRuntime(api, profile) {
   // Emit after the current Character pose, so the ink follows the actual
   // lowered cylinder rather than a shared .6 m body offset. Runner-only
   // simulations without a model retain the existing analytical contact path.
+  function continuesRollingStroke(a,stroke){
+    return isContinuousRollingGround(G.level,G.physics,stroke.groundPos,stroke.face,stroke.groundNormal,a.pos,a.ground?.face??-1,a.ground?.normal,stroke.contact);
+  }
   installRollerContactPaint(api,paintRollingStroke);
   function paintRollingStroke(a,stroke,physical=false){
     const {to,from,heading}=stroke;
@@ -1850,7 +1853,7 @@ export function installMainWeaponCatalogRuntime(api, profile) {
       // at the current drum; widening ink must not lengthen a contact stamp.
       to.addScaledVector(heading,-contactDepth*.5);
     }
-    if(stroke.face!==a.ground?.face)stroke.active=false;
+    if(stroke.face!==a.ground?.face&&!stroke.contact?.continues?.(a,stroke))stroke.active=false;
     if(!stroke.active)from.copy(to);
     const distance=Math.hypot(to.x-from.x,to.z-from.z);
     // Overlap the filled body, including small rollers at maximum speed.
@@ -1863,6 +1866,8 @@ export function installMainWeaponCatalogRuntime(api, profile) {
       rollingPaint(a,stroke.point,radius,depth,heading,stroke.contact);
     }
     from.copy(to);stroke.active=true;stroke.face=a.ground?.face;
+    if(a.pos)stroke.groundPos?.copy(a.pos);
+    if(a.ground?.normal)stroke.groundNormal?.copy(a.ground.normal);else stroke.groundNormal?.set(0,1,0);
   }
 
   function rolling(runner,r,dt) {
@@ -1899,8 +1904,9 @@ export function installMainWeaponCatalogRuntime(api, profile) {
     // camera formerly pushed the ray origin below the floor and lost every mark.
     // Keep the existing 'at' for damage contact; only paint is floor-anchored.
     const stroke=s.rollPaint||(s.rollPaint={
-      from:a.pos.clone(),to:a.pos.clone(),point:a.pos.clone(),heading:a.pos.clone(),active:false,
-      contact:{point:a.pos.clone(),origin:a.pos.clone(),down:a.pos.clone(),hit:new Hit()},face:-1,
+      from:a.pos.clone(),to:a.pos.clone(),point:a.pos.clone(),heading:a.pos.clone(),
+      groundPos:a.pos.clone(),groundNormal:a.pos.clone().set(0,1,0),active:false,
+      contact:{point:a.pos.clone(),origin:a.pos.clone(),down:a.pos.clone(),hit:new Hit(),continues:continuesRollingStroke},face:-1,
     });
     const heading=stroke.heading.set(Math.sin(a.yaw),0,Math.cos(a.yaw));
     stroke.to.set(a.pos.x+heading.x*.6,a.pos.y+.35,a.pos.z+heading.z*.6);

@@ -28,7 +28,7 @@ const {NativePhysics}=native.namespace,{TriangleWorld}=worldModule.namespace,{ma
 
 // Frozen df8a4b8f preimage. Do not generate the oracle by undoing the candidate.
 const beforeSource=String.raw`function beforeContacts(pos,radius,lift,height,c,horizontal,skipGrates,iterations){
-  const w=this.world,s0=w._s0,s1=w._s1,dir=w._d,pad=radius+.002;
+  const w=this.world,s0=w._s0,s1=w._s1,dir=w._d,pad=radius+.002,startY=pos.y;
   for(let pass=0;pass<iterations;pass++){
    const sy0=pos.y+lift+radius,sy1=pos.y+Math.max(lift+radius,height-radius);
    s0.set(pos.x,sy0,pos.z);s1.set(pos.x,sy1,pos.z);
@@ -49,26 +49,45 @@ const beforeSource=String.raw`function beforeContacts(pos,radius,lift,height,c,h
     dir.subVectors(w._bests,w._bestp);
     if(dist<1e-8){dir.fromArray(w.normals,id*3);w._center.copy(s0).add(s1).multiplyScalar(.5).sub(t.a);if(dir.dot(w._center)<0)dir.negate();}else dir.multiplyScalar(1/dist);
     const depth=radius-dist+SOURCE_CONTACT_EPSILON,hl=Math.hypot(dir.x,dir.z),block=this.level.blockForTriangle(id);
-    if(horizontal&&hl>.3&&dir.y>-.6){
+    let isFloorEdge=false;
+    if(horizontal&&hl>.3&&dir.y>-.6&&dir.y<WALKABLE){
+     const triN=w._normal.fromArray(w.normals,id*3);
+     w._center.copy(s0).add(s1).multiplyScalar(.5).sub(t.a);
+     if(triN.dot(w._center)<0)triN.negate();
+     const highLift=Number.isFinite(lift)&&lift>SOURCE_SEAM_STEP;
+     const lowEdge=w._bestp.y<=pos.y+SOURCE_SEAM_STEP;
+     isFloorEdge=triN.y>=WALKABLE&&highLift&&lowEdge;
+    }
+    if(horizontal&&hl>.3&&dir.y>-.6&&dir.y<WALKABLE&&!isFloorEdge){
      const push=depth/hl<.45?depth/hl:.45;dir.set(dir.x/hl,0,dir.z/hl);
      s0.addScaledVector(dir,push);s1.addScaledVector(dir,push);pos.addScaledVector(dir,push);
      c.wall=true;c.wallNormal.copy(dir);c.wallBlock=block;
+     moved=true;
     }else{
-     s0.addScaledVector(dir,depth);s1.addScaledVector(dir,depth);pos.addScaledVector(dir,depth);
+     if(horizontal&&skipGrates&&dir.y<=-.6&&Number.isFinite(startY)){
+      const minY=startY-SOURCE_CONTACT_EPSILON;
+      let dy=dir.y*depth;
+      if(pos.y+dy<minY)dy=Math.min(0,minY-pos.y);
+      const dx=dir.x*depth,dz=dir.z*depth;
+      s0.x+=dx;s0.y+=dy;s0.z+=dz;s1.x+=dx;s1.y+=dy;s1.z+=dz;pos.x+=dx;pos.y+=dy;pos.z+=dz;
+      if(dx||dy||dz)moved=true;
+     }else{
+      s0.addScaledVector(dir,depth);s1.addScaledVector(dir,depth);pos.addScaledVector(dir,depth);
+      moved=true;
+     }
      if(dir.y>.6){c.ground=true;c.groundNormal.copy(dir);c.groundBlock=block;}
      else if(dir.y<-.6){c.ceiling=true;c.ceilingBlock=block;}
-     else if(dir.y>-.6&&dir.y<.6){c.wall=true;c.wallNormal.copy(dir);c.wallBlock=block;}
+     else if(!isFloorEdge&&dir.y>-.6&&dir.y<.6){c.wall=true;c.wallNormal.copy(dir);c.wallBlock=block;}
     }
     x0=(s0.x<s1.x?s0.x:s1.x)-pad;y0=(s0.y<s1.y?s0.y:s1.y)-pad;z0=(s0.z<s1.z?s0.z:s1.z)-pad;
     x1=(s0.x>s1.x?s0.x:s1.x)+pad;y1=(s0.y>s1.y?s0.y:s1.y)+pad;z1=(s0.z>s1.z?s0.z:s1.z)+pad;
-    moved=true;
    }
    if(!moved)break;
   }
   return c;
  }`;
 const before=vm.runInContext(`const min=new THREE.Vector3(),max=new THREE.Vector3();
- const _sortAsc=(a,b)=>a-b,SOURCE_CONTACT_EPSILON=1e-4;(${beforeSource})`,context);
+ const _sortAsc=(a,b)=>a-b,SOURCE_CONTACT_EPSILON=1e-4,SOURCE_SEAM_STEP=.05,WALKABLE=${physics.namespace.WALKABLE};(${beforeSource})`,context);
 class Before extends NativePhysics{_nativeContacts(...args){return before.apply(this,args);}}
 
 const triangles=[
@@ -129,7 +148,7 @@ test('968 native contact cases preserve exact collision/scratch/owner output whi
   oldCalls+=a.hypotCalls;newCalls+=b.hypotCalls;
  }
  assert.equal(cases().length,968);assert.equal(reduced,592);assert.equal(truthy,244);
- assert.deepEqual([oldCalls,newCalls],[1821,411]);
+ assert.deepEqual([oldCalls,newCalls],[1850,440]);
 });
 test('truthiness and horizontal branch mutations are rejected by contact outputs',()=>{
  const never=vm.runInContext('('+beforeSource.replace('hl=Math.hypot(dir.x,dir.z)','hl=0')+')',context);

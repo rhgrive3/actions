@@ -25,7 +25,7 @@ export function adaptMovementPhysics(rel, code, replaceOnce) {
     replace('  _integrate(dt, isSquid, jumped) {',
       '  _integrate(dt, isSquid, jumped) {\n    return integrateMovement(this, dt, isSquid, jumped, PLAYER.radius);\n  }\n\n  _integrateMovementStep(dt, isSquid, jumped) {', 'bounded native collision integration');
     replace('    this._resolve(isSquid, prevY, wasGrounded);',
-      '    this._resolve(isSquid, prevY, wasGrounded, dt);', 'resolver timestep');
+      '    this._resolve(isSquid, prevY, wasGrounded, dt);\n    if (wasGrounded && !this.grounded && this.vel.y > 0) this.vel.y = 0;', 'resolver timestep');
     replace('  _resolve(isSquid, prevY, stick) {', '  _resolve(isSquid, prevY, stick, dt = 1 / 60) {', 'resolver timestep compatibility');
     replace('this.airTime + 1 / 60', 'this.airTime + dt', 'airtime in seconds');
     replace('    const gh = this.ground;',
@@ -74,16 +74,22 @@ export function adaptMovementPhysics(rel, code, replaceOnce) {
       '      }\n' +
       '      if (gh.hit) {',
       '#1160 head clearance and curb-side collision');
+    replace('        if (Math.abs(dy) > 0.06) this.smoothY -= dy;',
+      '        if (Math.abs(dy) > (G.level?.native ? 0.005 : 0.06)) this.smoothY -= dy;', 'native source seam visual smoothing');
     replace('      if (gh.hit && gh.y >= this.pos.y - 0.02 && (this.vel.y <= 0 || gh.y - this.pos.y < 0.02)) {',
       '      const raisedLanding = gh.hit && gh.y > this.pos.y + 1e-4;\n' +
       '      let landingFits = !raisedLanding || !G.physics.bodyFits ||\n' +
       '        G.physics.bodyFits(_fitGround.set(this.pos.x, gh.y, this.pos.z), terrainRadius, lift, height, isSquid);\n' +
-      '      if (raisedLanding && !landingFits) {\n' +
+      '      const sourceLandingSeam = raisedLanding && G.level?.native && gh.y - this.pos.y <= NATIVE_STEP_SEAM;\n' +
+      '      if (raisedLanding && !landingFits && !sourceLandingSeam) {\n' +
       '        // A jump can reach the same raised support as a step. Test its body fit,\n' +
       '        // then resolve from below the support so the curb side remains solid.\n' +
+      '        // On a native source stage, never submerge below the floor mesh or drop\n' +
+      '        // lift to 0: keep landingY and NATIVE_STEP_SEAM lift symmetrically with\n' +
+      '        // the grounded blocked-step path.\n' +
       '        const landingY = this.pos.y;\n' +
-      '        this.pos.y = Math.min(landingY, gh.y - up);\n' +
-      '        G.physics.collideBody(this.pos, terrainRadius, 0, height, this.contacts, true, isSquid);\n' +
+      '        if (!G.level?.native) this.pos.y = Math.min(landingY, gh.y - up);\n' +
+      '        G.physics.collideBody(this.pos, terrainRadius, G.level?.native ? Math.min(lift, NATIVE_STEP_SEAM) : 0, height, this.contacts, true, isSquid);\n' +
       '        if (this.contacts.wall) {\n' +
       '          const n = this.contacts.wallNormal;\n' +
       '          const vn = this.vel.x * n.x + this.vel.z * n.z;\n' +

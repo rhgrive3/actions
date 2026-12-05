@@ -302,7 +302,7 @@ test('native-paint-tick-batch tracks RT replacement and batches ranked mode name
   }
 });
 
-test('NativePaintDetail flush batches _uploadAttributes once, syncs uNativeDetailCount, and skips fine fetch when coarse.a >= 0.9999', async () => {
+test('NativePaintDetail flush batches _uploadAttributes once, syncs uNativeDetailCount, uses target.scissor, and single-taps fine when non-overflowed', async () => {
   const f = await nativeFixture({ renderOnly: true });
   const { THREE } = f;
   const rows = [];
@@ -325,12 +325,12 @@ test('NativePaintDetail flush batches _uploadAttributes once, syncs uNativeDetai
   );
   f.G.level = new f.NativeLevel(data);
   f.G.netm = null;
-  const state = { target: null, autoClear: true, scissorTest: false, color: new THREE.Color(), alpha: 1, draws: 0, vertices: 0, scissors: [] };
+  const state = { target: null, autoClear: true, scissorTest: false, color: new THREE.Color(), alpha: 1, draws: 0, vertices: 0, scissors: [], targetScissors: [] };
   const renderer = {
     getContext: () => ({}),
     initRenderTarget() {},
     getRenderTarget: () => state.target,
-    setRenderTarget: v => { state.target = v; },
+    setRenderTarget: v => { state.target = v; if (v?.scissorTest && v.scissor) state.targetScissors.push([v.scissor.x, v.scissor.y, v.scissor.z, v.scissor.w]); },
     getClearColor: o => o.copy(state.color),
     getClearAlpha: () => state.alpha,
     setClearColor: (c, a) => { state.color.set(c); state.alpha = a; },
@@ -388,6 +388,8 @@ test('NativePaintDetail flush batches _uploadAttributes once, syncs uNativeDetai
 
   assert.equal(uploadCalls, 1, 'all dirty slots must be uploaded in a single _uploadAttributes call');
   assert.ok(state.draws >= 4, 'each dirty slot still renders with its own scissor + drawRange');
+  assert.equal(state.scissors.length, 0, 'renderer.setScissor must not be called (uses physical target.scissor to avoid DPR scaling)');
+  assert.ok(state.targetScissors.length >= 4, 'each dirty slot must configure target.scissor with scissorTest=true');
   assert.ok(state.vertices > 0);
   for (let i = 0; i < initialRangeRefs.length; i++) {
     assert.equal(detail._uploadRanges[i], initialRangeRefs[i], 'pre-allocated updateRange objects must be reused');
@@ -395,12 +397,12 @@ test('NativePaintDetail flush batches _uploadAttributes once, syncs uNativeDetai
   const activeCount = detail.uniforms.uNativeDetailCount.value;
   assert.ok(activeCount >= 4 && activeCount <= 16, `uNativeDetailCount (${activeCount}) must track active slots`);
 
-  // Verify GLSL contains uNativeDetailCount skip/break and coarse.a >= 0.9999 fine-fetch bypass
+  // Verify GLSL contains uNativeDetailCount skip/break and non-overflow 1-tap fine fetch
   const glsl = detail.decorate('uniform float uInkClock;\nvoid main() { gl_FragColor = texture2D(uPaint, vPaintUv); }');
   assert.match(glsl, /uniform int uNativeDetailCount;/);
   assert.match(glsl, /uNativeDetailCount>0/);
   assert.match(glsl, /if\(i>=uNativeDetailCount\)break;/);
-  assert.match(glsl, /if\(coarse\.a>=0\.9999\)return coarse;/);
+  assert.match(glsl, /if\(iwDetailOverflow<0\.5\|\|fine\.a>=0\.02\)return fine;/);
 
   // Disabling or clearing resets uNativeDetailCount to 0
   detail.enabled = false;

@@ -223,8 +223,12 @@ export function rollerDrumSupport(a, G, scratch) {
     end.x = endX; end.y = start.y + delta.y; end.z = endZ;
     const normals = world.normals;
     let nearestWall = Infinity;
-    world.capsuleContacts(start, end, radius + Math.sqrt(CONTACT_EPS), (id, distance, point) => {
-      const ny = normals[id * 3 + 1];
+    world.capsuleContacts(start, end, radius + Math.sqrt(CONTACT_EPS), (id, distance, point, bests) => {
+      let ny = normals[id * 3 + 1];
+      if (bests) {
+        const sepX = bests.x - point.x, sepY = bests.y - point.y, sepZ = bests.z - point.z;
+        if (normals[id * 3] * sepX + ny * sepY + normals[id * 3 + 2] * sepZ < 0) ny = -ny;
+      }
       if (ny >= WALL_BAND) floor = true;
       else if (Math.abs(ny) < WALL_BAND && distance < nearestWall) {
         wall = true; nearestWall = distance;
@@ -1095,7 +1099,7 @@ export function installRollerMotion({ Character, CHARACTER_CHANNELS: C, CHARACTE
         // the paired wrist targets, not yaw the roller away from the ink band.
         weaponQ.copy(q).multiply(inverseHandQ.copy(d.handR.quat).invert());
         axis.set(1,0,0).applyQuaternion(weaponQ).normalize();
-        const n=this.actor?.groundN,cy=contactCy,sy=contactSy;
+        const n=this._s3RollerGroundN||this.actor?.groundN,cy=contactCy,sy=contactSy;
         toLeft.set(n?n.x*cy-n.z*sy:0,n?n.y:1,n?n.x*sy+n.z*cy:0).normalize();
         delta.set(shaftCy,0,-shaftSy);
         delta.addScaledVector(toLeft,-delta.dot(toLeft)).applyQuaternion(inverseHandQ.copy(this.kid.quaternion).invert());
@@ -1209,20 +1213,82 @@ export function installRollerMotion({ Character, CHARACTER_CHANNELS: C, CHARACTE
     const switchCost = (axisIndex, sign, a) => !prevValid ? 0
       : ROLLER_SEARCH_COHERENCE * (prevA > 0 && prevAxis === axisIndex && prevSign === sign ? Math.abs(a - prevA) : a + prevA);
     let chosenAxis = -1, chosenSign = 0, chosenA = 0;
-    if (neededGround && bestGroundError > .003) {
+    const prevContactAxis = contacting && prevValid && prevAxis === 0 && prevSign !== 0;
+    const needSearch = neededGround && (bestGroundError > .003 || (prevContactAxis && (bestGroundError > .0015 || prevA > .015)));
+    if (needSearch) {
       let bestCost = bestGroundError*30 + switchCost(-1, 0, 0);
       baseQ.copy(shaftPose || orientation);
-      for(let axisIndex=0;axisIndex<SEARCH_AXES.length;axisIndex++)for(let sign=-1;sign<=1;sign+=2) {
+      let lastErr = 0;
+      const evalAngle = (axisIndex, sign, a) => {
+        candidateQ.copy(trialQ.setFromAxisAngle(searchAxis, sign * a)).multiply(baseQ);
+        const floorError = evaluate(candidateQ);
+        lastErr = floorError;
+        const cost = floorError * 30 + a * .06 + switchCost(axisIndex, sign, a);
+        if (cost < bestCost) {
+          bestCost = cost; bestGroundError = floorError; bestQ.copy(candidateQ);
+          if (contacting) bestPoint.copy(target);
+          chosenAxis = axisIndex; chosenSign = sign; chosenA = a;
+        }
+        return cost;
+      };
+      const tryRefine = (axisIndex, sign, loA, hiA, iters) => {
         const [x,y,z] = SEARCH_AXES[axisIndex];
         searchAxis.set(x,y,z);
-        for(let step=1;step<=30;step++){
-          const a=step*.05;
-          candidateQ.copy(trialQ.setFromAxisAngle(searchAxis,sign*a)).multiply(baseQ);
-          const floorError=evaluate(candidateQ);
-          const cost=floorError*30+a*.06+switchCost(axisIndex,sign,a);
-          if(cost<bestCost){bestCost=cost;bestGroundError=floorError;bestQ.copy(candidateQ);if(contacting)bestPoint.copy(target);chosenAxis=axisIndex;chosenSign=sign;chosenA=a;}
-          if(floorError<=.003)break;
+        let lo = Math.max(0, loA), hi = Math.min(1.5, hiA);
+        for (let r = 0; r < iters; r++) {
+          const mid = (lo + hi) * .5;
+          evalAngle(axisIndex, sign, mid);
+          if (lastErr <= .003) hi = mid;
+          else lo = mid;
         }
+      };
+      const refineLocal = (axisIndex, sign, centerA, radius, iters) => {
+        const [x,y,z] = SEARCH_AXES[axisIndex];
+        searchAxis.set(x,y,z);
+        let c = Math.max(0, Math.min(1.5, centerA));
+        let cCost = evalAngle(axisIndex, sign, c);
+        let step = radius * .5;
+        for (let r = 0; r < iters; r++) {
+          const left = Math.max(0, c - step), right = Math.min(1.5, c + step);
+          const cL = evalAngle(axisIndex, sign, left);
+          const cR = evalAngle(axisIndex, sign, right);
+          if (cL < cCost && cL <= cR) { c = left; cCost = cL; }
+          else if (cR < cCost) { c = right; cCost = cR; }
+          step *= .5;
+        }
+      };
+      const scanAxis = (axisIndex, refineIters) => {
+        const [x,y,z] = SEARCH_AXES[axisIndex];
+        searchAxis.set(x,y,z);
+        for(let sign=-1;sign<=1;sign+=2) {
+          let bracketHi = -1, bestLocalA = -1, bestLocalCost = Infinity;
+          for(let step=1;step<=30;step++){
+            const a=step*.05;
+            const cost=evalAngle(axisIndex, sign, a);
+            if(cost<bestLocalCost){bestLocalCost=cost;bestLocalA=a;}
+            if(lastErr<=.003){bracketHi=a;break;}
+          }
+          if(refineIters>0){
+            if(bracketHi>0) tryRefine(axisIndex, sign, Math.max(0, bracketHi - .05), bracketHi, refineIters);
+            else if(bestLocalA>0) refineLocal(axisIndex, sign, bestLocalA, .05, refineIters);
+          }
+        }
+      };
+      if (contacting) {
+        // Grounded roll: alignLeft already owns the cross-floor axle; track
+        // continuous 1-DOF pitch around X from previous angle to avoid
+        // boundary chatter (-1 <-> 0) and 0.05 rad rescan jumps.
+        if (prevContactAxis) {
+          refineLocal(0, prevSign, prevA, .06, 7);
+          if (bestGroundError > .003) scanAxis(0, 7);
+        } else {
+          scanAxis(0, 7);
+        }
+        if (bestGroundError > .003) {
+          for (let axisIndex = 1; axisIndex < SEARCH_AXES.length; axisIndex++) scanAxis(axisIndex, 4);
+        }
+      } else {
+        for (let axisIndex = 0; axisIndex < SEARCH_AXES.length; axisIndex++) scanAxis(axisIndex, 4);
       }
     }
     if (shaftPose && bestGroundError > .003) {
@@ -1347,6 +1413,7 @@ export function installRollerMotion({ Character, CHARACTER_CHANNELS: C, CHARACTE
     this.s3RollerFlick = null;
     this._s3RollerContactPose = false;
     this._s3RollerGripBlend = 0;
+    this._s3RollerGroundN = null;
     // A cancelled runner must not fall back to the legacy 0.7s pose or its
     // 0.15s drum impulse on the next Character frame.
     if (this.tr) this.tr[T.T_FLICK] = 99;
@@ -1375,6 +1442,18 @@ export function installRollerMotion({ Character, CHARACTER_CHANNELS: C, CHARACTE
     // itself unchanged: gameplay cleanup and drum-spin blending read that clock.
     // The same target also owns an admitted vertical-flick-to-roll handoff.
     // Airborne/recovery poses remain active until native rolling is admitted.
+    const rawN = this.actor?.groundN;
+    if (this.weaponKind === 'roller' && rawN && this.grounded && Number.isFinite(rawN.x + rawN.y + rawN.z)) {
+      const gn = this._s3RollerGroundN;
+      if (!gn) this._s3RollerGroundN = rawN.clone();
+      else if (Number.isFinite(dt) && dt > 0) {
+        const k = 1 - Math.exp(-18 * dt);
+        gn.x += (rawN.x - gn.x) * k; gn.y += (rawN.y - gn.y) * k; gn.z += (rawN.z - gn.z) * k;
+        if (gn.lengthSq() > 1e-12) gn.normalize(); else gn.copy(rawN);
+      }
+    } else if (this._s3RollerGroundN) {
+      this._s3RollerGroundN.set(0, 1, 0);
+    }
     const contact = available && this.grounded && !!s.rolling && !this._runner(s)?.s3RollerSuspendedHold, previous = this.wRoll;
     this._s3RollerContactPose = contact;
     // Follow the existing roll clock into/out of the hold; a new flick or an

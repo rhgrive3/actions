@@ -1,7 +1,16 @@
 // Physical floor paint is emitted after the current two-hand contact pose.
 // No renderer/readback is involved: only the held cylinder's world transform.
 import { ROLLER_CONTACT_WIDTH_SCALE } from './roller-paint-calibration.mjs';
+import { isContinuousRollingGround } from './rolling-floor.mjs';
 let context = null;
+function continuesRollingContact(actor, stroke) {
+  return isContinuousRollingGround(
+    context?.G?.level, context?.G?.physics,
+    stroke.groundPos, stroke.face, stroke.groundNormal,
+    actor.pos, actor.ground?.face ?? -1, actor.ground?.normal,
+    stroke.contact
+  );
+}
 function negligiblePlanarMotion(x, z) {
   if (x === 0 && z === 0) return true;
   if (Math.abs(x) > 1e-9 || Math.abs(z) > 1e-9) return false;
@@ -21,7 +30,7 @@ export function rollerPaintHalfWidth(paint, speed, scale = 1, hz = 60) {
   return min + (max - min) * t;
 }
 export function installRollerContactPaint(api, emitStroke) {
-  context = { Hit: api.Hit };
+  context = { Hit: api.Hit, G: api.G };
   const finish = api.Actor.prototype._finishFrame;
   api.Actor.prototype._finishFrame = function (dt) {
     const result = arguments.length===1?finish.call(this,dt):finish.apply(this,arguments),
@@ -65,6 +74,8 @@ export function queueRollerContactPaint(runner, dt, radius, depth = 1.5) {
       to: a.pos.clone(),
       point: a.pos.clone(),
       heading: a.pos.clone(),
+      groundPos: a.pos.clone(),
+      groundNormal: a.pos.clone().set(0, 1, 0),
       active: false,
       face: -1,
       contact: {
@@ -72,6 +83,7 @@ export function queueRollerContactPaint(runner, dt, radius, depth = 1.5) {
         origin: a.pos.clone(),
         down: a.pos.clone(),
         hit: new context.Hit(),
+        continues: continuesRollingContact,
       },
     };
   }

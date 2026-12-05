@@ -119,7 +119,7 @@ export class NativePhysics extends Physics {
   c.groundNormal.set(0,1,0);c.wallNormal.set(0,0,0);c.groundBlock=c.wallBlock=c.ceilingBlock=-1;
  }
  _nativeContacts(pos,radius,lift,height,c,horizontal,skipGrates,iterations){
-  const w=this.world,s0=w._s0,s1=w._s1,dir=w._d,pad=radius+.002;
+  const w=this.world,s0=w._s0,s1=w._s1,dir=w._d,pad=radius+.002,startY=pos.y;
   for(let pass=0;pass<iterations;pass++){
    const sy0=pos.y+lift+radius,sy1=pos.y+Math.max(lift+radius,height-radius);
    s0.set(pos.x,sy0,pos.z);s1.set(pos.x,sy1,pos.z);
@@ -140,19 +140,38 @@ export class NativePhysics extends Physics {
     dir.subVectors(w._bests,w._bestp);
     if(dist<1e-8){dir.fromArray(w.normals,id*3);w._center.copy(s0).add(s1).multiplyScalar(.5).sub(t.a);if(dir.dot(w._center)<0)dir.negate();}else dir.multiplyScalar(1/dist);
     const depth=radius-dist+SOURCE_CONTACT_EPSILON,hl=horizontal?Math.hypot(dir.x,dir.z):0,block=this.level.blockForTriangle(id);
-    if(horizontal&&hl>.3&&dir.y>-.6){
+    let isFloorEdge=false;
+    if(horizontal&&hl>.3&&dir.y>-.6&&dir.y<WALKABLE){
+     const triN=w._normal.fromArray(w.normals,id*3);
+     w._center.copy(s0).add(s1).multiplyScalar(.5).sub(t.a);
+     if(triN.dot(w._center)<0)triN.negate();
+     const highLift=Number.isFinite(lift)&&lift>SOURCE_SEAM_STEP;
+     const lowEdge=w._bestp.y<=pos.y+SOURCE_SEAM_STEP;
+     isFloorEdge=triN.y>=WALKABLE&&highLift&&lowEdge;
+    }
+    if(horizontal&&hl>.3&&dir.y>-.6&&dir.y<WALKABLE&&!isFloorEdge){
      const push=depth/hl<.45?depth/hl:.45;dir.set(dir.x/hl,0,dir.z/hl);
      s0.addScaledVector(dir,push);s1.addScaledVector(dir,push);pos.addScaledVector(dir,push);
      c.wall=true;c.wallNormal.copy(dir);c.wallBlock=block;
+     moved=true;
     }else{
-     s0.addScaledVector(dir,depth);s1.addScaledVector(dir,depth);pos.addScaledVector(dir,depth);
+     if(horizontal&&skipGrates&&dir.y<=-.6&&Number.isFinite(startY)){
+      const minY=startY-SOURCE_CONTACT_EPSILON;
+      let dy=dir.y*depth;
+      if(pos.y+dy<minY)dy=Math.min(0,minY-pos.y);
+      const dx=dir.x*depth,dz=dir.z*depth;
+      s0.x+=dx;s0.y+=dy;s0.z+=dz;s1.x+=dx;s1.y+=dy;s1.z+=dz;pos.x+=dx;pos.y+=dy;pos.z+=dz;
+      if(dx||dy||dz)moved=true;
+     }else{
+      s0.addScaledVector(dir,depth);s1.addScaledVector(dir,depth);pos.addScaledVector(dir,depth);
+      moved=true;
+     }
      if(dir.y>.6){c.ground=true;c.groundNormal.copy(dir);c.groundBlock=block;}
      else if(dir.y<-.6){c.ceiling=true;c.ceilingBlock=block;}
-     else if(dir.y>-.6&&dir.y<.6){c.wall=true;c.wallNormal.copy(dir);c.wallBlock=block;}
+     else if(!isFloorEdge&&dir.y>-.6&&dir.y<.6){c.wall=true;c.wallNormal.copy(dir);c.wallBlock=block;}
     }
     x0=(s0.x<s1.x?s0.x:s1.x)-pad;y0=(s0.y<s1.y?s0.y:s1.y)-pad;z0=(s0.z<s1.z?s0.z:s1.z)-pad;
     x1=(s0.x>s1.x?s0.x:s1.x)+pad;y1=(s0.y>s1.y?s0.y:s1.y)+pad;z1=(s0.z>s1.z?s0.z:s1.z)+pad;
-    moved=true;
    }
    if(!moved)break;
   }
@@ -219,11 +238,31 @@ export class NativePhysics extends Physics {
   if(!support.hit)return false;
   raised.copy(pos).setY(support.y);
   if(!this.dynamic.bodyFits(raised,radius,lift,height,skipGrates))return false;
-  // A seam/bevel lift of a few millimetres that still fits within the public
-  // .01 contract keeps the foot grounded. Rejecting it at the 0.1 mm contact
-  // epsilon dropped the player into air control on flat source floor.
-  if(!this._sourceBodyFits(raised,radius,lift,height,skipGrates,SOURCE_CONTACT_EPSILON)&&
-    !(support.y-pos.y<=SOURCE_SEAM_STEP&&this._sourceBodyFits(raised,radius,lift,height,skipGrates,.01)))return false;
+  if(!this._sourceBodyFits(raised,radius,lift,height,skipGrates,SOURCE_CONTACT_EPSILON)){
+   const retry=this._sourceFootRetry||(this._sourceFootRetry=new THREE.Vector3());
+   const retrySupport=this._sourceFootGround2||(this._sourceFootGround2=new GroundHit());
+   retry.copy(raised);
+   fresh.wall=fresh.ground=fresh.ceiling=false;fresh.wallBlock=fresh.groundBlock=fresh.ceilingBlock=-1;
+   fresh.wallNormal.set(0,0,0);fresh.groundNormal.set(0,1,0);
+   this.collideBody(retry,radius,lift,height,fresh,true,skipGrates);
+   if(fresh.wall){c.wall=true;c.wallNormal.copy(fresh.wallNormal);c.wallBlock=fresh.wallBlock;}
+   if(fresh.ground){c.ground=true;c.groundNormal.copy(fresh.groundNormal);c.groundBlock=fresh.groundBlock;}
+   if(fresh.ceiling){c.ceiling=true;c.ceilingBlock=fresh.ceilingBlock;}
+   this.groundProbe(retry.x,retry.y,retry.z,up,down,foot,retrySupport,skipGrates);
+   if(retrySupport.hit){
+    retry.y=retrySupport.y;
+    if(this.dynamic.bodyFits(retry,radius,lift,height,skipGrates)&&this._sourceBodyFits(retry,radius,lift,height,skipGrates,SOURCE_CONTACT_EPSILON)){
+     ground.hit=retrySupport.hit;ground.y=retrySupport.y;ground.normal.copy(retrySupport.normal);
+     for(const key of FOOT_SUPPORT_KEYS)ground[key]=retrySupport[key];
+     pos.copy(retry);
+     return true;
+    }
+   }
+   // A seam/bevel lift of a few millimetres that still fits within the public
+   // .01 contract keeps the foot grounded. Rejecting it at the 0.1 mm contact
+   // epsilon dropped the player into air control on flat source floor.
+   if(!(support.y-pos.y<=SOURCE_SEAM_STEP&&this._sourceBodyFits(raised,radius,lift,height,skipGrates,.01)))return false;
+  }
   pos.y=support.y;
   return true;
  }

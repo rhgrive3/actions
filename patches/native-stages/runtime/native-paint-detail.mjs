@@ -9,23 +9,30 @@ export const NATIVE_DETAIL_SIZE = 1024;
 export const NATIVE_DETAIL_TILE = 256;
 export const NATIVE_DETAIL_PPM = 30;
 const SIDE = 8, PAD = 8, SLOTS = 16, RECORD_BUDGET = 128, VERTEX_LIMIT = 32766, MAX_PAGE_RECORDS = 512;
+// Wetness falls by 40/255 per second (matches PaintSystem DRY_SECONDS).
+const DRY_SECONDS = 255 / 40 + 0.1;
 // Metres of selection hysteresis for resident pages: half a page, so motion
 // inside one page's width cannot change which pages hold the 16 slots.
 const RESIDENT_HOLD = SIDE / 2;
+const VIEW_FORWARD_BIAS = 5.0;
 const GUARD = PAD / NATIVE_DETAIL_PPM;
 const floorSurface = f => f?.triangles && f.turf;
 
 // Detail pages belong to a static plane group, and every ink-overlay vertex
 // carries its group id (nativeDetailPlane). The shader uses a page only when
 // the ids match. Source charts split one physical floor by object and tile,
-// with chart u axes and plane offsets that differ by a few millimetres. The
-// former per-chart key plus a 6 mm shader distance test let a fragment sample
-// another chart's page, which never received this chart's ink, so painted
-// floor looked unpainted wherever the camera made that page resident.
-// Groups join floor charts whose normals agree (dot > PLANE_COS, the former
-// shader test) and whose plane offsets lie within PLANE_GAP (above the 2.4 mm
-// source chart plane error), transitively, in source face order.
-const PLANE_GAP = 0.003, PLANE_COS = 0.9999;
+// with chart u axes and plane offsets that differ by a few millimetres.
+// Pass 1 joins coplanar floor charts whose normals agree (dot > PLANE_COS) and
+// whose plane offsets lie within PLANE_GAP, while bounding each cluster's total
+// offset span to PLANE_SPAN (preventing transitive chain drift across steps).
+// Pass 2 joins vertex-sharing smooth curved-slope turf charts (0.7 < n.y <= 0.995,
+// dot > SLOPE_COS) onto a horizontal (X, Z) projection basis so curved ramps do
+// not fragment into hundreds of single-triangle groups.
+const PLANE_GAP = 0.003, PLANE_SPAN = 0.005, PLANE_COS = 0.9999;
+const SLOPE_MIN_NY = 0.7, SLOPE_MAX_NY = 0.995, SLOPE_COS = 0.94;
+const HORIZ_U = Object.freeze(new THREE.Vector3(1, 0, 0));
+const HORIZ_V = Object.freeze(new THREE.Vector3(0, 0, -1));
+const HORIZ_N = Object.freeze(new THREE.Vector3(0, 1, 0));
 const detailPlaneCache = new WeakMap();
 /** Map face -> {id,key,n,u,v,d}; ids start at 1 (0 = no detail page). */
 export function nativeDetailPlanes(level) {
@@ -40,10 +47,49 @@ export function nativeDetailPlanes(level) {
     if (!Number.isFinite(d) || !Number.isFinite(f.n.x + f.n.y + f.n.z)) continue;
     items.push({ f, d });
   }
-  const parent = Int32Array.from(items, (_, i) => i);
+  const nItems = items.length;
+  const parent = Int32Array.from({ length: nItems }, (_, i) => i);
+  const minD = new Float64Array(nItems), maxD = new Float64Array(nItems);
+  for (let i = 0; i < nItems; i++) minD[i] = maxD[i] = items[i].d;
   const find = i => { while (parent[i] !== i) { parent[i] = parent[parent[i]]; i = parent[i]; } return i; };
-  // Every pair within PLANE_GAP in offset is visited once through the d-sorted window.
-  const order = Uint32Array.from(items, (_, i) => i).sort((a, b) => items[a].d - items[b].d || a - b);
+  const mergeBounded = (i, j, maxSpan) => {
+    const a = find(i), c = find(j);
+    if (a === c) return;
+    const na = items[a].f.n, nc = items[c].f.n;
+    if (na.x * nc.x + na.y * nc.y + na.z * nc.z <= PLANE_COS) return;
+    const lo = Math.min(minD[a], minD[c]), hi = Math.max(maxD[a], maxD[c]);
+    if (maxSpan !== Infinity && hi - lo > maxSpan) return;
+    const root = Math.min(a, c), child = Math.max(a, c);
+    parent[child] = root;
+    minD[root] = lo; maxD[root] = hi;
+  };
+  // Pass 1A: same 8m-cell coincident charts (< 2 mm) stay unified without remote bridging.
+  const localCells = new Map();
+  for (let i = 0; i < nItems; i++) {
+    const b = items[i].f.bounds;
+    if (!b) continue;
+    const x0 = Math.floor(b[0][0] / SIDE), x1 = Math.floor(b[1][0] / SIDE);
+    const z0 = Math.floor(b[0][2] / SIDE), z1 = Math.floor(b[1][2] / SIDE);
+    for (let x = x0; x <= x1; x++) for (let z = z0; z <= z1; z++) {
+      const ck = x + ',' + z;
+      let list = localCells.get(ck);
+      if (!list) localCells.set(ck, list = []);
+      list.push(i);
+    }
+  }
+  for (const list of localCells.values()) {
+    for (let m = 0; m < list.length; m++) {
+      const i = list[m], { f, d } = items[i];
+      for (let q = m + 1; q < list.length; q++) {
+        const j = list[q], g = items[j].f;
+        if (Math.abs(items[j].d - d) < 0.002 && f.n.x * g.n.x + f.n.y * g.n.y + f.n.z * g.n.z > PLANE_COS) {
+          mergeBounded(i, j, Infinity);
+        }
+      }
+    }
+  }
+  // Pass 1B: coplanar floor grouping with bounded cluster span (anti-drift across distant areas).
+  const order = Uint32Array.from({ length: nItems }, (_, i) => i).sort((a, b) => items[a].d - items[b].d || a - b);
   for (let at = 0; at < order.length; at++) {
     const i = order[at], { f, d } = items[i];
     for (let next = at + 1; next < order.length; next++) {
@@ -51,17 +97,97 @@ export function nativeDetailPlanes(level) {
       if (items[j].d - d >= PLANE_GAP) break;
       const g = items[j].f;
       if (f.n.x * g.n.x + f.n.y * g.n.y + f.n.z * g.n.z > PLANE_COS) {
-        const a = find(i), c = find(j);
-        if (a !== c) parent[Math.max(a, c)] = Math.min(a, c);
+        mergeBounded(i, j, PLANE_SPAN);
+      }
+    }
+  }
+  // Pass 2: merge vertex-sharing smooth curved-slope turf charts onto horizontal basis.
+  const slopeMerged = new Uint8Array(nItems);
+  const T = level?.data?.triangles;
+  if (T && T.length >= 9) {
+    const vertMap = new Map();
+    for (let i = 0; i < nItems; i++) {
+      const f = items[i].f;
+      if (!(f.n.y > SLOPE_MIN_NY && f.n.y <= SLOPE_MAX_NY)) continue;
+      const tris = f.triangles;
+      for (let t = 0; t < tris.length; t++) {
+        const o = tris[t] * 9;
+        for (let k = 0; k < 3; k++) {
+          const p = o + k * 3;
+          const vk = Math.round(T[p] * 1000) + ',' + Math.round(T[p + 1] * 1000) + ',' + Math.round(T[p + 2] * 1000);
+          let list = vertMap.get(vk);
+          if (!list) { vertMap.set(vk, [i]); continue; }
+          if (list[list.length - 1] !== i) list.push(i);
+        }
+      }
+    }
+    for (const list of vertMap.values()) {
+      if (list.length < 2) continue;
+      for (let m = 0; m < list.length; m++) {
+        const i = list[m], ni = items[i].f.n;
+        for (let q = m + 1; q < list.length; q++) {
+          const j = list[q], nj = items[j].f.n;
+          if (ni.x * nj.x + ni.y * nj.y + ni.z * nj.z > SLOPE_COS) {
+            const a = find(i), c = find(j);
+            if (a !== c) {
+              const root = Math.min(a, c), child = Math.max(a, c);
+              parent[child] = root;
+              slopeMerged[root] = 1;
+            }
+          }
+        }
+      }
+    }
+    // Also merge spatially adjacent curved-slope facets across object/UV seams.
+    const slopeCells = new Map(), pad = 0.75, cellSz = 2.0;
+    for (let i = 0; i < nItems; i++) {
+      const f = items[i].f;
+      if (!(f.n.y > SLOPE_MIN_NY && f.n.y <= SLOPE_MAX_NY) || !f.bounds) continue;
+      const b = f.bounds;
+      const x0 = Math.floor((b[0][0] - pad) / cellSz), x1 = Math.floor((b[1][0] + pad) / cellSz);
+      const y0 = Math.floor((b[0][1] - pad) / cellSz), y1 = Math.floor((b[1][1] + pad) / cellSz);
+      const z0 = Math.floor((b[0][2] - pad) / cellSz), z1 = Math.floor((b[1][2] + pad) / cellSz);
+      for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) for (let z = z0; z <= z1; z++) {
+        const sk = x + ',' + y + ',' + z;
+        let list = slopeCells.get(sk);
+        if (!list) slopeCells.set(sk, list = []);
+        list.push(i);
+      }
+    }
+    for (const list of slopeCells.values()) {
+      if (list.length < 2) continue;
+      for (let m = 0; m < list.length; m++) {
+        const i = list[m], fi = items[i].f, bi = fi.bounds, ni = fi.n;
+        for (let q = m + 1; q < list.length; q++) {
+          const j = list[q], fj = items[j].f, bj = fj.bounds, nj = fj.n;
+          if (ni.x * nj.x + ni.y * nj.y + ni.z * nj.z <= SLOPE_COS) continue;
+          if (bi[1][0] + pad < bj[0][0] || bj[1][0] + pad < bi[0][0] ||
+              bi[1][1] + pad < bj[0][1] || bj[1][1] + pad < bi[0][1] ||
+              bi[1][2] + pad < bj[0][2] || bj[1][2] + pad < bi[0][2]) continue;
+          const a = find(i), c = find(j);
+          if (a !== c) {
+            const root = Math.min(a, c), child = Math.max(a, c);
+            parent[child] = root;
+            slopeMerged[root] = 1;
+          }
+        }
       }
     }
   }
   // The earliest source face of each group fixes its id and page basis.
   const byFace = new Map(), planes = new Map();
-  for (let i = 0; i < items.length; i++) {
+  for (let i = 0; i < nItems; i++) {
     const root = find(i);
     let plane = planes.get(root);
-    if (!plane) { const { f, d } = items[root]; plane = { id: planes.size + 1, key: 'p' + (planes.size + 1), u: f.u, v: f.v, n: f.n, d }; planes.set(root, plane); }
+    if (!plane) {
+      const { f, d } = items[root];
+      if (slopeMerged[root]) {
+        plane = { id: planes.size + 1, key: 'p' + (planes.size + 1), u: HORIZ_U, v: HORIZ_V, n: HORIZ_N, d: f.origin.y };
+      } else {
+        plane = { id: planes.size + 1, key: 'p' + (planes.size + 1), u: f.u, v: f.v, n: f.n, d };
+      }
+      planes.set(root, plane);
+    }
     byFace.set(items[i].f, plane);
   }
   detailPlaneCache.set(level, { faces, count: faces.length, byFace });
@@ -131,20 +257,24 @@ export class NativePaintDetail {
     this.planes = new Map(); this.planeByFace = new WeakMap();
     this.slots = Array(SLOTS).fill(null); this.dirtySelection = true;
     this.focus = new THREE.Vector3(); this.selectionKey = '';
+    this._viewTarget = new THREE.Vector3(); this._viewDir = new THREE.Vector3();
+    this._dryAcc = 0; this._lastClock = paint.clock || 0;
     this.uniforms = {
       uNativeDetailPaint: { value: null },
       uNativeDetailPages: { value: Array.from({ length: SLOTS }, () => new THREE.Vector4()) },
       uNativeDetailU: { value: Array.from({ length: SLOTS }, () => new THREE.Vector4()) },
       uNativeDetailV: { value: Array.from({ length: SLOTS }, () => new THREE.Vector4()) },
+      uNativeDetailOverflow: { value: new Float32Array(SLOTS) },
       uNativeDetailCount: { value: 0 },
       uNativeBaseSize: { value: paint.size }, uNativeBasePpm: { value: paint.ppm },
     };
     this.enabled = true;
     this.emit = paint._emitGrowth;
     const detail = this, release = paint._releaseSplatGrowth, clear = paint.clear, dispose = paint.dispose, flush = paint.flush;
-    paint._emitGrowth = function(g, tn, dT, dripOnly, bodyOnly) {
+    paint._emitGrowth = function(g, tn, dT, dripOnly, bodyOnly = false) {
       const result = detail.emit.apply(this, arguments);
-      if (!dripOnly) detail.record(g, tn, dT);
+      if (dripOnly) detail.finalizeFloor(g, dT);
+      else detail.record(g, tn, dT, !!bodyOnly);
       return result;
     };
     paint._releaseSplatGrowth = function(g) { detail.records.delete(g); return release?.apply(this, arguments); };
@@ -157,15 +287,25 @@ export class NativePaintDetail {
     };
     this.sink = Object.create(paint);
     this._drawTriangles=this.triangles.bind(this);
-    this._savedColor=new THREE.Color();this._savedViewport=new THREE.Vector4();this._savedScissor=new THREE.Vector4();
+    this._savedColor=new THREE.Color();
     this._projectionCache=new Map();this._projectionBytes=0;
     this.target = new THREE.WebGLRenderTarget(NATIVE_DETAIL_SIZE, NATIVE_DETAIL_SIZE, {
       format: THREE.RGBAFormat, type: THREE.UnsignedByteType, minFilter: THREE.LinearFilter,
       magFilter: THREE.LinearFilter, generateMipmaps: false, depthBuffer: false, stencilBuffer: false,
     });
+    this.target.viewport.set(0, 0, NATIVE_DETAIL_SIZE, NATIVE_DETAIL_SIZE);
     this.uniforms.uNativeDetailPaint.value = this.target.texture;
     paint.renderer.initRenderTarget?.(this.target);
-    this.material = paint.mat.clone(); this.material.uniforms = paint.mat.uniforms;
+    this.material = paint.mat.clone();
+    this._detailWetU = { value: 1.0 };
+    this.material.uniforms = { ...(paint.mat.uniforms || {}), uDetailWet: this._detailWetU };
+    if (typeof this.material.fragmentShader === 'string' && this.material.fragmentShader.includes('vec4(team, 1.0,')) {
+      const fs = this.material.fragmentShader;
+      this.material.fragmentShader = (fs.includes('precision highp float;')
+        ? fs.replace('precision highp float;', 'precision highp float;\nuniform float uDetailWet;')
+        : 'uniform float uDetailWet;\n' + fs).replace('vec4(team, 1.0,', 'vec4(team, uDetailWet,');
+    }
+    this.material.side = THREE.DoubleSide;
     this.material.toneMapped = false;
     this.geometry = new THREE.BufferGeometry();
     this.arrays = {};
@@ -181,30 +321,76 @@ export class NativePaintDetail {
     this._batchSlot = -1;
     this.mesh = new THREE.Mesh(this.geometry, this.material); this.mesh.frustumCulled = false;
     this.scene = new THREE.Scene(); this.scene.add(this.mesh); this.camera = new THREE.Camera();
+    // Drying pass for wet detail slots (same ReverseSubtractEquation as PaintSystem.dryMesh).
+    this._dryU = { uDry: { value: 0 } };
+    this._dryGeo = new THREE.BufferGeometry();
+    this._dryGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0]), 3));
+    this._dryGeo.setIndex([0, 1, 2, 0, 2, 3]);
+    this._dryMat = new THREE.ShaderMaterial({
+      uniforms: this._dryU,
+      vertexShader: 'void main() { gl_Position = vec4(position.xy, 0.0, 1.0); }',
+      fragmentShader: 'precision highp float; uniform float uDry; void main() { gl_FragColor = vec4(0.0, uDry, 0.0, 0.0); }',
+      transparent: true, depthTest: false, depthWrite: false, toneMapped: false, side: THREE.DoubleSide,
+      blending: THREE.CustomBlending, blendEquation: THREE.ReverseSubtractEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor,
+      blendEquationAlpha: THREE.AddEquation, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
+    });
+    this._dryMesh = new THREE.Mesh(this._dryGeo, this._dryMat); this._dryMesh.frustumCulled = false;
+    this._dryScene = new THREE.Scene(); this._dryScene.add(this._dryMesh);
     this.vertexCount = 0;
     this.triangle = new Float64Array(20);
     this.clip = new Float64Array(28);
     this.clear();
   }
 
-  record(g, tn, dT) {
+  record(g, tn, dT, bodyOnly = false) {
     if (this.disposed || !g.entries?.length || !Number.isFinite(g.R) || g.R<=0) return;
-    let record = this.records.get(g);
+    const clock = this.paint.clock || 0;
+    let record = this.records.get(g), created = false;
     if (!record || record.g.R !== g.R || record.g.seed !== g.seed || record.g.kind !== g.kind || record.g.team !== g.team || record.entryLength !== g.entries.length) {
       // No actor, pooled growth object or mutable entry array survives here.
       const step = g.entryStride === 8 ? 8 : 7, entries = [];
       for (let i = 0; i < g.entries.length; i += step)
         if (floorSurface(g.entries[i])) entries.push(...g.entries.slice(i, i + step));
       if (!entries.length) return;
-      record = { id: ++this.serial, entryLength: g.entries.length, tn, dT, pages: [],
+      record = { id: ++this.serial, entryLength: g.entries.length, birthClock: clock,
+        hasBody: false, bodyTn: 0, hasFull: false, tn: 0, dT: 0, pages: [],
         g: { R:g.R, seed:g.seed, kind:g.kind, team:g.team, dripDur:0,
           entries, entryStride:step, entryRadius:g.entryRadius, paintOrder:0, netOrderId:0 } };
       this.records.set(g, record);
       this.sink._pushQuad = (f,u0,u1,v0,v1) => this.index(record, f, u0,u1,v0,v1);
       this.emit.call(this.sink, record.g, 3, 1, false);
+      created = true;
     }
-    record.tn = Math.max(record.tn, tn); record.dT = Math.max(record.dT, dT);
-    for (const page of record.pages) if (page.slot >= 0 && page.records.has(record.id)) page.pending.set(record.id, record);
+    let changed = created;
+    if (bodyOnly) {
+      if (!record.hasBody || tn > record.bodyTn) {
+        record.hasBody = true; record.bodyTn = Math.max(record.bodyTn, tn); changed = true;
+      }
+    } else {
+      if (!record.hasFull || tn > record.tn || dT > record.dT) {
+        record.hasFull = true; record.tn = Math.max(record.tn, tn); record.dT = Math.max(record.dT, dT); changed = true;
+      }
+    }
+    if (!changed) return;
+    record.birthClock = Math.max(record.birthClock, clock);
+    for (const page of record.pages) {
+      page.wetUntil = Math.max(page.wetUntil, clock + DRY_SECONDS);
+      if (page.slot >= 0 && page.records.has(record.id)) page.pending.set(record.id, record);
+    }
+  }
+
+  finalizeFloor(g, dT) {
+    if (this.disposed) return;
+    const record = this.records.get(g);
+    if (!record) return;
+    if (record.hasFull && record.tn >= 3 && record.dT >= dT) return;
+    const clock = this.paint.clock || 0;
+    record.hasFull = true; record.tn = 3; record.dT = Math.max(record.dT, dT);
+    record.birthClock = Math.max(record.birthClock, clock);
+    for (const page of record.pages) {
+      page.wetUntil = Math.max(page.wetUntil, clock + DRY_SECONDS);
+      if (page.slot >= 0 && page.records.has(record.id)) page.pending.set(record.id, record);
+    }
   }
 
   index(record, f, u0,u1,v0,v1) {
@@ -233,14 +419,30 @@ export class NativePaintDetail {
       let page=this.pages.get(key);
       if(!page){
         const center=new THREE.Vector3().copy(plane.n).multiplyScalar(plane.d).addScaledVector(plane.u,x*SIDE+SIDE/2).addScaledVector(plane.v,z*SIDE+SIDE/2);
-        page={key,x:x*SIDE,z:z*SIDE,plane,center,records:new Map(),pending:new Map(),slot:-1,ready:false};this.pages.set(key,page);this.dirtySelection=true;
+        page={key,x:x*SIDE,z:z*SIDE,plane,center,records:new Map(),pending:new Map(),slot:-1,ready:false,hasDroppedRecords:false,overflowed:false,replaying:false,wetUntil:-Infinity};
+        this.pages.set(key,page);this.dirtySelection=true;
       }
-      if(!page.records.has(record.id)){while(page.records.size>=MAX_PAGE_RECORDS){const oldestId=page.records.keys().next().value;page.records.delete(oldestId);page.pending.delete(oldestId);}page.records.set(record.id,record);record.pages.push(page);}
+      if(!page.records.has(record.id)){
+        while(page.records.size>=MAX_PAGE_RECORDS){
+          const oldestId=page.records.keys().next().value;
+          page.records.delete(oldestId);page.pending.delete(oldestId);
+          page.hasDroppedRecords=true;
+        }
+        page.records.set(record.id,record);record.pages.push(page);
+      }
     }
   }
 
   select() {
-    const p=this.paint.viewPos || G.camera?.position || this.focus, key=Math.floor(p.x/2)+','+Math.floor(p.y/2)+','+Math.floor(p.z/2);
+    const base=this.paint.viewPos || G.camera?.position || this.focus;
+    let p=base;
+    if (G.camera && typeof G.camera.getWorldDirection === 'function') {
+      G.camera.getWorldDirection(this._viewDir);
+      if (Number.isFinite(this._viewDir.x + this._viewDir.y + this._viewDir.z)) {
+        p = this._viewTarget.copy(base).addScaledVector(this._viewDir, VIEW_FORWARD_BIAS);
+      }
+    }
+    const key=Math.floor(p.x/2)+','+Math.floor(p.y/2)+','+Math.floor(p.z/2);
     if(!this.dirtySelection && key===this.selectionKey)return;
     this.dirtySelection=false;this.selectionKey=key;
     const pages=[...this.pages.values()],score=new Map();
@@ -252,24 +454,27 @@ export class NativePaintDetail {
     pages.sort((a,b)=>score.get(a)-score.get(b));
     const selected=new Set(pages.slice(0,SLOTS));
     for(let i=0;i<SLOTS;i++)if(this.slots[i]&&!selected.has(this.slots[i])){
-      const old=this.slots[i];old.slot=-1;old.ready=false;old.pending.clear();this.slots[i]=null;
+      const old=this.slots[i];old.slot=-1;old.ready=false;old.replaying=false;old.pending.clear();this.slots[i]=null;
     }
     for(const page of selected)if(page.slot<0){
       const slot=this.slots.indexOf(null);page.slot=slot;page.ready=false;page.needsClear=true;
+      page.overflowed=!!page.hasDroppedRecords;page.replaying=true;
       page.pending=new Map(page.records);this.slots[slot]=page;
     }
   }
 
   _publishPage(i) {
     const page=this.slots[i],uniform=this.uniforms.uNativeDetailPages.value[i];
-    if(page&&!page.pending.size&&!page.needsClear)page.ready=true;
+    if(page&&!page.pending.size&&!page.needsClear){page.ready=true;page.replaying=false;}
     if(page?.ready){
       const {n,u,v,id}=page.plane;uniform.set(n.x,n.y,n.z,id);
       this.uniforms.uNativeDetailU.value[i].set(u.x,u.y,u.z,page.x);
       this.uniforms.uNativeDetailV.value[i].set(v.x,v.y,v.z,page.z);
+      this.uniforms.uNativeDetailOverflow.value[i]=page.overflowed?1:0;
       return true;
     }
     uniform.set(0,0,0,0);
+    this.uniforms.uNativeDetailOverflow.value[i]=0;
     return false;
   }
 
@@ -292,8 +497,9 @@ export class NativePaintDetail {
       const count = this._slotCounts[i], needsClear = this._slotClear[i];
       if (!needsClear && !count) continue;
       const x = (i % 4) * NATIVE_DETAIL_TILE, y = Math.floor(i / 4) * NATIVE_DETAIL_TILE;
-      renderer.setScissor(x, y, NATIVE_DETAIL_TILE, NATIVE_DETAIL_TILE);
-      renderer.setScissorTest(true);
+      this.target.scissor.set(x, y, NATIVE_DETAIL_TILE, NATIVE_DETAIL_TILE);
+      this.target.scissorTest = true;
+      renderer.setRenderTarget(this.target);
       if (needsClear) { renderer.clear(true, false, false); this._slotClear[i] = 0; }
       if (count > 0) {
         this.geometry.setDrawRange(this._slotStarts[i], count);
@@ -304,17 +510,58 @@ export class NativePaintDetail {
     this.vertexCount = 0;
   }
 
+  _flushActiveSlot(renderer, slot) {
+    this._slotCounts[slot] = this.vertexCount - this._slotStarts[slot];
+    this._flushBatch(renderer, slot);
+    this._slotStarts[slot] = 0;
+  }
+
+  _emitRecord(record) {
+    const hasFull = record.hasFull ?? true;
+    if (hasFull && record.tn >= 1.75) {
+      this.emit.call(this.sink, record.g, record.tn, record.dT, false, false);
+      return;
+    }
+    if (record.hasBody && (!hasFull || record.bodyTn > record.tn)) {
+      this.emit.call(this.sink, record.g, record.bodyTn, 0, false, true);
+    }
+    if (hasFull) {
+      this.emit.call(this.sink, record.g, record.tn, record.dT, false, false);
+    }
+  }
+
   flush() {
     if(this.disposed || globalThis.document?.hidden)return;
     this.uniforms.uNativeBaseSize.value=this.paint.size;this.uniforms.uNativeBasePpm.value=this.paint.ppm;
     if(!this.enabled){
       for(const value of this.uniforms.uNativeDetailPages.value)value.set(0,0,0,0);
+      this.uniforms.uNativeDetailOverflow.value.fill(0);
       this.uniforms.uNativeDetailCount.value=0;
       return;
     }
     this.select();
-    let hasWork=false;
-    for(const page of this.slots)if(page&&(page.needsClear||page.pending.size)){hasWork=true;break;}
+    const clock = this.paint.clock || 0;
+    const dt = Math.max(0, clock - this._lastClock);
+    this._lastClock = clock;
+    let hasWork=false, hasWetReady=false;
+    for(const page of this.slots){
+      if(!page)continue;
+      if(page.needsClear||page.pending.size)hasWork=true;
+      if(page.ready&&!page.needsClear&&page.wetUntil>clock)hasWetReady=true;
+    }
+    let dryStep = 0;
+    if (hasWetReady) {
+      this._dryAcc += Math.min(dt, 1);
+      const n = Math.floor(this._dryAcc * 40);
+      if (n >= 2) {
+        const k = Math.min(n, 12);
+        this._dryAcc -= k / 40;
+        dryStep = k / 255;
+        hasWork = true;
+      }
+    } else {
+      this._dryAcc = 0;
+    }
     // Uniforms must still follow selection/enable changes while idle, but no
     // target, viewport, clear colour or scissor state needs a round trip.
     if(!hasWork){
@@ -325,27 +572,55 @@ export class NativePaintDetail {
     }
     const renderer=this.paint.renderer, previous=renderer.getRenderTarget(),
       face=renderer.getActiveCubeFace?.()||0,mip=renderer.getActiveMipmapLevel?.()||0,
-      auto=renderer.autoClear, color=renderer.getClearColor(this._savedColor),alpha=renderer.getClearAlpha();
-    const viewport=renderer.getViewport(this._savedViewport),scissor=renderer.getScissor(this._savedScissor),scissorTest=renderer.getScissorTest();
+      auto=renderer.autoClear, color=renderer.getClearColor(this._savedColor),alpha=renderer.getClearAlpha(),
+      scissorTest=renderer.getScissorTest?.();
     let budget=RECORD_BUDGET;
     try{
-      renderer.autoClear=false;renderer.setClearColor(0,0);renderer.setRenderTarget(this.target);
+      renderer.autoClear=false;renderer.setClearColor(0,0);
+      this.target.viewport.set(0,0,NATIVE_DETAIL_SIZE,NATIVE_DETAIL_SIZE);
       this.sink._pushQuad=this._drawTriangles;
+      // Step A: dry existing wet ready slots before clearing or drawing new ink.
+      if(dryStep>0){
+        this._dryU.uDry.value=dryStep;
+        for(let i=0;i<SLOTS;i++){
+          const page=this.slots[i];
+          if(!page||!page.ready||page.needsClear||!(page.wetUntil>clock))continue;
+          const x=(i%4)*NATIVE_DETAIL_TILE,y=Math.floor(i/4)*NATIVE_DETAIL_TILE;
+          this.target.scissor.set(x,y,NATIVE_DETAIL_TILE,NATIVE_DETAIL_TILE);
+          this.target.scissorTest=true;
+          renderer.setRenderTarget(this.target);
+          renderer.render(this._dryScene,this.camera);
+        }
+      }
+      // Step B: batch dirty slots with a single-uDetailWet invariant per flush.
       this.vertexCount=0;this._slotClear.fill(0);this._slotCounts.fill(0);
+      this._detailWetU.value=1.0;
       let activeCount=0;
       for(let i=0;i<SLOTS;i++){
         const page=this.slots[i];
         if(page&&(page.needsClear||(page.pending.size&&budget>0))){
-          if(page.needsClear){this._slotClear[i]=1;page.needsClear=false;}
+          if(page.needsClear){this._slotClear[i]=1;page.needsClear=false;page.wetUntil=-Infinity;}
           this.drawing=page;
           this._batchSlot=i;
           this._slotStarts[i]=this.vertexCount;
-          for(const [id,record]of page.pending){
+          for(const [id,record] of page.pending){
             if(budget<=0)break;
-            this.emit.call(this.sink,record.g,record.tn,record.dT,false);
+            const wet = page.replaying && Number.isFinite(record.birthClock)
+              ? Math.round(Math.max(0, Math.min(1, 1 - (clock - record.birthClock) * 40 / 255)) * 16) / 16
+              : 1.0;
+            if(wet !== this._detailWetU.value){
+              this._flushActiveSlot(renderer,i);
+              this._detailWetU.value = wet;
+            }
+            if(wet > 0)page.wetUntil = Math.max(page.wetUntil, (Number.isFinite(record.birthClock) ? record.birthClock : clock) + DRY_SECONDS);
+            this._emitRecord(record);
             page.pending.delete(id);budget--;
           }
           this._slotCounts[i]=this.vertexCount-this._slotStarts[i];
+          if(this._detailWetU.value !== 1.0){
+            this._flushBatch(renderer,i);
+            this._detailWetU.value = 1.0;
+          }
           this._batchSlot=-1;
         }
         if(this._publishPage(i))activeCount=i+1;
@@ -353,8 +628,14 @@ export class NativePaintDetail {
       this.uniforms.uNativeDetailCount.value=activeCount;
       this._flushBatch(renderer);
     }finally{
-      this._batchSlot=-1;this.drawing=null;renderer.setRenderTarget(previous,face,mip);renderer.setViewport(viewport);
-      renderer.setScissor(scissor);renderer.setScissorTest(scissorTest);renderer.setClearColor(color,alpha);renderer.autoClear=auto;
+      this._batchSlot=-1;
+      this.drawing=null;
+      this._detailWetU.value=1.0;
+      this.target.scissorTest=false;
+      renderer.setRenderTarget(previous,face,mip);
+      if(scissorTest!==undefined&&renderer.getScissorTest?.()!==scissorTest)renderer.setScissorTest(scissorTest);
+      renderer.setClearColor(color,alpha);
+      renderer.autoClear=auto;
     }
   }
 
@@ -397,13 +678,8 @@ export class NativePaintDetail {
       const n=inside?3:poly;
       if(n<3)continue;
       if(this.vertexCount+(n-2)*3>VERTEX_LIMIT){
-        if(this._batchSlot>=0){
-          this._slotCounts[this._batchSlot]=this.vertexCount-this._slotStarts[this._batchSlot];
-          this._flushBatch(this.paint.renderer,this._batchSlot);
-          this._slotStarts[this._batchSlot]=0;
-        }else{
-          this.draw();
-        }
+        if(this._batchSlot>=0)this._flushActiveSlot(this.paint.renderer,this._batchSlot);
+        else this.draw();
       }
       const src=inside?points:this.clip,start=inside?base:0;
       // Fan triangulation of the (convex) clipped polygon; a whole triangle is n=3.
@@ -432,23 +708,49 @@ export class NativePaintDetail {
     this.pages.clear();this.records=new WeakMap();this.slots.fill(null);this.dirtySelection=true;this.serial=0;
     this.planes.clear();this.planeByFace=new WeakMap();
     this._projectionCache.clear();this._projectionBytes=0;
+    this._dryAcc=0;this._lastClock=this.paint.clock||0;
     this.uniforms.uNativeDetailCount.value=0;
     for(const value of this.uniforms.uNativeDetailPages.value)value.set(0,0,0,0);
+    this.uniforms.uNativeDetailOverflow.value.fill(0);
   }
 
   dispose() {
     if(this.disposed)return;this.disposed=true;this.clear();this.restore();
-    this.target.dispose();this.geometry.dispose();this.material.dispose();this.paint.nativeDetail=null;
+    this.target.dispose();this.geometry.dispose();this.material.dispose();
+    this._dryGeo.dispose();this._dryMat.dispose();
+    this.paint.nativeDetail=null;
   }
 
   decorate(fragment, stencil=false) {
-    if(stencil)return fragment+NATIVE_DETAIL_GLSL+'\nvoid main(){iwPrepareNativePaint();if(iwPaintSample(iwPaintUv).a<0.015)discard;gl_FragColor=vec4(0.0);}';
+    if(stencil)return '#define IW_NATIVE_DETAIL_STENCIL\n'+fragment+NATIVE_DETAIL_GLSL+'\nvoid main(){iwPrepareNativePaint();if(iwPaintSample(iwPaintUv).a<0.015)discard;gl_FragColor=vec4(0.0);}';
     fragment=fragment.replace(/\bvPaintUv\b/g,'iwPaintUv').replace('varying vec2 iwPaintUv;','varying vec2 vPaintUv;')
       .replace(/\buAtlasSize\b/g,'iwPaintSize').replace('uniform float iwPaintSize;','uniform float uAtlasSize;')
       .replace(/\buTexel\b/g,'iwPaintTexel').replace('uniform float iwPaintTexel;','uniform float uTexel;')
       .replace(/\buPpm\b/g,'iwPaintPpm').replace('uniform float iwPaintPpm;','uniform float uPpm;')
       .replaceAll('textureGrad(uPaint,','iwPaintGrad(').replaceAll('textureLod(uPaint,','iwPaintLod(').replaceAll('texture2D(uPaint,','iwPaintSample(')
-      .replace('vec2 pdx = dFdx(iwPaintUv), pdy = dFdy(iwPaintUv);','vec2 pdx = iwPaintDx, pdy = iwPaintDy;');
+      .replace('vec2 pdx = dFdx(iwPaintUv), pdy = dFdy(iwPaintUv);','vec2 pdx = iwPaintDx, pdy = iwPaintDy;')
+      .replace('float near = 1.0 - smoothstep(0.9, 2.4, texFoot);','float near = 1.0 - smoothstep(0.9, 2.4, texFoot);\n    iwNearActive = near > 0.0;')
+      .replace(
+        '      vec2 du = vec2(1.5 / iwPaintSize, 0.0), dv = vec2(0.0, 1.5 / iwPaintSize);\n' +
+        '      vec4 t0 = iwPaintLod(iwPaintUv + du, 1.0), t1 = iwPaintLod(iwPaintUv - du, 1.0);\n' +
+        '      vec4 t2 = iwPaintLod(iwPaintUv + dv, 1.0), t3 = iwPaintLod(iwPaintUv - dv, 1.0);\n' +
+        '      gTn = vec2(t0.b / max(t0.a, 1e-3) - t1.b / max(t1.a, 1e-3),\n' +
+        '                 t2.b / max(t2.a, 1e-3) - t3.b / max(t3.a, 1e-3)) * (near / 3.0);',
+        '      if (iwHasCorners) {\n' +
+        '        vec4 t0 = 0.5 * (iwC10 + iwC11), t1 = 0.5 * (iwC00 + iwC01);\n' +
+        '        vec4 t2 = 0.5 * (iwC01 + iwC11), t3 = 0.5 * (iwC00 + iwC10);\n' +
+        '        gTn = vec2(t0.b / max(t0.a, 1e-3) - t1.b / max(t1.a, 1e-3),\n' +
+        '                   t2.b / max(t2.a, 1e-3) - t3.b / max(t3.a, 1e-3)) * (near * 0.86 / 3.0);\n' +
+        '      } else {\n' +
+        '        vec2 du = vec2(1.5 / iwPaintSize, 0.0), dv = vec2(0.0, 1.5 / iwPaintSize);\n' +
+        '        vec4 t0 = iwPaintLod(iwPaintUv + du, 1.0), t1 = iwPaintLod(iwPaintUv - du, 1.0);\n' +
+        '        vec4 t2 = iwPaintLod(iwPaintUv + dv, 1.0), t3 = iwPaintLod(iwPaintUv - dv, 1.0);\n' +
+        '        gTn = vec2(t0.b / max(t0.a, 1e-3) - t1.b / max(t1.a, 1e-3),\n' +
+        '                   t2.b / max(t2.a, 1e-3) - t3.b / max(t3.a, 1e-3)) * (near / 3.0);\n' +
+        '      }'
+      )
+      .replace('vec3 team = mix(uTeamA, uTeamB, tm);','if (iwDetailActive) gInkD = iwPlaneToFace * gInkD;\n    vec3 team = mix(uTeamA, uTeamB, tm);')
+      .replace('vec2 outN = -gradA / max(length(gradA), 1e-4);','vec2 outN = -(iwDetailActive ? (iwPlaneToFace * gradA) : gradA) / max(length(gradA), 1e-4);');
     fragment=fragment.replace('uniform float uInkClock;',NATIVE_DETAIL_GLSL+'\nuniform float uInkClock;');
     return fragment.replace('void main() {','void main() {\n iwPrepareNativePaint();');
   }
@@ -458,18 +760,22 @@ const NATIVE_DETAIL_GLSL=`
 uniform sampler2D uNativeDetailPaint;
 uniform vec4 uNativeDetailPages[16];
 uniform vec4 uNativeDetailU[16],uNativeDetailV[16];
+uniform float uNativeDetailOverflow[16];
 uniform int uNativeDetailCount;
 uniform float uNativeBaseSize,uNativeBasePpm;
 varying float vNativeDetailPlane;
 vec2 iwPaintUv,iwPaintDx,iwPaintDy;
-float iwPaintSize,iwPaintTexel,iwPaintPpm;
-bool iwDetailActive=false;
+float iwPaintSize,iwPaintTexel,iwPaintPpm,iwDetailOverflow=0.0;
+bool iwDetailActive=false,iwNearActive=false,iwHasCorners=false;
+mat2 iwPlaneToFace=mat2(1.0);
+vec4 iwC00,iwC10,iwC01,iwC11;
 void iwPrepareNativePaint(){
+ iwDetailActive=false;iwDetailOverflow=0.0;iwNearActive=false;iwHasCorners=false;iwPlaneToFace=mat2(1.0);
  iwPaintUv=vPaintUv;iwPaintSize=uNativeBaseSize;iwPaintTexel=1.0/uNativeBaseSize;iwPaintPpm=uNativeBasePpm;
  vec2 baseDx=dFdx(vPaintUv),baseDy=dFdy(vPaintUv);
  vec3 worldDx=dFdx(vWPos),worldDy=dFdy(vWPos);
  iwPaintDx=baseDx;iwPaintDy=baseDy;
- bool found=false;vec2 bestPoint=vec2(0.0),bestSlot=vec2(0.0);vec3 bestU=vec3(0.0),bestV=vec3(0.0);
+ bool found=false;float bestOverflow=0.0;vec2 bestPoint=vec2(0.0),bestSlot=vec2(0.0);vec3 bestU=vec3(0.0),bestV=vec3(0.0);
  // A page holds only its own plane group's ink: use it only for that group.
  if(vNativeDetailPlane>=0.25&&uNativeDetailCount>0){
   for(int i=0;i<16;i++){
@@ -478,44 +784,70 @@ void iwPrepareNativePaint(){
    if(page.w<0.5||abs(page.w-vNativeDetailPlane)>0.25)continue;
    vec2 p=vec2(dot(vWPos,u.xyz)-u.w,dot(vWPos,v.xyz)-v.w);
    if(p.x>=0.0&&p.x<8.0&&p.y>=0.0&&p.y<8.0){
-    found=true;bestPoint=p;bestSlot=vec2(mod(float(i),4.0),floor(float(i)/4.0))*256.0;bestU=u.xyz;bestV=v.xyz;break;
+    found=true;bestPoint=p;bestSlot=vec2(mod(float(i),4.0),floor(float(i)/4.0))*256.0;bestU=u.xyz;bestV=v.xyz;bestOverflow=uNativeDetailOverflow[i];break;
    }
   }
   if(found){
    iwPaintUv=(bestSlot+8.0+bestPoint*30.0)/1024.0;iwPaintSize=1024.0;iwPaintTexel=1.0/1024.0;iwPaintPpm=30.0;
    iwPaintDx=vec2(dot(worldDx,bestU),dot(worldDx,bestV))*30.0/1024.0;
-   iwPaintDy=vec2(dot(worldDy,bestU),dot(worldDy,bestV))*30.0/1024.0;iwDetailActive=true;
+   iwPaintDy=vec2(dot(worldDy,bestU),dot(worldDy,bestV))*30.0/1024.0;
+   iwDetailActive=true;iwDetailOverflow=bestOverflow;
+#ifndef IW_NATIVE_DETAIL_STENCIL
+   vec3 iwTf0=vFaceTan-vWNorm*dot(vFaceTan,vWNorm);
+   float iwTfL=dot(iwTf0,iwTf0);
+   vec3 iwTf=iwTfL>1e-6?iwTf0*inversesqrt(iwTfL):bestU;
+   vec3 iwBf=cross(vWNorm,iwTf);
+   iwPlaneToFace=mat2(dot(bestU,iwTf),dot(bestU,iwBf),dot(bestV,iwTf),dot(bestV,iwBf));
+#endif
   }
  }
 }
-// The fine page owns the edge, but it holds only ink replayed through its own
-// records. Ink that reached the atlas by another path (or a page whose replay
-// lost a record) left a resident page at alpha 0 over clearly inked floor, so
-// moving made painted floor look bare. Solid coarse coverage (well inside the
-// atlas edge, whose half-alpha marks the true boundary) is kept as a floor.
+// Normally the 30 ppm fine page holds every splat on the tile, so sampling it
+// directly preserves sharp team borders, per-splat tones and roller teeth
+// without coarse-atlas bleed. Only when a page evicted records past
+// MAX_PAGE_RECORDS and was later replayed (iwDetailOverflow >= 0.5) are empty
+// fine regions (fine.a < 0.02) backfilled from the coarse atlas.
 vec4 iwCombinePaint(vec4 fine,vec4 coarse){
- if(!(coarse.a>0.00001))return fine;
- float a=max(fine.a,coarse.a*smoothstep(0.55,0.9,coarse.a));
- return vec4(coarse.rgb*(a/coarse.a),a);
+ float coarseFloor=coarse.a*smoothstep(0.55,0.9,coarse.a);
+ float a=max(fine.a,coarseFloor);
+ if(!(a>0.00001))return vec4(0.0);
+ float fineValid=smoothstep(0.01,0.15,fine.a);
+ vec3 fineCh=fine.a>0.00001?fine.rgb/fine.a:vec3(0.0);
+ vec3 coarseCh=coarse.a>0.00001?coarse.rgb/coarse.a:fineCh;
+ vec3 ch=mix(coarseCh,fineCh,fineValid);
+ return vec4(ch*a,a);
 }
-vec2 iwCoarseUV(vec2 uv){return vPaintUv+(uv-iwPaintUv)*(uNativeBasePpm/30.0)*(1024.0/uNativeBaseSize);}
+vec2 iwCoarseUV(vec2 uv){return vPaintUv+(iwPlaneToFace*(uv-iwPaintUv))*((uNativeBasePpm/30.0)*(1024.0/uNativeBaseSize));}
+vec4 iwPaintSample0(vec2 uv){
+ if(!iwDetailActive)return textureLod(uPaint,uv,0.0);
+ vec4 fine=textureLod(uNativeDetailPaint,uv,0.0);
+ if(iwDetailOverflow<0.5||fine.a>=0.02)return fine;
+ return iwCombinePaint(fine,textureLod(uPaint,iwCoarseUV(uv),0.0));
+}
 vec4 iwPaintSample(vec2 uv){
  if(!iwDetailActive)return texture2D(uPaint,uv);
- vec4 coarse=texture2D(uPaint,iwCoarseUV(uv));
- if(coarse.a>=0.9999)return coarse;
- return iwCombinePaint(texture2D(uNativeDetailPaint,uv),coarse);
+ vec4 fine=texture2D(uNativeDetailPaint,uv);
+ if(iwDetailOverflow<0.5||fine.a>=0.02)return fine;
+ return iwCombinePaint(fine,texture2D(uPaint,iwCoarseUV(uv)));
 }
 vec4 iwPaintLod(vec2 uv,float lod){
- if(!iwDetailActive)return textureLod(uPaint,uv,lod);
- vec4 coarse=textureLod(uPaint,iwCoarseUV(uv),0.0);
- if(coarse.a>=0.9999)return coarse;
- return iwCombinePaint(textureLod(uNativeDetailPaint,uv,0.0),coarse);
+ if(lod<0.5)return iwPaintSample0(uv);
+ if(lod>=1.5&&iwNearActive){
+  vec2 o=vec2(1.5*iwPaintTexel);
+  iwC00=iwPaintSample0(uv-o);
+  iwC10=iwPaintSample0(uv+vec2(o.x,-o.y));
+  iwC01=iwPaintSample0(uv+vec2(-o.x,o.y));
+  iwC11=iwPaintSample0(uv+o);
+  iwHasCorners=true;
+  return 0.25*(iwC00+iwC10+iwC01+iwC11);
+ }
+ return iwPaintSample0(uv);
 }
 vec4 iwPaintGrad(vec2 uv,vec2 dx,vec2 dy){
  if(!iwDetailActive)return textureGrad(uPaint,uv,dx,dy);
+ vec4 fine=textureGrad(uNativeDetailPaint,uv,dx,dy);
+ if(iwDetailOverflow<0.5||fine.a>=0.02)return fine;
  float k=(uNativeBasePpm/30.0)*(1024.0/uNativeBaseSize);
- vec4 coarse=textureGrad(uPaint,iwCoarseUV(uv),dx*k,dy*k);
- if(coarse.a>=0.9999)return coarse;
- return iwCombinePaint(textureGrad(uNativeDetailPaint,uv,dx,dy),coarse);
+ return iwCombinePaint(fine,textureGrad(uPaint,iwCoarseUV(uv),(iwPlaneToFace*dx)*k,(iwPlaneToFace*dy)*k));
 }
 `;
