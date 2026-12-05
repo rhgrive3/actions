@@ -10,7 +10,10 @@ import {
   botScorePaintCandidate,
   botRawWeaponFamily,
   botWeaponPaintProfile,
+  botRefillPuddleMinInkFrac,
+  botApplyRefillPuddle,
 } from '../runtime/bot-turf-paint.mjs';
+import { MAIN_WEAPON_CATALOG } from '../runtime/main-weapon-catalog-data.mjs';
 import { adaptBuildSource } from '../../../scripts/inkwave-source-composition.mjs';
 import { fixture } from './source-fixture.mjs';
 import { adaptSource } from '../adapter.mjs';
@@ -737,4 +740,221 @@ test('turf paint and combat paint no-op during specialActive, superJumpState, cl
   };
   botApplyTurfPaintMechanics(strafeBrain, { match: { mode: 'turf', time: 100 } }, strafeActor, NaN, nanMove, true, 0, 0.8);
   assert.ok(Number.isFinite(nanMove.x) && Number.isFinite(nanMove.z), 'NaN dt must not poison strafe move vector');
+});
+
+test('botRefillPuddleMinInkFrac accurately resolves all 65 catalog weapons and 7 legacy weapons without unit mis-scaling', () => {
+  assert.equal(MAIN_WEAPON_CATALOG.records.length, 65);
+  const byId = new Map();
+  for (const r of MAIN_WEAPON_CATALOG.records) {
+    const fakeWeapon = {
+      id: r.id,
+      kind: 'catalog',
+      behaviorKind: r.family,
+      catalogRecord: r,
+      sourceMainActor: r.sourceActor,
+    };
+    const minInk = botRefillPuddleMinInkFrac(fakeWeapon, r.family);
+    assert.ok(Number.isFinite(minInk) && minInk >= 0.03 && minInk <= 0.22, `${r.id}: got ${minInk}`);
+    byId.set(r.id, minInk);
+  }
+  // High-cost catalog weapons reflect actual InkConsume rather than falling back to 0.03 or 0.09
+  assert.ok(Math.abs(byId.get('s3-roller-heavy') - 0.215) < 1e-6, `dynamo expected 0.215, got ${byId.get('s3-roller-heavy')}`);
+  assert.ok(Math.abs(byId.get('s3-roller-wide') - 0.095) < 1e-6);
+  assert.ok(Math.abs(byId.get('s3-brush-heavy') - 0.053) < 1e-6);
+  assert.ok(Math.abs(byId.get('s3-blaster-long') - 0.115) < 1e-6);
+  assert.ok(Math.abs(byId.get('s3-slosher-washtub') - 0.122) < 1e-6);
+  assert.ok(Math.abs(byId.get('s3-shelter-wide') - 0.115) < 1e-6);
+  assert.ok(Math.abs(byId.get('s3-stringer-explosion') - 0.075) < 1e-6);
+  assert.ok(Math.abs(byId.get('s3-saber-heavy') - 0.070) < 1e-6);
+  // Catalog splatlings never multiply full-charge inkPerShot by 5
+  const catMiniSplat = {
+    id: 's3-spinner-quick',
+    kind: 'catalog',
+    behaviorKind: 'splatling',
+    inkPerShot: 15,
+    inkMin: 4.44,
+    catalogRecord: MAIN_WEAPON_CATALOG.records.find(r => r.id === 's3-spinner-quick'),
+  };
+  assert.ok(Math.abs(botRefillPuddleMinInkFrac(catMiniSplat, 'splatling') - 0.0494) < 1e-4);
+  const catDownpour = {
+    id: 's3-spinner-downpour',
+    kind: 'catalog',
+    behaviorKind: 'splatling',
+    inkPerShot: 25,
+    inkMin: 0,
+    catalogRecord: MAIN_WEAPON_CATALOG.records.find(r => r.id === 's3-spinner-downpour'),
+  };
+  assert.ok(Math.abs(botRefillPuddleMinInkFrac(catDownpour, 'splatling') - 0.055) < 1e-4);
+
+  // Legacy 7 weapons (0..100 ink-point scale): shooter 0.95 & dualies 0.85 must NOT mis-scale to 0.22!
+  assert.equal(botRefillPuddleMinInkFrac({ kind: 'shooter', inkPerShot: 0.95 }, 'shooter'), 0.03);
+  assert.equal(botRefillPuddleMinInkFrac({ kind: 'dualies', inkPerShot: 0.85 }, 'dualies'), 0.03);
+  assert.ok(Math.abs(botRefillPuddleMinInkFrac({ kind: 'roller', flickInk: 9 }, 'roller') - 0.095) < 1e-6);
+  assert.ok(Math.abs(botRefillPuddleMinInkFrac({ kind: 'blaster', inkPerShot: 9 }, 'blaster') - 0.095) < 1e-6);
+  assert.ok(Math.abs(botRefillPuddleMinInkFrac({ kind: 'slosher', inkPerShot: 7.5 }, 'slosher') - 0.080) < 1e-6);
+  assert.ok(Math.abs(botRefillPuddleMinInkFrac({ kind: 'charger', inkFull: 18 }, 'charger') - 0.050) < 1e-6);
+  assert.ok(Math.abs(botRefillPuddleMinInkFrac({ kind: 'splatling', inkPerShot: 0.7 }, 'splatling') - 0.040) < 1e-6);
+});
+
+test('botApplyRefillPuddle prevents roller stationary-roll soft-lock via rising-edge tap and shot-cost gating', () => {
+  const makeRoller = () => ({
+    groundTeam: 0,
+    grounded: true,
+    alive: true,
+    weapon: { kind: 'roller', flickInk: 9 },
+    weaponRunner: { cooldown: 0, flick: -1 },
+    intent: { fire: false, squid: false, sub: false, special: false },
+    _prevIntent: { fire: false },
+  });
+  const brain = { t: 10, aimPitch: -0.8, _puddleT: -9, _puddleHold: 0, _pathRemaining: () => 0.4 };
+
+  // Below flick cost (6% < 9.5%): do not dry-fire, allow passive ink regen while aiming down
+  const a = makeRoller();
+  const pitchLow = botApplyRefillPuddle(brain, {}, a, 1 / 60, 'roller', 0.06, -0.1);
+  assert.equal(pitchLow, -1.0);
+  assert.equal(a.intent.fire, false);
+  assert.equal(a.intent.squid, false);
+
+  // Above flick cost & cooldown === 0 & !prevFire: emit clean 1-frame rising edge
+  botApplyRefillPuddle(brain, {}, a, 1 / 60, 'roller', 0.11, -0.1);
+  assert.equal(a.intent.fire, true);
+  assert.equal(brain._puddleT, 10);
+
+  // Next tick with _prevIntent.fire === true: drop fire so roller never enters stationary roll
+  a._prevIntent.fire = true;
+  botApplyRefillPuddle(brain, {}, a, 1 / 60, 'roller', 0.11, -0.1);
+  assert.equal(a.intent.fire, false);
+
+  // Remaining cooldown > 1e-6: do not whiff rising edge
+  a._prevIntent.fire = false;
+  a.weaponRunner.cooldown = 0.01;
+  botApplyRefillPuddle(brain, {}, a, 1 / 60, 'roller', 0.11, -0.1);
+  assert.equal(a.intent.fire, false);
+});
+
+test('botApplyRefillPuddle handles splatling 0.20s min-charge hold, charger tap-release, release-hold protection, and R-PEN rounds', () => {
+  const dt = 1 / 60;
+  // Splatling holds until 0.20s (12F > 8F ChargeFrameMinCharge) then releases cleanly
+  const splatActor = {
+    groundTeam: 0,
+    grounded: true,
+    alive: true,
+    weapon: { id: 's3-spinner-quick', kind: 'catalog', behaviorKind: 'splatling', inkMin: 4.44, catalogRecord: MAIN_WEAPON_CATALOG.records.find(r => r.id === 's3-spinner-quick') },
+    weaponRunner: { cooldown: 0, charging: true, charge: 0.10, streaming: false },
+    intent: { fire: false, squid: false, sub: false, special: false },
+    _prevIntent: { fire: true },
+  };
+  const splatBrain = { t: 5.0, aimPitch: -0.9, _puddleT: 5.0, _puddleHold: 0, _pathRemaining: () => 0.2 };
+  for (let i = 0; i < 11; i++) {
+    splatBrain.t += dt;
+    botApplyRefillPuddle(splatBrain, {}, splatActor, dt, 'splatling', 0.08, -0.1);
+    assert.equal(splatActor.intent.fire, true, `splatling must hold through frame ${i + 1}`);
+  }
+  splatBrain.t += dt;
+  botApplyRefillPuddle(splatBrain, {}, splatActor, dt, 'splatling', 0.08, -0.1);
+  assert.equal(splatActor.intent.fire, false, 'splatling releases at 0.20s (12F)');
+  assert.equal(splatBrain._puddleHold, 0);
+
+  // Charger releases immediately once charge >= 0.04 and updates _puddleT
+  const chActor = {
+    groundTeam: 0,
+    grounded: true,
+    alive: true,
+    weapon: { kind: 'charger', inkFull: 18 },
+    weaponRunner: { cooldown: 0, charging: true, charge: 0.05 },
+    intent: { fire: false, squid: false, sub: false, special: false },
+    _prevIntent: { fire: true },
+  };
+  const chBrain = { t: 12.5, aimPitch: -0.9, _puddleT: 12.4, _puddleHold: 0.02, _pathRemaining: () => 0.3 };
+  botApplyRefillPuddle(chBrain, {}, chActor, dt, 'charger', 0.02, -0.1);
+  assert.equal(chActor.intent.fire, false);
+  assert.equal(chBrain._puddleT, 12.5);
+
+  // s3ReleaseHold and catalogState.melee are protected (fire stays false)
+  chActor.weaponRunner = { cooldown: 0, charging: false, s3ReleaseHold: true };
+  botApplyRefillPuddle(chBrain, {}, chActor, dt, 'charger', 0.12, -0.1);
+  assert.equal(chActor.intent.fire, false);
+  chActor.weaponRunner = { cooldown: 0, charging: false, catalogState: { melee: true } };
+  botApplyRefillPuddle(chBrain, {}, chActor, dt, 'splatana', 0.12, -0.1);
+  assert.equal(chActor.intent.fire, false);
+
+  // R-PEN/5H loaded rounds fire via rising-edge tap even below minInk
+  const rpenActor = {
+    groundTeam: 0,
+    grounded: true,
+    alive: true,
+    weapon: { id: 's3-charger-pencil', kind: 'catalog', behaviorKind: 'charger', catalogRecord: MAIN_WEAPON_CATALOG.records.find(r => r.id === 's3-charger-pencil') },
+    weaponRunner: { cooldown: 0, charging: false, catalogState: { rounds: 3 } },
+    intent: { fire: false, squid: false, sub: false, special: false },
+    _prevIntent: { fire: false },
+  };
+  botApplyRefillPuddle(chBrain, {}, rpenActor, dt, 'charger', 0.01, -0.1);
+  assert.equal(rpenActor.intent.fire, true);
+  rpenActor._prevIntent.fire = true;
+  botApplyRefillPuddle(chBrain, {}, rpenActor, dt, 'charger', 0.01, -0.1);
+  assert.equal(rpenActor.intent.fire, false);
+});
+
+test('botApplyRefillPuddle enforces shot-cost gating, aim convergence, edge guards, opt-out, and composed death-clear', () => {
+  const dt = 1 / 60;
+  const makeBlaster = () => ({
+    groundTeam: 0,
+    grounded: true,
+    alive: true,
+    weapon: { kind: 'blaster', inkPerShot: 9 },
+    weaponRunner: { cooldown: 0, s3PostShotRemaining: 0 },
+    intent: { fire: false, squid: false, sub: false, special: false },
+    _prevIntent: { fire: false },
+  });
+  const brain = { t: 8.0, aimPitch: -0.05, _puddleT: -9, _puddleHold: 0, _pathRemaining: () => 0.5 };
+
+  // Waiting for downward aimPitch convergence
+  const b = makeBlaster();
+  assert.equal(botApplyRefillPuddle(brain, {}, b, dt, 'blaster', 0.11, -0.1), -1.0);
+  assert.equal(b.intent.fire, false);
+
+  // Aim converged but ink below shot cost (6% < 9.5%)
+  brain.aimPitch = -0.8;
+  botApplyRefillPuddle(brain, {}, b, dt, 'blaster', 0.06, -0.1);
+  assert.equal(b.intent.fire, false);
+
+  // Aim converged & ink >= shot cost -> fires & records _puddleT
+  botApplyRefillPuddle(brain, {}, b, dt, 'blaster', 0.11, -0.1);
+  assert.equal(b.intent.fire, true);
+  assert.equal(brain._puddleT, 8.0);
+
+  // specialAllowsMain: killerWail post-40F allows refill puddle, trizooka blocks it
+  b.specialActive = { id: 'killerWail', t: 1.0 };
+  botApplyRefillPuddle(brain, {}, b, dt, 'blaster', 0.11, -0.1);
+  assert.equal(b.intent.fire, true);
+  b.specialActive = { id: 'trizooka', t: 1.0 };
+  botApplyRefillPuddle(brain, {}, b, dt, 'blaster', 0.11, -0.1);
+  assert.equal(b.intent.fire, false);
+  b.specialActive = null;
+
+  // remaining = NaN safely skips puddle logic
+  const nanBrain = { ...brain, _pathRemaining: () => NaN };
+  b.intent.fire = false;
+  assert.equal(botApplyRefillPuddle(nanBrain, {}, b, dt, 'blaster', 0.11, -0.1), -0.1);
+  assert.equal(b.intent.fire, false);
+
+  // alive === false and s3.squidSpawn suppress firing
+  b.alive = false;
+  botApplyRefillPuddle(brain, {}, b, dt, 'blaster', 0.11, -0.1);
+  assert.equal(b.intent.fire, false);
+  b.alive = true; b.s3 = { squidSpawn: { active: true } };
+  botApplyRefillPuddle(brain, {}, b, dt, 'blaster', 0.11, -0.1);
+  assert.equal(b.intent.fire, false);
+  b.s3 = null;
+
+  // _disableTurfPaintPatch falls back to legacy > 0.03 puddle behavior
+  const optBrain = { ...brain, _disableTurfPaintPatch: true, _puddleFire: () => true };
+  botApplyRefillPuddle(optBrain, {}, b, dt, 'blaster', 0.06, -0.1);
+  assert.equal(b.intent.fire, true);
+
+  // Composed bots.js wires botApplyRefillPuddle once and clears _puddleT/_puddleHold on reset & death
+  const rawBots = fs.readFileSync('inkwave-public/src/game/bots.js', 'utf8');
+  const builtBots = adaptBuildSource('src/game/bots.js', rawBots);
+  assert.equal((builtBots.match(/botApplyRefillPuddle\(/g) || []).length, 1);
+  assert.ok(builtBots.includes('this._puddleT = -9; this._puddleHold = 0; it.move.set(0, 0, 0);'));
 });

@@ -1112,3 +1112,197 @@ export function botScorePaintCandidate(brain, G, actor, node, dist, progress, st
 
   return Number.isFinite(score) ? score : baseScore;
 }
+
+const REFILL_EPS = 1e-6;
+const REFILL_SPLATLING_HOLD_SEC = 0.20;
+const REFILL_TAP_CHARGE_HOLD_SEC = 0.08;
+
+function refillFromFrac(v) {
+  return Number.isFinite(v) && v > 0 ? v : NaN;
+}
+
+function refillFromPts(v) {
+  return Number.isFinite(v) && v > 0 ? v / 100 : NaN;
+}
+
+/**
+ * Returns the minimum ink fraction (0..1) needed for a single refill-puddle paint
+ * shot/swing for any of the 65 catalog weapons or 7 legacy weapons, O(1) and zero-allocation.
+ */
+export function botRefillPuddleMinInkFrac(weapon, rawFamily) {
+  const fam = rawFamily || botRawWeaponFamily(weapon, 'shooter');
+  const p = weapon?.catalogRecord?.parameters;
+  const isCatalog = !!weapon?.catalogRecord;
+  let frac = NaN;
+
+  if (fam === 'roller') {
+    frac = refillFromFrac(p?.WeaponWideSwingParam?.InkConsume);
+    if (!Number.isFinite(frac)) frac = refillFromPts(weapon?.flickInk);
+    if (!Number.isFinite(frac)) frac = 0.09;
+  } else if (fam === 'brush') {
+    frac = refillFromFrac(p?.WeaponSwingParam?.InkConsume);
+    if (!Number.isFinite(frac)) frac = refillFromPts(weapon?.flickInk ?? weapon?.inkPerShot);
+    if (!Number.isFinite(frac)) frac = 0.035;
+  } else if (fam === 'charger') {
+    if (isCatalog) frac = refillFromPts(weapon?.inkMin);
+    if (!Number.isFinite(frac)) frac = refillFromFrac(p?.WeaponParam?.InkConsumeMinCharge);
+    if (!Number.isFinite(frac) && Number.isFinite(weapon?.inkFull) && weapon.inkFull > 0) {
+      frac = refillFromPts(weapon.inkFull * 0.25);
+    }
+    if (!Number.isFinite(frac)) frac = 0.045;
+  } else if (fam === 'stringer') {
+    if (isCatalog) frac = refillFromPts(weapon?.inkMin);
+    if (!Number.isFinite(frac)) frac = refillFromFrac(p?.spl__WeaponStringerParam?.ChargeParam?.InkConsumeMinCharge);
+    if (!Number.isFinite(frac)) frac = 0.05;
+  } else if (fam === 'splatana') {
+    frac = refillFromFrac(p?.spl__WeaponSaberParam?.SwingParam?.InkConsume);
+    if (!Number.isFinite(frac)) frac = refillFromPts(weapon?.inkPerShot);
+    if (!Number.isFinite(frac)) frac = 0.052;
+  } else if (fam === 'splatling') {
+    if (isCatalog) {
+      frac = refillFromPts(weapon?.inkMin);
+      if (!Number.isFinite(frac) && Number.isFinite(p?.WeaponParam?.InkConsume) && p.WeaponParam.InkConsume > 0) {
+        frac = p.WeaponParam.InkConsume * 0.2;
+      }
+    } else if (Number.isFinite(weapon?.inkPerShot) && weapon.inkPerShot > 0) {
+      frac = refillFromPts(weapon.inkPerShot * 5);
+    }
+    if (!Number.isFinite(frac)) frac = 0.045;
+  } else if (fam === 'brella') {
+    frac = refillFromFrac(p?.spl__WeaponShelterShotgunParam?.InkConsume);
+    if (!Number.isFinite(frac)) frac = refillFromPts(weapon?.inkPerShot);
+    if (!Number.isFinite(frac)) frac = 0.06;
+  } else {
+    frac = refillFromFrac(p?.WeaponParam?.InkConsume);
+    if (!Number.isFinite(frac)) frac = refillFromPts(weapon?.inkPerShot);
+    if (!Number.isFinite(frac)) {
+      frac = fam === 'blaster' ? 0.09 : fam === 'slosher' ? 0.075 : 0.03;
+    }
+  }
+
+  return clampVal(frac + 0.005, 0.03, 0.22);
+}
+
+/**
+ * Controls refill-mode puddle painting when a bot is off own ink near its refill
+ * destination, preventing roller stationary-roll soft-locks, below-shot-cost dry-fire,
+ * and unbounded charge holds while preserving authentic Splatoon 3 refill behavior.
+ */
+export function botApplyRefillPuddle(brain, G, actor, dt, family, inkFrac, wantPitch) {
+  if (!brain || !actor || !actor.intent) return wantPitch;
+  const it = actor.intent;
+  const wr = actor.weaponRunner;
+  const onOwnInk = actor.groundTeam === 1;
+  const remaining = onOwnInk ? 0 : (typeof brain._pathRemaining === 'function' ? brain._pathRemaining() : 0);
+  it.squid = onOwnInk || remaining > 2;
+
+  if (brain._disableTurfPaintPatch || actor._disableTurfPaintPatch) {
+    const _wk0 = actor.weapon?.behaviorKind || actor.weapon?.kind;
+    if (!onOwnInk && remaining < 1.5 && (inkFrac > 0.03 || (_wk0 === 'charger' || _wk0 === 'splatling' || _wk0 === 'stringer' || _wk0 === 'splatana') && (wr?.charging || wr?.s3ReleaseHold))) {
+      it.squid = false;
+      it.fire = typeof brain._puddleFire === 'function' ? brain._puddleFire(dt) : true;
+      return -1.0;
+    }
+    return wantPitch;
+  }
+
+  if (onOwnInk || !(remaining < 1.5)) {
+    brain._puddleHold = 0;
+    return wantPitch;
+  }
+
+  if (
+    actor.alive === false ||
+    actor.s3?.squidSpawn ||
+    actor.grounded === false ||
+    actor.climbing ||
+    actor.superJumpState ||
+    !specialAllowsMain(actor) ||
+    it.special ||
+    it.sub ||
+    brain._bombAim ||
+    wr?.aimingSub
+  ) {
+    brain._puddleHold = 0;
+    it.fire = false;
+    return wantPitch;
+  }
+
+  const rawFamily = botRawWeaponFamily(actor.weapon, family);
+  const minInk = botRefillPuddleMinInkFrac(actor.weapon, rawFamily);
+  const safeInk = Number.isFinite(inkFrac) ? inkFrac : 0;
+  const aimedDown = !Number.isFinite(brain.aimPitch) || brain.aimPitch <= -0.65;
+  const cd = Number.isFinite(wr?.cooldown) ? wr.cooldown : 0;
+  const prevFire = !!actor._prevIntent?.fire;
+  const pending = !!(
+    wr?.s3ReleaseHold ||
+    wr?.catalogState?.pending ||
+    wr?.catalogState?.melee ||
+    (Number.isFinite(wr?.flick) && wr.flick >= 0) ||
+    (Number.isFinite(wr?.slosh) && wr.slosh >= 0)
+  );
+  const postLocked = Number.isFinite(wr?.s3PostShotRemaining) && wr.s3PostShotRemaining > REFILL_EPS;
+  const hasFiniteT = Number.isFinite(brain.t);
+  const stepDt = Number.isFinite(dt) && dt > 0 ? dt : 0;
+
+  it.squid = false;
+
+  if (rawFamily === 'charger' || rawFamily === 'stringer' || rawFamily === 'splatana' || rawFamily === 'splatling') {
+    if (wr?.streaming || pending) {
+      brain._puddleHold = 0;
+      it.fire = false;
+      return -1.0;
+    }
+    if (wr?.charging) {
+      if (hasFiniteT && brain.t - (brain._puddleT ?? -9) > 0.25) brain._puddleHold = 0;
+      brain._puddleHold = (brain._puddleHold || 0) + stepDt;
+      if (hasFiniteT) brain._puddleT = brain.t;
+      const shouldRelease = rawFamily === 'splatling'
+        ? brain._puddleHold + REFILL_EPS >= REFILL_SPLATLING_HOLD_SEC
+        : ((wr.charge || 0) >= 0.04 || brain._puddleHold + REFILL_EPS >= REFILL_TAP_CHARGE_HOLD_SEC || safeInk < minInk);
+      if (shouldRelease) {
+        brain._puddleHold = 0;
+        it.fire = false;
+      } else {
+        it.fire = true;
+      }
+      return -1.0;
+    }
+    brain._puddleHold = 0;
+    if ((wr?.catalogState?.rounds || 0) > 0) {
+      if (aimedDown && !prevFire && cd <= REFILL_EPS) {
+        it.fire = true;
+        if (hasFiniteT) brain._puddleT = brain.t;
+      } else {
+        it.fire = false;
+      }
+      return -1.0;
+    }
+    if (safeInk >= minInk && aimedDown && cd <= REFILL_EPS) {
+      it.fire = true;
+      if (hasFiniteT) brain._puddleT = brain.t;
+    } else {
+      it.fire = false;
+    }
+    return -1.0;
+  }
+
+  brain._puddleHold = 0;
+  if (rawFamily === 'roller' || rawFamily === 'brush' || rawFamily === 'brella') {
+    if (safeInk >= minInk && aimedDown && !prevFire && cd <= REFILL_EPS && !pending) {
+      it.fire = true;
+      if (hasFiniteT) brain._puddleT = brain.t;
+    } else {
+      it.fire = false;
+    }
+    return -1.0;
+  }
+
+  if (safeInk >= minInk && aimedDown && cd <= REFILL_EPS && !pending && !postLocked) {
+    it.fire = true;
+    if (hasFiniteT) brain._puddleT = brain.t;
+  } else {
+    it.fire = false;
+  }
+  return -1.0;
+}

@@ -1,7 +1,7 @@
 // Bot Turf War painting & aim stabilization adapter (2026-11-08).
 // Applied after adaptBotPaintPitch on src/game/bots.js; preserves all upstream
 // and earlier adapter anchors.
-const IMPORT = "import { botEvaluateTurfPaint, botStabilizeTurfAim, botTurfPitchReady, botApplyTurfPaintMechanics, botApplyTurfCombatPaint, botScorePaintCandidate, botRawWeaponFamily } from '../../patches/splatoon3/runtime/bot-turf-paint.mjs';\n";
+const IMPORT = "import { botEvaluateTurfPaint, botStabilizeTurfAim, botTurfPitchReady, botApplyTurfPaintMechanics, botApplyTurfCombatPaint, botApplyRefillPuddle, botScorePaintCandidate, botRawWeaponFamily } from '../../patches/splatoon3/runtime/bot-turf-paint.mjs';\n";
 
 /**
  * Transforms src/game/bots.js with authentic Splatoon 3 Turf War painting,
@@ -15,7 +15,7 @@ export function adaptBotTurfPaint(rel, code, replaceOnce) {
   code = replaceOnce(
     code,
     '    this._paintObservation = null; this._paintObservationEpoch = 0;\n',
-    '    this._paintObservation = null; this._paintObservationEpoch = 0; this._turfPaintLatch = false; this._turfPaintValidated = false; this._coolerPickupPending = false; this._rollerRollTime = 0; this._rollerSwimGap = 0; this._smoothStrafe = null; this._smoothFlankBias = 0; if (this._turfMultiCache) this._turfMultiCache.epoch = -1;\n',
+    '    this._paintObservation = null; this._paintObservationEpoch = 0; this._turfPaintLatch = false; this._turfPaintValidated = false; this._coolerPickupPending = false; this._rollerRollTime = 0; this._rollerSwimGap = 0; this._smoothStrafe = null; this._smoothFlankBias = 0; this._puddleT = -9; this._puddleHold = 0; if (this._turfMultiCache) this._turfMultiCache.epoch = -1;\n',
     'bot turf paint reset state'
   );
 
@@ -72,6 +72,34 @@ export function adaptBotTurfPaint(rel, code, replaceOnce) {
     "if (!this._nearWater(a, 3.2)) { move.set(-nz * side, 0, nx * side); it.jump = true; this.dodgeCd = 1.4 + Math.random() * 1.6; }",
     "if (!this._nearWater(a, 3.2)) { const _dnx = dx / Math.max(dist, 0.01), _dnz = dz / Math.max(dist, 0.01); move.set(-_dnz * side, 0, _dnx * side); it.jump = true; this.dodgeCd = 1.4 + Math.random() * 1.6; }",
     "bot dualies dodge-roll nx/nz scope fix"
+  );
+
+  // 5. Clear refill puddle timer/hold on death so respawn never inherits stale pitch-gate state
+  code = replaceOnce(
+    code,
+    '    if (!a.alive) { this._paintObservation = null; it.move.set(0, 0, 0); it.fire = it.squid = it.sub = it.jump = it.special = false; this.path = null; this.target = null; this.hasLastSeen = false; this._wasDead = true; this.mvMag = 0; return; }',
+    '    if (!a.alive) { this._paintObservation = null; this._puddleT = -9; this._puddleHold = 0; it.move.set(0, 0, 0); it.fire = it.squid = it.sub = it.jump = it.special = false; this.path = null; this.target = null; this.hasLastSeen = false; this._wasDead = true; this.mvMag = 0; return; }',
+    'bot turf refill puddle clear on death'
+  );
+
+  // 6. Wire weapon-aware refill puddle painting (prevents roller stationary-roll soft-locks & low-ink dry-fire)
+  code = replaceOnce(
+    code,
+    "    } else if (this.mode === 'refill') {\n" +
+    "      const onOwnInk = a.groundTeam === 1;\n" +
+    "      const remaining = onOwnInk ? 0 : this._pathRemaining();\n" +
+    "      it.squid = onOwnInk || remaining > 2;\n" +
+    "      const _wk0 = w.behaviorKind || w.kind;\n" +
+    "      if (!onOwnInk && remaining < 1.5 && (inkFrac > 0.03 || (_wk0 === 'charger' || _wk0 === 'splatling' || _wk0 === 'stringer' || _wk0 === 'splatana') && (a.weaponRunner.charging || a.weaponRunner.s3ReleaseHold))) {\n" +
+    "        // no ink here: paint a puddle to swim in\n" +
+    "        it.squid = false; it.fire = this._puddleFire(dt);\n" +
+    "        wantPitch = -1.0;\n" +
+    "      }\n" +
+    "    }",
+    "    } else if (this.mode === 'refill') {\n" +
+    "      wantPitch = botApplyRefillPuddle(this, G, a, dt, family, inkFrac, wantPitch);\n" +
+    "    }",
+    'bot turf refill puddle control'
   );
 
   return IMPORT + code;
