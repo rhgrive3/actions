@@ -575,3 +575,119 @@ test('Stringer NaN/Infinity guards keep arc pitch, charge, and combat outputs fi
   }
   assert.ok(Number.isFinite(brain._stringerPhase), '_stringerPhase stays finite');
 });
+
+test('Phase 4C Layer 3: separates ctx.needPaint from ctx.pitchReady and enforces 0.35s pitch-hold failsafe', () => {
+  const G = { match: { mode: 'turf', time: 100 } };
+  const move = makeMove(0, 1);
+  const w = makeTriStringerWeapon();
+
+  // Case 1: ctx.needPaint === false (transitSkip) releases charge immediately even if pitchReady is false
+  const actorTransit = {
+    id: 31, weapon: w, grounded: true, groundTeam: 1,
+    intent: { fire: true, squid: false, jump: false },
+    weaponRunner: { charging: true, charge: 0.25, cooldown: 0 },
+  };
+  const brainTransit = { _turfPaintLatch: false, _turfPaintValidated: false };
+  applyStringerTurfPaint(brainTransit, G, actorTransit, 1 / 60, move, true, 0, 0.8, {
+    pitchReady: false, needPaint: false, wantPaintNow: false,
+  });
+  assert.equal(actorTransit.intent.fire, false, 'releases held charge immediately when needPaint is false');
+
+  // Case 2: ctx.needPaint === true, ctx.pitchReady === false holds briefly then releases after 0.35s failsafe
+  const actorHold = {
+    id: 32, weapon: w, grounded: true, groundTeam: 1,
+    intent: { fire: true, squid: false, jump: false },
+    weaponRunner: { charging: true, charge: 0.25, cooldown: 0 },
+  };
+  const brainHold = { _turfPaintLatch: true, _turfPaintValidated: false };
+  applyStringerTurfPaint(brainHold, G, actorHold, 0.10, move, true, 0, 0.8, {
+    pitchReady: false, needPaint: true, wantPaintNow: false,
+  });
+  assert.equal(actorHold.intent.fire, true, 'holds briefly while pitch recovers within 0.35s');
+
+  // Exceed 0.35s pitch-hold failsafe -> releases instead of deadlocking forever
+  brainHold._stringerPitchHoldT = 0.36;
+  applyStringerTurfPaint(brainHold, G, actorHold, 1 / 60, move, true, 0, 0.8, {
+    pitchReady: false, needPaint: true, wantPaintNow: false,
+  });
+  assert.equal(actorHold.intent.fire, false, 'releases charge once 0.35s pitch-hold failsafe expires');
+});
+
+test('Phase 4C Layer 3: Wellstring V latches full-charge sweep across mid-charge effOwn drift (prevents 0.40-0.50 abort)', () => {
+  const G = { match: { mode: 'turf', time: 100 } };
+  const move = makeMove(0, 1);
+  const w = makeWellstringWeapon();
+  const actor = {
+    id: 33, weapon: w, grounded: true, groundTeam: 1,
+    intent: { fire: false, squid: false, jump: false },
+    weaponRunner: { charging: false, charge: 0, cooldown: 0 },
+  };
+  const brain = {
+    _turfPaintLatch: true,
+    _turfPaintValidated: true,
+    _stringerLowPaintRun: 1,
+    _turfMultiCache: { multiActive: true, effOwn: 0.22, effEnemy: 0, nearOwn: 0.35, farNeed: 0.70 },
+  };
+
+  // Start draw on wide unpainted turf -> latches fullSweep = true
+  const startInfo = applyStringerTurfPaint(brain, G, actor, 1 / 60, move, true, 0, 0.75, {
+    pitchReady: true, needPaint: true, wantPaintNow: true,
+  });
+  assert.equal(startInfo.fullSweep, true);
+  assert.equal(brain._stringerFullCommit, true);
+  assert.equal(actor.intent.fire, true);
+
+  // Mid-charge walking drift raises effOwn to 0.72 and drops farNeed to 0.10:
+  // latched full-charge MUST stay committed past 0.45 (no worst-band 1st-ring abort) with +0.04 rad pitch
+  actor.weaponRunner.charging = true;
+  actor.weaponRunner.charge = 0.45;
+  brain._turfMultiCache.effOwn = 0.72;
+  brain._turfMultiCache.farNeed = 0.10;
+  const midInfo = applyStringerTurfPaint(brain, G, actor, 1 / 60, move, true, 0, 0.75, {
+    pitchReady: true, needPaint: true, wantPaintNow: true,
+  });
+  assert.equal(midInfo.fullSweep, true, 'latched full-charge resists mid-charge effOwn drift');
+  assert.equal(actor.intent.fire, true, 'does not abort into 0.45 1st-ring convergence band');
+  assert.equal(midInfo.wantPitch, 0.04, 'applies +0.04 rad horizontal carpet elevation on full charge');
+
+  // Reaching 0.98 releases full charge and clears latch
+  actor.weaponRunner.charge = 0.98;
+  applyStringerTurfPaint(brain, G, actor, 1 / 60, move, true, 0, 0.75, {
+    pitchReady: true, needPaint: true, wantPaintNow: true,
+  });
+  assert.equal(actor.intent.fire, false, 'releases latched full-charge carpet at 0.98');
+  assert.equal(brain._stringerFullCommit, null, 'clears full-charge latch on release');
+});
+
+test('Phase 4C Layer 3: Tri-Stringer honors NG-C4 flat 0.0 rad pitch and tiles across 5-sector unpainted span', () => {
+  const G = { match: { mode: 'turf', time: 100 } };
+  const move = makeMove(0, 1);
+  const w = makeTriStringerWeapon();
+  const actor = {
+    id: 34, weapon: w, grounded: true, groundTeam: 1,
+    intent: { fire: true, squid: false, jump: false },
+    weaponRunner: { charging: true, charge: 0.10, cooldown: 0 },
+  };
+  const brain = { _turfPaintLatch: true, _turfPaintValidated: true, _stringerTileT: 0.2, _stringerTileDir: 1 };
+  const shapeCtx = {
+    pitchReady: true,
+    needPaint: true,
+    wantPaintNow: true,
+    shapeActive: true,
+    shapeActiveCount: 3,
+    shapeLeftYaw: -0.5,
+    shapeRightYaw: 0.5,
+    shapeCenterYaw: 0.0,
+    shapeSpan: 1.0,
+  };
+
+  const out1 = applyStringerTurfPaint(brain, G, actor, 1 / 60, move, true, 0, 0.8, shapeCtx);
+  assert.equal(out1.wantPitch, 0.0, 'NG-C4: Tri-Stringer keeps flat 0.0 rad pitch (never upward lob)');
+  assert.ok(Number.isFinite(out1.wantYaw) && out1.wantYaw >= -0.5 && out1.wantYaw <= 0.5, 'tiles inside unpainted span');
+  const firstYaw = out1.wantYaw;
+
+  // Next shot steps to a distinct non-overlapping yaw inside the unpainted span
+  actor.weaponRunner.charge = 0.10;
+  const out2 = applyStringerTurfPaint(brain, G, actor, 1 / 60, move, true, 0, 0.8, shapeCtx);
+  assert.ok(Math.abs(out2.wantYaw - firstYaw) > 0.15, `expected tiled yaw advance (${firstYaw} -> ${out2.wantYaw})`);
+});

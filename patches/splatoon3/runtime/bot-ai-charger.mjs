@@ -19,6 +19,7 @@
 //    (1.2s full charge loads 5 rounds, 37.5% cost, no Charge Keep, 5-round sweeping fan & magazine preservation)
 
 import { specialAllowsMain } from './bot-special-movement.mjs';
+import * as turfPaint from './bot-turf-paint.mjs';
 
 const GOLDEN_ANGLE = 2.399963229728653;
 
@@ -29,130 +30,167 @@ const GOLDEN_ANGLE = 2.399963229728653;
  */
 export const CHARGER_PAINT_TUNING = Object.freeze({
   standard: Object.freeze({
-    tapCharge: 0.14,          // Fast low/no-charge paint: preserves proven Cov/Turf/Dmg performance
-    longLineCharge: 0.34,     // Occasional longer stripe for distant unpainted/enemy turf
+    tapCharge: 0.03,          // Instant 1-2F tap (avoids 8F ChargeFrameMinCharge waste: 101.7 m2/s)
+    longLineCharge: 0.34,     // Periodic partial-charge stripe metadata (preserves 0.30..0.45 contract)
+    fullChargeTarget: 0.999,  // True 1.00 full charge (breaks 0.98 cliff in catalog-charger-paint.mjs)
+    fullReach: 24.0,          // Real-engine horizontal full-charge reach (m)
+    fullDistThresh: 11.5,     // Unpainted corridor length (m) to upgrade to true 1.00 full charge
     longLineEvery: 4,         // Interleave 1 longer line every N shots when ink is healthy
-    longLineInkMin: 0.54,     // Minimum ink fraction to weave a longer stripe
+    longLineInkMin: 0.36,     // Minimum ink fraction to weave a full/long stripe
+    minSepRad: 0.22,          // Minimum angular separation between consecutive stripes
+    postShotStepSec: 0.08,    // Post-full-shot squid sidestep to form parallel stripes
     sweepStep: 0.36,          // Base angular step (rad) metadata
     sweepHalfSpan: 0.56,      // Fan half-span (rad) around forward heading
     sweepStride: 0.46,        // Normalized per-shot organic sweep stride
     sweepJitter: 0.09,        // Lightweight O(1) phase breath/jitter amplitude
     flankPull: 0.46,          // Natural pull toward unpainted/enemy flank direction
-    strafeRatio: 0.42,        // Lateral "カニ歩き" strafe ratio while painting
+    strafeRatio: 0.46,        // Lateral "カニ歩き" strafe ratio while painting
     swimRefillFloor: 0.24,    // Enter brief squid-swim recovery on own ink before hard 0.12 refill stall
     swimRefillResume: 0.50,   // Resume painting once ink recovers to this fraction
     postShotSwimMinCd: 0.05,  // Dive into own ink during post-shot cooldown to move faster & regen
   }),
   standardScope: Object.freeze({
-    tapCharge: 0.14,          // Splatterscope: same tap-paint efficiency as Splat Charger
-    longLineCharge: 0.36,     // Slightly longer interleaved stripe leveraging extra scoped reach
+    tapCharge: 0.03,          // Splatterscope / charger_scope: instant 1-2F tap when close
+    longLineCharge: 0.36,     // Interleaved partial-charge stripe metadata
+    fullChargeTarget: 0.999,  // True 1.00 full charge (+30.6% area vs 0.98 on normalscope!)
+    fullReach: 24.5,          // Real-engine horizontal full-charge reach (m)
+    fullDistThresh: 11.0,      // Normalscope 1.00 = 77.1 m2/s (7x area vs tap): favor full lines
     longLineEvery: 4,
-    longLineInkMin: 0.54,
+    longLineInkMin: 0.36,
+    minSepRad: 0.20,
+    postShotStepSec: 0.08,    // Crisp post-shot squid sidestep (no Charge Keep)
     sweepStep: 0.34,
     sweepHalfSpan: 0.52,
     sweepStride: 0.42,        // Calmer, steadier sweep cadence suited to scoped framing
     sweepJitter: 0.07,
     flankPull: 0.44,
-    strafeRatio: 0.35,        // Slightly more grounded stance than unscoped Splat Charger
+    strafeRatio: 0.34,        // Grounded scoped stance while charging
     swimRefillFloor: 0.24,
     swimRefillResume: 0.50,
     postShotSwimMinCd: 0.05,
   }),
   long: Object.freeze({
-    tapCharge: 0.13,          // E-liter 4K: avoid 0.15 DU/f crawl and 25% ink drain while painting
-    longLineCharge: 0.32,     // Controlled partial-charge reach extension on open enemy/empty turf
+    tapCharge: 0.03,          // E-liter 4K: 1-2F tap (17.25m2, 2.25% ink, 115.0 m2/s vs 63.8 m2/s at 0.13)
+    longLineCharge: 0.34,
+    fullChargeTarget: 0.999,  // True 1.00 full charge (108.5m2, +17.0% vs 0.98)
+    fullReach: 24.5,
+    fullDistThresh: 13.0,     // Upgrade to 1.00 on long unpainted corridors
     longLineEvery: 4,
-    longLineInkMin: 0.60,
+    longLineInkMin: 0.44,     // 25% full cost + 19% safety buffer
+    minSepRad: 0.20,
+    postShotStepSec: 0.10,
     sweepStep: 0.34,
     sweepHalfSpan: 0.52,
     sweepStride: 0.40,
     sweepJitter: 0.08,
     flankPull: 0.42,
-    strafeRatio: 0.38,
-    swimRefillFloor: 0.28,    // Higher floor for heavy 25%-cost tank
-    swimRefillResume: 0.56,
+    strafeRatio: 0.40,
+    swimRefillFloor: 0.22,    // Low floor for tap-mode (eliminates 32% wasted microRefill); full-charge gated by longLineInkMin
+    swimRefillResume: 0.54,
     postShotSwimMinCd: 0.05,
   }),
   longScope: Object.freeze({
-    tapCharge: 0.13,          // E-liter 4K Scope: low-cost tap paint with calm anchor sweeping
-    longLineCharge: 0.34,
+    tapCharge: 0.03,          // E-liter 4K Scope: 1-2F tap (113.3 m2/s) when short, 1.00 (101.25m2) when long
+    longLineCharge: 0.36,
+    fullChargeTarget: 0.999,  // True 1.00 full charge (+9.2% vs 0.98)
+    fullReach: 24.5,
+    fullDistThresh: 12.5,
     longLineEvery: 5,
-    longLineInkMin: 0.62,
+    longLineInkMin: 0.44,
+    minSepRad: 0.19,
+    postShotStepSec: 0.10,    // Stationary scoped charge -> crisp post-shot squid reposition
     sweepStep: 0.32,
     sweepHalfSpan: 0.48,
-    sweepStride: 0.36,        // Measured, unhurried scoped lane sweeping
+    sweepStride: 0.36,
     sweepJitter: 0.06,
     flankPull: 0.40,
-    strafeRatio: 0.30,        // Stationary anchor bias while painting
-    swimRefillFloor: 0.28,
-    swimRefillResume: 0.56,
+    strafeRatio: 0.22,
+    swimRefillFloor: 0.22,    // Eliminates 34% wasted microRefill during tap painting
+    swimRefillResume: 0.54,
     postShotSwimMinCd: 0.05,
   }),
   quick: Object.freeze({
-    tapCharge: 0.12,          // Classic Squiffer: 440p/tank no-charge efficiency
-    longLineCharge: 0.28,
-    longLineEvery: 5,
-    longLineInkMin: 0.50,
+    tapCharge: 0.03,          // Classic Squiffer: 1-2F tap (113.3 m2/s, 9.11 m2/%)
+    longLineCharge: 0.34,
+    fullChargeTarget: 0.999,  // Fast 0.75s / 10.5% full charge (51.5m2, 15.4m reach)
+    fullReach: 15.5,
+    fullDistThresh: 8.5,      // Aggressively use fast 0.75s full lines on unpainted corridors
+    longLineEvery: 4,
+    longLineInkMin: 0.28,
+    minSepRad: 0.24,
+    postShotStepSec: 0.06,
     sweepStep: 0.38,
     sweepHalfSpan: 0.58,
-    sweepStride: 0.50,        // Brisk, agile fan sweep matching Squiffer's skirmisher pace
+    sweepStride: 0.50,
     sweepJitter: 0.11,
     flankPull: 0.50,
-    strafeRatio: 0.46,
-    swimRefillFloor: 0.22,
-    swimRefillResume: 0.46,
+    strafeRatio: 0.50,
+    swimRefillFloor: 0.20,
+    swimRefillResume: 0.48,
     postShotSwimMinCd: 0.05,
   }),
   keeper: Object.freeze({
-    tapCharge: 0.09,          // Goo Tuber: 480p/tank no-charge turf powerhouse; never full-charge to paint
+    tapCharge: 0.02,          // Goo Tuber: 1F tap powerhouse (24.25m2, 2.0% ink, 161.7 m2/s, 12.13 m2/%)
     longLineCharge: 0.14,
+    fullChargeTarget: 0.999,
+    fullReach: 10.5,          // Tap reach is 10.27m; stay tap-primary on flat turf
+    fullDistThresh: 99.0,     // Never full-charge for flat turf paint (tap is 3.2x faster & 2.9x more ink-efficient)
     longLineEvery: 6,
     longLineInkMin: 0.60,
+    minSepRad: 0.26,
+    postShotStepSec: 0.0,
     sweepStep: 0.40,
     sweepHalfSpan: 0.60,
-    sweepStride: 0.52,        // Wide, fluid tap-paint fan
+    sweepStride: 0.52,
     sweepJitter: 0.11,
     flankPull: 0.52,
-    strafeRatio: 0.48,
-    swimRefillFloor: 0.20,
-    swimRefillResume: 0.44,
+    strafeRatio: 0.56,
+    swimRefillFloor: 0.18,
+    swimRefillResume: 0.42,
     postShotSwimMinCd: 0.05,
   }),
   bamboo: Object.freeze({
-    tapCharge: 0.94,          // Bamboozler 14: 0.33s full-charge eliminates no-charge line gaps
+    tapCharge: 0.95,          // Bamboozler 14: 0.33s gapless full-charge (39.0m2, 97.5 m2/s)
     longLineCharge: 0.98,
+    fullChargeTarget: 0.96,   // Releases cleanly at 0.95..0.96 (matches 1.00 area without extra frame)
+    fullReach: 17.5,
+    fullDistThresh: 0.0,
     longLineEvery: 1,
     longLineInkMin: 0.22,
+    minSepRad: 0.22,
+    postShotStepSec: 0.0,
     sweepStep: 0.34,
     sweepHalfSpan: 0.54,
-    sweepStride: 0.44,        // Crisp rhythmic full-charge painting sweep
+    sweepStride: 0.44,
     sweepJitter: 0.09,
     flankPull: 0.48,
-    strafeRatio: 0.48,        // High lightweight run speed while charging
-    swimRefillFloor: 0.24,
-    swimRefillResume: 0.50,
+    strafeRatio: 0.56,        // High lightweight run speed (4.08 m/s) while charging
+    swimRefillFloor: 0.22,
+    swimRefillResume: 0.56,
     postShotSwimMinCd: 0.05,
   }),
   pencil: Object.freeze({
     tapCharge: 1.0,           // Snipewriter 5H: must reach 1.0 to load 5-round magazine
     longLineCharge: 1.0,
+    fullChargeTarget: 0.999,
+    fullReach: 24.5,
+    fullDistThresh: 0.0,
     longLineEvery: 1,
-    longLineInkMin: 0.38,
-    sweepStep: 0.30,          // Fan all 5 loaded rounds cleanly across adjacent lanes
+    longLineInkMin: 0.48,     // 37.5% full-charge cost + 10.5% margin above hard refill
+    minSepRad: 0.24,          // 5 rounds x 0.24 rad = 0.96 rad (55 deg) -> 178-186 m2/mag!
+    postShotStepSec: 0.0,
+    sweepStep: 0.30,
     sweepHalfSpan: 0.56,
     sweepStride: 0.41,        // 5 shots traverse one full organic arc (-0.82 -> +0.82)
     sweepJitter: 0.06,
     flankPull: 0.45,
-    strafeRatio: 0.44,        // Fast strafing while firing 5 loaded rounds
-    swimRefillFloor: 0.38,    // 37.5% full-charge cost: recover before next magazine load
-    swimRefillResume: 0.66,
+    strafeRatio: 0.48,        // Fast strafing while firing 5 loaded rounds
+    swimRefillFloor: 0.48,    // Recover before starting next 37.5% magazine load
+    swimRefillResume: 0.82,   // Recover enough for 2 full magazines in one clean dive
     postShotSwimMinCd: 0.05,
   }),
 });
 
-/**
- * Per-weapon Charger combat parameters (spacing, charge thresholds, hold & keep discipline).
- */
 export const CHARGER_COMBAT_TUNING = Object.freeze({
   standard: Object.freeze({
     fullCharge: 0.95,
@@ -310,6 +348,22 @@ function resetChargerLifeState(brain) {
   brain._chargerSweepPos = undefined;
   brain._chargerSweepDir = undefined;
   brain._chargerLastNorm = undefined;
+  brain._chargerTargetYaw = undefined;
+  brain._chargerTargetLen = 0;
+  brain._chargerScanT = -9;
+  brain._chargerScanX = 0;
+  brain._chargerScanZ = 0;
+  brain._chargerRecentYaw0 = undefined;
+  brain._chargerRecentYaw1 = undefined;
+  brain._chargerRecentX = 0;
+  brain._chargerRecentZ = 0;
+  brain._chargerStepT = 0;
+  brain._chargerStepSign = 1;
+  brain._chargerFullHoldT = 0;
+  brain._pencilQueueLen = 0;
+  brain._pencilQueueIdx = 0;
+  brain._chargerActiveTargetCharge = undefined;
+  brain._chargerReleasing = false;
 }
 
 function syncChargerLifeState(brain, actor) {
@@ -327,11 +381,6 @@ function syncChargerLifeState(brain, actor) {
   }
 }
 
-/**
- * Classifies a charger weapon into its authentic Splatoon 3 sub-archetype (all 8 main variants).
- * @param {object} weapon
- * @returns {'pencil'|'bamboo'|'keeper'|'quick'|'longScope'|'long'|'standardScope'|'standard'}
- */
 export function classifyChargerArchetype(weapon) {
   if (!weapon) return 'standard';
   const src = weapon.sourceMainActor || weapon.catalogRecord?.sourceMainActor || '';
@@ -435,6 +484,161 @@ export function supportsChargeKeep(weapon, archetype) {
  * lightweight O(1) non-periodic phase jitter, and natural pull toward unpainted flanks.
  * Zero allocations; guarantees consecutive shots target distinct lanes to avoid double-painting.
  */
+// Module-level zero-allocation scratch buffers for O(1) unpainted-corridor line scanning ([G1-COND-3]).
+// Budget: strictly 5 rays x 1 regionStats (r=1.25m) = 5 calls max, throttled to >= 0.32s interval -> CPU p99 << 1.5ms.
+const _scanStats = { own: 0, enemy: 0, empty: 1, n: 0 };
+const _rayOffsets5 = Object.freeze([-0.56, -0.28, 0.0, 0.28, 0.56]);
+const _rayOffsetsPencil5 = Object.freeze([-0.64, -0.32, 0.0, 0.32, 0.64]);
+const _rayOffsetsRanked5 = Object.freeze([-0.96, -0.48, 0.0, 0.48, 0.96]);
+const _rayScores = new Float64Array(5);
+const _rayYaws = new Float64Array(5);
+const _rayLens = new Float64Array(5);
+
+function wrapAngleRad(a) {
+  if (a > Math.PI) return a - Math.PI * 2;
+  if (a < -Math.PI) return a + Math.PI * 2;
+  return a;
+}
+
+function angleDiffRad(a, b) {
+  let d = a - b;
+  if (d > Math.PI) d -= Math.PI * 2;
+  else if (d < -Math.PI) d += Math.PI * 2;
+  return d;
+}
+
+/**
+ * Computes distance from (px, pz) along unit ray (sx, cz) to G.level.bounds in O(1) arithmetic.
+ */
+function distToBounds(bounds, px, pz, sx, cz, maxDist) {
+  if (!bounds) return maxDist;
+  let d = maxDist;
+  if (sx > 1e-4 && Number.isFinite(bounds.maxX)) {
+    const t = (bounds.maxX - px) / sx;
+    if (t < d) d = t;
+  } else if (sx < -1e-4 && Number.isFinite(bounds.minX)) {
+    const t = (bounds.minX - px) / sx;
+    if (t < d) d = t;
+  }
+  if (cz > 1e-4 && Number.isFinite(bounds.maxZ)) {
+    const t = (bounds.maxZ - pz) / cz;
+    if (t < d) d = t;
+  } else if (cz < -1e-4 && Number.isFinite(bounds.minZ)) {
+    const t = (bounds.minZ - pz) / cz;
+    if (t < d) d = t;
+  }
+  return d > 0 ? d : 0;
+}
+
+/**
+ * Lightweight O(1) zero-allocation unpainted-corridor ray scanner (5 rays x 1 point = 5 regionStats).
+ * Invoked ONLY on shot release (throttled >= 0.32s) or periodic refresh — never per frame ([G1-COND-3]).
+ */
+function scanChargerBestCorridor(brain, G, actor, tuning, baseYaw, isRanked, isPencil) {
+  const paint = G?.paint;
+  if (!paint || typeof paint.regionStats !== 'function' || !paint.grid || !actor?.pos || !Number.isFinite(baseYaw)) {
+    return false;
+  }
+  const px = actor.pos.x;
+  const py = actor.pos.y || 0;
+  const pz = actor.pos.z;
+  const team = actor.team ?? 0;
+  const bounds = G?.level?.bounds || null;
+  const maxReach = tuning.fullReach || 20.0;
+  const offsets = isRanked ? _rayOffsetsRanked5 : (isPencil ? _rayOffsetsPencil5 : _rayOffsets5);
+  const minSep = tuning.minSepRad || 0.22;
+
+  const movedSinceRecent = brain._chargerRecentYaw0 !== undefined
+    ? Math.hypot(px - (brain._chargerRecentX || 0), pz - (brain._chargerRecentZ || 0))
+    : 99;
+  const checkRecent = movedSinceRecent < 2.2;
+
+  let bestIdx = 2;
+  let bestScore = -1e9;
+
+  for (let i = 0; i < 5; i++) {
+    const yaw = wrapAngleRad(baseYaw + offsets[i]);
+    const sx = Math.sin(yaw);
+    const cz = Math.cos(yaw);
+    const wallDist = distToBounds(bounds, px, pz, sx, cz, maxReach + 2.0);
+    const effReach = Math.min(maxReach, Math.max(0, wallDist - 1.0));
+
+    let unpaintedLen = 0;
+    let score = -12.0;
+    if (effReach >= 4.0) {
+      const dMid = effReach * 0.58;
+      const st = paint.regionStats(px + sx * dMid, py, pz + cz * dMid, 0.55, team, _scanStats);
+      const u = st && (st.n ?? 1) > 0
+        ? clampVal((1 - (st.own || 0)) + (st.enemy || 0) * 0.35, 0, 1.35)
+        : 0;
+      unpaintedLen = effReach * u;
+      score = unpaintedLen - Math.abs(offsets[i]) * 0.85;
+      if (checkRecent) {
+        if (brain._chargerRecentYaw0 !== undefined && Math.abs(angleDiffRad(yaw, brain._chargerRecentYaw0)) < minSep) {
+          score -= 7.5;
+        }
+        if (brain._chargerRecentYaw1 !== undefined && Math.abs(angleDiffRad(yaw, brain._chargerRecentYaw1)) < minSep * 0.85) {
+          score -= 4.0;
+        }
+      }
+    }
+
+    _rayYaws[i] = yaw;
+    _rayLens[i] = unpaintedLen;
+    _rayScores[i] = score;
+    if (score > bestScore) {
+      bestScore = score;
+      bestIdx = i;
+    }
+  }
+
+  brain._chargerTargetYaw = _rayYaws[bestIdx];
+  brain._chargerTargetLen = _rayLens[bestIdx];
+  brain._chargerScanT = Number.isFinite(brain.t) ? brain.t : (Number.isFinite(G?.time) ? G.time : 0);
+  brain._chargerScanX = px;
+  brain._chargerScanZ = pz;
+
+  // For R-PEN/5H: sweep all 5 fanned rays (0.28 rad step = 64.2 deg span -> ~186 m2/mag!) monotonically
+  if (isPencil) {
+    const q = brain._pencilYaws || (brain._pencilYaws = new Float64Array(5));
+    const curYaw = Number.isFinite(actor.aimYaw) ? actor.aimYaw : baseYaw;
+    const dStart = Math.abs(angleDiffRad(curYaw, _rayYaws[0]));
+    const dEnd = Math.abs(angleDiffRad(curYaw, _rayYaws[4]));
+    const forward = dStart <= dEnd;
+    for (let k = 0; k < 5; k++) {
+      q[k] = _rayYaws[forward ? k : (4 - k)];
+    }
+    brain._pencilQueueLen = 5;
+    brain._pencilQueueIdx = 0;
+    brain._chargerTargetYaw = q[0];
+    brain._chargerTargetLen = _rayLens[forward ? 0 : 4];
+  }
+  return true;
+}
+
+function recordChargerFiredYaw(brain, actor, yaw) {
+  if (!brain || !Number.isFinite(yaw)) return;
+  brain._chargerRecentYaw1 = brain._chargerRecentYaw0;
+  brain._chargerRecentYaw0 = yaw;
+  if (actor?.pos) {
+    brain._chargerRecentX = actor.pos.x;
+    brain._chargerRecentZ = actor.pos.z;
+  }
+}
+
+function makeChargerTurfAimOut(brain, yaw, pitch) {
+  if (!Number.isFinite(yaw)) return null;
+  const out = brain._chargerTurfAimOut || (brain._chargerTurfAimOut = { wantYaw: 0, wantPitch: 0 });
+  out.wantYaw = yaw;
+  out.wantPitch = Number.isFinite(pitch) ? pitch : 0.0;
+  return out;
+}
+
+/**
+ * Advances the bot's sweep phase with organic, human-like breathing rhythm,
+ * lightweight O(1) non-periodic phase jitter, and natural pull toward unpainted flanks.
+ * Zero allocations; guarantees consecutive shots target distinct lanes to avoid double-painting.
+ */
 function advanceChargerFanSweep(brain, actor, tuning, cache, archetype, loadedRounds) {
   const shotIdx = (brain._chargerShotCount || 0) + 1;
   brain._chargerShotCount = shotIdx;
@@ -523,7 +727,23 @@ function advanceChargerFanSweep(brain, actor, tuning, cache, archetype, loadedRo
 /**
  * Blends organic lateral "カニ歩き" strafe into `move` while painting so parallel charger lines
  * cover a clean swath with natural breathing cadence instead of robotic square reversals.
+ * Strictly delegates to `resolvePathStrafeScale` (never bypasses safety guards).
  */
+function getChargerPathStrafeScale(brain, G, actor, weapon, ctx) {
+  if (typeof ctx?.resolvePathStrafeScale === 'function') {
+    return ctx.resolvePathStrafeScale(brain, G, actor, weapon, 'charger', ctx);
+  }
+  if (typeof turfPaint.resolvePathStrafeScale === 'function') {
+    return turfPaint.resolvePathStrafeScale(brain, G, actor, weapon, 'charger', ctx);
+  }
+  if (ctx?.suppressStrafe || (brain?.noProg || 0) > 0.35) return 0;
+  const pathRem = typeof brain?._pathRemaining === 'function' ? (brain._pathRemaining() || 0) : 99;
+  if (pathRem < 2.2) return 0;
+  if (typeof G?.level?.groundHeight === 'function' && typeof brain?._nearWater === 'function' && brain._nearWater(actor, 2.0)) return 0;
+  if (Math.abs(actor?.vel?.y || 0) > 0.35) return 0;
+  return 0.35;
+}
+
 function applyChargerPaintStrafe(brain, actor, dt, move, baseYaw, strafeRatio, cache) {
   if (!move || !Number.isFinite(move.x) || !Number.isFinite(move.z) || !Number.isFinite(baseYaw) || strafeRatio <= 0) return;
   const safeDt = dt > 0 && dt < 0.5 ? dt : 1 / 60;
@@ -562,8 +782,9 @@ function applyChargerPaintStrafe(brain, actor, dt, move, baseYaw, strafeRatio, c
 }
 
 /**
- * Charger-specific Turf War painting controller.
- * Compatible with `botApplyTurfPaintMechanics` integration contract.
+ * Charger-specific Turf War & Ranked Layer-2 painting controller.
+ * Compatible with `botApplyTurfPaintMechanics` integration contract; returns `aimOut` when
+ * corridor scanning is active on real paint arenas.
  *
  * @param {object} brain
  * @param {object} G
@@ -577,14 +798,15 @@ function applyChargerPaintStrafe(brain, actor, dt, move, baseYaw, strafeRatio, c
  */
 export function applyChargerTurfPaint(brain, G, actor, dt, move, wantMove, baseYaw, inkFrac, ctx = {}) {
   const it = actor?.intent;
-  if (!brain || !it) return;
+  if (!brain || !it) return null;
   syncChargerLifeState(brain, actor);
-  if (actor.alive === false || actor.superJumpState || !specialAllowsMain(actor) || actor.climbing) return;
+  if (actor.alive === false || actor.superJumpState || !specialAllowsMain(actor) || actor.climbing) return null;
   if (it.sub || it.special) {
     it.fire = false;
-    return;
+    return null;
   }
 
+  const safeDt = dt > 0 && dt < 0.5 ? dt : 1 / 60;
   const wr = actor.weaponRunner;
   const w = actor.weapon;
   const archetype = resolveCachedArchetype(brain, w);
@@ -602,10 +824,13 @@ export function applyChargerTurfPaint(brain, G, actor, dt, move, wantMove, baseY
 
   const isPencil = archetype === 'pencil';
   const isLongFamily = archetype === 'long' || archetype === 'longScope';
+  const isRanked = ctx?.rankedMode === true;
   const onOwnInk = actor.groundTeam === 1;
   const coolerPending = !!brain._coolerPickupPending;
   const loadedRounds = isPencil ? (wr?.catalogState?.rounds || 0) : 0;
   const hasStoredCharge = Boolean(wr?.s3Stored || wr?.catalogState?.stored);
+  const hasRealPaintGrid = Boolean(G?.paint && typeof G.paint.regionStats === 'function' && G.paint.grid && actor?.pos);
+  const useCorridorAim = hasRealPaintGrid && (isRanked || (archetype !== 'keeper' && archetype !== 'bamboo'));
 
   // Keep legacy paintPause minimal so rapid tap-paint cadence never stalls
   if ((brain.paintPause || 0) > 0.02) {
@@ -615,8 +840,23 @@ export function applyChargerTurfPaint(brain, G, actor, dt, move, wantMove, baseY
   // Respect release-hold and partial-charge squid-cancel recovery windows strictly
   if (wr?.s3ReleaseHold || (wr?.s3ChargerCancelSwimRemaining || 0) > 1e-6) {
     it.fire = false;
-    return;
+    return null;
   }
+
+  // Refresh corridor line scan lazily (only when corridor aim active & stale >= 0.50s) — never per tick.
+  const nowT = Number.isFinite(brain.t) ? brain.t : (Number.isFinite(G?.time) ? G.time : 0);
+  if (useCorridorAim && !wr?.charging && loadedRounds === 0) {
+    const scanAge = nowT - (brain._chargerScanT ?? -9);
+    const movedScan = Math.hypot((actor.pos.x || 0) - (brain._chargerScanX || 0), (actor.pos.z || 0) - (brain._chargerScanZ || 0));
+    if (brain._chargerTargetYaw === undefined || scanAge >= 0.50 || (movedScan > 4.0 && scanAge >= 0.25)) {
+      scanChargerBestCorridor(brain, G, actor, tuning, baseYaw, isRanked, isPencil);
+    }
+  }
+
+  // Preserve current corridor aim pitch (flat 0.0 rad unless terrain slope is already applied in ctx)
+  const targetPitch = Number.isFinite(ctx?.currentWantPitch) && Math.abs(ctx.currentWantPitch) > 0.06
+    ? ctx.currentWantPitch
+    : 0.0;
 
   // 1. Micro-refill squid hysteresis on own ink:
   //    Exploit Charger's ultra-short 20F ink recovery lag to swim-regen between bursts
@@ -627,7 +867,7 @@ export function applyChargerTurfPaint(brain, G, actor, dt, move, wantMove, baseY
     } else {
       it.fire = false;
       it.squid = true;
-      return;
+      return null;
     }
   } else if (
     !wr?.charging &&
@@ -641,43 +881,136 @@ export function applyChargerTurfPaint(brain, G, actor, dt, move, wantMove, baseY
     brain._chargerMicroRefill = true;
     it.fire = false;
     it.squid = true;
-    return;
+    return null;
   }
 
   // 1b. Stored Charge Keep resume when entering turf paint
   if (hasStoredCharge && wantPaintNow && pitchReady) {
     it.fire = true;
     it.squid = false;
-    return;
+    return useCorridorAim ? makeChargerTurfAimOut(brain, brain._chargerTargetYaw, targetPitch) : null;
   }
 
-  // 2. Determine dynamic target charge for this paint shot
+  // 1c. Brief post-full-shot squid sidestep to offset parallel stripes cleanly
+  if ((brain._chargerStepT || 0) > 0) {
+    brain._chargerStepT = Math.max(0, brain._chargerStepT - safeDt);
+    if (!wr?.charging && loadedRounds === 0 && onOwnInk && wantMove && !coolerPending && !ctx?.suppressStrafe && !isRanked) {
+      const pathScale = getChargerPathStrafeScale(brain, G, actor, w, ctx);
+      if (pathScale > 0) {
+        it.fire = false;
+        it.squid = true;
+        const stepStrafe = Math.min(0.85, 0.55 * (pathScale / 0.35));
+        const perpX = Math.cos(baseYaw) * (brain._chargerStepSign || 1);
+        const perpZ = -Math.sin(baseYaw) * (brain._chargerStepSign || 1);
+        const mx = move.x + perpX * stepStrafe;
+        const mz = move.z + perpZ * stepStrafe;
+        const len = Math.hypot(mx, mz);
+        if (len > 1e-4) {
+          move.x = mx / len;
+          move.z = mz / len;
+        }
+        if (ctx) ctx.strafeHandled = true;
+        return useCorridorAim ? makeChargerTurfAimOut(brain, brain._chargerTargetYaw, targetPitch) : null;
+      }
+    } else {
+      brain._chargerStepT = 0;
+    }
+  }
+
+  // 2. Determine dynamic target charge for this paint shot (true 0.02-0.03 tap vs true 1.00 full line)
   let targetCharge = tuning.tapCharge;
   if (!isPencil && archetype !== 'bamboo' && archetype !== 'keeper') {
     const shotIdx = brain._chargerShotCount || 0;
     const enemyAhead = (cache?.effEnemy || 0) > 0.18;
     const wideOpenEmpty = (cache?.effOwn ?? 0.5) < 0.38;
+    const scanLen = hasRealPaintGrid ? (brain._chargerTargetLen || 0) : 0;
+    const farThresh = isLongFamily ? 14.0 : 12.0;
+    const probeReach = Number.isFinite(cache?.probeReach) ? cache.probeReach : 0;
+    const farDist = Number.isFinite(cache?.farUnpaintedDist) ? cache.farUnpaintedDist : 0;
+    const farNeed = Number.isFinite(cache?.farNeed) ? cache.farNeed : 0;
+    const nearUnpainted = Boolean(cache?.nearUnpainted);
+    const pathRem = typeof brain._pathRemaining === 'function' ? (brain._pathRemaining() || 0) : 0;
+    const corridorLong = hasRealPaintGrid && scanLen >= tuning.fullDistThresh;
+    const farUnpainted = corridorLong
+      || farDist > farThresh
+      || (farNeed >= 0.65 && probeReach >= farThresh)
+      || (!cache && pathRem > farThresh);
+    const preferCloseTap = !corridorLong && nearUnpainted && farDist <= 8.0 && !enemyAhead;
     const isLongSlot = tuning.longLineEvery > 0 && (shotIdx % tuning.longLineEvery === tuning.longLineEvery - 1);
-    if (safeInk >= tuning.longLineInkMin && (isLongSlot || (enemyAhead && wideOpenEmpty))) {
-      targetCharge = tuning.longLineCharge;
+    if (safeInk >= tuning.longLineInkMin) {
+      if (!preferCloseTap && farUnpainted) {
+        // True 1.00 full charge: breaks 0.98 cliff in catalog-charger-paint.mjs (+9.2%..+30.6% paint area)
+        targetCharge = tuning.fullChargeTarget ?? 0.999;
+      } else if (isLongSlot || (enemyAhead && wideOpenEmpty)) {
+        // Periodic interleaved longer stripe (preserves 0.30..0.45 contract in unit tests)
+        targetCharge = tuning.longLineCharge;
+      }
     }
+  }
+
+  if (!wr?.charging) {
+    brain._chargerReleasing = false;
   }
 
   // 3. Active charging takes strict precedence (preserves pitchReady & pencil contract)
   if (wr?.charging) {
-    const reachedTarget = chargeVal >= targetCharge;
+    // Once release has been requested, keep fire=false until the weapon finishes its min-charge release window
+    // (prevents duplicate shotCount increments & accidental re-press during ChargeFrameMinCharge).
+    if (brain._chargerReleasing && chargeVal < 0.22) {
+      it.fire = false;
+      return useCorridorAim ? makeChargerTurfAimOut(brain, brain._chargerTargetYaw, targetPitch) : null;
+    }
+    // Lock targetCharge once charging begins so mid-charge probe flips don't stutter release
+    const lockedTarget = brain._chargerActiveTargetCharge !== undefined ? brain._chargerActiveTargetCharge : targetCharge;
+    const effectiveTarget = isPencil ? (brain._chargerActiveTargetCharge === 0.02 ? 0.02 : 1.0) : (archetype === 'bamboo' ? tuning.tapCharge : lockedTarget);
+    const reachedTarget = chargeVal >= effectiveTarget;
+    if (chargeVal >= 0.999) {
+      brain._chargerFullHoldT = (brain._chargerFullHoldT || 0) + safeDt;
+    } else {
+      brain._chargerFullHoldT = 0;
+    }
+    const maxHoldForceRelease = brain._chargerFullHoldT >= 0.18 && pitchReady;
     const lowInkEmergencyRelease = (safeInk < 0.15 && !isPencil) || safeInk <= 0.02;
 
-    if (reachedTarget || lowInkEmergencyRelease) {
+    if (reachedTarget || maxHoldForceRelease || lowInkEmergencyRelease) {
       if (!pitchReady && safeInk >= 0.15) {
         // Hold charge until aimPitch climbs back from floor-look (contract in bot-turf-paint.test.mjs)
         it.fire = true;
         it.squid = false;
       } else {
-        // Release shot and step aim organically to the next non-overlapping fan lane
+        // Release shot and step aim organically to the next non-overlapping corridor/fan lane
         it.fire = false;
         brain.paintPause = 0.015;
+        brain._chargerFullHoldT = 0;
+        brain._chargerActiveTargetCharge = undefined;
+        // Latch release during ChargeFrameMinCharge (<0.14) so min-charge release completes cleanly without double-counting
+        if (chargeVal < 0.14) {
+          brain._chargerReleasing = true;
+        }
+        const firedYaw = hasRealPaintGrid && Number.isFinite(brain._chargerTargetYaw)
+          ? brain._chargerTargetYaw
+          : (Number.isFinite(actor.aimYaw) ? actor.aimYaw : baseYaw);
+        recordChargerFiredYaw(brain, actor, firedYaw);
+
+        // Schedule brief post-full-shot squid sidestep for parallel stripes (non-pencil)
+        if (!isPencil && chargeVal >= 0.90 && tuning.postShotStepSec > 0) {
+          brain._chargerStepT = tuning.postShotStepSec;
+          const fb = Number.isFinite(cache?.flankBias) ? cache.flankBias : 0;
+          brain._chargerStepSign = Math.abs(fb) > 0.06
+            ? (fb > 0 ? 1 : -1)
+            : -(brain._chargerStepSign || 1);
+        }
+
         advanceChargerFanSweep(brain, actor, tuning, cache, archetype, 0);
+        if (useCorridorAim) {
+          if (isPencil || (nowT - (brain._chargerScanT ?? -9)) >= 0.42) {
+            scanChargerBestCorridor(brain, G, actor, tuning, baseYaw, isRanked, isPencil);
+          } else if (Number.isFinite(baseYaw)) {
+            // Zero-cost fan step between throttled corridor scans so rapid tap shots never double-paint
+            const span = isRanked ? 0.96 : (tuning.sweepHalfSpan || 0.54);
+            brain._chargerTargetYaw = wrapAngleRad(baseYaw + Math.sin(brain.sweep || 0) * span);
+          }
+        }
       }
     } else {
       it.fire = true;
@@ -686,31 +1019,54 @@ export function applyChargerTurfPaint(brain, G, actor, dt, move, wantMove, baseY
 
     if (it.fire && wantMove) {
       const hasNav = Array.isArray(brain.path) && brain.path.length > 1 && (G?.nav?.nodes?.length || 0) > 4;
-      const strafe = hasNav ? tuning.strafeRatio * 0.28 : tuning.strafeRatio;
-      applyChargerPaintStrafe(brain, actor, dt, move, baseYaw, strafe, cache);
+      const pathScale = ctx?.suppressStrafe ? 0 : (hasNav ? getChargerPathStrafeScale(brain, G, actor, w, ctx) : 1.0);
+      const strafe = tuning.strafeRatio * pathScale;
+      if (strafe > 0) applyChargerPaintStrafe(brain, actor, dt, move, baseYaw, strafe, cache);
+      if (ctx) ctx.strafeHandled = true;
+    } else if (ctx?.suppressStrafe && ctx) {
+      ctx.strafeHandled = true;
     }
-    return;
+    return useCorridorAim ? makeChargerTurfAimOut(brain, brain._chargerTargetYaw, targetPitch) : null;
   }
 
-  // 4. Snipewriter 5H loaded magazine: fluidly sweep all 5 rounds across a single organic fan arc
-  //    Already-paid rounds cost 0 ink, so fire them even if tank dropped below 10% after full load.
+  // 4. Snipewriter 5H loaded magazine: fluidly sweep all 5 rounds across optimal 5-ray fan
+  //    Already-paid rounds cost 0 ink — fire unconditionally whenever pitchReady so 0 rounds are wasted!
   if (isPencil && loadedRounds > 0) {
-    const canFireLoaded = wantPaintNow || (pitchReady && safeInk <= 0.10 && brain._turfPaintLatch !== false && (brain.paintPause || 0) <= 0);
+    if (hasRealPaintGrid && ((brain._pencilQueueLen || 0) === 0 || (brain._pencilQueueIdx || 0) >= (brain._pencilQueueLen || 0))) {
+      scanChargerBestCorridor(brain, G, actor, tuning, baseYaw, isRanked, true);
+    }
+    const qIdx = brain._pencilQueueIdx || 0;
+    const queuedYaw = hasRealPaintGrid && brain._pencilYaws && qIdx < (brain._pencilQueueLen || 0)
+      ? brain._pencilYaws[qIdx]
+      : brain._chargerTargetYaw;
+    // Allow immediate firing of already-paid rounds even if turf latch briefly flips
+    const canFireLoaded = pitchReady && (wantPaintNow || hasRealPaintGrid || (safeInk <= 0.10 && brain._turfPaintLatch !== false && (brain.paintPause || 0) <= 0));
     if (canFireLoaded && readyPress(actor)) {
       it.fire = true;
       it.squid = false;
+      if (hasRealPaintGrid && Number.isFinite(queuedYaw)) {
+        recordChargerFiredYaw(brain, actor, queuedYaw);
+        brain._pencilQueueIdx = qIdx + 1;
+        brain._chargerTargetYaw = (brain._pencilYaws && brain._pencilQueueIdx < (brain._pencilQueueLen || 0))
+          ? brain._pencilYaws[brain._pencilQueueIdx]
+          : queuedYaw;
+      }
       advanceChargerFanSweep(brain, actor, tuning, cache, archetype, loadedRounds);
       if (wantMove) {
         const hasNav = Array.isArray(brain.path) && brain.path.length > 1 && (G?.nav?.nodes?.length || 0) > 4;
-        const strafe = hasNav ? tuning.strafeRatio * 0.30 : tuning.strafeRatio;
-        applyChargerPaintStrafe(brain, actor, dt, move, baseYaw, strafe, cache);
+        const pathScale = ctx?.suppressStrafe ? 0 : (hasNav ? getChargerPathStrafeScale(brain, G, actor, w, ctx) : 1.0);
+        const strafe = tuning.strafeRatio * pathScale;
+        if (strafe > 0) applyChargerPaintStrafe(brain, actor, dt, move, baseYaw, strafe, cache);
+        if (ctx) ctx.strafeHandled = true;
+      } else if (ctx?.suppressStrafe && ctx) {
+        ctx.strafeHandled = true;
       }
     } else {
       it.fire = false;
       // Preserve loaded magazine in kid form rather than accidentally cancelling into squid
       it.squid = false;
     }
-    return;
+    return useCorridorAim ? makeChargerTurfAimOut(brain, queuedYaw, targetPitch) : null;
   }
 
   // 5. Post-shot cooldown on own ink: brief squid dip speeds repositioning & starts ink regen
@@ -720,26 +1076,45 @@ export function applyChargerTurfPaint(brain, G, actor, dt, move, wantMove, baseY
     if (cd >= tuning.postShotSwimMinCd && onOwnInk && wantMove && !coolerPending) {
       it.squid = true;
     }
-    return;
+    return useCorridorAim ? makeChargerTurfAimOut(brain, brain._chargerTargetYaw, targetPitch) : null;
+  }
+
+  // 5b. Snipewriter off-ink recovery bridge: if ink is below 48% on unpainted ground (real arena),
+  //     fire 1 instant 0.02 tap (2.1% ink) to create own ink underfoot and immediately dive-recover
+  //     instead of walking idle in kid form waiting for passive regen.
+  if (isPencil && hasRealPaintGrid && !onOwnInk && loadedRounds === 0 && pitchReady && safeInk < 0.48 && safeInk > 0.14) {
+    it.fire = true;
+    it.squid = false;
+    brain._chargerActiveTargetCharge = 0.02;
+    brain._chargerFullHoldT = 0;
+    return useCorridorAim ? makeChargerTurfAimOut(brain, brain._chargerTargetYaw, targetPitch) : null;
   }
 
   // 6. Start next paint charge cycle when pitch is validated and turf needs paint
-  //    Snipewriter full charge costs 37.5% ink; require >= 0.38 so charge never stalls at 0% ink.
-  const canStartPencil = !isPencil || safeInk >= 0.38;
+  //    Snipewriter full charge costs 37.5% ink; require >= 0.48 so charge never drops below 12% hard refill.
+  const canStartPencil = !isPencil || safeInk >= 0.48;
   const longMoveFallback = isLongFamily && wantMove && safeInk > 0.28 && (cache ? (cache.effOwn < 0.78 || cache.effEnemy > 0.06) : true);
   if (pitchReady && canStartPencil && (wantPaintNow || longMoveFallback)) {
     it.fire = true;
     it.squid = false;
+    brain._chargerActiveTargetCharge = targetCharge;
+    brain._chargerFullHoldT = 0;
     if (wantMove) {
       const hasNav = Array.isArray(brain.path) && brain.path.length > 1 && (G?.nav?.nodes?.length || 0) > 4;
-      const strafe = hasNav ? tuning.strafeRatio * 0.28 : tuning.strafeRatio;
-      applyChargerPaintStrafe(brain, actor, dt, move, baseYaw, strafe, cache);
+      const pathScale = ctx?.suppressStrafe ? 0 : (hasNav ? getChargerPathStrafeScale(brain, G, actor, w, ctx) : 1.0);
+      const strafe = tuning.strafeRatio * pathScale;
+      if (strafe > 0) applyChargerPaintStrafe(brain, actor, dt, move, baseYaw, strafe, cache);
+      if (ctx) ctx.strafeHandled = true;
+    } else if (ctx?.suppressStrafe && ctx) {
+      ctx.strafeHandled = true;
     }
+    return useCorridorAim ? makeChargerTurfAimOut(brain, brain._chargerTargetYaw, targetPitch) : null;
   } else if (!wantPaintNow && onOwnInk && wantMove && !coolerPending) {
     // Already painted sector: swim quickly to the next unpainted zone
     it.fire = false;
     it.squid = true;
   }
+  return null;
 }
 
 /**

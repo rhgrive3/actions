@@ -582,3 +582,178 @@ test('Killer Wail post-40F beamsDone preserves paint/ranked aim, retreat follows
     assert.equal(ctx.safePath(vec(0, 0, 0.1), 1.2), true, 'short probe on 15° cross-slope passes');
   }
 });
+
+test('Cycle 1: trizooka swims on own ink when !enemy (respecting grounded/grates), inkVac exhale fires bounded fallback after 1.0s, zipcaster roams and swims safely when out of range, tripleInkstrike falls back to center point and uses 0.65s blocked timeout', async () => {
+  const f = await getFx();
+
+  // 1. Trizooka: swims on own grounded ink when !enemy, stays kid off own ink / airborne / climbing
+  {
+    const h = makeHarness('trizooka', { distance: 15 });
+    h.actor.grounded = true;
+    h.actor.groundTeam = 1;
+    h.actor.climbing = false;
+    let ctx = h.makeCtx({ navMove: [0, 0, 1], target: null, see: false });
+    f.driveRangedSpecial(ctx);
+    assert.equal(h.intent.squid, true, 'trizooka swims on own grounded ink while roaming without enemy');
+
+    h.actor.groundTeam = 0;
+    ctx = h.makeCtx({ navMove: [0, 0, 1], target: null, see: false });
+    f.driveRangedSpecial(ctx);
+    assert.equal(h.intent.squid, false, 'trizooka does not swim on uninked floor');
+
+    h.actor.groundTeam = 1;
+    h.actor.grounded = false;
+    ctx = h.makeCtx({ navMove: [0, 0, 1], target: null, see: false });
+    f.driveRangedSpecial(ctx);
+    assert.equal(h.intent.squid, false, 'trizooka does not swim while airborne');
+  }
+
+  // 2. Ink Vac exhale: holds for < 1.0s (protecting 0.5s contract), fires bounded fallback across all 3 tiers (recentSighting -> non-combat navGoal -> forward 12WU) and enforces anti-cheat guard on hidden combat navGoal
+  {
+    const h = makeHarness('inkVac', { distance: 12, stateExtra: { phase: 'exhale', t: 0.6, fireHeld: false } });
+    // Tier (a): Prime recent sighting toward +Z
+    let ctx = h.makeCtx({ dt: 1 / 60, navMove: [0, 0, 1], target: h.enemy, see: true });
+    f.driveRangedSpecial(ctx);
+    // Lose target for 0.5s (30 frames) -> must NOT fire
+    for (let i = 0; i < 30; i++) {
+      ctx = h.makeCtx({ dt: 1 / 60, navMove: [1, 0, 0], target: null, see: false });
+      f.driveRangedSpecial(ctx);
+      assert.equal(h.intent.fire, false, `inkVac exhale must hold countershot during first 0.5s (frame ${i})`);
+    }
+    // Continue losing target past 1.0s -> must aim at recentSighting (+Z) and fire
+    let fired = false;
+    for (let i = 0; i < 60; i++) {
+      ctx = h.makeCtx({ dt: 1 / 60, navMove: [1, 0, 0], target: null, see: false });
+      f.driveRangedSpecial(ctx);
+      h.brain.aimYaw = h.actor.aimYaw = ctx.wantYaw;
+      h.brain.aimPitch = h.actor.aimPitch = ctx.wantPitch;
+      if (h.intent.fire) { fired = true; break; }
+    }
+    assert.equal(fired, true, 'inkVac exhale tier (a) fires bounded fallback toward recentSighting after >= 1.0s');
+
+    // Tier (b): Without recentSighting and with non-combat navGoal at +X (brain.target === null), aims toward +X navGoal and fires
+    const hNav = makeHarness('inkVac', { distance: 12, stateExtra: { phase: 'exhale', t: 0.6, fireHeld: false } });
+    hNav.world.nav.nodes = [vec(15, 0, 0)];
+    hNav.brain.goal = 0;
+    hNav.actor.aimYaw = 0;
+    let navFiredYaw = NaN;
+    for (let i = 0; i < 90; i++) {
+      const c = hNav.makeCtx({ dt: 1 / 60, navMove: [0, 0, 1], target: null, see: false });
+      f.driveRangedSpecial(c);
+      hNav.brain.aimYaw = hNav.actor.aimYaw = c.wantYaw;
+      hNav.brain.aimPitch = hNav.actor.aimPitch = c.wantPitch;
+      if (hNav.intent.fire) { navFiredYaw = c.wantYaw; break; }
+    }
+    assert.ok(Math.abs(navFiredYaw - Math.PI / 2) < 0.25, `inkVac exhale tier (b) aims at non-combat navGoal (+X) (yaw=${navFiredYaw})`);
+
+    // Tier (c) + anti-cheat guard: When brain.target is set but !visible, must NOT read enemy-derived navGoal (+X) and must fall back to forward 12WU (yaw=0 -> +Z)
+    const hFwd = makeHarness('inkVac', { distance: 12, stateExtra: { phase: 'exhale', t: 0.6, fireHeld: false } });
+    hFwd.world.nav.nodes = [vec(15, 0, 0)];
+    hFwd.brain.goal = 0;
+    hFwd.actor.aimYaw = 0;
+    hFwd.brain.aimYaw = 0;
+    let fwdFiredYaw = NaN;
+    for (let i = 0; i < 90; i++) {
+      const c = hFwd.makeCtx({ dt: 1 / 60, navMove: [0, 0, 1], target: hFwd.enemy, see: false });
+      f.driveRangedSpecial(c);
+      hFwd.brain.aimYaw = hFwd.actor.aimYaw = c.wantYaw;
+      hFwd.brain.aimPitch = hFwd.actor.aimPitch = c.wantPitch;
+      if (hFwd.intent.fire) { fwdFiredYaw = c.wantYaw; break; }
+    }
+    assert.ok(Math.abs(fwdFiredYaw) < 0.25, `inkVac exhale tier (c) ignores hidden combat navGoal and fires forward 12WU (+Z) (yaw=${fwdFiredYaw})`);
+  }
+
+  // 3. Zipcaster: !enemy with finite origin roams in squid form; NaN origin still stops; out-of-range unhookable swims only when grounded own ink & not charging
+  {
+    const h = makeHarness('zipcaster', { distance: 20, stateExtra: { phase: 'ready', origin: vec(0, 0, -10), inkFuel: 5 } });
+    h.actor.grounded = true;
+    h.actor.groundTeam = 1;
+    let ctx = h.makeCtx({ navMove: [0, 0, 1], target: null, see: false });
+    f.driveRangedSpecial(ctx);
+    assert.equal(h.intent.squid, true, 'zipcaster !enemy swims');
+    assert.ok(ctx.move.z > 0.5, `zipcaster !enemy roams along nav (+Z) instead of returning to origin (-Z) (move.z=${ctx.move.z})`);
+
+    // Non-finite origin must still stop
+    h.actor._s3AllSpecialState.origin = vec(NaN, 0, 0);
+    ctx = h.makeCtx({ navMove: [0, 0, 1], target: null, see: false });
+    f.driveRangedSpecial(ctx);
+    assert.equal(ctx.move.lengthSq(), 0, 'zipcaster stops when origin is non-finite');
+
+    // Out-of-range enemy with low inkFuel (cannot hook): swims on own ink when not charging, stays kid when charging
+    h.actor._s3AllSpecialState.origin = vec(0, 0, -10);
+    h.actor.weapon = { special: 'zipcaster', range: 10, projSpeed: 30 };
+    h.actor.weaponRunner = { charging: false, streaming: false };
+    ctx = h.makeCtx({ navMove: [0, 0, 1], target: h.enemy, see: true });
+    f.driveRangedSpecial(ctx);
+    assert.equal(h.intent.squid, true, 'zipcaster swims to close gap when out of range and unable to hook');
+
+    h.actor.weaponRunner.charging = true;
+    ctx = h.makeCtx({ navMove: [0, 0, 1], target: h.enemy, see: true });
+    f.driveRangedSpecial(ctx);
+    assert.equal(h.intent.squid, false, 'zipcaster does not cancel charge when closing gap');
+  }
+
+  // 4. Triple Inkstrike: !waitingMarker guard prevents premature center fallback while waiting; after waitingMarker ends, shot > 0 falls back to center point, survives 0.25s replan with synced aimCache, and uses 0.65s blocked timeout when fully blocked
+  {
+    const h = makeHarness('tripleInkstrike', { distance: 16, stateExtra: { shots: 1, t: 0.5, nextMarkerStart: 0.9, held: { sub: false } } });
+    // Block only the +4m X offset flight segment (shot 1 offsets +4m along +X when enemy is at +Z), leave center X=0 clear
+    h.world.physics.segment = (a, b, out) => {
+      if (a.x > 1.5 || b.x > 1.5) {
+        if (out) { out.hit = true; out.point.set((a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2); out.normal.set(0, 0, -1); }
+        return out || { hit: true };
+      }
+      return { hit: false };
+    };
+    // While waitingMarker === true (t < nextMarkerStart), must NOT collapse point to center
+    const waitCtx = h.makeCtx({ dt: 1 / 60, navMove: [0, 0, 1], target: h.enemy, see: true });
+    f.driveSupportSpecial(waitCtx);
+    assert.equal(waitCtx.memory.centerFallbackTried, false, 'waitingMarker suppresses premature center fallback');
+    assert.ok(waitCtx.memory.point.x > 2.5, `keeps +4m offset point while waitingMarker (x=${waitCtx.memory.point.x})`);
+
+    // End waitingMarker and hold aim off-target for 20 frames (~0.33s > 0.25s replanAt) so periodic replan is guaranteed to execute
+    h.actor._s3AllSpecialState.t = 2.0;
+    h.actor.specialActive.t = 2.0;
+    let postReplanCtx = null;
+    for (let i = 0; i < 20; i++) {
+      h.brain.aimYaw = h.actor.aimYaw = Math.PI; // deliberately off-target so throw waits past 0.25s replan
+      postReplanCtx = h.makeCtx({ dt: 1 / 60, navMove: [0, 0, 1], target: h.enemy, see: true });
+      f.driveSupportSpecial(postReplanCtx);
+    }
+    assert.ok(postReplanCtx.memory.supportClock > 0.3, 'crossed 0.25s periodic replan');
+    assert.ok(Math.abs(postReplanCtx.memory.point.x) < 1.0, `center fallback survives 0.25s periodic replan (x=${postReplanCtx.memory.point.x})`);
+    assert.equal(postReplanCtx.memory.aimCache.ok, true, 'aimCache.ok stays true after center fallback');
+    assert.equal(postReplanCtx.memory.aimCache.px, postReplanCtx.memory.point.x, 'aimCache.px synced with center fallback point');
+    assert.equal(postReplanCtx.memory.aimCache.py, postReplanCtx.memory.point.y, 'aimCache.py synced with center fallback point');
+    assert.equal(postReplanCtx.memory.aimCache.pz, postReplanCtx.memory.point.z, 'aimCache.pz synced with center fallback point');
+
+    // Now converge aim and verify clean release
+    let released = false;
+    for (let i = 0; i < 15; i++) {
+      const ctx = h.makeCtx({ dt: 1 / 60, navMove: [0, 0, 1], target: h.enemy, see: true });
+      f.driveSupportSpecial(ctx);
+      h.brain.aimYaw = h.actor.aimYaw = ctx.wantYaw;
+      h.brain.aimPitch = h.actor.aimPitch = ctx.wantPitch;
+      if (h.intent.sub === false && ctx.memory.releasedShot === 1) {
+        released = true;
+        break;
+      }
+    }
+    assert.equal(released, true, 'tripleInkstrike shot 1 throws cleanly from center fallback after crossing 0.25s replan');
+  }
+
+  {
+    // Fully blocked tripleInkstrike triggers fallback throw around 0.65s (well before 1.5s)
+    const h = makeHarness('tripleInkstrike', { distance: 16, stateExtra: { shots: 1, t: 2.0, nextMarkerStart: 0, held: { sub: false } } });
+    h.world.physics.segment = (a, b, out) => {
+      if (out) { out.hit = true; out.point.set(0, 1, 2); out.normal.set(0, 0, -1); }
+      return out || { hit: true };
+    };
+    let fallbackStartedAt = -1;
+    for (let i = 0; i < 60; i++) {
+      const ctx = h.makeCtx({ dt: 1 / 60, navMove: [0, 0, 1], target: h.enemy, see: true });
+      f.driveSupportSpecial(ctx);
+      if (ctx.memory.fallbackStarted) { fallbackStartedAt = (i + 1) / 60; break; }
+    }
+    assert.ok(fallbackStartedAt > 0.5 && fallbackStartedAt <= 0.85, `fully blocked tripleInkstrike triggers fallback around 0.65s (actual=${fallbackStartedAt.toFixed(3)}s)`);
+  }
+});
