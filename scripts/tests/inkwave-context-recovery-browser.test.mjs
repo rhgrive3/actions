@@ -257,6 +257,20 @@ test('actual complete request623/element1/owner2 normal fade retirement is class
  const before=structuredClone(retirementFixture),r=classifyFixture(retirementFixture);assert.deepEqual(retirementFixture,before);assert.equal(retirementFixture.provenance.actualResultOK,false);
  assert.deepEqual(r.unexpected,[]);assert.equal(r.expectedRetirements.length,1);assert.equal(r.expectedRetirements[0].id,623);assert.equal(r.expectedRetirements[0].element,1);assert.equal(r.expectedRetirements[0].owner,2);assert.equal(retirementFixture.requests.length,1);
 });
+test('same menu retirement remains proven when requestfailed arrives between abort and emptied',()=>{
+ const f=structuredClone(retirementFixture), events=f.mediaTrace.records.filter(e=>e.element===1);
+ const abort=events.find(e=>e.event==='media-abort'), emptied=events.find(e=>e.event==='media-emptied');
+ const request=f.audioRequestLedger.find(r=>r.terminal==='failed');
+ f.audioRequestLedger.find(r=>r.id===request.id).endedAt=abort.wall;
+ if(emptied.wall<=abort.wall)emptied.wall=abort.wall+1;
+ emptied.inflightRequestIDs=[];emptied.requestCorrelation='none';
+ assert.deepEqual(classifyFixture(f).unexpected,[]);
+ const bad=structuredClone(f);bad.audioRequestLedger.find(r=>r.id===request.id).endedAt=abort.wall-1;
+ assert.equal(classifyFixture(bad).unexpected.length,1,'failure before the proved abort must not be admitted');
+ const competing=structuredClone(f);
+ editEvent(competing,'media-emptied',e=>{e.inflightRequestIDs=[999];e.requestCorrelation='unique-url-time-candidate';});
+ assert.equal(classifyFixture(competing).unexpected.length,1,'a different request at emptied must not be admitted');
+});
 const retirementNegatives={
  'snapshot diagnostic error':f=>f.mediaTrace.diagnosticError='snapshot collection failed',
  'initial different media source':f=>editEvent(f,'src-set-after',e=>e.src='https://example.test/other.mp3'),

@@ -41,20 +41,13 @@ export function selectNearInvisibleClipTail(list, maxTail) {
 // An omitted ray must be revisited over the WHOLE path from dK to current dP;
 // an expired droplet or imminent water crossing is always tested now.
 // Cosmetic droplets up to 0.055 (matching the native non-paint threshold) defer
-// 2 of every 3 frames (up to dt <= 0.1s) while retaining full dK->dP sweep continuity,
-// and under heavy load (count > 120) cap non-paint checks at 40% of maxChecks.
-export function shouldDeferCosmeticDrop(
-  flags, size, remainingLife, yBefore, yAfter, waterY, dt, count, i, phase,
-  checks = 0, maxChecks = Infinity,
-) {
-  if ((flags & 7) || !(dt > 0) || !(dt <= 0.1) || !(remainingLife > 2 * dt)) return false;
+// 2 of every 3 60Hz frames while retaining full dK->dP sweep continuity.
+export function shouldDeferCosmeticDrop(flags, size, remainingLife, yBefore, yAfter, waterY, dt, count, i, phase) {
+  if (!(count > 32) || (flags & 7) || !(size <= 0.055) ||
+      !(dt > 0) || !(dt <= 1 / 45) || !(remainingLife > 3 * dt) ||
+      (i + phase) % 3 === 0) return false;
   const waterGuard = waterY + 0.25;
-  if (!(yBefore > waterGuard && yAfter > waterGuard)) return false;
-  if (count > 120 && Number.isFinite(maxChecks) && maxChecks > 0 && checks >= Math.floor(maxChecks * 0.4)) {
-    return true;
-  }
-  if (!(count > 32) || !(size <= 0.055) || (i + phase) % 3 === 0) return false;
-  return true;
+  return yBefore > waterGuard && yAfter > waterGuard;
 }
 
 
@@ -96,7 +89,7 @@ export function adaptFirefightTierBudget(rel, code, replaceOnce) {
       `      // Gameplay paint/rings, imminent water impacts, large particles and
       // final-life steps retain exact per-frame collision. The saved dK point
       // ensures deferred cosmetic queries sweep the full intervening path.
-      const _defer = !(flags & 7) && col && this._checks < this.maxChecks && shouldDeferCosmeticDrop(flags, A[i8], A[i8 + 2] - A[i8 + 1], oy, ny, wy, dt, this.dN, i, _dropPhase, this._checks, this.maxChecks);
+      const _defer = !(flags & 7) && col && this._checks < this.maxChecks && shouldDeferCosmeticDrop(flags, A[i8], A[i8 + 2] - A[i8 + 1], oy, ny, wy, dt, this.dN, i, _dropPhase);
       if (!(flags & F_NOCOL) && !_defer && col && this._checks < this.maxChecks) {`,
       'bounded non-paint tiny droplet raycast deferral');
     code = `${shouldDeferCosmeticDrop.toString()}\n${code}`;

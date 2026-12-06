@@ -8,7 +8,7 @@ import {claimPreloadedMusic,cancelPreloadedMusic} from '../runtime/audio/music-p
 import {adaptBuildSource} from '../../../scripts/inkwave-source-composition.mjs';
 
 const cues=['combat:critical','combat:damage','combat:ink_focus_normal','combat:ink_focus_strong','combat:splat'];
-function fixture(fail=null){
+function fixture(fail=null,maxBytes){
   let active=0,peak=0,imports=0;const requests=[];
   const ctx={state:'running',sampleRate:8000,async decodeAudioData(){return {duration:.01,length:80,numberOfChannels:1,sampleRate:8000,getChannelData:()=>new Float32Array(80)};}};
   const pack=new AuthorizedSamplePack(ctx),bank={ctx,authorized:pack};
@@ -17,6 +17,7 @@ function fixture(fail=null){
     requests.push(String(url));active++;peak=Math.max(peak,active);await Promise.resolve();active--;
     return String(url).includes(fail||'never-match')?{ok:false,status:404}:{ok:true,headers:{get:()=>null},arrayBuffer:async()=>new ArrayBuffer(32)};
   }});
+  if(maxBytes!==undefined)pack.maxBytes=maxBytes;
   const load=pack.load.bind(pack);pack.load=async(...a)=>{imports++;return load(...a);};
   return{loader,pack,bank,requests,imports:()=>imports,peak:()=>peak};
 }
@@ -27,6 +28,17 @@ test('cold combat cues share one bounded transaction and existing per-event ensu
   assert.equal(all.loaded,5);assert.equal(one.loaded,1);assert.equal(f.imports(),1);assert.equal(f.peak(),2);assert.equal(f.requests.length,5);
   assert.equal(f.loader.inFlight.size,0);assert.equal(f.pack.byEvent.size,5);
   assert.equal((await f.loader.ensureMany(cues.map(id=>({id,event:'fire'})))).loaded,0);assert.equal(f.imports(),1);
+});
+test('a priority START batch keeps the already-decoded cue resident when loading its peer at the LRU limit',async()=>{
+  const {loader,pack,requests}=fixture(null,1024);
+  for(const id of [cues[1],cues[2],cues[3]])await loader.ensure(id,'fire');
+  assert.equal(pack.bytes,960);
+  await loader.ensureMany(cues.slice(0,2).map(id=>({id,event:'fire'})),{priority:true});
+  assert.equal(loader.isEventResident(cues[0],'fire'),true,'new critical cue loaded');
+  assert.equal(loader.isEventResident(cues[1],'fire'),true,'cached damage cue must not be evicted by the same batch');
+  assert.equal(loader.isEventResident(cues[2],'fire'),false,'unrelated oldest cue may be evicted');
+  assert.equal(requests.length,4,'keep the decoded damage sound without fetching it twice');
+  assert.ok(pack.bytes<=pack.maxBytes);
 });
 test('partial batch failure retains successful cues, reports per-event errors and preserves retry backoff',async()=>{
   const f=fixture('fixture2.mp3');const all=await f.loader.ensureMany(cues.map(id=>({id,event:'fire'})));

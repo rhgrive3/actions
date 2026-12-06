@@ -120,7 +120,7 @@ export function adaptBotTurfPaint(rel, code, replaceOnce) {
     "    const _refTh = botRefillThresholds(w, botRawWeaponFamily(w, family));\n" +
     "    if (this.mode !== 'refill' && this.mode !== 'retreat' && inkFrac < _refTh.enterFrac && !(this.target && this.seeTimer > 0 && family !== 'roller' && inkFrac > 0.05)) {\n" +
     "      this.mode = 'refill'; this.refillUntil = _refTh.exitMin + Math.random() * _refTh.exitSpan;\n" +
-    "      this.path = null; this.repath = 0; this._refillElapsed = 0; this._puddleAttempts = 0; this._puddleLastShotT = -9;\n" +
+    "      this.path = null; this.repath = 0; this._refillElapsed = 0; this._refillProgressPath = null; this._refillProgressRemaining = undefined; this._puddleAttempts = 0; this._puddleLastShotT = -9;\n" +
     "    }\n" +
     "    if (this.mode === 'refill' && inkFrac >= this.refillUntil) {\n" +
     "      this.mode = 'paint'; this.path = null; this.goalTimer = 0; this._refillElapsed = 0; this._puddleAttempts = 0;\n" +
@@ -134,7 +134,7 @@ export function adaptBotTurfPaint(rel, code, replaceOnce) {
     "    } else if (this.mode === 'refill') {\n" +
     "      if (this.repath <= 0) this._pickRefill();",
     "    } else if (this.mode === 'refill') {\n" +
-    "      if (a.groundTeam === 1) { this.path = null; }\n" +
+    "      if (a.groundTeam === 1 && !a.ground?.grate && a.grounded) { this.path = null; }\n" +
     "      else if (this.repath <= 0) this._pickRefill();",
     'bot turf refill hold on own ink'
   );

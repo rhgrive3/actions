@@ -226,7 +226,7 @@ test('Lane 6: ShadowCache classifies Moored_* as dynamic, omits reverse blit on 
   assert.equal(collected[0].o, wallMesh);
 
   class GL {}
-  const render = vm.runInNewContext(`(${renderCode})`, { WebGL2RenderingContext: GL });
+  const render = vm.runInNewContext(`(${renderCode})`, { WebGL2RenderingContext: GL, G: { actors: [] } });
 
   const blits = [];
   let rebindToCount = 0;

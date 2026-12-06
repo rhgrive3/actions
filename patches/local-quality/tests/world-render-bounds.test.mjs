@@ -19,8 +19,8 @@ const experiment = await import('./fixtures/static-source-batches.mjs');
 const { mergeGeometries } = await import('three/addons/utils/BufferGeometryUtils.js');
 const { PLAYER } = await import(pathToFileURL(SRC + 'src/config.js'));
 const original = fs.readFileSync(SRC + 'src/world/environment.js', 'utf8');
-function environment(patched, trial = false) {
-  let code = patched ? adaptBuildSource('src/world/environment.js', original) : original;
+function environment(patched, trial = false, production = false) {
+  let code = patched ? adaptBuildSource('src/world/environment.js', original, {touchMenuContextStability:production}) : original;
   if (trial) code = experiment.adaptStaticDrawCounterfactual(code);
   const params = { ...helpers, createStaticDrawBatches: experiment.createStaticDrawBatches };
   const E = new Function('THREE', 'mergeGeometries', 'PLAYER', 'G', ...Object.keys(params),
@@ -179,4 +179,58 @@ test('module fixture removes only parsed import/export syntax and preserves impl
   assert.equal(new E().value(),'export remains literal');
   assert.ok(body.includes("class Environment { value() { return text; } }"));
   assert.throws(()=>new Function(code.replace(/^import .*;$/gm,'').replaceAll('export ','')),SyntaxError);
+});
+
+
+// The later directional terrain owner changes draw grouping, not source triangles.
+// Verify the actual production mesh tree against the independently tested unsplit
+// geometry, preserving winding and exact bytes of every vertex attribute.
+test('production directional terrain partitions preserve all triangle attributes and culling bounds',()=>{
+  const before=environment(true),after=environment(true,false,true);
+  const names=Object.keys(before.terrain.geometry.attributes).sort();
+  const signatures=(meshes)=>{
+    const rows=[];
+    for(const mesh of meshes){
+      const g=mesh.geometry;
+      assert.deepEqual(Object.keys(g.attributes).sort(),names);
+      const attrs=names.map(name=>{
+        const a=g.attributes[name],b=before.terrain.geometry.attributes[name];
+        assert.equal(a.itemSize,b.itemSize);assert.equal(a.normalized,b.normalized);
+        assert.equal(a.array.constructor.name,b.array.constructor.name);
+        return {size:a.itemSize*a.array.BYTES_PER_ELEMENT,bytes:Buffer.from(a.array.buffer,a.array.byteOffset,a.array.byteLength)};
+      });
+      const n=g.index?.count??g.attributes.position.count;
+      assert.equal(n%3,0);
+      const stride=attrs.reduce((sum,a)=>sum+a.size,0);
+      const row=Buffer.alloc(3*stride);
+      for(let i=0;i<n;i+=3){
+        let offset=0;
+        for(let j=0;j<3;j++){
+          const v=g.index?g.index.getX(i+j):i+j;
+          for(const a of attrs){a.bytes.copy(row,offset,v*a.size,(v+1)*a.size);offset+=a.size;}
+        }
+        rows.push(row.toString('base64'));
+      }
+    }
+    return rows.sort();
+  };
+  const parts=[];
+  after.terrain.traverse(o=>{if(o.isMesh)parts.push(o);});
+  assert.ok(parts.length>1&&parts.length<=4,'actual production terrain partitions');
+  for(const mesh of parts){
+    assert.equal(mesh.material,after.terrain.material);
+    assert.equal(mesh.frustumCulled,true);
+    assert.equal(mesh.renderOrder,.25);
+    const sphere=mesh.geometry.boundingSphere;
+    assert.ok(sphere);
+    const p=mesh.geometry.attributes.position,v=new THREE.Vector3();
+    for(let i=0;i<p.count;i++){v.fromBufferAttribute(p,i);assert.ok(sphere.containsPoint(v),'culling sphere encloses vertex');}
+    assert.deepEqual(mesh.position.toArray(),[0,0,0]);
+    assert.deepEqual(mesh.quaternion.toArray(),[0,0,0,1]);
+    assert.deepEqual(mesh.scale.toArray(),[1,1,1]);
+  }
+  const actual=signatures(parts),expected=signatures([before.terrain]);
+  assert.equal(actual.length,expected.length);
+  assert.ok(actual.every((row,i)=>row===expected[i]),'complete oriented triangle multiset matches exact attribute bytes');
+  for(const e of [before,after])e.root.traverse(o=>{o.geometry?.dispose();o.material?.dispose();});
 });

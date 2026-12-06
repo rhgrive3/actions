@@ -106,9 +106,12 @@ test('hidden mobile HUD stores the latest state, preserves ready haptics and flu
  self.owner.lastDevice='touch';sync.call(self);assert.equal(self.root.classes.get('is-active'),true);assert.equal(self.els.fire.icon.innerHTML,'roll');assert.equal(self.els.fire.style.getPropertyValue('--ink'),'0.30');assert.ok(segments.every(e=>e.classes.get('is-filled')));assert.deepEqual(self.buzz,[18]);
  const count=special.writes.length;setHud.call(self,self._pendingHud);assert.equal(special.writes.length,count);
 });
-test('mobile hit testing reads layout visibility only for geometric candidates and handles newly hidden controls',()=>{
+test('mobile hit testing evaluates visibility only for geometric candidates without layout reads',()=>{
  const hit=method('src/core/mobile.js','MobileInput','_hitButton',{ORDER:['stick','a','b','c']});let reads=0,showB=true;
- const self={els:Object.fromEntries(['a','b','c'].map(id=>[id,{get offsetParent(){reads++;return id==='b'&&!showB?null:{};}}])),_hitBoxes:{a:{x:0,y:0,d:20},b:{x:100,y:100,d:20},c:{x:200,y:200,d:20}}};
+ const self={visible:true,root:{classList:{contains:id=>id==='is-active'}},
+  els:Object.fromEntries(['a','b','c'].map(id=>[id,{get hidden(){reads++;return id==='b'&&!showB;},
+   get offsetParent(){assert.fail('hit testing must not force layout');}}])),
+  _hitBoxes:{a:{x:0,y:0,d:20},b:{x:100,y:100,d:20},c:{x:200,y:200,d:20}}};
  assert.equal(hit.call(self,100,100),'b');assert.equal(reads,1);showB=false;assert.equal(hit.call(self,100,100),null);assert.equal(reads,2);assert.equal(hit.call(self,900,900),null);assert.equal(reads,2);
 });
 test('selected mobile control layout matches full layout and invalidates on viewport or safe-area change',()=>{

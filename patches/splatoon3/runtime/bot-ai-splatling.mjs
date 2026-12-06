@@ -506,6 +506,7 @@ export function applySplatlingTurfPaint(brain, G, actor, dt, move, wantMove, bas
   const coolerPending = Boolean(brain?._coolerPickupPending);
   const rechargeAllowed = canWeaponRecharge(w, arch);
   const hasStored = Boolean(wr.catalogState?.stored);
+  const abortInk = cache?.multiActive ? (arch.dualMode ? 0.14 : 0.20) : 0.16;
 
   if (brain && (brain._splatlingRechargeCd || 0) > 0) {
     brain._splatlingRechargeCd = Math.max(0, brain._splatlingRechargeCd - safeDt);
@@ -726,7 +727,6 @@ export function applySplatlingTurfPaint(brain, G, actor, dt, move, wantMove, bas
 
     // Prevent 1-frame charge-release chatter when ink is near abortInk off own ink:
     // only trigger early low-ink release once chargeVal >= 0.25 (meaningful burst) or true empty (< 0.08).
-    const abortInk = cache?.multiActive ? (arch.dualMode ? 0.14 : 0.20) : 0.16;
     const lowInkAbort = arch.dualMode ? (safeInk < 0.08 || (safeInk < abortInk && chargeVal >= 0.20)) : (safeInk < abortInk);
     if (chargeVal >= targetSpin || lowInkAbort) {
       if (!pitchReady && !lowInkAbort) {
@@ -762,10 +762,13 @@ export function applySplatlingTurfPaint(brain, G, actor, dt, move, wantMove, bas
 
   // 5. Idle / ready to spin up next paint burst
   // Never start a charge in multiActive when ink is below abortInk + margin (prevents 1-frame abort chatter off own ink)
-  const minStartInk = 0.10;
+  const minStartInk = Math.max(0.10, abortInk + 0.02);
   if (wantPaintNow && safeInk >= minStartInk && (wr.cooldown || 0) <= EPS) {
     it.fire = true;
     it.squid = false;
+  } else if (wantPaintNow && safeInk < minStartInk) {
+    // Clear the caller's paint intent as well as declining a new spin.
+    it.fire = false;
   } else if (!wantPaintNow && onOwnInk && wantMove && !coolerPending) {
     // Reposition quickly via squid-swim when current sector is already painted
     it.fire = false;

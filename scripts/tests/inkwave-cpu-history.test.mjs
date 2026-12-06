@@ -33,11 +33,11 @@ test('the pinned LOD oracle is independent of the newer optimized runtime',()=>{
 const lodPrefix=prefix.slice(0,prefix.indexOf('  lodAfterSrc=restoreReviewedLodMemoOwner(lodAfterSrc);'));
 assert.ok(lodPrefix.includes('historical Lod final index allocation'));
 const lodGate=(mutate=x=>x)=>new Function('fs','createHash','replaceOnce','assert',mutate(lodPrefix).replaceAll('import.meta.url',JSON.stringify(url.href))+
- 'return {closure:lodAfterSrc,edits:lodMemoOwnerEdits,restore:restoreReviewedLodMemoOwner,blob:lodBlob};}return benchmarkComposedProductionBuildParity();')(fs,createHash,replaceOnce,assert);
+ 'return {raw:lodCurrentSrc,closure:lodAfterSrc,edits:lodMemoOwnerEdits,restore:restoreReviewedLodMemoOwner,blob:lodBlob};}return benchmarkComposedProductionBuildParity();')(fs,createHash,replaceOnce,assert);
 const sha=value=>createHash('sha256').update(value).digest('hex');
 
 test('new Lod owner authenticates complete current and predecessor raw sources and normalized closures independently',()=>{
- const gate=lodGate(),current=fs.readFileSync(new URL('../../inkwave-public/src/game/character-lod.js',import.meta.url),'utf8');
+ const gate=lodGate(),current=gate.raw;
  assert.equal(gate.edits.length,5);
  assert.equal(sha(JSON.stringify(gate.edits)),'cd0388cd9468fb6d43b64422c65f6d58e19e155bad5756f29e5409d1f7f4bd83');
  assert.equal(gate.blob(current),'7fcf28f91da1d9813b12cf33908ce62fc4856c8a');
@@ -90,4 +90,18 @@ test('the reviewed Lod owner descriptor seal rejects a modified bridge independe
 test('current LOD fast-path mutation cannot bypass immutable reviewed oracle',()=>{
  for(const mutate of [s=>s+'\n',s=>s.replace('if (!SI && !SW && !EX && !CL && !TI)','if (!SI && !SW && !EX && !CL)'),s=>s.replace('cornerMemo[original] = index + 1','cornerMemo[original] = index')])
   assert.throws(()=>run(x=>x,x=>x,x=>x,mutate),/queue Lod memo owner|exact reviewed predecessor or current Lod raw source/);
+});
+
+
+test('later Lod disposal owner normalizes only its exact independently pinned source',()=>{
+ const gate=lodGate(),live=fs.readFileSync(new URL('../../inkwave-public/src/game/character-lod.js',import.meta.url),'utf8');
+ assert.equal(sha(live),'7a10c02bd510c90597db57319657d19c8d43569530ed5a1bc7667ca7241c2369');
+ assert.notEqual(live,gate.raw);
+ assert.equal(run(x=>x,x=>x,x=>x,()=>gate.raw),true);
+ const start=live.indexOf("  if (g !== geo && typeof geo.addEventListener === 'function')");
+ assert.ok(start>=0);
+ const end=live.indexOf('  return g;',start), owner=live.slice(start,end);
+ assert.equal(live.slice(0,start)+live.slice(end),gate.raw);
+ for(const wrong of [live.replace('g.dispose();','geo.dispose();'),live.slice(0,start)+owner+live.slice(start)])
+  assert.throws(()=>run(x=>x,x=>x,x=>x,()=>wrong),/exact reviewed predecessor or current Lod raw source/);
 });

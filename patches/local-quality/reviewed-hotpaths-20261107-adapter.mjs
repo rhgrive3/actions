@@ -277,18 +277,10 @@ export function adaptReviewedHotpaths20261107(rel, code, replaceOnce) {
     }
     const st = this._nextQueryStamp();`,
       'level queryBlocks single-cell fast path');
-    code = replaceOnce(code,
-      `    for (let i = 0; i < ids.length; i++) {
-      const b = this.blocks[ids[i]];
-      if (!b.solid) continue;
-      // intersect vertical line with the block's top face plane`,
-      `    for (let i = 0; i < ids.length; i++) {
-      const b = this.blocks[ids[i]];
-      if (!b.solid) continue;
-      if (x < b.aabbMin.x - 0.002 || x > b.aabbMax.x + 0.002 || z < b.aabbMin.z - 0.002 || z > b.aabbMax.z + 0.002 ||
-          b.aabbMax.y <= best || b.aabbMin.y > yMax + 0.01) continue;
-      // intersect vertical line with the block's top face plane`,
-      'level groundHeight XZ+Y AABB rejection');
+    // Keep the scalar plane intersection owner: the native support skin can
+    // admit a tilted surface above its unpadded AABB, and the historical
+    // counterfactual does not necessarily use the indexed loop.
+
   }
   if (rel === 'src/world/environment.js') {
     code = replaceOnce(code,
@@ -343,14 +335,7 @@ export function adaptReviewedHotpaths20261107(rel, code, replaceOnce) {
       ".replace('#include <lights_fragment_maps>', `${THREE.ShaderChunk.lights_fragment_maps.replace('clearcoatRadiance += getIBLRadiance( geometryViewDir, geometryClearcoatNormal, material.clearcoatRoughness );', 'if ( material.clearcoat > 0.0 ) clearcoatRadiance += getIBLRadiance( geometryViewDir, geometryClearcoatNormal, material.clearcoatRoughness );')}${INK_LIGHT_MAPS}`)",
       'levelMaterial skip clearcoat getIBLRadiance on dry pixels');
   }
-  if (rel === 'src/world/inkShading.js') {
-    code = replaceOnce(code,
-      `#if defined( USE_ENVMAP ) && defined( RE_IndirectSpecular ) && defined( USE_CLEARCOAT )
-  // stylised wet reflections:`,
-      `#if defined( USE_ENVMAP ) && defined( RE_IndirectSpecular ) && defined( USE_CLEARCOAT )
-  if (gInk > 0.0)
-  // stylised wet reflections:`,
-      'inkShading skip clearcoatRadiance adjustment on dry pixels');
-  }
+  // The Wave 345 ink owner already guards the tint arithmetic. Do not guard
+  // the whole block here: fwidth(rel) must run before per-fragment branches.
   return code;
 }

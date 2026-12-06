@@ -1154,7 +1154,13 @@ test('reviewed-hotpaths-20261107: level, physics, environment, levelMaterial, an
     if (rel === 'src/game/physics.js') assert.ok(out.includes('camCands'));
     if (rel === 'src/world/environment.js') assert.ok(out.includes('this.sea.renderOrder = (!this._marina'));
     if (rel === 'src/world/levelMaterial.js') assert.ok(out.includes('if ( material.clearcoat > 0.0 ) clearcoatRadiance'));
-    if (rel === 'src/world/inkShading.js') assert.ok(out.includes('if (gInk > 0.0)\n  // stylised wet reflections:'));
+    if (rel === 'src/world/inkShading.js') {
+      const reflections = out.slice(out.indexOf('// stylised wet reflections:'), out.indexOf('// after lights_fragment_end:'));
+      const derivative = reflections.indexOf('fwidth(rel)');
+      const tintGuard = reflections.indexOf('if (gInk > 0.0 || gWake > 0.0) {');
+      assert.ok(derivative >= 0 && tintGuard > derivative, 'evaluate derivatives before the fragment-dependent tint guard');
+      assert.ok(!out.includes('if (gInk > 0.0)\n  // stylised wet reflections:'), 'no competing outer branch');
+    }
     if (rel === 'src/core/renderer.js') assert.ok(out.includes('if (!this._composerPostTargetSrgb8) updateComposerTargetPrecision'));
   }
 });

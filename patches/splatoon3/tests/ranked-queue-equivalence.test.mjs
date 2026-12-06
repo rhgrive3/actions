@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { parse } from '../../loading-cache/vendor/acorn.mjs';
 import * as THREE from '../../../inkwave-public/vendor/three/build/three.module.js';
 import { RankedEngine } from '../runtime/ranked/engine.mjs';
 import { ClamsRule } from '../runtime/ranked/clams.mjs';
@@ -234,7 +235,16 @@ test('settled Tower count memo invalidates progress edits, engine overrides and 
  rule._updateCounts(rule.metrics);rule._updateCounts(rule.metrics);assert.equal(calls,2,'custom setter side effects keep their original call cadence');
  engine.setCount=setCount;const snapshot=rule.snapshot();rule.restore(snapshot);assert.equal(rule._countMemo,null);
 });
-const loadRankedPlanning = source => new Function('firstThreeFinite','OWNED_RANKED_BLOCKED',source.replace(/^import .*;$/gm,'').replace(/^export /gm,'')+'\nreturn {rainmakerBarrierApproach,towerApproachPath,clamThrowAim};')(firstThreeFinite,OWNED_RANKED_BLOCKED);
+// The planning module now imports several paint helpers via a multiline import.
+// Remove only real top-level module syntax, not strings or function bodies.
+function planningBody(source) {
+ const edits=parse(source,{ecmaVersion:'latest',sourceType:'module'}).body.flatMap(node=>
+  node.type==='ImportDeclaration'||node.type==='ExportAllDeclaration'?[[node.start,node.end]]:
+  node.type==='ExportNamedDeclaration'?[[node.start,node.declaration?.start??node.end]]:[]);
+ for(const [start,end] of edits.reverse())source=source.slice(0,start)+source.slice(end);
+ return source;
+}
+const loadRankedPlanning = source => new Function('firstThreeFinite','OWNED_RANKED_BLOCKED',planningBody(source)+'\nreturn {rainmakerBarrierApproach,towerApproachPath,clamThrowAim};')(firstThreeFinite,OWNED_RANKED_BLOCKED);
 const planning=[loadRankedPlanning(old('patches/splatoon3/runtime/ranked/bots.mjs')),loadRankedPlanning(current('patches/splatoon3/runtime/ranked/bots.mjs'))];
 test('stable approach heap preserves selected shield node and exact attempted A* order', () => {
  const r=random(491);

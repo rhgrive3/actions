@@ -27,7 +27,23 @@ for(const phase of ['warm','frame'])for(const mode of ['stale','abort'])test(pha
  if(phase==='frame'){assert.equal(f.counts.meshDispose,1);assert.equal(f.counts.geometryDispose,1);assert.equal(f.counts.materialDispose,1);}
 });
 test('successful publish and explicit release retain existing ownership',async()=>{const f=await fixture(),p=f.start();await f.tick();f.warms[0].resolve();await f.tick();f.frames.shift()();await p;assert.equal(f.counts.nav,1);assert.equal(f.counts.publish,1);assert.equal(f.counts.oldWorldDispose,1);assert.equal(f.counts.oldPaintDispose,1);assert.equal(f.counts.displayDispose||0,0);assert.equal(f.counts.minimap,1);f.release();f.release();assert.equal(f.counts.displayDispose,1);assert.equal(f.counts.meshDispose,1);assert.equal(f.counts.materialDispose,1);});
-test('new build aborts warm old build without releasing new world',async()=>{const f=await fixture(),first=f.start();await f.tick();const second=f.start();await f.tick();assert.equal(f.warms.length,2);f.warms[1].resolve();await f.tick();f.frames.shift()();await second;f.warms[0].resolve();await f.tick();while(f.frames.length)f.frames.shift()();await first;assert.equal(f.counts.nav,1);assert.equal(f.counts.ink,1);assert.equal(f.counts.publish,1);assert.equal(f.counts.displayDispose,1);assert.equal(f.counts.oldWorldDispose,1);assert.equal(f.counts.statusClose,2);});
+test('new build cancels a warming build and waits for its detached resources to be released',async()=>{
+ const f=await fixture(),first=f.start();await f.tick();assert.equal(f.warms.length,1);
+ const oldSignal=f.game._nativeAbort.signal,second=f.start();assert.equal(oldSignal.aborted,true);await f.tick();
+ assert.equal(f.warms.length,1,'replacement must not allocate while the old build is warming');
+ assert.equal(f.counts.paint,1);
+ assert.equal(f.counts.publish||0,0);
+ f.warms[0].resolve();await first;await f.tick();
+ assert.equal(f.counts.displayDispose,1);
+ assert.equal(f.counts.paintDispose,1);
+ assert.equal(f.counts.statusClose,1);
+ assert.equal(f.counts.oldWorldDispose||0,0);
+ assert.equal(f.warms.length,2);
+ assert.equal(f.frames.length,0,'cancelled build must not yield a publication frame');
+ f.warms[1].resolve();await f.tick();assert.equal(f.frames.length,1);f.frames.shift()();await second;
+ assert.equal(f.counts.nav,1);assert.equal(f.counts.ink,1);assert.equal(f.counts.publish,1);
+ assert.equal(f.counts.displayDispose,1);assert.equal(f.counts.oldWorldDispose,1);assert.equal(f.counts.statusClose,2);
+});
 test('compile rejection preserves primary error and detached cleanup',async()=>{const f=await fixture(),error=Error('compile failure'),p=f.start(),rejection=assert.rejects(p,e=>e===error);await f.tick();f.warms[0].reject(error);await rejection;assert.equal(f.counts.ink||0,0);assert.equal(f.counts.nav||0,0);assert.equal(f.counts.displayDispose,1);assert.equal(f.counts.paintDispose,1);assert.equal(f.counts.statusClose,1);assert.equal(f.G.renderer.target,'previous');});
 
 test('stage shader warm-up precedes publication and an abort during it cleans the candidate',async()=>{

@@ -78,7 +78,10 @@ for(const hz of [30,60,120])test(`Zipcaster lifetime follows the source tank/dra
   }
   assert.ok(pulled,'a zero-ink hook still uses the actual player pull');assert.ok(steps<2*hz);
   assert.equal(impacts.length,1,'arrival blast is retained exactly once before recall');assert.ok(enemy.hp<500,'the impact still uses actual damage');
-  assert.ok(a.superJumpState);assert.equal(a.specialActive,null);near(a.pos.distanceTo(state.zipTarget),0,'recall begins only at hook destination');
+  assert.ok(a.superJumpState);assert.equal(a.specialActive,null);assert.equal(state.wallCling,true);
+  near(a.pos.x,state.zipTarget.x,'recall starts at the hook arrival x');
+  near(a.pos.y,state.zipTarget.y,'recall starts at the hook arrival y');
+  near(a.pos.z,state.zipTarget.z-.42,'wall arrival keeps the body outside the contact plane');
  }finally{off?.();}
 });
 test('turf, both Tenacity lanes, Ranked gain and cheer cannot refill an active gauge or repay it later',()=>{

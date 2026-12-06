@@ -11,7 +11,34 @@ async function fixture({baseline=false,built=process.env.INKWAVE_STUDIO_BUILT_SI
 function rig(f,quality='low',mobile={touch:false}){const{G,THREE,Showcase}=f;G.settings={quality};G.game={mobile};const sc=Object.create(Showcase.prototype);sc.scene=new THREE.Scene();sc._buildLights();Object.assign(sc,{_pq:[],_pcache:new Map(),chars:[],mode:null,lob:null,_out:0,_clear(){},_lobRelease(){},stageL:null,stageR:null});return sc;}
 test('studio uses existing effective shadowSize with historical2048 cap',async()=>{const f=await fixture();for(const quality of ['low','medium','high','ultra'])for(const touch of [false,true])for(const ios of [false,true]){const sc=rig(f,quality,{touch,ios}),expected=Math.min(2048,f.effectiveQuality({quality},{touch,ios}).shadowSize);assert.equal(sc.key.shadow.mapSize.x,expected);assert.equal(sc.key.shadow.mapSize.y,expected);assert.equal(sc.key.castShadow,true);}assert.equal(studioShadowSize({shadowSize:4096}),2048);});
 test('cold G.mobile works before G.game, while a published Game profile has precedence',async()=>{const f=await fixture();f.G.settings={quality:'low'};f.G.game=null;f.G.mobile={touch:true};const sc=Object.create(f.Showcase.prototype);sc.scene=new f.THREE.Scene();sc._buildLights();assert.equal(sc.key.shadow.mapSize.x,1024);});
-test('actual hidden render releases HIGH maps before early return; stable size never churns',async()=>{const f=await fixture(),sc=rig(f,'high'),{G,THREE}=f;let disposed=0;const m=new THREE.WebGLRenderTarget(2048,2048),p=new THREE.WebGLRenderTarget(2048,2048);m.addEventListener('dispose',()=>disposed++);p.addEventListener('dispose',()=>disposed++);sc.key.shadow.map=m;sc.key.shadow.mapPass=p;G.settings.quality='low';sc.render();assert.equal(disposed,2);assert.equal(sc.key.shadow.map,null);assert.equal(sc.key.shadow.mapPass,null);assert.equal(sc.key.shadow.mapSize.x,1024);assert.equal(sc.key.shadow.needsUpdate,true);const low=new THREE.WebGLRenderTarget(1024,1024);low.addEventListener('dispose',()=>disposed++);sc.key.shadow.map=low;for(let n=0;n<120;n++)sc.render();assert.equal(disposed,2);assert.equal(sc.key.shadow.map,low);G.settings.quality='high';sc.render();assert.equal(disposed,3);assert.equal(sc.key.shadow.mapSize.x,2048);});
+test('hidden render retires shadow targets once and preserves maps still owned by a portrait readback',async()=>{
+ const f=await fixture(),sc=rig(f,'high'),{G,THREE}=f;
+ let disposed=0;
+ function map(size){const target=new THREE.WebGLRenderTarget(size,size);target.addEventListener('dispose',()=>disposed++);return target;}
+ sc.key.shadow.map=map(2048);sc.key.shadow.mapPass=map(2048);
+ G.settings.quality='low';sc.render();
+ assert.equal(disposed,2);
+ assert.equal(sc.key.shadow.map,null);
+ assert.equal(sc.key.shadow.mapPass,null);
+ assert.equal(sc.key.shadow.mapSize.x,1024);
+ assert.equal(sc.key.shadow.needsUpdate,true);
+ // A completed portrait draw can still have a pending readback. Its
+ // matching shadow attachments remain live until that owner releases them.
+ sc._pflight=1;
+ const low=map(1024);
+ sc.key.shadow.map=low;
+ for(let n=0;n<120;n++)sc.render();
+ assert.equal(disposed,2,'stable matching maps are not retired during portrait work');
+ assert.equal(sc.key.shadow.map,low);
+ sc._pflight=0;
+ sc.render();sc.render();
+ assert.equal(disposed,3,'the first idle hidden render releases the last map once');
+ assert.equal(sc.key.shadow.map,null);
+ G.settings.quality='high';sc.render();
+ assert.equal(disposed,3,'updating the idle budget does not allocate or release another target');
+ assert.equal(sc.key.shadow.map,null);
+ assert.equal(sc.key.shadow.mapSize.x,2048);
+});
 function renderer(sc,THREE){let rt=null,alpha=.5;const calls=[];return{calls,autoClear:true,toneMappingExposure:1,shadowMap:{needsUpdate:false},getRenderTarget:()=>rt,setRenderTarget:v=>rt=v,getClearAlpha:()=>alpha,getClearColor:c=>c.set('blue'),setClearColor:(_c,a)=>alpha=a,clear(){},render(scene){if(scene===sc.scene){assert.equal(this.shadowMap.needsUpdate,true);calls.push(sc.key.shadow.mapSize.x);if(!sc.key.shadow.map)sc.key.shadow.map=new THREE.WebGLRenderTarget(sc.key.shadow.mapSize.x,sc.key.shadow.mapSize.y);}},readRenderTargetPixelsAsync:()=>Promise.resolve()};}
 test('loadout/locker/results keep animated per-frame shadow updates at the budgeted resolution',async()=>{const f=await fixture(),sc=rig(f),r=renderer(sc,f.THREE);Object.assign(sc,{r,chars:[{}],fadeIn:1,_clr:new f.THREE.Color(),_target:()=>({texture:{}}),camera:{},compScene:{},compCam:{},compMat:{uniforms:{tMap:{},uOpacity:{}}},_cameraPedestal(){},_cameraResults(){}});for(const mode of ['loadout','locker','results']){sc.mode=mode;for(let n=0;n<60;n++){r.shadowMap.needsUpdate=false;sc.render();}}assert.equal(r.calls.length,180);assert(r.calls.every(x=>x===1024));assert.equal(r.autoClear,true);assert.equal(r.getRenderTarget(),null);assert.equal(r.getClearAlpha(),.5);});
 test('direct native portrait uses the same LOW budget and preserves pending overlay shadow refresh',async()=>{const f=await fixture(),sc=rig(f,'high'),r=renderer(sc,f.THREE),T=f.THREE;class Char{constructor(){this.root=new T.Group();}setDance(){}update(){}getHeadPosition(o){o.set(0,1.8,0);}dispose(){}}Object.assign(sc,{r,mode:'loadout',CharacterClass:Char,color:new T.Color('orange'),_c:new T.Color(),_c2:new T.Color(),_clr:new T.Color(),_pv:new T.Vector3(),_anim:()=>({}),_prt:{},_prt8:{texture:{}},_pres:{uniforms:{tMap:{},uExposure:{}}},_presScene:{},compCam:{}});f.G.settings.quality='low';await sc._renderPortraitRun({color:'orange',style:{}},16,'head',r);assert.deepEqual(r.calls,[1024]);assert.equal(sc.key.shadow.map.width,1024);assert.equal(r.shadowMap.needsUpdate,true);assert.equal(r.getRenderTarget(),null);assert.equal(r.autoClear,true);});

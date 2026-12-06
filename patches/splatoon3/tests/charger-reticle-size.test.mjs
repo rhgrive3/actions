@@ -28,7 +28,8 @@ test('composed HUD builds the smaller ring once, with a matching dash length', (
   assert.match(hud, /<path d="M0 -11\.4 L0 -13\.2"\/><path d="M11\.4 0 L13\.2 0"\/>/);
   // Lifecycle owners untouched: delay, full, idle, reach marks and the arc writer.
   assert.match(hud, /this\.ret\.classList\.toggle\('is-charge-delay', delayed\)/);
-  assert.match(hud, /this\.ret\.classList\.toggle\('is-full', full\); if \(full\) this\._restart\(this\.ret, 'is-flash'\)/);
+  // The reviewed WAAPI owner retains the same full-charge condition and CSS fallback.
+  assert.match(hud, /this\.ret\.classList\.toggle\('is-full', full\); if \(full\) \{ if \(this\._restartCssAnimation\) this\._restartCssAnimation\(this\.ret, 'is-flash', this\.ret, 'iw-charge-flash'\); else this\._restart\(this\.ret, 'is-flash'\); \}/);
   assert.match(hud, /this\.ret\.classList\.toggle\('is-idle', retIdle\)/);
   assert.match(hud, /this\._chargeEl\.style\.strokeDashoffset = this\._chargeC \* \(1 - c\)/);
 });

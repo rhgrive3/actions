@@ -22,7 +22,7 @@ import {replaceOnce} from '../adapter.mjs';
 import {reverseReviewedMotionEpoch,reverseReviewedCharacterWave} from './reviewed-motion-epoch.mjs';
 import {reverseReviewedRenderQueueOwner,replayReviewedRenderQueueOwner,reviewedRenderOwnerPaths,reviewedRenderHunkCount,restoreReviewedFirefightBudgetSourceController,adoptReviewedFirefightBudgetSourceController,reviewedFirefightBudgetHunkCount} from './reviewed-render-queue-owner.mjs';
 import {sourceLoadedActorFixture} from '../../splatoon3/tests/source-loaded-actor-fixture.mjs';
-import {adoptReviewedHairDetail,restoreReviewedHairDetail} from './reviewed-hair-detail.mjs';
+import {adoptCurrentHairDetail,restoreCurrentHairDetail} from './reviewed-hair-detail.mjs';
 import {adoptReviewedCharacterShape,restoreReviewedCharacterShape} from './reviewed-character-shape.mjs';
 const oracleBytes=fs.readFileSync(new URL('./fixtures/queue-historical-character-before-20261026.json',import.meta.url));
 const oracle=JSON.parse(oracleBytes);
@@ -30,7 +30,7 @@ const raw=rel=>fs.readFileSync(new URL('../../../inkwave-public/'+rel,import.met
 const baseline=(rel,source)=>{
  const frozen=oracle.modules[rel]?.source;
  if(frozen===undefined)return adaptBuildSource(rel,source);
- return rel==='src/game/character-hair.js'?adoptReviewedHairDetail(frozen):frozen;
+ return rel==='src/game/character-hair.js'?adoptCurrentHairDetail(frozen):frozen;
 };
 const candidate=(rel,source)=>adaptBuildSource(rel,source);
 // Only the frozen textual boundary uses the preceding composition. Runtime
@@ -47,6 +47,14 @@ const geometry=g=>Object.fromEntries([...Object.entries(g.attributes).map(([k,a]
 function body(code){const edits=parse(code,{ecmaVersion:'latest',sourceType:'module'}).body.flatMap(n=>n.type==='ImportDeclaration'||n.type==='ExportAllDeclaration'?[[n.start,n.end]]:n.type==='ExportNamedDeclaration'?[[n.start,n.declaration?.start??n.end]]:[]);for(const[a,b]of edits.reverse())code=code.slice(0,a)+code.slice(b);return code;}
 function leaf(code,names,G={},K={},math=Math){return new Function('THREE','G','K','CS','MC','PART','Math',body(code)+'\nreturn {'+names+'};')(THREE,G,K,{}, {}, {},math);}
 const sha=s=>createHash('sha256').update(s).digest('hex');
+// Hair-anatomy ownership extended the portrait cleanup API after the
+// render descriptor was sealed. Compare both complete epochs, not a hash swap.
+const portraitOwnerPrior = 'installPortraitCharacterReuse(Character, { THREE, STYLE, resolveStyle, mulberry, getHairStyle, getRestPositions, getBoneInverses, BONE_NAMES, BONE_PARENT, HAIR_MAX, HAIR_SEGS, T_GAME, SKIN_TONES, makeSkinMaterial, HEAD_CTR, TAU });';
+const portraitOwnerCurrent = portraitOwnerPrior.replace('TAU });', "TAU, ...(typeof getHairAnatomy483 === 'function' ? { REST, HEAD_C483, HAIR_NATIVE_483, getHairAnatomy483, releaseHairAnatomy483, releaseHairKey483 } : {}) });");
+function restorePortraitOwner(source) {
+ assert.equal(sha(source),'396f7a78da9c7febf29d436b3e5f2f62d5f763895e4caf2a1ce252e084915cf5','complete current portrait/hair owner');
+ return replaceOnce(source,portraitOwnerCurrent,portraitOwnerPrior,'portrait hair ownership API');
+}
 const finalCharacterOwnerBytes=fs.readFileSync(new URL('./fixtures/queue-historical-character-wave345-1915.json',import.meta.url));
 function finalCharacterOwner(bytes=finalCharacterOwnerBytes){
  assert.equal(sha(bytes),'6499e7ee29fcbd3f7cf8ea91f1d573d295a8187aadb1f1212f1e2dfb3b22a3ba','sealed final Character owner tuple');
@@ -124,8 +132,8 @@ test('historical character source retains independently pinned input and both la
  assert.equal(sha(oracleBytes),'8a9fb6e48fb8078e73e6a8a0a7156ac97792378390409dba063113abaceddf77','frozen fixture bytes');
  for(const[rel,entry]of Object.entries(oracle.modules)){
   assert.equal(sha(entry.source),entry.sha256,rel);const emitted=historicalOwnerCandidate(rel,raw(rel));parse(emitted,{ecmaVersion:'latest',sourceType:'module'});
-  const beforeRender=reverseReviewedRenderQueueOwner(emitted,rel);
-  const next=rel==='src/game/character.js'?reverseReviewedMotionEpoch(beforeRender,'character'):rel==='src/game/character-hair.js'?restoreReviewedHairDetail(beforeRender):beforeRender;
+  const beforeRender=reverseReviewedRenderQueueOwner(rel==='src/game/character.js'?restorePortraitOwner(emitted):emitted,rel);
+  const next=rel==='src/game/character.js'?reverseReviewedMotionEpoch(beforeRender,'character'):rel==='src/game/character-hair.js'?restoreCurrentHairDetail(beforeRender):beforeRender;
   if(rel==='src/game/character-outfit.js'){
    assert.equal(next,raw(rel),'current direct outfit source remains authoritative');assert.equal(adaptHistoricalCharacter20261026(rel,next),next);
   }else{
@@ -270,7 +278,7 @@ test('historical character source retains independently pinned input and both la
    };
    // Keep the independently pinned old raw identity after reversing only the
    // sealed fdb74165 detail policy, just as the full-source comparison above.
-   const source=rel==='src/game/character-hair.js'?restoreReviewedHairDetail(raw(rel)):raw(rel),blob=createHash('sha1').update('blob '+Buffer.byteLength(source)+'\0').update(source).digest('hex');
+   const source=rel==='src/game/character-hair.js'?restoreCurrentHairDetail(raw(rel)):raw(rel),blob=createHash('sha1').update('blob '+Buffer.byteLength(source)+'\0').update(source).digest('hex');
    assert.equal(blob,currentRawSha[rel],rel+' reviewed current Git blob');
    const reviewedOwners={
     'src/game/character-hair.js':['getUtoTmapping(i / N)','getPoint(t)'],
@@ -300,7 +308,13 @@ test('later render owner reverses all 18 exact hunks and rejects missing, repeat
    for(const changed of [currentRaw+'\n',currentRaw.slice(1)])assert.throws(()=>restoreReviewedCharacterShape(changed,'raw'),/complete raw character shape input epoch/);
   }
   const composed=historicalOwnerCandidate(rel,renderOwnerRaw);
-  const current=rel==='src/game/motion/source-controller.js'?restoreReviewedFirefightBudgetSourceController(composed):composed;
+  const current=rel==='src/game/motion/source-controller.js'?restoreReviewedFirefightBudgetSourceController(composed):
+   rel==='src/game/character.js'?restorePortraitOwner(composed):composed;
+  if(rel==='src/game/character.js') {
+   assert.equal(replaceOnce(current,portraitOwnerPrior,portraitOwnerCurrent,'replay portrait hair API'),composed);
+   for(const changed of [composed.replace(portraitOwnerCurrent,portraitOwnerPrior),composed+portraitOwnerCurrent,composed.replace('releaseHairKey483 } :','releaseHairAnatomy483 } :')])
+    assert.throws(()=>restorePortraitOwner(changed),/complete current portrait\/hair owner/);
+  }
   if(rel==='src/game/motion/source-controller.js'){
    assert.equal(adoptReviewedFirefightBudgetSourceController(current),composed,'firefight-budget source-controller owner round-trips to the complete current composition');
    for(const changed of [composed+'\n',composed.slice(1)])assert.throws(()=>restoreReviewedFirefightBudgetSourceController(changed),/complete current firefight-budget source-controller owner/);

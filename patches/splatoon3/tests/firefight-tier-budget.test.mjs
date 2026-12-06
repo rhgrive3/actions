@@ -50,37 +50,25 @@ test('paint, rings, large, water-level, expiring or spike-dt droplets never defe
   assert.equal(accepts({life:2/60}),false);
   assert.equal(accepts({y1:.2}),false);
   assert.equal(accepts({y0:.2}),false);
-  assert.equal(accepts({dt:1/30}),true);
-  assert.equal(accepts({dt:1/20}),true);
-  assert.equal(accepts({dt:0.1}),true);
+  assert.equal(accepts({dt:1/30}),false);
+  assert.equal(accepts({dt:1/20}),false);
+  assert.equal(accepts({dt:0.1}),false);
+  assert.equal(accepts({dt:1/45}),true);
+  assert.equal(accepts({life:3/60}),false);
   assert.equal(accepts({dt:0.2}),false);
   assert.equal(accepts({dt:0}),false);
   assert.equal(accepts({n:32}),false);
   assert.equal(accepts({i:0,phase:0}),false);
 });
 
-test('heavy-load non-paint droplets defer once checks reach 40% of maxChecks while protecting gameplay/water/expiring', () => {
-  const accepts=(o={})=>shouldDeferCosmeticDrop(
-    o.flags??0,o.size??.08,o.life??1,o.y0??1,o.y1??.9,o.water??0,o.dt??1/60,o.n??121,o.i??0,o.phase??0,
-    o.checks??40,o.maxChecks??100,
-  );
-  // Boundary at Math.floor(maxChecks * 0.4)
-  assert.equal(accepts({checks:40,maxChecks:100}),true);
-  assert.equal(accepts({checks:39,maxChecks:100}),false);
-  assert.equal(accepts({checks:10,maxChecks:25}),true);
-  assert.equal(accepts({checks:9,maxChecks:25}),false);
-  assert.equal(accepts({checks:1,maxChecks:3}),true); // Math.floor(3 * 0.4) === 1
-  assert.equal(accepts({checks:0,maxChecks:3}),false);
-  // Requires count > 120 and finite positive maxChecks
-  assert.equal(accepts({n:120,checks:50,maxChecks:100}),false);
-  assert.equal(accepts({checks:50,maxChecks:Infinity}),false);
-  assert.equal(accepts({checks:0,maxChecks:0}),false);
-  // Strict guards still apply under heavy load
-  for(const flags of [1,2,3,4,5,6,7])assert.equal(accepts({flags}),false);
-  assert.equal(accepts({y0:0.25}),false);
-  assert.equal(accepts({y1:0.25}),false);
-  assert.equal(accepts({life:2/60,dt:1/60}),false);
-  assert.equal(accepts({dt:0.2}),false);
+test('overload never defers large particles or bypasses the one-in-three cadence', () => {
+  for(const count of [121,680,2600])for(const checks of [0,1,40,100]){
+    for(let phase=0;phase<3;phase++){
+      assert.equal(shouldDeferCosmeticDrop(0,.08,1,1,.9,0,1/60,count,0,phase,checks,100),false);
+      assert.equal(shouldDeferCosmeticDrop(0,.025,1,1,.9,0,1/60,count,0,phase,checks,100),phase!==0);
+      assert.equal(shouldDeferCosmeticDrop(1,.025,1,1,.9,0,1/60,count,0,phase,checks,100),false);
+    }
+  }
 });
 
 test('deferred cosmetic ray always sampled at least once every three 60Hz frames',()=>{
@@ -102,7 +90,7 @@ test('three flat samples never replace an unverified interior ground query',()=>
 test('FX adapter preserves full world-space collision sweep from saved dK',()=>{
   const src=`    const col = this.collider, drag = 1 - 0.35 * dt;\n    for (let i = 0; i < this.dN; i++) {\n      if (!(flags & F_NOCOL) && col && this._checks < this.maxChecks) {\n        _from.set(K[i3], K[i3+1], K[i3+2]);`;
   const out=adaptFirefightTierBudget('src/fx/fx.js',src,once);
-  assert.match(out, /shouldDeferCosmeticDrop\(flags, A\[i8\], A\[i8 \+ 2\] - A\[i8 \+ 1\], oy, ny, wy, dt, this\.dN, i, _dropPhase, this\._checks, this\.maxChecks\)/);
+  assert.match(out, /shouldDeferCosmeticDrop\(flags, A\[i8\], A\[i8 \+ 2\] - A\[i8 \+ 1\], oy, ny, wy, dt, this\.dN, i, _dropPhase\)/);
   assert.ok(out.includes('if (!(flags & F_NOCOL) && !_defer && col && this._checks < this.maxChecks)'));
   assert.match(out, /_from\.set\(K\[i3\], K\[i3\+1\], K\[i3\+2\]\)/);
   assert.doesNotMatch(out,/K\[i3\]\s*=\s*nx;/);

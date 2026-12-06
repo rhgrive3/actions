@@ -45,18 +45,20 @@ function sliderFixture() {
   const fn=vm.runInContext(`({${method(menu,'  _slider(row, value) {','  _toggle(row, value) {')}})._slider`,context);
   const values=[],owner={_setSetting:(k,v)=>values.push(v),_sfx(){}};
   const slider=fn.call(owner,{key:'x',min:0,max:100,step:1,fmt:String},0);
-  return {track:nodes.find(x=>x.attrs.class==='iw-slider__track iw-noclick'),slider,values,resized};
+  return {track:nodes.find(x=>x.attrs.class==='iw-slider__track iw-noclick'),preview:nodes.find(x=>x.attrs.class==='iw-slider__val'),slider,values,resized};
 }
-test('existing production slider already keeps one pointer owner through unrelated up/cancel and capture loss', () => {
+test('production slider previews only the owning pointer and flushes on capture loss', () => {
   const f=sliderFixture(),t=f.track;
   t.dispatch('pointerdown',{pointerId:1,clientX:20,button:0});
   t.dispatch('pointerdown',{pointerId:2,clientX:80,button:0});
   assert.equal(t.count('pointermove'),1);assert.equal(f.resized.size,1);
   t.dispatch('pointerup',{pointerId:2});t.dispatch('pointercancel',{pointerId:2});
   t.dispatch('pointermove',{pointerId:2,clientX:90});
+  t.dispatch('lostpointercapture',{pointerId:2});
+  assert.equal(f.preview.textContent,'20');assert.equal(t.count('pointermove'),1);
   t.dispatch('pointermove',{pointerId:1,clientX:60});
-  assert.deepEqual(f.values,[20,60]);
-  t.dispatch('lostpointercapture',{pointerId:1});
+  assert.equal(f.preview.textContent,'60');assert.deepEqual(f.values,[20],'drag commit is throttled');
+  t.dispatch('lostpointercapture',{pointerId:1});assert.deepEqual(f.values,[20,60]);
   for(const type of ['pointermove','pointerup','pointercancel','lostpointercapture'])assert.equal(t.count(type),0);
   assert.equal(f.resized.size,0);
   t.dispatch('pointerdown',{pointerId:2,clientX:10,button:2});assert.equal(t.count('pointermove'),0);

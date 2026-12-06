@@ -126,13 +126,18 @@ export class AuthorizedSamplePack {
   }
   key(id,event,variant){return `${id}:${event}:${variant}`;}
   _cancelLoads(){const retired=[...this._loadScopes];this._loadScopes=new Set();for(const scope of retired)scope.cancel();}
+  touch(key){
+    const item=this.loaded.get(key);if(!item)return false;
+    if(this._mruKey!==key){this.loaded.delete(key);this.loaded.set(key,item);this._mruKey=key;}
+    this._lruStage?.touch(key,item);
+    return true;
+  }
   pick(id,event,serial=0){
     const arr=this.byEvent.get(`${id}:${event}`);
     const index=finite(serial)?Math.abs(Math.trunc(serial)):0;
     if(!arr?.length)return null;const item=arr[index%arr.length];
     // Playback touches move entries to the end of the decoded-cache LRU.
-    const key=this.key(item.id,item.event,item.variant);if(this.loaded.has(key)&&this._mruKey!==key){this.loaded.delete(key);this.loaded.set(key,item);this._mruKey=key;}
-    this._lruStage?.touch(key,item);
+    this.touch(this.key(item.id,item.event,item.variant));
     return item;
   }
   _reindex(){

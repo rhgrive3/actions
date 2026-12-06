@@ -24,7 +24,7 @@ test('production engine loop schedules itself and drives the menu update path', 
   assert.ok(reliabilityIdentity()['menu-raf-adapter.mjs'], 'the adapter participates in the build identity');
 });
 
-function menuHarness(source) {
+function menuHarness(source, touch = false) {
   const rafs = new Map(), animationDts = [], cursorDts = [];
   let serial = 0, now = 0;
   const request = callback => { const id = ++serial; rafs.set(id, callback); return id; };
@@ -34,6 +34,8 @@ function menuHarness(source) {
     performance: { now: () => now },
     requestAnimationFrame: request,
     cancelAnimationFrame: cancel,
+    // The composed menu reads the root input-mode class even when wipes are disabled.
+    document: { documentElement: { classList: { contains: name => name === 'iw-touch' && touch } } },
     SCREENS: ['title', 'main', 'results', 'lobby'],
     WIPES: new Set(),
     LIGHT: new Set(),
@@ -75,9 +77,9 @@ function menuHarness(source) {
 }
 
 for (const hz of [30, 60, 120]) {
-  for (const engineFirst of [false, true]) {
-    test(`${hz} Hz ${engineFirst ? 'engine-first stale callback' : 'menu-first pending callback'} keeps one scheduler through repeated menu/match cycles`, () => {
-      const { menu, rafs, request, dispatchFrame, animationDts, cursorDts } = menuHarness(COMPOSED);
+  for (const engineFirst of [false, true]) for (const touch of [false, true]) {
+    test(`${touch ? 'touch' : 'desktop'} ${hz} Hz ${engineFirst ? 'engine-first stale callback' : 'menu-first pending callback'} keeps one scheduler through repeated menu/match cycles`, () => {
+      const { menu, rafs, request, dispatchFrame, animationDts, cursorDts } = menuHarness(COMPOSED, touch);
       menu._raf = request(menu._loop); // the constructor's native menu-loop start
       dispatchFrame(100, false, 0); // menu owns animation before the engine starts
       assert.equal(animationDts.length, 1, 'menu animation still advances before engine takeover');

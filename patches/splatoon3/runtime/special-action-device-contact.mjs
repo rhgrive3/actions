@@ -1,3 +1,4 @@
+import {zipcasterArrivalPosition} from './zipcaster-arrival.mjs';
 import {gearCurve} from './gear.mjs';
 import {wailSpeakerOrigin} from './wail-speakers.mjs';
 import {nativeInkVacObjectContact} from './kit-ink-vac.mjs';
@@ -48,13 +49,16 @@ export function nativeSpecialActionDeviceContact({api,system,actor,payload:p,tar
   return result(actor,area(system,actor,target,center,desc.radius,d=>desc.splashBands.find(([r])=>d<=r)?.[1]||0),'Skewer','special:'+use.seq+':reef-impact');
  }
  if(id==='zipcaster'&&p.action==='hookImpact'){
-  if(!nearPose(pos,receipt)||!Number.isSafeInteger(p.index)||p.index<1||p.index>40)return null;
+  if(!Number.isSafeInteger(p.index)||p.index<1||p.index>40)return null;
   const zip=sourceRows(options,id,'zip').findLast(r=>r.receipt.time<=receipt.time&&vec(V,r.payload.target)?.distanceTo(pos)<.03);
   if(!zip)return null;
   const origin=vec(V,zip.payload.pos),to=vec(V,zip.payload.target);if(!origin||!to||!nearPose(origin,zip.receipt))return null;
   const chest=origin.clone();chest.y+=1.05;const direction=to.clone().sub(chest),distance=direction.length();if(!(distance>0)||distance>35.03)return null;
   const hit=api.G.physics?.raycast?.(chest,direction.multiplyScalar(1/distance),distance+.04,api.Hit?new api.Hit():{hit:false,point:new V(),normal:new V(),dist:0},true);
   if(!hit?.hit||hit.point.distanceTo(to)>.04||hit.normal?.y>.5&&distance<3-.03)return null;
+  // Reconstruct the player's arrival from the verified local terrain,
+  // without moving the damage center or relaxing the pose check.
+  if(!nearPose(zipcasterArrivalPosition(to,hit.normal,new V()),receipt))return null;
   const flight=origin.distanceTo(to),minFrames=(flight/(3.36*60)+Math.min(Math.max(0,flight-.7)/19,1.35))*60;
   if(receipt.tick-zip.receipt.tick+2<minFrames)return null;
   const desc=source.description(id,ap);

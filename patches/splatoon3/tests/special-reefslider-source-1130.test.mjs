@@ -26,7 +26,7 @@ test('11.3.0 Reefslider 0.031/F acceleration and brake never exceeds source 0.40
  assert.equal(f.reefsliderRawSpeed(NaN),0);
  assert.equal(f.reefsliderRawSpeed(.2,false,-1),0);
 });
-test('11.3.0 Reefslider dash refuses early cancel, brakes for 38F then recovers for 28F',async()=>{
+test('11.3.0 Reefslider dash queues input but cannot brake before 15F, brakes for 38F then recovers for 28F',async()=>{
  const {actor,state,events}=await setUp();
  for(let i=0;i<38;i++)actor._updateSpecial(1/60);
  assert.equal(state.phase,'dash');
@@ -34,8 +34,8 @@ test('11.3.0 Reefslider dash refuses early cancel, brakes for 38F then recovers 
  for(let i=0;i<14;i++)actor._updateSpecial(1/60);
  assert.equal(state.phase,'dash');
  actor.intent.fire=false;actor._updateSpecial(1/60);
- actor.intent.fire=true;actor._updateSpecial(1/60);
- assert.equal(state.phase,'brake');
+ assert.equal(state.phase,'brake','queued input starts braking on frame 15 without another press');
+ assert.equal(state.brakeT,0);
  assert.equal(events.filter(e=>e.action==='impact').length,0);
  actor.intent.fire=false;
  for(let i=0;i<37;i++)actor._updateSpecial(1/60);

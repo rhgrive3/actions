@@ -514,16 +514,18 @@ if (!vm.SourceTextModule) {
         },
       }),
     };
+    // Pre-evaluate shared mock imports: concurrent texture jobs must not see
+    // a linked but not yet evaluated SyntheticModule namespace.
+    for (const m of Object.values(dynamicModules)) {
+      await m.link(() => {});
+      await m.evaluate();
+    }
     const mod = new vm.SourceTextModule(loadSource, {
       context,
       importModuleDynamically: async (spec) => {
         const m = dynamicModules[spec];
         assert.ok(m, `unexpected dynamic import: ${spec}`);
-        if (m.status === 'unlinked') {
-          await m.link(() => {});
-          await m.evaluate();
-        }
-        return m;
+        return m.namespace;
       },
     });
     await mod.link((spec) => {
