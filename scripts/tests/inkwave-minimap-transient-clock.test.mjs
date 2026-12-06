@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {createHash} from 'node:crypto';
 import {parse} from '../../patches/loading-cache/vendor/acorn.mjs';
-import {readMinimapClockFixture,projectMinimapUpdateClock,restoreMinimapCompositeClock,admitMinimapClockEpoch,minimapClockReferenceFixture,minimapClockReferenceBinding} from '../lib/minimap-transient-clock-reference.mjs';
+import {readMinimapClockFixture,projectMinimapUpdateClock,restoreMinimapCompositeClock,admitMinimapClockEpoch,minimapClockReferenceFixture,minimapClockReferenceBinding,verifyMinimapClockProducer} from '../lib/minimap-transient-clock-reference.mjs';
 const fixture=minimapClockReferenceFixture(),binding=minimapClockReferenceBinding(),hash=b=>createHash('sha256').update(b).digest('hex');
 const packed=fs.readFileSync(new URL('../fixtures/minimap-transient-clock-20261029.json.gz',import.meta.url));
 const method=(source,name)=>{const ast=parse(source,{ecmaVersion:'latest',sourceType:'module'});for(const node of ast.body)if(node.type==='ClassDeclaration'&&node.id.name==='Minimap'){const m=node.body.body.find(m=>m.key.name===name);if(m)return source.slice(m.start,m.end);}throw Error(name);};
@@ -36,7 +36,14 @@ test('clock admission binds the actual complete producer to its build input; leg
  for(const bad of [{},{[producer.path]:'0'.repeat(64)}])assert.throws(()=>admitMinimapClockEpoch(bad,manifest),/producer input/);
  assert.throws(()=>admitMinimapClockEpoch(source,{files:{[producer.manifestKey]:'0'.repeat(64)}}),/producer input/);
  assert.throws(()=>admitMinimapClockEpoch(source,{files:{}}),/absent/);
- const actual=hash(fs.readFileSync(new URL('../../'+producer.path,import.meta.url)));assert.equal(actual,producer.sha256);
+ const bytes=fs.readFileSync(new URL('../../'+producer.path,import.meta.url),'utf8'),actual=hash(bytes);
+ assert.equal(verifyMinimapClockProducer(bytes),actual);
+ assert.equal(admitMinimapClockEpoch({[producer.path]:actual},{files:{[producer.manifestKey]:actual}}),binding.epoch);
+ assert.throws(()=>verifyMinimapClockProducer(bytes+'\n'),/producer source mismatch/);
+ if(actual!==producer.sha256){
+  assert.throws(()=>admitMinimapClockEpoch(source,{files:{[producer.manifestKey]:actual}}),/producer input/);
+  assert.throws(()=>admitMinimapClockEpoch({[producer.path]:actual},manifest),/producer input/);
+ }
 });
 test('newborn FX cannot inherit pre-birth compose credit; frozen legacy counterexample still fails',()=>{
  for(const [owner,entry]of Object.entries(fixture.sources)){

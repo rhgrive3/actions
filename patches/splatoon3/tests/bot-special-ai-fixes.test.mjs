@@ -757,3 +757,24 @@ test('Cycle 1: trizooka swims on own ink when !enemy (respecting grounded/grates
     assert.ok(fallbackStartedAt > 0.5 && fallbackStartedAt <= 0.85, `fully blocked tripleInkstrike triggers fallback around 0.65s (actual=${fallbackStartedAt.toFixed(3)}s)`);
   }
 });
+
+
+test('safePath checks the flat prefix before a later ramp, including strict segment flags', () => {
+  const h = makeHarness('trizooka');
+  h.world.level.groundHeight = (_x, z) => z >= 1.5 ? 0.25 : 0;
+  const point = vec(0, 0.25, 2.5);
+  const ctx = h.makeCtx({ target: null, see: false });
+  assert.equal(ctx.safePath(point), true, 'unobstructed mixed-height route');
+  const crosses = (a, b) => a.z < 0.6 && b.z >= 0.6;
+  h.world.physics.los = (a, b) => !crosses(a, b);
+  assert.equal(ctx.safePath(point), false, 'LOS obstruction on flat prefix');
+  h.world.physics.los = () => true;
+  h.world.physics.segment = (a, b, _out, skip, strict) => {
+    assert.equal(skip, false);
+    assert.equal(strict, true);
+    return { hit: crosses(a, b) };
+  };
+  assert.equal(ctx.safePath(point), false, 'solid obstruction on flat prefix');
+  h.world.level.groundHeight = () => 0;
+  assert.equal(ctx.safePath(vec(0, 0, 2.5)), false, 'all-flat route retains strict segment checks');
+});

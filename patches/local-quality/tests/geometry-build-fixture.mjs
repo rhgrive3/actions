@@ -27,7 +27,7 @@ export function withoutGeometryStorage(rel,code){
   .replaceAll('mergeOwnedSceneryGeometries(staticParts, THREE, mergeGeometries)','mergeGeometries(staticParts)')
   .replaceAll('mergeOwnedSceneryGeometries(treeParts, THREE, mergeGeometries)','mergeGeometries(treeParts)');
 }
-export async function geometryFixture({baseline=false,candidateScenery=false,transform=(rel,s)=>s,globals={}}={}){
+export async function geometryFixture({baseline=false,candidateScenery=false,historicalTerrain=false,transform=(rel,s)=>s,globals={}}={}){
  const context=vm.createContext({console,performance,URL,TextEncoder,TextDecoder,...globals}),cache=new Map();
  function resolve(s,from){
   if(s==='three')return path.join(SRC,'vendor/three/build/three.module.js');
@@ -38,7 +38,7 @@ export async function geometryFixture({baseline=false,candidateScenery=false,tra
  function load(file){
   if(cache.has(file))return cache.get(file);
   const relative=path.relative(SRC,file),raw=fs.readFileSync(file,'utf8');
-  let source=relative.startsWith('..')?raw:adaptBuildSource(relative,raw);
+  let source=relative.startsWith('..')?raw:adaptBuildSource(relative,raw,historicalTerrain&&relative==='src/world/environment.js'?{touchMenuContextStability:false}:{});
   if(baseline)source=withoutGeometryStorage(relative,source);
   if(candidateScenery&&!baseline)source=adaptSceneryStorageCandidate(relative,source,(code,a,b,label)=>{
     if(code.split(a).length!==2)throw Error('Candidate source anchor: '+label);return code.replace(a,b);
