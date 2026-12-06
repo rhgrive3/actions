@@ -825,6 +825,9 @@ test('grade-output-fusion: fuses OutputPass into ScreenFX (extraPass) when activ
   assert.ok(fragMatch, 'upstream screenfx.js FRAG found');
   const realFused = buildExtraOutputFragmentShader(fragMatch[1]);
   assert.ok(realFused && realFused.includes('NeutralToneMapping') && realFused.includes('sRGBTransferOETF'), 'real ScreenFX FRAG fuses cleanly');
+  assert.ok(realFused.includes('#include <tonemapping_pars_fragment>'), 'includes tonemapping_pars_fragment once');
+  assert.ok(!realFused.includes('#include <colorspace_pars_fragment>'), 'must not duplicate ShaderMaterial auto-injected colorspace_pars_fragment');
+  assert.ok(!realFused.startsWith('precision '), 'must not duplicate ShaderMaterial auto-injected precision');
 
   const gradeLinearFragment = `
     uniform sampler2D tDiffuse;
@@ -872,6 +875,9 @@ test('grade-output-fusion: fuses OutputPass into ScreenFX (extraPass) when activ
   assert.equal(syncGradeOutputFusion(owner), true);
   assert.equal(gradePass.material, gradeLinearMat);
   assert.ok(owner._extraOutputMat, 'fused ScreenFXOutputShader created');
+  assert.equal(owner._extraOutputMat.isShaderMaterial, true, 'must be ShaderMaterial so WebGL2 upgrades fwidth/dFdx/dFdy to GLSL3');
+  assert.notEqual(owner._extraOutputMat.isRawShaderMaterial, true, 'must NOT be RawShaderMaterial');
+  assert.equal(owner._extraOutputMat.toneMapped, false, 'toneMapped: false prevents duplicate tonemapping_pars_fragment');
   assert.equal(extraPass.material, owner._extraOutputMat);
   assert.equal(extraPass._fsQuad.material, owner._extraOutputMat);
   assert.equal(owner._extraOutputMat.uniforms, extraUniforms, 'shares exact ScreenFX uniforms object');

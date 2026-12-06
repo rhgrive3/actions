@@ -62,21 +62,40 @@ export function buildOutputDefines(renderer) {
   return defines;
 }
 
-function buildFusedFragmentWithAnchor(linearFragmentShader, anchor) {
+const EXTRA_VERTEX_SHADER = /* glsl */`
+varying vec2 vUv;
+void main() {
+  vUv = uv;
+  gl_Position = projectionMatrix * modelViewMatrix * vec4( position, 1.0 );
+}`;
+
+function buildFusedFragmentWithAnchor(linearFragmentShader, anchor, prefix) {
   if (typeof linearFragmentShader !== 'string') return null;
   const at = linearFragmentShader.indexOf(anchor);
   if (at < 0 || linearFragmentShader.indexOf(anchor, at + anchor.length) !== -1) return null;
   const tail = `${anchor}\n${OUTPUT_TRANSFER_GLSL}`;
   const body = linearFragmentShader.slice(0, at) + tail + linearFragmentShader.slice(at + anchor.length);
-  return `precision highp float;\n#include <tonemapping_pars_fragment>\n#include <colorspace_pars_fragment>\n${body}`;
+  return `${prefix}${body}`;
 }
 
 export function buildFusedFragmentShader(linearFragmentShader) {
-  return buildFusedFragmentWithAnchor(linearFragmentShader, 'gl_FragColor = c;');
+  return buildFusedFragmentWithAnchor(
+    linearFragmentShader,
+    'gl_FragColor = c;',
+    'precision highp float;\n#include <tonemapping_pars_fragment>\n#include <colorspace_pars_fragment>\n',
+  );
 }
 
+// ScreenFX uses fwidth()/dFdx()/dFdy(), so its fused pass must remain a
+// ShaderMaterial (auto-upgraded to GLSL3 in WebGL2). ShaderMaterial already
+// injects precision and colorspace_pars_fragment; with toneMapped: false it
+// never auto-injects tonemapping_pars_fragment, so we include it once here.
 export function buildExtraOutputFragmentShader(linearFragmentShader) {
-  return buildFusedFragmentWithAnchor(linearFragmentShader, 'gl_FragColor = vec4(col, 1.0);');
+  return buildFusedFragmentWithAnchor(
+    linearFragmentShader,
+    'gl_FragColor = vec4(col, 1.0);',
+    '#include <tonemapping_pars_fragment>\n',
+  );
 }
 
 function disposeExtraOutputFusion(owner) {
@@ -116,14 +135,15 @@ function ensureExtraOutputFusion(owner) {
   if (!uniforms.toneMappingExposure) {
     uniforms.toneMappingExposure = { value: owner.renderer.toneMappingExposure ?? 1.0 };
   }
-  const fusedMat = new THREE.RawShaderMaterial({
+  const fusedMat = new THREE.ShaderMaterial({
     name: 'ScreenFXOutputShader',
     uniforms,
     defines: { ...(linearMat.defines || {}), ...buildOutputDefines(owner.renderer) },
-    vertexShader: FUSED_VERTEX_SHADER,
+    vertexShader: linearMat.vertexShader || EXTRA_VERTEX_SHADER,
     fragmentShader: fusedFragment,
     depthTest: false,
     depthWrite: false,
+    toneMapped: false,
   });
   owner._extraOutputMat = fusedMat;
   owner._extraOutputState = {
