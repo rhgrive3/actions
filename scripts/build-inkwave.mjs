@@ -467,6 +467,7 @@ const deferredIntegrationPreloads = new Set([
   'patches/splatoon3/runtime/audio/music-preload-owner.mjs',
   // User-selected Splat Charger onset WSOLA: precache both modules without an eager preload.
   'patches/splatoon3/runtime/audio/pitch-preserving-charge.mjs',
+  'patches/splatoon3/runtime/audio/charger-charge-clips.mjs',
   'patches/splatoon3/runtime/audio/pitch-preserving-charge-worker.mjs',
   // Reverb preparation remains an ordinary module/Worker fetch, with immutable offline coverage.
   'patches/splatoon3/runtime/audio/reverb-impulse.mjs',
