@@ -180,7 +180,6 @@ export function installChargerFlight(api,completion) {
       // at 7/15 progress). Haptics use the authoritative normalized clock.
       if(actor.isLocal && chargeT >= .5)G.input?.rumble?.(.12+charge*.45,.2+charge*.35,80+charge*90);
     }
-    if(actor.isLocal||actor._nearCamera?.())G.audio?.play('shoot_charger',{pos:actor.isLocal?undefined:origin,volume:actor.isLocal ? .8 : .6,pitch:1.08-.16*charge});
   }
   const keepMuzzle = completion.weapons.charger.WeaponKeepChargeParam?.MuzzleLocalPos;
   // #1098's independent Wmn_Charger_NormalT-to-INKWAVE calibration was measured
