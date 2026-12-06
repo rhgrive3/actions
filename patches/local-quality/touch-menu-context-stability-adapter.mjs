@@ -279,6 +279,46 @@ export function adaptTouchMenuContextStability(rel, code, replaceOnce) {
     );
   }
 
+  if (rel === 'src/core/shadowcache.js') {
+    code = replaceOnce(
+      code,
+      '      try { orig.call(sm, lights, scene, camera); this._hasDynInMap = true; }\n' +
+      '      finally { r.clear = clear; for (const s of this.static) s.o.castShadow = true; }',
+      '      const swapped = [];\n' +
+      '      const actors = G.actors;\n' +
+      '      if (actors && actors.length) {\n' +
+      '        for (let ai = 0; ai < actors.length; ai++) {\n' +
+      '          const c = actors[ai]?.character;\n' +
+      '          if (!c || !c.kid?.visible || !c.lod || c.lod.tier >= 2) continue;\n' +
+      '          const farSet = c.lodSets?.[2];\n' +
+      '          if (!farSet?.list?.length) continue;\n' +
+      '          const curSet = c.lodSets[c.lod.tier];\n' +
+      '          if (!curSet?.list?.length) continue;\n' +
+      '          let anyCast = false;\n' +
+      '          for (let mi = 0; mi < curSet.list.length; mi++) {\n' +
+      '            const m = curSet.list[mi];\n' +
+      '            if (m.visible && m.castShadow) { anyCast = true; break; }\n' +
+      '          }\n' +
+      '          if (!anyCast) continue;\n' +
+      '          for (let mi = 0; mi < curSet.list.length; mi++) {\n' +
+      '            const m = curSet.list[mi];\n' +
+      '            if (m.visible) { swapped.push(m, true); m.visible = false; }\n' +
+      '          }\n' +
+      '          for (let mi = 0; mi < farSet.list.length; mi++) {\n' +
+      '            const m = farSet.list[mi];\n' +
+      '            if (!m.visible && m.castShadow) { swapped.push(m, false); m.visible = true; }\n' +
+      '          }\n' +
+      '        }\n' +
+      '      }\n' +
+      '      try { orig.call(sm, lights, scene, camera); this._hasDynInMap = true; }\n' +
+      '      finally {\n' +
+      '        for (let si = 0; si < swapped.length; si += 2) swapped[si].visible = swapped[si + 1];\n' +
+      '        r.clear = clear; for (const s of this.static) s.o.castShadow = true;\n' +
+      '      }',
+      'perf: use far-tier character silhouette in 2048 arena shadow pass'
+    );
+  }
+
   if (rel === 'src/world/levelMaterial.js') {
     code = replaceOnce(
       code,

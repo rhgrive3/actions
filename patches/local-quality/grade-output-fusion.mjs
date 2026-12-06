@@ -151,23 +151,59 @@ export function buildExtraOutputFragmentShader(linearFragmentShader) {
   );
 }
 
+const EXTRA_REFRACTION_REPLACEMENTS = [
+  ['col /= float(max(uTaps, 1));', 'col = iwApplyGrade(col / float(max(uTaps, 1)), uv);'],
+  ['vec3 behind = texture2D(tDiffuse, vUv + n.xy * 0.03).rgb;', 'vec3 behind = iwApplyGrade(texture2D(tDiffuse, vUv + n.xy * 0.03).rgb, vUv + n.xy * 0.03);'],
+  ['vec3 refr = texture2D(tDiffuse, vUv - n.xy * 0.07).rgb;', 'vec3 refr = iwApplyGrade(texture2D(tDiffuse, vUv - n.xy * 0.07).rgb, vUv - n.xy * 0.07);'],
+  ['vec3 refr = texture2D(tDiffuse, vUv - n.xy * 0.09).rgb;', 'vec3 refr = iwApplyGrade(texture2D(tDiffuse, vUv - n.xy * 0.09).rgb, vUv - n.xy * 0.09);'],
+];
+
 export function buildExtraGradeOutputFragmentShader(linearFragmentShader) {
   const withOutput = buildExtraOutputFragmentShader(linearFragmentShader);
   if (!withOutput) return null;
   const tapAnchor = 'col = sceneTap(uv, ca);';
   const at = withOutput.indexOf(tapAnchor);
   if (at < 0 || withOutput.indexOf(tapAnchor, at + tapAnchor.length) !== -1) return null;
-  const replaced = `${withOutput.slice(0, at)}col = iwApplyGrade(sceneTap(uv, ca), uv);${withOutput.slice(at + tapAnchor.length)}`;
+  let replaced = `${withOutput.slice(0, at)}col = iwApplyGrade(sceneTap(uv, ca), uv);${withOutput.slice(at + tapAnchor.length)}`;
+  for (const [from, to] of EXTRA_REFRACTION_REPLACEMENTS) {
+    const idx = replaced.indexOf(from);
+    if (idx >= 0 && replaced.indexOf(from, idx + from.length) === -1) {
+      replaced = `${replaced.slice(0, idx)}${to}${replaced.slice(idx + from.length)}`;
+    }
+  }
   return `${INLINE_GRADE_GLSL}\n${replaced}`;
 }
 
-function canFuseGradeIntoExtra(u) {
+function canFuseGradeIntoExtra(u, coversAll = false) {
   if (!u) return false;
+  if (coversAll) return true;
   return (u.uSpeed?.value || 0) <= 0.001
     && (u.uBlast?.value || 0) <= 0.001
     && (u.uChroma?.value || 0) <= 0.0005
     && (u.uLensOn?.value || 0) <= 0.5
     && (u.uFlood?.value?.w || 0) <= 0.001;
+}
+
+function syncPostTargetSrgb8(owner, useSrgb8) {
+  const comp = owner?.composer;
+  const rt1 = comp?.renderTarget1;
+  const rt2 = comp?.renderTarget2;
+  if (!rt1 || !rt2 || rt1 === rt2 || rt1.depthBuffer) return;
+  if (useSrgb8) {
+    if (rt1.texture.type !== THREE.UnsignedByteType || rt1.texture.format !== THREE.RGBAFormat) {
+      rt1.dispose?.();
+      rt1.texture.format = THREE.RGBAFormat;
+      rt1.texture.type = THREE.UnsignedByteType;
+    }
+    owner._composerPostTargetSrgb8 = true;
+  } else if (owner._composerPostTargetSrgb8) {
+    owner._composerPostTargetSrgb8 = false;
+    if (rt1.texture.type === THREE.UnsignedByteType) {
+      rt1.dispose?.();
+      rt1.texture.format = THREE.RGBAFormat;
+      rt1.texture.type = THREE.HalfFloatType;
+    }
+  }
 }
 
 function disposeExtraOutputFusion(owner) {
@@ -245,8 +281,10 @@ function ensureExtraOutputFusion(owner) {
       depthWrite: false,
       toneMapped: false,
     });
+    owner._extraGradeCoversAll = EXTRA_REFRACTION_REPLACEMENTS.every(([, to]) => gradeFusedFragment.includes(to));
   } else {
     owner._extraGradeOutputMat = null;
+    owner._extraGradeCoversAll = false;
   }
 
   owner._extraOutputState = {
@@ -306,7 +344,7 @@ export function syncGradeOutputFusion(owner) {
     fuseExtra = ensureExtraOutputFusion(owner);
     if (fuseExtra) {
       const extraUniforms = owner.extraPass.uniforms || owner._extraOutputMat.uniforms;
-      fuseGradeIntoExtra = !!(owner._extraGradeOutputMat && canFuseGradeIntoExtra(extraUniforms));
+      fuseGradeIntoExtra = !!(owner._extraGradeOutputMat && canFuseGradeIntoExtra(extraUniforms, owner._extraGradeCoversAll));
       const activeExtraMat = fuseGradeIntoExtra ? owner._extraGradeOutputMat : owner._extraOutputMat;
       owner.extraPass.material = activeExtraMat;
       if (owner.extraPass._fsQuad) owner.extraPass._fsQuad.material = activeExtraMat;
@@ -361,6 +399,8 @@ export function syncGradeOutputFusion(owner) {
       owner._gradeOutputMat.needsUpdate = true;
     }
   }
+  const srgb8PostTarget = !!(owner.mobile?.touch && !owner.bloom?.enabled && !owner.gtao?.enabled && owner.fxaa?.enabled && ((fuseGrade && !extraEnabled) || fuseGradeIntoExtra));
+  syncPostTargetSrgb8(owner, srgb8PostTarget);
   return fuseGrade || fuseExtra;
 }
 

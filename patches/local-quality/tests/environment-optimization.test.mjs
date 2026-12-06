@@ -288,3 +288,10 @@ test('composed levelMaterial gates alphaToCoverage on MSAA and keeps ripple/wake
   assert.ok(composedLvl.includes('mat.alphaToCoverage = msaa;'), 'levelMaterial enables alphaToCoverage only for MSAA targets');
   assert.ok(composedLvl.includes('float wFar = 1.0 - smoothstep(0.05, 0.16, length(fwidth(vWPos)));\n  if (gInk > 0.01 && wFar > 0.0)'), 'levelMaterial hoists wFar before swim-wake loop');
 });
+
+test('composed shadowcache swaps hero/game characters to far-tier silhouette during 2048 arena shadow pass', () => {
+  const scSrc = fs.readFileSync(new URL('../../../inkwave-public/src/core/shadowcache.js', import.meta.url), 'utf8');
+  const composedSc = adaptBuildSource('src/core/shadowcache.js', scSrc);
+  assert.ok(composedSc.includes('const farSet = c.lodSets?.[2];'), 'shadowcache checks far-tier lodSet');
+  assert.ok(composedSc.includes('for (let si = 0; si < swapped.length; si += 2) swapped[si].visible = swapped[si + 1];'), 'shadowcache restores exact visibility in finally');
+});
