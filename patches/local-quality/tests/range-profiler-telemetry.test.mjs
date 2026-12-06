@@ -128,7 +128,7 @@ test('hitch tracer snapshot includes accurate scene triangle, shadow, skinned, a
       scene,
       fx: { root: fxRoot },
       env: { sea: seaMesh, sun: { shadow: { mapSize: { x: 2048 } } } },
-      paint: { _iwPaintRegionalMips: { partial: 7, full: 1, dirtyCount: 3, size: 256 } },
+      paint: { _iwPaintRegionalMips: { partial: 7, full: 1, dirtyCount: 3, size: 256 }, _iwPaintDryRegions: { counters: { sparsePasses: 12, fullPasses: 0 }, tracker: { live: 5 } } },
       match: { actors: [{ character: { root: charRoot } }] },
     },
   };
@@ -153,6 +153,7 @@ test('hitch tracer snapshot includes accurate scene triangle, shadow, skinned, a
   assert.deepEqual(snap.scene.pipeline.shadow.cache, { on: true, dirty: false, rebuilds: 2, static: 14, skipped: 3 });
   assert.equal(snap.scene.pipeline.rt.packed, true);
   assert.deepEqual(snap.scene.pipeline.paintMips, { on: true, partial: 7, full: 1, dirty: 3, size: 256 });
+  assert.deepEqual(snap.scene.pipeline.paintDry, { on: true, sparse: 12, full: 0, live: 5 });
   assert.equal(snap.scene.pipeline.passes.length, 2);
 
   const compact = JSON.parse(buildCompactProfilerReport(snap));

@@ -702,6 +702,7 @@ export function installHitchTracer(game, {
       : undefined;
     const sc = game.shadowCache;
     const pm = G.paint?._iwPaintRegionalMips;
+    const pd = G.paint?._iwPaintDryRegions;
     const pipeline = {
       ...(passes ? { passes } : {}),
       shadow: r?.shadowMap ? {
@@ -727,6 +728,9 @@ export function installHitchTracer(game, {
         paintMips: pm
           ? { on: true, partial: pm.partial || 0, full: pm.full || 0, dirty: pm.dirtyCount || 0, size: pm.size || 0 }
           : { on: false, rebuilds: G.paint._mipRebuildCount || 0 },
+        paintDry: pd
+          ? { on: true, sparse: pd.counters?.sparsePasses || 0, full: pd.counters?.fullPasses || 0, live: pd.tracker?.live || 0 }
+          : { on: false },
       } : {}),
     };
     return {
