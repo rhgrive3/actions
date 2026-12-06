@@ -701,6 +701,7 @@ export function installHitchTracer(game, {
       ? comp.passes.map(p => ({ name: passName(p), on: p?.enabled !== false }))
       : undefined;
     const sc = game.shadowCache;
+    const pm = G.paint?._iwPaintRegionalMips;
     const pipeline = {
       ...(passes ? { passes } : {}),
       shadow: r?.shadowMap ? {
@@ -722,6 +723,11 @@ export function installHitchTracer(game, {
         samples: comp.renderTarget2?.samples ?? 0,
         rt1Depth: !!comp.renderTarget1?.depthBuffer,
       } : undefined,
+      ...(G.paint ? {
+        paintMips: pm
+          ? { on: true, partial: pm.partial || 0, full: pm.full || 0, dirty: pm.dirtyCount || 0, size: pm.size || 0 }
+          : { on: false, rebuilds: G.paint._mipRebuildCount || 0 },
+      } : {}),
     };
     return {
       visibleMeshes, visibleTris,
