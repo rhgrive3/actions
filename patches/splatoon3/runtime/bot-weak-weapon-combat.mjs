@@ -85,6 +85,7 @@ function clampMoveInsideAlliedBubbler(actor, move, ctx) {
 export function botWeakWeaponCombat(brain, G, actor, dt, move, ctx) {
   if (!brain || !actor || !ctx) return null;
   if (actor.alive === false || !specialAllowsMain(actor) || actor.superJumpState || actor.climbing) return null;
+  clampMoveInsideAlliedBubbler(actor, move, ctx);
 
   const w = actor.weapon;
   const rawFamily = botRawWeaponFamily(w, ctx.family);
@@ -112,6 +113,5 @@ export function botWeakWeaponCombat(brain, G, actor, dt, move, ctx) {
     case 'brella':    res = applyBrellaCombat(brain, G, actor, dt, move, ctx); break;
     default:          return null;
   }
-  clampMoveInsideAlliedBubbler(actor, move, ctx);
   return res;
 }

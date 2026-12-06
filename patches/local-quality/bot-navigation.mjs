@@ -25,7 +25,7 @@ export function botGoalAllowed(brain, nav, node) {
 
 const grateNodes = new WeakMap();
 const NATIVE_SWIM_SPECIALS = new Set([
-  'killerWail', 'zipcaster', 'tentaMissiles', 'storm', 'tacticooler',
+  'killerWail', 'tentaMissiles', 'storm', 'tacticooler',
   'waveBreaker', 'splattercolorScreen', 'superChump', 'trizooka', 'ultraStamp',
 ]);
 
