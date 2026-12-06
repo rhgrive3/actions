@@ -616,6 +616,7 @@ export class SwimWake {`
         const stat = this._statSet || (this._statSet = new Set());
         dyn.length = 0; stat.clear();
         for (let i = 0; i < this.static.length; i++) stat.add(this.static[i].o);
+        this._statSetSrc = this.static; this._statSetLen = this.static.length;
         try {
           scene.traverse((o) => {
             if (o.castShadow && (o.isMesh || o.isInstancedMesh) && !stat.has(o)) {
@@ -626,7 +627,7 @@ export class SwimWake {`
           orig.call(sm, lights, scene, camera);
         } finally {
           for (let i = 0; i < dyn.length; i += 2) dyn[i].castShadow = dyn[i + 1];
-          dyn.length = 0; stat.clear();
+          dyn.length = 0;
         }`,
       replaceOnce,
       'GPU-19 reuse _dynList and _statSet in ShadowCache._render'

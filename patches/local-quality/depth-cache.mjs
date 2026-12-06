@@ -44,6 +44,9 @@ export function installDepthOnlyShadowCache(ShadowCache) {
     // A disabled shadow pass may never rebuild. Root ownership must retire
     // the previous caster graph immediately, independently of GPU rendering.
     this.static.length = 0;
+    if (this._statSet) this._statSet.clear();
+    this._statSetSrc = null;
+    this._statSetLen = 0;
     // The last cull scratch also owns actor meshes until the next shadow pass.
     // A hidden/disabled pass may never run after this stage is retired.
     if (this._skippedOut) this._skippedOut.length = 0;
@@ -56,20 +59,39 @@ export function installDepthOnlyShadowCache(ShadowCache) {
   };
   p._render = function (...args) {
     if (this.cache && !this.cache.valid()) { this.cache.dispose(); this.cache = null; this.dirty = true; }
-    return nativeRender.apply(this, args);
+    const wasEnabled = this.enabled;
+    const result = nativeRender.apply(this, args);
+    if (wasEnabled && !this.enabled && this.renderer?.getContext?.()?.isContextLost?.()) {
+      this._disabledByContextLoss = true;
+    }
+    return result;
   };
   p.dispose = function () {
-    this.enabled = false; this.cache?.dispose(); this.cache = null;
+    this.enabled = false; this._disabledByContextLoss = false; this.cache?.dispose(); this.cache = null;
+    this.renderer.domElement?.removeEventListener('webglcontextlost', this._depthLost);
     this.renderer.domElement?.removeEventListener('webglcontextrestored', this._depthRestore);
     if (this.renderer.shadowMap.render === this._depthHook) this.renderer.shadowMap.render = this._orig;
     this.roots.length = 0; this.static.length = 0; this.dynamic = new WeakSet();
+    if (this._statSet) this._statSet.clear();
+    this._statSetSrc = null;
+    this._statSetLen = 0;
+    if (this._dynStack) this._dynStack.length = 0;
+    if (this._swappedList) this._swappedList.length = 0;
     if (this._skippedOut) this._skippedOut.length = 0;
   };
 }
 export function attachDepthCacheLifecycle(owner, G) {
   owner._depthHook = owner.renderer.shadowMap.render;
+  owner._depthLost = () => {
+    if (owner.enabled) owner._disabledByContextLoss = true;
+    owner.cache?.abandon(); owner.cache = null; owner.dirty = true;
+  };
   owner._depthRestore = () => {
     owner.cache?.abandon(); owner.cache = null; owner.dirty = true;
+    if (owner._disabledByContextLoss) {
+      owner._disabledByContextLoss = false;
+      owner.enabled = true;
+    }
     // Three recreates WebGLShadowMap before dispatching its restore listener.
     // Reconnect to that new owner, never call the stale renderer internals.
     const sm = owner.renderer.shadowMap;
@@ -82,5 +104,6 @@ export function attachDepthCacheLifecycle(owner, G) {
       };
     }
   };
+  owner.renderer.domElement?.addEventListener('webglcontextlost', owner._depthLost);
   owner.renderer.domElement?.addEventListener('webglcontextrestored', owner._depthRestore);
 }

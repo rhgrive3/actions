@@ -171,9 +171,11 @@ export function installDisconnectFidelity(api) {
     return result;
   };
 
+  const origOnLeave = nm.onLeave;
   nm.onLeave = function (id, hostChanged) {
-    if (!this.match) return;
+    if (!this.match) return origOnLeave?.call(this, id, hostChanged);
     const affected = [...this.byNid.values()].filter(a => a.owner === id);
+    const humans = affected.filter(a => !a.isBot);
     const live = this.match.state === 'playing';
     const participated = live || ['finish', 'judge', 'results'].includes(this.match.state) || !!this.match.result;
     if (affected.length) {
@@ -189,25 +191,31 @@ export function installDisconnectFidelity(api) {
     // Only loading/intro owners never participated. Keep terminal battle rows
     // available for the final authoritative statistics and results presentation.
     if (!participated) {
-      for (const a of affected) {
+      for (const a of humans) {
         retireActorReplicas(this.__s3G || world, a);
         // An owner may leave during finish/judge while an old Storm is still
         // animated. The roster removal must not strand its projectile objects.
         retireDisconnectedStorms(this, a);
         retireDisconnectedMainProjectiles(this.__s3G?.projectiles, a);
         this._remove(a);
+        this._retirePendingHitsForVictim?.(a.nid);
       }
     } else {
-      for (const a of affected) {
+      for (const a of humans) {
         deactivateDisconnectedActor(this, a);
+        a.s3._disconnectedOwner = id;
+        this._retirePendingHitsForVictim?.(a.nid);
         this.__s3G?.game?.hud?.banner?.(`${a.name} DISCONNECTED`);
       }
       // #201: first-minute communication errors become a six-second no-contest
       // countdown. Only the host emits the authoritative countdown/end packet.
-      if (affected.length && disconnectStartsNoContest(this.match)) {
+      if (humans.length && disconnectStartsNoContest(this.match)) {
         if (this.isHost) startNoContest(this, NO_CONTEST_DELAY, true);
       }
     }
+
+    // Delegate peer/clock/paint/boss/bot-adoption cleanup to original onLeave.
+    origOnLeave?.call(this, id, hostChanged);
 
     // Host migration keeps clock/boss authority, but never revives the departed
     // human as an AI-controlled combatant.
@@ -218,7 +226,7 @@ export function installDisconnectFidelity(api) {
       // resume and does not run actor/projectile physics in the background.
       this.__s3G?.game?.platform?.onHostAcquired?.();
     }
-    if (hostChanged && this.match.boss) {
+    if (!origOnLeave && hostChanged && this.match.boss) {
       if (this.isHost) this.match.boss.adopt();
       else this.match.boss.handoff();
     }

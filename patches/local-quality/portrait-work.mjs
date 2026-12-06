@@ -119,6 +119,7 @@ function refreshStyleRig(c, style, api) {
     hairMeta = anatomy.meta;
     rest = {};
     for (const name of api.BONE_NAMES) rest[name] = (api.REST[name] || anatomy.rest[name] || api.HEAD_C483).clone();
+    if (typeof api.s3ProportionRest === 'function') api.s3ProportionRest(rest);
     c.rest = rest;
     for (const name of api.BONE_NAMES) {
       const parent = api.BONE_PARENT[name];
@@ -167,6 +168,16 @@ function refreshStyleRig(c, style, api) {
       c.hairAx[index] = v1.x; c.hairAx[index + 1] = v1.y; c.hairAx[index + 2] = v1.z;
       c.hairA1[index] = v3.x; c.hairA1[index + 1] = v3.y; c.hairA1[index + 2] = v3.z;
       c.hairA2[index] = v4.x; c.hairA2[index + 1] = v4.y; c.hairA2[index + 2] = v4.z;
+    }
+  }
+  if (c.hairCollision) {
+    c.hairCollision.fill(0);
+    for (let strand = 0; strand < c.hairMeta.length; strand++) {
+      const d = c.hairMeta[strand]?.dir;
+      if (!d) continue;
+      const ix = c.hairIn[strand * 3], iy = c.hairIn[strand * 3 + 1], iz = c.hairIn[strand * 3 + 2];
+      const wx = d.y * iz - d.z * iy, wy = d.z * ix - d.x * iz, wz = d.x * iy - d.y * ix, j = strand * 4;
+      c.hairCollision[j] = wx; c.hairCollision[j + 1] = wy; c.hairCollision[j + 2] = wz; c.hairCollision[j + 3] = wx * wx + wy * wy + wz * wz;
     }
   }
   c.hairBones = [];

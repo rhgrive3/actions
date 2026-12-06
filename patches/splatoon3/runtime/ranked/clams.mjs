@@ -842,7 +842,7 @@ export class ClamsRule {
     const losingTeam = 1 - winningTeam;
     const losingBasket = this.state.baskets[losingTeam];
     const winningBasket = this.state.baskets[winningTeam];
-    const hasPowerOpportunity = this._hasPower(losingTeam);
+    const hasPowerOpportunity = this._hasPower(losingTeam) || !!losingBasket?.pendingBreak;
     // baskets[team] is that team's ATTACK target, not its own defended goal.
     const winnerWindowOpen = losingBasket.barrierOpen;
     const loserWasLeadingWhenOpened = winningBasket.barrierOpen && !winningBasket.openedWhileLeading;

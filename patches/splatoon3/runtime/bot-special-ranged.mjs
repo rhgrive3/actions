@@ -33,9 +33,9 @@ const finitePoint = p => !!(p && Number.isFinite(p.x) && Number.isFinite(p.y) &&
 const stop = c => c.move?.set(0,0,0);
 const aimed = (c,t=.13) => c.isAimed ? c.isAimed(t) : c.aligned === true;
 const mainRange = c => Math.max(1, Number(c.brain?._range?.()) || Number(c.actor.weapon?.range) || 16);
-const cacheClock = c => Number.isFinite(c.time) ? c.time : (Number.isFinite(c.world?.match?.time) ? c.world.match.time : NaN);
+const cacheClock = c => Number.isFinite(c.time) ? c.time : (Number.isFinite(c.world?.time) ? c.world.time : (Number.isFinite(c.world?.match?.time) ? c.world.match.time : NaN));
 function cacheMatches(cache, now, level, physics, enemy, ap, ep) {
-  if (!cache || !Number.isFinite(now) || now < cache.t || now - cache.t >= CACHE_TTL) return false;
+  if (!cache || !Number.isFinite(now) || !(Math.abs(now - cache.t) < CACHE_TTL)) return false;
   if (cache.enemy !== enemy || cache.level !== level || cache.physics !== physics) return false;
   const adx = ap.x - cache.ax, ady = ap.y - cache.ay, adz = ap.z - cache.az;
   if (adx * adx + ady * ady + adz * adz > CACHE_POS_SQ) return false;

@@ -292,7 +292,8 @@ export function adaptTouchMenuContextStability(rel, code, replaceOnce) {
       code,
       '      try { orig.call(sm, lights, scene, camera); this._hasDynInMap = true; }\n' +
       '      finally { r.clear = clear; for (const s of this.static) s.o.castShadow = true; }',
-      '      const swapped = [];\n' +
+      '      const swapped = this._swappedList || (this._swappedList = []);\n' +
+      '      swapped.length = 0;\n' +
       '      const actors = G.actors;\n' +
       '      if (actors && actors.length) {\n' +
       '        for (let ai = 0; ai < actors.length; ai++) {\n' +
@@ -321,6 +322,7 @@ export function adaptTouchMenuContextStability(rel, code, replaceOnce) {
       '      try { orig.call(sm, lights, scene, camera); this._hasDynInMap = true; }\n' +
       '      finally {\n' +
       '        for (let si = 0; si < swapped.length; si += 2) swapped[si].visible = swapped[si + 1];\n' +
+      '        swapped.length = 0;\n' +
       '        r.clear = clear; for (const s of this.static) s.o.castShadow = true;\n' +
       '      }',
       'perf: use far-tier character silhouette in 2048 arena shadow pass'

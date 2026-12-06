@@ -132,6 +132,6 @@ export function installPaintDryRegions(PaintSystem) {
     t.credit=next;
     return result;
   };
-  P.dispose=function(...args){release(this);return dispose.apply(this,args);};
+  P.dispose=function(...args){release(this,true);return dispose.apply(this,args);};
   Object.defineProperty(P,INSTALLED,{value:true});return true;
 }

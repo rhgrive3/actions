@@ -117,3 +117,15 @@ export function updateAudioListener(engine, pos, forward, up) {
   }
   cache.force = false;
 }
+
+export function disposeAudioListener(engine) {
+  const cache = caches.get(engine);
+  if (!cache) return;
+  if (cache.context && cache.stateListener) {
+    cache.context.removeEventListener?.('statechange', cache.stateListener);
+  }
+  cache.context = null;
+  cache.listener = null;
+  cache.stateListener = null;
+  caches.delete(engine);
+}

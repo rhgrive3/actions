@@ -429,8 +429,9 @@ export function adaptSource(rel, code) {
       'standard Turf weapon draws allow duplicates');
     // Owner report 2026-11-07: CPU form flicker (runtime/bot-form-stability.mjs).
     code = "import { stabilizeBotForm } from '../../patches/splatoon3/runtime/bot-form-stability.mjs';\n" + code;
-    code = replaceOnce(code, '        if (live) a.bot.update(dt);',
-      '        if (live) { a.bot._nativeTraversalHandled = false; a.bot.update(dt); stabilizeBotForm(a, dt, !!a.bot._nativeTraversalHandled); } else if (a._s3BotForm) delete a._s3BotForm;',
+    code = replaceOnce(code,
+      '        if (live) a.bot.update(dt);\n        else { a.intent.move.set(0, 0, 0); a.intent.fire = a.intent.squid = a.intent.sub = a.intent.jump = a.intent.special = false; }',
+      '        if (live) { a.bot._nativeTraversalHandled = false; a.bot.update(dt); stabilizeBotForm(a, dt, !!a.bot._nativeTraversalHandled); }\n        else { if (a._s3BotForm) delete a._s3BotForm; a.intent.move.set(0, 0, 0); a.intent.fire = a.intent.squid = a.intent.sub = a.intent.jump = a.intent.special = false; }',
       'CPU form hold');
     code = "import { softPushActor } from '../../patches/splatoon3/runtime/movement-physics.mjs';\nimport { captureTurfFinish, blockExpiredGuestInput, requestTurfFinish } from '../../patches/splatoon3/runtime/turf-finish.mjs';\n" + code;
 

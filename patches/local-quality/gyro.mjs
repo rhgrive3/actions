@@ -16,8 +16,19 @@ const state = g => g._qualityGyro || (g._qualityGyro = {
   orientationTime: -Infinity, rate: [0, 0, 0], screen: null,
   fallbacks: 0, reason: null, motionTime: -Infinity, stationaryMotion: false,
   // #615 raw zero-rate bias; retain the current Android and handoff owners.
-  bias: [0, 0, 0], still: 0, biasSrc: null,
+  bias: [0, 0, 0], still: 0, biasSrc: null, boundaryGen: 0,
 });
+function setBoundary(s, time, q) {
+  let b = s.boundary;
+  if (!b) b = s.boundary = { time, q: [q[0], q[1], q[2], q[3]] };
+  else {
+    b.time = time;
+    const bq = b.q;
+    bq[0] = q[0]; bq[1] = q[1]; bq[2] = q[2]; bq[3] = q[3];
+  }
+  s.boundaryGen = (s.boundaryGen || 0) + 1;
+  return b;
+}
 const finiteGyroAxes = e => typeof e?.alpha === 'number' && Number.isFinite(e.alpha)
   && typeof e?.beta === 'number' && Number.isFinite(e.beta)
   && typeof e?.gamma === 'number' && Number.isFinite(e.gamma);
@@ -37,14 +48,14 @@ function commitRaw(s, x, y, z, dt, time) {
   // boundary owns this array: every attitude ingress clones its sensor sample.
   // Read all components before writing; raw commits do not publish snapshots.
   const n=Math.hypot(a,b,c,d),q=s.boundary.q;q[0]=a/n;q[1]=b/n;q[2]=c/n;q[3]=d/n;
-  s.boundary.time=time;
+  s.boundary.time=time;s.boundaryGen=(s.boundaryGen||0)+1;
   const records = s.attitudes;
   let keep = 0;
   for (let i = 0; i < records.length; i++) { const point = records[i]; if (point.time > time) records[keep++] = point; }
   records.length = keep;
 }
 function consumeAttitude(g, s, point, sample) {
-  if (!s.boundary) { s.boundary={time:point.time,q:point.q.slice()};return; }
+  if (!s.boundary) { setBoundary(s,point.time,point.q);return; }
   if (!(point.time>s.boundary.time)) return;
   const p=s.boundary.q,q=point.q,px=-p[0],py=-p[1],pz=-p[2],pw=p[3];
   const [X,Y,Z,W]=q;
@@ -56,7 +67,7 @@ function consumeAttitude(g, s, point, sample) {
   g._down[0]=-2*(qx*qz-qw*qy);g._down[1]=-2*(qy*qz+qw*qx);g._down[2]=-(1-2*(qx*qx+qy*qy));
   try { sample.call(g,x*k,y*k,z*k,dt); }
   finally { g._down[0]=d0;g._down[1]=d1;g._down[2]=d2; }
-  s.boundary={time:point.time,q:q.slice()};
+  setBoundary(s,point.time,q);
 }
 function consumeThrough(g,s,time,sample) {
   const points=s.attitudes||[];s.attitudes=[];
@@ -138,7 +149,7 @@ export function installGyroQuality(Gyro, getScreenAngle, isAndroid = () => /Andr
     const result=discard.call(this),s=state(this);
     // Discarded output includes observed-but-not-yet-emitted attitude intervals.
     // Rebase only to a pose actually observed, never an interpolated frame time.
-    if(this._hasQ && (!s.boundary || this._tQ>s.boundary.time))s.boundary={time:this._tQ,q:this._q.slice()};
+    if(this._hasQ && (!s.boundary || this._tQ>s.boundary.time))setBoundary(s,this._tQ,this._q);
     s.attitudes=[];s.rawPendingBoundary=null;
     return result;
   };
@@ -146,7 +157,7 @@ export function installGyroQuality(Gyro, getScreenAngle, isAndroid = () => /Andr
     resync.call(this);
     const s = state(this); s.orientationTime = s.motionTime = -Infinity; s.stationaryMotion = false; s.rate.fill(0);
     s.bias[0] = s.bias[1] = s.bias[2] = 0; s.still = 0; s.biasSrc = null;
-    s.boundary=null;s.attitudes=[];s.event=null;
+    s.boundary=null;s.boundaryGen=(s.boundaryGen||0)+1;s.attitudes=[];s.event=null;
     this._tQ = this._tRR = 0; this.dYaw = this.dPitch = 0;
     fallback(this, 'resync');
   };
@@ -184,8 +195,8 @@ export function installGyroQuality(Gyro, getScreenAngle, isAndroid = () => /Andr
     if(!event || !s.boundary)return sample.call(this,x,y,z,dt);
     if(event.kind==='orientation') {
       if(s.boundary.time===this._tQ && !(s.attitudes?.length)){
-        const result=sample.call(this,x,y,z,dt);s.boundary={time:event.time,q:this._q.slice()};
-        event.boundary=s.boundary;return result;
+        const result=sample.call(this,x,y,z,dt);setBoundary(s,event.time,this._q);
+        event.boundary=s.boundaryGen;return result;
       }
       consumeThrough(this,s,event.time,sample);return;
     }
@@ -232,13 +243,13 @@ export function installGyroQuality(Gyro, getScreenAngle, isAndroid = () => /Andr
     try {
       const result=orientation.call(this,e);
       if(this._hasQ && this._tQ===t && (!hadQ || t>previousTime)){
-        if(!s.boundary)s.boundary={time:t,q:this._q.slice()};
+        if(!s.boundary)setBoundary(s,t,this._q);
         else if(s.boundary.time===t){
           // Only this event's fast-path snapshot can suppress the second copy.
           // A nested event or calibration hook may have replaced or changed it.
           const q=s.boundary.q;
-          if(event.boundary!==s.boundary || !Object.is(q[0],this._q[0]) || !Object.is(q[1],this._q[1]) ||
-              !Object.is(q[2],this._q[2]) || !Object.is(q[3],this._q[3]))s.boundary.q=this._q.slice();
+          if(event.boundary!==s.boundaryGen || !Object.is(q[0],this._q[0]) || !Object.is(q[1],this._q[1]) ||
+              !Object.is(q[2],this._q[2]) || !Object.is(q[3],this._q[3]))setBoundary(s,t,this._q);
         }
         else if(this._src==='ori')consumeThrough(this,s,t,sample);
         else if(t>s.boundary.time)(s.attitudes||(s.attitudes=[])).push({time:t,q:this._q.slice()});

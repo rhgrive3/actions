@@ -10,7 +10,7 @@ import { syncCatalogSpinnerCharge } from './spinner-charge-layer.mjs';
 import { spinnerAudioIds, spinnerClipDefinition, spinnerPreload, spinnerReleaseCache } from './spinner-charge-clips.mjs';
 import { spinnerChargeAudioLoop } from './spinner-charge-control.mjs';
 import { usesStringerCharge, stringerChargeAudioLoop } from './stringer-charge-control.mjs';
-import { installChargeAudioLifecycle, prewarmChargeCue } from './charge-audio-lifecycle.mjs';
+import { installChargeAudioLifecycle, prewarmChargeCue, trackChargeHandle } from './charge-audio-lifecycle.mjs';
 import { MAIN_WEAPON_CATALOG } from '../main-weapon-catalog-data.mjs';
 const CHARGER_CHARGE_TIME=new Map(MAIN_WEAPON_CATALOG.records.filter(r=>r.family==='charger').map(r=>{const f=r.parameters?.WeaponParam?.ChargeFrameFullCharge;return [r.id,Number.isFinite(f)&&f>0?f/60:1];}));
 
@@ -305,25 +305,27 @@ export function installWeaponAudioEngine(Engine){
     const context=this.ctx,loader=this._realS3Loader,engine=this;
     if(loader?.retryPending?.(id,event))return null;
     const requestOwner={};
-    let stopped=false,failed=false,actual=null,currentOptions={...options};
+    let stopped=false,failed=false,actual=null,currentOptions={...options},untrack=()=>{};
     const handle={
       // A pending loop counts as active to avoid duplicate registration. A
       // failed fetch does not: active gameplay may retry after loader backoff.
       get playing(){return !stopped&&!failed&&(actual?actual.playing!==false||!!actual._sfxDeferred:true);},
       get _sfxDeferred(){return !stopped&&!failed&&!!actual?._sfxDeferred;},
       set(update={}){if(stopped)return;if(!actual)currentOptions={...currentOptions,...update};actual?.set?.(update);},
-      stop(fade=.15){if(stopped)return;stopped=true;loader?.cancelOwner?.(requestOwner);actual?.stop?.(fade);actual=null;},
+      stop(fade=.15){if(stopped)return;stopped=true;untrack();loader?.cancelOwner?.(requestOwner);actual?.stop?.(fade);actual=null;},
     };
     if(!loader){failed=true;return handle;}
+    untrack=trackChargeHandle(engine,handle,options.priority??(options.actor?.isLocal?88:64));
+    if(stopped)return handle;
     loader.ensure(id,event,{owner:requestOwner}).then(()=>{
       if(stopped)return;
       if(engine.ctx!==context||engine._weaponBank!==bank||
-         !bank.authorized.byEvent.has(`${id}:${event}`)){failed=true;return;}
+         !bank.authorized.byEvent.has(`${id}:${event}`)){failed=true;untrack();return;}
       try{
         actual=engine.loop(name,currentOptions);
-        if(!actual||actual.playing===false&&!actual._sfxDeferred){actual?.stop?.(.04);actual=null;failed=true;}
-      }catch{failed=true;actual=null;}
-    }).catch(()=>{failed=true;/* Missing/unavailable remains silent. */});
+        if(!actual||actual.playing===false&&!actual._sfxDeferred){actual?.stop?.(.04);actual=null;failed=true;untrack();}
+      }catch{failed=true;actual=null;untrack();}
+    }).catch(()=>{failed=true;untrack();/* Missing/unavailable remains silent. */});
     return handle;
   };
   p.syncSpinnerCharge=function(runner){ return syncCatalogSpinnerCharge(this,runner); };

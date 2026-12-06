@@ -9,6 +9,12 @@ export function adaptFxActorLifetime(rel, code, replaceOnce) {
     on('actor:removed', (e) => forgetActor(e?.actor));
     on('match:dispose', (e) => {
       for (const actor of e?.match?.actors || []) forgetActor(actor);
+      for (const k of this.bombs.keys()) if (k && typeof k === 'object') this.bombs.delete(k);
+      for (const k of this.clouds.keys()) if (k && typeof k === 'object') this.clouds.delete(k);
+      for (const k of this.heads.keys()) if (k && typeof k === 'object') this.heads.delete(k);
+      this.dropHits.length = 0;
+      this.edgeLevel = null;
+      this.edges.length = 0;
     });
     const sub = (name, fn) => on(name, (e) => {`, 'FxHooks actor lifecycle consumers');
 }

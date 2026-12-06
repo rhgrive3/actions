@@ -81,6 +81,7 @@ export function adaptTouchPointerLock(rel, code) {
     this.mouse.dx = this.mouse.dy = 0;
     if (!this.locked && document.pointerLockElement !== this.canvas) return;
     this.locked = false; this._touchRelockWanted = true;
+    if (document.pointerLockElement !== this.canvas) { this._touchUnlockPending = false; return; }
     if (this._touchUnlockPending) return;
     this._touchUnlockPending = true;
     try { this.exitLock(); }

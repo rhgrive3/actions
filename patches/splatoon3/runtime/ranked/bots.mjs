@@ -41,6 +41,9 @@ function captureRankedTail(dt, move, yaw, pitch, distance, moving) {
   for (let i = 6; i < out.length; i++) out[i] = arguments[i];
   this._rankedTailReady = true;
 }
+function skipRankedPickPaintGoal() {
+  this._rankedSkippedPaintGoal = true;
+}
 const RANKED_MODES = new Set(['zones', 'tower', 'rainmaker', 'clams']);
 const CHARGE_KINDS = new Set(['charger', 'splatling', 'stringer', 'splatana']);
 const finite = (n, fallback = 0) => Number.isFinite(n) ? n : fallback;
@@ -673,14 +676,38 @@ export function installRankedBots(api = {}) {
       if(!specialAllowsMain(actor) || boardingGoal?.action!=='ride')this._nativeTowerBoarding=null;
       else if(api.nativeTower?.update?.(this,G,engine,dt))return;
     }
+    const savedLastStepX = this._lastStepX;
+    const savedLastStepZ = this._lastStepZ;
+    const savedPrevTrackNode = this._prevTrackNode;
+    const savedBestD = this.bestD;
+    const savedNoProg = this.noProg;
+    const savedTrueStuckT = this._trueStuckT;
+    const savedWallEscapeT = this._wallEscapeT;
+    const savedWallEscapeYaw = this._wallEscapeYaw;
+    const savedWallSlideTick = this._wallSlideTick;
+    const savedLaT = this._laT;
+    const savedLaPi = this._laPi;
+    const savedLaPath = this._laPath;
+    const savedLaTi = this._laTi;
+
     let nativeTail = null;
     const hadOwnTail = Object.prototype.hasOwnProperty.call(this, '_tail');
     const oldTail = this._tail;
+    const hadOwnPickPaintGoal = Object.prototype.hasOwnProperty.call(this, '_pickPaintGoal');
+    const oldPickPaintGoal = this._pickPaintGoal;
+    const suppressPickPaintGoal = typeof oldPickPaintGoal === 'function';
     this._rankedTailReady = false;
+    this._rankedSkippedPaintGoal = false;
     this._tail = this._rankedTailInterceptor || (this._rankedTailInterceptor = captureRankedTail.bind(this));
+    if (suppressPickPaintGoal) this._pickPaintGoal = skipRankedPickPaintGoal;
     let result;
     try { result = update.call(this, dt); }
-    finally { if (hadOwnTail) this._tail = oldTail; else delete this._tail; }
+    finally {
+      if (hadOwnTail) this._tail = oldTail; else delete this._tail;
+      if (suppressPickPaintGoal) {
+        if (hadOwnPickPaintGoal) this._pickPaintGoal = oldPickPaintGoal; else delete this._pickPaintGoal;
+      }
+    }
     if (this._rankedTailReady) nativeTail = this._rankedTailArguments;
 
     // A screened native wall/drop transition owns ordinary inputs until actual
@@ -690,6 +717,9 @@ export function installRankedBots(api = {}) {
     let rowForGoal;
     const goal = engine.rule?.botGoal?.((rowForGoal = frameActor(actor, frame)), frame);
     if (!goal) {
+      if (this._rankedSkippedPaintGoal && (!this.path || this.path.length === 0) && typeof this._pickPaintGoal === 'function') {
+        this._pickPaintGoal();
+      }
       if (nativeTail && typeof oldTail === 'function') oldTail.apply(this, nativeTail);
       return result;
     }
@@ -741,8 +771,22 @@ export function installRankedBots(api = {}) {
       }
       return result;
     }
-    // Native perception and reaction timing still run; the final steering and
-    // objective action then take ownership for this frame.
+    // Native perception and reaction timing still run; restore steer progress
+    // fields before steerRanked runs its own _steer(dt) so same-tick double
+    // steering never reports stepDist === 0 or double-decays timers.
+    this._lastStepX = savedLastStepX;
+    this._lastStepZ = savedLastStepZ;
+    this._prevTrackNode = savedPrevTrackNode;
+    this.bestD = savedBestD;
+    this.noProg = savedNoProg;
+    this._trueStuckT = savedTrueStuckT;
+    this._wallEscapeT = savedWallEscapeT;
+    this._wallEscapeYaw = savedWallEscapeYaw;
+    this._wallSlideTick = savedWallSlideTick;
+    this._laT = savedLaT;
+    this._laPi = savedLaPi;
+    this._laPath = savedLaPath;
+    this._laTi = savedLaTi;
     if (!steerRanked(this, dt, goal, engine, frame, G, api.PLAYER, api.nativeTower) && nativeTail && typeof oldTail === 'function') oldTail.apply(this, nativeTail);
     return result;
   };

@@ -1555,15 +1555,37 @@ function clusterTopology(src, cell, sigs) {
       }
       // 2) restore static depth instead of clearing, then draw only what moves
       const stat = this._statSet || (this._statSet = new Set());
-      stat.clear();
-      for (let i = 0; i < this.static.length; i++) stat.add(this.static[i].o);
+      if (this._statSetSrc !== this.static || this._statSetLen !== this.static.length) {
+        stat.clear();
+        for (let i = 0; i < this.static.length; i++) stat.add(this.static[i].o);
+        this._statSetSrc = this.static; this._statSetLen = this.static.length;
+      }
       let hasDynamic = false;
-      const checkDyn = (o) => {
-        if (!hasDynamic && o.castShadow && (o.isMesh || o.isInstancedMesh) && !stat.has(o) && o.visible !== false) hasDynamic = true;
-      };
-      if (typeof scene.traverseVisible === 'function') scene.traverseVisible(checkDyn);
-      else scene.traverse(checkDyn);
-      stat.clear();
+      const stack = this._dynStack || (this._dynStack = []);
+      stack.length = 0;
+      if (scene && Array.isArray(scene.children)) {
+        if (scene.visible !== false) {
+          stack.push(scene);
+          while (stack.length) {
+            const o = stack.pop();
+            if (o.castShadow && (o.isMesh || o.isInstancedMesh) && !stat.has(o)) { hasDynamic = true; break; }
+            const ch = o.children;
+            if (ch && ch.length) {
+              for (let ci = ch.length - 1; ci >= 0; ci--) {
+                const child = ch[ci];
+                if (child && child.visible !== false) stack.push(child);
+              }
+            }
+          }
+          stack.length = 0;
+        }
+      } else if (scene) {
+        const checkDyn = (o) => {
+          if (!hasDynamic && o.castShadow && (o.isMesh || o.isInstancedMesh) && !stat.has(o) && o.visible !== false) hasDynamic = true;
+        };
+        if (typeof scene.traverseVisible === 'function') scene.traverseVisible(checkDyn);
+        else scene.traverse?.(checkDyn);
+      }
       const w = sh.map.width, hh = sh.map.height;
       if (!hasDynamic) {
         if (!rebuilt && this._hasDynInMap) {

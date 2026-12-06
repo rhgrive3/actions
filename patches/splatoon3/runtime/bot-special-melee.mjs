@@ -162,7 +162,7 @@ function aimStampThrow(ctx, state) {
   const vx = Number.isFinite(enemy.vel?.x) ? enemy.vel.x : 0;
   const vz = Number.isFinite(enemy.vel?.z) ? enemy.vel.z : 0;
   const point = memory.stampThrowPoint ||= { x: 0, y: 0, z: 0 };
-  const now = Number.isFinite(ctx.time) ? ctx.time : (Number.isFinite(world?.match?.time) ? world.match.time : NaN);
+  const now = Number.isFinite(ctx.time) ? ctx.time : (Number.isFinite(world?.time) ? world.time : (Number.isFinite(world?.match?.time) ? world.match.time : NaN));
   const level = world?.level || null;
   const physics = world?.physics || null;
   const ap = actor.pos, ep = enemy.pos;
@@ -170,8 +170,7 @@ function aimStampThrow(ctx, state) {
   if (
     cache &&
     Number.isFinite(now) &&
-    now >= cache.t &&
-    now - cache.t < CACHE_TTL &&
+    Math.abs(now - cache.t) < CACHE_TTL &&
     cache.enemy === enemy &&
     cache.level === level &&
     cache.physics === physics &&

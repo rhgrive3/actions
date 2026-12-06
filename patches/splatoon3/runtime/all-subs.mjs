@@ -967,26 +967,36 @@ function subObjectBlastPoint(api,target,origin){
 }
 
 function damageSubObjectsInRadius(api,projectiles,source,center,radius,damageAt,cause=null,includeSpecials=true,options={}){
-  for(const target of entityList(projectiles)){
-    syncObjectAttachment(api,target);
-    const sourceTeam=source?.team??source?.owner?.team;
-    if(target===source||target.dead||!isSubObjectBlastTarget(target)||target.team===sourceTeam)continue;
-    // A conservative axis bound avoids allocating points for distant devices.
-    // Keep shape callbacks and malformed radii on their original path.
-    if(!options.shapeContact && target.subId!=='splashWall' && Number.isFinite(radius) && radius>=0){
-      const reach=radius+Math.max(1e-9,Math.abs(radius)*1e-12);
-      if(Math.abs(target.pos.x-center.x)>reach || Math.abs(target.pos.y+.7-center.y)>reach || Math.abs(target.pos.z-center.z)>reach)continue;
-    }
-    const point=subObjectBlastPoint(api,target,center),distance=point.distanceTo(center);
-    if(options.shapeContact?!options.shapeContact(target,point):distance>radius)continue;
-    const distanceMethod=api.THREE.Vector3.prototype.distanceTo;
-    const reusable=!options.shapeContact&&point.distanceTo===distanceMethod;
-    let px,py,pz,cx,cy,cz;
-    if(reusable){px=point.x;py=point.y;pz=point.z;cx=center.x;cy=center.y;cz=center.z;}
-    if(!options.pierceLOS&&api.G.physics?.los&&!api.G.physics.los(center,point))continue;
-    const same=reusable&&point.distanceTo===distanceMethod&&Object.is(px,point.x)&&Object.is(py,point.y)&&Object.is(pz,point.z)&&
-      Object.is(cx,center.x)&&Object.is(cy,center.y)&&Object.is(cz,center.z);
-    damageCustomObject(api,source,target,point,damageAt(same?distance:point.distanceTo(center),target,point),cause,options.attackSource);
+  const active=entityList(projectiles);
+  if(active.length){
+    const leases=projectiles._s3SubSnapshots ||= {depth:0,frames:[]},depth=leases.depth++;
+    const snap=leases.frames[depth] ||= [];snap.length=active.length;
+    for(let i=0;i<active.length;i++)snap[i]=active[i];
+    try{
+      for(let i=0;i<snap.length;i++){
+        const target=snap[i];
+        if(!target||target.dead)continue;
+        syncObjectAttachment(api,target);
+        const sourceTeam=source?.team??source?.owner?.team;
+        if(target===source||target.dead||!isSubObjectBlastTarget(target)||target.team===sourceTeam)continue;
+        // A conservative axis bound avoids allocating points for distant devices.
+        // Keep shape callbacks and malformed radii on their original path.
+        if(!options.shapeContact && target.subId!=='splashWall' && Number.isFinite(radius) && radius>=0){
+          const reach=radius+Math.max(1e-9,Math.abs(radius)*1e-12);
+          if(Math.abs(target.pos.x-center.x)>reach || Math.abs(target.pos.y+.7-center.y)>reach || Math.abs(target.pos.z-center.z)>reach)continue;
+        }
+        const point=subObjectBlastPoint(api,target,center),distance=point.distanceTo(center);
+        if(options.shapeContact?!options.shapeContact(target,point):distance>radius)continue;
+        const distanceMethod=api.THREE.Vector3.prototype.distanceTo;
+        const reusable=!options.shapeContact&&point.distanceTo===distanceMethod;
+        let px,py,pz,cx,cy,cz;
+        if(reusable){px=point.x;py=point.y;pz=point.z;cx=center.x;cy=center.y;cz=center.z;}
+        if(!options.pierceLOS&&api.G.physics?.los&&!api.G.physics.los(center,point))continue;
+        const same=reusable&&point.distanceTo===distanceMethod&&Object.is(px,point.x)&&Object.is(py,point.y)&&Object.is(pz,point.z)&&
+          Object.is(cx,center.x)&&Object.is(cy,center.y)&&Object.is(cz,center.z);
+        damageCustomObject(api,source,target,point,damageAt(same?distance:point.distanceTo(center),target,point),cause,options.attackSource);
+      }
+    }finally{snap.length=0;leases.depth--;}
   }
   projectiles.nativeSprinklerAoE?.(source,center,radius,damageAt,cause,options);
   if(includeSpecials)projectiles.s3DamageSpecialObjects?.(source,center,radius,damageAt,cause);

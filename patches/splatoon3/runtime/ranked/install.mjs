@@ -175,11 +175,14 @@ export function installRanked(context) {
     const yaw = Number.isFinite(this.aimYaw) ? this.aimYaw : this.yaw;
     const pitch = Number.isFinite(this.aimPitch) ? this.aimPitch : 0;
     const cosPitch = Math.cos(pitch);
-    const aim = [Math.sin(yaw) * cosPitch, Math.sin(pitch), Math.cos(yaw) * cosPitch];
+    const slot = this._rankedInputSlot || (this._rankedInputSlot = { fire: false, throw: false, aim: [0, 0, 0] });
+    const aim = slot.aim;
+    aim[0] = Math.sin(yaw) * cosPitch; aim[1] = Math.sin(pitch); aim[2] = Math.cos(yaw) * cosPitch;
     // Reject at the same pre-update recovery boundary as sub preparation,
     // before either the local command or follower wire latch can retain it.
     if (m.mode === 'clams' && catalogSplatanaThrowBlocked(this)) this.intent.throw = false;
-    this._rankedInput = { fire: !!this.intent.fire, throw: !!this.intent.throw, aim };
+    slot.fire = !!this.intent.fire; slot.throw = !!this.intent.throw;
+    this._rankedInput = slot;
     if (this.intent.throw) this._rankedThrowPending = true;
     if (isCarrier(m, this)) {
       if (this.specialActive) interruptSpecialForObjective(api, this);

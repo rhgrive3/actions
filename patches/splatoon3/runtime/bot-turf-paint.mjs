@@ -1327,25 +1327,27 @@ export function botApplyTurfPaintMechanics(brain, G, actor, dt, move, wantMove, 
   }
 
   // 4. カニ歩き塗り (Lateral strafe painting): speed-scaled & guarded via resolvePathStrafeScale (G-3 & C1-1)
-  const pathStrafeScale = resolvePathStrafeScale(brain, G, actor, actor.weapon, rawFamily, _paintCtx);
-  const strafeRatio = profile.strafe * pathStrafeScale;
-  if (!strafeHandled && it.fire && wantMove && strafeRatio > 0 && move && Number.isFinite(move.x) && Number.isFinite(move.z) && Number.isFinite(baseYaw)) {
-    const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 0;
-    const flankBias = cache?.flankBias || 0;
-    const targetSign = Math.abs(flankBias) > 0.05
-      ? (flankBias > 0 ? 1 : -1)
-      : (Math.sin((brain.t || 0) * 2.6 + (actor.id || 0) * 1.7) >= 0 ? 1 : -1);
-    const prevStrafe = Number.isFinite(brain._smoothStrafe) ? brain._smoothStrafe : targetSign;
-    const smoothSign = prevStrafe + (targetSign - prevStrafe) * Math.min(1, safeDt * 8.0);
-    brain._smoothStrafe = smoothSign;
-    const perpX = Math.cos(baseYaw) * smoothSign;
-    const perpZ = -Math.sin(baseYaw) * smoothSign;
-    const mx = move.x + perpX * strafeRatio;
-    const mz = move.z + perpZ * strafeRatio;
-    const len = Math.hypot(mx, mz);
-    if (len > 1e-4) {
-      move.x = mx / len;
-      move.z = mz / len;
+  if (!strafeHandled && it.fire && wantMove && profile.strafe > 0 && move && Number.isFinite(move.x) && Number.isFinite(move.z) && Number.isFinite(baseYaw)) {
+    const pathStrafeScale = resolvePathStrafeScale(brain, G, actor, actor.weapon, rawFamily, _paintCtx);
+    const strafeRatio = profile.strafe * pathStrafeScale;
+    if (strafeRatio > 0) {
+      const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 0;
+      const flankBias = cache?.flankBias || 0;
+      const targetSign = Math.abs(flankBias) > 0.05
+        ? (flankBias > 0 ? 1 : -1)
+        : (Math.sin((brain.t || 0) * 2.6 + (actor.id || 0) * 1.7) >= 0 ? 1 : -1);
+      const prevStrafe = Number.isFinite(brain._smoothStrafe) ? brain._smoothStrafe : targetSign;
+      const smoothSign = prevStrafe + (targetSign - prevStrafe) * Math.min(1, safeDt * 8.0);
+      brain._smoothStrafe = smoothSign;
+      const perpX = Math.cos(baseYaw) * smoothSign;
+      const perpZ = -Math.sin(baseYaw) * smoothSign;
+      const mx = move.x + perpX * strafeRatio;
+      const mz = move.z + perpZ * strafeRatio;
+      const len = Math.hypot(mx, mz);
+      if (len > 1e-4) {
+        move.x = mx / len;
+        move.z = mz / len;
+      }
     }
   }
 

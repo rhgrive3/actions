@@ -10,7 +10,7 @@ function knownShader(text, length, signature) {
 }
 export function profileShaderSources(material) {
   const vertex = material?.vertexShader, fragment = material?.fragmentShader;
-  if (!knownShader(vertex, 325, 1558068951) || !knownShader(fragment, 10118, 2117504631) ||
+  if (!knownShader(vertex, 325, 1558068951) || !knownShader(fragment, 10478, 3335599542) ||
       !vertex.includes('gl_Position = vec4(aPos, 0.0, 1.0);') ||
       !fragment.includes(PROFILE_SIGNATURE) ||
       !fragment.includes('if (kind >= 10.0) fw = min(fw, max(tx, 1e-5));') ||
@@ -30,7 +30,8 @@ varying vec3 vProfileParameters;
 void main() {
   float r2 = aSplat.x * aSplat.x - aLocal.z * aLocal.z;
   float r = sqrt(r2);
-  float tb = 1.0 - pow(1.0 - clamp(aGrow.x, 0.0, 1.0), 4.0);
+  float tnc = 1.0 - clamp(aGrow.x, 0.0, 1.0), tnc2 = tnc * tnc;
+  float tb = 1.0 - tnc2 * tnc2;
   float grow = mix(0.4, 1.0, tb);
   bool body = aGrow.z < 0.5 || aGrow.z > 1.5;
   vProfileParameters = vec3(r2 <= 0.0 || !body ? -1.0 : r * grow,

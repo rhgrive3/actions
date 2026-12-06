@@ -5,6 +5,24 @@ export const GTAO_RESOLUTION_SCALE = 0.5;
 const HALFRES_INSTALLED = Symbol.for('inkwave.local-quality.gtao-halfres.v1');
 const OCCLUDERS_INSTALLED = Symbol.for('inkwave.local-quality.gtao-occluders.v1');
 
+const FUSED_GTAO_VERTEX_SHADER = /* glsl */`
+varying vec2 vUv;
+void main() {
+  vUv = uv;
+  gl_Position = projectionMatrix * modelViewMatrix * vec4( position, 1.0 );
+}`;
+
+const FUSED_GTAO_FRAGMENT_SHADER = /* glsl */`
+uniform sampler2D tDiffuse;
+uniform sampler2D tAo;
+uniform float uIntensity;
+varying vec2 vUv;
+void main() {
+  vec4 base = texture2D( tDiffuse, vUv );
+  vec4 ao = texture2D( tAo, vUv );
+  gl_FragColor = vec4( base.rgb * mix( vec3( 1.0 ), ao.rgb, uIntensity ), base.a * ao.a );
+}`;
+
 function validPositive(value, fallback) {
   return Number.isFinite(value) && value > 0 ? value : fallback;
 }
@@ -42,6 +60,73 @@ export function installHalfResGtao(gtao, { scale = GTAO_RESOLUTION_SCALE, basePd
       return nativeUpdatePd.call(this, params);
     };
     nativeUpdatePd.call(gtao, { radius: scalePdRadius(resolvedBaseRadius) });
+  }
+
+  // FX-3: Fuse OUTPUT.Default copyMaterial + blendMaterial into a single NoBlending pass.
+  if (typeof gtao.render === 'function') {
+    const origRender = gtao.render;
+    let fusedMat = null;
+    gtao.render = function () {
+      const defaultOutput = this.constructor?.OUTPUT?.Default ?? 0;
+      const canFuse = this.output === defaultOutput
+        && this._fsQuad
+        && this.copyMaterial
+        && this.blendMaterial
+        && typeof this._renderPass === 'function';
+      if (!canFuse) return origRender.apply(this, arguments);
+
+      const origRenderPass = this._renderPass;
+      let capturedSceneTex = null;
+      this._renderPass = function (renderer, passMaterial, renderTarget, clearColor, clearAlpha) {
+        if (passMaterial === this.copyMaterial) {
+          const sceneTex = this.copyMaterial.uniforms?.tDiffuse?.value ?? null;
+          if (sceneTex) {
+            capturedSceneTex = sceneTex;
+            return;
+          }
+        } else if (passMaterial === this.blendMaterial && capturedSceneTex) {
+          if (!fusedMat) {
+            const MatCtor = this.blendMaterial.constructor;
+            fusedMat = new MatCtor({
+              name: 'GTAOFusedBlendShader',
+              uniforms: {
+                tDiffuse: { value: null },
+                tAo: { value: null },
+                uIntensity: { value: 1.0 },
+              },
+              vertexShader: FUSED_GTAO_VERTEX_SHADER,
+              fragmentShader: FUSED_GTAO_FRAGMENT_SHADER,
+              depthTest: false,
+              depthWrite: false,
+              transparent: false,
+              blending: this.depthRenderMaterial?.blending ?? 0,
+            });
+          }
+          fusedMat.uniforms.tDiffuse.value = capturedSceneTex;
+          fusedMat.uniforms.tAo.value = this.blendMaterial.uniforms?.tDiffuse?.value ?? this.pdRenderTarget?.texture ?? null;
+          fusedMat.uniforms.uIntensity.value = this.blendMaterial.uniforms?.intensity?.value ?? this.blendIntensity ?? 1;
+          capturedSceneTex = null;
+          return origRenderPass.call(this, renderer, fusedMat, renderTarget, clearColor, clearAlpha);
+        }
+        return origRenderPass.apply(this, arguments);
+      };
+      try {
+        return origRender.apply(this, arguments);
+      } finally {
+        this._renderPass = origRenderPass;
+      }
+    };
+
+    const nativeDispose = typeof gtao.dispose === 'function' ? gtao.dispose : null;
+    gtao.dispose = function () {
+      if (fusedMat) {
+        fusedMat.uniforms.tDiffuse.value = null;
+        fusedMat.uniforms.tAo.value = null;
+        fusedMat.dispose?.();
+        fusedMat = null;
+      }
+      return nativeDispose?.apply(this, arguments);
+    };
   }
 
   return true;
