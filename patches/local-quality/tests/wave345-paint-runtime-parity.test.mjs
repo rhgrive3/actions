@@ -109,7 +109,8 @@ function ownershipRun(module, config) {
   if(config.nested) p._inkMark=(f,x,y)=>{calls++;marks.push([x,y]);if(!nested){nested=true;p._advanceSplatOwnership({...g,team:1,paintOrder:2},1,.5);}};
   for(let i=0;i<6;i++){
     g.age=i*.7;
-    const claimed=p._advanceSplatOwnership(g,[.2,.6,1.4,1.6,2,3][i],[0,.2,.4,.6,.8,1][i]);
+    const phases=config.skipEarlySettle?[.2,.6,.99,1.6,2,3]:[.2,.6,1.4,1.6,2,3];
+    const claimed=p._advanceSplatOwnership(g,phases[i],[0,.2,.4,.6,.8,1][i]);
     trace.push({claimed,grid:Array.from(p.grid),orders:Array.from(p._paintOwnershipOrder),counts:[...p.counts],version:p.version});
   }
   return {trace,grid:Array.from(p.grid),orders:Array.from(p._paintOwnershipOrder),counts:p.counts,version:p.version,calls,nested,marks,
@@ -120,11 +121,16 @@ test('ownership keeps floor and wall growth, native wall cache, and nested mark 
   const [before,after]=await modules('ownership'), rng=random(20261029); let cached=0,nested=0,painted=0;
   for(let i=0;i<120;i++) {
     const config={R:.1+rng()*2,seed:rng(),kind:i%6,wall:i%2===0,sa:rng()*1.5,angle:rng()*6,nested:i%6===1};
-    const a=ownershipRun(before,config), b=ownershipRun(after,config);
+    // Cover both normal incremental settling and a first settled sample after
+    // 1.45, when the native wall cache is actually eligible. The former
+    // settles ray-only shapes at 1.0 and can legitimately skip the cache.
+    for(const skipEarlySettle of [false,true]){
+    const a=ownershipRun(before,{...config,skipEarlySettle}), b=ownershipRun(after,{...config,skipEarlySettle});
     if(config.nested){assert.ok(a.nested&&a.calls>0,'actual reentrant mark');nested++;}
     if(a.cacheEntries>0 && b.cacheEntries>0)cached++; if(a.grid.some(Boolean))painted++;
     const {cacheEntries: oldCache, ...oldState}=a, {cacheEntries: newCache, ...newState}=b;
-    assert.deepEqual(newState,oldState,`ownership case ${i}`);
+    assert.deepEqual(newState,oldState,`ownership case ${i}, skipEarlySettle=${skipEarlySettle}`);
+    }
   }
   assert.ok(cached>0,`native wall cache populated: ${cached}`);
   assert.ok(nested>0 && painted>0,'nested callback and painted cells observed');
