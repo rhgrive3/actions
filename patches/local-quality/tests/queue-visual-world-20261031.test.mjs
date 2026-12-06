@@ -36,14 +36,52 @@ test('final pass composes each affected module once and preserves direct-source 
 
 test('all authored far scenery preserves expanded triangles, instance transforms, normals and colors',async()=>{
  const f=await fixtures,owners=f.map(v=>{const e=Object.create(v.Environment.prototype);e.U={uNight:{value:0}};e.root=new v.THREE.Group();e._buildScenery();return e;});
- for(const name of ['terrain','staticScenery','city','trees','ferris']){
-  const [a,b]=owners.map(e=>e[name]);if(a?.geometry)same(a.geometry,b.geometry,name==='terrain');
+ // The later directional partition owns Terrain:q* children. Compare the
+ // full rendered triangle multiset, not just the first quadrant's geometry.
+ // Preserve winding, attribute bytes and multiplicity; only triangle order
+ // may differ across the independent draw calls.
+ const terrainMeshes=e=>{const meshes=[];e.terrain.traverse(o=>{if(o.isMesh&&o.geometry)meshes.push(o);});return meshes;};
+ const [before,after]=owners.map(terrainMeshes);
+ assert.equal(before.length,1);
+ assert.equal(before[0].geometry.index,null);
+ assert.ok(after.length>=2&&after.length<=4,'directional terrain partitions');
+ const schema=g=>Object.entries(g.attributes).map(([name,a])=>[name,a.itemSize,a.normalized,a.array.constructor.name]);
+ const expectedSchema=schema(before[0].geometry);
+ const triangles=meshes=>{
+  const result=[];
+  for(const mesh of meshes){
+   const original=mesh.geometry,g=original.index?original.toNonIndexed():original;
+   assert.deepEqual(schema(g),expectedSchema);
+   const count=g.attributes.position.count;
+   assert.equal(count%3,0);
+   const attrs=Object.values(g.attributes).map(a=>({bytes:Buffer.from(a.array.buffer,a.array.byteOffset,a.array.byteLength),stride:a.itemSize*a.array.BYTES_PER_ELEMENT}));
+   for(const a of Object.values(g.attributes))assert.equal(a.count,count);
+   for(let i=0;i<count;i+=3){
+    // A complete ordered triangle record is lossless, including normals
+    // and colors, and repeated triangles remain separate array entries.
+    result.push(attrs.map(({bytes,stride})=>bytes.subarray(i*stride,(i+3)*stride).toString('hex')).join(':'));
+   }
+   if(g!==original)g.dispose();
+  }
+  return result.sort();
+ };
+ const aTriangles=triangles(before),bTriangles=triangles(after);
+ assert.equal(aTriangles.length,bTriangles.length,'all terrain triangles retained');
+ for(let i=0;i<aTriangles.length;i++)assert.equal(aTriangles[i],bTriangles[i],'terrain triangle '+i);
+ for(const mesh of after){
+  assert(mesh.geometry.index);
+  assert.equal(mesh.frustumCulled,true);
+  assert.ok(mesh.geometry.boundingSphere&&Number.isFinite(mesh.geometry.boundingSphere.radius));
+ }
+ assert.equal(after.reduce((n,m)=>n+m.geometry.attributes.position.count,0),23368);
+ assert.equal(after.reduce((n,m)=>n+m.geometry.index.count,0),136536);
+ const bytes=g=>Object.values(g.attributes).reduce((n,a)=>n+a.array.byteLength,0)+(g.index?.array.byteLength||0);
+ assert.equal(before.reduce((n,m)=>n+bytes(m.geometry),0)-after.reduce((n,m)=>n+bytes(m.geometry),0),4253648);
+ for(const name of ['staticScenery','city','trees','ferris']){
+  const [a,b]=owners.map(e=>e[name]);if(a?.geometry)same(a.geometry,b.geometry);
   if(a?.instanceMatrix)assert.deepEqual(Array.from(a.instanceMatrix.array),Array.from(b.instanceMatrix.array));
   if(a?.instanceColor)assert.deepEqual(Array.from(a.instanceColor.array),Array.from(b.instanceColor.array));
  }
- const [a,b]=owners.map(e=>e.terrain.geometry);assert.equal(a.index,null);assert(b.index);assert.equal(b.attributes.position.count,23368);assert.equal(b.index.count,136536);
- const bytes=g=>Object.values(g.attributes).reduce((n,a)=>n+a.array.byteLength,0)+(g.index?.array.byteLength||0);
- assert.equal(bytes(a)-bytes(b),4253648);
  for(const e of owners)e.root.traverse(o=>{o.geometry?.dispose();o.material?.dispose();});
 });
 
