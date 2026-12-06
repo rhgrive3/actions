@@ -15,10 +15,18 @@ export function adaptTouchMenuContextStability(rel, code, replaceOnce) {
   if (rel === 'src/ui/menus.js') {
     code = replaceOnce(
       code,
+      '    const wipe = battlePauseMenu ? false : (opts.wipe ?? WIPES.has(`${prev}>${name}`));',
+      "    const touchResultsWipe = (prev === 'results' || name === 'results') &&\n" +
+      "      (((typeof document !== 'undefined' && document.documentElement?.classList?.contains?.('iw-touch')) || this.el?.classList?.contains?.('is-touch')));\n" +
+      '    const wipe = (battlePauseMenu || touchResultsWipe) ? false : (opts.wipe ?? WIPES.has(`${prev}>${name}`));',
+      'touch-menu-stability: suppress full-viewport Canvas2D wipe on touch results transitions'
+    );
+    code = replaceOnce(
+      code,
       '      if (prev && name && prev !== name && LIGHT.has(prev) && LIGHT.has(name) && opts.light !== false && !this.wipe.busy && !prefersReducedMotion() && !battlePauseMenu) {\n' +
       "        this._runWipe(null, 'light', opts.back ? -1 : 1);\n" +
       '      }',
-      "      const touchMenu = document.documentElement.classList.contains('iw-touch');\n" +
+      "      const touchMenu = !!(typeof document !== 'undefined' && document.documentElement?.classList?.contains?.('iw-touch'));\n" +
       '      if (prev && name && prev !== name && LIGHT.has(prev) && LIGHT.has(name) && opts.light !== false && !this.wipe.busy && !prefersReducedMotion() && !battlePauseMenu && !touchMenu) {\n' +
       "        this._runWipe(null, 'light', opts.back ? -1 : 1);\n" +
       '      }',
@@ -434,7 +442,7 @@ export function adaptTouchMenuContextStability(rel, code, replaceOnce) {
       '    this._contextLost = true;\n' +
       "    const startingMatch = G.net?.state === 'starting' ||\n" +
       '      !!(G.game?._matchFlow && (!G.match || G.match.attract) && G.game.menus?.current == null);\n' +
-      '    const inLiveMatch = !!(G.match && !G.match.attract) || startingMatch;\n' +
+      "    const inLiveMatch = !!(G.match && !G.match.attract && G.match.state !== 'results') || startingMatch;\n" +
       '    this._contextLostInMatch = inLiveMatch;\n' +
       '    if (inLiveMatch) {\n' +
       '      // The CPU turf grid may remain valid but the game-owned GPU atlas no\n' +
@@ -512,6 +520,7 @@ export function adaptTouchMenuContextStability(rel, code, replaceOnce) {
       "    } catch (error) { console.warn('[inkwave] lobby env rebake on context restore', error); }\n" +
       '    try { G.paint?._resetPaintRenderError?.(); } catch {}\n' +
       '    try { if (G.paint && (!G.match || G.match.attract)) G.paint.clear?.(); } catch {}\n' +
+      "    try { if (G.game?.showcase?.mode === 'results' && G.game.showcase.key?.shadow) G.game.showcase.key.shadow.needsUpdate = true; } catch {}\n" +
       '  }';
 
     code = replaceOnce(
@@ -528,6 +537,58 @@ export function adaptTouchMenuContextStability(rel, code, replaceOnce) {
       '    this._clearContextRestoreWatch?.();\n' +
       "    if (this._contextRecoveryOverlay || typeof document === 'undefined') return;",
       'touch-menu-stability: clear context restore watch when showing recovery modal'
+    );
+  }
+
+  if (rel === 'src/game/match.js') {
+    code = replaceOnce(
+      code,
+      "    if (!this.attract && !this.bossMode && (this.mode == null || this.mode === 'turf' || this.ranked) && (this.state === 'finish' || this.state === 'judge')) return;",
+      "    if (!this.attract && !this.bossMode && (this.mode == null || this.mode === 'turf' || this.ranked) && (this.state === 'finish' || this.state === 'judge')) return;\n" +
+      "    if (!this.attract && this.state === 'results') return;",
+      'results-stability: stop background match actor and boss updates during results'
+    );
+  }
+
+  if (rel === 'src/main.js') {
+    code = replaceOnce(
+      code,
+      '    if (!worldHidden && (!halfRateShadow || (this._frameN & 1))) sm.needsUpdate = true;',
+      '    if (!worldHidden && (!halfRateShadow || (this._frameN & 1))) sm.needsUpdate = true;\n' +
+      "    if (m?.state === 'results') sm.needsUpdate = false;",
+      'results-stability: stop background world shadow map updates during results'
+    );
+    code = replaceOnce(
+      code,
+      "      if (state === 'finish') {",
+      "      if (state === 'finish' || state === 'judge') {\n" +
+      '        if (this.input?.mobile?.editing) this.input.mobile._closeEditor?.(false);\n' +
+      "        if (this.menus?.current === 'pause' || this.menus?._stack?.[0] === 'pause') {\n" +
+      '          if (this.menus._modal) this.menus._closeModal?.(true);\n' +
+      '          this.menus.show(null);\n' +
+      '          G.audio?.duck?.(1, 0.01);\n' +
+      '        }\n' +
+      '      }\n' +
+      "      if (state === 'finish') {",
+      'results-stability: close pause menu, modal, and touch editor on finish/judge transition'
+    );
+    code = replaceOnce(
+      code,
+      '  resume() {\n' +
+      '    if (!this.match) return;',
+      '  resume() {\n' +
+      "    if (this.match && (this.match.state === 'finish' || this.match.state === 'judge' || this.match.state === 'results')) return;\n" +
+      '    if (!this.match) return;',
+      'results-stability: prevent resume() from re-enabling controls after match termination'
+    );
+  }
+
+  if (rel === 'src/net/netmatch.js') {
+    code = replaceOnce(
+      code,
+      '    if (!m || this.isHost || m.result || !validResultPacket(d)) return;',
+      "    if (!m || this.isHost || m.result || m.state === 'results' || !validResultPacket(d)) return;",
+      'results-stability: ignore duplicate/late host result packets once match is in results'
     );
   }
 

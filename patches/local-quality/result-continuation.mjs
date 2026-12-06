@@ -52,7 +52,8 @@ export function augmentContinuationLoadout(menus, screen) {
       if (c.result.online) {
         if (menus.api.netContinue('keep') !== true) { failed(); return; }
         menus._onlineResultWaiting=c.result;
-        menus.show('results',{wipe:true});
+        const isTouch = !!((typeof document !== 'undefined' && document.documentElement?.classList?.contains?.('iw-touch')) || menus?.el?.classList?.contains?.('is-touch'));
+        menus.show('results', { wipe: !isTouch });
       } else { menus.api.prepareMatch?.();const result=menus.api.rematch();if(result?.catch)result.catch(failed); }
     }
     catch {failed();}
@@ -65,7 +66,7 @@ export function augmentContinuationLoadout(menus, screen) {
 }
 export function restoreResultShowcase(game, G, screen) {
   const m=game.match;
-  if (screen!=='results'||m?.mode!=='turf'||m.state!=='results'||game.showcase?.mode==='results')return;
+  if (screen!=='results'||!m||m.mode==='boss'||m.state!=='results'||game.showcase?.mode==='results')return;
   const team=m.result?.winner;
   if(team!==0&&team!==1)return;
   game.showcase.showResults(team,true,G.teamColors[team],m.actors.filter(a=>a.team===team).map(a=>({

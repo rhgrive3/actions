@@ -109,6 +109,17 @@ export function createLazyComposerTarget(createNative, {
       state.height = nextHeight;
       if (native && changed) native.setSize(nextWidth, nextHeight);
     },
+    setPixelRatioAndSize(ratio, width, height) {
+      assertLive();
+      const changed = state.pixelRatio !== ratio || state.width !== width || state.height !== height;
+      state.pixelRatio = ratio;
+      state.width = width;
+      state.height = height;
+      if (native && changed) {
+        native._pixelRatio = ratio;
+        native.setSize(width, height);
+      }
+    },
     render(...args) {
       assertLive();
       if (renderToScreen && isHidden()) {

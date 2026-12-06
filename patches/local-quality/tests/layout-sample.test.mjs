@@ -26,12 +26,15 @@ test('unknown observer or animation support retains live rectangle reads',()=>{
  const f=fixture();delete f.env.ResizeObserver;const c=new LayoutSample(f.root,null,f.env);
  c.begin();c.rect(f.target);c.begin();c.rect(f.target);assert.equal(f.reads,2);c.dispose();
 });
-test('menu target/screen changes dispose previous ownership before creating a new cache',()=>{
+test('menu target changes reuse same-root cache via setTarget; screen root changes dispose previous ownership',()=>{
  const f=fixture(),m={el:f.root,cursorEl:f.ignored,_scr:{el:f.root}};
  const first=menuLayoutSample(m,f.target,f.env);first.rect(f.target);
  assert.equal(menuLayoutSample(m,f.target,f.env),first);
- const next=menuLayoutSample(m,{},f.env);assert.notEqual(next,first);assert.equal(first.root,null);
- next.dispose();
+ const nextTarget={};
+ const next=menuLayoutSample(m,nextTarget,f.env);assert.equal(next,first);assert.equal(first.target,nextTarget);assert.equal(first.root,f.root);
+ const otherRoot={getAnimations:()=>[]};m._scr={el:otherRoot};
+ const replaced=menuLayoutSample(m,nextTarget,f.env);assert.notEqual(replaced,first);assert.equal(first.root,null);assert.equal(replaced.root,otherRoot);
+ replaced.dispose();
 });
 test('canvas client size caches exact untransformed integers and ignores only its own bitmap mutations',async()=>{
  const {canvasCssSize,ignoreClientSizeMutation}=await import('../layout-sample.mjs'),f=fixture();let widths=0,heights=0;
