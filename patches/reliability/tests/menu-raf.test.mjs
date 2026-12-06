@@ -77,9 +77,9 @@ function menuHarness(source, touch = false) {
 }
 
 for (const hz of [30, 60, 120]) {
-  for (const engineFirst of [false, true]) {
-    test(`${hz} Hz ${engineFirst ? 'engine-first stale callback' : 'menu-first pending callback'} keeps one scheduler through repeated menu/match cycles`, () => {
-      const { menu, rafs, request, dispatchFrame, animationDts, cursorDts } = menuHarness(COMPOSED, engineFirst);
+  for (const engineFirst of [false, true]) for (const touch of [false, true]) {
+    test(`${touch ? 'touch' : 'desktop'} ${hz} Hz ${engineFirst ? 'engine-first stale callback' : 'menu-first pending callback'} keeps one scheduler through repeated menu/match cycles`, () => {
+      const { menu, rafs, request, dispatchFrame, animationDts, cursorDts } = menuHarness(COMPOSED, touch);
       menu._raf = request(menu._loop); // the constructor's native menu-loop start
       dispatchFrame(100, false, 0); // menu owns animation before the engine starts
       assert.equal(animationDts.length, 1, 'menu animation still advances before engine takeover');

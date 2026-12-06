@@ -177,78 +177,43 @@ async function loadMap3Realm() {
   return entry.namespace;
 }
 
-test('paint-regional-mips: plan.xy holds 32 Int32 slots and supports up to 16 tiles / 35% area', async () => {
+test('paint-regional-mips: 48 tile capacity and 35% area bound', async () => {
   const { installPaintRegionalMips } = await loadPaintRegionalMips();
-  const h = createPaintHarness({ N: 2048 });
-  installPaintRegionalMips(h.MockPaintSystem);
-
-  const paint = new h.MockPaintSystem();
-  paint._initGPU();
-  const s = paint._iwPaintRegionalMips;
-
-  assert.ok(s.plan.xy instanceof Int32Array || s.plan.xy.constructor.name === 'Int32Array');
-  assert.equal(s.plan.xy.length, 32, 'plan.xy must hold 16 tile (x,y) pairs = 32 ints');
-
-  // 12 tiles (between old limit 8 and new limit 16): stays partial
-  for (let t = 0; t < 12; t++) h.addTileQuad(paint, t % 8, Math.floor(t / 8), s.size);
-  paint._mipRequested = true;
-  h.calls.copyTexSubImage2D.length = 0;
-  paint._drawQuads();
-  assert.equal(s.partial, 1);
-  assert.equal(s.full, 0);
-  assert.equal(paint._mipRequested, false);
-  assert.equal(h.calls.copyTexSubImage2D.filter(c => c.level === 0).length, 12);
-
-  // Exactly 16 tiles (25% area <= 35%): stays partial and writes all 16 distinct coordinates
-  paint.quads = 0;
-  for (let t = 0; t < 16; t++) h.addTileQuad(paint, t % 8, Math.floor(t / 8) * 2, s.size);
-  paint._mipRequested = true;
-  h.calls.copyTexSubImage2D.length = 0;
-  paint._drawQuads();
-  assert.equal(s.partial, 2);
-  assert.equal(s.full, 0);
-  const copies16 = h.calls.copyTexSubImage2D.filter(c => c.level === 0);
-  assert.equal(copies16.length, 16);
-  assert.equal(new Set(copies16.map(c => `${c.x},${c.y}`)).size, 16, 'all 16 tile coordinates must be distinct');
-
-  // 17 tiles (> 16): triggers full fallback and preserves _mipRequested
-  paint.quads = 0;
-  for (let t = 0; t < 17; t++) h.addTileQuad(paint, t % 8, Math.floor(t / 8), s.size);
-  paint._mipRequested = true;
-  paint._drawQuads();
-  assert.equal(s.full, 1);
-  assert.equal(s.partial, 2);
-  assert.equal(paint._mipRequested, true, 'native full mipmap request must remain true on fallback');
-  paint.dispose();
-});
-
-test('paint-regional-mips: N=1024 area threshold allows 5 tiles (31.25%) and falls back at 6 tiles (37.5%)', async () => {
-  const { installPaintRegionalMips } = await loadPaintRegionalMips();
-  const h = createPaintHarness({ N: 1024 });
-  installPaintRegionalMips(h.MockPaintSystem);
-
-  const paint = new h.MockPaintSystem();
-  paint._initGPU();
-  const s = paint._iwPaintRegionalMips;
-  assert.equal(s.size, 256);
-  assert.equal(s.grid, 4);
-
-  for (let t = 0; t < 5; t++) h.addTileQuad(paint, t % 4, Math.floor(t / 4), s.size);
-  paint._mipRequested = true;
-  h.calls.copyTexSubImage2D.length = 0;
-  paint._drawQuads();
-  assert.equal(s.partial, 1);
-  assert.equal(s.full, 0);
-  assert.equal(h.calls.copyTexSubImage2D.filter(c => c.level === 0).length, 5);
-
-  paint.quads = 0;
-  for (let t = 0; t < 6; t++) h.addTileQuad(paint, t % 4, Math.floor(t / 4), s.size);
-  paint._mipRequested = true;
-  paint._drawQuads();
-  assert.equal(s.full, 1);
-  assert.equal(s.partial, 1);
-  assert.equal(paint._mipRequested, true);
-  paint.dispose();
+  for (const { N, allowed, rejected } of [
+    { N: 2048, allowed: 48, rejected: 49 },
+    { N: 1024, allowed: 22, rejected: 23 },
+  ]) {
+    const h = createPaintHarness({ N });
+    installPaintRegionalMips(h.MockPaintSystem);
+    const paint = new h.MockPaintSystem();
+    paint._initGPU();
+    const s = paint._iwPaintRegionalMips;
+    assert.equal(s.size, 128);
+    assert.equal(s.grid, N / 128);
+    assert.ok(s.plan.xy instanceof Int32Array || s.plan.xy.constructor.name === 'Int32Array');
+    assert.equal(s.plan.xy.length, 96, '48 tile coordinate pairs');
+    for (const count of [12, allowed]) {
+      paint.quads = 0;
+      for (let t = 0; t < count; t++) h.addTileQuad(paint, t % s.grid, Math.floor(t / s.grid), s.size);
+      paint._mipRequested = true;
+      h.calls.copyTexSubImage2D.length = 0;
+      paint._drawQuads();
+      const copies = h.calls.copyTexSubImage2D.filter(c => c.level === 0);
+      assert.equal(copies.length, count);
+      assert.equal(new Set(copies.map(c => `${c.x},${c.y}`)).size, count);
+      assert.equal(paint._mipRequested, false);
+      assert.equal(s.full, 0);
+    }
+    assert.equal(s.partial, 2);
+    paint.quads = 0;
+    for (let t = 0; t < rejected; t++) h.addTileQuad(paint, t % s.grid, Math.floor(t / s.grid), s.size);
+    paint._mipRequested = true;
+    paint._drawQuads();
+    assert.equal(s.full, 1);
+    assert.equal(s.partial, 2);
+    assert.equal(paint._mipRequested, true, 'native full mipmap request must remain true on fallback');
+    paint.dispose();
+  }
 });
 
 test('map3-art: frustumCulled, boundingSphere, draws <= 8, and low-quality exterior micro-detail LOD', async () => {
