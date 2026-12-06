@@ -39,6 +39,23 @@ const nativeContactOwners = [
   ['          if (fid < 0 || (faceOnly >= 0 && fid !== faceOnly)) continue;\n          const f = this.level.faces[fid];\n          if (!f.atlas) continue;',
    '          if (fid < 0 || (!contactFace && !lockFace && faceOnly >= 0 && fid !== faceOnly)) continue;\n          const f = this.level.faces[fid];\n          if (!f.atlas || (contactFace && !nativeContactCoplanar(contactFace, f, center)) || (lockFace && !nativeFaceLockCoplanar(lockFace, f, center))) continue;'],
 ];
+// Independently replay the later pooled growth lease's stretch envelope. The
+// old growth oracle stays immutable; new allocation/reuse/overlap bytes are exact.
+const pooledGrowthStretchOwners = [
+  ["    return { entries: null, R: 0, team: 0, seed: 0, kind: 0, age: 0, dur: 0, dripDur: 0, cx: 0, cy: 0, cz: 0, paintOwner: null, paintCreditMode: 0, paintOrder: 0, netOrderId: 0 };\n",
+   "    return { entries: null, R: 0, team: 0, seed: 0, kind: 0, age: 0, dur: 0, dripDur: 0, cx: 0, cy: 0, cz: 0, sAmt: 0, paintOwner: null, paintCreditMode: 0, paintOrder: 0, netOrderId: 0 };\n"],
+  ["    g.R = g.team = g.seed = g.kind = g.age = g.dur = g.dripDur = g.cx = g.cy = g.cz = 0;\n",
+   "    g.R = g.team = g.seed = g.kind = g.age = g.dur = g.dripDur = g.cx = g.cy = g.cz = g.sAmt = 0;\n"],
+  ["            const rs = (g.R * (g.dripDur ? DRIP_REACH : REACH[g.kind]) + radius * REACH[kind]);\n",
+   "            const gReach = REACH[g.kind] + 1.4 * Math.max(0, g.sAmt || 0);\n            const rs = (g.R * (g.dripDur ? Math.max(DRIP_REACH, gReach) : gReach) + radius * (REACH[kind] + 1.4 * Math.max(0, Number.isFinite(sAmt) ? sAmt : 0)));\n"],
+  ["        g.paintOrder = ownerOrder; g.netOrderId = netOrderId;\n",
+   "        g.paintOrder = ownerOrder; g.netOrderId = netOrderId;\n        g.sAmt = Math.max(0, Number.isFinite(sAmt) ? sAmt : 0);\n"]
+];
+function replayPooledGrowthStretch(source, reverse=false){
+  for(const [before,after] of reverse?[...pooledGrowthStretchOwners].reverse():pooledGrowthStretchOwners)
+    source=replaceOnce(source,reverse?after:before,reverse?before:after,'pooled growth stretch envelope');
+  return source;
+}
 function replayNativeContact(source, reverse=false){
   for(const [before,after] of reverse?[...nativeContactOwners].reverse():nativeContactOwners)
     source=replaceOnce(source,reverse?after:before,reverse?before:after,'reviewed native paint contact');
@@ -281,8 +298,13 @@ test('paint source adapter is isolated and fail-closed', () => {
   const final=replayFinalPaintOwners(terminal),owners=finalPaintOwners();
   assert.equal(owners.length,2,'both reviewed final paint owners are represented');
   assert.notEqual(final,terminal,'reviewed final owner is distinct from the unchanged older chain');
-  assert.equal(current,replayNativeContact(final),'production composition includes the reviewed native contact-plane owner');
-  let restored=replayNativeContact(current,true);
+  const contact = replayNativeContact(final);
+  assert.equal(current,replayPooledGrowthStretch(contact),'production composition includes native contact routing and the pooled stretch envelope');
+  for(const [before,after] of pooledGrowthStretchOwners) {
+    assert.throws(()=>replayPooledGrowthStretch(contact.replace(before,'')),/expected exactly one/);
+    assert.throws(()=>replayPooledGrowthStretch(current+after,true),/expected exactly one/);
+  }
+  let restored=replayNativeContact(replayPooledGrowthStretch(current,true),true);
   for(const {before,after,label} of [...owners].reverse())restored=replaceOnce(restored,after,before,'reverse '+label);
   assert.equal(restored,terminal,'current paint source reverses to the complete independently composed older chain');
   for(const {before,after,label} of owners){
