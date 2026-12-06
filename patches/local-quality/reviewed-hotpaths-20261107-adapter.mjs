@@ -63,6 +63,22 @@ export function adaptReviewedHotpaths20261107(rel, code, replaceOnce) {
       _s.copy(pivot).addScaledVector(_camSide, ox * radius).addScaledVector(_camUp, oy * radius);
       this.raycast(_s, back, span, h, true, camCands);`,
       'physics cameraProbe single broadphase query');
+    code = replaceOnce(code,
+      `  segment(a, b, out = new Hit(), skipGrates = false) {
+    _d.copy(b).sub(a);
+    const len = _d.length();
+    if (len < 1e-6) { out.hit = false; return out; }
+    const dir = (this._segDir || (this._segDir = new THREE.Vector3())).copy(_d).multiplyScalar(1 / len);
+    return this.raycast(a, dir, len, out, skipGrates);
+  }`,
+      `  segment(a, b, out = new Hit(), skipGrates = false, anyHit = false) {
+    _d.copy(b).sub(a);
+    const len = _d.length();
+    if (len < 1e-6) { out.hit = false; return out; }
+    const dir = (this._segDir || (this._segDir = new THREE.Vector3())).copy(_d).multiplyScalar(1 / len);
+    return this.raycast(a, dir, len, out, skipGrates, null, anyHit);
+  }`,
+      'physics segment anyHit early-exit forwarding');
   }
   if (rel === 'src/game/motion/gait-targets.js') {
     code = replaceOnce(code,
@@ -159,6 +175,32 @@ export function adaptReviewedHotpaths20261107(rel, code, replaceOnce) {
       '      const rr = cachedProjection ? E[i + 7] : Math.sqrt(R * R - dn * dn);',
       '      const rr = cachedProjection ? E[i + 7] : Math.sqrt(Math.max(0, R * R - dn * dn));',
       'paint _emitGrowth guard negative R*R - dn*dn before sqrt');
+    code = replaceOnce(code,
+      `    for (const bid of ids) {
+      const b = this.level.blocks[bid];
+      for (let fi = 0; fi < 6; fi++) {
+        const fid = b.faces[fi];
+        if (fid < 0) continue;
+        const f = this.level.faces[fid];
+        if (!f.turf || !f.atlas || (this.level.native && f.nativeEmpty)) continue;`,
+      `    for (let bi = 0; bi < ids.length; bi++) {
+      const b = this.level.blocks[ids[bi]];
+      let tf = b._iwTurfFaces;
+      if (tf === undefined) {
+        tf = null;
+        for (let fi = 0; fi < 6; fi++) {
+          const fid = b.faces[fi];
+          if (fid < 0) continue;
+          const f = this.level.faces[fid];
+          if (!f.turf || !f.atlas || (this.level.native && f.nativeEmpty)) continue;
+          if (!tf) tf = [f]; else tf.push(f);
+        }
+        b._iwTurfFaces = tf;
+      }
+      if (!tf) continue;
+      for (let fi = 0; fi < tf.length; fi++) {
+        const f = tf[fi];`,
+      'paint regionStats lazy _iwTurfFaces cache');
   }
   if (rel === 'src/boss/bossHazards.js') {
     code = replaceOnce(code,
@@ -198,6 +240,18 @@ export function adaptReviewedHotpaths20261107(rel, code, replaceOnce) {
     }
     const st = this._nextQueryStamp();`,
       'level queryBlocks single-cell fast path');
+    code = replaceOnce(code,
+      `    for (let i = 0; i < ids.length; i++) {
+      const b = this.blocks[ids[i]];
+      if (!b.solid) continue;
+      // intersect vertical line with the block's top face plane`,
+      `    for (let i = 0; i < ids.length; i++) {
+      const b = this.blocks[ids[i]];
+      if (!b.solid) continue;
+      if (x < b.aabbMin.x - 0.002 || x > b.aabbMax.x + 0.002 || z < b.aabbMin.z - 0.002 || z > b.aabbMax.z + 0.002 ||
+          b.aabbMax.y <= best || b.aabbMin.y > yMax + 0.01) continue;
+      // intersect vertical line with the block's top face plane`,
+      'level groundHeight XZ+Y AABB rejection');
   }
   if (rel === 'src/world/environment.js') {
     code = replaceOnce(code,

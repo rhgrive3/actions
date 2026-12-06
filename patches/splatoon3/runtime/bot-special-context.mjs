@@ -203,7 +203,7 @@ export function completeBotSpecialContext(ctx, target, options = {}) {
         start.x = actor.pos.x + ux * prevTravel - uz * side; start.y = prevGround + 0.38; start.z = actor.pos.z + uz * prevTravel + ux * side;
         end.x = actor.pos.x + ux * travel - uz * side; end.y = ground + 0.38; end.z = actor.pos.z + uz * travel + ux * side;
         // Unlike perception LOS, segment() includes solid grate/wall contacts (strict superset of los).
-        if (hasSegment) { _safeSegHit.hit = false; _safeSegHit.dist = Infinity; if (world.physics.segment(start, end, _safeSegHit)?.hit) return false; }
+        if (hasSegment) { _safeSegHit.hit = false; _safeSegHit.dist = Infinity; if (world.physics.segment(start, end, _safeSegHit, false, true)?.hit) return false; }
         else if (!world.physics.los(start, end)) return false;
       }
       prevTravel = travel;
