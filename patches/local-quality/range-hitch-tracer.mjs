@@ -18,7 +18,31 @@ export function createGpuRenderTimer(renderer, { every = 7, maxPending = 3 } = {
   return {
     get status() { return status; },
     get active() { return !!active; },
-    begin(id) {
+    shouldSample(id) {
+      if (!enabled || active) return false;
+      if (id !== lastFrameId) {
+        lastFrameId = id;
+        sampleThisFrame = (++count % every === 0);
+      }
+      return sampleThisFrame && pending.length < maxPending;
+    },
+    beginTagged(id, tag = null) {
+      if (!enabled || active || !sampleThisFrame || pending.length >= maxPending) return false;
+      let query = null;
+      try {
+        query = gl.createQuery();
+        if (!query) return false;
+        gl.beginQuery(ext.TIME_ELAPSED_EXT, query);
+        active = { id, tag, query };
+        return true;
+      } catch {
+        if (query) discard({ query });
+        status = 'error';
+        enabled = false;
+        return false;
+      }
+    },
+    begin(id, tag = null) {
       if (!enabled || active) return false;
       if (id !== lastFrameId) {
         lastFrameId = id;
@@ -30,7 +54,7 @@ export function createGpuRenderTimer(renderer, { every = 7, maxPending = 3 } = {
         query = gl.createQuery();
         if (!query) return false;
         gl.beginQuery(ext.TIME_ELAPSED_EXT, query);
-        active = { id, query };
+        active = { id, tag, query };
         return true;
       } catch {
         if (query) discard({ query });
@@ -71,7 +95,7 @@ export function createGpuRenderTimer(renderer, { every = 7, maxPending = 3 } = {
           const nanos = gl.getQueryParameter(p.query, gl.QUERY_RESULT);
           discard(p);
           if (Number.isFinite(nanos) && nanos >= 0) {
-            results.push({ id: p.id, ms: nanos / 1e6 });
+            results.push(p.tag != null ? { id: p.id, tag: p.tag, ms: nanos / 1e6 } : { id: p.id, ms: nanos / 1e6 });
             status = 'sampling';
           }
         }
@@ -139,7 +163,7 @@ export function installHitchTracer(game, {
   const originalFrameDescriptor = Object.getOwnPropertyDescriptor(game, '_frame');
   let active = null, last = null, previousStamp = 0, nextId = 0, disposed = false;
   let longTasks = 0, longTaskSupported = false, observer = null;
-  let gpuTimer = null, paintGpuTimer = null; const pendingEvents = [];
+  let gpuTimer = null, paintGpuTimer = null, gpuPassSampleToggle = 0; const pendingEvents = [];
   const timeline = [];
   let lastScreen = undefined, lastStage = undefined;
   let glPeak = { geo: 0, tex: 0, calls: 0, tris: 0, progs: 0, w: 0, h: 0, pr: 0 };
@@ -196,6 +220,17 @@ export function installHitchTracer(game, {
     .filter(Boolean).slice(0, 5);
   const callerFromStack = stack => callerFramesFromStack(stack)[0] || 'unknown';
   const getWorld = () => env?.__G || {};
+  const passNameOf = (p) => {
+    if (!p) return 'Pass';
+    if (p === game.R?.renderPass) return 'Render';
+    if (p === game.R?.gtao) return 'GTAO';
+    if (p === game.R?.bloom) return 'Bloom';
+    if (p === game.R?.grade) return p.material === game.R?._gradeOutputMat ? 'Grade+Out' : 'Grade';
+    if (p === game.R?.extraPass) return p.material === game.R?._extraGradeOutputMat ? 'Grade+ScreenFX+Out' : (p.material === game.R?._extraOutputMat ? 'ScreenFX+Out' : 'ScreenFX');
+    if (p === game.R?.outputPass) return 'Output';
+    if (p === game.R?.fxaa) return 'FXAA';
+    return p.name || p.material?.name || p.constructor?.name || 'Pass';
+  };
   const stageOwners = () => {
     const G = getWorld();
     const owners = [
@@ -338,21 +373,63 @@ export function installHitchTracer(game, {
           rec.shadowUpdated = Boolean(rec.shadowUpdated) || Boolean(r?.shadowMap?.enabled && (r.shadowMap.autoUpdate || r.shadowMap.needsUpdate));
         }
         let gpuStarted = false, timer = null;
+        const passCleanups = [];
         if (rec && (name === 'render' || name === paintGpuStage)) {
           if (name === 'render') {
-            if (!gpuTimer) gpuTimer = createGpuRenderTimer(game.R?.renderer, { every: gpuEvery });
+            if (!gpuTimer) gpuTimer = createGpuRenderTimer(game.R?.renderer, { every: gpuEvery, maxPending: 24 });
             timer = gpuTimer;
           } else {
             if (!paintGpuTimer) paintGpuTimer = createGpuRenderTimer(game.R?.renderer, { every: gpuEvery, maxPending: 12 });
             timer = paintGpuTimer;
           }
           if (!(gpuTimer?.active || paintGpuTimer?.active)) {
-            gpuStarted = timer.begin(rec.id);
+            const comp = name === 'render' ? game.R?.composer : null;
+            const passes = Array.isArray(comp?.passes) && comp.passes.length ? comp.passes : null;
+            if (passes && (gpuPassSampleToggle & 1) === 1 && timer.shouldSample(rec.id)) {
+              gpuPassSampleToggle++;
+              const r = game.R?.renderer;
+              const sm = r?.shadowMap;
+              for (let pi = 0; pi < passes.length; pi++) {
+                const pass = passes[pi];
+                if (!pass || pass.enabled === false || typeof pass.render !== 'function') continue;
+                const origPassRender = pass.render;
+                const isMainRender = pass === game.R?.renderPass;
+                const label = isMainRender ? 'scene' : passNameOf(pass);
+                pass.render = function (...pArgs) {
+                  let started = false;
+                  let origSmRender = null;
+                  if (isMainRender && sm && typeof sm.render === 'function') {
+                    origSmRender = sm.render;
+                    sm.render = function (...sArgs) {
+                      const wasActive = started && timer.active;
+                      if (wasActive) { timer.end(); started = false; }
+                      const shStarted = timer.beginTagged(rec.id, 'shadow');
+                      try { return origSmRender.apply(this, sArgs); }
+                      finally {
+                        if (shStarted) timer.end();
+                        if (wasActive) started = timer.beginTagged(rec.id, 'scene');
+                      }
+                    };
+                  }
+                  started = timer.beginTagged(rec.id, label);
+                  try { return origPassRender.apply(this, pArgs); }
+                  finally {
+                    if (origSmRender) sm.render = origSmRender;
+                    if (started) timer.end();
+                  }
+                };
+                passCleanups.push(() => { pass.render = origPassRender; });
+              }
+            } else {
+              gpuStarted = timer.begin(rec.id);
+              if (gpuStarted && passes) gpuPassSampleToggle++;
+            }
           }
         }
         try {
           return original.apply(this, args);
         } finally {
+          for (let ci = passCleanups.length - 1; ci >= 0; ci--) passCleanups[ci]();
           if (gpuStarted) timer.end();
           if (rec) {
             rec.calls[name] = (rec.calls[name] || 0) + 1;
@@ -507,7 +584,12 @@ export function installHitchTracer(game, {
           captured[capField] = round((captured[capField] || 0) + result.ms);
         }
         if (rec) {
-          rec[field] = round((rec[field] || 0) + result.ms);
+          if (field === 'gpuMs' && result.tag) {
+            const gp = rec.gpuPasses || (rec.gpuPasses = Object.create(null));
+            gp[result.tag] = round((gp[result.tag] || 0) + result.ms);
+          } else {
+            rec[field] = round((rec[field] || 0) + result.ms);
+          }
           rec.cause = classify(rec);
         }
       }
@@ -641,6 +723,8 @@ export function installHitchTracer(game, {
     };
     let visibleMeshes = 0, visibleTris = 0, shadowCasters = 0, shadowTris = 0, skinnedMeshes = 0, skinnedTris = 0;
     const byGroup = Object.create(null);
+    const byMat = Object.create(null);
+    const chars = Object.create(null);
     const items = [];
     const seen = new Set();
     for (const root of activeScene) {
@@ -671,6 +755,15 @@ export function installHitchTracer(game, {
         const grp = classifyRoot(obj);
         byGroup[grp] = (byGroup[grp] || 0) + tris;
         const mat = Array.isArray(obj.material) ? obj.material[0] : obj.material;
+        const matKey = mat?.name || mat?.type || 'unknown';
+        const bm = byMat[matKey] || (byMat[matKey] = { n: 0, tris: 0 });
+        bm.n++; bm.tris += tris;
+        if (grp === 'characters') {
+          const nm = obj.name || '';
+          const tier = nm.endsWith(':hero') ? 'hero' : nm.endsWith(':game') ? 'game' : nm.endsWith(':far') ? 'far' : 'other';
+          const ch = chars[tier] || (chars[tier] = { n: 0, tris: 0 });
+          ch.n++; ch.tris += tris;
+        }
         items.push({
           name: meshLabel(obj),
           grp,
@@ -687,22 +780,91 @@ export function installHitchTracer(game, {
     const r = game.R?.renderer;
     const comp = game.R?.composer;
     const passes = Array.isArray(comp?.passes)
-      ? comp.passes.map(p => ({ name: p?.name || p?.constructor?.name || 'Pass', on: p?.enabled !== false }))
+      ? comp.passes.map(p => ({ name: passNameOf(p), on: p?.enabled !== false }))
       : undefined;
+    const sc = game.shadowCache;
+    const pm = G.paint?._iwPaintRegionalMips;
+    const pd = G.paint?._iwPaintDryRegions;
     const pipeline = {
       ...(passes ? { passes } : {}),
-      shadow: r?.shadowMap ? { on: !!r.shadowMap.enabled, auto: !!r.shadowMap.autoUpdate, size: G.env?.sun?.shadow?.mapSize?.x || undefined } : undefined,
+      shadow: r?.shadowMap ? {
+        on: !!r.shadowMap.enabled,
+        auto: !!r.shadowMap.autoUpdate,
+        size: G.env?.sun?.shadow?.mapSize?.x || undefined,
+        ...(sc ? {
+          cache: {
+            on: !!sc.enabled,
+            dirty: !!sc.dirty,
+            rebuilds: sc.stats?.rebuilds || 0,
+            static: sc.stats?.lastStatic || 0,
+            skipped: sc.stats?.skippedActors || 0,
+          },
+        } : {}),
+      } : undefined,
       rt: comp ? {
         packed: !!(game.R?._composerUsesPackedTarget ?? game.R?._composerPacked),
         samples: comp.renderTarget2?.samples ?? 0,
+        srgb8: !!game.R?._composerPostTargetSrgb8,
+        rt1Type: comp.renderTarget1?.texture?.type ?? null,
+        rt2Type: comp.renderTarget2?.texture?.type ?? null,
         rt1Depth: !!comp.renderTarget1?.depthBuffer,
       } : undefined,
+      ...(r?.domElement ? {
+        res: {
+          w: r.domElement.width || 0,
+          h: r.domElement.height || 0,
+          pr: typeof r.getPixelRatio === 'function' ? round(r.getPixelRatio()) : undefined,
+          dynScale: round(game.R?.dynScale ?? 1),
+          rtW: comp?.renderTarget1?.width || 0,
+          rtH: comp?.renderTarget1?.height || 0,
+        },
+      } : {}),
+      ...(G.env ? {
+        refl: {
+          marina: !!G.env._marina,
+          on: !!(G.env.U?.uReflOn?.value > 0.5),
+          w: G.env._reflRT?.width || 0,
+          h: G.env._reflRT?.height || 0,
+        },
+      } : {}),
+      ...(game.levelMesh?.material || G.levelMesh?.material ? (() => {
+        const lm = game.levelMesh?.material || G.levelMesh?.material;
+        return {
+          level: {
+            a2c: !!lm.alphaToCoverage,
+            clearcoat: round(lm.clearcoat ?? 0),
+            env: !!G.scene?.environment,
+          },
+        };
+      })() : {}),
+      ...(G.paint ? {
+        paintMips: pm
+          ? { on: true, partial: pm.partial || 0, full: pm.full || 0, dirty: pm.dirtyCount || 0, size: pm.size || 0 }
+          : { on: false, rebuilds: G.paint._mipRebuildCount || 0 },
+        paintDry: pd
+          ? {
+            on: true,
+            sparse: pd.counters?.sparsePasses || 0,
+            full: pd.counters?.fullPasses || 0,
+            live: pd.tracker?.live || 0,
+            rects: pd.tracker?.count || 0,
+            coveredPct: pd.counters?.baselinePixels ? round((pd.counters.coveredPixels / pd.counters.baselinePixels) * 100) : 0,
+          }
+          : { on: false },
+        paintInfo: {
+          size: G.paint.size || 0,
+          usedH: G.paint.usedHeight || 0,
+          growing: G.paint.growing?.length || 0,
+        },
+      } : {}),
     };
     return {
       visibleMeshes, visibleTris,
       shadowCasters, shadowTris,
       skinnedMeshes, skinnedTris,
       byGroup: Object.fromEntries(Object.entries(byGroup).sort((a, b) => b[1] - a[1])),
+      byMat: Object.fromEntries(Object.entries(byMat).sort((a, b) => b[1].tris - a[1].tris)),
+      ...(Object.keys(chars).length ? { chars } : {}),
       topTris: items.slice(0, 12),
       pipeline,
     };
@@ -745,6 +907,30 @@ export function installHitchTracer(game, {
         gpuMaxMs:sample.some(r=>Number.isFinite(r.gpuMs))
           ? Math.max(...sample.filter(r=>Number.isFinite(r.gpuMs)).map(r=>r.gpuMs)) : null,
         latestGPUCommandsMs: [...sample].reverse().find(f=>f.gpuMs!==null)?.gpuMs??null,
+        gpuPasses: (() => {
+          const buckets = Object.create(null);
+          for (const f of sample) {
+            if (f.gpuPasses) {
+              for (const [k, v] of Object.entries(f.gpuPasses)) {
+                if (Number.isFinite(v)) (buckets[k] || (buckets[k] = [])).push(v);
+              }
+            }
+            if (Number.isFinite(f.gpuPaintMs)) (buckets.paint || (buckets.paint = [])).push(f.gpuPaintMs);
+          }
+          const out = Object.create(null);
+          for (const [k, arr] of Object.entries(buckets)) {
+            arr.sort((a, b) => a - b);
+            const sum = arr.reduce((a, b) => a + b, 0);
+            out[k] = {
+              n: arr.length,
+              mean: round(sum / arr.length),
+              p50: round(arr[Math.min(arr.length - 1, Math.ceil(arr.length * 0.5) - 1)]),
+              p95: round(arr[Math.min(arr.length - 1, Math.ceil(arr.length * 0.95) - 1)]),
+              max: round(arr[arr.length - 1]),
+            };
+          }
+          return Object.keys(out).length ? out : undefined;
+        })(),
         longTaskObserver:longTaskSupported?'available':'unsupported',
         longTaskCount:longTasks,
         capturedFrames:sample.length, hitchCount:hitches.length,

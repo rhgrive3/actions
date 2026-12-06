@@ -231,8 +231,8 @@ test('paint-regional-mips: zero gl.getParameter calls during generate() and cach
   const s = paint._iwPaintRegionalMips;
   assert.ok(s, 'regional mips state should allocate');
   assert.equal(s.renderer, h.renderer, 'renderer must be stored on state');
-  assert.equal(s.grid, 8, '2048px atlas with 256px tiles has 8x8 grid');
-  assert.equal(s.dirtyTiles.length, 64, 'Uint8Array bitset length is 8*8=64');
+  assert.equal(s.grid, 16, '2048px atlas with 128px tiles has 16x16 grid');
+  assert.equal(s.dirtyTiles.length, 256, 'Uint8Array bitset length is 16*16=256');
 
   h.calls.getParameter.length = 0;
   h.calls.bindTexture.length = 0;
@@ -349,7 +349,7 @@ test('paint-regional-mips: multisampled prevRenderTarget (samples: 4) restores _
   assert.equal(lastFbo2.fbo, fallbackFbo, 'must fall back to __webglFramebuffer when __webglMultisampledFramebuffer is absent');
 });
 
-test('paint-regional-mips: disjoint distant tiles stay partial without full-atlas fallback, and >16 tiles fall back', async () => {
+test('paint-regional-mips: disjoint distant tiles stay partial without full-atlas fallback, and >48 tiles fall back', async () => {
   const { installPaintRegionalMips } = await loadModuleWithThree('patches/local-quality/paint-regional-mips.mjs');
   const h = createMockPaintHarness({ N: 2048, withState: true });
   installPaintRegionalMips(h.MockPaintSystem);
@@ -362,46 +362,45 @@ test('paint-regional-mips: disjoint distant tiles stay partial without full-atla
   // Old monolithic AABB would span 8x8=64 tiles and force full gl.generateMipmap!
   // Tile dirty bitset marks only 2 tiles -> partial rebuild of exactly those 2 tiles.
   h.addQuadPixels(paint, 16, 16, 48, 48);
-  h.addQuadPixels(paint, 1900, 1900, 1950, 1950);
+  h.addQuadPixels(paint, 1940, 1940, 1990, 1990);
   paint._mipRequested = true;
   h.calls.copyTexSubImage2D.length = 0;
   paint._drawQuads();
 
   assert.equal(h.calls.fullRegen, 0, '2 disjoint corner tiles must NOT trigger full-atlas fallback');
   assert.equal(s.partial, 1);
-  // Level 0 copies should be exactly (0, 0) and (1792, 1792) of size 256x256
+  // Level 0 copies should be exactly (0, 0) and (1920, 1920) of size 128x128
   const level0Copies = h.calls.copyTexSubImage2D.filter(c => c.level === 0);
   assert.equal(level0Copies.length, 2);
   assert.deepEqual(level0Copies.map(c => [c.x, c.y, c.w, c.h]), [
-    [0, 0, 256, 256],
-    [1792, 1792, 256, 256],
+    [0, 0, 128, 128],
+    [1920, 1920, 128, 128],
   ]);
 
-  // Exactly 16 disjoint tiles across the atlas (25% <= 35%): still partial!
+  // Exactly 48 disjoint tiles across the atlas (18.75% <= 35%): still partial!
   paint.quads = 0;
-  for (let t = 0; t < 16; t++) {
-    const tx = t % 8, ty = Math.floor(t / 8) * 3;
-    const px = tx * 256 + 64, py = ty * 256 + 64;
+  for (let t = 0; t < 48; t++) {
+    const tx = t % 16, ty = Math.floor(t / 16) * 2;
+    const px = tx * 128 + 32, py = ty * 128 + 32;
     h.addQuadPixels(paint, px, py, px + 32, py + 32);
   }
   paint._mipRequested = true;
   h.calls.copyTexSubImage2D.length = 0;
   paint._drawQuads();
-  assert.equal(h.calls.fullRegen, 0, '16 disjoint tiles must stay on partial path');
-  assert.equal(h.calls.copyTexSubImage2D.filter(c => c.level === 0).length, 16);
+  assert.equal(h.calls.fullRegen, 0, '48 disjoint tiles must stay on partial path');
+  assert.equal(h.calls.copyTexSubImage2D.filter(c => c.level === 0).length, 48);
   assert.equal(s.partial, 2);
 
-  // 17 disjoint tiles (> 16): must fall back to full atlas mipmap!
+  // 49 disjoint tiles (> 48): must fall back to full atlas mipmap!
   paint.quads = 0;
-  for (let t = 0; t < 16; t++) {
-    const tx = t % 8, ty = Math.floor(t / 8) * 3;
-    const px = tx * 256 + 64, py = ty * 256 + 64;
+  for (let t = 0; t < 49; t++) {
+    const tx = t % 16, ty = Math.floor(t / 16) * 2;
+    const px = tx * 128 + 32, py = ty * 128 + 32;
     h.addQuadPixels(paint, px, py, px + 32, py + 32);
   }
-  h.addQuadPixels(paint, 64, 1792 + 64, 96, 1792 + 96); // 17th tile: (0, 7)
   paint._mipRequested = true;
   paint._drawQuads();
-  assert.equal(s.full, 1, '17 dirty tiles (>16) must trigger full-atlas fallback');
+  assert.equal(s.full, 1, '49 dirty tiles (>48) must trigger full-atlas fallback');
   assert.equal(s.dirtyCount, 0, 'bitset resets after full fallback');
 });
 
@@ -462,7 +461,7 @@ test('paint-regional-mips: dryMesh per-triangle tracking marks interior tiles an
     verts.push(nx0, ny0, 0, nx1, ny0, 0, nx1, ny1, 0, nx0, ny0, 0, nx1, ny1, 0, nx0, ny1, 0);
   };
   pushQuad(32, 32, 96, 96);
-  pushQuad(1850, 1850, 1950, 1950);
+  pushQuad(1940, 1940, 2000, 2000);
 
   const posAttr = new THREE.BufferAttribute(new Float32Array(verts), 3);
   paint.dryMesh = {
@@ -480,7 +479,7 @@ test('paint-regional-mips: dryMesh per-triangle tracking marks interior tiles an
   assert.equal(s.partial, 1);
   assert.equal(s.full, 0);
   const level0Copies = h.calls.copyTexSubImage2D.filter(c => c.level === 0);
-  assert.deepEqual(level0Copies.map(c => [c.x, c.y]), [[0, 0], [1792, 1792]]);
+  assert.deepEqual(level0Copies.map(c => [c.x, c.y]), [[0, 0], [1920, 1920]]);
 });
 
 test('paint-regional-mips: indexed dryMesh marks exact tiles via geometry.index', async () => {
@@ -813,4 +812,349 @@ test('paint-regional-mips: _regenerateMipmaps clears forceFull when visible and 
   ps._drawQuads();
   assert.equal(state.partial, partialBefore + 1, 'partial mip rebuild resumes after _regenerateMipmaps clears forceFull');
   ps.dispose();
+});
+
+test('grade-output-fusion: fuses OutputPass into ScreenFX (extraPass) when active, syncs TAPS/defines, and preserves ScreenFX linear material on dispose', async () => {
+  const { buildExtraOutputFragmentShader, setupGradeOutputFusion, syncGradeOutputFusion, disposeGradeOutputFusion } =
+    await loadModuleWithThree('patches/local-quality/grade-output-fusion.mjs');
+
+  // Verify real upstream ScreenFX FRAG anchor matches uniquely
+  const screenFxSrc = fs.readFileSync(path.join(UPSTREAM, 'src/fx/screenfx.js'), 'utf8');
+  const fragMatch = screenFxSrc.match(/const FRAG = \/\* glsl \*\/`([\s\S]*?)`;/);
+  assert.ok(fragMatch, 'upstream screenfx.js FRAG found');
+  const realFused = buildExtraOutputFragmentShader(fragMatch[1]);
+  assert.ok(realFused && realFused.includes('NeutralToneMapping') && realFused.includes('sRGBTransferOETF'), 'real ScreenFX FRAG fuses cleanly');
+  assert.ok(realFused.includes('#include <tonemapping_pars_fragment>'), 'includes tonemapping_pars_fragment once');
+  assert.ok(!realFused.includes('#include <colorspace_pars_fragment>'), 'must not duplicate ShaderMaterial auto-injected colorspace_pars_fragment');
+  assert.ok(!realFused.startsWith('precision '), 'must not duplicate ShaderMaterial auto-injected precision');
+
+  const gradeLinearFragment = `
+    uniform sampler2D tDiffuse;
+    varying vec2 vUv;
+    void main() {
+      vec4 c = texture2D(tDiffuse, vUv);
+      gl_FragColor = c;
+    }
+  `;
+  const extraLinearFragment = `
+    uniform sampler2D tDiffuse;
+    varying vec2 vUv;
+    void main() {
+      vec3 col = texture2D(tDiffuse, vUv).rgb;
+      gl_FragColor = vec4(col, 1.0);
+    }
+  `;
+  let extraLinearDisposed = 0;
+  const gradeUniforms = { tDiffuse: { value: null } };
+  const gradeLinearMat = { uniforms: gradeUniforms, fragmentShader: gradeLinearFragment, dispose() {} };
+  const gradePass = { uniforms: gradeUniforms, material: gradeLinearMat, _fsQuad: { material: gradeLinearMat }, enabled: true };
+
+  const extraUniforms = { tDiffuse: { value: null }, uSpeed: { value: 0.5 } };
+  const extraLinearMat = {
+    uniforms: extraUniforms,
+    defines: { TAPS: 8 },
+    fragmentShader: extraLinearFragment,
+    dispose() { extraLinearDisposed++; },
+  };
+  const extraPass = { uniforms: extraUniforms, material: extraLinearMat, _fsQuad: { material: extraLinearMat }, enabled: false };
+  const outputPass = { enabled: true };
+  const renderer = {
+    toneMapping: THREE.NeutralToneMapping,
+    outputColorSpace: THREE.SRGBColorSpace,
+    toneMappingExposure: 1.0,
+  };
+  const owner = { renderer, grade: gradePass, outputPass, extraPass };
+
+  assert.equal(setupGradeOutputFusion(owner), true);
+  assert.equal(gradePass.material, owner._gradeOutputMat);
+  assert.equal(outputPass.enabled, false);
+
+  // Enable ScreenFX: Grade switches to linear, ScreenFX fuses OutputPass, OutputPass stays disabled!
+  extraPass.enabled = true;
+  assert.equal(syncGradeOutputFusion(owner), true);
+  assert.equal(gradePass.material, gradeLinearMat);
+  assert.ok(owner._extraOutputMat, 'fused ScreenFXOutputShader created');
+  assert.equal(owner._extraOutputMat.isShaderMaterial, true, 'must be ShaderMaterial so WebGL2 upgrades fwidth/dFdx/dFdy to GLSL3');
+  assert.notEqual(owner._extraOutputMat.isRawShaderMaterial, true, 'must NOT be RawShaderMaterial');
+  assert.equal(owner._extraOutputMat.toneMapped, false, 'toneMapped: false prevents duplicate tonemapping_pars_fragment');
+  assert.equal(extraPass.material, owner._extraOutputMat);
+  assert.equal(extraPass._fsQuad.material, owner._extraOutputMat);
+  assert.equal(owner._extraOutputMat.uniforms, extraUniforms, 'shares exact ScreenFX uniforms object');
+  assert.equal(extraUniforms.toneMappingExposure.value, 1.0);
+  assert.equal(outputPass.enabled, false, 'OutputPass remains disabled when ScreenFX is fused');
+  assert.deepEqual({ ...owner._extraOutputMat.defines }, { TAPS: 8, SRGB_TRANSFER: '', NEUTRAL_TONE_MAPPING: '' });
+
+  // Dynamic TAPS and exposure change propagates without breaking fusion
+  const v0 = owner._extraOutputMat.version;
+  extraLinearMat.defines.TAPS = 6;
+  renderer.toneMappingExposure = 1.15;
+  syncGradeOutputFusion(owner);
+  assert.equal(extraUniforms.toneMappingExposure.value, 1.15);
+  assert.deepEqual({ ...owner._extraOutputMat.defines }, { TAPS: 6, SRGB_TRANSFER: '', NEUTRAL_TONE_MAPPING: '' });
+  assert.equal(owner._extraOutputMat.version, v0 + 1);
+
+  // Disabling ScreenFX restores ScreenFX linear material and re-fuses Grade+Output
+  extraPass.enabled = false;
+  assert.equal(syncGradeOutputFusion(owner), true);
+  assert.equal(extraPass.material, extraLinearMat);
+  assert.equal(extraPass._fsQuad.material, extraLinearMat);
+  assert.equal(gradePass.material, owner._gradeOutputMat);
+  assert.equal(outputPass.enabled, false);
+
+  // Re-enable and dispose composer fusion: ScreenFX linearMat must NOT be disposed (ScreenFX owns it), fusedMat IS disposed
+  extraPass.enabled = true;
+  syncGradeOutputFusion(owner);
+  let extraFusedDisposed = 0;
+  const origExtraFusedDispose = owner._extraOutputMat.dispose.bind(owner._extraOutputMat);
+  owner._extraOutputMat.dispose = () => { extraFusedDisposed++; origExtraFusedDispose(); };
+
+  disposeGradeOutputFusion(owner, { gradeDisposed: true });
+  assert.equal(extraFusedDisposed, 1, 'fused ScreenFX material disposed once');
+  assert.equal(extraLinearDisposed, 0, 'ScreenFX-owned linear material must not be disposed by composer');
+  assert.equal(extraPass.material, extraLinearMat, 'ScreenFX material restored to linearMat before composer teardown');
+  assert.equal(extraPass._fsQuad.material, extraLinearMat);
+  assert.equal(owner._extraOutputMat, null);
+});
+
+test('grade-output-fusion: fuses Grade+ScreenFX+Out into 1 pass on single-tap frames and splits Grade out on multi-tap/refraction frames', async () => {
+  const { buildExtraGradeOutputFragmentShader, setupGradeOutputFusion, syncGradeOutputFusion, disposeGradeOutputFusion } =
+    await loadModuleWithThree('patches/local-quality/grade-output-fusion.mjs');
+
+  const screenFxSrc = fs.readFileSync(path.join(UPSTREAM, 'src/fx/screenfx.js'), 'utf8');
+  const fragMatch = screenFxSrc.match(/const FRAG = \/\* glsl \*\/`([\s\S]*?)`;/);
+  assert.ok(fragMatch, 'upstream screenfx.js FRAG found');
+  const realGradeFused = buildExtraGradeOutputFragmentShader(fragMatch[1]);
+  assert.ok(realGradeFused, 'real ScreenFX FRAG fuses Grade+ScreenFX+Out cleanly');
+  assert.ok(realGradeFused.includes('col = iwApplyGrade(sceneTap(uv, ca), uv);'));
+  assert.ok(realGradeFused.includes('#include <tonemapping_pars_fragment>'));
+  assert.ok(!realGradeFused.includes('#include <colorspace_pars_fragment>'));
+  assert.ok(!realGradeFused.startsWith('precision '));
+
+  const gradeUniforms = {
+    tDiffuse: { value: null },
+    uSat: { value: 1.1 },
+    uVib: { value: 0.12 },
+    uContrast: { value: 1.09 },
+    uShadowTint: { value: new THREE.Vector3(0.92, 0.97, 1.1) },
+    uHighTint: { value: new THREE.Vector3(1.035, 1.0, 0.955) },
+    uLift: { value: 0.0 },
+    uExposure: { value: 0.9 },
+    uVignette: { value: 0.2 },
+    uHurt: { value: 0.0 },
+    uFlash: { value: 0.0 },
+    uAspect: { value: 1.6 },
+  };
+  const gradeLinearMat = {
+    uniforms: gradeUniforms,
+    fragmentShader: 'uniform sampler2D tDiffuse; varying vec2 vUv; void main() { vec4 c = texture2D(tDiffuse, vUv); gl_FragColor = c; }',
+    dispose() {},
+  };
+  const gradePass = { uniforms: gradeUniforms, material: gradeLinearMat, _fsQuad: { material: gradeLinearMat }, enabled: true };
+
+  let extraLinearDisposed = 0;
+  const extraUniforms = {
+    tDiffuse: { value: null },
+    uSpeed: { value: 0 },
+    uBlast: { value: 0 },
+    uChroma: { value: 0 },
+    uLensOn: { value: 0 },
+    uFlood: { value: new THREE.Vector4(0, 0, 0, 0) },
+    uSwim: { value: new THREE.Vector4(1, 0.5, 0, 1) },
+  };
+  const extraLinearMat = {
+    uniforms: extraUniforms,
+    fragmentShader: 'uniform sampler2D tDiffuse; varying vec2 vUv; vec3 sceneTap(vec2 uv, vec2 ca){return texture2D(tDiffuse,uv).rgb;} void main(){ vec2 uv=vUv; vec2 ca=vec2(0.0); vec3 col; col = sceneTap(uv, ca); gl_FragColor = vec4(col, 1.0); }',
+    dispose() { extraLinearDisposed++; },
+  };
+  const extraPass = { uniforms: extraUniforms, material: extraLinearMat, _fsQuad: { material: extraLinearMat }, enabled: true };
+  const outputPass = { enabled: true };
+  const renderer = {
+    toneMapping: THREE.NeutralToneMapping,
+    outputColorSpace: THREE.SRGBColorSpace,
+    toneMappingExposure: 1.0,
+  };
+  const owner = { renderer, grade: gradePass, outputPass, extraPass };
+
+  assert.equal(setupGradeOutputFusion(owner), true);
+  assert.ok(owner._extraGradeOutputMat, 'GradeScreenFXOutputShader built');
+  assert.equal(owner._extraGradeOutputMat.isShaderMaterial, true);
+  assert.equal(owner._extraGradeOutputMat.toneMapped, false);
+  // Single-tap (uSwim only): Grade pass disabled, extraPass uses Grade+ScreenFX+Out, OutputPass disabled!
+  assert.equal(gradePass.enabled, false, 'Grade pass skipped on single-tap ScreenFX');
+  assert.equal(extraPass.material, owner._extraGradeOutputMat);
+  assert.equal(extraPass._fsQuad.material, owner._extraGradeOutputMat);
+  assert.equal(outputPass.enabled, false);
+  // Shared uniform references stay live
+  gradeUniforms.uHurt.value = 0.42;
+  assert.equal(owner._extraGradeOutputMat.uniforms.gHurt.value, 0.42);
+  assert.equal(owner._extraGradeOutputMat.uniforms.tDiffuse, extraUniforms.tDiffuse);
+
+  // Multi-tap (uSpeed / uBlast / uChroma / uLensOn / uFlood): splits Grade back out to its own pass
+  for (const [label, set, clear] of [
+    ['uSpeed', () => { extraUniforms.uSpeed.value = 0.4; }, () => { extraUniforms.uSpeed.value = 0; }],
+    ['uBlast', () => { extraUniforms.uBlast.value = 0.5; }, () => { extraUniforms.uBlast.value = 0; }],
+    ['uChroma', () => { extraUniforms.uChroma.value = 0.2; }, () => { extraUniforms.uChroma.value = 0; }],
+    ['uLensOn', () => { extraUniforms.uLensOn.value = 1; }, () => { extraUniforms.uLensOn.value = 0; }],
+    ['uFlood', () => { extraUniforms.uFlood.value.w = 0.6; }, () => { extraUniforms.uFlood.value.w = 0; }],
+  ]) {
+    set();
+    syncGradeOutputFusion(owner);
+    assert.equal(gradePass.enabled, true, `Grade pass re-enabled during ${label}`);
+    assert.equal(extraPass.material, owner._extraOutputMat, `ScreenFX+Out used during ${label}`);
+    assert.equal(outputPass.enabled, false, `OutputPass stays disabled during ${label}`);
+    clear();
+    syncGradeOutputFusion(owner);
+    assert.equal(gradePass.enabled, false, `Grade pass re-fused after ${label} clears`);
+    assert.equal(extraPass.material, owner._extraGradeOutputMat);
+  }
+
+  // Dispose cleans both fused extra materials without touching ScreenFX linear material
+  let outDisposed = 0, gradeOutDisposed = 0;
+  const origOut = owner._extraOutputMat.dispose.bind(owner._extraOutputMat);
+  const origGradeOut = owner._extraGradeOutputMat.dispose.bind(owner._extraGradeOutputMat);
+  owner._extraOutputMat.dispose = () => { outDisposed++; origOut(); };
+  owner._extraGradeOutputMat.dispose = () => { gradeOutDisposed++; origGradeOut(); };
+
+  disposeGradeOutputFusion(owner, { gradeDisposed: false });
+  assert.equal(outDisposed, 1);
+  assert.equal(gradeOutDisposed, 1);
+  assert.equal(extraLinearDisposed, 0);
+  assert.equal(extraPass.material, extraLinearMat);
+  assert.equal(gradePass.enabled, true);
+});
+
+test('grade-output-fusion: real ScreenFX stays fused across multi-tap/refraction and switches renderTarget1 to RGBA8 on touch without bloom', async () => {
+  const { setupGradeOutputFusion, syncGradeOutputFusion } =
+    await loadModuleWithThree('patches/local-quality/grade-output-fusion.mjs');
+
+  const screenFxSrc = fs.readFileSync(path.join(UPSTREAM, 'src/fx/screenfx.js'), 'utf8');
+  const fragMatch = screenFxSrc.match(/const FRAG = \/\* glsl \*\/`([\s\S]*?)`;/);
+  assert.ok(fragMatch);
+
+  const gradeUniforms = {
+    tDiffuse: { value: null }, uSat: { value: 1.1 }, uVib: { value: 0.12 }, uContrast: { value: 1.09 },
+    uShadowTint: { value: new THREE.Vector3(0.92, 0.97, 1.1) }, uHighTint: { value: new THREE.Vector3(1.035, 1.0, 0.955) },
+    uLift: { value: 0.0 }, uExposure: { value: 0.9 }, uVignette: { value: 0.2 }, uHurt: { value: 0.0 }, uFlash: { value: 0.0 }, uAspect: { value: 1.6 },
+  };
+  const gradeLinearMat = { uniforms: gradeUniforms, fragmentShader: 'uniform sampler2D tDiffuse; varying vec2 vUv; void main() { vec4 c = texture2D(tDiffuse, vUv); gl_FragColor = c; }', dispose() {} };
+  const gradePass = { uniforms: gradeUniforms, material: gradeLinearMat, _fsQuad: { material: gradeLinearMat }, enabled: true };
+  const extraUniforms = { tDiffuse: { value: null }, uSpeed: { value: 0.8 }, uBlast: { value: 0.9 }, uChroma: { value: 0.5 }, uLensOn: { value: 1 }, uFlood: { value: new THREE.Vector4(0, 0, 1, 0.7) } };
+  const extraLinearMat = { uniforms: extraUniforms, fragmentShader: fragMatch[1], dispose() {} };
+  const extraPass = { uniforms: extraUniforms, material: extraLinearMat, _fsQuad: { material: extraLinearMat }, enabled: true };
+  const outputPass = { enabled: true };
+  const rt1 = { depthBuffer: false, texture: { format: THREE.RGBAFormat, type: THREE.HalfFloatType }, dispose() {} };
+  const rt2 = { depthBuffer: true, texture: { format: THREE.RGBAFormat, type: THREE.HalfFloatType }, dispose() {} };
+  const owner = {
+    renderer: { toneMapping: THREE.NeutralToneMapping, outputColorSpace: THREE.SRGBColorSpace, toneMappingExposure: 1.0 },
+    mobile: { touch: true },
+    bloom: { enabled: false },
+    gtao: null,
+    fxaa: { enabled: true },
+    composer: { renderTarget1: rt1, renderTarget2: rt2 },
+    grade: gradePass, outputPass, extraPass,
+  };
+  assert.equal(setupGradeOutputFusion(owner), true);
+  assert.equal(owner._extraGradeCoversAll, true, 'real ScreenFX shader covers all multi-tap and refraction sites');
+  assert.equal(gradePass.enabled, false, 'Grade pass stays disabled even during active uSpeed/uBlast/uChroma/uLensOn/uFlood');
+  assert.equal(extraPass.material, owner._extraGradeOutputMat);
+  assert.equal(rt1.texture.type, THREE.UnsignedByteType, 'renderTarget1 switches to 32-bit RGBA8 for FXAA input');
+  assert.equal(rt2.texture.type, THREE.HalfFloatType, 'scene HDR renderTarget2 stays HalfFloatType');
+  assert.equal(owner._composerPostTargetSrgb8, true);
+
+  // Enabling bloom restores HalfFloatType on renderTarget1
+  owner.bloom.enabled = true;
+  syncGradeOutputFusion(owner);
+  assert.equal(rt1.texture.type, THREE.HalfFloatType, 'enabling bloom restores HalfFloatType on renderTarget1');
+  assert.equal(owner._composerPostTargetSrgb8, false);
+});
+
+test('paint-regional-mips: auto-reallocates after WebGL texture recreation (context restore) instead of staying disabled', async () => {
+  const { installPaintRegionalMips } = await loadModuleWithThree('patches/local-quality/paint-regional-mips.mjs');
+  const h = createMockPaintHarness({ N: 2048, withState: true });
+  installPaintRegionalMips(h.MockPaintSystem);
+
+  const paint = new h.MockPaintSystem();
+  paint._initGPU();
+  const first = paint._iwPaintRegionalMips;
+  assert.ok(first, 'initial regional mips allocated');
+
+  const newTex = { id: 'restored-atlas-tex' };
+  h.renderer.properties.get(paint.rt.texture).__webglTexture = newTex;
+  h.addQuadPixels(paint, 16, 16, 48, 48);
+  paint._mipRequested = true;
+  paint._drawQuads();
+
+  const second = paint._iwPaintRegionalMips;
+  assert.ok(second, 'regional mips must auto-reallocate on new __webglTexture');
+  assert.notEqual(second, first);
+  assert.equal(second.atlas, newTex);
+});
+
+test('BUG-RT1: composer-format-adapter skips rt1.dispose() when _composerPostTargetSrgb8 is active and syncPostTargetSrgb8 restores packed format', async () => {
+  const { setupGradeOutputFusion, syncGradeOutputFusion } = await loadModuleWithThree('patches/local-quality/grade-output-fusion.mjs');
+  let rt1Disposes = 0;
+  const rt1 = {
+    depthBuffer: false,
+    texture: { format: THREE.RGBFormat, type: THREE.UnsignedInt101111Type },
+    dispose() { rt1Disposes++; },
+  };
+  const rt2 = { depthBuffer: true, texture: { format: THREE.RGBAFormat, type: THREE.HalfFloatType } };
+  const fxaaMat = { depthTest: true, depthWrite: true, blending: THREE.NormalBlending };
+  const owner = {
+    mobile: { touch: true },
+    bloom: { enabled: false },
+    gtao: { enabled: false },
+    fxaa: { enabled: true, material: fxaaMat },
+    extraPass: { enabled: false },
+    outputPass: { enabled: true },
+    _composerPackedCapable: true,
+    _composerUsesPackedTarget: true,
+    composer: { renderTarget1: rt1, renderTarget2: rt2 },
+    renderer: { outputColorSpace: THREE.SRGBColorSpace, toneMapping: THREE.NeutralToneMapping, toneMappingExposure: 1 },
+    grade: {
+      enabled: true,
+      material: {
+        uniforms: { tDiffuse: { value: null } },
+        fragmentShader: 'void main(){ vec4 c = vec4(1.0); gl_FragColor = c; }',
+      },
+    },
+  };
+  assert.equal(setupGradeOutputFusion(owner), true);
+  assert.equal(rt1Disposes, 1, 'initial switch from packed to RGBA8 disposes once');
+  assert.equal(rt1.texture.type, THREE.UnsignedByteType);
+  assert.equal(owner._composerPostTargetSrgb8, true);
+  assert.equal(owner._gradeOutputMat.depthTest, false);
+  assert.equal(owner._gradeOutputMat.depthWrite, false);
+  assert.equal(owner._gradeOutputMat.blending, THREE.NoBlending);
+  assert.equal(fxaaMat.depthTest, false);
+  assert.equal(fxaaMat.depthWrite, false);
+  assert.equal(fxaaMat.blending, THREE.NoBlending);
+
+  owner.fxaa.enabled = false;
+  syncGradeOutputFusion(owner);
+  assert.equal(owner._composerPostTargetSrgb8, false);
+  assert.equal(rt1.texture.format, THREE.RGBFormat);
+  assert.equal(rt1.texture.type, THREE.UnsignedInt101111Type);
+});
+
+test('reviewed-hotpaths-20261107: level, physics, environment, levelMaterial, and inkShading compose cleanly', async () => {
+  const { adaptBuildSource } = await import('../../../scripts/inkwave-source-composition.mjs');
+  for (const rel of [
+    'src/world/level.js',
+    'src/game/physics.js',
+    'src/world/environment.js',
+    'src/world/levelMaterial.js',
+    'src/world/inkShading.js',
+    'src/core/renderer.js',
+  ]) {
+    const raw = fs.readFileSync(new URL('../../../inkwave-public/' + rel, import.meta.url), 'utf8');
+    const out = adaptBuildSource(rel, raw);
+    assert.ok(out.length > 0, rel + ' composed');
+    if (rel === 'src/world/level.js') assert.ok(out.includes('if (x0 === x1 && z0 === z1)'));
+    if (rel === 'src/game/physics.js') assert.ok(out.includes('camCands'));
+    if (rel === 'src/world/environment.js') assert.ok(out.includes('this.sea.renderOrder = (!this._marina'));
+    if (rel === 'src/world/levelMaterial.js') assert.ok(out.includes('if ( material.clearcoat > 0.0 ) clearcoatRadiance'));
+    if (rel === 'src/world/inkShading.js') assert.ok(out.includes('if (gInk > 0.0)\n  // stylised wet reflections:'));
+    if (rel === 'src/core/renderer.js') assert.ok(out.includes('if (!this._composerPostTargetSrgb8) updateComposerTargetPrecision'));
+  }
 });

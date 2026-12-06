@@ -100,12 +100,14 @@ export function installPaintDryRegions(PaintSystem) {
       // atlas as newly empty or retain a retired target's geometry.
       const targetChanged=s.target!==this.rt||
         this.rt.width!==s.tracker.size||this.rt.height!==s.tracker.size;
-      const transferred=!!this.level?.native&&targetChanged;
+      const hadWet=s.tracker.live>0;
       release(this,targetChanged);
-      if(!transferred||!(s=allocate(this)))return draw.apply(this,args);
+      if(!targetChanged||!(s=allocate(this)))return draw.apply(this,args);
       this[KEY]=s;
-      const t=s.tracker;
-      t.markPositions(new Float32Array([-1,-1,1,-1,1,1,-1,1]),1,0);
+      if(hadWet){
+        const t=s.tracker;
+        t.markPositions(new Float32Array([-1,-1,1,-1,1,1,-1,1]),1,0);
+      }
     }
     const t=s.tracker, drying=this.dryMesh.visible;
     if(drying&&(!Number.isFinite(this._dryU?.uDry?.value)||this._dryU.uDry.value<0)){release(this);return draw.apply(this,args);}

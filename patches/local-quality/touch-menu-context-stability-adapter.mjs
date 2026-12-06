@@ -178,9 +178,44 @@ export function adaptTouchMenuContextStability(rel, code, replaceOnce) {
     );
     code = replaceOnce(
       code,
-      "    this.terrain.name = 'Terrain';",
-      "    this.terrain.name = 'Terrain';\n    this.terrain.renderOrder = 0.25;",
-      'perf: set Terrain renderOrder = 0.25 for Early-Z rejection'
+      '    this.terrain = new THREE.Mesh(mergeGeometries(terrainParts), terrainMat);\n' +
+      "    this.terrain.name = 'Terrain';\n" +
+      '    this.terrain.frustumCulled = false;\n' +
+      '    this.root.add(this.terrain);',
+      '    {\n' +
+      '      const qBuckets = [[], [], [], []];\n' +
+      '      for (let i = 0; i < terrainParts.length; i++) {\n' +
+      '        const g = terrainParts[i];\n' +
+      '        g.computeBoundingBox();\n' +
+      '        const bb = g.boundingBox;\n' +
+      '        const cx = bb ? (bb.min.x + bb.max.x) * 0.5 : 0;\n' +
+      '        const cz = bb ? (bb.min.z + bb.max.z) * 0.5 : 0;\n' +
+      '        qBuckets[(cx >= 0 ? 1 : 0) | (cz >= 0 ? 2 : 0)].push(g);\n' +
+      '      }\n' +
+      '      const qMeshes = [];\n' +
+      '      for (let q = 0; q < 4; q++) {\n' +
+      '        if (!qBuckets[q].length) continue;\n' +
+      '        const qGeo = mergeGeometries(qBuckets[q]);\n' +
+      '        qGeo.computeBoundingSphere();\n' +
+      '        if (qGeo.boundingSphere) qGeo.boundingSphere.radius += Math.max(1e-4, qGeo.boundingSphere.radius * 1e-6);\n' +
+      '        const qMesh = new THREE.Mesh(qGeo, terrainMat);\n' +
+      "        qMesh.name = qMeshes.length ? ('Terrain:q' + q) : 'Terrain';\n" +
+      '        qMesh.renderOrder = 0.25;\n' +
+      '        qMesh.frustumCulled = true;\n' +
+      '        qMeshes.push(qMesh);\n' +
+      '      }\n' +
+      '      if (qMeshes.length) {\n' +
+      '        this.terrain = qMeshes[0];\n' +
+      '        for (let i = 1; i < qMeshes.length; i++) this.terrain.add(qMeshes[i]);\n' +
+      '      } else {\n' +
+      '        this.terrain = new THREE.Mesh(mergeGeometries(terrainParts), terrainMat);\n' +
+      "        this.terrain.name = 'Terrain';\n" +
+      '        this.terrain.renderOrder = 0.25;\n' +
+      '        this.terrain.frustumCulled = true;\n' +
+      '      }\n' +
+      '    }\n' +
+      '    this.root.add(this.terrain);',
+      'perf: partition Terrain into 4 frustum-culled directional quadrants with renderOrder = 0.25'
     );
     code = replaceOnce(
       code,
@@ -199,6 +234,107 @@ export function adaptTouchMenuContextStability(rel, code, replaceOnce) {
       '    this.trees = treeInst;',
       '    this.trees = treeInst;\n    this.trees.renderOrder = 0.25;',
       'perf: set Trees renderOrder = 0.25 for Early-Z rejection'
+    );
+  }
+
+  if (rel === 'src/world/stages/map3-art.js') {
+    code = replaceOnce(
+      code,
+      '    for (const [key, parts] of this.buckets) {\n' +
+      '      const geometry = mergeGeometries(parts, false); parts.forEach(g => g.dispose());\n' +
+      '      geometry.computeBoundingBox();\n' +
+      '      const mesh = new THREE.Mesh(geometry, materials[key]); mesh.name = `map3:${this.stage.id}:${key}`;\n' +
+      '      mesh.geometry.computeBoundingSphere(); mesh.frustumCulled = true;\n' +
+      "      mesh.castShadow = castShadow && key !== 'glass' && key !== 'glow'; mesh.receiveShadow = key !== 'glow'; group.add(mesh);\n" +
+      '    }',
+      '    for (const [key, parts] of this.buckets) {\n' +
+      "      const split4 = key === 'metal' || key === 'foliage';\n" +
+      "      const split2 = key === 'stone' || key === 'wood';\n" +
+      '      const groups = (split4 || split2) && parts.length > 1 ? (() => {\n' +
+      '        const buckets = new Map();\n' +
+      '        for (let i = 0; i < parts.length; i++) {\n' +
+      '          const p = parts[i];\n' +
+      '          p.computeBoundingBox();\n' +
+      '          const bb = p.boundingBox;\n' +
+      '          const cx = bb ? (bb.min.x + bb.max.x) * 0.5 : 0;\n' +
+      '          const cz = bb ? (bb.min.z + bb.max.z) * 0.5 : 0;\n' +
+      "          const tag = split4 ? ('q' + ((cx >= 0 ? 1 : 0) | (cz >= 0 ? 2 : 0))) : (cz >= 0 ? 's' : 'n');\n" +
+      '          let arr = buckets.get(tag);\n' +
+      '          if (!arr) { arr = []; buckets.set(tag, arr); }\n' +
+      '          arr.push(p);\n' +
+      '        }\n' +
+      '        return [...buckets.entries()];\n' +
+      "      })() : [['', parts]];\n" +
+      '      for (const [tag, subParts] of groups) {\n' +
+      '        const geometry = mergeGeometries(subParts, false); subParts.forEach(g => g.dispose());\n' +
+      '        geometry.computeBoundingBox();\n' +
+      '        const mesh = new THREE.Mesh(geometry, materials[key]); mesh.name = tag ? `map3:${this.stage.id}:${key}:${tag}` : `map3:${this.stage.id}:${key}`;\n' +
+      '        mesh.geometry.computeBoundingSphere();\n' +
+      '        if (mesh.geometry.boundingSphere) mesh.geometry.boundingSphere.radius += Math.max(1e-4, mesh.geometry.boundingSphere.radius * 1e-6);\n' +
+      '        mesh.frustumCulled = true;\n' +
+      "        mesh.castShadow = castShadow && key !== 'glass' && key !== 'glow'; mesh.receiveShadow = key !== 'glow'; group.add(mesh);\n" +
+      '      }\n' +
+      '    }',
+      'perf: spatially partition heavy map3-art buckets for behind-camera frustum culling'
+    );
+  }
+
+  if (rel === 'src/core/shadowcache.js') {
+    code = replaceOnce(
+      code,
+      '      try { orig.call(sm, lights, scene, camera); this._hasDynInMap = true; }\n' +
+      '      finally { r.clear = clear; for (const s of this.static) s.o.castShadow = true; }',
+      '      const swapped = [];\n' +
+      '      const actors = G.actors;\n' +
+      '      if (actors && actors.length) {\n' +
+      '        for (let ai = 0; ai < actors.length; ai++) {\n' +
+      '          const c = actors[ai]?.character;\n' +
+      '          if (!c || !c.kid?.visible || !c.lod || c.lod.tier >= 2) continue;\n' +
+      '          const farSet = c.lodSets?.[2];\n' +
+      '          if (!farSet?.list?.length) continue;\n' +
+      '          const curSet = c.lodSets[c.lod.tier];\n' +
+      '          if (!curSet?.list?.length) continue;\n' +
+      '          let anyCast = false;\n' +
+      '          for (let mi = 0; mi < curSet.list.length; mi++) {\n' +
+      '            const m = curSet.list[mi];\n' +
+      '            if (m.visible && m.castShadow) { anyCast = true; break; }\n' +
+      '          }\n' +
+      '          if (!anyCast) continue;\n' +
+      '          for (let mi = 0; mi < curSet.list.length; mi++) {\n' +
+      '            const m = curSet.list[mi];\n' +
+      '            if (m.visible) { swapped.push(m, true); m.visible = false; }\n' +
+      '          }\n' +
+      '          for (let mi = 0; mi < farSet.list.length; mi++) {\n' +
+      '            const m = farSet.list[mi];\n' +
+      '            if (!m.visible && m.castShadow) { swapped.push(m, false); m.visible = true; }\n' +
+      '          }\n' +
+      '        }\n' +
+      '      }\n' +
+      '      try { orig.call(sm, lights, scene, camera); this._hasDynInMap = true; }\n' +
+      '      finally {\n' +
+      '        for (let si = 0; si < swapped.length; si += 2) swapped[si].visible = swapped[si + 1];\n' +
+      '        r.clear = clear; for (const s of this.static) s.o.castShadow = true;\n' +
+      '      }',
+      'perf: use far-tier character silhouette in 2048 arena shadow pass'
+    );
+  }
+
+  if (rel === 'src/world/levelMaterial.js') {
+    code = replaceOnce(
+      code,
+      '  mat.alphaToCoverage = true;',
+      '  mat.alphaToCoverage = false;',
+      'perf: default levelMaterial alphaToCoverage off until MSAA render target is active'
+    );
+    code = replaceOnce(
+      code,
+      '    const rt = renderer.getRenderTarget();\n' +
+      '    uniforms.uSeeA2C.value = rt && rt.samples > 0 ? 1 : 0;',
+      '    const rt = renderer.getRenderTarget();\n' +
+      '    const msaa = !!(rt && rt.samples > 0);\n' +
+      '    mat.alphaToCoverage = msaa;\n' +
+      '    uniforms.uSeeA2C.value = msaa ? 1 : 0;',
+      'perf: enable alphaToCoverage on levelMaterial only when render target is multisampled'
     );
   }
 

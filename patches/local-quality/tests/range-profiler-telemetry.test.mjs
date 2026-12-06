@@ -108,7 +108,7 @@ test('hitch tracer snapshot includes accurate scene triangle, shadow, skinned, a
   const game = {
     R: {
       scene,
-      _composerPacked: true,
+      _composerUsesPackedTarget: true,
       composer: {
         passes: [{ name: 'RenderPass', enabled: true }, { name: 'UnrealBloomPass', enabled: false }],
         renderTarget1: { depthBuffer: false },
@@ -120,6 +120,7 @@ test('hitch tracer snapshot includes accurate scene triangle, shadow, skinned, a
       },
       render() {},
     },
+    shadowCache: { enabled: true, dirty: false, stats: { rebuilds: 2, lastStatic: 14, skippedActors: 3 } },
     _frame() { this.R.render(); },
   };
   const env = {
@@ -127,6 +128,7 @@ test('hitch tracer snapshot includes accurate scene triangle, shadow, skinned, a
       scene,
       fx: { root: fxRoot },
       env: { sea: seaMesh, sun: { shadow: { mapSize: { x: 2048 } } } },
+      paint: { _iwPaintRegionalMips: { partial: 7, full: 1, dirtyCount: 3, size: 256 }, _iwPaintDryRegions: { counters: { sparsePasses: 12, fullPasses: 0 }, tracker: { live: 5 } } },
       match: { actors: [{ character: { root: charRoot } }] },
     },
   };
@@ -148,11 +150,64 @@ test('hitch tracer snapshot includes accurate scene triangle, shadow, skinned, a
   assert.equal(snap.scene.byGroup.characters, 3000);
   assert.equal(snap.scene.byGroup.env, 1000);
   assert.equal(snap.scene.pipeline.shadow.size, 2048);
+  assert.deepEqual(snap.scene.pipeline.shadow.cache, { on: true, dirty: false, rebuilds: 2, static: 14, skipped: 3 });
   assert.equal(snap.scene.pipeline.rt.packed, true);
+  assert.deepEqual(snap.scene.pipeline.paintMips, { on: true, partial: 7, full: 1, dirty: 3, size: 256 });
+  assert.deepEqual(snap.scene.pipeline.paintDry, { on: true, sparse: 12, full: 0, live: 5, rects: 0, coveredPct: 0 });
+  assert.ok(snap.scene.byMat, 'byMat breakdown is present');
+  assert.ok(snap.scene.chars, 'chars LOD breakdown is present');
   assert.equal(snap.scene.pipeline.passes.length, 2);
 
   const compact = JSON.parse(buildCompactProfilerReport(snap));
   assert.equal(compact.scene.visibleTris, 16800);
   assert.equal(compact.scene.topTris[0].name, 'FX_Root/FX_Shells');
+  tracer.dispose();
+});
+
+test('hitch tracer records per-pass GPU breakdown (shadow, scene, post passes, paint) in snapshot and compact report', () => {
+  let t = 0, qSeq = 0;
+  const queryNanos = new Map();
+  const timings = [18_200_000, 0, 3_200_000, 11_500_000, 2_100_000, 1_400_000]; // frame1 outer total, frame2 pre-shadow scene, shadow, post-shadow scene, Grade+Out, FXAA (ns)
+  let ti = 0;
+  const ext = { TIME_ELAPSED_EXT: 0x88bf, GPU_DISJOINT_EXT: 0x8fbb };
+  const gl = {
+    QUERY_RESULT_AVAILABLE: 0x8867, QUERY_RESULT: 0x8866,
+    getExtension(n) { return n === 'EXT_disjoint_timer_query_webgl2' ? ext : null; },
+    createQuery() { return { id: ++qSeq }; },
+    beginQuery(_t, q) { this._cur = q; },
+    endQuery() { queryNanos.set(this._cur, timings[ti++] || 0); this._cur = null; },
+    getParameter(p) { return p === ext.GPU_DISJOINT_EXT ? 0 : 0; },
+    getQueryParameter(q, p) { return p === gl.QUERY_RESULT_AVAILABLE ? 1 : (queryNanos.get(q) ?? 0); },
+    deleteQuery() {},
+  };
+  const shadowMap = { enabled: true, autoUpdate: false, needsUpdate: true, render() {} };
+  const renderPass = { enabled: true, render() { shadowMap.render(); } };
+  const grade = { enabled: true, material: { name: 'GradeOutput' }, render() {} };
+  const fxaa = { enabled: true, render() {} };
+  const composer = { passes: [renderPass, grade, fxaa], renderTarget1: { width: 1359, height: 789, depthBuffer: false }, renderTarget2: { samples: 0 }, render() { for (const p of this.passes) if (p.enabled) p.render(); } };
+  const game = {
+    R: {
+      renderer: { capabilities: { isWebGL2: true }, getContext: () => gl, shadowMap, domElement: { width: 1359, height: 789 }, getPixelRatio: () => 1.2 },
+      composer, renderPass, grade, _gradeOutputMat: grade.material, fxaa, dynScale: 1,
+      render() { composer.render(); },
+    },
+    _frame() { this.R.render(); },
+  };
+  const tracer = installHitchTracer(game, { env: { __G: {} }, now: () => ++t, gpuEvery: 1 });
+  game._frame(1 / 60);
+  tracer.record(t, 6, { frameRateHz: 60, phase: 'battle', scale: 1 });
+  game._frame(1 / 60);
+  tracer.record(t, 6, { frameRateHz: 60, phase: 'battle', scale: 1 });
+  const snap = tracer.snapshot();
+  assert.equal(snap.gpuP95Ms, 18.2);
+  assert.equal(snap.gpuPasses.shadow.mean, 3.2);
+  assert.equal(snap.gpuPasses.scene.mean, 11.5);
+  assert.equal(snap.gpuPasses['Grade+Out'].mean, 2.1);
+  assert.equal(snap.gpuPasses.FXAA.mean, 1.4);
+  const compact = JSON.parse(buildCompactProfilerReport(snap));
+  assert.equal(compact.gpu.passes.shadow.p95, 3.2);
+  assert.equal(compact.gpu.passes.scene.p95, 11.5);
+  assert.equal(compact.gpu.passes['Grade+Out'].p95, 2.1);
+  assert.equal(compact.gpu.passes.FXAA.p95, 1.4);
   tracer.dispose();
 });

@@ -431,8 +431,8 @@ const RENDER_GRADE_GUARD =
   '    const gr = G.env && G.env.grade;\n' +
   '    const gradeCanUsePackedTarget = this._composerPackedCapable ? (composerGradeKeepsPackedTargetNonnegative(gr) && !this.extraPass?.enabled) : false;\n' +
   '    if (this._composerPackedCapable && this._composerUsesPackedTarget !== gradeCanUsePackedTarget) {\n' +
-  '      updateComposerTargetPrecision(THREE, this.composer, gradeCanUsePackedTarget);\n' +
   '      this._composerUsesPackedTarget = gradeCanUsePackedTarget;\n' +
+  '      if (!this._composerPostTargetSrgb8) updateComposerTargetPrecision(THREE, this.composer, gradeCanUsePackedTarget);\n' +
   '    }\n' +
   '    if (gr && gr !== this._gradeSrc && this.grade) {';
 

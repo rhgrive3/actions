@@ -91,7 +91,10 @@ export function installIssue570PaintPresentation(PaintSystem) {
   const nativeEmitGrowth = proto._emitGrowth;
 
   proto._emitGrowth = function issue570EmitGrowth(g, tn, dT, dripOnly, bodyOnly = false) {
-    if (!bodyOnly) return nativeEmitGrowth.call(this, g, tn, dT, dripOnly);
+    if (!bodyOnly) {
+      if (g?._iwBodyEmitted && g.kind >= 8 && !g.dripDur && !g.netOrderId) return;
+      return nativeEmitGrowth.call(this, g, tn, dT, dripOnly);
+    }
 
     const hadOwnPush = Object.prototype.hasOwnProperty.call(this, '_pushQuad');
     const previousPush = this._pushQuad;
@@ -126,7 +129,11 @@ export function installIssue570PaintPresentation(PaintSystem) {
       state.depth--;
       frame.growth = null;
     }
-    if (g && g.team === team && g.kind !== 7) this._emitGrowth(g, 3, 0, false, true);
+    if (g) g._iwBodyEmitted = false;
+    if (g && g.team === team && g.kind !== 7) {
+      this._emitGrowth(g, 3, 0, false, true);
+      if (g.kind >= 8 && !g.dripDur && !g.netOrderId) g._iwBodyEmitted = true;
+    }
     return claimed;
   };
 

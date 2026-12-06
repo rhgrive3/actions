@@ -1,7 +1,14 @@
-// Fuse GradeShader + OutputPass into a single fullscreen pass whenever extraPass
-// (ScreenFX) is disabled. Keeps both passes in composer.passes (preserving pass
-// array identity) and mirrors Three.js OutputPass tone-mapping & color-space
-// defines dynamically for zero visual difference across all quality presets.
+// Fuse OutputPass (tone mapping + sRGB transfer) into the last active linear
+// fullscreen pass:
+//   1. extraPass (ScreenFX) disabled:
+//        Grade+Out (1 pass) -> FXAA
+//   2. extraPass (ScreenFX) enabled & single-tap (no radial blur / chroma / lens / flood):
+//        Grade+ScreenFX+Out (1 pass, Grade pass disabled) -> FXAA
+//   3. extraPass (ScreenFX) enabled & multi-tap / refraction:
+//        Grade -> ScreenFX+Out (2 passes) -> FXAA
+// Keeps all passes in composer.passes (preserving pass array identity) and
+// mirrors Three.js OutputPass tone-mapping & color-space defines dynamically
+// for zero visual difference across all quality presets.
 import * as THREE from 'three';
 
 const FUSED_VERTEX_SHADER = /* glsl */`
@@ -20,9 +27,14 @@ void main() {
   gl_Position = projectionMatrix * modelViewMatrix * vec4( position, 1.0 );
 }`;
 
-const OUTPUT_TAIL_GLSL = /* glsl */`
-      gl_FragColor = c;
+const EXTRA_VERTEX_SHADER = /* glsl */`
+varying vec2 vUv;
+void main() {
+  vUv = uv;
+  gl_Position = projectionMatrix * modelViewMatrix * vec4( position, 1.0 );
+}`;
 
+const OUTPUT_TRANSFER_GLSL = /* glsl */`
       // tone mapping
       #ifdef LINEAR_TONE_MAPPING
         gl_FragColor.rgb = LinearToneMapping( gl_FragColor.rgb );
@@ -45,6 +57,54 @@ const OUTPUT_TAIL_GLSL = /* glsl */`
         gl_FragColor = sRGBTransferOETF( gl_FragColor );
       #endif`;
 
+const INLINE_GRADE_GLSL = /* glsl */`
+uniform float gSat;
+uniform float gVib;
+uniform float gContrast;
+uniform vec3 gShadowTint;
+uniform vec3 gHighTint;
+uniform float gLift;
+uniform float gExposure;
+uniform float gVignette;
+uniform float gHurt;
+uniform float gFlash;
+uniform float gAspect;
+
+vec3 iwApplyGrade(vec3 c, vec2 gUv) {
+  c *= gExposure;
+  float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+  float mx = max(c.r, max(c.g, c.b)), mn = min(c.r, min(c.g, c.b));
+  float chroma = (mx - mn) / max(mx, 1e-4);
+  c = max(mix(vec3(l), c, gSat + gVib * (1.0 - smoothstep(0.1, 0.7, chroma))), 0.0);
+  c = 0.18 * pow(max(c, vec3(1e-6)) / 0.18, vec3(gContrast)) + gLift;
+  float lt = smoothstep(0.015, 0.55, l);
+  c *= mix(vec3(1.0), mix(gShadowTint, gHighTint, lt), 1.0 - 0.85 * smoothstep(0.35, 0.8, chroma));
+  vec2 gq = (gUv - 0.5) * vec2(gAspect, 1.0);
+  float gr = length(gq);
+  float gv = smoothstep(0.55, 1.25, gr);
+  c *= 1.0 - gVignette * gv;
+  float glum = dot(c, vec3(0.2126, 0.7152, 0.0722));
+  c = mix(c, vec3(glum), gHurt * 0.45);
+  c *= 1.0 - gHurt * 0.25 * smoothstep(0.4, 1.2, gr);
+  c += gFlash;
+  return c;
+}
+`;
+
+const GRADE_UNIFORM_MAP = [
+  ['gSat', 'uSat'],
+  ['gVib', 'uVib'],
+  ['gContrast', 'uContrast'],
+  ['gShadowTint', 'uShadowTint'],
+  ['gHighTint', 'uHighTint'],
+  ['gLift', 'uLift'],
+  ['gExposure', 'uExposure'],
+  ['gVignette', 'uVignette'],
+  ['gHurt', 'uHurt'],
+  ['gFlash', 'uFlash'],
+  ['gAspect', 'uAspect'],
+];
+
 export function buildOutputDefines(renderer) {
   const defines = {};
   const cs = renderer?.outputColorSpace;
@@ -62,13 +122,178 @@ export function buildOutputDefines(renderer) {
   return defines;
 }
 
-export function buildFusedFragmentShader(linearFragmentShader) {
+function buildFusedFragmentWithAnchor(linearFragmentShader, anchor, prefix) {
   if (typeof linearFragmentShader !== 'string') return null;
-  const anchor = 'gl_FragColor = c;';
   const at = linearFragmentShader.indexOf(anchor);
   if (at < 0 || linearFragmentShader.indexOf(anchor, at + anchor.length) !== -1) return null;
-  const body = linearFragmentShader.slice(0, at) + OUTPUT_TAIL_GLSL + linearFragmentShader.slice(at + anchor.length);
-  return `precision highp float;\n#include <tonemapping_pars_fragment>\n#include <colorspace_pars_fragment>\n${body}`;
+  const tail = `${anchor}\n${OUTPUT_TRANSFER_GLSL}`;
+  const body = linearFragmentShader.slice(0, at) + tail + linearFragmentShader.slice(at + anchor.length);
+  return `${prefix}${body}`;
+}
+
+export function buildFusedFragmentShader(linearFragmentShader) {
+  return buildFusedFragmentWithAnchor(
+    linearFragmentShader,
+    'gl_FragColor = c;',
+    'precision highp float;\n#include <tonemapping_pars_fragment>\n#include <colorspace_pars_fragment>\n',
+  );
+}
+
+// ScreenFX uses fwidth()/dFdx()/dFdy(), so its fused pass must remain a
+// ShaderMaterial (auto-upgraded to GLSL3 in WebGL2). ShaderMaterial already
+// injects precision and colorspace_pars_fragment; with toneMapped: false it
+// never auto-injects tonemapping_pars_fragment, so we include it once here.
+export function buildExtraOutputFragmentShader(linearFragmentShader) {
+  return buildFusedFragmentWithAnchor(
+    linearFragmentShader,
+    'gl_FragColor = vec4(col, 1.0);',
+    '#include <tonemapping_pars_fragment>\n',
+  );
+}
+
+const EXTRA_REFRACTION_REPLACEMENTS = [
+  ['col /= float(max(uTaps, 1));', 'col = iwApplyGrade(col / float(max(uTaps, 1)), uv);'],
+  ['vec3 behind = texture2D(tDiffuse, vUv + n.xy * 0.03).rgb;', 'vec3 behind = iwApplyGrade(texture2D(tDiffuse, vUv + n.xy * 0.03).rgb, vUv + n.xy * 0.03);'],
+  ['vec3 refr = texture2D(tDiffuse, vUv - n.xy * 0.07).rgb;', 'vec3 refr = iwApplyGrade(texture2D(tDiffuse, vUv - n.xy * 0.07).rgb, vUv - n.xy * 0.07);'],
+  ['vec3 refr = texture2D(tDiffuse, vUv - n.xy * 0.09).rgb;', 'vec3 refr = iwApplyGrade(texture2D(tDiffuse, vUv - n.xy * 0.09).rgb, vUv - n.xy * 0.09);'],
+];
+
+export function buildExtraGradeOutputFragmentShader(linearFragmentShader) {
+  const withOutput = buildExtraOutputFragmentShader(linearFragmentShader);
+  if (!withOutput) return null;
+  const tapAnchor = 'col = sceneTap(uv, ca);';
+  const at = withOutput.indexOf(tapAnchor);
+  if (at < 0 || withOutput.indexOf(tapAnchor, at + tapAnchor.length) !== -1) return null;
+  let replaced = `${withOutput.slice(0, at)}col = iwApplyGrade(sceneTap(uv, ca), uv);${withOutput.slice(at + tapAnchor.length)}`;
+  for (const [from, to] of EXTRA_REFRACTION_REPLACEMENTS) {
+    const idx = replaced.indexOf(from);
+    if (idx >= 0 && replaced.indexOf(from, idx + from.length) === -1) {
+      replaced = `${replaced.slice(0, idx)}${to}${replaced.slice(idx + from.length)}`;
+    }
+  }
+  return `${INLINE_GRADE_GLSL}\n${replaced}`;
+}
+
+function canFuseGradeIntoExtra(u, coversAll = false) {
+  if (!u) return false;
+  if (coversAll) return true;
+  return (u.uSpeed?.value || 0) <= 0.001
+    && (u.uBlast?.value || 0) <= 0.001
+    && (u.uChroma?.value || 0) <= 0.0005
+    && (u.uLensOn?.value || 0) <= 0.5
+    && (u.uFlood?.value?.w || 0) <= 0.001;
+}
+
+function syncPostTargetSrgb8(owner, useSrgb8) {
+  const comp = owner?.composer;
+  const rt1 = comp?.renderTarget1;
+  const rt2 = comp?.renderTarget2;
+  if (!rt1 || !rt2 || rt1 === rt2 || rt1.depthBuffer) return;
+  if (useSrgb8) {
+    if (rt1.texture.type !== THREE.UnsignedByteType || rt1.texture.format !== THREE.RGBAFormat) {
+      rt1.dispose?.();
+      rt1.texture.format = THREE.RGBAFormat;
+      rt1.texture.type = THREE.UnsignedByteType;
+    }
+    owner._composerPostTargetSrgb8 = true;
+  } else if (owner._composerPostTargetSrgb8) {
+    owner._composerPostTargetSrgb8 = false;
+    if (rt1.texture.type === THREE.UnsignedByteType) {
+      const packed = !!owner._composerUsesPackedTarget;
+      rt1.dispose?.();
+      rt1.texture.format = packed ? THREE.RGBFormat : THREE.RGBAFormat;
+      rt1.texture.type = packed ? THREE.UnsignedInt101111Type : THREE.HalfFloatType;
+    }
+  }
+}
+
+function disposeExtraOutputFusion(owner) {
+  const prevPass = owner?._extraPassRef;
+  const linear = owner?._extraLinearMat;
+  const fused = owner?._extraOutputMat;
+  const gradeFused = owner?._extraGradeOutputMat;
+  if (prevPass && linear) {
+    if (prevPass.material === fused || prevPass.material === gradeFused) prevPass.material = linear;
+    if (prevPass._fsQuad && (prevPass._fsQuad.material === fused || prevPass._fsQuad.material === gradeFused)) {
+      prevPass._fsQuad.material = linear;
+    }
+  }
+  if (fused && fused !== linear) fused.dispose?.();
+  if (gradeFused && gradeFused !== linear && gradeFused !== fused) gradeFused.dispose?.();
+  if (owner) {
+    owner._extraPassRef = null;
+    owner._extraLinearMat = null;
+    owner._extraOutputMat = null;
+    owner._extraGradeOutputMat = null;
+    owner._extraOutputState = null;
+  }
+}
+
+function ensureExtraOutputFusion(owner) {
+  const extra = owner?.extraPass;
+  if (owner._extraPassRef && owner._extraPassRef !== extra) {
+    disposeExtraOutputFusion(owner);
+  }
+  if (!extra || !owner?.renderer) return false;
+  if (owner._extraPassRef === extra) return !!owner._extraOutputMat;
+  const linearMat = extra.material;
+  const uniforms = extra.uniforms || linearMat?.uniforms;
+  const fusedFragment = linearMat ? buildExtraOutputFragmentShader(linearMat.fragmentShader) : null;
+  owner._extraPassRef = extra;
+  owner._extraLinearMat = linearMat || null;
+  if (!uniforms || !fusedFragment) {
+    owner._extraOutputMat = null;
+    owner._extraGradeOutputMat = null;
+    owner._extraOutputState = null;
+    return false;
+  }
+  if (!uniforms.toneMappingExposure) {
+    uniforms.toneMappingExposure = { value: owner.renderer.toneMappingExposure ?? 1.0 };
+  }
+  const defines = { ...(linearMat.defines || {}), ...buildOutputDefines(owner.renderer) };
+  const vertexShader = linearMat.vertexShader || EXTRA_VERTEX_SHADER;
+  const fusedMat = new THREE.ShaderMaterial({
+    name: 'ScreenFXOutputShader',
+    uniforms,
+    defines,
+    vertexShader,
+    fragmentShader: fusedFragment,
+    depthTest: false,
+    depthWrite: false,
+    toneMapped: false,
+  });
+  owner._extraOutputMat = fusedMat;
+
+  // Build single-pass Grade+ScreenFX+Out shader when GradeShader uniforms are available.
+  const gradeUniforms = owner.grade?.uniforms || owner._gradeLinearMat?.uniforms;
+  const gradeFusedFragment = gradeUniforms && GRADE_UNIFORM_MAP.every(([, src]) => gradeUniforms[src])
+    ? buildExtraGradeOutputFragmentShader(linearMat.fragmentShader)
+    : null;
+  if (gradeFusedFragment) {
+    const mergedUniforms = { ...uniforms };
+    for (const [dst, src] of GRADE_UNIFORM_MAP) mergedUniforms[dst] = gradeUniforms[src];
+    owner._extraGradeOutputMat = new THREE.ShaderMaterial({
+      name: 'GradeScreenFXOutputShader',
+      uniforms: mergedUniforms,
+      defines: { ...defines },
+      vertexShader,
+      fragmentShader: gradeFusedFragment,
+      depthTest: false,
+      depthWrite: false,
+      toneMapped: false,
+    });
+    owner._extraGradeCoversAll = EXTRA_REFRACTION_REPLACEMENTS.every(([, to]) => gradeFusedFragment.includes(to));
+  } else {
+    owner._extraGradeOutputMat = null;
+    owner._extraGradeCoversAll = false;
+  }
+
+  owner._extraOutputState = {
+    outputColorSpace: owner.renderer.outputColorSpace,
+    toneMapping: owner.renderer.toneMapping,
+    taps: linearMat.defines?.TAPS,
+  };
+  return true;
 }
 
 function syncGradeOutputFusionMethod() {
@@ -97,7 +322,15 @@ export function setupGradeOutputFusion(owner) {
     defines: buildOutputDefines(owner.renderer),
     vertexShader: FUSED_VERTEX_SHADER,
     fragmentShader: fusedFragment,
+    depthTest: false,
+    depthWrite: false,
+    blending: THREE.NoBlending,
   });
+  if (owner.fxaa?.material) {
+    owner.fxaa.material.depthTest = false;
+    owner.fxaa.material.depthWrite = false;
+    owner.fxaa.material.blending = THREE.NoBlending;
+  }
   owner._gradeLinearMat = linearMat;
   owner._gradeOutputMat = fusedMat;
   owner._gradeOutputState = {
@@ -111,12 +344,57 @@ export function setupGradeOutputFusion(owner) {
 
 export function syncGradeOutputFusion(owner) {
   if (!owner?.grade || !owner?.outputPass || !owner._gradeLinearMat || !owner._gradeOutputMat) return false;
-  const fuse = !owner.extraPass?.enabled;
-  const nextMat = fuse ? owner._gradeOutputMat : owner._gradeLinearMat;
-  owner.grade.material = nextMat;
-  if (owner.grade._fsQuad) owner.grade._fsQuad.material = nextMat;
-  owner.outputPass.enabled = !fuse;
-  if (fuse && owner.renderer) {
+  const extraEnabled = !!owner.extraPass?.enabled;
+  const fuseGrade = !extraEnabled;
+
+  let fuseExtra = false;
+  let fuseGradeIntoExtra = false;
+  if (extraEnabled) {
+    fuseExtra = ensureExtraOutputFusion(owner);
+    if (fuseExtra) {
+      const extraUniforms = owner.extraPass.uniforms || owner._extraOutputMat.uniforms;
+      fuseGradeIntoExtra = !!(owner._extraGradeOutputMat && canFuseGradeIntoExtra(extraUniforms, owner._extraGradeCoversAll));
+      const activeExtraMat = fuseGradeIntoExtra ? owner._extraGradeOutputMat : owner._extraOutputMat;
+      owner.extraPass.material = activeExtraMat;
+      if (owner.extraPass._fsQuad) owner.extraPass._fsQuad.material = activeExtraMat;
+      if (owner.renderer) {
+        const r = owner.renderer;
+        if (extraUniforms?.toneMappingExposure) {
+          extraUniforms.toneMappingExposure.value = r.toneMappingExposure;
+        }
+        const linearDefines = owner._extraLinearMat?.defines;
+        const taps = linearDefines?.TAPS;
+        const st = owner._extraOutputState || (owner._extraOutputState = { outputColorSpace: null, toneMapping: null, taps: undefined });
+        if (st.outputColorSpace !== r.outputColorSpace || st.toneMapping !== r.toneMapping || st.taps !== taps) {
+          st.outputColorSpace = r.outputColorSpace;
+          st.toneMapping = r.toneMapping;
+          st.taps = taps;
+          const nextDefines = { ...(linearDefines || {}), ...buildOutputDefines(r) };
+          owner._extraOutputMat.defines = nextDefines;
+          owner._extraOutputMat.needsUpdate = true;
+          if (owner._extraGradeOutputMat) {
+            owner._extraGradeOutputMat.defines = { ...nextDefines };
+            owner._extraGradeOutputMat.needsUpdate = true;
+          }
+        }
+      }
+    }
+  } else if (owner._extraPassRef) {
+    if (owner._extraPassRef !== owner.extraPass) {
+      disposeExtraOutputFusion(owner);
+    } else if (owner._extraLinearMat) {
+      owner._extraPassRef.material = owner._extraLinearMat;
+      if (owner._extraPassRef._fsQuad) owner._extraPassRef._fsQuad.material = owner._extraLinearMat;
+    }
+  }
+
+  owner.grade.enabled = !fuseGradeIntoExtra;
+  const nextGradeMat = fuseGrade ? owner._gradeOutputMat : owner._gradeLinearMat;
+  owner.grade.material = nextGradeMat;
+  if (owner.grade._fsQuad) owner.grade._fsQuad.material = nextGradeMat;
+  owner.outputPass.enabled = !(fuseGrade || fuseExtra);
+
+  if (fuseGrade && owner.renderer) {
     const r = owner.renderer;
     const uniforms = owner.grade.uniforms || owner._gradeOutputMat.uniforms;
     if (uniforms?.toneMappingExposure) {
@@ -130,11 +408,15 @@ export function syncGradeOutputFusion(owner) {
       owner._gradeOutputMat.needsUpdate = true;
     }
   }
-  return fuse;
+  const srgb8PostTarget = !!(owner.mobile?.touch && !owner.bloom?.enabled && !owner.gtao?.enabled && owner.fxaa?.enabled && ((fuseGrade && !extraEnabled) || fuseGradeIntoExtra));
+  syncPostTargetSrgb8(owner, srgb8PostTarget);
+  return fuseGrade || fuseExtra;
 }
 
 export function disposeGradeOutputFusion(owner, { gradeDisposed = false } = {}) {
   if (!owner) return;
+  disposeExtraOutputFusion(owner);
+  if (owner.grade && !gradeDisposed) owner.grade.enabled = true;
   const active = owner.grade?.material;
   const linear = owner._gradeLinearMat;
   const fused = owner._gradeOutputMat;

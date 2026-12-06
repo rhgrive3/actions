@@ -10,16 +10,9 @@ export function playProgressCharge(audio,buffer,{offset=0,length,chargeTime=1,pr
   let q=clamp(progress,0,1);if(q>=1)return QUIET_CHARGE; // retained full charge is not a new onset
   const step=1/(buffer.sampleRate||ctx.sampleRate||48000);
   const body=length/1.215,tail=length-body;
-  // Read-head model. The buffer is meant to play at one steady speed: the
-  // stretched phrase spans `body` seconds for a `chargeTime` charge, so the
-  // nominal rate is body/chargeTime (1x once the stretch is ready). Deriving
-  // the rate from each frame's dp/dt made it follow AudioContext quantum and
-  // render-frame jitter (and 0/2 sim ticks per frame at high refresh or
-  // accelerated simulation), which warbled the pitch and chopped the gain:
-  // the reported charge "noise". The rate is now the nominal speed, scaled
-  // only by a sustained (not per-frame) change of charge speed and a small,
-  // slow drift correction that keeps the head comfortably behind the funded
-  // end so it never wraps the guard loop or chops on a single dropped frame.
+  // Read-head model. Pre-built per-weapon clips match `body === chargeTime`, so
+  // nominal rate is 1x. Keep playbackRate locked to nominal during steady charging
+  // with minimal bounded drift correction so normal charging never warbles pitch.
   const nominal=clamp(body/Math.max(.05,chargeTime),.02,4);
   let stopped=false,ended=false,src=null,sourceGain=null,untrack=()=>{};
   let previous=q,last=ctx.currentTime,rate=q>0?nominal:0,level=clamp(Number(volume)||0,0,1),position=pos;
@@ -130,21 +123,21 @@ export function playProgressCharge(audio,buffer,{offset=0,length,chargeTime=1,pr
         }else if(resumedFromPause){
           rate=nominal;
         }else{
-          // Keep pitch steady on normal charging: only apply gentle bounded
-          // drift correction (never an octave-dropping 0.5x brake).
+          // Keep pitch rock-steady on normal charging: only apply minimal
+          // bounded drift correction if head genuinely approaches the bound.
           const headroom=(end-headNow(now))/nominal;
           if(body*q<.04*nominal){
             buildingHeadroom=false;
           }else if(headroom<.004){
             buildingHeadroom=true;
-          }else if(headroom>=.03){
+          }else if(headroom>=.025){
             buildingHeadroom=false;
           }
           let correction=1;
-          if(buildingHeadroom&&headroom<.03){
-            correction=clamp(.94+(headroom/.03)*.06,.94,1);
-          }else if(headroom>.09){
-            correction=clamp(1+(headroom-.06)/.75,1.01,1.04);
+          if(buildingHeadroom&&headroom<.025){
+            correction=clamp(.97+(headroom/.025)*.03,.97,1);
+          }else if(headroom>.12){
+            correction=clamp(1+(headroom-.12)/.75,1.005,1.02);
           }
           rate=clamp(nominal*speed*correction,.02,4);
         }

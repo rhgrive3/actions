@@ -255,7 +255,7 @@ function tailLimits(p) {
  * VTF pack must take precedence over a second polygon body. If unavailable,
  * the bounded history renderer remains the visual fallback. This is a
  * presentation decision only: projectile simulation/paint are untouched. */
-export function hissenVolumeFallback(p) { return actorOf(p)==='WeaponSlosherDiffusion'; }
+export function hissenVolumeFallback(p) { const actor=actorOf(p); return actor==='WeaponSlosherDiffusion'||actor==='WeaponSlosherDouble'; }
 // WallDrop retains the projectile solely to paint the descending wall ink.
 // Its airborne Roller sheet/rod must end on the contact tick, on local and
 // ghost playback alike. Do not kill the paint simulation or mark it recycled.

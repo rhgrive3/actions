@@ -2,11 +2,13 @@ import {playProgressCharge} from './progress-charge-playback.mjs';
 import { readEncodedAudioResponse, EncodedAudioResponseError } from './encoded-response.mjs';
 import { mainAudioSourceId, WEAPON_AUDIO } from './weapon-recipes.mjs';
 import { PitchPreservingChargeCache, chargerOnsetRatio } from './pitch-preserving-charge.mjs';
+import { chargerClipSpec, chargerClipCached, chargerClipPreload, disposeChargerClips, chargerClipStats } from './charger-charge-clips.mjs';
 import { audioLoadScope } from './load-deadline.mjs';
 import { hasFiniteAudioBufferPCM } from './finite-pcm.mjs';
 
-// Every Charger now uses the same Splat Charger reference rise. Different charge
-// clocks stretch its ascending phrase in a Worker WITHOUT changing pitch.
+// Every Charger uses the Splat Charger reference rise. Standard catalog charge
+// clocks (20F/45F/71F/72F/92F) load pre-built, offline librubberband MP3 clips
+// at 1x pitch with zero runtime WSOLA; custom clocks fall back to off-thread WSOLA.
 // The game itself still owns when full-charge 'ready' fires.
 export function usesSplatChargerRise(id) {
   const source=mainAudioSourceId(id);
@@ -22,8 +24,8 @@ export function usesChargerRise(id) {
  *
  * The recording is deliberately NOT the prior synthesis. Use the archived
  * MP3 frames in the same-origin assets/audio directory. The original stays
- * unmodified at 1x for Splat Charger; derived phrases are pre-stretched by
- * WSOLA off-thread and also play at 1x to preserve pitch.
+ * unmodified at 1x for Splat Charger; derived phrases are pre-built offline
+ * with pitch-preserving time-stretching (librubberband) and play at 1x.
  *
  * The source reference is Splatune 2, not proof of S3 11.3.0 sound identity.
  * The user supplied and explicitly selected this audio for their game.
@@ -51,9 +53,17 @@ class ChargerLoadError extends Error {
 }
 export function chargerRecordedStatus(ctx){
   const state=ctx?slots.get(ctx):null;
-  return {ready:!!state?.buffer,loading:!!state?.promise,error:state?.error||null,stretched:state?.stretchCache?.stats()?.ready||0};
+  const clipStats=chargerClipStats(ctx);
+  return {
+    ready:!!state?.buffer,
+    loading:!!state?.promise,
+    error:state?.error||null,
+    stretched:(state?.stretchCache?.stats()?.ready||0)+clipStats.ready,
+    prebuilt:clipStats.ready,
+  };
 }
 export function disposeChargerRise(ctx){
+  disposeChargerClips(ctx);
   const state=ctx?slots.get(ctx):null;
   if(!state)return;
   // Remove the old owner before callbacks triggered by abort can re-enter.
@@ -130,16 +140,25 @@ function sourceExcerpt(ctx,state) {
   return excerpt;
 }
 
-/** Schedule bounded WSOLA once after decode; no work runs in a simulation tick. */
+/** Preload pre-built pitch-preserved Charger clip (or fall back to bounded WSOLA). */
 export async function prewarmChargerRise(audio,{weaponId='charger',chargeTime=1,
-  retry=true,workerFactory}={}) {
+  retry=true,workerFactory,fetcher}={}) {
   if(!usesChargerRise(weaponId)||!audio?.ctx)return false;
-  const ctx=audio.ctx,buffer=await chargerRiseBuffer(ctx,{retry});
-  const state=slots.get(ctx);
-  if(!buffer||state?.buffer!==buffer||ctx.state==='closed')return false;
+  const ctx=audio.ctx;
   const ratio=chargerOnsetRatio(chargeTime);
   if(ratio==null)return false;
-  if(Math.abs(ratio-1)<.005)return true; // original Splat phrase, no conversion
+  if(Math.abs(ratio-1)<.005){
+    const buffer=await chargerRiseBuffer(ctx,{retry,fetcher});
+    return !!buffer&&slots.get(ctx)?.buffer===buffer&&ctx.state!=='closed';
+  }
+  // Prefer high-quality offline-stretched MP3 clips for standard catalog clocks.
+  if(!workerFactory&&chargerClipSpec(chargeTime)){
+    const clip=await chargerClipPreload(ctx,chargeTime,{retry,fetcher});
+    if(clip&&ctx.state!=='closed')return true;
+  }
+  const buffer=await chargerRiseBuffer(ctx,{retry,fetcher});
+  const state=slots.get(ctx);
+  if(!buffer||state?.buffer!==buffer||ctx.state==='closed')return false;
   const excerpt=sourceExcerpt(ctx,state);
   if(!excerpt)return false;
   state.stretchCache||=new PitchPreservingChargeCache(ctx,{workerFactory,maxBytes:3*1024*1024});
@@ -150,7 +169,8 @@ export function playChargerRise(audio,{volume=.55,pos=null,weaponId='charger',ch
   const ctx=audio?.ctx,target=audio?.sfxIn;
   const state=ctx?slots.get(ctx):null;
   const original=state?.buffer;
-  if(!original||!target||typeof ctx.createGain!=='function'||typeof ctx.createBufferSource!=='function')return null;
+  const prebuilt=chargerClipCached(ctx,chargeTime);
+  if((!original&&!prebuilt)||!target||typeof ctx.createGain!=='function'||typeof ctx.createBufferSource!=='function')return null;
   let requested;
   try{requested=Number(volume);}catch{return null;}
   if(!Number.isFinite(requested))return null;
@@ -158,23 +178,26 @@ export function playChargerRise(audio,{volume=.55,pos=null,weaponId='charger',ch
   if(level<=0)return null;
 
   let buffer=original,offset=RECORDED_CHARGER_FIRST.startSeconds;
-  let length=Math.min(RECORDED_CHARGER_FIRST.playSeconds,original.duration-offset);
-  // All chargers derive from the SAME selected Splat Charger rise. A ready
-  // version is instant at play time. If Worker preparation is still in flight,
-  // play the original phrase at pitch 1x and prepare for the next hold.
+  let length=original?Math.min(RECORDED_CHARGER_FIRST.playSeconds,original.duration-offset):0;
+  // All chargers derive from the SAME selected Splat Charger rise. Prefer the
+  // pre-built offline-stretched MP3 clip; fall back to ready WSOLA or original 1x.
   const ratio=chargerOnsetRatio(chargeTime);
   let effectiveChargeTime=chargeTime;
   if(ratio!==null&&Math.abs(ratio-1)>=.005){
-    const excerpt=state.excerpt;
-    const ready=excerpt&&state.stretchCache?.lookup('splat-charger-phrase',excerpt,chargeTime);
-    if(ready){buffer=ready;offset=0;length=ready.duration;}
-    else{
-      // Keep the unstretched fallback at natural 1x pitch while WSOLA warms up.
-      effectiveChargeTime=length/1.215;
-      void prewarmChargerRise(audio,{weaponId,chargeTime}).catch(()=>{});
+    if(prebuilt){
+      buffer=prebuilt.buffer;offset=0;length=prebuilt.playSeconds;
+    }else{
+      const excerpt=state?.excerpt;
+      const ready=excerpt&&state.stretchCache?.lookup('splat-charger-phrase',excerpt,chargeTime);
+      if(ready){buffer=ready;offset=0;length=ready.duration;}
+      else if(original){
+        // Keep the unstretched fallback at natural 1x pitch while pre-built clip loads.
+        effectiveChargeTime=length/1.215;
+        void prewarmChargerRise(audio,{weaponId,chargeTime}).catch(()=>{});
+      }
     }
   }
-  if(!(length>.2))return null;
+  if(!buffer||!(length>.2))return null;
   if(Number.isFinite(progress))return playProgressCharge(audio,buffer,{offset,length,chargeTime:effectiveChargeTime,progress,volume:level,pos});
   const now=ctx.currentTime,source=ctx.createBufferSource(),gain=ctx.createGain();
   const validPos=pos&&[pos.x,pos.y,pos.z].every(Number.isFinite);

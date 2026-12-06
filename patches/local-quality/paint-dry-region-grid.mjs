@@ -1,5 +1,5 @@
 // Bounded, renderer-independent bookkeeping. Never changes gameplay paint.
-const MAX_AXIS=64,MAX_RECTS=256;
+const MAX_AXIS=64,MAX_RECTS=256,COARSE_RECTS=48;
 /** Pure conservative wet-region bookkeeper; one bounded grid per atlas. */
 export class PaintDryRegions {
   constructor(size, top = 1) {
@@ -141,7 +141,7 @@ export class PaintDryRegions {
         const x0=x;while(x<n&&this.expiry[y*n+x])x++;
         const x1=x,key=x0*(n+1)+x1, prev=this.previous[key];
         if(prev>=0&&this.rects[prev*4+3]===y){this.rects[prev*4+3]=y+1;continue;}
-        if(this.count>=MAX_RECTS){
+        if(this.count>=COARSE_RECTS){
           if(this._rebuildCoarse(2,n,rows)||this._rebuildCoarse(4,n,rows))return true;
           this.full=true;this.count=0;return true;
         }

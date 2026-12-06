@@ -488,7 +488,7 @@ const sameCacheValue = (a, b) => a === b || (a !== a && b !== b);
 function cellCacheSlot(paint, g, n, n2, tn, dT, face, piece) {
   // Only native source stages (many small wall charts) and only once growth
   // can no longer change ray/bead/satellite shapes; drip ticks re-use them.
-  if (!paint.level?.native || tn < 1.45 || !face.wall || !g.dripDur || piece.type === 3) return null;
+  if (tn < 1.45 || !face.wall || !g.dripDur || piece.type === 3) return null;
   if (dT >= 1) return null;
   const entryStride = g.entryStride === 8 ? 8 : 7, slot = n / entryStride;
   const byEntry = g._s3AncillaryCells || (g._s3AncillaryCells = []);
@@ -549,7 +549,7 @@ function visitAncillaryCell(paint,g,face,mask,visit,stamp,value,order,index,x,y,
 // Large charts keep the existing sparse piece walk instead of a full scan.
 function nativeAncillaryRectBlocked(paint,face,order,i0,i1,j0,j1){
   const count=(i1-i0+1)*(j1-j0+1);
-  if(!paint.level?.native||!order||!Number.isSafeInteger(count)||count<1||count>64)return false;
+  if(!order||!Number.isSafeInteger(count)||count<1||count>64)return false;
   const owners=paint._paintOwnershipOrder,dead=paint.dead;
   if(!owners||!dead)return false;
   for(let j=j0;j<=j1;j++){
