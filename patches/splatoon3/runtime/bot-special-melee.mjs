@@ -1,4 +1,4 @@
-import { captureNav, followNav, strafe, noteSighting, recentSighting } from './bot-special-movement.mjs';
+import { captureNav, followNav, strafe, noteSighting, recentSighting, registerBotSpecialReset } from './bot-special-movement.mjs';
 import { KRAKEN_MOVEMENT, reefsliderRawSpeed } from './all-specials.mjs';
 
 // INKWAVE AI heuristics in world units. These decision ranges are not retail
@@ -31,14 +31,32 @@ function rushPoint(ctx, direction, length) {
   _rushEnd.z = pos.z + direction.z * length;
   return _rushEnd;
 }
-function safeRush(ctx, direction, length) {
+const _rushCache = new WeakMap();
+registerBotSpecialReset(actor => { if (actor) _rushCache.delete(actor); });
+function safeRush(ctx, direction, length, stepSize = 0.6, halfWidth = .65) {
   if (!finiteDir(direction) || !Number.isFinite(length) || length <= 0) return false;
   const magnitude = Math.hypot(direction.x, direction.z);
   if (!Number.isFinite(magnitude) || magnitude < .5 || !ctx.actor.grounded || ctx.actor.climbing) return false;
-  // A rush cannot brake/steer around a missing deck. Probe the complete body
-  // route, including its shoulders, before committing a charge or slide.
+  const ux = direction.x / magnitude, uz = direction.z / magnitude;
+  const now = ctx.world?.time ?? ctx.world?.match?.time;
+  const ap = ctx.actor.pos;
+  let rc = _rushCache.get(ctx.actor);
+  if (rc && Number.isFinite(now) && now >= rc.t && now - rc.t < 0.08 &&
+      rc.level === ctx.world?.level && rc.physics === ctx.world?.physics &&
+      rc.len === length && rc.hw === halfWidth && rc.step === stepSize &&
+      (ap.x - rc.ax) ** 2 + (ap.z - rc.az) ** 2 <= 0.0625 && Math.abs(ap.y - rc.ay) <= 0.2 &&
+      ux * rc.ux + uz * rc.uz >= 0.985) {
+    return rc.ok;
+  }
   const end = rushPoint(ctx, direction, length / magnitude);
-  return ctx.safePath(end, Infinity, .65);
+  const ok = ctx.safePath(end, Infinity, halfWidth, stepSize);
+  if (Number.isFinite(now)) {
+    if (!rc) { rc = {}; _rushCache.set(ctx.actor, rc); }
+    rc.t = now; rc.level = ctx.world?.level; rc.physics = ctx.world?.physics;
+    rc.len = length; rc.hw = halfWidth; rc.step = stepSize;
+    rc.ax = ap.x; rc.ay = ap.y; rc.az = ap.z; rc.ux = ux; rc.uz = uz; rc.ok = ok;
+  }
+  return ok;
 }
 function facing(ctx) {
   const yaw = Number.isFinite(ctx.actor.aimYaw) ? ctx.actor.aimYaw : (Number.isFinite(ctx.actor.yaw) ? ctx.actor.yaw : 0);
@@ -75,25 +93,26 @@ function kraken(ctx) {
   if (!ctx.state) {
     if (!target || ctx.distance > 13 || Math.abs(ctx.height) > 2 || !actor.grounded) return;
     if (!aimEnemy(ctx) || !actor.specialReady?.()) return;
-    if (ctx.distance > 2.5 && (Math.abs(ctx.height) > .8 || !safeRush(ctx, facing(ctx), 12))) return;
-    if (ctx.distance <= 2.5 && ctx.brain?._nearWater?.(actor, 1.2)) return;
+    if (ctx.distance > 2.8 && (Math.abs(ctx.height) > .8 || !safeRush(ctx, facing(ctx), 12))) return;
+    if (ctx.distance <= 2.8 && ctx.brain?._nearWater?.(actor, 1.2)) return;
     activate(ctx); return;
   }
   stop(ctx);
   if (!st || st.phase === 'startup' || st.phase === 'finish' || !Number.isFinite(st.t) || st.t < 1 - EPS) return;
   if (st.phase === 'dash') { memory.krakenHoldLost = 0; return; } // The native released dash owns its heading.
-  const near = target && ctx.distance <= 2.5 && Math.abs(ctx.height) <= 2;
-  const chargeTarget = target && ctx.distance >= 3 && ctx.distance <= 13 && Math.abs(ctx.height) <= .8;
+  const near = target && ctx.distance <= 2.8 && Math.abs(ctx.height) <= 1.5;
+  const chargeMin = st.phase === 'charge' ? 2.2 : 2.8;
+  const chargeTarget = target && ctx.distance > chargeMin && ctx.distance <= 13 && Math.abs(ctx.height) <= .8;
   const enoughTime = remaining(ctx, st) > KRAKEN_MOVEMENT.chargeTime + KRAKEN_MOVEMENT.dashTime + .15;
   if (target) aimEnemy(ctx, .12);
   if (st.phase === 'charge') {
     const ready = Number.isFinite(st.chargeT) && st.chargeT + EPS >= KRAKEN_MOVEMENT.chargeTime;
-    // Recheck the complete committed corridor at release, not every charge
-    // frame. During charging the body moves only slowly; probe that local path.
-    const clear = chargeTarget && ctx.isAimed(.12) && safeRush(ctx, facing(ctx), ready ? 12 : 1.5);
+    const rushSafe = ready ? safeRush(ctx, facing(ctx), 12) : safeRush(ctx, facing(ctx), 1.5);
+    const clear = chargeTarget && ctx.isAimed(.12) && rushSafe;
     if (!ready) {
       memory.krakenHoldLost = 0;
       intent.fire = clear && enoughTime;
+      if (!intent.fire) roam(ctx, .9);
       return;
     }
     if (clear && remaining(ctx, st) > KRAKEN_MOVEMENT.dashTime + .15) {
@@ -101,12 +120,10 @@ function kraken(ctx) {
       intent.fire = false;
       return;
     }
-    // Hold briefly (0.65s) so a momentary target loss does not trigger a blind
-    // dash, then break out of the charge-hold freeze by dashing safely or roaming.
     memory.krakenHoldLost = (Number.isFinite(memory.krakenHoldLost) ? memory.krakenHoldLost : 0) + ctx.dt;
-    const rushSafe = safeRush(ctx, facing(ctx), 12);
     if (memory.krakenHoldLost < .65 && !(near && !rushSafe)) {
       intent.fire = true;
+      if (target && !ctx.moveToward(ctx.enemy.pos, .8)) strafe(ctx, ctx.enemy.pos, .8);
       return;
     }
     if (rushSafe && remaining(ctx, st) > KRAKEN_MOVEMENT.dashTime + .15) {
@@ -115,17 +132,17 @@ function kraken(ctx) {
     } else {
       intent.fire = true;
       if (target) { if (!ctx.moveToward(ctx.enemy.pos, .7)) strafe(ctx, ctx.enemy.pos, .7); }
-      else roam(ctx, .7);
+      else roam(ctx, .9);
     }
     return;
   }
   memory.krakenHoldLost = 0;
   if (near && remaining(ctx, st) > .2) {
     hop(ctx, .28);
-    if (ctx.distance > 1.8) ctx.moveToward(ctx.enemy.pos, .45);
+    if (ctx.distance > .6 && !ctx.moveToward(ctx.enemy.pos, .85)) strafe(ctx, ctx.enemy.pos, .75);
   } else if (chargeTarget && enoughTime && ctx.isAimed(.12) && safeRush(ctx, facing(ctx), 12)) {
     intent.fire = true;
-  } else if (target && ctx.distance > 2.5) {
+  } else if (target && ctx.distance > 2.8) {
     if (!ctx.moveToward(ctx.enemy.pos) && !strafe(ctx, ctx.enemy.pos)) roam(ctx);
   } else if (!target) {
     // A Kraken that sits motionless for its whole duration is the most
@@ -212,8 +229,8 @@ function stamp(ctx) {
   if (!ctx.state) {
     // Ultra Stamp is a close-range push: activate when the hammer can reach
     // the target on foot, not at throwing range (the bot then only threw).
-    if (target && ctx.distance <= 9 && Math.abs(ctx.height) <= 1.2 && actor.grounded &&
-        safeRush(ctx, facing(ctx), Math.min(ctx.distance, 4)) && aimEnemy(ctx, .2) && actor.specialReady?.()) activate(ctx);
+    if (target && ctx.distance <= 11 && Math.abs(ctx.height) <= 1.2 && actor.grounded &&
+        actor.specialReady?.() && aimEnemy(ctx, .2) && safeRush(ctx, facing(ctx), Math.min(ctx.distance, 2.5))) activate(ctx);
     return;
   }
   stop(ctx);
@@ -243,15 +260,29 @@ function stamp(ctx) {
     return;
   }
   const throwRange = ctx.distance >= 3 && ctx.distance <= 24 && Math.abs(ctx.height) <= 3;
-  // Throwing ends the special. Prefer the hammer: throw only when time is
-  // nearly up or the target cannot be reached on foot (height / blocked path).
-  const reachable = Math.abs(ctx.height) <= 1 && safeRush(ctx, facing(ctx), Math.min(ctx.distance, 6));
-  const shouldThrow = throwRange && (remaining(ctx, st) < 1.35 || (!reachable && ctx.distance > 4));
-  const aimed = shouldThrow || memory.stampAimThrow || memory.stampReleased ? aimStampThrow(ctx, st) : aimEnemy(ctx, .2);
+  const timeLow = remaining(ctx, st) < 1.35;
+  if (throwRange && !timeLow && ctx.distance > 4) {
+    if (Math.abs(ctx.height) > 1.2) {
+      memory.stampReachable = false;
+    } else if (actor.grounded && !actor.climbing) {
+      const nextProbe = memory.stampReachAt ?? -Infinity;
+      if (st.t >= nextProbe) {
+        memory.stampReachAt = st.t + .15;
+        memory.stampReachable = ctx.safePath(ctx.enemy.pos, Math.min(ctx.distance, 2.5), .45, .85);
+      }
+    }
+    memory.stampUnreachT = memory.stampReachable === false ? (memory.stampUnreachT || 0) + ctx.dt : 0;
+  } else {
+    memory.stampReachable = true;
+    memory.stampUnreachT = 0;
+  }
+  const shouldThrow = throwRange && (timeLow || (ctx.distance > 4 && (memory.stampUnreachT || 0) >= .35));
+  const aimed = shouldThrow || memory.stampAimThrow || memory.stampReleased
+    ? aimStampThrow(ctx, st)
+    : (aimEnemy(ctx, .2) || (st.stampHolding && ctx.isAimed(.6)));
   if (memory.stampAimThrow) {
     memory.stampAimHoldT = (Number.isFinite(memory.stampAimHoldT) ? memory.stampAimHoldT : 0) + ctx.dt;
     if ((aimed && throwRange) || memory.stampAimHoldT >= 1.2) {
-      // This off edge is the normal sub-release path, not a projectile call.
       intent.sub = false; memory.stampAimThrow = false; memory.stampAimHoldT = 0; memory.stampReleased = true;
       memory.stampReleasedAt = st.t;
     } else {
@@ -265,19 +296,29 @@ function stamp(ctx) {
   memory.stampAimHoldT = 0;
   if (memory.stampReleased) return;
   if (shouldThrow && aimed) {
-    intent.sub = true; memory.stampAimThrow = true; memory.stampAimHoldT = 0; return;
+    intent.sub = true; memory.stampAimThrow = true; memory.stampAimHoldT = 0;
+    if (!strafe(ctx, ctx.enemy.pos, .55)) roam(ctx, .5);
+    return;
   }
-  if (!aimed) return;
-  // The native jump swing's direct contact is only about 2.5WU ahead.
-  // Close the remaining gap instead of hopping in place for 40-damage spray.
+  if (!aimed) {
+    if (st.stampHolding && !shouldThrow) intent.fire = true;
+    if (!ctx.moveToward(ctx.enemy.pos, .8) && !strafe(ctx, ctx.enemy.pos, .8)) roam(ctx, .8);
+    return;
+  }
+  const stampSafe = !ctx.brain?._nearWater?.(actor, 1.5);
+  if (!stampSafe) {
+    intent.fire = false;
+    if (!strafe(ctx, ctx.enemy.pos, .8)) roam(ctx, .8);
+    return;
+  }
   if (ctx.distance <= 2.4 && Math.abs(ctx.height) <= 2.5) {
     intent.fire = true; hop(ctx, .6);
-  } else if (Math.abs(ctx.height) <= 1 && safeRush(ctx, facing(ctx), 2.2)) {
-    // Stamp toward the target: the stamping itself carries the bot forward.
+  } else if (ctx.moveToward(ctx.enemy.pos)) {
     intent.fire = true;
-    ctx.moveToward(ctx.enemy.pos);
-  } else if (!ctx.moveToward(ctx.enemy.pos)) {
-    intent.fire = true; strafe(ctx, ctx.enemy.pos, .8);
+  } else if (strafe(ctx, ctx.enemy.pos, .8)) {
+    intent.fire = true;
+  } else {
+    roam(ctx, .8);
   }
 }
 function reefBrakeDistance(raw) {
@@ -290,11 +331,9 @@ function reef(ctx) {
   const st = actor._s3AllSpecialState;
   const target = seen(ctx) && Math.abs(ctx.height) <= 2;
   if (!ctx.state) {
-    if (!target || ctx.distance < 6 || ctx.distance > 22 || !actor.grounded || !actor.specialReady?.()) return;
+    if (!target || ctx.distance < 4.5 || ctx.distance > 22 || !actor.grounded || !actor.specialReady?.()) return;
     if (!aimEnemy(ctx, .1)) return;
-    // The first 15F cannot be cancelled, and braking continues to advance.
-    // Reserve the minimum stopping route even against a very close target.
-    if (safeRush(ctx, facing(ctx), Math.max(8, ctx.distance - 1))) activate(ctx);
+    if (safeRush(ctx, facing(ctx), Math.max(12.5, Math.min(16, ctx.distance + 1)), 0.6, 0.85)) activate(ctx);
     return;
   }
   stop(ctx);
@@ -305,7 +344,7 @@ function reef(ctx) {
     if (finiteDir(st.direction)) ctx.aimAt(rushPoint(ctx, st.direction, 10), { height: 1.1 });
     return;
   }
-  if (st.phase !== 'dash' || !Number.isFinite(st.dashT) || st.dashT + ctx.dt + EPS < 15 / 60) return;
+  if (st.phase !== 'dash' || !Number.isFinite(st.dashT) || st.dashT + EPS < 15 / 60) return;
   if (!finiteDir(st.direction)) { intent.fire = true; return; }
   const brake = reefBrakeDistance(Number.isFinite(st.reefSpeedRaw) ? st.reefSpeedRaw : 0);
   const dx = target ? ctx.enemy.pos.x - actor.pos.x : 0;
@@ -315,14 +354,21 @@ function reef(ctx) {
   // Release was false throughout startup, so this is a real fire-down edge.
   // Stop early when the target is lost, passed, leaving the rail, or the
   // remaining braking route approaches an edge/wall. Native 15F gate applies.
-  if (!target || across > 7 || ahead <= brake + 4 || !safeRush(ctx, st.direction, brake + 2)) intent.fire = true;
+  if (!target || across > 7 || ahead <= brake + 4 || ctx.brain?._nearWater?.(actor, 2.0) || !safeRush(ctx, st.direction, brake + 3.5, 0.6)) intent.fire = true;
 }
 function splashdown(ctx) {
   if (ctx.state) { stop(ctx); return; }
   const legacy = ctx.special === 'slam';
-  if (!seen(ctx) || ctx.distance > (legacy ? 4.5 : 8) || Math.abs(ctx.height) > (legacy ? 2 : 3)) return;
+  const maxDist = legacy ? 4.5 : 7.5;
+  if (!seen(ctx) || ctx.distance > maxDist || Math.abs(ctx.height) > (legacy ? 2 : 3)) return;
   if (!ctx.actor.grounded || !ctx.actor.specialReady?.()) return;
-  // The two fists are placed in the activation camera's forward direction.
+  if (ctx.brain?._nearWater?.(ctx.actor, 1.5)) return;
+  const hp = Number.isFinite(ctx.actor.hp) ? ctx.actor.hp : 100;
+  if (!legacy && hp < 45 && ctx.distance > 4.5) return;
+  if (!legacy && typeof ctx.world?.physics?.los === 'function') {
+    const p = ctx.actor.pos, e = ctx.enemy.pos;
+    if (!ctx.world.physics.los({ x: p.x, y: p.y + 1.5, z: p.z }, { x: e.x, y: e.y + .7, z: e.z })) return;
+  }
   if (aimEnemy(ctx, .16)) activate(ctx);
 }
 export function driveMeleeSpecial(ctx) {

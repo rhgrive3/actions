@@ -578,7 +578,7 @@ export class BotBrain {
     let ti = this.pi;
     this._laT = (this._laT ?? 0) - dt;
     if (this._laT > 0 && this._laPi === this.pi && this._laPath === this.path && this._laTi < this.path.length) ti = this._laTi;
-    else {
+    else if (!a.specialActive || a.specialActive.id === 'killerWail' || (a.specialActive.id === 'zipcaster' && a.specialActive.phase === 'ready')) {
       for (let k = this.pi + 1; k < Math.min(this.path.length, this.pi + 7); k++) {
         const n = nav.nodes[this.path[k]];
         if (Math.abs(n.y - a.pos.y) > 0.4) break;

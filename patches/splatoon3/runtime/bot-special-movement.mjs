@@ -3,6 +3,7 @@
 // start an effect. Kept outside bot-special-context.mjs so the context's
 // observable shape and memory stay identical to its pinned parity baseline.
 const navigation = new WeakMap();
+const moveCache = new WeakMap();
 const _probe = { x: 0, y: 0, z: 0 };
 const _look = { x: 0, y: 0, z: 0 };
 const _lookOpts = { height: 0.7 };
@@ -57,11 +58,30 @@ export function followNav(ctx, scale = 1, { steerLook = true } = {}) {
   const length = nav && nav.ctx === ctx ? Math.hypot(nav.x, nav.z) : 0;
   if (!move?.set || !finitePoint(actor?.pos) || length < 0.1 || !Number.isFinite(scale) || !(scale > 0) || typeof ctx.safePath !== 'function') return false;
   const ux = nav.x / length, uz = nav.z / length;
-  _probe.x = actor.pos.x + ux * 1.5; _probe.y = actor.pos.y; _probe.z = actor.pos.z + uz * 1.5;
-  if (!ctx.safePath(_probe, 1.5)) {
-    _probe.x = actor.pos.x + ux * 0.75; _probe.y = actor.pos.y; _probe.z = actor.pos.z + uz * 0.75;
-    if (!ctx.safePath(_probe, 0.75)) return false;
+  const now = ctx.world?.time ?? ctx.world?.match?.time;
+  let mc = moveCache.get(actor);
+  let canFollow = false;
+  if (mc?.follow && Number.isFinite(now) && now >= mc.follow.t && now - mc.follow.t < 0.08 &&
+      mc.follow.level === ctx.world?.level && mc.follow.physics === ctx.world?.physics &&
+      (actor.pos.x - mc.follow.ax) ** 2 + (actor.pos.z - mc.follow.az) ** 2 <= 0.0625 &&
+      Math.abs(actor.pos.y - mc.follow.ay) <= 0.2 && ux * mc.follow.ux + uz * mc.follow.uz >= 0.985) {
+    canFollow = mc.follow.ok;
+  } else {
+    _probe.x = actor.pos.x + ux * 1.5; _probe.y = actor.pos.y; _probe.z = actor.pos.z + uz * 1.5;
+    canFollow = ctx.safePath(_probe, 1.5);
+    if (!canFollow) {
+      _probe.x = actor.pos.x + ux * 0.75; _probe.y = actor.pos.y; _probe.z = actor.pos.z + uz * 0.75;
+      canFollow = ctx.safePath(_probe, 0.75);
+    }
+    if (Number.isFinite(now)) {
+      if (!mc) { mc = {}; moveCache.set(actor, mc); }
+      const f = mc.follow || (mc.follow = {});
+      f.t = now; f.level = ctx.world?.level; f.physics = ctx.world?.physics;
+      f.ax = actor.pos.x; f.ay = actor.pos.y; f.az = actor.pos.z;
+      f.ux = ux; f.uz = uz; f.ok = canFollow;
+    }
   }
+  if (!canFollow) return false;
   const amount = Math.max(0, Math.min(1, scale)) * Math.min(1, length);
   move.set(ux * amount, 0, uz * amount);
   // Steer look toward navigation direction when no enemy is visible so holdLook
@@ -73,6 +93,16 @@ export function followNav(ctx, scale = 1, { steerLook = true } = {}) {
   return true;
 }
 
+/** Write a 4-unit ahead navigation target into `out` for flight specials. */
+export function navDirection(ctx, out) {
+  const { actor } = ctx || {};
+  const nav = actor ? navigation.get(actor) : null;
+  const length = nav && nav.ctx === ctx ? Math.hypot(nav.x, nav.z) : 0;
+  if (!out || !finitePoint(actor?.pos) || length < 0.1) return false;
+  out.set(actor.pos.x + nav.x / length * 4, actor.pos.y, actor.pos.z + nav.z / length * 4);
+  return true;
+}
+
 /** Sidestep when the straight approach or retreat is blocked (wall, ledge or
  * water behind the bot) instead of standing still. Deterministic side. */
 export function strafe(ctx, point = ctx?.enemy?.pos, scale = 1) {
@@ -81,18 +111,48 @@ export function strafe(ctx, point = ctx?.enemy?.pos, scale = 1) {
   const dx = point.x - actor.pos.x, dz = point.z - actor.pos.z, length = Math.hypot(dx, dz);
   if (!Number.isFinite(length) || length < 1e-5) return false;
   const preferred = memory?.strafeSide || ((finite(actor.slot, finite(actor.nid)) & 1) ? -1 : 1);
+  const ux = dx / length, uz = dz / length;
+  const now = ctx.world?.time ?? ctx.world?.match?.time;
+  let mc = moveCache.get(actor);
+  if (mc?.strafe && Number.isFinite(now) && now >= mc.strafe.t && now - mc.strafe.t < 0.08 &&
+      mc.strafe.level === ctx.world?.level && mc.strafe.physics === ctx.world?.physics &&
+      (actor.pos.x - mc.strafe.ax) ** 2 + (actor.pos.z - mc.strafe.az) ** 2 <= 0.0625 &&
+      Math.abs(actor.pos.y - mc.strafe.ay) <= 0.2 && ux * mc.strafe.ux + uz * mc.strafe.uz >= 0.985 &&
+      mc.strafe.pref === preferred) {
+    if (!mc.strafe.ok) { move.set(0, 0, 0); return false; }
+    const side = mc.strafe.side;
+    const sx = -uz * side, sz = ux * side;
+    if (memory) memory.strafeSide = side;
+    const amount = Math.max(0, Math.min(1, scale));
+    move.set(sx * amount, 0, sz * amount);
+    return true;
+  }
   for (let d = 0; d < 2; d++) {
     const dist = d === 0 ? 1.5 : 0.75;
     for (let i = 0; i < 2; i++) {
       const side = i === 0 ? preferred : -preferred;
-      const sx = -dz / length * side, sz = dx / length * side;
+      const sx = -uz * side, sz = ux * side;
       _probe.x = actor.pos.x + sx * dist; _probe.y = actor.pos.y; _probe.z = actor.pos.z + sz * dist;
       if (!ctx.safePath(_probe, dist)) continue;
       if (memory) memory.strafeSide = side;
+      if (Number.isFinite(now)) {
+        if (!mc) { mc = {}; moveCache.set(actor, mc); }
+        const st = mc.strafe || (mc.strafe = {});
+        st.t = now; st.level = ctx.world?.level; st.physics = ctx.world?.physics;
+        st.ax = actor.pos.x; st.ay = actor.pos.y; st.az = actor.pos.z;
+        st.ux = ux; st.uz = uz; st.pref = preferred; st.side = side; st.ok = true;
+      }
       const amount = Math.max(0, Math.min(1, scale));
       move.set(sx * amount, 0, sz * amount);
       return true;
     }
+  }
+  if (Number.isFinite(now)) {
+    if (!mc) { mc = {}; moveCache.set(actor, mc); }
+    const st = mc.strafe || (mc.strafe = {});
+    st.t = now; st.level = ctx.world?.level; st.physics = ctx.world?.physics;
+    st.ax = actor.pos.x; st.ay = actor.pos.y; st.az = actor.pos.z;
+    st.ux = ux; st.uz = uz; st.pref = preferred; st.side = 0; st.ok = false;
   }
   move.set(0, 0, 0);
   return false;
@@ -136,6 +196,7 @@ export function registerBotSpecialReset(fn) {
 export function resetBotSpecialMovement(actor) {
   if (!actor) return;
   navigation.delete(actor);
+  moveCache.delete(actor);
   sightings.delete(actor);
   for (const fn of resetHooks) fn(actor);
 }

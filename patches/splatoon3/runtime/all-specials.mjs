@@ -646,8 +646,11 @@ function moveActor(rt, actor, dt, state, { speed = null, squid = true, jump = tr
     const turn=STAMP_HOLD_TURN_RATE*dt;
     state.stampHeading+=Math.max(-turn,Math.min(turn,diff));
     const cap=P.runSpeed*STAMP_HOLD_FORWARD_RATE,alpha=1-Math.exp(-8*dt);
-    actor.vel.x+=(Math.sin(state.stampHeading)*cap-actor.vel.x)*alpha;
-    actor.vel.z+=(Math.cos(state.stampHeading)*cap-actor.vel.z)*alpha;
+    const fx=Math.sin(state.stampHeading),fz=Math.cos(state.stampHeading);
+    const mx=move?.x||0,mz=move?.z||0,mLen=Math.hypot(mx,mz),inv=mLen>1?1/mLen:1;
+    const side=cap*.35*((mx*fz-mz*fx)*inv);
+    actor.vel.x+=(fx*cap+fz*side-actor.vel.x)*alpha;
+    actor.vel.z+=(fz*cap-fx*side-actor.vel.z)*alpha;
   }else {
     const cap = speed * (move ? Math.min(1, Math.hypot(move.x,move.z)) : 0);
     const yaw = Math.atan2(move?.x || 0, move?.z || 0);
@@ -1259,7 +1262,7 @@ function specialPredictionRound(rt,actor,id,mode,ap,options){
 }
 function zipcasterHookPlan(rt,actor){
   const origin=new rt.api.THREE.Vector3(actor.pos.x,actor.pos.y+1.05,actor.pos.z);
-  const direction=aimDirection(rt,actor,new rt.api.THREE.Vector3());
+  const direction=inkjetLaunchDirection(actor,origin,new rt.api.THREE.Vector3());
   const contact=rt.api.G.physics?.raycast?.(origin,direction,35,rt.hit,true);
   const hit=!!contact?.hit&&finite3(contact.point);
   const point=hit?contact.point.clone():origin.clone().addScaledVector(direction,35);
@@ -1290,6 +1293,8 @@ function zipTo(rt,actor,state,target,normal) {
   // Reuse this runtime's floor/wall classification. The retail slope cutoff
   // is not exposed by the sparse hook extraction; ceilings cannot be held.
   state.zipArrivalWall=!!normal&&Math.abs(normal.y)<=.5;
+  state.zipNormal=normal?normal.clone():null;
+  state.wallCling=false;
   // BulletBombMoveParam.SpawnSpeedZSpecUp is the hook's source velocity; the
   // player pull retains its separately calibrated 19 world-unit/s movement.
   state.hookFlightDuration=state.zipStart.distanceTo(state.zipTarget)/(3.36*FPS);
@@ -1453,7 +1458,9 @@ function chumpPositionsFromTarget(rt,actor,state,target,out=null){
 }
 function deployScreen(rt,actor,state) {
   const pos=specialDeviceLaunchOrigin(actor,actor.pos.clone());
-  const direction=aimDirection(rt,actor,rt.v2).setY(0).normalize();
+  const direction=aimDirection(rt,actor,rt.v2).setY(0);
+  if(direction.lengthSq()<1e-8){const yaw=actor.aimYaw||actor.yaw||0;direction.set(Math.sin(yaw),0,Math.cos(yaw));}
+  direction.normalize();
   const object=deployObject(rt,actor,'splattercolorScreen','screen',pos,state,{...specialDeviceFlight(rt.api,actor,'splattercolorScreen',state.specialPowerAP),phase:'flight',dur:680/FPS,maxRadius:15,damage:40,width:15,height:9,yaw:Math.atan2(direction.x,direction.z),direction,moveSpeed:gearCurve(state.specialPowerAP,.04,.053,.06)*FPS,seed:nextSeed(state),scale:[15/8,2,1]});
   object.target=pos.clone().add(object.normal);
   startSpecialGauge(actor,rt.api.G,'splattercolorScreen',SPECIAL_GAUGE_FRAMES.splattercolorScreen,object);
@@ -1498,7 +1505,9 @@ function deployWave(rt,actor,state) {
   const object=deployObject(rt,actor,'waveBreaker','wave',pos,state,{...specialDeviceFlight(rt.api,actor,'waveBreaker',ap),phase:'flight',dur:390/FPS,maxRadius,maxWaveFrame:maxFrame,damage:45,hp:480,seed:nextSeed(state),nextPulse:1.5});
   object.hp=480;object.maxHp=480;object.pulse=0;object.maxWaveFrame=maxFrame;object.pulseFrames=[90/FPS,240/FPS,390/FPS];object.waves=[];
   startSpecialGauge(actor,rt.api.G,'waveBreaker',SPECIAL_GAUGE_FRAMES.waveBreaker,object);
-  object.direction=rt.v2.copy(pos).sub(actor.pos).setY(0).normalize();
+  const dir=aimDirection(rt,actor,rt.v2).setY(0);
+  if(dir.lengthSq()<1e-8){const yaw=actor.aimYaw||actor.yaw||0;dir.set(Math.sin(yaw),0,Math.cos(yaw));}
+  object.direction=dir.normalize();
   emitObject(rt,object,'device');
   endSpecial(rt,actor,'deployed');
 }
@@ -2093,8 +2102,14 @@ function activeStep(rt,actor,dt) {
     }
     if(state.phase==='zip'&&zipDt>0){
       state.zipT+=zipDt;const from=actor.pos.clone(),delta=rt.v0.copy(state.zipTarget).sub(actor.pos),distance=delta.length();
-      if(distance<.7||state.zipT>1.35){actor.pos.copy(state.zipTarget);actor.vel.set(0,0,0);state.phase='hookWait';state.hookWait=0;
-        arriveZipcasterArmor(actor,state.zipArrivalWall);}
+      if(distance<.7||state.zipT>1.35){
+        actor.pos.copy(state.zipTarget);
+        if(state.zipArrivalWall&&state.zipNormal)actor.pos.addScaledVector(state.zipNormal,.42);
+        actor.vel.set(0,0,0);actor.grounded=!state.zipArrivalWall;
+        state.wallCling=!!state.zipArrivalWall;
+        state.phase='hookWait';state.hookWait=0;
+        arriveZipcasterArmor(actor,state.zipArrivalWall);
+      }
       else {delta.multiplyScalar(Math.min(1,19*zipDt/distance));actor.pos.add(delta);actor.vel.copy(delta).multiplyScalar(1/zipDt);actor.grounded=false;}
       zipContactHits(rt,actor,state,from,actor.pos);
       if(state.phase==='hookWait')zipImpact(rt,actor,state);
@@ -2103,8 +2118,29 @@ function activeStep(rt,actor,dt) {
       if(state.zipPaintT+1e-8>=trailSpan){state.zipPaintT-=trailSpan;stampLine(rt,actor,from,actor.pos,trailPaint.trailWidth,nextSeed(state),trailPaint.trailDepthScale);}
     }else if(state.phase==='hookWait'){
       state.hookWait+=dt;actor.vel.set(0,0,0);
+      if(state.wallCling)actor.grounded=false;
       if(state.hookWait+1e-8>=12/FPS)state.phase='ready';
-    }else if(state.phase==='ready')moveActor(rt,actor,dt,state,{speed:actor.intent.squid?6:4.2,squid:true,jump:true});
+    }else if(state.phase==='ready'){
+      if(state.wallCling){
+        actor.form='kid';actor.grounded=false;
+        if(actor.intent.jump&&!state._jumpHeld){
+          state.wallCling=false;
+          actor.vel.y=rt.api.PLAYER.jumpVel;
+          if(state.zipNormal){actor.vel.x+=state.zipNormal.x*3.5;actor.vel.z+=state.zipNormal.z*3.5;}
+          actor.character?.trigger?.('jump');
+          rt.api.emit?.('actor:jump',{actor,surface:actor.groundTeam,swim:false});
+          updateZipcasterArmor(actor,{jump:true});
+          actor._integrate?.(dt,false,true);
+          state._jumpHeld=true;
+        }else if(actor.intent.squid){
+          state.wallCling=false;
+          moveActor(rt,actor,dt,state,{speed:6,squid:true,jump:true});
+        }else{
+          actor.vel.set(0,0,0);
+          state._jumpHeld=!!actor.intent?.jump;
+        }
+      }else moveActor(rt,actor,dt,state,{speed:actor.intent.squid?6:4.2,squid:true,jump:true});
+    }
     updateZipcasterArmor(actor,{squid:priorForm!=='squid'&&actor.form==='squid'});
     state.inkFuel=Math.max(0,state.inkFuel-(state.inkDrainPerSecond??((state.inkPerSecond??.1305)*100))*dt);
     // Zipcaster has its own 1.5x special ink tank. Let the equipped native
@@ -2219,7 +2255,7 @@ function activeStep(rt,actor,dt) {
       if(actor.grounded){state.startupT+=dt;const aim=aimDirection(rt,actor,rt.v0);aim.y=0;if(aim.lengthSq()>.01)state.direction.copy(aim.normalize());
         if(state.startupT+1e-8>=25/FPS)actor.invuln=Math.max(actor.invuln,1/FPS);
         if(state.startupT+1e-8>=38/FPS){
-          state.phase='dash';s.phase='dash';state.dashT=0;state.travel=0;state.reefSpeedRaw=0;
+          state.phase='dash';s.phase='dash';state.dashT=0;state.travel=0;state.reefSpeedRaw=0;state.brakeQueued=false;
           actor.character?.trigger?.('special_dash');
         }}
       return;
@@ -2229,7 +2265,8 @@ function activeStep(rt,actor,dt) {
       if(braking)state.brakeT+=dt;else state.dashT+=dt;
       // MoveCancelableFrame=15 forbids instant explosions. Cancel, wall contact
       // or 54F maximum dash all enter PreBurstFrame=38 braking/arming phase.
-      if(!braking&&state.dashT+1e-8>=15/FPS&&edges.fire){
+      if(!braking&&edges.fire)state.brakeQueued=true;
+      if(!braking&&state.dashT+1e-8>=15/FPS&&state.brakeQueued){
         state.phase='brake';s.phase='brake';state.brakeT=0;
       }
       const isBrake=state.phase==='brake';
@@ -2237,11 +2274,12 @@ function activeStep(rt,actor,dt) {
       state.reefSpeedRaw=reefsliderRawSpeed(state.reefSpeedRaw||0,isBrake,frames);
       const speed=state.reefSpeedRaw*FPS;
       actor.vel.x=state.direction.x*speed;actor.vel.z=state.direction.z*speed;
-      actor.vel.y=Math.max(-5,actor.vel.y-24*dt);
+      const wasGrounded=actor.grounded;
+      if(!wasGrounded)actor.vel.y=Math.max(-5,actor.vel.y-24*dt);
       const from=actor.pos.clone(),py=actor.pos.y;
       if(actor.contacts?.wall){state.reefSpeedRaw=0;actor.vel.x=actor.vel.z=0;}
-      actor.pos.addScaledVector(actor.vel,dt);actor.grounded=false;
-      actor._resolve?.(false,py,false);
+      actor.pos.addScaledVector(actor.vel,dt);
+      actor._resolve?.(false,py,wasGrounded);
       paintReefRut(rt,actor,state,from,actor.pos,dt);
       if(!isBrake){
         for(const victim of rt.api.G.actors||[]){
