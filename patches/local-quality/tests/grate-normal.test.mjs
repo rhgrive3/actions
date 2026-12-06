@@ -21,7 +21,8 @@ test('normal orientation adds no texture access or draw and retains native shado
   const samples = code => [...code.matchAll(/\btexture(?:2D|Grad|Lod)?\s*\(/g)].length;
   assert.equal(samples(composed), samples(withoutOrientation));
   for (const source of [composed, withoutOrientation]) {
-    assert.match(source, /mat\.alphaToCoverage = true;/);
+    assert.match(source, /mat\.alphaToCoverage = false;/);
+    assert.match(source, /mat\.alphaToCoverage = msaa;/);
     assert.match(source, /if \(solid < 0\.5\) discard;/);
     assert.match(source, /if \(texlibCoverage\(ts\.albedo\.a, fu \* tl\.y, uTexSize\) < 0\.5 && !vertical\) discard;/);
   }

@@ -6,7 +6,7 @@ import * as THREE from '../../../inkwave-public/vendor/three/build/three.module.
 import {adaptBuildSource} from '../../../scripts/inkwave-source-composition.mjs';
 import {replaceOnce} from '../adapter.mjs';
 import {sourceLoadedActorFixture} from '../../splatoon3/tests/source-loaded-actor-fixture.mjs';
-import {adoptReviewedHairDetail,restoreReviewedHairDetail} from './reviewed-hair-detail.mjs';
+import {adoptReviewedHairDetail,restoreReviewedHairDetail,adoptCurrentHairDetail,restoreCurrentHairDetail,restoreFarDetailScale} from './reviewed-hair-detail.mjs';
 
 // Frozen production composition at the integrated batch305 base, not raw upstream.
 const old=name=>fs.readFileSync(new URL('./fixtures/'+name+'-7c94a8b-before-358.mjs.txt',import.meta.url),'utf8').trimEnd();
@@ -21,10 +21,11 @@ const countedMath=()=>{const math=Object.create(Math),calls={sin:0,cos:0};for(co
 test('reviewed hair detail successor preserves the complete prior raw source and frozen arithmetic kernel',()=>{
  const raw=fs.readFileSync(new URL('../../../inkwave-public/src/game/character-hair.js',import.meta.url),'utf8');
  const blob=source=>createHash('sha1').update('blob '+Buffer.byteLength(source)+'\0').update(source).digest('hex');
- const prior=restoreReviewedHairDetail(raw);
- assert.equal(blob(raw),'8b89e9c6b4e54cab5137dbc59b0e4c75a4d20d74','reviewed fdb74165 raw source');
+ const prior=restoreCurrentHairDetail(raw);
+ assert.equal(blob(raw),'f3cb1f16d3e074fd0e6160a7b1b6313e19bb9a57','current raw source');
+ assert.equal(blob(restoreFarDetailScale(raw)),'8b89e9c6b4e54cab5137dbc59b0e4c75a4d20d74','reviewed fdb74165 raw source');
  assert.equal(blob(prior),'5bcd66cb5c1ba3385e608f173185f89c8c20dc08','complete pre-fdb74165 raw source');
- assert.equal(adoptReviewedHairDetail(prior),raw);
+ assert.equal(adoptCurrentHairDetail(prior),raw);
  const frozen=old('character-hair'),successor=adoptReviewedHairDetail(frozen);
  assert.equal(restoreReviewedHairDetail(successor),frozen,'all historical arithmetic outside the detail policy stays frozen');
  assert.notEqual(successor,frozen);
@@ -89,7 +90,7 @@ test('special held fit exits only after both constraints perform no projection',
 
 function baselineModule(rel,code){
  if(rel==='src/game/character-face.js')return old('character-face');
- if(rel==='src/game/character-hair.js')return adoptReviewedHairDetail(old('character-hair'));
+ if(rel==='src/game/character-hair.js')return adoptCurrentHairDetail(old('character-hair'));
  if(rel==='src/game/motion/retarget.js'){if(!code.includes(' applyAccessories('))code=read(rel);const start=code.indexOf(' applyAccessories('),end=code.indexOf('\n /** Correct terrain',start);return code.slice(0,start)+old('retarget')+code.slice(end);}
  if(rel==='patches/splatoon3/runtime/special-motion.mjs'){if(!code.includes('  function fit('))code=fs.readFileSync(new URL('../../splatoon3/runtime/special-motion.mjs',import.meta.url),'utf8');return replaceOnce(code,fitSource(code),old('special-fit'),'batch358 original special fit');}
  return code;

@@ -77,7 +77,12 @@ function benchmarkComposedProductionBuildParity() {
     assert.equal(lodBlob(prior),'4df1943b2d598d012eaa7fa09fe96af4900821bd','exact reviewed predecessor Lod closure');
     return prior;
   }
-  const lodCurrentSrc = fs.readFileSync(new URL('../inkwave-public/src/game/character-lod.js', import.meta.url), 'utf8');
+  // Later render ownership releases cached geometry when its source is disposed.
+  // Reverse only the authenticated cleanup hunk for the historical benchmark.
+  const lodDisposeOwner = "  if (g !== geo && typeof geo.addEventListener === 'function') {\n    const onDispose = () => {\n      if (typeof geo.removeEventListener === 'function') geo.removeEventListener('dispose', onDispose);\n      if (_farCache.get(geo) === g) {\n        _farCache.delete(geo);\n        g.dispose();\n      }\n    };\n    geo.addEventListener('dispose', onDispose);\n  }\n";
+  const lodRawSrc = fs.readFileSync(new URL('../inkwave-public/src/game/character-lod.js', import.meta.url), 'utf8');
+  const lodCurrentSrc = lodBlob(lodRawSrc)==='d03c75aba91c0969fcd4c36eb26768ca78f158d9'
+    ? replaceOnce(lodRawSrc,lodDisposeOwner,'','reviewed Lod disposal owner') : lodRawSrc;
   assert.ok(['1ecceff38aa579aa2b25f00416a9cacd4f3ff4a8','7fcf28f91da1d9813b12cf33908ce62fc4856c8a'].includes(lodBlob(lodCurrentSrc)),
     'exact reviewed predecessor or current Lod raw source');
   // Keep this historical A+ migration identity pinned to the reviewed parent.

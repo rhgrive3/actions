@@ -794,7 +794,10 @@ export class SwimWake {`
         // no ink here: paint a puddle to swim in`,
       replaceOnce,
       'CPU-10 replace turf refill array literal in bots.js',
-      'wantPitch = botApplyRefillPuddle(this, G, a, dt, family, inkFrac, wantPitch);'
+      [
+        'wantPitch = botApplyRefillPuddle(this, G, a, dt, family, inkFrac, wantPitch);',
+        'wantPitch = botApplyRefillPuddle(this, G, a, dt, family, inkFrac, wantPitch, move);',
+      ]
     );
     code = applyIdempotent(
       code,

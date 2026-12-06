@@ -72,7 +72,7 @@ export class RealS3SampleLoader {
       if(Date.now()<this.manifestRetryAt)return Promise.resolve({loaded:0,unavailable:true,results:[]});
       this.status='uninitialized';this.manifestPromise=null;this.notMapped.clear();
     }
-    const entries=[],waits=[],seen=new Set();
+    const entries=[],cached=[],waits=[],seen=new Set();
     for(const request of requests){
       const id=request?.id,event=request?.event??'fire';if(!id)continue;
       const key=id+':'+(event||'*');if(seen.has(key))continue;seen.add(key);
@@ -87,13 +87,22 @@ export class RealS3SampleLoader {
       if(this.status==='ready'&&this.clipsById){
         if(!selected.length){this.notMapped.add(key);waits.push(Promise.resolve({loaded:0,missing:true}));continue;}
         if(selected.every(c=>this.bank.authorized.loaded.has(this.bank.authorized.key(c.id,c.event,c.variant)))){
-          this.loaded.add(id);waits.push(Promise.resolve({loaded:0,cached:true}));continue;
+          // Priority START admission is a real use of the cached clips.
+          // Refresh the live and staging LRU before queued decodes evict them.
+          if(priority){
+            for(const c of selected)this.bank.authorized.touch(this.bank.authorized.key(c.id,c.event,c.variant));
+            cached.push({id,event,key});
+          }else{this.loaded.add(id);waits.push(Promise.resolve({loaded:0,cached:true}));}
+          continue;
         }
       }
       if(Date.now()<(this.retryAfter.get(key)||0)){waits.push(Promise.resolve({loaded:0,throttled:true}));continue;}
       entries.push({id,event,key});
     }
     if(entries.length){
+      // Re-check mixed batches in the actual transaction: a hit at enqueue
+      // time is not a guarantee of residency after another batch publishes.
+      entries.push(...cached);
       const work=async()=>{
         const results=new Map();
         const finish=common=>{for(const e of entries)results.set(e.key,common);return results;};
@@ -105,7 +114,10 @@ export class RealS3SampleLoader {
         for(const e of entries){
           const selected=this._select(e.id,e.event);
           if(!selected.length){this.notMapped.add(e.key);results.set(e.key,{loaded:0,missing:true});continue;}
-          const missing=selected.filter(c=>!this.bank.authorized.loaded.has(this.bank.authorized.key(c.id,c.event,c.variant)));
+          const missing=selected.filter(c=>{
+            const key=this.bank.authorized.key(c.id,c.event,c.variant);
+            return priority?!this.bank.authorized.touch(key):!this.bank.authorized.loaded.has(key);
+          });
           if(!missing.length){this.loaded.add(e.id);results.set(e.key,{loaded:0,cached:true});continue;}
           if(Date.now()<(this.retryAfter.get(e.key)||0)){results.set(e.key,{loaded:0,throttled:true});continue;}
           plans.push({...e,missing});
@@ -132,6 +144,8 @@ export class RealS3SampleLoader {
         const tracked=job.then(results=>results.get(entry.key)).finally(()=>{if(this.inFlight.get(entry.key)===tracked)this.inFlight.delete(entry.key);});
         this.inFlight.set(entry.key,tracked);waits.push(tracked);
       }
+    }else for(const entry of cached){
+      this.loaded.add(entry.id);waits.push(Promise.resolve({loaded:0,cached:true}));
     }
     const combined=Promise.all(waits).then(results=>({loaded:results.reduce((n,r)=>n+(r?.loaded||0),0),errors:results.flatMap(r=>r?.errors||[]),results}));
     this.queue=combined.catch(()=>{});return combined;

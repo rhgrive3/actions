@@ -120,11 +120,15 @@ function releases(mode, seconds) {
     f.G.time += DT;
     if (mode !== 'turf') match.rankedWorld.beforeActors(ranked, DT);
     for (const actor of match.actors) {
-      const wr = actor.weaponRunner, before = prev.get(actor) || { charging: false, charge: 0 };
+      const wr = actor.weaponRunner, before = prev.get(actor) || { charging: false, streaming: false, charge: 0 };
       actor.bot.update(DT);
       actor.update(DT);
-      if (before.charging && !wr.charging) rel.push({ charge: before.charge, pitch: actor.aimPitch, mode: actor.bot.mode });
-      prev.set(actor, { charging: !!wr.charging, charge: wr.charge || 0 });
+      // A special, interruption or knockout can clear charging without
+      // firing. Only a new weapon stream is a released spin-up.
+      if (before.charging && !wr.charging && !before.streaming && wr.streaming) {
+        rel.push({ charge: before.charge, pitch: actor.aimPitch, mode: actor.bot.mode });
+      }
+      prev.set(actor, { charging: !!wr.charging, streaming: !!wr.streaming, charge: wr.charge || 0 });
     }
     f.G.projectiles.update(DT);
     if (mode !== 'turf') {

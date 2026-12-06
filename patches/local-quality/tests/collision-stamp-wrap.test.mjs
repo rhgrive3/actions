@@ -23,7 +23,9 @@ function fixture(Level, stamp = 0xffffffff) {
 test('production point probe wraps the shared stamp before subsequent block queries', () => {
   const level = fixture(load(composed));
   assert.equal(level.pointInside({ x: 2, y: 0, z: 2 }), true);
-  assert.deepEqual(level.queryBlocks(5, 1, 7, 3, []), [1],
+  // Single-cell fast paths need no stamp; use a multi-cell query to exercise
+  // the deduplication path that consumes the wrapped generation.
+  assert.deepEqual(level.queryBlocks(1, 1, 7, 3, []), [0, 1],
     'a stale generation in another cell must not hide its collision block');
   assert.equal(level._stamp, 2);
 });
@@ -51,5 +53,5 @@ test('regression control reproduces omitted collision candidate with the former 
   const old = load(composed.replace(marker, 'const ids = this.hash[z0 * this.hw + x0], st = ++this._stamp;'));
   const level = fixture(old);
   level.pointInside({ x: 2, y: 0, z: 2 });
-  assert.deepEqual(level.queryBlocks(5, 1, 7, 3, []), [], 'negative control must reproduce the bug');
+  assert.deepEqual(level.queryBlocks(1, 1, 7, 3, []), [0], 'negative control must reproduce the omitted second cell');
 });

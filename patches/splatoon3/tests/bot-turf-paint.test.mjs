@@ -1393,3 +1393,24 @@ test('Phase 4 Layer 2 (Role 8): botRefillThresholds, own-ink hold (RC-1), no dry
   botApplyRefillPuddle(pudBrain, {}, pudActor, 1 / 60, 'blaster', 0.20, -0.1);
   assert.equal(pudActor.intent.fire, false, 'blocks 3rd puddle attempt after cap=2');
 });
+
+test('refill traverses a long progressing route, never submerges on a grate, and abandons a stalled route',()=>{
+ const path=[0,1,2],brain={mode:'refill',path,t:0,_pathRemaining:()=>remaining};
+ const actor={alive:true,grounded:true,groundTeam:1,ground:{grate:true},weapon:{id:'shooter',kind:'shooter'},intent:{fire:false,squid:true},weaponRunner:{cooldown:0}};
+ let remaining=30;
+ const move={x:1,y:0,z:0,set(x,y,z){this.x=x;this.y=y;this.z=z;}};
+ for(let i=0;i<600;i++){
+  remaining=30-i*.03;brain.t+=1/60;
+  botApplyRefillPuddle(brain,{},actor,1/60,'shooter',.08,-.1,move);
+  assert.equal(brain.mode,'refill');
+  assert.equal(brain.path,path);
+  assert.equal(actor.intent.squid,false);
+  assert.equal(move.x,1);
+ }
+ for(let i=0;i<300&&brain.mode==='refill';i++){
+  brain.t+=1/60;
+  botApplyRefillPuddle(brain,{},actor,1/60,'shooter',.08,-.1,move);
+ }
+ assert.equal(brain.mode,'paint');
+ assert.equal(brain.path,null);
+});

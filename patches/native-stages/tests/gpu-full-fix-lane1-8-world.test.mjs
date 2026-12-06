@@ -100,7 +100,7 @@ if (!vm.SourceTextModule) {
     const stats = {
       loadersCreated: 0,
       workerLimits: [],
-      disposedLoaders: 0,
+      disposedLoaders: [],
       initTextureCalls: 0,
       initializedTextures: [],
       bitmaps: 0,
@@ -141,7 +141,7 @@ if (!vm.SourceTextModule) {
       setTranscoderPath() { return this; }
       detectSupport() { return this; }
       setWorkerLimit(n) { stats.workerLimits.push(n); return this; }
-      dispose() { stats.disposedLoaders++; }
+      dispose() { stats.disposedLoaders.push(this.workerConfig.astcSupported ? "base" : "rgba"); }
       parse(bytes, onLoad, onError) {
         ktx2Parser(this, bytes, onLoad, onError, Texture);
       }
@@ -311,7 +311,7 @@ if (!vm.SourceTextModule) {
     // 1 main KTX2Loader + 1 shared RGBA KTX2Loader = 2 total (NOT 1 + 3 = 4)
     assert.equal(env.stats.loadersCreated, 2, 'shares one RGBA loader across all needsExactMipRgba textures');
     assert.deepEqual(env.stats.workerLimits, [1], 'shared RGBA loader sets workerLimit: 1');
-    assert.equal(env.stats.disposedLoaders, 1, 'shared RGBA loader disposed once after load completes');
+    assert.deepEqual(env.stats.disposedLoaders, ['rgba'], 'successful load retains the base worker and disposes RGBA once');
 
     // Abort mid-RGBA-parse still disposes the pooled RGBA loader once
     const pendingRgba = [];
@@ -338,9 +338,10 @@ if (!vm.SourceTextModule) {
     assert.ok(pendingRgba.length > 0);
     ac.abort();
     await assert.rejects(p, {name: 'AbortError'});
+    assert.deepEqual(envAbort.stats.disposedLoaders, ['base'], 'abort retires the idle base worker but preserves pending RGBA callbacks');
     for (const fn of pendingRgba) fn();
     await Promise.resolve();
-    assert.equal(envAbort.stats.disposedLoaders, 1, 'pooled RGBA loader disposed once after aborted parse settles');
+    assert.deepEqual(envAbort.stats.disposedLoaders, ['base', 'rgba'], 'each worker disposes exactly once');
   });
 
   test('Lane 8: native-gpu-budget does not mark real Three.js materials needsUpdate on ao/msaa change', () => {

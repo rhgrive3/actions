@@ -16,10 +16,21 @@ function replaceDeclaration(source,klass,key,replacement){
 }
 const plain=s=>s.replace(/^import .*;$/gm,'').replace(/^export /gm,'');
 const values=a=>Array.from(a.array);
+// Compare each scalar exactly without materializing both geometry buffers as
+// JS arrays. In particular, a mismatch must not allocate a whole-array diff.
+function sameValues(a,b,label){
+ assert.equal(a.length,b.length,label+' length');
+ for(let i=0;i<a.length;i++)if(!Object.is(a[i],b[i]))
+  assert.fail(label+' differs at scalar '+i+': '+a[i]+' !== '+b[i]);
+}
 function same(a,b,except=[]){
  assert.deepEqual(Object.keys(a.attributes),Object.keys(b.attributes));
- for(const name of Object.keys(a.attributes))if(!except.includes(name)){assert.equal(a.attributes[name].itemSize,b.attributes[name].itemSize,name);assert.deepEqual(values(a.attributes[name]),values(b.attributes[name]),name);}
- if(a.index)assert.deepEqual(values(a.index),values(b.index));else assert.equal(b.index,null);
+ for(const name of Object.keys(a.attributes))if(!except.includes(name)){
+  assert.equal(a.attributes[name].itemSize,b.attributes[name].itemSize,name);
+  sameValues(a.attributes[name].array,b.attributes[name].array,name);
+ }
+ if(a.index){assert.ok(b.index,'candidate index exists');sameValues(a.index.array,b.index.array,'index');}
+ else assert.equal(b.index,null);
  a.computeBoundingSphere();b.computeBoundingSphere();assert.deepEqual(JSON.stringify(a.boundingSphere),JSON.stringify(b.boundingSphere));
 }
 
@@ -66,15 +77,18 @@ test('sea polar mesh keeps positions/index and exact constant normals while usin
 });
 
 test('far containers preserve seeded transforms, colors, instance shader and reflection ownership',async()=>{
+ // Both sides of this historical instancing oracle precede the separate
+ // directional terrain split. Default-composed terrain is covered by
+ // world-render-bounds.test.mjs using exact oriented triangle signatures.
  const authored=[];
- const old=await geometryFixture({globals:{__authoredContainers:authored},transform(rel,s){if(rel!=='src/world/environment.js')return s;s=replaceDeclaration(s,'Environment','_buildScenery',baseline['world/environment.js']._buildScenery);return s.replace("const box = (w, h, d, hex, glow) => prep(new THREE.BoxGeometry(w, h, d), hex, glow);","const box = (w, h, d, hex, glow) => { const g = prep(new THREE.BoxGeometry(w, h, d), hex, glow); if (w === 12.2 && h === 2.6 && d === 2.45) globalThis.__authoredContainers.push(g); return g; };");}}),now=await geometryFixture();
+ const old=await geometryFixture({historicalTerrain:true,globals:{__authoredContainers:authored},transform(rel,s){if(rel!=='src/world/environment.js')return s;s=replaceDeclaration(s,'Environment','_buildScenery',baseline['world/environment.js']._buildScenery);return s.replace("const box = (w, h, d, hex, glow) => prep(new THREE.BoxGeometry(w, h, d), hex, glow);","const box = (w, h, d, hex, glow) => { const g = prep(new THREE.BoxGeometry(w, h, d), hex, glow); if (w === 12.2 && h === 2.6 && d === 2.45) globalThis.__authoredContainers.push(g); return g; };");}}),now=await geometryFixture({historicalTerrain:true});
  const owners=[old,now].map(f=>{const e=Object.create(f.Environment.prototype);e.U={uNight:{value:0}};e.root=new f.THREE.Group();e._buildScenery();return e;});
  const [a,b]=owners,mesh=b.staticScenery.children.find(m=>m.name==='FarScenery:containers');assert(mesh?.isInstancedMesh);assert.equal(mesh.count,145);assert.equal(mesh.parent,b.staticScenery);assert(mesh.frustumCulled===false || mesh.boundingSphere?.radius>0);assert.equal(mesh.material,b.staticScenery.material);
  assert.equal(authored.length,145);
  const matrix=new now.THREE.Matrix4(),point=new now.THREE.Vector3(),color=new now.THREE.Color();let maxPositionDifference=0;
  for(let i=0;i<mesh.count;i++){mesh.getMatrixAt(i,matrix);mesh.getColorAt(i,color);const expected=authored[i].attributes,actual=mesh.geometry.attributes;for(let j=0;j<actual.position.count;j++){point.fromBufferAttribute(actual.position,j).applyMatrix4(matrix);for(const [k,v] of ['x','y','z'].map((axis,k)=>[k,point[axis]])){const delta=Math.abs(v-expected.position.array[j*3+k]);maxPositionDifference=Math.max(maxPositionDifference,delta);assert(delta<0.0001);}}assert.deepEqual([color.r,color.g,color.b],Array.from(expected.color.array.subarray(0,3)));}
  console.log('FAR_CONTAINER_MAX_POSITION_DIFFERENCE '+maxPositionDifference);
- for(const name of ['terrain','city','trees']){same(a[name].geometry,b[name].geometry);if(a[name].instanceMatrix)assert.deepEqual(values(a[name].instanceMatrix),values(b[name].instanceMatrix));if(a[name].instanceColor)assert.deepEqual(values(a[name].instanceColor),values(b[name].instanceColor));}
+ for(const name of ['terrain','city','trees']){assert.ok(a[name].isMesh&&b[name].isMesh,name+' uses historical mesh representation');same(a[name].geometry,b[name].geometry);if(a[name].instanceMatrix)assert.deepEqual(values(a[name].instanceMatrix),values(b[name].instanceMatrix));if(a[name].instanceColor)assert.deepEqual(values(a[name].instanceColor),values(b[name].instanceColor));}
  // The merged backdrop loses exactly 36 corners for each original box.
  assert.equal(a.staticScenery.geometry.attributes.position.count-b.staticScenery.geometry.attributes.position.count,145*36);
  const shader={uniforms:{},vertexShader:now.THREE.ShaderLib.standard.vertexShader,fragmentShader:now.THREE.ShaderLib.standard.fragmentShader};mesh.material.onBeforeCompile(shader);assert.match(shader.vertexShader,/instanceMatrix \* hzW/);assert.match(shader.vertexShader,/#include <color_vertex>/);

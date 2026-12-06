@@ -1,3 +1,4 @@
+import {zipcasterArrivalPosition,zipcasterWallContact} from './zipcaster-arrival.mjs';
 import {nativeSpecialActionDeviceContact as readSpecialActionContact,nativeSpecialPassiveDeviceContact as readSpecialPassiveContact} from './special-action-device-contact.mjs';
 import {rainmakerDeviceIdentity} from './ranked/rainmaker-device-contact.mjs';
 import {sealNativeSpecialWorldDeviceBirth,nativeSpecialWorldDeviceContact as readSpecialWorldContact} from './special-world-device-contact.mjs';
@@ -1292,7 +1293,7 @@ function zipTo(rt,actor,state,target,normal) {
   state.zipStart=actor.pos.clone();state.zipTarget=target.clone();state.phase='hookFlight';state.zipT=0;state.hookFlightT=0;
   // Reuse this runtime's floor/wall classification. The retail slope cutoff
   // is not exposed by the sparse hook extraction; ceilings cannot be held.
-  state.zipArrivalWall=!!normal&&Math.abs(normal.y)<=.5;
+  state.zipArrivalWall=zipcasterWallContact(normal);
   state.zipNormal=normal?normal.clone():null;
   state.wallCling=false;
   // BulletBombMoveParam.SpawnSpeedZSpecUp is the hook's source velocity; the
@@ -2103,8 +2104,7 @@ function activeStep(rt,actor,dt) {
     if(state.phase==='zip'&&zipDt>0){
       state.zipT+=zipDt;const from=actor.pos.clone(),delta=rt.v0.copy(state.zipTarget).sub(actor.pos),distance=delta.length();
       if(distance<.7||state.zipT>1.35){
-        actor.pos.copy(state.zipTarget);
-        if(state.zipArrivalWall&&state.zipNormal)actor.pos.addScaledVector(state.zipNormal,.42);
+        zipcasterArrivalPosition(state.zipTarget,state.zipNormal,actor.pos);
         actor.vel.set(0,0,0);actor.grounded=!state.zipArrivalWall;
         state.wallCling=!!state.zipArrivalWall;
         state.phase='hookWait';state.hookWait=0;

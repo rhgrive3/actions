@@ -11,9 +11,24 @@ const Before=new Function('THREE','Level','TriangleWorld','assertSourceTerrainOb
 // spatial hash (native-level _buildHash). Remove exactly those ids from the
 // frozen constructor's hash; every other cell, order and identity is compared.
 const withoutObjectBoxes=x=>Object.assign(Object.create(Object.getPrototypeOf(x)),x,{hash:x.hash.map(cell=>cell.filter(id=>x.blocks[id]?.nativeObject===undefined))});
-const snap=x=>structuredClone(Object.fromEntries(['faces','blocks','hash','blockStamp','objectBlock','staticBlockCount','hx0','hz0','hw','hd','hashCell','homeSuperJumpPoints'].map(k=>[k,x[k]])));
+const snap=x=>structuredClone(Object.fromEntries(['faces','blocks','hash','blockStamp','objectBlock','staticBlockCount','hx0','hz0','hw','hd','hashCell','homeSuperJumpPoints'].map(k=>[k,k==='faces'?x.faces.map(({_uvIndex,...face})=>face):x[k]])));
+function verifyUVCache(level,reference){
+ for(let i=0;i<level.faces.length;i++){
+  const face=level.faces[i],old=reference.faces[i];
+  const idx=level._ensureFaceUVIndex(face,level.triangleWorld.triangles);
+  assert.equal(idx.verts,level.triangleWorld.triangles);
+  assert.equal(idx.len,face.triangles.length);
+  assert.deepEqual(Array.from(idx.uv),[0,0,4,4,4,0]);
+  assert.equal(idx.grid,null);
+  assert.equal(level._ensureFaceUVIndex(face,idx.verts),idx);
+  for(const x of [-2.01,-2,-1,0,1,2,2.01])for(const z of [-2.01,-2,-1,0,1,2,2.01]){
+   const point=new f.THREE.Vector3(x,0,z);
+   assert.equal(level.containsOnFace(face,point),reference.containsOnFace(old,point),`face ${i}, ${x},${z}`);
+  }
+ }
+}
 test('sliced native faces and blocks preserve independently frozen constructor ordering, identities and complete hash cells',async()=>{
- for(const count of [0,1,127,128,129,513]){const data=input(count),before=new Before(data),sync=new f.NativeLevel(data);let yields=0;const after=await f.NativeLevel.create(data,{budgetMilliseconds:0,yieldTask:async()=>{yields++}});assert.deepEqual(snap(after),snap(withoutObjectBoxes(before)));assert.deepEqual(snap(sync),snap(withoutObjectBoxes(before)));assert.ok(yields>=2);for(let i=0;i<after.faces.length;i++){assert.equal(after.blocks[i].axes[0],after.faces[i].u);assert.equal(after.blocks[i].color,after.faces[i].color);}assert.equal(data.manifest.faces.length,count);}
+ for(const count of [0,1,127,128,129,513]){const data=input(count),before=new Before(data),sync=new f.NativeLevel(data);let yields=0;const after=await f.NativeLevel.create(data,{budgetMilliseconds:0,yieldTask:async()=>{yields++}});assert.deepEqual(snap(after),snap(withoutObjectBoxes(before)));assert.deepEqual(snap(sync),snap(withoutObjectBoxes(before)));verifyUVCache(after,before);verifyUVCache(sync,before);assert.ok(yields>=2);for(let i=0;i<after.faces.length;i++){assert.equal(after.blocks[i].axes[0],after.faces[i].u);assert.equal(after.blocks[i].color,after.faces[i].color);}assert.equal(data.manifest.faces.length,count);}
 });
 test('abort and superseded native candidates never publish a partial Level or mutate authenticated input',async()=>{
  for(const mode of ['abort','supersede']){const data=input(300),controller=new AbortController();let live=true,yields=0;await assert.rejects(f.NativeLevel.create(data,{signal:controller.signal,current:()=>live,budgetMilliseconds:0,yieldTask:async()=>{yields++;if(mode==='abort')controller.abort();else live=false}}),{name:'AbortError'});assert.equal(yields,1);assert.equal(data.manifest.faces.length,300);assert.ok(data.manifest.faces.every(x=>!('atlas'in x)));}

@@ -32,8 +32,9 @@ const MAIN_ROLLER_CLAMP_REVERSE = Object.freeze([
   ["        const unclampedDistance = delta.length();\n    if (unclampedDistance > reachR) target.copy(rightOrigin).add(delta.divideScalar(unclampedDistance || 1).multiplyScalar(reachR));", "        if (delta.length() > reachR) target.copy(rightOrigin).add(delta.setLength(reachR));", 'main-clamp-left'],
   ["    const unclampedDistance = delta.length();\n    if (unclampedDistance > reachR) target.copy(rightOrigin).add(delta.divideScalar(unclampedDistance || 1).multiplyScalar(reachR));", "    if (delta.length() > reachR) target.copy(rightOrigin).add(delta.setLength(reachR));", 'main-clamp-right'],
 ]);
+const ROLLER_RUNTIME_PATH = "patches/splatoon3/runtime/roller.mjs";
 const COUNTERFACTUAL_INPUT_SHA256 = Object.freeze({
-  "patches/splatoon3/runtime/roller.mjs": "bed6bacba0be2f7d541d70fbc69718a6966fe2fab9906f0ae9f428b46339cb38",
+  [ROLLER_RUNTIME_PATH]: "bed6bacba0be2f7d541d70fbc69718a6966fe2fab9906f0ae9f428b46339cb38",
   "patches/splatoon3/runtime/roller-contact-paint.mjs": "d97b5a60bc979223678f227f21d0acd01913c31662ce454312f5cc2eb8dec3e7"
 });
 const headlessPaintRenderer = () => ({
@@ -62,6 +63,29 @@ function frozenRollerSource() {
 function exactFault(source, needle, replacement, name) {
   assert.equal(source.split(needle).length-1,1,'counterfactual anchor '+name);
   return source.replace(needle,replacement);
+}
+// #2068 (5dd0d892) adds the vertical-flick leg/pelvis pose. Recover the
+// previously sealed contact epoch by reversing these three authored hunks,
+// but keep the live vertical pose in the VM input used by fault controls.
+const VERTICAL_LEG_MOTION_SHA256 = '672f00af630a68eaabb6a6a64326138578ac66ea71998a59a34fb2a839b408a9';
+const VERTICAL_LEG_MOTION_REVERSE = Object.freeze([
+  ["import { createVerticalRollerLegScratch, sampleVerticalRollerLegPose, applyVerticalRollerLegPose } from './roller-vertical-leg-motion.mjs';\n", "", "vertical-leg-motion-import"],
+  ["    const swingInterval = state.swingInterval ?? state.interval;\n    const p = verticalRollerPose(state.elapsed, state.windup, swingInterval, state.swingShape, state.holdRoll === true), w = p.weight * (state.released && state.rolling ? 1 - this.wRoll : 1) * releaseFade;\n", "    const p = verticalRollerPose(state.elapsed, state.windup, state.swingInterval ?? state.interval, state.swingShape, state.holdRoll === true), w = p.weight * (state.released && state.rolling ? 1 - this.wRoll : 1) * releaseFade;\n", "vertical-leg-motion-interval"],
+  ["    if (this.s3RollerVerticalLegMotionEnabled !== false) {\n      const legScratch = this._s3VerticalLegScratch || (this._s3VerticalLegScratch = createVerticalRollerLegScratch());\n      const legRollFade = state.released && state.rolling ? 1 - (Number.isFinite(this.wRoll) ? this.wRoll : 0) : 1;\n      sampleVerticalRollerLegPose(state.elapsed, state.windup, swingInterval, state.swingShape, releaseFade * legRollFade, legScratch);\n      applyVerticalRollerLegPose(P, C, this, legScratch);\n    } else {\n      P[C.HIPS_P + 1] -= (.025 * p.coil + .045 * p.whip) * w;\n    }\n", "    P[C.HIPS_P + 1] -= (.025 * p.coil + .045 * p.whip) * w;\n", "vertical-leg-motion-pelvis-and-legs"],
+]);
+function beforeVerticalLegMotion(source) {
+  for (const [after, before, name] of VERTICAL_LEG_MOTION_REVERSE)
+    source = exactFault(source, after, before, name);
+  assert.equal(createHash('sha256').update(source).digest('hex'), COUNTERFACTUAL_INPUT_SHA256[ROLLER_RUNTIME_PATH],
+    'vertical leg motion inverse preserves the previously pinned roller input');
+  return source;
+}
+function verifiedRollerContactEpoch(raw) {
+  const actual = createHash('sha256').update(raw).digest('hex');
+  // Exact pre-#2068 branch builds remain valid while the PR is rebased.
+  if (actual === COUNTERFACTUAL_INPUT_SHA256[ROLLER_RUNTIME_PATH]) return raw;
+  assert.equal(actual, VERTICAL_LEG_MOTION_SHA256, 'counterfactual input '+ROLLER_RUNTIME_PATH);
+  return beforeVerticalLegMotion(raw);
 }
 // 2026-11-04: on source (native) stages the drum tests exact source triangles
 // and only moving blocks; chart rectangles and whole-object boxes were false
@@ -132,15 +156,15 @@ function counterfactualSources(read = rel => fs.readFileSync(path.join(ROOT, rel
   for (const [rel, hash] of Object.entries(COUNTERFACTUAL_INPUT_SHA256)) {
     const raw = read(rel);
     assert.equal(typeof raw, 'string', 'counterfactual input '+rel);
-    assert.equal(createHash('sha256').update(raw).digest('hex'), hash, 'counterfactual input '+rel);
-    if(rel==='patches/splatoon3/runtime/roller.mjs'){
+    if (rel !== ROLLER_RUNTIME_PATH) assert.equal(createHash('sha256').update(raw).digest('hex'), hash, 'counterfactual input '+rel);
+    if(rel===ROLLER_RUNTIME_PATH){
       // The reviewed follow-through and floor-search changes leave contact
       // admission intact. Recover the exact prior input before checking its
       // sealed history; fault controls below still execute the current source.
       const followThroughBytes=fs.readFileSync(new URL('./fixtures/roller-follow-through-20261030-reviewed-delta.json',import.meta.url));
       assert.equal(createHash('sha256').update(followThroughBytes).digest('hex'),
         '359dc78dfdf663069f20e6a2ea5d35a1d7e68661e78763737c94a82a77d2ab25');
-      const followThrough=JSON.parse(followThroughBytes);let beforeFollowThrough=beforeMainClamp(beforeNativeTriangleSupport(beforeSpawnAndTap(beforeContactNormalAndSolver(raw))));
+      const followThrough=JSON.parse(followThroughBytes);let beforeFollowThrough=beforeMainClamp(beforeNativeTriangleSupport(beforeSpawnAndTap(beforeContactNormalAndSolver(verifiedRollerContactEpoch(raw)))));
       for(const [after,before,name] of QUEUE_20261030_ROLLER_INVERSE)
         beforeFollowThrough=exactFault(beforeFollowThrough,after,before,name);
       assert.equal(createHash('sha256').update(beforeFollowThrough).digest('hex'),
@@ -214,7 +238,7 @@ function counterfactualSources(read = rel => fs.readFileSync(path.join(ROOT, rel
         'e6e06374bc3a0a2bd6dcceafbbe16b4882b8e8d8f9e6ff39f5aeda3dc12ec64d','previous reviewed #847 contact input');
     }
     let source = adaptProductionSource(rel, raw);
-    if (rel === 'patches/splatoon3/runtime/roller.mjs') {
+    if (rel === ROLLER_RUNTIME_PATH) {
       source=exactFault(source,'return !!mv && Math.hypot(mv.x, mv.z) > STICK_EPS;','return true;','roller-stick');
       source=exactFault(source,'const sup = onFlickPath || coldIdle ? null : rollerDrumSupport(a, G, scratch);','const sup = onFlickPath || coldIdle ? null : {floor:a.grounded,wall:false,supported:a.grounded};','roller-support');
     } else {
@@ -440,7 +464,16 @@ test('847 rejects missing or modified fault inputs before VM linking and keeps e
   }
   assert.throws(() => exactFault('anchor anchor', 'anchor', '', 'duplicate'), /counterfactual anchor/);
   assert.throws(() => exactFault('other', 'anchor', '', 'missing'), /counterfactual anchor/);
-  const current = inputs.get('patches/splatoon3/runtime/roller.mjs');
+  const rawRoller = inputs.get(ROLLER_RUNTIME_PATH);
+  const current = verifiedRollerContactEpoch(rawRoller);
+  if (current !== rawRoller) {
+    for (const [after, , name] of VERTICAL_LEG_MOTION_REVERSE) {
+      assert.throws(() => beforeVerticalLegMotion(rawRoller.replace(after, '')), /counterfactual anchor/, 'missing ' + name);
+      assert.throws(() => beforeVerticalLegMotion(rawRoller + after), /counterfactual anchor/, 'duplicate ' + name);
+    }
+    assert.throws(() => beforeVerticalLegMotion(rawRoller + ' '), /previously pinned roller input/);
+    assert.equal(verifiedRollerContactEpoch(current), current, 'exact predecessor is still admitted');
+  }
   for (const [after, , name] of ROLLER_CONTACT_NORMAL_AND_SOLVER_REVERSE) {
     assert.throws(() => beforeContactNormalAndSolver(current.replace(after, '')), /counterfactual anchor/, 'missing ' + name);
     assert.throws(() => beforeContactNormalAndSolver(current + after), /counterfactual anchor/, 'duplicate ' + name);
@@ -473,6 +506,9 @@ test('847 rejects missing or modified fault inputs before VM linking and keeps e
   const faults = counterfactualSources(p => inputs.get(p));
   assert.equal(faults.size, 2);
   for (const rel of inputs.keys()) assert.notEqual(faults.get(rel), adaptProductionSource(rel, inputs.get(rel)));
+  if (current !== rawRoller)
+    for (const [after, , name] of VERTICAL_LEG_MOTION_REVERSE)
+      assert.equal(faults.get(ROLLER_RUNTIME_PATH).split(after).length, 2, 'fault fixture still executes #2068 ' + name);
 });
 
 test('847 explicit current-source admission faults expose the guarded regressions', async () => {
