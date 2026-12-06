@@ -23,3 +23,17 @@ export function restoreReviewedHairDetail(source, input = bytes) {
   const { before, after, label } = reviewed(input);
   return replaceOnce(source, after, before, 'reverse ' + label);
 }
+
+// The subsequent far-tier policy pins k to 1. The only raw-source change
+// reverses exactly to fdb74165's pinned Git blob; preserve both epochs.
+const farBefore="return { lod, k, ringsPerM: 24, radial: 6, tipSteps: 2, squidTipSteps: 2";
+const farAfter="return { lod, k: 1, ringsPerM: 24, radial: 6, tipSteps: 2, squidTipSteps: 2";
+export function adoptCurrentHairDetail(source) {
+  return replaceOnce(adoptReviewedHairDetail(source),farBefore,farAfter,'current far-tier fixed detail scale');
+}
+export function restoreCurrentHairDetail(source) {
+  return restoreReviewedHairDetail(restoreFarDetailScale(source));
+}
+export function restoreFarDetailScale(source) {
+  return replaceOnce(source,farAfter,farBefore,'reverse current far-tier fixed detail scale');
+}

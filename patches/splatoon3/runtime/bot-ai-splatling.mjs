@@ -766,6 +766,9 @@ export function applySplatlingTurfPaint(brain, G, actor, dt, move, wantMove, bas
   if (wantPaintNow && safeInk >= minStartInk && (wr.cooldown || 0) <= EPS) {
     it.fire = true;
     it.squid = false;
+  } else if (wantPaintNow && safeInk < minStartInk) {
+    // Clear the caller's paint intent as well as declining a new spin.
+    it.fire = false;
   } else if (!wantPaintNow && onOwnInk && wantMove && !coolerPending) {
     // Reposition quickly via squid-swim when current sector is already painted
     it.fire = false;

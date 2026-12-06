@@ -569,3 +569,15 @@ test('Phase 4 Layer 3: monotonic edge-to-edge stream sweep, sampledMidOwn skip-b
   });
   assert.equal(layer1Out, null, 'preserveAim=true must not return aimOut');
 });
+
+
+test('idle paint rejects inherited fire intent below the spin start floor',()=>{
+ const actor=makeActor({weapon:{id:'splatling'},groundTeam:0});
+ const brain={_turfPaintLatch:true,_turfPaintValidated:true};
+ const ctx={pitchReady:true,wantPaintNow:true,cache:{multiActive:true}};
+ actor.intent.fire=true;
+ applySplatlingTurfPaint(brain,{},actor,1/60,makeMove(),true,0,0.12,ctx);
+ assert.equal(actor.intent.fire,false);
+ applySplatlingTurfPaint(brain,{},actor,1/60,makeMove(),true,0,0.50,ctx);
+ assert.equal(actor.intent.fire,true);
+});

@@ -22,7 +22,7 @@ import {replaceOnce} from '../adapter.mjs';
 import {reverseReviewedMotionEpoch,reverseReviewedCharacterWave} from './reviewed-motion-epoch.mjs';
 import {reverseReviewedRenderQueueOwner,replayReviewedRenderQueueOwner,reviewedRenderOwnerPaths,reviewedRenderHunkCount,restoreReviewedFirefightBudgetSourceController,adoptReviewedFirefightBudgetSourceController,reviewedFirefightBudgetHunkCount} from './reviewed-render-queue-owner.mjs';
 import {sourceLoadedActorFixture} from '../../splatoon3/tests/source-loaded-actor-fixture.mjs';
-import {adoptReviewedHairDetail,restoreReviewedHairDetail} from './reviewed-hair-detail.mjs';
+import {adoptCurrentHairDetail,restoreCurrentHairDetail} from './reviewed-hair-detail.mjs';
 import {adoptReviewedCharacterShape,restoreReviewedCharacterShape} from './reviewed-character-shape.mjs';
 const oracleBytes=fs.readFileSync(new URL('./fixtures/queue-historical-character-before-20261026.json',import.meta.url));
 const oracle=JSON.parse(oracleBytes);
@@ -30,7 +30,7 @@ const raw=rel=>fs.readFileSync(new URL('../../../inkwave-public/'+rel,import.met
 const baseline=(rel,source)=>{
  const frozen=oracle.modules[rel]?.source;
  if(frozen===undefined)return adaptBuildSource(rel,source);
- return rel==='src/game/character-hair.js'?adoptReviewedHairDetail(frozen):frozen;
+ return rel==='src/game/character-hair.js'?adoptCurrentHairDetail(frozen):frozen;
 };
 const candidate=(rel,source)=>adaptBuildSource(rel,source);
 // Only the frozen textual boundary uses the preceding composition. Runtime
@@ -125,7 +125,7 @@ test('historical character source retains independently pinned input and both la
  for(const[rel,entry]of Object.entries(oracle.modules)){
   assert.equal(sha(entry.source),entry.sha256,rel);const emitted=historicalOwnerCandidate(rel,raw(rel));parse(emitted,{ecmaVersion:'latest',sourceType:'module'});
   const beforeRender=reverseReviewedRenderQueueOwner(emitted,rel);
-  const next=rel==='src/game/character.js'?reverseReviewedMotionEpoch(beforeRender,'character'):rel==='src/game/character-hair.js'?restoreReviewedHairDetail(beforeRender):beforeRender;
+  const next=rel==='src/game/character.js'?reverseReviewedMotionEpoch(beforeRender,'character'):rel==='src/game/character-hair.js'?restoreCurrentHairDetail(beforeRender):beforeRender;
   if(rel==='src/game/character-outfit.js'){
    assert.equal(next,raw(rel),'current direct outfit source remains authoritative');assert.equal(adaptHistoricalCharacter20261026(rel,next),next);
   }else{
@@ -270,7 +270,7 @@ test('historical character source retains independently pinned input and both la
    };
    // Keep the independently pinned old raw identity after reversing only the
    // sealed fdb74165 detail policy, just as the full-source comparison above.
-   const source=rel==='src/game/character-hair.js'?restoreReviewedHairDetail(raw(rel)):raw(rel),blob=createHash('sha1').update('blob '+Buffer.byteLength(source)+'\0').update(source).digest('hex');
+   const source=rel==='src/game/character-hair.js'?restoreCurrentHairDetail(raw(rel)):raw(rel),blob=createHash('sha1').update('blob '+Buffer.byteLength(source)+'\0').update(source).digest('hex');
    assert.equal(blob,currentRawSha[rel],rel+' reviewed current Git blob');
    const reviewedOwners={
     'src/game/character-hair.js':['getUtoTmapping(i / N)','getPoint(t)'],
