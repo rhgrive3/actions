@@ -1,7 +1,9 @@
-// Fuse GradeShader + OutputPass into a single fullscreen pass whenever extraPass
-// (ScreenFX) is disabled. Keeps both passes in composer.passes (preserving pass
-// array identity) and mirrors Three.js OutputPass tone-mapping & color-space
-// defines dynamically for zero visual difference across all quality presets.
+// Fuse OutputPass (tone mapping + sRGB transfer) into the last active linear
+// fullscreen pass: GradeShader when extraPass (ScreenFX) is disabled, or
+// extraPass itself when ScreenFX is enabled. Keeps all passes in composer.passes
+// (preserving pass array identity) and mirrors Three.js OutputPass tone-mapping
+// & color-space defines dynamically for zero visual difference across all
+// quality presets.
 import * as THREE from 'three';
 
 const FUSED_VERTEX_SHADER = /* glsl */`
@@ -20,9 +22,7 @@ void main() {
   gl_Position = projectionMatrix * modelViewMatrix * vec4( position, 1.0 );
 }`;
 
-const OUTPUT_TAIL_GLSL = /* glsl */`
-      gl_FragColor = c;
-
+const OUTPUT_TRANSFER_GLSL = /* glsl */`
       // tone mapping
       #ifdef LINEAR_TONE_MAPPING
         gl_FragColor.rgb = LinearToneMapping( gl_FragColor.rgb );
@@ -62,13 +62,76 @@ export function buildOutputDefines(renderer) {
   return defines;
 }
 
-export function buildFusedFragmentShader(linearFragmentShader) {
+function buildFusedFragmentWithAnchor(linearFragmentShader, anchor) {
   if (typeof linearFragmentShader !== 'string') return null;
-  const anchor = 'gl_FragColor = c;';
   const at = linearFragmentShader.indexOf(anchor);
   if (at < 0 || linearFragmentShader.indexOf(anchor, at + anchor.length) !== -1) return null;
-  const body = linearFragmentShader.slice(0, at) + OUTPUT_TAIL_GLSL + linearFragmentShader.slice(at + anchor.length);
+  const tail = `${anchor}\n${OUTPUT_TRANSFER_GLSL}`;
+  const body = linearFragmentShader.slice(0, at) + tail + linearFragmentShader.slice(at + anchor.length);
   return `precision highp float;\n#include <tonemapping_pars_fragment>\n#include <colorspace_pars_fragment>\n${body}`;
+}
+
+export function buildFusedFragmentShader(linearFragmentShader) {
+  return buildFusedFragmentWithAnchor(linearFragmentShader, 'gl_FragColor = c;');
+}
+
+export function buildExtraOutputFragmentShader(linearFragmentShader) {
+  return buildFusedFragmentWithAnchor(linearFragmentShader, 'gl_FragColor = vec4(col, 1.0);');
+}
+
+function disposeExtraOutputFusion(owner) {
+  const prevPass = owner?._extraPassRef;
+  const linear = owner?._extraLinearMat;
+  const fused = owner?._extraOutputMat;
+  if (prevPass && linear) {
+    if (prevPass.material === fused) prevPass.material = linear;
+    if (prevPass._fsQuad && prevPass._fsQuad.material === fused) prevPass._fsQuad.material = linear;
+  }
+  if (fused && fused !== linear) fused.dispose?.();
+  if (owner) {
+    owner._extraPassRef = null;
+    owner._extraLinearMat = null;
+    owner._extraOutputMat = null;
+    owner._extraOutputState = null;
+  }
+}
+
+function ensureExtraOutputFusion(owner) {
+  const extra = owner?.extraPass;
+  if (owner._extraPassRef && owner._extraPassRef !== extra) {
+    disposeExtraOutputFusion(owner);
+  }
+  if (!extra || !owner?.renderer) return false;
+  if (owner._extraPassRef === extra) return !!owner._extraOutputMat;
+  const linearMat = extra.material;
+  const uniforms = extra.uniforms || linearMat?.uniforms;
+  const fusedFragment = linearMat ? buildExtraOutputFragmentShader(linearMat.fragmentShader) : null;
+  owner._extraPassRef = extra;
+  owner._extraLinearMat = linearMat || null;
+  if (!uniforms || !fusedFragment) {
+    owner._extraOutputMat = null;
+    owner._extraOutputState = null;
+    return false;
+  }
+  if (!uniforms.toneMappingExposure) {
+    uniforms.toneMappingExposure = { value: owner.renderer.toneMappingExposure ?? 1.0 };
+  }
+  const fusedMat = new THREE.RawShaderMaterial({
+    name: 'ScreenFXOutputShader',
+    uniforms,
+    defines: { ...(linearMat.defines || {}), ...buildOutputDefines(owner.renderer) },
+    vertexShader: FUSED_VERTEX_SHADER,
+    fragmentShader: fusedFragment,
+    depthTest: false,
+    depthWrite: false,
+  });
+  owner._extraOutputMat = fusedMat;
+  owner._extraOutputState = {
+    outputColorSpace: owner.renderer.outputColorSpace,
+    toneMapping: owner.renderer.toneMapping,
+    taps: linearMat.defines?.TAPS,
+  };
+  return true;
 }
 
 function syncGradeOutputFusionMethod() {
@@ -111,12 +174,47 @@ export function setupGradeOutputFusion(owner) {
 
 export function syncGradeOutputFusion(owner) {
   if (!owner?.grade || !owner?.outputPass || !owner._gradeLinearMat || !owner._gradeOutputMat) return false;
-  const fuse = !owner.extraPass?.enabled;
-  const nextMat = fuse ? owner._gradeOutputMat : owner._gradeLinearMat;
-  owner.grade.material = nextMat;
-  if (owner.grade._fsQuad) owner.grade._fsQuad.material = nextMat;
-  owner.outputPass.enabled = !fuse;
-  if (fuse && owner.renderer) {
+  const extraEnabled = !!owner.extraPass?.enabled;
+  const fuseGrade = !extraEnabled;
+  const nextGradeMat = fuseGrade ? owner._gradeOutputMat : owner._gradeLinearMat;
+  owner.grade.material = nextGradeMat;
+  if (owner.grade._fsQuad) owner.grade._fsQuad.material = nextGradeMat;
+
+  let fuseExtra = false;
+  if (extraEnabled) {
+    fuseExtra = ensureExtraOutputFusion(owner);
+    if (fuseExtra) {
+      owner.extraPass.material = owner._extraOutputMat;
+      if (owner.extraPass._fsQuad) owner.extraPass._fsQuad.material = owner._extraOutputMat;
+      if (owner.renderer) {
+        const r = owner.renderer;
+        const uniforms = owner.extraPass.uniforms || owner._extraOutputMat.uniforms;
+        if (uniforms?.toneMappingExposure) {
+          uniforms.toneMappingExposure.value = r.toneMappingExposure;
+        }
+        const linearDefines = owner._extraLinearMat?.defines;
+        const taps = linearDefines?.TAPS;
+        const st = owner._extraOutputState || (owner._extraOutputState = { outputColorSpace: null, toneMapping: null, taps: undefined });
+        if (st.outputColorSpace !== r.outputColorSpace || st.toneMapping !== r.toneMapping || st.taps !== taps) {
+          st.outputColorSpace = r.outputColorSpace;
+          st.toneMapping = r.toneMapping;
+          st.taps = taps;
+          owner._extraOutputMat.defines = { ...(linearDefines || {}), ...buildOutputDefines(r) };
+          owner._extraOutputMat.needsUpdate = true;
+        }
+      }
+    }
+  } else if (owner._extraPassRef) {
+    if (owner._extraPassRef !== owner.extraPass) {
+      disposeExtraOutputFusion(owner);
+    } else if (owner._extraLinearMat) {
+      owner._extraPassRef.material = owner._extraLinearMat;
+      if (owner._extraPassRef._fsQuad) owner._extraPassRef._fsQuad.material = owner._extraLinearMat;
+    }
+  }
+
+  owner.outputPass.enabled = !(fuseGrade || fuseExtra);
+  if (fuseGrade && owner.renderer) {
     const r = owner.renderer;
     const uniforms = owner.grade.uniforms || owner._gradeOutputMat.uniforms;
     if (uniforms?.toneMappingExposure) {
@@ -130,11 +228,12 @@ export function syncGradeOutputFusion(owner) {
       owner._gradeOutputMat.needsUpdate = true;
     }
   }
-  return fuse;
+  return fuseGrade || fuseExtra;
 }
 
 export function disposeGradeOutputFusion(owner, { gradeDisposed = false } = {}) {
   if (!owner) return;
+  disposeExtraOutputFusion(owner);
   const active = owner.grade?.material;
   const linear = owner._gradeLinearMat;
   const fused = owner._gradeOutputMat;

@@ -686,12 +686,37 @@ export function installHitchTracer(game, {
     items.sort((a, b) => b.tris - a.tris);
     const r = game.R?.renderer;
     const comp = game.R?.composer;
+    const passName = (p) => {
+      if (!p) return 'Pass';
+      if (p === game.R?.renderPass) return 'Render';
+      if (p === game.R?.gtao) return 'GTAO';
+      if (p === game.R?.bloom) return 'Bloom';
+      if (p === game.R?.grade) return p.material === game.R?._gradeOutputMat ? 'Grade+Out' : 'Grade';
+      if (p === game.R?.extraPass) return p.material === game.R?._extraOutputMat ? 'ScreenFX+Out' : 'ScreenFX';
+      if (p === game.R?.outputPass) return 'Output';
+      if (p === game.R?.fxaa) return 'FXAA';
+      return p.name || p.material?.name || p.constructor?.name || 'Pass';
+    };
     const passes = Array.isArray(comp?.passes)
-      ? comp.passes.map(p => ({ name: p?.name || p?.constructor?.name || 'Pass', on: p?.enabled !== false }))
+      ? comp.passes.map(p => ({ name: passName(p), on: p?.enabled !== false }))
       : undefined;
+    const sc = game.shadowCache;
     const pipeline = {
       ...(passes ? { passes } : {}),
-      shadow: r?.shadowMap ? { on: !!r.shadowMap.enabled, auto: !!r.shadowMap.autoUpdate, size: G.env?.sun?.shadow?.mapSize?.x || undefined } : undefined,
+      shadow: r?.shadowMap ? {
+        on: !!r.shadowMap.enabled,
+        auto: !!r.shadowMap.autoUpdate,
+        size: G.env?.sun?.shadow?.mapSize?.x || undefined,
+        ...(sc ? {
+          cache: {
+            on: !!sc.enabled,
+            dirty: !!sc.dirty,
+            rebuilds: sc.stats?.rebuilds || 0,
+            static: sc.stats?.lastStatic || 0,
+            skipped: sc.stats?.skippedActors || 0,
+          },
+        } : {}),
+      } : undefined,
       rt: comp ? {
         packed: !!(game.R?._composerUsesPackedTarget ?? game.R?._composerPacked),
         samples: comp.renderTarget2?.samples ?? 0,
