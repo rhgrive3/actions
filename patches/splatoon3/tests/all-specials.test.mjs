@@ -380,8 +380,9 @@ test('Reefslider waits for grounded 38F startup, gates cancel to15F, and deals d
  const events=eventFeed(f,'all:special');a.grounded=false;ready(a);for(let i=0;i<45;i++)a._updateSpecial(1/60);
  assert.equal(a._s3AllSpecialState.phase,'startup','airborne activation waits for the grounded startup');
  a.grounded=true;for(let i=0;i<38;i++)a._updateSpecial(1/60);assert.equal(a._s3AllSpecialState.phase,'dash');
- a.intent.fire=true;for(let i=0;i<14;i++)a._updateSpecial(1/60);assert.ok(a.specialActive,'early cancel remains locked until movement frame15');
- a.intent.fire=false;a._updateSpecial(1/60);a.intent.fire=true;a._updateSpecial(1/60);
+ a.intent.fire=true;for(let i=0;i<14;i++)a._updateSpecial(1/60);
+ assert.equal(a._s3AllSpecialState.phase,'dash','early cancel remains locked until movement frame15');
+ a.intent.fire=false;a._updateSpecial(1/60);
  assert.equal(a._s3AllSpecialState.phase,'brake','15F cancel starts 38F preburst, not instant impact');
  assert.equal(events.some(e=>e.action==='impact'),false);
  a.intent.fire=false;for(let i=0;i<38;i++)a._updateSpecial(1/60);
