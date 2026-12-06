@@ -51,8 +51,8 @@ test('slider admits one primary-button pointer and ignores unrelated moves and r
   f.pointer('pointerdown', 2, 90); f.pointer('pointermove', 2, 90); f.pointer('pointerup', 2, 90);
   assert.equal(f.writes.length, 1); assert.equal(f.writes[0][1], 0.2);
   assert.equal(f.control.el.classList.contains('is-drag'), true);
-  f.pointer('pointermove', 1, 75); assert.equal(f.writes.at(-1)[1], 0.75);
-  f.pointer('pointerup', 1, 75); assert.equal(f.track.captured, null);
+  f.pointer('pointermove', 1, 75); assert.equal(f.writes.length, 1);
+  f.pointer('pointerup', 1, 75); assert.equal(f.track.captured, null); assert.equal(f.writes.length, 2); assert.equal(f.writes.at(-1)[1], 0.75);
   f.pointer('pointermove', 1, 100); assert.equal(f.writes.length, 2);
 });
 for (const reason of ['pointercancel', 'lostpointercapture', 'blur', 'destroy']) {

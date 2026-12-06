@@ -4,7 +4,7 @@ import { PaintSystem } from '../../../src/world/paint.js';
 import { NavGraph } from '../../../src/game/nav.js';
 import { Minimap } from '../../../src/game/minimap.js';
 import { SwimWake } from '../../../src/fx/swimWake.js';
-import { loadNativeData,loadNativeTextures } from './native-load.mjs';
+import * as nativeLoad from './native-load.mjs';
 import { NativeLevel } from './native-level.mjs';
 import { NativePhysics } from './native-physics.mjs';
 import { nativeDisplay,nativeInkGeometry,nativeInkMaterial } from './native-render.mjs';
@@ -116,22 +116,28 @@ function yieldNativeWorld(signal){
 }
 
 /** Prepare detached, publish atomically through the existing worldCurrent guard. */
-export async function buildNativeWorld(game,map,current){
- game._nativeAbort?.abort();const controller=game._nativeAbort=new AbortController(),signal=controller.signal,start=performance.now();
- let display,paint,inkGeometry,inkMat,inkMesh,pendingTextures,pendingNavigation,minimap;
- let snapshot=null,published=false,committed=false;
- const safely=(fn,label)=>{try{fn();}catch(e){console.warn('[native] cleanup',label,e);}};
- const status=sourceLoadingStatus(map.name);
- // Watch the detached candidate before its first GPU allocation. The token
- // belongs to this operation; an old cancellation cannot clear a newer load.
- const pendingBuild={controller,current};
- game._nativePendingBuild=pendingBuild;
- ACTIVE_NATIVE_PENDING=pendingBuild;
- watchNativeContextLoss(G.renderer.domElement,nativeStageActive);
- try{
+export function buildNativeWorld(game,map,current){
+ game._nativeAbort?.abort();const controller=game._nativeAbort=new AbortController(),signal=controller.signal;
+ const prev=game._nativeBuildPromise;
+ let run;
+ run=(async()=>{
+  if(prev)await prev.catch(()=>{});
+  if(signal.aborted||!current())return;
+  const start=performance.now();
+  let display,paint,inkGeometry,inkMat,inkMesh,pendingTextures,pendingNavigation,minimap;
+  let snapshot=null,published=false,committed=false;
+  const safely=(fn,label)=>{try{fn();}catch(e){console.warn('[native] cleanup',label,e);}};
+  const status=sourceLoadingStatus(map.name);
+  // Watch the detached candidate before its first GPU allocation. The token
+  // belongs to this operation; an old cancellation cannot clear a newer load.
+  const pendingBuild={controller,current};
+  game._nativePendingBuild=pendingBuild;
+  ACTIVE_NATIVE_PENDING=pendingBuild;
+  watchNativeContextLoss(G.renderer.domElement,nativeStageActive);
+  try{
   // Pass the authoritative main-thread touch profile: iPadOS can advertise a Macintosh UA in WorkerNavigator.
   // Constrained stages must not clone large derived arrays through IndexedDB during activation.
-  const data=await loadNativeData(map.id,signal,{constrained:!!game.mobile?.touch});if(!current())return;
+  const data=await nativeLoad.loadNativeData(map.id,signal,{constrained:!!game.mobile?.touch});if(!current())return;
   status.update('textures');
   const level=NativeLevel.create?await NativeLevel.create(data,{signal,current}):new NativeLevel(data);
   if(signal.aborted||!current())throw new DOMException('Aborted','AbortError');
@@ -164,7 +170,7 @@ export async function buildNativeWorld(game,map,current){
   G.post?.composer?.releaseInactiveTargets?.();
   game.R?.releasePausedFrame?.();
   game.showcase?.retireHiddenStudio?.(0);
-  const textures=await loadNativeTextures(map.id,data,G.renderer,quality,signal,textureCaps);
+  const textures=await nativeLoad.loadNativeTextures(map.id,data,G.renderer,quality,signal,textureCaps);
   pendingTextures=textures;
   try{
    display=nativeDisplay.create?await nativeDisplay.create(data,textures,quality,{signal,current}):nativeDisplay(data,textures,quality);
@@ -295,10 +301,16 @@ export async function buildNativeWorld(game,map,current){
   }
   if(error.name!=='AbortError'&&current())throw error;
  }finally{
+  if(!committed)safely(()=>nativeLoad.releaseNativeTextureWorkers?.(G.renderer,false),'texture workers');
   if(game._nativePendingBuild===pendingBuild)game._nativePendingBuild=null;
   if(ACTIVE_NATIVE_PENDING===pendingBuild)ACTIVE_NATIVE_PENDING=null;
   safely(()=>status.close(),'loading status');
  }
+ })().finally(()=>{
+  if(game._nativeBuildPromise===run)game._nativeBuildPromise=null;
+ });
+ game._nativeBuildPromise=run;
+ return run;
 }
 
 export function releaseNativeWorld(game){

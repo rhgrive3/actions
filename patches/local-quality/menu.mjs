@@ -193,6 +193,10 @@ export function installMenuQuality(Menus, env=globalThis){
   if(swap)P._swap=function(...args){
     clearPreviewRoot(this.el);guardInput(this);home(this);
     const result=swap.apply(this,args),r=ensure(this);
+    const nextRoot=this._modal||this._scr?.el||this.el;
+    if(this._queueLayoutSample&&(!args[0]||!active(this)||this._queueLayoutSample.root!==nextRoot)){
+      this._queueLayoutSample.dispose();this._queueLayoutSample=null;
+    }
     if(active(this))r.arm();else stop(this,r);
     return result;
   };
@@ -242,7 +246,9 @@ export function installMenuQuality(Menus, env=globalThis){
     const result=update.call(this,dt);r.arm();return result;
   };
   P.dispose=function(...args){
-    retired.add(this);clearPreviewRoot(this.el,true);const r=records.get(this);
+    retired.add(this);clearPreviewRoot(this.el,true);
+    this._queueLayoutSample?.dispose();this._queueLayoutSample=null;
+    const r=records.get(this);
     if(r){stop(this,r);r.off?.();records.delete(this);}
     return dispose.apply(this,args);
   };

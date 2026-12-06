@@ -6,6 +6,43 @@ export function adaptReviewedHotpaths20261107(rel, code, replaceOnce) {
       '    cropBattleCanvas(this.renderer.domElement, this._w, this._h, !!this.camera?.userData.s3BattleFrame);\n    this.composer.render();',
       '    cropBattleCanvas(this.renderer.domElement, this._w, this._h, !!this.camera?.userData.s3BattleFrame);\n    const _sc = this.scene;\n    if (_sc) { _sc._iwComposerPass = true; _sc._iwComposerWorldReady = false; }\n    try { this.composer.render(); }\n    finally { if (_sc) { _sc._iwComposerPass = false; _sc._iwComposerWorldReady = false; } }',
       'composer-scoped scene matrix world dedup');
+    code = replaceOnce(code,
+      `        this.renderer.setPixelRatio(pr);
+        this.composer.setPixelRatio(pr);
+        this.composer.setSize?.(this._w, this._h);`,
+      `        this.renderer.setPixelRatio(pr);
+        if (this.composer.setPixelRatioAndSize) this.composer.setPixelRatioAndSize(pr, this._w, this._h);
+        else { this.composer.setPixelRatio(pr); this.composer.setSize?.(this._w, this._h); }`,
+      'renderer applySettings densityOnly single-pass composer resize');
+    code = replaceOnce(code,
+      `    if (shadowChanged) {
+      this.scene?.traverse((o) => { if (o.material) { const m = Array.isArray(o.material) ? o.material : [o.material]; m.forEach((mm) => (mm.needsUpdate = true)); } });
+    }`,
+      `    if (shadowChanged) {
+      this.scene?.traverse((o) => { if (o.material) { const m = Array.isArray(o.material) ? o.material : [o.material]; m.forEach((mm) => (mm.needsUpdate = true)); } });
+      if (this.scene && this.camera) this.renderer.compileAsync?.(this.scene, this.camera)?.catch?.(() => {});
+    }`,
+      'renderer applySettings shadowChanged compileAsync prewarm');
+    code = replaceOnce(code,
+      `    if (pr !== this.renderer.getPixelRatio()) {
+      this.renderer.setPixelRatio(pr);
+      this.composer.setPixelRatio(pr);
+    }
+    this._dpr = dpr;
+    this._w = w; this._h = h;
+    this.renderer.setSize(w, h);
+    this.composer.setSize(w, h);`,
+      `    const prChanged = pr !== this.renderer.getPixelRatio();
+    if (prChanged) this.renderer.setPixelRatio(pr);
+    this._dpr = dpr;
+    this._w = w; this._h = h;
+    this.renderer.setSize(w, h);
+    if (this.composer.setPixelRatioAndSize) this.composer.setPixelRatioAndSize(pr, w, h);
+    else {
+      if (prChanged) this.composer.setPixelRatio(pr);
+      this.composer.setSize(w, h);
+    }`,
+      'renderer resize single-pass composer pixelRatio and size update');
   }
   if (rel === 'src/game/physics.js') {
     code = replaceOnce(code,
