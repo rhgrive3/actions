@@ -163,7 +163,7 @@ export function installHitchTracer(game, {
   const originalFrameDescriptor = Object.getOwnPropertyDescriptor(game, '_frame');
   let active = null, last = null, previousStamp = 0, nextId = 0, disposed = false;
   let longTasks = 0, longTaskSupported = false, observer = null;
-  let gpuTimer = null, paintGpuTimer = null; const pendingEvents = [];
+  let gpuTimer = null, paintGpuTimer = null, gpuPassSampleToggle = 0; const pendingEvents = [];
   const timeline = [];
   let lastScreen = undefined, lastStage = undefined;
   let glPeak = { geo: 0, tex: 0, calls: 0, tris: 0, progs: 0, w: 0, h: 0, pr: 0 };
@@ -385,7 +385,8 @@ export function installHitchTracer(game, {
           if (!(gpuTimer?.active || paintGpuTimer?.active)) {
             const comp = name === 'render' ? game.R?.composer : null;
             const passes = Array.isArray(comp?.passes) && comp.passes.length ? comp.passes : null;
-            if (passes && timer.shouldSample(rec.id)) {
+            if (passes && (gpuPassSampleToggle & 1) === 1 && timer.shouldSample(rec.id)) {
+              gpuPassSampleToggle++;
               const r = game.R?.renderer;
               const sm = r?.shadowMap;
               for (let pi = 0; pi < passes.length; pi++) {
@@ -419,8 +420,9 @@ export function installHitchTracer(game, {
                 };
                 passCleanups.push(() => { pass.render = origPassRender; });
               }
-            } else if (!passes) {
+            } else {
               gpuStarted = timer.begin(rec.id);
+              if (gpuStarted && passes) gpuPassSampleToggle++;
             }
           }
         }
@@ -582,10 +584,11 @@ export function installHitchTracer(game, {
           captured[capField] = round((captured[capField] || 0) + result.ms);
         }
         if (rec) {
-          rec[field] = round((rec[field] || 0) + result.ms);
           if (field === 'gpuMs' && result.tag) {
             const gp = rec.gpuPasses || (rec.gpuPasses = Object.create(null));
             gp[result.tag] = round((gp[result.tag] || 0) + result.ms);
+          } else {
+            rec[field] = round((rec[field] || 0) + result.ms);
           }
           rec.cause = classify(rec);
         }
@@ -801,6 +804,8 @@ export function installHitchTracer(game, {
       rt: comp ? {
         packed: !!(game.R?._composerUsesPackedTarget ?? game.R?._composerPacked),
         samples: comp.renderTarget2?.samples ?? 0,
+        srgb8: !!game.R?._composerPostTargetSrgb8,
+        rt1Type: comp.renderTarget1?.texture?.type ?? null,
         rt1Depth: !!comp.renderTarget1?.depthBuffer,
       } : undefined,
       ...(r?.domElement ? {

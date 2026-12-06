@@ -1023,3 +1023,48 @@ test('grade-output-fusion: fuses Grade+ScreenFX+Out into 1 pass on single-tap fr
   assert.equal(extraPass.material, extraLinearMat);
   assert.equal(gradePass.enabled, true);
 });
+
+test('grade-output-fusion: real ScreenFX stays fused across multi-tap/refraction and switches renderTarget1 to RGBA8 on touch without bloom', async () => {
+  const { setupGradeOutputFusion, syncGradeOutputFusion } =
+    await loadModuleWithThree('patches/local-quality/grade-output-fusion.mjs');
+
+  const screenFxSrc = fs.readFileSync(path.join(UPSTREAM, 'src/fx/screenfx.js'), 'utf8');
+  const fragMatch = screenFxSrc.match(/const FRAG = \/\* glsl \*\/`([\s\S]*?)`;/);
+  assert.ok(fragMatch);
+
+  const gradeUniforms = {
+    tDiffuse: { value: null }, uSat: { value: 1.1 }, uVib: { value: 0.12 }, uContrast: { value: 1.09 },
+    uShadowTint: { value: new THREE.Vector3(0.92, 0.97, 1.1) }, uHighTint: { value: new THREE.Vector3(1.035, 1.0, 0.955) },
+    uLift: { value: 0.0 }, uExposure: { value: 0.9 }, uVignette: { value: 0.2 }, uHurt: { value: 0.0 }, uFlash: { value: 0.0 }, uAspect: { value: 1.6 },
+  };
+  const gradeLinearMat = { uniforms: gradeUniforms, fragmentShader: 'uniform sampler2D tDiffuse; varying vec2 vUv; void main() { vec4 c = texture2D(tDiffuse, vUv); gl_FragColor = c; }', dispose() {} };
+  const gradePass = { uniforms: gradeUniforms, material: gradeLinearMat, _fsQuad: { material: gradeLinearMat }, enabled: true };
+  const extraUniforms = { tDiffuse: { value: null }, uSpeed: { value: 0.8 }, uBlast: { value: 0.9 }, uChroma: { value: 0.5 }, uLensOn: { value: 1 }, uFlood: { value: new THREE.Vector4(0, 0, 1, 0.7) } };
+  const extraLinearMat = { uniforms: extraUniforms, fragmentShader: fragMatch[1], dispose() {} };
+  const extraPass = { uniforms: extraUniforms, material: extraLinearMat, _fsQuad: { material: extraLinearMat }, enabled: true };
+  const outputPass = { enabled: true };
+  const rt1 = { depthBuffer: false, texture: { format: THREE.RGBAFormat, type: THREE.HalfFloatType }, dispose() {} };
+  const rt2 = { depthBuffer: true, texture: { format: THREE.RGBAFormat, type: THREE.HalfFloatType }, dispose() {} };
+  const owner = {
+    renderer: { toneMapping: THREE.NeutralToneMapping, outputColorSpace: THREE.SRGBColorSpace, toneMappingExposure: 1.0 },
+    mobile: { touch: true },
+    bloom: { enabled: false },
+    gtao: null,
+    fxaa: { enabled: true },
+    composer: { renderTarget1: rt1, renderTarget2: rt2 },
+    grade: gradePass, outputPass, extraPass,
+  };
+  assert.equal(setupGradeOutputFusion(owner), true);
+  assert.equal(owner._extraGradeCoversAll, true, 'real ScreenFX shader covers all multi-tap and refraction sites');
+  assert.equal(gradePass.enabled, false, 'Grade pass stays disabled even during active uSpeed/uBlast/uChroma/uLensOn/uFlood');
+  assert.equal(extraPass.material, owner._extraGradeOutputMat);
+  assert.equal(rt1.texture.type, THREE.UnsignedByteType, 'renderTarget1 switches to 32-bit RGBA8 for FXAA input');
+  assert.equal(rt2.texture.type, THREE.HalfFloatType, 'scene HDR renderTarget2 stays HalfFloatType');
+  assert.equal(owner._composerPostTargetSrgb8, true);
+
+  // Enabling bloom restores HalfFloatType on renderTarget1
+  owner.bloom.enabled = true;
+  syncGradeOutputFusion(owner);
+  assert.equal(rt1.texture.type, THREE.HalfFloatType, 'enabling bloom restores HalfFloatType on renderTarget1');
+  assert.equal(owner._composerPostTargetSrgb8, false);
+});

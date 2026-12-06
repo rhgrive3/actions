@@ -167,7 +167,7 @@ test('hitch tracer snapshot includes accurate scene triangle, shadow, skinned, a
 test('hitch tracer records per-pass GPU breakdown (shadow, scene, post passes, paint) in snapshot and compact report', () => {
   let t = 0, qSeq = 0;
   const queryNanos = new Map();
-  const timings = [0, 3_200_000, 11_500_000, 2_100_000, 1_400_000]; // pre-shadow scene, shadow, post-shadow scene, Grade+Out, FXAA (ns)
+  const timings = [18_200_000, 0, 3_200_000, 11_500_000, 2_100_000, 1_400_000]; // frame1 outer total, frame2 pre-shadow scene, shadow, post-shadow scene, Grade+Out, FXAA (ns)
   let ti = 0;
   const ext = { TIME_ELAPSED_EXT: 0x88bf, GPU_DISJOINT_EXT: 0x8fbb };
   const gl = {
@@ -196,7 +196,10 @@ test('hitch tracer records per-pass GPU breakdown (shadow, scene, post passes, p
   const tracer = installHitchTracer(game, { env: { __G: {} }, now: () => ++t, gpuEvery: 1 });
   game._frame(1 / 60);
   tracer.record(t, 6, { frameRateHz: 60, phase: 'battle', scale: 1 });
+  game._frame(1 / 60);
+  tracer.record(t, 6, { frameRateHz: 60, phase: 'battle', scale: 1 });
   const snap = tracer.snapshot();
+  assert.equal(snap.gpuP95Ms, 18.2);
   assert.equal(snap.gpuPasses.shadow.mean, 3.2);
   assert.equal(snap.gpuPasses.scene.mean, 11.5);
   assert.equal(snap.gpuPasses['Grade+Out'].mean, 2.1);
