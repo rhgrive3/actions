@@ -404,6 +404,30 @@ export function adaptTouchMenuContextStability(rel, code, replaceOnce) {
       '  }';
 
     const newRecovery =
+      '  _clearContextRestoreWatch() {\n' +
+      '    if (this._contextRestoreFallbackTimer != null) {\n' +
+      '      clearTimeout(this._contextRestoreFallbackTimer);\n' +
+      '      this._contextRestoreFallbackTimer = null;\n' +
+      '    }\n' +
+      "    if (typeof document !== 'undefined' && this._onContextRestoreVisibility) {\n" +
+      "      document.removeEventListener?.('visibilitychange', this._onContextRestoreVisibility);\n" +
+      '      this._onContextRestoreVisibility = null;\n' +
+      '    }\n' +
+      '  }\n' +
+      '\n' +
+      '  _armContextRestoreFallback() {\n' +
+      '    if (!this._contextLost || this._contextLostInMatch) return;\n' +
+      "    if (typeof document !== 'undefined' && document.hidden) return;\n" +
+      '    if (this._contextRestoreFallbackTimer != null) clearTimeout(this._contextRestoreFallbackTimer);\n' +
+      "    if (typeof setTimeout === 'function') {\n" +
+      '      this._contextRestoreFallbackTimer = setTimeout(() => {\n' +
+      '        this._contextRestoreFallbackTimer = null;\n' +
+      "        if (typeof document !== 'undefined' && document.hidden) return;\n" +
+      '        if (this._contextLost && !this._contextLostInMatch) this._showContextRecovery();\n' +
+      '      }, 4000);\n' +
+      '    }\n' +
+      '  }\n' +
+      '\n' +
       '  _onContextLost(event) {\n' +
       '    event?.preventDefault?.(); // allow restoration notification on supporting browsers\n' +
       '    if (this._contextLost) return;\n' +
@@ -424,20 +448,31 @@ export function adaptTouchMenuContextStability(rel, code, replaceOnce) {
       '    }\n' +
       '    // Outside a live match (menu, loadout, locker, settings, or attract),\n' +
       '    // allow browser context restoration instead of forcing a reload modal.\n' +
-      '    if (this._contextRestoreFallbackTimer != null) clearTimeout(this._contextRestoreFallbackTimer);\n' +
-      "    if (typeof setTimeout === 'function') {\n" +
-      '      this._contextRestoreFallbackTimer = setTimeout(() => {\n' +
-      '        this._contextRestoreFallbackTimer = null;\n' +
-      '        if (this._contextLost && !this._contextLostInMatch) this._showContextRecovery();\n' +
-      '      }, 4000);\n' +
+      '    this._clearContextRestoreWatch();\n' +
+      "    if (typeof document !== 'undefined') {\n" +
+      '      this._onContextRestoreVisibility = () => {\n' +
+      '        if (!this._contextLost || this._contextLostInMatch) {\n' +
+      '          this._clearContextRestoreWatch();\n' +
+      '          return;\n' +
+      '        }\n' +
+      '        if (document.hidden) {\n' +
+      '          if (this._contextRestoreFallbackTimer != null) {\n' +
+      '            clearTimeout(this._contextRestoreFallbackTimer);\n' +
+      '            this._contextRestoreFallbackTimer = null;\n' +
+      '          }\n' +
+      '        } else {\n' +
+      '          this._armContextRestoreFallback();\n' +
+      '        }\n' +
+      '      };\n' +
+      "      document.addEventListener?.('visibilitychange', this._onContextRestoreVisibility);\n" +
+      '    }\n' +
+      "    if (typeof document === 'undefined' || !document.hidden) {\n" +
+      '      this._armContextRestoreFallback();\n' +
       '    }\n' +
       '  }\n' +
       '\n' +
       '  _onContextRestored() {\n' +
-      '    if (this._contextRestoreFallbackTimer != null) {\n' +
-      '      clearTimeout(this._contextRestoreFallbackTimer);\n' +
-      '      this._contextRestoreFallbackTimer = null;\n' +
-      '    }\n' +
+      '    this._clearContextRestoreWatch();\n' +
       '    if (this._contextLostInMatch) {\n' +
       '      // Deliberately do not call _buildComposer() and resume: the ink render\n' +
       "      // target's *contents* are gone. A clean reload rebuilds CPU and GPU from\n" +
@@ -475,7 +510,8 @@ export function adaptTouchMenuContextStability(rel, code, replaceOnce) {
       '        if (lob.scene && lobbyEnv) lob.scene.environment = lobbyEnv;\n' +
       '      }\n' +
       "    } catch (error) { console.warn('[inkwave] lobby env rebake on context restore', error); }\n" +
-      '    try { if (G.match?.attract) G.paint?.clear?.(); } catch {}\n' +
+      '    try { G.paint?._resetPaintRenderError?.(); } catch {}\n' +
+      '    try { if (G.paint && (!G.match || G.match.attract)) G.paint.clear?.(); } catch {}\n' +
       '  }';
 
     code = replaceOnce(
@@ -483,6 +519,15 @@ export function adaptTouchMenuContextStability(rel, code, replaceOnce) {
       oldRecovery,
       newRecovery,
       'touch-menu-stability: allow non-battle WebGL context restoration'
+    );
+    code = replaceOnce(
+      code,
+      '  _showContextRecovery() {\n' +
+      "    if (this._contextRecoveryOverlay || typeof document === 'undefined') return;",
+      '  _showContextRecovery() {\n' +
+      '    this._clearContextRestoreWatch?.();\n' +
+      "    if (this._contextRecoveryOverlay || typeof document === 'undefined') return;",
+      'touch-menu-stability: clear context restore watch when showing recovery modal'
     );
   }
 

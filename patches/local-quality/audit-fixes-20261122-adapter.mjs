@@ -459,6 +459,21 @@ export function adaptAuditFixes20261122(rel, code, replaceOnce) {
     );
     code = replaceOnce(
       code,
+      `      for (let i = 0; i < strips; i++) {
+        rt.scissor.set(0, i * h, CLOUD_W, Math.min(h, CLOUD_H - i * h));
+        r.setRenderTarget(rt);
+        r.render(this._cloudScene, this._cloudCam);
+      }`,
+      `      for (let i = 0; i < strips; i++) {
+        rt.scissor.set(0, i * h, CLOUD_W, Math.min(h, CLOUD_H - i * h));
+        r.setRenderTarget(rt);
+        r.render(this._cloudScene, this._cloudCam);
+        if (typeof G !== 'undefined' && G?.mobile?.touch) r.getContext?.()?.flush?.();
+      }`,
+      'environment _bakeClouds flush GL command buffer per strip on touch mobile',
+    );
+    code = replaceOnce(
+      code,
       `  dispose() {
     this.sun.shadow?.dispose();
     this.scene.remove(this.root, this.sun, this.sun.target, this.hemi);`,

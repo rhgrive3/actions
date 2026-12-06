@@ -158,18 +158,19 @@ function mappedMaterial(source, s) {
 
 function watchTree(node, s) {
   if (!node || s.nodes.has(node) || s.disposed) return;
-  const info = { descriptor: null, source: null };
+  const info = { descriptor: null, source: null, faded: null };
   s.nodes.set(node, info);
   if (node.isMesh && node.material) {
     const descriptor = Object.getOwnPropertyDescriptor(node, 'material');
     if (!descriptor || (descriptor.configurable && 'value' in descriptor)) {
       info.descriptor = descriptor;
       info.source = originalMaterial(node.material, s);
-      let material = mappedMaterial(info.source, s);
+      info.faded = mappedMaterial(info.source, s);
       Object.defineProperty(node, 'material', { configurable: true, enumerable: descriptor?.enumerable ?? true,
-        get() { return material; }, set(value) {
-          if (value === material) return;
-          info.source = originalMaterial(value, s); material = mappedMaterial(info.source, s);
+        get() { return (s.forceFaded || s.opacity < 0.999) ? info.faded : info.source; },
+        set(value) {
+          if (value === info.faded || value === info.source) return;
+          info.source = originalMaterial(value, s); info.faded = mappedMaterial(info.source, s);
         } });
       info.wrapped = true;
     }
@@ -196,6 +197,7 @@ function prepare(character, THREE) {
   if (s || !character?.isLocal || !character.root) return s;
   s = { character, opacity: 1, overlap: 0, omitNormal: false, camera: null, rig: null, actor: null,
     frameOpacity: 1, frameDt: 0, drawOpacity: { value: 1 }, disposed: false,
+    forceFaded: false, fadedWarmed: false,
     nodes: new Map(), variants: new Map(), originals: new Map(), disposers: new Map(), arrays: new WeakMap(),
     head: new THREE.Vector3(), torso: new THREE.Vector3(), view: new THREE.Vector3(), guide: new THREE.Vector3(),
     forward: new THREE.Vector3(), scale: new THREE.Vector3() };
@@ -207,7 +209,7 @@ function prepare(character, THREE) {
 
 function dispose(s) {
   if (!s || s.disposed) return;
-  clear(s); s.disposed = true;
+  clear(s); s.forceFaded = false; s.disposed = true;
   unwatchTree(s.character.root, s);
   for (const [source, clone] of s.variants) {
     source.removeEventListener('dispose', s.disposers.get(source)); clone.dispose();
@@ -321,7 +323,7 @@ export function installSelfOcclusion({ THREE, Character, CameraRig, PlayerContro
   const C = Character.prototype, R = CameraRig.prototype;
   if (Object.hasOwn(C, INSTALLED)) return;
   Object.defineProperty(C, INSTALLED, { value: true });
-  let current = null;
+  let current = null, _fadedWarmRT = null;
   const currentState = () => current;
   const refresh = (s, guide, weaponGuide = false, guideCamera = s.camera, secondaryGuide = null, cameraCenter = true) => {
     s.overlap = viewOverlap(s, s.camera, SELF_OCCLUSION_CALIBRATION, guide, G, weaponGuide, guideCamera, secondaryGuide, cameraCenter);
@@ -333,7 +335,39 @@ export function installSelfOcclusion({ THREE, Character, CameraRig, PlayerContro
       : SELF_OCCLUSION_CALIBRATION.normalOmitOpacity);
   };
   const warm = C.warmAll, update = C.update, visible = C.setVisible, destroy = C.dispose;
-  C.warmAll = function (...args) { prepare(this, THREE); return warm.apply(this, args); };
+  C.warmAll = function (...args) {
+    prepare(this, THREE);
+    const res = warm.apply(this, args);
+    const warmFaded = (v) => {
+      if (v === false) return;
+      const s = prepare(this, THREE);
+      if (!s || s.disposed || this.disposed || s.fadedWarmed || !this.root) return;
+      const renderer = args[0] ?? G?.renderer, camera = args[1] ?? G?.camera, target = args[2] ?? G?.scene;
+      if (!renderer || !camera || !target || typeof renderer.compileAsync !== 'function') return;
+      s.fadedWarmed = true;
+      const vis = [];
+      let rt0, warmRT = null, p;
+      try {
+        this.root.traverse?.((o) => { vis.push(o, o.visible); o.visible = true; });
+        s.forceFaded = true;
+        rt0 = renderer.getRenderTarget?.();
+        warmRT = G?.post?.composer?.readBuffer ||
+          (THREE?.WebGLRenderTarget ? (_fadedWarmRT || (_fadedWarmRT = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType }))) : null);
+        if (warmRT) renderer.setRenderTarget?.(warmRT);
+        p = renderer.compileAsync(this.root, camera, target);
+      } finally {
+        for (let i = 0; i < vis.length; i += 2) vis[i].visible = vis[i + 1];
+        if (warmRT) renderer.setRenderTarget?.(rt0);
+        s.forceFaded = false;
+      }
+      return p;
+    };
+    if (res && typeof res.then === 'function') {
+      return res.then(async (v) => { await warmFaded(v); return v; });
+    }
+    warmFaded(res);
+    return res;
+  };
   Object.defineProperty(C.warmAll, Symbol.for('inkwave.characterWarmParent'), { value: warm });
   C.update = function (dt, input) { if (this.isLocal) prepare(this, THREE); return update.call(this, dt, input); };
   C.setVisible = function (value) { if (!value) clear(STATE.get(this)); return visible.call(this, value); };

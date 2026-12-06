@@ -1575,7 +1575,9 @@ function clusterTopology(src, cell, sigs) {
       }
       for (const s of this.static) s.o.castShadow = false;
       const r = this.renderer, clear = r.clear;
-      r.clear = rebuilt ? () => { this._rebindTo(sh.map); } : () => { this._blitDepth(this.cache, sh.map, w, hh); this._rebindTo(sh.map); };
+      r.clear = rebuilt
+        ? () => { if (!this._rebindTo(sh.map)) clear.call(r, true, true, false); }
+        : () => { if (!this._blitDepth(this.cache, sh.map, w, hh) || !this._rebindTo(sh.map)) clear.call(r, true, true, false); };
       try { orig.call(sm, lights, scene, camera); this._hasDynInMap = true; }
       finally { r.clear = clear; for (const s of this.static) s.o.castShadow = true; }`,
       'omit reverse blit on rebuild frame and skip blit when no visible dynamic casters');
@@ -1592,6 +1594,73 @@ function clusterTopology(src, cell, sigs) {
       '      const _handWep = a.character?.bones?.handR?.children?.find?.((c) => !c.isBone) || null;\n' +
       '      if (!list.length || list._root !== root || list._lodTier !== _tier || list._headLen !== _headLen || list._headActive !== _headActive || list._handWep !== _handWep) { list.length = 0; list._root = root; list._lodTier = _tier; list._headLen = _headLen; list._headActive = _headActive; list._handWep = _handWep; root.traverse((o) => { if ((o.isMesh || o.isInstancedMesh) && o.castShadow) list.push(o); }); }',
       'invalidate actor shadow mesh cache on LOD, headgear, and weapon changes');
+    code = replaceOnce(code,
+      `  _blitDepth(fromRT, toRT, w, h) {
+    const gl = this.renderer.getContext();
+    const a = this._fbo(fromRT), b = this._fbo(toRT);
+    if (!a || !b) return false;
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, a);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, b);
+    gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.DEPTH_BUFFER_BIT, gl.NEAREST);
+    return true;
+  }
+  _rebind() {
+    // hand the GL binding back to exactly what three.js believes is bound
+    const gl = this.renderer.getContext();
+    const cur = this.renderer.getRenderTarget();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, cur ? this._fbo(cur) || null : null);
+  }`,
+      `  _blitDepth(fromRT, toRT, w, h) {
+    const gl = this.renderer.getContext();
+    const a = this._fbo(fromRT), b = this._fbo(toRT);
+    if (!a || !b) return false;
+    const state = this.renderer.state;
+    const scissor = gl.isEnabled(gl.SCISSOR_TEST);
+    if (scissor) gl.disable(gl.SCISSOR_TEST);
+    try {
+      if (state?.bindFramebuffer) {
+        state.bindFramebuffer(gl.READ_FRAMEBUFFER, a);
+        state.bindFramebuffer(gl.DRAW_FRAMEBUFFER, b);
+      } else {
+        gl.bindFramebuffer(gl.READ_FRAMEBUFFER, a);
+        gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, b);
+      }
+      gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.DEPTH_BUFFER_BIT, gl.NEAREST);
+      return true;
+    } finally {
+      if (scissor) gl.enable(gl.SCISSOR_TEST);
+    }
+  }
+  _rebind() {
+    // hand the GL binding back to exactly what three.js believes is bound
+    const gl = this.renderer.getContext();
+    const cur = this.renderer.getRenderTarget();
+    const fbo = cur ? this._fbo(cur) || null : null;
+    const state = this.renderer.state;
+    if (state?.bindFramebuffer) {
+      state.bindFramebuffer(gl.READ_FRAMEBUFFER, fbo);
+      state.bindFramebuffer(gl.DRAW_FRAMEBUFFER, fbo);
+      state.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+  }`,
+      'disable SCISSOR_TEST during depth blit and sync renderer framebuffer state in _rebind');
+    code = replaceOnce(code,
+      '  _rebindTo(rt) { const gl = this.renderer.getContext(); gl.bindFramebuffer(gl.FRAMEBUFFER, this._fbo(rt)); }',
+      `  _rebindTo(rt) {
+    const fbo = rt ? this._fbo(rt) : null;
+    if (!fbo) return false;
+    const gl = this.renderer.getContext();
+    const state = this.renderer.state;
+    if (state?.bindFramebuffer) {
+      state.bindFramebuffer(gl.READ_FRAMEBUFFER, fbo);
+      state.bindFramebuffer(gl.DRAW_FRAMEBUFFER, fbo);
+      state.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+    return true;
+  }`,
+      'guard null FBO and sync renderer framebuffer state in _rebindTo');
   }
 
   if (rel === 'src/world/paint.js') {

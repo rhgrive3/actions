@@ -29,6 +29,11 @@ export function retireHiddenStudio(showcase, dt) {
     showcase.update(dt);
     if (showcase._out > 0) return;
   }
+  const lobbyActive = !!(showcase.lob?.ready && showcase.lob?.set && showcase.lob.k > 0);
+  if (!lobbyActive && showcase._rt) {
+    showcase._rt.dispose();
+    showcase._rt = null;
+  }
   // Portrait work shares these lights. A submitted readback or staged job
   // stays valid; release only the shadow attachments once all work is idle.
   if (showcase._portraitJob || showcase._portraitTask || showcase._pflight > 0 ||
