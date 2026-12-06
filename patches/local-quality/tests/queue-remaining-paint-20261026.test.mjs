@@ -56,6 +56,21 @@ function replayPooledGrowthStretch(source, reverse=false){
     source=replaceOnce(source,reverse?after:before,reverse?before:after,'pooled growth stretch envelope');
   return source;
 }
+// #2069 follows the pooled stretch owner with three exact recovery hooks.
+// Require every hook in the production source before reversing the old chain.
+const paintRenderRecoveryOwners = [
+  ['  _initGPU() {\n    const S = this.size;',
+   '  _initGPU() {\n    this._paintRenderError = null;\n    const S = this.size;'],
+  ['  clear() {\n    const r = this.renderer;\n    const prev = r.getRenderTarget();',
+   '  clear() {\n    this._paintRenderError = null;\n    const r = this.renderer;\n    const prev = r.getRenderTarget();'],
+  ['  _drawQuads() {',
+   '  _resetPaintRenderError() {\n    this._paintRenderError = null;\n  }\n\n  _drawQuads() {'],
+];
+function replayPaintRenderRecovery(source, reverse=false){
+  for(const [before,after] of reverse?[...paintRenderRecoveryOwners].reverse():paintRenderRecoveryOwners)
+    source=replaceOnce(source,reverse?after:before,reverse?before:after,'paint render recovery owner');
+  return source;
+}
 function replayNativeContact(source, reverse=false){
   for(const [before,after] of reverse?[...nativeContactOwners].reverse():nativeContactOwners)
     source=replaceOnce(source,reverse?after:before,reverse?before:after,'reviewed native paint contact');
@@ -299,12 +314,18 @@ test('paint source adapter is isolated and fail-closed', () => {
   assert.equal(owners.length,2,'both reviewed final paint owners are represented');
   assert.notEqual(final,terminal,'reviewed final owner is distinct from the unchanged older chain');
   const contact = replayNativeContact(final);
-  assert.equal(current,replayPooledGrowthStretch(contact),'production composition includes native contact routing and the pooled stretch envelope');
+  const stretch = replayPooledGrowthStretch(contact);
+  assert.equal(current,replayPaintRenderRecovery(stretch),'production composition includes native contact routing, pooled stretch and render-error recovery');
+  for(const [before,after] of paintRenderRecoveryOwners) {
+    assert.throws(()=>replayPaintRenderRecovery(stretch.replace(before,'')),/expected exactly one/);
+    assert.throws(()=>replayPaintRenderRecovery(current.replace(after,before),true),/expected exactly one/);
+    assert.throws(()=>replayPaintRenderRecovery(current+after,true),/expected exactly one/);
+  }
   for(const [before,after] of pooledGrowthStretchOwners) {
     assert.throws(()=>replayPooledGrowthStretch(contact.replace(before,'')),/expected exactly one/);
     assert.throws(()=>replayPooledGrowthStretch(current+after,true),/expected exactly one/);
   }
-  let restored=replayNativeContact(replayPooledGrowthStretch(current,true),true);
+  let restored=replayNativeContact(replayPooledGrowthStretch(replayPaintRenderRecovery(current,true),true),true);
   for(const {before,after,label} of [...owners].reverse())restored=replaceOnce(restored,after,before,'reverse '+label);
   assert.equal(restored,terminal,'current paint source reverses to the complete independently composed older chain');
   for(const {before,after,label} of owners){

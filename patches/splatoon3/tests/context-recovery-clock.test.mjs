@@ -138,7 +138,7 @@ test('ordinary frozen or paused flags alone are not terminal recovery', () => {
 });
 
 for (const cause of ['context', 'native-world']) test(`final installed PlatformFrameDriver cannot bypass terminal frame gate (${cause})`, () => {
-  let now = 1000, id = 0, frames = 0, rendering = 0;
+  let now = 1000, id = 0, frames = 0, rendering = 0, resets = 0, resizes = 0;
   const pending = new Map(), env = new EventTarget();
   env.document = new EventTarget(); env.document.hidden = false; env.document.hasFocus = () => true;
   env.performance = { now: () => now }; env.screen = { orientation: new EventTarget() };
@@ -159,25 +159,29 @@ for (const cause of ['context', 'native-world']) test(`final installed PlatformF
   Object.assign(game, { match, settings: { frameRate: 'display' }, timer: { update() {}, disconnect() {} },
     input: { padPressed: new Set(), pollPad() {}, endFrame() {} }, showcase: {}, rig: { mode: 'follow' },
     menus: { current: null, setPlatformDriven() {} }, fpsAcc: 0, fpsN: 0,
-    R: { renderer: { domElement: canvas, resetState() {} }, resize() {} } });
+    R: { renderer: { domElement: canvas, resetState() { resets++; } }, resize() { resizes++; } } });
   const step = () => { const [key, callback] = pending.entries().next().value; pending.delete(key); now += 1000 / 60; callback(now); };
   game._loop();
   try {
     step(); step(); step(); assert.ok(frames > 0); assert.ok(G.time > 0);
     const before = { frames, rendering, time: G.time, remaining: match.time };
     if (cause === 'context') {
+      const staleRAF = pending.values().next().value;
+      assert.equal(typeof staleRAF, 'function', 'a real frame was queued before loss');
+      const graphicsBeforeLoss = { resets, resizes };
       game.R._contextLost = true;
       canvas.dispatchEvent(new Event('webglcontextlost', { cancelable: true }));
       canvas.dispatchEvent(new Event('webglcontextrestored'));
-      assert.equal(game.platform.owner.active, true, 'restored platform owner is active, terminal flag still fences its frame');
+      assert.equal(game.platform.owner.active, false, 'restore must not unblock a terminal live match');
+      assert.ok(game.platform.owner.snapshot().blockers.includes('webgl'));
+      assert.deepEqual({ resets, resizes }, graphicsBeforeLoss, 'terminal restore must not touch the renderer');
+      staleRAF(now + 1000 / 60); // A cancelled callback delivered late cannot rearm the driver.
     } else game._nativeWorldRecoveryFatal = { error: new Error('rollback failed') };
     game.frozen = false;
-    // Offline reload-only native failures now retire the driver itself. The
-    // context-loss case keeps its existing chain behind the terminal gate.
     for (let i = 0; i < 10 && pending.size; i++) step();
+    game._frame(1 / 60); // A direct caller also cannot step a terminal match.
     assert.deepEqual({ frames, rendering, time: G.time, remaining: match.time }, before);
-    assert.equal(pending.size, cause === 'native-world' ? 0 : 1,
-      'native terminal owns no RAF; context recovery retains its gated owner');
+    assert.equal(pending.size, 0, 'neither terminal mode owns a RAF');
   } finally { const owner = game.platform.owner; game.disposePlatform(); owner.dispose(); }
   assert.equal(pending.size, 0);
 });
