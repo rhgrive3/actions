@@ -26,7 +26,7 @@ import { specialAllowsMain } from './bot-special-movement.mjs';
 
 const EMPTY_CTX = Object.freeze({});
 const FALLBACK_AIM_OUT = { wantYaw: 0, wantPitch: 0 };
-const FALLBACK_TURF_OUT = { archetype: 'normal', cap: 0.09, fullSweep: false };
+const FALLBACK_TURF_OUT = { archetype: 'normal', cap: 0.09, fullSweep: false, wantYaw: NaN, wantPitch: NaN };
 const TWO_PI_10 = Math.PI * 20;
 
 function finite(v, fallback) {
@@ -47,6 +47,7 @@ function resetStringerTransientState(brain) {
   brain._stringerHoldT = 0;
   brain._stringerJumpCd = 0;
   brain._stringerLowPaintRun = 0;
+  brain._stringerTurfPitchBias = 0;
 }
 
 function syncStringerLife(brain, actor) {
@@ -116,12 +117,12 @@ function getAimOut(brain, wantYaw, wantPitch) {
   return out;
 }
 
-function getTurfOut(brain, archetype, cap, fullSweep) {
+function getTurfOut(brain, archetype, cap, fullSweep, wantPitch = NaN) {
   let out;
   if (brain) {
     out = brain._stringerTurfOut;
     if (!out) {
-      out = { archetype: 'normal', cap: 0.09, fullSweep: false };
+      out = { archetype: 'normal', cap: 0.09, fullSweep: false, wantYaw: NaN, wantPitch: NaN };
       brain._stringerTurfOut = out;
     }
   } else {
@@ -130,6 +131,8 @@ function getTurfOut(brain, archetype, cap, fullSweep) {
   out.archetype = archetype;
   out.cap = cap;
   out.fullSweep = fullSweep;
+  out.wantYaw = NaN;
+  out.wantPitch = wantPitch;
   return out;
 }
 
@@ -305,13 +308,19 @@ export function applyStringerTurfPaint(brain, G, actor, dt, move, wantMove, base
   if (!it || !wr) return null;
   if (!syncStringerLife(brain, actor)) return null;
   if (actor.superJumpState || actor.climbing || !specialAllowsMain(actor) || it.special) {
-    if (brain) brain._stringerHoldT = 0;
+    if (brain) {
+      brain._stringerHoldT = 0;
+      brain._stringerTurfPitchBias = 0;
+    }
     return null;
   }
   if (it.sub || brain?._bombAim || wr.aimingSub) {
     it.fire = false;
     it.squid = false;
-    if (brain) brain._stringerHoldT = 0;
+    if (brain) {
+      brain._stringerHoldT = 0;
+      brain._stringerTurfPitchBias = 0;
+    }
     return null;
   }
 
@@ -332,24 +341,26 @@ export function applyStringerTurfPaint(brain, G, actor, dt, move, wantMove, base
   // Resolve charge cap while strictly honoring existing WeaponStringerShort = 0.14 contract
   const hasExplicitCap = typeof ctx?.profile?.stringerChargeCap === 'number';
   let cap;
-  if (hasExplicitCap) {
-    cap = ctx.profile.stringerChargeCap;
-  } else if (archetype === 'short') {
-    cap = 0.14;
+  if (archetype === 'short') {
+    cap = hasExplicitCap ? ctx.profile.stringerChargeCap : 0.14;
   } else if (archetype === 'explosion') {
-    // Subtle organic variance around 0.26 for Wellstring low-charge horizontal fan
-    cap = clamp(0.26 + stringerMicroNoise(seed, shotIdx, 13) * 0.02, 0.23, 0.29);
+    // STRG-R2-2: Restore 12F uncharged 5-arrow 48 deg horizontal fan (0.15) with subtle
+    // organic variance, avoiding legacy 0.26 half-charge convergence (-41.9% width).
+    const baseCap = hasExplicitCap ? Math.min(ctx.profile.stringerChargeCap, 0.16) : 0.15;
+    cap = clamp(baseCap + stringerMicroNoise(seed, shotIdx, 13) * 0.012, 0.138, 0.165);
   } else {
-    cap = 0.09;
+    cap = hasExplicitCap ? ctx.profile.stringerChargeCap : 0.09;
   }
 
   // Wellstring V: organic (non-periodic) full-charge 5-arrow horizontal carpet sweep when
   // facing wide unpainted/enemy turf with healthy ink. Uses consecutive low-shot run count
   // modulated by turf emptiness & deterministic micro-noise instead of a robotic % 3 cycle.
+  const isRanked = Boolean(ctx?.rankedMode);
   let useWellstringFullSweep = false;
   if (archetype === 'explosion' && Boolean(cache?.multiActive) && inkFrac > 0.42) {
     const effOwn = cache.effOwn ?? 1;
-    if (effOwn < 0.35) {
+    const farNeed = finite(cache.farNeed, 0);
+    if (effOwn < 0.35 || farNeed > 0.65) {
       const lowRun = typeof brain?._stringerLowPaintRun === 'number'
         ? brain._stringerLowPaintRun
         : shotIdx;
@@ -431,7 +442,24 @@ export function applyStringerTurfPaint(brain, G, actor, dt, move, wantMove, base
     it.squid = false;
   }
 
-  return getTurfOut(brain, archetype, effectiveCap, useWellstringFullSweep);
+  // STRG-R2-3: Horizontal 0.0 rad for all 3 Stringers on flat ground, plus Wellstring V
+  // full-charge +0.04 rad (suppressed on high-ground downward fallback / preserveAim;
+  // NEVER high-elevation on Tri-Stringer per NG-C4).
+  const baseProfilePitch = finite(ctx?.profile?.pitch, -0.08);
+  const downwardFallback =
+    Boolean(ctx?.highGroundFallback || brain?._turfHighGroundFallback) ||
+    (Number.isFinite(ctx?.currentWantPitch) && ctx.currentWantPitch < baseProfilePitch - 0.08);
+  let targetPitch = NaN;
+  if (pitchReady && !ctx?.preserveAim && !downwardFallback) {
+    const wellstringFullPitch =
+      archetype === 'explosion' && (useWellstringFullSweep || curCharge >= 0.55) && !isRanked;
+    targetPitch = wellstringFullPitch ? 0.04 : 0.0;
+  }
+  if (brain) {
+    brain._stringerTurfPitchBias = Number.isFinite(targetPitch) ? targetPitch : 0;
+  }
+
+  return getTurfOut(brain, archetype, effectiveCap, useWellstringFullSweep, targetPitch);
 }
 
 /**

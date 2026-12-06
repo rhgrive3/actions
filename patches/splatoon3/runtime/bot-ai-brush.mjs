@@ -77,7 +77,7 @@ export const BRUSH_ARCHETYPES = Object.freeze({
     paintCadenceJitter: 0.026,
     // Brush roll mobility (1.68 DU/F, affected by enemy ink -> short tactical roll only)
     ignoresEnemyInkOnRoll: false,
-    rollHoldPaintMax: 0.42,
+    rollHoldPaintMax: 0.38,
     rollHoldCombatMax: 0.45,
     rollMinInk: 0.24,
     rollSwimGapOwn: 0.24,
@@ -189,6 +189,7 @@ function resetBrushTransientState(st) {
   st.paintPauseT = 0;
   st.rollT = 0;
   st.swimGapT = 0;
+  st.wantRollTransition = false;
   st.combatPauseT = 0;
   st.combatChaining = false;
   st.combatRollT = 0;
@@ -205,6 +206,7 @@ function ensureBrushState(brain, actor) {
       paintPauseT: 0,
       rollT: 0,
       swimGapT: 0,
+      wantRollTransition: false,
       // Combat state
       combatPauseT: 0,
       combatChaining: false,
@@ -310,6 +312,7 @@ export function applyBrushTurfPaint(brain, G, actor, dt, move, wantMove, baseYaw
   }
   if (it.special || it.sub || wr?.aimingSub) {
     st.rollT = 0;
+    st.wantRollTransition = false;
     st.combatRollT = 0;
     st.combatChaining = false;
     it.fire = false;
@@ -318,6 +321,7 @@ export function applyBrushTurfPaint(brain, G, actor, dt, move, wantMove, baseYaw
   }
   if (actor.climbing) {
     st.rollT = 0;
+    st.wantRollTransition = false;
     st.combatRollT = 0;
     st.combatChaining = false;
     it.fire = false;
@@ -345,6 +349,12 @@ export function applyBrushTurfPaint(brain, G, actor, dt, move, wantMove, baseYaw
       : Boolean(brain._turfPaintLatch && inkFrac > 0.10 && (brain.paintPause || 0) <= 0);
   const t = Number.isFinite(brain?.t) ? brain.t : 0;
   const ph1 = resolveBrushPhase(brain, actor);
+  const suppressStrafe = Boolean(ctx?.suppressStrafe);
+  const preserveAim = Boolean(ctx?.preserveAim);
+  const pathRem = typeof brain._pathRemaining === 'function' ? brain._pathRemaining() : 0;
+  const wantRollNow = shouldEnterBrushRoll(
+    arch, pathRem, actor, wantMove, wantPaintNow, onOwnInk, onEnemyInk, inkFrac, timeLeft, coolerPending
+  );
 
   // Reset combat-only timers when in turf-paint mode
   st.combatChaining = false;
@@ -355,15 +365,22 @@ export function applyBrushTurfPaint(brain, G, actor, dt, move, wantMove, baseYaw
     st.paintPauseT = Math.max(0, st.paintPauseT - stepDt);
   }
 
-  // 1. Mid-windup (especially Painbrush 23F initial SwingFrame): never interrupt with squid or spam fire
+  // 1. Mid-windup (especially Painbrush 23F initial SwingFrame): never interrupt with squid.
+  //    Hold fire ONLY when intentionally transitioning into brush-roll so rollHoldBroken stays false.
   if (pending) {
-    it.fire = false;
+    if (st.wantRollTransition && wantRollNow) {
+      it.fire = true;
+    } else {
+      st.wantRollTransition = false;
+      it.fire = false;
+    }
     it.squid = false;
     return null;
   }
 
   // 2. Active brush-roll mobility (ZR held after swing -> wr.rolling === true)
   if (rolling) {
+    st.wantRollTransition = false;
     st.rollT += stepDt;
     const areaAlreadyOwn =
       cache?.multiActive && cache.effOwn >= 0.78 && cache.effEnemy < 0.04 && onOwnInk;
@@ -377,8 +394,9 @@ export function applyBrushTurfPaint(brain, G, actor, dt, move, wantMove, baseYaw
     if (keepRolling) {
       it.fire = true;
       it.squid = false;
+      if (ctx) ctx.strafeHandled = true;
       // Gentle O(1) triangle-wave weave while rolling so movement is human, never a rigid straight line
-      if (move && typeof move.x === 'number') {
+      if (!suppressStrafe && move && typeof move.x === 'number') {
         const weave = triWave(t * arch.zigzagFreq * 0.65 + ph1) * (arch.ignoresEnemyInkOnRoll ? 0.34 : 0.20);
         const fx = Math.sin(safeBaseYaw);
         const fz = Math.cos(safeBaseYaw);
@@ -415,8 +433,30 @@ export function applyBrushTurfPaint(brain, G, actor, dt, move, wantMove, baseYaw
   }
 
   // 4. Existing test contract: enemy-ink movement foot clearing ALWAYS enforces a strict fresh edge
-  //    when not actively rolling and not in normal turf-painting latch.
+  //    when not actively rolling and not in normal turf-painting latch (except Inkbrush long enemy-ink roll).
   if (!wantPaintNow && onEnemyInk && wantMove && inkFrac > 0.08) {
+    if (wantRollNow) {
+      if (actor.form === 'squid') {
+        it.fire = false;
+        it.squid = false;
+        return null;
+      }
+      if (st.wantRollTransition) {
+        it.fire = true;
+        it.squid = false;
+        return null;
+      }
+      if (cooldown <= EPS && !prevFire) {
+        st.wantRollTransition = true;
+        it.fire = true;
+        it.squid = false;
+        return null;
+      }
+      it.fire = false;
+      it.squid = false;
+      return null;
+    }
+    st.wantRollTransition = false;
     it.fire = cooldown <= EPS && !prevFire;
     if (it.fire) it.squid = false;
     return null;
@@ -458,8 +498,30 @@ export function applyBrushTurfPaint(brain, G, actor, dt, move, wantMove, baseYaw
     return null;
   }
 
-  // 7. No paint needed right now -> squid swim to next unpainted sector on own ink
+  // 7. No paint needed right now -> tactical brush-roll on long dry travel (mini/normal), else squid swim
   if (!wantPaintNow || inkFrac <= 0.08) {
+    if (wantRollNow && inkFrac > 0.08) {
+      if (actor.form === 'squid') {
+        it.fire = false;
+        it.squid = false;
+        return null;
+      }
+      if (st.wantRollTransition) {
+        it.fire = true;
+        it.squid = false;
+        return null;
+      }
+      if (cooldown <= EPS && !prevFire) {
+        st.wantRollTransition = true;
+        it.fire = true;
+        it.squid = false;
+        return null;
+      }
+      it.fire = false;
+      it.squid = false;
+      return null;
+    }
+    st.wantRollTransition = false;
     it.fire = false;
     if (!coolerPending && onOwnInk && wantMove) it.squid = true;
     return null;
@@ -468,11 +530,18 @@ export function applyBrushTurfPaint(brain, G, actor, dt, move, wantMove, baseYaw
   // 8. Tap-swing execution with strict fresh edge (!prevFire) and human rhythm micro-variation
   if (actor.form === 'squid') {
     // Emerge cleanly before firing so the 1-frame rising edge is not swallowed by emergeDelay
+    st.wantRollTransition = false;
     it.fire = false;
     it.squid = false;
     return null;
   }
   if (prevFire || cooldown > EPS) {
+    if (st.wantRollTransition && wantRollNow) {
+      it.fire = true;
+      it.squid = false;
+      return null;
+    }
+    st.wantRollTransition = false;
     it.fire = false;
     // Keep kid form during rapid tap cadence so we don't trigger squid emerge delay every swing
     it.squid = false;
@@ -502,10 +571,28 @@ export function applyBrushTurfPaint(brain, G, actor, dt, move, wantMove, baseYaw
     arch.paintSweepAmp
   );
   const pitchWobble = triWave(t * 0.85 + ph1 * 0.6) * 0.018;
+  if (preserveAim) return null;
   const out = st.aimOut;
   out.wantYaw = Number.isFinite(baseYaw) ? baseYaw + yawOffset : yawOffset;
   out.wantPitch = arch.paintPitch + pitchWobble;
   return out;
+}
+
+function shouldEnterBrushRoll(
+  arch, pathRem, actor, wantMove, wantPaintNow, onOwnInk, onEnemyInk, inkFrac, timeLeft, coolerPending
+) {
+  if (!wantMove || coolerPending || actor.grounded === false) return false;
+  if (inkFrac < arch.rollMinInk + 0.08 || timeLeft <= 5.0) return false;
+  // Never trigger brush-roll while actively flat-painting calm turf (R2 C6-R1 / C6-8)
+  if (wantPaintNow && !onEnemyInk && pathRem <= 10.0) return false;
+  if (arch.id === 'heavy') return false;
+  if (arch.id === 'mini') {
+    return (onEnemyInk && pathRem > 5.5) || (!onOwnInk && !wantPaintNow && pathRem > 8.5);
+  }
+  if (arch.id === 'normal') {
+    return !onOwnInk && !onEnemyInk && !wantPaintNow && pathRem > 10.5 && inkFrac > 0.42;
+  }
+  return false;
 }
 
 /**
@@ -589,6 +676,7 @@ export function applyBrushCombat(brain, G, actor, dt, move, ctx) {
   // Reset turf-only timers on combat entry
   st.rollT = 0;
   st.swimGapT = 0;
+  st.wantRollTransition = false;
   st.paintRecovering = false;
 
   if (st.combatPauseT > 0) {

@@ -1,7 +1,7 @@
 // Bot Turf War painting & aim stabilization adapter (2026-11-08).
 // Applied after adaptBotPaintPitch on src/game/bots.js; preserves all upstream
 // and earlier adapter anchors.
-const IMPORT = "import { botEvaluateTurfPaint, botStabilizeTurfAim, botTurfPitchReady, botApplyTurfPaintMechanics, botApplyTurfCombatPaint, botApplyRefillPuddle, botScorePaintCandidate, botRawWeaponFamily } from '../../patches/splatoon3/runtime/bot-turf-paint.mjs';\n";
+const IMPORT = "import { botEvaluateTurfPaint, botStabilizeTurfAim, botTurfPitchReady, botApplyTurfPaintMechanics, botApplyTurfCombatPaint, botApplyRefillPuddle, botScorePaintCandidate, botRawWeaponFamily, botMidProbeParams, botSwimTransitDist } from '../../patches/splatoon3/runtime/bot-turf-paint.mjs';\n";
 
 /**
  * Transforms src/game/bots.js with authentic Splatoon 3 Turf War painting,
@@ -15,7 +15,7 @@ export function adaptBotTurfPaint(rel, code, replaceOnce) {
   code = replaceOnce(
     code,
     '    this._paintObservation = null; this._paintObservationEpoch = 0;\n',
-    '    this._paintObservation = null; this._paintObservationEpoch = 0; this._turfPaintLatch = false; this._turfPaintValidated = false; this._coolerPickupPending = false; this._rollerRollTime = 0; this._rollerSwimGap = 0; this._smoothStrafe = null; this._smoothFlankBias = 0; this._puddleT = -9; this._puddleHold = 0; if (this._turfMultiCache) this._turfMultiCache.epoch = -1;\n',
+    '    this._paintObservation = null; this._paintObservationEpoch = 0; this._turfPaintLatch = false; this._turfPaintValidated = false; this._coolerPickupPending = false; this._rollerRollTime = 0; this._rollerSwimGap = 0; this._smoothStrafe = null; this._smoothFlankBias = 0; this._puddleT = -9; this._puddleHold = 0; this._sprinklerRecoverT = 0; this._rankedSafePrevFire = false; if (this._turfMultiCache) this._turfMultiCache.epoch = -1;\n',
     'bot turf paint reset state'
   );
 
@@ -37,8 +37,10 @@ export function adaptBotTurfPaint(rel, code, replaceOnce) {
     "      const aheadStats = this._observePaintRegion('turf', a.pos.x + Math.sin(wantYaw) * 4, a.pos.y, a.pos.z + Math.cos(wantYaw) * 4, 3);\n" +
     "      const needPaint = aheadStats.n === 0 || aheadStats.own < 0.75;",
     "      const _basePaintYaw = wantMove ? Math.atan2(move.x, move.z) : a.yaw;\n" +
+    "      const _rawFam = botRawWeaponFamily(w, family);\n" +
+    "      const _midP = botMidProbeParams(w, _rawFam);\n" +
     "      wantPitch = botAlertPitch(this, wantPitch);\n" +
-    "      const aheadStats = this._observePaintRegion('turf', a.pos.x + Math.sin(wantYaw) * 4, a.pos.y, a.pos.z + Math.cos(wantYaw) * 4, 3);\n" +
+    "      const aheadStats = this._observePaintRegion('turf', a.pos.x + Math.sin(wantYaw) * _midP.dMid, a.pos.y, a.pos.z + Math.cos(wantYaw) * _midP.dMid, _midP.rMid);\n" +
     "      const _rawNeedPaint = aheadStats.n === 0 || aheadStats.own < 0.75;\n" +
     "      const _turfAim = botStabilizeTurfAim(this, G, a, family, _basePaintYaw, wantYaw, wantPitch);\n" +
     "      wantYaw = _turfAim.yaw; wantPitch = _turfAim.pitch;\n" +
@@ -52,9 +54,12 @@ export function adaptBotTurfPaint(rel, code, replaceOnce) {
     code,
     '      // travel as a squid through own ink when not painting\n' +
     '      if (!it.fire && this._pathRemaining() > 5 && a.groundTeam === 1) it.squid = true;',
-    '      botApplyTurfPaintMechanics(this, G, a, dt, move, wantMove, _basePaintYaw, inkFrac);\n' +
+    '      const _mechOpts = this._mechOpts || (this._mechOpts = { currentWantYaw: 0, currentWantPitch: 0 });\n' +
+    '      _mechOpts.currentWantYaw = wantYaw; _mechOpts.currentWantPitch = wantPitch;\n' +
+    '      const _mechAim = botApplyTurfPaintMechanics(this, G, a, dt, move, wantMove, _basePaintYaw, inkFrac, _mechOpts);\n' +
+    '      if (_mechAim) { if (Number.isFinite(_mechAim.wantYaw)) wantYaw = _mechAim.wantYaw; if (Number.isFinite(_mechAim.wantPitch)) wantPitch = _mechAim.wantPitch; }\n' +
     '      // travel as a squid through own ink when not painting\n' +
-    '      if (!it.fire && !this._coolerPickupPending && this._pathRemaining() > 5 && a.groundTeam === 1) it.squid = true;',
+    '      if (!it.fire && !this._coolerPickupPending && this._pathRemaining() > botSwimTransitDist(w, _rawFam) && a.groundTeam === 1) it.squid = true;',
     'bot turf paint mechanics hook'
   );
 

@@ -32,6 +32,7 @@
 // - MatchGuyのスプラ塾「効率のいい塗り方」(https://spl3.ink/matchguy-vol03/):
 //   Lateral strafe painting ("カニ歩き塗り") for blasters to paint wide lanes cleanly.
 import { botRawWeaponFamily } from './bot-turf-paint.mjs';
+import * as turfPaint from './bot-turf-paint.mjs';
 
 import { specialAllowsMain } from './bot-special-movement.mjs';
 
@@ -362,6 +363,53 @@ function getBlasterState(brain, actor) {
   return st;
 }
 
+const _blasterHorizPitchCache = new WeakMap();
+
+/**
+ * Physics-based flat airburst pitch check ([BLK-5]):
+ * Computes whether a blaster's BurstFrame x Speed shell drops into the floor (<= 0.15m from 1.05m muzzle)
+ * at the legacy -0.06 rad flat pitch. Short-range blasters (Nova/Hot/Clash) detonate cleanly at -0.06 rad
+ * and stay untouched; long-range blasters (Long/Rapid/Rapid Pro/S-BLAST grounded) lift to 0.0 rad.
+ */
+function needsHorizontalAirburstPitch(weapon, arch) {
+  if (weapon && typeof weapon === 'object') {
+    const cached = _blasterHorizPitchCache.get(weapon);
+    if (cached !== undefined) return cached;
+    const params = weapon.catalogRecord?.parameters;
+    const mp = params?.MoveParam || params?.WeaponParam?.MoveParam;
+    const bp = params?.BlastParam || params?.WeaponParam;
+    const burstFrame = finite(bp?.BurstFrame ?? mp?.BurstFrame ?? mp?.GoStraightToBrakeStateFrame, NaN);
+    const speed = finite(mp?.InitVel ?? mp?.SpawnSpeed ?? mp?.GoStraightStateEndMaxSpeed, NaN);
+    let result;
+    if (Number.isFinite(burstFrame) && Number.isFinite(speed) && burstFrame > 0 && speed > 0) {
+      // Flat travel distance = speed * burstFrame; downward drop at -0.06 rad from y0=1.05m
+      const dist = speed * burstFrame;
+      const yBurst = 1.05 - dist * Math.sin(0.06);
+      result = yBurst <= 0.15;
+    } else {
+      result = arch.key === 'long' || arch.key === 'rapid' || arch.key === 'rapid_pro' || arch.key === 'sblast';
+    }
+    _blasterHorizPitchCache.set(weapon, result);
+    return result;
+  }
+  return arch.key === 'long' || arch.key === 'rapid' || arch.key === 'rapid_pro' || arch.key === 'sblast';
+}
+
+function getBlasterPathStrafeScale(brain, G, actor, weapon, ctx) {
+  if (typeof ctx?.resolvePathStrafeScale === 'function') {
+    return ctx.resolvePathStrafeScale(brain, G, actor, weapon, 'blaster', ctx);
+  }
+  if (typeof turfPaint.resolvePathStrafeScale === 'function') {
+    return turfPaint.resolvePathStrafeScale(brain, G, actor, weapon, 'blaster', ctx);
+  }
+  if (ctx?.suppressStrafe || (brain?.noProg || 0) > 0.35) return 0;
+  const pathRem = typeof brain?._pathRemaining === 'function' ? finite(brain._pathRemaining(), 99) : 99;
+  if (pathRem < 2.2) return 0;
+  if (typeof G?.level?.groundHeight === 'function' && isNearWaterSafe(brain, actor, 2.0)) return 0;
+  if (Math.abs(finite(actor?.vel?.y, 0)) > 0.35) return 0;
+  return 0.35;
+}
+
 function isPostShotLocked(wr) {
   if (!wr) return false;
   return finite(wr.s3PostShotRemaining, 0) > EPS ||
@@ -562,16 +610,29 @@ export function applyBlasterTurfPaint(brain, G, actor, dt, move, wantMove, baseY
     it.fire = true;
     it.squid = false;
 
-    // S-BLAST '92/'91: jump-fire switches to short-range wide-blast mode for superior turf paint
-    if (
-      arch.jumpPaintChance > 0 &&
-      actor.grounded &&
-      st.paintJumpCd <= 0 &&
-      !onEnemyInk &&
-      !isNearWaterSafe(brain, actor, 1.8)
-    ) {
-      it.jump = true;
-      st.paintJumpCd = 0.78 + 0.28 * (0.5 + 0.5 * humanWave(t, ph, 0.92));
+    // S-BLAST '92/'91: distance & PR-1 branch between grounded long-range pathing (14.34u)
+    // and jump-fire short-range wide-blast painting (3.635u).
+    if (arch.jumpPaintChance > 0) {
+      const pathRem = typeof brain._pathRemaining === 'function' ? finite(brain._pathRemaining(), 0) : 0;
+      const farDist = finite(cache?.farUnpaintedDist, 0);
+      const farNeed = finite(cache?.farNeed, 0);
+      const nearUnpainted = Boolean(cache?.nearUnpainted);
+      const closeEnemyInk = finite(cache?.effEnemy, 0) > 0.14;
+      const preferGroundLong = pathRem > 9.0
+        && !closeEnemyInk
+        && !nearUnpainted
+        && (!cache || farDist > 8.5 || farNeed >= 0.45);
+      if (
+        !preferGroundLong &&
+        !(ctx?.rankedMode && ctx?.preserveAim) &&
+        actor.grounded &&
+        st.paintJumpCd <= 0 &&
+        !onEnemyInk &&
+        !isNearWaterSafe(brain, actor, 1.8)
+      ) {
+        it.jump = true;
+        st.paintJumpCd = 0.78 + 0.28 * (0.5 + 0.5 * humanWave(t, ph, 0.92));
+      }
     }
   } else {
     it.fire = false;
@@ -580,12 +641,15 @@ export function applyBlasterTurfPaint(brain, G, actor, dt, move, wantMove, baseY
     }
   }
 
-  // 4. Lateral strafe painting ("カニ歩き塗り") with smooth organic cadence per archetype
+  // 4. Lateral strafe painting ("カニ歩き塗り") with arch.paintStrafe priority & Track A resolvePathStrafeScale
   if ((it.fire || postLocked) && wantMove && move && Number.isFinite(move.x) && Number.isFinite(move.z) && Number.isFinite(baseYaw)) {
     const hasActiveNavPath = Array.isArray(brain.path) && brain.path.length > 1 && (G?.nav?.nodes?.length || 0) > 4;
-    const baseStrafe = finite(ctx.profile?.strafe, arch.paintStrafe);
+    const baseStrafe = finite(arch.paintStrafe, finite(ctx?.profile?.strafe, 0.28));
     const strafeMod = 1 + 0.18 * humanWave(t, ph + 2.4, 0.85);
-    const strafeRatio = (hasActiveNavPath ? baseStrafe * 0.25 : baseStrafe) * strafeMod;
+    const pathScale = ctx?.suppressStrafe
+      ? 0
+      : (hasActiveNavPath ? getBlasterPathStrafeScale(brain, G, actor, actor.weapon, ctx) : 1.0);
+    const strafeRatio = baseStrafe * pathScale * strafeMod;
     if (strafeRatio > 0) {
       const flankBias = finite(cache?.flankBias, 0);
       const targetSign = Math.abs(flankBias) > 0.05
@@ -603,7 +667,32 @@ export function applyBlasterTurfPaint(brain, G, actor, dt, move, wantMove, baseY
         setMoveXZ(move, mx / len, mz / len);
       }
     }
+    if (ctx) ctx.strafeHandled = true;
+  } else if (ctx?.suppressStrafe && ctx) {
+    ctx.strafeHandled = true;
   }
+
+  // 5. Physics-based horizontal airburst pitch lift ([BLK-5] / [G2-BLK-3]):
+  //    Never override Track A's G-2 high-ground downward pitch fallback (ctx.currentWantPitch < -0.10).
+  //    Only long-range blasters that floor-collide at -0.06 rad lift to 0.0 rad on flat ground;
+  //    short-range 3 blasters (Nova/Hot/Clash) keep -0.06 rad untouched.
+  if (Number.isFinite(ctx?.currentWantPitch) && ctx.currentWantPitch < -0.10) {
+    return null;
+  }
+  if (
+    !ctx?.preserveAim &&
+    !brain._footPaint &&
+    !onEnemyInk &&
+    needsHorizontalAirburstPitch(actor.weapon, arch) &&
+    !(arch.key === 'sblast' && (it.jump || !actor.grounded)) &&
+    aimPitch > -0.14 &&
+    aimPitch < -0.01
+  ) {
+    st._aimOut.wantYaw = NaN;
+    st._aimOut.wantPitch = 0.0;
+    return st._aimOut;
+  }
+  return null;
 }
 
 /**

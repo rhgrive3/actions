@@ -36,6 +36,7 @@
 //   Ref: https://wikiwiki.jp/splatoon3mix/%E3%83%96%E3%82%AD/%E3%82%A4%E3%82%B0%E3%82%B6%E3%83%9F%E3%83%8A%E3%83%BC
 
 import { specialAllowsMain } from './bot-special-movement.mjs';
+import * as turfPaint from './bot-turf-paint.mjs';
 
 const EPS = 1e-6;
 const STANDARD_PAINT_MIN_SPIN = 0.88;
@@ -124,8 +125,8 @@ export const SPLATLING_ARCHETYPES = Object.freeze({
     paintSweepSpeed: 1.75,
     paintStrafe: 0.26,
     paintPauseOnRelease: 0.03,
-    swimRefillFloor: 0.34,
-    swimRefillResume: 0.64,
+    swimRefillFloor: 0.39,    // Raised above 35% full-charge cost while preserving respawn-at-0.40 test contract
+    swimRefillResume: 0.66,
     // Capabilities
     canRecharge: false,
     canChargeKeep: false,
@@ -269,7 +270,23 @@ function resetSplatlingLifeState(brain) {
   brain._splatlingRechargeCd = 0;
   brain._splatlingKeepT = 0;
   brain._splatlingHold = 0;
+  brain._splatlingPaintKeepCount = 0;
   brain._splatlingSmoothStrafe = undefined;
+}
+
+function getSplatlingPathStrafeScale(brain, G, actor, weapon, ctx) {
+  if (typeof ctx?.resolvePathStrafeScale === 'function') {
+    return ctx.resolvePathStrafeScale(brain, G, actor, weapon, 'splatling', ctx);
+  }
+  if (typeof turfPaint.resolvePathStrafeScale === 'function') {
+    return turfPaint.resolvePathStrafeScale(brain, G, actor, weapon, 'splatling', ctx);
+  }
+  if (ctx?.suppressStrafe || (brain?.noProg || 0) > 0.35) return 0;
+  const pathRem = typeof brain?._pathRemaining === 'function' ? (brain._pathRemaining() || 0) : 99;
+  if (pathRem < 2.2) return 0;
+  if (typeof G?.level?.groundHeight === 'function' && typeof brain?._nearWater === 'function' && brain._nearWater(actor, 2.0)) return 0;
+  if (Math.abs(actor?.vel?.y || 0) > 0.35) return 0;
+  return 0.35;
 }
 
 function syncSplatlingLifeState(brain, actor) {
@@ -484,6 +501,7 @@ export function applySplatlingTurfPaint(brain, G, actor, dt, move, wantMove, bas
     if (brain?._splatlingMicroRefill) {
       if (safeInk >= arch.swimRefillResume || !onOwnInk || coolerPending || hasStored) {
         brain._splatlingMicroRefill = 0;
+        if (!hasStored) brain._splatlingPaintKeepCount = 0;
       } else {
         it.fire = false;
         it.squid = true;
@@ -497,18 +515,36 @@ export function applySplatlingTurfPaint(brain, G, actor, dt, move, wantMove, bas
     }
   }
 
-  // 2. Stored charge-keep resume (Nautilus entering paint with a stored charge)
+  // 2. Stored charge-keep resume (Nautilus entering paint with a stored charge; C10-NT1 4-guard)
+  const pathRem = typeof brain?._pathRemaining === 'function' ? (brain._pathRemaining() || 0) : 0;
   if (hasStored) {
     if (wantPaintNow && pitchReady) {
       it.fire = true;
       it.squid = false;
       if (brain) brain._splatlingKeepT = 0;
+      if (ctx) ctx.strafeHandled = true;
       return;
     }
     if (!wantPaintNow && onOwnInk && wantMove && !coolerPending) {
-      // Preserve stored charge while swimming to next unpainted sector
-      it.fire = true;
+      // Guard 4: force release & pure squid recovery when ink drops below 0.30
+      if (safeInk < 0.30) {
+        it.fire = false;
+        it.squid = true;
+        if (brain) {
+          brain._splatlingKeepT = 0;
+          brain._splatlingPaintKeepCount = 0;
+        }
+        return;
+      }
+      // Preserve stored charge while swimming to next unpainted sector (respecting 2-keep cap when distance known)
+      if ((pathRem <= 0 || pathRem > 8.0) && (brain?._splatlingPaintKeepCount || 0) <= 2) {
+        it.fire = true;
+        it.squid = true;
+        return;
+      }
+      it.fire = false;
       it.squid = true;
+      if (brain) brain._splatlingPaintKeepCount = 0;
       return;
     }
   }
@@ -528,14 +564,15 @@ export function applySplatlingTurfPaint(brain, G, actor, dt, move, wantMove, bas
       pitchReady &&
       safeInk >= arch.rechargeInkFloor &&
       elapsed >= DOWNPOUR_SHORT_MODE_SEC - 0.06 &&
-      elapsed < DOWNPOUR_SHORT_MODE_SEC + 0.04 &&
+      elapsed < DOWNPOUR_SHORT_MODE_SEC - 0.01 &&
       (brain?._splatlingRechargeCd || 0) <= 0
     ) {
       it.fire = true;
       if (brain) {
-        brain._splatlingRechargeCd = 0.65;
+        brain._splatlingRechargeCd = 0.38;
         brain._splatlingShotCount = (brain._splatlingShotCount || 0) + 1;
       }
+      if (ctx) ctx.strafeHandled = true;
       return;
     }
 
@@ -547,17 +584,41 @@ export function applySplatlingTurfPaint(brain, G, actor, dt, move, wantMove, bas
       brain.sweep += safeDt * (arch.paintSweepSpeed * paceMod - 2.1) * 0.45;
     }
 
-    // Active lateral strafe ("カニ歩き塗り") during stream emission
+    // Active lateral strafe ("カニ歩き塗り") during stream emission via Track A resolvePathStrafeScale
     if (wantMove && move) {
       const hasNav = Array.isArray(brain?.path) && brain.path.length > 1 && (G?.nav?.nodes?.length || 0) > 4;
-      const strafe = hasNav ? arch.paintStrafe * 0.24 : arch.paintStrafe;
-      applyLateralStrafeInPlace(brain, actor, safeDt, move, baseYaw, strafe, cache?.flankBias || 0);
+      const pathScale = ctx?.suppressStrafe ? 0 : (hasNav ? getSplatlingPathStrafeScale(brain, G, actor, w, ctx) : 1.0);
+      const strafe = arch.paintStrafe * pathScale;
+      if (strafe > 0) {
+        applyLateralStrafeInPlace(brain, actor, safeDt, move, baseYaw, strafe, cache?.flankBias || 0);
+      }
+      if (ctx) ctx.strafeHandled = true;
+    } else if (ctx?.suppressStrafe && ctx) {
+      ctx.strafeHandled = true;
     }
     return;
   }
 
   // 4. Active spin-up charging: respect archetype spin target & floor-pitch safety contract
   if (wr.charging) {
+    // Nautilus 47 (C10-NT1): conditional Charge Keep in turf paint under strict 4-guard
+    if (
+      canWeaponChargeKeep(w, arch) &&
+      !wantPaintNow &&
+      onOwnInk &&
+      wantMove &&
+      !coolerPending &&
+      chargeVal >= 0.45 &&
+      pathRem > 8.0 &&
+      safeInk >= 0.35 &&
+      (brain?._splatlingPaintKeepCount || 0) < 2
+    ) {
+      it.fire = true;
+      it.squid = true;
+      if (brain) brain._splatlingPaintKeepCount = (brain._splatlingPaintKeepCount || 0) + 1;
+      if (ctx) ctx.strafeHandled = true;
+      return;
+    }
     const wave = humanCadenceWave(brain, actor);
     let targetSpin = arch.paintTargetSpin + wave * arch.paintSpinJitter;
     if (arch.dualMode) {
@@ -578,6 +639,7 @@ export function applySplatlingTurfPaint(brain, G, actor, dt, move, wantMove, bas
         it.squid = false;
         if (brain) {
           brain._splatlingHold = 0;
+          brain._splatlingPaintKeepCount = 0;
           brain.paintPause = arch.paintPauseOnRelease;
           brain._splatlingShotCount = (brain._splatlingShotCount || 0) + 1;
         }
@@ -586,6 +648,7 @@ export function applySplatlingTurfPaint(brain, G, actor, dt, move, wantMove, bas
       it.fire = true;
       it.squid = false;
     }
+    if (ctx) ctx.strafeHandled = true;
     return;
   }
 

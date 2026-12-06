@@ -19,6 +19,7 @@
 //    (1.2s full charge loads 5 rounds, 37.5% cost, no Charge Keep, 5-round sweeping fan & magazine preservation)
 
 import { specialAllowsMain } from './bot-special-movement.mjs';
+import * as turfPaint from './bot-turf-paint.mjs';
 
 const GOLDEN_ANGLE = 2.399963229728653;
 
@@ -30,7 +31,7 @@ const GOLDEN_ANGLE = 2.399963229728653;
 export const CHARGER_PAINT_TUNING = Object.freeze({
   standard: Object.freeze({
     tapCharge: 0.14,          // Fast low/no-charge paint: preserves proven Cov/Turf/Dmg performance
-    longLineCharge: 0.34,     // Occasional longer stripe for distant unpainted/enemy turf
+    longLineCharge: 0.34,     // Interleaved partial-charge stripe (preserves 0.30..0.45 contract; PR-1 farUnpainted upgrades to 0.98)
     longLineEvery: 4,         // Interleave 1 longer line every N shots when ink is healthy
     longLineInkMin: 0.54,     // Minimum ink fraction to weave a longer stripe
     sweepStep: 0.36,          // Base angular step (rad) metadata
@@ -45,7 +46,7 @@ export const CHARGER_PAINT_TUNING = Object.freeze({
   }),
   standardScope: Object.freeze({
     tapCharge: 0.14,          // Splatterscope: same tap-paint efficiency as Splat Charger
-    longLineCharge: 0.36,     // Slightly longer interleaved stripe leveraging extra scoped reach
+    longLineCharge: 0.36,     // Interleaved partial-charge stripe leveraging scoped reach (PR-1 farUnpainted upgrades to 0.98)
     longLineEvery: 4,
     longLineInkMin: 0.54,
     sweepStep: 0.34,
@@ -60,7 +61,7 @@ export const CHARGER_PAINT_TUNING = Object.freeze({
   }),
   long: Object.freeze({
     tapCharge: 0.13,          // E-liter 4K: avoid 0.15 DU/f crawl and 25% ink drain while painting
-    longLineCharge: 0.32,     // Controlled partial-charge reach extension on open enemy/empty turf
+    longLineCharge: 0.34,     // Interleaved partial-charge stripe (PR-1 farUnpainted upgrades to 0.98)
     longLineEvery: 4,
     longLineInkMin: 0.60,
     sweepStep: 0.34,
@@ -69,29 +70,29 @@ export const CHARGER_PAINT_TUNING = Object.freeze({
     sweepJitter: 0.08,
     flankPull: 0.42,
     strafeRatio: 0.38,
-    swimRefillFloor: 0.28,    // Higher floor for heavy 25%-cost tank
-    swimRefillResume: 0.56,
+    swimRefillFloor: 0.35,    // Higher floor for heavy 25%-cost tank (prevents 4th-shot dryout)
+    swimRefillResume: 0.70,
     postShotSwimMinCd: 0.05,
   }),
   longScope: Object.freeze({
     tapCharge: 0.13,          // E-liter 4K Scope: low-cost tap paint with calm anchor sweeping
-    longLineCharge: 0.34,
+    longLineCharge: 0.36,
     longLineEvery: 5,
-    longLineInkMin: 0.62,
+    longLineInkMin: 0.60,
     sweepStep: 0.32,
     sweepHalfSpan: 0.48,
     sweepStride: 0.36,        // Measured, unhurried scoped lane sweeping
     sweepJitter: 0.06,
     flankPull: 0.40,
     strafeRatio: 0.30,        // Stationary anchor bias while painting
-    swimRefillFloor: 0.28,
-    swimRefillResume: 0.56,
+    swimRefillFloor: 0.35,
+    swimRefillResume: 0.70,
     postShotSwimMinCd: 0.05,
   }),
   quick: Object.freeze({
     tapCharge: 0.12,          // Classic Squiffer: 440p/tank no-charge efficiency
-    longLineCharge: 0.28,
-    longLineEvery: 5,
+    longLineCharge: 0.34,
+    longLineEvery: 4,
     longLineInkMin: 0.50,
     sweepStep: 0.38,
     sweepHalfSpan: 0.58,
@@ -144,8 +145,8 @@ export const CHARGER_PAINT_TUNING = Object.freeze({
     sweepJitter: 0.06,
     flankPull: 0.45,
     strafeRatio: 0.44,        // Fast strafing while firing 5 loaded rounds
-    swimRefillFloor: 0.38,    // 37.5% full-charge cost: recover before next magazine load
-    swimRefillResume: 0.66,
+    swimRefillFloor: 0.48,    // 37.5% full-charge cost + 12% hard-refill margin: prevent forced refill lock
+    swimRefillResume: 0.72,
     postShotSwimMinCd: 0.05,
   }),
 });
@@ -524,6 +525,21 @@ function advanceChargerFanSweep(brain, actor, tuning, cache, archetype, loadedRo
  * Blends organic lateral "カニ歩き" strafe into `move` while painting so parallel charger lines
  * cover a clean swath with natural breathing cadence instead of robotic square reversals.
  */
+function getChargerPathStrafeScale(brain, G, actor, weapon, ctx) {
+  if (typeof ctx?.resolvePathStrafeScale === 'function') {
+    return ctx.resolvePathStrafeScale(brain, G, actor, weapon, 'charger', ctx);
+  }
+  if (typeof turfPaint.resolvePathStrafeScale === 'function') {
+    return turfPaint.resolvePathStrafeScale(brain, G, actor, weapon, 'charger', ctx);
+  }
+  if (ctx?.suppressStrafe || (brain?.noProg || 0) > 0.35) return 0;
+  const pathRem = typeof brain?._pathRemaining === 'function' ? (brain._pathRemaining() || 0) : 99;
+  if (pathRem < 2.2) return 0;
+  if (typeof G?.level?.groundHeight === 'function' && typeof brain?._nearWater === 'function' && brain._nearWater(actor, 2.0)) return 0;
+  if (Math.abs(actor?.vel?.y || 0) > 0.35) return 0;
+  return 0.35;
+}
+
 function applyChargerPaintStrafe(brain, actor, dt, move, baseYaw, strafeRatio, cache) {
   if (!move || !Number.isFinite(move.x) || !Number.isFinite(move.z) || !Number.isFinite(baseYaw) || strafeRatio <= 0) return;
   const safeDt = dt > 0 && dt < 0.5 ? dt : 1 / 60;
@@ -651,15 +667,31 @@ export function applyChargerTurfPaint(brain, G, actor, dt, move, wantMove, baseY
     return;
   }
 
-  // 2. Determine dynamic target charge for this paint shot
+  // 2. Determine dynamic target charge for this paint shot (PR-1 distance-based hybrid)
   let targetCharge = tuning.tapCharge;
   if (!isPencil && archetype !== 'bamboo' && archetype !== 'keeper') {
     const shotIdx = brain._chargerShotCount || 0;
     const enemyAhead = (cache?.effEnemy || 0) > 0.18;
     const wideOpenEmpty = (cache?.effOwn ?? 0.5) < 0.38;
+    const farThresh = isLongFamily ? 14.0 : 12.0;
+    const probeReach = Number.isFinite(cache?.probeReach) ? cache.probeReach : 0;
+    const farDist = Number.isFinite(cache?.farUnpaintedDist) ? cache.farUnpaintedDist : 0;
+    const farNeed = Number.isFinite(cache?.farNeed) ? cache.farNeed : 0;
+    const nearUnpainted = Boolean(cache?.nearUnpainted);
+    const pathRem = typeof brain._pathRemaining === 'function' ? (brain._pathRemaining() || 0) : 0;
+    const farUnpainted = farDist > farThresh
+      || (farNeed >= 0.65 && probeReach >= farThresh)
+      || (!cache && pathRem > farThresh);
+    const preferCloseTap = nearUnpainted && farDist <= 8.0 && !enemyAhead;
     const isLongSlot = tuning.longLineEvery > 0 && (shotIdx % tuning.longLineEvery === tuning.longLineEvery - 1);
-    if (safeInk >= tuning.longLineInkMin && (isLongSlot || (enemyAhead && wideOpenEmpty))) {
-      targetCharge = tuning.longLineCharge;
+    if (safeInk >= tuning.longLineInkMin) {
+      if (!preferCloseTap && farUnpainted) {
+        // Genuine distant unpainted lane detected by PR-1: upgrade to full-charge line
+        targetCharge = 0.98;
+      } else if (isLongSlot || (enemyAhead && wideOpenEmpty)) {
+        // Periodic interleaved longer stripe (preserves 0.30..0.45 contract in bot-weapon-territory.test.mjs)
+        targetCharge = tuning.longLineCharge;
+      }
     }
   }
 
@@ -686,8 +718,12 @@ export function applyChargerTurfPaint(brain, G, actor, dt, move, wantMove, baseY
 
     if (it.fire && wantMove) {
       const hasNav = Array.isArray(brain.path) && brain.path.length > 1 && (G?.nav?.nodes?.length || 0) > 4;
-      const strafe = hasNav ? tuning.strafeRatio * 0.28 : tuning.strafeRatio;
-      applyChargerPaintStrafe(brain, actor, dt, move, baseYaw, strafe, cache);
+      const pathScale = ctx?.suppressStrafe ? 0 : (hasNav ? getChargerPathStrafeScale(brain, G, actor, w, ctx) : 1.0);
+      const strafe = tuning.strafeRatio * pathScale;
+      if (strafe > 0) applyChargerPaintStrafe(brain, actor, dt, move, baseYaw, strafe, cache);
+      if (ctx) ctx.strafeHandled = true;
+    } else if (ctx?.suppressStrafe && ctx) {
+      ctx.strafeHandled = true;
     }
     return;
   }
@@ -702,8 +738,12 @@ export function applyChargerTurfPaint(brain, G, actor, dt, move, wantMove, baseY
       advanceChargerFanSweep(brain, actor, tuning, cache, archetype, loadedRounds);
       if (wantMove) {
         const hasNav = Array.isArray(brain.path) && brain.path.length > 1 && (G?.nav?.nodes?.length || 0) > 4;
-        const strafe = hasNav ? tuning.strafeRatio * 0.30 : tuning.strafeRatio;
-        applyChargerPaintStrafe(brain, actor, dt, move, baseYaw, strafe, cache);
+        const pathScale = ctx?.suppressStrafe ? 0 : (hasNav ? getChargerPathStrafeScale(brain, G, actor, w, ctx) : 1.0);
+        const strafe = tuning.strafeRatio * pathScale;
+        if (strafe > 0) applyChargerPaintStrafe(brain, actor, dt, move, baseYaw, strafe, cache);
+        if (ctx) ctx.strafeHandled = true;
+      } else if (ctx?.suppressStrafe && ctx) {
+        ctx.strafeHandled = true;
       }
     } else {
       it.fire = false;
@@ -732,8 +772,12 @@ export function applyChargerTurfPaint(brain, G, actor, dt, move, wantMove, baseY
     it.squid = false;
     if (wantMove) {
       const hasNav = Array.isArray(brain.path) && brain.path.length > 1 && (G?.nav?.nodes?.length || 0) > 4;
-      const strafe = hasNav ? tuning.strafeRatio * 0.28 : tuning.strafeRatio;
-      applyChargerPaintStrafe(brain, actor, dt, move, baseYaw, strafe, cache);
+      const pathScale = ctx?.suppressStrafe ? 0 : (hasNav ? getChargerPathStrafeScale(brain, G, actor, w, ctx) : 1.0);
+      const strafe = tuning.strafeRatio * pathScale;
+      if (strafe > 0) applyChargerPaintStrafe(brain, actor, dt, move, baseYaw, strafe, cache);
+      if (ctx) ctx.strafeHandled = true;
+    } else if (ctx?.suppressStrafe && ctx) {
+      ctx.strafeHandled = true;
     }
   } else if (!wantPaintNow && onOwnInk && wantMove && !coolerPending) {
     // Already painted sector: swim quickly to the next unpainted zone

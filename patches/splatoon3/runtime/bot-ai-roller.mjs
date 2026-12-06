@@ -28,8 +28,8 @@ export const ROLLER_ARCHETYPES = Object.freeze({
     rollHold: 0.45,
     swimGapOwn: 0.22,
     swimGapDry: 0.04,
-    paintPitch: -0.20,
-    paintStyle: 'flick_roll', // Splat Roller: balanced horizontal flick + calibrated roll
+    paintPitch: -0.08,
+    paintStyle: 'flick_roll', // Splat Roller: horizontal flick primary + situational roll
     horizKillDist: 7.2, // 1.4-line 1-shot horizontal flick
     horizMaxDist: 8.4,
     vertMinDist: 6.8,
@@ -43,8 +43,8 @@ export const ROLLER_ARCHETYPES = Object.freeze({
     minFlickInk: 0.09,
     minHorizFlickInk: 0.09,
     minVertFlickInk: 0.09,
-    minPaintInk: 0.10,
-    inkRecoverFloor: 0.22,
+    minPaintInk: 0.22,
+    inkRecoverFloor: 0.42,
     vertPitchBias: -0.05,
     rollJitterAmp: 0.10,
     swimJitterAmp: 0.12,
@@ -102,7 +102,7 @@ export const ROLLER_ARCHETYPES = Object.freeze({
     minHorizFlickInk: 0.21,
     minVertFlickInk: 0.21,
     minPaintInk: 0.22,
-    inkRecoverFloor: 0.38, // Refills to a comfortable margin before resuming heavy swings
+    inkRecoverFloor: 0.42, // Refills to a 2-swing margin (42% = 2 x 21%) while preserving existing 0.42 recovery test contract
     vertPitchBias: -0.04,
     rollJitterAmp: 0.08,
     swimJitterAmp: 0.15,
@@ -144,8 +144,8 @@ export const ROLLER_ARCHETYPES = Object.freeze({
     rollHold: 1.15,
     swimGapOwn: 0.22,
     swimGapDry: 0.04,
-    paintPitch: -0.20,
-    paintStyle: 'wide_roll', // Big Swig: wide ultra-efficient roll turfing + vertical-primary combat
+    paintPitch: -0.06,
+    paintStyle: 'wide_roll', // Big Swig: wide horizontal flick + guarded roll turfing
     horizKillDist: 3.4, // Horizontal flick max 70 dmg (no 1-shot); emergency close sweep only
     horizMaxDist: 7.2,
     vertMinDist: 3.2, // Vertical flick is the only 1-shot (1.6-line) and strong 2-shot (3.9-line, 50F)
@@ -435,6 +435,13 @@ export function applyRollerTurfPaint(brain, G, actor, dt, move, wantMove, baseYa
   const cooldown = Number.isFinite(wr?.cooldown) ? wr.cooldown : 0;
   const onOwnInk = actor.groundTeam === 1;
   const onEnemyInk = actor.groundTeam === 2;
+  const isRankedMode = Boolean(ctx?.rankedMode);
+  const preserveAim = Boolean(ctx?.preserveAim);
+  const suppressStrafe = Boolean(ctx?.suppressStrafe);
+  const enemyThreat = Boolean(brain.target || (brain._s3Alert || 0) > 0);
+  const wideFrontlineFlick =
+    arch.id === 'wide' &&
+    (onEnemyInk || (cache?.multiActive && cache.effEnemy >= 0.20) || isRankedMode);
   const needPaint = Boolean(brain._turfPaintLatch || !onOwnInk || (timeLeft <= 6.5 && inkFrac > 0.18));
 
   // Clear combat commit state when back in paint mode
@@ -471,6 +478,21 @@ export function applyRollerTurfPaint(brain, G, actor, dt, move, wantMove, baseYa
     effectiveRollHold = arch.id === 'compact'
       ? Math.min(maxRollHold, Math.max(0.11, scaledHold))
       : clampVal(scaledHold, 0.12, maxRollHold * 1.18);
+  }
+
+  // Big Swig safe-turf staged roll extension (WD-1: strictly guarded against wall stall & overlap)
+  if (
+    arch.id === 'wide' &&
+    !isRankedMode &&
+    !enemyThreat &&
+    (brain.noProg || 0) < 0.25 &&
+    cache?.multiActive &&
+    cache.effOwn < 0.48 &&
+    cache.effEnemy < 0.08 &&
+    !onEnemyInk &&
+    inkFrac > 0.25
+  ) {
+    effectiveRollHold = Math.min(2.0, Math.max(effectiveRollHold, 1.75));
   }
 
   // If the area ahead is already well painted in own ink and has no enemy ink, finish wide rolls early
@@ -529,20 +551,23 @@ export function applyRollerTurfPaint(brain, G, actor, dt, move, wantMove, baseYa
     it.squid = false;
     it.jump = false;
     const wantFollowupRoll =
-      (arch.paintStyle === 'flick_roll' || arch.paintStyle === 'wide_roll') ||
-      !onOwnInk;
+      !wideFrontlineFlick &&
+      (arch.id === 'normal'
+        ? (!onOwnInk && (brain.noProg || 0) < 0.25 && (!cache?.multiActive || cache.effOwn < 0.35))
+        : ((arch.paintStyle === 'flick_roll' || arch.paintStyle === 'wide_roll') || !onOwnInk));
     it.fire = wantFollowupRoll && wantMove && inkFrac > 0.08;
     return null;
   }
 
   // 5. Continue active roll smoothly until effectiveRollHold expires (avoid triggering 16F rollStop lock!)
   if (rolling) {
-    if (wantMove && inkFrac > 0.06 && (needPaint || (brain._rollerRollTime || 0) < effectiveRollHold)) {
+    if (!wideFrontlineFlick && wantMove && inkFrac > 0.06 && (needPaint || (brain._rollerRollTime || 0) < effectiveRollHold)) {
       it.fire = true;
       it.squid = false;
       it.jump = false;
-      // Big Swig wide-roll整地: apply a subtle organic weave when rolling over unpainted turf
-      if (arch.paintStyle === 'wide_roll' && move && (brain._rollerRollTime || 0) > 0.28) {
+      if (ctx) ctx.strafeHandled = true;
+      // Big Swig wide-roll整地: apply a subtle organic weave when rolling over unpainted turf (WD-2 kept, suppressed on tower/carry)
+      if (arch.paintStyle === 'wide_roll' && !suppressStrafe && move && (brain._rollerRollTime || 0) > 0.28) {
         const mx = move.x || 0;
         const mz = move.z || 0;
         const ml = Math.hypot(mx, mz);
@@ -575,12 +600,14 @@ export function applyRollerTurfPaint(brain, G, actor, dt, move, wantMove, baseYa
     return null;
   }
 
-  // 7. Low ink discipline with hysteresis (especially critical for Dynamo 21% / Flingza 12% per swing)
-  if (inkFrac < arch.minPaintInk) {
+  // 7. Low ink discipline with hysteresis (Dynamo 21% / Flingza 12% / Big Swig frontline flick 9%)
+  const minPaintInk = wideFrontlineFlick ? 0.18 : arch.minPaintInk;
+  const inkRecoverFloor = wideFrontlineFlick ? 0.35 : arch.inkRecoverFloor;
+  if (inkFrac < minPaintInk) {
     pState.recoveringInk = true;
   } else if (
     pState.recoveringInk &&
-    (inkFrac >= arch.inkRecoverFloor || onEnemyInk || timeLeft <= 5.5)
+    (inkFrac >= inkRecoverFloor || onEnemyInk || timeLeft <= 5.5)
   ) {
     pState.recoveringInk = false;
   }
@@ -618,7 +645,7 @@ export function applyRollerTurfPaint(brain, G, actor, dt, move, wantMove, baseYa
         it.fire = true;
         it.squid = false;
       }
-      return setAimOut(
+      return preserveAim ? null : setAimOut(
         pState.aimOut,
         computePaintYaw(baseYaw, cache, pState.flickCount, pState.seed, 0.26),
         arch.paintPitch,
@@ -638,7 +665,7 @@ export function applyRollerTurfPaint(brain, G, actor, dt, move, wantMove, baseYa
         it.squid = false;
         it.jump = true;
       }
-      return setAimOut(
+      return preserveAim ? null : setAimOut(
         pState.aimOut,
         computePaintYaw(baseYaw, cache, pState.flickCount, pState.seed, 0.26),
         arch.paintPitch,
@@ -670,15 +697,17 @@ export function applyRollerTurfPaint(brain, G, actor, dt, move, wantMove, baseYa
       pState.timer = 0;
       pState.flickCount++;
     }
-    return setAimOut(
+    return preserveAim ? null : setAimOut(
       pState.aimOut,
       computePaintYaw(baseYaw, cache, pState.flickCount, pState.seed, 0.26),
       arch.paintPitch,
     );
   }
 
-  // 9b. Dynamo Roller (WeaponRollerHeavy): horizontal flick suppression with organic angle fan & ink discipline
-  if (arch.paintStyle === 'horiz_flick' && onOwnInk) {
+  // 9b. Dynamo Roller (own ink) & Big Swig frontline/enemy-ink/ranked horizontal flick mode (WD-3)
+  if ((arch.paintStyle === 'horiz_flick' && onOwnInk) || wideFrontlineFlick) {
+    const fanMax = wideFrontlineFlick ? 0.28 : 0.32;
+    const flickPitch = wideFrontlineFlick ? -0.05 : arch.paintPitch;
     if (pState.phase === 'commit_flick') {
       pState.timer += stepDt;
       if (cooldown > 0.02 || pState.timer >= 0.16) {
@@ -689,15 +718,15 @@ export function applyRollerTurfPaint(brain, G, actor, dt, move, wantMove, baseYa
         it.fire = true;
         it.squid = false;
       }
-      return setAimOut(
+      return preserveAim ? null : setAimOut(
         pState.aimOut,
-        computePaintYaw(baseYaw, cache, pState.flickCount, pState.seed, 0.32),
-        arch.paintPitch,
+        computePaintYaw(baseYaw, cache, pState.flickCount, pState.seed, fanMax),
+        flickPitch,
       );
     }
     if (cooldown > EPS) {
       it.fire = false;
-      if (!coolerPending && cooldown > 0.06 && !isSquidLocked(wr, G)) {
+      if (!coolerPending && onOwnInk && cooldown > 0.06 && !isSquidLocked(wr, G)) {
         it.squid = true;
       }
       return null;
@@ -712,10 +741,10 @@ export function applyRollerTurfPaint(brain, G, actor, dt, move, wantMove, baseYa
     pState.phase = 'commit_flick';
     pState.timer = 0;
     pState.flickCount++;
-    return setAimOut(
+    return preserveAim ? null : setAimOut(
       pState.aimOut,
-      computePaintYaw(baseYaw, cache, pState.flickCount, pState.seed, 0.32),
-      arch.paintPitch,
+      computePaintYaw(baseYaw, cache, pState.flickCount, pState.seed, fanMax),
+      flickPitch,
     );
   }
 
@@ -724,12 +753,19 @@ export function applyRollerTurfPaint(brain, G, actor, dt, move, wantMove, baseYa
   // Clear any stale Flingza/Dynamo phase if we fell through after stepping off own ink or into endgame.
   pState.phase = 'idle';
   pState.timer = 0;
-  // Keep fire held continuously through cooldown <= 0.25 so the drum transitions smoothly into rolling
-  // instead of aborting into squid during post-flick cooldown!
+  // Early post-flick cooldown (> 0.25s): glide forward in squid on own ink to cover fresh ground & recover ink
+  // instead of walking slowly in kid form over already-flicked turf (eliminates overlap & refill soft-lock).
   if (cooldown > 0.25) {
-    // Still in early post-flick lock before roll transition window
-    it.fire = true;
-    it.squid = false;
+    if (onOwnInk && !coolerPending && !isSquidLocked(wr, G)) {
+      it.fire = false;
+      it.squid = true;
+    } else if (arch.id === 'normal' || wr?.catalogState != null) {
+      it.fire = false;
+      it.squid = false;
+    } else {
+      it.fire = true;
+      it.squid = false;
+    }
     return null;
   }
 
@@ -743,8 +779,8 @@ export function applyRollerTurfPaint(brain, G, actor, dt, move, wantMove, baseYa
   it.fire = true;
   it.squid = false;
   pState.flickCount++;
-  const sweepStep = arch.id === 'wide' ? 0.24 : 0.18;
-  return setAimOut(
+  const sweepStep = arch.id === 'wide' ? 0.28 : (arch.id === 'normal' ? 0.26 : 0.18);
+  return preserveAim ? null : setAimOut(
     pState.aimOut,
     computePaintYaw(baseYaw, cache, pState.flickCount, pState.seed, sweepStep),
     arch.paintPitch,

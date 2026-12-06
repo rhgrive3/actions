@@ -6,6 +6,24 @@ const clamCombatAction = value => value === 'collect' || value === 'carry' || va
 import { firstThreeFinite } from './coordinates.mjs';
 import { OWNED_RANKED_BLOCKED } from './frame-ownership.mjs';
 import { specialAllowsMain } from '../bot-special-movement.mjs';
+import {
+  botEvaluateTurfPaint,
+  botStabilizeTurfAim,
+  botApplyTurfPaintMechanics,
+  botSafeRankedFire,
+  botMidProbeParams,
+  botRawWeaponFamily,
+} from '../bot-turf-paint.mjs';
+const _rankedPaintOpts = {
+  currentWantYaw: 0,
+  currentWantPitch: 0,
+  rankedMode: true,
+  rankedLayer: 2,
+  suppressStrafe: false,
+  preserveAim: false,
+  forcePaintLatch: false,
+};
+const _rankedAheadScratch = { own: 0, enemy: 0, empty: 1, n: 0 };
 const clamArcMemo = new WeakMap();
 // Exact, directly evaluated angles; no trigonometric approximation or reordered arithmetic.
 const CLAM_ARC_SAMPLES = Array.from({ length: 211 }, (_, step) => {
@@ -419,13 +437,71 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower) {
     }
   }
 
-  // Charge weapons emit on release. Objective fire held Fire every tick, so a
-  // Splatling/Charger/Stringer/Splatana spun up and never shot. Release at the
-  // bot's own full-charge point; a Splatling waits for its stream to finish.
-  const chargeKind = a.weapon?.behaviorKind || a.weapon?.kind;
-  if (it.fire && !rainmakerCarrier && CHARGE_KINDS.has(chargeKind)) {
-    const wr = a.weaponRunner || {}, release = finite(brain.chargeRelease, 0.95);
-    it.fire = !wr.streaming && !(wr.charging && finite(wr.charge) >= release);
+  // Track A Single-Authority Ranked Firing & Painting (Layer 0 / Layer 1 / Layer 2):
+  // - Layer 0 (rainmakerCarrier / throw / !specialAllowsMain): untouched.
+  // - Layer 1 (barrier / alreadyRiding / aimed defend / own-ink carry): keep aim & movement,
+  //   apply weapon-safe firing cadence (prevents charge & non-spy brella lockups).
+  // - Layer 2 (zones paint / clamCollectFire / off-ink carry / unaimed defend): delegate to
+  //   bot-turf-paint.mjs (9-arg unified contract) so all 11 weapon families paint properly.
+  if (!rainmakerCarrier && action !== 'throw' && specialAllowsMain(a)) {
+    const inkFrac = Math.max(0, Math.min(1, finite(a.ink, 0) / 100));
+    const hasPaintField = !!(G?.paint && typeof G.paint.regionStats === 'function');
+    const isLayer1 =
+      action === 'barrier' ||
+      alreadyRiding ||
+      (action === 'carry' && a.groundTeam === 1) ||
+      (action === 'defend' && Boolean(aim));
+    const isLayer2 = !isLayer1 && hasPaintField && (
+      action === 'paint' ||
+      clamCollectFire ||
+      (action === 'carry' && a.groundTeam !== 1) ||
+      (action === 'defend' && !aim && !alreadyRiding)
+    );
+    if (isLayer1 || !isLayer2) {
+      if (it.fire) {
+        botSafeRankedFire(brain, a, dt, inkFrac);
+      } else {
+        brain._rankedSafePrevFire = false;
+      }
+    } else if (isLayer2 && inkFrac > 0.02) {
+      const rawFam = botRawWeaponFamily(a.weapon, a.weapon?.behaviorKind || a.weapon?.kind || 'shooter');
+      const baseYaw = action === 'paint' && aim ? wantYaw : (horizontal > 0.25 ? Math.atan2(dx, dz) : a.yaw);
+      const wantMove = move.lengthSq() > 0.01;
+      const midP = botMidProbeParams(a.weapon, rawFam);
+      let ahead = _rankedAheadScratch;
+      if (G?.paint && typeof G.paint.regionStats === 'function' && a.pos) {
+        ahead = G.paint.regionStats(
+          a.pos.x + Math.sin(baseYaw) * midP.dMid,
+          a.pos.y,
+          a.pos.z + Math.cos(baseYaw) * midP.dMid,
+          midP.rMid,
+          a.team,
+          _rankedAheadScratch
+        ) || _rankedAheadScratch;
+      } else {
+        ahead.own = 0; ahead.enemy = 0; ahead.empty = 1; ahead.n = 1;
+      }
+      const needPaint = botEvaluateTurfPaint(brain, G, a, move, wantMove, baseYaw, ahead, inkFrac);
+      brain._turfPaintValidated = needPaint || action === 'paint' || clamCollectFire;
+      const stab = botStabilizeTurfAim(brain, G, a, rawFam, baseYaw, wantYaw, wantPitch);
+      if (stab) {
+        if (Number.isFinite(stab.yaw)) wantYaw = stab.yaw;
+        if (Number.isFinite(stab.pitch)) wantPitch = stab.pitch;
+      }
+      _rankedPaintOpts.currentWantYaw = wantYaw;
+      _rankedPaintOpts.currentWantPitch = wantPitch;
+      _rankedPaintOpts.rankedMode = true;
+      _rankedPaintOpts.rankedLayer = 2;
+      _rankedPaintOpts.suppressStrafe = alreadyRiding || action === 'carry';
+      _rankedPaintOpts.preserveAim = false;
+      _rankedPaintOpts.forcePaintLatch = action === 'paint' || clamCollectFire;
+      const mechAim = botApplyTurfPaintMechanics(brain, G, a, dt, move, wantMove, baseYaw, inkFrac, _rankedPaintOpts);
+      if (mechAim) {
+        if (Number.isFinite(mechAim.wantYaw)) wantYaw = mechAim.wantYaw;
+        if (Number.isFinite(mechAim.wantPitch)) wantPitch = mechAim.wantPitch;
+      }
+      if (alreadyRiding) move.set(0, 0, 0);
+    }
   }
 
   // Objective steering used to replace that decision, so bots walked straight
@@ -541,8 +617,10 @@ export function installRankedBots(api = {}) {
     // Refill owns its swim/paint cycle until the native controller releases it.
     // Replacing it with an objective fire input strands an empty tank on land.
     const refill = !carrier && this.mode === 'refill';
-    const duel = (rankedEscort || towerCombat || clamCombat) && enemy?.alive && enemy.team !== actor.team && this.seeTimer > 0
-      && Math.hypot(enemy.pos.x - actor.pos.x, enemy.pos.z - actor.pos.z) <= 16;
+    const zonesCombat = engine.mode === 'zones' && (goal.action === 'paint' || goal.action === 'defend');
+    const duelMaxDist = zonesCombat ? 12 : 16;
+    const duel = (rankedEscort || towerCombat || clamCombat || zonesCombat) && enemy?.alive && enemy.team !== actor.team && this.seeTimer > 0
+      && Math.hypot(enemy.pos.x - actor.pos.x, enemy.pos.z - actor.pos.z) <= duelMaxDist;
     if ((refill || duel) && nativeTail
       && typeof oldTail === 'function') {
       const row = rowForGoal;

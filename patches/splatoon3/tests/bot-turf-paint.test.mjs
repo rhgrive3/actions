@@ -12,6 +12,11 @@ import {
   botWeaponPaintProfile,
   botRefillPuddleMinInkFrac,
   botApplyRefillPuddle,
+  resolvePathStrafeScale,
+  botMidProbeParams,
+  botSwimTransitDist,
+  botTrySprinklerTurfThrow,
+  botSafeRankedFire,
 } from '../runtime/bot-turf-paint.mjs';
 import { MAIN_WEAPON_CATALOG } from '../runtime/main-weapon-catalog-data.mjs';
 import { adaptBuildSource } from '../../../scripts/inkwave-source-composition.mjs';
@@ -24,7 +29,7 @@ test('weapon-family & sub-archetype pitch calibration upgrades Brella, Splatana,
 
   const brellaActor = { pos: { x: 0, y: 0, z: 0 }, weapon: { catalogRecord: { family: 'brella' } } };
   assert.equal(botRawWeaponFamily(brellaActor.weapon, 'shooter'), 'brella');
-  assert.equal(botStabilizeTurfAim(brain, G, brellaActor, 'shooter', 0, 0, -0.42).pitch, -0.12);
+  assert.equal(botStabilizeTurfAim(brain, G, brellaActor, 'shooter', 0, 0, -0.42).pitch, -0.02);
 
   const splatanaActor = { pos: { x: 0, y: 0, z: 0 }, weapon: { catalogRecord: { family: 'splatana' } } };
   assert.equal(botRawWeaponFamily(splatanaActor.weapon, 'splatana'), 'splatana');
@@ -32,7 +37,7 @@ test('weapon-family & sub-archetype pitch calibration upgrades Brella, Splatana,
 
   const stringerActor = { pos: { x: 0, y: 0, z: 0 }, weapon: { catalogRecord: { family: 'stringer' } } };
   assert.equal(botRawWeaponFamily(stringerActor.weapon, 'stringer'), 'stringer');
-  assert.equal(botStabilizeTurfAim(brain, G, stringerActor, 'stringer', 0, 0, -0.42).pitch, -0.08);
+  assert.equal(botStabilizeTurfAim(brain, G, stringerActor, 'stringer', 0, 0, -0.42).pitch, 0.0);
 
   const rollerActor = { pos: { x: 0, y: 0, z: 0 }, weapon: { catalogRecord: { family: 'roller' } } };
   assert.equal(botRawWeaponFamily(rollerActor.weapon, 'roller'), 'roller');
@@ -957,4 +962,323 @@ test('botApplyRefillPuddle enforces shot-cost gating, aim convergence, edge guar
   const builtBots = adaptBuildSource('src/game/bots.js', rawBots);
   assert.equal((builtBots.match(/botApplyRefillPuddle\(/g) || []).length, 1);
   assert.ok(builtBots.includes('this._puddleT = -9; this._puddleHold = 0; it.move.set(0, 0, 0);'));
+});
+
+test('Track A: resolvePathStrafeScale enforces <= 0.55 cap, speed scaling, and G-3 safety zero guards', () => {
+  const navG = { nav: { nodes: [{ x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 5 }, { x: 0, y: 0, z: 10 }, { x: 0, y: 0, z: 15 }, { x: 0, y: 0, z: 20 }] } };
+  const baseBrain = { path: [0, 1, 2], pi: 1, noProg: 0, _pathRemaining: () => 10, _nearWater: () => false };
+  const baseActor = { pos: { x: 0, y: 0, z: 0 }, _rankedOnTower: false };
+
+  const lightWeapon = { catalogRecord: { parameters: { WeaponParam: { MoveSpeed: 0.086 } } } }; // 5.16 m/s
+  const heavyWeapon = { catalogRecord: { parameters: { WeaponParam: { MoveSpeed: 0.040 } } } }; // 2.40 m/s
+  const lightScale = resolvePathStrafeScale(baseBrain, navG, baseActor, lightWeapon, 'splatling', null);
+  const heavyScale = resolvePathStrafeScale(baseBrain, navG, baseActor, heavyWeapon, 'splatling', null);
+  assert.ok(lightScale <= 0.55 && lightScale > heavyScale, `expected light (${lightScale}) <= 0.55 and > heavy (${heavyScale})`);
+  assert.ok(Math.abs(heavyScale - 0.22) < 1e-6, `expected heavy 0.22, got ${heavyScale}`);
+
+  // G-3 zero guards
+  assert.equal(resolvePathStrafeScale({ ...baseBrain, noProg: 0.40 }, navG, baseActor, lightWeapon, 'splatling', null), 0);
+  assert.equal(resolvePathStrafeScale(baseBrain, navG, { ...baseActor, _rankedOnTower: true }, lightWeapon, 'splatling', null), 0);
+  assert.equal(resolvePathStrafeScale(baseBrain, navG, baseActor, lightWeapon, 'splatling', { suppressStrafe: true }), 0);
+  const navGWithLevel = { ...navG, level: { groundHeight: () => 0 } };
+  assert.equal(resolvePathStrafeScale({ ...baseBrain, _nearWater: () => true }, navGWithLevel, baseActor, lightWeapon, 'splatling', null), 0);
+  // Regression guard: _nearWater must NOT be invoked when G.level.groundHeight is absent
+  assert.ok(resolvePathStrafeScale({ ...baseBrain, _nearWater: () => { throw new Error('must not call _nearWater without groundHeight'); } }, navG, baseActor, lightWeapon, 'splatling', null) > 0);
+  assert.equal(resolvePathStrafeScale({ ...baseBrain, _pathRemaining: () => 2.0 }, navG, baseActor, lightWeapon, 'splatling', null), 0);
+  const steepG = { nav: { nodes: [{ x: 0, y: 0, z: 0 }, { x: 0, y: 0.5, z: 5 }, { x: 0, y: 1, z: 10 }, { x: 0, y: 1, z: 15 }, { x: 0, y: 1, z: 20 }] } };
+  assert.equal(resolvePathStrafeScale(baseBrain, steepG, baseActor, lightWeapon, 'splatling', null), 0);
+});
+
+test('Track A: catalog ID fixes (WeaponRollerNormal=0.45, WeaponSaber*, WeaponSlosherWashtub), PR-1 cache, G-2 high-ground guard, storm & 96-3 sprinkler', () => {
+  assert.equal(botWeaponPaintProfile({ id: 'roller', sourceMainActor: 'WeaponRollerNormal' }, 'roller').rollHold, 0.45);
+  assert.equal(botWeaponPaintProfile({ sourceMainActor: 'WeaponSaberHeavy' }, 'splatana').sweepAmp, 0.38);
+  assert.equal(botWeaponPaintProfile({ sourceMainActor: 'WeaponSaberNormal' }, 'splatana').sweepAmp, 0.44);
+  assert.equal(botWeaponPaintProfile({ sourceMainActor: 'WeaponSaberLite' }, 'splatana').strafe, 0.36);
+  assert.equal(botWeaponPaintProfile({ sourceMainActor: 'WeaponSlosherWashtub' }, 'slosher').pitch, -0.02);
+
+  // PR-1 probe scaling & cache fields (mock safe defaults)
+  const shortP = botMidProbeParams({ range: 10 }, 'shooter');
+  const longP = botMidProbeParams({ range: 26 }, 'charger');
+  assert.ok(longP.dMid > shortP.dMid && longP.dFlank > shortP.dFlank);
+
+  const mockBrain = { _paintObservationEpoch: 1 };
+  botEvaluateTurfPaint(mockBrain, { level: { faces: [1] } }, { pos: { x: 0, y: 0, z: 0 }, team: 0, weapon: { range: 20 } }, { x: 0, z: 1 }, true, 0, { own: 0.4, enemy: 0.2, n: 10 }, 0.8);
+  assert.ok(Number.isFinite(mockBrain._turfMultiCache.farNeed));
+  assert.ok(Number.isFinite(mockBrain._turfMultiCache.probeReach));
+  assert.ok(Number.isFinite(mockBrain._turfMultiCache.farUnpaintedDist));
+  assert.equal(typeof mockBrain._turfMultiCache.nearUnpainted, 'boolean');
+
+  // G-2 high-ground empty-fire guard (dy <= -3.6)
+  const hgBrain = { path: [0], pi: 0, sweep: 0 };
+  const hgActor = { pos: { x: 0, y: 5.0, z: 0 }, weapon: { catalogRecord: { family: 'charger' }, sourceMainActor: 'WeaponChargerLong' } };
+  const hgG = { nav: { nodes: [{ x: 0, y: 0.5, z: 8 }] }, level: { faces: [1] } };
+  const hgAim = botStabilizeTurfAim(hgBrain, hgG, hgActor, 'charger', 0, 0, 0.02);
+  assert.ok(hgAim.pitch <= -0.08, `expected high-ground drop pitch <= -0.08, got ${hgAim.pitch}`);
+
+  // 'storm' special unleash in final 30s + buzzer-beater 'bomb'
+  const stormActor = {
+    team: 0, grounded: true, pos: { x: 0, y: 0, z: 0 },
+    weapon: { catalogRecord: { family: 'slosher' }, special: 'storm', sub: 'bomb', range: 15 },
+    weaponRunner: { cooldown: 0 },
+    specialReady: () => true,
+    intent: { fire: false, squid: false, sub: false, special: false },
+  };
+  const stormBrain = { bombCd: 0, _turfPaintLatch: false, _turfPaintValidated: false };
+  botApplyTurfPaintMechanics(stormBrain, { match: { mode: 'turf', time: 2.0 } }, stormActor, 1 / 60, { x: 0, z: 1 }, true, 0, 0.85);
+  assert.equal(stormActor.intent.special, true, 'storm special must unleash in final 30s');
+  assert.equal(stormActor.intent.sub, true, 'bomb buzzer-beater must trigger at timeLeft=2.0');
+
+  // 96-3 sprinkler strict guard (ink >= 0.85, cd >= 25s, own < 0.25, high-cost exclusions)
+  const spActor = {
+    team: 0, grounded: true, pos: { x: 0, y: 0, z: 0 },
+    weapon: { id: 's3-shooter-heavy', catalogRecord: { family: 'shooter' }, sub: 'sprinkler', range: 16 },
+    weaponRunner: { cooldown: 0 },
+    intent: { fire: false, squid: false, sub: false, special: false },
+  };
+  const spBrain = { bombCd: 0 };
+  const unpaintedCache = { multiActive: true, effOwn: 0.18, effEnemy: 0.05 };
+  const paintedCache = { multiActive: true, effOwn: 0.30, effEnemy: 0.05 };
+  assert.equal(botTrySprinklerTurfThrow(spBrain, { match: { mode: 'turf', time: 60 }, time: 10 }, spActor, 0.80, unpaintedCache), false, 'blocked below 0.85 ink');
+  assert.equal(botTrySprinklerTurfThrow(spBrain, { match: { mode: 'turf', time: 60 }, time: 10 }, spActor, 0.90, paintedCache), false, 'blocked when effOwn >= 0.25');
+  assert.equal(botTrySprinklerTurfThrow(spBrain, { match: { mode: 'turf', time: 60 }, time: 10 }, spActor, 0.90, null), false, 'blocked without multiActive cache');
+  assert.equal(botTrySprinklerTurfThrow(spBrain, { match: { mode: 'turf', time: 60 }, time: 10 }, spActor, 0.90, unpaintedCache), true, 'allowed at >= 0.85 ink and effOwn < 0.25');
+  assert.equal(spActor.intent.sub, true);
+  assert.ok(spBrain.bombCd >= 25.0, `expected cooldown >= 25s, got ${spBrain.bombCd}`);
+  assert.ok(spBrain._sprinklerRecoverT > 0);
+  // High-cost soft-lock exclusions (s3-charger-pencil, s3-blaster-precision)
+  for (const excludedId of ['s3-charger-pencil', 's3-blaster-precision']) {
+    const exActor = {
+      team: 0, grounded: true, pos: { x: 0, y: 0, z: 0 },
+      weapon: { id: excludedId, sub: 'sprinkler', range: 20 },
+      weaponRunner: { cooldown: 0 },
+      intent: { fire: false, squid: false, sub: false, special: false },
+    };
+    assert.equal(botTrySprinklerTurfThrow({ bombCd: 0 }, { match: { mode: 'turf', time: 60 }, time: 10 }, exActor, 0.95, unpaintedCache), false, `${excludedId} must be excluded from flat-paint sprinkler throw`);
+  }
+
+  // botSafeRankedFire: non-spy brella rising edge vs spy continuous
+  const paraActor = {
+    weapon: { catalogRecord: { family: 'brella', sourceActor: 'WeaponShelterNormal' } },
+    weaponRunner: { cooldown: 0 },
+    intent: { fire: true },
+  };
+  const paraBrain = {};
+  botSafeRankedFire(paraBrain, paraActor, 1 / 60, 0.8);
+  assert.equal(paraActor.intent.fire, true, 'first tick rising edge');
+  botSafeRankedFire(paraBrain, paraActor, 1 / 60, 0.8);
+  assert.equal(paraActor.intent.fire, false, 'second tick releases to prevent canopy lock');
+  assert.ok(botSwimTransitDist({ range: 12 }, 'shooter') > 2.5);
+});
+
+test('Track B: all 26 catalog shooters, dualies, and sloshers derive physics-based profiles without NaN', () => {
+  const trackBRecords = MAIN_WEAPON_CATALOG.records.filter(
+    r => r.family === 'shooter' || r.family === 'dualies' || r.family === 'slosher'
+  );
+  assert.equal(trackBRecords.length, 26, `expected 26 Track B catalog weapons, got ${trackBRecords.length}`);
+
+  const byId = new Map();
+  for (const rec of trackBRecords) {
+    const weapon = {
+      id: rec.id,
+      kind: 'catalog',
+      behaviorKind: rec.family,
+      sourceMainActor: rec.sourceActor,
+      range: rec.matchmakingRange,
+      catalogRecord: rec,
+    };
+    const prof = botWeaponPaintProfile(weapon, rec.family);
+    assert.equal(prof.isTrackBCatalog, true, `${rec.id} must use Track B physics derivation`);
+    for (const k of ['pitch', 'sweepAmp', 'sweepRate', 'strafe', 'minPaintInk']) {
+      assert.ok(Number.isFinite(prof[k]), `${rec.id}.${k} must be finite, got ${prof[k]}`);
+    }
+    byId.set(rec.id, { weapon, prof });
+  }
+
+  // Long-range shooters (6) & dualies (3) horizontalize to [-0.02, 0.00]
+  const longHorizontalIds = [
+    's3-shooter-expert', 's3-shooter-heavy', 's3-shooter-long',
+    's3-shooter-quicklong', 's3-shooter-triplequick', 's3-shooter-triplemiddle',
+    's3-maneuver-gallon', 's3-maneuver-dual', 's3-maneuver-long',
+  ];
+  for (const id of longHorizontalIds) {
+    const { weapon, prof } = byId.get(id);
+    assert.ok(prof.pitch >= -0.02 && prof.pitch <= 0.0, `${id} expected horizontal pitch in [-0.02, 0], got ${prof.pitch}`);
+    const stabilized = botStabilizeTurfAim({ sweep: 0 }, { level: { faces: [1] } }, { pos: { x: 0, y: 0, z: 0 }, weapon }, weapon.behaviorKind, 0, 0, -0.10);
+    assert.equal(stabilized.pitch, prof.pitch, `${id} botStabilizeTurfAim must apply derived horizontal pitch`);
+  }
+
+  // Bottle Geyser (C3LB-5): excluded from long-range horizontalization and far probe expansion
+  const bottle = byId.get('s3-shooter-flash');
+  assert.equal(bottle.prof.isBottleHold, true);
+  assert.ok(bottle.prof.pitch <= -0.05, `Bottle hold-auto must NOT horizontalize, got ${bottle.prof.pitch}`);
+  assert.equal(botMidProbeParams(bottle.weapon, 'shooter').range, 11.18);
+
+  // MoveSpeed-driven strafe & DegSwerve-driven sweepAmp monotonicity
+  assert.ok(byId.get('s3-shooter-quickmiddle').prof.strafe > byId.get('s3-shooter-heavy').prof.strafe, 'N-ZAP85 strafe > .96 Gal');
+  assert.ok(byId.get('s3-maneuver-short').prof.strafe > byId.get('s3-maneuver-gallon').prof.strafe, 'Dapple strafe > Glooga');
+  assert.ok(byId.get('s3-shooter-precision').prof.sweepAmp > byId.get('s3-shooter-blaze').prof.sweepAmp, 'Splash-o-matic 0 deg sweepAmp > Aerospray');
+
+  // All 6 sloshers derive flat-ground level-to-upward arc [+0.015, +0.05]
+  for (const rec of trackBRecords.filter(r => r.family === 'slosher')) {
+    const { prof } = byId.get(rec.id);
+    assert.ok(prof.pitch >= 0.015 && prof.pitch <= 0.05, `${rec.id} slosher flat pitch expected in [0.015, 0.05], got ${prof.pitch}`);
+  }
+});
+
+test('Track B: Bottle hold-auto latch (C3LB-4), L3 burst cadence, Gaen GA-4 strict guards, and Slosher G-2/V-split/hysteresis', () => {
+  const makeCatalogWeapon = (id) => {
+    const rec = MAIN_WEAPON_CATALOG.records.find(r => r.id === id);
+    return {
+      id: rec.id,
+      kind: 'catalog',
+      behaviorKind: rec.family,
+      sourceMainActor: rec.sourceActor,
+      range: rec.matchmakingRange,
+      catalogRecord: rec,
+    };
+  };
+
+  // 1. Bottle Geyser continuous hold-auto across inkFrac 0.25 -> 0.13 (no s.frame reset)
+  const bottleW = makeCatalogWeapon('s3-shooter-flash');
+  const bottleActor = {
+    team: 0, grounded: true, groundTeam: 1, pos: { x: 0, y: 0, z: 0 },
+    weapon: bottleW,
+    weaponRunner: { cooldown: 0.05 },
+    intent: { fire: false, squid: false, sub: false, special: false, jump: false },
+  };
+  const bottleBrain = { _turfPaintLatch: true, _turfPaintValidated: true, paintPause: 0 };
+  for (const ink of [0.25, 0.18, 0.15, 0.13]) {
+    botEvaluateTurfPaint(bottleBrain, { level: { faces: [1] } }, bottleActor, { x: 0, z: 1 }, true, 0, { own: 0.78, enemy: 0, n: 10 }, ink);
+    botApplyTurfPaintMechanics(bottleBrain, { match: { mode: 'turf', time: 60 } }, bottleActor, 1 / 60, { x: 0, z: 1 }, true, 0, ink);
+    assert.equal(bottleActor.intent.fire, true, `Bottle must hold fire continuously at inkFrac=${ink}`);
+  }
+
+  // 2. L3 Nozzlenose burst rising-edge cadence
+  const l3W = makeCatalogWeapon('s3-shooter-triplequick');
+  const l3Actor = {
+    team: 0, grounded: true, groundTeam: 1, pos: { x: 0, y: 0, z: 0 },
+    weapon: l3W,
+    weaponRunner: { cooldown: 0, catalogState: { pending: false } },
+    intent: { fire: false, squid: false, sub: false, special: false, jump: false },
+    _prevIntent: { fire: false },
+  };
+  const l3Brain = { _turfPaintLatch: true, _turfPaintValidated: true, paintPause: 0 };
+  botApplyTurfPaintMechanics(l3Brain, { match: { mode: 'turf', time: 60 } }, l3Actor, 1 / 60, { x: 0, z: 1 }, true, 0, 0.8);
+  assert.equal(l3Actor.intent.fire, true, 'L3 fires on rising edge');
+  l3Actor._prevIntent.fire = true;
+  botApplyTurfPaintMechanics(l3Brain, { match: { mode: 'turf', time: 60 } }, l3Actor, 1 / 60, { x: 0, z: 1 }, true, 0, 0.8);
+  assert.equal(l3Actor.intent.fire, false, 'L3 releases between bursts for next rising edge');
+
+  // 3. Gaen FF GA-4 strict guards (blocked on active nav path, noProg > 0, nearWater, low ink; allowed in open flat)
+  const gaenW = makeCatalogWeapon('s3-maneuver-long');
+  const makeGaenActor = () => ({
+    team: 0, grounded: true, groundTeam: 1, pos: { x: 0, y: 0, z: 0 },
+    weapon: gaenW,
+    weaponRunner: { cooldown: 0, rollsLeft: 1, dodge: false },
+    intent: { fire: false, squid: false, sub: false, special: false, jump: false },
+  });
+  const denseCache = { multiActive: true, totalN: 20, effOwn: 0.25, effEnemy: 0.1, flankBias: 0 };
+  const navG = { match: { mode: 'turf', time: 60 }, nav: { nodes: [{}, {}, {}, {}, {}] } };
+
+  // Blocked on active nav path without clearance
+  const g1 = makeGaenActor();
+  const b1 = { _turfPaintLatch: true, _turfPaintValidated: true, _turfMultiCache: denseCache, path: [0, 1, 2], pi: 0, noProg: 0, _nearWater: () => false };
+  botApplyTurfPaintMechanics(b1, navG, g1, 1 / 60, { x: 0, z: 1 }, true, 0, 0.8);
+  assert.equal(g1.intent.jump, false, 'GA-4 must NOT slide on active narrow nav path');
+
+  // Blocked when noProg > 0
+  const g2 = makeGaenActor();
+  const b2 = { _turfPaintLatch: true, _turfPaintValidated: true, _turfMultiCache: denseCache, path: null, noProg: 0.1, _nearWater: () => false };
+  botApplyTurfPaintMechanics(b2, navG, g2, 1 / 60, { x: 0, z: 1 }, true, 0, 0.8);
+  assert.equal(g2.intent.jump, false, 'GA-4 must NOT slide when noProg > 0');
+
+  // Allowed in open flat unpainted area with all 6 guards satisfied, then exits cleanly at ink <= 0.20
+  const g3 = makeGaenActor();
+  const b3 = { _turfPaintLatch: true, _turfPaintValidated: true, _turfMultiCache: denseCache, path: null, noProg: 0, _nearWater: () => false };
+  botApplyTurfPaintMechanics(b3, navG, g3, 1 / 60, { x: 0, z: 1 }, true, 0, 0.75);
+  assert.equal(g3.intent.jump, true, 'GA-4 triggers 1-slide turret when all 6 guards pass');
+  assert.ok(b3._gaenTurretT > 0);
+  botApplyTurfPaintMechanics(b3, navG, g3, 1 / 60, { x: 0, z: 1 }, true, 0, 0.18);
+  assert.equal(b3._gaenTurretT, 0, 'GA-4 aborts turret when inkFrac <= 0.20');
+  assert.equal(g3.intent.squid, true, 'GA-4 transitions immediately to squid refill on own ink');
+
+  // 4. Explosher G-2 high-ground guard + high-cost hysteresis (minPaintInk >= 0.23)
+  const expW = makeCatalogWeapon('s3-slosher-washtub');
+  const expActor = {
+    team: 0, grounded: true, groundTeam: 1, pos: { x: 0, y: 5.0, z: 0 },
+    weapon: expW,
+    weaponRunner: { cooldown: 0 },
+    intent: { fire: false, squid: false, sub: false, special: false, jump: false },
+  };
+  const hgG = { nav: { nodes: [{ x: 0, y: 0.5, z: 8 }] }, level: { faces: [1] } };
+  const expHgAim = botStabilizeTurfAim({ path: [0], pi: 0, sweep: 0 }, hgG, expActor, 'slosher', 0, 0, -0.14);
+  assert.ok(expHgAim.pitch <= -0.08, `Explosher high-ground G-2 guard must prevent skyward empty-fire, got ${expHgAim.pitch}`);
+
+  const expBrain = { _turfPaintLatch: true, _turfPaintValidated: true, paintPause: 0 };
+  botApplyTurfPaintMechanics(expBrain, { match: { mode: 'turf', time: 60 } }, expActor, 1 / 60, { x: 0, z: 1 }, true, 0, 0.20);
+  assert.equal(expActor.intent.fire, false, 'Explosher stops firing below high-cost hysteresis floor');
+  assert.equal(expActor.intent.squid, true, 'Explosher squids on own ink to recover');
+
+  // 5. Dread Wringer (WeaponSlosherDouble) 8F delayed 2nd-wave V-split yaw kick & mid-swing lockDamp unlock
+  const mopW = makeCatalogWeapon('s3-slosher-double');
+  const mopActor = {
+    team: 0, grounded: true, groundTeam: 1, pos: { x: 0, y: 0, z: 0 },
+    weapon: mopW,
+    weaponRunner: { cooldown: 0.30 },
+    intent: { fire: false, squid: false, sub: false, special: false, jump: false },
+  };
+  const mopBrain = { _turfPaintLatch: true, _turfPaintValidated: true, paintPause: 0, _moprinPrevCd: 0 };
+  const mopAim = botApplyTurfPaintMechanics(mopBrain, { match: { mode: 'turf', time: 60 } }, mopActor, 1 / 60, { x: 0, z: 1 }, true, 0, 0.80, { currentWantYaw: 0.5 });
+  assert.ok(mopAim && Math.abs(Math.abs(mopAim.wantYaw - 0.5) - 0.21) < 1e-6, 'Dread Wringer applies ±0.21 rad V-split yaw kick during 8F window');
+
+  // Mid-swing sweep unlocked (lockDamp === 1.0) vs Explosher damped (0.35)
+  const sweepBrain = { sweep: Math.PI / 2, _turfMultiCache: { multiActive: true, flankBias: 0, nearOwn: 0.9 } };
+  const mopSweep = botStabilizeTurfAim({ ...sweepBrain }, { level: { faces: [1] } }, mopActor, 'slosher', 0, 0, -0.14);
+  assert.ok(Math.abs(mopSweep.yaw) > 0.45, `Dread Wringer mid-swing sweep must be undamped, got yaw=${mopSweep.yaw}`);
+});
+
+test('Track A Iteration 2: [G2-BLK-1] flat-ground profiles & [G2-BLK-2] transitSkip sampledMidOwn', () => {
+  // [G2-BLK-1] Chargers (0.0), Splatlings (0.0), Brellas (-0.02), Stringers (0.0, Wellstring cap 0.15)
+  assert.equal(botWeaponPaintProfile({ sourceMainActor: 'WeaponChargerPencil' }, 'charger').pitch, 0.0);
+  assert.equal(botWeaponPaintProfile({ sourceMainActor: 'WeaponChargerQuick' }, 'charger').pitch, 0.0);
+  assert.equal(botWeaponPaintProfile({ id: 'charger', range: 26 }, 'charger').pitch, 0.0);
+  assert.equal(botWeaponPaintProfile({ sourceMainActor: 'WeaponSpinnerQuick' }, 'splatling').pitch, 0.0);
+  assert.equal(botWeaponPaintProfile({ sourceMainActor: 'WeaponSpinnerHyper', range: 24 }, 'splatling').pitch, 0.0);
+  assert.equal(botWeaponPaintProfile({ id: 'splatling', range: 18 }, 'splatling').pitch, 0.0);
+  assert.equal(botWeaponPaintProfile({ sourceMainActor: 'WeaponShelterNormal' }, 'brella').pitch, -0.02);
+  assert.equal(botWeaponPaintProfile({ sourceMainActor: 'WeaponShelterCompact' }, 'brella').pitch, -0.02);
+  assert.equal(botWeaponPaintProfile({ sourceMainActor: 'WeaponStringerShort' }, 'stringer').pitch, 0.0);
+  const wellProf = botWeaponPaintProfile({ sourceMainActor: 'WeaponStringerExplosion' }, 'stringer');
+  assert.equal(wellProf.pitch, 0.0);
+  assert.equal(wellProf.stringerChargeCap, 0.15);
+  assert.equal(botWeaponPaintProfile({ sourceMainActor: 'WeaponRollerHunter' }, 'roller').pitch, -0.14);
+  assert.equal(botWeaponPaintProfile({ sourceMainActor: 'WeaponBrushHeavy' }, 'brush').sweepAmp, 0.62);
+  const pabloProf = botWeaponPaintProfile({ sourceMainActor: 'WeaponBrushMini' }, 'brush');
+  assert.equal(pabloProf.pitch, 0.055);
+  assert.equal(pabloProf.sweepAmp, 0.78);
+
+  // [G2-BLK-2] transitSkip === true using cache.sampledMidOwn >= 0.58
+  const mkPaintG = (nearOwn) => ({
+    level: { faces: [1, 2, 3, 4, 5, 6, 7] },
+    paint: {
+      grid: {},
+      regionStats: (_x, _y, _z, r, _team, out) => {
+        out.own = r === 2.0 ? nearOwn : 0.70;
+        out.enemy = 0.0;
+        out.empty = 1 - out.own;
+        out.n = 10;
+        return out;
+      },
+    },
+  });
+  const tsActor = { team: 0, groundTeam: 1, pos: { x: 0, y: 0, z: 0 }, weapon: { range: 12 }, alive: true, hp: 100 };
+  const tsBrain = { _paintObservationEpoch: 1, _pathRemaining: () => 12.0 };
+  const skipped = botEvaluateTurfPaint(tsBrain, mkPaintG(0.68), tsActor, { x: 0, z: 1 }, true, 0, { own: 0.60, enemy: 0.0, n: 10 }, 0.70);
+  assert.equal(skipped, false, 'transitSkip must return false when sampledMidOwn >= 0.58 and nearOwn >= 0.62');
+  assert.equal(tsBrain._turfMultiCache.sampledMidOwn, 0.60);
+
+  // When sampledMidOwn < 0.58, transitSkip does NOT trigger
+  const tsBrain2 = { _paintObservationEpoch: 2, _pathRemaining: () => 12.0 };
+  const notSkipped = botEvaluateTurfPaint(tsBrain2, mkPaintG(0.68), tsActor, { x: 0, z: 1 }, true, 0, { own: 0.50, enemy: 0.0, n: 10 }, 0.70);
+  assert.equal(notSkipped, true, 'must keep painting when sampledMidOwn < 0.58');
 });

@@ -12,6 +12,7 @@
 // - O(1) time and zero per-tick heap allocations on the steady-state hot path.
 
 import { specialAllowsMain, specialAllowsSub } from './bot-special-movement.mjs';
+import { resolvePathStrafeScale } from './bot-turf-paint.mjs';
 
 const HZ = 60;
 const EPS = 1e-6;
@@ -65,7 +66,7 @@ export const SPLATANA_PROFILES = Object.freeze({
     paintPitch: -0.095,
     paintSweepAmp: 0.44,
     paintStrafe: 0.34,
-    usePathChargeInTurf: false,
+    usePathChargeInTurf: true,
     reserveWindow: 11 / HZ,
     chargeHoldMax: 0.26,
     stepHoldMax: 0.16,
@@ -455,14 +456,48 @@ export function applySplatanaTurfPaint(brain, G, actor, dt, move, wantMove, base
   st.chargeHoldT = 0;
   st.inStepBand = false;
   st.inHorizBand = false;
-  st.inkRecovering = false;
+  if (profile.archetype !== 'heavy') {
+    st.inkRecovering = false;
+  }
 
   // Clear legacy charger-style paintPause stalls; Splatana cadence is governed by weapon cooldown & reserve
   if ((brain.paintPause || 0) > 0) {
     brain.paintPause = 0;
   }
 
-  const cache = brain._turfMultiCache;
+  const cache = ctx?.cache || brain._turfMultiCache || null;
+  const onOwnInk = actor.groundTeam === 1;
+  const onEnemyInk = actor.groundTeam === 2;
+  const timeLeft = Number.isFinite(ctx?.timeLeft)
+    ? ctx.timeLeft
+    : (Number.isFinite(G?.match?.time) ? G.match.time : (Number.isFinite(G?.timeLeft) ? G.timeLeft : 120));
+  const suppressStrafe = Boolean(ctx?.suppressStrafe);
+  const preserveAim = Boolean(ctx?.preserveAim);
+
+  // Decavitator (heavy) paint ink hysteresis (C6-6: 6.5%/30F + 50F lock -> 18% to 38%)
+  if (profile.archetype === 'heavy') {
+    if (st.inkRecovering) {
+      if (inkFrac >= 0.38 || onEnemyInk || timeLeft <= 6.5) {
+        st.inkRecovering = false;
+      } else {
+        it.fire = false;
+        st.turfPathCharge = false;
+        if (!brain._coolerPickupPending && onOwnInk) it.squid = true;
+        st.wasCharging = !!wr.charging;
+        st.lastCharge = curCharge;
+        return null;
+      }
+    } else if (inkFrac < 0.18 && !onEnemyInk && timeLeft > 6.5) {
+      st.inkRecovering = true;
+      it.fire = false;
+      st.turfPathCharge = false;
+      if (!brain._coolerPickupPending && onOwnInk) it.squid = true;
+      st.wasCharging = !!wr.charging;
+      st.lastCharge = curCharge;
+      return null;
+    }
+  }
+
   const pitchReady = typeof ctx?.pitchReady === 'boolean'
     ? ctx.pitchReady
     : (typeof brain._turfPaintValidated === 'boolean' ? brain._turfPaintValidated : true);
@@ -490,14 +525,17 @@ export function applySplatanaTurfPaint(brain, G, actor, dt, move, wantMove, base
   // Decide whether to do a full-charge vertical path-carving slash:
   // Only when enabled by profile, moving along an unpainted/enemy path with healthy ink.
   const onNonOwnInk = actor.groundTeam !== 1;
-  const longPathAhead = typeof brain._pathRemaining === 'function' ? brain._pathRemaining() > 8.5 : false;
+  const longPathAhead = typeof brain._pathRemaining === 'function' ? brain._pathRemaining() > 14.0 : false;
+  const effOwn = cache?.multiActive && Number.isFinite(cache.effOwn) ? cache.effOwn : 0.5;
   const wantPathCharge = Boolean(
     profile.usePathChargeInTurf &&
+    !brain.target &&
     wantMove &&
     wantPaintNow &&
-    inkFrac > 0.38 &&
+    inkFrac > 0.45 &&
     onNonOwnInk &&
-    (longPathAhead || (cache?.multiActive && cache.effOwn < 0.30)) &&
+    longPathAhead &&
+    effOwn < 0.35 &&
     (st.turfSwingCount % 4 === 3)
   );
 
@@ -537,10 +575,18 @@ export function applySplatanaTurfPaint(brain, G, actor, dt, move, wantMove, base
     it.fire = false;
   }
 
-  // Natural lateral crab-walk ("カニ歩き塗り") while slashing or during short swing cooldown
+  // Natural lateral crab-walk ("カニ歩き塗り") routed through Track A's resolvePathStrafeScale ([BLK-6])
   const activelyPainting = it.fire || wr.charging || ((wr.cooldown || 0) > EPS && needPaint);
-  const hasActiveNavPath = Array.isArray(brain.path) && brain.path.length > 1 && G?.nav?.nodes?.length > 4;
-  const strafeRatio = hasActiveNavPath ? profile.paintStrafe * 0.24 : profile.paintStrafe;
+  const pathScale = (st.turfPathCharge || suppressStrafe)
+    ? 0
+    : (typeof resolvePathStrafeScale === 'function'
+        ? resolvePathStrafeScale(brain, G, actor, actor.weapon, 'splatana', ctx)
+        : 0.18);
+  const strafeRatio = profile.paintStrafe * pathScale;
+
+  if (ctx && (activelyPainting || st.turfPathCharge)) {
+    ctx.strafeHandled = true;
+  }
 
   if (activelyPainting && wantMove && strafeRatio > 0 && move && typeof move.x === 'number') {
     st.turfStrafeTimer -= safeDt;
@@ -564,9 +610,19 @@ export function applySplatanaTurfPaint(brain, G, actor, dt, move, wantMove, base
   st.wasCharging = !!wr.charging;
   st.lastCharge = curCharge;
 
-  if (ctx && Number.isFinite(ctx.wantYaw)) {
+  if (preserveAim) return null;
+  if (st.turfPathCharge) {
     const out = st.aimOut;
-    out.wantYaw = ctx.wantYaw;
+    out.wantYaw = baseYaw;
+    out.wantPitch = -0.05;
+    return out;
+  }
+  const refYaw = Number.isFinite(ctx?.currentWantYaw)
+    ? ctx.currentWantYaw
+    : (Number.isFinite(ctx?.wantYaw) ? ctx.wantYaw : (activelyPainting ? baseYaw : NaN));
+  if (Number.isFinite(refYaw)) {
+    const out = st.aimOut;
+    out.wantYaw = refYaw;
     out.wantPitch = profile.paintPitch;
     return out;
   }
