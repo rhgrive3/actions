@@ -243,7 +243,7 @@ export function computeStringerCombatCharge(
     if (dist < 13.5) {
       base = Math.min(0.58, explosiveFloor);
     } else if (dist < 17.5) {
-      base = lerp(0.62, 0.88, clamp((dist - 13.5) / 4.0, 0, 1));
+      base = lerp(0.70, 0.90, clamp((dist - 13.5) / 5.5, 0, 1));
     } else {
       base = 0.96;
     }
@@ -299,9 +299,9 @@ export function computeStringerArcPitch(dist, charge, archetype) {
 
   if (dist <= 6.5 || flatReach <= 1) return 0;
   const ratio = dist / flatReach;
-  if (ratio <= 0.55) return 0;
+  if (ratio <= 0.72) return 0;
   // Gentle upward lob (up to ~7.5 deg = 0.13 rad) so arrows drop cleanly onto target height
-  return clamp((ratio - 0.55) * 0.21, 0, 0.13);
+  return clamp((ratio - 0.72) * 0.22, 0, 0.075);
 }
 
 /**
@@ -751,7 +751,7 @@ export function applyStringerCombat(brain, G, actor, dt, move, ctx = EMPTY_CTX) 
       ? (0.36 + jumpNoise * 0.07)     // 0.29..0.43: early midair full-charge without slowdown
       : archetype === 'explosion'
         ? (0.12 + jumpNoise * 0.025)  // 0.095..0.145: late hop for 1st-ring 5-arrow intercept
-        : (0.14 + jumpNoise * 0.03);  // 0.11..0.17: late hop right before 2nd-ring release
+        : (0.095 + jumpNoise * 0.015); // 0.08..0.11: crisp late hop right before 2nd-ring release
     const minJumpCharge = archetype === 'short'
       ? Math.max(firstFrac * 0.78, wantCharge - jumpLeadWindow)
       : Math.max(firstFrac * 0.85, wantCharge - jumpLeadWindow);

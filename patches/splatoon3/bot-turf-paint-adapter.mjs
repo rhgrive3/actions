@@ -62,7 +62,7 @@ export function adaptBotTurfPaint(rel, code, replaceOnce) {
     '      const _mechAim = botApplyTurfPaintMechanics(this, G, a, dt, move, wantMove, _basePaintYaw, inkFrac, _mechOpts);\n' +
     '      if (_mechAim) { if (Number.isFinite(_mechAim.wantYaw)) wantYaw = _mechAim.wantYaw; if (Number.isFinite(_mechAim.wantPitch)) wantPitch = _mechAim.wantPitch; }\n' +
     '      // travel as a squid through own ink when not painting\n' +
-    '      if (!it.fire && !this._coolerPickupPending && this._pathRemaining() > botSwimTransitDist(w, _rawFam) && a.groundTeam === 1) it.squid = true;',
+    '      if (!it.fire && !this._coolerPickupPending && !this._turfHoldKid && this._pathRemaining() > botSwimTransitDist(w, _rawFam) && a.groundTeam === 1) it.squid = true;',
     'bot turf paint mechanics hook'
   );
 

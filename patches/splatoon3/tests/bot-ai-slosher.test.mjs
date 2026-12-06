@@ -1,0 +1,223 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  SLOSHER_ARCHETYPES,
+  resolveSlosherArchetype,
+  computeSlosherCombatPitch,
+  applySlosherCombat,
+  applySlosherTurfPaint,
+} from '../runtime/bot-ai-slosher.mjs';
+import { botWeakWeaponCombat } from '../runtime/bot-weak-weapon-combat.mjs';
+import { deriveTrackBPaintProfile } from '../runtime/bot-ai-ballistic-paint.mjs';
+
+function makeMove() {
+  return {
+    x: 0, y: 0, z: 1,
+    set(x, y, z) { this.x = x; this.y = y; this.z = z; return this; },
+    multiplyScalar(s) { this.x *= s; this.y *= s; this.z *= s; return this; },
+  };
+}
+
+function makeSlosherActor(sourceMainActor, id, range, inkConsume, extra = {}) {
+  return {
+    id: 1,
+    team: 0,
+    alive: true,
+    grounded: true,
+    groundTeam: 1,
+    form: 'kid',
+    pos: { x: 0, y: 0, z: 0 },
+    lastDamage: 5,
+    weapon: {
+      id,
+      kind: 'slosher',
+      sourceMainActor,
+      range,
+      catalogRecord: {
+        family: 'slosher',
+        sourceActor: sourceMainActor,
+        matchmakingRange: range,
+        parameters: {
+          WeaponParam: { InkConsume: inkConsume, RepeatFrame: 30, MoveSpeed: 0.05 },
+          MoveParam: { SpawnSpeed: 1.5, GoStraightToBrakeStateFrame: 3 },
+        },
+      },
+    },
+    intent: { fire: false, squid: false, sub: false, special: false, jump: false },
+    weaponRunner: { cooldown: 0, charging: false, charge: 0, catalogState: { pending: false } },
+    ...extra,
+  };
+}
+
+test('resolveSlosherArchetype classifies all 6 Splatoon 3 Sloshers accurately', () => {
+  assert.equal(resolveSlosherArchetype({ sourceMainActor: 'WeaponSlosherDiffusion' }).key, 'tri');
+  assert.equal(resolveSlosherArchetype({ sourceMainActor: 'WeaponSlosherStrong' }).key, 'bucket');
+  assert.equal(resolveSlosherArchetype({ sourceMainActor: 'WeaponSlosherLauncher' }).key, 'machine');
+  assert.equal(resolveSlosherArchetype({ sourceMainActor: 'WeaponSlosherBathtub' }).key, 'blob');
+  assert.equal(resolveSlosherArchetype({ sourceMainActor: 'WeaponSlosherWashtub' }).key, 'explosher');
+  assert.equal(resolveSlosherArchetype({ sourceMainActor: 'WeaponSlosherDouble' }).key, 'dread');
+  // ID fallbacks
+  assert.equal(resolveSlosherArchetype({ id: 's3-slosher-diffusion' }).key, 'tri');
+  assert.equal(resolveSlosherArchetype({ id: 'slosher' }).key, 'bucket');
+  assert.equal(resolveSlosherArchetype({ id: 's3-slosher-launcher' }).key, 'machine');
+  assert.equal(resolveSlosherArchetype({ id: 's3-slosher-bathtub' }).key, 'blob');
+  assert.equal(resolveSlosherArchetype({ id: 's3-slosher-washtub' }).key, 'explosher');
+  assert.equal(resolveSlosherArchetype({ id: 's3-slosher-double' }).key, 'dread');
+});
+
+test('botWeakWeaponCombat routes slosher family to applySlosherCombat (no longer excluded by STRONG_FAMILIES)', () => {
+  const actor = makeSlosherActor('WeaponSlosherStrong', 'slosher', 14.5, 0.076);
+  const move = makeMove();
+  const res = botWeakWeaponCombat(
+    { react: 0, strafeS: 0.5, t: 1.0, ph1: 0.5 }, {}, actor, 1 / 60, move,
+    {
+      family: 'slosher', dist: 13.0, range: 14.5, dx: 0, dz: 13.0,
+      enemyVisible: true, aimed: true, off: 0.03, inkFrac: 0.8,
+      idealYaw: 0, idealPitch: -0.02, wantYaw: 0.01, wantPitch: -0.02,
+    }
+  );
+  assert.ok(res && Number.isFinite(res.wantPitch), 'slosher combat returns ballistic aim adjustment');
+  assert.equal(res.wantYaw, 0.01, 'wantYaw human aim error is strictly preserved');
+  assert.ok(res.wantPitch > 0.03, `Slosher at 13m lifts arc pitch above flat, got ${res.wantPitch}`);
+  assert.equal(actor.intent.fire, true);
+});
+
+test('ballistic pitch curves: Explosher aims low at mid-range for 55+35 floor splash and lifts at 20m', () => {
+  const exp = SLOSHER_ARCHETYPES.explosher;
+  const pMid = computeSlosherCombatPitch(10.0, 20.7, -0.02, -0.02, exp, false);
+  const pFar = computeSlosherCombatPitch(20.0, 20.7, -0.01, -0.01, exp, false);
+  assert.ok(pMid < -0.04, `Explosher at 10m aims slightly down for direct+floor blast, got ${pMid}`);
+  assert.ok(pFar > 0.02, `Explosher at 20m lifts gently to reach full 20.7m, got ${pFar}`);
+
+  // Tri-Slosher lifts pitch near max range (10.5m) so wave reaches chest height instead of hitting floor
+  const tri = SLOSHER_ARCHETYPES.tri;
+  const triFar = computeSlosherCombatPitch(10.5, 11.0, -0.02, -0.02, tri, false);
+  assert.ok(triFar > 0.04, `Tri-Slosher at 10.5m lifts arc pitch, got ${triFar}`);
+
+  // Over-cover lob adds significant upward elevation
+  const lobPitch = computeSlosherCombatPitch(12.0, 14.7, -0.02, -0.02, SLOSHER_ARCHETYPES.machine, true);
+  assert.ok(lobPitch >= 0.16, `Sloshing Machine over-cover lob lifts arc >= 0.16 rad, got ${lobPitch}`);
+});
+
+test('Tri-Slosher (ヒッセン) aggressively closes distance into close range and strafes tightly', () => {
+  const actor = makeSlosherActor('WeaponSlosherDiffusion', 's3-slosher-diffusion', 11.0, 0.057);
+  const move = makeMove();
+  const brain = { react: 0, strafeS: 0.6, t: 2.0, ph1: 0.4 };
+
+  // At 9.5m (> sweetMax ~7.9m): pushes forward aggressively and swims in on own ink when not firing
+  actor.weaponRunner.cooldown = 0.25;
+  applySlosherCombat(brain, {}, actor, 1 / 60, move, {
+    family: 'slosher', dist: 9.5, range: 11.0, dx: 0, dz: 9.5,
+    enemyVisible: true, aimed: true, off: 0.04, inkFrac: 0.8,
+    idealYaw: 0, idealPitch: -0.02, wantYaw: 0, wantPitch: -0.02,
+  });
+  assert.ok(move.z > 0.7, `Tri-Slosher pushes toward target at 9.5m, got move.z=${move.z}`);
+  assert.equal(actor.intent.squid, true, 'Tri-Slosher swims in on own ink during cooldown to close distance');
+
+  // At 6.0m (inside close sweet spot): fires with forgiving fan tolerance (off=0.22 < 0.26)
+  actor.weaponRunner.cooldown = 0;
+  actor.intent.squid = false;
+  applySlosherCombat(brain, {}, actor, 1 / 60, move, {
+    family: 'slosher', dist: 6.0, range: 11.0, dx: 0, dz: 6.0,
+    enemyVisible: true, aimed: false, off: 0.22, inkFrac: 0.8,
+    idealYaw: 0, idealPitch: -0.03, wantYaw: 0.1, wantPitch: -0.03,
+  });
+  assert.equal(actor.intent.fire, true, 'Tri-Slosher fires with forgiving ±15° fan tolerance');
+});
+
+test('Dread Wringer guards 8F delayed 2nd wave before between-shot squid-step', () => {
+  const actor = makeSlosherActor('WeaponSlosherDouble', 's3-slosher-double', 15.5, 0.090);
+  const move = makeMove();
+  const brain = { react: 0, strafeS: 0.5, t: 1.5, ph1: 0.3 };
+  const baseCtx = {
+    family: 'slosher', dist: 12.0, range: 15.5, dx: 0, dz: 12.0,
+    enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.8,
+    idealYaw: 0, idealPitch: -0.02, wantYaw: 0, wantPitch: -0.02,
+  };
+
+  // Triggered swing: cooldown jumps from 0 -> 0.70s -> 8F 2nd wave guard blocks immediate squid
+  actor.weaponRunner.cooldown = 0.70;
+  applySlosherCombat(brain, {}, actor, 1 / 60, move, baseCtx);
+  assert.equal(actor.intent.squid, false, 'Dread Wringer does not squid during 8F 2nd-wave window');
+
+  // Advance 0.18s (past 0.15s guard) with cooldown still 0.52s -> squid-steps cleanly
+  actor.weaponRunner.cooldown = 0.52;
+  applySlosherCombat(brain, {}, actor, 0.18, move, baseCtx);
+  assert.equal(actor.intent.squid, true, 'Dread Wringer squid-steps after 2nd wave releases');
+});
+
+test('over-cover lobbing fires bounded elevated sloshes onto lastSeenPos without wall-hack', () => {
+  const actor = makeSlosherActor('WeaponSlosherLauncher', 's3-slosher-launcher', 14.7, 0.092);
+  const move = makeMove();
+  const target = { id: 9, pos: { x: 0, y: 0, z: 11.5 } };
+  const brain = { react: 0, strafeS: 0.4, t: 3.0, ph1: 0.2, target, lostTimer: 0.5 };
+  const coverCtx = {
+    family: 'slosher', dist: 11.5, range: 14.7, dx: 0, dz: 11.5,
+    enemyVisible: false, aimed: false, off: 0.08, inkFrac: 0.75,
+    idealYaw: 0, idealPitch: -0.02, wantYaw: 0.02, wantPitch: -0.02,
+  };
+
+  let shots = 0;
+  for (let i = 0; i < 6; i++) {
+    actor.intent.fire = false;
+    const res = applySlosherCombat(brain, {}, actor, 1 / 60, move, coverCtx);
+    if (actor.intent.fire) {
+      shots++;
+      assert.ok(res && res.wantPitch >= 0.16, `over-cover lob elevates pitch, got ${res?.wantPitch}`);
+    }
+  }
+  assert.equal(shots, SLOSHER_ARCHETYPES.machine.coverShotCap, 'over-cover lobbing respects coverShotCap');
+});
+
+test('combat ink management dips to squid refill on own ink when below shot ink cost', () => {
+  const actor = makeSlosherActor('WeaponSlosherWashtub', 's3-slosher-washtub', 20.7, 0.117);
+  const move = makeMove();
+  const brain = { react: 0, strafeS: 0.3, t: 1.0, ph1: 0.1 };
+
+  applySlosherCombat(brain, {}, actor, 1 / 60, move, {
+    family: 'slosher', dist: 16.0, range: 20.7, dx: 0, dz: 16.0,
+    enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.09,
+    idealYaw: 0, idealPitch: -0.01, wantYaw: 0, wantPitch: -0.01,
+  });
+  assert.equal(actor.intent.fire, false, 'Explosher does not dry-fire below 11.7% ink cost');
+  assert.equal(actor.intent.squid, true, 'Explosher dips into own ink to refill');
+});
+
+test('applySlosherTurfPaint executes rhythmic sector stepping and between-swing squid-glide', () => {
+  const actor = makeSlosherActor('WeaponSlosherWashtub', 's3-slosher-washtub', 20.7, 0.117);
+  const profile = deriveTrackBPaintProfile(actor.weapon, 'slosher');
+  const brain = { _turfPaintValidated: true, _slosherPrevCd: 0 };
+  const move = makeMove();
+
+  // Right after swing (cooldown jumps 0 -> 0.70s, inkFrac=0.60 < 0.85, on own ink):
+  // steps sector lane and squid-glides during long cooldown
+  actor.weaponRunner.cooldown = 0.70;
+  const aim = applySlosherTurfPaint(brain, {}, actor, 1 / 60, move, true, 0, 0.60, {
+    profile, wantPaintNow: true, currentWantYaw: 0, currentWantPitch: profile.pitch,
+  });
+  assert.ok(aim && Math.abs(aim.wantYaw - 0.34) < 1e-6, 'Explosher steps to +0.34 rad lane between swings');
+  assert.equal(actor.intent.squid, true, 'Explosher squid-glides on own ink during long 55F paint cooldown');
+  assert.equal(actor.intent.fire, false);
+
+  // When cooldown finishes: fires cleanly
+  actor.weaponRunner.cooldown = 0;
+  actor.intent.squid = false;
+  applySlosherTurfPaint(brain, {}, actor, 1 / 60, move, true, 0, 0.70, {
+    profile, wantPaintNow: true, currentWantYaw: 0, currentWantPitch: profile.pitch,
+  });
+  assert.equal(actor.intent.fire, true, 'Explosher fires when cooldown reaches 0');
+});
+
+test('applySlosherCombat reuses scratch _aimOut object (zero hot-path allocations)', () => {
+  const actor = makeSlosherActor('WeaponSlosherStrong', 'slosher', 14.5, 0.076);
+  const move = makeMove();
+  const brain = { react: 0, strafeS: 0.4, t: 1.0, ph1: 0.2 };
+  const ctx = {
+    family: 'slosher', dist: 12.0, range: 14.5, dx: 0, dz: 12.0,
+    enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.8,
+    idealYaw: 0, idealPitch: -0.02, wantYaw: 0, wantPitch: -0.02,
+  };
+  const r1 = applySlosherCombat(brain, {}, actor, 1 / 60, move, ctx);
+  const r2 = applySlosherCombat(brain, {}, actor, 1 / 60, move, ctx);
+  assert.ok(r1 !== null && r1 === r2, 'scratch _aimOut reference is reused across ticks');
+});

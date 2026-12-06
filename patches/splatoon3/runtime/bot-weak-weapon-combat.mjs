@@ -1,6 +1,6 @@
 // Weak-weapon Bot combat AI improvements (2026-11-25).
-// Strictly leaves strong families ('shooter', 'dualies', 'slosher') untouched.
-// Delegates each of the 8 weak weapon families (39 individual weapons) to its
+// Strictly leaves strong families ('shooter', 'dualies') untouched.
+// Delegates each of the 9 weapon families (45 individual weapons) to its
 // dedicated O(1) zero-allocation module grounded in Splatoon 3 mechanics.
 import { botRawWeaponFamily } from './bot-turf-paint.mjs';
 import { specialAllowsMain } from './bot-special-movement.mjs';
@@ -12,9 +12,10 @@ import { applySplatanaCombat } from './bot-ai-splatana.mjs';
 import { applyBrushCombat } from './bot-ai-brush.mjs';
 import { applySplatlingCombat } from './bot-ai-splatling.mjs';
 import { applyBrellaCombat } from './bot-ai-brella.mjs';
+import { applySlosherCombat } from './bot-ai-slosher.mjs';
 import { bigBubblerDomes, bigBubblerRemoteDomes } from './kit-big-bubbler.mjs';
 
-const STRONG_FAMILIES = new Set(['shooter', 'dualies', 'slosher']);
+const STRONG_FAMILIES = new Set(['shooter', 'dualies']);
 
 function findShieldingAlliedDome(list, actor, targetX, targetZ, hasTarget) {
   if (!list || !list.length) return null;
@@ -82,14 +83,21 @@ function clampMoveInsideAlliedBubbler(actor, move, ctx) {
   move.z = mz;
 }
 
+const _scratchMove = {
+  x: 0, y: 0, z: 0,
+  set(x, y, z) { this.x = x; this.y = y; this.z = z; return this; },
+  multiplyScalar(s) { this.x *= s; this.y *= s; this.z *= s; return this; },
+};
+
 export function botWeakWeaponCombat(brain, G, actor, dt, move, ctx) {
   if (!brain || !actor || !ctx) return null;
   if (actor.alive === false || !specialAllowsMain(actor) || actor.superJumpState || actor.climbing) return null;
-  clampMoveInsideAlliedBubbler(actor, move, ctx);
-
   const w = actor.weapon;
   const rawFamily = botRawWeaponFamily(w, ctx.family);
-  if (STRONG_FAMILIES.has(rawFamily)) return null;
+  if (STRONG_FAMILIES.has(rawFamily)) {
+    clampMoveInsideAlliedBubbler(actor, move, ctx);
+    return null;
+  }
 
   const it = actor.intent;
   const wr = actor.weaponRunner;
@@ -98,20 +106,34 @@ export function botWeakWeaponCombat(brain, G, actor, dt, move, ctx) {
   if (!Number.isFinite(dt) || dt < 0 || !Number.isFinite(ctx.dist) || !Number.isFinite(ctx.range) || !Number.isFinite(ctx.inkFrac)) return null;
 
   // The navigation owner has already checked floor, clearance and LOS.
-  // Do not replace its route with a weapon-specific direct approach/kite.
-  if (brain.path && brain.pi < brain.path.length && brain._combatDirectTarget !== brain.target) return null;
-  if (brain.target?.pos && Math.abs(brain.target.pos.y - actor.pos.y) >= 0.9) return null;
+  // Keep navigation's route in `move` when off-direct or elevated, while still
+  // letting the weapon's dedicated AI own firing, charge timing, canopy, and pitch.
+  const navOwnsMove =
+    Boolean(brain.path && brain.pi < brain.path.length && brain._combatDirectTarget !== brain.target) ||
+    Boolean(brain.target?.pos && Math.abs(brain.target.pos.y - actor.pos.y) >= 0.9);
+  ctx.preserveMove = navOwnsMove;
+  let dispatchMove = move;
+  if (navOwnsMove && move) {
+    _scratchMove.x = move.x; _scratchMove.y = move.y; _scratchMove.z = move.z;
+    dispatchMove = _scratchMove;
+  }
   let res = null;
   switch (rawFamily) {
-    case 'charger':   res = applyChargerCombat(brain, G, actor, dt, move, ctx); break;
-    case 'blaster':   res = applyBlasterCombat(brain, G, actor, dt, move, ctx); break;
-    case 'roller':    res = applyRollerCombat(brain, G, actor, dt, move, ctx); break;
-    case 'stringer':  res = applyStringerCombat(brain, G, actor, dt, move, ctx); break;
-    case 'splatana':  res = applySplatanaCombat(brain, G, actor, dt, move, ctx); break;
-    case 'brush':     res = applyBrushCombat(brain, G, actor, dt, move, ctx); break;
-    case 'splatling': res = applySplatlingCombat(brain, G, actor, dt, move, ctx); break;
-    case 'brella':    res = applyBrellaCombat(brain, G, actor, dt, move, ctx); break;
-    default:          return null;
+    case 'charger':   res = applyChargerCombat(brain, G, actor, dt, dispatchMove, ctx); break;
+    case 'blaster':   res = applyBlasterCombat(brain, G, actor, dt, dispatchMove, ctx); break;
+    case 'roller':    res = applyRollerCombat(brain, G, actor, dt, dispatchMove, ctx); break;
+    case 'stringer':  res = applyStringerCombat(brain, G, actor, dt, dispatchMove, ctx); break;
+    case 'splatana':  res = applySplatanaCombat(brain, G, actor, dt, dispatchMove, ctx); break;
+    case 'brush':     res = applyBrushCombat(brain, G, actor, dt, dispatchMove, ctx); break;
+    case 'splatling': res = applySplatlingCombat(brain, G, actor, dt, dispatchMove, ctx); break;
+    case 'brella':    res = applyBrellaCombat(brain, G, actor, dt, dispatchMove, ctx); break;
+    case 'slosher':   res = applySlosherCombat(brain, G, actor, dt, dispatchMove, ctx); break;
+    default:          clampMoveInsideAlliedBubbler(actor, move, ctx); return null;
   }
+  if (navOwnsMove && move && (rawFamily === 'charger' || rawFamily === 'splatling' || rawFamily === 'stringer') &&
+      ctx.enemyVisible && (wr.charging || wr.streaming) && ctx.dist <= ctx.range * 1.15) {
+    move.multiplyScalar(0.35);
+  }
+  clampMoveInsideAlliedBubbler(actor, move, ctx);
   return res;
 }

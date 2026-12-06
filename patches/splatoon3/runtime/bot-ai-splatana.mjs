@@ -47,7 +47,7 @@ export const SPLATANA_PROFILES = Object.freeze({
     stepMin: 1.6,        // Closer than this risks stepping past the enemy
     stepMax: 4.5,        // Step (3.0m) + vertical slash reach (~1.5m)
     stepHyst: 0.45,      // Schmitt-trigger hysteresis around lunge band
-    stepCommitCharge: 0.72,   // Last ~5.6F of 20F charge pushes stick forward
+    stepCommitCharge: 0.48,   // Commit forward stick smoothly before release
     stepSuppressCharge: 0.64, // Last ~7F suppresses accidental forward step
     prefDistRatio: 0.78, // Mid-long spacing: outrange short shooters
     prefDistMax: 13.8,
@@ -63,7 +63,7 @@ export const SPLATANA_PROFILES = Object.freeze({
     lowInkChargeFrac: 0.14,  // 11.7% charge ink cost
     inkRecoverFrac: 0.18,
     inkRecoverExitFrac: 0.36,
-    paintPitch: -0.075,
+    paintPitch: -0.035,
     paintSweepAmp: 0.22,
     paintStrafe: 0.92,
     bandHoldMin: 1.6,
@@ -93,7 +93,7 @@ export const SPLATANA_PROFILES = Object.freeze({
     stepMin: 1.2,
     stepMax: 3.5,        // Step (2.0m) + vertical slash reach (~1.2m)
     stepHyst: 0.35,
-    stepCommitCharge: 0.64,   // 14F charge -> commit ~5F before release
+    stepCommitCharge: 0.42,   // 14F charge -> commit cleanly before release
     stepSuppressCharge: 0.56, // Clears full 5F stepStick ring buffer cleanly
     prefDistRatio: 0.66, // Agile strafe-skirmish distance
     prefDistMax: 10.2,
@@ -109,7 +109,7 @@ export const SPLATANA_PROFILES = Object.freeze({
     lowInkChargeFrac: 0.09,  // Only 6% charge / 3% horiz ink cost
     inkRecoverFrac: 0.12,
     inkRecoverExitFrac: 0.28,
-    paintPitch: -0.070,
+    paintPitch: -0.035,
     paintSweepAmp: 0.18,
     paintStrafe: 1.05,
     bandHoldMin: 1.4,
@@ -139,7 +139,7 @@ export const SPLATANA_PROFILES = Object.freeze({
     stepMin: 2.2,        // Long 5.5m lunge passes through enemies closer than ~2.2m
     stepMax: 6.8,        // Step (5.5m) + wide horizontal-blade 1-shot reach (~1.6m)
     stepHyst: 0.55,      // Stay committed to lunge band up to 7.35m, exit below 2.0m
-    stepCommitCharge: 0.72,
+    stepCommitCharge: 0.48,
     stepSuppressCharge: 0.64,
     prefDistRatio: 0.66,
     prefDistMax: 10.2,
@@ -155,7 +155,7 @@ export const SPLATANA_PROFILES = Object.freeze({
     lowInkChargeFrac: 0.22,  // Heavy 13% charge cost + 50F ink recovery lag
     inkRecoverFrac: 0.24,    // Brief squid-recover on own ink when outside immediate danger
     inkRecoverExitFrac: 0.44,
-    paintPitch: -0.085,
+    paintPitch: -0.040,
     paintSweepAmp: 0.14,
     paintStrafe: 0.95,
     bandHoldMin: 1.8,
@@ -866,7 +866,7 @@ export function applySplatanaCombat(brain, G, actor, dt, move, ctx) {
   }
 
   // Emergency low-HP close fight: fast horizontal slashes rather than dying mid-charge
-  const emergencyClose = dist < 5.5 && typeof actor.hp === 'number' && actor.hp < 45;
+  const emergencyClose = (dist < 5.5 && typeof actor.hp === 'number' && actor.hp < 45) || (profile.archetype === 'heavy' && dist < 9.0 && typeof actor.hp === 'number' && actor.hp < 60);
 
   // Decavitator ink-economy recovery hysteresis (13% charge + 50F ink recovery lag)
   const canSafeInkRecover = Boolean(
@@ -1007,7 +1007,7 @@ export function applySplatanaCombat(brain, G, actor, dt, move, ctx) {
   if (plan === 'step_slash' && wr.charging && curCharge >= profile.stepCommitCharge) {
     // Disguise the lunge during early charge, then snap straight into aim direction (dot >= 0.95)
     // for the final ~5 frames so saberStepRequested() reliably triggers the 1-shot lunge!
-    setMove2D(move, nx, nz);
+    setMove2D(move, Math.sin(aimYawRef), Math.cos(aimYawRef));
   } else {
     // Smooth proportional spacing instead of a hard mechanical staircase
     let fwd = clamp((dist - prefDist) / 2.6, -0.78, 0.70);

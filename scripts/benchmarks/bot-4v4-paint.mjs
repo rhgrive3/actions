@@ -420,7 +420,7 @@ function runSingle8pMatch(env, task) {
     bots: bots.map(({a,team,slot,weaponId,name,family}) => {
       const turf=a.stats?.turf;
       assert.ok(Number.isFinite(turf)&&turf>=0,'missing or invalid engine paint credit');
-      return {weaponId,name,family,team,slot,engineStatsTurf:round2(turf)};
+      return {weaponId,name,family,team,slot,engineStatsTurf:round2(turf),splats:Number(a.stats?.splats||0),deaths:Number(a.stats?.deaths||0),specials:Number(a.stats?.specials||0)};
     }),
   };
 }
