@@ -178,9 +178,44 @@ export function adaptTouchMenuContextStability(rel, code, replaceOnce) {
     );
     code = replaceOnce(
       code,
-      "    this.terrain.name = 'Terrain';",
-      "    this.terrain.name = 'Terrain';\n    this.terrain.renderOrder = 0.25;",
-      'perf: set Terrain renderOrder = 0.25 for Early-Z rejection'
+      '    this.terrain = new THREE.Mesh(mergeGeometries(terrainParts), terrainMat);\n' +
+      "    this.terrain.name = 'Terrain';\n" +
+      '    this.terrain.frustumCulled = false;\n' +
+      '    this.root.add(this.terrain);',
+      '    {\n' +
+      '      const qBuckets = [[], [], [], []];\n' +
+      '      for (let i = 0; i < terrainParts.length; i++) {\n' +
+      '        const g = terrainParts[i];\n' +
+      '        g.computeBoundingBox();\n' +
+      '        const bb = g.boundingBox;\n' +
+      '        const cx = bb ? (bb.min.x + bb.max.x) * 0.5 : 0;\n' +
+      '        const cz = bb ? (bb.min.z + bb.max.z) * 0.5 : 0;\n' +
+      '        qBuckets[(cx >= 0 ? 1 : 0) | (cz >= 0 ? 2 : 0)].push(g);\n' +
+      '      }\n' +
+      '      const qMeshes = [];\n' +
+      '      for (let q = 0; q < 4; q++) {\n' +
+      '        if (!qBuckets[q].length) continue;\n' +
+      '        const qGeo = mergeGeometries(qBuckets[q]);\n' +
+      '        qGeo.computeBoundingSphere();\n' +
+      '        if (qGeo.boundingSphere) qGeo.boundingSphere.radius += Math.max(1e-4, qGeo.boundingSphere.radius * 1e-6);\n' +
+      '        const qMesh = new THREE.Mesh(qGeo, terrainMat);\n' +
+      "        qMesh.name = qMeshes.length ? ('Terrain:q' + q) : 'Terrain';\n" +
+      '        qMesh.renderOrder = 0.25;\n' +
+      '        qMesh.frustumCulled = true;\n' +
+      '        qMeshes.push(qMesh);\n' +
+      '      }\n' +
+      '      if (qMeshes.length) {\n' +
+      '        this.terrain = qMeshes[0];\n' +
+      '        for (let i = 1; i < qMeshes.length; i++) this.terrain.add(qMeshes[i]);\n' +
+      '      } else {\n' +
+      '        this.terrain = new THREE.Mesh(mergeGeometries(terrainParts), terrainMat);\n' +
+      "        this.terrain.name = 'Terrain';\n" +
+      '        this.terrain.renderOrder = 0.25;\n' +
+      '        this.terrain.frustumCulled = true;\n' +
+      '      }\n' +
+      '    }\n' +
+      '    this.root.add(this.terrain);',
+      'perf: partition Terrain into 4 frustum-culled directional quadrants with renderOrder = 0.25'
     );
     code = replaceOnce(
       code,
@@ -199,6 +234,48 @@ export function adaptTouchMenuContextStability(rel, code, replaceOnce) {
       '    this.trees = treeInst;',
       '    this.trees = treeInst;\n    this.trees.renderOrder = 0.25;',
       'perf: set Trees renderOrder = 0.25 for Early-Z rejection'
+    );
+  }
+
+  if (rel === 'src/world/stages/map3-art.js') {
+    code = replaceOnce(
+      code,
+      '    for (const [key, parts] of this.buckets) {\n' +
+      '      const geometry = mergeGeometries(parts, false); parts.forEach(g => g.dispose());\n' +
+      '      geometry.computeBoundingBox();\n' +
+      '      const mesh = new THREE.Mesh(geometry, materials[key]); mesh.name = `map3:${this.stage.id}:${key}`;\n' +
+      '      mesh.geometry.computeBoundingSphere(); mesh.frustumCulled = true;\n' +
+      "      mesh.castShadow = castShadow && key !== 'glass' && key !== 'glow'; mesh.receiveShadow = key !== 'glow'; group.add(mesh);\n" +
+      '    }',
+      '    for (const [key, parts] of this.buckets) {\n' +
+      "      const split4 = key === 'metal' || key === 'foliage';\n" +
+      "      const split2 = key === 'stone' || key === 'wood';\n" +
+      '      const groups = (split4 || split2) && parts.length > 1 ? (() => {\n' +
+      '        const buckets = new Map();\n' +
+      '        for (let i = 0; i < parts.length; i++) {\n' +
+      '          const p = parts[i];\n' +
+      '          p.computeBoundingBox();\n' +
+      '          const bb = p.boundingBox;\n' +
+      '          const cx = bb ? (bb.min.x + bb.max.x) * 0.5 : 0;\n' +
+      '          const cz = bb ? (bb.min.z + bb.max.z) * 0.5 : 0;\n' +
+      "          const tag = split4 ? ('q' + ((cx >= 0 ? 1 : 0) | (cz >= 0 ? 2 : 0))) : (cz >= 0 ? 's' : 'n');\n" +
+      '          let arr = buckets.get(tag);\n' +
+      '          if (!arr) { arr = []; buckets.set(tag, arr); }\n' +
+      '          arr.push(p);\n' +
+      '        }\n' +
+      '        return [...buckets.entries()];\n' +
+      "      })() : [['', parts]];\n" +
+      '      for (const [tag, subParts] of groups) {\n' +
+      '        const geometry = mergeGeometries(subParts, false); subParts.forEach(g => g.dispose());\n' +
+      '        geometry.computeBoundingBox();\n' +
+      '        const mesh = new THREE.Mesh(geometry, materials[key]); mesh.name = tag ? `map3:${this.stage.id}:${key}:${tag}` : `map3:${this.stage.id}:${key}`;\n' +
+      '        mesh.geometry.computeBoundingSphere();\n' +
+      '        if (mesh.geometry.boundingSphere) mesh.geometry.boundingSphere.radius += Math.max(1e-4, mesh.geometry.boundingSphere.radius * 1e-6);\n' +
+      '        mesh.frustumCulled = true;\n' +
+      "        mesh.castShadow = castShadow && key !== 'glass' && key !== 'glow'; mesh.receiveShadow = key !== 'glow'; group.add(mesh);\n" +
+      '      }\n' +
+      '    }',
+      'perf: spatially partition heavy map3-art buckets for behind-camera frustum culling'
     );
   }
 

@@ -121,8 +121,12 @@ test('SEA_VERT guards sdDeck(worldPosition.xz) with uDeckBounds >= 70.0', () => 
 
 test('far opaque scenery meshes set renderOrder = 0.25 without changing frustumCulled contracts', () => {
   assert.ok(
-    composedEnv.includes("    this.terrain.name = 'Terrain';\n    this.terrain.renderOrder = 0.25;\n    this.terrain.frustumCulled = false;"),
-    'terrain has renderOrder = 0.25 and preserves frustumCulled = false'
+    composedEnv.includes("qMesh.name = qMeshes.length ? ('Terrain:q' + q) : 'Terrain';\n        qMesh.renderOrder = 0.25;\n        qMesh.frustumCulled = true;"),
+    'terrain partitions into 4 directional frustum-culled quadrants with renderOrder = 0.25'
+  );
+  assert.ok(
+    composedEnv.includes('for (let i = 1; i < qMeshes.length; i++) this.terrain.add(qMeshes[i]);'),
+    'additional terrain quadrants are parented under this.terrain for reflection hiding and teardown'
   );
   assert.ok(
     composedEnv.includes("    this.staticScenery.name = 'FarScenery';\n    this.staticScenery.renderOrder = 0.25;\n    this.staticScenery.frustumCulled = false;"),
@@ -211,4 +215,63 @@ test('_writeRects handles empty input and caps count at uRects buffer capacity',
   const many = Array.from({ length: 6 }, (_, i) => aabbRect(i * 10, i * 10 + 4, 0, 4));
   env._writeRects(many);
   assert.equal(env.U.uRectCount.value, 4, 'capped at U.uRects.value.length');
+});
+
+test('composed map3-art spatially partitions metal/foliage/stone/wood with identical triangle count', async () => {
+  const vm = await import('node:vm');
+  const path = await import('node:path');
+  const { fileURLToPath } = await import('node:url');
+  const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
+  const map3Src = fs.readFileSync(path.join(ROOT, 'inkwave-public/src/world/stages/map3-art.js'), 'utf8');
+  const composedMap3 = adaptBuildSource('src/world/stages/map3-art.js', map3Src);
+  assert.ok(composedMap3.includes("const split4 = key === 'metal' || key === 'foliage';"), 'composed map3-art includes 4-quadrant split');
+  assert.ok(composedMap3.includes("const split2 = key === 'stone' || key === 'wood';"), 'composed map3-art includes 2-half split');
+
+  const runRealm = async (useComposed) => {
+    const context = vm.createContext({ console });
+    const cache = new Map();
+    const load = (file) => {
+      if (file.startsWith(path.join(ROOT, 'src') + path.sep)) file = path.join(ROOT, 'inkwave-public', path.relative(ROOT, file));
+      if (cache.has(file)) return cache.get(file);
+      const src = useComposed && file.endsWith(path.join('src', 'world', 'stages', 'map3-art.js'))
+        ? composedMap3
+        : fs.readFileSync(file, 'utf8');
+      const m = new vm.SourceTextModule(src, { context, identifier: file });
+      cache.set(file, m);
+      return m;
+    };
+    const entry = new vm.SourceTextModule(
+      `export * as THREE from 'three';
+       export * from './src/world/stages/map3-art.js';
+       export * from './src/world/stages/map3-layout.js';`,
+      { context, identifier: path.join(ROOT, 'inkwave-public', useComposed ? 'map3-comp.js' : 'map3-raw.js') }
+    );
+    await entry.link((specifier, importer) => load(
+      specifier === 'three'
+        ? path.join(ROOT, 'inkwave-public/vendor/three/build/three.module.js')
+        : specifier.startsWith('three/addons/')
+          ? path.join(ROOT, 'inkwave-public/vendor/three/jsm', specifier.slice('three/addons/'.length))
+          : path.resolve(path.dirname(importer.identifier), specifier)
+    ));
+    await entry.evaluate();
+    const { THREE: T, MAP3_LAYOUTS, createMap3Art } = entry.namespace;
+    const art = createMap3Art(new T.Scene(), { layout: MAP3_LAYOUTS.tidewater }, { quality: 'high' });
+    const info = {
+      triangles: art.stats.triangles,
+      draws: art.stats.draws,
+      names: art.group.children.map(m => m.name),
+      allCulled: art.group.children.every(m => m.frustumCulled === true && m.geometry.boundingSphere?.radius > 0),
+    };
+    art.dispose();
+    return info;
+  };
+
+  const raw = await runRealm(false);
+  const comp = await runRealm(true);
+  assert.equal(comp.triangles, raw.triangles, 'total triangle count must remain 100% identical (0 visual tradeoff)');
+  assert.equal(comp.allCulled, true, 'all partitioned meshes have frustumCulled = true and valid boundingSphere');
+  assert.ok(comp.names.filter(n => n.startsWith('map3:tidewater:metal:q')).length >= 2, 'metal split into quadrants');
+  assert.ok(comp.names.filter(n => n.startsWith('map3:tidewater:foliage:q')).length >= 2, 'foliage split into quadrants');
+  assert.ok(comp.names.filter(n => n.startsWith('map3:tidewater:stone:')).length >= 2, 'stone split into N/S halves');
+  assert.ok(comp.names.filter(n => n.startsWith('map3:tidewater:wood:')).length >= 2, 'wood split into N/S halves');
 });
