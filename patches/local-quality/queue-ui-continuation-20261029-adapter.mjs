@@ -152,8 +152,8 @@ function adaptFxElapsed(code) {
   }
   _updateFrameStep(dt, camera) {
 `, 'bounded physical steps');
-  once("    if (G.match && !G.match.attract && G.local?.weapon?.sourceMainActor === 'WeaponSlosherDiffusion') this.requestHissenFallback();",
-    "    if (!this._fxDeferUpload && G.match && !G.match.attract && G.local?.weapon?.sourceMainActor === 'WeaponSlosherDiffusion') this.requestHissenFallback();", 'one fallback request');
+  once("    if (G.match && !G.match.attract && (G.local?.weapon?.sourceMainActor === 'WeaponSlosherDiffusion' || G.local?.weapon?.sourceMainActor === 'WeaponSlosherDouble')) this.requestHissenFallback();",
+    "    if (!this._fxDeferUpload && G.match && !G.match.attract && (G.local?.weapon?.sourceMainActor === 'WeaponSlosherDiffusion' || G.local?.weapon?.sourceMainActor === 'WeaponSlosherDouble')) this.requestHissenFallback();", 'one fallback request');
   once('    updateSwimSurface(this, camera);', '    if (!this._fxDeferUpload) updateSwimSurface(this, camera);', 'one surface geometry stage');
   once('    for (const m of this._iwPoolMeshes ||', '    if (!this._fxDeferUpload) for (const m of this._iwPoolMeshes ||', 'one pool visibility commit');
   once('    // --- write instance attributes ---', '    if (this._fxDeferUpload) return;\n    // --- write instance attributes ---', 'drop staging');

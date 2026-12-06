@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { S3_RETICLE, S3_RETICLE_CSS, hitFlashPath, installS3ReticleLook } from '../runtime/s3-reticle-look.mjs';
+import { S3_RETICLE, S3_CHARGE_RETICLE, S3_RETICLE_CSS, hitFlashPath, targetCrossMarkup, restyleReticle, installS3ReticleLook } from '../runtime/s3-reticle-look.mjs';
 
 test('shooter strokes use the official 24 px base plus 0.347 of the projected spread', () => {
   assert.equal(S3_RETICLE.tickBaseX, 24);
@@ -97,4 +97,79 @@ test('bot paint pitch: Shooter and Dualies aim -0.1 rad, Brella and others keep 
   assert.deepEqual(pitch('roller', 'roller'), [-0.42, -0.42]);
   assert.deepEqual(pitch('splatling', 'splatling'), [-0.08, -0.42]);
   assert.equal(adaptBotPaintPitch('src/game/other.js', src, once), src);
+});
+
+test('charger & splatling: Splatoon 3 no-enemy and on-target reticle geometry, chamfer brackets, and halo/X CSS', () => {
+  assert.equal(S3_CHARGE_RETICLE.ringRadius, 14.5);
+  assert.equal(S3_CHARGE_RETICLE.haloRadius, 14.5);
+  const markup = targetCrossMarkup();
+  assert.match(markup, /class="s3-target-halo"/);
+  assert.match(markup, /class="s3-target-x"/);
+  assert.match(markup, /class="s3-tx-out"/);
+  assert.match(markup, /class="s3-tx-ink"/);
+  assert.match(markup, /class="s3-tx-core"/);
+  assert.match(S3_RETICLE_CSS, /\.iw-xh\.is-target \.iw-ret circle\.s3-target-halo/);
+  assert.match(S3_RETICLE_CSS, /\.iw-xh\.is-target \.iw-ret g\.s3-target-x \{ opacity: 1; \}/);
+  assert.match(S3_RETICLE_CSS, /\.iw-xh \.iw-ret--charger \.iw-ret__line, \.iw-xh \.iw-ret--charger \.iw-ret__notch \{ display: none; \}/);
+  assert.match(S3_RETICLE_CSS, /\.iw-ret--splatling \.iw-ret__tick\.s3-chamfer-tick/);
+
+  const makeEl = (attrs = {}) => {
+    const classes = new Set();
+    return {
+      attrs: { ...attrs },
+      style: {},
+      innerHTML: '',
+      classList: { add: (c) => classes.add(c), has: (c) => classes.has(c) },
+      getAttribute(k) { return this.attrs[k] ?? null; },
+      setAttribute(k, v) { this.attrs[k] = String(v); },
+      remove() { this.removed = true; },
+      after(n) { this.afterNode = n; },
+      querySelector() { return null; },
+    };
+  };
+
+  // Charger restyle updates ring radius, circumference on hud, and injects targetCrossMarkup
+  const cTrack = makeEl({ r: '15' });
+  const cCharge = makeEl({ r: '15' });
+  let cInjected = '';
+  const cSvg = {
+    querySelector: (sel) => (sel === 'circle.iw-ret__track' ? cTrack : sel === 'circle.iw-ret__charge' ? cCharge : null),
+    insertAdjacentHTML: (_pos, html) => { cInjected += html; },
+  };
+  const cRet = { classList: makeEl().classList, querySelector: (sel) => (sel === 'svg.iw-ret__svg' ? cSvg : null) };
+  const hud = { _chargeC: 0 };
+  assert.equal(restyleReticle(cRet, 'charger', hud), true);
+  assert.equal(cTrack.attrs.r, '14.5');
+  assert.equal(cCharge.attrs.r, '14.5');
+  assert.ok(Math.abs(hud._chargeC - 2 * Math.PI * 14.5) < 1e-6);
+  assert.equal(cRet.classList.has('s3-has-target-x'), true);
+  assert.match(cInjected, /s3-target-x/);
+
+  // Splatling restyle merges tracks, sets r=14.5, injects 4 chamfered SVG brackets + targetCrossMarkup
+  const sTracks = [makeEl({ r: '12' }), makeEl({ r: '16' })];
+  const sFirst = makeEl({ r: '12' });
+  const sSecond = makeEl({ r: '16' });
+  const ticks = ['315deg', '45deg', '135deg', '225deg'].map((a) => makeEl({ style: `--a:${a}` }));
+  let sInjected = '';
+  const sSvg = {
+    querySelector: (sel) => (sel === 'circle.iw-ret__charge-second' ? sSecond : sel.startsWith('circle.iw-ret__charge') ? sFirst : null),
+    querySelectorAll: (sel) => (sel === 'circle.iw-ret__track' ? sTracks : []),
+    insertAdjacentHTML: (_pos, html) => { sInjected += html; },
+  };
+  const sRet = {
+    classList: makeEl().classList,
+    querySelector: (sel) => (sel === 'svg.iw-ret__svg' ? sSvg : null),
+    querySelectorAll: (sel) => (sel === '.iw-ret__tick' ? ticks : []),
+  };
+  assert.equal(restyleReticle(sRet, 'splatling', hud), true);
+  assert.equal(sTracks[0].attrs.r, '14.5');
+  assert.equal(sTracks[1].removed, true);
+  assert.equal(sFirst.attrs.r, '14.5');
+  assert.equal(sSecond.attrs.r, '14.5');
+  assert.equal(sRet.classList.has('s3-has-target-x'), true);
+  assert.match(sInjected, /s3-target-x/);
+  for (const t of ticks) {
+    assert.equal(t.classList.has('s3-chamfer-tick'), true);
+    assert.match(t.innerHTML, /<svg viewBox="0 0 16 16"/);
+  }
 });

@@ -107,6 +107,7 @@ export function submitInkVolume(engine,p) {
       // Do not spill an unaccounted generic blob beyond the renderer budget.
       return true;
     }
+    if(!ok&&hissenVolumeFallback(p))return true;
     return ok;
   }
   if(recipe==='shooter') {

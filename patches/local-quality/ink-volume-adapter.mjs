@@ -34,7 +34,7 @@ export function adaptInkVolumes(rel, code, replaceOnce) {
     // New contour resources generate Three UUIDs; never consume the gameplay RNG.
     return name === 'hissen-fallback' ? withSeparatedPresentationRandom(() => this.inkVolumes.register(name, pack)) : this.inkVolumes.register(name, pack);
   }`, 'shared renderer registration');
-    patch('  update(dt, camera) {', '  update(dt, camera) {\n    if (G.match && !G.match.attract && G.local?.weapon?.sourceMainActor === \'WeaponSlosherDiffusion\') this.requestHissenFallback();', 'prewarm only an equipped Hissen in an active world');
+    patch('  update(dt, camera) {', '  update(dt, camera) {\n    if (G.match && !G.match.attract && (G.local?.weapon?.sourceMainActor === \'WeaponSlosherDiffusion\' || G.local?.weapon?.sourceMainActor === \'WeaponSlosherDouble\')) this.requestHissenFallback();', 'prewarm only an equipped Hissen/Dread Wringer in an active world');
     patch('    this.dN = 0; this.dGeo.instanceCount = 0;', '    this.inkVolumes?.clear();\n    this.dN = 0; this.dGeo.instanceCount = 0;', 'match reset');
     patch('  dispose() {\n    this.scene.remove(this.root);', '  dispose() {\n    this._inkVolumeDisposed = true;\n    this._inkVolumeAbort?.abort();\n    this._inkVolumeAbort = null;\n    this.inkVolumeReady = null;\n    this._hissenFallbackReady = null;\n    this.inkVolumes?.dispose();\n    this.scene.remove(this.root);', 'owned resources released before FX traversal');
     patch('return { drops: this.dN,', 'return { inkVolumes: this.inkVolumes?.metrics || null, drops: this.dN,', 'telemetry');
