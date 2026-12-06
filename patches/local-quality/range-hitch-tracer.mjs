@@ -692,7 +692,7 @@ export function installHitchTracer(game, {
       if (p === game.R?.gtao) return 'GTAO';
       if (p === game.R?.bloom) return 'Bloom';
       if (p === game.R?.grade) return p.material === game.R?._gradeOutputMat ? 'Grade+Out' : 'Grade';
-      if (p === game.R?.extraPass) return p.material === game.R?._extraOutputMat ? 'ScreenFX+Out' : 'ScreenFX';
+      if (p === game.R?.extraPass) return p.material === game.R?._extraGradeOutputMat ? 'Grade+ScreenFX+Out' : (p.material === game.R?._extraOutputMat ? 'ScreenFX+Out' : 'ScreenFX');
       if (p === game.R?.outputPass) return 'Output';
       if (p === game.R?.fxaa) return 'FXAA';
       return p.name || p.material?.name || p.constructor?.name || 'Pass';

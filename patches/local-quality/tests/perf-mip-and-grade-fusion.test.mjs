@@ -916,3 +916,110 @@ test('grade-output-fusion: fuses OutputPass into ScreenFX (extraPass) when activ
   assert.equal(extraPass._fsQuad.material, extraLinearMat);
   assert.equal(owner._extraOutputMat, null);
 });
+
+test('grade-output-fusion: fuses Grade+ScreenFX+Out into 1 pass on single-tap frames and splits Grade out on multi-tap/refraction frames', async () => {
+  const { buildExtraGradeOutputFragmentShader, setupGradeOutputFusion, syncGradeOutputFusion, disposeGradeOutputFusion } =
+    await loadModuleWithThree('patches/local-quality/grade-output-fusion.mjs');
+
+  const screenFxSrc = fs.readFileSync(path.join(UPSTREAM, 'src/fx/screenfx.js'), 'utf8');
+  const fragMatch = screenFxSrc.match(/const FRAG = \/\* glsl \*\/`([\s\S]*?)`;/);
+  assert.ok(fragMatch, 'upstream screenfx.js FRAG found');
+  const realGradeFused = buildExtraGradeOutputFragmentShader(fragMatch[1]);
+  assert.ok(realGradeFused, 'real ScreenFX FRAG fuses Grade+ScreenFX+Out cleanly');
+  assert.ok(realGradeFused.includes('col = iwApplyGrade(sceneTap(uv, ca), uv);'));
+  assert.ok(realGradeFused.includes('#include <tonemapping_pars_fragment>'));
+  assert.ok(!realGradeFused.includes('#include <colorspace_pars_fragment>'));
+  assert.ok(!realGradeFused.startsWith('precision '));
+
+  const gradeUniforms = {
+    tDiffuse: { value: null },
+    uSat: { value: 1.1 },
+    uVib: { value: 0.12 },
+    uContrast: { value: 1.09 },
+    uShadowTint: { value: new THREE.Vector3(0.92, 0.97, 1.1) },
+    uHighTint: { value: new THREE.Vector3(1.035, 1.0, 0.955) },
+    uLift: { value: 0.0 },
+    uExposure: { value: 0.9 },
+    uVignette: { value: 0.2 },
+    uHurt: { value: 0.0 },
+    uFlash: { value: 0.0 },
+    uAspect: { value: 1.6 },
+  };
+  const gradeLinearMat = {
+    uniforms: gradeUniforms,
+    fragmentShader: 'uniform sampler2D tDiffuse; varying vec2 vUv; void main() { vec4 c = texture2D(tDiffuse, vUv); gl_FragColor = c; }',
+    dispose() {},
+  };
+  const gradePass = { uniforms: gradeUniforms, material: gradeLinearMat, _fsQuad: { material: gradeLinearMat }, enabled: true };
+
+  let extraLinearDisposed = 0;
+  const extraUniforms = {
+    tDiffuse: { value: null },
+    uSpeed: { value: 0 },
+    uBlast: { value: 0 },
+    uChroma: { value: 0 },
+    uLensOn: { value: 0 },
+    uFlood: { value: new THREE.Vector4(0, 0, 0, 0) },
+    uSwim: { value: new THREE.Vector4(1, 0.5, 0, 1) },
+  };
+  const extraLinearMat = {
+    uniforms: extraUniforms,
+    fragmentShader: 'uniform sampler2D tDiffuse; varying vec2 vUv; vec3 sceneTap(vec2 uv, vec2 ca){return texture2D(tDiffuse,uv).rgb;} void main(){ vec2 uv=vUv; vec2 ca=vec2(0.0); vec3 col; col = sceneTap(uv, ca); gl_FragColor = vec4(col, 1.0); }',
+    dispose() { extraLinearDisposed++; },
+  };
+  const extraPass = { uniforms: extraUniforms, material: extraLinearMat, _fsQuad: { material: extraLinearMat }, enabled: true };
+  const outputPass = { enabled: true };
+  const renderer = {
+    toneMapping: THREE.NeutralToneMapping,
+    outputColorSpace: THREE.SRGBColorSpace,
+    toneMappingExposure: 1.0,
+  };
+  const owner = { renderer, grade: gradePass, outputPass, extraPass };
+
+  assert.equal(setupGradeOutputFusion(owner), true);
+  assert.ok(owner._extraGradeOutputMat, 'GradeScreenFXOutputShader built');
+  assert.equal(owner._extraGradeOutputMat.isShaderMaterial, true);
+  assert.equal(owner._extraGradeOutputMat.toneMapped, false);
+  // Single-tap (uSwim only): Grade pass disabled, extraPass uses Grade+ScreenFX+Out, OutputPass disabled!
+  assert.equal(gradePass.enabled, false, 'Grade pass skipped on single-tap ScreenFX');
+  assert.equal(extraPass.material, owner._extraGradeOutputMat);
+  assert.equal(extraPass._fsQuad.material, owner._extraGradeOutputMat);
+  assert.equal(outputPass.enabled, false);
+  // Shared uniform references stay live
+  gradeUniforms.uHurt.value = 0.42;
+  assert.equal(owner._extraGradeOutputMat.uniforms.gHurt.value, 0.42);
+  assert.equal(owner._extraGradeOutputMat.uniforms.tDiffuse, extraUniforms.tDiffuse);
+
+  // Multi-tap (uSpeed / uBlast / uChroma / uLensOn / uFlood): splits Grade back out to its own pass
+  for (const [label, set, clear] of [
+    ['uSpeed', () => { extraUniforms.uSpeed.value = 0.4; }, () => { extraUniforms.uSpeed.value = 0; }],
+    ['uBlast', () => { extraUniforms.uBlast.value = 0.5; }, () => { extraUniforms.uBlast.value = 0; }],
+    ['uChroma', () => { extraUniforms.uChroma.value = 0.2; }, () => { extraUniforms.uChroma.value = 0; }],
+    ['uLensOn', () => { extraUniforms.uLensOn.value = 1; }, () => { extraUniforms.uLensOn.value = 0; }],
+    ['uFlood', () => { extraUniforms.uFlood.value.w = 0.6; }, () => { extraUniforms.uFlood.value.w = 0; }],
+  ]) {
+    set();
+    syncGradeOutputFusion(owner);
+    assert.equal(gradePass.enabled, true, `Grade pass re-enabled during ${label}`);
+    assert.equal(extraPass.material, owner._extraOutputMat, `ScreenFX+Out used during ${label}`);
+    assert.equal(outputPass.enabled, false, `OutputPass stays disabled during ${label}`);
+    clear();
+    syncGradeOutputFusion(owner);
+    assert.equal(gradePass.enabled, false, `Grade pass re-fused after ${label} clears`);
+    assert.equal(extraPass.material, owner._extraGradeOutputMat);
+  }
+
+  // Dispose cleans both fused extra materials without touching ScreenFX linear material
+  let outDisposed = 0, gradeOutDisposed = 0;
+  const origOut = owner._extraOutputMat.dispose.bind(owner._extraOutputMat);
+  const origGradeOut = owner._extraGradeOutputMat.dispose.bind(owner._extraGradeOutputMat);
+  owner._extraOutputMat.dispose = () => { outDisposed++; origOut(); };
+  owner._extraGradeOutputMat.dispose = () => { gradeOutDisposed++; origGradeOut(); };
+
+  disposeGradeOutputFusion(owner, { gradeDisposed: false });
+  assert.equal(outDisposed, 1);
+  assert.equal(gradeOutDisposed, 1);
+  assert.equal(extraLinearDisposed, 0);
+  assert.equal(extraPass.material, extraLinearMat);
+  assert.equal(gradePass.enabled, true);
+});
