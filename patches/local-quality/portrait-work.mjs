@@ -379,15 +379,34 @@ export function installPortraitWork(Showcase, G, copyCanvas, overlayModes) {
   const nativePortraitStep = Showcase.prototype._portraitStep;
   Showcase.prototype._portraitStep = function stagedPortraitStep() {
     if (suspendPortraitTask(this, overlayModes, G)) return;
+    if (!this._portraitCharacter && this._warmState === 'done' && typeof this._createPortraitCharacter === 'function') {
+      this._portraitCharacter = this._createPortraitCharacter();
+    }
     if (!this._portraitCharacter) return nativePortraitStep.call(this);
     const maxInFlight = (G.game?.mobile?.touch || G.mobile?.touch) ? 1 : 2;
     if (this._warmState !== 'done' || (this._pflight || 0) >= maxInFlight || this._portraitTask) return;
     if (!this._portraitJob) {
-      while (this._pq.length && !this._pq[0].cbs.length) this._pq.shift();
-      this._portraitJob = this._pq.shift() || null;
+      while (this._pq.length) {
+        const next = this._pq.shift();
+        if (!next?.cbs?.length) continue;
+        const cached = this._pcache?.get(next.key);
+        if (cached) {
+          for (const cb of next.cbs.slice()) {
+            try { cb(copyCanvas(cached)); } catch (error) { console.error('[showcase] portrait cb', error); }
+          }
+          continue;
+        }
+        const inFlight = this._portraitInFlight?.get(next.key);
+        if (inFlight) {
+          inFlight.push(...next.cbs);
+          continue;
+        }
+        this._portraitJob = next;
+        break;
+      }
     }
     const job = this._portraitJob;
-    if (!job) { releasePendingPortraitTargets(this); return; }
+    if (!job) { this._portraitJob = null; releasePendingPortraitTargets(this); return; }
     if ((this._pflight || 0) > 0 && this._prt8 && this._prt8.width !== portraitTargetSize(job.req)) {
       requeuePortraitJob(this, job);
       return;
@@ -421,7 +440,7 @@ export function installPortraitWork(Showcase, G, copyCanvas, overlayModes) {
     };
     const finish = (canvas) => {
       this.portraitMs = performance.now() - started;
-      for (const cb of job.cbs) { try { cb(canvas ? copyCanvas(canvas) : null); } catch (error) { console.error('[showcase] portrait cb', error); } }
+      for (const cb of job.cbs.slice()) { try { cb(canvas ? copyCanvas(canvas) : null); } catch (error) { console.error('[showcase] portrait cb', error); } }
       const retained = canvas && cachePortrait(this, job.key, canvas, !!G.game?.mobile?.touch, cacheEpoch);
       if (canvas && !retained) releasePortrait(canvas);
       if (this._portraitJob === job) this._portraitJob = null;
@@ -450,10 +469,15 @@ export function installPortraitWork(Showcase, G, copyCanvas, overlayModes) {
       if (!read) { finish(null); return; }
       this._pflight = (this._pflight || 0) + 1;
       if (this._portraitJob === job) this._portraitJob = null;
+      const inFlight = this._portraitInFlight || (this._portraitInFlight = new Map());
+      inFlight.set(job.key, job.cbs);
+      const clearInFlight = () => {
+        if (this._portraitInFlight?.get(job.key) === job.cbs) this._portraitInFlight.delete(job.key);
+      };
       Promise.resolve(read).then((canvas) => {
-        this._pflight--; finish(canvas);
+        this._pflight--; clearInFlight(); finish(canvas);
       }, (error) => {
-        this._pflight--; console.error('[showcase] portrait read', error); finish(null);
+        this._pflight--; clearInFlight(); console.error('[showcase] portrait read', error); finish(null);
       });
     };
     const update = () => {
@@ -484,6 +508,7 @@ export function installPortraitWork(Showcase, G, copyCanvas, overlayModes) {
   const dispose = Showcase.prototype.dispose;
   Showcase.prototype.dispose = function disposePortraitPool() {
     cancelIdle(this._portraitTask); this._portraitTask = null; this._portraitJob = null;
+    this._portraitInFlight?.clear();
     clearPortraitPointers(this);
     if (this._portraitCharacter) {
       this.scene.remove(this._portraitCharacter.root);

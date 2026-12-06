@@ -141,13 +141,18 @@ export function updateFXQuality(fx, targetMultiplier, THREE_LIB = THREE) {
 
 export function updatePropQuality(game, targetQuality, dressingFn = null, ctx = null) {
   const props = game?.props;
-  if (!props || props.quality === targetQuality) return false;
+  if (!props) return false;
+  const targetQf = { low: 0.6, medium: 0.8, high: 1 }[targetQuality] ?? 1;
+  if (props.quality === targetQuality || (props.quality != null && props.qf === targetQf)) {
+    props.quality = targetQuality;
+    return false;
+  }
   const layoutId = game.layoutId;
   if (!layoutId) return false;
 
   props.clear?.();
   props.quality = targetQuality;
-  props.qf = { low: 0.6, medium: 0.8, high: 1 }[targetQuality] ?? 1;
+  props.qf = targetQf;
 
   if (typeof dressingFn === 'function') {
     try {

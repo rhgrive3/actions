@@ -79,13 +79,14 @@ export async function applyNativeQuality(game,settings,mobile,deps){
  const operation={controller,profile:{data,quality,caps},promise:null};
  world.qualityOperation=operation;
  operation.promise=Promise.resolve().then(async()=>{
-  let textures;
+  let textures,releaseWorkers=null;
   try{
    // Decoding itself is not cancellable. Wait for the aborted generation to
    // release its bitmap before starting another full texture pipeline.
    if(previous)await previous.promise;
    if(controller.signal.aborted||game.nativeWorld!==world||world.disposed)return;
    textures=await loadNativeTextures(world.level.layout.id,data,G.renderer,quality,controller.signal,caps,world.display.currentTextures?.());
+   releaseWorkers=textures?._releaseWorkers||null;
    if(controller.signal.aborted||game.nativeWorld!==world||world.qualityToken!==token||world.disposed)return;
    world.display.updateTextures(textures,quality);
    world.textureProfile=operation.profile;
@@ -100,6 +101,7 @@ export async function applyNativeQuality(game,settings,mobile,deps){
    }
   }finally{
    disposeTextures(textures);
+   try{releaseWorkers?.();}catch(e){console.warn('[native] quality texture workers cleanup',e);}
    parent?.removeEventListener('abort',abort);
    if(world.qualityOperation===operation)world.qualityOperation=null;
   }

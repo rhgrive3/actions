@@ -8,6 +8,10 @@ export function adaptResultContinuation(rel, code, once) {
     code=once(code,'    const backIn = online ? 12 : 0;', "    const onlineTurf = online && !boss && (!d.mode || d.mode === 'turf');\n    const backIn = online && !onlineTurf ? 12 : 0;", 'Turf results have no forced countdown');
     code=once(code,"const lobbyPill = online ?", "const lobbyPill = online && !onlineTurf ?", 'Turf explicit continuation status');
     code=once(code,"const hostBack = online && G.net", "const hostBack = online && !onlineTurf && G.net", 'Turf host also chooses individually');
+    code=once(code,
+      "      : online ? null : this._btn({ id: 'rematch', label: 'REMATCH', icon: GLYPHS.reset, cls: 'iw-btn--wide iw-btn--primary iw-in iw-in--pop', sound: 'ui_confirm', accept: () => {\n        safeCall(() => this.api.rematch && this.api.rematch());\n      } });",
+      "      : online ? null : this._btn({ id: 'rematch', label: 'REMATCH', icon: GLYPHS.reset, cls: 'iw-btn--wide iw-btn--primary iw-in iw-in--pop', sound: 'ui_confirm', accept: () => {\n        safeCall(() => this.api.prepareMatch?.());\n        safeCall(() => this.api.rematch && this.api.rematch());\n      } });",
+      'standard rematch prepares match before restarting');
     return once(code,'hostBack ? null : lobbyPill, rematch, home','hostBack ? null : lobbyPill, onlineTurf ? resultKeepButton(this, d) : rematch, resultChangeButton(this, d), home','continuation Turf result choice');
   }
   if(rel==='src/main.js'){

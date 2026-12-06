@@ -64,8 +64,23 @@ export function loadMatchRecording(engine, name, { fetcher = engine?._matchRecor
   return job;
 }
 
-export function preloadMatchRecordings(engine, options) {
-  return Promise.all(Object.keys(MATCH_RECORDINGS).map(name => loadMatchRecording(engine, name, options)));
+function allMatchRecordingsSettled(engine, ctx) {
+  if (!ctx || ctx.state === 'closed') return false;
+  const state = engine?._matchRecordings;
+  if (!state || state.ctx !== ctx) return false;
+  for (const name of Object.keys(MATCH_RECORDINGS)) {
+    if (!state.buffers.has(name) && state.failed.get(name) !== Infinity) return false;
+  }
+  return true;
+}
+
+export async function preloadMatchRecordings(engine, options) {
+  const ctx = engine?.ctx;
+  const out = await Promise.all(Object.keys(MATCH_RECORDINGS).map(name => loadMatchRecording(engine, name, options)));
+  if (engine && ctx && engine.ctx === ctx && allMatchRecordingsSettled(engine, ctx)) {
+    engine._matchRecordingsDoneCtx = ctx;
+  }
+  return out;
 }
 
 function playBuffer(engine, name, buffer, o) {
@@ -109,7 +124,7 @@ export function installMatchRecordings(AudioEngine) {
   // context exists (first user gesture), well before the first match ends.
   if (init) P.init = function (...args) {
     const result = init.apply(this, args);
-    if (!this.offline && this.ctx && !this._matchRecordingsQueued) {
+    if (!this.offline && this.ctx && !this._matchRecordingsQueued && this._matchRecordingsDoneCtx !== this.ctx) {
       this._matchRecordingsQueued = true;
       setTimeout(() => { this._matchRecordingsQueued = false; preloadMatchRecordings(this); }, 2500);
     }

@@ -2,8 +2,10 @@
 // Mutation records are drained synchronously before each sample, so a style or
 // text change in the current input task cannot serve a stale rectangle.
 export class LayoutSample {
-  constructor(root, ignored = null, env = globalThis, ignoreMutation = null) {
+  constructor(root, ignored = null, env = globalThis, ignoreMutation = null, opts = null) {
+    const { observeDocument = true } = opts || {};
     this.root = root; this.ignored = ignored; this.env = env;
+    this.observeDocument = observeDocument;
     this.dirty = true; this.rows = new Map(); this.unsubs = [];
     const changed = records => {
       for (const r of records) if (!ignoreMutation?.(r) && !ignored?.contains?.(r.target) && r.target !== ignored) { this.dirty = true; break; }
@@ -12,10 +14,21 @@ export class LayoutSample {
     if (env.MutationObserver && root) {
       this.mutations = new env.MutationObserver(changed);
       this.mutations.observe(root, {subtree:true,childList:true,characterData:true,attributes:true,attributeOldValue:true});
-      // Ancestor transforms and sibling layout can move the root. Observe the
-      // ancestor subtree too; cursor/SVG-only mutations are filtered above.
       const top = root.ownerDocument?.documentElement;
-      if (top && top !== root) this.mutations.observe(top,{subtree:true,childList:true,characterData:true,attributes:true,attributeOldValue:true});
+      if (observeDocument) {
+        // Ancestor transforms and sibling layout can move the root. Observe the
+        // ancestor subtree too; cursor/SVG-only mutations are filtered above.
+        if (top && top !== root) this.mutations.observe(top,{subtree:true,childList:true,characterData:true,attributes:true,attributeOldValue:true});
+      } else {
+        // Scoped mode: observe only the ancestor element chain's own attributes
+        // (e.g. html.iw-touch / .iw-ui.is-touch) without sibling HUD subtrees.
+        let seenTop = false;
+        for (let p = root.parentElement; p; p = p.parentElement) {
+          this.mutations.observe(p,{attributes:true,subtree:false});
+          if (p === top) { seenTop = true; break; }
+        }
+        if (top && top !== root && !seenTop) this.mutations.observe(top,{attributes:true,subtree:false});
+      }
     }
     if (env.ResizeObserver) this.resize = new env.ResizeObserver(() => { this.dirty = true; });
     const listen = (target, name) => {
@@ -29,16 +42,25 @@ export class LayoutSample {
     // Without complete observation, retain live sampling rather than guess.
     this.observable = !!(this.mutations && this.resize && root?.getAnimations);
   }
+  setTarget(target) {
+    this.target = target;
+    this.dirty = true;
+  }
   begin() {
     this.changed(this.mutations?.takeRecords?.() || []);
     const e=this.env,v=e.visualViewport;
     if(this.width!==e.innerWidth||this.height!==e.innerHeight||this.dpr!==e.devicePixelRatio||this.scale!==v?.scale||this.vx!==v?.offsetLeft||this.vy!==v?.offsetTop){
       this.width=e.innerWidth;this.height=e.innerHeight;this.dpr=e.devicePixelRatio;this.scale=v?.scale;this.vx=v?.offsetLeft;this.vy=v?.offsetTop;this.dirty=true;
     }
-    // Include sibling/ancestor animations because a moving panel can reflow
-    // the target even if its own animation list is empty. Ignore our SVG/ring.
-    const top=this.root?.ownerDocument?.documentElement || this.root;
-    const animations=top?.getAnimations?.({subtree:true}) || this.root?.getAnimations?.({subtree:true}) || [];
+    // Include sibling/ancestor animations when observing the full document;
+    // scoped samples inspect only animations under their own connected root.
+    let animations;
+    if (this.observeDocument) {
+      const top=this.root?.ownerDocument?.documentElement || this.root;
+      animations=top?.getAnimations?.({subtree:true}) || this.root?.getAnimations?.({subtree:true}) || [];
+    } else {
+      animations=this.root?.isConnected===false ? [] : (this.root?.getAnimations?.({subtree:true}) || []);
+    }
     this.active = animations.some(a => {
       if (a.playState !== 'running' && !a.pending) return false;
       const animTarget = a.effect?.target;
@@ -67,13 +89,14 @@ export class LayoutSample {
     if(this.refresh||row.opacity===undefined)row.opacity=this.env.getComputedStyle(el).opacity;
     return row.opacity;
   }
-  dispose(){this.mutations?.disconnect();this.resize?.disconnect();for(const unsub of this.unsubs)unsub();this.unsubs.length=0;this.rows.clear();this.root=this.ignored=null;}
+  dispose(){this.mutations?.disconnect();this.resize?.disconnect();for(const unsub of this.unsubs)unsub();this.unsubs.length=0;this.rows.clear();this.root=this.ignored=this.target=null;}
 }
 export function menuLayoutSample(menu, target, env=globalThis) {
   const root=menu._modal||menu._scr?.el||menu.el;
   let sample=menu._queueLayoutSample;
-  if(sample&&(sample.root!==root||sample.target!==target)){sample.dispose();sample=null;}
-  if(!sample){sample=menu._queueLayoutSample=new LayoutSample(root,menu.cursorEl,env);sample.target=target;}
+  if(sample&&sample.root!==root){sample.dispose();sample=menu._queueLayoutSample=null;}
+  if(!sample){sample=menu._queueLayoutSample=new LayoutSample(root,menu.cursorEl,env,null,{observeDocument:false});sample.target=target;}
+  else if(sample.target!==target){sample.setTarget(target);}
   sample.begin();return sample;
 }
 
