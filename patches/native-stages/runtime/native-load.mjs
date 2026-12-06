@@ -83,6 +83,7 @@ export async function loadNativeData(id,signal,options={}){
 // renderer; a replaced loader is disposed only after its pending parses
 // settle, because disposing the worker pool drops their callbacks.
 let ktx2=null;
+const ACTIVE_TEXTURE_LOADS=new WeakMap();
 function ktx2Loader(renderer){
  if(ktx2?.renderer!==renderer||(ktx2.failed&&Date.now()>=ktx2.retryAt)){
   if(ktx2){ktx2.retired=true;releaseKtx2(ktx2);}
@@ -200,6 +201,10 @@ export function capMipLevels(texture,limit){
  texture.mipmaps=mips.slice(drop);texture.image={width:texture.mipmaps[0].width,height:texture.mipmaps[0].height};
 }
 export async function loadNativeTextures(id,data,renderer,quality,signal,textureLimit,previousTextures=null){
+ const trackRenderer=renderer&&typeof renderer==='object';
+ if(trackRenderer)ACTIVE_TEXTURE_LOADS.set(renderer,(ACTIVE_TEXTURE_LOADS.get(renderer)||0)+1);
+ let loadSucceeded=false;
+ try{
  const cap=textureLimit && typeof textureLimit==='object' ? textureLimit.maxDimension : textureLimit;
  const roleCaps=textureLimit && typeof textureLimit==='object' ? textureLimit.perRole : null;
  const fallback=textureLimit && typeof textureLimit==='object' ? textureLimit.fallback||null : null;
@@ -380,5 +385,14 @@ export async function loadNativeTextures(id,data,renderer,quality,signal,texture
  // iPad. Transferred mip buffers belong to the textures, so an idle decoder
  // can be retired without changing pixels or disturbing another live parse.
  textures._idleWorkersReleased=!!(fallback&&releaseNativeTextureWorkers(renderer,true));
+ loadSucceeded=true;
  return textures;
+ }finally{
+  let remaining=0;
+  if(trackRenderer){
+   remaining=Math.max(0,(ACTIVE_TEXTURE_LOADS.get(renderer)||1)-1);
+   if(remaining===0)ACTIVE_TEXTURE_LOADS.delete(renderer);else ACTIVE_TEXTURE_LOADS.set(renderer,remaining);
+  }
+  if(!loadSucceeded&&remaining===0)releaseNativeTextureWorkers(renderer,false);
+ }
 }

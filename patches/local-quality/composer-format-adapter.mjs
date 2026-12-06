@@ -94,40 +94,50 @@ export function selectComposerTargetFormat(THREE, renderer, {
     return fallback('framebuffer-probe-unavailable');
   }
 
-  let previous, previousFace, previousMip;
-  try {
-    previous = renderer.getRenderTarget();
-    previousFace = renderer.getActiveCubeFace?.() ?? 0;
-    previousMip = renderer.getActiveMipmapLevel?.() ?? 0;
-  } catch {
-    return fallback('framebuffer-probe-unavailable');
-  }
-  let probe = null;
+  const cache = selectComposerTargetFormat._probeCache || (selectComposerTargetFormat._probeCache = new WeakMap());
   let framebufferComplete = false;
-
-  try {
-    probe = new THREE.WebGLRenderTarget(1, 1, {
-      format: THREE.RGBFormat,
-      type: THREE.UnsignedInt101111Type,
-      samples: 0,
-      depthBuffer: false,
-    });
-    renderer.initRenderTarget(probe);
-    renderer.setRenderTarget(probe);
-    framebufferComplete = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
-  } catch {
-    framebufferComplete = false;
-  } finally {
+  if (cache.has(gl)) {
+    framebufferComplete = cache.get(gl);
+  } else {
+    let previous, previousFace, previousMip;
     try {
-      renderer.setRenderTarget(previous, previousFace, previousMip);
+      previous = renderer.getRenderTarget();
+      previousFace = renderer.getActiveCubeFace?.() ?? 0;
+      previousMip = renderer.getActiveMipmapLevel?.() ?? 0;
     } catch {
-      // The context may already be lost; disposing the probe still releases its
-      // Three.js-side references and the next restored renderer can retry.
+      return fallback('framebuffer-probe-unavailable');
     }
+    let probe = null;
+
     try {
-      probe?.dispose();
+      probe = new THREE.WebGLRenderTarget(1, 1, {
+        format: THREE.RGBFormat,
+        type: THREE.UnsignedInt101111Type,
+        samples: 0,
+        depthBuffer: false,
+      });
+      renderer.initRenderTarget(probe);
+      renderer.setRenderTarget(probe);
+      framebufferComplete = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
     } catch {
-      // A lost context can make the renderer's disposal event fail as well.
+      framebufferComplete = false;
+    } finally {
+      try {
+        renderer.setRenderTarget(previous, previousFace, previousMip);
+      } catch {
+        // The context may already be lost; disposing the probe still releases its
+        // Three.js-side references and the next restored renderer can retry.
+      }
+      try {
+        probe?.dispose();
+      } catch {
+        // A lost context can make the renderer's disposal event fail as well.
+      }
+    }
+    if (!gl.isContextLost?.()) {
+      cache.set(gl, framebufferComplete);
+      const canvas = gl?.canvas || renderer?.domElement;
+      canvas?.addEventListener?.('webglcontextlost', () => cache.delete(gl), { once: true });
     }
   }
 
@@ -431,8 +441,8 @@ const RENDER_GRADE_GUARD =
   '    const gr = G.env && G.env.grade;\n' +
   '    const gradeCanUsePackedTarget = this._composerPackedCapable ? (composerGradeKeepsPackedTargetNonnegative(gr) && !this.extraPass?.enabled) : false;\n' +
   '    if (this._composerPackedCapable && this._composerUsesPackedTarget !== gradeCanUsePackedTarget) {\n' +
-  '      updateComposerTargetPrecision(THREE, this.composer, gradeCanUsePackedTarget);\n' +
   '      this._composerUsesPackedTarget = gradeCanUsePackedTarget;\n' +
+  '      if (!this._composerPostTargetSrgb8) updateComposerTargetPrecision(THREE, this.composer, gradeCanUsePackedTarget);\n' +
   '    }\n' +
   '    if (gr && gr !== this._gradeSrc && this.grade) {';
 

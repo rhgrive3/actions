@@ -4,7 +4,8 @@ import { fixture } from './source-fixture.mjs';
 import { makePaintWorld } from './paint-authority-fixture.mjs';
 
 const extraExports = `
-export { submitSplashDropVolumes } from './patches/local-quality/ink-volume/recipes.mjs';
+export { submitSplashDropVolumes, submitInkVolume } from './patches/local-quality/ink-volume/recipes.mjs';
+export { hissenVolumeFallback } from './patches/splatoon3/runtime/projectile-visuals.mjs';
 export { appendSourcedSplashVisuals } from './patches/splatoon3/runtime/projectile-presentation.mjs';
 `;
 
@@ -133,4 +134,63 @@ test('Dread Wringer intermediate paint-only drop still paints the floor but rend
   assert.equal(beadDrawn, 0, 'Dread Wringer paint-only drop must not emit a falling bead');
   assert.ok((G.projectiles._s3SplashLandings?.length || 0) > 0, 'intermediate drop still lands and paints');
   assert.ok(paint.counts[0] > 0, 'floor paint is retained');
+});
+
+test('Dread Wringer Unit 1 updates _inkVolumeDirection on swept release and never falls back to legacy blobs on volume budget overflow', async () => {
+  const f = await fixture({ fullRuntime: true, productionComposition: true, realProjectiles: true, vmMathRandom: () => 0.5, extraExports });
+  const { G, THREE } = f;
+  G.physics.segment = (_a, _b, h) => { h.hit = false; return h; };
+
+  const a = f.make('s3-slosher-double');
+  a.form = 'kid'; a.ink = 100; a.pos.set(0, 2, 0); a.grounded = true;
+  aimFromYawPitch(0, 0, a.aimDir);
+  a.aimPoint.set(0, 3.05, 50);
+  a.intent.fire = true;
+
+  for (let i = 0; i < 30 && G.projectiles.list.length === 0; i++) {
+    f.tick(a);
+    G.projectiles.update(1 / 60);
+  }
+  a.intent.fire = false;
+  const unit1 = G.projectiles.list.filter(p => p.catalog?.descriptor?.unit === 1);
+  assert.equal(unit1.length, 8);
+
+  // Seed _inkVolumeDirection as the volume renderer would before Unit 1 releases
+  for (const p of unit1) p._inkVolumeDirection = p.vel.clone();
+
+  // Sweep camera 45 deg right during the 8F release gap
+  a.aimYaw = 45 * Math.PI / 180;
+  a.aimPitch = 10 * Math.PI / 180;
+  aimFromYawPitch(45, 10, a.aimDir);
+  a.yaw = a.aimYaw;
+
+  for (let i = 0; i < 20; i++) {
+    f.tick(a);
+    G.projectiles.update(1 / 60);
+  }
+
+  for (const p of unit1) {
+    const dirYaw = Math.atan2(p._inkVolumeDirection.x, p._inkVolumeDirection.z) * 180 / Math.PI;
+    assert.ok(Math.abs(dirYaw - 45) < 6, `Unit 1 _inkVolumeDirection should track swept 45 deg velocity (got ${dirYaw.toFixed(2)} deg)`);
+    assert.equal(f.hissenVolumeFallback(p), true, 'Dread Wringer uses hissen-fallback volume on crowded frames');
+  }
+
+  // Simulate primary roller volume budget exhaustion -> falls back to hissen-fallback; even if that fails, returns true (never spills to legacy blobs)
+  const calls = [];
+  const fakeEngine = {
+    assets: new Map([['roller', {}], ['hissen-fallback', {}]]),
+    metrics: { active: 0, fallback: 0, fallbackDropped: 0 },
+    submitComposite: (_p, parts) => { const k = parts[0].name; calls.push(k); return k === 'hissen-fallback'; },
+  };
+  const head = unit1[0];
+  head._inkVolumeRecipe = 'slosher';
+  assert.equal(f.submitInkVolume(fakeEngine, head), true);
+  assert.deepEqual(calls, ['roller', 'hissen-fallback']);
+
+  const hardOverflowEngine = {
+    assets: new Map([['roller', {}], ['hissen-fallback', {}]]),
+    metrics: { active: 0, fallback: 0, fallbackDropped: 0 },
+    submitComposite: () => false,
+  };
+  assert.equal(f.submitInkVolume(hardOverflowEngine, head), true, 'must suppress legacy blob fallback even under hard budget overflow');
 });

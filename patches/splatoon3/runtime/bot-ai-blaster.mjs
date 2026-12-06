@@ -32,6 +32,7 @@
 // - MatchGuyのスプラ塾「効率のいい塗り方」(https://spl3.ink/matchguy-vol03/):
 //   Lateral strafe painting ("カニ歩き塗り") for blasters to paint wide lanes cleanly.
 import { botRawWeaponFamily } from './bot-turf-paint.mjs';
+import * as turfPaint from './bot-turf-paint.mjs';
 
 import { specialAllowsMain } from './bot-special-movement.mjs';
 
@@ -59,6 +60,10 @@ export const BLASTER_ARCHETYPES = Object.freeze({
     oneShotDirect: false,
     minAirburstPitch: -0.09,
     minCombatAirburstPitch: -0.14,
+    flatAirburstPitch: -0.020,
+    burstDistM: 9.4,
+    tileStepRad: 0.34,
+    tileHalfSpan: 0.54,
     kiteBackWeight: 0.82,
     kiteStrafeWeight: 0.64,
     sweetStrafeWeight: 0.94,
@@ -91,6 +96,10 @@ export const BLASTER_ARCHETYPES = Object.freeze({
     oneShotDirect: true,
     minAirburstPitch: -0.07,
     minCombatAirburstPitch: -0.12,
+    flatAirburstPitch: -0.025,
+    burstDistM: 8.2,
+    tileStepRad: 0.42,
+    tileHalfSpan: 0.56,
     kiteBackWeight: 0.82,
     kiteStrafeWeight: 0.68,
     sweetStrafeWeight: 0.96,
@@ -123,6 +132,10 @@ export const BLASTER_ARCHETYPES = Object.freeze({
     oneShotDirect: true,
     minAirburstPitch: -0.06,
     minCombatAirburstPitch: -0.11,
+    flatAirburstPitch: -0.020,
+    burstDistM: 10.2,
+    tileStepRad: 0.36,
+    tileHalfSpan: 0.48,
     kiteBackWeight: 0.85,
     kiteStrafeWeight: 0.62,
     sweetStrafeWeight: 0.88,
@@ -155,6 +168,10 @@ export const BLASTER_ARCHETYPES = Object.freeze({
     oneShotDirect: true,
     minAirburstPitch: -0.05,
     minCombatAirburstPitch: -0.10,
+    flatAirburstPitch: 0.005,
+    burstDistM: 14.5,
+    tileStepRad: 0.30,
+    tileHalfSpan: 0.40,
     kiteBackWeight: 0.90,
     kiteStrafeWeight: 0.54,
     sweetStrafeWeight: 0.78,
@@ -187,6 +204,10 @@ export const BLASTER_ARCHETYPES = Object.freeze({
     oneShotDirect: false,
     minAirburstPitch: -0.05,
     minCombatAirburstPitch: -0.10,
+    flatAirburstPitch: 0.005,
+    burstDistM: 14.2,
+    tileStepRad: 0.32,
+    tileHalfSpan: 0.44,
     kiteBackWeight: 0.96,
     kiteStrafeWeight: 0.48,
     sweetStrafeWeight: 0.84,
@@ -219,6 +240,10 @@ export const BLASTER_ARCHETYPES = Object.freeze({
     oneShotDirect: false,
     minAirburstPitch: -0.04,
     minCombatAirburstPitch: -0.09,
+    flatAirburstPitch: 0.010,
+    burstDistM: 18.2,
+    tileStepRad: 0.26,
+    tileHalfSpan: 0.36,
     kiteBackWeight: 1.00,
     kiteStrafeWeight: 0.36,
     sweetStrafeWeight: 0.76,
@@ -251,6 +276,13 @@ export const BLASTER_ARCHETYPES = Object.freeze({
     oneShotDirect: true,
     minAirburstPitch: -0.06,
     minCombatAirburstPitch: -0.10,
+    flatAirburstPitch: 0.005,
+    jumpAirburstPitch: -0.015,
+    burstDistM: 14.3,
+    jumpBurstDistM: 7.5,
+    tileStepRad: 0.28,
+    jumpTileStepRad: 0.40,
+    tileHalfSpan: 0.40,
     kiteBackWeight: 0.84,
     kiteStrafeWeight: 0.60,
     sweetStrafeWeight: 0.84,
@@ -334,6 +366,8 @@ function resetBlasterState(st, life) {
   st.sweepDir = 1;
   st.combatJumpCd = 0;
   st.paintJumpCd = 0;
+  st.tileYawOff = 0;
+  st.lastShotYaw = NaN;
 }
 
 function getBlasterState(brain, actor) {
@@ -350,6 +384,8 @@ function getBlasterState(brain, actor) {
       sweepDir: 1,
       combatJumpCd: 0,
       paintJumpCd: 0,
+      tileYawOff: 0,
+      lastShotYaw: NaN,
       _aimOut: { wantYaw: 0, wantPitch: 0 },
     };
   } else if (actor && actor.netLife !== undefined && st.life !== actor.netLife) {
@@ -360,6 +396,90 @@ function getBlasterState(brain, actor) {
     }
   }
   return st;
+}
+
+const _blasterHorizPitchCache = new WeakMap();
+
+/**
+ * Physics-based flat airburst pitch check ([BLK-5]):
+ * Computes whether a blaster's BurstFrame x Speed shell drops into the floor (<= 0.15m from 1.05m muzzle)
+ * at the legacy -0.06 rad flat pitch. Short-range blasters (Nova/Hot/Clash) detonate cleanly at -0.06 rad
+ * and stay untouched; long-range blasters (Long/Rapid/Rapid Pro/S-BLAST grounded) lift to 0.0 rad.
+ */
+function needsHorizontalAirburstPitch(weapon, arch) {
+  if (weapon && typeof weapon === 'object') {
+    const cached = _blasterHorizPitchCache.get(weapon);
+    if (cached !== undefined) return cached;
+    const params = weapon.catalogRecord?.parameters;
+    const mp = params?.MoveParam || params?.WeaponParam?.MoveParam;
+    const bp = params?.BlastParam || params?.WeaponParam;
+    const burstFrame = finite(bp?.BurstFrame ?? mp?.BurstFrame ?? mp?.GoStraightToBrakeStateFrame, NaN);
+    const speed = finite(mp?.InitVel ?? mp?.SpawnSpeed ?? mp?.GoStraightStateEndMaxSpeed, NaN);
+    let result;
+    if (Number.isFinite(burstFrame) && Number.isFinite(speed) && burstFrame > 0 && speed > 0) {
+      // Flat travel distance = speed * burstFrame; downward drop at -0.06 rad from y0=1.05m
+      const dist = speed * burstFrame;
+      const yBurst = 1.05 - dist * Math.sin(0.06);
+      result = yBurst <= 0.15;
+    } else {
+      result = arch.key === 'long' || arch.key === 'rapid' || arch.key === 'rapid_pro' || arch.key === 'sblast';
+    }
+    _blasterHorizPitchCache.set(weapon, result);
+    return result;
+  }
+  return arch.key === 'long' || arch.key === 'rapid' || arch.key === 'rapid_pro' || arch.key === 'sblast';
+}
+
+function wrapBlasterAngle(a) {
+  let d = a;
+  while (d > Math.PI) d -= Math.PI * 2;
+  while (d < -Math.PI) d += Math.PI * 2;
+  return d;
+}
+
+function clampBlaster(v, lo, hi) {
+  return v < lo ? lo : v > hi ? hi : v;
+}
+
+/**
+ * O(1) distance from actor position along `yaw` to arena boundary wall.
+ * Returns Infinity when bounds are unavailable.
+ */
+function blasterWallClearance(pos, yaw, bounds) {
+  if (!pos || !bounds || !Number.isFinite(yaw)) return Infinity;
+  const sx = Math.sin(yaw);
+  const cz = Math.cos(yaw);
+  let best = Infinity;
+  if (sx > 1e-4 && Number.isFinite(bounds.maxX)) {
+    const t = (bounds.maxX - pos.x) / sx;
+    if (t >= 0 && t < best) best = t;
+  } else if (sx < -1e-4 && Number.isFinite(bounds.minX)) {
+    const t = (bounds.minX - pos.x) / sx;
+    if (t >= 0 && t < best) best = t;
+  }
+  if (cz > 1e-4 && Number.isFinite(bounds.maxZ)) {
+    const t = (bounds.maxZ - pos.z) / cz;
+    if (t >= 0 && t < best) best = t;
+  } else if (cz < -1e-4 && Number.isFinite(bounds.minZ)) {
+    const t = (bounds.minZ - pos.z) / cz;
+    if (t >= 0 && t < best) best = t;
+  }
+  return best;
+}
+
+function getBlasterPathStrafeScale(brain, G, actor, weapon, ctx) {
+  if (typeof ctx?.resolvePathStrafeScale === 'function') {
+    return ctx.resolvePathStrafeScale(brain, G, actor, weapon, 'blaster', ctx);
+  }
+  if (typeof turfPaint.resolvePathStrafeScale === 'function') {
+    return turfPaint.resolvePathStrafeScale(brain, G, actor, weapon, 'blaster', ctx);
+  }
+  if (ctx?.suppressStrafe || (brain?.noProg || 0) > 0.35) return 0;
+  const pathRem = typeof brain?._pathRemaining === 'function' ? finite(brain._pathRemaining(), 99) : 99;
+  if (pathRem < 2.2) return 0;
+  if (typeof G?.level?.groundHeight === 'function' && isNearWaterSafe(brain, actor, 2.0)) return 0;
+  if (Math.abs(finite(actor?.vel?.y, 0)) > 0.35) return 0;
+  return 0.35;
 }
 
 function isPostShotLocked(wr) {
@@ -477,20 +597,57 @@ export function applyBlasterTurfPaint(brain, G, actor, dt, move, wantMove, baseY
   const timeLeft = resolveMatchTimeLeft(G);
   const isEndgamePush = timeLeft > 0 && timeLeft <= 6.5;
 
-  // Detect fresh shot emission (cooldown jumped upward) to step sweep angle & count burst shots
+  // Resolve unpainted 5-sector shape window relative to baseYaw (Layer 1 contract)
+  const hasShape = Number.isFinite(ctx?.shapeSpan) && ctx.shapeSpan > 0
+    && Number.isFinite(ctx?.shapeLeftYaw) && Number.isFinite(ctx?.shapeRightYaw)
+    && Number.isFinite(baseYaw);
+  const maxHalfSpan = arch.tileHalfSpan || 0.44;
+  let winLeft = -maxHalfSpan;
+  let winRight = maxHalfSpan;
+  if (hasShape) {
+    const lOff = wrapBlasterAngle(ctx.shapeLeftYaw - baseYaw);
+    const rOff = wrapBlasterAngle(ctx.shapeRightYaw - baseYaw);
+    const lo = Math.min(lOff, rOff);
+    const hi = Math.max(lOff, rOff);
+    winLeft = clampBlaster(lo, -maxHalfSpan * 1.45, maxHalfSpan * 1.45);
+    winRight = clampBlaster(hi, -maxHalfSpan * 1.45, maxHalfSpan * 1.45);
+    if (winRight - winLeft < 0.14) {
+      const mid = 0.5 * (winLeft + winRight);
+      winLeft = clampBlaster(mid - 0.14, -maxHalfSpan * 1.45, maxHalfSpan * 1.45);
+      winRight = clampBlaster(mid + 0.14, -maxHalfSpan * 1.45, maxHalfSpan * 1.45);
+    }
+  }
+
+  // Detect fresh shot emission (cooldown jumped upward) to advance tile angle & count burst shots
   if (cooldown > st.prevCooldown + 0.08) {
     st.burstShots += 1;
+    if (Number.isFinite(actor.aimYaw)) {
+      st.lastShotYaw = actor.aimYaw;
+    } else if (Number.isFinite(baseYaw)) {
+      st.lastShotYaw = baseYaw + st.tileYawOff;
+    }
+    const flankBias = cache?.flankBias || 0;
+    if (Math.abs(flankBias) > 0.10) {
+      st.sweepDir = flankBias > 0 ? 1 : -1;
+    } else if (Math.abs(humanWave(t, ph + 4.1, 0.37)) > 0.78) {
+      st.sweepDir = humanWave(t, ph + 1.3, 0.29) >= 0 ? 1 : -1;
+    }
+    const stepScale = 1 + 0.18 * humanWave(t, ph, 1.35);
     if (Number.isFinite(brain.sweep)) {
-      // Advance sweep phase by organically modulated step so consecutive tip-blast circles tile naturally
-      const flankBias = cache?.flankBias || 0;
-      if (Math.abs(flankBias) > 0.10) {
-        st.sweepDir = flankBias > 0 ? 1 : -1;
-      } else if (Math.abs(humanWave(t, ph + 4.1, 0.37)) > 0.72) {
-        st.sweepDir = humanWave(t, ph + 1.3, 0.29) >= 0 ? 1 : -1;
-      }
-      const stepScale = 1 + 0.22 * humanWave(t, ph, 1.35);
       brain.sweep += arch.sweepStepRad * stepScale * st.sweepDir;
     }
+    // Edge-to-edge blast circle tiling step (natural 15-26 deg step instead of 62-77 deg whiplash)
+    const isJumpShort = arch.key === 'sblast' && (actor.grounded === false || it.jump);
+    const tileStep = (isJumpShort && arch.jumpTileStepRad ? arch.jumpTileStepRad : (arch.tileStepRad || 0.32)) * stepScale;
+    let nextOff = st.tileYawOff + tileStep * st.sweepDir;
+    if (nextOff > winRight) {
+      nextOff = winRight;
+      st.sweepDir = -1;
+    } else if (nextOff < winLeft) {
+      nextOff = winLeft;
+      st.sweepDir = 1;
+    }
+    st.tileYawOff = nextOff;
   }
   st.prevCooldown = cooldown;
 
@@ -499,8 +656,12 @@ export function applyBlasterTurfPaint(brain, G, actor, dt, move, wantMove, baseY
     brain.paintPause = 0.02;
   }
 
-  // 1. Organic burst micro-recovery on own ink to prevent dropping below 12% into full-stop refill mode
-  const dynRecoverTrigger = arch.inkRecoverTrigger + rhythmWave * 0.015;
+  // 1. Organic burst micro-recovery on own ink (coordinated with Layer 2 botRefillThresholds)
+  const refillTh = typeof turfPaint.botRefillThresholds === 'function'
+    ? turfPaint.botRefillThresholds(actor.weapon, 'blaster')
+    : null;
+  const refillEnterFloor = refillTh ? Math.min(0.32, refillTh.enterFrac + 0.03) : 0.22;
+  const dynRecoverTrigger = Math.max(arch.inkRecoverTrigger, refillEnterFloor) + rhythmWave * 0.015;
   const dynRecoverTarget = arch.inkRecoverTarget + rhythmWave * 0.015;
   const dynBurstLimit = Math.max(2, arch.paintBurstShots + rhythmWave * arch.burstJitter);
 
@@ -520,7 +681,11 @@ export function applyBlasterTurfPaint(brain, G, actor, dt, move, wantMove, baseY
     } else {
       it.fire = false;
       it.squid = true;
-      return;
+      if (move && typeof brain._pathRemaining === 'function' && brain._pathRemaining() < 2.0) {
+        setMoveXZ(move, 0, 0);
+      }
+      if (ctx) ctx.strafeHandled = true;
+      return null;
     }
   } else if (
     !isEndgamePush &&
@@ -533,14 +698,15 @@ export function applyBlasterTurfPaint(brain, G, actor, dt, move, wantMove, baseY
     st.microRecoverT = 0;
     it.fire = false;
     it.squid = true;
-    return;
+    if (ctx) ctx.strafeHandled = true;
+    return null;
   }
 
   // 2. Guard against firing into the floor (terrain-impact blast shrinks paint radius from ~0.5-0.6 to 0.3)
   const aimPitch = finite(brain.aimPitch, arch.minAirburstPitch);
   const floorRisk = !brain._footPaint && !onEnemyInk && aimPitch < -0.22;
 
-  // 3. Shot cadence & between-shot squid swim (1発ごとのイカ移動キャンセル/慣性移動)
+  // 3. Shot cadence & between-shot squid swim (1発ごとのイカ移動キャンセル/飛沫ライン追従)
   if (postLocked) {
     // Release fire during post-shot lock so weapon-gates does not latch held-repeat cancel penalty
     it.fire = false;
@@ -551,6 +717,19 @@ export function applyBlasterTurfPaint(brain, G, actor, dt, move, wantMove, baseY
       it.fire = false;
       if (!coolerPending && onOwnInk && wantMove) {
         it.squid = true;
+      } else if (!onOwnInk && wantMove && move && Number.isFinite(st.lastShotYaw) && !ctx?.suppressStrafe) {
+        // Gently pull onto the fresh paint trail only when forward-aligned with nav move (prevents 0.5s reversals)
+        const tx = Math.sin(st.lastShotYaw);
+        const tz = Math.cos(st.lastShotYaw);
+        const fwdDot = tx * move.x + tz * move.z;
+        if (fwdDot > 0.45) {
+          const mx = move.x + tx * 0.18;
+          const mz = move.z + tz * 0.18;
+          const len = Math.hypot(mx, mz);
+          if (len > 1e-4) {
+            setMoveXZ(move, mx / len, mz / len);
+          }
+        }
       }
     } else {
       // Clash Blaster (20F cadence): keep continuous firing cadence without squid-form startup overhead
@@ -562,16 +741,27 @@ export function applyBlasterTurfPaint(brain, G, actor, dt, move, wantMove, baseY
     it.fire = true;
     it.squid = false;
 
-    // S-BLAST '92/'91: jump-fire switches to short-range wide-blast mode for superior turf paint
-    if (
-      arch.jumpPaintChance > 0 &&
-      actor.grounded &&
-      st.paintJumpCd <= 0 &&
-      !onEnemyInk &&
-      !isNearWaterSafe(brain, actor, 1.8)
-    ) {
-      it.jump = true;
-      st.paintJumpCd = 0.78 + 0.28 * (0.5 + 0.5 * humanWave(t, ph, 0.92));
+    // S-BLAST '92/'91: grounded long-range mode (14.34u) is primary on flat terrain for ink-lane reach;
+    // switch to jump short-range wide-blast (3.635u) only for close wide unpainted / enemy ink clusters
+    // (or when cache is absent in isolated unit tests). Never pseudo-jump long shots (NG-A5).
+    if (arch.jumpPaintChance > 0) {
+      const pathRem = typeof brain._pathRemaining === 'function' ? finite(brain._pathRemaining(), 0) : 0;
+      const nearUnpainted = Boolean(cache?.nearUnpainted);
+      const closeEnemyInk = finite(cache?.effEnemy, 0) > 0.16;
+      const closeWideUnpainted = !cache
+        || (nearUnpainted && finite(cache?.effOwn, 1) < 0.42 && (onOwnInk || pathRem <= 6.5))
+        || closeEnemyInk;
+      if (
+        closeWideUnpainted &&
+        !(ctx?.rankedMode && ctx?.preserveAim) &&
+        actor.grounded &&
+        st.paintJumpCd <= 0 &&
+        !onEnemyInk &&
+        !isNearWaterSafe(brain, actor, 1.8)
+      ) {
+        it.jump = true;
+        st.paintJumpCd = 0.92 + 0.26 * (0.5 + 0.5 * humanWave(t, ph, 0.92));
+      }
     }
   } else {
     it.fire = false;
@@ -580,19 +770,25 @@ export function applyBlasterTurfPaint(brain, G, actor, dt, move, wantMove, baseY
     }
   }
 
-  // 4. Lateral strafe painting ("カニ歩き塗り") with smooth organic cadence per archetype
+  // 4. Lateral strafe painting ("カニ歩き塗り") with arch.paintStrafe priority & Track A resolvePathStrafeScale
   if ((it.fire || postLocked) && wantMove && move && Number.isFinite(move.x) && Number.isFinite(move.z) && Number.isFinite(baseYaw)) {
     const hasActiveNavPath = Array.isArray(brain.path) && brain.path.length > 1 && (G?.nav?.nodes?.length || 0) > 4;
-    const baseStrafe = finite(ctx.profile?.strafe, arch.paintStrafe);
+    const baseStrafe = finite(arch.paintStrafe, finite(ctx?.profile?.strafe, 0.28));
     const strafeMod = 1 + 0.18 * humanWave(t, ph + 2.4, 0.85);
-    const strafeRatio = (hasActiveNavPath ? baseStrafe * 0.25 : baseStrafe) * strafeMod;
+    const pathScale = ctx?.suppressStrafe
+      ? 0
+      : (hasActiveNavPath ? getBlasterPathStrafeScale(brain, G, actor, actor.weapon, ctx) : 1.0);
+    // Keep short-range blasters from drifting too far off their own trail on neutral ground
+    const neutralDamp = (!onOwnInk && arch.swimBetweenShots) ? 0.65 : 1.0;
+    const strafeRatio = baseStrafe * pathScale * strafeMod * neutralDamp;
     if (strafeRatio > 0) {
       const flankBias = finite(cache?.flankBias, 0);
-      const targetSign = Math.abs(flankBias) > 0.05
+      const navFreq = hasActiveNavPath ? Math.min(arch.paintStrafeFreq, 1.15) : arch.paintStrafeFreq;
+      const targetSign = Math.abs(flankBias) > 0.14
         ? (flankBias > 0 ? 1 : -1)
-        : humanWave(t, ph, arch.paintStrafeFreq);
+        : humanWave(t, ph, navFreq);
       const prevStrafe = finite(brain._smoothStrafe, targetSign);
-      const smoothSign = prevStrafe + (targetSign - prevStrafe) * Math.min(1, safeDt * 6.5);
+      const smoothSign = prevStrafe + (targetSign - prevStrafe) * Math.min(1, safeDt * 3.2);
       brain._smoothStrafe = smoothSign;
       const perpX = Math.cos(baseYaw) * smoothSign;
       const perpZ = -Math.sin(baseYaw) * smoothSign;
@@ -603,7 +799,64 @@ export function applyBlasterTurfPaint(brain, G, actor, dt, move, wantMove, baseY
         setMoveXZ(move, mx / len, mz / len);
       }
     }
+    if (ctx) ctx.strafeHandled = true;
+  } else if (ctx?.suppressStrafe && ctx) {
+    ctx.strafeHandled = true;
   }
+
+  // 5. Optimal airburst pitch + shape-driven tile yaw + wall-impact avoidance:
+  //    Strictly yield to Layer 1 high-ground downward fallback (ctx.highGroundDrop === true).
+  if (ctx?.highGroundDrop === true) {
+    return null;
+  }
+  if (!ctx?.preserveAim && !brain._footPaint && !onEnemyInk) {
+    const isSblastJump = arch.key === 'sblast' && (it.jump || actor.grounded === false);
+    const targetPitch = isSblastJump && Number.isFinite(arch.jumpAirburstPitch)
+      ? arch.jumpAirburstPitch
+      : (Number.isFinite(arch.flatAirburstPitch) ? arch.flatAirburstPitch : (needsHorizontalAirburstPitch(actor.weapon, arch) ? 0.0 : -0.025));
+
+    let outYaw = NaN;
+    if (Number.isFinite(baseYaw)) {
+      const clampedOff = clampBlaster(st.tileYawOff, winLeft, winRight);
+      let candYaw = wrapBlasterAngle(baseYaw + clampedOff);
+
+      // Wall-impact prevention: if wall is closer than 85% of airburst distance, deflect toward open floor
+      const bounds = G?.level?.bounds;
+      const effBurstDist = isSblastJump && Number.isFinite(arch.jumpBurstDistM)
+        ? arch.jumpBurstDistM
+        : (arch.burstDistM || 12.0);
+      if (bounds && actor.pos) {
+        const curClear = blasterWallClearance(actor.pos, candYaw, bounds);
+        if (curClear < effBurstDist * 0.85) {
+          const preferSign = (cache?.flankBias || 0) >= 0 ? 1 : -1;
+          let bestYaw = candYaw;
+          let bestClear = curClear;
+          // Evaluate 4 symmetric open-floor deflection angles (zero-alloc unrolled check)
+          const y1 = wrapBlasterAngle(candYaw + preferSign * 0.48);
+          const c1 = blasterWallClearance(actor.pos, y1, bounds);
+          if (c1 > bestClear + 0.5) { bestClear = c1; bestYaw = y1; }
+          const y2 = wrapBlasterAngle(candYaw - preferSign * 0.48);
+          const c2 = blasterWallClearance(actor.pos, y2, bounds);
+          if (c2 > bestClear + 0.5) { bestClear = c2; bestYaw = y2; }
+          if (bestClear < effBurstDist * 0.85) {
+            const y3 = wrapBlasterAngle(candYaw + preferSign * 0.96);
+            const c3 = blasterWallClearance(actor.pos, y3, bounds);
+            if (c3 > bestClear + 0.5) { bestClear = c3; bestYaw = y3; }
+            const y4 = wrapBlasterAngle(candYaw - preferSign * 0.96);
+            const c4 = blasterWallClearance(actor.pos, y4, bounds);
+            if (c4 > bestClear + 0.5) { bestClear = c4; bestYaw = y4; }
+          }
+          candYaw = bestYaw;
+        }
+      }
+      outYaw = candYaw;
+    }
+
+    st._aimOut.wantYaw = outYaw;
+    st._aimOut.wantPitch = targetPitch;
+    return st._aimOut;
+  }
+  return null;
 }
 
 /**

@@ -143,7 +143,7 @@ test('composed offline pause compares fixed controls without enumerating setting
   const h = fixture({ mode: 'match', attract: false, touch: false });
   h.game.match.paused = true;
   let enumerations = 0;
-  const values = { quality: 'high', shadows: true, bloom: true, fov: 82, lang: 'ja', gyro: false }; // native DEFAULT_SETTINGS starts with gyro disabled
+  const values = { quality: 'high', shadows: true, bloom: true, fov: 82, lang: 'ja', gyro: false, cameraShake: true }; // native DEFAULT_SETTINGS starts with gyro disabled
   h.G.camera.fov = values.fov; // the native settings writer starts from an already applied camera FOV
   h.game.settings = new Proxy(values, { ownKeys(target) { enumerations++; return Reflect.ownKeys(target); } });
   const width = Object.hasOwn(globalThis, 'innerWidth') ? globalThis.innerWidth : undefined;
@@ -181,7 +181,10 @@ test('composed offline pause compares fixed controls without enumerating setting
     h.frame(1 / 60); assert.equal(h.calls.worldRender, 3, 'direct native setting mutation is observed');
     h.frame(1 / 60); assert.equal(h.calls.worldRender, 3);
     h.game.settings.gyro = true;
-    h.frame(1 / 60); assert.equal(h.calls.worldRender, 4, 'direct native UI gyro mutation is observed');
+    h.game.settings.cameraShake = false;
+    h.frame(1 / 60); assert.equal(h.calls.worldRender, 3, 'non-backdrop gyro and cameraShake mutations do not redraw the frozen view');
+    h.game.settings.fov = 75;
+    h.frame(1 / 60); assert.equal(h.calls.worldRender, 4, 'direct native backdrop setting mutation is observed');
     h.G.camera.position.x = 2;
     h.frame(1 / 60); assert.equal(h.calls.worldRender, 5, 'camera transform changes invalidate the frozen view');
     h.G.env.reflections = false;

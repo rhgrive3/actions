@@ -207,7 +207,7 @@ function covered(ctx, point) {
   }
   return false;
 }
-function choosePoint(ctx, active) {
+function choosePoint(ctx, active, noOffset = false) {
   const { actor, special, enemy, distance, visible, brain } = ctx;
   const goal = goalPoint(ctx), allies = localAllies(ctx);
   const seen = visible && finitePoint(enemy?.pos) ? enemy.pos : null;
@@ -254,7 +254,7 @@ function choosePoint(ctx, active) {
       // Ink Storm's damped bomb-family flight has a finite reach; aim inside it.
       special === 'storm' ? Math.min(clamp(d, 8, 15), stormReach(ctx) * .9) : clamp(d, 8, 34);
     point = toward(ctx, target, reach);
-    if (special === 'tripleInkstrike') {
+    if (special === 'tripleInkstrike' && !noOffset) {
       const native = actor._s3AllSpecialState?.id === 'tripleInkstrike' ? actor._s3AllSpecialState : null;
       const shot = native?.shots || 0;
       const dx = target.x - actor.pos.x, dz = target.z - actor.pos.z, len = Math.hypot(dx, dz) || 1;
@@ -401,6 +401,7 @@ export function driveSupportSpecial(ctx) {
     memory.point = null;
     memory.shot = -1;
     memory.replanAt = 0;
+    memory.centerFallbackTried = false;
     memory.holdMoveAt = null;
     memory.fallbackYaw = NaN;
     memory.fallbackPitch = NaN;
@@ -432,24 +433,26 @@ export function driveSupportSpecial(ctx) {
     memory.holdTime = (Number.isFinite(memory.holdTime) ? memory.holdTime : 0) + dt;
   }
   const timedOut = !!(state && !pending && memory.activeHoldElapsed >= 1.5);
+  const blockedTimedOut = !!(state && !pending && memory.activeHoldElapsed >= (ctx.special === 'tripleInkstrike' ? 0.65 : 1.5));
   if (!actor.grounded) {
     if (state) {
       moveWhileHolding(ctx);
-      if (timedOut) return fallbackThrow(ctx, memory, intent, native, shot);
+      if (blockedTimedOut) return fallbackThrow(ctx, memory, intent, native, shot);
       if (memory.holding) intent.sub = true;
     }
     return true;
   }
   if (!pending && (!memory.point || memory.shot !== shot || memory.supportClock >= (memory.replanAt || 0))) {
     memory.point = choosePoint(ctx, !!state);
+    if (memory.shot !== shot) memory.centerFallbackTried = false;
     memory.shot = shot; memory.replanAt = memory.supportClock + .25;
   }
-  const point = memory.point;
+  let point = memory.point;
   // Inapplicable or duplicate support must not steal the ordinary gun aim.
   if (!point) {
     if (state) {
       moveWhileHolding(ctx);
-      if (timedOut) return fallbackThrow(ctx, memory, intent, native, shot);
+      if (blockedTimedOut) return fallbackThrow(ctx, memory, intent, native, shot);
       if (memory.holding) intent.sub = true;
     }
     return true;
@@ -487,11 +490,19 @@ export function driveSupportSpecial(ctx) {
       if (ctx.special !== 'bubbler' && ctx.special !== 'superChump') ctx.wantPitch = ac.wantPitch;
     }
   }
+  if (!aimOk && state && !waitingMarker && ctx.special === 'tripleInkstrike' && shot > 0 && !memory.centerFallbackTried) {
+    memory.centerFallbackTried = true;
+    const centerPt = choosePoint(ctx, true, true);
+    if (centerPt && aimPlan(ctx, centerPt)) {
+      point = memory.point = centerPt;
+      aimOk = true;
+    }
+  }
   if (!aimOk) {
     ctx.wantYaw = prevYaw; ctx.wantPitch = prevPitch; ctx.aimDistance = prevDist; ctx.aimChanged = prevChanged;
     if (state) {
       moveWhileHolding(ctx);
-      if (timedOut) return fallbackThrow(ctx, memory, intent, native, shot);
+      if (blockedTimedOut) return fallbackThrow(ctx, memory, intent, native, shot);
       if (memory.holding) intent.sub = true;
     }
     return true;

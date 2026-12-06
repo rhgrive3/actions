@@ -26,6 +26,7 @@
 //   Weaves rapid low-cost purges for lane painting and mid-range skirmish pressure with longer spacing.
 
 import { botRawWeaponFamily } from './bot-turf-paint.mjs';
+import * as _turfPaintMod from './bot-turf-paint.mjs';
 
 const HZ = 60;
 import { specialAllowsMain } from './bot-special-movement.mjs';
@@ -97,7 +98,7 @@ export const BRELLA_ARCHETYPES = Object.freeze({
     canPurge: true,
     // Turf painting: wide 2.4m-radius canopy purge (~47p) + squid steps between slow 51F shots
     paintUsePurge: true,
-    paintPurgeMinInk: 0.48,
+    paintPurgeMinInk: 0.56,
     paintPurgeMaxOwn: 0.62,
     paintPurgeCdS: 2.6,
     paintSwimBetweenShots: true,
@@ -141,8 +142,8 @@ export const BRELLA_ARCHETYPES = Object.freeze({
     paintPurgeMaxOwn: 0.0,
     paintPurgeCdS: 99,
     paintSwimBetweenShots: false,
-    paintInkFloor: 0.12,
-    paintStrafeBias: 0.12,
+    paintInkFloor: 0.22,
+    paintStrafeBias: 0.0,
     // Combat: continuous shielded auto-fire while canopy intact; defensive kiting when canopy breaks
     combatUseGuard: false,
     combatGuardHoldS: 0.0,
@@ -177,7 +178,7 @@ export const BRELLA_ARCHETYPES = Object.freeze({
     canPurge: true,
     // Turf painting: rapid 0.80s / 15%-ink purges (2.17s rebuild) woven into tight tap-fire painting
     paintUsePurge: true,
-    paintPurgeMinInk: 0.36,
+    paintPurgeMinInk: 0.40,
     paintPurgeMaxOwn: 0.68,
     paintPurgeCdS: 1.8,
     paintSwimBetweenShots: false,
@@ -266,6 +267,7 @@ function resetBrellaState(st, life) {
   st.prevNaked = 0;
   st.strafeSign = 1;
   st.strafeFlipT = 0.45;
+  st.followPurgeT = 0;
 }
 
 function clearBrellaHold(st) {
@@ -274,6 +276,7 @@ function clearBrellaHold(st) {
   st.maxHoldT = 0;
   st.releaseTicks = 0;
   st.prevFire = false;
+  st.followPurgeT = 0;
 }
 
 function getBrellaState(brain, actor) {
@@ -292,6 +295,7 @@ function getBrellaState(brain, actor) {
       prevNaked: 0,
       strafeSign: 1,
       strafeFlipT: 0.45,
+      followPurgeT: 0,
     };
   } else if (actor && actor.netLife !== undefined && st.life !== actor.netLife) {
     if (st.life !== undefined) {
@@ -357,6 +361,91 @@ function enterRelease(st, it) {
   st.maxHoldT = 0;
   st.releaseTicks = 1;
   it.fire = false;
+}
+
+const _purgeFrom = { x: 0, y: 0, z: 0 };
+const _purgeTo = { x: 0, y: 0, z: 0 };
+const _fallbackBrellaTurfAim = { wantYaw: NaN, wantPitch: -0.02 };
+
+function getBrellaTurfAimOut(brain, ctx, pitchReady, wantPaintNow, it) {
+  if (!pitchReady || !wantPaintNow || it.squid || ctx?.preserveAim) return null;
+  const baseProfilePitch = finite(ctx?.profile?.pitch, -0.12);
+  if (Number.isFinite(ctx?.currentWantPitch) && ctx.currentWantPitch < baseProfilePitch - 0.08) {
+    // Respect Track A high-ground downward fallback / steep downhill slope
+    return null;
+  }
+  let out = brain?._brellaTurfAimOut;
+  if (!out && brain) {
+    out = brain._brellaTurfAimOut = { wantYaw: NaN, wantPitch: -0.02 };
+  } else if (!out) {
+    out = _fallbackBrellaTurfAim;
+  }
+  out.wantYaw = NaN;
+  out.wantPitch = -0.02;
+  return out;
+}
+
+function hasPurgeForwardClearance(G, actor, baseYaw, minDist) {
+  if (!actor?.pos || !Number.isFinite(baseYaw) || !Number.isFinite(minDist) || minDist <= 0) return true;
+  const losFn = G?.physics?.los;
+  if (typeof losFn !== 'function') return true;
+  const px = actor.pos.x;
+  const py = actor.pos.y;
+  const pz = actor.pos.z;
+  if (!Number.isFinite(px) || !Number.isFinite(py) || !Number.isFinite(pz)) return true;
+  _purgeFrom.x = px;
+  _purgeFrom.y = py + 0.9;
+  _purgeFrom.z = pz;
+  _purgeTo.x = px + Math.sin(baseYaw) * minDist;
+  _purgeTo.y = py + 0.9;
+  _purgeTo.z = pz + Math.cos(baseYaw) * minDist;
+  try {
+    return losFn.call(G.physics, _purgeFrom, _purgeTo) !== false;
+  } catch {
+    return true;
+  }
+}
+
+function resolveBrellaFallbackPathScale(brain, G, actor, ctx) {
+  if (ctx?.suppressStrafe || Boolean(ctx?.rankedMode)) return 0;
+  const hasActiveNavPath = Array.isArray(brain?.path) && brain.path.length > 1 && G?.nav?.nodes?.length > 4;
+  if (!hasActiveNavPath) return 1.0;
+  if (finite(brain?.noProg, 0) > 0.35) return 0;
+  const pathRem = typeof brain?._pathRemaining === 'function' ? brain._pathRemaining() : Infinity;
+  if (pathRem < 2.2) return 0;
+  if (typeof brain?._nearWater === 'function' && brain._nearWater(actor, 2.0)) return 0;
+  const nextNode = G?.nav?.nodes?.[brain.path?.[brain.pi]];
+  if (nextNode && actor?.pos && Math.abs(finite(nextNode.y, actor.pos.y) - actor.pos.y) > 0.35) return 0;
+  return 0.45;
+}
+
+function applyBrellaTurfStrafe(brain, G, actor, dt, move, wantMove, baseYaw, arch, cache, ctx) {
+  if (ctx) ctx.strafeHandled = true;
+  if (ctx?.suppressStrafe || Boolean(ctx?.rankedMode)) return;
+  if (!wantMove || actor.intent?.squid || !move || !Number.isFinite(move.x) || !Number.isFinite(move.z) || !Number.isFinite(baseYaw)) {
+    return;
+  }
+  const baseStrafe = finite(ctx?.profile?.strafe, arch.continuousAutoFire ? 0.36 : 0.30);
+  if (baseStrafe <= 0) return;
+  const pathScale = typeof _turfPaintMod.resolvePathStrafeScale === 'function'
+    ? _turfPaintMod.resolvePathStrafeScale(brain, G, actor, actor.weapon, 'brella', ctx)
+    : resolveBrellaFallbackPathScale(brain, G, actor, ctx);
+  const strafeRatio = baseStrafe * finite(pathScale, 0);
+  if (strafeRatio <= 1e-4) return;
+  const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 0;
+  const flankBias = finite(cache?.flankBias, 0);
+  const targetSign = Math.abs(flankBias) > 0.05
+    ? (flankBias > 0 ? 1 : -1)
+    : (Math.sin((brain.t || 0) * 2.6 + (actor.id || 0) * 1.7) >= 0 ? 1 : -1);
+  const prevStrafe = Number.isFinite(brain._smoothStrafe) ? brain._smoothStrafe : targetSign;
+  const smoothSign = prevStrafe + (targetSign - prevStrafe) * Math.min(1, safeDt * 8.0);
+  brain._smoothStrafe = smoothSign;
+  const perpX = Math.cos(baseYaw) * smoothSign;
+  const perpZ = -Math.sin(baseYaw) * smoothSign;
+  const mx = move.x + perpX * strafeRatio;
+  const mz = move.z + perpZ * strafeRatio;
+  const len = Math.hypot(mx, mz);
+  if (len > 1e-4) setMoveXZ(move, mx / len, mz / len);
 }
 
 /**
@@ -435,6 +524,10 @@ export function applyBrellaTurfPaint(brain, G, actor, dt, move, wantMove, baseYa
   const onOwnInk = actor.groundTeam === 1;
   const coolerPending = !!brain._coolerPickupPending;
   const timeLeft = resolveMatchTimeLeft(G);
+  const isRanked = Boolean(ctx?.rankedMode);
+
+  // Own lateral strafe for all Brellas so bot-turf-paint.mjs never double-adds (BREL-R2-3)
+  if (ctx) ctx.strafeHandled = true;
 
   // 1. Undercover Brella (compact): continuous shielded auto-fire while holding trigger
   if (arch.continuousAutoFire) {
@@ -450,19 +543,12 @@ export function applyBrellaTurfPaint(brain, G, actor, dt, move, wantMove, baseYa
       }
     }
 
-    // Subtle extra lateral glide for Undercover Brella's 0.72 strafe speed
-    if (it.fire && wantMove && arch.paintStrafeBias > 0 && move && Number.isFinite(move.x) && Number.isFinite(move.z) && Number.isFinite(baseYaw)) {
-      const sign = finite(cache?.flankBias, 0) >= 0 ? 1 : -1;
-      const perpX = Math.cos(baseYaw) * sign;
-      const perpZ = -Math.sin(baseYaw) * sign;
-      const mx = move.x + perpX * arch.paintStrafeBias;
-      const mz = move.z + perpZ * arch.paintStrafeBias;
-      const len = Math.hypot(mx, mz);
-      if (len > 1e-4) setMoveXZ(move, mx / len, mz / len);
+    if (it.fire) {
+      applyBrellaTurfStrafe(brain, G, actor, dt, move, wantMove, baseYaw, arch, cache, ctx);
     }
 
     st.prevFire = !!it.fire;
-    return;
+    return getBrellaTurfAimOut(brain, ctx, pitchReady, wantPaintNow, it);
   }
 
   // 2. Non-continuous Brellas (normal / wide / focus):
@@ -480,16 +566,20 @@ export function applyBrellaTurfPaint(brain, G, actor, dt, move, wantMove, baseYa
   // Active turf purge hold (wide / focus only)
   if (st.mode === MODE_PURGE) {
     st.holdT += safeDt;
-    const minInkDuringPurge = arch.key === 'wide' ? 0.22 : 0.16;
+    // BREL-R2-2: Aligned with InkConsumeUmbrella continuous drain (wide 34% / focus 21%)
+    const minInkDuringPurge = 0.12;
+    const launchedNow = canopyJustSpent || canopyLaunched;
     if (
-      canopyJustSpent ||
-      canopyLaunched ||
+      launchedNow ||
       naked > EPS ||
       st.holdT >= st.maxHoldT ||
       safeInk < minInkDuringPurge ||
       !pitchReady
     ) {
       st.purgeCd = arch.paintPurgeCdS;
+      if (launchedNow && arch.key === 'wide' && !isRanked) {
+        st.followPurgeT = 1.2;
+      }
       enterRelease(st, it);
       st.prevFire = false;
       return;
@@ -497,11 +587,33 @@ export function applyBrellaTurfPaint(brain, G, actor, dt, move, wantMove, baseYa
     it.fire = true;
     it.squid = false;
     st.prevFire = true;
-    return;
+    return getBrellaTurfAimOut(brain, ctx, pitchReady, wantPaintNow, it);
+  }
+
+  // BREL-R2-5: Tenta Brella (wide) brief swim-behind canopy follow on safe own ink
+  if (st.followPurgeT > 0) {
+    const canFollowPurge =
+      !isRanked &&
+      !brain.target &&
+      onOwnInk &&
+      wantMove &&
+      !coolerPending &&
+      safeInk < 0.92 &&
+      timeLeft > 5.0 &&
+      !(cache?.effEnemy >= 0.20);
+    if (canFollowPurge) {
+      st.followPurgeT = Math.max(0, st.followPurgeT - safeDt);
+      it.fire = false;
+      it.squid = true;
+      st.prevFire = false;
+      return;
+    }
+    st.followPurgeT = 0;
   }
 
   // Decide whether to initiate a turf lane purge (wide / focus only; never normal)
   const effOwn = cache?.multiActive ? finite(cache.effOwn, 0) : 0;
+  const purgeClearDist = arch.key === 'wide' ? 7.5 : 6.5;
   const shouldStartPurge =
     arch.paintUsePurge &&
     arch.canPurge &&
@@ -514,7 +626,8 @@ export function applyBrellaTurfPaint(brain, G, actor, dt, move, wantMove, baseYa
     safeInk >= arch.paintPurgeMinInk &&
     effOwn < arch.paintPurgeMaxOwn &&
     st.purgeCd <= 0 &&
-    timeLeft > 2.5;
+    timeLeft > 2.5 &&
+    hasPurgeForwardClearance(G, actor, baseYaw, purgeClearDist);
 
   if (shouldStartPurge) {
     st.mode = MODE_PURGE;
@@ -523,7 +636,7 @@ export function applyBrellaTurfPaint(brain, G, actor, dt, move, wantMove, baseYa
     it.fire = true;
     it.squid = false;
     st.prevFire = true;
-    return;
+    return getBrellaTurfAimOut(brain, ctx, pitchReady, wantPaintNow, it);
   }
 
   // Default & Splat Brella (normal): strict tap-fire shotgun cadence (never locks canopy open)
@@ -540,7 +653,13 @@ export function applyBrellaTurfPaint(brain, G, actor, dt, move, wantMove, baseYa
     }
   }
 
+  // BREL-R2-3: Apply single lateral strafe across tap-fire cadence (including cooldown frames)
+  if (wantPaintNow && pitchReady && safeInk > minPaintInk && !it.squid) {
+    applyBrellaTurfStrafe(brain, G, actor, dt, move, wantMove, baseYaw, arch, cache, ctx);
+  }
+
   st.prevFire = !!it.fire;
+  return getBrellaTurfAimOut(brain, ctx, pitchReady, wantPaintNow, it);
 }
 
 /**

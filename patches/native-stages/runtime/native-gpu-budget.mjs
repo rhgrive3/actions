@@ -82,14 +82,15 @@ export function nativeCompressedTextureSupport(renderer) {
  * back into compressed detail maps. A compressed touch load always retains
  * the PNG fallback budget and its idle-decoder retirement lifecycle.
  */
-export function nativeTextureProfile({ settingsQuality, tier = 0, touch = false, compressed = false, stageCaps }) {
+export function nativeTextureProfile({ settingsQuality, tier = 0, touch = false, ios = false, compressed = false, stageCaps }) {
   const relief = touch && compressed;
   const textureTouch = touch && !(relief && settingsQuality === 'ultra');
   const quality = nativeTextureQuality(settingsQuality, tier, textureTouch);
-  const caps = nativeTierTextureCaps(stageCaps(quality), tier, textureTouch);
+  const extra = { ios: !!ios };
+  const caps = nativeTierTextureCaps(stageCaps(quality, extra), tier, textureTouch);
   if (!relief) return { quality, caps, textureTouch: touch };
   const fallbackQuality = nativeTextureQuality(settingsQuality, tier, true);
-  const fallback = { quality: fallbackQuality, ...nativeTierTextureCaps(stageCaps(fallbackQuality), tier, true) };
+  const fallback = { quality: fallbackQuality, ...nativeTierTextureCaps(stageCaps(fallbackQuality, extra), tier, true) };
   return { quality, caps: { ...caps, fallback }, textureTouch: false };
 }
 

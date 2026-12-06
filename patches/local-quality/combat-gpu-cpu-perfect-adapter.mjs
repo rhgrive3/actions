@@ -793,7 +793,8 @@ export class SwimWake {`
       if (!onOwnInk && remaining < 1.5 && (inkFrac > 0.03 || (_wk0 === 'charger' || _wk0 === 'splatling' || _wk0 === 'stringer' || _wk0 === 'splatana') && (a.weaponRunner.charging || a.weaponRunner.s3ReleaseHold))) {
         // no ink here: paint a puddle to swim in`,
       replaceOnce,
-      'CPU-10 replace turf refill array literal in bots.js'
+      'CPU-10 replace turf refill array literal in bots.js',
+      'wantPitch = botApplyRefillPuddle(this, G, a, dt, family, inkFrac, wantPitch);'
     );
     code = applyIdempotent(
       code,

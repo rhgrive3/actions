@@ -4,7 +4,7 @@ export const MENU_ATTRACT_STEP = 1 / MENU_ATTRACT_HZ;
 const EMPTY_SETTINGS = Object.freeze({});
 const LIVE_WORLD = Object.freeze({ paused: false, draw: true });
 const PAUSED_UNCHANGED = Object.freeze({ paused: true, draw: false });
-const BACKDROP_SETTINGS = Object.freeze(['quality','shadows','bloom','fov','cameraShake','colorblind','timeOfDay','gyro']);
+const BACKDROP_SETTINGS = Object.freeze(['quality','shadows','bloom','fov','colorblind','timeOfDay']);
 
 export function idleAttractMenuBudget(game, G) {
   const mobile = game?.mobile ?? G?.mobile ?? {};
@@ -15,8 +15,12 @@ export function idleAttractMenuBudget(game, G) {
 export function notePausedWorldChange(game, partial) {
   if (!game) return;
   if (partial) {
+    const liveMatch = !!(game.match && !game.match.attract);
     let changed = false;
-    for (const key of BACKDROP_SETTINGS) if (Object.hasOwn(partial, key) && game.settings?.[key] !== partial[key]) { changed = true; break; }
+    for (const key of BACKDROP_SETTINGS) {
+      if (key === 'colorblind' && liveMatch) continue;
+      if (Object.hasOwn(partial, key) && game.settings?.[key] !== partial[key]) { changed = true; break; }
+    }
     if (!changed) return;
   }
   game._pausedWorldRevision = (game._pausedWorldRevision || 0) + 1;
@@ -104,6 +108,8 @@ export function pausedWorldFrame(game, G, viewport = globalThis) {
   if (gl?.isContextLost?.()) { game._pausedWorld = null; return PAUSED_UNCHANGED; }
   const width = viewport.innerWidth, height = viewport.innerHeight, pixelRatio = viewport.devicePixelRatio;
   const settings = game.settings || EMPTY_SETTINGS, camera = G.camera, position = camera?.position;
+  const liveMatch = !!(game.match && !game.match.attract);
+  const colorblind = liveMatch ? undefined : settings.colorblind;
   const quaternion = camera?.quaternion, scale = camera?.scale;
   const renderer = G.renderer, shadows = renderer?.shadowMap;
   const render = game.R, bloom = render?.bloom, ao = render?.gtao, env = G.env, far = env?._farRT;
@@ -113,8 +119,7 @@ export function pausedWorldFrame(game, G, viewport = globalThis) {
     previous.width !== width || previous.height !== height || previous.pixelRatio !== pixelRatio ||
     previous.quality !== settings.quality || previous.shadowsSetting !== settings.shadows ||
     previous.bloomSetting !== settings.bloom || previous.fovSetting !== settings.fov ||
-    previous.cameraShake !== settings.cameraShake || previous.colorblind !== settings.colorblind ||
-    previous.timeOfDay !== settings.timeOfDay || previous.gyro !== settings.gyro ||
+    previous.colorblind !== colorblind || previous.timeOfDay !== settings.timeOfDay ||
     previous.revision !== revision || previous.camera !== camera ||
     previous.cameraX !== position?.x || previous.cameraY !== position?.y || previous.cameraZ !== position?.z ||
     previous.cameraQx !== quaternion?.x || previous.cameraQy !== quaternion?.y ||
@@ -144,8 +149,7 @@ export function pausedWorldFrame(game, G, viewport = globalThis) {
     commit() {
       game._pausedWorld = { match: game.match, level: G.level, width, height, pixelRatio, settings,
         quality: settings.quality, shadowsSetting: settings.shadows, bloomSetting: settings.bloom,
-        fovSetting: settings.fov, cameraShake: settings.cameraShake, colorblind: settings.colorblind,
-        timeOfDay: settings.timeOfDay, gyro: settings.gyro,
+        fovSetting: settings.fov, colorblind, timeOfDay: settings.timeOfDay,
         revision, camera, cameraX: position?.x, cameraY: position?.y, cameraZ: position?.z,
         cameraQx: quaternion?.x, cameraQy: quaternion?.y, cameraQz: quaternion?.z, cameraQw: quaternion?.w,
         cameraScaleX: scale?.x, cameraScaleY: scale?.y, cameraScaleZ: scale?.z,

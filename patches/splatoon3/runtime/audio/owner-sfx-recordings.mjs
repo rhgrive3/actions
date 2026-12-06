@@ -135,10 +135,24 @@ export function loadOwnerSfx(engine, name, { fetcher = engine?._ownerSfxFetcher 
   return job;
 }
 
+function allOwnerSfxSettled(engine, ctx) {
+  if (!ctx || ctx.state === 'closed') return false;
+  const state = engine?._ownerSfx;
+  if (!state || state.ctx !== ctx) return false;
+  for (const name of LOAD_ORDER) {
+    if (!state.buffers.has(name) && state.failed.get(name) !== Infinity) return false;
+  }
+  return true;
+}
+
 // Sequential: never more than one small request in flight next to the menu music.
 export async function preloadOwnerSfx(engine, options) {
+  const ctx = engine?.ctx;
   const out = [];
   for (const name of LOAD_ORDER) out.push(await loadOwnerSfx(engine, name, options));
+  if (engine && ctx && engine.ctx === ctx && allOwnerSfxSettled(engine, ctx)) {
+    engine._ownerSfxDoneCtx = ctx;
+  }
   return out;
 }
 
@@ -191,7 +205,7 @@ export function installOwnerSfxRecordings(AudioEngine, SFX) {
   const init = P.init, resolve = P._def;
   if (init) P.init = function (...args) {
     const result = init.apply(this, args);
-    if (!this.offline && this.ctx && !this._ownerSfxQueued) {
+    if (!this.offline && this.ctx && !this._ownerSfxQueued && this._ownerSfxDoneCtx !== this.ctx) {
       this._ownerSfxQueued = true;
       // Title cues first, with no delay: the first press must find them decoded.
       for (const name of TITLE_SFX) loadOwnerSfx(this, name);

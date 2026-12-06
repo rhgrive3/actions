@@ -226,7 +226,7 @@ export function completeBotSpecialContext(ctx, target, options = {}) {
             start.x = actor.pos.x + ux * a - uz * side; start.y = prefixY + 0.38; start.z = actor.pos.z + uz * a + ux * side;
             end.x = actor.pos.x + ux * b - uz * side; end.y = nextY + 0.38; end.z = actor.pos.z + uz * b + ux * side;
             if (!nativeSegCoversLos && !world.physics.los(start, end)) return false;
-            if (hasSegment) { _safeSegHit.hit = false; _safeSegHit.dist = Infinity; if (world.physics.segment(start, end, _safeSegHit)?.hit) return false; }
+            if (hasSegment) { _safeSegHit.hit = false; _safeSegHit.dist = Infinity; if (world.physics.segment(start, end, _safeSegHit, false, true)?.hit) return false; }
           }
           prefixY = nextY;
         }
@@ -238,7 +238,7 @@ export function completeBotSpecialContext(ctx, target, options = {}) {
           start.x = actor.pos.x + ux * prevTravel - uz * side; start.y = prevGround + 0.38; start.z = actor.pos.z + uz * prevTravel + ux * side;
           end.x = actor.pos.x + ux * travel - uz * side; end.y = ground + 0.38; end.z = actor.pos.z + uz * travel + ux * side;
           if (!nativeSegCoversLos && !world.physics.los(start, end)) return false;
-          if (hasSegment) { _safeSegHit.hit = false; _safeSegHit.dist = Infinity; if (world.physics.segment(start, end, _safeSegHit)?.hit) return false; }
+          if (hasSegment) { _safeSegHit.hit = false; _safeSegHit.dist = Infinity; if (world.physics.segment(start, end, _safeSegHit, false, true)?.hit) return false; }
         }
       }
       prevTravel = travel;
@@ -249,7 +249,7 @@ export function completeBotSpecialContext(ctx, target, options = {}) {
         start.x = actor.pos.x - uz * side; start.y = actor.pos.y + 0.38; start.z = actor.pos.z + ux * side;
         end.x = actor.pos.x + ux * reach - uz * side; end.y = ground + 0.38; end.z = actor.pos.z + uz * reach + ux * side;
         if (!nativeSegCoversLos && !world.physics.los(start, end)) return false;
-        if (hasSegment) { _safeSegHit.hit = false; _safeSegHit.dist = Infinity; if (world.physics.segment(start, end, _safeSegHit)?.hit) return false; }
+        if (hasSegment) { _safeSegHit.hit = false; _safeSegHit.dist = Infinity; if (world.physics.segment(start, end, _safeSegHit, false, true)?.hit) return false; }
       }
     }
     return true;

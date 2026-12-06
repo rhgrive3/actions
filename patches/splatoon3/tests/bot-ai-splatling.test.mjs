@@ -520,3 +520,52 @@ test('NaN inputs never poison splatling movement or sweep state', () => {
   assert.ok(Number.isFinite(move.x) && Number.isFinite(move.z), 'move remains finite under NaN inputs');
   assert.ok(Number.isFinite(brain.sweep), 'sweep remains finite under NaN inputs');
 });
+
+test('Phase 4 Layer 3: monotonic edge-to-edge stream sweep, sampledMidOwn skip-boost, and preserveAim Layer 1 guard', () => {
+  const G = { match: { mode: 'turf', time: 60 } };
+  const weapon = { id: 'splatling', sourceMainActor: 'WeaponSpinnerStandard', range: 21 };
+  const brain = { _turfPaintLatch: true, _turfPaintValidated: true, sweep: 0, t: 1.0 };
+  const actor = makeActor({
+    id: 31,
+    weapon,
+    wr: { charging: false, streaming: true, burstFrac: 0.85, cooldown: 0 },
+    groundTeam: 1,
+  });
+
+  // Stream sweeps monotonically from unpainted edge toward opposite edge without reversing
+  const ctx = {
+    pitchReady: true,
+    wantPaintNow: true,
+    currentWantPitch: 0.0,
+    shapeActive: true,
+    shapeActiveCount: 3,
+    shapeLeftYaw: -0.60,
+    shapeRightYaw: 0.60,
+    shapeCenterYaw: 0.0,
+    shapeSpan: 1.20,
+    cache: { multiActive: true, leftNeed: 0.10, rightNeed: 0.85, sampledMidOwn: 0.25 },
+  };
+  const yaws = [];
+  for (let i = 0; i < 15; i++) {
+    const out = applySplatlingTurfPaint(brain, G, actor, 1 / 60, makeMove(), true, 0, 0.75, ctx);
+    assert.ok(out && Number.isFinite(out.wantYaw) && Number.isFinite(out.wantPitch));
+    yaws.push(out.wantYaw);
+  }
+  for (let i = 1; i < yaws.length; i++) {
+    assert.ok(yaws[i] > yaws[i - 1], `expected monotonic yaw increase at step ${i}: ${yaws[i - 1]} -> ${yaws[i]}`);
+  }
+
+  // Painted gap (sampledMidOwn = 0.90) accelerates sweep speed over unpainted band (0.25)
+  const slowDelta = yaws[2] - yaws[1];
+  ctx.cache.sampledMidOwn = 0.90;
+  const outFast = applySplatlingTurfPaint(brain, G, actor, 1 / 60, makeMove(), true, 0, 0.75, ctx);
+  const fastDelta = outFast.wantYaw - yaws[yaws.length - 1];
+  assert.ok(fastDelta > slowDelta * 1.2, `expected painted gap skip-boost: fast=${fastDelta} > slow=${slowDelta}`);
+
+  // preserveAim=true (Ranked Layer 1) suppresses aimOut override completely
+  const layer1Out = applySplatlingTurfPaint(brain, G, actor, 1 / 60, makeMove(), true, 0, 0.75, {
+    ...ctx,
+    preserveAim: true,
+  });
+  assert.equal(layer1Out, null, 'preserveAim=true must not return aimOut');
+});

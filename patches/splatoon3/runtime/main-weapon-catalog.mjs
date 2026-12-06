@@ -2748,6 +2748,7 @@ export function releaseCatalogBirth(system, projectile, game) {
       const ax = Math.sin(shotYaw) * cosPitch, ay = Math.sin(shotPitch), az = Math.cos(shotYaw) * cosPitch;
       const liftRate = launch.sourceLiftRate * Math.hypot(ax, az);
       projectile.vel.set(ax * speed, ay * speed + speed * liftRate, az * speed);
+      if (projectile._inkVolumeDirection) projectile._inkVolumeDirection.copy(projectile.vel);
     } else if (baseSpeed !== launch.sourceBaseSpeed) {
       // Keep the admitted volley direction for single-unit sloshers; update
       // only the sourced ground/air launch-speed choice at true birth.

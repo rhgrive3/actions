@@ -5,6 +5,7 @@ import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 import { adaptBuildSource } from '../../../scripts/inkwave-source-composition.mjs';
 import { installPortraitWork } from '../portrait-work.mjs';
+import { installPlatformGame } from '../platform-game.mjs';
 
 const read = relative => fs.readFileSync(fileURLToPath(new URL('../../../' + relative, import.meta.url)), 'utf8');
 
@@ -116,7 +117,7 @@ test('composed menus.js suppresses full-viewport Canvas2D light wipe on touch me
   }
 });
 
-function createComposedRendererFixture({ match, mode = 'menu' }) {
+function createComposedRendererFixture({ match, mode = 'menu', hidden = false } = {}) {
   const composed = adaptBuildSource('src/core/renderer.js', read('inkwave-public/src/core/renderer.js'));
   const start = composed.indexOf('export class Renderer {');
   assert.ok(start >= 0);
@@ -134,7 +135,7 @@ function createComposedRendererFixture({ match, mode = 'menu' }) {
     };
   }
   const canvas = el(), body = el(), container = el();
-  const calls = { resetState: 0, releasePortraits: 0, buildComposer: 0, resize: 0 };
+  const calls = { resetState: 0, releasePortraits: 0, buildComposer: 0, resize: 0, paintResetError: 0, paintClear: 0 };
   const renderer = {
     domElement: canvas, debug: {}, info: {}, shadowMap: {},
     setClearColor() {},
@@ -143,19 +144,39 @@ function createComposedRendererFixture({ match, mode = 'menu' }) {
   const net = { active: true, departed: 0, leave() { this.departed++; this.active = false; } };
   const G = {
     mode, match, net, mobile: { touch: true },
+    paint: {
+      _resetPaintRenderError() { calls.paintResetError++; },
+      clear() { calls.paintClear++; },
+    },
     game: { showcase: { _releasePortraitTargets() { calls.releasePortraits++; } } },
   };
   const timers = [];
   let timerId = 0;
   const setTimeoutFn = (fn, ms) => { const t = { id: ++timerId, fn, ms, cleared: false }; timers.push(t); return t.id; };
   const clearTimeoutFn = id => { const t = timers.find(x => x.id === id); if (t) t.cleared = true; };
+  const docListeners = new Map();
+  const doc = {
+    hidden,
+    body,
+    createElement: el,
+    addEventListener(type, fn) {
+      if (!docListeners.has(type)) docListeners.set(type, new Set());
+      docListeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) {
+      docListeners.get(type)?.delete(fn);
+    },
+    emit(type, ev = {}) {
+      for (const fn of [...(docListeners.get(type) || [])]) fn(ev);
+    },
+  };
   const ctx = vm.createContext({
     THREE: {
       WebGLRenderer: class { constructor() { return renderer; } },
       SRGBColorSpace: 1, NeutralToneMapping: 2, PCFShadowMap: 3, HalfFloatType: 1016, UnsignedByteType: 1009,
     },
     G, window: { location: { reloads: 0, reload() { this.reloads++; } } },
-    document: { body, createElement: el },
+    document: doc,
     location: { search: '' }, URLSearchParams, console,
     setTimeout: setTimeoutFn, clearTimeout: clearTimeoutFn,
     effectiveQuality: () => ({}), deviceProfile: () => ({ touch: true }),
@@ -166,7 +187,7 @@ function createComposedRendererFixture({ match, mode = 'menu' }) {
   unit.scene = {}; unit.camera = {};
   unit._buildComposer = () => { calls.buildComposer++; };
   unit.resize = () => { calls.resize++; };
-  return { unit, canvas, body, G, net, calls, timers };
+  return { unit, canvas, body, doc, docListeners, G, net, calls, timers };
 }
 
 test('non-battle menu/attract context loss recovers automatically on webglcontextrestored without reload modal', () => {
@@ -219,4 +240,196 @@ test('live match context loss still pauses, leaves net, and refuses auto-resume 
   assert.equal(f.unit._contextLost, true, 'live match never resumes divergent ink atlas');
   assert.equal(f.calls.buildComposer, 0);
   assert.equal(f.body.children.length, 1);
+});
+
+test('Bug 2: hidden non-battle webglcontextlost defers 4000ms fallback timer until visible and re-checks document.hidden', () => {
+  const f = createComposedRendererFixture({ match: null, mode: 'menu', hidden: true });
+  f.canvas.listeners.webglcontextlost({ preventDefault() {} });
+  assert.equal(f.unit._contextLost, true);
+  assert.equal(f.unit._contextLostInMatch, false);
+  assert.equal(f.timers.length, 0, 'no fallback timer armed while document is hidden');
+  assert.equal(f.docListeners.get('visibilitychange')?.size, 1, 'visibilitychange listener registered');
+  assert.equal(f.body.children.length, 0);
+
+  // Returning to foreground arms the 4000ms fallback timer
+  f.doc.hidden = false;
+  f.doc.emit('visibilitychange');
+  assert.equal(f.timers.length, 1, 'fallback timer armed upon becoming visible');
+  assert.equal(f.timers[0].ms, 4000);
+  assert.equal(f.timers[0].cleared, false);
+
+  // Going back to background cancels the pending timer and prevents modal even if callback fires while hidden
+  f.doc.hidden = true;
+  f.doc.emit('visibilitychange');
+  assert.equal(f.timers[0].cleared, true, 'timer cancelled when returning to hidden');
+  f.timers[0].fn();
+  assert.equal(f.body.children.length, 0, 'timer callback re-checks document.hidden and does not show modal');
+
+  // Returning to foreground again re-arms a fresh 4000ms timer
+  f.doc.hidden = false;
+  f.doc.emit('visibilitychange');
+  assert.equal(f.timers.length, 2);
+  assert.equal(f.timers[1].cleared, false);
+
+  // Context restore clears timer and removes visibilitychange listener, and resets/clears paint
+  f.canvas.listeners.webglcontextrestored({});
+  assert.equal(f.timers[1].cleared, true);
+  assert.equal(f.docListeners.get('visibilitychange')?.size, 0, 'visibilitychange listener cleaned up on restore');
+  assert.equal(f.unit._contextLost, false);
+  assert.equal(f.calls.paintResetError, 1, 'paint render error latched state reset on non-battle restore');
+  assert.equal(f.calls.paintClear, 1, 'paint cleared on non-battle restore when match is null');
+});
+
+test('Bug 2: hidden non-battle webglcontextrestored cleans up visibility listener and resets/clears paint for attract too', () => {
+  const f = createComposedRendererFixture({ match: { paused: false, attract: true }, mode: 'menu', hidden: true });
+  f.canvas.listeners.webglcontextlost({ preventDefault() {} });
+  assert.equal(f.timers.length, 0);
+  assert.equal(f.docListeners.get('visibilitychange')?.size, 1);
+
+  f.canvas.listeners.webglcontextrestored({});
+  assert.equal(f.docListeners.get('visibilitychange')?.size, 0);
+  assert.equal(f.unit._contextLost, false);
+  assert.equal(f.calls.paintResetError, 1);
+  assert.equal(f.calls.paintClear, 1);
+});
+
+test('Bug 2: _showContextRecovery clears active visibilitychange watch and timer', () => {
+  const f = createComposedRendererFixture({ match: null, mode: 'menu', hidden: false });
+  f.canvas.listeners.webglcontextlost({ preventDefault() {} });
+  assert.equal(f.timers.length, 1);
+  assert.equal(f.docListeners.get('visibilitychange')?.size, 1);
+
+  f.timers[0].fn();
+  assert.equal(f.body.children.length, 1);
+  assert.equal(f.docListeners.get('visibilitychange')?.size, 0, '_showContextRecovery removes visibilitychange watch');
+});
+
+function createPlatformGameEnv() {
+  const canvasListeners = new Map();
+  const bodyChildren = [];
+  const createEl = () => ({
+    style: {},
+    attrs: {},
+    textContent: '',
+    removed: false,
+    setAttribute(k, v) { this.attrs[k] = v; },
+    removeAttribute(k) { delete this.attrs[k]; },
+    remove() { this.removed = true; },
+  });
+  const canvas = {
+    attrs: {},
+    setAttribute(k, v) { this.attrs[k] = v; },
+    removeAttribute(k) { delete this.attrs[k]; },
+    addEventListener(type, fn) {
+      if (!canvasListeners.has(type)) canvasListeners.set(type, new Set());
+      canvasListeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) { canvasListeners.get(type)?.delete(fn); },
+    dispatch(type, ev = { preventDefault() {} }) {
+      for (const fn of [...(canvasListeners.get(type) || [])]) fn(ev);
+    },
+  };
+  const winListeners = new Map();
+  const docListeners = new Map();
+  const env = {
+    document: {
+      hidden: false,
+      visibilityState: 'visible',
+      documentElement: { lang: 'ja' },
+      body: { appendChild(el) { bodyChildren.push(el); } },
+      createElement: createEl,
+      addEventListener(k, fn) { if (!docListeners.has(k)) docListeners.set(k, new Set()); docListeners.get(k).add(fn); },
+      removeEventListener(k, fn) { docListeners.get(k)?.delete(fn); },
+    },
+    addEventListener(k, fn) { if (!winListeners.has(k)) winListeners.set(k, new Set()); winListeners.get(k).add(fn); },
+    removeEventListener(k, fn) { winListeners.get(k)?.delete(fn); },
+    requestAnimationFrame: () => 1,
+    cancelAnimationFrame: () => {},
+    performance: { now: () => 1000 },
+    location: { search: '' },
+    console,
+  };
+  return { env, canvas, bodyChildren };
+}
+
+test('Bug 1: platform-game suppresses duplicate DOM notice when game.R handles _onContextLost and keeps live match blocked on restore', () => {
+  const { env, canvas, bodyChildren } = createPlatformGameEnv();
+  const G = { mode: 'match' };
+  const calls = { resetState: 0, resize: 0 };
+  class FakeGame {
+    constructor() {
+      this.settings = { frameRate: 'auto' };
+      this.R = {
+        _contextLost: false,
+        _onContextLost() { this._contextLost = true; },
+        _onContextRestored() { this._contextLost = true; },
+        renderer: { domElement: canvas, resetState() { calls.resetState++; } },
+        resize() { calls.resize++; },
+      };
+      // Register Renderer's own handlers first, matching production boot order
+      canvas.addEventListener('webglcontextlost', e => this.R._onContextLost(e));
+      canvas.addEventListener('webglcontextrestored', () => this.R._onContextRestored());
+    }
+    _dynRes() {}
+    _frame() {}
+  }
+  installPlatformGame(FakeGame, G, env);
+  const game = new FakeGame();
+  game._loop();
+
+  canvas.dispatch('webglcontextlost', { preventDefault() {} });
+  assert.equal(game.platform.rendererLost, true);
+  assert.equal(game.platform.notice, undefined, 'duplicate r.notice suppressed when game.R._onContextLost exists');
+  assert.equal(bodyChildren.length, 0, 'no duplicate platform notice appended to body');
+  assert.equal(game.platform.owner.active, false, 'platform lifecycle blocked by webgl');
+  assert.ok(game.platform.owner.snapshot().blockers.includes('webgl'), 'webgl blocker present');
+
+  // Live match restore: game.R._contextLost remains true -> platform restored must skip everything
+  canvas.dispatch('webglcontextrestored', {});
+  assert.equal(calls.resetState, 0, 'resetState skipped while game.R._contextLost is true');
+  assert.equal(calls.resize, 0, 'resize skipped while game.R._contextLost is true');
+  assert.equal(game.platform.rendererLost, true, 'rendererLost remains true');
+  assert.equal(game.platform.owner.active, false, 'webgl blocker stays active for halted live match');
+  assert.ok(game.platform.owner.snapshot().blockers.includes('webgl'), 'webgl blocker still present');
+
+  // Non-battle restore: game.R._contextLost becomes false -> platform restored resumes cleanly
+  game.R._onContextRestored = function () { this._contextLost = false; };
+  canvas.dispatch('webglcontextrestored', {});
+  assert.equal(calls.resetState, 1);
+  assert.ok(calls.resize >= 1, 'resize runs after non-battle restore');
+  assert.equal(game.platform.rendererLost, false);
+  assert.equal(game.platform.owner.active, true, 'webgl blocker released after non-battle restore');
+  assert.ok(!game.platform.owner.snapshot().blockers.includes('webgl'), 'webgl blocker removed');
+
+  game.disposePlatform();
+});
+
+test('Bug 1: platform-game still shows fallback r.notice when game.R lacks _onContextLost', () => {
+  const { env, canvas, bodyChildren } = createPlatformGameEnv();
+  const G = { mode: 'menu' };
+  class FakeGame {
+    constructor() {
+      this.settings = { frameRate: 'auto' };
+      this.R = {
+        renderer: { domElement: canvas, resetState() {} },
+        resize() {},
+      };
+    }
+    _dynRes() {}
+    _frame() {}
+  }
+  installPlatformGame(FakeGame, G, env);
+  const game = new FakeGame();
+  game._loop();
+
+  canvas.dispatch('webglcontextlost', { preventDefault() {} });
+  assert.equal(bodyChildren.length, 1, 'fallback notice created when game.R has no _onContextLost');
+  assert.ok(game.platform.notice);
+
+  canvas.dispatch('webglcontextrestored', {});
+  assert.equal(bodyChildren[0].removed, true);
+  assert.equal(game.platform.notice, null);
+  assert.equal(game.platform.rendererLost, false);
+
+  game.disposePlatform();
 });

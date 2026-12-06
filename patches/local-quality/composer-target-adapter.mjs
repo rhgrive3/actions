@@ -51,6 +51,7 @@ export function createLazyComposerTarget(createNative, {
       throw error;
     }
     native = next;
+    proxy._onNativeCreated?.(native);
     return native;
   };
 
@@ -107,6 +108,17 @@ export function createLazyComposerTarget(createNative, {
       state.width = nextWidth;
       state.height = nextHeight;
       if (native && changed) native.setSize(nextWidth, nextHeight);
+    },
+    setPixelRatioAndSize(ratio, width, height) {
+      assertLive();
+      const changed = state.pixelRatio !== ratio || state.width !== width || state.height !== height;
+      state.pixelRatio = ratio;
+      state.width = width;
+      state.height = height;
+      if (native && changed) {
+        native._pixelRatio = ratio;
+        native.setSize(width, height);
+      }
     },
     render(...args) {
       assertLive();

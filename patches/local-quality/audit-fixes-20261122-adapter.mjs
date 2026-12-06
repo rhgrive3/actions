@@ -72,6 +72,61 @@ export function adaptAuditFixes20261122(rel, code, replaceOnce) {
       '    pending.weapon = weapon; pending.subId = subId; pending.specialId = specialId; pending.ink = ink; pending.subCost = subCost; pending.subReady = subReady;',
       'mobile setHud preserve subId in pending snapshot',
     );
+    code = replaceOnce(
+      code,
+      `  setVisible(on) {
+    this.visible = !!on;
+    this._syncVisible();
+    if (!on) this.reset();
+  }`,
+      `  setVisible(on) {
+    this.visible = !!on;
+    this._iwMapRect = null;
+    this._syncVisible();
+    if (!on) this.reset();
+  }`,
+      'mobile setVisible invalidate cached minimap rect',
+    );
+    code = replaceOnce(
+      code,
+      `  _layoutAll() {
+    if (!this.root) return;
+    this._safeBox = this._safe(); this._H = layoutUnit();`,
+      `  _layoutAll() {
+    this._iwMapRect = null;
+    if (!this.root) return;
+    this._safeBox = this._safe(); this._H = layoutUnit();`,
+      'mobile _layoutAll invalidate cached minimap rect',
+    );
+    code = replaceOnce(
+      code,
+      '      if (Math.hypot(x - b.x, y - b.y) <= (b.d / 2) * 1.14 && el.offsetParent !== null) return id;',
+      '      if (Math.hypot(x - b.x, y - b.y) <= (b.d / 2) * 1.14 && (this.visible || this.editing) && this.root?.classList?.contains(\'is-active\') && !el.hidden && el.style?.display !== \'none\' && !el.classList?.contains(\'is-hidden\') && !(this.mapOpen && id !== \'map\')) return id;',
+      'mobile _hitButton avoid forced reflow via offsetParent',
+    );
+    code = replaceOnce(
+      code,
+      `    // the corner minimap (HUD, underneath this layer) opens the big map when tapped
+    const mm = document.querySelector('.iw-hud:not(.is-hidden) .iw-map');
+    if (mm && mm.style.display !== 'none') {
+      const r = mm.getBoundingClientRect();
+      if (r.width > 0 && x >= r.left - 6 && x <= r.right + 6 && y >= r.top - 6 && y <= r.bottom + 6) { this._tapStart('map', e, true); return; }
+    }`,
+      `    // the corner minimap (HUD, underneath this layer) opens the big map when tapped
+    const hud = this._iwHudEl?.isConnected ? this._iwHudEl : (this._iwHudEl = document.querySelector('.iw-hud'));
+    if (hud && !hud.classList.contains('is-hidden')) {
+      const mm = this._iwMapEl?.isConnected ? this._iwMapEl : (this._iwMapEl = hud.querySelector('.iw-map'));
+      if (mm && mm.style.display !== 'none') {
+        let r = this._iwMapRect;
+        if (!r || !(r.width > 0)) {
+          r = mm.getBoundingClientRect();
+          this._iwMapRect = r && r.width > 0 ? r : null;
+        }
+        if (r && r.width > 0 && x >= r.left - 6 && x <= r.right + 6 && y >= r.top - 6 && y <= r.bottom + 6) { this._tapStart('map', e, true); return; }
+      }
+    }`,
+      'mobile _down lazy-cache corner minimap bounding rect',
+    );
   }
 
   if (rel === 'src/game/actor.js') {
@@ -456,6 +511,21 @@ export function adaptAuditFixes20261122(rel, code, replaceOnce) {
       `      this._farRT = new THREE.WebGLCubeRenderTarget(farSize, {
         type: ${rtTypeExpr}, format: THREE.RGBAFormat, colorSpace: THREE.NoColorSpace,`,
       'environment _farRT half-float fallback',
+    );
+    code = replaceOnce(
+      code,
+      `      for (let i = 0; i < strips; i++) {
+        rt.scissor.set(0, i * h, CLOUD_W, Math.min(h, CLOUD_H - i * h));
+        r.setRenderTarget(rt);
+        r.render(this._cloudScene, this._cloudCam);
+      }`,
+      `      for (let i = 0; i < strips; i++) {
+        rt.scissor.set(0, i * h, CLOUD_W, Math.min(h, CLOUD_H - i * h));
+        r.setRenderTarget(rt);
+        r.render(this._cloudScene, this._cloudCam);
+        if (typeof G !== 'undefined' && G?.mobile?.touch) r.getContext?.()?.flush?.();
+      }`,
+      'environment _bakeClouds flush GL command buffer per strip on touch mobile',
     );
     code = replaceOnce(
       code,

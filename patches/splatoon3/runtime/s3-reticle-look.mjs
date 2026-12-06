@@ -61,6 +61,10 @@ export const BLASTER_CAMERA_RING = Object.freeze({
   stroke: '#b7b7b7', opacity: 0.75,
 });
 
+export const S3_CHARGE_RETICLE = Object.freeze({
+  ringRadius: 14.5, haloRadius: 14.5, xInner: 20, xOuter: 34,
+});
+
 export const S3_RETICLE_CSS = `
 .iw-xh .iw-ret--shooter .iw-ret__tick { --iw-corner-x: calc(${S3_RETICLE.tickBaseX}px + var(--sp, 0) * ${S3_RETICLE.spreadScale}px); }
 .iw-xh .iw-ret--shooter > .iw-ret__dot { width: ${S3_RETICLE.dotSize}px; height: ${S3_RETICLE.dotSize}px; margin: -${S3_RETICLE.dotSize / 2}px 0 0 -${S3_RETICLE.dotSize / 2}px; border-radius: .6px; background: #fff; }
@@ -94,6 +98,39 @@ export const S3_RETICLE_CSS = `
 .iw-xh .iw-ret--dualies .iw-ret__dual-camera circle { stroke: ${BLASTER_CAMERA_RING.stroke}; stroke-width: ${BLASTER_CAMERA_RING.width}; opacity: ${BLASTER_CAMERA_RING.opacity}; stroke-dasharray: none; }
 .iw-xh .iw-ret g.s3-blast-direct { display: none; }
 .iw-xh.is-target .iw-ret g.s3-blast-direct { display: inline; }
+/* Charger & Splatling: Splatoon 3 no-enemy and on-target reticle parity */
+.iw-xh.is-far .iw-ret.s3-has-target-x { opacity: 1; }
+.iw-xh.is-far .iw-ret.s3-has-target-x > .iw-ret__dot { scale: 1; }
+.iw-xh.is-far .iw-ret.s3-has-target-x .iw-ret__svg circle:not(.iw-ret__charge), .iw-xh.is-far .iw-ret.s3-has-target-x .iw-ret__svg path { stroke-dasharray: none; }
+.iw-xh .iw-ret.iw-ret--charger { filter: drop-shadow(0 0 1.8px rgba(0, 0, 0, .95)); }
+.iw-xh .iw-ret--charger .iw-ret__line, .iw-xh .iw-ret--charger .iw-ret__notch { display: none; }
+.iw-xh .iw-ret--charger .iw-ret__track { stroke: #fff; stroke-width: 4.4; opacity: .34; }
+.iw-xh .iw-ret--charger .iw-ret__charge, .iw-xh .iw-ret--charger.is-full .iw-ret__charge { stroke: #fff; stroke-width: 4.4; opacity: 1; }
+.iw-xh .iw-ret--charger > .iw-ret__dot { width: 4.6px; height: 4.6px; margin: -2.3px 0 0 -2.3px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 1.2px rgba(0, 0, 0, .88); }
+.iw-xh .iw-ret.iw-ret--splatling { filter: drop-shadow(0 0 1.8px rgba(0, 0, 0, .95)); }
+.iw-xh .iw-ret--splatling .iw-ret__track { stroke: #fff; stroke-width: 4.4; opacity: .32; }
+.iw-xh .iw-ret--splatling .iw-ret__charge, .iw-xh .iw-ret--splatling.is-full .iw-ret__charge, .iw-xh .iw-ret--splatling.is-streaming .iw-ret__charge,
+.iw-xh .iw-ret--splatling.is-first-complete:not(.is-streaming) .iw-ret__charge:not(.iw-ret__charge-second) { stroke: #fff; stroke-width: 4.4; opacity: .64; }
+.iw-xh .iw-ret--splatling .iw-ret__charge.iw-ret__charge-second, .iw-xh .iw-ret--splatling.is-full .iw-ret__charge.iw-ret__charge-second,
+.iw-xh .iw-ret--splatling.is-streaming .iw-ret__charge.iw-ret__charge-second { stroke: #fff; stroke-width: 4.4; opacity: 1; }
+.iw-xh .iw-ret--splatling .iw-ret__tick { --iw-x: calc(34px + var(--sp, 0) * 0.65px); --iw-y: calc(25px + var(--sp, 0) * 0.65px); width: 16px; height: 16px; left: -8px; top: -8px; color: #fff; opacity: .96; }
+.iw-xh .iw-ret--splatling .iw-ret__tick.s3-chamfer-tick { border-width: 0 !important; }
+.iw-xh .iw-ret--splatling .iw-ret__tick.s3-chamfer-tick svg { display: block; width: 16px; height: 16px; overflow: visible; }
+.iw-xh .iw-ret--splatling .iw-ret__tick.s3-chamfer-tick path { fill: none; stroke: #fff; stroke-width: 2.6; stroke-linecap: square; stroke-linejoin: miter; }
+.iw-xh .iw-ret--splatling > .iw-ret__dot { width: 4.6px; height: 4.6px; margin: -2.3px 0 0 -2.3px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 1.2px rgba(0, 0, 0, .88); }
+.iw-xh .iw-ret circle.s3-target-halo-out { fill: none; stroke: rgba(10, 10, 16, .55); stroke-width: 10.6; opacity: 0; }
+.iw-xh.is-target .iw-ret circle.s3-target-halo-out { opacity: .28; }
+.iw-xh .iw-ret circle.s3-target-halo { fill: none; stroke: var(--self, #ff8a14); stroke-width: 9.6; opacity: 0; }
+.iw-xh.is-target .iw-ret circle.s3-target-halo { opacity: .92; filter: drop-shadow(0 0 3.2px var(--self, #ff8a14)); }
+.iw-xh .iw-ret g.s3-target-x { opacity: 0; }
+.iw-xh.is-target .iw-ret g.s3-target-x { opacity: 1; }
+.iw-xh .iw-ret g.s3-target-x path { fill: none; stroke-linecap: butt; }
+.iw-xh .iw-ret g.s3-target-x path.s3-tx-out { stroke: rgba(10, 10, 16, .96); stroke-width: 6.2; }
+.iw-xh .iw-ret g.s3-target-x path.s3-tx-ink { stroke: var(--self, #ff8a14); stroke-width: 4; }
+.iw-xh .iw-ret g.s3-target-x path.s3-tx-core { stroke: #fff; stroke-width: 2.6; }
+.iw-xh.is-target .iw-ret.s3-has-target-x { scale: 1; color: #fff; }
+.iw-xh.is-target .iw-ret.s3-has-target-x .iw-ret__track { opacity: .96; stroke-width: 4.4; }
+.iw-xh.is-target .iw-ret.s3-has-target-x > .iw-ret__dot { width: 6.4px; height: 6.4px; margin: -3.2px 0 0 -3.2px; background: var(--self, #ff8a14); box-shadow: 0 0 0 1.4px rgba(10, 10, 16, .92), 0 0 6px var(--self, #ff8a14); }
 `;
 
 // Eight-point star: long spikes on the axes, short on the diagonals.
@@ -128,8 +165,17 @@ export function blasterMarkMarkup(cx = 0) {
     `<circle r="${BLASTER_MARK.dotRadius}" style="fill:#fff;stroke:none;opacity:1"/></g>`;
 }
 
+export function targetCrossMarkup() {
+  const i = +(S3_CHARGE_RETICLE.xInner * Math.SQRT1_2).toFixed(2);
+  const o = +(S3_CHARGE_RETICLE.xOuter * Math.SQRT1_2).toFixed(2);
+  const d = `M-${o},-${o}L-${i},-${i}M${o},-${o}L${i},-${i}M-${o},${o}L-${i},${i}M${o},${o}L${i},${i}`;
+  return `<circle r="${S3_CHARGE_RETICLE.haloRadius}" class="s3-target-halo-out"/>` +
+    `<circle r="${S3_CHARGE_RETICLE.haloRadius}" class="s3-target-halo"/>` +
+    `<g class="s3-target-x"><path class="s3-tx-out" d="${d}"/><path class="s3-tx-ink" d="${d}"/><path class="s3-tx-core" d="${d}"/></g>`;
+}
+
 // Post-process the reticle the HUD just built. Pure DOM edits on its own nodes.
-export function restyleReticle(ret, kind) {
+export function restyleReticle(ret, kind, hud = null) {
   const svg = ret?.querySelector?.('svg.iw-ret__svg');
   if (!svg) return false;
   if (kind === 'shooter') {
@@ -161,14 +207,49 @@ export function restyleReticle(ret, kind) {
     }
     return true;
   }
+  if (kind === 'charger') {
+    const r = S3_CHARGE_RETICLE.ringRadius;
+    const track = svg.querySelector('circle.iw-ret__track');
+    const charge = svg.querySelector('circle.iw-ret__charge');
+    if (track) track.setAttribute('r', String(r));
+    if (charge) {
+      charge.setAttribute('r', String(r));
+      const c = 2 * Math.PI * r;
+      charge.style.strokeDasharray = c.toFixed(2);
+      charge.style.strokeDashoffset = c.toFixed(2);
+      if (hud) hud._chargeC = c;
+    }
+    ret.classList?.add('s3-has-target-x');
+    if (!svg.querySelector('g.s3-target-x')) svg.insertAdjacentHTML('afterbegin', targetCrossMarkup());
+    return true;
+  }
   if (kind === 'splatling') {
     const second = svg.querySelector('circle.iw-ret__charge-second');
     const first = svg.querySelector('circle.iw-ret__charge:not(.iw-ret__charge-second)');
     if (!second || !first) return false;
-    const r = first.getAttribute('r');
-    for (const c of [...svg.querySelectorAll('circle.iw-ret__track')]) if (c.getAttribute('r') !== r) c.remove();
+    const r = String(S3_CHARGE_RETICLE.ringRadius);
+    const tracks = [...svg.querySelectorAll('circle.iw-ret__track')];
+    tracks.forEach((c, idx) => { if (idx === 0) c.setAttribute('r', r); else c.remove(); });
+    first.setAttribute('r', r);
     second.setAttribute('r', r);
     first.after(second);
+    const cornerPaths = {
+      '315deg': 'M1,15 L1,7 L7,1 L15,1',
+      '45deg':  'M1,1 L9,1 L15,7 L15,15',
+      '135deg': 'M15,1 L15,9 L9,15 L1,15',
+      '225deg': 'M15,15 L7,15 L1,9 L1,1',
+    };
+    for (const tick of ret.querySelectorAll?.('.iw-ret__tick') || []) {
+      const styleAttr = tick.getAttribute?.('style') || '';
+      const key = Object.keys(cornerPaths).find((k) => styleAttr.includes(`--a:${k}`));
+      if (!key) continue;
+      tick.classList?.add('s3-chamfer-tick');
+      if (!tick.querySelector?.('svg')) {
+        tick.innerHTML = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="${cornerPaths[key]}"/></svg>`;
+      }
+    }
+    ret.classList?.add('s3-has-target-x');
+    if (!svg.querySelector('g.s3-target-x')) svg.insertAdjacentHTML('afterbegin', targetCrossMarkup());
     return true;
   }
   return false;
@@ -187,7 +268,7 @@ export function installS3ReticleLook({ G, HUD, on }) {
   const build = P._buildReticle;
   if (typeof build === 'function') P._buildReticle = function (kind, ...rest) {
     const result = build.call(this, kind, ...rest);
-    try { restyleReticle(this.ret, kind); } catch { /* presentation only; a partial DOM keeps INKWAVE's look */ }
+    try { restyleReticle(this.ret, kind, this); } catch { /* presentation only; a partial DOM keeps INKWAVE's look */ }
     return result;
   };
   const flashes = [];

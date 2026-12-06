@@ -1,7 +1,7 @@
 // Bot Turf War painting & aim stabilization adapter (2026-11-08).
 // Applied after adaptBotPaintPitch on src/game/bots.js; preserves all upstream
 // and earlier adapter anchors.
-const IMPORT = "import { botEvaluateTurfPaint, botStabilizeTurfAim, botTurfPitchReady, botApplyTurfPaintMechanics, botApplyTurfCombatPaint, botScorePaintCandidate, botRawWeaponFamily } from '../../patches/splatoon3/runtime/bot-turf-paint.mjs';\n";
+const IMPORT = "import { botEvaluateTurfPaint, botStabilizeTurfAim, botTurfPitchReady, botApplyTurfPaintMechanics, botApplyTurfCombatPaint, botRefillThresholds, botApplyRefillPuddle, botScorePaintCandidate, botRawWeaponFamily, botMidProbeParams, botSwimTransitDist, botAdvancePathAndTrackProgress, botRecordPaintGoal } from '../../patches/splatoon3/runtime/bot-turf-paint.mjs';\n";
 
 /**
  * Transforms src/game/bots.js with authentic Splatoon 3 Turf War painting,
@@ -15,7 +15,7 @@ export function adaptBotTurfPaint(rel, code, replaceOnce) {
   code = replaceOnce(
     code,
     '    this._paintObservation = null; this._paintObservationEpoch = 0;\n',
-    '    this._paintObservation = null; this._paintObservationEpoch = 0; this._turfPaintLatch = false; this._turfPaintValidated = false; this._coolerPickupPending = false; this._rollerRollTime = 0; this._rollerSwimGap = 0; this._smoothStrafe = null; this._smoothFlankBias = 0; if (this._turfMultiCache) this._turfMultiCache.epoch = -1;\n',
+    '    this._paintObservation = null; this._paintObservationEpoch = 0; this._turfPaintLatch = false; this._turfPaintNeedPaint = false; this._turfPaintPitchReady = true; this._turfPaintValidated = false; this._coolerPickupPending = false; this._rollerRollTime = 0; this._rollerSwimGap = 0; this._smoothStrafe = null; this._smoothFlankBias = 0; this._shapeYawOff = 0; this._shapeSweepDir = 1; this._shapeStepped = false; this._turfHighGroundDrop = false; this._trueStuckT = 0; this._wallEscapeT = 0; this._wallEscapeYaw = 0; this._lastStepX = NaN; this._lastStepZ = NaN; this._prevTrackNode = null; this._refillElapsed = 0; this._puddleAttempts = 0; this._puddleLastShotT = -9; this._puddleT = -9; this._puddleHold = 0; this._sprinklerRecoverT = 0; this._rankedSafePrevFire = false; this._rankedZoneScanT = -9; this._rankedZoneTargetYaw = NaN; this._rankedZoneMoveX = 0; this._rankedZoneMoveZ = 0; if (this._turfMultiCache) this._turfMultiCache.epoch = -1;\n',
     'bot turf paint reset state'
   );
 
@@ -37,12 +37,17 @@ export function adaptBotTurfPaint(rel, code, replaceOnce) {
     "      const aheadStats = this._observePaintRegion('turf', a.pos.x + Math.sin(wantYaw) * 4, a.pos.y, a.pos.z + Math.cos(wantYaw) * 4, 3);\n" +
     "      const needPaint = aheadStats.n === 0 || aheadStats.own < 0.75;",
     "      const _basePaintYaw = wantMove ? Math.atan2(move.x, move.z) : a.yaw;\n" +
+    "      const _rawFam = botRawWeaponFamily(w, family);\n" +
+    "      const _midP = botMidProbeParams(w, _rawFam);\n" +
     "      wantPitch = botAlertPitch(this, wantPitch);\n" +
-    "      const aheadStats = this._observePaintRegion('turf', a.pos.x + Math.sin(wantYaw) * 4, a.pos.y, a.pos.z + Math.cos(wantYaw) * 4, 3);\n" +
+    "      const aheadStats = this._observePaintRegion('turf', a.pos.x + Math.sin(_basePaintYaw) * _midP.dMid, a.pos.y, a.pos.z + Math.cos(_basePaintYaw) * _midP.dMid, _midP.rMid);\n" +
     "      const _rawNeedPaint = aheadStats.n === 0 || aheadStats.own < 0.75;\n" +
+    "      const _needPaint = botEvaluateTurfPaint(this, G, a, move, wantMove, _basePaintYaw, aheadStats, inkFrac);\n" +
     "      const _turfAim = botStabilizeTurfAim(this, G, a, family, _basePaintYaw, wantYaw, wantPitch);\n" +
     "      wantYaw = _turfAim.yaw; wantPitch = _turfAim.pitch;\n" +
-    "      const needPaint = botEvaluateTurfPaint(this, G, a, move, wantMove, _basePaintYaw, aheadStats, inkFrac) && botTurfPitchReady(this, a, botRawWeaponFamily(w, family), wantPitch);\n" +
+    "      const _pitchReady = botTurfPitchReady(this, a, _rawFam, wantPitch);\n" +
+    "      this._turfPaintNeedPaint = _needPaint; this._turfPaintPitchReady = _pitchReady;\n" +
+    "      const needPaint = _needPaint && _pitchReady;\n" +
     "      this._turfPaintValidated = needPaint;",
     'bot turf multi-point paint and aim stabilization'
   );
@@ -52,9 +57,12 @@ export function adaptBotTurfPaint(rel, code, replaceOnce) {
     code,
     '      // travel as a squid through own ink when not painting\n' +
     '      if (!it.fire && this._pathRemaining() > 5 && a.groundTeam === 1) it.squid = true;',
-    '      botApplyTurfPaintMechanics(this, G, a, dt, move, wantMove, _basePaintYaw, inkFrac);\n' +
+    '      const _mechOpts = this._mechOpts || (this._mechOpts = { currentWantYaw: 0, currentWantPitch: 0 });\n' +
+    '      _mechOpts.currentWantYaw = wantYaw; _mechOpts.currentWantPitch = wantPitch;\n' +
+    '      const _mechAim = botApplyTurfPaintMechanics(this, G, a, dt, move, wantMove, _basePaintYaw, inkFrac, _mechOpts);\n' +
+    '      if (_mechAim) { if (Number.isFinite(_mechAim.wantYaw)) wantYaw = _mechAim.wantYaw; if (Number.isFinite(_mechAim.wantPitch)) wantPitch = _mechAim.wantPitch; }\n' +
     '      // travel as a squid through own ink when not painting\n' +
-    '      if (!it.fire && !this._coolerPickupPending && this._pathRemaining() > 5 && a.groundTeam === 1) it.squid = true;',
+    '      if (!it.fire && !this._coolerPickupPending && this._pathRemaining() > botSwimTransitDist(w, _rawFam) && a.groundTeam === 1) it.squid = true;',
     'bot turf paint mechanics hook'
   );
 
@@ -72,6 +80,121 @@ export function adaptBotTurfPaint(rel, code, replaceOnce) {
     "if (!this._nearWater(a, 3.2)) { move.set(-nz * side, 0, nx * side); it.jump = true; this.dodgeCd = 1.4 + Math.random() * 1.6; }",
     "if (!this._nearWater(a, 3.2)) { const _dnx = dx / Math.max(dist, 0.01), _dnz = dz / Math.max(dist, 0.01); move.set(-_dnz * side, 0, _dnx * side); it.jump = true; this.dodgeCd = 1.4 + Math.random() * 1.6; }",
     "bot dualies dodge-roll nx/nz scope fix"
+  );
+
+  // 5. Clear refill puddle timer/hold on death so respawn never inherits stale pitch-gate state
+  code = replaceOnce(
+    code,
+    '    if (!a.alive) { this._paintObservation = null; it.move.set(0, 0, 0); it.fire = it.squid = it.sub = it.jump = it.special = false; this.path = null; this.target = null; this.hasLastSeen = false; this._wasDead = true; this.mvMag = 0; return; }',
+    '    if (!a.alive) { this._paintObservation = null; this.mode = "paint"; this.refillUntil = 0; this.retreatT = 0; this._refillElapsed = 0; this._puddleAttempts = 0; this._puddleLastShotT = -9; this._trueStuckT = 0; this._wallEscapeT = 0; this._puddleT = -9; this._puddleHold = 0; it.move.set(0, 0, 0); it.fire = it.squid = it.sub = it.jump = it.special = false; this.path = null; this.target = null; this.hasLastSeen = false; this._wasDead = true; this.mvMag = 0; return; }',
+    'bot turf refill puddle clear on death'
+  );
+
+  // 6. Wire weapon-aware refill puddle painting (prevents roller stationary-roll soft-locks & low-ink dry-fire)
+  code = replaceOnce(
+    code,
+    "    } else if (this.mode === 'refill') {\n" +
+    "      const onOwnInk = a.groundTeam === 1;\n" +
+    "      const remaining = onOwnInk ? 0 : this._pathRemaining();\n" +
+    "      it.squid = onOwnInk || remaining > 2;\n" +
+    "      const _wk0 = w.behaviorKind || w.kind;\n" +
+    "      if (!onOwnInk && remaining < 1.5 && (inkFrac > 0.03 || (_wk0 === 'charger' || _wk0 === 'splatling' || _wk0 === 'stringer' || _wk0 === 'splatana') && (a.weaponRunner.charging || a.weaponRunner.s3ReleaseHold))) {\n" +
+    "        // no ink here: paint a puddle to swim in\n" +
+    "        it.squid = false; it.fire = this._puddleFire(dt);\n" +
+    "        wantPitch = -1.0;\n" +
+    "      }\n" +
+    "    }",
+    "    } else if (this.mode === 'refill') {\n" +
+    "      wantPitch = botApplyRefillPuddle(this, G, a, dt, family, inkFrac, wantPitch, move);\n" +
+    "    }",
+    'bot turf refill puddle control'
+  );
+
+  // 6b. Weapon-calibrated refill entry/exit + immediate stale path clear (RC-3/RC-4)
+  code = replaceOnce(
+    code,
+    "    if (this.mode !== 'refill' && this.mode !== 'retreat' && inkFrac < 0.12 && !(this.target && this.seeTimer > 0 && family !== 'roller' && inkFrac > 0.05)) {\n" +
+    "      this.mode = 'refill'; this.refillUntil = 0.85 + Math.random() * 0.1;\n" +
+    "    }\n" +
+    "    if (this.mode === 'refill' && inkFrac >= this.refillUntil) { this.mode = 'paint'; this.goalTimer = 0; this.repath = 0; }",
+    "    const _refTh = botRefillThresholds(w, botRawWeaponFamily(w, family));\n" +
+    "    if (this.mode !== 'refill' && this.mode !== 'retreat' && inkFrac < _refTh.enterFrac && !(this.target && this.seeTimer > 0 && family !== 'roller' && inkFrac > 0.05)) {\n" +
+    "      this.mode = 'refill'; this.refillUntil = _refTh.exitMin + Math.random() * _refTh.exitSpan;\n" +
+    "      this.path = null; this.repath = 0; this._refillElapsed = 0; this._puddleAttempts = 0; this._puddleLastShotT = -9;\n" +
+    "    }\n" +
+    "    if (this.mode === 'refill' && inkFrac >= this.refillUntil) {\n" +
+    "      this.mode = 'paint'; this.path = null; this.goalTimer = 0; this._refillElapsed = 0; this._puddleAttempts = 0;\n" +
+    "    }",
+    'bot turf calibrated refill entry/exit'
+  );
+
+  // 6c. Hold own-ink submersion during refill instead of repathing onto dry ground every 1.2s (RC-1)
+  code = replaceOnce(
+    code,
+    "    } else if (this.mode === 'refill') {\n" +
+    "      if (this.repath <= 0) this._pickRefill();",
+    "    } else if (this.mode === 'refill') {\n" +
+    "      if (a.groundTeam === 1) { this.path = null; }\n" +
+    "      else if (this.repath <= 0) this._pickRefill();",
+    'bot turf refill hold on own ink'
+  );
+
+  // 6d. Guard _pickRefill() against water/arena-edge slip-offs (RC-2b)
+  code = replaceOnce(
+    code,
+    "      _v.set(a.pos.x + Math.cos(ang) * r, a.pos.y, a.pos.z + Math.sin(ang) * r);\n" +
+    "      const st = G.paint.regionStats(_v.x, _v.y, _v.z, 1.2, a.team, _stats);",
+    "      _v.set(a.pos.x + Math.cos(ang) * r, a.pos.y, a.pos.z + Math.sin(ang) * r);\n" +
+    "      if (this._wet(_v.x, _v.z, _v.y) || this._wet(_v.x + 1.8, _v.z, _v.y) || this._wet(_v.x - 1.8, _v.z, _v.y) || this._wet(_v.x, _v.z + 1.8, _v.y) || this._wet(_v.x, _v.z - 1.8, _v.y)) continue;\n" +
+    "      const st = G.paint.regionStats(_v.x, _v.y, _v.z, 1.2, a.team, _stats);",
+    'bot turf refill safe edge filter'
+  );
+
+
+  // 7. Wire Look-Ahead waypoint consumption, real-displacement noProg, and conditional wall-slide into _steer()
+  code = replaceOnce(
+    code,
+    '    // progress tracking toward the current waypoint (used by the stuck recovery)\n' +
+    '    if (hd < this.bestD - 0.2) { this.bestD = hd; this.noProg = 0; } else this.noProg += dt;\n' +
+    '    return out;',
+    '    // progress tracking toward the current waypoint + look-ahead consumption & wall-slide\n' +
+    '    return botAdvancePathAndTrackProgress(this, G, a, dt, out, ti, hd);',
+    'bot turf look-ahead progress and wall-slide'
+  );
+
+  // 8. Wire 2-mode critically-damped aim spring + smooth reversal slew + ledge-only stuck jump in _tail()
+  code = replaceOnce(
+    code,
+    '    const om = fighting ? (this.diff.aimOmega ?? 13) : 8;\n' +
+    '    const maxRate = fighting ? (this.diff.aimTurn ?? 10) : 6;',
+    '    const _highResp = fighting || a.lastDamage < 0.35 || this._footPaint || (this._wallEscapeT || 0) > 0;\n' +
+    '    const om = fighting ? (this.diff.aimOmega ?? 13) : _highResp ? 11.5 : 7.5;\n' +
+    '    const maxRate = fighting ? (this.diff.aimTurn ?? 10) : _highResp ? 9.0 : 5.2;',
+    'bot turf 2-mode aim spring'
+  );
+
+  code = replaceOnce(
+    code,
+    '      else if (Math.abs(d) > 2.1) { this.mvYaw = des; this.mvMag *= 0.35; }      // reversal: let the body plant and reverse',
+    '      else if (Math.abs(d) > 2.1) { this.mvYaw += clamp(d, -16 * dt, 16 * dt); this.mvMag *= Math.max(0.55, 1 - 4 * dt); } // smooth reversal slew',
+    'bot turf smooth reversal slew'
+  );
+
+  code = replaceOnce(
+    code,
+    '    if (this.noProg > 0.7 && this.jumpCd <= 0 && a.grounded && !this._nearWater(a, 1.2)) { it.jump = true; this.jumpCd = 1.0; }',
+    '    const _jNode = this.path && this.pi < this.path.length ? G.nav?.nodes?.[this.path[this.pi]] : null;\n' +
+    '    const _isLedge = !!(_jNode && _jNode.y - a.pos.y > 0.30);\n' +
+    '    if (((_isLedge && this.noProg > 0.7) || this.noProg > 1.35) && this.jumpCd <= 0 && a.grounded && !this._nearWater(a, 1.2)) { it.jump = true; this.jumpCd = 1.0; }',
+    'bot turf ledge-only stuck jump'
+  );
+
+  // 9. Record paint goals in ring buffer to prevent 2-goal ping-pong
+  code = replaceOnce(
+    code,
+    '      if (this._pathTo(n, 0.3, choice.id)) return;',
+    '      if (this._pathTo(n, 0.3, choice.id)) { botRecordPaintGoal(this, G, n); return; }',
+    'bot turf recent goal ring buffer'
   );
 
   return IMPORT + code;
