@@ -16,6 +16,7 @@ const __filename = fileURLToPath(import.meta.url);
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const TARGETS = new URL('./bot-4v4-declined17.json', import.meta.url);
 const STEP = 1 / 60;
+const CAMERA_HEIGHT = 24;
 const FALLBACK_LAYOUTS = ['tidewater', 'kelpline', 'halyard', 'cargo', 'scorch'];
 
 function mulberry32(seed) {
@@ -54,7 +55,8 @@ function sourceIdentity(repo) {
   };
   const top=read(['rev-parse','--show-toplevel']);
   if (!top || fs.realpathSync(top)!==fs.realpathSync(repo)) return {sha:null,sourceTreeClean:null};
-  const status=read(['status','--porcelain','--', 'inkwave-public','patches','scripts/inkwave-source-composition.mjs']);
+  // Check the complete checkout, including newly introduced source dependencies.
+  const status=read(['status','--porcelain','--untracked-files=all','--ignore-submodules=none']);
   return {sha:read(['rev-parse','HEAD']),sourceTreeClean:status==null?null:status===''};
 }
 
@@ -91,6 +93,7 @@ async function bootEngine(repoRoot) {
     adaptNative: adaptBuildSource,
     adaptRuntime: adaptBuildSource,
     vmMathRandom: mulberry32(1),
+    // Keep the multiline module source readable without escaped newlines.
     extraExports: `
       export { Match } from './inkwave-public/src/game/match.js';
       export { BotBrain } from './inkwave-public/src/game/bots.js';
@@ -124,13 +127,17 @@ async function bootEngine(repoRoot) {
     _drawQuads() { this.quads = 0; }
   }
 
-  return { f, HeadlessPaint };
+  return { f, HeadlessPaint, seenActors: new WeakSet() };
 }
 
 async function readWeaponCatalog(repoRoot) {
   const catalogPath = path.join(repoRoot, 'patches/splatoon3/runtime/main-weapon-catalog-data.mjs');
   const { MAIN_WEAPON_CATALOG } = await import(pathToFileURL(catalogPath).href);
-  const list = MAIN_WEAPON_CATALOG.records.map((r) => ({
+  return normalizeWeaponCatalog(MAIN_WEAPON_CATALOG.records);
+}
+
+export function normalizeWeaponCatalog(records) {
+  const list = records.map((r) => ({
     id: r.id,
     name: r.name || r.id,
     family: r.family || 'shooter',
@@ -142,6 +149,9 @@ async function readWeaponCatalog(repoRoot) {
 
 export function buildMatchSchedule(weapons, opts) {
   if (opts.cohort === 'declined17') return buildDeclinedSchedule(weapons, opts);
+  assert.ok(weapons.length >= 8, 'catalog requires at least eight distinct weapons');
+  assert.ok(weapons.every(w=>typeof w.id==='string'&&w.id.length>0), 'catalog weapon IDs must exist');
+  assert.equal(new Set(weapons.map(w=>w.id)).size,weapons.length,'duplicate catalog weapon IDs');
   const byFamily = new Map();
   for (const w of weapons) {
     if (!byFamily.has(w.family)) byFamily.set(w.family, []);
@@ -163,37 +173,44 @@ export function buildMatchSchedule(weapons, opts) {
     round++;
   }
 
-  const squads = [];
-  for (let i = 0; i < interleaved.length; i += 4) {
-    const sq = [];
-    for (let j = 0; j < 4; j++) sq.push(interleaved[(i + j) % interleaved.length]);
-    squads.push(sq);
-  }
-
+  // Cycle through four-slot windows until the starting index repeats.
+  // This gives every weapon exactly the same number of Turf trials per side,
+  // even when the catalog size is not divisible by four.
+  const n = interleaved.length;
+  const teamAt = start => Array.from({length:4}, (_,j)=>interleaved[(start+j)%n].id);
+  // Keep the historical offsets when possible, but ensure the two windows
+  // cannot intersect, even in an eight-weapon catalog.
+  const turfOffset = Math.min(20,n-4);
+  const zonesOffset = Math.min(28,n-4);
   const tasks = [];
-  for (let m = 0; m < squads.length; m++) {
+  const addTask = (task, start, offset) => {
+    const team0=teamAt(start), team1=teamAt(start+offset);
+    assert.equal(new Set([...team0,...team1]).size,8,'catalog match must use eight distinct weapons');
+    tasks.push({...task,team0,team1});
+  };
+  let start=0, m=0;
+  do {
     const stageId = FALLBACK_LAYOUTS[m % FALLBACK_LAYOUTS.length];
-    tasks.push({
+    addTask({
       taskId: `turf_${String(m).padStart(2, '0')}_${stageId}`,
       mode: 'turf',
       stageId,
       seed: 1001 + m * 97,
       durationSec: opts.seconds,
-      team0: squads[m].map((w) => w.id),
-      team1: squads[(m + 5) % squads.length].map((w) => w.id),
-    });
-  }
+    },start,turfOffset);
+    start=(start+4)%n;
+    m++;
+  } while (start!==0);
+  // Zones is a separate five-layout sample, not a balanced catalog sweep.
   for (let s = 0; s < FALLBACK_LAYOUTS.length; s++) {
     const stageId = FALLBACK_LAYOUTS[s];
-    tasks.push({
+    addTask({
       taskId: `zones_${String(s).padStart(2, '0')}_${stageId}`,
       mode: 'zones',
       stageId,
       seed: 5001 + s * 131,
       durationSec: opts.zonesSeconds,
-      team0: squads[(s * 3) % squads.length].map((w) => w.id),
-      team1: squads[(s * 3 + 7) % squads.length].map((w) => w.id),
-    });
+    },(s*12)%n,zonesOffset);
   }
   if (opts.smoke) return [tasks[0], tasks[tasks.length - 1]];
   return tasks;
@@ -268,7 +285,7 @@ function runSingle8pMatch(env, task) {
   G.physics = physics;
   G.nav = nav;
   G.scene = new THREE.Scene();
-  G.camera = { position: new THREE.Vector3(0, 24, 0) };
+  G.camera = { position: new THREE.Vector3(0, CAMERA_HEIGHT, 0) };
   G.time = 0;
   G.actors = [];
   if (!G.projectiles) G.projectiles = new f.Projectiles(G.scene);
@@ -313,6 +330,10 @@ function runSingle8pMatch(env, task) {
     for (let slot = 0; slot < 4; slot++) {
       const weaponId = lineups[team][slot];
       const a = f.make(weaponId);
+      // The fixture constructs and registers a new Actor. Reject a reused
+      // instance before removing fixture-only method stubs (including across matches).
+      assert.ok(!env.seenActors.has(a),'fixture.make reused an actor');
+      env.seenActors.add(a);
       delete a._integrate;
       delete a._finishFrame;
       delete a._spawnBarrier;
@@ -414,6 +435,7 @@ async function main() {
   tasks.forEach((t,i)=>buckets[i%numWorkers].push(t));
   const results=[];
   await Promise.all(buckets.map(bucket=>new Promise((resolve,reject)=>{
+    // source-fixture.mjs uses vm.SourceTextModule, which requires this flag.
     const w=new Worker(__filename,{workerData:{repo:opts.repo,tasks:bucket},execArgv:['--experimental-vm-modules']});
     w.on('message',result=>results.push(result));
     w.on('error',reject);
