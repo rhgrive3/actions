@@ -113,5 +113,6 @@ export function botWeakWeaponCombat(brain, G, actor, dt, move, ctx) {
     case 'brella':    res = applyBrellaCombat(brain, G, actor, dt, move, ctx); break;
     default:          return null;
   }
+  clampMoveInsideAlliedBubbler(actor, move, ctx);
   return res;
 }

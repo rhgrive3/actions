@@ -190,9 +190,11 @@ export function completeBotSpecialContext(ctx, target, options = {}) {
       _safeSegHit = { hit: false, dist: Infinity, point: mkVec(), normal: mkVec(), face: -1, block: -1, u: 0, v: 0 };
     }
     let prevTravel = 0, flatGround = true;
+    const flatHeights = [];
     for (let i = 1; i <= samples; i++) {
       const travel = reach * i / samples;
       const prevGround = ground;
+      const wasFlat = flatGround;
       for (let s = 0; s < 3; s++) {
         const side = s === 0 ? 0 : s === 1 ? -width : width;
         const x = actor.pos.x + ux * travel - uz * side;
@@ -213,6 +215,23 @@ export function completeBotSpecialContext(ctx, target, options = {}) {
           ground = y;
         }
       }
+      if (wasFlat && !flatGround && prevTravel > 0) {
+        // The flat prefix was deferred. Check every sampled segment before the slope.
+        let prefixY = actor.pos.y;
+        for (let j = 0; j < flatHeights.length; j++) {
+          const a = reach * j / samples, b = reach * (j + 1) / samples;
+          const nextY = flatHeights[j];
+          for (let s = 0; s < 3; s++) {
+            const side = s === 0 ? 0 : s === 1 ? -width : width;
+            start.x = actor.pos.x + ux * a - uz * side; start.y = prefixY + 0.38; start.z = actor.pos.z + uz * a + ux * side;
+            end.x = actor.pos.x + ux * b - uz * side; end.y = nextY + 0.38; end.z = actor.pos.z + uz * b + ux * side;
+            if (!nativeSegCoversLos && !world.physics.los(start, end)) return false;
+            if (hasSegment) { _safeSegHit.hit = false; _safeSegHit.dist = Infinity; if (world.physics.segment(start, end, _safeSegHit)?.hit) return false; }
+          }
+          prefixY = nextY;
+        }
+      }
+      if (flatGround) flatHeights.push(ground);
       if (!flatGround) {
         for (let s = 0; s < 3; s++) {
           const side = s === 0 ? 0 : s === 1 ? -width : width;
