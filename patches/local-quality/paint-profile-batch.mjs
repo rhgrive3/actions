@@ -77,14 +77,24 @@ function allocate(paint) {
       const runs = state.drawRuns;
       const runCount = buildProfileDrawRuns(state.rectangles, paint.quads,
         state.scissorTest ? state.scissor : null, runs);
-      for (let run = 0; run < runCount; run++) {
-        const at = run * 6, first = runs[at], count = runs[at + 1];
-        const x = runs[at + 2], y = runs[at + 3], w = runs[at + 4], h = runs[at + 5];
-        state.target.scissor.set(x, y, w, h); state.target.scissorTest = true;
-        renderer.setRenderTarget(state.target); geometry.setDrawRange(first * 6, count * 6);
+      if (runCount > 8) {
+        geometry.setDrawRange(0, paint.quads * 6);
         renderer.renderBufferDirect(camera, scene, geometry, state.fast, object, group);
         state.counters.stampDraws++;
-        state.counters.clippedRasterPixels += w * h * count;
+        for (let run = 0; run < runCount; run++) {
+          const at = run * 6;
+          state.counters.clippedRasterPixels += runs[at + 4] * runs[at + 5] * runs[at + 1];
+        }
+      } else {
+        for (let run = 0; run < runCount; run++) {
+          const at = run * 6, first = runs[at], count = runs[at + 1];
+          const x = runs[at + 2], y = runs[at + 3], w = runs[at + 4], h = runs[at + 5];
+          state.target.scissor.set(x, y, w, h); state.target.scissorTest = true;
+          renderer.setRenderTarget(state.target); geometry.setDrawRange(first * 6, count * 6);
+          renderer.renderBufferDirect(camera, scene, geometry, state.fast, object, group);
+          state.counters.stampDraws++;
+          state.counters.clippedRasterPixels += w * h * count;
+        }
       }
       for (let q = 0; q < paint.quads; q++) {
         const v = q * 8;
