@@ -28,11 +28,12 @@ export function adaptReviewedHotpaths20261107(rel, code, replaceOnce) {
         if (col && have && len >= 0) {
           const minTop = by - 1e-6;
           let canBeat = false;
+          const rx = x + RING[i][0] * foot, rz = z + RING[i][1] * foot;
           for (let j = 0; j < col.length; j++) {
             const b = blocks[col[j]];
             if (!b.solid || (skipGrates && b.grate)) continue;
-            if (b.aabbMax && b.aabbMax.y <= minTop) continue;
-            if (b.aabbMin && b.aabbMin.y > oyTop) continue;
+            if (b.aabbMax && (b.aabbMax.y <= minTop || rx > b.aabbMax.x + 1e-6 || rz > b.aabbMax.z + 1e-6)) continue;
+            if (b.aabbMin && (b.aabbMin.y > oyTop || rx < b.aabbMin.x - 1e-6 || rz < b.aabbMin.z - 1e-6)) continue;
             canBeat = true; break;
           }
           if (!canBeat) continue;
@@ -45,6 +46,23 @@ export function adaptReviewedHotpaths20261107(rel, code, replaceOnce) {
       }
     }`,
       'physics groundProbe per-column step elevation prune');
+    code = replaceOnce(code,
+      `    for (let i = 0; i < CAM_RAYS.length; i++) {
+      const ox = CAM_RAYS[i][0], oy = CAM_RAYS[i][1], w = CAM_RAYS[i][2];
+      _s.copy(pivot).addScaledVector(_camSide, ox * radius).addScaledVector(_camUp, oy * radius);
+      this.raycast(_s, back, want + pad, h, true);`,
+      `    const span = want + pad;
+    const ex = pivot.x + back.x * span, ez = pivot.z + back.z * span;
+    const rad = Math.abs(radius) + 1e-3;
+    const camCands = this.level.queryBlocks(
+      Math.min(pivot.x, ex) - rad, Math.min(pivot.z, ez) - rad,
+      Math.max(pivot.x, ex) + rad, Math.max(pivot.z, ez) + rad,
+      this._camQ || (this._camQ = []));
+    for (let i = 0; i < CAM_RAYS.length; i++) {
+      const ox = CAM_RAYS[i][0], oy = CAM_RAYS[i][1], w = CAM_RAYS[i][2];
+      _s.copy(pivot).addScaledVector(_camSide, ox * radius).addScaledVector(_camUp, oy * radius);
+      this.raycast(_s, back, span, h, true, camCands);`,
+      'physics cameraProbe single broadphase query');
   }
   if (rel === 'src/game/motion/gait-targets.js') {
     code = replaceOnce(code,
@@ -163,6 +181,85 @@ export function adaptReviewedHotpaths20261107(rel, code, replaceOnce) {
       "    const m = new THREE.Mesh(mergeGeometries(geos), mat); m.name = 'lobbySet:volumes'; m.renderOrder = 2; m.matrixAutoUpdate = false;",
       "    const m = new THREE.Mesh(mergeGeometries(geos), mat); for (const g of geos) g.dispose(); m.name = 'lobbySet:volumes'; m.renderOrder = 2; m.matrixAutoUpdate = false;",
       'lobbySet _volumes dispose temporary geometries after merge');
+  }
+  if (rel === 'src/world/level.js') {
+    code = replaceOnce(code,
+      `  queryBlocks(minX, minZ, maxX, maxZ, out) {
+    out.length = 0;
+    const st = this._nextQueryStamp();
+    const x0 = this._hxi(minX), x1 = this._hxi(maxX), z0 = this._hzi(minZ), z1 = this._hzi(maxZ);`,
+      `  queryBlocks(minX, minZ, maxX, maxZ, out) {
+    out.length = 0;
+    const x0 = this._hxi(minX), x1 = this._hxi(maxX), z0 = this._hzi(minZ), z1 = this._hzi(maxZ);
+    if (x0 === x1 && z0 === z1) {
+      const cell = this.hash[z0 * this.hw + x0];
+      for (let i = 0; i < cell.length; i++) out.push(cell[i]);
+      return out;
+    }
+    const st = this._nextQueryStamp();`,
+      'level queryBlocks single-cell fast path');
+  }
+  if (rel === 'src/world/environment.js') {
+    code = replaceOnce(code,
+      `  vec2 fineDx = dFdx(fineUV), fineDy = dFdy(fineUV);
+
+  vec4 w1 = texture2D(uWaveTex, p * 0.041 + uTime * vec2(0.012, 0.007));
+  vec4 w2 = texture2D(uWaveTex, p * 0.097 + vec2(0.37, 0.61) + uTime * vec2(-0.019, 0.013));
+  vec4 w3 = texture2D(uWaveTex, p * 0.0083 + uTime * vec2(0.0034, -0.0022));
+  float nearF = 1.0 - smoothstep(6.0, 40.0, dist);
+  vec2 g = (w3.xy - 0.5) * 0.9 + ((w1.xy - 0.5) * 0.85 + (w2.xy - 0.5) * 0.55) * mix(0.3, 1.0, detail);
+  if (nearF > 0.0) {
+    vec4 w4 = textureGrad(uWaveTex, fineUV, fineDx, fineDy);
+    g += (w4.xy - 0.5) * 0.45 * nearF;
+  }
+  g = g * uWaveStrength * 0.42 + vSwellGrad;
+  vec3 N = normalize(vec3(-g.x, 1.0, -g.y));
+  float crest = (w1.z * 0.9 + w2.z * 0.5 + w3.z * 0.9) / 2.3;
+
+  float dEdge = sdDeck(p);
+  // the sea never shows through inside the arena footprint (e.g. dry-dock trenches below sea level)
+  if (dEdge < -0.05) discard;`,
+      `  vec2 fineDx = dFdx(fineUV), fineDy = dFdy(fineUV);
+
+  float dEdge = sdDeck(p);
+  // the sea never shows through inside the arena footprint (e.g. dry-dock trenches below sea level)
+  if (dEdge < -0.05) discard;
+
+  vec4 w1 = texture2D(uWaveTex, p * 0.041 + uTime * vec2(0.012, 0.007));
+  vec4 w2 = texture2D(uWaveTex, p * 0.097 + vec2(0.37, 0.61) + uTime * vec2(-0.019, 0.013));
+  vec4 w3 = texture2D(uWaveTex, p * 0.0083 + uTime * vec2(0.0034, -0.0022));
+  float nearF = 1.0 - smoothstep(6.0, 40.0, dist);
+  vec2 g = (w3.xy - 0.5) * 0.9 + ((w1.xy - 0.5) * 0.85 + (w2.xy - 0.5) * 0.55) * mix(0.3, 1.0, detail);
+  if (nearF > 0.0) {
+    vec4 w4 = textureGrad(uWaveTex, fineUV, fineDx, fineDy);
+    g += (w4.xy - 0.5) * 0.45 * nearF;
+  }
+  g = g * uWaveStrength * 0.42 + vSwellGrad;
+  vec3 N = normalize(vec3(-g.x, 1.0, -g.y));
+  float crest = (w1.z * 0.9 + w2.z * 0.5 + w3.z * 0.9) / 2.3;`,
+      'environment SEA_FRAG early discard before wave textures');
+    code = replaceOnce(code,
+      `    if (camera) this.sky.position.copy(camera.position);
+    this._animate(dt);`,
+      `    if (camera) this.sky.position.copy(camera.position);
+    if (this.sea) this.sea.renderOrder = (!this._marina || !this.reflections || (G.settings?.quality || 'high') === 'low') ? 1 : -1;
+    this._animate(dt);`,
+      'environment sea renderOrder after opaque arena when planar reflections off');
+  }
+  if (rel === 'src/world/levelMaterial.js') {
+    code = replaceOnce(code,
+      ".replace('#include <lights_fragment_maps>', `#include <lights_fragment_maps>${INK_LIGHT_MAPS}`)",
+      ".replace('#include <lights_fragment_maps>', `${THREE.ShaderChunk.lights_fragment_maps.replace('clearcoatRadiance += getIBLRadiance( geometryViewDir, geometryClearcoatNormal, material.clearcoatRoughness );', 'if ( material.clearcoat > 0.0 ) clearcoatRadiance += getIBLRadiance( geometryViewDir, geometryClearcoatNormal, material.clearcoatRoughness );')}${INK_LIGHT_MAPS}`)",
+      'levelMaterial skip clearcoat getIBLRadiance on dry pixels');
+  }
+  if (rel === 'src/world/inkShading.js') {
+    code = replaceOnce(code,
+      `#if defined( USE_ENVMAP ) && defined( RE_IndirectSpecular ) && defined( USE_CLEARCOAT )
+  // stylised wet reflections:`,
+      `#if defined( USE_ENVMAP ) && defined( RE_IndirectSpecular ) && defined( USE_CLEARCOAT )
+  if (gInk > 0.0)
+  // stylised wet reflections:`,
+      'inkShading skip clearcoatRadiance adjustment on dry pixels');
   }
   return code;
 }

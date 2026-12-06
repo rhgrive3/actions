@@ -21,7 +21,7 @@ function allocate(p) {
  if(!atlas || p.rt.texture.colorSpace!==THREE.NoColorSpace || p.rt.samples!==0 ||
     p.rt.texture.wrapS!==THREE.ClampToEdgeWrapping || p.rt.texture.wrapT!==THREE.ClampToEdgeWrapping ||
     !p.mat?.vertexShader?.includes('gl_Position = vec4(aPos, 0.0, 1.0)') || !nativeMipCompatibility(gl))return null;
- const size=Math.min(256,N/4),grid=N/size,levels=1+Math.log2(size),tail=Math.min(5,levels-1);
+ const size=Math.min(128,N/4),grid=N/size,levels=1+Math.log2(size),tail=Math.min(5,levels-1);
  const useState=hasState(r),state=useState?r.state:null;
  const saved=useState?null:gl.getParameter(gl.TEXTURE_BINDING_2D);
  // The atlas is privately owned by PaintSystem. Verify its base level once;
@@ -54,7 +54,7 @@ function allocate(p) {
  if(!complete)return null;
  return {gl,renderer:r,atlas,target:p.rt,material:p.mat,vertexShader:p.mat.vertexShader,fragmentShader:p.mat.fragmentShader,texture,framebuffer,N,size,grid,tail,
    dirtyTiles:new Uint8Array(grid*grid),dirtyCount:0,dirty:false,forceFull:false,
-   plan:{count:0,xy:new Int32Array(32)},partial:0,full:0,basePixels:0,tailPixels:0};
+   plan:{count:0,xy:new Int32Array(96)},partial:0,full:0,basePixels:0,tailPixels:0};
 }
 function reset(s){if(s.dirtyCount){s.dirtyTiles.fill(0);s.dirtyCount=0;}s.dirty=false;}
 function rect(s,x0,y0,x1,y1){
@@ -102,7 +102,7 @@ function track(s,p){
 function region(s){
  if(!s.dirty||s.forceFull||!s.dirtyCount)return null;
  // Bound extra copies. Broad/dense ink retains one full native rebuild.
- if(s.dirtyCount>16||s.dirtyCount*s.size*s.size>s.N*s.N*.35)return null;
+ if(s.dirtyCount>48||s.dirtyCount*s.size*s.size>s.N*s.N*.35)return null;
  const plan=s.plan,tiles=s.dirtyTiles,grid=s.grid,size=s.size;
  plan.count=0;
  for(let idx=0;idx<tiles.length;idx++){
@@ -164,12 +164,19 @@ function usable(p,s){return s&&!s.forceFull&&s.target===p.rt&&s.N===p.rt.width&&
 export function installPaintRegionalMips(C){
  const P=C.prototype;if(Object.hasOwn(P,INSTALLED))return false;
  const init=P._initGPU,clear=P.clear,draw=P._drawQuads,regen=P._regenerateMipmaps,dispose=P.dispose;
- P._initGPU=function(...args){release(this);const v=init.apply(this,args);try{this[KEY]=allocate(this);}catch{this[KEY]=null;}return v;};
+ P._initGPU=function(...args){release(this);this._iwPaintRegionalMipsFailed=false;const v=init.apply(this,args);try{this[KEY]=allocate(this);}catch{this[KEY]=null;}return v;};
  P.clear=function(...args){const s=this[KEY];if(s)s.forceFull=true;try{return clear.apply(this,args);}finally{if(s){reset(s);s.forceFull=false;}}};
  P._drawQuads=function(...args){
-  const s=this[KEY];if(!s||globalThis.document?.hidden||(!this.quads&&!this.dryMesh.visible))return draw.apply(this,args);
-  if(s.target!==this.rt||!this.rt||this.rt.width!==s.N||this.rt.height!==s.N){
-   release(this);
+  let s=this[KEY];if(globalThis.document?.hidden||(!this.quads&&!this.dryMesh.visible))return draw.apply(this,args);
+  const curTex=this.rt?.texture?this.renderer?.properties?.get?.(this.rt.texture)?.__webglTexture:null;
+  if(!s){
+   if(this.rt&&curTex&&!this._iwPaintRegionalMipsFailed&&!this.renderer?.getContext?.()?.isContextLost?.()){
+    try{s=this[KEY]=allocate(this);if(s)s.forceFull=true;else this._iwPaintRegionalMipsFailed=true;}catch{this[KEY]=null;this._iwPaintRegionalMipsFailed=true;}
+   }
+   return draw.apply(this,args);
+  }
+  if(s.target!==this.rt||!this.rt||this.rt.width!==s.N||this.rt.height!==s.N||(curTex&&s.atlas!==curTex)){
+   release(this);this._iwPaintRegionalMipsFailed=false;
    if(this.rt&&!this.renderer?.getContext?.()?.isContextLost?.()){
     try{this[KEY]=allocate(this);if(this[KEY])this[KEY].forceFull=true;}catch{this[KEY]=null;}
    }

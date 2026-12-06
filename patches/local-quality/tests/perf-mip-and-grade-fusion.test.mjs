@@ -231,8 +231,8 @@ test('paint-regional-mips: zero gl.getParameter calls during generate() and cach
   const s = paint._iwPaintRegionalMips;
   assert.ok(s, 'regional mips state should allocate');
   assert.equal(s.renderer, h.renderer, 'renderer must be stored on state');
-  assert.equal(s.grid, 8, '2048px atlas with 256px tiles has 8x8 grid');
-  assert.equal(s.dirtyTiles.length, 64, 'Uint8Array bitset length is 8*8=64');
+  assert.equal(s.grid, 16, '2048px atlas with 128px tiles has 16x16 grid');
+  assert.equal(s.dirtyTiles.length, 256, 'Uint8Array bitset length is 16*16=256');
 
   h.calls.getParameter.length = 0;
   h.calls.bindTexture.length = 0;
@@ -349,7 +349,7 @@ test('paint-regional-mips: multisampled prevRenderTarget (samples: 4) restores _
   assert.equal(lastFbo2.fbo, fallbackFbo, 'must fall back to __webglFramebuffer when __webglMultisampledFramebuffer is absent');
 });
 
-test('paint-regional-mips: disjoint distant tiles stay partial without full-atlas fallback, and >16 tiles fall back', async () => {
+test('paint-regional-mips: disjoint distant tiles stay partial without full-atlas fallback, and >48 tiles fall back', async () => {
   const { installPaintRegionalMips } = await loadModuleWithThree('patches/local-quality/paint-regional-mips.mjs');
   const h = createMockPaintHarness({ N: 2048, withState: true });
   installPaintRegionalMips(h.MockPaintSystem);
@@ -362,46 +362,45 @@ test('paint-regional-mips: disjoint distant tiles stay partial without full-atla
   // Old monolithic AABB would span 8x8=64 tiles and force full gl.generateMipmap!
   // Tile dirty bitset marks only 2 tiles -> partial rebuild of exactly those 2 tiles.
   h.addQuadPixels(paint, 16, 16, 48, 48);
-  h.addQuadPixels(paint, 1900, 1900, 1950, 1950);
+  h.addQuadPixels(paint, 1940, 1940, 1990, 1990);
   paint._mipRequested = true;
   h.calls.copyTexSubImage2D.length = 0;
   paint._drawQuads();
 
   assert.equal(h.calls.fullRegen, 0, '2 disjoint corner tiles must NOT trigger full-atlas fallback');
   assert.equal(s.partial, 1);
-  // Level 0 copies should be exactly (0, 0) and (1792, 1792) of size 256x256
+  // Level 0 copies should be exactly (0, 0) and (1920, 1920) of size 128x128
   const level0Copies = h.calls.copyTexSubImage2D.filter(c => c.level === 0);
   assert.equal(level0Copies.length, 2);
   assert.deepEqual(level0Copies.map(c => [c.x, c.y, c.w, c.h]), [
-    [0, 0, 256, 256],
-    [1792, 1792, 256, 256],
+    [0, 0, 128, 128],
+    [1920, 1920, 128, 128],
   ]);
 
-  // Exactly 16 disjoint tiles across the atlas (25% <= 35%): still partial!
+  // Exactly 48 disjoint tiles across the atlas (18.75% <= 35%): still partial!
   paint.quads = 0;
-  for (let t = 0; t < 16; t++) {
-    const tx = t % 8, ty = Math.floor(t / 8) * 3;
-    const px = tx * 256 + 64, py = ty * 256 + 64;
+  for (let t = 0; t < 48; t++) {
+    const tx = t % 16, ty = Math.floor(t / 16) * 2;
+    const px = tx * 128 + 32, py = ty * 128 + 32;
     h.addQuadPixels(paint, px, py, px + 32, py + 32);
   }
   paint._mipRequested = true;
   h.calls.copyTexSubImage2D.length = 0;
   paint._drawQuads();
-  assert.equal(h.calls.fullRegen, 0, '16 disjoint tiles must stay on partial path');
-  assert.equal(h.calls.copyTexSubImage2D.filter(c => c.level === 0).length, 16);
+  assert.equal(h.calls.fullRegen, 0, '48 disjoint tiles must stay on partial path');
+  assert.equal(h.calls.copyTexSubImage2D.filter(c => c.level === 0).length, 48);
   assert.equal(s.partial, 2);
 
-  // 17 disjoint tiles (> 16): must fall back to full atlas mipmap!
+  // 49 disjoint tiles (> 48): must fall back to full atlas mipmap!
   paint.quads = 0;
-  for (let t = 0; t < 16; t++) {
-    const tx = t % 8, ty = Math.floor(t / 8) * 3;
-    const px = tx * 256 + 64, py = ty * 256 + 64;
+  for (let t = 0; t < 49; t++) {
+    const tx = t % 16, ty = Math.floor(t / 16) * 2;
+    const px = tx * 128 + 32, py = ty * 128 + 32;
     h.addQuadPixels(paint, px, py, px + 32, py + 32);
   }
-  h.addQuadPixels(paint, 64, 1792 + 64, 96, 1792 + 96); // 17th tile: (0, 7)
   paint._mipRequested = true;
   paint._drawQuads();
-  assert.equal(s.full, 1, '17 dirty tiles (>16) must trigger full-atlas fallback');
+  assert.equal(s.full, 1, '49 dirty tiles (>48) must trigger full-atlas fallback');
   assert.equal(s.dirtyCount, 0, 'bitset resets after full fallback');
 });
 
@@ -462,7 +461,7 @@ test('paint-regional-mips: dryMesh per-triangle tracking marks interior tiles an
     verts.push(nx0, ny0, 0, nx1, ny0, 0, nx1, ny1, 0, nx0, ny0, 0, nx1, ny1, 0, nx0, ny1, 0);
   };
   pushQuad(32, 32, 96, 96);
-  pushQuad(1850, 1850, 1950, 1950);
+  pushQuad(1940, 1940, 2000, 2000);
 
   const posAttr = new THREE.BufferAttribute(new Float32Array(verts), 3);
   paint.dryMesh = {
@@ -480,7 +479,7 @@ test('paint-regional-mips: dryMesh per-triangle tracking marks interior tiles an
   assert.equal(s.partial, 1);
   assert.equal(s.full, 0);
   const level0Copies = h.calls.copyTexSubImage2D.filter(c => c.level === 0);
-  assert.deepEqual(level0Copies.map(c => [c.x, c.y]), [[0, 0], [1792, 1792]]);
+  assert.deepEqual(level0Copies.map(c => [c.x, c.y]), [[0, 0], [1920, 1920]]);
 });
 
 test('paint-regional-mips: indexed dryMesh marks exact tiles via geometry.index', async () => {
@@ -1067,4 +1066,95 @@ test('grade-output-fusion: real ScreenFX stays fused across multi-tap/refraction
   syncGradeOutputFusion(owner);
   assert.equal(rt1.texture.type, THREE.HalfFloatType, 'enabling bloom restores HalfFloatType on renderTarget1');
   assert.equal(owner._composerPostTargetSrgb8, false);
+});
+
+test('paint-regional-mips: auto-reallocates after WebGL texture recreation (context restore) instead of staying disabled', async () => {
+  const { installPaintRegionalMips } = await loadModuleWithThree('patches/local-quality/paint-regional-mips.mjs');
+  const h = createMockPaintHarness({ N: 2048, withState: true });
+  installPaintRegionalMips(h.MockPaintSystem);
+
+  const paint = new h.MockPaintSystem();
+  paint._initGPU();
+  const first = paint._iwPaintRegionalMips;
+  assert.ok(first, 'initial regional mips allocated');
+
+  const newTex = { id: 'restored-atlas-tex' };
+  h.renderer.properties.get(paint.rt.texture).__webglTexture = newTex;
+  h.addQuadPixels(paint, 16, 16, 48, 48);
+  paint._mipRequested = true;
+  paint._drawQuads();
+
+  const second = paint._iwPaintRegionalMips;
+  assert.ok(second, 'regional mips must auto-reallocate on new __webglTexture');
+  assert.notEqual(second, first);
+  assert.equal(second.atlas, newTex);
+});
+
+test('BUG-RT1: composer-format-adapter skips rt1.dispose() when _composerPostTargetSrgb8 is active and syncPostTargetSrgb8 restores packed format', async () => {
+  const { setupGradeOutputFusion, syncGradeOutputFusion } = await loadModuleWithThree('patches/local-quality/grade-output-fusion.mjs');
+  let rt1Disposes = 0;
+  const rt1 = {
+    depthBuffer: false,
+    texture: { format: THREE.RGBFormat, type: THREE.UnsignedInt101111Type },
+    dispose() { rt1Disposes++; },
+  };
+  const rt2 = { depthBuffer: true, texture: { format: THREE.RGBAFormat, type: THREE.HalfFloatType } };
+  const fxaaMat = { depthTest: true, depthWrite: true, blending: THREE.NormalBlending };
+  const owner = {
+    mobile: { touch: true },
+    bloom: { enabled: false },
+    gtao: { enabled: false },
+    fxaa: { enabled: true, material: fxaaMat },
+    extraPass: { enabled: false },
+    outputPass: { enabled: true },
+    _composerPackedCapable: true,
+    _composerUsesPackedTarget: true,
+    composer: { renderTarget1: rt1, renderTarget2: rt2 },
+    renderer: { outputColorSpace: THREE.SRGBColorSpace, toneMapping: THREE.NeutralToneMapping, toneMappingExposure: 1 },
+    grade: {
+      enabled: true,
+      material: {
+        uniforms: { tDiffuse: { value: null } },
+        fragmentShader: 'void main(){ vec4 c = vec4(1.0); gl_FragColor = c; }',
+      },
+    },
+  };
+  assert.equal(setupGradeOutputFusion(owner), true);
+  assert.equal(rt1Disposes, 1, 'initial switch from packed to RGBA8 disposes once');
+  assert.equal(rt1.texture.type, THREE.UnsignedByteType);
+  assert.equal(owner._composerPostTargetSrgb8, true);
+  assert.equal(owner._gradeOutputMat.depthTest, false);
+  assert.equal(owner._gradeOutputMat.depthWrite, false);
+  assert.equal(owner._gradeOutputMat.blending, THREE.NoBlending);
+  assert.equal(fxaaMat.depthTest, false);
+  assert.equal(fxaaMat.depthWrite, false);
+  assert.equal(fxaaMat.blending, THREE.NoBlending);
+
+  owner.fxaa.enabled = false;
+  syncGradeOutputFusion(owner);
+  assert.equal(owner._composerPostTargetSrgb8, false);
+  assert.equal(rt1.texture.format, THREE.RGBFormat);
+  assert.equal(rt1.texture.type, THREE.UnsignedInt101111Type);
+});
+
+test('reviewed-hotpaths-20261107: level, physics, environment, levelMaterial, and inkShading compose cleanly', async () => {
+  const { adaptBuildSource } = await import('../../../scripts/inkwave-source-composition.mjs');
+  for (const rel of [
+    'src/world/level.js',
+    'src/game/physics.js',
+    'src/world/environment.js',
+    'src/world/levelMaterial.js',
+    'src/world/inkShading.js',
+    'src/core/renderer.js',
+  ]) {
+    const raw = fs.readFileSync(new URL('../../../inkwave-public/' + rel, import.meta.url), 'utf8');
+    const out = adaptBuildSource(rel, raw);
+    assert.ok(out.length > 0, rel + ' composed');
+    if (rel === 'src/world/level.js') assert.ok(out.includes('if (x0 === x1 && z0 === z1)'));
+    if (rel === 'src/game/physics.js') assert.ok(out.includes('camCands'));
+    if (rel === 'src/world/environment.js') assert.ok(out.includes('this.sea.renderOrder = (!this._marina'));
+    if (rel === 'src/world/levelMaterial.js') assert.ok(out.includes('if ( material.clearcoat > 0.0 ) clearcoatRadiance'));
+    if (rel === 'src/world/inkShading.js') assert.ok(out.includes('if (gInk > 0.0)\n  // stylised wet reflections:'));
+    if (rel === 'src/core/renderer.js') assert.ok(out.includes('if (!this._composerPostTargetSrgb8) updateComposerTargetPrecision'));
+  }
 });

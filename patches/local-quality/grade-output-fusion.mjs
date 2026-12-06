@@ -199,9 +199,10 @@ function syncPostTargetSrgb8(owner, useSrgb8) {
   } else if (owner._composerPostTargetSrgb8) {
     owner._composerPostTargetSrgb8 = false;
     if (rt1.texture.type === THREE.UnsignedByteType) {
+      const packed = !!owner._composerUsesPackedTarget;
       rt1.dispose?.();
-      rt1.texture.format = THREE.RGBAFormat;
-      rt1.texture.type = THREE.HalfFloatType;
+      rt1.texture.format = packed ? THREE.RGBFormat : THREE.RGBAFormat;
+      rt1.texture.type = packed ? THREE.UnsignedInt101111Type : THREE.HalfFloatType;
     }
   }
 }
@@ -321,7 +322,15 @@ export function setupGradeOutputFusion(owner) {
     defines: buildOutputDefines(owner.renderer),
     vertexShader: FUSED_VERTEX_SHADER,
     fragmentShader: fusedFragment,
+    depthTest: false,
+    depthWrite: false,
+    blending: THREE.NoBlending,
   });
+  if (owner.fxaa?.material) {
+    owner.fxaa.material.depthTest = false;
+    owner.fxaa.material.depthWrite = false;
+    owner.fxaa.material.blending = THREE.NoBlending;
+  }
   owner._gradeLinearMat = linearMat;
   owner._gradeOutputMat = fusedMat;
   owner._gradeOutputState = {

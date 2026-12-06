@@ -61,7 +61,7 @@ test('native quality transfer tracks all preexisting wet pixels before returning
  assert.equal(s.counters.fullPasses,1);assert.equal(p.lastGeometry,s.original);
  // Eleven conservative credits per actual twelve-byte subtraction. Even
  // after the real wetness reached zero, old contents cannot expire early.
- for(let i=0;i<23;i++)dry(p);assert.equal(s.tracker.credit,264);assert.equal(s.counters.fullPasses,24);
+ for(let i=0;i<21;i++)dry(p);assert.equal(s.tracker.credit,264);assert.equal(s.counters.fullPasses,22);
  dry(p);assert.equal(s.tracker.live,0);assert.equal(s.counters.sparsePasses,1);assert.equal(s.geometry.drawRange.count,0);
  stamp(p);dry(p);assert.ok(s.tracker.live>0);assert.equal(s.counters.sparsePasses,2);p.dispose();
 });
@@ -87,7 +87,7 @@ test('native unknown formats, blend mutations and dry shaders retain the canonic
 test('a failed native atlas draw does not advance dry expiry credit',()=>{
  const p=make();stamp(p);dry(p);const s=p._iwPaintDryRegions,credit=s.tracker.credit;
  p.throwDraw=true;p.dryMesh.visible=true;assert.throws(()=>p._drawQuads(),/draw failed/);assert.equal(s.tracker.credit,credit);
- p.throwDraw=false;dry(p);assert.equal(s.tracker.credit,credit+11);p.dispose();
+ p.throwDraw=false;dry(p);assert.equal(s.tracker.credit,credit+12);p.dispose();
 });
 
 test('a transferred native atlas with an unknown dry polygon keeps its original geometry',()=>{

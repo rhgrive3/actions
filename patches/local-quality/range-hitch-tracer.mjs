@@ -806,6 +806,7 @@ export function installHitchTracer(game, {
         samples: comp.renderTarget2?.samples ?? 0,
         srgb8: !!game.R?._composerPostTargetSrgb8,
         rt1Type: comp.renderTarget1?.texture?.type ?? null,
+        rt2Type: comp.renderTarget2?.texture?.type ?? null,
         rt1Depth: !!comp.renderTarget1?.depthBuffer,
       } : undefined,
       ...(r?.domElement ? {

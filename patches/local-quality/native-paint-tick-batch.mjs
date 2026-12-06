@@ -30,7 +30,7 @@ function attach(paint, G) {
     const accumulator = paint._paintSimulationAccumulator;
     return !!(clock?.advancing && G.paint === paint && G.mode === 'match' &&
       match && BATCH_MODES.has(match.mode) && match.state === 'playing' && !match.paused &&
-      paint.level?.native && !globalThis.document?.hidden && paint.geo === geometry &&
+      !globalThis.document?.hidden && paint.geo === geometry &&
       paint.aPos === positions && positions.length === MAX_QUADS * 8 &&
       paint._paintUsesFixedClock === true && Number.isFinite(accumulator) &&
       Math.abs(accumulator - (advancing ? STEP : 0)) < 1e-9 &&
@@ -40,8 +40,8 @@ function attach(paint, G) {
       !paint._paintRenderError && !paint._hiddenQuads?.length && !paint._hiddenPaintGrowth?.size &&
       material.vertexShader === vertexShader && material.fragmentShader === fragmentShader && material.uniforms === uniforms &&
       mesh.onBeforeRender === THREE.Object3D.prototype.onBeforeRender &&
-      mesh.onAfterRender === THREE.Object3D.prototype.onAfterRender &&
-      material.onBeforeRender === THREE.Material.prototype.onBeforeRender &&
+      (mesh.onAfterRender === THREE.Object3D.prototype.onAfterRender || mesh.onAfterRender === paint._iwPaintProfileBatch?.afterHook) &&
+      (material.onBeforeRender === THREE.Material.prototype.onBeforeRender || material.onBeforeRender === paint._iwPaintProfileBatch?.beforeHook) &&
       material.onBeforeCompile === THREE.Material.prototype.onBeforeCompile &&
       scene.onBeforeRender === THREE.Scene.prototype.onBeforeRender &&
       scene.onAfterRender === THREE.Scene.prototype.onAfterRender);
@@ -115,7 +115,7 @@ export function installNativePaintTickBatch(PaintSystem, G) {
     this[STATE]?.dispose();
     this[STATE] = null;
     const result = init.apply(this, arguments);
-    if (this.level?.native) this[STATE] = attach(this, G);
+    this[STATE] = attach(this, G);
     return result;
   };
   P.dispose = function () {
