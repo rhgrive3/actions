@@ -53,10 +53,11 @@ export async function applyNativeQuality(game,settings,mobile,deps){
  updateEnvironmentShadowQuality(G.env,q.shadowSize,game.shadowCache);updateFXQuality(G.fx,q.particles,THREE);
  const data=world.level.data;
  game._builtQuality=settings.quality;
- const {quality,caps}=nativeTextureProfile({settingsQuality:settings.quality,tier,touch:!!mobile?.touch,
+ const {quality,caps}=nativeTextureProfile({settingsQuality:settings.quality,tier,touch:!!mobile?.touch,ios:!!mobile?.ios,
   compressed:!!data.manifest?.prebuiltTextures&&nativeCompressedTextureSupport(G.renderer),
-  stageCaps:q=>nativeStageTextureCaps(data.manifest,q,{
+  stageCaps:(q,extra)=>nativeStageTextureCaps(data.manifest,q,{
    mobile:!!mobile?.touch,
+   ios:!!(extra?.ios??mobile?.ios),
    deviceMemoryGB:typeof navigator==='undefined'?null:navigator.deviceMemory,
    maxTextureSize:G.renderer.capabilities.maxTextureSize
   })});

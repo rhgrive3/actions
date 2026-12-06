@@ -338,6 +338,35 @@ export function setupGradeOutputFusion(owner) {
     toneMapping: owner.renderer.toneMapping,
   };
   owner._syncGradeOutputFusion = syncGradeOutputFusionMethod;
+  if (owner.composer && typeof owner.composer === 'object') {
+    owner.composer._onNativeCreated = () => {
+      if (owner._composerWantPostTargetSrgb8) owner._syncGradeOutputFusion?.();
+    };
+  }
+  if (owner.renderPass && typeof owner.renderPass.render === 'function' && !owner.renderPass._iwOrigRender) {
+    const origRender = owner.renderPass.render;
+    owner.renderPass._iwOrigRender = origRender;
+    owner.renderPass.render = function (renderer, writeBuffer, readBuffer, deltaTime, maskActive) {
+      const result = origRender.call(this, renderer, writeBuffer, readBuffer, deltaTime, maskActive);
+      if (
+        !this.renderToScreen
+        && !owner.gtao?.enabled
+        && readBuffer?.depthBuffer
+        && !(readBuffer.samples > 0)
+        && renderer?.getRenderTarget?.() === readBuffer
+        && !!renderer.properties?.get?.(readBuffer)?.__webglFramebuffer
+      ) {
+        const gl = renderer.getContext?.();
+        if (gl?.invalidateFramebuffer && !gl.isContextLost?.()) {
+          gl.invalidateFramebuffer(
+            gl.FRAMEBUFFER,
+            [readBuffer.stencilBuffer ? gl.DEPTH_STENCIL_ATTACHMENT : gl.DEPTH_ATTACHMENT],
+          );
+        }
+      }
+      return result;
+    };
+  }
   syncGradeOutputFusion(owner);
   return true;
 }
@@ -409,6 +438,7 @@ export function syncGradeOutputFusion(owner) {
     }
   }
   const srgb8PostTarget = !!(owner.mobile?.touch && !owner.bloom?.enabled && !owner.gtao?.enabled && owner.fxaa?.enabled && ((fuseGrade && !extraEnabled) || fuseGradeIntoExtra));
+  owner._composerWantPostTargetSrgb8 = srgb8PostTarget;
   syncPostTargetSrgb8(owner, srgb8PostTarget);
   return fuseGrade || fuseExtra;
 }
@@ -430,6 +460,14 @@ export function disposeGradeOutputFusion(owner, { gradeDisposed = false } = {}) 
       owner.grade._fsQuad.material = null;
     }
   }
+  if (owner.composer && typeof owner.composer === 'object') {
+    owner.composer._onNativeCreated = null;
+  }
+  if (owner.renderPass?._iwOrigRender) {
+    owner.renderPass.render = owner.renderPass._iwOrigRender;
+    delete owner.renderPass._iwOrigRender;
+  }
+  owner._composerWantPostTargetSrgb8 = false;
   owner._gradeLinearMat = null;
   owner._gradeOutputMat = null;
   owner._gradeOutputState = null;

@@ -13,7 +13,7 @@ export function adaptResourceSource(rel, code, replace) {
     patch('    comp.addPass(new OutputPass());',
       '    this.outputPass = new OutputPass();\n    comp.addPass(this.outputPass);\n    setupGradeOutputFusion(this);', 'grade-output fusion setup');
     patch('      if (this.bloom) { this.bloom.strength = bl[0]; this.bloom.radius = bl[1]; this.bloom.threshold = bl[2]; }\n    }',
-      '      if (this.bloom) { this.bloom.strength = bl[0]; this.bloom.radius = bl[1]; this.bloom.threshold = bl[2]; }\n    }\n    this._syncGradeOutputFusion?.();', 'grade-output fusion per-frame sync');
+      '      if (this.bloom) { this.bloom.strength = bl[0]; this.bloom.radius = bl[1]; this.bloom.threshold = bl[2]; }\n    }\n    this._syncGradeOutputFusion?.();\n    G.env?.prepareReflection?.(this.renderer, this.scene, this.camera);', 'grade-output fusion per-frame sync');
   }
   if (rel === 'src/game/character.js') {
     code = "import { installPortraitCharacterReuse } from '../../patches/local-quality/portrait-work.mjs';\n" + code;

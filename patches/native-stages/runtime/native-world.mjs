@@ -147,10 +147,12 @@ export async function buildNativeWorld(game,map,current){
    delete data.manifest.prebuiltMaterialAlpha;delete data.manifest.prebuiltOpacityChannels;
   }
   const {quality,caps:textureCaps}=nativeTextureProfile({settingsQuality:game.settings.quality,tier:gpuTier,touch:!!game.mobile?.touch,
+    ios:!!game.mobile?.ios,
     compressed:!!data.manifest.prebuiltTextures&&nativeCompressedTextureSupport(G.renderer),
-    stageCaps:q=>nativeStageTextureCaps(data.manifest,q,{
+    stageCaps:(q,extra)=>nativeStageTextureCaps(data.manifest,q,{
       mobile:!!game.mobile?.touch,
-      deviceMemoryGB:typeof navigator==='undefined'?null:navigator.deviceMemory,
+      ios:!!(extra?.ios??game.mobile?.ios),
+      deviceMemoryGB:globalThis.navigator?.deviceMemory,
       maxTextureSize:G.renderer.capabilities.maxTextureSize
     })});
   const textureLimit=textureCaps.maxDimension;
@@ -159,7 +161,17 @@ export async function buildNativeWorld(game,map,current){
   // Constrained devices retain serial construction to avoid competing peaks.
   if(globalThis.navigator&&!game.mobile?.touch&&!(globalThis.navigator.deviceMemory>0&&globalThis.navigator.deviceMemory<=4))
    pendingNavigation=NavGraph.createNative(level,physics,{signal,current}).then(nav=>({nav}),error=>{const failed=!signal.aborted&&current()&&error.name!=='AbortError';controller.abort(error);return {error,failed};});
-  const textures=await loadNativeTextures(map.id,data,G.renderer,quality,signal,textureCaps);pendingTextures=textures;display=nativeDisplay.create?await nativeDisplay.create(data,textures,quality,{signal,current}):nativeDisplay(data,textures,quality);pendingTextures=null;
+  G.post?.composer?.releaseInactiveTargets?.();
+  game.R?.releasePausedFrame?.();
+  game.showcase?.retireHiddenStudio?.(0);
+  const textures=await loadNativeTextures(map.id,data,G.renderer,quality,signal,textureCaps);
+  pendingTextures=textures;
+  try{
+   display=nativeDisplay.create?await nativeDisplay.create(data,textures,quality,{signal,current}):nativeDisplay(data,textures,quality);
+   pendingTextures=null;
+  }finally{
+   safely(()=>textures._releaseWorkers?.(),'texture workers');
+  }
   if(!current())throw new DOMException('Aborted','AbortError');
   const paintAtlasSize=Math.min(G.renderer.capabilities.maxTextureSize,(game.mobile?.touch||gpuTier>0||['low','medium'].includes(game.settings.quality))?2048:4096);
   // Use the same contour sampling budget as ordinary stages. The packer may
@@ -183,7 +195,7 @@ export async function buildNativeWorld(game,map,current){
   if(signal.aborted||!current())throw new DOMException('Aborted','AbortError');
   let shaderWarmMilliseconds=performance.now()-warmStart;
   level.nativePaint=paint;
-  inkGeometry=nativeInkGeometry.create?await nativeInkGeometry.create(level,paint,{signal,current}):nativeInkGeometry(level,paint);inkMat=nativeInkMaterial(paint,game.murals,game.texlib);
+  inkGeometry=nativeInkGeometry.create?await nativeInkGeometry.create(level,paint,{signal,current}):nativeInkGeometry(level,paint);inkMat=nativeInkMaterial(paint,null,game.texlib);
   inkMesh=NativeInkMesh.create?await NativeInkMesh.create(inkGeometry,inkMat,16,{willBindPaint:true},{signal,current}):new NativeInkMesh(inkGeometry,inkMat,16,{willBindPaint:true});
   inkMesh.bindPaint(paint,{knownEmpty:true});
   if(signal.aborted||!current())throw new DOMException('Aborted','AbortError');

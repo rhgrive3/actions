@@ -82,7 +82,27 @@ export function installPausedFrameRetention(Renderer) {
         this._pauseSnapshot = snapshot;
       }
       // GPU->GPU framebuffer copy, performed before the browser composites/clears it.
-      r.copyFramebufferToTexture(snapshot);
+      // In WebGL2, copyFramebufferToTexture reads from READ_FRAMEBUFFER; bind null
+      // explicitly when a stale non-null READ_FRAMEBUFFER is active, then restore it.
+      const hasReadFbo = !!(gl && gl.READ_FRAMEBUFFER != null && gl.READ_FRAMEBUFFER_BINDING != null &&
+        typeof gl.getParameter === 'function' && typeof gl.bindFramebuffer === 'function' && !gl.isContextLost?.());
+      let prevRead = null, switchedRead = false;
+      if (hasReadFbo) {
+        prevRead = gl.getParameter(gl.READ_FRAMEBUFFER_BINDING);
+        if (prevRead !== null) {
+          r.state?.bindFramebuffer?.(gl.READ_FRAMEBUFFER, null);
+          gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
+          switchedRead = true;
+        }
+      }
+      try {
+        r.copyFramebufferToTexture(snapshot);
+      } finally {
+        if (switchedRead && !gl.isContextLost?.()) {
+          r.state?.bindFramebuffer?.(gl.READ_FRAMEBUFFER, prevRead);
+          gl.bindFramebuffer(gl.READ_FRAMEBUFFER, prevRead);
+        }
+      }
       return true;
     } catch {
       this.releasePausedFrame();

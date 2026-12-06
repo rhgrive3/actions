@@ -24,8 +24,12 @@ export function adaptShowcaseAlpha(rel, code, replaceOnce) {
     'const TAU = Math.PI * 2;',
     selectShowcaseAlphaTarget.toString() + '\n\nconst TAU = Math.PI * 2;',
     'showcase result alpha-safe target helper');
-  return replaceOnce(code,
+  code = replaceOnce(code,
     '    const b = comp && comp.writeBuffer;\n    if (b && b.isWebGLRenderTarget && b.depthBuffer && b.texture.type !== THREE.UnsignedByteType && Math.abs(b.width - w) <= 1 && Math.abs(b.height - h) <= 1) {',
     '    const b = selectShowcaseAlphaTarget(THREE, comp, w, h);\n    if (b) {',
     'showcase result RGBA-only target');
+  return replaceOnce(code,
+    '    if (setA <= 0 && !ov) return;',
+    '    if (setA <= 0 && !ov) { if (this.mode === null && this._out <= 0) this.retireHiddenStudio?.(0); return; }',
+    'showcase hidden render VRAM retirement');
 }
