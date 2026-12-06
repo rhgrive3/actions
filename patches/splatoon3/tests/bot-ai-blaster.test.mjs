@@ -653,3 +653,71 @@ test('Blaster AI resets stale state on death/respawn (netLife / !alive), prevent
   assert.equal(nanActor.intent.fire, false);
   assert.ok(Number.isFinite(nanMove.x) && Number.isFinite(nanMove.z), 'move stays finite under NaN inputs');
 });
+
+
+test('Phase 4C Layer 3: highGroundDrop guard, shape-driven tile yaw, wall-clearance deflection, and S-BLAST grounded-long primary', () => {
+  const G = {
+    match: { mode: 'turf', time: 80 },
+    level: { bounds: { minX: -30, maxX: 30, minZ: -30, maxZ: 30 } },
+  };
+  const move = makeMove(0, 1);
+
+  // 1. Flat ground with currentWantPitch = -0.12 (highGroundDrop = false) still returns optimal airburst pitch
+  const longActor = makeBlasterActor({
+    weapon: { id: 's3-blaster-long', kind: 'blaster', range: 17.0, catalogRecord: { family: 'blaster', sourceRow: 'Blaster_Long_00' } },
+  });
+  const longBrain = { _turfPaintLatch: true, _turfPaintValidated: true, aimPitch: -0.12, sweep: 0, t: 2.0 };
+  const flatAim = applyBlasterTurfPaint(longBrain, G, longActor, 1 / 60, move, true, 0, 0.85, {
+    pitchReady: true,
+    wantPaintNow: true,
+    currentWantPitch: -0.12,
+    highGroundDrop: false,
+    shapeSpan: 0.8,
+    shapeLeftYaw: -0.35,
+    shapeRightYaw: 0.45,
+    shapeCenterYaw: 0.05,
+  });
+  assert.ok(flatAim && Number.isFinite(flatAim.wantPitch) && flatAim.wantPitch >= 0, 'long blaster lifts to horizontal airburst pitch on flat ground');
+
+  // 2. highGroundDrop === true strictly yields (returns null) so Track A G-2 downward fallback is never overwritten
+  const dropAim = applyBlasterTurfPaint(longBrain, G, longActor, 1 / 60, move, true, 0, 0.85, {
+    pitchReady: true,
+    wantPaintNow: true,
+    currentWantPitch: -0.25,
+    highGroundDrop: true,
+  });
+  assert.equal(dropAim, null, 'yields to Layer 1 highGroundDrop without overriding downward pitch');
+
+  // 3. Wall-clearance deflection steers away from close boundary wall (< 85% of burstDistM)
+  longActor.pos = { x: 27.0, y: 0, z: 0 };
+  const wallAim = applyBlasterTurfPaint(longBrain, G, longActor, 1 / 60, move, true, Math.PI / 2, 0.85, {
+    pitchReady: true,
+    wantPaintNow: true,
+    highGroundDrop: false,
+  });
+  assert.ok(wallAim && Math.abs(wallAim.wantYaw - Math.PI / 2) > 0.35, 'deflects aim away from close arena wall toward open floor');
+
+  // 4. S-BLAST92 stays grounded in open long-lane painting, jumps on close wide unpainted cluster
+  const sblastActor = makeBlasterActor({
+    weapon: { id: 's3-blaster-precision', kind: 'blaster', range: 16.5, catalogRecord: { family: 'blaster', sourceRow: 'Blaster_Precision_00' } },
+  });
+  const sblastBrain = { _turfPaintLatch: true, _turfPaintValidated: true, aimPitch: -0.05, sweep: 0, t: 3.0, _nearWater: () => false, _pathRemaining: () => 14.0 };
+  const longLaneAim = applyBlasterTurfPaint(sblastBrain, G, sblastActor, 1 / 60, move, true, 0, 0.85, {
+    pitchReady: true,
+    wantPaintNow: true,
+    highGroundDrop: false,
+    cache: { effOwn: 0.60, effEnemy: 0.0, nearUnpainted: false, farUnpaintedDist: 14.0, farNeed: 0.7 },
+  });
+  assert.equal(sblastActor.intent.jump, false, 'S-BLAST92 uses grounded long mode for open lane painting');
+  assert.ok(longLaneAim && longLaneAim.wantPitch >= 0, 'S-BLAST92 grounded long mode uses horizontal pitch');
+
+  sblastActor.intent.jump = false;
+  const closeWideAim = applyBlasterTurfPaint(sblastBrain, G, sblastActor, 1 / 60, move, true, 0, 0.85, {
+    pitchReady: true,
+    wantPaintNow: true,
+    highGroundDrop: false,
+    cache: { effOwn: 0.25, effEnemy: 0.0, nearUnpainted: true, farUnpaintedDist: 5.0, farNeed: 0.2 },
+  });
+  assert.equal(sblastActor.intent.jump, true, 'S-BLAST92 switches to jump short wide-blast on close wide unpainted area');
+  assert.ok(closeWideAim && closeWideAim.wantPitch > -0.04, 'S-BLAST92 jump short mode maintains near-horizontal airburst pitch');
+});

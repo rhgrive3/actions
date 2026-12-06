@@ -410,8 +410,9 @@ test('P2-7: paint-regional-mips detects target/N mismatch even when forceFull is
   };
   p2.rt = { width: 512, height: 512, texture: {} };
   assert.equal(p2._drawQuads(), 'drawn');
-  assert.equal(texDel2, 1);
-  assert.equal(fbDel2, 1);
+  // Context is already lost: release() clears state without issuing GL delete calls on a lost context.
+  assert.equal(texDel2, 0);
+  assert.equal(fbDel2, 0);
   assert.equal(p2._iwPaintRegionalMips, undefined);
 });
 

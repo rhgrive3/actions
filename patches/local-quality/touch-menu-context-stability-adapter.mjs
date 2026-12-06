@@ -15,10 +15,18 @@ export function adaptTouchMenuContextStability(rel, code, replaceOnce) {
   if (rel === 'src/ui/menus.js') {
     code = replaceOnce(
       code,
+      '    const wipe = battlePauseMenu ? false : (opts.wipe ?? WIPES.has(`${prev}>${name}`));',
+      "    const touchResultsWipe = (prev === 'results' || name === 'results') &&\n" +
+      "      (((typeof document !== 'undefined' && document.documentElement?.classList?.contains?.('iw-touch')) || this.el?.classList?.contains?.('is-touch')));\n" +
+      '    const wipe = (battlePauseMenu || touchResultsWipe) ? false : (opts.wipe ?? WIPES.has(`${prev}>${name}`));',
+      'touch-menu-stability: suppress full-viewport Canvas2D wipe on touch results transitions'
+    );
+    code = replaceOnce(
+      code,
       '      if (prev && name && prev !== name && LIGHT.has(prev) && LIGHT.has(name) && opts.light !== false && !this.wipe.busy && !prefersReducedMotion() && !battlePauseMenu) {\n' +
       "        this._runWipe(null, 'light', opts.back ? -1 : 1);\n" +
       '      }',
-      "      const touchMenu = document.documentElement.classList.contains('iw-touch');\n" +
+      "      const touchMenu = !!(typeof document !== 'undefined' && document.documentElement?.classList?.contains?.('iw-touch'));\n" +
       '      if (prev && name && prev !== name && LIGHT.has(prev) && LIGHT.has(name) && opts.light !== false && !this.wipe.busy && !prefersReducedMotion() && !battlePauseMenu && !touchMenu) {\n' +
       "        this._runWipe(null, 'light', opts.back ? -1 : 1);\n" +
       '      }',
@@ -178,9 +186,44 @@ export function adaptTouchMenuContextStability(rel, code, replaceOnce) {
     );
     code = replaceOnce(
       code,
-      "    this.terrain.name = 'Terrain';",
-      "    this.terrain.name = 'Terrain';\n    this.terrain.renderOrder = 0.25;",
-      'perf: set Terrain renderOrder = 0.25 for Early-Z rejection'
+      '    this.terrain = new THREE.Mesh(mergeGeometries(terrainParts), terrainMat);\n' +
+      "    this.terrain.name = 'Terrain';\n" +
+      '    this.terrain.frustumCulled = false;\n' +
+      '    this.root.add(this.terrain);',
+      '    {\n' +
+      '      const qBuckets = [[], [], [], []];\n' +
+      '      for (let i = 0; i < terrainParts.length; i++) {\n' +
+      '        const g = terrainParts[i];\n' +
+      '        g.computeBoundingBox();\n' +
+      '        const bb = g.boundingBox;\n' +
+      '        const cx = bb ? (bb.min.x + bb.max.x) * 0.5 : 0;\n' +
+      '        const cz = bb ? (bb.min.z + bb.max.z) * 0.5 : 0;\n' +
+      '        qBuckets[(cx >= 0 ? 1 : 0) | (cz >= 0 ? 2 : 0)].push(g);\n' +
+      '      }\n' +
+      '      const qMeshes = [];\n' +
+      '      for (let q = 0; q < 4; q++) {\n' +
+      '        if (!qBuckets[q].length) continue;\n' +
+      '        const qGeo = mergeGeometries(qBuckets[q]);\n' +
+      '        qGeo.computeBoundingSphere();\n' +
+      '        if (qGeo.boundingSphere) qGeo.boundingSphere.radius += Math.max(1e-4, qGeo.boundingSphere.radius * 1e-6);\n' +
+      '        const qMesh = new THREE.Mesh(qGeo, terrainMat);\n' +
+      "        qMesh.name = qMeshes.length ? ('Terrain:q' + q) : 'Terrain';\n" +
+      '        qMesh.renderOrder = 0.25;\n' +
+      '        qMesh.frustumCulled = true;\n' +
+      '        qMeshes.push(qMesh);\n' +
+      '      }\n' +
+      '      if (qMeshes.length) {\n' +
+      '        this.terrain = qMeshes[0];\n' +
+      '        for (let i = 1; i < qMeshes.length; i++) this.terrain.add(qMeshes[i]);\n' +
+      '      } else {\n' +
+      '        this.terrain = new THREE.Mesh(mergeGeometries(terrainParts), terrainMat);\n' +
+      "        this.terrain.name = 'Terrain';\n" +
+      '        this.terrain.renderOrder = 0.25;\n' +
+      '        this.terrain.frustumCulled = true;\n' +
+      '      }\n' +
+      '    }\n' +
+      '    this.root.add(this.terrain);',
+      'perf: partition Terrain into 4 frustum-culled directional quadrants with renderOrder = 0.25'
     );
     code = replaceOnce(
       code,
@@ -199,6 +242,107 @@ export function adaptTouchMenuContextStability(rel, code, replaceOnce) {
       '    this.trees = treeInst;',
       '    this.trees = treeInst;\n    this.trees.renderOrder = 0.25;',
       'perf: set Trees renderOrder = 0.25 for Early-Z rejection'
+    );
+  }
+
+  if (rel === 'src/world/stages/map3-art.js') {
+    code = replaceOnce(
+      code,
+      '    for (const [key, parts] of this.buckets) {\n' +
+      '      const geometry = mergeGeometries(parts, false); parts.forEach(g => g.dispose());\n' +
+      '      geometry.computeBoundingBox();\n' +
+      '      const mesh = new THREE.Mesh(geometry, materials[key]); mesh.name = `map3:${this.stage.id}:${key}`;\n' +
+      '      mesh.geometry.computeBoundingSphere(); mesh.frustumCulled = true;\n' +
+      "      mesh.castShadow = castShadow && key !== 'glass' && key !== 'glow'; mesh.receiveShadow = key !== 'glow'; group.add(mesh);\n" +
+      '    }',
+      '    for (const [key, parts] of this.buckets) {\n' +
+      "      const split4 = key === 'metal' || key === 'foliage';\n" +
+      "      const split2 = key === 'stone' || key === 'wood';\n" +
+      '      const groups = (split4 || split2) && parts.length > 1 ? (() => {\n' +
+      '        const buckets = new Map();\n' +
+      '        for (let i = 0; i < parts.length; i++) {\n' +
+      '          const p = parts[i];\n' +
+      '          p.computeBoundingBox();\n' +
+      '          const bb = p.boundingBox;\n' +
+      '          const cx = bb ? (bb.min.x + bb.max.x) * 0.5 : 0;\n' +
+      '          const cz = bb ? (bb.min.z + bb.max.z) * 0.5 : 0;\n' +
+      "          const tag = split4 ? ('q' + ((cx >= 0 ? 1 : 0) | (cz >= 0 ? 2 : 0))) : (cz >= 0 ? 's' : 'n');\n" +
+      '          let arr = buckets.get(tag);\n' +
+      '          if (!arr) { arr = []; buckets.set(tag, arr); }\n' +
+      '          arr.push(p);\n' +
+      '        }\n' +
+      '        return [...buckets.entries()];\n' +
+      "      })() : [['', parts]];\n" +
+      '      for (const [tag, subParts] of groups) {\n' +
+      '        const geometry = mergeGeometries(subParts, false); subParts.forEach(g => g.dispose());\n' +
+      '        geometry.computeBoundingBox();\n' +
+      '        const mesh = new THREE.Mesh(geometry, materials[key]); mesh.name = tag ? `map3:${this.stage.id}:${key}:${tag}` : `map3:${this.stage.id}:${key}`;\n' +
+      '        mesh.geometry.computeBoundingSphere();\n' +
+      '        if (mesh.geometry.boundingSphere) mesh.geometry.boundingSphere.radius += Math.max(1e-4, mesh.geometry.boundingSphere.radius * 1e-6);\n' +
+      '        mesh.frustumCulled = true;\n' +
+      "        mesh.castShadow = castShadow && key !== 'glass' && key !== 'glow'; mesh.receiveShadow = key !== 'glow'; group.add(mesh);\n" +
+      '      }\n' +
+      '    }',
+      'perf: spatially partition heavy map3-art buckets for behind-camera frustum culling'
+    );
+  }
+
+  if (rel === 'src/core/shadowcache.js') {
+    code = replaceOnce(
+      code,
+      '      try { orig.call(sm, lights, scene, camera); this._hasDynInMap = true; }\n' +
+      '      finally { r.clear = clear; for (const s of this.static) s.o.castShadow = true; }',
+      '      const swapped = [];\n' +
+      '      const actors = G.actors;\n' +
+      '      if (actors && actors.length) {\n' +
+      '        for (let ai = 0; ai < actors.length; ai++) {\n' +
+      '          const c = actors[ai]?.character;\n' +
+      '          if (!c || !c.kid?.visible || !c.lod || c.lod.tier >= 2) continue;\n' +
+      '          const farSet = c.lodSets?.[2];\n' +
+      '          if (!farSet?.list?.length) continue;\n' +
+      '          const curSet = c.lodSets[c.lod.tier];\n' +
+      '          if (!curSet?.list?.length) continue;\n' +
+      '          let anyCast = false;\n' +
+      '          for (let mi = 0; mi < curSet.list.length; mi++) {\n' +
+      '            const m = curSet.list[mi];\n' +
+      '            if (m.visible && m.castShadow) { anyCast = true; break; }\n' +
+      '          }\n' +
+      '          if (!anyCast) continue;\n' +
+      '          for (let mi = 0; mi < curSet.list.length; mi++) {\n' +
+      '            const m = curSet.list[mi];\n' +
+      '            if (m.visible) { swapped.push(m, true); m.visible = false; }\n' +
+      '          }\n' +
+      '          for (let mi = 0; mi < farSet.list.length; mi++) {\n' +
+      '            const m = farSet.list[mi];\n' +
+      '            if (!m.visible && m.castShadow) { swapped.push(m, false); m.visible = true; }\n' +
+      '          }\n' +
+      '        }\n' +
+      '      }\n' +
+      '      try { orig.call(sm, lights, scene, camera); this._hasDynInMap = true; }\n' +
+      '      finally {\n' +
+      '        for (let si = 0; si < swapped.length; si += 2) swapped[si].visible = swapped[si + 1];\n' +
+      '        r.clear = clear; for (const s of this.static) s.o.castShadow = true;\n' +
+      '      }',
+      'perf: use far-tier character silhouette in 2048 arena shadow pass'
+    );
+  }
+
+  if (rel === 'src/world/levelMaterial.js') {
+    code = replaceOnce(
+      code,
+      '  mat.alphaToCoverage = true;',
+      '  mat.alphaToCoverage = false;',
+      'perf: default levelMaterial alphaToCoverage off until MSAA render target is active'
+    );
+    code = replaceOnce(
+      code,
+      '    const rt = renderer.getRenderTarget();\n' +
+      '    uniforms.uSeeA2C.value = rt && rt.samples > 0 ? 1 : 0;',
+      '    const rt = renderer.getRenderTarget();\n' +
+      '    const msaa = !!(rt && rt.samples > 0);\n' +
+      '    mat.alphaToCoverage = msaa;\n' +
+      '    uniforms.uSeeA2C.value = msaa ? 1 : 0;',
+      'perf: enable alphaToCoverage on levelMaterial only when render target is multisampled'
     );
   }
 
@@ -268,13 +412,37 @@ export function adaptTouchMenuContextStability(rel, code, replaceOnce) {
       '  }';
 
     const newRecovery =
+      '  _clearContextRestoreWatch() {\n' +
+      '    if (this._contextRestoreFallbackTimer != null) {\n' +
+      '      clearTimeout(this._contextRestoreFallbackTimer);\n' +
+      '      this._contextRestoreFallbackTimer = null;\n' +
+      '    }\n' +
+      "    if (typeof document !== 'undefined' && this._onContextRestoreVisibility) {\n" +
+      "      document.removeEventListener?.('visibilitychange', this._onContextRestoreVisibility);\n" +
+      '      this._onContextRestoreVisibility = null;\n' +
+      '    }\n' +
+      '  }\n' +
+      '\n' +
+      '  _armContextRestoreFallback() {\n' +
+      '    if (!this._contextLost || this._contextLostInMatch) return;\n' +
+      "    if (typeof document !== 'undefined' && document.hidden) return;\n" +
+      '    if (this._contextRestoreFallbackTimer != null) clearTimeout(this._contextRestoreFallbackTimer);\n' +
+      "    if (typeof setTimeout === 'function') {\n" +
+      '      this._contextRestoreFallbackTimer = setTimeout(() => {\n' +
+      '        this._contextRestoreFallbackTimer = null;\n' +
+      "        if (typeof document !== 'undefined' && document.hidden) return;\n" +
+      '        if (this._contextLost && !this._contextLostInMatch) this._showContextRecovery();\n' +
+      '      }, 4000);\n' +
+      '    }\n' +
+      '  }\n' +
+      '\n' +
       '  _onContextLost(event) {\n' +
       '    event?.preventDefault?.(); // allow restoration notification on supporting browsers\n' +
       '    if (this._contextLost) return;\n' +
       '    this._contextLost = true;\n' +
       "    const startingMatch = G.net?.state === 'starting' ||\n" +
       '      !!(G.game?._matchFlow && (!G.match || G.match.attract) && G.game.menus?.current == null);\n' +
-      '    const inLiveMatch = !!(G.match && !G.match.attract) || startingMatch;\n' +
+      "    const inLiveMatch = !!(G.match && !G.match.attract && G.match.state !== 'results') || startingMatch;\n" +
       '    this._contextLostInMatch = inLiveMatch;\n' +
       '    if (inLiveMatch) {\n' +
       '      // The CPU turf grid may remain valid but the game-owned GPU atlas no\n' +
@@ -288,20 +456,31 @@ export function adaptTouchMenuContextStability(rel, code, replaceOnce) {
       '    }\n' +
       '    // Outside a live match (menu, loadout, locker, settings, or attract),\n' +
       '    // allow browser context restoration instead of forcing a reload modal.\n' +
-      '    if (this._contextRestoreFallbackTimer != null) clearTimeout(this._contextRestoreFallbackTimer);\n' +
-      "    if (typeof setTimeout === 'function') {\n" +
-      '      this._contextRestoreFallbackTimer = setTimeout(() => {\n' +
-      '        this._contextRestoreFallbackTimer = null;\n' +
-      '        if (this._contextLost && !this._contextLostInMatch) this._showContextRecovery();\n' +
-      '      }, 4000);\n' +
+      '    this._clearContextRestoreWatch();\n' +
+      "    if (typeof document !== 'undefined') {\n" +
+      '      this._onContextRestoreVisibility = () => {\n' +
+      '        if (!this._contextLost || this._contextLostInMatch) {\n' +
+      '          this._clearContextRestoreWatch();\n' +
+      '          return;\n' +
+      '        }\n' +
+      '        if (document.hidden) {\n' +
+      '          if (this._contextRestoreFallbackTimer != null) {\n' +
+      '            clearTimeout(this._contextRestoreFallbackTimer);\n' +
+      '            this._contextRestoreFallbackTimer = null;\n' +
+      '          }\n' +
+      '        } else {\n' +
+      '          this._armContextRestoreFallback();\n' +
+      '        }\n' +
+      '      };\n' +
+      "      document.addEventListener?.('visibilitychange', this._onContextRestoreVisibility);\n" +
+      '    }\n' +
+      "    if (typeof document === 'undefined' || !document.hidden) {\n" +
+      '      this._armContextRestoreFallback();\n' +
       '    }\n' +
       '  }\n' +
       '\n' +
       '  _onContextRestored() {\n' +
-      '    if (this._contextRestoreFallbackTimer != null) {\n' +
-      '      clearTimeout(this._contextRestoreFallbackTimer);\n' +
-      '      this._contextRestoreFallbackTimer = null;\n' +
-      '    }\n' +
+      '    this._clearContextRestoreWatch();\n' +
       '    if (this._contextLostInMatch) {\n' +
       '      // Deliberately do not call _buildComposer() and resume: the ink render\n' +
       "      // target's *contents* are gone. A clean reload rebuilds CPU and GPU from\n" +
@@ -339,7 +518,9 @@ export function adaptTouchMenuContextStability(rel, code, replaceOnce) {
       '        if (lob.scene && lobbyEnv) lob.scene.environment = lobbyEnv;\n' +
       '      }\n' +
       "    } catch (error) { console.warn('[inkwave] lobby env rebake on context restore', error); }\n" +
-      '    try { if (G.match?.attract) G.paint?.clear?.(); } catch {}\n' +
+      '    try { G.paint?._resetPaintRenderError?.(); } catch {}\n' +
+      '    try { if (G.paint && (!G.match || G.match.attract)) G.paint.clear?.(); } catch {}\n' +
+      "    try { if (G.game?.showcase?.mode === 'results' && G.game.showcase.key?.shadow) G.game.showcase.key.shadow.needsUpdate = true; } catch {}\n" +
       '  }';
 
     code = replaceOnce(
@@ -347,6 +528,67 @@ export function adaptTouchMenuContextStability(rel, code, replaceOnce) {
       oldRecovery,
       newRecovery,
       'touch-menu-stability: allow non-battle WebGL context restoration'
+    );
+    code = replaceOnce(
+      code,
+      '  _showContextRecovery() {\n' +
+      "    if (this._contextRecoveryOverlay || typeof document === 'undefined') return;",
+      '  _showContextRecovery() {\n' +
+      '    this._clearContextRestoreWatch?.();\n' +
+      "    if (this._contextRecoveryOverlay || typeof document === 'undefined') return;",
+      'touch-menu-stability: clear context restore watch when showing recovery modal'
+    );
+  }
+
+  if (rel === 'src/game/match.js') {
+    code = replaceOnce(
+      code,
+      "    if (!this.attract && !this.bossMode && (this.mode == null || this.mode === 'turf' || this.ranked) && (this.state === 'finish' || this.state === 'judge')) return;",
+      "    if (!this.attract && !this.bossMode && (this.mode == null || this.mode === 'turf' || this.ranked) && (this.state === 'finish' || this.state === 'judge')) return;\n" +
+      "    if (!this.attract && this.state === 'results') return;",
+      'results-stability: stop background match actor and boss updates during results'
+    );
+  }
+
+  if (rel === 'src/main.js') {
+    code = replaceOnce(
+      code,
+      '    if (!worldHidden && (!halfRateShadow || (this._frameN & 1))) sm.needsUpdate = true;',
+      '    if (!worldHidden && (!halfRateShadow || (this._frameN & 1))) sm.needsUpdate = true;\n' +
+      "    if (m?.state === 'results') sm.needsUpdate = false;",
+      'results-stability: stop background world shadow map updates during results'
+    );
+    code = replaceOnce(
+      code,
+      "      if (state === 'finish') {",
+      "      if (state === 'finish' || state === 'judge') {\n" +
+      '        if (this.input?.mobile?.editing) this.input.mobile._closeEditor?.(false);\n' +
+      "        if (this.menus?.current === 'pause' || this.menus?._stack?.[0] === 'pause') {\n" +
+      '          if (this.menus._modal) this.menus._closeModal?.(true);\n' +
+      '          this.menus.show(null);\n' +
+      '          G.audio?.duck?.(1, 0.01);\n' +
+      '        }\n' +
+      '      }\n' +
+      "      if (state === 'finish') {",
+      'results-stability: close pause menu, modal, and touch editor on finish/judge transition'
+    );
+    code = replaceOnce(
+      code,
+      '  resume() {\n' +
+      '    if (!this.match) return;',
+      '  resume() {\n' +
+      "    if (this.match && (this.match.state === 'finish' || this.match.state === 'judge' || this.match.state === 'results')) return;\n" +
+      '    if (!this.match) return;',
+      'results-stability: prevent resume() from re-enabling controls after match termination'
+    );
+  }
+
+  if (rel === 'src/net/netmatch.js') {
+    code = replaceOnce(
+      code,
+      '    if (!m || this.isHost || m.result || !validResultPacket(d)) return;',
+      "    if (!m || this.isHost || m.result || m.state === 'results' || !validResultPacket(d)) return;",
+      'results-stability: ignore duplicate/late host result packets once match is in results'
     );
   }
 

@@ -685,3 +685,73 @@ test('writeAimOut wraps across +/-PI seam and NaN inputs never poison movement o
   assert.equal(nanAim, null, 'non-finite aim angles return null safely');
   assert.ok(Number.isFinite(move.x) && Number.isFinite(move.z), 'move stays finite under NaN ctx');
 });
+
+// Phase 4C Layer 3 Charger tests
+test('Phase 4C Layer 3: true 1.00 full-charge cliff breakthrough, 0.02-0.03 instant tap, and 5-ray corridor aimOut', () => {
+  assert.ok(CHARGER_PAINT_TUNING.standard.tapCharge <= 0.04, 'standard tapCharge eliminates 8F waste');
+  assert.ok(CHARGER_PAINT_TUNING.long.tapCharge <= 0.04, 'long tapCharge eliminates 8F waste');
+  assert.ok(CHARGER_PAINT_TUNING.keeper.tapCharge <= 0.03, 'keeper tapCharge uses instant 1F tap');
+  assert.ok(CHARGER_PAINT_TUNING.standardScope.fullChargeTarget >= 0.999, 'normalscope breaks 0.98 cliff to true 1.00');
+  assert.ok(CHARGER_PAINT_TUNING.long.fullChargeTarget >= 0.999, 'long breaks 0.98 cliff to true 1.00');
+
+  // Lightweight 5-ray scan selects the unpainted flank corridor and returns aimOut with pitch=0.0
+  let statsCalls = 0;
+  const G = {
+    time: 10,
+    level: { bounds: { minX: -30, maxX: 30, minZ: -30, maxZ: 30 } },
+    paint: {
+      grid: {},
+      regionStats(x, y, z, r, team, out) {
+        statsCalls++;
+        // Positive X (right flank, yaw > 0) is completely unpainted; negative X is already painted
+        out.own = x > 1.5 ? 0.0 : 0.95;
+        out.enemy = 0;
+        out.empty = 1 - out.own;
+        out.n = 1;
+        return out;
+      },
+    },
+    match: { mode: 'turf', time: 80 },
+  };
+  const brain = { t: 10, _turfPaintLatch: true, _turfPaintValidated: true, paintPause: 0, sweep: 0 };
+  const actor = {
+    id: 41,
+    team: 0,
+    groundTeam: 1,
+    pos: { x: 0, y: 0, z: 0 },
+    aimYaw: 0,
+    weapon: { sourceMainActor: 'WeaponChargerNormalScope', id: 's3-charger-normalscope', chargeTime: 1.0 },
+    weaponRunner: { charging: false, charge: 0, cooldown: 0 },
+    intent: { fire: false, squid: false },
+  };
+  const aimOut = applyChargerTurfPaint(brain, G, actor, 1 / 60, makeMove(), true, 0, 0.85, {
+    pitchReady: true,
+    wantPaintNow: true,
+    cache: { effOwn: 0.3, effEnemy: 0, flankBias: 0 },
+  });
+  assert.ok(aimOut && Number.isFinite(aimOut.wantYaw), 'returns corridor aimOut on real paint grid');
+  assert.equal(aimOut.wantPitch, 0, 'enforces flat 0.0 rad horizontal pitch');
+  assert.ok(aimOut.wantYaw > 0.1, `selects unpainted positive-X corridor, got wantYaw=${aimOut.wantYaw}`);
+  assert.ok(statsCalls <= 5, `strictly respects O(1) <= 5 regionStats budget, got ${statsCalls}`);
+  assert.ok(brain._chargerActiveTargetCharge >= 0.999, 'upgrades to true 1.00 full charge on long unpainted corridor');
+
+  // R-PEN off-ink recovery bridge: at 30% ink off own ink on real arena, fires 1 instant 0.02 tap puddle
+  const pencil = {
+    id: 42,
+    team: 0,
+    groundTeam: 0,
+    pos: { x: 0, y: 0, z: 0 },
+    aimYaw: 0,
+    weapon: { sourceMainActor: 'WeaponChargerPencil', id: 's3-charger-pencil', chargeTime: 1.2 },
+    weaponRunner: { charging: false, charge: 0, cooldown: 0, catalogState: { rounds: 0, pending: false } },
+    intent: { fire: false, squid: false },
+    _prevIntent: { fire: false },
+  };
+  const pBrain = { t: 10, _turfPaintLatch: true, _turfPaintValidated: true, paintPause: 0, sweep: 0 };
+  applyChargerTurfPaint(pBrain, G, pencil, 1 / 60, makeMove(), true, 0, 0.30, {
+    pitchReady: true,
+    wantPaintNow: true,
+  });
+  assert.equal(pencil.intent.fire, true, 'R-PEN fires 1 instant tap to create own ink off-ink below 48%');
+  assert.equal(pBrain._chargerActiveTargetCharge, 0.02, 'R-PEN off-ink bridge uses 0.02 tap instead of 37.5% full charge');
+});

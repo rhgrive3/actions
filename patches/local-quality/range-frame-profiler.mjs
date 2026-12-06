@@ -52,11 +52,13 @@ export function buildCompactProfilerReport(raw, shooterAB = null) {
     paintSamples:raw.gpuPaintSamples, p95:raw.gpuP95Ms,
     max:raw.gpuMaxMs, latest:raw.latestGPUCommandsMs,
     latestPaint:raw.latestGPUPaintMs,
+    ...(raw.gpuPasses ? { passes: raw.gpuPasses } : {}),
   } : raw?.trace ? {
     scene:raw.trace.gpu, paint:raw.trace.gpuPaint,
     samples:raw.trace.gpuSamples, paintSamples:raw.trace.gpuPaintSamples,
     p95:raw.trace.gpuP95Ms, max:raw.trace.gpuMaxMs,
     latest:raw.trace.latestGPUCommandsMs, latestPaint:raw.trace.latestGPUPaintMs,
+    ...(raw.trace.gpuPasses ? { passes: raw.trace.gpuPasses } : {}),
   } : undefined;
   const frameStats = raw?.capturedFrames != null ? {
     captured:raw.capturedFrames, hitches:raw.hitchCount,

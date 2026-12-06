@@ -14,6 +14,18 @@ export function deferPrimaryWeaponIcon(grid, replaceOnce) {
   };
 }
 
+function deferLobbyWeaponIcon(block, replaceOnce) {
+  const prefix = "          h('span', { class: 'iw-wcard__icon', html: ";
+  const rows = block.split('\n').filter(line => line.startsWith(prefix) && line.endsWith(" }),"));
+  if (rows.length !== 1) throw new Error('INKWAVE quality patch conflict (lobby weapon icon owner): expected one');
+  const row = rows[0], expr = row.slice(prefix.length, -4);
+  if (!/^[A-Za-z_$][\w$.]*\(/.test(expr)) throw new Error('INKWAVE quality patch conflict (lobby weapon icon expression)');
+  return {
+    block: replaceOnce(block, row, prefix + "deferArt ? '' : " + expr + " }),", 'defer offscreen weapon SVG in lobby drawer'),
+    hydration: expr,
+  };
+}
+
 // Static decorative menu backdrops, built from original generated artwork.
 // The actual game arena, result podium, pause screen and network room must keep
 // their existing simulation/render lifecycle. Do not change combat or loadout data.
@@ -103,6 +115,11 @@ export function adaptStaticMenuArt(rel, code, replaceOnce) {
     return code;
   }
   if (rel === 'src/ui/menus.js') {
+    // Allow custom modals (e.g. lobby weapon drawer) to release observers on close.
+    code = replaceOnce(code,
+      "    setTimeout(() => m.remove(), 240);\n    if (!silent) this._sfx('ui_back');",
+      "    setTimeout(() => m.remove(), 240);\n    m._onClose?.();\n    if (!silent) this._sfx('ui_back');",
+      'modal close invokes optional cleanup hook');
     // Online create/join remains a native DOM interaction, but no invisible
     // LobbySet is constructed behind the artwork. The locker keeps its
     // pedestal: locker-stage.mjs draws the art into the canvas beneath it.
@@ -110,6 +127,28 @@ export function adaptStaticMenuArt(rel, code, replaceOnce) {
       '        if (sc && sc.showHub) safeCall(() => sc.showHub(this._style(), (G.teamColors && G.teamColors[0]) || this._accent()[0], this._loadout().weapon, G.teamColors?.[1]));',
       '        if (sc) safeCall(() => sc.hide?.());',
       'online hub keeps network flow, drops invisible LobbySet construction');
+    // Cancel superseded background crossfades in _scr_mode so rapid focus moves do not pile up blurred <img> layers.
+    code = replaceOnce(code,
+      "    const bg = h('div', { class: 'iw-ss__bg' });\n    const setBg = (id) => {\n      const m = MODES.find((x) => x.id === id);\n      const im = h('img', { class: 'iw-ss__bgimg', alt: '', draggable: 'false' });\n      im.addEventListener('error', () => im.remove(), { once: true });\n      im.src = m.img.replace('.webp', '-sm.webp');\n      const olds = [...bg.children];\n      bg.appendChild(im);\n      requestAnimationFrame(() => requestAnimationFrame(() => im.classList.add('is-on')));\n      setTimeout(() => olds.forEach((o) => o.remove()), 900);\n    };",
+      "    const bg = h('div', { class: 'iw-ss__bg' });\n    let bgToken = 0, bgTimer = null;\n    const setBg = (id) => {\n      const m = MODES.find((x) => x.id === id);\n      if (!m) return;\n      const token = ++bgToken;\n      if (bgTimer != null) { clearTimeout(bgTimer); bgTimer = null; }\n      const existing = [...bg.children];\n      let keep = null;\n      for (let i = existing.length - 1; i >= 0; i--) {\n        if (existing[i].classList?.contains('is-on')) { keep = existing[i]; break; }\n      }\n      for (const node of existing) if (node !== keep) node.remove();\n      const olds = keep ? [keep] : [];\n      const im = h('img', { class: 'iw-ss__bgimg', alt: '', draggable: 'false' });\n      im.addEventListener('error', () => im.remove(), { once: true });\n      im.src = m.img.replace('.webp', '-sm.webp');\n      bg.appendChild(im);\n      requestAnimationFrame(() => {\n        if (token !== bgToken) { im.remove(); return; }\n        requestAnimationFrame(() => {\n          if (token !== bgToken) { im.remove(); return; }\n          im.classList.add('is-on');\n        });\n      });\n      bgTimer = setTimeout(() => {\n        bgTimer = null;\n        if (token !== bgToken) return;\n        olds.forEach((o) => o.remove());\n      }, 900);\n    };",
+      'mode screen cancels superseded background transitions');
+    code = replaceOnce(code,
+      "      onFocus: (f) => { if (f && f._mode && f._mode !== el.dataset.mode) { el.dataset.mode = f._mode; setBg(f._mode); } },\n      onNav: (dir) => this._graphNav(graph, dir),\n    };",
+      "      onFocus: (f) => { if (f && f._mode && f._mode !== el.dataset.mode) { el.dataset.mode = f._mode; setBg(f._mode); } },\n      onNav: (dir) => this._graphNav(graph, dir),\n      destroy: () => { bgToken++; if (bgTimer != null) { clearTimeout(bgTimer); bgTimer = null; } },\n    };",
+      'mode screen clears pending background timer on destroy');
+    // Cancel superseded background crossfades and stage art reveal tweens in _scr_setup.
+    code = replaceOnce(code,
+      "    const bg = h('div', { class: 'iw-ss__bg' });\n    const setBg = () => {\n      const im = h('img', { class: 'iw-ss__bgimg', alt: '', draggable: 'false' });\n      im.addEventListener('error', () => im.remove(), { once: true });\n      im.src = stageArt(st.mapId, timeOf(st.mapId), true);\n      const olds = [...bg.children];\n      bg.appendChild(im);\n      requestAnimationFrame(() => requestAnimationFrame(() => im.classList.add('is-on')));\n      setTimeout(() => olds.forEach((o) => o.remove()), 900);\n    };",
+      "    const bg = h('div', { class: 'iw-ss__bg' });\n    let bgToken = 0, bgTimer = null;\n    const setBg = () => {\n      const token = ++bgToken;\n      if (bgTimer != null) { clearTimeout(bgTimer); bgTimer = null; }\n      const existing = [...bg.children];\n      let keep = null;\n      for (let i = existing.length - 1; i >= 0; i--) {\n        if (existing[i].classList?.contains('is-on')) { keep = existing[i]; break; }\n      }\n      for (const node of existing) if (node !== keep) node.remove();\n      const olds = keep ? [keep] : [];\n      const im = h('img', { class: 'iw-ss__bgimg', alt: '', draggable: 'false' });\n      im.addEventListener('error', () => im.remove(), { once: true });\n      im.src = stageArt(st.mapId, timeOf(st.mapId), true);\n      bg.appendChild(im);\n      requestAnimationFrame(() => {\n        if (token !== bgToken) { im.remove(); return; }\n        requestAnimationFrame(() => {\n          if (token !== bgToken) { im.remove(); return; }\n          im.classList.add('is-on');\n        });\n      });\n      bgTimer = setTimeout(() => {\n        bgTimer = null;\n        if (token !== bgToken) return;\n        olds.forEach((o) => o.remove());\n      }, 900);\n    };",
+      'setup screen cancels superseded background transitions');
+    code = replaceOnce(code,
+      "    let artSeed = 3;\n    const showArt = (kind, fromEl) => {\n      const L = makeLayer(st.mapId, timeOf(st.mapId));\n      const finish = () => {\n        L.style.clipPath = '';\n        for (let n = L.previousSibling; n;) { const p = n.previousSibling; n.remove(); n = p; }\n      };\n      if (!art.firstChild || reduced || kind === 'instant') {\n        L.classList.add(art.firstChild ? 'is-fade' : 'is-first');\n        art.appendChild(L);\n        if (art.childElementCount > 1) setTimeout(finish, 320); else finish();\n        return;\n      }\n      const W = art.clientWidth || 1, H = art.clientHeight || 1;\n      const time = timeOf(st.mapId);\n      const ink = h('div', { class: `iw-ss__ink is-${kind} is-${time}` });\n      const ink2 = kind === 'stage' ? h('div', { class: 'iw-ss__ink is-stage is-b' }) : null;\n      const seed = (artSeed += 1);\n      ink.style.clipPath = L.style.clipPath = 'inset(0 0 0 100%)';\n      if (ink2) ink2.style.clipPath = ink.style.clipPath;\n      art.append(...[ink2, ink, L].filter(Boolean));\n      restartAnim(frame, kind === 'stage' ? 'is-hit' : 'is-flip');\n      whenReady(L._img, () => {",
+      "    let artSeed = 3, artToken = 0, artTimer = null;\n    const showArt = (kind, fromEl) => {\n      const token = ++artToken;\n      tweens.length = 0;\n      if (artTimer != null) { clearTimeout(artTimer); artTimer = null; }\n      const existing = [...art.children];\n      let keep = null;\n      for (let i = existing.length - 1; i >= 0; i--) {\n        const node = existing[i];\n        if (node.classList?.contains('iw-ss__layer') && !node.style?.clipPath) { keep = node; break; }\n      }\n      if (!keep) keep = existing.find((node) => node.classList?.contains('iw-ss__layer')) || null;\n      for (const node of existing) if (node !== keep) node.remove();\n      if (keep && keep.style) keep.style.clipPath = '';\n      const L = makeLayer(st.mapId, timeOf(st.mapId));\n      const finish = () => {\n        if (token !== artToken) return;\n        L.style.clipPath = '';\n        for (let n = L.previousSibling; n;) { const p = n.previousSibling; n.remove(); n = p; }\n      };\n      if (!art.firstChild || reduced || kind === 'instant') {\n        L.classList.add(art.firstChild ? 'is-fade' : 'is-first');\n        art.appendChild(L);\n        if (art.childElementCount > 1) artTimer = setTimeout(() => { artTimer = null; finish(); }, 320); else finish();\n        return;\n      }\n      const W = art.clientWidth || 1, H = art.clientHeight || 1;\n      const time = timeOf(st.mapId);\n      const ink = h('div', { class: `iw-ss__ink is-${kind} is-${time}` });\n      const ink2 = kind === 'stage' ? h('div', { class: 'iw-ss__ink is-stage is-b' }) : null;\n      const seed = (artSeed += 1);\n      ink.style.clipPath = L.style.clipPath = 'inset(0 0 0 100%)';\n      if (ink2) ink2.style.clipPath = ink.style.clipPath;\n      art.append(...[ink2, ink, L].filter(Boolean));\n      restartAnim(frame, kind === 'stage' ? 'is-hit' : 'is-flip');\n      whenReady(L._img, () => {\n        if (token !== artToken) return;",
+      'setup screen cancels superseded stage art tweens and intermediate layers');
+    code = replaceOnce(code,
+      "      destroy: () => { tweens.length = 0; },",
+      "      destroy: () => { artToken++; bgToken++; if (artTimer != null) { clearTimeout(artTimer); artTimer = null; } if (bgTimer != null) { clearTimeout(bgTimer); bgTimer = null; } tweens.length = 0; },",
+      'setup screen cancels pending art and background work on destroy');
     // Large weapon catalogues scroll with touch, a pad or a mouse. Build all
     // real buttons synchronously (selection,
     // keyboard navigation and order unchanged), but hydrate offscreen art only
@@ -156,6 +195,61 @@ export function adaptStaticMenuArt(rel, code, replaceOnce) {
       "          for (const s of statEls) s.bar.style.setProperty('--v', (s.target / 100).toFixed(3));\n        }));\n      },\n      tick: (dt) => {",
       "          for (const s of statEls) s.bar.style.setProperty('--v', (s.target / 100).toFixed(3));\n        }));\n      },\n      destroy: () => weaponArtObserver?.disconnect(),\n      tick: (dt) => {",
       'disconnect old catalogue observer');
+
+    // Apply the same deferred SVG hydration to the online lobby's openLoadout drawer,
+    // scoped to the drawer's scrolling grid and disconnected on modal close or screen destroy.
+    const lobbyStart = code.indexOf('    const openLoadout = () => {');
+    const lobbyEnd = code.indexOf("    this._bind(wChip, { id: 'weapon', accept: () => openLoadout() });", lobbyStart);
+    if (lobbyStart < 0 || lobbyEnd <= lobbyStart)
+      throw new Error('INKWAVE quality patch conflict (lobby openLoadout scope)');
+    let lobbyBlock = code.slice(lobbyStart, lobbyEnd);
+    lobbyBlock = replaceOnce(lobbyBlock,
+      "    const openLoadout = () => {\n      if (S.launching || this._modal) return;",
+      "    let lobbyLoadoutObserver = null;\n    const disconnectLobbyLoadoutObserver = () => { lobbyLoadoutObserver?.disconnect(); lobbyLoadoutObserver = null; };\n    const openLoadout = () => {\n      if (S.launching || this._modal) return;\n      disconnectLobbyLoadoutObserver();",
+      'lobby loadout observer lifecycle');
+    lobbyBlock = replaceOnce(lobbyBlock,
+      "      const cards = order.map((id, i) => {\n        const w = Ws[id];",
+      "      const lazyLobbyArt = order.length > 20 && typeof IntersectionObserver !== 'undefined';\n      const cards = order.map((id, i) => {\n        const w = Ws[id];\n        const deferArt = lazyLobbyArt && i >= 20 && id !== equipped;",
+      'lobby drawer lazy weapon art eligibility');
+    lobbyBlock = replaceOnce(lobbyBlock,
+      "          h('span', { class: 'iw-wcard__blob', html: splatSVG({ seed: 40 + i * 3, cls: 'iw-fa', r: 58, arms: 8, drops: 0 }) }),",
+      "          h('span', { class: 'iw-wcard__blob', html: deferArt ? '' : id === equipped ? splatSVG({ seed: 40 + i * 3, cls: 'iw-fa', r: 58, arms: 8, drops: 0 }) : '' }),",
+      'lobby drawer defers equip decoration until needed');
+    const lobbyIcon = deferLobbyWeaponIcon(lobbyBlock, replaceOnce);
+    lobbyBlock = lobbyIcon.block;
+    lobbyBlock = replaceOnce(lobbyBlock,
+      "        c.dataset.cur = 'own'; c._wid = id;",
+      "        c.dataset.cur = 'own'; c._wid = id; c._weaponArtIndex = i; c._artDeferred = deferArt;\n        if (deferArt) c.dataset.artDeferred = '1';",
+      'lobby drawer deferred card metadata');
+    lobbyBlock = replaceOnce(lobbyBlock,
+      "            cards.forEach((x) => x.classList.toggle('is-equipped', x === c));",
+      "            cards.forEach((x) => x.classList.toggle('is-equipped', x === c));\n            materializeLobbyArt(c);",
+      'lobby drawer hydrates equipped card before pick animation');
+    lobbyBlock = replaceOnce(lobbyBlock,
+      "      const detail = h('div', { class: 'iw-ldr__detail' }",
+      "      const materializeLobbyArt = (card) => {\n        if (!card) return;\n        const id = card._wid, i = card._weaponArtIndex, w = Ws[id];\n        const blob = card.querySelector?.('.iw-wcard__blob');\n        if (blob && card.classList.contains('is-equipped') && !blob.firstChild) blob.innerHTML = splatSVG({ seed: 40 + i * 3, cls: 'iw-fa', r: 58, arms: 8, drops: 0 });\n        if (!card._artDeferred) return;\n        const iconEl = card.querySelector?.('.iw-wcard__icon');\n        if (iconEl) iconEl.innerHTML = " + lobbyIcon.hydration + ";\n        card._artDeferred = false; delete card.dataset.artDeferred;\n      };\n      const detail = h('div', { class: 'iw-ldr__detail' }",
+      'lobby drawer card hydration helper');
+    lobbyBlock = replaceOnce(lobbyBlock,
+      "            h('button', { class: 'iw-touch-close', type: 'button', 'aria-label': 'Close', onclick: () => this._closeModal() }, h('i', { html: GLYPHS.close }))),\n          h('div', { class: 'iw-ldr__grid', style: { '--cols': order.length > 8 ? 5 : 4 } }, cards),",
+      "            h('button', { class: 'iw-touch-close', type: 'button', 'aria-label': 'Close', onclick: () => { disconnectLobbyLoadoutObserver(); this._closeModal(); } }, h('i', { html: GLYPHS.close }))),\n          gridEl,",
+      'lobby drawer close button and grid container reference');
+    lobbyBlock = replaceOnce(lobbyBlock,
+      "      const drawer = h('div', { class: 'iw-ldr' },",
+      "      const gridEl = h('div', { class: 'iw-ldr__grid', style: { '--cols': order.length > 8 ? 5 : 4 } }, cards);\n      const drawer = h('div', { class: 'iw-ldr' },",
+      'lobby drawer scrolling grid container');
+    lobbyBlock = replaceOnce(lobbyBlock,
+      "      drawer.addEventListener('pointerdown', (e) => { if (e.target === drawer) this._closeModal(); });\n      drawer._show = show;\n      el.appendChild(drawer);\n      this._modalPrev = wChip;\n      this._modal = drawer;\n      show(equipped);\n      this._setFocus(cards[order.indexOf(equipped)] || cards[0], { snap: true });",
+      "      drawer.addEventListener('pointerdown', (e) => { if (e.target === drawer) { disconnectLobbyLoadoutObserver(); this._closeModal(); } });\n      drawer._show = show;\n      drawer._materialize = materializeLobbyArt;\n      drawer._onClose = disconnectLobbyLoadoutObserver;\n      el.appendChild(drawer);\n      if (lazyLobbyArt) {\n        const obs = lobbyLoadoutObserver = new IntersectionObserver((entries) => {\n          for (const entry of entries) {\n            if (!entry.isIntersecting) continue;\n            materializeLobbyArt(entry.target);\n            obs.unobserve(entry.target);\n          }\n        }, { root: gridEl, rootMargin: '240px 0px' });\n        for (const card of cards) if (card._artDeferred) obs.observe(card);\n      }\n      this._modalPrev = wChip;\n      this._modal = drawer;\n      show(equipped);\n      const initialCard = cards[order.indexOf(equipped)] || cards[0];\n      materializeLobbyArt(initialCard);\n      this._setFocus(initialCard, { snap: true });",
+      'lobby drawer attaches IntersectionObserver and close cleanup');
+    code = code.slice(0, lobbyStart) + lobbyBlock + code.slice(lobbyEnd);
+    code = replaceOnce(code,
+      "        if (this._modal && this._modal.classList.contains('iw-ldr') && f._wid) this._modal._show(f._wid);",
+      "        if (this._modal && this._modal.classList.contains('iw-ldr') && f._wid) { this._modal._materialize?.(f); this._modal._show(f._wid); }",
+      'lobby drawer hydrates focused card');
+    code = replaceOnce(code,
+      "        this.cursorEl.classList.remove('is-nodrip');",
+      "        disconnectLobbyLoadoutObserver();\n        this.cursorEl.classList.remove('is-nodrip');",
+      'lobby destroy disconnects loadout observer');
     return code;
   }
   if (rel !== 'styles/ui.css') return code;

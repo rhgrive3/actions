@@ -337,3 +337,64 @@ test('ranked objective fire releases charge weapons at their full-charge point',
   shooter.brain.update(1 / 60);
   assert.equal(shooter.actor.intent.fire, true, 'hold-to-fire weapons keep the held objective fire');
 });
+
+test('Phase 4 Layer 4 (Role 8): ranked zones resets refill on death (RK-3) and protects pitch/patrol with G.paint (RK-1/RK-2)', () => {
+  // 1. RK-3: death clears stale refill/retreat mode immediately
+  const { actor, brain } = setup('zones', 'paint', [0.4, 0, 8.2], {
+    pos: [0.4, 0, 8.2],
+    weapon: { weight: 'middle', kind: 'shooter', range: 12 },
+  });
+  actor.alive = false;
+  brain.mode = 'refill';
+  brain.refillUntil = 0.9;
+  brain.retreatT = 2.0;
+  brain.update(1 / 60);
+  assert.equal(brain.mode, 'paint', 'death must clear refill mode so respawn timer is never counted as refill');
+  assert.equal(brain.refillUntil, 0);
+  assert.equal(brain.retreatT, 0);
+
+  // 2. RK-1 & RK-2: with G.paint present, standing near zone goal.pos keeps level paint pitch (not -1.10) & patrols
+  const paintActor = {
+    team: 0, slot: 0, nid: 1, alive: true, grounded: true, remote: false,
+    superJumpState: false, form: 'kid', groundTeam: 1, ink: 100, yaw: 0,
+    pos: new Vec3(0.4, 0, 8.2), vel: new Vec3(), aimPoint: new Vec3(),
+    weapon: { weight: 'middle', kind: 'shooter', range: 12 },
+    weaponRunner: { charging: false, cooldown: 0 },
+    intent: { move: new Vec3(), fire: false, sub: false, jump: false, squid: false, special: false, throw: false },
+  };
+  let capturedPitch = NaN;
+  let capturedMove = null;
+  class ZoneBrain {
+    constructor(a) { this.a = a; this.mode = 'paint'; this.t = 1.0; this.path = null; this.pi = 0; this.repath = 0; this.jumpCd = 0; this.sweep = 0; }
+    update() { this._tail(1 / 60, new Vec3(), 0, -0.1, 6, false); }
+    _steer() { return new Vec3(); }
+    _pathTo() { return false; }
+    _wet() { return false; }
+    _tail(dt, move, yaw, pitch) { capturedPitch = pitch; capturedMove = move; }
+  }
+  const zoneG = {
+    match: {
+      mode: 'zones', playing: () => true,
+      ranked: {
+        mode: 'zones',
+        frame: { actors: [{ id: '1', team: 0, slot: 0, pos: [0.4, 0, 8.2], alive: true, grounded: true, remote: false }], inputs: {} },
+        rule: { botGoal: () => ({ pos: [0, 0, 8], action: 'paint' }) },
+      },
+    },
+    paint: {
+      regionStats(x, _y, z, _r, _t, out) {
+        const o = out || {};
+        const unpainted = x > 1 && z > 9;
+        o.own = unpainted ? 0.05 : 0.95; o.enemy = 0; o.empty = unpainted ? 0.95 : 0.05; o.n = 16;
+        return o;
+      },
+    },
+  };
+  installRankedBots({ G: zoneG, BotBrain: ZoneBrain, PLAYER: { jumpVel: 8.4, gravity: 25 } });
+  const zb = new ZoneBrain(paintActor);
+  zb.update(1 / 60);
+  assert.ok(Number.isFinite(capturedPitch) && capturedPitch > -0.35, `zones paint pitch must not look straight down into floor (got ${capturedPitch})`);
+  assert.equal(zb._turfPaintPitchReady, true);
+  assert.equal(zb._turfPaintNeedPaint, true);
+  assert.ok(capturedMove && Math.hypot(capturedMove.x, capturedMove.z) > 0.5, 'zone patrol must produce active move toward unpainted quadrant');
+});

@@ -13,7 +13,7 @@ export function adaptResourceSource(rel, code, replace) {
     patch('    comp.addPass(new OutputPass());',
       '    this.outputPass = new OutputPass();\n    comp.addPass(this.outputPass);\n    setupGradeOutputFusion(this);', 'grade-output fusion setup');
     patch('      if (this.bloom) { this.bloom.strength = bl[0]; this.bloom.radius = bl[1]; this.bloom.threshold = bl[2]; }\n    }',
-      '      if (this.bloom) { this.bloom.strength = bl[0]; this.bloom.radius = bl[1]; this.bloom.threshold = bl[2]; }\n    }\n    this._syncGradeOutputFusion?.();', 'grade-output fusion per-frame sync');
+      '      if (this.bloom) { this.bloom.strength = bl[0]; this.bloom.radius = bl[1]; this.bloom.threshold = bl[2]; }\n    }\n    this._syncGradeOutputFusion?.();\n    G.env?.prepareReflection?.(this.renderer, this.scene, this.camera);', 'grade-output fusion per-frame sync');
   }
   if (rel === 'src/game/character.js') {
     code = "import { installPortraitCharacterReuse } from '../../patches/local-quality/portrait-work.mjs';\n" + code;
@@ -26,6 +26,45 @@ export function adaptResourceSource(rel, code, replace) {
   }
   if (rel === 'src/game/showcase.js') {
     code = "import { cachePortrait, releasePortrait, installPortraitBudget } from '../../patches/local-quality/resource-budget.mjs';\nimport { installPortraitWork } from '../../patches/local-quality/portrait-work.mjs';\n" + code;
+    patch(
+      "    this.events = { cannon: 0, bombs: 0 };\n    this._aimLights(this._tgt.set(0.55, 1.25, 0), 2.6, this.won ? 'win' : 'lose');\n    this.ui.next = 0;",
+      "    this.events = { cannon: 0, bombs: 0 };\n    this._aimLights(this._tgt.set(0.55, 1.25, 0), 2.6, this.won ? 'win' : 'lose');\n    this.ui.next = 0;\n" +
+      "    if (typeof this.r?.compileAsync === 'function') {\n" +
+      "      const hiddenRoots = [];\n" +
+      "      for (const c of this.chars) { if (c?.root && !c.root.visible) { hiddenRoots.push(c.root); c.root.visible = true; } }\n" +
+      "      const savedMeshes = [];\n" +
+      "      for (const mesh of [this.confetti?.paper, this.confetti?.foil, this.sparks?.mesh]) {\n" +
+      "        if (!mesh) continue;\n" +
+      "        savedMeshes.push([mesh, mesh.visible, mesh.count]);\n" +
+      "        mesh.visible = true;\n" +
+      "        if (mesh.count === 0) mesh.count = 1;\n" +
+      "      }\n" +
+      "      try {\n" +
+      "        const p = this.r.compileAsync(this.scene, this.camera);\n" +
+      "        p?.catch?.(() => {});\n" +
+      "      } finally {\n" +
+      "        for (const root of hiddenRoots) root.visible = false;\n" +
+      "        for (const [mesh, visible, count] of savedMeshes) { mesh.visible = visible; mesh.count = count; }\n" +
+      "      }\n" +
+      "    }",
+      'async shader warm-up on results entry',
+    );
+    patch(
+      "    let q = this._pq.find((x) => x.key === key);\n    if (q) q.cbs.push(cb); else this._pq.push((q = { key, req: { ...req, style: { ...(req.style || {}) } }, cbs: [cb] }));\n    // handle: cancel() drops this request (a job nobody waits for any more is skipped, never rendered)\n    return { cancel: () => { const i = q.cbs.indexOf(cb); if (i >= 0) q.cbs.splice(i, 1); } };",
+      "    const active = this._portraitJob?.key === key ? this._portraitJob.cbs : this._portraitInFlight?.get(key);\n" +
+      "    let cbs;\n" +
+      "    if (active) {\n" +
+      "      cbs = active;\n" +
+      "      cbs.push(cb);\n" +
+      "    } else {\n" +
+      "      let q = this._pq.find((x) => x.key === key);\n" +
+      "      if (q) q.cbs.push(cb); else this._pq.push((q = { key, req: { ...req, style: { ...(req.style || {}) } }, cbs: [cb] }));\n" +
+      "      cbs = q.cbs;\n" +
+      "    }\n" +
+      "    // handle: cancel() drops this request (a job nobody waits for any more is skipped, never rendered)\n" +
+      "    return { cancel: () => { const i = cbs.indexOf(cb); if (i >= 0) cbs.splice(i, 1); } };",
+      'deduplicate active and in-flight portrait requests',
+    );
     patch('    const t0 = performance.now();\n    let read = null;', '    const t0 = performance.now();\n    const cacheEpoch = this._portraitCacheEpoch || 0;\n    let read = null;', 'portrait request epoch');
     patch('      if (cv) { this._pcache.set(job.key, cv); if (this._pcache.size > 96) this._pcache.delete(this._pcache.keys().next().value); }',
       '', 'portrait pixel cap');
@@ -38,6 +77,12 @@ export function adaptResourceSource(rel, code, replace) {
       "      const c = (this._warmChar = new this.CharacterClass({ color: this.color.clone(), weapon: 'shooter', style: this._profileStyle(), name: 'portrait', isLocal: false }));", 'seed native portrait pool');
     patch('        if (this._warmChar) { this.scene.remove(this._warmChar.root); this._warmChar.dispose?.(); this._warmChar = null; }',
       '        if (this._warmChar) { this.scene.remove(this._warmChar.root); this._portraitCharacter = this._warmChar; this._warmChar = null; this._portraitCharacter.preparePortraitReuse?.(); }', 'retain warmed portrait character');
+    code += "\nShowcase.prototype._createPortraitCharacter = function _createPortraitCharacter() {\n" +
+      "  if (typeof this.CharacterClass !== 'function') return null;\n" +
+      "  const c = new this.CharacterClass({ color: this.color.clone(), weapon: 'shooter', style: this._profileStyle(), name: 'portrait', isLocal: false });\n" +
+      "  c.preparePortraitReuse?.();\n" +
+      "  return c;\n" +
+      "};\n";
     code += '\ninstallPortraitBudget(Showcase, G);\n';
     code += '\ninstallPortraitWork(Showcase, G, copyCanvas, OVERLAY);\n';
   }

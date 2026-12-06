@@ -104,6 +104,25 @@ html body .iw-ui .iw-main.iw-main--tiles.iw-main--tiles .iw-main__menu > .iw-btn
 }
 `;
 
+const RESULTS_GPU_GUARD_CSS = `
+/* Touch GPU guard: disable per-frame backdrop blur over live WebGL on results screen and hybrid in-game menus. */
+:is(html.iw-touch [data-screen="results"], html.iw-touch-ui [data-screen="results"], .iw-ui.is-touch[data-screen="results"]) :is(.iw-panel, .iw-xp, .iw-prompts, .iw-modal),
+.iw-ui.is-touch.is-ingame :is(.iw-dimbg, .iw-pause__dim, .iw-scrim-full, .iw-modal, .iw-panel, .iw-prompts),
+html.iw-touch-ui .iw-ui.is-ingame :is(.iw-dimbg, .iw-pause__dim, .iw-scrim-full, .iw-modal, .iw-panel, .iw-prompts) {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+`;
+
+const HUD_CSS = `
+/* ${MARKER}: hud touch GPU guard */
+html.iw-touch .iw-dio__tilt,
+html.iw-touch-ui .iw-dio__tilt {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+`;
+
 // 64x64 list icons, drawn in the existing two-tone weapon icon style
 // (outline K, dark DK, light LT, ink = currentColor). INKWAVE artwork.
 const ADDED_ICONS = `
@@ -182,7 +201,7 @@ const BACKDROP_PIN = `    // ${MARKER}: full-cover backdrop layers stay put whil
           });
         }
         const y = box.scrollTop;
-        for (const layer of box._iwBackdrops) { layer.style.top = y + 'px'; layer.style.bottom = -y + 'px'; }
+        for (const layer of box._iwBackdrops) { layer.style.translate = y ? '0 ' + y + 'px' : ''; }
       };
       this.layer.addEventListener('scroll', this._iwBackdropPin, { capture: true, passive: true });
     }
@@ -216,7 +235,17 @@ export function adaptUiFeedback20261104(rel, code, replaceOnce) {
   const once = (before, after, label) => { code = replaceOnce(code, before, after, MARKER + ' ' + label); };
   if (rel === 'styles/ui.css') {
     if (code.includes(MARKER)) throw new Error(MARKER + ' applied twice: ' + rel);
-    return code + '\n' + MENU_CSS;
+    const staticMarker = '/* INKWAVE generated static menu backdrops: no live attract/composer rendering. */';
+    const staticIdx = code.indexOf(staticMarker);
+    if (staticIdx >= 0) {
+      code = code.slice(0, staticIdx) + RESULTS_GPU_GUARD_CSS + '\n' + code.slice(staticIdx);
+      return code + '\n' + MENU_CSS;
+    }
+    return code + '\n' + RESULTS_GPU_GUARD_CSS + '\n' + MENU_CSS;
+  }
+  if (rel === 'styles/hud.css') {
+    if (code.includes(MARKER)) throw new Error(MARKER + ' applied twice: ' + rel);
+    return code + '\n' + HUD_CSS;
   }
   if (rel === 'src/ui/ui-icons.js') {
     if (code.includes(MARKER)) throw new Error(MARKER + ' applied twice: ' + rel);

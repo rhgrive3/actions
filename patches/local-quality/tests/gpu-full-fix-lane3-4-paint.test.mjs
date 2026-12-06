@@ -415,3 +415,57 @@ test('NativePaintDetail flush batches _uploadAttributes once, syncs uNativeDetai
   paint.dispose();
   material.dispose();
 });
+
+test('non-native quality transfer (world-quality atlas resize) reallocates sparse drying for both wet and dry atlases', () => {
+  // 1. Mid-match resize with wet ink: conservatively dries full resampled atlas, then resumes sparse drying
+  const wet = makeDryPaint({ size: 128, uDry: 12 / 255 });
+  wet.level.native = false;
+  wet.aPos.set([-0.1, -0.1, 0.1, -0.1, 0.1, 0.1, -0.1, 0.1]);
+  wet.quads = 1; wet._drawQuads();
+  wet.dryMesh.visible = true; wet._drawQuads();
+  const oldWet = wet._iwPaintDryRegions;
+
+  wet.size = 256;
+  wet.rt = new THREE.WebGLRenderTarget(256, 256, { type: THREE.UnsignedByteType, format: THREE.RGBAFormat });
+  const dg1 = new THREE.BufferGeometry();
+  dg1.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 1, -1, 0, 1, 0.75, 0, -1, 0.75, 0]), 3));
+  dg1.setIndex([0, 1, 2, 0, 2, 3]);
+  wet.dryMesh.geometry.dispose();
+  wet.dryMesh.geometry = dg1;
+  wet.dryMesh.visible = true; wet._drawQuads();
+
+  const sWet = wet._iwPaintDryRegions;
+  assert.ok(sWet && sWet !== oldWet, 'non-native transfer must reallocate _iwPaintDryRegions');
+  assert.equal(sWet.tracker.size, 256);
+  assert.equal(sWet.counters.fullPasses, 1);
+  // 21 more passes at 12/255 => 22 * 12 = 264 >= 256, so the 23rd pass expires and becomes sparse
+  for (let i = 0; i < 21; i++) { wet.dryMesh.visible = true; wet._drawQuads(); }
+  assert.equal(sWet.counters.fullPasses, 22);
+  wet.dryMesh.visible = true; wet._drawQuads();
+  assert.equal(sWet.tracker.live, 0);
+  assert.equal(sWet.counters.sparsePasses, 1);
+  wet.dispose();
+
+  // 2. Boot-time resize before any ink is painted: starts sparse immediately without full-atlas drying
+  const boot = makeDryPaint({ size: 128, uDry: 2 / 255 });
+  boot.level.native = false;
+  const oldBoot = boot._iwPaintDryRegions;
+  boot.size = 256;
+  boot.rt = new THREE.WebGLRenderTarget(256, 256, { type: THREE.UnsignedByteType, format: THREE.RGBAFormat });
+  const dg2 = new THREE.BufferGeometry();
+  dg2.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 1, -1, 0, 1, 0.75, 0, -1, 0.75, 0]), 3));
+  dg2.setIndex([0, 1, 2, 0, 2, 3]);
+  boot.dryMesh.geometry.dispose();
+  boot.dryMesh.geometry = dg2;
+  boot.aPos.set([-0.1, -0.1, 0.1, -0.1, 0.1, 0.1, -0.1, 0.1]);
+  boot.quads = 1; boot._drawQuads();
+  boot.dryMesh.visible = true; boot._drawQuads();
+
+  const sBoot = boot._iwPaintDryRegions;
+  assert.ok(sBoot && sBoot !== oldBoot, 'boot-time non-native transfer must reallocate _iwPaintDryRegions');
+  assert.equal(sBoot.tracker.size, 256);
+  assert.equal(sBoot.counters.fullPasses, 0);
+  assert.equal(sBoot.counters.sparsePasses, 1);
+  assert.equal(boot.lastGeometry, sBoot.geometry);
+  boot.dispose();
+});
