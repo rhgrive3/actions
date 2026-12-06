@@ -216,3 +216,38 @@ test('native Charger re-arms emergence onset across two retained-charge dives',a
  assert.equal(onsets(),3,'weapon switch cannot replay the Charger cue');
  assert.equal(r._mainAudioState,null,'weapon reset discards the old latch state');
 });
+test('production boot order (G.audio assigned after installWeaponAudioRuntime) plays single tap/full/remote Charger shot without legacy shoot_charger double-play',async()=>{
+ const {adaptBuildSource}=await import('../../../scripts/inkwave-source-composition.mjs');
+ const f=await fixture({fullRuntime:true,productionComposition:true,realProjectiles:true,adaptRuntime:adaptBuildSource,extraExports:`
+  export {NetMatch} from './inkwave-public/src/net/netmatch.js';
+  export {installMainWeaponCatalogRuntime} from './patches/splatoon3/runtime/main-weapon-catalog.mjs';
+  export {installWeaponAudioRuntime} from './patches/splatoon3/runtime/audio/runtime.mjs';`});
+ f.installMainWeaponCatalogRuntime(f.installedRuntime,f.profile);
+ // Mirror bootstrap.mjs:26 -> main.js:129: installWeaponAudioRuntime runs while G.audio is still null.
+ f.G.audio=null;
+ f.installWeaponAudioRuntime(f.installedRuntime);
+ const calls=[];
+ f.G.audio={ctx:{},prepareWeapon(){},prewarmChargerChargeRise(){},play(name,o){calls.push({legacy:true,name,o});},playWeapon(id,event,o){calls.push({id,event,o});},playChargerChargeRise(){return{playing:true,set(){},stop(){this.playing=false;}};},loopWeapon(){return{playing:true,set(){},stop(){this.playing=false;}};},loop(){return{playing:true,set(){},stop(){this.playing=false;}};},duck(){}};
+ f.G.physics.segment=(_a,_b,h)=>{h.hit=false;return h;};
+ for(const id of ['charger','s3-charger-normalscope','s3-charger-quick','s3-charger-long','s3-charger-light','s3-charger-keeper','s3-charger-pencil']){
+  // Local tap shot (non-charge)
+  f.G.projectiles.clear();f.G.actors.length=0;calls.length=0;
+  const a=f.make(id);a.form='kid';a.isLocal=true;a.ink=100;
+  a.intent.fire=true;f.tick(a,2);a.intent.fire=false;f.tick(a,25);
+  assert.equal(calls.filter(c=>c.id===id&&c.event==='fire').length,1,id+' tap shot must emit exactly one fire cue');
+  assert.equal(calls.filter(c=>c.legacy&&c.name==='shoot_charger').length,0,id+' tap shot must not layer legacy shoot_charger');
+  // Local full-charge shot
+  f.G.projectiles.clear();calls.length=0;a.ink=100;
+  a.intent.fire=true;f.tick(a,130);a.intent.fire=false;f.tick(a,25);
+  assert.equal(calls.filter(c=>c.id===id&&c.event==='fire_full').length,1,id+' full shot must emit exactly one fire_full cue');
+  assert.equal(calls.filter(c=>c.legacy&&c.name==='shoot_charger').length,0,id+' full shot must not layer legacy shoot_charger');
+ }
+ // Remote native Charger ghostFire + weapon:fire must also never layer legacy shoot_charger
+ f.G.projectiles.clear();f.G.actors.length=0;calls.length=0;
+ const r=f.make('charger');r.remote=true;r.isLocal=false;r._nearCamera=()=>true;r.pos.set(2,0,-2);
+ const ev={actor:r,weapon:'charger',muzzle:r.pos.clone(),dir:r.aimDir.clone(),charge:.1,len:8};
+ f.G.projectiles.ghostFire(r,ev);
+ f.emit('weapon:fire',ev);
+ assert.equal(calls.filter(c=>c.id==='charger'&&c.event==='fire').length,1,'remote charger tap shot must emit one fire cue');
+ assert.equal(calls.filter(c=>c.legacy&&c.name==='shoot_charger').length,0,'remote charger ghostFire must not layer legacy shoot_charger');
+});
