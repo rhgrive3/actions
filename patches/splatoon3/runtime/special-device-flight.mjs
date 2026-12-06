@@ -24,7 +24,7 @@ export function specialDeviceLaunchOrigin(actor,out){
 // Returning false means that this contact is not a deployment endpoint.
 export function settleSpecialDeviceContact(object,contact){
   if(!contact?.hit)return false;
-  if((object.kind==='wave'||object.id==='waveBreaker')&&contact.normal.y<=.5){
+  if((object.kind==='wave'||object.id==='waveBreaker'||object.kind==='screen'||object.id==='splattercolorScreen')&&contact.normal.y<=.5){
     const vn=object.vel.dot(contact.normal);
     if(vn<0)object.vel.addScaledVector(contact.normal,-vn);
     object.pos.addScaledVector(contact.normal,.08);

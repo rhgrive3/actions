@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { SUB, SPECIALS } from '../../../src/config.js';
-import { captureNav, followNav, strafe } from './bot-special-movement.mjs';
+import { captureNav, followNav, strafe, recentSighting } from './bot-special-movement.mjs';
 import { specialDeviceFlight } from './special-device-flight.mjs';
 import { fidelityThrowVelocity } from './sub-special-fidelity.mjs';
 import { STORM_FLY_GRAVITY, STORM_FLY_AIR_RESIST } from './kit-subs.mjs';
@@ -27,19 +27,60 @@ const finitePoint = p => {
   return Number.isFinite(x)&&Number.isFinite(y)&&Number.isFinite(z);
 };
 const flatDistance = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
+const _allies = [];
+const _stats = { own: 0, enemy: 0, empty: 0, n: 0 };
+const FALLBACK_OFFSETS = [0, Math.PI * 0.5, -Math.PI * 0.5, Math.PI * 0.25, -Math.PI * 0.25, Math.PI];
 const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
 
 function moveWhileHolding(ctx, scale = 0.55) {
-  if (ctx.visible && ctx.enemy && strafe(ctx, ctx.enemy.pos, scale)) return;
-  if (followNav(ctx, Math.min(0.7, scale + 0.15))) return;
-  ctx.move?.set?.(0, 0, 0);
+  const { actor, memory, move } = ctx;
+  if (!move?.set) return;
+  const clock = Number.isFinite(memory?.supportClock) ? memory.supportClock : 0;
+  const ap = actor?.pos;
+  const fresh = memory && memory.holdMoveAt != null && (clock - memory.holdMoveAt) < 0.15 &&
+    ap && ((ap.x - memory.holdMoveX) ** 2 + (ap.z - memory.holdMoveZ) ** 2) < 0.64 &&
+    !actor.contacts?.wall;
+  if (fresh) {
+    move.set(memory.holdMoveVx, 0, memory.holdMoveVz);
+    return;
+  }
+  const moved = (ctx.visible && ctx.enemy && strafe(ctx, ctx.enemy.pos, scale)) ||
+    followNav(ctx, Math.min(0.7, scale + 0.15)) ||
+    (memory?.point && strafe(ctx, memory.point, scale));
+  if (!moved) move.set(0, 0, 0);
+  if (memory && ap) {
+    memory.holdMoveAt = clock;
+    memory.holdMoveX = ap.x;
+    memory.holdMoveZ = ap.z;
+    memory.holdMoveVx = move.x || 0;
+    memory.holdMoveVz = move.z || 0;
+  }
 }
 
 function fallbackThrow(ctx, memory, intent, native, shot) {
   const { actor, special } = ctx;
-  const yaw = Number.isFinite(actor.aimYaw) ? actor.aimYaw : (Number.isFinite(actor.yaw) ? actor.yaw : 0);
-  ctx.wantYaw = yaw;
-  ctx.wantPitch = 0.25;
+  const baseYaw = finitePoint(memory.point)
+    ? Math.atan2(memory.point.x - actor.pos.x, memory.point.z - actor.pos.z)
+    : (Number.isFinite(actor.aimYaw) ? actor.aimYaw : (Number.isFinite(actor.yaw) ? actor.yaw : 0));
+  if (!memory.fallbackStarted || !Number.isFinite(memory.fallbackYaw)) {
+    let chosenYaw = baseYaw, chosenPitch = 0.28, foundClear = false;
+    const phys = ctx.world?.physics;
+    if (phys?.segment || phys?.los) {
+      _aimFrom.copy(actor.pos); _aimFrom.y += 1.25;
+      const cp = Math.cos(0.28), sp = Math.sin(0.28);
+      for (let i = 0; i < FALLBACK_OFFSETS.length; i++) {
+        const y = baseYaw + FALLBACK_OFFSETS[i];
+        _aimNext.set(_aimFrom.x + Math.sin(y) * cp * 3.0, _aimFrom.y + sp * 3.0, _aimFrom.z + Math.cos(y) * cp * 3.0);
+        const blocked = phys.segment ? phys.segment(_aimFrom, _aimNext, _flightHit, false)?.hit : !phys.los(_aimFrom, _aimNext);
+        if (!blocked) { chosenYaw = y; foundClear = true; break; }
+      }
+      if (!foundClear) chosenPitch = 0.45;
+    }
+    memory.fallbackYaw = chosenYaw;
+    memory.fallbackPitch = chosenPitch;
+  }
+  ctx.wantYaw = memory.fallbackYaw;
+  ctx.wantPitch = memory.fallbackPitch;
   ctx.aimDistance = 12;
   ctx.aimChanged = true;
   if (special === 'superChump') {
@@ -77,6 +118,8 @@ function fallbackThrow(ctx, memory, intent, native, shot) {
   memory.holding = false;
   memory.fallbackStarted = false;
   memory.fallbackElapsed = 0;
+  memory.fallbackYaw = NaN;
+  memory.fallbackYaw = NaN;
   memory.releasedShot = shot;
   memory.releasedAt = memory.supportClock;
   memory.activeHoldElapsed = 0;
@@ -91,8 +134,16 @@ function goalPoint(ctx) {
   return finitePoint(point) ? point : null;
 }
 function localAllies(ctx) {
-  return (ctx.world?.actors || []).filter(a => a !== ctx.actor && a.alive &&
-    a.team === ctx.actor.team && finitePoint(a.pos) && flatDistance(a.pos, ctx.actor.pos) < 18);
+  _allies.length = 0;
+  const actors = ctx.world?.actors;
+  if (!actors) return _allies;
+  for (let i = 0; i < actors.length; i++) {
+    const a = actors[i];
+    if (a !== ctx.actor && a.alive && a.team === ctx.actor.team && finitePoint(a.pos) && flatDistance(a.pos, ctx.actor.pos) < 18) {
+      _allies.push(a);
+    }
+  }
+  return _allies;
 }
 function groundPoint(ctx, point, maxDrop = 6) {
   if (!finitePoint(point)) return null;
@@ -170,28 +221,29 @@ function choosePoint(ctx, active, noOffset = false) {
     const soloPush = !ownDrink && (seen ? distance >= 8 && distance <= 32 :
       !atSpawn && goalDistance >= 8 && goalDistance <= 32);
     if (!active && ((!mate && !soloPush) || seen && distance < 6)) return null;
-    point = toward(ctx, mate?.pos || goal || seen || actor.pos, 3);
+    point = toward(ctx, mate?.pos || goal || actor.pos, 2.5);
   } else if (special === 'bubbler') {
-    if (!active && (seen ? distance < 5 || distance > 26 :
-      atSpawn || !allies.length || goalDistance > 12 || brain?.mode === 'refill')) return null;
+    if (!active && (seen ? distance < 4 || distance > 26 :
+      atSpawn || !allies.length || goalDistance > 22 || brain?.mode === 'refill')) return null;
     if (!seen && !goal) return null;
-    point = toward(ctx, seen || goal, 3);
+    point = (seen && distance < 10) ? actor.pos.clone() : toward(ctx, goal || allies[0]?.pos || actor.pos, 1.5);
   } else if (special === 'waveBreaker') {
-    // Keep the breakable generator on our side of the fight, on a useful level.
     if (!active && (seen ? distance < 5 || distance > 23 || ctx.height > 2.7 || ctx.height < -5 :
       atSpawn || !allies.length || goalDistance > 16)) return null;
-    point = toward(ctx, seen || goal || actor.pos, 4);
+    const anchor = (seen && distance < 12) ? (allies[0]?.pos || actor.pos) : (goal || actor.pos);
+    point = toward(ctx, anchor, 1.8);
     point.y = actor.pos.y;
   } else {
-    const limits = special === 'superChump' ? [16, 40] : [7, 42];
+    const limits = special === 'superChump' ? [8, 40] : [7, 42];
     if (!active && (seen ? distance < limits[0] || distance > limits[1] :
       atSpawn || !goal || goalDistance < 8 || goalDistance > 36)) return null;
     if (!active && !seen) {
       if (special === 'splattercolorScreen' && !allies.length) return null;
-      const stats = ctx.world?.paint?.regionStats?.(goal.x, goal.y, goal.z, 4, actor.team, {});
+      _stats.own = 0; _stats.enemy = 0; _stats.empty = 0; _stats.n = 0;
+      const stats = ctx.world?.paint?.regionStats?.(goal.x, goal.y, goal.z, 4, actor.team, _stats);
       if (special !== 'splattercolorScreen' && (!stats || stats.own >= .75)) return null;
     }
-    const target = seen || goal || toward(ctx, actor.pos, 12);
+    const target = seen || recentSighting(ctx, 3.0) || goal || ctx.memory?.point || toward(ctx, actor.pos, 12);
     const d = flatDistance(actor.pos, target);
     // Decoys surround the selected center. Put the observed opponent near
     // an edge of that footprint, not in its empty center.
@@ -228,7 +280,7 @@ function launch(ctx, pitch, yaw) {
     );
     _launchFlight.vel = _launchVel;
     _launchFlight.gravity = TACTICOOLER_SOURCE.flyGravity * 3600;
-    _launchFlight.airResist = 0;
+    _launchFlight.airResist = TACTICOOLER_SOURCE.flyPositionAirResist;
     return _launchFlight;
   }
   if (special === 'storm') {
@@ -276,21 +328,33 @@ function aimPlan(ctx, point) {
   ctx.aimAt(point);
   if (!Number.isFinite(ctx.wantYaw) || !Number.isFinite(ctx.wantPitch)) return false;
   if (ctx.special === 'bubbler') {
-    if (ctx.safePath && !ctx.safePath(point, 6)) return false;
+    ctx.aimAt(point, { height: 1.1 });
+    if (ctx.safePath && !ctx.safePath(point, 3)) return false;
     _aimFrom.copy(ctx.actor.pos); _aimFrom.y += 1.1;
     _aimTo.copy(point); _aimTo.y += .2;
     return !ctx.world?.physics?.los || ctx.world.physics.los(_aimFrom, _aimTo);
   }
-  if (ctx.special === 'superChump') return true;
+  if (ctx.special === 'superChump') {
+    _aimFrom.copy(ctx.actor.pos); _aimFrom.y += 1.2;
+    const yaw = ctx.wantYaw, pitch = Math.max(0.15, ctx.wantPitch);
+    const cp = Math.cos(pitch);
+    _aimNext.set(_aimFrom.x + Math.sin(yaw) * cp * 3.5, _aimFrom.y + Math.sin(pitch) * 3.5, _aimFrom.z + Math.cos(yaw) * cp * 3.5);
+    if (ctx.world?.physics?.segment) {
+      return !ctx.world.physics.segment(_aimFrom, _aimNext, _flightHit, false)?.hit;
+    }
+    return !ctx.world?.physics?.los || ctx.world.physics.los(_aimFrom, _aimNext);
+  }
   const from = _aimFrom.copy(ctx.actor.pos); from.y += ctx.special === 'storm' ? 1.45 : 1.1;
   const distance = flatDistance(from, point), yaw = ctx.wantYaw;
-  // Low-arc targeting predicts from the existing launch helper. The actual
-  // projectile retains its own fixed-step gravity, drag and collision owner.
   let lo = -1.05, hi = .55;
   for (let i = 0; i < 15; i++) {
     const pitch = (lo + hi) / 2, flight = launch(ctx, pitch, yaw);
     const t = flightTimeToDistance(flight, distance);
-    const y = Number.isFinite(t) ? from.y + flight.vel.y * t - flight.gravity * t * t / 2 : -Infinity;
+    if (!Number.isFinite(t)) {
+      if (pitch > 0) hi = pitch; else lo = pitch;
+      continue;
+    }
+    const y = from.y + flight.vel.y * t - flight.gravity * t * t / 2;
     if (y > point.y) hi = pitch; else lo = pitch;
   }
   ctx.wantPitch = (lo + hi) / 2;
@@ -300,15 +364,16 @@ function aimPlan(ctx, point) {
   if (!Number.isFinite(ctx.wantPitch) || !Number.isFinite(time) || time < 0 || time > 2 ||
     !Number.isFinite(endY) || Math.abs(endY - point.y) > .8) return false;
   const previous = _aimPrev.copy(from);
-  for (let i = 1; i <= 6; i++) {
-    const t = time * i / 6;
+  const steps = distance <= 5 ? 2 : 6;
+  for (let i = 1; i <= steps; i++) {
+    const t = time * i / steps;
     _aimNext.copy(from).addScaledVector(vel, flightHorizontalScale(flight, t));
     _aimNext.y = from.y + vel.y * t - gravity * t * t / 2;
     // LOS intentionally omits its last .05 WU and ignores grates. A thrown
     // guide has neither exception: trace the full low arc at its real height.
     if (ctx.world?.physics?.segment) {
       const contact = ctx.world.physics.segment(previous, _aimNext, _flightHit, false);
-      if (contact?.hit && !(i === 6 && contact.normal?.y > .4 && contact.point?.distanceTo?.(point) < .3)) return false;
+      if (contact?.hit && !(i === steps && contact.normal?.y > .4 && contact.point?.distanceTo?.(point) < .3)) return false;
     } else if (ctx.world?.physics?.los && !ctx.world.physics.los(previous, _aimNext)) return false;
     previous.copy(_aimNext);
   }
@@ -336,6 +401,8 @@ export function driveSupportSpecial(ctx) {
     memory.point = null;
     memory.shot = -1;
     memory.replanAt = 0;
+    memory.holdMoveAt = null;
+    memory.fallbackYaw = NaN;
     memory.centerFallbackTried = false;
     if (memory.aimCache) memory.aimCache.point = null;
   }
@@ -397,10 +464,11 @@ export function driveSupportSpecial(ctx) {
   const vx = av && Number.isFinite(av.x) ? av.x : 0;
   const vy = av && Number.isFinite(av.y) ? av.y : 0;
   const vz = av && Number.isFinite(av.z) ? av.z : 0;
+  const checkVel = ctx.special !== 'waveBreaker' && ctx.special !== 'tacticooler';
   const needAimPlan = !ac || ac.point !== point || ac.special !== ctx.special ||
     ac.px !== point.x || ac.py !== point.y || ac.pz !== point.z ||
     (ap.x - ac.ax) * (ap.x - ac.ax) + (ap.y - ac.ay) * (ap.y - ac.ay) + (ap.z - ac.az) * (ap.z - ac.az) > 0.16 ||
-    (vx - ac.vx) * (vx - ac.vx) + (vy - ac.vy) * (vy - ac.vy) + (vz - ac.vz) * (vz - ac.vz) > 0.25 ||
+    (checkVel && (vx - ac.vx) * (vx - ac.vx) + (vy - ac.vy) * (vy - ac.vy) + (vz - ac.vz) * (vz - ac.vz) > 0.25) ||
     !Number.isFinite(ac.at) || !Number.isFinite(ac.wantPitch) ||
     memory.supportClock - ac.at >= 0.12 || memory.supportClock < ac.at;
   let aimOk;
@@ -447,6 +515,7 @@ export function driveSupportSpecial(ctx) {
     return true;
   }
   if (waitingMarker && ((native?.nextMarkerStart || 0) - (native?.t || 0)) > 0.18) moveWhileHolding(ctx, 0.45);
+  else if (!ctx.isAimed(.15)) moveWhileHolding(ctx, 0.35);
   else ctx.move.set(0, 0, 0);
   if (pending) { intent.sub = false; return true; }
   memory.fallbackStarted = false;
