@@ -17,7 +17,7 @@ const same=(a,b,expanded=false)=>{
  if(x.index){assert(y.index);assert.equal(x.index.count,y.index.count);for(let i=0;i<x.index.count;i++)assert.equal(x.index.getX(i),y.index.getX(i),'index '+i);}else assert.equal(y.index,null);
  if(x!==a)x.dispose();if(y!==b)y.dispose();
 };
-const fixture=before=>geometryFixture({transform(rel,s){if(before)s=restore(rel,s);if(rel==='src/world/environment.js')s+='\nimport {Decor} from "./decor.js";globalThis.__world={G,makeIsland,Decor};';return s;}});
+const fixture=before=>geometryFixture({historicalTerrain:true,transform(rel,s){if(before)s=restore(rel,s);if(rel==='src/world/environment.js')s+='\nimport {Decor} from "./decor.js";globalThis.__world={G,makeIsland,Decor};';return s;}});
 const fixtures=Promise.all([fixture(true),fixture(false)]);
 
 test('final pass composes each affected module once and preserves direct-source owners',()=>{
