@@ -187,11 +187,16 @@ export function classifyContextRequestFailures({requests,ledger,diagnostics,medi
     if(events[0].src!==''||events[1].src!==failure.url||events[2].src!==failure.url||events[2].currentSrc!==failure.url){reject(failure,'initial media source not proved');continue;}
     const matched=[ready[0],...tail];
     const [canplay,fadePause,fadePaused,disposePause,disposedPaused,remove,removed,load,loaded,abort,emptied]=matched;
+    // Chromium can deliver the requestfailed callback between the native abort
+    // and emptied events. Require the same unique request through abort,
+    // and no in-flight candidate at emptied if it already ended.
+    const emptiedFollowsFailure=request.endedAt>=abort.wall&&request.endedAt<emptied.wall&&
+      emptied.requestCorrelation==='none'&&Array.isArray(emptied.inflightRequestIDs)&&emptied.inflightRequestIDs.length===0;
     if(!ready.every(e=>exact(e)&&e.paused===false&&e.src===failure.url&&e.currentSrc===failure.url&&e.owners.length===1&&
       e.owners[0].owner===owner&&e.owners[0].engine===engine&&e.owners[0].disposed===false&&e.owners[0].failed===false&&e.owners[0].preloaded===false&&
       ((e.owners[0].current===true&&e.owners[0].desiredTrack==='menu')||
        (e.owners[0].current===false&&e.owners[0].desiredTrack===null&&e.owners[0].stopAt===fadePause.owners?.[0]?.stopAt)))||
-      !matched.every(exact)||canplay.paused!==false||canplay.owners?.length!==1||canplay.owners[0].owner!==owner||canplay.owners[0].disposed!==false||canplay.owners[0].current!==true||canplay.owners[0].desiredTrack!=='menu'||
+      !matched.slice(0,-1).every(exact)||!(exact(emptied)||emptiedFollowsFailure)||canplay.paused!==false||canplay.owners?.length!==1||canplay.owners[0].owner!==owner||canplay.owners[0].disposed!==false||canplay.owners[0].current!==true||canplay.owners[0].desiredTrack!=='menu'||
       !hasOwner(fadePause,false,false)||fadePause.paused!==false||typeof fadePause.stack!=='string'||!fadePause.stack.includes('/src/audio/streamedTrack.js')||fadePause.stack.includes('.dispose')||fadePause.stack.includes('retireStream')||
       !hasOwner(fadePaused,false,false)||fadePaused.paused!==true||fadePaused.owners[0].stopAt!==fadePause.owners[0].stopAt||
       ![disposePause,disposedPaused,remove,removed,load,loaded].every(e=>hasOwner(e,true,true)&&e.paused===true&&e.owners[0].stopAt===fadePause.owners?.[0]?.stopAt)||
@@ -202,7 +207,7 @@ export function classifyContextRequestFailures({requests,ledger,diagnostics,medi
       remove.src!==failure.url||removed.src!==''||load.src!==''||loaded.src!==''||abort.src!==''||emptied.src!==''||
       !matched.every(e=>e.currentSrc===failure.url)||events.some(e=>e.wall>=remove.wall&&e.event==='src-set-after')||
       events.filter(e=>e.event==='load-before').length!==1||events.filter(e=>e.event==='removeAttribute-before').length!==1||
-      request.startedAt>canplay.wall||request.endedAt<emptied.wall||events.some(e=>e.wall>request.endedAt&&e.event==='media-canplay')){
+      request.startedAt>canplay.wall||request.endedAt<abort.wall||events.some(e=>e.wall>request.endedAt&&e.event==='media-canplay')){
       reject(failure,'source changed or request/unload order unproved');continue;
     }
     result.expectedRetirements.push({id,url:failure.url,element,owner,engine,retiredAt:remove.wall,failedAt:request.endedAt,

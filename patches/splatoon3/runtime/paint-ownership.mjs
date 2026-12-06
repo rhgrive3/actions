@@ -488,7 +488,7 @@ const sameCacheValue = (a, b) => a === b || (a !== a && b !== b);
 function cellCacheSlot(paint, g, n, n2, tn, dT, face, piece) {
   // Only native source stages (many small wall charts) and only once growth
   // can no longer change ray/bead/satellite shapes; drip ticks re-use them.
-  if (tn < 1.45 || !face.wall || !g.dripDur || piece.type === 3) return null;
+  if (!paint.level?.native || tn < 1.45 || !face.wall || !g.dripDur || piece.type === 3) return null;
   if (dT >= 1) return null;
   const entryStride = g.entryStride === 8 ? 8 : 7, slot = n / entryStride;
   const byEntry = g._s3AncillaryCells || (g._s3AncillaryCells = []);
