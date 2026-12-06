@@ -814,3 +814,99 @@ test('paint-regional-mips: _regenerateMipmaps clears forceFull when visible and 
   assert.equal(state.partial, partialBefore + 1, 'partial mip rebuild resumes after _regenerateMipmaps clears forceFull');
   ps.dispose();
 });
+
+test('grade-output-fusion: fuses OutputPass into ScreenFX (extraPass) when active, syncs TAPS/defines, and preserves ScreenFX linear material on dispose', async () => {
+  const { buildExtraOutputFragmentShader, setupGradeOutputFusion, syncGradeOutputFusion, disposeGradeOutputFusion } =
+    await loadModuleWithThree('patches/local-quality/grade-output-fusion.mjs');
+
+  // Verify real upstream ScreenFX FRAG anchor matches uniquely
+  const screenFxSrc = fs.readFileSync(path.join(UPSTREAM, 'src/fx/screenfx.js'), 'utf8');
+  const fragMatch = screenFxSrc.match(/const FRAG = \/\* glsl \*\/`([\s\S]*?)`;/);
+  assert.ok(fragMatch, 'upstream screenfx.js FRAG found');
+  const realFused = buildExtraOutputFragmentShader(fragMatch[1]);
+  assert.ok(realFused && realFused.includes('NeutralToneMapping') && realFused.includes('sRGBTransferOETF'), 'real ScreenFX FRAG fuses cleanly');
+
+  const gradeLinearFragment = `
+    uniform sampler2D tDiffuse;
+    varying vec2 vUv;
+    void main() {
+      vec4 c = texture2D(tDiffuse, vUv);
+      gl_FragColor = c;
+    }
+  `;
+  const extraLinearFragment = `
+    uniform sampler2D tDiffuse;
+    varying vec2 vUv;
+    void main() {
+      vec3 col = texture2D(tDiffuse, vUv).rgb;
+      gl_FragColor = vec4(col, 1.0);
+    }
+  `;
+  let extraLinearDisposed = 0;
+  const gradeUniforms = { tDiffuse: { value: null } };
+  const gradeLinearMat = { uniforms: gradeUniforms, fragmentShader: gradeLinearFragment, dispose() {} };
+  const gradePass = { uniforms: gradeUniforms, material: gradeLinearMat, _fsQuad: { material: gradeLinearMat }, enabled: true };
+
+  const extraUniforms = { tDiffuse: { value: null }, uSpeed: { value: 0.5 } };
+  const extraLinearMat = {
+    uniforms: extraUniforms,
+    defines: { TAPS: 8 },
+    fragmentShader: extraLinearFragment,
+    dispose() { extraLinearDisposed++; },
+  };
+  const extraPass = { uniforms: extraUniforms, material: extraLinearMat, _fsQuad: { material: extraLinearMat }, enabled: false };
+  const outputPass = { enabled: true };
+  const renderer = {
+    toneMapping: THREE.NeutralToneMapping,
+    outputColorSpace: THREE.SRGBColorSpace,
+    toneMappingExposure: 1.0,
+  };
+  const owner = { renderer, grade: gradePass, outputPass, extraPass };
+
+  assert.equal(setupGradeOutputFusion(owner), true);
+  assert.equal(gradePass.material, owner._gradeOutputMat);
+  assert.equal(outputPass.enabled, false);
+
+  // Enable ScreenFX: Grade switches to linear, ScreenFX fuses OutputPass, OutputPass stays disabled!
+  extraPass.enabled = true;
+  assert.equal(syncGradeOutputFusion(owner), true);
+  assert.equal(gradePass.material, gradeLinearMat);
+  assert.ok(owner._extraOutputMat, 'fused ScreenFXOutputShader created');
+  assert.equal(extraPass.material, owner._extraOutputMat);
+  assert.equal(extraPass._fsQuad.material, owner._extraOutputMat);
+  assert.equal(owner._extraOutputMat.uniforms, extraUniforms, 'shares exact ScreenFX uniforms object');
+  assert.equal(extraUniforms.toneMappingExposure.value, 1.0);
+  assert.equal(outputPass.enabled, false, 'OutputPass remains disabled when ScreenFX is fused');
+  assert.deepEqual({ ...owner._extraOutputMat.defines }, { TAPS: 8, SRGB_TRANSFER: '', NEUTRAL_TONE_MAPPING: '' });
+
+  // Dynamic TAPS and exposure change propagates without breaking fusion
+  const v0 = owner._extraOutputMat.version;
+  extraLinearMat.defines.TAPS = 6;
+  renderer.toneMappingExposure = 1.15;
+  syncGradeOutputFusion(owner);
+  assert.equal(extraUniforms.toneMappingExposure.value, 1.15);
+  assert.deepEqual({ ...owner._extraOutputMat.defines }, { TAPS: 6, SRGB_TRANSFER: '', NEUTRAL_TONE_MAPPING: '' });
+  assert.equal(owner._extraOutputMat.version, v0 + 1);
+
+  // Disabling ScreenFX restores ScreenFX linear material and re-fuses Grade+Output
+  extraPass.enabled = false;
+  assert.equal(syncGradeOutputFusion(owner), true);
+  assert.equal(extraPass.material, extraLinearMat);
+  assert.equal(extraPass._fsQuad.material, extraLinearMat);
+  assert.equal(gradePass.material, owner._gradeOutputMat);
+  assert.equal(outputPass.enabled, false);
+
+  // Re-enable and dispose composer fusion: ScreenFX linearMat must NOT be disposed (ScreenFX owns it), fusedMat IS disposed
+  extraPass.enabled = true;
+  syncGradeOutputFusion(owner);
+  let extraFusedDisposed = 0;
+  const origExtraFusedDispose = owner._extraOutputMat.dispose.bind(owner._extraOutputMat);
+  owner._extraOutputMat.dispose = () => { extraFusedDisposed++; origExtraFusedDispose(); };
+
+  disposeGradeOutputFusion(owner, { gradeDisposed: true });
+  assert.equal(extraFusedDisposed, 1, 'fused ScreenFX material disposed once');
+  assert.equal(extraLinearDisposed, 0, 'ScreenFX-owned linear material must not be disposed by composer');
+  assert.equal(extraPass.material, extraLinearMat, 'ScreenFX material restored to linearMat before composer teardown');
+  assert.equal(extraPass._fsQuad.material, extraLinearMat);
+  assert.equal(owner._extraOutputMat, null);
+});

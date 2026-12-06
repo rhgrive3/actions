@@ -108,7 +108,7 @@ test('hitch tracer snapshot includes accurate scene triangle, shadow, skinned, a
   const game = {
     R: {
       scene,
-      _composerPacked: true,
+      _composerUsesPackedTarget: true,
       composer: {
         passes: [{ name: 'RenderPass', enabled: true }, { name: 'UnrealBloomPass', enabled: false }],
         renderTarget1: { depthBuffer: false },
@@ -120,6 +120,7 @@ test('hitch tracer snapshot includes accurate scene triangle, shadow, skinned, a
       },
       render() {},
     },
+    shadowCache: { enabled: true, dirty: false, stats: { rebuilds: 2, lastStatic: 14, skippedActors: 3 } },
     _frame() { this.R.render(); },
   };
   const env = {
@@ -148,6 +149,7 @@ test('hitch tracer snapshot includes accurate scene triangle, shadow, skinned, a
   assert.equal(snap.scene.byGroup.characters, 3000);
   assert.equal(snap.scene.byGroup.env, 1000);
   assert.equal(snap.scene.pipeline.shadow.size, 2048);
+  assert.deepEqual(snap.scene.pipeline.shadow.cache, { on: true, dirty: false, rebuilds: 2, static: 14, skipped: 3 });
   assert.equal(snap.scene.pipeline.rt.packed, true);
   assert.equal(snap.scene.pipeline.passes.length, 2);
 
