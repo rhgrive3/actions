@@ -256,7 +256,7 @@ export function botAdvancePathAndTrackProgress(brain, G, actor, dt, out, ti, hd)
   const path = brain.path;
 
   // Role 8 contract: never accumulate noProg/stuck while refilling on own ink
-  if (brain.mode === 'refill' && actor.groundTeam === 1) {
+  if (brain.mode === 'refill' && actor.groundTeam === 1 && !actor.ground?.grate && actor.grounded !== false) {
     brain.noProg = 0;
     brain._trueStuckT = 0;
     if (actor.pos) {
@@ -331,7 +331,7 @@ export function botAdvancePathAndTrackProgress(brain, G, actor, dt, out, ti, hd)
   const outLen = Math.hypot(out.x, out.z);
   const movingForward = stepDist >= 0.024 && outLen > 0.01 && ((stepDx * out.x + stepDz * out.z) / (stepDist * outLen)) > 0.20;
   const wr = actor.weaponRunner;
-  const busySlow = !!(wr?.charging || wr?.streaming || wr?.catalogState?.canopyOpen || brain.mode === 'refill');
+  const busySlow = !!(wr?.charging || wr?.streaming || wr?.catalogState?.canopyOpen);
 
   if (hdTrack < (brain.bestD ?? Infinity) - 0.18 || movingForward) {
     if (hdTrack < (brain.bestD ?? Infinity)) brain.bestD = hdTrack;
@@ -1920,7 +1920,7 @@ export function botApplyRefillPuddle(brain, G, actor, dt, family, inkFrac, wantP
   if (!brain || !actor || !actor.intent) return wantPitch;
   const it = actor.intent;
   const wr = actor.weaponRunner;
-  const onOwnInk = actor.groundTeam === 1;
+  const onOwnInk = actor.groundTeam === 1 && !actor.ground?.grate && actor.grounded !== false;
   const remaining = onOwnInk ? 0 : (typeof brain._pathRemaining === 'function' ? brain._pathRemaining() : 0);
 
   if (brain._disableTurfPaintPatch || actor._disableTurfPaintPatch) {
@@ -1939,6 +1939,21 @@ export function botApplyRefillPuddle(brain, G, actor, dt, family, inkFrac, wantP
   const rawFamily = botRawWeaponFamily(actor.weapon, family);
   if (stepDt > 0 && brain.mode === 'refill') {
     brain._refillElapsed = (brain._refillElapsed || 0) + stepDt;
+    // The off-ink failsafe measures time without meaningful route progress,
+    // not total travel time. Long but successful routes must not be discarded.
+    if (!onOwnInk && remaining > 1.5 && brain.path) {
+      const prev = brain._refillProgressRemaining;
+      if (brain._refillProgressPath !== brain.path || !Number.isFinite(prev) || remaining > prev + .25) {
+        brain._refillProgressPath = brain.path;
+        brain._refillProgressRemaining = remaining;
+      } else if (prev - remaining >= .25) {
+        brain._refillElapsed = 0;
+        brain._refillProgressRemaining = remaining;
+      }
+    } else {
+      brain._refillProgressPath = null;
+      brain._refillProgressRemaining = undefined;
+    }
   }
 
   // RC-3: Never force dry-ground squid (resources.mjs gives rate=0 on dry squid)
@@ -1965,6 +1980,8 @@ export function botApplyRefillPuddle(brain, G, actor, dt, family, inkFrac, wantP
 
   // Off own ink: insurance failsafe escape if stranded > 4.2s
   if (brain.mode === 'refill' && (brain._refillElapsed || 0) >= REFILL_FAILSAFE_SEC) {
+    brain._refillProgressPath = null;
+    brain._refillProgressRemaining = undefined;
     brain.mode = 'paint';
     brain.path = null;
     brain.goalTimer = 0;
