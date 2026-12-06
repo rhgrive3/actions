@@ -606,3 +606,58 @@ test('Splatana NaN/Infinity guards prevent wrapAngle infinite loop and non-finit
   assert.equal(turfRes, null, 'skips turf aim override when wantYaw is NaN');
   assert.ok(Number.isFinite(move.x) && Number.isFinite(move.z), 'turf move stays finite');
 });
+
+test('Phase 4C Layer 3: RC-1 no dry-ground stall on Decavitator & RC-2 immediate release when needPaint=false and pitchReady=true', () => {
+  // RC-1: Decavitator on dry ground (groundTeam=0) at low ink (0.14) must NOT lock into kid-form inkRecovering
+  const heavy = makeSplatanaActor('s3-saber-heavy', 'WeaponSaberHeavy', { groundTeam: 0 });
+  const heavyBrain = { t: 5.0, paintPause: 0, _turfPaintLatch: true, _turfPaintValidated: true };
+  applySplatanaTurfPaint(heavyBrain, {}, heavy, 1 / 60, makeMove(0, 1), true, 0, 0.14, { needPaint: true, pitchReady: true });
+  assert.equal(heavyBrain._splatanaAI.inkRecovering, false, 'Decavitator does not enter kid-form inkRecovering stall on dry ground');
+  assert.equal(heavy.intent.fire, true, 'Decavitator still fires horizontal slash on dry ground at 14% ink');
+
+  // RC-2: When needPaint flips false while wr.charging=true and pure pitchReady=true, release immediately (no full-charge lock)
+  for (const [id, srcActor] of [
+    ['s3-saber-normal', 'WeaponSaberNormal'],
+    ['s3-saber-heavy', 'WeaponSaberHeavy'],
+    ['s3-saber-lite', 'WeaponSaberLite'],
+  ]) {
+    const actor = makeSplatanaActor(id, srcActor, { groundTeam: 1 });
+    actor.weaponRunner.charging = true;
+    actor.weaponRunner.charge = 0.08;
+    const brain = { t: 5.0, paintPause: 0, _turfPaintLatch: false, _turfPaintValidated: false };
+    applySplatanaTurfPaint(brain, {}, actor, 1 / 60, makeMove(0, 1), true, 0, 0.8, { needPaint: false, pitchReady: true });
+    assert.equal(actor.intent.fire, false, `${id} releases tap-slash immediately when needPaint=false and pitchReady=true`);
+  }
+});
+
+test('Phase 4C Layer 3: per-swing parallel-lane fan steps cleanly on swing serial and respects suppressStrafe ([G1-BLK-6])', () => {
+  const actor = makeSplatanaActor('s3-saber-normal', 'WeaponSaberNormal', { groundTeam: 1 });
+  const brain = { t: 2.0, paintPause: 0, _turfPaintLatch: true, _turfPaintValidated: true };
+  const ctx = {
+    needPaint: true,
+    pitchReady: true,
+    shapeActive: true,
+    shapeActiveCount: 3,
+    shapeCenterYaw: 0,
+    shapeLeftYaw: -0.45,
+    shapeRightYaw: 0.45,
+    shapeSpan: 0.90,
+  };
+
+  // Simulate 3 completed horizontal swings advancing saberSwing.serial
+  const yaws = [];
+  for (let s = 1; s <= 3; s++) {
+    actor.weaponRunner.catalogState.saberSwing = { serial: s, key: 'saber-horizontal' };
+    let out = null;
+    for (let f = 0; f < 10; f++) {
+      out = applySplatanaTurfPaint(brain, {}, actor, 1 / 60, makeMove(0, 1), true, 0, 0.8, ctx);
+    }
+    yaws.push(out.wantYaw);
+  }
+  assert.ok(Math.abs(yaws[0] - yaws[1]) > 0.15 || Math.abs(yaws[1] - yaws[2]) > 0.15, 'steps aim across distinct parallel lanes per completed swing');
+
+  // [G1-BLK-6] suppressStrafe must zero lateral crab-walk
+  const moveSuppressed = makeMove(0, 1);
+  applySplatanaTurfPaint(brain, {}, actor, 1 / 60, moveSuppressed, true, 0, 0.8, { ...ctx, suppressStrafe: true });
+  assert.equal(moveSuppressed.x, 0, 'respects suppressStrafe via resolvePathStrafeScale');
+});

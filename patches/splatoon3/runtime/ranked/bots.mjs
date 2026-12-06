@@ -13,6 +13,7 @@ import {
   botSafeRankedFire,
   botMidProbeParams,
   botRawWeaponFamily,
+  botWeaponPaintProfile,
 } from '../bot-turf-paint.mjs';
 const _rankedPaintOpts = {
   currentWantYaw: 0,
@@ -465,7 +466,82 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower) {
       }
     } else if (isLayer2 && inkFrac > 0.02) {
       const rawFam = botRawWeaponFamily(a.weapon, a.weapon?.behaviorKind || a.weapon?.kind || 'shooter');
-      const baseYaw = action === 'paint' && aim ? wantYaw : (horizontal > 0.25 ? Math.atan2(dx, dz) : a.yaw);
+      const paintProfile = botWeaponPaintProfile(a.weapon, rawFam);
+      // Advance sweep phase in Ranked Layer 2 so aim never freezes on a single ray (RK-2)
+      brain.sweep = (brain.sweep || 0) + dt * (rawFam === 'charger' ? 1.4 : 2.3);
+      // RK-1: Prevent steep downward floor-look (-1.10 rad) when standing near zone goal.pos
+      if (action === 'paint' && Number.isFinite(paintProfile?.pitch)) {
+        wantPitch = paintProfile.pitch;
+      }
+      let baseYaw = action === 'paint' && aim ? wantYaw : (horizontal > 0.25 ? Math.atan2(dx, dz) : a.yaw);
+      // RK-2 + Roller ACTIVITY_STALL fix: when near zone center, scan 4 zone quadrants (0.25s cache, zero-alloc),
+      // steer & orient toward the most unpainted quadrant so bots paint the full zone and keep wantMove active.
+      if (action === 'paint' && horizontal < 7.5 && G?.paint && typeof G.paint.regionStats === 'function' && a.pos) {
+        const nowT = Number.isFinite(brain.t) ? brain.t : 0;
+        const lastScan = Number.isFinite(brain._rankedZoneScanT) ? brain._rankedZoneScanT : -9;
+        if (nowT - lastScan >= 0.25 || nowT < lastScan || !Number.isFinite(brain._rankedZoneTargetYaw)) {
+          brain._rankedZoneScanT = nowT;
+          let bestNeed = -1, bestQx = objective.x, bestQz = objective.z;
+          // Pass 1: inner zone core (±3.2m); Pass 2 (only if core is painted): outer zone edges & approaches (±6.2m)
+          for (let ring = 0; ring < 2; ring++) {
+            const off = ring === 0 ? 3.2 : 6.2;
+            const rad = ring === 0 ? 2.2 : 2.6;
+            for (let qi = 0; qi < 4; qi++) {
+              const qx = objective.x + ((qi & 1) ? off : -off);
+              const qz = objective.z + ((qi & 2) ? off : -off);
+              if (typeof brain._wet === 'function' && brain._wet(qx, qz, objective.y)) continue;
+              const qst = G.paint.regionStats(qx, objective.y, qz, rad, a.team, _rankedAheadScratch);
+              const qn = qst?.n ?? 0;
+              if (qn <= 0) continue;
+              const qEmpty = qst.empty ?? Math.max(0, 1 - (qst.own || 0) - (qst.enemy || 0));
+              const qNeed = qEmpty + (qst.enemy || 0) * 1.35;
+              if (qNeed > bestNeed) { bestNeed = qNeed; bestQx = qx; bestQz = qz; }
+            }
+            if (bestNeed > 0.12) break;
+          }
+          if (bestNeed > 0.08) {
+            const qdx = bestQx - a.pos.x, qdz = bestQz - a.pos.z;
+            const qDist = Math.hypot(qdx, qdz);
+            brain._rankedZoneTargetYaw = qDist > 0.15 ? Math.atan2(qdx, qdz) : baseYaw;
+            if (qDist > 0.45) {
+              brain._rankedZoneMoveX = qdx / qDist;
+              brain._rankedZoneMoveZ = qdz / qDist;
+            } else {
+              const ang = (brain.sweep || 0) * 0.5;
+              brain._rankedZoneMoveX = Math.sin(ang);
+              brain._rankedZoneMoveZ = Math.cos(ang);
+            }
+          } else {
+            // Entire zone & immediate perimeter painted: gently patrol zone perimeter to defend & coat approaches
+            const ang = (brain.sweep || 0) * 0.45;
+            const px = objective.x + Math.sin(ang) * 5.2;
+            const pz = objective.z + Math.cos(ang) * 5.2;
+            const pdx = px - a.pos.x, pdz = pz - a.pos.z;
+            const pDist = Math.hypot(pdx, pdz) || 1;
+            brain._rankedZoneTargetYaw = Math.atan2(pdx, pdz);
+            brain._rankedZoneMoveX = pdx / pDist;
+            brain._rankedZoneMoveZ = pdz / pDist;
+          }
+        }
+        if (horizontal < 3.0 && Number.isFinite(brain._rankedZoneTargetYaw)) {
+          baseYaw = brain._rankedZoneTargetYaw;
+        } else if (horizontal >= 3.0 && horizontal < 7.5 && (brain._rankedZoneMoveX || brain._rankedZoneMoveZ) && Number.isFinite(brain._rankedZoneTargetYaw)) {
+          baseYaw = brain._rankedZoneTargetYaw;
+        }
+        if ((move.lengthSq() <= 0.01 || horizontal < 6.8) && !alreadyRiding) {
+          const zmx = brain._rankedZoneMoveX || 0, zmz = brain._rankedZoneMoveZ || 0;
+          if (zmx * zmx + zmz * zmz > 0.01) {
+            const distFromObj = Math.hypot(a.pos.x - objective.x, a.pos.z - objective.z);
+            if (distFromObj < 7.2) {
+              move.set(zmx, 0, zmz);
+            } else {
+              const bx = objective.x - a.pos.x, bz = objective.z - a.pos.z;
+              const bl = Math.hypot(bx, bz) || 1;
+              move.set(bx / bl, 0, bz / bl);
+            }
+          }
+        }
+      }
       const wantMove = move.lengthSq() > 0.01;
       const midP = botMidProbeParams(a.weapon, rawFam);
       let ahead = _rankedAheadScratch;
@@ -482,11 +558,20 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower) {
         ahead.own = 0; ahead.enemy = 0; ahead.empty = 1; ahead.n = 1;
       }
       const needPaint = botEvaluateTurfPaint(brain, G, a, move, wantMove, baseYaw, ahead, inkFrac);
-      brain._turfPaintValidated = needPaint || action === 'paint' || clamCollectFire;
-      const stab = botStabilizeTurfAim(brain, G, a, rawFam, baseYaw, wantYaw, wantPitch);
+      const forcedPaint = needPaint || action === 'paint' || clamCollectFire;
+      brain._turfPaintNeedPaint = forcedPaint;
+      brain._turfPaintPitchReady = true;
+      brain._turfPaintValidated = forcedPaint;
+      const sweepYaw = action === 'paint'
+        ? baseYaw + Math.sin(brain.sweep || 0) * Math.min(0.55, paintProfile?.sweepAmp ?? 0.45)
+        : wantYaw;
+      const stab = botStabilizeTurfAim(brain, G, a, rawFam, baseYaw, sweepYaw, wantPitch);
       if (stab) {
         if (Number.isFinite(stab.yaw)) wantYaw = stab.yaw;
         if (Number.isFinite(stab.pitch)) wantPitch = stab.pitch;
+      }
+      if (action === 'paint' && wantPitch < -0.35 && Number.isFinite(paintProfile?.pitch)) {
+        wantPitch = paintProfile.pitch;
       }
       _rankedPaintOpts.currentWantYaw = wantYaw;
       _rankedPaintOpts.currentWantPitch = wantPitch;
@@ -496,6 +581,7 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower) {
       _rankedPaintOpts.preserveAim = false;
       _rankedPaintOpts.forcePaintLatch = action === 'paint' || clamCollectFire;
       const mechAim = botApplyTurfPaintMechanics(brain, G, a, dt, move, wantMove, baseYaw, inkFrac, _rankedPaintOpts);
+      // Gate 1 [G1-BLK-1(5)]: Respect weapon-specific aimOut when provided
       if (mechAim) {
         if (Number.isFinite(mechAim.wantYaw)) wantYaw = mechAim.wantYaw;
         if (Number.isFinite(mechAim.wantPitch)) wantPitch = mechAim.wantPitch;
@@ -568,6 +654,14 @@ export function installRankedBots(api = {}) {
       this._rankedBarrierApproach = null;
       this._rankedGoalKey = null;
       this._rankedThrowCd = 0;
+      if (!actor?.alive) {
+        this.mode = 'paint';
+        this.refillUntil = 0;
+        this.retreatT = 0;
+        this._refillElapsed = 0;
+        this._puddleAttempts = 0;
+        this._rankedSafePrevFire = false;
+      }
       return update.call(this, dt);
     }
     if(engine.mode!=='tower'&&this._nativeTowerBoarding)this._nativeTowerBoarding=null;
@@ -605,9 +699,10 @@ export function installRankedBots(api = {}) {
     // firing at the shield. Let the native combat controller own nearby,
     // genuinely visible duels and resume objective steering when they end.
     const enemy = this.target;
-    const rankedEscort = engine.mode === 'rainmaker' && actor.slot % 2 === 1
+    const rankedEscort = engine.mode === 'rainmaker'
       && escortAction(goal?.action)
-      && engine.rule?.state?.carrier !== actorId(actor);
+      && engine.rule?.state?.carrier !== actorId(actor)
+      && (actor.slot % 2 === 1 || (enemy?.alive && Math.hypot(enemy.pos.x - actor.pos.x, enemy.pos.z - actor.pos.z) <= 8.5));
     const towerCombat = engine.mode === 'tower' && towerCombatAction(goal.action);
     // A clam holder heading for the basket fights a visible enemy too, unless
     // the throw itself is already in reach.

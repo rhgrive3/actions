@@ -41,6 +41,13 @@ import * as turfPaint from './bot-turf-paint.mjs';
 const EPS = 1e-6;
 const STANDARD_PAINT_MIN_SPIN = 0.88;
 const DOWNPOUR_SHORT_MODE_SEC = 0.50; // 30F short-range phase before variable long-range transition
+const _splatlingAimOut = { wantYaw: NaN, wantPitch: NaN };
+function wrapAngle(a) {
+  let r = a;
+  while (r > Math.PI) r -= Math.PI * 2;
+  while (r < -Math.PI) r += Math.PI * 2;
+  return r;
+}
 
 export const SPLATLING_ARCHETYPES = Object.freeze({
   quick: Object.freeze({
@@ -51,10 +58,13 @@ export const SPLATLING_ARCHETYPES = Object.freeze({
     paintTargetSpin: 0.90,
     paintSpinJitter: 0.02, // 0.88..0.92 (strictly >= 0.88)
     paintSweepSpeed: 2.35,
+    monoSweepRate: 1.00,
+    monoHalfArc: 0.72,
+    paintPitchFlat: -0.01,
     paintStrafe: 0.38,
     paintPauseOnRelease: 0.02,
-    swimRefillFloor: 0.18,
-    swimRefillResume: 0.42,
+    swimRefillFloor: 0.34,
+    swimRefillResume: 0.72,
     // Capabilities
     canRecharge: false,
     canChargeKeep: false,
@@ -84,13 +94,16 @@ export const SPLATLING_ARCHETYPES = Object.freeze({
     id: 'splatling',
     sourceMainActor: 'WeaponSpinnerStandard',
     // Turf paint (preserves strong Heavy Splatling baseline & >= 0.88 test contract)
-    paintTargetSpin: 0.90,
-    paintSpinJitter: 0.02, // 0.88..0.92
+    paintTargetSpin: 0.92,
+    paintSpinJitter: 0.02, // 0.90..0.94
     paintSweepSpeed: 2.05,
-    paintStrafe: 0.32,
-    paintPauseOnRelease: 0.03,
-    swimRefillFloor: 0.24,
-    swimRefillResume: 0.48,
+    monoSweepRate: 1.38,
+    monoHalfArc: 0.88,
+    paintPitchFlat: -0.01,
+    paintStrafe: 0.34,
+    paintPauseOnRelease: 0.02,
+    swimRefillFloor: 0.30,
+    swimRefillResume: 0.60,
     // Capabilities
     canRecharge: false,
     canChargeKeep: false,
@@ -123,9 +136,12 @@ export const SPLATLING_ARCHETYPES = Object.freeze({
     paintTargetSpin: 0.99,
     paintSpinJitter: 0.01, // 0.98..1.00
     paintSweepSpeed: 1.75,
+    monoSweepRate: 0.95,
+    monoHalfArc: 0.88,
+    paintPitchFlat: 0.0,
     paintStrafe: 0.26,
-    paintPauseOnRelease: 0.03,
-    swimRefillFloor: 0.39,    // Raised above 35% full-charge cost while preserving respawn-at-0.40 test contract
+    paintPauseOnRelease: 0.02,
+    swimRefillFloor: 0.39,    // Preserves respawn-at-0.40 & resume-at-0.68 test contracts
     swimRefillResume: 0.66,
     // Capabilities
     canRecharge: false,
@@ -155,14 +171,18 @@ export const SPLATLING_ARCHETYPES = Object.freeze({
     key: 'downpour',
     id: 's3-spinner-downpour',
     sourceMainActor: 'WeaponSpinnerDownpour',
-    // Turf paint (strictly preserves ~0.24 short-range mode contract)
+    // Turf paint (strictly preserves ~0.24 short-range mode contract; far-wide hybrid gated via cache.multiActive)
     paintTargetSpin: 0.24,
     paintSpinJitter: 0.015, // 0.225..0.255
     paintSweepSpeed: 2.30,
+    monoSweepRate: 1.35,
+    monoHalfArc: 0.78,
+    paintPitchFlat: -0.01,
     paintStrafe: 0.38,
     paintPauseOnRelease: 0.02,
-    swimRefillFloor: 0.26,
-    swimRefillResume: 0.52,
+    swimRefillFloor: 0.32,
+    swimRefillResume: 0.64,
+    turfRechargeInkFloor: 0.48,
     // Capabilities
     canRecharge: true,
     canChargeKeep: false,
@@ -195,10 +215,13 @@ export const SPLATLING_ARCHETYPES = Object.freeze({
     paintTargetSpin: 0.90,
     paintSpinJitter: 0.02, // 0.88..0.92
     paintSweepSpeed: 2.10,
+    monoSweepRate: 0.95,
+    monoHalfArc: 0.76,
+    paintPitchFlat: -0.01,
     paintStrafe: 0.32,
-    paintPauseOnRelease: 0.025,
-    swimRefillFloor: 0.20,
-    swimRefillResume: 0.46,
+    paintPauseOnRelease: 0.02,
+    swimRefillFloor: 0.24,
+    swimRefillResume: 0.52,
     // Capabilities
     canRecharge: true,
     canChargeKeep: true, // Anytime Charge Keep (200F = 3.33s)
@@ -231,8 +254,11 @@ export const SPLATLING_ARCHETYPES = Object.freeze({
     paintTargetSpin: 0.99,
     paintSpinJitter: 0.01, // 0.98..1.00
     paintSweepSpeed: 2.40,
+    monoSweepRate: 1.40,
+    monoHalfArc: 0.90,
+    paintPitchFlat: -0.01,
     paintStrafe: 0.40,
-    paintPauseOnRelease: 0.025,
+    paintPauseOnRelease: 0.02,
     swimRefillFloor: 0.24,
     swimRefillResume: 0.50,
     // Capabilities
@@ -272,6 +298,12 @@ function resetSplatlingLifeState(brain) {
   brain._splatlingHold = 0;
   brain._splatlingPaintKeepCount = 0;
   brain._splatlingSmoothStrafe = undefined;
+  brain._splatlingSweepActive = false;
+  brain._splatlingSweepYaw = NaN;
+  brain._splatlingSweepEnd = NaN;
+  brain._splatlingSweepDir = 1;
+  brain._splatlingRechargeChain = 0;
+  brain._splatlingDownpourLong = false;
 }
 
 function getSplatlingPathStrafeScale(brain, G, actor, weapon, ctx) {
@@ -492,22 +524,33 @@ export function applySplatlingTurfPaint(brain, G, actor, dt, move, wantMove, bas
     ? ctx.wantPaintNow
     : Boolean(brain?._turfPaintLatch && pitchReady && safeInk > 0.10 && (brain?.paintPause || 0) <= 0);
 
-  if (brain && brain._turfPaintValidated === false) {
+  if (brain && brain._turfPaintValidated === false && !wr.charging) {
     it.fire = false;
   }
 
+  // Clear monotonic stream sweep state once stream finishes & transition smoothly to squid if needed
+  if (!wr.streaming && brain?._splatlingSweepActive) {
+    brain._splatlingSweepActive = false;
+    brain._splatlingRechargeChain = 0;
+    brain._splatlingDownpourLong = false;
+  }
+
   // 1. Micro-refill squid hysteresis on own ink when idle (crucial for Hydra's 35% tank cost)
+  // In live multiActive turf games, top up proactively before starting heavy charges so bots.js
+  // never interrupts a charge mid-spin by switching into mode='refill'.
+  const liveFloor = (cache?.multiActive && arch.key === 'hyper') ? 0.57 : arch.swimRefillFloor;
+  const liveResume = (cache?.multiActive && arch.key === 'hyper') ? 0.88 : arch.swimRefillResume;
   if (!wr.streaming && !wr.charging) {
     if (brain?._splatlingMicroRefill) {
-      if (safeInk >= arch.swimRefillResume || !onOwnInk || coolerPending || hasStored) {
+      if (safeInk >= liveResume || !onOwnInk || coolerPending || hasStored) {
         brain._splatlingMicroRefill = 0;
         if (!hasStored) brain._splatlingPaintKeepCount = 0;
       } else {
         it.fire = false;
         it.squid = true;
-        return;
+        return null;
       }
-    } else if (!hasStored && onOwnInk && !coolerPending && safeInk < arch.swimRefillFloor && safeInk > 0.06) {
+    } else if (!hasStored && onOwnInk && !coolerPending && safeInk < liveFloor && safeInk > 0.06) {
       if (brain) brain._splatlingMicroRefill = 1;
       it.fire = false;
       it.squid = true;
@@ -536,33 +579,41 @@ export function applySplatlingTurfPaint(brain, G, actor, dt, move, wantMove, bas
         }
         return;
       }
-      // Preserve stored charge while swimming to next unpainted sector (respecting 2-keep cap when distance known)
-      if ((pathRem <= 0 || pathRem > 8.0) && (brain?._splatlingPaintKeepCount || 0) <= 2) {
+      // Preserve stored charge while swimming to next unpainted sector, bounded by keepMaxSec (1.15s)
+      const keepT = (brain?._splatlingKeepT || 0) + safeDt;
+      if (brain) brain._splatlingKeepT = keepT;
+      if (keepT < (arch.keepMaxSec || 1.15) && (pathRem <= 0 || pathRem > 8.0) && (brain?._splatlingPaintKeepCount || 0) <= 2) {
         it.fire = true;
         it.squid = true;
-        return;
+        return null;
       }
-      it.fire = false;
-      it.squid = true;
+      if (brain) brain._splatlingKeepT = 0;
+      it.fire = true;
+      it.squid = false;
       if (brain) brain._splatlingPaintKeepCount = 0;
-      return;
+      return null;
     }
   }
 
-  // 3. Active firing stream: hose the lane with natural sweep modulation & lateral strafe
+  // 3. Active firing stream: human-like monotonic edge-to-edge sweep & lateral strafe
   if (wr.streaming) {
     it.squid = false;
+    if (brain) brain._coolerPickupPending = true;
     const elapsed = resolveStreamElapsedSec(wr);
     const remFrac = resolveStreamRemainingFrac(wr);
 
-    // Ballpoint Splatling: optional short-range recharge right before the 0.50s mode switch
-    // when unpainted turf remains ahead and ink is healthy (bounded by cooldown).
+    // Ballpoint Splatling: bounded short-range recharge before the 0.50s mode switch
+    // Only when NOT in far-hybrid long-range sweep, ink is healthy (>= 0.48), and chain <= 1
+    const downpourRechargeMinInk = arch.turfRechargeInkFloor || arch.rechargeInkFloor;
+    const downpourChainOk = !cache?.multiActive || ((brain?._splatlingRechargeChain || 0) < 1 && onOwnInk);
     if (
       arch.dualMode &&
+      !brain?._splatlingDownpourLong &&
       rechargeAllowed &&
       wantPaintNow &&
       pitchReady &&
-      safeInk >= arch.rechargeInkFloor &&
+      safeInk >= downpourRechargeMinInk &&
+      downpourChainOk &&
       elapsed >= DOWNPOUR_SHORT_MODE_SEC - 0.06 &&
       elapsed < DOWNPOUR_SHORT_MODE_SEC - 0.01 &&
       (brain?._splatlingRechargeCd || 0) <= 0
@@ -570,18 +621,61 @@ export function applySplatlingTurfPaint(brain, G, actor, dt, move, wantMove, bas
       it.fire = true;
       if (brain) {
         brain._splatlingRechargeCd = 0.38;
+        brain._splatlingRechargeChain = (brain._splatlingRechargeChain || 0) + 1;
         brain._splatlingShotCount = (brain._splatlingShotCount || 0) + 1;
       }
       if (ctx) ctx.strafeHandled = true;
-      return;
+      return null;
     }
 
     it.fire = false;
 
-    // Human-like sweep cadence: wider, fluid sweep early/mid stream, steadying near tail
-    if (brain && Number.isFinite(brain.sweep)) {
-      const paceMod = 0.78 + 0.34 * remFrac;
-      brain.sweep += safeDt * (arch.paintSweepSpeed * paceMod - 2.1) * 0.45;
+    // Monotonic edge-to-edge stream sweep (eliminates robotic 2-3x sine oscillation reversals)
+    let aimOut = null;
+    if (brain && ctx?.preserveAim !== true && Number.isFinite(baseYaw)) {
+      const halfArc = arch.monoHalfArc || 0.76;
+      if (!brain._splatlingSweepActive) {
+        let leftOff = -halfArc;
+        let rightOff = halfArc;
+        if (ctx?.shapeActive && (ctx.shapeActiveCount || 0) > 0) {
+          const sL = wrapAngle((ctx.shapeLeftYaw ?? baseYaw) - baseYaw);
+          const sR = wrapAngle((ctx.shapeRightYaw ?? baseYaw) - baseYaw);
+          const lo = Math.min(sL, sR);
+          const hi = Math.max(sL, sR);
+          leftOff = clamp(Math.min(lo, -halfArc * 0.55), -halfArc, 0.0);
+          rightOff = clamp(Math.max(hi, halfArc * 0.55), 0.0, halfArc);
+        }
+        const lNeed = cache?.leftNeed || 0;
+        const rNeed = cache?.rightNeed || 0;
+        // Start on the more unpainted flank and sweep monotonically across to the opposite edge
+        const startRight = Math.abs(lNeed - rNeed) > 0.12
+          ? (rNeed > lNeed)
+          : (brain._splatlingSweepDir !== 1);
+        const dir = startRight ? 1 : -1;
+        brain._splatlingSweepDir = dir;
+        brain._splatlingSweepYaw = wrapAngle(baseYaw + (startRight ? leftOff : rightOff));
+        brain._splatlingSweepEnd = wrapAngle(baseYaw + (startRight ? rightOff : leftOff));
+        brain._splatlingSweepActive = true;
+      } else {
+        const dir = brain._splatlingSweepDir === -1 ? -1 : 1;
+        // Speed up across already-painted gaps (sampledMidOwn > 0.72 or low local sectorNeed), steady over unpainted
+        const midOwn = Number.isFinite(cache?.sampledMidOwn) ? cache.sampledMidOwn : 0.4;
+        const sn = cache?.sectorNeed;
+        let localNeed = 1 - midOwn;
+        if (sn && halfArc > 1e-4) {
+          const rel = wrapAngle(brain._splatlingSweepYaw - baseYaw);
+          const idx = clamp(Math.round((rel / halfArc) * 2 + 2), 0, 4);
+          if (Number.isFinite(sn[idx])) localNeed = sn[idx];
+        }
+        const skipBoost = localNeed < 0.25 ? 1.60 : (localNeed < 0.45 ? 1.22 : 1.0);
+        const remToEnd = wrapAngle(brain._splatlingSweepEnd - brain._splatlingSweepYaw) * dir;
+        const tailMod = remToEnd <= 0 ? 0.65 : (0.92 + 0.16 * remFrac);
+        const rate = (arch.monoSweepRate || 1.05) * skipBoost * tailMod;
+        brain._splatlingSweepYaw = wrapAngle(brain._splatlingSweepYaw + dir * rate * safeDt);
+      }
+      _splatlingAimOut.wantYaw = brain._splatlingSweepYaw;
+      _splatlingAimOut.wantPitch = Number.isFinite(ctx?.currentWantPitch) ? ctx.currentWantPitch : (arch.paintPitchFlat ?? 0);
+      aimOut = _splatlingAimOut;
     }
 
     // Active lateral strafe ("カニ歩き塗り") during stream emission via Track A resolvePathStrafeScale
@@ -596,7 +690,7 @@ export function applySplatlingTurfPaint(brain, G, actor, dt, move, wantMove, bas
     } else if (ctx?.suppressStrafe && ctx) {
       ctx.strafeHandled = true;
     }
-    return;
+    return aimOut;
   }
 
   // 4. Active spin-up charging: respect archetype spin target & floor-pitch safety contract
@@ -622,15 +716,20 @@ export function applySplatlingTurfPaint(brain, G, actor, dt, move, wantMove, bas
     const wave = humanCadenceWave(brain, actor);
     let targetSpin = arch.paintTargetSpin + wave * arch.paintSpinJitter;
     if (arch.dualMode) {
-      // Ballpoint short-range paint contract (~0.24)
+      // Ballpoint short-range paint contract (~0.24; [G1-COND-2] ablation proved +244.5 m² over far-hybrid)
       targetSpin = clamp(targetSpin, 0.22, 0.26);
+      if (brain) brain._splatlingDownpourLong = false;
     } else {
       // Standard splatling full spin-up contract (>= 0.88)
       targetSpin = clamp(targetSpin, STANDARD_PAINT_MIN_SPIN, 1.0);
     }
 
-    if (chargeVal >= targetSpin || safeInk < 0.16) {
-      if (!pitchReady && safeInk >= 0.16) {
+    // Prevent 1-frame charge-release chatter when ink is near abortInk off own ink:
+    // only trigger early low-ink release once chargeVal >= 0.25 (meaningful burst) or true empty (< 0.08).
+    const abortInk = cache?.multiActive ? (arch.dualMode ? 0.14 : 0.20) : 0.16;
+    const lowInkAbort = arch.dualMode ? (safeInk < 0.08 || (safeInk < abortInk && chargeVal >= 0.20)) : (safeInk < abortInk);
+    if (chargeVal >= targetSpin || lowInkAbort) {
+      if (!pitchReady && !lowInkAbort) {
         // Hold spin while aimPitch recovers from floor-look (bot-turf-paint.test.mjs contract)
         it.fire = true;
         it.squid = false;
@@ -649,11 +748,22 @@ export function applySplatlingTurfPaint(brain, G, actor, dt, move, wantMove, bas
       it.squid = false;
     }
     if (ctx) ctx.strafeHandled = true;
-    return;
+    if (brain && ctx?.preserveAim !== true && Number.isFinite(baseYaw) && chargeVal >= targetSpin - 0.22) {
+      const halfArc = arch.monoHalfArc || 0.76;
+      const lNeed = cache?.leftNeed || 0;
+      const rNeed = cache?.rightNeed || 0;
+      const nextStartRight = Math.abs(lNeed - rNeed) > 0.12 ? (rNeed > lNeed) : (brain._splatlingSweepDir !== 1);
+      _splatlingAimOut.wantYaw = wrapAngle(baseYaw + (nextStartRight ? -halfArc * 0.75 : halfArc * 0.75));
+      _splatlingAimOut.wantPitch = Number.isFinite(ctx?.currentWantPitch) ? ctx.currentWantPitch : (arch.paintPitchFlat ?? 0);
+      return _splatlingAimOut;
+    }
+    return null;
   }
 
   // 5. Idle / ready to spin up next paint burst
-  if (wantPaintNow && (wr.cooldown || 0) <= EPS) {
+  // Never start a charge in multiActive when ink is below abortInk + margin (prevents 1-frame abort chatter off own ink)
+  const minStartInk = 0.10;
+  if (wantPaintNow && safeInk >= minStartInk && (wr.cooldown || 0) <= EPS) {
     it.fire = true;
     it.squid = false;
   } else if (!wantPaintNow && onOwnInk && wantMove && !coolerPending) {

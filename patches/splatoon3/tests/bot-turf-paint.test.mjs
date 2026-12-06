@@ -11,12 +11,16 @@ import {
   botRawWeaponFamily,
   botWeaponPaintProfile,
   botRefillPuddleMinInkFrac,
+  botRefillThresholds,
   botApplyRefillPuddle,
   resolvePathStrafeScale,
   botMidProbeParams,
   botSwimTransitDist,
   botTrySprinklerTurfThrow,
   botSafeRankedFire,
+  hasRealPaintArena,
+  botAdvancePathAndTrackProgress,
+  botRecordPaintGoal,
 } from '../runtime/bot-turf-paint.mjs';
 import { MAIN_WEAPON_CATALOG } from '../runtime/main-weapon-catalog-data.mjs';
 import { adaptBuildSource } from '../../../scripts/inkwave-source-composition.mjs';
@@ -1252,10 +1256,13 @@ test('Track A Iteration 2: [G2-BLK-1] flat-ground profiles & [G2-BLK-2] transitS
   assert.equal(wellProf.pitch, 0.0);
   assert.equal(wellProf.stringerChargeCap, 0.15);
   assert.equal(botWeaponPaintProfile({ sourceMainActor: 'WeaponRollerHunter' }, 'roller').pitch, -0.14);
-  assert.equal(botWeaponPaintProfile({ sourceMainActor: 'WeaponBrushHeavy' }, 'brush').sweepAmp, 0.62);
+  assert.equal(botWeaponPaintProfile({ sourceMainActor: 'WeaponBrushHeavy' }, 'brush').sweepAmp, 0.54);
+  const hokusaiProf = botWeaponPaintProfile({ sourceMainActor: 'WeaponBrushNormal' }, 'brush');
+  assert.equal(hokusaiProf.pitch, 0.06);
+  assert.equal(hokusaiProf.sweepAmp, 0.66);
   const pabloProf = botWeaponPaintProfile({ sourceMainActor: 'WeaponBrushMini' }, 'brush');
-  assert.equal(pabloProf.pitch, 0.055);
-  assert.equal(pabloProf.sweepAmp, 0.78);
+  assert.equal(pabloProf.pitch, 0.03);
+  assert.equal(pabloProf.sweepAmp, 0.72);
 
   // [G2-BLK-2] transitSkip === true using cache.sampledMidOwn >= 0.58
   const mkPaintG = (nearOwn) => ({
@@ -1281,4 +1288,108 @@ test('Track A Iteration 2: [G2-BLK-1] flat-ground profiles & [G2-BLK-2] transitS
   const tsBrain2 = { _paintObservationEpoch: 2, _pathRemaining: () => 12.0 };
   const notSkipped = botEvaluateTurfPaint(tsBrain2, mkPaintG(0.68), tsActor, { x: 0, z: 1 }, true, 0, { own: 0.50, enemy: 0.0, n: 10 }, 0.70);
   assert.equal(notSkipped, true, 'must keep painting when sampledMidOwn < 0.58');
+});
+
+test('Phase 4 Layer 1: pitchReady/needPaint separation, hasRealPaintArena, shape sweep, Look-Ahead progress, ping-pong penalty & Tier 2 transitSkip', () => {
+  // 1. hasRealPaintArena enables 60x60 flat box arena while keeping minimal mocks false
+  assert.equal(hasRealPaintArena({ level: { faces: [1, 2] } }), false);
+  assert.equal(hasRealPaintArena({ level: { faces: [1, 2, 3, 4, 5], bounds: { minX: -30, maxX: 30, minZ: -30, maxZ: 30 } }, nav: { nodes: new Array(100) } }), true);
+
+  // 2. _turfPaintNeedPaint=false does NOT poison pitchReady for charging weapons (Role 4/5 fix)
+  const strActor = {
+    team: 0, grounded: true, groundTeam: 1, pos: { x: 0, y: 0, z: 0 },
+    weapon: { catalogRecord: { family: 'stringer', sourceActor: 'WeaponStringerNormal' }, sourceMainActor: 'WeaponStringerNormal', range: 14 },
+    weaponRunner: { charging: true, charge: 0.45, cooldown: 0 },
+    intent: { fire: true, squid: false, sub: false, special: false },
+  };
+  const strBrain = { _turfPaintLatch: false, _turfPaintNeedPaint: false, _turfPaintPitchReady: true, _turfPaintValidated: false, aimPitch: 0 };
+  botApplyTurfPaintMechanics(strBrain, { match: { mode: 'turf', time: 60 } }, strActor, 1 / 60, { x: 0, z: 1 }, true, 0, 0.8);
+  assert.equal(strActor.intent.fire, false, 'stringer releases charge cleanly when pitchReady=true even if needPaint=false');
+
+  // 3. Look-Ahead waypoint consumption prevents false noProg while moving past path[pi] toward path[ti]
+  const nodes = Array.from({ length: 10 }, (_, i) => ({ x: 0, y: 0, z: i * 1.5 }));
+  const navG = { nav: { nodes }, level: { faces: [1, 2, 3, 4, 5], bounds: { minX: -30, maxX: 30, minZ: -30, maxZ: 30 } } };
+  const moveActor = { pos: { x: 0.9, y: 0, z: 2.2 }, grounded: true, groundTeam: 1, intent: { fire: true } };
+  const moveBrain = { mode: 'paint', path: [0, 1, 2, 3, 4, 5], pi: 0, noProg: 0.4, bestD: 2.0, _lastStepX: 0.9, _lastStepZ: 2.1 };
+  const out = { x: 0, z: 1 };
+  botAdvancePathAndTrackProgress(moveBrain, navG, moveActor, 1 / 60, out, 5, 2.38);
+  assert.ok(moveBrain.pi >= 2, `expected forward projection to consume passed nodes, pi=${moveBrain.pi}`);
+  assert.ok(moveBrain.noProg < 0.4, `expected noProg to decay while moving forward, noProg=${moveBrain.noProg}`);
+
+  // Role 8 contract: refill on own ink resets noProg & _trueStuckT
+  const refBrain = { mode: 'refill', noProg: 1.5, _trueStuckT: 0.8 };
+  botAdvancePathAndTrackProgress(refBrain, navG, moveActor, 1 / 60, out, 0, 1.0);
+  assert.equal(refBrain.noProg, 0);
+  assert.equal(refBrain._trueStuckT, 0);
+
+  // 4. Ping-pong ring buffer penalizes recently visited goals
+  const ppBrain = { t: 10 };
+  const ppActor = { id: 1, team: 0, weapon: { range: 12 } };
+  const ppG = { time: 10, level: { faces: new Array(12).fill({}) } };
+  const node1 = { x: 10, y: 0, z: 10, nb: [1, 2, 3, 4] };
+  const st = { empty: 0.5, enemy: 0.0, own: 0.5, n: 16 };
+  const scoreBefore = botScorePaintCandidate(ppBrain, ppG, ppActor, node1, 8, 0.5, st, 10);
+  botRecordPaintGoal(ppBrain, ppG, node1);
+  const scoreAfter = botScorePaintCandidate(ppBrain, { ...ppG, time: 12 }, ppActor, node1, 8, 0.5, st, 10);
+  assert.ok(scoreAfter < scoreBefore - 5.0, `expected ping-pong penalty, before=${scoreBefore}, after=${scoreAfter}`);
+
+  // 5. Tier 2 transitSkip triggers even at full ink (0.95) when all 5 sectors are painted
+  const fullPaintedG = {
+    level: { faces: [1, 2, 3, 4, 5], bounds: { minX: -30, maxX: 30, minZ: -30, maxZ: 30 } },
+    nav: { nodes: new Array(100) },
+    paint: {
+      grid: {},
+      regionStats: (_x, _y, _z, _r, _t, out) => { out.own = 0.88; out.enemy = 0; out.empty = 0.12; out.n = 20; return out; },
+    },
+  };
+  const ts2Actor = { team: 0, groundTeam: 1, pos: { x: 0, y: 0, z: 0 }, weapon: { range: 12 }, alive: true, hp: 100 };
+  const ts2Brain = { _paintObservationEpoch: 1, _pathRemaining: () => 8.0 };
+  const need2 = botEvaluateTurfPaint(ts2Brain, fullPaintedG, ts2Actor, { x: 0, z: 1 }, true, 0, { own: 0.85, enemy: 0, empty: 0.15, n: 20 }, 0.95);
+  assert.equal(need2, false, 'Tier 2 transitSkip must skip painting at full ink when all 5 sectors are painted');
+  assert.equal(ts2Brain._turfMultiCache.shapeActiveCount, 0);
+});
+
+test('Phase 4 Layer 2 (Role 8): botRefillThresholds, own-ink hold (RC-1), no dry-squid (RC-3), puddle guard (RC-5), and death reset (RC-2)', () => {
+  // 1. Weapon-calibrated thresholds: heavy ink-consume / long lock enters higher and exits earlier than light shooter
+  const lightW = { kind: 'shooter', inkPerShot: 0.9, inkRecoverStop: 0.33 };
+  const heavyW = { kind: 'blaster', inkPerShot: 11.0, inkRecoverStop: 1.17 };
+  const thLight = botRefillThresholds(lightW, 'shooter');
+  const thHeavy = botRefillThresholds(heavyW, 'blaster');
+  assert.ok(thHeavy.enterFrac > thLight.enterFrac, `heavy enterFrac (${thHeavy.enterFrac}) > light (${thLight.enterFrac})`);
+  assert.ok(thHeavy.exitMin < thLight.exitMin, `heavy exitMin (${thHeavy.exitMin}) < light (${thLight.exitMin})`);
+  assert.equal(botRefillThresholds(heavyW, 'blaster'), thHeavy, 'WeakMap cache returns identical frozen object');
+
+  // 2. RC-1: onOwnInk holds submerged position (zeroes move) and never fires
+  const move = { x: 1, y: 0, z: 0, set(x, y, z) { this.x = x; this.y = y; this.z = z; } };
+  const ownActor = { alive: true, grounded: true, groundTeam: 1, weapon: heavyW, intent: { fire: true, squid: false }, weaponRunner: { cooldown: 0 } };
+  const ownBrain = { mode: 'refill', t: 10, _refillElapsed: 0.5, _puddleAttempts: 1, _pathRemaining: () => 5.0 };
+  botApplyRefillPuddle(ownBrain, {}, ownActor, 1 / 60, 'blaster', 0.30, -0.1, move);
+  assert.equal(ownActor.intent.squid, true);
+  assert.equal(ownActor.intent.fire, false);
+  assert.equal(move.x, 0);
+  assert.equal(move.z, 0);
+  assert.equal(ownBrain._puddleAttempts, 0);
+
+  // 3. RC-3: off own ink with remaining > 2 MUST NOT enter dry-ground squid (rate=0 recovery)
+  const dryActor = { alive: true, grounded: true, groundTeam: 0, weapon: heavyW, intent: { fire: false, squid: false }, weaponRunner: { cooldown: 0 } };
+  const dryBrain = { mode: 'refill', t: 10, _refillElapsed: 0.2, _pathRemaining: () => 6.0 };
+  botApplyRefillPuddle(dryBrain, {}, dryActor, 1 / 60, 'blaster', 0.20, -0.1, move);
+  assert.equal(dryActor.intent.squid, false, 'must stay in kid form off own ink so inkRefillKid runs');
+
+  // 4. RC-5: puddle landing wait (0.25s) and max 2 attempts cap
+  const pudActor = { alive: true, grounded: true, groundTeam: 0, weapon: heavyW, intent: { fire: false, squid: false }, weaponRunner: { cooldown: 0 } };
+  const pudBrain = { mode: 'refill', t: 10.0, aimPitch: -0.9, _puddleLastShotT: -9, _puddleAttempts: 0, _pathRemaining: () => 0.3 };
+  botApplyRefillPuddle(pudBrain, {}, pudActor, 1 / 60, 'blaster', 0.20, -0.1);
+  assert.equal(pudActor.intent.fire, true, 'first puddle shot fires');
+  assert.equal(pudBrain._puddleAttempts, 1);
+  pudBrain.t = 10.10; // within 0.25s landing wait
+  botApplyRefillPuddle(pudBrain, {}, pudActor, 1 / 60, 'blaster', 0.20, -0.1);
+  assert.equal(pudActor.intent.fire, false, 'waits 0.25s for first puddle to land');
+  pudBrain.t = 10.40;
+  botApplyRefillPuddle(pudBrain, {}, pudActor, 1 / 60, 'blaster', 0.20, -0.1);
+  assert.equal(pudActor.intent.fire, true, 'second puddle shot fires after wait');
+  assert.equal(pudBrain._puddleAttempts, 2);
+  pudBrain.t = 10.80;
+  botApplyRefillPuddle(pudBrain, {}, pudActor, 1 / 60, 'blaster', 0.20, -0.1);
+  assert.equal(pudActor.intent.fire, false, 'blocks 3rd puddle attempt after cap=2');
 });

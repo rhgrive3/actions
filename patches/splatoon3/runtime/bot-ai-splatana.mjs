@@ -63,9 +63,14 @@ export const SPLATANA_PROFILES = Object.freeze({
     lowInkChargeFrac: 0.14,  // 11.7% charge ink cost
     inkRecoverFrac: 0.18,
     inkRecoverExitFrac: 0.36,
-    paintPitch: -0.095,
-    paintSweepAmp: 0.44,
-    paintStrafe: 0.34,
+    paintPitch: -0.075,
+    paintSweepAmp: 0.22,
+    paintStrafe: 0.92,
+    bandHoldMin: 1.6,
+    bandHoldMax: 2.4,
+    bandLeadYaw: 0.08,
+    laneStepYaw: 0.36,
+    maxFollowYaw: 0.44,
     usePathChargeInTurf: true,
     reserveWindow: 11 / HZ,
     chargeHoldMax: 0.26,
@@ -104,9 +109,14 @@ export const SPLATANA_PROFILES = Object.freeze({
     lowInkChargeFrac: 0.09,  // Only 6% charge / 3% horiz ink cost
     inkRecoverFrac: 0.12,
     inkRecoverExitFrac: 0.28,
-    paintPitch: -0.09,
-    paintSweepAmp: 0.50,
-    paintStrafe: 0.38,
+    paintPitch: -0.070,
+    paintSweepAmp: 0.18,
+    paintStrafe: 1.05,
+    bandHoldMin: 1.4,
+    bandHoldMax: 2.1,
+    bandLeadYaw: 0.07,
+    laneStepYaw: 0.34,
+    maxFollowYaw: 0.42,
     usePathChargeInTurf: false,
     reserveWindow: 14 / HZ,
     chargeHoldMax: 0.24,
@@ -145,9 +155,14 @@ export const SPLATANA_PROFILES = Object.freeze({
     lowInkChargeFrac: 0.22,  // Heavy 13% charge cost + 50F ink recovery lag
     inkRecoverFrac: 0.24,    // Brief squid-recover on own ink when outside immediate danger
     inkRecoverExitFrac: 0.44,
-    paintPitch: -0.10,
-    paintSweepAmp: 0.40,
-    paintStrafe: 0.30,
+    paintPitch: -0.085,
+    paintSweepAmp: 0.14,
+    paintStrafe: 0.95,
+    bandHoldMin: 1.8,
+    bandHoldMax: 2.6,
+    bandLeadYaw: 0.06,
+    laneStepYaw: 0.40,
+    maxFollowYaw: 0.48,
     usePathChargeInTurf: false, // Decavitator horiz painting is denser & far more ink-efficient
     reserveWindow: 14 / HZ,
     chargeHoldMax: 0.26,
@@ -255,7 +270,12 @@ function initRuntimeFields(st, actorId) {
   st.strafeTimer = 0.45 + nextRand01(st) * 0.45;
   st.smoothSide = st.strafeDir * 0.75;
   st.turfStrafeDir = st.strafeDir;
-  st.turfStrafeTimer = 0.65 + nextRand01(st) * 0.65;
+  st.turfStrafeTimer = 1.6 + nextRand01(st) * 0.8;
+  st.smoothYawOff = 0;
+  st.laneIdx = 0;
+  st.laneDir = st.strafeDir;
+  st.pathChargeCd = 0;
+  st.postPathSwimT = 0;
   st.swingJitter = nextRandSigned(st);
   st.spacingBreath = nextRandSigned(st) * 0.45;
   st.life = null;
@@ -270,6 +290,11 @@ function resetSplatanaTransientState(st) {
   st.lastCharge = 0;
   st.turfPathCharge = false;
   st.turfSwingCount = 0;
+  st.smoothYawOff = 0;
+  st.laneIdx = 0;
+  st.laneDir = 1;
+  st.pathChargeCd = 0;
+  st.postPathSwimT = 0;
   st.inStepBand = false;
   st.inHorizBand = false;
   st.inkRecovering = false;
@@ -433,6 +458,7 @@ export function applySplatanaTurfPaint(brain, G, actor, dt, move, wantMove, base
     st.inStepBand = false;
     st.inHorizBand = false;
     st.inkRecovering = false;
+    st.postPathSwimT = 0;
     return null;
   }
   if (it.sub || brain._bombAim || wr.aimingSub) {
@@ -442,13 +468,19 @@ export function applySplatanaTurfPaint(brain, G, actor, dt, move, wantMove, base
     st.turfPathCharge = false;
     st.wasCharging = false;
     st.lastCharge = 0;
+    st.postPathSwimT = 0;
     return null;
   }
 
   const safeDt = Number.isFinite(dt) && dt >= 0 ? dt : (1 / HZ);
+  const rawBaseYaw = baseYaw;
   inkFrac = finite(inkFrac, 0);
   baseYaw = finite(baseYaw, 0);
   const curCharge = finite(wr.charge, 0);
+
+  // Decay turf-only timers
+  if ((st.pathChargeCd || 0) > 0) st.pathChargeCd = Math.max(0, st.pathChargeCd - safeDt);
+  if ((st.postPathSwimT || 0) > 0) st.postPathSwimT = Math.max(0, st.postPathSwimT - safeDt);
 
   // Reset combat-only timers when in turf paint mode
   st.comboFollowupT = 0;
@@ -474,57 +506,44 @@ export function applySplatanaTurfPaint(brain, G, actor, dt, move, wantMove, base
   const suppressStrafe = Boolean(ctx?.suppressStrafe);
   const preserveAim = Boolean(ctx?.preserveAim);
 
-  // Decavitator (heavy) paint ink hysteresis (C6-6: 6.5%/30F + 50F lock -> 18% to 38%)
-  if (profile.archetype === 'heavy') {
-    if (st.inkRecovering) {
-      if (inkFrac >= 0.38 || onEnemyInk || timeLeft <= 6.5) {
-        st.inkRecovering = false;
-      } else {
-        it.fire = false;
-        st.turfPathCharge = false;
-        if (!brain._coolerPickupPending && onOwnInk) it.squid = true;
-        st.wasCharging = !!wr.charging;
-        st.lastCharge = curCharge;
-        return null;
-      }
-    } else if (inkFrac < 0.18 && !onEnemyInk && timeLeft > 6.5) {
-      st.inkRecovering = true;
-      it.fire = false;
-      st.turfPathCharge = false;
-      if (!brain._coolerPickupPending && onOwnInk) it.squid = true;
-      st.wasCharging = !!wr.charging;
-      st.lastCharge = curCharge;
-      return null;
-    }
-  }
+  // RC-1 Fix: Clear combat-only heavy inkRecovering in turf paint so Decavitator never stalls on dry ground
+  // or fragments into double-refills; Layer 2 handles clean refill & band-end squid transit handles ink recovery.
+  st.inkRecovering = false;
 
-  const pitchReady = typeof ctx?.pitchReady === 'boolean'
-    ? ctx.pitchReady
-    : (typeof brain._turfPaintValidated === 'boolean' ? brain._turfPaintValidated : true);
+  // RC-2 Fix: Strictly separate ctx.pitchReady (pure pitch gate) from ctx.needPaint (coverage latch).
+  const pitchReady = typeof ctx?.pitchReady === 'boolean' ? ctx.pitchReady : true;
   const needPaint = typeof ctx?.needPaint === 'boolean'
     ? ctx.needPaint
     : Boolean(brain._turfPaintLatch ?? true);
   const wantPaintNow = Boolean(needPaint && pitchReady && inkFrac > 0.10);
 
-  if (wr.charging && !pitchReady && inkFrac >= 0.15) {
-    it.fire = true;
-    return null;
+  // Track completed swings (including saberReserve replays via catalogState.saberSwing.serial)
+  const swingSerial = wr.catalogState?.saberSwing?.serial || 0;
+  const serialAdvanced = swingSerial > (st.lastSwingSerial || 0);
+  if (serialAdvanced) {
+    st.lastSwingSerial = swingSerial;
   }
-  if (brain._turfPaintValidated === false && ctx?.pitchReady !== true) {
-    it.fire = false;
-    st.turfPathCharge = false;
-    return null;
-  }
-
-  // Track completed swings to pace occasional path-carving vertical slashes when enabled
-  if (st.wasCharging && !wr.charging) {
+  if (serialAdvanced || (st.wasCharging && !wr.charging)) {
     st.turfSwingCount++;
     st.turfPathCharge = false;
+    // Step to next adjacent parallel lane (-1 -> 0 -> +1 -> 0 -> -1) once per completed swing
+    let nextIdx = (st.laneIdx || 0) + (st.laneDir || 1);
+    if (nextIdx > 1) { nextIdx = 0; st.laneDir = -1; }
+    else if (nextIdx < -1) { nextIdx = 0; st.laneDir = 1; }
+    st.laneIdx = nextIdx;
   }
 
-  // Decide whether to do a full-charge vertical path-carving slash:
-  // Only when enabled by profile, moving along an unpainted/enemy path with healthy ink.
-  const onNonOwnInk = actor.groundTeam !== 1;
+  // Brief squid-swim dash along a freshly carved Stamper vertical runway when on own ink
+  if ((st.postPathSwimT || 0) > 0 && onOwnInk && !wr.charging && !brain._coolerPickupPending && wantMove) {
+    it.fire = false;
+    it.squid = true;
+    st.wasCharging = false;
+    st.lastCharge = curCharge;
+    return null;
+  }
+
+  // Decide whether to carve a long unpainted/enemy corridor with one full-charge non-stepped vertical slash
+  // (Stamper normal only; Wiper lite & Decavitator heavy stay 100% on horizontal band-painting).
   const longPathAhead = typeof brain._pathRemaining === 'function' ? brain._pathRemaining() > 14.0 : false;
   const effOwn = cache?.multiActive && Number.isFinite(cache.effOwn) ? cache.effOwn : 0.5;
   const wantPathCharge = Boolean(
@@ -532,33 +551,36 @@ export function applySplatanaTurfPaint(brain, G, actor, dt, move, wantMove, base
     !brain.target &&
     wantMove &&
     wantPaintNow &&
-    inkFrac > 0.45 &&
-    onNonOwnInk &&
+    inkFrac > 0.55 &&
     longPathAhead &&
-    effOwn < 0.35 &&
-    (st.turfSwingCount % 4 === 3)
+    effOwn < 0.25 &&
+    (st.pathChargeCd || 0) <= 0
   );
 
   if (wr.charging) {
     if (st.turfPathCharge) {
-      if (inkFrac < 0.14 || !pitchReady) {
+      if (inkFrac < 0.14 || !pitchReady || !needPaint) {
+        // Safe immediate release without charge-lock stall
         it.fire = false;
         st.turfPathCharge = false;
+        suppressForwardStep(move, baseYaw, brain._smoothStrafe ?? st.turfStrafeDir);
       } else if (curCharge >= FULL_CHARGE) {
         // Release full-charge vertical path slash without accidental step-lunge lag
         it.fire = false;
         st.turfPathCharge = false;
+        st.pathChargeCd = 3.5;
+        st.postPathSwimT = 0.42;
         suppressForwardStep(move, baseYaw, brain._smoothStrafe ?? st.turfStrafeDir);
       } else {
         it.fire = true;
+        if (curCharge >= profile.stepSuppressCharge) {
+          suppressForwardStep(move, baseYaw, brain._smoothStrafe ?? st.turfStrafeDir);
+        }
       }
     } else {
-      // Standard horizontal turf slash: release immediately once charged past minimal frame
-      if (curCharge >= 0.02 || inkFrac < 0.15) {
-        it.fire = (!pitchReady && inkFrac >= 0.15);
-      } else {
-        it.fire = true;
-      }
+      // RC-2 Fix: Hold only when pure ctx.pitchReady is false (brief post-footPaint pitch recovery)
+      // and strictly below full charge (< 0.85); release immediately whenever pitchReady is true (even if needPaint=false).
+      it.fire = (!pitchReady && inkFrac >= 0.15 && curCharge < 0.85);
     }
   } else if (wantPaintNow) {
     if (wantPathCharge && (wr.cooldown || 0) <= EPS && !wr.catalogState?.pending && !wr.catalogState?.melee) {
@@ -573,33 +595,65 @@ export function applySplatanaTurfPaint(brain, G, actor, dt, move, wantMove, base
   } else {
     st.turfPathCharge = false;
     it.fire = false;
+    // Smooth squid transit between painted bands (absorbs 40F/50F ink recovery lock naturally)
+    if (onOwnInk && wantMove && !brain._coolerPickupPending && !wr.catalogState?.pending && !wr.catalogState?.melee) {
+      it.squid = true;
+    }
   }
 
-  // Natural lateral crab-walk ("カニ歩き塗り") routed through Track A's resolvePathStrafeScale ([BLK-6])
+  // Parallel Band Crab-Walk ("平行帯カニ歩き塗り") routed through resolvePathStrafeScale ([G1-BLK-6])
   const activelyPainting = it.fire || wr.charging || ((wr.cooldown || 0) > EPS && needPaint);
   const pathScale = (st.turfPathCharge || suppressStrafe)
     ? 0
     : (typeof resolvePathStrafeScale === 'function'
         ? resolvePathStrafeScale(brain, G, actor, actor.weapon, 'splatana', ctx)
         : 0.18);
-  const strafeRatio = profile.paintStrafe * pathScale;
+  const strafeRatio = clamp(profile.paintStrafe * pathScale, 0, 0.85);
 
   if (ctx && (activelyPainting || st.turfPathCharge)) {
     ctx.strafeHandled = true;
   }
 
+  let smoothSign = Number.isFinite(brain._smoothStrafe) ? brain._smoothStrafe : st.turfStrafeDir;
   if (activelyPainting && wantMove && strafeRatio > 0 && move && typeof move.x === 'number') {
     st.turfStrafeTimer -= safeDt;
-    if (st.turfStrafeTimer <= 0) {
-      st.turfStrafeDir = -st.turfStrafeDir;
-      st.turfStrafeTimer = 0.75 + nextRand01(st) * 0.85;
+    const holdMin = profile.bandHoldMin || 1.5;
+    const holdMax = profile.bandHoldMax || 2.3;
+
+    // Early band reversal when approaching arena wall or losing forward progress
+    let nearBandWall = (brain.noProg || 0) > 0.22;
+    const bounds = G?.level?.bounds;
+    if (!nearBandWall && bounds && actor.pos) {
+      const probeX = actor.pos.x + Math.cos(baseYaw) * st.turfStrafeDir * 3.5;
+      const probeZ = actor.pos.z - Math.sin(baseYaw) * st.turfStrafeDir * 3.5;
+      if (
+        (Number.isFinite(bounds.minX) && probeX < bounds.minX + 2.5) ||
+        (Number.isFinite(bounds.maxX) && probeX > bounds.maxX - 2.5) ||
+        (Number.isFinite(bounds.minZ) && probeZ < bounds.minZ + 2.5) ||
+        (Number.isFinite(bounds.maxZ) && probeZ > bounds.maxZ - 2.5)
+      ) {
+        nearBandWall = true;
+      }
     }
+
+    if (nearBandWall || st.turfStrafeTimer <= 0) {
+      st.turfStrafeDir = -st.turfStrafeDir;
+      st.turfStrafeTimer = holdMin + nextRand01(st) * (holdMax - holdMin);
+    }
+
+    // Prefer unpainted 5-sector shape flank when clearly biased; otherwise sustain parallel band direction
+    const shapeOff = (ctx?.shapeActive && ctx.shapeActiveCount > 0 && Number.isFinite(ctx.shapeCenterYaw))
+      ? wrapAngle(ctx.shapeCenterYaw - baseYaw)
+      : 0;
     const flankBias = cache?.flankBias || 0;
-    const targetSign = Math.abs(flankBias) > 0.05
-      ? (flankBias > 0 ? 1 : -1)
-      : st.turfStrafeDir;
-    const prevStrafe = brain._smoothStrafe ?? targetSign;
-    const smoothSign = prevStrafe + (targetSign - prevStrafe) * Math.min(1, safeDt * 7.5);
+    let targetSign = st.turfStrafeDir;
+    if (!nearBandWall) {
+      if (Math.abs(shapeOff) > 0.14) targetSign = shapeOff > 0 ? 1 : -1;
+      else if (Math.abs(flankBias) > 0.12) targetSign = flankBias > 0 ? 1 : -1;
+    }
+
+    const prevStrafe = Number.isFinite(brain._smoothStrafe) ? brain._smoothStrafe : targetSign;
+    smoothSign = prevStrafe + (targetSign - prevStrafe) * Math.min(1, safeDt * 5.5);
     brain._smoothStrafe = smoothSign;
 
     const perpX = Math.cos(baseYaw) * smoothSign;
@@ -612,21 +666,51 @@ export function applySplatanaTurfPaint(brain, G, actor, dt, move, wantMove, base
 
   if (preserveAim) return null;
   if (st.turfPathCharge) {
+    if (!Number.isFinite(rawBaseYaw)) return null;
     const out = st.aimOut;
     out.wantYaw = baseYaw;
     out.wantPitch = -0.05;
     return out;
   }
-  const refYaw = Number.isFinite(ctx?.currentWantYaw)
-    ? ctx.currentWantYaw
-    : (Number.isFinite(ctx?.wantYaw) ? ctx.wantYaw : (activelyPainting ? baseYaw : NaN));
-  if (Number.isFinite(refYaw)) {
-    const out = st.aimOut;
-    out.wantYaw = refYaw;
-    out.wantPitch = profile.paintPitch;
-    return out;
+
+  // Smooth human band-edge tracking (replaces high-frequency sinusoidal oscillation)
+  const hasValidYaw = Number.isFinite(rawBaseYaw) || Number.isFinite(ctx?.currentWantYaw) || Number.isFinite(ctx?.wantYaw);
+  if (!hasValidYaw) return null;
+
+  const anchorYaw = Number.isFinite(rawBaseYaw)
+    ? rawBaseYaw
+    : (Number.isFinite(ctx?.currentWantYaw) ? ctx.currentWantYaw : ctx.wantYaw);
+  const maxFollow = profile.maxFollowYaw || 0.42;
+  const laneStep = profile.laneStepYaw || 0.36;
+  const laneIdx = st.laneIdx || 0;
+
+  let desiredOff = 0;
+  if (activelyPainting) {
+    if (ctx?.shapeActive && ctx.shapeActiveCount > 0 && Number.isFinite(ctx.shapeCenterYaw)) {
+      const centerOff = wrapAngle(ctx.shapeCenterYaw - anchorYaw);
+      const leftOff = Number.isFinite(ctx.shapeLeftYaw) ? wrapAngle(ctx.shapeLeftYaw - anchorYaw) : (centerOff - laneStep);
+      const rightOff = Number.isFinite(ctx.shapeRightYaw) ? wrapAngle(ctx.shapeRightYaw - anchorYaw) : (centerOff + laneStep);
+      const lo = Math.min(leftOff, rightOff);
+      const hi = Math.max(leftOff, rightOff);
+      // Step across unpainted lanes (-1, 0, +1) clamped inside the live unpainted sector span
+      const stepped = centerOff + laneIdx * laneStep;
+      const span = hi - lo;
+      desiredOff = span >= 0.22
+        ? clamp(stepped, Math.max(-maxFollow, lo - 0.08), Math.min(maxFollow, hi + 0.08))
+        : clamp(centerOff + laneIdx * (laneStep * 0.55), -maxFollow, maxFollow);
+    } else {
+      desiredOff = clamp(laneIdx * laneStep, -maxFollow, maxFollow);
+    }
   }
-  return null;
+
+  // Smooth human transition between lanes (fast enough to settle before next swing, zero mid-swing jitter)
+  const prevOff = Number.isFinite(st.smoothYawOff) ? st.smoothYawOff : 0;
+  st.smoothYawOff = prevOff + (desiredOff - prevOff) * Math.min(1, safeDt * 9.0);
+
+  const out = st.aimOut;
+  out.wantYaw = wrapAngle(anchorYaw + st.smoothYawOff);
+  out.wantPitch = profile.paintPitch;
+  return out;
 }
 
 /**

@@ -28,6 +28,7 @@ const EMPTY_CTX = Object.freeze({});
 const FALLBACK_AIM_OUT = { wantYaw: 0, wantPitch: 0 };
 const FALLBACK_TURF_OUT = { archetype: 'normal', cap: 0.09, fullSweep: false, wantYaw: NaN, wantPitch: NaN };
 const TWO_PI_10 = Math.PI * 20;
+const TWO_PI = Math.PI * 2;
 
 function finite(v, fallback) {
   return Number.isFinite(v) ? v : fallback;
@@ -42,11 +43,22 @@ function lerp(a, b, t) {
   return a + (b - a) * t;
 }
 
+function wrapAngle(a) {
+  if (!Number.isFinite(a)) return 0;
+  let r = (a + Math.PI) % TWO_PI;
+  if (r < 0) r += TWO_PI;
+  return r - Math.PI;
+}
+
 function resetStringerTransientState(brain) {
   if (!brain) return;
   brain._stringerHoldT = 0;
+  brain._stringerPitchHoldT = 0;
   brain._stringerJumpCd = 0;
   brain._stringerLowPaintRun = 0;
+  brain._stringerFullCommit = null;
+  brain._stringerTileT = 0.5;
+  brain._stringerTileDir = 1;
   brain._stringerTurfPitchBias = 0;
 }
 
@@ -117,7 +129,7 @@ function getAimOut(brain, wantYaw, wantPitch) {
   return out;
 }
 
-function getTurfOut(brain, archetype, cap, fullSweep, wantPitch = NaN) {
+function getTurfOut(brain, archetype, cap, fullSweep, wantYaw = NaN, wantPitch = NaN) {
   let out;
   if (brain) {
     out = brain._stringerTurfOut;
@@ -131,7 +143,7 @@ function getTurfOut(brain, archetype, cap, fullSweep, wantPitch = NaN) {
   out.archetype = archetype;
   out.cap = cap;
   out.fullSweep = fullSweep;
-  out.wantYaw = NaN;
+  out.wantYaw = wantYaw;
   out.wantPitch = wantPitch;
   return out;
 }
@@ -293,14 +305,52 @@ export function computeStringerArcPitch(dist, charge, archetype) {
 }
 
 /**
- * Applies Splatoon 3 Stringer Turf War painting behavior:
- * - Tri-Stringer: rapid low-charge horizontal fan (cap 0.09) with organic sweep tiling.
- * - LACT-450: nimble rapid tap-shot horizontal painting (strictly preserving
- *   WeaponStringerShort stringerChargeCap = 0.14 contract) with crisp cadence & agile sweep.
- * - Wellstring V: low-charge horizontal fan by default (cap ~0.26), organically weaving in
- *   full-charge 5-arrow explosive horizontal sweeps when facing wide unpainted/enemy turf
- *   on full multi-sample stages with ample ink (no rigid modulo periodicity).
- * - Preserves pitchReady hold-charge safety contract when recovering from downward foot-paint.
+ * Decides whether Wellstring V should latch a full-charge 5-arrow horizontal carpet sweep
+ * (0.95 charge, 133.25 m2, 14.97 m2/%, 11.76m span) at charge start instead of uncharged 0.15
+ * (51.0 m2, 7.29 m2/%). Latched per volley to prevent mid-charge abort into worst 1st-ring band (0.40-0.50).
+ */
+function shouldLatchWellstringFullSweep(brain, cache, inkFrac, seed, shotIdx, ctx) {
+  if (!cache?.multiActive || inkFrac <= 0.24) return false;
+  const effOwn = finite(cache.effOwn, 1);
+  const effEnemy = finite(cache.effEnemy, 0);
+  const nearOwn = finite(cache.nearOwn, effOwn);
+  const farNeed = finite(cache.farNeed, 0);
+  const shapeCount = ctx?.shapeActive ? (ctx.shapeActiveCount || 0) : 0;
+  const shapeSpan = ctx?.shapeActive ? finite(ctx.shapeSpan, 0) : 0;
+
+  // Close-range enemy ink pressure or mostly-painted turf: stay nimble with 0.15 uncharged fan
+  if (nearOwn < 0.30 && effEnemy > 0.18 && farNeed < 0.55) return false;
+  const wideUnpainted = effOwn < 0.56 || farNeed > 0.42 || (shapeCount >= 2 && shapeSpan >= 0.45);
+  if (!wideUnpainted) return false;
+
+  const lowRun = typeof brain?._stringerLowPaintRun === 'number'
+    ? brain._stringerLowPaintRun
+    : shotIdx;
+  const cadenceNoise = stringerMicroNoise(seed, shotIdx, 17);
+
+  // Wide unpainted vista: 1 uncharged fill between full-charge carpets (organic 1:1 rhythm)
+  // Moderate unpainted vista: naturally alternates 1-2 uncharged shots before full carpet
+  let runThreshold = 1;
+  if (effOwn >= 0.38 && farNeed < 0.55 && shapeCount < 3) {
+    runThreshold = cadenceNoise > 0.05 ? 2 : 1;
+  } else if (inkFrac < 0.34 && cadenceNoise > 0.20) {
+    runThreshold = 2;
+  }
+  return lowRun >= runThreshold;
+}
+
+/**
+ * Applies Splatoon 3 Stringer Turf War painting behavior (Phase 4C Layer 3):
+ * - Strictly separates ctx.pitchReady from ctx.needPaint so transitSkip releases charge cleanly
+ *   into squid transit (eliminating Tri-Stringer chgNotPR / full-charge hold deadlocks).
+ * - Tri-Stringer (normal): rapid 0.09 uncharged horizontal fan (61.0 m2, 406.7 m2/s, pitch 0.0 rad,
+ *   strictly honoring NG-C4) with per-shot 5-sector shape-driven non-overlapping tiling.
+ * - LACT-450 (short): nimble 0.14 horizontal tap-shot (preserving stringerChargeCap = 0.14 contract)
+ *   with crisp 5F cadence paired with Layer 1's smooth flank-biased 5-sector shape sweep.
+ * - Wellstring V (explosion): latches full-charge 0.95 carpet sweep (133.25 m2, 14.97 m2/%,
+ *   +0.04 rad pitch) at charge start to prevent mid-charge 0.40-0.50 convergence aborts,
+ *   pairing with 0.15 uncharged horizontal fans and shape-driven tiling for fast close-range fill.
+ * - Non-competing with Layer 2 unified refill thresholds.
  */
 export function applyStringerTurfPaint(brain, G, actor, dt, move, wantMove, baseYaw, inkFrac, ctx = EMPTY_CTX) {
   const it = actor?.intent;
@@ -310,6 +360,8 @@ export function applyStringerTurfPaint(brain, G, actor, dt, move, wantMove, base
   if (actor.superJumpState || actor.climbing || !specialAllowsMain(actor) || it.special) {
     if (brain) {
       brain._stringerHoldT = 0;
+      brain._stringerPitchHoldT = 0;
+      brain._stringerFullCommit = null;
       brain._stringerTurfPitchBias = 0;
     }
     return null;
@@ -319,11 +371,14 @@ export function applyStringerTurfPaint(brain, G, actor, dt, move, wantMove, base
     it.squid = false;
     if (brain) {
       brain._stringerHoldT = 0;
+      brain._stringerPitchHoldT = 0;
+      brain._stringerFullCommit = null;
       brain._stringerTurfPitchBias = 0;
     }
     return null;
   }
 
+  const stepDt = Number.isFinite(dt) && dt > 0 ? dt : 0;
   inkFrac = finite(inkFrac, 0);
   const curCharge = finite(wr.charge, 0);
   const w = actor.weapon;
@@ -344,51 +399,55 @@ export function applyStringerTurfPaint(brain, G, actor, dt, move, wantMove, base
   if (archetype === 'short') {
     cap = hasExplicitCap ? ctx.profile.stringerChargeCap : 0.14;
   } else if (archetype === 'explosion') {
-    // STRG-R2-2: Restore 12F uncharged 5-arrow 48 deg horizontal fan (0.15) with subtle
-    // organic variance, avoiding legacy 0.26 half-charge convergence (-41.9% width).
+    // STRG-R2-2: 12F uncharged 5-arrow 48 deg horizontal fan (0.15) with subtle organic variance
     const baseCap = hasExplicitCap ? Math.min(ctx.profile.stringerChargeCap, 0.16) : 0.15;
     cap = clamp(baseCap + stringerMicroNoise(seed, shotIdx, 13) * 0.012, 0.138, 0.165);
   } else {
     cap = hasExplicitCap ? ctx.profile.stringerChargeCap : 0.09;
   }
 
-  // Wellstring V: organic (non-periodic) full-charge 5-arrow horizontal carpet sweep when
-  // facing wide unpainted/enemy turf with healthy ink. Uses consecutive low-shot run count
-  // modulated by turf emptiness & deterministic micro-noise instead of a robotic % 3 cycle.
-  const isRanked = Boolean(ctx?.rankedMode);
+  // Phase 4 unified contract: strictly separate pitchReady from needPaint
+  // while preserving backward compatibility for legacy unit tests that omit ctx.pitchReady/ctx.needPaint.
+  const pitchReady = typeof ctx.pitchReady === 'boolean'
+    ? ctx.pitchReady
+    : (typeof brain?._turfPaintPitchReady === 'boolean'
+        ? brain._turfPaintPitchReady
+        : (typeof brain?._turfPaintValidated === 'boolean' ? brain._turfPaintValidated : true));
+  const needPaint = typeof ctx.needPaint === 'boolean'
+    ? ctx.needPaint
+    : (typeof brain?._turfPaintNeedPaint === 'boolean'
+        ? brain._turfPaintNeedPaint
+        : (typeof brain?._turfPaintLatch === 'boolean' ? brain._turfPaintLatch : true));
+  const wantPaintNow = typeof ctx.wantPaintNow === 'boolean'
+    ? ctx.wantPaintNow
+    : Boolean(needPaint && pitchReady && inkFrac > 0.10 && (brain?.paintPause || 0) <= 0);
+
+  // Wellstring V: latch full-charge decision at charge start (or first charging tick if unset)
+  // so mid-charge walking drift in effOwn/farNeed NEVER aborts into the worst 0.40-0.50 band.
   let useWellstringFullSweep = false;
-  if (archetype === 'explosion' && Boolean(cache?.multiActive) && inkFrac > 0.42) {
-    const effOwn = cache.effOwn ?? 1;
-    const farNeed = finite(cache.farNeed, 0);
-    if (effOwn < 0.35 || farNeed > 0.65) {
-      const lowRun = typeof brain?._stringerLowPaintRun === 'number'
-        ? brain._stringerLowPaintRun
-        : shotIdx;
-      const cadenceNoise = stringerMicroNoise(seed, shotIdx, 17);
-      // Wide-open unpainted vista + high ink: eager after 2 low shots (occasionally 1 if very bare)
-      // Moderate unpainted vista: naturally alternates between 2 and 3 low shots
-      let runThreshold = 2;
-      if (effOwn < 0.14 && inkFrac > 0.62 && cadenceNoise > 0.45) {
-        runThreshold = 1;
-      } else if (effOwn >= 0.24 || inkFrac < 0.55) {
-        runThreshold = cadenceNoise > 0.15 ? 3 : 2;
+  if (archetype === 'explosion') {
+    if (wr.charging) {
+      if (brain && typeof brain._stringerFullCommit === 'boolean') {
+        useWellstringFullSweep = brain._stringerFullCommit;
+      } else {
+        useWellstringFullSweep = shouldLatchWellstringFullSweep(brain, cache, inkFrac, seed, shotIdx, ctx);
+        if (brain) brain._stringerFullCommit = useWellstringFullSweep;
       }
-      useWellstringFullSweep = lowRun >= runThreshold;
+    } else {
+      useWellstringFullSweep = shouldLatchWellstringFullSweep(brain, cache, inkFrac, seed, shotIdx, ctx);
+      if (brain) {
+        brain._stringerFullCommit = wantPaintNow ? useWellstringFullSweep : null;
+      }
     }
+  } else if (brain) {
+    brain._stringerFullCommit = null;
   }
 
   const effectiveCap = useWellstringFullSweep
-    ? clamp(0.955 + sweepNoise * 0.015, 0.93, 0.975)
+    ? clamp(0.955 + sweepNoise * 0.012, 0.94, 0.975)
     : cap;
 
-  const pitchReady = typeof ctx.pitchReady === 'boolean'
-    ? ctx.pitchReady
-    : (typeof brain?._turfPaintValidated === 'boolean' ? brain._turfPaintValidated : true);
-  const wantPaintNow = typeof ctx.wantPaintNow === 'boolean'
-    ? ctx.wantPaintNow
-    : Boolean(brain?._turfPaintLatch && pitchReady && inkFrac > 0.10 && (brain?.paintPause || 0) <= 0);
-
-  if (brain?._turfPaintValidated === false) {
+  if (!needPaint && !wr.charging) {
     it.fire = false;
   }
 
@@ -398,17 +457,33 @@ export function applyStringerTurfPaint(brain, G, actor, dt, move, wantMove, base
     it.jump = false;
   }
 
+  let releasedThisTick = false;
   if (wr.catalogState?.pending) {
     it.fire = false;
+    if (brain) brain._stringerPitchHoldT = 0;
   } else if (wr.charging) {
-    if (curCharge >= effectiveCap || inkFrac < 0.15) {
-      if (!pitchReady && inkFrac >= 0.15) {
-        // Hold charge briefly while aim pitch climbs back from downward foot-paint
+    const abortForTransit = !needPaint && !ctx?.forcePaintLatch;
+    if (abortForTransit) {
+      // Layer 1 separated needPaint === false: release immediately so bot enters squid transit cleanly
+      it.fire = false;
+      releasedThisTick = true;
+      if (brain) {
+        brain._stringerPitchHoldT = 0;
+        brain._stringerFullCommit = null;
+      }
+    } else if (curCharge >= effectiveCap || inkFrac < 0.15) {
+      const pitchHoldT = finite(brain?._stringerPitchHoldT, 0);
+      if (!pitchReady && inkFrac >= 0.15 && pitchHoldT < 0.35) {
+        // Hold charge briefly while aim pitch climbs back from downward foot-paint (capped at 0.35s failsafe)
         it.fire = true;
+        if (brain) brain._stringerPitchHoldT = pitchHoldT + stepDt;
       } else {
         it.fire = false;
+        releasedThisTick = true;
         if (brain) {
-          // LACT-450 has ultra-crisp tap-shot rhythm; keep Tri-Stringer & Wellstring at <= 0.02
+          brain._stringerPitchHoldT = 0;
+          brain._stringerFullCommit = null;
+          // LACT-450 has ultra-crisp 5F tap-shot cadence; keep Tri-Stringer & Wellstring at <= 0.02
           brain.paintPause = archetype === 'short'
             ? (0.015 + Math.abs(sweepNoise) * 0.005)
             : 0.02;
@@ -418,7 +493,7 @@ export function applyStringerTurfPaint(brain, G, actor, dt, move, wantMove, base
               ? 0
               : ((typeof brain._stringerLowPaintRun === 'number' ? brain._stringerLowPaintRun : shotIdx) + 1);
           }
-          // Organic sweep step on release so consecutive horizontal fans tile naturally without robotic banding
+          // Advance fallback sweep so non-shape contexts tile organically
           if (typeof brain.sweep === 'number') {
             let sweepStep;
             if (archetype === 'short') {
@@ -436,30 +511,85 @@ export function applyStringerTurfPaint(brain, G, actor, dt, move, wantMove, base
       }
     } else {
       it.fire = true;
+      if (brain) brain._stringerPitchHoldT = 0;
     }
   } else if (wantPaintNow && (wr.cooldown || 0) <= 1e-6) {
     it.fire = true;
     it.squid = false;
+    if (brain) brain._stringerPitchHoldT = 0;
+  } else if (brain) {
+    brain._stringerPitchHoldT = 0;
   }
 
-  // STRG-R2-3: Horizontal 0.0 rad for all 3 Stringers on flat ground, plus Wellstring V
+  // 5-sector shape-driven aim steering tailored per Stringer archetype:
+  // - Tri-Stringer (normal, 4.07m fan) & Wellstring V (explosion, 11.76m full / 7.83m uncharged):
+  //   per-shot discrete tiling across [shapeLeftYaw, shapeRightYaw] (or centroid when narrow/full)
+  //   eliminates mid-draw overlap and keeps angular velocity smooth.
+  // - LACT-450 (short, 5F rapid 3.52m fan): preserves Layer 1's smooth flank-biased continuous
+  //   5-sector sweep (targetYaw = NaN), which matches its rapid tap-shot cadence with minimal overlap.
+  let targetYaw = NaN;
+  const shapeActive = Boolean(
+    ctx?.shapeActive &&
+    (ctx.shapeActiveCount || 0) > 0 &&
+    Number.isFinite(baseYaw) &&
+    Number.isFinite(ctx.shapeLeftYaw) &&
+    Number.isFinite(ctx.shapeRightYaw) &&
+    Number.isFinite(ctx.shapeCenterYaw)
+  );
+  if (shapeActive && archetype !== 'short' && !ctx?.preserveAim && pitchReady && needPaint) {
+    const activeCount = ctx.shapeActiveCount || 0;
+    const spanDelta = wrapAngle(ctx.shapeRightYaw - ctx.shapeLeftYaw);
+    const span = Math.abs(spanDelta);
+    let tileT = Number.isFinite(brain?._stringerTileT) ? brain._stringerTileT : 0.5;
+    let tileDir = (brain?._stringerTileDir === -1) ? -1 : 1;
+
+    if (releasedThisTick && brain) {
+      let stepT;
+      if (archetype === 'explosion') {
+        stepT = useWellstringFullSweep
+          ? clamp(0.65 / Math.max(span, 0.55), 0.55, 0.85)
+          : clamp(0.45 / Math.max(span, 0.42), 0.42, 0.65);
+      } else {
+        // Tri-Stringer (4.07m fan): 2-3 clean non-overlapping strides across unpainted span
+        stepT = clamp(0.38 / Math.max(span, 0.36), 0.38, 0.62);
+      }
+      tileT += tileDir * stepT;
+      if (tileT >= 1.0) { tileT = 1.0; tileDir = -1; }
+      else if (tileT <= 0.0) { tileT = 0.0; tileDir = 1; }
+      brain._stringerTileT = tileT;
+      brain._stringerTileDir = tileDir;
+    }
+
+    if (
+      activeCount <= 1 ||
+      span < 0.24 ||
+      (archetype === 'explosion' && useWellstringFullSweep && span < 0.72)
+    ) {
+      targetYaw = ctx.shapeCenterYaw;
+    } else {
+      const sampleT = lerp(0.10, 0.90, clamp(tileT, 0, 1));
+      targetYaw = wrapAngle(ctx.shapeLeftYaw + spanDelta * sampleT);
+    }
+  }
+
+  // STRG-R2-3 & NG-C4: Horizontal 0.0 rad for all 3 Stringers on flat ground, plus Wellstring V
   // full-charge +0.04 rad (suppressed on high-ground downward fallback / preserveAim;
   // NEVER high-elevation on Tri-Stringer per NG-C4).
   const baseProfilePitch = finite(ctx?.profile?.pitch, -0.08);
   const downwardFallback =
-    Boolean(ctx?.highGroundFallback || brain?._turfHighGroundFallback) ||
+    Boolean(ctx?.highGroundFallback || ctx?.highGroundDrop || brain?._turfHighGroundFallback || brain?._turfHighGroundDrop) ||
     (Number.isFinite(ctx?.currentWantPitch) && ctx.currentWantPitch < baseProfilePitch - 0.08);
   let targetPitch = NaN;
   if (pitchReady && !ctx?.preserveAim && !downwardFallback) {
     const wellstringFullPitch =
-      archetype === 'explosion' && (useWellstringFullSweep || curCharge >= 0.55) && !isRanked;
+      archetype === 'explosion' && (useWellstringFullSweep || curCharge >= 0.55);
     targetPitch = wellstringFullPitch ? 0.04 : 0.0;
   }
   if (brain) {
     brain._stringerTurfPitchBias = Number.isFinite(targetPitch) ? targetPitch : 0;
   }
 
-  return getTurfOut(brain, archetype, effectiveCap, useWellstringFullSweep, targetPitch);
+  return getTurfOut(brain, archetype, effectiveCap, useWellstringFullSweep, targetYaw, targetPitch);
 }
 
 /**

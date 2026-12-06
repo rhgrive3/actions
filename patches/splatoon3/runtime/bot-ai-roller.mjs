@@ -86,7 +86,7 @@ export const ROLLER_ARCHETYPES = Object.freeze({
     rollHold: 0.16,
     swimGapOwn: 0.22,
     swimGapDry: 0.04,
-    paintPitch: -0.15,
+    paintPitch: 0.16,
     paintStyle: 'horiz_flick', // Dynamo: heavy horizontal flick suppression (far better than slow roll)
     horizKillDist: 11.8, // 2.1-line 1-shot horizontal flick (66F)
     horizMaxDist: 13.8, // 3.6-line splash pressure
@@ -622,7 +622,8 @@ export function applyRollerTurfPaint(brain, G, actor, dt, move, wantMove, baseYa
   }
 
   // 8. If area ahead doesn't need paint, swim swiftly to the next unpainted sector
-  if (!needPaint || !wantMove) {
+  // (In Ranked mode, allow stationary flicks when wantMove is false; rolling stays gated by wantMove at L558/L564.)
+  if (!needPaint || (!wantMove && !isRankedMode)) {
     it.fire = false;
     pState.phase = 'idle';
     pState.timer = 0;
@@ -706,7 +707,7 @@ export function applyRollerTurfPaint(brain, G, actor, dt, move, wantMove, baseYa
 
   // 9b. Dynamo Roller (own ink) & Big Swig frontline/enemy-ink/ranked horizontal flick mode (WD-3)
   if ((arch.paintStyle === 'horiz_flick' && onOwnInk) || wideFrontlineFlick) {
-    const fanMax = wideFrontlineFlick ? 0.28 : 0.32;
+    const fanMax = wideFrontlineFlick ? 0.28 : 0.58;
     const flickPitch = wideFrontlineFlick ? -0.05 : arch.paintPitch;
     if (pState.phase === 'commit_flick') {
       pState.timer += stepDt;

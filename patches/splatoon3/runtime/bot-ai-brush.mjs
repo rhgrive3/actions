@@ -24,6 +24,7 @@
 //   chain swings once engaged, disengage if enemy escapes range, and use burst painting with ink recovery.
 
 import { specialAllowsMain } from './bot-special-movement.mjs';
+import { resolvePathStrafeScale } from './bot-turf-paint.mjs';
 
 const EPS = 1e-6;
 const _archetypeCache = new WeakMap();
@@ -36,22 +37,24 @@ export const BRUSH_ARCHETYPES = Object.freeze({
     id: 'mini',
     sourceActor: 'WeaponBrushMini',
     weaponId: 's3-brush-mini',
-    // Turf painting
-    paintPitch: 0.055,
-    paintSweepAmp: 0.78,
-    paintStrafe: 0.36,
-    paintBurstSwings: 12,
-    paintCadenceJitter: 0.032, // Relaxed human rhythm in non-urgent turfing (Wiki: 差し迫ってない場面では程よく手を抜く)
+    // Turf painting (real-engine peak 35.0m² at 0.00..+0.04 rad, 9.7m reach, 7F cadence)
+    paintPitch: 0.03,
+    paintSweepAmp: 0.76,
+    paintSweepFreq: 2.3,
+    paintStrafe: 0.30,
+    paintBurstSwings: 14,
+    paintCadenceJitter: 0.002,
+    sectorDoneOwn: 0.72,
     // Brush roll mobility
     ignoresEnemyInkOnRoll: true, // WeaponRollParam.NoOpInkEffect === true
-    rollHoldPaintMax: 0.85,
+    rollHoldPaintMax: 0.75,
     rollHoldCombatMax: 0.95,
     rollMinInk: 0.16,
     rollSwimGapOwn: 0.20,
-    // Ink discipline (2.0% / swing, 30F lock)
+    // Ink discipline (2.0% / swing, 30F = 0.50s lock -> recover past lock in one clean dive)
     minPaintInk: 0.10,
-    inkRecoverTrigger: 0.14,
-    inkRecoverTarget: 0.42,
+    inkRecoverTrigger: 0.16,
+    inkRecoverTarget: 0.48,
     minCombatInk: 0.05,
     // Combat spacing & engagement (1.3-line 4-shot, 1.5-line effective)
     killDist: 5.2,
@@ -69,22 +72,24 @@ export const BRUSH_ARCHETYPES = Object.freeze({
     id: 'normal',
     sourceActor: 'WeaponBrushNormal',
     weaponId: 's3-brush-normal',
-    // Turf painting
+    // Turf painting (real-engine peak 35.0m² / 11.59m reach / ov 1.43 at +0.06 rad, 11F cadence)
     paintPitch: 0.06,
-    paintSweepAmp: 0.74,
-    paintStrafe: 0.34,
-    paintBurstSwings: 7,
-    paintCadenceJitter: 0.026,
-    // Brush roll mobility (1.68 DU/F, affected by enemy ink -> short tactical roll only)
+    paintSweepAmp: 0.70,
+    paintSweepFreq: 2.0,
+    paintStrafe: 0.28,
+    paintBurstSwings: 10,
+    paintCadenceJitter: 0.004,
+    sectorDoneOwn: 0.66,
+    // Brush roll mobility (1.68 DU/F, affected by enemy ink -> sealed in flat turf painting)
     ignoresEnemyInkOnRoll: false,
     rollHoldPaintMax: 0.38,
     rollHoldCombatMax: 0.45,
     rollMinInk: 0.24,
     rollSwimGapOwn: 0.24,
-    // Ink discipline (2.7% / swing, 30F lock)
+    // Ink discipline (2.7% / swing, 30F = 0.50s lock)
     minPaintInk: 0.12,
     inkRecoverTrigger: 0.22,
-    inkRecoverTarget: 0.56,
+    inkRecoverTarget: 0.58,
     minCombatInk: 0.06,
     // Combat spacing & engagement (1.4-line 3-shot, 1.9-line effective)
     killDist: 6.4,
@@ -102,22 +107,24 @@ export const BRUSH_ARCHETYPES = Object.freeze({
     id: 'heavy',
     sourceActor: 'WeaponBrushHeavy',
     weaponId: 's3-brush-heavy',
-    // Turf painting (4.8% / swing, 50F ink lock -> disciplined burst painting)
-    paintPitch: 0.04,
-    paintSweepAmp: 0.62,
-    paintStrafe: 0.28,
-    paintBurstSwings: 4,
-    paintCadenceJitter: 0.024,
-    // Brush roll mobility (10.8%/s, 23F startup -> brief reposition/escape only)
+    // Turf painting (4.8% / swing, 23F init + 14F chain, 50F = 0.83s lock -> long chain + single deep dive)
+    paintPitch: 0.025,
+    paintSweepAmp: 0.64,
+    paintSweepFreq: 1.8,
+    paintStrafe: 0.22,
+    paintBurstSwings: 8,
+    paintCadenceJitter: 0.002,
+    sectorDoneOwn: 0.80,
+    // Brush roll mobility (10.8%/s, 23F startup -> completely sealed in flat turf painting)
     ignoresEnemyInkOnRoll: false,
     rollHoldPaintMax: 0.26,
     rollHoldCombatMax: 0.34,
     rollMinInk: 0.34,
     rollSwimGapOwn: 0.32,
-    // Ink discipline
+    // Ink discipline (26% -> 60% single clean dive past 50F lock; preserves <30% test at 0.24)
     minPaintInk: 0.16,
-    inkRecoverTrigger: 0.30,
-    inkRecoverTarget: 0.66,
+    inkRecoverTrigger: 0.26,
+    inkRecoverTarget: 0.60,
     minCombatInk: 0.10,
     // Combat spacing & engagement (1.5-line 2-shot, 2.4-line 3-shot, 2.5-line effective)
     killDist: 8.8,
@@ -135,6 +142,14 @@ export const BRUSH_ARCHETYPES = Object.freeze({
 
 function clampVal(v, lo, hi) {
   return v < lo ? lo : v > hi ? hi : v;
+}
+
+function wrapAngle(a) {
+  if (!Number.isFinite(a)) return 0;
+  let r = a;
+  while (r > Math.PI) r -= Math.PI * 2;
+  while (r < -Math.PI) r += Math.PI * 2;
+  return r;
 }
 
 /**
@@ -190,6 +205,9 @@ function resetBrushTransientState(st) {
   st.rollT = 0;
   st.swimGapT = 0;
   st.wantRollTransition = false;
+  st.sweepPhase = 0;
+  st.smoothSweepYaw = 0;
+  st.smoothStrafeSign = 0;
   st.combatPauseT = 0;
   st.combatChaining = false;
   st.combatRollT = 0;
@@ -207,6 +225,9 @@ function ensureBrushState(brain, actor) {
       rollT: 0,
       swimGapT: 0,
       wantRollTransition: false,
+      sweepPhase: 0,
+      smoothSweepYaw: 0,
+      smoothStrafeSign: 0,
       // Combat state
       combatPauseT: 0,
       combatChaining: false,
@@ -351,9 +372,10 @@ export function applyBrushTurfPaint(brain, G, actor, dt, move, wantMove, baseYaw
   const ph1 = resolveBrushPhase(brain, actor);
   const suppressStrafe = Boolean(ctx?.suppressStrafe);
   const preserveAim = Boolean(ctx?.preserveAim);
+  const isRankedMode = Boolean(ctx?.rankedMode);
   const pathRem = typeof brain._pathRemaining === 'function' ? brain._pathRemaining() : 0;
   const wantRollNow = shouldEnterBrushRoll(
-    arch, pathRem, actor, wantMove, wantPaintNow, onOwnInk, onEnemyInk, inkFrac, timeLeft, coolerPending
+    arch, brain, cache, pathRem, actor, wantMove, wantPaintNow, onOwnInk, onEnemyInk, inkFrac, timeLeft, coolerPending
   );
 
   // Reset combat-only timers when in turf-paint mode
@@ -367,15 +389,18 @@ export function applyBrushTurfPaint(brain, G, actor, dt, move, wantMove, baseYaw
 
   // 1. Mid-windup (especially Painbrush 23F initial SwingFrame): never interrupt with squid.
   //    Hold fire ONLY when intentionally transitioning into brush-roll so rollHoldBroken stays false.
+  //    Maintain continuous sweep aimOut during windup so projectiles release along the smooth fan!
   if (pending) {
     if (st.wantRollTransition && wantRollNow) {
       it.fire = true;
-    } else {
-      st.wantRollTransition = false;
-      it.fire = false;
+      it.squid = false;
+      return null;
     }
+    st.wantRollTransition = false;
+    it.fire = false;
     it.squid = false;
-    return null;
+    applyBrushPaintStrafe(brain, G, actor, arch, st, cache, ctx, move, wantMove, safeBaseYaw, stepDt, ph1, suppressStrafe);
+    return computeBrushSweepAim(st, arch, safeBaseYaw, cache, ctx, stepDt, t, ph1, preserveAim);
   }
 
   // 2. Active brush-roll mobility (ZR held after swing -> wr.rolling === true)
@@ -383,7 +408,10 @@ export function applyBrushTurfPaint(brain, G, actor, dt, move, wantMove, baseYaw
     st.wantRollTransition = false;
     st.rollT += stepDt;
     const areaAlreadyOwn =
-      cache?.multiActive && cache.effOwn >= 0.78 && cache.effEnemy < 0.04 && onOwnInk;
+      cache?.multiActive &&
+      (cache.effOwn >= 0.65 || (cache.sampledMidOwn || 0) >= 0.65) &&
+      cache.effEnemy < 0.04 &&
+      onOwnInk;
     const keepRolling =
       wantMove &&
       inkFrac > arch.rollMinInk &&
@@ -397,7 +425,7 @@ export function applyBrushTurfPaint(brain, G, actor, dt, move, wantMove, baseYaw
       if (ctx) ctx.strafeHandled = true;
       // Gentle O(1) triangle-wave weave while rolling so movement is human, never a rigid straight line
       if (!suppressStrafe && move && typeof move.x === 'number') {
-        const weave = triWave(t * arch.zigzagFreq * 0.65 + ph1) * (arch.ignoresEnemyInkOnRoll ? 0.34 : 0.20);
+        const weave = triWave(t * arch.zigzagFreq * 0.50 + ph1) * (arch.ignoresEnemyInkOnRoll ? 0.14 : 0.12);
         const fx = Math.sin(safeBaseYaw);
         const fz = Math.cos(safeBaseYaw);
         const rx = Math.cos(safeBaseYaw);
@@ -484,17 +512,22 @@ export function applyBrushTurfPaint(brain, G, actor, dt, move, wantMove, baseYaw
     return null;
   }
 
-  // 6. Burst-paint breather on own ink for heavy/normal brushes to avoid ink-lock burnout
+  // 6. Sector-done early squid transit: stop wasting swings on already-painted sectors (>= 70-74% own ink)
+  //    instead of taking zero-recovery short swimGapT breaks (< 30F/50F InkRecoverStop).
   if (
-    st.paintSwings >= arch.paintBurstSwings &&
+    !isRankedMode &&
     onOwnInk &&
-    inkFrac < 0.72 &&
+    wantMove &&
+    pathRem > 5.5 &&
+    cache?.multiActive &&
+    cache.effOwn >= arch.sectorDoneOwn &&
+    cache.effEnemy < 0.04 &&
     timeLeft > 6.5
   ) {
     st.paintSwings = 0;
-    st.swimGapT = arch.rollSwimGapOwn;
+    st.wantRollTransition = false;
     it.fire = false;
-    if (!coolerPending && wantMove) it.squid = true;
+    if (!coolerPending) it.squid = true;
     return null;
   }
 
@@ -523,7 +556,8 @@ export function applyBrushTurfPaint(brain, G, actor, dt, move, wantMove, baseYaw
     }
     st.wantRollTransition = false;
     it.fire = false;
-    if (!coolerPending && onOwnInk && wantMove) it.squid = true;
+    const canSwimTransit = typeof brain._pathRemaining !== 'function' || pathRem > 4.5;
+    if (!coolerPending && onOwnInk && wantMove && canSwimTransit) it.squid = true;
     return null;
   }
 
@@ -543,16 +577,18 @@ export function applyBrushTurfPaint(brain, G, actor, dt, move, wantMove, baseYaw
     }
     st.wantRollTransition = false;
     it.fire = false;
-    // Keep kid form during rapid tap cadence so we don't trigger squid emerge delay every swing
+    // Keep kid form during rapid tap cadence and maintain continuous sweep aimOut + coordinated strafe
     it.squid = false;
-    return null;
+    applyBrushPaintStrafe(brain, G, actor, arch, st, cache, ctx, move, wantMove, safeBaseYaw, stepDt, ph1, suppressStrafe);
+    return computeBrushSweepAim(st, arch, safeBaseYaw, cache, ctx, stepDt, t, ph1, preserveAim);
   }
 
   // Small human cadence jitter in calm turfing (bypassed in enemy ink or final 6.5s rush)
   if (!onEnemyInk && timeLeft > 6.5 && st.paintPauseT > EPS) {
     it.fire = false;
     it.squid = false;
-    return null;
+    applyBrushPaintStrafe(brain, G, actor, arch, st, cache, ctx, move, wantMove, safeBaseYaw, stepDt, ph1, suppressStrafe);
+    return computeBrushSweepAim(st, arch, safeBaseYaw, cache, ctx, stepDt, t, ph1, preserveAim);
   }
 
   it.fire = true;
@@ -562,35 +598,117 @@ export function applyBrushTurfPaint(brain, G, actor, dt, move, wantMove, baseYaw
   const wave01 = 0.5 + 0.5 * triWave(t * 2.1 + ph1 * 1.7 + st.paintSwings * 0.29);
   st.paintPauseT = wave01 * arch.paintCadenceJitter;
 
-  // 9. Fan-shaped horizontal sweep aim with flank bias (reusing st.aimOut, zero allocation)
-  const flankBias = Number.isFinite(cache?.flankBias) ? cache.flankBias : 0;
-  const sweepWave = triWave(t * 1.35 + ph1 + st.paintSwings * 0.31);
-  const yawOffset = clampVal(
-    sweepWave * arch.paintSweepAmp * 0.72 + clampVal(flankBias, -0.32, 0.32),
-    -arch.paintSweepAmp,
-    arch.paintSweepAmp
-  );
-  const pitchWobble = triWave(t * 0.85 + ph1 * 0.6) * 0.018;
+  // 9. Continuous shape-driven horizontal sweep aim + coordinated lateral strafe (zero allocation)
+  applyBrushPaintStrafe(brain, G, actor, arch, st, cache, ctx, move, wantMove, safeBaseYaw, stepDt, ph1, suppressStrafe);
+  return computeBrushSweepAim(st, arch, safeBaseYaw, cache, ctx, stepDt, t, ph1, preserveAim);
+}
+
+/**
+ * Computes a continuous, shape-driven horizontal fan sweep (reusing st.aimOut, zero allocation).
+ * Eliminates the 1-frame aimOut vs botStabilizeTurfAim oscillator clash and per-swing phase jumps.
+ */
+function computeBrushSweepAim(st, arch, safeBaseYaw, cache, ctx, stepDt, t, ph1, preserveAim) {
+  st.sweepPhase += stepDt * (arch.paintSweepFreq || 2.0);
+  const sinVal = Math.sin(st.sweepPhase + ph1);
+  const maxAmp = arch.paintSweepAmp;
+  let targetOff;
+
+  if (
+    ctx?.shapeActive &&
+    (ctx.shapeActiveCount || 0) > 0 &&
+    Number.isFinite(ctx.shapeLeftYaw) &&
+    Number.isFinite(ctx.shapeRightYaw)
+  ) {
+    const rawL = wrapAngle(ctx.shapeLeftYaw - safeBaseYaw);
+    const rawR = wrapAngle(ctx.shapeRightYaw - safeBaseYaw);
+    const lo = clampVal(Math.min(rawL, rawR), -maxAmp, maxAmp);
+    const hi = clampVal(Math.max(rawL, rawR), -maxAmp, maxAmp);
+    const span = hi - lo;
+    if (span > 0.10) {
+      targetOff = lo + span * (0.5 + 0.5 * sinVal);
+    } else {
+      const centerOff = Number.isFinite(ctx.shapeCenterYaw)
+        ? clampVal(wrapAngle(ctx.shapeCenterYaw - safeBaseYaw), -maxAmp, maxAmp)
+        : 0.5 * (lo + hi);
+      targetOff = clampVal(centerOff + sinVal * maxAmp * 0.38, -maxAmp, maxAmp);
+    }
+  } else if (cache?.multiActive) {
+    const leftNeed = clampVal(cache.leftNeed || 0, 0, 1);
+    const rightNeed = clampVal(cache.rightNeed || 0, 0, 1);
+    const flankDiff = rightNeed - leftNeed;
+    const maxFlank = Math.max(leftNeed, rightNeed);
+    let dynAmp = maxAmp;
+    let centerBias = 0;
+    if (Math.abs(flankDiff) > 0.18) {
+      dynAmp = maxAmp * 0.55;
+      centerBias = flankDiff * maxAmp * 0.65;
+    } else if (maxFlank < 0.22) {
+      dynAmp = maxAmp * 0.38;
+    }
+    targetOff = clampVal(centerBias + sinVal * dynAmp, -maxAmp, maxAmp);
+  } else {
+    const flankBias = Number.isFinite(cache?.flankBias) ? clampVal(cache.flankBias, -0.32, 0.32) : 0;
+    targetOff = clampVal(sinVal * maxAmp * 0.78 + flankBias, -maxAmp, maxAmp);
+  }
+
+  const alpha = Math.min(1, stepDt * 12);
+  st.smoothSweepYaw += (targetOff - st.smoothSweepYaw) * alpha;
   if (preserveAim) return null;
+
+  const pitchWobble = Math.sin(t * 1.1 + ph1 * 0.6) * 0.010;
   const out = st.aimOut;
-  out.wantYaw = Number.isFinite(baseYaw) ? baseYaw + yawOffset : yawOffset;
+  out.wantYaw = safeBaseYaw + st.smoothSweepYaw;
   out.wantPitch = arch.paintPitch + pitchWobble;
   return out;
 }
 
+/**
+ * Coordinates lateral strafe ("レーンずらし塗り") with unpainted flank geometry via Track A's
+ * resolvePathStrafeScale (capped <= 0.55, zeroed on noProg / slope / water) and marks ctx.strafeHandled.
+ */
+function applyBrushPaintStrafe(brain, G, actor, arch, st, cache, ctx, move, wantMove, safeBaseYaw, stepDt, ph1, suppressStrafe) {
+  if (ctx) ctx.strafeHandled = true;
+  if (suppressStrafe || !wantMove || !move || typeof move.x !== 'number') return;
+  const pathScale = typeof resolvePathStrafeScale === 'function'
+    ? resolvePathStrafeScale(brain, G, actor, actor.weapon, 'brush', ctx)
+    : 0.18;
+  const strafeRatio = arch.paintStrafe * pathScale;
+  if (strafeRatio <= 1e-4) return;
+
+  let targetSign = 0;
+  if (cache?.multiActive) {
+    const flankDiff = (cache.rightNeed || 0) - (cache.leftNeed || 0);
+    if (Math.abs(flankDiff) > 0.22) {
+      targetSign = clampVal(flankDiff * 1.15, -0.85, 0.85);
+    }
+  }
+  st.smoothStrafeSign += (targetSign - st.smoothStrafeSign) * Math.min(1, stepDt * 2.5);
+  if (Math.abs(st.smoothStrafeSign) < 0.04) return;
+
+  const perpX = Math.cos(safeBaseYaw) * st.smoothStrafeSign;
+  const perpZ = -Math.sin(safeBaseYaw) * st.smoothStrafeSign;
+  const nx = move.x + perpX * strafeRatio;
+  const nz = move.z + perpZ * strafeRatio;
+  const nl = Math.hypot(nx, nz);
+  if (nl > 1e-4) setMove(move, nx / nl, nz / nl);
+}
+
 function shouldEnterBrushRoll(
-  arch, pathRem, actor, wantMove, wantPaintNow, onOwnInk, onEnemyInk, inkFrac, timeLeft, coolerPending
+  arch, brain, cache, pathRem, actor, wantMove, wantPaintNow, onOwnInk, onEnemyInk, inkFrac, timeLeft, coolerPending
 ) {
   if (!wantMove || coolerPending || actor.grounded === false) return false;
   if (inkFrac < arch.rollMinInk + 0.08 || timeLeft <= 5.0) return false;
+  if ((brain?.noProg || 0) >= 0.25) return false;
   // Never trigger brush-roll while actively flat-painting calm turf (R2 C6-R1 / C6-8)
   if (wantPaintNow && !onEnemyInk && pathRem <= 10.0) return false;
-  if (arch.id === 'heavy') return false;
+  // Painbrush (heavy) and Octobrush (normal) stay on wide fan swings + fast squid transit
+  if (arch.id === 'heavy' || arch.id === 'normal') return false;
   if (arch.id === 'mini') {
-    return (onEnemyInk && pathRem > 5.5) || (!onOwnInk && !wantPaintNow && pathRem > 8.5);
-  }
-  if (arch.id === 'normal') {
-    return !onOwnInk && !onEnemyInk && !wantPaintNow && pathRem > 10.5 && inkFrac > 0.42;
+    if (onEnemyInk && pathRem > 6.5) return true;
+    const aheadOwn = cache?.multiActive
+      ? Math.max(cache.effOwn || 0, cache.sampledMidOwn || 0)
+      : 0;
+    return !onOwnInk && !wantPaintNow && pathRem > 12.0 && (!cache?.multiActive || aheadOwn < 0.30) && inkFrac > 0.40;
   }
   return false;
 }
@@ -677,6 +795,8 @@ export function applyBrushCombat(brain, G, actor, dt, move, ctx) {
   st.rollT = 0;
   st.swimGapT = 0;
   st.wantRollTransition = false;
+  st.smoothSweepYaw = 0;
+  st.smoothStrafeSign = 0;
   st.paintRecovering = false;
 
   if (st.combatPauseT > 0) {

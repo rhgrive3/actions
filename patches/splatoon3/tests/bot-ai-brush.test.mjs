@@ -422,3 +422,59 @@ test('applyBrushTurfPaint emerges cleanly from squid form before firing rising e
   assert.equal(actor.intent.fire, true);
   assert.equal(brain._brushAI.paintSwings, 1);
 });
+
+test('Phase 4C: continuous shape-driven aimOut, painted-turf roll guard, and ctx.strafeHandled contract', () => {
+  const G = { match: { mode: 'turf', time: 80 } };
+
+  // 1. Continuous aimOut during pending & cooldown follows [shapeLeftYaw, shapeRightYaw] without null drop
+  const normalActor = makeActor({
+    weapon: makeWeapon('normal'),
+    weaponRunner: { rolling: false, cooldown: 0.12, catalogState: { pending: true } },
+    groundTeam: 1,
+  });
+  const brain = { _turfPaintLatch: true, t: 1.0, ph1: 0.1 };
+  const ctx = {
+    wantPaintNow: true,
+    shapeActive: true,
+    shapeActiveCount: 3,
+    shapeLeftYaw: 0.10,
+    shapeRightYaw: 0.55,
+    shapeCenterYaw: 0.32,
+    strafeHandled: false,
+  };
+  const aimPending = applyBrushTurfPaint(brain, G, normalActor, 1 / 60, makeMove(0, 1), true, 0, 0.8, ctx);
+  assert.ok(aimPending && Number.isFinite(aimPending.wantYaw), 'returns continuous aimOut during pending windup');
+  assert.equal(ctx.strafeHandled, true, 'marks ctx.strafeHandled during active brush painting');
+
+  // 2. Inkbrush must NOT trigger brush-roll over a tiny dry seam inside painted turf (effOwn >= 0.30)
+  const miniActor = makeActor({
+    weapon: makeWeapon('mini'),
+    weaponRunner: { rolling: false, cooldown: 0, catalogState: null },
+    groundTeam: 0,
+  });
+  const miniBrain = {
+    _turfPaintLatch: false,
+    t: 2.0,
+    ph1: 0.2,
+    _pathRemaining: () => 16.0,
+    _turfMultiCache: { multiActive: true, effOwn: 0.85, sampledMidOwn: 0.90, effEnemy: 0 },
+  };
+  applyBrushTurfPaint(miniBrain, G, miniActor, 1 / 60, makeMove(0, 1), true, 0, 0.85, { wantPaintNow: false });
+  assert.equal(miniActor.intent.fire, false, 'does not trigger high-overlap brush roll when ahead turf is already painted');
+
+  // 3. Octobrush seals flat turf roll transition (never wastes transition frames)
+  const octoActor = makeActor({
+    weapon: makeWeapon('normal'),
+    weaponRunner: { rolling: false, cooldown: 0, catalogState: null },
+    groundTeam: 0,
+  });
+  const octoBrain = {
+    _turfPaintLatch: false,
+    t: 2.0,
+    ph1: 0.2,
+    _pathRemaining: () => 16.0,
+    _turfMultiCache: { multiActive: true, effOwn: 0.10, sampledMidOwn: 0.10, effEnemy: 0 },
+  };
+  applyBrushTurfPaint(octoBrain, G, octoActor, 1 / 60, makeMove(0, 1), true, 0, 0.85, { wantPaintNow: false });
+  assert.equal(octoActor.intent.fire, false, 'Octobrush stays off flat turf brush-roll transitions');
+});
