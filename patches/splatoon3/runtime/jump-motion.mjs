@@ -125,8 +125,12 @@ export function installJumpMotion({ Character, Actor, CHARACTER_CHANNELS: C, CHA
   };
   const clear = ch => { const s = states.get(ch); if (s) { s.started = null; s.phase = null; s.weight = 0; s.allowed = false; s.firing = false; } };
   const forget = ch => { clear(ch); const s = states.get(ch); if (s) { s.family = null; s.weaponKind = null; } };
+  const rollerFlickBusy = ch => {
+    const f = ch.s3RollerFlick;
+    return !!f && f.elapsed < f.interval && !(f.released && f.rolling);
+  };
   const timerBusy = ch => ch.tr[T.T_THROW] < .62 || ch.tr[T.T_SLOSH] < .66
-    || ch.tr[T.T_FLICK] < .7 || ch.tr[T.T_SPAWN] < 1.4
+    || ch.tr[T.T_FLICK] < .7 || rollerFlickBusy(ch) || ch.tr[T.T_SPAWN] < 1.4
     || !specialMotionAllowsFootPlant(ch, ch.tr[T.T_LEAP] >= 1.9 && ch.tr[T.T_SLAM] >= 1.4)
     || ch.tr[T.T_DODGE] < ch.dodgeDur + .3;
   const shown = ch => {

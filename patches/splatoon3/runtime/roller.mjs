@@ -2,6 +2,7 @@ import { traceRollingFloor } from './rolling-floor.mjs';
 import { spawnMotionAllowsAction } from './spawn-pose-motion.mjs';
 import { specialMotionAllowsAction, specialAllowsMainWeapon } from './action-admission.mjs';
 import { createVerticalShaftReturn } from './roller-vertical-shaft-return.mjs';
+import { createVerticalRollerLegScratch, sampleVerticalRollerLegPose, applyVerticalRollerLegPose } from './roller-vertical-leg-motion.mjs';
 import { ROLLER_DRUM } from './roller-model.mjs';
 import { HEAVY_ROLLER_SWING, STANDARD_ROLLER_SWING, heavyRollerSwingEnd } from './roller-heavy-swing.mjs';
 import { hasFullCancelGroundAttack, takeFullCancelGroundAttack } from './movement.mjs';
@@ -1531,7 +1532,8 @@ export function installRollerMotion({ Character, CHARACTER_CHANNELS: C, CHARACTE
       return;
     }
     const releaseFade = state.swingShape === 'heavy' && Number.isFinite(state.releaseFadeAt) ? 1 - ease((state.elapsed - state.releaseFadeAt) / HEAVY_ROLLER_SWING.ret) : 1;
-    const p = verticalRollerPose(state.elapsed, state.windup, state.swingInterval ?? state.interval, state.swingShape, state.holdRoll === true), w = p.weight * (state.released && state.rolling ? 1 - this.wRoll : 1) * releaseFade;
+    const swingInterval = state.swingInterval ?? state.interval;
+    const p = verticalRollerPose(state.elapsed, state.windup, swingInterval, state.swingShape, state.holdRoll === true), w = p.weight * (state.released && state.rolling ? 1 - this.wRoll : 1) * releaseFade;
     for (let i = 0; i < 3; i++) {
       P[C.ANC + i] = mix(P[C.ANC + i], p.anchor[i], w);
       P[C.ANCR + i] = mix(P[C.ANCR + i], p.rotation[i], w);
@@ -1540,7 +1542,14 @@ export function installRollerMotion({ Character, CHARACTER_CHANNELS: C, CHARACTE
     P[C.IKR] = mix(P[C.IKR], 1, w); P[C.IKL] = mix(P[C.IKL], 1, w);
     P[C.SPINE] += (-.18 * p.coil + .32 * p.whip) * w;
     P[C.CHEST] += (-.12 * p.coil + .18 * p.whip) * w;
-    P[C.HIPS_P + 1] -= (.025 * p.coil + .045 * p.whip) * w;
+    if (this.s3RollerVerticalLegMotionEnabled !== false) {
+      const legScratch = this._s3VerticalLegScratch || (this._s3VerticalLegScratch = createVerticalRollerLegScratch());
+      const legRollFade = state.released && state.rolling ? 1 - (Number.isFinite(this.wRoll) ? this.wRoll : 0) : 1;
+      sampleVerticalRollerLegPose(state.elapsed, state.windup, swingInterval, state.swingShape, releaseFade * legRollFade, legScratch);
+      applyVerticalRollerLegPose(P, C, this, legScratch);
+    } else {
+      P[C.HIPS_P + 1] -= (.025 * p.coil + .045 * p.whip) * w;
+    }
     P[C.HLP] += (.055 * p.coil - .09 * p.whip) * w;
     this._effort = Math.max(this._effort || 0, (p.coil + p.whip * .7) * w);
   };
