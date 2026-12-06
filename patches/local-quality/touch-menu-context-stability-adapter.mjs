@@ -279,6 +279,25 @@ export function adaptTouchMenuContextStability(rel, code, replaceOnce) {
     );
   }
 
+  if (rel === 'src/world/levelMaterial.js') {
+    code = replaceOnce(
+      code,
+      '  mat.alphaToCoverage = true;',
+      '  mat.alphaToCoverage = false;',
+      'perf: default levelMaterial alphaToCoverage off until MSAA render target is active'
+    );
+    code = replaceOnce(
+      code,
+      '    const rt = renderer.getRenderTarget();\n' +
+      '    uniforms.uSeeA2C.value = rt && rt.samples > 0 ? 1 : 0;',
+      '    const rt = renderer.getRenderTarget();\n' +
+      '    const msaa = !!(rt && rt.samples > 0);\n' +
+      '    mat.alphaToCoverage = msaa;\n' +
+      '    uniforms.uSeeA2C.value = msaa ? 1 : 0;',
+      'perf: enable alphaToCoverage on levelMaterial only when render target is multisampled'
+    );
+  }
+
   if (rel === 'src/world/texlib.js') {
     code = replaceOnce(
       code,

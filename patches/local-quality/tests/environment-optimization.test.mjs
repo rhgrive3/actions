@@ -275,3 +275,16 @@ test('composed map3-art spatially partitions metal/foliage/stone/wood with ident
   assert.ok(comp.names.filter(n => n.startsWith('map3:tidewater:stone:')).length >= 2, 'stone split into N/S halves');
   assert.ok(comp.names.filter(n => n.startsWith('map3:tidewater:wood:')).length >= 2, 'wood split into N/S halves');
 });
+
+test('composed levelMaterial gates alphaToCoverage on MSAA and keeps ripple/wake guards', () => {
+  const inkSrc = fs.readFileSync(new URL('../../../inkwave-public/src/world/inkShading.js', import.meta.url), 'utf8');
+  const composedInk = adaptBuildSource('src/world/inkShading.js', inkSrc);
+  assert.ok(composedInk.includes('uniform int uRipActiveCount;'), 'inkShading declares uRipActiveCount');
+  assert.ok(composedInk.includes('if (i >= uRipActiveCount) break;'), 'inkShading breaks at active ripple count');
+
+  const lvlSrc = fs.readFileSync(new URL('../../../inkwave-public/src/world/levelMaterial.js', import.meta.url), 'utf8');
+  const composedLvl = adaptBuildSource('src/world/levelMaterial.js', lvlSrc);
+  assert.ok(composedLvl.includes('mat.alphaToCoverage = false;'), 'levelMaterial defaults alphaToCoverage off');
+  assert.ok(composedLvl.includes('mat.alphaToCoverage = msaa;'), 'levelMaterial enables alphaToCoverage only for MSAA targets');
+  assert.ok(composedLvl.includes('float wFar = 1.0 - smoothstep(0.05, 0.16, length(fwidth(vWPos)));\n  if (gInk > 0.01 && wFar > 0.0)'), 'levelMaterial hoists wFar before swim-wake loop');
+});
