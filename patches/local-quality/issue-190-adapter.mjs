@@ -39,6 +39,22 @@ export function replaceOnce(code, before, after, label) {
 export function adaptPaintMipmaps(rel, code) {
   if (rel !== 'src/world/paint.js') return code;
 
+  // 0a. In _initGPU: clear any latched paint render error at GPU re-initialization start.
+  code = replaceOnce(
+    code,
+    '  _initGPU() {\n    const S = this.size;',
+    '  _initGPU() {\n    this._paintRenderError = null;\n    const S = this.size;',
+    'reset _paintRenderError at _initGPU start'
+  );
+
+  // 0b. In clear: clear any latched paint render error at clear start.
+  code = replaceOnce(
+    code,
+    '  clear() {\n    const r = this.renderer;\n    const prev = r.getRenderTarget();',
+    '  clear() {\n    this._paintRenderError = null;\n    const r = this.renderer;\n    const prev = r.getRenderTarget();',
+    'reset _paintRenderError at clear start'
+  );
+
   // 1. In _initGPU: do not set generateMipmaps: true on the render target texture.
   // Instead, start false and track bounded presentation state.
   code = replaceOnce(
@@ -94,7 +110,7 @@ export function adaptPaintMipmaps(rel, code) {
       try{r.setRenderTarget(prev);}finally{r.autoClear=ac;}
     }`,'bounded mip regeneration on render target draw');
 
-  // 4. In flush: evaluate presentation policy and add _regenerateMipmaps helper.
+  // 4. In flush: evaluate presentation policy and add _regenerateMipmaps / _resetPaintRenderError helpers.
   code = replaceOnce(
     code,
     `    this._drawQuads();\n` +
@@ -142,10 +158,12 @@ export function adaptPaintMipmaps(rel, code) {
     `    this._mipsDirty = false;\n` +
     `    this._mipRebuildCount = (this._mipRebuildCount || 0) + 1;\n` +
     `  }\n\n` +
+    `  _resetPaintRenderError() {\n` +
+    `    this._paintRenderError = null;\n` +
+    `  }\n\n` +
     `  _drawQuads() {`,
     'flush mip policy evaluation and _regenerateMipmaps helper'
   );
 
   return code;
 }
-

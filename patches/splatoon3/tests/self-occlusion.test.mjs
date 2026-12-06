@@ -284,6 +284,8 @@ test('aspect and pixel-density changes do not alter the height-normalized overla
 
 test('shared materials stay native and clone follows live opacity, colors, flags and source version', () => {
   const f = fixture(); f.ch.warmAll();
+  assert.equal(f.ch.weapon.material, f.shared, 'opaque local avatar exposes native source for TBDR HSR');
+  settle(f);
   const copy = f.ch.weapon.material, originalVersion = f.shared.version;
   assert.notEqual(copy, f.shared); assert.equal(f.other.weapon.material, f.shared);
   assert.notEqual(copy.uuid, f.shared.uuid);
@@ -305,6 +307,7 @@ test('shared materials stay native and clone follows live opacity, colors, flags
   assert.equal(copy.version, version + 1);
   const steadyVersion = copy.version;
   settle(f); settle(f, 0);
+  assert.equal(f.ch.weapon.material, f.shared, 'restored opaque avatar returns to native source');
   assert.equal(copy.version, steadyVersion);
   assert.equal(f.shared.version, originalVersion + 1);
   assert.equal(f.shared.opacity, .21);
@@ -342,7 +345,10 @@ test('ShaderMaterial compilation owns injected uniform entries without changing 
   const f = fixture(), native = { value: .6 };
   const source = new THREE.ShaderMaterial({ uniforms: { native }, vertexShader: 'void main() {}', fragmentShader: 'void main() {}' });
   const mesh = new THREE.Mesh(new THREE.BoxGeometry(), source); f.ch.root.add(mesh);
-  f.ch.warmAll(); const local = mesh.material;
+  f.ch.warmAll();
+  assert.equal(mesh.material, source);
+  settle(f);
+  const local = mesh.material;
   assert.notEqual(local.uniforms, source.uniforms);
   assert.equal(local.uniforms.native, native);
   const shader = { uniforms: local.uniforms, fragmentShader: source.fragmentShader };
@@ -365,6 +371,8 @@ test('late parts, LOD material assignments and material arrays remain covered an
   const late = new THREE.Mesh(new THREE.BoxGeometry(), lateSource); late.customDepthMaterial = depth;
   const originalDescriptor = Object.getOwnPropertyDescriptor(late, 'material');
   f.ch.root.add(late);
+  assert.equal(late.material, lateSource);
+  settle(f);
   assert.notEqual(late.material, lateSource);
   assert.equal(late.customDepthMaterial, depth);
   late.material = f.privateMaterial;
@@ -377,6 +385,10 @@ test('late parts, LOD material assignments and material arrays remain covered an
   assert.notEqual(late.material[1], f.privateMaterial);
   late.material[0] = lateSource;
   assert.equal(nativeArray[0], lateSource);
+  settle(f, 0);
+  assert.equal(late.material, nativeArray);
+  settle(f);
+  assert.notEqual(late.material[0], lateSource);
   f.ch.root.remove(late);
   assert.equal(late.material, nativeArray);
   const restoredDescriptor = Object.getOwnPropertyDescriptor(late, 'material');
@@ -457,7 +469,10 @@ test('install is idempotent and disposal removes shared-source listeners and rel
   installSelfOcclusion({ THREE, Character: f.Character, CameraRig: f.CameraRig, G: f.G });
   assert.equal(f.CameraRig.prototype.update, update);
   f.ch.warmAll();
+  assert.equal(f.ch.weapon.material, f.shared);
+  settle(f);
   const clone = f.ch.weapon.material;
+  assert.notEqual(clone, f.shared);
   let disposed = 0; clone.addEventListener('dispose', () => disposed++);
   assert((f.shared._listeners?.dispose?.length || 0) > 0);
   f.ch.dispose(); f.ch.dispose();

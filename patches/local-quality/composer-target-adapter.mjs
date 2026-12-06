@@ -51,6 +51,7 @@ export function createLazyComposerTarget(createNative, {
       throw error;
     }
     native = next;
+    proxy._onNativeCreated?.(native);
     return native;
   };
 

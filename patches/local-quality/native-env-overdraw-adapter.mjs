@@ -20,6 +20,18 @@ export function adaptNativeEnvOverdrawSource(rel, code, replace) {
   );
 
   patch(
+    '  _renderReflection(renderer, scene, camera) {',
+    '  prepareReflection(renderer, scene, camera) {\n' +
+    '    if (!this._marina || !this.sea?.visible || !renderer || !scene || !camera) return;\n' +
+    '    camera.updateMatrixWorld();\n' +
+    '    scene.updateMatrixWorld();\n' +
+    '    this._renderReflection(renderer, scene, camera);\n' +
+    '  }\n\n' +
+    '  _renderReflection(renderer, scene, camera) {',
+    'add prepareReflection for pre-RenderPass marina planar reflection',
+  );
+
+  patch(
     '  _buildDock() {\n' +
     '    const b = this.bounds;',
     '  _buildDock() {\n' +

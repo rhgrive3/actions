@@ -290,7 +290,8 @@ export function installPlatformGame(Game, G, env = globalThis, { importProfiler 
       const lost = event => {
         event.preventDefault(); r.rendererLost = true;
         canvas.setAttribute('aria-label', env.document?.documentElement?.lang?.startsWith('ja') ? '描画の復旧を待っています' : 'Waiting for graphics recovery');
-        if (!r.notice && env.document?.createElement) {
+        const rendererHandlesNotice = typeof game.R?._onContextLost === 'function';
+        if (!rendererHandlesNotice && !r.notice && env.document?.createElement) {
           r.notice = env.document.createElement('div'); r.notice.setAttribute('role', 'status');
           r.notice.textContent = env.document.documentElement?.lang?.startsWith('ja')
             ? '描画が中断されています。復旧しない場合はページを開き直してください。現在の対戦は失われる場合があります。'
@@ -301,6 +302,7 @@ export function installPlatformGame(Game, G, env = globalThis, { importProfiler 
         owner.block('webgl', true);
       };
       const restored = () => {
+        if (game.R?._contextLost) return;
         try {
           game.R.renderer.resetState?.(); game.R.resize?.();
           r.rendererLost = false; r.notice?.remove(); r.notice = null; canvas.removeAttribute('aria-label'); owner.block('webgl', false);

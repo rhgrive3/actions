@@ -9,19 +9,22 @@ export function nativeMipCompatibility(gl){
  const saved={texture:gl.getParameter(gl.TEXTURE_BINDING_2D),read:gl.getParameter(gl.READ_FRAMEBUFFER_BINDING),draw:gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING),pack:gl.getParameter(gl.PIXEL_PACK_BUFFER_BINDING),unpack:gl.getParameter(gl.PIXEL_UNPACK_BUFFER_BINDING)};
  const stores=[gl.PACK_ALIGNMENT,gl.PACK_ROW_LENGTH,gl.PACK_SKIP_PIXELS,gl.PACK_SKIP_ROWS,gl.UNPACK_ALIGNMENT,gl.UNPACK_ROW_LENGTH,gl.UNPACK_IMAGE_HEIGHT,gl.UNPACK_SKIP_PIXELS,gl.UNPACK_SKIP_ROWS,gl.UNPACK_SKIP_IMAGES,gl.UNPACK_FLIP_Y_WEBGL,gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL];
  const values=stores.map(p=>gl.getParameter(p));
- const textures=[],fbo=gl.createFramebuffer();let ok=false;
- const create=(size,count)=>{const tex=gl.createTexture();textures.push(tex);gl.bindTexture(T,tex);gl.texStorage2D(T,count,gl.RGBA8,size,size);gl.texParameteri(T,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);gl.texParameteri(T,gl.TEXTURE_MAG_FILTER,gl.LINEAR);gl.texParameteri(T,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(T,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);return tex;};
+ const textures=[],fbo=gl.createFramebuffer();let ok=false,fboBound=false;
+ const setupParams=()=>{gl.texParameteri(T,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);gl.texParameteri(T,gl.TEXTURE_MAG_FILTER,gl.LINEAR);gl.texParameteri(T,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(T,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);};
+ // Match production atlas (mutable texImage2D + generateMipmap) vs scratch (immutable texStorage2D).
+ const createMutable=(size)=>{const tex=gl.createTexture();textures.push(tex);gl.bindTexture(T,tex);if(typeof gl.texImage2D==='function')gl.texImage2D(T,0,gl.RGBA8,size,size,0,gl.RGBA,gl.UNSIGNED_BYTE,null);else gl.texStorage2D(T,levels,gl.RGBA8,size,size);setupParams();return tex;};
+ const createImmutable=(size,count)=>{const tex=gl.createTexture();textures.push(tex);gl.bindTexture(T,tex);gl.texStorage2D(T,count,gl.RGBA8,size,size);setupParams();return tex;};
  try{
   gl.bindBuffer(gl.PIXEL_PACK_BUFFER,null);gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER,null);
   stores.forEach(p=>gl.pixelStorei(p,p===gl.PACK_ALIGNMENT||p===gl.UNPACK_ALIGNMENT?1:0));
   const data=new Uint8Array(N*N*4);let seed=0x91459127;
   for(let i=0;i<data.length;i++){seed=(Math.imul(seed,1664525)+1013904223)>>>0;data[i]=seed>>>24;}
-  const ref=create(N,levels);gl.texSubImage2D(T,0,0,0,N,N,gl.RGBA,gl.UNSIGNED_BYTE,data);gl.generateMipmap(T);
-  const dst=create(N,levels);gl.texSubImage2D(T,0,0,0,N,N,gl.RGBA,gl.UNSIGNED_BYTE,data);gl.generateMipmap(T);
-  const scratch=create(S,7);
-  gl.bindFramebuffer(gl.READ_FRAMEBUFFER,fbo);
-  // Several non-zero, eight-pixel-aligned origins exercise fine/tail seams.
-  for(const [x,y,w,h] of [[8,16,19,23],[56,48,7,11],[24,8,31,17]]){
+  const ref=createMutable(N);gl.texSubImage2D(T,0,0,0,N,N,gl.RGBA,gl.UNSIGNED_BYTE,data);gl.generateMipmap(T);
+  const dst=createMutable(N);gl.texSubImage2D(T,0,0,0,N,N,gl.RGBA,gl.UNSIGNED_BYTE,data);gl.generateMipmap(T);
+  const scratch=createImmutable(S,7);
+  gl.bindFramebuffer(gl.READ_FRAMEBUFFER,fbo);fboBound=true;
+  // A single non-zero, eight-pixel-aligned origin exercises fine/tail seams with 14 readPixels (down from 42).
+  for(const [x,y,w,h] of [[8,16,19,23]]){
    const patch=new Uint8Array(w*h*4);for(let i=0;i<patch.length;i++){seed=(Math.imul(seed,1664525)+1013904223)>>>0;patch[i]=seed>>>24;}
    gl.bindTexture(T,ref);gl.texSubImage2D(T,0,x,y,w,h,gl.RGBA,gl.UNSIGNED_BYTE,patch);gl.generateMipmap(T);
    gl.bindTexture(T,dst);gl.texSubImage2D(T,0,x,y,w,h,gl.RGBA,gl.UNSIGNED_BYTE,patch);
@@ -41,7 +44,8 @@ export function nativeMipCompatibility(gl){
   }
   ok=!gl.isContextLost();
  }catch{ok=false;}finally{
-  for(const tex of textures)gl.deleteTexture(tex);gl.deleteFramebuffer(fbo);
+  if(fboBound&&!gl.isContextLost?.())gl.framebufferTexture2D(gl.READ_FRAMEBUFFER,gl.COLOR_ATTACHMENT0,T,null,0);
+  if(!gl.isContextLost?.()){for(const tex of textures)gl.deleteTexture(tex);gl.deleteFramebuffer(fbo);}
   stores.forEach((p,i)=>gl.pixelStorei(p,values[i]));
   gl.bindBuffer(gl.PIXEL_PACK_BUFFER,saved.pack);gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER,saved.unpack);
   gl.bindTexture(T,saved.texture);gl.bindFramebuffer(gl.READ_FRAMEBUFFER,saved.read);gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,saved.draw);

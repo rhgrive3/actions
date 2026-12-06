@@ -1,0 +1,233 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import * as THREE from '../../../inkwave-public/vendor/three/build/three.module.js';
+import { adaptBuildSource } from '../../../scripts/inkwave-source-composition.mjs';
+
+const rawEnv = fs.readFileSync(
+  new URL('../../../inkwave-public/src/world/environment.js', import.meta.url),
+  'utf8',
+);
+const composedEnv = adaptBuildSource('src/world/environment.js', rawEnv);
+
+function extractMethod(source, name, indent = '  ') {
+  const start = source.indexOf(indent + name + '(');
+  assert.ok(start >= 0, `method ${name} not found`);
+  const end = source.indexOf('\n' + indent + '}', start);
+  assert.ok(end > start, `method end for ${name} not found`);
+  return source.slice(start, end + indent.length + 2).trim();
+}
+
+test('prepareReflection updates world matrices before invoking _renderReflection and respects all guards', () => {
+  const prepareReflection = new Function(
+    'return function ' + extractMethod(composedEnv, 'prepareReflection'),
+  )();
+
+  const order = [];
+  const renderer = { id: 'renderer' };
+  const scene = { updateMatrixWorld() { order.push('scene.updateMatrixWorld'); } };
+  const camera = { updateMatrixWorld() { order.push('camera.updateMatrixWorld'); } };
+
+  const env = {
+    _marina: true,
+    sea: { visible: true },
+    _renderReflection(r, s, c) {
+      order.push('renderReflection');
+      assert.equal(r, renderer);
+      assert.equal(s, scene);
+      assert.equal(c, camera);
+    },
+  };
+
+  prepareReflection.call(env, renderer, scene, camera);
+  assert.deepEqual(order, [
+    'camera.updateMatrixWorld',
+    'scene.updateMatrixWorld',
+    'renderReflection',
+  ]);
+
+  const blockedCases = [
+    [{ _marina: false, sea: { visible: true } }, renderer, scene, camera],
+    [{ _marina: true, sea: null }, renderer, scene, camera],
+    [{ _marina: true, sea: { visible: false } }, renderer, scene, camera],
+    [{ _marina: true, sea: { visible: true } }, null, scene, camera],
+    [{ _marina: true, sea: { visible: true } }, renderer, null, camera],
+    [{ _marina: true, sea: { visible: true } }, renderer, scene, null],
+  ];
+
+  for (const [partialEnv, r, s, c] of blockedCases) {
+    let called = 0;
+    const guardedCamera = c ? { updateMatrixWorld() { called++; } } : c;
+    const guardedScene = s ? { updateMatrixWorld() { called++; } } : s;
+    const target = {
+      ...partialEnv,
+      _renderReflection() { called++; },
+    };
+    prepareReflection.call(target, r, guardedScene, guardedCamera);
+    assert.equal(called, 0);
+  }
+});
+
+test('prepareReflection deduplicates same-frame sea.onBeforeRender via _reflFrame and re-renders next frame', () => {
+  const prepareSrc = extractMethod(composedEnv, 'prepareReflection');
+  const outsideSrc = extractMethod(composedEnv, '_iwSeaOutsideView');
+  const reflPrefix =
+    extractMethod(composedEnv, '_renderReflection').split('    if (!this._reflRT) {')[0] +
+    '    this._renderCount++;\n  }';
+
+  const EnvStub = new Function(
+    'THREE',
+    'G',
+    'WATER_Y',
+    '_rv',
+    '_rv2',
+    'effectiveQuality',
+    'reflectionDue',
+    `return class {\n  ${prepareSrc}\n  ${outsideSrc}\n  ${reflPrefix}\n};`,
+  )(
+    THREE,
+    { settings: { quality: 'high' }, level: null, game: null },
+    -1.6,
+    [new THREE.Vector3()],
+    new THREE.Vector2(),
+    () => ({ reflectionScale: 0.4 }),
+    () => true,
+  );
+
+  const env = new EnvStub();
+  env._marina = true;
+  env.reflections = true;
+  env._frameId = 1;
+  env._renderCount = 0;
+  env.U = { uReflOn: { value: 0 } };
+  env.sea = new THREE.Mesh();
+  env.sea.position.y = -1.6;
+  env.sea.visible = true;
+  env.sea.updateMatrixWorld(true);
+
+  const camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.1, 500);
+  camera.position.set(0, 4, 10);
+  camera.lookAt(0, -1.6, 0);
+
+  const scene = new THREE.Scene();
+  const renderer = {
+    getDrawingBufferSize(out) { return out.set(1280, 720); },
+  };
+
+  // Pre-RenderPass call updates matrices and renders reflection for frame 1.
+  env.prepareReflection(renderer, scene, camera);
+  assert.equal(env._renderCount, 1);
+  assert.equal(env._reflFrame, 1);
+
+  // Subsequent sea.onBeforeRender in the same frame is skipped automatically.
+  env._renderReflection(renderer, scene, camera);
+  assert.equal(env._renderCount, 1);
+
+  // Next frame renders again.
+  env._frameId = 2;
+  env.prepareReflection(renderer, scene, camera);
+  assert.equal(env._renderCount, 2);
+  assert.equal(env._reflFrame, 2);
+});
+
+test('_bakeClouds flushes GL context after each strip on touch mobile and skips flush on desktop or missing G', () => {
+  const bakeSrc = extractMethod(composedEnv, '_bakeClouds');
+  const makeBakeWithG = (G) =>
+    new Function('THREE', 'G', 'lin', 'return function ' + bakeSrc)(
+      THREE,
+      G,
+      () => new THREE.Color(),
+    );
+  const makeBakeWithoutG = () =>
+    new Function('THREE', 'lin', 'return function ' + bakeSrc)(
+      THREE,
+      () => new THREE.Color(),
+    );
+
+  const runBake = (bakeFn, { hasContext = true, hasFlush = true, failStrip = -1 } = {}) => {
+    const events = [];
+    const originalRT = { id: 'orig' };
+    const clearColor = new THREE.Color(0.25, 0.5, 0.75);
+    const rt = {
+      width: 512,
+      height: 160,
+      scissorTest: false,
+      scissor: new THREE.Vector4(0, 0, 512, 160),
+    };
+    let currentRT = originalRT;
+    let currentAlpha = 0.6;
+    let stripIdx = 0;
+    const currentColor = clearColor.clone();
+
+    const gl = hasFlush ? { flush() { events.push('flush'); } } : {};
+    const renderer = {
+      autoClear: true,
+      xr: { enabled: true },
+      getRenderTarget: () => currentRT,
+      setRenderTarget: (t) => { currentRT = t; },
+      getClearColor: (out) => out.copy(currentColor),
+      getClearAlpha: () => currentAlpha,
+      setClearColor: (c, a) => { currentColor.set(c); currentAlpha = a; },
+      clear() {},
+      render() {
+        if (stripIdx++ === failStrip) throw new Error('strip-fail');
+        events.push('render');
+      },
+      ...(hasContext ? { getContext: () => gl } : {}),
+    };
+
+    const env = {
+      renderer,
+      _cloudRT: rt,
+      _cloudMat: { uniforms: { uSunCol: { value: new THREE.Color() }, uCov: {}, uSeed: {} } },
+    };
+
+    if (failStrip >= 0) {
+      assert.throws(() => bakeFn.call(env, {}), /strip-fail/);
+    } else {
+      bakeFn.call(env, {});
+    }
+
+    assert.equal(currentRT, originalRT);
+    assert.equal(renderer.autoClear, true);
+    assert.equal(renderer.xr.enabled, true);
+    assert.deepEqual(currentColor, clearColor);
+    assert.equal(currentAlpha, 0.6);
+    assert.equal(rt.scissorTest, false);
+    assert.deepEqual(rt.scissor, new THREE.Vector4(0, 0, 512, 160));
+    return events;
+  };
+
+  // Touch mobile: 10 interleaved render -> flush pairs.
+  const touchEvents = runBake(makeBakeWithG({ mobile: { touch: true } }));
+  assert.equal(touchEvents.length, 20);
+  for (let i = 0; i < 20; i += 2) {
+    assert.equal(touchEvents[i], 'render');
+    assert.equal(touchEvents[i + 1], 'flush');
+  }
+
+  // Touch mobile with missing getContext / missing flush: safe no-op.
+  assert.equal(
+    runBake(makeBakeWithG({ mobile: { touch: true } }), { hasContext: false }).filter((e) => e === 'render').length,
+    10,
+  );
+  assert.equal(
+    runBake(makeBakeWithG({ mobile: { touch: true } }), { hasFlush: false }).filter((e) => e === 'render').length,
+    10,
+  );
+
+  // Non-touch desktop: 10 renders, 0 flushes.
+  const desktopEvents = runBake(makeBakeWithG({ mobile: { touch: false } }));
+  assert.equal(desktopEvents.filter((e) => e === 'render').length, 10);
+  assert.equal(desktopEvents.filter((e) => e === 'flush').length, 0);
+
+  // Undefined G (isolated test harness compatibility): 10 renders, 0 flushes.
+  const noGEvents = runBake(makeBakeWithoutG());
+  assert.equal(noGEvents.filter((e) => e === 'render').length, 10);
+  assert.equal(noGEvents.filter((e) => e === 'flush').length, 0);
+
+  // Strip failure on touch mobile still restores renderer state cleanly.
+  const failEvents = runBake(makeBakeWithG({ mobile: { touch: true } }), { failStrip: 4 });
+  assert.equal(failEvents.filter((e) => e === 'render').length, 4);
+  assert.equal(failEvents.filter((e) => e === 'flush').length, 4);
+});
