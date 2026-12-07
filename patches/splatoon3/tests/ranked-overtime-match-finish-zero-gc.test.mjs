@@ -17,7 +17,7 @@ function makeClamsStage() {
   };
 }
 
-test('M-1: Clams beginOvertime enters comeback overtime when losing team has an active pendingBreak drill', () => {
+test('M-1: last drilling Power Clam alone does not admit comeback overtime', () => {
   const engine = new RankedEngine('clams', makeClamsStage());
   // Team 1 leads (counts: [100, 80]); Team 0 has 0 clams in inventory/field,
   // but its Power Clam is mid-drill (pendingBreak) on Team 0's attack basket.
@@ -36,19 +36,10 @@ test('M-1: Clams beginOvertime enters comeback overtime when losing team has an 
   engine.update(1 / 60, { actors: [], inputs: {} });
 
   assert.equal(engine.time, 0);
-  assert.equal(engine.overtime, true, 'must enter overtime while pendingBreak is active');
-  assert.equal(engine.winner, null, 'must not finish immediately during pendingBreak');
-  assert.equal(engine.rule.state.overtime.active, true);
-  assert.equal(engine.rule.state.overtime.mode, 'comeback');
-  assert.equal(engine.rule.state.overtime.requiresPowerOpportunity, true);
-
-  // Advancing through the remainder of the drill keeps overtime alive and opens the basket.
-  for (let i = 0; i < 40 && engine.winner === null; i++) {
-    engine.update(1 / 60, { actors: [], inputs: {} });
-  }
-  assert.equal(engine.rule.state.baskets[0].barrierOpen, true, 'basket must open after drill finishes');
-  assert.equal(engine.counts[0], 80, 'opening barrier awards 20 points');
-  assert.equal(engine.winner, null, 'tied 80-80 keeps overtime active while basket is open');
+  assert.equal(engine.overtime, false, 'pending drill alone cannot admit overtime');
+  assert.equal(engine.winner, 1);
+  assert.equal(engine.reason, 'time');
+  assert.deepEqual(engine.counts, [100, 80]);
 });
 
 test('M-1 negative control: Clams regulation still ends immediately when no power opportunity or pendingBreak exists', () => {

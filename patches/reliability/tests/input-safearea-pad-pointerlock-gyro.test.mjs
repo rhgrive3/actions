@@ -281,7 +281,7 @@ test('IN-4: _releaseMouseForTouch resets _touchUnlockPending to false when point
   assert.equal(exitCalls, 1);
 });
 
-test('IN-5: gyro.mjs reuses s.boundary and s.boundary.q in place with boundaryGen tracking without altering output', () => {
+test('IN-5: gyro.mjs preserves owned boundary snapshots and calibration output', () => {
   const listeners = new Map();
   let now = 1000;
   const env = {
@@ -350,38 +350,36 @@ test('IN-5: gyro.mjs reuses s.boundary and s.boundary.q in place with boundaryGe
   assert.ok(s.boundary, 'boundary initialized on first orientation sample');
   const boundaryRef = s.boundary;
   const qRef = s.boundary.q;
-  const gen1 = s.boundaryGen;
-  assert.ok(gen1 >= 1);
+  const initialSnapshot = {time: boundaryRef.time, q: [...qRef]};
 
-  // Subsequent samples must reuse exact s.boundary and s.boundary.q references in place
+  // Previously published snapshots must remain unchanged when later samples arrive.
   for (let i = 2; i <= 10; i++) {
     now = 1000 + i * 16;
     g._orientation({ alpha: 10 + i * 2, beta: 0, gamma: 0, timeStamp: now });
-    assert.equal(s.boundary, boundaryRef, 's.boundary object reused in place');
-    assert.equal(s.boundary.q, qRef, 's.boundary.q array reused in place');
+    assert.notEqual(s.boundary, boundaryRef, 'new sample owns its boundary');
+    assert.notEqual(s.boundary.q, qRef, 'new sample owns its quaternion');
+    assert.deepEqual(boundaryRef, initialSnapshot, 'retained initial snapshot is unchanged');
     assert.equal(s.boundary.time, now);
     assert.equal(s.boundary.q[2], g._q[2]);
     assert.equal(s.boundary.q[3], g._q[3]);
   }
-  assert.ok(s.boundaryGen > gen1, 'boundaryGen incremented on each update');
   assert.ok(g.dYaw > 0, 'yaw delta accumulated normally');
 
-  // Verify boundaryGen catches a nested modification during _calibrate
+  // Verify a nested modification during calibration is repaired before publication.
   const origCal = g._calibrate;
   let nestedRan = false;
   g._calibrate = function (...args) {
     nestedRan = true;
-    // Simulate a nested hook corrupting s.boundary.q and advancing boundaryGen
+    // Simulate a nested hook corrupting the in-flight quaternion.
     s.boundary.q[2] = 999;
-    s.boundaryGen++;
     return origCal.apply(this, args);
   };
   now += 16;
   g._orientation({ alpha: 40, beta: 0, gamma: 0, timeStamp: now });
   assert.equal(nestedRan, true);
-  assert.equal(s.boundary, boundaryRef, 'still reused in place after nested boundaryGen mismatch');
-  assert.equal(s.boundary.q, qRef);
-  assert.equal(s.boundary.q[2], g._q[2], 'corrupted boundary.q repaired via boundaryGen mismatch');
+  assert.deepEqual(boundaryRef, initialSnapshot, 'initial retained snapshot remains unchanged');
+  assert.notEqual(s.boundary.q, qRef);
+  assert.equal(s.boundary.q[2], g._q[2], 'corrupted in-flight quaternion repaired');
 
   g.disposePlatform();
 });

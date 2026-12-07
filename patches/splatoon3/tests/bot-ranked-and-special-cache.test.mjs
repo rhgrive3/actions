@@ -286,6 +286,11 @@ test('B-3: bot-special-ranged and bot-special-melee 0.08s caches hit on both mon
 
     driveRangedSpecial(makeCtx());
     assert.equal(raycasts, afterFirst, `zipcaster hook cache hits (${useCountdownOnly ? 'countdown match.time' : 'monotonic world.time'})`);
+    // Reverse direction within the TTL, even though still between the original and latest sample.
+    if (useCountdownOnly) world.match.time += 0.008;
+    else world.time -= 0.008;
+    driveRangedSpecial(makeCtx());
+    assert.ok(raycasts > afterFirst, 'clock reversal invalidates hook cache');
   }
 
   // 2) Melee: aimStampThrow (Ultra Stamp) caches result across both monotonic world.time and countdown match.time
@@ -336,6 +341,10 @@ test('B-3: bot-special-ranged and bot-special-melee 0.08s caches hit on both mon
 
     driveMeleeSpecial(makeCtx());
     assert.equal(memory._stampThrowCache.t, firstT, `stampThrow cache hits without recompute (${useCountdownOnly ? 'countdown match.time' : 'monotonic world.time'})`);
+    if (useCountdownOnly) world.match.time += 0.008;
+    else world.time -= 0.008;
+    driveMeleeSpecial(makeCtx());
+    assert.equal(memory._stampThrowCache.t, useCountdownOnly ? world.match.time : world.time, 'clock reversal invalidates stamp cache');
   }
 });
 
