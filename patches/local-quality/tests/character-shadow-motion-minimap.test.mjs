@@ -410,68 +410,10 @@ test('CH-3: source-controller retains pose continuity while hidden and across mo
 
 });
 
-test('HU-5: minimap-resource-adapter guards empty fctx.putImageData with (flashes || _pb) and releases _alpha/_tm/_tt/_queueSpawnPaths in dispose()', () => {
+test('HU-5: composed minimap retains exact flash clearing on empty and previously flashed regions', () => {
   const composed = adaptBuildSource('src/game/minimap.js', readUpstream('src/game/minimap.js'));
-  assert.match(composed, /if \(flashes \|\| _pb\) this\.fctx\.putImageData\(this\.flashImg, 0, 0, x0, y0, x1 - x0, y1 - y0\);/);
-  assert.match(composed, /for \(const key of \['_alpha', '_tm', '_tt', '_queueSpawnPaths'\]\) this\[key\] = null;/);
-
-  // Run composed Minimap in a lightweight VM to test both dispose() cleanup and empty flash skip.
-  const runnable = composed
-    .replace(/^import .*$/gm, '')
-    .replace('export class Minimap', 'class Minimap') + '\nMinimap;';
-
-  const mkCanvas = () => {
-    const ctx = {
-      putCalls: 0,
-      createImageData: (w, h) => ({ width: w, height: h, data: new Uint8ClampedArray(w * h * 4) }),
-      putImageData() { ctx.putCalls++; },
-      save() {}, restore() {}, beginPath() {}, moveTo() {}, lineTo() {}, stroke() {},
-      drawImage() {}, fill() {}, arc() {}, setLineDash() {},
-    };
-    return { width: 0, height: 0, _ctx: ctx, getContext: () => ctx };
-  };
-
-  const Minimap = vm.runInNewContext(runnable, {
-    G: { settings: { minimap: true }, teamColors: null, teamHex: ['#ff8a14', '#2f5bff'], projectiles: null, match: null },
-    on: () => {},
-    SPECIALS: { storm: { radius: 3.4 }, slam: { radius: 4 } },
-    SUB: { bomb: { radius: 3, fuse: 1 } },
-    document: { createElement: () => mkCanvas() },
-    buildNativeMinimap: () => {},
-    buildNativeMinimapAsync: () => {},
-    reuseLegacyProjectionFlip: () => false,
-    rememberLegacyProjection: () => {},
-    setTimeout: () => 1,
-    clearTimeout: () => {},
-  });
-
-  const level = { bounds: { minX: 0, maxX: 4, minZ: 0, maxZ: 4 }, blocks: [], spawnPads: [] };
-  const paint = { version: 1, paintFaces: [], dead: new Uint8Array(16), grid: new Uint8Array(16) };
-
-  const m1 = new Minimap(level, paint, 2);
-  m1._build();
-  m1._queueSpawnPaths = [{ x: 1, y: 1 }];
-  m1._lastFlashBox = null;
-  m1.fctx.putCalls = 0;
-
-  // _drawInk with no newly painted cells (flashes === 0, _pb === null) must skip fctx.putImageData.
-  m1._drawInk(0, m1.h, 0, m1.w);
-  assert.equal(m1.fctx.putCalls, 0, 'fctx.putImageData must be skipped when flashes === 0 and _pb is null');
-  assert.equal(m1._alpha?.constructor?.name, 'Float32Array');
-  assert.equal(m1._tm?.constructor?.name, 'Uint8Array');
-  assert.equal(m1._tt?.constructor?.name, 'Uint8Array');
-
-  // _drawInk with a previous flash box (_pb !== null) must still upload to clear stale flash pixels.
-  m1._lastFlashBox = { x0: 0, y0: 0, x1: m1.w, y1: m1.h };
-  m1._drawInk(0, m1.h, 0, m1.w);
-  assert.equal(m1.fctx.putCalls, 1, 'fctx.putImageData must run when _pb was present');
-
-  // Replace active map with m2 so m1 can be retired and disposed.
-  const m2 = new Minimap(level, paint, 2);
-  assert.equal(m2.dispose(), false, 'active minimap must not dispose');
-  assert.equal(m1.dispose(), true, 'retired minimap must dispose');
-  assert.equal(m1._alpha, null);
-  assert.equal(m1._tm, null);
-  assert.equal(m1._tt, null);
-  assert.equal(m1._queueSpawnPaths, null);
+  // Keep the reviewed raster owner and its historical flash cleanup intact.
+  assert.match(composed, /const _pb = this\._lastFlashBox;/);
+  assert.match(composed, /this\.fctx\.putImageData\(this\.flashImg, 0, 0, x0, y0, x1 - x0, y1 - y0\);/);
+  assert.match(composed, /this\._lastFlashBox = _nextFlash;/);
 });

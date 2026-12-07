@@ -84,20 +84,5 @@ export function adaptMinimapResources(rel, code) {
     '  _build() {\n    const W = this.w, H = this.h, N = W * H, lvl = this.level, s = this.s;',
     '  _build() {\n    for (const k of [\'canvas\', \'base\', \'inkC\', \'flashC\']) { const c = this[k]; if (c && (c.width !== this.w || c.height !== this.h)) { c.width = this.w; c.height = this.h; } }\n    if (!this.inkImg || this.inkImg.width !== this.w || this.inkImg.height !== this.h) this.inkImg = this.ictx.createImageData(this.w, this.h);\n    if (!this.flashImg || this.flashImg.width !== this.w || this.flashImg.height !== this.h) this.flashImg = this.fctx.createImageData(this.w, this.h);\n    const W = this.w, H = this.h, N = W * H, lvl = this.level, s = this.s;',
     'minimap lazy surface build');
-  if (code.includes('    this.fctx.putImageData(this.flashImg, 0, 0, x0, y0, x1 - x0, y1 - y0);')) {
-    code = replaceOnceMinimap(code,
-      '    this.fctx.putImageData(this.flashImg, 0, 0, x0, y0, x1 - x0, y1 - y0);',
-      '    if (flashes || _pb) this.fctx.putImageData(this.flashImg, 0, 0, x0, y0, x1 - x0, y1 - y0);',
-      'minimap skip empty flash putImageData');
-  }
-  code += `\nif (typeof Minimap?.prototype?.dispose === 'function' && !Minimap.prototype.dispose._iwMinimapExtraRelease) {
-  const _iwOrigMinimapDispose = Minimap.prototype.dispose;
-  Minimap.prototype.dispose = function dispose() {
-    const retired = _iwOrigMinimapDispose.call(this);
-    if (retired) for (const key of ['_alpha', '_tm', '_tt', '_queueSpawnPaths']) this[key] = null;
-    return retired;
-  };
-  Minimap.prototype.dispose._iwMinimapExtraRelease = true;
-}\n`;
   return code;
 }
