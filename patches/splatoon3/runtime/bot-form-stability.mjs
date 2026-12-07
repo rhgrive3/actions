@@ -15,9 +15,12 @@
 import { specialAllowsMain } from './bot-special-movement.mjs';
 
 export const BOT_FORM_HOLD = 0.3;
+export const BOT_FORM_BYPASS_COOLDOWN = 0.08;
 
 export function stabilizeBotForm(actor, dt, traversal = false, G = null) {
   const it = actor?.intent;
+  const tacticalBypass = !!actor?._s3BotFormIntentBypass;
+  if (actor && '_s3BotFormIntentBypass' in actor) actor._s3BotFormIntentBypass = false;
   if (!it) return;
   const match = (G || actor?.world)?.match;
   if (match && typeof match.playing === 'function' && !match.playing()) {
@@ -41,7 +44,9 @@ export function stabilizeBotForm(actor, dt, traversal = false, G = null) {
   const action = !want && (it.fire || it.sub || it.special || it.throw);
   // Entering swim to cancel a held charge (Zipcaster target loss) must stay immediate.
   const cancelCharge = want && !it.fire && actor.specialActive?.id === 'zipcaster' && !!actor.weaponRunner?.charging;
-  if (action || cancelCharge || s.t >= BOT_FORM_HOLD) { s.squid = want; s.t = 0; return; }
+  if (action || cancelCharge || (tacticalBypass && s.t >= BOT_FORM_BYPASS_COOLDOWN) || s.t >= BOT_FORM_HOLD) {
+    s.squid = want; s.t = 0; return;
+  }
   it.squid = s.squid;
   // Holding squid form cancels nothing else; holding human form keeps the
   // humanoid move intent unchanged.

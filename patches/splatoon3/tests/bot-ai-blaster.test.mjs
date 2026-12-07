@@ -721,3 +721,94 @@ test('Phase 4C Layer 3: highGroundDrop guard, shape-driven tile yaw, wall-cleara
   assert.equal(sblastActor.intent.jump, true, 'S-BLAST92 switches to jump short wide-blast on close wide unpainted area');
   assert.ok(closeWideAim && closeWideAim.wantPitch > -0.04, 'S-BLAST92 jump short mode maintains near-horizontal airburst pitch');
 });
+
+test('Nova Blaster (s3-blaster-short) real catalog calibrates airburst reach (8.0m/3.9m), suppresses jump bloom, and steps on hit', () => {
+  const realNovaWeapon = {
+    id: 's3-blaster-short',
+    kind: 'blaster',
+    range: 11.2,
+    inkPerShot: 7.5,
+    catalogRecord: {
+      family: 'blaster',
+      sourceRow: 'Blaster_Short_00',
+      parameters: {
+        BlasterBurstParam: { BurstFrame: 11 },
+        BlastParam: {
+          DistanceDamage: [
+            { Damage: 700, Distance: 1.7 },
+            { Damage: 500, Distance: 3.9 },
+          ],
+        },
+        MoveParam: { SpawnSpeed: 0.87, GoStraightToBrakeStateFrame: 7 },
+      },
+    },
+  };
+  const move = makeMove(0, 1);
+  const actor = makeBlasterActor({ weapon: realNovaWeapon, lastDamage: 0.15, hp: 30 });
+  const brain = { react: 0, strafeS: 0.7, target: { id: 2 }, t: 1.0, ph1: 0.3, dodgeCd: 0 };
+
+  // At 6.2m (inside 8.0m airburst & 70-dmg inner splash): holds sweet spot without backpedaling, suppresses jump bloom
+  applyBlasterCombat(brain, {}, actor, 1 / 60, move, {
+    family: 'blaster', dist: 6.2, range: 11.2, dx: 0, dz: 6.2,
+    enemyVisible: true, aimed: true, off: 0.04, inkFrac: 0.8,
+    idealYaw: 0, idealPitch: 0, wantYaw: 0.02, wantPitch: -0.02,
+  });
+  assert.ok(move.z > -0.35, `Nova does not backpedal out of 6.2m lethal zone (move.z=${move.z})`);
+  assert.equal(actor.intent.fire, true, 'Nova fires inside real airburst zone');
+  assert.equal(actor.intent.jump, false, 'Nova suppresses jump bloom');
+  assert.ok(brain.dodgeCd >= 0.25, 'Nova sets dodgeCd to block generic bots.js random hop');
+
+  // At 12.2m (beyond 8.0 + 3.9*0.85 = 11.32m): avoids dry-firing beyond blast reach
+  const farActor = makeBlasterActor({ weapon: realNovaWeapon });
+  applyBlasterCombat({ react: 0, strafeS: 0.5, target: { id: 2 }, t: 1.0 }, {}, farActor, 1 / 60, makeMove(0, 1), {
+    family: 'blaster', dist: 12.2, range: 11.2, dx: 0, dz: 12.2,
+    enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.8,
+    idealYaw: 0, idealPitch: 0, wantYaw: 0, wantPitch: 0,
+  });
+  assert.equal(farActor.intent.fire, false, 'Nova does not waste shots beyond calibrated 11.32m blastReach');
+
+  // During between-shot cooldown (> 0.16s) right after taking damage: executes lateral squid step with form-stability bypass
+  actor.weaponRunner.cooldown = 0.28;
+  actor.intent.fire = false;
+  actor.intent.squid = false;
+  actor._s3BotFormIntentBypass = false;
+  applyBlasterCombat(brain, {}, actor, 1 / 60, move, {
+    family: 'blaster', dist: 6.5, range: 11.2, dx: 0, dz: 6.5,
+    enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.8,
+    idealYaw: 0, idealPitch: 0, wantYaw: 0, wantPitch: -0.02,
+  });
+  assert.equal(actor.intent.squid, true, 'Nova squid-steps in sweet spot when recently hit');
+  assert.equal(actor._s3BotFormIntentBypass, true, 'sets one-shot form bypass for tactical between-shot step');
+});
+
+test('Nova Blaster (s3-blaster-short) turf paint uses wide 0.74 rad sweep span for 3.9m blast coverage', () => {
+  const G = { match: { mode: 'turf', time: 100 } };
+  const novaWeapon = {
+    id: 's3-blaster-short',
+    kind: 'blaster',
+    range: 11.2,
+    inkPerShot: 7.5,
+    catalogRecord: { family: 'blaster', sourceRow: 'Blaster_Short_00' },
+  };
+  const actor = makeBlasterActor({ weapon: novaWeapon });
+  const brain = { _turfPaintLatch: true, _turfPaintValidated: true, paintPause: 0, sweep: 0, aimPitch: -0.02, t: 1.0, ph1: 0.2 };
+  const move = makeMove(0, 1);
+
+  let maxAbsYawOff = 0;
+  for (let i = 0; i < 6; i++) {
+    actor.weaponRunner.cooldown = 0;
+    applyBlasterTurfPaint(brain, G, actor, 1 / 60, move, true, 0, 0.85, {
+      pitchReady: true,
+      wantPaintNow: true,
+    });
+    actor.weaponRunner.cooldown = 0.67;
+    const aim = applyBlasterTurfPaint(brain, G, actor, 1 / 60, move, true, 0, 0.80, {
+      pitchReady: true,
+      wantPaintNow: true,
+    });
+    if (aim && Number.isFinite(aim.wantYaw)) {
+      maxAbsYawOff = Math.max(maxAbsYawOff, Math.abs(aim.wantYaw));
+    }
+  }
+  assert.ok(maxAbsYawOff > 0.58, `Nova sweeps beyond legacy 0.58 cap for wide 3.9m blast (got ${maxAbsYawOff})`);
+});

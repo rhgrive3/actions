@@ -691,3 +691,262 @@ test('Phase 4C Layer 3: Tri-Stringer honors NG-C4 flat 0.0 rad pitch and tiles a
   const out2 = applyStringerTurfPaint(brain, G, actor, 1 / 60, move, true, 0, 0.8, shapeCtx);
   assert.ok(Math.abs(out2.wantYaw - firstYaw) > 0.15, `expected tiled yaw advance (${firstYaw} -> ${out2.wantYaw})`);
 });
+
+test('W4 LACT-450: enables 3-lane discrete stepping with paintPause=0 and flat 0.0 rad pitch', () => {
+  const G = { match: { mode: 'turf', time: 100 } };
+  const move = makeMove(0, 1);
+  const w = makeLactWeapon();
+  const actor = {
+    id: 41,
+    weapon: w,
+    grounded: true,
+    groundTeam: 1,
+    intent: { fire: true, squid: false, jump: false },
+    weaponRunner: { charging: true, charge: 0.15, cooldown: 0 },
+  };
+  const brain = {
+    _turfPaintLatch: true,
+    _turfPaintValidated: true,
+    _stringerTileT: 0.05,
+    _stringerTileDir: 1,
+    paintPause: 0.05,
+  };
+  const shapeCtx = {
+    pitchReady: true,
+    needPaint: true,
+    wantPaintNow: true,
+    shapeActive: true,
+    shapeActiveCount: 3,
+    shapeLeftYaw: -0.5,
+    shapeRightYaw: 0.5,
+    shapeCenterYaw: 0.0,
+    shapeSpan: 1.0,
+  };
+
+  const out1 = applyStringerTurfPaint(brain, G, actor, 1 / 60, move, true, 0, 0.8, shapeCtx);
+  assert.equal(actor.intent.fire, false, 'releases at 0.15 >= 0.14');
+  assert.equal(brain.paintPause, 0, 'LACT-450 eliminates post-release paintPause');
+  assert.equal(out1.wantPitch, 0.0, 'LACT-450 keeps flat 0.0 rad pitch');
+  assert.ok(Number.isFinite(out1.wantYaw), 'returns discrete targetYaw instead of NaN');
+  const firstYaw = out1.wantYaw;
+
+  // Next release advances to a distinct non-overlapping lane
+  actor.weaponRunner.charge = 0.15;
+  const out2 = applyStringerTurfPaint(brain, G, actor, 1 / 60, move, true, 0, 0.8, shapeCtx);
+  assert.ok(Math.abs(out2.wantYaw - firstYaw) > 0.25, `expected non-overlapping lane step (${firstYaw} -> ${out2.wantYaw})`);
+});
+
+test('W4 LACT-450 & Wellstring V: suppress forced hit-jump (dodgeCd >= 0.25), undo 0.3x double-slowdown, and widen LACT safe distance', () => {
+  // 1. LACT-450 at 6.5m (< 7.2m minSafeDist) kites backward, sets dodgeCd >= 0.25, and undoes 0.3x slowdown
+  const lactMove = makeMove(0, 0.3); // simulates bots.js:205 already multiplying by 0.3
+  const lactActor = {
+    id: 42,
+    weapon: makeLactWeapon(),
+    grounded: true,
+    groundTeam: 1,
+    intent: { fire: true, squid: false, jump: false },
+    weaponRunner: { charging: true, charge: 0.25, cooldown: 0 },
+  };
+  const lactBrain = { react: 0, strafeS: 0.4, dodgeCd: 0, target: { form: 'human' } };
+  applyStringerCombat(lactBrain, {}, lactActor, 1 / 60, lactMove, {
+    family: 'stringer', dist: 6.5, range: 15, dx: 0, dz: 6.5,
+    enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.8,
+    idealYaw: 0, idealPitch: 0, wantYaw: 0, wantPitch: 0,
+  });
+  assert.ok(lactMove.z < 0, `LACT-450 kites backward at 6.5m < 7.2m, got move.z=${lactMove.z}`);
+  assert.ok(lactBrain.dodgeCd >= 0.25, `suppresses forced hit-jump on LACT-450, got dodgeCd=${lactBrain.dodgeCd}`);
+  assert.ok(Math.hypot(lactMove.x, lactMove.z) > 0.85, `restores kiting scale 0.92 instead of 0.3x double-slowdown`);
+
+  // 2. Wellstring V charging at 13m undoes 0.3x slowdown to 0.72 and sets dodgeCd >= 0.25
+  const wellMove = makeMove(0, 0.3);
+  const wellActor = {
+    id: 43,
+    weapon: makeWellstringWeapon(),
+    grounded: true,
+    groundTeam: 1,
+    intent: { fire: true, squid: false, jump: false },
+    weaponRunner: { charging: true, charge: 0.40, cooldown: 0 },
+  };
+  const wellBrain = { react: 0, strafeS: 0.4, dodgeCd: 0, target: { form: 'human' } };
+  applyStringerCombat(wellBrain, {}, wellActor, 1 / 60, wellMove, {
+    family: 'stringer', dist: 13.0, range: 23, dx: 0, dz: 13.0,
+    enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.8,
+    idealYaw: 0, idealPitch: 0, wantYaw: 0, wantPitch: 0,
+  });
+  assert.ok(wellBrain.dodgeCd >= 0.25, 'suppresses forced hit-jump on Wellstring V');
+  assert.ok(Math.abs(Math.hypot(wellMove.x, wellMove.z) - 0.72) < 0.02, `expected 0.72 scale, got ${Math.hypot(wellMove.x, wellMove.z)}`);
+
+  // 3. Tri-Stringer (normal) remains completely untouched
+  const triBrain = { react: 0, strafeS: 0.4, dodgeCd: 0, target: { form: 'human' } };
+  const triActor = {
+    id: 44,
+    weapon: makeTriStringerWeapon(),
+    grounded: true,
+    groundTeam: 1,
+    intent: { fire: true, squid: false, jump: false },
+    weaponRunner: { charging: true, charge: 0.40, cooldown: 0 },
+  };
+  applyStringerCombat(triBrain, {}, triActor, 1 / 60, makeMove(0, 0.3), {
+    family: 'stringer', dist: 15.0, range: 25, dx: 0, dz: 15.0,
+    enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.8,
+    idealYaw: 0, idealPitch: 0, wantYaw: 0, wantPitch: 0,
+  });
+  assert.equal(triBrain.dodgeCd, 0, 'Tri-Stringer dodgeCd remains untouched');
+});
+
+test('W4 Wellstring V: point-blank uncharged burst (<5.5m), extended 1st-ring band (13.5..15.8m), capped 2nd-ring arc pitch, physical lead, and proactive cover lob', () => {
+  const w = makeWellstringWeapon();
+  w.projSpeed = 210;
+
+  // Close range (< 13.5m) uses tight 1st-ring 5-arrow explosive convergence (~0.525)
+  const pb = computeStringerCombatCharge(w, 4.0, 23, 'explosion');
+  assert.ok(pb >= 0.50 && pb <= 0.58, `expected 1st-ring explosive cluster at close range, got ${pb}`);
+
+  // 14.8m stays in tight 1st-ring explosive convergence (0.54..0.60)
+  const mid = computeStringerCombatCharge(w, 14.8, 23, 'explosion');
+  assert.ok(mid >= 0.54 && mid <= 0.61, `expected 1st-ring convergence at 14.8m, got ${mid}`);
+
+  // 2nd-ring arc pitch is capped at <= 0.032 rad to prevent overshooting humanoid heads
+  const farWellArc = computeStringerArcPitch(21.0, 0.96, 'explosion');
+  assert.ok(farWellArc > 0 && farWellArc <= 0.032, `expected capped <= 0.032 rad arc, got ${farWellArc}`);
+
+  // Physical lead offset applies when enemy is visible with confirmed LOS (seeTimer > 1)
+  const actorVis = {
+    id: 45, weapon: w, grounded: true, groundTeam: 1,
+    intent: { fire: true, squid: false, jump: false },
+    weaponRunner: { charging: true, charge: 0.50, cooldown: 0 },
+  };
+  const brainVis = { react: 0, seeTimer: 1.2, target: { form: 'human', vel: { x: 4.5, z: 0 } } };
+  const aimLead = applyStringerCombat(brainVis, {}, actorVis, 1 / 60, makeMove(), {
+    family: 'stringer', dist: 14.0, range: 23, dx: 0, dz: 14.0,
+    enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.8,
+    idealYaw: 0, idealPitch: 0, wantYaw: 0.02, wantPitch: 0,
+  });
+  assert.ok(aimLead && aimLead.wantYaw > 0.02, `expected positive physical lead yaw offset, got ${aimLead?.wantYaw}`);
+
+  // Zero wallhack: seeTimer <= 1 must NOT read target.vel
+  let velRead = false;
+  const staleTarget = { form: 'human', get vel() { velRead = true; return { x: 4, z: 0 }; } };
+  applyStringerCombat({ react: 0, seeTimer: 0.8, target: staleTarget }, {}, actorVis, 1 / 60, makeMove(), {
+    family: 'stringer', dist: 14.0, range: 23, dx: 0, dz: 14.0,
+    enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.8,
+    idealYaw: 0, idealPitch: 0, wantYaw: 0.02, wantPitch: 0,
+  });
+  assert.equal(velRead, false, 'must not read target.vel when seeTimer <= 1');
+
+  // Proactive cover-lob initiation on Wellstring V when !wr.charging shortly after LOS break
+  const coverActor = {
+    id: 46, weapon: w, grounded: true, groundTeam: 1,
+    intent: { fire: false, squid: true, jump: false },
+    weaponRunner: { charging: false, charge: 0, cooldown: 0 },
+  };
+  const coverAim = applyStringerCombat({ target: staleTarget, lostTimer: 0.4 }, {}, coverActor, 1 / 60, makeMove(), {
+    family: 'stringer', dist: 13.0, range: 23, dx: 0, dz: 13.0,
+    enemyVisible: false, aimed: false, off: 0.05, inkFrac: 0.8,
+    idealYaw: 0, idealPitch: 0, wantYaw: 0, wantPitch: 0,
+  });
+  assert.equal(velRead, false, 'proactive cover lob never reads target.vel');
+  assert.equal(coverActor.intent.fire, true, 'Wellstring V initiates cover-lob charge toward lastSeenPos');
+  assert.equal(coverActor.intent.squid, false);
+  assert.ok(coverAim && coverAim.wantPitch > 0.04, 'applies lob elevation for cover clearing');
+});
+
+test('W4 Round 2: Wellstring V kites backward inside 11.5m and defaults to 3:1 uncharged turf sweep cadence', () => {
+  const w = makeWellstringWeapon();
+  // 1. Wellstring V kites backward when enemy closes inside 11.5m
+  const wellMove = makeMove(0, 0.3);
+  const wellActor = {
+    id: 47, weapon: w, grounded: true, groundTeam: 1,
+    intent: { fire: true, squid: false, jump: false },
+    weaponRunner: { charging: true, charge: 0.40, cooldown: 0 },
+  };
+  applyStringerCombat({ react: 0, strafeS: 0.4, target: { form: 'human' } }, {}, wellActor, 1 / 60, wellMove, {
+    family: 'stringer', dist: 10.5, range: 23, dx: 0, dz: 10.5,
+    enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.8,
+    idealYaw: 0, idealPitch: 0, wantYaw: 0, wantPitch: 0,
+  });
+  assert.ok(wellMove.z < 0, `expected Wellstring V backward kite at 10.5m < 11.5m, got move.z=${wellMove.z}`);
+
+  // 2. Normal turf (effOwn=0.40, farNeed=0.35): lowRun=2 stays in uncharged 127.5 m2/s fan; lowRun=3 latches full sweep
+  const turfActor = {
+    id: 48, weapon: w, grounded: true, groundTeam: 1,
+    intent: { fire: false, squid: false, jump: false },
+    weaponRunner: { charging: false, charge: 0, cooldown: 0 },
+  };
+  const brainRun2 = {
+    _turfPaintLatch: true, _turfPaintValidated: true,
+    _stringerLowPaintRun: 2,
+    _turfMultiCache: { multiActive: true, effOwn: 0.40, effEnemy: 0, nearOwn: 0.45, farNeed: 0.35 },
+  };
+  const info2 = applyStringerTurfPaint(brainRun2, { match: { mode: 'turf', time: 100 } }, turfActor, 1 / 60, makeMove(), true, 0, 0.8);
+  assert.equal(info2.fullSweep, false, 'run=2 stays in fast uncharged horizontal fan');
+
+  const brainRun3 = {
+    _turfPaintLatch: true, _turfPaintValidated: true,
+    _stringerLowPaintRun: 3,
+    _turfMultiCache: { multiActive: true, effOwn: 0.40, effEnemy: 0, nearOwn: 0.45, farNeed: 0.35 },
+  };
+  const info3 = applyStringerTurfPaint(brainRun3, { match: { mode: 'turf', time: 100 } }, turfActor, 1 / 60, makeMove(), true, 0, 0.8);
+  assert.equal(info3.fullSweep, true, 'run=3 latches full-charge 5-arrow carpet sweep');
+});
+
+test('W4 Round 3: Wellstring V releases funded turf charge when wantPaintNow turns false (with pitchReady=true) and caps combat maxHoldT <= 0.18s', () => {
+  const w = makeWellstringWeapon();
+  const G = { match: { mode: 'turf', time: 100 } };
+
+  // 1. When wantPaintNow=false & pitchReady=true & charge >= 0.14: releases fire & keeps kid form (no cancel)
+  const actorRel = {
+    id: 49, weapon: w, grounded: true, groundTeam: 1,
+    intent: { fire: true, squid: true, jump: false },
+    weaponRunner: { charging: true, charge: 0.25, cooldown: 0 },
+  };
+  const brainRel = { _turfPaintLatch: true, _turfPaintValidated: true, _stringerFullCommit: true };
+  applyStringerTurfPaint(brainRel, G, actorRel, 1 / 60, makeMove(), true, 0, 0.8, {
+    pitchReady: true, needPaint: true, wantPaintNow: false,
+  });
+  assert.equal(actorRel.intent.fire, false, 'releases funded charge into paint volley when wantPaintNow turns false');
+  assert.equal(actorRel.intent.squid, false, 'stays kid for that tick so charge emits instead of canceling');
+
+  // 2. When pitchReady=false: preserves pitch-hold contract (holds charge)
+  const actorHold = {
+    id: 50, weapon: w, grounded: true, groundTeam: 1,
+    intent: { fire: true, squid: false, jump: false },
+    weaponRunner: { charging: true, charge: 0.25, cooldown: 0 },
+  };
+  applyStringerTurfPaint({ _turfPaintLatch: true, _turfPaintValidated: false }, G, actorHold, 1 / 60, makeMove(), true, 0, 0.8, {
+    pitchReady: false, needPaint: true, wantPaintNow: false,
+  });
+  assert.equal(actorHold.intent.fire, true, 'holds charge while pitchReady is false');
+
+  // 3. Combat maxHoldT <= 0.18s releases even when aimed=false and off is large
+  const combatActor = {
+    id: 51, weapon: w, grounded: true, groundTeam: 1,
+    intent: { fire: true, squid: false, jump: false },
+    weaponRunner: { charging: true, charge: 0.97, cooldown: 0 },
+  };
+  const combatBrain = { react: 0, _stringerHoldT: 0.17, target: { form: 'human' } };
+  applyStringerCombat(combatBrain, {}, combatActor, 0.02, makeMove(), {
+    family: 'stringer', dist: 19, range: 23, dx: 0, dz: 19,
+    enemyVisible: true, aimed: false, off: 0.45, inkFrac: 0.8,
+    idealYaw: 0, idealPitch: 0, wantYaw: 0, wantPitch: 0,
+  });
+  assert.equal(combatActor.intent.fire, false, 'releases Wellstring V charge once holdT reaches 0.18s');
+});
+
+test('W4 Round 7: LACT-450 kites & strafes inside 9.5m and stays grounded against close rushers', () => {
+  const move = makeMove(0, 0.3);
+  const actor = {
+    id: 52, weapon: makeLactWeapon(), grounded: true, groundTeam: 1,
+    intent: { fire: true, squid: false, jump: false },
+    weaponRunner: { charging: true, charge: 0.30, cooldown: 0 },
+  };
+  const brain = { react: 0, strafeS: 0.65, target: { form: 'human' }, _stringerJumpCd: 0 };
+  applyStringerCombat(brain, {}, actor, 1 / 60, move, {
+    family: 'stringer', dist: 8.8, range: 15, dx: 0, dz: 8.8,
+    enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.8,
+    idealYaw: 0, idealPitch: 0, wantYaw: 0, wantPitch: 0,
+  });
+  assert.ok(move.z < 0, `LACT-450 kites backward at 8.8m < 9.5m, got move.z=${move.z}`);
+  assert.ok(Math.abs(move.x) > 0.25, `LACT-450 applies lateral strafe while kiting, got move.x=${move.x}`);
+  assert.equal(actor.intent.jump, false, 'stays grounded for horizontal 3-arrow fan inside 9.8m');
+});

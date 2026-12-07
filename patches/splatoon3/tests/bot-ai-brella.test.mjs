@@ -607,3 +607,145 @@ test('Brella AI handles canopy-launch desync, completes MODE_RELEASE while hidde
   assert.equal(nanActor.intent.fire, false);
   assert.ok(Number.isFinite(nanMove.x) && Number.isFinite(nanMove.z), 'move remains finite under NaN inputs');
 });
+
+test('Tenta Brella (wide) follows launched canopy behind axis, holds 5.1-8.1m 1-shot zone, and avoids PR #2085 naked retreat while following', () => {
+  const G = { match: { mode: 'turf', time: 100 } };
+  const weapon = makeBrellaWeapon('wide');
+  const actor = makeActor(weapon, { pos: { x: 0, y: 0, z: 0 }, hp: 40 });
+  const brain = { react: 0, strafeS: 1, dodgeCd: 0 };
+  const move = makeMove(0, 1);
+
+  // 1. Start purge at mid range (11.5m >= 0.70 * 15 = 10.5m)
+  applyBrellaCombat(brain, G, actor, 1 / 60, move, {
+    family: 'brella', dist: 11.5, range: 15.0, dx: 0, dz: 11.5,
+    enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.85,
+    wantYaw: 0, wantPitch: 0,
+  });
+  assert.equal(actor.intent.fire, true);
+  assert.ok(brain.dodgeCd >= 0.25, 'suppresses random jump during wide purge');
+  syncPrevIntent(actor);
+
+  // 2. Canopy launches -> naked becomes > 0, transitions through MODE_RELEASE
+  actor.weaponRunner.catalogState.canopy.launched = true;
+  actor.weaponRunner.catalogState.naked = 340 / 60;
+  applyBrellaCombat(brain, G, actor, 1 / 60, move, {
+    family: 'brella', dist: 11.5, range: 15.0, dx: 0, dz: 11.5,
+    enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.60,
+    wantYaw: 0, wantPitch: 0,
+  });
+  assert.equal(actor.intent.fire, false);
+  syncPrevIntent(actor);
+
+  // Complete MODE_RELEASE
+  applyBrellaCombat(brain, G, actor, 1 / 60, move, {
+    family: 'brella', dist: 11.0, range: 15.0, dx: 0, dz: 11.0,
+    enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.60,
+    wantYaw: 0, wantPitch: 0,
+  });
+  syncPrevIntent(actor);
+
+  // 3. Even with hp=40 (< 50) & naked > 0, while following launched canopy (combatFollowT > 0) it advances behind canopy instead of fleeing!
+  const followMove = makeMove(0, -1);
+  applyBrellaCombat(brain, G, actor, 0.5, followMove, {
+    family: 'brella', dist: 10.0, range: 15.0, dx: 0, dz: 10.0,
+    enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.55,
+    wantYaw: 0, wantPitch: 0,
+  });
+  assert.ok(followMove.z > 0.3, `advances behind launched canopy instead of PR #2085 retreat (followMove.z=${followMove.z})`);
+
+  // 4. Normal MODE_TAP at 6.5m (1-shot zone): holds zone without backpedaling, allows wide shotgun tolerance (off=0.12 < 0.16)
+  const closeActor = makeActor(weapon, { pos: { x: 0, y: 0, z: 0 }, hp: 100 });
+  const closeBrain = { react: 0, strafeS: 1, dodgeCd: 0 };
+  const closeMove = makeMove(0, -1);
+  const res = applyBrellaCombat(closeBrain, G, closeActor, 1 / 60, closeMove, {
+    family: 'brella', dist: 6.5, range: 15.0, dx: 0, dz: 6.5,
+    enemyVisible: true, aimed: false, off: 0.12, inkFrac: 0.80,
+    wantYaw: 0.05, wantPitch: 0,
+  });
+  assert.equal(res, null, 'never mutates wantYaw / aimError');
+  assert.equal(closeActor.intent.fire, true, 'fires 1-shot shotgun with close-range spread tolerance');
+  assert.ok(closeMove.z >= 0, `holds 5.1..8.1m 1-shot zone instead of backpedaling (closeMove.z=${closeMove.z})`);
+  assert.ok(closeBrain.dodgeCd >= 0.25, 'suppresses random jump in close 1-shot duel');
+
+  // 5. Naked retreat triggers ONLY when combatFollowT <= 0, hp < 50, naked > 0, and dist > 7.5m
+  const nakedActor = makeActor(weapon, { hp: 38 });
+  nakedActor.weaponRunner.catalogState.naked = 2.0;
+  nakedActor.weaponRunner.catalogState.canopy = null;
+  nakedActor.weaponRunner.cooldown = 0.40;
+  const nakedMove = makeMove(0, 1);
+  applyBrellaCombat({ react: 0, strafeS: 1 }, G, nakedActor, 1 / 60, nakedMove, {
+    family: 'brella', dist: 9.0, range: 15.0, dx: 0, dz: 9.0,
+    enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.60,
+    wantYaw: 0, wantPitch: 0,
+  });
+  assert.ok(nakedMove.z < -0.5, 'retreats when naked, low HP, and outside 1-shot range');
+  assert.equal(nakedActor.intent.squid, true);
+  assert.equal(nakedActor._s3BotFormIntentBypass, true);
+});
+
+test('Tenta Brella (wide) turf paint uses rapid tap-shotgun sweep on short paths, refills 0.28->0.72, and purges only on long corridors', () => {
+  const G = { match: { mode: 'turf', time: 100 } };
+  const weapon = makeBrellaWeapon('wide');
+  const actor = makeActor(weapon);
+  const move = makeMove(0, 1);
+
+  // Short path (8.0m < 14.0m): skips slow purge, fires rapid tap-shot with 0.72 rad sweep & -0.02 pitch
+  const shortBrain = { _turfPaintLatch: true, _turfPaintValidated: true, t: 0.0, _pathRemaining: () => 8.0 };
+  const aim = applyBrellaTurfPaint(shortBrain, G, actor, 1 / 60, move, true, 0.2, 0.82, {
+    pitchReady: true,
+    wantPaintNow: true,
+    cache: { multiActive: true, effOwn: 0.15, flankBias: 0 },
+  });
+  assert.equal(actor.intent.fire, true, 'tap-fires on short path instead of slow purge');
+  assert.ok(aim && Math.abs(aim.wantYaw - 0.2) > 0.25 && Math.abs(aim.wantPitch - (-0.02)) < 1e-6, 'sweeps wide while aiming level');
+  syncPrevIntent(actor);
+
+  // Next cooldown frame on short path: stays upright rather than dipping into 70F InkRecoverStop
+  actor.weaponRunner.cooldown = 0.40;
+  applyBrellaTurfPaint(shortBrain, G, actor, 1 / 60, move, true, 0.2, 0.70, {
+    pitchReady: true,
+    wantPaintNow: true,
+    cache: { multiActive: true, effOwn: 0.15, flankBias: 0 },
+  });
+  assert.equal(actor.intent.squid, false, 'avoids 70F InkRecoverStop mid-cadence squid dips');
+  syncPrevIntent(actor);
+
+  // Low ink (< 0.23): enters preemptive refill latch until >= 0.50 (avoids common 0.12 refill cliff)
+  actor.weaponRunner.cooldown = 0;
+  applyBrellaTurfPaint(shortBrain, G, actor, 1 / 60, move, true, 0.2, 0.22, {
+    pitchReady: true,
+    wantPaintNow: true,
+  });
+  assert.equal(actor.intent.fire, false);
+  assert.equal(actor.intent.squid, true);
+  assert.equal(actor._s3BotFormIntentBypass, true);
+
+  applyBrellaTurfPaint(shortBrain, G, actor, 1 / 60, move, true, 0.2, 0.42, {
+    pitchReady: true,
+    wantPaintNow: true,
+  });
+  assert.equal(actor.intent.squid, true, 'holds refill latch until 0.50 ink');
+
+  applyBrellaTurfPaint(shortBrain, G, actor, 1 / 60, move, true, 0.2, 0.51, {
+    pitchReady: true,
+    wantPaintNow: true,
+  });
+  assert.equal(actor.intent.fire, true, 'resumes tap-fire once ink reaches 0.50');
+
+  // Long unpainted corridor (>= 14.0m, ink >= 0.78, effOwn < 0.35): initiates purge
+  const longActor = makeActor(weapon);
+  const longBrain = { _turfPaintLatch: true, _turfPaintValidated: true, _pathRemaining: () => 16.0 };
+  applyBrellaTurfPaint(longBrain, G, longActor, 1 / 60, move, true, 0, 0.82, {
+    pitchReady: true,
+    wantPaintNow: true,
+    cache: { multiActive: true, effOwn: 0.20, flankBias: 0 },
+  });
+  assert.equal(longActor.intent.fire, true);
+  syncPrevIntent(longActor);
+  applyBrellaTurfPaint(longBrain, G, longActor, 1 / 60, move, true, 0, 0.78, {
+    pitchReady: true,
+    wantPaintNow: true,
+    cache: { multiActive: true, effOwn: 0.20, flankBias: 0 },
+  });
+  assert.equal(longActor.intent.fire, true, 'holds purge on long unpainted corridor');
+});

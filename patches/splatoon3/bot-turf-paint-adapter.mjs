@@ -15,7 +15,7 @@ export function adaptBotTurfPaint(rel, code, replaceOnce) {
   code = replaceOnce(
     code,
     '    this._paintObservation = null; this._paintObservationEpoch = 0;\n',
-    '    this._paintObservation = null; this._paintObservationEpoch = 0; this._turfPaintLatch = false; this._turfPaintNeedPaint = false; this._turfPaintPitchReady = true; this._turfPaintValidated = false; this._coolerPickupPending = false; this._rollerRollTime = 0; this._rollerSwimGap = 0; this._smoothStrafe = null; this._smoothFlankBias = 0; this._shapeYawOff = 0; this._shapeSweepDir = 1; this._shapeStepped = false; this._turfHighGroundDrop = false; this._trueStuckT = 0; this._wallEscapeT = 0; this._wallEscapeYaw = 0; this._lastStepX = NaN; this._lastStepZ = NaN; this._prevTrackNode = null; this._refillElapsed = 0; this._puddleAttempts = 0; this._puddleLastShotT = -9; this._puddleT = -9; this._puddleHold = 0; this._sprinklerRecoverT = 0; this._rankedSafePrevFire = false; this._rankedZoneScanT = -9; this._rankedZoneTargetYaw = NaN; this._rankedZoneMoveX = 0; this._rankedZoneMoveZ = 0; if (this._turfMultiCache) this._turfMultiCache.epoch = -1;\n',
+    '    this._paintObservation = null; this._paintObservationEpoch = 0; this._turfPaintLatch = false; this._brushHoldKid = false; this._turfPaintNeedPaint = false; this._turfPaintPitchReady = true; this._turfPaintValidated = false; this._coolerPickupPending = false; this._rollerRollTime = 0; this._rollerSwimGap = 0; this._smoothStrafe = null; this._smoothFlankBias = 0; this._shapeYawOff = 0; this._shapeSweepDir = 1; this._shapeStepped = false; this._turfHighGroundDrop = false; this._trueStuckT = 0; this._wallEscapeT = 0; this._wallEscapeYaw = 0; this._lastStepX = NaN; this._lastStepZ = NaN; this._prevTrackNode = null; this._refillElapsed = 0; this._puddleAttempts = 0; this._puddleLastShotT = -9; this._puddleT = -9; this._puddleHold = 0; this._sprinklerRecoverT = 0; this._rankedSafePrevFire = false; this._rankedZoneScanT = -9; this._rankedZoneTargetYaw = NaN; this._rankedZoneMoveX = 0; this._rankedZoneMoveZ = 0; if (this._turfMultiCache) this._turfMultiCache.epoch = -1;\n',
     'bot turf paint reset state'
   );
 
@@ -118,7 +118,8 @@ export function adaptBotTurfPaint(rel, code, replaceOnce) {
     "    }\n" +
     "    if (this.mode === 'refill' && inkFrac >= this.refillUntil) { this.mode = 'paint'; this.goalTimer = 0; this.repath = 0; }",
     "    const _refTh = botRefillThresholds(w, botRawWeaponFamily(w, family));\n" +
-    "    if (this.mode !== 'refill' && this.mode !== 'retreat' && inkFrac < _refTh.enterFrac && !(this.target && this.seeTimer > 0 && family !== 'roller' && inkFrac > 0.05)) {\n" +
+    "    const _allowCombatLowInk = family !== 'roller' ? inkFrac > 0.05 : ((w?.brush || w?.catalogRecord?.family === 'brush') ? inkFrac > 0.05 : (w?.id === 'roller' && inkFrac > 0.085));\n" +
+    "    if (this.mode !== 'refill' && this.mode !== 'retreat' && inkFrac < _refTh.enterFrac && !(this.target && this.seeTimer > 0 && _allowCombatLowInk) && !(a.weaponRunner?.catalogState?.rounds > 0) && !a.weaponRunner?.charging) {\n" +
     "      this.mode = 'refill'; this.refillUntil = _refTh.exitMin + Math.random() * _refTh.exitSpan;\n" +
     "      this.path = null; this.repath = 0; this._refillElapsed = 0; this._refillProgressPath = null; this._refillProgressRemaining = undefined; this._puddleAttempts = 0; this._puddleLastShotT = -9;\n" +
     "    }\n" +
@@ -188,6 +189,8 @@ export function adaptBotTurfPaint(rel, code, replaceOnce) {
     '    if (((_isLedge && this.noProg > 0.7) || this.noProg > 1.35) && this.jumpCd <= 0 && a.grounded && !this._nearWater(a, 1.2)) { it.jump = true; this.jumpCd = 1.0; }',
     'bot turf ledge-only stuck jump'
   );
+
+
 
   // 9. Record paint goals in ring buffer to prevent 2-goal ping-pong
   code = replaceOnce(

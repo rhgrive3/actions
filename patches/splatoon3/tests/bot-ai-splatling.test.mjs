@@ -581,3 +581,160 @@ test('idle paint rejects inherited fire intent below the spin start floor',()=>{
  applySplatlingTurfPaint(brain,{},actor,1/60,makeMove(),true,0,0.50,ctx);
  assert.equal(actor.intent.fire,true);
 });
+
+test('Mini Splatling (s3-spinner-quick): 8F min-charge floor, 1st-ring 18F velocity guarantee, and 0.45x double-slowdown fix', () => {
+  const G = { time: 10 };
+  const quickW = { id: 's3-spinner-quick', sourceMainActor: 'WeaponSpinnerQuick', range: 15, sub: 'burst' };
+
+  // Close range (0.35 * 15 = 5.25m): holds at 0.30 (above 8F=0.296, below 0.42), releases at 0.48
+  const brain = { react: 0, strafeS: 0.7, t: 1.0 };
+  const actor = makeActor({
+    id: 5,
+    weapon: quickW,
+    wr: { charging: true, charge: 0.30, cooldown: 0 },
+  });
+  actor.intent.jump = true;
+  actor.intent.sub = false;
+  const movePreScaled = makeMove(0, 0.45); // simulates upstream bots.js move.multiplyScalar(0.45)
+  applySplatlingCombat(brain, G, actor, 1 / 60, movePreScaled, {
+    dist: 5.25, range: 15, dx: 0, dz: 5.25,
+    enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.80,
+  });
+  assert.equal(actor.intent.fire, true, 'quick holds past 0.30 at close range for 4-shot kill burst');
+  assert.equal(actor.intent.jump, false, 'quick suppresses damage-hop jump while charging');
+  assert.ok(brain.dodgeCd >= 0.25, 'quick sets dodgeCd >= 0.25 to block bots.js:314 jump overwrite');
+  const speedAfter = Math.hypot(movePreScaled.x, movePreScaled.z);
+  assert.ok(Math.abs(speedAfter - 0.92) < 1e-4, `quick undoes 0.45x double-slowdown to 0.92, got ${speedAfter}`);
+  assert.ok(Math.abs(movePreScaled.x) > 0.30, 'quick kites with lateral strafe inside retreatRangeRatio (0.40)');
+
+  actor.weaponRunner.charge = 0.48;
+  applySplatlingCombat(brain, G, actor, 1 / 60, makeMove(0, 0.45), {
+    dist: 5.25, range: 15, dx: 0, dz: 5.25,
+    enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.80,
+  });
+  assert.equal(actor.intent.fire, false, 'quick releases at 0.48 close range');
+
+  // Mid range (0.60 * 15 = 9.0m): holds at 0.56 (< 18F first-ring 0.667), applies active lateral strafe, releases at 0.72 (>= 18F)
+  actor.weaponRunner.charge = 0.56;
+  const midMove = makeMove(0, 0.45);
+  applySplatlingCombat(brain, G, actor, 1 / 60, midMove, {
+    dist: 9.0, range: 15, dx: 0, dz: 9.0,
+    enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.80,
+  });
+  assert.equal(actor.intent.fire, true, 'quick holds 0.56 at mid range to guarantee 18F 1st-ring velocity');
+  assert.ok(Math.abs(midMove.x) > 0.6, 'quick applies strong lateral strafe at mid range while charging');
+
+  actor.weaponRunner.charge = 0.72;
+  applySplatlingCombat(brain, G, actor, 1 / 60, makeMove(0, 0.45), {
+    dist: 9.0, range: 15, dx: 0, dz: 9.0,
+    enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.80,
+  });
+  assert.equal(actor.intent.fire, false, 'quick releases at 0.72 mid range with full 1st-ring velocity');
+
+  // Isolation: Heavy Splatling (standard) keeps original 0.45x * 0.52 = 0.234 behavior and does not touch dodgeCd
+  const stdBrain = { react: 0, strafeS: 0.7, t: 1.0 };
+  const stdActor = makeActor({
+    id: 6,
+    weapon: { id: 'splatling', sourceMainActor: 'WeaponSpinnerStandard', range: 21 },
+    wr: { charging: true, charge: 0.70, cooldown: 0 },
+  });
+  const stdMove = makeMove(0, 0.45);
+  applySplatlingCombat(stdBrain, G, stdActor, 1 / 60, stdMove, {
+    dist: 13, range: 21, dx: 0, dz: 13,
+    enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.80,
+  });
+  assert.ok(Math.abs(Math.hypot(stdMove.x, stdMove.z) - 0.45 * 0.52) < 1e-4, 'standard splatling move scale untouched');
+  assert.equal(stdBrain.dodgeCd, undefined, 'standard splatling dodgeCd untouched');
+});
+
+test('Mini Splatling (s3-spinner-quick): post-stream Burst Bomb followup, anti-wallhack guard, and netLife reset', () => {
+  const G = { time: 12 };
+  const quickW = { id: 's3-spinner-quick', sourceMainActor: 'WeaponSpinnerQuick', range: 15, sub: 'burst' };
+  const brain = { react: 0, strafeS: 0.6, t: 2.0, bombCd: 0 };
+  const actor = makeActor({
+    id: 8,
+    weapon: quickW,
+    wr: { charging: false, streaming: true, cooldown: 0, burstFrac: 0.2 },
+  });
+  actor.alive = true;
+  actor.netLife = 1;
+  actor.intent.jump = true;
+  actor.intent.sub = false;
+
+  // Streaming tick sets _splatlingWasStreaming and suppresses jump
+  applySplatlingCombat(brain, G, actor, 1 / 60, makeMove(0, 1), {
+    dist: 12, range: 15, dx: 0, dz: 12,
+    enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.80,
+  });
+  assert.equal(brain._splatlingWasStreaming, true);
+  assert.equal(actor.intent.jump, false, 'suppresses jump while streaming');
+
+  // Stream ends: low ink (< 0.55) does NOT throw Burst Bomb
+  actor.weaponRunner.streaming = false;
+  applySplatlingCombat(brain, G, actor, 1 / 60, makeMove(0, 1), {
+    dist: 10, range: 15, dx: 0, dz: 10,
+    enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.40,
+  });
+  assert.equal(actor.intent.sub, false, 'must not throw Burst Bomb below 0.55 ink');
+
+  // Enemy hidden (enemyVisible=false) does NOT throw Burst Bomb
+  applySplatlingCombat(brain, G, actor, 1 / 60, makeMove(0, 1), {
+    dist: 10, range: 15, dx: 0, dz: 10,
+    enemyVisible: false, aimed: false, off: 0.5, inkFrac: 0.80,
+  });
+  assert.equal(actor.intent.sub, false, 'must not throw Burst Bomb when enemy is not visible');
+
+  // Visible + aimed + healthy ink within 0.45s window -> throws Burst Bomb followup
+  applySplatlingCombat(brain, G, actor, 1 / 60, makeMove(0, 1), {
+    dist: 10, range: 15, dx: 0, dz: 10,
+    enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.70,
+  });
+  assert.equal(actor.intent.sub, true, 'throws Burst Bomb followup right after stream ends');
+  assert.equal(actor.intent.fire, false);
+  assert.equal(brain._splatlingBurstWindow, 0);
+  assert.ok(brain.bombCd >= 3.5);
+
+  // netLife respawn resets _splatlingWasStreaming and _splatlingBurstWindow
+  brain._splatlingWasStreaming = true;
+  brain._splatlingBurstWindow = 0.40;
+  actor.netLife = 2;
+  actor.intent.sub = false;
+  applySplatlingCombat(brain, G, actor, 1 / 60, makeMove(0, 1), {
+    dist: 10, range: 15, dx: 0, dz: 10,
+    enemyVisible: false, aimed: false, off: 0.5, inkFrac: 0.70,
+  });
+  assert.equal(brain._splatlingWasStreaming, false);
+  assert.equal(brain._splatlingBurstWindow, 0);
+});
+
+test('Mini Splatling (s3-spinner-quick) turf paint: early-commit >= 0.25 prevents charge cancel while honoring pitchReady=false', () => {
+  const G = { match: { mode: 'turf', time: 100 } };
+  const quickW = { id: 's3-spinner-quick', sourceMainActor: 'WeaponSpinnerQuick', range: 15 };
+  const brain = { _turfPaintLatch: true, _turfPaintValidated: true, sweep: 0, t: 1.0 };
+
+  // wantPaintNow flips false while charging >= 0.25 with pitchReady=true -> releases immediately to fire instead of cancelling
+  const actor = makeActor({ id: 9, weapon: quickW, wr: { charging: true, charge: 0.32, cooldown: 0 } });
+  actor.intent.fire = true;
+  actor.intent.squid = true;
+  applySplatlingTurfPaint(brain, G, actor, 1 / 60, makeMove(), true, 0, 0.65, { pitchReady: true, wantPaintNow: false });
+  assert.equal(actor.intent.fire, false, 'quick releases >= 0.25 charge instead of cancelling when wantPaintNow turns false');
+  assert.equal(actor.intent.squid, false, 'does not squid-cancel the shot on release');
+
+  // Low ink (< 0.18) while charging >= 0.25 -> releases cleanly to fire before microRefill/refill
+  actor.intent.fire = true;
+  actor.weaponRunner.charge = 0.28;
+  applySplatlingTurfPaint(brain, G, actor, 1 / 60, makeMove(), true, 0, 0.16, { pitchReady: true, wantPaintNow: true });
+  assert.equal(actor.intent.fire, false, 'quick releases >= 0.25 charge when ink drops below 0.18');
+  assert.equal(actor.intent.squid, false);
+
+  // pitchReady=false contract still holds even when wantPaintNow=false
+  actor.intent.fire = false;
+  actor.weaponRunner.charge = 0.50;
+  applySplatlingTurfPaint(brain, G, actor, 1 / 60, makeMove(), true, 0, 0.65, { pitchReady: false, wantPaintNow: false });
+  assert.equal(actor.intent.fire, true, 'quick still holds spin when pitchReady is false');
+
+  // Standard Heavy Splatling does not early-commit at 0.32 when wantPaintNow=false
+  const stdActor = makeActor({ id: 10, weapon: { id: 'splatling', sourceMainActor: 'WeaponSpinnerStandard', range: 21 }, wr: { charging: true, charge: 0.32, cooldown: 0 } });
+  applySplatlingTurfPaint(brain, G, stdActor, 1 / 60, makeMove(), true, 0, 0.65, { pitchReady: true, wantPaintNow: false });
+  assert.equal(stdActor.intent.fire, true, 'standard splatling behavior untouched');
+});

@@ -78,20 +78,20 @@ export const BLASTER_ARCHETYPES = Object.freeze({
   }),
   nova: Object.freeze({
     key: 'nova',
-    sweetMinFrac: 0.72,
-    sweetPrefFrac: 0.88,
-    sweetMaxFrac: 0.98,
+    sweetMinFrac: 0.58,
+    sweetPrefFrac: 0.84,
+    sweetMaxFrac: 1.00,
     defaultSplashRadius: 2.8,
-    paintBurstShots: 4,
+    paintBurstShots: 5,
     burstJitter: 1.0,
-    inkRecoverTrigger: 0.32,
-    inkRecoverTarget: 0.64,
+    inkRecoverTrigger: 0.24,
+    inkRecoverTarget: 0.58,
     inkRecoverLockS: 0.92,
-    sweepStepRad: 0.52,
-    paintStrafe: 0.36,
+    sweepStepRad: 0.54,
+    paintStrafe: 0.38,
     paintStrafeFreq: 2.35,
     swimBetweenShots: true,
-    combatSwimCdMin: 0.16,
+    combatSwimCdMin: 0.24,
     jumpPaintChance: 0,
     combatJumpClose: false,
     oneShotDirect: true,
@@ -99,18 +99,18 @@ export const BLASTER_ARCHETYPES = Object.freeze({
     minCombatAirburstPitch: -0.12,
     flatAirburstPitch: -0.025,
     burstDistM: 8.2,
-    tileStepRad: 0.42,
-    tileHalfSpan: 0.56,
+    tileStepRad: 0.44,
+    tileHalfSpan: 0.60,
     kiteBackWeight: 0.82,
     kiteStrafeWeight: 0.68,
     sweetStrafeWeight: 0.96,
     combatStrafeFreq: 2.35,
-    pushBias: 0.08,
-    blastAimOffTol: 0.19,
+    pushBias: 0.14,
+    blastAimOffTol: 0.22,
     coverShotCap: 3,
     coverMinInk: 0.12,
     coverLostMax: 1.55,
-    evadeJumpCd: 1.15,
+    evadeJumpCd: 0,
   }),
   hot: Object.freeze({
     key: 'hot',
@@ -603,7 +603,9 @@ export function applyBlasterTurfPaint(brain, G, actor, dt, move, wantMove, baseY
     && Number.isFinite(ctx?.shapeLeftYaw) && Number.isFinite(ctx?.shapeRightYaw)
     && Number.isFinite(baseYaw);
   const _blOv = getWeaponTurfOverride(actor.weapon);
-  const maxHalfSpan = Number.isFinite(_blOv?.tileHalfSpan) ? _blOv.tileHalfSpan : (arch.tileHalfSpan || 0.44);
+  const maxHalfSpan = arch.key === 'nova'
+    ? Math.max(arch.tileHalfSpan || 0.74, Number.isFinite(_blOv?.tileHalfSpan) ? _blOv.tileHalfSpan : 0)
+    : (Number.isFinite(_blOv?.tileHalfSpan) ? _blOv.tileHalfSpan : (arch.tileHalfSpan || 0.44));
   let winLeft = -maxHalfSpan;
   let winRight = maxHalfSpan;
   if (hasShape) {
@@ -715,7 +717,7 @@ export function applyBlasterTurfPaint(brain, G, actor, dt, move, wantMove, baseY
     // Release fire during post-shot lock so weapon-gates does not latch held-repeat cancel penalty
     it.fire = false;
     it.squid = false;
-  } else if (cooldown > 0.14) {
+  } else if (cooldown > (arch.key === 'nova' ? 0.26 : 0.14)) {
     if (arch.swimBetweenShots) {
       // Between-shot window: release trigger and swim through own ink to cover distance at ~4x run speed
       it.fire = false;
@@ -777,7 +779,9 @@ export function applyBlasterTurfPaint(brain, G, actor, dt, move, wantMove, baseY
   // 4. Lateral strafe painting ("カニ歩き塗り") with arch.paintStrafe priority & Track A resolvePathStrafeScale
   if ((it.fire || postLocked) && wantMove && move && Number.isFinite(move.x) && Number.isFinite(move.z) && Number.isFinite(baseYaw)) {
     const hasActiveNavPath = Array.isArray(brain.path) && brain.path.length > 1 && (G?.nav?.nodes?.length || 0) > 4;
-    const baseStrafe = finite(arch.paintStrafe, finite(ctx?.profile?.strafe, 0.28));
+    const baseStrafe = arch.key === 'nova'
+      ? Math.max(arch.paintStrafe || 0.42, finite(_blOv?.paintStrafe, 0))
+      : finite(arch.paintStrafe, finite(ctx?.profile?.strafe, 0.28));
     const strafeMod = 1 + 0.18 * humanWave(t, ph + 2.4, 0.85);
     const pathScale = ctx?.suppressStrafe
       ? 0
@@ -932,12 +936,20 @@ export function applyBlasterCombat(brain, G, actor, dt, move, ctx) {
 
   const rawRange = Number.isFinite(range) && range > 0 ? range : (Number.isFinite(w?.range) && w.range > 0 ? w.range : 10.5);
   const safeRange = Math.max(4, rawRange);
-  const splashRadius = Number.isFinite(w?.splashRadius) && w.splashRadius > 0 ? w.splashRadius : arch.defaultSplashRadius;
+  let splashRadius = Number.isFinite(w?.splashRadius) && w.splashRadius > 0 ? w.splashRadius : arch.defaultSplashRadius;
   const cr = w?.catalogRecord;
   let effRange = safeRange;
   if (cr && Number.isFinite(cr.shotSpeed) && Number.isFinite(cr.shotStraightFrame)) {
     const calc = cr.shotSpeed * cr.shotStraightFrame * 0.1;
     if (calc >= 4.0 && calc <= 26.0) effRange = calc;
+  } else if (arch.key === 'nova' && cr?.parameters?.BlasterBurstParam) {
+    // Real catalog Nova Blaster: calibrate to actual airburst distance (~8.0m) & outer blast radius (3.9m)
+    effRange = 8.0;
+    const dd = cr.parameters.BlastParam?.DistanceDamage;
+    if (Array.isArray(dd) && dd.length > 0) {
+      const outerR = dd[dd.length - 1]?.Distance;
+      if (Number.isFinite(outerR) && outerR > 0) splashRadius = outerR;
+    }
   }
   const blastReach = effRange + splashRadius * 0.82;
   const deadZone = Math.max(0, effRange - splashRadius * 1.15);
@@ -974,14 +986,18 @@ export function applyBlasterCombat(brain, G, actor, dt, move, ctx) {
   // Suppress involuntary mid-air dodge-hop bloom on grounded-precision blasters
   if (
     enemyVisible &&
-    (arch.key === 'rapid_pro' || arch.key === 'long' || arch.key === 'rapid' || arch.key === 'hot' || (arch.key === 'sblast' && !isSblastCloseMode)) &&
+    (arch.key === 'nova' || arch.key === 'rapid_pro' || arch.key === 'long' || arch.key === 'rapid' || arch.key === 'hot' || (arch.key === 'sblast' && !isSblastCloseMode)) &&
     (brain.dodgeCd || 0) < 0.25
   ) {
     brain.dodgeCd = 0.25;
   }
 
   // 1. Spacing & movement (爆風距離の維持・引き撃ち・追い撃ち・硬直明けイカステップ)
-  const emergencyKite = hpFrac < 0.32 && safeDist < sweetMin * 0.95 && enemyVisible;
+  const emergencyKite = enemyVisible && (
+    arch.key === 'nova'
+      ? (hpFrac < 0.22 && safeDist < sweetMin * 0.85 && cooldown > 0.25)
+      : (hpFrac < 0.32 && safeDist < sweetMin * 0.95)
+  );
   if (safeDist < sweetMin || emergencyKite) {
     // Too close: airburst would overshoot behind enemy -> backpedal + lateral strafe (引き撃ち)
     const backWeight = arch.kiteBackWeight;
@@ -1034,8 +1050,10 @@ export function applyBlasterCombat(brain, G, actor, dt, move, ctx) {
     } else if (cooldown > arch.combatSwimCdMin && arch.swimBetweenShots) {
       // Post-shot lock finished with ample cooldown (> emergeDelay): quick squid step to dodge & space
       it.fire = false;
-      if (onOwnInk && (safeDist < sweetMin || safeDist > sweetMax)) {
+      const novaHitEvade = arch.key === 'nova' && finite(actor.lastDamage, 9) < 0.45;
+      if (onOwnInk && (safeDist < sweetMin || safeDist > sweetMax || novaHitEvade)) {
         it.squid = true;
+        if (novaHitEvade) actor._s3BotFormIntentBypass = true;
       }
     } else if (canEngage && blastAimed) {
       it.fire = true;

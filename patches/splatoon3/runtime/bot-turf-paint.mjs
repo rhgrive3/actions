@@ -22,6 +22,15 @@ import { specialAllowsMain, specialAllowsSub } from './bot-special-movement.mjs'
 // - ずんだもch「ナワバリバトルの勝ち方｜勝負はラスト30秒」(https://zundamoch.com/articles/article91.html):
 //   残り50〜30秒のスペシャル温存とラスト30秒のスペシャル一斉解放、前線維持ブキと自陣塗りブキの役割分担
 
+const TARGET_18_TURF_IDS = Object.freeze(new Set([
+  's3-charger-longscope', 's3-stringer-explosion', 's3-shooter-heavy',
+  's3-charger-normalscope', 's3-brush-mini', 'roller',
+  's3-charger-pencil', 's3-brush-heavy', 'charger',
+  's3-charger-long', 's3-stringer-short', 's3-charger-light',
+  's3-shelter-wide', 's3-spinner-quick', 's3-slosher-launcher',
+  's3-blaster-short', 's3-saber-lite', 's3-brush-normal',
+]));
+
 export const BOT_TURF_PAINT = Object.freeze({
   // Schmitt-trigger hysteresis thresholds on weighted multi-point turf coverage
   enterOwnThreshold: 0.75,
@@ -140,10 +149,12 @@ function resolveEffectivePaintRange(weapon, rawFamily) {
   const p = weapon.catalogRecord?.parameters;
   if (actorName === 'WeaponChargerKeeper') return 12.6;
   if (actorName === 'WeaponStringerShort') return 9.6;
+  if (actorName === 'WeaponStringerExplosion') return 15.0;
   if (actorName === 'WeaponStringerNormal') return 13.9;
   if (actorName === 'WeaponShooterFlash') return 11.18;
   if (actorName === 'WeaponBrushMini') return 9.5;
   if (actorName === 'WeaponBrushNormal') return 11.4;
+  if (actorName === 'WeaponBrushHeavy') return 12.2;
   const distFull = p?.WeaponParam?.DistanceFull || p?.spl__WeaponChargerParam?.DistanceFull;
   const mm = weapon.catalogRecord?.matchmakingRange;
   const base = Number.isFinite(distFull) && distFull > 0 ? distFull
@@ -1012,8 +1023,15 @@ export function botEvaluateTurfPaint(brain, G, actor, move, wantMove, baseYaw, a
     ));
 
   const _evalActorName = actor.weapon?.sourceMainActor || actor.weapon?.catalogRecord?.sourceActor || actor.weapon?.catalogRecord?.sourceMainActor || '';
-  const _stayInkMin = _evalActorName === 'WeaponShooterFlash' ? 0.12 : 0.22;
+  const _evalId = actor.weapon?.id;
+  const _evalOv = getWeaponTurfOverride(actor.weapon);
+  const _stayInkMin = Number.isFinite(_evalOv?.stayInkMin) ? _evalOv.stayInkMin : (_evalActorName === 'WeaponShooterFlash' ? 0.12 : 0.22);
+  const _earlyOwn = Number.isFinite(_evalOv?.earlyAdvanceOwn)
+    ? _evalOv.earlyAdvanceOwn
+    : ((_evalId === 's3-charger-pencil' || _evalId === 's3-charger-light') ? 0.56 : (_evalId === 's3-shelter-wide' ? 0.72 : NaN));
+  const _earlyExit = Number.isFinite(_earlyOwn) && cache.multiActive && cache.effOwn >= _earlyOwn && cache.effEnemy < 0.08 && !cache.nearUnpainted;
   const stay =
+    !_earlyExit &&
     brain._turfPaintLatch === true &&
     inkFrac > _stayInkMin &&
     (cache.effOwn < BOT_TURF_PAINT.exitOwnThreshold || cache.effEnemy > BOT_TURF_PAINT.exitEnemyThreshold);
@@ -1022,14 +1040,23 @@ export function botEvaluateTurfPaint(brain, G, actor, move, wantMove, baseYaw, a
   const _tsFam = botRawWeaponFamily(actor.weapon, null);
   const _tsDist = botSwimTransitDist(actor.weapon, _tsFam);
   const transitSkip =
-    actor.groundTeam === 1 &&
-    cache.multiActive &&
-    cache.effEnemy < 0.04 &&
+    _earlyExit ||
     (
-      (inkFrac < 0.85 && pathRem > 7.5 && cache.nearOwn >= 0.62 && cache.sampledMidOwn >= 0.58) ||
-      (pathRem > Math.max(5.0, _tsDist) && cache.nearOwn >= 0.72 && cache.sampledMidOwn >= 0.68 && cache.shapeActiveCount === 0)
+      actor.groundTeam === 1 &&
+      cache.multiActive &&
+      cache.effEnemy < 0.04 &&
+      (
+        (inkFrac < 0.85 && pathRem > 7.5 && cache.nearOwn >= 0.62 && cache.sampledMidOwn >= 0.58) ||
+        (pathRem > Math.max(5.0, _tsDist) && cache.nearOwn >= 0.72 && cache.sampledMidOwn >= 0.68 && cache.shapeActiveCount === 0)
+      )
     );
-  const needPaint = transitSkip ? false : (enter || stay);
+  const _evalCovOwn = cache.multiActive ? cache.effOwn : aheadStats.own;
+  const _forceKeepPaint =
+    inkFrac > 0.12 && (
+      (_evalId === 's3-stringer-short' && _evalCovOwn < 0.78) ||
+      ((_evalId === 's3-brush-mini' || _evalId === 's3-brush-normal' || _evalId === 's3-brush-heavy' || _evalId === 's3-shelter-wide') && _evalCovOwn < 0.72)
+    );
+  const needPaint = _forceKeepPaint ? true : (transitSkip ? false : (enter || stay));
   brain._turfPaintLatch = needPaint;
   return needPaint;
 }
@@ -1131,7 +1158,10 @@ export function botStabilizeTurfAim(brain, G, actor, family, baseYaw, currentWan
     } else {
       // Shape-driven sweep bounded to unpainted sector [leftLim, rightLim] with need-modulated scan rate
       const slosherDamp = rawFamily === 'slosher' && !profile.allowMidSwingSweep;
-      const lockDamp = (wr && rawFamily !== 'blaster' && (wr.s3ReleaseHold || wr.catalogState?.pending || (wr.cooldown > 0.14 && (slosherDamp || rawFamily === 'charger')))) ? 0.35 : 1.0;
+      const _sId = actor?.weapon?.id;
+      const _isTargetStringer = _sId === 's3-stringer-short' || _sId === 's3-stringer-explosion';
+      const _isPencilRounds = _sId === 's3-charger-pencil' && (wr?.catalogState?.rounds || 0) > 0;
+      const lockDamp = (wr && rawFamily !== 'blaster' && (wr.s3ReleaseHold || (wr.catalogState?.pending && !_isTargetStringer) || (wr.cooldown > 0.14 && (slosherDamp || (rawFamily === 'charger' && !_isPencilRounds))))) ? 0.35 : 1.0;
       const effAmp = sweepAmp * lockDamp;
       let leftLim = -effAmp;
       let rightLim = effAmp;
@@ -1238,7 +1268,8 @@ export function botApplyTurfPaintMechanics(brain, G, actor, dt, move, wantMove, 
   brain._coolerPickupPending = coolerPending;
 
   // 1. Suppress arbitrary long paintPause stalls from legacy bot logic when there is turf to paint!
-  if (rawFamily === 'stringer' || rawFamily === 'charger' || rawFamily === 'splatling' || rawFamily === 'splatana') {
+  const _mechWid = actor?.weapon?.id;
+  if (rawFamily === 'stringer' || rawFamily === 'charger' || rawFamily === 'splatling' || rawFamily === 'splatana' || _mechWid === 's3-brush-mini' || _mechWid === 's3-shelter-wide') {
     if ((brain.paintPause || 0) > 0.02) {
       brain.paintPause = 0.02;
     }
@@ -1314,21 +1345,27 @@ export function botApplyTurfPaintMechanics(brain, G, actor, dt, move, wantMove, 
   }
   const strafeHandled = _paintCtx.strafeHandled === true;
   brain._turfHoldKid = Boolean(
-    wantPaintNow && !it.squid &&
-    (rawFamily === 'brush' || rawFamily === 'splatana' || rawFamily === 'roller' ||
-     rawFamily === 'charger' || rawFamily === 'stringer' || rawFamily === 'blaster' || rawFamily === 'slosher') &&
-    (it.fire || wr?.charging || wr?.catalogState?.pending || (wr?.cooldown || 0) > 1e-6 || (wr?.catalogState?.rounds || 0) > 0)
+    (rawFamily === 'charger' && (wr?.catalogState?.rounds || 0) > 0 && !it.squid) ||
+    (wantPaintNow && !it.squid &&
+      (rawFamily === 'brush' || rawFamily === 'splatana' || rawFamily === 'roller' ||
+       rawFamily === 'charger' || rawFamily === 'stringer' || rawFamily === 'blaster' || rawFamily === 'slosher') &&
+      (it.fire || wr?.charging || wr?.catalogState?.pending || (wr?.cooldown || 0) > 1e-6 || (wr?.catalogState?.rounds || 0) > 0))
   );
 
-  // 3. Rapid goal cycling: if the bot is close to its paint goal and the area ahead is already >=72% own ink,
+  // 3. Rapid goal cycling: if the bot is close to its paint goal and the area ahead is already >=72% (or earlyAdvanceOwn) own ink,
   // immediately expire goalTimer so _pickPaintGoal selects a fresh unpainted sector on the next tick!
+  const _mechOv = getWeaponTurfOverride(actor.weapon);
+  const _cycleOwn = Number.isFinite(_mechOv?.earlyAdvanceOwn)
+    ? _mechOv.earlyAdvanceOwn
+    : ((_mechWid === 's3-charger-pencil' || _mechWid === 's3-charger-light') ? 0.56 : 0.72);
+  const _cycleDist = _mechWid === 's3-brush-mini' ? 5.5 : 4.5;
   if (
     cache?.multiActive &&
-    cache.effOwn >= 0.72 &&
+    cache.effOwn >= _cycleOwn &&
     cache.effEnemy < 0.05 &&
     (brain.goalTimer || 0) > 0.25 &&
     typeof brain._pathRemaining === 'function' &&
-    brain._pathRemaining() < 4.5
+    brain._pathRemaining() < _cycleDist
   ) {
     brain.goalTimer = 0.10;
   }
@@ -1342,7 +1379,9 @@ export function botApplyTurfPaintMechanics(brain, G, actor, dt, move, wantMove, 
   }
 
   // 4. カニ歩き塗り (Lateral strafe painting): speed-scaled & guarded via resolvePathStrafeScale (G-3 & C1-1)
-  if (!strafeHandled && (it.fire || (wantPaintNow && (wr?.cooldown || 0) > 1e-6)) && wantMove && profile.strafe > 0 && move && Number.isFinite(move.x) && Number.isFinite(move.z) && Number.isFinite(baseYaw)) {
+  const _mId = actor?.weapon?.id;
+  const _allowPendingStrafe = (_mId === 's3-stringer-short' || _mId === 's3-stringer-explosion') && wantPaintNow && !!wr?.catalogState?.pending;
+  if (!strafeHandled && (it.fire || _allowPendingStrafe || (wantPaintNow && (wr?.cooldown || 0) > 1e-6)) && wantMove && profile.strafe > 0 && move && Number.isFinite(move.x) && Number.isFinite(move.z) && Number.isFinite(baseYaw)) {
     const pathStrafeScale = resolvePathStrafeScale(brain, G, actor, actor.weapon, rawFamily, _paintCtx);
     const strafeRatio = profile.strafe * pathStrafeScale;
     if (strafeRatio > 0) {
@@ -1373,11 +1412,12 @@ export function botApplyTurfPaintMechanics(brain, G, actor, dt, move, wantMove, 
   const isTurfMode = (G?.match?.mode || G?.mode || 'turf') === 'turf';
   if (isTurfMode) {
     const spId = actor.weapon?.special;
-    const isTurfPaintingSpecial = !spId || spId === 'reefslider' || spId === 'booyahBomb' || spId === 'tripleInkstrike' || spId === 'superChump' || spId === 'ultraStamp' || spId === 'storm' || spId === 'inkStorm' || spId === 'tripleSplashdown';
-    if (timeLeft > 30 && timeLeft <= 50 && !brain.target) {
+    const _isLact = actor.weapon?.id === 's3-stringer-short';
+    const isTurfPaintingSpecial = !spId || spId === 'reefslider' || spId === 'booyahBomb' || spId === 'tripleInkstrike' || spId === 'superChump' || spId === 'ultraStamp' || spId === 'storm' || spId === 'inkStorm' || spId === 'tripleSplashdown' || (_isLact && spId === 'tentaMissiles');
+    if (!_isLact && timeLeft > 30 && timeLeft <= 50 && !brain.target) {
       it.special = false;
     } else if (
-      timeLeft <= 30 &&
+      (timeLeft <= 30 || _isLact) &&
       timeLeft > 0.5 &&
       isTurfPaintingSpecial &&
       !actor.specialActive &&
@@ -1405,6 +1445,26 @@ export function botApplyTurfPaintMechanics(brain, G, actor, dt, move, wantMove, 
       it.sub = true;
       it.squid = false;
       brain.bombCd = 4.5;
+    } else if (
+      _isLact &&
+      subId === 'curling' &&
+      timeLeft > 4.0 &&
+      inkFrac >= 0.85 &&
+      (brain.bombCd || 0) <= 0 &&
+      !it.sub &&
+      !it.special &&
+      !wrBusyForSub &&
+      specialAllowsSub(actor) &&
+      actor.grounded === true &&
+      !brain.target &&
+      (brain._s3Alert || 0) <= 0 &&
+      cache?.multiActive &&
+      cache.effOwn < 0.35 &&
+      (typeof brain._pathRemaining === 'function' ? brain._pathRemaining() : 0) >= 10.0
+    ) {
+      it.sub = true;
+      it.squid = false;
+      brain.bombCd = 6.0;
     } else if (subId === 'sprinkler') {
       botTrySprinklerTurfThrow(brain, G, actor, inkFrac, cache);
     }
@@ -1554,7 +1614,8 @@ export function botApplyTurfCombatPaint(brain, G, actor, dt, move, wantMove, wan
   }
 
   // 4. Enemy ink underfoot clearing ("足元塗り"): stuck on enemy ink during fight
-  if (!it.fire && actor.groundTeam === 2 && !(activeLosDuel && (rawFamily === 'blaster' || rawFamily === 'brush' || rawFamily === 'roller')) && inkFrac > 0.14 && specialAllowsMain(actor) && !actor.specialReady?.() && !wr?.charging && (wr?.cooldown || 0) <= 1e-6) {
+  const _isT18LosSkip = activeLosDuel && (rawFamily === 'blaster' || rawFamily === 'brush' || rawFamily === 'roller' || TARGET_18_TURF_IDS.has(actor.weapon?.id));
+  if (!it.fire && actor.groundTeam === 2 && !_isT18LosSkip && inkFrac > 0.14 && specialAllowsMain(actor) && !actor.specialReady?.() && !wr?.charging && (wr?.cooldown || 0) <= 1e-6) {
     let canClear = false;
     if (rawFamily === 'splatana') {
       if (!actor._prevIntent?.fire && !wr?.catalogState?.pending && !wr?.catalogState?.melee) {
@@ -1592,7 +1653,7 @@ export function botApplyTurfCombatPaint(brain, G, actor, dt, move, wantMove, wan
   }
 
   // 5. Long-range charge cancellation
-  const _maxCancelDist = rawFamily === 'splatana' ? range * 1.32 : range * 1.12;
+  const _maxCancelDist = rawFamily === 'splatana' ? (actor?.weapon?.id === 's3-saber-lite' ? Math.max(range * 1.38, 18.0) : range * 1.32) : range * 1.12;
   if ((rawFamily === 'splatana' || rawFamily === 'stringer' || rawFamily === 'charger') && dist > _maxCancelDist) {
     if (wr?.charging && wr.charge >= 0.15) {
       it.fire = false;
@@ -1776,7 +1837,25 @@ export function botScorePaintCandidate(brain, G, actor, node, dist, progress, st
        rawFamily === 'blaster' || rawFamily === 'shooter'))
   );
 
-  if (isBackline) {
+  if (wIdScore === 's3-stringer-short') {
+    score += emptyFrac * 2.20;
+    if (progress >= 0.18 && progress <= 0.68) score += 2.60;
+    else if (progress > 0.74) score -= 2.80;
+  } else if (wIdScore === 's3-brush-mini') {
+    score += emptyFrac * 2.20;
+    if (progress >= 0.25 && progress <= 0.72) score += 2.20;
+  } else if (wIdScore === 's3-shelter-wide') {
+    score += emptyFrac * 1.80;
+    if (progress >= 0.30 && progress <= 0.70) score += 2.10;
+  } else if (wIdScore === 's3-charger-pencil') {
+    score += emptyFrac * 1.90;
+    if (progress >= 0.24 && progress <= 0.66) score += 2.20;
+    else if (progress > 0.76) score -= 2.20;
+    if (actor.pos && node.y > actor.pos.y + 0.8) score += 0.45;
+  } else if (wIdScore === 's3-charger-light') {
+    score += emptyFrac * 1.90;
+    if (progress >= 0.28 && progress <= 0.72) score += 2.20;
+  } else if (isBackline) {
     if (progress >= 0.28 && progress <= 0.64) score += 2.10;
     else if (progress > 0.78) score -= 2.20;
     if (actor.pos && node.y > actor.pos.y + 0.8) score += 1.10;
@@ -1922,14 +2001,16 @@ export function botRefillThresholds(weapon, rawFamily) {
   if (!weapon || typeof weapon !== 'object') return _DEFAULT_REFILL_THRESHOLDS;
   const fam = rawFamily || botRawWeaponFamily(weapon, 'shooter');
   const lockSec = Number.isFinite(weapon.inkRecoverStop) && weapon.inkRecoverStop > 0 ? weapon.inkRecoverStop : 0.33;
+  const _refOv = getWeaponTurfOverride(weapon);
+  const exitOv = Number.isFinite(_refOv?.refillExitMin) ? _refOv.refillExitMin : NaN;
   let cached = _refillThresholdCache.get(weapon);
-  if (cached && cached.fam === fam && cached.lockSec === lockSec) return cached.th;
+  if (cached && cached.fam === fam && cached.lockSec === lockSec && Object.is(cached.exitOv, exitOv)) return cached.th;
   const shotCost = botRefillPuddleMinInkFrac(weapon, fam);
   const enterFrac = clampVal(Math.max(0.12, shotCost * 1.35 + (lockSec > 0.65 ? 0.04 : 0.01)), 0.12, 0.28);
-  const exitMin = (lockSec >= 0.90 || shotCost >= 0.15) ? 0.74 : (lockSec >= 0.65 ? 0.78 : 0.82);
+  const exitMin = Number.isFinite(exitOv) ? exitOv : ((lockSec >= 0.90 || shotCost >= 0.15) ? 0.74 : (lockSec >= 0.65 ? 0.78 : 0.82));
   const th = Object.freeze({ enterFrac, exitMin, exitSpan: 0.06, shotCost, lockSec });
-  if (cached) { cached.fam = fam; cached.lockSec = lockSec; cached.th = th; }
-  else _refillThresholdCache.set(weapon, { fam, lockSec, th });
+  if (cached) { cached.fam = fam; cached.lockSec = lockSec; cached.exitOv = exitOv; cached.th = th; }
+  else _refillThresholdCache.set(weapon, { fam, lockSec, exitOv, th });
   return th;
 }
 

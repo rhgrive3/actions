@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {
   BRUSH_ARCHETYPES,
   resolveBrushArchetype,
+  resolveBrushCombatRange,
+  shouldBrushAllowCommonRetreat,
   applyBrushTurfPaint,
   applyBrushCombat,
   applyInkbrushRetreatRoll,
@@ -510,4 +512,175 @@ test('Inkbrush retreat mobility uses legal input without changing engagement dec
   }
   brain.mode = 'retreat'; actor.groundTeam = 2; actor.weapon = makeWeapon('normal');
   assert.equal(applyInkbrushRetreatRoll(brain, actor, 0.7, true), false);
+});
+
+test('W3-1: resolveBrushCombatRange returns per-archetype effective reach above 6m roller cap', () => {
+  assert.ok(resolveBrushCombatRange(makeWeapon('mini')) >= 7.0);
+  assert.ok(resolveBrushCombatRange(makeWeapon('normal')) >= 8.6);
+  assert.ok(resolveBrushCombatRange(makeWeapon('heavy')) >= 11.4);
+  assert.equal(BRUSH_ARCHETYPES.mini.paintCadenceJitter, 0);
+  assert.equal(BRUSH_ARCHETYPES.mini.sectorDoneOwn, 0.52);
+  assert.equal(BRUSH_ARCHETYPES.mini.inkRecoverTarget, 0.68);
+  assert.equal(BRUSH_ARCHETYPES.mini.preferredDist, 2.4);
+  assert.equal(BRUSH_ARCHETYPES.mini.zigzagAmp, 1.08);
+  assert.equal(BRUSH_ARCHETYPES.mini.zigzagFreq, 1.85);
+  assert.equal(BRUSH_ARCHETYPES.heavy.inkRecoverTarget, 0.76);
+});
+
+test('W3-2: Octobrush and Painbrush hold kid form (_brushHoldKid) and pre-buffer inside 6.9m-11.4m combat', () => {
+  const G = { time: 20 };
+  const octo = makeActor({ weapon: makeWeapon('normal'), groundTeam: 1 });
+  octo.weaponRunner.cooldown = 0.06;
+  const octoBrain = { react: 0, strafeS: 0.5, t: 1.0, ph1: 0.2 };
+  applyBrushCombat(octoBrain, G, octo, 1 / 60, makeMove(0, 1), {
+    dist: 7.8, dx: 0, dz: 7.8, dy: 0, enemyVisible: true, aimed: true, off: 0.05, inkFrac: 0.8, wantYaw: 0, wantPitch: 0,
+  });
+  assert.equal(octoBrain._brushHoldKid, true, 'Octobrush holds kid form at 7.8m during cooldown');
+  assert.equal(octo.intent.fire, true, 'Octobrush pre-buffers swing at cooldown <= 0.07s');
+  assert.equal(octo.intent.squid, false);
+
+  const heavy = makeActor({ weapon: makeWeapon('heavy'), groundTeam: 1 });
+  heavy.weaponRunner.cooldown = 0.07;
+  const heavyBrain = { react: 0, strafeS: 0.5, t: 1.0, ph1: 0.2 };
+  applyBrushCombat(heavyBrain, G, heavy, 1 / 60, makeMove(0, 1), {
+    dist: 10.2, dx: 0, dz: 10.2, dy: 0, enemyVisible: true, aimed: true, off: 0.05, inkFrac: 0.8, wantYaw: 0, wantPitch: 0,
+  });
+  assert.equal(heavyBrain._brushHoldKid, true, 'Painbrush holds kid form at 10.2m during cooldown');
+  assert.equal(heavy.intent.fire, true, 'Painbrush pre-buffers swing at cooldown <= 0.08s');
+});
+
+test('W3-3: Inkbrush retreat roll, emerge, and roll/pending combat set _s3BotFormIntentBypass and dodgeCd', () => {
+  const brain = { mode: 'retreat', dodgeCd: 0 };
+  const actor = makeActor({ weapon: makeWeapon('mini'), groundTeam: 2, form: 'squid' });
+  actor.intent.squid = true;
+  assert.equal(applyInkbrushRetreatRoll(brain, actor, 0.7, true), true);
+  assert.equal(actor._s3BotFormIntentBypass, true, 'retreat roll sets form stability bypass');
+  assert.ok(brain.dodgeCd >= 0.25, 'retreat roll suppresses damage jump');
+
+  const heavy = makeActor({ weapon: makeWeapon('heavy'), groundTeam: 1 });
+  heavy.weaponRunner.catalogState = { pending: true };
+  const hBrain = { react: 0, dodgeCd: 0, t: 1.0 };
+  applyBrushCombat(hBrain, { time: 10 }, heavy, 1 / 60, makeMove(0, 1), {
+    dist: 8.0, dx: 0, dz: 8.0, dy: 0, enemyVisible: true, aimed: true, off: 0.05, inkFrac: 0.8, wantYaw: 0, wantPitch: 0,
+  });
+  assert.ok(hBrain.dodgeCd >= 0.25, 'Painbrush pending 23F windup suppresses damage jump');
+  assert.equal(hBrain._brushHoldKid, true);
+});
+
+test('W3-4: shouldBrushAllowCommonRetreat blocks defenseless retreat in killDist and prevents wallhack on hidden target', () => {
+  const actor = makeActor({ weapon: makeWeapon('normal'), pos: { x: 0, y: 0, z: 0 } });
+  const brain = {
+    seeTimer: 1.2,
+    target: { pos: { x: 0, y: 0, z: 4.2 } },
+  };
+  assert.equal(shouldBrushAllowCommonRetreat(brain, actor, 0.28, 0.50), false, 'stay and finish kill inside killDist');
+  brain.target.pos.z = 9.5;
+  assert.equal(shouldBrushAllowCommonRetreat(brain, actor, 0.28, 0.50), true, 'allow retreat outside killDist');
+  brain.target.pos.z = 4.2;
+  assert.equal(shouldBrushAllowCommonRetreat(brain, actor, 0.10, 0.50), true, 'allow retreat at critical HP < 16%');
+
+  const hiddenBrain = {
+    seeTimer: 0,
+    target: {
+      get pos() { throw new Error('wallhack: accessed hidden target.pos'); },
+      get vel() { throw new Error('wallhack: accessed hidden target.vel'); },
+    },
+  };
+  assert.equal(shouldBrushAllowCommonRetreat(hiddenBrain, actor, 0.25, 0.50), true);
+  assert.doesNotThrow(() => applyBrushCombat(hiddenBrain, { time: 10 }, actor, 1 / 60, makeMove(0, 1), {
+    dist: 5.0, dx: 0, dz: 5.0, dy: 0, enemyVisible: false, aimed: false, off: 0.5, inkFrac: 0.8, wantYaw: 0, wantPitch: 0,
+  }));
+});
+
+test('W3-5: Inkbrush exits narrow roll on unpainted turf, uses zero jitter, and initiates spontaneous combat flank/escape rolls on enemy ink', () => {
+  const G = { match: { mode: 'turf', time: 90 }, time: 30 };
+  const mini = makeActor({
+    weapon: makeWeapon('mini'),
+    weaponRunner: { rolling: true, cooldown: 0, catalogState: null },
+    groundTeam: 0,
+  });
+  const miniBrain = { _turfPaintLatch: true, t: 2.0, ph1: 0.2 };
+  applyBrushTurfPaint(miniBrain, G, mini, 1 / 60, makeMove(0, 1), true, 0, 0.7, { wantPaintNow: true });
+  assert.equal(mini.intent.fire, false, 'Inkbrush exits narrow roll on unpainted turf when wantPaintNow=true');
+
+  // Spontaneous enemy-ink flank roll initiation from non-rolling state
+  const flankMini = makeActor({ weapon: makeWeapon('mini'), groundTeam: 2, hp: 100 });
+  const flankMove = makeMove(0, 1);
+  const flankBrain = { react: 0, strafeS: 0.8, t: 1.0, ph1: 0.5 };
+  applyBrushCombat(flankBrain, G, flankMini, 1 / 60, flankMove, {
+    dist: 8.0, dx: 0, dz: 8.0, dy: 0, enemyVisible: true, aimed: true, off: 0.05, inkFrac: 0.8, wantYaw: 0, wantPitch: 0,
+  });
+  assert.equal(flankMini.intent.fire, true, 'Inkbrush initiates flank roll on enemy ink outside killDist');
+  assert.ok(Math.abs(flankMove.x) > 0.5, 'flank roll approaches at an oblique flank angle');
+
+  // Spontaneous enemy-ink escape roll when low HP while swinging (rolling=false)
+  const escMini = makeActor({ weapon: makeWeapon('mini'), groundTeam: 2, hp: 25 });
+  const escMove = makeMove(0, 1);
+  applyBrushCombat({ react: 0, strafeS: 0.8, t: 1.0, ph1: 0.5 }, G, escMini, 1 / 60, escMove, {
+    dist: 6.0, dx: 0, dz: 6.0, dy: 0, enemyVisible: true, aimed: true, off: 0.05, inkFrac: 0.8, wantYaw: 0, wantPitch: 0,
+  });
+  assert.equal(escMini.intent.fire, true, 'low-HP Inkbrush initiates roll escape on enemy ink even from non-rolling state');
+  assert.ok(escMove.z < -0.3, 'escape roll moves away from enemy');
+});
+
+test('W3-6: Painbrush deep recovery cycle (26% -> 76%), smooth wide sweep, and highGroundDrop pitch clamp', () => {
+  const G = { match: { mode: 'turf', time: 90 } };
+  const move = makeMove(0, 1);
+  const heavy = makeActor({ weapon: makeWeapon('heavy'), groundTeam: 1 });
+  const brain = { _turfPaintLatch: true, t: 1.0, ph1: 0.1 };
+
+  // Enter recovery below 26%
+  applyBrushTurfPaint(brain, G, heavy, 1 / 60, move, true, 0, 0.24, { wantPaintNow: true });
+  assert.equal(brain._brushAI.paintRecovering, true);
+  assert.equal(heavy.intent.squid, true);
+
+  // Stay recovering at 70% (< 76% target)
+  applyBrushTurfPaint(brain, G, heavy, 1 / 60, move, true, 0, 0.70, { wantPaintNow: true });
+  assert.equal(brain._brushAI.paintRecovering, true);
+  assert.equal(heavy.intent.fire, false);
+
+  // Exit recovery at 78% (>= 76%)
+  applyBrushTurfPaint(brain, G, heavy, 1 / 60, move, true, 0, 0.78, { wantPaintNow: true });
+  assert.equal(brain._brushAI.paintRecovering, false);
+  assert.equal(heavy.intent.fire, true);
+
+  // Smooth wide sweep across consecutive swings & highGroundDrop clamp
+  const yaws = [];
+  for (let i = 0; i < 12; i++) {
+    heavy._prevIntent.fire = false;
+    heavy.weaponRunner.cooldown = 0;
+    const out = applyBrushTurfPaint(brain, G, heavy, 0.20, move, true, 0, 0.90, {
+      wantPaintNow: true,
+      highGroundDrop: i === 11,
+      currentWantPitch: -0.18,
+    });
+    if (out) {
+      yaws.push(out.wantYaw);
+      if (i === 11) assert.ok(out.wantPitch <= -0.18, 'highGroundDrop clamps Painbrush upward pitch downward');
+    }
+  }
+  assert.ok(Math.max(...yaws) - Math.min(...yaws) > 0.30, 'Painbrush smooth wide sweep covers wide lanes');
+});
+
+test('W3-7: All 3 brushes prioritize rapid tap-swings over rolling in paint mode while preserving Inkbrush enemy-ink roll contract', () => {
+  const G = { match: { mode: 'turf', time: 90 } };
+  const move = makeMove(0, 1);
+
+  // Octobrush & Painbrush immediately exit rolling even on enemy/unpainted ink to resume 11F/14F tap-swings
+  for (const kind of ['normal', 'heavy']) {
+    const actor = makeActor({
+      weapon: makeWeapon(kind),
+      weaponRunner: { rolling: true, cooldown: 0, catalogState: null },
+      groundTeam: 2,
+    });
+    applyBrushTurfPaint({ _turfPaintLatch: true, t: 2.0, ph1: 0.2 }, G, actor, 1 / 60, move, true, 0, 0.8, { wantPaintNow: true });
+    assert.equal(actor.intent.fire, false, `${kind} lifts brush immediately from roll to resume tap-swings`);
+  }
+
+  // Inkbrush with wantPaintNow=true on enemy ink while not rolling uses tap-swing instead of starting a roll
+  const mini = makeActor({ weapon: makeWeapon('mini'), groundTeam: 2 });
+  const miniBrain = { _turfPaintLatch: true, t: 2.0, ph1: 0.2, _pathRemaining: () => 12.0 };
+  applyBrushTurfPaint(miniBrain, G, mini, 1 / 60, move, true, 0, 0.8, { wantPaintNow: true });
+  assert.equal(mini.intent.fire, true, 'Inkbrush fires tap-swing when wantPaintNow=true');
+  assert.equal(miniBrain._brushAI.wantRollTransition, false, 'Inkbrush does not enter roll transition when wantPaintNow=true');
 });

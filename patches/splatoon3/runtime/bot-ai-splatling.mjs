@@ -35,7 +35,7 @@
 //   3F ultra-rapid fire (20 shots/s, 180F stream) that melts foes and carpets turf.
 //   Ref: https://wikiwiki.jp/splatoon3mix/%E3%83%96%E3%82%AD/%E3%82%A4%E3%82%B0%E3%82%B6%E3%83%9F%E3%83%8A%E3%83%BC
 
-import { specialAllowsMain } from './bot-special-movement.mjs';
+import { specialAllowsMain, specialAllowsSub } from './bot-special-movement.mjs';
 import { getWeaponTurfOverride } from './bot-ai-weapon-turf-overrides.mjs';
 import * as turfPaint from './bot-turf-paint.mjs';
 
@@ -59,13 +59,13 @@ export const SPLATLING_ARCHETYPES = Object.freeze({
     paintTargetSpin: 0.90,
     paintSpinJitter: 0.02, // 0.88..0.92 (strictly >= 0.88)
     paintSweepSpeed: 2.35,
-    monoSweepRate: 1.00,
-    monoHalfArc: 0.72,
+    monoSweepRate: 1.85,
+    monoHalfArc: 0.92,
     paintPitchFlat: -0.01,
-    paintStrafe: 0.38,
+    paintStrafe: 0.52,
     paintPauseOnRelease: 0.02,
-    swimRefillFloor: 0.34,
-    swimRefillResume: 0.72,
+    swimRefillFloor: 0.22,
+    swimRefillResume: 0.50,
     // Capabilities
     canRecharge: false,
     canChargeKeep: false,
@@ -73,17 +73,17 @@ export const SPLATLING_ARCHETYPES = Object.freeze({
     fullChargeFireRateBonus: false,
     dualMode: false,
     // Combat
-    combatFullSpin: 0.88,
-    combatMidSpin: 0.56,
-    combatCloseSpin: 0.28,
-    combatCloseDistRatio: 0.48,
+    combatFullSpin: 0.92,
+    combatMidSpin: 0.68,
+    combatCloseSpin: 0.42,
+    combatCloseDistRatio: 0.42,
     combatMidDistRatio: 0.76,
     prefRangeRatio: 0.78,
-    retreatRangeRatio: 0.42,
-    chargeMoveScale: 0.68,
-    streamStrafeRatio: 0.56,
-    maxHoldFar: 0.34,
-    maxHoldClose: 0.16,
+    retreatRangeRatio: 0.40,
+    chargeMoveScale: 0.92,
+    streamStrafeRatio: 0.72,
+    maxHoldFar: 0.24,
+    maxHoldClose: 0.12,
     rechargeStreamMinFrac: 0,
     rechargeInkFloor: 1,
     keepMaxSec: 0,
@@ -305,6 +305,8 @@ function resetSplatlingLifeState(brain) {
   brain._splatlingSweepDir = 1;
   brain._splatlingRechargeChain = 0;
   brain._splatlingDownpourLong = false;
+  brain._splatlingWasStreaming = false;
+  brain._splatlingBurstWindow = 0;
 }
 
 function getSplatlingPathStrafeScale(brain, G, actor, weapon, ctx) {
@@ -730,7 +732,8 @@ export function applySplatlingTurfPaint(brain, G, actor, dt, move, wantMove, bas
     // Prevent 1-frame charge-release chatter when ink is near abortInk off own ink:
     // only trigger early low-ink release once chargeVal >= 0.25 (meaningful burst) or true empty (< 0.08).
     const lowInkAbort = arch.dualMode ? (safeInk < 0.08 || (safeInk < abortInk && chargeVal >= 0.20)) : (safeInk < abortInk);
-    if (chargeVal >= targetSpin || lowInkAbort) {
+    const quickEarlyCommit = arch.key === 'quick' && chargeVal >= 0.25 && pitchReady && (!wantPaintNow || safeInk < 0.18);
+    if (chargeVal >= targetSpin || lowInkAbort || quickEarlyCommit) {
       if (!pitchReady && !lowInkAbort) {
         // Hold spin while aimPitch recovers from floor-look (bot-turf-paint.test.mjs contract)
         it.fire = true;
@@ -828,6 +831,22 @@ export function applySplatlingCombat(brain, G, actor, dt, move, ctx) {
   const nz = dz / safeDist;
   const onOwnInk = actor.groundTeam === 1;
   const inThreatRange = dist < range * 1.12;
+  const isQuick = arch.key === 'quick';
+  if (isQuick && brain) {
+    if (wr.streaming) {
+      brain._splatlingWasStreaming = true;
+      brain._splatlingBurstWindow = 0.45;
+    } else if (brain._splatlingWasStreaming) {
+      brain._splatlingWasStreaming = false;
+      brain._splatlingBurstWindow = 0.45;
+    } else if ((brain._splatlingBurstWindow || 0) > 0) {
+      brain._splatlingBurstWindow = Math.max(0, brain._splatlingBurstWindow - safeDt);
+    }
+  }
+  if (isQuick && (wr.charging || wr.streaming)) {
+    if (brain) brain.dodgeCd = Math.max(brain.dodgeCd || 0, 0.25);
+    it.jump = false;
+  }
 
   if (brain && (brain._splatlingRechargeCd || 0) > 0) {
     brain._splatlingRechargeCd = Math.max(0, brain._splatlingRechargeCd - safeDt);
@@ -926,8 +945,9 @@ export function applySplatlingCombat(brain, G, actor, dt, move, ctx) {
       } else if (dist < range * 1.05) {
         // Lateral strafe duel (especially strong on Mini, Heavy Edit, and Ballpoint short mode)
         const strafeBoost = (arch.dualMode && elapsed < DOWNPOUR_SHORT_MODE_SEC) ? 0.58 : arch.streamStrafeRatio;
-        const mvx = move.x * 0.45 - nz * side * strafeBoost;
-        const mvz = move.z * 0.45 + nx * side * strafeBoost;
+        const fwdWeight = (isQuick && dist >= range * 0.72) ? 0.75 : 0.45;
+        const mvx = move.x * fwdWeight - nz * side * strafeBoost;
+        const mvz = move.z * fwdWeight + nx * side * strafeBoost;
         const ml = Math.hypot(mvx, mvz);
         if (ml > 1e-4) move.set(mvx / ml, 0, mvz / ml);
       }
@@ -959,6 +979,28 @@ export function applySplatlingCombat(brain, G, actor, dt, move, ctx) {
         wantSpin = clamp(arch.combatFullSpin + wave * 0.025, 0.84, 0.98);
       }
       maxHold = arch.maxHoldFar;
+    }
+
+    if (
+      isQuick &&
+      !wr.charging &&
+      actor.weapon?.sub === 'burst' &&
+      (brain?._splatlingBurstWindow || 0) > 0 &&
+      specialAllowsSub(actor) &&
+      aimed &&
+      dist >= 4.5 &&
+      dist <= 14.5 &&
+      inkFrac >= 0.55 &&
+      (brain?.bombCd || 0) <= 0
+    ) {
+      it.sub = true;
+      it.fire = false;
+      it.squid = false;
+      if (brain) {
+        brain.bombCd = 3.5;
+        brain._splatlingBurstWindow = 0;
+      }
+      return null;
     }
 
     if (!wr.charging) {
@@ -1007,8 +1049,24 @@ export function applySplatlingCombat(brain, G, actor, dt, move, ctx) {
         const mvz = -nz * 0.80 + nx * side * 0.45;
         const ml = Math.hypot(mvx, mvz);
         if (ml > 1e-4) move.set(mvx / ml, 0, mvz / ml);
+      } else if (isQuick && move && typeof move.set === 'function') {
+        const side = (brain?.strafeS || 0.6) * (Math.sin((brain?.t || 0) * 2.4 + (actor.id || 0) * 1.1) >= 0 ? 1 : -1);
+        const curLen = Math.hypot(move.x || 0, move.z || 0);
+        const baseX = curLen > 1e-4 ? (move.x / curLen) : 0;
+        const baseZ = curLen > 1e-4 ? (move.z / curLen) : 0;
+        const mvx = baseX * 0.35 - nz * side * 0.72;
+        const mvz = baseZ * 0.35 + nx * side * 0.72;
+        const ml = Math.hypot(mvx, mvz);
+        if (ml > 1e-4) move.set(mvx / ml, 0, mvz / ml);
       }
       if (move && typeof move.multiplyScalar === 'function') {
+        if (isQuick) {
+          // Undo upstream bots.js (0.45x) double-slowdown before applying chargeMoveScale (0.92)
+          const curLen = Math.hypot(move.x || 0, move.z || 0);
+          if (curLen > 1e-4 && typeof move.set === 'function') {
+            move.set(move.x / curLen, 0, move.z / curLen);
+          }
+        }
         move.multiplyScalar(arch.chargeMoveScale);
       }
     }

@@ -98,11 +98,11 @@ export const BRELLA_ARCHETYPES = Object.freeze({
     canPurge: true,
     // Turf painting: wide 2.4m-radius canopy purge (~47p) + squid steps between slow 51F shots
     paintUsePurge: true,
-    paintPurgeMinInk: 0.56,
+    paintPurgeMinInk: 0.74,
     paintPurgeMaxOwn: 0.62,
-    paintPurgeCdS: 2.6,
+    paintPurgeCdS: 6.5,
     paintSwimBetweenShots: true,
-    paintInkFloor: 0.14,
+    paintInkFloor: 0.11,
     paintStrafeBias: 0.0,
     // Combat: mid-range tent purge -> advance behind canopy -> close-range 119dmg 1-shot tap-fire
     combatUseGuard: false,       // 46F (0.767s) open is too slow for reactive micro-guard; commit to purge
@@ -111,18 +111,18 @@ export const BRELLA_ARCHETYPES = Object.freeze({
     combatGuardMinHp: 200,
     combatGuardCdS: 99,
     combatUsePurge: true,
-    combatPurgeMinDistFrac: 0.58,
+    combatPurgeMinDistFrac: 0.70,
     combatPurgeMaxDistFrac: 1.25,
-    combatPurgeMinInk: 0.45,
+    combatPurgeMinInk: 0.50,
     combatPurgeCdS: 2.4,
     purgeMaxHoldS: 2.05,         // (12 + 46 + 57) / 60 = 1.917s + 0.13s safety margin
     engageRangeFrac: 1.08,
     prefMinDistFrac: 0.34,
-    prefMaxDistFrac: 0.64,
+    prefMaxDistFrac: 0.54,
     combatSwimApproachFrac: 0.68,
     combatSwimBetweenShots: true,
     combatStrafeWeight: 0.55,
-    nakedRetreatHp: 72,
+    nakedRetreatHp: 50,
   }),
   compact: Object.freeze({
     key: 'compact',
@@ -268,6 +268,13 @@ function resetBrellaState(st, life) {
   st.strafeSign = 1;
   st.strafeFlipT = 0.45;
   st.followPurgeT = 0;
+  st.combatFollowT = 0;
+  st.purgeOriginX = 0;
+  st.purgeOriginZ = 0;
+  st.purgeDirX = 0;
+  st.purgeDirZ = 0;
+  st.purgeElapsed = 0;
+  st.paintRefillLatch = false;
 }
 
 function clearBrellaHold(st) {
@@ -277,6 +284,13 @@ function clearBrellaHold(st) {
   st.releaseTicks = 0;
   st.prevFire = false;
   st.followPurgeT = 0;
+  st.combatFollowT = 0;
+  st.purgeOriginX = 0;
+  st.purgeOriginZ = 0;
+  st.purgeDirX = 0;
+  st.purgeDirZ = 0;
+  st.purgeElapsed = 0;
+  st.paintRefillLatch = false;
 }
 
 function getBrellaState(brain, actor) {
@@ -296,6 +310,13 @@ function getBrellaState(brain, actor) {
       strafeSign: 1,
       strafeFlipT: 0.45,
       followPurgeT: 0,
+      combatFollowT: 0,
+      purgeOriginX: 0,
+      purgeOriginZ: 0,
+      purgeDirX: 0,
+      purgeDirZ: 0,
+      purgeElapsed: 0,
+      paintRefillLatch: false,
     };
   } else if (actor && actor.netLife !== undefined && st.life !== actor.netLife) {
     if (st.life !== undefined) {
@@ -367,7 +388,7 @@ const _purgeFrom = { x: 0, y: 0, z: 0 };
 const _purgeTo = { x: 0, y: 0, z: 0 };
 const _fallbackBrellaTurfAim = { wantYaw: NaN, wantPitch: -0.02 };
 
-function getBrellaTurfAimOut(brain, ctx, pitchReady, wantPaintNow, it) {
+function getBrellaTurfAimOut(brain, ctx, pitchReady, wantPaintNow, it, arch, baseYaw, actor) {
   if (!pitchReady || !wantPaintNow || it.squid || ctx?.preserveAim) return null;
   const baseProfilePitch = finite(ctx?.profile?.pitch, -0.12);
   if (Number.isFinite(ctx?.currentWantPitch) && ctx.currentWantPitch < baseProfilePitch - 0.08) {
@@ -380,7 +401,13 @@ function getBrellaTurfAimOut(brain, ctx, pitchReady, wantPaintNow, it) {
   } else if (!out) {
     out = _fallbackBrellaTurfAim;
   }
-  out.wantYaw = NaN;
+  if (arch?.key === 'wide' && Number.isFinite(baseYaw)) {
+    const t = finite(brain?.t, 0);
+    const id = finite(actor?.id, 0);
+    out.wantYaw = baseYaw + Math.sin(t * 2.5 + id * 1.7) * 0.78;
+  } else {
+    out.wantYaw = NaN;
+  }
   out.wantPitch = -0.02;
   return out;
 }
@@ -425,7 +452,8 @@ function applyBrellaTurfStrafe(brain, G, actor, dt, move, wantMove, baseYaw, arc
   if (!wantMove || actor.intent?.squid || !move || !Number.isFinite(move.x) || !Number.isFinite(move.z) || !Number.isFinite(baseYaw)) {
     return;
   }
-  const baseStrafe = finite(ctx?.profile?.strafe, arch.continuousAutoFire ? 0.36 : 0.30);
+  const rawBaseStrafe = finite(ctx?.profile?.strafe, arch.continuousAutoFire ? 0.36 : 0.30);
+  const baseStrafe = arch.key === 'wide' ? Math.max(rawBaseStrafe, 0.44) : rawBaseStrafe;
   if (baseStrafe <= 0) return;
   const pathScale = typeof _turfPaintMod.resolvePathStrafeScale === 'function'
     ? _turfPaintMod.resolvePathStrafeScale(brain, G, actor, actor.weapon, 'brella', ctx)
@@ -548,7 +576,7 @@ export function applyBrellaTurfPaint(brain, G, actor, dt, move, wantMove, baseYa
     }
 
     st.prevFire = !!it.fire;
-    return getBrellaTurfAimOut(brain, ctx, pitchReady, wantPaintNow, it);
+    return getBrellaTurfAimOut(brain, ctx, pitchReady, wantPaintNow, it, arch, baseYaw, actor);
   }
 
   // 2. Non-continuous Brellas (normal / wide / focus):
@@ -578,7 +606,7 @@ export function applyBrellaTurfPaint(brain, G, actor, dt, move, wantMove, baseYa
     ) {
       st.purgeCd = arch.paintPurgeCdS;
       if (launchedNow && arch.key === 'wide' && !isRanked) {
-        st.followPurgeT = 1.2;
+        st.followPurgeT = 0.45;
       }
       enterRelease(st, it);
       st.prevFire = false;
@@ -587,7 +615,7 @@ export function applyBrellaTurfPaint(brain, G, actor, dt, move, wantMove, baseYa
     it.fire = true;
     it.squid = false;
     st.prevFire = true;
-    return getBrellaTurfAimOut(brain, ctx, pitchReady, wantPaintNow, it);
+    return getBrellaTurfAimOut(brain, ctx, pitchReady, wantPaintNow, it, arch, baseYaw, actor);
   }
 
   // BREL-R2-5: Tenta Brella (wide) brief swim-behind canopy follow on safe own ink
@@ -611,12 +639,42 @@ export function applyBrellaTurfPaint(brain, G, actor, dt, move, wantMove, baseYa
     st.followPurgeT = 0;
   }
 
+  // Wide Brella: preemptive squid refill (0.23 -> 0.50) before 11%-shot drops below 0.12 common refill
+  if (arch.key === 'wide') {
+    if (st.paintRefillLatch) {
+      if (safeInk >= 0.50 || !onOwnInk || coolerPending || timeLeft <= 4.0) {
+        st.paintRefillLatch = false;
+      } else {
+        it.fire = false;
+        it.squid = true;
+        actor._s3BotFormIntentBypass = true;
+        st.prevFire = false;
+        return null;
+      }
+    } else if (safeInk < 0.23 && onOwnInk && !coolerPending && timeLeft > 5.0) {
+      st.paintRefillLatch = true;
+      it.fire = false;
+      it.squid = true;
+      actor._s3BotFormIntentBypass = true;
+      st.prevFire = false;
+      return null;
+    }
+  }
+
   // Decide whether to initiate a turf lane purge (wide / focus only; never normal)
   const effOwn = cache?.multiActive ? finite(cache.effOwn, 0) : 0;
   const purgeClearDist = arch.key === 'wide' ? 7.5 : 6.5;
+  const hasPathRemFn = typeof brain._pathRemaining === 'function';
+  const wideCorridorOk = arch.key !== 'wide' || (
+    onOwnInk &&
+    safeInk >= 0.78 &&
+    effOwn < 0.35 &&
+    (!hasPathRemFn || finite(brain._pathRemaining(), 0) >= 14.0)
+  );
   const shouldStartPurge =
     arch.paintUsePurge &&
     arch.canPurge &&
+    wideCorridorOk &&
     wantPaintNow &&
     pitchReady &&
     !pending &&
@@ -636,7 +694,7 @@ export function applyBrellaTurfPaint(brain, G, actor, dt, move, wantMove, baseYa
     it.fire = true;
     it.squid = false;
     st.prevFire = true;
-    return getBrellaTurfAimOut(brain, ctx, pitchReady, wantPaintNow, it);
+    return getBrellaTurfAimOut(brain, ctx, pitchReady, wantPaintNow, it, arch, baseYaw, actor);
   }
 
   // Default & Splat Brella (normal): strict tap-fire shotgun cadence (never locks canopy open)
@@ -647,8 +705,8 @@ export function applyBrellaTurfPaint(brain, G, actor, dt, move, wantMove, baseYa
     it.fire = false;
   } else {
     it.fire = false;
-    // Tenta Brella (wide): swim on own ink between slow 51F (0.85s) shots to reposition cleanly
-    if (arch.paintSwimBetweenShots && !coolerPending && onOwnInk && wantMove && !pending && cooldown > 0.18) {
+    // Tenta Brella (wide): stay upright & strafing during 51F cadence instead of hitting 70F InkRecoverStop
+    if (arch.key !== 'wide' && arch.paintSwimBetweenShots && !coolerPending && onOwnInk && wantMove && !pending && cooldown > 0.18) {
       it.squid = true;
     }
   }
@@ -659,7 +717,7 @@ export function applyBrellaTurfPaint(brain, G, actor, dt, move, wantMove, baseYa
   }
 
   st.prevFire = !!it.fire;
-  return getBrellaTurfAimOut(brain, ctx, pitchReady, wantPaintNow, it);
+  return getBrellaTurfAimOut(brain, ctx, pitchReady, wantPaintNow, it, arch, baseYaw, actor);
 }
 
 /**
@@ -894,12 +952,23 @@ export function applyBrellaCombat(brain, G, actor, dt, move, ctx) {
       safeInk < minInkDuringPurge ||
       safeDist < safeRange * 0.32
     ) {
+      if (arch.key === 'wide' && (canopyJustSpent || canopyLaunched)) {
+        st.combatFollowT = 2.4;
+        st.purgeOriginX = finite(actor.pos?.x, 0);
+        st.purgeOriginZ = finite(actor.pos?.z, 0);
+        st.purgeDirX = nx;
+        st.purgeDirZ = nz;
+        st.purgeElapsed = 0;
+      }
       st.purgeCd = arch.combatPurgeCdS;
       enterRelease(st, it);
       st.prevFire = false;
       return null;
     }
 
+    if (arch.key === 'wide' && (brain.dodgeCd || 0) < 0.25) {
+      brain.dodgeCd = 0.25;
+    }
     it.fire = true;
     it.squid = false;
     // Gentle lateral drift while deploying canopy before launch
@@ -936,6 +1005,9 @@ export function applyBrellaCombat(brain, G, actor, dt, move, ctx) {
     st.mode = MODE_PURGE;
     st.holdT = 0;
     st.maxHoldT = arch.purgeMaxHoldS;
+    if (arch.key === 'wide' && (brain.dodgeCd || 0) < 0.25) {
+      brain.dodgeCd = 0.25;
+    }
     it.fire = true;
     it.squid = false;
     st.prevFire = true;
@@ -967,7 +1039,12 @@ export function applyBrellaCombat(brain, G, actor, dt, move, ctx) {
   }
 
   // 3c. Core shotgun tap-fire (strict rising-edge fire so canopy never locks out shots)
-  if (reactReady && aimed && safeInk >= minShotInk - EPS && safeInk > 0.02 && safeDist < engageReach) {
+  const wideCloseRange = arch.key === 'wide' && safeDist < safeRange * 0.56;
+  const wideCloseAimed = wideCloseRange && finite(ctx.off, Infinity) < 0.16;
+  if (wideCloseRange && (brain.dodgeCd || 0) < 0.25) {
+    brain.dodgeCd = 0.25;
+  }
+  if (reactReady && (aimed || wideCloseAimed) && safeInk >= minShotInk - EPS && safeInk > 0.02 && safeDist < engageReach) {
     it.fire = cooldown <= EPS && !pending && !prevFire;
     if (it.fire) it.squid = false;
   } else if (it.fire && prevFire) {
@@ -977,7 +1054,73 @@ export function applyBrellaCombat(brain, G, actor, dt, move, ctx) {
   }
 
   // 4. Spacing & between-shot squid mobility
-  if (arch.key === 'focus' && safeDist < prefMin && !it.fire) {
+  if (arch.key === 'wide') {
+    if (st.combatFollowT > 0) {
+      st.combatFollowT = Math.max(0, st.combatFollowT - safeDt);
+      st.purgeElapsed += safeDt;
+      if (safeDist > 5.0) {
+        if (actor.pos && Number.isFinite(actor.pos.x) && Number.isFinite(actor.pos.z) && (st.purgeDirX !== 0 || st.purgeDirZ !== 0)) {
+          const cX = st.purgeOriginX + st.purgeDirX * (4.6 * st.purgeElapsed);
+          const cZ = st.purgeOriginZ + st.purgeDirZ * (4.6 * st.purgeElapsed);
+          const tX = cX - st.purgeDirX * 1.8;
+          const tZ = cZ - st.purgeDirZ * 1.8;
+          const fx = tX - actor.pos.x;
+          const fz = tZ - actor.pos.z;
+          const fl = Math.hypot(fx, fz);
+          if (fl > 0.15) setMoveXZ(move, fx / fl, fz / fl);
+          else setMoveXZ(move, nx * 0.65 - nz * strafeDir * 0.55, nz * 0.65 + nx * strafeDir * 0.55);
+        } else {
+          const mvx = nx * 0.85 - nz * strafeDir * 0.45;
+          const mvz = nz * 0.85 + nx * strafeDir * 0.45;
+          const ml = Math.hypot(mvx, mvz);
+          if (ml > 0.01) setMoveXZ(move, mvx / ml, mvz / ml);
+        }
+      } else {
+        const mvx = -nz * strafeDir * 0.90 + nx * 0.15;
+        const mvz = nx * strafeDir * 0.90 + nz * 0.15;
+        const ml = Math.hypot(mvx, mvz);
+        if (ml > 0.01) setMoveXZ(move, mvx / ml, mvz / ml);
+      }
+      // Respect 70F (1.17s) InkRecoverStop while sheltering behind launched canopy at range
+      if (safeDist > 8.2 && safeInk < 0.45 && onOwnInk) {
+        it.fire = false;
+        it.squid = true;
+        actor._s3BotFormIntentBypass = true;
+      }
+    } else if (naked > EPS && !canopyLaunched && hp < arch.nakedRetreatHp && safeDist > 7.5 && !it.fire) {
+      // Naked retreat only when out of 1-shot range and not following a purged canopy
+      const mvx = -nx * 0.80 - nz * strafeDir * 0.60;
+      const mvz = -nz * 0.80 + nx * strafeDir * 0.60;
+      const ml = Math.hypot(mvx, mvz);
+      if (ml > 0.01) setMoveXZ(move, mvx / ml, mvz / ml);
+      if (onOwnInk) {
+        it.squid = true;
+        actor._s3BotFormIntentBypass = true;
+      }
+    } else if (safeDist < prefMin) {
+      const mvx = -nx * 0.45 - nz * strafeDir * 0.85;
+      const mvz = -nz * 0.45 + nx * strafeDir * 0.85;
+      const ml = Math.hypot(mvx, mvz);
+      if (ml > 0.01) setMoveXZ(move, mvx / ml, mvz / ml);
+    } else if (safeDist <= prefMax) {
+      // Hold 5.1..8.1m 1-shot kill zone (overrides bots.js < 9.0m backpedal)
+      const mvx = nx * 0.15 - nz * strafeDir * 0.90;
+      const mvz = nz * 0.15 + nx * strafeDir * 0.90;
+      const ml = Math.hypot(mvx, mvz);
+      if (ml > 0.01) setMoveXZ(move, mvx / ml, mvz / ml);
+    } else {
+      const mvx = nx * 0.78 - nz * strafeDir * 0.55;
+      const mvz = nz * 0.78 + nx * strafeDir * 0.55;
+      const ml = Math.hypot(mvx, mvz);
+      if (ml > 0.01) setMoveXZ(move, mvx / ml, mvz / ml);
+    }
+    if (!it.fire && !pending && cooldown > 0.28 && onOwnInk) {
+      it.squid = true;
+      actor._s3BotFormIntentBypass = true;
+    } else if (safeDist > safeRange * arch.combatSwimApproachFrac && !it.fire && !pending && onOwnInk) {
+      it.squid = true;
+    }
+  } else if (arch.key === 'focus' && safeDist < prefMin && !it.fire) {
     // Recycled Brella 24: maintain tighter mid-range spacing (3 deg spread, 90 dmg)
     const mvx = -nx * 0.65 - nz * strafeDir * arch.combatStrafeWeight;
     const mvz = -nz * 0.65 + nx * strafeDir * arch.combatStrafeWeight;
