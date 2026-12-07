@@ -215,17 +215,8 @@ const S3_DRAW_TANK = `  _drawTank(dt, sub, low, nosub) {
       B = this._tankBox = { cv, w: cv.clientWidth, h: cv.clientHeight, sub: 0, low: false, nosub: false, valid: false, ro: null };
       if (typeof ResizeObserver === 'function') {
         B.ro = new ResizeObserver(() => {
-          const w = cv.clientWidth, h = cv.clientHeight;
-          B.w = w; B.h = h;
-          if (this._L) {
-            const slot = this.tank?.classList?.contains('is-swim') ? 'tubeGeoSwim' : 'tubeGeoKid';
-            const cur = this._L[slot];
-            const sameBox = w > 0 && h > 0 && cur && cur.cvW === w && cur.cvH === h;
-            if (!sameBox) {
-              this._L[slot] = null;
-              if (this._L.tubeGeo === cur) this._L.tubeGeo = null;
-            }
-          }
+          B.w = cv.clientWidth; B.h = cv.clientHeight;
+          if (this._L) this._L.tubeGeo = null;
           if (B.valid && B.w && B.h && this.tankCanvas === cv) this._s3PaintTank(B.sub, B.low, B.nosub);
         });
         B.ro.observe(cv);
@@ -242,7 +233,7 @@ const S3_DRAW_TANK = `  _drawTank(dt, sub, low, nosub) {
 // leaves shortly after the tank is full; kid form keeps the existing show-when-not-full rule.
 const SWIM_TANK = `    const me = this._local();
     const swimTank = !!(me && me.alive !== false && me.form === 'squid' && !me.superJumpState);
-    if (swimTank !== L.swimTank) { L.swimTank = swimTank; if (!this._tankBox?.ro) { L.tubeGeo = L.tubeGeoKid = L.tubeGeoSwim = null; } this.tank.classList.toggle('is-swim', swimTank); if (!swimTank) { this.tank.style.transform = ''; L.tx = L.ty = NaN; } }
+    if (swimTank !== L.swimTank) { L.swimTank = swimTank; if (!this._tankBox?.ro) L.tubeGeo = null; this.tank.classList.toggle('is-swim', swimTank); if (!swimTank) { this.tank.style.transform = ''; L.tx = L.ty = NaN; } }
     const tankFullHidden = ink >= 0.995 && !low && !L.aim && (L.fullT || 0) > 0.6;
     if (swimTank && !tankFullHidden && G.camera && me.pos) {
       const p = this._project(G.camera, me.pos.x, me.pos.y + 0.3, me.pos.z);
@@ -276,18 +267,12 @@ const TANK_TUBE = `  _s3TankTube(ink, dt) {
     const vw = innerWidth, vh = innerHeight;
     const touchUi = !!(typeof document !== 'undefined' && document.documentElement?.classList?.contains('iw-touch-ui'));
     const isSwimCls = !!this.tank?.classList?.contains('is-swim');
-    const slot = isSwimCls ? 'tubeGeoSwim' : 'tubeGeoKid';
-    if (L.tubeGeo === null && L._tubeSlot === slot) L[slot] = null;
-    L._tubeSlot = slot;
-    L.tubeGeo = L[slot] || null;
-    // geometry is cached per mode (kid/swim) & viewport size, never re-read on kid <-> swim roundtrips
+    if (L.tubeTouch !== touchUi || L.tubeSwimCls !== isSwimCls) { L.tubeTouch = touchUi; L.tubeSwimCls = isSwimCls; L.tubeGeo = null; }
+    // geometry is read once per squid entry / viewport size, never every frame (no layout thrash)
     let g = L.tubeGeo;
-    if (!L.tubeGeo || L.tubeGeo.vw !== vw || L.tubeGeo.vh !== vh || L.tubeGeo.touchUi !== touchUi) {
-      const ow = this.tank.offsetWidth, oh = this.tank.offsetHeight;
-      const cv = this.tankCanvas;
-      const cvW = (cv && cv.clientWidth) || ow, cvH = (cv && cv.clientHeight) || oh;
-      g = { vw, vh, touchUi, cvW, cvH, l: this.tank.offsetLeft, t: this.tank.offsetTop, h: oh, w: ow };
-      L[slot] = L.tubeGeo = (g.w > 0 && g.h > 0) ? g : null;
+    if (!L.tubeGeo || L.tubeGeo.vw !== vw || L.tubeGeo.vh !== vh) {
+      g = { vw, vh, l: this.tank.offsetLeft, t: this.tank.offsetTop, h: this.tank.offsetHeight, w: this.tank.offsetWidth };
+      if (g.w > 0 && g.h > 0) L.tubeGeo = g; else L.tubeGeo = null;
     }
     let basis = g.basis;
     if (!basis || basis.w !== g.w || basis.h !== g.h || basis.l !== g.l || basis.t !== g.t) {

@@ -19,7 +19,7 @@ function sliceMethod(src, startNeedle, endNeedle) {
   return src.slice(start, end);
 }
 
-test('HU-1 & HU-3: HUD swim tank separates kid/swim tubeGeo cache without forced reflow on roundtrips, skips full-idle SVG/transform with 0-frame wake, and preserves U9 anchor', () => {
+test('HU-1 & HU-3: HUD swim tank caches geometry between notifications, refreshes changed layout, skips full-idle SVG/transform with 0-frame wake, and preserves U9 anchor', () => {
   // Verify U9 (audit-fixes-20261122-adapter.mjs:831) anchor compiled cleanly.
   assert.ok(
     composedHud.includes('writeQueueTransform(this.tank, `translate3d(${x.toFixed(1)}px,${y.toFixed(1)}px,0)`);'),
@@ -137,44 +137,43 @@ test('HU-1 & HU-3: HUD swim tank separates kid/swim tubeGeo cache without forced
   localActor.form = 'squid';
   hud._updTank({ ink: 0.5, subCost: 0.7 }, 1 / 60);
   assert.equal(offsetReads, 4, 'first swim entry measures tube geometry once');
+  const firstGeometry = hud._L.tubeGeo;
+  assert.ok(firstGeometry);
+  for (let i = 0; i < 10; i++) hud._updTank({ ink: 0.5, subCost: 0.7 }, 1 / 60);
+  assert.equal(offsetReads, 4, 'unchanged frames reuse measured geometry');
+  assert.equal(hud._L.tubeGeo, firstGeometry);
+
+  // Canvas dimensions alone cannot prove tank offsetLeft/offsetTop unchanged.
+  tankSize.l += 7;
+  tankSize.t -= 3;
   fireResizeObserver();
-  // Redundant same-size ResizeObserver notifications (w === prevW && h === prevH) must keep tubeGeoSwim intact.
-  const swimCachedBefore = hud._L.tubeGeoSwim;
-  assert.ok(swimCachedBefore, 'swim tubeGeo cache populated');
-  fireResizeObserver();
-  fireResizeObserver();
-  assert.equal(hud._L.tubeGeoSwim, swimCachedBefore, 'same-size ResizeObserver re-fire must not clear tubeGeoSwim');
+  assert.equal(hud._L.tubeGeo, null, 'even a same-size notification invalidates stale position');
   hud._updTank({ ink: 0.5, subCost: 0.7 }, 1 / 60);
-  assert.equal(offsetReads, 4, 'same-size ResizeObserver re-fire must cause 0 extra offset reads');
+  assert.equal(offsetReads, 8, 'layout is measured once after notification');
+  assert.equal(hud._L.tubeGeo.l, tankSize.l);
+  assert.equal(hud._L.tubeGeo.t, tankSize.t);
 
-  // 10 full kid <-> swim roundtrips with ResizeObserver firing each layout: zero extra offset reads!
-  for (let i = 0; i < 10; i++) {
-    localActor.form = 'kid';
-    hud._updTank({ ink: 0.5, subCost: 0.7 }, 1 / 60);
-    fireResizeObserver();
+  // Kid/swim transition can change geometry even if it returns to the same dimensions.
+  localActor.form = 'kid';
+  hud._updTank({ ink: 0.5, subCost: 0.7 }, 1 / 60);
+  fireResizeObserver();
+  localActor.form = 'squid';
+  hud._updTank({ ink: 0.5, subCost: 0.7 }, 1 / 60);
+  assert.equal(offsetReads, 12, 're-entry after layout notification remeasures once');
+  assert.equal(hud._L.tubeGeo.l, tankSize.l);
 
-    localActor.form = 'squid';
-    projX += 0.01;
-    hud._updTank({ ink: 0.5, subCost: 0.7 }, 1 / 60);
-    fireResizeObserver();
-  }
-  assert.equal(offsetReads, 4, 'kid <-> swim roundtrips must not trigger forced synchronous layout reads');
-
-  // Actual swim dimension change (e.g. zoom / layout change) invalidates swim slot and re-measures once.
   tankSize.w = 28; tankSize.h = 84;
   fireResizeObserver();
   hud._updTank({ ink: 0.5, subCost: 0.7 }, 1 / 60);
-  assert.equal(offsetReads, 8, 'real swim dimension change triggers one re-measure');
-
-  // Viewport resize invalidates cache and re-measures once.
+  assert.equal(offsetReads, 16);
+  assert.equal(hud._L.tubeGeo.w, 28);
+  assert.equal(hud._L.tubeGeo.h, 84);
   viewportW = 1440;
   hud._updTank({ ink: 0.5, subCost: 0.7 }, 1 / 60);
-  assert.equal(offsetReads, 12);
-
-  // touchUi toggle invalidates cache and re-measures once.
+  assert.equal(offsetReads, 20, 'viewport resize remeasures once');
   touchUi = true;
   hud._updTank({ ink: 0.5, subCost: 0.7 }, 1 / 60);
-  assert.equal(offsetReads, 16);
+  assert.equal(offsetReads, 24, 'touch UI change remeasures once');
 
   // HU-3: Full ink idle > 0.6s skips SVG path writes and transform writes.
   hud._L.fullT = 0.65;
