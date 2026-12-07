@@ -26,18 +26,20 @@ test('reviewed-hotpaths-20261107-adapter is build-only, identity-tracked, and co
   assert.equal(BUILD_ONLY_PATCH_MODULES.has('patches/local-quality/reviewed-hotpaths-20261107-adapter.mjs'), true);
   const identity = qualityIdentity();
   assert.equal(typeof identity['reviewed-hotpaths-20261107-adapter.mjs'], 'string');
+  assert.equal(typeof identity['match-load-shader-warm.mjs'], 'string');
   for (const rel of [
     'src/core/renderer.js',
     'src/game/physics.js',
     'src/game/motion/gait-targets.js',
     'src/game/motion/source-controller.js',
     'src/game/character.js',
+    'src/main.js',
   ]) {
     const composed = adaptBuildSource(rel, read(rel));
     assert.throws(() => adaptReviewedHotpaths20261107(rel, composed, replaceOnce), /conflict/);
     assert.throws(() => adaptReviewedHotpaths20261107(rel, '', replaceOnce), /conflict/);
   }
-  assert.equal(adaptReviewedHotpaths20261107('src/main.js', 'unchanged', replaceOnce), 'unchanged');
+  assert.equal(adaptReviewedHotpaths20261107('src/config.js', 'unchanged', replaceOnce), 'unchanged');
 });
 
 test('TriangleWorld.hasWalkableInBox and NativePhysics.groundProbe handle negative raw normal.y, grate bit 4, and dynamic blocks', () => {

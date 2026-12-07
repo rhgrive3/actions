@@ -648,6 +648,7 @@ const deferredIntegrationPreloads = new Set([
   'patches/local-quality/resource-budget.mjs',
   'patches/local-quality/gtao-budget.mjs',
   'patches/local-quality/motion-kernel.mjs',
+  'patches/local-quality/match-load-shader-warm.mjs',
 ]);
 // Optional Vite-built account UI (vite build / npm run build:prod). It enters the revisioned tree and the
 // Service Worker's integrity-checked asset list, but not the precache or the module preload hints.

@@ -578,22 +578,35 @@ export function createVacVortex(color,length,near,far,THREE){return api(THREE).c
 // later instances, built from the same shader text and parameters, resolve to
 // the cached programs. Nothing is added to the scene; like Character.warmAll,
 // the one warm shadow pass is redrawn by the next frame's shadow update.
-let programKeepers=null,keeperRT=null;
-const keeperWarmFrame=new WeakMap();
+let keeperRT=null;
+const programKeepers=new WeakMap(),keeperWarmFrame=new WeakMap();
 export function specialProgramKeepers(THREE){
-  if(programKeepers)return programKeepers;
+  const cached=programKeepers.get(THREE);
+  if(cached)return cached;
   const f=api(THREE),g=new THREE.Group();g.name='special-program-keepers';
-  for(const m of [f.createTrizooka(0xffffff),f.createInkVac(0xffffff),f.createVacPack(0xffffff),f.createStormDevice(0xffffff),
+  const zooka=f.createTrizooka(0xffffff);
+  for(const m of [zooka,f.createInkVac(0xffffff),f.createVacPack(0xffffff),f.createStormDevice(0xffffff),
     f.createInkFist(0xffffff),f.createBubblerHardware(0xffffff),f.createVacVortex(0xffffff,1,.5,1),f.createStormCloud(0xffffff),
     f.createTacticooler(0xffffff)])g.add(m);
+  if(zooka.userData.cartridge){
+    const cart=zooka.userData.cartridge.clone();
+    cart.material=zooka.userData.cartridge.material.clone();
+    cart.material.transparent=true;
+    cart.material.opacity=1;
+    cart.name='keeper:zooka-cartridge-transparent';
+    g.add(cart);
+  }
   // deployables (Splattercolor Screen, Wave Breaker, Super Chump, Inkstrike, Booyah Bomb, Crab Tank ball)
   for(const kind of WORLD_MESH_KINDS){const {geometry,material}=worldMeshParts(THREE,kind,0xffffff);const m=new THREE.Mesh(geometry,material);m.name='keeper:'+kind;g.add(m);}
   // the animated Splattercolor marble sheet (special-models.mjs) is built per deployment
   {const sheet=buildScreenSheet(THREE,0xffffff,2,2);sheet.name='keeper:screen-sheet';g.add(sheet);}
   // the per-flight Super Jump arrival gauge (issue-460-gauge.mjs) has the same lifetime problem
   g.add(arrivalGaugeProgramKeeper(THREE));
+  g.add(crabSplashProgramKeeper(THREE));
+  g.add(wetSlashProgramKeeper(THREE));
   g.traverse(o=>{o.visible=true;});
-  return programKeepers=g;
+  programKeepers.set(THREE,g);
+  return g;
 }
 function compileKeeper(THREE,G,renderer,camera,target,keeper){
   const rt0=renderer.getRenderTarget();
@@ -646,6 +659,8 @@ import { TRIZOOKA_CARTRIDGE } from './kit-trizooka.mjs';
 import { FIST_TRAVEL, tripleSlamFistCenters } from './triple-slam-fists.mjs';
 import { arrivalGaugeProgramKeeper } from '../issue-460-gauge.mjs';
 import { detachedCanopyProgramKeeper } from './brella-canopy-visual.mjs';
+import { crabSplashProgramKeeper } from './crab-tank-splash-visual.mjs';
+import { wetSlashProgramKeeper } from './s3-projectile-shapes.mjs';
 const PRESENTATION_INSTALL=Symbol.for('inkwave.s3.special-presentation.v1');
 const presentationStates=new WeakMap(),presentationBlocked=new WeakMap(),clamp=(x)=>Math.max(0,Math.min(1,x));
 export const SPECIAL_ART_STATUS='procedural S3 reference interpretation; retail meshes, shaders and skeletal curves unavailable';
@@ -728,7 +743,7 @@ export function installSpecialPresentation({Character,Actor,Projectiles,THREE,G,
   function model(ch,m,kind){let g=m.models.get(kind);if(!g){g=kind==='trizooka'?createTrizooka(ch.color,THREE):kind==='inkVac'?createInkVac(ch.color,THREE):createStormDevice(ch.color,THREE);
       m.models.set(kind,g);ch.kid.add(g);
       if(kind==='trizooka'&&G.scene){m.ejects=new THREE.Group();m.ejects.name='trizooka-ejected-cartridges';G.scene.add(m.ejects);
-        for(let i=0;i<3;i++){const shell=g.userData.cartridge.clone();shell.material=shell.material.clone();shell.visible=false;
+        for(let i=0;i<3;i++){const shell=g.userData.cartridge.clone();shell.material=shell.material.clone();shell.material.transparent=true;shell.visible=false;
           shell.userData={birth:-Infinity,origin:new THREE.Vector3(),orientation:new THREE.Quaternion()};m.ejects.add(shell);}}
     }return g;}
   function hideMain(ch,m){

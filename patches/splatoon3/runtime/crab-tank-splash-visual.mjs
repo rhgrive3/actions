@@ -9,12 +9,13 @@ const CAPACITY = 512; // Shared splash queue's maximum; one bounded GPU batch.
 const CANNON_DRAW_RADIUS = .1, SHOOTER_DRAW_RADIUS_FALLBACK = .055;
 const FALLBACK_COLOR = 0xffcc33;
 const pools = new WeakMap();
+const keepers = new WeakMap();
 
 function validSystem(system) {
   return system !== null && (typeof system === 'object' || typeof system === 'function');
 }
 
-function createPool(THREE) {
+function createPool(THREE, capacity = CAPACITY) {
   const geometry = new THREE.SphereGeometry(1, 8, 6);
   // Opaque physical ink: no transmission, transparent second pass or shadows.
   // Instance colors multiply white and do not modify any gameplay/team Color.
@@ -22,7 +23,7 @@ function createPool(THREE) {
     color: 0xffffff, roughness: .22, metalness: 0,
     clearcoat: .65, clearcoatRoughness: .14,
   });
-  const mesh = new THREE.InstancedMesh(geometry, material, CAPACITY);
+  const mesh = new THREE.InstancedMesh(geometry, material, capacity);
   mesh.name = 's3-crab-detached-splashes';
   mesh.count = 0; mesh.visible = false;
   mesh.castShadow = false; mesh.receiveShadow = false;
@@ -30,15 +31,28 @@ function createPool(THREE) {
   mesh.boundingSphere = new THREE.Sphere();
   mesh.frustumCulled = true;
   mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-  mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(CAPACITY * 3), 3);
+  mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(capacity * 3), 3);
   mesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
   mesh.userData.crabSplashVisual = {
-    capacity: CAPACITY, cannonDrawRadius: CANNON_DRAW_RADIUS,
+    capacity, cannonDrawRadius: CANNON_DRAW_RADIUS,
     shooterDrawRadiusFallback: SHOOTER_DRAW_RADIUS_FALLBACK,
     shooterDrawRadiusStatus: 'local visual fallback; absent from pinned PvP JSON',
   };
   return { mesh, matrix: new THREE.Matrix4(), color: new THREE.Color(),
     matrixRange: { start: 0, count: 0 }, colorRange: { start: 0, count: 0 } };
+}
+
+/** Off-scene InstancedMesh keeper for pre-warming the Crab splash shader program. */
+export function crabSplashProgramKeeper(THREE) {
+  if (!validSystem(THREE) || !THREE.InstancedMesh) return null;
+  let mesh = keepers.get(THREE);
+  if (mesh) return mesh;
+  mesh = createPool(THREE, 1).mesh;
+  mesh.name = 'keeper:s3-crab-detached-splashes';
+  mesh.count = 0;
+  mesh.visible = true;
+  keepers.set(THREE, mesh);
+  return mesh;
 }
 
 function setDropColor(color, drop, game) {

@@ -373,6 +373,31 @@ export function adaptReviewedHotpaths20261107(rel, code, replaceOnce) {
       ".replace('#include <lights_fragment_maps>', `${THREE.ShaderChunk.lights_fragment_maps.replace('clearcoatRadiance += getIBLRadiance( geometryViewDir, geometryClearcoatNormal, material.clearcoatRoughness );', 'if ( material.clearcoat > 0.0 ) clearcoatRadiance += getIBLRadiance( geometryViewDir, geometryClearcoatNormal, material.clearcoatRoughness );')}${INK_LIGHT_MAPS}`)",
       'levelMaterial skip clearcoat getIBLRadiance on dry pixels');
   }
+  if (rel === 'src/main.js') {
+    code = replaceOnce(code,
+      "import * as THREE from 'three';\n",
+      "import { warmFirstUseMatchPrograms, warmGtaoNormalVariants, warmProgramLinks } from '../patches/local-quality/match-load-shader-warm.mjs';\nimport * as THREE from 'three';\n",
+      'main import match-load shader prewarm helpers');
+    code = replaceOnce(code,
+      `    }).catch((e) => console.warn('[inkwave] boss warm', e)));
+    try {
+      if (jobs.length) { let warmupTimer; try { await Promise.race([Promise.all(jobs), new Promise((r) => { warmupTimer = setTimeout(r, 8000); })]); } finally { clearTimeout(warmupTimer); } }
+    } finally { shadowBatch.flush(); }   // never hang a load`,
+      `    }).catch((e) => console.warn('[inkwave] boss warm', e)));
+    if (!m.attract) jobs.push(Promise.resolve().then(() => warmFirstUseMatchPrograms(this, m, flow, G, THREE)).catch((e) => console.warn('[inkwave] first-use warm', e)));
+    let warmAllDone = !jobs.length;
+    if (jobs.length) Promise.all(jobs).then(() => { warmAllDone = true; }, () => { warmAllDone = true; });
+    try {
+      if (jobs.length) { let warmupTimer; try { await Promise.race([Promise.all(jobs), new Promise((r) => { warmupTimer = setTimeout(r, 8000); })]); } finally { clearTimeout(warmupTimer); } }
+    } finally {
+      shadowBatch.flush();
+      if (warmAllDone && !m.attract && this.match === m && (!flow || flow.current())) {
+        try { warmGtaoNormalVariants(this, m, flow, G); } catch (e) { console.warn('[inkwave] GTAO variant warm', e); }
+        try { warmProgramLinks(G.renderer, { isCurrent: () => this.match === m && (!flow || flow.current()) }); } catch (e) { console.warn('[inkwave] program link warm', e); }
+      }
+    }   // never hang a load`,
+      'main _warmCharacters first-use shader compile, GTAO normal variants, and program link prewarm');
+  }
   // The Wave 345 ink owner already guards the tint arithmetic. Do not guard
   // the whole block here: fwidth(rel) must run before per-fragment branches.
   return code;
