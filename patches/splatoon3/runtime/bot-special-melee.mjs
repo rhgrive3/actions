@@ -162,7 +162,10 @@ function aimStampThrow(ctx, state) {
   const vx = Number.isFinite(enemy.vel?.x) ? enemy.vel.x : 0;
   const vz = Number.isFinite(enemy.vel?.z) ? enemy.vel.z : 0;
   const point = memory.stampThrowPoint ||= { x: 0, y: 0, z: 0 };
-  const now = Number.isFinite(ctx.time) ? ctx.time : (Number.isFinite(world?.time) ? world.time : (Number.isFinite(world?.match?.time) ? world.match.time : NaN));
+  const clock = Number.isFinite(ctx.time) ? 'ctx' : Number.isFinite(world?.time) ? 'world' : 'match';
+  const now = clock === 'ctx' ? ctx.time : clock === 'world' ? world.time : world?.match?.time;
+  const clockOwner = clock === 'match' ? world?.match : world;
+  const age = (t) => clock === 'match' ? t - now : now - t;
   const level = world?.level || null;
   const physics = world?.physics || null;
   const ap = actor.pos, ep = enemy.pos;
@@ -170,7 +173,8 @@ function aimStampThrow(ctx, state) {
   if (
     cache &&
     Number.isFinite(now) &&
-    Math.abs(now - cache.t) < CACHE_TTL &&
+    cache.clock === clock && cache.clockOwner === clockOwner &&
+    age(cache.t) >= 0 && age(cache.t) < CACHE_TTL && age(cache.lastTime) >= 0 &&
     cache.enemy === enemy &&
     cache.level === level &&
     cache.physics === physics &&
@@ -182,6 +186,7 @@ function aimStampThrow(ctx, state) {
     const adx = ap.x - cache.ax, ady = ap.y - cache.ay, adz = ap.z - cache.az;
     const edx = ep.x - cache.ex, edy = ep.y - cache.ey, edz = ep.z - cache.ez;
     if (adx * adx + ady * ady + adz * adz <= CACHE_POS_SQ && edx * edx + edy * edy + edz * edz <= CACHE_POS_SQ) {
+      cache.lastTime = now;
       point.x = cache.x;
       point.y = cache.y;
       point.z = cache.z;
@@ -210,7 +215,7 @@ function aimStampThrow(ctx, state) {
   }
   if (Number.isFinite(now)) {
     if (!cache) cache = memory._stampThrowCache = {};
-    cache.t = now; cache.level = level; cache.physics = physics; cache.enemy = enemy;
+    cache.t = now; cache.lastTime = now; cache.clock = clock; cache.clockOwner = clockOwner; cache.level = level; cache.physics = physics; cache.enemy = enemy;
     cache.ax = ap.x; cache.ay = ap.y; cache.az = ap.z;
     cache.ex = ep.x; cache.ey = ep.y; cache.ez = ep.z;
     cache.vx = vx; cache.vz = vz; cache.hasThrowAt = hasThrowAt; cache.delay = delay;

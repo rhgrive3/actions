@@ -33,14 +33,21 @@ const finitePoint = p => !!(p && Number.isFinite(p.x) && Number.isFinite(p.y) &&
 const stop = c => c.move?.set(0,0,0);
 const aimed = (c,t=.13) => c.isAimed ? c.isAimed(t) : c.aligned === true;
 const mainRange = c => Math.max(1, Number(c.brain?._range?.()) || Number(c.actor.weapon?.range) || 16);
-const cacheClock = c => Number.isFinite(c.time) ? c.time : (Number.isFinite(c.world?.time) ? c.world.time : (Number.isFinite(c.world?.match?.time) ? c.world.match.time : NaN));
-function cacheMatches(cache, now, level, physics, enemy, ap, ep) {
-  if (!cache || !Number.isFinite(now) || !(Math.abs(now - cache.t) < CACHE_TTL)) return false;
+const cacheClockSource = c => Number.isFinite(c.time) ? 'ctx' : Number.isFinite(c.world?.time) ? 'world' : 'match';
+const cacheClock = (c, clock) => clock === 'ctx' ? c.time : clock === 'world' ? c.world.time : c.world?.match?.time;
+const cacheClockOwner = (c, clock) => clock === 'match' ? c.world?.match : c.world;
+function cacheMatches(cache, now, clock, clockOwner, level, physics, enemy, ap, ep) {
+  if (!cache || !Number.isFinite(now) || cache.clock !== clock || cache.clockOwner !== clockOwner) return false;
+  const age = clock === 'match' ? cache.t - now : now - cache.t;
+  const step = clock === 'match' ? cache.lastTime - now : now - cache.lastTime;
+  if (!(age >= 0 && age < CACHE_TTL && step >= 0)) return false;
   if (cache.enemy !== enemy || cache.level !== level || cache.physics !== physics) return false;
   const adx = ap.x - cache.ax, ady = ap.y - cache.ay, adz = ap.z - cache.az;
   if (adx * adx + ady * ady + adz * adz > CACHE_POS_SQ) return false;
   const edx = ep.x - cache.ex, edy = ep.y - cache.ey, edz = ep.z - cache.ez;
-  return edx * edx + edy * edy + edz * edz <= CACHE_POS_SQ;
+  if (edx * edx + edy * edy + edz * edz > CACHE_POS_SQ) return false;
+  cache.lastTime = now;
+  return true;
 }
 function safeFloor(c,p,knownFloor) {
   if(!finitePoint(p))return false;
@@ -193,9 +200,9 @@ function aimBooyah(c, targetPos = c.enemy?.pos) {
   const m=c.memory,ap=c.actor.pos,ep=targetPos;
   const useCache=!!c.enemy&&targetPos===c.enemy.pos;
   const p=(m.rangedAimPoint ||= ap.clone());
-  const now=cacheClock(c),level=c.world?.level||null,physics=c.world?.physics||null;
+  const clock=cacheClockSource(c),now=cacheClock(c,clock),clockOwner=cacheClockOwner(c,clock),level=c.world?.level||null,physics=c.world?.physics||null;
   let cache=m._booyahCache;
-  if(useCache&&cacheMatches(cache,now,level,physics,c.enemy,ap,ep)){
+  if(useCache&&cacheMatches(cache,now,clock,clockOwner,level,physics,c.enemy,ap,ep)){
     if(cache.ok){p.set(cache.x,cache.y,cache.z);aim(c,p,0);return true;}
     return false;
   }
@@ -249,7 +256,7 @@ function aimBooyah(c, targetPos = c.enemy?.pos) {
   p.set(ep.x,ap.y+Math.tan(bestPitch)*d,ep.z);
   if(useCache&&Number.isFinite(now)){
     if(!cache)cache=m._booyahCache={};
-    cache.t=now;cache.level=level;cache.physics=physics;cache.enemy=c.enemy;
+    cache.t=now;cache.lastTime=now;cache.clock=clock;cache.clockOwner=clockOwner;cache.level=level;cache.physics=physics;cache.enemy=c.enemy;
     cache.ax=ap.x;cache.ay=ap.y;cache.az=ap.z;cache.ex=ep.x;cache.ey=ep.y;cache.ez=ep.z;
     cache.ok=ok;cache.x=p.x;cache.y=p.y;cache.z=p.z;cache.pitch=bestPitch;
   }
@@ -260,9 +267,9 @@ function aimBooyah(c, targetPos = c.enemy?.pos) {
 function aimCrabCannon(c) {
   const m=c.memory,ap=c.actor.pos,ep=c.enemy.pos;
   const point=(m.rangedAimPoint ||= ap.clone());
-  const now=cacheClock(c),level=c.world?.level||null,physics=c.world?.physics||null;
+  const clock=cacheClockSource(c),now=cacheClock(c,clock),clockOwner=cacheClockOwner(c,clock),level=c.world?.level||null,physics=c.world?.physics||null;
   let cache=m._crabCannonCache;
-  if(cacheMatches(cache,now,level,physics,c.enemy,ap,ep)){
+  if(cacheMatches(cache,now,clock,clockOwner,level,physics,c.enemy,ap,ep)){
     if(cache.ok===true){point.set(cache.x,cache.y,cache.z);aim(c,point,0);return true;}
     return false;
   }
@@ -292,17 +299,17 @@ function aimCrabCannon(c) {
   const ok=error<=4;
   if(Number.isFinite(now)){
     if(!cache)cache=m._crabCannonCache={};
-    cache.t=now;cache.level=level;cache.physics=physics;cache.enemy=c.enemy;
+    cache.t=now;cache.lastTime=now;cache.clock=clock;cache.clockOwner=clockOwner;cache.level=level;cache.physics=physics;cache.enemy=c.enemy;
     cache.ax=ap.x;cache.ay=ap.y;cache.az=ap.z;cache.ex=ep.x;cache.ey=ep.y;cache.ez=ep.z;
     cache.ok=ok;cache.x=point.x;cache.y=point.y;cache.z=point.z;cache.pitch=bestPitch;
   }
   if(!ok)return false;
   aim(c,point,0);return true;
 }
-function saveHookCache(m,now,level,physics,enemy,range,ap,ep,hit,pt) {
+function saveHookCache(m,now,clock,clockOwner,level,physics,enemy,range,ap,ep,hit,pt) {
   if(!Number.isFinite(now))return;
   const hc=m._hookCache||(m._hookCache={});
-  hc.t=now;hc.level=level;hc.physics=physics;hc.enemy=enemy;hc.range=range;
+  hc.t=now;hc.lastTime=now;hc.clock=clock;hc.clockOwner=clockOwner;hc.level=level;hc.physics=physics;hc.enemy=enemy;hc.range=range;
   hc.ax=ap.x;hc.ay=ap.y;hc.az=ap.z;hc.ex=ep.x;hc.ey=ep.y;hc.ez=ep.z;
   hc.hit=hit;
   if(hit&&pt){hc.x=pt.x;hc.y=pt.y;hc.z=pt.z;}
@@ -311,10 +318,10 @@ function hookPoint(c) {
   const {actor,enemy,memory:m,world}=c,d=c.distance;
   if(!(d>1)||!world?.physics?.raycast)return null;
   const range=mainRange(c);
-  const now=cacheClock(c),level=world.level||null,physics=world.physics;
+  const clock=cacheClockSource(c),now=cacheClock(c,clock),clockOwner=cacheClockOwner(c,clock),level=world.level||null,physics=world.physics;
   const ap=actor.pos,ep=enemy.pos;
   const hc=m._hookCache;
-  if(cacheMatches(hc,now,level,physics,enemy,ap,ep)&&hc.range===range){
+  if(cacheMatches(hc,now,clock,clockOwner,level,physics,enemy,ap,ep)&&hc.range===range){
     if(!hc.hit)return null;
     const out=(m.rangedHookPoint ||= ap.clone());
     out.set(hc.x,hc.y,hc.z);
@@ -328,22 +335,22 @@ function hookPoint(c) {
   const origin=(m.rangedHookOrigin ||= ap.clone()).copy(ap);origin.y+=1.05;
   const direction=(m.rangedHookDirection ||= ap.clone()).copy(scratch).sub(origin);
   const length=direction.length();
-  if(length<3||length>35){saveHookCache(m,now,level,physics,enemy,range,ap,ep,false,null);return null;}
+  if(length<3||length>35){saveHookCache(m,now,clock,clockOwner,level,physics,enemy,range,ap,ep,false,null);return null;}
   direction.normalize();
   const hit=(m.rangedHookHit ||= {hit:false,point:ap.clone(),normal:ap.clone()});
   hit.hit=false;const contact=physics.raycast(origin,direction,Math.min(35,length+.3),hit,true);
   if(!contact?.hit||!finitePoint(contact.point)||!finitePoint(contact.normal)){
-    saveHookCache(m,now,level,physics,enemy,range,ap,ep,false,null);return null;
+    saveHookCache(m,now,clock,clockOwner,level,physics,enemy,range,ap,ep,false,null);return null;
   }
   const isFloor=contact.normal.y>=.5,isWall=Math.abs(contact.normal.y)<=.5&&contact.point.y>=.3;
   if(!isFloor&&!isWall){
-    saveHookCache(m,now,level,physics,enemy,range,ap,ep,false,null);return null;
+    saveHookCache(m,now,clock,clockOwner,level,physics,enemy,range,ap,ep,false,null);return null;
   }
   const dropProbe=isWall?(m._hookDropProbe ||= ap.clone()).copy(contact.point).addScaledVector(contact.normal,.6):contact.point;
   if((isFloor&&(!Number.isFinite(floor)||contact.point.distanceTo(scratch)>2.2))||!safeFloor(c,dropProbe)){
-    saveHookCache(m,now,level,physics,enemy,range,ap,ep,false,null);return null;
+    saveHookCache(m,now,clock,clockOwner,level,physics,enemy,range,ap,ep,false,null);return null;
   }
-  saveHookCache(m,now,level,physics,enemy,range,ap,ep,true,contact.point);
+  saveHookCache(m,now,clock,clockOwner,level,physics,enemy,range,ap,ep,true,contact.point);
   // The aim point must be the actual surface, never an arbitrary enemy reticle.
   const out=(m.rangedHookPoint ||= ap.clone());
   return out.copy(contact.point);
