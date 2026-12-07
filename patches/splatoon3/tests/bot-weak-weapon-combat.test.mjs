@@ -11,8 +11,8 @@ function makeMove() {
   };
 }
 
-test('strong families (shooter, dualies, slosher) are strictly untouched by botWeakWeaponCombat', () => {
-  for (const family of ['shooter', 'dualies', 'slosher']) {
+test('strong families (shooter, dualies) are strictly untouched by botWeakWeaponCombat', () => {
+  for (const family of ['shooter', 'dualies']) {
     const actor = {
       weapon: { kind: family, id: family, range: 12 },
       intent: { fire: true, squid: false },

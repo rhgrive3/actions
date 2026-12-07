@@ -78,7 +78,7 @@ export const BRUSH_ARCHETYPES = Object.freeze({
     paintSweepFreq: 2.0,
     paintStrafe: 0.28,
     paintBurstSwings: 10,
-    paintCadenceJitter: 0.004,
+    paintCadenceJitter: 0,
     sectorDoneOwn: 0.66,
     // Brush roll mobility (1.68 DU/F, affected by enemy ink -> sealed in flat turf painting)
     ignoresEnemyInkOnRoll: false,
@@ -94,7 +94,7 @@ export const BRUSH_ARCHETYPES = Object.freeze({
     // Combat spacing & engagement (1.4-line 3-shot, 1.9-line effective)
     killDist: 6.4,
     maxReach: 8.6,
-    preferredDist: 4.8,
+    preferredDist: 3.6,
     aimTolerance: 0.48, // Widest horizontal spread in the game
     combatCadenceJitter: 0.016,
     zigzagFreq: 1.25,
@@ -113,7 +113,7 @@ export const BRUSH_ARCHETYPES = Object.freeze({
     paintSweepFreq: 1.8,
     paintStrafe: 0.22,
     paintBurstSwings: 8,
-    paintCadenceJitter: 0.002,
+    paintCadenceJitter: 0,
     sectorDoneOwn: 0.80,
     // Brush roll mobility (10.8%/s, 23F startup -> completely sealed in flat turf painting)
     ignoresEnemyInkOnRoll: false,
@@ -129,8 +129,8 @@ export const BRUSH_ARCHETYPES = Object.freeze({
     // Combat spacing & engagement (1.5-line 2-shot, 2.4-line 3-shot, 2.5-line effective)
     killDist: 8.8,
     maxReach: 11.4,
-    preferredDist: 7.2,
-    aimTolerance: 0.30, // Narrower fan than Inkbrush/Octobrush; avoid 23F whiff
+    preferredDist: 6.8,
+    aimTolerance: 0.24, // Narrower fan than Inkbrush/Octobrush; avoid 23F whiff
     combatCadenceJitter: 0.014,
     zigzagFreq: 0.92,
     zigzagAmp: 0.68,
@@ -569,7 +569,7 @@ export function applyBrushTurfPaint(brain, G, actor, dt, move, wantMove, baseYaw
     it.squid = false;
     return null;
   }
-  if (prevFire || cooldown > EPS) {
+  if (prevFire || cooldown > 0.05) {
     if (st.wantRollTransition && wantRollNow) {
       it.fire = true;
       it.squid = false;
@@ -816,14 +816,14 @@ export function applyBrushCombat(brain, G, actor, dt, move, ctx) {
       : (Number.isFinite(brain.strafe) && brain.strafe !== 0 ? brain.strafe : 0.75);
   const zigWave = triWave(t * arch.zigzagFreq + ph1);
   // Blend brain's strafe direction with smooth triangle-wave oscillation for natural evasiveness
-  const lateralSign = (baseSide >= 0 ? 1 : -1) * (0.45 + 0.55 * zigWave);
+  const lateralSign = (baseSide >= 0 ? 1 : -1) * (0.20 + 0.80 * zigWave);
 
   // 1. Mid-windup (critical for Painbrush 23F initial windup):
   //    NEVER cancel with squid; release fire so we don't accidentally drop into roll; step/strafe gently.
   if (pending) {
     it.fire = false;
     it.squid = false;
-    const fwd = dist > arch.preferredDist ? 0.55 : -0.15;
+    const fwd = arch.hasHeavyWindup ? (dist > arch.preferredDist + 1.0 ? 0.0 : -0.35) : (dist > arch.preferredDist ? 0.55 : -0.15);
     const mvx = nx * fwd - nz * lateralSign * 0.80;
     const mvz = nz * fwd + nx * lateralSign * 0.80;
     const ml = Math.hypot(mvx, mvz);
@@ -941,7 +941,7 @@ export function applyBrushCombat(brain, G, actor, dt, move, ctx) {
       it.squid = false;
       return null;
     }
-    if (prevFire || cooldown > EPS) {
+    if (prevFire || cooldown > 0.05) {
       it.fire = false;
       it.squid = false;
       return null;

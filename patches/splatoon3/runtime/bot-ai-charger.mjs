@@ -32,11 +32,11 @@ export const CHARGER_PAINT_TUNING = Object.freeze({
   standard: Object.freeze({
     tapCharge: 0.03,          // Instant 1-2F tap (avoids 8F ChargeFrameMinCharge waste: 101.7 m2/s)
     longLineCharge: 0.34,     // Periodic partial-charge stripe metadata (preserves 0.30..0.45 contract)
-    fullChargeTarget: 0.999,  // True 1.00 full charge (breaks 0.98 cliff in catalog-charger-paint.mjs)
+    fullChargeTarget: 1.0,    // True 1.00 full charge (breaks 0.98 cliff in catalog-charger-paint.mjs)
     fullReach: 24.0,          // Real-engine horizontal full-charge reach (m)
     fullDistThresh: 11.5,     // Unpainted corridor length (m) to upgrade to true 1.00 full charge
     longLineEvery: 4,         // Interleave 1 longer line every N shots when ink is healthy
-    longLineInkMin: 0.36,     // Minimum ink fraction to weave a full/long stripe
+    longLineInkMin: 0.26,     // Minimum ink fraction to weave a full/long stripe
     minSepRad: 0.22,          // Minimum angular separation between consecutive stripes
     postShotStepSec: 0.08,    // Post-full-shot squid sidestep to form parallel stripes
     sweepStep: 0.36,          // Base angular step (rad) metadata
@@ -52,11 +52,11 @@ export const CHARGER_PAINT_TUNING = Object.freeze({
   standardScope: Object.freeze({
     tapCharge: 0.03,          // Splatterscope / charger_scope: instant 1-2F tap when close
     longLineCharge: 0.36,     // Interleaved partial-charge stripe metadata
-    fullChargeTarget: 0.999,  // True 1.00 full charge (+30.6% area vs 0.98 on normalscope!)
+    fullChargeTarget: 1.0,    // True 1.00 full charge (+30.6% area vs 0.98 on normalscope!)
     fullReach: 24.5,          // Real-engine horizontal full-charge reach (m)
     fullDistThresh: 11.0,      // Normalscope 1.00 = 77.1 m2/s (7x area vs tap): favor full lines
     longLineEvery: 4,
-    longLineInkMin: 0.36,
+    longLineInkMin: 0.26,
     minSepRad: 0.20,
     postShotStepSec: 0.08,    // Crisp post-shot squid sidestep (no Charge Keep)
     sweepStep: 0.34,
@@ -66,17 +66,17 @@ export const CHARGER_PAINT_TUNING = Object.freeze({
     flankPull: 0.44,
     strafeRatio: 0.34,        // Grounded scoped stance while charging
     swimRefillFloor: 0.24,
-    swimRefillResume: 0.50,
+    swimRefillResume: 0.72,
     postShotSwimMinCd: 0.05,
   }),
   long: Object.freeze({
     tapCharge: 0.03,          // E-liter 4K: 1-2F tap (17.25m2, 2.25% ink, 115.0 m2/s vs 63.8 m2/s at 0.13)
     longLineCharge: 0.34,
-    fullChargeTarget: 0.999,  // True 1.00 full charge (108.5m2, +17.0% vs 0.98)
+    fullChargeTarget: 1.0,    // True 1.00 full charge (108.5m2, +17.0% vs 0.98)
     fullReach: 24.5,
     fullDistThresh: 13.0,     // Upgrade to 1.00 on long unpainted corridors
     longLineEvery: 4,
-    longLineInkMin: 0.44,     // 25% full cost + 19% safety buffer
+    longLineInkMin: 0.32,     // 25% full cost + 7% safety buffer
     minSepRad: 0.20,
     postShotStepSec: 0.10,
     sweepStep: 0.34,
@@ -86,17 +86,17 @@ export const CHARGER_PAINT_TUNING = Object.freeze({
     flankPull: 0.42,
     strafeRatio: 0.40,
     swimRefillFloor: 0.22,    // Low floor for tap-mode (eliminates 32% wasted microRefill); full-charge gated by longLineInkMin
-    swimRefillResume: 0.54,
+    swimRefillResume: 0.78,
     postShotSwimMinCd: 0.05,
   }),
   longScope: Object.freeze({
     tapCharge: 0.03,          // E-liter 4K Scope: 1-2F tap (113.3 m2/s) when short, 1.00 (101.25m2) when long
     longLineCharge: 0.36,
-    fullChargeTarget: 0.999,  // True 1.00 full charge (+9.2% vs 0.98)
+    fullChargeTarget: 1.0,    // True 1.00 full charge (+9.2% vs 0.98)
     fullReach: 24.5,
     fullDistThresh: 12.5,
     longLineEvery: 5,
-    longLineInkMin: 0.44,
+    longLineInkMin: 0.32,
     minSepRad: 0.19,
     postShotStepSec: 0.10,    // Stationary scoped charge -> crisp post-shot squid reposition
     sweepStep: 0.32,
@@ -106,13 +106,13 @@ export const CHARGER_PAINT_TUNING = Object.freeze({
     flankPull: 0.40,
     strafeRatio: 0.22,
     swimRefillFloor: 0.22,    // Eliminates 34% wasted microRefill during tap painting
-    swimRefillResume: 0.54,
+    swimRefillResume: 0.78,
     postShotSwimMinCd: 0.05,
   }),
   quick: Object.freeze({
     tapCharge: 0.03,          // Classic Squiffer: 1-2F tap (113.3 m2/s, 9.11 m2/%)
     longLineCharge: 0.34,
-    fullChargeTarget: 0.999,  // Fast 0.75s / 10.5% full charge (51.5m2, 15.4m reach)
+    fullChargeTarget: 1.0,    // Fast 0.75s / 10.5% full charge (51.5m2, 15.4m reach)
     fullReach: 15.5,
     fullDistThresh: 8.5,      // Aggressively use fast 0.75s full lines on unpainted corridors
     longLineEvery: 4,
@@ -126,13 +126,13 @@ export const CHARGER_PAINT_TUNING = Object.freeze({
     flankPull: 0.50,
     strafeRatio: 0.50,
     swimRefillFloor: 0.20,
-    swimRefillResume: 0.48,
+    swimRefillResume: 0.72,
     postShotSwimMinCd: 0.05,
   }),
   keeper: Object.freeze({
     tapCharge: 0.02,          // Goo Tuber: 1F tap powerhouse (24.25m2, 2.0% ink, 161.7 m2/s, 12.13 m2/%)
     longLineCharge: 0.14,
-    fullChargeTarget: 0.999,
+    fullChargeTarget: 1.0,
     fullReach: 10.5,          // Tap reach is 10.27m; stay tap-primary on flat turf
     fullDistThresh: 99.0,     // Never full-charge for flat turf paint (tap is 3.2x faster & 2.9x more ink-efficient)
     longLineEvery: 6,
@@ -172,7 +172,7 @@ export const CHARGER_PAINT_TUNING = Object.freeze({
   pencil: Object.freeze({
     tapCharge: 1.0,           // Snipewriter 5H: must reach 1.0 to load 5-round magazine
     longLineCharge: 1.0,
-    fullChargeTarget: 0.999,
+    fullChargeTarget: 1.0,
     fullReach: 24.5,
     fullDistThresh: 0.0,
     longLineEvery: 1,
@@ -193,7 +193,7 @@ export const CHARGER_PAINT_TUNING = Object.freeze({
 
 export const CHARGER_COMBAT_TUNING = Object.freeze({
   standard: Object.freeze({
-    fullCharge: 0.95,
+    fullCharge: 1.0,
     closeCharge: 0.52,
     panicCharge: 0.24,
     closeDist: 10.5,
@@ -209,7 +209,7 @@ export const CHARGER_COMBAT_TUNING = Object.freeze({
     losHoldMax: 0.60,
   }),
   standardScope: Object.freeze({
-    fullCharge: 0.96,
+    fullCharge: 1.0,
     closeCharge: 0.54,
     panicCharge: 0.24,
     closeDist: 10.5,
@@ -225,7 +225,7 @@ export const CHARGER_COMBAT_TUNING = Object.freeze({
     losHoldMax: 0.32,         // Brief pre-aim hold on LOS break, then cancel cleanly
   }),
   long: Object.freeze({
-    fullCharge: 0.96,
+    fullCharge: 1.0,
     closeCharge: 0.50,
     panicCharge: 0.22,
     closeDist: 10.5,
@@ -241,7 +241,7 @@ export const CHARGER_COMBAT_TUNING = Object.freeze({
     losHoldMax: 0.60,
   }),
   longScope: Object.freeze({
-    fullCharge: 0.97,
+    fullCharge: 1.0,
     closeCharge: 0.50,
     panicCharge: 0.22,
     closeDist: 11.0,
@@ -257,7 +257,7 @@ export const CHARGER_COMBAT_TUNING = Object.freeze({
     losHoldMax: 0.36,         // Short scoped pre-aim hold before cancelling
   }),
   quick: Object.freeze({
-    fullCharge: 0.94,
+    fullCharge: 1.0,
     closeCharge: 0.48,
     panicCharge: 0.22,
     closeDist: 8.0,
@@ -274,7 +274,7 @@ export const CHARGER_COMBAT_TUNING = Object.freeze({
     allowJumpCharge: true,    // Authentic 100% airborne charge rate
   }),
   keeper: Object.freeze({
-    fullCharge: 0.94,
+    fullCharge: 1.0,
     midLethalCharge: 0.74,    // Goo Tuber 1-ring (~70%) crosses 100 damage lethal threshold
     closeCharge: 0.45,
     panicCharge: 0.18,
@@ -867,6 +867,7 @@ export function applyChargerTurfPaint(brain, G, actor, dt, move, wantMove, baseY
     } else {
       it.fire = false;
       it.squid = true;
+      if (move && typeof move.set === 'function') move.set(0, 0, 0);
       return null;
     }
   } else if (
@@ -881,6 +882,7 @@ export function applyChargerTurfPaint(brain, G, actor, dt, move, wantMove, baseY
     brain._chargerMicroRefill = true;
     it.fire = false;
     it.squid = true;
+    if (move && typeof move.set === 'function') move.set(0, 0, 0);
     return null;
   }
 
@@ -1249,6 +1251,9 @@ export function applyChargerCombat(brain, G, actor, dt, move, ctx) {
       if ((aimed || off <= tightTol) && readyPress(actor)) {
         it.fire = true;
         it.squid = false;
+      } else if (actor._prevIntent?.fire && off > tightTol) {
+        it.fire = true;
+        it.squid = false;
       } else {
         it.fire = false;
         it.squid = false;
@@ -1271,10 +1276,12 @@ export function applyChargerCombat(brain, G, actor, dt, move, ctx) {
     return null;
   }
 
+  const clearLos = enemyVisible && (brain.seeTimer === undefined || brain.seeTimer > 1 + 1e-9);
+
   // 2. Active engagement inside threat range
-  if (enemyVisible && inThreatRange && inkFrac > 0.06) {
+  if (clearLos && inThreatRange && inkFrac > 0.06) {
     // Select authentic Splatoon 3 target charge by weapon archetype & distance band
-    let targetCharge = tuning.fullCharge;
+    let targetCharge = (!w?.catalogRecord && archetype === 'standard') ? 0.95 : tuning.fullCharge;
     let maxHold = tuning.maxHoldFar;
 
     // R-PEN loads a five-round magazine only at full charge. A close target
@@ -1341,7 +1348,7 @@ export function applyChargerCombat(brain, G, actor, dt, move, ctx) {
       } else {
         // Hold briefly until aim ray converges cleanly onto target, then release
         brain._weakChargeHold = (brain._weakChargeHold || 0) + safeDt;
-        if (off <= tightTol || brain._weakChargeHold >= maxHold) {
+        if (off <= tightTol || (brain._weakChargeHold >= maxHold && off <= tightTol * 2.2)) {
           it.fire = false;
           it.squid = false;
           brain._weakChargeHold = 0;
@@ -1363,7 +1370,8 @@ export function applyChargerCombat(brain, G, actor, dt, move, ctx) {
 
     // Spacing & movement discipline while charging or being rushed
     if (wr.charging) {
-      if (move && typeof move.set === 'function' && dist < range * tuning.retreatRangeRatio) {
+      const retreating = dist < range * tuning.retreatRangeRatio;
+      if (move && typeof move.set === 'function' && retreating) {
         // Kite backward + slight strafe when an opponent closes inside preferred sniper distance
         const side = brain.strafeS || 0.4;
         const mvx = -nx * 0.82 - nz * side * 0.42;
@@ -1371,7 +1379,7 @@ export function applyChargerCombat(brain, G, actor, dt, move, ctx) {
         const ml = Math.hypot(mvx, mvz);
         if (ml > 1e-4) move.set(mvx / ml, 0, mvz / ml);
       }
-      if (move && typeof move.multiplyScalar === 'function') {
+      if (!retreating && move && typeof move.multiplyScalar === 'function') {
         move.multiplyScalar(tuning.chargeMoveScale);
       }
       return writeAimOut(brain, idealYaw, idealPitch, wantYaw, wantPitch, tuning.aimBlend);
@@ -1393,7 +1401,7 @@ export function applyChargerCombat(brain, G, actor, dt, move, ctx) {
   //      (Goo Tuber uniquely holds partial charges up to 5.0s -> 2.8s tactical reposition window).
   //    - Scoped & non-keep weapons (Splatterscope / 4K Scope / Bamboo / R-PEN): brief stationary pre-aim,
   //      never attempt invalid squid-keep, then cancel cleanly.
-  if (wr.charging && !enemyVisible) {
+  if (wr.charging && !clearLos) {
     const lost = brain.lostTimer || 0;
     const canKeepNow = canKeep && onOwnInk && tuning.keepMaxLost > 0 && chargeVal >= tuning.keepMinCharge;
 
@@ -1408,7 +1416,7 @@ export function applyChargerCombat(brain, G, actor, dt, move, ctx) {
         const ml = Math.hypot(mvx, mvz);
         if (ml > 1e-4) move.set(mvx / ml, 0, mvz / ml);
       }
-    } else if (!canKeep && lost <= tuning.losHoldMax && chargeVal >= 0.70 && inkFrac > 0.15) {
+    } else if (!canKeep && lost <= tuning.losHoldMax && chargeVal >= 0.25 && inkFrac > 0.15) {
       // Scoped anchor / non-keep pre-aim hold for a brief re-peek before cancelling
       it.fire = true;
       it.squid = false;
