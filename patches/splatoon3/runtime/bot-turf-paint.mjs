@@ -8,6 +8,7 @@ import { applySplatlingTurfPaint } from './bot-ai-splatling.mjs';
 import { applyBrellaTurfPaint } from './bot-ai-brella.mjs';
 import { applySlosherTurfPaint } from './bot-ai-slosher.mjs';
 import { deriveTrackBPaintProfile, applyShooterTurfPaint, applyDualiesTurfPaint } from './bot-ai-ballistic-paint.mjs';
+import { getWeaponTurfOverride } from './bot-ai-weapon-turf-overrides.mjs';
 import { specialAllowsMain, specialAllowsSub } from './bot-special-movement.mjs';
 // Bot Turf War painting, sub-archetype calibration & 3-phase tactical runtime module (2026-11-08).
 // Grounded in authentic Splatoon 3 Turf War strategy guides:
@@ -749,6 +750,15 @@ export function botWeaponPaintProfile(weapon, rawFamily) {
     }
   }
 
+  const _wOv = weapon?.catalogRecord?.parameters ? getWeaponTurfOverride(weapon) : null;
+  if (_wOv) {
+    if (Number.isFinite(_wOv.sweepAmp)) sweepAmp = _wOv.sweepAmp;
+    if (Number.isFinite(_wOv.strafe)) strafe = _wOv.strafe;
+    if (Number.isFinite(_wOv.paintSweepAmp)) sweepAmp = _wOv.paintSweepAmp;
+    if (Number.isFinite(_wOv.paintStrafe)) strafe = _wOv.paintStrafe;
+    if (Number.isFinite(_wOv.strafeBoost)) strafe = _wOv.strafeBoost;
+    if (Number.isFinite(_wOv.strafeRatio)) strafe = _wOv.strafeRatio;
+  }
   const profile = Object.freeze({ pitch, sweepAmp, strafe, rollHold, stringerChargeCap });
   if (entry) {
     entry.rawFamily = rawFamily;

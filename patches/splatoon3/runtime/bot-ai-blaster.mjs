@@ -35,6 +35,7 @@ import { botRawWeaponFamily } from './bot-turf-paint.mjs';
 import * as turfPaint from './bot-turf-paint.mjs';
 
 import { specialAllowsMain } from './bot-special-movement.mjs';
+import { getWeaponTurfOverride } from './bot-ai-weapon-turf-overrides.mjs';
 
 const EPS = 1e-6;
 
@@ -601,7 +602,8 @@ export function applyBlasterTurfPaint(brain, G, actor, dt, move, wantMove, baseY
   const hasShape = Number.isFinite(ctx?.shapeSpan) && ctx.shapeSpan > 0
     && Number.isFinite(ctx?.shapeLeftYaw) && Number.isFinite(ctx?.shapeRightYaw)
     && Number.isFinite(baseYaw);
-  const maxHalfSpan = arch.tileHalfSpan || 0.44;
+  const _blOv = getWeaponTurfOverride(actor.weapon);
+  const maxHalfSpan = Number.isFinite(_blOv?.tileHalfSpan) ? _blOv.tileHalfSpan : (arch.tileHalfSpan || 0.44);
   let winLeft = -maxHalfSpan;
   let winRight = maxHalfSpan;
   if (hasShape) {
@@ -815,7 +817,7 @@ export function applyBlasterTurfPaint(brain, G, actor, dt, move, wantMove, baseY
     const isSblastJump = arch.key === 'sblast' && (it.jump || actor.grounded === false);
     const targetPitch = isSblastJump && Number.isFinite(arch.jumpAirburstPitch)
       ? arch.jumpAirburstPitch
-      : (Number.isFinite(arch.flatAirburstPitch) ? arch.flatAirburstPitch : (needsHorizontalAirburstPitch(actor.weapon, arch) ? 0.0 : -0.025));
+      : (Number.isFinite(_blOv?.flatAirburstPitch) ? _blOv.flatAirburstPitch : (Number.isFinite(arch.flatAirburstPitch) ? arch.flatAirburstPitch : (needsHorizontalAirburstPitch(actor.weapon, arch) ? 0.0 : -0.025)));
 
     let outYaw = NaN;
     if (Number.isFinite(baseYaw)) {

@@ -36,6 +36,7 @@
 //   Ref: https://wikiwiki.jp/splatoon3mix/%E3%83%96%E3%82%AD/%E3%82%A4%E3%82%B0%E3%82%B6%E3%83%9F%E3%83%8A%E3%83%BC
 
 import { specialAllowsMain } from './bot-special-movement.mjs';
+import { getWeaponTurfOverride } from './bot-ai-weapon-turf-overrides.mjs';
 import * as turfPaint from './bot-turf-paint.mjs';
 
 const EPS = 1e-6;
@@ -634,7 +635,8 @@ export function applySplatlingTurfPaint(brain, G, actor, dt, move, wantMove, bas
     // Monotonic edge-to-edge stream sweep (eliminates robotic 2-3x sine oscillation reversals)
     let aimOut = null;
     if (brain && ctx?.preserveAim !== true && Number.isFinite(baseYaw)) {
-      const halfArc = arch.monoHalfArc || 0.76;
+      const _spOv = getWeaponTurfOverride(actor.weapon);
+      const halfArc = Number.isFinite(_spOv?.monoHalfArc) ? _spOv.monoHalfArc : (arch.monoHalfArc || 0.76);
       if (!brain._splatlingSweepActive) {
         let leftOff = -halfArc;
         let rightOff = halfArc;
@@ -749,7 +751,8 @@ export function applySplatlingTurfPaint(brain, G, actor, dt, move, wantMove, bas
     }
     if (ctx) ctx.strafeHandled = true;
     if (brain && ctx?.preserveAim !== true && Number.isFinite(baseYaw) && chargeVal >= targetSpin - 0.22) {
-      const halfArc = arch.monoHalfArc || 0.76;
+      const _spOv = getWeaponTurfOverride(actor.weapon);
+      const halfArc = Number.isFinite(_spOv?.monoHalfArc) ? _spOv.monoHalfArc : (arch.monoHalfArc || 0.76);
       const lNeed = cache?.leftNeed || 0;
       const rNeed = cache?.rightNeed || 0;
       const nextStartRight = Math.abs(lNeed - rNeed) > 0.12 ? (rNeed > lNeed) : (brain._splatlingSweepDir !== 1);

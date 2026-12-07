@@ -23,6 +23,7 @@
 //   Ref: https://splatoonwiki.org/wiki/Wellstring_V
 
 import { specialAllowsMain } from './bot-special-movement.mjs';
+import { getWeaponTurfOverride } from './bot-ai-weapon-turf-overrides.mjs';
 
 const EMPTY_CTX = Object.freeze({});
 const FALLBACK_AIM_OUT = { wantYaw: 0, wantPitch: 0 };
@@ -443,9 +444,13 @@ export function applyStringerTurfPaint(brain, G, actor, dt, move, wantMove, base
     brain._stringerFullCommit = null;
   }
 
+  const _strOv = getWeaponTurfOverride(w);
+  const _ovCap = (!useWellstringFullSweep && Number.isFinite(_strOv?.rapidTapCap) && (cache?.multiActive && (cache.effOwn ?? 0) < 0.65))
+    ? _strOv.rapidTapCap
+    : cap;
   const effectiveCap = useWellstringFullSweep
     ? clamp(0.955 + sweepNoise * 0.012, 0.94, 0.975)
-    : cap;
+    : _ovCap;
 
   if (!needPaint && !wr.charging) {
     it.fire = false;
