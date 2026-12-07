@@ -272,3 +272,20 @@ test('charged selector does not rotate Dental waves or swing sheets into the ver
     }
   }
 });
+
+test('match-load warm builds the lazy shape renderer the first shot reuses, with nothing drawn', async () => {
+  const f = await api(), system = f.G.projectiles;
+  delete system._s3Shapes;
+  const objects = system.warmS3Shapes();
+  const R = system._s3Shapes;
+  assert(R, 'renderer created');
+  assert.equal(objects.length, 8);
+  assert(objects.every(o => o && o.isObject3D && o.parent === f.G.scene), 'warm objects live in the battle scene');
+  assert.deepEqual([R.body, R.slashH, R.slashV, R.shell, R.core].map(m => m.count), [0, 0, 0, 0, 0], 'no instances drawn');
+  assert.equal(R.sparks.visible, false, 'no sparkle points drawn');
+  assert.equal(R.sheets.bursts.length, 0, 'no ink sheet bursts');
+  assert.strictEqual(system.warmS3Shapes()[0], R.body, 'warm is idempotent');
+  fire(f, 's3-slosher-bathtub'); system._draw();
+  assert.strictEqual(system._s3Shapes, R, 'first shot reuses the warmed renderer');
+  assert(system.s3ShapeCounts.shell > 0);
+});

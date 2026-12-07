@@ -335,6 +335,87 @@ export function adaptReviewedHotpaths20261107(rel, code, replaceOnce) {
       ".replace('#include <lights_fragment_maps>', `${THREE.ShaderChunk.lights_fragment_maps.replace('clearcoatRadiance += getIBLRadiance( geometryViewDir, geometryClearcoatNormal, material.clearcoatRoughness );', 'if ( material.clearcoat > 0.0 ) clearcoatRadiance += getIBLRadiance( geometryViewDir, geometryClearcoatNormal, material.clearcoatRoughness );')}${INK_LIGHT_MAPS}`)",
       'levelMaterial skip clearcoat getIBLRadiance on dry pixels');
   }
+  if (rel === 'src/main.js') {
+    // Measured on hardware WebGL (ANGLE/Vulkan): the first paint stamp, the
+    // first drying pass, the first S3-shaped shot and the first charger beam
+    // each linked a program synchronously in the opening seconds of a battle.
+    // Link them inside the load fade, in their real render-target colour
+    // space (paint atlas / composer target). Nothing is drawn; the pooled
+    // objects created are the same hidden ones the first shot would create.
+    code = replaceOnce(code,
+      "    }).catch((e) => console.warn('[inkwave] boss warm', e)));\n    try {\n      if (jobs.length)",
+      `    }).catch((e) => console.warn('[inkwave] boss warm', e)));
+    if (!m.attract) jobs.push(Promise.resolve().then(() => {
+      if (this.match !== m || (flow && !flow.current())) return;
+      const renderer = G.renderer, comp = this.R?.composer || G.post?.composer;
+      const sceneRT = comp?.readBuffer || comp?.writeBuffer || null, paint = G.paint, P = G.projectiles, work = [];
+      if (typeof renderer?.compileAsync !== 'function' || typeof renderer.setRenderTarget !== 'function') return;
+      const prevRT = renderer.getRenderTarget?.() ?? null, prevFace = renderer.getActiveCubeFace?.() || 0, prevMip = renderer.getActiveMipmapLevel?.() || 0;
+      const dry = paint?.dryMesh, dryVisible = dry?.visible;
+      try {
+        if (paint?.rt && paint.scene && paint.cam) {
+          renderer.setRenderTarget(paint.rt);
+          if (dry) dry.visible = true;
+          work.push(renderer.compileAsync(paint.scene, paint.cam));
+        }
+        if (sceneRT && P) {
+          const objects = typeof P.warmS3Shapes === 'function' ? P.warmS3Shapes() : [];
+          if (typeof P._beamMesh === 'function' && Array.isArray(P.beamPool)) { const beam = P._beamMesh(); P.beamPool.push(beam); objects.push(beam); }
+          renderer.setRenderTarget(sceneRT);
+          for (const o of objects) work.push(renderer.compileAsync(o, G.camera, G.scene));
+        }
+      } finally {
+        if (dry) dry.visible = dryVisible;
+        renderer.setRenderTarget(prevRT, prevFace, prevMip);
+      }
+      return Promise.all(work);
+    }).catch((e) => console.warn('[inkwave] first-use warm', e)));
+    try {
+      if (jobs.length)`,
+      'match-load first-use paint/projectile/beam program warm');
+    // GTAO draws every occluder with ONE shared MeshNormalMaterial, whose
+    // program varies with the object (instancing, skinning, morphs, vertex
+    // normals...), and compile() prepares a material once per call. After the character warm
+    // jobs (they attach the squid-form Flow meshes), link one object of each
+    // variant signature with the override material against the normal target.
+    code = replaceOnce(code,
+      "    } finally { shadowBatch.flush(); }   // never hang a load",
+      `    } finally {
+      shadowBatch.flush();
+      if (!m.attract && this.match === m && (!flow || flow.current())) {
+        const renderer = G.renderer, gtao = this.R?.gtao, normalMat = gtao?.normalMaterial, normalRT = gtao?.normalRenderTarget;
+        if (normalMat && normalRT && G.scene && typeof renderer?.compile === 'function') {
+          const seen = new Set(), reps = [];
+          G.scene.traverse((o) => {
+            if (!o.isMesh || !o.material || o.material === normalMat) return;
+            const morph = o.geometry?.morphAttributes;
+            const sig = (o.isInstancedMesh ? 'i' : '') + (o.instanceColor ? 'c' : '') + (o.morphTexture ? 't' : '') + (o.isSkinnedMesh ? 's' : '') +
+              (o.isBatchedMesh ? 'b' : '') + (o.receiveShadow ? 'r' : '') +
+              (o.geometry?.attributes?.normal ? 'n' : '') + (o.geometry?.attributes?.position ? 'p' : '') +
+              (morph ? ':' + (morph.position?.length || 0) + '/' + (morph.normal?.length || 0) + '/' + (morph.color?.length || 0) : '');
+            if (!seen.has(sig)) { seen.add(sig); reps.push(o); }
+          });
+          const prevRT = renderer.getRenderTarget?.() ?? null, prevFace = renderer.getActiveCubeFace?.() || 0, prevMip = renderer.getActiveMipmapLevel?.() || 0;
+          try {
+            renderer.setRenderTarget(normalRT);
+            for (const o of reps) {
+              const own = o.material;
+              o.material = normalMat;
+              try { renderer.compile(o, G.camera, G.scene); } finally { o.material = own; }
+            }
+          } catch (e) { console.warn('[inkwave] GTAO variant warm', e); }
+          finally { renderer.setRenderTarget(prevRT, prevFace, prevMip); }
+        }
+        // Without KHR_parallel_shader_compile three defers each program's
+        // link-status check and uniform/attribute reflection to its first draw,
+        // which then waits for the driver link. Run that same lazy step now,
+        // while the load fade still covers the screen.
+        try { for (const p of renderer?.info?.programs || []) p.getUniforms?.(); }
+        catch (e) { console.warn('[inkwave] program reflection warm', e); }
+      }
+    }   // never hang a load`,
+      'match-load GTAO normal-override variant warm');
+  }
   // The Wave 345 ink owner already guards the tint arithmetic. Do not guard
   // the whole block here: fwidth(rel) must run before per-fragment branches.
   return code;

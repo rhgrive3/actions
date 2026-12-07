@@ -730,6 +730,14 @@ export function installS3ProjectileShapes(api) {
     this.s3ShapeCounts = drawS3Shapes(this, THREE, G);
     return result;
   };
+  // Match-load warm-up: build the same hidden, zero-instance renderer the
+  // first S3-shaped shot would build, and hand its draw objects to the
+  // loader's compile so their programs never link on the first shot. Lazy
+  // per-shape extras (the Normal/Lite wet crescent) keep their own allocation.
+  P.warmS3Shapes = function () {
+    const R = this._s3Shapes || (this._s3Shapes = createRenderer(THREE, this.scene));
+    return [R.body, R.slashH, R.slashV, R.shell, R.core, R.sparks, R.sheets.mesh, R.sheets.drillMesh];
+  };
   if (typeof clear === 'function') P.clear = function (...args) {
     const result = clear.apply(this, args);
     if (this._s3Shapes) { this._s3Shapes.sheets.clear(); drawS3Shapes(this, THREE, G); }
