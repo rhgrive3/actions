@@ -755,3 +755,30 @@ test('Phase 4C Layer 3: true 1.00 full-charge cliff breakthrough, 0.02-0.03 inst
   assert.equal(pencil.intent.fire, true, 'R-PEN fires 1 instant tap to create own ink off-ink below 48%');
   assert.equal(pBrain._chargerActiveTargetCharge, 0.02, 'R-PEN off-ink bridge uses 0.02 tap instead of 37.5% full charge');
 });
+
+test('scoped emergency fallback recognizes standardScope and preserves clear-LOS charged shots', () => {
+  for (const [id, sourceMainActor] of [
+    ['s3-charger-normalscope', 'WeaponChargerNormalScope'],
+    ['s3-charger-longscope', 'WeaponChargerLongScope'],
+  ]) {
+    const actor = {
+      id: 91, hp: 45, groundTeam: 1,
+      weapon: { id, sourceMainActor, scoped: true, rangeMax: 28 },
+      intent: { fire: true, squid: false },
+      weaponRunner: { charging: true, charge: 1, cooldown: 0 },
+    };
+    const brain = { seeTimer: 2, react: 0, strafeS: 0.5 };
+    const ctx = { family: 'charger', dist: 12, range: 28, dx: 0, dz: 12,
+      enemyVisible: true, aimed: true, off: 0, inkFrac: 0.7,
+      idealYaw: 0, idealPitch: 0, wantYaw: 0, wantPitch: 0 };
+    applyChargerCombat(brain, {}, actor, 1 / 60, makeMove(), ctx);
+    assert.equal(actor.intent.fire, false);
+    assert.equal(actor.intent.squid, false, 'finish an aimed charged shot before retreat');
+    brain.seeTimer = 0.5;
+    const move = makeMove();
+    applyChargerCombat(brain, {}, actor, 1 / 60, move, ctx);
+    assert.equal(actor.intent.fire, false);
+    assert.equal(actor.intent.squid, true, 'fallback when clear LOS is unavailable');
+    assert.ok(move.z < 0);
+  }
+});

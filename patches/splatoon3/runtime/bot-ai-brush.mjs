@@ -713,6 +713,30 @@ function shouldEnterBrushRoll(
   return false;
 }
 
+/** Change Inkbrush locomotion only after the existing AI has selected retreat. */
+export function applyInkbrushRetreatRoll(brain, actor, inkFrac, wantMove) {
+  const it = actor?.intent;
+  const wr = actor?.weaponRunner;
+  if (!brain || !it || !wr || brain.mode !== 'retreat' || !wantMove ||
+      actor.alive === false || actor.superJumpState || actor.climbing ||
+      !specialAllowsMain(actor) || it.sub || it.special || wr.aimingSub ||
+      brain._bombAim || brain._releaseBomb ||
+      actor.groundTeam !== 2 || !Number.isFinite(inkFrac)) return false;
+  const arch = resolveBrushArchetype(actor.weapon);
+  if (!arch.ignoresEnemyInkOnRoll || inkFrac <= arch.rollMinInk) return false;
+  // Emerge, then use a fresh Fire edge. Holding a legal swing leads to rolling.
+  it.squid = false;
+  const prevFire = !!actor._prevIntent?.fire;
+  if (actor.form === 'squid' || actor.grounded === false) {
+    it.fire = false;
+  } else if (wr.rolling || (prevFire && (wr.catalogState?.pending || wr.cooldown > EPS))) {
+    it.fire = true;
+  } else {
+    it.fire = !prevFire && !wr.catalogState?.pending && (wr.cooldown || 0) <= EPS;
+  }
+  return true;
+}
+
 /**
  * Applies authentic, human-like, lightweight Splatoon 3 Brush combat AI:
  * - Zero cheats: preserves ctx.wantYaw/wantPitch aimError, never peeks hidden targets, never mutates weapon stats.

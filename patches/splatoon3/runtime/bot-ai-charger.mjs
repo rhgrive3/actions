@@ -1393,7 +1393,7 @@ export function applyChargerCombat(brain, G, actor, dt, move, ctx) {
 
   // 2a. Scoped anchor emergency disengage when low HP & rushed inside close-mid range (stops zoomed-in deaths)
   if (
-    (archetype === 'scope' || archetype === 'longScope') &&
+    (archetype === 'standardScope' || archetype === 'longScope') &&
     enemyVisible &&
     Number.isFinite(actor.hp) && actor.hp < 55 &&
     dist < range * 0.62 &&

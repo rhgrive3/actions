@@ -374,6 +374,7 @@ test('CH-3: source-controller retains pose continuity while hidden and across mo
       targets: makePose(),
       clear() {},
       add() {},
+      reset() { this.reachReady = false; this.meanReach = 0; this.reachCorrection = 0; },
       apply() { bodyBalanceCalls++; return makePose(); },
     },
     retarget: { scale: 1, lateralScale: 1, reset() {}, contacts: [{ locked: false }, { locked: false }] },

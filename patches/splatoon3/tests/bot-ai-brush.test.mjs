@@ -5,6 +5,7 @@ import {
   resolveBrushArchetype,
   applyBrushTurfPaint,
   applyBrushCombat,
+  applyInkbrushRetreatRoll,
 } from '../runtime/bot-ai-brush.mjs';
 
 function makeActor(overrides = {}) {
@@ -477,4 +478,36 @@ test('Phase 4C: continuous shape-driven aimOut, painted-turf roll guard, and ctx
   };
   applyBrushTurfPaint(octoBrain, G, octoActor, 1 / 60, makeMove(0, 1), true, 0, 0.85, { wantPaintNow: false });
   assert.equal(octoActor.intent.fire, false, 'Octobrush stays off flat turf brush-roll transitions');
+});
+
+test('Inkbrush retreat mobility uses legal input without changing engagement decisions', () => {
+  const brain = { mode: 'retreat' };
+  const actor = makeActor({ weapon: makeWeapon('mini'), groundTeam: 2, form: 'squid' });
+  actor.intent.squid = true;
+  assert.equal(applyInkbrushRetreatRoll(brain, actor, 0.7, true), true);
+  assert.equal(actor.intent.fire, false);
+  assert.equal(actor.intent.squid, false);
+  actor.form = 'kid';
+  assert.equal(applyInkbrushRetreatRoll(brain, actor, 0.7, true), true);
+  assert.equal(actor.intent.fire, true);
+  actor._prevIntent.fire = true;
+  actor.weaponRunner.catalogState = { pending: true };
+  assert.equal(applyInkbrushRetreatRoll(brain, actor, 0.7, true), true);
+  assert.equal(actor.intent.fire, true);
+  actor.weaponRunner.catalogState.pending = false;
+  actor.weaponRunner.rolling = true;
+  assert.equal(applyInkbrushRetreatRoll(brain, actor, 0.7, true), true);
+  assert.equal(actor.intent.fire, true);
+  for (const [mode, groundTeam, ink, move] of [
+    ['fight', 2, 0.7, true], ['retreat', 1, 0.7, true],
+    ['retreat', 2, 0.1, true], ['retreat', 2, 0.7, false],
+  ]) {
+    brain.mode = mode; actor.groundTeam = groundTeam;
+    actor.intent.fire = false; actor.intent.squid = true;
+    assert.equal(applyInkbrushRetreatRoll(brain, actor, ink, move), false);
+    assert.equal(actor.intent.fire, false);
+    assert.equal(actor.intent.squid, true);
+  }
+  brain.mode = 'retreat'; actor.groundTeam = 2; actor.weapon = makeWeapon('normal');
+  assert.equal(applyInkbrushRetreatRoll(brain, actor, 0.7, true), false);
 });

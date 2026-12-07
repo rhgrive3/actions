@@ -66,6 +66,32 @@ function frameActor(actor, frame) {
   };
 }
 
+// A live tower collider owns local contact; an escort goal or nearby floor
+// must not masquerade as the moving deck. Keep the geometric fallback only
+// for callers that have no installed collider.
+function groundedTowerRider(actor, row, engine, world, fallback = null) {
+  if (!actor?.grounded) return false;
+  const id = world?.towerBlockId;
+  if (Number.isInteger(id) && id >= 0) return actor.ground?.hit === true && actor.ground.block === id;
+  if (row?.onTower === true) return true;
+  const platform = point(engine.rule?.state?.position) || fallback;
+  if (!platform) return false;
+  const half = finite(engine.stage?.tower?.halfSize, 1.4);
+  const dy = actor.pos.y - platform.y;
+  return Math.abs(actor.pos.x - platform.x) <= half
+    && Math.abs(actor.pos.z - platform.z) <= half
+    && dy >= -0.28 && dy <= 0.32;
+}
+
+function holdGroundedTowerRider(brain, actor) {
+  if (actor.specialActive?.id === 'inkjet' || actor.specialActive?.id === 'zipcaster') return;
+  actor.intent?.move?.set?.(0, 0, 0);
+  actor.intent.jump = false;
+  brain.mvMag = 0;
+  brain.noProg = 0;
+  brain._needJump = false;
+}
+
 function aimTarget(actor, goal) {
   const p = point(goal.aim) || point(goal.pos);
   // Ranked rule goals provide world-space aim points. Magnitude alone cannot
@@ -355,9 +381,8 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower) {
   const towerRide = engine.mode === 'tower' && action === 'ride';
   const towerPlatformAction = engine.mode === 'tower' && (action === 'ride' || action === 'defend');
   const row = towerPlatformAction && a.grounded ? frameActor(a, frame) : null;
-  const alreadyRiding = towerPlatformAction && a.grounded && (row.onTower === true
-    || (horizontal < finite(engine.stage?.tower?.halfSize, 1.4) + 0.45
-      && dy >= -0.32 && dy <= 0.28));
+  const alreadyRiding = towerPlatformAction
+    && groundedTowerRider(a, row, engine, G.match?.rankedWorld, towerRide ? objective : null);
   if (alreadyRiding) move.set(0, 0, 0);
 
   const originalSpecial = !!it.special;
@@ -604,11 +629,9 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower) {
   brain.mode = 'ranked';
   brain._bombAim = false;
   brain._releaseBomb = false;
+  if (alreadyRiding) holdGroundedTowerRider(brain, a);
   brain._tail(dt, move, wantYaw, wantPitch, aimDist, move.lengthSq() > 0.01);
-  if (alreadyRiding && a.specialActive?.id !== 'inkjet' && a.specialActive?.id !== 'zipcaster') {
-    a.intent?.move?.set?.(0, 0, 0);
-    brain.mvMag = 0;
-  }
+  if (alreadyRiding) holdGroundedTowerRider(brain, a);
   // Preserve the native aim spring: a throw must not leave the hand until its
   // actual smoothed ray is lined up with the rule-owned ballistic target.
   // Otherwise the cooldown starts on a miss even though the bot was turning.
@@ -735,11 +758,7 @@ export function installRankedBots(api = {}) {
     if ((refill || duel) && nativeTail
       && typeof oldTail === 'function') {
       const row = rowForGoal;
-      const platform = point(engine.rule?.state?.position);
-      const riding = towerCombat && actor.grounded && (row.onTower || platform
-        && Math.abs(actor.pos.x - platform.x) <= finite(engine.stage?.tower?.halfSize, 1.4)
-        && Math.abs(actor.pos.z - platform.z) <= finite(engine.stage?.tower?.halfSize, 1.4)
-        && Math.abs(actor.pos.y - platform.y) <= 0.3);
+      const riding = towerCombat && groundedTowerRider(actor, row, engine, match.rankedWorld);
       if (riding && !refill) {
         // Aim and weapon-specific charge/release still come from combat. A
         // rider must not strafe off the moving deck while defending it.
@@ -751,10 +770,7 @@ export function installRankedBots(api = {}) {
         actor.intent.jump = false;
       }
       oldTail.apply(this, nativeTail);
-      if (riding && !refill && actor.specialActive?.id !== 'inkjet' && actor.specialActive?.id !== 'zipcaster') {
-        actor.intent?.move?.set?.(0, 0, 0);
-        this.mvMag = 0;
-      }
+      if (riding && !refill) holdGroundedTowerRider(this, actor);
       return result;
     }
     // Native perception and reaction timing still run; restore steer progress
