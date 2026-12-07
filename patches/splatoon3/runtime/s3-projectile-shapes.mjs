@@ -410,7 +410,21 @@ function createWetSlash(THREE, scene) {
   mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   mesh.setColorAt(0, new THREE.Color(1, 1, 1)); mesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
   mesh.frustumCulled = false; mesh.count = 0; mesh.visible = false; mesh.castShadow = true;
-  scene.add(mesh);
+  scene?.add?.(mesh);
+  return mesh;
+}
+
+const WET_SLASH_KEEPERS = new WeakMap();
+
+export function wetSlashProgramKeeper(THREE) {
+  if (!THREE || (typeof THREE !== 'object' && typeof THREE !== 'function')) return null;
+  let mesh = WET_SLASH_KEEPERS.get(THREE);
+  if (mesh) return mesh;
+  mesh = createWetSlash(THREE, null);
+  mesh.count = 0;
+  mesh.visible = true;
+  mesh.name = 'keeper:s3-wet-slash-1';
+  WET_SLASH_KEEPERS.set(THREE, mesh);
   return mesh;
 }
 
@@ -720,6 +734,10 @@ export function installS3ProjectileShapes(api) {
   if (!P || Object.hasOwn(P, INSTALLED)) return;
   Object.defineProperty(P, INSTALLED, { value: true });
   const draw = P._draw, clear = P.clear;
+  P.warmS3Shapes = function () {
+    const R = this._s3Shapes || (this._s3Shapes = createRenderer(THREE, this.scene));
+    return [R.body, R.slashH, R.slashV, R.shell, R.core, R.sparks, R.sheets.mesh, R.sheets.drillMesh];
+  };
   P._draw = function (a, b, c) {
     for (const p of this.list) p.s3Shape = cachedS3ShapeKind(p);
     const result = arguments.length === 0 ? draw.call(this)

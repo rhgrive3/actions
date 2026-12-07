@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fixture } from './source-fixture.mjs';
-import { s3ShapeKind, bodyParams, crescentGeometry, S3_SHAPE, BODY_KIND, splatanaHorizontalSweep } from '../runtime/s3-projectile-shapes.mjs';
+import { s3ShapeKind, bodyParams, crescentGeometry, S3_SHAPE, BODY_KIND, splatanaHorizontalSweep, wetSlashProgramKeeper } from '../runtime/s3-projectile-shapes.mjs';
 
 const snapshot = p => JSON.stringify([p.wid, p.type, p.age, p.delay, p.damage, p.life, p.radius, p.size, p.grav, p.drag,
   p.pos.toArray(), p.vel.toArray(), p.seed, p.catalog?.travel ?? null, p.catalog?.bounces ?? null]);
@@ -271,4 +271,112 @@ test('charged selector does not rotate Dental waves or swing sheets into the ver
         id + ' swing sheet shares the projectile plane');
     }
   }
+});
+
+test('warmS3Shapes pre-allocates 8 idle hidden objects idempotently, preserves wetSlashV === null, and reuses _s3Shapes on first shot', async () => {
+  const f = await api(), system = f.G.projectiles;
+  const scene = new f.THREE.Scene();
+  system.scene = scene;
+  assert.equal(system._s3Shapes, undefined, 'shapes renderer starts unallocated');
+  assert.equal(typeof system.warmS3Shapes, 'function', 'warmS3Shapes is installed on Projectiles.prototype');
+  const sceneCountBefore = scene.children.length;
+
+  const first = system.warmS3Shapes();
+  const R = system._s3Shapes;
+  assert.ok(R, 'warmS3Shapes initializes _s3Shapes');
+  const expected = [R.body, R.slashH, R.slashV, R.shell, R.core, R.sparks, R.sheets.mesh, R.sheets.drillMesh];
+  assert.equal(first.length, 8, 'returns all 8 eager S3 projectile objects');
+  for (let i = 0; i < expected.length; i++) assert.equal(first[i], expected[i], `warmS3Shapes()[${i}] matches expected mesh`);
+  assert.equal(R.wetSlashV, null, 'wetSlashV stays lazily null after warmS3Shapes (wiper-wet-wave contract)');
+
+  for (const o of first) {
+    assert.equal(o.visible, false, 'warmed object starts hidden');
+    if (o.isInstancedMesh) assert.equal(o.count, 0, 'warmed InstancedMesh starts with 0 instances');
+    assert.equal(o.parent, scene, 'warmed object is attached to projectile scene');
+  }
+  assert.equal(R.sparks.isPoints, true, 'sparks entry is Points');
+  const sceneCountAfterFirst = scene.children.length;
+  assert.equal(sceneCountAfterFirst, sceneCountBefore + 8, 'adds 8 objects to scene once');
+
+  const second = system.warmS3Shapes();
+  assert.equal(system._s3Shapes, R, 'repeat warmS3Shapes is idempotent on _s3Shapes');
+  assert.equal(second.length, 8);
+  for (let i = 0; i < 8; i++) assert.equal(second[i], first[i], `repeat warmS3Shapes returns same object[${i}]`);
+  assert.equal(scene.children.length, sceneCountAfterFirst, 'repeat warmS3Shapes adds no duplicate scene children');
+  assert.equal(system._s3Shapes.wetSlashV, null, 'repeat warmS3Shapes still keeps wetSlashV null');
+
+  fire(f, 'shooter', 3);
+  system.update(1 / 60);
+  system._draw();
+  assert.equal(system._s3Shapes, R, 'first shot reuses the warmed _s3Shapes instance');
+  assert.equal(system._s3Shapes.body, first[0], 'first shot draws into the warmed body mesh');
+  assert.ok(system.s3ShapeCounts.body > 0, 'first shot renders normally after warm');
+  assert.equal(system._s3Shapes.wetSlashV, null, 'non-wet first shot keeps wetSlashV null');
+});
+
+test('wetSlashProgramKeeper caches per-THREE off-scene mesh matching production createWetSlash', async () => {
+  const f = await api(), system = f.G.projectiles;
+  const origSceneAdd = f.THREE.Scene.prototype.add;
+  let sceneAddCalls = 0;
+  let keeper, otherKeeper;
+  const otherTHREE = { ...f.THREE };
+  f.THREE.Scene.prototype.add = function (...args) {
+    sceneAddCalls++;
+    return origSceneAdd.apply(this, args);
+  };
+  try {
+    keeper = wetSlashProgramKeeper(f.THREE);
+    assert.ok(keeper, 'returns a keeper mesh');
+    assert.equal(wetSlashProgramKeeper(f.THREE), keeper, 'WeakMap returns the same keeper for the same THREE');
+
+    otherKeeper = wetSlashProgramKeeper(otherTHREE);
+    assert.notEqual(otherKeeper, keeper, 'WeakMap isolates keepers across distinct THREE instances');
+    assert.equal(wetSlashProgramKeeper(otherTHREE), otherKeeper, 'second THREE instance is also cached');
+  } finally {
+    f.THREE.Scene.prototype.add = origSceneAdd;
+  }
+
+  assert.equal(sceneAddCalls, 0, 'wetSlashProgramKeeper never adds to any Scene');
+  assert.equal(keeper.parent, null, 'keeper is never added to any Scene');
+  assert.equal(otherKeeper.parent, null, 'other keeper is never added to any Scene');
+  assert.equal(keeper.isInstancedMesh, true);
+  assert.equal(keeper.count, 0);
+  assert.equal(keeper.visible, true);
+  assert.equal(keeper.name, 'keeper:s3-wet-slash-1');
+  assert.equal(keeper.castShadow, true);
+  assert.equal(keeper.frustumCulled, false);
+  assert.ok(keeper.instanceColor, 'keeper retains instanceColor buffer');
+
+  fire(f, 's3-saber-normal', 40);
+  system._draw();
+  const prod = system._s3Shapes.wetSlashV;
+  assert.ok(prod, 'charged Splatana Normal allocates production wetSlashV');
+  assert.notEqual(prod, keeper, 'production mesh is distinct from off-scene keeper');
+
+  assert.equal(keeper.material.type, prod.material.type);
+  assert.equal(keeper.material.customProgramCacheKey(), 's3-wet-slash-1');
+  assert.equal(keeper.material.customProgramCacheKey(), prod.material.customProgramCacheKey());
+  assert.equal(keeper.material.roughness, prod.material.roughness);
+  assert.equal(keeper.material.clearcoat, prod.material.clearcoat);
+  assert.equal(keeper.material.clearcoatRoughness, prod.material.clearcoatRoughness);
+  assert.equal(keeper.material.envMapIntensity, prod.material.envMapIntensity);
+  assert.equal(keeper.material.side, prod.material.side);
+
+  const compileShader = mat => {
+    const sh = {
+      vertexShader: '#include <common>\n#include <begin_vertex>\n',
+      fragmentShader: '#include <common>\n#include <clipping_planes_fragment>\n#include <color_fragment>\n#include <emissivemap_fragment>\n',
+    };
+    mat.onBeforeCompile(sh);
+    return sh;
+  };
+  assert.deepEqual(compileShader(keeper.material), compileShader(prod.material), 'keeper and production share identical compiled shader hooks');
+
+  assert.equal(keeper.geometry.attributes.position.count, prod.geometry.attributes.position.count);
+  assert.deepEqual(Array.from(keeper.geometry.attributes.position.array), Array.from(prod.geometry.attributes.position.array));
+  assert.deepEqual(Array.from(keeper.geometry.attributes.normal.array), Array.from(prod.geometry.attributes.normal.array));
+  assert.deepEqual(Array.from(keeper.geometry.index.array), Array.from(prod.geometry.index.array));
+  assert.equal(keeper.instanceMatrix.usage, prod.instanceMatrix.usage);
+  assert.equal(keeper.instanceColor.usage, prod.instanceColor.usage);
+  assert.ok(keeper.instanceMatrix.count >= 1);
 });
