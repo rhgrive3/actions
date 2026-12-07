@@ -199,6 +199,7 @@ test('M-5: RankedWorld._updateClams and _updateInventories reuse scratch buffers
   const match = { mode: 'clams', actors: [actor] };
   const world = new RankedWorld({ G, THREE }, match, makeClamsStage());
 
+  try {
   const clamA = { id: 'clam-1', kind: 'small', team: null, pos: [1, 0, 2], velocity: [0, 0, 0], carrier: null };
   const stateClams = [clamA];
   const protoInventories = Object.create({ inheritedKey: { small: 3, power: false } });
@@ -267,5 +268,7 @@ test('M-5: RankedWorld._updateClams and _updateInventories reuse scratch buffers
   assert.equal(world._clamsScratch.length, 0);
   assert.equal(world._clamSetScratch.busy, false);
 
-  world.dispose();
+  } finally {
+    world.dispose();
+  }
 });
