@@ -971,8 +971,8 @@ function damageSubObjectsInRadius(api,projectiles,source,center,radius,damageAt,
   if(active.length){
     const leases=projectiles._s3SubSnapshots ||= {depth:0,frames:[]},depth=leases.depth++;
     const snap=leases.frames[depth] ||= [];snap.length=active.length;
-    for(let i=0;i<active.length;i++)snap[i]=active[i];
     try{
+      for(let i=0;i<active.length;i++)snap[i]=active[i];
       for(let i=0;i<snap.length;i++){
         const target=snap[i];
         if(!target||target.dead)continue;
