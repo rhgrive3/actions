@@ -94,7 +94,7 @@ function setup(mode, action, pos = [4, 0, 0], actorOptions = {}) {
   const match = { ranked: engine, playing: () => true };
   class LocalBotBrain extends FakeBotBrain {}
   installRankedBots({ G: { match }, BotBrain: LocalBotBrain });
-  return { actor, brain: new LocalBotBrain(actor), engine, goal, seen };
+  return { actor, brain: new LocalBotBrain(actor), engine, goal, seen, match };
 }
 
 test('ranked bots path to rule-owned paint goals and keep the normal aim/movement tail', () => {
@@ -397,4 +397,45 @@ test('Phase 4 Layer 4 (Role 8): ranked zones resets refill on death (RK-3) and p
   assert.equal(zb._turfPaintPitchReady, true);
   assert.equal(zb._turfPaintNeedPaint, true);
   assert.ok(capturedMove && Math.hypot(capturedMove.x, capturedMove.z) > 0.5, 'zone patrol must produce active move toward unpainted quadrant');
+});
+
+test('Tower boarding uses actual live collider rather than nearby floor or escort goal', () => {
+  const board = setup('tower', 'ride', [1, 0.28, 0]);
+  board.engine.rule.state = { position: [1, 0.28, 0] };
+  board.match.rankedWorld = { towerBlockId: 9 };
+  board.actor.ground = { hit: true, block: 8 };
+  board.brain.update(1 / 60);
+  assert.equal(board.actor.intent.jump, true, 'nearby floor is not the deck');
+  const escort = setup('tower', 'defend', [0.5, 0, 0]);
+  escort.engine.rule.state = { position: [8, 1, 0] };
+  escort.match.rankedWorld = { towerBlockId: 9 };
+  escort.actor.ground = { hit: true, block: 8 };
+  escort.brain._steer = () => new Vec3(1, 0, 0);
+  escort.brain.update(1 / 60);
+  assert.deepEqual(escort.actor.intent.move, new Vec3(1, 0, 0), 'escort goal must not freeze navigation');
+});
+test('actual grounded Tower riders suppress late native jump requests without changing fire', () => {
+  for (const duel of [false, true]) {
+    const { actor, brain, engine, match } = setup('tower', 'defend', [1, 1, 0], { pos: new Vec3(1, 1, 0) });
+    engine.rule.state = { position: [1, 1, 0] };
+    match.rankedWorld = { towerBlockId: 9 };
+    actor.ground = { hit: true, block: 9 };
+    brain.nativeMode = 'fight';
+    brain.nativeInput = { fire: true, jump: true };
+    if (duel) {
+      brain.target = { team: 1, alive: true, pos: new Vec3(1, 1, 5) };
+      brain.seeTimer = 1;
+    }
+    const tail = brain._tail;
+    brain._tail = function (...args) {
+      tail.apply(this, args);
+      actor.intent.jump = true;
+      this._needJump = true;
+    };
+    brain.update(1 / 60);
+    assert.equal(actor.intent.jump, false);
+    assert.equal(brain._needJump, false);
+    assert.equal(actor.intent.fire, true);
+    assert.deepEqual(actor.intent.move, new Vec3());
+  }
 });

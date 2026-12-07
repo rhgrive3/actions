@@ -86,10 +86,16 @@ test('long-lived mine proof survives same-owner retired births and owner respawn
  const mine=a.f.G.projectiles.throwBomb(a.o);mine.pos.set(0,.7,0);mine.prev.copy(mine.pos);mine.phase='deployed';mine.vel.set(0,0,0);mine.activeAt=0;mine.deployedAt=0;mine.expireAt=Infinity;a.f.G.projectiles.update(1/60);
  tickTo(a,b);
  a.o.weapon={...a.o.weapon,sub:'angleShooter'};
- for(let i=0;i<110;i++){const shot=a.f.G.projectiles.throwBomb(a.o);shot.age=10;for(let j=0;j<2;j++)a.f.G.projectiles.update(1/60);tickTo(a,b);}
+ for(let i=0;i<110;i++){const shot=a.f.G.projectiles.throwBomb(a.o);shot.age=10;stepWorld(a,2);tickTo(a,b);stepWorld(b,2);}
+ // The retired-birth stress must not measure a still-live Angle Shooter line.
+ // Advance both actual simulation clocks with the victim outside both ranges.
+ stepWorld(a,120);tickTo(a,b);stepWorld(b,120);
  assert.ok(a.f.G.projectiles._s3SubObjects.includes(mine),'source mine remained alive');
+ assert.ok(!a.f.G.projectiles._s3SubObjects.some(o=>o.subId==='angleShooter'),'source lines retired');
+ assert.ok(!b.f.G.projectiles._s3SubObjects.some(o=>o.subId==='angleShooter'),'receiver lines retired');
+ assert.equal(b.v.s3.revealedUntil?.[0],undefined,'no earlier mark can satisfy the mine assertion');
  a.o.splat(null,'water');a.o.respawn();const packets=tickTo(a,b);const remotePeer=b.nm._peer('a');remotePeer.tr=Math.max(remotePeer.tr||0,packets.at(-1).ts);b.nm._sample(b.o,remotePeer.tr,0);b.nm.applyRemote(b.o,1/60);assert.equal(b.o.netLife,a.o.netLife);assert.ok(a.o.netLife>mine.sourceLife);
- a.v.pos.set(0,0,2);a.f.G.projectiles.update(1/60);const rows=capture(a),mark=phaseRow(rows,'mark');assert.ok(mark,'old device marks after owner respawn');assert.equal(mark[5].sourceLife,mine.sourceLife);assert.equal(mark[5].life,a.o.netLife);
+ a.v.pos.set(0,0,2);a.f.G.projectiles.update(1/60);const rows=capture(a),mark=phaseRow(rows,'mark');assert.ok(mark,'old device marks after owner respawn');assert.equal(mark[5].subId,'inkMine');assert.equal(mark[5].sourceLife,mine.sourceLife);assert.equal(mark[5].life,a.o.netLife);
  deliver(b,'a',rows,nonTerminal);b.v.pos.set(0,0,2);assert.ok(stepUntil(b,()=>b.v.s3.revealedUntil?.[0]>b.f.G.time,60));near(b.v.s3.revealedUntil[0]-b.f.G.time,5*gearCurve(10,1,.55,.1));
 });
 test('ordered JSON tick mark cannot replace receiver contact lost to receiver visual removal',async()=>{
