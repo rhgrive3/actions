@@ -1,7 +1,7 @@
 // Weak-weapon Bot combat AI adapter (2026-11-25).
 // Applied after adaptBotTurfPaint on src/game/bots.js; leaves strong families
 // (shooter, dualies, slosher) completely untouched.
-const IMPORT = "import { botWeakWeaponCombat } from '../../patches/splatoon3/runtime/bot-weak-weapon-combat.mjs';\n";
+const IMPORT = "import { botWeakWeaponCombat } from '../../patches/splatoon3/runtime/bot-weak-weapon-combat.mjs';\nimport { applyInkbrushRetreatRoll } from '../../patches/splatoon3/runtime/bot-ai-brush.mjs';\n";
 
 export function adaptBotWeakWeaponCombat(rel, code, replaceOnce) {
   if (rel !== 'src/game/bots.js') return code;
@@ -25,6 +25,14 @@ export function adaptBotWeakWeaponCombat(rel, code, replaceOnce) {
     "        const _weakAim = botWeakWeaponCombat(this, G, a, dt, move, _wctx);\n" +
     "        if (_weakAim) { wantYaw = _weakAim.wantYaw; wantPitch = _weakAim.wantPitch; }\n",
     'bot weak-weapon combat hook'
+  );
+
+  // Use the existing retreat route, but let Inkbrush roll legally over hostile ink.
+  code = replaceOnce(
+    code,
+    "        // retreat: swim away through own ink, keep eyes on the threat\n        it.squid = true;\n",
+    "        // retreat: swim away through own ink, keep eyes on the threat\n        it.squid = true;\n        if (brush) applyInkbrushRetreatRoll(this, a, dt, inkFrac);\n",
+    'bot inkbrush retreat mobility'
   );
 
   // Speed up splatling sweep while streaming so full-charge bursts cover wide turf instead of overpainting
