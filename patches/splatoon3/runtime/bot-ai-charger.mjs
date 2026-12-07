@@ -19,6 +19,7 @@
 //    (1.2s full charge loads 5 rounds, 37.5% cost, no Charge Keep, 5-round sweeping fan & magazine preservation)
 
 import { specialAllowsMain } from './bot-special-movement.mjs';
+import { getWeaponTurfOverride } from './bot-ai-weapon-turf-overrides.mjs';
 import * as turfPaint from './bot-turf-paint.mjs';
 
 const GOLDEN_ANGLE = 2.399963229728653;
@@ -939,7 +940,9 @@ export function applyChargerTurfPaint(brain, G, actor, dt, move, wantMove, baseY
       || (!cache && pathRem > farThresh);
     const preferCloseTap = !corridorLong && nearUnpainted && farDist <= 8.0 && !enemyAhead;
     const isLongSlot = tuning.longLineEvery > 0 && (shotIdx % tuning.longLineEvery === tuning.longLineEvery - 1);
-    if (safeInk >= tuning.longLineInkMin) {
+    const _cOv = getWeaponTurfOverride(w);
+    const _effLongLineMin = Number.isFinite(_cOv?.longLineInkMin) ? _cOv.longLineInkMin : tuning.longLineInkMin;
+    if (safeInk >= _effLongLineMin) {
       if (!preferCloseTap && farUnpainted) {
         // True 1.00 full charge: breaks 0.98 cliff in catalog-charger-paint.mjs (+9.2%..+30.6% paint area)
         targetCharge = tuning.fullChargeTarget ?? 0.999;

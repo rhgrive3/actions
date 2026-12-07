@@ -13,6 +13,7 @@
 // - MatchGuy Turf Painting Guide: https://spl3.ink/matchguy-vol03/
 
 import { specialAllowsMain } from './bot-special-movement.mjs';
+import { getWeaponTurfOverride } from './bot-ai-weapon-turf-overrides.mjs';
 
 const EPS = 1e-6;
 const GOLDEN_ANGLE = 2.399963229728653;
@@ -711,8 +712,9 @@ export function applyRollerTurfPaint(brain, G, actor, dt, move, wantMove, baseYa
 
   // 9b. Dynamo Roller (all turf!) & Big Swig frontline/enemy-ink/ranked horizontal flick mode (WD-3)
   if (arch.paintStyle === 'horiz_flick' || wideFrontlineFlick) {
-    const fanMax = wideFrontlineFlick ? 0.28 : 0.58;
-    const flickPitch = wideFrontlineFlick ? -0.05 : arch.paintPitch;
+    const _rOv = getWeaponTurfOverride(actor.weapon);
+    const fanMax = wideFrontlineFlick ? 0.28 : (Number.isFinite(_rOv?.fanMax) ? _rOv.fanMax : 0.58);
+    const flickPitch = wideFrontlineFlick ? -0.05 : (Number.isFinite(_rOv?.paintPitch) ? _rOv.paintPitch : arch.paintPitch);
     pState.latchedPitch = flickPitch;
     if (pState.phase === 'commit_flick') {
       pState.timer += stepDt;
@@ -772,7 +774,8 @@ export function applyRollerTurfPaint(brain, G, actor, dt, move, wantMove, baseYa
   // instead of walking slowly in kid form over already-flicked turf (eliminates overlap & refill soft-lock).
   const wantSustainWideRoll = false; // Big Swig horizontal flick fan (13 droplets) out-paints slow roll & avoids open-field deaths
   const wantSustainNormalRoll = arch.id === 'normal' && wantMove && inkFrac > 0.12 && !wr?.s3RollerAttack?.rollHoldBroken && (!onOwnInk || !cache?.multiActive || cache.effOwn < 0.45);
-  const sweepStep = arch.id === 'wide' ? 0.48 : (arch.id === 'normal' ? 0.44 : 0.48);
+  const _rOv9c = getWeaponTurfOverride(actor.weapon);
+  const sweepStep = Number.isFinite(_rOv9c?.sweepStep) ? _rOv9c.sweepStep : (arch.id === 'wide' ? 0.48 : (arch.id === 'normal' ? 0.44 : 0.48));
 
   if (wantSustainWideRoll || wantSustainNormalRoll) {
     // Hold fire continuously through post-swing cooldown into rolling so rollHoldBroken stays false!

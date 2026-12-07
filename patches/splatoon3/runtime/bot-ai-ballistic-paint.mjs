@@ -12,6 +12,8 @@
 // - Leaves lateral strafe execution to Track A resolvePathStrafeScale unless ctx.strafeHandled = true
 // - Respects ctx.rankedMode / ctx.suppressStrafe / ctx.preserveAim / ctx.forcePaintLatch
 
+import { getWeaponTurfOverride } from './bot-ai-weapon-turf-overrides.mjs';
+
 const _trackBProfileCache = new WeakMap();
 const _trackBAimOut = { wantYaw: NaN, wantPitch: NaN };
 
@@ -135,17 +137,26 @@ export function deriveTrackBPaintProfile(weapon, rawFamily) {
   } else {
     sweepAmp = clampVal(0.56 - 0.14 * clamp01(degSwerve / 12.0), 0.40, 0.58);
   }
-  const sweepRate = clampVal(2.35 - 0.045 * Math.max(repeatFrame - 5, 0), 1.85, 2.40);
+  let sweepRate = clampVal(2.35 - 0.045 * Math.max(repeatFrame - 5, 0), 1.85, 2.40);
 
   // 3. Lateral strafe ratio monotonically derived from firing MoveSpeed (m/s)
-  const strafe = isBucketStrong
+  let strafe = isBucketStrong
     ? 0.32
     : clampVal(0.18 + 0.30 * clamp01((moveSpeed - 2.40) / 2.90), 0.18, 0.48);
 
   // 4. Ink hysteresis floor (Bottle unified at 0.12 to eliminate s.frame reset; high-cost sloshers up to 0.24)
-  const minPaintInk = isBottleHold
+  let minPaintInk = isBottleHold
     ? 0.12
     : clampVal(Math.max(0.10, 2.0 * inkConsume), 0.10, 0.25);
+
+  const _ov = getWeaponTurfOverride(weapon);
+  if (_ov) {
+    if (Number.isFinite(_ov.pitch)) pitch = _ov.pitch;
+    if (Number.isFinite(_ov.sweepAmp)) sweepAmp = _ov.sweepAmp;
+    if (Number.isFinite(_ov.sweepRate)) sweepRate = _ov.sweepRate;
+    if (Number.isFinite(_ov.strafe)) strafe = _ov.strafe;
+    if (Number.isFinite(_ov.minPaintInk)) minPaintInk = _ov.minPaintInk;
+  }
 
   const profile = Object.freeze({
     pitch,
@@ -156,6 +167,7 @@ export function deriveTrackBPaintProfile(weapon, rawFamily) {
     stringerChargeCap: 0.22,
     pitchWaveAmp,
     minPaintInk,
+    continuousHold: Boolean(_ov?.continuousHold),
     effRange,
     isLongHorizontal,
     isBottleHold,
@@ -237,8 +249,9 @@ export function applyShooterTurfPaint(brain, G, actor, dt, move, wantMove, baseY
     return null;
   }
 
-  if (validated && ctx?.wantPaintNow && inkFrac > minInk && (wr?.cooldown || 0) <= 1e-6) {
+  if (validated && ctx?.wantPaintNow && inkFrac > minInk && (profile?.continuousHold || (wr?.cooldown || 0) <= 1e-6)) {
     it.fire = true;
+    it.squid = false;
   }
   return null;
 }
