@@ -297,3 +297,24 @@ test('stabilizeBotForm consumes _s3BotFormIntentBypass once and enforces minimum
   assert.equal(a.intent.squid, false, 'bypass succeeds once cooldown >= 0.08s');
   assert.equal(a._s3BotFormIntentBypass, false);
 });
+
+test('navOwnsMove preserves nav route when Target-18 roller has enemy on upper floor (dy >= 0.9)', () => {
+  const target = { pos: { x: 0, y: 4.0, z: 1 } };
+  const actor = {
+    weapon: { kind: 'roller', id: 'roller', range: 9.5 },
+    pos: { x: 0, y: 0, z: 0 },
+    intent: { fire: false, squid: false },
+    weaponRunner: { cooldown: 0, charging: false },
+    groundTeam: 1,
+  };
+  const brain = { react: 0, seeTimer: 1.2, strafeS: 0.5, target, path: [0], pi: 0, _combatDirectTarget: null };
+  const move = makeMove().set(1, 0, 0);
+  const ctx = {
+    family: 'roller', dist: 1, range: 9.5, dx: 0, dz: 1, dy: 4.0,
+    enemyVisible: true, aimed: false, off: 0, inkFrac: 0.8,
+    idealYaw: 0, idealPitch: 0.8, wantYaw: 0, wantPitch: 0.8,
+  };
+  botWeakWeaponCombat(brain, {}, actor, 1 / 60, move, ctx);
+  assert.equal(ctx.preserveMove, true, 'roller must keep nav route when enemy is on upper floor');
+  assert.ok(move.x > 0.5 && Math.abs(move.z) < 1e-8, 'nav move vector preserved');
+});

@@ -236,7 +236,14 @@ export function botWeakWeaponCombat(brain, G, actor, dt, move, ctx) {
     : (rawFamily === 'brush' || rawFamily === 'roller')
       ? (Number.isFinite(w?.range) && w.range > 0 ? w.range : (rawFamily === 'brush' ? 8.6 : 9.5))
       : ctx.range;
-  const target18InCombat = isTarget18 && ctx.enemyVisible && ctx.dist <= effNavRange * 1.05;
+  const dyVal = Number.isFinite(ctx.dy)
+    ? ctx.dy
+    : (brain.target?.pos && actor?.pos ? (brain.target.pos.y - actor.pos.y) : 0);
+  const canHoldHighGround =
+    dyVal <= -0.9 &&
+    (rawFamily === 'charger' || rawFamily === 'splatling' || rawFamily === 'stringer' || w?.id === 's3-shooter-heavy');
+  const allowElevationOverride = Math.abs(dyVal) < 0.9 || canHoldHighGround;
+  const target18InCombat = isTarget18 && allowElevationOverride && ctx.enemyVisible && ctx.dist <= effNavRange * 1.05;
 
   // The navigation owner has already checked floor, clearance and LOS.
   // Keep navigation's route in `move` when off-direct or elevated, while still
