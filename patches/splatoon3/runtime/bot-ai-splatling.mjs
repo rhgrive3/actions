@@ -74,8 +74,8 @@ export const SPLATLING_ARCHETYPES = Object.freeze({
     dualMode: false,
     // Combat
     combatFullSpin: 0.88,
-    combatMidSpin: 0.70,
-    combatCloseSpin: 0.42,
+    combatMidSpin: 0.56,
+    combatCloseSpin: 0.28,
     combatCloseDistRatio: 0.48,
     combatMidDistRatio: 0.76,
     prefRangeRatio: 0.78,
