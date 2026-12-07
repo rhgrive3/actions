@@ -243,7 +243,7 @@ export function computeStringerCombatCharge(
     if (dist < 13.5) {
       base = Math.min(0.58, explosiveFloor);
     } else if (dist < 17.5) {
-      base = lerp(0.70, 0.90, clamp((dist - 13.5) / 5.5, 0, 1));
+      base = lerp(0.70, 0.90, clamp((dist - 13.5) / 4.0, 0, 1));
     } else {
       base = 0.96;
     }
@@ -300,7 +300,7 @@ export function computeStringerArcPitch(dist, charge, archetype) {
   if (dist <= 6.5 || flatReach <= 1) return 0;
   const ratio = dist / flatReach;
   if (ratio <= 0.72) return 0;
-  // Gentle upward lob (up to ~7.5 deg = 0.13 rad) so arrows drop cleanly onto target height
+  // Gentle upward lob (up to ~4.3 deg = 0.075 rad) so arrows drop cleanly onto target height
   return clamp((ratio - 0.72) * 0.22, 0, 0.075);
 }
 
