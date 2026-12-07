@@ -1555,11 +1555,8 @@ function clusterTopology(src, cell, sigs) {
       }
       // 2) restore static depth instead of clearing, then draw only what moves
       const stat = this._statSet || (this._statSet = new Set());
-      if (this._statSetSrc !== this.static || this._statSetLen !== this.static.length) {
-        stat.clear();
-        for (let i = 0; i < this.static.length; i++) stat.add(this.static[i].o);
-        this._statSetSrc = this.static; this._statSetLen = this.static.length;
-      }
+      stat.clear();
+      for (let i = 0; i < this.static.length; i++) stat.add(this.static[i].o);
       let hasDynamic = false;
       const stack = this._dynStack || (this._dynStack = []);
       stack.length = 0;
