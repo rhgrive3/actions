@@ -713,18 +713,7 @@ function shouldEnterBrushRoll(
   return false;
 }
 
-/**
- * Applies authentic, human-like, lightweight Splatoon 3 Brush combat AI:
- * - Zero cheats: preserves ctx.wantYaw/wantPitch aimError, never peeks hidden targets, never mutates weapon stats.
- * - Inkbrush (パブロ): zigzag flanking approach (squid on own ink, enemy-ink-immune roll if rolling on enemy ink),
- *   rapid close-range swings, and evasive disengage at low HP.
- * - Octobrush (ホクサイ): squid-swim ambush/approach, wide lateral strafe-swings in 3-shot range to break
- *   enemy tracking while landing wide horizontal splashes.
- * - Painbrush (フィンセント): strict reach/aim discipline before committing the 23F initial SwingFrame windup;
- *   never squid-cancels during pending windup; chains fast 14F follow-up swings while target stays in reach;
- *   cuts swings early and resets if enemy escapes range or ink runs low.
- */
-// Only change locomotion after the existing AI has already selected retreat.
+/** Change Inkbrush locomotion only after the existing AI has selected retreat. */
 export function applyInkbrushRetreatRoll(brain, actor, inkFrac, wantMove) {
   const it = actor?.intent;
   const wr = actor?.weaponRunner;
@@ -748,6 +737,17 @@ export function applyInkbrushRetreatRoll(brain, actor, inkFrac, wantMove) {
   return true;
 }
 
+/**
+ * Applies authentic, human-like, lightweight Splatoon 3 Brush combat AI:
+ * - Zero cheats: preserves ctx.wantYaw/wantPitch aimError, never peeks hidden targets, never mutates weapon stats.
+ * - Inkbrush (パブロ): zigzag flanking approach (squid on own ink, enemy-ink-immune roll if rolling on enemy ink),
+ *   rapid close-range swings, and evasive disengage at low HP.
+ * - Octobrush (ホクサイ): squid-swim ambush/approach, wide lateral strafe-swings in 3-shot range to break
+ *   enemy tracking while landing wide horizontal splashes.
+ * - Painbrush (フィンセント): strict reach/aim discipline before committing the 23F initial SwingFrame windup;
+ *   never squid-cancels during pending windup; chains fast 14F follow-up swings while target stays in reach;
+ *   cuts swings early and resets if enemy escapes range or ink runs low.
+ */
 export function applyBrushCombat(brain, G, actor, dt, move, ctx) {
   const it = actor?.intent;
   const wr = actor?.weaponRunner;

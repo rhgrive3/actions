@@ -41,12 +41,16 @@ test('CPU-4: bot-weak-weapon-combat-adapter reuses this._weakCombatCtx scratch a
   const src = [
     "if (hpFrac < 0.34 && family !== 'roller' && a.lastDamage < 0.8) {}",
     "        if (!it.fire && !a.weaponRunner.charging) wantPitch += botCoverBomb(this, a, dist, a.ink, selectedSubCost(a, SUB), dt);",
+    "        // retreat: swim away through own ink, keep eyes on the threat",
+    "        it.squid = true;",
     "      this.sweep += dt * (family === 'charger' ? 0.8 : 2.1);",
     "",
   ].join('\n');
   const out = adaptBotWeakWeaponCombat('src/game/bots.js', src, replaceOnce);
   assert.match(out, /this\._weakCombatCtx/);
   assert.match(out, /botWeakWeaponCombat\(this, G, a, dt, move, _wctx\)/);
+  assert.match(out, /if \(brush\) applyInkbrushRetreatRoll\(this, a, inkFrac, wantMove\);/);
+  assert.throws(() => adaptBotWeakWeaponCombat('src/game/bots.js', src.replace('        it.squid = true;\n', ''), replaceOnce), /missing anchor: bot inkbrush retreat mobility/);
   assert.throws(() => adaptBotWeakWeaponCombat('src/game/bots.js', out, replaceOnce), /repeated bots\.js transform/);
 });
 
