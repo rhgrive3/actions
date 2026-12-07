@@ -397,7 +397,7 @@ test('CH-3: source-controller skips 67-bone pose/FK/BodyBalance during settled h
   ctrl.formTime = 0.05;
   ctrl.advance(1 / 60, { form: 'swim', grounded: true });
   assert.equal(ctrl._skippedHiddenFrame, false, 'active morph must not skip');
-  assert.ok(sampleCalls > 0 && fkCalls > 0 && bodyBalanceCalls === 0 || bodyBalanceCalls > 0);
+  assert.ok(sampleCalls > 0 && fkCalls > 0);
   const samplesAfterMorph = sampleCalls;
 
   // Case 3: Settled hidden squid with specialActive -> MUST NOT skip.
