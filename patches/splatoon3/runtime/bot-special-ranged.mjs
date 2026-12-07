@@ -35,7 +35,8 @@ const aimed = (c,t=.13) => c.isAimed ? c.isAimed(t) : c.aligned === true;
 const mainRange = c => Math.max(1, Number(c.brain?._range?.()) || Number(c.actor.weapon?.range) || 16);
 const cacheClockSource = c => Number.isFinite(c.time) ? 'ctx' : Number.isFinite(c.world?.time) ? 'world' : 'match';
 const cacheClock = (c, clock) => clock === 'ctx' ? c.time : clock === 'world' ? c.world.time : c.world?.match?.time;
-const cacheClockOwner = (c, clock) => clock === 'match' ? c.world?.match : c.world;
+// Explicit context time is scoped to the per-special memory, which survives context wrapper recreation.
+const cacheClockOwner = (c, clock) => clock === 'ctx' ? c.memory : clock === 'match' ? c.world?.match : c.world;
 function cacheMatches(cache, now, clock, clockOwner, level, physics, enemy, ap, ep) {
   if (!cache || !Number.isFinite(now) || cache.clock !== clock || cache.clockOwner !== clockOwner) return false;
   const age = clock === 'match' ? cache.t - now : now - cache.t;

@@ -164,7 +164,8 @@ function aimStampThrow(ctx, state) {
   const point = memory.stampThrowPoint ||= { x: 0, y: 0, z: 0 };
   const clock = Number.isFinite(ctx.time) ? 'ctx' : Number.isFinite(world?.time) ? 'world' : 'match';
   const now = clock === 'ctx' ? ctx.time : clock === 'world' ? world.time : world?.match?.time;
-  const clockOwner = clock === 'match' ? world?.match : world;
+  // An explicit context clock belongs to the per-special memory, not a transient world wrapper.
+  const clockOwner = clock === 'ctx' ? memory : clock === 'match' ? world?.match : world;
   const level = world?.level || null;
   const physics = world?.physics || null;
   const ap = actor.pos, ep = enemy.pos;
