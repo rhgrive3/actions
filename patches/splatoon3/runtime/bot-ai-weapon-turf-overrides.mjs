@@ -35,7 +35,7 @@ export const UNTOUCHED_PARITY_WEAPON_IDS = Object.freeze([
 const OVERRIDES_BY_ID = Object.freeze({
   // === Track 1: Shooters (5 targets; all other shooters untouched) ===
   's3-shooter-heavy': Object.freeze({
-    pitch: -0.01, sweepAmp: 0.72, sweepRate: 2.40, strafe: 0.48, minPaintInk: 0.08, continuousHold: true,
+    pitch: -0.01, sweepAmp: 0.72, sweepRate: 2.40, strafe: 0.40, minPaintInk: 0.08, continuousHold: true,
   }),
   's3-shooter-first': Object.freeze({
     pitch: -0.02, sweepAmp: 0.68, sweepRate: 2.40, strafe: 0.48, minPaintInk: 0.08, continuousHold: true,
@@ -44,7 +44,7 @@ const OVERRIDES_BY_ID = Object.freeze({
     pitch: -0.015, sweepAmp: 0.62, sweepRate: 2.25, strafe: 0.38, minPaintInk: 0.10, burstPreBuffer: true,
   }),
   's3-shooter-expert': Object.freeze({
-    pitch: -0.015, sweepAmp: 0.60, sweepRate: 2.20, strafe: 0.32, minPaintInk: 0.10, continuousHold: true,
+    pitch: -0.015, sweepAmp: 0.60, sweepRate: 2.20, minPaintInk: 0.10, continuousHold: true,
   }),
   's3-shooter-short': Object.freeze({
     continuousHold: true,
