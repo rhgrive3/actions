@@ -45,7 +45,7 @@ function cacheMatches(cache, now, clock, clockOwner, level, physics, enemy, ap, 
   const adx = ap.x - cache.ax, ady = ap.y - cache.ay, adz = ap.z - cache.az;
   if (adx * adx + ady * ady + adz * adz > CACHE_POS_SQ) return false;
   const edx = ep.x - cache.ex, edy = ep.y - cache.ey, edz = ep.z - cache.ez;
-  if (edx * edx + edy * edy + edz * edz > CACHE_POS_SQ) return false;
+  if (!(edx * edx + edy * edy + edz * edz <= CACHE_POS_SQ)) return false;
   cache.lastTime = now;
   return true;
 }

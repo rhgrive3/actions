@@ -165,16 +165,17 @@ function aimStampThrow(ctx, state) {
   const clock = Number.isFinite(ctx.time) ? 'ctx' : Number.isFinite(world?.time) ? 'world' : 'match';
   const now = clock === 'ctx' ? ctx.time : clock === 'world' ? world.time : world?.match?.time;
   const clockOwner = clock === 'match' ? world?.match : world;
-  const age = (t) => clock === 'match' ? t - now : now - t;
   const level = world?.level || null;
   const physics = world?.physics || null;
   const ap = actor.pos, ep = enemy.pos;
   let cache = memory._stampThrowCache;
+  const age = clock === 'match' ? cache?.t - now : now - cache?.t;
+  const step = clock === 'match' ? cache?.lastTime - now : now - cache?.lastTime;
   if (
     cache &&
     Number.isFinite(now) &&
     cache.clock === clock && cache.clockOwner === clockOwner &&
-    age(cache.t) >= 0 && age(cache.t) < CACHE_TTL && age(cache.lastTime) >= 0 &&
+    age >= 0 && age < CACHE_TTL && step >= 0 &&
     cache.enemy === enemy &&
     cache.level === level &&
     cache.physics === physics &&
