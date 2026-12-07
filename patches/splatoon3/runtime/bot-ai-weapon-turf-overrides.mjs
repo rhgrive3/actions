@@ -68,10 +68,10 @@ const OVERRIDES_BY_ID = Object.freeze({
 
   // === Track 4: Chargers (9 targets) ===
   's3-charger-normalscope': Object.freeze({
-    longLineInkMin: 0.68, tapFanBias: true, strafeRatio: 0.48, sweepBoost: 1.28,
+    longLineInkMin: 0.85, tapFanBias: true, strafeRatio: 0.52, sweepBoost: 1.32,
   }),
   's3-charger-longscope': Object.freeze({
-    strafeRatio: 0.34,
+    longLineInkMin: 0.85, tapFanBias: true, strafeRatio: 0.46, sweepBoost: 1.32,
   }),
   's3-charger-pencil': Object.freeze({
     longLineInkMin: 0.42, strafeRatio: 0.56, sweepBoost: 1.25,
@@ -98,7 +98,7 @@ const OVERRIDES_BY_ID = Object.freeze({
 
   // === Track 7: Splatanas (3 targets) ===
   's3-saber-normal': Object.freeze({
-    paintPitch: -0.02, paintSweepAmp: 0.62, paintStrafe: 0.42, preferUnchargedPaint: true,
+    paintPitch: -0.02, paintSweepAmp: 0.62, paintStrafe: 0.46, preferUnchargedPaint: true, noTurfCharge: true,
   }),
   's3-saber-heavy': Object.freeze({
     paintPitch: -0.02, paintSweepAmp: 0.58, paintStrafe: 0.38, preferUnchargedPaint: true,
@@ -109,10 +109,10 @@ const OVERRIDES_BY_ID = Object.freeze({
     monoSweepRate: 1.55, monoHalfArc: 0.96, paintStrafe: 0.46,
   }),
   's3-spinner-hypershort': Object.freeze({
-    monoSweepRate: 1.65, monoHalfArc: 0.96, paintStrafe: 0.46,
+    monoSweepRate: 1.85, monoHalfArc: 0.98, paintStrafe: 0.50,
   }),
   'splatling': Object.freeze({
-    monoSweepRate: 1.60, monoHalfArc: 0.96, paintStrafe: 0.42,
+    monoSweepRate: 1.80, monoHalfArc: 0.98, paintStrafe: 0.46,
   }),
   's3-spinner-hyper': Object.freeze({
     monoSweepRate: 1.65, monoHalfArc: 0.98, paintStrafe: 0.36,
@@ -131,7 +131,7 @@ const OVERRIDES_BY_ID = Object.freeze({
     sweepAmp: 0.62, strafe: 0.46,
   }),
   's3-shelter-normal': Object.freeze({
-    sweepAmp: 0.60, strafe: 0.42,
+    sweepAmp: 0.62, strafe: 0.46,
   }),
 
   // === Track 10b: Blasters (7 targets) ===

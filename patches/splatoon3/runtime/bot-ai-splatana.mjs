@@ -1,3 +1,4 @@
+import { getWeaponTurfOverride } from './bot-ai-weapon-turf-overrides.mjs';
 // Dedicated Splatoon 3 Splatana (ワイパー系) Bot AI module.
 // Grounded in authentic Splatoon 3 gameplay mechanics and weapon wiki data:
 // - Inkipedia Splatana Stamper (ジムワイパー / s3-saber-normal): https://splatoonwiki.org/wiki/Splatana_Stamper
@@ -546,7 +547,8 @@ export function applySplatanaTurfPaint(brain, G, actor, dt, move, wantMove, base
   // (Stamper normal only; Wiper lite & Decavitator heavy stay 100% on horizontal band-painting).
   const longPathAhead = typeof brain._pathRemaining === 'function' ? brain._pathRemaining() > 14.0 : false;
   const effOwn = cache?.multiActive && Number.isFinite(cache.effOwn) ? cache.effOwn : 0.5;
-  const wantPathCharge = Boolean(
+  const _spNoChg = Boolean(actor.weapon?.catalogRecord?.parameters && getWeaponTurfOverride(actor.weapon)?.noTurfCharge);
+  const wantPathCharge = !_spNoChg && Boolean(
     profile.usePathChargeInTurf &&
     !brain.target &&
     wantMove &&
