@@ -122,7 +122,7 @@ export const BRELLA_ARCHETYPES = Object.freeze({
     combatSwimApproachFrac: 0.68,
     combatSwimBetweenShots: true,
     combatStrafeWeight: 0.55,
-    nakedRetreatHp: 50,
+    nakedRetreatHp: 72,
   }),
   compact: Object.freeze({
     key: 'compact',

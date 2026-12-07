@@ -50,7 +50,7 @@ export const ROLLER_ARCHETYPES = Object.freeze({
     rollJitterAmp: 0.10,
     swimJitterAmp: 0.12,
     strafeFreq: 2.35,
-    approachSideBias: 0.68,
+    approachSideBias: 0.78,
     cooldownSwimMin: 0.12,
   }),
   compact: Object.freeze({

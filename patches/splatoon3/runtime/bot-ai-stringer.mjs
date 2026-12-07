@@ -241,11 +241,9 @@ export function computeStringerCombatCharge(
     // Wellstring V converges 5 arrows right around 1st ring (0.50, -4 deg, ~14.0m flat) with 5 explosive bolts.
     // 2nd ring fans back out (-4 -> -12 deg) while extending range to ~21.4m flat (~25.9m arched).
     let base;
-    if (dist < 9.5) {
-      // Point-blank / rushed: release snappy 1st-ring burst instead of dying mid-1.5s charge
-      base = Math.max(0.24, explosiveFloor * 0.72);
-    } else if (dist < 13.5) {
-      base = Math.min(0.54, explosiveFloor);
+    if (dist < 13.5) {
+      // Always hit 1st-ring explosive convergence (~0.52) so all 5 explosive bolts cluster for lethal 1-shot!
+      base = explosiveFloor;
     } else if (dist < 17.5) {
       base = lerp(0.70, 0.90, clamp((dist - 13.5) / 4.0, 0, 1));
     } else {
@@ -687,7 +685,7 @@ export function applyStringerCombat(brain, G, actor, dt, move, ctx = EMPTY_CTX) 
   // 1. Distance management & organic kiting ("間合い管理・引き撃ち")
   const rushBuffer = closingSpeed > 1.8 ? 0.8 : 0;
   const minSafeDist = (archetype === 'short' ? 5.5 : archetype === 'explosion' ? 9.0 : 11.5) + rushBuffer;
-  const prefDist = archetype === 'short' ? range * 0.68 : archetype === 'explosion' ? range * 0.65 : range * 0.74;
+  const prefDist = archetype === 'short' ? range * 0.68 : archetype === 'explosion' ? range * 0.74 : range * 0.74;
 
   if (move && typeof move.set === 'function') {
     if (enemyVisible && dist < minSafeDist) {

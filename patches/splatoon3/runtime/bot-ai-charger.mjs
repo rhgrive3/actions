@@ -1391,6 +1391,27 @@ export function applyChargerCombat(brain, G, actor, dt, move, ctx) {
     return null;
   }
 
+  // 2a. Scoped anchor emergency disengage when low HP & rushed inside close-mid range (stops zoomed-in deaths)
+  if (
+    (archetype === 'scope' || archetype === 'longScope') &&
+    enemyVisible &&
+    Number.isFinite(actor.hp) && actor.hp < 55 &&
+    dist < range * 0.62 &&
+    onOwnInk
+  ) {
+    it.fire = false;
+    it.squid = true;
+    brain._weakChargeHold = 0;
+    if (move && typeof move.set === 'function') {
+      const side = brain.strafeS || 0.5;
+      const mvx = -nx * 0.88 - nz * side * 0.48;
+      const mvz = -nz * 0.88 + nx * side * 0.48;
+      const ml = Math.hypot(mvx, mvz);
+      if (ml > 1e-4) move.set(mvx / ml, 0, mvz / ml);
+    }
+    return null;
+  }
+
   // 2b. Ink exhausted mid-charge: release immediately instead of deadlocking with Fire held forever
   if (wr.charging && inkFrac <= 0.06) {
     it.fire = false;
