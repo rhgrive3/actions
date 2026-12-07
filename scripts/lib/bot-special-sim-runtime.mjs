@@ -132,6 +132,7 @@ export async function createRealSimRuntime({ seed = 1337, levelSpec = null, mode
 
   function stepFrame(dt = 1 / 60) {
     G.match.time = (G.match.time || 0) + dt;
+    G.time = (G.time || 0) + dt;
     for (const a of G.actors) {
       if (!a.alive) continue;
       const wBefore = detectors.snapshotWork();
@@ -139,7 +140,6 @@ export async function createRealSimRuntime({ seed = 1337, levelSpec = null, mode
       if (a.bot) a.bot.update(dt);
       const t1 = performance.now();
       if (a.bot && G.match.time > 2.0) detectors.botTimingsMs.push(t1 - t0);
-      G.time = (G.time || 0) + dt;
       a.update(dt);
       const wAfter = detectors.snapshotWork();
       const wDelta = {

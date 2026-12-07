@@ -119,7 +119,7 @@ function fallbackThrow(ctx, memory, intent, native, shot) {
   memory.fallbackStarted = false;
   memory.fallbackElapsed = 0;
   memory.fallbackYaw = NaN;
-  memory.fallbackYaw = NaN;
+  memory.fallbackPitch = NaN;
   memory.releasedShot = shot;
   memory.releasedAt = memory.supportClock;
   memory.activeHoldElapsed = 0;
@@ -403,6 +403,7 @@ export function driveSupportSpecial(ctx) {
     memory.replanAt = 0;
     memory.holdMoveAt = null;
     memory.fallbackYaw = NaN;
+    memory.fallbackPitch = NaN;
     memory.centerFallbackTried = false;
     if (memory.aimCache) memory.aimCache.point = null;
   }
