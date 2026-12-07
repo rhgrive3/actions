@@ -43,8 +43,8 @@ export const ROLLER_ARCHETYPES = Object.freeze({
     minFlickInk: 0.09,
     minHorizFlickInk: 0.09,
     minVertFlickInk: 0.09,
-    minPaintInk: 0.22,
-    inkRecoverFloor: 0.42,
+    minPaintInk: 0.11,
+    inkRecoverFloor: 0.24,
     vertPitchBias: -0.05,
     rollJitterAmp: 0.10,
     swimJitterAmp: 0.12,
@@ -536,14 +536,16 @@ export function applyRollerTurfPaint(brain, G, actor, dt, move, wantMove, baseYa
     return null;
   }
 
-  // 4. Mid-swing handling (strictly preserve catalogState.pending fire suppression contract)
+  // 4. Mid-swing handling (preserve catalogState.pending fire suppression for non-wide rollers; unblock Big Swig rolling)
   if (wr?.catalogState?.pending) {
     pState.phase = 'idle';
     pState.timer = 0;
-    it.fire = false;
+    it.fire = (arch.id === 'wide' && !wideFrontlineFlick && wantMove && inkFrac > 0.10);
     it.squid = false;
     it.jump = false;
-    return null;
+    return Number.isFinite(pState.latchedYaw)
+      ? setAimOut(pState.aimOut, pState.latchedYaw, Number.isFinite(pState.latchedPitch) ? pState.latchedPitch : arch.paintPitch)
+      : null;
   }
   if (swinging) {
     pState.phase = 'idle';
@@ -556,7 +558,9 @@ export function applyRollerTurfPaint(brain, G, actor, dt, move, wantMove, baseYa
         ? (!onOwnInk && (brain.noProg || 0) < 0.25 && (!cache?.multiActive || cache.effOwn < 0.35))
         : ((arch.paintStyle === 'flick_roll' || arch.paintStyle === 'wide_roll') || !onOwnInk));
     it.fire = wantFollowupRoll && wantMove && inkFrac > 0.08;
-    return null;
+    return Number.isFinite(pState.latchedYaw)
+      ? setAimOut(pState.aimOut, pState.latchedYaw, Number.isFinite(pState.latchedPitch) ? pState.latchedPitch : arch.paintPitch)
+      : null;
   }
 
   // 5. Continue active roll smoothly until effectiveRollHold expires (avoid triggering 16F rollStop lock!)
@@ -709,6 +713,7 @@ export function applyRollerTurfPaint(brain, G, actor, dt, move, wantMove, baseYa
   if ((arch.paintStyle === 'horiz_flick' && onOwnInk) || wideFrontlineFlick) {
     const fanMax = wideFrontlineFlick ? 0.28 : 0.58;
     const flickPitch = wideFrontlineFlick ? -0.05 : arch.paintPitch;
+    pState.latchedPitch = flickPitch;
     if (pState.phase === 'commit_flick') {
       pState.timer += stepDt;
       if (cooldown > 0.02 || pState.timer >= 0.16) {
@@ -1131,6 +1136,12 @@ export function applyRollerCombat(brain, G, actor, dt, move, ctx = {}) {
     cState.phase = 'commit_flick';
     cState.timer = 0;
     cState.wantVertical = wantVertical;
+    if (arch.id === 'heavy' && dist < arch.horizMaxDist * 0.85) {
+      const mvx = -nx * 0.55 - nz * side * 0.82;
+      const mvz = -nz * 0.55 + nx * side * 0.82;
+      const ml = Math.hypot(mvx, mvz);
+      if (ml > 0.01) setMove(move, mvx / ml, mvz / ml);
+    }
     return wantVertical
       ? setAimOut(cState.aimOut, wantYaw, clampVal(wantPitch + arch.vertPitchBias, -1.1, 1.0))
       : null;
@@ -1140,7 +1151,7 @@ export function applyRollerCombat(brain, G, actor, dt, move, ctx = {}) {
   it.fire = false;
 
   // 8a. Low-HP spotted outside lethal horizontal range: disengage diagonally into own ink to reset
-  if (hpFrac < 0.35 && enemyVisible && dist > Math.max(5.0, arch.horizKillDist * 0.85)) {
+  if (hpFrac < 0.42 && enemyVisible && dist > (arch.id === 'heavy' ? 5.5 : 4.2)) {
     const mvx = -nx * 0.78 - nz * side * 0.62;
     const mvz = -nz * 0.78 + nx * side * 0.62;
     const ml = Math.hypot(mvx, mvz);

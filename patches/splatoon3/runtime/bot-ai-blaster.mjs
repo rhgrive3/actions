@@ -133,7 +133,7 @@ export const BLASTER_ARCHETYPES = Object.freeze({
     minAirburstPitch: -0.06,
     minCombatAirburstPitch: -0.11,
     flatAirburstPitch: -0.020,
-    burstDistM: 10.2,
+    burstDistM: 12.2,
     tileStepRad: 0.36,
     tileHalfSpan: 0.48,
     kiteBackWeight: 0.85,
@@ -145,7 +145,7 @@ export const BLASTER_ARCHETYPES = Object.freeze({
     coverShotCap: 2,
     coverMinInk: 0.14,
     coverLostMax: 1.35,
-    evadeJumpCd: 1.60,
+    evadeJumpCd: 0,
   }),
   long: Object.freeze({
     key: 'long',
@@ -169,7 +169,7 @@ export const BLASTER_ARCHETYPES = Object.freeze({
     minAirburstPitch: -0.05,
     minCombatAirburstPitch: -0.10,
     flatAirburstPitch: 0.005,
-    burstDistM: 14.5,
+    burstDistM: 16.0,
     tileStepRad: 0.30,
     tileHalfSpan: 0.40,
     kiteBackWeight: 0.90,
@@ -181,7 +181,7 @@ export const BLASTER_ARCHETYPES = Object.freeze({
     coverShotCap: 2,
     coverMinInk: 0.22,
     coverLostMax: 1.20,
-    evadeJumpCd: 2.00,
+    evadeJumpCd: 0,
   }),
   rapid: Object.freeze({
     key: 'rapid',
@@ -205,7 +205,7 @@ export const BLASTER_ARCHETYPES = Object.freeze({
     minAirburstPitch: -0.05,
     minCombatAirburstPitch: -0.10,
     flatAirburstPitch: 0.005,
-    burstDistM: 14.2,
+    burstDistM: 17.8,
     tileStepRad: 0.32,
     tileHalfSpan: 0.44,
     kiteBackWeight: 0.96,
@@ -217,7 +217,7 @@ export const BLASTER_ARCHETYPES = Object.freeze({
     coverShotCap: 2,
     coverMinInk: 0.14,
     coverLostMax: 1.35,
-    evadeJumpCd: 1.75,
+    evadeJumpCd: 0,
   }),
   rapid_pro: Object.freeze({
     key: 'rapid_pro',
@@ -241,7 +241,7 @@ export const BLASTER_ARCHETYPES = Object.freeze({
     minAirburstPitch: -0.04,
     minCombatAirburstPitch: -0.09,
     flatAirburstPitch: 0.010,
-    burstDistM: 18.2,
+    burstDistM: 20.8,
     tileStepRad: 0.26,
     tileHalfSpan: 0.36,
     kiteBackWeight: 1.00,
@@ -627,7 +627,9 @@ export function applyBlasterTurfPaint(brain, G, actor, dt, move, wantMove, baseY
       st.lastShotYaw = baseYaw + st.tileYawOff;
     }
     const flankBias = cache?.flankBias || 0;
-    if (Math.abs(flankBias) > 0.10) {
+    const atRightWall = st.tileYawOff >= winRight - 0.02;
+    const atLeftWall = st.tileYawOff <= winLeft + 0.02;
+    if (Math.abs(flankBias) > 0.10 && !(flankBias > 0 && atRightWall) && !(flankBias < 0 && atLeftWall)) {
       st.sweepDir = flankBias > 0 ? 1 : -1;
     } else if (Math.abs(humanWave(t, ph + 4.1, 0.37)) > 0.78) {
       st.sweepDir = humanWave(t, ph + 1.3, 0.29) >= 0 ? 1 : -1;
@@ -929,10 +931,18 @@ export function applyBlasterCombat(brain, G, actor, dt, move, ctx) {
   const rawRange = Number.isFinite(range) && range > 0 ? range : (Number.isFinite(w?.range) && w.range > 0 ? w.range : 10.5);
   const safeRange = Math.max(4, rawRange);
   const splashRadius = Number.isFinite(w?.splashRadius) && w.splashRadius > 0 ? w.splashRadius : arch.defaultSplashRadius;
-  const blastReach = safeRange + splashRadius * 0.82;
-  const sweetMin = safeRange * (arch.sweetMinFrac + breathWave * 0.012);
-  const sweetPref = safeRange * (arch.sweetPrefFrac + breathWave * 0.025);
-  const sweetMax = safeRange * (arch.sweetMaxFrac + breathWave * 0.015);
+  const cr = w?.catalogRecord;
+  let effRange = safeRange;
+  if (cr && Number.isFinite(cr.shotSpeed) && Number.isFinite(cr.shotStraightFrame)) {
+    const calc = cr.shotSpeed * cr.shotStraightFrame * 0.1;
+    if (calc >= 4.0 && calc <= 26.0) effRange = calc;
+  }
+  const blastReach = effRange + splashRadius * 0.82;
+  const deadZone = Math.max(0, effRange - splashRadius * 1.15);
+  const sweetMin = effRange * (arch.sweetMinFrac + breathWave * 0.012);
+  const sweetPref = effRange * (arch.sweetPrefFrac + breathWave * 0.025);
+  const sweetMax = effRange * (arch.sweetMaxFrac + breathWave * 0.015);
+  const hpFrac = Number.isFinite(actor.hp) ? actor.hp / 100 : 1.0;
 
   const invDist = Number.isFinite(safeDist) ? 1 / Math.max(safeDist, 0.01) : 0;
   const nx = safeDx * invDist;
@@ -956,11 +966,21 @@ export function applyBlasterCombat(brain, G, actor, dt, move, ctx) {
   let pitchAdjusted = false;
 
   // S-BLAST close-range mode threshold with subtle organic variation
-  const sblastCloseDist = safeRange * (0.68 + breathWave * 0.025);
+  const sblastCloseDist = effRange * (0.68 + breathWave * 0.025);
   const isSblastCloseMode = arch.combatJumpClose && safeDist < sblastCloseDist;
 
+  // Suppress involuntary mid-air dodge-hop bloom on grounded-precision blasters
+  if (
+    enemyVisible &&
+    (arch.key === 'rapid_pro' || arch.key === 'long' || arch.key === 'rapid' || arch.key === 'hot' || (arch.key === 'sblast' && !isSblastCloseMode)) &&
+    (brain.dodgeCd || 0) < 0.25
+  ) {
+    brain.dodgeCd = 0.25;
+  }
+
   // 1. Spacing & movement (爆風距離の維持・引き撃ち・追い撃ち・硬直明けイカステップ)
-  if (safeDist < sweetMin) {
+  const emergencyKite = hpFrac < 0.32 && safeDist < sweetMin * 0.95 && enemyVisible;
+  if (safeDist < sweetMin || emergencyKite) {
     // Too close: airburst would overshoot behind enemy -> backpedal + lateral strafe (引き撃ち)
     const backWeight = arch.kiteBackWeight;
     const strafeWeight = arch.kiteStrafeWeight;
@@ -1004,13 +1024,13 @@ export function applyBlasterCombat(brain, G, actor, dt, move, ctx) {
     const offTol = isSblastCloseMode && arch.closeBlastAimOffTol
       ? arch.closeBlastAimOffTol
       : arch.blastAimOffTol;
-    const blastAimed = aimed || (safeDist >= sweetMin && safeDist < blastReach && safeOff < offTol);
+    const blastAimed = aimed || (safeDist >= Math.min(sweetMin, deadZone) && safeDist < blastReach && safeOff < offTol);
 
     if (postLocked) {
       it.fire = false;
       it.squid = false;
     } else if (cooldown > arch.combatSwimCdMin && arch.swimBetweenShots) {
-      // Post-shot lock finished with ample cooldown (> emergeDelay): quick squid step only when repositioning out of sweet zone
+      // Post-shot lock finished with ample cooldown (> emergeDelay): quick squid step to dodge & space
       it.fire = false;
       if (onOwnInk && (safeDist < sweetMin || safeDist > sweetMax)) {
         it.squid = true;

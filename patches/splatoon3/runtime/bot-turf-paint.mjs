@@ -6,7 +6,8 @@ import { applySplatanaTurfPaint } from './bot-ai-splatana.mjs';
 import { applyBrushTurfPaint } from './bot-ai-brush.mjs';
 import { applySplatlingTurfPaint } from './bot-ai-splatling.mjs';
 import { applyBrellaTurfPaint } from './bot-ai-brella.mjs';
-import { deriveTrackBPaintProfile, applyShooterTurfPaint, applyDualiesTurfPaint, applySlosherTurfPaint } from './bot-ai-ballistic-paint.mjs';
+import { applySlosherTurfPaint } from './bot-ai-slosher.mjs';
+import { deriveTrackBPaintProfile, applyShooterTurfPaint, applyDualiesTurfPaint } from './bot-ai-ballistic-paint.mjs';
 import { specialAllowsMain, specialAllowsSub } from './bot-special-movement.mjs';
 // Bot Turf War painting, sub-archetype calibration & 3-phase tactical runtime module (2026-11-08).
 // Grounded in authentic Splatoon 3 Turf War strategy guides:
@@ -1302,8 +1303,12 @@ export function botApplyTurfPaintMechanics(brain, G, actor, dt, move, wantMove, 
     aimOut = applySlosherTurfPaint(brain, G, actor, dt, move, wantMove, baseYaw, inkFrac, _paintCtx) || null;
   }
   const strafeHandled = _paintCtx.strafeHandled === true;
-  _paintCtx.profile = null;
-  _paintCtx.cache = null;
+  brain._turfHoldKid = Boolean(
+    wantPaintNow && !it.squid &&
+    (rawFamily === 'brush' || rawFamily === 'splatana' || rawFamily === 'roller' ||
+     rawFamily === 'charger' || rawFamily === 'stringer' || rawFamily === 'blaster' || rawFamily === 'slosher') &&
+    (it.fire || wr?.charging || wr?.catalogState?.pending || (wr?.cooldown || 0) > 1e-6 || (wr?.catalogState?.rounds || 0) > 0)
+  );
 
   // 3. Rapid goal cycling: if the bot is close to its paint goal and the area ahead is already >=72% own ink,
   // immediately expire goalTimer so _pickPaintGoal selects a fresh unpainted sector on the next tick!
@@ -1327,7 +1332,7 @@ export function botApplyTurfPaintMechanics(brain, G, actor, dt, move, wantMove, 
   }
 
   // 4. カニ歩き塗り (Lateral strafe painting): speed-scaled & guarded via resolvePathStrafeScale (G-3 & C1-1)
-  if (!strafeHandled && it.fire && wantMove && profile.strafe > 0 && move && Number.isFinite(move.x) && Number.isFinite(move.z) && Number.isFinite(baseYaw)) {
+  if (!strafeHandled && (it.fire || (wantPaintNow && (wr?.cooldown || 0) > 1e-6)) && wantMove && profile.strafe > 0 && move && Number.isFinite(move.x) && Number.isFinite(move.z) && Number.isFinite(baseYaw)) {
     const pathStrafeScale = resolvePathStrafeScale(brain, G, actor, actor.weapon, rawFamily, _paintCtx);
     const strafeRatio = profile.strafe * pathStrafeScale;
     if (strafeRatio > 0) {
@@ -1350,6 +1355,8 @@ export function botApplyTurfPaintMechanics(brain, G, actor, dt, move, wantMove, 
       }
     }
   }
+  _paintCtx.profile = null;
+  _paintCtx.cache = null;
 
   // 5. Special discipline & Buzzer-beater bomb throw (ずんだもch / GameWith)
   const timeLeft = resolveMatchTimeLeft(G);
@@ -1459,7 +1466,8 @@ export function botApplyTurfCombatPaint(brain, G, actor, dt, move, wantMove, wan
   if (it.sub || brain._bombAim || wr?.aimingSub) return basePitch;
 
   // 2. Final 6.5s buzzer-beater weapon release & tap-slashing in fight mode
-  if (tLeft <= 6.5 && specialAllowsMain(actor) && inkFrac > 0.14) {
+  const activeLosDuel = Boolean(brain.target && (brain.seeTimer || 0) > 1 + 1e-9 && dist <= Math.max(range * 1.25, 14));
+  if (tLeft <= 6.5 && !activeLosDuel && specialAllowsMain(actor) && inkFrac > 0.14) {
     if (rawFamily === 'charger' || srcActor === 'WeaponChargerLong') {
       if (wr?.charging && wr.charge >= 0.45) {
         it.fire = false;
@@ -1489,8 +1497,9 @@ export function botApplyTurfCombatPaint(brain, G, actor, dt, move, wantMove, wan
   }
 
   // 3. Combat approach path-painting ("道作り"): out of range (dist > range * 1.08)
-  if (dist > range * 1.08) {
-    if (!brain._coolerPickupPending && rawFamily === 'roller' && actor.groundTeam === 1 && wantMove && !(wr?.flick >= 0) && !wr?.catalogState?.pending && brain._rollerCombatState !== 'commit_flick') {
+  const _effCombatRange = (rawFamily === 'roller' || rawFamily === 'brush') ? Math.max(range, Number(actor.weapon?.range) || 9.0) : rawFamily === 'blaster' ? range + 4.0 : range;
+  if (dist > _effCombatRange * 1.08) {
+    if (!brain._coolerPickupPending && rawFamily === 'roller' && actor.groundTeam === 1 && wantMove && !(wr?.flick >= 0) && !wr?.catalogState?.pending && brain._rollerCombatState?.phase !== 'commit_flick' && brain._rollerCombatState?.phase !== 'jump_vert') {
       it.fire = false;
       it.squid = true;
     } else if (actor.groundTeam !== 1 && inkFrac > 0.18 && specialAllowsMain(actor) && !actor.specialReady?.() && !wr?.charging) {
@@ -1535,7 +1544,7 @@ export function botApplyTurfCombatPaint(brain, G, actor, dt, move, wantMove, wan
   }
 
   // 4. Enemy ink underfoot clearing ("足元塗り"): stuck on enemy ink during fight
-  if (!it.fire && actor.groundTeam === 2 && inkFrac > 0.14 && specialAllowsMain(actor) && !actor.specialReady?.() && !wr?.charging && (wr?.cooldown || 0) <= 1e-6) {
+  if (!it.fire && actor.groundTeam === 2 && !(activeLosDuel && (rawFamily === 'blaster' || rawFamily === 'brush' || rawFamily === 'roller')) && inkFrac > 0.14 && specialAllowsMain(actor) && !actor.specialReady?.() && !wr?.charging && (wr?.cooldown || 0) <= 1e-6) {
     let canClear = false;
     if (rawFamily === 'splatana') {
       if (!actor._prevIntent?.fire && !wr?.catalogState?.pending && !wr?.catalogState?.melee) {
@@ -1560,6 +1569,8 @@ export function botApplyTurfCombatPaint(brain, G, actor, dt, move, wantMove, wan
         it.fire = true;
         canClear = true;
       }
+    } else if (rawFamily === 'stringer') {
+      if (!actor._prevIntent?.fire && !(wr?.catalogState?.rounds > 0)) { it.fire = true; canClear = true; }
     } else if (rawFamily === 'shooter' || rawFamily === 'dualies' || rawFamily === 'blaster') {
       it.fire = true;
       canClear = true;
@@ -1571,7 +1582,8 @@ export function botApplyTurfCombatPaint(brain, G, actor, dt, move, wantMove, wan
   }
 
   // 5. Long-range charge cancellation
-  if ((rawFamily === 'splatana' || rawFamily === 'stringer' || rawFamily === 'charger') && dist > range * 1.12) {
+  const _maxCancelDist = rawFamily === 'splatana' ? range * 1.32 : range * 1.12;
+  if ((rawFamily === 'splatana' || rawFamily === 'stringer' || rawFamily === 'charger') && dist > _maxCancelDist) {
     if (wr?.charging && wr.charge >= 0.15) {
       it.fire = false;
     }

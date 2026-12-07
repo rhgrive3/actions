@@ -117,8 +117,8 @@ export const BRELLA_ARCHETYPES = Object.freeze({
     combatPurgeCdS: 2.4,
     purgeMaxHoldS: 2.05,         // (12 + 46 + 57) / 60 = 1.917s + 0.13s safety margin
     engageRangeFrac: 1.08,
-    prefMinDistFrac: 0.40,
-    prefMaxDistFrac: 0.78,
+    prefMinDistFrac: 0.34,
+    prefMaxDistFrac: 0.64,
     combatSwimApproachFrac: 0.68,
     combatSwimBetweenShots: true,
     combatStrafeWeight: 0.55,
@@ -157,8 +157,8 @@ export const BRELLA_ARCHETYPES = Object.freeze({
     combatPurgeCdS: 99,
     purgeMaxHoldS: 0.0,
     engageRangeFrac: 1.08,
-    prefMinDistFrac: 0.56,
-    prefMaxDistFrac: 0.88,
+    prefMinDistFrac: 0.42,
+    prefMaxDistFrac: 0.74,
     combatSwimApproachFrac: 0.85,
     combatSwimBetweenShots: false,
     combatStrafeWeight: 0.88,
@@ -790,7 +790,8 @@ export function applyBrellaCombat(brain, G, actor, dt, move, ctx) {
       return null;
     }
 
-    if (reactReady && aimed && safeInk >= Math.max(0.04, minShotInk) - EPS && safeDist < engageReach) {
+    const shieldHoldOk = aimed || (prevFire && !canopyBroken && ((ctx.off ?? 1) < 0.55 || lastDamage < 0.40));
+    if (reactReady && shieldHoldOk && safeInk >= Math.max(0.04, minShotInk) - EPS && safeDist < engageReach) {
       // Hold fire continuously so canopy stays deployed while auto-firing every 26F
       it.fire = true;
       it.squid = false;
