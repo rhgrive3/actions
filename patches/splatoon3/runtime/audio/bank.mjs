@@ -129,13 +129,15 @@ export class WeaponSoundBank {
       const buffer=authorized?.buffer||bank.get(id,event,Math.abs(Math.trunc(serial))%3),s=v.ctx.createBufferSource();
       const recordedChargerOnset=!!authorized&&chargerOnset;
       const recordedSpinnerMotor=!!authorized&&AUDIO_RECIPES[id]?.family==='splatling'&&['charge','spin'].includes(event);
-      s.buffer=buffer;s.loop=loop;
+      // An AudioBufferSourceNode accepts one non-null buffer only: resolve the
+      // Motor hold window before the single assignment (a second assignment
+      // throws and the whole Splatling charge loop failed to build).
+      const hold=loop&&authorized?.loopStart==null&&recordedSpinnerMotor&&event==='charge'
+        ?spinnerMotorHoldBuffer(v.ctx,buffer):null;
+      s.buffer=hold?hold.buffer:buffer;s.loop=loop;
       if(loop&&authorized?.loopStart!=null){s.loopStart=authorized.loopStart;s.loopEnd=authorized.loopEnd;}
-      else if(loop&&recordedSpinnerMotor&&event==='charge'){
-        // Steady Motor hold window instead of the fading 10 s take.
-        const hold=spinnerMotorHoldBuffer(v.ctx,buffer);
-        if(hold){s.buffer=hold.buffer;s.loopStart=hold.loopStart;s.loopEnd=hold.loopEnd;}
-      }
+      // Steady Motor hold window instead of the fading 10 s take.
+      else if(hold){s.loopStart=hold.loopStart;s.loopEnd=hold.loopEnd;}
       if(authorized&&authorized.gain!==1){const g=v.ctx.createGain();g.gain.value=authorized.gain;s.connect(g);g.connect(v.out);v.nodes.push(g);}else s.connect(v.out);
       // A recorded click stays at the recorded speed and retains its full
       // attack/decay. Do not pitch-sweep, stretch, stitch or endlessly loop it.
