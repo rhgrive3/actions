@@ -87,31 +87,50 @@ function playBuffer(engine, name, buffer, o) {
   const spec = MATCH_RECORDINGS[name], ctx = engine.ctx;
   const out = spec.bus === 'music' ? (engine.musicBus || engine.sfxIn) : (engine.sfxIn || engine.sfxBus);
   if (!out) return null;
-  const volume = Math.max(0, o?.volume ?? 1) * spec.gain;
+  const rawVolume = o?.volume == null ? 1 : Number(o.volume);
+  if (!Number.isFinite(rawVolume) || !Number.isFinite(Math.fround(rawVolume))) return null;
+  const volume = Math.max(0, rawVolume) * spec.gain;
   if (volume < 1e-4) return null;
-  const now = ctx.currentTime, at = Math.max(now, o?.at ?? now) + (o?.delay || 0);
+  const now = ctx.currentTime;
+  const reqAt = o?.at != null && Number.isFinite(Number(o.at)) ? Number(o.at) : now;
+  const reqDelay = o?.delay != null && Number.isFinite(Number(o.delay)) ? Math.max(0, Number(o.delay)) : 0;
+  const at = Math.max(now, reqAt) + reqDelay;
+  if (!Number.isFinite(at)) return null;
   const source = ctx.createBufferSource(), gain = ctx.createGain();
   source.buffer = buffer; gain.gain.value = volume;
   source.connect(gain); gain.connect(out);
   const state = stateOf(engine);
   // A replayed cue (rematch) replaces the previous one instead of stacking.
-  for (const voice of state.voices) if (voice.name === name) voice.stop(0.02);
+  for (const voice of [...state.voices]) if (voice.name === name) voice.stop(0.02);
+  const release = () => {
+    voice.done = true; state.voices.delete(voice);
+    try { source.disconnect(); gain.disconnect(); } catch { /* released */ }
+  };
   const voice = {
     name, recorded: true, done: false,
     stop(fade = 0.05) {
       if (voice.done) return;
+      const immediate = fade === 0 || (typeof ctx.state === 'string' && ctx.state !== 'running');
+      if (immediate) {
+        try { source.onended = null; source.stop(); } catch { /* already stopped */ }
+        release();
+        return;
+      }
       const t = ctx.currentTime, end = t + Math.max(0.005, Number(fade) || 0);
       try { gain.gain.cancelScheduledValues(t); gain.gain.setValueAtTime(gain.gain.value, t); gain.gain.linearRampToValueAtTime(0, end); source.stop(end + 0.01); }
-      catch { /* already stopped */ }
+      catch { release(); }
     },
   };
-  source.onended = () => {
-    voice.done = true; state.voices.delete(voice);
-    try { source.disconnect(); gain.disconnect(); } catch { /* released */ }
-  };
-  state.voices.add(voice);
+  source.onended = release;
   const lead = Math.max(0, Math.min(buffer.duration - 0.05, Number(spec.lead) || 0));
-  source.start(at, lead);
+  try {
+    source.start(at, lead);
+  } catch (error) {
+    source.onended = null;
+    try { source.disconnect(); gain.disconnect(); } catch { /* released */ }
+    throw error;
+  }
+  state.voices.add(voice);
   return voice;
 }
 
@@ -132,6 +151,19 @@ export function installMatchRecordings(AudioEngine) {
   };
   P.play = function (name, o) {
     if (MATCH_RECORDINGS[name] && this.ctx && !this.offline) {
+      const spec = MATCH_RECORDINGS[name];
+      if (this.ctx.state === 'closed') return null;
+      if (spec.bus === 'sfx' && this._sfxSilent?.()) return null;
+      if (o?.volume != null) {
+        const v = Number(o.volume);
+        if (!Number.isFinite(v) || !Number.isFinite(Math.fround(v))) return null;
+      }
+      const now = this.ctx.currentTime;
+      if (Number.isFinite(now)) {
+        const at = o?.at != null && Number.isFinite(Number(o.at)) ? Number(o.at) : now;
+        const delay = o?.delay != null && Number.isFinite(Number(o.delay)) ? Math.max(0, Number(o.delay)) : 0;
+        if (!Number.isFinite(Math.max(now, at) + delay)) return null;
+      }
       const state = stateOf(this);
       const buffer = state.ctx === this.ctx ? state.buffers.get(name) : null;
       if (buffer) {
@@ -142,7 +174,8 @@ export function installMatchRecordings(AudioEngine) {
     return play.call(this, name, o);
   };
   if (stopAll) P.stopAll = function (fade, ...rest) {
-    for (const voice of this._matchRecordings?.voices || []) voice.stop(fade ?? 0.1);
+    const f = fade === 0 ? 0 : (fade ?? 0.1);
+    for (const voice of [...(this._matchRecordings?.voices || [])]) voice.stop(f);
     return stopAll.call(this, fade, ...rest);
   };
   // Seconds until a recorded cue (if it will be the one that plays) finishes.

@@ -125,6 +125,8 @@ const SPECIAL_ROUND_FIELDS = Object.freeze(['s3AllSpecial','s3AllSpecialPaintRad
   's3AllSpecialSplashAroundOffsetY','s3AllSpecialSplashAroundVelocityMin','s3AllSpecialSplashAroundVelocityMax','s3AllSpecialSplashAroundPitchMin',
   's3AllSpecialSplashAroundPitchMax','s3AllSpecialTrailPaintWidth','s3AllSpecialTrailPaintDepthScale','s3AllSpecialTrailPaintSpanFrames',
   's3AllSpecialFlight','s3AllSpecialFlightCarry','s3CrabFlightPaint']);
+const specialRoundTagged = new WeakSet();
+function tagSpecialRound(p) { if (p) specialRoundTagged.add(p); return p; }
 
 function vecArray(v) {
   return v && [v.x, v.y, v.z].every(finite) ? [q2(v.x), q2(v.y), q2(v.z)] : null;
@@ -329,7 +331,7 @@ function launch(rt, actor, id, origin, direction, opts = {}) {
   const system = rt.api.G.projectiles;
   if (!system?._new || !system?._push || actor.remote) return null;
   const ap=actorStates.get(actor)?.specialPowerAP||0;
-  const descriptor=opts.directOnly?directProjectileDescriptor(id,opts.radius??.22):projectileDescriptor(id,ap),p=system._new();
+  const descriptor=opts.directOnly?directProjectileDescriptor(id,opts.radius??.22):projectileDescriptor(id,ap),p=tagSpecialRound(system._new());
   configureSpecialProjectile(p,actor,id,origin,direction,opts,ap,descriptor);
   p.seed=seedUnit(opts.seed??nextSeed(actorStates.get(actor)||{seed:1}),0);
   Object.assign(p,{vis:.19,tail0:.55,tailK:.9,wob:.04,wobF:23,nose:.12,sats:2});
@@ -507,19 +509,28 @@ function specialObjectDamage(rt,attack,object,amount,cause=null,at=object.pos,at
   return true;
 }
 function specialObjectRadius(rt,attack,center,radius,damageAt,cause=null,includeSubs=true,options={}) {
-  for(const object of rt.system?._s3AllSpecialObjects||[]){
-    if(object.dead||!(object.hp>0)||object.owner?.team===attack?.team)continue;
-    const point=options.shapeContact?(rt.shapeObjectPoint||(rt.shapeObjectPoint=new rt.api.THREE.Vector3())).copy(object.pos):object.pos;
-    const distance=options.shapeContact?null:point.distanceTo(center);
-    if(options.shapeContact?!options.shapeContact(object,point):distance>radius)continue;
-    const distanceMethod=rt.api.THREE.Vector3.prototype.distanceTo;
-    const reusable=!options.shapeContact&&point.distanceTo===distanceMethod;
-    let px,py,pz,cx,cy,cz;
-    if(reusable){px=point.x;py=point.y;pz=point.z;cx=center.x;cy=center.y;cz=center.z;}
-    if(!options.pierceLOS&&rt.api.G.physics?.los&&!rt.api.G.physics.los(center,point))continue;
-    const same=reusable&&point.distanceTo===distanceMethod&&Object.is(px,point.x)&&Object.is(py,point.y)&&Object.is(pz,point.z)&&
-      Object.is(cx,center.x)&&Object.is(cy,center.y)&&Object.is(cz,center.z);
-    const amount=damageAt(same?distance:point.distanceTo(center),object,point);if(amount>0)specialObjectDamage(rt,attack,object,amount,cause,options.shapeContact?point:center,options.attackSource);
+  const active=rt.system?._s3AllSpecialObjects;
+  if(Array.isArray(active)&&active.length){
+    const leases=rt.system._s3AllSpecialSnapshots ||= {depth:0,frames:[]},depth=leases.depth++;
+    const snap=leases.frames[depth] ||= [];snap.length=active.length;
+    for(let i=0;i<active.length;i++)snap[i]=active[i];
+    try {
+      for(let i=0;i<snap.length;i++){
+        const object=snap[i];
+        if(!object||object.dead||!(object.hp>0)||object.owner?.team===attack?.team)continue;
+        const point=options.shapeContact?(rt.shapeObjectPoint||(rt.shapeObjectPoint=new rt.api.THREE.Vector3())).copy(object.pos):object.pos;
+        const distance=options.shapeContact?null:point.distanceTo(center);
+        if(options.shapeContact?!options.shapeContact(object,point):distance>radius)continue;
+        const distanceMethod=rt.api.THREE.Vector3.prototype.distanceTo;
+        const reusable=!options.shapeContact&&point.distanceTo===distanceMethod;
+        let px,py,pz,cx,cy,cz;
+        if(reusable){px=point.x;py=point.y;pz=point.z;cx=center.x;cy=center.y;cz=center.z;}
+        if(!options.pierceLOS&&rt.api.G.physics?.los&&!rt.api.G.physics.los(center,point))continue;
+        const same=reusable&&point.distanceTo===distanceMethod&&Object.is(px,point.x)&&Object.is(py,point.y)&&Object.is(pz,point.z)&&
+          Object.is(cx,center.x)&&Object.is(cy,center.y)&&Object.is(cz,center.z);
+        const amount=damageAt(same?distance:point.distanceTo(center),object,point);if(amount>0)specialObjectDamage(rt,attack,object,amount,cause,options.shapeContact?point:center,options.attackSource);
+      }
+    } finally {snap.length=0;leases.depth--;}
   }
   if(includeSubs)rt.system?.s3DamageSubObjects?.(attack,center,radius,damageAt,cause,options.attackSource?{attackSource:options.attackSource}:undefined);
 }
@@ -958,9 +969,18 @@ function hitBeam(rt, actor, state, origin, direction, length, damage) {
     segmentReady=false;
   }
   if(!actor.remote&&system){
-    for(const object of system._s3AllSpecialObjects||[]){
-      if(object.dead||!(object.hp>0)||object.owner?.team===actor.team)continue;
-      if(beamTouchesObject(rt,origin,end,object))specialObjectDamage(rt,actor,object,damage,'MicroLaser',object.pos);
+    const active=system._s3AllSpecialObjects;
+    if(Array.isArray(active)&&active.length){
+      const leases=system._s3AllSpecialSnapshots ||= {depth:0,frames:[]},depth=leases.depth++;
+      const snap=leases.frames[depth] ||= [];snap.length=active.length;
+      for(let i=0;i<active.length;i++)snap[i]=active[i];
+      try {
+        for(let i=0;i<snap.length;i++){
+          const object=snap[i];
+          if(!object||object.dead||!(object.hp>0)||object.owner?.team===actor.team)continue;
+          if(beamTouchesObject(rt,origin,end,object))specialObjectDamage(rt,actor,object,damage,'MicroLaser',object.pos);
+        }
+      } finally {snap.length=0;leases.depth--;}
     }
     const span=origin.distanceTo(end),mid=rt.v15.copy(origin).lerp(end,.5),bound=span*.5+3;
     system.s3DamageSubObjects?.(actor,mid,bound,(d,object)=>beamTouchesObject(rt,origin,end,object)?damage:0,'MicroLaser',{pierceLOS:true});
@@ -1017,9 +1037,18 @@ function screenDamageObjects(rt,screen,from,to) {
     const point=screenObjectContact(rt,screen,from,to,object);if(!point)return null;
     last.set(object,now);return point;
   };
-  for(const object of rt.system?._s3AllSpecialObjects||[]){
-    if(object===screen||object.owner?.team===screen.team||object.dead||!(object.hp>0))continue;
-    const point=canHit(object);if(point)specialObjectDamage(rt,screen.owner,object,40,'Chimney',point);
+  const active=rt.system?._s3AllSpecialObjects;
+  if(Array.isArray(active)&&active.length){
+    const leases=rt.system._s3AllSpecialSnapshots ||= {depth:0,frames:[]},depth=leases.depth++;
+    const snap=leases.frames[depth] ||= [];snap.length=active.length;
+    for(let i=0;i<active.length;i++)snap[i]=active[i];
+    try {
+      for(let i=0;i<snap.length;i++){
+        const object=snap[i];
+        if(!object||object===screen||object.owner?.team===screen.team||object.dead||!(object.hp>0))continue;
+        const point=canHit(object);if(point)specialObjectDamage(rt,screen.owner,object,40,'Chimney',point);
+      }
+    } finally {snap.length=0;leases.depth--;}
   }
   const center=rt.v12.copy(from).lerp(to,.5),radius=screen.width/2+3;
   rt.system?.s3DamageSubObjects?.(screen.owner,center,radius,(_distance,object)=>canHit(object)?40:0,'Chimney',{pierceLOS:true});
@@ -1111,12 +1140,17 @@ function inkjetExhaustFrame(rt,actor) {
     if(rt.api.G.physics?.los&&!rt.api.G.physics.los(from,to))continue;
     withObjectDamageCause(actor,()=>rt.api.G.projectiles.applyHit(actor,victim,.5,'inkjet'),'Jetpack_Jet');
   }
+  const sys=rt.system;
+  if(!sys)return;
+  const hasSpecials=!Array.isArray(sys._s3AllSpecialObjects)||sys._s3AllSpecialObjects.length>0;
+  const hasSubs=!Array.isArray(sys._s3SubObjects)||sys._s3SubObjects.length>0||(Array.isArray(sys.bombs)&&sys.bombs.length>0);
+  if(!hasSpecials&&!hasSubs)return;
   const center=rt.v12.set(actor.pos.x,actor.pos.y-1.1,actor.pos.z).clone();
   // Keep the independent center and the one escaping predicate. Unknown
   // damage hooks may retain them; only the redundant inside closure is gone.
   const damageAt=(_distance,object)=>inkjetExhaustDamage(actor,minY,maxY,object);
-  rt.system?.s3DamageSpecialObjects?.(actor,center,2,damageAt,'Jetpack_Jet');
-  rt.system?.s3DamageSubObjects?.(actor,center,2,damageAt,'Jetpack_Jet');
+  if(hasSpecials)sys.s3DamageSpecialObjects?.(actor,center,2,damageAt,'Jetpack_Jet');
+  if(hasSubs)sys.s3DamageSubObjects?.(actor,center,2,damageAt,'Jetpack_Jet');
 }
 function inkjetExhaustAdvance(rt,actor,state,dt) {
   if(!actor.alive||actor.remote||actor.intent?.squid||actor.form==='squid') {state.exhaustFrameRemainder=0;return;}
@@ -1257,6 +1291,7 @@ function specialPredictionRound(rt,actor,id,mode,ap,options){
   const geometry=specialLaunchGeometry(rt,actor,id,mode,new V(),new V());
   const opts=specialProjectileOptions(id,mode,options.charge??1,ap);
   const descriptor=opts.directOnly?directProjectileDescriptor(id,opts.radius??.22):projectileDescriptor(id,ap);
+  tagSpecialRound(p);
   configureSpecialProjectile(p,actor,id,geometry.origin,geometry.direction,opts,ap,descriptor);
   if(id==='crabTank'){configureCrabProjectile(p,0);delete p.s3CrabFlightPaint;}
   return p;
@@ -1356,8 +1391,19 @@ function inkstrikeDamage(rt,o){
     const center=rt.v0.copy(victim.pos);center.y+=.75;
     if(inside(center))rt.api.G.projectiles.applyHit(o.owner,victim,37.5,'tripleInkstrike');
   }
-  for(const object of rt.system?._s3AllSpecialObjects||[])
-    if(inside(object.pos))specialObjectDamage(rt,o.owner,object,37.5,'tripleInkstrike',o.pos);
+  const active=rt.system?._s3AllSpecialObjects;
+  if(Array.isArray(active)&&active.length){
+    const leases=rt.system._s3AllSpecialSnapshots ||= {depth:0,frames:[]},depth=leases.depth++;
+    const snap=leases.frames[depth] ||= [];snap.length=active.length;
+    for(let i=0;i<active.length;i++)snap[i]=active[i];
+    try {
+      for(let i=0;i<snap.length;i++){
+        const object=snap[i];
+        if(!object||object.dead)continue;
+        if(inside(object.pos))specialObjectDamage(rt,o.owner,object,37.5,'tripleInkstrike',o.pos);
+      }
+    } finally {snap.length=0;leases.depth--;}
+  }
   rt.system?.s3DamageSubObjects?.(o.owner,o.pos,Math.hypot(o.currentRadius,20),(_d,object)=>inside(object?.pos)?37.5:0,'tripleInkstrike',{pierceLOS:true});
 }
 // These circles contain only deterministic numerical directions. Contact
@@ -1552,15 +1598,24 @@ function updateWaveFront(rt,o) {
       victim.s3.revealedUntil[o.team]=Math.max(victim.s3.revealedUntil[o.team]||0,rt.api.G.time+8);
     }
     o.objectSeen ||= new Set();
-    for(const object of rt.system?._s3AllSpecialObjects||[]){
-      if(object.dead||!(object.hp>0)||object.owner?.team===o.team||o.objectSeen.has(object))continue;
-      const dx=object.pos.x-o.pos.x,dz=object.pos.z-o.pos.z,r=object.collisionRadius||.72,outer=radius+r;
-      if(Number.isFinite(outer)&&Number.isFinite(r)&&r>=0&&!Number.isNaN(dx)&&!Number.isNaN(dz)&&(Math.abs(dx)>outer+Math.max(1,outer)*1e-12||Math.abs(dz)>outer+Math.max(1,outer)*1e-12))continue;
-      const d=Math.hypot(dx,dz);
-      if(d+r<previous||d-r>radius)continue;
-      if(rt.api.G.physics?.los&&!rt.api.G.physics.los(o.pos,object.pos))continue;
-      o.objectSeen.add(object);
-      specialObjectDamage(rt,o.owner,object,45,'ShockSonar_Wave',o.pos);
+    const active=rt.system?._s3AllSpecialObjects;
+    if(Array.isArray(active)&&active.length){
+      const leases=rt.system._s3AllSpecialSnapshots ||= {depth:0,frames:[]},depth=leases.depth++;
+      const snap=leases.frames[depth] ||= [];snap.length=active.length;
+      for(let i=0;i<active.length;i++)snap[i]=active[i];
+      try {
+        for(let i=0;i<snap.length;i++){
+          const object=snap[i];
+          if(!object||object.dead||!(object.hp>0)||object.owner?.team===o.team||o.objectSeen.has(object))continue;
+          const dx=object.pos.x-o.pos.x,dz=object.pos.z-o.pos.z,r=object.collisionRadius||.72,outer=radius+r;
+          if(Number.isFinite(outer)&&Number.isFinite(r)&&r>=0&&!Number.isNaN(dx)&&!Number.isNaN(dz)&&(Math.abs(dx)>outer+Math.max(1,outer)*1e-12||Math.abs(dz)>outer+Math.max(1,outer)*1e-12))continue;
+          const d=Math.hypot(dx,dz);
+          if(d+r<previous||d-r>radius)continue;
+          if(rt.api.G.physics?.los&&!rt.api.G.physics.los(o.pos,object.pos))continue;
+          o.objectSeen.add(object);
+          specialObjectDamage(rt,o.owner,object,45,'ShockSonar_Wave',o.pos);
+        }
+      } finally {snap.length=0;leases.depth--;}
     }
     rt.system?.s3DamageSubObjects?.(o.owner,o.pos,radius,(d,object)=>{
       if(!object||o.objectSeen.has(object))return 0;
@@ -1783,9 +1838,15 @@ function crabLaunchGeometry(rt,actor,mode,origin,direction){
     origin.copy(hit.point).addScaledVector(hit.normal,(mode==='shooter'?.2:.1)+.005);
 }
 function updateWorld(rt,dt) {
-  const list=rt.system._s3AllSpecialObjects;if(!Array.isArray(list)||!(dt>0))return;
-  for(let i=list.length-1;i>=0;i--){
-    const o=list[i];if(!o||o.dead){list.splice(i,1);continue;}
+  const list=rt.system._s3AllSpecialObjects;if(!Array.isArray(list)||!list.length||!(dt>0))return;
+  for(let i=list.length-1;i>=0;i--)if(!list[i]||list[i].dead)list.splice(i,1);
+  if(!list.length)return;
+  const leases=rt.system._s3AllSpecialSnapshots ||= {depth:0,frames:[]},depth=leases.depth++;
+  const snap=leases.frames[depth] ||= [];snap.length=list.length;
+  for(let i=0;i<list.length;i++)snap[i]=list[i];
+  try {
+  for(let i=snap.length-1;i>=0;i--){
+    const o=snap[i];if(!o||o.dead)continue;
     o.age+=dt;
     if(o.phase==='flight'&&o.vel&&(o.kind==='marker'||o.kind==='wave'||o.kind==='screen')){
       const from=(o._flightFrom ||= o.pos.clone()).copy(o.pos);
@@ -1947,6 +2008,7 @@ function updateWorld(rt,dt) {
       if(deviceAge>=o.dur)removeWorld(rt,o,'expire');
     }
   }
+  } finally {snap.length=0;leases.depth--;}
 }
 function targetWaveOrigin(rt,actor) {
   const origin=rt.v0.set(actor.pos.x,actor.pos.y+1.7,actor.pos.z),dir=aimDirection(rt,actor,rt.v1),length=27;
@@ -2102,7 +2164,7 @@ function activeStep(rt,actor,dt) {
         beginZipcasterArmor(actor,state);}
     }
     if(state.phase==='zip'&&zipDt>0){
-      state.zipT+=zipDt;const from=actor.pos.clone(),delta=rt.v0.copy(state.zipTarget).sub(actor.pos),distance=delta.length();
+      state.zipT+=zipDt;const from=(state._stepFrom||=new rt.api.THREE.Vector3()).copy(actor.pos),delta=rt.v0.copy(state.zipTarget).sub(actor.pos),distance=delta.length();
       if(distance<.7||state.zipT>1.35){
         zipcasterArrivalPosition(state.zipTarget,state.zipNormal,actor.pos);
         actor.vel.set(0,0,0);actor.grounded=!state.zipArrivalWall;
@@ -2276,7 +2338,7 @@ function activeStep(rt,actor,dt) {
       actor.vel.x=state.direction.x*speed;actor.vel.z=state.direction.z*speed;
       const wasGrounded=actor.grounded;
       if(!wasGrounded)actor.vel.y=Math.max(-5,actor.vel.y-24*dt);
-      const from=actor.pos.clone(),py=actor.pos.y;
+      const from=(state._stepFrom||=new rt.api.THREE.Vector3()).copy(actor.pos),py=actor.pos.y;
       if(actor.contacts?.wall){state.reefSpeedRaw=0;actor.vel.x=actor.vel.z=0;}
       actor.pos.addScaledVector(actor.vel,dt);
       actor._resolve?.(false,py,wasGrounded);
@@ -2343,7 +2405,7 @@ function activeStep(rt,actor,dt) {
     state.armor=true;s.armor=true;
     actor.form='squid';actor._surface?.();actor.onEnemy=false;
     if(state.phase==='dash'){
-      state.dashT+=dt;const before=actor.pos.clone();
+      state.dashT+=dt;const before=(state._stepFrom||=new rt.api.THREE.Vector3()).copy(actor.pos);
       // The native squid collision path follows slopes and falls through
       // grates. Removing vertical velocity every tick let a Kraken dash over
       // gaps indefinitely and collide as a humanoid with elevated platforms.
@@ -2681,7 +2743,10 @@ function installRuntime(api) {
   // Projectiles are pooled, so every field owned by this module expires on reuse.
   P._new=function(...args){
     const p=newProjectile.apply(this,args);
-    for(const key of SPECIAL_ROUND_FIELDS)if(key in p)delete p[key];
+    if(specialRoundTagged.has(p)||p.s3AllSpecial!==undefined){
+      for(const key of SPECIAL_ROUND_FIELDS)if(key in p)delete p[key];
+      specialRoundTagged.delete(p);
+    }
     return p;
   };
   P.ghostProjectile=function(...args){
@@ -2692,6 +2757,7 @@ function installRuntime(api) {
       }
       if(p.ghost&&p.wid==='crabTank'){
         const mode=p.type==='shot'?'shooter':'cannon';
+        tagSpecialRound(p);
         p.s3AllSpecial='crabTank';p.s3AllSpecialMode=mode;p.s3PaintNoSpecial=true;
         p.s3AllSpecialFlight=sourceFlight('crabTank',mode,p.type);p.s3AllSpecialFlightCarry=0;
         configureCrabProjectile(p);
@@ -2814,7 +2880,7 @@ function installRuntime(api) {
     clearCrabSplashVisuals(this,api.G);
     for(const object of [...(this._s3AllSpecialObjects||[])])removeWorld(rt,object,'expire');
     retireWaveFrontGeometry(rt);retireDecoyGeometry(rt);
-    this._s3AllSpecialObjects=[];this._s3AllSpecialWorldClock=0;return clear?.apply(this,args);
+    this._s3AllSpecialObjects=[];delete this._s3AllSpecialSnapshots;this._s3AllSpecialWorldClock=0;return clear?.apply(this,args);
   };
   for(const [id,definition]of Object.entries(SPECIALS)){
     const current=api.SPECIALS[id]||{id,name:definition.name};
@@ -2878,6 +2944,7 @@ function installRuntime(api) {
   P.restoreNativeSpecialDeviceProbe=function(p,actor,event){
     const id=p.wid,ap=actor.s3?.abilityPoints?.specialPower||0;
     if(id!==actor.weapon?.special)return null;
+    tagSpecialRound(p);
     p.s3SpecialPowerAP=ap;
     if(id==='inkVac')return restoreNativeInkVacProbe(p)?p:null;
     if(id==='trizooka'){

@@ -827,11 +827,26 @@ export class RankedWorld {
   _updateClams(engine) {
     if (this.mode !== 'clams' || !this.clamGeometry) return;
     const state = engine?.rule?.state;
-    const clams = [...(state?.clams || [])];
-    for (const basket of state?.baskets || []) if (basket.pendingBreak)
-      clams.push({ id: `drill-${basket.team}`, kind: 'power', team: basket.team, pos: basket.pendingBreak.pos, drilling: true });
     const scratch = this._clamSetScratch || (this._clamSetScratch = { value: new Set(), busy: false });
     const nested = scratch.busy, present = nested ? new Set() : scratch.value;
+    const clamsScratch = this._clamsScratch || (this._clamsScratch = []);
+    const clams = nested ? [] : clamsScratch;
+    clams.length = 0;
+    const drillScratch = this._drillScratch || (this._drillScratch = [
+      { id: 'drill-0', kind: 'power', team: 0, pos: null, drilling: true },
+      { id: 'drill-1', kind: 'power', team: 1, pos: null, drilling: true },
+    ]);
+    const stateClams = state?.clams;
+    if (stateClams) for (let i = 0; i < stateClams.length; i++) clams.push(stateClams[i]);
+    const baskets = state?.baskets;
+    if (baskets) for (let i = 0; i < baskets.length; i++) {
+      const basket = baskets[i];
+      if (!basket?.pendingBreak) continue;
+      const drill = !nested && (basket.team === 0 || basket.team === 1) ? drillScratch[basket.team]
+        : { id: `drill-${basket.team}`, kind: 'power', team: basket.team, pos: null, drilling: true };
+      drill.pos = basket.pendingBreak.pos;
+      clams.push(drill);
+    }
     if (!nested) scratch.busy = true;
     try {
     const timeDescriptor = Object.getOwnPropertyDescriptor(this.G, 'time');
@@ -862,7 +877,15 @@ export class RankedWorld {
         if (this._clamMarkers.size > 48) { this.clamsGroup.remove(marker.mesh); this._clamMarkers.delete(key); }
       }
     }
-    } finally { present.clear(); if (!nested) scratch.busy = false; }
+    } finally {
+      present.clear();
+      if (!nested) {
+        clams.length = 0;
+        drillScratch[0].pos = null;
+        drillScratch[1].pos = null;
+        scratch.busy = false;
+      }
+    }
   }
 
   _updateInventories(engine) {
@@ -873,7 +896,8 @@ export class RankedWorld {
     if (!nested) scratch.busy = true;
     try {
     let actorsReady = false;
-    for (const id of Object.keys(inventories)) {
+    for (const id in inventories) {
+      if (!Object.prototype.hasOwnProperty.call(inventories, id)) continue;
       const inventory = inventories[id];
       if (!inventory || !(inventory.small > 0 || inventory.power)) continue;
       if (!actorsReady) {

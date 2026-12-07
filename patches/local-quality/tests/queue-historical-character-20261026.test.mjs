@@ -51,9 +51,15 @@ const sha=s=>createHash('sha256').update(s).digest('hex');
 // render descriptor was sealed. Compare both complete epochs, not a hash swap.
 const portraitOwnerPrior = 'installPortraitCharacterReuse(Character, { THREE, STYLE, resolveStyle, mulberry, getHairStyle, getRestPositions, getBoneInverses, BONE_NAMES, BONE_PARENT, HAIR_MAX, HAIR_SEGS, T_GAME, SKIN_TONES, makeSkinMaterial, HEAD_CTR, TAU });';
 const portraitOwnerCurrent = portraitOwnerPrior.replace('TAU });', "TAU, ...(typeof getHairAnatomy483 === 'function' ? { REST, HEAD_C483, HAIR_NATIVE_483, getHairAnatomy483, releaseHairAnatomy483, releaseHairKey483 } : {}) });");
+// Exact new API handoff: reverse only the optional proportion-rest export,
+// then require the entire previously sealed owner to retain its original digest.
+const portraitOwnerNext = portraitOwnerCurrent.replace("TAU, ...(typeof getHairAnatomy483", "TAU, ...(typeof s3ProportionRest === 'function' ? { s3ProportionRest } : {}), ...(typeof getHairAnatomy483");
 function restorePortraitOwner(source) {
- assert.equal(sha(source),'396f7a78da9c7febf29d436b3e5f2f62d5f763895e4caf2a1ce252e084915cf5','complete current portrait/hair owner');
- return replaceOnce(source,portraitOwnerCurrent,portraitOwnerPrior,'portrait hair ownership API');
+ assert.equal(sha(source),'f514661b0a1bf701acf054e8dc9f81adae63149879b06e9de6f2edf7c028f976','complete current portrait/hair owner');
+ const preceding=replaceOnce(source,portraitOwnerNext,portraitOwnerCurrent,'portrait proportion-rest API');
+ assert.equal(sha(preceding),'396f7a78da9c7febf29d436b3e5f2f62d5f763895e4caf2a1ce252e084915cf5','complete preceding portrait/hair owner');
+ assert.equal(replaceOnce(preceding,portraitOwnerCurrent,portraitOwnerNext,'replay portrait proportion-rest API'),source);
+ return replaceOnce(preceding,portraitOwnerCurrent,portraitOwnerPrior,'portrait hair ownership API');
 }
 const finalCharacterOwnerBytes=fs.readFileSync(new URL('./fixtures/queue-historical-character-wave345-1915.json',import.meta.url));
 function finalCharacterOwner(bytes=finalCharacterOwnerBytes){
@@ -311,8 +317,10 @@ test('later render owner reverses all 18 exact hunks and rejects missing, repeat
   const current=rel==='src/game/motion/source-controller.js'?restoreReviewedFirefightBudgetSourceController(composed):
    rel==='src/game/character.js'?restorePortraitOwner(composed):composed;
   if(rel==='src/game/character.js') {
-   assert.equal(replaceOnce(current,portraitOwnerPrior,portraitOwnerCurrent,'replay portrait hair API'),composed);
-   for(const changed of [composed.replace(portraitOwnerCurrent,portraitOwnerPrior),composed+portraitOwnerCurrent,composed.replace('releaseHairKey483 } :','releaseHairAnatomy483 } :')])
+   const preceding=replaceOnce(current,portraitOwnerPrior,portraitOwnerCurrent,'replay portrait hair API');
+   assert.equal(sha(preceding),'396f7a78da9c7febf29d436b3e5f2f62d5f763895e4caf2a1ce252e084915cf5');
+   assert.equal(replaceOnce(preceding,portraitOwnerCurrent,portraitOwnerNext,'replay portrait proportion-rest API'),composed);
+   for(const changed of [composed.replace(portraitOwnerNext,portraitOwnerCurrent),composed+portraitOwnerNext,composed.replace('releaseHairKey483 } :','releaseHairAnatomy483 } :'),composed.replace('{ s3ProportionRest }','{ wrong: s3ProportionRest }')])
     assert.throws(()=>restorePortraitOwner(changed),/complete current portrait\/hair owner/);
   }
   if(rel==='src/game/motion/source-controller.js'){

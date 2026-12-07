@@ -64,6 +64,7 @@ export function installMusicIdle(MusicEngine, env = globalThis) {
     if (!enabled) {
       clearRetirement(s);
       if (s.wanted === undefined && this.current) s.wanted = { track: this.current.id, opts: { fade: 0.05 } };
+      this._cancelFileRetry?.();
       this._pendingFilePrime = null;
       this._dropPreload?.();
       for (const p of this.players) p.dispose();

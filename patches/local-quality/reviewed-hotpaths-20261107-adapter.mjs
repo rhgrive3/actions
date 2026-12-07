@@ -328,6 +328,44 @@ export function adaptReviewedHotpaths20261107(rel, code, replaceOnce) {
     if (this.sea) this.sea.renderOrder = (!this._marina || !this.reflections || (G.settings?.quality || 'high') === 'low') ? 1 : -1;
     this._animate(dt);`,
       'environment sea renderOrder after opaque arena when planar reflections off');
+    code = replaceOnce(code,
+      `    // buoys bob and tilt
+    for (let i = 0; i < this.buoys.length; i++) {
+      const b = this.buoys[i];
+      const y = this.waterHeightAt(b.x, b.z, t) + 0.06 * Math.sin(t * 1.7 + b.phase);`,
+      `    // buoys bob and tilt
+    for (let i = 0; i < this.buoys.length; i++) {
+      const b = this.buoys[i];
+      let amp = b._waterAmp;
+      const M = this._marinaData;
+      if (amp === undefined || b._waterAmpM !== M || b._waterAmpF !== this.footprint || b._waterAmpB !== this.bounds) {
+        let d = 1e5;
+        let sets = this._waterRectSets;
+        if (!sets || this._waterRectM !== M || this._waterRectF !== this.footprint) {
+          this._waterRectM = M; this._waterRectF = this.footprint;
+          sets = this._waterRectSets = M ? [M.decks, M.wet] : [this.footprint];
+        }
+        for (let si = 0; si < sets.length; si++) {
+          const set = sets[si];
+          for (let ri = 0; ri < set.length; ri++) {
+            const r = set[ri];
+            const qx = r.aligned ? Math.abs(b.x - (r.waterCx ?? (r.minX + r.maxX) / 2)) - (r.waterHx ?? (r.maxX - r.minX) / 2) : Math.abs((b.x - r.cx) * r.ax + (b.z - r.cz) * r.az) - r.hx;
+            const qz = r.aligned ? Math.abs(b.z - (r.waterCz ?? (r.minZ + r.maxZ) / 2)) - (r.waterHz ?? (r.maxZ - r.minZ) / 2) : Math.abs((b.z - r.cz) * r.ax - (b.x - r.cx) * r.az) - r.hz;
+            const dd = Math.hypot(Math.max(qx, 0), Math.max(qz, 0)) + Math.min(Math.max(qx, qz), 0);
+            d = Math.min(d, dd);
+          }
+        }
+        amp = 0.035 + (0.16 - 0.035) * smooth(3, 70, d);
+        if (M) {
+          const bd = this.bounds, qx = Math.abs(b.x - (bd.minX + bd.maxX) / 2) - (bd.maxX - bd.minX) / 2, qz = Math.abs(b.z - (bd.minZ + bd.maxZ) / 2) - (bd.maxZ - bd.minZ) / 2;
+          const da = Math.hypot(Math.max(qx, 0), Math.max(qz, 0)) + Math.min(Math.max(qx, qz), 0);
+          amp *= 0.45 + 0.55 * smooth(60, 210, da);
+        }
+        b._waterAmp = amp; b._waterAmpM = M; b._waterAmpF = this.footprint; b._waterAmpB = this.bounds;
+      }
+      const h = 0.45 * Math.sin(b.x * 0.11 + b.z * 0.047 + t * 0.95) + 0.35 * Math.sin(-b.x * 0.052 + b.z * 0.097 + t * 1.13 + 1.7) + 0.2 * Math.sin(b.x * 0.173 - b.z * 0.141 + t * 1.61 + 4.1);
+      const y = WATER_Y + h * amp + 0.06 * Math.sin(t * 1.7 + b.phase);`,
+      'environment buoys cached waterHeightAt amplitude');
   }
   if (rel === 'src/world/levelMaterial.js') {
     code = replaceOnce(code,

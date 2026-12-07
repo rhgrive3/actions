@@ -233,7 +233,7 @@ export function installRankedNetwork(api) {
   const leave = P.onLeave;
   P.onLeave = function (id, changed) {
     const m = this.match;
-    if (m?.ranked) for (const a of m.actors.filter(a => a.owner === id)) m.ranked.rule.removeActor(actorId(a));
+    if (m?.ranked) for (const a of m.actors.filter(a => a.owner === id && !(a.isBot && this.s?.hostId && this.s.hostId !== id))) m.ranked.rule.removeActor(actorId(a));
     const r = leave.call(this, id, changed);
     if (m?.ranked && changed) {
       clearRainmakerReleaseCompletion(this);

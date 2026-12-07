@@ -55,8 +55,8 @@ export function adaptNavigation(rel, code) {
       started = this.requestMapJump(destination);
     }
     if (started && !this.pendingRespawnJump) {
-      this.padMapOpen = false; this.mapHeld = false;
-      this.padJumpTarget = null; this.padJumpIndex = -1;
+      if (typeof this.setTurfMap === 'function') this.setTurfMap(false);
+      else { this.padMapOpen = false; this.mapHeld = false; this.padJumpTarget = null; this.padJumpIndex = -1; }
     }
   }
 

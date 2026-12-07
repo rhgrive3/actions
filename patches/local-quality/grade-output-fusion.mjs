@@ -373,6 +373,12 @@ export function setupGradeOutputFusion(owner) {
 
 export function syncGradeOutputFusion(owner) {
   if (!owner?.grade || !owner?.outputPass || !owner._gradeLinearMat || !owner._gradeOutputMat) return false;
+  if (owner.fxaa?.material) {
+    const fm = owner.fxaa.material;
+    if (fm.depthTest !== false) fm.depthTest = false;
+    if (fm.depthWrite !== false) fm.depthWrite = false;
+    if (fm.blending !== THREE.NoBlending) fm.blending = THREE.NoBlending;
+  }
   const extraEnabled = !!owner.extraPass?.enabled;
   const fuseGrade = !extraEnabled;
 

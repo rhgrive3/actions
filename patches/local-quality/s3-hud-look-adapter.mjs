@@ -234,7 +234,8 @@ const S3_DRAW_TANK = `  _drawTank(dt, sub, low, nosub) {
 const SWIM_TANK = `    const me = this._local();
     const swimTank = !!(me && me.alive !== false && me.form === 'squid' && !me.superJumpState);
     if (swimTank !== L.swimTank) { L.swimTank = swimTank; if (!this._tankBox?.ro) L.tubeGeo = null; this.tank.classList.toggle('is-swim', swimTank); if (!swimTank) { this.tank.style.transform = ''; L.tx = L.ty = NaN; } }
-    if (swimTank && G.camera && me.pos) {
+    const tankFullHidden = ink >= 0.995 && !low && !L.aim && (L.fullT || 0) > 0.6;
+    if (swimTank && !tankFullHidden && G.camera && me.pos) {
       const p = this._project(G.camera, me.pos.x, me.pos.y + 0.3, me.pos.z);
       if (p && p.z < 1) {
         const hw = innerWidth / 2, hh = innerHeight / 2;

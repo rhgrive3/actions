@@ -231,7 +231,7 @@ function finiteRemoteSample(s) {
 }
 function unpackActor(s, ts) {`, 'validate owner numeric actor rows and bounded remote samples');
     code = "import { syncRemoteInitialSquidSpawn } from '../../patches/splatoon3/runtime/respawn-lifecycle.mjs';\n" + code;
-    patch('const TICK = 1 / 20;', 'const HIT_DELIVERY_LIMIT = 64;\nconst HIT_RECEIPT_LIMIT = 120;\nconst HIT_SEQUENCE_WINDOW = 65536;\nconst BOMB_BUDGET_WAIT = Symbol("bomb-budget-wait");\nconst TICK = 1 / 20;', 'bounded hit transaction limits');
+    patch('const TICK = 1 / 20;', 'const HIT_DELIVERY_LIMIT = 64;\nconst HIT_RECEIPT_LIMIT = 120;\nconst HIT_SEQUENCE_WINDOW = 65536;\nconst BOMB_BUDGET_WAIT = Symbol("bomb-budget-wait");\nconst NET_SWIM_VISIBILITY = Object.freeze([Object.freeze({ trail: true, splash: true }), Object.freeze({ trail: false, splash: true }), Object.freeze({ trail: true, splash: false }), Object.freeze({ trail: false, splash: false })]);\nconst ROLLER_FOLD_ATTACK = Object.freeze([Object.freeze({ vertical: false }), Object.freeze({ vertical: true })]);\nconst TICK = 1 / 20;', 'bounded hit transaction limits');
     code = "import { isPaintOrderClock, nextPaintOrderClock, paintClockComesAfter } from '../../patches/splatoon3/runtime/paint-ownership.mjs';\n" + code;
     patch('  if (a.invuln > 0) f |= F.invuln;', '  if (a.invuln > 0 || slamProtected(a) || splashdownProtected(a)) f |= F.invuln;', 'Slam authoritative invulnerability wire flag');
     code = "import { packSplashdownSnapshot, readSplashdownSnapshot, interpolateSplashdownSnapshot, applySplashdownSnapshot, splashdownProtected } from '../../patches/splatoon3/runtime/splashdown-network.mjs';\n" + code;
@@ -357,7 +357,7 @@ function unpackActor(s, ts) {`, 'validate owner numeric actor rows and bounded r
       'if (wr.slosh >= 0) f |= F.slosh;\n  if (wr.s3RollerAttack) f |= F.rollerFoldAttack;\n  if (wr.s3RollerAttack?.vertical) f |= F.rollerFoldVertical;',
       'pack owner Roller fold mode');
     patch('wr.slosh = f & F.slosh ? Math.max(0, wr.slosh) : -1;',
-      'wr.slosh = f & F.slosh ? Math.max(0, wr.slosh) : -1;\n    wr.s3RollerFoldAttack = f & F.rollerFoldAttack ? { vertical: !!(f & F.rollerFoldVertical) } : null;\n    applyRemoteRollerPresentation(a, S.rollerFlick, dt, !!(S.f & F.alive));',
+      'wr.slosh = f & F.slosh ? Math.max(0, wr.slosh) : -1;\n    wr.s3RollerFoldAttack = f & F.rollerFoldAttack ? ROLLER_FOLD_ATTACK[f & F.rollerFoldVertical ? 1 : 0] : null;\n    applyRemoteRollerPresentation(a, S.rollerFlick, dt, !!(S.f & F.alive));',
       'apply remote Roller fold mode');
     patch('const FORWARD = [', "const FORWARD = ['hit', 'hit:rejected', ",
       'authoritative hit admission feedback');
@@ -695,7 +695,7 @@ function unpackActor(s, ts) {`, 'validate owner numeric actor rows and bounded r
         a.net._hitAuthority = [a.owner, life, 0, 0, a.hp, !!a.alive];
       } else a.owner = this.s.hostId;`, 'retain prior snapshot clock and begin a distinct hit-owner epoch');
     patch('    const drop = mapNoBots(this.cfg.map);',
-      "    const drop = this.cfg.map === 'range' || mapNoBots(this.cfg.map);", 'Practice Range remains humans-only on disconnect');
+      "    const drop = this.cfg.map === 'range' || (mapNoBots(this.cfg.map) && !(this.match?.ranked || (this.cfg?.mode && this.cfg.mode !== 'turf' && this.cfg.mode !== 'boss')));", 'Practice Range remains humans-only on disconnect; ranked modes retain bots');
     patch('  _adopt(a) {', '  _adopt(a) {\n    const adoptionTransfer = latestAdoptionTransfer(a);\n    clearRemoteSquidroll(a);\n    clearRemoteDropRoll(a);\n    clearRemoteRollerPresentation(a);\n    retireNetworkGhosts(a);\n    if (a.net) a.net._stormBirthAuth = null;', 'capture accepted actor state before adoption');
     patch('    if (a.alive && a.net.spawnPending) { a.net.spawnPending = false; a.respawn(); }   // mid-respawn: finish it here',
       `    if (a.alive && a.net.spawnPending && !adoptionTransfer?.latest?.squidSpawn) {
@@ -2646,7 +2646,7 @@ function canAllocateNetworkGhost(projectiles, actor) {
       'c1088Row.push(c1088Surge || null, packHitAuthorityState(a));\n  return c1088Row;',
       rel + ': append life-bound accepted-hit state');
     code = once(code, 'surgePresentation: s[24] ?? null, surgeSampleTime: ts };',
-      'surgePresentation: s[24] ?? null, surgeSampleTime: ts, hitLife: s[25]?.[1], hitSeq: s[25]?.[2], hitParent: readHitAuthorityState(s[25], s[25]?.[1])?.[2] ?? null };',
+      'surgePresentation: s[24] ?? null, surgeSampleTime: ts, hitLife: s[25]?.[1], hitSeq: s[25]?.[2], hitParent: unpackActor._skipHit ? null : (readHitAuthorityState(s[25], s[25]?.[1])?.[2] ?? null) };',
       rel + ': unpack accepted-hit revision');
     code = adaptIssue1163RemoteDodgeClock(code);
     patch('    const S = n.cur;',
@@ -2758,5 +2758,53 @@ function canAllocateNetworkGhost(projectiles, actor) {
       'fixed fresh origin cannot gain grace from repeated arrivals');
   }
   code = adaptRollerContact(rel, code, once);
+  if (rel === 'src/net/netmatch.js') {
+    patch(
+      '    if (mapNoBots(this.cfg.map)) for (const a of [...this.byNid.values()]) if (a.owner !== this.myId && !this.s._members.has(a.owner)) this._remove(a);',
+      "    if (mapNoBots(this.cfg.map) && !(this.match?.ranked || (this.cfg?.mode && this.cfg.mode !== 'turf' && this.cfg.mode !== 'boss'))) for (const a of [...this.byNid.values()]) if (a.owner !== this.myId && !this.s._members.has(a.owner)) this._remove(a);",
+      'ranked modes on noBots stages retain bots during bind'
+    );
+    patch(
+      '      if (a.owner !== id) continue;',
+      '      if (a.owner !== id && a.s3?._disconnectedOwner !== id) continue;',
+      'run remote cleanup for participated disconnected human actors'
+    );
+    patch(
+      '      if (drop) { this._remove(a); this._retirePendingHitsForVictim(a.nid); continue; }',
+      '      if (drop && !a.s3?.disconnected) { this._remove(a); this._retirePendingHitsForVictim(a.nid); continue; }',
+      'preserve participated disconnected human roster row on noBots stages'
+    );
+    patch(
+      '      delete a._s3SuperJumpEpoch;\n      delete a._s3SuperJumpEndedEpoch;',
+      '      delete a._s3SuperJumpEpoch;\n      delete a._s3SuperJumpEndedEpoch;\n' +
+      '      if (a.s3?.disconnected) {\n' +
+      '        if (a.net) a.net._stormBirthAuth = null;\n' +
+      '        clearRemoteC1088Surge(a);\n' +
+      '        this._retirePendingHitsForVictim?.(a.nid);\n' +
+      '        delete a.s3._disconnectedOwner;\n' +
+      '        a.owner = null;\n' +
+      '        continue;\n' +
+      '      }',
+      'skip host handoff and bot adoption for already-disconnected humans after cleanup'
+    );
+
+    patch(
+      '    // actors\n    if (Array.isArray(d.a)) for (const s of d.a) {',
+      '    // actors\n    unpackActor._skipHit = true;\n    try {\n    if (Array.isArray(d.a)) for (const s of d.a) {',
+      'skip redundant readHitAuthorityState inside unpackActor during _tick'
+    );
+    patch(
+      '      while (buf.length > 40) buf.shift();\n    }',
+      '      while (buf.length > 40) buf.shift();\n    }\n    } finally { unpackActor._skipHit = false; }',
+      'restore unpackActor hitParent decoding after _tick actor loop'
+    );
+    if (code.includes('    a.s3.netSwimVisibility = f & F.swimVisibility ? { trail: !(f & F.quietTrail), splash: !(f & F.quietSplash) } : null;')) {
+      patch(
+        '    a.s3.netSwimVisibility = f & F.swimVisibility ? { trail: !(f & F.quietTrail), splash: !(f & F.quietSplash) } : null;',
+        '    a.s3.netSwimVisibility = f & F.swimVisibility ? NET_SWIM_VISIBILITY[(f & F.quietTrail ? 1 : 0) | (f & F.quietSplash ? 2 : 0)] : null;',
+        'reuse frozen swim visibility records in applyRemote'
+      );
+    }
+  }
   return code;
 }

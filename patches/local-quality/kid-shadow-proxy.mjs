@@ -22,12 +22,12 @@ export function hookShadowLayer(renderer) {
   const sm = renderer?.shadowMap;
   if (!sm || sm[HOOKED] || typeof sm.render !== 'function') return false;
   const render = sm.render;
-  sm.render = function kidProxyShadowRender(lights, scene, camera) {
+  sm.render = function kidProxyShadowRender(lights, scene, camera, ...rest) {
     const layers = camera?.layers;
-    if (!layers) return render.call(this, lights, scene, camera);
+    if (!layers) return render.call(this, lights, scene, camera, ...rest);
     const mask = layers.mask;
     layers.enable(PROXY_LAYER);
-    try { return render.call(this, lights, scene, camera); } finally { layers.mask = mask; }
+    try { return render.call(this, lights, scene, camera, ...rest); } finally { layers.mask = mask; }
   };
   Object.defineProperty(sm, HOOKED, { value: true });
   return true;
@@ -105,9 +105,13 @@ export function installKidShadowProxy(api, G, THREE, enabled = () => false) {
     if (G?.renderer) hookShadowLayer(G.renderer);
     return update.call(this, dt, s);
   };
-  if (typeof warmAll === 'function') proto.warmAll = function kidProxyWarm(renderer = G?.renderer, ...rest) {
-    hookShadowLayer(renderer);
-    return warmAll.call(this, renderer, ...rest);
-  };
+  if (typeof warmAll === 'function') {
+    proto.warmAll = function kidProxyWarm(renderer = G?.renderer, ...rest) {
+      if (G?.renderer) hookShadowLayer(G.renderer);
+      if (renderer && renderer !== G?.renderer) hookShadowLayer(renderer);
+      return warmAll.call(this, renderer, ...rest);
+    };
+    Object.defineProperty(proto.warmAll, Symbol.for('inkwave.characterWarmParent'), { value: warmAll });
+  }
   return true;
 }

@@ -48,7 +48,10 @@ export function adaptResultContinuation(rel, code, once) {
     const controlReady = code.includes("sendCriticalControl(this, 'UNLOCK'")
       ? (code.includes('this.lobby.teamsConfirmed=false;') ? readyGuarded : readyRaw).replace('this.tr.lock(false); ', '') : null;
     const ready=controlReady || (code.includes(readyGuarded)?readyGuarded:readyRaw);
-    return once(code,ready,ready.replace(/p\.ready\s*=\s*false/, 'p.ready = continuationReady.has(p.id)'), 'carry explicit keep choices into lobby');
+    const replacement = ready
+      .replace('this.lobby.teamsConfirmed=false;', 'this.lobby.teamsConfirmed = continuationReady.size > 0 && this.lobby.players.length > 0 && this.lobby.players.every(p => p.team === 0 || p.team === 1);')
+      .replace(/p\.ready\s*=\s*false/, 'p.ready = continuationReady.has(p.id)');
+    return once(code, ready, replacement, 'carry explicit keep choices into lobby');
   }
   if(rel==='styles/ui.css')return code+'\n/* #478: existing loadout actions, preserving responsive flow. */\n.iw-continuation-actions { flex-direction: column; gap: 12px; max-height: calc(100vh - var(--u) * 5.2 - var(--sat) - var(--sab)); overflow-y: auto; }\n.iw-continuation-actions > * { flex-shrink: 0; }\n.iw-continuation-actions > .s3-gear { position: relative; inset: auto; width: 100%; max-height: none; box-sizing: border-box; }\n.iw-res__btns { flex-wrap: wrap; }\n.iw-results .iw-res__btns [data-id="change-gear-continue"] { height: auto; min-height: 48px; padding-top: 10px; padding-bottom: 10px; }\n';
   return code;

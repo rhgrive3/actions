@@ -332,7 +332,7 @@ const patches = {
     ],
     [
       "    const r = p.getBoundingClientRect();",
-      "    if (!this._queueSafeLayout) {\n      const root = this.root;\n      this._queueSafeLayout = new LayoutSample(root, { contains: node => node !== root && node !== p && root.contains(node) });\n    }\n    this._queueSafeLayout.begin();\n    const r = this._queueSafeLayout.rect(p);",
+      "    if (!this._queueSafeLayout) {\n      const root = this.root;\n      this._queueSafeLayout = new LayoutSample(root, { contains: node => node !== root && node !== p && root.contains(node) }, globalThis, null, { observeDocument: false });\n    }\n    this._queueSafeLayout.begin();\n    const r = this._queueSafeLayout.rect(p);",
       1
     ]
   ],

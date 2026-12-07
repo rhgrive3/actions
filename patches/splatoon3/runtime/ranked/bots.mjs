@@ -673,11 +673,27 @@ export function installRankedBots(api = {}) {
       if(!specialAllowsMain(actor) || boardingGoal?.action!=='ride')this._nativeTowerBoarding=null;
       else if(api.nativeTower?.update?.(this,G,engine,dt))return;
     }
+    const savedLastStepX = this._lastStepX;
+    const savedLastStepZ = this._lastStepZ;
+    const savedPrevTrackNode = this._prevTrackNode;
+    const savedBestD = this.bestD;
+    const savedNoProg = this.noProg;
+    const savedTrueStuckT = this._trueStuckT;
+    const savedWallEscapeT = this._wallEscapeT;
+    const savedWallEscapeYaw = this._wallEscapeYaw;
+    const savedWallSlideTick = this._wallSlideTick;
+    const savedLaT = this._laT;
+    const savedLaPi = this._laPi;
+    const savedLaPath = this._laPath;
+    const savedLaTi = this._laTi;
+
     let nativeTail = null;
     const hadOwnTail = Object.prototype.hasOwnProperty.call(this, '_tail');
     const oldTail = this._tail;
     this._rankedTailReady = false;
     this._tail = this._rankedTailInterceptor || (this._rankedTailInterceptor = captureRankedTail.bind(this));
+    // Native paint-goal selection owns RNG, route state and fallback behavior.
+    // The existing scoped path memo shares duplicate endpoint searches safely.
     let result;
     try { result = update.call(this, dt); }
     finally { if (hadOwnTail) this._tail = oldTail; else delete this._tail; }
@@ -741,8 +757,22 @@ export function installRankedBots(api = {}) {
       }
       return result;
     }
-    // Native perception and reaction timing still run; the final steering and
-    // objective action then take ownership for this frame.
+    // Native perception and reaction timing still run; restore steer progress
+    // fields before steerRanked runs its own _steer(dt) so same-tick double
+    // steering never reports stepDist === 0 or double-decays timers.
+    this._lastStepX = savedLastStepX;
+    this._lastStepZ = savedLastStepZ;
+    this._prevTrackNode = savedPrevTrackNode;
+    this.bestD = savedBestD;
+    this.noProg = savedNoProg;
+    this._trueStuckT = savedTrueStuckT;
+    this._wallEscapeT = savedWallEscapeT;
+    this._wallEscapeYaw = savedWallEscapeYaw;
+    this._wallSlideTick = savedWallSlideTick;
+    this._laT = savedLaT;
+    this._laPi = savedLaPi;
+    this._laPath = savedLaPath;
+    this._laTi = savedLaTi;
     if (!steerRanked(this, dt, goal, engine, frame, G, api.PLAYER, api.nativeTower) && nativeTail && typeof oldTail === 'function') oldTail.apply(this, nativeTail);
     return result;
   };

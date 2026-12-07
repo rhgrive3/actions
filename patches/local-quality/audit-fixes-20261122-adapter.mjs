@@ -647,9 +647,42 @@ export function adaptAuditFixes20261122(rel, code, replaceOnce) {
   if (rel === 'src/audio/audio.js') {
     code = replaceOnce(
       code,
+      "import { updateAudioListener } from '../../patches/local-quality/runtime/audio-listener.mjs';",
+      "import { updateAudioListener, disposeAudioListener } from '../../patches/local-quality/runtime/audio-listener.mjs';",
+      'audio import disposeAudioListener for dispose cleanup',
+    );
+    code = replaceOnce(
+      code,
       '    const hp = ctx.createBiquadFilter(); hp.type = \'highpass\'; hp.frequency.value = 25; hp.Q.value = 0.707;',
       '    const hp = ctx.createBiquadFilter(); hp.type = \'highpass\'; hp.frequency.value = 25; hp.Q.value = 0.707;\n    this._hp = hp;',
       'audio keep reference to highpass filter for dispose',
+    );
+    code = replaceOnce(
+      code,
+      `  _steal(voice, now) {
+    if (!voice || voice.v.dead || voice.stolen) return;
+    voice.stolen = true; this.counts.stolen++;
+    const p = voice.out.gain;`,
+      `  _steal(voice, now) {
+    if (!voice || voice.v.dead || voice.stolen) return;
+    voice.stolen = true; this.counts.stolen++;
+    if (!this.offline && typeof this.ctx?.state === 'string' && this.ctx.state !== 'running') { voice.v.dispose(); return; }
+    const p = voice.out.gain;`,
+      'audio _steal immediately dispose voice when live context is not running',
+    );
+    code = replaceOnce(
+      code,
+      `  play(name, o = {}) {
+    if (!this.ctx) return null;`,
+      `  play(name, o = {}) {
+    if (!this.ctx || this.ctx.state === 'closed') return null;`,
+      'audio play reject closed AudioContext',
+    );
+    code = replaceOnce(
+      code,
+      "    const priority = Number.isFinite(o.priority) ? o.priority : (/^(ui_|match_|count|last_|special_ready|low_ink)/.test(name) ? 98 : (d.priority ?? 35));",
+      "    const priority = Number.isFinite(o.priority) ? o.priority : (/^(ui_|match_|count|last_|special_ready|low_ink)/.test(name) ? 98 : (d.priority ?? 35));\n    if (!this.offline && typeof this.ctx.state === 'string' && this.ctx.state !== 'running' && priority < 90) return null;",
+      'audio play drop low-priority voices while live context is not running',
     );
     code = replaceOnce(
       code,
@@ -691,7 +724,8 @@ export function adaptAuditFixes20261122(rel, code, replaceOnce) {
       code,
       `    this.ctx = null; this.ready = false;
     this.last.clear(); this.byName.clear(); this._warned.clear();`,
-      `    for (const node of [this.master, this.sfxBus, this.musicBus, this.duckG, this.sfxIn, this.revSend, this.conv, this.revRet, this._hp, this.glue, this.limiter, this.outputSafety]) {
+      `    disposeAudioListener(this);
+    for (const node of [this.master, this.sfxBus, this.musicBus, this.duckG, this.sfxIn, this.revSend, this.conv, this.revRet, this._hp, this.glue, this.limiter, this.outputSafety]) {
       try { node?.disconnect?.(); } catch {}
     }
     if (this.conv) { try { this.conv.buffer = null; } catch {} }
