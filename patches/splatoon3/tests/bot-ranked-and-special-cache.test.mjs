@@ -209,18 +209,20 @@ test('B-1 & B-2: refill, duel, and !goal paths keep nativeTail/movement intact a
     hNoGoal.uninstall();
   }
 
-  // Normal ranked path suppresses _pickPaintGoal completely and restores on exception
+  // Normal ranked path retains native goal selection (including RNG and memoized searches).
   const hRanked = makeRankedHarness();
   try {
     hRanked.brain.goalTimer = 0;
     hRanked.brain.update(1 / 60);
-    assert.equal(hRanked.pickPaintCalls, 0, 'ranked objective tick suppresses _pickPaintGoal');
+    assert.equal(hRanked.pickPaintCalls, 1, 'ranked objective tick retains native _pickPaintGoal');
 
     const origProtoPick = Object.getPrototypeOf(hRanked.brain)._pickPaintGoal;
+    const origTail = hRanked.brain._tail;
     const origSteer = hRanked.brain._steer;
     hRanked.brain._steer = () => { throw new Error('boom'); };
     assert.throws(() => hRanked.brain.update(1 / 60), /boom/);
-    assert.equal(hRanked.brain._pickPaintGoal, origProtoPick, '_pickPaintGoal is restored after exception');
+    assert.equal(hRanked.brain._pickPaintGoal, origProtoPick, 'native goal selection is never replaced');
+    assert.equal(hRanked.brain._tail, origTail, 'native tail is restored after exception');
     hRanked.brain._steer = origSteer;
   } finally {
     hRanked.uninstall();

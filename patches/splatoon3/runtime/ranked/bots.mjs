@@ -41,9 +41,6 @@ function captureRankedTail(dt, move, yaw, pitch, distance, moving) {
   for (let i = 6; i < out.length; i++) out[i] = arguments[i];
   this._rankedTailReady = true;
 }
-function skipRankedPickPaintGoal() {
-  this._rankedSkippedPaintGoal = true;
-}
 const RANKED_MODES = new Set(['zones', 'tower', 'rainmaker', 'clams']);
 const CHARGE_KINDS = new Set(['charger', 'splatling', 'stringer', 'splatana']);
 const finite = (n, fallback = 0) => Number.isFinite(n) ? n : fallback;
@@ -693,21 +690,13 @@ export function installRankedBots(api = {}) {
     let nativeTail = null;
     const hadOwnTail = Object.prototype.hasOwnProperty.call(this, '_tail');
     const oldTail = this._tail;
-    const hadOwnPickPaintGoal = Object.prototype.hasOwnProperty.call(this, '_pickPaintGoal');
-    const oldPickPaintGoal = this._pickPaintGoal;
-    const suppressPickPaintGoal = typeof oldPickPaintGoal === 'function';
     this._rankedTailReady = false;
-    this._rankedSkippedPaintGoal = false;
     this._tail = this._rankedTailInterceptor || (this._rankedTailInterceptor = captureRankedTail.bind(this));
-    if (suppressPickPaintGoal) this._pickPaintGoal = skipRankedPickPaintGoal;
+    // Native paint-goal selection owns RNG, route state and fallback behavior.
+    // The existing scoped path memo shares duplicate endpoint searches safely.
     let result;
     try { result = update.call(this, dt); }
-    finally {
-      if (hadOwnTail) this._tail = oldTail; else delete this._tail;
-      if (suppressPickPaintGoal) {
-        if (hadOwnPickPaintGoal) this._pickPaintGoal = oldPickPaintGoal; else delete this._pickPaintGoal;
-      }
-    }
+    finally { if (hadOwnTail) this._tail = oldTail; else delete this._tail; }
     if (this._rankedTailReady) nativeTail = this._rankedTailArguments;
 
     // A screened native wall/drop transition owns ordinary inputs until actual
@@ -717,9 +706,6 @@ export function installRankedBots(api = {}) {
     let rowForGoal;
     const goal = engine.rule?.botGoal?.((rowForGoal = frameActor(actor, frame)), frame);
     if (!goal) {
-      if (this._rankedSkippedPaintGoal && (!this.path || this.path.length === 0) && typeof this._pickPaintGoal === 'function') {
-        this._pickPaintGoal();
-      }
       if (nativeTail && typeof oldTail === 'function') oldTail.apply(this, nativeTail);
       return result;
     }
