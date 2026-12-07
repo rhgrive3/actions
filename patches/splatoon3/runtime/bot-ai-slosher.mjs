@@ -202,7 +202,7 @@ export const SLOSHER_ARCHETYPES = Object.freeze({
     coverShotCap: 2,
     coverMinInk: 0.14,
     coverLostMax: 1.60,
-    kiteBackWeight: 0.82,
+    kiteBackWeight: 0.94,
     kiteStrafeWeight: 0.66,
     sweetStrafeWeight: 0.84,
     combatStrafeFreq: 1.65,

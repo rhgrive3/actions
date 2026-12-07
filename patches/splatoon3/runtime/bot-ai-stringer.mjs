@@ -241,8 +241,11 @@ export function computeStringerCombatCharge(
     // Wellstring V converges 5 arrows right around 1st ring (0.50, -4 deg, ~14.0m flat) with 5 explosive bolts.
     // 2nd ring fans back out (-4 -> -12 deg) while extending range to ~21.4m flat (~25.9m arched).
     let base;
-    if (dist < 13.5) {
-      base = Math.min(0.58, explosiveFloor);
+    if (dist < 9.5) {
+      // Point-blank / rushed: release snappy 1st-ring burst instead of dying mid-1.5s charge
+      base = Math.max(0.24, explosiveFloor * 0.72);
+    } else if (dist < 13.5) {
+      base = Math.min(0.54, explosiveFloor);
     } else if (dist < 17.5) {
       base = lerp(0.70, 0.90, clamp((dist - 13.5) / 4.0, 0, 1));
     } else {

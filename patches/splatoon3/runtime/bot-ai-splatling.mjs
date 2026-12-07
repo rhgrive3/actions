@@ -152,8 +152,8 @@ export const SPLATLING_ARCHETYPES = Object.freeze({
     dualMode: false,
     // Combat (commit to full charge for 40 dmg bonus except point-blank emergencies)
     combatFullSpin: 1.0,
-    combatMidSpin: 0.99,
-    combatCloseSpin: 0.38,
+    combatMidSpin: 0.68,
+    combatCloseSpin: 0.30,
     combatCloseDistRatio: 0.36,
     combatMidDistRatio: 0.72,
     prefRangeRatio: 0.90,

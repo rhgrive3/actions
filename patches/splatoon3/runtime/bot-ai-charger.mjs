@@ -216,7 +216,7 @@ export const CHARGER_COMBAT_TUNING = Object.freeze({
     closeDist: 10.5,
     panicDist: 6.2,
     prefRangeRatio: 0.86,     // Plays slightly further back to exploit +2.0 scoped range
-    retreatRangeRatio: 0.60,
+    retreatRangeRatio: 0.70,
     chargeMoveScale: 0.16,    // Stationary scoped anchor stance
     aimBlend: 0.40,           // Finer scoped tracking without zeroing aimError
     maxHoldFar: 0.56,
@@ -248,7 +248,7 @@ export const CHARGER_COMBAT_TUNING = Object.freeze({
     closeDist: 11.0,
     panicDist: 6.8,
     prefRangeRatio: 0.90,     // Deepest backline spacing for maximum scoped reach
-    retreatRangeRatio: 0.66,
+    retreatRangeRatio: 0.74,
     chargeMoveScale: 0.12,    // Strongest stationary sightline discipline
     aimBlend: 0.38,           // Steady scoped aim convergence without zeroing aimError
     maxHoldFar: 0.60,
@@ -315,7 +315,7 @@ export const CHARGER_COMBAT_TUNING = Object.freeze({
     closeDist: 9.5,
     panicDist: 5.5,
     prefRangeRatio: 0.84,
-    retreatRangeRatio: 0.58,
+    retreatRangeRatio: 0.68,
     chargeMoveScale: 0.72,    // Fast strafing while loaded/charging
     aimBlend: 0.48,
     maxHoldFar: 0.40,

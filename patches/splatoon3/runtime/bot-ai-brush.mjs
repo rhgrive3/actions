@@ -64,7 +64,7 @@ export const BRUSH_ARCHETYPES = Object.freeze({
     combatCadenceJitter: 0.012,
     zigzagFreq: 1.55,
     zigzagAmp: 0.92,
-    retreatHpFrac: 0.42,
+    retreatHpFrac: 0.52,
     hasHeavyWindup: false,
     elevPitchBias: 0.03,
   }),
