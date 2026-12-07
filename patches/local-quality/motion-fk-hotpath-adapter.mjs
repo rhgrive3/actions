@@ -3,13 +3,6 @@
 export function adaptMotionFkHotpath(rel, code, replaceOnce) {
   if (rel === 'src/game/motion/source-controller.js') {
     code = replaceOnce(code,
-      '  if(this.manual){this.manual.frame+=dt*HOST_MOTION.fps*this.manual.rate;this.sampleManual();return;}',
-      '  if(this.manual){this.manual.frame+=dt*HOST_MOTION.fps*this.manual.rate;this.sampleManual();return;}\n' +
-      '  const hiddenSquid=!this.manual&&!this.formKid&&this.formWeight<=0.001&&!(this.formEvent&&this.formTime<this.formDuration)&&!(c.actor?.specialActive||c._owner?.()?.specialActive)&&(c.root?.visible===false||c.kid?.visible===false);\n' +
-      '  if(hiddenSquid){if(this.action&&this.action.time>0.5)this.action=null;this._skippedHiddenFrame=true;return;}\n' +
-      '  this._skippedHiddenFrame=false;',
-      'motion skip unused human pose when settled hidden squid');
-    code = replaceOnce(code,
       '   this.pose.fk();\n   if(stepAmplitude<1){',
       '   // World transforms are evaluated after the remaining local blends.\n   if(stepAmplitude<1){',
       'motion FK before local gait blend');

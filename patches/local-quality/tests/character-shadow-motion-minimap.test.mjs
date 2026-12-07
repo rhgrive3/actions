@@ -222,12 +222,8 @@ test('CH-2: portrait refreshStyleRig applies s3ProportionRest conditionally, rec
   assert.notEqual(ch.hairCollision[3], 243, 'stale hairCollision values must be replaced');
 });
 
-test('CH-3: source-controller skips 67-bone pose/FK/BodyBalance during settled hidden squid (including formEvent===true && formTime>=formDuration) and resumes immediately on return or specialActive', () => {
+test('CH-3: source-controller retains pose continuity while hidden and across morph/special transitions', () => {
   const composed = adaptBuildSource('src/game/motion/source-controller.js', readUpstream('src/game/motion/source-controller.js'));
-  assert.match(
-    composed,
-    /const hiddenSquid=!this\.manual&&!this\.formKid&&this\.formWeight<=0\.001&&!\(this\.formEvent&&this\.formTime<this\.formDuration\)&&!\(c\.actor\?\.specialActive\|\|c\._owner\?\.\(\)\?\.specialActive\)&&\(c\.root\?\.visible===false\|\|c\.kid\?\.visible===false\);/
-  );
 
   // Extract advance() method and execute in an isolated VM harness to verify all branch transitions.
   const start = composed.indexOf(' advance(dt,s={}){');
@@ -383,43 +379,35 @@ test('CH-3: source-controller skips 67-bone pose/FK/BodyBalance during settled h
     retarget: { scale: 1, lateralScale: 1, reset() {}, contacts: [{ locked: false }, { locked: false }] },
   });
 
-  // Case 1: Settled hidden squid with formEvent === true && formTime >= formDuration -> MUST skip.
-  rootPos.set(2, 0, 3);
+  // The hidden human pose still feeds state used by the next visible frame.
+  // Teleport keeps this fixture in idle rather than demanding a mock gait solver.
+  rootPos.set(5, 0, 6);
   ctrl.advance(1 / 60, { form: 'swim', grounded: true });
-  assert.equal(ctrl._skippedHiddenFrame, true, 'settled hidden squid must skip human pose');
-  assert.equal(sampleCalls, 0);
-  assert.equal(fkCalls, 0);
-  assert.equal(bodyBalanceCalls, 0);
-  assert.equal(ctrl.previousRoot.x, 2, 'previousRoot must still be updated before skipping');
-  assert.equal(ctrl.previousRoot.z, 3);
+  assert.ok(sampleCalls > 0 && fkCalls > 0, 'settled hidden form retains pose continuity');
+  assert.equal(ctrl.previousRoot.x, 5);
+  assert.equal(ctrl.previousRoot.z, 6);
+  const beforeMorphSamples = sampleCalls, beforeMorphFk = fkCalls;
 
-  // Case 2: Active morph (formEvent === true && formTime < formDuration) -> MUST NOT skip.
   ctrl.formTime = 0.05;
   ctrl.advance(1 / 60, { form: 'swim', grounded: true });
-  assert.equal(ctrl._skippedHiddenFrame, false, 'active morph must not skip');
-  assert.ok(sampleCalls > 0 && fkCalls > 0);
-  const samplesAfterMorph = sampleCalls;
-  const fkAfterMorph = fkCalls;
+  assert.ok(sampleCalls > beforeMorphSamples && fkCalls > beforeMorphFk, 'active morph evaluates pose');
+  const samplesAfterMorph = sampleCalls, fkAfterMorph = fkCalls;
 
-  // Case 3: Settled hidden squid with specialActive -> MUST NOT skip.
   ctrl.formTime = 0.5;
   c.actor.specialActive = 'kraken';
   ctrl.advance(1 / 60, { form: 'swim', grounded: true });
-  assert.equal(ctrl._skippedHiddenFrame, false, 'active special must not skip');
   assert.ok(sampleCalls > samplesAfterMorph && fkCalls > fkAfterMorph, 'active special must sample and evaluate FK');
   c.actor.specialActive = null;
 
-  // Case 4: Back to settled hidden squid -> skips again.
-  const samplesBeforeSkip = sampleCalls;
+  const samplesBeforeHidden = sampleCalls, fkBeforeHidden = fkCalls;
   ctrl.advance(1 / 60, { form: 'swim', grounded: true });
-  assert.equal(ctrl._skippedHiddenFrame, true);
-  assert.equal(sampleCalls, samplesBeforeSkip);
+  assert.ok(sampleCalls > samplesBeforeHidden && fkCalls > fkBeforeHidden, 'settled hidden frame still updates pose');
+  const samplesBeforeReturn = sampleCalls, fkBeforeReturn = fkCalls;
 
-  // Case 5: Squid -> Kid transition (form: 'kid') -> formKid updates to true BEFORE hiddenSquid check, resumes on frame 1!
   ctrl.advance(1 / 60, { form: 'kid', grounded: true });
-  assert.equal(ctrl.formKid, true, 'formKid must update to true before hiddenSquid guard');
-  assert.equal(ctrl._skippedHiddenFrame, false, 'first frame returning to kid form must evaluate immediately');
-  assert.ok(sampleCalls > samplesBeforeSkip, 'first frame returning to kid must sample human clip');
+  assert.equal(ctrl.formKid, true);
+  assert.ok(sampleCalls > samplesBeforeReturn && fkCalls > fkBeforeReturn, 'first visible frame evaluates human pose');
+
 });
 
 test('HU-5: minimap-resource-adapter guards empty fctx.putImageData with (flashes || _pb) and releases _alpha/_tm/_tt/_queueSpawnPaths in dispose()', () => {
