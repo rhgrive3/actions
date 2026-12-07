@@ -76,7 +76,7 @@ export const SPLATLING_ARCHETYPES = Object.freeze({
     combatFullSpin: 0.88,
     combatMidSpin: 0.56,
     combatCloseSpin: 0.28,
-    combatCloseDistRatio: 0.62,
+    combatCloseDistRatio: 0.48,
     combatMidDistRatio: 0.76,
     prefRangeRatio: 0.78,
     retreatRangeRatio: 0.42,
@@ -942,9 +942,7 @@ export function applySplatlingCombat(brain, G, actor, dt, move, ctx) {
     let maxHold;
 
     if (dist < range * arch.combatCloseDistRatio) {
-      // Mini's partial burst needs a little more charge as the opponent approaches the edge of its short band.
-      const closeSpin = arch.key === 'quick' ? arch.combatCloseSpin + 0.16 * clamp((dist / range - 0.40) / 0.22, 0, 1) : arch.combatCloseSpin;
-      wantSpin = clamp(closeSpin + wave * 0.03, 0.22, 0.62);
+      wantSpin = clamp(arch.combatCloseSpin + wave * 0.03, 0.22, 0.62);
       maxHold = arch.maxHoldClose;
     } else if (dist < range * arch.combatMidDistRatio) {
       if (arch.fullChargeDamageBonus || arch.fullChargeFireRateBonus) {

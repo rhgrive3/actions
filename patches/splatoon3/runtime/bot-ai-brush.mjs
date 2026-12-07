@@ -211,8 +211,6 @@ function resetBrushTransientState(st) {
   st.combatPauseT = 0;
   st.combatChaining = false;
   st.combatRollT = 0;
-  st.retreatRollT = 0;
-  st.retreatRollRequested = false;
 }
 
 function ensureBrushState(brain, actor) {
@@ -234,8 +232,6 @@ function ensureBrushState(brain, actor) {
       combatPauseT: 0,
       combatChaining: false,
       combatRollT: 0,
-      retreatRollT: 0,
-      retreatRollRequested: false,
       // Life epoch tracking across respawns
       lastLife: life,
       // Reusable aim output (zero per-frame allocations)
@@ -386,8 +382,6 @@ export function applyBrushTurfPaint(brain, G, actor, dt, move, wantMove, baseYaw
   st.combatChaining = false;
   st.combatRollT = 0;
   st.combatPauseT = 0;
-  st.retreatRollT = 0;
-  st.retreatRollRequested = false;
 
   if (st.paintPauseT > 0) {
     st.paintPauseT = Math.max(0, st.paintPauseT - stepDt);
@@ -730,46 +724,26 @@ function shouldEnterBrushRoll(
  *   never squid-cancels during pending windup; chains fast 14F follow-up swings while target stays in reach;
  *   cuts swings early and resets if enemy escapes range or ink runs low.
  */
-// Inkbrush can escape over enemy ink only after a legal held swing-to-roll transition.
-// Called both from combat and from the navigation-owned retreat mode.
-export function applyInkbrushRetreatRoll(brain, actor, dt, normalizedInk) {
-  if (!brain || !actor?.intent || !actor.weaponRunner || actor.alive === false ||
-      actor.climbing || actor.superJumpState || !specialAllowsMain(actor)) return false;
+// Only change locomotion after the existing AI has already selected retreat.
+export function applyInkbrushRetreatRoll(brain, actor, inkFrac, wantMove) {
+  const it = actor?.intent;
+  const wr = actor?.weaponRunner;
+  if (!brain || !it || !wr || brain.mode !== 'retreat' || !wantMove ||
+      actor.alive === false || actor.superJumpState || actor.climbing ||
+      !specialAllowsMain(actor) || it.sub || it.special || wr.aimingSub ||
+      brain._bombAim || brain._releaseBomb ||
+      actor.groundTeam !== 2 || !Number.isFinite(inkFrac)) return false;
   const arch = resolveBrushArchetype(actor.weapon);
-  if (!arch.ignoresEnemyInkOnRoll) return false;
-  const st = ensureBrushState(brain, actor);
-  const it = actor.intent;
-  const wr = actor.weaponRunner;
-  if (actor.groundTeam === 1 || it.special || it.sub || wr.aimingSub) {
-    st.retreatRollT = 0;
-    st.retreatRollRequested = false;
-    return false;
-  }
-  if (!Number.isFinite(normalizedInk) || normalizedInk <= arch.rollMinInk) {
-    st.retreatRollRequested = false;
-    st.retreatRollT = 0;
-    return false;
-  }
+  if (!arch.ignoresEnemyInkOnRoll || inkFrac <= arch.rollMinInk) return false;
+  // Emerge, then use a fresh Fire edge. Holding a legal swing leads to rolling.
   it.squid = false;
-  if (actor.form === 'squid') { it.fire = false; return true; }
-  if (wr.rolling || st.retreatRollRequested) {
-    st.retreatRollT = (st.retreatRollT || 0) + (Number.isFinite(dt) && dt > 0 ? dt : 1 / 60);
-    if (st.retreatRollT < arch.rollHoldCombatMax) {
-      st.retreatRollRequested = true;
-      it.fire = true;
-      return true;
-    }
-    st.retreatRollRequested = false;
-    st.retreatRollT = 0;
+  const prevFire = !!actor._prevIntent?.fire;
+  if (actor.form === 'squid' || actor.grounded === false) {
     it.fire = false;
-    return true;
-  }
-  if (!wr.catalogState?.pending && (wr.cooldown || 0) <= EPS && !actor._prevIntent?.fire) {
-    st.retreatRollRequested = true;
-    st.retreatRollT = 0;
+  } else if (wr.rolling || (prevFire && (wr.catalogState?.pending || wr.cooldown > EPS))) {
     it.fire = true;
   } else {
-    it.fire = false;
+    it.fire = !prevFire && !wr.catalogState?.pending && (wr.cooldown || 0) <= EPS;
   }
   return true;
 }
@@ -868,26 +842,6 @@ export function applyBrushCombat(brain, G, actor, dt, move, ctx) {
   // Blend brain's strafe direction with smooth triangle-wave oscillation for natural evasiveness
   const lateralSign = (baseSide >= 0 ? 1 : -1) * (0.20 + 0.80 * zigWave);
 
-  // Inkbrush must be able to escape even inside kill range when critically hurt.
-  // Preserve close-range finish opportunities above the critical HP threshold.
-  const urgentInkbrushRetreat = arch.ignoresEnemyInkOnRoll && hpFrac < 0.42;
-  if (enemyVisible && (urgentInkbrushRetreat || (!pending && hpFrac < arch.retreatHpFrac && dist > arch.killDist * 0.85))) {
-    st.combatChaining = false;
-    if (arch.ignoresEnemyInkOnRoll) ctx.retreatRequested = true;
-    const mvx = -nx * 0.76 - nz * lateralSign * 0.65;
-    const mvz = -nz * 0.76 + nx * lateralSign * 0.65;
-    const ml = Math.hypot(mvx, mvz);
-    if (ml > 1e-4) setMove(move, mvx / ml, mvz / ml);
-    if (!applyInkbrushRetreatRoll(brain, actor, stepDt, inkFrac)) {
-      st.combatRollT = 0;
-      it.fire = false;
-      it.squid = onOwnInk;
-    }
-    return null;
-  }
-  st.retreatRollT = 0;
-  st.retreatRollRequested = false;
-
   // 1. Mid-windup (critical for Painbrush 23F initial windup):
   //    NEVER cancel with squid; release fire so we don't accidentally drop into roll; step/strafe gently.
   if (pending) {
@@ -899,6 +853,28 @@ export function applyBrushCombat(brain, G, actor, dt, move, ctx) {
     const ml = Math.hypot(mvx, mvz);
     if (ml > 1e-4) setMove(move, mvx / ml, mvz / ml);
     st.combatChaining = true;
+    return null;
+  }
+
+  // 2. Low-HP disengage / reset when outside immediate kill distance
+  if (hpFrac < arch.retreatHpFrac && enemyVisible && dist > arch.killDist * 0.85) {
+    st.combatChaining = false;
+    // Evade diagonally away with zigzag wobble
+    const mvx = -nx * 0.76 - nz * lateralSign * 0.65;
+    const mvz = -nz * 0.76 + nx * lateralSign * 0.65;
+    const ml = Math.hypot(mvx, mvz);
+    if (ml > 1e-4) setMove(move, mvx / ml, mvz / ml);
+
+    if (rolling && arch.ignoresEnemyInkOnRoll && !onOwnInk && inkFrac > arch.rollMinInk && st.combatRollT < arch.rollHoldCombatMax) {
+      // Inkbrush: keep high-speed enemy-ink-immune roll to escape cleanly
+      st.combatRollT += stepDt;
+      it.fire = true;
+      it.squid = false;
+    } else {
+      st.combatRollT = 0;
+      it.fire = false;
+      if (onOwnInk) it.squid = true;
+    }
     return null;
   }
 

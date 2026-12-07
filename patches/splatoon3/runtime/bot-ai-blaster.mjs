@@ -110,7 +110,7 @@ export const BLASTER_ARCHETYPES = Object.freeze({
     coverShotCap: 3,
     coverMinInk: 0.12,
     coverLostMax: 1.55,
-    evadeJumpCd: 0,
+    evadeJumpCd: 1.15,
   }),
   hot: Object.freeze({
     key: 'hot',
@@ -1042,12 +1042,6 @@ export function applyBlasterCombat(brain, G, actor, dt, move, ctx) {
       it.squid = false;
     } else if (!canEngage || safeDist >= blastReach) {
       it.fire = false;
-    }
-
-    // A generic reactive hop may already have been queued before this weapon hook.
-    // Keep navigation-owned jumps intact; suppress only a discretionary shooting hop.
-    if (arch.key === 'nova' && it.fire && actor.grounded && !ctx.preserveMove && !brain._needJump) {
-      it.jump = false;
     }
 
     // 3. Anti-ground-impact pitch discipline:

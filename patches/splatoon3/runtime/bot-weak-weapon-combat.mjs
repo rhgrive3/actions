@@ -112,7 +112,6 @@ export function botWeakWeaponCombat(brain, G, actor, dt, move, ctx) {
     Boolean(brain.path && brain.pi < brain.path.length && brain._combatDirectTarget !== brain.target) ||
     Boolean(brain.target?.pos && Math.abs(brain.target.pos.y - actor.pos.y) >= 0.9);
   ctx.preserveMove = navOwnsMove;
-  ctx.retreatRequested = false;
   let dispatchMove = move;
   if (navOwnsMove && move) {
     _scratchMove.x = move.x; _scratchMove.y = move.y; _scratchMove.z = move.z;
@@ -130,12 +129,6 @@ export function botWeakWeaponCombat(brain, G, actor, dt, move, ctx) {
     case 'brella':    res = applyBrellaCombat(brain, G, actor, dt, dispatchMove, ctx); break;
     case 'slosher':   res = applySlosherCombat(brain, G, actor, dt, dispatchMove, ctx); break;
     default:          clampMoveInsideAlliedBubbler(actor, move, ctx); return null;
-  }
-  if (ctx.retreatRequested && ctx.enemyVisible && brain.mode === 'fight') {
-    // The next tick's normal retreat navigation selects a safe own-ink route instead of chasing the target.
-    brain.mode = 'retreat';
-    brain.retreatT = 2.2;
-    brain.repath = 0;
   }
   if (navOwnsMove && move && (rawFamily === 'charger' || rawFamily === 'splatling' || rawFamily === 'stringer') &&
       ctx.enemyVisible && (wr.charging || wr.streaming) && ctx.dist <= ctx.range * 1.15) {

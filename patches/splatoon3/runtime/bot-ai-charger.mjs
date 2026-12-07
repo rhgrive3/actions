@@ -105,9 +105,9 @@ export const CHARGER_PAINT_TUNING = Object.freeze({
     sweepStride: 0.36,
     sweepJitter: 0.06,
     flankPull: 0.40,
-    strafeRatio: 0.44,
+    strafeRatio: 0.22,
     swimRefillFloor: 0.22,    // Eliminates 34% wasted microRefill during tap painting
-    swimRefillResume: 0.56,
+    swimRefillResume: 0.78,
     postShotSwimMinCd: 0.05,
   }),
   quick: Object.freeze({
@@ -1281,28 +1281,6 @@ export function applyChargerCombat(brain, G, actor, dt, move, ctx) {
 
   const clearLos = enemyVisible && (brain.seeTimer === undefined || brain.seeTimer > 1 + 1e-9);
 
-  // Scoped emergency disengage must precede the normal visible-enemy engagement.
-  if (
-    (archetype === 'standardScope' || archetype === 'longScope') &&
-    enemyVisible &&
-    Number.isFinite(actor.hp) && actor.hp < (archetype === 'longScope' ? 70 : 55) &&
-    dist < range * 0.62 &&
-    onOwnInk
-  ) {
-    ctx.retreatRequested = true;
-    it.fire = false;
-    it.squid = true;
-    brain._weakChargeHold = 0;
-    if (move && typeof move.set === 'function') {
-      const side = brain.strafeS || 0.5;
-      const mvx = -nx * 0.88 - nz * side * 0.48;
-      const mvz = -nz * 0.88 + nx * side * 0.48;
-      const ml = Math.hypot(mvx, mvz);
-      if (ml > 1e-4) move.set(mvx / ml, 0, mvz / ml);
-    }
-    return null;
-  }
-
   // 2. Active engagement inside threat range
   if (clearLos && inThreatRange && inkFrac > 0.06) {
     // Select authentic Splatoon 3 target charge by weapon archetype & distance band
@@ -1410,6 +1388,27 @@ export function applyChargerCombat(brain, G, actor, dt, move, ctx) {
       return writeAimOut(brain, idealYaw, idealPitch, wantYaw, wantPitch, tuning.aimBlend);
     }
 
+    return null;
+  }
+
+  // 2a. Scoped anchor emergency disengage when low HP & rushed inside close-mid range (stops zoomed-in deaths)
+  if (
+    (archetype === 'standardScope' || archetype === 'longScope') &&
+    enemyVisible &&
+    Number.isFinite(actor.hp) && actor.hp < 55 &&
+    dist < range * 0.62 &&
+    onOwnInk
+  ) {
+    it.fire = false;
+    it.squid = true;
+    brain._weakChargeHold = 0;
+    if (move && typeof move.set === 'function') {
+      const side = brain.strafeS || 0.5;
+      const mvx = -nx * 0.88 - nz * side * 0.48;
+      const mvz = -nz * 0.88 + nx * side * 0.48;
+      const ml = Math.hypot(mvx, mvz);
+      if (ml > 1e-4) move.set(mvx / ml, 0, mvz / ml);
+    }
     return null;
   }
 

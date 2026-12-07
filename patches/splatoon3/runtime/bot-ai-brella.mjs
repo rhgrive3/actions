@@ -111,7 +111,7 @@ export const BRELLA_ARCHETYPES = Object.freeze({
     combatGuardMinHp: 200,
     combatGuardCdS: 99,
     combatUsePurge: true,
-    combatPurgeMinDistFrac: 0.82,
+    combatPurgeMinDistFrac: 0.58,
     combatPurgeMaxDistFrac: 1.25,
     combatPurgeMinInk: 0.45,
     combatPurgeCdS: 2.4,
@@ -840,20 +840,6 @@ export function applyBrellaCombat(brain, G, actor, dt, move, ctx) {
     return null;
   }
 
-  // Wide Brella's nakedRetreatHp used to be read only by the compact branch.
-  if (arch.key === 'wide' && naked > EPS && hp < arch.nakedRetreatHp && safeDist < engageReach) {
-    if (st.mode === MODE_GUARD || st.mode === MODE_PURGE) enterRelease(st, it);
-    it.fire = false;
-    it.squid = onOwnInk;
-    st.prevFire = false;
-    ctx.retreatRequested = true;
-    const mvx = -nx * 0.88 - nz * strafeDir * 0.48;
-    const mvz = -nz * 0.88 + nx * strafeDir * 0.48;
-    const ml = Math.hypot(mvx, mvz);
-    if (ml > 0.01) setMoveXZ(move, mvx / ml, mvz / ml);
-    return null;
-  }
-
   // Mandatory release pulse after any guard/purge hold
   if (st.mode === MODE_RELEASE) {
     it.fire = false;
@@ -906,7 +892,7 @@ export function applyBrellaCombat(brain, G, actor, dt, move, ctx) {
       naked > EPS ||
       st.holdT >= st.maxHoldT ||
       safeInk < minInkDuringPurge ||
-      safeDist < safeRange * (arch.key === 'wide' ? arch.combatPurgeMinDistFrac : 0.32)
+      safeDist < safeRange * 0.32
     ) {
       st.purgeCd = arch.combatPurgeCdS;
       enterRelease(st, it);
@@ -944,9 +930,7 @@ export function applyBrellaCombat(brain, G, actor, dt, move, ctx) {
     safeInk >= arch.combatPurgeMinInk &&
     safeDist >= safeRange * arch.combatPurgeMinDistFrac &&
     safeDist <= safeRange * arch.combatPurgeMaxDistFrac &&
-    (arch.key === 'wide'
-      ? hp >= arch.nakedRetreatHp && canopyHp >= arch.canopyHp * 0.5 && (lastDamage < 0.30 || safeDist >= engageReach)
-      : lastDamage < 0.30 || safeDist >= safeRange * 0.72);
+    (arch.key === 'wide' || lastDamage < 0.30 || safeDist >= safeRange * 0.72);
 
   if (shouldCombatPurge) {
     st.mode = MODE_PURGE;

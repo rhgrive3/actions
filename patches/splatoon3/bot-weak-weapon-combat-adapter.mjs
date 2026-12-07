@@ -27,11 +27,11 @@ export function adaptBotWeakWeaponCombat(rel, code, replaceOnce) {
     'bot weak-weapon combat hook'
   );
 
-  // Use the existing retreat route, but let Inkbrush roll legally over hostile ink.
+  // Keep the existing retreat route and timing; only change Inkbrush locomotion.
   code = replaceOnce(
     code,
     "        // retreat: swim away through own ink, keep eyes on the threat\n        it.squid = true;\n",
-    "        // retreat: swim away through own ink, keep eyes on the threat\n        it.squid = true;\n        if (brush) applyInkbrushRetreatRoll(this, a, dt, inkFrac);\n",
+    "        // retreat: swim away through own ink, keep eyes on the threat\n        it.squid = true;\n        if (brush) applyInkbrushRetreatRoll(this, a, inkFrac, wantMove);\n",
     'bot inkbrush retreat mobility'
   );
 
