@@ -6,6 +6,7 @@ const clamCombatAction = value => value === 'collect' || value === 'carry' || va
 import { firstThreeFinite } from './coordinates.mjs';
 import { OWNED_RANKED_BLOCKED } from './frame-ownership.mjs';
 import { specialAllowsMain } from '../bot-special-movement.mjs';
+import { botCoverRankedDuelParams, botCoverIsTargetHidden } from '../bot-cover-combat.mjs';
 import {
   botEvaluateTurfPaint,
   botStabilizeTurfAim,
@@ -327,7 +328,9 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower) {
     // short direct approach so a jump still carries the actor onto the deck.
     if (!foundTowerApproach) brain._rankedApproachNode = null;
     const maxUp = action === 'ride' ? 4.2 : 2.5;
+    const prevNoProg = brain.noProg;
     if (foundTowerApproach || brain._pathTo(target, maxUp)) {
+      if (!movedTarget && !pathChanged && prevNoProg > 0) brain.noProg = prevNoProg;
       brain._rankedPathRef = brain.path;
       brain._rankedGoalKey = key;
       brain._rankedGoalPos = { ...target };
@@ -447,8 +450,8 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower) {
   const rainmakerCarrier = engine.mode === 'rainmaker' && state?.carrier === actorId(a);
   if (rainmakerCarrier) {
     it.fire = finite(state.charge?.seconds) < 1 && finite(a.ink, 0) > 2;
-    if (brain.target?.alive && brain.target.team !== a.team && brain.seeTimer > 0) {
-      const enemy = brain.target;
+    if (brain.target?.alive && brain.target.team !== a.team && brain.seeTimer > 0 && !botCoverIsTargetHidden(brain)) {
+      const enemy = typeof brain._trackedTarget === 'function' ? brain._trackedTarget() : brain.target;
       const lead = 0.08;
       const y = enemy.pos.y + (enemy.smoothY || 0) + (enemy.form === 'squid' ? 0.3 : 0.85);
       const ex = enemy.pos.x + (enemy.vel?.x || 0) * lead;
@@ -742,24 +745,30 @@ export function installRankedBots(api = {}) {
     // firing at the shield. Let the native combat controller own nearby,
     // genuinely visible duels and resume objective steering when they end.
     const enemy = this.target;
+    const enemyHidden = botCoverIsTargetHidden(this);
+    const trackedEnemy = enemy?.alive ? (typeof this._trackedTarget === 'function' ? this._trackedTarget() : enemy) : null;
+    const enemyDist = trackedEnemy?.pos ? Math.hypot(trackedEnemy.pos.x - actor.pos.x, trackedEnemy.pos.z - actor.pos.z) : Infinity;
     const rankedEscort = engine.mode === 'rainmaker'
       && escortAction(goal?.action)
       && engine.rule?.state?.carrier !== actorId(actor)
-      && (actor.slot % 2 === 1 || (enemy?.alive && Math.hypot(enemy.pos.x - actor.pos.x, enemy.pos.z - actor.pos.z) <= 8.5));
+      && (actor.slot % 2 === 1 || (enemy?.alive && !enemyHidden && enemyDist <= 8.5));
     const towerCombat = engine.mode === 'tower' && towerCombatAction(goal.action);
     // A clam holder heading for the basket fights a visible enemy too, unless
     // the throw itself is already in reach.
     const clamCombat = engine.mode === 'clams' && (clamCombatAction(goal.action)
       || goal.action === 'throw' && !clamThrowAim(actor, goal, engine)?.reachable);
     const carrier = engine.mode === 'rainmaker' && engine.rule?.state?.carrier === actorId(actor);
+    this._rankedCarrier = carrier;
     // Refill owns its swim/paint cycle until the native controller releases it.
     // Replacing it with an objective fire input strands an empty tank on land.
     const refill = !carrier && this.mode === 'refill';
+    const retreating = !carrier && this.mode === 'retreat' && this.retreatT > 0.7;
     const zonesCombat = engine.mode === 'zones' && (goal.action === 'paint' || goal.action === 'defend');
-    const duelMaxDist = zonesCombat ? 12 : 16;
-    const duel = (rankedEscort || towerCombat || clamCombat || zonesCombat) && enemy?.alive && enemy.team !== actor.team && this.seeTimer > 0
-      && Math.hypot(enemy.pos.x - actor.pos.x, enemy.pos.z - actor.pos.z) <= duelMaxDist;
-    if ((refill || duel) && nativeTail
+    const baseDuelMaxDist = zonesCombat ? 12 : 16;
+    const duelParams = botCoverRankedDuelParams(this, baseDuelMaxDist, goal?.action, actor, enemyDist);
+    const duel = (rankedEscort || towerCombat || clamCombat || zonesCombat) && enemy?.alive && enemy.team !== actor.team
+      && ((!enemyHidden && this.seeTimer > 0 && enemyDist <= duelParams.duelMaxDist) || (duelParams.holdDuelLock && enemyDist <= duelParams.duelMaxDist));
+    if ((refill || retreating || duel) && nativeTail
       && typeof oldTail === 'function') {
       const row = rowForGoal;
       const riding = towerCombat && groundedTowerRider(actor, row, engine, match.rankedWorld);

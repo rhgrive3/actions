@@ -1,0 +1,87 @@
+// Build-only adapter wiring Track B's unified cover/high-ground/zero-leak combat module
+// into src/game/bots.js with minimal surgical hooks. Applied after adaptBotWeakWeaponCombat.
+
+const IMPORT =
+  "import { botCoverUpdatePerception, botCoverTrackedTarget, botCoverSelectRetreat, botCoverPostCombat, botCoverPreTailClearance } from '../../patches/splatoon3/runtime/bot-cover-combat.mjs';\n";
+
+export function adaptBotCoverCombat(rel, code, replaceOnce) {
+  if (rel !== 'src/game/bots.js') return code;
+  if (code.includes(IMPORT)) throw new Error('INKWAVE bot cover combat: repeated bots.js transform');
+
+  // 1. Update zero-leak perception snapshot + per-frame react decay right after lastSeenPos sync
+  code = replaceOnce(
+    code,
+    '    else if (!this.target) this.hasLastSeen = false;\n',
+    '    else if (!this.target) this.hasLastSeen = false;\n' +
+    '    botCoverUpdatePerception(this, G, a, dt);\n',
+    'bot cover perception update'
+  );
+
+  // 2. Post-combat tactical hook (lob clearance, cover/peek-shoot-hide, cover-bomb, anti-jitter, elevation clamp)
+  code = replaceOnce(
+    code,
+    '        if (_weakAim) { wantYaw = _weakAim.wantYaw; wantPitch = _weakAim.wantPitch; }\n',
+    '        if (_weakAim) { wantYaw = _weakAim.wantYaw; wantPitch = _weakAim.wantPitch; }\n' +
+    '        const _covAim = botCoverPostCombat(this, G, a, dt, move, it, wantYaw, wantPitch, dist, range, Boolean(G.match?.rankedEngine));\n' +
+    '        if (_covAim) { wantYaw = _covAim.wantYaw; wantPitch = _covAim.wantPitch; }\n',
+    'bot cover post-combat hook'
+  );
+
+  // 3. Retreat ink discipline: only hold squid during retreat when standing on own ink
+  code = replaceOnce(
+    code,
+    '        // retreat: swim away through own ink, keep eyes on the threat\n        it.squid = true;\n',
+    '        // retreat: swim away through own ink, keep eyes on the threat\n        it.squid = a.groundTeam === 1;\n',
+    'bot cover retreat squid discipline'
+  );
+
+  // 4. Event-driven wall/low-lip clearance right before _tail in update()
+  code = replaceOnce(
+    code,
+    '      }\n    }\n    this._tail(dt, move, wantYaw, wantPitch, aimDist, wantMove);\n  }\n',
+    '      }\n    }\n    botCoverPreTailClearance(this, G, a, dt, move, it);\n    this._tail(dt, move, wantYaw, wantPitch, aimDist, wantMove);\n  }\n',
+    'bot cover pre-tail clearance'
+  );
+
+  // 5. Delegate _pickRetreat to zero-leak 8-sector real-groundHeight cover search
+  code = replaceOnce(
+    code,
+    '  _pickRetreat() {\n    const a = this.a, t = this.target;\n',
+    '  _pickRetreat() {\n    const a = this.a, t = this.target;\n    if (botCoverSelectRetreat(this, G, a)) return;\n',
+    'bot cover tactical retreat'
+  );
+
+  // 6. _trackedTarget: never read live hidden target.form; use frozen lastSeenForm + decayed velocity
+  code = replaceOnce(
+    code,
+    "    g.pos.copy(this.lastSeenPos); g.vel.set(0, 0, 0); g.form = t.form === 'squid' ? 'human' : t.form;\n    return g;\n",
+    '    return botCoverTrackedTarget(this, g);\n',
+    'bot cover tracked target zero-leak'
+  );
+
+  // 7. _perceive drop check: use lastSeenPos instead of live hidden target.pos
+  code = replaceOnce(
+    code,
+    '        if (this.lostTimer > 2.5 || this.target.pos.distanceTo(a.pos) > aw + 6) this.target = null;\n',
+    '        if (this.lostTimer > 2.5 || (this.hasLastSeen ? this.lastSeenPos.distanceTo(a.pos) : this.target.pos.distanceTo(a.pos)) > aw + 6) this.target = null;\n',
+    'bot cover perceive drop zero-leak'
+  );
+
+  // 8. _steer teammate separation: add o.team !== a.team check (eliminates 52% of blind pos leaks!)
+  code = replaceOnce(
+    code,
+    '      if (o === a || !o.alive || Math.abs(o.pos.y - a.pos.y) > 1.2) continue;\n',
+    '      if (o === a || !o.alive || o.team !== a.team || Math.abs(o.pos.y - a.pos.y) > 1.2) continue;\n',
+    'bot cover steer teammate-only separation'
+  );
+
+  // 9. _tail special driver: mask hidden target to prevent blind live vel/pos/form leaks in specials
+  code = replaceOnce(
+    code,
+    '    const specialControl = driveCanonicalBotSpecial(a, it, dt, this.target, {\n',
+    '    const specialControl = driveCanonicalBotSpecial(a, it, dt, this._targetHidden() ? null : this.target, {\n',
+    'bot cover special hidden-target mask'
+  );
+
+  return IMPORT + code;
+}

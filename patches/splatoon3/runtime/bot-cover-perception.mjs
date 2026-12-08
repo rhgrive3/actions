@@ -13,6 +13,15 @@ function makeVec3(x = 0, y = 0, z = 0) {
     x, y, z,
     set(nx, ny, nz) { this.x = nx; this.y = ny; this.z = nz; return this; },
     copy(v) { this.x = v.x; this.y = v.y; this.z = v.z; return this; },
+    add(v) { this.x += v.x; this.y += v.y; this.z += v.z; return this; },
+    sub(v) { this.x -= v.x; this.y -= v.y; this.z -= v.z; return this; },
+    addScaledVector(v, s) { this.x += v.x * s; this.y += v.y * s; this.z += v.z * s; return this; },
+    multiplyScalar(s) { this.x *= s; this.y *= s; this.z *= s; return this; },
+    subVectors(a, b) { this.x = a.x - b.x; this.y = a.y - b.y; this.z = a.z - b.z; return this; },
+    distanceTo(v) { return Math.hypot(this.x - v.x, this.y - v.y, this.z - v.z); },
+    lengthSq() { return this.x * this.x + this.y * this.y + this.z * this.z; },
+    length() { return Math.hypot(this.x, this.y, this.z); },
+    clone() { return makeVec3(this.x, this.y, this.z); },
   };
 }
 
@@ -121,12 +130,15 @@ export function getActorMuzzlePos(actor, aimYaw, weapon, out, handOverride) {
 
   const ch = actor.character;
   if (ch) {
+    const tmp = typeof actor.pos.clone === 'function'
+      ? (actor._coverMuzzleScratch || (actor._coverMuzzleScratch = actor.pos.clone()))
+      : dst;
     if (isDualies && typeof ch.getMuzzleHand === 'function') {
-      ch.getMuzzleHand(dst, hand);
-      if (isFiniteVec(dst)) return dst;
+      ch.getMuzzleHand(tmp, hand);
+      if (isFiniteVec(tmp)) { dst.x = tmp.x; dst.y = tmp.y; dst.z = tmp.z; return dst; }
     } else if (typeof ch.getMuzzle === 'function') {
-      ch.getMuzzle(dst);
-      if (isFiniteVec(dst)) return dst;
+      ch.getMuzzle(tmp);
+      if (isFiniteVec(tmp)) { dst.x = tmp.x; dst.y = tmp.y; dst.z = tmp.z; return dst; }
     }
   }
 
