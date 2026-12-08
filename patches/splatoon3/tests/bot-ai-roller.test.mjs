@@ -782,3 +782,31 @@ test('Splat Roller (normal) prioritizes angled squid approach in 7.5..11.5m on o
   assert.equal(midActor._s3BotFormIntentBypass, true);
   assert.ok(move.z > 0.5 && Math.abs(move.x) > 0.4, 'closes distance at an evasive angle');
 });
+
+test('Big Swig Roller (s3-roller-wide) turf paint holds -0.02 pitch during cooldown and suppresses per-flick squid flicker via ctx.holdKid', () => {
+  const G = { match: { mode: 'turf', time: 85 }, time: 55 };
+  const wideWeapon = Object.freeze({ sourceMainActor: 'WeaponRollerWide', id: 's3-roller-wide', sub: 'splashWall', range: 12.5 });
+
+  // 1. Turf cooldown holds latchedYaw & paintPitch (-0.02) so bots.js -0.42 pitch never yanks next flick into feet
+  const turfActor = makeActor({ weapon: wideWeapon, groundTeam: 1 });
+  const turfBrain = { _turfPaintLatch: true };
+  const ctx0 = { needPaint: true, wantPaintNow: true, holdKid: false };
+  const aim0 = applyRollerTurfPaint(turfBrain, G, turfActor, 1 / 60, makeMove(0, 1), true, 0, 0.85, ctx0);
+  assert.ok(aim0 && Math.abs(aim0.wantPitch - (-0.02)) < 1e-6);
+  assert.equal(ctx0.holdKid, true, 'sets ctx.holdKid while actively painting');
+
+  // 2. Mid-cooldown (0.20s > 0.16s) on own ink while painting with healthy ink: stays in kid form (no per-flick squid oscillation) & holds -0.02 pitch
+  turfActor._prevIntent.fire = false;
+  turfActor.weaponRunner.cooldown = 0.20;
+  const ctxCd = { needPaint: true, wantPaintNow: true, holdKid: false };
+  const aimCd = applyRollerTurfPaint(turfBrain, G, turfActor, 1 / 60, makeMove(0, 1), true, 0, 0.85, ctxCd);
+  assert.ok(aimCd && Math.abs(aimCd.wantPitch - (-0.02)) < 1e-6, 'Big Swig holds -0.02 pitch during turf cooldown');
+  assert.equal(turfActor.intent.squid, false, 'Big Swig does not flip to squid on every flick cooldown while actively painting');
+  assert.equal(ctxCd.holdKid, true, 'sets ctx.holdKid during active turf cooldown when staying in kid form');
+
+  // 3. Low-ink cooldown (inkFrac=0.18 < inkRecoverFloor=0.22) still allows squid ink recovery and does not set ctx.holdKid
+  const ctxLow = { needPaint: true, wantPaintNow: true, holdKid: false };
+  applyRollerTurfPaint(turfBrain, G, turfActor, 1 / 60, makeMove(0, 1), true, 0, 0.18, ctxLow);
+  assert.equal(turfActor.intent.squid, true, 'Big Swig still submerges for ink recovery when low on ink');
+  assert.equal(ctxLow.holdKid, false, 'does not set ctx.holdKid when submerging');
+});

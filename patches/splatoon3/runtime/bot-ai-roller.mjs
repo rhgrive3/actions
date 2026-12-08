@@ -831,25 +831,41 @@ export function applyRollerTurfPaint(brain, G, actor, dt, move, wantMove, baseYa
     }
   }
 
+  const wantWidePaint = ctx?.wantPaintNow !== undefined ? Boolean(ctx.wantPaintNow) : needPaint;
   if (cooldown > EPS) {
     // Pre-buffer next horizontal flick inside 0.14s swingBuffer window for rapid Carbon/Splat turf painting
     if (cooldown <= 0.14 && !actor._prevIntent?.fire && inkFrac >= arch.minFlickInk) {
       it.fire = true;
       it.squid = false;
+      if (arch.id === 'wide' && wantWidePaint && ctx) ctx.holdKid = true;
       pState.flickCount++;
       const bufYaw = computePaintYaw(baseYaw, cache, pState.flickCount, pState.seed, sweepStep, fanScale);
       pState.latchedYaw = bufYaw;
       pState.latchedPitch = arch.paintPitch;
       return preserveAim ? null : setAimOut(pState.aimOut, bufYaw, arch.paintPitch);
     }
-    if (cooldown > (arch.id === 'wide' ? 0.16 : 0.22) && onOwnInk && !coolerPending && !isSquidLocked(wr, G) && (arch.id === 'wide' || !cache?.multiActive || cache.effOwn >= 0.42)) {
+    const wideShouldSwim =
+      arch.id === 'wide' &&
+      onOwnInk &&
+      !coolerPending &&
+      !isSquidLocked(wr, G) &&
+      (inkFrac < arch.inkRecoverFloor || (!wantWidePaint && pathRem > 7.5) || (cache?.multiActive && cache.effOwn >= 0.68 && pathRem > 8.5));
+    const nonWideShouldSwim =
+      arch.id !== 'wide' &&
+      cooldown > 0.22 &&
+      onOwnInk &&
+      !coolerPending &&
+      !isSquidLocked(wr, G) &&
+      (!cache?.multiActive || cache.effOwn >= 0.42);
+    if (wideShouldSwim || nonWideShouldSwim) {
       it.fire = false;
       it.squid = true;
     } else {
       it.fire = false;
       it.squid = false;
+      if (arch.id === 'wide' && wantWidePaint && ctx) ctx.holdKid = true;
     }
-    if (!preserveAim && arch.id === 'normal' && Number.isFinite(pState.latchedYaw)) {
+    if (!preserveAim && (arch.id === 'normal' || arch.id === 'wide') && Number.isFinite(pState.latchedYaw)) {
       return setAimOut(pState.aimOut, pState.latchedYaw, Number.isFinite(pState.latchedPitch) ? pState.latchedPitch : arch.paintPitch);
     }
     return null;
@@ -864,6 +880,7 @@ export function applyRollerTurfPaint(brain, G, actor, dt, move, wantMove, baseYa
 
   it.fire = true;
   it.squid = false;
+  if (arch.id === 'wide' && wantWidePaint && ctx) ctx.holdKid = true;
   pState.flickCount++;
   const flickYaw = computePaintYaw(baseYaw, cache, pState.flickCount, pState.seed, sweepStep, fanScale);
   pState.latchedYaw = flickYaw;
