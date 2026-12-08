@@ -134,10 +134,10 @@ test('Tower ride (far unpainted ground): paints forward, then transitions to swi
   assert.equal(actor.intent.squid, false);
   assert.equal(actor._s3BotFormIntentBypass, false);
 
-  // 2. Own ink established underfoot and ahead -> TRANSIT_SWIM with 1-frame bypass edge
+  // 2. Own ink established underfoot and ahead after >=0.28s paint -> TRANSIT_SWIM with 1-frame bypass edge
   actor.groundTeam = 1;
   setPaintState(0.85, 0);
-  brain.t += 0.2;
+  brain.t += 0.30;
   const r2 = applyRankedNavMovementPaint(brain, 1 / 60, move, { x: 0, y: 0, z: 18 }, goal, engine, {}, G, {
     action: 'ride',
     horizontal: 18,
@@ -378,13 +378,13 @@ test('Safe ink refill on own ink vs no dry-ground squid when low ink off own ink
   assert.equal(move1.x, 0);
   assert.equal(move1.z, 0);
 
-  // Very low ink off own ink -> NEVER enter dry-ground squid
+  // Very low ink off own ink -> NEVER enter dry-ground squid; return UNHANDLED for native fallback
   const f2 = makeFixture({ groundTeam: 0, fwdOwn: 0.0, ink: 5 });
   const move2 = makeMove(0, 1);
   const r2 = applyRankedNavMovementPaint(f2.brain, 1 / 60, move2, { x: 0, y: 0, z: 20 }, { pos: [0, 0, 20], action: 'ride' }, { mode: 'tower' }, {}, f2.G, {
     action: 'ride', horizontal: 20, weaponRange: 12,
   });
-  assert.equal(r2.handled, true);
+  assert.equal(r2.handled, false);
   assert.equal(f2.actor.intent.fire, false);
   assert.equal(f2.actor.intent.squid, false);
 });

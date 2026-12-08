@@ -469,44 +469,54 @@ export function updateRankedWallClimb(brain, G, dt, PLAYER = null) {
   }
 
   // Case A: Incidental wall attachment (actor entered climbing without a planned climb leg).
-  // Prevents the 1-tick groundTeam===0 -> steerRanked fire/kid flip-flop loop.
+  // Never sets _navClimbIntent = true (reserved strictly for planned climbs).
   if (!brain._rankedWallClimb && !brain._rankedClimbLeg) {
     if (!a.climbing) {
       brain._rankedWallClimbActive = false;
       brain._navClimbIntent = false;
+      brain._incidentalClimbT = 0;
       return false;
     }
     const nextNode = brain.path && brain.pi < brain.path.length ? G.nav?.nodes?.[brain.path[brain.pi]] : null;
-    const goalHigher = !!(nextNode && nextNode.y > a.pos.y + 0.5);
-    if (goalHigher && (brain._accidentalClimbCd || 0) <= 0) {
-      // Keep climbing cleanly toward the higher waypoint.
+    const nx = a.wallN?.x || 0, nz = a.wallN?.z || 0;
+    const nl = Math.hypot(nx, nz);
+    let aligned = false;
+    if (nextNode && nl > 1e-4) {
+      const toX = nextNode.x - a.pos.x, toZ = nextNode.z - a.pos.z;
+      const toL = Math.hypot(toX, toZ);
+      aligned = toL < 0.25 || ((toX * (-nx) + toZ * (-nz)) / (toL * nl)) > 0.25;
+    }
+    const goalHigher = !!(nextNode && nextNode.y > a.pos.y + 0.5 && aligned);
+    brain._incidentalClimbT = (brain._incidentalClimbT || 0) + safeDt;
+    if (goalHigher && (brain._accidentalClimbCd || 0) <= 0 && brain._incidentalClimbT <= 0.9) {
       brain._rankedWallClimbActive = true;
-      brain._navClimbIntent = true;
+      brain._navClimbIntent = false;
       it.fire = false;
       it.sub = false;
       it.special = false;
       it.jump = false;
       it.squid = true;
-      const nx = a.wallN?.x || 0, nz = a.wallN?.z || 0;
-      const nl = Math.hypot(nx, nz) || 1;
-      it.move.set(-nx / nl, 0, -nz / nl);
+      const dnl = nl || 1;
+      it.move.set(-nx / dnl, 0, -nz / dnl);
       return true;
     }
-    // Unintended wall cling while moving horizontally: detach cleanly once instead of 3-tick thrashing.
+    // Unintended wall cling: detach cleanly with edge-guard protection.
     brain._rankedWallClimbActive = false;
     brain._navClimbIntent = false;
-    brain._accidentalClimbCd = 0.25;
+    brain._incidentalClimbT = 0;
+    brain._accidentalClimbCd = 0.30;
     it.squid = false;
     it.fire = false;
     it.jump = false;
-    const nx = a.wallN?.x || 0, nz = a.wallN?.z || 0;
-    const nl = Math.hypot(nx, nz);
-    if (nl > 1e-4) it.move.set(nx / nl, 0, nz / nl);
+    if (nl > 1e-4) {
+      it.move.set(nx / nl, 0, nz / nl);
+      if (typeof brain._edgeGuard === 'function') brain._edgeGuard(a, it.move);
+    }
     return true;
   }
 
   const leg = brain._rankedClimbLeg;
-  const edge = brain._rankedWallClimb?.edge || leg?.edge;
+  const edge = brain._rankedWallClimb?.edge || (leg?.edge ?? (leg?.samples ? leg : null));
   if (!edge) {
     resetRankedWallClimbState(brain);
     return false;
@@ -528,7 +538,7 @@ export function updateRankedWallClimb(brain, G, dt, PLAYER = null) {
 
   // Wait until close enough to the wall base before taking ownership from normal navigation.
   const distLower = Math.hypot(a.pos.x - edge.lower[0], a.pos.z - edge.lower[2]);
-  if (!brain._rankedWallClimb && !a.climbing && distLower > (edge.stanceDist || 2.0) + 1.8) {
+  if (!brain._rankedWallClimb && !a.climbing && distLower > (edge.stanceDist || 2.0) + 0.8) {
     brain._rankedWallClimbActive = false;
     brain._navClimbIntent = false;
     return false;
@@ -562,7 +572,8 @@ export function updateRankedWallClimb(brain, G, dt, PLAYER = null) {
   const enemy = brain.target;
   if (enemy?.alive && brain.seeTimer > 0 && a.lastDamage < 0.4) {
     const ed = Math.hypot(enemy.pos.x - a.pos.x, enemy.pos.z - a.pos.z);
-    if (ed < 7.0) {
+    const combatAbortDist = (!a.climbing && st.phase !== 'LEDGE_MANTLE') ? 10.0 : 7.0;
+    if (ed < combatAbortDist) {
       abortWallClimb(brain, edge, nowT, true);
       return false;
     }
@@ -584,9 +595,9 @@ export function updateRankedWallClimb(brain, G, dt, PLAYER = null) {
   it.special = false;
   it.move.set(0, 0, 0);
 
-  // Detect transition from climbing -> airborne ledge pop.
+  // Detect transition from climbing -> airborne ledge pop (must be near top AND airborne/climbExit).
   if (st.wasClimbing && !a.climbing) {
-    if (a.climbExit > 0 || a.pos.y >= edge.upper[1] - 0.55) {
+    if (a.pos.y >= edge.upper[1] - 0.65 && (a.climbExit > 0 || !a.grounded)) {
       st.phase = 'LEDGE_MANTLE';
       st.mantleT = 0;
     }
@@ -703,7 +714,6 @@ export function updateRankedWallClimb(brain, G, dt, PLAYER = null) {
     }
   }
 
-  it.squid = true;
   it.fire = false;
   it.jump = false; // Never hold jump during normal climb (prevents unintended Squid Surge charge).
 
@@ -712,13 +722,16 @@ export function updateRankedWallClimb(brain, G, dt, PLAYER = null) {
   const nz = edge.normal[2];
   const dxSpine = edge.spine[0] - a.pos.x;
   const dzSpine = edge.spine[2] - a.pos.z;
+  const distToSpine = Math.hypot(dxSpine, dzSpine);
   const dotN = dxSpine * nx + dzSpine * nz;
   const sideX = dxSpine - nx * dotN;
   const sideZ = dzSpine - nz * dotN;
 
-  if (!a.climbing && a.pos.y < edge.upper[1] - 0.35 && Math.hypot(dxSpine, dzSpine) > 0.35) {
-    const dl = Math.hypot(dxSpine, dzSpine);
-    it.move.set(dxSpine / dl, 0, dzSpine / dl);
+  // Avoid dry-ground squid while still approaching the painted wall base.
+  it.squid = !(!a.climbing && distToSpine > 0.65 && a.groundTeam !== 1);
+
+  if (!a.climbing && a.pos.y < edge.upper[1] - 0.35 && distToSpine > 0.35) {
+    it.move.set(dxSpine / distToSpine, 0, dzSpine / distToSpine);
   } else {
     const mx = -nx + sideX * 2.5;
     const mz = -nz + sideZ * 2.5;

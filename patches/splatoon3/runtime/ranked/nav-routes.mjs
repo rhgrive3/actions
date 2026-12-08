@@ -187,7 +187,7 @@ function minDistToPath(nav, node, path) {
 }
 
 function cellKey(x, z) {
-  return `${Math.floor(x / ALLY_CELL_SIZE)},${Math.floor(z / ALLY_CELL_SIZE)}`;
+  return (((Math.floor(x / ALLY_CELL_SIZE) + 16384) & 0x7fff) << 15) | ((Math.floor(z / ALLY_CELL_SIZE) + 16384) & 0x7fff);
 }
 
 // Collect legal ally corridor density (3m cells) AND legal ally death positions.
@@ -583,7 +583,7 @@ function scoreCandidatePath(
   const hystBonus = isHolding && kind === holdKind ? baseCost * 0.12 : 0;
 
   return wTime * (pathCost * paintFactor)
-    + wAlly * (allyOverlap * Math.max(6.0, baseCost * 0.42))
+    + wAlly * (allyOverlap * Math.max(6.0, baseCost * 0.55))
     + wThreat * (threatExposure * Math.max(8.0, baseCost * 0.55))
     + wTerrain * terrainCost
     - hystBonus;
@@ -591,6 +591,7 @@ function scoreCandidatePath(
 
 function commitRoute(brain, path, goalId, targetPt, isAltRoute, routeKind, climbLeg, nowT, action = null) {
   brain.path = path;
+  brain._rankedPathRef = path;
   brain.pi = Math.min(1, path.length - 1);
   brain.goal = goalId;
   brain.bestD = Infinity;
@@ -647,6 +648,7 @@ export function selectRankedRoute(brain, target, goal, engine, frame, G, opts = 
 
   if (isHolding && brain._rankedRouteAction === action && urgency < URGENCY_CUTOFF && goalMoved < HOLD_GOAL_MOVE_LIMIT
     && Array.isArray(brain.path) && brain.path.length >= 2
+    && (!brain._rankedPathRef || brain.path === brain._rankedPathRef)
     && brain.pi < brain.path.length && finite(brain.noProg, 0) < 0.6) {
     return true;
   }
@@ -660,8 +662,9 @@ export function selectRankedRoute(brain, target, goal, engine, frame, G, opts = 
 
   const baseCost = computePathCost(nav, p0);
 
-  // Short-circuit: short distance or high urgency always takes pure shortest P0 (0 extra A*).
-  if (straightDist < SHORT_DIST_CUTOFF || baseCost < SHORT_COST_CUTOFF || urgency >= URGENCY_CUTOFF) {
+  // Short-circuit: short distance (18m for rapid clam collect) or high urgency takes pure shortest P0 (0 extra A*).
+  const distCutoff = action === 'collect' ? 18.0 : SHORT_DIST_CUTOFF;
+  if (straightDist < distCutoff || baseCost < SHORT_COST_CUTOFF || urgency >= URGENCY_CUTOFF) {
     commitRoute(brain, p0, goalId, targetPt, false, 'shortest', null, nowT, action);
     return true;
   }
@@ -684,7 +687,7 @@ export function selectRankedRoute(brain, target, goal, engine, frame, G, opts = 
   }
 
   // Global per-tick A* budget gate before issuing the 2 additional A* calls.
-  if (typeof opts.consumeBudget === 'function' && !opts.consumeBudget(G, 2)) {
+  if (typeof opts.consumeBudget === 'function' && !opts.consumeBudget(G, 2, actor.team)) {
     commitRoute(brain, p0, goalId, targetPt, false, 'shortest', null, nowT, action);
     return true;
   }
@@ -695,12 +698,24 @@ export function selectRankedRoute(brain, target, goal, engine, frame, G, opts = 
 
   let altPath = null;
   let altCost = Infinity;
+  let resolvedClimbLeg = null;
   if (anchor.kind === 'climb' && anchor.climbLeg) {
     const l1 = nav.path(startId, anchor.climbLeg.lowerId, actor.team, legMaxIter);
     const l2 = l1 ? nav.path(anchor.climbLeg.upperId, goalId, actor.team, legMaxIter) : null;
     if (l1 && l2) {
-      altPath = dedupLoop(l1.concat(l2));
-      altCost = computePathCost(nav, l1) + computePathCost(nav, l2) + finite(anchor.climbLeg.cost, finite(anchor.climbLeg.rise, 2) * 1.6 + 3.2);
+      const merged = dedupLoop(l1.concat(l2));
+      let joinIdx = -1;
+      for (let i = 0; i < merged.length - 1; i++) {
+        if (merged[i] === anchor.climbLeg.lowerId && merged[i + 1] === anchor.climbLeg.upperId) {
+          joinIdx = i;
+          break;
+        }
+      }
+      if (joinIdx >= 0) {
+        altPath = merged;
+        altCost = computePathCost(nav, l1) + computePathCost(nav, l2) + finite(anchor.climbLeg.cost, finite(anchor.climbLeg.rise, 2) * 1.6 + 3.2);
+        resolvedClimbLeg = { edge: anchor.climbLeg, upperIndex: joinIdx + 1 };
+      }
     }
   } else {
     const l1 = nav.path(startId, anchor.id, actor.team, legMaxIter);
@@ -732,9 +747,10 @@ export function selectRankedRoute(brain, target, goal, engine, frame, G, opts = 
     holdKind, isHolding
   );
 
-  // Adopt alternative route only if it beats P0 by >= 12% (prevents pointless detours).
-  if (altScore <= p0Score * ALT_IMPROVEMENT_RATIO) {
-    commitRoute(brain, altPath, goalId, targetPt, true, anchor.kind, anchor.climbLeg, nowT, action);
+  // Adopt alternative route cleanly without double-stacking hysteresis bonus + ratio.
+  const adoptRatio = (isHolding && holdKind === 'shortest') ? 0.94 : 0.99;
+  if (altScore <= p0Score * adoptRatio) {
+    commitRoute(brain, altPath, goalId, targetPt, true, anchor.kind, resolvedClimbLeg, nowT, action);
   } else {
     commitRoute(brain, p0, goalId, targetPt, false, 'shortest', null, nowT, action);
   }

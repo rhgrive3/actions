@@ -353,16 +353,21 @@ function getBudgetState(G) {
   }
   if (state.tick !== tick) {
     state.tick = tick;
-    state.used = 0;
+    state.used = 0; if (state.byTeam) { state.byTeam[0] = 0; state.byTeam[1] = 0; }
   }
   return state;
 }
 
-export function consumeAstarBudget(G, cost = 1) {
+export function consumeAstarBudget(G, cost = 1, team = -1) {
   const n = Math.max(0, finite(cost, 1));
   if (n === 0) return true;
   const state = getBudgetState(G);
   if (state.used + n > MAX_ASTAR_PER_TICK) return false;
+  if (team === 0 || team === 1) {
+    if (!state.byTeam) state.byTeam = [0, 0];
+    if (state.byTeam[team] + n > 2) return false;
+    state.byTeam[team] += n;
+  }
   state.used += n;
   return true;
 }
@@ -447,12 +452,14 @@ export function towerApproachPathFast(actor, nav, towerPos, halfSize, nativeTowe
     candidates.push({ id, node, toDeck, height, approachError, heur });
   };
 
-  if (nav.cells && Number.isFinite(nav.minX) && Number.isFinite(nav.minZ) && nav.nx > 0 && nav.nz > 0) {
-    const step = nav.step || 1;
-    const gx0 = Math.max(0, Math.floor((tx - radius - nav.minX) / step));
-    const gx1 = Math.min(nav.nx - 1, Math.floor((tx + radius - nav.minX) / step));
-    const gz0 = Math.max(0, Math.floor((tz - radius - nav.minZ) / step));
-    const gz1 = Math.min(nav.nz - 1, Math.floor((tz + radius - nav.minZ) / step));
+  const step = nav.step || 1;
+  const originX = Number.isFinite(nav.x0) ? nav.x0 - step * 0.5 : nav.minX;
+  const originZ = Number.isFinite(nav.z0) ? nav.z0 - step * 0.5 : nav.minZ;
+  if (nav.cells && Number.isFinite(originX) && Number.isFinite(originZ) && nav.nx > 0 && nav.nz > 0) {
+    const gx0 = Math.max(0, Math.floor((tx - radius - originX) / step));
+    const gx1 = Math.min(nav.nx - 1, Math.floor((tx + radius - originX) / step));
+    const gz0 = Math.max(0, Math.floor((tz - radius - originZ) / step));
+    const gz1 = Math.min(nav.nz - 1, Math.floor((tz + radius - originZ) / step));
     for (let gz = gz0; gz <= gz1; gz++) {
       const rowOff = gz * nav.nx;
       for (let gx = gx0; gx <= gx1; gx++) {
@@ -472,6 +479,10 @@ export function towerApproachPathFast(actor, nav, towerPos, halfSize, nativeTowe
 
   if (candidates.length === 0) return null;
   candidates.sort(compareApproachCandidate);
+  if (opts?.nodeOnly) {
+    const top = candidates[0];
+    return top ? { path: null, node: top.node, nodeId: top.id, score: top.heur, tried: 0 } : null;
+  }
 
   const frame = opts?.frame;
   const hasBlocked = typeof frame?.blocked === 'function';
@@ -536,6 +547,7 @@ export function computeTowerBoardMove(actor, towerPos, towerVel, halfSize, horiz
   const hs = Math.max(0.8, finite(halfSize, 1.4));
   const ax = _actorPosBuf[0], az = _actorPosBuf[2];
   const tx = _towerPosBuf[0], tz = _towerPosBuf[2];
+  if (Number.isFinite(dy) && (dy > 1.55 || dy < -1.2)) return false;
   const dist = Number.isFinite(horizontal) ? horizontal : Math.hypot(tx - ax, tz - az);
   if (dist > hs + 1.55 || dist <= 0.05) return false;
 
@@ -598,7 +610,8 @@ export function computeTowerPoleOrbit(actor, towerPos, halfSize, targetPos, phys
   if (!poleOccluded && !physicsBlocked) return false;
 
   const hs = Math.max(0.8, finite(halfSize, 1.4));
-  const rSafe = Math.max(0.45, hs - PLAYER_RADIUS - DECK_EDGE_MARGIN); // 0.87m when hs=1.4
+  const rSafe = Math.max(0.45, hs - PLAYER_RADIUS - DECK_EDGE_MARGIN);
+  const rPoleClear = Math.min(POLE_RADIUS_CLEAR, Math.max(0.35, rSafe - 0.08)); // 0.87m when hs=1.4
   const rx = ax - tx;
   const rz = az - tz;
   const rDist = Math.hypot(rx, rz);
@@ -610,11 +623,11 @@ export function computeTowerPoleOrbit(actor, towerPos, halfSize, targetPos, phys
     const uz = rz / rDist;
     mx = -uz * slotSign;
     mz = ux * slotSign;
-    if (rDist > rSafe) {
+    if (rDist > rSafe || Math.abs(rx) > rSafe || Math.abs(rz) > rSafe) {
       const pull = Math.min(2.5, 1.2 + (rDist - rSafe) * 4.0);
       mx -= ux * pull;
       mz -= uz * pull;
-    } else if (rDist < POLE_RADIUS_CLEAR) {
+    } else if (rDist < rPoleClear) {
       const push = Math.min(1.5, 0.6 + (POLE_RADIUS_CLEAR - rDist) * 2.5);
       mx += ux * push;
       mz += uz * push;
