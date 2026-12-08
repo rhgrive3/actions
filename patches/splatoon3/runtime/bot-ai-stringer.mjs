@@ -735,7 +735,8 @@ export function applyStringerCombat(brain, G, actor, dt, move, ctx = EMPTY_CTX) 
       if (ml > 0.01) move.set(mvx / ml, 0, mvz / ml);
       // If very close, not currently drawing, and on own ink, briefly squid-kite to reopen range
       const kiteSquidDist = archetype === 'explosion' ? 9.5 : 7.4;
-      if (!wr.charging && dist < kiteSquidDist && actor.groundTeam === 1 && !it.fire) {
+      const kiteSquidMinDist = archetype === 'explosion' ? 6.5 : 0;
+      if (!wr.charging && dist >= kiteSquidMinDist && dist < kiteSquidDist && actor.groundTeam === 1 && !it.fire) {
         it.squid = true;
       }
     } else if (enemyVisible && archetype === 'explosion' && dist < prefDist - 1.8) {
@@ -757,18 +758,18 @@ export function applyStringerCombat(brain, G, actor, dt, move, ctx = EMPTY_CTX) 
       w, dist, range, archetype, closingSpeed, latSpeed, chargeNoise,
     );
     const strafeTolBoost = latSpeed > 2.5 ? 1.18 : 1.0;
-    const explTolBoost = archetype === 'explosion' ? 1.6 : 1.0;
+    const explTolBoost = archetype === 'explosion' ? 1.22 : 1.0;
     const releaseTol = Math.max(0.055, Math.atan2(0.55, Math.max(dist, 2.0))) * 1.65 * strafeTolBoost * explTolBoost;
     const pressureTrim = (closingSpeed > 1.8 || latSpeed > 2.6) ? 0.11 : 0;
     const maxHoldT = archetype === 'explosion'
-      ? clamp(0.16 + holdNoise * 0.02 - pressureTrim * 0.35, 0.12, 0.18)
+      ? clamp(0.22 + holdNoise * 0.03 - pressureTrim * 0.35, 0.18, 0.26)
       : clamp(0.41 + holdNoise * 0.05 - pressureTrim, 0.24, 0.48);
 
     if (wr.catalogState?.pending) {
       it.fire = false;
     } else if (!wr.charging) {
       const needReopen = actor.groundTeam === 1 && closingSpeed > 1.0 && (
-        (archetype === 'explosion' && dist < 8.5) ||
+        (archetype === 'explosion' && dist >= 6.5 && dist < 8.5) ||
         (archetype === 'short' && dist < 7.0)
       );
       if (!needReopen && (wr.cooldown || 0) <= 1e-6 && (brain?.react || 0) <= 0.12) {
@@ -777,7 +778,11 @@ export function applyStringerCombat(brain, G, actor, dt, move, ctx = EMPTY_CTX) 
         if (brain) brain._stringerHoldT = 0;
       }
     } else {
-      if (curCharge < wantCharge) {
+      const wellstringCloseSelfDefense = archetype === 'explosion' && dist < 7.5 && (
+        curCharge >= 0.405 ||
+        (dist < 6.5 && closingSpeed > 1.0 && curCharge >= 0.16 && curCharge < 0.34)
+      );
+      if (curCharge < wantCharge && !wellstringCloseSelfDefense) {
         it.fire = true;
         if (brain) brain._stringerHoldT = 0;
       } else {
@@ -816,6 +821,7 @@ export function applyStringerCombat(brain, G, actor, dt, move, ctx = EMPTY_CTX) 
     const nearWater = typeof brain?._nearWater === 'function' && brain._nearWater(actor, 1.6);
 
     if (
+      archetype !== 'explosion' &&
       wr.charging &&
       it.fire &&
       actor.grounded &&

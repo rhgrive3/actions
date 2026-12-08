@@ -262,7 +262,7 @@ test('Wellstring V uses tight 1st-ring 5-arrow intercept (< 13.5m) and grounded 
   const far = computeStringerCombatCharge(w, 19.0, 23, 'explosion');
   assert.ok(far >= 0.94, `expected full-charge 5-arrow barrage at 19m, got ${far}`);
 
-  // At 12m (1st-ring intercept), Wellstring V jumps right before release vs upright humanoid
+  // At 12m (1st-ring intercept), Wellstring V stays grounded to preserve horizontal 5-arrow blast plane & avoid airRate=1 1/3x slowdown
   const interceptActor = {
     id: 12,
     weapon: w,
@@ -276,7 +276,7 @@ test('Wellstring V uses tight 1st-ring 5-arrow intercept (< 13.5m) and grounded 
     enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.8,
     idealYaw: 0, idealPitch: 0, wantYaw: 0, wantPitch: 0,
   });
-  assert.equal(interceptActor.intent.jump, true, 'Wellstring V aligns tight 1st-ring 5-arrow intercept vertically');
+  assert.equal(interceptActor.intent.jump, false, 'Wellstring V stays grounded at 12m for horizontal 5-arrow blast plane');
 
   // At 19m (long-range -12 deg wide bombardment), Wellstring V stays grounded for horizontal carpet
   const bombardActor = {
@@ -918,19 +918,31 @@ test('W4 Round 3: Wellstring V releases funded turf charge when wantPaintNow tur
   });
   assert.equal(actorHold.intent.fire, true, 'holds charge while pitchReady is false');
 
-  // 3. Combat maxHoldT <= 0.18s releases even when aimed=false and off is large
+  // 3. Combat maxHoldT (0.18..0.26s) holds briefly at 0.16s to align and releases once holdT >= 0.26s
+  const combatActorHold = {
+    id: 51, weapon: w, grounded: true, groundTeam: 1,
+    intent: { fire: true, squid: false, jump: false },
+    weaponRunner: { charging: true, charge: 0.97, cooldown: 0 },
+  };
+  applyStringerCombat({ react: 0, _stringerHoldT: 0.14, target: { form: 'human' } }, {}, combatActorHold, 0.02, makeMove(), {
+    family: 'stringer', dist: 19, range: 23, dx: 0, dz: 19,
+    enemyVisible: true, aimed: false, off: 0.45, inkFrac: 0.8,
+    idealYaw: 0, idealPitch: 0, wantYaw: 0, wantPitch: 0,
+  });
+  assert.equal(combatActorHold.intent.fire, true, 'holds Wellstring V charge at holdT=0.16s (< 0.18s floor) while off-target');
+
   const combatActor = {
     id: 51, weapon: w, grounded: true, groundTeam: 1,
     intent: { fire: true, squid: false, jump: false },
     weaponRunner: { charging: true, charge: 0.97, cooldown: 0 },
   };
-  const combatBrain = { react: 0, _stringerHoldT: 0.17, target: { form: 'human' } };
+  const combatBrain = { react: 0, _stringerHoldT: 0.25, target: { form: 'human' } };
   applyStringerCombat(combatBrain, {}, combatActor, 0.02, makeMove(), {
     family: 'stringer', dist: 19, range: 23, dx: 0, dz: 19,
     enemyVisible: true, aimed: false, off: 0.45, inkFrac: 0.8,
     idealYaw: 0, idealPitch: 0, wantYaw: 0, wantPitch: 0,
   });
-  assert.equal(combatActor.intent.fire, false, 'releases Wellstring V charge once holdT reaches 0.18s');
+  assert.equal(combatActor.intent.fire, false, 'releases Wellstring V charge once holdT reaches 0.26s');
 });
 
 test('W4 Round 7: LACT-450 kites & strafes inside 9.5m and stays grounded against close rushers', () => {
@@ -1046,4 +1058,48 @@ test('Agent5 Cause 1 (Wellstring V): sets ctx.holdKid on turf release ticks (pre
     idealYaw: 0, idealPitch: 0, wantYaw: 0, wantPitch: 0,
   });
   assert.equal(triLow.intent.fire, true, 'Tri-Stringer still starts combat charge at inkFrac=0.06 (> 0.05)');
+});
+
+test('Agent5 Cause 2 (Wellstring V combat): close-range (<6.5m) self-defense without needReopen lock, convergence release (~0.41), grounded mid-range, and tightened explTolBoost (1.22)', () => {
+  const w = makeWellstringWeapon();
+
+  // 1. Inside 6.5m against rusher: must NOT be blocked by needReopen; starts counter-fire immediately
+  const closeRusher = {
+    id: 81, weapon: w, grounded: true, groundTeam: 1,
+    intent: { fire: false, squid: false, jump: false },
+    weaponRunner: { charging: false, charge: 0, cooldown: 0 },
+  };
+  applyStringerCombat({ react: 0, target: { form: 'human', vel: { x: 0, z: -4.0 } } }, {}, closeRusher, 1 / 60, makeMove(), {
+    family: 'stringer', dist: 5.2, range: 23, dx: 0, dz: 5.2,
+    enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.8,
+    idealYaw: 0, idealPitch: 0, wantYaw: 0, wantPitch: 0,
+  });
+  assert.equal(closeRusher.intent.fire, true, 'Wellstring V initiates counter-fire against close rusher (< 6.5m) instead of freezing under needReopen');
+  assert.equal(closeRusher.intent.squid, false, 'Wellstring V does not squid-cancel counter-fire at point-blank < 6.5m');
+
+  // 2. Inside 7.5m while charging at convergence band (0.41 = 33F 0-deg 120dmg): releases immediately when aimed
+  const convergeActor = {
+    id: 82, weapon: w, grounded: true, groundTeam: 1,
+    intent: { fire: true, squid: false, jump: false },
+    weaponRunner: { charging: true, charge: 0.41, cooldown: 0 },
+  };
+  applyStringerCombat({ react: 0, target: { form: 'human', vel: { x: 0, z: -2.0 } } }, {}, convergeActor, 1 / 60, makeMove(), {
+    family: 'stringer', dist: 6.8, range: 23, dx: 0, dz: 6.8,
+    enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.8,
+    idealYaw: 0, idealPitch: 0, wantYaw: 0, wantPitch: 0,
+  });
+  assert.equal(convergeActor.intent.fire, false, 'Wellstring V releases at 0.41 convergence band inside 7.5m for 120dmg self-defense');
+
+  // 3. Long-range explTolBoost tightened from 1.6 -> 1.22: at 19m with off=0.13 (between 1.22*tol~0.111 and 1.6*tol~0.145), holds instead of whiffing
+  const tightTolActor = {
+    id: 83, weapon: w, grounded: true, groundTeam: 1,
+    intent: { fire: true, squid: false, jump: false },
+    weaponRunner: { charging: true, charge: 0.97, cooldown: 0 },
+  };
+  applyStringerCombat({ react: 0, _stringerHoldT: 0.02, target: { form: 'human' } }, {}, tightTolActor, 1 / 60, makeMove(), {
+    family: 'stringer', dist: 19, range: 23, dx: 0, dz: 19,
+    enemyVisible: true, aimed: false, off: 0.13, inkFrac: 0.8,
+    idealYaw: 0, idealPitch: 0, wantYaw: 0, wantPitch: 0,
+  });
+  assert.equal(tightTolActor.intent.fire, true, 'Wellstring V holds charge at off=0.13 rad (exceeds tightened explTolBoost=1.22 releaseTol)');
 });
