@@ -388,3 +388,19 @@ test('Swarm 2: shouldAllowCommonRetreat handles V2 long charger safety valve, W2
   const miniBrush = { hp: 40, weapon: { id: 's3-brush-mini' }, weaponRunner: { charging: false }, pos: { x: 0, y: 0, z: 0 } };
   assert.equal(shouldAllowCommonRetreat({ seeTimer: 1.2, target: { pos: { x: 0, y: 0, z: 5.0 } } }, miniBrush), true);
 });
+
+test('shouldAllowCommonRetreat: s3-stringer-explosion suppresses retreat during cooldown in live hpFrac < 0.34 band', () => {
+  const mkActor = (hp, cooldown) => ({
+    hp,
+    pos: { x: 0, y: 0, z: 0 },
+    weapon: { id: 's3-stringer-explosion' },
+    weaponRunner: { charging: false, charge: 0, cooldown },
+  });
+  const mkBrain = (losDist) => ({
+    target: { pos: { x: 0, y: 0, z: losDist } },
+    seeTimer: 1.5,
+  });
+  assert.equal(shouldAllowCommonRetreat(mkBrain(10.0), mkActor(28, 0.18)), false);
+  assert.equal(shouldAllowCommonRetreat(mkBrain(6.0), mkActor(28, 0.18)), true);
+  assert.equal(shouldAllowCommonRetreat(mkBrain(10.0), mkActor(22, 0.18)), true);
+});

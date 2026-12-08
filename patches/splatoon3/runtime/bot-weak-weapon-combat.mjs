@@ -113,7 +113,7 @@ export function shouldAllowCommonRetreat(brain, actor) {
   }
   if (wId === 's3-stringer-explosion' && hasLosDist && losDist < 14.0 && (
     (hp >= 28 && wr?.charging && (wr.charge || 0) >= 0.28) ||
-    (hp >= 38 && (wr?.cooldown || 0) > 0 && losDist >= 7.5)
+    (hp >= 26 && (wr?.cooldown || 0) > 0 && losDist >= 7.5)
   )) {
     return false;
   }
