@@ -85,9 +85,9 @@ test('botWeakWeaponCombat routes slosher family to applySlosherCombat (no longer
 test('ballistic pitch curves: Explosher aims low at mid-range for 55+35 floor splash and lifts at 20m', () => {
   const exp = SLOSHER_ARCHETYPES.explosher;
   const pMid = computeSlosherCombatPitch(10.0, 20.7, -0.02, -0.02, exp, false);
-  const pFar = computeSlosherCombatPitch(20.0, 20.7, -0.01, -0.01, exp, false);
+  const pFar = computeSlosherCombatPitch(20.7, 20.7, -0.01, -0.01, exp, false);
   assert.ok(pMid < -0.04, `Explosher at 10m aims slightly down for direct+floor blast, got ${pMid}`);
-  assert.ok(pFar > 0.02, `Explosher at 20m lifts gently to reach full 20.7m, got ${pFar}`);
+  assert.ok(pFar > 0.04, `Explosher at 20.7m lifts gently to reach full 20.7m, got ${pFar}`);
 
   // Tri-Slosher lifts pitch near max range (10.5m) so wave reaches chest height instead of hitting floor
   const tri = SLOSHER_ARCHETYPES.tri;
@@ -224,12 +224,12 @@ test('applySlosherCombat reuses scratch _aimOut object (zero hot-path allocation
 
 test('Explosher (s3-slosher-washtub) physics-fitted floor-splash pitch curve & mid-duel pointSensor suppression', () => {
   const exp = SLOSHER_ARCHETYPES.explosher;
-  const p7 = computeSlosherCombatPitch(7.0, 20.7, 0, 0, exp, false);
-  const p14 = computeSlosherCombatPitch(14.5, 20.7, 0, 0, exp, false);
-  const p20 = computeSlosherCombatPitch(20.0, 20.7, -0.01, -0.01, exp, false);
-  assert.ok(p7 <= -0.25 && p7 >= -0.34, `Explosher at 7m aims strongly down for floor splash, got ${p7}`);
-  assert.ok(p14 <= -0.14 && p14 >= -0.20, `Explosher at 14.5m lands floor splash, got ${p14}`);
-  assert.ok(p20 > 0.02, `Explosher at 20m lifts smoothly to full reach, got ${p20}`);
+  const p7 = computeSlosherCombatPitch(7.0, 20.7, Math.atan2(-0.25, 7.0), Math.atan2(-0.25, 7.0), exp, false);
+  const p14 = computeSlosherCombatPitch(14.5, 20.7, Math.atan2(-0.25, 14.5), Math.atan2(-0.25, 14.5), exp, false);
+  const p207 = computeSlosherCombatPitch(20.7, 20.7, Math.atan2(-0.25, 20.7), Math.atan2(-0.25, 20.7), exp, false);
+  assert.ok(p7 <= -0.24 && p7 >= -0.28, `Explosher at 7m aims down for 60Hz floor splash, got ${p7}`);
+  assert.ok(p14 <= -0.14 && p14 >= -0.17, `Explosher at 14.5m lands floor splash, got ${p14}`);
+  assert.ok(p207 > 0.04, `Explosher at 20.7m lifts smoothly to full reach, got ${p207}`);
 
   // Suppress mid-duel 0-damage pointSensor throw when enemy is visible within 17m
   const actor = makeSlosherActor('WeaponSlosherWashtub', 's3-slosher-washtub', 20.7, 0.117);
@@ -243,4 +243,90 @@ test('Explosher (s3-slosher-washtub) physics-fitted floor-splash pitch curve & m
   });
   assert.equal(actor.intent.sub, false, 'Explosher cancels 0-damage pointSensor mid-duel');
   assert.equal(actor.intent.fire, true, 'Explosher fires main shot instead of throwing pointSensor');
+});
+
+test('Explosher H1: 60Hz ballistic pitch curve matches flat landing & attenuates high-ground downward drop', () => {
+  const exp = SLOSHER_ARCHETYPES.explosher;
+  const flatCases = [
+    [6.0, -0.278],
+    [8.0, -0.233],
+    [10.0, -0.207],
+    [12.0, -0.186],
+    [14.0, -0.163],
+    [16.0, -0.132],
+    [18.0, -0.087],
+    [20.0, 0.000],
+    [20.7, 0.060],
+  ];
+  for (const [d, expected] of flatCases) {
+    const ideal = Math.atan2(-0.25, d);
+    const got = computeSlosherCombatPitch(d, 20.7, ideal, ideal, exp, false);
+    assert.ok(
+      Math.abs(got - expected) <= 0.012,
+      `Explosher flat pitch at ${d}m: expected ~${expected}, got ${got}`
+    );
+  }
+
+  // High-ground downward shot (dy=-3m at d=14m -> idealPitch ~ -0.21): must attenuate negative arcComp
+  // so projectile does not short-fall into the ledge/ground far ahead of target.
+  const highGroundPitch = computeSlosherCombatPitch(14.0, 20.7, -0.21, -0.21, exp, false);
+  assert.ok(
+    highGroundPitch > -0.32 && highGroundPitch < -0.21,
+    `Explosher high-ground downward pitch attenuates negative arcComp, got ${highGroundPitch}`
+  );
+});
+
+test('Explosher H1: no sloshAimOffTol self-lock at 8..10m when aimPitch tracks ballistic targetPitch', () => {
+  const exp = SLOSHER_ARCHETYPES.explosher;
+  for (const dist of [8.0, 10.0]) {
+    const idealPitch = Math.atan2(-0.25, dist);
+    const targetPitch = computeSlosherCombatPitch(dist, 20.7, idealPitch, idealPitch, exp, false);
+    const actor = makeSlosherActor('WeaponSlosherWashtub', 's3-slosher-washtub', 20.7, 0.117);
+    const brain = {
+      react: 0, strafeS: 0.4, t: 1.0, ph1: 0.2,
+      aimYaw: 0.02, aimPitch: targetPitch,
+    };
+    // Simulate bots.js off = hypot(aimYaw - idealYaw, aimPitch - idealPitch) >= 0.22
+    const offVsIdeal = Math.hypot(0.02, targetPitch - idealPitch);
+    const res = applySlosherCombat(brain, {}, actor, 1 / 60, makeMove(), {
+      family: 'slosher', dist, range: 20.7, dx: 0, dz: dist,
+      enemyVisible: true, aimed: false, off: Math.max(offVsIdeal, 0.24), inkFrac: 0.8,
+      idealYaw: 0, idealPitch, wantYaw: 0, wantPitch: idealPitch,
+    });
+    assert.equal(actor.intent.fire, true, `Explosher at ${dist}m fires without self-lock (offVsIdeal=${offVsIdeal.toFixed(3)})`);
+    assert.ok(res && Math.abs(res.wantPitch - targetPitch) < 1e-6, `Explosher maintains ballistic targetPitch at ${dist}m`);
+  }
+});
+
+test('Explosher H2: botWeakWeaponCombat integrated path suppresses mid-duel 0-damage pointSensor', () => {
+  const actor = makeSlosherActor('WeaponSlosherWashtub', 's3-slosher-washtub', 20.7, 0.117);
+  actor.weapon.sub = 'pointSensor';
+  actor.intent.sub = true;
+  const brain = { react: 0, strafeS: 0.4, t: 1.0, ph1: 0.2, _bombAim: true, aimYaw: 0, aimPitch: -0.186 };
+  const res = botWeakWeaponCombat(brain, {}, actor, 1 / 60, makeMove(), {
+    family: 'slosher', dist: 12.0, range: 20.7, dx: 0, dz: 12.0,
+    enemyVisible: true, aimed: true, off: 0.05, inkFrac: 0.75,
+    idealYaw: 0, idealPitch: -0.02, wantYaw: 0, wantPitch: -0.02,
+  });
+  assert.equal(actor.intent.sub, false, 'integrated botWeakWeaponCombat cancels pointSensor mid-duel');
+  assert.equal(brain._bombAim, false, 'integrated botWeakWeaponCombat clears _bombAim');
+  assert.equal(actor.intent.fire, true, 'integrated botWeakWeaponCombat fires main Explosher shot');
+  assert.ok(res && Number.isFinite(res.wantPitch), 'integrated path returns ballistic pitch');
+});
+
+test('Non-target sloshers (Bucket/Tri/Machine/Blob/Dread) remain unaffected by Explosher changes', () => {
+  const cases = [
+    ['bucket', 12.0, 14.5],
+    ['tri', 8.5, 11.0],
+    ['machine', 12.0, 14.7],
+    ['blob', 15.0, 18.0],
+    ['dread', 12.0, 15.5],
+  ];
+  for (const [key, dist, range] of cases) {
+    const a = SLOSHER_ARCHETYPES[key];
+    const u = Math.max(0, Math.min(1, (dist - a.arcStartDist) / Math.max(1.0, a.arcEndDist - a.arcStartDist)));
+    const expected = -0.02 + (a.arcPitchNear + (a.arcPitchFar - a.arcPitchNear) * u);
+    const got = computeSlosherCombatPitch(dist, range, -0.02, -0.02, a, false);
+    assert.ok(Math.abs(got - expected) < 1e-6, `${key} combat pitch unchanged: expected ${expected}, got ${got}`);
+  }
 });

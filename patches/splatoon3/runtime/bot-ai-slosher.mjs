@@ -229,6 +229,13 @@ function clamp01(v) {
   return v < 0 ? 0 : v > 1 ? 1 : v;
 }
 
+function angleDiff(a, b) {
+  let d = a - b;
+  while (d > Math.PI) d -= Math.PI * 2;
+  while (d < -Math.PI) d += Math.PI * 2;
+  return d;
+}
+
 function finite(v, fallback) {
   return Number.isFinite(v) ? v : fallback;
 }
@@ -337,15 +344,34 @@ export function computeSlosherCombatPitch(dist, range, idealPitch, wantPitch, ar
 
   let arcComp;
   if (a.key === 'explosher') {
-    // 60Hz ballistic fit for WeaponSlosherWashtub (SpawnSpeedGround=1.4105, GoStraight=8F, AddY=0.10):
-    // aims down for 55+35=90 direct+floor splash across 5.5..17.5m and lifts smoothly to 20.7m.
-    if (safeDist <= 5.5) {
-      arcComp = -0.32;
-    } else if (safeDist <= 17.5) {
-      arcComp = -0.32 + 0.21 * ((safeDist - 5.5) / 12.0);
-    } else {
-      const v = clamp01((safeDist - 17.5) / 2.8);
-      arcComp = -0.11 + 0.165 * v;
+    // 60Hz ballistic landing fit for WeaponSlosherWashtub (SpawnSpeedGround=1.4105, GoStraight=8F, AddY=0.10):
+    // flat-ground landing knots (dist -> pitch): 6m:-0.278, 8m:-0.233, 10m:-0.207, 12m:-0.186,
+    // 14m:-0.163, 16m:-0.132, 18m:-0.087, 20m:0.000, 20.7m:+0.060 rad.
+    let flatPitch;
+    if (safeDist <= 4.0) flatPitch = -0.355;
+    else if (safeDist <= 6.0) flatPitch = -0.355 + 0.077 * ((safeDist - 4.0) / 2.0);
+    else if (safeDist <= 8.0) flatPitch = -0.278 + 0.045 * ((safeDist - 6.0) / 2.0);
+    else if (safeDist <= 10.0) flatPitch = -0.233 + 0.026 * ((safeDist - 8.0) / 2.0);
+    else if (safeDist <= 12.0) flatPitch = -0.207 + 0.021 * ((safeDist - 10.0) / 2.0);
+    else if (safeDist <= 14.0) flatPitch = -0.186 + 0.023 * ((safeDist - 12.0) / 2.0);
+    else if (safeDist <= 16.0) flatPitch = -0.163 + 0.031 * ((safeDist - 14.0) / 2.0);
+    else if (safeDist <= 18.0) flatPitch = -0.132 + 0.045 * ((safeDist - 16.0) / 2.0);
+    else if (safeDist <= 20.0) flatPitch = -0.087 + 0.087 * ((safeDist - 18.0) / 2.0);
+    else if (safeDist <= 20.7) flatPitch = 0.000 + 0.060 * ((safeDist - 20.0) / 0.7);
+    else flatPitch = 0.060;
+
+    const flatIdeal = Math.atan2(-0.25, Math.max(safeDist, 1.0));
+    arcComp = flatPitch - flatIdeal;
+
+    // Elevation adjustment: attenuate negative arcComp on high-ground downward shots to prevent short-fall,
+    // and lift slightly on upward ledge shots to clear upper lips.
+    if (safeIdeal < -0.06 && arcComp < 0) {
+      const downFactor = clamp01((-0.06 - safeIdeal) / 0.22);
+      arcComp *= 1 - 0.70 * downFactor;
+    } else if (safeIdeal > 0.08) {
+      const upFactor = clamp01((safeIdeal - 0.08) / 0.24);
+      if (arcComp < 0) arcComp *= 1 - 0.55 * upFactor;
+      arcComp += 0.06 * upFactor;
     }
   } else {
     const u = clamp01((safeDist - a.arcStartDist) / Math.max(1.0, a.arcEndDist - a.arcStartDist));
@@ -524,13 +550,25 @@ export function applySlosherCombat(brain, G, actor, dt, move, ctx) {
       safeInk > 0.03 &&
       safeDist < reach;
 
-    const sloshAimed = aimed || (safeDist < reach && safeOff < arch.sloshAimOffTol);
+    const explosherPitch = arch.key === 'explosher'
+      ? computeSlosherCombatPitch(safeDist, safeRange, safeIdealPitch, safeWantPitch, arch, false)
+      : NaN;
+    let sloshAimed;
+    if (arch.key === 'explosher' && Number.isFinite(brain.aimYaw) && Number.isFinite(brain.aimPitch)) {
+      const yawErr = Math.abs(angleDiff(brain.aimYaw, safeWantYaw));
+      const pitchErrAim = Math.abs(brain.aimPitch - explosherPitch);
+      sloshAimed = aimed || (safeDist < reach && Math.hypot(yawErr, pitchErrAim) < arch.sloshAimOffTol);
+    } else {
+      sloshAimed = aimed || (safeDist < reach && safeOff < arch.sloshAimOffTol);
+    }
 
     if (postLocked || secondWavePending) {
       // Mid-windup or Dread Wringer 2nd wave: keep stance stable and track pitch
       it.fire = false;
       it.squid = false;
-      outPitch = computeSlosherCombatPitch(safeDist, safeRange, safeIdealPitch, safeWantPitch, arch, false);
+      outPitch = arch.key === 'explosher'
+        ? explosherPitch
+        : computeSlosherCombatPitch(safeDist, safeRange, safeIdealPitch, safeWantPitch, arch, false);
       pitchAdjusted = true;
     } else if (
       cooldown > arch.combatSwimCdMin &&
@@ -544,15 +582,24 @@ export function applySlosherCombat(brain, G, actor, dt, move, ctx) {
     } else if (canEngage && sloshAimed && cooldown <= EPS) {
       it.fire = true;
       it.squid = false;
-      outPitch = computeSlosherCombatPitch(safeDist, safeRange, safeIdealPitch, safeWantPitch, arch, false);
+      outPitch = arch.key === 'explosher'
+        ? explosherPitch
+        : computeSlosherCombatPitch(safeDist, safeRange, safeIdealPitch, safeWantPitch, arch, false);
       pitchAdjusted = true;
     } else if (canEngage && sloshAimed && cooldown > EPS) {
       // Waiting on short cooldown: keep aiming on ballistic arc without holding dry fire
       it.fire = false;
-      outPitch = computeSlosherCombatPitch(safeDist, safeRange, safeIdealPitch, safeWantPitch, arch, false);
+      outPitch = arch.key === 'explosher'
+        ? explosherPitch
+        : computeSlosherCombatPitch(safeDist, safeRange, safeIdealPitch, safeWantPitch, arch, false);
       pitchAdjusted = true;
     } else {
       it.fire = false;
+      if (arch.key === 'explosher' && canEngage) {
+        // Hold ballistic pitch while turning onto target so bots.js does not snap back to idealPitch
+        outPitch = explosherPitch;
+        pitchAdjusted = true;
+      }
     }
 
     // 4. Evasive strafe-hop when under immediate fire at close-mid range
