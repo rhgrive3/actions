@@ -1,0 +1,979 @@
+#!/usr/bin/env node
+// Unified headless 4v4 bot validation & ABBA CPU benchmark harness.
+// Does not modify product AI or source-fixture.mjs.
+import { webcrypto } from 'node:crypto';
+export function ensureWebCrypto() {
+  if (!globalThis.crypto) globalThis.crypto = webcrypto;
+  return globalThis.crypto;
+}
+ensureWebCrypto();
+
+import fs from 'node:fs';
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import os from 'node:os';
+import { spawnSync } from 'node:child_process';
+import { parseArgs as parseCliArgs } from 'node:util';
+import path from 'node:path';
+import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { performance } from 'node:perf_hooks';
+
+const __filename = fileURLToPath(import.meta.url);
+const ROOT = fileURLToPath(new URL('../../', import.meta.url));
+const STEP = 1 / 60;
+const CAMERA_HEIGHT = 24;
+const MIDPOINT_TICKS_45S = 2700;
+export const FALLBACK_LAYOUTS = ['tidewater', 'kelpline', 'halyard', 'cargo', 'scorch'];
+
+const seenActorsByFixture = new WeakMap();
+const headlessPaintByFixture = new WeakMap();
+
+export function mulberry32(seed) {
+  let a = seed >>> 0;
+  return function () {
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function round2(n) { return Math.round(n * 100) / 100; }
+function round4(n) { return Math.round(n * 10000) / 10000; }
+
+function quantile(sorted, p) {
+  if (!sorted.length) return 0;
+  const idx = Math.min(sorted.length - 1, Math.floor(sorted.length * p));
+  return sorted[idx];
+}
+
+function summarizeTimings(values) {
+  if (!values.length) return { count: 0, mean: 0, median: 0, p95: 0, min: 0, max: 0 };
+  const sorted = [...values].sort((a, b) => a - b);
+  const sum = sorted.reduce((acc, v) => acc + v, 0);
+  const mid = sorted.length % 2 === 1
+    ? sorted[(sorted.length - 1) / 2]
+    : (sorted[sorted.length / 2 - 1] + sorted[sorted.length / 2]) / 2;
+  return {
+    count: sorted.length,
+    mean: round4(sum / sorted.length),
+    median: round4(mid),
+    p95: round4(quantile(sorted, 0.95)),
+    min: round4(sorted[0]),
+    max: round4(sorted[sorted.length - 1]),
+  };
+}
+
+export function printHelp() {
+  console.log(`Usage: node scripts/benchmarks/bot-validation-harness.mjs [options]
+
+Options:
+  --mode <sweep|abba-cpu>        Execution mode (default: sweep)
+  --cohort <weak17|catalog|ranked>  Weapon/mode cohort (default: weak17)
+  --split <dev|holdout>          Cohort split (default: dev)
+  --appearances <8|16|32|64|128> Target appearances per weapon (default: 8)
+  --pairing <mixed|symmetric>    Team pairing strategy (default: mixed)
+  --seconds <n>                  Match duration in seconds (default: 90)
+  --zones-seconds <n>            Zones duration in seconds (default: --seconds)
+  --workers <n>                  Worker threads for sweep (default: min(2, availableParallelism))
+  --trace                        Enable opt-in tracing (sweep only, never mixed with untrace)
+  --smoke                        Run minimal 2-match check (1 Turf + 1 Zones)
+  --repo <path>                  Repository checkout path (default: cwd)
+  --repo-a <path>                Baseline checkout for --mode abba-cpu
+  --repo-b <path>                Candidate checkout for --mode abba-cpu
+  --abba-rounds <n>              Number of A-B-B-A quartets (default: 1)
+  --out-json <path>              Output JSON path
+  --out-csv <path>               Output raw CSV path
+  -h, --help                     Show this help
+`);
+}
+
+export function parseArgs(args = process.argv.slice(2)) {
+  const defaultWorkers = String(Math.min(2, os.availableParallelism()));
+  const { values } = parseCliArgs({
+    args,
+    options: {
+      mode: { type: 'string', default: 'sweep' },
+      cohort: { type: 'string', default: 'weak17' },
+      split: { type: 'string', default: 'dev' },
+      appearances: { type: 'string', default: '8' },
+      pairing: { type: 'string', default: 'mixed' },
+      seconds: { type: 'string', default: '90' },
+      'zones-seconds': { type: 'string', default: '' },
+      workers: { type: 'string', default: defaultWorkers },
+      trace: { type: 'boolean', default: false },
+      smoke: { type: 'boolean', default: false },
+      repo: { type: 'string', default: process.cwd() },
+      'repo-a': { type: 'string', default: '' },
+      'repo-b': { type: 'string', default: '' },
+      'abba-rounds': { type: 'string', default: '1' },
+      'out-json': { type: 'string', default: path.join(os.tmpdir(), 'inkwave-bot-validation.json') },
+      'out-csv': { type: 'string', default: '' },
+      help: { type: 'boolean', short: 'h', default: false },
+    },
+  });
+
+  if (values.help) return { help: true };
+
+  assert.ok(['sweep', 'abba-cpu'].includes(values.mode), `unknown mode: ${values.mode}`);
+  assert.ok(['weak17', 'catalog', 'ranked'].includes(values.cohort), `unknown cohort: ${values.cohort}`);
+  assert.ok(['dev', 'holdout'].includes(values.split), `unknown split: ${values.split}`);
+  const appearances = Number(values.appearances);
+  assert.ok([8, 16, 32, 64, 128].includes(appearances), `appearances must be one of 8,16,32,64,128 (got ${values.appearances})`);
+  assert.ok(['mixed', 'symmetric'].includes(values.pairing), `unknown pairing: ${values.pairing}`);
+
+  const seconds = Number(values.seconds);
+  const zonesSeconds = values['zones-seconds'] ? Number(values['zones-seconds']) : seconds;
+  for (const duration of [seconds, zonesSeconds]) {
+    assert.ok(Number.isFinite(duration) && duration >= 1 / 60 && duration <= 600, 'duration must be between 1/60 and 600 seconds');
+  }
+
+  let workers = Number(values.workers);
+  assert.ok(Number.isSafeInteger(workers) && workers >= 1 && workers <= 16, 'workers must be an integer from 1 to 16');
+
+  const abbaRounds = Number(values['abba-rounds']);
+  assert.ok(Number.isSafeInteger(abbaRounds) && abbaRounds >= 1 && abbaRounds <= 20, 'abba-rounds must be 1..20');
+
+  let trace = Boolean(values.trace);
+  if (values.mode === 'abba-cpu') {
+    workers = 1;
+    trace = false;
+  }
+
+  return {
+    help: false,
+    mode: values.mode,
+    cohort: values.cohort,
+    split: values.split,
+    appearances,
+    pairing: values.pairing,
+    seconds,
+    zonesSeconds,
+    workers,
+    trace,
+    smoke: Boolean(values.smoke),
+    repo: path.resolve(values.repo || ROOT),
+    repoA: values['repo-a'] ? path.resolve(values['repo-a']) : path.resolve(values.repo || ROOT),
+    repoB: values['repo-b'] ? path.resolve(values['repo-b']) : path.resolve(values.repo || ROOT),
+    abbaRounds,
+    outJson: path.resolve(values['out-json']),
+    outCsv: values['out-csv'] ? path.resolve(values['out-csv']) : '',
+  };
+}
+
+function sourceIdentity(repo) {
+  const read = (args) => {
+    const r = spawnSync('git', ['-C', repo, ...args], { encoding: 'utf8' });
+    return r.status === 0 ? r.stdout.trim() : null;
+  };
+  const top = read(['rev-parse', '--show-toplevel']);
+  if (!top || fs.realpathSync(top) !== fs.realpathSync(repo)) {
+    return { gitSha: null, gitDirty: null };
+  }
+  const status = read(['status', '--porcelain', '--untracked-files=all', '--ignore-submodules=none']);
+  return {
+    gitSha: read(['rev-parse', 'HEAD']),
+    gitDirty: status == null ? null : status !== '',
+  };
+}
+
+function makeHeadlessRenderer(THREE) {
+  const state = { target: null, viewport: [0, 0, 1024, 1024], scissor: [0, 0, 1024, 1024], scissorTest: false };
+  return {
+    capabilities: { getMaxAnisotropy: () => 1 },
+    getRenderTarget: () => state.target,
+    setRenderTarget(t) { state.target = t; },
+    getViewport: (o) => o.set(...state.viewport),
+    setViewport(...a) { state.viewport = a; },
+    getScissor: (o) => o.set(...state.scissor),
+    setScissor(...a) { state.scissor = a; },
+    getScissorTest: () => state.scissorTest,
+    setScissorTest(e) { state.scissorTest = e; },
+    getClearColor: (c) => c.setHex(0),
+    getClearAlpha: () => 1,
+    setClearColor() {},
+    clear() {},
+    render() {},
+    THREE,
+  };
+}
+
+function assertRoster(actors, idOf, label = 'actor') {
+  assert.equal(actors.length, 8, `${label} roster must contain eight entries`);
+  assert.equal(new Set(actors).size, 8, `${label} roster contains duplicate references`);
+  const ids = actors.map(idOf);
+  assert.ok(ids.every((id) => id != null && id !== ''), `${label} roster IDs must exist`);
+  assert.equal(new Set(ids).size, 8, `${label} roster contains duplicate IDs`);
+  for (const team of [0, 1]) {
+    assert.equal(actors.filter((a) => a.team === team).length, 4, `${label} team must contain four entries: ${team}`);
+  }
+}
+
+async function bootEngine(repoRoot) {
+  ensureWebCrypto();
+  const fixturePath = path.join(repoRoot, 'patches/splatoon3/tests/source-fixture.mjs');
+  const compPath = path.join(repoRoot, 'scripts/inkwave-source-composition.mjs');
+  const { fixture } = await import(pathToFileURL(fixturePath).href);
+  const { adaptBuildSource } = await import(pathToFileURL(compPath).href);
+  const f = await fixture({
+    fullRuntime: true,
+    productionComposition: true,
+    realProjectiles: true,
+    adaptNative: adaptBuildSource,
+    adaptRuntime: adaptBuildSource,
+    vmMathRandom: mulberry32(1),
+    extraExports: `
+      export { Match } from './inkwave-public/src/game/match.js';
+      export { BotBrain } from './inkwave-public/src/game/bots.js';
+      export { NavGraph } from './inkwave-public/src/game/nav.js';
+      export { MAP_LAYOUTS } from './inkwave-public/src/world/maps.js';
+      export { map3ArtColliders } from './inkwave-public/src/world/stages/map3-art.js';
+      export { installRanked, buildFrame } from './patches/splatoon3/runtime/ranked/install.mjs';
+      export { RankedEngine } from './patches/splatoon3/runtime/ranked/engine.mjs';
+      export { createRankedStage, RankedWorld } from './patches/splatoon3/runtime/ranked/world.mjs';
+      export { createRankedEffects } from './patches/splatoon3/runtime/ranked/combat.mjs';
+      export { NetSession } from './inkwave-public/src/net/session.js';
+      export { on } from './inkwave-public/src/core/ctx.js';
+      export { interruptSpecialForObjective } from './patches/splatoon3/runtime/all-specials.mjs';
+      export { specialGaugeLocked, clearSpecialGaugeLocks } from './patches/splatoon3/runtime/tacticooler-gauge.mjs';
+      export { actorId } from './patches/splatoon3/runtime/ranked/network.mjs';
+    `,
+  });
+  f.context.structuredClone = structuredClone;
+  f.installRanked({
+    ...f.installedRuntime,
+    G: f.G,
+    Match: f.Match,
+    BotBrain: f.BotBrain,
+    NetSession: f.NetSession,
+    structuredClone,
+  });
+
+  class HeadlessPaint extends f.PaintSystem {
+    _initGPU() {
+      this.quads = 0;
+      this.dryMesh = { visible: false };
+      this._dryU = { uDry: { value: 0 } };
+    }
+    _pushQuad() {}
+    _drawQuads() { this.quads = 0; }
+  }
+
+  seenActorsByFixture.set(f, new WeakSet());
+  headlessPaintByFixture.set(f, HeadlessPaint);
+  return { f, HeadlessPaint, stageCache: new Map() };
+}
+
+function getOrBuildStage(f, stageCache, stageId) {
+  const layout = f.MAP_LAYOUTS[stageId];
+  assert.ok(layout, `unknown stageId: ${stageId}`);
+  let cached = stageCache.get(stageId);
+  let stageCold = false;
+  let stageBuildMs = 0;
+  if (!cached) {
+    stageCold = true;
+    const t0 = performance.now();
+    const colliders = f.map3ArtColliders(layout);
+    const level = new f.Level(layout, colliders);
+    const physics = new f.Physics(level);
+    const nav = new f.NavGraph(level, physics);
+    stageBuildMs = performance.now() - t0;
+    cached = { level, physics, nav };
+    stageCache.set(stageId, cached);
+  }
+  return { ...cached, stageCold, stageBuildMs };
+}
+
+function getHeadlessPaintClass(f) {
+  let cls = headlessPaintByFixture.get(f);
+  if (!cls) {
+    cls = class HeadlessPaint extends f.PaintSystem {
+      _initGPU() {
+        this.quads = 0;
+        this.dryMesh = { visible: false };
+        this._dryU = { uDry: { value: 0 } };
+      }
+      _pushQuad() {}
+      _drawQuads() { this.quads = 0; }
+    };
+    headlessPaintByFixture.set(f, cls);
+  }
+  return cls;
+}
+
+function getSeenActors(f) {
+  let seen = seenActorsByFixture.get(f);
+  if (!seen) {
+    seen = new WeakSet();
+    seenActorsByFixture.set(f, seen);
+  }
+  return seen;
+}
+
+function setupMatchContext(f, level, physics, nav, task, paintInstance) {
+  const { G, THREE } = f;
+  f.VM_MATH.random = mulberry32(task.seed);
+  G.level = level;
+  G.physics = physics;
+  G.nav = nav;
+  G.scene = new THREE.Scene();
+  G.camera = { position: new THREE.Vector3(0, CAMERA_HEIGHT, 0) };
+  G.time = 0;
+  G.actors = [];
+  // Always recreate Projectiles against the fresh G.scene to prevent stale scene leaks.
+  G.projectiles = new f.Projectiles(G.scene);
+  G.projectiles.clear();
+  G.paint = paintInstance;
+
+  let ranked = null;
+  let rankedWorld = null;
+  let rankedEffects = null;
+  const isRanked = ['zones', 'tower', 'rainmaker', 'clams'].includes(task.mode);
+  if (isRanked) {
+    const stage = f.createRankedStage(G, task.mode);
+    ranked = new f.RankedEngine(task.mode, stage);
+    const match = {
+      mode: task.mode,
+      opts: {},
+      state: 'playing',
+      duration: 300,
+      time: 300,
+      actors: G.actors,
+      ranked,
+      rankedBarrierHits: [],
+      rankedGains: [0, 0],
+      playing: () => match.state === 'playing',
+      canRespawn: () => match.state === 'playing',
+      setState(s) { this.state = s; },
+      playRankedEvents(events) {
+        for (const e of events) {
+          if (!e || typeof e.kind !== 'string') continue;
+          if (e.kind === 'zone-capture') rankedWorld.captureZone(e.zone, e.team);
+          if (e.kind === 'rainmaker-pickup') {
+            const a = match.actors.find((actor) => f.actorId(actor) === String(e.id));
+            if (a?.specialActive) f.interruptSpecialForObjective(f.installedRuntime, a);
+            if (a && !a.remote && !a._rankedCarrierPrepared) {
+              f.clearSpecialGaugeLocks(a);
+              a.special = 0;
+              a.weaponRunner?.reset?.();
+              a.fireBuffer = 0;
+              a.ink = f.PLAYER.inkMax;
+              a._rankedCarrierPrepared = true;
+            }
+          }
+          if (e.kind === 'special-gain') {
+            match.rankedGains[e.team] += e.points;
+            for (const a of match.actors) {
+              if (a.team === e.team && a.alive && !a.remote && !a.specialActive && !f.specialGaugeLocked(a)) {
+                a.special = Math.min(a.specialCost(), a.special + e.points / (a.s3?.modifiers?.specialCharge || 1));
+              }
+            }
+          }
+          rankedEffects.event(e, false);
+        }
+      },
+    };
+    rankedWorld = new f.RankedWorld({ G, THREE, Physics: f.Physics, Hit: f.Hit }, match, stage);
+    rankedEffects = f.createRankedEffects({ ...f.installedRuntime, G, THREE, Hit: f.Hit, emit: f.emit }, match);
+    match.rankedWorld = rankedWorld;
+    match.rankedEffects = rankedEffects;
+    G.match = match;
+  } else {
+    G.match = {
+      mode: 'turf',
+      opts: {},
+      state: 'playing',
+      duration: task.durationSec,
+      time: task.durationSec,
+      actors: G.actors,
+      ranked: null,
+      playing: () => G.match.state === 'playing',
+      canRespawn: () => G.match.state === 'playing',
+    };
+  }
+
+  const seenActors = getSeenActors(f);
+  const bots = [];
+  const lineups = [task.team0, task.team1];
+  for (let team = 0; team < 2; team++) {
+    const pad = level.spawnPads[team];
+    for (let slot = 0; slot < 4; slot++) {
+      const weaponId = lineups[team][slot];
+      const a = f.make(weaponId);
+      assert.ok(!seenActors.has(a), 'fixture.make reused an actor');
+      seenActors.add(a);
+      delete a._integrate;
+      delete a._finishFrame;
+      delete a._spawnBarrier;
+      a.team = team;
+      a.slot = slot;
+      a.nid = `${team}:${slot}`;
+      a.isBot = true;
+      a.alive = true;
+      a.form = 'kid';
+      const ang = (slot / 4) * Math.PI * 2 + 0.6;
+      const px = pad.x ?? pad[0];
+      const py = pad.y ?? pad[1];
+      const pz = pad.z ?? pad[2];
+      const sx = px + Math.cos(ang) * 1.2;
+      const sz = pz + Math.sin(ang) * 1.2;
+      const sy = level.groundHeight?.(sx, sz);
+      a.spawnAt(new THREE.Vector3(sx, Number.isFinite(sy) ? sy : py, sz), team === 0 ? 0 : Math.PI);
+      a.invuln = 0;
+      a.kidT = 5;
+      if (a.character) {
+        a.character.actor = a;
+        a.character.update = () => {};
+        a.character.getMuzzle = (out) =>
+          out.copy(a.pos).add(new THREE.Vector3(0, 1.05, 0)).addScaledVector(a.aimDir, 0.3);
+      }
+      const b = new f.BotBrain(a, 'normal');
+      a.bot = b;
+      const family = a.weapon?.catalogRecord?.family || a.weapon?.family || a.weapon?.kind || 'shooter';
+      bots.push({ a, b, team, slot, weaponId, name: a.weapon?.name || weaponId, family });
+    }
+  }
+
+  const checkRoster = () => {
+    assert.equal(bots.length, 8, 'bench must simulate eight bots');
+    assertRoster(G.actors, (a) => a.nid);
+    assert.ok(bots.every((b) => G.actors.includes(b.a)), 'all measured actors are registered');
+  };
+  checkRoster();
+
+  return { bots, lineups, ranked, rankedWorld, rankedEffects, checkRoster };
+}
+
+function buildBotResults(bots, aliveTicks, totalTicks, traceActors = null) {
+  return bots.map(({ a, team, slot, weaponId, name, family }, idx) => {
+    const turf = a.stats?.turf;
+    assert.ok(Number.isFinite(turf) && turf >= 0, 'missing or invalid engine paint credit');
+    const tr = Array.isArray(traceActors) ? traceActors[idx] : null;
+    const row = {
+      weaponId,
+      name,
+      family,
+      team,
+      slot,
+      engineStatsTurf: round2(turf),
+      splats: Number(a.stats?.splats || 0),
+      deaths: Number(a.stats?.deaths || 0),
+      specials: Number(a.stats?.specials || 0),
+      aliveTicks: aliveTicks[idx],
+      totalTicks,
+    };
+    if (tr) {
+      if (Number.isFinite(tr.timeBudgetTicks?.effectiveUptimeTicks)) {
+        row.effectiveUptimeTicks = tr.timeBudgetTicks.effectiveUptimeTicks;
+      } else if (Number.isFinite(tr.effectiveUptimeTicks)) {
+        row.effectiveUptimeTicks = tr.effectiveUptimeTicks;
+      }
+      row.trace = tr;
+    }
+    return row;
+  });
+}
+
+function computeWinnerTeam(mode, teamOwnedCells, ranked) {
+  if (mode !== 'turf' && ranked && (ranked.winner === 0 || ranked.winner === 1)) {
+    return ranked.winner;
+  }
+  if (teamOwnedCells[0] > teamOwnedCells[1]) return 0;
+  if (teamOwnedCells[1] > teamOwnedCells[0]) return 1;
+  return -1;
+}
+
+// Zero-branch untrace simulation loop (no trace checks inside the tick loop).
+export function runMatchCore(f, stageCache, task) {
+  const { G, THREE } = f;
+  const stageId = task.stageId ?? task.stage;
+  const taskId = task.taskId ?? task.id;
+  const HeadlessPaint = getHeadlessPaintClass(f);
+  const { level, physics, nav, stageCold, stageBuildMs } = getOrBuildStage(f, stageCache, stageId);
+  const paint = new HeadlessPaint(makeHeadlessRenderer(THREE), level, { atlasSize: 1024, cell: 0.5 });
+  const { bots, lineups, ranked, rankedWorld, rankedEffects, checkRoster } = setupMatchContext(
+    f, level, physics, nav, task, paint,
+  );
+
+  const ticks = Math.round(task.durationSec * 60);
+  const aliveTicks = new Uint32Array(8);
+  let ticksRun = 0;
+  let rankedFrameChecked = false;
+  let snapshot45s = null;
+
+  let simWallMs = 0;
+  let cpuDelta = { user: 0, system: 0 };
+  let cpuTotalMs = 0;
+  try {
+    const cpu0 = process.cpuUsage();
+    const tSim0 = performance.now();
+
+    for (let tick = 0; tick < ticks; tick++) {
+      ticksRun = tick + 1;
+      const curSec = tick * STEP;
+      G.time = curSec;
+      if (task.mode === 'turf') G.match.time = Math.max(0, task.durationSec - curSec);
+
+      if (rankedWorld) rankedWorld.beforeActors(ranked, STEP);
+      for (let i = 0; i < 8; i++) bots[i].b.update(STEP);
+      for (let i = 0; i < 8; i++) bots[i].a.update(STEP);
+      G.projectiles.update(STEP);
+      G.paint.advanceSimulation(STEP);
+
+      if (ranked) {
+        const frame = f.buildFrame(G.match, { ...f.installedRuntime, G, THREE });
+        assertRoster(frame.actors, (row) => row.id, 'Ranked frame');
+        rankedFrameChecked = true;
+        ranked.frame = frame;
+        ranked.update(STEP, frame);
+        G.match.time = ranked.time;
+        const events = ranked.events.splice(0);
+        G.match.playRankedEvents(events);
+        rankedWorld.update(ranked, STEP);
+        rankedEffects.update(STEP);
+      }
+
+      for (let i = 0; i < 8; i++) {
+        if (bots[i].a.alive) aliveTicks[i]++;
+      }
+
+      if (ticksRun === MIDPOINT_TICKS_45S) {
+        snapshot45s = {
+          ticksRun,
+          teamOwnedCells: [0, 1].map((t) => Number(G.paint.counts?.[t] ?? 0)),
+          ranked: ranked ? { winner: ranked.winner, counts: [...ranked.counts], penalties: [...ranked.penalties], time: ranked.time } : null,
+          actors: buildBotResults(bots, aliveTicks, ticksRun),
+          bots: buildBotResults(bots, aliveTicks, ticksRun),
+        };
+      }
+
+      if (ranked && ranked.winner !== null) break;
+    }
+
+    simWallMs = performance.now() - tSim0;
+    cpuDelta = process.cpuUsage(cpu0);
+    cpuTotalMs = (cpuDelta.user + cpuDelta.system) / 1000;
+
+    checkRoster();
+  } finally {
+    rankedWorld?.dispose?.();
+  }
+
+  const teamOwnedCells = [0, 1].map((t) => Number(G.paint.counts?.[t] ?? 0));
+  const actorRows = buildBotResults(bots, aliveTicks, ticksRun);
+  const msPerTick = round4(ticksRun > 0 ? simWallMs / ticksRun : 0);
+
+  return {
+    id: taskId,
+    taskId,
+    blockId: task.blockId ?? taskId,
+    mode: task.mode,
+    stage: stageId,
+    stageId,
+    seed: task.seed,
+    flip: task.flip ?? 0,
+    durationSec: task.durationSec,
+    requestedSec: task.durationSec,
+    ticksRun,
+    stageCold,
+    stageBuildMs: round4(stageBuildMs),
+    simWallMs: round4(simWallMs),
+    msPerTick,
+    tickMsMean: msPerTick,
+    tickMsMedian: msPerTick,
+    tickMsP95: msPerTick,
+    cpuAuxUserMs: round4(cpuDelta.user / 1000),
+    cpuAuxSysMs: round4(cpuDelta.system / 1000),
+    cpuAuxTotalMs: round4(cpuTotalMs),
+    cpuAuxMsPerTick: round4(ticksRun > 0 ? cpuTotalMs / ticksRun : 0),
+    rosterEntries: G.actors.length,
+    uniqueActors: new Set(G.actors).size,
+    teamSizes: [0, 1].map((t) => G.actors.filter((a) => a.team === t).length),
+    rankedFrameChecked,
+    teams: lineups.map((x) => [...x]),
+    teamOwnedCells,
+    winnerTeam: computeWinnerTeam(task.mode, teamOwnedCells, ranked),
+    ranked: ranked ? { winner: ranked.winner, counts: [...ranked.counts], penalties: [...ranked.penalties], time: ranked.time } : null,
+    actors: actorRows,
+    bots: actorRows,
+    snapshot45: snapshot45s,
+    snapshot45s,
+  };
+}
+
+// Opt-in traced simulation loop (isolated from runMatchCore).
+export async function runMatchTraced(f, stageCache, task) {
+  const { createTracingPaintClass, createBotMatchTracer } = await import('./lib/bot-trace.mjs');
+  const { G, THREE } = f;
+  const stageId = task.stageId ?? task.stage;
+  const taskId = task.taskId ?? task.id;
+  const HeadlessPaint = getHeadlessPaintClass(f);
+  const TracingPaint = createTracingPaintClass(HeadlessPaint);
+  const { level, physics, nav, stageCold, stageBuildMs } = getOrBuildStage(f, stageCache, stageId);
+  const paint = new TracingPaint(makeHeadlessRenderer(THREE), level, { atlasSize: 1024, cell: 0.5 });
+  const { bots, lineups, ranked, rankedWorld, rankedEffects, checkRoster } = setupMatchContext(
+    f, level, physics, nav, task, paint,
+  );
+  const tracer = createBotMatchTracer({
+    actors: bots.map((x) => x.a),
+    brains: bots.map((x) => x.b),
+    G,
+    onEvent: f.on,
+    durationSec: task.durationSec,
+    stepSec: STEP,
+  });
+  if (typeof paint.setTracer === 'function') paint.setTracer(tracer);
+  const detachTracer = typeof tracer.attach === 'function' ? tracer.attach() : null;
+
+  const ticks = Math.round(task.durationSec * 60);
+  const aliveTicks = new Uint32Array(8);
+  let ticksRun = 0;
+  let rankedFrameChecked = false;
+  let snapshot45s = null;
+
+  let simWallMs = 0;
+  let traceSummary = null;
+  try {
+    const tSim0 = performance.now();
+
+    for (let tick = 0; tick < ticks; tick++) {
+      ticksRun = tick + 1;
+      const curSec = tick * STEP;
+      G.time = curSec;
+      if (task.mode === 'turf') G.match.time = Math.max(0, task.durationSec - curSec);
+
+      if (typeof tracer.beforeTick === 'function') tracer.beforeTick(tick, curSec);
+
+      if (rankedWorld) rankedWorld.beforeActors(ranked, STEP);
+      for (let i = 0; i < 8; i++) bots[i].b.update(STEP);
+      for (let i = 0; i < 8; i++) bots[i].a.update(STEP);
+      G.projectiles.update(STEP);
+      G.paint.advanceSimulation(STEP);
+
+      if (ranked) {
+        const frame = f.buildFrame(G.match, { ...f.installedRuntime, G, THREE });
+        assertRoster(frame.actors, (row) => row.id, 'Ranked frame');
+        rankedFrameChecked = true;
+        ranked.frame = frame;
+        ranked.update(STEP, frame);
+        G.match.time = ranked.time;
+        const events = ranked.events.splice(0);
+        G.match.playRankedEvents(events);
+        rankedWorld.update(ranked, STEP);
+        rankedEffects.update(STEP);
+      }
+
+      for (let i = 0; i < 8; i++) {
+        if (bots[i].a.alive) aliveTicks[i]++;
+      }
+
+      if (typeof tracer.afterTick === 'function') tracer.afterTick(tick, curSec);
+
+      if (ticksRun === MIDPOINT_TICKS_45S) {
+        snapshot45s = {
+          ticksRun,
+          teamOwnedCells: [0, 1].map((t) => Number(G.paint.counts?.[t] ?? 0)),
+          ranked: ranked ? { winner: ranked.winner, counts: [...ranked.counts], penalties: [...ranked.penalties], time: ranked.time } : null,
+          actors: buildBotResults(bots, aliveTicks, ticksRun),
+          bots: buildBotResults(bots, aliveTicks, ticksRun),
+        };
+      }
+
+      if (ranked && ranked.winner !== null) break;
+    }
+
+    simWallMs = performance.now() - tSim0;
+    checkRoster();
+  } finally {
+    if (typeof detachTracer === 'function') detachTracer();
+    if (typeof paint.setTracer === 'function') paint.setTracer(null);
+    rankedWorld?.dispose?.();
+    traceSummary = typeof tracer.finalize === 'function' ? tracer.finalize() : null;
+  }
+  const traceActors = traceSummary?.actors ?? null;
+  const teamOwnedCells = [0, 1].map((t) => Number(G.paint.counts?.[t] ?? 0));
+  const actorRows = buildBotResults(bots, aliveTicks, ticksRun, traceActors);
+  const msPerTick = round4(ticksRun > 0 ? simWallMs / ticksRun : 0);
+
+  return {
+    id: taskId,
+    taskId,
+    blockId: task.blockId ?? taskId,
+    mode: task.mode,
+    stage: stageId,
+    stageId,
+    seed: task.seed,
+    flip: task.flip ?? 0,
+    durationSec: task.durationSec,
+    requestedSec: task.durationSec,
+    ticksRun,
+    stageCold,
+    stageBuildMs: round4(stageBuildMs),
+    simWallMs: round4(simWallMs),
+    msPerTick,
+    tickMsMean: msPerTick,
+    tickMsMedian: msPerTick,
+    tickMsP95: msPerTick,
+    rosterEntries: G.actors.length,
+    uniqueActors: new Set(G.actors).size,
+    teamSizes: [0, 1].map((t) => G.actors.filter((a) => a.team === t).length),
+    rankedFrameChecked,
+    teams: lineups.map((x) => [...x]),
+    teamOwnedCells,
+    winnerTeam: computeWinnerTeam(task.mode, teamOwnedCells, ranked),
+    ranked: ranked ? { winner: ranked.winner, counts: [...ranked.counts], penalties: [...ranked.penalties], time: ranked.time } : null,
+    actors: actorRows,
+    bots: actorRows,
+    snapshot45: snapshot45s,
+    snapshot45s,
+    trace: traceSummary,
+  };
+}
+
+async function readWeaponCatalog(repoRoot) {
+  const catalogPath = path.join(repoRoot, 'patches/splatoon3/runtime/main-weapon-catalog-data.mjs');
+  const { MAIN_WEAPON_CATALOG } = await import(pathToFileURL(catalogPath).href);
+  const list = MAIN_WEAPON_CATALOG.records.map((r) => ({
+    id: r.id,
+    name: r.name || r.id,
+    family: r.family || 'shooter',
+  }));
+  if (!list.some((w) => w.id === 'charger_scope')) {
+    list.push({ id: 'charger_scope', name: 'Glint Charger Scope', family: 'charger' });
+  }
+  list.sort((a, b) => a.family.localeCompare(b.family) || a.id.localeCompare(b.id));
+  return list;
+}
+
+function takeNextStageAwareTask(pending, preferredStageId) {
+  if (!pending.length) return null;
+  if (preferredStageId) {
+    const idx = pending.findIndex((t) => (t.stageId ?? t.stage) === preferredStageId);
+    if (idx >= 0) return pending.splice(idx, 1)[0];
+  }
+  return pending.shift();
+}
+
+async function runDynamicWorkerPool(repo, tasks, numWorkers, trace) {
+  const pending = [...tasks];
+  const results = [];
+  const workerCount = Math.min(numWorkers, tasks.length);
+
+  await Promise.all(
+    Array.from({ length: workerCount }, () => new Promise((resolve, reject) => {
+      const w = new Worker(__filename, {
+        workerData: { repo, trace },
+        execArgv: ['--experimental-vm-modules'],
+      });
+      let lastStageId = null;
+      const dispatchNext = () => {
+        const next = takeNextStageAwareTask(pending, lastStageId);
+        if (next) {
+          lastStageId = next.stageId ?? next.stage;
+          w.postMessage({ type: 'task', task: next });
+        } else {
+          w.postMessage({ type: 'done' });
+        }
+      };
+      w.on('message', (msg) => {
+        if (msg?.type === 'ready') {
+          dispatchNext();
+        } else if (msg?.type === 'result') {
+          results.push(msg.result);
+          dispatchNext();
+        }
+      });
+      w.on('error', reject);
+      w.on('exit', (code) => (code === 0 ? resolve() : reject(new Error(`Benchmark worker exited ${code}`))));
+    })),
+  );
+
+  assert.deepEqual(
+    results.map((x) => x.taskId ?? x.id).sort(),
+    tasks.map((x) => x.taskId ?? x.id).sort(),
+    'benchmark returned incomplete or duplicate tasks',
+  );
+  results.sort((a, b) => (a.taskId ?? a.id).localeCompare(b.taskId ?? b.id));
+  return results;
+}
+
+async function runAbbaCpu(opts, tasks) {
+  // Always run ABBA with workers=1 and trace=false, isolating each leg in a fresh worker
+  // so fixture/V8 caches never cross-contaminate repoA vs repoB.
+  const order = [];
+  for (let r = 0; r < opts.abbaRounds; r++) {
+    order.push(
+      { leg: `R${r + 1}_A1`, side: 'A', repo: opts.repoA },
+      { leg: `R${r + 1}_B1`, side: 'B', repo: opts.repoB },
+      { leg: `R${r + 1}_B2`, side: 'B', repo: opts.repoB },
+      { leg: `R${r + 1}_A2`, side: 'A', repo: opts.repoA },
+    );
+  }
+
+  const legResults = [];
+  for (const entry of order) {
+    const matches = await runDynamicWorkerPool(entry.repo, tasks, 1, false);
+    const steadyMatches = matches.filter((m) => !m.stageCold);
+    const coldFallbackUsed = steadyMatches.length === 0;
+    const sample = coldFallbackUsed ? matches : steadyMatches;
+    const wallMsPerTick = sample.map((m) => m.msPerTick);
+    const cpuAuxMsPerTick = sample.map((m) => m.cpuAuxMsPerTick);
+    legResults.push({
+      leg: entry.leg,
+      side: entry.side,
+      repo: entry.repo,
+      ...sourceIdentity(entry.repo),
+      totalMatches: matches.length,
+      excludedColdStageMatches: coldFallbackUsed ? 0 : matches.length - steadyMatches.length,
+      coldFallbackUsed,
+      steadyWallMsPerTick: summarizeTimings(wallMsPerTick),
+      steadyCpuAuxMsPerTick: summarizeTimings(cpuAuxMsPerTick),
+      matches,
+    });
+  }
+
+  const sideSamples = (side, key) => legResults
+    .filter((l) => l.side === side)
+    .flatMap((l) => (l.matches.filter((m) => !m.stageCold).length ? l.matches.filter((m) => !m.stageCold) : l.matches).map((m) => m[key]));
+
+  const summaryA = summarizeTimings(sideSamples('A', 'msPerTick'));
+  const summaryB = summarizeTimings(sideSamples('B', 'msPerTick'));
+  const cpuAuxA = summarizeTimings(sideSamples('A', 'cpuAuxMsPerTick'));
+  const cpuAuxB = summarizeTimings(sideSamples('B', 'cpuAuxMsPerTick'));
+
+  return {
+    protocol: 'ABBA (workers=1, trace=false, bootEngine & cold stageCache excluded)',
+    abbaRounds: opts.abbaRounds,
+    repoA: { path: opts.repoA, ...sourceIdentity(opts.repoA), wallMsPerTick: summaryA, cpuAuxMsPerTick: cpuAuxA },
+    repoB: { path: opts.repoB, ...sourceIdentity(opts.repoB), wallMsPerTick: summaryB, cpuAuxMsPerTick: cpuAuxB },
+    deltaMsPerTick: round4(summaryB.mean - summaryA.mean),
+    deltaPct: summaryA.mean > 0 ? round2(((summaryB.mean - summaryA.mean) / summaryA.mean) * 100) : null,
+    legs: legResults,
+  };
+}
+
+function buildMeta(opts, totalWallSec) {
+  return {
+    command: process.argv.join(' '),
+    ...sourceIdentity(opts.repo),
+    harnessSha256: createHash('sha256').update(fs.readFileSync(__filename)).digest('hex'),
+    nodeVersion: process.version,
+    platform: `${process.platform}-${process.arch}`,
+    cpuCount: os.cpus().length,
+    totalMemMB: Math.round(os.totalmem() / 1048576),
+    mode: opts.mode,
+    cohort: opts.cohort,
+    split: opts.split,
+    appearances: opts.appearances,
+    pairing: opts.pairing,
+    durationSec: opts.seconds,
+    zonesDurationSec: opts.zonesSeconds,
+    workers: opts.workers,
+    trace: opts.trace,
+    smoke: opts.smoke,
+    totalWallSec,
+    timestampUtc: new Date().toISOString(),
+  };
+}
+
+export async function runBench(opts) {
+  const tAll = performance.now();
+  const cohortsMod = await import('./lib/bot-validation-cohorts.mjs');
+  const statsMod = await import('./lib/bot-validation-stats.mjs');
+
+  const weapons = await readWeaponCatalog(opts.repo);
+  let tasks;
+  let targetWeaponIds = null;
+  if (opts.cohort === 'weak17') {
+    tasks = cohortsMod.buildWeak17PairedSchedule({
+      appearancesPerWeapon: opts.appearances,
+      split: opts.split,
+      durationSec: opts.seconds,
+      pairingMode: opts.pairing,
+    });
+    targetWeaponIds = cohortsMod.WEAK_17_2088_IDS;
+  } else if (opts.cohort === 'catalog') {
+    tasks = cohortsMod.buildCatalog66Schedule({
+      catalogIds: weapons.map((w) => w.id),
+      split: opts.split,
+      durationSec: opts.seconds,
+      rounds: Math.max(1, Math.round(opts.appearances / 2)),
+    });
+  } else if (opts.cohort === 'ranked') {
+    tasks = cohortsMod.buildRankedSchedule({
+      split: opts.split,
+      durationSec: opts.zonesSeconds ?? opts.seconds,
+    });
+  } else {
+    throw new Error(`Unsupported cohort: ${opts.cohort}`);
+  }
+  if (opts.smoke) {
+    const turfSample = tasks.find((t) => t.mode === 'turf') ?? tasks[0];
+    const rankedTasks = cohortsMod.buildRankedSchedule({
+      split: opts.split,
+      durationSec: opts.zonesSeconds ?? opts.seconds,
+      modes: ['zones'],
+    });
+    tasks = [turfSample, rankedTasks[0]].filter(Boolean);
+  }
+  tasks = tasks.map((t) => ({ ...t, taskId: t.taskId ?? t.id, stageId: t.stageId ?? t.stage }));
+
+  let payload;
+  if (opts.mode === 'abba-cpu') {
+    const abba = await runAbbaCpu(opts, tasks);
+    const totalWallSec = round2((performance.now() - tAll) / 1000);
+    payload = {
+      schema: 1,
+      meta: buildMeta(opts, totalWallSec),
+      abba,
+    };
+  } else {
+    const matches = await runDynamicWorkerPool(opts.repo, tasks, opts.workers, opts.trace);
+    const totalWallSec = round2((performance.now() - tAll) / 1000);
+    const stats = typeof statsMod.aggregateRunMetrics === 'function'
+      ? statsMod.aggregateRunMetrics(matches, { targetWeaponIds })
+      : null;
+    payload = {
+      schema: 1,
+      meta: buildMeta(opts, totalWallSec),
+      stats,
+      matches,
+    };
+  }
+
+  fs.mkdirSync(path.dirname(opts.outJson), { recursive: true });
+  fs.writeFileSync(opts.outJson, `${JSON.stringify(payload, null, 2)}\n`);
+
+  if (opts.outCsv && payload.stats && typeof statsMod.formatMetricsCsv === 'function') {
+    fs.mkdirSync(path.dirname(opts.outCsv), { recursive: true });
+    fs.writeFileSync(opts.outCsv, statsMod.formatMetricsCsv(payload.stats));
+  }
+
+  return payload;
+}
+
+if (!isMainThread) {
+  const { repo, trace } = workerData;
+  const { f, stageCache } = await bootEngine(repo);
+  const runner = trace ? runMatchTraced : runMatchCore;
+  parentPort.postMessage({ type: 'ready' });
+  parentPort.on('message', async (msg) => {
+    if (msg?.type === 'done') {
+      process.exit(0);
+    } else if (msg?.type === 'task') {
+      const result = await runner(f, stageCache, msg.task);
+      parentPort.postMessage({ type: 'result', result });
+    }
+  });
+} else if (process.argv[1] && path.resolve(process.argv[1]) === __filename) {
+  const opts = parseArgs(process.argv.slice(2));
+  if (opts.help) {
+    printHelp();
+    process.exit(0);
+  }
+  const payload = await runBench(opts);
+  const count = payload.matches ? payload.matches.length : payload.abba?.legs?.length ?? 0;
+  console.error(`[${opts.mode}:${opts.cohort}] ${count} runs in ${payload.meta.totalWallSec}s -> ${opts.outJson}`);
+}

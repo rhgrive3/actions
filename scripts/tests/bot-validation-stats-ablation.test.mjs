@@ -1,0 +1,351 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import test from 'node:test';
+import {
+  runCompare,
+  runAblation,
+  renderMarkdownReport,
+  MIN_PAIRS_FOR_CONCLUSIVE,
+} from '../benchmarks/bot-validation-ablation.mjs';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const ABLATION_CLI = path.resolve(__dirname, '../benchmarks/bot-validation-ablation.mjs');
+
+function makeMatch({
+  taskId,
+  blockId,
+  stageId,
+  seed,
+  durationSec = 90,
+  flip = 0,
+  msPerTick = 3.1,
+  team0Bots,
+  team1Bots,
+  teamOwnedCells = [1200, 1000],
+  snapshot45 = null,
+}) {
+  const actors = [
+    ...team0Bots.map((b, slot) => ({ team: 0, slot, ...b })),
+    ...team1Bots.map((b, slot) => ({ team: 1, slot, ...b })),
+  ];
+  return {
+    id: taskId,
+    blockId: blockId ?? taskId,
+    mode: 'turf',
+    stage: stageId,
+    seed,
+    flip,
+    durationSec,
+    ticksRun: durationSec * 60,
+    msPerTick,
+    teamOwnedCells,
+    actors,
+    ...(snapshot45 ? { snapshot45 } : {}),
+  };
+}
+
+function makeSyntheticReceipt(label, matches) {
+  return {
+    schema: 1,
+    meta: { cohort: label, gitSha: `sha-${label}` },
+    matches,
+  };
+}
+
+test('H1: detects denominatorShifted warning when dynamic shooter ratio rises only because shooter dropped', () => {
+  const stages = ['tidewater', 'kelpline', 'halyard', 'cargo', 'scorch'];
+  const baseMatches = stages.map((stageId, i) => makeMatch({
+    taskId: `m_${i}`,
+    stageId,
+    seed: 100 + i,
+    team0Bots: [
+      { weaponId: 'shooter', engineStatsTurf: 1000, splats: 2, deaths: 1, aliveTicks: 4800 },
+      { weaponId: 'charger', engineStatsTurf: 500, splats: 1, deaths: 1, aliveTicks: 5000 },
+    ],
+    team1Bots: [
+      { weaponId: 'shooter', engineStatsTurf: 1000, splats: 2, deaths: 1, aliveTicks: 4800 },
+      { weaponId: 's3-brush-mini', engineStatsTurf: 600, splats: 1, deaths: 2, aliveTicks: 4400 },
+    ],
+  }));
+
+  const candMatches = stages.map((stageId, i) => makeMatch({
+    taskId: `m_${i}`,
+    stageId,
+    seed: 100 + i,
+    team0Bots: [
+      { weaponId: 'shooter', engineStatsTurf: 900, splats: 2, deaths: 1, aliveTicks: 4800 },
+      { weaponId: 'charger', engineStatsTurf: 500, splats: 1, deaths: 1, aliveTicks: 5000 },
+    ],
+    team1Bots: [
+      { weaponId: 'shooter', engineStatsTurf: 900, splats: 2, deaths: 1, aliveTicks: 4800 },
+      { weaponId: 's3-brush-mini', engineStatsTurf: 600, splats: 1, deaths: 2, aliveTicks: 4400 },
+    ],
+  }));
+
+  const report = runCompare(
+    makeSyntheticReceipt('base', baseMatches),
+    makeSyntheticReceipt('cand', candMatches),
+    { seed: 42, iterations: 200 },
+  );
+
+  assert.equal(report.denominatorAudit.denominatorShifted, true);
+  assert.ok(report.denominatorAudit.shooterDeltaPct < -2.0);
+  const chargerRow = report.perWeapon.find((r) => r.weaponId === 'charger');
+  assert.equal(chargerRow.deltaTurf, 0);
+  assert.equal(chargerRow.deltaFixedRatio, 0);
+  assert.ok(chargerRow.deltaDynRatio > 0, 'dynamic ratio falsely appears improved');
+});
+
+test('H2: detects P25 and worstWeapons regressions even when mean turf rises', () => {
+  const stages = ['tidewater', 'kelpline', 'halyard', 'cargo', 'scorch'];
+  const baseMatches = stages.map((stageId, i) => makeMatch({
+    taskId: `h2_${i}`,
+    stageId,
+    seed: 200 + i,
+    team0Bots: [
+      { weaponId: 'shooter', engineStatsTurf: 1000, splats: 2, deaths: 1 },
+      { weaponId: 'charger', engineStatsTurf: 400, splats: 1, deaths: 1 },
+      { weaponId: 's3-roller-wide', engineStatsTurf: 800, splats: 2, deaths: 1 },
+      { weaponId: 's3-stringer-short', engineStatsTurf: 700, splats: 1, deaths: 2 },
+    ],
+    team1Bots: [
+      { weaponId: 'shooter', engineStatsTurf: 1000, splats: 2, deaths: 1 },
+      { weaponId: 's3-brush-mini', engineStatsTurf: 600, splats: 1, deaths: 1 },
+      { weaponId: 's3-saber-lite', engineStatsTurf: 650, splats: 1, deaths: 1 },
+      { weaponId: 'blaster', engineStatsTurf: 750, splats: 2, deaths: 1 },
+    ],
+  }));
+
+  const candMatches = stages.map((stageId, i) => makeMatch({
+    taskId: `h2_${i}`,
+    stageId,
+    seed: 200 + i,
+    team0Bots: [
+      { weaponId: 'shooter', engineStatsTurf: 1000, splats: 2, deaths: 1 },
+      { weaponId: 'charger', engineStatsTurf: 900, splats: 2, deaths: 1 },
+      { weaponId: 's3-roller-wide', engineStatsTurf: 650, splats: 1, deaths: 2 },
+      { weaponId: 's3-stringer-short', engineStatsTurf: 580, splats: 1, deaths: 3 },
+    ],
+    team1Bots: [
+      { weaponId: 'shooter', engineStatsTurf: 1000, splats: 2, deaths: 1 },
+      { weaponId: 's3-brush-mini', engineStatsTurf: 610, splats: 1, deaths: 1 },
+      { weaponId: 's3-saber-lite', engineStatsTurf: 660, splats: 1, deaths: 1 },
+      { weaponId: 'blaster', engineStatsTurf: 760, splats: 2, deaths: 1 },
+    ],
+  }));
+
+  const report = runCompare(
+    makeSyntheticReceipt('base', baseMatches),
+    makeSyntheticReceipt('cand', candMatches),
+    { seed: 7, iterations: 200 },
+  );
+
+  assert.ok(report.quantiles.deltaTurfMean > 0);
+  assert.ok(report.quantiles.deltaTurfP25 < 0, 'P25 should expose lower-quartile regression');
+  assert.equal(report.worstWeapons[0].weaponId, 's3-roller-wide');
+  const regIds = report.regressions.map((r) => r.weaponId);
+  assert.ok(regIds.includes('s3-roller-wide'));
+  assert.ok(regIds.includes('s3-stringer-short'));
+});
+
+test('K/D sum ratio and smoothed geometric mean stay finite with 0 kills and 0 deaths', () => {
+  const mBase = [
+    makeMatch({
+      taskId: 'z_0',
+      stageId: 'scorch',
+      seed: 1,
+      team0Bots: [
+        { weaponId: 'charger', engineStatsTurf: 400, splats: 0, deaths: 0 },
+        { weaponId: 'shooter', engineStatsTurf: 1000, splats: 3, deaths: 0 },
+      ],
+      team1Bots: [
+        { weaponId: 's3-brush-mini', engineStatsTurf: 500, splats: 0, deaths: 3 },
+        { weaponId: 'shooter', engineStatsTurf: 1000, splats: 0, deaths: 0 },
+      ],
+    }),
+  ];
+  const report = runCompare(
+    makeSyntheticReceipt('base', mBase),
+    makeSyntheticReceipt('cand', mBase),
+    { seed: 11, iterations: 100 },
+  );
+
+  for (const row of report.perWeapon) {
+    assert.ok(Number.isFinite(row.baseKdSum));
+    assert.ok(Number.isFinite(row.candKdSum));
+    assert.ok(Number.isFinite(row.deltaKdGeo));
+    assert.ok(Number.isFinite(row.deltaKdMedian));
+    assert.ok(Number.isFinite(row.deltaKdArith));
+  }
+  assert.ok(Number.isFinite(report.overallKd.baseKdGeoMean));
+  assert.ok(Number.isFinite(report.overallKd.baseKdSumRatio));
+});
+
+test('Cluster paired bootstrap is deterministic for same seed and flags inconclusive below MIN_PAIRS_FOR_CONCLUSIVE', () => {
+  assert.ok(MIN_PAIRS_FOR_CONCLUSIVE >= 16);
+  const fewMatches = [0, 1, 2, 3].map((i) => makeMatch({
+    taskId: `p_${i}`,
+    stageId: 'scorch',
+    seed: 10 + i,
+    team0Bots: [{ weaponId: 'shooter', engineStatsTurf: 1000, splats: 2, deaths: 1 }],
+    team1Bots: [{ weaponId: 'charger', engineStatsTurf: 500, splats: 1, deaths: 1 }],
+  }));
+  const fewCand = [0, 1, 2, 3].map((i) => makeMatch({
+    taskId: `p_${i}`,
+    stageId: 'scorch',
+    seed: 10 + i,
+    team0Bots: [{ weaponId: 'shooter', engineStatsTurf: 1000, splats: 2, deaths: 1 }],
+    team1Bots: [{ weaponId: 'charger', engineStatsTurf: 560, splats: 1, deaths: 1 }],
+  }));
+
+  const r1 = runCompare(makeSyntheticReceipt('b', fewMatches), makeSyntheticReceipt('c', fewCand), { seed: 999, iterations: 300 });
+  const r2 = runCompare(makeSyntheticReceipt('b', fewMatches), makeSyntheticReceipt('c', fewCand), { seed: 999, iterations: 300 });
+
+  assert.deepEqual(r1.bootstrap, r2.bootstrap);
+  assert.equal(r1.verdict, 'inconclusive');
+  assert.match(r1.inconclusiveReason, /^insufficient_pairs:/);
+});
+
+test('Ablation detects negative interaction I = (AB - Base) - ((A - Base) + (B - Base))', () => {
+  const stages = ['tidewater', 'kelpline', 'halyard', 'cargo', 'scorch'];
+  const build = (label, chargerTurf, brushTurf) => makeSyntheticReceipt(
+    label,
+    stages.map((stageId, i) => makeMatch({
+      taskId: `ab_${i}`,
+      stageId,
+      seed: 500 + i,
+      team0Bots: [
+        { weaponId: 'shooter', engineStatsTurf: 1000, splats: 2, deaths: 1 },
+        { weaponId: 'charger', engineStatsTurf: chargerTurf, splats: 2, deaths: 1 },
+      ],
+      team1Bots: [
+        { weaponId: 'shooter', engineStatsTurf: 1000, splats: 2, deaths: 1 },
+        { weaponId: 's3-brush-mini', engineStatsTurf: brushTurf, splats: 2, deaths: 1 },
+      ],
+    })),
+  );
+
+  const abReport = runAblation(
+    build('base', 400, 600),
+    build('a', 500, 600),
+    build('b', 400, 750),
+    build('ab', 460, 700),
+    { seed: 123, iterations: 200 },
+  );
+
+  assert.equal(abReport.negativeInteractionCount, 2);
+  const chargerInt = abReport.perWeaponInteraction.find((r) => r.weaponId === 'charger');
+  const brushInt = abReport.perWeaponInteraction.find((r) => r.weaponId === 's3-brush-mini');
+  assert.equal(chargerInt.interaction_turf, -40);
+  assert.equal(brushInt.interaction_turf, -50);
+
+  const md = renderMarkdownReport(abReport);
+  assert.match(md, /Negative Interactions/);
+  assert.match(md, /charger/);
+});
+
+test('snapshot45 aggregation, msPerTick CPU, and missingWeapons are surfaced accurately', () => {
+  const mk = (charger45, charger90, extraWeapon = null) => [
+    makeMatch({
+      taskId: 's_0',
+      stageId: 'scorch',
+      seed: 701,
+      durationSec: 90,
+      msPerTick: 3.25,
+      team0Bots: [
+        { weaponId: 'shooter', engineStatsTurf: 1200, splats: 2, deaths: 1 },
+        { weaponId: 'charger', engineStatsTurf: charger90, splats: 2, deaths: 1 },
+      ],
+      team1Bots: [
+        { weaponId: 'shooter', engineStatsTurf: 1200, splats: 2, deaths: 1 },
+        { weaponId: extraWeapon || 's3-brush-mini', engineStatsTurf: 700, splats: 1, deaths: 1 },
+      ],
+      snapshot45: {
+        actors: [
+          { team: 0, weaponId: 'shooter', engineStatsTurf: 650 },
+          { team: 0, weaponId: 'charger', engineStatsTurf: charger45 },
+          { team: 1, weaponId: 'shooter', engineStatsTurf: 650 },
+          { team: 1, weaponId: extraWeapon || 's3-brush-mini', engineStatsTurf: 380 },
+        ],
+      },
+    }),
+  ];
+
+  // At 45s cand charger is +100, but by 90s cand charger falls behind (-50) -> flippedNegativeAt90s
+  const report = runCompare(
+    makeSyntheticReceipt('base', mk(300, 600, 's3-brush-mini')),
+    makeSyntheticReceipt('cand', mk(400, 550, 's3-saber-heavy')),
+    { seed: 55, iterations: 100 },
+  );
+
+  assert.equal(report.baseSha, 'sha-base');
+  assert.equal(report.overallCpuMs.candMean, 3.25);
+  assert.equal(report.durationComparison.source, 'snapshot45');
+  assert.ok(report.durationComparison.deltaTurf45s > 0);
+  assert.ok(report.durationComparison.deltaTurf90s < 0);
+  assert.equal(report.durationComparison.flippedNegativeAt90s, true);
+  assert.equal(report.missingWeaponCount, 2);
+  assert.deepEqual(report.missingWeapons.map((m) => m.weaponId).sort(), ['s3-brush-mini', 's3-saber-heavy']);
+});
+
+test('CLI --mode compare writes non-empty JSON, multi-row CSV, and Markdown files', () => {
+  fs.mkdirSync('/tmp/inkwave-c', { recursive: true });
+  const tmpDir = fs.mkdtempSync('/tmp/inkwave-c/ablation-cli-');
+  try {
+    const baseFile = path.join(tmpDir, 'base.json');
+    const candFile = path.join(tmpDir, 'cand.json');
+    const outJson = path.join(tmpDir, 'out.json');
+    const outCsv = path.join(tmpDir, 'out.csv');
+    const outMd = path.join(tmpDir, 'out.md');
+
+    const stages = ['tidewater', 'kelpline', 'halyard', 'cargo', 'scorch'];
+    const mkMatches = (turfCharger) => stages.map((st, i) => makeMatch({
+      taskId: `cli_${i}`,
+      stageId: st,
+      seed: 800 + i,
+      team0Bots: [
+        { weaponId: 'shooter', engineStatsTurf: 1000, splats: 2, deaths: 1 },
+        { weaponId: 'charger', engineStatsTurf: turfCharger, splats: 2, deaths: 1 },
+      ],
+      team1Bots: [
+        { weaponId: 'shooter', engineStatsTurf: 1000, splats: 2, deaths: 1 },
+        { weaponId: 's3-brush-mini', engineStatsTurf: 650, splats: 1, deaths: 1 },
+      ],
+    }));
+
+    fs.writeFileSync(baseFile, JSON.stringify(makeSyntheticReceipt('base', mkMatches(450))));
+    fs.writeFileSync(candFile, JSON.stringify(makeSyntheticReceipt('cand', mkMatches(520))));
+
+    const r = spawnSync(
+      process.execPath,
+      [
+        ABLATION_CLI,
+        '--mode', 'compare',
+        '--base', baseFile,
+        '--cand', candFile,
+        '--out-json', outJson,
+        '--out-csv', outCsv,
+        '--out-md', outMd,
+        '--bootstrap', '100',
+      ],
+      { encoding: 'utf8' },
+    );
+    assert.equal(r.status, 0, r.stderr);
+
+    const parsedJson = JSON.parse(fs.readFileSync(outJson, 'utf8'));
+    assert.equal(parsedJson.mode, 'compare');
+    assert.ok(parsedJson.perWeapon.length >= 3);
+
+    const csvLines = fs.readFileSync(outCsv, 'utf8').trim().split('\n');
+    assert.ok(csvLines.length >= 4, `CSV must include header + __COHORT__ + weapons, got ${csvLines.length} lines`);
+    assert.match(csvLines[1], /^__COHORT__,/);
+
+    const md = fs.readFileSync(outMd, 'utf8');
+    assert.match(md, /Bot Validation Comparison Report/);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
