@@ -319,7 +319,7 @@ export function applyRankedNavMovementPaint(brain, dt, move, target, goal, engin
   // Water-edge proximity check for high-speed swim deceleration (zero coordinate hardcoding).
   let waterAhead = false;
   let airborneOverWater = false;
-  if (typeof brain._wet === 'function' && a.pos) {
+  if (typeof brain._wet === 'function' && typeof G?.level?.groundHeight === 'function' && a.pos) {
     const sx = Math.sin(moveYaw), sz = Math.cos(moveYaw);
     if (a.grounded === false) {
       airborneOverWater = brain._wet(a.pos.x, a.pos.z, a.pos.y);
