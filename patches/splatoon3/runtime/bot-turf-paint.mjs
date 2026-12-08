@@ -165,9 +165,11 @@ const TARGET_CHARGER_7_REAL_REACH = Object.freeze({
 
 const TARGET_LONG_PROBE_PROFILES = Object.freeze({
   's3-charger-longscope': Object.freeze({ dMid: 14.8, rMid: 4.5, dNear: 4.2, dFlank: 14.5, flankAngle: 0.30 }),
+  's3-charger-long': Object.freeze({ dMid: 14.5, rMid: 4.5, dNear: 4.2, dFlank: 14.0, flankAngle: 0.30 }),
   's3-charger-normalscope': Object.freeze({ dMid: 14.0, rMid: 4.5, dNear: 4.0, dFlank: 13.8, flankAngle: 0.34 }),
   's3-charger-pencil': Object.freeze({ dMid: 13.8, rMid: 4.5, dNear: 4.0, dFlank: 13.6, flankAngle: 0.36 }),
   'charger': Object.freeze({ dMid: 13.5, rMid: 4.5, dNear: 4.0, dFlank: 13.2, flankAngle: 0.36 }),
+  'charger_scope': Object.freeze({ dMid: 13.5, rMid: 4.5, dNear: 4.0, dFlank: 13.2, flankAngle: 0.36 }),
   's3-charger-light': Object.freeze({ dMid: 11.2, rMid: 4.2, dNear: 3.8, dFlank: 12.6, flankAngle: 0.40 }),
   's3-spinner-hyper': Object.freeze({ dMid: 13.5, rMid: 4.5, dNear: 4.0, dFlank: 13.2, flankAngle: 0.36 }),
 });

@@ -52,6 +52,7 @@ export const SWARM2_EXTRA_COMBAT_IDS = Object.freeze(new Set([
 const TARGET_CHARGER_REAL_REACH = Object.freeze({
   'charger': 24.0,
   's3-charger-normalscope': 26.0,
+  's3-charger-long': 29.05,
   's3-charger-longscope': 31.0,
   's3-charger-pencil': 26.0,
   's3-charger-light': 19.5,
@@ -94,7 +95,7 @@ export function shouldAllowCommonRetreat(brain, actor) {
   }
   if (wr?.charging && (wr.charge || 0) >= 0.45) {
     // V2 safety valve: long/scoped anchor rushed close at critical HP (< 35) before near-full charge
-    if (LONG_CHARGER_V2_IDS.has(wId) && hp < 35 && (wr.charge || 0) < 0.70 && hasLosDist && losDist < 11.5) {
+    if ((LONG_CHARGER_V2_IDS.has(wId) || wId === 's3-charger-long' || wId === 'charger_scope') && hp < 35 && (wr.charge || 0) < 0.70 && hasLosDist && losDist < 11.5) {
       return true;
     }
     // W5 safety valve: Hydra Splatling rushed inside 11m before streaming may still disengage

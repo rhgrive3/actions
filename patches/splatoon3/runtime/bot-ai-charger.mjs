@@ -601,8 +601,7 @@ function scanChargerBestCorridor(brain, G, actor, tuning, baseYaw, isRanked, isP
   const team = actor.team ?? 0;
   const bounds = G?.level?.bounds || null;
   const maxReach = tuning.fullReach || 20.0;
-  const widScan = actor?.weapon?.id;
-  const isIsolatedNonTarget = tuning === CHARGER_PAINT_TUNING.quick || tuning === CHARGER_PAINT_TUNING.keeper || widScan === 's3-charger-long' || widScan === 'charger_scope';
+  const isIsolatedNonTarget = tuning === CHARGER_PAINT_TUNING.quick || tuning === CHARGER_PAINT_TUNING.keeper;
   const isV2Long = !isIsolatedNonTarget && !isPencil && tuning !== CHARGER_PAINT_TUNING.bamboo;
   const offsets = isRanked
     ? _rayOffsetsRanked5
@@ -1157,8 +1156,9 @@ export function applyChargerTurfPaint(brain, G, actor, dt, move, wantMove, baseY
       if (!preferCloseTap && farUnpainted) {
         // True 1.00 full charge: 4.1x-4.35x higher paint area/sec than 0.03 tap
         targetCharge = tuning.fullChargeTarget ?? 0.999;
-      } else if (isLongSlot || (enemyAhead && wideOpenEmpty)) {
-        // Periodic interleaved longer stripe (preserves 0.30..0.45 contract in unit tests)
+      } else if (!(hasRealPaintGrid && isLongFamily) && (isLongSlot || (enemyAhead && wideOpenEmpty))) {
+        // Periodic interleaved longer stripe (preserves 0.30..0.45 contract in unit tests;
+        // disabled on real paint grids for long/longScope to avoid 34-50% mid-charge efficiency valley)
         targetCharge = tuning.longLineCharge;
       }
     }
@@ -1258,7 +1258,7 @@ export function applyChargerTurfPaint(brain, G, actor, dt, move, wantMove, baseY
             }
           } else if ((nowT - (brain._chargerScanT ?? -9)) >= 0.42) {
             scanChargerBestCorridor(brain, G, actor, tuning, baseYaw, isRanked, false);
-          } else if (isV2Long && Number.isFinite(brain._chargerSecondYaw)) {
+          } else if ((isV2Long || w?.id === 's3-charger-long' || w?.id === 'charger_scope') && Number.isFinite(brain._chargerSecondYaw)) {
             // Alternate between wall-verified top-2 corridor lanes between throttled scans
             brain._chargerAltToggle = (brain._chargerAltToggle || 0) ^ 1;
             const prevPrimary = brain._chargerTargetYaw;
@@ -1469,7 +1469,7 @@ export function applyChargerCombat(brain, G, actor, dt, move, ctx) {
   const isW1Target = archetype === 'standardScope' || archetype === 'long' || archetype === 'longScope';
   const isV2Long = (isW1Target || archetype === 'standard') && (!w?.id || LONG_CHARGER_V2_IDS.has(w.id));
   const isLongPair = archetype === 'long' || archetype === 'longScope';
-  const effRange = isV2Long && w?.id && REAL_CHARGER_REACH[w.id]
+  const effRange = (isV2Long || w?.id === 's3-charger-long') && w?.id && REAL_CHARGER_REACH[w.id]
     ? Math.max(range, REAL_CHARGER_REACH[w.id])
     : range;
   const inThreatRange = dist < effRange * (isLongPair ? 1.02 : 1.12);
@@ -1724,7 +1724,7 @@ export function applyChargerCombat(brain, G, actor, dt, move, ctx) {
         const mvz = -nz * 0.75 + nx * side * 0.45;
         const ml = Math.hypot(mvx, mvz);
         if (ml > 1e-4) move.set(mvx / ml, 0, mvz / ml);
-      } else if (isV2Long) {
+      } else if (isV2Long || archetype === 'long') {
         // Keep gentle lateral micro-step instead of standing completely still between charges
         const side = brain.strafeS || (((actor.id || 0) & 1) === 0 ? 0.5 : -0.5);
         const mvx = -nz * side * 0.45;
@@ -1850,12 +1850,16 @@ export function applyChargerCombat(brain, G, actor, dt, move, ctx) {
       if (move && typeof move.multiplyScalar === 'function') {
         move.multiplyScalar(tuning.chargeMoveScale);
       }
-    } else if (lost > (canKeep ? tuning.keepMaxLost : tuning.losHoldMax) || inkFrac <= (canKeep ? 0.12 : 0.15)) {
+    } else if (
+      (archetype === 'long' && canKeep && !canKeepNow && (lost > 0.35 || inkFrac <= 0.12)) ||
+      lost > (canKeep ? tuning.keepMaxLost : tuning.losHoldMax) ||
+      inkFrac <= (canKeep ? 0.12 : 0.15)
+    ) {
       // V2 Charge-to-Paint Salvage: release high charge horizontally to paint turf instead of wasting it
       it.fire = false;
       it.squid = false;
       brain._weakChargeHold = 0;
-      if (isV2Long && chargeVal >= 0.65 && inkFrac > 0.15 && Number.isFinite(actor.aimYaw)) {
+      if ((isV2Long || archetype === 'long') && chargeVal >= 0.65 && inkFrac > 0.15 && Number.isFinite(actor.aimYaw)) {
         return makeChargerTurfAimOut(brain, actor.aimYaw, 0.0);
       }
     }
