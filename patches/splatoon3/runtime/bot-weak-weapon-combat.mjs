@@ -103,7 +103,7 @@ export function shouldAllowCommonRetreat(brain, actor) {
       return true;
     }
     // Non-charger safety valves: Heavy Edit & LACT-450 close-range low-HP disengagement
-    if (wId === 's3-spinner-hypershort' && hp < 45 && (wr.charge || 0) < 0.85 && hasLosDist && losDist <= 8.5) {
+    if (wId === 's3-spinner-hypershort' && hp < 45 && (wr.charge || 0) < 0.85 && hasLosDist && losDist <= 11.5) {
       return true;
     }
     if (wId === 's3-stringer-short' && hp < 35 && hasLosDist && losDist < 10.5) {
@@ -111,7 +111,10 @@ export function shouldAllowCommonRetreat(brain, actor) {
     }
     return false;
   }
-  if (wId === 's3-stringer-explosion' && hp >= 28 && wr?.charging && (wr.charge || 0) >= 0.28 && hasLosDist && losDist < 14.0) {
+  if (wId === 's3-stringer-explosion' && hasLosDist && losDist < 14.0 && (
+    (hp >= 28 && wr?.charging && (wr.charge || 0) >= 0.28) ||
+    (hp >= 38 && (wr?.cooldown || 0) > 0 && losDist >= 7.5)
+  )) {
     return false;
   }
   if ((brain._brellaCombatState?.combatFollowT || 0) > 0) return false;
@@ -286,8 +289,8 @@ export function botWeakWeaponCombat(brain, G, actor, dt, move, ctx) {
 
   if (!it || !wr) return null;
   const _allowSubSuppress =
-    (w?.id === 's3-slosher-washtub' && w?.sub === 'pointSensor' && ctx.enemyVisible && ctx.dist < 17.0) ||
-    ((w?.id === 's3-spinner-hyper' || w?.id === 's3-spinner-hypershort') && (wr.charging || wr.streaming) && !wr.aimingSub && !brain._bombAim);
+    (w?.id === 's3-slosher-washtub' && w?.sub === 'pointSensor' && !wr.aimingSub && ctx.enemyVisible && ctx.dist < 17.0) ||
+    ((w?.id === 's3-spinner-hyper' || w?.id === 's3-spinner-hypershort') && (wr.charging || wr.streaming) && !wr.aimingSub);
   if ((brain._bombAim || it.sub || wr.aimingSub) && !_allowSubSuppress) return null;
   if (!Number.isFinite(dt) || dt < 0 || !Number.isFinite(ctx.dist) || !Number.isFinite(ctx.range) || !Number.isFinite(ctx.inkFrac)) return null;
 

@@ -416,15 +416,22 @@ export function botAdvancePathAndTrackProgress(brain, G, actor, dt, out, ti, hd)
     G?.physics && typeof G.physics.los === 'function' &&
     ((stepDist < 0.022 && hasPrev) || (hasObstacles && brain._wallSlideTick === 0));
 
+  const _wallWid = actor?.weapon?.id;
+  if (busySlow && (_wallWid === 's3-spinner-hyper' || _wallWid === 's3-spinner-hypershort') && brain.mode === 'paint' && hasPrev && outLen > 0.1) {
+    if (stepDist < 0.012) {
+      brain._trueStuckT = (brain._trueStuckT || 0) + safeDt;
+      if (brain._trueStuckT >= 0.45) {
+        brain.noProg = (brain.noProg || 0) + safeDt;
+      }
+    } else if (stepDist >= 0.025) {
+      brain._trueStuckT = 0;
+    }
+  }
   if (shouldProbeWall) {
     const ux = out.x / outLen, uz = out.z / outLen;
     _wallProbeFrom.x = px; _wallProbeFrom.y = py + 0.55; _wallProbeFrom.z = pz;
     _wallProbeTo.x = px + ux * 0.80; _wallProbeTo.y = py + 0.55; _wallProbeTo.z = pz + uz * 0.80;
     if (!G.physics.los(_wallProbeFrom, _wallProbeTo)) {
-      const _wallWid = actor?.weapon?.id;
-      if (busySlow && (_wallWid === 's3-spinner-hyper' || _wallWid === 's3-spinner-hypershort') && brain.mode === 'paint' && stepDist < 0.010) {
-        brain._trueStuckT = (brain._trueStuckT || 0) + safeDt;
-      }
       let bestX = 0, bestZ = 0, bestDot = -2;
       const canWet = typeof G?.level?.groundHeight === 'function' && typeof brain._wet === 'function';
       for (let i = 0; i < 6; i++) {
@@ -1297,6 +1304,7 @@ export function botApplyTurfPaintMechanics(brain, G, actor, dt, move, wantMove, 
   if (!it) return null;
   if (actor.alive === false || !specialAllowsMain(actor) || actor.superJumpState || actor.climbing) {
     brain._coolerPickupPending = false;
+    brain._turfHoldKid = false;
     return null;
   }
   const rawFamily = botRawWeaponFamily(actor?.weapon, null);
