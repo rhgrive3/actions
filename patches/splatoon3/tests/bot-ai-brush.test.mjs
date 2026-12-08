@@ -820,3 +820,73 @@ test('W2-5: Octobrush preserves PR#2086 recovery (22%->64%), swim mobility in re
   });
   assert.ok(cMove.z > 0.3, 'Octobrush at 44% HP closes in rather than turning back to retreat');
 });
+
+test('P3-1: D1 multi-frame squid->kid emergeDelay transition sets ctx.holdKid, suppresses wasted pulse while kidT<0.07, and fires real swing without squid oscillation', () => {
+  const G = { match: { mode: 'turf', time: 90 }, time: 30 };
+  const dt = 1 / 60;
+
+  for (const kind of ['mini', 'normal', 'heavy']) {
+    const actor = makeActor({ weapon: makeWeapon(kind), form: 'squid', groundTeam: 1, kidT: 0 });
+    const brain = { _turfPaintLatch: true, t: 3.0, ph1: 0.2, _pathRemaining: () => 14.0 };
+    const move = makeMove(0, 1);
+
+    let formSwitches = 0;
+    let realSwings = 0;
+    let wastedPulses = 0;
+
+    for (let frame = 0; frame < 10; frame++) {
+      brain.t += dt;
+      const ctx = { wantPaintNow: true, holdKid: false };
+      actor.intent.fire = false;
+      actor.intent.squid = false;
+      applyBrushTurfPaint(brain, G, actor, dt, move, true, 0, 0.85, ctx);
+
+      // Simulate bot-turf-paint-adapter.mjs:68 outer squid transit overwrite
+      const turfHoldKid = Boolean(ctx.holdKid === true && !actor.intent.squid);
+      if (!actor.intent.fire && !turfHoldKid && brain._pathRemaining() > 5.0 && actor.groundTeam === 1) {
+        actor.intent.squid = true;
+      }
+
+      // Simulate actor.js form transition + kidT + emergeDelay (0.07s)
+      const firePressed = actor.intent.fire && !actor._prevIntent.fire;
+      actor._prevIntent.fire = actor.intent.fire;
+      actor._prevIntent.squid = actor.intent.squid;
+
+      const wantSquid = actor.intent.squid && !actor.intent.fire;
+      if (wantSquid !== (actor.form === 'squid')) {
+        actor.form = wantSquid ? 'squid' : 'kid';
+        formSwitches++;
+        if (!wantSquid) actor.kidT = 0;
+      } else if (actor.form === 'kid') {
+        actor.kidT += dt;
+      }
+
+      if (firePressed) {
+        if (actor.form === 'kid' && actor.kidT >= 0.07 - 1e-6) {
+          realSwings++;
+          actor.weaponRunner.cooldown = 0.12;
+        } else {
+          wastedPulses++;
+        }
+      } else if (actor.weaponRunner.cooldown > 0) {
+        actor.weaponRunner.cooldown = Math.max(0, actor.weaponRunner.cooldown - dt);
+      }
+
+      assert.equal(ctx.holdKid, true, `${kind} frame ${frame}: must set ctx.holdKid while painting/emerging`);
+    }
+
+    assert.equal(formSwitches, 1, `${kind}: exactly 1 squid->kid switch without oscillation`);
+    assert.equal(wastedPulses, 0, `${kind}: zero wasted fire pulses during emergeDelay`);
+    assert.ok(realSwings >= 1, `${kind}: completes real swing once kidT >= 0.07`);
+  }
+
+  // Verify ctx.holdKid is NEVER set during paintRecovering, sectorDone, or !wantPaintNow
+  const recActor = makeActor({ weapon: makeWeapon('mini'), form: 'kid', groundTeam: 1 });
+  const recCtx = { wantPaintNow: true, holdKid: false };
+  applyBrushTurfPaint({ _turfPaintLatch: true, t: 3.0, ph1: 0.2 }, G, recActor, dt, makeMove(0, 1), true, 0, 0.12, recCtx);
+  assert.equal(recCtx.holdKid, false, 'paintRecovering must not set ctx.holdKid');
+
+  const noPaintCtx = { wantPaintNow: false, holdKid: false };
+  applyBrushTurfPaint({ _turfPaintLatch: false, t: 3.0, ph1: 0.2, _pathRemaining: () => 14.0 }, G, makeActor({ weapon: makeWeapon('normal'), form: 'kid', groundTeam: 1 }), dt, makeMove(0, 1), true, 0, 0.85, noPaintCtx);
+  assert.equal(noPaintCtx.holdKid, false, '!wantPaintNow must not set ctx.holdKid');
+});

@@ -27,6 +27,7 @@ import { specialAllowsMain } from './bot-special-movement.mjs';
 import { resolvePathStrafeScale } from './bot-turf-paint.mjs';
 
 const EPS = 1e-6;
+const EMERGE_DELAY_SEC = 0.07;
 const _archetypeCache = new WeakMap();
 
 /**
@@ -434,6 +435,7 @@ export function applyBrushTurfPaint(brain, G, actor, dt, move, wantMove, baseYaw
   //    Hold fire ONLY when intentionally transitioning into brush-roll so rollHoldBroken stays false.
   //    Maintain continuous sweep aimOut during windup so projectiles release along the smooth fan!
   if (pending) {
+    if (ctx) ctx.holdKid = true;
     if (st.wantRollTransition && wantRollNow) {
       it.fire = true;
       it.squid = false;
@@ -653,6 +655,8 @@ export function applyBrushTurfPaint(brain, G, actor, dt, move, wantMove, baseYaw
   }
 
   // 8. Tap-swing execution with strict fresh edge (!prevFire) and human rhythm micro-variation
+  // Hold kid form across emergeDelay and rapid tap cadence so outer squid-transit cannot re-submerge mid-swing.
+  if (ctx) ctx.holdKid = true;
   if (actor.form === 'squid') {
     actor._s3BotFormIntentBypass = true;
     st.wantRollTransition = false;
@@ -672,6 +676,15 @@ export function applyBrushTurfPaint(brain, G, actor, dt, move, wantMove, baseYaw
     return null;
   }
   st.emergeStuckFrames = 0;
+  const kidT = Number.isFinite(actor.kidT) ? actor.kidT : 1.0;
+  if (kidT < EMERGE_DELAY_SEC - EPS) {
+    // Wait out squid->kid emergeDelay (0.07s) in kid form without emitting a wasted fire pulse
+    st.wantRollTransition = false;
+    it.fire = false;
+    it.squid = false;
+    applyBrushPaintStrafe(brain, G, actor, arch, st, cache, ctx, move, wantMove, safeBaseYaw, stepDt, ph1, suppressStrafe);
+    return computeBrushSweepAim(st, arch, safeBaseYaw, cache, ctx, stepDt, t, ph1, preserveAim);
+  }
   if (prevFire || cooldown > (arch.preBufferCd ?? 0.05)) {
     if (st.wantRollTransition && wantRollNow) {
       it.fire = true;
