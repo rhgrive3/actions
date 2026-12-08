@@ -429,8 +429,8 @@ test('Decavitator executes 80+40 combo, long 5.5m lunge ambush, and ink-economy 
   applySplatanaCombat(brain, {}, heavy, 1 / 60, move, makeCombatCtx({ dist: 8.0, dx: 0, dz: 8.0, range: 14.5, inkFrac: 0.70 }));
   assert.ok(move.z > 0.20, `expected Decavitator to close in from 8m toward 5.5m lunge band, got move.z=${move.z}`);
 
-  // 3. Low ink (0.15 < 0.18) on own ink at safe mid-range (9.5m) -> brief squid ink recovery with hysteresis
-  applySplatanaCombat(brain, {}, heavy, 1 / 60, move, makeCombatCtx({ dist: 9.5, dx: 0, dz: 9.5, range: 14.5, inkFrac: 0.15 }));
+  // 3. Low ink (0.20 < 0.24) on own ink at safe mid-range (9.5m) -> brief squid ink recovery with hysteresis
+  applySplatanaCombat(brain, {}, heavy, 1 / 60, move, makeCombatCtx({ dist: 9.5, dx: 0, dz: 9.5, range: 14.5, inkFrac: 0.20 }));
   assert.equal(brain._splatanaAI.plan, 'ink_recover', 'enters squid ink recovery on low ink');
   assert.equal(heavy.intent.squid, true);
   assert.equal(heavy.intent.fire, false);
@@ -751,36 +751,42 @@ test('Decavitator (s3-saber-heavy) prioritizes 80+40 combo_followup inside lunge
   assert.ok(aim && Math.abs(aim.wantYaw) <= 0.14 + 1e-6, `step_slash yawShift must be capped <= 0.14 rad, got ${aim?.wantYaw}`);
 });
 
-test('Decavitator (s3-saber-heavy) turf paint applies weapon overrides and suppresses 1-tick squid flicker via ctx.holdKid', () => {
+test('Decavitator (s3-saber-heavy) turf paint keeps profile values, scopes ctx.holdKid to swing/reserve, and isolates s3-saber-normal', () => {
+  // 1. Decavitator retains profile paintPitch (-0.040), paintStrafe (0.95), laneStepYaw (0.40) and sets ctx.holdKid on active swing/reserve
   const heavy = makeSplatanaActor('s3-saber-heavy', 'WeaponSaberHeavy', { groundTeam: 1 });
   const brain = { t: 2.0, paintPause: 0, _turfPaintLatch: true };
   const ctx1 = { needPaint: true, pitchReady: true, holdKid: false };
   const aim = applySplatanaTurfPaint(brain, {}, heavy, 1 / 60, makeMove(0, 1), true, 0, 0.85, ctx1);
-  assert.ok(aim && Math.abs(aim.wantPitch - (-0.02)) < 1e-6, `expected override paintPitch -0.02, got ${aim?.wantPitch}`);
-  assert.equal(ctx1.holdKid, true, 'sets ctx.holdKid during active Decavitator turf painting');
+  assert.ok(aim && Math.abs(aim.wantPitch - (-0.040)) < 1e-6, `expected profile paintPitch -0.040, got ${aim?.wantPitch}`);
+  assert.equal(ctx1.holdKid, true, 'sets ctx.holdKid when firing/reserving Decavitator swing');
   assert.equal(heavy.intent.squid, false);
 
-  // Brief 1-tick !wantPaintNow flicker must not immediately flip to squid, and must not set ctx.holdKid
+  // 2. Outside reserveWindow (cooldown=0.40 > 14/60) while not firing: does NOT unconditionally holdKid (allows 50F lock transit/recovery)
   heavy._prevIntent.fire = false;
-  heavy.weaponRunner.cooldown = 0.15;
-  const ctxFlicker = { needPaint: false, pitchReady: true, holdKid: false };
-  applySplatanaTurfPaint(brain, {}, heavy, 1 / 60, makeMove(0, 1), true, 0, 0.85, ctxFlicker);
-  assert.equal(ctxFlicker.holdKid, false, 'never sets ctx.holdKid when !wantPaintNow');
-  assert.equal(heavy.intent.squid, false, 'hysteresis prevents 1-tick squid flicker on paint boundary');
+  heavy.weaponRunner.cooldown = 0.40;
+  const ctxMidCd = { needPaint: true, pitchReady: true, holdKid: false };
+  applySplatanaTurfPaint(brain, {}, heavy, 1 / 60, makeMove(0, 1), true, 0, 0.85, ctxMidCd);
+  assert.equal(ctxMidCd.holdKid, false, 'does not holdKid during long post-swing cooldown outside reserveWindow');
 
-  // After hysteresis expires, sustained !wantPaintNow transitions cleanly into squid transit
-  for (let i = 0; i < 15; i++) {
-    const ctxTransit = { needPaint: false, pitchReady: true, holdKid: false };
-    applySplatanaTurfPaint(brain, {}, heavy, 1 / 60, makeMove(0, 1), true, 0, 0.85, ctxTransit);
-    assert.equal(ctxTransit.holdKid, false);
-  }
-  assert.equal(heavy.intent.squid, true, 'transitions to squid transit once hysteresis expires');
+  // 3. !wantPaintNow immediately transitions to squid transit without stale heavyKidHoldT delay or ctx.holdKid
+  const ctxTransit = { needPaint: false, pitchReady: true, holdKid: false };
+  applySplatanaTurfPaint(brain, {}, heavy, 1 / 60, makeMove(0, 1), true, 0, 0.85, ctxTransit);
+  assert.equal(ctxTransit.holdKid, false, 'never sets ctx.holdKid when !wantPaintNow');
+  assert.equal(heavy.intent.squid, true, 'immediately enters squid transit when !wantPaintNow');
+
+  // 4. Non-target s3-saber-normal (Stamper) is completely unaffected (profile paintPitch & no holdKid)
+  const stamper = makeSplatanaActor('s3-saber-normal', 'WeaponSaberNormal', { groundTeam: 1 });
+  const stamperBrain = { t: 2.0, paintPause: 0, _turfPaintLatch: true };
+  const stamperCtx = { needPaint: true, pitchReady: true, holdKid: false };
+  const stamperAim = applySplatanaTurfPaint(stamperBrain, {}, stamper, 1 / 60, makeMove(0, 1), true, 0, 0.85, stamperCtx);
+  assert.ok(stamperAim && Math.abs(stamperAim.wantPitch - SPLATANA_PROFILES.normal.paintPitch) < 1e-6, 's3-saber-normal preserves profile paintPitch');
+  assert.equal(stamperCtx.holdKid, false, 's3-saber-normal does not set heavy ctx.holdKid');
 });
 
-test('Decavitator (s3-saber-heavy) combat suppresses damage-hop, pre-holds saberReserve charge, tunes ink thresholds, and uses airborne/low-HP close horiz', () => {
-  // 1. Calibrated ink thresholds (13% charge cost -> 0.16 charge floor, 0.18 recover floor)
-  assert.equal(SPLATANA_PROFILES.heavy.lowInkChargeFrac, 0.16);
-  assert.equal(SPLATANA_PROFILES.heavy.inkRecoverFrac, 0.18);
+test('Decavitator (s3-saber-heavy) combat suppresses damage-hop, pre-holds saberReserve charge, preserves 0.22/0.24 ink floors, and uses airborne/low-HP close horiz', () => {
+  // 1. Preserves 0.22 charge floor & 0.24 recover floor (prevents 80+40 combo ink-depletion deaths)
+  assert.equal(SPLATANA_PROFILES.heavy.lowInkChargeFrac, 0.22);
+  assert.equal(SPLATANA_PROFILES.heavy.inkRecoverFrac, 0.24);
 
   // 2. Active engagement / charging suppresses random damage-hop (dodgeCd >= 0.25)
   const dodgeHeavy = makeSplatanaActor('s3-saber-heavy', 'WeaponSaberHeavy');
