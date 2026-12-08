@@ -114,9 +114,9 @@ export const CHARGER_PAINT_TUNING = Object.freeze({
     longLineCharge: 0.34,
     fullChargeTarget: 1.0,    // True 1.00 full charge (130.7m2, +17.0% vs 0.98)
     fullReach: 29.0,
-    fullDistThresh: 18.0,     // Favor 115 m2/s tap fan; upgrade to 1.53s full charge only on very long corridors
+    fullDistThresh: 13.5,     // Exploit 29m full-charge turf lines once release-tick squid cancel is fixed
     longLineEvery: 4,
-    longLineInkMin: 0.32,     // 25% full cost + 7% safety buffer
+    longLineInkMin: 0.28,     // 25% full cost + 3% safety buffer
     minSepRad: 0.20,
     postShotStepSec: 0.0,
     sweepStep: 0.34,
@@ -125,8 +125,8 @@ export const CHARGER_PAINT_TUNING = Object.freeze({
     sweepJitter: 0.08,
     flankPull: 0.42,
     strafeRatio: 0.40,
-    swimRefillFloor: 0.22,
-    swimRefillResume: 0.44,
+    swimRefillFloor: 0.26,    // Above 25% single full-charge cost
+    swimRefillResume: 0.52,
     postShotSwimMinCd: 0.05,
   }),
   longScope: Object.freeze({
@@ -1271,7 +1271,7 @@ export function applyChargerTurfPaint(brain, G, actor, dt, move, wantMove, baseY
     const pathRem = typeof brain._pathRemaining === 'function' ? (brain._pathRemaining() || 0) : 0;
     const effFullDistThresh = w?.id === 'charger_scope' ? 16.0 : tuning.fullDistThresh;
     const corridorLong = hasRealPaintGrid && scanLen >= effFullDistThresh;
-    const farUnpainted = (isStdPair && hasRealPaintGrid)
+    const farUnpainted = ((isStdPair || isLongFamily || w?.id === 'charger_scope') && hasRealPaintGrid)
       ? corridorLong
       : (corridorLong
         || farDist > farThresh
@@ -1347,6 +1347,7 @@ export function applyChargerTurfPaint(brain, G, actor, dt, move, wantMove, baseY
       } else {
         // Release shot and step aim organically to the next non-overlapping corridor/fan lane
         it.fire = false;
+        it.squid = false;
         brain.paintPause = isBamboo ? 0 : 0.015;
         brain._chargerFullHoldT = 0;
         brain._chargerAimWaitT = 0;

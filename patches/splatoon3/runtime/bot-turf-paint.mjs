@@ -1420,7 +1420,7 @@ export function botApplyTurfPaintMechanics(brain, G, actor, dt, move, wantMove, 
   brain._turfHoldKid = Boolean(
     (rawFamily === 'charger' && (wr?.catalogState?.rounds || 0) > 0 && !it.squid) ||
     (_isV3Charger && !it.squid && (wr?.charging || wr?.catalogState?.pending)) ||
-    (_isTargetCharger7 && !it.squid && (wr?.s3ReleaseHold || wr?.catalogState?.pending)) ||
+    (_isTargetCharger7 && !it.squid && (wr?.charging || wr?.s3ReleaseHold || wr?.catalogState?.pending)) ||
     (wantPaintNow && !it.squid &&
       (rawFamily === 'brush' || rawFamily === 'splatana' || rawFamily === 'roller' ||
        rawFamily === 'charger' || rawFamily === 'stringer' || rawFamily === 'blaster' || rawFamily === 'slosher') &&

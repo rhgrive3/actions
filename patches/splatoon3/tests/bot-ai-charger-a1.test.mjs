@@ -391,3 +391,46 @@ test('A1-6: non-target s3-charger-quick and s3-charger-keeper remain strictly un
     assert.equal(pBrain._turfHoldKid, false, `${id} _turfHoldKid remains untouched when wantPaintNow=false`);
   }
 });
+
+test('A1-7: release tick with wr.charging=true holds kid form (_turfHoldKid=true, intent.squid=false) even when needPaint=false', () => {
+  const G = makeRealArenaG({ ownVal: 0.9 });
+  for (const [id, scoped] of [
+    ['charger', false],
+    ['charger_scope', true],
+    ['s3-charger-normalscope', true],
+    ['s3-charger-long', false],
+    ['s3-charger-longscope', true],
+  ]) {
+    const actor = {
+      id: 101,
+      team: 0,
+      alive: true,
+      groundTeam: 1,
+      pos: { x: 0, y: 0, z: 0 },
+      aimYaw: 0,
+      weapon: { id, kind: 'charger', family: 'charger', scoped, scopedCharge: scoped, chargeTime: 1.0, rangeMax: 27 },
+      weaponRunner: { charging: true, charge: 1.0, cooldown: 0, s3ReleaseHold: false, catalogState: { pending: false } },
+      intent: { fire: true, squid: true },
+    };
+    const brain = {
+      t: 20,
+      _turfPaintLatch: false,
+      _turfPaintValidated: true,
+      _turfPaintPitchReady: true,
+      paintPause: 0,
+      _chargerActiveTargetCharge: 1.0,
+      _chargerTargetYaw: 0,
+      _chargerTargetLen: 18,
+      _pathRemaining: () => 12,
+    };
+    botApplyTurfPaintMechanics(brain, G, actor, 1 / 60, makeMove(), true, 0, 0.82, {
+      needPaint: false,
+      pitchReady: true,
+      currentWantYaw: 0,
+      currentWantPitch: 0,
+    });
+    assert.equal(actor.intent.fire, false, `${id}: release tick should drop fire=false`);
+    assert.equal(actor.intent.squid, false, `${id}: release tick must clear squid=false so charge is not cancelled`);
+    assert.equal(brain._turfHoldKid, true, `${id}: release tick must hold kid form even when needPaint=false`);
+  }
+});

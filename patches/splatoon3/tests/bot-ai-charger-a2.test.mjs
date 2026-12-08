@@ -194,7 +194,7 @@ test('A2-3: s3-charger-long scans lower unpainted plaza from high ground (py - g
     (brain._chargerTargetLen || 0) >= 10.0,
     `s3-charger-long must detect unpainted lower plaza from high ground, got _chargerTargetLen=${brain._chargerTargetLen}`
   );
-  assert.equal(CHARGER_PAINT_TUNING.long.fullDistThresh, 18.0, 'fullDistThresh must stay at 18.0 (never #2087 12.5)');
+  assert.equal(CHARGER_PAINT_TUNING.long.fullDistThresh, 13.5, 'fullDistThresh calibrated to 13.5 after fixing release-tick squid cancel');
 
   // Bipolar paint check: on real paint grid with short corridor (< 18m), must NOT pick 0.34-0.36 longLineCharge valley
   const flatG = {
