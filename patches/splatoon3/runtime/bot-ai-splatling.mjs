@@ -681,8 +681,9 @@ export function applySplatlingTurfPaint(brain, G, actor, dt, move, wantMove, bas
         if (isLongStream && remToEnd <= 0) {
           // Hydra (4.33s) & Heavy Edit (3.0s) streams: bounce cleanly inside forward [-halfArc, +halfArc] instead of over-spinning behind
           const newDir = -dir;
+          const clampedRel = clamp(wrapAngle(brain._splatlingSweepEnd - baseYaw), -halfArc, halfArc);
           brain._splatlingSweepDir = newDir;
-          brain._splatlingSweepYaw = brain._splatlingSweepEnd;
+          brain._splatlingSweepYaw = wrapAngle(baseYaw + clampedRel);
           brain._splatlingSweepEnd = wrapAngle(baseYaw + (newDir > 0 ? halfArc : -halfArc));
         } else {
           const tailMod = remToEnd <= 0 ? 0.65 : (0.92 + 0.16 * remFrac);
@@ -700,8 +701,15 @@ export function applySplatlingTurfPaint(brain, G, actor, dt, move, wantMove, bas
       const hasNav = Array.isArray(brain?.path) && brain.path.length > 1 && (G?.nav?.nodes?.length || 0) > 4;
       const pathScale = ctx?.suppressStrafe ? 0 : (hasNav ? getSplatlingPathStrafeScale(brain, G, actor, w, ctx) : 1.0);
       const _spOvStrafe = (arch.key === 'hyper' || arch.key === 'hypershort') ? getWeaponTurfOverride(actor.weapon) : null;
-      const baseStrafe = Number.isFinite(_spOvStrafe?.paintStrafe) ? _spOvStrafe.paintStrafe : arch.paintStrafe;
-      const strafe = baseStrafe * pathScale;
+      let baseStrafe = Number.isFinite(_spOvStrafe?.paintStrafe) ? _spOvStrafe.paintStrafe : arch.paintStrafe;
+      if (arch.key === 'hypershort') {
+        baseStrafe = Math.min(baseStrafe, 0.34);
+      } else if (arch.key === 'hyper' && remFrac < 0.45 && (cache?.sampledMidOwn ?? 0) >= 0.72) {
+        baseStrafe *= 0.45;
+      }
+      const stuckCut = (arch.key === 'hyper' || arch.key === 'hypershort') &&
+        ((brain?._trueStuckT || 0) > 0.08 || (brain?.noProg || 0) > 0.08);
+      const strafe = stuckCut ? 0 : baseStrafe * pathScale;
       if (strafe > 0) {
         applyLateralStrafeInPlace(brain, actor, safeDt, move, baseYaw, strafe, cache?.flankBias || 0);
       }
@@ -985,8 +993,16 @@ export function applySplatlingCombat(brain, G, actor, dt, move, ctx) {
     let wantSpin;
     let maxHold;
 
+    const editUnderFire =
+      arch.key === 'hypershort' &&
+      dist < range * 0.74 &&
+      ((Number.isFinite(actor.lastDamage) && actor.lastDamage < 0.6) ||
+       (Number.isFinite(actor.hp) && actor.hp < 65));
     if (dist < range * arch.combatCloseDistRatio) {
       wantSpin = clamp(arch.combatCloseSpin + wave * 0.03, 0.22, 0.62);
+      maxHold = arch.maxHoldClose;
+    } else if (editUnderFire) {
+      wantSpin = clamp(0.62 + wave * 0.02, 0.58, 0.66);
       maxHold = arch.maxHoldClose;
     } else if (dist < range * arch.combatMidDistRatio) {
       if (arch.fullChargeDamageBonus || arch.fullChargeFireRateBonus) {

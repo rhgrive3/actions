@@ -6,6 +6,7 @@ import {
   applySplatlingTurfPaint,
   applySplatlingCombat,
 } from '../runtime/bot-ai-splatling.mjs';
+import { botWeakWeaponCombat } from '../runtime/bot-weak-weapon-combat.mjs';
 
 function makeMove(x = 0, z = 1) {
   return {
@@ -854,7 +855,7 @@ test('D1/D2/D3 Turf Paint: Hydra & Heavy Edit set ctx.holdKid on release tick, H
   }
 
   // D2: Heavy Edit 3.0s turf stream bounces cleanly inside forward [-halfArc, +halfArc] without behind-spin
-  // and applies override paintStrafe (0.50 > arch default 0.40)
+  // and caps paintStrafe at <= 0.34 to avoid side-wall stall pushes
   const editBrain = { _turfPaintLatch: true, _turfPaintValidated: true, _splatlingShotCount: 1, t: 1.0 };
   const editActor = makeActor({
     id: 44,
@@ -871,7 +872,7 @@ test('D1/D2/D3 Turf Paint: Hydra & Heavy Edit set ctx.holdKid on release tick, H
     assert.ok(aim && Math.abs(aim.wantYaw) <= 1.05, `Heavy Edit stream sweep stays in forward arc at frame ${i}, got ${aim?.wantYaw}`);
     if (Math.abs(mv.x) > maxMoveX) maxMoveX = Math.abs(mv.x);
   }
-  assert.ok(maxMoveX > 0.43, `Heavy Edit uses override paintStrafe (0.50), got maxMoveX=${maxMoveX.toFixed(4)}`);
+  assert.ok(maxMoveX > 0.25 && maxMoveX <= 0.36, `Heavy Edit caps paintStrafe <= 0.34, got maxMoveX=${maxMoveX.toFixed(4)}`);
 });
 
 test('D4 Combat: Heavy Edit (s3-spinner-hypershort) undoes 0.45x double-slowdown, suppresses mid-charge/stream sub, responds quickly <=8.5m, and keeps mid full-charge & non-target isolation', () => {
@@ -944,4 +945,81 @@ test('D4 Combat: Heavy Edit (s3-spinner-hypershort) undoes 0.45x double-slowdown
     });
     assert.ok(Math.abs(Math.hypot(ntMove.x, ntMove.z) - expectedScale) < 1e-4, `non-target ${weaponId} preserves 0.45x scale`);
   }
+});
+
+test('Phase 4 R1: botWeakWeaponCombat _bombAim sub-suppression, stuck strafe cut, baseYaw bounce clamp, and Heavy Edit under-fire counter-fire', () => {
+  const G = { match: { mode: 'turf', time: 80 }, time: 30 };
+
+  // 1. Live dispatch via botWeakWeaponCombat with brain._bombAim=true suppresses it.sub for hyper & hypershort
+  for (const [weaponId, sourceMainActor, sub] of [
+    ['s3-spinner-hyper', 'WeaponSpinnerHyper', 'autobomb'],
+    ['s3-spinner-hypershort', 'WeaponSpinnerHyperShort', 'curling'],
+  ]) {
+    const brain = { react: 0, strafeS: 0.5, t: 2.0, _bombAim: true, _releaseBomb: true };
+    const actor = makeActor({
+      id: 61,
+      weapon: { id: weaponId, sourceMainActor, range: 17, sub, catalogRecord: { family: 'splatling' } },
+      wr: { charging: true, streaming: false, charge: 0.70, cooldown: 0, aimingSub: false },
+    });
+    actor.alive = true;
+    actor.pos = { x: 0, y: 0, z: 0 };
+    actor.intent.sub = true;
+    botWeakWeaponCombat(brain, G, actor, 1 / 60, makeMove(0, 1), {
+      family: 'splatling', dist: 12, range: 17, dx: 0, dz: 12,
+      enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.80,
+    });
+    assert.equal(actor.intent.sub, false, `botWeakWeaponCombat suppresses ${weaponId} ${sub} even when _bombAim=true`);
+    assert.equal(brain._bombAim, false, `${weaponId} clears stale _bombAim flag`);
+  }
+
+  // 2. _trueStuckT > 0.08 or noProg > 0.08 zeros lateral strafe during streaming
+  for (const stuckPatch of [{ _trueStuckT: 0.12, noProg: 0 }, { _trueStuckT: 0, noProg: 0.12 }]) {
+    const brain = { _turfPaintLatch: true, _turfPaintValidated: true, t: 1.0, ...stuckPatch };
+    const actor = makeActor({
+      id: 62,
+      weapon: { id: 's3-spinner-hypershort', sourceMainActor: 'WeaponSpinnerHyperShort', range: 17 },
+      wr: { charging: false, streaming: true, burstFrac: 0.7, cooldown: 0 },
+    });
+    const mv = makeMove(0, 1);
+    applySplatlingTurfPaint(brain, G, actor, 1 / 60, mv, true, 0, 0.75, { pitchReady: true, wantPaintNow: true });
+    assert.equal(mv.x, 0, `strafe cut to 0 under ${JSON.stringify(stuckPatch)}`);
+  }
+
+  // 3. Sudden baseYaw jump during forward bounce clamps _splatlingSweepYaw within new [baseYaw - halfArc, baseYaw + halfArc]
+  const bounceBrain = {
+    _turfPaintLatch: true, _turfPaintValidated: true, t: 1.0,
+    _splatlingSweepActive: true, _splatlingSweepDir: 1,
+    _splatlingSweepYaw: 1.02, _splatlingSweepEnd: 0.98,
+  };
+  const bounceActor = makeActor({
+    id: 63,
+    weapon: { id: 's3-spinner-hypershort', sourceMainActor: 'WeaponSpinnerHyperShort', range: 17 },
+    wr: { charging: false, streaming: true, burstFrac: 0.6, cooldown: 0 },
+  });
+  const newBaseYaw = Math.PI; // sudden 180-deg turn
+  const bounced = applySplatlingTurfPaint(bounceBrain, G, bounceActor, 1 / 60, makeMove(0, -1), true, newBaseYaw, 0.75, {
+    pitchReady: true, wantPaintNow: true,
+  });
+  let rel = bounced.wantYaw - newBaseYaw;
+  while (rel > Math.PI) rel -= Math.PI * 2;
+  while (rel < -Math.PI) rel += Math.PI * 2;
+  assert.ok(Math.abs(rel) <= 0.99, `bounced sweepYaw clamped to new forward arc, got rel=${rel.toFixed(4)}`);
+
+  // 4. Heavy Edit mid-range (10m/17m): under fire releases at 0.68, while healthy holds 0.985 for 1.00
+  const editW = { id: 's3-spinner-hypershort', sourceMainActor: 'WeaponSpinnerHyperShort', range: 17, sub: 'curling' };
+  const hurtActor = makeActor({ id: 64, weapon: editW, wr: { charging: true, charge: 0.68, cooldown: 0 } });
+  hurtActor.hp = 55;
+  hurtActor.lastDamage = 0.2;
+  applySplatlingCombat({ react: 0, strafeS: 0.5, t: 2.0 }, G, hurtActor, 1 / 60, makeMove(0, 0.45), {
+    dist: 10, range: 17, dx: 0, dz: 10, enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.80,
+  });
+  assert.equal(hurtActor.intent.fire, false, 'Heavy Edit releases early (~0.62) at 10m when taking damage');
+
+  const healthyActor = makeActor({ id: 65, weapon: editW, wr: { charging: true, charge: 0.985, cooldown: 0 } });
+  healthyActor.hp = 100;
+  healthyActor.lastDamage = 2.0;
+  applySplatlingCombat({ react: 0, strafeS: 0.5, t: 2.0 }, G, healthyActor, 1 / 60, makeMove(0, 0.45), {
+    dist: 10, range: 17, dx: 0, dz: 10, enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.80,
+  });
+  assert.equal(healthyActor.intent.fire, true, 'Healthy Heavy Edit still holds 0.985 at 10m for 1.00 3F full-charge');
 });
