@@ -656,9 +656,9 @@ export function getClamsPlan(ctx) {
             suppressAdvanceDuel: false,
           };
         }
-        const throwPos = (baseGoal?.action === 'throw' && pos3(baseGoal.pos))
-          ? baseGoal.pos
-          : (navCache?.nearestPlayable?.(attackGoal) || attackGoal.slice());
+        // A scoring throw must target the actual basket, never a nearby
+        // floor/nav node or a teammate selected by the native pass policy.
+        const throwPos = attackGoal.slice();
         const dGoal = distXZ(aPos, attackGoal);
         return {
           goal: { pos: throwPos, action: 'throw', aim: attackGoal.slice() },
@@ -670,9 +670,7 @@ export function getClamsPlan(ctx) {
       // 2. Active basket break / open window: small-clam holders rush to dunk
       if ((enemyOpen || enemyBreaking) && small > 0 && attackGoal) {
         actor._rankedClamId = null;
-        const dunkPos = (baseGoal?.action === 'throw' && pos3(baseGoal.pos))
-          ? baseGoal.pos
-          : (navCache?.nearestPlayable?.(attackGoal) || attackGoal.slice());
+        const dunkPos = attackGoal.slice();
         const dGoal = distXZ(aPos, attackGoal);
         return {
           goal: { pos: dunkPos, action: enemyOpen ? 'throw' : 'carry', aim: attackGoal.slice() },
