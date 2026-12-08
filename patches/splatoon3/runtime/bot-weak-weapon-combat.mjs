@@ -41,7 +41,6 @@ export const TARGET_18_COMBAT_IDS = Object.freeze(new Set([
 // Additional non-shooter/non-dualies weak weapons managed in Swarm 2 without mutating
 // the frozen 18-weapon TARGET_18_COMBAT_IDS contract.
 export const SWARM2_EXTRA_COMBAT_IDS = Object.freeze(new Set([
-  's3-roller-wide',
   's3-saber-heavy',
   's3-slosher-washtub',
   's3-spinner-hypershort',
@@ -53,7 +52,6 @@ export const SWARM2_EXTRA_COMBAT_IDS = Object.freeze(new Set([
 const TARGET_CHARGER_REAL_REACH = Object.freeze({
   'charger': 24.0,
   's3-charger-normalscope': 26.0,
-  's3-charger-long': 29.0,
   's3-charger-longscope': 31.0,
   's3-charger-pencil': 26.0,
   's3-charger-light': 19.5,
@@ -62,7 +60,6 @@ const TARGET_CHARGER_REAL_REACH = Object.freeze({
 const LONG_CHARGER_V2_IDS = Object.freeze(new Set([
   'charger',
   's3-charger-normalscope',
-  's3-charger-long',
   's3-charger-longscope',
 ]));
 
@@ -117,7 +114,7 @@ export function shouldAllowCommonRetreat(brain, actor) {
     if (wId === 's3-blaster-short' && dist < 8.5 && hp >= 48) return false;
     if (wId === 'roller' && dist < 5.2 && hp >= 35) return false;
     if (wId === 's3-brush-mini' && dist < 4.6 && hp >= 35) return false;
-    if (wId === 's3-brush-normal' && dist < 5.8 && hp >= 35) return false;
+    if (wId === 's3-brush-normal' && dist < 5.2 && hp >= 35) return false;
     if (wId === 's3-brush-heavy' && dist < 8.8 && hp >= 35) return false;
     if (wId === 's3-saber-lite' && dist < 6.0 && hp >= 35) return false;
     if (wId === 's3-saber-heavy' && dist < 7.5 && hp >= 38) return false;
@@ -288,9 +285,7 @@ export function botWeakWeaponCombat(brain, G, actor, dt, move, ctx) {
   const realChargerReach = rawFamily === 'charger' && w?.id ? TARGET_CHARGER_REAL_REACH[w.id] : 0;
   const effNavRange = w?.id === 's3-blaster-short'
     ? 8.0
-    : w?.id === 's3-roller-wide'
-      ? 13.5
-      : (rawFamily === 'brush' || rawFamily === 'roller')
+    : (rawFamily === 'brush' || rawFamily === 'roller')
         ? (Number.isFinite(w?.range) && w.range > 0 ? w.range : (rawFamily === 'brush' ? 8.6 : 9.5))
         : (realChargerReach > 0 ? Math.max(ctx.range, realChargerReach) : ctx.range);
   const dyVal = Number.isFinite(ctx.dy)

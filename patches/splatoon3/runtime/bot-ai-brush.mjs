@@ -77,7 +77,7 @@ export const BRUSH_ARCHETYPES = Object.freeze({
     paintPitch: 0.06,
     paintSweepAmp: 0.70,
     paintSweepFreq: 2.0,
-    paintStrafe: 0.32,
+    paintStrafe: 0.34,
     paintBurstSwings: 10,
     paintCadenceJitter: 0,
     sectorDoneOwn: 0.58,
@@ -87,10 +87,10 @@ export const BRUSH_ARCHETYPES = Object.freeze({
     rollHoldCombatMax: 0.45,
     rollMinInk: 0.24,
     rollSwimGapOwn: 0.24,
-    // Ink discipline (2.7% / swing, 30F = 0.50s lock -> compact dive 18% -> 54% to avoid mid-map camping)
+    // Ink discipline (2.7% / swing, 30F = 0.50s lock)
     minPaintInk: 0.12,
-    inkRecoverTrigger: 0.18,
-    inkRecoverTarget: 0.54,
+    inkRecoverTrigger: 0.22,
+    inkRecoverTarget: 0.64,
     minCombatInk: 0.06,
     // Combat spacing & engagement (1.4-line 3-shot, 1.9-line effective)
     killDist: 5.8,
@@ -546,7 +546,7 @@ export function applyBrushTurfPaint(brain, G, actor, dt, move, wantMove, baseYaw
       // Slow drift for heavy/mini so they stay on own ink; Octobrush keeps swim mobility in contested mid
       if (arch.id !== 'normal' && move && typeof move.x === 'number') setMove(move, move.x * 0.20, move.z * 0.20);
       return null;
-    } else if (inkFrac >= arch.minPaintInk) {
+    } else if (arch.id !== 'normal' && inkFrac >= arch.minPaintInk) {
       // Dry/uninked ground during recovery: 1 downward foot-puddle swing to create own ink for 33%/s squid refill
       if (actor.form === 'squid') {
         actor._s3BotFormIntentBypass = true;
@@ -590,20 +590,27 @@ export function applyBrushTurfPaint(brain, G, actor, dt, move, wantMove, baseYaw
   }
 
   // 6. Sector-done early squid transit: only skip painting when near & mid turf are genuinely painted
-  //    (>= 70% effOwn and >= 68% near/mid with <= 1 unpainted sector), avoiding premature half-painted dives.
-  const effectiveDoneOwn = arch.id === 'normal' ? 0.64 : Math.max(arch.sectorDoneOwn, 0.70);
-  const effectivePatchOwn = arch.id === 'normal' ? 0.62 : 0.68;
+  //    (>= 70% effOwn and >= 68% near/mid with <= 1 unpainted sector) for mini/heavy; normal preserves PR#2086 gate.
+  const effectiveDoneOwn = Math.max(arch.sectorDoneOwn, 0.70);
+  const effectivePatchOwn = 0.68;
+  const sectorDone = cache?.multiActive
+    ? (arch.id === 'normal'
+      ? cache.effOwn >= arch.sectorDoneOwn
+      : (
+          cache.effOwn >= effectiveDoneOwn &&
+          (cache.nearOwn ?? 1) >= effectivePatchOwn &&
+          (cache.sampledMidOwn ?? 1) >= effectivePatchOwn &&
+          !cache.nearUnpainted &&
+          (ctx?.shapeActiveCount ?? 0) <= 1
+        ))
+    : false;
   if (
     !isRankedMode &&
     onOwnInk &&
     wantMove &&
     pathRem > 5.5 &&
     cache?.multiActive &&
-    cache.effOwn >= effectiveDoneOwn &&
-    (cache.nearOwn ?? 1) >= effectivePatchOwn &&
-    (cache.sampledMidOwn ?? 1) >= effectivePatchOwn &&
-    !cache.nearUnpainted &&
-    (ctx?.shapeActiveCount ?? 0) <= 1 &&
+    sectorDone &&
     cache.effEnemy < 0.04 &&
     timeLeft > 6.5
   ) {
@@ -1116,7 +1123,7 @@ export function applyBrushCombat(brain, G, actor, dt, move, ctx) {
   // 6. Combat movement: evasive zigzag approach or lateral strafe-dueling (never straight-line robotic charge)
   if (dist > arch.preferredDist + 1.1) {
     // Closing distance on a dynamic zigzag vector
-    const fwdWeight = dist > maxReach ? 0.78 : (arch.id === 'normal' && dist > arch.killDist ? 0.74 : 0.62);
+    const fwdWeight = dist > maxReach ? 0.78 : 0.62;
     const sideWeight = dist > maxReach ? arch.zigzagAmp * 0.78 : arch.zigzagAmp;
     const mvx = nx * fwdWeight - nz * lateralSign * sideWeight;
     const mvz = nz * fwdWeight + nx * lateralSign * sideWeight;

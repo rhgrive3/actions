@@ -1420,16 +1420,14 @@ test('refill traverses a long progressing route, never submerges on a grate, and
 test('V1: per-weapon unpainted probe params honor DistanceFullCharge, legacy rangeMax, ADV bounds, and 1-bit non-target isolation', () => {
   const recById = new Map(MAIN_WEAPON_CATALOG.records.map((r) => [r.id, r]));
 
-  // Target 9 long-range weapons receive calibrated probe distances + high-ground elevation flag
+  // Active target 6 long-range weapons receive calibrated probe distances + high-ground elevation flag
   const targetCases = [
     ['s3-charger-longscope', 'charger', 31.05, 14.8, 14.5],
-    ['s3-charger-long', 'charger', 29.05, 14.5, 14.2],
     ['s3-charger-normalscope', 'charger', 26.037, 14.0, 13.8],
     ['s3-charger-pencil', 'charger', 26.037, 13.8, 13.6],
     ['charger', 'charger', 24.037, 13.5, 13.2],
     ['s3-charger-light', 'charger', 19.564, 11.2, 12.6],
     ['s3-spinner-hyper', 'splatling', 24.5, 13.5, 13.2],
-    ['s3-stringer-explosion', 'stringer', 18.5, 11.5, 12.8],
   ];
   for (const [id, fam, expectedRange, expectedDMid, expectedDFlank] of targetCases) {
     const rec = recById.get(id);
@@ -1443,11 +1441,11 @@ test('V1: per-weapon unpainted probe params honor DistanceFullCharge, legacy ran
     assert.equal(p.useGroundY, true, `${id}: useGroundY must be true`);
   }
 
-  // Legacy charger / charger_scope without catalogRecord resolve rangeMax (27) instead of falling back to 12
-  for (const legacyId of ['charger', 'charger_scope']) {
-    const legacyW = { id: legacyId, kind: 'charger', rangeMax: 27 };
+  // Legacy charger without catalogRecord resolves rangeMax (27) instead of falling back to 12
+  {
+    const legacyW = { id: 'charger', kind: 'charger', rangeMax: 27 };
     const p = botMidProbeParams(legacyW, 'charger');
-    assert.equal(p.range, 27, `${legacyId} legacy rangeMax must resolve to 27`);
+    assert.equal(p.range, 27, 'charger legacy rangeMax must resolve to 27');
     assert.equal(p.useGroundY, true);
   }
 

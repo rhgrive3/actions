@@ -145,14 +145,11 @@ export function hasRealPaintArena(G) {
 
 const TARGET_LONG_PROBE_PROFILES = Object.freeze({
   's3-charger-longscope': Object.freeze({ dMid: 14.8, rMid: 4.5, dNear: 4.2, dFlank: 14.5, flankAngle: 0.30 }),
-  's3-charger-long': Object.freeze({ dMid: 14.5, rMid: 4.5, dNear: 4.2, dFlank: 14.2, flankAngle: 0.32 }),
   's3-charger-normalscope': Object.freeze({ dMid: 14.0, rMid: 4.5, dNear: 4.0, dFlank: 13.8, flankAngle: 0.34 }),
-  'charger_scope': Object.freeze({ dMid: 14.0, rMid: 4.5, dNear: 4.0, dFlank: 13.8, flankAngle: 0.34 }),
   's3-charger-pencil': Object.freeze({ dMid: 13.8, rMid: 4.5, dNear: 4.0, dFlank: 13.6, flankAngle: 0.36 }),
   'charger': Object.freeze({ dMid: 13.5, rMid: 4.5, dNear: 4.0, dFlank: 13.2, flankAngle: 0.36 }),
   's3-charger-light': Object.freeze({ dMid: 11.2, rMid: 4.2, dNear: 3.8, dFlank: 12.6, flankAngle: 0.40 }),
   's3-spinner-hyper': Object.freeze({ dMid: 13.5, rMid: 4.5, dNear: 4.0, dFlank: 13.2, flankAngle: 0.36 }),
-  's3-stringer-explosion': Object.freeze({ dMid: 11.5, rMid: 4.2, dNear: 3.6, dFlank: 12.8, flankAngle: 0.40 }),
 });
 
 /**
@@ -173,7 +170,7 @@ function resolveEffectivePaintRange(weapon, rawFamily) {
   const p = weapon.catalogRecord?.parameters;
   if (actorName === 'WeaponChargerKeeper') return 12.6;
   if (actorName === 'WeaponStringerShort') return 9.6;
-  if (actorName === 'WeaponStringerExplosion') return 18.5;
+  if (actorName === 'WeaponStringerExplosion') return 15.0;
   if (actorName === 'WeaponStringerNormal') return 13.9;
   if (actorName === 'WeaponShooterFlash') return 11.18;
   if (actorName === 'WeaponBrushMini') return 9.5;

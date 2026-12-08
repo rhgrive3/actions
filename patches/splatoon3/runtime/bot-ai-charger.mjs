@@ -24,12 +24,10 @@ import * as turfPaint from './bot-turf-paint.mjs';
 
 const GOLDEN_ANGLE = 2.399963229728653;
 
-// V2 isolated long/scoped charger set (100% isolated from shooters, quick, keeper, bamboo, pencil)
+// V2 isolated long/scoped charger set (100% isolated from shooters, quick, keeper, bamboo, pencil, long, legacy scope)
 export const LONG_CHARGER_V2_IDS = Object.freeze(new Set([
   'charger',
-  'charger_scope',
   's3-charger-normalscope',
-  's3-charger-long',
   's3-charger-longscope',
 ]));
 
@@ -99,13 +97,13 @@ export const CHARGER_PAINT_TUNING = Object.freeze({
     postShotSwimMinCd: 0.05,
   }),
   long: Object.freeze({
-    tapCharge: 0.03,          // E-liter 4K: 1-2F tap (16.3m2, 2.25% ink)
+    tapCharge: 0.03,          // E-liter 4K: 1-2F tap (18.5m2, 2.25% ink)
     longLineCharge: 0.34,
-    fullChargeTarget: 1.0,    // True 1.00 full charge (126.3m2, 76.5 m2/s)
-    fullReach: 29.05,         // Real-engine DistanceFullCharge (m)
-    fullDistThresh: 12.5,     // Exploit 29m full-charge turf lines on open/far corridors
+    fullChargeTarget: 1.0,    // True 1.00 full charge (130.7m2, +17.0% vs 0.98)
+    fullReach: 29.0,
+    fullDistThresh: 18.0,     // Favor 115 m2/s tap fan; upgrade to 1.53s full charge only on very long corridors
     longLineEvery: 4,
-    longLineInkMin: 0.28,     // 25% full cost + 3% safety buffer
+    longLineInkMin: 0.32,     // 25% full cost + 7% safety buffer
     minSepRad: 0.20,
     postShotStepSec: 0.0,
     sweepStep: 0.34,
@@ -114,8 +112,8 @@ export const CHARGER_PAINT_TUNING = Object.freeze({
     sweepJitter: 0.08,
     flankPull: 0.42,
     strafeRatio: 0.40,
-    swimRefillFloor: 0.26,    // Above 25% single full-charge cost
-    swimRefillResume: 0.52,   // Resume with 2 consecutive full charges with minimal stall
+    swimRefillFloor: 0.22,
+    swimRefillResume: 0.44,
     postShotSwimMinCd: 0.05,
   }),
   longScope: Object.freeze({
@@ -259,11 +257,11 @@ export const CHARGER_COMBAT_TUNING = Object.freeze({
     panicCharge: 0.22,
     closeDist: 10.5,
     panicDist: 6.5,
-    prefRangeRatio: 0.88,
-    retreatRangeRatio: 0.64,
-    chargeMoveScale: 0.24,
+    prefRangeRatio: 0.86,
+    retreatRangeRatio: 0.60,
+    chargeMoveScale: 0.22,
     aimBlend: 0.44,
-    maxHoldFar: 0.50,
+    maxHoldFar: 0.44,
     maxHoldClose: 0.26,
     keepMaxLost: 0.78,        // 1.25s full-charge keep for anchor angle shifts
     keepMinCharge: 0.98,
@@ -601,7 +599,8 @@ function scanChargerBestCorridor(brain, G, actor, tuning, baseYaw, isRanked, isP
   const team = actor.team ?? 0;
   const bounds = G?.level?.bounds || null;
   const maxReach = tuning.fullReach || 20.0;
-  const isIsolatedNonTarget = tuning === CHARGER_PAINT_TUNING.quick || tuning === CHARGER_PAINT_TUNING.keeper;
+  const widScan = actor?.weapon?.id;
+  const isIsolatedNonTarget = tuning === CHARGER_PAINT_TUNING.quick || tuning === CHARGER_PAINT_TUNING.keeper || widScan === 's3-charger-long' || widScan === 'charger_scope';
   const isV2Long = !isIsolatedNonTarget && !isPencil && tuning !== CHARGER_PAINT_TUNING.bamboo;
   const offsets = isRanked
     ? _rayOffsetsRanked5
@@ -1132,7 +1131,8 @@ export function applyChargerTurfPaint(brain, G, actor, dt, move, wantMove, baseY
     const farNeed = Number.isFinite(cache?.farNeed) ? cache.farNeed : 0;
     const nearUnpainted = Boolean(cache?.nearUnpainted);
     const pathRem = typeof brain._pathRemaining === 'function' ? (brain._pathRemaining() || 0) : 0;
-    const corridorLong = hasRealPaintGrid && scanLen >= tuning.fullDistThresh;
+    const effFullDistThresh = w?.id === 'charger_scope' ? 16.0 : tuning.fullDistThresh;
+    const corridorLong = hasRealPaintGrid && scanLen >= effFullDistThresh;
     const farUnpainted = corridorLong
       || farDist > farThresh
       || (farNeed >= 0.65 && probeReach >= farThresh)
