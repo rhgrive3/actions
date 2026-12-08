@@ -249,7 +249,7 @@ export function botCoverTailFireGuard(brain, G, actor, it, aimDist, dt = 1 / 60)
   if (isCharge) {
     if (wr?.streaming) {
       if (!snap.visible || checkLiveMuzzleWallClip(G, actor, brain, actor.weapon, dist, snap)) {
-        if (actor.groundTeam === 1 && !actor.ground?.grate && !resolveTowerRider(G, actor, brain, false)) {
+        if (actor.groundTeam !== 2 && !actor.ground?.grate && !resolveTowerRider(G, actor, brain, false)) {
           it.squid = true;
         }
         it.fire = false;

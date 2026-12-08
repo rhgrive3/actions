@@ -595,12 +595,14 @@ export function checkLiveMuzzleWallClip(G, actor, brain, weapon, distToTarget, s
   _liveHit.dist = Infinity;
   _liveHit.block = -1;
   _liveHit.normal.set(0, 0, 0);
+  _liveHit.point.set(0, 0, 0);
 
   const res = physics.segment(_liveMuzzle, _liveEnd, _liveHit, true) || _liveHit;
   if (!res.hit || !Number.isFinite(res.dist) || res.dist >= checkDist - 0.05) return false;
 
   const ny = isFiniteVec(res.normal) ? Math.abs(res.normal.y) : 0;
-  const earlyLedgeLip = res.dist < checkDist - 0.5 && isFiniteVec(res.point) && res.point.y > actor.pos.y + 0.15;
+  const floorRefY = isFiniteVec(snap?.pos) ? Math.min(actor.pos.y, snap.pos.y) : actor.pos.y;
+  const earlyLedgeLip = res.dist < checkDist - 0.5 && isFiniteVec(res.point) && res.point.y > floorRefY + 0.15;
   const blocked = ny < WALL_NORMAL_Y_MAX || earlyLedgeLip || Boolean(snap && !snap.visible);
   if (blocked && snap) {
     if (ny < WALL_NORMAL_Y_MAX) snap.aimRayClipsWall = true;

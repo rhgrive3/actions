@@ -91,14 +91,6 @@ export function adaptBotCoverCombat(rel, code, replaceOnce) {
     'bot cover special hidden-target mask'
   );
 
-  // 11. Guard bots.js:134 live target.pos pathing when seeTimer <= 1 (eliminates last blind pos leaks when !hasLastSeen)
-  code = replaceOnce(
-    code,
-    'this._pathTo(this.target.pos, 0.6);',
-    '{ if (!this._targetHidden()) this._pathTo(this.target.pos, 0.6); }',
-    'bot cover fight path zero-leak'
-  );
-
   // 12. Exact post-aim-spring live muzzle wall-clip guard in _tail() (catches aim-spring lag & ranked defend wall shots)
   code = replaceOnce(
     code,
