@@ -313,7 +313,7 @@ export function applyRankedNavMovementPaint(brain, dt, move, target, goal, engin
   const nowT = Number.isFinite(brain.t) ? brain.t : (Number.isFinite(G?.time) ? G.time : 0);
   const canBypassForm = brain._rkNavPrevState === 'paint'
     && nowT >= finite(brain._rkNavBypassUntil, 0)
-    && (nowT - finite(brain._rkNavPaintStartT, 0)) >= 0.28;
+    && (nowT - finite(brain._rkNavPaintStartT, 0)) >= 0.38;
   const climbCdActive = finite(brain._accidentalClimbCd, 0) > 0;
 
   // Water-edge proximity check for high-speed swim deceleration (zero coordinate hardcoding).
@@ -344,7 +344,7 @@ export function applyRankedNavMovementPaint(brain, dt, move, target, goal, engin
     }
 
     brain._rkNavPrevState = 'refill';
-    brain._rkNavStateHoldUntil = nowT + 0.45;
+    brain._rkNavStateHoldUntil = nowT + 0.35;
     return { handled: true, wantYaw: moveYaw, wantPitch: -0.05 };
   }
   if (!onOwnInk || inkFrac >= refillExit) {
@@ -382,9 +382,12 @@ export function applyRankedNavMovementPaint(brain, dt, move, target, goal, engin
     if (waterAhead) {
       move.set?.(move.x * 0.65, 0, move.z * 0.65);
     }
-
+    if (it.squid && canBypassForm) {
+      a._s3BotFormIntentBypass = true;
+      brain._rkNavBypassUntil = nowT + 0.80;
+    }
     if (brain._rkNavPrevState !== 'swim') {
-      brain._rkNavStateHoldUntil = nowT + 0.45;
+      brain._rkNavStateHoldUntil = nowT + 0.35;
     }
     brain._rkNavPrevState = 'swim';
     return { handled: true, wantYaw: moveYaw, wantPitch: -0.05 };
@@ -441,14 +444,14 @@ export function applyRankedNavMovementPaint(brain, dt, move, target, goal, engin
         brain._rkNavBypassUntil = nowT + 0.90;
       }
       if (brain._rkNavPrevState !== 'swim') {
-        brain._rkNavStateHoldUntil = nowT + 0.45;
+        brain._rkNavStateHoldUntil = nowT + 0.35;
       }
       brain._rkNavPrevState = 'swim';
     } else {
       it.squid = false;
       if (brain._rkNavPrevState !== 'paint') {
         brain._rkNavPaintStartT = nowT;
-        brain._rkNavStateHoldUntil = nowT + 0.55;
+        brain._rkNavStateHoldUntil = nowT + 0.40;
       }
       brain._rkNavPrevState = 'paint';
     }

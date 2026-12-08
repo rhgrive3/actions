@@ -739,7 +739,7 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower) {
   brain.mode = 'ranked';
   brain._bombAim = false;
   brain._releaseBomb = false;
-  if (navFlags.reachability && !alreadyRiding && G?.level) {
+  if (navFlags.reachability && !alreadyRiding && !throwReady && G?.level) {
     guardWaterEdgeVelocity(a, move, G.level, finite(PLAYER?.fallDeathY, -1.5));
   }
   if (alreadyRiding) holdGroundedTowerRider(brain, a);
