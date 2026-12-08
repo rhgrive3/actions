@@ -149,3 +149,48 @@ test('R3-5: Splatling streaming wall-cancel skips squid dip on enemy ink (ground
   assert.equal(itNeutral.fire, false);
   assert.equal(itNeutral.squid, true, 'neutral non-grate ground safely cancels splatling wall stream');
 });
+
+test('R3-6: botCoverTailFireGuard in ranked mode allows clear objective fire when enemy occluded, but blocks live wall clip', () => {
+  const mkPhysics = (hitWall) => ({
+    segment(_a, _b, out) {
+      if (hitWall) {
+        out.hit = true;
+        out.dist = 1.5;
+        out.normal = { x: 0, y: 0, z: -1 };
+        out.point = { x: 0, y: 1.0, z: 1.5 };
+      } else {
+        out.hit = false;
+        out.dist = Infinity;
+      }
+      return out;
+    },
+  });
+  const mkActor = () => ({
+    pos: { x: 0, y: 0, z: 0 },
+    yaw: 0,
+    aimYaw: 0,
+    aimPitch: 0,
+    weapon: { id: 'shooter', type: 'shooter', range: 14, projSpeed: 30, grav: 28 },
+    weaponRunner: {},
+  });
+  const mkBrain = () => ({
+    mode: 'ranked',
+    aimYaw: 0,
+    aimPitch: 0,
+    _perception: {
+      hasTarget: true,
+      visible: false,
+      pos: { x: 0, y: 0, z: 10 },
+    },
+  });
+
+  // Clear objective fire (no wall before aimDist=6): must NOT suppress it.fire
+  const itClear = { fire: true, squid: false };
+  botCoverTailFireGuard(mkBrain(), { physics: mkPhysics(false) }, mkActor(), itClear, 6, 1 / 60);
+  assert.equal(itClear.fire, true, 'clear objective fire in ranked mode must be preserved');
+
+  // Solid wall at 1.5m before aimDist=6: must suppress it.fire
+  const itBlocked = { fire: true, squid: false };
+  botCoverTailFireGuard(mkBrain(), { physics: mkPhysics(true) }, mkActor(), itBlocked, 6, 1 / 60);
+  assert.equal(itBlocked.fire, false, 'direct wall slam in ranked mode must be suppressed');
+});

@@ -225,8 +225,8 @@ export function botCoverTailFireGuard(brain, G, actor, it, aimDist, dt = 1 / 60)
   const isDirectNonLob = !profile.isLobCapable && profile.ballisticKind !== 'lob' && profile.ballisticKind !== 'airburst';
   if (!isDirectNonLob) return;
 
-  // Never interfere with foot-paint, refill puddle painting, or Ranked objective fire (barrier/zone/clam)
-  if (brain._footPaint || brain.mode === 'refill' || brain.mode === 'paint' || brain.mode === 'ranked') return;
+  // Never interfere with foot-paint, refill puddle painting, or pure turf paint
+  if (brain._footPaint || brain.mode === 'refill' || brain.mode === 'paint') return;
 
   const dx = snap.pos.x - actor.pos.x;
   const dz = snap.pos.z - actor.pos.z;
@@ -240,6 +240,15 @@ export function botCoverTailFireGuard(brain, G, actor, it, aimDist, dt = 1 / 60)
   const fl = Math.hypot(fx, fz);
   if (fl > 1e-4 && ((fx * dx + fz * dz) / (fl * dist)) < 0.766) return;
 
+  // In Ranked objective mode, allow clear objective fire (barrier/zone/clam) even if an enemy
+  // is occluded behind it, but still block live muzzle rays that slam into a solid wall.
+  const isRankedMode = brain.mode === 'ranked';
+  const guardDist = isRankedMode && Number.isFinite(aimDist) && aimDist > 0.5 ? Math.min(dist, aimDist) : dist;
+  const wallClipSnap = isRankedMode ? null : snap;
+  const isWallBlocked = () =>
+    (!isRankedMode && !snap.visible) ||
+    checkLiveMuzzleWallClip(G, actor, brain, actor.weapon, guardDist, wallClipSnap);
+
   const wr = actor.weaponRunner;
   const isCharge = Boolean(profile.isChargeWeapon);
   const stepDt = Number.isFinite(dt) && dt > 0 ? dt : (1 / 60);
@@ -248,7 +257,7 @@ export function botCoverTailFireGuard(brain, G, actor, it, aimDist, dt = 1 / 60)
   // hold charge briefly while peeking out. For Splatling streaming into a wall, cancel safely.
   if (isCharge) {
     if (wr?.streaming) {
-      if (!snap.visible || checkLiveMuzzleWallClip(G, actor, brain, actor.weapon, dist, snap)) {
+      if (isWallBlocked()) {
         if (actor.groundTeam !== 2 && !actor.ground?.grate && !resolveTowerRider(G, actor, brain, false)) {
           it.squid = true;
         }
@@ -257,7 +266,7 @@ export function botCoverTailFireGuard(brain, G, actor, it, aimDist, dt = 1 / 60)
       return;
     }
     if (!it.fire && wr?.charging && (wr.charge ?? 0) >= 0.45 && (brain._chargeHoldWallT ?? 0) < 0.45) {
-      if (!snap.visible || checkLiveMuzzleWallClip(G, actor, brain, actor.weapon, dist, snap)) {
+      if (isWallBlocked()) {
         it.fire = true; // hold charge instead of firing into wall
         brain._chargeHoldWallT = (brain._chargeHoldWallT || 0) + stepDt;
       } else {
@@ -271,7 +280,7 @@ export function botCoverTailFireGuard(brain, G, actor, it, aimDist, dt = 1 / 60)
 
   // Non-charge direct-fire (shooter / dualies): exact 1-ray check along final (aimYaw, aimPitch)
   if (!it.fire) return;
-  if (!snap.visible || checkLiveMuzzleWallClip(G, actor, brain, actor.weapon, dist, snap)) {
+  if (isWallBlocked()) {
     it.fire = false;
   }
 }
