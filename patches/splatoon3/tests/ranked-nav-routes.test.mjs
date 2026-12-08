@@ -400,3 +400,43 @@ test('11. Isolated high platform (p0 === null) rescues reachability via findClim
   assert.equal(brain._rankedClimbLeg?.edge, climbEdge);
   assert.equal(brain._rankedClimbLeg?.upperIndex, 2);
 });
+
+test('12. Anti-cheat boundary: 0 < seeTimer <= 1.0 with hasLastSeen never reads live target.pos', () => {
+  const nodes = [
+    { id: 0, x: 0, y: 0, z: 0, nb: [{ to: 1, cost: 10 }, { to: 2, cost: 11 }] },
+    { id: 1, x: 0, y: 0, z: 10, nb: [{ to: 3, cost: 10 }] },
+    { id: 2, x: 8, y: 0, z: 10, nb: [{ to: 3, cost: 11 }] },
+    { id: 3, x: 0, y: 0, z: 20, nb: [] },
+  ];
+  const nav = {
+    nodes,
+    valid: [1, 1, 1, 1],
+    nearest(pt) {
+      let best = 0, bd = Infinity;
+      for (const n of nodes) {
+        const d = Math.hypot(n.x - pt.x, n.z - pt.z);
+        if (d < bd) { bd = d; best = n.id; }
+      }
+      return best;
+    },
+    path(s, g) {
+      if (s === 0 && g === 3) return [0, 1, 3];
+      if (s === 0 && g === 2) return [0, 2];
+      if (s === 2 && g === 3) return [2, 3];
+      return null;
+    },
+  };
+  const hiddenEnemy = {
+    team: 1,
+    alive: true,
+    get pos() { throw new Error('WALLHACK: read live target.pos while 0 < seeTimer <= 1.0'); },
+  };
+  const actor = { team: 0, slot: 0, alive: true, hp: 100, pos: { x: 0, y: 0, z: 0 }, weapon: { range: 12 } };
+  const brain = {
+    a: actor, t: 10, path: null, pi: 0, noProg: 0,
+    target: hiddenEnemy, seeTimer: 0.8, hasLastSeen: true, lastSeenPos: { x: 0, y: 0, z: 10 },
+  };
+  const G = { nav, actors: [actor, hiddenEnemy], time: 10 };
+  const ok = selectRankedRoute(brain, { x: 0, y: 0, z: 20 }, { action: 'paint' }, { mode: 'zones' }, {}, G, { action: 'paint' });
+  assert.equal(ok, true);
+});

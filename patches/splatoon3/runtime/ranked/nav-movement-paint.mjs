@@ -360,7 +360,7 @@ export function applyRankedNavMovementPaint(brain, dt, move, target, goal, engin
   // 5. TRANSIT_SWIM: own ink underfoot & ahead (or airborne from swim), no active charge -> swim cleanly.
   if ((onOwnInk || (airborne && brain._rkNavPrevState === 'swim')) && !needTransitPaint && !holdingCharge && !brain._coolerPickupPending && !climbCdActive) {
     it.fire = false;
-    it.squid = !it.jump;
+    it.squid = true;
     if (it.squid && canBypassForm) {
       a._s3BotFormIntentBypass = true;
       brain._rkNavBypassUntil = nowT + 0.45;

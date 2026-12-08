@@ -498,16 +498,26 @@ test('Airborne swim jump preserves squid momentum and roller on enemy ink with 3
   const goal = { pos: [0, 0, 20], action: 'ride' };
   const ctx = { action: 'ride', horizontal: 20, weaponRange: 12 };
 
-  // Grounded swim first
+  // Grounded swim with jump takeoff + stabilizeBotForm must stay squid (preserves swimJumpVel 9.4)
+  for (let i = 0; i < 20; i++) {
+    brain.t += 1 / 60;
+    applyRankedNavMovementPaint(brain, 1 / 60, move, { x: 0, y: 0, z: 20 }, goal, { mode: 'tower' }, {}, G, ctx);
+    stabilizeBotForm(actor, 1 / 60, false, G);
+  }
+  actor.intent.jump = true;
+  brain.t += 1 / 60;
   const r1 = applyRankedNavMovementPaint(brain, 1 / 60, move, { x: 0, y: 0, z: 20 }, goal, { mode: 'tower' }, {}, G, ctx);
+  stabilizeBotForm(actor, 1 / 60, false, G);
   assert.equal(r1.handled, true);
   assert.equal(actor.intent.squid, true);
 
-  // Jump into air (grounded = false, groundTeam = 0) -> must NOT fire in mid-air or break swim
+  // Airborne frame after takeoff (grounded = false, groundTeam = 0) -> stays squid through stabilizeBotForm
+  actor.intent.jump = false;
   actor.grounded = false;
   actor.groundTeam = 0;
   brain.t += 1 / 60;
   const r2 = applyRankedNavMovementPaint(brain, 1 / 60, move, { x: 0, y: 0, z: 19 }, goal, { mode: 'tower' }, {}, G, ctx);
+  stabilizeBotForm(actor, 1 / 60, false, G);
   assert.equal(r2.handled, true);
   assert.equal(actor.intent.fire, false);
   assert.equal(actor.intent.squid, true);

@@ -273,7 +273,8 @@ function collectAllyContext(actor, nav, G, nowT) {
 // 5) Optional teamPlan.avoidCorridors
 function collectLegalThreats(brain, actor, engine, allyDeaths, teamPlan, opts) {
   const threats = [];
-  if (brain.target && brain.seeTimer > 0 && brain.target.alive && brain.target.team !== actor.team) {
+  const targetDirectlySeen = brain.seeTimer > 1 + 1e-9 || (brain.seeTimer > 0 && !brain.hasLastSeen);
+  if (brain.target && targetDirectlySeen && brain.target.alive && brain.target.team !== actor.team) {
     const tp = brain.target.pos;
     if (tp && Number.isFinite(tp.x) && Number.isFinite(tp.z)) {
       threats.push({ x: tp.x, y: finite(tp.y), z: tp.z, age: 0, weight: 1.0, fromSight: true });
@@ -660,11 +661,11 @@ export function selectRankedRoute(brain, target, goal, engine, frame, G, opts = 
   const p0 = nav.path(startId, goalId, actor.team);
   if (!p0 || !p0.length) {
     // Isolated high platform reachable only via a paintable wall climb (NavGraph stays immutable).
-    if (typeof opts.findClimbCandidate === 'function'
-      && (typeof opts.consumeBudget !== 'function' || opts.consumeBudget(G, 2, actor.team))) {
+    if (typeof opts.findClimbCandidate === 'function') {
       const climb = opts.findClimbCandidate(brain, startId, goalId, nav, opts);
       if (climb && Number.isInteger(climb.lowerId) && Number.isInteger(climb.upperId)
-        && nav.valid?.[climb.lowerId] && nav.valid?.[climb.upperId]) {
+        && nav.valid?.[climb.lowerId] && nav.valid?.[climb.upperId]
+        && (typeof opts.consumeBudget !== 'function' || opts.consumeBudget(G, 2, actor.team))) {
         const defaultMaxIter = nav.defaultMaxIter
           || (!nav.level?.native && nav.level?.layout?.map3 ? (nav.level.layout.navPathMaxIter ?? 6000) : 6000);
         const legMaxIter = Math.max(1800, Math.round(defaultMaxIter * 0.40));
