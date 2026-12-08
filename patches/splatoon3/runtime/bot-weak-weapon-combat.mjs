@@ -41,6 +41,7 @@ export const TARGET_18_COMBAT_IDS = Object.freeze(new Set([
 // Additional non-shooter/non-dualies weak weapons managed in Swarm 2 without mutating
 // the frozen 18-weapon TARGET_18_COMBAT_IDS contract.
 export const SWARM2_EXTRA_COMBAT_IDS = Object.freeze(new Set([
+  's3-roller-wide',
   's3-saber-heavy',
   's3-slosher-washtub',
   's3-spinner-hypershort',
@@ -101,6 +102,16 @@ export function shouldAllowCommonRetreat(brain, actor) {
     if (wId === 's3-spinner-hyper' && hasLosDist && losDist <= 11.0) {
       return true;
     }
+    // Non-charger safety valves: Heavy Edit & LACT-450 close-range low-HP disengagement
+    if (wId === 's3-spinner-hypershort' && hp < 45 && (wr.charge || 0) < 0.85 && hasLosDist && losDist <= 8.5) {
+      return true;
+    }
+    if (wId === 's3-stringer-short' && hp < 35 && hasLosDist && losDist < 10.5) {
+      return true;
+    }
+    return false;
+  }
+  if (wId === 's3-stringer-explosion' && hp >= 28 && wr?.charging && (wr.charge || 0) >= 0.28 && hasLosDist && losDist < 14.0) {
     return false;
   }
   if ((brain._brellaCombatState?.combatFollowT || 0) > 0) return false;
@@ -274,7 +285,10 @@ export function botWeakWeaponCombat(brain, G, actor, dt, move, ctx) {
   }
 
   if (!it || !wr) return null;
-  if (brain._bombAim || it.sub || wr.aimingSub) return null;
+  const _allowSubSuppress =
+    (w?.id === 's3-slosher-washtub' && w?.sub === 'pointSensor' && ctx.enemyVisible && ctx.dist < 17.0) ||
+    ((w?.id === 's3-spinner-hyper' || w?.id === 's3-spinner-hypershort') && (wr.charging || wr.streaming) && !wr.aimingSub && !brain._bombAim);
+  if ((brain._bombAim || it.sub || wr.aimingSub) && !_allowSubSuppress) return null;
   if (!Number.isFinite(dt) || dt < 0 || !Number.isFinite(ctx.dist) || !Number.isFinite(ctx.range) || !Number.isFinite(ctx.inkFrac)) return null;
 
   // Managed weak weapons retain their dedicated movement/spacing/kiting control while
@@ -285,7 +299,9 @@ export function botWeakWeaponCombat(brain, G, actor, dt, move, ctx) {
   const realChargerReach = rawFamily === 'charger' && w?.id ? TARGET_CHARGER_REAL_REACH[w.id] : 0;
   const effNavRange = w?.id === 's3-blaster-short'
     ? 8.0
-    : (rawFamily === 'brush' || rawFamily === 'roller')
+    : w?.id === 's3-roller-wide'
+      ? 11.2
+      : (rawFamily === 'brush' || rawFamily === 'roller')
         ? (Number.isFinite(w?.range) && w.range > 0 ? w.range : (rawFamily === 'brush' ? 8.6 : 9.5))
         : (realChargerReach > 0 ? Math.max(ctx.range, realChargerReach) : ctx.range);
   const dyVal = Number.isFinite(ctx.dy)

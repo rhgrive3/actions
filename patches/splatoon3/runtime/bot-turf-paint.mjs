@@ -150,6 +150,7 @@ const TARGET_LONG_PROBE_PROFILES = Object.freeze({
   'charger': Object.freeze({ dMid: 13.5, rMid: 4.5, dNear: 4.0, dFlank: 13.2, flankAngle: 0.36 }),
   's3-charger-light': Object.freeze({ dMid: 11.2, rMid: 4.2, dNear: 3.8, dFlank: 12.6, flankAngle: 0.40 }),
   's3-spinner-hyper': Object.freeze({ dMid: 13.5, rMid: 4.5, dNear: 4.0, dFlank: 13.2, flankAngle: 0.36 }),
+  's3-spinner-hypershort': Object.freeze({ dMid: 10.5, rMid: 4.0, dNear: 3.5, dFlank: 10.5, flankAngle: 0.40 }),
 });
 
 /**
@@ -420,6 +421,10 @@ export function botAdvancePathAndTrackProgress(brain, G, actor, dt, out, ti, hd)
     _wallProbeFrom.x = px; _wallProbeFrom.y = py + 0.55; _wallProbeFrom.z = pz;
     _wallProbeTo.x = px + ux * 0.80; _wallProbeTo.y = py + 0.55; _wallProbeTo.z = pz + uz * 0.80;
     if (!G.physics.los(_wallProbeFrom, _wallProbeTo)) {
+      const _wallWid = actor?.weapon?.id;
+      if (busySlow && (_wallWid === 's3-spinner-hyper' || _wallWid === 's3-spinner-hypershort') && brain.mode === 'paint' && stepDist < 0.010) {
+        brain._trueStuckT = (brain._trueStuckT || 0) + safeDt;
+      }
       let bestX = 0, bestZ = 0, bestDot = -2;
       const canWet = typeof G?.level?.groundHeight === 'function' && typeof brain._wet === 'function';
       for (let i = 0; i < 6; i++) {
@@ -1318,7 +1323,7 @@ export function botApplyTurfPaintMechanics(brain, G, actor, dt, move, wantMove, 
 
   // 1. Suppress arbitrary long paintPause stalls from legacy bot logic when there is turf to paint!
   const _mechWid = actor?.weapon?.id;
-  if (rawFamily === 'stringer' || rawFamily === 'charger' || rawFamily === 'splatling' || rawFamily === 'splatana' || _mechWid === 's3-brush-mini' || _mechWid === 's3-shelter-wide') {
+  if (rawFamily === 'stringer' || rawFamily === 'charger' || rawFamily === 'splatling' || rawFamily === 'splatana' || _mechWid === 's3-brush-mini' || _mechWid === 's3-brush-normal' || _mechWid === 's3-brush-heavy' || _mechWid === 's3-shelter-wide') {
     if ((brain.paintPause || 0) > 0.02) {
       brain.paintPause = 0.02;
     }
@@ -1359,6 +1364,7 @@ export function botApplyTurfPaintMechanics(brain, G, actor, dt, move, wantMove, 
   _paintCtx.preserveAim = options?.preserveAim === true;
   _paintCtx.forcePaintLatch = forceLatch;
   _paintCtx.strafeHandled = false;
+  _paintCtx.holdKid = false;
   const shapeActive = !!(cache?.multiActive && Number.isFinite(baseYaw));
   _paintCtx.shapeActive = shapeActive;
   _paintCtx.shapeActiveCount = shapeActive ? (cache.shapeActiveCount || 0) : 0;
@@ -1394,7 +1400,12 @@ export function botApplyTurfPaintMechanics(brain, G, actor, dt, move, wantMove, 
   }
   const strafeHandled = _paintCtx.strafeHandled === true;
   const _isV3Charger = _mechWid === 's3-charger-pencil' || _mechWid === 's3-charger-light';
+  const _isTargetChargeHold =
+    _mechWid === 's3-spinner-hyper' || _mechWid === 's3-spinner-hypershort' ||
+    _mechWid === 's3-stringer-explosion' || _mechWid === 's3-stringer-short';
   brain._turfHoldKid = Boolean(
+    (_paintCtx.holdKid === true && !it.squid) ||
+    (_isTargetChargeHold && !it.squid && (wr?.charging || wr?.streaming || wr?.catalogState?.pending)) ||
     (rawFamily === 'charger' && (wr?.catalogState?.rounds || 0) > 0 && !it.squid) ||
     (_isV3Charger && !it.squid && (wr?.charging || wr?.catalogState?.pending)) ||
     (wantPaintNow && !it.squid &&
