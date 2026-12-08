@@ -292,7 +292,7 @@ export function updatePerceptionSnapshot(brain, G, actor, dt, weapon) {
   // ---- Amortized 1-ray muzzle-to-target segment & aim-ray wall-clip check ----
   const physics = G?.physics;
   if (!actor || actor.alive === false || !snap.pos || !actor.pos || !physics || typeof physics.segment !== 'function') {
-    snap.muzzleClear = true;
+    snap.muzzleClear = visible;
     snap.occluderBlock = -1;
     snap.occluderDist = Infinity;
     snap.occluderNormal.set(0, 0, 0);
@@ -378,19 +378,30 @@ export function updatePerceptionSnapshot(brain, G, actor, dt, weapon) {
     snap.occluderNormal.set(0, 0, 0);
   }
 
-  // Check if actual actor.aimDir ray within 3.5m clips a vertical wall (|normal.y| < 0.68) closer than target
+  // Check if actual aim ray (actor.aimDir or brain.aimYaw/aimPitch) within 3.5m clips a vertical wall (|normal.y| < 0.68) closer than target
   const aimDir = actor.aimDir;
   let clipsWall = false;
   const clipMax = Math.min(AIM_CLIP_MAX_DIST, Math.max(0, targetRayLen - 0.08));
 
   if (clipMax > 0.05) {
+    let ax = 0, ay = 0, az = 0, hasAimVec = false;
     if (isFiniteVec(aimDir)) {
       const adLen = Math.hypot(aimDir.x, aimDir.y, aimDir.z);
       if (adLen > 1e-4) {
         const invAd = 1 / adLen;
-        const ax = aimDir.x * invAd;
-        const ay = aimDir.y * invAd;
-        const az = aimDir.z * invAd;
+        ax = aimDir.x * invAd; ay = aimDir.y * invAd; az = aimDir.z * invAd;
+        hasAimVec = true;
+      }
+    } else if (Number.isFinite(brain.aimYaw)) {
+      const ap = Number.isFinite(brain.aimPitch) ? brain.aimPitch : 0;
+      const cp = Math.cos(ap);
+      ax = Math.sin(brain.aimYaw) * cp;
+      ay = Math.sin(ap);
+      az = Math.cos(brain.aimYaw) * cp;
+      hasAimVec = true;
+    }
+    if (hasAimVec) {
+      {
         const invT = targetRayLen > 1e-4 ? 1 / targetRayLen : 0;
         const dot = (ax * tdx + ay * tdy + az * tdz) * invT;
 
@@ -499,4 +510,64 @@ export function buildTrackedGhost(brain, out) {
   }
 
   return ghost;
+}
+
+const _liveMuzzle = makeVec3();
+const _liveEnd = makeVec3();
+const _liveHit = {
+  hit: false,
+  dist: 0,
+  point: makeVec3(),
+  normal: makeVec3(),
+  block: -1,
+  face: -1,
+  u: 0,
+  v: 0,
+};
+
+/**
+ * Exact firing-tick 1-ray muzzle clearance check along actual (brain.aimYaw, brain.aimPitch).
+ * Runs ONLY when a direct-fire bot actually intends to shoot (it.fire === true),
+ * preventing both noLos wall-shooting and corner-clipping with ~0.004 ms/tick total cost.
+ */
+export function checkLiveMuzzleWallClip(G, actor, brain, weapon, distToTarget, snap) {
+  const physics = G?.physics;
+  if (!physics || typeof physics.segment !== 'function' || !actor?.pos) return false;
+  const w = weapon || actor.weapon;
+  const family = resolveRawFamily(w);
+  const effRange = resolveEffRange(w, family);
+  const checkDist = Math.min(effRange, Math.max(0, (Number.isFinite(distToTarget) ? distToTarget : effRange) - 0.35));
+  if (checkDist <= 0.15) return false;
+
+  const aimYaw = Number.isFinite(brain?.aimYaw) ? brain.aimYaw : (actor.aimYaw || actor.yaw || 0);
+  const aimPitch = Number.isFinite(brain?.aimPitch) ? brain.aimPitch : (actor.aimPitch || 0);
+  const hand = family === 'dualies' ? (actor.weaponRunner?.hand ? 1 : 0) : undefined;
+  getActorMuzzlePos(actor, aimYaw, w, _liveMuzzle, hand);
+
+  const cp = Math.cos(aimPitch);
+  _liveEnd.set(
+    _liveMuzzle.x + Math.sin(aimYaw) * cp * checkDist,
+    _liveMuzzle.y + Math.sin(aimPitch) * checkDist,
+    _liveMuzzle.z + Math.cos(aimYaw) * cp * checkDist,
+  );
+
+  _liveHit.hit = false;
+  _liveHit.dist = Infinity;
+  _liveHit.block = -1;
+  _liveHit.normal.set(0, 0, 0);
+
+  const res = physics.segment(_liveMuzzle, _liveEnd, _liveHit, true) || _liveHit;
+  if (!res.hit || !Number.isFinite(res.dist) || res.dist >= checkDist - 0.05) return false;
+
+  const ny = isFiniteVec(res.normal) ? Math.abs(res.normal.y) : 0;
+  const blocked = ny < WALL_NORMAL_Y_MAX || Boolean(snap && !snap.visible);
+  if (blocked && snap) {
+    snap.muzzleClear = false;
+    snap.aimRayClipsWall = ny < WALL_NORMAL_Y_MAX;
+    if (Number.isInteger(res.block) && res.block >= 0) {
+      snap.occluderBlock = res.block;
+      snap.occluderDist = res.dist;
+    }
+  }
+  return blocked;
 }

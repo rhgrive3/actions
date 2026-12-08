@@ -7,6 +7,7 @@ import {
   isTargetStrictlyHidden,
   updatePerceptionSnapshot,
   buildTrackedGhost,
+  checkLiveMuzzleWallClip,
 } from './bot-cover-perception.mjs';
 import {
   evaluateCoverPeek,
@@ -58,7 +59,7 @@ export function botCoverUpdatePerception(brain, G, actor, dt) {
   brain._coverTick = ((brain._coverTick | 0) + 1) | 0;
   // Per-frame reaction decay (replaces 200ms step quantization in _perceive)
   if (Number.isFinite(dt) && dt > 0 && brain.react > 0) {
-    brain.react = Math.max(0, brain.react - dt);
+    brain.react = Math.max(0, brain.react - dt * 0.35);
   }
   if (!isEnabled('perception')) return null;
   return updatePerceptionSnapshot(brain, G, actor, dt, actor.weapon);
@@ -119,6 +120,18 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
     snap.canLobOverCover = false;
   }
 
+  // 1b. Exact firing-tick muzzle wall-clip gate for direct-fire weapons (shooter/dualies/splatling-streaming)
+  const isDirectNonLob = Boolean(profile && !profile.isLobCapable && profile.ballisticKind !== 'lob' && profile.ballisticKind !== 'airburst');
+  const isChargingHold = Boolean(profile?.isChargeWeapon && actor.weaponRunner?.charging && (actor.weaponRunner.charge ?? 0) < 0.82);
+  if (isEnabled('perception') && isDirectNonLob && !isChargingHold && it.fire) {
+    if (!snap.visible) {
+      snap.muzzleClear = false;
+      it.fire = false;
+    } else if (checkLiveMuzzleWallClip(G, actor, brain, actor.weapon, dist, snap)) {
+      it.fire = false;
+    }
+  }
+
   // 2. Unified 4-state Cover & Peek-Shoot-Hide controller (Role 2 + Role 3 charge-peek)
   if (isEnabled('coverPeek')) {
     _peekOpts.isRanked = Boolean(isRanked);
@@ -149,10 +162,9 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
     brain._terrainHoldHighGround = false;
   }
 
-  // 6. Anchor-hold guard: when Ranked granted extended-range duel (>16m), hold perch instead of chasing
-  if (brain._rankedAnchorHoldOnly && dist > 14 && move) {
-    move.x *= 0.2;
-    move.z *= 0.2;
+  // 6. Post-cover final direct-fire wall-clip guard (ensures no direct-fire shot fires through a wall)
+  if (isEnabled('perception') && isDirectNonLob && !isChargingHold && it.fire && (!snap.visible || !snap.muzzleClear || snap.aimRayClipsWall)) {
+    it.fire = false;
   }
 
   if (!aimModified) return null;
@@ -195,4 +207,65 @@ export function botCoverRankedDuelParams(brain, baseDist, action, actor, dist) {
   }
   brain._rankedAnchorHoldOnly = _duelOut.anchorHoldOnly;
   return _duelOut;
+}
+
+export function botCoverTailFireGuard(brain, G, actor, it, aimDist) {
+  if (!isEnabled('perception') || !brain || !G || !actor || !it) return;
+  const snap = brain._perception;
+  if (!snap || !snap.hasTarget || !snap.pos) return;
+  const profile = isEnabled('ballistics') ? deriveCombatBallistics(actor.weapon) : null;
+  if (!profile) return;
+  const isDirectNonLob = !profile.isLobCapable && profile.ballisticKind !== 'lob' && profile.ballisticKind !== 'airburst';
+  if (!isDirectNonLob) return;
+
+  // Never interfere with foot-paint or refill puddle painting
+  if (brain._footPaint || brain.mode === 'refill' || brain.mode === 'paint') return;
+
+  const wr = actor.weaponRunner;
+  const isCharge = Boolean(profile.isChargeWeapon);
+
+  // For charge-release weapons (charger/splatling): never abort charging < 0.82;
+  // if releasing a charge while aimed into a wall, hold charge briefly while peeking out!
+  // For Splatling while streaming into a wall (wr.streaming), cancel wasted wall-dump via squid dip if on own ink.
+  if (isCharge) {
+    const dist = Math.hypot(snap.pos.x - actor.pos.x, snap.pos.z - actor.pos.z);
+    if (wr?.streaming && dist >= 1.0) {
+      if (!snap.visible || checkLiveMuzzleWallClip(G, actor, brain, actor.weapon, dist, snap)) {
+        if (actor.groundTeam === 1) {
+          it.squid = true;
+          it.fire = false;
+        }
+      }
+      return;
+    }
+    if (!it.fire && wr?.charging && (wr.charge ?? 0) >= 0.45 && (brain._chargeHoldWallT ?? 0) < 0.45) {
+      if (!snap.visible || checkLiveMuzzleWallClip(G, actor, brain, actor.weapon, dist, snap)) {
+        it.fire = true; // hold charge instead of firing into wall
+        brain._chargeHoldWallT = (brain._chargeHoldWallT || 0) + (1 / 60);
+      } else {
+        brain._chargeHoldWallT = 0;
+      }
+    } else if (!wr?.charging) {
+      brain._chargeHoldWallT = 0;
+    }
+    return;
+  }
+
+  // Non-charge direct-fire (shooter / dualies): exact 1-ray check along final (aimYaw, aimPitch)
+  if (!it.fire) return;
+  const dx = snap.pos.x - actor.pos.x;
+  const dz = snap.pos.z - actor.pos.z;
+  const dist = Math.hypot(dx, dz);
+  if (dist < 1.0) return;
+
+  // Only guard shots roughly aimed toward the target (within ~40 deg horizontal cone)
+  const cp = Math.cos(brain.aimPitch || 0);
+  const fx = Math.sin(brain.aimYaw || 0) * cp;
+  const fz = Math.cos(brain.aimYaw || 0) * cp;
+  const fl = Math.hypot(fx, fz);
+  if (fl > 1e-4 && ((fx * dx + fz * dz) / (fl * dist)) < 0.766) return;
+
+  if (!snap.visible || checkLiveMuzzleWallClip(G, actor, brain, actor.weapon, dist, snap)) {
+    it.fire = false;
+  }
 }

@@ -745,7 +745,7 @@ export function installRankedBots(api = {}) {
     // firing at the shield. Let the native combat controller own nearby,
     // genuinely visible duels and resume objective steering when they end.
     const enemy = this.target;
-    const enemyHidden = botCoverIsTargetHidden(this);
+    const enemyHidden = botCoverIsTargetHidden(this) || Boolean(this._perception && !this._perception.visible);
     const trackedEnemy = enemy?.alive ? (typeof this._trackedTarget === 'function' ? this._trackedTarget() : enemy) : null;
     const enemyDist = trackedEnemy?.pos ? Math.hypot(trackedEnemy.pos.x - actor.pos.x, trackedEnemy.pos.z - actor.pos.z) : Infinity;
     const rankedEscort = engine.mode === 'rainmaker'
@@ -762,7 +762,7 @@ export function installRankedBots(api = {}) {
     // Refill owns its swim/paint cycle until the native controller releases it.
     // Replacing it with an objective fire input strands an empty tank on land.
     const refill = !carrier && this.mode === 'refill';
-    const retreating = !carrier && this.mode === 'retreat' && this.retreatT > 0.7;
+    const retreating = !carrier && this.mode === 'retreat' && this.retreatT > 0.7 && Boolean(this.path && this.pi < this.path.length);
     const zonesCombat = engine.mode === 'zones' && (goal.action === 'paint' || goal.action === 'defend');
     const baseDuelMaxDist = zonesCombat ? 12 : 16;
     const duelParams = botCoverRankedDuelParams(this, baseDuelMaxDist, goal?.action, actor, enemyDist);

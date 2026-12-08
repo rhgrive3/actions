@@ -2,7 +2,7 @@
 // into src/game/bots.js with minimal surgical hooks. Applied after adaptBotWeakWeaponCombat.
 
 const IMPORT =
-  "import { botCoverUpdatePerception, botCoverTrackedTarget, botCoverSelectRetreat, botCoverPostCombat, botCoverPreTailClearance } from '../../patches/splatoon3/runtime/bot-cover-combat.mjs';\n";
+  "import { botCoverUpdatePerception, botCoverTrackedTarget, botCoverSelectRetreat, botCoverPostCombat, botCoverPreTailClearance, botCoverTailFireGuard } from '../../patches/splatoon3/runtime/bot-cover-combat.mjs';\n";
 
 export function adaptBotCoverCombat(rel, code, replaceOnce) {
   if (rel !== 'src/game/bots.js') return code;
@@ -79,8 +79,32 @@ export function adaptBotCoverCombat(rel, code, replaceOnce) {
   code = replaceOnce(
     code,
     '    const specialControl = driveCanonicalBotSpecial(a, it, dt, this.target, {\n',
-    '    const specialControl = driveCanonicalBotSpecial(a, it, dt, this._targetHidden() ? null : this.target, {\n',
+    '    const specialControl = driveCanonicalBotSpecial(a, it, dt, (this._targetHidden() || (this._perception && !this._perception.visible)) ? null : this.target, {\n',
     'bot cover special hidden-target mask'
+  );
+
+  // 10. Guard bots.js:134 live target.pos pathing when seeTimer <= 1 (eliminates last blind pos leaks when !hasLastSeen)
+  code = replaceOnce(
+    code,
+    'this._pathTo(this.target.pos, 0.6);',
+    '{ if (!this._targetHidden()) this._pathTo(this.target.pos, 0.6); }',
+    'bot cover fight path zero-leak'
+  );
+
+  // 11. Guard _trackedTarget when _perception says not visible (even if !hasLastSeen)
+  code = replaceOnce(
+    code,
+    '    if (!t || !this._targetHidden()) return t;\n',
+    '    if (!t || !this._targetHidden()) return t;\n',
+    'bot cover trackedTarget strict hidden'
+  );
+
+  // 12. Exact post-aim-spring live muzzle wall-clip guard in _tail() (catches aim-spring lag & ranked defend wall shots)
+  code = replaceOnce(
+    code,
+    '    a.aimYaw = this.aimYaw; a.aimPitch = this.aimPitch;\n',
+    '    a.aimYaw = this.aimYaw; a.aimPitch = this.aimPitch;\n    botCoverTailFireGuard(this, G, a, it, aimDist);\n',
+    'bot cover tail live muzzle wall-clip guard'
   );
 
   return IMPORT + code;

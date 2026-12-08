@@ -456,7 +456,8 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
   if (st.state === 'OPEN') {
     st.lockT = 0;
     const wantPreChargeHide = isCharge && !charging && dist > 7.0 && inkFrac >= 0.25;
-    const wantRecoveryHide = (hpFrac < 0.55 && lastDmg < 0.5) || inkFrac < 0.22;
+    const isLobOrBrawl = Boolean(profile?.isLobCapable || profile?.ballisticKind === 'lob' || profile?.ballisticKind === 'airburst');
+    const wantRecoveryHide = !isLobOrBrawl && ((hpFrac < 0.48 && lastDmg < 0.45) || inkFrac < 0.16);
 
     if (shotBlocked) {
       // Direct-fire wall-clip or aim-ray corner-clip: suppress fire (except protected charge) & actively peek out!
