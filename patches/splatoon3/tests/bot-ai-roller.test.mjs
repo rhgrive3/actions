@@ -810,3 +810,59 @@ test('Big Swig Roller (s3-roller-wide) turf paint holds -0.02 pitch during coold
   assert.equal(turfActor.intent.squid, true, 'Big Swig still submerges for ink recovery when low on ink');
   assert.equal(ctxLow.holdKid, false, 'does not set ctx.holdKid when submerging');
 });
+
+test('Big Swig Roller (s3-roller-wide) combat restores >3.8m horizontal block, dodgeCd suppression, 13.5m vert cap, and kiting/low-HP disengage (restored from #2088)', () => {
+  const G = { match: { mode: 'turf', time: 85 }, time: 55 };
+  const wideWeapon = Object.freeze({ sourceMainActor: 'WeaponRollerWide', id: 's3-roller-wide', sub: 'splashWall', range: 12.5 });
+
+  assert.equal(ROLLER_ARCHETYPES.wide.vertMaxDist, 13.5);
+  assert.equal(ROLLER_ARCHETYPES.wide.keepDistMin, 4.8);
+  assert.equal(ROLLER_ARCHETYPES.wide.preferredCombatDist, 7.8);
+
+  // 1. At 5.5m with off=0.28 (outside vertical aim tolerance 0.24): must NOT fall back to weak 50-70 dmg horizontal flick, and must suppress dodgeCd
+  const noHorizActor = makeActor({ weapon: wideWeapon, grounded: true, groundTeam: 1 });
+  const noHorizBrain = { react: 0, strafeS: 0.6, dodgeCd: 0, bombCd: 5 };
+  applyRollerCombat(noHorizBrain, G, noHorizActor, 1 / 60, makeMove(0, 1), {
+    dist: 5.5, dx: 0, dz: 5.5, dy: 0, enemyVisible: true, aimed: false, off: 0.28, inkFrac: 0.8,
+  });
+  assert.equal(noHorizActor.intent.fire, false, 'Big Swig must not fall back to weak horizontal flick at 5.5m');
+  assert.equal(noHorizActor.intent.jump, false);
+  assert.ok(noHorizBrain.dodgeCd >= 0.25, 'Big Swig suppresses damage-hop during active engagement');
+
+  // 2. Beyond 13.5m (14.8m): does not whiff out-of-range vertical flicks
+  const farActor = makeActor({ weapon: wideWeapon, grounded: true, groundTeam: 1 });
+  applyRollerCombat({ react: 0, strafeS: 0.4, dodgeCd: 0, bombCd: 5 }, G, farActor, 1 / 60, makeMove(0, 1), {
+    dist: 14.8, dx: 0, dz: 14.8, dy: 0, enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.8,
+  });
+  assert.equal(farActor.intent.fire, false, 'Big Swig does not whiff vertical flicks beyond 13.5m');
+  assert.equal(farActor.intent.jump, false);
+
+  // 3. Rushed inside keepDistMin (4.2m < 4.8m) during cooldown -> backsteps diagonally with immediate squid form bypass
+  const kiteActor = makeActor({
+    weapon: wideWeapon,
+    groundTeam: 1,
+    weaponRunner: { flick: -1, rolling: false, cooldown: 0.25 },
+  });
+  const kiteMove = makeMove(0, 1);
+  applyRollerCombat({ react: 0, strafeS: 0.6, bombCd: 5 }, G, kiteActor, 1 / 60, kiteMove, {
+    dist: 4.2, dx: 0, dz: 4.2, dy: 0, enemyVisible: true, aimed: true, off: 0.05, inkFrac: 0.8,
+  });
+  assert.ok(kiteMove.z < 0, 'Big Swig backsteps out of point-blank range (< 4.8m)');
+  assert.equal(kiteActor.intent.squid, true);
+  assert.equal(kiteActor._s3BotFormIntentBypass, true);
+
+  // 4. Low-HP (42 HP) at 5.5m -> proactive diagonal squid disengage with form bypass
+  const lowWide = makeActor({
+    hp: 42,
+    weapon: wideWeapon,
+    groundTeam: 1,
+    weaponRunner: { flick: -1, rolling: false, cooldown: 0.25 },
+  });
+  const lowWideMove = makeMove(0, 1);
+  applyRollerCombat({ react: 0, strafeS: 0.6, bombCd: 5 }, G, lowWide, 1 / 60, lowWideMove, {
+    dist: 5.5, dx: 0, dz: 5.5, dy: 0, enemyVisible: true, aimed: true, off: 0.05, inkFrac: 0.8,
+  });
+  assert.ok(lowWideMove.z < 0, 'Big Swig disengages diagonally at 42 HP outside 4.5m');
+  assert.equal(lowWide.intent.squid, true);
+  assert.equal(lowWide._s3BotFormIntentBypass, true);
+});

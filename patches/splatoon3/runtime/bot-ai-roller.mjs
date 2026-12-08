@@ -150,9 +150,9 @@ export const ROLLER_ARCHETYPES = Object.freeze({
     horizKillDist: 3.4, // Horizontal flick max 70 dmg (no 1-shot); emergency close sweep only
     horizMaxDist: 7.2,
     vertMinDist: 3.2, // Vertical flick is the only 1-shot (1.6-line) and strong 2-shot (3.9-line, 50F)
-    vertMaxDist: 15.5,
-    preferredCombatDist: 7.5,
-    keepDistMin: 4.0,
+    vertMaxDist: 13.5,
+    preferredCombatDist: 7.8,
+    keepDistMin: 4.8,
     elevVertDy: 0.70,
     canCrushKill: false, // 70 roll damage
     preferVerticalCombat: true,
@@ -993,6 +993,9 @@ export function applyRollerCombat(brain, G, actor, dt, move, ctx = {}) {
   if (arch.id === 'normal' && (dist <= 7.5 || swinging || cState.phase === 'commit_flick')) {
     brain.dodgeCd = Math.max(Number.isFinite(brain.dodgeCd) ? brain.dodgeCd : 0, 0.25);
   }
+  if (arch.id === 'wide' && (dist <= 13.5 || swinging || cState.phase !== 'idle')) {
+    brain.dodgeCd = Math.max(Number.isFinite(brain.dodgeCd) ? brain.dodgeCd : 0, 0.25);
+  }
 
   // Reset paint roll tracking when entering combat
   brain._rollerRollTime = 0;
@@ -1011,6 +1014,8 @@ export function applyRollerCombat(brain, G, actor, dt, move, ctx = {}) {
     let fwd = dist > arch.horizKillDist * 0.65 ? 0.85 : 0.25;
     if (arch.id === 'heavy' && dist < arch.keepDistMin) {
       fwd = -0.25;
+    } else if (arch.id === 'wide') {
+      fwd = dist < arch.keepDistMin ? -0.45 : (dist <= arch.preferredCombatDist ? -0.10 : 0.35);
     } else if (arch.id === 'compact' && dist > arch.preferredCombatDist) {
       fwd = 0.92;
     }
@@ -1148,12 +1153,14 @@ export function applyRollerCombat(brain, G, actor, dt, move, ctx = {}) {
       wantAttack = true;
       wantVertical = true;
     } else if (arch.preferVerticalCombat) {
-      // Big Swig: vertical flick is the only 1-shot and main mid-range 2-shot tool;
-      // use wide horizontal flick at point-blank (< 3.2m) or when enemy strafes wide.
-      if (inVertZone && vertAimOk && canVertFlick) {
+      // Big Swig: vertical flick is the only 1-shot (7.7m) and strong mid-range 2-shot (<= 13.5m);
+      // restrict horizontal fallback to emergency close range (<= 3.8m) so we never waste 3.8-7.2m duels on weak 50-70 dmg swings.
+      const wideVertAimOk = aimed || off < 0.24;
+      const inWideHorizEmergency = dist <= Math.max(arch.horizKillDist, 3.8);
+      if (inVertZone && wideVertAimOk && canVertFlick) {
         wantAttack = true;
         wantVertical = true;
-      } else if (inHorizMax && horizAimOk && canHorizFlick) {
+      } else if (inWideHorizEmergency && horizAimOk && canHorizFlick) {
         wantAttack = true;
         wantVertical = false;
       }
@@ -1299,12 +1306,18 @@ export function applyRollerCombat(brain, G, actor, dt, move, ctx = {}) {
   it.fire = false;
 
   // 8a. Low-HP spotted outside lethal horizontal range: disengage diagonally into own ink to reset
-  if (hpFrac < 0.42 && enemyVisible && dist > (arch.id === 'heavy' ? 5.5 : arch.id === 'normal' ? arch.horizKillDist : 4.2)) {
+  if (
+    (arch.id === 'wide' && hpFrac < 0.48 && enemyVisible && dist > 4.5) ||
+    (arch.id !== 'wide' && hpFrac < 0.42 && enemyVisible && dist > (arch.id === 'heavy' ? 5.5 : arch.id === 'normal' ? arch.horizKillDist : 4.2))
+  ) {
     const mvx = -nx * 0.78 - nz * side * 0.62;
     const mvz = -nz * 0.78 + nx * side * 0.62;
     const ml = Math.hypot(mvx, mvz);
     if (ml > 0.01) setMove(move, mvx / ml, mvz / ml);
-    if (onOwnInk && !isSquidLocked(wr, G)) it.squid = true;
+    if (onOwnInk && !isSquidLocked(wr, G)) {
+      it.squid = true;
+      if (arch.id === 'wide') actor._s3BotFormIntentBypass = true;
+    }
     return null;
   }
 
@@ -1348,16 +1361,20 @@ export function applyRollerCombat(brain, G, actor, dt, move, ctx = {}) {
     if (ml > 0.01) setMove(move, mvx / ml, mvz / ml);
     if (onOwnInk && (cooldown > arch.cooldownSwimMin || cState.recoveringInk) && !isSquidLocked(wr, G)) {
       it.squid = true;
+      if (arch.id === 'wide') actor._s3BotFormIntentBypass = true;
     }
   } else {
     // Inside close combat zone while waiting for cooldown: weave laterally with organic rhythm
-    const fwdWeight = (dist > arch.preferredCombatDist * 0.6 ? 0.35 : -0.15) + tempoWave * 0.08;
+    const fwdWeight = arch.id === 'wide'
+      ? (dist > arch.preferredCombatDist ? 0.18 : -0.05) + tempoWave * 0.06
+      : (dist > arch.preferredCombatDist * 0.6 ? 0.35 : -0.15) + tempoWave * 0.08;
     const mvx = nx * fwdWeight - nz * side * 0.90;
     const mvz = nz * fwdWeight + nx * side * 0.90;
     const ml = Math.hypot(mvx, mvz);
     if (ml > 0.01) setMove(move, mvx / ml, mvz / ml);
     if (onOwnInk && (cooldown > arch.cooldownSwimMin || cState.recoveringInk) && !isSquidLocked(wr, G)) {
       it.squid = true;
+      if (arch.id === 'wide') actor._s3BotFormIntentBypass = true;
     }
   }
 
