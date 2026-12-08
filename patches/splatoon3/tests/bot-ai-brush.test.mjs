@@ -910,3 +910,56 @@ test('P3-1: D1 multi-frame squid->kid emergeDelay transition sets ctx.holdKid, s
   applyBrushTurfPaint({ _turfPaintLatch: false, t: 3.0, ph1: 0.2, _pathRemaining: () => 14.0 }, G, makeActor({ weapon: makeWeapon('normal'), form: 'kid', groundTeam: 1 }), dt, makeMove(0, 1), true, 0, 0.85, noPaintCtx);
   assert.equal(noPaintCtx.holdKid, false, '!wantPaintNow must not set ctx.holdKid');
 });
+
+test('P3-2: D6 combat emergeDelay suppresses wasted pulse, Painbrush avoids 23F initial whiff past 11.4m, and Inkbrush rolls out on enemy ink at low HP', () => {
+  const G = { match: { mode: 'turf', time: 90 }, time: 30 };
+  const dt = 1 / 60;
+
+  // 1. Combat emergeDelay (kidT < 0.07): holds kid form without emitting wasted fire pulse, then fires at kidT >= 0.07
+  const octo = makeActor({ weapon: makeWeapon('normal'), form: 'kid', groundTeam: 1, hp: 100, kidT: 0.03 });
+  const octoBrain = { react: 0, strafeS: 0.5, t: 2.0, ph1: 0.2 };
+  const cCtx = { dist: 5.0, dx: 0, dz: 5.0, dy: 0, enemyVisible: true, aimed: true, off: 0.04, inkFrac: 0.85, wantYaw: 0, wantPitch: 0 };
+  applyBrushCombat(octoBrain, G, octo, dt, makeMove(0, 1), cCtx);
+  assert.equal(octo.intent.fire, false, 'combat must not emit wasted fire pulse while kidT < 0.07');
+  assert.equal(octo.intent.squid, false);
+  assert.equal(octoBrain._brushHoldKid, true, 'holds kid form during combat emergeDelay');
+
+  octo.kidT = 0.08;
+  applyBrushCombat(octoBrain, G, octo, dt, makeMove(0, 1), cCtx);
+  assert.equal(octo.intent.fire, true, 'fires immediately once kidT >= 0.07');
+
+  // 2. Painbrush (weapon.range=13.1): does not start 23F initial windup past arch.maxReach (11.4m) when not chaining
+  const heavy = makeActor({
+    weapon: Object.freeze({
+      id: 's3-brush-heavy',
+      sourceMainActor: 'WeaponBrushHeavy',
+      range: 13.1,
+      catalogRecord: Object.freeze({
+        family: 'brush',
+        sourceActor: 'WeaponBrushHeavy',
+        parameters: Object.freeze({ WeaponSwingParam: Object.freeze({ SwingFrame: 23, InkConsume: 0.048 }) }),
+      }),
+    }),
+    form: 'kid',
+    groundTeam: 1,
+    hp: 100,
+    kidT: 1.0,
+  });
+  const heavyBrain = { react: 0, strafeS: 0.5, t: 2.0, ph1: 0.2 };
+  applyBrushCombat(heavyBrain, G, heavy, dt, makeMove(0, 1), {
+    dist: 12.6, dx: 0, dz: 12.6, dy: 0, enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.90, wantYaw: 0, wantPitch: 0,
+  });
+  assert.equal(heavy.intent.fire, false, 'Painbrush must not start 23F initial windup at 12.6m (> 11.4m maxReach)');
+
+  // 3. Inkbrush on enemy ink at 40% HP and 3.2m initiates enemy-ink-immune roll escape
+  const mini = makeActor({ weapon: makeWeapon('mini'), form: 'kid', groundTeam: 2, hp: 40, kidT: 1.0 });
+  const miniBrain = { react: 0, strafeS: 0.5, t: 2.0, ph1: 0.2 };
+  const escMove = makeMove(0, 1);
+  applyBrushCombat(miniBrain, G, mini, dt, escMove, {
+    dist: 3.2, dx: 0, dz: 3.2, dy: 0, enemyVisible: true, aimed: true, off: 0.05, inkFrac: 0.65, wantYaw: 0, wantPitch: 0,
+  });
+  assert.ok(escMove.z < -0.3, 'Inkbrush on enemy ink at 40% HP / 3.2m disengages away from enemy');
+  assert.equal(miniBrain._brushAI.combatRollTransition, true, 'Inkbrush starts enemy-ink-immune roll escape');
+  assert.equal(mini.intent.fire, true);
+  assert.equal(mini.intent.squid, false);
+});

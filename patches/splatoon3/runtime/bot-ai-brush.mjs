@@ -990,11 +990,16 @@ export function applyBrushCombat(brain, G, actor, dt, move, ctx) {
     return null;
   }
 
-  // 2. Low-HP disengage / reset when outside immediate kill distance (stricter when outranged past maxReach)
-  const disengageDist = arch.hasHeavyWindup ? arch.preferredDist * 0.85 : arch.killDist * 0.85;
-  const effRetreatHp = dist > maxReach + 0.5
+  // 2. Low-HP disengage / reset when outside immediate kill distance (stricter when outranged past maxReach
+  //    or when Inkbrush is on enemy ink with ink to trigger its enemy-ink-immune roll escape)
+  const miniEnemyInkEscape = arch.ignoresEnemyInkOnRoll && onEnemyInk && inkFrac > arch.rollMinInk;
+  const disengageDist = miniEnemyInkEscape
+    ? Math.min(arch.killDist * 0.85, arch.preferredDist)
+    : (arch.hasHeavyWindup ? arch.preferredDist * 0.85 : arch.killDist * 0.85);
+  let effRetreatHp = dist > maxReach + 0.5
     ? (arch.id === 'mini' ? 0.54 : arch.id === 'heavy' ? 0.44 : arch.retreatHpFrac)
     : arch.retreatHpFrac;
+  if (miniEnemyInkEscape && effRetreatHp < 0.44) effRetreatHp = 0.44;
   if (hpFrac < effRetreatHp && enemyVisible && dist > disengageDist) {
     st.combatChaining = false;
     // Evade diagonally away with zigzag wobble
@@ -1120,7 +1125,8 @@ export function applyBrushCombat(brain, G, actor, dt, move, ctx) {
 
   // 5. Determine whether we are in effective swing engagement range & aim envelope
   const inKillZone = dist <= arch.killDist;
-  const inReach = dist <= maxReach;
+  const effectiveMaxReach = (arch.hasHeavyWindup && !st.combatChaining) ? arch.maxReach : maxReach;
+  const inReach = dist <= effectiveMaxReach;
   // Painbrush: stricter initial commitment (don't eat 23F windup out of range), looser once chaining swings
   const aimOk = aimed || off < (arch.hasHeavyWindup && !st.combatChaining ? arch.aimTolerance * 0.85 : arch.aimTolerance);
   const canSwing =
@@ -1129,7 +1135,7 @@ export function applyBrushCombat(brain, G, actor, dt, move, ctx) {
     aimOk &&
     inkFrac >= arch.minCombatInk &&
     // Painbrush: if target fled past effective reach while chaining, stop swinging and reset
-    (!arch.hasHeavyWindup || dist <= maxReach);
+    (!arch.hasHeavyWindup || dist <= effectiveMaxReach);
 
   // 6. Combat movement: evasive zigzag approach or lateral strafe-dueling (never straight-line robotic charge)
   if (dist > arch.preferredDist + 1.1) {
@@ -1177,6 +1183,12 @@ export function applyBrushCombat(brain, G, actor, dt, move, ctx) {
       return null;
     }
     st.combatEmergeFrames = 0;
+    const combatKidT = Number.isFinite(actor.kidT) ? actor.kidT : 1.0;
+    if (combatKidT < EMERGE_DELAY_SEC - EPS) {
+      it.fire = false;
+      it.squid = false;
+      return null;
+    }
     if (prevFire || cooldown > (arch.preBufferCd ?? 0.05)) {
       it.fire = false;
       it.squid = false;
