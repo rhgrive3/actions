@@ -382,7 +382,7 @@ test('A2-7 (Phase 4 R1): charger_scope suppresses premature retreat with high ch
   const longScopeActor = {
     id: 309,
     alive: true,
-    hp: 100,
+    hp: 35,
     team: 0,
     groundTeam: 2, // enemy ink -> !onOwnInk
     aimYaw: 0,
@@ -392,10 +392,10 @@ test('A2-7 (Phase 4 R1): charger_scope suppresses premature retreat with high ch
   };
   applyChargerCombat({ seeTimer: 2, react: 0, strafeS: 0.5 }, {}, longScopeActor, 1 / 60, makeMove(0, 0, 0), {
     family: 'charger',
-    dist: 15.0,
+    dist: 9.0,
     range: 29.5,
     dx: 0,
-    dz: 15.0,
+    dz: 9.0,
     enemyVisible: true,
     aimed: true,
     off: 0.02,

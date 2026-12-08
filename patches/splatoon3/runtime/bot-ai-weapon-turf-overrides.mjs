@@ -74,7 +74,7 @@ const OVERRIDES_BY_ID = Object.freeze({
     longLineInkMin: 0.30, strafeRatio: 0.56, earlyAdvanceOwn: 0.62,
   }),
   's3-charger-longscope': Object.freeze({
-    longLineInkMin: 0.28, strafeRatio: 0.52, earlyAdvanceOwn: 0.58,
+    longLineInkMin: 0.30, strafeRatio: 0.52, earlyAdvanceOwn: 0.58,
   }),
   's3-charger-pencil': Object.freeze({
     longLineInkMin: 0.39, strafeRatio: 0.56, earlyAdvanceOwn: 0.64,

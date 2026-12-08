@@ -1448,7 +1448,10 @@ export function botApplyTurfPaintMechanics(brain, G, actor, dt, move, wantMove, 
   // 3b. Post-sprinkler short squid recovery (96-3)
   if ((brain._sprinklerRecoverT || 0) > 0) {
     brain._sprinklerRecoverT = Math.max(0, brain._sprinklerRecoverT - (Number.isFinite(dt) && dt > 0 ? dt : 0));
-    if (actor.groundTeam === 1 && !it.fire && !coolerPending) {
+    const _blockSprinklerSquid = _isTargetCharger7 && (
+      brain._turfHoldKid || wr?.charging || (wr?.catalogState?.rounds || 0) > 0 || wr?.catalogState?.pending || wr?.s3ReleaseHold
+    );
+    if (actor.groundTeam === 1 && !it.fire && !coolerPending && !_blockSprinklerSquid) {
       it.squid = true;
     }
   }

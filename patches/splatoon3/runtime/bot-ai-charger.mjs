@@ -1351,7 +1351,7 @@ export function applyChargerTurfPaint(brain, G, actor, dt, move, wantMove, baseY
       }
     }
     const maxHoldForceRelease = brain._chargerFullHoldT >= 0.18 && pitchReady;
-    const lowInkFloor = isLongFamily ? 0.04 : ((isStdPair || w?.id === 'charger_scope') ? 0.08 : 0.15);
+    const lowInkFloor = isLongFamily ? 0.04 : ((isStdPair || w?.id === 'charger_scope' || isBamboo) ? 0.08 : 0.15);
     const lowInkEmergencyRelease = (safeInk < lowInkFloor && !isPencil) || safeInk <= 0.02;
 
     if (reachedTarget || maxHoldForceRelease || lowInkEmergencyRelease) {
@@ -1394,7 +1394,7 @@ export function applyChargerTurfPaint(brain, G, actor, dt, move, wantMove, baseY
 
         advanceChargerFanSweep(brain, actor, tuning, cache, archetype, 0);
         if (useCorridorAim) {
-          if (isPencil) {
+          if (isPencil && chargeVal >= 0.90) {
             // P1: If pre-charge scan already built 5 fanned rays, advance to index 1 instead of rescanning q[0]
             if ((brain._pencilQueueLen || 0) === 5 && brain._pencilYaws && (brain._pencilQueueIdx || 0) === 0) {
               brain._pencilQueueIdx = 1;

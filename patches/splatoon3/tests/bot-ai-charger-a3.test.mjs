@@ -6,7 +6,7 @@ import {
   applyChargerTurfPaint,
   applyChargerCombat,
 } from '../runtime/bot-ai-charger.mjs';
-import { botTrySprinklerTurfThrow } from '../runtime/bot-turf-paint.mjs';
+import { botTrySprinklerTurfThrow, botApplyTurfPaintMechanics } from '../runtime/bot-turf-paint.mjs';
 import { botWeakWeaponCombat, shouldAllowCommonRetreat } from '../runtime/bot-weak-weapon-combat.mjs';
 
 function makeMove(x = 0, z = 1) {
@@ -347,4 +347,83 @@ test('A3-7: s3-charger-quick, s3-charger-keeper, and Bamboozler combat closeChar
     };
     assert.equal(shouldAllowCommonRetreat({ seeTimer: 1.5, target: { pos: { x: 0, y: 0, z: 8 } } }, actor), true);
   }
+});
+
+test('A3-8 (Phase 4 R2): longscope override longLineInkMin=0.30, bamboo lowInkFloor=0.08 holds full charge at 0.14 ink, and _sprinklerRecoverT protects R-PEN rounds', () => {
+  // 1. s3-charger-longscope at inkFrac=0.29 must NOT start full charge (override longLineInkMin=0.30)
+  const lsBrain = { t: 10, _turfPaintLatch: true, _turfPaintValidated: true, paintPause: 0, sweep: 0, _chargerTargetLen: 22 };
+  const lsActor = {
+    id: 401,
+    team: 0,
+    alive: true,
+    groundTeam: 1,
+    pos: { x: 0, y: 0, z: 0 },
+    aimYaw: 0,
+    aimPitch: 0,
+    weapon: { id: 's3-charger-longscope', sourceMainActor: 'WeaponChargerLongScope', scoped: true, chargeTime: 1.53 },
+    weaponRunner: { charging: false, charge: 0, cooldown: 0 },
+    intent: { fire: false, squid: false },
+  };
+  applyChargerTurfPaint(lsBrain, { time: 10, paint: { grid: new Uint8Array(4), regionStats: () => ({ own: 0, enemy: 0, empty: 1, n: 10 }) } }, lsActor, 1 / 60, { x: 0, y: 0, z: 1, set() {}, multiplyScalar() {} }, true, 0, 0.29, {
+    wantPaintNow: true,
+    pitchReady: true,
+    cache: { effOwn: 0.1, effEnemy: 0, farUnpaintedDist: 20, farNeed: 0.9, nearUnpainted: false },
+  });
+  assert.ok(
+    (lsBrain._chargerActiveTargetCharge || 0) < 0.95,
+    `s3-charger-longscope at 0.29 ink must not start full charge (got targetCharge=${lsBrain._chargerActiveTargetCharge})`
+  );
+
+  // 2. Bamboozler 14 mid-charge at 0.145 ink (started at 0.215, spent 0.07) must NOT emergency-release before 1.00
+  const bBrain = { t: 10, _turfPaintLatch: true, _turfPaintValidated: true, paintPause: 0, sweep: 0, _chargerActiveTargetCharge: 1.0 };
+  const bActor = {
+    id: 402,
+    team: 0,
+    alive: true,
+    groundTeam: 1,
+    pos: { x: 0, y: 0, z: 0 },
+    aimYaw: 0,
+    aimPitch: 0,
+    weapon: { id: 's3-charger-light', sourceMainActor: 'WeaponChargerLight', chargeTime: 0.33 },
+    weaponRunner: { charging: true, charge: 0.92, cooldown: 0 },
+    intent: { fire: true, squid: false },
+  };
+  applyChargerTurfPaint(bBrain, { time: 10 }, bActor, 1 / 60, { x: 0, y: 0, z: 1, set() {}, multiplyScalar() {} }, true, 0, 0.145, {
+    wantPaintNow: true,
+    pitchReady: true,
+    cache: { effOwn: 0.1, effEnemy: 0, farUnpaintedDist: 14, farNeed: 0.9, nearUnpainted: false },
+  });
+  assert.equal(bActor.intent.fire, true, 'Bamboozler 14 at 0.145 ink / 0.92 charge must finish 1.00 full charge without lowInk abort');
+
+  // 3. R-PEN _sprinklerRecoverT must NOT force it.squid=true while loaded rounds > 0
+  const pBrain = {
+    t: 10,
+    _sprinklerRecoverT: 0.8,
+    _turfPaintLatch: true,
+    _turfPaintValidated: true,
+    paintPause: 0,
+    sweep: 0,
+    _pencilYaws: [0, 0.2, -0.2, 0.4, -0.4],
+    _pencilQueueLen: 5,
+    _pencilQueueIdx: 1,
+    _pencilLastRounds: 4,
+  };
+  const pActor = {
+    id: 403,
+    team: 0,
+    alive: true,
+    groundTeam: 1,
+    pos: { x: 0, y: 0, z: 0 },
+    aimYaw: 0,
+    aimPitch: 0,
+    weapon: { id: 's3-charger-pencil', sourceMainActor: 'WeaponChargerPencil', family: 'charger', chargeTime: 1.2 },
+    weaponRunner: { charging: false, charge: 0, cooldown: 0.05, catalogState: { rounds: 4 } },
+    intent: { fire: false, squid: false },
+  };
+  botApplyTurfPaintMechanics(pBrain, { time: 10 }, pActor, 1 / 60, { x: 0, y: 0, z: 1, set() {}, multiplyScalar() {} }, true, 0, 0.5, {
+    wantPaintNow: false,
+    pitchReady: true,
+    cache: { effOwn: 0.8, effEnemy: 0, farUnpaintedDist: 4, farNeed: 0.1, nearUnpainted: false },
+  });
+  assert.equal(pActor.intent.squid, false, '_sprinklerRecoverT must not force squid=true and cancel R-PEN loaded rounds');
 });
