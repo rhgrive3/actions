@@ -135,7 +135,7 @@ export const BRUSH_ARCHETYPES = Object.freeze({
     preferredDist: 6.8,
     aimTolerance: 0.24, // Narrower fan than Inkbrush/Octobrush; avoid 23F whiff
     combatCadenceJitter: 0.014,
-    preBufferCd: 0.08,
+    preBufferCd: 0.13,
     zigzagFreq: 0.92,
     zigzagAmp: 0.68,
     retreatHpFrac: 0.38,
@@ -653,6 +653,23 @@ export function applyBrushTurfPaint(brain, G, actor, dt, move, wantMove, baseYaw
   }
 
   // 8. Tap-swing execution with strict fresh edge (!prevFire) and human rhythm micro-variation
+  // Painbrush: on long own-ink travel over already-painted near ground, allow squid transit instead of slow kid walking.
+  const heavyLongTransit =
+    arch.hasHeavyWindup &&
+    !isRankedMode &&
+    onOwnInk &&
+    wantMove &&
+    !coolerPending &&
+    pathRem > 10.0 &&
+    (cache?.nearOwn ?? 0) >= 0.55 &&
+    (cache?.effEnemy ?? 0) < 0.04;
+  if (heavyLongTransit) {
+    st.paintSwings = 0;
+    st.wantRollTransition = false;
+    it.fire = false;
+    it.squid = true;
+    return null;
+  }
   // Hold kid form across emergeDelay and rapid tap cadence so outer squid-transit cannot re-submerge mid-swing.
   if (ctx) ctx.holdKid = true;
   if (actor.form === 'squid') {
@@ -1125,7 +1142,9 @@ export function applyBrushCombat(brain, G, actor, dt, move, ctx) {
 
   // 5. Determine whether we are in effective swing engagement range & aim envelope
   const inKillZone = dist <= arch.killDist;
-  const effectiveMaxReach = (arch.hasHeavyWindup && !st.combatChaining) ? arch.maxReach : maxReach;
+  const effectiveMaxReach = (arch.hasHeavyWindup && !st.combatChaining)
+    ? Math.min(maxReach, Math.max(arch.maxReach, weaponRange * 0.96))
+    : maxReach;
   const inReach = dist <= effectiveMaxReach;
   // Painbrush: stricter initial commitment (don't eat 23F windup out of range), looser once chaining swings
   const aimOk = aimed || off < (arch.hasHeavyWindup && !st.combatChaining ? arch.aimTolerance * 0.85 : arch.aimTolerance);
@@ -1133,9 +1152,7 @@ export function applyBrushCombat(brain, G, actor, dt, move, ctx) {
     reactReady &&
     inReach &&
     aimOk &&
-    inkFrac >= arch.minCombatInk &&
-    // Painbrush: if target fled past effective reach while chaining, stop swinging and reset
-    (!arch.hasHeavyWindup || dist <= effectiveMaxReach);
+    inkFrac >= arch.minCombatInk;
 
   // 6. Combat movement: evasive zigzag approach or lateral strafe-dueling (never straight-line robotic charge)
   if (dist > arch.preferredDist + 1.1) {
@@ -1183,12 +1200,6 @@ export function applyBrushCombat(brain, G, actor, dt, move, ctx) {
       return null;
     }
     st.combatEmergeFrames = 0;
-    const combatKidT = Number.isFinite(actor.kidT) ? actor.kidT : 1.0;
-    if (combatKidT < EMERGE_DELAY_SEC - EPS) {
-      it.fire = false;
-      it.squid = false;
-      return null;
-    }
     if (prevFire || cooldown > (arch.preBufferCd ?? 0.05)) {
       it.fire = false;
       it.squid = false;
