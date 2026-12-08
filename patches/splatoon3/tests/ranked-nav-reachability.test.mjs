@@ -1,0 +1,224 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { performance } from 'node:perf_hooks';
+
+import { fixture } from './source-fixture.mjs';
+import { adaptBuildSource } from '../../../scripts/inkwave-source-composition.mjs';
+import {
+  MAX_ASTAR_PER_TICK,
+  getNavTopologyCache,
+  consumeAstarBudget,
+  remainingAstarBudget,
+  resetAstarBudget,
+  towerApproachPathFast,
+  computeTowerBoardMove,
+  computeTowerPoleOrbit,
+  isDropEdgeProgressSafe,
+} from '../runtime/ranked/nav-reachability.mjs';
+
+const ALL_STAGES = ['tidewater', 'kelpline', 'halyard', 'cargo', 'scorch'];
+
+let cachedEnv = null;
+async function getEnv() {
+  if (cachedEnv) return cachedEnv;
+  cachedEnv = await fixture({
+    fullRuntime: true,
+    productionComposition: true,
+    adaptNative: adaptBuildSource,
+    adaptRuntime: adaptBuildSource,
+    extraExports: `
+      export { NavGraph } from './inkwave-public/src/game/nav.js';
+      export { MAP_LAYOUTS } from './inkwave-public/src/world/maps.js';
+      export { map3ArtColliders } from './inkwave-public/src/world/stages/map3-art.js';
+      export { createRankedStage } from './patches/splatoon3/runtime/ranked/world.mjs';
+    `,
+  });
+  return cachedEnv;
+}
+
+test('getNavTopologyCache identifies cargo 50 sink traps, builds < 15ms, and does not mutate NavGraph across all 5 stages', async () => {
+  const f = await getEnv();
+  const navs = {};
+  for (const stageId of ALL_STAGES) {
+    const layout = f.MAP_LAYOUTS[stageId];
+    const level = new f.Level(layout, f.map3ArtColliders(layout));
+    navs[stageId] = new f.NavGraph(level, new f.Physics(level));
+  }
+  // Warm up V8 TurboFan on VM-realm NavGraph shape via uncached wrappers before timing
+  for (let w = 0; w < 2; w++) {
+    const sn = navs['scorch'];
+    getNavTopologyCache({ nodes: sn.nodes, valid: sn.valid, validIds: sn.validIds });
+  }
+  for (const stageId of ALL_STAGES) {
+    const nav = navs[stageId];
+
+    const keysBefore = Object.keys(nav).sort();
+    const t0 = performance.now();
+    const topo = getNavTopologyCache(nav);
+    const buildMs = performance.now() - t0;
+    const keysAfter = Object.keys(nav).sort();
+
+    assert.deepEqual(keysAfter, keysBefore, `${stageId}: nav instance must not be mutated`);
+    assert.ok(buildMs < 15, `${stageId}: topology cache took ${buildMs.toFixed(2)}ms (expected < 15ms)`);
+    assert.equal(topo.hasNonNegativeCosts, true, `${stageId}: static graph costs must be non-negative`);
+    assert.ok(topo.mainSccMask instanceof Uint8Array);
+    assert.equal(topo.mainSccMask.length, nav.nodes.length);
+    assert.ok(topo.mainSccCount > 0, `${stageId}: mainSccCount must be > 0`);
+
+    // Second call must return exact cached WeakMap entry
+    assert.strictEqual(getNavTopologyCache(nav), topo, `${stageId}: WeakMap cache hit expected`);
+
+    if (stageId === 'cargo') {
+      assert.ok(topo.sinkCount >= 50, `cargo must identify at least 50 unreachable-return sink nodes (got ${topo.sinkCount})`);
+      // Verify known cargo sink-trap pockets have mainSccMask === 0
+      for (const [x, y, z] of [[-10.5, 0, -23.5], [-22.5, 0, -15.5], [-20.5, 0, -12.5]]) {
+        const nid = nav.nearest({ x, y, z }, 1.5);
+        assert.ok(nid >= 0, `cargo sink pocket (${x},${z}) must resolve to a node`);
+        assert.equal(topo.mainSccMask[nid], 0, `cargo sink pocket node ${nid} must be excluded from mainSccMask`);
+      }
+    }
+
+    if (stageId === 'halyard') {
+      // Central y=5.2 platform under Tower [0, 5.6, 0] is a sourceOnly island outside mainScc
+      const nid = nav.nearest({ x: 0, y: 5.6, z: 0 }, 4.2);
+      assert.ok(nid >= 0);
+      assert.equal(topo.mainSccMask[nid], 0, 'halyard isolated central tower island must have mainSccMask === 0');
+    }
+  }
+});
+
+test('consumeAstarBudget enforces MAX_ASTAR_PER_TICK=4 per quantized tick and resets on next tick', () => {
+  assert.equal(MAX_ASTAR_PER_TICK, 4);
+  const G = { time: 1.0 };
+  resetAstarBudget(G);
+
+  assert.equal(remainingAstarBudget(G), 4);
+  assert.equal(consumeAstarBudget(G, 1), true);
+  assert.equal(consumeAstarBudget(G, 1), true);
+  assert.equal(consumeAstarBudget(G, 1), true);
+  assert.equal(consumeAstarBudget(G, 1), true);
+  assert.equal(remainingAstarBudget(G), 0);
+  // 5th call in same tick must be rejected
+  assert.equal(consumeAstarBudget(G, 1), false);
+
+  // Advance by 1 tick (1/60s) -> budget resets
+  G.time += 1 / 60;
+  assert.equal(remainingAstarBudget(G), 4);
+  assert.equal(consumeAstarBudget(G, 2), true);
+  assert.equal(remainingAstarBudget(G), 2);
+  assert.equal(consumeAstarBudget(G, 3), false);
+  assert.equal(consumeAstarBudget(G, 2), true);
+  assert.equal(remainingAstarBudget(G), 0);
+});
+
+test('towerApproachPathFast finds a valid path on kelpline (11,944 nodes) in < 2ms (warm) and respects nativeTower', async () => {
+  const f = await getEnv();
+  const layout = f.MAP_LAYOUTS['kelpline'];
+  const level = new f.Level(layout, f.map3ArtColliders(layout));
+  const physics = new f.Physics(level);
+  const nav = new f.NavGraph(level, physics);
+  f.G.level = level;
+  const stage = f.createRankedStage(f.G, 'tower');
+  const midPt = stage.tower.path[Math.floor(stage.tower.path.length / 2)];
+
+  // Warm topology cache once (stage load cost)
+  getNavTopologyCache(nav);
+
+  const actor = {
+    team: 0,
+    pos: { x: midPt[0], y: midPt[1], z: midPt[2] - 12 },
+  };
+  const halfSize = stage.tower.halfSize || 1.4;
+
+  // Warm call
+  const warm = towerApproachPathFast(actor, nav, midPt, halfSize, null, f.G);
+  assert.ok(warm && Array.isArray(warm.path) && warm.path.length >= 2, 'kelpline warm approach path must succeed');
+  assert.ok(warm.tried <= 4, `tried candidates (${warm.tried}) must be <= 4`);
+
+  // Timed measurement across 10 calls (median/average well under 2ms)
+  const t0 = performance.now();
+  const runs = 10;
+  for (let i = 0; i < runs; i++) {
+    const res = towerApproachPathFast(actor, nav, midPt, halfSize, null, f.G);
+    assert.ok(res && res.path.length >= 2);
+  }
+  const avgMs = (performance.now() - t0) / runs;
+  assert.ok(avgMs < 2.0, `towerApproachPathFast avg ${avgMs.toFixed(3)}ms on kelpline must be < 2ms`);
+
+  // nativeTower.approach priority check
+  const sentinel = { nativeHandled: true };
+  const nativeTower = { approach: () => sentinel };
+  const delegated = towerApproachPathFast(actor, nav, midPt, halfSize, nativeTower, f.G, { brain: {}, engine: {} });
+  assert.strictEqual(delegated, sentinel, 'nativeTower.approach must take precedence when provided');
+});
+
+test('computeTowerBoardMove eliminates Bug A dead zone at 1.85m with horizontal lead vector', () => {
+  const outMove = { x: 0, y: 0, z: 0 };
+  const towerPos = [0, 0.4, 0];
+  const towerVel = [0, 0, 1.2];
+  const halfSize = 1.4;
+
+  // Old Bug A dead zone: bot standing 1.85m outside tower edge (approachHorizontal <= 0.8)
+  const actor = { pos: { x: 1.85, y: 0, z: 0 } };
+  const ok = computeTowerBoardMove(actor, towerPos, towerVel, halfSize, 1.85, 0.4, outMove);
+  assert.equal(ok, true, 'must return true inside boarding envelope (1.85m <= 2.95m)');
+  const mag = Math.hypot(outMove.x, outMove.z);
+  assert.ok(Math.abs(mag - 1.0) < 1e-6, `outMove must be normalized (got ${mag})`);
+  assert.ok(outMove.x < -0.9, 'must drive inward toward tower center (-x)');
+  assert.ok(outMove.z > 0.1, 'must lead moving tower velocity (+z)');
+
+  // Outside boarding envelope (> halfSize + 1.55 = 2.95m) -> returns false
+  const farActor = { pos: { x: 4.0, y: 0, z: 0 } };
+  assert.equal(computeTowerBoardMove(farActor, towerPos, towerVel, halfSize, 4.0, 0.4, outMove), false);
+});
+
+test('computeTowerPoleOrbit resolves Bug B pole occlusion within r_safe=0.87m and returns false when non-contested or LOS clear', () => {
+  const towerPos = [0, 0.4, 0];
+  const halfSize = 1.4;
+  const rSafe = halfSize - 0.38 - 0.15; // 0.87m
+  const outMove = { x: 0, y: 0, z: 0 };
+
+  // 1. Non-contested (targetPos === null) -> false (Invariant T4)
+  const rider = { team: 0, slot: 0, pos: { x: 0.8, y: 0.4, z: 0 } };
+  assert.equal(computeTowerPoleOrbit(rider, towerPos, halfSize, null, null, outMove), false);
+
+  // 2. Contested but LOS clear (both on same side of pole, physics.los = true) -> false (Invariant T4)
+  const clearEnemy = [0.75, 0.4, 0.5];
+  const clearPhysics = { los: () => true };
+  assert.equal(computeTowerPoleOrbit(rider, towerPos, halfSize, clearEnemy, clearPhysics, outMove), false);
+
+  // 3. Contested across central pole (Bug B exact setup: opposite sides of [0, 0.4, 0]) -> tangent orbit!
+  const oppositeEnemy = [-0.8, 0.4, 0];
+  const ok = computeTowerPoleOrbit(rider, towerPos, halfSize, oppositeEnemy, clearPhysics, outMove);
+  assert.equal(ok, true, 'must activate pole orbit when opposing rider is occluded by central pole');
+  assert.ok(Math.abs(outMove.z) > 0.4, `expected tangent motion along z, got (${outMove.x}, ${outMove.z})`);
+
+  // 4. Rider near outer edge (rDist = 1.1m > rSafe = 0.87m) -> must pull inward toward center
+  const edgeRider = { team: 0, slot: 0, pos: { x: 1.1, y: 0.4, z: 0 } };
+  const edgeMove = { x: 0, y: 0, z: 0 };
+  assert.equal(computeTowerPoleOrbit(edgeRider, towerPos, halfSize, oppositeEnemy, clearPhysics, edgeMove), true);
+  assert.ok(edgeMove.x < -0.2, `rider outside r_safe (${rSafe}m) must be pulled inward (-x), got x=${edgeMove.x}`);
+});
+
+test('isDropEdgeProgressSafe blocks early waypoint consumption while falling > 0.45m above drop target', () => {
+  const nav = {
+    nodes: [
+      { id: 0, x: 0, y: 3.0, z: 0, nb: [{ to: 1, type: 'drop', cost: 1.8 }] },
+      { id: 1, x: 1, y: 0.0, z: 0, nb: [{ to: 2, type: 'walk', cost: 1.0 }] },
+      { id: 2, x: 2, y: 0.0, z: 0, nb: [] },
+    ],
+    edgeType(u, v) {
+      return this.nodes[u]?.nb?.find(e => e.to === v)?.type ?? null;
+    },
+  };
+  const brain = { path: [0, 1, 2], pi: 1 };
+
+  // Airborne 1.5m above landing node -> NOT safe to consume waypoint early
+  assert.equal(isDropEdgeProgressSafe(brain, nav, { grounded: false, pos: { x: 1, y: 1.5, z: 0 } }), false);
+  // Near landing (0.3m above) -> safe
+  assert.equal(isDropEdgeProgressSafe(brain, nav, { grounded: false, pos: { x: 1, y: 0.3, z: 0 } }), true);
+  // Grounded -> always safe
+  assert.equal(isDropEdgeProgressSafe(brain, nav, { grounded: true, pos: { x: 1, y: 1.5, z: 0 } }), true);
+  // Walk edge -> always safe
+  assert.equal(isDropEdgeProgressSafe({ path: [0, 1, 2], pi: 2 }, nav, { grounded: false, pos: { x: 2, y: 1.5, z: 0 } }), true);
+});
