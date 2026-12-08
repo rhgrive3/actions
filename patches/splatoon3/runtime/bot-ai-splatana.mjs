@@ -551,7 +551,8 @@ export function applySplatanaTurfPaint(brain, G, actor, dt, move, wantMove, base
   // (Stamper normal only; Wiper lite & Decavitator heavy stay 100% on horizontal band-painting).
   const longPathAhead = typeof brain._pathRemaining === 'function' ? brain._pathRemaining() > 14.0 : false;
   const effOwn = cache?.multiActive && Number.isFinite(cache.effOwn) ? cache.effOwn : 0.5;
-  const _spNoChg = Boolean(actor.weapon?.catalogRecord?.parameters && getWeaponTurfOverride(actor.weapon)?.noTurfCharge);
+  const _spOv = getWeaponTurfOverride(actor.weapon);
+  const _spNoChg = Boolean(actor.weapon?.catalogRecord?.parameters && _spOv?.noTurfCharge);
   const wantPathCharge = !_spNoChg && Boolean(
     profile.usePathChargeInTurf &&
     !brain.target &&
@@ -598,11 +599,19 @@ export function applySplatanaTurfPaint(brain, G, actor, dt, move, wantMove, base
       driveHorizontalTap(actor, wr, it, profile.reserveWindow);
       if (it.fire) it.squid = false;
     }
+    if (profile.archetype === 'heavy' && !it.squid) {
+      st.heavyKidHoldT = 0.16;
+      if (ctx) ctx.holdKid = true;
+    }
   } else {
     st.turfPathCharge = false;
     it.fire = false;
+    if (profile.archetype === 'heavy' && (st.heavyKidHoldT || 0) > 0) {
+      st.heavyKidHoldT = Math.max(0, st.heavyKidHoldT - safeDt);
+    }
+    const holdHeavyKid = profile.archetype === 'heavy' && (st.heavyKidHoldT || 0) > 0 && inkFrac >= 0.18;
     // Smooth squid transit between painted bands (absorbs 40F/50F ink recovery lock naturally)
-    if (onOwnInk && wantMove && !brain._coolerPickupPending && !wr.catalogState?.pending && !wr.catalogState?.melee) {
+    if (!holdHeavyKid && onOwnInk && wantMove && !brain._coolerPickupPending && !wr.catalogState?.pending && !wr.catalogState?.melee) {
       it.squid = true;
     }
   }
@@ -614,7 +623,8 @@ export function applySplatanaTurfPaint(brain, G, actor, dt, move, wantMove, base
     : (typeof resolvePathStrafeScale === 'function'
         ? resolvePathStrafeScale(brain, G, actor, actor.weapon, 'splatana', ctx)
         : 0.18);
-  const strafeRatio = clamp(profile.paintStrafe * pathScale, 0, 0.85);
+  const effPaintStrafe = Number.isFinite(_spOv?.paintStrafe) ? _spOv.paintStrafe : profile.paintStrafe;
+  const strafeRatio = clamp(effPaintStrafe * pathScale, 0, 0.85);
 
   if (ctx && (activelyPainting || st.turfPathCharge)) {
     ctx.strafeHandled = true;
@@ -686,8 +696,8 @@ export function applySplatanaTurfPaint(brain, G, actor, dt, move, wantMove, base
   const anchorYaw = Number.isFinite(rawBaseYaw)
     ? rawBaseYaw
     : (Number.isFinite(ctx?.currentWantYaw) ? ctx.currentWantYaw : ctx.wantYaw);
-  const maxFollow = profile.maxFollowYaw || 0.42;
-  const laneStep = profile.laneStepYaw || 0.36;
+  const laneStep = Number.isFinite(_spOv?.paintSweepAmp) ? _spOv.paintSweepAmp : (profile.laneStepYaw || 0.36);
+  const maxFollow = Math.max(profile.maxFollowYaw || 0.42, laneStep);
   const laneIdx = st.laneIdx || 0;
 
   let desiredOff = 0;
@@ -715,7 +725,7 @@ export function applySplatanaTurfPaint(brain, G, actor, dt, move, wantMove, base
 
   const out = st.aimOut;
   out.wantYaw = wrapAngle(anchorYaw + st.smoothYawOff);
-  out.wantPitch = profile.paintPitch;
+  out.wantPitch = Number.isFinite(_spOv?.paintPitch) ? _spOv.paintPitch : profile.paintPitch;
   return out;
 }
 

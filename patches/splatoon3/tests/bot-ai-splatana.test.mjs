@@ -750,3 +750,29 @@ test('Decavitator (s3-saber-heavy) prioritizes 80+40 combo_followup inside lunge
   assert.equal(stepBrain._splatanaAI.plan, 'step_slash');
   assert.ok(aim && Math.abs(aim.wantYaw) <= 0.14 + 1e-6, `step_slash yawShift must be capped <= 0.14 rad, got ${aim?.wantYaw}`);
 });
+
+test('Decavitator (s3-saber-heavy) turf paint applies weapon overrides and suppresses 1-tick squid flicker via ctx.holdKid', () => {
+  const heavy = makeSplatanaActor('s3-saber-heavy', 'WeaponSaberHeavy', { groundTeam: 1 });
+  const brain = { t: 2.0, paintPause: 0, _turfPaintLatch: true };
+  const ctx1 = { needPaint: true, pitchReady: true, holdKid: false };
+  const aim = applySplatanaTurfPaint(brain, {}, heavy, 1 / 60, makeMove(0, 1), true, 0, 0.85, ctx1);
+  assert.ok(aim && Math.abs(aim.wantPitch - (-0.02)) < 1e-6, `expected override paintPitch -0.02, got ${aim?.wantPitch}`);
+  assert.equal(ctx1.holdKid, true, 'sets ctx.holdKid during active Decavitator turf painting');
+  assert.equal(heavy.intent.squid, false);
+
+  // Brief 1-tick !wantPaintNow flicker must not immediately flip to squid, and must not set ctx.holdKid
+  heavy._prevIntent.fire = false;
+  heavy.weaponRunner.cooldown = 0.15;
+  const ctxFlicker = { needPaint: false, pitchReady: true, holdKid: false };
+  applySplatanaTurfPaint(brain, {}, heavy, 1 / 60, makeMove(0, 1), true, 0, 0.85, ctxFlicker);
+  assert.equal(ctxFlicker.holdKid, false, 'never sets ctx.holdKid when !wantPaintNow');
+  assert.equal(heavy.intent.squid, false, 'hysteresis prevents 1-tick squid flicker on paint boundary');
+
+  // After hysteresis expires, sustained !wantPaintNow transitions cleanly into squid transit
+  for (let i = 0; i < 15; i++) {
+    const ctxTransit = { needPaint: false, pitchReady: true, holdKid: false };
+    applySplatanaTurfPaint(brain, {}, heavy, 1 / 60, makeMove(0, 1), true, 0, 0.85, ctxTransit);
+    assert.equal(ctxTransit.holdKid, false);
+  }
+  assert.equal(heavy.intent.squid, true, 'transitions to squid transit once hysteresis expires');
+});
