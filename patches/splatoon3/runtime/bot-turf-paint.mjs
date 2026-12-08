@@ -143,6 +143,26 @@ export function hasRealPaintArena(G) {
   return false;
 }
 
+const TARGET_CHARGER_7_IDS = Object.freeze(new Set([
+  'charger',
+  'charger_scope',
+  's3-charger-normalscope',
+  's3-charger-long',
+  's3-charger-longscope',
+  's3-charger-pencil',
+  's3-charger-light',
+]));
+
+const TARGET_CHARGER_7_REAL_REACH = Object.freeze({
+  charger: 24.04,
+  charger_scope: 24.04,
+  's3-charger-normalscope': 26.04,
+  's3-charger-long': 29.05,
+  's3-charger-longscope': 31.05,
+  's3-charger-pencil': 26.04,
+  's3-charger-light': 19.56,
+});
+
 const TARGET_LONG_PROBE_PROFILES = Object.freeze({
   's3-charger-longscope': Object.freeze({ dMid: 14.8, rMid: 4.5, dNear: 4.2, dFlank: 14.5, flankAngle: 0.30 }),
   's3-charger-normalscope': Object.freeze({ dMid: 14.0, rMid: 4.5, dNear: 4.0, dFlank: 13.8, flankAngle: 0.34 }),
@@ -1394,9 +1414,11 @@ export function botApplyTurfPaintMechanics(brain, G, actor, dt, move, wantMove, 
   }
   const strafeHandled = _paintCtx.strafeHandled === true;
   const _isV3Charger = _mechWid === 's3-charger-pencil' || _mechWid === 's3-charger-light';
+  const _isTargetCharger7 = TARGET_CHARGER_7_IDS.has(_mechWid);
   brain._turfHoldKid = Boolean(
     (rawFamily === 'charger' && (wr?.catalogState?.rounds || 0) > 0 && !it.squid) ||
     (_isV3Charger && !it.squid && (wr?.charging || wr?.catalogState?.pending)) ||
+    (_isTargetCharger7 && !it.squid && (wr?.s3ReleaseHold || wr?.catalogState?.pending)) ||
     (wantPaintNow && !it.squid &&
       (rawFamily === 'brush' || rawFamily === 'splatana' || rawFamily === 'roller' ||
        rawFamily === 'charger' || rawFamily === 'stringer' || rawFamily === 'blaster' || rawFamily === 'slosher') &&
@@ -1707,7 +1729,11 @@ export function botApplyTurfCombatPaint(brain, G, actor, dt, move, wantMove, wan
   }
 
   // 5. Long-range charge cancellation
-  const _maxCancelDist = rawFamily === 'splatana' ? (actor?.weapon?.id === 's3-saber-lite' ? Math.max(range * 1.38, 18.0) : range * 1.32) : range * 1.12;
+  const _cancelWid = actor?.weapon?.id;
+  const _chargerRealReach = rawFamily === 'charger' && _cancelWid ? TARGET_CHARGER_7_REAL_REACH[_cancelWid] : 0;
+  const _maxCancelDist = rawFamily === 'splatana'
+    ? (_cancelWid === 's3-saber-lite' ? Math.max(range * 1.38, 18.0) : range * 1.32)
+    : (_chargerRealReach > 0 ? Math.max(range * 1.12, _chargerRealReach * 1.16) : range * 1.12);
   if ((rawFamily === 'splatana' || rawFamily === 'stringer' || rawFamily === 'charger') && dist > _maxCancelDist) {
     if (wr?.charging && wr.charge >= 0.15) {
       it.fire = false;

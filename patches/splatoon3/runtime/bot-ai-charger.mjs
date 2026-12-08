@@ -34,10 +34,12 @@ export const LONG_CHARGER_V2_IDS = Object.freeze(new Set([
 // Authentic catalog full-charge horizontal reach (m) for V2 long/scoped chargers
 const REAL_CHARGER_REACH = Object.freeze({
   charger: 24.04,
-  charger_scope: 27.0,
+  charger_scope: 24.04,
   's3-charger-normalscope': 26.04,
   's3-charger-long': 29.05,
   's3-charger-longscope': 31.05,
+  's3-charger-pencil': 26.04,
+  's3-charger-light': 19.56,
 });
 
 function resolveProbeGroundY(G, x, z, fallbackY) {
@@ -1008,8 +1010,14 @@ export function applyChargerTurfPaint(brain, G, actor, dt, move, wantMove, baseY
     brain.paintPause = 0.02;
   }
 
-  // Respect release-hold and partial-charge squid-cancel recovery windows strictly
-  if (wr?.s3ReleaseHold || (wr?.s3ChargerCancelSwimRemaining || 0) > 1e-6) {
+  // Respect release-hold, catalog tap-pending, and partial-charge squid-cancel recovery windows strictly
+  const isTargetCharger7 = Boolean(w?.id && REAL_CHARGER_REACH[w.id]);
+  if (wr?.s3ReleaseHold || (isTargetCharger7 && wr?.catalogState?.pending)) {
+    it.fire = false;
+    it.squid = false;
+    return null;
+  }
+  if ((wr?.s3ChargerCancelSwimRemaining || 0) > 1e-6) {
     it.fire = false;
     return null;
   }
@@ -1461,8 +1469,13 @@ export function applyChargerCombat(brain, G, actor, dt, move, ctx) {
     brain._chargerJumpCd = Math.max(0, brain._chargerJumpCd - safeDt);
   }
 
-  // Respect release-hold / cancel-swim recovery locks
-  if (wr.s3ReleaseHold || (wr.s3ChargerCancelSwimRemaining || 0) > 1e-6) {
+  // Respect release-hold / catalog tap-pending / cancel-swim recovery locks
+  if (wr.s3ReleaseHold || (Boolean(w?.id && REAL_CHARGER_REACH[w.id]) && wr.catalogState?.pending)) {
+    it.fire = false;
+    it.squid = false;
+    return null;
+  }
+  if ((wr.s3ChargerCancelSwimRemaining || 0) > 1e-6) {
     it.fire = false;
     return null;
   }
