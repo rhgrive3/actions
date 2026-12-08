@@ -184,7 +184,7 @@ export const SLOSHER_ARCHETYPES = Object.freeze({
     combatLowInk: 0.22,
     evadeJumpCd: 0,
     paintSectorStepRad: 0.34,
-    paintSwimCdMin: 0.22,
+    paintSwimCdMin: 0.30,
   }),
   dread: Object.freeze({
     key: 'dread',
@@ -736,13 +736,17 @@ export function applySlosherTurfPaint(brain, G, actor, dt, move, wantMove, baseY
   // 2. Rhythmic inter-swing 3-lane sector stepping for non-sweeping Sloshers
   // (Standard Slosher, Sloshing Machine, Explosher) so consecutive swings coat fresh lanes.
   if (arch.paintSectorStepRad > 0) {
+    const isExplosher = arch.key === 'explosher';
+    const cycleMod = isExplosher ? 3 : 4;
     const prevCd = brain._slosherPrevCd || 0;
     if (cd > 0.10 && prevCd <= 0.05) {
-      brain._slosherSectorIdx = ((brain._slosherSectorIdx || 0) + 1) % 4;
+      brain._slosherSectorIdx = ((brain._slosherSectorIdx || 0) + 1) % cycleMod;
     }
     brain._slosherPrevCd = cd;
     if (ctx?.preserveAim !== true && Number.isFinite(baseYaw)) {
-      const lanePattern = brain._slosherSectorIdx === 1 ? 1 : (brain._slosherSectorIdx === 3 ? -1 : 0);
+      const lanePattern = isExplosher
+        ? (brain._slosherSectorIdx === 1 ? 1 : (brain._slosherSectorIdx === 2 ? -1 : 0))
+        : (brain._slosherSectorIdx === 1 ? 1 : (brain._slosherSectorIdx === 3 ? -1 : 0));
       const flankBias = ctx?.cache?.flankBias || 0;
       _slosherPaintAimOut.wantYaw = baseYaw + lanePattern * arch.paintSectorStepRad + flankBias;
       const baseP = Number.isFinite(ctx.currentWantPitch) ? ctx.currentWantPitch : profile.pitch;

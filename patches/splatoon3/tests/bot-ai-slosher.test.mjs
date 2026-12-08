@@ -357,3 +357,31 @@ test('Explosher H3: suppresses damage-hop jump and triggers rear squid disengage
   assert.equal(actor2.intent.fire, false, 'Explosher stops firing during emergency rear disengage');
   assert.ok(move2.z < -0.7, `Explosher retreats away from close threat, got move.z=${move2.z}`);
 });
+
+test('Explosher H4: uniform 3-lane turf sector cycle and reduced paint form-switching', () => {
+  const actor = makeSlosherActor('WeaponSlosherWashtub', 's3-slosher-washtub', 20.7, 0.117);
+  const profile = deriveTrackBPaintProfile(actor.weapon, 'slosher');
+  const brain = { _turfPaintValidated: true, _slosherPrevCd: 0 };
+  const move = makeMove();
+  const yaws = [];
+  for (let i = 0; i < 3; i++) {
+    // Simulate cooldown jump (0 -> 0.70) for each swing
+    brain._slosherPrevCd = 0;
+    actor.weaponRunner.cooldown = 0.70;
+    const aim = applySlosherTurfPaint(brain, {}, actor, 1 / 60, move, true, 0, 0.70, {
+      profile, wantPaintNow: true, currentWantYaw: 0, currentWantPitch: profile.pitch,
+    });
+    yaws.push(Number(aim.wantYaw.toFixed(2)));
+  }
+  // Must visit +0.34, -0.34, 0.00 evenly (no 50% center duplication)
+  assert.deepEqual(yaws, [0.34, -0.34, 0], `Explosher turf swings cycle 3 uniform lanes, got ${JSON.stringify(yaws)}`);
+
+  // At cooldown=0.26s (< 0.30s paintSwimCdMin), Explosher stays in kid form instead of thrashing into squid
+  actor.intent.squid = false;
+  actor.weaponRunner.cooldown = 0.26;
+  brain._slosherPrevCd = 0.28;
+  applySlosherTurfPaint(brain, {}, actor, 1 / 60, move, true, 0, 0.70, {
+    profile, wantPaintNow: true, currentWantYaw: 0, currentWantPitch: profile.pitch,
+  });
+  assert.equal(actor.intent.squid, false, 'Explosher avoids short squid thrash below 0.30s paintSwimCdMin');
+});
