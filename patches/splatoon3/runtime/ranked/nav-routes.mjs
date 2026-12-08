@@ -658,7 +658,33 @@ export function selectRankedRoute(brain, target, goal, engine, frame, G, opts = 
   if (startId < 0 || goalId < 0) return false;
 
   const p0 = nav.path(startId, goalId, actor.team);
-  if (!p0 || !p0.length) return false;
+  if (!p0 || !p0.length) {
+    // Isolated high platform reachable only via a paintable wall climb (NavGraph stays immutable).
+    if (typeof opts.findClimbCandidate === 'function'
+      && (typeof opts.consumeBudget !== 'function' || opts.consumeBudget(G, 2, actor.team))) {
+      const climb = opts.findClimbCandidate(brain, startId, goalId, nav, opts);
+      if (climb && Number.isInteger(climb.lowerId) && Number.isInteger(climb.upperId)
+        && nav.valid?.[climb.lowerId] && nav.valid?.[climb.upperId]) {
+        const defaultMaxIter = nav.defaultMaxIter
+          || (!nav.level?.native && nav.level?.layout?.map3 ? (nav.level.layout.navPathMaxIter ?? 6000) : 6000);
+        const legMaxIter = Math.max(1800, Math.round(defaultMaxIter * 0.40));
+        const l1 = nav.path(startId, climb.lowerId, actor.team, legMaxIter);
+        const l2 = l1 ? nav.path(climb.upperId, goalId, actor.team, legMaxIter) : null;
+        if (l1 && l2) {
+          const merged = dedupLoop(l1.concat(l2));
+          let joinIdx = -1;
+          for (let i = 0; i < merged.length - 1; i++) {
+            if (merged[i] === climb.lowerId && merged[i + 1] === climb.upperId) { joinIdx = i; break; }
+          }
+          if (joinIdx >= 0) {
+            commitRoute(brain, merged, goalId, targetPt, true, 'climb', { edge: climb, upperIndex: joinIdx + 1 }, nowT, action);
+            return true;
+          }
+        }
+      }
+    }
+    return false;
+  }
 
   const baseCost = computePathCost(nav, p0);
 

@@ -460,26 +460,66 @@ test('Forward probe cache throttles regionStats calls and clearRankedTransitLatc
   assert.equal(getProbeCalls(), 3);
 });
 
-test('Coordinates with stabilizeBotForm: immediate paint->swim after bypass cooldown without flicker', () => {
-  const { actor, brain, G, setPaintState } = makeFixture({ groundTeam: 0, fwdOwn: 0.0 });
+test('Coordinates with stabilizeBotForm: immediate paint->swim after >=0.28s paint without flicker', () => {
+  const { actor, brain, G, setPaintState } = makeFixture({ groundTeam: 1, fwdOwn: 0.9 });
   const move = makeMove(0, 1);
   const goal = { pos: [0, 0, 20], action: 'ride' };
   const ctx = { action: 'ride', horizontal: 20, weaponRange: 12 };
 
-  // Paint for 6 ticks (0.10s >= BOT_FORM_BYPASS_COOLDOWN 0.08s)
-  for (let i = 0; i < 6; i++) {
+  // Start in squid form so switching to kid arms stabilizeBotForm's 0.30s hold timer.
+  applyRankedNavMovementPaint(brain, 1 / 60, move, { x: 0, y: 0, z: 20 }, goal, { mode: 'tower' }, {}, G, ctx);
+  stabilizeBotForm(actor, 1 / 60, false, G);
+  assert.equal(actor.intent.squid, true);
+
+  // Hit unpainted ground -> paint for 18 ticks (0.30s >= 0.28s minimum paint dwell).
+  actor.groundTeam = 0;
+  setPaintState(0.0, 0);
+  for (let i = 0; i < 18; i++) {
     brain.t += 1 / 60;
     applyRankedNavMovementPaint(brain, 1 / 60, move, { x: 0, y: 0, z: 20 }, goal, { mode: 'tower' }, {}, G, ctx);
     stabilizeBotForm(actor, 1 / 60, false, G);
     assert.equal(actor.intent.squid, false);
   }
 
-  // Own ink appears -> transitions to squid immediately on the very first tick (bypassing 0.30s BOT_FORM_HOLD)
+  // Own ink appears -> triggers _s3BotFormIntentBypass and transitions to squid immediately.
   actor.groundTeam = 1;
   setPaintState(0.9, 0);
   brain.t += 1 / 60;
   applyRankedNavMovementPaint(brain, 1 / 60, move, { x: 0, y: 0, z: 19 }, goal, { mode: 'tower' }, {}, G, ctx);
+  assert.equal(actor._s3BotFormIntentBypass, true);
   stabilizeBotForm(actor, 1 / 60, false, G);
   assert.equal(actor.intent.squid, true);
   assert.equal(actor.intent.fire, false);
+});
+
+test('Airborne swim jump preserves squid momentum and roller on enemy ink with 3-10% ink still fires or delegates', () => {
+  const { actor, brain, G } = makeFixture({ groundTeam: 1, fwdOwn: 0.9 });
+  const move = makeMove(0, 1);
+  const goal = { pos: [0, 0, 20], action: 'ride' };
+  const ctx = { action: 'ride', horizontal: 20, weaponRange: 12 };
+
+  // Grounded swim first
+  const r1 = applyRankedNavMovementPaint(brain, 1 / 60, move, { x: 0, y: 0, z: 20 }, goal, { mode: 'tower' }, {}, G, ctx);
+  assert.equal(r1.handled, true);
+  assert.equal(actor.intent.squid, true);
+
+  // Jump into air (grounded = false, groundTeam = 0) -> must NOT fire in mid-air or break swim
+  actor.grounded = false;
+  actor.groundTeam = 0;
+  brain.t += 1 / 60;
+  const r2 = applyRankedNavMovementPaint(brain, 1 / 60, move, { x: 0, y: 0, z: 19 }, goal, { mode: 'tower' }, {}, G, ctx);
+  assert.equal(r2.handled, true);
+  assert.equal(actor.intent.fire, false);
+  assert.equal(actor.intent.squid, true);
+
+  // Roller on enemy ink with 8% ink must fire or yield UNHANDLED (never silent no-fire walk)
+  const fR = makeFixture({
+    groundTeam: 2,
+    fwdOwn: 0.0,
+    fwdEnemy: 0.8,
+    ink: 8,
+    weapon: { id: 'roller', kind: 'roller', behaviorKind: 'roller', range: 9, inkCost: 8.5, catalogRecord: { family: 'roller' } },
+  });
+  const rR = applyRankedNavMovementPaint(fR.brain, 1 / 60, makeMove(0, 1), { x: 0, y: 0, z: 20 }, goal, { mode: 'tower' }, {}, fR.G, ctx);
+  assert.ok(!rR.handled || fR.actor.intent.fire === true, 'roller on enemy ink with 8% ink must fire or delegate');
 });

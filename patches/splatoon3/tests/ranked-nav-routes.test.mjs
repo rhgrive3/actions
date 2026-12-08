@@ -367,3 +367,36 @@ test('10. Optional findClimbCandidate integrates external prebaked climb leg wit
   assert.equal(brain._rankedAltRoute, true);
   assert.ok(brain._rankedRouteKind === 'climb' || brain._rankedRouteKind === 'high');
 });
+
+test('11. Isolated high platform (p0 === null) rescues reachability via findClimbCandidate 2-leg join', () => {
+  const nodes = [
+    { id: 0, x: 0, y: 0, z: 0, nb: [{ to: 1, cost: 2 }] },
+    { id: 1, x: 0, y: 0, z: 2, nb: [{ to: 0, cost: 2 }] },
+    { id: 2, x: 0, y: 3, z: 3, nb: [{ to: 3, cost: 2 }] },
+    { id: 3, x: 0, y: 3, z: 5, nb: [{ to: 2, cost: 2 }] },
+  ];
+  const nav = {
+    nodes,
+    valid: [1, 1, 1, 1],
+    nearest(pt) { return pt.z < 2.5 ? 0 : 3; },
+    path(s, g) {
+      if (s === 0 && g === 3) return null; // isolated high platform
+      if (s === 0 && g === 1) return [0, 1];
+      if (s === 2 && g === 3) return [2, 3];
+      return null;
+    },
+  };
+  const actor = { team: 0, slot: 0, alive: true, hp: 100, pos: { x: 0, y: 0, z: 0 }, weapon: { range: 12 } };
+  const brain = { a: actor, t: 10, path: null, pi: 0, noProg: 0 };
+  const G = { nav, actors: [actor], time: 10 };
+  const climbEdge = { id: 'wall-0', lowerId: 1, upperId: 2, rise: 3.0, cost: 5.0, samples: [] };
+  const ok = selectRankedRoute(brain, { x: 0, y: 3, z: 5 }, { action: 'paint' }, { mode: 'zones' }, {}, G, {
+    action: 'paint',
+    findClimbCandidate: () => climbEdge,
+  });
+  assert.equal(ok, true);
+  assert.deepEqual(brain.path, [0, 1, 2, 3]);
+  assert.equal(brain._rankedRouteKind, 'climb');
+  assert.equal(brain._rankedClimbLeg?.edge, climbEdge);
+  assert.equal(brain._rankedClimbLeg?.upperIndex, 2);
+});

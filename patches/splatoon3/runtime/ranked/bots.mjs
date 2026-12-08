@@ -335,8 +335,9 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower) {
   brain._rankedPathRetry = Math.max(0, finite(brain._rankedPathRetry) - dt);
   const movedTarget = !brain._rankedGoalKey || horizontalDistance(brain._rankedGoalPos, target) > 1.1;
   const pathChanged = brain.path !== brain._rankedPathRef;
-  const pathExhausted = (!brain.path || brain.pi >= brain.path.length)
-    && (!(navFlags.reachability && towerRideEarly) || brain._rankedPathRetry <= 0);
+  const pathExhausted = (!brain.path && brain._rankedPathRetry <= 0)
+    || (Boolean(brain.path) && brain.pi >= brain.path.length
+      && (!(navFlags.reachability && towerRideEarly) || brain._rankedPathRetry <= 0));
   const needPath = !(navFlags.reachability && alreadyRidingEarly)
     && (movedTarget || pathChanged || brain.repath <= 0 || pathExhausted);
   if (needPath && typeof brain._pathTo === 'function') {
@@ -401,7 +402,7 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower) {
       brain._rankedGoalKey = key;
       brain._rankedGoalPos = { ...target };
       brain.repath = 0.35;
-      brain._rankedPathRetry = (navFlags.reachability && towerRideEarly) ? 0.35 : 0;
+      brain._rankedPathRetry = 0.35;
     }
   }
 
@@ -410,6 +411,13 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower) {
   let move = typeof brain._steer === 'function' ? brain._steer(dt) : null;
   if (dropUnsafe && brain.pi > prevPiForDrop) {
     brain.pi = prevPiForDrop;
+    const dropNode = G.nav.nodes[brain.path[prevPiForDrop]];
+    if (dropNode && move && typeof move.set === 'function') {
+      const ddx = dropNode.x - a.pos.x, ddz = dropNode.z - a.pos.z;
+      const ddl = Math.hypot(ddx, ddz);
+      if (ddl > 0.15) move.set(ddx / ddl, 0, ddz / ddl);
+      else move.set(0, 0, 0);
+    }
   }
   if (!move || typeof move.set !== 'function') return false;
   // A moving tower deck (and a few dropped objective objects) may not be a
@@ -862,6 +870,7 @@ export function installRankedBots(api = {}) {
       const row = rowForGoal;
       const riding = towerCombat && groundedTowerRider(actor, row, engine, match.rankedWorld);
       clearRankedTransitLatches(this);
+      resetRankedWallClimbState(this);
       let poleOrbiting = false;
       if (riding && !refill) {
         const riders = engine.rule?.state?.riders;
@@ -896,8 +905,9 @@ export function installRankedBots(api = {}) {
     }
     const _wcRiding = engine.mode === 'tower' && groundedTowerRider(actor, rowForGoal, engine, match.rankedWorld);
     const _wcClamThrow = engine.mode === 'clams' && goal.action === 'throw' && clamThrowAim(actor, goal, engine)?.reachable;
-    if (_rkFlags.climb && !G.level?.native && !carrier && !_wcRiding && !_wcClamThrow
-      && updateRankedWallClimb(this, G, dt, api.PLAYER)) {
+    if (carrier || _wcRiding || _wcClamThrow) {
+      resetRankedWallClimbState(this);
+    } else if (_rkFlags.climb && !G.level?.native && updateRankedWallClimb(this, G, dt, api.PLAYER)) {
       clearRankedTransitLatches(this);
       return result;
     }

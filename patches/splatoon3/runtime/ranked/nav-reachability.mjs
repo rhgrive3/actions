@@ -479,13 +479,31 @@ export function towerApproachPathFast(actor, nav, towerPos, halfSize, nativeTowe
 
   if (candidates.length === 0) return null;
   candidates.sort(compareApproachCandidate);
-  if (opts?.nodeOnly) {
-    const top = candidates[0];
-    return top ? { path: null, node: top.node, nodeId: top.id, score: top.heur, tried: 0 } : null;
-  }
-
   const frame = opts?.frame;
   const hasBlocked = typeof frame?.blocked === 'function';
+
+  if (opts?.nodeOnly) {
+    let chosen = null;
+    const limit = Math.min(candidates.length, TOWER_MAX_CANDIDATES);
+    for (let i = 0; i < limit; i++) {
+      const c = candidates[i];
+      if (hasBlocked) {
+        const sideX = (c.node.x - tx) / Math.max(c.toDeck, 1e-6);
+        const sideZ = (c.node.z - tz) / Math.max(c.toDeck, 1e-6);
+        const jumpStartX = tx + sideX * (hs + 0.45);
+        const jumpStartZ = tz + sideZ * (hs + 0.45);
+        try {
+          if (frame.blocked([c.node.x, c.node.y + 0.45, c.node.z], [jumpStartX, ty + 0.45, jumpStartZ]) === true) continue;
+        } catch {
+          continue;
+        }
+      }
+      chosen = c;
+      break;
+    }
+    if (!chosen) chosen = candidates[0];
+    return chosen ? { path: null, node: chosen.node, nodeId: chosen.id, score: chosen.heur, tried: 0 } : null;
+  }
   let best = null;
   let tried = 0;
 
@@ -616,7 +634,7 @@ export function computeTowerPoleOrbit(actor, towerPos, halfSize, targetPos, phys
   const rz = az - tz;
   const rDist = Math.hypot(rx, rz);
 
-  const slotSign = ((actor.slot ?? 0) % 2 === 0 ? 1 : -1) * (actor.team === 0 ? 1 : -1);
+  const slotSign = actor.team === 0 ? 1 : -1;
   let mx, mz;
   if (rDist > 0.05) {
     const ux = rx / rDist;

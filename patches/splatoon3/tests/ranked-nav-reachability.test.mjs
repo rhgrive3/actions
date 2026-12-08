@@ -222,3 +222,19 @@ test('isDropEdgeProgressSafe blocks early waypoint consumption while falling > 0
   // Walk edge -> always safe
   assert.equal(isDropEdgeProgressSafe({ path: [0, 1, 2], pi: 2 }, nav, { grounded: false, pos: { x: 2, y: 1.5, z: 0 } }), true);
 });
+
+test('computeTowerPoleOrbit assigns opposite angular directions for all 1v1 pairs including 0:0 vs 1:1', () => {
+  const towerPos = [0, 0, 0];
+  const hs = 1.4;
+  const a0 = { team: 0, slot: 0, pos: { x: 0.8, y: 0.4, z: 0 } };
+  const a1 = { team: 1, slot: 1, pos: { x: -0.8, y: 0.4, z: 0 } };
+  const phys = { los: () => false };
+  const out0 = { x: 0, y: 0, z: 0 };
+  const out1 = { x: 0, y: 0, z: 0 };
+  assert.equal(computeTowerPoleOrbit(a0, towerPos, hs, a1.pos, phys, out0), true);
+  assert.equal(computeTowerPoleOrbit(a1, towerPos, hs, a0.pos, phys, out1), true);
+  // Angular velocity sign around pole = x * vz - z * vx; opposite signs guarantee closing angle!
+  const ang0 = a0.pos.x * out0.z - a0.pos.z * out0.x;
+  const ang1 = a1.pos.x * out1.z - a1.pos.z * out1.x;
+  assert.ok(ang0 * ang1 < 0, `expected opposite angular directions, got ang0=${ang0}, ang1=${ang1}`);
+});

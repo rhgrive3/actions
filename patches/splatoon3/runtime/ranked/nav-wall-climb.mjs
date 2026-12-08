@@ -460,7 +460,7 @@ export function updateRankedWallClimb(brain, G, dt, PLAYER = null) {
   }
 
   const it = a.intent;
-  const nowT = Number.isFinite(brain.t) ? brain.t : (Number.isFinite(G.time) ? G.time : 0);
+  const nowT = Number.isFinite(G.time) ? G.time : (Number.isFinite(brain.t) ? brain.t : 0);
   const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 1 / 60;
   const P = PLAYER || { radius: 0.38 };
 
@@ -541,6 +541,11 @@ export function updateRankedWallClimb(brain, G, dt, PLAYER = null) {
   if (!brain._rankedWallClimb && !a.climbing && distLower > (edge.stanceDist || 2.0) + 0.8) {
     brain._rankedWallClimbActive = false;
     brain._navClimbIntent = false;
+    return false;
+  }
+  if (brain._rankedWallClimb && !a.climbing && brain._rankedWallClimb.phase !== 'LEDGE_MANTLE'
+    && distLower > (edge.stanceDist || 2.0) + 3.0) {
+    resetRankedWallClimbState(brain);
     return false;
   }
 
