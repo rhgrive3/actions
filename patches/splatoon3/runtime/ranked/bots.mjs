@@ -16,6 +16,21 @@ import {
   botRawWeaponFamily,
   botWeaponPaintProfile,
 } from '../bot-turf-paint.mjs';
+import { selectRankedRoute, resetRankedRouteState } from './nav-routes.mjs';
+import { applyRankedNavMovementPaint, clearRankedTransitLatches } from './nav-movement-paint.mjs';
+import { getWallClimbIndex, findWallClimbCandidate, updateRankedWallClimb, resetRankedWallClimbState } from './nav-wall-climb.mjs';
+import { getNavTopologyCache, consumeAstarBudget, towerApproachPathFast, computeTowerBoardMove, computeTowerPoleOrbit, isDropEdgeProgressSafe } from './nav-reachability.mjs';
+const _navBoardScratch = { x: 0, y: 0, z: 0 };
+function navTacticsFlags(G) {
+  const ab = G?.match?.opts?.navTacticsAblation;
+  if (!ab) return { routes: true, paint: true, climb: true, reachability: true };
+  return {
+    routes: ab.routes !== false,
+    paint: ab.paint !== false,
+    climb: ab.climb !== false,
+    reachability: ab.reachability !== false,
+  };
+}
 const _rankedPaintOpts = {
   currentWantYaw: 0,
   currentWantPitch: 0,
@@ -308,31 +323,71 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower) {
     brain._rankedBarrierCenter = null;
     brain._rankedBarrierApproach = null;
   }
+  const navFlags = navTacticsFlags(G);
   const dx = target.x - a.pos.x, dy = target.y - a.pos.y, dz = target.z - a.pos.z;
   const horizontal = Math.hypot(dx, dz);
+  const towerRideEarly = engine.mode === 'tower' && action === 'ride';
+  const towerPlatformEarly = engine.mode === 'tower' && (action === 'ride' || action === 'defend');
+  const rowEarly = towerPlatformEarly && a.grounded ? frameActor(a, frame) : null;
+  const alreadyRidingEarly = towerPlatformEarly
+    && groundedTowerRider(a, rowEarly, engine, G.match?.rankedWorld, towerRideEarly ? objective : null);
   brain._rankedPathRetry = Math.max(0, finite(brain._rankedPathRetry) - dt);
   const movedTarget = !brain._rankedGoalKey || horizontalDistance(brain._rankedGoalPos, target) > 1.1;
   const pathChanged = brain.path !== brain._rankedPathRef;
-  const needPath = movedTarget || pathChanged || brain.repath <= 0 || (!brain.path && brain._rankedPathRetry <= 0) || brain.pi >= brain.path?.length;
+  const pathExhausted = (!brain.path || brain.pi >= brain.path.length) && brain._rankedPathRetry <= 0;
+  const needPath = !(navFlags.reachability && alreadyRidingEarly)
+    && (movedTarget || pathChanged || brain.repath <= 0 || pathExhausted);
   if (needPath && typeof brain._pathTo === 'function') {
     const key = `${action}:${target.x.toFixed(1)}:${target.y.toFixed(1)}:${target.z.toFixed(1)}`;
     const jumpVelocity = finite(PLAYER?.jumpVel, 8.4);
     const gravity = Math.max(1, finite(PLAYER?.gravity, 25));
     const maxJumpHeight = jumpVelocity * jumpVelocity / (2 * gravity) + 0.22;
-    const foundTowerApproach = engine.mode === 'tower' && action === 'ride'
-      && specialAllowsMain(a)
-      && towerApproachPath(brain, target, engine, G, frame, maxJumpHeight, nativeTower);
-    // Only use the edge-target steering below after A* has selected a real
-    // static nav node. If the nav mesh has no reachable node, keep the clear
-    // short direct approach so a jump still carries the actor onto the deck.
+    let foundTowerApproach = false;
+    if (towerRideEarly && specialAllowsMain(a)) {
+      if (navFlags.reachability) {
+        const halfSize = Math.max(0.8, finite(engine.stage?.tower?.halfSize, 1.4));
+        const fastRes = towerApproachPathFast(a, G?.nav, target, halfSize, nativeTower, G, {
+          brain, engine, frame, jumpHeight: maxJumpHeight,
+        });
+        if (fastRes === true) {
+          foundTowerApproach = true;
+        } else if (fastRes && Array.isArray(fastRes.path) && fastRes.path.length) {
+          brain.path = fastRes.path;
+          brain.pi = Math.min(1, fastRes.path.length - 1);
+          brain.goal = fastRes.nodeId;
+          brain.bestD = Infinity;
+          brain.noProg = 0;
+          brain._rankedApproachNode = fastRes.nodeId;
+          foundTowerApproach = true;
+        }
+      } else {
+        foundTowerApproach = towerApproachPath(brain, target, engine, G, frame, maxJumpHeight, nativeTower);
+      }
+    }
     if (!foundTowerApproach) brain._rankedApproachNode = null;
     const maxUp = action === 'ride' ? 4.2 : 2.5;
-    if (foundTowerApproach || brain._pathTo(target, maxUp)) {
+    let routed = foundTowerApproach;
+    if (!routed && navFlags.routes) {
+      const topo = navFlags.reachability && G?.nav ? getNavTopologyCache(G.nav) : null;
+      const climbIdx = navFlags.climb && !G?.level?.native && G?.nav ? getWallClimbIndex(G.nav, G.level, G.physics, PLAYER) : null;
+      const wRange = finite(typeof brain._range === 'function' ? brain._range() : a.weapon?.range, 10);
+      routed = selectRankedRoute(brain, target, goal, engine, frame, G, {
+        action,
+        maxUp,
+        mainSccMask: topo?.mainSccMask || null,
+        climbIndex: climbIdx,
+        consumeBudget: navFlags.reachability ? consumeAstarBudget : null,
+        findClimbCandidate: climbIdx
+          ? (br, sId, gId, n, o) => findWallClimbCandidate(n, G.level, G.physics, PLAYER, sId, gId, wRange, o.mainSccMask, br._rankedClimbBlacklist, G.time)
+          : null,
+      });
+    }
+    if (routed || brain._pathTo(target, maxUp)) {
       brain._rankedPathRef = brain.path;
       brain._rankedGoalKey = key;
       brain._rankedGoalPos = { ...target };
-      brain.repath = action === 'ride' ? 0.45 : 0.7;
-      brain._rankedPathRetry = 0;
+      brain.repath = action === 'ride' ? 0.45 : (brain._rankedAltRoute ? 1.2 : 0.7);
+      brain._rankedPathRetry = action === 'ride' ? 0.35 : 0.25;
     } else {
       brain._rankedPathRef = brain.path;
       brain._rankedGoalKey = key;
@@ -342,6 +397,7 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower) {
     }
   }
 
+  if (navFlags.reachability && G?.nav) isDropEdgeProgressSafe(brain, G.nav, a);
   let move = typeof brain._steer === 'function' ? brain._steer(dt) : null;
   if (!move || typeof move.set !== 'function') return false;
   // A moving tower deck (and a few dropped objective objects) may not be a
@@ -379,11 +435,15 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower) {
     const mag=Math.min(.35,Math.max(.03,(approachHorizontal-.09)*.65));
     move.set(approachDx/approachHorizontal*mag,0,approachDz/approachHorizontal*mag);
   }
-  const towerRide = engine.mode === 'tower' && action === 'ride';
-  const towerPlatformAction = engine.mode === 'tower' && (action === 'ride' || action === 'defend');
-  const row = towerPlatformAction && a.grounded ? frameActor(a, frame) : null;
-  const alreadyRiding = towerPlatformAction
-    && groundedTowerRider(a, row, engine, G.match?.rankedWorld, towerRide ? objective : null);
+  const towerRide = towerRideEarly;
+  const towerPlatformAction = towerPlatformEarly;
+  const alreadyRiding = alreadyRidingEarly;
+  if (navFlags.reachability && towerRide && !sourceBoarding && !alreadyRiding) {
+    const hs = Math.max(0.8, finite(engine.stage?.tower?.halfSize, 1.4));
+    if (computeTowerBoardMove(a, target, engine.rule?.state?.vel, hs, horizontal, dy, _navBoardScratch)) {
+      move.set(_navBoardScratch.x, 0, _navBoardScratch.z);
+    }
+  }
   if (alreadyRiding) move.set(0, 0, 0);
 
   const originalSpecial = !!it.special;
@@ -417,7 +477,7 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower) {
   // Hop onto the moving tower deck when the route reaches its side. The
   // normal path graph remains authoritative for safe approach and edge checks.
   if (towerRide && !sourceBoarding && !alreadyRiding && a.grounded && dy > 0.25
-    && horizontal <= finite(engine.stage?.tower?.halfSize, 1.4) + 1.35 && brain.jumpCd <= 0) {
+    && horizontal <= finite(engine.stage?.tower?.halfSize, 1.4) + (navFlags.reachability ? 1.55 : 1.35) && brain.jumpCd <= 0) {
     it.jump = true; brain.jumpCd = 0.65;
   }
 
@@ -470,7 +530,29 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower) {
   //   apply weapon-safe firing cadence (prevents charge & non-spy brella lockups).
   // - Layer 2 (zones paint / clamCollectFire / off-ink carry / unaimed defend): delegate to
   //   bot-turf-paint.mjs (9-arg unified contract) so all 11 weapon families paint properly.
-  if (!rainmakerCarrier && action !== 'throw' && specialAllowsMain(a)) {
+  let rankedTransitHandled = false;
+  if (navFlags.paint && !rainmakerCarrier && specialAllowsMain(a)) {
+    const halfSizeForTransit = Math.max(0.8, finite(engine.stage?.tower?.halfSize, 1.4));
+    const wRangeTransit = finite(typeof brain._range === 'function' ? brain._range() : a.weapon?.range, 10);
+    let barrierClear = false;
+    if (action === 'barrier') {
+      barrierClear = true;
+      if (typeof frame?.blocked === 'function' && aim) {
+        try { barrierClear = frame.blocked([a.pos.x, a.pos.y + 1.1, a.pos.z], [aim.x, aim.y, aim.z]) !== true; }
+        catch { barrierClear = false; }
+      }
+    }
+    const transit = applyRankedNavMovementPaint(brain, dt, move, target, goal, engine, frame, G, {
+      action, horizontal, dy, wantYaw, wantPitch, alreadyRiding, rainmakerCarrier, clamThrow,
+      towerHalfSize: halfSizeForTransit, barrierLosClear: barrierClear, weaponRange: wRangeTransit,
+    });
+    if (transit?.handled) {
+      rankedTransitHandled = true;
+      if (Number.isFinite(transit.wantYaw)) wantYaw = transit.wantYaw;
+      if (Number.isFinite(transit.wantPitch)) wantPitch = transit.wantPitch;
+    }
+  }
+  if (!rankedTransitHandled && !rainmakerCarrier && action !== 'throw' && specialAllowsMain(a)) {
     const inkFrac = Math.max(0, Math.min(1, finite(a.ink, 0) / 100));
     const hasPaintField = !!(G?.paint && typeof G.paint.regionStats === 'function');
     const isLayer1 =
@@ -623,7 +705,7 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower) {
   // through enemy ink at its slow speed. Keep it, except for the Rainmaker
   // carrier's charge cycle, a shield attack (already firing) and a ready throw.
   const throwReady = action === 'throw' && clamThrow?.reachable && brain._rankedThrowCd <= 0;
-  if (nativeFootPaint && !rainmakerCarrier && action !== 'barrier' && !throwReady) {
+  if (!rankedTransitHandled && nativeFootPaint && !rainmakerCarrier && action !== 'barrier' && !throwReady) {
     it.fire = nativeFootFire;
     it.squid = false;
     wantPitch = -0.42;
@@ -688,6 +770,9 @@ export function installRankedBots(api = {}) {
         this._refillElapsed = 0;
         this._puddleAttempts = 0;
         this._rankedSafePrevFire = false;
+        resetRankedRouteState(this);
+        clearRankedTransitLatches(this);
+        resetRankedWallClimbState(this);
       }
       return update.call(this, dt);
     }
@@ -729,6 +814,11 @@ export function installRankedBots(api = {}) {
     // A screened native wall/drop transition owns ordinary inputs until actual
     // touchdown. Objective steering resumes after that physical transition.
     if (G.level?.native && this._nativeTraversalHandled) return result;
+    const _rkFlags = navTacticsFlags(G);
+    if (_rkFlags.climb && !G.level?.native && updateRankedWallClimb(this, G, dt, api.PLAYER)) {
+      clearRankedTransitLatches(this);
+      return result;
+    }
     const frame = engine.frame || { actors: [], inputs: {} };
     let rowForGoal;
     const goal = engine.rule?.botGoal?.((rowForGoal = frameActor(actor, frame)), frame);
@@ -763,18 +853,33 @@ export function installRankedBots(api = {}) {
       && typeof oldTail === 'function') {
       const row = rowForGoal;
       const riding = towerCombat && groundedTowerRider(actor, row, engine, match.rankedWorld);
+      clearRankedTransitLatches(this);
+      let poleOrbiting = false;
       if (riding && !refill) {
-        // Aim and weapon-specific charge/release still come from combat. A
-        // rider must not strafe off the moving deck while defending it.
-        nativeTail[1].set(0, 0, 0);
-        nativeTail[5] = false;
-        this.mvMag = 0;
-        this.noProg = 0;
-        this._needJump = false;
-        actor.intent.jump = false;
+        const riders = engine.rule?.state?.riders;
+        const contested = Array.isArray(riders) && riders[0] > 0 && riders[1] > 0;
+        const towerPos = engine.rule?.state?.position;
+        const hs = Math.max(0.8, finite(engine.stage?.tower?.halfSize, 1.4));
+        if (_rkFlags.reachability && contested && towerPos && enemy?.pos
+          && computeTowerPoleOrbit(actor, towerPos, hs, enemy.pos, G.physics, _navBoardScratch)) {
+          nativeTail[1].set(_navBoardScratch.x, 0, _navBoardScratch.z);
+          nativeTail[5] = true;
+          this._needJump = false;
+          actor.intent.jump = false;
+          poleOrbiting = true;
+        } else {
+          // Aim and weapon-specific charge/release still come from combat. A
+          // rider must not strafe off the moving deck while defending it.
+          nativeTail[1].set(0, 0, 0);
+          nativeTail[5] = false;
+          this.mvMag = 0;
+          this.noProg = 0;
+          this._needJump = false;
+          actor.intent.jump = false;
+        }
       }
       oldTail.apply(this, nativeTail);
-      if (riding && !refill) holdGroundedTowerRider(this, actor);
+      if (riding && !refill && !poleOrbiting) holdGroundedTowerRider(this, actor);
       return result;
     }
     // Native perception and reaction timing still run; restore steer progress

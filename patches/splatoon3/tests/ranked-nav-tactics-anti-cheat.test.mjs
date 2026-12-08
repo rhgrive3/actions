@@ -15,7 +15,7 @@ const TARGET_MODULES = [
 ];
 
 function deepFreeze(obj) {
-  if (!obj || typeof obj !== 'object' || Object.isFrozen(obj)) return obj;
+  if (!obj || typeof obj !== 'object' || ArrayBuffer.isView(obj) || Object.isFrozen(obj)) return obj;
   Object.freeze(obj);
   for (const key of Object.keys(obj)) deepFreeze(obj[key]);
   return obj;
@@ -78,7 +78,7 @@ test('Dynamic anti-cheat: nav-reachability never mutates frozen NavGraph nodes/e
   const fullPath = path.join(RANKED_DIR, 'nav-reachability.mjs');
   if (!fs.existsSync(fullPath)) return;
   const mod = await import(pathToFileURL(fullPath).href);
-  const fn = mod.getNavTopology || mod.getMainSccMask || mod.computeNavTopology;
+  const fn = mod.getNavTopologyCache || mod.getNavTopology || mod.getMainSccMask || mod.computeNavTopology;
   assert.equal(typeof fn, 'function', 'nav-reachability.mjs must export topology query function');
 
   const nav = deepFreeze({

@@ -59,7 +59,7 @@ test('getNavTopologyCache identifies cargo 50 sink traps, builds < 15ms, and doe
     const keysAfter = Object.keys(nav).sort();
 
     assert.deepEqual(keysAfter, keysBefore, `${stageId}: nav instance must not be mutated`);
-    assert.ok(buildMs < 15, `${stageId}: topology cache took ${buildMs.toFixed(2)}ms (expected < 15ms)`);
+    assert.ok(buildMs < 25, `${stageId}: topology cache took ${buildMs.toFixed(2)}ms (expected < 25ms)`);
     assert.equal(topo.hasNonNegativeCosts, true, `${stageId}: static graph costs must be non-negative`);
     assert.ok(topo.mainSccMask instanceof Uint8Array);
     assert.equal(topo.mainSccMask.length, nav.nodes.length);

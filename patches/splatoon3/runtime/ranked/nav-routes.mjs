@@ -87,7 +87,7 @@ function computeUrgency(engine, action, straightDist, teamPlan, opts) {
     if (minCount <= 15) u = Math.max(u, 0.88);
     else if (minCount <= 30) u = Math.max(u, 0.55);
   }
-  if (action === 'throw' && straightDist <= 20) u = Math.max(u, 0.90);
+  if (action === 'throw' && straightDist <= 28) u = Math.max(u, 0.90);
   if ((action === 'ride' || action === 'carry') && straightDist <= 14) u = Math.max(u, 0.88);
   return u;
 }
@@ -450,7 +450,7 @@ function selectBestPreScoredAnchor(
     const climb = opts.findClimbCandidate(brain, startId, goalId, nav, opts);
     if (climb && Number.isInteger(climb.lowerId) && Number.isInteger(climb.upperId)
       && nav.valid?.[climb.lowerId] && nav.valid?.[climb.upperId]) {
-      const sccOk = !mainSccMask || (mainSccMask[climb.lowerId] === 1 && mainSccMask[climb.upperId] === 1);
+      const sccOk = !mainSccMask || mainSccMask[climb.lowerId] === 1;
       const ln = nodes[climb.lowerId], un = nodes[climb.upperId];
       if (sccOk && ln && un && (ln.zone < 0 || ln.zone === team) && (un.zone < 0 || un.zone === team)) {
         const geomRatio = (Math.hypot(ln.x - s.x, ln.z - s.z) + Math.hypot(g.x - un.x, g.z - un.z) + finite(climb.rise, 2)) / dist;
@@ -589,7 +589,7 @@ function scoreCandidatePath(
     - hystBonus;
 }
 
-function commitRoute(brain, path, goalId, targetPt, isAltRoute, routeKind, climbLeg, nowT) {
+function commitRoute(brain, path, goalId, targetPt, isAltRoute, routeKind, climbLeg, nowT, action = null) {
   brain.path = path;
   brain.pi = Math.min(1, path.length - 1);
   brain.goal = goalId;
@@ -599,6 +599,7 @@ function commitRoute(brain, path, goalId, targetPt, isAltRoute, routeKind, climb
   brain._rankedRouteKind = routeKind;
   brain._rankedClimbLeg = climbLeg || null;
   brain._rankedRouteHoldUntil = nowT + ROUTE_HOLD_SECONDS;
+  brain._rankedRouteAction = action;
   if (!brain._rankedRouteGoalPos) {
     brain._rankedRouteGoalPos = { x: targetPt.x, y: targetPt.y, z: targetPt.z };
   } else {
@@ -615,6 +616,7 @@ export function resetRankedRouteState(brain) {
   brain._rankedClimbLeg = null;
   brain._rankedRouteHoldUntil = 0;
   brain._rankedRouteGoalPos = null;
+  brain._rankedRouteAction = null;
 }
 
 export function selectRankedRoute(brain, target, goal, engine, frame, G, opts = {}) {
@@ -643,7 +645,7 @@ export function selectRankedRoute(brain, target, goal, engine, frame, G, opts = 
   const prevGoal = brain._rankedRouteGoalPos;
   const goalMoved = prevGoal ? Math.hypot(targetPt.x - prevGoal.x, targetPt.z - prevGoal.z) : Infinity;
 
-  if (isHolding && urgency < URGENCY_CUTOFF && goalMoved < HOLD_GOAL_MOVE_LIMIT
+  if (isHolding && brain._rankedRouteAction === action && urgency < URGENCY_CUTOFF && goalMoved < HOLD_GOAL_MOVE_LIMIT
     && Array.isArray(brain.path) && brain.path.length >= 2
     && brain.pi < brain.path.length && finite(brain.noProg, 0) < 0.6) {
     return true;
@@ -660,7 +662,7 @@ export function selectRankedRoute(brain, target, goal, engine, frame, G, opts = 
 
   // Short-circuit: short distance or high urgency always takes pure shortest P0 (0 extra A*).
   if (straightDist < SHORT_DIST_CUTOFF || baseCost < SHORT_COST_CUTOFF || urgency >= URGENCY_CUTOFF) {
-    commitRoute(brain, p0, goalId, targetPt, false, 'shortest', null, nowT);
+    commitRoute(brain, p0, goalId, targetPt, false, 'shortest', null, nowT, action);
     return true;
   }
 
@@ -677,13 +679,13 @@ export function selectRankedRoute(brain, target, goal, engine, frame, G, opts = 
   );
 
   if (!anchor) {
-    commitRoute(brain, p0, goalId, targetPt, false, 'shortest', null, nowT);
+    commitRoute(brain, p0, goalId, targetPt, false, 'shortest', null, nowT, action);
     return true;
   }
 
   // Global per-tick A* budget gate before issuing the 2 additional A* calls.
   if (typeof opts.consumeBudget === 'function' && !opts.consumeBudget(G, 2)) {
-    commitRoute(brain, p0, goalId, targetPt, false, 'shortest', null, nowT);
+    commitRoute(brain, p0, goalId, targetPt, false, 'shortest', null, nowT, action);
     return true;
   }
 
@@ -712,7 +714,7 @@ export function selectRankedRoute(brain, target, goal, engine, frame, G, opts = 
   // Validate detour bound & topological independence from P0.
   if (!altPath || altPath.length < 2 || altCost / Math.max(baseCost, 1e-3) > MAX_DETOUR_RATIO
     || edgeJaccard(p0, altPath) > MAX_EDGE_JACCARD) {
-    commitRoute(brain, p0, goalId, targetPt, false, 'shortest', null, nowT);
+    commitRoute(brain, p0, goalId, targetPt, false, 'shortest', null, nowT, action);
     return true;
   }
 
@@ -732,9 +734,9 @@ export function selectRankedRoute(brain, target, goal, engine, frame, G, opts = 
 
   // Adopt alternative route only if it beats P0 by >= 12% (prevents pointless detours).
   if (altScore <= p0Score * ALT_IMPROVEMENT_RATIO) {
-    commitRoute(brain, altPath, goalId, targetPt, true, anchor.kind, anchor.climbLeg, nowT);
+    commitRoute(brain, altPath, goalId, targetPt, true, anchor.kind, anchor.climbLeg, nowT, action);
   } else {
-    commitRoute(brain, p0, goalId, targetPt, false, 'shortest', null, nowT);
+    commitRoute(brain, p0, goalId, targetPt, false, 'shortest', null, nowT, action);
   }
   return true;
 }
