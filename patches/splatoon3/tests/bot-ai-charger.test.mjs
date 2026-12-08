@@ -1162,14 +1162,23 @@ test('W2 R-PEN 5H: does not skip _pencilQueueIdx while loadedRounds > 0 and cool
     assert.ok(aim && Math.abs(aim.wantYaw - expectedShot2Yaw) < 1e-6, `frame ${f}: holds aim on queued shot 2 yaw`);
   }
 
-  // Once cooldown reaches 0, fires shot 2 on exact expectedShot2Yaw and advances queue to index 2
+  // Once cooldown reaches 0, press frame keeps queue locked on shot 2 yaw until round is consumed
   pencil.weaponRunner.cooldown = 0;
   const fireAim = applyChargerTurfPaint(brain, G, pencil, 1 / 60, makeMove(), true, 0, 0.48, {
     pitchReady: true, wantPaintNow: true, cache: { effOwn: 0.1, effEnemy: 0, flankBias: 0 },
   });
-  assert.equal(pencil.intent.fire, true, 'fires shot 2 once cooldown finishes');
-  assert.equal(brain._pencilQueueIdx, 2, 'advances _pencilQueueIdx to 2 only when shot 2 fires');
-  assert.ok(fireAim && Math.abs(fireAim.wantYaw - expectedShot2Yaw) < 1e-6, 'fires shot 2 at expected queued yaw');
+  assert.equal(pencil.intent.fire, true, 'presses fire for shot 2 once cooldown finishes');
+  assert.equal(brain._pencilQueueIdx, 1, 'holds _pencilQueueIdx at 1 on press frame so release stays aimed at shot 2');
+  assert.ok(fireAim && Math.abs(fireAim.wantYaw - expectedShot2Yaw) < 1e-6, 'aims shot 2 at expected queued yaw');
+  // Release consumes round (rounds 4 -> 3) and advances queue to index 2 on next tick
+  pencil.weaponRunner.catalogState.rounds = 3;
+  pencil.weaponRunner.cooldown = 15 / 60;
+  pencil.intent.fire = false;
+  pencil._prevIntent.fire = false;
+  applyChargerTurfPaint(brain, G, pencil, 1 / 60, makeMove(), true, 0, 0.48, {
+    pitchReady: true, wantPaintNow: true, cache: { effOwn: 0.1, effEnemy: 0, flankBias: 0 },
+  });
+  assert.equal(brain._pencilQueueIdx, 2, 'advances _pencilQueueIdx to 2 after shot 2 is consumed');
 });
 
 // V1/V2/V3 Swarm Round 1 regression tests:

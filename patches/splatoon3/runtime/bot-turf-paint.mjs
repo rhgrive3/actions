@@ -546,7 +546,7 @@ export function botTrySprinklerTurfThrow(brain, G, actor, inkFrac, cache) {
   actor.intent.squid = false;
   brain.bombCd = minInterval;
   if (Number.isFinite(G?.time)) brain._lastSprinklerT = G.time;
-  brain._sprinklerRecoverT = isPencil ? 0.85 : 0.45;
+  brain._sprinklerRecoverT = isPencil ? 1.25 : 0.45;
   return true;
 }
 

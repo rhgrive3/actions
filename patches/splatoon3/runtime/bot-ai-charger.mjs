@@ -214,8 +214,8 @@ export const CHARGER_PAINT_TUNING = Object.freeze({
     sweepJitter: 0.06,
     flankPull: 0.45,
     strafeRatio: 0.48,        // Fast strafing while firing 5 loaded rounds
-    swimRefillFloor: 0.39,    // Recover before starting next 37.5% magazine load (removes 0.42..0.44 deadzone)
-    swimRefillResume: 0.52,   // Fast micro-refill resume for higher magazine turnover
+    swimRefillFloor: 0.40,    // Align with pencilStartMin (0.40) to eliminate 0.39..0.40 deadzone
+    swimRefillResume: 0.56,   // Leaves >= 18.5% ink after 37.5% full-charge magazine load
     postShotSwimMinCd: 0.05,
   }),
 });
@@ -391,6 +391,8 @@ function resetChargerLifeState(brain) {
   brain._chargerFullHoldT = 0;
   brain._pencilQueueLen = 0;
   brain._pencilQueueIdx = 0;
+  brain._pencilLastRounds = undefined;
+  brain._pencilRoundArmed = false;
   brain._chargerActiveTargetCharge = undefined;
   brain._chargerReleasing = false;
   brain._chargerReleasingYaw = undefined;
@@ -745,7 +747,7 @@ function scanChargerBestCorridor(brain, G, actor, tuning, baseYaw, isRanked, isP
       brain._chargerTargetGroundY = _rayGroundY[forward ? 0 : 4];
       brain._chargerTargetSampleD = _raySampleD[forward ? 0 : 4];
     } else {
-      // Remap wall/blocked slots around open unpainted rays with 0.24 rad non-overlapping spacing
+      // Remap wall/blocked slots onto unobstructed angles with >= 0.20 rad separation from existing lanes
       const anchorIdx = bestIdx;
       const anchorYaw = _rayYaws[anchorIdx];
       let outK = 0;
@@ -753,13 +755,46 @@ function scanChargerBestCorridor(brain, G, actor, tuning, baseYaw, isRanked, isP
         const idx = _pencilValidIdx[forward ? v : (validCount - 1 - v)];
         q[outK++] = _rayYaws[idx];
       }
-      let stepSign = forward ? 1 : -1;
-      let ring = 1;
-      while (outK < 5) {
-        const cand = wrapAngleRad(anchorYaw + stepSign * 0.24 * ring);
-        q[outK++] = cand;
-        stepSign = -stepSign;
-        if (stepSign === (forward ? 1 : -1)) ring++;
+      const isCandClear = (cand) => {
+        const csx = Math.sin(cand);
+        const ccz = Math.cos(cand);
+        let cWallDist = distToBounds(bounds, px, pz, csx, ccz, maxReach + 2.0);
+        if (rayOwner) {
+          _rayDir.x = csx;
+          _rayDir.y = 0;
+          _rayDir.z = ccz;
+          _rayHit.hit = false;
+          _rayHit.dist = 0;
+          const rc = rayOwner.raycast(_rayOrigin, _rayDir, maxReach + 2.0, _rayHit, true);
+          if (rc?.hit && Number.isFinite(rc.dist) && rc.dist >= 0 && rc.dist < cWallDist) {
+            cWallDist = rc.dist;
+          }
+        } else {
+          for (let b = 0; b < 5; b++) {
+            if (_rayEffReach[b] < 6.5 && Math.abs(angleDiffRad(cand, _rayYaws[b])) < 0.20) return false;
+          }
+        }
+        return Math.min(maxReach, Math.max(0, cWallDist - 1.0)) >= 6.5;
+      };
+      const isCandSeparated = (cand, minSepRad) => {
+        for (let j = 0; j < outK; j++) {
+          if (Math.abs(angleDiffRad(cand, q[j])) < minSepRad) return false;
+        }
+        return true;
+      };
+      const initSign = forward ? 1 : -1;
+      for (let pass = 0; pass < 3 && outK < 5; pass++) {
+        const minSepRad = pass === 1 ? 0.18 : 0.20;
+        const requireClear = pass < 2;
+        for (let ring = 1; ring <= 10 && outK < 5; ring++) {
+          for (let s = 0; s < 2 && outK < 5; s++) {
+            const sign = s === 0 ? initSign : -initSign;
+            const cand = wrapAngleRad(anchorYaw + sign * 0.22 * ring);
+            if (!isCandSeparated(cand, minSepRad)) continue;
+            if (requireClear && !isCandClear(cand)) continue;
+            q[outK++] = cand;
+          }
+        }
       }
       const firstValid = _pencilValidIdx[forward ? 0 : (validCount - 1)];
       brain._chargerTargetLen = _rayLens[firstValid];
@@ -1065,7 +1100,7 @@ export function applyChargerTurfPaint(brain, G, actor, dt, move, wantMove, baseY
   // 1. Micro-refill squid hysteresis on own ink:
   //    Exploit Charger's ultra-short 20F ink recovery lag to swim-regen between bursts
   //    instead of draining below 12% and stalling in forced refill mode.
-  const pencilCanMoveRefill = isPencil && onOwnInk && wantMove && cache?.multiActive === true && (cache.nearOwn || 0) >= 0.72;
+  const pencilCanMoveRefill = isPencil && onOwnInk && wantMove && cache?.multiActive === true && (cache.nearOwn || 0) >= 0.45;
   if (brain._chargerMicroRefill) {
     if (safeInk >= tuning.swimRefillResume || !onOwnInk || coolerPending || wr?.charging || hasStoredCharge || loadedRounds > 0) {
       brain._chargerMicroRefill = false;
@@ -1256,6 +1291,8 @@ export function applyChargerTurfPaint(brain, G, actor, dt, move, wantMove, baseY
             } else {
               scanChargerBestCorridor(brain, G, actor, tuning, baseYaw, isRanked, true);
             }
+            brain._pencilLastRounds = 4;
+            brain._pencilRoundArmed = false;
           } else if ((nowT - (brain._chargerScanT ?? -9)) >= 0.42) {
             scanChargerBestCorridor(brain, G, actor, tuning, baseYaw, isRanked, false);
           } else if ((isV2Long || w?.id === 's3-charger-long' || w?.id === 'charger_scope') && Number.isFinite(brain._chargerSecondYaw)) {
@@ -1291,11 +1328,29 @@ export function applyChargerTurfPaint(brain, G, actor, dt, move, wantMove, baseY
   // 4. Snipewriter 5H loaded magazine: fluidly sweep all 5 rounds across optimal 5-ray fan
   //    Already-paid rounds cost 0 ink — fire unconditionally whenever pitchReady so 0 rounds are wasted!
   if (isPencil && loadedRounds > 0) {
-    if (hasRealPaintGrid && ((brain._pencilQueueLen || 0) === 0 || (brain._pencilQueueIdx || 0) >= (brain._pencilQueueLen || 0))) {
+    if (hasRealPaintGrid && ((brain._pencilQueueLen || 0) === 0 || !brain._pencilYaws)) {
       scanChargerBestCorridor(brain, G, actor, tuning, baseYaw, isRanked, true);
+      brain._pencilLastRounds = loadedRounds;
+      brain._pencilRoundArmed = false;
     }
-    const qIdx = brain._pencilQueueIdx || 0;
-    const queuedYaw = hasRealPaintGrid && brain._pencilYaws && qIdx < (brain._pencilQueueLen || 0)
+    // Advance queue index only after an actual round consumption (loadedRounds decreased),
+    // never on the ZR-press frame, so the release frame stays locked on the current lane
+    // and the 5th shot never triggers a mid-magazine rescan overwrite.
+    if (brain._pencilLastRounds !== undefined && loadedRounds < brain._pencilLastRounds) {
+      const qLen = brain._pencilQueueLen || 0;
+      if (hasRealPaintGrid && brain._pencilYaws && qLen > 0) {
+        const nextIdx = Math.min(qLen - 1, (brain._pencilQueueIdx || 0) + 1);
+        brain._pencilQueueIdx = nextIdx;
+        brain._chargerTargetYaw = brain._pencilYaws[nextIdx];
+      }
+      brain._pencilLastRounds = loadedRounds;
+      brain._pencilRoundArmed = false;
+    } else if (brain._pencilLastRounds === undefined) {
+      brain._pencilLastRounds = loadedRounds;
+    }
+    const qLen = brain._pencilQueueLen || 0;
+    const qIdx = qLen > 0 ? Math.min(brain._pencilQueueIdx || 0, qLen - 1) : 0;
+    const queuedYaw = hasRealPaintGrid && brain._pencilYaws && qLen > 0
       ? brain._pencilYaws[qIdx]
       : brain._chargerTargetYaw;
     // Allow immediate firing of already-paid rounds even if turf latch briefly flips
@@ -1304,12 +1359,10 @@ export function applyChargerTurfPaint(brain, G, actor, dt, move, wantMove, baseY
     if (canFireLoaded && cdReady && readyPress(actor)) {
       it.fire = true;
       it.squid = false;
+      brain._pencilRoundArmed = true;
       if (hasRealPaintGrid && Number.isFinite(queuedYaw)) {
         recordChargerFiredYaw(brain, actor, queuedYaw);
-        brain._pencilQueueIdx = qIdx + 1;
-        brain._chargerTargetYaw = (brain._pencilYaws && brain._pencilQueueIdx < (brain._pencilQueueLen || 0))
-          ? brain._pencilYaws[brain._pencilQueueIdx]
-          : queuedYaw;
+        brain._chargerTargetYaw = queuedYaw;
       }
       advanceChargerFanSweep(brain, actor, tuning, cache, archetype, loadedRounds);
       if (wantMove) {
@@ -1327,6 +1380,10 @@ export function applyChargerTurfPaint(brain, G, actor, dt, move, wantMove, baseY
       it.squid = false;
     }
     return useCorridorAim ? makeChargerTurfAimOut(brain, queuedYaw, targetPitch) : null;
+  }
+  if (isPencil && loadedRounds === 0) {
+    brain._pencilLastRounds = undefined;
+    brain._pencilRoundArmed = false;
   }
 
   // 5. Post-shot cooldown on own ink: brief squid dip speeds repositioning & starts ink regen

@@ -1581,5 +1581,5 @@ test('V3/V1: R-PEN/5H & Bamboozler hold kid form on full-charge release frame an
   const okBrain = { bombCd: 0 };
   assert.equal(botTrySprinklerTurfThrow(okBrain, { match: { mode: 'turf', time: 60 }, time: 30 }, okPen, 0.85, cache), true, 'R-PEN allowed on own ink with 0 rounds');
   assert.equal(okPen.intent.sub, true);
-  assert.equal(okBrain._sprinklerRecoverT, 0.85);
+  assert.equal(okBrain._sprinklerRecoverT, 1.25);
 });
