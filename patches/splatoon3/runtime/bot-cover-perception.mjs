@@ -1,0 +1,490 @@
+// Track B (Role 1): Legal-information-only Bot perception snapshot & muzzle/wall-clip LOS.
+// Zero per-tick heap allocations; never reads live hidden target.{pos,vel,form,hp}
+// when isTargetStrictlyHidden(brain) is true.
+
+const EPS = 1e-9;
+const VEL_DECAY_TAU = 0.30;
+const VEL_ZERO_AGE = 0.45;
+const WALL_NORMAL_Y_MAX = 0.68;
+const AIM_CLIP_MAX_DIST = 3.5;
+
+function makeVec3(x = 0, y = 0, z = 0) {
+  return {
+    x, y, z,
+    set(nx, ny, nz) { this.x = nx; this.y = ny; this.z = nz; return this; },
+    copy(v) { this.x = v.x; this.y = v.y; this.z = v.z; return this; },
+  };
+}
+
+// Module-level reusable scratch objects (zero per-tick allocations).
+const _muzzle = makeVec3();
+const _targetAim = makeVec3();
+const _aimEnd = makeVec3();
+const _hit = {
+  hit: false,
+  dist: 0,
+  point: makeVec3(),
+  normal: makeVec3(),
+  block: -1,
+  face: -1,
+  u: 0,
+  v: 0,
+};
+
+function resolveRawFamily(weapon) {
+  if (!weapon) return 'shooter';
+  const catFam = weapon.catalogRecord?.family || weapon.family;
+  if (catFam) return catFam;
+  if (weapon.brush) return 'brush';
+  const src = weapon.sourceMainActor || '';
+  const id = weapon.id || '';
+  if (src.includes('Charger') || id.includes('charger')) return 'charger';
+  if (src.includes('Roller') || id.includes('roller')) return 'roller';
+  if (src.includes('Brush') || id.includes('brush')) return 'brush';
+  if (src.includes('Stringer') || id.includes('stringer')) return 'stringer';
+  if (src.includes('Saber') || src.includes('Splatana') || id.includes('saber') || id.includes('splatana')) return 'splatana';
+  if (src.includes('Spinner') || src.includes('Splatling') || id.includes('spinner') || id.includes('splatling')) return 'splatling';
+  if (src.includes('Shelter') || src.includes('Brella') || id.includes('shelter') || id.includes('brella')) return 'brella';
+  if (src.includes('Slosher') || id.includes('slosher')) return 'slosher';
+  if (src.includes('Blaster') || id.includes('blaster')) return 'blaster';
+  if (weapon.kind === 'dualies' || id.includes('dualies') || src.includes('Maneuver')) return 'dualies';
+  return weapon.behaviorKind || weapon.kind || 'shooter';
+}
+
+function resolveEffRange(weapon, family) {
+  if (!weapon) return 12;
+  if (family === 'charger' && Number.isFinite(weapon.rangeMax) && weapon.rangeMax > 0) {
+    return weapon.rangeMax;
+  }
+  return Number.isFinite(weapon.range) && weapon.range > 0 ? weapon.range : 12;
+}
+
+function isFiniteVec(v) {
+  return Boolean(v && Number.isFinite(v.x) && Number.isFinite(v.y) && Number.isFinite(v.z));
+}
+
+function createPerceptionSnapshot() {
+  return {
+    hasTarget: false,
+    visible: false,
+    hidden: false,
+    pos: null,
+    vel: makeVec3(),
+    form: 'human',
+    lastSeenPos: makeVec3(),
+    lastSeenVel: makeVec3(),
+    lastSeenForm: 'human',
+    lastSeenAge: 0,
+    muzzleClear: true,
+    occluderBlock: -1,
+    occluderDist: Infinity,
+    occluderNormal: makeVec3(),
+    aimRayClipsWall: false,
+    canLobOverCover: false,
+    handChecked: 0,
+    // Internal zero-alloc backing store & throttle bookkeeping
+    _pos: makeVec3(),
+    _hasSeenPos: false,
+    _lastTarget: null,
+    _tick: -1,
+    _dualHand: 0,
+    _forceProbe: true,
+  };
+}
+
+/**
+ * Returns true iff the brain has a target with a recorded sighting that was NOT
+ * confirmed on the latest perception tick (seeTimer <= 1 + 1e-9).
+ * Preserves legacy unit-test fixtures that set `seeTimer = 1` without `hasLastSeen`.
+ */
+export function isTargetStrictlyHidden(brain) {
+  return Boolean(brain?.target && brain.hasLastSeen && (brain.seeTimer ?? 0) <= 1 + EPS);
+}
+
+/**
+ * Computes exact aim-pose muzzle world position into `out` (zero allocation).
+ * Uses character.getMuzzleHand / getMuzzle when available and finite; otherwise
+ * applies calibrated per-family muzzle height, forward, and Dualies hand offsets.
+ */
+export function getActorMuzzlePos(actor, aimYaw, weapon, out, handOverride) {
+  const dst = out || _muzzle;
+  if (!actor?.pos) {
+    dst.x = 0; dst.y = 0; dst.z = 0;
+    return dst;
+  }
+  const w = weapon || actor.weapon;
+  const family = resolveRawFamily(w);
+  const isDualies = family === 'dualies';
+  const hand = handOverride !== undefined
+    ? (handOverride ? 1 : 0)
+    : (actor.weaponRunner?.hand ? 1 : 0);
+
+  const ch = actor.character;
+  if (ch) {
+    if (isDualies && typeof ch.getMuzzleHand === 'function') {
+      ch.getMuzzleHand(dst, hand);
+      if (isFiniteVec(dst)) return dst;
+    } else if (typeof ch.getMuzzle === 'function') {
+      ch.getMuzzle(dst);
+      if (isFiniteVec(dst)) return dst;
+    }
+  }
+
+  const yaw = Number.isFinite(aimYaw) ? aimYaw : (Number.isFinite(actor.aimYaw) ? actor.aimYaw : (actor.yaw || 0));
+  const fx = Math.sin(yaw);
+  const fz = Math.cos(yaw);
+  // Right-handed Y-up: forward = (sin y, 0, cos y), right = (-cos y, 0, sin y)
+  const rx = -fz;
+  const rz = fx;
+
+  let up = 0.92;
+  let fwd = 0.35;
+  let lat = 0;
+
+  if (family === 'splatling') {
+    up = 0.79;
+    fwd = 0.40;
+  } else if (family === 'slosher') {
+    up = 0.87;
+    fwd = 0.35;
+  } else if (family === 'charger') {
+    up = 0.97;
+    fwd = 0.55;
+  } else if (family === 'roller' || family === 'brush') {
+    up = 1.30;
+    fwd = 0.60;
+  } else if (isDualies) {
+    up = 0.92;
+    fwd = 0.35;
+    lat = hand === 1 ? -0.18 : 0.18;
+  } else {
+    up = 0.92;
+    fwd = 0.35;
+  }
+
+  dst.x = actor.pos.x + fx * fwd + rx * lat;
+  dst.y = actor.pos.y + up;
+  dst.z = actor.pos.z + fz * fwd + rz * lat;
+  return dst;
+}
+
+/**
+ * Updates the reused `brain._perception` snapshot with strictly legal information.
+ * Never reads live `target.pos`, `target.vel`, `target.form`, or `target.hp` when
+ * `isTargetStrictlyHidden(brain)` is true (or whenever `!visible`).
+ */
+export function updatePerceptionSnapshot(brain, G, actor, dt, weapon) {
+  if (!brain) return null;
+  let snap = brain._perception;
+  if (!snap) {
+    snap = createPerceptionSnapshot();
+    brain._perception = snap;
+  }
+
+  const stepDt = Number.isFinite(dt) && dt > 0 ? dt : 0;
+  snap._tick = (snap._tick + 1) | 0;
+
+  const target = brain.target || null;
+  const targetChanged = target !== snap._lastTarget;
+  if (targetChanged) {
+    snap._lastTarget = target;
+    snap._hasSeenPos = false;
+    snap.lastSeenAge = 0;
+    snap.lastSeenVel.set(0, 0, 0);
+    snap.lastSeenForm = 'human';
+    snap.muzzleClear = true;
+    snap.occluderBlock = -1;
+    snap.occluderDist = Infinity;
+    snap.occluderNormal.set(0, 0, 0);
+    snap.aimRayClipsWall = false;
+    snap.canLobOverCover = false;
+    snap._forceProbe = true;
+  }
+
+  const hasTarget = Boolean(target);
+  const hidden = isTargetStrictlyHidden(brain);
+  const seeTimer = Number.isFinite(brain.seeTimer) ? brain.seeTimer : 0;
+  const visible = Boolean(hasTarget && !hidden && seeTimer > 1 + EPS);
+
+  snap.hasTarget = hasTarget;
+  snap.hidden = hidden;
+  snap.visible = visible;
+  snap.canLobOverCover = false;
+
+  if (!hasTarget) {
+    snap.pos = null;
+    snap.vel.set(0, 0, 0);
+    snap.form = 'human';
+    snap.lastSeenAge = 0;
+    snap.muzzleClear = true;
+    snap.occluderBlock = -1;
+    snap.occluderDist = Infinity;
+    snap.occluderNormal.set(0, 0, 0);
+    snap.aimRayClipsWall = false;
+    return snap;
+  }
+
+  if (visible) {
+    // Live LOS confirmed: legal to read target.{pos,vel,form} and refresh memory.
+    const tp = target.pos;
+    if (isFiniteVec(tp)) {
+      snap.lastSeenPos.copy(tp);
+      snap._pos.copy(tp);
+      snap.pos = snap._pos;
+      snap._hasSeenPos = true;
+    } else {
+      snap.pos = null;
+    }
+    const tv = target.vel;
+    if (isFiniteVec(tv)) {
+      snap.lastSeenVel.copy(tv);
+      snap.vel.copy(tv);
+    } else {
+      snap.lastSeenVel.set(0, 0, 0);
+      snap.vel.set(0, 0, 0);
+    }
+    const tf = target.form;
+    const formVal = (tf === 'squid' || tf === 'kid' || tf === 'human') ? tf : 'human';
+    snap.lastSeenForm = formVal;
+    snap.form = formVal;
+    snap.lastSeenAge = 0;
+  } else {
+    // Occluded or unconfirmed LOS: ZERO reads of target.{pos,vel,form,hp}!
+    snap.lastSeenAge += stepDt;
+
+    if (!snap._hasSeenPos && brain.hasLastSeen && isFiniteVec(brain.lastSeenPos)) {
+      snap.lastSeenPos.copy(brain.lastSeenPos);
+      snap._hasSeenPos = true;
+    }
+
+    if (brain.hasLastSeen && snap._hasSeenPos) {
+      snap._pos.copy(snap.lastSeenPos);
+      snap.pos = snap._pos;
+    } else {
+      snap.pos = null;
+    }
+
+    if (snap.lastSeenAge > VEL_ZERO_AGE) {
+      snap.vel.set(0, 0, 0);
+    } else {
+      const decay = Math.exp(-snap.lastSeenAge / VEL_DECAY_TAU);
+      snap.vel.set(
+        snap.lastSeenVel.x * decay,
+        snap.lastSeenVel.y * decay,
+        snap.lastSeenVel.z * decay,
+      );
+    }
+    snap.form = snap.lastSeenForm;
+  }
+
+  // ---- Amortized 1-ray muzzle-to-target segment & aim-ray wall-clip check ----
+  const physics = G?.physics;
+  if (!actor || actor.alive === false || !snap.pos || !actor.pos || !physics || typeof physics.segment !== 'function') {
+    snap.muzzleClear = true;
+    snap.occluderBlock = -1;
+    snap.occluderDist = Infinity;
+    snap.occluderNormal.set(0, 0, 0);
+    snap.aimRayClipsWall = false;
+    return snap;
+  }
+
+  const w = weapon || actor.weapon;
+  const family = resolveRawFamily(w);
+  const effRange = resolveEffRange(w, family);
+
+  const dx = snap.pos.x - actor.pos.x;
+  const dz = snap.pos.z - actor.pos.z;
+  const flatDist = Math.hypot(dx, dz);
+
+  if (flatDist > effRange * 1.35) {
+    snap.muzzleClear = true;
+    snap.occluderBlock = -1;
+    snap.occluderDist = Infinity;
+    snap.occluderNormal.set(0, 0, 0);
+    snap.aimRayClipsWall = false;
+    return snap;
+  }
+
+  const slot = (actor.slot ?? 0) | 0;
+  const isPeekingOut = brain._coverState?.state === 'PEEK_OUT';
+  const shouldProbe = snap._forceProbe || (
+    isPeekingOut
+      ? (((snap._tick + slot) & 1) === 0)
+      : (((snap._tick + slot) & 3) === 0)
+  );
+
+  if (!shouldProbe) {
+    return snap;
+  }
+  snap._forceProbe = false;
+
+  const isDualies = family === 'dualies';
+  let hand = 0;
+  if (isDualies) {
+    const wrHand = actor.weaponRunner?.hand;
+    if (wrHand === 0 || wrHand === 1) {
+      hand = wrHand;
+    } else {
+      snap._dualHand ^= 1;
+      hand = snap._dualHand;
+    }
+  }
+  snap.handChecked = hand;
+
+  const aimYaw = Number.isFinite(brain.aimYaw) ? brain.aimYaw : (Number.isFinite(actor.aimYaw) ? actor.aimYaw : (actor.yaw || 0));
+  getActorMuzzlePos(actor, aimYaw, w, _muzzle, isDualies ? hand : undefined);
+
+  const targetLift = snap.form === 'squid' ? 0.30 : 0.85;
+  _targetAim.set(snap.pos.x, snap.pos.y + targetLift, snap.pos.z);
+
+  const tdx = _targetAim.x - _muzzle.x;
+  const tdy = _targetAim.y - _muzzle.y;
+  const tdz = _targetAim.z - _muzzle.z;
+  const targetRayLen = Math.hypot(tdx, tdy, tdz);
+
+  _hit.hit = false;
+  _hit.dist = Infinity;
+  _hit.block = -1;
+  _hit.normal.set(0, 0, 0);
+
+  const res = physics.segment(_muzzle, _targetAim, _hit, true) || _hit;
+  const hitWall = Boolean(res.hit && Number.isFinite(res.dist) && res.dist < targetRayLen - 0.08);
+
+  if (hitWall) {
+    snap.muzzleClear = false;
+    snap.occluderBlock = Number.isInteger(res.block) ? res.block : -1;
+    snap.occluderDist = res.dist;
+    if (isFiniteVec(res.normal)) {
+      snap.occluderNormal.copy(res.normal);
+    } else {
+      snap.occluderNormal.set(0, 0, 0);
+    }
+  } else {
+    snap.muzzleClear = true;
+    snap.occluderBlock = -1;
+    snap.occluderDist = Infinity;
+    snap.occluderNormal.set(0, 0, 0);
+  }
+
+  // Check if actual actor.aimDir ray within 3.5m clips a vertical wall (|normal.y| < 0.68) closer than target
+  const aimDir = actor.aimDir;
+  let clipsWall = false;
+  const clipMax = Math.min(AIM_CLIP_MAX_DIST, Math.max(0, targetRayLen - 0.08));
+
+  if (clipMax > 0.05) {
+    if (isFiniteVec(aimDir)) {
+      const adLen = Math.hypot(aimDir.x, aimDir.y, aimDir.z);
+      if (adLen > 1e-4) {
+        const invAd = 1 / adLen;
+        const ax = aimDir.x * invAd;
+        const ay = aimDir.y * invAd;
+        const az = aimDir.z * invAd;
+        const invT = targetRayLen > 1e-4 ? 1 / targetRayLen : 0;
+        const dot = (ax * tdx + ay * tdy + az * tdz) * invT;
+
+        if (dot >= 0.996) {
+          // Aim ray is aligned with muzzle->target ray: reuse the segment result (zero extra ray!)
+          clipsWall = Boolean(
+            hitWall &&
+            res.dist <= clipMax &&
+            Math.abs(snap.occluderNormal.y) < WALL_NORMAL_Y_MAX
+          );
+        } else {
+          // Aim ray diverges from target ray: probe short 3.5m segment along actual aimDir
+          _aimEnd.set(_muzzle.x + ax * clipMax, _muzzle.y + ay * clipMax, _muzzle.z + az * clipMax);
+          _hit.hit = false;
+          _hit.dist = Infinity;
+          _hit.block = -1;
+          _hit.normal.set(0, 0, 0);
+          const aimRes = physics.segment(_muzzle, _aimEnd, _hit, true) || _hit;
+          clipsWall = Boolean(
+            aimRes.hit &&
+            Number.isFinite(aimRes.dist) &&
+            aimRes.dist <= clipMax &&
+            isFiniteVec(aimRes.normal) &&
+            Math.abs(aimRes.normal.y) < WALL_NORMAL_Y_MAX
+          );
+        }
+      }
+    } else if (hitWall && res.dist <= clipMax && Math.abs(snap.occluderNormal.y) < WALL_NORMAL_Y_MAX) {
+      clipsWall = true;
+    }
+  }
+  snap.aimRayClipsWall = clipsWall;
+
+  return snap;
+}
+
+/**
+ * Returns a safe, legal-information-only target ghost `{ pos, vel, form, alive }`
+ * built strictly from `brain._perception` (never touches live hidden target fields).
+ */
+export function buildTrackedGhost(brain, out) {
+  if (!brain) return null;
+  let ghost = out || brain._trackedGhost;
+  if (!ghost) {
+    ghost = {
+      pos: makeVec3(),
+      vel: makeVec3(),
+      form: 'human',
+      alive: false,
+    };
+    if (!out) brain._trackedGhost = ghost;
+  } else {
+    if (!ghost.pos) ghost.pos = makeVec3();
+    if (!ghost.vel) ghost.vel = makeVec3();
+  }
+
+  const target = brain.target || null;
+  ghost.alive = Boolean(target && target.alive !== false);
+
+  const snap = brain._perception;
+  if (snap && snap.hasTarget) {
+    if (snap.pos) {
+      ghost.pos.x = snap.pos.x;
+      ghost.pos.y = snap.pos.y;
+      ghost.pos.z = snap.pos.z;
+    } else {
+      ghost.pos.x = 0; ghost.pos.y = 0; ghost.pos.z = 0;
+    }
+    ghost.vel.x = snap.vel.x;
+    ghost.vel.y = snap.vel.y;
+    ghost.vel.z = snap.vel.z;
+    ghost.form = snap.form || 'human';
+    return ghost;
+  }
+
+  // Fallback if updatePerceptionSnapshot has not been called yet: still strictly leak-free!
+  if (isTargetStrictlyHidden(brain)) {
+    if (isFiniteVec(brain.lastSeenPos)) {
+      ghost.pos.x = brain.lastSeenPos.x;
+      ghost.pos.y = brain.lastSeenPos.y;
+      ghost.pos.z = brain.lastSeenPos.z;
+    } else {
+      ghost.pos.x = 0; ghost.pos.y = 0; ghost.pos.z = 0;
+    }
+    ghost.vel.x = 0; ghost.vel.y = 0; ghost.vel.z = 0;
+    ghost.form = 'human';
+    return ghost;
+  }
+
+  if (target && (brain.seeTimer ?? 0) > 1 + EPS && isFiniteVec(target.pos)) {
+    ghost.pos.x = target.pos.x;
+    ghost.pos.y = target.pos.y;
+    ghost.pos.z = target.pos.z;
+    if (isFiniteVec(target.vel)) {
+      ghost.vel.x = target.vel.x;
+      ghost.vel.y = target.vel.y;
+      ghost.vel.z = target.vel.z;
+    } else {
+      ghost.vel.x = 0; ghost.vel.y = 0; ghost.vel.z = 0;
+    }
+    ghost.form = target.form || 'human';
+  } else {
+    ghost.pos.x = 0; ghost.pos.y = 0; ghost.pos.z = 0;
+    ghost.vel.x = 0; ghost.vel.y = 0; ghost.vel.z = 0;
+    ghost.form = 'human';
+  }
+
+  return ghost;
+}
