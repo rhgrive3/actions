@@ -271,8 +271,8 @@ export const SPLATLING_ARCHETYPES = Object.freeze({
     // Combat (commit to strict 1.00 full charge for 3F shredder except point-blank rush; aggressive strafe)
     combatFullSpin: 1.0,
     combatMidSpin: 1.0,
-    combatCloseSpin: 0.44,
-    combatCloseDistRatio: 0.38,
+    combatCloseSpin: 0.34,
+    combatCloseDistRatio: 0.50,
     combatMidDistRatio: 0.72,
     prefRangeRatio: 0.76,
     retreatRangeRatio: 0.44,
@@ -824,13 +824,10 @@ export function applySplatlingCombat(brain, G, actor, dt, move, ctx) {
   const w = actor.weapon;
   const arch = resolveSplatlingArchetype(w);
   const subInkFrac = Number.isFinite(ctx.inkFrac) ? ctx.inkFrac : 1;
-  if (
-    arch.key === 'hyper' &&
-    w?.sub === 'autobomb' &&
-    it.sub &&
-    !it.special &&
-    (wr.charging || wr.streaming || subInkFrac < 0.85)
-  ) {
+  const suppressSub =
+    (arch.key === 'hyper' && w?.sub === 'autobomb' && (wr.charging || wr.streaming || subInkFrac < 0.85)) ||
+    (arch.key === 'hypershort' && (wr.charging || wr.streaming));
+  if (it.sub && !it.special && suppressSub) {
     it.sub = false;
     if (brain) {
       brain._bombAim = false;
@@ -1087,7 +1084,7 @@ export function applySplatlingCombat(brain, G, actor, dt, move, ctx) {
         if (ml > 1e-4) move.set(mvx / ml, 0, mvz / ml);
       }
       if (move && typeof move.multiplyScalar === 'function') {
-        if (isQuick || arch.key === 'hyper') {
+        if (isQuick || arch.key === 'hyper' || arch.key === 'hypershort') {
           // Undo upstream bots.js (0.45x) double-slowdown before applying chargeMoveScale
           const curLen = Math.hypot(move.x || 0, move.z || 0);
           if (curLen > 1e-4 && typeof move.set === 'function') {
