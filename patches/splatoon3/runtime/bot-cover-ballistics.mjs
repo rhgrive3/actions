@@ -141,7 +141,7 @@ export function deriveCombatBallistics(weapon) {
     ballisticKind = 'hitscan';
   } else if (family === 'blaster' || (bp && blastRadius > 0)) {
     ballisticKind = 'airburst';
-  } else if (family === 'slosher' || family === 'roller' || family === 'stringer') {
+  } else if (family === 'slosher' || family === 'roller' || family === 'brush' || family === 'stringer') {
     ballisticKind = 'lob';
   }
 
@@ -164,6 +164,10 @@ export function deriveCombatBallistics(weapon) {
     projSpeed = finitePos(weapon.flickSpeed ?? weapon.projSpeed, 17.5);
     grav = finitePos(weapon.grav, 26);
     muzzleY = 1.30;
+  } else if (family === 'brush') {
+    projSpeed = finitePos(weapon.flickSpeed ?? weapon.projSpeed, 16);
+    grav = finitePos(weapon.grav, 26);
+    muzzleY = 1.15;
   } else if (family === 'stringer') {
     projSpeed = finitePos(weapon.projSpeed, 24);
     grav = finitePos(weapon.grav, 24);
@@ -475,7 +479,7 @@ export function evaluateCoverBombTactic(brain, G, actor, snap, it, dt) {
  * Enforces minFlipDwell >= 0.70s between sharp (> 110 deg) lateral reversals
  * while preserving intentional PEEK_OUT/HIDE transitions.
  */
-export function applyAntiJitterDamping(brain, dt, move, snap, actor) {
+export function applyAntiJitterDamping(brain, dt, move, snap, actor, wallAdjusted = false) {
   if (!brain || !move || !snap?.hasTarget || !(dt > 0)) return false;
 
   let st = brain._jitterState;
@@ -495,7 +499,7 @@ export function applyAntiJitterDamping(brain, dt, move, snap, actor) {
 
   // Compute threat-relative lateral projection when actor & threat position are available
   const aPos = actor?.pos || brain.a?.pos;
-  const tPos = snap.pos || snap.lastSeenPos;
+  const tPos = snap.pos || (snap.hidden ? snap.lastSeenPos : null);
   let hasThreatAxis = false;
   let tx = 0, tz = 0, rx = 0, rz = 0, lat = 0, fwd = 0, curLatSign = 0;
   if (aPos && tPos && Number.isFinite(tPos.x) && Number.isFinite(tPos.z)) {
@@ -514,12 +518,12 @@ export function applyAntiJitterDamping(brain, dt, move, snap, actor) {
     }
   }
 
-  // Never suppress intentional PEEK_OUT / HIDE state transitions
+  // Never suppress intentional PEEK_OUT / HIDE state transitions or active wall/corner escapes
   const cs = brain._coverState;
   const coverJustTransitioned = Boolean(
     cs?.justTransitioned || (cs && cs.state !== 'OPEN' && Number.isFinite(cs.stateT) && cs.stateT <= dt * 1.5)
   );
-  if (cs?.justTransitioned || (coverJustTransitioned && st.dwellT >= 0.35)) {
+  if (wallAdjusted || (brain._wallHoldT || 0) > 0 || cs?.justTransitioned || (coverJustTransitioned && st.dwellT >= 0.35)) {
     st.hasPrev = true;
     st.dirX = nx;
     st.dirZ = nz;

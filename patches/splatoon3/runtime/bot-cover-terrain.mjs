@@ -129,6 +129,9 @@ export function evaluateElevationPosture(brain, G, actor, snap, move, dist, effe
   if ((brain._terrainHoldReleaseCd || 0) > 0) {
     brain._terrainHoldReleaseCd = Math.max(0, brain._terrainHoldReleaseCd - safeDt);
   }
+  if ((brain._terrainStrafeFlipCd || 0) > 0) {
+    brain._terrainStrafeFlipCd = Math.max(0, brain._terrainStrafeFlipCd - safeDt);
+  }
 
   // 1. High-ground hold (physics reach gate: effectiveRange >= 11.0, never weapon-family hardcoding)
   const canHoldHighGround =
@@ -203,13 +206,21 @@ export function evaluateElevationPosture(brain, G, actor, snap, move, dist, effe
           if (!isLedgeDrop(G, px + tx * near, pz + tz * near, py, anchorY) &&
               !isLedgeDrop(G, px + tx * look, pz + tz * look, py, anchorY)) {
             move.set(tx * ml, 0, tz * ml);
-            if ((i & 1) === 1) brain.strafe = -prefSign;
+            if ((i & 1) === 1 && !((brain._terrainStrafeFlipCd || 0) > 0) && (!brain._jitterState || brain._jitterState.dwellT >= 0.70)) {
+              brain.strafe = -prefSign;
+              brain.strafeT = 0.9;
+              brain._terrainStrafeFlipCd = TERRAIN_COMBAT.strafeFlipCooldown;
+            }
             found = true;
             break;
           }
         }
         if (!found) {
-          brain.strafe = -prefSign;
+          if (!((brain._terrainStrafeFlipCd || 0) > 0) && (!brain._jitterState || brain._jitterState.dwellT >= 0.70)) {
+            brain.strafe = -prefSign;
+            brain.strafeT = 0.9;
+            brain._terrainStrafeFlipCd = TERRAIN_COMBAT.strafeFlipCooldown;
+          }
           move.set(0, 0, 0);
         }
       }
@@ -248,6 +259,7 @@ export function evaluateElevationPosture(brain, G, actor, snap, move, dist, effe
             const probeR = ri === 0 ? 2.5 : 4.0;
             const cx = px + perpX * side * probeR;
             const cz = pz + perpZ * side * probeR;
+            if (typeof brain._wet === 'function' && brain._wet(cx, cz, py)) continue;
             const gy = canGround ? G.level.groundHeight(cx, cz, py + 0.6) : py;
             if (!Number.isFinite(gy) || Math.abs(gy - py) > 1.2) continue;
             const hidden = !G.physics.los(
@@ -441,9 +453,10 @@ export function clampCombatMoveClearance(brain, G, actor, move, it, stepDist, dt
 
   // 1. Low climbable lip (0.18-0.85m): knee blocked, chest clear -> emit safe jump (or fall through to slide).
   if (kneeWall && !chestWall) {
-    const safeAhead =
-      typeof G?.level?.groundHeight !== 'function' ||
-      Number.isFinite(G.level.groundHeight(px + ux * 0.9, pz + uz * 0.9, py + 1.25));
+    const aheadGy = typeof G?.level?.groundHeight === 'function'
+      ? G.level.groundHeight(px + ux * 0.9, pz + uz * 0.9, py + 1.25)
+      : py;
+    const safeAhead = Number.isFinite(aheadGy) && aheadGy >= py - TERRAIN_COMBAT.ledgeDropTolerance;
     const safeWater = typeof brain._nearWater !== 'function' || !brain._nearWater(actor, 1.2);
     if (it && safeAhead && safeWater && (brain.jumpCd || 0) <= 0) {
       it.squid = false;

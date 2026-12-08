@@ -11,6 +11,7 @@ import {
 } from './bot-cover-perception.mjs';
 import {
   evaluateCoverPeek,
+  resetCoverPeekState,
 } from './bot-cover-peek.mjs';
 import {
   deriveCombatBallistics,
@@ -96,6 +97,7 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
   const snap = brain._perception;
   if (!snap || !snap.hasTarget || !snap.pos) {
     brain._terrainHoldHighGround = false;
+    resetCoverPeekState(brain);
     return null;
   }
 
@@ -119,7 +121,7 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
 
   // 1b. Exact firing-tick muzzle wall-clip gate for direct-fire weapons (shooter/dualies/splatling-streaming)
   const isDirectNonLob = Boolean(profile && !profile.isLobCapable && profile.ballisticKind !== 'lob' && profile.ballisticKind !== 'airburst');
-  const isChargingHold = Boolean(profile?.isChargeWeapon && actor.weaponRunner?.charging && (actor.weaponRunner.charge ?? 0) < 0.82);
+  const isChargingHold = Boolean(profile?.isChargeWeapon && actor.weaponRunner?.charging);
   if (isEnabled('perception') && isDirectNonLob && !isChargingHold && it.fire) {
     if (!snap.visible) {
       snap.muzzleClear = false;
@@ -154,8 +156,9 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
     brain._terrainHoldHighGround = false;
   }
 
-  // 6. Post-cover final direct-fire wall-clip guard (exact live check when visible; no 15Hz stale suppression)
-  if (isEnabled('perception') && isDirectNonLob && !isChargingHold && it.fire && (!snap.visible || checkLiveMuzzleWallClip(G, actor, brain, actor.weapon, dist, snap))) {
+  // 6. Post-cover final direct-fire wall-clip guard (exact live check when visible; preserve pre-charge behind cover)
+  const isPreChargeHide = Boolean(profile?.isChargeWeapon && brain._coverState?.state === 'HIDE');
+  if (isEnabled('perception') && isDirectNonLob && !isChargingHold && !isPreChargeHide && it.fire && (!snap.visible || checkLiveMuzzleWallClip(G, actor, brain, actor.weapon, dist, snap))) {
     it.fire = false;
   }
 
@@ -182,11 +185,11 @@ export function botCoverPreTailClearance(brain, G, actor, dt, move, it, explicit
       brain._coverStepDist = stepDist;
       brain._coverClearanceTick = tick;
     }
-    clampCombatMoveClearance(brain, G, actor, move, it, stepDist, dt, isTowerRider);
+    var wallAdjusted = clampCombatMoveClearance(brain, G, actor, move, it, stepDist, dt, isTowerRider);
   }
-  // Final anti-jitter strafe damper right before _tail() so elevation/wall-clearance flips cannot bypass it.
+  // Final anti-jitter strafe damper right before _tail(); preserves active wall/corner escapes.
   if (isEnabled('ballistics') && !isTowerRider && brain.mode === 'fight' && brain._perception?.hasTarget) {
-    applyAntiJitterDamping(brain, dt, move, brain._perception, actor);
+    applyAntiJitterDamping(brain, dt, move, brain._perception, actor, Boolean(wallAdjusted));
   }
 }
 
@@ -213,7 +216,7 @@ export function botCoverRankedDuelParams(brain, baseDist, action, actor, dist) {
   return _duelOut;
 }
 
-export function botCoverTailFireGuard(brain, G, actor, it, aimDist) {
+export function botCoverTailFireGuard(brain, G, actor, it, aimDist, dt = 1 / 60) {
   if (!isEnabled('perception') || !brain || !G || !actor || !it) return;
   const snap = brain._perception;
   if (!snap || !snap.hasTarget || !snap.pos) return;
@@ -222,39 +225,9 @@ export function botCoverTailFireGuard(brain, G, actor, it, aimDist) {
   const isDirectNonLob = !profile.isLobCapable && profile.ballisticKind !== 'lob' && profile.ballisticKind !== 'airburst';
   if (!isDirectNonLob) return;
 
-  // Never interfere with foot-paint or refill puddle painting
-  if (brain._footPaint || brain.mode === 'refill' || brain.mode === 'paint') return;
+  // Never interfere with foot-paint, refill puddle painting, or Ranked objective fire (barrier/zone/clam)
+  if (brain._footPaint || brain.mode === 'refill' || brain.mode === 'paint' || brain.mode === 'ranked') return;
 
-  const wr = actor.weaponRunner;
-  const isCharge = Boolean(profile.isChargeWeapon);
-
-  // For charge-release weapons (charger/splatling): never abort charging < 0.82;
-  // if releasing a charge while aimed into a wall, hold charge briefly while peeking out!
-  // For Splatling while streaming into a wall (wr.streaming), cancel wasted wall-dump via squid dip if on own ink.
-  if (isCharge) {
-    const dist = Math.hypot(snap.pos.x - actor.pos.x, snap.pos.z - actor.pos.z);
-    if (wr?.streaming && dist >= 1.0) {
-      if (!snap.visible || checkLiveMuzzleWallClip(G, actor, brain, actor.weapon, dist, snap)) {
-        it.squid = true;
-        it.fire = false;
-      }
-      return;
-    }
-    if (!it.fire && wr?.charging && (wr.charge ?? 0) >= 0.45 && (brain._chargeHoldWallT ?? 0) < 0.45) {
-      if (!snap.visible || checkLiveMuzzleWallClip(G, actor, brain, actor.weapon, dist, snap)) {
-        it.fire = true; // hold charge instead of firing into wall
-        brain._chargeHoldWallT = (brain._chargeHoldWallT || 0) + (1 / 60);
-      } else {
-        brain._chargeHoldWallT = 0;
-      }
-    } else if (!wr?.charging) {
-      brain._chargeHoldWallT = 0;
-    }
-    return;
-  }
-
-  // Non-charge direct-fire (shooter / dualies): exact 1-ray check along final (aimYaw, aimPitch)
-  if (!it.fire) return;
   const dx = snap.pos.x - actor.pos.x;
   const dz = snap.pos.z - actor.pos.z;
   const dist = Math.hypot(dx, dz);
@@ -267,6 +240,37 @@ export function botCoverTailFireGuard(brain, G, actor, it, aimDist) {
   const fl = Math.hypot(fx, fz);
   if (fl > 1e-4 && ((fx * dx + fz * dz) / (fl * dist)) < 0.766) return;
 
+  const wr = actor.weaponRunner;
+  const isCharge = Boolean(profile.isChargeWeapon);
+  const stepDt = Number.isFinite(dt) && dt > 0 ? dt : (1 / 60);
+
+  // For charge-release weapons (charger/splatling): if releasing a charge while aimed into a wall,
+  // hold charge briefly while peeking out. For Splatling streaming into a wall, cancel safely.
+  if (isCharge) {
+    if (wr?.streaming) {
+      if (!snap.visible || checkLiveMuzzleWallClip(G, actor, brain, actor.weapon, dist, snap)) {
+        if (actor.groundTeam === 1 && !actor.ground?.grate && !resolveTowerRider(G, actor, brain, false)) {
+          it.squid = true;
+        }
+        it.fire = false;
+      }
+      return;
+    }
+    if (!it.fire && wr?.charging && (wr.charge ?? 0) >= 0.45 && (brain._chargeHoldWallT ?? 0) < 0.45) {
+      if (!snap.visible || checkLiveMuzzleWallClip(G, actor, brain, actor.weapon, dist, snap)) {
+        it.fire = true; // hold charge instead of firing into wall
+        brain._chargeHoldWallT = (brain._chargeHoldWallT || 0) + stepDt;
+      } else {
+        brain._chargeHoldWallT = 0;
+      }
+    } else if (!wr?.charging) {
+      brain._chargeHoldWallT = 0;
+    }
+    return;
+  }
+
+  // Non-charge direct-fire (shooter / dualies): exact 1-ray check along final (aimYaw, aimPitch)
+  if (!it.fire) return;
   if (!snap.visible || checkLiveMuzzleWallClip(G, actor, brain, actor.weapon, dist, snap)) {
     it.fire = false;
   }

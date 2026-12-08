@@ -57,14 +57,24 @@ function ensureCoverState(brain) {
 function resetToOpen(st, clearLock = true) {
   st.state = 'OPEN';
   st.stateT = 0;
-  if (clearLock) st.lockT = 0;
+  if (clearLock) {
+    st.lockT = 0;
+    st.occluderBlock = -1;
+  }
   st.holdDuelLock = false;
   st.flankTried = false;
   st.hasHide = false;
   st.hasPeek = false;
   st.suppressFire = false;
   st.forceSquid = false;
+  st.justTransitioned = false;
   return st;
+}
+
+export function resetCoverPeekState(brain) {
+  if (brain?._coverState) {
+    resetToOpen(brain._coverState, true);
+  }
 }
 
 function fallDeathY(G) {
@@ -446,7 +456,7 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
   const isCharge = isChargeWeaponProfile(profile, actor);
   const charging = Boolean(wr?.charging);
   const chargeVal = Number.isFinite(wr?.charge) ? wr.charge : 0;
-  const chargeProtected = isCharge && charging && chargeVal < 0.82;
+  const chargeProtected = isCharge && charging;
   const justReleasedCharge = isCharge && st.prevCharging && !charging;
   st.prevCharging = charging;
 
@@ -485,7 +495,42 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
         : ((hpFrac < 0.38 && lastDmg < 0.45) || inkFrac < 0.14)
     );
 
-    if (shotBlocked) {
+    if (wantPreChargeHide || (!shotBlocked && wantRecoveryHide)) {
+      let haveHide = false;
+      if (st.occluderBlock >= 0 && selectPeekEdge(st, G, actor, threatPos, st.occluderBlock, st.edgeSide, opts) && st.hasHide) {
+        haveHide = true;
+      }
+      if (!haveHide) {
+        haveHide = findNearbyCoverSpot(st, G, actor, threatPos, opts);
+      }
+      if (haveHide) {
+        st.state = 'HIDE';
+        st.stateT = 0;
+        st.flankTried = false;
+        steerToward(move, actor, st.hideX, st.hideZ, 0.22);
+        if (it) {
+          if (isCharge) {
+            it.fire = true;
+            it.squid = false;
+          } else {
+            it.fire = false;
+            st.suppressFire = true;
+            if (actor.groundTeam === 1) { it.squid = true; st.forceSquid = true; }
+          }
+        }
+      } else if (shotBlocked) {
+        if (it && !chargeProtected) {
+          it.fire = false;
+          st.suppressFire = true;
+        }
+        if (needPeekOut && st.occluderBlock >= 0 && selectPeekEdge(st, G, actor, threatPos, st.occluderBlock, st.edgeSide, opts)) {
+          st.state = 'PEEK_OUT';
+          st.stateT = 0;
+          st.flankTried = false;
+          steerToward(move, actor, st.peekX, st.peekZ, 0.20);
+        }
+      }
+    } else if (shotBlocked) {
       // Direct-fire wall-clip or aim-ray corner-clip: suppress fire (except protected charge).
       if (it && !chargeProtected) {
         it.fire = false;
@@ -507,35 +552,6 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
           const rx = -tdz / tl;
           const rz = tdx / tl;
           move.set(rx * st.edgeSide, 0, rz * st.edgeSide);
-        }
-      }
-    } else if (wantRecoveryHide || wantPreChargeHide) {
-      let haveHide = false;
-      if (st.occluderBlock >= 0 && selectPeekEdge(st, G, actor, threatPos, st.occluderBlock, st.edgeSide, opts)) {
-        const hsc = scoreCoverSpot(G, actor, threatPos, st.hideX, actor.pos.y, st.hideZ, true, false, _candOut, opts);
-        if (hsc > -Infinity) {
-          st.hideX = _candOut.x; st.hideY = _candOut.y; st.hideZ = _candOut.z;
-          st.hasHide = true;
-          haveHide = true;
-        }
-      }
-      if (!haveHide && st.occluderBlock < 0) {
-        haveHide = findNearbyCoverSpot(st, G, actor, threatPos, opts);
-      }
-      if (haveHide) {
-        st.state = 'HIDE';
-        st.stateT = 0;
-        st.flankTried = false;
-        steerToward(move, actor, st.hideX, st.hideZ, 0.22);
-        if (it) {
-          if (isCharge) {
-            if (chargeVal < 0.82) it.fire = true;
-            it.squid = false;
-          } else {
-            it.fire = false;
-            st.suppressFire = true;
-            if (actor.groundTeam === 1) { it.squid = true; st.forceSquid = true; }
-          }
         }
       }
     }
@@ -563,7 +579,7 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
         st.stateT = 0;
         st.flankTried = false;
         steerToward(move, actor, st.peekX, st.peekZ, 0.20);
-        if (it && isCharge && chargeVal < 0.82) it.fire = true;
+        if (it && isCharge) it.fire = true;
       } else {
         resetToOpen(st);
       }
@@ -571,8 +587,8 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
       if (st.hasHide) steerToward(move, actor, st.hideX, st.hideZ, 0.32);
       if (it) {
         if (isCharge) {
-          // Charge-weapon safety: pre-charge behind cover, never drop charge below 0.82
-          if (chargeVal < 0.82) it.fire = true;
+          // Charge-weapon safety: hold pre-charge behind cover until peeking out
+          it.fire = true;
           it.squid = false;
         } else {
           it.fire = false;
@@ -608,7 +624,10 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
       }
     } else {
       if (st.hasPeek) steerToward(move, actor, st.peekX, st.peekZ, 0.18);
-      if (it && !chargeProtected && !canLob && !isLobOrBrawl) {
+      if (it && chargeProtected) {
+        // Keep holding charge while stepping out so full charge is never released into wall
+        it.fire = true;
+      } else if (it && !canLob && !isLobOrBrawl) {
         it.fire = false;
         st.suppressFire = true;
       }

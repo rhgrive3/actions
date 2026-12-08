@@ -758,7 +758,7 @@ export function installRankedBots(api = {}) {
     const enemy = this.target;
     const enemyHidden = botCoverIsTargetHidden(this) || Boolean(this._perception && !this._perception.visible);
     const enemyPos = this._perception
-      ? this._perception.pos
+      ? (this._perception.hasTarget ? this._perception.pos : null)
       : (enemy?.alive && !enemyHidden ? (typeof this._trackedTarget === 'function' ? this._trackedTarget()?.pos : enemy.pos) : null);
     const enemyDist = enemyPos ? Math.hypot(enemyPos.x - actor.pos.x, enemyPos.z - actor.pos.z) : Infinity;
     const rankedEscort = engine.mode === 'rainmaker'
