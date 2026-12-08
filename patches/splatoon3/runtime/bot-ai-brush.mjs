@@ -81,7 +81,7 @@ export const BRUSH_ARCHETYPES = Object.freeze({
     paintStrafe: 0.34,
     paintBurstSwings: 10,
     paintCadenceJitter: 0,
-    sectorDoneOwn: 0.58,
+    sectorDoneOwn: 0.68,
     // Brush roll mobility (1.68 DU/F, affected by enemy ink -> sealed in flat turf painting)
     ignoresEnemyInkOnRoll: false,
     rollHoldPaintMax: 0.38,
@@ -548,7 +548,7 @@ export function applyBrushTurfPaint(brain, G, actor, dt, move, wantMove, baseYaw
       // Slow drift for heavy/mini so they stay on own ink; Octobrush keeps swim mobility in contested mid
       if (arch.id !== 'normal' && move && typeof move.x === 'number') setMove(move, move.x * 0.20, move.z * 0.20);
       return null;
-    } else if (arch.id !== 'normal' && inkFrac >= arch.minPaintInk) {
+    } else if (inkFrac >= arch.minPaintInk) {
       // Dry/uninked ground during recovery: 1 downward foot-puddle swing to create own ink for 33%/s squid refill
       if (actor.form === 'squid') {
         actor._s3BotFormIntentBypass = true;
@@ -592,19 +592,17 @@ export function applyBrushTurfPaint(brain, G, actor, dt, move, wantMove, baseYaw
   }
 
   // 6. Sector-done early squid transit: only skip painting when near & mid turf are genuinely painted
-  //    (>= 70% effOwn and >= 68% near/mid with <= 1 unpainted sector) for mini/heavy; normal preserves PR#2086 gate.
+  //    (>= 70% effOwn and >= 68% near/mid with <= 1 unpainted sector) across all 3 brush archetypes.
   const effectiveDoneOwn = Math.max(arch.sectorDoneOwn, 0.70);
   const effectivePatchOwn = 0.68;
   const sectorDone = cache?.multiActive
-    ? (arch.id === 'normal'
-      ? cache.effOwn >= arch.sectorDoneOwn
-      : (
-          cache.effOwn >= effectiveDoneOwn &&
-          (cache.nearOwn ?? 1) >= effectivePatchOwn &&
-          (cache.sampledMidOwn ?? 1) >= effectivePatchOwn &&
-          !cache.nearUnpainted &&
-          (ctx?.shapeActiveCount ?? 0) <= 1
-        ))
+    ? (
+        cache.effOwn >= effectiveDoneOwn &&
+        (cache.nearOwn ?? 1) >= effectivePatchOwn &&
+        (cache.sampledMidOwn ?? 1) >= effectivePatchOwn &&
+        !cache.nearUnpainted &&
+        (ctx?.shapeActiveCount ?? 0) <= 1
+      )
     : false;
   if (
     !isRankedMode &&
