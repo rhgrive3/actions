@@ -349,3 +349,21 @@ test('CLI --mode compare writes non-empty JSON, multi-row CSV, and Markdown file
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('mismatched paired seed, stage, duration, mode, flip or roster cannot support a verdict', () => {
+  const base = makeMatch({
+    taskId: 'identity', stageId: 'kelpline', seed: 12,
+    team0Bots: [{weaponId:'shooter', engineStatsTurf: 100}],
+    team1Bots: [{weaponId:'charger', engineStatsTurf: 50}],
+  });
+  for (const bad of [
+    {seed: 13}, {stage: 'cargo'}, {durationSec: 45},
+    {mode: 'zones'}, {flip: 1},
+    {actors: base.actors.map((a,i) => i === 1 ? {...a,weaponId:'roller'} : a)},
+  ]) {
+    const report = runCompare(makeSyntheticReceipt('base', [base]),
+      makeSyntheticReceipt('candidate', [{...base,...bad}]), {iterations: 20});
+    assert.equal(report.verdict, 'inconclusive');
+    assert.equal(report.inconclusiveReason, 'unmatched_or_inconsistent_pairs');
+  }
+});
