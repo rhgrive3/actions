@@ -1171,3 +1171,281 @@ test('W2 R-PEN 5H: does not skip _pencilQueueIdx while loadedRounds > 0 and cool
   assert.equal(brain._pencilQueueIdx, 2, 'advances _pencilQueueIdx to 2 only when shot 2 fires');
   assert.ok(fireAim && Math.abs(fireAim.wantYaw - expectedShot2Yaw) < 1e-6, 'fires shot 2 at expected queued yaw');
 });
+
+// V1/V2/V3 Swarm Round 1 regression tests:
+// high-ground elevation corridor scan, V2 wall hard-cut & long-vision pre-charge / salvage,
+// V3 R-PEN wall-remap / move-refill / bridge cooldown & Bamboozler 0-frame pause.
+
+test('V2 High-ground corridor scan: resolves lower-plaza groundY within <=5 regionStats and produces drop pitch', () => {
+  let statsCalls = 0;
+  const G = {
+    time: 30,
+    level: {
+      bounds: { minX: -40, maxX: 40, minZ: -40, maxZ: 40 },
+      groundHeight(x, z, _fromY) {
+        return z > 4 ? 0.0 : 4.0;
+      },
+    },
+    paint: {
+      grid: {},
+      regionStats(x, y, z, r, team, out) {
+        statsCalls++;
+        // Lower plaza exists only around y = 0 (mirrors paint.js +/-2.5m filter)
+        if (Math.abs(y - 0.0) <= 2.5 && z > 4) {
+          out.own = 0.0;
+          out.enemy = 0.0;
+          out.empty = 1.0;
+          out.n = 4;
+        } else {
+          out.own = 0;
+          out.enemy = 0;
+          out.empty = 0;
+          out.n = 0;
+        }
+        return out;
+      },
+    },
+    match: { mode: 'turf', time: 110 },
+  };
+  const actor = {
+    id: 201,
+    team: 0,
+    groundTeam: 1,
+    pos: { x: 0, y: 4.0, z: 0 },
+    aimYaw: 0,
+    weapon: { sourceMainActor: 'WeaponChargerLongScope', id: 's3-charger-longscope', scoped: true, chargeTime: 1.53 },
+    weaponRunner: { charging: false, charge: 0, cooldown: 0 },
+    intent: { fire: false, squid: false },
+  };
+  const brain = { t: 30, _turfPaintLatch: true, _turfPaintValidated: true, paintPause: 0, sweep: 0 };
+  const aimOut = applyChargerTurfPaint(brain, G, actor, 1 / 60, makeMove(), true, 0, 0.85, {
+    pitchReady: true,
+    wantPaintNow: true,
+    cache: { effOwn: 0.2, effEnemy: 0, flankBias: 0 },
+  });
+  assert.ok(statsCalls <= 5, `corridor scan must stay <= 5 regionStats, got ${statsCalls}`);
+  assert.ok(aimOut && Number.isFinite(aimOut.wantPitch), 'returns valid aimOut from high ground');
+  assert.ok(aimOut.wantPitch < -0.10, `expected downward drop pitch toward lower plaza, got ${aimOut.wantPitch}`);
+  assert.ok(brain._chargerTargetLen >= 13.0, `detected long unpainted lower plaza, got ${brain._chargerTargetLen}`);
+  assert.ok(brain._chargerActiveTargetCharge >= 0.999, 'upgrades to 1.00 full charge toward lower plaza');
+});
+
+test('V2 Wall hard-cut (<3.5m only) & ADV baseline aimBlend invariant', () => {
+  // ADV invariant: aimBlend must remain strictly at baseline 08632b1cf values
+  assert.equal(CHARGER_COMBAT_TUNING.standard.aimBlend, 0.45);
+  assert.equal(CHARGER_COMBAT_TUNING.standardScope.aimBlend, 0.40);
+  assert.equal(CHARGER_COMBAT_TUNING.long.aimBlend, 0.44);
+  assert.equal(CHARGER_COMBAT_TUNING.longScope.aimBlend, 0.38);
+
+  // 1. Nose-to-wall (<3.5m across all 5 rays) -> swims out instead of shooting wall
+  const makeWallG = (wallDist) => ({
+    time: 32,
+    level: { bounds: { minX: -40, maxX: 40, minZ: -40, maxZ: 40 } },
+    physics: {
+      raycast(_orig, _dir, _maxD, out) {
+        out.hit = true;
+        out.dist = wallDist;
+        return out;
+      },
+    },
+    paint: {
+      grid: {},
+      regionStats(x, y, z, r, team, out) {
+        out.own = 0.0;
+        out.enemy = 0.0;
+        out.empty = 1.0;
+        out.n = 1;
+        return out;
+      },
+    },
+    match: { mode: 'turf', time: 100 },
+  });
+  const actor = {
+    id: 202,
+    team: 0,
+    groundTeam: 1,
+    pos: { x: 0, y: 0, z: 0 },
+    aimYaw: 0,
+    weapon: { sourceMainActor: 'WeaponChargerNormalScope', id: 's3-charger-normalscope', scoped: true, chargeTime: 1.0 },
+    weaponRunner: { charging: false, charge: 0, cooldown: 0 },
+    intent: { fire: false, squid: false },
+  };
+  const brainBlocked = { t: 32, _turfPaintLatch: true, _turfPaintValidated: true, paintPause: 0, sweep: 0 };
+  applyChargerTurfPaint(brainBlocked, makeWallG(2.8), actor, 1 / 60, makeMove(0, 1), true, 0, 0.85, {
+    pitchReady: true,
+    wantPaintNow: true,
+    cache: { effOwn: 0.2, effEnemy: 0, flankBias: 0 },
+  });
+  assert.equal(brainBlocked._chargerCorridorBlocked, true, 'marks corridor blocked only when nose-to-wall (<3.5m)');
+  assert.equal(actor.intent.fire, false, 'does not shoot into nose-to-wall');
+  assert.equal(actor.intent.squid, true, 'swims out of wall-blocked angle on own ink');
+
+  // 2. Narrow corridor (5.5m to obstacle) -> must still paint instead of stalling in squid
+  actor.intent.fire = false;
+  actor.intent.squid = false;
+  const brainNarrow = { t: 33, _turfPaintLatch: true, _turfPaintValidated: true, paintPause: 0, sweep: 0 };
+  applyChargerTurfPaint(brainNarrow, makeWallG(5.5), actor, 1 / 60, makeMove(0, 1), true, 0, 0.85, {
+    pitchReady: true,
+    wantPaintNow: true,
+    cache: { effOwn: 0.2, effEnemy: 0, flankBias: 0 },
+  });
+  assert.equal(brainNarrow._chargerCorridorBlocked, false, 'does not block painting in 5.5m narrow corridors');
+  assert.equal(actor.intent.fire, true, 'continues painting narrow corridors');
+});
+
+test('V2 Long-vision pre-charge (28.5-35m), scoped proactive disengage, and charge-to-paint salvage', () => {
+  // 1. Pre-charge just outside 31.05m reach when V1 long vision spots enemy at 35.0m
+  const lsActor = {
+    id: 203,
+    alive: true,
+    hp: 100,
+    groundTeam: 1,
+    aimYaw: 0.2,
+    weapon: { sourceMainActor: 'WeaponChargerLongScope', id: 's3-charger-longscope', scoped: true, rangeMax: 31.05 },
+    weaponRunner: { charging: false, charge: 0, cooldown: 0 },
+    intent: { fire: false, squid: false },
+  };
+  const lsBrain = { seeTimer: 2, react: 0, strafeS: 0.5 };
+  applyChargerCombat(lsBrain, {}, lsActor, 1 / 60, makeMove(), {
+    family: 'charger', dist: 35.0, range: 27.95, dx: 0, dz: 35.0,
+    enemyVisible: true, aimed: false, off: 0.05, inkFrac: 0.8,
+    idealYaw: 0, idealPitch: 0, wantYaw: 0.05, wantPitch: 0,
+  });
+  assert.equal(lsActor.intent.fire, true, 'starts pre-charge when enemy is spotted at 35m');
+  assert.equal(lsActor.intent.squid, false);
+
+  // 2. Scoped proactive close-rush disengage when uncharged & rushed inside 13m at hp < 85
+  const nsActor = {
+    id: 204,
+    alive: true,
+    hp: 75,
+    groundTeam: 1,
+    weapon: { sourceMainActor: 'WeaponChargerNormalScope', id: 's3-charger-normalscope', scoped: true, rangeMax: 26.04 },
+    weaponRunner: { charging: false, charge: 0, cooldown: 0 },
+    intent: { fire: false, squid: false },
+  };
+  const nsMove = makeMove();
+  applyChargerCombat({ seeTimer: 2, react: 0, strafeS: 0.5 }, {}, nsActor, 1 / 60, nsMove, {
+    family: 'charger', dist: 11.5, range: 23.4, dx: 0, dz: 11.5,
+    enemyVisible: true, aimed: true, off: 0.01, inkFrac: 0.8,
+    idealYaw: 0, idealPitch: 0, wantYaw: 0, wantPitch: 0,
+  });
+  assert.equal(nsActor.intent.fire, false, 'does not commit slow scoped charge when rushed inside 13m');
+  assert.equal(nsActor.intent.squid, true, 'disengages in squid form to restore range advantage');
+  assert.ok(nsMove.z < 0, 'retreats away from rushing opponent');
+
+  // 3. Charge-to-paint salvage when LOS expires with high charge >= 0.65
+  const salvageActor = {
+    id: 205,
+    alive: true,
+    hp: 100,
+    groundTeam: 1,
+    aimYaw: 0.35,
+    weapon: { sourceMainActor: 'WeaponChargerNormalScope', id: 's3-charger-normalscope', scoped: true, rangeMax: 26.04 },
+    weaponRunner: { charging: true, charge: 0.85, cooldown: 0 },
+    intent: { fire: true, squid: false },
+  };
+  const salvageAim = applyChargerCombat({ seeTimer: 0.2, lostTimer: 0.60, react: 0, strafeS: 0.5 }, {}, salvageActor, 1 / 60, makeMove(), {
+    family: 'charger', dist: 20.0, range: 23.4, dx: 0, dz: 20.0,
+    enemyVisible: false, aimed: false, off: 0.1, inkFrac: 0.7,
+    idealYaw: 0, idealPitch: 0, wantYaw: 0, wantPitch: 0,
+  });
+  assert.equal(salvageActor.intent.fire, false, 'releases high charge on LOS expiry');
+  assert.ok(salvageAim && salvageAim.wantPitch === 0.0, 'salvages high charge horizontally onto turf');
+});
+
+test('V3 R-PEN 5H wall-remap, move-while-refill, bridge cooldown, and Bamboozler 0-frame pause', () => {
+  // 1. R-PEN wall-remap: left 2 rays blocked by wall -> queue avoids blocked rays
+  const G = {
+    time: 40,
+    level: { bounds: { minX: -40, maxX: 40, minZ: -40, maxZ: 40 } },
+    physics: {
+      raycast(_orig, dir, _maxD, out) {
+        if (dir.x < -0.15) {
+          out.hit = true;
+          out.dist = 3.0;
+        } else {
+          out.hit = false;
+          out.dist = 0;
+        }
+        return out;
+      },
+    },
+    paint: {
+      grid: {},
+      regionStats(x, y, z, r, team, out) {
+        out.own = 0.0;
+        out.enemy = 0.0;
+        out.empty = 1.0;
+        out.n = 1;
+        return out;
+      },
+    },
+    match: { mode: 'turf', time: 110 },
+  };
+  const pencil = {
+    id: 206,
+    team: 0,
+    groundTeam: 1,
+    pos: { x: 0, y: 0, z: 0 },
+    aimYaw: 0,
+    weapon: { sourceMainActor: 'WeaponChargerPencil', id: 's3-charger-pencil', chargeTime: 1.2 },
+    weaponRunner: { charging: false, charge: 0, cooldown: 0, catalogState: { rounds: 0, pending: false } },
+    intent: { fire: false, squid: false },
+    _prevIntent: { fire: false },
+  };
+  const pBrain = { t: 40, _turfPaintLatch: true, _turfPaintValidated: true, paintPause: 0, sweep: 0 };
+  applyChargerTurfPaint(pBrain, G, pencil, 1 / 60, makeMove(), true, 0, 0.85, {
+    pitchReady: true,
+    wantPaintNow: true,
+    cache: { effOwn: 0.1, effEnemy: 0, flankBias: 0 },
+  });
+  assert.equal(pBrain._pencilQueueLen, 5, 'builds full 5-round queue even with left wall');
+  let blockedHits = 0;
+  for (let i = 0; i < 5; i++) {
+    if (pBrain._pencilYaws[i] < -0.30) blockedHits++;
+  }
+  assert.equal(blockedHits, 0, `remapped R-PEN queue avoids wall-blocked left rays, got ${Array.from(pBrain._pencilYaws)}`);
+
+  // 2. R-PEN move-while-refill on safe own ink (nearOwn >= 0.72)
+  const moveRefill = makeMove(0, 1);
+  pBrain._chargerMicroRefill = true;
+  applyChargerTurfPaint(pBrain, G, pencil, 1 / 60, moveRefill, true, 0, 0.45, {
+    pitchReady: true,
+    wantPaintNow: true,
+    cache: { multiActive: true, nearOwn: 0.85 },
+  });
+  assert.equal(pencil.intent.squid, true, 'stays submerged during R-PEN micro-refill');
+  assert.ok(Math.hypot(moveRefill.x, moveRefill.z) > 0.5, 'preserves squid swim movement on safe own ink for R-PEN');
+
+  // 3. R-PEN off-ink bridge cooldown prevents rapid tap ping-pong
+  pencil.groundTeam = 0;
+  pBrain._chargerMicroRefill = false;
+  pBrain._pencilBridgeCd = 0;
+  applyChargerTurfPaint(pBrain, G, pencil, 1 / 60, makeMove(), true, 0, 0.30, { pitchReady: true, wantPaintNow: true });
+  assert.equal(pencil.intent.fire, true, 'fires initial off-ink bridge tap');
+  assert.ok(pBrain._pencilBridgeCd > 0.5, 'arms bridge cooldown');
+  pencil.intent.fire = false;
+  applyChargerTurfPaint(pBrain, G, pencil, 1 / 60, makeMove(), true, 0, 0.30, { pitchReady: true, wantPaintNow: true });
+  assert.equal(pencil.intent.fire, false, 'does not spam off-ink bridge tap during cooldown');
+
+  // 4. Bamboozler 14 sets paintPause = 0 on release (zero 1F idle waste)
+  const bamboo = {
+    id: 207,
+    team: 0,
+    groundTeam: 1,
+    pos: { x: 0, y: 0, z: 0 },
+    aimYaw: 0,
+    weapon: { sourceMainActor: 'WeaponChargerLight', id: 's3-charger-light', chargeTime: 0.33 },
+    weaponRunner: { charging: true, charge: 1.0, cooldown: 0 },
+    intent: { fire: true, squid: false },
+  };
+  const bBrain = { t: 40, _turfPaintLatch: true, _turfPaintValidated: true, paintPause: 0, sweep: 0 };
+  applyChargerTurfPaint(bBrain, G, bamboo, 1 / 60, makeMove(), true, 0, 0.75, {
+    pitchReady: true,
+    wantPaintNow: true,
+    cache: { effOwn: 0.2, effEnemy: 0, flankBias: 0 },
+  });
+  assert.equal(bamboo.intent.fire, false, 'releases Bamboozler full charge');
+  assert.equal(bBrain.paintPause, 0, 'Bamboozler eliminates 0.015s post-release paintPause');
+});

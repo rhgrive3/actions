@@ -15,6 +15,7 @@ import {
   botApplyRefillPuddle,
   resolvePathStrafeScale,
   botMidProbeParams,
+  botResolveProbeGroundY,
   botSwimTransitDist,
   botTrySprinklerTurfThrow,
   botSafeRankedFire,
@@ -23,6 +24,7 @@ import {
   botRecordPaintGoal,
 } from '../runtime/bot-turf-paint.mjs';
 import { MAIN_WEAPON_CATALOG } from '../runtime/main-weapon-catalog-data.mjs';
+import { UNTOUCHED_PARITY_WEAPON_IDS } from '../runtime/bot-ai-weapon-turf-overrides.mjs';
 import { adaptBuildSource } from '../../../scripts/inkwave-source-composition.mjs';
 import { fixture } from './source-fixture.mjs';
 import { adaptSource } from '../adapter.mjs';
@@ -1413,4 +1415,173 @@ test('refill traverses a long progressing route, never submerges on a grate, and
  }
  assert.equal(brain.mode,'paint');
  assert.equal(brain.path,null);
+});
+
+test('V1: per-weapon unpainted probe params honor DistanceFullCharge, legacy rangeMax, ADV bounds, and 1-bit non-target isolation', () => {
+  const recById = new Map(MAIN_WEAPON_CATALOG.records.map((r) => [r.id, r]));
+
+  // Target 9 long-range weapons receive calibrated probe distances + high-ground elevation flag
+  const targetCases = [
+    ['s3-charger-longscope', 'charger', 31.05, 14.8, 14.5],
+    ['s3-charger-long', 'charger', 29.05, 14.5, 14.2],
+    ['s3-charger-normalscope', 'charger', 26.037, 14.0, 13.8],
+    ['s3-charger-pencil', 'charger', 26.037, 13.8, 13.6],
+    ['charger', 'charger', 24.037, 13.5, 13.2],
+    ['s3-charger-light', 'charger', 19.564, 11.2, 12.6],
+    ['s3-spinner-hyper', 'splatling', 24.5, 13.5, 13.2],
+    ['s3-stringer-explosion', 'stringer', 18.5, 11.5, 12.8],
+  ];
+  for (const [id, fam, expectedRange, expectedDMid, expectedDFlank] of targetCases) {
+    const rec = recById.get(id);
+    assert.ok(rec, `catalog record must exist for ${id}`);
+    const weapon = { id, sourceMainActor: rec.sourceActor, catalogRecord: rec };
+    const p = botMidProbeParams(weapon, fam);
+    assert.ok(Math.abs(p.range - expectedRange) < 1e-6, `${id}: expected range=${expectedRange}, got ${p.range}`);
+    assert.equal(p.dMid, expectedDMid, `${id}: dMid mismatch`);
+    assert.equal(p.dFlank, expectedDFlank, `${id}: dFlank mismatch`);
+    assert.ok(p.dMid <= 15.0 && p.dFlank <= 14.5 && p.rMid >= 2.6, `${id}: ADV bounds violated`);
+    assert.equal(p.useGroundY, true, `${id}: useGroundY must be true`);
+  }
+
+  // Legacy charger / charger_scope without catalogRecord resolve rangeMax (27) instead of falling back to 12
+  for (const legacyId of ['charger', 'charger_scope']) {
+    const legacyW = { id: legacyId, kind: 'charger', rangeMax: 27 };
+    const p = botMidProbeParams(legacyW, 'charger');
+    assert.equal(p.range, 27, `${legacyId} legacy rangeMax must resolve to 27`);
+    assert.equal(p.useGroundY, true);
+  }
+
+  // Strict 1-bit non-target isolation: all shooters, dualies, and all 22 UNTOUCHED_PARITY_WEAPON_IDS
+  // must return the exact 6-field baseline formula object (no useGroundY key, zero drift).
+  const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
+  const baselineProbe = (rec, fam) => {
+    const actor = rec.sourceActor || '';
+    let base = actor === 'WeaponChargerKeeper' ? 12.6
+      : actor === 'WeaponStringerShort' ? 9.6
+      : actor === 'WeaponStringerNormal' ? 13.9
+      : actor === 'WeaponShooterFlash' ? 11.18
+      : actor === 'WeaponBrushMini' ? 9.5
+      : actor === 'WeaponBrushNormal' ? 11.4
+      : actor === 'WeaponBrushHeavy' ? 12.2
+      : (Number.isFinite(rec.matchmakingRange) && rec.matchmakingRange > 0 ? rec.matchmakingRange : 12);
+    const range = clamp(base, 6, 33);
+    return {
+      dMid: clamp(range * 0.42, 3.5, 12.0),
+      rMid: clamp(range * 0.22, 2.6, 4.5),
+      dNear: clamp(range * 0.28, 1.8, 4.2),
+      dFlank: clamp(range * 0.56, 3.2, 11.5),
+      flankAngle: clamp(0.54 - Math.max(0, range - 12) * 0.012, 0.30, 0.54),
+      range,
+    };
+  };
+  const untouchedSet = new Set(UNTOUCHED_PARITY_WEAPON_IDS);
+  for (const rec of MAIN_WEAPON_CATALOG.records) {
+    if (rec.family === 'shooter' || rec.family === 'dualies' || untouchedSet.has(rec.id) || rec.id === 's3-charger-quick' || rec.id === 's3-charger-keeper') {
+      const w = { id: rec.id, sourceMainActor: rec.sourceActor, catalogRecord: rec };
+      const actual = botMidProbeParams(w, rec.family);
+      const expected = baselineProbe(rec, rec.family);
+      assert.deepEqual(actual, expected, `Non-target ${rec.id} must match 6-field baseline bit-for-bit`);
+      assert.equal('useGroundY' in actual, false, `Non-target ${rec.id} must not have useGroundY key`);
+    }
+  }
+  // Explicit non-target charger isolation: s3-charger-quick (Classic Squiffer) must stay strictly at baseline matchmakingRange=18.5
+  const quickRec = recById.get('s3-charger-quick');
+  const quickProbe = botMidProbeParams({ id: 's3-charger-quick', sourceMainActor: quickRec.sourceActor, rangeMax: 16.765, catalogRecord: quickRec }, 'charger');
+  assert.equal(quickProbe.range, 18.5, 's3-charger-quick must remain at baseline range=18.5 (isolated from DistanceFullCharge)');
+  assert.deepEqual(quickProbe, baselineProbe(quickRec, 'charger'), 's3-charger-quick must match 6-field baseline bit-for-bit');
+  assert.equal('useGroundY' in quickProbe, false, 's3-charger-quick must not enable useGroundY');
+
+  const genericMock = botMidProbeParams({ range: 12 }, 'shooter');
+  assert.deepEqual(genericMock, {
+    dMid: 12 * 0.42, rMid: 12 * 0.22, dNear: 12 * 0.28, dFlank: 12 * 0.56, flankAngle: 0.54, range: 12,
+  });
+});
+
+test('V1: high-ground elevation probe resolves groundY for target chargers while preserving 3-call budget and non-target zero overhead', () => {
+  // Unit checks for botResolveProbeGroundY safety guards (normal drop, water, void, >8m cliff, mock)
+  assert.equal(botResolveProbeGroundY({}, 0, 0, 4.0), 4.0);
+  assert.equal(botResolveProbeGroundY({ level: { groundHeight: () => 0.0 } }, 0, 14, 4.0), 0.0);
+  assert.equal(botResolveProbeGroundY({ level: { groundHeight: () => -Infinity } }, 0, 14, 4.0), 4.0);
+  assert.equal(botResolveProbeGroundY({ level: { groundHeight: () => -1.6 } }, 0, 14, 4.0), 4.0);
+  assert.equal(botResolveProbeGroundY({ level: { groundHeight: () => -5.0 } }, 0, 14, 4.0), 4.0);
+
+  // Target charger on y=4.0 perch overlooking y=0.0 unpainted floor: regionStats receives y=0.0 (3 calls exact)
+  const probedYs = [];
+  let ghCalls = 0;
+  const G = {
+    level: {
+      faces: new Array(12).fill({}),
+      groundHeight(_x, z) { ghCalls++; return z > 3 ? 0.0 : 4.0; },
+    },
+    paint: {
+      grid: new Uint8Array(64),
+      regionStats(_x, y, _z, _r, _t, out) {
+        probedYs.push(y);
+        // Simulate PaintSystem's +/-2.5m filter around floor at y=0
+        if (Math.abs(y - 0.0) <= 2.5) {
+          out.own = 0.0; out.enemy = 0.0; out.empty = 1.0; out.n = 24;
+        } else {
+          out.own = 0.0; out.enemy = 0.0; out.empty = 0.0; out.n = 0;
+        }
+        return out;
+      },
+    },
+  };
+  const eliterRec = MAIN_WEAPON_CATALOG.records.find((r) => r.id === 's3-charger-longscope');
+  const chargerActor = {
+    team: 0, slot: 1, hp: 100, alive: true, pos: { x: 0, y: 4.0, z: 0 },
+    weapon: { id: 's3-charger-longscope', sourceMainActor: eliterRec.sourceActor, catalogRecord: eliterRec },
+  };
+  const chargerBrain = { _paintObservationEpoch: 1, _turfPaintLatch: false, target: null };
+  const need = botEvaluateTurfPaint(chargerBrain, G, chargerActor, { x: 0, z: 1 }, true, 0, { own: 0.0, enemy: 0.0, empty: 1.0, n: 24 }, 0.9);
+  assert.equal(need, true);
+  assert.equal(probedYs.length, 3, 'exact 3-call regionStats budget preserved');
+  assert.deepEqual(probedYs, [0.0, 0.0, 0.0], 'all 3 probes resolve lower mid floor y=0.0');
+  assert.ok(chargerBrain._turfMultiCache.leftNeed > 0.9 && chargerBrain._turfMultiCache.rightNeed > 0.9);
+  assert.equal(chargerBrain._turfMultiCache.probeReach, 14.8);
+
+  // Non-target shooter on same perch makes ZERO groundHeight calls
+  ghCalls = 0;
+  probedYs.length = 0;
+  const shooterActor = {
+    team: 0, slot: 2, hp: 100, alive: true, pos: { x: 0, y: 4.0, z: 0 },
+    weapon: { id: 'shooter', kind: 'shooter', range: 12 },
+  };
+  const shooterBrain = { _paintObservationEpoch: 1, _turfPaintLatch: false, target: null };
+  botEvaluateTurfPaint(shooterBrain, G, shooterActor, { x: 0, z: 1 }, true, 0, { own: 0.5, enemy: 0.0, empty: 0.5, n: 10 }, 0.9);
+  assert.equal(ghCalls, 0, 'non-target shooter must incur zero groundHeight calls');
+  assert.deepEqual(probedYs, [4.0, 4.0, 4.0], 'non-target shooter keeps exact actor.pos.y');
+});
+
+test('V3/V1: R-PEN/5H & Bamboozler hold kid form on full-charge release frame and R-PEN sprinkler requires own ink & 0 rounds', () => {
+  const move = { x: 0, z: 1 };
+  for (const id of ['s3-charger-pencil', 's3-charger-light']) {
+    const rec = MAIN_WEAPON_CATALOG.records.find((r) => r.id === id);
+    const brain = { _turfPaintNeedPaint: false, _turfPaintPitchReady: true, _turfPaintLatch: false };
+    const actor = {
+      team: 0, alive: true, grounded: true, groundTeam: 1, pos: { x: 0, y: 0, z: 0 },
+      weapon: { id, sourceMainActor: rec.sourceActor, catalogRecord: rec },
+      weaponRunner: { charging: true, charge: 1.0, cooldown: 0, catalogState: { rounds: 0, pending: false } },
+      intent: { fire: false, squid: false, sub: false, special: false },
+    };
+    botApplyTurfPaintMechanics(brain, { match: { mode: 'turf', time: 100 } }, actor, 1 / 60, move, true, 0, 0.7);
+    assert.equal(brain._turfHoldKid, true, `${id} must hold kid form while releasing charge even when wantPaintNow=false`);
+  }
+
+  // R-PEN sprinkler: allowed on own ink with rounds=0 & ink>=0.82, blocked when rounds>0 or off own ink
+  const penRec = MAIN_WEAPON_CATALOG.records.find((r) => r.id === 's3-charger-pencil');
+  const cache = { multiActive: true, effOwn: 0.28, effEnemy: 0.05 };
+  const makePen = (groundTeam, rounds) => ({
+    team: 0, grounded: true, groundTeam, pos: { x: 0, y: 0, z: 0 },
+    weapon: { id: 's3-charger-pencil', sub: 'sprinkler', sourceMainActor: penRec.sourceActor, catalogRecord: penRec },
+    weaponRunner: { cooldown: 0, charging: false, catalogState: { rounds, pending: false } },
+    intent: { fire: false, squid: false, sub: false, special: false },
+  });
+  assert.equal(botTrySprinklerTurfThrow({ bombCd: 0 }, { match: { mode: 'turf', time: 60 }, time: 30 }, makePen(0, 0), 0.90, cache), false, 'R-PEN blocked off own ink');
+  assert.equal(botTrySprinklerTurfThrow({ bombCd: 0 }, { match: { mode: 'turf', time: 60 }, time: 30 }, makePen(1, 3), 0.90, cache), false, 'R-PEN blocked with loaded rounds');
+  const okPen = makePen(1, 0);
+  const okBrain = { bombCd: 0 };
+  assert.equal(botTrySprinklerTurfThrow(okBrain, { match: { mode: 'turf', time: 60 }, time: 30 }, okPen, 0.85, cache), true, 'R-PEN allowed on own ink with 0 rounds');
+  assert.equal(okPen.intent.sub, true);
+  assert.equal(okBrain._sprinklerRecoverT, 0.85);
 });

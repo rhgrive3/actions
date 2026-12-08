@@ -738,3 +738,63 @@ test('Mini Splatling (s3-spinner-quick) turf paint: early-commit >= 0.25 prevent
   applySplatlingTurfPaint(brain, G, stdActor, 1 / 60, makeMove(), true, 0, 0.65, { pitchReady: true, wantPaintNow: false });
   assert.equal(stdActor.intent.fire, true, 'standard splatling behavior untouched');
 });
+
+test('Heavy Edit (s3-spinner-hypershort) holds strict 1.00 full-charge in mid combat for 3F shredder and Hydra bounces forward turf sweep', () => {
+  const G = { match: { mode: 'turf', time: 100 } };
+  // 1. Heavy Edit mid-range combat holds past 0.985 to reach strict 1.00 3F rapid-fire
+  const editBrain = { react: 0, strafeS: 0.5, t: 2.0, _splatlingShotCount: 1 };
+  const editActor = makeActor({
+    id: 9,
+    weapon: { id: 's3-spinner-hypershort', sourceMainActor: 'WeaponSpinnerHyperShort', range: 17 },
+    wr: { charging: true, streaming: false, charge: 0.985, cooldown: 0 },
+  });
+  applySplatlingCombat(editBrain, G, editActor, 1 / 60, makeMove(0, 1), {
+    dist: 10, range: 17, dx: 0, dz: 10, enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.85,
+  });
+  assert.equal(editActor.intent.fire, true, 'Heavy Edit holds past 0.985 at mid combat to trigger 3F full charge');
+
+  // 2. Hydra 4.33s turf stream bounces inside forward [-halfArc, +halfArc] without behind-spin
+  const hydraBrain = { _turfPaintLatch: true, _turfPaintValidated: true, _splatlingShotCount: 1, t: 1.0 };
+  const hydraActor = makeActor({
+    id: 11,
+    weapon: { id: 's3-spinner-hyper', sourceMainActor: 'WeaponSpinnerHyper', range: 24.5 },
+    wr: { charging: false, streaming: true, burstFrac: 0.8, cooldown: 0 },
+  });
+  for (let i = 0; i < 240; i++) {
+    const aim = applySplatlingTurfPaint(hydraBrain, G, hydraActor, 1 / 60, makeMove(0, 1), true, 0, 0.70, {
+      pitchReady: true, wantPaintNow: true,
+    });
+    assert.ok(aim && Math.abs(aim.wantYaw) <= 1.05, `Hydra stream sweep stays in forward arc at frame ${i}, got ${aim?.wantYaw}`);
+  }
+});
+
+test('Hydra (s3-spinner-hyper) strictly holds 1.00 full-charge at mid combat for 40-dmg 3-shot, suppresses mid-charge autobomb, and avoids 0.45x double-slowdown', () => {
+  const G = { time: 20 };
+  const brain = { react: 0, strafeS: 0.5, t: 2.0, _splatlingShotCount: 2, lostTimer: 0 };
+  const actor = makeActor({
+    id: 10,
+    weapon: { id: 's3-spinner-hyper', sourceMainActor: 'WeaponSpinnerHyper', range: 24.5, sub: 'autobomb' },
+    wr: { charging: true, streaming: false, charge: 0.985, cooldown: 0 },
+  });
+  actor.intent.sub = true;
+
+  // At mid-range (15m / 24.5m = 0.61) and charge=0.985: must NOT release early (0.98 bug) and must cancel mid-charge autobomb
+  const move = makeMove(0, 0.45); // simulates upstream bots.js 0.45x slowdown
+  applySplatlingCombat(brain, G, actor, 1 / 60, move, {
+    dist: 15, range: 24.5, dx: 0, dz: 15,
+    enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.75,
+  });
+  assert.equal(actor.intent.sub, false, 'Hydra cancels mid-charge autobomb to preserve 35% ink spin');
+  assert.equal(actor.intent.fire, true, 'Hydra holds past 0.985 at mid range to trigger 40-dmg 3-shot full charge');
+  assert.ok(Math.hypot(move.x, move.z) >= 0.55, `Hydra undoes 0.45x double-slowdown while charging, got len=${Math.hypot(move.x, move.z)}`);
+
+  // Brief LOS loss (0.85s < 1.15s) at high charge (0.80) preserves Hydra 2.5s charge
+  actor.weaponRunner.charge = 0.80;
+  actor.intent.fire = true;
+  brain.lostTimer = 0.85;
+  applySplatlingCombat(brain, G, actor, 1 / 60, makeMove(0, 1), {
+    dist: 18, range: 24.5, dx: 0, dz: 18,
+    enemyVisible: false, aimed: false, off: 0.2, inkFrac: 0.75,
+  });
+  assert.equal(actor.intent.fire, true, 'Hydra preserves high charge across brief 0.85s LOS break');
+});

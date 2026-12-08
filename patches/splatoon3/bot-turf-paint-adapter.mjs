@@ -1,7 +1,7 @@
 // Bot Turf War painting & aim stabilization adapter (2026-11-08).
 // Applied after adaptBotPaintPitch on src/game/bots.js; preserves all upstream
 // and earlier adapter anchors.
-const IMPORT = "import { botEvaluateTurfPaint, botStabilizeTurfAim, botTurfPitchReady, botApplyTurfPaintMechanics, botApplyTurfCombatPaint, botRefillThresholds, botApplyRefillPuddle, botScorePaintCandidate, botRawWeaponFamily, botMidProbeParams, botSwimTransitDist, botAdvancePathAndTrackProgress, botRecordPaintGoal } from '../../patches/splatoon3/runtime/bot-turf-paint.mjs';\n";
+const IMPORT = "import { botEvaluateTurfPaint, botStabilizeTurfAim, botTurfPitchReady, botApplyTurfPaintMechanics, botApplyTurfCombatPaint, botRefillThresholds, botApplyRefillPuddle, botScorePaintCandidate, botRawWeaponFamily, botMidProbeParams, botResolveProbeGroundY, botSwimTransitDist, botAdvancePathAndTrackProgress, botRecordPaintGoal } from '../../patches/splatoon3/runtime/bot-turf-paint.mjs';\n";
 
 /**
  * Transforms src/game/bots.js with authentic Splatoon 3 Turf War painting,
@@ -40,7 +40,10 @@ export function adaptBotTurfPaint(rel, code, replaceOnce) {
     "      const _rawFam = botRawWeaponFamily(w, family);\n" +
     "      const _midP = botMidProbeParams(w, _rawFam);\n" +
     "      wantPitch = botAlertPitch(this, wantPitch);\n" +
-    "      const aheadStats = this._observePaintRegion('turf', a.pos.x + Math.sin(_basePaintYaw) * _midP.dMid, a.pos.y, a.pos.z + Math.cos(_basePaintYaw) * _midP.dMid, _midP.rMid);\n" +
+    "      const _midX = a.pos.x + Math.sin(_basePaintYaw) * _midP.dMid;\n" +
+    "      const _midZ = a.pos.z + Math.cos(_basePaintYaw) * _midP.dMid;\n" +
+    "      const _midY = _midP.useGroundY ? botResolveProbeGroundY(G, _midX, _midZ, a.pos.y) : a.pos.y;\n" +
+    "      const aheadStats = this._observePaintRegion('turf', _midX, _midY, _midZ, _midP.rMid);\n" +
     "      const _rawNeedPaint = aheadStats.n === 0 || aheadStats.own < 0.75;\n" +
     "      const _needPaint = botEvaluateTurfPaint(this, G, a, move, wantMove, _basePaintYaw, aheadStats, inkFrac);\n" +
     "      const _turfAim = botStabilizeTurfAim(this, G, a, family, _basePaintYaw, wantYaw, wantPitch);\n" +

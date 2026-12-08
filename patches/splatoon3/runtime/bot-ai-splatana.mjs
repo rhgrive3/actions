@@ -855,7 +855,13 @@ export function applySplatanaCombat(brain, G, actor, dt, move, ctx) {
   const stepExitMin = Math.max(0.8, profile.stepMin - profile.stepHyst * 0.35);
   const stepExitMax = profile.stepMax + profile.stepHyst;
 
-  if (!actor.grounded || nearWater || lowInkForCharge) {
+  const heavyUnsafeStepEntry = Boolean(
+    profile.archetype === 'heavy' &&
+    !wr.charging &&
+    !st.inStepBand &&
+    ((typeof actor.hp === 'number' && actor.hp < 55) || off >= 0.30)
+  );
+  if (!actor.grounded || nearWater || lowInkForCharge || heavyUnsafeStepEntry) {
     st.inStepBand = false;
   } else if (st.inStepBand) {
     st.inStepBand = dist >= stepExitMin && dist <= stepExitMax;
@@ -875,7 +881,10 @@ export function applySplatanaCombat(brain, G, actor, dt, move, ctx) {
   }
 
   // Emergency low-HP close fight: fast horizontal slashes rather than dying mid-charge
-  const emergencyClose = (dist < 5.5 && typeof actor.hp === 'number' && actor.hp < 45) || (profile.archetype === 'heavy' && dist < 9.0 && typeof actor.hp === 'number' && actor.hp < 60);
+  const emergencyClose =
+    (dist < 5.5 && typeof actor.hp === 'number' && actor.hp < 45) ||
+    (profile.archetype === 'heavy' && dist < 9.0 && typeof actor.hp === 'number' && actor.hp < 60) ||
+    (profile.archetype === 'heavy' && !wr.charging && dist < 4.5 && typeof actor.hp === 'number' && actor.hp < 75);
 
   // Decavitator ink-economy recovery hysteresis (13% charge + 50F ink recovery lag)
   const canSafeInkRecover = Boolean(
@@ -908,7 +917,7 @@ export function applySplatanaCombat(brain, G, actor, dt, move, ctx) {
     st.comboFollowupT > 0 &&
     st.comboSlashesLeft > 0 &&
     dist <= (profile.archetype === 'lite' ? Math.min(effHorizRange * 0.82, 10.8) : effHorizRange * 1.02) &&
-    !canStepHere
+    (profile.archetype === 'heavy' || !canStepHere)
   ) {
     // Cross-slash follow-up (Stamper 70+35=105 / Decavitator 80+40=120 / Wiper 60+30)
     plan = 'combo_followup';
@@ -1105,14 +1114,17 @@ export function applySplatanaCombat(brain, G, actor, dt, move, ctx) {
     const tvz = brain.target.vel.z;
     if (Number.isFinite(tvx) && Number.isFinite(tvz) && tvx * tvx + tvz * tvz > 0.04) {
       const horizLead = safeDist / Math.max(profile.horizSpeed, 30);
-      const vertLead = clamp(profile.chargeBulletDelay + safeDist / Math.max(profile.vertSpeed, 20), 0, 0.55);
+      const isHeavyStep = profile.archetype === 'heavy' && plan === 'step_slash';
+      const maxLead = isHeavyStep ? 0.12 : 0.55;
+      const vertLead = clamp(profile.chargeBulletDelay + safeDist / Math.max(profile.vertSpeed, 20), 0, maxLead);
       const extraLead = Math.max(0, vertLead - horizLead);
       if (extraLead > 0.01) {
         const predDx = dx + tvx * extraLead;
         const predDz = dz + tvz * extraLead;
         const predYaw = Math.atan2(predDx, predDz);
         if (Number.isFinite(predYaw)) {
-          const yawShift = clamp(wrapAngle(predYaw - idealYaw), -0.35, 0.35);
+          const maxShift = isHeavyStep ? 0.14 : 0.35;
+          const yawShift = clamp(wrapAngle(predYaw - idealYaw), -maxShift, maxShift);
           // Preserve exact human aimError offset from bots.js: wantYaw = idealYaw + errYaw
           const out = st.aimOut;
           out.wantYaw = wrapAngle(wantYaw + yawShift);

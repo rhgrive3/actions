@@ -160,8 +160,8 @@ export const SLOSHER_ARCHETYPES = Object.freeze({
     key: 'explosher',
     defaultRange: 20.7,
     defaultInkCost: 0.117,
-    sweetMinFrac: 0.66,
-    sweetPrefFrac: 0.84,
+    sweetMinFrac: 0.72,
+    sweetPrefFrac: 0.88,
     sweetMaxFrac: 0.99,
     reachFrac: 1.04,
     arcStartDist: 7.0,
@@ -177,7 +177,7 @@ export const SLOSHER_ARCHETYPES = Object.freeze({
     sweetStrafeWeight: 0.76,
     combatStrafeFreq: 1.25,
     pushBias: -0.08,
-    sloshAimOffTol: 0.18,
+    sloshAimOffTol: 0.22,
     swimBetweenShots: true,
     combatSwimCdMin: 0.20,
     secondWaveGuardS: 0,
@@ -335,8 +335,22 @@ export function computeSlosherCombatPitch(dist, range, idealPitch, wantPitch, ar
     return isCoverLob ? clampVal(safeWant + a.coverPitchLift * 0.5, -0.45, 0.45) : safeWant;
   }
 
-  const u = clamp01((safeDist - a.arcStartDist) / Math.max(1.0, a.arcEndDist - a.arcStartDist));
-  const arcComp = a.arcPitchNear + (a.arcPitchFar - a.arcPitchNear) * u;
+  let arcComp;
+  if (a.key === 'explosher') {
+    // 60Hz ballistic fit for WeaponSlosherWashtub (SpawnSpeedGround=1.4105, GoStraight=8F, AddY=0.10):
+    // aims down for 55+35=90 direct+floor splash across 5.5..17.5m and lifts smoothly to 20.7m.
+    if (safeDist <= 5.5) {
+      arcComp = -0.32;
+    } else if (safeDist <= 17.5) {
+      arcComp = -0.32 + 0.21 * ((safeDist - 5.5) / 12.0);
+    } else {
+      const v = clamp01((safeDist - 17.5) / 2.8);
+      arcComp = -0.11 + 0.165 * v;
+    }
+  } else {
+    const u = clamp01((safeDist - a.arcStartDist) / Math.max(1.0, a.arcEndDist - a.arcStartDist));
+    arcComp = a.arcPitchNear + (a.arcPitchFar - a.arcPitchNear) * u;
+  }
   const pitchErr = clampVal(safeWant - safeIdeal, -0.18, 0.18);
   let targetPitch = safeIdeal + arcComp + pitchErr;
 
@@ -366,13 +380,23 @@ export function applySlosherCombat(brain, G, actor, dt, move, ctx) {
     st.secondWaveT = 0;
     return null;
   }
-  if (it.sub || brain._bombAim || brain._releaseBomb) {
+  const arch = resolveSlosherArchetype(w);
+  const subDist = Number.isFinite(ctx.dist) && ctx.dist >= 0 ? ctx.dist : Infinity;
+  const suppressZeroDmgSub = Boolean(
+    ctx.enemyVisible === true &&
+    arch.key === 'explosher' &&
+    w?.sub === 'pointSensor' &&
+    subDist < 17.0
+  );
+  if (suppressZeroDmgSub && (it.sub || brain._bombAim || brain._releaseBomb)) {
+    it.sub = false;
+    brain._bombAim = false;
+    brain._releaseBomb = false;
+  } else if (it.sub || brain._bombAim || brain._releaseBomb) {
     it.fire = false;
     it.squid = false;
     return null;
   }
-
-  const arch = resolveSlosherArchetype(w);
   const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 1 / 60;
   st.combatJumpCd = Math.max(0, st.combatJumpCd - safeDt);
 

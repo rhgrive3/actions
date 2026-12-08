@@ -950,3 +950,161 @@ test('W4 Round 7: LACT-450 kites & strafes inside 9.5m and stays grounded agains
   assert.ok(Math.abs(move.x) > 0.25, `LACT-450 applies lateral strafe while kiting, got move.x=${move.x}`);
   assert.equal(actor.intent.jump, false, 'stays grounded for horizontal 3-arrow fan inside 9.8m');
 });
+
+test('W1 Swarm2 LACT-450: guarantees non-overlapping 3-lane span on narrow sectors and widens combat kiting to 11.2m', () => {
+  const G = { match: { mode: 'turf', time: 100 } };
+  const w = makeLactWeapon();
+
+  // 1. Narrow 2-sector span (0.30 rad) still expands to >= 0.35 rad per-shot stride to prevent overpaint
+  const actor = {
+    id: 61, weapon: w, grounded: true, groundTeam: 1,
+    intent: { fire: true, squid: false, jump: false },
+    weaponRunner: { charging: true, charge: 0.15, cooldown: 0 },
+  };
+  const brain = {
+    _turfPaintLatch: true, _turfPaintValidated: true,
+    _stringerTileT: 0.0, _stringerTileDir: 1,
+    _turfMultiCache: { multiActive: true, effOwn: 0.25 },
+  };
+  const narrowCtx = {
+    pitchReady: true, needPaint: true, wantPaintNow: true,
+    shapeActive: true, shapeActiveCount: 2,
+    shapeLeftYaw: -0.15, shapeRightYaw: 0.15, shapeCenterYaw: 0.0, shapeSpan: 0.30,
+  };
+  const out1 = applyStringerTurfPaint(brain, G, actor, 1 / 60, makeMove(), true, 0, 0.8, narrowCtx);
+  const y1 = out1.wantYaw;
+  actor.weaponRunner.charge = 0.15;
+  const out2 = applyStringerTurfPaint(brain, G, actor, 1 / 60, makeMove(), true, 0, 0.8, narrowCtx);
+  assert.ok(Math.abs(out2.wantYaw - y1) >= 0.35, `LACT-450 narrow-sector stride must be >= 0.35 rad (${y1} -> ${out2.wantYaw})`);
+
+  // 2. Single active sector on unpainted turf (effOwn=0.20) alternates lanes instead of locking on center
+  brain._stringerTileT = 0.0;
+  brain._stringerTileDir = 1;
+  const singleCtx = {
+    pitchReady: true, needPaint: true, wantPaintNow: true,
+    shapeActive: true, shapeActiveCount: 1,
+    shapeLeftYaw: -0.10, shapeRightYaw: 0.10, shapeCenterYaw: 0.0, shapeSpan: 0.20,
+  };
+  const s1 = applyStringerTurfPaint(brain, G, actor, 1 / 60, makeMove(), true, 0, 0.8, singleCtx).wantYaw;
+  actor.weaponRunner.charge = 0.15;
+  const s2 = applyStringerTurfPaint(brain, G, actor, 1 / 60, makeMove(), true, 0, 0.8, singleCtx).wantYaw;
+  assert.ok(Math.abs(s2 - s1) >= 0.25, `LACT-450 single-sector unpainted turf alternates lanes (${s1} -> ${s2})`);
+
+  // 3. Widened kiting envelope (10.5m < 11.2m), immediate 1st-ring punish at 8.0m, and squid reopen inside 6.5m
+  const moveKite = makeMove(0, 1);
+  const combatActor = {
+    id: 62, weapon: w, grounded: true, groundTeam: 1,
+    intent: { fire: false, squid: false, jump: false },
+    weaponRunner: { charging: false, charge: 0, cooldown: 0.2 },
+  };
+  applyStringerCombat({ react: 0, strafeS: 0.5, target: { form: 'human' } }, {}, combatActor, 1 / 60, moveKite, {
+    family: 'stringer', dist: 10.5, range: 15, dx: 0, dz: 10.5,
+    enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.8,
+    idealYaw: 0, idealPitch: 0, wantYaw: 0, wantPitch: 0,
+  });
+  assert.ok(moveKite.z < 0, `LACT-450 kites backward at 10.5m < 11.2m, got move.z=${moveKite.z}`);
+  assert.ok(computeStringerCombatCharge(w, 8.0, 15, 'short', 2.0) <= 0.42, 'LACT-450 snaps to 1st-ring 135-dmg punish at 8.0m');
+
+  combatActor.intent.squid = false;
+  applyStringerCombat({ react: 0, strafeS: 0.5, target: { form: 'human' } }, {}, combatActor, 1 / 60, makeMove(0, 1), {
+    family: 'stringer', dist: 6.0, range: 15, dx: 0, dz: 6.0,
+    enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.8,
+    idealYaw: 0, idealPitch: 0, wantYaw: 0, wantPitch: 0,
+  });
+  assert.equal(combatActor.intent.squid, true, 'LACT-450 briefly squid-kites inside 6.5m when not charging');
+});
+
+test('W1 Swarm2 Wellstring V: 1st-ring mainstay (6..17m), 26.5m far-vision 2nd-ring arc, close defense, and uncharged 3-4 lane fast turf sweep', () => {
+  const w = makeWellstringWeapon();
+  w.projSpeed = 210;
+
+  // 1. 1st-ring explosive convergence (-4 deg, 0.67s) stays mainstay through 16.5m (< 17.0m)
+  const mid165 = computeStringerCombatCharge(w, 16.5, 23, 'explosion');
+  assert.ok(mid165 >= 0.55 && mid165 <= 0.64, `expected 1st-ring explosive mainstay at 16.5m, got ${mid165}`);
+
+  // 2. Far-vision engagement at 25.0m (<= 26.5m) holds full-charge bombardment with extended arc pitch (>0.032, <=0.068)
+  const farCharge = computeStringerCombatCharge(w, 25.0, 23, 'explosion');
+  assert.ok(farCharge >= 0.955, `expected deep full charge at 25.0m, got ${farCharge}`);
+  const farArc = computeStringerArcPitch(25.0, 0.97, 'explosion');
+  assert.ok(farArc > 0.032 && farArc <= 0.068, `expected extended far-vision arc pitch (0.032..0.068), got ${farArc}`);
+
+  const farActor = {
+    id: 63, weapon: w, grounded: true, groundTeam: 1,
+    intent: { fire: false, squid: false, jump: false },
+    weaponRunner: { charging: true, charge: 0.80, cooldown: 0 },
+  };
+  const farAim = applyStringerCombat({ react: 0, seeTimer: 1.2, target: { form: 'human', vel: { x: 0, z: 0 } } }, {}, farActor, 1 / 60, makeMove(), {
+    family: 'stringer', dist: 25.0, range: 23, dx: 0, dz: 25.0,
+    enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.8,
+    idealYaw: 0, idealPitch: 0, wantYaw: 0, wantPitch: 0,
+  });
+  assert.equal(farActor.intent.fire, true, 'Wellstring V keeps charging to bombard enemy at 25.0m instead of canceling');
+  assert.ok(farAim && farAim.wantPitch > 0.032, `applies far-vision arc pitch at 25.0m, got ${farAim?.wantPitch}`);
+
+  // 3. Emergency point-blank uncharged 5-arrow burst against hard rusher (< 7.5m, closingSpeed > 1.8)
+  const defActor = {
+    id: 64, weapon: w, grounded: true, groundTeam: 1,
+    intent: { fire: true, squid: false, jump: false },
+    weaponRunner: { charging: true, charge: 0.22, cooldown: 0 },
+  };
+  applyStringerCombat({ react: 0, seeTimer: 1.2, target: { form: 'human', vel: { x: 0, z: -3.5 } } }, {}, defActor, 1 / 60, makeMove(), {
+    family: 'stringer', dist: 6.5, range: 23, dx: 0, dz: 6.5,
+    enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.8,
+    idealYaw: 0, idealPitch: 0, wantYaw: 0, wantPitch: 0,
+  });
+  assert.equal(defActor.intent.fire, false, 'Wellstring V releases fast 5-arrow uncharged defense vs close rusher');
+
+  // 4. Uncharged-primary (3:1..4:1) fast 48-deg 5-arrow fan with paintPause=0 & wide 3-4 lane discrete sweep
+  const turfActor = {
+    id: 65, weapon: w, grounded: true, groundTeam: 1,
+    intent: { fire: true, squid: false, jump: false },
+    weaponRunner: { charging: true, charge: 0.17, cooldown: 0 },
+  };
+  const turfBrain = {
+    _turfPaintLatch: true, _turfPaintValidated: true,
+    _stringerLowPaintRun: 1, _stringerTileT: 0.0, _stringerTileDir: 1,
+    paintPause: 0.05,
+    _turfMultiCache: { multiActive: true, effOwn: 0.42, effEnemy: 0, nearOwn: 0.45, farNeed: 0.48 },
+  };
+  const wideCtx = {
+    pitchReady: true, needPaint: true, wantPaintNow: true,
+    shapeActive: true, shapeActiveCount: 3, shapeSpan: 0.6,
+    shapeLeftYaw: -0.3, shapeRightYaw: 0.3, shapeCenterYaw: 0.0,
+  };
+  const o1 = applyStringerTurfPaint(turfBrain, { match: { mode: 'turf', time: 100 } }, turfActor, 1 / 60, makeMove(), true, 0, 0.8, wideCtx);
+  assert.equal(o1.fullSweep, false, 'Wellstring V favors fast uncharged fan at lowRun=1 instead of slow 1:1 full sweep');
+  assert.equal(turfBrain.paintPause, 0, 'Wellstring V uncharged fan eliminates post-release paintPause');
+  const y1 = o1.wantYaw;
+  turfActor.weaponRunner.charge = 0.17;
+  const o2 = applyStringerTurfPaint(turfBrain, { match: { mode: 'turf', time: 100 } }, turfActor, 1 / 60, makeMove(), true, 0, 0.8, wideCtx);
+  assert.ok(Math.abs(o2.wantYaw - y1) >= 0.30, `Wellstring V steps across wide 3-4 lane fan (${y1} -> ${o2.wantYaw})`);
+});
+
+test('W1 Swarm2 isolation: Tri-Stringer (s3-stringer-normal) combat envelope and narrow-sector tiling remain 100% untouched', () => {
+  const tri = makeTriStringerWeapon();
+  // 1. Narrow single-sector turf paint still returns shapeCenterYaw unchanged
+  const actor = {
+    id: 66, weapon: tri, grounded: true, groundTeam: 1,
+    intent: { fire: true, squid: false, jump: false },
+    weaponRunner: { charging: true, charge: 0.10, cooldown: 0 },
+  };
+  const out = applyStringerTurfPaint({ _turfPaintLatch: true, _turfPaintValidated: true }, { match: { mode: 'turf', time: 100 } }, actor, 1 / 60, makeMove(), true, 0, 0.8, {
+    pitchReady: true, needPaint: true, wantPaintNow: true,
+    shapeActive: true, shapeActiveCount: 1,
+    shapeLeftYaw: -0.1, shapeRightYaw: 0.1, shapeCenterYaw: 0.05, shapeSpan: 0.2,
+  });
+  assert.equal(out.wantYaw, 0.05, 'Tri-Stringer single-sector targetYaw remains shapeCenterYaw');
+
+  // 2. Combat envelope remains strictly range * 1.12 (28.0m for range=25): cancels stale charge at 28.5m
+  const farTri = {
+    id: 67, weapon: tri, grounded: true, groundTeam: 1,
+    intent: { fire: true, squid: false, jump: false },
+    weaponRunner: { charging: true, charge: 0.50, cooldown: 0 },
+  };
+  applyStringerCombat({ react: 0, target: { form: 'human' } }, {}, farTri, 1 / 60, makeMove(), {
+    family: 'stringer', dist: 28.5, range: 25, dx: 0, dz: 28.5,
+    enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.8,
+    idealYaw: 0, idealPitch: 0, wantYaw: 0, wantPitch: 0,
+  });
+  assert.equal(farTri.intent.fire, false, 'Tri-Stringer cancels out-of-envelope charge at > range * 1.12');
+});

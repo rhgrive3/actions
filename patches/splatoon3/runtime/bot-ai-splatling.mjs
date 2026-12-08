@@ -152,13 +152,13 @@ export const SPLATLING_ARCHETYPES = Object.freeze({
     dualMode: false,
     // Combat (commit to full charge for 40 dmg bonus except point-blank emergencies)
     combatFullSpin: 1.0,
-    combatMidSpin: 0.68,
+    combatMidSpin: 1.0,
     combatCloseSpin: 0.30,
     combatCloseDistRatio: 0.36,
     combatMidDistRatio: 0.72,
     prefRangeRatio: 0.90,
     retreatRangeRatio: 0.58,
-    chargeMoveScale: 0.34,
+    chargeMoveScale: 0.58,
     streamStrafeRatio: 0.26,
     maxHoldFar: 0.48,
     maxHoldClose: 0.18,
@@ -251,7 +251,7 @@ export const SPLATLING_ARCHETYPES = Object.freeze({
     key: 'hypershort',
     id: 's3-spinner-hypershort',
     sourceMainActor: 'WeaponSpinnerHyperShort',
-    // Turf paint (full charge unlocks 3F ultra-rapid 61-round carpet + 0.086 strafe speed)
+    // Turf paint (baseline 0.99 +/- 0.01 cadence avoids float-rounding charge stalls while preserving 1458+ paint)
     paintTargetSpin: 0.99,
     paintSpinJitter: 0.01, // 0.98..1.00
     paintSweepSpeed: 2.40,
@@ -268,9 +268,9 @@ export const SPLATLING_ARCHETYPES = Object.freeze({
     fullChargeDamageBonus: false,
     fullChargeFireRateBonus: true, // RepeatFrame 4F -> 3F at full charge
     dualMode: false,
-    // Combat (commit to full charge for 3F shredder except point-blank rush; aggressive strafe)
+    // Combat (commit to strict 1.00 full charge for 3F shredder except point-blank rush; aggressive strafe)
     combatFullSpin: 1.0,
-    combatMidSpin: 0.99,
+    combatMidSpin: 1.0,
     combatCloseSpin: 0.44,
     combatCloseDistRatio: 0.38,
     combatMidDistRatio: 0.72,
@@ -674,9 +674,21 @@ export function applySplatlingTurfPaint(brain, G, actor, dt, move, wantMove, bas
         }
         const skipBoost = localNeed < 0.25 ? 1.60 : (localNeed < 0.45 ? 1.22 : 1.0);
         const remToEnd = wrapAngle(brain._splatlingSweepEnd - brain._splatlingSweepYaw) * dir;
-        const tailMod = remToEnd <= 0 ? 0.65 : (0.92 + 0.16 * remFrac);
-        const rate = (arch.monoSweepRate || 1.05) * skipBoost * tailMod;
-        brain._splatlingSweepYaw = wrapAngle(brain._splatlingSweepYaw + dir * rate * safeDt);
+        const isHyper = arch.key === 'hyper';
+        const baseRate = (isHyper && Number.isFinite(_spOv?.monoSweepRate))
+          ? _spOv.monoSweepRate
+          : (arch.monoSweepRate || 1.05);
+        if (isHyper && remToEnd <= 0) {
+          // Hydra 4.33s stream: bounce cleanly inside forward [-halfArc, +halfArc] instead of over-spinning behind
+          const newDir = -dir;
+          brain._splatlingSweepDir = newDir;
+          brain._splatlingSweepYaw = brain._splatlingSweepEnd;
+          brain._splatlingSweepEnd = wrapAngle(baseYaw + (newDir > 0 ? halfArc : -halfArc));
+        } else {
+          const tailMod = remToEnd <= 0 ? 0.65 : (0.92 + 0.16 * remFrac);
+          const rate = baseRate * skipBoost * tailMod;
+          brain._splatlingSweepYaw = wrapAngle(brain._splatlingSweepYaw + dir * rate * safeDt);
+        }
       }
       _splatlingAimOut.wantYaw = brain._splatlingSweepYaw;
       _splatlingAimOut.wantPitch = Number.isFinite(ctx?.currentWantPitch) ? ctx.currentWantPitch : (arch.paintPitchFlat ?? 0);
@@ -687,7 +699,9 @@ export function applySplatlingTurfPaint(brain, G, actor, dt, move, wantMove, bas
     if (wantMove && move) {
       const hasNav = Array.isArray(brain?.path) && brain.path.length > 1 && (G?.nav?.nodes?.length || 0) > 4;
       const pathScale = ctx?.suppressStrafe ? 0 : (hasNav ? getSplatlingPathStrafeScale(brain, G, actor, w, ctx) : 1.0);
-      const strafe = arch.paintStrafe * pathScale;
+      const _spOvStrafe = arch.key === 'hyper' ? getWeaponTurfOverride(actor.weapon) : null;
+      const baseStrafe = Number.isFinite(_spOvStrafe?.paintStrafe) ? _spOvStrafe.paintStrafe : arch.paintStrafe;
+      const strafe = baseStrafe * pathScale;
       if (strafe > 0) {
         applyLateralStrafeInPlace(brain, actor, safeDt, move, baseYaw, strafe, cache?.flankBias || 0);
       }
@@ -805,14 +819,26 @@ export function applySplatlingCombat(brain, G, actor, dt, move, ctx) {
   if (!it || !wr || !ctx) return null;
   syncSplatlingLifeState(brain, actor);
   if (actor.alive === false || actor.superJumpState || !specialAllowsMain(actor) || actor.climbing) return null;
-  if (it.sub || it.special) {
-    it.fire = false;
-    return null;
-  }
-
   const safeDt = dt > 0 && dt < 0.5 ? dt : 1 / 60;
   const w = actor.weapon;
   const arch = resolveSplatlingArchetype(w);
+  const subInkFrac = Number.isFinite(ctx.inkFrac) ? ctx.inkFrac : 1;
+  if (
+    arch.key === 'hyper' &&
+    w?.sub === 'autobomb' &&
+    it.sub &&
+    !it.special &&
+    (wr.charging || wr.streaming || subInkFrac < 0.85)
+  ) {
+    it.sub = false;
+    if (brain) {
+      brain._bombAim = false;
+      brain._releaseBomb = false;
+    }
+  } else if (it.sub || it.special) {
+    it.fire = false;
+    return null;
+  }
   const rechargeAllowed = canWeaponRecharge(w, arch);
   const keepAllowed = canWeaponChargeKeep(w, arch);
 
@@ -966,8 +992,8 @@ export function applySplatlingCombat(brain, G, actor, dt, move, ctx) {
       maxHold = arch.maxHoldClose;
     } else if (dist < range * arch.combatMidDistRatio) {
       if (arch.fullChargeDamageBonus || arch.fullChargeFireRateBonus) {
-        // Hydra (40 dmg 3-shot) and Heavy Edit (3F fire rate) commit to full charge at mid range
-        wantSpin = clamp(arch.combatMidSpin + wave * 0.01, 0.98, 1.0);
+        // Hydra (40 dmg 3-shot) and Heavy Edit (3F fire rate) strictly require charge >= 1.0
+        wantSpin = 1.0;
       } else {
         wantSpin = clamp(arch.combatMidSpin + wave * 0.03, 0.55, 0.85);
       }
@@ -1060,8 +1086,8 @@ export function applySplatlingCombat(brain, G, actor, dt, move, ctx) {
         if (ml > 1e-4) move.set(mvx / ml, 0, mvz / ml);
       }
       if (move && typeof move.multiplyScalar === 'function') {
-        if (isQuick) {
-          // Undo upstream bots.js (0.45x) double-slowdown before applying chargeMoveScale (0.92)
+        if (isQuick || arch.key === 'hyper') {
+          // Undo upstream bots.js (0.45x) double-slowdown before applying chargeMoveScale
           const curLen = Math.hypot(move.x || 0, move.z || 0);
           if (curLen > 1e-4 && typeof move.set === 'function') {
             move.set(move.x / curLen, 0, move.z / curLen);
@@ -1100,8 +1126,9 @@ export function applySplatlingCombat(brain, G, actor, dt, move, ctx) {
       return null;
     }
 
-    // Cancel stale charge when target stays hidden
-    if (!enemyVisible && lost > 0.65) {
+    // Cancel stale charge when target stays hidden (longer grace for Hydra high charge)
+    const cancelLostGrace = (arch.key === 'hyper' && chargeVal >= 0.70) ? 1.15 : 0.65;
+    if (!enemyVisible && lost > cancelLostGrace) {
       it.fire = false;
       it.squid = false;
       if (brain) brain._splatlingHold = 0;

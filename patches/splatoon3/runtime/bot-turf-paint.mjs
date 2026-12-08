@@ -143,21 +143,48 @@ export function hasRealPaintArena(G) {
   return false;
 }
 
+const TARGET_LONG_PROBE_PROFILES = Object.freeze({
+  's3-charger-longscope': Object.freeze({ dMid: 14.8, rMid: 4.5, dNear: 4.2, dFlank: 14.5, flankAngle: 0.30 }),
+  's3-charger-long': Object.freeze({ dMid: 14.5, rMid: 4.5, dNear: 4.2, dFlank: 14.2, flankAngle: 0.32 }),
+  's3-charger-normalscope': Object.freeze({ dMid: 14.0, rMid: 4.5, dNear: 4.0, dFlank: 13.8, flankAngle: 0.34 }),
+  'charger_scope': Object.freeze({ dMid: 14.0, rMid: 4.5, dNear: 4.0, dFlank: 13.8, flankAngle: 0.34 }),
+  's3-charger-pencil': Object.freeze({ dMid: 13.8, rMid: 4.5, dNear: 4.0, dFlank: 13.6, flankAngle: 0.36 }),
+  'charger': Object.freeze({ dMid: 13.5, rMid: 4.5, dNear: 4.0, dFlank: 13.2, flankAngle: 0.36 }),
+  's3-charger-light': Object.freeze({ dMid: 11.2, rMid: 4.2, dNear: 3.8, dFlank: 12.6, flankAngle: 0.40 }),
+  's3-spinner-hyper': Object.freeze({ dMid: 13.5, rMid: 4.5, dNear: 4.0, dFlank: 13.2, flankAngle: 0.36 }),
+  's3-stringer-explosion': Object.freeze({ dMid: 11.5, rMid: 4.2, dNear: 3.6, dFlank: 12.8, flankAngle: 0.40 }),
+});
+
+/**
+ * Resolves terrain ground height at (x, z) for high-ground elevation-aware turf probes
+ * so regionStats' +/-2.5m face filter does not return n=0 when overlooking mid from a perch.
+ * Pure, deterministic, zero-allocation; falls back to fallbackY on void/water/steep cliffs or mocks.
+ */
+export function botResolveProbeGroundY(G, x, z, fallbackY) {
+  if (typeof G?.level?.groundHeight !== 'function') return fallbackY;
+  const gy = G.level.groundHeight(x, z, fallbackY + 1.5);
+  if (!Number.isFinite(gy) || gy < -1.45 || (fallbackY - gy) > 8.0) return fallbackY;
+  return gy;
+}
+
 function resolveEffectivePaintRange(weapon, rawFamily) {
   if (!weapon) return 12;
   const actorName = weapon.sourceMainActor || weapon.catalogRecord?.sourceActor || weapon.catalogRecord?.sourceMainActor || '';
   const p = weapon.catalogRecord?.parameters;
   if (actorName === 'WeaponChargerKeeper') return 12.6;
   if (actorName === 'WeaponStringerShort') return 9.6;
-  if (actorName === 'WeaponStringerExplosion') return 15.0;
+  if (actorName === 'WeaponStringerExplosion') return 18.5;
   if (actorName === 'WeaponStringerNormal') return 13.9;
   if (actorName === 'WeaponShooterFlash') return 11.18;
   if (actorName === 'WeaponBrushMini') return 9.5;
   if (actorName === 'WeaponBrushNormal') return 11.4;
   if (actorName === 'WeaponBrushHeavy') return 12.2;
-  const distFull = p?.WeaponParam?.DistanceFull || p?.spl__WeaponChargerParam?.DistanceFull;
+  const wId = typeof weapon.id === 'string' ? weapon.id : '';
+  const isTargetLong = Boolean(wId && Object.prototype.hasOwnProperty.call(TARGET_LONG_PROBE_PROFILES, wId));
+  const distFull = (isTargetLong ? p?.MoveParam?.DistanceFullCharge : undefined) || p?.WeaponParam?.DistanceFull || p?.spl__WeaponChargerParam?.DistanceFull;
   const mm = weapon.catalogRecord?.matchmakingRange;
   const base = Number.isFinite(distFull) && distFull > 0 ? distFull
+    : (isTargetLong && rawFamily === 'charger' && Number.isFinite(weapon.rangeMax) && weapon.rangeMax > 0) ? weapon.rangeMax
     : Number.isFinite(mm) && mm > 0 ? mm
     : Number.isFinite(weapon.range) && weapon.range > 0 ? weapon.range : 12;
   return clampVal(base, 6, 33);
@@ -165,6 +192,8 @@ function resolveEffectivePaintRange(weapon, rawFamily) {
 
 /**
  * Returns weapon-range-derived probe distances & radii (PR-1), O(1) and zero-allocation.
+ * Non-target weapons retain the exact 6-field baseline object; target long-range weapons
+ * receive per-weapon calibrated probe distances and high-ground elevation support.
  */
 export function botMidProbeParams(weapon, rawFamily) {
   const fam = rawFamily || botRawWeaponFamily(weapon, 'shooter');
@@ -174,18 +203,32 @@ export function botMidProbeParams(weapon, rawFamily) {
     return out;
   }
   const range = resolveEffectivePaintRange(weapon, fam);
+  const wId = typeof weapon.id === 'string' ? weapon.id : '';
+  const longProfile = wId && Object.prototype.hasOwnProperty.call(TARGET_LONG_PROBE_PROFILES, wId)
+    ? TARGET_LONG_PROBE_PROFILES[wId]
+    : null;
   let entry = _midProbeCache.get(weapon);
-  if (entry && entry.fam === fam && entry.range === range) return entry.params;
-  const params = Object.freeze({
-    dMid: clampVal(range * 0.42, 3.5, 12.0),
-    rMid: clampVal(range * 0.22, 2.6, 4.5),
-    dNear: clampVal(range * 0.28, 1.8, 4.2),
-    dFlank: clampVal(range * 0.56, 3.2, 11.5),
-    flankAngle: clampVal(0.54 - Math.max(0, range - 12) * 0.012, 0.30, 0.54),
-    range,
-  });
-  if (entry) { entry.fam = fam; entry.range = range; entry.params = params; }
-  else _midProbeCache.set(weapon, { fam, range, params });
+  if (entry && entry.fam === fam && entry.range === range && entry.wId === wId) return entry.params;
+  const params = longProfile
+    ? Object.freeze({
+        dMid: longProfile.dMid,
+        rMid: longProfile.rMid,
+        dNear: longProfile.dNear,
+        dFlank: longProfile.dFlank,
+        flankAngle: longProfile.flankAngle,
+        range,
+        useGroundY: true,
+      })
+    : Object.freeze({
+        dMid: clampVal(range * 0.42, 3.5, 12.0),
+        rMid: clampVal(range * 0.22, 2.6, 4.5),
+        dNear: clampVal(range * 0.28, 1.8, 4.2),
+        dFlank: clampVal(range * 0.56, 3.2, 11.5),
+        flankAngle: clampVal(0.54 - Math.max(0, range - 12) * 0.012, 0.30, 0.54),
+        range,
+      });
+  if (entry) { entry.fam = fam; entry.range = range; entry.wId = wId; entry.params = params; }
+  else _midProbeCache.set(weapon, { fam, range, wId, params });
   return params;
 }
 
@@ -448,19 +491,17 @@ export function botTrySprinklerTurfThrow(brain, G, actor, inkFrac, cache) {
   if (actor.weapon?.sub !== 'sprinkler') return false;
   const wId = actor.weapon?.id || '';
   const actorName = actor.weapon?.sourceMainActor || actor.weapon?.catalogRecord?.sourceActor || actor.weapon?.catalogRecord?.sourceMainActor || '';
-  if (
-    wId === 's3-charger-pencil' ||
-    actorName === 'WeaponChargerPencil' ||
-    wId === 's3-blaster-precision' ||
-    actorName === 'WeaponBlasterPrecision'
-  ) {
+  if (wId === 's3-blaster-precision' || actorName === 'WeaponBlasterPrecision') {
     return false;
   }
+  const isPencil = wId === 's3-charger-pencil' || actorName === 'WeaponChargerPencil';
   if (!specialAllowsSub(actor)) return false;
-  if (inkFrac < 0.85) return false;
+  if (inkFrac < (isPencil ? 0.82 : 0.85)) return false;
   if (actor.grounded !== true || brain.target || (brain._s3Alert || 0) > 0) return false;
+  if (isPencil && actor.groundTeam !== 1) return false;
   if ((brain.bombCd || 0) > 0 || actor.intent.sub) return false;
-  if (Number.isFinite(G?.time) && Number.isFinite(brain._lastSprinklerT) && (G.time - brain._lastSprinklerT) < 25.0) {
+  const minInterval = isPencil ? 22.0 : 25.0;
+  if (Number.isFinite(G?.time) && Number.isFinite(brain._lastSprinklerT) && (G.time - brain._lastSprinklerT) < minInterval) {
     return false;
   }
   const timeLeft = resolveMatchTimeLeft(G);
@@ -468,7 +509,8 @@ export function botTrySprinklerTurfThrow(brain, G, actor, inkFrac, cache) {
   const wr = actor.weaponRunner;
   const wrBusyForSub = !!(wr && (wr.charging || wr.rolling || wr.streaming || wr.aimingSub || wr.catalogState?.pending || wr.catalogState?.canopyOpen));
   if (wrBusyForSub) return false;
-  if (!cache || !cache.multiActive || cache.effOwn >= 0.25) return false;
+  if (isPencil && ((wr?.catalogState?.rounds || 0) > 0 || (wr?.cooldown || 0) > 1e-6)) return false;
+  if (!cache || !cache.multiActive || cache.effOwn >= (isPencil ? 0.35 : 0.25)) return false;
 
   const subs = G?.projectiles?._s3SubObjects;
   if (Array.isArray(subs) && actor.pos) {
@@ -477,15 +519,15 @@ export function botTrySprinklerTurfThrow(brain, G, actor, inkFrac, cache) {
       if (!o || o.dead || o.owner !== actor || o.subId !== 'sprinkler') continue;
       const age = Number.isFinite(o.age) ? o.age : 0;
       const d = o.pos ? Math.hypot(o.pos.x - actor.pos.x, o.pos.z - actor.pos.z) : 0;
-      if (age < 25.0 || d < 12.0) return false;
+      if (age < minInterval || d < 12.0) return false;
     }
   }
 
   actor.intent.sub = true;
   actor.intent.squid = false;
-  brain.bombCd = 25.0;
+  brain.bombCd = minInterval;
   if (Number.isFinite(G?.time)) brain._lastSprinklerT = G.time;
-  brain._sprinklerRecoverT = 0.45;
+  brain._sprinklerRecoverT = isPencil ? 0.85 : 0.45;
   return true;
 }
 
@@ -898,10 +940,14 @@ export function botEvaluateTurfPaint(brain, G, actor, move, wantMove, baseYaw, a
       // Near probe (1.5m radius on live multi-tick for low CPU, exact 3-call budget preserved)
       const nearR = liveTime ? 1.5 : 2.0;
       const flankR = liveTime ? 1.6 : 2.2;
+      const useGY = probeP.useGroundY === true;
+      const nearX = actor.pos.x + Math.sin(baseYaw) * dNear;
+      const nearZ = actor.pos.z + Math.cos(baseYaw) * dNear;
+      const nearY = useGY ? botResolveProbeGroundY(G, nearX, nearZ, actor.pos.y) : actor.pos.y;
       const nearSt = paint.regionStats(
-        actor.pos.x + Math.sin(baseYaw) * dNear,
-        actor.pos.y,
-        actor.pos.z + Math.cos(baseYaw) * dNear,
+        nearX,
+        nearY,
+        nearZ,
         nearR,
         actor.team,
         _probeScratch
@@ -912,10 +958,13 @@ export function botEvaluateTurfPaint(brain, G, actor, move, wantMove, baseYaw, a
 
       // Left (+flankAng) and Right (-flankAng) flank probes
       const leftYaw = baseYaw + flankAng;
+      const leftX = actor.pos.x + Math.sin(leftYaw) * dFlank;
+      const leftZ = actor.pos.z + Math.cos(leftYaw) * dFlank;
+      const leftY = useGY ? botResolveProbeGroundY(G, leftX, leftZ, actor.pos.y) : actor.pos.y;
       const leftSt = paint.regionStats(
-        actor.pos.x + Math.sin(leftYaw) * dFlank,
-        actor.pos.y,
-        actor.pos.z + Math.cos(leftYaw) * dFlank,
+        leftX,
+        leftY,
+        leftZ,
         flankR,
         actor.team,
         _probeScratch
@@ -925,10 +974,13 @@ export function botEvaluateTurfPaint(brain, G, actor, move, wantMove, baseYaw, a
       cache.leftNeed = leftN > 0 ? (leftEmpty + leftSt.enemy * 1.35) : 0;
 
       const rightYaw = baseYaw - flankAng;
+      const rightX = actor.pos.x + Math.sin(rightYaw) * dFlank;
+      const rightZ = actor.pos.z + Math.cos(rightYaw) * dFlank;
+      const rightY = useGY ? botResolveProbeGroundY(G, rightX, rightZ, actor.pos.y) : actor.pos.y;
       const rightSt = paint.regionStats(
-        actor.pos.x + Math.sin(rightYaw) * dFlank,
-        actor.pos.y,
-        actor.pos.z + Math.cos(rightYaw) * dFlank,
+        rightX,
+        rightY,
+        rightZ,
         flankR,
         actor.team,
         _probeScratch
@@ -1344,8 +1396,10 @@ export function botApplyTurfPaintMechanics(brain, G, actor, dt, move, wantMove, 
     aimOut = applySlosherTurfPaint(brain, G, actor, dt, move, wantMove, baseYaw, inkFrac, _paintCtx) || null;
   }
   const strafeHandled = _paintCtx.strafeHandled === true;
+  const _isV3Charger = _mechWid === 's3-charger-pencil' || _mechWid === 's3-charger-light';
   brain._turfHoldKid = Boolean(
     (rawFamily === 'charger' && (wr?.catalogState?.rounds || 0) > 0 && !it.squid) ||
+    (_isV3Charger && !it.squid && (wr?.charging || wr?.catalogState?.pending)) ||
     (wantPaintNow && !it.squid &&
       (rawFamily === 'brush' || rawFamily === 'splatana' || rawFamily === 'roller' ||
        rawFamily === 'charger' || rawFamily === 'stringer' || rawFamily === 'blaster' || rawFamily === 'slosher') &&
@@ -1413,8 +1467,11 @@ export function botApplyTurfPaintMechanics(brain, G, actor, dt, move, wantMove, 
   if (isTurfMode) {
     const spId = actor.weapon?.special;
     const _isLact = actor.weapon?.id === 's3-stringer-short';
+    const _isPencilCooler = actor.weapon?.id === 's3-charger-pencil' && spId === 'tacticooler';
     const isTurfPaintingSpecial = !spId || spId === 'reefslider' || spId === 'booyahBomb' || spId === 'tripleInkstrike' || spId === 'superChump' || spId === 'ultraStamp' || spId === 'storm' || spId === 'inkStorm' || spId === 'tripleSplashdown' || (_isLact && spId === 'tentaMissiles');
-    if (!_isLact && timeLeft > 30 && timeLeft <= 50 && !brain.target) {
+    if (_isPencilCooler && timeLeft > 0.5 && !actor.specialActive && typeof actor.specialReady === 'function' && actor.specialReady() && (wr?.catalogState?.rounds || 0) === 0 && !wr?.charging && (inkFrac < 0.42 || timeLeft <= 35)) {
+      it.special = true;
+    } else if (!_isLact && timeLeft > 30 && timeLeft <= 50 && !brain.target) {
       it.special = false;
     } else if (
       (timeLeft <= 30 || _isLact) &&

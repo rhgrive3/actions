@@ -412,7 +412,24 @@ export class BotBrain {
     const a = this.a;
     const eye = _v.copy(a.pos); eye.y += 1.3;
     let best = null, bd = Infinity;
-    const aw = this.diff.awareness;
+    const baseAw = this.diff.awareness;
+    let aw = baseAw;
+    const _wid = a.weapon?.id;
+    if (_wid && baseAw > 0 && baseAw < Infinity) {
+      let _wAw = 0;
+      if (_wid === 's3-charger-longscope') _wAw = 35;
+      else if (_wid === 's3-charger-long') _wAw = 33;
+      else if (_wid === 's3-charger-normalscope' || _wid === 'charger_scope') _wAw = 30.5;
+      else if (_wid === 's3-charger-pencil') _wAw = 29.5;
+      else if (_wid === 'charger' || _wid === 's3-spinner-hyper') _wAw = 28.5;
+      else if (_wid === 's3-stringer-explosion') _wAw = 26.5;
+      else if (_wid === 's3-charger-light') _wAw = 23.5;
+      if (_wAw > 0) {
+        const _scaled = _wAw * (baseAw / 21);
+        const _capped = _scaled > 38 ? 38 : _scaled;
+        if (_capped > aw) aw = _capped;
+      }
+    }
     for (const e of G.actors) {
       if (e.team === a.team || !e.alive) continue;
       const d = e.pos.distanceTo(a.pos);

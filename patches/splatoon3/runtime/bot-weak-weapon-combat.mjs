@@ -1,7 +1,7 @@
 // Weak-weapon Bot combat AI improvements (2026-11-25).
-// Strictly leaves 48 non-target weapons untouched (TARGET_18_COMBAT_IDS isolation
-// for new combat/nav overrides; strong families 'shooter', 'dualies' untouched
-// except isolated s3-shooter-heavy).
+// Strictly leaves non-target weapons untouched (TARGET_18_COMBAT_IDS + SWARM2_EXTRA_COMBAT_IDS
+// isolation for combat/nav overrides; strong families 'shooter', 'dualies' untouched
+// except existing isolated s3-shooter-heavy).
 // Delegates each of the 9 weapon families to its dedicated O(1) zero-allocation
 // module grounded in Splatoon 3 mechanics.
 import { botRawWeaponFamily } from './bot-turf-paint.mjs';
@@ -38,38 +38,90 @@ export const TARGET_18_COMBAT_IDS = Object.freeze(new Set([
   's3-brush-normal',
 ]));
 
+// Additional non-shooter/non-dualies weak weapons managed in Swarm 2 without mutating
+// the frozen 18-weapon TARGET_18_COMBAT_IDS contract.
+export const SWARM2_EXTRA_COMBAT_IDS = Object.freeze(new Set([
+  's3-roller-wide',
+  's3-saber-heavy',
+  's3-slosher-washtub',
+  's3-spinner-hypershort',
+  's3-spinner-hyper',
+]));
+
+// Real full-charge reach (m) for target chargers (compensates bots.js rangeMax * 0.9 truncation).
+// Excludes s3-charger-quick and s3-charger-keeper to keep them 100% untouched.
+const TARGET_CHARGER_REAL_REACH = Object.freeze({
+  'charger': 24.0,
+  's3-charger-normalscope': 26.0,
+  's3-charger-long': 29.0,
+  's3-charger-longscope': 31.0,
+  's3-charger-pencil': 26.0,
+  's3-charger-light': 19.5,
+});
+
+const LONG_CHARGER_V2_IDS = Object.freeze(new Set([
+  'charger',
+  's3-charger-normalscope',
+  's3-charger-long',
+  's3-charger-longscope',
+]));
+
 const STRONG_FAMILIES = new Set(['shooter', 'dualies']);
 
 /**
- * Isolated common-retreat guard for Target 18 weapons:
+ * Isolated common-retreat guard for Target-18 and Swarm-2 weak weapons:
  * Prevents bots.js hpFrac < 0.34 from aborting lethal finishes, ready charges,
- * loaded R-PEN magazines, or Tenta Brella purge pushes into a 2.2-3.6s retreat.
- * Non-target 48 weapons always return true (100% untouched).
+ * loaded R-PEN magazines, active splatling streams, or Tenta Brella purge pushes
+ * into a 2.2-3.6s retreat. Non-target weapons always return true (100% untouched).
  */
 export function shouldAllowCommonRetreat(brain, actor) {
   if (!brain || !actor) return true;
   const wId = actor.weapon?.id;
-  if (!TARGET_18_COMBAT_IDS.has(wId)) return true;
+  if (!TARGET_18_COMBAT_IDS.has(wId) && !SWARM2_EXTRA_COMBAT_IDS.has(wId)) return true;
 
   const wr = actor.weaponRunner;
+  const hp = actor.hp ?? 100;
+  const hasLosDist = (brain.seeTimer || 0) > 1 + 1e-9 && brain.target?.pos && actor.pos;
+  const losDist = hasLosDist
+    ? Math.hypot(brain.target.pos.x - actor.pos.x, brain.target.pos.z - actor.pos.z)
+    : Infinity;
+
   if ((wr?.catalogState?.rounds || 0) > 0) {
-    if ((actor.hp ?? 100) >= 35) return false;
-    const pinchDist = ((brain.seeTimer || 0) > 1 + 1e-9 && brain.target?.pos && actor.pos)
-      ? Math.hypot(brain.target.pos.x - actor.pos.x, brain.target.pos.z - actor.pos.z)
-      : 0;
+    if (hp >= 35) return false;
+    const pinchDist = hasLosDist ? losDist : 0;
     if (pinchDist < 14) return true;
     return false;
   }
-  if (wr?.charging && (wr.charge || 0) >= 0.45) return false;
+  if ((wId === 's3-spinner-hyper' || wId === 's3-spinner-hypershort') && wr?.streaming) {
+    return false;
+  }
+  if (wr?.charging && (wr.charge || 0) >= 0.45) {
+    // V2 safety valve: long/scoped anchor rushed close at critical HP (< 35) before near-full charge
+    if (LONG_CHARGER_V2_IDS.has(wId) && hp < 35 && (wr.charge || 0) < 0.70 && hasLosDist && losDist < 11.5) {
+      return true;
+    }
+    // W5 safety valve: Hydra Splatling rushed inside 11m before streaming may still disengage
+    if (wId === 's3-spinner-hyper' && hasLosDist && losDist <= 11.0) {
+      return true;
+    }
+    return false;
+  }
   if ((brain._brellaCombatState?.combatFollowT || 0) > 0) return false;
 
+  // W5 Splatana Decavitator combo follow-up protection
+  if (wId === 's3-saber-heavy' && (brain._splatanaAI?.comboFollowupT || 0) > 0) return false;
+
   // Latest perception tick confirmed LOS (seeTimer > 1) -> safe to check lethal finish range
-  if ((brain.seeTimer || 0) > 1 + 1e-9 && brain.target?.pos && actor.pos) {
-    const dist = Math.hypot(brain.target.pos.x - actor.pos.x, brain.target.pos.z - actor.pos.z);
-    if (wId === 's3-blaster-short' && dist < 8.5 && (actor.hp ?? 100) >= 48) return false;
-    if ((wId === 'roller' || wId === 's3-brush-normal' || wId === 's3-brush-mini' || wId === 's3-brush-heavy') && dist < 5.2 && (actor.hp ?? 100) >= 35) return false;
-    if (wId === 's3-saber-lite' && dist < 6.0 && (actor.hp ?? 100) >= 35) return false;
-    if (wId === 's3-shooter-heavy' && dist < 10.5 && (actor.hp ?? 100) >= 55) return false;
+  if (hasLosDist) {
+    const dist = losDist;
+    if (wId === 's3-blaster-short' && dist < 8.5 && hp >= 48) return false;
+    if (wId === 'roller' && dist < 5.2 && hp >= 35) return false;
+    if (wId === 's3-brush-mini' && dist < 4.6 && hp >= 35) return false;
+    if (wId === 's3-brush-normal' && dist < 5.8 && hp >= 35) return false;
+    if (wId === 's3-brush-heavy' && dist < 8.8 && hp >= 35) return false;
+    if (wId === 's3-saber-lite' && dist < 6.0 && hp >= 35) return false;
+    if (wId === 's3-saber-heavy' && dist < 7.5 && hp >= 38) return false;
+    if (wId === 's3-shooter-heavy' && dist < 10.5 && hp >= 55) return false;
   }
   return true;
 }
@@ -228,28 +280,34 @@ export function botWeakWeaponCombat(brain, G, actor, dt, move, ctx) {
   if (brain._bombAim || it.sub || wr.aimingSub) return null;
   if (!Number.isFinite(dt) || dt < 0 || !Number.isFinite(ctx.dist) || !Number.isFinite(ctx.range) || !Number.isFinite(ctx.inkFrac)) return null;
 
-  // Target-18 weapons retain their dedicated movement/spacing/kiting control while
-  // visibly engaged within effective range (prevents high-ground suicide drops & brush 6m cutoff).
+  // Managed weak weapons retain their dedicated movement/spacing/kiting control while
+  // visibly engaged within effective range on the same floor or while holding high ground
+  // (never overrides nav route when enemy is on an upper floor, dy >= 0.9).
   const isTarget18 = TARGET_18_COMBAT_IDS.has(w?.id);
+  const isManagedCombat = isTarget18 || SWARM2_EXTRA_COMBAT_IDS.has(w?.id);
+  const realChargerReach = rawFamily === 'charger' && w?.id ? TARGET_CHARGER_REAL_REACH[w.id] : 0;
   const effNavRange = w?.id === 's3-blaster-short'
     ? 8.0
-    : (rawFamily === 'brush' || rawFamily === 'roller')
-      ? (Number.isFinite(w?.range) && w.range > 0 ? w.range : (rawFamily === 'brush' ? 8.6 : 9.5))
-      : ctx.range;
+    : w?.id === 's3-roller-wide'
+      ? 13.5
+      : (rawFamily === 'brush' || rawFamily === 'roller')
+        ? (Number.isFinite(w?.range) && w.range > 0 ? w.range : (rawFamily === 'brush' ? 8.6 : 9.5))
+        : (realChargerReach > 0 ? Math.max(ctx.range, realChargerReach) : ctx.range);
   const dyVal = Number.isFinite(ctx.dy)
     ? ctx.dy
     : (brain.target?.pos && actor?.pos ? (brain.target.pos.y - actor.pos.y) : 0);
   const canHoldHighGround =
     dyVal <= -0.9 &&
-    (rawFamily === 'charger' || rawFamily === 'splatling' || rawFamily === 'stringer' || w?.id === 's3-shooter-heavy');
+    (rawFamily === 'charger' || rawFamily === 'splatling' || rawFamily === 'stringer' ||
+     w?.id === 's3-slosher-washtub' || w?.id === 's3-shooter-heavy');
   const allowElevationOverride = Math.abs(dyVal) < 0.9 || canHoldHighGround;
-  const target18InCombat = isTarget18 && allowElevationOverride && ctx.enemyVisible && ctx.dist <= effNavRange * 1.05;
+  const managedInCombat = isManagedCombat && allowElevationOverride && ctx.enemyVisible && ctx.dist <= effNavRange * 1.05;
 
   // The navigation owner has already checked floor, clearance and LOS.
-  // Keep navigation's route in `move` when off-direct or elevated, while still
-  // letting the weapon's dedicated AI own firing, charge timing, canopy, and pitch.
+  // Keep navigation's route in `move` when off-direct or elevated (always when enemy dy >= 0.9),
+  // while still letting the weapon's dedicated AI own firing, charge timing, canopy, and pitch.
   const navOwnsMove =
-    !target18InCombat && (
+    !managedInCombat && (
       Boolean(brain.path && brain.pi < brain.path.length && brain._combatDirectTarget !== brain.target) ||
       Boolean(brain.target?.pos && Math.abs(brain.target.pos.y - actor.pos.y) >= 0.9)
     );
@@ -272,7 +330,7 @@ export function botWeakWeaponCombat(brain, G, actor, dt, move, ctx) {
     case 'slosher':   res = applySlosherCombat(brain, G, actor, dt, dispatchMove, ctx); break;
     default:          clampMoveInsideAlliedBubbler(actor, move, ctx); return null;
   }
-  if (navOwnsMove && !isTarget18 && move && (rawFamily === 'charger' || rawFamily === 'splatling' || rawFamily === 'stringer') &&
+  if (navOwnsMove && !isManagedCombat && move && (rawFamily === 'charger' || rawFamily === 'splatling' || rawFamily === 'stringer') &&
       ctx.enemyVisible && (wr.charging || wr.streaming) && ctx.dist <= ctx.range * 1.15) {
     move.multiplyScalar(0.35);
   }

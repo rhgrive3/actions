@@ -12,6 +12,7 @@ import {
   botApplyTurfPaintMechanics,
   botSafeRankedFire,
   botMidProbeParams,
+  botResolveProbeGroundY,
   botRawWeaponFamily,
   botWeaponPaintProfile,
 } from '../bot-turf-paint.mjs';
@@ -571,10 +572,13 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower) {
       const midP = botMidProbeParams(a.weapon, rawFam);
       let ahead = _rankedAheadScratch;
       if (G?.paint && typeof G.paint.regionStats === 'function' && a.pos) {
+        const midX = a.pos.x + Math.sin(baseYaw) * midP.dMid;
+        const midZ = a.pos.z + Math.cos(baseYaw) * midP.dMid;
+        const midY = midP.useGroundY ? botResolveProbeGroundY(G, midX, midZ, a.pos.y) : a.pos.y;
         ahead = G.paint.regionStats(
-          a.pos.x + Math.sin(baseYaw) * midP.dMid,
-          a.pos.y,
-          a.pos.z + Math.cos(baseYaw) * midP.dMid,
+          midX,
+          midY,
+          midZ,
           midP.rMid,
           a.team,
           _rankedAheadScratch

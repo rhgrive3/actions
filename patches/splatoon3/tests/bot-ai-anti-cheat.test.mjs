@@ -7,6 +7,11 @@ import { fileURLToPath } from 'node:url';
 import { botWeakWeaponCombat } from '../runtime/bot-weak-weapon-combat.mjs';
 import { botApplyTurfPaintMechanics } from '../runtime/bot-turf-paint.mjs';
 import { applyChargerCombat } from '../runtime/bot-ai-charger.mjs';
+import { UNTOUCHED_PARITY_WEAPON_IDS } from '../runtime/bot-ai-weapon-turf-overrides.mjs';
+import { MAIN_WEAPON_CATALOG } from '../runtime/main-weapon-catalog-data.mjs';
+import * as THREE from '../../../inkwave-public/vendor/three/build/three.module.js';
+import { DIFFICULTY } from '../../../inkwave-public/src/config.js';
+import { adaptBuildSource } from '../../../scripts/inkwave-source-composition.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const RUNTIME_DIR = path.resolve(__dirname, '../runtime');
@@ -343,5 +348,115 @@ test('Anti-cheat: static source hygiene gate forbids weapon stat & brain.diff as
         );
       }
     }
+  }
+});
+
+test('Anti-cheat & V1: per-weapon _perceive() vision enforces LOS, swim stealth, diff immutability, difficulty scaling, and non-target isolation', () => {
+  const botsSrc = adaptBuildSource(
+    'src/game/bots.js',
+    fs.readFileSync(path.resolve(__dirname, '../../../inkwave-public/src/game/bots.js'), 'utf8')
+  );
+  const start = botsSrc.indexOf('  _perceive(');
+  const end = botsSrc.indexOf('\n  }', start);
+  assert.ok(start >= 0 && end > start, 'composed _perceive method must be extractable');
+  const perceiveMethodSrc = botsSrc.slice(start, end + 4);
+
+  function runPerceive({ weapon, diffObj, enemyDist, los = true, swim = false, speed = 0, existingTarget = null }) {
+    let losCalls = 0;
+    const local = { id: 'bot', team: 0, alive: true, pos: new THREE.Vector3(0, 0, 0), weapon };
+    const enemy = {
+      id: 'enemy',
+      team: 1,
+      alive: true,
+      form: swim ? 'squid' : 'kid',
+      anim: { form: swim ? 'swim' : 'kid' },
+      pos: new THREE.Vector3(enemyDist, 0, 0),
+      vel: new THREE.Vector3(speed, 0, 0),
+    };
+    const G = {
+      actors: [local, enemy],
+      physics: { los() { losCalls++; return los; } },
+    };
+    const brain = {
+      a: local,
+      diff: deepFreeze({ ...diffObj }),
+      target: existingTarget ? enemy : null,
+      react: 0,
+      seeTimer: existingTarget ? 0.5 : 0,
+      lostTimer: 0,
+      repath: 10,
+      acqT: 10,
+      acqSignY: 0,
+      acqSignP: 0,
+      _range: () => 30,
+      _fatLos: () => true,
+      _dryLine: () => true,
+    };
+    const fn = new Function('G', '_v', '_v2', 'Math', `return ({${perceiveMethodSrc}})._perceive;`)(
+      G, new THREE.Vector3(), new THREE.Vector3(), Math
+    );
+    fn.call(brain);
+    return { target: brain.target, losCalls, diffAwareness: brain.diff.awareness };
+  }
+
+  // 1. Target 9 weapons: exact normal vision boundary, LOS required, swim stealth enforced, diff frozen, lostTimer aw+6
+  const targetExpectations = [
+    ['s3-charger-longscope', 35.0],
+    ['s3-charger-long', 33.0],
+    ['s3-charger-normalscope', 30.5],
+    ['charger_scope', 30.5],
+    ['s3-charger-pencil', 29.5],
+    ['charger', 28.5],
+    ['s3-spinner-hyper', 28.5],
+    ['s3-stringer-explosion', 26.5],
+    ['s3-charger-light', 23.5],
+  ];
+  for (const [id, expectedAw] of targetExpectations) {
+    const weapon = deepFreeze({ id });
+    const inside = runPerceive({ weapon, diffObj: DIFFICULTY.normal, enemyDist: expectedAw - 0.05 });
+    assert.equal(inside.target?.id, 'enemy', `${id} must spot visible enemy inside ${expectedAw}m`);
+    assert.equal(inside.losCalls, 1);
+    assert.equal(inside.diffAwareness, 21, `${id} must never mutate brain.diff.awareness`);
+
+    const outside = runPerceive({ weapon, diffObj: DIFFICULTY.normal, enemyDist: expectedAw + 0.05 });
+    assert.equal(outside.target, null, `${id} must not spot enemy beyond ${expectedAw}m`);
+    assert.equal(outside.losCalls, 0);
+
+    // Wallhack check: occluded enemy at 22m must NEVER be targeted
+    const blocked = runPerceive({ weapon, diffObj: DIFFICULTY.normal, enemyDist: 22, los: false });
+    assert.equal(blocked.target, null, `${id} must not see occluded enemy through walls`);
+
+    // Swim stealth check: submerged enemy at 12m (or 22m) must NEVER be targeted
+    const shark = runPerceive({ weapon, diffObj: DIFFICULTY.normal, enemyDist: 12, swim: true, speed: 10 });
+    assert.equal(shark.target, null, `${id} must not see submerged enemy beyond 9m`);
+    assert.equal(shark.losCalls, 0);
+
+    // Difficulty scaling: easy < normal < hard <= 38m cap
+    const easyAw = Math.max(16, Math.min(38, expectedAw * (16 / 21)));
+    const hardAw = Math.max(26, Math.min(38, expectedAw * (26 / 21)));
+    assert.equal(runPerceive({ weapon, diffObj: DIFFICULTY.easy, enemyDist: easyAw + 0.05 }).target, null, `${id} easy cap`);
+    assert.equal(runPerceive({ weapon, diffObj: DIFFICULTY.hard, enemyDist: hardAw - 0.05 }).target?.id, 'enemy', `${id} hard reach`);
+    assert.equal(runPerceive({ weapon, diffObj: DIFFICULTY.hard, enemyDist: 38.05 }).target, null, `${id} hard <= 38m absolute cap`);
+
+    // lostTimer aw + 6 consistency
+    const retained = runPerceive({ weapon, diffObj: DIFFICULTY.normal, enemyDist: expectedAw + 5.5, los: false, existingTarget: true });
+    assert.equal(retained.target?.id, 'enemy', `${id} retains target within aw + 6`);
+    const dropped = runPerceive({ weapon, diffObj: DIFFICULTY.normal, enemyDist: expectedAw + 6.5, los: false, existingTarget: true });
+    assert.equal(dropped.target, null, `${id} drops target beyond aw + 6`);
+  }
+
+  // 2. Non-target isolation: ALL shooters, dualies, and ALL 22 UNTOUCHED_PARITY_WEAPON_IDS stay strictly at 21m with 0 extra LOS calls
+  const untouched = new Set(UNTOUCHED_PARITY_WEAPON_IDS);
+  const nonTargetIds = new Set(UNTOUCHED_PARITY_WEAPON_IDS);
+  for (const r of MAIN_WEAPON_CATALOG.records) {
+    if (r.family === 'shooter' || r.family === 'dualies' || untouched.has(r.id)) {
+      nonTargetIds.add(r.id);
+    }
+  }
+  for (const id of nonTargetIds) {
+    const weapon = deepFreeze({ id });
+    const at2101 = runPerceive({ weapon, diffObj: DIFFICULTY.normal, enemyDist: 21.01 });
+    assert.equal(at2101.target, null, `Non-target ${id} must remain strictly at 21m awareness`);
+    assert.equal(at2101.losCalls, 0, `Non-target ${id} must incur 0 extra LOS calls beyond 21m`);
   }
 });
