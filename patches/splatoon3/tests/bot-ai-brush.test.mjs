@@ -929,16 +929,27 @@ test('P3-1: D1 multi-frame squid->kid emergeDelay transition sets ctx.holdKid, s
   assert.equal(pb.intent.fire, true, 'Painbrush pre-buffers 14F follow-up swing inside 0.13s window');
   assert.equal(bufCtx.holdKid, true);
 
-  // Painbrush long own-ink transit (pathRem > 10 && nearOwn >= 0.55) skips holdKid and swims
-  const pbTransit = makeActor({ weapon: makeWeapon('heavy'), form: 'kid', groundTeam: 1, kidT: 1.0 });
-  const pbTransitBrain = {
+  // Painbrush keeps swinging (ctx.holdKid = true) when mid/near unpainted turf remains ahead
+  const pbUnpainted = makeActor({ weapon: makeWeapon('heavy'), form: 'kid', groundTeam: 1, kidT: 1.0 });
+  const pbUnpaintedBrain = {
     _turfPaintLatch: true, t: 4.0, ph1: 0.2, _pathRemaining: () => 13.0,
     _turfMultiCache: { multiActive: true, effOwn: 0.58, nearOwn: 0.60, sampledMidOwn: 0.40, nearUnpainted: true, effEnemy: 0 },
   };
+  const unpaintedCtx = { wantPaintNow: true, holdKid: false };
+  applyBrushTurfPaint(pbUnpaintedBrain, G, pbUnpainted, dt, makeMove(0, 1), true, 0, 0.85, unpaintedCtx);
+  assert.equal(unpaintedCtx.holdKid, true, 'Painbrush keeps holdKid=true when sampledMidOwn=0.40 & nearUnpainted=true');
+  assert.equal(pbUnpainted.intent.squid, false, 'Painbrush does not break 14F chain into squid over unpainted mid turf');
+
+  // Painbrush long own-ink transit swims only when nearOwn/sampledMidOwn/effOwn are painted & !nearUnpainted
+  const pbTransit = makeActor({ weapon: makeWeapon('heavy'), form: 'kid', groundTeam: 1, kidT: 1.0 });
+  const pbTransitBrain = {
+    _turfPaintLatch: true, t: 4.0, ph1: 0.2, _pathRemaining: () => 13.0,
+    _turfMultiCache: { multiActive: true, effOwn: 0.65, nearOwn: 0.60, sampledMidOwn: 0.65, nearUnpainted: false, effEnemy: 0 },
+  };
   const transitCtx = { wantPaintNow: true, holdKid: false };
   applyBrushTurfPaint(pbTransitBrain, G, pbTransit, dt, makeMove(0, 1), true, 0, 0.85, transitCtx);
-  assert.equal(transitCtx.holdKid, false, 'Painbrush long own-ink transit releases holdKid');
-  assert.equal(pbTransit.intent.squid, true, 'Painbrush swims on long own-ink transit');
+  assert.equal(transitCtx.holdKid, false, 'Painbrush long own-ink transit releases holdKid when ahead is painted');
+  assert.equal(pbTransit.intent.squid, true, 'Painbrush swims on long own-ink transit when sampledMidOwn/effOwn >= threshold and !nearUnpainted');
 });
 
 test('P3-2: D6 combat delegates emergeDelay to actor.js fireBuffer with elevPitchBias, Painbrush fires at 12.0m & caps >12.58m, and Inkbrush rolls out on enemy ink', () => {
@@ -977,6 +988,31 @@ test('P3-2: D6 combat delegates emergeDelay to actor.js fireBuffer with elevPitc
     dist: 13.5, dx: 0, dz: 13.5, dy: 0, enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.90, wantYaw: 0, wantPitch: 0,
   });
   assert.equal(heavyFar.intent.fire, false, 'Painbrush suppresses 23F initial whiff beyond 12.58m (at 13.5m)');
+
+  // 2b. Painbrush kidT 0 -> 0.03 -> 0.07: combatChaining stays false before emergeDelay acceptance & fireBuffer suppresses redundant re-issue
+  const heavyEmerge = makeActor({ weapon: heavyWeapon, form: 'kid', groundTeam: 1, hp: 100, kidT: 0 });
+  heavyEmerge.fireBuffer = 0;
+  const heavyEmergeBrain = { react: 0, strafeS: 0.5, t: 2.0, ph1: 0.2 };
+  const heavyCtx = { dist: 12.0, dx: 0, dz: 12.0, dy: 0, enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.90, wantYaw: 0, wantPitch: 0 };
+  applyBrushCombat(heavyEmergeBrain, G, heavyEmerge, dt, makeMove(0, 1), heavyCtx);
+  assert.equal(heavyEmerge.intent.fire, true, 'kidT=0 emits initial pulse for actor.js fireBuffer');
+  assert.equal(heavyEmergeBrain._brushAI.combatChaining, false, 'kidT=0 must not set combatChaining before fire acceptance');
+
+  // Simulate actor.js latching fireBuffer while kidT advances to 0.03 (< 0.07)
+  heavyEmerge.kidT = 0.03;
+  heavyEmerge.fireBuffer = 0.06;
+  heavyEmerge._prevIntent.fire = false;
+  applyBrushCombat(heavyEmergeBrain, G, heavyEmerge, dt, makeMove(0, 1), heavyCtx);
+  assert.equal(heavyEmerge.intent.fire, false, 'kidT=0.03 with active fireBuffer suppresses redundant fire re-issue');
+  assert.equal(heavyEmergeBrain._brushAI.combatChaining, false, 'kidT=0.03 must keep combatChaining=false before emergeDelay completes');
+
+  // Advance to kidT=0.07 (emergeDelay complete, fire accepted)
+  heavyEmerge.kidT = 0.07;
+  heavyEmerge.fireBuffer = 0;
+  heavyEmerge._prevIntent.fire = false;
+  applyBrushCombat(heavyEmergeBrain, G, heavyEmerge, dt, makeMove(0, 1), heavyCtx);
+  assert.equal(heavyEmerge.intent.fire, true, 'kidT=0.07 fires and accepts swing');
+  assert.equal(heavyEmergeBrain._brushAI.combatChaining, true, 'kidT=0.07 sets combatChaining=true upon fire acceptance');
 
   // 3. Inkbrush on enemy ink at 40% HP and 3.2m initiates enemy-ink-immune roll escape
   const mini = makeActor({ weapon: makeWeapon('mini'), form: 'kid', groundTeam: 2, hp: 40, kidT: 1.0 });

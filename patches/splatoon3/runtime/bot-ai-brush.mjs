@@ -592,8 +592,8 @@ export function applyBrushTurfPaint(brain, G, actor, dt, move, wantMove, baseYaw
   }
 
   // 6. Sector-done early squid transit: only skip painting when near & mid turf are genuinely painted
-  //    (>= 70% effOwn and >= 68% near/mid with <= 1 unpainted sector) across all 3 brush archetypes.
-  const effectiveDoneOwn = Math.max(arch.sectorDoneOwn, 0.70);
+  //    (>= arch.sectorDoneOwn effOwn and >= 68% near/mid with <= 1 unpainted sector) across all 3 brush archetypes.
+  const effectiveDoneOwn = arch.sectorDoneOwn;
   const effectivePatchOwn = 0.68;
   const sectorDone = cache?.multiActive
     ? (
@@ -662,6 +662,9 @@ export function applyBrushTurfPaint(brain, G, actor, dt, move, wantMove, baseYaw
     !coolerPending &&
     pathRem > 10.0 &&
     (cache?.nearOwn ?? 0) >= 0.55 &&
+    (cache?.sampledMidOwn ?? 1) >= 0.62 &&
+    (cache?.effOwn ?? 1) >= 0.60 &&
+    !cache?.nearUnpainted &&
     (cache?.effEnemy ?? 0) < 0.04;
   if (heavyLongTransit) {
     st.paintSwings = 0;
@@ -1200,9 +1203,20 @@ export function applyBrushCombat(brain, G, actor, dt, move, ctx) {
       return null;
     }
     st.combatEmergeFrames = 0;
-    if (prevFire || cooldown > (arch.preBufferCd ?? 0.05)) {
+    const combatKidT = Number.isFinite(actor.kidT) ? actor.kidT : 1.0;
+    const hasFireBuffer = Number.isFinite(actor.fireBuffer) && actor.fireBuffer > EPS;
+    if (prevFire || cooldown > (arch.preBufferCd ?? 0.05) || hasFireBuffer) {
       it.fire = false;
       it.squid = false;
+      if (hasFireBuffer && combatKidT >= EMERGE_DELAY_SEC - EPS) {
+        st.combatChaining = true;
+      }
+      if (dy > 0.65 && arch.elevPitchBias > 0) {
+        const out = st.aimOut;
+        out.wantYaw = wantYaw;
+        out.wantPitch = clampVal(wantPitch + arch.elevPitchBias, -0.45, 0.55);
+        return out;
+      }
       return null;
     }
 
@@ -1215,7 +1229,9 @@ export function applyBrushCombat(brain, G, actor, dt, move, ctx) {
 
     it.fire = true;
     it.squid = false;
-    st.combatChaining = true;
+    if (combatKidT >= EMERGE_DELAY_SEC - EPS || pending || cooldown > EPS) {
+      st.combatChaining = true;
+    }
 
     const jitter01 = 0.5 + 0.5 * triWave(t * 3.3 + ph1 * 1.9);
     st.combatPauseT = (inKillZone || inReach) ? 0 : jitter01 * arch.combatCadenceJitter;
