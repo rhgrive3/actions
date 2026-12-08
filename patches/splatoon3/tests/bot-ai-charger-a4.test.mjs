@@ -112,6 +112,7 @@ test('A4-1: target 7 chargers track 4-yaw overlap history while quick/keeper kee
     const firedYaws = [-0.56, -0.28, 0.0, 0.28];
     for (let i = 0; i < 4; i++) {
       brain._chargerTargetYaw = firedYaws[i];
+      actor.aimYaw = firedYaws[i];
       brain._chargerScanT = brain.t;
       actor.weaponRunner.charging = true;
       actor.weaponRunner.charge = 1.0;
