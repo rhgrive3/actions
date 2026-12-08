@@ -193,4 +193,11 @@ test('R3-6: botCoverTailFireGuard in ranked mode allows clear objective fire whe
   const itBlocked = { fire: true, squid: false };
   botCoverTailFireGuard(mkBrain(), { physics: mkPhysics(true) }, mkActor(), itBlocked, 6, 1 / 60);
   assert.equal(itBlocked.fire, false, 'direct wall slam in ranked mode must be suppressed');
+
+  // Rainmaker carrier (_rankedCarrier === true) must NEVER have its charge-hold aborted
+  const carrierBrain = mkBrain();
+  carrierBrain._rankedCarrier = true;
+  const itCarrier = { fire: true, squid: false };
+  botCoverTailFireGuard(carrierBrain, { physics: mkPhysics(true) }, mkActor(), itCarrier, 6, 1 / 60);
+  assert.equal(itCarrier.fire, true, 'Rainmaker carrier charge-hold must never be aborted by tail fire guard');
 });

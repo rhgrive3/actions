@@ -225,8 +225,8 @@ export function botCoverTailFireGuard(brain, G, actor, it, aimDist, dt = 1 / 60)
   const isDirectNonLob = !profile.isLobCapable && profile.ballisticKind !== 'lob' && profile.ballisticKind !== 'airburst';
   if (!isDirectNonLob) return;
 
-  // Never interfere with foot-paint, refill puddle painting, or pure turf paint
-  if (brain._footPaint || brain.mode === 'refill' || brain.mode === 'paint') return;
+  // Never interfere with foot-paint, Rainmaker carrier charge, refill puddle painting, or pure turf paint
+  if (brain._footPaint || brain._rankedCarrier || brain.mode === 'refill' || brain.mode === 'paint') return;
 
   const dx = snap.pos.x - actor.pos.x;
   const dz = snap.pos.z - actor.pos.z;
@@ -245,9 +245,6 @@ export function botCoverTailFireGuard(brain, G, actor, it, aimDist, dt = 1 / 60)
   const isRankedMode = brain.mode === 'ranked';
   const guardDist = isRankedMode && Number.isFinite(aimDist) && aimDist > 0.5 ? Math.min(dist, aimDist) : dist;
   const wallClipSnap = isRankedMode ? null : snap;
-  const isWallBlocked = () =>
-    (!isRankedMode && !snap.visible) ||
-    checkLiveMuzzleWallClip(G, actor, brain, actor.weapon, guardDist, wallClipSnap);
 
   const wr = actor.weaponRunner;
   const isCharge = Boolean(profile.isChargeWeapon);
@@ -257,7 +254,7 @@ export function botCoverTailFireGuard(brain, G, actor, it, aimDist, dt = 1 / 60)
   // hold charge briefly while peeking out. For Splatling streaming into a wall, cancel safely.
   if (isCharge) {
     if (wr?.streaming) {
-      if (isWallBlocked()) {
+      if ((!isRankedMode && !snap.visible) || checkLiveMuzzleWallClip(G, actor, brain, actor.weapon, guardDist, wallClipSnap)) {
         if (actor.groundTeam !== 2 && !actor.ground?.grate && !resolveTowerRider(G, actor, brain, false)) {
           it.squid = true;
         }
@@ -266,7 +263,7 @@ export function botCoverTailFireGuard(brain, G, actor, it, aimDist, dt = 1 / 60)
       return;
     }
     if (!it.fire && wr?.charging && (wr.charge ?? 0) >= 0.45 && (brain._chargeHoldWallT ?? 0) < 0.45) {
-      if (isWallBlocked()) {
+      if ((!isRankedMode && !snap.visible) || checkLiveMuzzleWallClip(G, actor, brain, actor.weapon, guardDist, wallClipSnap)) {
         it.fire = true; // hold charge instead of firing into wall
         brain._chargeHoldWallT = (brain._chargeHoldWallT || 0) + stepDt;
       } else {
@@ -280,7 +277,7 @@ export function botCoverTailFireGuard(brain, G, actor, it, aimDist, dt = 1 / 60)
 
   // Non-charge direct-fire (shooter / dualies): exact 1-ray check along final (aimYaw, aimPitch)
   if (!it.fire) return;
-  if (isWallBlocked()) {
+  if ((!isRankedMode && !snap.visible) || checkLiveMuzzleWallClip(G, actor, brain, actor.weapon, guardDist, wallClipSnap)) {
     it.fire = false;
   }
 }
