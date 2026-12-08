@@ -804,6 +804,9 @@ export function applyRollerTurfPaint(brain, G, actor, dt, move, wantMove, baseYa
       } else if (!coolerPending && onOwnInk && cooldown > 0.14 && !isSquidLocked(wr, G)) {
         it.squid = true;
       }
+      if (!preserveAim && wideFrontlineFlick && !it.squid && Number.isFinite(pState.latchedYaw)) {
+        return setAimOut(pState.aimOut, pState.latchedYaw, flickPitch);
+      }
       return null;
     }
     if (actor._prevIntent?.fire) {
@@ -1172,8 +1175,8 @@ export function applyRollerCombat(brain, G, actor, dt, move, ctx = {}) {
     } else if (arch.preferVerticalCombat) {
       // Big Swig: vertical flick is the only 1-shot (7.7m) and strong mid-range 2-shot (<= 13.5m);
       // restrict horizontal fallback to emergency close range (<= 3.8m) so we never waste 3.8-7.2m duels on weak 50-70 dmg swings.
-      const wideVertAimOk = aimed || off < (dist <= 6.0 ? 0.30 : 0.24);
-      const inWideHorizEmergency = dist <= Math.max(arch.horizKillDist, 3.8) || (dist <= 5.2 && off >= 0.30);
+      const wideVertAimOk = aimed || off < 0.24;
+      const inWideHorizEmergency = dist <= Math.max(arch.horizKillDist, 3.8) || (dist <= 5.2 && off >= 0.24);
       if (inVertZone && wideVertAimOk && canVertFlick) {
         wantAttack = true;
         wantVertical = true;
@@ -1378,6 +1381,7 @@ export function applyRollerCombat(brain, G, actor, dt, move, ctx = {}) {
     if (ml > 0.01) setMove(move, mvx / ml, mvz / ml);
     if (onOwnInk && (cooldown > arch.cooldownSwimMin || cState.recoveringInk) && !isSquidLocked(wr, G)) {
       it.squid = true;
+      if (arch.id === 'wide' && cooldown > 0.28) actor._s3BotFormIntentBypass = true;
     }
   } else {
     // Inside close combat zone while waiting for cooldown: weave laterally with organic rhythm

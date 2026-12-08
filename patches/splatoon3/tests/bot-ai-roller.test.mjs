@@ -811,12 +811,17 @@ test('Big Swig Roller (s3-roller-wide) turf paint holds -0.02 pitch and sets ctx
   assert.equal(turfActor.intent.squid, false);
   assert.equal(ctxEdge.holdKid, true, '§9c edge reset sets ctx.holdKid for Big Swig');
 
-  // 3. §9b wideFrontlineFlick (rankedMode / enemy ink): cooldown & edge reset hold kid form and set ctx.holdKid
+  // 3. §9b wideFrontlineFlick (rankedMode / enemy ink): cooldown & edge reset hold kid form, pitch, and ctx.holdKid
   const frontActor = makeActor({ weapon: wideWeapon, groundTeam: 1 });
   const frontBrain = { _turfPaintLatch: true };
+  // Initial flick to latch yaw/pitch, then finish commit_flick into cooldown idle
+  applyRollerTurfPaint(frontBrain, G, frontActor, 1 / 60, makeMove(0, 1), true, 0, 0.85, { needPaint: true, wantPaintNow: true, rankedMode: true, holdKid: false });
+  frontActor._prevIntent.fire = false;
   frontActor.weaponRunner.cooldown = 0.20;
+  applyRollerTurfPaint(frontBrain, G, frontActor, 1 / 60, makeMove(0, 1), true, 0, 0.85, { needPaint: true, wantPaintNow: true, rankedMode: true, holdKid: false });
   const ctxFrontCd = { needPaint: true, wantPaintNow: true, rankedMode: true, holdKid: false };
-  applyRollerTurfPaint(frontBrain, G, frontActor, 1 / 60, makeMove(0, 1), true, 0, 0.85, ctxFrontCd);
+  const aimFrontCd = applyRollerTurfPaint(frontBrain, G, frontActor, 1 / 60, makeMove(0, 1), true, 0, 0.85, ctxFrontCd);
+  assert.ok(aimFrontCd && Math.abs(aimFrontCd.wantPitch - (-0.05)) < 1e-6, '§9b wideFrontlineFlick holds -0.05 flickPitch during cooldown');
   assert.equal(frontActor.intent.squid, false, '§9b wideFrontlineFlick does not flip to squid mid-cooldown on healthy ink');
   assert.equal(ctxFrontCd.holdKid, true, '§9b wideFrontlineFlick sets ctx.holdKid during cooldown');
 
@@ -843,21 +848,21 @@ test('Big Swig Roller (s3-roller-wide) combat closes 3.8..6.0m deadzone, caps ve
   assert.equal(ROLLER_ARCHETYPES.wide.keepDistMin, 4.8);
   assert.equal(ROLLER_ARCHETYPES.wide.preferredCombatDist, 7.8);
 
-  // 1. Inside 6.0m (5.5m) with off=0.28 (< 0.30): initiates jump-vertical flick instead of deadzone stall, and suppresses dodgeCd
+  // 1. Inside 6.0m (5.5m) with off=0.20 (< 0.24): initiates jump-vertical flick and suppresses dodgeCd
   const vertActor = makeActor({ weapon: wideWeapon, grounded: true, groundTeam: 1 });
   const vertBrain = { react: 0, strafeS: 0.6, dodgeCd: 0, bombCd: 5 };
   applyRollerCombat(vertBrain, G, vertActor, 1 / 60, makeMove(0, 1), {
-    dist: 5.5, dx: 0, dz: 5.5, dy: 0, enemyVisible: true, aimed: false, off: 0.28, inkFrac: 0.8,
+    dist: 5.5, dx: 0, dz: 5.5, dy: 0, enemyVisible: true, aimed: false, off: 0.20, inkFrac: 0.8,
   });
-  assert.equal(vertActor.intent.jump, true, 'Big Swig initiates vertical flick at 5.5m with off=0.28 (< 0.30)');
+  assert.equal(vertActor.intent.jump, true, 'Big Swig initiates vertical flick at 5.5m with off=0.20 (< 0.24)');
   assert.ok(vertBrain.dodgeCd >= 0.25, 'Big Swig suppresses damage-hop during active engagement');
 
-  // 2. Inside 5.2m (4.8m) with off=0.32 (>= 0.30, < 0.34 horizAimOk): uses horizontal suppression instead of deadzone stall
+  // 2. Inside 5.2m (4.8m) with off=0.28 (>= 0.24, < 0.34 horizAimOk): falls back to horizontal flick instead of whiffing narrow vertical
   const horizActor = makeActor({ weapon: wideWeapon, grounded: true, groundTeam: 1 });
   applyRollerCombat({ react: 0, strafeS: 0.6, dodgeCd: 0, bombCd: 5 }, G, horizActor, 1 / 60, makeMove(0, 1), {
-    dist: 4.8, dx: 0, dz: 4.8, dy: 0, enemyVisible: true, aimed: false, off: 0.32, inkFrac: 0.8,
+    dist: 4.8, dx: 0, dz: 4.8, dy: 0, enemyVisible: true, aimed: false, off: 0.28, inkFrac: 0.8,
   });
-  assert.equal(horizActor.intent.fire, true, 'Big Swig fires horizontal suppression at 4.8m with off=0.32');
+  assert.equal(horizActor.intent.fire, true, 'Big Swig falls back to horizontal flick at 4.8m with off=0.28');
   assert.equal(horizActor.intent.jump, false);
 
   // 3. Outside 6.0m (6.5m) with off=0.28 (>= 0.24): must NOT fall back to weak horizontal flick
@@ -888,7 +893,19 @@ test('Big Swig Roller (s3-roller-wide) combat closes 3.8..6.0m deadzone, caps ve
   });
   assert.ok(kiteMove.z < 0, 'Big Swig backsteps out of point-blank range (< 4.8m)');
   assert.equal(kiteActor.intent.squid, true);
-  assert.equal(kiteActor._s3BotFormIntentBypass, undefined, 'does not force per-cooldown _s3BotFormIntentBypass on normal kiting');
+  assert.equal(kiteActor._s3BotFormIntentBypass, undefined, 'does not force _s3BotFormIntentBypass on normal cooldown (<= 0.28s)');
+
+  // 5b. Rushed inside keepDistMin (4.2m < 4.8m) during long cooldown (> 0.28s) -> sets _s3BotFormIntentBypass
+  const rushedLongCd = makeActor({
+    weapon: wideWeapon,
+    groundTeam: 1,
+    weaponRunner: { flick: -1, rolling: false, cooldown: 0.32 },
+  });
+  applyRollerCombat({ react: 0, strafeS: 0.6, bombCd: 5 }, G, rushedLongCd, 1 / 60, makeMove(0, 1), {
+    dist: 4.2, dx: 0, dz: 4.2, dy: 0, enemyVisible: true, aimed: true, off: 0.05, inkFrac: 0.8,
+  });
+  assert.equal(rushedLongCd.intent.squid, true);
+  assert.equal(rushedLongCd._s3BotFormIntentBypass, true, 'sets _s3BotFormIntentBypass when rushed during long cooldown (> 0.28s)');
 
   // 6. Low-HP (42 HP) at 5.5m -> proactive diagonal squid disengage WITH _s3BotFormIntentBypass
   const lowWide = makeActor({
