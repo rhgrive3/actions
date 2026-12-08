@@ -715,3 +715,38 @@ test('Wiper (s3-saber-lite) uses 4.3m stepMax, point-blank 1-shot, early 0.20 st
   applySplatanaTurfPaint({ t: 2.0, paintPause: 0, _turfPaintLatch: true }, {}, lowInkWiper, 1 / 60, makeMove(0, 1), true, 0, 0.08, { needPaint: true, pitchReady: true });
   assert.equal(lowInkWiper.intent.fire, true, 'Wiper keeps painting down to 6% ink');
 });
+
+test('Decavitator (s3-saber-heavy) prioritizes 80+40 combo_followup inside lunge band, guards unsafe step_slash, and caps step lead', () => {
+  // 1. After releasing a full-charge slash at 5.5m (inside step band), prioritize 12F combo_followup over 54F step_slash
+  const heavy = makeSplatanaActor('s3-saber-heavy', 'WeaponSaberHeavy');
+  const brain = { react: 0, strafeS: 0.4, seeTimer: 1.2 };
+  const move = makeMove(0, 1);
+  heavy.weaponRunner.charging = true;
+  heavy.weaponRunner.charge = 1.0;
+  applySplatanaCombat(brain, {}, heavy, 1 / 60, move, makeCombatCtx({ dist: 5.5, dx: 0, dz: 5.5, range: 15.0 }));
+  heavy.weaponRunner.charging = false;
+  heavy.weaponRunner.charge = 0;
+  applySplatanaCombat(brain, {}, heavy, 1 / 60, move, makeCombatCtx({ dist: 5.5, dx: 0, dz: 5.5, range: 15.0 }));
+  assert.equal(brain._splatanaAI.plan, 'combo_followup', 'Decavitator finishes 80+40 combo even inside lunge band');
+
+  // 2. Low-HP (hp=48 < 55) or off-axis (off=0.35) does not enter a fresh suicidal step_slash
+  const lowHpHeavy = makeSplatanaActor('s3-saber-heavy', 'WeaponSaberHeavy');
+  lowHpHeavy.hp = 48;
+  const lowBrain = { react: 0, strafeS: 0.3, seeTimer: 1.2 };
+  applySplatanaCombat(lowBrain, {}, lowHpHeavy, 1 / 60, makeMove(0, 1), makeCombatCtx({ dist: 5.5, dx: 0, dz: 5.5, range: 15.0 }));
+  assert.equal(lowBrain._splatanaAI.plan, 'horiz_spam', 'Low-HP Decavitator uses fast horizontal slash instead of suicidal lunge');
+
+  // 3. step_slash caps melee lead yawShift to <= 0.14 rad so fast-strafing enemy does not cause 20-deg whiff
+  const stepHeavy = makeSplatanaActor('s3-saber-heavy', 'WeaponSaberHeavy');
+  stepHeavy.weaponRunner.charging = true;
+  stepHeavy.weaponRunner.charge = 0.85;
+  const stepBrain = {
+    react: 0, strafeS: 0.2, seeTimer: 1.2,
+    target: { vel: { x: 8.0, z: 0 } },
+  };
+  const aim = applySplatanaCombat(stepBrain, {}, stepHeavy, 1 / 60, makeMove(0, 1), makeCombatCtx({
+    dist: 5.5, dx: 0, dz: 5.5, range: 15.0, idealYaw: 0, wantYaw: 0, wantPitch: 0,
+  }));
+  assert.equal(stepBrain._splatanaAI.plan, 'step_slash');
+  assert.ok(aim && Math.abs(aim.wantYaw) <= 0.14 + 1e-6, `step_slash yawShift must be capped <= 0.14 rad, got ${aim?.wantYaw}`);
+});

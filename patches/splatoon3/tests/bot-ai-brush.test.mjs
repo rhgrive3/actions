@@ -684,3 +684,139 @@ test('W3-7: All 3 brushes prioritize rapid tap-swings over rolling in paint mode
   assert.equal(mini.intent.fire, true, 'Inkbrush fires tap-swing when wantPaintNow=true');
   assert.equal(miniBrain._brushAI.wantRollTransition, false, 'Inkbrush does not enter roll transition when wantPaintNow=true');
 });
+
+test('W2-1: applyBrushTurfPaint breaks squid-emerge deadlock on Frame 2+ while preserving Frame 1 clean emerge', () => {
+  const G = { match: { mode: 'turf', time: 100 } };
+  const move = makeMove(0, 1);
+  const actor = makeActor({ weapon: makeWeapon('mini'), form: 'squid', groundTeam: 1 });
+  const brain = { _turfPaintLatch: true, t: 2.0, ph1: 0.2, _pathRemaining: () => 12.0 };
+
+  // Frame 1: submerged -> clean emerge without wasting rising edge
+  applyBrushTurfPaint(brain, G, actor, 1 / 60, move, true, 0, 0.85, { wantPaintNow: true });
+  assert.equal(actor.intent.fire, false, 'Frame 1 must not fire while emerging');
+  assert.equal(actor.intent.squid, false);
+  assert.equal(brain._brushAI.emergeStuckFrames, 1);
+
+  // Frame 2: still submerged (outer transit rule overwrote squid=true) -> action-emerge fire pulse
+  const aim = applyBrushTurfPaint(brain, G, actor, 1 / 60, move, true, 0, 0.85, { wantPaintNow: true });
+  assert.equal(actor.intent.fire, true, 'Frame 2+ pulses fire to break squid-emerge deadlock');
+  assert.equal(actor.intent.squid, false);
+  assert.equal(brain._brushAI.emergeStuckFrames, 0);
+  assert.ok(aim && Number.isFinite(aim.wantYaw), 'returns reused aimOut on deadlock-break frame');
+});
+
+test('W2-2: sectorDoneOwn guard refuses premature squid-dive on half-painted sectors and skips only when well-painted', () => {
+  const G = { match: { mode: 'turf', time: 90 } };
+  const move = makeMove(0, 1);
+
+  // Half-painted sector (effOwn=0.58): Inkbrush must keep swinging instead of diving to squid
+  const mini = makeActor({ weapon: makeWeapon('mini'), form: 'kid', groundTeam: 1 });
+  const miniBrain = {
+    _turfPaintLatch: true, t: 3.0, ph1: 0.1, _pathRemaining: () => 12.0,
+    _turfMultiCache: { multiActive: true, effOwn: 0.58, nearOwn: 0.55, sampledMidOwn: 0.56, nearUnpainted: true, effEnemy: 0 },
+  };
+  applyBrushTurfPaint(miniBrain, G, mini, 1 / 60, move, true, 0, 0.80, { wantPaintNow: true, shapeActiveCount: 3 });
+  assert.equal(mini.intent.fire, true, 'must keep swinging on 58% painted sector');
+  assert.equal(mini.intent.squid, false);
+
+  // Genuinely painted sector (effOwn=0.74, nearOwn=0.72, sampledMidOwn=0.72, shapeActiveCount<=1): skips cleanly to squid
+  mini._prevIntent.fire = false;
+  miniBrain._turfMultiCache = { multiActive: true, effOwn: 0.74, nearOwn: 0.72, sampledMidOwn: 0.72, nearUnpainted: false, effEnemy: 0 };
+  applyBrushTurfPaint(miniBrain, G, mini, 1 / 60, move, true, 0, 0.80, { wantPaintNow: true, shapeActiveCount: 1 });
+  assert.equal(mini.intent.fire, false, 'skips painting on >=70% well-painted sector');
+  assert.equal(mini.intent.squid, true, 'dives to squid for transit past well-painted sector');
+});
+
+test('W2-3: paintRecovering paints a foot-puddle on dry ground, slows drift on own ink, and releases below minPaintInk', () => {
+  const G = { match: { mode: 'turf', time: 90 } };
+  const move = makeMove(0, 1);
+  const heavy = makeActor({ weapon: makeWeapon('heavy'), form: 'kid', groundTeam: 1 });
+  const brain = { _turfPaintLatch: true, t: 4.0, ph1: 0.1 };
+
+  // Enter recovery on own ink -> slows move to stay submerged on own ink patch
+  applyBrushTurfPaint(brain, G, heavy, 1 / 60, move, true, 0, 0.24, { wantPaintNow: true });
+  assert.equal(brain._brushAI.paintRecovering, true);
+  assert.equal(heavy.intent.squid, true);
+  assert.ok(Math.hypot(move.x, move.z) <= 0.25, 'slows drift to stay submerged on own ink');
+
+  // Stepped onto dry ground while recovering with >= minPaintInk (0.22 >= 0.16) -> 1 downward puddle swing
+  heavy.groundTeam = 0;
+  const puddleAim = applyBrushTurfPaint(brain, G, heavy, 1 / 60, makeMove(0, 1), true, 0, 0.22, { wantPaintNow: true });
+  assert.equal(heavy.intent.fire, true, 'fires 1 foot-puddle swing on dry ground during recovery');
+  assert.equal(heavy.intent.squid, false);
+  assert.ok(puddleAim && puddleAim.wantPitch <= -0.30, 'aims downward for foot puddle');
+
+  // Below minPaintInk (0.10 < 0.16) on dry ground -> releases paintRecovering to bots.js refill
+  heavy._prevIntent.fire = false;
+  applyBrushTurfPaint(brain, G, heavy, 1 / 60, makeMove(0, 1), true, 0, 0.10, { wantPaintNow: true });
+  assert.equal(brain._brushAI.paintRecovering, false, 'releases recovery below minPaintInk on dry ground');
+  assert.equal(heavy.intent.fire, false);
+});
+
+test('W2-4: Inkbrush dry long-distance roll transit, outranged survival disengage, and combat emerge deadlock break', () => {
+  const G = { match: { mode: 'turf', time: 90 }, time: 30 };
+
+  // 1. Inkbrush initiates roll on long dry unpainted transit (!onOwnInk, !wantPaintNow, pathRem > 10.5, aheadOwn < 0.30)
+  const mini = makeActor({ weapon: makeWeapon('mini'), form: 'kid', groundTeam: 0 });
+  const miniBrain = {
+    _turfPaintLatch: false, t: 2.0, ph1: 0.2, _pathRemaining: () => 14.0,
+    _turfMultiCache: { multiActive: true, effOwn: 0.10, sampledMidOwn: 0.10, effEnemy: 0 },
+  };
+  applyBrushTurfPaint(miniBrain, G, mini, 1 / 60, makeMove(0, 1), true, 0, 0.65, { wantPaintNow: false });
+  assert.equal(mini.intent.fire, true, 'Inkbrush starts roll on long dry unpainted transit');
+  assert.equal(miniBrain._brushAI.wantRollTransition, true);
+
+  // 2. Outranged Inkbrush (dist=9.5m > maxReach 7.0+0.5) at 48% HP disengages instead of feeding
+  const outMini = makeActor({ weapon: makeWeapon('mini'), form: 'kid', groundTeam: 1, hp: 48 });
+  const outMove = makeMove(0, 1);
+  applyBrushCombat({ react: 0, strafeS: 0.8, t: 1.0, ph1: 0.2 }, G, outMini, 1 / 60, outMove, {
+    dist: 9.5, dx: 0, dz: 9.5, dy: 0, enemyVisible: true, aimed: true, off: 0.05, inkFrac: 0.8, wantYaw: 0, wantPitch: 0,
+  });
+  assert.ok(outMove.z < -0.3, 'outranged Inkbrush at 48% HP retreats instead of feeding');
+  assert.equal(outMini.intent.fire, false);
+  assert.equal(outMini.intent.squid, true);
+
+  // 3. Combat squid-emerge deadlock breaker (Octobrush at 7.8m > 6.9m)
+  const octo = makeActor({ weapon: makeWeapon('normal'), form: 'squid', groundTeam: 1, hp: 100 });
+  const octoBrain = { react: 0, strafeS: 0.5, t: 1.0, ph1: 0.2 };
+  const cCtx = { dist: 7.8, dx: 0, dz: 7.8, dy: 0, enemyVisible: true, aimed: true, off: 0.05, inkFrac: 0.8, wantYaw: 0, wantPitch: 0 };
+  applyBrushCombat(octoBrain, G, octo, 1 / 60, makeMove(0, 1), cCtx);
+  assert.equal(octo.intent.fire, false, 'combat Frame 1 emerges cleanly');
+  assert.equal(octoBrain._brushAI.combatEmergeFrames, 1);
+  applyBrushCombat(octoBrain, G, octo, 1 / 60, makeMove(0, 1), cCtx);
+  assert.equal(octo.intent.fire, true, 'combat Frame 2+ pulses fire to break squid-emerge deadlock');
+  assert.equal(octoBrain._brushAI.combatEmergeFrames, 0);
+});
+
+test('W2-5: Octobrush keeps compact recovery (18%->54%), swim mobility in recovery, 0.64 transit, and aggressive close-in', () => {
+  const G = { match: { mode: 'turf', time: 90 }, time: 30 };
+  assert.equal(BRUSH_ARCHETYPES.normal.inkRecoverTrigger, 0.18);
+  assert.equal(BRUSH_ARCHETYPES.normal.inkRecoverTarget, 0.54);
+
+  // 1. Octobrush preserves full squid swim move speed during paintRecovering on own ink (no mid-map sitting duck)
+  const move = makeMove(0, 1);
+  const octo = makeActor({ weapon: makeWeapon('normal'), form: 'kid', groundTeam: 1 });
+  const brain = { _turfPaintLatch: true, t: 3.0, ph1: 0.2 };
+  applyBrushTurfPaint(brain, G, octo, 1 / 60, move, true, 0, 0.16, { wantPaintNow: true });
+  assert.equal(brain._brushAI.paintRecovering, true);
+  assert.equal(octo.intent.squid, true);
+  assert.ok(Math.hypot(move.x, move.z) > 0.9, 'Octobrush retains full swim mobility while recovering on own ink');
+
+  // 2. Octobrush transitions to fast squid transit at effOwn=0.65 (near/mid >= 0.62)
+  const octo2 = makeActor({ weapon: makeWeapon('normal'), form: 'kid', groundTeam: 1 });
+  const brain2 = {
+    _turfPaintLatch: true, t: 3.0, ph1: 0.2, _pathRemaining: () => 12.0,
+    _turfMultiCache: { multiActive: true, effOwn: 0.65, nearOwn: 0.64, sampledMidOwn: 0.64, nearUnpainted: false, effEnemy: 0 },
+  };
+  applyBrushTurfPaint(brain2, G, octo2, 1 / 60, makeMove(0, 1), true, 0, 0.80, { wantPaintNow: true, shapeActiveCount: 1 });
+  assert.equal(octo2.intent.fire, false);
+  assert.equal(octo2.intent.squid, true, 'Octobrush transitions to squid transit at >=0.64 own turf');
+
+  // 3. Octobrush at 9.2m with 44% HP keeps closing in instead of turning its back to retreat
+  const octo3 = makeActor({ weapon: makeWeapon('normal'), form: 'kid', groundTeam: 1, hp: 44 });
+  const cMove = makeMove(0, 1);
+  applyBrushCombat({ react: 0, strafeS: 0.5, t: 1.0, ph1: 0.2 }, G, octo3, 1 / 60, cMove, {
+    dist: 9.2, dx: 0, dz: 9.2, dy: 0, enemyVisible: true, aimed: true, off: 0.05, inkFrac: 0.8, wantYaw: 0, wantPitch: 0,
+  });
+  assert.ok(cMove.z > 0.3, 'Octobrush at 44% HP closes in rather than turning back to retreat');
+});

@@ -221,3 +221,26 @@ test('applySlosherCombat reuses scratch _aimOut object (zero hot-path allocation
   const r2 = applySlosherCombat(brain, {}, actor, 1 / 60, move, ctx);
   assert.ok(r1 !== null && r1 === r2, 'scratch _aimOut reference is reused across ticks');
 });
+
+test('Explosher (s3-slosher-washtub) physics-fitted floor-splash pitch curve & mid-duel pointSensor suppression', () => {
+  const exp = SLOSHER_ARCHETYPES.explosher;
+  const p7 = computeSlosherCombatPitch(7.0, 20.7, 0, 0, exp, false);
+  const p14 = computeSlosherCombatPitch(14.5, 20.7, 0, 0, exp, false);
+  const p20 = computeSlosherCombatPitch(20.0, 20.7, -0.01, -0.01, exp, false);
+  assert.ok(p7 <= -0.25 && p7 >= -0.34, `Explosher at 7m aims strongly down for floor splash, got ${p7}`);
+  assert.ok(p14 <= -0.14 && p14 >= -0.20, `Explosher at 14.5m lands floor splash, got ${p14}`);
+  assert.ok(p20 > 0.02, `Explosher at 20m lifts smoothly to full reach, got ${p20}`);
+
+  // Suppress mid-duel 0-damage pointSensor throw when enemy is visible within 17m
+  const actor = makeSlosherActor('WeaponSlosherWashtub', 's3-slosher-washtub', 20.7, 0.117);
+  actor.weapon.sub = 'pointSensor';
+  actor.intent.sub = true;
+  const brain = { react: 0, strafeS: 0.5, t: 1.0, ph1: 0.2, _bombAim: true };
+  applySlosherCombat(brain, {}, actor, 1 / 60, makeMove(), {
+    family: 'slosher', dist: 12.0, range: 20.7, dx: 0, dz: 12.0,
+    enemyVisible: true, aimed: true, off: 0.05, inkFrac: 0.7,
+    idealYaw: 0, idealPitch: 0, wantYaw: 0, wantPitch: 0,
+  });
+  assert.equal(actor.intent.sub, false, 'Explosher cancels 0-damage pointSensor mid-duel');
+  assert.equal(actor.intent.fire, true, 'Explosher fires main shot instead of throwing pointSensor');
+});

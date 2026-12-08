@@ -318,3 +318,73 @@ test('navOwnsMove preserves nav route when Target-18 roller has enemy on upper f
   assert.equal(ctx.preserveMove, true, 'roller must keep nav route when enemy is on upper floor');
   assert.ok(move.x > 0.5 && Math.abs(move.z) < 1e-8, 'nav move vector preserved');
 });
+
+import { SWARM2_EXTRA_COMBAT_IDS } from '../runtime/bot-weak-weapon-combat.mjs';
+
+test('Swarm 2: SWARM2_EXTRA_COMBAT_IDS isolates shooters/dualies/quick/keeper/diffusion/shelter-normal while preserving TARGET_18_COMBAT_IDS.size === 18', () => {
+  assert.equal(TARGET_18_COMBAT_IDS.size, 18);
+  for (const id of SWARM2_EXTRA_COMBAT_IDS) {
+    assert.equal(id.startsWith('s3-shooter-') || id === 'shooter', false, 'shooter ' + id + ' must not be in SWARM2_EXTRA_COMBAT_IDS');
+    assert.equal(id.startsWith('s3-maneuver-') || id === 'dualies', false, 'dualies ' + id + ' must not be in SWARM2_EXTRA_COMBAT_IDS');
+    assert.notEqual(id, 's3-charger-quick');
+    assert.notEqual(id, 's3-charger-keeper');
+    assert.notEqual(id, 's3-stringer-normal');
+    assert.notEqual(id, 's3-slosher-diffusion');
+    assert.notEqual(id, 's3-shelter-normal');
+  }
+});
+
+test('Swarm 2: high-ground hold for s3-slosher-washtub and strict upper-floor (dy >= 0.9) nav preservation', () => {
+  const washtub = {
+    weapon: { catalogRecord: { family: 'slosher' }, sourceMainActor: 'WeaponSlosherWashtub', id: 's3-slosher-washtub', range: 20.7 },
+    pos: { x: 0, y: 3.0, z: 0 },
+    intent: { fire: false, squid: false },
+    weaponRunner: { cooldown: 0, charging: false },
+    groundTeam: 1,
+  };
+  const lowTarget = { pos: { x: 0, y: 0, z: 14 } };
+  const ctxHigh = {
+    family: 'slosher', dist: 14, range: 20.7, dx: 0, dz: 14, dy: -3.0,
+    enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.8,
+    idealYaw: 0, idealPitch: -0.2, wantYaw: 0, wantPitch: -0.2,
+  };
+  botWeakWeaponCombat({ react: 0, seeTimer: 1.2, strafeS: 0.5, target: lowTarget, path: [0, 1], pi: 0, _combatDirectTarget: null }, {}, washtub, 1 / 60, makeMove(), ctxHigh);
+  assert.equal(ctxHigh.preserveMove, false, 's3-slosher-washtub on high ground retains move ownership');
+
+  // Upper floor enemy (dy >= 0.9) MUST preserve nav route
+  const upperTarget = { pos: { x: 0, y: 6.0, z: 10 } };
+  const ctxUpper = {
+    family: 'slosher', dist: 10, range: 20.7, dx: 0, dz: 10, dy: 3.0,
+    enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.8,
+    idealYaw: 0, idealPitch: 0.3, wantYaw: 0, wantPitch: 0.3,
+  };
+  const upperMove = makeMove().set(1, 0, 0);
+  botWeakWeaponCombat({ react: 0, seeTimer: 1.2, strafeS: 0.5, target: upperTarget, path: [0, 1], pi: 0, _combatDirectTarget: null }, {}, washtub, 1 / 60, upperMove, ctxUpper);
+  assert.equal(ctxUpper.preserveMove, true, 's3-slosher-washtub preserves nav route when enemy is on upper floor');
+  assert.ok(upperMove.x > 0.5 && Math.abs(upperMove.z) < 1e-8, 'upper floor nav vector preserved');
+});
+
+test('Swarm 2: shouldAllowCommonRetreat handles V2 long charger safety valve, W2 brushes, W5 washtub/saber-heavy/spinner-hyper, and leaves diffusion untouched', () => {
+  // V2 long charger critical HP + close rush + partial charge allows retreat
+  const longScope = { hp: 28, weapon: { id: 's3-charger-longscope' }, weaponRunner: { charging: true, charge: 0.55 }, pos: { x: 0, y: 0, z: 0 } };
+  assert.equal(shouldAllowCommonRetreat({ seeTimer: 1.2, target: { pos: { x: 0, y: 0, z: 9 } } }, longScope), true);
+  assert.equal(shouldAllowCommonRetreat({ seeTimer: 1.2, target: { pos: { x: 0, y: 0, z: 18 } } }, longScope), false);
+
+  // W5 Hydra Splatling: streaming holds ground; close rush before streaming allows retreat
+  const hydraStream = { hp: 30, weapon: { id: 's3-spinner-hyper' }, weaponRunner: { streaming: true, charging: false }, pos: { x: 0, y: 0, z: 0 } };
+  assert.equal(shouldAllowCommonRetreat({ seeTimer: 1.2, target: { pos: { x: 0, y: 0, z: 9 } } }, hydraStream), false);
+  const hydraCloseCharge = { hp: 30, weapon: { id: 's3-spinner-hyper' }, weaponRunner: { streaming: false, charging: true, charge: 0.55 }, pos: { x: 0, y: 0, z: 0 } };
+  assert.equal(shouldAllowCommonRetreat({ seeTimer: 1.2, target: { pos: { x: 0, y: 0, z: 9 } } }, hydraCloseCharge), true);
+
+  // W5 Decavitator combo followup holds; s3-slosher-diffusion remains untouched (returns true)
+  const decav = { hp: 40, weapon: { id: 's3-saber-heavy' }, weaponRunner: { charging: false }, pos: { x: 0, y: 0, z: 0 } };
+  assert.equal(shouldAllowCommonRetreat({ _splatanaAI: { comboFollowupT: 0.4 }, seeTimer: 1.2 }, decav), false);
+  const tri = { hp: 32, weapon: { id: 's3-slosher-diffusion' }, weaponRunner: { charging: false }, pos: { x: 0, y: 0, z: 0 } };
+  assert.equal(shouldAllowCommonRetreat({ seeTimer: 1.2, target: { pos: { x: 0, y: 0, z: 7 } } }, tri), true);
+
+  // W2 Brush individual kill distances
+  const heavyBrush = { hp: 40, weapon: { id: 's3-brush-heavy' }, weaponRunner: { charging: false }, pos: { x: 0, y: 0, z: 0 } };
+  assert.equal(shouldAllowCommonRetreat({ seeTimer: 1.2, target: { pos: { x: 0, y: 0, z: 7.5 } } }, heavyBrush), false);
+  const miniBrush = { hp: 40, weapon: { id: 's3-brush-mini' }, weaponRunner: { charging: false }, pos: { x: 0, y: 0, z: 0 } };
+  assert.equal(shouldAllowCommonRetreat({ seeTimer: 1.2, target: { pos: { x: 0, y: 0, z: 5.0 } } }, miniBrush), true);
+});

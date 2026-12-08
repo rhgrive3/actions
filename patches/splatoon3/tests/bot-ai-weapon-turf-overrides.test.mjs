@@ -31,3 +31,29 @@ test('Target weapons (<= -5% parity) return frozen pure-AI override objects with
     }
   }
 });
+
+test('Swarm 2 overrides: chargers, stringers, wide roller, and splat brella have frozen pure-AI values while quick/keeper remain untouched', () => {
+  const longCharger = getWeaponTurfOverride({ id: 's3-charger-long' });
+  assert.ok(longCharger && Object.isFrozen(longCharger));
+  assert.equal(longCharger.longLineInkMin, 0.28);
+  assert.equal(longCharger.earlyAdvanceOwn, 0.58);
+
+  const pencil = getWeaponTurfOverride({ id: 's3-charger-pencil' });
+  assert.equal(pencil.longLineInkMin, 0.39);
+  assert.equal(pencil.earlyAdvanceOwn, 0.64);
+
+  const bamboo = getWeaponTurfOverride({ id: 's3-charger-light' });
+  assert.equal(bamboo.strafeRatio, 0.64);
+  assert.equal(bamboo.earlyAdvanceOwn, 0.66);
+
+  // s3-charger-quick and s3-charger-keeper remain untouched
+  assert.deepEqual(getWeaponTurfOverride({ id: 's3-charger-quick' }), { longLineInkMin: 0.58, strafeRatio: 0.54 });
+  assert.deepEqual(getWeaponTurfOverride({ id: 's3-charger-keeper' }), { longLineInkMin: 0.66, strafeRatio: 0.58 });
+
+  const wideRoller = getWeaponTurfOverride({ id: 's3-roller-wide' });
+  assert.ok(wideRoller && Object.isFrozen(wideRoller));
+  assert.equal(wideRoller.sweepStep, 0.56);
+
+  const normalBrella = getWeaponTurfOverride({ id: 's3-shelter-normal' });
+  assert.deepEqual(normalBrella, { sweepAmp: 0.62, strafe: 0.46 });
+});
