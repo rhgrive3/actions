@@ -1,0 +1,485 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  applyRankedNavMovementPaint,
+  clearRankedTransitLatches,
+} from '../runtime/ranked/nav-movement-paint.mjs';
+import { stabilizeBotForm } from '../runtime/bot-form-stability.mjs';
+
+function deepFreeze(obj) {
+  if (!obj || typeof obj !== 'object') return obj;
+  Object.freeze(obj);
+  for (const k of Object.keys(obj)) deepFreeze(obj[k]);
+  return obj;
+}
+
+function makeMove(x = 0, z = 1) {
+  return {
+    x,
+    y: 0,
+    z,
+    set(nx, ny, nz) {
+      this.x = nx;
+      this.y = ny;
+      this.z = nz;
+      return this;
+    },
+  };
+}
+
+function makeFixture(overrides = {}) {
+  const weapon = deepFreeze(overrides.weapon || {
+    id: 'shooter',
+    kind: 'shooter',
+    behaviorKind: 'shooter',
+    range: 12,
+    inkCost: 0.9,
+    inkRecoverStop: 0.33,
+    catalogRecord: { family: 'shooter' },
+  });
+  const actor = {
+    alive: true,
+    team: 0,
+    slot: 0,
+    grounded: true,
+    groundTeam: overrides.groundTeam ?? 0,
+    ground: overrides.ground || { grate: false },
+    climbing: overrides.climbing ?? false,
+    superJumpState: overrides.superJumpState ?? null,
+    specialActive: overrides.specialActive ?? null,
+    ink: overrides.ink ?? 85,
+    pos: { x: 0, y: 0, z: 0, ...(overrides.pos || {}) },
+    yaw: 0,
+    aimPitch: 0,
+    weapon,
+    weaponRunner: {
+      cooldown: 0,
+      charging: false,
+      charge: 0,
+      streaming: false,
+      rolling: false,
+      s3ReleaseHold: false,
+      catalogState: { pending: false, rounds: 0 },
+      ...(overrides.weaponRunner || {}),
+    },
+    intent: {
+      fire: overrides.initFire ?? false,
+      squid: overrides.initSquid ?? false,
+      sub: false,
+      special: overrides.initSpecial ?? false,
+      jump: false,
+      throw: false,
+      move: makeMove(0, 1),
+    },
+    _prevIntent: { fire: false, squid: false },
+    _s3BotFormIntentBypass: false,
+  };
+  const brain = {
+    a: actor,
+    t: 1.0,
+    path: null,
+    pi: 0,
+    diff: deepFreeze({ awareness: 21, reaction: 0.25, aimError: 0.08, fireDiscipline: 0.7 }),
+    _rankedWallClimbActive: overrides.wallClimbActive ?? false,
+  };
+  let probeCalls = 0;
+  let paintState = { own: overrides.fwdOwn ?? 0, enemy: overrides.fwdEnemy ?? 0, empty: 1 - (overrides.fwdOwn ?? 0) - (overrides.fwdEnemy ?? 0), n: 12 };
+  const G = {
+    time: 1.0,
+    paint: {
+      regionStats(x, y, z, r, team, out) {
+        probeCalls++;
+        const res = out || {};
+        res.own = paintState.own;
+        res.enemy = paintState.enemy;
+        res.empty = Math.max(0, 1 - paintState.own - paintState.enemy);
+        res.n = paintState.n;
+        return res;
+      },
+    },
+    level: { groundHeight: () => 0 },
+  };
+  return {
+    actor,
+    brain,
+    G,
+    getProbeCalls: () => probeCalls,
+    setPaintState(own, enemy = 0, n = 12) {
+      paintState = { own, enemy, empty: Math.max(0, 1 - own - enemy), n };
+    },
+  };
+}
+
+test('Tower ride (far unpainted ground): paints forward, then transitions to swim with single-edge form bypass', () => {
+  const { actor, brain, G, setPaintState } = makeFixture({ groundTeam: 0, fwdOwn: 0.0 });
+  const move = makeMove(0, 1);
+  const engine = { mode: 'tower' };
+  const goal = { pos: [0, 0, 20], action: 'ride' };
+
+  // 1. Far unpainted ground -> TRANSIT_PAINT
+  const r1 = applyRankedNavMovementPaint(brain, 1 / 60, move, { x: 0, y: 0, z: 20 }, goal, engine, {}, G, {
+    action: 'ride',
+    horizontal: 20,
+    dy: 0,
+    wantYaw: 0,
+    wantPitch: -0.1,
+    alreadyRiding: false,
+    rainmakerCarrier: false,
+    clamThrow: null,
+    towerHalfSize: 1.4,
+    weaponRange: 12,
+  });
+  assert.equal(r1.handled, true);
+  assert.equal(actor.intent.fire, true);
+  assert.equal(actor.intent.squid, false);
+  assert.equal(actor._s3BotFormIntentBypass, false);
+
+  // 2. Own ink established underfoot and ahead -> TRANSIT_SWIM with 1-frame bypass edge
+  actor.groundTeam = 1;
+  setPaintState(0.85, 0);
+  brain.t += 0.2;
+  const r2 = applyRankedNavMovementPaint(brain, 1 / 60, move, { x: 0, y: 0, z: 18 }, goal, engine, {}, G, {
+    action: 'ride',
+    horizontal: 18,
+    dy: 0,
+    wantYaw: 0,
+    wantPitch: -0.1,
+    alreadyRiding: false,
+    rainmakerCarrier: false,
+    clamThrow: null,
+    towerHalfSize: 1.4,
+    weaponRange: 12,
+  });
+  assert.equal(r2.handled, true);
+  assert.equal(actor.intent.fire, false);
+  assert.equal(actor.intent.squid, true);
+  assert.equal(actor._s3BotFormIntentBypass, true);
+
+  // 3. Subsequent swim frame must NOT re-trigger _s3BotFormIntentBypass (anti-flicker)
+  actor._s3BotFormIntentBypass = false;
+  brain.t += 1 / 60;
+  const r3 = applyRankedNavMovementPaint(brain, 1 / 60, move, { x: 0, y: 0, z: 17.8 }, goal, engine, {}, G, {
+    action: 'ride',
+    horizontal: 17.8,
+    dy: 0,
+    wantYaw: 0,
+    wantPitch: -0.1,
+    alreadyRiding: false,
+    rainmakerCarrier: false,
+    clamThrow: null,
+    towerHalfSize: 1.4,
+    weaponRange: 12,
+  });
+  assert.equal(r3.handled, true);
+  assert.equal(actor.intent.fire, false);
+  assert.equal(actor.intent.squid, true);
+  assert.equal(actor._s3BotFormIntentBypass, false);
+});
+
+test('Clams throw: paints when out of range (25m) and yields { handled: false } when reachable', () => {
+  const { actor, brain, G } = makeFixture({ groundTeam: 0, fwdOwn: 0.1 });
+  const move = makeMove(1, 0);
+  const engine = { mode: 'clams' };
+  const goal = { pos: [25, 0, 0], action: 'throw', aim: [25, 2, 0] };
+
+  const outOfRange = applyRankedNavMovementPaint(brain, 1 / 60, move, { x: 25, y: 0, z: 0 }, goal, engine, {}, G, {
+    action: 'throw',
+    horizontal: 25,
+    dy: 0,
+    wantYaw: Math.PI / 2,
+    wantPitch: 0.2,
+    alreadyRiding: false,
+    rainmakerCarrier: false,
+    clamThrow: { reachable: false, point: { x: 25, y: 2, z: 0 } },
+    weaponRange: 12,
+  });
+  assert.equal(outOfRange.handled, true);
+  assert.equal(actor.intent.fire, true);
+  assert.equal(actor.intent.squid, false);
+
+  const inRange = applyRankedNavMovementPaint(brain, 1 / 60, move, { x: 10, y: 0, z: 0 }, goal, engine, {}, G, {
+    action: 'throw',
+    horizontal: 10,
+    dy: 0,
+    wantYaw: Math.PI / 2,
+    wantPitch: 0.3,
+    alreadyRiding: false,
+    rainmakerCarrier: false,
+    clamThrow: { reachable: true, point: { x: 10, y: 2, z: 0 } },
+    weaponRange: 12,
+  });
+  assert.equal(inRange.handled, false);
+});
+
+test('Zones paint: swims without waste when far on own ink; yields { handled: false } within 7.5m', () => {
+  const { actor, brain, G } = makeFixture({ groundTeam: 1, fwdOwn: 0.85, initFire: true, initSquid: false });
+  const move = makeMove(0, 1);
+  const engine = { mode: 'zones' };
+  const goal = { pos: [0, 0, 22], action: 'paint' };
+
+  const far = applyRankedNavMovementPaint(brain, 1 / 60, move, { x: 0, y: 0, z: 22 }, goal, engine, {}, G, {
+    action: 'paint',
+    horizontal: 22,
+    dy: 0,
+    wantYaw: 0,
+    wantPitch: -0.1,
+    alreadyRiding: false,
+    rainmakerCarrier: false,
+    weaponRange: 12,
+  });
+  assert.equal(far.handled, true);
+  assert.equal(actor.intent.fire, false);
+  assert.equal(actor.intent.squid, true);
+
+  const near = applyRankedNavMovementPaint(brain, 1 / 60, move, { x: 0, y: 0, z: 6 }, goal, engine, {}, G, {
+    action: 'paint',
+    horizontal: 6.0,
+    dy: 0,
+    wantYaw: 0,
+    wantPitch: -0.1,
+    alreadyRiding: false,
+    rainmakerCarrier: false,
+    weaponRange: 12,
+  });
+  assert.equal(near.handled, false);
+});
+
+test('Rainmaker carry & barrier: strict fire/squid mutual exclusion and carrier/LOS protection', () => {
+  const { actor, brain, G } = makeFixture({ groundTeam: 1, fwdOwn: 0.9, initFire: true, initSquid: true });
+  const move = makeMove(0, 1);
+  const engine = { mode: 'rainmaker' };
+
+  // Non-carrier carry on own ink: must eliminate fire+squid simultaneous ON bug
+  const carryRes = applyRankedNavMovementPaint(brain, 1 / 60, move, { x: 0, y: 0, z: 18 }, { pos: [0, 0, 18], action: 'carry' }, engine, {}, G, {
+    action: 'carry',
+    horizontal: 18,
+    dy: 0,
+    wantYaw: 0,
+    wantPitch: 0,
+    alreadyRiding: false,
+    rainmakerCarrier: false,
+    weaponRange: 12,
+  });
+  assert.equal(carryRes.handled, true);
+  assert.equal(actor.intent.fire && actor.intent.squid, false);
+  assert.equal(actor.intent.fire, false);
+  assert.equal(actor.intent.squid, true);
+
+  // Rainmaker carrier -> strictly unhandled
+  const carrierRes = applyRankedNavMovementPaint(brain, 1 / 60, move, { x: 0, y: 0, z: 18 }, { pos: [0, 0, 18], action: 'carry' }, engine, {}, G, {
+    action: 'carry',
+    horizontal: 18,
+    dy: 0,
+    wantYaw: 0,
+    wantPitch: 0,
+    alreadyRiding: false,
+    rainmakerCarrier: true,
+    weaponRange: 12,
+  });
+  assert.equal(carrierRes.handled, false);
+
+  // Barrier out of range on own ink -> swim; in range with clear LOS -> unhandled
+  const barrierFar = applyRankedNavMovementPaint(brain, 1 / 60, move, { x: 0, y: 0, z: 24 }, { pos: [0, 0, 24], action: 'barrier', aim: [0, 1, 24] }, engine, {}, G, {
+    action: 'barrier',
+    horizontal: 24,
+    dy: 0,
+    wantYaw: 0,
+    wantPitch: 0,
+    alreadyRiding: false,
+    rainmakerCarrier: false,
+    barrierLosClear: true,
+    weaponRange: 12,
+  });
+  assert.equal(barrierFar.handled, true);
+  assert.equal(actor.intent.fire, false);
+  assert.equal(actor.intent.squid, true);
+
+  const barrierNear = applyRankedNavMovementPaint(brain, 1 / 60, move, { x: 0, y: 0, z: 8 }, { pos: [0, 0, 8], action: 'barrier', aim: [0, 1, 8] }, engine, {}, G, {
+    action: 'barrier',
+    horizontal: 8,
+    dy: 0,
+    wantYaw: 0,
+    wantPitch: 0,
+    alreadyRiding: false,
+    rainmakerCarrier: false,
+    barrierLosClear: true,
+    weaponRange: 12,
+  });
+  assert.equal(barrierNear.handled, false);
+});
+
+test('Objective & traversal guards return { handled: false } (riding, tower hop, wall climb, close defend/collect, idle move)', () => {
+  const { actor, brain, G } = makeFixture({ groundTeam: 0, fwdOwn: 0 });
+  const move = makeMove(0, 1);
+
+  // alreadyRiding
+  assert.equal(
+    applyRankedNavMovementPaint(brain, 1 / 60, move, { x: 0, y: 0, z: 1 }, { pos: [0, 0, 1], action: 'defend' }, { mode: 'tower' }, {}, G, {
+      action: 'defend', horizontal: 10, alreadyRiding: true,
+    }).handled,
+    false
+  );
+
+  // Tower hop guard (horizontal <= towerHalfSize + 2.2 = 3.6)
+  assert.equal(
+    applyRankedNavMovementPaint(brain, 1 / 60, move, { x: 0, y: 1, z: 3.5 }, { pos: [0, 1, 3.5], action: 'ride' }, { mode: 'tower' }, {}, G, {
+      action: 'ride', horizontal: 3.5, towerHalfSize: 1.4, alreadyRiding: false,
+    }).handled,
+    false
+  );
+
+  // Wall climb active clears transit latches and yields
+  brain._rkNavPaintLatch = true;
+  brain._rankedWallClimbActive = true;
+  assert.equal(
+    applyRankedNavMovementPaint(brain, 1 / 60, move, { x: 0, y: 0, z: 15 }, { pos: [0, 0, 15], action: 'ride' }, { mode: 'tower' }, {}, G, {
+      action: 'ride', horizontal: 15, alreadyRiding: false,
+    }).handled,
+    false
+  );
+  assert.equal(brain._rkNavPaintLatch, false);
+  brain._rankedWallClimbActive = false;
+
+  // Close aimed defend
+  assert.equal(
+    applyRankedNavMovementPaint(brain, 1 / 60, move, { x: 0, y: 0, z: 5 }, { pos: [0, 0, 5], action: 'defend', aim: [0, 1, 5] }, { mode: 'rainmaker' }, {}, G, {
+      action: 'defend', horizontal: 5, weaponRange: 12,
+    }).handled,
+    false
+  );
+
+  // Close collect
+  assert.equal(
+    applyRankedNavMovementPaint(brain, 1 / 60, move, { x: 0, y: 0, z: 2 }, { pos: [0, 0, 2], action: 'collect' }, { mode: 'clams' }, {}, G, {
+      action: 'collect', horizontal: 2.0,
+    }).handled,
+    false
+  );
+
+  // Tiny move (< 0.05)
+  assert.equal(
+    applyRankedNavMovementPaint(brain, 1 / 60, makeMove(0.01, 0.01), { x: 0, y: 0, z: 15 }, { pos: [0, 0, 15], action: 'ride' }, { mode: 'tower' }, {}, G, {
+      action: 'ride', horizontal: 15,
+    }).handled,
+    false
+  );
+});
+
+test('Safe ink refill on own ink vs no dry-ground squid when low ink off own ink', () => {
+  // Low ink on own ink with unpainted ahead -> hold submerged on own ink
+  const f1 = makeFixture({ groundTeam: 1, fwdOwn: 0.1, ink: 12 });
+  const move1 = makeMove(0, 1);
+  const r1 = applyRankedNavMovementPaint(f1.brain, 1 / 60, move1, { x: 0, y: 0, z: 20 }, { pos: [0, 0, 20], action: 'ride' }, { mode: 'tower' }, {}, f1.G, {
+    action: 'ride', horizontal: 20, weaponRange: 12,
+  });
+  assert.equal(r1.handled, true);
+  assert.equal(f1.actor.intent.fire, false);
+  assert.equal(f1.actor.intent.squid, true);
+  assert.equal(move1.x, 0);
+  assert.equal(move1.z, 0);
+
+  // Very low ink off own ink -> NEVER enter dry-ground squid
+  const f2 = makeFixture({ groundTeam: 0, fwdOwn: 0.0, ink: 5 });
+  const move2 = makeMove(0, 1);
+  const r2 = applyRankedNavMovementPaint(f2.brain, 1 / 60, move2, { x: 0, y: 0, z: 20 }, { pos: [0, 0, 20], action: 'ride' }, { mode: 'tower' }, {}, f2.G, {
+    action: 'ride', horizontal: 20, weaponRange: 12,
+  });
+  assert.equal(r2.handled, true);
+  assert.equal(f2.actor.intent.fire, false);
+  assert.equal(f2.actor.intent.squid, false);
+});
+
+test('Weapon-family legal controls & zero mutation of frozen weapon/diff across shooter, roller, charger, splatling, brush, brella', () => {
+  const weapons = [
+    { id: 'shooter', kind: 'shooter', behaviorKind: 'shooter', range: 12, inkCost: 0.9, catalogRecord: { family: 'shooter' } },
+    { id: 'roller', kind: 'roller', behaviorKind: 'roller', range: 9, inkCost: 8.5, catalogRecord: { family: 'roller' } },
+    { id: 'charger', kind: 'charger', behaviorKind: 'charger', range: 24, rangeMax: 24, inkCost: 18, catalogRecord: { family: 'charger' } },
+    { id: 'splatling', kind: 'splatling', behaviorKind: 'splatling', range: 18, inkCost: 22.5, catalogRecord: { family: 'splatling' } },
+    { id: 's3-brush-normal', kind: 'catalog', behaviorKind: 'roller', range: 7, inkCost: 3.2, brush: true, catalogRecord: { family: 'brush' } },
+    { id: 's3-shelter-normal', kind: 'catalog', behaviorKind: 'shooter', range: 11, inkCost: 6.3, catalogRecord: { family: 'brella' } },
+  ];
+
+  for (const w of weapons) {
+    const { actor, brain, G } = makeFixture({ weapon: w, groundTeam: 0, fwdOwn: 0.0, ink: 90 });
+    const move = makeMove(0, 1);
+    const res = applyRankedNavMovementPaint(brain, 1 / 60, move, { x: 0, y: 0, z: 20 }, { pos: [0, 0, 20], action: 'ride' }, { mode: 'tower' }, {}, G, {
+      action: 'ride', horizontal: 20, weaponRange: w.range,
+    });
+    assert.equal(res.handled, true, `${w.id} should be handled`);
+    assert.equal(actor.intent.fire, true, `${w.id} should initiate legal transit fire on dry ground`);
+    assert.equal(actor.intent.squid, false, `${w.id} must not simultaneously squid`);
+
+    // Charge weapons must release at transit cap instead of holding forever
+    if (w.kind === 'charger' || w.kind === 'splatling') {
+      actor.weaponRunner.charging = true;
+      actor.weaponRunner.charge = 0.40;
+      brain.t += 0.1;
+      applyRankedNavMovementPaint(brain, 1 / 60, move, { x: 0, y: 0, z: 19 }, { pos: [0, 0, 19], action: 'ride' }, { mode: 'tower' }, {}, G, {
+        action: 'ride', horizontal: 19, weaponRange: w.range,
+      });
+      assert.equal(actor.intent.fire, false, `${w.id} must release charge at transit cap`);
+    }
+
+    // Brella must respect tap-fire rising edge (never hold continuously to lock canopy)
+    if (w.catalogRecord.family === 'brella') {
+      actor._prevIntent.fire = true;
+      brain.t += 1 / 60;
+      applyRankedNavMovementPaint(brain, 1 / 60, move, { x: 0, y: 0, z: 19 }, { pos: [0, 0, 19], action: 'ride' }, { mode: 'tower' }, {}, G, {
+        action: 'ride', horizontal: 19, weaponRange: w.range,
+      });
+      assert.equal(actor.intent.fire, false, 'brella must release trigger between tap shots');
+    }
+  }
+});
+
+test('Forward probe cache throttles regionStats calls and clearRankedTransitLatches resets cleanly', () => {
+  const { actor, brain, G, getProbeCalls } = makeFixture({ groundTeam: 1, fwdOwn: 0.9 });
+  const move = makeMove(0, 1);
+  const ctx = { action: 'ride', horizontal: 20, weaponRange: 12 };
+  const goal = { pos: [0, 0, 20], action: 'ride' };
+
+  // 4 consecutive frames without moving >1.2m or crossing 0.10s -> only 1 regionStats call
+  for (let i = 0; i < 4; i++) {
+    brain.t = 1.0 + i * (1 / 60);
+    applyRankedNavMovementPaint(brain, 1 / 60, move, { x: 0, y: 0, z: 20 }, goal, { mode: 'tower' }, {}, G, ctx);
+  }
+  assert.equal(getProbeCalls(), 1);
+
+  // Moving > 1.2m triggers resample
+  actor.pos.z = 1.5;
+  brain.t += 1 / 60;
+  applyRankedNavMovementPaint(brain, 1 / 60, move, { x: 0, y: 0, z: 20 }, goal, { mode: 'tower' }, {}, G, ctx);
+  assert.equal(getProbeCalls(), 2);
+
+  // Clear latches forces fresh probe on next call
+  clearRankedTransitLatches(brain);
+  assert.equal(brain._rkNavPaintLatch, false);
+  assert.equal(brain._rkNavRefillLatch, false);
+  assert.equal(brain._rkNavPrevState, 'none');
+  applyRankedNavMovementPaint(brain, 1 / 60, move, { x: 0, y: 0, z: 20 }, goal, { mode: 'tower' }, {}, G, ctx);
+  assert.equal(getProbeCalls(), 3);
+});
+
+test('Coordinates with stabilizeBotForm: immediate paint->swim after bypass cooldown without flicker', () => {
+  const { actor, brain, G, setPaintState } = makeFixture({ groundTeam: 0, fwdOwn: 0.0 });
+  const move = makeMove(0, 1);
+  const goal = { pos: [0, 0, 20], action: 'ride' };
+  const ctx = { action: 'ride', horizontal: 20, weaponRange: 12 };
+
+  // Paint for 6 ticks (0.10s >= BOT_FORM_BYPASS_COOLDOWN 0.08s)
+  for (let i = 0; i < 6; i++) {
+    brain.t += 1 / 60;
+    applyRankedNavMovementPaint(brain, 1 / 60, move, { x: 0, y: 0, z: 20 }, goal, { mode: 'tower' }, {}, G, ctx);
+    stabilizeBotForm(actor, 1 / 60, false, G);
+    assert.equal(actor.intent.squid, false);
+  }
+
+  // Own ink appears -> transitions to squid immediately on the very first tick (bypassing 0.30s BOT_FORM_HOLD)
+  actor.groundTeam = 1;
+  setPaintState(0.9, 0);
+  brain.t += 1 / 60;
+  applyRankedNavMovementPaint(brain, 1 / 60, move, { x: 0, y: 0, z: 19 }, goal, { mode: 'tower' }, {}, G, ctx);
+  stabilizeBotForm(actor, 1 / 60, false, G);
+  assert.equal(actor.intent.squid, true);
+  assert.equal(actor.intent.fire, false);
+});
