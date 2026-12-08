@@ -330,3 +330,30 @@ test('Non-target sloshers (Bucket/Tri/Machine/Blob/Dread) remain unaffected by E
     assert.ok(Math.abs(got - expected) < 1e-6, `${key} combat pitch unchanged: expected ${expected}, got ${got}`);
   }
 });
+
+test('Explosher H3: suppresses damage-hop jump and triggers rear squid disengage latch under close threat', () => {
+  // 1. Suppresses involuntary jump under immediate fire (evadeJumpCd === 0 and dodgeCd suppressed)
+  const actor1 = makeSlosherActor('WeaponSlosherWashtub', 's3-slosher-washtub', 20.7, 0.117, { hp: 80, lastDamage: 0.1 });
+  actor1.intent.jump = true;
+  const brain1 = { react: 0, strafeS: 0.4, t: 1.0, ph1: 0.2, dodgeCd: 0, aimYaw: 0, aimPitch: -0.163 };
+  applySlosherCombat(brain1, {}, actor1, 1 / 60, makeMove(), {
+    family: 'slosher', dist: 14.0, range: 20.7, dx: 0, dz: 14.0,
+    enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.8,
+    idealYaw: 0, idealPitch: -0.018, wantYaw: 0, wantPitch: -0.018,
+  });
+  assert.equal(actor1.intent.jump, false, 'Explosher suppresses damage-hop jump');
+  assert.ok(brain1.dodgeCd > 0, 'Explosher sets dodgeCd to suppress bots.js damage-hop');
+
+  // 2. Close danger (<12m, hp<55, lastDamage<0.8, onOwnInk) triggers rear squid disengage latch
+  const actor2 = makeSlosherActor('WeaponSlosherWashtub', 's3-slosher-washtub', 20.7, 0.117, { hp: 45, lastDamage: 0.2 });
+  const move2 = makeMove();
+  const brain2 = { react: 0, strafeS: 0.4, t: 1.0, ph1: 0.2, aimYaw: 0, aimPitch: -0.207 };
+  applySlosherCombat(brain2, {}, actor2, 1 / 60, move2, {
+    family: 'slosher', dist: 10.0, range: 20.7, dx: 0, dz: 10.0,
+    enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.8,
+    idealYaw: 0, idealPitch: -0.025, wantYaw: 0, wantPitch: -0.025,
+  });
+  assert.equal(actor2.intent.squid, true, 'Explosher enters squid disengage under close low-HP threat');
+  assert.equal(actor2.intent.fire, false, 'Explosher stops firing during emergency rear disengage');
+  assert.ok(move2.z < -0.7, `Explosher retreats away from close threat, got move.z=${move2.z}`);
+});

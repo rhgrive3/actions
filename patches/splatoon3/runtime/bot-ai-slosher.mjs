@@ -182,7 +182,7 @@ export const SLOSHER_ARCHETYPES = Object.freeze({
     combatSwimCdMin: 0.20,
     secondWaveGuardS: 0,
     combatLowInk: 0.22,
-    evadeJumpCd: 2.20,
+    evadeJumpCd: 0,
     paintSectorStepRad: 0.34,
     paintSwimCdMin: 0.22,
   }),
@@ -274,6 +274,7 @@ function getSlosherState(brain) {
       prevCombatCd: 0,
       secondWaveT: 0,
       combatRefillLatch: false,
+      disengageT: 0,
       _aimOut: { wantYaw: 0, wantPitch: 0 },
     };
     _slosherStates.set(brain, st);
@@ -404,6 +405,7 @@ export function applySlosherCombat(brain, G, actor, dt, move, ctx) {
   if (actor.superJumpState || actor.climbing || !specialAllowsMain(actor) || it.special) {
     st.combatRefillLatch = false;
     st.secondWaveT = 0;
+    st.disengageT = 0;
     return null;
   }
   const arch = resolveSlosherArchetype(w);
@@ -425,6 +427,14 @@ export function applySlosherCombat(brain, G, actor, dt, move, ctx) {
   }
   const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 1 / 60;
   st.combatJumpCd = Math.max(0, st.combatJumpCd - safeDt);
+  st.disengageT = Math.max(0, (st.disengageT || 0) - safeDt);
+  if (arch.key === 'explosher') {
+    // Suppress involuntary damage-hop from bots.js:241 (heavy post-delay + lower air spawn speed)
+    brain.dodgeCd = Math.max(finite(brain.dodgeCd, 0), 0.5);
+    if (it.jump && finite(actor.lastDamage, 9) < 0.35) {
+      it.jump = false;
+    }
+  }
 
   const safeDist = Number.isFinite(ctx.dist) && ctx.dist >= 0 ? ctx.dist : Infinity;
   const safeDx = finite(ctx.dx, 0);
@@ -485,6 +495,29 @@ export function applySlosherCombat(brain, G, actor, dt, move, ctx) {
   if (enemyVisible || st.lastCoverTarget !== brain.target) {
     st.coverShots = 0;
     st.lastCoverTarget = brain.target || null;
+  }
+
+  // 0. Explosher emergency rear squid disengage latch under close low-HP threat
+  if (arch.key === 'explosher') {
+    const hp = finite(actor.hp, 100);
+    const recentHit = finite(actor.lastDamage, 9) < 0.8;
+    if (enemyVisible && onOwnInk && !postLocked && safeDist < 12.0 && hp < 55 && recentHit) {
+      st.disengageT = Math.max(st.disengageT, 0.75);
+    }
+    if (st.disengageT > 0) {
+      if (!onOwnInk || postLocked || safeDist >= 15.0 || hp >= 75) {
+        st.disengageT = 0;
+      } else {
+        const mvx = -nx * 0.94 - nz * side * 0.34;
+        const mvz = -nz * 0.94 + nx * side * 0.34;
+        const ml = Math.hypot(mvx, mvz);
+        if (ml > 0.01) setMoveXZ(move, mvx / ml, mvz / ml);
+        it.fire = false;
+        it.squid = true;
+        it.jump = false;
+        return null;
+      }
+    }
   }
 
   // 1. Archetype-calibrated combat spacing & strafing
