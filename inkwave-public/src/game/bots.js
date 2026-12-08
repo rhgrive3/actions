@@ -25,6 +25,16 @@ const botBehaviorKind = (weapon) => {
   return family; // Do not fold Stringer/Splatana into Charger: both release on Fire-up.
 };
 
+const TARGET_CHARGER_7_IDS = new Set([
+  'charger',
+  'charger_scope',
+  's3-charger-normalscope',
+  's3-charger-long',
+  's3-charger-longscope',
+  's3-charger-pencil',
+  's3-charger-light',
+]);
+
 const botReadyPress = a => a.weaponRunner.cooldown <= 1e-6 && !a.weaponRunner.catalogState?.pending && !a._prevIntent?.fire;
 
 export class BotBrain {
@@ -36,6 +46,7 @@ export class BotBrain {
   setDifficulty(d) { this.diff = DIFFICULTY[d] || DIFFICULTY.normal; }
   reset() {
     this.path = null; this.pi = 0; this.goal = -1; this.repath = 0; this.goalTimer = 0;
+    this._chargerDropGroundY = NaN;
     this.target = null; this.seeTimer = 0; this.react = 0; this.lostTimer = 0;
     // Where the current target was when the latest perception tick saw it (see _trackedTarget).
     this.lastSeenPos = this.lastSeenPos ? this.lastSeenPos.set(0, 0, 0) : new THREE.Vector3(); this.hasLastSeen = false;
@@ -341,7 +352,13 @@ export class BotBrain {
       const cp = Math.cos(this.aimPitch);
       const d = fighting && this.target ? aimDist : this.mode === 'refill' ? 1.6 : 6;
       a.aimPoint.set(a.pos.x + Math.sin(this.aimYaw) * cp * d, a.pos.y + 1.1 + Math.sin(this.aimPitch) * d, a.pos.z + Math.cos(this.aimYaw) * cp * d);
-      if (!fighting) { const gy = a.pos.y; if (a.aimPoint.y < gy) a.aimPoint.y = gy; }
+      if (!fighting) {
+        const gy = a.pos.y;
+        const minY = (TARGET_CHARGER_7_IDS.has(w?.id) && Number.isFinite(this._chargerDropGroundY) && this._chargerDropGroundY < gy - 0.5)
+          ? Math.max(gy - 2.4, this._chargerDropGroundY)
+          : gy;
+        if (a.aimPoint.y < minY) a.aimPoint.y = minY;
+      }
     }
 
     // ---------------- smooth the move command: heading slews (no twitch at waypoint switches / strafe flips)

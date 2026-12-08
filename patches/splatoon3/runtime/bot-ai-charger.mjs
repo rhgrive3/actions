@@ -396,6 +396,7 @@ function resetChargerLifeState(brain) {
   brain._chargerRecentYaw0 = undefined;
   brain._chargerRecentYaw1 = undefined;
   brain._chargerRecentYaws = undefined;
+  brain._chargerDropGroundY = NaN;
   brain._chargerRecentX = 0;
   brain._chargerRecentZ = 0;
   brain._chargerStepT = 0;
@@ -1159,6 +1160,8 @@ export function applyChargerTurfPaint(brain, G, actor, dt, move, wantMove, baseY
   }
 
   // Preserve current corridor aim pitch (flat 0.0 rad unless terrain slope is already applied in ctx)
+  const isTarget7 = TARGET_CHARGER_7_IDS.has(w?.id);
+  if (isTarget7) brain._chargerDropGroundY = NaN;
   let targetPitch = Number.isFinite(ctx?.currentWantPitch) && Math.abs(ctx.currentWantPitch) > 0.06
     ? ctx.currentWantPitch
     : 0.0;
@@ -1172,7 +1175,7 @@ export function applyChargerTurfPaint(brain, G, actor, dt, move, wantMove, baseY
   ) {
     let gy = NaN;
     let dSample = 0;
-    if (isTarget6 && Number.isFinite(brain._chargerTargetGroundY) && (brain._chargerTargetSampleD || 0) > 1.0) {
+    if (isTarget6 && Number.isFinite(brain._chargerTargetGroundY) && (brain._chargerTargetSampleD || 0) > 1.0 && brain._chargerTargetGroundY < actor.pos.y - 0.6) {
       gy = brain._chargerTargetGroundY;
       dSample = brain._chargerTargetSampleD;
     } else if (typeof G?.level?.groundHeight === 'function') {
@@ -1182,6 +1185,7 @@ export function applyChargerTurfPaint(brain, G, actor, dt, move, wantMove, baseY
       gy = G.level.groundHeight(gx, gz, actor.pos.y + 1.0);
     }
     if (Number.isFinite(gy) && dSample > 1.0 && gy < actor.pos.y - 0.6) {
+      if (isTarget7) brain._chargerDropGroundY = gy;
       const dropPitch = Math.max(-0.36, Math.atan2(gy - (actor.pos.y + 0.4), dSample));
       if (dropPitch < targetPitch) targetPitch = dropPitch;
     }
