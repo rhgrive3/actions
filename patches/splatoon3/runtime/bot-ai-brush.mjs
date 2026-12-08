@@ -27,7 +27,6 @@ import { specialAllowsMain } from './bot-special-movement.mjs';
 import { resolvePathStrafeScale } from './bot-turf-paint.mjs';
 
 const EPS = 1e-6;
-const EMERGE_DELAY_SEC = 0.07;
 const _archetypeCache = new WeakMap();
 
 /**
@@ -81,7 +80,7 @@ export const BRUSH_ARCHETYPES = Object.freeze({
     paintStrafe: 0.34,
     paintBurstSwings: 10,
     paintCadenceJitter: 0,
-    sectorDoneOwn: 0.68,
+    sectorDoneOwn: 0.58,
     // Brush roll mobility (1.68 DU/F, affected by enemy ink -> sealed in flat turf painting)
     ignoresEnemyInkOnRoll: false,
     rollHoldPaintMax: 0.38,
@@ -135,7 +134,7 @@ export const BRUSH_ARCHETYPES = Object.freeze({
     preferredDist: 6.8,
     aimTolerance: 0.24, // Narrower fan than Inkbrush/Octobrush; avoid 23F whiff
     combatCadenceJitter: 0.014,
-    preBufferCd: 0.13,
+    preBufferCd: 0.08,
     zigzagFreq: 0.92,
     zigzagAmp: 0.68,
     retreatHpFrac: 0.38,
@@ -435,7 +434,6 @@ export function applyBrushTurfPaint(brain, G, actor, dt, move, wantMove, baseYaw
   //    Hold fire ONLY when intentionally transitioning into brush-roll so rollHoldBroken stays false.
   //    Maintain continuous sweep aimOut during windup so projectiles release along the smooth fan!
   if (pending) {
-    if (ctx) ctx.holdKid = true;
     if (st.wantRollTransition && wantRollNow) {
       it.fire = true;
       it.squid = false;
@@ -548,7 +546,7 @@ export function applyBrushTurfPaint(brain, G, actor, dt, move, wantMove, baseYaw
       // Slow drift for heavy/mini so they stay on own ink; Octobrush keeps swim mobility in contested mid
       if (arch.id !== 'normal' && move && typeof move.x === 'number') setMove(move, move.x * 0.20, move.z * 0.20);
       return null;
-    } else if (inkFrac >= arch.minPaintInk) {
+    } else if (arch.id !== 'normal' && inkFrac >= arch.minPaintInk) {
       // Dry/uninked ground during recovery: 1 downward foot-puddle swing to create own ink for 33%/s squid refill
       if (actor.form === 'squid') {
         actor._s3BotFormIntentBypass = true;
@@ -592,17 +590,19 @@ export function applyBrushTurfPaint(brain, G, actor, dt, move, wantMove, baseYaw
   }
 
   // 6. Sector-done early squid transit: only skip painting when near & mid turf are genuinely painted
-  //    (>= arch.sectorDoneOwn effOwn and >= 68% near/mid with <= 1 unpainted sector) across all 3 brush archetypes.
-  const effectiveDoneOwn = arch.sectorDoneOwn;
+  //    (>= 70% effOwn and >= 68% near/mid with <= 1 unpainted sector) for mini/heavy; normal preserves PR#2086 gate.
+  const effectiveDoneOwn = Math.max(arch.sectorDoneOwn, 0.70);
   const effectivePatchOwn = 0.68;
   const sectorDone = cache?.multiActive
-    ? (
-        cache.effOwn >= effectiveDoneOwn &&
-        (cache.nearOwn ?? 1) >= effectivePatchOwn &&
-        (cache.sampledMidOwn ?? 1) >= effectivePatchOwn &&
-        !cache.nearUnpainted &&
-        (ctx?.shapeActiveCount ?? 0) <= 1
-      )
+    ? (arch.id === 'normal'
+      ? cache.effOwn >= arch.sectorDoneOwn
+      : (
+          cache.effOwn >= effectiveDoneOwn &&
+          (cache.nearOwn ?? 1) >= effectivePatchOwn &&
+          (cache.sampledMidOwn ?? 1) >= effectivePatchOwn &&
+          !cache.nearUnpainted &&
+          (ctx?.shapeActiveCount ?? 0) <= 1
+        ))
     : false;
   if (
     !isRankedMode &&
@@ -653,28 +653,6 @@ export function applyBrushTurfPaint(brain, G, actor, dt, move, wantMove, baseYaw
   }
 
   // 8. Tap-swing execution with strict fresh edge (!prevFire) and human rhythm micro-variation
-  // Painbrush: on long own-ink travel over already-painted near ground, allow squid transit instead of slow kid walking.
-  const heavyLongTransit =
-    arch.hasHeavyWindup &&
-    !isRankedMode &&
-    onOwnInk &&
-    wantMove &&
-    !coolerPending &&
-    pathRem > 10.0 &&
-    (cache?.nearOwn ?? 0) >= 0.55 &&
-    (cache?.sampledMidOwn ?? 1) >= 0.62 &&
-    (cache?.effOwn ?? 1) >= 0.60 &&
-    !cache?.nearUnpainted &&
-    (cache?.effEnemy ?? 0) < 0.04;
-  if (heavyLongTransit) {
-    st.paintSwings = 0;
-    st.wantRollTransition = false;
-    it.fire = false;
-    it.squid = true;
-    return null;
-  }
-  // Hold kid form across emergeDelay and rapid tap cadence so outer squid-transit cannot re-submerge mid-swing.
-  if (ctx) ctx.holdKid = true;
   if (actor.form === 'squid') {
     actor._s3BotFormIntentBypass = true;
     st.wantRollTransition = false;
@@ -694,15 +672,6 @@ export function applyBrushTurfPaint(brain, G, actor, dt, move, wantMove, baseYaw
     return null;
   }
   st.emergeStuckFrames = 0;
-  const kidT = Number.isFinite(actor.kidT) ? actor.kidT : 1.0;
-  if (kidT < EMERGE_DELAY_SEC - EPS) {
-    // Wait out squid->kid emergeDelay (0.07s) in kid form without emitting a wasted fire pulse
-    st.wantRollTransition = false;
-    it.fire = false;
-    it.squid = false;
-    applyBrushPaintStrafe(brain, G, actor, arch, st, cache, ctx, move, wantMove, safeBaseYaw, stepDt, ph1, suppressStrafe);
-    return computeBrushSweepAim(st, arch, safeBaseYaw, cache, ctx, stepDt, t, ph1, preserveAim);
-  }
   if (prevFire || cooldown > (arch.preBufferCd ?? 0.05)) {
     if (st.wantRollTransition && wantRollNow) {
       it.fire = true;
@@ -1010,16 +979,11 @@ export function applyBrushCombat(brain, G, actor, dt, move, ctx) {
     return null;
   }
 
-  // 2. Low-HP disengage / reset when outside immediate kill distance (stricter when outranged past maxReach
-  //    or when Inkbrush is on enemy ink with ink to trigger its enemy-ink-immune roll escape)
-  const miniEnemyInkEscape = arch.ignoresEnemyInkOnRoll && onEnemyInk && inkFrac > arch.rollMinInk;
-  const disengageDist = miniEnemyInkEscape
-    ? Math.min(arch.killDist * 0.85, arch.preferredDist)
-    : (arch.hasHeavyWindup ? arch.preferredDist * 0.85 : arch.killDist * 0.85);
-  let effRetreatHp = dist > maxReach + 0.5
+  // 2. Low-HP disengage / reset when outside immediate kill distance (stricter when outranged past maxReach)
+  const disengageDist = arch.hasHeavyWindup ? arch.preferredDist * 0.85 : arch.killDist * 0.85;
+  const effRetreatHp = dist > maxReach + 0.5
     ? (arch.id === 'mini' ? 0.54 : arch.id === 'heavy' ? 0.44 : arch.retreatHpFrac)
     : arch.retreatHpFrac;
-  if (miniEnemyInkEscape && effRetreatHp < 0.44) effRetreatHp = 0.44;
   if (hpFrac < effRetreatHp && enemyVisible && dist > disengageDist) {
     st.combatChaining = false;
     // Evade diagonally away with zigzag wobble
@@ -1145,17 +1109,16 @@ export function applyBrushCombat(brain, G, actor, dt, move, ctx) {
 
   // 5. Determine whether we are in effective swing engagement range & aim envelope
   const inKillZone = dist <= arch.killDist;
-  const effectiveMaxReach = (arch.hasHeavyWindup && !st.combatChaining)
-    ? Math.min(maxReach, Math.max(arch.maxReach, weaponRange * 0.96))
-    : maxReach;
-  const inReach = dist <= effectiveMaxReach;
+  const inReach = dist <= maxReach;
   // Painbrush: stricter initial commitment (don't eat 23F windup out of range), looser once chaining swings
   const aimOk = aimed || off < (arch.hasHeavyWindup && !st.combatChaining ? arch.aimTolerance * 0.85 : arch.aimTolerance);
   const canSwing =
     reactReady &&
     inReach &&
     aimOk &&
-    inkFrac >= arch.minCombatInk;
+    inkFrac >= arch.minCombatInk &&
+    // Painbrush: if target fled past effective reach while chaining, stop swinging and reset
+    (!arch.hasHeavyWindup || dist <= maxReach);
 
   // 6. Combat movement: evasive zigzag approach or lateral strafe-dueling (never straight-line robotic charge)
   if (dist > arch.preferredDist + 1.1) {
@@ -1203,20 +1166,9 @@ export function applyBrushCombat(brain, G, actor, dt, move, ctx) {
       return null;
     }
     st.combatEmergeFrames = 0;
-    const combatKidT = Number.isFinite(actor.kidT) ? actor.kidT : 1.0;
-    const hasFireBuffer = Number.isFinite(actor.fireBuffer) && actor.fireBuffer > EPS;
-    if (prevFire || cooldown > (arch.preBufferCd ?? 0.05) || hasFireBuffer) {
+    if (prevFire || cooldown > (arch.preBufferCd ?? 0.05)) {
       it.fire = false;
       it.squid = false;
-      if (hasFireBuffer && combatKidT >= EMERGE_DELAY_SEC - EPS) {
-        st.combatChaining = true;
-      }
-      if (dy > 0.65 && arch.elevPitchBias > 0) {
-        const out = st.aimOut;
-        out.wantYaw = wantYaw;
-        out.wantPitch = clampVal(wantPitch + arch.elevPitchBias, -0.45, 0.55);
-        return out;
-      }
       return null;
     }
 
@@ -1229,9 +1181,7 @@ export function applyBrushCombat(brain, G, actor, dt, move, ctx) {
 
     it.fire = true;
     it.squid = false;
-    if (combatKidT >= EMERGE_DELAY_SEC - EPS || pending || cooldown > EPS) {
-      st.combatChaining = true;
-    }
+    st.combatChaining = true;
 
     const jitter01 = 0.5 + 0.5 * triWave(t * 3.3 + ph1 * 1.9);
     st.combatPauseT = (inKillZone || inReach) ? 0 : jitter01 * arch.combatCadenceJitter;

@@ -475,10 +475,6 @@ export function applyStringerTurfPaint(brain, G, actor, dt, move, wantMove, base
     if (abortForTransit) {
       // Layer 1 separated needPaint === false: release immediately so bot enters squid transit cleanly
       it.fire = false;
-      if (archetype === 'explosion') {
-        it.squid = false;
-        if (ctx && !Object.isFrozen(ctx)) ctx.holdKid = true;
-      }
       releasedThisTick = true;
       if (brain) {
         brain._stringerPitchHoldT = 0;
@@ -488,7 +484,6 @@ export function applyStringerTurfPaint(brain, G, actor, dt, move, wantMove, base
       // Wellstring V: release already-funded charge into a paint volley instead of dropping it
       it.fire = false;
       it.squid = false;
-      if (ctx && !Object.isFrozen(ctx)) ctx.holdKid = true;
       releasedThisTick = true;
       if (brain) {
         brain._stringerPitchHoldT = 0;
@@ -507,10 +502,6 @@ export function applyStringerTurfPaint(brain, G, actor, dt, move, wantMove, base
         if (brain) brain._stringerPitchHoldT = pitchHoldT + stepDt;
       } else {
         it.fire = false;
-        if (archetype === 'explosion') {
-          it.squid = false;
-          if (ctx && !Object.isFrozen(ctx)) ctx.holdKid = true;
-        }
         releasedThisTick = true;
         if (brain) {
           brain._stringerPitchHoldT = 0;
@@ -735,7 +726,7 @@ export function applyStringerCombat(brain, G, actor, dt, move, ctx = EMPTY_CTX) 
       const baseSide = brain?.strafeS || 0.60;
       const weave = 0.82 + 0.24 * Math.sin((brain?._stringerPhase || 0) * 2.1 + (seed & 63));
       const side = baseSide * weave;
-      const waterSafe = (archetype === 'short' || archetype === 'explosion') && nearWater;
+      const waterSafe = archetype === 'short' && nearWater;
       let mvx, mvz;
       if (waterSafe) {
         const latSign = side >= 0 ? 1 : -1;
@@ -750,25 +741,15 @@ export function applyStringerCombat(brain, G, actor, dt, move, ctx = EMPTY_CTX) 
       const ml = Math.hypot(mvx, mvz);
       if (ml > 0.01) move.set(mvx / ml, 0, mvz / ml);
       // If very close, not currently drawing, and on own ink, briefly squid-kite to reopen range
-      // Wellstring V: gate on cooldown <= 0 so post-shot 15F freeze does not trigger redundant squid/retreat
       const kiteSquidDist = archetype === 'explosion' ? 9.5 : archetype === 'short' ? 6.2 : 7.4;
-      const kiteSquidMinDist = archetype === 'explosion' ? 6.5 : 0;
-      const kiteCooldownOk = archetype === 'explosion' ? (wr.cooldown || 0) <= 1e-6 : true;
-      if (!wr.charging && kiteCooldownOk && dist >= kiteSquidMinDist && dist < kiteSquidDist && actor.groundTeam === 1 && !it.fire) {
+      if (!wr.charging && dist < kiteSquidDist && actor.groundTeam === 1 && !it.fire) {
         it.squid = true;
       }
     } else if (enemyVisible && archetype === 'explosion' && dist < prefDist - 1.8) {
-      // Wellstring V: gently backpedal & strafe inside 15.7m (pure lateral unit strafe near water)
+      // Wellstring V: gently backpedal & strafe inside 15.7m to stay outside shooter lethal range
       const baseSide = brain?.strafeS || 0.55;
-      let mvx, mvz;
-      if (nearWater) {
-        const latSign = baseSide >= 0 ? 1 : -1;
-        mvx = -nz * latSign;
-        mvz = nx * latSign;
-      } else {
-        mvx = -nx * 0.45 - nz * baseSide * 0.85;
-        mvz = -nz * 0.45 + nx * baseSide * 0.85;
-      }
+      const mvx = -nx * 0.45 - nz * baseSide * 0.85;
+      const mvz = -nz * 0.45 + nx * baseSide * 0.85;
       const ml = Math.hypot(mvx, mvz);
       if (ml > 0.01) move.set(mvx / ml, 0, mvz / ml);
     } else if (dist > prefDist + 2.5 && !wr.charging && !it.fire && actor.groundTeam === 1) {
@@ -777,17 +758,16 @@ export function applyStringerCombat(brain, G, actor, dt, move, ctx = EMPTY_CTX) 
   }
 
   // 2. Visible enemy in engagement envelope
-  const combatInkFloor = archetype === 'explosion' ? 0.095 : 0.05;
-  if (enemyVisible && dist < range * 1.12 && inkFrac > combatInkFloor) {
+  if (enemyVisible && dist < range * 1.12 && inkFrac > 0.05) {
     const wantCharge = computeStringerCombatCharge(
       w, dist, range, archetype, closingSpeed, latSpeed, chargeNoise,
     );
     const strafeTolBoost = latSpeed > 2.5 ? 1.18 : 1.0;
-    const explTolBoost = archetype === 'explosion' ? 1.22 : 1.0;
+    const explTolBoost = archetype === 'explosion' ? 1.6 : 1.0;
     const releaseTol = Math.max(0.055, Math.atan2(0.55, Math.max(dist, 2.0))) * 1.65 * strafeTolBoost * explTolBoost;
     const pressureTrim = (closingSpeed > 1.8 || latSpeed > 2.6) ? 0.11 : 0;
     const maxHoldT = archetype === 'explosion'
-      ? clamp(0.22 + holdNoise * 0.03 - pressureTrim * 0.35, 0.18, 0.26)
+      ? clamp(0.16 + holdNoise * 0.02 - pressureTrim * 0.35, 0.12, 0.18)
       : archetype === 'short'
         ? clamp(0.17 + holdNoise * 0.025 - pressureTrim * 0.35, 0.12, 0.20)
         : clamp(0.41 + holdNoise * 0.05 - pressureTrim, 0.24, 0.48);
@@ -796,7 +776,7 @@ export function applyStringerCombat(brain, G, actor, dt, move, ctx = EMPTY_CTX) 
       it.fire = false;
     } else if (!wr.charging) {
       const needReopen = actor.groundTeam === 1 && closingSpeed > 1.0 && (
-        (archetype === 'explosion' && dist >= 6.5 && dist < 8.5) ||
+        (archetype === 'explosion' && dist < 8.5) ||
         (archetype === 'short' && dist < 5.5)
       );
       if (!needReopen && (wr.cooldown || 0) <= 1e-6 && (brain?.react || 0) <= 0.12) {
@@ -805,11 +785,7 @@ export function applyStringerCombat(brain, G, actor, dt, move, ctx = EMPTY_CTX) 
         if (brain) brain._stringerHoldT = 0;
       }
     } else {
-      const wellstringCloseSelfDefense = archetype === 'explosion' && dist < 7.5 && (
-        curCharge >= Math.min(0.95, firstFrac + 0.025) ||
-        (dist < 6.5 && closingSpeed > 1.0 && curCharge >= 0.18)
-      );
-      if (curCharge < wantCharge && !wellstringCloseSelfDefense) {
+      if (curCharge < wantCharge) {
         it.fire = true;
         if (brain) brain._stringerHoldT = 0;
       } else {
@@ -846,7 +822,6 @@ export function applyStringerCombat(brain, G, actor, dt, move, ctx = EMPTY_CTX) 
       ? Math.max(firstFrac * 0.78, wantCharge - jumpLeadWindow)
       : Math.max(firstFrac * 0.85, wantCharge - jumpLeadWindow);
     if (
-      archetype !== 'explosion' &&
       wr.charging &&
       it.fire &&
       actor.grounded &&
@@ -945,16 +920,9 @@ export function applyStringerCombat(brain, G, actor, dt, move, ctx = EMPTY_CTX) 
       const arcPitch = computeStringerArcPitch(dist, explosiveFloor, archetype) + extraLob;
       return getAimOut(brain, wantYaw, clamp(wantPitch + arcPitch, -1.05, 0.95));
     }
-  } else if (archetype === 'explosion' && inkFrac <= combatInkFloor) {
-    // Wellstring V: explicitly clear legacy bots.js it.fire=true even when !wr.charging to prevent dry-fire inkOut
-    it.fire = false;
-    if (brain) brain._stringerHoldT = 0;
-    if (!wr.charging && actor.groundTeam === 1 && (wr.cooldown || 0) <= 1e-6) {
-      it.squid = true;
-    }
-  } else if (wr.charging && (!enemyVisible || dist > range * 1.12 || inkFrac <= combatInkFloor)) {
+  } else if (wr.charging && (!enemyVisible || dist > range * 1.12 || inkFrac <= 0.05)) {
     // Release/cancel wasted charge when ink is exhausted, target is lost, or out of range
-    if (inkFrac <= combatInkFloor) {
+    if (inkFrac <= 0.05) {
       it.fire = false;
       if (brain) brain._stringerHoldT = 0;
     } else if (!enemyVisible && lostT >= coverWindow) {

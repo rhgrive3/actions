@@ -788,11 +788,10 @@ test('W2-4: Inkbrush dry long-distance roll transit, outranged survival disengag
   assert.equal(octoBrain._brushAI.combatEmergeFrames, 0);
 });
 
-test('W2-5: Octobrush keeps 22%->64% recovery & swim mobility, paints dry foot-puddle, and enforces unified 0.68/0.70 sectorDone gate', () => {
+test('W2-5: Octobrush preserves PR#2086 recovery (22%->64%), swim mobility in recovery, 0.58 transit, and close-in', () => {
   const G = { match: { mode: 'turf', time: 90 }, time: 30 };
   assert.equal(BRUSH_ARCHETYPES.normal.inkRecoverTrigger, 0.22);
   assert.equal(BRUSH_ARCHETYPES.normal.inkRecoverTarget, 0.64);
-  assert.equal(BRUSH_ARCHETYPES.normal.sectorDoneOwn, 0.68);
 
   // 1. Octobrush preserves full squid swim move speed during paintRecovering on own ink (no mid-map sitting duck)
   const move = makeMove(0, 1);
@@ -803,34 +802,15 @@ test('W2-5: Octobrush keeps 22%->64% recovery & swim mobility, paints dry foot-p
   assert.equal(octo.intent.squid, true);
   assert.ok(Math.hypot(move.x, move.z) > 0.9, 'Octobrush retains full swim mobility while recovering on own ink');
 
-  // 1b. Stepped onto dry ground while recovering with >= minPaintInk (0.16 >= 0.12) -> 1 downward foot-puddle swing
-  octo.groundTeam = 0;
-  octo._prevIntent.fire = false;
-  const puddleAim = applyBrushTurfPaint(brain, G, octo, 1 / 60, makeMove(0, 1), true, 0, 0.16, { wantPaintNow: true });
-  assert.equal(brain._brushAI.paintRecovering, true, 'Octobrush stays in paintRecovering on dry ground above minPaintInk');
-  assert.equal(octo.intent.fire, true, 'Octobrush paints 1 downward foot-puddle swing on dry ground during recovery');
-  assert.equal(octo.intent.squid, false);
-  assert.ok(puddleAim && puddleAim.wantPitch <= -0.30, 'Octobrush aims downward for dry recovery puddle');
-
-  // 2. Octobrush refuses premature squid-dive on half-painted sector (0.62) and skips only when well-painted (>=0.70/0.68)
+  // 2. Octobrush transitions to fast squid transit at effOwn >= 0.58 (PR#2086 gate)
   const octo2 = makeActor({ weapon: makeWeapon('normal'), form: 'kid', groundTeam: 1 });
   const brain2 = {
     _turfPaintLatch: true, t: 3.0, ph1: 0.2, _pathRemaining: () => 12.0,
-    _turfMultiCache: { multiActive: true, effOwn: 0.62, nearOwn: 0.60, sampledMidOwn: 0.60, nearUnpainted: true, effEnemy: 0 },
+    _turfMultiCache: { multiActive: true, effOwn: 0.60, nearOwn: 0.60, sampledMidOwn: 0.60, nearUnpainted: false, effEnemy: 0 },
   };
-  const halfCtx = { wantPaintNow: true, shapeActiveCount: 2, holdKid: false };
-  applyBrushTurfPaint(brain2, G, octo2, 1 / 60, makeMove(0, 1), true, 0, 0.80, halfCtx);
-  assert.equal(octo2.intent.fire, true, 'Octobrush keeps swinging on half-painted 0.62 sector');
-  assert.equal(octo2.intent.squid, false);
-  assert.equal(halfCtx.holdKid, true);
-
-  octo2._prevIntent.fire = false;
-  brain2._turfMultiCache = { multiActive: true, effOwn: 0.72, nearOwn: 0.70, sampledMidOwn: 0.70, nearUnpainted: false, effEnemy: 0 };
-  const doneCtx = { wantPaintNow: true, shapeActiveCount: 1, holdKid: false };
-  applyBrushTurfPaint(brain2, G, octo2, 1 / 60, makeMove(0, 1), true, 0, 0.80, doneCtx);
+  applyBrushTurfPaint(brain2, G, octo2, 1 / 60, makeMove(0, 1), true, 0, 0.80, { wantPaintNow: true, shapeActiveCount: 1 });
   assert.equal(octo2.intent.fire, false);
-  assert.equal(octo2.intent.squid, true, 'Octobrush transitions to squid transit when sector is genuinely painted');
-  assert.equal(doneCtx.holdKid, false, 'sectorDone transit must not set ctx.holdKid');
+  assert.equal(octo2.intent.squid, true, 'Octobrush transitions to squid transit at >=0.58 own turf');
 
   // 3. Octobrush at 9.2m with 44% HP keeps closing in instead of turning its back to retreat
   const octo3 = makeActor({ weapon: makeWeapon('normal'), form: 'kid', groundTeam: 1, hp: 44 });
@@ -839,190 +819,4 @@ test('W2-5: Octobrush keeps 22%->64% recovery & swim mobility, paints dry foot-p
     dist: 9.2, dx: 0, dz: 9.2, dy: 0, enemyVisible: true, aimed: true, off: 0.05, inkFrac: 0.8, wantYaw: 0, wantPitch: 0,
   });
   assert.ok(cMove.z > 0.3, 'Octobrush at 44% HP closes in rather than turning back to retreat');
-});
-
-test('P3-1: D1 multi-frame squid->kid emergeDelay transition sets ctx.holdKid, suppresses wasted pulse while kidT<0.07, and fires real swing without squid oscillation', () => {
-  const G = { match: { mode: 'turf', time: 90 }, time: 30 };
-  const dt = 1 / 60;
-
-  for (const kind of ['mini', 'normal', 'heavy']) {
-    const actor = makeActor({ weapon: makeWeapon(kind), form: 'squid', groundTeam: 1, kidT: 0 });
-    const brain = { _turfPaintLatch: true, t: 3.0, ph1: 0.2, _pathRemaining: () => 14.0 };
-    const move = makeMove(0, 1);
-
-    let formSwitches = 0;
-    let realSwings = 0;
-    let wastedPulses = 0;
-
-    for (let frame = 0; frame < 10; frame++) {
-      brain.t += dt;
-      const ctx = { wantPaintNow: true, holdKid: false };
-      actor.intent.fire = false;
-      actor.intent.squid = false;
-      applyBrushTurfPaint(brain, G, actor, dt, move, true, 0, 0.85, ctx);
-
-      // Simulate bot-turf-paint-adapter.mjs:68 outer squid transit overwrite
-      const turfHoldKid = Boolean(ctx.holdKid === true && !actor.intent.squid);
-      if (!actor.intent.fire && !turfHoldKid && brain._pathRemaining() > 5.0 && actor.groundTeam === 1) {
-        actor.intent.squid = true;
-      }
-
-      // Simulate actor.js form transition + kidT + emergeDelay (0.07s)
-      const firePressed = actor.intent.fire && !actor._prevIntent.fire;
-      actor._prevIntent.fire = actor.intent.fire;
-      actor._prevIntent.squid = actor.intent.squid;
-
-      const wantSquid = actor.intent.squid && !actor.intent.fire;
-      if (wantSquid !== (actor.form === 'squid')) {
-        actor.form = wantSquid ? 'squid' : 'kid';
-        formSwitches++;
-        if (!wantSquid) actor.kidT = 0;
-      } else if (actor.form === 'kid') {
-        actor.kidT += dt;
-      }
-
-      if (firePressed) {
-        if (actor.form === 'kid' && actor.kidT >= 0.07 - 1e-6) {
-          realSwings++;
-          actor.weaponRunner.cooldown = 0.12;
-        } else {
-          wastedPulses++;
-        }
-      } else if (actor.weaponRunner.cooldown > 0) {
-        actor.weaponRunner.cooldown = Math.max(0, actor.weaponRunner.cooldown - dt);
-      }
-
-      assert.equal(ctx.holdKid, true, `${kind} frame ${frame}: must set ctx.holdKid while painting/emerging`);
-    }
-
-    assert.equal(formSwitches, 1, `${kind}: exactly 1 squid->kid switch without oscillation`);
-    assert.equal(wastedPulses, 0, `${kind}: zero wasted fire pulses during emergeDelay`);
-    assert.ok(realSwings >= 1, `${kind}: completes real swing once kidT >= 0.07`);
-  }
-
-  // Verify ctx.holdKid is NEVER set during paintRecovering, sectorDone, or !wantPaintNow
-  const recActor = makeActor({ weapon: makeWeapon('mini'), form: 'kid', groundTeam: 1 });
-  const recCtx = { wantPaintNow: true, holdKid: false };
-  applyBrushTurfPaint({ _turfPaintLatch: true, t: 3.0, ph1: 0.2 }, G, recActor, dt, makeMove(0, 1), true, 0, 0.12, recCtx);
-  assert.equal(recCtx.holdKid, false, 'paintRecovering must not set ctx.holdKid');
-
-  const noPaintCtx = { wantPaintNow: false, holdKid: false };
-  applyBrushTurfPaint({ _turfPaintLatch: false, t: 3.0, ph1: 0.2, _pathRemaining: () => 14.0 }, G, makeActor({ weapon: makeWeapon('normal'), form: 'kid', groundTeam: 1 }), dt, makeMove(0, 1), true, 0, 0.85, noPaintCtx);
-  assert.equal(noPaintCtx.holdKid, false, '!wantPaintNow must not set ctx.holdKid');
-
-  // Painbrush real-catalog cadence (23F pending, 35F->14F cooldown, preBufferCd=0.13) chains without dropping
-  assert.equal(BRUSH_ARCHETYPES.heavy.preBufferCd, 0.13);
-  const pb = makeActor({ weapon: makeWeapon('heavy'), form: 'kid', groundTeam: 1, kidT: 1.0 });
-  const pbBrain = { _turfPaintLatch: true, t: 4.0, ph1: 0.2, _pathRemaining: () => 8.0 };
-  pb.weaponRunner.catalogState = { pending: { remaining: 23 / 60 } };
-  pb.weaponRunner.cooldown = 35 / 60;
-  const pendCtx = { wantPaintNow: true, holdKid: false };
-  applyBrushTurfPaint(pbBrain, G, pb, dt, makeMove(0, 1), true, 0, 0.85, pendCtx);
-  assert.equal(pendCtx.holdKid, true, 'Painbrush holds kid form during 23F initial pending');
-  assert.equal(pb.intent.fire, false);
-
-  pb.weaponRunner.catalogState = { pending: null };
-  pb.weaponRunner.cooldown = 7 / 60; // 0.1167s <= preBufferCd 0.13s (within 0.16s swingBuffer)
-  pb._prevIntent.fire = false;
-  const bufCtx = { wantPaintNow: true, holdKid: false };
-  applyBrushTurfPaint(pbBrain, G, pb, dt, makeMove(0, 1), true, 0, 0.85, bufCtx);
-  assert.equal(pb.intent.fire, true, 'Painbrush pre-buffers 14F follow-up swing inside 0.13s window');
-  assert.equal(bufCtx.holdKid, true);
-
-  // Painbrush keeps swinging (ctx.holdKid = true) when mid/near unpainted turf remains ahead
-  const pbUnpainted = makeActor({ weapon: makeWeapon('heavy'), form: 'kid', groundTeam: 1, kidT: 1.0 });
-  const pbUnpaintedBrain = {
-    _turfPaintLatch: true, t: 4.0, ph1: 0.2, _pathRemaining: () => 13.0,
-    _turfMultiCache: { multiActive: true, effOwn: 0.58, nearOwn: 0.60, sampledMidOwn: 0.40, nearUnpainted: true, effEnemy: 0 },
-  };
-  const unpaintedCtx = { wantPaintNow: true, holdKid: false };
-  applyBrushTurfPaint(pbUnpaintedBrain, G, pbUnpainted, dt, makeMove(0, 1), true, 0, 0.85, unpaintedCtx);
-  assert.equal(unpaintedCtx.holdKid, true, 'Painbrush keeps holdKid=true when sampledMidOwn=0.40 & nearUnpainted=true');
-  assert.equal(pbUnpainted.intent.squid, false, 'Painbrush does not break 14F chain into squid over unpainted mid turf');
-
-  // Painbrush long own-ink transit swims only when nearOwn/sampledMidOwn/effOwn are painted & !nearUnpainted
-  const pbTransit = makeActor({ weapon: makeWeapon('heavy'), form: 'kid', groundTeam: 1, kidT: 1.0 });
-  const pbTransitBrain = {
-    _turfPaintLatch: true, t: 4.0, ph1: 0.2, _pathRemaining: () => 13.0,
-    _turfMultiCache: { multiActive: true, effOwn: 0.65, nearOwn: 0.60, sampledMidOwn: 0.65, nearUnpainted: false, effEnemy: 0 },
-  };
-  const transitCtx = { wantPaintNow: true, holdKid: false };
-  applyBrushTurfPaint(pbTransitBrain, G, pbTransit, dt, makeMove(0, 1), true, 0, 0.85, transitCtx);
-  assert.equal(transitCtx.holdKid, false, 'Painbrush long own-ink transit releases holdKid when ahead is painted');
-  assert.equal(pbTransit.intent.squid, true, 'Painbrush swims on long own-ink transit when sampledMidOwn/effOwn >= threshold and !nearUnpainted');
-});
-
-test('P3-2: D6 combat delegates emergeDelay to actor.js fireBuffer with elevPitchBias, Painbrush fires at 12.0m & caps >12.58m, and Inkbrush rolls out on enemy ink', () => {
-  const G = { match: { mode: 'turf', time: 90 }, time: 30 };
-  const dt = 1 / 60;
-
-  // 1. Combat while kidT < 0.07: delegates to native actor.js fireBuffer immediately and preserves elevPitchBias
-  const octo = makeActor({ weapon: makeWeapon('normal'), form: 'kid', groundTeam: 1, hp: 100, kidT: 0.03 });
-  const octoBrain = { react: 0, strafeS: 0.5, t: 2.0, ph1: 0.2 };
-  const cCtx = { dist: 5.0, dx: 0, dz: 5.0, dy: 1.0, enemyVisible: true, aimed: true, off: 0.04, inkFrac: 0.85, wantYaw: 0, wantPitch: 0 };
-  const lobAim = applyBrushCombat(octoBrain, G, octo, dt, makeMove(0, 1), cCtx);
-  assert.equal(octo.intent.fire, true, 'combat fires immediately while kidT < 0.07 so actor.js fireBuffer catches it');
-  assert.equal(octo.intent.squid, false);
-  assert.equal(octoBrain._brushHoldKid, true, 'holds kid form during combat emerge');
-  assert.ok(lobAim && lobAim.wantPitch > 0, 'preserves elevPitchBias lob assist while kidT < 0.07');
-
-  // 2. Painbrush (weapon.range=13.1): fires initial 23F swing at 12.0m (<= 12.58m), suppresses out-of-reach whiff at 13.5m
-  const heavyWeapon = Object.freeze({
-    id: 's3-brush-heavy',
-    sourceMainActor: 'WeaponBrushHeavy',
-    range: 13.1,
-    catalogRecord: Object.freeze({
-      family: 'brush',
-      sourceActor: 'WeaponBrushHeavy',
-      parameters: Object.freeze({ WeaponSwingParam: Object.freeze({ SwingFrame: 23, InkConsume: 0.048 }) }),
-    }),
-  });
-  const heavyMid = makeActor({ weapon: heavyWeapon, form: 'kid', groundTeam: 1, hp: 100, kidT: 1.0 });
-  applyBrushCombat({ react: 0, strafeS: 0.5, t: 2.0, ph1: 0.2 }, G, heavyMid, dt, makeMove(0, 1), {
-    dist: 12.0, dx: 0, dz: 12.0, dy: 0, enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.90, wantYaw: 0, wantPitch: 0,
-  });
-  assert.equal(heavyMid.intent.fire, true, 'Painbrush starts 23F initial swing at 12.0m (<= weaponRange*0.96)');
-
-  const heavyFar = makeActor({ weapon: heavyWeapon, form: 'kid', groundTeam: 1, hp: 100, kidT: 1.0 });
-  applyBrushCombat({ react: 0, strafeS: 0.5, t: 2.0, ph1: 0.2 }, G, heavyFar, dt, makeMove(0, 1), {
-    dist: 13.5, dx: 0, dz: 13.5, dy: 0, enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.90, wantYaw: 0, wantPitch: 0,
-  });
-  assert.equal(heavyFar.intent.fire, false, 'Painbrush suppresses 23F initial whiff beyond 12.58m (at 13.5m)');
-
-  // 2b. Painbrush kidT 0 -> 0.03 -> 0.07: combatChaining stays false before emergeDelay acceptance & fireBuffer suppresses redundant re-issue
-  const heavyEmerge = makeActor({ weapon: heavyWeapon, form: 'kid', groundTeam: 1, hp: 100, kidT: 0 });
-  heavyEmerge.fireBuffer = 0;
-  const heavyEmergeBrain = { react: 0, strafeS: 0.5, t: 2.0, ph1: 0.2 };
-  const heavyCtx = { dist: 12.0, dx: 0, dz: 12.0, dy: 0, enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.90, wantYaw: 0, wantPitch: 0 };
-  applyBrushCombat(heavyEmergeBrain, G, heavyEmerge, dt, makeMove(0, 1), heavyCtx);
-  assert.equal(heavyEmerge.intent.fire, true, 'kidT=0 emits initial pulse for actor.js fireBuffer');
-  assert.equal(heavyEmergeBrain._brushAI.combatChaining, false, 'kidT=0 must not set combatChaining before fire acceptance');
-
-  // Simulate actor.js latching fireBuffer while kidT advances to 0.03 (< 0.07)
-  heavyEmerge.kidT = 0.03;
-  heavyEmerge.fireBuffer = 0.06;
-  heavyEmerge._prevIntent.fire = false;
-  applyBrushCombat(heavyEmergeBrain, G, heavyEmerge, dt, makeMove(0, 1), heavyCtx);
-  assert.equal(heavyEmerge.intent.fire, false, 'kidT=0.03 with active fireBuffer suppresses redundant fire re-issue');
-  assert.equal(heavyEmergeBrain._brushAI.combatChaining, false, 'kidT=0.03 must keep combatChaining=false before emergeDelay completes');
-
-  // Advance to kidT=0.07 (emergeDelay complete, fire accepted)
-  heavyEmerge.kidT = 0.07;
-  heavyEmerge.fireBuffer = 0;
-  heavyEmerge._prevIntent.fire = false;
-  applyBrushCombat(heavyEmergeBrain, G, heavyEmerge, dt, makeMove(0, 1), heavyCtx);
-  assert.equal(heavyEmerge.intent.fire, true, 'kidT=0.07 fires and accepts swing');
-  assert.equal(heavyEmergeBrain._brushAI.combatChaining, true, 'kidT=0.07 sets combatChaining=true upon fire acceptance');
-
-  // 3. Inkbrush on enemy ink at 40% HP and 3.2m initiates enemy-ink-immune roll escape
-  const mini = makeActor({ weapon: makeWeapon('mini'), form: 'kid', groundTeam: 2, hp: 40, kidT: 1.0 });
-  const miniBrain = { react: 0, strafeS: 0.5, t: 2.0, ph1: 0.2 };
-  const escMove = makeMove(0, 1);
-  applyBrushCombat(miniBrain, G, mini, dt, escMove, {
-    dist: 3.2, dx: 0, dz: 3.2, dy: 0, enemyVisible: true, aimed: true, off: 0.05, inkFrac: 0.65, wantYaw: 0, wantPitch: 0,
-  });
-  assert.ok(escMove.z < -0.3, 'Inkbrush on enemy ink at 40% HP / 3.2m disengages away from enemy');
-  assert.equal(miniBrain._brushAI.combatRollTransition, true, 'Inkbrush starts enemy-ink-immune roll escape');
-  assert.equal(mini.intent.fire, true);
-  assert.equal(mini.intent.squid, false);
 });

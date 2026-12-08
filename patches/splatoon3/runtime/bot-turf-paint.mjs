@@ -1331,7 +1331,7 @@ export function botApplyTurfPaintMechanics(brain, G, actor, dt, move, wantMove, 
 
   // 1. Suppress arbitrary long paintPause stalls from legacy bot logic when there is turf to paint!
   const _mechWid = actor?.weapon?.id;
-  if (rawFamily === 'stringer' || rawFamily === 'charger' || rawFamily === 'splatling' || rawFamily === 'splatana' || _mechWid === 's3-brush-mini' || _mechWid === 's3-brush-normal' || _mechWid === 's3-brush-heavy' || _mechWid === 's3-shelter-wide') {
+  if (rawFamily === 'stringer' || rawFamily === 'charger' || rawFamily === 'splatling' || rawFamily === 'splatana' || _mechWid === 's3-brush-mini' || _mechWid === 's3-shelter-wide') {
     if ((brain.paintPause || 0) > 0.02) {
       brain.paintPause = 0.02;
     }
@@ -1410,7 +1410,7 @@ export function botApplyTurfPaintMechanics(brain, G, actor, dt, move, wantMove, 
   const _isV3Charger = _mechWid === 's3-charger-pencil' || _mechWid === 's3-charger-light';
   const _isTargetChargeHold =
     _mechWid === 's3-spinner-hyper' || _mechWid === 's3-spinner-hypershort' ||
-    _mechWid === 's3-stringer-explosion' || _mechWid === 's3-stringer-short';
+    _mechWid === 's3-stringer-short';
   brain._turfHoldKid = Boolean(
     (_paintCtx.holdKid === true && !it.squid) ||
     (_isTargetChargeHold && !it.squid && (wr?.charging || wr?.streaming || wr?.catalogState?.pending)) ||

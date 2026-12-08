@@ -110,12 +110,6 @@ export function shouldAllowCommonRetreat(brain, actor) {
     }
     return false;
   }
-  if (wId === 's3-stringer-explosion' && hasLosDist && losDist < 14.0 && (
-    (hp >= 28 && wr?.charging && (wr.charge || 0) >= 0.28) ||
-    (hp >= 26 && (wr?.cooldown || 0) > 0 && losDist >= 7.5)
-  )) {
-    return false;
-  }
   if ((brain._brellaCombatState?.combatFollowT || 0) > 0) return false;
 
   // W5 Splatana Decavitator combo follow-up protection
