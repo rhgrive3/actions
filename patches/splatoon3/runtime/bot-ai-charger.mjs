@@ -31,6 +31,17 @@ export const LONG_CHARGER_V2_IDS = Object.freeze(new Set([
   's3-charger-longscope',
 ]));
 
+// Strict 7-weapon target charger set (excludes s3-charger-quick & s3-charger-keeper)
+export const TARGET_CHARGER_7_IDS = Object.freeze(new Set([
+  'charger',
+  'charger_scope',
+  's3-charger-normalscope',
+  's3-charger-long',
+  's3-charger-longscope',
+  's3-charger-pencil',
+  's3-charger-light',
+]));
+
 // Authentic catalog full-charge horizontal reach (m) for V2 long/scoped chargers
 const REAL_CHARGER_REACH = Object.freeze({
   charger: 24.04,
@@ -384,6 +395,7 @@ function resetChargerLifeState(brain) {
   brain._chargerScanZ = 0;
   brain._chargerRecentYaw0 = undefined;
   brain._chargerRecentYaw1 = undefined;
+  brain._chargerRecentYaws = undefined;
   brain._chargerRecentX = 0;
   brain._chargerRecentZ = 0;
   brain._chargerStepT = 0;
@@ -551,6 +563,9 @@ const _rayLens = new Float64Array(5);
 const _rayGroundY = new Float64Array(5);
 const _raySampleD = new Float64Array(5);
 const _rayEffReach = new Float64Array(5);
+const _rayU = new Float64Array(5);
+const _scanOrderDefault = Object.freeze([0, 1, 2, 3, 4]);
+const _scanOrderTarget7 = Object.freeze([2, 0, 4, 1, 3]);
 const _pencilValidIdx = new Int8Array(5);
 
 function wrapAngleRad(a) {
@@ -604,6 +619,8 @@ function scanChargerBestCorridor(brain, G, actor, tuning, baseYaw, isRanked, isP
   const team = actor.team ?? 0;
   const bounds = G?.level?.bounds || null;
   const maxReach = tuning.fullReach || 20.0;
+  const widScan = actor?.weapon?.id;
+  const isTarget7 = TARGET_CHARGER_7_IDS.has(widScan);
   const isIsolatedNonTarget = tuning === CHARGER_PAINT_TUNING.quick || tuning === CHARGER_PAINT_TUNING.keeper;
   const isV2Long = !isIsolatedNonTarget && !isPencil && tuning !== CHARGER_PAINT_TUNING.bamboo;
   const offsets = isRanked
@@ -632,7 +649,12 @@ function scanChargerBestCorridor(brain, G, actor, tuning, baseYaw, isRanked, isP
     _rayOrigin.z = pz;
   }
 
-  for (let i = 0; i < 5; i++) {
+  const scanOrder = isTarget7 ? _scanOrderTarget7 : _scanOrderDefault;
+  const sampledMidIdx = isTarget7 ? (((brain._chargerScanParity = ((brain._chargerScanParity || 0) + 1) & 1) === 0) ? 1 : 3) : -1;
+  _rayU.fill(0);
+
+  for (let step = 0; step < 5; step++) {
+    const i = scanOrder[step];
     const yaw = wrapAngleRad(baseYaw + offsets[i]);
     const sx = Math.sin(yaw);
     const cz = Math.cos(yaw);
@@ -661,16 +683,67 @@ function scanChargerBestCorridor(brain, G, actor, tuning, baseYaw, isRanked, isP
     let dMid = 0;
     if (effReach >= 4.0) {
       const useStaggered = !isIsolatedNonTarget;
-      dMid = effReach * (useStaggered ? _rayDistFracs5[i] : 0.58);
       const sampleR = useStaggered ? 1.15 : 0.55;
-      const tx = px + sx * dMid;
-      const tz = pz + cz * dMid;
-      // V1 high-ground elevation awareness for target 6 chargers (quick/keeper 100% untouched)
-      sampleY = useStaggered ? resolveProbeGroundY(G, tx, tz, py) : py;
-      const st = paint.regionStats(tx, sampleY, tz, sampleR, team, _scanStats);
-      const u = st && (st.n ?? 1) > 0
-        ? clampVal((1 - (st.own || 0)) + (st.enemy || 0) * 0.35, 0, 1.35)
-        : 0;
+      let u = 0;
+      if (isTarget7) {
+        if (i === 2) {
+          // Dual-point (0.42 & 0.78) average unpainted evaluation on center corridor within strict <= 5 regionStats budget
+          const dNear = effReach * 0.42;
+          const dFar = effReach * 0.78;
+          const txNear = px + sx * dNear;
+          const tzNear = pz + cz * dNear;
+          const txFar = px + sx * dFar;
+          const tzFar = pz + cz * dFar;
+          const yNear = useStaggered ? resolveProbeGroundY(G, txNear, tzNear, py) : py;
+          const yFar = useStaggered ? resolveProbeGroundY(G, txFar, tzFar, py) : py;
+          const stNear = paint.regionStats(txNear, yNear, tzNear, sampleR, team, _scanStats);
+          const validNear = Boolean(stNear && (stNear.n ?? 1) > 0);
+          const uNear = validNear ? clampVal((1 - (stNear.own || 0)) + (stNear.enemy || 0) * 0.35, 0, 1.35) : 0;
+          const stFar = paint.regionStats(txFar, yFar, tzFar, sampleR, team, _scanStats);
+          const validFar = Boolean(stFar && (stFar.n ?? 1) > 0);
+          const uFar = validFar ? clampVal((1 - (stFar.own || 0)) + (stFar.enemy || 0) * 0.35, 0, 1.35) : 0;
+          if (validNear && validFar) u = 0.5 * (uNear + uFar);
+          else if (validFar) u = uFar;
+          else if (validNear) u = uNear;
+          if (yFar < yNear - 0.3) {
+            sampleY = yFar;
+            dMid = dFar;
+          } else if (yNear < py - 0.6) {
+            sampleY = yNear;
+            dMid = dNear;
+          } else {
+            sampleY = yFar;
+            dMid = dFar;
+          }
+        } else if (i === 0 || i === 4 || i === sampledMidIdx) {
+          dMid = effReach * (i === sampledMidIdx ? 0.78 : 0.62);
+          const tx = px + sx * dMid;
+          const tz = pz + cz * dMid;
+          sampleY = useStaggered ? resolveProbeGroundY(G, tx, tz, py) : py;
+          const st = paint.regionStats(tx, sampleY, tz, sampleR, team, _scanStats);
+          u = st && (st.n ?? 1) > 0
+            ? clampVal((1 - (st.own || 0)) + (st.enemy || 0) * 0.35, 0, 1.35)
+            : 0;
+        } else {
+          // Interpolate the alternating mid ray from center + outer flank to stay strictly within <= 5 regionStats calls
+          dMid = effReach * 0.78;
+          const tx = px + sx * dMid;
+          const tz = pz + cz * dMid;
+          sampleY = useStaggered ? resolveProbeGroundY(G, tx, tz, py) : py;
+          u = 0.5 * (_rayU[2] + _rayU[i === 1 ? 0 : 4]);
+        }
+        _rayU[i] = u;
+      } else {
+        dMid = effReach * (useStaggered ? _rayDistFracs5[i] : 0.58);
+        const tx = px + sx * dMid;
+        const tz = pz + cz * dMid;
+        // V1 high-ground elevation awareness for target 6 chargers (quick/keeper 100% untouched)
+        sampleY = useStaggered ? resolveProbeGroundY(G, tx, tz, py) : py;
+        const st = paint.regionStats(tx, sampleY, tz, sampleR, team, _scanStats);
+        u = st && (st.n ?? 1) > 0
+          ? clampVal((1 - (st.own || 0)) + (st.enemy || 0) * 0.35, 0, 1.35)
+          : 0;
+      }
       unpaintedLen = effReach * u;
       // V1 high-ground drop-over-ledge relief: unobstructed high-ground line to lower plaza
       const highGroundClear = useStaggered && sampleY < py - 0.8 && wallDist >= dMid;
@@ -679,11 +752,23 @@ function scanChargerBestCorridor(brain, G, actor, tuning, baseYaw, isRanked, isP
       if (checkRecent) {
         const recentPen0 = isBamboo ? 9.5 : 7.5;
         const recentPen1 = isBamboo ? 5.5 : 4.0;
-        if (brain._chargerRecentYaw0 !== undefined && Math.abs(angleDiffRad(yaw, brain._chargerRecentYaw0)) < minSep) {
-          score -= recentPen0;
-        }
-        if (brain._chargerRecentYaw1 !== undefined && Math.abs(angleDiffRad(yaw, brain._chargerRecentYaw1)) < minSep * 0.85) {
-          score -= recentPen1;
+        if (isTarget7 && Array.isArray(brain._chargerRecentYaws) && brain._chargerRecentYaws.length > 0) {
+          const recentYaws = brain._chargerRecentYaws;
+          const penScales = isBamboo ? [9.5, 5.5, 3.8, 2.4] : [7.5, 4.0, 2.8, 1.8];
+          const sepScales = [1.0, 0.85, 0.80, 0.75];
+          for (let r = 0; r < recentYaws.length && r < 4; r++) {
+            const ry = recentYaws[r];
+            if (Number.isFinite(ry) && Math.abs(angleDiffRad(yaw, ry)) < minSep * sepScales[r]) {
+              score -= penScales[r];
+            }
+          }
+        } else {
+          if (brain._chargerRecentYaw0 !== undefined && Math.abs(angleDiffRad(yaw, brain._chargerRecentYaw0)) < minSep) {
+            score -= recentPen0;
+          }
+          if (brain._chargerRecentYaw1 !== undefined && Math.abs(angleDiffRad(yaw, brain._chargerRecentYaw1)) < minSep * 0.85) {
+            score -= recentPen1;
+          }
         }
       }
     }
@@ -813,6 +898,11 @@ function recordChargerFiredYaw(brain, actor, yaw) {
   if (!brain || !Number.isFinite(yaw)) return;
   brain._chargerRecentYaw1 = brain._chargerRecentYaw0;
   brain._chargerRecentYaw0 = yaw;
+  if (TARGET_CHARGER_7_IDS.has(actor?.weapon?.id)) {
+    const arr = Array.isArray(brain._chargerRecentYaws) ? brain._chargerRecentYaws : (brain._chargerRecentYaws = []);
+    arr.unshift(yaw);
+    if (arr.length > 4) arr.length = 4;
+  }
   if (actor?.pos) {
     brain._chargerRecentX = actor.pos.x;
     brain._chargerRecentZ = actor.pos.z;
@@ -1929,7 +2019,7 @@ export function applyChargerCombat(brain, G, actor, dt, move, ctx) {
       it.fire = false;
       it.squid = false;
       brain._weakChargeHold = 0;
-      if ((isV2Long || archetype === 'long') && chargeVal >= 0.65 && inkFrac > 0.15 && Number.isFinite(actor.aimYaw)) {
+      if ((isV2Long || TARGET_CHARGER_7_IDS.has(actor?.weapon?.id)) && chargeVal >= 0.65 && inkFrac > 0.15 && Number.isFinite(actor.aimYaw)) {
         return makeChargerTurfAimOut(brain, actor.aimYaw, 0.0);
       }
     }
