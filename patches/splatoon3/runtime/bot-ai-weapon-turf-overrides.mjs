@@ -73,9 +73,6 @@ const OVERRIDES_BY_ID = Object.freeze({
   's3-charger-normalscope': Object.freeze({
     longLineInkMin: 0.24, strafeRatio: 0.56, earlyAdvanceOwn: 0.62,
   }),
-  's3-charger-long': Object.freeze({
-    longLineInkMin: 0.28, strafeRatio: 0.44, earlyAdvanceOwn: 0.58,
-  }),
   's3-charger-longscope': Object.freeze({
     longLineInkMin: 0.28, strafeRatio: 0.52, earlyAdvanceOwn: 0.58,
   }),
@@ -94,10 +91,10 @@ const OVERRIDES_BY_ID = Object.freeze({
 
   // === Track 5: Stringers (2 targets; s3-stringer-normal untouched) ===
   's3-stringer-short': Object.freeze({
-    strafeBoost: 0.58, sweepAmp: 0.72, earlyAdvanceOwn: 0.58, refillExitMin: 0.62, stayInkMin: 0.12,
+    strafeBoost: 0.52, sweepAmp: 0.64, earlyAdvanceOwn: 0.78, refillExitMin: 0.56, stayInkMin: 0.14,
   }),
   's3-stringer-explosion': Object.freeze({
-    strafeBoost: 0.50, earlyAdvanceOwn: 0.72, refillExitMin: 0.64,
+    strafeBoost: 0.44, earlyAdvanceOwn: 0.72, refillExitMin: 0.64,
   }),
 
   // === Track 6: Brushes (3 targets) ===
@@ -139,9 +136,6 @@ const OVERRIDES_BY_ID = Object.freeze({
   // === Track 9: Rollers (2 targets; roller/compact/hunter untouched) ===
   's3-roller-heavy': Object.freeze({
     fanMax: 0.62,
-  }),
-  's3-roller-wide': Object.freeze({
-    sweepStep: 0.56,
   }),
 
   // === Track 10a: Brellas (3 targets; s3-shelter-wide untouched) ===

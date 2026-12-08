@@ -788,10 +788,10 @@ test('W2-4: Inkbrush dry long-distance roll transit, outranged survival disengag
   assert.equal(octoBrain._brushAI.combatEmergeFrames, 0);
 });
 
-test('W2-5: Octobrush keeps compact recovery (18%->54%), swim mobility in recovery, 0.64 transit, and aggressive close-in', () => {
+test('W2-5: Octobrush preserves PR#2086 recovery (22%->64%), swim mobility in recovery, 0.58 transit, and close-in', () => {
   const G = { match: { mode: 'turf', time: 90 }, time: 30 };
-  assert.equal(BRUSH_ARCHETYPES.normal.inkRecoverTrigger, 0.18);
-  assert.equal(BRUSH_ARCHETYPES.normal.inkRecoverTarget, 0.54);
+  assert.equal(BRUSH_ARCHETYPES.normal.inkRecoverTrigger, 0.22);
+  assert.equal(BRUSH_ARCHETYPES.normal.inkRecoverTarget, 0.64);
 
   // 1. Octobrush preserves full squid swim move speed during paintRecovering on own ink (no mid-map sitting duck)
   const move = makeMove(0, 1);
@@ -802,15 +802,15 @@ test('W2-5: Octobrush keeps compact recovery (18%->54%), swim mobility in recove
   assert.equal(octo.intent.squid, true);
   assert.ok(Math.hypot(move.x, move.z) > 0.9, 'Octobrush retains full swim mobility while recovering on own ink');
 
-  // 2. Octobrush transitions to fast squid transit at effOwn=0.65 (near/mid >= 0.62)
+  // 2. Octobrush transitions to fast squid transit at effOwn >= 0.58 (PR#2086 gate)
   const octo2 = makeActor({ weapon: makeWeapon('normal'), form: 'kid', groundTeam: 1 });
   const brain2 = {
     _turfPaintLatch: true, t: 3.0, ph1: 0.2, _pathRemaining: () => 12.0,
-    _turfMultiCache: { multiActive: true, effOwn: 0.65, nearOwn: 0.64, sampledMidOwn: 0.64, nearUnpainted: false, effEnemy: 0 },
+    _turfMultiCache: { multiActive: true, effOwn: 0.60, nearOwn: 0.60, sampledMidOwn: 0.60, nearUnpainted: false, effEnemy: 0 },
   };
   applyBrushTurfPaint(brain2, G, octo2, 1 / 60, makeMove(0, 1), true, 0, 0.80, { wantPaintNow: true, shapeActiveCount: 1 });
   assert.equal(octo2.intent.fire, false);
-  assert.equal(octo2.intent.squid, true, 'Octobrush transitions to squid transit at >=0.64 own turf');
+  assert.equal(octo2.intent.squid, true, 'Octobrush transitions to squid transit at >=0.58 own turf');
 
   // 3. Octobrush at 9.2m with 44% HP keeps closing in instead of turning its back to retreat
   const octo3 = makeActor({ weapon: makeWeapon('normal'), form: 'kid', groundTeam: 1, hp: 44 });

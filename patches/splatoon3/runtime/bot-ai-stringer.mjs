@@ -221,17 +221,17 @@ export function computeStringerCombatCharge(
     // 1st-ring flat reach is ~8.85m (spread 5 deg); full charge reaches ~15.6m (spread 0.5 deg, 135 dmg).
     const shortFloor = Math.max(0.36, firstFrac + 0.01);
     let base;
-    if (dist < 8.2) {
-      base = Math.max(0.37, firstFrac + 0.02);
-    } else if (dist < 10.8) {
-      base = lerp(0.46, 0.94, clamp((dist - 8.2) / 2.6, 0, 1));
+    if (dist < 7.5) {
+      base = Math.max(0.38, firstFrac + 0.03);
+    } else if (dist < 10.5) {
+      base = lerp(0.50, 0.94, clamp((dist - 7.5) / 3.0, 0, 1));
     } else {
       base = 0.96;
     }
-    // Punish close rushers with an immediate 1st-ring 135-dmg release; soften slightly vs fast strafers
-    if (closingSpeed > 0.8 && dist < 9.8) {
-      base -= clamp((closingSpeed - 0.8) * 0.055, 0, 0.16);
-    } else if (latSpeed > 2.5 && dist < 10.8) {
+    // Punish close rushers with a snappy 1st-ring 135-dmg release; soften slightly vs fast strafers
+    if (closingSpeed > 1.5 && dist < 8.8) {
+      base -= clamp((closingSpeed - 1.5) * 0.032, 0, 0.10);
+    } else if (latSpeed > 2.5 && dist < 10.5) {
       base -= clamp((latSpeed - 2.5) * 0.022, 0, 0.05);
     }
     return clamp(base + noise * 0.024, shortFloor, 0.99);
@@ -239,25 +239,22 @@ export function computeStringerCombatCharge(
 
   if (archetype === 'explosion') {
     // Wellstring V:
-    // - Close-mid (6..17.0m): 1st-ring explosive convergence (-4 deg, 0.67s, 5 tight explosive bolts)
-    // - Far (17.0..26.5m): 2nd-ring wide 5-arrow bombardment (-12 deg, arched reach up to 26.5m)
+    // - Close-mid (<15.8m): 1st-ring explosive convergence (-4 deg, ~15.6m reach)
+    // - Mid-far (15.8..18.0m -> >=18.0m): 2nd-ring wide 5-arrow bombardment (-12 deg, ~23.8m reach)
     let base;
     if (dist < 13.5) {
       base = explosiveFloor;
-    } else if (dist < 17.0) {
-      base = lerp(0.53, 0.62, clamp((dist - 13.5) / 3.5, 0, 1));
-    } else if (dist < 18.8) {
-      base = lerp(0.68, 0.94, clamp((dist - 17.0) / 1.8, 0, 1));
-    } else if (dist < 21.2) {
-      base = 0.96;
+    } else if (dist < 15.8) {
+      base = lerp(0.54, 0.60, clamp((dist - 13.5) / 2.3, 0, 1));
+    } else if (dist < 18.0) {
+      base = lerp(0.68, 0.94, clamp((dist - 15.8) / 2.2, 0, 1));
     } else {
-      // Far-vision band (21.2..26.5m): commit deep into full charge for max velocity & 5-arrow arc reach
-      base = 0.975;
+      base = 0.96;
     }
-    // If enemy rushes into 1st-ring intercept envelope (< 17.0m), snap to tight 5-arrow 1st-ring cluster
-    if (closingSpeed > 1.2 && dist < 17.0) {
-      base -= clamp((closingSpeed - 1.2) * 0.050, 0, 0.16);
-    } else if (dist >= 17.0 && (closingSpeed < -1.2 || latSpeed > 2.4)) {
+    // If enemy rushes into 1st-ring intercept envelope (< 15.8m), snap to tight 5-arrow 1st-ring cluster
+    if (closingSpeed > 1.4 && dist < 15.8) {
+      base -= clamp((closingSpeed - 1.4) * 0.045, 0, 0.14);
+    } else if (dist >= 15.8 && (closingSpeed < -1.2 || latSpeed > 2.4)) {
       // Enemy backing off or strafing at range: commit fuller to wide -12 deg 5-arrow bombardment
       base += 0.035;
     }
@@ -307,12 +304,8 @@ export function computeStringerArcPitch(dist, charge, archetype) {
   if (dist <= 6.5 || flatReach <= 1) return 0;
   const ratio = dist / flatReach;
   if (ratio <= 0.72) return 0;
-  // Gentle upward lob: preserve <= 0.032 rad on Wellstring V <= 21.2m, then smoothly elevate across
-  // the 21.2..26.5m far-vision bombardment envelope so 5 arched explosive arrows reach targets cleanly.
-  let maxArc = 0.075;
-  if (archetype === 'explosion' && charge > 0.65) {
-    maxArc = dist > 21.2 ? lerp(0.032, 0.068, clamp((dist - 21.2) / 5.3, 0, 1)) : 0.032;
-  }
+  // Gentle upward lob (capped at 0.032 rad on Wellstring V 2nd-ring to prevent overshooting humanoid heads)
+  const maxArc = (archetype === 'explosion' && charge > 0.65) ? 0.032 : 0.075;
   return clamp((ratio - 0.72) * 0.22, 0, maxArc);
 }
 
@@ -330,10 +323,9 @@ function shouldLatchWellstringFullSweep(brain, cache, inkFrac, seed, shotIdx, ct
   const shapeCount = ctx?.shapeActive ? (ctx.shapeActiveCount || 0) : 0;
   const shapeSpan = ctx?.shapeActive ? finite(ctx.shapeSpan, 0) : 0;
 
-  // Close-range enemy ink pressure, low ink, or mostly-painted turf: stay nimble with 0.15 uncharged 48-deg fan
-  if (inkFrac < 0.36 && effOwn >= 0.28) return false;
-  if (nearOwn < 0.35 && effEnemy > 0.16 && farNeed < 0.60) return false;
-  const wideUnpainted = effOwn < 0.54 || farNeed > 0.44 || (shapeCount >= 3 && shapeSpan >= 0.55);
+  // Close-range enemy ink pressure or mostly-painted turf: stay nimble with 0.15 uncharged fan
+  if (nearOwn < 0.30 && effEnemy > 0.18 && farNeed < 0.55) return false;
+  const wideUnpainted = effOwn < 0.56 || farNeed > 0.42 || (shapeCount >= 2 && shapeSpan >= 0.45);
   if (!wideUnpainted) return false;
 
   const lowRun = typeof brain?._stringerLowPaintRun === 'number'
@@ -341,20 +333,13 @@ function shouldLatchWellstringFullSweep(brain, cache, inkFrac, seed, shotIdx, ct
     : shotIdx;
   const cadenceNoise = stringerMicroNoise(seed, shotIdx, 17);
 
-  // Favor fast uncharged 48-deg 5-arrow horizontal fans (1.51x turf/sec & faster mobility) at 3:1..4:1;
-  // avoid slow 1.33s full-charge traps except on truly blank/distant vistas.
-  let runThreshold;
-  if (effOwn < 0.24 && farNeed > 0.68) {
-    runThreshold = 1;
-  } else if (effOwn <= 0.25 && farNeed === 0) {
-    runThreshold = 2;
-  } else if (effOwn <= 0.45 && farNeed >= 0.32) {
-    runThreshold = 3;
-  } else {
-    runThreshold = 4;
-  }
-  if (inkFrac < 0.44 && cadenceNoise > 0.0) {
-    runThreshold = Math.max(runThreshold, 4);
+  // Favor fast uncharged horizontal fans (127.5 m2/s) with 3 uncharged shots per full-charge carpet;
+  // reserve 1:1 full sweeps for wide, far unpainted vistas (effOwn < 0.30 && farNeed > 0.60).
+  let runThreshold = (effOwn < 0.30 && farNeed > 0.60)
+    ? 1
+    : (effOwn <= 0.25 && farNeed === 0 ? 2 : 3);
+  if (inkFrac < 0.34 && cadenceNoise > 0.20) {
+    runThreshold = Math.max(runThreshold, 3);
   }
   return lowRun >= runThreshold;
 }
@@ -521,8 +506,8 @@ export function applyStringerTurfPaint(brain, G, actor, dt, move, wantMove, base
         if (brain) {
           brain._stringerPitchHoldT = 0;
           brain._stringerFullCommit = null;
-          // Zero post-release pause on LACT-450 & Wellstring uncharged fans; keep Tri-Stringer & Wellstring full at <= 0.02
-          brain.paintPause = (archetype === 'short' || (archetype === 'explosion' && !useWellstringFullSweep)) ? 0 : 0.02;
+          // LACT-450 fires on theoretical 14F cycle with zero extra pause; keep Tri-Stringer & Wellstring at <= 0.02
+          brain.paintPause = archetype === 'short' ? 0 : 0.02;
           brain._stringerPaintShotIdx = shotIdx + 1;
           if (archetype === 'explosion') {
             brain._stringerLowPaintRun = (useWellstringFullSweep || curCharge >= 0.70)
@@ -579,20 +564,15 @@ export function applyStringerTurfPaint(brain, G, actor, dt, move, wantMove, base
     let tileT = Number.isFinite(brain?._stringerTileT) ? brain._stringerTileT : 0.5;
     let tileDir = (brain?._stringerTileDir === -1) ? -1 : 1;
 
-    // Guarantee minimum non-overlapping angular span for LACT-450 & Wellstring V (Tri-Stringer untouched)
-    const minLaneSpan = archetype === 'short' ? 0.78 : archetype === 'explosion' ? (useWellstringFullSweep ? 0.96 : 0.96) : 0;
-    const effSpan = Math.max(span, minLaneSpan);
-
     if (releasedThisTick && brain) {
       let stepT;
       if (archetype === 'short') {
-        // LACT-450 (21 deg fan + 2.8m paint radius): crisp 3-lane stride (>= 0.39 rad/shot) to eliminate overpaint
-        stepT = clamp(0.48 / Math.max(effSpan, 0.48), 0.45, 0.55);
+        // LACT-450 (21 deg fan + 2.8m paint radius): discrete 3-lane 0.45 rad stride updated on release edge
+        stepT = clamp(0.45 / Math.max(span, 0.40), 0.38, 0.56);
       } else if (archetype === 'explosion') {
-        // Wellstring V (48-deg 5-arrow uncharged fan): wide 3-4 lane discrete sweep across >= 0.96 rad
         stepT = useWellstringFullSweep
-          ? clamp(0.68 / Math.max(effSpan, 0.58), 0.52, 0.80)
-          : clamp(0.36 / Math.max(effSpan, 0.72), 0.33, 0.42);
+          ? clamp(0.65 / Math.max(span, 0.55), 0.55, 0.85)
+          : clamp(0.45 / Math.max(span, 0.42), 0.42, 0.65);
       } else {
         // Tri-Stringer (4.07m fan): 2-3 clean non-overlapping strides across unpainted span
         stepT = clamp(0.38 / Math.max(span, 0.36), 0.38, 0.62);
@@ -604,35 +584,10 @@ export function applyStringerTurfPaint(brain, G, actor, dt, move, wantMove, base
       brain._stringerTileDir = tileDir;
     }
 
-    if (archetype === 'short') {
-      const effOwnNow = finite(cache?.effOwn, 0);
-      if ((activeCount <= 1 || span < 0.24) && effOwnNow >= 0.55) {
-        targetYaw = ctx.shapeCenterYaw;
-      } else if (span < minLaneSpan) {
-        const halfW = (activeCount <= 1 || span < 0.24) ? 0.30 : (minLaneSpan * 0.5);
-        const laneOff = lerp(-halfW, halfW, clamp(tileT, 0, 1));
-        targetYaw = wrapAngle(ctx.shapeCenterYaw + laneOff);
-      } else {
-        const sampleT = lerp(0.02, 0.98, clamp(tileT, 0, 1));
-        targetYaw = wrapAngle(ctx.shapeLeftYaw + spanDelta * sampleT);
-      }
-    } else if (archetype === 'explosion') {
-      const effOwnNow = finite(cache?.effOwn, 0);
-      if (useWellstringFullSweep && span < 0.72) {
-        targetYaw = ctx.shapeCenterYaw;
-      } else if ((activeCount <= 1 || span < 0.24) && effOwnNow >= 0.55) {
-        targetYaw = ctx.shapeCenterYaw;
-      } else if (span < minLaneSpan) {
-        const halfW = (activeCount <= 1 || span < 0.24) ? 0.38 : (minLaneSpan * 0.5);
-        const laneOff = lerp(-halfW, halfW, clamp(tileT, 0, 1));
-        targetYaw = wrapAngle(ctx.shapeCenterYaw + laneOff);
-      } else {
-        const sampleT = lerp(0.02, 0.98, clamp(tileT, 0, 1));
-        targetYaw = wrapAngle(ctx.shapeLeftYaw + spanDelta * sampleT);
-      }
-    } else if (
+    if (
       activeCount <= 1 ||
-      span < 0.24
+      span < 0.24 ||
+      (archetype === 'explosion' && useWellstringFullSweep && span < 0.72)
     ) {
       targetYaw = ctx.shapeCenterYaw;
     } else {
@@ -754,8 +709,8 @@ export function applyStringerCombat(brain, G, actor, dt, move, ctx = EMPTY_CTX) 
 
   // 1. Distance management & organic kiting ("間合い管理・引き撃ち")
   const rushBuffer = closingSpeed > 1.8 ? 0.8 : 0;
-  const minSafeDist = (archetype === 'short' ? 11.2 : archetype === 'explosion' ? 11.5 : 11.5) + rushBuffer;
-  const prefDist = archetype === 'short' ? range * 0.82 : archetype === 'explosion' ? range * 0.85 : range * 0.74;
+  const minSafeDist = (archetype === 'short' ? 9.5 : archetype === 'explosion' ? 11.5 : 11.5) + rushBuffer;
+  const prefDist = archetype === 'short' ? range * 0.72 : archetype === 'explosion' ? range * 0.76 : range * 0.74;
 
   if (move && typeof move.set === 'function') {
     if (enemyVisible && dist < minSafeDist) {
@@ -763,24 +718,22 @@ export function applyStringerCombat(brain, G, actor, dt, move, ctx = EMPTY_CTX) 
       const baseSide = brain?.strafeS || 0.60;
       const weave = 0.82 + 0.24 * Math.sin((brain?._stringerPhase || 0) * 2.1 + (seed & 63));
       const side = baseSide * weave;
-      const backWeight = archetype === 'short' ? 0.82 : 0.92;
-      const sideWeight = archetype === 'short' ? 0.68 : 0.50;
+      const backWeight = archetype === 'short' ? 0.78 : 0.92;
+      const sideWeight = archetype === 'short' ? 0.72 : 0.50;
       const mvx = -nx * backWeight - nz * side * sideWeight;
       const mvz = -nz * backWeight + nx * side * sideWeight;
       const ml = Math.hypot(mvx, mvz);
       if (ml > 0.01) move.set(mvx / ml, 0, mvz / ml);
       // If very close, not currently drawing, and on own ink, briefly squid-kite to reopen range
-      const kiteSquidDist = archetype === 'explosion' ? 10.2 : archetype === 'short' ? 6.5 : 7.4;
+      const kiteSquidDist = archetype === 'explosion' ? 9.5 : 7.4;
       if (!wr.charging && dist < kiteSquidDist && actor.groundTeam === 1 && !it.fire) {
         it.squid = true;
       }
-    } else if (enemyVisible && archetype === 'explosion' && dist < prefDist - 1.5) {
-      // Wellstring V: actively backpedal & strafe inside 18.0m to hold outrange advantage (16..26.5m)
+    } else if (enemyVisible && archetype === 'explosion' && dist < prefDist - 1.8) {
+      // Wellstring V: gently backpedal & strafe inside 15.7m to stay outside shooter lethal range
       const baseSide = brain?.strafeS || 0.55;
-      const backW = dist < 15.0 ? 0.68 : 0.48;
-      const sideW = dist < 15.0 ? 0.72 : 0.82;
-      const mvx = -nx * backW - nz * baseSide * sideW;
-      const mvz = -nz * backW + nx * baseSide * sideW;
+      const mvx = -nx * 0.45 - nz * baseSide * 0.85;
+      const mvz = -nz * 0.45 + nx * baseSide * 0.85;
       const ml = Math.hypot(mvx, mvz);
       if (ml > 0.01) move.set(mvx / ml, 0, mvz / ml);
     } else if (dist > prefDist + 2.5 && !wr.charging && !it.fire && actor.groundTeam === 1) {
@@ -788,28 +741,25 @@ export function applyStringerCombat(brain, G, actor, dt, move, ctx = EMPTY_CTX) 
     }
   }
 
-  // 2. Visible enemy in engagement envelope (Wellstring V engages across 26.5m far-vision bombardment band)
-  const engageMaxDist = archetype === 'explosion' ? Math.max(range * 1.16, 26.5) : range * 1.12;
-  if (enemyVisible && dist < engageMaxDist && inkFrac > 0.05) {
+  // 2. Visible enemy in engagement envelope
+  if (enemyVisible && dist < range * 1.12 && inkFrac > 0.05) {
     const wantCharge = computeStringerCombatCharge(
       w, dist, range, archetype, closingSpeed, latSpeed, chargeNoise,
     );
     const strafeTolBoost = latSpeed > 2.5 ? 1.18 : 1.0;
-    const explTolBoost = archetype === 'explosion' ? 1.6 : (archetype === 'short' && dist < 8.5 ? 1.25 : 1.0);
+    const explTolBoost = archetype === 'explosion' ? 1.6 : 1.0;
     const releaseTol = Math.max(0.055, Math.atan2(0.55, Math.max(dist, 2.0))) * 1.65 * strafeTolBoost * explTolBoost;
     const pressureTrim = (closingSpeed > 1.8 || latSpeed > 2.6) ? 0.11 : 0;
     const maxHoldT = archetype === 'explosion'
-      ? clamp(0.12 + holdNoise * 0.015 - pressureTrim * 0.25, 0.09, 0.14)
-      : archetype === 'short'
-        ? clamp(0.18 + holdNoise * 0.03 - pressureTrim * 0.40, 0.11, 0.22)
-        : clamp(0.41 + holdNoise * 0.05 - pressureTrim, 0.24, 0.48);
+      ? clamp(0.16 + holdNoise * 0.02 - pressureTrim * 0.35, 0.12, 0.18)
+      : clamp(0.41 + holdNoise * 0.05 - pressureTrim, 0.24, 0.48);
 
     if (wr.catalogState?.pending) {
       it.fire = false;
     } else if (!wr.charging) {
       const needReopen = actor.groundTeam === 1 && closingSpeed > 1.0 && (
         (archetype === 'explosion' && dist < 8.5) ||
-        (archetype === 'short' && dist < 5.5)
+        (archetype === 'short' && dist < 7.0)
       );
       if (!needReopen && (wr.cooldown || 0) <= 1e-6 && (brain?.react || 0) <= 0.12) {
         it.fire = true;
@@ -817,21 +767,7 @@ export function applyStringerCombat(brain, G, actor, dt, move, ctx = EMPTY_CTX) 
         if (brain) brain._stringerHoldT = 0;
       }
     } else {
-      // Wellstring V emergency point-blank defense: release fast 120-dmg 5-arrow uncharged burst vs hard rushers (< 7.5m)
-      const emergencySelfDef =
-        archetype === 'explosion' &&
-        dist < 7.5 &&
-        closingSpeed > 1.8 &&
-        curCharge >= 0.16 &&
-        curCharge < 0.30 &&
-        (aimed || off <= releaseTol);
-      if (emergencySelfDef) {
-        it.fire = false;
-        if (brain) {
-          brain._stringerHoldT = 0;
-          brain._stringerCombatShotIdx = combatShotIdx + 1;
-        }
-      } else if (curCharge < wantCharge) {
+      if (curCharge < wantCharge) {
         it.fire = true;
         if (brain) brain._stringerHoldT = 0;
       } else {
@@ -858,7 +794,7 @@ export function applyStringerCombat(brain, G, actor, dt, move, ctx = EMPTY_CTX) 
     const targetHumanoid = brain?.target?.form !== 'squid';
     const fastStrafer = latSpeed > (archetype === 'short' ? 3.0 : archetype === 'explosion' ? 2.5 : 2.8);
     const verticalMinDist = archetype === 'short' ? 9.8 : archetype === 'explosion' ? 11.5 : 10.0;
-    const verticalMaxDist = archetype === 'explosion' ? 16.8 : range * 1.08;
+    const verticalMaxDist = archetype === 'explosion' ? 15.5 : range * 1.08;
     const jumpLeadWindow = archetype === 'short'
       ? (0.36 + jumpNoise * 0.07)     // 0.29..0.43: early midair full-charge without slowdown
       : archetype === 'explosion'
@@ -916,9 +852,8 @@ export function applyStringerCombat(brain, G, actor, dt, move, ctx = EMPTY_CTX) 
     if (archetype === 'explosion' && losConfirmed && Math.abs(latVel) > 0.2 && dist > 2.0) {
       const baseProjSpeed = Number.isFinite(w?.projSpeed) && w.projSpeed > 0 ? w.projSpeed : 210;
       const effSpeed = activeCharge < 0.35 ? 87 : activeCharge < 0.75 ? 115 : 165;
-      const maxLead = dist > 18.0 ? 0.19 : 0.14;
-      const extraLead = clamp(dist / effSpeed - dist / baseProjSpeed, 0, maxLead);
-      leadYawOff = clamp((latVel * extraLead) / dist, -maxLead, maxLead);
+      const extraLead = clamp(dist / effSpeed - dist / baseProjSpeed, 0, 0.14);
+      leadYawOff = clamp((latVel * extraLead) / dist, -0.14, 0.14);
     }
     if (arcPitch > 1e-4 || Math.abs(leadYawOff) > 1e-4) {
       const outYaw = Math.abs(leadYawOff) > 1e-4 ? wrapAngle(wantYaw + leadYawOff) : wantYaw;
@@ -969,7 +904,7 @@ export function applyStringerCombat(brain, G, actor, dt, move, ctx = EMPTY_CTX) 
       const arcPitch = computeStringerArcPitch(dist, explosiveFloor, archetype) + extraLob;
       return getAimOut(brain, wantYaw, clamp(wantPitch + arcPitch, -1.05, 0.95));
     }
-  } else if (wr.charging && (!enemyVisible || dist > engageMaxDist || inkFrac <= 0.05)) {
+  } else if (wr.charging && (!enemyVisible || dist > range * 1.12 || inkFrac <= 0.05)) {
     // Release/cancel wasted charge when ink is exhausted, target is lost, or out of range
     if (inkFrac <= 0.05) {
       it.fire = false;
@@ -977,7 +912,7 @@ export function applyStringerCombat(brain, G, actor, dt, move, ctx = EMPTY_CTX) 
     } else if (!enemyVisible && lostT >= coverWindow) {
       it.fire = false;
       if (brain) brain._stringerHoldT = 0;
-    } else if (dist > engageMaxDist && curCharge >= 0.15) {
+    } else if (dist > range * 1.12 && curCharge >= 0.15) {
       it.fire = false;
       if (brain) brain._stringerHoldT = 0;
     }
