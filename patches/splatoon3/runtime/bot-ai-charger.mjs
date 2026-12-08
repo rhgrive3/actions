@@ -1468,10 +1468,11 @@ export function applyChargerCombat(brain, G, actor, dt, move, ctx) {
   const isPencil = archetype === 'pencil';
   const isW1Target = archetype === 'standardScope' || archetype === 'long' || archetype === 'longScope';
   const isV2Long = (isW1Target || archetype === 'standard') && (!w?.id || LONG_CHARGER_V2_IDS.has(w.id));
+  const isLongPair = archetype === 'long' || archetype === 'longScope';
   const effRange = isV2Long && w?.id && REAL_CHARGER_REACH[w.id]
     ? Math.max(range, REAL_CHARGER_REACH[w.id])
     : range;
-  const inThreatRange = dist < effRange * 1.12;
+  const inThreatRange = dist < effRange * (isLongPair ? 1.02 : 1.12);
   const isTarget6 = isW1Target || archetype === 'standard' || archetype === 'bamboo' || isPencil;
   const loadedRounds = isPencil ? (wr.catalogState?.rounds || 0) : 0;
   const hasStoredCharge = Boolean(wr.s3Stored || wr.catalogState?.stored);
@@ -1606,6 +1607,26 @@ export function applyChargerCombat(brain, G, actor, dt, move, ctx) {
 
     const tightTol = Math.max(0.032, Math.atan2(0.45, Math.max(dist, 2.0)));
 
+    // Long-scope critical close-rush disengage even off own ink (stops zoomed-in deaths on enemy/unpainted turf)
+    if (
+      archetype === 'longScope' &&
+      !onOwnInk &&
+      Number.isFinite(actor.hp) && actor.hp < 45 &&
+      dist < 11.0
+    ) {
+      it.fire = false;
+      it.squid = false;
+      brain._weakChargeHold = 0;
+      if (move && typeof move.set === 'function') {
+        const side = brain.strafeS || 0.5;
+        const mvx = -nx * 0.88 - nz * side * 0.48;
+        const mvz = -nz * 0.88 + nx * side * 0.48;
+        const ml = Math.hypot(mvx, mvz);
+        if (ml > 1e-4) move.set(mvx / ml, 0, mvz / ml);
+      }
+      return null;
+    }
+
     if (!wr.charging) {
       // Scoped close-rush emergency disengage BEFORE committing a new charge (never aborts >= 0.55 charge)
       // Trigger proactively when rushed inside close danger zone (or low HP within mid range)
@@ -1715,6 +1736,20 @@ export function applyChargerCombat(brain, G, actor, dt, move, ctx) {
       }
     }
 
+    // Cut bots.js:188 forward walk-off component for long/longScope while already inside effective reach
+    if (
+      isLongPair &&
+      dist <= effRange * 0.96 &&
+      dist >= effRange * tuning.retreatRangeRatio &&
+      move && Number.isFinite(move.x) && Number.isFinite(move.z)
+    ) {
+      const fwdDot = move.x * nx + move.z * nz;
+      if (fwdDot > 0) {
+        move.x -= nx * fwdDot;
+        move.z -= nz * fwdDot;
+      }
+    }
+
     // Spacing & movement discipline while charging or being rushed
     if (wr.charging) {
       const retreating = dist < effRange * tuning.retreatRangeRatio;
@@ -1735,12 +1770,12 @@ export function applyChargerCombat(brain, G, actor, dt, move, ctx) {
     return null;
   }
 
-  // 2-pre. V1 long-vision pre-charge (28.5-35m): start charging as enemy enters sight just outside reach
+  // 2-pre. V1 long-vision pre-charge: start charging only just outside real reach (<= 1.05x)
   if (
     isV2Long &&
     clearLos &&
     !inThreatRange &&
-    dist <= effRange * 1.16 &&
+    dist <= effRange * 1.05 &&
     inkFrac > 0.20
   ) {
     if (!wr.charging && (wr.cooldown || 0) <= 1e-6 && (brain.react || 0) <= 0.14) {
@@ -1762,13 +1797,13 @@ export function applyChargerCombat(brain, G, actor, dt, move, ctx) {
   if (
     (archetype === 'standardScope' || archetype === 'longScope') &&
     enemyVisible &&
-    Number.isFinite(actor.hp) && actor.hp < 55 &&
-    dist < range * 0.62 &&
-    onOwnInk
+    Number.isFinite(actor.hp) &&
+    ((onOwnInk && actor.hp < 55 && dist < range * 0.62) ||
+     (archetype === 'longScope' && !onOwnInk && actor.hp < 45 && dist < 11.0))
   ) {
     it.fire = false;
-    it.squid = true;
-    actor._s3BotFormIntentBypass = true;
+    it.squid = onOwnInk;
+    if (onOwnInk) actor._s3BotFormIntentBypass = true;
     brain._weakChargeHold = 0;
     if (move && typeof move.set === 'function') {
       const side = brain.strafeS || 0.5;

@@ -1294,7 +1294,7 @@ test('V2 Wall hard-cut (<3.5m only) & ADV baseline aimBlend invariant', () => {
 });
 
 test('V2 Long-vision pre-charge (28.5-35m), scoped proactive disengage, and charge-to-paint salvage', () => {
-  // 1. Pre-charge just outside 31.05m reach when V1 long vision spots enemy at 35.0m
+  // 1. Pre-charge just outside 31.05m reach when V1 long vision spots enemy at 32.0m (<= 1.05x effRange)
   const lsActor = {
     id: 203,
     alive: true,
@@ -1307,11 +1307,11 @@ test('V2 Long-vision pre-charge (28.5-35m), scoped proactive disengage, and char
   };
   const lsBrain = { seeTimer: 2, react: 0, strafeS: 0.5 };
   applyChargerCombat(lsBrain, {}, lsActor, 1 / 60, makeMove(), {
-    family: 'charger', dist: 35.0, range: 27.95, dx: 0, dz: 35.0,
+    family: 'charger', dist: 32.0, range: 27.95, dx: 0, dz: 32.0,
     enemyVisible: true, aimed: false, off: 0.05, inkFrac: 0.8,
     idealYaw: 0, idealPitch: 0, wantYaw: 0.05, wantPitch: 0,
   });
-  assert.equal(lsActor.intent.fire, true, 'starts pre-charge when enemy is spotted at 35m');
+  assert.equal(lsActor.intent.fire, true, 'starts pre-charge when enemy is spotted at 32m');
   assert.equal(lsActor.intent.squid, false);
 
   // 2. Scoped proactive close-rush disengage when uncharged & rushed inside 13m at hp < 85

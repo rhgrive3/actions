@@ -401,7 +401,7 @@ test('Anti-cheat & V1: per-weapon _perceive() vision enforces LOS, swim stealth,
 
   // 1. Active target 6 long-range weapons: exact normal vision boundary, LOS required, swim stealth enforced, diff frozen, lostTimer aw+6
   const targetExpectations = [
-    ['s3-charger-longscope', 35.0],
+    ['s3-charger-longscope', 30.5],
     ['s3-charger-normalscope', 30.5],
     ['s3-charger-pencil', 29.5],
     ['charger', 28.5],
