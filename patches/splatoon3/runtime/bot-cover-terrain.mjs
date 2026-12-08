@@ -80,7 +80,7 @@ export const TERRAIN_COMBAT = Object.freeze({
   lowGroundProbeInterval: 0.25,
   retreatMaxDy: 1.6,
   wallClearReach: 0.83,
-  wallKneeLift: 0.28,
+  wallKneeLift: 0.24,
   wallChestLift: 1.05,
   wallNormalYMax: 0.45,
   wallStallStep: 0.025,
@@ -103,8 +103,14 @@ function isLedgeDrop(G, x, z, py, anchorY) {
  *
  * @returns {boolean} true while high-ground hold posture is active.
  */
-export function evaluateElevationPosture(brain, G, actor, snap, move, dist, effectiveRange, dt) {
+export function evaluateElevationPosture(brain, G, actor, snap, move, dist, effectiveRange, dt, isTowerRider = false) {
   if (!brain || !actor?.pos || !move) return false;
+  if (isTowerRider === true || actor.alive === false || snap?.hasTarget === false) {
+    brain._terrainHoldHighGround = false;
+    brain._terrainLipClipT = 0;
+    brain._terrainAnchorY = NaN;
+    return false;
+  }
   const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 0;
   const targetPos = isFinitePos(snap?.pos) ? snap.pos : isFinitePos(snap?.lastSeenPos) ? snap.lastSeenPos : null;
   if (!targetPos || !Number.isFinite(dist) || !Number.isFinite(effectiveRange)) {
@@ -134,10 +140,12 @@ export function evaluateElevationPosture(brain, G, actor, snap, move, dist, effe
 
   if (canHoldHighGround) {
     if (!brain._terrainHoldHighGround || !Number.isFinite(brain._terrainAnchorY)) {
-      brain._terrainAnchorY = py;
+      if (actor.grounded !== false) brain._terrainAnchorY = py;
       brain._terrainLipClipT = 0;
-    } else if (py > brain._terrainAnchorY) {
-      brain._terrainAnchorY = py;
+    } else if (actor.grounded !== false) {
+      if (py > brain._terrainAnchorY || py < brain._terrainAnchorY - TERRAIN_COMBAT.ledgeDropTolerance) {
+        brain._terrainAnchorY = py;
+      }
     }
     brain._terrainHoldHighGround = true;
 
@@ -289,7 +297,7 @@ export function selectTacticalRetreatGoal(brain, G, actor, snap, outPos) {
   const ax = actor.pos.x;
   const ay = actor.pos.y;
   const az = actor.pos.z;
-  const threatPos = isFinitePos(snap?.lastSeenPos) ? snap.lastSeenPos : isFinitePos(snap?.pos) ? snap.pos : null;
+  const threatPos = snap?.hasTarget === false ? null : (isFinitePos(snap?.lastSeenPos) ? snap.lastSeenPos : isFinitePos(snap?.pos) ? snap.pos : null);
 
   let baseAng = Number.isFinite(actor.yaw) ? actor.yaw : 0;
   let threatBaseDist = 0;
@@ -320,11 +328,13 @@ export function selectTacticalRetreatGoal(brain, G, actor, snap, outPos) {
       const r = RETREAT_RADII[ri];
       const cx = ax + ca * r;
       const cz = az + sa * r;
+      if (typeof brain._wet === 'function' && brain._wet(cx, cz, ay)) continue;
       const gy = G.level.groundHeight(cx, cz, ay + 0.6);
       if (!Number.isFinite(gy) || gy < -100 || Math.abs(gy - ay) > TERRAIN_COMBAT.retreatMaxDy) continue;
 
       const mx = (ax + cx) * 0.5;
       const mz = (az + cz) * 0.5;
+      if (typeof brain._wet === 'function' && brain._wet(mx, mz, ay)) continue;
       const my = G.level.groundHeight(mx, mz, (ay > gy ? ay : gy) + 0.6);
       if (!Number.isFinite(my) || my < -100) continue;
 
@@ -429,19 +439,22 @@ export function clampCombatMoveClearance(brain, G, actor, move, it, stepDist, dt
   );
   const chestWall = !!(chest && chest.hit && Math.abs(chest.normal.y) < TERRAIN_COMBAT.wallNormalYMax);
 
-  // 1. Low climbable lip (0.30-0.85m): knee blocked, chest clear -> emit safe jump.
+  // 1. Low climbable lip (0.18-0.85m): knee blocked, chest clear -> emit safe jump (or fall through to slide).
   if (kneeWall && !chestWall) {
     const safeAhead =
       typeof G?.level?.groundHeight !== 'function' ||
       Number.isFinite(G.level.groundHeight(px + ux * 0.9, pz + uz * 0.9, py + 1.25));
     const safeWater = typeof brain._nearWater !== 'function' || !brain._nearWater(actor, 1.2);
     if (it && safeAhead && safeWater && (brain.jumpCd || 0) <= 0) {
+      it.squid = false;
       it.jump = true;
       brain.jumpCd = 0.65;
       brain._wallHoldT = TERRAIN_COMBAT.wallHoldSeconds;
       return true;
     }
-    return false;
+    // If jump is merely on cooldown on a safe lip, don't slide sideways off the approach;
+    // only fall through to tangent slide when jumping ahead is unsafe (gap/water).
+    if (safeAhead && safeWater) return false;
   }
 
   // 2. Full vertical wall: project onto wall tangent, flip combat strafe, escape corners.
@@ -451,7 +464,7 @@ export function clampCombatMoveClearance(brain, G, actor, move, it, stepDist, dt
     const nx = srcNormal.x / nLen;
     const nz = srcNormal.z / nLen;
 
-    if (brain.mode === 'fight' && !((brain._terrainStrafeFlipCd || 0) > 0)) {
+    if (brain.mode === 'fight' && !((brain._terrainStrafeFlipCd || 0) > 0) && (!brain._jitterState || brain._jitterState.dwellT >= 0.70)) {
       brain.strafe = brain.strafe === -1 ? 1 : -1;
       brain.strafeT = 0.9;
       brain._terrainStrafeFlipCd = TERRAIN_COMBAT.strafeFlipCooldown;

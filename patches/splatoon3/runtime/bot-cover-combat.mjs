@@ -50,6 +50,12 @@ function isEnabled(name) {
   return Boolean(f[name]);
 }
 
+function resolveTowerRider(G, actor, brain, explicit) {
+  if (explicit === true || actor?._rankedOnTower || brain?._rankedTowerRider) return true;
+  const towerBlockId = G?.match?.rankedWorld?.towerBlockId;
+  return Boolean(Number.isInteger(towerBlockId) && actor?.ground?.hit === true && actor.ground.block === towerBlockId);
+}
+
 export function botCoverIsTargetHidden(brain) {
   return isTargetStrictlyHidden(brain);
 }
@@ -95,7 +101,7 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
 
   const profile = isEnabled('ballistics') ? deriveCombatBallistics(actor.weapon) : null;
   const effRange = profile?.effectiveRange || range || 12;
-  const isTowerRider = Boolean(actor._rankedOnTower || brain._rankedTowerRider);
+  const isTowerRider = resolveTowerRider(G, actor, brain, false);
   const isObjectiveCarrier = Boolean(brain._rankedCarrier);
 
   let outYaw = wantYaw;
@@ -103,19 +109,10 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
   let aimModified = false;
 
   // 1. Gated 4-segment parabolic lob clearance (Role 3, 15Hz when !muzzleClear on lob weapons)
+  // Acts purely as a permission flag so native lob/blaster aim & ink cadence are preserved.
   if (profile && isEnabled('ballistics')) {
     const lobRes = evaluateLobClearance(G, actor, snap.pos, profile, snap, brain._coverTick | 0);
     snap.canLobOverCover = Boolean(lobRes?.canLob);
-    if (snap.canLobOverCover && !snap.muzzleClear && snap.lastSeenAge >= 0.12 && snap.lastSeenAge <= 1.35) {
-      // Legal over-cover lob: ensure fire is allowed and aim uses solved parabolic pitch
-      if (actor.ink > 6 && !it.squid) {
-        it.fire = true;
-        if (Number.isFinite(lobRes.lobPitch)) {
-          outPitch = lobRes.lobPitch;
-          aimModified = true;
-        }
-      }
-    }
   } else {
     snap.canLobOverCover = false;
   }
@@ -150,20 +147,15 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
     }
   }
 
-  // 4. Anti-jitter combat strafe damping (Role 3, >= 0.70s flip dwell)
-  if (isEnabled('ballistics')) {
-    applyAntiJitterDamping(brain, dt, move, snap);
-  }
-
-  // 5. Elevation posture & high-ground anchorY ledge-drop clamp (Role 4)
+  // 4. Elevation posture & high-ground anchorY ledge-drop clamp (Role 4)
   if (isEnabled('terrain')) {
-    evaluateElevationPosture(brain, G, actor, snap, move, dist, effRange, dt);
+    evaluateElevationPosture(brain, G, actor, snap, move, dist, effRange, dt, isTowerRider);
   } else {
     brain._terrainHoldHighGround = false;
   }
 
-  // 6. Post-cover final direct-fire wall-clip guard (ensures no direct-fire shot fires through a wall)
-  if (isEnabled('perception') && isDirectNonLob && !isChargingHold && it.fire && (!snap.visible || !snap.muzzleClear || snap.aimRayClipsWall)) {
+  // 6. Post-cover final direct-fire wall-clip guard (exact live check when visible; no 15Hz stale suppression)
+  if (isEnabled('perception') && isDirectNonLob && !isChargingHold && it.fire && (!snap.visible || checkLiveMuzzleWallClip(G, actor, brain, actor.weapon, dist, snap))) {
     it.fire = false;
   }
 
@@ -173,17 +165,29 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
   return _aimOut;
 }
 
-export function botCoverPreTailClearance(brain, G, actor, dt, move, it) {
-  if (!isEnabled('terrain') || !brain || !G || !actor || !move || !it) return;
-  const isTowerRider = Boolean(actor._rankedOnTower || brain._rankedTowerRider);
-  const lx = brain._coverLastX;
-  const lz = brain._coverLastZ;
-  const stepDist = Number.isFinite(lx) && Number.isFinite(lz)
-    ? Math.hypot(actor.pos.x - lx, actor.pos.z - lz)
-    : 1.0;
-  brain._coverLastX = actor.pos.x;
-  brain._coverLastZ = actor.pos.z;
-  clampCombatMoveClearance(brain, G, actor, move, it, stepDist, dt, isTowerRider);
+export function botCoverPreTailClearance(brain, G, actor, dt, move, it, explicitTowerRider = false) {
+  if (!brain || !G || !actor || !move || !it) return;
+  const isTowerRider = resolveTowerRider(G, actor, brain, explicitTowerRider);
+  if (isEnabled('terrain')) {
+    const tick = brain._coverTick | 0;
+    let stepDist = brain._coverStepDist;
+    if (brain._coverClearanceTick !== tick) {
+      const lx = brain._coverLastX;
+      const lz = brain._coverLastZ;
+      stepDist = Number.isFinite(lx) && Number.isFinite(lz)
+        ? Math.hypot(actor.pos.x - lx, actor.pos.z - lz)
+        : 1.0;
+      brain._coverLastX = actor.pos.x;
+      brain._coverLastZ = actor.pos.z;
+      brain._coverStepDist = stepDist;
+      brain._coverClearanceTick = tick;
+    }
+    clampCombatMoveClearance(brain, G, actor, move, it, stepDist, dt, isTowerRider);
+  }
+  // Final anti-jitter strafe damper right before _tail() so elevation/wall-clearance flips cannot bypass it.
+  if (isEnabled('ballistics') && !isTowerRider && brain.mode === 'fight' && brain._perception?.hasTarget) {
+    applyAntiJitterDamping(brain, dt, move, brain._perception, actor);
+  }
 }
 
 export function botCoverRankedDuelParams(brain, baseDist, action, actor, dist) {
@@ -231,10 +235,8 @@ export function botCoverTailFireGuard(brain, G, actor, it, aimDist) {
     const dist = Math.hypot(snap.pos.x - actor.pos.x, snap.pos.z - actor.pos.z);
     if (wr?.streaming && dist >= 1.0) {
       if (!snap.visible || checkLiveMuzzleWallClip(G, actor, brain, actor.weapon, dist, snap)) {
-        if (actor.groundTeam === 1) {
-          it.squid = true;
-          it.fire = false;
-        }
+        it.squid = true;
+        it.fire = false;
       }
       return;
     }

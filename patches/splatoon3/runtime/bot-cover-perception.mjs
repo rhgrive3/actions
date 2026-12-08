@@ -29,6 +29,8 @@ function makeVec3(x = 0, y = 0, z = 0) {
 const _muzzle = makeVec3();
 const _targetAim = makeVec3();
 const _aimEnd = makeVec3();
+const _aimMuzzleTmp = makeVec3();
+const _chestTmp = makeVec3();
 const _hit = {
   hit: false,
   dist: 0,
@@ -115,7 +117,7 @@ export function isTargetStrictlyHidden(brain) {
  * Uses character.getMuzzleHand / getMuzzle when available and finite; otherwise
  * applies calibrated per-family muzzle height, forward, and Dualies hand offsets.
  */
-export function getActorMuzzlePos(actor, aimYaw, weapon, out, handOverride) {
+export function getActorMuzzlePos(actor, aimYaw, weapon, out, handOverride, G) {
   const dst = out || _muzzle;
   if (!actor?.pos) {
     dst.x = 0; dst.y = 0; dst.z = 0;
@@ -133,12 +135,50 @@ export function getActorMuzzlePos(actor, aimYaw, weapon, out, handOverride) {
     const tmp = typeof actor.pos.clone === 'function'
       ? (actor._coverMuzzleScratch || (actor._coverMuzzleScratch = actor.pos.clone()))
       : dst;
+    let got = false;
     if (isDualies && typeof ch.getMuzzleHand === 'function') {
       ch.getMuzzleHand(tmp, hand);
-      if (isFiniteVec(tmp)) { dst.x = tmp.x; dst.y = tmp.y; dst.z = tmp.z; return dst; }
+      got = isFiniteVec(tmp);
     } else if (typeof ch.getMuzzle === 'function') {
       ch.getMuzzle(tmp);
-      if (isFiniteVec(tmp)) { dst.x = tmp.x; dst.y = tmp.y; dst.z = tmp.z; return dst; }
+      got = isFiniteVec(tmp);
+    }
+    if (got) {
+      // Mirror weapons.js:719-722: aimReady lerp + chest-to-muzzle LOS wall-poke fallback
+      const wReady = typeof ch.aimReady === 'function' ? ch.aimReady() : 1;
+      if (wReady < 0.98 && typeof ch.getAimMuzzle === 'function') {
+        const aimScratch = typeof actor.pos.clone === 'function'
+          ? (actor._coverAimMuzzleScratch || (actor._coverAimMuzzleScratch = actor.pos.clone()))
+          : _aimMuzzleTmp;
+        const ap = Number.isFinite(actor.aimPitch) ? actor.aimPitch : 0;
+        if (ch.getAimMuzzle(aimScratch, ap) && isFiniteVec(aimScratch)) {
+          const tLerp = 1 - wReady;
+          tmp.x += (aimScratch.x - tmp.x) * tLerp;
+          tmp.y += (aimScratch.y - tmp.y) * tLerp;
+          tmp.z += (aimScratch.z - tmp.z) * tLerp;
+        }
+      }
+      _chestTmp.set(actor.pos.x, actor.pos.y + (actor.form === 'squid' ? 0.4 : 1.05), actor.pos.z);
+      const cdx = tmp.x - _chestTmp.x;
+      const cdy = tmp.y - _chestTmp.y;
+      const cdz = tmp.z - _chestTmp.z;
+      const distSq = cdx * cdx + cdy * cdy + cdz * cdz;
+      if (typeof G?.physics?.los === 'function' && (distSq > 2.5 || !G.physics.los(_chestTmp, tmp))) {
+        const ad = actor.aimDir;
+        if (isFiniteVec(ad)) {
+          dst.x = _chestTmp.x + ad.x * 0.3;
+          dst.y = _chestTmp.y + ad.y * 0.3;
+          dst.z = _chestTmp.z + ad.z * 0.3;
+        } else {
+          const yFallback = Number.isFinite(aimYaw) ? aimYaw : (actor.aimYaw || actor.yaw || 0);
+          dst.x = _chestTmp.x + Math.sin(yFallback) * 0.3;
+          dst.y = _chestTmp.y;
+          dst.z = _chestTmp.z + Math.cos(yFallback) * 0.3;
+        }
+        return dst;
+      }
+      dst.x = tmp.x; dst.y = tmp.y; dst.z = tmp.z;
+      return dst;
     }
   }
 
@@ -344,7 +384,7 @@ export function updatePerceptionSnapshot(brain, G, actor, dt, weapon) {
   snap.handChecked = hand;
 
   const aimYaw = Number.isFinite(brain.aimYaw) ? brain.aimYaw : (Number.isFinite(actor.aimYaw) ? actor.aimYaw : (actor.yaw || 0));
-  getActorMuzzlePos(actor, aimYaw, w, _muzzle, isDualies ? hand : undefined);
+  getActorMuzzlePos(actor, aimYaw, w, _muzzle, isDualies ? hand : undefined, G);
 
   const targetLift = snap.form === 'squid' ? 0.30 : 0.85;
   _targetAim.set(snap.pos.x, snap.pos.y + targetLift, snap.pos.z);
@@ -542,7 +582,7 @@ export function checkLiveMuzzleWallClip(G, actor, brain, weapon, distToTarget, s
   const aimYaw = Number.isFinite(brain?.aimYaw) ? brain.aimYaw : (actor.aimYaw || actor.yaw || 0);
   const aimPitch = Number.isFinite(brain?.aimPitch) ? brain.aimPitch : (actor.aimPitch || 0);
   const hand = family === 'dualies' ? (actor.weaponRunner?.hand ? 1 : 0) : undefined;
-  getActorMuzzlePos(actor, aimYaw, w, _liveMuzzle, hand);
+  getActorMuzzlePos(actor, aimYaw, w, _liveMuzzle, hand, G);
 
   const cp = Math.cos(aimPitch);
   _liveEnd.set(
@@ -560,10 +600,10 @@ export function checkLiveMuzzleWallClip(G, actor, brain, weapon, distToTarget, s
   if (!res.hit || !Number.isFinite(res.dist) || res.dist >= checkDist - 0.05) return false;
 
   const ny = isFiniteVec(res.normal) ? Math.abs(res.normal.y) : 0;
-  const blocked = ny < WALL_NORMAL_Y_MAX || Boolean(snap && !snap.visible);
+  const earlyLedgeLip = res.dist < checkDist - 0.5 && isFiniteVec(res.point) && res.point.y > actor.pos.y + 0.15;
+  const blocked = ny < WALL_NORMAL_Y_MAX || earlyLedgeLip || Boolean(snap && !snap.visible);
   if (blocked && snap) {
-    snap.muzzleClear = false;
-    snap.aimRayClipsWall = ny < WALL_NORMAL_Y_MAX;
+    if (ny < WALL_NORMAL_Y_MAX) snap.aimRayClipsWall = true;
     if (Number.isInteger(res.block) && res.block >= 0) {
       snap.occluderBlock = res.block;
       snap.occluderDist = res.dist;

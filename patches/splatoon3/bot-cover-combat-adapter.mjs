@@ -17,17 +17,25 @@ export function adaptBotCoverCombat(rel, code, replaceOnce) {
     'bot cover perception update'
   );
 
-  // 2. Post-combat tactical hook (lob clearance, cover/peek-shoot-hide, cover-bomb, anti-jitter, elevation clamp)
+  // 2. Tighten _wctx.enemyVisible for weak-weapon combat (owned here instead of bot-weak-weapon-combat-adapter.mjs)
+  code = replaceOnce(
+    code,
+    '_wctx.enemyVisible = enemyVisible;',
+    '_wctx.enemyVisible = enemyVisible && !this._targetHidden() && (!this._perception || this._perception.visible);',
+    'bot cover weak-weapon enemyVisible guard'
+  );
+
+  // 3. Post-combat tactical hook (lob clearance, cover/peek-shoot-hide, cover-bomb, elevation clamp)
   code = replaceOnce(
     code,
     '        if (_weakAim) { wantYaw = _weakAim.wantYaw; wantPitch = _weakAim.wantPitch; }\n',
     '        if (_weakAim) { wantYaw = _weakAim.wantYaw; wantPitch = _weakAim.wantPitch; }\n' +
-    '        const _covAim = botCoverPostCombat(this, G, a, dt, move, it, wantYaw, wantPitch, dist, range, Boolean(G.match?.rankedEngine));\n' +
+    '        const _covAim = botCoverPostCombat(this, G, a, dt, move, it, wantYaw, wantPitch, dist, range, Boolean(G.match?.ranked));\n' +
     '        if (_covAim) { wantYaw = _covAim.wantYaw; wantPitch = _covAim.wantPitch; }\n',
     'bot cover post-combat hook'
   );
 
-  // 3. Retreat ink discipline: only hold squid during retreat when standing on own ink
+  // 4. Retreat ink discipline: only hold squid during retreat when standing on own ink
   code = replaceOnce(
     code,
     '        // retreat: swim away through own ink, keep eyes on the threat\n        it.squid = true;\n',
@@ -35,7 +43,7 @@ export function adaptBotCoverCombat(rel, code, replaceOnce) {
     'bot cover retreat squid discipline'
   );
 
-  // 4. Event-driven wall/low-lip clearance right before _tail in update()
+  // 5. Event-driven wall/low-lip clearance + final anti-jitter damping right before _tail in update()
   code = replaceOnce(
     code,
     '      }\n    }\n    this._tail(dt, move, wantYaw, wantPitch, aimDist, wantMove);\n  }\n',
@@ -43,7 +51,7 @@ export function adaptBotCoverCombat(rel, code, replaceOnce) {
     'bot cover pre-tail clearance'
   );
 
-  // 5. Delegate _pickRetreat to zero-leak 8-sector real-groundHeight cover search
+  // 6. Delegate _pickRetreat to zero-leak 8-sector real-groundHeight cover search
   code = replaceOnce(
     code,
     '  _pickRetreat() {\n    const a = this.a, t = this.target;\n',
@@ -51,7 +59,7 @@ export function adaptBotCoverCombat(rel, code, replaceOnce) {
     'bot cover tactical retreat'
   );
 
-  // 6. _trackedTarget: never read live hidden target.form; use frozen lastSeenForm + decayed velocity
+  // 7. _trackedTarget: never read live hidden target.form; use frozen lastSeenForm + decayed velocity
   code = replaceOnce(
     code,
     "    g.pos.copy(this.lastSeenPos); g.vel.set(0, 0, 0); g.form = t.form === 'squid' ? 'human' : t.form;\n    return g;\n",
@@ -59,15 +67,15 @@ export function adaptBotCoverCombat(rel, code, replaceOnce) {
     'bot cover tracked target zero-leak'
   );
 
-  // 7. _perceive drop check: use lastSeenPos instead of live hidden target.pos
+  // 8. _perceive drop check: never read live hidden target.pos when !hasLastSeen
   code = replaceOnce(
     code,
     '        if (this.lostTimer > 2.5 || this.target.pos.distanceTo(a.pos) > aw + 6) this.target = null;\n',
-    '        if (this.lostTimer > 2.5 || (this.hasLastSeen ? this.lastSeenPos.distanceTo(a.pos) : this.target.pos.distanceTo(a.pos)) > aw + 6) this.target = null;\n',
+    '        if (this.lostTimer > 2.5 || (this.hasLastSeen && this.lastSeenPos.distanceTo(a.pos) > aw + 6)) this.target = null;\n',
     'bot cover perceive drop zero-leak'
   );
 
-  // 8. _steer teammate separation: add o.team !== a.team check (eliminates 52% of blind pos leaks!)
+  // 9. _steer teammate separation: add o.team !== a.team check (eliminates 52% of blind pos leaks!)
   code = replaceOnce(
     code,
     '      if (o === a || !o.alive || Math.abs(o.pos.y - a.pos.y) > 1.2) continue;\n',
@@ -75,7 +83,7 @@ export function adaptBotCoverCombat(rel, code, replaceOnce) {
     'bot cover steer teammate-only separation'
   );
 
-  // 9. _tail special driver: mask hidden target to prevent blind live vel/pos/form leaks in specials
+  // 10. _tail special driver: mask hidden target to prevent blind live vel/pos/form leaks in specials
   code = replaceOnce(
     code,
     '    const specialControl = driveCanonicalBotSpecial(a, it, dt, this.target, {\n',
@@ -83,20 +91,12 @@ export function adaptBotCoverCombat(rel, code, replaceOnce) {
     'bot cover special hidden-target mask'
   );
 
-  // 10. Guard bots.js:134 live target.pos pathing when seeTimer <= 1 (eliminates last blind pos leaks when !hasLastSeen)
+  // 11. Guard bots.js:134 live target.pos pathing when seeTimer <= 1 (eliminates last blind pos leaks when !hasLastSeen)
   code = replaceOnce(
     code,
     'this._pathTo(this.target.pos, 0.6);',
     '{ if (!this._targetHidden()) this._pathTo(this.target.pos, 0.6); }',
     'bot cover fight path zero-leak'
-  );
-
-  // 11. Guard _trackedTarget when _perception says not visible (even if !hasLastSeen)
-  code = replaceOnce(
-    code,
-    '    if (!t || !this._targetHidden()) return t;\n',
-    '    if (!t || !this._targetHidden()) return t;\n',
-    'bot cover trackedTarget strict hidden'
   );
 
   // 12. Exact post-aim-spring live muzzle wall-clip guard in _tail() (catches aim-spring lag & ranked defend wall shots)

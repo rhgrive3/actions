@@ -44,6 +44,7 @@ function ensureCoverState(brain) {
       peekX: 0, peekY: 0, peekZ: 0, hasPeek: false,
       suppressFire: false,
       forceSquid: false,
+      justTransitioned: false,
       prevCharging: false,
       burstWindow: 0.95,
       lastBlockHit: -1,
@@ -53,10 +54,10 @@ function ensureCoverState(brain) {
   return st;
 }
 
-function resetToOpen(st) {
+function resetToOpen(st, clearLock = true) {
   st.state = 'OPEN';
   st.stateT = 0;
-  st.lockT = 0;
+  if (clearLock) st.lockT = 0;
   st.holdDuelLock = false;
   st.flankTried = false;
   st.hasHide = false;
@@ -94,10 +95,10 @@ function burstWindowForProfile(profile, actor) {
     return Math.max(0.65, Math.min(1.30, profile.burstWindow));
   }
   const fam = profile?.family || actor?.weapon?.behaviorKind || actor?.weapon?.kind;
-  if (fam === 'charger' || fam === 'stringer') return 0.65;
-  if (fam === 'blaster') return 0.75;
-  if (fam === 'splatling') return 1.25;
-  return 0.95;
+  if (fam === 'charger' || fam === 'stringer') return 0.55;
+  if (fam === 'blaster') return 0.60;
+  if (fam === 'splatling') return 0.95;
+  return 0.65;
 }
 
 /**
@@ -113,11 +114,17 @@ export function scoreCoverSpot(G, actor, threatPos, px, py, pz, isHide, edgeDama
   const fdy = fallDeathY(G);
   const maxDy = opts?.holdHighGround ? 0.45 : 0.65;
 
-  // 1. Ground support & edge-drop rejection.
+  // 1. Ground support & edge-drop rejection (endpoint + midpoint).
   let gy = py;
   if (level && typeof level.groundHeight === 'function') {
     gy = level.groundHeight(px, pz, py + 0.6);
     if (!Number.isFinite(gy) || gy === -Infinity || gy < fdy || Math.abs(gy - py) > maxDy) {
+      return -Infinity;
+    }
+    const mx = (actor.pos.x + px) * 0.5;
+    const mz = (actor.pos.z + pz) * 0.5;
+    const my = level.groundHeight(mx, mz, Math.max(py, gy) + 0.6);
+    if (!Number.isFinite(my) || my === -Infinity || my < fdy || Math.abs(my - py) > maxDy + 0.35) {
       return -Infinity;
     }
   }
@@ -368,17 +375,24 @@ function selectPeekEdge(st, G, actor, threatPos, blockId, preferredSide, opts) {
   if (preferredSide === 1 && scR > -Infinity) scR += 0.85;
 
   if (scR === -Infinity && scL === -Infinity) return false;
+  let chosenHideX, chosenHideZ;
   if (scR >= scL) {
     st.edgeSide = 1;
     st.peekX = _rightEdge.x; st.peekY = ry; st.peekZ = _rightEdge.z;
-    st.hideX = _rightEdge.hideX; st.hideY = actor.pos.y; st.hideZ = _rightEdge.hideZ;
+    chosenHideX = _rightEdge.hideX; chosenHideZ = _rightEdge.hideZ;
   } else {
     st.edgeSide = -1;
     st.peekX = _leftEdge.x; st.peekY = ly; st.peekZ = _leftEdge.z;
-    st.hideX = _leftEdge.hideX; st.hideY = actor.pos.y; st.hideZ = _leftEdge.hideZ;
+    chosenHideX = _leftEdge.hideX; chosenHideZ = _leftEdge.hideZ;
   }
   st.hasPeek = true;
-  st.hasHide = true;
+  const hideScore = scoreCoverSpot(G, actor, threatPos, chosenHideX, actor.pos.y, chosenHideZ, true, false, _candOut, opts);
+  if (hideScore > -Infinity) {
+    st.hideX = _candOut.x; st.hideY = _candOut.y; st.hideZ = _candOut.z;
+    st.hasHide = true;
+  } else {
+    st.hasHide = false;
+  }
   return true;
 }
 
@@ -405,8 +419,9 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
   if (!brain || !actor) return null;
   const st = ensureCoverState(brain);
 
-  // Hard bypass for Tower riders & objective carriers (never step off moving deck or stall carry).
-  if (opts?.isTowerRider || opts?.isObjectiveCarrier) {
+  // Hard bypass for Tower riders, objective carriers, or active nav stall recovery.
+  if (opts?.isTowerRider || opts?.isObjectiveCarrier || (brain.noProg || 0) > 0.30) {
+    st.justTransitioned = st.state !== 'OPEN';
     return resetToOpen(st);
   }
 
@@ -420,9 +435,12 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
   st.scanCooldown = Math.max(0, st.scanCooldown - step);
   st.damagedEdgeT = Math.max(0, st.damagedEdgeT - step);
   if (st.damagedEdgeT <= 0) st.damagedEdgeSide = 0;
+  const prevState = st.state;
+  const prevStateT = st.stateT;
   st.stateT += step;
   st.suppressFire = false;
   st.forceSquid = false;
+  st.justTransitioned = false;
 
   const wr = getWeaponRunner(actor);
   const isCharge = isChargeWeaponProfile(profile, actor);
@@ -442,43 +460,54 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
   const muzzleClear = snap.muzzleClear !== false;
   const aimClips = Boolean(snap.aimRayClipsWall);
   const canLob = Boolean(snap.canLobOverCover);
-  const shotBlocked = !canLob && (!muzzleClear || aimClips);
+  const isLobOrBrawl = Boolean(profile?.isLobCapable || profile?.ballisticKind === 'lob' || profile?.ballisticKind === 'airburst');
+  const shotBlocked = !canLob && !isLobOrBrawl && (!muzzleClear || aimClips);
+  const needPeekOut = !canLob && !isLobOrBrawl && !muzzleClear;
   const occluderBlock = Number.isInteger(snap.occluderBlock) && snap.occluderBlock >= 0 ? snap.occluderBlock : -1;
   if (occluderBlock >= 0) st.occluderBlock = occluderBlock;
 
   const isRanked = Boolean(opts?.isRanked);
-  const minHold = 0.35;
-  const maxHold = isRanked ? 0.90 : 1.45;
-  const peekTimeout = 0.85;
+  const minHold = 0.25;
+  const maxHold = isRanked ? 0.55 : 0.85;
+  const peekTimeout = 0.45;
+  const lastSeenAge = Number.isFinite(snap.lastSeenAge) ? snap.lastSeenAge : 0;
   st.burstWindow = burstWindowForProfile(profile, actor);
 
   // ---------------- State Transitions & Actions ----------------
   if (st.state === 'OPEN') {
-    st.lockT = 0;
-    const wantPreChargeHide = isCharge && !charging && dist > 7.0 && inkFrac >= 0.25;
-    const isLobOrBrawl = Boolean(profile?.isLobCapable || profile?.ballisticKind === 'lob' || profile?.ballisticKind === 'airburst');
-    const wantRecoveryHide = !isLobOrBrawl && ((hpFrac < 0.48 && lastDmg < 0.45) || inkFrac < 0.16);
+    st.lockT = Math.max(0, st.lockT - step * 0.5);
+    // Never break open LOS on first sighting: only duck from OPEN when LOS is already broken
+    // or when HP/ink are critically low. Normal peek-shoot-hide cycles flow via PEEK_OUT -> SHOOT -> HIDE.
+    const wantPreChargeHide = isCharge && !charging && !snap.visible && dist > 6.5 && inkFrac >= 0.25;
+    const wantRecoveryHide = !isLobOrBrawl && (
+      !snap.visible
+        ? (hpFrac < 0.60 || inkFrac < 0.28)
+        : ((hpFrac < 0.38 && lastDmg < 0.45) || inkFrac < 0.14)
+    );
 
     if (shotBlocked) {
-      // Direct-fire wall-clip or aim-ray corner-clip: suppress fire (except protected charge) & actively peek out!
+      // Direct-fire wall-clip or aim-ray corner-clip: suppress fire (except protected charge).
       if (it && !chargeProtected) {
         it.fire = false;
         st.suppressFire = true;
       }
-      const blk = st.occluderBlock;
-      if (blk >= 0 && selectPeekEdge(st, G, actor, threatPos, blk, st.edgeSide, opts)) {
-        st.state = 'PEEK_OUT';
-        st.stateT = 0;
-        st.flankTried = false;
-        steerToward(move, actor, st.peekX, st.peekZ, 0.20);
-      } else if (move && typeof move.set === 'function') {
-        // Fallback lateral step toward preferred side when occluder block id is unavailable
-        const tdx = threatPos.x - actor.pos.x;
-        const tdz = threatPos.z - actor.pos.z;
-        const tl = Math.hypot(tdx, tdz) || 1;
-        const rx = -tdz / tl;
-        const rz = tdx / tl;
-        move.set(rx * st.edgeSide, 0, rz * st.edgeSide);
+      // Only enter PEEK_OUT when muzzle->target is genuinely occluded (not transient aim-ray clip).
+      if (needPeekOut) {
+        const blk = st.occluderBlock;
+        if (blk >= 0 && selectPeekEdge(st, G, actor, threatPos, blk, st.edgeSide, opts)) {
+          st.state = 'PEEK_OUT';
+          st.stateT = 0;
+          st.flankTried = false;
+          steerToward(move, actor, st.peekX, st.peekZ, 0.20);
+        } else if (move && typeof move.set === 'function') {
+          // Fallback lateral step toward preferred side when occluder block id is unavailable
+          const tdx = threatPos.x - actor.pos.x;
+          const tdz = threatPos.z - actor.pos.z;
+          const tl = Math.hypot(tdx, tdz) || 1;
+          const rx = -tdz / tl;
+          const rz = tdx / tl;
+          move.set(rx * st.edgeSide, 0, rz * st.edgeSide);
+        }
       }
     } else if (wantRecoveryHide || wantPreChargeHide) {
       let haveHide = false;
@@ -522,7 +551,7 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
     }
 
     const chargeReadyToPeek = isCharge && charging && chargeVal >= 0.72;
-    const recovered = (hpFrac >= 0.72 || st.stateT >= Math.min(maxHold, 1.1)) && inkFrac >= 0.45;
+    const recovered = (hpFrac >= 0.60 || st.stateT >= Math.min(maxHold, 0.32)) && inkFrac >= 0.28;
     const exitHide = st.stateT >= maxHold || chargeReadyToPeek || (st.stateT >= minHold && recovered && (!isCharge || chargeVal >= 0.72));
 
     if (exitHide) {
@@ -539,7 +568,7 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
         resetToOpen(st);
       }
     } else {
-      if (st.hasHide) steerToward(move, actor, st.hideX, st.hideZ, 0.22);
+      if (st.hasHide) steerToward(move, actor, st.hideX, st.hideZ, 0.32);
       if (it) {
         if (isCharge) {
           // Charge-weapon safety: pre-charge behind cover, never drop charge below 0.82
@@ -562,7 +591,7 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
       st.lockT = 0;
       if (st.hasPeek) steerToward(move, actor, st.peekX, st.peekZ, 0.35);
     } else if (st.stateT >= peekTimeout) {
-      if (!st.flankTried && st.occluderBlock >= 0) {
+      if (!st.flankTried && st.occluderBlock >= 0 && lastSeenAge < 0.55) {
         // Flip to opposite edge once before releasing back to nav
         st.flankTried = true;
         st.damagedEdgeSide = st.edgeSide;
@@ -572,14 +601,14 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
           st.stateT = 0;
           steerToward(move, actor, st.peekX, st.peekZ, 0.20);
         } else {
-          resetToOpen(st);
+          resetToOpen(st, false);
         }
       } else {
-        resetToOpen(st);
+        resetToOpen(st, false);
       }
     } else {
       if (st.hasPeek) steerToward(move, actor, st.peekX, st.peekZ, 0.18);
-      if (it && !chargeProtected && !canLob) {
+      if (it && !chargeProtected && !canLob && !isLobOrBrawl) {
         it.fire = false;
         st.suppressFire = true;
       }
@@ -595,7 +624,10 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
     if (needDuck) {
       let haveHide = st.hasHide;
       if (!haveHide && st.occluderBlock >= 0) {
-        haveHide = selectPeekEdge(st, G, actor, threatPos, st.occluderBlock, st.edgeSide, opts);
+        haveHide = selectPeekEdge(st, G, actor, threatPos, st.occluderBlock, st.edgeSide, opts) && st.hasHide;
+      }
+      if (!haveHide) {
+        haveHide = findNearbyCoverSpot(st, G, actor, threatPos, opts);
       }
       if (haveHide) {
         st.state = 'HIDE';
@@ -631,11 +663,11 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
   }
 
   // ---------------- Ranked Duel Lock (strictly bounded) ----------------
+  st.justTransitioned = st.state !== prevState && prevStateT >= 0.55;
   const inCoverTransition = st.state === 'HIDE' || st.state === 'PEEK_OUT';
-  const lastSeenAge = Number.isFinite(snap.lastSeenAge) ? snap.lastSeenAge : 0;
   if (inCoverTransition) {
     st.lockT += step;
-  } else {
+  } else if (st.state === 'SHOOT') {
     st.lockT = 0;
   }
   st.holdDuelLock =

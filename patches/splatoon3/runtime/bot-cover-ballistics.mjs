@@ -4,7 +4,10 @@
 // Zero per-tick heap allocations (WeakMap profile cache + module-level scratch).
 // Never modifies weapon parameters, game physics, or bot-ai-*.mjs.
 
+import { specialAllowsSub } from './bot-special-movement.mjs';
+
 const _profileCache = new WeakMap();
+const _solveOut = { speed: 0, pitch: 0 };
 const _p0 = { x: 0, y: 0, z: 0 };
 const _p1 = { x: 0, y: 0, z: 0 };
 const _lobOut = { canLob: false, lobPitch: 0 };
@@ -260,14 +263,17 @@ function solveLobPitch(hd, dy, vMax, g) {
   const den = 2 * cosT0 * cosT0 * (hd * Math.tan(T0) - dy);
   const vT = den > 1e-3 ? Math.sqrt((g * hd * hd) / den) : Infinity;
   if (vT <= vMax) {
-    return { speed: Math.max(5.5, vT), pitch: T0 };
+    _solveOut.speed = Math.max(5.5, vT);
+    _solveOut.pitch = T0;
+    return _solveOut;
   }
   const v2 = vMax * vMax;
   const disc = v2 * v2 - g * (g * hd * hd + 2 * dy * v2);
-  const pitch = disc >= 0
+  _solveOut.speed = vMax;
+  _solveOut.pitch = disc >= 0
     ? clamp(Math.atan((v2 - Math.sqrt(disc)) / (g * hd)), T0, 1.15)
     : Math.PI * 0.25;
-  return { speed: vMax, pitch };
+  return _solveOut;
 }
 
 /**
@@ -324,26 +330,21 @@ export function evaluateLobClearance(G, actor, targetPos, profile, snap, nowTick
       if (hd <= maxReach) {
         const burstDist = Math.min(hd, profile.effectiveRange);
         if (Math.abs(hd - burstDist) <= blastR * 0.85) {
-          const sideX = -uz;
-          const sideZ = ux;
-          const offsets = [0, 0.55, -0.55];
           const basePitch = Math.atan2(dy + 0.35, Math.max(burstDist, 1.0));
-          for (let i = 0; i < offsets.length; i++) {
-            const off = offsets[i];
-            const bx = ax + ux * burstDist + sideX * off;
-            const by = muzzleY + Math.sin(basePitch) * burstDist;
-            const bz = az + uz * burstDist + sideZ * off;
-            const dBurstToTgt = Math.hypot(targetPos.x - bx, targetY - by, targetPos.z - bz);
-            if (dBurstToTgt > blastR * 0.92) continue;
+          const bx = ax + ux * burstDist;
+          const by = muzzleY + Math.sin(basePitch) * burstDist;
+          const bz = az + uz * burstDist;
+          const dBurstToTgt = Math.hypot(targetPos.x - bx, targetY - by, targetPos.z - bz);
+          if (dBurstToTgt <= blastR * 0.92) {
             _p0.x = ax; _p0.y = muzzleY; _p0.z = az;
             _p1.x = bx; _p1.y = by; _p1.z = bz;
-            if (!isSegmentClear(G, _p0, _p1)) continue;
-            _p0.x = bx; _p0.y = by; _p0.z = bz;
-            _p1.x = targetPos.x; _p1.y = targetY; _p1.z = targetPos.z;
             if (isSegmentClear(G, _p0, _p1)) {
-              canLob = true;
-              lobPitch = clamp(basePitch, -0.45, 0.85);
-              break;
+              _p0.x = bx; _p0.y = by; _p0.z = bz;
+              _p1.x = targetPos.x; _p1.y = targetY; _p1.z = targetPos.z;
+              if (isSegmentClear(G, _p0, _p1)) {
+                canLob = true;
+                lobPitch = clamp(basePitch, -0.45, 0.85);
+              }
             }
           }
         }
@@ -384,6 +385,7 @@ export function evaluateCoverBombTactic(brain, G, actor, snap, it, dt) {
   if (!brain || !actor?.pos || !snap || !it) return null;
   if (actor.alive === false || actor.grounded === false || actor.superJumpState || actor.climbing) return null;
   if (it.special || brain._bombAim || brain._releaseBomb) return null;
+  if (!specialAllowsSub(actor)) return null;
   if (!snap.hidden || !snap.lastSeenPos) return null;
   if (!(snap.lastSeenAge >= 0.15 && snap.lastSeenAge <= 1.25)) return null;
   if ((brain.bombCd || 0) > 0) return null;
@@ -473,12 +475,12 @@ export function evaluateCoverBombTactic(brain, G, actor, snap, it, dt) {
  * Enforces minFlipDwell >= 0.70s between sharp (> 110 deg) lateral reversals
  * while preserving intentional PEEK_OUT/HIDE transitions.
  */
-export function applyAntiJitterDamping(brain, dt, move, snap) {
+export function applyAntiJitterDamping(brain, dt, move, snap, actor) {
   if (!brain || !move || !snap?.hasTarget || !(dt > 0)) return false;
 
   let st = brain._jitterState;
   if (!st) {
-    st = brain._jitterState = { hasPrev: false, dirX: 0, dirZ: 0, dwellT: MIN_FLIP_DWELL_SEC };
+    st = brain._jitterState = { hasPrev: false, dirX: 0, dirZ: 0, latSign: 0, dwellT: MIN_FLIP_DWELL_SEC };
   }
 
   st.dwellT += dt;
@@ -491,11 +493,37 @@ export function applyAntiJitterDamping(brain, dt, move, snap) {
   const nx = move.x * invMag;
   const nz = move.z * invMag;
 
+  // Compute threat-relative lateral projection when actor & threat position are available
+  const aPos = actor?.pos || brain.a?.pos;
+  const tPos = snap.pos || snap.lastSeenPos;
+  let hasThreatAxis = false;
+  let tx = 0, tz = 0, rx = 0, rz = 0, lat = 0, fwd = 0, curLatSign = 0;
+  if (aPos && tPos && Number.isFinite(tPos.x) && Number.isFinite(tPos.z)) {
+    const tdx = tPos.x - aPos.x;
+    const tdz = tPos.z - aPos.z;
+    const tl = Math.hypot(tdx, tdz);
+    if (tl > 0.25) {
+      tx = tdx / tl;
+      tz = tdz / tl;
+      rx = -tz;
+      rz = tx;
+      fwd = nx * tx + nz * tz;
+      lat = nx * rx + nz * rz;
+      curLatSign = lat > 0.22 ? 1 : (lat < -0.22 ? -1 : 0);
+      hasThreatAxis = true;
+    }
+  }
+
   // Never suppress intentional PEEK_OUT / HIDE state transitions
-  if (brain._coverState?.justTransitioned) {
+  const cs = brain._coverState;
+  const coverJustTransitioned = Boolean(
+    cs?.justTransitioned || (cs && cs.state !== 'OPEN' && Number.isFinite(cs.stateT) && cs.stateT <= dt * 1.5)
+  );
+  if (cs?.justTransitioned || (coverJustTransitioned && st.dwellT >= 0.35)) {
     st.hasPrev = true;
     st.dirX = nx;
     st.dirZ = nz;
+    if (curLatSign !== 0) st.latSign = curLatSign;
     st.dwellT = 0;
     return false;
   }
@@ -504,41 +532,42 @@ export function applyAntiJitterDamping(brain, dt, move, snap) {
     st.hasPrev = true;
     st.dirX = nx;
     st.dirZ = nz;
+    st.latSign = curLatSign;
     st.dwellT = 0;
     return false;
   }
 
   const dot = nx * st.dirX + nz * st.dirZ;
-  if (dot < SHARP_REVERSAL_COS) {
+  const latFlipped = hasThreatAxis && curLatSign !== 0 && st.latSign !== 0 && curLatSign !== st.latSign;
+
+  if (dot < SHARP_REVERSAL_COS || latFlipped) {
     if (st.dwellT < MIN_FLIP_DWELL_SEC) {
-      // Suppress rapid < 0.70s >110° reversal: maintain steady strafe direction
-      move.x = st.dirX * mag;
-      move.z = st.dirZ * mag;
+      // Suppress rapid < 0.70s reversal: hold previous lateral sign (or previous heading)
+      if (latFlipped && dot >= SHARP_REVERSAL_COS) {
+        const heldLat = Math.abs(lat) * st.latSign;
+        const hx = tx * fwd + rx * heldLat;
+        const hz = tz * fwd + rz * heldLat;
+        const hl = Math.hypot(hx, hz) || 1;
+        move.x = (hx / hl) * mag;
+        move.z = (hz / hl) * mag;
+      } else {
+        move.x = st.dirX * mag;
+        move.z = st.dirZ * mag;
+      }
       return true;
     }
-    // Allowed reversal after dwell: reset timer and smoothly transition heading
+    // Allowed reversal after dwell: commit new direction cleanly & reset dwell timer
     st.dwellT = 0;
-    const blend = Math.min(1, dt * 8);
-    let bx = st.dirX + (nx - st.dirX) * blend;
-    let bz = st.dirZ + (nz - st.dirZ) * blend;
-    const bl = Math.hypot(bx, bz);
-    if (bl > 1e-4) {
-      bx /= bl;
-      bz /= bl;
-    } else {
-      bx = nx;
-      bz = nz;
-    }
-    st.dirX = bx;
-    st.dirZ = bz;
-    move.x = bx * mag;
-    move.z = bz * mag;
+    st.dirX = nx;
+    st.dirZ = nz;
+    if (curLatSign !== 0) st.latSign = curLatSign;
     return false;
   }
 
   // Smooth normal heading tracking
   st.dirX = nx;
   st.dirZ = nz;
+  if (curLatSign !== 0) st.latSign = curLatSign;
   return false;
 }
 
@@ -547,7 +576,7 @@ export function applyAntiJitterDamping(brain, dt, move, snap) {
  * Strictly gated on visible && muzzleClear and non-objective-lock actions;
  * sets anchorHoldOnly = true beyond baseDist so snipers hold position instead of chasing.
  */
-export function computeRankedDuelMaxDist(baseDist, profile, snap, action) {
+export function computeRankedDuelMaxDist(baseDist, profile, snap, action, distArg) {
   const safeBase = Number.isFinite(baseDist) && baseDist > 0 ? baseDist : 12;
   if (
     !profile ||
@@ -564,7 +593,7 @@ export function computeRankedDuelMaxDist(baseDist, profile, snap, action) {
   }
 
   const scaled = Math.max(safeBase, Math.min(28, profile.effectiveRange * 1.02));
-  const dist = Number.isFinite(snap.dist) ? snap.dist : 0;
+  const dist = Number.isFinite(distArg) ? distArg : (Number.isFinite(snap.dist) ? snap.dist : 0);
   _duelOut.maxDist = scaled;
   _duelOut.anchorHoldOnly = dist > safeBase && dist <= scaled;
   return _duelOut;

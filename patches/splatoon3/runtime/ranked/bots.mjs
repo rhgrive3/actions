@@ -6,7 +6,7 @@ const clamCombatAction = value => value === 'collect' || value === 'carry' || va
 import { firstThreeFinite } from './coordinates.mjs';
 import { OWNED_RANKED_BLOCKED } from './frame-ownership.mjs';
 import { specialAllowsMain } from '../bot-special-movement.mjs';
-import { botCoverRankedDuelParams, botCoverIsTargetHidden } from '../bot-cover-combat.mjs';
+import { botCoverRankedDuelParams, botCoverIsTargetHidden, botCoverPreTailClearance } from '../bot-cover-combat.mjs';
 import {
   botEvaluateTurfPaint,
   botStabilizeTurfAim,
@@ -329,8 +329,13 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower) {
     if (!foundTowerApproach) brain._rankedApproachNode = null;
     const maxUp = action === 'ride' ? 4.2 : 2.5;
     const prevNoProg = brain.noProg;
+    const prevBestD = brain.bestD;
+    const prevNode = brain.path?.[brain.pi];
     if (foundTowerApproach || brain._pathTo(target, maxUp)) {
-      if (!movedTarget && !pathChanged && prevNoProg > 0) brain.noProg = prevNoProg;
+      if (!movedTarget && !pathChanged && prevNoProg > 0) {
+        brain.noProg = prevNoProg;
+        if (brain.path?.[brain.pi] === prevNode && Number.isFinite(prevBestD)) brain.bestD = prevBestD;
+      }
       brain._rankedPathRef = brain.path;
       brain._rankedGoalKey = key;
       brain._rankedGoalPos = { ...target };
@@ -450,13 +455,16 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower) {
   const rainmakerCarrier = engine.mode === 'rainmaker' && state?.carrier === actorId(a);
   if (rainmakerCarrier) {
     it.fire = finite(state.charge?.seconds) < 1 && finite(a.ink, 0) > 2;
-    if (brain.target?.alive && brain.target.team !== a.team && brain.seeTimer > 0 && !botCoverIsTargetHidden(brain)) {
-      const enemy = typeof brain._trackedTarget === 'function' ? brain._trackedTarget() : brain.target;
-      const lead = 0.08;
-      const y = enemy.pos.y + (enemy.smoothY || 0) + (enemy.form === 'squid' ? 0.3 : 0.85);
-      const ex = enemy.pos.x + (enemy.vel?.x || 0) * lead;
-      const ez = enemy.pos.z + (enemy.vel?.z || 0) * lead;
-      aim = { x: ex, y, z: ez };
+    if (brain.target?.alive && brain.target.team !== a.team && brain.seeTimer > 0 && !botCoverIsTargetHidden(brain) && (!brain._perception || brain._perception.visible)) {
+      const snap = brain._perception;
+      const enemy = snap?.pos ? snap : (typeof brain._trackedTarget === 'function' ? brain._trackedTarget() : brain.target);
+      if (enemy?.pos) {
+        const lead = 0.08;
+        const y = enemy.pos.y + (enemy.smoothY || 0) + (enemy.form === 'squid' ? 0.3 : 0.85);
+        const ex = enemy.pos.x + (enemy.vel?.x || 0) * lead;
+        const ez = enemy.pos.z + (enemy.vel?.z || 0) * lead;
+        aim = { x: ex, y, z: ez };
+      }
     }
     if (aim) {
       const ax = aim.x - a.pos.x, ay = aim.y - a.pos.y - 1.1, az = aim.z - a.pos.z;
@@ -636,6 +644,7 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower) {
   brain.mode = 'ranked';
   brain._bombAim = false;
   brain._releaseBomb = false;
+  if (!alreadyRiding && (brain.noProg || 0) > 0.25) botCoverPreTailClearance(brain, G, a, dt, move, it, alreadyRiding);
   if (alreadyRiding) holdGroundedTowerRider(brain, a);
   brain._tail(dt, move, wantYaw, wantPitch, aimDist, move.lengthSq() > 0.01);
   if (alreadyRiding) holdGroundedTowerRider(brain, a);
@@ -717,6 +726,8 @@ export function installRankedBots(api = {}) {
     const savedLaPath = this._laPath;
     const savedLaTi = this._laTi;
 
+    const carrier = engine.mode === 'rainmaker' && engine.rule?.state?.carrier === actorId(actor);
+    this._rankedCarrier = carrier;
     let nativeTail = null;
     const hadOwnTail = Object.prototype.hasOwnProperty.call(this, '_tail');
     const oldTail = this._tail;
@@ -746,8 +757,10 @@ export function installRankedBots(api = {}) {
     // genuinely visible duels and resume objective steering when they end.
     const enemy = this.target;
     const enemyHidden = botCoverIsTargetHidden(this) || Boolean(this._perception && !this._perception.visible);
-    const trackedEnemy = enemy?.alive ? (typeof this._trackedTarget === 'function' ? this._trackedTarget() : enemy) : null;
-    const enemyDist = trackedEnemy?.pos ? Math.hypot(trackedEnemy.pos.x - actor.pos.x, trackedEnemy.pos.z - actor.pos.z) : Infinity;
+    const enemyPos = this._perception
+      ? this._perception.pos
+      : (enemy?.alive && !enemyHidden ? (typeof this._trackedTarget === 'function' ? this._trackedTarget()?.pos : enemy.pos) : null);
+    const enemyDist = enemyPos ? Math.hypot(enemyPos.x - actor.pos.x, enemyPos.z - actor.pos.z) : Infinity;
     const rankedEscort = engine.mode === 'rainmaker'
       && escortAction(goal?.action)
       && engine.rule?.state?.carrier !== actorId(actor)
@@ -757,8 +770,6 @@ export function installRankedBots(api = {}) {
     // the throw itself is already in reach.
     const clamCombat = engine.mode === 'clams' && (clamCombatAction(goal.action)
       || goal.action === 'throw' && !clamThrowAim(actor, goal, engine)?.reachable);
-    const carrier = engine.mode === 'rainmaker' && engine.rule?.state?.carrier === actorId(actor);
-    this._rankedCarrier = carrier;
     // Refill owns its swim/paint cycle until the native controller releases it.
     // Replacing it with an objective fire input strands an empty tank on land.
     const refill = !carrier && this.mode === 'refill';
