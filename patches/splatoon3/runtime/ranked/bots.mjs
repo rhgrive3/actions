@@ -458,10 +458,13 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower) {
   const towerRide = towerRideEarly;
   const towerPlatformAction = towerPlatformEarly;
   const alreadyRiding = alreadyRidingEarly;
+  let towerBoardAllowed = true;
   if (navFlags.reachability && towerRide && !sourceBoarding && !alreadyRiding) {
     const hs = Math.max(0.8, finite(engine.stage?.tower?.halfSize, 1.4));
     if (computeTowerBoardMove(a, target, engine.rule?.state?.vel, hs, horizontal, dy, _navBoardScratch, G?.level)) {
       move.set(_navBoardScratch.x, 0, _navBoardScratch.z);
+    } else if (horizontal <= hs + 1.55) {
+      towerBoardAllowed = false;
     }
   }
   if (alreadyRiding) move.set(0, 0, 0);
@@ -497,7 +500,7 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower) {
   // Hop onto the moving tower deck when the route reaches its side. The
   // normal path graph remains authoritative for safe approach and edge checks.
   const maxHopDy = finite(PLAYER?.jumpVel, 8.4) ** 2 / (2 * Math.max(1, finite(PLAYER?.gravity, 25))) + 0.22;
-  if (towerRide && !sourceBoarding && !alreadyRiding && a.grounded && dy > 0.25 && dy <= maxHopDy
+  if (towerRide && towerBoardAllowed && !sourceBoarding && !alreadyRiding && a.grounded && dy > 0.25 && dy <= maxHopDy
     && horizontal <= finite(engine.stage?.tower?.halfSize, 1.4) + (navFlags.reachability ? 1.55 : 1.35) && brain.jumpCd <= 0) {
     it.jump = true; brain.jumpCd = 0.65;
   }

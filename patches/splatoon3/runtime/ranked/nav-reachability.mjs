@@ -711,10 +711,8 @@ export function guardWaterEdgeVelocity(actor, move, level, fallDeathY = -1.5) {
   const vz = Number.isFinite(actor.vel?.z) ? actor.vel.z : 0;
   const speed = Math.hypot(vx, vz);
 
-  const isWet = (x, z) => {
-    const gy = level.groundHeight(x, z, py + 0.6);
-    return gy === -Infinity || gy < fallDeathY;
-  };
+  // Matches actor.js:337 & bot-navigation-adapter.mjs:11 (supported dry docks below sea level are walkable).
+  const isWet = (x, z) => level.groundHeight(x, z, py + 0.6) === -Infinity;
 
   if (speed >= 2.2) {
     const ux = vx / speed;
@@ -724,7 +722,7 @@ export function guardWaterEdgeVelocity(actor, move, level, fallDeathY = -1.5) {
     const maxLook = Math.min(3.0, 0.55 + speed * tLook);
     const midLook = maxLook * 0.55;
     if (isWet(px + ux * midLook, pz + uz * midLook) || isWet(px + ux * maxLook, pz + uz * maxLook)) {
-      if (actor.intent) actor.intent.squid = false;
+      if (actor.intent) { actor.intent.squid = false; actor.intent.jump = false; }
       actor._s3BotFormIntentBypass = false;
       const bx = -ux;
       const bz = -uz;
@@ -758,7 +756,7 @@ export function guardWaterEdgeVelocity(actor, move, level, fallDeathY = -1.5) {
     const mz = move.z / ml;
     const look = Math.min(2.6, 1.2 + speed * 0.15);
     if (isWet(px + mx * look, pz + mz * look)) {
-      if (actor.intent) actor.intent.squid = false;
+      if (actor.intent) { actor.intent.squid = false; actor.intent.jump = false; }
       actor._s3BotFormIntentBypass = false;
       if (isWet(px + mx * 1.3, pz + mz * 1.3)) {
         move.set(move.x * 0.55, 0, move.z * 0.55);

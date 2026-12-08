@@ -91,10 +91,9 @@ function isReadyPress(actor) {
  * Strict wall climbability check: excludes unpaintable walls, glass/noPaint,
  * grates, rails, roofs, perches, hidden prop colliders, and tower sides.
  */
-function isTrueSea(level, x, z, fallDeathY) {
+function isTrueSea(level, x, z) {
   if (!level || typeof level.groundHeight !== 'function') return false;
-  const gy = level.groundHeight(x, z, 50);
-  return gy === -Infinity || gy < fallDeathY;
+  return level.groundHeight(x, z, 50) === -Infinity;
 }
 
 function nearTrueSea(level, x, z, r, fallDeathY) {
