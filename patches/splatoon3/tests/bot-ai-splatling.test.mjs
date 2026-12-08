@@ -798,3 +798,78 @@ test('Hydra (s3-spinner-hyper) strictly holds 1.00 full-charge at mid combat for
   });
   assert.equal(actor.intent.fire, true, 'Hydra preserves high charge across brief 0.85s LOS break');
 });
+
+test('D1/D2/D3 Turf Paint: Hydra & Heavy Edit set ctx.holdKid on release tick, Heavy Edit bounces forward sweep with overrides & strictly holds 1.00 full charge, non-targets untouched', () => {
+  const G = { match: { mode: 'turf', time: 100 } };
+
+  // D1: Charge-release tick sets ctx.holdKid = true for hyper & hypershort so bots.js swim-transit cannot squid-cancel
+  for (const [weaponId, sourceMainActor] of [
+    ['s3-spinner-hyper', 'WeaponSpinnerHyper'],
+    ['s3-spinner-hypershort', 'WeaponSpinnerHyperShort'],
+  ]) {
+    const brain = { _turfPaintLatch: true, _turfPaintValidated: true, _splatlingShotCount: 1, t: 1.0 };
+    const actor = makeActor({
+      id: 41,
+      weapon: { id: weaponId, sourceMainActor, range: weaponId === 's3-spinner-hyper' ? 24.5 : 17 },
+      wr: { charging: true, streaming: false, charge: 1.0, cooldown: 0 },
+      groundTeam: 1,
+    });
+    const ctx = { pitchReady: true, wantPaintNow: true, holdKid: false };
+    applySplatlingTurfPaint(brain, G, actor, 1 / 60, makeMove(0, 1), true, 0, 0.80, ctx);
+    assert.equal(actor.intent.fire, false, `${weaponId} releases full charge`);
+    assert.equal(actor.intent.squid, false, `${weaponId} stays kid on release tick`);
+    assert.equal(ctx.holdKid, true, `${weaponId} sets ctx.holdKid=true on release tick`);
+  }
+
+  // Non-target isolation for D1: standard/quick/downpour/serein do NOT set ctx.holdKid
+  for (const [weaponId, sourceMainActor, releaseChg] of [
+    ['s3-spinner-quick', 'WeaponSpinnerQuick', 1.0],
+    ['splatling', 'WeaponSpinnerStandard', 1.0],
+    ['s3-spinner-downpour', 'WeaponSpinnerDownpour', 0.27],
+    ['s3-spinner-serein', 'WeaponSpinnerSerein', 1.0],
+  ]) {
+    const brain = { _turfPaintLatch: true, _turfPaintValidated: true, _splatlingShotCount: 1, t: 1.0 };
+    const actor = makeActor({
+      id: 42,
+      weapon: { id: weaponId, sourceMainActor, range: 18 },
+      wr: { charging: true, streaming: false, charge: releaseChg, cooldown: 0 },
+      groundTeam: 1,
+    });
+    const ctx = { pitchReady: true, wantPaintNow: true, holdKid: false };
+    applySplatlingTurfPaint(brain, G, actor, 1 / 60, makeMove(0, 1), true, 0, 0.80, ctx);
+    assert.equal(ctx.holdKid, false, `non-target ${weaponId} must not set ctx.holdKid`);
+  }
+
+  // D3: Heavy Edit strictly holds past 0.985 in turf paint so WeaponFullChargeParam (3F / 180F) always fires
+  for (let shot = 0; shot < 8; shot++) {
+    const brain = { _turfPaintLatch: true, _turfPaintValidated: true, _splatlingShotCount: shot, t: 1.0 };
+    const actor = makeActor({
+      id: 43,
+      weapon: { id: 's3-spinner-hypershort', sourceMainActor: 'WeaponSpinnerHyperShort', range: 17 },
+      wr: { charging: true, streaming: false, charge: 0.985, cooldown: 0 },
+      groundTeam: 1,
+    });
+    applySplatlingTurfPaint(brain, G, actor, 1 / 60, makeMove(0, 1), true, 0, 0.80, { pitchReady: true, wantPaintNow: true });
+    assert.equal(actor.intent.fire, true, `Heavy Edit shot ${shot} holds past 0.985 to guarantee 1.00 3F full-charge`);
+  }
+
+  // D2: Heavy Edit 3.0s turf stream bounces cleanly inside forward [-halfArc, +halfArc] without behind-spin
+  // and applies override paintStrafe (0.50 > arch default 0.40)
+  const editBrain = { _turfPaintLatch: true, _turfPaintValidated: true, _splatlingShotCount: 1, t: 1.0 };
+  const editActor = makeActor({
+    id: 44,
+    weapon: { id: 's3-spinner-hypershort', sourceMainActor: 'WeaponSpinnerHyperShort', range: 17 },
+    wr: { charging: false, streaming: true, burstFrac: 0.85, cooldown: 0 },
+    groundTeam: 1,
+  });
+  let maxMoveX = 0;
+  for (let i = 0; i < 200; i++) {
+    const mv = makeMove(0, 1);
+    const aim = applySplatlingTurfPaint(editBrain, G, editActor, 1 / 60, mv, true, 0, 0.70, {
+      pitchReady: true, wantPaintNow: true,
+    });
+    assert.ok(aim && Math.abs(aim.wantYaw) <= 1.05, `Heavy Edit stream sweep stays in forward arc at frame ${i}, got ${aim?.wantYaw}`);
+    if (Math.abs(mv.x) > maxMoveX) maxMoveX = Math.abs(mv.x);
+  }
+  assert.ok(maxMoveX > 0.43, `Heavy Edit uses override paintStrafe (0.50), got maxMoveX=${maxMoveX.toFixed(4)}`);
+});

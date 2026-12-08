@@ -251,9 +251,9 @@ export const SPLATLING_ARCHETYPES = Object.freeze({
     key: 'hypershort',
     id: 's3-spinner-hypershort',
     sourceMainActor: 'WeaponSpinnerHyperShort',
-    // Turf paint (baseline 0.99 +/- 0.01 cadence avoids float-rounding charge stalls while preserving 1458+ paint)
-    paintTargetSpin: 0.99,
-    paintSpinJitter: 0.01, // 0.98..1.00
+    // Turf paint (strict 1.00 full-charge triggers WeaponFullChargeParam 3F / 180F stream)
+    paintTargetSpin: 1.0,
+    paintSpinJitter: 0.0, // Strict 1.00 for 3F rapid-fire
     paintSweepSpeed: 2.40,
     monoSweepRate: 1.40,
     monoHalfArc: 0.90,
@@ -674,12 +674,12 @@ export function applySplatlingTurfPaint(brain, G, actor, dt, move, wantMove, bas
         }
         const skipBoost = localNeed < 0.25 ? 1.60 : (localNeed < 0.45 ? 1.22 : 1.0);
         const remToEnd = wrapAngle(brain._splatlingSweepEnd - brain._splatlingSweepYaw) * dir;
-        const isHyper = arch.key === 'hyper';
-        const baseRate = (isHyper && Number.isFinite(_spOv?.monoSweepRate))
+        const isLongStream = arch.key === 'hyper' || arch.key === 'hypershort';
+        const baseRate = (isLongStream && Number.isFinite(_spOv?.monoSweepRate))
           ? _spOv.monoSweepRate
           : (arch.monoSweepRate || 1.05);
-        if (isHyper && remToEnd <= 0) {
-          // Hydra 4.33s stream: bounce cleanly inside forward [-halfArc, +halfArc] instead of over-spinning behind
+        if (isLongStream && remToEnd <= 0) {
+          // Hydra (4.33s) & Heavy Edit (3.0s) streams: bounce cleanly inside forward [-halfArc, +halfArc] instead of over-spinning behind
           const newDir = -dir;
           brain._splatlingSweepDir = newDir;
           brain._splatlingSweepYaw = brain._splatlingSweepEnd;
@@ -699,7 +699,7 @@ export function applySplatlingTurfPaint(brain, G, actor, dt, move, wantMove, bas
     if (wantMove && move) {
       const hasNav = Array.isArray(brain?.path) && brain.path.length > 1 && (G?.nav?.nodes?.length || 0) > 4;
       const pathScale = ctx?.suppressStrafe ? 0 : (hasNav ? getSplatlingPathStrafeScale(brain, G, actor, w, ctx) : 1.0);
-      const _spOvStrafe = arch.key === 'hyper' ? getWeaponTurfOverride(actor.weapon) : null;
+      const _spOvStrafe = (arch.key === 'hyper' || arch.key === 'hypershort') ? getWeaponTurfOverride(actor.weapon) : null;
       const baseStrafe = Number.isFinite(_spOvStrafe?.paintStrafe) ? _spOvStrafe.paintStrafe : arch.paintStrafe;
       const strafe = baseStrafe * pathScale;
       if (strafe > 0) {
@@ -755,6 +755,7 @@ export function applySplatlingTurfPaint(brain, G, actor, dt, move, wantMove, bas
       } else {
         it.fire = false;
         it.squid = false;
+        if (ctx && (arch.key === 'hyper' || arch.key === 'hypershort')) ctx.holdKid = true;
         if (brain) {
           brain._splatlingHold = 0;
           brain._splatlingPaintKeepCount = 0;
