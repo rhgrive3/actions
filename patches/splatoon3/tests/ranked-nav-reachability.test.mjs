@@ -14,6 +14,7 @@ import {
   computeTowerBoardMove,
   computeTowerPoleOrbit,
   isDropEdgeProgressSafe,
+  guardWaterEdgeVelocity,
 } from '../runtime/ranked/nav-reachability.mjs';
 
 const ALL_STAGES = ['tidewater', 'kelpline', 'halyard', 'cargo', 'scorch'];
@@ -237,4 +238,21 @@ test('computeTowerPoleOrbit assigns opposite angular directions for all 1v1 pair
   const ang0 = a0.pos.x * out0.z - a0.pos.z * out0.x;
   const ang1 = a1.pos.x * out1.z - a1.pos.z * out1.x;
   assert.ok(ang0 * ang1 < 0, `expected opposite angular directions, got ang0=${ang0}, ang1=${ang1}`);
+});
+
+test('guardWaterEdgeVelocity brakes high-speed squid inertia sliding toward water cliff', () => {
+  // Cliff at z > 10 is sea (-Infinity); bot at z=9.0 moving at 11.2 m/s toward +Z while turning -X.
+  const level = { groundHeight: (x, z) => (z > 10 ? -Infinity : 0) };
+  const actor = {
+    grounded: true,
+    form: 'squid',
+    pos: { x: 0, y: 0, z: 9.0 },
+    vel: { x: 0, y: 0, z: 11.2 },
+    intent: { squid: true },
+  };
+  const move = { x: -1, y: 0, z: 0, set(x, y, z) { this.x = x; this.y = y; this.z = z; } };
+  const braked = guardWaterEdgeVelocity(actor, move, level, -1.5);
+  assert.equal(braked, true);
+  assert.equal(actor.intent.squid, false, 'must exit squid for kid-form braking');
+  assert.ok(move.z < -0.5, `must steer inland (-Z) against +Z inertia, got move.z=${move.z}`);
 });

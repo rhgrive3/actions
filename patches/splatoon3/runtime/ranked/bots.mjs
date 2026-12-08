@@ -19,7 +19,7 @@ import {
 import { selectRankedRoute, resetRankedRouteState } from './nav-routes.mjs';
 import { applyRankedNavMovementPaint, clearRankedTransitLatches } from './nav-movement-paint.mjs';
 import { getWallClimbIndex, findWallClimbCandidate, updateRankedWallClimb, resetRankedWallClimbState } from './nav-wall-climb.mjs';
-import { getNavTopologyCache, consumeAstarBudget, towerApproachPathFast, computeTowerBoardMove, computeTowerPoleOrbit, isDropEdgeProgressSafe } from './nav-reachability.mjs';
+import { getNavTopologyCache, consumeAstarBudget, towerApproachPathFast, computeTowerBoardMove, computeTowerPoleOrbit, isDropEdgeProgressSafe, guardWaterEdgeVelocity } from './nav-reachability.mjs';
 const _navBoardScratch = { x: 0, y: 0, z: 0 };
 const DEFAULT_NAV_FLAGS = Object.freeze({ routes: true, paint: true, climb: true, reachability: true });
 function navTacticsFlags(G) {
@@ -395,7 +395,7 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower) {
       brain._rankedPathRef = brain.path;
       brain._rankedGoalKey = key;
       brain._rankedGoalPos = { ...target };
-      brain.repath = action === 'ride' ? 0.45 : (brain._rankedAltRoute ? 1.2 : 0.7);
+      brain.repath = action === 'ride' ? 0.45 : (brain._rankedAltRoute && engine.mode !== 'clams' ? 1.2 : 0.7);
       brain._rankedPathRetry = (navFlags.reachability && towerRideEarly) ? 0.35 : 0;
     } else {
       brain._rankedPathRef = brain.path;
@@ -460,7 +460,8 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower) {
   const alreadyRiding = alreadyRidingEarly;
   if (navFlags.reachability && towerRide && !sourceBoarding && !alreadyRiding) {
     const hs = Math.max(0.8, finite(engine.stage?.tower?.halfSize, 1.4));
-    if (computeTowerBoardMove(a, target, engine.rule?.state?.vel, hs, horizontal, dy, _navBoardScratch)) {
+    if ((pathFinished || horizontal <= hs + 1.05)
+      && computeTowerBoardMove(a, target, engine.rule?.state?.vel, hs, horizontal, dy, _navBoardScratch, G?.level)) {
       move.set(_navBoardScratch.x, 0, _navBoardScratch.z);
     }
   }
@@ -476,7 +477,7 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower) {
     && finite(a.ink, 0) > 2;
   it.sub = false;
   it.special = originalSpecial;
-  it.squid = a.groundTeam === 1 && horizontal > 3 && (!it.fire || action === 'carry');
+  it.squid = a.groundTeam === 1 && horizontal > 3 && (!it.fire || action === 'carry') && !(brain._accidentalClimbCd > 0);
   it.jump = originalJump;
   it.throw = false;
 
@@ -496,24 +497,25 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower) {
 
   // Hop onto the moving tower deck when the route reaches its side. The
   // normal path graph remains authoritative for safe approach and edge checks.
-  if (towerRide && !sourceBoarding && !alreadyRiding && a.grounded && dy > 0.25
+  const maxHopDy = finite(PLAYER?.jumpVel, 8.4) ** 2 / (2 * Math.max(1, finite(PLAYER?.gravity, 25))) + 0.22;
+  if (towerRide && !sourceBoarding && !alreadyRiding && a.grounded && dy > 0.25 && dy <= maxHopDy
     && horizontal <= finite(engine.stage?.tower?.halfSize, 1.4) + (navFlags.reachability ? 1.55 : 1.35) && brain.jumpCd <= 0) {
     it.jump = true; brain.jumpCd = 0.65;
   }
 
-  // A walk edge can end on a raised lip that the native collision step
-  // cannot climb. Objective replanning resets the generic stuck timer, so
-  // recover with ordinary jump input only at a nearby, reachable path node.
-  if (engine.mode === 'clams' && action === 'throw') {
+  // A walk edge can end on a raised lip (0.35 < dy <= 0.50m) that the native
+  // collision stepUp (0.35m) cannot climb. Recover with ordinary jump input
+  // across all ranked actions when stalled at a nearby reachable path node.
+  if (!alreadyRiding && !(engine.mode === 'rainmaker' && action === 'carry')) {
     const node = G.nav?.nodes?.[brain.path?.[brain.pi]];
     if (node && a.grounded && specialAllowsMain(a) && brain.jumpCd <= 0
-      && Math.hypot(a.vel.x, a.vel.z) < 0.8
-      && Math.hypot(node.x - a.pos.x, node.z - a.pos.z) < 1.6
-      && node.y - a.pos.y > 0.35
-      && node.y - a.pos.y <= finite(PLAYER?.jumpVel, 8.4) ** 2 / (2 * Math.max(1, finite(PLAYER?.gravity, 25))) + 0.1) {
+      && Math.hypot(a.vel.x, a.vel.z) < 1.2
+      && Math.hypot(node.x - a.pos.x, node.z - a.pos.z) < 1.65
+      && node.y - a.pos.y > 0.28
+      && node.y - a.pos.y <= maxHopDy) {
       it.squid = false;
       it.jump = true;
-      brain.jumpCd = 0.65;
+      brain.jumpCd = 0.55;
     }
   }
 
@@ -735,6 +737,9 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower) {
   brain.mode = 'ranked';
   brain._bombAim = false;
   brain._releaseBomb = false;
+  if (navFlags.reachability && !alreadyRiding && G?.level) {
+    guardWaterEdgeVelocity(a, move, G.level, finite(PLAYER?.fallDeathY, -1.5));
+  }
   if (alreadyRiding) holdGroundedTowerRider(brain, a);
   brain._tail(dt, move, wantYaw, wantPitch, aimDist, move.lengthSq() > 0.01);
   if (alreadyRiding) holdGroundedTowerRider(brain, a);

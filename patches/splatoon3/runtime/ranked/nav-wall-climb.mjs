@@ -8,9 +8,9 @@ const CLIMB_MAX_RISE = 4.5;
 const FIRST_NORMAL_MAX_Y = 0.2;
 const FIRST_NORMAL_DOT_MAX = -0.55; // Supports rotated OBOX stages (e.g. cargo) while > climbAttachDot (0.5)
 const CONTINUITY_DOT_MIN = 0.95;
-const PAINT_PHASE_TIMEOUT = 2.2;
-const TOTAL_CLIMB_TIMEOUT = 5.0;
-const CLIMB_STALL_TIMEOUT = 1.8;
+const PAINT_PHASE_TIMEOUT = 1.5;
+const TOTAL_CLIMB_TIMEOUT = 4.6;
+const CLIMB_STALL_TIMEOUT = 1.2;
 const MANTLE_TIMEOUT = 0.75;
 const BLACKLIST_DURATION = 8.0;
 const MAX_REPAINT_RETRIES = 2;
@@ -91,6 +91,21 @@ function isReadyPress(actor) {
  * Strict wall climbability check: excludes unpaintable walls, glass/noPaint,
  * grates, rails, roofs, perches, hidden prop colliders, and tower sides.
  */
+function isTrueSea(level, x, z, fallDeathY) {
+  if (!level || typeof level.groundHeight !== 'function') return false;
+  const gy = level.groundHeight(x, z, 50);
+  return gy === -Infinity || gy < fallDeathY;
+}
+
+function nearTrueSea(level, x, z, r, fallDeathY) {
+  if (!level || typeof level.groundHeight !== 'function') return false;
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2;
+    if (isTrueSea(level, x + Math.cos(a) * r, z + Math.sin(a) * r, fallDeathY)) return true;
+  }
+  return false;
+}
+
 export function isClimbableWallFace(level, blockId, faceId, requireAtlas = true) {
   if (!level || faceId < 0 || blockId < 0) return false;
   const f = level.faces?.[faceId];
@@ -224,6 +239,15 @@ export function getWallClimbIndex(nav, level, physics, PLAYER) {
         const stanceDist = clamp((rise - 0.5) / Math.tan(0.85), 1.4, 3.6);
         const sx = _sWallPt.x + _sNormal.x * stanceDist;
         const sz = _sWallPt.z + _sNormal.z * stanceDist;
+        // Exclude climb edges whose landing, stance, push-back, or mantle overshoot is over true sea.
+        if (nearTrueSea(level, lower.x, lower.z, 0.95, fallDeathY)
+          || nearTrueSea(level, sx, sz, 0.95, fallDeathY)
+          || nearTrueSea(level, upper.x, upper.z, 0.95, fallDeathY)
+          || isTrueSea(level, sx + _sNormal.x * 1.0, sz + _sNormal.z * 1.0, fallDeathY)
+          || isTrueSea(level, lower.x + _sNormal.x * 1.0, lower.z + _sNormal.z * 1.0, fallDeathY)
+          || isTrueSea(level, upper.x - _sNormal.x * 0.9, upper.z - _sNormal.z * 0.9, fallDeathY)) {
+          continue;
+        }
         for (let k = 0; k <= 4; k++) {
           const t = k / 4;
           const px = lower.x + (sx - lower.x) * t;
@@ -438,6 +462,11 @@ function abortWallClimb(brain, edge, nowT, pushNormal = false) {
     it.jump = false;
     if (pushNormal && edge?.normal) {
       it.move.set(edge.normal[0], 0, edge.normal[2]);
+      if (brain.a?.grounded && typeof brain._edgeGuard === 'function') {
+        brain._edgeGuard(brain.a, it.move);
+      } else if (brain.a && !brain.a.grounded) {
+        it.move.set(0, 0, 0);
+      }
     }
   }
   brain._rankedWallClimb = null;
@@ -487,8 +516,18 @@ export function updateRankedWallClimb(brain, G, dt, PLAYER = null) {
       aligned = toL < 0.25 || ((toX * (-nx) + toZ * (-nz)) / (toL * nl)) > 0.25;
     }
     const goalHigher = !!(nextNode && nextNode.y > a.pos.y + 0.5 && aligned);
+    if (!brain._incidentalClimbT) {
+      brain._incidentalClimbLastY = a.pos.y;
+      brain._incidentalClimbStallT = 0;
+    } else if (a.pos.y > (brain._incidentalClimbLastY ?? a.pos.y) + 0.12) {
+      brain._incidentalClimbLastY = a.pos.y;
+      brain._incidentalClimbStallT = 0;
+    } else {
+      brain._incidentalClimbStallT = (brain._incidentalClimbStallT || 0) + safeDt;
+    }
     brain._incidentalClimbT = (brain._incidentalClimbT || 0) + safeDt;
-    if (goalHigher && (brain._accidentalClimbCd || 0) <= 0 && brain._incidentalClimbT <= 0.9) {
+    if (goalHigher && (brain._accidentalClimbCd || 0) <= 0
+      && brain._incidentalClimbT <= 0.45 && (brain._incidentalClimbStallT || 0) <= 0.22) {
       brain._rankedWallClimbActive = true;
       brain._navClimbIntent = false;
       it.fire = false;
@@ -504,7 +543,8 @@ export function updateRankedWallClimb(brain, G, dt, PLAYER = null) {
     brain._rankedWallClimbActive = false;
     brain._navClimbIntent = false;
     brain._incidentalClimbT = 0;
-    brain._accidentalClimbCd = 0.30;
+    brain._incidentalClimbStallT = 0;
+    brain._accidentalClimbCd = 0.65;
     it.squid = false;
     it.fire = false;
     it.jump = false;
@@ -621,6 +661,7 @@ export function updateRankedWallClimb(brain, G, dt, PLAYER = null) {
     const ml = Math.hypot(mx, mz);
     if (ml > 0.05) it.move.set(mx / ml, 0, mz / ml);
     else it.move.set(-edge.normal[0], 0, -edge.normal[2]);
+    if (a.grounded && typeof brain._edgeGuard === 'function') brain._edgeGuard(a, it.move);
     // Avoid falling through a grate at the top landing.
     it.squid = !(edge.upperGrate || a.ground?.grate);
     if (a.grounded && a.pos.y >= edge.upper[1] - 0.5) {
@@ -675,6 +716,7 @@ export function updateRankedWallClimb(brain, G, dt, PLAYER = null) {
     st.phase = dStance > 0.65 ? 'APPROACH_STANCE' : 'PAINT_WALL';
     if (dStance > 0.22) {
       it.move.set(dStanceX / dStance, 0, dStanceZ / dStance);
+      if (a.grounded && typeof brain._edgeGuard === 'function') brain._edgeGuard(a, it.move);
     }
 
     // Aim directly at the unpainted wall sample with smooth turn rate.
@@ -737,6 +779,7 @@ export function updateRankedWallClimb(brain, G, dt, PLAYER = null) {
 
   if (!a.climbing && a.pos.y < edge.upper[1] - 0.35 && distToSpine > 0.35) {
     it.move.set(dxSpine / distToSpine, 0, dzSpine / distToSpine);
+    if (a.grounded && typeof brain._edgeGuard === 'function') brain._edgeGuard(a, it.move);
   } else {
     const mx = -nx + sideX * 2.5;
     const mz = -nz + sideZ * 2.5;

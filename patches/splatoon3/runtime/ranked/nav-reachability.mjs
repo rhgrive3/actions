@@ -558,16 +558,26 @@ export function towerApproachPathFast(actor, nav, towerPos, halfSize, nativeTowe
  * deck when an unboarded bot is within jump-boarding distance (<= halfSize + 1.55),
  * eliminating the old `approachHorizontal > 0.8` dead zone where bots jumped in place.
  */
-export function computeTowerBoardMove(actor, towerPos, towerVel, halfSize, horizontal, dy, outMove) {
+export function computeTowerBoardMove(actor, towerPos, towerVel, halfSize, horizontal, dy, outMove, level = null) {
   if (!actor || !outMove || !readVec3(actor.pos, _actorPosBuf) || !readVec3(towerPos, _towerPosBuf)) {
     return false;
   }
   const hs = Math.max(0.8, finite(halfSize, 1.4));
-  const ax = _actorPosBuf[0], az = _actorPosBuf[2];
+  const ax = _actorPosBuf[0], ay = _actorPosBuf[1], az = _actorPosBuf[2];
   const tx = _towerPosBuf[0], tz = _towerPosBuf[2];
   if (Number.isFinite(dy) && (dy > 1.55 || dy < -1.2)) return false;
   const dist = Number.isFinite(horizontal) ? horizontal : Math.hypot(tx - ax, tz - az);
   if (dist > hs + 1.55 || dist <= 0.05) return false;
+
+  // Reject wide over-sea boarding leaps onto a Tower passing over water.
+  if (level && typeof level.groundHeight === 'function' && dist > hs + 0.65) {
+    const gapX = (ax + tx) * 0.5;
+    const gapZ = (az + tz) * 0.5;
+    if (level.groundHeight(gapX, gapZ, ay + 0.6) === -Infinity
+      && (dist > hs + 1.05 || (Number.isFinite(dy) && dy > 1.05))) {
+      return false;
+    }
+  }
 
   let vx = 0, vz = 0;
   if (towerVel && readVec3(towerVel, _towerVelBuf)) {
@@ -683,4 +693,76 @@ export function isDropEdgeProgressSafe(brain, nav, actor) {
   const ay = Array.isArray(actor.pos) ? actor.pos[1] : actor.pos.y;
   if (!Number.isFinite(ay)) return true;
   return (ay - curNode.y) <= 0.45;
+}
+
+/**
+ * Velocity-aware water-edge braking guard for high-speed squid swimming (10-12 m/s).
+ * Upstream _edgeGuard only probes desired input `move`, allowing squid inertia along
+ * `actor.vel` to slide off water corners. Uses generic `level.groundHeight` only.
+ */
+export function guardWaterEdgeVelocity(actor, move, level, fallDeathY = -1.5) {
+  if (!actor?.pos || !actor.grounded || !move || typeof move.set !== 'function') return false;
+  if (!level || typeof level.groundHeight !== 'function') return false;
+
+  const px = actor.pos.x;
+  const py = actor.pos.y;
+  const pz = actor.pos.z;
+  const vx = Number.isFinite(actor.vel?.x) ? actor.vel.x : 0;
+  const vz = Number.isFinite(actor.vel?.z) ? actor.vel.z : 0;
+  const speed = Math.hypot(vx, vz);
+
+  const isWet = (x, z) => {
+    const gy = level.groundHeight(x, z, py + 0.6);
+    return gy === -Infinity || gy < fallDeathY;
+  };
+
+  if (speed >= 2.2) {
+    const ux = vx / speed;
+    const uz = vz / speed;
+    const isSquid = actor.form === 'squid' || Boolean(actor.intent?.squid);
+    const tLook = isSquid ? 0.28 : 0.16;
+    const maxLook = Math.min(3.0, 0.55 + speed * tLook);
+    const midLook = maxLook * 0.55;
+    if (isWet(px + ux * midLook, pz + uz * midLook) || isWet(px + ux * maxLook, pz + uz * maxLook)) {
+      if (actor.intent) actor.intent.squid = false;
+      const bx = -ux;
+      const bz = -uz;
+      if (!isWet(px + bx * 1.1, pz + bz * 1.1)) {
+        const mx = (move.x || 0) * 0.25 + bx * 0.85;
+        const mz = (move.z || 0) * 0.25 + bz * 0.85;
+        const ml = Math.hypot(mx, mz);
+        if (ml > 1e-4) move.set(mx / ml, 0, mz / ml);
+        else move.set(bx, 0, bz);
+        return true;
+      }
+      const angles = [0.75, -0.75, 1.5, -1.5, 2.25, -2.25];
+      for (let i = 0; i < angles.length; i++) {
+        const c = Math.cos(angles[i]);
+        const sn = Math.sin(angles[i]);
+        const rx = bx * c + bz * sn;
+        const rz = -bx * sn + bz * c;
+        if (!isWet(px + rx * 1.1, pz + rz * 1.1)) {
+          move.set(rx, 0, rz);
+          return true;
+        }
+      }
+      move.set(0, 0, 0);
+      return true;
+    }
+  }
+
+  const ml = Math.hypot(move.x || 0, move.z || 0);
+  if (ml > 0.1 && (actor.intent?.squid || actor.form === 'squid')) {
+    const mx = move.x / ml;
+    const mz = move.z / ml;
+    const look = Math.min(2.6, 1.2 + speed * 0.15);
+    if (isWet(px + mx * look, pz + mz * look)) {
+      if (actor.intent) actor.intent.squid = false;
+      if (isWet(px + mx * 1.3, pz + mz * 1.3)) {
+        move.set(move.x * 0.55, 0, move.z * 0.55);
+      }
+      return true;
+    }
+  }
+  return false;
 }

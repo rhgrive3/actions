@@ -27,6 +27,44 @@ const _probePos = { x: 0, y: 0, z: 0 };
 
 // Legal teammate death memory keyed per G object (tracks only same-team alive->dead).
 const _allyDeathBook = new WeakMap();
+// Per-NavGraph water/cliff-edge risk mask (0=inland safe, 1=near water/narrow, 2=cliff edge).
+const _waterRiskCache = new WeakMap();
+const _WATER_DIRS = [
+  [1, 0], [-1, 0], [0, 1], [0, -1],
+  [0.7071, 0.7071], [-0.7071, 0.7071], [0.7071, -0.7071], [-0.7071, -0.7071],
+];
+
+function getWaterRiskMask(nav, level) {
+  if (!nav?.nodes?.length || !level || typeof level.groundHeight !== 'function') return null;
+  let mask = _waterRiskCache.get(nav);
+  if (mask && mask.length === nav.nodes.length) return mask;
+  const nodes = nav.nodes;
+  mask = new Uint8Array(nodes.length);
+  const valid = nav.valid;
+  for (let i = 0; i < nodes.length; i++) {
+    if (valid && !valid[i]) continue;
+    const n = nodes[i];
+    if (!n) continue;
+    const deg = n.nb ? n.nb.length : 0;
+    let risk = deg <= 4 ? 2 : (deg <= 5 ? 1 : 0);
+    if (risk < 2) {
+      for (let d = 0; d < 8; d++) {
+        const dx = _WATER_DIRS[d][0];
+        const dz = _WATER_DIRS[d][1];
+        if (level.groundHeight(n.x + dx * 1.25, n.z + dz * 1.25, n.y + 0.6) === -Infinity) {
+          risk = 2;
+          break;
+        }
+        if (risk < 1 && level.groundHeight(n.x + dx * 2.1, n.z + dz * 2.1, n.y + 0.6) === -Infinity) {
+          risk = 1;
+        }
+      }
+    }
+    mask[i] = risk;
+  }
+  _waterRiskCache.set(nav, mask);
+  return mask;
+}
 
 const finite = (n, fallback = 0) => (Number.isFinite(n) ? n : fallback);
 
@@ -86,6 +124,17 @@ function computeUrgency(engine, action, straightDist, teamPlan, opts) {
     const minCount = Math.min(finite(counts[0], 100), finite(counts[1], 100));
     if (minCount <= 15) u = Math.max(u, 0.88);
     else if (minCount <= 30) u = Math.max(u, 0.55);
+  }
+  if (engine?.mode === 'clams' && (action === 'throw' || action === 'carry')) {
+    const baskets = engine.rule?.state?.baskets;
+    if (Array.isArray(baskets)) {
+      for (let bi = 0; bi < baskets.length; bi++) {
+        if (baskets[bi]?.barrierOpen && !baskets[bi]?.tucked) {
+          u = Math.max(u, 0.88);
+          break;
+        }
+      }
+    }
   }
   if (action === 'throw' && straightDist <= 28) u = Math.max(u, 0.90);
   if ((action === 'ride' || action === 'carry') && straightDist <= 14) u = Math.max(u, 0.88);
@@ -368,6 +417,7 @@ function selectBestPreScoredAnchor(
   const nx = uz, nz = -ux;
   const midNode = nodes[p0[p0.length >> 1]] || s;
   const mainSccMask = opts.mainSccMask || null;
+  const waterRisk = opts._waterRisk || null;
   const team = actor.team;
   const laneHint = teamPlan?.laneHint || null;
   const slotPrefLeft = (finite(actor.slot, 0) % 2) === 0;
@@ -388,6 +438,8 @@ function selectBestPreScoredAnchor(
         const vid = nav.nearest(_probePos, 2.5);
         if (vid < 0 || !nav.valid?.[vid]) continue;
         if (mainSccMask && mainSccMask[vid] !== 1) continue;
+        const wRisk = waterRisk ? waterRisk[vid] : 0;
+        if (wRisk >= 2) continue;
         const vn = nodes[vid];
         if (!vn || (vn.zone >= 0 && vn.zone !== team)) continue;
         const sep = minDistToPath(nav, vn, p0);
@@ -401,10 +453,11 @@ function selectBestPreScoredAnchor(
         const elevBonus = (role === 'anchor' || weaponRange >= 17) && elevDiff >= 0.8 ? -2.2 : 0;
         const hintBonus = laneHint === side ? -3.0 : 0;
         const slotTie = (side === 'left') === slotPrefLeft ? -0.35 : 0;
+        const sepBonus = wRisk === 0 ? -Math.min(sep, 14) * 0.22 : 6.5;
         const preScore = geomRatio * 10
           + allyHits * 4.5
           + thRisk * 6.5
-          - Math.min(sep, 14) * 0.22
+          + sepBonus
           + elevBonus + hintBonus + slotTie;
         if (!bestSide || preScore < bestSide.preScore) {
           bestSide = { id: vid, kind: side, preScore, climbLeg: null };
@@ -426,6 +479,7 @@ function selectBestPreScoredAnchor(
         const vid = nav.nearest(_probePos, 3.2);
         if (vid < 0 || !nav.valid?.[vid]) continue;
         if (mainSccMask && mainSccMask[vid] !== 1) continue;
+        if (waterRisk && waterRisk[vid] >= 2) continue;
         const vn = nodes[vid];
         if (!vn || (vn.zone >= 0 && vn.zone !== team)) continue;
         if (vn.y < midNode.y + 0.8) continue;
@@ -447,11 +501,12 @@ function selectBestPreScoredAnchor(
   }
 
   // Optional external prebaked wall-climb shortcut candidate (from Agent 3).
-  if (typeof opts.findClimbCandidate === 'function') {
+  // Skip optional climb detours on rapid clam collect/throw (p0 === null rescue still applies).
+  if (typeof opts.findClimbCandidate === 'function' && opts._action !== 'collect' && opts._action !== 'throw') {
     const climb = opts.findClimbCandidate(brain, startId, goalId, nav, opts);
     if (climb && Number.isInteger(climb.lowerId) && Number.isInteger(climb.upperId)
       && nav.valid?.[climb.lowerId] && nav.valid?.[climb.upperId]) {
-      const sccOk = !mainSccMask || mainSccMask[climb.lowerId] === 1;
+      const sccOk = !mainSccMask || (mainSccMask[climb.lowerId] === 1 && mainSccMask[climb.upperId] === 1);
       const ln = nodes[climb.lowerId], un = nodes[climb.upperId];
       if (sccOk && ln && un && (ln.zone < 0 || ln.zone === team) && (un.zone < 0 || un.zone === team)) {
         const geomRatio = (Math.hypot(ln.x - s.x, ln.z - s.z) + Math.hypot(g.x - un.x, g.z - un.z) + finite(climb.rise, 2)) / dist;
@@ -583,10 +638,24 @@ function scoreCandidatePath(
   // 6. Hysteresis stability bonus for currently held route kind.
   const hystBonus = isHolding && kind === holdKind ? baseCost * 0.12 : 0;
 
+  // 7. Water-edge & cliff exposure penalty (avoids high-speed drowning detours).
+  let waterPenalty = 0;
+  const wMask = getWaterRiskMask(nav, G?.level);
+  if (wMask && len >= 3) {
+    const stride = Math.max(1, Math.floor(len / 8));
+    let rSum = 0, rCnt = 0;
+    for (let i = 1; i < len; i += stride) {
+      rSum += wMask[path[i]] || 0;
+      rCnt++;
+    }
+    if (rCnt > 0) waterPenalty = (rSum / rCnt) * baseCost * 0.45;
+  }
+
   return wTime * (pathCost * paintFactor)
     + wAlly * (allyOverlap * Math.max(6.0, baseCost * 0.55))
     + wThreat * (threatExposure * Math.max(8.0, baseCost * 0.55))
     + wTerrain * terrainCost
+    + waterPenalty
     - hystBonus;
 }
 
@@ -647,10 +716,12 @@ export function selectRankedRoute(brain, target, goal, engine, frame, G, opts = 
   const prevGoal = brain._rankedRouteGoalPos;
   const goalMoved = prevGoal ? Math.hypot(targetPt.x - prevGoal.x, targetPt.z - prevGoal.z) : Infinity;
 
-  if (isHolding && brain._rankedRouteAction === action && urgency < URGENCY_CUTOFF && goalMoved < HOLD_GOAL_MOVE_LIMIT
+  const holdMoveLimit = action === 'collect' ? 1.2 : HOLD_GOAL_MOVE_LIMIT;
+  const holdNoProgLimit = action === 'collect' ? 0.35 : 0.6;
+  if (isHolding && brain._rankedRouteAction === action && urgency < URGENCY_CUTOFF && goalMoved < holdMoveLimit
     && Array.isArray(brain.path) && brain.path.length >= 2
     && (!brain._rankedPathRef || brain.path === brain._rankedPathRef)
-    && brain.pi < brain.path.length && finite(brain.noProg, 0) < 0.6) {
+    && brain.pi < brain.path.length && finite(brain.noProg, 0) < holdNoProgLimit) {
     return true;
   }
 
@@ -702,10 +773,11 @@ export function selectRankedRoute(brain, target, goal, engine, frame, G, opts = 
   const weaponRange = weaponRangeOf(actor);
   const role = resolveRole(actor, action, teamPlan);
 
-  // O(1) Pre-scored K=2 anchor selection.
+  // O(1) Pre-scored K=2 anchor selection (with cached water-edge risk mask).
+  const anchorOpts = { ...opts, _waterRisk: getWaterRiskMask(nav, G?.level), _action: action };
   const anchor = selectBestPreScoredAnchor(
     brain, actor, startId, goalId, p0, nav,
-    allyCells, threats, role, weaponRange, teamPlan, opts
+    allyCells, threats, role, weaponRange, teamPlan, anchorOpts
   );
 
   if (!anchor) {
