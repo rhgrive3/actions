@@ -12,7 +12,7 @@
 // - Big Swig Roller: https://wikiwiki.jp/splatoon3mix/%E3%83%96%E3%82%AD/%E3%83%AF%E3%82%A4%E3%83%89%E3%83%AD%E3%83%BC%E3%83%A9%E3%83%BC
 // - MatchGuy Turf Painting Guide: https://spl3.ink/matchguy-vol03/
 
-import { specialAllowsMain } from './bot-special-movement.mjs';
+import { specialAllowsMain, specialAllowsSub } from './bot-special-movement.mjs';
 import { getWeaponTurfOverride } from './bot-ai-weapon-turf-overrides.mjs';
 
 const EPS = 1e-6;
@@ -29,7 +29,7 @@ export const ROLLER_ARCHETYPES = Object.freeze({
     rollHold: 0.45,
     swimGapOwn: 0.22,
     swimGapDry: 0.04,
-    paintPitch: -0.02,
+    paintPitch: -0.09,
     paintStyle: 'flick_roll', // Splat Roller: horizontal flick primary + situational roll
     horizKillDist: 7.2, // 1.4-line 1-shot horizontal flick
     horizMaxDist: 8.4,
@@ -444,6 +444,18 @@ export function applyRollerTurfPaint(brain, G, actor, dt, move, wantMove, baseYa
     arch.id === 'wide' &&
     (onEnemyInk || (cache?.multiActive && cache.effEnemy >= 0.20) || isRankedMode);
   const needPaint = Boolean(brain._turfPaintLatch || !onOwnInk || (timeLeft <= 6.5 && inkFrac > 0.18));
+  const pathRem = typeof brain._pathRemaining === 'function' ? brain._pathRemaining() : 0;
+  const wantLongCorridorNormalRoll =
+    arch.id === 'normal' &&
+    wantMove &&
+    !isRankedMode &&
+    !enemyThreat &&
+    !onEnemyInk &&
+    inkFrac > 0.45 &&
+    (brain.noProg || 0) < 0.20 &&
+    pathRem >= 10.0 &&
+    cache?.multiActive === true &&
+    cache.effOwn < 0.20;
 
   // Clear combat commit state when back in paint mode
   if (brain._rollerCombatState && brain._rollerCombatState.phase !== 'idle') {
@@ -480,6 +492,10 @@ export function applyRollerTurfPaint(brain, G, actor, dt, move, wantMove, baseYa
     effectiveRollHold = arch.id === 'compact'
       ? Math.min(maxRollHold, Math.max(0.11, scaledHold))
       : clampVal(scaledHold, 0.12, maxRollHold * 1.18);
+  }
+
+  if (wantLongCorridorNormalRoll) {
+    effectiveRollHold = Math.max(effectiveRollHold, 0.90);
   }
 
   // Big Swig safe-turf staged roll extension (WD-1: strictly guarded against wall stall & overlap)
@@ -557,9 +573,10 @@ export function applyRollerTurfPaint(brain, G, actor, dt, move, wantMove, baseYa
     const wantFollowupRoll =
       !wideFrontlineFlick &&
       (arch.id === 'normal'
-        ? ((brain.noProg || 0) < 0.25 && (!onOwnInk || (cache?.multiActive && cache.effOwn < 0.45)))
+        ? (cache?.multiActive ? wantLongCorridorNormalRoll : (brain.noProg || 0) < 0.25 && !onOwnInk)
         : (arch.id === 'wide' || (arch.paintStyle === 'flick_roll' && !onOwnInk)));
-    it.fire = wantFollowupRoll && wantMove && inkFrac > 0.08;
+    const followupMinInk = arch.id === 'normal' ? 0.12 : 0.08;
+    it.fire = wantFollowupRoll && wantMove && inkFrac > followupMinInk;
     return Number.isFinite(pState.latchedYaw)
       ? setAimOut(pState.aimOut, pState.latchedYaw, Number.isFinite(pState.latchedPitch) ? pState.latchedPitch : arch.paintPitch)
       : null;
@@ -636,6 +653,31 @@ export function applyRollerTurfPaint(brain, G, actor, dt, move, wantMove, baseYa
     if (!coolerPending && onOwnInk && wantMove && !isSquidLocked(wr, G)) {
       it.squid = true;
     }
+    return null;
+  }
+
+  if (
+    arch.id === 'normal' &&
+    actor.weapon?.sub === 'curling' &&
+    !isRankedMode &&
+    !enemyThreat &&
+    cache?.multiActive &&
+    cache.effOwn < 0.30 &&
+    !rolling &&
+    !swinging &&
+    cooldown <= EPS &&
+    !actor._prevIntent?.fire &&
+    inkFrac >= 0.85 &&
+    Number.isFinite(brain.bombCd) &&
+    brain.bombCd <= 0 &&
+    specialAllowsSub(actor) &&
+    pathRem >= 10.0 &&
+    timeLeft > 8.0
+  ) {
+    it.sub = true;
+    it.fire = false;
+    it.squid = false;
+    brain.bombCd = 5.5;
     return null;
   }
 
@@ -773,9 +815,10 @@ export function applyRollerTurfPaint(brain, G, actor, dt, move, wantMove, baseYa
   // Early post-flick cooldown (> 0.25s): glide forward in squid on own ink to cover fresh ground & recover ink
   // instead of walking slowly in kid form over already-flicked turf (eliminates overlap & refill soft-lock).
   const wantSustainWideRoll = false; // Big Swig horizontal flick fan (13 droplets) out-paints slow roll & avoids open-field deaths
-  const wantSustainNormalRoll = arch.id === 'normal' && wantMove && inkFrac > 0.12 && !wr?.s3RollerAttack?.rollHoldBroken && (!onOwnInk || !cache?.multiActive || cache.effOwn < 0.45);
+  const wantSustainNormalRoll = arch.id === 'normal' && wantMove && inkFrac > 0.12 && !wr?.s3RollerAttack?.rollHoldBroken && (cache?.multiActive ? wantLongCorridorNormalRoll : true);
   const _rOv9c = getWeaponTurfOverride(actor.weapon);
-  const sweepStep = Number.isFinite(_rOv9c?.sweepStep) ? _rOv9c.sweepStep : (arch.id === 'wide' ? 0.48 : (arch.id === 'normal' ? 0.44 : 0.48));
+  const sweepStep = Number.isFinite(_rOv9c?.sweepStep) ? _rOv9c.sweepStep : (arch.id === 'wide' ? 0.48 : (arch.id === 'normal' ? 0.58 : 0.48));
+  const fanScale = arch.id === 'normal' ? 0.86 : 0.72;
 
   if (wantSustainWideRoll || wantSustainNormalRoll) {
     // Hold fire continuously through post-swing cooldown into rolling so rollHoldBroken stays false!
@@ -794,7 +837,7 @@ export function applyRollerTurfPaint(brain, G, actor, dt, move, wantMove, baseYa
       it.fire = true;
       it.squid = false;
       pState.flickCount++;
-      const bufYaw = computePaintYaw(baseYaw, cache, pState.flickCount, pState.seed, sweepStep);
+      const bufYaw = computePaintYaw(baseYaw, cache, pState.flickCount, pState.seed, sweepStep, fanScale);
       pState.latchedYaw = bufYaw;
       pState.latchedPitch = arch.paintPitch;
       return preserveAim ? null : setAimOut(pState.aimOut, bufYaw, arch.paintPitch);
@@ -805,6 +848,9 @@ export function applyRollerTurfPaint(brain, G, actor, dt, move, wantMove, baseYa
     } else {
       it.fire = false;
       it.squid = false;
+    }
+    if (!preserveAim && arch.id === 'normal' && Number.isFinite(pState.latchedYaw)) {
+      return setAimOut(pState.aimOut, pState.latchedYaw, Number.isFinite(pState.latchedPitch) ? pState.latchedPitch : arch.paintPitch);
     }
     return null;
   }
@@ -819,17 +865,17 @@ export function applyRollerTurfPaint(brain, G, actor, dt, move, wantMove, baseYa
   it.fire = true;
   it.squid = false;
   pState.flickCount++;
-  const flickYaw = computePaintYaw(baseYaw, cache, pState.flickCount, pState.seed, sweepStep);
+  const flickYaw = computePaintYaw(baseYaw, cache, pState.flickCount, pState.seed, sweepStep, fanScale);
   pState.latchedYaw = flickYaw;
   pState.latchedPitch = arch.paintPitch;
   return preserveAim ? null : setAimOut(pState.aimOut, flickYaw, arch.paintPitch);
 }
 
-function computePaintYaw(baseYaw, cache, flickCount, seed, maxOffset) {
+function computePaintYaw(baseYaw, cache, flickCount, seed, maxOffset, fanScale = 0.72) {
   if (!Number.isFinite(baseYaw)) return 0;
   const flankBias = Number.isFinite(cache?.flankBias) ? cache.flankBias : 0;
   // Smooth quasi-periodic fan using golden-angle progression (avoids robotic 3-step loop)
-  const fan = phaseWave(seed, flickCount) * maxOffset * 0.72;
+  const fan = phaseWave(seed, flickCount) * maxOffset * fanScale;
   if (Math.abs(flankBias) > 0.05) {
     return baseYaw + clampVal(flankBias * 0.75 + fan * 0.35, -maxOffset, maxOffset);
   }
@@ -890,12 +936,12 @@ export function applyRollerCombat(brain, G, actor, dt, move, ctx = {}) {
   const dist = Number.isFinite(ctx?.dist) && ctx.dist >= 0 ? ctx.dist : 6;
   const dx = Number.isFinite(ctx?.dx) ? ctx.dx : 0;
   const dz = Number.isFinite(ctx?.dz) ? ctx.dz : 1;
+  const enemyVisible = !!ctx?.enemyVisible;
   const dy = Number.isFinite(ctx?.dy)
     ? ctx.dy
-    : (Number.isFinite(brain.target?.pos?.y) && Number.isFinite(actor.pos?.y)
+    : (enemyVisible && Number.isFinite(brain.target?.pos?.y) && Number.isFinite(actor.pos?.y)
       ? brain.target.pos.y - actor.pos.y
       : 0);
-  const enemyVisible = !!ctx?.enemyVisible;
   const aimed = !!ctx?.aimed;
   const off = Number.isFinite(ctx?.off) ? ctx.off : (aimed ? 0.05 : 0.4);
   const inkFrac = typeof ctx?.inkFrac === 'number'
@@ -926,6 +972,10 @@ export function applyRollerCombat(brain, G, actor, dt, move, ctx = {}) {
   const rolling = !!wr.rolling;
   const cooldown = Number.isFinite(wr.cooldown) ? wr.cooldown : 0;
   const reactReady = (Number.isFinite(brain.react) ? brain.react : 0) <= 0;
+
+  if (arch.id === 'normal' && (dist <= 7.5 || swinging || cState.phase === 'commit_flick')) {
+    brain.dodgeCd = Math.max(Number.isFinite(brain.dodgeCd) ? brain.dodgeCd : 0, 0.25);
+  }
 
   // Reset paint roll tracking when entering combat
   brain._rollerRollTime = 0;
@@ -1041,7 +1091,15 @@ export function applyRollerCombat(brain, G, actor, dt, move, ctx = {}) {
 
   // 6. Determine combat attack decision (horizontal 1-shot vs jump-vertical mid-range vs corner pre-flick)
   const rollStopLocked = isRollStopMainLocked(wr, G);
-  const canHorizFlick = !rollStopLocked && cooldown <= EPS && inkFrac >= arch.minHorizFlickInk;
+  const canBufferNormalHoriz =
+    arch.id === 'normal' &&
+    !rollStopLocked &&
+    cooldown > EPS &&
+    cooldown <= 0.14 &&
+    !actor._prevIntent?.fire &&
+    inkFrac >= arch.minHorizFlickInk &&
+    dist <= arch.horizKillDist;
+  const canHorizFlick = !rollStopLocked && (cooldown <= EPS || canBufferNormalHoriz) && inkFrac >= arch.minHorizFlickInk;
   const canVertFlick = !rollStopLocked && cooldown <= EPS && inkFrac >= arch.minVertFlickInk;
 
   // Heavy roller (Dynamo) combat ink discipline: when ink is depleted outside emergency range,
@@ -1108,8 +1166,24 @@ export function applyRollerCombat(brain, G, actor, dt, move, ctx = {}) {
         wantAttack = true;
         wantVertical = false;
       }
+    } else if (arch.id === 'normal') {
+      // Splat Roller: prioritize 1-shot horizontal flick <= 7.2m; on own ink in 7.2..11.5m,
+      // prefer angled squid approach over exposed standing flicks unless lined up dead-on.
+      const normalVertOk = !onOwnInk
+        ? vertAimOk
+        : (aimed && off < 0.08 && hpFrac >= 0.70 && dist <= 11.2);
+      if (inHorizKill && horizAimOk && canHorizFlick) {
+        wantAttack = true;
+        wantVertical = false;
+      } else if (inVertZone && normalVertOk && canVertFlick) {
+        wantAttack = true;
+        wantVertical = true;
+      } else if (inHorizMax && !onOwnInk && horizAimOk && canHorizFlick) {
+        wantAttack = true;
+        wantVertical = false;
+      }
     } else {
-      // Splat & Dynamo: horizontal 1-shot/suppression in primary zone, jump-vertical at long range
+      // Dynamo: horizontal 1-shot/suppression in primary zone, jump-vertical at long range
       if (inHorizKill && horizAimOk && canHorizFlick) {
         wantAttack = true;
         wantVertical = false;
@@ -1135,6 +1209,31 @@ export function applyRollerCombat(brain, G, actor, dt, move, ctx = {}) {
   ) {
     wantAttack = true;
     wantVertical = false;
+  }
+
+  if (
+    !wantAttack &&
+    arch.id === 'normal' &&
+    enemyVisible &&
+    reactReady &&
+    !aimed &&
+    actor.weapon?.sub === 'curling' &&
+    dist >= 8.5 &&
+    dist <= 14.0 &&
+    !swinging &&
+    !rolling &&
+    cooldown <= EPS &&
+    !actor._prevIntent?.fire &&
+    inkFrac >= 0.72 &&
+    Number.isFinite(brain.bombCd) &&
+    brain.bombCd <= 0 &&
+    specialAllowsSub(actor)
+  ) {
+    it.sub = true;
+    it.fire = false;
+    it.squid = false;
+    brain.bombCd = 4.2;
+    return null;
   }
 
   // 7. Execute attack initiation
@@ -1183,7 +1282,7 @@ export function applyRollerCombat(brain, G, actor, dt, move, ctx = {}) {
   it.fire = false;
 
   // 8a. Low-HP spotted outside lethal horizontal range: disengage diagonally into own ink to reset
-  if (hpFrac < 0.42 && enemyVisible && dist > (arch.id === 'heavy' ? 5.5 : 4.2)) {
+  if (hpFrac < 0.42 && enemyVisible && dist > (arch.id === 'heavy' ? 5.5 : arch.id === 'normal' ? arch.horizKillDist : 4.2)) {
     const mvx = -nx * 0.78 - nz * side * 0.62;
     const mvz = -nz * 0.78 + nx * side * 0.62;
     const ml = Math.hypot(mvx, mvz);
@@ -1207,8 +1306,9 @@ export function applyRollerCombat(brain, G, actor, dt, move, ctx = {}) {
   // 8c. Spacing & evasive angled approach (calibrated per archetype + gentle tempo rhythm)
   if (dist > arch.preferredCombatDist + 1.2) {
     // Close distance on an angled vector instead of walking straight into gunfire
-    const fwdWeight = dist > arch.vertMaxDist ? 0.86 : (arch.stealthApproach ? 0.70 : 0.74);
-    const sideWeight = dist > arch.vertMaxDist ? 0.50 : arch.approachSideBias;
+    const fastNormalClose = arch.id === 'normal' && onOwnInk && dist > arch.horizKillDist && dist <= 11.5;
+    const fwdWeight = dist > arch.vertMaxDist ? 0.86 : (fastNormalClose ? 0.82 : (arch.stealthApproach ? 0.70 : 0.74));
+    const sideWeight = dist > arch.vertMaxDist ? 0.50 : (fastNormalClose ? 0.68 : arch.approachSideBias);
     const mvx = nx * fwdWeight - nz * side * sideWeight;
     const mvz = nz * fwdWeight + nx * side * sideWeight;
     const ml = Math.hypot(mvx, mvz);
@@ -1221,6 +1321,7 @@ export function applyRollerCombat(brain, G, actor, dt, move, ctx = {}) {
       (dist > arch.horizKillDist || cooldown > arch.cooldownSwimMin || cState.recoveringInk);
     if (shouldSwimApproach) {
       it.squid = true;
+      if (arch.id === 'normal') actor._s3BotFormIntentBypass = true;
     }
   } else if (dist < arch.keepDistMin && enemyVisible && (arch.id === 'heavy' || arch.preferVerticalCombat)) {
     // Dynamo & Big Swig: backstep diagonally out of point-blank range to preserve sweet-spot spacing

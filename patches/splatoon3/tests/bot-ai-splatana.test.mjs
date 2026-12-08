@@ -661,3 +661,57 @@ test('Phase 4C Layer 3: per-swing parallel-lane fan steps cleanly on swing seria
   applySplatanaTurfPaint(brain, {}, actor, 1 / 60, moveSuppressed, true, 0, 0.8, { ...ctx, suppressStrafe: true });
   assert.equal(moveSuppressed.x, 0, 'respects suppressStrafe via resolvePathStrafeScale');
 });
+
+test('Wiper (s3-saber-lite) uses 4.3m stepMax, point-blank 1-shot, early 0.20 step commit, safe torpedo, and close horizTol', () => {
+  assert.equal(SPLATANA_PROFILES.lite.stepMax, 4.3);
+  assert.equal(SPLATANA_PROFILES.lite.stepCommitCharge, 0.20);
+  assert.equal(SPLATANA_PROFILES.lite.stepSuppressCharge, 0.42);
+
+  // 1. Point-blank (< 1.2m) uses stationary 17F 1-shot charge_slash & suppresses random jump
+  const pbWiper = makeSplatanaActor('s3-saber-lite', 'WeaponSaberLite');
+  const pbBrain = { react: 0, seeTimer: 1.2, dodgeCd: 0, bombCd: 5 };
+  applySplatanaCombat(pbBrain, {}, pbWiper, 1 / 60, makeMove(0, 1), makeCombatCtx({ dist: 0.9, dz: 0.9, range: 13.0 }));
+  assert.equal(pbBrain._splatanaAI.plan, 'charge_slash');
+  assert.ok(pbBrain.dodgeCd >= 0.25);
+
+  // 2. 4.0m step_slash commits straight forward by charge = 0.25 (>= 0.20)
+  const stepWiper = makeSplatanaActor('s3-saber-lite', 'WeaponSaberLite');
+  stepWiper.weaponRunner.charging = true;
+  stepWiper.weaponRunner.charge = 0.25;
+  const stepMove = makeMove(1, 0);
+  const stepBrain = { react: 0, seeTimer: 1.2, bombCd: 5 };
+  applySplatanaCombat(stepBrain, {}, stepWiper, 1 / 60, stepMove, makeCombatCtx({ dist: 4.0, dx: 0, dz: 4.0, range: 13.0 }));
+  assert.equal(stepBrain._splatanaAI.plan, 'step_slash');
+  assert.ok(stepMove.z >= 0.95, 'early 0.20 commit turns move straight forward for 14F lunge');
+
+  // 3. Torpedo throw at 11.5m requires >= 82% ink so Wiper keeps ink for follow-up slashes
+  const torpWiper = makeSplatanaActor('s3-saber-lite', 'WeaponSaberLite', { groundTeam: 1 });
+  const torpBrain = { react: 0, seeTimer: 1.2, bombCd: 0 };
+  applySplatanaCombat(torpBrain, {}, torpWiper, 1 / 60, makeMove(0, 1), makeCombatCtx({ dist: 11.5, dz: 11.5, range: 13.0, inkFrac: 0.72 }));
+  assert.equal(torpWiper.intent.sub, false, 'does not drain 65% ink on torpedo below 82% ink');
+  applySplatanaCombat(torpBrain, {}, torpWiper, 1 / 60, makeMove(0, 1), makeCombatCtx({ dist: 11.5, dz: 11.5, range: 13.0, inkFrac: 0.85 }));
+  assert.equal(torpWiper.intent.sub, true, 'throws torpedo at mid-range with >= 82% ink');
+
+  // 4. Close-range wide horizTol (dist=2.5, off=0.32) still fires horizontal slash
+  const closeWiper = makeSplatanaActor('s3-saber-lite', 'WeaponSaberLite');
+  applySplatanaCombat({ react: 0, seeTimer: 1.2, bombCd: 5 }, {}, closeWiper, 1 / 60, makeMove(0, 1), makeCombatCtx({
+    dist: 2.5, dz: 2.5, range: 13.0, aimed: false, off: 0.32,
+  }));
+  assert.equal(closeWiper.intent.fire, true, 'close-range horizTol allows firing wide horizontal wave at off=0.32');
+
+  // 5. combo_followup capped at 10.8m (11.5m uses charge_slash) & waits for cooldown <= EPS (no saberReserve trap)
+  const farComboWiper = makeSplatanaActor('s3-saber-lite', 'WeaponSaberLite');
+  farComboWiper.weaponRunner.cooldown = 0.10;
+  const farComboBrain = {
+    react: 0, seeTimer: 1.2, bombCd: 5,
+    _splatanaAI: { plan: 'charge_slash', comboFollowupT: 0.6, comboSlashesLeft: 2, chargeHoldT: 0, wasCharging: false, lastCharge: 0, torpedoPushT: 0, aimOut: { wantYaw: 0, wantPitch: 0 } },
+  };
+  applySplatanaCombat(farComboBrain, {}, farComboWiper, 1 / 60, makeMove(0, 1), makeCombatCtx({ dist: 11.5, dz: 11.5, range: 13.0 }));
+  assert.equal(farComboBrain._splatanaAI.plan, 'charge_slash', 'caps combo_followup at 10.8m and uses charge_slash at 11.5m');
+  assert.equal(farComboWiper.intent.fire, false, 'does not trigger saberReserve weak-slash trap during charge_slash cooldown');
+
+  // 6. Turf paint keeps firing down to 8% ink (> 6% threshold for 3% Wiper tap-slash)
+  const lowInkWiper = makeSplatanaActor('s3-saber-lite', 'WeaponSaberLite', { groundTeam: 1 });
+  applySplatanaTurfPaint({ t: 2.0, paintPause: 0, _turfPaintLatch: true }, {}, lowInkWiper, 1 / 60, makeMove(0, 1), true, 0, 0.08, { needPaint: true, pitchReady: true });
+  assert.equal(lowInkWiper.intent.fire, true, 'Wiper keeps painting down to 6% ink');
+});

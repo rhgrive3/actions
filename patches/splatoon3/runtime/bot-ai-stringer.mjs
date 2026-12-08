@@ -221,10 +221,10 @@ export function computeStringerCombatCharge(
     // 1st-ring flat reach is ~8.85m (spread 5 deg); full charge reaches ~15.6m (spread 0.5 deg, 135 dmg).
     const shortFloor = Math.max(0.36, firstFrac + 0.01);
     let base;
-    if (dist < 6.5) {
+    if (dist < 7.5) {
       base = Math.max(0.38, firstFrac + 0.03);
     } else if (dist < 10.5) {
-      base = lerp(0.58, 0.94, clamp((dist - 6.5) / 4.0, 0, 1));
+      base = lerp(0.50, 0.94, clamp((dist - 7.5) / 3.0, 0, 1));
     } else {
       base = 0.96;
     }
@@ -238,21 +238,23 @@ export function computeStringerCombatCharge(
   }
 
   if (archetype === 'explosion') {
-    // Wellstring V converges 5 arrows right around 1st ring (0.50, -4 deg, ~14.0m flat) with 5 explosive bolts.
-    // 2nd ring fans back out (-4 -> -12 deg) while extending range to ~21.4m flat (~25.9m arched).
+    // Wellstring V:
+    // - Close-mid (<15.8m): 1st-ring explosive convergence (-4 deg, ~15.6m reach)
+    // - Mid-far (15.8..18.0m -> >=18.0m): 2nd-ring wide 5-arrow bombardment (-12 deg, ~23.8m reach)
     let base;
     if (dist < 13.5) {
-      // Always hit 1st-ring explosive convergence (~0.52) so all 5 explosive bolts cluster for lethal 1-shot!
       base = explosiveFloor;
-    } else if (dist < 17.5) {
-      base = lerp(0.70, 0.90, clamp((dist - 13.5) / 4.0, 0, 1));
+    } else if (dist < 15.8) {
+      base = lerp(0.54, 0.60, clamp((dist - 13.5) / 2.3, 0, 1));
+    } else if (dist < 18.0) {
+      base = lerp(0.68, 0.94, clamp((dist - 15.8) / 2.2, 0, 1));
     } else {
       base = 0.96;
     }
-    // If enemy rushes into 1st-ring intercept envelope (< 15.2m), snap to tight 5-arrow 1st-ring cluster
-    if (closingSpeed > 1.4 && dist < 15.2) {
+    // If enemy rushes into 1st-ring intercept envelope (< 15.8m), snap to tight 5-arrow 1st-ring cluster
+    if (closingSpeed > 1.4 && dist < 15.8) {
       base -= clamp((closingSpeed - 1.4) * 0.045, 0, 0.14);
-    } else if (dist >= 15.0 && (closingSpeed < -1.2 || latSpeed > 2.4)) {
+    } else if (dist >= 15.8 && (closingSpeed < -1.2 || latSpeed > 2.4)) {
       // Enemy backing off or strafing at range: commit fuller to wide -12 deg 5-arrow bombardment
       base += 0.035;
     }
@@ -302,8 +304,9 @@ export function computeStringerArcPitch(dist, charge, archetype) {
   if (dist <= 6.5 || flatReach <= 1) return 0;
   const ratio = dist / flatReach;
   if (ratio <= 0.72) return 0;
-  // Gentle upward lob (up to ~4.3 deg = 0.075 rad) so arrows drop cleanly onto target height
-  return clamp((ratio - 0.72) * 0.22, 0, 0.075);
+  // Gentle upward lob (capped at 0.032 rad on Wellstring V 2nd-ring to prevent overshooting humanoid heads)
+  const maxArc = (archetype === 'explosion' && charge > 0.65) ? 0.032 : 0.075;
+  return clamp((ratio - 0.72) * 0.22, 0, maxArc);
 }
 
 /**
@@ -330,13 +333,13 @@ function shouldLatchWellstringFullSweep(brain, cache, inkFrac, seed, shotIdx, ct
     : shotIdx;
   const cadenceNoise = stringerMicroNoise(seed, shotIdx, 17);
 
-  // Wide unpainted vista: 1 uncharged fill between full-charge carpets (organic 1:1 rhythm)
-  // Moderate unpainted vista: naturally alternates 1-2 uncharged shots before full carpet
-  let runThreshold = 1;
-  if (effOwn >= 0.38 && farNeed < 0.55 && shapeCount < 3) {
-    runThreshold = cadenceNoise > 0.05 ? 2 : 1;
-  } else if (inkFrac < 0.34 && cadenceNoise > 0.20) {
-    runThreshold = 2;
+  // Favor fast uncharged horizontal fans (127.5 m2/s) with 3 uncharged shots per full-charge carpet;
+  // reserve 1:1 full sweeps for wide, far unpainted vistas (effOwn < 0.30 && farNeed > 0.60).
+  let runThreshold = (effOwn < 0.30 && farNeed > 0.60)
+    ? 1
+    : (effOwn <= 0.25 && farNeed === 0 ? 2 : 3);
+  if (inkFrac < 0.34 && cadenceNoise > 0.20) {
+    runThreshold = Math.max(runThreshold, 3);
   }
   return lowRun >= runThreshold;
 }
@@ -446,7 +449,7 @@ export function applyStringerTurfPaint(brain, G, actor, dt, move, wantMove, base
   }
 
   const _strOv = getWeaponTurfOverride(w);
-  const _ovCap = (!useWellstringFullSweep && Number.isFinite(_strOv?.rapidTapCap) && (cache?.multiActive && (cache.effOwn ?? 0) < 0.65))
+  const _ovCap = (!useWellstringFullSweep && Number.isFinite(_strOv?.rapidTapCap) && (cache?.multiActive && (cache.effOwn ?? 0) < 0.80))
     ? _strOv.rapidTapCap
     : cap;
   const effectiveCap = useWellstringFullSweep
@@ -477,6 +480,20 @@ export function applyStringerTurfPaint(brain, G, actor, dt, move, wantMove, base
         brain._stringerPitchHoldT = 0;
         brain._stringerFullCommit = null;
       }
+    } else if (archetype === 'explosion' && !wantPaintNow && pitchReady && curCharge >= 0.14) {
+      // Wellstring V: release already-funded charge into a paint volley instead of dropping it
+      it.fire = false;
+      it.squid = false;
+      releasedThisTick = true;
+      if (brain) {
+        brain._stringerPitchHoldT = 0;
+        brain._stringerFullCommit = null;
+        brain.paintPause = 0.02;
+        brain._stringerPaintShotIdx = shotIdx + 1;
+        brain._stringerLowPaintRun = curCharge >= 0.70
+          ? 0
+          : ((typeof brain._stringerLowPaintRun === 'number' ? brain._stringerLowPaintRun : shotIdx) + 1);
+      }
     } else if (curCharge >= effectiveCap || inkFrac < 0.15) {
       const pitchHoldT = finite(brain?._stringerPitchHoldT, 0);
       if (!pitchReady && inkFrac >= 0.15 && pitchHoldT < 0.35) {
@@ -489,10 +506,8 @@ export function applyStringerTurfPaint(brain, G, actor, dt, move, wantMove, base
         if (brain) {
           brain._stringerPitchHoldT = 0;
           brain._stringerFullCommit = null;
-          // LACT-450 has ultra-crisp 5F tap-shot cadence; keep Tri-Stringer & Wellstring at <= 0.02
-          brain.paintPause = archetype === 'short'
-            ? (0.015 + Math.abs(sweepNoise) * 0.005)
-            : 0.02;
+          // LACT-450 fires on theoretical 14F cycle with zero extra pause; keep Tri-Stringer & Wellstring at <= 0.02
+          brain.paintPause = archetype === 'short' ? 0 : 0.02;
           brain._stringerPaintShotIdx = shotIdx + 1;
           if (archetype === 'explosion') {
             brain._stringerLowPaintRun = (useWellstringFullSweep || curCharge >= 0.70)
@@ -542,7 +557,7 @@ export function applyStringerTurfPaint(brain, G, actor, dt, move, wantMove, base
     Number.isFinite(ctx.shapeRightYaw) &&
     Number.isFinite(ctx.shapeCenterYaw)
   );
-  if (shapeActive && archetype !== 'short' && !ctx?.preserveAim && pitchReady && needPaint) {
+  if (shapeActive && !ctx?.preserveAim && pitchReady && needPaint) {
     const activeCount = ctx.shapeActiveCount || 0;
     const spanDelta = wrapAngle(ctx.shapeRightYaw - ctx.shapeLeftYaw);
     const span = Math.abs(spanDelta);
@@ -551,7 +566,10 @@ export function applyStringerTurfPaint(brain, G, actor, dt, move, wantMove, base
 
     if (releasedThisTick && brain) {
       let stepT;
-      if (archetype === 'explosion') {
+      if (archetype === 'short') {
+        // LACT-450 (21 deg fan + 2.8m paint radius): discrete 3-lane 0.45 rad stride updated on release edge
+        stepT = clamp(0.45 / Math.max(span, 0.40), 0.38, 0.56);
+      } else if (archetype === 'explosion') {
         stepT = useWellstringFullSweep
           ? clamp(0.65 / Math.max(span, 0.55), 0.55, 0.85)
           : clamp(0.45 / Math.max(span, 0.42), 0.42, 0.65);
@@ -663,6 +681,10 @@ export function applyStringerCombat(brain, G, actor, dt, move, ctx = EMPTY_CTX) 
     const prevPhase = finite(brain._stringerPhase, 0);
     brain._stringerJumpCd = Math.max(0, prevJumpCd - stepDt);
     brain._stringerPhase = (prevPhase + stepDt) % TWO_PI_10;
+    // Suppress common bots.js:314 forced hit-jump on LACT-450 & Wellstring V (prevents air charge penalty & forced vertical tilt)
+    if (archetype === 'short' || archetype === 'explosion') {
+      brain.dodgeCd = Math.max(finite(brain.dodgeCd, 0), 0.25);
+    }
   }
 
   // Unit vector toward target (or lastSeenPos)
@@ -670,37 +692,50 @@ export function applyStringerCombat(brain, G, actor, dt, move, ctx = EMPTY_CTX) 
   const nx = dirLen > 1e-4 ? dx / dirLen : 0;
   const nz = dirLen > 1e-4 ? dz / dirLen : 0;
 
-  // Fair-play enemy velocity projection: STRICTLY gated on enemyVisible === true (no wallhack)
+  // Fair-play enemy velocity projection: STRICTLY gated on enemyVisible === true (and seeTimer > 1 when present)
+  const losConfirmed = enemyVisible && (brain?.seeTimer === undefined || brain.seeTimer > 1 + 1e-9);
   let closingSpeed = 0;
+  let latVel = 0;
   let latSpeed = 0;
-  if (enemyVisible && brain?.target?.vel) {
+  if (losConfirmed && brain?.target?.vel) {
     const tvx = brain.target.vel.x;
     const tvz = brain.target.vel.z;
     if (Number.isFinite(tvx) && Number.isFinite(tvz)) {
       closingSpeed = -(tvx * nx + tvz * nz);
-      latSpeed = Math.abs(-tvx * nz + tvz * nx);
+      latVel = tvx * nz - tvz * nx;
+      latSpeed = Math.abs(latVel);
     }
   }
 
   // 1. Distance management & organic kiting ("間合い管理・引き撃ち")
   const rushBuffer = closingSpeed > 1.8 ? 0.8 : 0;
-  const minSafeDist = (archetype === 'short' ? 5.5 : archetype === 'explosion' ? 9.0 : 11.5) + rushBuffer;
-  const prefDist = archetype === 'short' ? range * 0.68 : archetype === 'explosion' ? range * 0.74 : range * 0.74;
+  const minSafeDist = (archetype === 'short' ? 9.5 : archetype === 'explosion' ? 11.5 : 11.5) + rushBuffer;
+  const prefDist = archetype === 'short' ? range * 0.72 : archetype === 'explosion' ? range * 0.76 : range * 0.74;
 
   if (move && typeof move.set === 'function') {
     if (enemyVisible && dist < minSafeDist) {
-      // Kite backward + subtle organic strafe weave instead of rigid constant angle
-      const baseSide = brain?.strafeS || 0.55;
+      // Kite backward + organic strafe weave (LACT-450 uses wider lateral weave to evade around cargo/cover)
+      const baseSide = brain?.strafeS || 0.60;
       const weave = 0.82 + 0.24 * Math.sin((brain?._stringerPhase || 0) * 2.1 + (seed & 63));
       const side = baseSide * weave;
-      const mvx = -nx * 0.90 - nz * side * 0.55;
-      const mvz = -nz * 0.90 + nx * side * 0.55;
+      const backWeight = archetype === 'short' ? 0.78 : 0.92;
+      const sideWeight = archetype === 'short' ? 0.72 : 0.50;
+      const mvx = -nx * backWeight - nz * side * sideWeight;
+      const mvz = -nz * backWeight + nx * side * sideWeight;
       const ml = Math.hypot(mvx, mvz);
       if (ml > 0.01) move.set(mvx / ml, 0, mvz / ml);
       // If very close, not currently drawing, and on own ink, briefly squid-kite to reopen range
-      if (!wr.charging && dist < minSafeDist * 0.72 && actor.groundTeam === 1 && !it.fire) {
+      const kiteSquidDist = archetype === 'explosion' ? 9.5 : 7.4;
+      if (!wr.charging && dist < kiteSquidDist && actor.groundTeam === 1 && !it.fire) {
         it.squid = true;
       }
+    } else if (enemyVisible && archetype === 'explosion' && dist < prefDist - 1.8) {
+      // Wellstring V: gently backpedal & strafe inside 15.7m to stay outside shooter lethal range
+      const baseSide = brain?.strafeS || 0.55;
+      const mvx = -nx * 0.45 - nz * baseSide * 0.85;
+      const mvz = -nz * 0.45 + nx * baseSide * 0.85;
+      const ml = Math.hypot(mvx, mvz);
+      if (ml > 0.01) move.set(mvx / ml, 0, mvz / ml);
     } else if (dist > prefDist + 2.5 && !wr.charging && !it.fire && actor.groundTeam === 1) {
       it.squid = true;
     }
@@ -712,14 +747,21 @@ export function applyStringerCombat(brain, G, actor, dt, move, ctx = EMPTY_CTX) 
       w, dist, range, archetype, closingSpeed, latSpeed, chargeNoise,
     );
     const strafeTolBoost = latSpeed > 2.5 ? 1.18 : 1.0;
-    const releaseTol = Math.max(0.055, Math.atan2(0.55, Math.max(dist, 2.0))) * 1.65 * strafeTolBoost;
+    const explTolBoost = archetype === 'explosion' ? 1.6 : 1.0;
+    const releaseTol = Math.max(0.055, Math.atan2(0.55, Math.max(dist, 2.0))) * 1.65 * strafeTolBoost * explTolBoost;
     const pressureTrim = (closingSpeed > 1.8 || latSpeed > 2.6) ? 0.11 : 0;
-    const maxHoldT = clamp(0.41 + holdNoise * 0.05 - pressureTrim, 0.24, 0.48);
+    const maxHoldT = archetype === 'explosion'
+      ? clamp(0.16 + holdNoise * 0.02 - pressureTrim * 0.35, 0.12, 0.18)
+      : clamp(0.41 + holdNoise * 0.05 - pressureTrim, 0.24, 0.48);
 
     if (wr.catalogState?.pending) {
       it.fire = false;
     } else if (!wr.charging) {
-      if ((wr.cooldown || 0) <= 1e-6 && (brain?.react || 0) <= 0.12) {
+      const needReopen = actor.groundTeam === 1 && closingSpeed > 1.0 && (
+        (archetype === 'explosion' && dist < 8.5) ||
+        (archetype === 'short' && dist < 7.0)
+      );
+      if (!needReopen && (wr.cooldown || 0) <= 1e-6 && (brain?.react || 0) <= 0.12) {
         it.fire = true;
         it.squid = false;
         if (brain) brain._stringerHoldT = 0;
@@ -751,12 +793,12 @@ export function applyStringerCombat(brain, G, actor, dt, move, ctx = EMPTY_CTX) 
     // Suppress vertical jump against swimming squids or fast lateral strafers (horizontal fan hits better).
     const targetHumanoid = brain?.target?.form !== 'squid';
     const fastStrafer = latSpeed > (archetype === 'short' ? 3.0 : archetype === 'explosion' ? 2.5 : 2.8);
-    const verticalMinDist = archetype === 'short' ? 6.2 : archetype === 'explosion' ? 9.5 : 10.0;
+    const verticalMinDist = archetype === 'short' ? 9.8 : archetype === 'explosion' ? 11.5 : 10.0;
     const verticalMaxDist = archetype === 'explosion' ? 15.5 : range * 1.08;
     const jumpLeadWindow = archetype === 'short'
       ? (0.36 + jumpNoise * 0.07)     // 0.29..0.43: early midair full-charge without slowdown
       : archetype === 'explosion'
-        ? (0.12 + jumpNoise * 0.025)  // 0.095..0.145: late hop for 1st-ring 5-arrow intercept
+        ? (0.06 + jumpNoise * 0.012)  // 0.048..0.072: ultra-late hop right before 1st-ring release
         : (0.095 + jumpNoise * 0.015); // 0.08..0.11: crisp late hop right before 2nd-ring release
     const minJumpCharge = archetype === 'short'
       ? Math.max(firstFrac * 0.78, wantCharge - jumpLeadWindow)
@@ -783,39 +825,61 @@ export function applyStringerCombat(brain, G, actor, dt, move, ctx = EMPTY_CTX) 
       }
     }
 
-    // Stabilize movement while drawing (LACT-450 retains lighter skirmisher mobility)
+    // Stabilize movement while drawing (undo upstream bots.js:205 0.3x double-slowdown on short & explosion)
     if (wr.charging && move && typeof move.multiplyScalar === 'function') {
       const kiting = dist < minSafeDist;
-      const moveScale = archetype === 'short'
-        ? (kiting ? 0.90 : 0.72)
-        : (kiting ? 0.85 : 0.55);
-      move.multiplyScalar(moveScale);
+      if (archetype === 'short' || archetype === 'explosion') {
+        const targetScale = archetype === 'short'
+          ? (kiting ? 0.98 : 0.84)
+          : (kiting ? 0.88 : 0.72);
+        const mx = finite(move.x, 0);
+        const mz = finite(move.z, 0);
+        const mLen = Math.hypot(mx, mz);
+        if (mLen > 1e-4 && mLen < 0.35 && typeof move.set === 'function') {
+          move.set((mx / mLen) * targetScale, 0, (mz / mLen) * targetScale);
+        } else {
+          move.multiplyScalar(targetScale);
+        }
+      } else {
+        move.multiplyScalar(kiting ? 0.85 : 0.55);
+      }
     }
 
-    // 4. Ballistic arc pitch compensation (pure physics offset; leaves human aimError intact)
+    // 4. Ballistic arc pitch & physical lead compensation (pure physics offset; leaves human aimError intact)
     const activeCharge = wr.charging ? Math.max(curCharge, wantCharge * 0.85) : wantCharge;
     const arcPitch = computeStringerArcPitch(dist, activeCharge, archetype);
-    if (arcPitch > 1e-4) {
-      return getAimOut(brain, wantYaw, clamp(wantPitch + arcPitch, -1.05, 0.95));
+    let leadYawOff = 0;
+    if (archetype === 'explosion' && losConfirmed && Math.abs(latVel) > 0.2 && dist > 2.0) {
+      const baseProjSpeed = Number.isFinite(w?.projSpeed) && w.projSpeed > 0 ? w.projSpeed : 210;
+      const effSpeed = activeCharge < 0.35 ? 87 : activeCharge < 0.75 ? 115 : 165;
+      const extraLead = clamp(dist / effSpeed - dist / baseProjSpeed, 0, 0.14);
+      leadYawOff = clamp((latVel * extraLead) / dist, -0.14, 0.14);
+    }
+    if (arcPitch > 1e-4 || Math.abs(leadYawOff) > 1e-4) {
+      const outYaw = Math.abs(leadYawOff) > 1e-4 ? wrapAngle(wantYaw + leadYawOff) : wantYaw;
+      return getAimOut(brain, outYaw, clamp(wantPitch + arcPitch, -1.05, 0.95));
     }
     return null;
   }
 
   // 5. Target just ducked behind cover: lob an explosive bolt ("置き矢・曲射牽制") at lastSeenPos
   const lostT = brain?.lostTimer || 0;
+  const coverWindow = archetype === 'explosion' ? 1.15 : 0.85;
   if (
     !enemyVisible &&
     hasExplosiveBolts &&
     brain?.target &&
     lostT > 0 &&
-    lostT < 0.85 &&
+    lostT < coverWindow &&
     dist < range * 1.08 &&
-    inkFrac > 0.12
+    inkFrac > (archetype === 'explosion' ? 0.18 : 0.12)
   ) {
-    const coverCharge = Math.max(
-      explosiveFloor,
-      computeStringerCombatCharge(w, dist, range, archetype, 0, 0, chargeNoise) * 0.92,
-    );
+    const coverCharge = archetype === 'explosion'
+      ? (dist < 15.5 ? explosiveFloor : 0.92)
+      : Math.max(
+          explosiveFloor,
+          computeStringerCombatCharge(w, dist, range, archetype, 0, 0, chargeNoise) * 0.92,
+        );
     if (wr.catalogState?.pending) {
       it.fire = false;
     } else if (wr.charging) {
@@ -831,13 +895,21 @@ export function applyStringerCombat(brain, G, actor, dt, move, ctx = EMPTY_CTX) 
       const extraLob = (archetype === 'explosion' ? 0.048 : 0.042) + holdNoise * 0.008;
       const arcPitch = computeStringerArcPitch(dist, Math.max(curCharge, coverCharge), archetype) + extraLob;
       return getAimOut(brain, wantYaw, clamp(wantPitch + arcPitch, -1.05, 0.95));
+    } else if (archetype === 'explosion' && lostT < 0.55 && dist >= 10.0 && dist <= 16.5 && (wr.cooldown || 0) <= 1e-6) {
+      // Wellstring V: proactively start a quick 1st-ring cover-lob toward lastSeenPos (zero wallhack)
+      it.fire = true;
+      it.squid = false;
+      if (brain) brain._stringerHoldT = 0;
+      const extraLob = 0.048 + holdNoise * 0.008;
+      const arcPitch = computeStringerArcPitch(dist, explosiveFloor, archetype) + extraLob;
+      return getAimOut(brain, wantYaw, clamp(wantPitch + arcPitch, -1.05, 0.95));
     }
   } else if (wr.charging && (!enemyVisible || dist > range * 1.12 || inkFrac <= 0.05)) {
     // Release/cancel wasted charge when ink is exhausted, target is lost, or out of range
     if (inkFrac <= 0.05) {
       it.fire = false;
       if (brain) brain._stringerHoldT = 0;
-    } else if (!enemyVisible && lostT >= 0.85) {
+    } else if (!enemyVisible && lostT >= coverWindow) {
       it.fire = false;
       if (brain) brain._stringerHoldT = 0;
     } else if (dist > range * 1.12 && curCharge >= 0.15) {

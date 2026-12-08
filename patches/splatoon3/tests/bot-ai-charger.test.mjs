@@ -220,7 +220,7 @@ test('micro-refill squid hysteresis prevents hard refill stalls on own ink and a
   };
 
   // Low ink (< 0.24) on own ink -> enters brief squid micro-refill instead of draining to 0.12
-  applyChargerTurfPaint(brain, G, actor, 1 / 60, makeMove(), true, 0, 0.20, {
+  applyChargerTurfPaint(brain, G, actor, 1 / 60, makeMove(), true, 0, 0.17, {
     pitchReady: true,
     wantPaintNow: true,
   });
@@ -781,4 +781,393 @@ test('scoped emergency fallback recognizes standardScope and preserves clear-LOS
     assert.equal(actor.intent.squid, true, 'fallback when clear LOS is unavailable');
     assert.ok(move.z < 0);
   }
+});
+
+// W1/W2 unified design regression tests (R-PEN 5-round non-overlap & mag preservation,
+// Bamboozler corridor aim, Scoped longLineInkMin, maxHold deadlock escape, 60+40 combo,
+// allowMoveRefill safety guard, and zero side effects on quick/keeper).
+
+test('W2 R-PEN 5H: 5-round magazine sweeps 5 distinct non-overlapping lanes without repeating shot 1 on shot 2', () => {
+  const G = {
+    time: 20,
+    level: { bounds: { minX: -30, maxX: 30, minZ: -30, maxZ: 30 } },
+    paint: {
+      grid: {},
+      regionStats(x, y, z, r, team, out) {
+        out.own = 0.0;
+        out.enemy = 0.0;
+        out.empty = 1.0;
+        out.n = 1;
+        return out;
+      },
+    },
+    match: { mode: 'turf', time: 120 },
+  };
+  const pencil = {
+    id: 101,
+    team: 0,
+    groundTeam: 1,
+    pos: { x: 0, y: 0, z: 0 },
+    aimYaw: -0.60,
+    weapon: { sourceMainActor: 'WeaponChargerPencil', id: 's3-charger-pencil', chargeTime: 1.2 },
+    weaponRunner: { charging: false, charge: 0, cooldown: 0, catalogState: { rounds: 0, pending: false } },
+    intent: { fire: false, squid: false },
+    _prevIntent: { fire: false },
+  };
+  const brain = { t: 20, _turfPaintLatch: true, _turfPaintValidated: true, paintPause: 0, sweep: 0 };
+
+  // 1. Pre-charge corridor scan initializes 5-ray queue
+  const initAim = applyChargerTurfPaint(brain, G, pencil, 1 / 60, makeMove(), true, 0, 0.85, {
+    pitchReady: true,
+    wantPaintNow: true,
+    cache: { effOwn: 0.1, effEnemy: 0, flankBias: 0 },
+  });
+  assert.ok(initAim && Number.isFinite(initAim.wantYaw), 'initializes corridor aim');
+  const shot1Yaw = initAim.wantYaw;
+
+  // 2. Full-charge release (fires shot 1)
+  pencil.weaponRunner.charging = true;
+  pencil.weaponRunner.charge = 1.0;
+  pencil.intent.fire = true;
+  pencil._prevIntent.fire = true;
+  applyChargerTurfPaint(brain, G, pencil, 1 / 60, makeMove(), true, 0, 0.48, {
+    pitchReady: true,
+    wantPaintNow: true,
+    cache: { effOwn: 0.1, effEnemy: 0, flankBias: 0 },
+  });
+  assert.equal(pencil.intent.fire, false, 'releases shot 1 at full charge');
+
+  // 3. Remaining 4 loaded rounds (rounds 4..1) must advance through distinct lanes without repeating shot1Yaw
+  pencil.weaponRunner.charging = false;
+  pencil.weaponRunner.charge = 0;
+  const yaws = [shot1Yaw];
+  for (let r = 4; r >= 1; r--) {
+    pencil.weaponRunner.catalogState.rounds = r;
+    pencil.intent.fire = false;
+    pencil._prevIntent.fire = false;
+    const aim = applyChargerTurfPaint(brain, G, pencil, 1 / 60, makeMove(), true, 0, 0.48, {
+      pitchReady: true,
+      wantPaintNow: true,
+      cache: { effOwn: 0.1, effEnemy: 0, flankBias: 0 },
+    });
+    assert.equal(pencil.intent.fire, true, `fires loaded round ${r}`);
+    assert.ok(aim && Number.isFinite(aim.wantYaw), `returns valid yaw for round ${r}`);
+    yaws.push(aim.wantYaw);
+  }
+  const uniqueYaws = new Set(yaws.map((y) => Math.round(y * 1000)));
+  assert.equal(uniqueYaws.size, 5, `expected 5 distinct lanes across full magazine, got ${JSON.stringify(yaws)}`);
+  assert.ok(Math.abs(yaws[1] - yaws[0]) >= 0.15, `shot 2 (${yaws[1]}) must not overlap shot 1 (${yaws[0]})`);
+});
+
+test('W2 R-PEN 5H: protects loaded rounds in _turfHoldKid even when wantPaintNow turns false', async () => {
+  const { botApplyTurfPaintMechanics } = await import('../runtime/bot-turf-paint.mjs');
+  const G = { match: { mode: 'turf', time: 100 } };
+  const brain = {
+    t: 10,
+    _turfPaintLatch: false,
+    _turfPaintNeedPaint: false,
+    _turfPaintPitchReady: true,
+    _turfPaintValidated: false,
+    paintPause: 0,
+    _pathRemaining: () => 12,
+  };
+  const actor = {
+    id: 102,
+    alive: true,
+    groundTeam: 1,
+    aimPitch: 0,
+    pos: { x: 0, y: 0, z: 0 },
+    weapon: { sourceMainActor: 'WeaponChargerPencil', id: 's3-charger-pencil', catalogRecord: { family: 'charger', sourceMainActor: 'WeaponChargerPencil' } },
+    weaponRunner: { charging: false, charge: 0, cooldown: 0, catalogState: { rounds: 3, pending: false } },
+    intent: { fire: false, squid: false, sub: false, special: false },
+    _prevIntent: { fire: true },
+  };
+  botApplyTurfPaintMechanics(brain, G, actor, 1 / 60, makeMove(), true, 0, 0.08);
+  assert.equal(actor.intent.squid, false, 'must not dive into squid while rounds > 0');
+  assert.equal(brain._turfHoldKid, true, 'must hold kid form while R-PEN rounds > 0 even when wantPaintNow is false');
+});
+
+test('W2 Bamboozler 14: enables useCorridorAim on real paint grid and avoids post-shot squid stutter', () => {
+  const G = {
+    time: 12,
+    level: { bounds: { minX: -30, maxX: 30, minZ: -30, maxZ: 30 } },
+    paint: {
+      grid: {},
+      regionStats(x, y, z, r, team, out) {
+        out.own = x > 1.5 ? 0.0 : 0.95;
+        out.enemy = 0;
+        out.empty = 1 - out.own;
+        out.n = 1;
+        return out;
+      },
+    },
+    match: { mode: 'turf', time: 110 },
+  };
+  const bamboo = {
+    id: 103,
+    team: 0,
+    groundTeam: 1,
+    pos: { x: 0, y: 0, z: 0 },
+    aimYaw: 0,
+    weapon: { sourceMainActor: 'WeaponChargerLight', id: 's3-charger-light', chargeTime: 0.33 },
+    weaponRunner: { charging: false, charge: 0, cooldown: 0 },
+    intent: { fire: false, squid: false },
+  };
+  const brain = { t: 12, _turfPaintLatch: true, _turfPaintValidated: true, paintPause: 0, sweep: 0 };
+  const aimOut = applyChargerTurfPaint(brain, G, bamboo, 1 / 60, makeMove(), true, 0, 0.75, {
+    pitchReady: true,
+    wantPaintNow: true,
+    cache: { effOwn: 0.35, effEnemy: 0, flankBias: 0 },
+  });
+  assert.ok(aimOut && Number.isFinite(aimOut.wantYaw), 'Bamboozler enables corridor aimOut on real paint grid');
+  assert.ok(aimOut.wantYaw > 0.1, `Bamboozler targets unpainted positive-X corridor, got ${aimOut.wantYaw}`);
+
+  // During 0.10s post-shot cooldown on own ink, dips into squid for fast repositioning (postShotSwimMinCd=0.05)
+  bamboo.weaponRunner.cooldown = 0.10;
+  bamboo.intent.fire = false;
+  bamboo.intent.squid = false;
+  applyChargerTurfPaint(brain, G, bamboo, 1 / 60, makeMove(), true, 0, 0.68, {
+    pitchReady: true,
+    wantPaintNow: true,
+  });
+  assert.equal(bamboo.intent.squid, true, 'Bamboozler uses fast squid reposition during 6F post-shot cooldown');
+});
+
+test('W1 Scoped chargers: longLineInkMin no longer deadlocks below swimRefillResume and allows full-charge turf lines', async () => {
+  const { getWeaponTurfOverride } = await import('../runtime/bot-ai-weapon-turf-overrides.mjs');
+  const G = {
+    time: 15,
+    level: { bounds: { minX: -30, maxX: 30, minZ: -30, maxZ: 30 } },
+    paint: {
+      grid: {},
+      regionStats(x, y, z, r, team, out) {
+        out.own = 0.0;
+        out.enemy = 0.0;
+        out.empty = 1.0;
+        out.n = 1;
+        return out;
+      },
+    },
+    match: { mode: 'turf', time: 100 },
+  };
+
+  for (const [id, src, arch, resumeInk] of [
+    ['s3-charger-normalscope', 'WeaponChargerNormalScope', 'standardScope', CHARGER_PAINT_TUNING.standardScope.swimRefillResume],
+    ['s3-charger-longscope', 'WeaponChargerLongScope', 'longScope', CHARGER_PAINT_TUNING.longScope.swimRefillResume],
+  ]) {
+    const ov = getWeaponTurfOverride({ id });
+    if (ov && Number.isFinite(ov.longLineInkMin)) {
+      assert.ok(ov.longLineInkMin < resumeInk, `${id} override longLineInkMin (${ov.longLineInkMin}) must be < swimRefillResume (${resumeInk})`);
+    }
+    const actor = {
+      id: 104,
+      team: 0,
+      groundTeam: 1,
+      pos: { x: 0, y: 0, z: 0 },
+      aimYaw: 0,
+      weapon: { sourceMainActor: src, id, scoped: true, chargeTime: arch === 'longScope' ? 1.53 : 1.0 },
+      weaponRunner: { charging: false, charge: 0, cooldown: 0 },
+      intent: { fire: false, squid: false },
+    };
+    const brain = { t: 15, _turfPaintLatch: true, _turfPaintValidated: true, paintPause: 0, sweep: 0 };
+    applyChargerTurfPaint(brain, G, actor, 1 / 60, makeMove(), true, 0, resumeInk, {
+      pitchReady: true,
+      wantPaintNow: true,
+      cache: { effOwn: 0.2, effEnemy: 0, flankBias: 0 },
+    });
+    assert.equal(actor.intent.fire, true, `${id} starts paint charge at swimRefillResume (${resumeInk})`);
+    assert.ok(brain._chargerActiveTargetCharge >= 0.999, `${id} upgrades to 1.00 full line right after refill resume, got ${brain._chargerActiveTargetCharge}`);
+  }
+});
+
+test('W1/W2 Combat: maxHold deadlock escape releases stuck charge and 60+40 combo preserves mid-charge / chains follow-up', () => {
+  // 1. maxHold deadlock escape: off > tightTol * 2.2 must still release after extended hold instead of dying zoomed-in
+  const scopeActor = {
+    id: 105,
+    alive: true,
+    groundTeam: 1,
+    weapon: { sourceMainActor: 'WeaponChargerLongScope', id: 's3-charger-longscope', scoped: true, rangeMax: 33 },
+    weaponRunner: { cooldown: 0, charging: true, charge: 1.0 },
+    intent: { fire: true, squid: false },
+  };
+  const scopeBrain = { seeTimer: 2, react: 0, strafeS: 0.5, _weakChargeHold: 0 };
+  const ctxFar = {
+    family: 'charger', dist: 20, range: 31, dx: 0, dz: 20,
+    enemyVisible: true, aimed: false, off: 0.12, inkFrac: 0.8,
+    idealYaw: 0, idealPitch: 0, wantYaw: 0.12, wantPitch: 0,
+  };
+  for (let i = 0; i < 60; i++) {
+    applyChargerCombat(scopeBrain, {}, scopeActor, 1 / 60, makeMove(), ctxFar);
+    if (!scopeActor.intent.fire) break;
+  }
+  assert.equal(scopeActor.intent.fire, false, 'maxHold deadlock escape releases full charge even when off > tightTol * 2.2');
+
+  // 2. Close-range charge hysteresis + 60+40 combo: mid-charge >= 0.62 holds for 1-shot splat; fresh close intercept uses >= 0.56 + tap follow-up
+  const stdScope = {
+    id: 106,
+    alive: true,
+    groundTeam: 1,
+    weapon: { sourceMainActor: 'WeaponChargerNormalScope', id: 's3-charger-normalscope', scoped: true, rangeMax: 26.5 },
+    weaponRunner: { cooldown: 0, charging: true, charge: 0.65 },
+    intent: { fire: true, squid: false },
+  };
+  applyChargerCombat({ seeTimer: 2, react: 0, strafeS: 0.5 }, {}, stdScope, 1 / 60, makeMove(), {
+    family: 'charger', dist: 8.5, range: 26.5, dx: 0, dz: 8.5,
+    enemyVisible: true, aimed: true, off: 0.01, inkFrac: 0.8,
+    idealYaw: 0, idealPitch: 0, wantYaw: 0, wantPitch: 0,
+  });
+  assert.equal(stdScope.intent.fire, true, 'holds already-charged >= 0.62 shot in close range instead of dumping weak half-charge');
+
+  // Fresh close-range opener -> 2nd shot follows up quickly
+  assert.ok(CHARGER_COMBAT_TUNING.standardScope.closeCharge >= 0.56, 'standardScope closeCharge reaches 60+ dmg for 60+40 2-tap');
+  assert.ok(CHARGER_COMBAT_TUNING.longScope.closeCharge >= 0.56, 'longScope closeCharge reaches 60+ dmg for 60+40 2-tap');
+});
+
+test('Round 2 microRefill safety: always halts on own ink to prevent dry-ground drift and sets form bypass', () => {
+  const G = { match: { mode: 'turf', time: 90 } };
+  const brain = { _turfPaintLatch: true, _turfPaintValidated: true, _chargerMicroRefill: true, _pathRemaining: () => 8.0 };
+  const actor = {
+    id: 107,
+    groundTeam: 1,
+    weapon: { sourceMainActor: 'WeaponChargerNormal', id: 'charger', chargeTime: 1.0 },
+    weaponRunner: { charging: false, charge: 0, cooldown: 0 },
+    intent: { fire: false, squid: false },
+  };
+
+  // On own ink + wantMove=true -> zeroes move safely to stay submerged on own ink while refilling
+  const moveOnInk = makeMove(0, 1);
+  applyChargerTurfPaint(brain, G, actor, 1 / 60, moveOnInk, true, 0, 0.30, {
+    pitchReady: true,
+    wantPaintNow: true,
+    cache: { multiActive: true, nearOwn: 0.80 },
+  });
+  assert.equal(actor.intent.squid, true);
+  assert.equal(actor._s3BotFormIntentBypass, true);
+  assert.equal(Math.hypot(moveOnInk.x, moveOnInk.z), 0, 'micro-refill halts movement safely on own ink');
+
+  // Unsafe nearOwn < 0.55 -> zeroes move safely to avoid drifting onto dry ground
+  const moveUnsafe = makeMove(0, 1);
+  applyChargerTurfPaint(brain, G, actor, 1 / 60, moveUnsafe, true, 0, 0.30, {
+    pitchReady: true,
+    wantPaintNow: true,
+    cache: { multiActive: true, nearOwn: 0.20 },
+  });
+  assert.equal(Math.hypot(moveUnsafe.x, moveUnsafe.z), 0, 'halts movement during micro-refill when nearOwn < 0.55');
+
+  // wantMove=false -> zeroes move safely
+  const moveIdle = makeMove(0, 1);
+  applyChargerTurfPaint(brain, G, actor, 1 / 60, moveIdle, false, 0, 0.30, {
+    pitchReady: true,
+    wantPaintNow: true,
+  });
+  assert.equal(Math.hypot(moveIdle.x, moveIdle.z), 0, 'halts movement during micro-refill when wantMove is false');
+});
+
+test('Isolation contract: quick (Classic Squiffer) and keeper (Goo Tuber) remain 100% untouched', async () => {
+  const { getWeaponTurfOverride } = await import('../runtime/bot-ai-weapon-turf-overrides.mjs');
+  // Snapshot invariants on tuning tables
+  assert.equal(CHARGER_PAINT_TUNING.quick.tapCharge, 0.03);
+  assert.equal(CHARGER_PAINT_TUNING.quick.fullDistThresh, 8.5);
+  assert.equal(CHARGER_COMBAT_TUNING.quick.allowJumpCharge, true);
+  assert.equal(CHARGER_COMBAT_TUNING.quick.keepMaxLost, 0.75);
+
+  assert.equal(CHARGER_PAINT_TUNING.keeper.tapCharge, 0.02);
+  assert.equal(CHARGER_PAINT_TUNING.keeper.fullDistThresh, 99.0);
+  assert.equal(CHARGER_COMBAT_TUNING.keeper.midLethalCharge, 0.74);
+  assert.equal(CHARGER_COMBAT_TUNING.keeper.keepMaxLost, 2.80);
+  assert.equal(CHARGER_COMBAT_TUNING.keeper.keepMinCharge, 0.45);
+
+  // Goo Tuber keeps useCorridorAim disabled (returns null aimOut even on real paint grid)
+  const G = {
+    time: 10,
+    level: { bounds: { minX: -30, maxX: 30, minZ: -30, maxZ: 30 } },
+    paint: { grid: {}, regionStats(x, y, z, r, t, out) { out.own = 0; out.enemy = 0; out.empty = 1; out.n = 1; return out; } },
+    match: { mode: 'turf', time: 100 },
+  };
+  const keeper = {
+    id: 108,
+    team: 0,
+    groundTeam: 1,
+    pos: { x: 0, y: 0, z: 0 },
+    aimYaw: 0,
+    weapon: { sourceMainActor: 'WeaponChargerKeeper', id: 's3-charger-keeper', chargeTime: 1.18 },
+    weaponRunner: { charging: false, charge: 0, cooldown: 0 },
+    intent: { fire: false, squid: false },
+  };
+  const aimOut = applyChargerTurfPaint({ t: 10, _turfPaintLatch: true, _turfPaintValidated: true }, G, keeper, 1 / 60, makeMove(), true, 0, 0.80, {
+    pitchReady: true,
+    wantPaintNow: true,
+  });
+  assert.equal(aimOut, null, 'keeper must keep corridor aim disabled');
+  assert.ok(getWeaponTurfOverride({ id: 's3-charger-quick' }) !== undefined);
+});
+
+test('W2 R-PEN 5H: does not skip _pencilQueueIdx while loadedRounds > 0 and cooldown > 0', () => {
+  const G = {
+    time: 25,
+    level: { bounds: { minX: -30, maxX: 30, minZ: -30, maxZ: 30 } },
+    paint: {
+      grid: {},
+      regionStats(x, y, z, r, team, out) {
+        out.own = 0.0;
+        out.enemy = 0.0;
+        out.empty = 1.0;
+        out.n = 1;
+        return out;
+      },
+    },
+    match: { mode: 'turf', time: 110 },
+  };
+  const pencil = {
+    id: 109,
+    team: 0,
+    groundTeam: 1,
+    pos: { x: 0, y: 0, z: 0 },
+    aimYaw: -0.64,
+    weapon: { sourceMainActor: 'WeaponChargerPencil', id: 's3-charger-pencil', chargeTime: 1.2 },
+    weaponRunner: { charging: false, charge: 0, cooldown: 0, catalogState: { rounds: 0, pending: false } },
+    intent: { fire: false, squid: false },
+    _prevIntent: { fire: false },
+  };
+  const brain = { t: 25, _turfPaintLatch: true, _turfPaintValidated: true, paintPause: 0, sweep: 0 };
+
+  // Pre-charge scan builds 5-ray queue, then full-charge release fires shot 1 and advances queue to index 1
+  applyChargerTurfPaint(brain, G, pencil, 1 / 60, makeMove(), true, 0, 0.85, {
+    pitchReady: true, wantPaintNow: true, cache: { effOwn: 0.1, effEnemy: 0, flankBias: 0 },
+  });
+  pencil.weaponRunner.charging = true;
+  pencil.weaponRunner.charge = 1.0;
+  pencil.intent.fire = true;
+  pencil._prevIntent.fire = true;
+  applyChargerTurfPaint(brain, G, pencil, 1 / 60, makeMove(), true, 0, 0.48, {
+    pitchReady: true, wantPaintNow: true, cache: { effOwn: 0.1, effEnemy: 0, flankBias: 0 },
+  });
+  assert.equal(brain._pencilQueueIdx, 1, 'advances to queue index 1 after shot 1');
+  const expectedShot2Yaw = brain._pencilYaws[1];
+
+  // Simulate 15 frames (0.25s) of PostDelayFrame cooldown while rounds=4
+  pencil.weaponRunner.charging = false;
+  pencil.weaponRunner.charge = 0;
+  pencil.weaponRunner.catalogState.rounds = 4;
+  for (let f = 0; f < 15; f++) {
+    pencil.weaponRunner.cooldown = (15 - f) / 60;
+    pencil.intent.fire = false;
+    pencil._prevIntent.fire = false;
+    const aim = applyChargerTurfPaint(brain, G, pencil, 1 / 60, makeMove(), true, 0, 0.48, {
+      pitchReady: true, wantPaintNow: true, cache: { effOwn: 0.1, effEnemy: 0, flankBias: 0 },
+    });
+    assert.equal(pencil.intent.fire, false, `frame ${f}: does not fire during cooldown`);
+    assert.equal(pencil.intent.squid, false, `frame ${f}: preserves magazine in kid form`);
+    assert.equal(brain._pencilQueueIdx, 1, `frame ${f}: _pencilQueueIdx must not advance while cooldown > 0`);
+    assert.ok(aim && Math.abs(aim.wantYaw - expectedShot2Yaw) < 1e-6, `frame ${f}: holds aim on queued shot 2 yaw`);
+  }
+
+  // Once cooldown reaches 0, fires shot 2 on exact expectedShot2Yaw and advances queue to index 2
+  pencil.weaponRunner.cooldown = 0;
+  const fireAim = applyChargerTurfPaint(brain, G, pencil, 1 / 60, makeMove(), true, 0, 0.48, {
+    pitchReady: true, wantPaintNow: true, cache: { effOwn: 0.1, effEnemy: 0, flankBias: 0 },
+  });
+  assert.equal(pencil.intent.fire, true, 'fires shot 2 once cooldown finishes');
+  assert.equal(brain._pencilQueueIdx, 2, 'advances _pencilQueueIdx to 2 only when shot 2 fires');
+  assert.ok(fireAim && Math.abs(fireAim.wantYaw - expectedShot2Yaw) < 1e-6, 'fires shot 2 at expected queued yaw');
 });

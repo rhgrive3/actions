@@ -182,3 +182,139 @@ test('botWeakWeaponCombat guards specialActive, superJumpState, climbing, active
     'explicit shooter family must remain untouched by botWeakWeaponCombat'
   );
 });
+
+import { TARGET_18_COMBAT_IDS, shouldAllowCommonRetreat } from '../runtime/bot-weak-weapon-combat.mjs';
+import { stabilizeBotForm, BOT_FORM_BYPASS_COOLDOWN } from '../runtime/bot-form-stability.mjs';
+
+test('TARGET_18_COMBAT_IDS isolates s3-shooter-heavy combat AI without touching other shooters', () => {
+  assert.equal(TARGET_18_COMBAT_IDS.size, 18);
+
+  // s3-shooter-heavy suppresses dodge-hop, cancels mid-duel sprinkler, and backpedals inside 12.2m
+  const heavy = {
+    weapon: { catalogRecord: { family: 'shooter' }, sourceMainActor: 'WeaponShooterHeavy', id: 's3-shooter-heavy', sub: 'sprinkler', range: 18 },
+    pos: { x: 0, y: 0, z: 0 },
+    intent: { fire: true, squid: false, jump: true, sub: true },
+    weaponRunner: { cooldown: 0, charging: false, charge: 0 },
+    groundTeam: 1,
+  };
+  const brain = { react: 0, dodgeCd: 0, _bombAim: true, strafeS: 0.5, path: [0, 1], pi: 0, _combatDirectTarget: null };
+  const target = { pos: { x: 0, y: 0, z: 8 } };
+  brain.target = target;
+  brain._combatDirectTarget = target;
+  const move = makeMove();
+  const res = botWeakWeaponCombat(brain, {}, heavy, 1 / 60, move, {
+    family: 'shooter', dist: 8, range: 18, dx: 0, dz: 8, dy: 0,
+    enemyVisible: true, aimed: true, off: 0.01, inkFrac: 0.8,
+    idealYaw: 0, idealPitch: 0, wantYaw: 0.03, wantPitch: -0.02,
+  });
+  assert.equal(res, null, 's3-shooter-heavy must not override aimError');
+  assert.equal(heavy.intent.jump, false, 's3-shooter-heavy suppresses jump bloom');
+  assert.ok(brain.dodgeCd >= 0.25, 's3-shooter-heavy sets dodgeCd >= 0.25 to block post-hook jump');
+  assert.equal(heavy.intent.sub, false, 's3-shooter-heavy suppresses mid-duel sprinkler');
+  assert.equal(brain._bombAim, false);
+  assert.ok(move.z < -0.5, 's3-shooter-heavy kites back inside 12.2m');
+
+  // Non-target shooter remains 100% untouched
+  const normalShooter = {
+    weapon: { catalogRecord: { family: 'shooter' }, id: 's3-shooter-precision', sub: 'burst', range: 12 },
+    pos: { x: 0, y: 0, z: 0 },
+    intent: { fire: true, squid: false, jump: true, sub: true },
+    weaponRunner: { cooldown: 0, charging: false, charge: 0 },
+    groundTeam: 1,
+  };
+  const normalMove = makeMove();
+  botWeakWeaponCombat({ react: 0, dodgeCd: 0, _bombAim: false }, {}, normalShooter, 1 / 60, normalMove, {
+    family: 'shooter', dist: 8, range: 12, dx: 0, dz: 8, dy: 0,
+    enemyVisible: true, aimed: true, off: 0.01, inkFrac: 0.8,
+    idealYaw: 0, idealPitch: 0, wantYaw: 0, wantPitch: 0,
+  });
+  assert.equal(normalShooter.intent.jump, true);
+  assert.equal(normalShooter.intent.sub, true);
+  assert.equal(normalMove.z, 1);
+});
+
+test('navOwnsMove yields movement control to Target-18 weapons on high ground within effective range', () => {
+  const target = { pos: { x: 0, y: 0, z: 14 } };
+  const actor = {
+    weapon: { kind: 'charger', id: 's3-charger-longscope', scoped: true, rangeMax: 31 },
+    pos: { x: 0, y: 3.0, z: 0 },
+    intent: { fire: false, squid: false },
+    weaponRunner: { cooldown: 0, charging: true, charge: 0.8 },
+    groundTeam: 1,
+  };
+  const brain = { react: 0, seeTimer: 1.2, strafeS: 0.5, target, path: [0, 1], pi: 0, _combatDirectTarget: null };
+  const move = makeMove(0, 1);
+  const ctx = {
+    family: 'charger', dist: 14, range: 28, dx: 0, dz: 14, dy: -3.0,
+    enemyVisible: true, aimed: true, off: 0.01, inkFrac: 0.8,
+    idealYaw: 0, idealPitch: -0.2, wantYaw: 0, wantPitch: -0.2,
+  };
+  botWeakWeaponCombat(brain, {}, actor, 1 / 60, move, ctx);
+  assert.equal(ctx.preserveMove, false, 'Target-18 charger on high ground retains move ownership');
+  assert.ok(move.z < 0, 'charger kites backward instead of dropping off high ground');
+});
+
+test('shouldAllowCommonRetreat guards Target-18 lethal/charged states and leaves 48 non-target weapons untouched', () => {
+  const nonTarget = { weapon: { id: 's3-charger-quick' }, weaponRunner: { charging: true, charge: 0.9 }, pos: { x: 0, y: 0, z: 0 } };
+  assert.equal(shouldAllowCommonRetreat({ seeTimer: 1.2, target: { pos: { x: 0, y: 0, z: 5 } } }, nonTarget), true);
+
+  const pencil = { weapon: { id: 's3-charger-pencil' }, weaponRunner: { catalogState: { rounds: 3 } }, pos: { x: 0, y: 0, z: 0 } };
+  assert.equal(shouldAllowCommonRetreat({ seeTimer: 1.2 }, pencil), false, 'R-PEN with loaded rounds must not abort into retreat');
+  const pencilLowClose = { hp: 25, weapon: { id: 's3-charger-pencil' }, weaponRunner: { catalogState: { rounds: 3 } }, pos: { x: 0, y: 0, z: 0 } };
+  assert.equal(shouldAllowCommonRetreat({ seeTimer: 1.2, target: { pos: { x: 0, y: 0, z: 8 } } }, pencilLowClose), true, 'R-PEN < 35 HP in close pinch allows retreat');
+  assert.equal(shouldAllowCommonRetreat({ seeTimer: 1.2, target: { pos: { x: 0, y: 0, z: 18 } } }, pencilLowClose), false, 'R-PEN < 35 HP at safe range keeps firing loaded rounds');
+
+  const nova = { weapon: { id: 's3-blaster-short' }, weaponRunner: { charging: false }, pos: { x: 0, y: 0, z: 0 } };
+  assert.equal(shouldAllowCommonRetreat({ seeTimer: 1.2, target: { pos: { x: 0, y: 0, z: 6 } } }, nova), false, 'Luna Blaster inside 1-shot range holds ground');
+  const novaLow = { hp: 35, weapon: { id: 's3-blaster-short' }, weaponRunner: { charging: false }, pos: { x: 0, y: 0, z: 0 } };
+  assert.equal(shouldAllowCommonRetreat({ seeTimer: 1.2, target: { pos: { x: 0, y: 0, z: 6 } } }, novaLow), true, 'Luna Blaster < 48 HP allows retreat');
+  const heavyLow = { hp: 40, weapon: { id: 's3-shooter-heavy' }, weaponRunner: { charging: false }, pos: { x: 0, y: 0, z: 0 } };
+  assert.equal(shouldAllowCommonRetreat({ seeTimer: 1.2, target: { pos: { x: 0, y: 0, z: 8 } } }, heavyLow), true, '.96 Gal < 55 HP allows retreat');
+  const wiperLow = { hp: 30, weapon: { id: 's3-saber-lite' }, weaponRunner: { charging: false }, pos: { x: 0, y: 0, z: 0 } };
+  assert.equal(shouldAllowCommonRetreat({ seeTimer: 1.2, target: { pos: { x: 0, y: 0, z: 4 } } }, wiperLow), true, 'Wiper < 35 HP allows retreat');
+  const brushLow = { hp: 30, weapon: { id: 's3-brush-normal' }, weaponRunner: { charging: false }, pos: { x: 0, y: 0, z: 0 } };
+  assert.equal(shouldAllowCommonRetreat({ seeTimer: 1.2, target: { pos: { x: 0, y: 0, z: 4 } } }, brushLow), true, 'Brush < 35 HP allows retreat');
+});
+
+test('stabilizeBotForm consumes _s3BotFormIntentBypass once and enforces minimum cooldown', () => {
+  const a = { alive: true, intent: { squid: false, fire: false, sub: false, special: false } };
+  stabilizeBotForm(a, 1);
+  a.intent.squid = true;
+  stabilizeBotForm(a, 1);
+  assert.equal(a.intent.squid, true);
+
+  // Immediately after switching to squid (t=0.02 < 0.08), bypass is still blocked to prevent chatter
+  a.intent.squid = false;
+  a._s3BotFormIntentBypass = true;
+  stabilizeBotForm(a, 0.02);
+  assert.equal(a.intent.squid, true, 'bypass blocked below 0.08s anti-chatter cooldown');
+  assert.equal(a._s3BotFormIntentBypass, false, 'bypass flag consumed every frame');
+
+  // After 0.08s (< 0.30s BOT_FORM_HOLD), bypass allows tactical form switch
+  a.intent.squid = false;
+  a._s3BotFormIntentBypass = true;
+  stabilizeBotForm(a, BOT_FORM_BYPASS_COOLDOWN);
+  assert.equal(a.intent.squid, false, 'bypass succeeds once cooldown >= 0.08s');
+  assert.equal(a._s3BotFormIntentBypass, false);
+});
+
+test('navOwnsMove preserves nav route when Target-18 roller has enemy on upper floor (dy >= 0.9)', () => {
+  const target = { pos: { x: 0, y: 4.0, z: 1 } };
+  const actor = {
+    weapon: { kind: 'roller', id: 'roller', range: 9.5 },
+    pos: { x: 0, y: 0, z: 0 },
+    intent: { fire: false, squid: false },
+    weaponRunner: { cooldown: 0, charging: false },
+    groundTeam: 1,
+  };
+  const brain = { react: 0, seeTimer: 1.2, strafeS: 0.5, target, path: [0], pi: 0, _combatDirectTarget: null };
+  const move = makeMove().set(1, 0, 0);
+  const ctx = {
+    family: 'roller', dist: 1, range: 9.5, dx: 0, dz: 1, dy: 4.0,
+    enemyVisible: true, aimed: false, off: 0, inkFrac: 0.8,
+    idealYaw: 0, idealPitch: 0.8, wantYaw: 0, wantPitch: 0.8,
+  };
+  botWeakWeaponCombat(brain, {}, actor, 1 / 60, move, ctx);
+  assert.equal(ctx.preserveMove, true, 'roller must keep nav route when enemy is on upper floor');
+  assert.ok(move.x > 0.5 && Math.abs(move.z) < 1e-8, 'nav move vector preserved');
+});

@@ -92,10 +92,10 @@ export const SPLATANA_PROFILES = Object.freeze({
     vertSpeed: 72.0,     // 1.20 * 60
     chargeBulletDelay: 6 / HZ,
     stepMin: 1.2,
-    stepMax: 3.5,        // Step (2.0m) + vertical slash reach (~1.2m)
+    stepMax: 4.3,        // Step (2.0m) + vertical slash reach (~2.6m safe margin)
     stepHyst: 0.35,
-    stepCommitCharge: 0.42,   // 14F charge -> commit cleanly before release
-    stepSuppressCharge: 0.56, // Clears full 5F stepStick ring buffer cleanly
+    stepCommitCharge: 0.20,   // Start forward turn-in early so 11 rad/s slew reaches dot >= 0.90
+    stepSuppressCharge: 0.42, // Clears full 5F stepStick ring buffer cleanly
     prefDistRatio: 0.66, // Agile strafe-skirmish distance
     prefDistMax: 10.2,
     kiteChargeDist: 5.4,
@@ -113,8 +113,8 @@ export const SPLATANA_PROFILES = Object.freeze({
     paintPitch: -0.035,
     paintSweepAmp: 0.18,
     paintStrafe: 1.05,
-    bandHoldMin: 1.4,
-    bandHoldMax: 2.1,
+    bandHoldMin: 1.35,
+    bandHoldMax: 2.05,
     bandLeadYaw: 0.07,
     laneStepYaw: 0.34,
     maxFollowYaw: 0.42,
@@ -277,6 +277,7 @@ function initRuntimeFields(st, actorId) {
   st.laneDir = st.strafeDir;
   st.pathChargeCd = 0;
   st.postPathSwimT = 0;
+  st.torpedoPushT = 0;
   st.swingJitter = nextRandSigned(st);
   st.spacingBreath = nextRandSigned(st) * 0.45;
   st.life = null;
@@ -296,6 +297,7 @@ function resetSplatanaTransientState(st) {
   st.laneDir = 1;
   st.pathChargeCd = 0;
   st.postPathSwimT = 0;
+  st.torpedoPushT = 0;
   st.inStepBand = false;
   st.inHorizBand = false;
   st.inkRecovering = false;
@@ -482,6 +484,7 @@ export function applySplatanaTurfPaint(brain, G, actor, dt, move, wantMove, base
   // Decay turf-only timers
   if ((st.pathChargeCd || 0) > 0) st.pathChargeCd = Math.max(0, st.pathChargeCd - safeDt);
   if ((st.postPathSwimT || 0) > 0) st.postPathSwimT = Math.max(0, st.postPathSwimT - safeDt);
+  st.torpedoPushT = 0;
 
   // Reset combat-only timers when in turf paint mode
   st.comboFollowupT = 0;
@@ -516,7 +519,8 @@ export function applySplatanaTurfPaint(brain, G, actor, dt, move, wantMove, base
   const needPaint = typeof ctx?.needPaint === 'boolean'
     ? ctx.needPaint
     : Boolean(brain._turfPaintLatch ?? true);
-  const wantPaintNow = Boolean(needPaint && pitchReady && inkFrac > 0.10);
+  const minPaintInk = profile.archetype === 'lite' ? 0.06 : 0.10;
+  const wantPaintNow = Boolean(needPaint && pitchReady && inkFrac > minPaintInk);
 
   // Track completed swings (including saberReserve replays via catalogState.saberSwing.serial)
   const swingSerial = wr.catalogState?.saberSwing?.serial || 0;
@@ -779,6 +783,9 @@ export function applySplatanaCombat(brain, G, actor, dt, move, ctx) {
     st.comboFollowupT = Math.max(0, st.comboFollowupT - safeDt);
     if (st.comboFollowupT <= 0) st.comboSlashesLeft = 0;
   }
+  if (st.torpedoPushT > 0) {
+    st.torpedoPushT = Math.max(0, st.torpedoPushT - safeDt);
+  }
 
   // Detect release transitions to drive natural combo flow & refresh per-swing human jitter
   if (st.wasCharging && !wr.charging) {
@@ -897,7 +904,12 @@ export function applySplatanaCombat(brain, G, actor, dt, move, ctx) {
     plan = canStepHere ? 'step_slash' : 'charge_slash';
   } else if (st.inkRecovering) {
     plan = 'ink_recover';
-  } else if (st.comboFollowupT > 0 && st.comboSlashesLeft > 0 && dist <= effHorizRange * 1.02 && !canStepHere) {
+  } else if (
+    st.comboFollowupT > 0 &&
+    st.comboSlashesLeft > 0 &&
+    dist <= (profile.archetype === 'lite' ? Math.min(effHorizRange * 0.82, 10.8) : effHorizRange * 1.02) &&
+    !canStepHere
+  ) {
     // Cross-slash follow-up (Stamper 70+35=105 / Decavitator 80+40=120 / Wiper 60+30)
     plan = 'combo_followup';
   } else if (lowInkForCharge || emergencyClose) {
@@ -906,9 +918,8 @@ export function applySplatanaCombat(brain, G, actor, dt, move, ctx) {
     // Deliberate forward-step 1-shot lethal vertical/charged slash (180-240 dmg)
     plan = 'step_slash';
   } else if (dist < profile.stepMin) {
-    // Point-blank (< stepMin): stationary non-stepped charged slash (avoids stepping past enemy)
-    // or rapid horizontal slash for Wiper
-    plan = profile.archetype === 'lite' ? 'horiz_spam' : 'charge_slash';
+    // Point-blank (< stepMin): stationary non-stepped charged slash (17F 180-dmg 1-shot, avoids stepping past enemy)
+    plan = 'charge_slash';
   } else if (st.inHorizBand) {
     // Splatana Wiper excels at high-speed crab-walk horizontal skirmishing inside 8.8m (exit 9.7m)
     plan = 'horiz_spam';
@@ -918,6 +929,10 @@ export function applySplatanaCombat(brain, G, actor, dt, move, ctx) {
   }
 
   st.plan = plan;
+
+  if (profile.archetype === 'lite' && (wr.charging || plan === 'step_slash' || plan === 'charge_slash')) {
+    brain.dodgeCd = Math.max(Number.isFinite(brain.dodgeCd) ? brain.dodgeCd : 0, 0.25);
+  }
 
   // Brief squid ink recovery for Decavitator on own ink at safe distance
   if (plan === 'ink_recover') {
@@ -934,8 +949,30 @@ export function applySplatanaCombat(brain, G, actor, dt, move, ctx) {
 
   it.squid = false;
 
-  // --- Sub-weapon quick-combo (e.g., Stamper Burst Bomb after vertical slash) ---
+  // --- Wiper Torpedo mid-range pressure + post-torpedo squid push ---
   const subId = actor.weapon?.sub;
+  if (
+    profile.archetype === 'lite' &&
+    subId === 'torpedo' &&
+    !wr.charging &&
+    !cs?.pending &&
+    !cs?.melee &&
+    specialAllowsSub(actor) &&
+    dist >= 9.8 &&
+    dist <= 16.0 &&
+    inkFrac >= 0.82 &&
+    Number.isFinite(brain.bombCd) &&
+    brain.bombCd <= 0
+  ) {
+    it.sub = true;
+    it.fire = false;
+    brain.bombCd = 5.5;
+    st.wasCharging = !!wr.charging;
+    st.lastCharge = curCharge;
+    return null;
+  }
+
+  // --- Sub-weapon quick-combo (e.g., Stamper Burst Bomb after vertical slash) ---
   if (
     plan === 'combo_followup' &&
     subId === 'burst' &&
@@ -966,7 +1003,8 @@ export function applySplatanaCombat(brain, G, actor, dt, move, ctx) {
 
   if (plan === 'combo_followup' || plan === 'horiz_spam') {
     st.chargeHoldT = 0;
-    if (aimed || (off || 0) < 0.24) {
+    const horizTol = profile.archetype === 'lite' ? Math.max(0.24, Math.atan2(1.0, safeDist)) : 0.24;
+    if (aimed || (off || 0) < horizTol) {
       driveHorizontalTap(actor, wr, it, profile.reserveWindow);
     } else {
       it.fire = false;

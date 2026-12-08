@@ -664,3 +664,121 @@ test('applyRollerTurfPaint and applyRollerCombat guard against NaN/undefined inp
     assert.ok(Number.isFinite(aim.wantYaw) && Number.isFinite(aim.wantPitch), 'aimOut must stay finite');
   }
 });
+
+test('Splat Roller (normal) live multiActive uses wide horizontal flicks, curling path-making, and cooldown pitch hold', () => {
+  assert.equal(ROLLER_ARCHETYPES.normal.paintPitch, -0.09);
+  assert.equal(ROLLER_ARCHETYPES.compact.paintPitch, -0.02);
+
+  const G = { match: { mode: 'turf', time: 90 }, time: 20 };
+  const move = makeMove(0, 1);
+
+  // 1. Live multiActive normal sector (pathRem=6, effOwn=0.35): releases during early cooldown (no roll) & keeps -0.09 pitch
+  const actor = makeActor({
+    weapon: Object.freeze({ id: 'roller', sourceMainActor: 'WeaponRollerNormal', range: 11.8, sub: 'curling' }),
+    weaponRunner: { flick: -1, rolling: false, cooldown: 0.18 },
+    groundTeam: 1,
+  });
+  const brain = {
+    _turfPaintLatch: true,
+    _pathRemaining: () => 6.0,
+    _turfMultiCache: { multiActive: true, effOwn: 0.35, effEnemy: 0.05, flankBias: 0 },
+    bombCd: 5.0,
+  };
+  const aim1 = applyRollerTurfPaint(brain, G, actor, 1 / 60, move, true, 0, 0.8);
+  assert.equal(actor.intent.fire, false, 'live multiActive normal sector skips slow roll transition');
+  // Pre-buffer at cooldown = 0.12
+  actor.weaponRunner.cooldown = 0.12;
+  const aim2 = applyRollerTurfPaint(brain, G, actor, 1 / 60, move, true, 0, 0.8);
+  assert.equal(actor.intent.fire, true, 'pre-buffers next wide horizontal flick inside swingBuffer');
+  assert.ok(Math.abs(aim2.wantPitch - (-0.09)) < 1e-6, 'maintains -0.09 horizontal paintPitch');
+
+  // Cooldown hold (cooldown = 0.25) reuses latchedYaw & -0.09 pitch
+  actor._prevIntent.fire = false;
+  actor.weaponRunner.cooldown = 0.25;
+  const aim3 = applyRollerTurfPaint(brain, G, actor, 1 / 60, move, true, 0, 0.8);
+  assert.ok(aim3 && Math.abs(aim3.wantPitch - (-0.09)) < 1e-6, 'holds -0.09 pitch during cooldown');
+
+  // 2. Long unpainted corridor (pathRem=15, effOwn=0.15, bombCd=0) -> throws curling bomb
+  const curlActor = makeActor({
+    weapon: Object.freeze({ id: 'roller', sourceMainActor: 'WeaponRollerNormal', range: 11.8, sub: 'curling' }),
+    groundTeam: 1,
+  });
+  const curlBrain = {
+    _turfPaintLatch: true,
+    _pathRemaining: () => 15.0,
+    _turfMultiCache: { multiActive: true, effOwn: 0.15, effEnemy: 0.05, flankBias: 0 },
+    bombCd: 0,
+  };
+  applyRollerTurfPaint(curlBrain, G, curlActor, 1 / 60, move, true, 0, 0.9);
+  assert.equal(curlActor.intent.sub, true, 'throws curling bomb on long unpainted corridor');
+  assert.equal(curlActor.intent.fire, false);
+});
+
+test('Splat Roller (normal) combat protects 1-shot zone from dodge jump/retreat, buffers follow-up, and uses curling + form bypass', () => {
+  const G = { time: 30 };
+  const move = makeMove(0, 1);
+
+  // 1. Inside 7.2m at low HP (25 HP): stays fighting instead of disengaging, and sets dodgeCd >= 0.25
+  const closeActor = makeActor({
+    hp: 25,
+    groundTeam: 1,
+    weapon: Object.freeze({ id: 'roller', sourceMainActor: 'WeaponRollerNormal', range: 11.8, sub: 'curling' }),
+  });
+  const closeBrain = { react: 0, strafeS: 0.5, dodgeCd: 0, bombCd: 5 };
+  applyRollerCombat(closeBrain, G, closeActor, 1 / 60, move, {
+    dist: 6.0, dx: 0, dz: 6.0, dy: 0, enemyVisible: true, aimed: true, off: 0.05, inkFrac: 0.8,
+  });
+  assert.equal(closeActor.intent.fire, true, 'normal roller commits to 1-shot flick inside 7.2m even at low HP');
+  assert.ok(closeBrain.dodgeCd >= 0.25, 'suppresses random damage jump inside 7.5m');
+
+  // 2. Combat swingBuffer pre-buffer at cooldown = 0.10 inside horizKillDist
+  const bufActor = makeActor({
+    weapon: Object.freeze({ id: 'roller', sourceMainActor: 'WeaponRollerNormal', range: 11.8, sub: 'curling' }),
+    weaponRunner: { flick: -1, rolling: false, cooldown: 0.10 },
+  });
+  applyRollerCombat({ react: 0, bombCd: 5 }, G, bufActor, 1 / 60, move, {
+    dist: 5.5, dx: 0, dz: 5.5, dy: 0, enemyVisible: true, aimed: true, off: 0.05, inkFrac: 0.8,
+  });
+  assert.equal(bufActor.intent.fire, true, 'pre-buffers follow-up horizontal flick in combat');
+
+  // 3. Mid-range (10m, !aimed, bombCd=0) -> throws curling bomb; when bombCd > 0 -> squid approach with _s3BotFormIntentBypass
+  const curlActor = makeActor({
+    groundTeam: 1,
+    weapon: Object.freeze({ id: 'roller', sourceMainActor: 'WeaponRollerNormal', range: 11.8, sub: 'curling' }),
+  });
+  const curlBrain = { react: 0, strafeS: 0.5, bombCd: 0 };
+  applyRollerCombat(curlBrain, G, curlActor, 1 / 60, move, {
+    dist: 10.0, dx: 0, dz: 10.0, dy: 0, enemyVisible: true, aimed: false, off: 0.35, inkFrac: 0.85,
+  });
+  assert.equal(curlActor.intent.sub, true, 'throws curling bomb at mid-range when not aimed');
+
+  const approachActor = makeActor({
+    groundTeam: 1,
+    weapon: Object.freeze({ id: 'roller', sourceMainActor: 'WeaponRollerNormal', range: 11.8, sub: 'curling' }),
+  });
+  applyRollerCombat({ react: 0, strafeS: 0.5, bombCd: 4.0 }, G, approachActor, 1 / 60, move, {
+    dist: 10.0, dx: 0, dz: 10.0, dy: 0, enemyVisible: true, aimed: false, off: 0.35, inkFrac: 0.85,
+  });
+  assert.equal(approachActor.intent.squid, true);
+  assert.equal(approachActor._s3BotFormIntentBypass, true, 'sets _s3BotFormIntentBypass for immediate squid approach');
+});
+
+test('Splat Roller (normal) prioritizes angled squid approach in 7.5..11.5m on own ink over exposed flicks', () => {
+  const G = { time: 35 };
+  const move = makeMove(0, 1);
+
+  // At 8.0m (between horizKillDist=7.2 and horizMaxDist=8.4) on own ink with off=0.14 -> swims diagonally instead of exposed flick
+  const midActor = makeActor({
+    groundTeam: 1,
+    grounded: true,
+    weapon: Object.freeze({ id: 'roller', sourceMainActor: 'WeaponRollerNormal', range: 11.8, sub: 'curling' }),
+  });
+  applyRollerCombat({ react: 0, strafeS: 0.7, bombCd: 5 }, G, midActor, 1 / 60, move, {
+    dist: 8.0, dx: 0, dz: 8.0, dy: 0, enemyVisible: true, aimed: false, off: 0.14, inkFrac: 0.85,
+  });
+  assert.equal(midActor.intent.fire, false, 'skips exposed standing flick in 7.5..11.5m on own ink when not dead-on');
+  assert.equal(midActor.intent.jump, false);
+  assert.equal(midActor.intent.squid, true, 'prioritizes angled squid approach into 1-shot horizontal range');
+  assert.equal(midActor._s3BotFormIntentBypass, true);
+  assert.ok(move.z > 0.5 && Math.abs(move.x) > 0.4, 'closes distance at an evasive angle');
+});

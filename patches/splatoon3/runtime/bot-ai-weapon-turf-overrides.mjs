@@ -35,13 +35,13 @@ export const UNTOUCHED_PARITY_WEAPON_IDS = Object.freeze([
 const OVERRIDES_BY_ID = Object.freeze({
   // === Track 1: Shooters (5 targets; all other shooters untouched) ===
   's3-shooter-heavy': Object.freeze({
-    pitch: -0.005, sweepAmp: 0.70, sweepRate: 2.35, strafe: 0.40, minPaintInk: 0.14, continuousHold: true,
+    pitch: -0.014, sweepAmp: 0.68, sweepRate: 1.98, strafe: 0.40, minPaintInk: 0.10, earlyAdvanceOwn: 0.60, continuousHold: true,
   }),
   's3-shooter-first': Object.freeze({
     pitch: -0.02, sweepAmp: 0.68, sweepRate: 2.40, strafe: 0.48, minPaintInk: 0.08, continuousHold: true,
   }),
   's3-shooter-triplequick': Object.freeze({
-    pitch: -0.015, sweepAmp: 0.62, sweepRate: 2.25, strafe: 0.38, minPaintInk: 0.10, burstPreBuffer: true,
+    pitch: -0.015, sweepAmp: 0.62, sweepRate: 2.25, strafe: 0.38, minPaintInk: 0.10,
   }),
   's3-shooter-expert': Object.freeze({
     pitch: -0.015, sweepAmp: 0.60, sweepRate: 2.20, minPaintInk: 0.10, continuousHold: true,
@@ -66,35 +66,47 @@ const OVERRIDES_BY_ID = Object.freeze({
     pitch: 0.025, sweepAmp: 0.54, sweepRate: 2.20, strafe: 0.38, minPaintInk: 0.12,
   }),
 
-  // === Track 4: Chargers (9 targets) ===
+  // === Track 4: Chargers (target chargers + existing non-untouched chargers) ===
+  'charger': Object.freeze({
+    longLineInkMin: 0.24, strafeRatio: 0.54,
+  }),
   's3-charger-normalscope': Object.freeze({
-    longLineInkMin: 0.85, tapFanBias: true, strafeRatio: 0.56, sweepBoost: 1.35,
+    longLineInkMin: 0.30, strafeRatio: 0.56,
   }),
   's3-charger-longscope': Object.freeze({
-    longLineInkMin: 0.85, tapFanBias: true, strafeRatio: 0.52, sweepBoost: 1.35,
+    longLineInkMin: 0.36, strafeRatio: 0.52,
   }),
   's3-charger-pencil': Object.freeze({
-    longLineInkMin: 0.42, strafeRatio: 0.56, sweepBoost: 1.25,
+    longLineInkMin: 0.39, strafeRatio: 0.56,
   }),
   's3-charger-light': Object.freeze({
-    longLineInkMin: 0.20, strafeRatio: 0.60, sweepBoost: 1.20,
+    longLineInkMin: 0.20, strafeRatio: 0.60,
   }),
   's3-charger-quick': Object.freeze({
-    longLineInkMin: 0.58, tapFanBias: true, strafeRatio: 0.54, sweepBoost: 1.18,
+    longLineInkMin: 0.58, strafeRatio: 0.54,
   }),
   's3-charger-keeper': Object.freeze({
-    longLineInkMin: 0.66, tapFanBias: true, strafeRatio: 0.58, sweepBoost: 1.16,
+    longLineInkMin: 0.66, strafeRatio: 0.58,
   }),
 
   // === Track 5: Stringers (2 targets; s3-stringer-normal untouched) ===
   's3-stringer-short': Object.freeze({
-    rapidTapCap: 0.055, strafeBoost: 0.48, sweepAmp: 0.64,
+    strafeBoost: 0.52, sweepAmp: 0.64, earlyAdvanceOwn: 0.78, refillExitMin: 0.56, stayInkMin: 0.14,
   }),
   's3-stringer-explosion': Object.freeze({
-    strafeBoost: 0.36,
+    strafeBoost: 0.44, earlyAdvanceOwn: 0.72, refillExitMin: 0.64,
   }),
 
   // === Track 6: Brushes (3 targets) ===
+  's3-brush-mini': Object.freeze({
+    earlyAdvanceOwn: 0.74,
+  }),
+  's3-brush-normal': Object.freeze({
+    earlyAdvanceOwn: 0.74,
+  }),
+  's3-brush-heavy': Object.freeze({
+    earlyAdvanceOwn: 0.74,
+  }),
 
   // === Track 7: Splatanas (3 targets) ===
   's3-saber-normal': Object.freeze({

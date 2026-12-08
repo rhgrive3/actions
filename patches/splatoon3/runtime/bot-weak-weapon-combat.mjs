@@ -1,7 +1,9 @@
 // Weak-weapon Bot combat AI improvements (2026-11-25).
-// Strictly leaves strong families ('shooter', 'dualies') untouched.
-// Delegates each of the 9 weapon families (45 individual weapons) to its
-// dedicated O(1) zero-allocation module grounded in Splatoon 3 mechanics.
+// Strictly leaves 48 non-target weapons untouched (TARGET_18_COMBAT_IDS isolation
+// for new combat/nav overrides; strong families 'shooter', 'dualies' untouched
+// except isolated s3-shooter-heavy).
+// Delegates each of the 9 weapon families to its dedicated O(1) zero-allocation
+// module grounded in Splatoon 3 mechanics.
 import { botRawWeaponFamily } from './bot-turf-paint.mjs';
 import { specialAllowsMain } from './bot-special-movement.mjs';
 import { applyChargerCombat } from './bot-ai-charger.mjs';
@@ -15,7 +17,115 @@ import { applyBrellaCombat } from './bot-ai-brella.mjs';
 import { applySlosherCombat } from './bot-ai-slosher.mjs';
 import { bigBubblerDomes, bigBubblerRemoteDomes } from './kit-big-bubbler.mjs';
 
+export const TARGET_18_COMBAT_IDS = Object.freeze(new Set([
+  's3-charger-longscope',
+  's3-stringer-explosion',
+  's3-shooter-heavy',
+  's3-charger-normalscope',
+  's3-brush-mini',
+  'roller',
+  's3-charger-pencil',
+  's3-brush-heavy',
+  'charger',
+  's3-charger-long',
+  's3-stringer-short',
+  's3-charger-light',
+  's3-shelter-wide',
+  's3-spinner-quick',
+  's3-slosher-launcher',
+  's3-blaster-short',
+  's3-saber-lite',
+  's3-brush-normal',
+]));
+
 const STRONG_FAMILIES = new Set(['shooter', 'dualies']);
+
+/**
+ * Isolated common-retreat guard for Target 18 weapons:
+ * Prevents bots.js hpFrac < 0.34 from aborting lethal finishes, ready charges,
+ * loaded R-PEN magazines, or Tenta Brella purge pushes into a 2.2-3.6s retreat.
+ * Non-target 48 weapons always return true (100% untouched).
+ */
+export function shouldAllowCommonRetreat(brain, actor) {
+  if (!brain || !actor) return true;
+  const wId = actor.weapon?.id;
+  if (!TARGET_18_COMBAT_IDS.has(wId)) return true;
+
+  const wr = actor.weaponRunner;
+  if ((wr?.catalogState?.rounds || 0) > 0) {
+    if ((actor.hp ?? 100) >= 35) return false;
+    const pinchDist = ((brain.seeTimer || 0) > 1 + 1e-9 && brain.target?.pos && actor.pos)
+      ? Math.hypot(brain.target.pos.x - actor.pos.x, brain.target.pos.z - actor.pos.z)
+      : 0;
+    if (pinchDist < 14) return true;
+    return false;
+  }
+  if (wr?.charging && (wr.charge || 0) >= 0.45) return false;
+  if ((brain._brellaCombatState?.combatFollowT || 0) > 0) return false;
+
+  // Latest perception tick confirmed LOS (seeTimer > 1) -> safe to check lethal finish range
+  if ((brain.seeTimer || 0) > 1 + 1e-9 && brain.target?.pos && actor.pos) {
+    const dist = Math.hypot(brain.target.pos.x - actor.pos.x, brain.target.pos.z - actor.pos.z);
+    if (wId === 's3-blaster-short' && dist < 8.5 && (actor.hp ?? 100) >= 48) return false;
+    if ((wId === 'roller' || wId === 's3-brush-normal' || wId === 's3-brush-mini' || wId === 's3-brush-heavy') && dist < 5.2 && (actor.hp ?? 100) >= 35) return false;
+    if (wId === 's3-saber-lite' && dist < 6.0 && (actor.hp ?? 100) >= 35) return false;
+    if (wId === 's3-shooter-heavy' && dist < 10.5 && (actor.hp ?? 100) >= 55) return false;
+  }
+  return true;
+}
+
+/**
+ * Isolated combat AI for .96 Gal (s3-shooter-heavy):
+ * - Suppresses involuntary dodge-hop (11.35 deg jump spread, 70F recovery) via brain.dodgeCd.
+ * - Suppresses mid-duel Sprinkler throws (60% ink drain).
+ * - Maintains 18m range advantage (~15.1m preferred, backpedals inside 12.2m) with grounded strafe.
+ * - Zero aimError / weapon stat mutation (returns null).
+ */
+function applyHeavyGalCombat(brain, actor, move, ctx) {
+  const it = actor.intent;
+  if (!it) return null;
+
+  // 1. Suppress mid-duel Sprinkler throws (60% ink drain)
+  if (actor.weapon?.sub === 'sprinkler' && (it.sub || brain._bombAim)) {
+    it.sub = false;
+    brain._bombAim = false;
+    brain.bombCd = Math.min(brain.bombCd || 0, 1.5);
+  }
+
+  // 2. Suppress bots.js post-hook dodge-hop (11.35 deg jump spread) during active engagement
+  if (ctx.enemyVisible && ctx.dist < ctx.range * 1.15) {
+    brain.dodgeCd = Math.max(brain.dodgeCd || 0, 0.25);
+    it.jump = false;
+  }
+
+  // 3. Mid-long range spacing & grounded strafe
+  if (!ctx.preserveMove && ctx.enemyVisible && move && typeof move.set === 'function') {
+    const safeRange = Math.max(8, Number.isFinite(ctx.range) && ctx.range > 0 ? ctx.range : 18);
+    const safeDist = ctx.dist;
+    const invDist = 1 / Math.max(safeDist, 0.01);
+    const nx = ctx.dx * invDist;
+    const nz = ctx.dz * invDist;
+    const side = Number.isFinite(brain.strafeS) && brain.strafeS !== 0
+      ? brain.strafeS
+      : (Number.isFinite(brain.strafe) && brain.strafe !== 0 ? brain.strafe : 1) * 0.65;
+
+    if (safeDist < safeRange * 0.68) {
+      const mvx = -nx * 0.72 - nz * side * 0.68;
+      const mvz = -nz * 0.72 + nx * side * 0.68;
+      const ml = Math.hypot(mvx, mvz);
+      if (ml > 1e-4) move.set(mvx / ml, 0, mvz / ml);
+    } else if (safeDist <= safeRange * 1.02) {
+      const pref = safeRange * 0.84;
+      const radial = Math.max(-0.32, Math.min(0.32, (safeDist - pref) / 4.0));
+      const mvx = nx * radial - nz * side * 0.82;
+      const mvz = nz * radial + nx * side * 0.82;
+      const ml = Math.hypot(mvx, mvz);
+      if (ml > 1e-4) move.set(mvx / ml, 0, mvz / ml);
+    }
+  }
+
+  return null;
+}
 
 function findShieldingAlliedDome(list, actor, targetX, targetZ, hasTarget) {
   if (!list || !list.length) return null;
@@ -94,23 +204,55 @@ export function botWeakWeaponCombat(brain, G, actor, dt, move, ctx) {
   if (actor.alive === false || !specialAllowsMain(actor) || actor.superJumpState || actor.climbing) return null;
   const w = actor.weapon;
   const rawFamily = botRawWeaponFamily(w, ctx.family);
+  const isHeavyGal = w?.id === 's3-shooter-heavy' || w?.sourceMainActor === 'WeaponShooterHeavy';
+
+  const it = actor.intent;
+  const wr = actor.weaponRunner;
+  if (isHeavyGal) {
+    if (!it || !wr) return null;
+    if (!Number.isFinite(dt) || dt < 0 || !Number.isFinite(ctx.dist) || !Number.isFinite(ctx.range) || !Number.isFinite(ctx.inkFrac)) return null;
+    if (wr.aimingSub) return null;
+    ctx.preserveMove = Boolean(brain.path && brain.pi < brain.path.length && brain._combatDirectTarget !== brain.target) ||
+      Boolean(brain.target?.pos && Math.abs(brain.target.pos.y - actor.pos.y) >= 0.9);
+    const res = applyHeavyGalCombat(brain, actor, ctx.preserveMove ? _scratchMove : move, ctx);
+    clampMoveInsideAlliedBubbler(actor, move, ctx);
+    return res;
+  }
+
   if (STRONG_FAMILIES.has(rawFamily)) {
     clampMoveInsideAlliedBubbler(actor, move, ctx);
     return null;
   }
 
-  const it = actor.intent;
-  const wr = actor.weaponRunner;
   if (!it || !wr) return null;
   if (brain._bombAim || it.sub || wr.aimingSub) return null;
   if (!Number.isFinite(dt) || dt < 0 || !Number.isFinite(ctx.dist) || !Number.isFinite(ctx.range) || !Number.isFinite(ctx.inkFrac)) return null;
+
+  // Target-18 weapons retain their dedicated movement/spacing/kiting control while
+  // visibly engaged within effective range (prevents high-ground suicide drops & brush 6m cutoff).
+  const isTarget18 = TARGET_18_COMBAT_IDS.has(w?.id);
+  const effNavRange = w?.id === 's3-blaster-short'
+    ? 8.0
+    : (rawFamily === 'brush' || rawFamily === 'roller')
+      ? (Number.isFinite(w?.range) && w.range > 0 ? w.range : (rawFamily === 'brush' ? 8.6 : 9.5))
+      : ctx.range;
+  const dyVal = Number.isFinite(ctx.dy)
+    ? ctx.dy
+    : (brain.target?.pos && actor?.pos ? (brain.target.pos.y - actor.pos.y) : 0);
+  const canHoldHighGround =
+    dyVal <= -0.9 &&
+    (rawFamily === 'charger' || rawFamily === 'splatling' || rawFamily === 'stringer' || w?.id === 's3-shooter-heavy');
+  const allowElevationOverride = Math.abs(dyVal) < 0.9 || canHoldHighGround;
+  const target18InCombat = isTarget18 && allowElevationOverride && ctx.enemyVisible && ctx.dist <= effNavRange * 1.05;
 
   // The navigation owner has already checked floor, clearance and LOS.
   // Keep navigation's route in `move` when off-direct or elevated, while still
   // letting the weapon's dedicated AI own firing, charge timing, canopy, and pitch.
   const navOwnsMove =
-    Boolean(brain.path && brain.pi < brain.path.length && brain._combatDirectTarget !== brain.target) ||
-    Boolean(brain.target?.pos && Math.abs(brain.target.pos.y - actor.pos.y) >= 0.9);
+    !target18InCombat && (
+      Boolean(brain.path && brain.pi < brain.path.length && brain._combatDirectTarget !== brain.target) ||
+      Boolean(brain.target?.pos && Math.abs(brain.target.pos.y - actor.pos.y) >= 0.9)
+    );
   ctx.preserveMove = navOwnsMove;
   let dispatchMove = move;
   if (navOwnsMove && move) {
@@ -130,7 +272,7 @@ export function botWeakWeaponCombat(brain, G, actor, dt, move, ctx) {
     case 'slosher':   res = applySlosherCombat(brain, G, actor, dt, dispatchMove, ctx); break;
     default:          clampMoveInsideAlliedBubbler(actor, move, ctx); return null;
   }
-  if (navOwnsMove && move && (rawFamily === 'charger' || rawFamily === 'splatling' || rawFamily === 'stringer') &&
+  if (navOwnsMove && !isTarget18 && move && (rawFamily === 'charger' || rawFamily === 'splatling' || rawFamily === 'stringer') &&
       ctx.enemyVisible && (wr.charging || wr.streaming) && ctx.dist <= ctx.range * 1.15) {
     move.multiplyScalar(0.35);
   }
