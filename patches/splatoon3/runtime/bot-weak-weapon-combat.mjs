@@ -54,7 +54,7 @@ const TARGET_CHARGER_REAL_REACH = Object.freeze({
   's3-charger-normalscope': 26.0,
   's3-charger-long': 29.05,
   's3-charger-longscope': 31.0,
-  's3-charger-pencil': 26.0,
+  's3-charger-pencil': 26.04,
   's3-charger-light': 19.5,
 });
 
@@ -85,8 +85,9 @@ export function shouldAllowCommonRetreat(brain, actor) {
     : Infinity;
 
   if ((wr?.catalogState?.rounds || 0) > 0) {
-    if (hp >= 35) return false;
     const pinchDist = hasLosDist ? losDist : 0;
+    if (wId === 's3-charger-pencil' && hp < 50 && hasLosDist && losDist < 14) return true;
+    if (hp >= 35) return false;
     if (pinchDist < 14) return true;
     return false;
   }
@@ -275,6 +276,18 @@ export function botWeakWeaponCombat(brain, G, actor, dt, move, ctx) {
   }
 
   if (!it || !wr) return null;
+  // Suppress mid-duel Sprinkler throws for R-PEN/5H while magazine rounds are loaded or charging
+  // (sub throw triggers cancel(this), wiping all loaded rounds and draining 60% ink).
+  if (
+    w?.id === 's3-charger-pencil' &&
+    (!w.sub || w.sub === 'sprinkler') &&
+    ((wr.catalogState?.rounds || 0) > 0 || wr.charging) &&
+    (it.sub || brain._bombAim)
+  ) {
+    it.sub = false;
+    brain._bombAim = false;
+    brain.bombCd = Math.min(brain.bombCd || 0, 1.5);
+  }
   if (brain._bombAim || it.sub || wr.aimingSub) return null;
   if (!Number.isFinite(dt) || dt < 0 || !Number.isFinite(ctx.dist) || !Number.isFinite(ctx.range) || !Number.isFinite(ctx.inkFrac)) return null;
 

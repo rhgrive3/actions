@@ -922,7 +922,7 @@ test('W2 Bamboozler 14: enables useCorridorAim on real paint grid and avoids pos
   assert.ok(aimOut && Number.isFinite(aimOut.wantYaw), 'Bamboozler enables corridor aimOut on real paint grid');
   assert.ok(aimOut.wantYaw > 0.1, `Bamboozler targets unpainted positive-X corridor, got ${aimOut.wantYaw}`);
 
-  // During 0.10s post-shot cooldown on own ink, dips into squid for fast repositioning (postShotSwimMinCd=0.05)
+  // During 0.10s post-shot cooldown on own ink, stays in kid form (postShotSwimMinCd=0.14 > 0.10s) to stop 3F squid flapping
   bamboo.weaponRunner.cooldown = 0.10;
   bamboo.intent.fire = false;
   bamboo.intent.squid = false;
@@ -930,7 +930,7 @@ test('W2 Bamboozler 14: enables useCorridorAim on real paint grid and avoids pos
     pitchReady: true,
     wantPaintNow: true,
   });
-  assert.equal(bamboo.intent.squid, true, 'Bamboozler uses fast squid reposition during 6F post-shot cooldown');
+  assert.equal(bamboo.intent.squid, false, 'Bamboozler avoids 3F squid flapping during 6F post-shot cooldown');
 });
 
 test('W1 Scoped chargers: longLineInkMin no longer deadlocks below swimRefillResume and allows full-charge turf lines', async () => {

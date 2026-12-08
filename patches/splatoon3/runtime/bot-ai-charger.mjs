@@ -194,9 +194,9 @@ export const CHARGER_PAINT_TUNING = Object.freeze({
     sweepJitter: 0.09,
     flankPull: 0.48,
     strafeRatio: 0.56,        // High lightweight run speed (4.08 m/s) while charging
-    swimRefillFloor: 0.14,
-    swimRefillResume: 0.36,
-    postShotSwimMinCd: 0.05,  // Restore fast squid repositioning during post-shot cooldown
+    swimRefillFloor: 0.21,    // Recover before 0.07 full-charge drops below 0.12 common refill mode
+    swimRefillResume: 0.42,
+    postShotSwimMinCd: 0.14,  // Exceed 0.10s PostDelayFrame to stop 3F squid-dip flapping
   }),
   pencil: Object.freeze({
     tapCharge: 1.0,           // Snipewriter 5H: must reach 1.0 to load 5-round magazine
@@ -393,6 +393,7 @@ function resetChargerLifeState(brain) {
   brain._pencilQueueIdx = 0;
   brain._pencilLastRounds = undefined;
   brain._pencilRoundArmed = false;
+  brain._pencilCombatHoldT = 0;
   brain._chargerActiveTargetCharge = undefined;
   brain._chargerReleasing = false;
   brain._chargerReleasingYaw = undefined;
@@ -1526,7 +1527,7 @@ export function applyChargerCombat(brain, G, actor, dt, move, ctx) {
   const isW1Target = archetype === 'standardScope' || archetype === 'long' || archetype === 'longScope';
   const isV2Long = (isW1Target || archetype === 'standard') && (!w?.id || LONG_CHARGER_V2_IDS.has(w.id));
   const isLongPair = archetype === 'long' || archetype === 'longScope';
-  const effRange = (isV2Long || w?.id === 's3-charger-long') && w?.id && REAL_CHARGER_REACH[w.id]
+  const effRange = (isV2Long || w?.id === 's3-charger-long' || isPencil) && w?.id && REAL_CHARGER_REACH[w.id]
     ? Math.max(range, REAL_CHARGER_REACH[w.id])
     : range;
   const inThreatRange = dist < effRange * (isLongPair ? 1.02 : 1.12);
@@ -1592,15 +1593,25 @@ export function applyChargerCombat(brain, G, actor, dt, move, ctx) {
       if (cdReady && (aimed || off <= tightTol * 1.8) && readyPress(actor)) {
         it.fire = true;
         it.squid = false;
+        brain._pencilCombatHoldT = 0;
       } else if (actor._prevIntent?.fire && off > tightTol * 1.8) {
-        it.fire = true;
-        it.squid = false;
+        const holdT = (brain._pencilCombatHoldT || 0) + safeDt;
+        if (holdT < 0.18) {
+          brain._pencilCombatHoldT = holdT;
+          it.fire = true;
+          it.squid = false;
+        } else {
+          brain._pencilCombatHoldT = 0;
+          it.fire = false;
+          it.squid = false;
+        }
       } else {
+        brain._pencilCombatHoldT = 0;
         it.fire = false;
         it.squid = false;
       }
       // Keep long-range spacing while strafing at fast run speed
-      if (move && typeof move.set === 'function' && dist < range * tuning.retreatRangeRatio) {
+      if (move && typeof move.set === 'function' && dist < effRange * tuning.retreatRangeRatio) {
         const side = brain.strafeS || 0.6;
         const mvx = -nx * 0.78 - nz * side * 0.62;
         const mvz = -nz * 0.78 + nx * side * 0.62;
@@ -1609,6 +1620,7 @@ export function applyChargerCombat(brain, G, actor, dt, move, ctx) {
       }
       return writeAimOut(brain, idealYaw, idealPitch, wantYaw, wantPitch, tuning.aimBlend);
     }
+    brain._pencilCombatHoldT = 0;
     // Enemy briefly broke LOS while rounds are loaded: stay in kid form briefly so magazine isn't wasted
     if (!enemyVisible && (brain.lostTimer || 0) <= tuning.loadedHoldLostMax) {
       it.fire = false;
@@ -1616,6 +1628,7 @@ export function applyChargerCombat(brain, G, actor, dt, move, ctx) {
     }
     return null;
   }
+  if (isPencil) brain._pencilCombatHoldT = 0;
 
   const clearLos = enemyVisible && (brain.seeTimer === undefined || brain.seeTimer > 1 + 1e-9);
 

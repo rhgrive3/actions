@@ -1,0 +1,350 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  CHARGER_PAINT_TUNING,
+  CHARGER_COMBAT_TUNING,
+  applyChargerTurfPaint,
+  applyChargerCombat,
+} from '../runtime/bot-ai-charger.mjs';
+import { botTrySprinklerTurfThrow } from '../runtime/bot-turf-paint.mjs';
+import { botWeakWeaponCombat, shouldAllowCommonRetreat } from '../runtime/bot-weak-weapon-combat.mjs';
+
+function makeMove(x = 0, z = 1) {
+  return {
+    x,
+    y: 0,
+    z,
+    set(nx, ny, nz) {
+      this.x = nx;
+      this.y = ny;
+      this.z = nz;
+      return this;
+    },
+    multiplyScalar(s) {
+      this.x *= s;
+      this.y *= s;
+      this.z *= s;
+      return this;
+    },
+  };
+}
+
+function angleDiffRad(a, b) {
+  let d = a - b;
+  while (d > Math.PI) d -= 2 * Math.PI;
+  while (d < -Math.PI) d += 2 * Math.PI;
+  return d;
+}
+
+test('A3-1: R-PEN 5th loaded round does not rescan/overwrite _pencilYaws on release frame and aims at 5th lane', () => {
+  let regionCalls = 0;
+  const G = {
+    time: 20,
+    level: { bounds: { minX: -30, maxX: 30, minZ: -30, maxZ: 30 } },
+    paint: {
+      grid: {},
+      regionStats(x, y, z, r, team, out) {
+        regionCalls++;
+        out.own = 0.0;
+        out.enemy = 0.0;
+        out.empty = 1.0;
+        out.n = 1;
+        return out;
+      },
+    },
+    match: { mode: 'turf', time: 110 },
+  };
+  const pencil = {
+    id: 301,
+    team: 0,
+    groundTeam: 1,
+    pos: { x: 0, y: 0, z: 0 },
+    aimYaw: -0.60,
+    weapon: { sourceMainActor: 'WeaponChargerPencil', id: 's3-charger-pencil', chargeTime: 1.2 },
+    weaponRunner: { charging: false, charge: 0, cooldown: 0, catalogState: { rounds: 0, pending: false } },
+    intent: { fire: false, squid: false },
+    _prevIntent: { fire: false },
+  };
+  const brain = { t: 20, _turfPaintLatch: true, _turfPaintValidated: true, paintPause: 0, sweep: 0 };
+
+  // Pre-charge scan builds 5-lane queue
+  applyChargerTurfPaint(brain, G, pencil, 1 / 60, makeMove(), true, 0, 0.85, {
+    pitchReady: true,
+    wantPaintNow: true,
+    cache: { effOwn: 0.1, effEnemy: 0, flankBias: 0 },
+  });
+  const initialYaws = Array.from(brain._pencilYaws);
+  assert.equal(brain._pencilQueueLen, 5);
+
+  // Shot 1: full charge release -> engine sets rounds = 4
+  pencil.weaponRunner.charging = true;
+  pencil.weaponRunner.charge = 1.0;
+  pencil.intent.fire = true;
+  pencil._prevIntent.fire = true;
+  applyChargerTurfPaint(brain, G, pencil, 1 / 60, makeMove(), true, 0, 0.48, {
+    pitchReady: true,
+    wantPaintNow: true,
+    cache: { effOwn: 0.1, effEnemy: 0, flankBias: 0 },
+  });
+  assert.equal(pencil.intent.fire, false, 'releases shot 1');
+  const callsAfterShot1 = regionCalls;
+
+  // Shots 2..5: simulate real-engine press (fire=true) -> release (fire=false, emits round) -> cooldown
+  pencil.weaponRunner.charging = false;
+  pencil.weaponRunner.charge = 0;
+  const releaseYaws = [initialYaws[0]];
+  for (let r = 4; r >= 1; r--) {
+    // Press frame: rounds = r, prevFire = false -> intent.fire = true
+    pencil.weaponRunner.catalogState.rounds = r;
+    pencil.weaponRunner.cooldown = 0;
+    pencil.intent.fire = false;
+    pencil._prevIntent.fire = false;
+    const pressAim = applyChargerTurfPaint(brain, G, pencil, 1 / 60, makeMove(), true, 0, 0.48, {
+      pitchReady: true,
+      wantPaintNow: true,
+      cache: { effOwn: 0.1, effEnemy: 0, flankBias: 0 },
+    });
+    assert.equal(pencil.intent.fire, true, `press frame for round ${r}`);
+
+    // Release frame: engine fires on !intent.fire && prevFire while rounds is STILL r!
+    pencil._prevIntent.fire = true;
+    pencil.intent.fire = true;
+    const relAim = applyChargerTurfPaint(brain, G, pencil, 1 / 60, makeMove(), true, 0, 0.48, {
+      pitchReady: true,
+      wantPaintNow: true,
+      cache: { effOwn: 0.1, effEnemy: 0, flankBias: 0 },
+    });
+    assert.equal(pencil.intent.fire, false, `release frame for round ${r}`);
+    assert.ok(relAim && Number.isFinite(relAim.wantYaw), `valid release yaw for round ${r}`);
+    assert.ok(
+      Math.abs(angleDiffRad(relAim.wantYaw, pressAim.wantYaw)) < 1e-6,
+      `round ${r} release yaw (${relAim.wantYaw}) must stay locked on press yaw (${pressAim.wantYaw})`
+    );
+    releaseYaws.push(relAim.wantYaw);
+  }
+
+  // Must not have rescanned during shots 2..5, and 5th shot must aim at initialYaws[4]
+  assert.equal(regionCalls, callsAfterShot1, 'must not trigger corridor rescan mid-magazine before 5th shot releases');
+  assert.ok(
+    Math.abs(angleDiffRad(releaseYaws[4], initialYaws[4])) < 1e-6,
+    `5th shot release yaw (${releaseYaws[4]}) must match 5th queued lane (${initialYaws[4]})`
+  );
+});
+
+test('A3-2: R-PEN wall remap keeps >= 0.18 rad separation from existing valid lanes and avoids wall-blocked angles', () => {
+  const G = {
+    time: 30,
+    level: { bounds: { minX: -30, maxX: 30, minZ: -30, maxZ: 30 } },
+    physics: {
+      raycast(orig, dir, maxDist, out) {
+        // Wall blocking left angles (sin(yaw) < -0.25)
+        if (dir.x < -0.25) {
+          out.hit = true;
+          out.dist = 2.5;
+          return out;
+        }
+        out.hit = false;
+        out.dist = maxDist;
+        return out;
+      },
+    },
+    paint: {
+      grid: {},
+      regionStats(x, y, z, r, team, out) {
+        out.own = 0.0;
+        out.enemy = 0.0;
+        out.empty = 1.0;
+        out.n = 1;
+        return out;
+      },
+    },
+    match: { mode: 'turf', time: 110 },
+  };
+  const pencil = {
+    id: 302,
+    team: 0,
+    groundTeam: 1,
+    pos: { x: 0, y: 0, z: 0 },
+    aimYaw: 0,
+    weapon: { sourceMainActor: 'WeaponChargerPencil', id: 's3-charger-pencil', chargeTime: 1.2 },
+    weaponRunner: { charging: false, charge: 0, cooldown: 0, catalogState: { rounds: 0, pending: false } },
+    intent: { fire: false, squid: false },
+    _prevIntent: { fire: false },
+  };
+  const brain = { t: 30, _turfPaintLatch: true, _turfPaintValidated: true, paintPause: 0, sweep: 0 };
+
+  applyChargerTurfPaint(brain, G, pencil, 1 / 60, makeMove(), true, 0, 0.85, {
+    pitchReady: true,
+    wantPaintNow: true,
+    cache: { effOwn: 0.1, effEnemy: 0, flankBias: 0 },
+  });
+
+  const yaws = Array.from(brain._pencilYaws);
+  assert.equal(yaws.length, 5);
+  for (let i = 0; i < 5; i++) {
+    assert.ok(Math.sin(yaws[i]) >= -0.25, `lane ${i} (${yaws[i]}) must not aim into left wall`);
+    for (let j = i + 1; j < 5; j++) {
+      const sep = Math.abs(angleDiffRad(yaws[i], yaws[j]));
+      assert.ok(
+        sep >= 0.18,
+        `lanes ${i} (${yaws[i].toFixed(3)}) and ${j} (${yaws[j].toFixed(3)}) overlap (sep=${sep.toFixed(3)} < 0.18 rad)`
+      );
+    }
+  }
+});
+
+test('A3-3: R-PEN enters micro-refill at 0.395 ink (no deadzone), moves at nearOwn=0.50, and holds sprinkler recover > 1.0s', () => {
+  const G = { time: 40, match: { mode: 'turf', time: 100 } };
+  const pencil = {
+    id: 303,
+    team: 0,
+    grounded: true,
+    groundTeam: 1,
+    pos: { x: 0, y: 0, z: 0 },
+    weapon: { sourceMainActor: 'WeaponChargerPencil', id: 's3-charger-pencil', sub: 'sprinkler', chargeTime: 1.2 },
+    weaponRunner: { charging: false, charge: 0, cooldown: 0, catalogState: { rounds: 0, pending: false } },
+    intent: { fire: false, squid: false, sub: false, special: false },
+  };
+  const brain = { t: 40, _turfPaintLatch: true, _turfPaintValidated: true, paintPause: 0, bombCd: 0 };
+  const move = makeMove(0, 1);
+
+  // At 0.395 ink on own ink: must enter micro-refill instead of deadzone stall, and keep moving at nearOwn=0.50
+  applyChargerTurfPaint(brain, G, pencil, 1 / 60, move, true, 0, 0.395, {
+    pitchReady: true,
+    wantPaintNow: true,
+    cache: { multiActive: true, nearOwn: 0.50, effOwn: 0.25 },
+  });
+  assert.equal(brain._chargerMicroRefill, true, 'enters micro-refill at 0.395 ink without 0.39..0.40 deadzone');
+  assert.equal(pencil.intent.squid, true, 'dives to refill at 0.395 ink');
+  assert.ok(Math.hypot(move.x, move.z) > 0.5, 'preserves moving micro-refill at nearOwn=0.50');
+
+  // Sprinkler recovery timer must exceed 1.0s inkRecoverStop
+  const spBrain = { bombCd: 0 };
+  const spActor = {
+    team: 0, grounded: true, groundTeam: 1, pos: { x: 0, y: 0, z: 0 },
+    weapon: { id: 's3-charger-pencil', sub: 'sprinkler', sourceMainActor: 'WeaponChargerPencil' },
+    weaponRunner: { cooldown: 0, charging: false, catalogState: { rounds: 0, pending: false } },
+    intent: { fire: false, squid: false, sub: false, special: false },
+  };
+  const threw = botTrySprinklerTurfThrow(spBrain, G, spActor, 0.90, { multiActive: true, effOwn: 0.25 });
+  assert.equal(threw, true);
+  assert.ok(spBrain._sprinklerRecoverT >= 1.20, `expected R-PEN _sprinklerRecoverT >= 1.20s, got ${spBrain._sprinklerRecoverT}`);
+});
+
+test('A3-4: R-PEN suppresses mid-duel sprinkler with loaded rounds/charging, allows hp<50 close retreat, and bounds round hold stall', () => {
+  const move = makeMove(0, 1);
+  const pencil = {
+    id: 304,
+    team: 0,
+    alive: true,
+    hp: 80,
+    groundTeam: 1,
+    pos: { x: 0, y: 0, z: 0 },
+    weapon: { sourceMainActor: 'WeaponChargerPencil', id: 's3-charger-pencil', sub: 'sprinkler', rangeMax: 26.04 },
+    weaponRunner: { charging: false, charge: 0, cooldown: 0, catalogState: { rounds: 3, pending: false } },
+    intent: { fire: false, squid: false, sub: true, special: false },
+    _prevIntent: { fire: false },
+  };
+  const brain = { react: 0, strafeS: 0.5, _bombAim: true, bombCd: 0 };
+
+  botWeakWeaponCombat(brain, {}, pencil, 1 / 60, move, {
+    family: 'charger', dist: 24.5, range: 23.4, dx: 0, dz: 24.5,
+    enemyVisible: true, aimed: true, off: 0.01, inkFrac: 0.80,
+    idealYaw: 0, idealPitch: 0, wantYaw: 0, wantPitch: 0,
+  });
+  assert.equal(pencil.intent.sub, false, 'suppresses mid-duel sprinkler when loadedRounds > 0');
+  assert.equal(brain._bombAim, false, 'clears _bombAim when suppressing mid-duel sprinkler');
+  assert.equal(pencil.intent.fire, true, 'fires loaded round within real 26.04m reach instead of throwing sprinkler');
+
+  // Close-range hp < 50 retreat valve
+  const lowPencil = {
+    hp: 45,
+    weapon: { id: 's3-charger-pencil' },
+    weaponRunner: { catalogState: { rounds: 3 } },
+    pos: { x: 0, y: 0, z: 0 },
+  };
+  assert.equal(
+    shouldAllowCommonRetreat({ seeTimer: 1.2, target: { pos: { x: 0, y: 0, z: 10 } } }, lowPencil),
+    true,
+    'R-PEN with hp=45 and enemy at 10m allows retreat even with loaded rounds'
+  );
+
+  // Loaded-round ZR-hold stall must release after <= 0.18s even if off stays wide
+  const holdBrain = { react: 0, strafeS: 0.5 };
+  pencil.intent.sub = false;
+  pencil.intent.fire = true;
+  pencil._prevIntent.fire = true;
+  let released = false;
+  for (let i = 0; i < 15; i++) {
+    applyChargerCombat(holdBrain, {}, pencil, 0.02, makeMove(), {
+      dist: 16, range: 23.4, dx: 0, dz: 16,
+      enemyVisible: true, aimed: false, off: 0.30, inkFrac: 0.50,
+      idealYaw: 0, idealPitch: 0, wantYaw: 0.30, wantPitch: 0,
+    });
+    if (!pencil.intent.fire) {
+      released = true;
+      break;
+    }
+  }
+  assert.equal(released, true, 'R-PEN loaded-round hold must release within bounded time instead of stalling forever');
+});
+
+test('A3-5: Bamboozler 14 enters micro-refill at 0.18 ink before falling below 0.12 common refill threshold', () => {
+  const G = { time: 20, match: { mode: 'turf', time: 100 } };
+  const bamboo = {
+    id: 305,
+    team: 0,
+    groundTeam: 1,
+    pos: { x: 0, y: 0, z: 0 },
+    weapon: { sourceMainActor: 'WeaponChargerLight', id: 's3-charger-light', chargeTime: 0.33 },
+    weaponRunner: { charging: false, charge: 0, cooldown: 0 },
+    intent: { fire: false, squid: false },
+  };
+  const brain = { t: 20, _turfPaintLatch: true, _turfPaintValidated: true, paintPause: 0 };
+
+  applyChargerTurfPaint(brain, G, bamboo, 1 / 60, makeMove(), true, 0, 0.18, {
+    pitchReady: true,
+    wantPaintNow: true,
+  });
+  assert.equal(brain._chargerMicroRefill, true, 'Bamboozler enters micro-refill at 0.18 ink');
+  assert.equal(bamboo.intent.squid, true, 'Bamboozler submerges to micro-refill at 0.18 ink');
+  assert.equal(bamboo.intent.fire, false, 'Bamboozler does not start 0.07-cost full charge at 0.18 ink');
+});
+
+test('A3-6: Bamboozler 14 does not flap into squid during 0.09s post-shot cooldown', () => {
+  const G = { time: 22, match: { mode: 'turf', time: 100 } };
+  const bamboo = {
+    id: 306,
+    team: 0,
+    groundTeam: 1,
+    pos: { x: 0, y: 0, z: 0 },
+    weapon: { sourceMainActor: 'WeaponChargerLight', id: 's3-charger-light', chargeTime: 0.33 },
+    weaponRunner: { charging: false, charge: 0, cooldown: 0.09 },
+    intent: { fire: false, squid: false },
+  };
+  const brain = { t: 22, _turfPaintLatch: true, _turfPaintValidated: true, paintPause: 0 };
+
+  applyChargerTurfPaint(brain, G, bamboo, 1 / 60, makeMove(), true, 0, 0.70, {
+    pitchReady: true,
+    wantPaintNow: true,
+  });
+  assert.equal(bamboo.intent.squid, false, 'Bamboozler suppresses 3F squid dip during 0.09s post-shot cooldown');
+});
+
+test('A3-7: s3-charger-quick, s3-charger-keeper, and Bamboozler combat closeCharge remain strictly untouched', () => {
+  assert.equal(CHARGER_PAINT_TUNING.quick.swimRefillFloor, 0.20);
+  assert.equal(CHARGER_PAINT_TUNING.quick.postShotSwimMinCd, 0.05);
+  assert.equal(CHARGER_PAINT_TUNING.keeper.swimRefillFloor, 0.18);
+  assert.equal(CHARGER_PAINT_TUNING.keeper.postShotSwimMinCd, 0.05);
+  assert.equal(CHARGER_COMBAT_TUNING.bamboo.closeCharge, 0.62, 'Bamboozler combat closeCharge must remain unchanged');
+
+  for (const id of ['s3-charger-quick', 's3-charger-keeper']) {
+    const actor = {
+      hp: 20,
+      weapon: { id },
+      weaponRunner: { charging: true, charge: 0.8 },
+      pos: { x: 0, y: 0, z: 0 },
+    };
+    assert.equal(shouldAllowCommonRetreat({ seeTimer: 1.5, target: { pos: { x: 0, y: 0, z: 8 } } }, actor), true);
+  }
+});
