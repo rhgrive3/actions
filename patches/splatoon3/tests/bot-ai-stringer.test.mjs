@@ -1020,20 +1020,21 @@ test('Agent5 Cause 1 (Wellstring V): sets ctx.holdKid on turf release ticks (pre
   assert.equal(fundedActor.intent.squid, false);
   assert.equal(fundedCtx.holdKid, true, 'sets ctx.holdKid=true on !wantPaintNow funded release tick');
 
-  // 3. Wellstring V refuses to start combat charge at inkFrac=0.06 (<= 0.085, below 7% min shot cost)
+  // 3. Wellstring V clears pre-set legacy bots.js it.fire=true when !wr.charging and inkFrac=0.08 (<= 0.095), and dives to refill on own ink
   const lowInkStart = {
     id: 73, weapon: w, grounded: true, groundTeam: 1,
-    intent: { fire: false, squid: false, jump: false },
+    intent: { fire: true, squid: false, jump: false },
     weaponRunner: { charging: false, charge: 0, cooldown: 0 },
   };
   applyStringerCombat({ react: 0, target: { form: 'human' } }, {}, lowInkStart, 1 / 60, makeMove(), {
     family: 'stringer', dist: 14, range: 23, dx: 0, dz: 14,
-    enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.06,
+    enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.08,
     idealYaw: 0, idealPitch: 0, wantYaw: 0, wantPitch: 0,
   });
-  assert.equal(lowInkStart.intent.fire, false, 'Wellstring V does not start unfunded combat charge at inkFrac=0.06');
+  assert.equal(lowInkStart.intent.fire, false, 'Wellstring V clears pre-set it.fire=true at inkFrac=0.08 (<= 0.095)');
+  assert.equal(lowInkStart.intent.squid, true, 'Wellstring V enters squid refill on own ink when !wr.charging & cooldown=0 & inkFrac<=0.095');
 
-  // 4. Wellstring V releases active charge when inkFrac drops to 0.07 (<= 0.085)
+  // 4. Wellstring V releases active charge when inkFrac drops to 0.09 (<= 0.095)
   const lowInkHold = {
     id: 74, weapon: w, grounded: true, groundTeam: 1,
     intent: { fire: true, squid: false, jump: false },
@@ -1041,10 +1042,10 @@ test('Agent5 Cause 1 (Wellstring V): sets ctx.holdKid on turf release ticks (pre
   };
   applyStringerCombat({ react: 0, target: { form: 'human' } }, {}, lowInkHold, 1 / 60, makeMove(), {
     family: 'stringer', dist: 14, range: 23, dx: 0, dz: 14,
-    enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.07,
+    enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.09,
     idealYaw: 0, idealPitch: 0, wantYaw: 0, wantPitch: 0,
   });
-  assert.equal(lowInkHold.intent.fire, false, 'Wellstring V releases charge cleanly at inkFrac <= 0.085 before ink exhaustion');
+  assert.equal(lowInkHold.intent.fire, false, 'Wellstring V releases charge cleanly at inkFrac <= 0.095 before ink exhaustion');
 
   // 5. Tri-Stringer (normal) keeps 0.05 combat ink floor untouched
   const triLow = {
@@ -1143,7 +1144,7 @@ test('Agent5 Cause 2 (Wellstring V combat): close-range (<6.5m) self-defense wit
   assert.equal(tightTolActor.intent.fire, true, 'Wellstring V holds charge at off=0.13 rad (exceeds tightened explTolBoost=1.22 releaseTol)');
 });
 
-test('Agent5 Cause 3 (LACT-450 survival, combat & narrow-sector spread): minSafeDist=11.0, prefDist=0.80*range, maxHoldT<=0.20s, needReopen<5.5m, and 0.52 rad narrow-sector tiling', () => {
+test('Agent5 Cause 3 (LACT-450 survival, combat & narrow-sector spread): minSafeDist=10.2, prefDist=0.80*range, maxHoldT<=0.20s, needReopen<5.5m, and 0.52 rad narrow-sector tiling', () => {
   const w = makeLactWeapon();
 
   // 1a. minSafeDist = 10.2: kites backward at 9.8m, but switches to pure lateral strafe when nearWater
@@ -1174,6 +1175,21 @@ test('Agent5 Cause 3 (LACT-450 survival, combat & narrow-sector spread): minSafe
   });
   assert.ok(Math.abs(waterMove.z) < 1e-6, `LACT-450 drops backward kite near water, got move.z=${waterMove.z}`);
   assert.ok(Math.abs(waterMove.x) > 0.8, `LACT-450 strafes laterally near water, got move.x=${waterMove.x}`);
+
+  // 1c. Wellstring V near water/ledge also switches to unit lateral strafe instead of backing into water
+  const explWaterMove = makeMove(0, 0.3);
+  const explWaterActor = {
+    id: 97, weapon: makeWellstringWeapon(), grounded: true, groundTeam: 1,
+    intent: { fire: true, squid: false, jump: false },
+    weaponRunner: { charging: true, charge: 0.45, cooldown: 0 },
+  };
+  applyStringerCombat({ react: 0, strafeS: 0.6, _nearWater: () => true, target: { form: 'human' } }, {}, explWaterActor, 1 / 60, explWaterMove, {
+    family: 'stringer', dist: 9.0, range: 23, dx: 0, dz: 9.0,
+    enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.8,
+    idealYaw: 0, idealPitch: 0, wantYaw: 0, wantPitch: 0,
+  });
+  assert.ok(Math.abs(explWaterMove.z) < 1e-6, `Wellstring V drops backward kite near water, got move.z=${explWaterMove.z}`);
+  assert.ok(Math.abs(explWaterMove.x) > 0.7, `Wellstring V strafes laterally near water, got move.x=${explWaterMove.x}`);
 
   // 2. prefDist widened to range*0.80 (12.0m): does not squid-advance at 13.8m (< 12.0 + 2.5 = 14.5m)
   const prefActor = {
