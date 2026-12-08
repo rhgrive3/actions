@@ -364,7 +364,7 @@ export function runCompare(arg1, arg2, arg3 = {}) {
   const libInconclusive = Boolean(cohortBoot?.sampleAdequacy?.inconclusive);
 
   let verdict = 'inconclusive';
-  if (!hasEnoughPairs || crossesZero || libInconclusive || ciLow === null) {
+  if (libBoot.missingPairCount > 0 || !hasEnoughPairs || crossesZero || libInconclusive || ciLow === null) {
     verdict = 'inconclusive';
   } else if (denominatorShifted) {
     verdict = 'denominator_contaminated';
@@ -388,7 +388,9 @@ export function runCompare(arg1, arg2, arg3 = {}) {
     baseSha: baseReceipt.sha,
     candSha: candReceipt.sha,
     verdict,
-    inconclusiveReason: !hasEnoughPairs
+    inconclusiveReason: libBoot.missingPairCount > 0
+      ? 'unmatched_or_inconsistent_pairs'
+      : !hasEnoughPairs
       ? `insufficient_pairs:${pairedBlockCount}<${MIN_PAIRS_FOR_CONCLUSIVE}`
       : (crossesZero ? 'ci95_crosses_zero' : (libInconclusive ? 'low_statistical_power_mde' : null)),
     denominatorAudit: {
