@@ -155,7 +155,7 @@ const TARGET_CHARGER_7_IDS = Object.freeze(new Set([
 
 const TARGET_CHARGER_7_REAL_REACH = Object.freeze({
   charger: 24.04,
-  charger_scope: 24.04,
+  charger_scope: 27.0,
   's3-charger-normalscope': 26.04,
   's3-charger-long': 29.05,
   's3-charger-longscope': 31.05,

@@ -5,6 +5,7 @@ import {
   createChargerTelemetrySink,
   recordChargerTelemetryTick,
   recordChargerTelemetryEvent,
+  resetChargerTelemetryMatchState,
   summarizeChargerTelemetry,
 } from '../runtime/bot-charger-telemetry.mjs';
 import { fixture } from './source-fixture.mjs';
@@ -287,4 +288,48 @@ test('Opt-in telemetry: real-engine 10s 4v4 match produces bit-identical turf, K
     assert.equal(w.ticks, 600, `${wid} must record all 600 ticks`);
     assert.ok(w.aliveTicks > 0, `${wid} must have positive aliveTicks`);
   }
+});
+
+test('Phase 4 R1: R-PEN magazine cancel counts as wastedCharge (not fake shots), NaN coords safe, and resetChargerTelemetryMatchState clears slot state', () => {
+  const sink = createChargerTelemetrySink();
+  const actor = {
+    nid: '0:0',
+    alive: true,
+    form: 'kid',
+    pos: { x: 0, y: 0, z: 0 },
+    ink: 100,
+    maxInk: 100,
+    groundTeam: 1,
+    team: 0,
+  };
+  const weapon = { id: 's3-charger-pencil', rangeMax: 26.04 };
+  const brain = { mode: 'paint', seeTimer: 0, target: null };
+  const wr = { charging: false, charge: 0, cooldown: 0, catalogState: { rounds: 5 } };
+  const intent = { fire: false, squid: false };
+
+  // Tick 1: magazine has 5 rounds
+  recordChargerTelemetryTick(sink, actor, brain, weapon, wr, intent, 1 / 60);
+  // Tick 2: magazine cancelled (rounds drops 5 -> 0 with cooldown=0, postShot=0)
+  wr.catalogState.rounds = 0;
+  recordChargerTelemetryTick(sink, actor, brain, weapon, wr, intent, 1 / 60);
+
+  let s = summarizeChargerTelemetry(sink).byWeapon['s3-charger-pencil'];
+  assert.equal(s.shotsFired, 0, 'Magazine cancel without cooldown/postShot must NOT count as shotsFired');
+  assert.equal(s.wastedChargeCount, 1, 'Magazine cancel must increment wastedChargeCount');
+
+  // Tick 3: NaN enemy coords must not corrupt engageDistSum
+  actor.pos = { x: NaN, y: 0, z: 0 };
+  brain.mode = 'attack';
+  brain.seeTimer = 1;
+  brain.target = { pos: { x: 10, y: 0, z: 10 } };
+  recordChargerTelemetryTick(sink, actor, brain, weapon, wr, intent, 1 / 60);
+  s = summarizeChargerTelemetry(sink).byWeapon['s3-charger-pencil'];
+  assert.equal(s.outOfRangeCombatTicks, 0, 'NaN coords must not poison outOfRangeCombatTicks');
+
+  // Reset match state clears per-actor slot tracking without losing accumulated match counters
+  resetChargerTelemetryMatchState(sink);
+  const st = sink._slots.get('0:0');
+  assert.equal(st.prevMode, null, 'resetChargerTelemetryMatchState must clear transient prevMode');
+  assert.equal(st.detectTargetRef, null, 'resetChargerTelemetryMatchState must clear transient detectTargetRef');
+  assert.equal(st.prevRounds, 0, 'resetChargerTelemetryMatchState must clear transient prevRounds');
 });

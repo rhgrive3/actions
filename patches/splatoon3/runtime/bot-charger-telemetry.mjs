@@ -87,11 +87,37 @@ function getOrCreateWeaponBucket(sink, weaponId) {
   return bucket;
 }
 
+const MAX_LATENCY_SAMPLES = 4096;
+
+function resetSlotTransientState(slot) {
+  slot.prevCharging = false;
+  slot.prevCharge = 0;
+  slot.prevCooldown = 0;
+  slot.prevPostShot = 0;
+  slot.prevRounds = 0;
+  slot.pendingReleaseCharge = null;
+  slot.prevMode = null;
+  slot.hadRetreat = false;
+  slot.detectTargetRef = null;
+  slot.detectElapsedSec = 0;
+  slot.detectAwaitingAttack = false;
+}
+
+export function resetChargerTelemetryMatchState(sink) {
+  if (!sink || !sink._slots) return;
+  for (const slot of sink._slots.values()) {
+    resetSlotTransientState(slot);
+  }
+}
+
 function getOrCreateSlotState(sink, slotKey, weaponId) {
   let slot = sink._slots.get(slotKey);
   if (!slot) {
     slot = createSlotState(slotKey, weaponId);
     sink._slots.set(slotKey, slot);
+  } else if (slot.weaponId !== weaponId) {
+    slot.weaponId = weaponId;
+    resetSlotTransientState(slot);
   }
   return slot;
 }
@@ -206,6 +232,8 @@ export function recordChargerTelemetryTick(sink, actor, brain, weapon, runner, i
     slot.prevCooldown = 0;
     slot.prevPostShot = 0;
     slot.prevRounds = 0;
+    slot.prevMode = null;
+    slot.hadRetreat = false;
     slot.detectTargetRef = null;
     slot.detectElapsedSec = 0;
     slot.detectAwaitingAttack = false;
@@ -298,12 +326,14 @@ export function recordChargerTelemetryTick(sink, actor, brain, weapon, runner, i
     const dx = brain.target.pos.x - actor.pos.x;
     const dz = brain.target.pos.z - actor.pos.z;
     const dist = Math.hypot(dx, dz);
-    const effRange = resolveEffectiveRange(w, brain);
-    if (dist > effRange) {
-      sc.outOfRangeCombatTicks++;
-      wc.outOfRangeCombatTicks++;
-    } else {
-      inCombatRange = true;
+    if (Number.isFinite(dist)) {
+      const effRange = resolveEffectiveRange(w, brain);
+      if (dist > effRange) {
+        sc.outOfRangeCombatTicks++;
+        wc.outOfRangeCombatTicks++;
+      } else {
+        inCombatRange = true;
+      }
     }
   }
 
@@ -322,13 +352,15 @@ export function recordChargerTelemetryTick(sink, actor, brain, weapon, runner, i
     slot.pendingReleaseCharge = null;
   }
 
-  // 2. R-PEN / buffered rounds consumption
+  // 2. R-PEN / buffered rounds consumption (distinguish real shot vs squid/sub/special magazine cancel)
   if (rounds < slot.prevRounds) {
-    const consumed = slot.prevRounds - rounds;
-    for (let i = 0; i < consumed; i++) {
+    const roundShot = (cooldown > slot.prevCooldown + 1e-4) || (postShot > slot.prevPostShot + 1e-4);
+    if (roundShot) {
       addShot(sc, wc, 1.0);
+      firedThisTick = true;
+    } else {
+      addWastedCharge(sc, wc);
     }
-    firedThisTick = true;
   }
 
   // 3. Charge-end transition
@@ -358,8 +390,12 @@ export function recordChargerTelemetryTick(sink, actor, brain, weapon, runner, i
       slot.detectElapsedSec += safeDt;
     }
     if (slot.detectAwaitingAttack && (firedThisTick || (fire && inCombatRange && !charging))) {
-      sc.detectToAttackLatencySamples.push(slot.detectElapsedSec);
-      wc.detectToAttackLatencySamples.push(slot.detectElapsedSec);
+      if (sc.detectToAttackLatencySamples.length < MAX_LATENCY_SAMPLES) {
+        sc.detectToAttackLatencySamples.push(slot.detectElapsedSec);
+      }
+      if (wc.detectToAttackLatencySamples.length < MAX_LATENCY_SAMPLES) {
+        wc.detectToAttackLatencySamples.push(slot.detectElapsedSec);
+      }
       slot.detectAwaitingAttack = false;
     }
   } else {

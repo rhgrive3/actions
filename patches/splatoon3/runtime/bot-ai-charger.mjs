@@ -43,9 +43,13 @@ export const TARGET_CHARGER_7_IDS = Object.freeze(new Set([
 ]));
 
 // Authentic catalog full-charge horizontal reach (m) for V2 long/scoped chargers
+const _RECENT_PEN_BAMBOO = Object.freeze([9.5, 5.5, 3.8, 2.4]);
+const _RECENT_PEN_DEFAULT = Object.freeze([7.5, 4.0, 2.8, 1.8]);
+const _RECENT_SEP_SCALES = Object.freeze([1.0, 0.85, 0.80, 0.75]);
+
 const REAL_CHARGER_REACH = Object.freeze({
   charger: 24.04,
-  charger_scope: 24.04,
+  charger_scope: 27.0,
   's3-charger-normalscope': 26.04,
   's3-charger-long': 29.05,
   's3-charger-longscope': 31.05,
@@ -116,7 +120,7 @@ export const CHARGER_PAINT_TUNING = Object.freeze({
     fullReach: 29.0,
     fullDistThresh: 13.5,     // Exploit 29m full-charge turf lines once release-tick squid cancel is fixed
     longLineEvery: 4,
-    longLineInkMin: 0.28,     // 25% full cost + 3% safety buffer
+    longLineInkMin: 0.30,     // 25% full cost + 5% safety buffer (> lowInkFloor 0.04)
     minSepRad: 0.20,
     postShotStepSec: 0.0,
     sweepStep: 0.34,
@@ -136,7 +140,7 @@ export const CHARGER_PAINT_TUNING = Object.freeze({
     fullReach: 31.05,         // Real-engine DistanceFullCharge (m)
     fullDistThresh: 13.0,     // Exploit 31m full-charge turf lines from safe backline
     longLineEvery: 5,
-    longLineInkMin: 0.28,     // 25% full cost + 3% safety buffer
+    longLineInkMin: 0.30,     // 25% full cost + 5% safety buffer (> lowInkFloor 0.04)
     minSepRad: 0.19,
     postShotStepSec: 0.0,
     sweepStep: 0.32,
@@ -397,6 +401,7 @@ function resetChargerLifeState(brain) {
   brain._chargerRecentYaw1 = undefined;
   brain._chargerRecentYaws = undefined;
   brain._chargerDropGroundY = NaN;
+  brain._chargerScanParity = 0;
   brain._chargerRecentX = 0;
   brain._chargerRecentZ = 0;
   brain._chargerStepT = 0;
@@ -755,8 +760,8 @@ function scanChargerBestCorridor(brain, G, actor, tuning, baseYaw, isRanked, isP
         const recentPen1 = isBamboo ? 5.5 : 4.0;
         if (isTarget7 && Array.isArray(brain._chargerRecentYaws) && brain._chargerRecentYaws.length > 0) {
           const recentYaws = brain._chargerRecentYaws;
-          const penScales = isBamboo ? [9.5, 5.5, 3.8, 2.4] : [7.5, 4.0, 2.8, 1.8];
-          const sepScales = [1.0, 0.85, 0.80, 0.75];
+          const penScales = isBamboo ? _RECENT_PEN_BAMBOO : _RECENT_PEN_DEFAULT;
+          const sepScales = _RECENT_SEP_SCALES;
           for (let r = 0; r < recentYaws.length && r < 4; r++) {
             const ry = recentYaws[r];
             if (Number.isFinite(ry) && Math.abs(angleDiffRad(yaw, ry)) < minSep * sepScales[r]) {
@@ -842,33 +847,6 @@ function scanChargerBestCorridor(brain, G, actor, tuning, baseYaw, isRanked, isP
         const idx = _pencilValidIdx[forward ? v : (validCount - 1 - v)];
         q[outK++] = _rayYaws[idx];
       }
-      const isCandClear = (cand) => {
-        const csx = Math.sin(cand);
-        const ccz = Math.cos(cand);
-        let cWallDist = distToBounds(bounds, px, pz, csx, ccz, maxReach + 2.0);
-        if (rayOwner) {
-          _rayDir.x = csx;
-          _rayDir.y = 0;
-          _rayDir.z = ccz;
-          _rayHit.hit = false;
-          _rayHit.dist = 0;
-          const rc = rayOwner.raycast(_rayOrigin, _rayDir, maxReach + 2.0, _rayHit, true);
-          if (rc?.hit && Number.isFinite(rc.dist) && rc.dist >= 0 && rc.dist < cWallDist) {
-            cWallDist = rc.dist;
-          }
-        } else {
-          for (let b = 0; b < 5; b++) {
-            if (_rayEffReach[b] < 6.5 && Math.abs(angleDiffRad(cand, _rayYaws[b])) < 0.20) return false;
-          }
-        }
-        return Math.min(maxReach, Math.max(0, cWallDist - 1.0)) >= 6.5;
-      };
-      const isCandSeparated = (cand, minSepRad) => {
-        for (let j = 0; j < outK; j++) {
-          if (Math.abs(angleDiffRad(cand, q[j])) < minSepRad) return false;
-        }
-        return true;
-      };
       const initSign = forward ? 1 : -1;
       for (let pass = 0; pass < 3 && outK < 5; pass++) {
         const minSepRad = pass === 1 ? 0.18 : 0.20;
@@ -877,8 +855,36 @@ function scanChargerBestCorridor(brain, G, actor, tuning, baseYaw, isRanked, isP
           for (let s = 0; s < 2 && outK < 5; s++) {
             const sign = s === 0 ? initSign : -initSign;
             const cand = wrapAngleRad(anchorYaw + sign * 0.22 * ring);
-            if (!isCandSeparated(cand, minSepRad)) continue;
-            if (requireClear && !isCandClear(cand)) continue;
+            let separated = true;
+            for (let j = 0; j < outK; j++) {
+              if (Math.abs(angleDiffRad(cand, q[j])) < minSepRad) { separated = false; break; }
+            }
+            if (!separated) continue;
+            if (requireClear) {
+              const csx = Math.sin(cand);
+              const ccz = Math.cos(cand);
+              let cWallDist = distToBounds(bounds, px, pz, csx, ccz, maxReach + 2.0);
+              let blockedNoRay = false;
+              if (rayOwner) {
+                _rayDir.x = csx;
+                _rayDir.y = 0;
+                _rayDir.z = ccz;
+                _rayHit.hit = false;
+                _rayHit.dist = 0;
+                const rc = rayOwner.raycast(_rayOrigin, _rayDir, maxReach + 2.0, _rayHit, true);
+                if (rc?.hit && Number.isFinite(rc.dist) && rc.dist >= 0 && rc.dist < cWallDist) {
+                  cWallDist = rc.dist;
+                }
+              } else {
+                for (let b = 0; b < 5; b++) {
+                  if (_rayEffReach[b] < 6.5 && Math.abs(angleDiffRad(cand, _rayYaws[b])) < 0.20) {
+                    blockedNoRay = true;
+                    break;
+                  }
+                }
+              }
+              if (blockedNoRay || Math.min(maxReach, Math.max(0, cWallDist - 1.0)) < 6.5) continue;
+            }
             q[outK++] = cand;
           }
         }
@@ -1137,11 +1143,20 @@ export function applyChargerTurfPaint(brain, G, actor, dt, move, wantMove, baseY
   }
 
   // Respect release-hold, catalog tap-pending, and partial-charge squid-cancel recovery windows strictly
-  const isTargetCharger7 = Boolean(w?.id && REAL_CHARGER_REACH[w.id]);
+  const isTargetCharger7 = TARGET_CHARGER_7_IDS.has(w?.id);
   const isStdPair = archetype === 'standard' || archetype === 'standardScope';
   if (wr?.s3ReleaseHold || (isTargetCharger7 && wr?.catalogState?.pending)) {
     it.fire = false;
     it.squid = false;
+    if (useCorridorAim) {
+      const holdYaw = Number.isFinite(brain._chargerReleasingYaw) ? brain._chargerReleasingYaw : brain._chargerTargetYaw;
+      if (Number.isFinite(holdYaw)) {
+        const holdPitch = Number.isFinite(ctx?.currentWantPitch) && Math.abs(ctx.currentWantPitch) > 0.06
+          ? ctx.currentWantPitch
+          : 0.0;
+        return makeChargerTurfAimOut(brain, holdYaw, holdPitch);
+      }
+    }
     return null;
   }
   if ((wr?.s3ChargerCancelSwimRemaining || 0) > 1e-6) {
@@ -1336,7 +1351,7 @@ export function applyChargerTurfPaint(brain, G, actor, dt, move, wantMove, baseY
       }
     }
     const maxHoldForceRelease = brain._chargerFullHoldT >= 0.18 && pitchReady;
-    const lowInkFloor = isStdPair ? 0.08 : 0.15;
+    const lowInkFloor = isLongFamily ? 0.04 : ((isStdPair || w?.id === 'charger_scope') ? 0.08 : 0.15);
     const lowInkEmergencyRelease = (safeInk < lowInkFloor && !isPencil) || safeInk <= 0.02;
 
     if (reachedTarget || maxHoldForceRelease || lowInkEmergencyRelease) {
@@ -1386,6 +1401,10 @@ export function applyChargerTurfPaint(brain, G, actor, dt, move, wantMove, baseY
               brain._chargerTargetYaw = brain._pencilYaws[1];
             } else {
               scanChargerBestCorridor(brain, G, actor, tuning, baseYaw, isRanked, true);
+              if ((brain._pencilQueueLen || 0) >= 2 && brain._pencilYaws) {
+                brain._pencilQueueIdx = 1;
+                brain._chargerTargetYaw = brain._pencilYaws[1];
+              }
             }
             brain._pencilLastRounds = 4;
             brain._pencilRoundArmed = false;
@@ -1478,6 +1497,10 @@ export function applyChargerTurfPaint(brain, G, actor, dt, move, wantMove, baseY
     return useCorridorAim ? makeChargerTurfAimOut(brain, queuedYaw, targetPitch) : null;
   }
   if (isPencil && loadedRounds === 0) {
+    if (brain._pencilLastRounds !== undefined && !wr?.charging) {
+      brain._pencilQueueLen = 0;
+      brain._pencilQueueIdx = 0;
+    }
     brain._pencilLastRounds = undefined;
     brain._pencilRoundArmed = false;
   }
@@ -1776,6 +1799,7 @@ export function applyChargerCombat(brain, G, actor, dt, move, ctx) {
     if (
       archetype === 'longScope' &&
       !onOwnInk &&
+      (!wr.charging || chargeVal < 0.70) &&
       Number.isFinite(actor.hp) && actor.hp < 45 &&
       dist < 11.0
     ) {
@@ -1904,7 +1928,7 @@ export function applyChargerCombat(brain, G, actor, dt, move, ctx) {
     // Cut bots.js:188 forward walk-off component for long/longScope while already inside effective reach
     if (
       isLongPair &&
-      dist <= effRange * 0.96 &&
+      dist <= effRange * 1.02 &&
       dist >= effRange * tuning.retreatRangeRatio &&
       move && Number.isFinite(move.x) && Number.isFinite(move.z)
     ) {
@@ -1935,14 +1959,22 @@ export function applyChargerCombat(brain, G, actor, dt, move, ctx) {
     return null;
   }
 
-  // 2-pre. V1 long-vision pre-charge: start charging only just outside real reach (<= 1.05x)
+  // 2-pre. V1 long-vision pre-charge: start charging just outside threat range (1.05x longPair, 1.16x stdPair)
+  const preMax = isLongPair ? 1.05 : 1.16;
   if (
     isV2Long &&
     clearLos &&
     !inThreatRange &&
-    dist <= effRange * 1.05 &&
+    dist <= effRange * preMax &&
     inkFrac > 0.20
   ) {
+    if (isLongPair && move && Number.isFinite(move.x) && Number.isFinite(move.z)) {
+      const fwdDot = move.x * nx + move.z * nz;
+      if (fwdDot > 0) {
+        move.x -= nx * fwdDot;
+        move.z -= nz * fwdDot;
+      }
+    }
     if (!wr.charging && (wr.cooldown || 0) <= 1e-6 && (brain.react || 0) <= 0.14) {
       it.fire = true;
       it.squid = false;
@@ -1964,7 +1996,7 @@ export function applyChargerCombat(brain, G, actor, dt, move, ctx) {
     enemyVisible &&
     Number.isFinite(actor.hp) &&
     ((onOwnInk && actor.hp < 55 && dist < range * 0.62) ||
-     (archetype === 'longScope' && !onOwnInk && actor.hp < 45 && dist < 11.0))
+     (archetype === 'longScope' && !onOwnInk && (!wr.charging || chargeVal < 0.70) && actor.hp < 45 && dist < 11.0))
   ) {
     it.fire = false;
     it.squid = onOwnInk;

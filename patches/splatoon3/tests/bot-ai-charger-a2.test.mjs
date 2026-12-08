@@ -70,8 +70,8 @@ test('A2-1: s3-charger-longscope does not walk forward toward enemy while chargi
   );
   assert.match(
     botsSrc,
-    /_wid === 's3-charger-longscope'\)\s*_wAw = 30\.5\b/,
-    's3-charger-longscope _wAw must be tightened from 35 to 30.5'
+    /_wid === 's3-charger-longscope'\)\s*_wAw = 32\.5\b/,
+    's3-charger-longscope _wAw must be tightened from 35 to 32.5'
   );
 
   // Enemy at +Z (dx=0, dz=25), bots.js:188 passed a forward move vector (0, 0, 1)
@@ -360,5 +360,93 @@ test('A2-6: s3-charger-quick and s3-charger-keeper remain strictly untouched (no
       { hp: 80, pos: { x: 0, y: 0, z: 0 }, weapon: { id }, weaponRunner: { charging: true, charge: 0.6 } }
     );
     assert.equal(retreatOk, true, `${id} must remain untouched by shouldAllowCommonRetreat`);
+  }
+});
+
+test('A2-7 (Phase 4 R1): charger_scope suppresses premature retreat with high charge, longScope holds lethal charge off own ink, and charger/normalscope 2-pre range is non-empty', () => {
+  // 1. charger_scope at hp=80 with charge=0.85 at 12m must NOT trigger premature common retreat
+  const brain = { seeTimer: 2, target: { pos: { x: 0, y: 0, z: 12.0 } } };
+  const scopeActor = {
+    hp: 80,
+    pos: { x: 0, y: 0, z: 0 },
+    weapon: { id: 'charger_scope' },
+    weaponRunner: { charging: true, charge: 0.85 },
+  };
+  assert.equal(
+    shouldAllowCommonRetreat(brain, scopeActor),
+    false,
+    'charger_scope with hp=80 and charge=0.85 at 12m must suppress premature common retreat'
+  );
+
+  // 2. s3-charger-longscope with lethal charge >= 0.70 off own ink must NOT abort charge
+  const longScopeActor = {
+    id: 309,
+    alive: true,
+    hp: 100,
+    team: 0,
+    groundTeam: 2, // enemy ink -> !onOwnInk
+    aimYaw: 0,
+    weapon: { sourceMainActor: 'WeaponChargerLongScope', id: 's3-charger-longscope', scoped: true, rangeMax: 31.05 },
+    weaponRunner: { charging: true, charge: 0.85, cooldown: 0 },
+    intent: { fire: true, squid: false },
+  };
+  applyChargerCombat({ seeTimer: 2, react: 0, strafeS: 0.5 }, {}, longScopeActor, 1 / 60, makeMove(0, 0, 0), {
+    family: 'charger',
+    dist: 15.0,
+    range: 29.5,
+    dx: 0,
+    dz: 15.0,
+    enemyVisible: true,
+    aimed: true,
+    off: 0.02,
+    inkFrac: 0.8,
+    idealYaw: 0,
+    idealPitch: 0,
+    wantYaw: 0,
+    wantPitch: 0,
+  });
+  assert.equal(
+    longScopeActor.intent.fire,
+    true,
+    's3-charger-longscope with lethal charge 0.85 off own ink must keep charging instead of aborting'
+  );
+
+  // 3. charger / s3-charger-normalscope 2-pre band [effRange*0.90, effRange*1.16] must actually pre-charge at dist = effRange * 1.13
+  for (const [id, srcActor] of [
+    ['charger', 'WeaponChargerNormal'],
+    ['s3-charger-normalscope', 'WeaponChargerNormalScope'],
+  ]) {
+    const preActor = {
+      id: 310,
+      alive: true,
+      hp: 100,
+      team: 0,
+      groundTeam: 1,
+      aimYaw: 0,
+      weapon: { sourceMainActor: srcActor, id, rangeMax: 24.04 },
+      weaponRunner: { charging: false, charge: 0, cooldown: 0 },
+      intent: { fire: false, squid: false },
+    };
+    const effRange = 22.8;
+    applyChargerCombat({ seeTimer: 2, react: 0, strafeS: 0.5 }, {}, preActor, 1 / 60, makeMove(0, 0, 0), {
+      family: 'charger',
+      dist: effRange * 1.13,
+      range: effRange,
+      dx: 0,
+      dz: effRange * 1.13,
+      enemyVisible: true,
+      aimed: false,
+      off: 0.08,
+      inkFrac: 0.8,
+      idealYaw: 0,
+      idealPitch: 0,
+      wantYaw: 0,
+      wantPitch: 0,
+    });
+    assert.equal(
+      preActor.intent.fire,
+      true,
+      `${id} must pre-charge in 2-pre band at dist = effRange * 1.13 (non-empty [1.12, 1.16])`
+    );
   }
 });

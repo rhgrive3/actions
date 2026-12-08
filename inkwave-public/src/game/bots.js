@@ -354,10 +354,12 @@ export class BotBrain {
       a.aimPoint.set(a.pos.x + Math.sin(this.aimYaw) * cp * d, a.pos.y + 1.1 + Math.sin(this.aimPitch) * d, a.pos.z + Math.cos(this.aimYaw) * cp * d);
       if (!fighting) {
         const gy = a.pos.y;
-        const minY = (TARGET_CHARGER_7_IDS.has(w?.id) && Number.isFinite(this._chargerDropGroundY) && this._chargerDropGroundY < gy - 0.5)
-          ? Math.max(gy - 2.4, this._chargerDropGroundY)
+        const dropY = this._chargerDropGroundY;
+        const minY = (this.mode === 'paint' && !this._footPaint && TARGET_CHARGER_7_IDS.has(w?.id) && Number.isFinite(dropY) && dropY < gy - 0.5)
+          ? Math.max(gy - 2.4, dropY)
           : gy;
         if (a.aimPoint.y < minY) a.aimPoint.y = minY;
+        if (Number.isFinite(dropY)) this._chargerDropGroundY = NaN;
       }
     }
 
@@ -434,7 +436,7 @@ export class BotBrain {
     const _wid = a.weapon?.id;
     if (_wid && baseAw > 0 && baseAw < Infinity) {
       let _wAw = 0;
-      if (_wid === 's3-charger-longscope') _wAw = 30.5;
+      if (_wid === 's3-charger-longscope') _wAw = 32.5;
       else if (_wid === 's3-charger-normalscope') _wAw = 30.5;
       else if (_wid === 's3-charger-pencil') _wAw = 29.5;
       else if (_wid === 'charger' || _wid === 's3-spinner-hyper') _wAw = 28.5;

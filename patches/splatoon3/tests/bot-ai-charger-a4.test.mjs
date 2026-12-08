@@ -384,3 +384,53 @@ test('A4-4: high-ground non-combat aimPoint.y relaxes clamp ONLY for target 7 ch
     );
   }
 });
+
+test('A4-5 (Phase 4 R1): _chargerDropGroundY relaxes pitch clamp ONLY in paint mode (!footPaint) and clears one-shot in _tail()', async () => {
+  const BotBrain = await loadBotBrain();
+
+  function runTailInMode(mode, footPaint = false) {
+    const actor = {
+      id: 11,
+      team: 0,
+      alive: true,
+      grounded: false,
+      yaw: 0,
+      aimYaw: 0,
+      aimPitch: -0.35,
+      pos: new THREE.Vector3(0, 4.0, 0),
+      vel: new THREE.Vector3(0, 0, 0),
+      aimPoint: new THREE.Vector3(0, 4.0, 6.0),
+      weapon: { id: 'charger', kind: 'charger', rangeMax: 24.04 },
+      weaponRunner: { charging: false, charge: 0, cooldown: 0 },
+      intent: { move: new THREE.Vector3(), fire: false, squid: false, sub: false, jump: false, special: false },
+    };
+    const brain = new BotBrain(actor, 'normal');
+    brain.mode = mode;
+    brain._footPaint = footPaint;
+    brain.aimYaw = 0;
+    brain.aimPitch = -0.35;
+    brain._chargerDropGroundY = 0.5;
+    brain._tail(1 / 60, new THREE.Vector3(0, 0, 0), 0, -0.35, 6, false);
+    return { aimY: actor.aimPoint.y, afterDropY: brain._chargerDropGroundY };
+  }
+
+  for (const mode of ['refill', 'ranked', 'retreat']) {
+    const res = runTailInMode(mode, false);
+    assert.ok(
+      res.aimY >= 4.0 - 1e-9,
+      `mode='${mode}' must NOT relax aimPoint.y clamp below a.pos.y=4.0 (got ${res.aimY})`
+    );
+    assert.ok(Number.isNaN(res.afterDropY), `mode='${mode}' must clear _chargerDropGroundY to NaN after _tail()`);
+  }
+
+  const footRes = runTailInMode('paint', true);
+  assert.ok(
+    footRes.aimY >= 4.0 - 1e-9,
+    `mode='paint' with _footPaint=true must NOT relax aimPoint.y clamp (got ${footRes.aimY})`
+  );
+  assert.ok(Number.isNaN(footRes.afterDropY), '_chargerDropGroundY must clear to NaN after one-shot read');
+
+  const paintRes = runTailInMode('paint', false);
+  assert.ok(paintRes.aimY < 3.6, `mode='paint' (!footPaint) must relax aimPoint.y (got ${paintRes.aimY})`);
+  assert.ok(Number.isNaN(paintRes.afterDropY), '_chargerDropGroundY must clear to NaN after one-shot read in paint mode');
+});

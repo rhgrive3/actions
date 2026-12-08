@@ -401,7 +401,7 @@ test('Anti-cheat & V1: per-weapon _perceive() vision enforces LOS, swim stealth,
 
   // 1. Active target 6 long-range weapons: exact normal vision boundary, LOS required, swim stealth enforced, diff frozen, lostTimer aw+6
   const targetExpectations = [
-    ['s3-charger-longscope', 30.5],
+    ['s3-charger-longscope', 32.5],
     ['s3-charger-normalscope', 30.5],
     ['s3-charger-pencil', 29.5],
     ['charger', 28.5],
@@ -470,9 +470,10 @@ test('Anti-cheat: static source hygiene gate extends to bot-*-adapter.mjs and te
   assert.ok(fs.existsSync(telemetryFile), 'bot-charger-telemetry.mjs must exist');
 
   const forbiddenPatterns = [
-    /\b(?:w|weapon|actor\.weapon|catalogRecord)\.(?:damage|range|rangeMax|fireRate|inkCost|chargeTime|projectileSpeed|shotSpeed|blastRadius|splashRadius|paintRadius|moveSpeed)\s*=(?!=)/,
-    /\b(?:brain|this)\.diff\.\w+\s*=(?!=)/,
-    /\baimError\s*=(?!=)/,
+    /\b(?:w|weapon|a\.weapon|this\.a\.weapon|actor\.weapon|catalogRecord)\.(?:damage|range|rangeMax|fireRate|inkCost|chargeTime|projectileSpeed|shotSpeed|blastRadius|splashRadius|paintRadius|moveSpeed)\s*(?:[+\-*/%&|^]?=)(?!=)/,
+    /\b(?:brain|this)\.diff\.\w+\s*(?:[+\-*/%&|^]?=)(?!=)/,
+    /\baimError\s*(?:[+\-*/%&|^]?=)(?!=)/,
+    /Object\.assign\s*\(\s*(?:w|weapon|a\.weapon|this\.a\.weapon|actor\.weapon|brain\.diff|this\.diff)\b/,
     /\bG\.physics\.los\s*=(?!=)/,
     /swimming\s*&&\s*false\b/,
     /anim\.form\s*===?\s*['"]swim['"]\s*&&\s*false\b/,

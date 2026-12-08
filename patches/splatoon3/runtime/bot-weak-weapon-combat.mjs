@@ -52,6 +52,7 @@ export const SWARM2_EXTRA_COMBAT_IDS = Object.freeze(new Set([
 const TARGET_CHARGER_REAL_REACH = Object.freeze({
   'charger': 24.0,
   's3-charger-normalscope': 26.0,
+  charger_scope: 27.0,
   's3-charger-long': 29.05,
   's3-charger-longscope': 31.0,
   's3-charger-pencil': 26.04,
@@ -75,7 +76,7 @@ const STRONG_FAMILIES = new Set(['shooter', 'dualies']);
 export function shouldAllowCommonRetreat(brain, actor) {
   if (!brain || !actor) return true;
   const wId = actor.weapon?.id;
-  if (!TARGET_18_COMBAT_IDS.has(wId) && !SWARM2_EXTRA_COMBAT_IDS.has(wId)) return true;
+  if (!TARGET_18_COMBAT_IDS.has(wId) && !SWARM2_EXTRA_COMBAT_IDS.has(wId) && wId !== 'charger_scope') return true;
 
   const wr = actor.weaponRunner;
   const hp = actor.hp ?? 100;
