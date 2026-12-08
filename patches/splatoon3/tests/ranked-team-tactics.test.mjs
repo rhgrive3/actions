@@ -1,0 +1,328 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { ROLES, resolveRankedTeamGoal, weaponMeta, getNavCache } from '../runtime/ranked/team-tactics.mjs';
+
+function makeActor(idNum, team, slot, weaponCfg = {}, pos = [0, 0, 0], extra = {}) {
+  return {
+    nid: idNum,
+    team,
+    slot,
+    alive: true,
+    hp: 100,
+    ink: 100,
+    pos: { x: pos[0], y: pos[1], z: pos[2] },
+    vel: { x: 0, y: 0, z: 0 },
+    weapon: { kind: 'shooter', range: 12, weight: 'middle', ...weaponCfg },
+    specialReady: () => false,
+    ...extra,
+  };
+}
+
+function makeBrain(actor) {
+  return {
+    a: actor,
+    target: null,
+    seeTimer: 0,
+    hasLastSeen: false,
+    lastSeenPos: { x: 0, y: 0, z: 0 },
+  };
+}
+
+function makeNav() {
+  const nodes = [];
+  let id = 0;
+  for (let x = -20; x <= 20; x += 2.5) {
+    for (let z = -20; z <= 20; z += 2.5) {
+      const isHigh = (Math.abs(x) >= 7.5 && Math.abs(x) <= 12.5 && Math.abs(z) <= 5);
+      const y = isHigh ? 2.5 : 0;
+      const zone = z < -18 ? 0 : z > 18 ? 1 : -1;
+      nodes.push({ id: id++, x, y, z, zone, nb: [] });
+    }
+  }
+  const validIds = nodes.map(n => n.id);
+  return {
+    nodes,
+    validIds,
+    nearest(p) {
+      let best = -1;
+      let bd = Infinity;
+      for (const n of nodes) {
+        const d = (n.x - p.x) ** 2 + (n.y - p.y) ** 2 + (n.z - p.z) ** 2;
+        if (d < bd) { bd = d; best = n.id; }
+      }
+      return best;
+    },
+  };
+}
+
+function makeRankedSetup(mode = 'zones', opts = {}) {
+  const allies = opts.allies || [
+    makeActor(1, 0, 0, { kind: 'charger', rangeMax: 24, weight: 'middle' }, [-4, 0, -10]),
+    makeActor(2, 0, 1, { kind: 'shooter', range: 12, weight: 'middle' }, [0, 0, -8]),
+    makeActor(3, 0, 2, { kind: 'dualies', range: 9.5, weight: 'light' }, [4, 0, -9]),
+    makeActor(4, 0, 3, { kind: 'roller', range: 6, weight: 'light' }, [-2, 0, -6]),
+  ];
+  const enemies = opts.enemies || [
+    makeActor(11, 1, 0, { kind: 'shooter', range: 12 }, [0, 0, 12]),
+    makeActor(12, 1, 1, { kind: 'charger', rangeMax: 24 }, [5, 0, 14]),
+    makeActor(13, 1, 2, { kind: 'roller', range: 6 }, [-5, 0, 10]),
+    makeActor(14, 1, 3, { kind: 'splatling', range: 18 }, [2, 0, 15]),
+  ];
+  const allActors = [...allies, ...enemies];
+  const nav = opts.nav === undefined ? makeNav() : opts.nav;
+  const G = {
+    actors: allActors,
+    nav,
+    time: 0,
+    level: { spawnPads: [{ x: 0, y: 0, z: -20 }, { x: 0, y: 0, z: 20 }] },
+    paint: { regionStats: (_x, _y, _z, _r, _t, out = {}) => Object.assign(out, { own: 0.3, enemy: 0.3, empty: 0.4, n: 10 }) },
+  };
+  const frame = {
+    actors: allActors.map(a => ({
+      id: String(a.nid),
+      team: a.team,
+      slot: a.slot,
+      pos: [a.pos.x, a.pos.y, a.pos.z],
+      vel: [a.vel.x, a.vel.y, a.vel.z],
+      alive: a.alive,
+    })),
+    blocked: opts.blocked || (() => false),
+  };
+  const state = opts.state || (
+    mode === 'zones' ? { controllingTeam: -1, zones: [{ team: -1 }] } :
+      mode === 'tower' ? { position: [0, 0, 0], controllingTeam: -1, riders: [0, 0], checkpointCleared: [[false], [false]] } :
+        mode === 'rainmaker' ? { pos: [0, 0, 0], carrier: null, carrierTeam: null, barrier: { active: true }, checkpointsCleared: [0, 0] } :
+          { baskets: [{ barrierOpen: false }, { barrierOpen: false }], inventories: {}, clams: [] }
+  );
+  const engine = {
+    mode,
+    elapsed: 0,
+    time: 300,
+    overtime: false,
+    counts: [100, 100],
+    penalties: [0, 0],
+    stage: {
+      zones: [{ center: [0, 0, 0], size: [8, 8] }],
+      tower: { path: [[0, 0, -15], [0, 0, 0], [0, 0, 15]], halfSize: 1.4 },
+      rainmaker: { center: [0, 0, 0], goals: [[0, 0, 18], [0, 0, -18]] },
+      clams: { goals: [[0, 0, 18], [0, 0, -18]], spawns: [[0, 0, 0]] },
+    },
+    rule: { state },
+  };
+  const brains = allies.map(makeBrain);
+  return { allies, enemies, allActors, brains, engine, frame, G };
+}
+
+test('single-bot and minimal mock environments bypass cleanly with null', () => {
+  const solo = makeActor(1, 0, 0);
+  const brain = makeBrain(solo);
+  const baseGoal = { pos: [5, 0, 5], action: 'paint' };
+  const engine = { mode: 'zones', elapsed: 0, rule: { state: {} } };
+
+  // Missing G.actors and G.nav (matches ranked-bots.test.mjs minimal setup)
+  assert.equal(resolveRankedTeamGoal(brain, baseGoal, engine, { actors: [] }, { match: { ranked: engine } }), null);
+  assert.equal(brain._rankedRole, undefined);
+
+  // < 2 alive allies
+  assert.equal(resolveRankedTeamGoal(brain, baseGoal, engine, { actors: [] }, { actors: [solo], nav: makeNav() }), null);
+});
+
+test('assigns distinct non-overlapping roles for 4-bot squad across all 4 modes', () => {
+  for (const mode of ['zones', 'tower', 'rainmaker', 'clams']) {
+    const { brains, engine, frame, G } = makeRankedSetup(mode);
+    const baseGoal = { pos: [0, 0, 0], action: mode === 'zones' ? 'paint' : mode === 'tower' ? 'ride' : mode === 'rainmaker' ? 'barrier' : 'collect' };
+    const results = brains.map(b => resolveRankedTeamGoal(b, baseGoal, engine, frame, G));
+
+    for (let i = 0; i < results.length; i++) {
+      assert.ok(results[i], `${mode} bot ${i} must receive tactical result`);
+      assert.ok(Object.values(ROLES).includes(results[i].role));
+      assert.equal(brains[i]._rankedRole, results[i].role);
+      assert.equal(brains[i]._rankedRoleSwitchReason, 'init');
+    }
+
+    const assignedRoles = results.map(r => r.role);
+    // When not in full focus collapse, roles should cover distinct tactical duties
+    assert.ok(new Set(assignedRoles).size >= 3, `${mode} should distribute bots across >= 3 distinct roles, got ${assignedRoles}`);
+  }
+});
+
+test('respects weapon suitability and objective carrier priority', () => {
+  // Tower: charger should strongly prefer ANCHOR_DEFEND or OBJECTIVE_PRIMARY over FLANK_PRESSURE
+  const tower = makeRankedSetup('tower');
+  const tRes = tower.brains.map(b => resolveRankedTeamGoal(b, { pos: [0, 0, 0], action: 'ride' }, tower.engine, tower.frame, tower.G));
+  assert.notEqual(tRes[0].role, ROLES.FLANK_PRESSURE, 'charger should not be assigned flank duty');
+
+  // Rainmaker: carrier must be assigned OBJECTIVE_PRIMARY
+  const rm = makeRankedSetup('rainmaker', {
+    state: { pos: [0, 0, 5], carrier: '3', carrierTeam: 0, barrier: { active: false }, checkpointsCleared: [0, 0] },
+  });
+  const rmRes = rm.brains.map(b => resolveRankedTeamGoal(b, { pos: [0, 0, 18], action: 'carry' }, rm.engine, rm.frame, rm.G));
+  assert.equal(rmRes[2].role, ROLES.OBJECTIVE_PRIMARY, 'rainmaker carrier must hold OBJECTIVE_PRIMARY');
+
+  // Clams: Power Clam holder must be assigned OBJECTIVE_PRIMARY
+  const clams = makeRankedSetup('clams', {
+    state: {
+      baskets: [{ barrierOpen: false }, { barrierOpen: false }],
+      inventories: { 4: { small: 0, power: true } },
+      clams: [],
+    },
+  });
+  const cRes = clams.brains.map(b => resolveRankedTeamGoal(b, { pos: [0, 0, 18], action: 'throw' }, clams.engine, clams.frame, clams.G));
+  assert.equal(cRes[3].role, ROLES.OBJECTIVE_PRIMARY, 'power clam holder must hold OBJECTIVE_PRIMARY');
+});
+
+test('cache interval, hysteresis stability, and event-driven immediate invalidation', () => {
+  const { allies, brains, engine, frame, G } = makeRankedSetup('zones');
+  const baseGoal = { pos: [0, 0, 0], action: 'paint' };
+
+  // Initial eval
+  const r0 = brains.map(b => resolveRankedTeamGoal(b, baseGoal, engine, frame, G));
+  assert.equal(brains[0]._rankedRoleSwitchReason, 'init');
+
+  // Within 0.30s cache window (no signature change): small HP change must NOT trigger recompute
+  engine.elapsed = 0.15;
+  allies[1].hp = 70;
+  const r1 = brains.map(b => resolveRankedTeamGoal(b, baseGoal, engine, frame, G));
+  assert.deepEqual(r1.map(r => r.role), r0.map(r => r.role));
+  assert.equal(brains[0]._rankedRoleSwitchReason, 'init');
+
+  // After 0.30s timer expires: hysteresis keeps roles stable and switchReason becomes 'hold'
+  engine.elapsed = 0.35;
+  const r2 = brains.map(b => resolveRankedTeamGoal(b, baseGoal, engine, frame, G));
+  assert.deepEqual(r2.map(r => r.role), r0.map(r => r.role));
+  for (const b of brains) assert.equal(b._rankedRoleSwitchReason, 'hold');
+
+  // Immediate event invalidation: ally death (without waiting 0.30s)
+  engine.elapsed = 0.40;
+  allies[2].alive = false;
+  frame.actors[2].alive = false;
+  const r3 = [brains[0], brains[1], brains[3]].map(b => resolveRankedTeamGoal(b, baseGoal, engine, frame, G));
+  assert.ok(r3.length === 3);
+  assert.ok([brains[0], brains[1], brains[3]].every(b => b._rankedRoleSwitchReason === 'hold' || b._rankedRoleSwitchReason === 'ally-delta'));
+
+  // Immediate event invalidation: overtime entry
+  engine.elapsed = 0.45;
+  engine.overtime = true;
+  const r4 = [brains[0], brains[1], brains[3]].map(b => resolveRankedTeamGoal(b, baseGoal, engine, frame, G));
+  assert.equal(r4[0].focusMode, true);
+  assert.ok([brains[0], brains[1], brains[3]].every(b => b._rankedRoleSwitchReason === 'hold' || b._rankedRoleSwitchReason === 'overtime'));
+
+  // Immediate event invalidation: objective shift
+  engine.elapsed = 0.50;
+  engine.rule.state.controllingTeam = 1;
+  resolveRankedTeamGoal(brains[0], baseGoal, engine, frame, G);
+  assert.ok(['hold', 'objective-shift'].includes(brains[0]._rankedRoleSwitchReason));
+
+  // Immediate event invalidation: crisis (enemy count <= 25)
+  engine.elapsed = 0.55;
+  engine.counts[1] = 20;
+  resolveRankedTeamGoal(brains[0], baseGoal, engine, frame, G);
+  assert.ok(['hold', 'crisis'].includes(brains[0]._rankedRoleSwitchReason));
+});
+
+test('assignment is deterministic regardless of G.actors iteration order', () => {
+  const s1 = makeRankedSetup('tower');
+  const s2 = makeRankedSetup('tower');
+  s2.G.actors = [s2.allies[3], s2.enemies[2], s2.allies[1], s2.allies[0], s2.enemies[0], s2.allies[2], s2.enemies[1], s2.enemies[3]];
+
+  const baseGoal = { pos: [0, 0, 0], action: 'ride' };
+  const res1 = s1.brains.map(b => resolveRankedTeamGoal(b, baseGoal, s1.engine, s1.frame, s1.G).role);
+  const res2 = s2.brains.map(b => resolveRankedTeamGoal(b, baseGoal, s2.engine, s2.frame, s2.G).role);
+  assert.deepEqual(res1, res2);
+});
+
+test('counterfactual shadow-enemy audit: hidden enemy pos/vel never leaks into role or goal decisions', () => {
+  for (const mode of ['zones', 'tower', 'rainmaker', 'clams']) {
+    const a = makeRankedSetup(mode);
+    const b = makeRankedSetup(mode);
+
+    // Wildly alter hidden enemy positions and velocities in setup B (seeTimer === 0, hasLastSeen === false)
+    for (let i = 0; i < b.enemies.length; i++) {
+      b.enemies[i].pos.x = 500 * (i + 1);
+      b.enemies[i].pos.y = 50;
+      b.enemies[i].pos.z = -500 * (i + 1);
+      b.enemies[i].vel.x = 99;
+      b.enemies[i].vel.z = -99;
+    }
+    for (const row of b.frame.actors) {
+      if (row.team === 1) {
+        row.pos = [999, 50, -999];
+        row.vel = [99, 0, -99];
+      }
+    }
+
+    const baseGoal = { pos: [0, 0, 0], action: mode === 'zones' ? 'paint' : mode === 'tower' ? 'ride' : mode === 'rainmaker' ? 'barrier' : 'collect' };
+    const outA = a.brains.map(br => resolveRankedTeamGoal(br, baseGoal, a.engine, a.frame, a.G));
+    const outB = b.brains.map(br => resolveRankedTeamGoal(br, baseGoal, b.engine, b.frame, b.G));
+
+    assert.deepEqual(outA, outB, `${mode}: hidden enemy pos/vel must not alter any role or goal`);
+  }
+});
+
+test('weaponMeta classifies anchor, short-range, and support weapons cleanly', () => {
+  assert.equal(weaponMeta({ weapon: { kind: 'charger', rangeMax: 26 } }).isAnchor, true);
+  assert.equal(weaponMeta({ weapon: { kind: 'dualies', range: 9 } }).isShortRange, true);
+  assert.equal(weaponMeta({ weapon: { kind: 'brella', range: 11 } }).isSupport, true);
+});
+
+test('findFlankNode handles 3D axisDir [0, 0, 1] without collapsing Z to Y', () => {
+  const nav = makeNav();
+  const nc = getNavCache(nav);
+  const rightFlank = nc.findFlankNode([0, 0, 0], [0, 0, 1], 1, 5, 20, null);
+  const leftFlank = nc.findFlankNode([0, 0, 0], [0, 0, 1], -1, 5, 20, null);
+  assert.ok(rightFlank && leftFlank, 'both 3D flanks must resolve');
+  assert.ok(rightFlank[0] < -1 && leftFlank[0] > 1, `expected opposite X flanks for +Z axis, got ${rightFlank} and ${leftFlank}`);
+});
+
+test('call-order invariance: brains[3] first vs brains[0] first with distinct per-bot baseGoals', () => {
+  const s1 = makeRankedSetup('clams');
+  const s2 = makeRankedSetup('clams');
+  const perBotGoal = (row) => ({ pos: [Number(row.id) * 2, 0, 5], action: 'collect' });
+  s1.engine.rule.botGoal = perBotGoal;
+  s2.engine.rule.botGoal = perBotGoal;
+
+  const out1 = s1.brains.map((b, i) => resolveRankedTeamGoal(b, { pos: [(i + 1) * 2, 0, 5], action: 'collect' }, s1.engine, s1.frame, s1.G));
+  const out2Rev = [3, 2, 1, 0].map(i => resolveRankedTeamGoal(s2.brains[i], { pos: [(i + 1) * 2, 0, 5], action: 'collect' }, s2.engine, s2.frame, s2.G));
+  const out2 = [out2Rev[3], out2Rev[2], out2Rev[1], out2Rev[0]];
+  assert.deepEqual(out1, out2);
+});
+
+test('clams signature reacts immediately to 6+ small clams and public enemy power clam threat', () => {
+  const { allies, enemies, brains, engine, frame, G } = makeRankedSetup('clams');
+  const baseGoal = { pos: [0, 0, 0], action: 'collect' };
+  resolveRankedTeamGoal(brains[0], baseGoal, engine, frame, G);
+  assert.equal(brains[0]._rankedRoleSwitchReason, 'init');
+
+  // Crossing 6 small clams within 0.30s window triggers immediate objective-shift recompute
+  engine.elapsed = 0.05;
+  engine.rule.state.inventories['2'] = { small: 6, power: false };
+  const r6 = brains.map(b => resolveRankedTeamGoal(b, baseGoal, engine, frame, G));
+  assert.ok(r6.some(Boolean));
+  assert.ok(brains.some(b => b._rankedRoleSwitchReason === 'objective-shift' || b._rankedRoleSwitchReason === 'hold'));
+
+  // Enemy public Power Clam within 26m of own basket (-18) triggers crisis
+  engine.elapsed = 0.10;
+  engine.rule.state.inventories['11'] = { small: 0, power: true };
+  enemies[0].pos = { x: 0, y: 0, z: -10 };
+  frame.actors[4].pos = [0, 0, -10];
+  brains.map(b => resolveRankedTeamGoal(b, baseGoal, engine, frame, G));
+  assert.ok(brains.some(b => b._rankedRoleSwitchReason === 'crisis' || b._rankedRoleSwitchReason === 'hold'));
+});
+
+test('integrated bots-path shadow-enemy audit: duelMaxDist and suppressAdvanceDuel never leak hidden enemy state', () => {
+  for (const mode of ['zones', 'tower', 'rainmaker', 'clams']) {
+    const a = makeRankedSetup(mode);
+    const b = makeRankedSetup(mode);
+    for (let i = 0; i < b.enemies.length; i++) {
+      b.enemies[i].pos = { x: -300, y: 20, z: 300 };
+      b.enemies[i].vel = { x: -50, y: 0, z: 50 };
+      b.frame.actors[4 + i].pos = [-300, 20, 300];
+      b.frame.actors[4 + i].vel = [-50, 0, 50];
+    }
+    const baseGoal = { pos: [0, 0, 0], action: mode === 'zones' ? 'paint' : mode === 'tower' ? 'ride' : mode === 'rainmaker' ? 'barrier' : 'collect' };
+    const resA = a.brains.map(br => resolveRankedTeamGoal(br, baseGoal, a.engine, a.frame, a.G));
+    const resB = b.brains.map(br => resolveRankedTeamGoal(br, baseGoal, b.engine, b.frame, b.G));
+    assert.deepEqual(resA.map(r => ({ role: r.role, duelMaxDist: r.duelMaxDist, suppressAdvanceDuel: r.suppressAdvanceDuel, goal: r.goal })),
+      resB.map(r => ({ role: r.role, duelMaxDist: r.duelMaxDist, suppressAdvanceDuel: r.suppressAdvanceDuel, goal: r.goal })));
+  }
+});

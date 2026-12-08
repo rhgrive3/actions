@@ -1,0 +1,835 @@
+// Rainmaker & Clams tactical role plans for team-tactics.mjs.
+// Uses strictly legal information: navCache, paint/geometry, weapon metadata,
+// own-team state, visible/last-seen threats (via caller), and rule-public
+// objective markers (Rainmaker carrier/barrier, Clams Power Clam markers).
+
+const finite = (n, fallback = 0) => (Number.isFinite(n) ? n : fallback);
+
+function pos3(value) {
+  if (Array.isArray(value) && value.length >= 3
+    && Number.isFinite(value[0]) && Number.isFinite(value[1]) && Number.isFinite(value[2])) {
+    return [value[0], value[1], value[2]];
+  }
+  if (value && Number.isFinite(value.x) && Number.isFinite(value.y) && Number.isFinite(value.z)) {
+    return [value.x, value.y, value.z];
+  }
+  return null;
+}
+
+function actorId(actor) {
+  if (actor?.id != null) return String(actor.id);
+  return String(actor?.nid ?? `${actor?.team ?? 0}:${actor?.slot ?? 0}`);
+}
+
+function distXZ(a, b) {
+  if (!a || !b) return Infinity;
+  return Math.hypot(a[0] - b[0], a[2] - b[2]);
+}
+
+function dist3(a, b) {
+  if (!a || !b) return Infinity;
+  return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+}
+
+function dirXZ(from, to) {
+  if (!from || !to) return [0, 0, 1];
+  const dx = to[0] - from[0];
+  const dz = to[2] - from[2];
+  const len = Math.hypot(dx, dz);
+  return len > 1e-4 ? [dx / len, 0, dz / len] : [0, 0, 1];
+}
+
+function lerpXZ(a, b, t) {
+  if (!a) return b;
+  if (!b) return a;
+  return [
+    a[0] + (b[0] - a[0]) * t,
+    a[1] + (b[1] - a[1]) * t,
+    a[2] + (b[2] - a[2]) * t,
+  ];
+}
+
+function pushUsed(usedPositions, p) {
+  if (p) usedPositions.push(p);
+  return p;
+}
+
+function resolveRainmakerObjective(rule, state, team, fromPos) {
+  const passed = !!state?.checkpoint?.passed?.[team];
+  const checkpoints = rule?.checkpoints?.[team];
+  if (!passed && Array.isArray(checkpoints) && checkpoints.length > 0) {
+    let best = null;
+    let bestDist = Infinity;
+    for (const cp of checkpoints) {
+      const p = pos3(cp);
+      if (!p) continue;
+      const d = fromPos ? dist3(fromPos, p) : 0;
+      if (d < bestDist) {
+        bestDist = d;
+        best = p;
+      }
+    }
+    if (best) return best;
+  }
+  return pos3(rule?.goals?.[team]) || pos3(state?.pos);
+}
+
+// ============================================================================
+// Rainmaker Tactical Plan
+// ============================================================================
+export function getRainmakerPlan(ctx) {
+  const { team, engine, rule, state, frame, navCache, weaponMeta, ROLES } = ctx;
+  const enemyTeam = 1 - team;
+  const rmPos = pos3(state?.pos) || pos3(rule?.center) || [0, 0, 0];
+  const barrier = state?.barrier || {};
+  const barrierActive = barrier.active === true;
+  const carrierId = state?.carrier ?? null;
+  const carrierTeam = state?.carrierTeam ?? null;
+  const allyCarrying = carrierId !== null && carrierTeam === team;
+  const enemyCarrying = carrierId !== null && carrierTeam === enemyTeam;
+
+  const ownGoal = pos3(rule?.goals?.[team]);       // Enemy pedestal (our attack target)
+  const defendGoal = pos3(rule?.goals?.[enemyTeam]); // Own pedestal (our defense target)
+  const ownCount = finite(engine?.counts?.[team], 100);
+  const enemyCount = finite(engine?.counts?.[enemyTeam], 100);
+  const isOvertime = !!state?.overtime?.active || !!engine?.overtime;
+
+  // 1. Barrier active phase
+  if (barrierActive) {
+    const enemyWinningBarrier = barrier.team === enemyTeam && finite(barrier.health, 1000) < 350;
+    const focusMode = isOvertime || enemyCount <= 25 || (barrier.team === team && finite(barrier.health, 1000) < 350);
+    const slots = [
+      { role: ROLES.OBJECTIVE_PRIMARY, tag: 'barrier-break', slotIndex: 0 },
+      { role: ROLES.OBJECTIVE_PRIMARY, tag: 'barrier-break', slotIndex: 1 },
+      { role: ROLES.VANGUARD_ESCORT, tag: 'barrier-skirmish', slotIndex: 2 },
+      { role: ROLES.ANCHOR_DEFEND, tag: 'barrier-anchor', slotIndex: 3 },
+    ];
+
+    return {
+      slots,
+      focusMode,
+      scoreBonus(actor, slot) {
+        const wm = weaponMeta?.(actor) || {};
+        if (slot.role === ROLES.ANCHOR_DEFEND) {
+          if (wm.isAnchor) return 28;
+          if (finite(wm.range, 10) >= 8) return 12;
+          return -15;
+        }
+        if (slot.role === ROLES.OBJECTIVE_PRIMARY) {
+          if (wm.isAnchor) return -22;
+          if (wm.isShortRange || wm.family === 'splatling' || wm.family === 'shooter') return 15;
+          return 4;
+        }
+        if (slot.role === ROLES.VANGUARD_ESCORT) {
+          if (wm.isAnchor) return -12;
+          if (wm.isShortRange || wm.isSupport) return 14;
+          return 2;
+        }
+        return 0;
+      },
+      buildGoal(actor, slot, slotIdx, baseGoal, planState) {
+        const used = planState.usedPositions || (planState.usedPositions = []);
+        const wm = weaponMeta?.(actor) || {};
+        const range = Math.max(5, finite(wm.range, 12));
+        const axisToOwn = dirXZ(rmPos, defendGoal || rmPos);
+        const axisToEnemy = dirXZ(rmPos, ownGoal || rmPos);
+        const sideSign = slotIdx % 2 === 0 ? 1 : -1;
+
+        // If enemy is about to pop the barrier (POP_RADIUS=7, POP_DAMAGE=900):
+        // long-range weapons (range >= 7.5) keep shooting barrier safely from >= 8.2m,
+        // while short-range weapons pull back outside blast radius.
+        if (enemyWinningBarrier) {
+          const safeMinR = 8.2;
+          const safeMaxR = Math.max(10.5, range * 0.90);
+          const safePos = pushUsed(used,
+            (range >= 7.5 ? navCache?.findHighGround?.(rmPos, safeMinR, safeMaxR, frame, used) : null)
+            || navCache?.findFlankNode?.(rmPos, axisToOwn, sideSign, safeMinR, safeMaxR, used)
+            || navCache?.findForwardNode?.(rmPos, defendGoal || rmPos, safeMinR, used)
+            || navCache?.nearestPlayable?.(rmPos)
+            || rmPos);
+          if (range >= 7.5) {
+            return {
+              goal: { pos: safePos, action: 'barrier', aim: rmPos.slice(), _tacticalStandOff: true },
+              duelMaxDist: Math.max(14, range * 0.95),
+              suppressAdvanceDuel: !!wm.isAnchor,
+            };
+          }
+          return {
+            goal: { pos: safePos, action: 'defend', aim: rmPos.slice() },
+            duelMaxDist: 15,
+            suppressAdvanceDuel: false,
+          };
+        }
+
+        if (slot.role === ROLES.ANCHOR_DEFEND) {
+          const minR = Math.max(7.8, range * 0.72);
+          const maxR = Math.max(9.8, range * 0.90);
+          const anchorPos = pushUsed(used,
+            navCache?.findHighGround?.(rmPos, minR, maxR, frame, used)
+            || navCache?.findFlankNode?.(rmPos, axisToOwn, sideSign, minR, maxR, used)
+            || navCache?.findForwardNode?.(rmPos, defendGoal || rmPos, minR, used)
+            || baseGoal?.pos
+            || rmPos);
+          return {
+            goal: { pos: anchorPos, action: 'barrier', aim: rmPos.slice(), _tacticalStandOff: true },
+            duelMaxDist: Math.max(14, range * 0.95),
+            suppressAdvanceDuel: !!wm.isAnchor,
+          };
+        }
+
+        if (slot.role === ROLES.VANGUARD_ESCORT) {
+          const skirmishPos = pushUsed(used,
+            navCache?.findForwardNode?.(rmPos, ownGoal || rmPos, 5.5, used)
+            || navCache?.findFlankNode?.(rmPos, axisToEnemy, sideSign, 4.5, 7.5, used)
+            || baseGoal?.pos
+            || rmPos);
+          return {
+            goal: { pos: skirmishPos, action: 'defend', aim: (ownGoal || rmPos).slice() },
+            duelMaxDist: 15,
+            suppressAdvanceDuel: false,
+          };
+        }
+
+        // OBJECTIVE_PRIMARY: break barrier at 75-85% weapon range (min 4.5m) with angular spread
+        const minBreakR = Math.max(4.5, range * 0.75);
+        const maxBreakR = Math.max(5.5, range * 0.85);
+        const breakPos = pushUsed(used,
+          navCache?.findFlankNode?.(rmPos, axisToOwn, sideSign, minBreakR, maxBreakR, used)
+          || navCache?.findForwardNode?.(rmPos, defendGoal || rmPos, minBreakR, used)
+          || navCache?.nearestPlayable?.(rmPos)
+          || baseGoal?.pos
+          || rmPos);
+        return {
+          goal: { pos: breakPos, action: 'barrier', aim: rmPos.slice(), _tacticalStandOff: true },
+          duelMaxDist: 11,
+          suppressAdvanceDuel: false,
+        };
+      },
+    };
+  }
+
+  // 2. Ally carrying Rainmaker
+  if (allyCarrying) {
+    const carrierKey = String(carrierId);
+    const attackTarget = resolveRainmakerObjective(rule, state, team, rmPos) || ownGoal || rmPos;
+    const axis = dirXZ(rmPos, attackTarget);
+    const focusMode = ownCount <= 25 || isOvertime;
+    const slots = [
+      { role: ROLES.OBJECTIVE_PRIMARY, tag: 'rm-carrier', slotIndex: 0 },
+      { role: ROLES.VANGUARD_ESCORT, tag: 'rm-vanguard', slotIndex: 1 },
+      { role: ROLES.FLANK_PRESSURE, tag: 'rm-flank', slotIndex: 2 },
+      { role: ROLES.ANCHOR_DEFEND, tag: 'rm-anchor', slotIndex: 3 },
+    ];
+
+    return {
+      slots,
+      focusMode,
+      scoreBonus(actor, slot) {
+        if (actorId(actor) === carrierKey) {
+          return slot.role === ROLES.OBJECTIVE_PRIMARY ? 10000 : -10000;
+        }
+        const wm = weaponMeta?.(actor) || {};
+        if (slot.role === ROLES.VANGUARD_ESCORT) {
+          if (wm.isAnchor) return -20;
+          if (wm.isShortRange || wm.family === 'shooter' || wm.family === 'dualies' || wm.family === 'roller') return 20;
+          return 5;
+        }
+        if (slot.role === ROLES.ANCHOR_DEFEND) {
+          if (wm.isAnchor) return 25;
+          if (wm.isShortRange) return -15;
+          return 5;
+        }
+        if (slot.role === ROLES.FLANK_PRESSURE) {
+          if (wm.isShortRange || wm.family === 'slosher' || wm.family === 'blaster') return 15;
+          return 0;
+        }
+        return 0;
+      },
+      buildGoal(actor, slot, slotIdx, baseGoal, planState) {
+        const used = planState.usedPositions || (planState.usedPositions = []);
+        const wm = weaponMeta?.(actor) || {};
+        const range = Math.max(5, finite(wm.range, 12));
+
+        // Carrier keeps rule-owned carry goal & charge/shoot contract intact
+        if (actorId(actor) === carrierKey) {
+          const carryGoal = baseGoal?.action === 'carry'
+            ? baseGoal
+            : { pos: attackTarget.slice(), action: 'carry', aim: attackTarget.slice() };
+          return {
+            goal: carryGoal,
+            duelMaxDist: 0,
+            suppressAdvanceDuel: true,
+          };
+        }
+
+        if (slot.role === ROLES.VANGUARD_ESCORT) {
+          // Lead 7-11m ahead of carrier toward objective, painting the forward path
+          const aheadPos = pushUsed(used,
+            navCache?.findForwardNode?.(rmPos, attackTarget, 9.0, used)
+            || navCache?.findForwardNode?.(rmPos, attackTarget, 6.5, used)
+            || attackTarget);
+          return {
+            goal: { pos: aheadPos, action: 'paint', aim: attackTarget.slice() },
+            duelMaxDist: 14,
+            suppressAdvanceDuel: false,
+          };
+        }
+
+        if (slot.role === ROLES.FLANK_PRESSURE) {
+          const flankCenter = lerpXZ(rmPos, attackTarget, 0.25);
+          const sideSign = slotIdx % 2 === 0 ? 1 : -1;
+          const flankPos = pushUsed(used,
+            navCache?.findFlankNode?.(flankCenter, axis, sideSign, 6.0, 12.0, used)
+            || navCache?.findForwardNode?.(rmPos, attackTarget, 7.5, used)
+            || attackTarget);
+          return {
+            goal: { pos: flankPos, action: 'defend', aim: attackTarget.slice() },
+            duelMaxDist: 15,
+            suppressAdvanceDuel: false,
+          };
+        }
+
+        // ANCHOR_DEFEND: high ground / cover behind or beside carrier
+        const anchorPos = pushUsed(used,
+          navCache?.findHighGround?.(rmPos, 5.0, 13.0, frame, used)
+          || navCache?.findFlankNode?.(rmPos, axis, -1, 5.0, 9.0, used)
+          || navCache?.nearestPlayable?.(rmPos)
+          || rmPos);
+        return {
+          goal: { pos: anchorPos, action: 'defend', aim: attackTarget.slice() },
+          duelMaxDist: Math.max(14, range * 0.95),
+          suppressAdvanceDuel: true,
+        };
+      },
+    };
+  }
+
+  // 3. Enemy carrying Rainmaker (Defense / Interception using public carrier marker)
+  if (enemyCarrying) {
+    const enemyTarget = resolveRainmakerObjective(rule, state, enemyTeam, rmPos) || defendGoal || rmPos;
+    const axis = dirXZ(rmPos, enemyTarget);
+    const focusMode = enemyCount <= 25 || isOvertime;
+    const slots = [
+      { role: ROLES.OBJECTIVE_PRIMARY, tag: 'rm-intercept-direct', slotIndex: 0 },
+      { role: ROLES.VANGUARD_ESCORT, tag: 'rm-intercept-choke', slotIndex: 1 },
+      { role: ROLES.FLANK_PRESSURE, tag: 'rm-intercept-flank', slotIndex: 2 },
+      { role: ROLES.ANCHOR_DEFEND, tag: 'rm-intercept-high', slotIndex: 3 },
+    ];
+
+    return {
+      slots,
+      focusMode,
+      scoreBonus(actor, slot) {
+        const wm = weaponMeta?.(actor) || {};
+        if (slot.role === ROLES.ANCHOR_DEFEND) return wm.isAnchor ? 24 : -10;
+        if (slot.role === ROLES.OBJECTIVE_PRIMARY) return wm.isShortRange ? 15 : 0;
+        return 0;
+      },
+      buildGoal(actor, slot, slotIdx, baseGoal, planState) {
+        const used = planState.usedPositions || (planState.usedPositions = []);
+        const wm = weaponMeta?.(actor) || {};
+        const range = Math.max(5, finite(wm.range, 12));
+
+        if (slot.role === ROLES.OBJECTIVE_PRIMARY) {
+          const directPos = pushUsed(used, navCache?.nearestPlayable?.(rmPos) || rmPos);
+          return {
+            goal: { pos: directPos, action: 'defend', aim: rmPos.slice() },
+            duelMaxDist: 16,
+            suppressAdvanceDuel: false,
+          };
+        }
+        if (slot.role === ROLES.VANGUARD_ESCORT) {
+          // Cut off the path ahead of the enemy carrier toward our pedestal
+          const chokePos = pushUsed(used,
+            navCache?.findForwardNode?.(rmPos, enemyTarget, 6.5, used)
+            || navCache?.nearestPlayable?.(rmPos)
+            || rmPos);
+          return {
+            goal: { pos: chokePos, action: 'defend', aim: rmPos.slice() },
+            duelMaxDist: 16,
+            suppressAdvanceDuel: false,
+          };
+        }
+        if (slot.role === ROLES.FLANK_PRESSURE) {
+          const sideSign = slotIdx % 2 === 0 ? 1 : -1;
+          const flankPos = pushUsed(used,
+            navCache?.findFlankNode?.(rmPos, axis, sideSign, 5.0, 10.0, used)
+            || navCache?.findForwardNode?.(rmPos, enemyTarget, 4.5, used)
+            || rmPos);
+          return {
+            goal: { pos: flankPos, action: 'defend', aim: rmPos.slice() },
+            duelMaxDist: 16,
+            suppressAdvanceDuel: false,
+          };
+        }
+        // ANCHOR_DEFEND
+        const highPos = pushUsed(used,
+          navCache?.findHighGround?.(rmPos, 6.0, 15.0, frame, used)
+          || navCache?.findForwardNode?.(rmPos, defendGoal || enemyTarget, 8.5, used)
+          || rmPos);
+        return {
+          goal: { pos: highPos, action: 'defend', aim: rmPos.slice() },
+          duelMaxDist: Math.max(16, range * 0.95),
+          suppressAdvanceDuel: true,
+        };
+      },
+    };
+  }
+
+  // 4. Dropped / Unclaimed Rainmaker (no active barrier, no carrier)
+  const attackTarget = resolveRainmakerObjective(rule, state, team, rmPos) || ownGoal || rmPos;
+  const axis = dirXZ(rmPos, attackTarget);
+  return {
+    slots: [
+      { role: ROLES.OBJECTIVE_PRIMARY, tag: 'rm-pickup', slotIndex: 0 },
+      { role: ROLES.VANGUARD_ESCORT, tag: 'rm-escort-ahead', slotIndex: 1 },
+      { role: ROLES.FLANK_PRESSURE, tag: 'rm-flank-cover', slotIndex: 2 },
+      { role: ROLES.ANCHOR_DEFEND, tag: 'rm-anchor-cover', slotIndex: 3 },
+    ],
+    focusMode: isOvertime,
+    scoreBonus(actor, slot) {
+      const wm = weaponMeta?.(actor) || {};
+      const aPos = pos3(actor.pos);
+      const d = aPos ? distXZ(aPos, rmPos) : 20;
+      if (slot.role === ROLES.OBJECTIVE_PRIMARY) {
+        return (wm.isAnchor ? -30 : 10) - d * 1.2;
+      }
+      if (slot.role === ROLES.ANCHOR_DEFEND) return wm.isAnchor ? 25 : -10;
+      return 0;
+    },
+    buildGoal(actor, slot, slotIdx, baseGoal, planState) {
+      const used = planState.usedPositions || (planState.usedPositions = []);
+      const wm = weaponMeta?.(actor) || {};
+      const range = Math.max(5, finite(wm.range, 12));
+
+      if (slot.role === ROLES.OBJECTIVE_PRIMARY) {
+        const pickPos = pushUsed(used, navCache?.nearestPlayable?.(rmPos) || rmPos);
+        return {
+          goal: { pos: pickPos, action: 'carry', aim: rmPos.slice() },
+          duelMaxDist: 7,
+          suppressAdvanceDuel: false,
+        };
+      }
+      if (slot.role === ROLES.VANGUARD_ESCORT) {
+        const aheadPos = pushUsed(used,
+          navCache?.findForwardNode?.(rmPos, attackTarget, 7.0, used)
+          || attackTarget);
+        return {
+          goal: { pos: aheadPos, action: 'paint', aim: attackTarget.slice() },
+          duelMaxDist: 14,
+          suppressAdvanceDuel: false,
+        };
+      }
+      if (slot.role === ROLES.FLANK_PRESSURE) {
+        const sideSign = slotIdx % 2 === 0 ? 1 : -1;
+        const flankPos = pushUsed(used,
+          navCache?.findFlankNode?.(rmPos, axis, sideSign, 5.0, 10.0, used)
+          || rmPos);
+        return {
+          goal: { pos: flankPos, action: 'defend', aim: rmPos.slice() },
+          duelMaxDist: 15,
+          suppressAdvanceDuel: false,
+        };
+      }
+      const highPos = pushUsed(used,
+        navCache?.findHighGround?.(rmPos, 6.0, 13.0, frame, used)
+        || rmPos);
+      return {
+        goal: { pos: highPos, action: 'defend', aim: rmPos.slice() },
+        duelMaxDist: Math.max(14, range * 0.95),
+        suppressAdvanceDuel: true,
+      };
+    },
+  };
+}
+
+// ============================================================================
+// Clams Tactical Plan
+// ============================================================================
+function findPublicEnemyPowerThreat(state, frame, enemyTeam, defendGoal) {
+  if (!defendGoal) return null;
+  const inventories = state?.inventories || {};
+  let bestPos = null;
+  let bestDist = 26;
+  for (const id of Object.keys(inventories)) {
+    const inv = inventories[id];
+    if (!inv || inv.team !== enemyTeam || inv.power !== true) continue;
+    // Public Power Clam marker position (legal rule-public information)
+    let p = pos3(state.actorPositions?.[id]);
+    if (!p && Array.isArray(frame?.actors)) {
+      const row = frame.actors.find(a => a && String(a.id) === id && a.alive !== false);
+      p = pos3(row?.pos);
+    }
+    if (!p) continue;
+    const d = distXZ(p, defendGoal);
+    if (d <= bestDist) {
+      bestDist = d;
+      bestPos = p;
+    }
+  }
+  return bestPos;
+}
+
+function selectDistributedClam(actor, aPos, clams, team, claimedClams, usedPositions, role, smallCount, attackGoal, defendGoal) {
+  if (!Array.isArray(clams) || !clams.length) return null;
+  const prevClamId = actor?._rankedClamId ?? null;
+  let best = null;
+  let bestScore = Infinity;
+  for (const clam of clams) {
+    if (!clam || !clam.grounded) continue;
+    if (clam.kind !== 'small' && clam.team !== team) continue;
+    if (claimedClams.has(clam.id)) continue;
+    const cPos = pos3(clam.pos);
+    if (!cPos) continue;
+    const d = distXZ(aPos, cPos);
+    let score = d;
+    if (prevClamId !== null && clam.id === prevClamId) score -= 3.0; // Hysteresis against 0.30s oscillation
+    if (clam.kind === 'power' && clam.team === team) score -= 12;
+    if (smallCount >= 6) score *= 0.75; // 6-7 clam holder prioritizes closest pickup
+    if (role === 'ANCHOR_DEFEND' && defendGoal) score += distXZ(cPos, defendGoal) * 0.30;
+    else if (role === 'VANGUARD_ESCORT' && attackGoal) score += distXZ(cPos, attackGoal) * 0.22;
+    else if (role === 'FLANK_PRESSURE' && attackGoal) score += distXZ(cPos, attackGoal) * 0.14;
+    for (const used of usedPositions) {
+      if (distXZ(cPos, used) < 3.0) score += 8.0;
+    }
+    if (score < bestScore) {
+      bestScore = score;
+      best = clam;
+    }
+  }
+  return best;
+}
+
+function findPassTarget(actor, aPos, smallCount, allies, inventories, frame) {
+  if (smallCount < 1 || smallCount > 3) return null;
+  const selfId = actorId(actor);
+  let best = null;
+  let bestScore = Infinity;
+  for (const ally of allies || []) {
+    if (!ally || ally.alive === false) continue;
+    const allyKey = actorId(ally);
+    if (allyKey === selfId) continue;
+    const inv = inventories[allyKey];
+    if (!inv || inv.power || inv.small < 6 || inv.small > 7) continue;
+    const allyPos = pos3(ally.pos);
+    if (!allyPos) continue;
+    const d = distXZ(aPos, allyPos);
+    if (d < 3.0 || d > 10.0) continue;
+    if (typeof frame?.blocked === 'function') {
+      try {
+        if (frame.blocked([aPos[0], aPos[1] + 1.15, aPos[2]], [allyPos[0], allyPos[1] + 0.9, allyPos[2]]) === true) {
+          continue;
+        }
+      } catch { continue; }
+    }
+    const score = d - (inv.small === 7 ? 3.5 : 0);
+    if (score < bestScore) {
+      bestScore = score;
+      best = { id: allyKey, pos: allyPos };
+    }
+  }
+  return best;
+}
+
+export function getClamsPlan(ctx) {
+  const { team, allies, engine, rule, state, frame, navCache, weaponMeta, ROLES } = ctx;
+  const enemyTeam = 1 - team;
+  const inventories = state?.inventories || {};
+  const attackBasket = state?.baskets?.[team] || {};
+  const ownBasket = state?.baskets?.[enemyTeam] || {};
+
+  const attackGoal = pos3(attackBasket.goal || rule?.goals?.[team]);
+  const defendGoal = pos3(ownBasket.goal || rule?.goals?.[enemyTeam]);
+  const enemyOpen = !!attackBasket.barrierOpen && !attackBasket.tucked;
+  const enemyBreaking = !!attackBasket.pendingBreak;
+  const enemyTucked = !!attackBasket.tucked || finite(attackBasket.cooldown, 0) > 0;
+  const ownGoalThreatened = !!ownBasket.barrierOpen;
+
+  const enemyPowerThreat = findPublicEnemyPowerThreat(state, frame, enemyTeam, defendGoal);
+  const needDefense = ownGoalThreatened || !!enemyPowerThreat;
+  const enemyCount = finite(engine?.counts?.[enemyTeam], 100);
+  const isOvertime = !!state?.overtime?.active || !!engine?.overtime;
+  const defenseUrgent = needDefense && (enemyCount <= 25 || isOvertime || ownGoalThreatened);
+
+  let allyHasPower = false;
+  for (const ally of allies || []) {
+    if (inventories[actorId(ally)]?.power === true) {
+      allyHasPower = true;
+      break;
+    }
+  }
+
+  let slots;
+  let focusMode = false;
+  if (enemyOpen || enemyBreaking) {
+    focusMode = true;
+    slots = needDefense
+      ? [
+        { role: ROLES.OBJECTIVE_PRIMARY, tag: 'clam-dunk', slotIndex: 0 },
+        { role: ROLES.OBJECTIVE_PRIMARY, tag: 'clam-dunk', slotIndex: 1 },
+        { role: ROLES.OBJECTIVE_PRIMARY, tag: 'clam-dunk', slotIndex: 2 },
+        { role: ROLES.ANCHOR_DEFEND, tag: 'clam-defend', slotIndex: 3 },
+      ]
+      : [
+        { role: ROLES.OBJECTIVE_PRIMARY, tag: 'clam-dunk', slotIndex: 0 },
+        { role: ROLES.OBJECTIVE_PRIMARY, tag: 'clam-dunk', slotIndex: 1 },
+        { role: ROLES.OBJECTIVE_PRIMARY, tag: 'clam-dunk', slotIndex: 2 },
+        { role: ROLES.VANGUARD_ESCORT, tag: 'clam-escort', slotIndex: 3 },
+      ];
+  } else if (needDefense) {
+    focusMode = defenseUrgent;
+    slots = [
+      { role: ROLES.OBJECTIVE_PRIMARY, tag: 'clam-attack', slotIndex: 0 },
+      { role: ROLES.ANCHOR_DEFEND, tag: 'clam-defend', slotIndex: 1 },
+      { role: ROLES.VANGUARD_ESCORT, tag: 'clam-intercept', slotIndex: 2 },
+      { role: ROLES.FLANK_PRESSURE, tag: 'clam-flank-collect', slotIndex: 3 },
+    ];
+  } else if (allyHasPower) {
+    focusMode = isOvertime;
+    slots = [
+      { role: ROLES.OBJECTIVE_PRIMARY, tag: 'clam-power', slotIndex: 0 },
+      { role: ROLES.VANGUARD_ESCORT, tag: 'clam-escort', slotIndex: 1 },
+      { role: ROLES.FLANK_PRESSURE, tag: 'clam-flank', slotIndex: 2 },
+      { role: ROLES.ANCHOR_DEFEND, tag: 'clam-anchor', slotIndex: 3 },
+    ];
+  } else {
+    slots = [
+      { role: ROLES.OBJECTIVE_PRIMARY, tag: 'clam-collect-top', slotIndex: 0 },
+      { role: ROLES.VANGUARD_ESCORT, tag: 'clam-mid', slotIndex: 1 },
+      { role: ROLES.FLANK_PRESSURE, tag: 'clam-flank-collect', slotIndex: 2 },
+      { role: ROLES.ANCHOR_DEFEND, tag: 'clam-home', slotIndex: 3 },
+    ];
+  }
+
+  return {
+    slots,
+    focusMode,
+    scoreBonus(actor, slot) {
+      const inv = inventories[actorId(actor)];
+      const small = finite(inv?.small, 0);
+      const power = !!inv?.power;
+      const wm = weaponMeta?.(actor) || {};
+
+      if (power) {
+        if (slot.role === ROLES.OBJECTIVE_PRIMARY) return 500;
+        if (slot.role === ROLES.ANCHOR_DEFEND) return -200;
+        return -50;
+      }
+      if (slot.role === ROLES.OBJECTIVE_PRIMARY) {
+        return small * 12 + (wm.isShortRange ? 8 : 0);
+      }
+      if (slot.role === ROLES.FLANK_PRESSURE) {
+        return (wm.isShortRange ? 18 : 0) + (wm.isAnchor ? -18 : 0);
+      }
+      if (slot.role === ROLES.ANCHOR_DEFEND) {
+        return (wm.isAnchor ? 25 : 0) - small * 4;
+      }
+      if (slot.role === ROLES.VANGUARD_ESCORT) {
+        return (wm.isShortRange || wm.isSupport ? 14 : 0) + (wm.isAnchor ? -14 : 0);
+      }
+      return 0;
+    },
+    buildGoal(actor, slot, slotIdx, baseGoal, planState) {
+      const used = planState.usedPositions || (planState.usedPositions = []);
+      const claimedClams = planState.claimedClams || (planState.claimedClams = new Set());
+      const id = actorId(actor);
+      const inv = inventories[id] || { small: 0, power: false };
+      const small = finite(inv.small, 0);
+      const power = !!inv.power;
+      const aPos = pos3(actor.pos) || [0, 0, 0];
+      const wm = weaponMeta?.(actor) || {};
+      const range = Math.max(5, finite(wm.range, 12));
+
+      // 1. Power Clam carrier: never fall back to turf paint when baseGoal is null
+      if (power && attackGoal) {
+        actor._rankedClamId = null;
+        if (enemyTucked) {
+          const axis = dirXZ(attackGoal, defendGoal || aPos);
+          const holdPos = pushUsed(used,
+            navCache?.findFlankNode?.(attackGoal, axis, slotIdx % 2 ? 1 : -1, 11.5, 15.0, used)
+            || navCache?.findHighGround?.(attackGoal, 11.0, 15.5, frame, used)
+            || navCache?.nearestPlayable?.(attackGoal)
+            || attackGoal);
+          return {
+            goal: { pos: holdPos, action: 'carry', aim: attackGoal.slice() },
+            duelMaxDist: 12,
+            suppressAdvanceDuel: false,
+          };
+        }
+        const throwPos = (baseGoal?.action === 'throw' && pos3(baseGoal.pos))
+          ? baseGoal.pos
+          : (navCache?.nearestPlayable?.(attackGoal) || attackGoal.slice());
+        const dGoal = distXZ(aPos, attackGoal);
+        return {
+          goal: { pos: throwPos, action: 'throw', aim: attackGoal.slice() },
+          duelMaxDist: dGoal <= 14 ? 0 : 12,
+          suppressAdvanceDuel: false,
+        };
+      }
+
+      // 2. Active basket break / open window: small-clam holders rush to dunk
+      if ((enemyOpen || enemyBreaking) && small > 0 && attackGoal) {
+        actor._rankedClamId = null;
+        const dunkPos = (baseGoal?.action === 'throw' && pos3(baseGoal.pos))
+          ? baseGoal.pos
+          : (navCache?.nearestPlayable?.(attackGoal) || attackGoal.slice());
+        const dGoal = distXZ(aPos, attackGoal);
+        return {
+          goal: { pos: dunkPos, action: enemyOpen ? 'throw' : 'carry', aim: attackGoal.slice() },
+          duelMaxDist: enemyOpen && dGoal <= 16 ? 6 : 12,
+          suppressAdvanceDuel: false,
+        };
+      }
+
+      // 3. Defense against open own basket or public enemy Power Clam marker
+      if (needDefense && defendGoal && (slot.role === ROLES.ANCHOR_DEFEND || (defenseUrgent && slot.role === ROLES.VANGUARD_ESCORT))) {
+        actor._rankedClamId = null;
+        const threat = enemyPowerThreat || defendGoal;
+        const interceptPos = enemyPowerThreat
+          ? pushUsed(used,
+            navCache?.findForwardNode?.(enemyPowerThreat, defendGoal, 4.5, used)
+            || navCache?.findHighGround?.(defendGoal, 4.5, 12.0, frame, used)
+            || navCache?.nearestPlayable?.(enemyPowerThreat)
+            || enemyPowerThreat)
+          : pushUsed(used,
+            navCache?.findHighGround?.(defendGoal, 4.0, 11.0, frame, used)
+            || navCache?.nearestPlayable?.(defendGoal)
+            || defendGoal);
+        return {
+          goal: { pos: interceptPos, action: 'defend', aim: threat.slice() },
+          duelMaxDist: Math.max(16, range * 0.95),
+          suppressAdvanceDuel: !!wm.isAnchor,
+        };
+      }
+
+      // 4. Legitimate pass logic: proactive safe pass from 1-3 clam holder to nearby 6-7 clam teammate
+      if (slot.role !== ROLES.ANCHOR_DEFEND) {
+        const passTarget = findPassTarget(actor, aPos, small, allies, inventories, frame);
+        if (passTarget) {
+          actor._rankedClamId = null;
+          return {
+            goal: {
+              pos: passTarget.pos.slice(),
+              action: 'throw',
+              aim: passTarget.pos.slice(),
+              pass: true,
+              passTo: passTarget.id,
+            },
+            duelMaxDist: 6,
+            suppressAdvanceDuel: false,
+          };
+        }
+      }
+
+      // 5. Pre-goal vanguard & flank support when ally holds a Power Clam
+      if (allyHasPower && attackGoal) {
+        if (slot.role === ROLES.VANGUARD_ESCORT) {
+          actor._rankedClamId = null;
+          const axis = dirXZ(attackGoal, defendGoal || aPos);
+          const leadPos = pushUsed(used,
+            navCache?.findForwardNode?.(aPos, attackGoal, 10.0, used)
+            || navCache?.findFlankNode?.(attackGoal, axis, 1, 9.0, 15.0, used)
+            || navCache?.nearestPlayable?.(attackGoal)
+            || attackGoal);
+          return {
+            goal: { pos: leadPos, action: 'paint', aim: attackGoal.slice() },
+            duelMaxDist: 15,
+            suppressAdvanceDuel: false,
+          };
+        }
+        if (slot.role === ROLES.FLANK_PRESSURE) {
+          actor._rankedClamId = null;
+          const axis = dirXZ(defendGoal || aPos, attackGoal);
+          const sideSign = slotIdx % 2 === 0 ? 1 : -1;
+          const flankPos = pushUsed(used,
+            navCache?.findFlankNode?.(attackGoal, axis, sideSign, 8.0, 16.0, used)
+            || navCache?.findForwardNode?.(aPos, attackGoal, 9.0, used)
+            || navCache?.nearestPlayable?.(attackGoal)
+            || attackGoal);
+          return {
+            goal: { pos: flankPos, action: 'paint', aim: attackGoal.slice() },
+            duelMaxDist: 15,
+            suppressAdvanceDuel: false,
+          };
+        }
+      }
+
+      // 6. Distributed clam collection with hysteresis (prevents duplicate chasing & 0.30s oscillation;
+      //    also overrides reversed 6-7 clam pass from ClamsRule.botGoal)
+      const roleKey = slot.role === ROLES.ANCHOR_DEFEND
+        ? 'ANCHOR_DEFEND'
+        : slot.role === ROLES.FLANK_PRESSURE
+          ? 'FLANK_PRESSURE'
+          : slot.role === ROLES.VANGUARD_ESCORT ? 'VANGUARD_ESCORT' : 'OBJECTIVE_PRIMARY';
+      const clam = selectDistributedClam(
+        actor, aPos, state?.clams, team, claimedClams, used, roleKey, small, attackGoal, defendGoal,
+      );
+      if (clam) {
+        actor._rankedClamId = clam.id;
+        claimedClams.add(clam.id);
+        const cPos = pos3(clam.pos);
+        pushUsed(used, cPos);
+        const collectPos = navCache?.nearestPlayable?.(cPos) || cPos;
+        return {
+          goal: { pos: collectPos, action: 'collect', aim: cPos.slice() },
+          duelMaxDist: 15,
+          suppressAdvanceDuel: false,
+        };
+      }
+
+      actor._rankedClamId = null;
+
+      // 7. No grounded clams left on field: cancel reversed 6-7 pass and hold/advance
+      if (baseGoal && !(baseGoal.pass && small >= 6)) {
+        return {
+          goal: baseGoal,
+          duelMaxDist: 15,
+          suppressAdvanceDuel: !!wm.isAnchor,
+        };
+      }
+
+      if (small >= 6 && attackGoal) {
+        const carryPos = navCache?.nearestPlayable?.(attackGoal) || attackGoal;
+        return {
+          goal: { pos: carryPos, action: 'carry', aim: attackGoal.slice() },
+          duelMaxDist: 14,
+          suppressAdvanceDuel: false,
+        };
+      }
+
+      if (slot.role === ROLES.FLANK_PRESSURE && attackGoal) {
+        const axis = dirXZ(defendGoal || aPos, attackGoal);
+        const sideSign = slotIdx % 2 === 0 ? 1 : -1;
+        const flankPos = pushUsed(used,
+          navCache?.findFlankNode?.(attackGoal, axis, sideSign, 8.0, 16.0, used)
+          || navCache?.nearestPlayable?.(attackGoal)
+          || attackGoal);
+        return {
+          goal: { pos: flankPos, action: 'paint', aim: attackGoal.slice() },
+          duelMaxDist: 15,
+          suppressAdvanceDuel: false,
+        };
+      }
+
+      if (slot.role === ROLES.ANCHOR_DEFEND && defendGoal) {
+        const holdPos = navCache?.findHighGround?.(defendGoal, 5.0, 14.0, frame, used)
+          || navCache?.nearestPlayable?.(defendGoal) || defendGoal;
+        return {
+          goal: { pos: holdPos, action: 'defend', aim: (attackGoal || defendGoal).slice() },
+          duelMaxDist: Math.max(15, range * 0.95),
+          suppressAdvanceDuel: true,
+        };
+      }
+
+      const fallbackTarget = attackGoal || defendGoal || aPos;
+      const midPos = navCache?.findForwardNode?.(aPos, fallbackTarget, 8.0, used)
+        || navCache?.nearestPlayable?.(fallbackTarget)
+        || fallbackTarget;
+      return {
+        goal: { pos: midPos, action: 'paint', aim: fallbackTarget.slice() },
+        duelMaxDist: 15,
+        suppressAdvanceDuel: false,
+      };
+    },
+  };
+}
