@@ -475,6 +475,10 @@ export function applyStringerTurfPaint(brain, G, actor, dt, move, wantMove, base
     if (abortForTransit) {
       // Layer 1 separated needPaint === false: release immediately so bot enters squid transit cleanly
       it.fire = false;
+      if (archetype === 'explosion') {
+        it.squid = false;
+        if (ctx && !Object.isFrozen(ctx)) ctx.holdKid = true;
+      }
       releasedThisTick = true;
       if (brain) {
         brain._stringerPitchHoldT = 0;
@@ -484,6 +488,7 @@ export function applyStringerTurfPaint(brain, G, actor, dt, move, wantMove, base
       // Wellstring V: release already-funded charge into a paint volley instead of dropping it
       it.fire = false;
       it.squid = false;
+      if (ctx && !Object.isFrozen(ctx)) ctx.holdKid = true;
       releasedThisTick = true;
       if (brain) {
         brain._stringerPitchHoldT = 0;
@@ -502,6 +507,10 @@ export function applyStringerTurfPaint(brain, G, actor, dt, move, wantMove, base
         if (brain) brain._stringerPitchHoldT = pitchHoldT + stepDt;
       } else {
         it.fire = false;
+        if (archetype === 'explosion') {
+          it.squid = false;
+          if (ctx && !Object.isFrozen(ctx)) ctx.holdKid = true;
+        }
         releasedThisTick = true;
         if (brain) {
           brain._stringerPitchHoldT = 0;
@@ -742,7 +751,8 @@ export function applyStringerCombat(brain, G, actor, dt, move, ctx = EMPTY_CTX) 
   }
 
   // 2. Visible enemy in engagement envelope
-  if (enemyVisible && dist < range * 1.12 && inkFrac > 0.05) {
+  const combatInkFloor = archetype === 'explosion' ? 0.085 : 0.05;
+  if (enemyVisible && dist < range * 1.12 && inkFrac > combatInkFloor) {
     const wantCharge = computeStringerCombatCharge(
       w, dist, range, archetype, closingSpeed, latSpeed, chargeNoise,
     );
@@ -904,9 +914,9 @@ export function applyStringerCombat(brain, G, actor, dt, move, ctx = EMPTY_CTX) 
       const arcPitch = computeStringerArcPitch(dist, explosiveFloor, archetype) + extraLob;
       return getAimOut(brain, wantYaw, clamp(wantPitch + arcPitch, -1.05, 0.95));
     }
-  } else if (wr.charging && (!enemyVisible || dist > range * 1.12 || inkFrac <= 0.05)) {
+  } else if (wr.charging && (!enemyVisible || dist > range * 1.12 || inkFrac <= combatInkFloor)) {
     // Release/cancel wasted charge when ink is exhausted, target is lost, or out of range
-    if (inkFrac <= 0.05) {
+    if (inkFrac <= combatInkFloor) {
       it.fire = false;
       if (brain) brain._stringerHoldT = 0;
     } else if (!enemyVisible && lostT >= coverWindow) {

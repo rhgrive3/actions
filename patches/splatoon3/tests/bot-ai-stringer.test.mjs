@@ -950,3 +950,100 @@ test('W4 Round 7: LACT-450 kites & strafes inside 9.5m and stays grounded agains
   assert.ok(Math.abs(move.x) > 0.25, `LACT-450 applies lateral strafe while kiting, got move.x=${move.x}`);
   assert.equal(actor.intent.jump, false, 'stays grounded for horizontal 3-arrow fan inside 9.8m');
 });
+
+test('W1 Swarm2 isolation: Tri-Stringer (s3-stringer-normal) combat envelope and narrow-sector tiling remain 100% untouched', () => {
+  const tri = makeTriStringerWeapon();
+  // 1. Narrow single-sector turf paint still returns shapeCenterYaw unchanged
+  const actor = {
+    id: 66, weapon: tri, grounded: true, groundTeam: 1,
+    intent: { fire: true, squid: false, jump: false },
+    weaponRunner: { charging: true, charge: 0.10, cooldown: 0 },
+  };
+  const out = applyStringerTurfPaint({ _turfPaintLatch: true, _turfPaintValidated: true }, { match: { mode: 'turf', time: 100 } }, actor, 1 / 60, makeMove(), true, 0, 0.8, {
+    pitchReady: true, needPaint: true, wantPaintNow: true,
+    shapeActive: true, shapeActiveCount: 1,
+    shapeLeftYaw: -0.1, shapeRightYaw: 0.1, shapeCenterYaw: 0.05, shapeSpan: 0.2,
+  });
+  assert.equal(out.wantYaw, 0.05, 'Tri-Stringer single-sector targetYaw remains shapeCenterYaw');
+
+  // 2. Combat envelope remains strictly range * 1.12 (28.0m for range=25): cancels stale charge at 28.5m
+  const farTri = {
+    id: 67, weapon: tri, grounded: true, groundTeam: 1,
+    intent: { fire: true, squid: false, jump: false },
+    weaponRunner: { charging: true, charge: 0.50, cooldown: 0 },
+  };
+  applyStringerCombat({ react: 0, target: { form: 'human' } }, {}, farTri, 1 / 60, makeMove(), {
+    family: 'stringer', dist: 28.5, range: 25, dx: 0, dz: 28.5,
+    enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.8,
+    idealYaw: 0, idealPitch: 0, wantYaw: 0, wantPitch: 0,
+  });
+  assert.equal(farTri.intent.fire, false, 'Tri-Stringer cancels out-of-envelope charge at > range * 1.12');
+});
+
+test('Agent5 Cause 1 (Wellstring V): sets ctx.holdKid on turf release ticks (preventing invChg) and enforces 0.085 combat ink floor', () => {
+  const w = makeWellstringWeapon();
+  const G = { match: { mode: 'turf', time: 100 } };
+
+  // 1. abortForTransit (needPaint=false) while charging must set ctx.holdKid=true and it.squid=false
+  const transitActor = {
+    id: 71, weapon: w, grounded: true, groundTeam: 1,
+    intent: { fire: true, squid: true, jump: false },
+    weaponRunner: { charging: true, charge: 0.45, cooldown: 0 },
+  };
+  const transitCtx = { pitchReady: true, needPaint: false, wantPaintNow: false, holdKid: false };
+  applyStringerTurfPaint({ _turfPaintLatch: false, _turfPaintValidated: true, _stringerFullCommit: true }, G, transitActor, 1 / 60, makeMove(), true, 0, 0.75, transitCtx);
+  assert.equal(transitActor.intent.fire, false, 'releases charge on abortForTransit');
+  assert.equal(transitActor.intent.squid, false, 'clears squid on abortForTransit release tick');
+  assert.equal(transitCtx.holdKid, true, 'sets ctx.holdKid=true on abortForTransit release tick to prevent same-tick squid cancel');
+
+  // 2. !wantPaintNow funded release also sets ctx.holdKid=true
+  const fundedActor = {
+    id: 72, weapon: w, grounded: true, groundTeam: 1,
+    intent: { fire: true, squid: true, jump: false },
+    weaponRunner: { charging: true, charge: 0.30, cooldown: 0 },
+  };
+  const fundedCtx = { pitchReady: true, needPaint: true, wantPaintNow: false, holdKid: false };
+  applyStringerTurfPaint({ _turfPaintLatch: true, _turfPaintValidated: true, _stringerFullCommit: true }, G, fundedActor, 1 / 60, makeMove(), true, 0, 0.75, fundedCtx);
+  assert.equal(fundedActor.intent.fire, false);
+  assert.equal(fundedActor.intent.squid, false);
+  assert.equal(fundedCtx.holdKid, true, 'sets ctx.holdKid=true on !wantPaintNow funded release tick');
+
+  // 3. Wellstring V refuses to start combat charge at inkFrac=0.06 (<= 0.085, below 7% min shot cost)
+  const lowInkStart = {
+    id: 73, weapon: w, grounded: true, groundTeam: 1,
+    intent: { fire: false, squid: false, jump: false },
+    weaponRunner: { charging: false, charge: 0, cooldown: 0 },
+  };
+  applyStringerCombat({ react: 0, target: { form: 'human' } }, {}, lowInkStart, 1 / 60, makeMove(), {
+    family: 'stringer', dist: 14, range: 23, dx: 0, dz: 14,
+    enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.06,
+    idealYaw: 0, idealPitch: 0, wantYaw: 0, wantPitch: 0,
+  });
+  assert.equal(lowInkStart.intent.fire, false, 'Wellstring V does not start unfunded combat charge at inkFrac=0.06');
+
+  // 4. Wellstring V releases active charge when inkFrac drops to 0.07 (<= 0.085)
+  const lowInkHold = {
+    id: 74, weapon: w, grounded: true, groundTeam: 1,
+    intent: { fire: true, squid: false, jump: false },
+    weaponRunner: { charging: true, charge: 0.35, cooldown: 0 },
+  };
+  applyStringerCombat({ react: 0, target: { form: 'human' } }, {}, lowInkHold, 1 / 60, makeMove(), {
+    family: 'stringer', dist: 14, range: 23, dx: 0, dz: 14,
+    enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.07,
+    idealYaw: 0, idealPitch: 0, wantYaw: 0, wantPitch: 0,
+  });
+  assert.equal(lowInkHold.intent.fire, false, 'Wellstring V releases charge cleanly at inkFrac <= 0.085 before ink exhaustion');
+
+  // 5. Tri-Stringer (normal) keeps 0.05 combat ink floor untouched
+  const triLow = {
+    id: 75, weapon: makeTriStringerWeapon(), grounded: true, groundTeam: 1,
+    intent: { fire: false, squid: false, jump: false },
+    weaponRunner: { charging: false, charge: 0, cooldown: 0 },
+  };
+  applyStringerCombat({ react: 0, target: { form: 'human' } }, {}, triLow, 1 / 60, makeMove(), {
+    family: 'stringer', dist: 16, range: 25, dx: 0, dz: 16,
+    enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.06,
+    idealYaw: 0, idealPitch: 0, wantYaw: 0, wantPitch: 0,
+  });
+  assert.equal(triLow.intent.fire, true, 'Tri-Stringer still starts combat charge at inkFrac=0.06 (> 0.05)');
+});
