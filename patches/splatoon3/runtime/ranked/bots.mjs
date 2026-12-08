@@ -131,7 +131,11 @@ function clamThrowAim(actor, goal, engine, frame = null) {
   }
   const reach = inventory?.power ? 14 : 18;
   let reachable = horizontal <= reach && bestError <= 1.55;
-  if (reachable && typeof frame?.blocked === 'function' && horizontal > 2.2) {
+  // Two straight chords are not a physical scoring arc and can hit the
+  // basket support even when the native projectile would score. Keep this
+  // optional conservative gate for teammate passes only; actual scoring
+  // throws are still collision- and score-checked by the unchanged rule.
+  if (goal.pass && reachable && typeof frame?.blocked === 'function' && horizontal > 2.2) {
     const memoEntry = finiteInputs ? clamArcMemo.get(actor) : null;
     if (memoEntry && memoEntry.blockedFrame === frame && memoEntry.tx === target.x && memoEntry.tz === target.z) {
       if (memoEntry.arcBlocked) reachable = false;
