@@ -1,0 +1,571 @@
+// Track B (Role 3): Physics-driven combat ballistics, lob clearance, cover-bomb,
+// anti-jitter strafe damping, and ranked duel-range scaling.
+//
+// Zero per-tick heap allocations (WeakMap profile cache + module-level scratch).
+// Never modifies weapon parameters, game physics, or bot-ai-*.mjs.
+
+const _profileCache = new WeakMap();
+const _p0 = { x: 0, y: 0, z: 0 };
+const _p1 = { x: 0, y: 0, z: 0 };
+const _lobOut = { canLob: false, lobPitch: 0 };
+const _duelOut = { maxDist: 0, anchorHoldOnly: false };
+
+// Deployables, zero-gravity Angle Shooter, and ground-sliding Curling Bomb
+// cannot be lobbed over solid cover walls.
+const NON_COVER_BOMB_SUBS = Object.freeze(new Set([
+  'beakon', 'inkMine', 'splashWall', 'sprinkler', 'angleShooter', 'curling',
+]));
+
+const SUB_DEFAULT_COSTS = Object.freeze({
+  bomb: 70,
+  splatBomb: 70,
+  suction: 70,
+  burst: 45,
+  autobomb: 55,
+  fizzy: 60,
+  torpedo: 65,
+  toxicMist: 60,
+  pointSensor: 45,
+});
+
+const COVER_BOMB_CANDIDATE_PITCHES = Object.freeze([0.25, 0.48]);
+const MIN_FLIP_DWELL_SEC = 0.70;
+const SHARP_REVERSAL_COS = -0.3420201433256687; // cos(110 deg)
+
+const DEFAULT_PROFILE = Object.freeze({
+  family: 'shooter',
+  effectiveRange: 12,
+  optMin: 4.2,
+  optMax: 10.56,
+  ballisticKind: 'direct',
+  isLobCapable: false,
+  isChargeWeapon: false,
+  chargeDurationSec: 0,
+  projSpeed: 30,
+  grav: 28,
+  blastRadius: 0,
+  muzzleY: 0.92,
+  canHoldHighGround: true,
+});
+
+function clamp(v, lo, hi) {
+  return v < lo ? lo : v > hi ? hi : v;
+}
+
+function finitePos(v, fallback) {
+  return Number.isFinite(v) && v > 0 ? v : fallback;
+}
+
+function resolveFamily(weapon) {
+  const f = weapon.catalogRecord?.family ||
+    weapon.family ||
+    weapon.behaviorKind ||
+    (weapon.kind === 'catalog' ? weapon.modelKind : weapon.kind);
+  return typeof f === 'string' && f.length > 0 ? f : 'shooter';
+}
+
+function isSegmentClear(G, a, b) {
+  const phys = G?.physics;
+  if (!phys) return true;
+  if (typeof phys.los === 'function') return phys.los(a, b) === true;
+  if (typeof phys.segment === 'function') return !phys.segment(a, b, undefined, true)?.hit;
+  return true;
+}
+
+/**
+ * WeakMap-cached ballistic profile extractor grounded in actual catalog / legacy weapon params.
+ */
+export function deriveCombatBallistics(weapon) {
+  if (!weapon || typeof weapon !== 'object') return DEFAULT_PROFILE;
+  const cached = _profileCache.get(weapon);
+  if (cached) return cached;
+
+  const family = resolveFamily(weapon);
+  const cr = weapon.catalogRecord;
+  const p = cr?.parameters || null;
+  const mp = p?.MoveParam || p?.UnitGroupParam?.Unit?.[0]?.MoveParam || null;
+  const wp = p?.WeaponParam || p?.spl__WeaponStringerParam || p?.spl__WeaponSaberParam || null;
+  const bp = p?.BlastParam || null;
+
+  // 1. Effective range (meters)
+  let effectiveRange = 12;
+  if (Number.isFinite(cr?.matchmakingRange) && cr.matchmakingRange > 0) {
+    effectiveRange = cr.matchmakingRange;
+  } else if (family === 'charger') {
+    effectiveRange = finitePos(
+      mp?.DistanceFullCharge ?? weapon.rangeMax ?? weapon.range,
+      22
+    );
+  } else {
+    effectiveRange = finitePos(weapon.range ?? weapon.rangeMax, 12);
+  }
+
+  // 2. Blast radius (meters)
+  let blastRadius = 0;
+  const dd = bp?.DistanceDamage;
+  if (Array.isArray(dd) && dd.length > 0) {
+    const outer = dd[dd.length - 1]?.Distance;
+    if (Number.isFinite(outer) && outer > 0) blastRadius = outer;
+  }
+  if (blastRadius <= 0 && Number.isFinite(weapon.splashRadius) && weapon.splashRadius > 0) {
+    blastRadius = weapon.splashRadius;
+  }
+
+  // 3. Charge duration (seconds)
+  let chargeDurationSec = 0;
+  const chargeFrames =
+    wp?.ChargeFrameFullCharge ??
+    wp?.ChargeFrameSecond ??
+    wp?.ChargeFrameMax ??
+    wp?.ChargeFrameFirst;
+  if (Number.isFinite(chargeFrames) && chargeFrames > 0) {
+    chargeDurationSec = chargeFrames / 60;
+  } else if (Number.isFinite(weapon.chargeTime) && weapon.chargeTime > 0) {
+    chargeDurationSec = weapon.chargeTime;
+  } else if (family === 'charger') {
+    chargeDurationSec = 0.95;
+  } else if (family === 'splatling') {
+    chargeDurationSec = 1.0;
+  } else if (family === 'stringer') {
+    chargeDurationSec = 0.9;
+  } else if (family === 'splatana') {
+    chargeDurationSec = 0.4;
+  }
+
+  // 4. Ballistic classification (physics-driven)
+  let ballisticKind = 'direct';
+  if (family === 'charger') {
+    ballisticKind = 'hitscan';
+  } else if (family === 'blaster' || (bp && blastRadius > 0)) {
+    ballisticKind = 'airburst';
+  } else if (family === 'slosher' || family === 'roller' || family === 'stringer') {
+    ballisticKind = 'lob';
+  }
+
+  const isLobCapable = ballisticKind === 'lob' || ballisticKind === 'airburst';
+  const isChargeWeapon = chargeDurationSec >= 0.45 && (family === 'charger' || family === 'splatling');
+
+  // 5. Projectile speed, gravity, and aim-pose muzzle height (matching character.js & weapons.js)
+  let projSpeed;
+  let grav;
+  let muzzleY;
+  if (family === 'charger') {
+    projSpeed = Infinity;
+    grav = 0;
+    muzzleY = 0.97;
+  } else if (family === 'slosher') {
+    projSpeed = finitePos(weapon.projSpeed, 18);
+    grav = finitePos(weapon.grav, 28);
+    muzzleY = 0.87;
+  } else if (family === 'roller') {
+    projSpeed = finitePos(weapon.flickSpeed ?? weapon.projSpeed, 17.5);
+    grav = finitePos(weapon.grav, 26);
+    muzzleY = 1.30;
+  } else if (family === 'stringer') {
+    projSpeed = finitePos(weapon.projSpeed, 24);
+    grav = finitePos(weapon.grav, 24);
+    muzzleY = 0.96;
+  } else if (family === 'blaster') {
+    projSpeed = finitePos(weapon.projSpeed, 22);
+    grav = 0;
+    muzzleY = 0.92;
+  } else if (family === 'splatling') {
+    projSpeed = finitePos(weapon.projSpeed, 32);
+    grav = finitePos(weapon.grav, 28);
+    muzzleY = 0.79;
+  } else {
+    projSpeed = finitePos(weapon.projSpeed, 30);
+    grav = finitePos(weapon.grav, 28);
+    muzzleY = 0.92;
+  }
+
+  // 6. Optimal range band [optMin, optMax]
+  let optMin;
+  let optMax;
+  if (ballisticKind === 'hitscan') {
+    optMin = effectiveRange * 0.55;
+    optMax = effectiveRange * 0.95;
+  } else if (ballisticKind === 'airburst') {
+    const rBlast = blastRadius > 0 ? blastRadius : 2.2;
+    optMin = Math.max(2.5, effectiveRange - rBlast * 0.9);
+    optMax = effectiveRange + rBlast * 0.7;
+  } else if (isChargeWeapon) {
+    optMin = effectiveRange * 0.48;
+    optMax = effectiveRange * 0.92;
+  } else if (family === 'roller') {
+    optMin = effectiveRange >= 14.0 ? effectiveRange * 0.35 : 2.0;
+    optMax = effectiveRange * 0.88;
+  } else if (ballisticKind === 'lob') {
+    optMin = effectiveRange * 0.42;
+    optMax = effectiveRange * 0.92;
+  } else {
+    optMin = effectiveRange * 0.35;
+    optMax = effectiveRange * 0.88;
+  }
+
+  const profile = Object.freeze({
+    family,
+    effectiveRange,
+    optMin,
+    optMax,
+    ballisticKind,
+    isLobCapable,
+    isChargeWeapon,
+    chargeDurationSec,
+    projSpeed,
+    grav,
+    blastRadius,
+    muzzleY,
+    canHoldHighGround: effectiveRange >= 11.0,
+  });
+
+  _profileCache.set(weapon, profile);
+  return profile;
+}
+
+function testParabolicLob(G, ax, muzzleY, az, ux, uz, hd, targetY, speed, grav, pitch) {
+  const cp = Math.cos(pitch);
+  const sp = Math.sin(pitch);
+  const vh = speed * cp;
+  if (vh < 1.0) return false;
+  const vy0 = speed * sp;
+  const totalT = hd / vh;
+  if (!Number.isFinite(totalT) || totalT <= 0.02 || totalT > 2.4) return false;
+
+  // Verify the arc actually reaches near targetY at horizontal distance hd
+  const endY = muzzleY + vy0 * totalT - 0.5 * grav * totalT * totalT;
+  if (endY < targetY - 1.2 || endY > targetY + 2.2) return false;
+
+  // 4-segment parabolic integration against world collision
+  let px = ax;
+  let py = muzzleY;
+  let pz = az;
+  for (let s = 1; s <= 4; s++) {
+    const t = (totalT * s) * 0.25;
+    const nx = ax + ux * (vh * t);
+    const ny = muzzleY + vy0 * t - 0.5 * grav * t * t;
+    const nz = az + uz * (vh * t);
+    _p0.x = px; _p0.y = py; _p0.z = pz;
+    _p1.x = nx; _p1.y = ny; _p1.z = nz;
+    if (!isSegmentClear(G, _p0, _p1)) return false;
+    px = nx; py = ny; pz = nz;
+  }
+  return true;
+}
+
+function solveLobPitch(hd, dy, vMax, g) {
+  // Matches weapons.js:884-892 lower ballistic solution
+  const T0 = 0.32;
+  const cosT0 = Math.cos(T0);
+  const den = 2 * cosT0 * cosT0 * (hd * Math.tan(T0) - dy);
+  const vT = den > 1e-3 ? Math.sqrt((g * hd * hd) / den) : Infinity;
+  if (vT <= vMax) {
+    return { speed: Math.max(5.5, vT), pitch: T0 };
+  }
+  const v2 = vMax * vMax;
+  const disc = v2 * v2 - g * (g * hd * hd + 2 * dy * v2);
+  const pitch = disc >= 0
+    ? clamp(Math.atan((v2 - Math.sqrt(disc)) / (g * hd)), T0, 1.15)
+    : Math.PI * 0.25;
+  return { speed: vMax, pitch };
+}
+
+/**
+ * Gated 4-segment parabolic lob / airburst clearance check.
+ * Runs ONLY when profile.isLobCapable && !snap.muzzleClear && targetPos,
+ * throttled to 15Hz (every 4 ticks staggered by actor.slot & 3, cached on snap._lobCache).
+ */
+export function evaluateLobClearance(G, actor, targetPos, profile, snap, nowTick) {
+  _lobOut.canLob = false;
+  _lobOut.lobPitch = 0;
+
+  if (!profile?.isLobCapable || !actor?.pos || !targetPos || snap?.muzzleClear === true) {
+    return _lobOut;
+  }
+
+  // 15Hz stagger cache (every 4 ticks staggered by actor.slot & 3)
+  const tickValid = Number.isFinite(nowTick);
+  if (snap && tickValid) {
+    let cache = snap._lobCache;
+    if (!cache) {
+      cache = snap._lobCache = { tick: -999, canLob: false, lobPitch: 0 };
+    }
+    const age = nowTick - cache.tick;
+    const stagger = (actor.slot | 0) & 3;
+    if (age >= 0 && age < 4 && (nowTick & 3) !== stagger) {
+      _lobOut.canLob = cache.canLob;
+      _lobOut.lobPitch = cache.lobPitch;
+      return _lobOut;
+    }
+  }
+
+  const ax = actor.pos.x;
+  const ay = actor.pos.y;
+  const az = actor.pos.z;
+  const dx = targetPos.x - ax;
+  const dz = targetPos.z - az;
+  const hd = Math.hypot(dx, dz);
+  const muzzleY = ay + profile.muzzleY;
+  const targetY = targetPos.y + 0.85;
+  const dy = targetY - muzzleY;
+
+  let canLob = false;
+  let lobPitch = 0;
+
+  if (hd >= 1.0) {
+    const invHd = 1 / hd;
+    const ux = dx * invHd;
+    const uz = dz * invHd;
+
+    if (profile.ballisticKind === 'airburst') {
+      // Blaster airburst: shell flies straight to min(hd, effectiveRange) and bursts with blastRadius
+      const blastR = profile.blastRadius > 0 ? profile.blastRadius : 2.2;
+      const maxReach = profile.effectiveRange + blastR * 0.85;
+      if (hd <= maxReach) {
+        const burstDist = Math.min(hd, profile.effectiveRange);
+        if (Math.abs(hd - burstDist) <= blastR * 0.85) {
+          const sideX = -uz;
+          const sideZ = ux;
+          const offsets = [0, 0.55, -0.55];
+          const basePitch = Math.atan2(dy + 0.35, Math.max(burstDist, 1.0));
+          for (let i = 0; i < offsets.length; i++) {
+            const off = offsets[i];
+            const bx = ax + ux * burstDist + sideX * off;
+            const by = muzzleY + Math.sin(basePitch) * burstDist;
+            const bz = az + uz * burstDist + sideZ * off;
+            const dBurstToTgt = Math.hypot(targetPos.x - bx, targetY - by, targetPos.z - bz);
+            if (dBurstToTgt > blastR * 0.92) continue;
+            _p0.x = ax; _p0.y = muzzleY; _p0.z = az;
+            _p1.x = bx; _p1.y = by; _p1.z = bz;
+            if (!isSegmentClear(G, _p0, _p1)) continue;
+            _p0.x = bx; _p0.y = by; _p0.z = bz;
+            _p1.x = targetPos.x; _p1.y = targetY; _p1.z = targetPos.z;
+            if (isSegmentClear(G, _p0, _p1)) {
+              canLob = true;
+              lobPitch = clamp(basePitch, -0.45, 0.85);
+              break;
+            }
+          }
+        }
+      }
+    } else if (hd <= profile.effectiveRange * 1.12) {
+      // Parabolic lob (Slosher, Roller vertical flick, Stringer):
+      // Strictly tests the real lower ballistic arc (weapons.js:884-892) with a small +0.08 rad lob margin.
+      const g = profile.grav > 0 ? profile.grav : 28;
+      const vMax = Number.isFinite(profile.projSpeed) && profile.projSpeed > 1 ? profile.projSpeed : 18;
+      const base = solveLobPitch(hd, dy, vMax, g);
+      const p1 = clamp(base.pitch + 0.08, 0.32, 1.12);
+      if (testParabolicLob(G, ax, muzzleY, az, ux, uz, hd, targetY, base.speed, g, p1)) {
+        canLob = true;
+        lobPitch = p1;
+      }
+    }
+  }
+
+  if (snap && tickValid) {
+    const cache = snap._lobCache || (snap._lobCache = { tick: -999, canLob: false, lobPitch: 0 });
+    cache.tick = nowTick;
+    cache.canLob = canLob;
+    cache.lobPitch = lobPitch;
+  }
+
+  _lobOut.canLob = canLob;
+  _lobOut.lobPitch = lobPitch;
+  return _lobOut;
+}
+
+/**
+ * Event-gated ballistic cover-bomb tactic.
+ * Triggers immediately on LOS break (lastSeenAge in [0.15, 1.25]s) and verifies
+ * 2 candidate pitches (+0.25, +0.48) x 4 parabolic segments against world geometry.
+ * Returns aim pitch if thrown, else null.
+ */
+export function evaluateCoverBombTactic(brain, G, actor, snap, it, dt) {
+  if (!brain || !actor?.pos || !snap || !it) return null;
+  if (actor.alive === false || actor.grounded === false || actor.superJumpState || actor.climbing) return null;
+  if (it.special || brain._bombAim || brain._releaseBomb) return null;
+  if (!snap.hidden || !snap.lastSeenPos) return null;
+  if (!(snap.lastSeenAge >= 0.15 && snap.lastSeenAge <= 1.25)) return null;
+  if ((brain.bombCd || 0) > 0) return null;
+
+  const wr = actor.weaponRunner;
+  if (wr && (wr.rolling || wr.streaming || wr.aimingSub || wr.catalogState?.pending || wr.catalogState?.canopyOpen)) {
+    return null;
+  }
+
+  const subId = actor.weapon?.sub || 'bomb';
+  if (NON_COVER_BOMB_SUBS.has(subId)) return null;
+
+  const ink = Number.isFinite(actor.ink) ? actor.ink : 0;
+  const subCost = Number.isFinite(actor.weapon?.subInkCost)
+    ? actor.weapon.subInkCost
+    : (SUB_DEFAULT_COSTS[subId] ?? 70);
+  if (!(ink > subCost + 8)) return null;
+
+  const ax = actor.pos.x;
+  const ay = actor.pos.y;
+  const az = actor.pos.z;
+  const lx = snap.lastSeenPos.x;
+  const ly = snap.lastSeenPos.y;
+  const lz = snap.lastSeenPos.z;
+  const dx = lx - ax;
+  const dz = lz - az;
+  const hd = Math.hypot(dx, dz);
+  if (!(hd >= 5.0 && hd <= 17.0)) return null;
+
+  const invHd = 1 / hd;
+  const ux = dx * invHd;
+  const uz = dz * invHd;
+
+  // Match weapons.js:1095-1109 throwVelocity + conservative air-drag & 0.25m bomb radius margin
+  // so bombs never graze/bounce off tall wall lips (e.g. 3.2m walls).
+  const speed = 13.5;
+  const g = 25;
+  const y0 = ay + 1.35;
+  const dragKeep = 0.90;
+  const radiusMargin = 0.25;
+
+  for (let c = 0; c < COVER_BOMB_CANDIDATE_PITCHES.length; c++) {
+    const candPitch = COVER_BOMB_CANDIDATE_PITCHES[c];
+    const effPitch = clamp(candPitch + 0.28, -0.3, 1.1);
+    const vh = Math.cos(effPitch) * speed * dragKeep;
+    const vy0 = (Math.sin(effPitch) * speed + 1.5) * dragKeep;
+    const rad = vy0 * vy0 + 2 * g * (y0 - ly);
+    if (rad < 0) continue;
+    const tLand = (vy0 + Math.sqrt(rad)) / g;
+    if (!(tLand > 0.1 && tLand < 3.0)) continue;
+
+    const landDist = vh * tLand;
+    if (Math.abs(landDist - hd) > 3.2) continue;
+
+    let px = ax;
+    let py = y0 - radiusMargin;
+    let pz = az;
+    let clear = true;
+    for (let s = 1; s <= 4; s++) {
+      const t = (tLand * s) * 0.25;
+      const nx = ax + ux * (vh * t);
+      const ny = (y0 + vy0 * t - 0.5 * g * t * t) - radiusMargin;
+      const nz = az + uz * (vh * t);
+      _p0.x = px; _p0.y = py; _p0.z = pz;
+      _p1.x = nx; _p1.y = ny; _p1.z = nz;
+      if (!isSegmentClear(G, _p0, _p1)) {
+        clear = false;
+        break;
+      }
+      px = nx; py = ny; pz = nz;
+    }
+
+    if (clear) {
+      it.sub = true;
+      it.fire = false;
+      brain._bombAim = true;
+      brain.bombCd = 5.5;
+      return candPitch;
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Anti-jitter lateral strafe damper applied right before _tail().
+ * Enforces minFlipDwell >= 0.70s between sharp (> 110 deg) lateral reversals
+ * while preserving intentional PEEK_OUT/HIDE transitions.
+ */
+export function applyAntiJitterDamping(brain, dt, move, snap) {
+  if (!brain || !move || !snap?.hasTarget || !(dt > 0)) return false;
+
+  let st = brain._jitterState;
+  if (!st) {
+    st = brain._jitterState = { hasPrev: false, dirX: 0, dirZ: 0, dwellT: MIN_FLIP_DWELL_SEC };
+  }
+
+  st.dwellT += dt;
+  const mag = Math.hypot(move.x, move.z);
+  if (mag < 0.05) {
+    return false;
+  }
+
+  const invMag = 1 / mag;
+  const nx = move.x * invMag;
+  const nz = move.z * invMag;
+
+  // Never suppress intentional PEEK_OUT / HIDE state transitions
+  if (brain._coverState?.justTransitioned) {
+    st.hasPrev = true;
+    st.dirX = nx;
+    st.dirZ = nz;
+    st.dwellT = 0;
+    return false;
+  }
+
+  if (!st.hasPrev) {
+    st.hasPrev = true;
+    st.dirX = nx;
+    st.dirZ = nz;
+    st.dwellT = 0;
+    return false;
+  }
+
+  const dot = nx * st.dirX + nz * st.dirZ;
+  if (dot < SHARP_REVERSAL_COS) {
+    if (st.dwellT < MIN_FLIP_DWELL_SEC) {
+      // Suppress rapid < 0.70s >110° reversal: maintain steady strafe direction
+      move.x = st.dirX * mag;
+      move.z = st.dirZ * mag;
+      return true;
+    }
+    // Allowed reversal after dwell: reset timer and smoothly transition heading
+    st.dwellT = 0;
+    const blend = Math.min(1, dt * 8);
+    let bx = st.dirX + (nx - st.dirX) * blend;
+    let bz = st.dirZ + (nz - st.dirZ) * blend;
+    const bl = Math.hypot(bx, bz);
+    if (bl > 1e-4) {
+      bx /= bl;
+      bz /= bl;
+    } else {
+      bx = nx;
+      bz = nz;
+    }
+    st.dirX = bx;
+    st.dirZ = bz;
+    move.x = bx * mag;
+    move.z = bz * mag;
+    return false;
+  }
+
+  // Smooth normal heading tracking
+  st.dirX = nx;
+  st.dirZ = nz;
+  return false;
+}
+
+/**
+ * Ranked duelMaxDist scaling for long-range weapons (Chargers / Splatlings).
+ * Strictly gated on visible && muzzleClear and non-objective-lock actions;
+ * sets anchorHoldOnly = true beyond baseDist so snipers hold position instead of chasing.
+ */
+export function computeRankedDuelMaxDist(baseDist, profile, snap, action) {
+  const safeBase = Number.isFinite(baseDist) && baseDist > 0 ? baseDist : 12;
+  if (
+    !profile ||
+    !snap ||
+    snap.visible !== true ||
+    snap.muzzleClear !== true ||
+    action === 'carry' ||
+    action === 'throw' ||
+    action === 'barrier'
+  ) {
+    _duelOut.maxDist = safeBase;
+    _duelOut.anchorHoldOnly = false;
+    return _duelOut;
+  }
+
+  const scaled = Math.max(safeBase, Math.min(28, profile.effectiveRange * 1.02));
+  const dist = Number.isFinite(snap.dist) ? snap.dist : 0;
+  _duelOut.maxDist = scaled;
+  _duelOut.anchorHoldOnly = dist > safeBase && dist <= scaled;
+  return _duelOut;
+}
