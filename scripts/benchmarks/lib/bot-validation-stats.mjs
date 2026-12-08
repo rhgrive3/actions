@@ -514,14 +514,25 @@ export function clusterPairedBootstrap(
     }
     const bFlips = new Set(bArr.map((m) => m.flip));
     const cFlips = new Set(cArr.map((m) => m.flip));
-    if (bArr.length !== cArr.length || bFlips.size !== cFlips.size) {
+    if (bArr.length !== cArr.length || bFlips.size !== bArr.length
+      || cFlips.size !== cArr.length || [...bFlips].some(f => !cFlips.has(f))) {
       missingPairCount++;
       pairingWarnings.push(`Asymmetric flip count in blockId=${bid} (base=${bArr.length}, cand=${cArr.length})`);
       continue;
     }
     const stages = new Set([...bArr.map((m) => m.stage), ...cArr.map((m) => m.stage)]);
-    if (stages.size > 1) {
-      pairingWarnings.push(`Stage mismatch in blockId=${bid}: ${[...stages].join(',')}`);
+    const roster = m => JSON.stringify((m.actors ?? m.bots ?? [])
+      .map(a => [a.team, a.slot, a.weaponId]).sort((a,b) => a[0]-b[0] || a[1]-b[1]));
+    const byFlip = new Map(cArr.map(m => [m.flip, m]));
+    const mismatch = bArr.some(b => {
+      const c = byFlip.get(b.flip);
+      return !c || b.seed !== c.seed || b.mode !== c.mode
+        || b.durationSec !== c.durationSec || roster(b) !== roster(c);
+    });
+    if (stages.size > 1 || mismatch) {
+      missingPairCount++;
+      pairingWarnings.push(`Stage/seed/mode/duration/roster mismatch in blockId=${bid}`);
+      continue;
     }
     const stage = bArr[0].stage;
     pairedBlocks.push({
