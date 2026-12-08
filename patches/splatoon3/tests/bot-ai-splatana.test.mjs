@@ -429,8 +429,8 @@ test('Decavitator executes 80+40 combo, long 5.5m lunge ambush, and ink-economy 
   applySplatanaCombat(brain, {}, heavy, 1 / 60, move, makeCombatCtx({ dist: 8.0, dx: 0, dz: 8.0, range: 14.5, inkFrac: 0.70 }));
   assert.ok(move.z > 0.20, `expected Decavitator to close in from 8m toward 5.5m lunge band, got move.z=${move.z}`);
 
-  // 3. Low ink (0.20 < 0.24) on own ink at safe mid-range (9.5m) -> brief squid ink recovery with hysteresis
-  applySplatanaCombat(brain, {}, heavy, 1 / 60, move, makeCombatCtx({ dist: 9.5, dx: 0, dz: 9.5, range: 14.5, inkFrac: 0.20 }));
+  // 3. Low ink (0.15 < 0.18) on own ink at safe mid-range (9.5m) -> brief squid ink recovery with hysteresis
+  applySplatanaCombat(brain, {}, heavy, 1 / 60, move, makeCombatCtx({ dist: 9.5, dx: 0, dz: 9.5, range: 14.5, inkFrac: 0.15 }));
   assert.equal(brain._splatanaAI.plan, 'ink_recover', 'enters squid ink recovery on low ink');
   assert.equal(heavy.intent.squid, true);
   assert.equal(heavy.intent.fire, false);
@@ -775,4 +775,32 @@ test('Decavitator (s3-saber-heavy) turf paint applies weapon overrides and suppr
     assert.equal(ctxTransit.holdKid, false);
   }
   assert.equal(heavy.intent.squid, true, 'transitions to squid transit once hysteresis expires');
+});
+
+test('Decavitator (s3-saber-heavy) combat suppresses damage-hop, pre-holds saberReserve charge, tunes ink thresholds, and uses airborne/low-HP close horiz', () => {
+  // 1. Calibrated ink thresholds (13% charge cost -> 0.16 charge floor, 0.18 recover floor)
+  assert.equal(SPLATANA_PROFILES.heavy.lowInkChargeFrac, 0.16);
+  assert.equal(SPLATANA_PROFILES.heavy.inkRecoverFrac, 0.18);
+
+  // 2. Active engagement / charging suppresses random damage-hop (dodgeCd >= 0.25)
+  const dodgeHeavy = makeSplatanaActor('s3-saber-heavy', 'WeaponSaberHeavy');
+  dodgeHeavy.weaponRunner.charging = true;
+  dodgeHeavy.weaponRunner.charge = 0.5;
+  const dodgeBrain = { react: 0, seeTimer: 1.2, dodgeCd: 0 };
+  applySplatanaCombat(dodgeBrain, {}, dodgeHeavy, 1 / 60, makeMove(0, 1), makeCombatCtx({ dist: 6.0, dz: 6.0, range: 15.0 }));
+  assert.ok(dodgeBrain.dodgeCd >= 0.25, `expected heavy dodgeCd >= 0.25, got ${dodgeBrain.dodgeCd}`);
+
+  // 3. Inside reserveWindow during charge_slash cooldown, Decavitator pre-holds fire to start charging on frame 0
+  const resHeavy = makeSplatanaActor('s3-saber-heavy', 'WeaponSaberHeavy');
+  resHeavy.weaponRunner.cooldown = 0.14; // <= 14/60 = 0.233s
+  const resBrain = { react: 0, seeTimer: 1.2 };
+  applySplatanaCombat(resBrain, {}, resHeavy, 1 / 60, makeMove(0, 1), makeCombatCtx({ dist: 10.0, dz: 10.0, range: 15.0, inkFrac: 0.70 }));
+  assert.equal(resBrain._splatanaAI.plan, 'charge_slash');
+  assert.equal(resHeavy.intent.fire, true, 'Decavitator pre-holds fire inside reserveWindow during charge_slash cooldown');
+
+  // 4. Airborne at close range (< 5.2m) when not charging switches to emergency horizontal slash instead of slow charge
+  const airHeavy = makeSplatanaActor('s3-saber-heavy', 'WeaponSaberHeavy', { grounded: false });
+  const airBrain = { react: 0, seeTimer: 1.2 };
+  applySplatanaCombat(airBrain, {}, airHeavy, 1 / 60, makeMove(0, 1), makeCombatCtx({ dist: 4.8, dz: 4.8, range: 15.0, inkFrac: 0.70 }));
+  assert.equal(airBrain._splatanaAI.plan, 'horiz_spam', 'airborne Decavitator < 5.2m uses emergency horizontal slash');
 });

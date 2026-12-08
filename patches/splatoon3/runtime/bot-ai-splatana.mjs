@@ -153,8 +153,8 @@ export const SPLATANA_PROFILES = Object.freeze({
     ambushCloseMin: 6.8, // Just outside lunge band: push in diagonally to threaten 5.5m lunge
     ambushCloseMax: 9.2,
     ambushFwdBias: 0.48,
-    lowInkChargeFrac: 0.22,  // Heavy 13% charge cost + 50F ink recovery lag
-    inkRecoverFrac: 0.24,    // Brief squid-recover on own ink when outside immediate danger
+    lowInkChargeFrac: 0.16,  // Heavy 13% charge cost + safety margin
+    inkRecoverFrac: 0.18,    // Brief squid-recover on own ink when outside immediate danger
     inkRecoverExitFrac: 0.44,
     paintPitch: -0.040,
     paintSweepAmp: 0.14,
@@ -894,7 +894,7 @@ export function applySplatanaCombat(brain, G, actor, dt, move, ctx) {
   const emergencyClose =
     (dist < 5.5 && typeof actor.hp === 'number' && actor.hp < 45) ||
     (profile.archetype === 'heavy' && dist < 9.0 && typeof actor.hp === 'number' && actor.hp < 60) ||
-    (profile.archetype === 'heavy' && !wr.charging && dist < 4.5 && typeof actor.hp === 'number' && actor.hp < 75);
+    (profile.archetype === 'heavy' && !wr.charging && dist < 5.2 && (!actor.grounded || (typeof actor.hp === 'number' && actor.hp < 75)));
 
   // Decavitator ink-economy recovery hysteresis (13% charge + 50F ink recovery lag)
   const canSafeInkRecover = Boolean(
@@ -949,7 +949,7 @@ export function applySplatanaCombat(brain, G, actor, dt, move, ctx) {
 
   st.plan = plan;
 
-  if (profile.archetype === 'lite' && (wr.charging || plan === 'step_slash' || plan === 'charge_slash')) {
+  if ((profile.archetype === 'lite' || profile.archetype === 'heavy') && (wr.charging || plan === 'step_slash' || plan === 'charge_slash')) {
     brain.dodgeCd = Math.max(Number.isFinite(brain.dodgeCd) ? brain.dodgeCd : 0, 0.25);
   }
 
@@ -1036,8 +1036,10 @@ export function applySplatanaCombat(brain, G, actor, dt, move, ctx) {
     if (cs?.pending || cs?.melee) {
       it.fire = false;
     } else if (!wr.charging) {
-      if ((wr.cooldown || 0) <= EPS) {
-        // Pre-charge immediately even while finishing turn-in so charge finishes as aim settles
+      const cd = wr.cooldown || 0;
+      const canPreHoldHeavy = profile.archetype === 'heavy' && cd > EPS && cd <= profile.reserveWindow + EPS;
+      if (cd <= EPS || canPreHoldHeavy) {
+        // Pre-charge immediately (or pre-hold inside ReserveAcceptFrame on heavy to start charging on frame 0)
         it.fire = true;
         st.chargeHoldT = 0;
       } else {
