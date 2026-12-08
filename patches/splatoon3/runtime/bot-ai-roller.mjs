@@ -752,6 +752,7 @@ export function applyRollerTurfPaint(brain, G, actor, dt, move, wantMove, baseYa
     return preserveAim ? null : setAimOut(pState.aimOut, vertYaw, arch.paintPitch);
   }
 
+  const wantWidePaint = ctx?.wantPaintNow !== undefined ? Boolean(ctx.wantPaintNow) : needPaint;
   // 9b. Dynamo Roller (all turf!) & Big Swig frontline/enemy-ink/ranked horizontal flick mode (WD-3)
   if (arch.paintStyle === 'horiz_flick' || wideFrontlineFlick) {
     const _rOv = getWeaponTurfOverride(actor.weapon);
@@ -768,6 +769,7 @@ export function applyRollerTurfPaint(brain, G, actor, dt, move, wantMove, baseYa
         it.fire = true;
         it.squid = false;
       }
+      if (wideFrontlineFlick && wantWidePaint && !it.squid && ctx) ctx.holdKid = true;
       return preserveAim ? null : setAimOut(
         pState.aimOut,
         computePaintYaw(baseYaw, cache, pState.flickCount, pState.seed, fanMax),
@@ -779,6 +781,7 @@ export function applyRollerTurfPaint(brain, G, actor, dt, move, wantMove, baseYa
       if (cooldown <= 0.12 && !actor._prevIntent?.fire && inkFrac >= arch.minFlickInk && !isSquidLocked(wr, G)) {
         it.fire = true;
         it.squid = false;
+        if (wideFrontlineFlick && wantWidePaint && ctx) ctx.holdKid = true;
         pState.flickCount++;
         const bufYaw = computePaintYaw(baseYaw, cache, pState.flickCount, pState.seed, fanMax);
         pState.latchedYaw = bufYaw;
@@ -786,7 +789,19 @@ export function applyRollerTurfPaint(brain, G, actor, dt, move, wantMove, baseYa
         return preserveAim ? null : setAimOut(pState.aimOut, bufYaw, flickPitch);
       }
       it.fire = false;
-      if (!coolerPending && onOwnInk && cooldown > 0.14 && !isSquidLocked(wr, G)) {
+      if (wideFrontlineFlick) {
+        const wideFrontSwim =
+          !coolerPending &&
+          onOwnInk &&
+          !isSquidLocked(wr, G) &&
+          (inkFrac < arch.inkRecoverFloor || (!wantWidePaint && pathRem > 7.5));
+        if (wideFrontSwim) {
+          it.squid = true;
+        } else {
+          it.squid = false;
+          if (wantWidePaint && ctx) ctx.holdKid = true;
+        }
+      } else if (!coolerPending && onOwnInk && cooldown > 0.14 && !isSquidLocked(wr, G)) {
         it.squid = true;
       }
       return null;
@@ -794,10 +809,12 @@ export function applyRollerTurfPaint(brain, G, actor, dt, move, wantMove, baseYa
     if (actor._prevIntent?.fire) {
       it.fire = false;
       it.squid = false;
+      if (wideFrontlineFlick && wantWidePaint && ctx) ctx.holdKid = true;
       return null;
     }
     it.fire = true;
     it.squid = false;
+    if (wideFrontlineFlick && wantWidePaint && ctx) ctx.holdKid = true;
     pState.phase = 'commit_flick';
     pState.timer = 0;
     pState.flickCount++;
@@ -831,7 +848,6 @@ export function applyRollerTurfPaint(brain, G, actor, dt, move, wantMove, baseYa
     }
   }
 
-  const wantWidePaint = ctx?.wantPaintNow !== undefined ? Boolean(ctx.wantPaintNow) : needPaint;
   if (cooldown > EPS) {
     // Pre-buffer next horizontal flick inside 0.14s swingBuffer window for rapid Carbon/Splat turf painting
     if (cooldown <= 0.14 && !actor._prevIntent?.fire && inkFrac >= arch.minFlickInk) {
@@ -875,6 +891,7 @@ export function applyRollerTurfPaint(brain, G, actor, dt, move, wantMove, baseYa
     // Reset edge once if stuck with fire held and not rolling
     it.fire = false;
     it.squid = false;
+    if (arch.id === 'wide' && wantWidePaint && ctx) ctx.holdKid = true;
     return null;
   }
 
@@ -1155,8 +1172,8 @@ export function applyRollerCombat(brain, G, actor, dt, move, ctx = {}) {
     } else if (arch.preferVerticalCombat) {
       // Big Swig: vertical flick is the only 1-shot (7.7m) and strong mid-range 2-shot (<= 13.5m);
       // restrict horizontal fallback to emergency close range (<= 3.8m) so we never waste 3.8-7.2m duels on weak 50-70 dmg swings.
-      const wideVertAimOk = aimed || off < 0.24;
-      const inWideHorizEmergency = dist <= Math.max(arch.horizKillDist, 3.8);
+      const wideVertAimOk = aimed || off < (dist <= 6.0 ? 0.30 : 0.24);
+      const inWideHorizEmergency = dist <= Math.max(arch.horizKillDist, 3.8) || (dist <= 5.2 && off >= 0.30);
       if (inVertZone && wideVertAimOk && canVertFlick) {
         wantAttack = true;
         wantVertical = true;
@@ -1361,7 +1378,6 @@ export function applyRollerCombat(brain, G, actor, dt, move, ctx = {}) {
     if (ml > 0.01) setMove(move, mvx / ml, mvz / ml);
     if (onOwnInk && (cooldown > arch.cooldownSwimMin || cState.recoveringInk) && !isSquidLocked(wr, G)) {
       it.squid = true;
-      if (arch.id === 'wide') actor._s3BotFormIntentBypass = true;
     }
   } else {
     // Inside close combat zone while waiting for cooldown: weave laterally with organic rhythm
@@ -1374,7 +1390,6 @@ export function applyRollerCombat(brain, G, actor, dt, move, ctx = {}) {
     if (ml > 0.01) setMove(move, mvx / ml, mvz / ml);
     if (onOwnInk && (cooldown > arch.cooldownSwimMin || cState.recoveringInk) && !isSquidLocked(wr, G)) {
       it.squid = true;
-      if (arch.id === 'wide') actor._s3BotFormIntentBypass = true;
     }
   }
 
