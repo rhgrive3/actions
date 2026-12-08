@@ -1103,3 +1103,81 @@ test('Agent5 Cause 2 (Wellstring V combat): close-range (<6.5m) self-defense wit
   });
   assert.equal(tightTolActor.intent.fire, true, 'Wellstring V holds charge at off=0.13 rad (exceeds tightened explTolBoost=1.22 releaseTol)');
 });
+
+test('Agent5 Cause 3 (LACT-450 survival, combat & narrow-sector spread): minSafeDist=11.0, prefDist=0.80*range, maxHoldT<=0.20s, needReopen<5.5m, and 0.52 rad narrow-sector tiling', () => {
+  const w = makeLactWeapon();
+
+  // 1. minSafeDist widened 9.5 -> 11.0: kites backward at 10.4m
+  const kiteMove = makeMove(0, 0.3);
+  const kiteActor = {
+    id: 91, weapon: w, grounded: true, groundTeam: 1,
+    intent: { fire: true, squid: false, jump: false },
+    weaponRunner: { charging: true, charge: 0.40, cooldown: 0 },
+  };
+  applyStringerCombat({ react: 0, strafeS: 0.6, target: { form: 'human' } }, {}, kiteActor, 1 / 60, kiteMove, {
+    family: 'stringer', dist: 10.4, range: 15, dx: 0, dz: 10.4,
+    enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.8,
+    idealYaw: 0, idealPitch: 0, wantYaw: 0, wantPitch: 0,
+  });
+  assert.ok(kiteMove.z < 0, `LACT-450 kites backward at 10.4m (< 11.0m minSafeDist), got move.z=${kiteMove.z}`);
+
+  // 2. prefDist widened to range*0.80 (12.0m): does not squid-advance at 13.8m (< 12.0 + 2.5 = 14.5m)
+  const prefActor = {
+    id: 92, weapon: w, grounded: true, groundTeam: 1,
+    intent: { fire: false, squid: false, jump: false },
+    weaponRunner: { charging: false, charge: 0, cooldown: 0.1 },
+  };
+  applyStringerCombat({ react: 0.2, target: { form: 'human' } }, {}, prefActor, 1 / 60, makeMove(0, 0.5), {
+    family: 'stringer', dist: 13.8, range: 15, dx: 0, dz: 13.8,
+    enemyVisible: true, aimed: false, off: 0.2, inkFrac: 0.8,
+    idealYaw: 0, idealPitch: 0, wantYaw: 0, wantPitch: 0,
+  });
+  assert.equal(prefActor.intent.squid, false, 'LACT-450 does not squid-advance at 13.8m with prefDist=0.80*range (12.0m)');
+
+  // 3. maxHoldT shortened to 0.12..0.20s for LACT-450: releases at holdT=0.21s even when off-target
+  const holdActor = {
+    id: 93, weapon: w, grounded: true, groundTeam: 1,
+    intent: { fire: true, squid: false, jump: false },
+    weaponRunner: { charging: true, charge: 0.99, cooldown: 0 },
+  };
+  applyStringerCombat({ react: 0, _stringerHoldT: 0.19, target: { form: 'human' } }, {}, holdActor, 0.02, makeMove(), {
+    family: 'stringer', dist: 12.5, range: 15, dx: 0, dz: 12.5,
+    enemyVisible: true, aimed: false, off: 0.45, inkFrac: 0.8,
+    idealYaw: 0, idealPitch: 0, wantYaw: 0, wantPitch: 0,
+  });
+  assert.equal(holdActor.intent.fire, false, 'LACT-450 releases charge once holdT reaches 0.21s (> 0.20s maxHoldT)');
+
+  // 4. needReopen shrunk to < 5.5m: initiates 1st-ring 135dmg counter-fire against rusher at 6.2m
+  const closeCounter = {
+    id: 94, weapon: w, grounded: true, groundTeam: 1,
+    intent: { fire: false, squid: false, jump: false },
+    weaponRunner: { charging: false, charge: 0, cooldown: 0 },
+  };
+  applyStringerCombat({ react: 0, target: { form: 'human', vel: { x: 0, z: -3.5 } } }, {}, closeCounter, 1 / 60, makeMove(), {
+    family: 'stringer', dist: 6.2, range: 15, dx: 0, dz: 6.2,
+    enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.8,
+    idealYaw: 0, idealPitch: 0, wantYaw: 0, wantPitch: 0,
+  });
+  assert.equal(closeCounter.intent.fire, true, 'LACT-450 counter-fires immediately at 6.2m (>= 5.5m needReopen cap)');
+
+  // 5. Narrow-sector non-overlapping spread (~0.52 rad) when effOwn < 0.55
+  const narrowBrain = {
+    _turfPaintLatch: true,
+    _turfPaintValidated: true,
+    _turfMultiCache: { effOwn: 0.35, multiActive: true },
+    _stringerTileT: 0.5,
+    _stringerTileDir: 1,
+  };
+  const narrowActor = {
+    id: 95, weapon: w, grounded: true, groundTeam: 1,
+    intent: { fire: true, squid: false, jump: false },
+    weaponRunner: { charging: true, charge: 0.15, cooldown: 0 },
+  };
+  const out = applyStringerTurfPaint(narrowBrain, { match: { mode: 'turf', time: 100 } }, narrowActor, 1 / 60, makeMove(), true, 0, 0.8, {
+    pitchReady: true, needPaint: true, wantPaintNow: true,
+    shapeActive: true, shapeActiveCount: 1,
+    shapeLeftYaw: -0.08, shapeRightYaw: 0.08, shapeCenterYaw: 0.0, shapeSpan: 0.16,
+  });
+  assert.ok(Math.abs(out.wantYaw) >= 0.18 && Math.abs(out.wantYaw) <= 0.27,
+    `LACT-450 spreads narrow-sector lane within conservative ~0.52 rad width (+/-0.26), got wantYaw=${out.wantYaw}`);
+});
