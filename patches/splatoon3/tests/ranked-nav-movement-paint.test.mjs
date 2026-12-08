@@ -153,7 +153,7 @@ test('Tower ride (far unpainted ground): paints forward, then transitions to swi
   assert.equal(r2.handled, true);
   assert.equal(actor.intent.fire, false);
   assert.equal(actor.intent.squid, true);
-  assert.equal(actor._s3BotFormIntentBypass, true);
+  assert.equal(actor._s3BotFormIntentBypass, false);
 
   // 3. Subsequent swim frame must NOT re-trigger _s3BotFormIntentBypass (anti-flicker)
   actor._s3BotFormIntentBypass = false;
@@ -481,12 +481,12 @@ test('Coordinates with stabilizeBotForm: immediate paint->swim after >=0.28s pai
     assert.equal(actor.intent.squid, false);
   }
 
-  // Own ink appears -> triggers _s3BotFormIntentBypass and transitions to squid immediately.
+  // Own ink appears after >=0.30s paint -> smoothly transitions to squid via BOT_FORM_HOLD without bypass spam.
   actor.groundTeam = 1;
   setPaintState(0.9, 0);
   brain.t += 1 / 60;
   applyRankedNavMovementPaint(brain, 1 / 60, move, { x: 0, y: 0, z: 19 }, goal, { mode: 'tower' }, {}, G, ctx);
-  assert.equal(actor._s3BotFormIntentBypass, true);
+  assert.equal(actor._s3BotFormIntentBypass, false);
   stabilizeBotForm(actor, 1 / 60, false, G);
   assert.equal(actor.intent.squid, true);
   assert.equal(actor.intent.fire, false);

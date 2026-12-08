@@ -460,8 +460,7 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower) {
   const alreadyRiding = alreadyRidingEarly;
   if (navFlags.reachability && towerRide && !sourceBoarding && !alreadyRiding) {
     const hs = Math.max(0.8, finite(engine.stage?.tower?.halfSize, 1.4));
-    if ((pathFinished || horizontal <= hs + 1.05)
-      && computeTowerBoardMove(a, target, engine.rule?.state?.vel, hs, horizontal, dy, _navBoardScratch, G?.level)) {
+    if (computeTowerBoardMove(a, target, engine.rule?.state?.vel, hs, horizontal, dy, _navBoardScratch, G?.level)) {
       move.set(_navBoardScratch.x, 0, _navBoardScratch.z);
     }
   }
@@ -903,6 +902,9 @@ export function installRankedBots(api = {}) {
           this._needJump = false;
           actor.intent.jump = false;
         }
+      }
+      if (_rkFlags.reachability && !riding && G?.level && nativeTail[1]) {
+        guardWaterEdgeVelocity(actor, nativeTail[1], G.level, finite(api.PLAYER?.fallDeathY, -1.5));
       }
       oldTail.apply(this, nativeTail);
       if (riding && !refill && !poleOrbiting) holdGroundedTowerRider(this, actor);

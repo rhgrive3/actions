@@ -211,6 +211,7 @@ export function clearRankedTransitLatches(brain) {
   brain._rkNavStateHoldUntil = 0;
   brain._rkNavBypassUntil = 0;
   brain._rkNavPaintStartT = 0;
+  brain._rkNavWaterSlowUntil = 0;
   if (brain._rkNavCache) {
     brain._rkNavCache.paint = null;
     brain._rkNavCache.team = -1;
@@ -327,6 +328,10 @@ export function applyRankedNavMovementPaint(brain, dt, move, target, goal, engin
         || brain._wet(a.pos.x + sx * 2.6, a.pos.z + sz * 2.6, a.pos.y);
     }
   }
+  if (waterAhead) {
+    brain._rkNavWaterSlowUntil = nowT + 0.45;
+  }
+  const waterSlowActive = waterAhead || nowT < finite(brain._rkNavWaterSlowUntil, 0);
 
   // 3. SAFE_REFILL: low ink on own ink -> submerge safely and recover (strict fire/squid exclusion).
   if (onOwnInk && !climbCdActive && (inkFrac < refillEnter || (brain._rkNavRefillLatch && inkFrac < refillExit))) {
@@ -337,10 +342,7 @@ export function applyRankedNavMovementPaint(brain, dt, move, target, goal, engin
     if (cache.fwdN > 0 && (cache.fwdOwn < 0.45 || cache.fwdEnemy >= 0.15)) {
       move.set?.(0, 0, 0);
     }
-    if (canBypassForm) {
-      a._s3BotFormIntentBypass = true;
-      brain._rkNavBypassUntil = nowT + 0.90;
-    }
+
     brain._rkNavPrevState = 'refill';
     brain._rkNavStateHoldUntil = nowT + 0.45;
     return { handled: true, wantYaw: moveYaw, wantPitch: -0.05 };
@@ -376,14 +378,11 @@ export function applyRankedNavMovementPaint(brain, dt, move, target, goal, engin
   if ((onOwnInk || (airborne && !airborneOverWater && brain._rkNavPrevState === 'swim'))
     && !needTransitPaint && !holdingCharge && !brain._coolerPickupPending && !climbCdActive) {
     it.fire = false;
-    it.squid = !waterAhead;
+    it.squid = !waterSlowActive;
     if (waterAhead) {
       move.set?.(move.x * 0.65, 0, move.z * 0.65);
     }
-    if (it.squid && canBypassForm) {
-      a._s3BotFormIntentBypass = true;
-      brain._rkNavBypassUntil = nowT + 0.90;
-    }
+
     if (brain._rkNavPrevState !== 'swim') {
       brain._rkNavStateHoldUntil = nowT + 0.45;
     }
@@ -435,7 +434,7 @@ export function applyRankedNavMovementPaint(brain, dt, move, target, goal, engin
     }
 
     // Strict mutual exclusion: never emit it.fire === true && it.squid === true simultaneously.
-    if (it.squid && !climbCdActive && !it.jump && !waterAhead) {
+    if (it.squid && !climbCdActive && !it.jump && !waterSlowActive) {
       it.fire = false;
       if (canBypassForm) {
         a._s3BotFormIntentBypass = true;
