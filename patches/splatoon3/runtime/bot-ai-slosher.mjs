@@ -184,7 +184,7 @@ export const SLOSHER_ARCHETYPES = Object.freeze({
     combatLowInk: 0.22,
     evadeJumpCd: 0,
     paintSectorStepRad: 0.34,
-    paintSwimCdMin: 0.30,
+    paintSwimCdMin: 0.22,
   }),
   dread: Object.freeze({
     key: 'dread',
@@ -362,17 +362,25 @@ export function computeSlosherCombatPitch(dist, range, idealPitch, wantPitch, ar
     else flatPitch = 0.060;
 
     const flatIdeal = Math.atan2(-0.25, Math.max(safeDist, 1.0));
+    const elevPitch = safeIdeal - flatIdeal;
     arcComp = flatPitch - flatIdeal;
 
-    // Elevation adjustment: attenuate negative arcComp on high-ground downward shots to prevent short-fall,
-    // and lift slightly on upward ledge shots to clear upper lips.
-    if (safeIdeal < -0.06 && arcComp < 0) {
-      const downFactor = clamp01((-0.06 - safeIdeal) / 0.22);
+    // Relative elevation adjustment (elevPitch === 0 on flat ground even at dist <= 4.16m):
+    // attenuate negative arcComp on high-ground downward shots, lift slightly on upward ledge shots.
+    if (elevPitch < -0.06 && arcComp < 0) {
+      const downFactor = clamp01((-0.06 - elevPitch) / 0.20);
       arcComp *= 1 - 0.70 * downFactor;
-    } else if (safeIdeal > 0.08) {
-      const upFactor = clamp01((safeIdeal - 0.08) / 0.24);
+    } else if (elevPitch > 0.08) {
+      const upFactor = clamp01((elevPitch - 0.08) / 0.24);
       if (arcComp < 0) arcComp *= 1 - 0.55 * upFactor;
       arcComp += 0.06 * upFactor;
+    }
+
+    // Smoothly fade arcComp to 0 approaching steep-aim cutoffs (-0.26 / +0.36) for C0 continuity
+    if (safeIdeal < -0.20) {
+      arcComp *= clamp01((safeIdeal - (-0.26)) / 0.06);
+    } else if (safeIdeal > 0.30) {
+      arcComp *= clamp01((0.36 - safeIdeal) / 0.06);
     }
   } else {
     const u = clamp01((safeDist - a.arcStartDist) / Math.max(1.0, a.arcEndDist - a.arcStartDist));
@@ -402,7 +410,14 @@ export function applySlosherCombat(brain, G, actor, dt, move, ctx) {
   if (!it || !wr) return null;
 
   const st = getSlosherState(brain);
-  if (actor.superJumpState || actor.climbing || !specialAllowsMain(actor) || it.special) {
+  if (
+    actor.alive === false ||
+    actor.superJumpState ||
+    actor.climbing ||
+    !specialAllowsMain(actor) ||
+    it.special ||
+    (brain.mode && brain.mode !== 'fight')
+  ) {
     st.combatRefillLatch = false;
     st.secondWaveT = 0;
     st.disengageT = 0;
@@ -498,15 +513,38 @@ export function applySlosherCombat(brain, G, actor, dt, move, ctx) {
   }
 
   // 0. Explosher emergency rear squid disengage latch under close low-HP threat
+  let lateralFallback = false;
   if (arch.key === 'explosher') {
     const hp = finite(actor.hp, 100);
     const recentHit = finite(actor.lastDamage, 9) < 0.8;
-    if (enemyVisible && onOwnInk && !postLocked && safeDist < 12.0 && hp < 55 && recentHit) {
+    const dyVal = Number.isFinite(ctx.dy)
+      ? ctx.dy
+      : (brain.target?.pos && actor?.pos ? (brain.target.pos.y - actor.pos.y) : 0);
+    const canDisengage = dyVal > -0.9 && ctx?.preserveMove !== true;
+    const nearWater = isNearWaterSafe(brain, actor, 1.8);
+    const wallStuck = (brain.noProg || 0) >= 0.25;
+    if (
+      canDisengage &&
+      !nearWater &&
+      !wallStuck &&
+      enemyVisible &&
+      onOwnInk &&
+      !postLocked &&
+      safeDist < 12.0 &&
+      hp < 55 &&
+      recentHit
+    ) {
       st.disengageT = Math.max(st.disengageT, 0.75);
     }
     if (st.disengageT > 0) {
-      if (!onOwnInk || postLocked || safeDist >= 15.0 || hp >= 75) {
+      if (!canDisengage || !onOwnInk || postLocked || safeDist >= 15.0 || hp >= 75) {
         st.disengageT = 0;
+      } else if (nearWater || wallStuck) {
+        // Near water or wall-trapped: fall back to lateral evasion instead of backing off-stage/into wall
+        const latSign = side >= 0 ? 1 : -1;
+        setMoveXZ(move, -nz * latSign, nx * latSign);
+        st.disengageT = 0;
+        lateralFallback = true;
       } else {
         const mvx = -nx * 0.94 - nz * side * 0.34;
         const mvz = -nz * 0.94 + nx * side * 0.34;
@@ -521,7 +559,9 @@ export function applySlosherCombat(brain, G, actor, dt, move, ctx) {
   }
 
   // 1. Archetype-calibrated combat spacing & strafing
-  if (safeDist < sweetMin) {
+  if (lateralFallback) {
+    // Preserve lateral wall/water evasion vector computed above
+  } else if (safeDist < sweetMin) {
     // Too close: backpedal + lateral strafe (Tri-Slosher keeps high lateral weave; Explosher/Blob kite strongly)
     const mvx = -nx * arch.kiteBackWeight - nz * side * arch.kiteStrafeWeight;
     const mvz = -nz * arch.kiteBackWeight + nx * side * arch.kiteStrafeWeight;
@@ -696,6 +736,8 @@ export function applySlosherCombat(brain, G, actor, dt, move, ctx) {
  * - High-cost ink hysteresis + between-swing squid-glide on own ink during long cooldowns
  */
 export function applySlosherTurfPaint(brain, G, actor, dt, move, wantMove, baseYaw, inkFrac, ctx) {
+  const stPaint = _slosherStates.get(brain);
+  if (stPaint) stPaint.disengageT = 0;
   const it = actor.intent;
   const wr = actor.weaponRunner;
   const profile = ctx?.profile;
@@ -789,9 +831,16 @@ export function applySlosherTurfPaint(brain, G, actor, dt, move, wantMove, baseY
   }
 
   // 4. Rhythmic between-swing squid-glide on own ink during long cooldowns
-  // Recovers ink and speeds up traversal between heavy slosh cycles without delaying the next swing.
+  // For Explosher: hold kid form (ctx.holdKid = true) while ink >= 0.55 to avoid unnecessary form-switching;
+  // only dip to squid-glide during cooldown (cd > 0.22) when ink recovery is actually needed.
   const dreadWaveActive = (brain._moprinWaveT || 0) > 0;
-  if (
+  const isExplosherPaint = arch.key === 'explosher';
+  const paintRecovering = Boolean(brain._slosherRefillLatch) || inkFrac < 0.55;
+  if (isExplosherPaint && !paintRecovering) {
+    if (ctx && !it.squid && (ctx.wantPaintNow || cd > EPS || isPostShotLocked(wr))) {
+      ctx.holdKid = true;
+    }
+  } else if (
     wantMove &&
     actor.groundTeam === 1 &&
     !brain._coolerPickupPending &&

@@ -82,7 +82,7 @@ test('botWeakWeaponCombat routes slosher family to applySlosherCombat (no longer
   assert.equal(actor.intent.fire, true);
 });
 
-test('ballistic pitch curves: Explosher aims low at mid-range for 55+35 floor splash and lifts at 20m', () => {
+test('ballistic pitch curves: Explosher aims low at mid-range for 55+35 floor splash and lifts at 20.7m', () => {
   const exp = SLOSHER_ARCHETYPES.explosher;
   const pMid = computeSlosherCombatPitch(10.0, 20.7, -0.02, -0.02, exp, false);
   const pFar = computeSlosherCombatPitch(20.7, 20.7, -0.01, -0.01, exp, false);
@@ -189,10 +189,10 @@ test('applySlosherTurfPaint executes rhythmic sector stepping and between-swing 
   const brain = { _turfPaintValidated: true, _slosherPrevCd: 0 };
   const move = makeMove();
 
-  // Right after swing (cooldown jumps 0 -> 0.70s, inkFrac=0.60 < 0.85, on own ink):
+  // Right after swing (cooldown jumps 0 -> 0.70s, inkFrac=0.45 < 0.55 recovery, on own ink):
   // steps sector lane and squid-glides during long cooldown
   actor.weaponRunner.cooldown = 0.70;
-  const aim = applySlosherTurfPaint(brain, {}, actor, 1 / 60, move, true, 0, 0.60, {
+  const aim = applySlosherTurfPaint(brain, {}, actor, 1 / 60, move, true, 0, 0.45, {
     profile, wantPaintNow: true, currentWantYaw: 0, currentWantPitch: profile.pitch,
   });
   assert.ok(aim && Math.abs(aim.wantYaw - 0.34) < 1e-6, 'Explosher steps to +0.34 rad lane between swings');
@@ -376,12 +376,89 @@ test('Explosher H4: uniform 3-lane turf sector cycle and reduced paint form-swit
   // Must visit +0.34, -0.34, 0.00 evenly (no 50% center duplication)
   assert.deepEqual(yaws, [0.34, -0.34, 0], `Explosher turf swings cycle 3 uniform lanes, got ${JSON.stringify(yaws)}`);
 
-  // At cooldown=0.26s (< 0.30s paintSwimCdMin), Explosher stays in kid form instead of thrashing into squid
+  // High ink (>= 0.55): stays in kid form with ctx.holdKid = true instead of thrashing into squid during cooldown
   actor.intent.squid = false;
-  actor.weaponRunner.cooldown = 0.26;
-  brain._slosherPrevCd = 0.28;
-  applySlosherTurfPaint(brain, {}, actor, 1 / 60, move, true, 0, 0.70, {
-    profile, wantPaintNow: true, currentWantYaw: 0, currentWantPitch: profile.pitch,
-  });
-  assert.equal(actor.intent.squid, false, 'Explosher avoids short squid thrash below 0.30s paintSwimCdMin');
+  actor.weaponRunner.cooldown = 0.40;
+  brain._slosherPrevCd = 0.42;
+  const highInkCtx = {
+    profile, wantPaintNow: true, currentWantYaw: 0, currentWantPitch: profile.pitch, holdKid: false,
+  };
+  applySlosherTurfPaint(brain, {}, actor, 1 / 60, move, true, 0, 0.65, highInkCtx);
+  assert.equal(actor.intent.squid, false, 'Explosher stays kid when ink >= 0.55 during cooldown');
+  assert.equal(highInkCtx.holdKid, true, 'Explosher sets ctx.holdKid=true at high ink to prevent form thrash');
+
+  // Low ink (< 0.55) with cd > 0.22: dips into squid-glide to recover ink
+  actor.intent.squid = false;
+  actor.weaponRunner.cooldown = 0.30;
+  const lowInkCtx = {
+    profile, wantPaintNow: true, currentWantYaw: 0, currentWantPitch: profile.pitch, holdKid: false,
+  };
+  applySlosherTurfPaint(brain, {}, actor, 1 / 60, move, true, 0, 0.45, lowInkCtx);
+  assert.equal(actor.intent.squid, true, 'Explosher squid-glides when ink < 0.55 and cd > 0.22');
+});
+
+test('Explosher R1: flat 1.5m pitch unattenuated & C0 continuity across -0.26 / +0.36 boundaries', () => {
+  const exp = SLOSHER_ARCHETYPES.explosher;
+  const flat15Ideal = Math.atan2(-0.25, 1.5);
+  const p15 = computeSlosherCombatPitch(1.5, 20.7, flat15Ideal, flat15Ideal, exp, false);
+  assert.ok(Math.abs(p15 - (-0.355)) < 1e-6, `flat 1.5m pitch must not attenuate, got ${p15}`);
+
+  const loIn = computeSlosherCombatPitch(12.0, 20.7, -0.2599, -0.2599, exp, false);
+  const loOut = computeSlosherCombatPitch(12.0, 20.7, -0.2601, -0.2601, exp, false);
+  assert.ok(Math.abs(loIn - loOut) < 0.002, `continuous across -0.26 boundary: ${loIn} vs ${loOut}`);
+
+  const hiIn = computeSlosherCombatPitch(12.0, 20.7, 0.3599, 0.3599, exp, false);
+  const hiOut = computeSlosherCombatPitch(12.0, 20.7, 0.3601, 0.3601, exp, false);
+  assert.ok(Math.abs(hiIn - hiOut) < 0.002, `continuous across +0.36 boundary: ${hiIn} vs ${hiOut}`);
+});
+
+test('Explosher R1: disengageT guards water, wall-stuck, high-ground, Ranked preserveMove, and respawn/turf reset', () => {
+  const baseCtx = {
+    family: 'slosher', dist: 9.0, range: 20.7, dx: 0, dz: 9.0,
+    enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.8,
+    idealYaw: 0, idealPitch: -0.028, wantYaw: 0, wantPitch: -0.028,
+  };
+
+  // 1. High ground (dy <= -0.9) and Ranked preserveMove block disengage
+  for (const extraCtx of [{ dy: -1.5 }, { preserveMove: true }]) {
+    const actor = makeSlosherActor('WeaponSlosherWashtub', 's3-slosher-washtub', 20.7, 0.117, { hp: 40, lastDamage: 0.2 });
+    const brain = { react: 0, strafeS: 0.4, t: 1.0, ph1: 0.2, aimYaw: 0, aimPitch: -0.22 };
+    applySlosherCombat(brain, {}, actor, 1 / 60, makeMove(), { ...baseCtx, ...extraCtx });
+    assert.equal(actor.intent.squid, false, `disengage blocked for ${JSON.stringify(extraCtx)}`);
+  }
+
+  // 2. Near-water fallback steers laterally and clears latch instead of backing into water
+  const waterActor = makeSlosherActor('WeaponSlosherWashtub', 's3-slosher-washtub', 20.7, 0.117, { hp: 40, lastDamage: 0.2 });
+  const waterBrain = { react: 0, strafeS: 0.5, t: 1.0, ph1: 0.2, aimYaw: 0, aimPitch: -0.22, _nearWater: () => false };
+  applySlosherCombat(waterBrain, {}, waterActor, 1 / 60, makeMove(), baseCtx);
+  assert.equal(waterActor.intent.squid, true, 'disengage starts safely away from water');
+  waterBrain._nearWater = () => true;
+  waterActor.intent.squid = false;
+  const waterMove = makeMove();
+  applySlosherCombat(waterBrain, {}, waterActor, 1 / 60, waterMove, baseCtx);
+  assert.equal(waterActor.intent.squid, false, 'near-water cancels rear squid disengage');
+  assert.ok(Math.abs(waterMove.x) > 0.5, `near-water falls back to lateral evasion, got x=${waterMove.x}`);
+
+  // 3. Wall-stuck (noProg >= 0.25) falls back to lateral evasion
+  const wallActor = makeSlosherActor('WeaponSlosherWashtub', 's3-slosher-washtub', 20.7, 0.117, { hp: 40, lastDamage: 0.2 });
+  const wallBrain = { react: 0, strafeS: 0.5, t: 1.0, ph1: 0.2, aimYaw: 0, aimPitch: -0.22, noProg: 0 };
+  applySlosherCombat(wallBrain, {}, wallActor, 1 / 60, makeMove(), baseCtx);
+  wallBrain.noProg = 0.30;
+  wallActor.intent.squid = false;
+  const wallMove = makeMove();
+  applySlosherCombat(wallBrain, {}, wallActor, 1 / 60, wallMove, baseCtx);
+  assert.equal(wallActor.intent.squid, false, 'wall-stuck cancels rear squid disengage');
+
+  // 4. Respawn (!actor.alive) and applySlosherTurfPaint clear stale disengageT
+  const deadActor = makeSlosherActor('WeaponSlosherWashtub', 's3-slosher-washtub', 20.7, 0.117, { hp: 40, lastDamage: 0.2 });
+  const deadBrain = { react: 0, strafeS: 0.5, t: 1.0, ph1: 0.2, aimYaw: 0, aimPitch: -0.22 };
+  applySlosherCombat(deadBrain, {}, deadActor, 1 / 60, makeMove(), baseCtx);
+  deadActor.alive = false;
+  applySlosherCombat(deadBrain, {}, deadActor, 1 / 60, makeMove(), baseCtx);
+  deadActor.alive = true;
+  deadActor.hp = 100;
+  deadActor.lastDamage = 5;
+  deadActor.intent.squid = false;
+  applySlosherCombat(deadBrain, {}, deadActor, 1 / 60, makeMove(), { ...baseCtx, dist: 11.0 });
+  assert.equal(deadActor.intent.squid, false, 'respawn clears stale disengageT latch');
 });
