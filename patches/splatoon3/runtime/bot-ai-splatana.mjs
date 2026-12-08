@@ -564,9 +564,6 @@ export function applySplatanaTurfPaint(brain, G, actor, dt, move, wantMove, base
   );
 
   if (wr.charging) {
-    if (profile.archetype === 'heavy' && wantPaintNow && !it.squid && ctx) {
-      ctx.holdKid = true;
-    }
     if (st.turfPathCharge) {
       if (inkFrac < 0.14 || !pitchReady || !needPaint) {
         // Safe immediate release without charge-lock stall
@@ -600,13 +597,6 @@ export function applySplatanaTurfPaint(brain, G, actor, dt, move, wantMove, base
       st.turfPathCharge = false;
       driveHorizontalTap(actor, wr, it, profile.reserveWindow);
       if (it.fire) it.squid = false;
-    }
-    const heavyNeedsKidHold =
-      profile.archetype === 'heavy' &&
-      !it.squid &&
-      (it.fire || actor.form === 'squid' || (wr.cooldown || 0) <= profile.reserveWindow + EPS || !!wr.catalogState?.pending || !!wr.catalogState?.melee);
-    if (heavyNeedsKidHold && ctx) {
-      ctx.holdKid = true;
     }
   } else {
     st.turfPathCharge = false;
@@ -894,7 +884,7 @@ export function applySplatanaCombat(brain, G, actor, dt, move, ctx) {
   const emergencyClose =
     (dist < 5.5 && typeof actor.hp === 'number' && actor.hp < 45) ||
     (profile.archetype === 'heavy' && dist < 9.0 && typeof actor.hp === 'number' && actor.hp < 60) ||
-    (profile.archetype === 'heavy' && !wr.charging && dist < 5.2 && (!actor.grounded || (typeof actor.hp === 'number' && actor.hp < 75)));
+    (profile.archetype === 'heavy' && !wr.charging && dist < 4.5 && typeof actor.hp === 'number' && actor.hp < 75);
 
   // Decavitator ink-economy recovery hysteresis (13% charge + 50F ink recovery lag)
   const canSafeInkRecover = Boolean(
@@ -949,7 +939,7 @@ export function applySplatanaCombat(brain, G, actor, dt, move, ctx) {
 
   st.plan = plan;
 
-  if ((profile.archetype === 'lite' || profile.archetype === 'heavy') && (wr.charging || plan === 'step_slash' || plan === 'charge_slash')) {
+  if (profile.archetype === 'lite' && (wr.charging || plan === 'step_slash' || plan === 'charge_slash')) {
     brain.dodgeCd = Math.max(Number.isFinite(brain.dodgeCd) ? brain.dodgeCd : 0, 0.25);
   }
 
@@ -1036,10 +1026,8 @@ export function applySplatanaCombat(brain, G, actor, dt, move, ctx) {
     if (cs?.pending || cs?.melee) {
       it.fire = false;
     } else if (!wr.charging) {
-      const cd = wr.cooldown || 0;
-      const canPreHoldHeavy = profile.archetype === 'heavy' && cd > EPS && cd <= profile.reserveWindow + EPS;
-      if (cd <= EPS || canPreHoldHeavy) {
-        // Pre-charge immediately (or pre-hold inside ReserveAcceptFrame on heavy to start charging on frame 0)
+      if ((wr.cooldown || 0) <= EPS) {
+        // Pre-charge immediately even while finishing turn-in so charge finishes as aim settles
         it.fire = true;
         st.chargeHoldT = 0;
       } else {

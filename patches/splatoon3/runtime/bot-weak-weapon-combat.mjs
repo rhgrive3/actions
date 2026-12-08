@@ -41,7 +41,6 @@ export const TARGET_18_COMBAT_IDS = Object.freeze(new Set([
 // Additional non-shooter/non-dualies weak weapons managed in Swarm 2 without mutating
 // the frozen 18-weapon TARGET_18_COMBAT_IDS contract.
 export const SWARM2_EXTRA_COMBAT_IDS = Object.freeze(new Set([
-  's3-roller-wide',
   's3-saber-heavy',
   's3-slosher-washtub',
   's3-spinner-hypershort',
@@ -302,9 +301,7 @@ export function botWeakWeaponCombat(brain, G, actor, dt, move, ctx) {
   const realChargerReach = rawFamily === 'charger' && w?.id ? TARGET_CHARGER_REAL_REACH[w.id] : 0;
   const effNavRange = w?.id === 's3-blaster-short'
     ? 8.0
-    : w?.id === 's3-roller-wide'
-      ? 11.2
-      : (rawFamily === 'brush' || rawFamily === 'roller')
+    : (rawFamily === 'brush' || rawFamily === 'roller')
         ? (Number.isFinite(w?.range) && w.range > 0 ? w.range : (rawFamily === 'brush' ? 8.6 : 9.5))
         : (realChargerReach > 0 ? Math.max(ctx.range, realChargerReach) : ctx.range);
   const dyVal = Number.isFinite(ctx.dy)
