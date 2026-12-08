@@ -1077,18 +1077,57 @@ test('Agent5 Cause 2 (Wellstring V combat): close-range (<6.5m) self-defense wit
   assert.equal(closeRusher.intent.fire, true, 'Wellstring V initiates counter-fire against close rusher (< 6.5m) instead of freezing under needReopen');
   assert.equal(closeRusher.intent.squid, false, 'Wellstring V does not squid-cancel counter-fire at point-blank < 6.5m');
 
-  // 2. Inside 7.5m while charging at convergence band (0.41 = 33F 0-deg 120dmg): releases immediately when aimed
-  const convergeActor = {
+  // 2a. Inside 7.5m (non-point-blank 6.8m): holds at 0.41 (< firstFrac=0.50) and releases at >= firstFrac+0.025 (0.525)
+  const subRingActor = {
     id: 82, weapon: w, grounded: true, groundTeam: 1,
     intent: { fire: true, squid: false, jump: false },
     weaponRunner: { charging: true, charge: 0.41, cooldown: 0 },
+  };
+  applyStringerCombat({ react: 0, target: { form: 'human', vel: { x: 0, z: -2.0 } } }, {}, subRingActor, 1 / 60, makeMove(), {
+    family: 'stringer', dist: 6.8, range: 23, dx: 0, dz: 6.8,
+    enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.8,
+    idealYaw: 0, idealPitch: 0, wantYaw: 0, wantPitch: 0,
+  });
+  assert.equal(subRingActor.intent.fire, true, 'Wellstring V holds at 0.41 (< 0.50 1st-ring explosive threshold) at 6.8m');
+
+  const convergeActor = {
+    id: 82, weapon: w, grounded: true, groundTeam: 1,
+    intent: { fire: true, squid: false, jump: false },
+    weaponRunner: { charging: true, charge: 0.53, cooldown: 0 },
   };
   applyStringerCombat({ react: 0, target: { form: 'human', vel: { x: 0, z: -2.0 } } }, {}, convergeActor, 1 / 60, makeMove(), {
     family: 'stringer', dist: 6.8, range: 23, dx: 0, dz: 6.8,
     enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.8,
     idealYaw: 0, idealPitch: 0, wantYaw: 0, wantPitch: 0,
   });
-  assert.equal(convergeActor.intent.fire, false, 'Wellstring V releases at 0.41 convergence band inside 7.5m for 120dmg self-defense');
+  assert.equal(convergeActor.intent.fire, false, 'Wellstring V releases at >= 0.525 (1st-ring explosive band) inside 7.5m');
+
+  // 2b. Point-blank panic (<6.5m, closingSpeed>1.0) in 0.34..0.50 band: no dead-zone _stringerHoldT reset
+  const panicBrain = { react: 0, _stringerHoldT: 0.05, target: { form: 'human', vel: { x: 0, z: -3.0 } } };
+  const panicActor = {
+    id: 84, weapon: w, grounded: true, groundTeam: 1,
+    intent: { fire: true, squid: false, jump: false },
+    weaponRunner: { charging: true, charge: 0.38, cooldown: 0 },
+  };
+  applyStringerCombat(panicBrain, {}, panicActor, 1 / 60, makeMove(), {
+    family: 'stringer', dist: 5.5, range: 23, dx: 0, dz: 5.5,
+    enemyVisible: true, aimed: false, off: 0.40, inkFrac: 0.8,
+    idealYaw: 0, idealPitch: 0, wantYaw: 0, wantPitch: 0,
+  });
+  assert.ok(panicBrain._stringerHoldT > 0.05, `no dead-zone _stringerHoldT reset at charge=0.38, got ${panicBrain._stringerHoldT}`);
+
+  // 2c. Wellstring V inside 6.5..9.5m during post-shot cooldown (>0) must NOT trigger redundant squid-kite
+  const cdActor = {
+    id: 85, weapon: w, grounded: true, groundTeam: 1,
+    intent: { fire: false, squid: false, jump: false },
+    weaponRunner: { charging: false, charge: 0, cooldown: 0.15 },
+  };
+  applyStringerCombat({ react: 0, target: { form: 'human' } }, {}, cdActor, 1 / 60, makeMove(), {
+    family: 'stringer', dist: 8.0, range: 23, dx: 0, dz: 8.0,
+    enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.8,
+    idealYaw: 0, idealPitch: 0, wantYaw: 0, wantPitch: 0,
+  });
+  assert.equal(cdActor.intent.squid, false, 'Wellstring V does not squid-dive during post-shot cooldown inside 6.5..9.5m');
 
   // 3. Long-range explTolBoost tightened from 1.6 -> 1.22: at 19m with off=0.13 (between 1.22*tol~0.111 and 1.6*tol~0.145), holds instead of whiffing
   const tightTolActor = {
@@ -1107,7 +1146,7 @@ test('Agent5 Cause 2 (Wellstring V combat): close-range (<6.5m) self-defense wit
 test('Agent5 Cause 3 (LACT-450 survival, combat & narrow-sector spread): minSafeDist=11.0, prefDist=0.80*range, maxHoldT<=0.20s, needReopen<5.5m, and 0.52 rad narrow-sector tiling', () => {
   const w = makeLactWeapon();
 
-  // 1. minSafeDist widened 9.5 -> 11.0: kites backward at 10.4m
+  // 1a. minSafeDist = 10.2: kites backward at 9.8m, but switches to pure lateral strafe when nearWater
   const kiteMove = makeMove(0, 0.3);
   const kiteActor = {
     id: 91, weapon: w, grounded: true, groundTeam: 1,
@@ -1115,11 +1154,26 @@ test('Agent5 Cause 3 (LACT-450 survival, combat & narrow-sector spread): minSafe
     weaponRunner: { charging: true, charge: 0.40, cooldown: 0 },
   };
   applyStringerCombat({ react: 0, strafeS: 0.6, target: { form: 'human' } }, {}, kiteActor, 1 / 60, kiteMove, {
-    family: 'stringer', dist: 10.4, range: 15, dx: 0, dz: 10.4,
+    family: 'stringer', dist: 9.8, range: 15, dx: 0, dz: 9.8,
     enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.8,
     idealYaw: 0, idealPitch: 0, wantYaw: 0, wantPitch: 0,
   });
-  assert.ok(kiteMove.z < 0, `LACT-450 kites backward at 10.4m (< 11.0m minSafeDist), got move.z=${kiteMove.z}`);
+  assert.ok(kiteMove.z < 0, `LACT-450 kites backward at 9.8m (< 10.2m minSafeDist), got move.z=${kiteMove.z}`);
+
+  // 1b. Near water/ledge: drops backward component and strafes laterally instead of backing into water
+  const waterMove = makeMove(0, 0.3);
+  const waterActor = {
+    id: 96, weapon: w, grounded: true, groundTeam: 1,
+    intent: { fire: true, squid: false, jump: false },
+    weaponRunner: { charging: true, charge: 0.40, cooldown: 0 },
+  };
+  applyStringerCombat({ react: 0, strafeS: 0.6, _nearWater: () => true, target: { form: 'human' } }, {}, waterActor, 1 / 60, waterMove, {
+    family: 'stringer', dist: 8.5, range: 15, dx: 0, dz: 8.5,
+    enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.8,
+    idealYaw: 0, idealPitch: 0, wantYaw: 0, wantPitch: 0,
+  });
+  assert.ok(Math.abs(waterMove.z) < 1e-6, `LACT-450 drops backward kite near water, got move.z=${waterMove.z}`);
+  assert.ok(Math.abs(waterMove.x) > 0.8, `LACT-450 strafes laterally near water, got move.x=${waterMove.x}`);
 
   // 2. prefDist widened to range*0.80 (12.0m): does not squid-advance at 13.8m (< 12.0 + 2.5 = 14.5m)
   const prefActor = {

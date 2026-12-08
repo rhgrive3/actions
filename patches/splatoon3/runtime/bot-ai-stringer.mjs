@@ -724,26 +724,30 @@ export function applyStringerCombat(brain, G, actor, dt, move, ctx = EMPTY_CTX) 
   }
 
   // 1. Distance management & organic kiting ("間合い管理・引き撃ち")
+  const nearWater = typeof brain?._nearWater === 'function' && brain._nearWater(actor, 1.6);
   const rushBuffer = closingSpeed > 1.8 ? 0.8 : 0;
-  const minSafeDist = (archetype === 'short' ? 11.0 : archetype === 'explosion' ? 11.5 : 11.5) + rushBuffer;
+  const minSafeDist = (archetype === 'short' ? 10.2 : archetype === 'explosion' ? 11.5 : 11.5) + rushBuffer;
   const prefDist = archetype === 'short' ? range * 0.80 : archetype === 'explosion' ? range * 0.76 : range * 0.74;
 
   if (move && typeof move.set === 'function') {
     if (enemyVisible && dist < minSafeDist) {
-      // Kite backward + organic strafe weave (LACT-450 uses wider lateral weave to evade around cargo/cover)
+      // Kite backward + organic strafe weave (LACT-450 switches to lateral strafe near water/ledges)
       const baseSide = brain?.strafeS || 0.60;
       const weave = 0.82 + 0.24 * Math.sin((brain?._stringerPhase || 0) * 2.1 + (seed & 63));
       const side = baseSide * weave;
-      const backWeight = archetype === 'short' ? 0.78 : 0.92;
-      const sideWeight = archetype === 'short' ? 0.72 : 0.50;
+      const lactWaterSafe = archetype === 'short' && nearWater;
+      const backWeight = lactWaterSafe ? 0.0 : (archetype === 'short' ? 0.78 : 0.92);
+      const sideWeight = lactWaterSafe ? 1.0 : (archetype === 'short' ? 0.72 : 0.50);
       const mvx = -nx * backWeight - nz * side * sideWeight;
       const mvz = -nz * backWeight + nx * side * sideWeight;
       const ml = Math.hypot(mvx, mvz);
       if (ml > 0.01) move.set(mvx / ml, 0, mvz / ml);
       // If very close, not currently drawing, and on own ink, briefly squid-kite to reopen range
+      // Wellstring V: gate on cooldown <= 0 so post-shot 15F freeze does not trigger redundant squid/retreat
       const kiteSquidDist = archetype === 'explosion' ? 9.5 : archetype === 'short' ? 6.2 : 7.4;
       const kiteSquidMinDist = archetype === 'explosion' ? 6.5 : 0;
-      if (!wr.charging && dist >= kiteSquidMinDist && dist < kiteSquidDist && actor.groundTeam === 1 && !it.fire) {
+      const kiteCooldownOk = archetype === 'explosion' ? (wr.cooldown || 0) <= 1e-6 : true;
+      if (!wr.charging && kiteCooldownOk && dist >= kiteSquidMinDist && dist < kiteSquidDist && actor.groundTeam === 1 && !it.fire) {
         it.squid = true;
       }
     } else if (enemyVisible && archetype === 'explosion' && dist < prefDist - 1.8) {
@@ -788,8 +792,8 @@ export function applyStringerCombat(brain, G, actor, dt, move, ctx = EMPTY_CTX) 
       }
     } else {
       const wellstringCloseSelfDefense = archetype === 'explosion' && dist < 7.5 && (
-        curCharge >= 0.405 ||
-        (dist < 6.5 && closingSpeed > 1.0 && curCharge >= 0.16 && curCharge < 0.34)
+        curCharge >= Math.min(0.95, firstFrac + 0.025) ||
+        (dist < 6.5 && closingSpeed > 1.0 && curCharge >= 0.18)
       );
       if (curCharge < wantCharge && !wellstringCloseSelfDefense) {
         it.fire = true;
@@ -827,8 +831,6 @@ export function applyStringerCombat(brain, G, actor, dt, move, ctx = EMPTY_CTX) 
     const minJumpCharge = archetype === 'short'
       ? Math.max(firstFrac * 0.78, wantCharge - jumpLeadWindow)
       : Math.max(firstFrac * 0.85, wantCharge - jumpLeadWindow);
-    const nearWater = typeof brain?._nearWater === 'function' && brain._nearWater(actor, 1.6);
-
     if (
       archetype !== 'explosion' &&
       wr.charging &&
