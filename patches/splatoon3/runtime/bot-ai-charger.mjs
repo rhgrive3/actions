@@ -1203,6 +1203,7 @@ export function applyChargerTurfPaint(brain, G, actor, dt, move, wantMove, baseY
   const pitchSampleY = brain._chargerTargetGroundY;
   const pitchSampleD = brain._chargerTargetSampleD;
   let targetPitch = computeChargerLanePitch(brain, G, actor, tuning, ctx, useCorridorAim, isTarget6, isTarget7, isV2Long, pitchYaw);
+  let releaseAimYaw, releaseAimPitch, releaseDropGroundY;
 
   // 1. Micro-refill squid hysteresis on own ink:
   //    Exploit Charger's ultra-short 20F ink recovery lag to swim-regen between bursts
@@ -1386,6 +1387,11 @@ export function applyChargerTurfPaint(brain, G, actor, dt, move, wantMove, baseY
         if (chargeVal < 0.14) {
           brain._chargerReleasingYaw = firedYaw;
         }
+        if (isTarget7 && useCorridorAim && Number.isFinite(brain._chargerTargetYaw)) {
+          releaseAimYaw=brain._chargerTargetYaw;
+          releaseAimPitch=computeChargerLanePitch(brain,G,actor,tuning,ctx,useCorridorAim,isTarget6,isTarget7,isV2Long,releaseAimYaw);
+          releaseDropGroundY=brain._chargerDropGroundY;
+        }
         recordChargerFiredYaw(brain, actor, firedYaw);
 
         // Schedule brief post-full-shot squid sidestep for parallel stripes (non-pencil)
@@ -1442,7 +1448,13 @@ export function applyChargerTurfPaint(brain, G, actor, dt, move, wantMove, baseY
     } else if (ctx?.suppressStrafe && ctx) {
       ctx.strafeHandled = true;
     }
-    if (useCorridorAim && (brain._chargerTargetYaw !== pitchYaw || brain._chargerTargetGroundY !== pitchSampleY || brain._chargerTargetSampleD !== pitchSampleD)) {
+    if (Number.isFinite(releaseAimYaw)) {
+      // The weapon consumes the falling edge after this frame's aim update.
+      // Keep the released lane's complete geometry; the next lane remains queued.
+      brain._chargerDropGroundY=releaseDropGroundY;
+      return makeChargerTurfAimOut(brain,releaseAimYaw,releaseAimPitch);
+    }
+    if (isTarget7 && useCorridorAim && (brain._chargerTargetYaw !== pitchYaw || brain._chargerTargetGroundY !== pitchSampleY || brain._chargerTargetSampleD !== pitchSampleD)) {
       targetPitch = computeChargerLanePitch(brain, G, actor, tuning, ctx, useCorridorAim, isTarget6, isTarget7, isV2Long, brain._chargerTargetYaw);
     }
     return useCorridorAim ? makeChargerTurfAimOut(brain, brain._chargerTargetYaw, targetPitch) : null;
@@ -1773,7 +1785,8 @@ export function applyChargerCombat(brain, G, actor, dt, move, ctx) {
 
   // 1. Snipewriter 5H loaded magazine: fire buffered 68-dmg rounds (0 ink cost) with steady kiting & magazine preservation
   if (isPencil && loadedRounds > 0) {
-    if (enemyVisible && inThreatRange) {
+    const pencilVisible=enemyVisible && (brain.seeTimer===undefined || brain.seeTimer>1+1e-9) && !(typeof brain._targetHidden==='function' && brain._targetHidden());
+    if (pencilVisible && inThreatRange) {
       const tightTol = Math.max(0.045, Math.atan2(0.55, Math.max(dist, 2.0)));
       const cdReady = (wr.cooldown || 0) <= 1e-6;
       if (cdReady && (aimed || off <= tightTol * 1.8) && readyPress(actor)) {
@@ -1817,7 +1830,7 @@ export function applyChargerCombat(brain, G, actor, dt, move, ctx) {
     brain._pencilCombatHoldT = 0;
     brain._pencilCombatPaintPoint = null;
     // Enemy briefly broke LOS while rounds are loaded: stay in kid form briefly so magazine isn't wasted
-    if (!enemyVisible && (brain.lostTimer || 0) <= tuning.loadedHoldLostMax) {
+    if (!pencilVisible && (brain.lostTimer || 0) <= tuning.loadedHoldLostMax) {
       it.fire = Boolean(actor._prevIntent?.fire || wr.catalogState?.pressed);
       it.squid = false;
     }
