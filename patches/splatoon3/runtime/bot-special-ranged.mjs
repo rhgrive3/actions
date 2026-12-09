@@ -98,6 +98,7 @@ function keepDistance(c,near,far) {
 // No visible target while a moving special is active: chase the recent
 // sighting, then follow the brain's own navigation instead of idling.
 const _navPt = {x:0,y:0,z:0,set(x,y,z){this.x=x;this.y=y;this.z=z;return this;}};
+const _fallbackPt = {x:0,y:0,z:0,set(x,y,z){this.x=x;this.y=y;this.z=z;return this;}};
 function navFallbackMove(c,scale) {
   if(c.special!=='inkVac')return false;
   if(!navDirection(c,_navPt))return false;
@@ -106,9 +107,14 @@ function navFallbackMove(c,scale) {
   const s=Math.max(0,Math.min(1,scale));
   // p4fix F-2 (review p4-pre-m8): prefer a probe-safe sidestep (strafe probes
   // both flanks of the navigation direction) over walking the unprobed
-  // forward fallback into the direction followNav just rejected. Only when
-  // every probed direction is unsafe keep the original fallback, which is
-  // what prevents the inkVac freeze (never stop dead here).
+  // forward fallback into the direction followNav just rejected.
+  // p4-R1 M-1 (review m5): when every probed direction is unsafe, the old
+  // unconditional forward fallback walked into the rejected direction and
+  // became a drowning/falling path. Terminal behaviour below: a dry forward
+  // point keeps the navigation move (what prevents the inkVac freeze: the
+  // shared tail only runs stuck recovery while wantMove is true); a wet
+  // forward point is never entered -- a probe-verified dry retreat is used
+  // instead, and only a fully trapped bot stands still.
   // p4fix R-L1 (review m4-on-m8-p4fix): ctx.safePath checks drops/LOS but
   // not water, so require the sidestep's probe points to be dry as well.
   // The wrap is scoped to this strafe call and restored in finally; if the
@@ -121,7 +127,23 @@ function navFallbackMove(c,scale) {
   }else{
     sidestepped=strafe(c,_navPt,s);
   }
-  if(!sidestepped)c.move?.set(dx/d*s,0,dz/d*s);
+  if(!sidestepped){
+    const ux=dx/d,uz=dz/d,py=c.actor.pos.y;
+    _fallbackPt.set(c.actor.pos.x+ux*1.5,py,c.actor.pos.z+uz*1.5);
+    if(!nearWater(c,_fallbackPt)){
+      // Forward ground is dry even though safePath rejected it (floor seam,
+      // wall): keep the navigation move so the shared tail keeps
+      // wantMove=true and stuck recovery stays armed (no freeze).
+      c.move?.set(ux*s,0,uz*s);
+    }else{
+      // Forward was rejected and is wet: do not advance into it. Retreat
+      // only along a direction that passes the same safePath+water probe;
+      // fully surrounded by water is the one case that stands still.
+      _fallbackPt.set(c.actor.pos.x-ux*1.5,py,c.actor.pos.z-uz*1.5);
+      const backSafe=typeof origSafePath==='function'&&origSafePath(_fallbackPt,1.5)&&!nearWater(c,_fallbackPt);
+      if(backSafe)c.move?.set(-ux*s,0,-uz*s);else stop(c);
+    }
+  }
   // Match followNav's look steering so the bot faces its travel direction.
   if(!c.enemy&&!c.aimChanged&&typeof c.aimAt==='function')c.aimAt(_navPt,{height:.7});
   return true;
