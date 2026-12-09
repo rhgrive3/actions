@@ -82,6 +82,10 @@ export function botCoverTrackedTarget(brain, fallback) {
   return buildTrackedGhost(brain, brain._lastSeenGhost) || fallback;
 }
 
+function canSquidCancelCharge(G, actor, brain) {
+  return Boolean(actor && !actor.ground?.grate && actor.groundTeam !== 2 && !resolveTowerRider(G, actor, brain, false));
+}
+
 export function botCoverResetState(brain, preserveTailTimers = false) {
   if (!brain) return;
   resetCoverPeekState(brain);
@@ -91,6 +95,7 @@ export function botCoverResetState(brain, preserveTailTimers = false) {
   brain._terrainLipClipT = 0;
   brain._terrainAnchorY = NaN;
   brain._coverChargeCancelledTick = -1;
+  brain._coverRetreatFailUntil = 0;
   if (!preserveTailTimers) {
     brain._chargeHoldWallT = 0;
     brain._splatlingWallClipT = 0;
@@ -102,10 +107,20 @@ export function botCoverSelectRetreat(brain, G, actor) {
   resetCoverPeekState(brain);
   brain._terrainHoldHighGround = false;
   if (!isEnabled('terrain') || !G || !actor) return false;
+  const nowT = Number.isFinite(brain.t) ? brain.t : 0;
+  const failUntil = brain._coverRetreatFailUntil || 0;
+  if (nowT < failUntil && nowT >= failUntil - 1.0) return false;
   const snap = brain._perception;
   const found = selectTacticalRetreatGoal(brain, G, actor, snap, _retreatGoal);
-  if (!found || typeof brain._pathTo !== 'function') return false;
-  if (!brain._pathTo(_retreatGoal, 0.5)) return false;
+  if (!found || typeof brain._pathTo !== 'function') {
+    brain._coverRetreatFailUntil = nowT + 0.35;
+    return false;
+  }
+  if (!brain._pathTo(_retreatGoal, 0.5)) {
+    brain._coverRetreatFailUntil = nowT + 0.35;
+    return false;
+  }
+  brain._coverRetreatFailUntil = 0;
   brain.repath = 1.0;
   return true;
 }
@@ -199,7 +214,7 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
       brain._chargeHoldWallT = (brain._chargeHoldWallT || 0) + (Number.isFinite(dt) && dt > 0 ? dt : (1 / 60));
     } else {
       if (wr?.charging) {
-        it.squid = true;
+        if (canSquidCancelCharge(G, actor, brain)) it.squid = true;
         brain._coverChargeCancelledTick = brain._coverTick | 0;
       }
       it.fire = false;
@@ -325,7 +340,7 @@ export function botCoverTailFireGuard(brain, G, actor, it, aimDist, dt = 1 / 60)
   }
   if (brain._coverChargeCancelledTick != null && brain._coverChargeCancelledTick === (brain._coverTick | 0)) {
     it.fire = false;
-    it.squid = true;
+    if (canSquidCancelCharge(G, actor, brain)) it.squid = true;
     brain._chargeHoldWallT = 0;
     return;
   }
@@ -415,7 +430,7 @@ export function botCoverTailFireGuard(brain, G, actor, it, aimDist, dt = 1 / 60)
           it.squid = false;
           brain._chargeHoldWallT = (brain._chargeHoldWallT || 0) + stepDt;
         } else {
-          it.squid = true;
+          if (canSquidCancelCharge(G, actor, brain)) it.squid = true;
           it.fire = false;
           brain._chargeHoldWallT = 0;
         }
@@ -441,7 +456,7 @@ export function botCoverTailFireGuard(brain, G, actor, it, aimDist, dt = 1 / 60)
       if (clipped) {
         brain._splatlingWallClipT = (brain._splatlingWallClipT || 0) + stepDt;
         if (brain._splatlingWallClipT >= 0.25 || (!isRankedMode && !snap.visible && brain._splatlingWallClipT >= 0.12)) {
-          if (actor.groundTeam !== 2 && !actor.ground?.grate && !resolveTowerRider(G, actor, brain, false)) {
+          if (canSquidCancelCharge(G, actor, brain)) {
             it.squid = true;
           }
           it.fire = false;
@@ -464,7 +479,7 @@ export function botCoverTailFireGuard(brain, G, actor, it, aimDist, dt = 1 / 60)
           it.squid = false;
           brain._chargeHoldWallT = (brain._chargeHoldWallT || 0) + stepDt;
         } else {
-          it.squid = true; // cancel held charge into squid form on timeout (legal input only)
+          if (canSquidCancelCharge(G, actor, brain)) it.squid = true; // cancel held charge into squid form on safe ground (legal input only)
           it.fire = false;
           brain._chargeHoldWallT = 0;
         }

@@ -117,7 +117,9 @@ export function deriveCombatBallistics(weapon) {
   // 3. Charge duration (seconds)
   let chargeDurationSec = 0;
   const chargeFrames =
+    wp?.ChargeParam?.ChargeFrameFullCharge ??
     wp?.ChargeFrameFullCharge ??
+    wp?.ChargeFrame_Second ??
     wp?.ChargeFrameSecond ??
     wp?.ChargeFrameMax ??
     wp?.ChargeFrameFirst;
@@ -328,16 +330,17 @@ export function evaluateLobClearance(G, actor, targetPos, profile, snap, nowTick
     const uz = dz * invHd;
 
     if (profile.ballisticKind === 'airburst') {
-      // Blaster airburst: shell flies straight to min(hd, effectiveRange) and bursts with blastRadius
+      // Blaster airburst: shell flies straight to fixed fuse distance effectiveRange and bursts with blastRadius
       const blastR = profile.blastRadius > 0 ? profile.blastRadius : 2.2;
-      const maxReach = profile.effectiveRange + blastR * 0.85;
-      if (hd <= maxReach) {
-        const burstDist = Math.min(hd, profile.effectiveRange);
-        if (Math.abs(hd - burstDist) <= blastR * 0.85) {
+      const burstDist = profile.effectiveRange;
+      const maxReach = burstDist + blastR * 0.85;
+      if (hd <= maxReach && Math.abs(hd - burstDist) <= blastR * 0.85) {
+        {
           const basePitch = Math.atan2(dy + 0.35, Math.max(burstDist, 1.0));
-          const bx = ax + ux * burstDist;
+          const cosP = Math.cos(basePitch);
+          const bx = ax + ux * cosP * burstDist;
           const by = muzzleY + Math.sin(basePitch) * burstDist;
-          const bz = az + uz * burstDist;
+          const bz = az + uz * cosP * burstDist;
           const dBurstToTgt = Math.hypot(targetPos.x - bx, targetY - by, targetPos.z - bz);
           if (dBurstToTgt <= blastR * 0.92) {
             _p0.x = ax; _p0.y = muzzleY; _p0.z = az;
@@ -538,12 +541,19 @@ export function applyAntiJitterDamping(brain, dt, move, snap, actor, wallAdjuste
     cs?.justTransitioned || (cs && cs.state !== 'OPEN' && Number.isFinite(cs.stateT) && cs.stateT <= dt * 1.5)
   );
   const evadingFire = Boolean((Number.isFinite(actor?.lastDamage) && actor.lastDamage < 0.20) || actor?.intent?.jump);
-  if (wallAdjusted || evadingFire || (brain._wallHoldT || 0) > 0 || cs?.justTransitioned || (coverJustTransitioned && st.dwellT >= 0.35)) {
+  const explicitResetBypass = Boolean(evadingFire || cs?.justTransitioned || (coverJustTransitioned && st.dwellT >= 0.35));
+  const wallBypass = Boolean(wallAdjusted || (brain._wallHoldT || 0) > 0);
+  if (explicitResetBypass || wallBypass) {
+    const prevDot = st.hasPrev ? (nx * st.dirX + nz * st.dirZ) : 1;
     st.hasPrev = true;
     st.dirX = nx;
     st.dirZ = nz;
     if (curLatSign !== 0) st.latSign = curLatSign;
-    st.dwellT = 0;
+    if (explicitResetBypass || prevDot < SHARP_REVERSAL_COS) {
+      st.dwellT = 0;
+    } else if (st.dwellT > 2.0) {
+      st.dwellT = 2.0;
+    }
     return false;
   }
 

@@ -763,13 +763,16 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
     }
   } else if (st.state === 'SHOOT') {
     st.lockT = 0;
+    if (sameFloorCqb) {
+      resetToOpen(st);
+    } else {
     const isStreaming = Boolean(wr?.streaming);
     const effectiveBurst = (hpFrac >= 0.78 && lastDmg >= 0.6 && !isCharge) ? Math.max(st.burstWindow, 0.95) : st.burstWindow;
     const needDuck = !isStreaming && (
-      (!sameFloorCqb && st.stateT >= effectiveBurst) ||
+      st.stateT >= effectiveBurst ||
       justReleasedCharge ||
       inkFrac < 0.22 ||
-      (!sameFloorCqb && hpFrac < 0.55 && lastDmg < 0.35)
+      (hpFrac < 0.55 && lastDmg < 0.35)
     );
 
     if (needDuck) {
@@ -801,6 +804,8 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
         st.state = 'PEEK_OUT';
         st.stateT = 0;
         steerToward(move, actor, st.peekX, st.peekZ, 0.20);
+      } else {
+        resetToOpen(st);
       }
     } else if (st.hasPeek) {
       // Hold within peekPos +/- 0.35m (clamp drift so bot never falls off deck or back behind wall)
@@ -810,6 +815,7 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
       if (d > 0.35 && move && typeof move.set === 'function') {
         move.set(dx / d, 0, dz / d);
       }
+    }
     }
   }
 

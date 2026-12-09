@@ -24,6 +24,7 @@ import {
   applyAntiJitterDamping,
   computeRankedDuelMaxDist,
   deriveCombatBallistics,
+  evaluateLobClearance,
 } from '../runtime/bot-cover-ballistics.mjs';
 import {
   installRankedBots,
@@ -1218,15 +1219,7 @@ test('R13-A2: botCoverTailFireGuard holds partial charge (<0.45) and cancels int
   assert.equal(brain._chargeHoldWallT, 0);
 });
 
-test('R13-A3: Stringer (isLobCapable) on Tower/enemy ink cancels charge into squid form on 0.45s wall-hold timeout', () => {
-  const stringerActor = makeActor({
-    pos: { x: 0, y: 2.0, z: 0 },
-    team: 0,
-    groundTeam: 2,
-    ground: { hit: true, block: 10, grate: true },
-    weapon: { id: 's3-stringer-short', kind: 'stringer', behaviorKind: 'stringer', range: 14, lob: true },
-    weaponRunner: { charging: true, charge: 0.7, streaming: false, rolling: false },
-  });
+test('R13-A3 / R27-A1: Stringer wall-hold timeout cancels into squid on safe solid ground and avoids forced squid on grates/enemy ink/Tower', () => {
   const GWall = {
     match: { rankedWorld: { towerBlockId: 10, towerPoleBlockId: 11 } },
     level: { groundHeight: () => 0, fallDeathY: -10, blocks: { 10: { id: 10 }, 25: { id: 25 } } },
@@ -1242,17 +1235,37 @@ test('R13-A3: Stringer (isLobCapable) on Tower/enemy ink cancels charge into squ
     paint: { regionStats: () => ({ n: 1, own: 1, empty: 0, enemy: 0 }) },
   };
   const enemy = makeActor({ pos: { x: 0, y: 2.0, z: 8 }, team: 1 });
-  const brain = {
+  const makeBrain = () => ({
     mode: 'fight',
     target: enemy,
     seeTimer: 1.2,
     _chargeHoldWallT: 0.46,
     _perception: { hasTarget: true, visible: true, muzzleClear: false, canLobOverCover: false, occluderBlock: 25, dist: 8, pos: enemy.pos, lastSeenPos: enemy.pos },
-  };
-  const it = { fire: true, squid: false };
-  botCoverPostCombat(brain, GWall, stringerActor, 1 / 60, { x: 0, y: 0, z: 0 }, it, 0, 0, 8, 14, true);
-  assert.equal(it.squid, true, 'Stringer on enemy ink/grate/tower must cancel charge into squid form on timeout');
-  assert.equal(it.fire, false);
+  });
+
+  // 1. Safe solid ground: cancels into squid form.
+  const safeStringer = makeActor({
+    pos: { x: 0, y: 2.0, z: 0 }, team: 0, groundTeam: 1,
+    ground: { hit: true, block: 25, grate: false },
+    weapon: { id: 's3-stringer-short', kind: 'stringer', behaviorKind: 'stringer', range: 14, lob: true },
+    weaponRunner: { charging: true, charge: 0.7, streaming: false, rolling: false },
+  });
+  const itSafe = { fire: true, squid: false };
+  botCoverPostCombat(makeBrain(), GWall, safeStringer, 1 / 60, { x: 0, y: 0, z: 0 }, itSafe, 0, 0, 8, 14, true);
+  assert.equal(itSafe.squid, true, 'Stringer on safe solid ground must cancel charge into squid form on timeout');
+  assert.equal(itSafe.fire, false);
+
+  // 2. Grate / enemy ink / Tower rider: must NOT force squid form (prevents grate fall-through).
+  const grateStringer = makeActor({
+    pos: { x: 0, y: 2.0, z: 0 }, team: 0, groundTeam: 2,
+    ground: { hit: true, block: 10, grate: true },
+    weapon: { id: 's3-stringer-short', kind: 'stringer', behaviorKind: 'stringer', range: 14, lob: true },
+    weaponRunner: { charging: true, charge: 0.7, streaming: false, rolling: false },
+  });
+  const itGrate = { fire: true, squid: false };
+  botCoverPostCombat(makeBrain(), GWall, grateStringer, 1 / 60, { x: 0, y: 0, z: 0 }, itGrate, 0, 0, 8, 14, true);
+  assert.equal(itGrate.squid, false, 'Stringer on grate/enemy ink/Tower must not force squid form on timeout');
+  assert.equal(itGrate.fire, false);
 });
 
 test('R13-B1: updatePerceptionSnapshot bypasses towerPoleBlock for visible Tower rider while detecting stage wall behind pole', () => {
@@ -2660,7 +2673,7 @@ test('R20-C2: failedPeekBlock cooldown blocks OPEN->HIDE->PEEK_OUT, findNearbyCo
   };
   const snapVisibleBlocked = { ...snap, visible: true };
   evaluateCoverPeek(brain3, G, actor, 1 / 60, makeMove(), { fire: true, squid: false }, snapVisibleBlocked, profile, { isRanked: true });
-  assert.equal(brain3._coverState.state, 'SHOOT', 'SHOOT must not transition to PEEK_OUT on failedPeekBlock while cooldown is active');
+  assert.equal(brain3._coverState.state, 'OPEN', 'SHOOT must reset to OPEN (not PEEK_OUT) on failedPeekBlock while cooldown is active');
 });
 
 test('R20-D1: rejected selectPeekEdge is throttled by rejectedPeekCooldown without triggering blind lateral fallback', () => {
@@ -3180,7 +3193,7 @@ test('R26-B1: rankedUpdate restores _chargeHoldWallT across speculative update()
 });
 
 test('R26-C1: stale _jitterState resets on botCoverResetState, mode exit, and target switch', () => {
-  const actor = makeActor({ pos: { x: 0, y: 0, z: 0 }, hp: 100, ink: 80, lastDamage: 0.05 });
+  const actor = makeActor({ pos: { x: 0, y: 0, z: 0 }, hp: 100, ink: 80, lastDamage: 99 });
   const enemyA = makeActor({ pos: { x: 0, y: 0, z: 10 }, team: 1 });
   const enemyB = makeActor({ pos: { x: 0, y: 0, z: -10 }, team: 1 });
   const G = {
@@ -3215,4 +3228,206 @@ test('R26-C1: stale _jitterState resets on botCoverResetState, mode exit, and ta
   brain.target = enemyB;
   botCoverUpdatePerception(brain, G, actor, 1 / 60);
   assert.equal(brain._jitterState.hasPrev, false, 'target switch must clear stale _jitterState');
+});
+
+test('R27-A1: botCoverTailFireGuard never forces it.squid=true on grates, enemy ink, or Tower riders', () => {
+  const G = {
+    match: { rankedWorld: { towerBlockId: 10, towerPoleBlockId: 11 } },
+    level: { blocks: { 10: { id: 10 }, 25: { id: 25 } }, groundHeight: () => 0 },
+    physics: {
+      segment(_a, _b, out) {
+        out.hit = true; out.dist = 1.0; out.block = 25; if (out.normal?.set) out.normal.set(0, 0, -1);
+        return out;
+      },
+    },
+  };
+  const snap = { hasTarget: true, visible: true, pos: { x: 0, y: 0, z: 10 }, lastSeenPos: { x: 0, y: 0, z: 10 } };
+
+  // 1. Charger on grate at timeout: must not force it.squid=true.
+  const chargerGrate = makeActor({
+    pos: { x: 0, y: 0, z: 0 }, hp: 100, ink: 80, groundTeam: 1,
+    ground: { hit: true, block: 25, grate: true },
+    weapon: { kind: 'charger', id: 's3-charger-normal', range: 22 },
+    weaponRunner: { charging: true, streaming: false, charge: 0.7 },
+  });
+  const b1 = { mode: 'fight', aimYaw: 0, aimPitch: 0, _perception: snap, _chargeHoldWallT: 0.46 };
+  const it1 = { fire: false, squid: false };
+  botCoverTailFireGuard(b1, G, chargerGrate, it1, 10, 1 / 60);
+  assert.equal(it1.squid, false, 'Charger on grate must not fall through via forced squid');
+  assert.equal(it1.fire, false);
+
+  // 2. R-PEN/5H in retreat on enemy ink: must not force it.squid=true.
+  const rpenEnemyInk = makeActor({
+    pos: { x: 0, y: 0, z: 0 }, hp: 100, ink: 80, groundTeam: 2,
+    ground: { hit: true, block: 25, grate: false },
+    weapon: { kind: 'charger', id: 's3-charger-pencil', range: 22 },
+    weaponRunner: { charging: false, streaming: false, catalogState: { rounds: 3, pressed: true } },
+  });
+  const b2 = { mode: 'retreat', aimYaw: 0, aimPitch: 0, _perception: snap, _chargeHoldWallT: 0 };
+  const it2 = { fire: false, squid: false };
+  botCoverTailFireGuard(b2, G, rpenEnemyInk, it2, 10, 1 / 60);
+  assert.equal(it2.squid, false, 'R-PEN/5H retreating on enemy ink must not force squid');
+  assert.equal(it2.fire, false);
+});
+
+test('R27-A2: Blaster airburst clearance uses fixed effectiveRange instead of phantom early detonation at hd << effectiveRange', () => {
+  const G = {
+    level: { blocks: [], groundHeight: () => 0 },
+    physics: { segment(_a, _b, out) { if (out) { out.hit = false; return out; } return { hit: false }; } },
+  };
+  const rangeBlaster = {
+    id: 's3-blaster-long',
+    catalogRecord: {
+      family: 'blaster',
+      matchmakingRange: 17.0,
+      parameters: { BlastParam: { DistanceDamage: [{ Damage: 700, Distance: 1.0 }, { Damage: 500, Distance: 3.335 }] } },
+    },
+  };
+  const profile = deriveCombatBallistics(rangeBlaster);
+  const actor = makeActor({ pos: { x: 0, y: 0, z: 0 }, weapon: rangeBlaster });
+  const snapBlocked = { hasTarget: true, visible: true, muzzleClear: false };
+
+  // Target at 7.0m (well inside 17.0m fuse distance): cannot airburst at 7.0m.
+  const resClose = evaluateLobClearance(G, actor, { x: 0, y: 0, z: 7.0 }, profile, snapBlocked, 1);
+  assert.equal(resClose.canLob, false, 'Range Blaster must not claim airburst clearance at 7m when fuse is 17m');
+
+  // Target at 16.5m (within blastRadius * 0.85 of 17.0m fuse distance): legal airburst over clear air.
+  const resAtFuse = evaluateLobClearance(G, actor, { x: 0, y: 0, z: 16.5 }, profile, snapBlocked, 10);
+  assert.equal(resAtFuse.canLob, true, 'Range Blaster should allow airburst clearance near 17m fuse distance');
+});
+
+test('R27-A3: deriveCombatBallistics reads ChargeFrame_Second and nested ChargeParam.ChargeFrameFullCharge accurately', () => {
+  const hydra = {
+    id: 's3-spinner-hyper',
+    catalogRecord: { family: 'splatling', matchmakingRange: 21, parameters: { WeaponParam: { ChargeFrame_Second: 150 } } },
+  };
+  const triStringer = {
+    id: 's3-stringer-normal',
+    catalogRecord: { family: 'stringer', matchmakingRange: 20, parameters: { spl__WeaponStringerParam: { ChargeParam: { ChargeFrameFullCharge: 72 } } } },
+  };
+  const stamper = {
+    id: 's3-saber-normal',
+    catalogRecord: { family: 'splatana', matchmakingRange: 13, parameters: { spl__WeaponSaberParam: { ChargeParam: { ChargeFrameFullCharge: 20 } } } },
+  };
+  assert.ok(Math.abs(deriveCombatBallistics(hydra).chargeDurationSec - 2.5) < 1e-6);
+  assert.ok(Math.abs(deriveCombatBallistics(triStringer).chargeDurationSec - 1.2) < 1e-6);
+  assert.ok(Math.abs(deriveCombatBallistics(stamper).chargeDurationSec - (20 / 60)) < 1e-6);
+});
+
+test('R27-B1: rankedUpdate restores bombCd when steerRanked discards a speculative cover-bomb throw', () => {
+  const mkVec = (x = 0, y = 0, z = 0) => ({
+    x, y, z,
+    set(nx, ny, nz) { this.x = nx; this.y = ny; this.z = nz; return this; },
+    lengthSq() { return this.x * this.x + this.y * this.y + this.z * this.z; },
+  });
+  const actor = makeActor({ pos: { x: 0, y: 0, z: 0 }, hp: 100, ink: 90, groundTeam: 1, slot: 0, team: 0, aimPoint: mkVec() });
+  const enemy = makeActor({ pos: { x: 0, y: 0, z: 10 }, team: 1, alive: true });
+  const G = {
+    PLAYER: { hp: 100, inkMax: 100, fallDeathY: -10 },
+    level: { blocks: [], groundHeight: () => 0 },
+    physics: { segment(_a, _b, out) { out.hit = false; return out; }, los() { return false; } },
+    nav: { valid: false, nodes: [] },
+    match: {
+      ranked: {
+        mode: 'zones',
+        frame: { actors: [{ id: 'a0', pos: actor.pos, team: 0, alive: true }], inputs: {} },
+        rule: { state: {}, botGoal: () => ({ action: 'paint', pos: { x: 0, y: 0, z: 10 } }) },
+      },
+    },
+  };
+  function MockBrain() {}
+  MockBrain.prototype.update = function (dt) {
+    this.mode = 'fight';
+    this.target = enemy;
+    this.seeTimer = 0.5;
+    this._perception = { hasTarget: true, visible: false, hidden: true, lastSeenAge: 0.4, pos: enemy.pos, lastSeenPos: enemy.pos };
+    // Simulate speculative evaluateCoverBombTactic arming a bomb and setting bombCd = 5.5
+    this.a.intent.sub = true;
+    this._bombAim = true;
+    this.bombCd = 5.5;
+    this._tail(dt, mkVec(), 0, 0, 10, false);
+  };
+  MockBrain.prototype._tail = function () {};
+  MockBrain.prototype._steer = function () { return mkVec(); };
+  MockBrain.prototype._pathTo = function () { return true; };
+  MockBrain.prototype._wet = function () { return false; };
+  MockBrain.prototype._edgeGuard = function () {};
+
+  const unwrap = installRankedBots({ G, BotBrain: MockBrain, PLAYER: G.PLAYER, nativeTower: null });
+  try {
+    const brain = new MockBrain();
+    brain.a = actor;
+    brain.mode = 'ranked';
+    brain.target = enemy;
+    brain.bombCd = 0;
+    actor.intent = { fire: false, squid: false, jump: false, sub: false, move: mkVec() };
+    brain.update(1 / 60);
+    assert.equal(actor.intent.sub, false, 'steerRanked discards speculative sub');
+    assert.ok(brain.bombCd <= 0, `discarded speculative bomb must not burn bombCd to 5.5 (got ${brain.bombCd})`);
+  } finally {
+    unwrap();
+  }
+});
+
+test('R27-C1: sustained wall-slide / ledge-clamp accumulates dwellT instead of livelocking at 0', () => {
+  const actor = makeActor({ pos: { x: 0, y: 0, z: 0 }, hp: 100, ink: 80, lastDamage: 99 });
+  const brain = {
+    a: actor,
+    mode: 'fight',
+    _wallHoldT: 0.15,
+    _perception: { hasTarget: true, visible: true, pos: { x: 0, y: 0, z: 10 } },
+    _jitterState: { hasPrev: true, dirX: 1, dirZ: 0, latSign: 1, dwellT: 0.20 },
+  };
+  for (let i = 0; i < 45; i++) {
+    const move = { x: 1, y: 0, z: 0 };
+    applyAntiJitterDamping(brain, 1 / 60, move, brain._perception, actor, true);
+  }
+  assert.ok(brain._jitterState.dwellT >= 0.70, `sustained wall slide must reach dwellT >= 0.70 (got ${brain._jitterState.dwellT})`);
+});
+
+test('R27-C2: evaluateCoverPeek exits SHOOT to OPEN when target enters sameFloorCqb instead of tethering to stale peekPos', () => {
+  const actor = makeActor({ pos: { x: 2.0, y: 0, z: 0 }, hp: 80, ink: 80, lastDamage: 99 });
+  const G = {
+    PLAYER: { hp: 100, inkMax: 100, fallDeathY: -10 },
+    level: { blocks: [], groundHeight: () => 0 },
+    physics: { segment(_a, _b, out) { out.hit = false; return out; }, los() { return true; } },
+  };
+  const snap = { hasTarget: true, visible: true, muzzleClear: true, pos: { x: 2.0, y: 0, z: 3.0 }, lastSeenPos: { x: 2.0, y: 0, z: 3.0 } };
+  const brain = {
+    a: actor, mode: 'fight', noProg: 0,
+    _coverState: { state: 'SHOOT', stateT: 0.5, hasPeek: true, peekX: 0, peekZ: 0, occluderBlock: 1, edgeSide: 1, burstWindow: 0.7, lockT: 0 },
+  };
+  const move = { x: 1, y: 0, z: 0, set(nx, ny, nz) { this.x = nx; this.y = ny; this.z = nz; } };
+  evaluateCoverPeek(brain, G, actor, 1 / 60, move, { fire: true, squid: false }, snap, { effectiveRange: 12, isChargeWeapon: false }, {});
+  assert.equal(brain._coverState.state, 'OPEN', 'SHOOT must exit to OPEN when engagement enters sameFloorCqb');
+  assert.equal(move.x, 1, 'native CQB move must not be overwritten back toward stale peekPos');
+});
+
+test('R27-D1: botCoverSelectRetreat throttles failed retreat searches for 0.35s to prevent 60Hz A*/LOS spin', () => {
+  let groundCalls = 0;
+  const actor = makeActor({ pos: { x: 0, y: 0, z: 0 }, hp: 30, ink: 80 });
+  const G = {
+    level: { groundHeight() { groundCalls++; return -20; }, fallDeathY: -10 },
+    physics: { los() { return true; }, bodyFits() { return false; } },
+    paint: { regionStats() { return { n: 0, own: 0, empty: 0, enemy: 0 }; } },
+    nav: { valid: false, nodes: [] },
+  };
+  const brain = { a: actor, t: 10.0, _perception: { hasTarget: true, visible: true, pos: { x: 0, y: 0, z: 8 } }, _pathTo: () => false };
+
+  // First failed call runs the search and sets 0.35s cooldown.
+  assert.equal(botCoverSelectRetreat(brain, G, actor), false);
+  const callsAfterFirst = groundCalls;
+  assert.ok(callsAfterFirst > 0);
+
+  // Subsequent ticks within 0.35s must skip search completely (0 additional groundHeight calls).
+  for (let i = 1; i <= 15; i++) {
+    brain.t = 10.0 + i / 60;
+    assert.equal(botCoverSelectRetreat(brain, G, actor), false);
+  }
+  assert.equal(groundCalls, callsAfterFirst, 'cooldown must suppress repeated retreat search within 0.35s');
+
+  // After 0.35s cooldown expires, search runs again.
+  brain.t = 10.40;
+  assert.equal(botCoverSelectRetreat(brain, G, actor), false);
+  assert.ok(groundCalls > callsAfterFirst, 'search must resume after 0.35s cooldown');
 });

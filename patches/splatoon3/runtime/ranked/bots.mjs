@@ -746,6 +746,7 @@ export function installRankedBots(api = {}) {
     const savedRankedGoal = this.goal;
     const savedRankedRepath = this.repath;
     const savedJumpCd = this.jumpCd;
+    const savedBombCd = this.bombCd;
     const savedWallHoldT = this._wallHoldT;
     const savedLipStallCount = this._lipStallCount;
     const savedNeedJump = this._needJump;
@@ -852,6 +853,7 @@ export function installRankedBots(api = {}) {
     }
     const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 0;
     this.jumpCd = Number.isFinite(savedJumpCd) ? savedJumpCd - safeDt : savedJumpCd;
+    this.bombCd = Number.isFinite(savedBombCd) ? savedBombCd - safeDt : savedBombCd;
     this._wallHoldT = Number.isFinite(savedWallHoldT) ? Math.max(0, savedWallHoldT - safeDt) : savedWallHoldT;
     this._lipStallCount = savedLipStallCount;
     this._needJump = savedNeedJump;
