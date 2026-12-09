@@ -167,6 +167,17 @@ export function applySpecialGainEvent(actors, rankedGains, e, gaugeLocked) {
   for (const a of actors) if (a.team === e.team && a.alive && !a.remote && !a.specialActive && !gaugeLocked(a)) a.special = Math.min(a.specialCost(), a.special + e.points / (a.s3?.modifiers?.specialCharge || 1));
 }
 
+// H2 (PR #2099 external review): production RankedEngine enters overtime at
+// time-up when the losing team qualifies (ranked/engine.mjs beginOvertime)
+// and ZonesRule.updateOvertime resolves it (retaken zones, 10s neutral, or the
+// 300s limit). The bench loop used to stop at the regulation tick count and
+// record winner=null for overtime games. Keep ticking while overtime is
+// unresolved; the production 300s limit bounds every zones overtime.
+export const ZONES_OVERTIME_LIMIT_SECONDS = 300;
+export function shouldRunTick(tick, ticks, ranked) {
+  return tick < ticks || (ranked !== null && ranked.winner === null && ranked.overtime);
+}
+
 function runMatch(env, task, opts, traceLines) {
   const { f, HeadlessPaint } = env;
   const { G, THREE } = f;
@@ -274,7 +285,8 @@ function runMatch(env, task, opts, traceLines) {
   const ticks = Math.round(task.durationSec * 60);
   let ticksRun = 0, botCpuMs = 0, tickCpuMs = 0;
   const tMatch = performance.now();
-  for (let tick = 0; tick < ticks; tick++) {
+  for (let tick = 0; shouldRunTick(tick, ticks, ranked); tick++) {
+    assert.ok(tick < ticks + ZONES_OVERTIME_LIMIT_SECONDS * 60 + 60, 'zones overtime exceeded the production 300s limit without a winner');
     ticksRun = tick + 1; tickNow = tick;
     G.time = tick * STEP;
     if (task.mode === 'turf') G.match.time = Math.max(0, task.durationSec - tick * STEP);
@@ -332,6 +344,7 @@ function runMatch(env, task, opts, traceLines) {
   const wallMs = performance.now() - tMatch;
   env.sink = null;
   assert.equal(new Set(G.actors).size, 8, 'roster changed during match');
+  assert.ok(!ranked || ranked.winner !== null, 'zones match ended without a winner');
   if (rankedWorld) rankedWorld.dispose();
   const counts = [0, 1].map(t => Number(G.paint.counts?.[t] ?? 0));
   return {

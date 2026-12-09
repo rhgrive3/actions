@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { shooterSchedule, mixedSchedule, CATALOG66, TARGET17 } from '../benchmarks/bot-ab-schedule.mjs';
-import { applySpecialGainEvent } from '../benchmarks/bot-ab-bench.mjs';
+import { applySpecialGainEvent, shouldRunTick, ZONES_OVERTIME_LIMIT_SECONDS } from '../benchmarks/bot-ab-bench.mjs';
 import { readRows } from '../benchmarks/bot-ab-stats.mjs';
 import { sourceIdentity } from '../benchmarks/bot-ab-bench.mjs';
 
@@ -83,6 +83,35 @@ test('H1: a zones bench match charges special gains to the dominated team', () =
   const row = JSON.parse(fs.readFileSync(path.join(dir, 'z.jsonl'), 'utf8').trim());
   assert.ok(Array.isArray(row.ranked.gains), 'zones result must record ranked special gains');
   assert.ok(row.ranked.gains[0] > 0, `dominated team must accumulate special-gain points, got ${row.ranked.gains}`);
+});
+
+// H2 (PR #2099 external review): the bench loop must continue through zones
+// overtime until production resolves a winner, not stop at regulation ticks
+// with winner=null.
+test('H2: tick loop continues only while zones overtime is unresolved', () => {
+  assert.equal(ZONES_OVERTIME_LIMIT_SECONDS, 300, 'production ZonesRule overtime limit');
+  assert.equal(shouldRunTick(0, 1800, null), true);
+  assert.equal(shouldRunTick(1799, 1800, null), true);
+  assert.equal(shouldRunTick(1800, 1800, null), false, 'turf ends at regulation');
+  assert.equal(shouldRunTick(1800, 1800, { winner: null, overtime: false }), false, 'regulation finish needs no extra ticks');
+  assert.equal(shouldRunTick(1800, 1800, { winner: null, overtime: true }), true, 'overtime continues past regulation');
+  assert.equal(shouldRunTick(1800 + 300 * 60 - 1, 1800, { winner: null, overtime: true }), true);
+  assert.equal(shouldRunTick(1800, 1800, { winner: 1, overtime: true }), false, 'a decided overtime ends the loop');
+});
+
+test('H2: a zones match that reaches overtime runs past regulation to a winner', () => {
+  const dir = tmp(), sched = path.join(dir, 'ot.json');
+  // Seed-pinned on this branch: tidewater/123 x 20s enters zones overtime and
+  // resolves 504 ticks (8.4s) past regulation. Before the fix the loop stopped
+  // at 1200 ticks with winner=null.
+  fs.writeFileSync(sched, JSON.stringify({ tasks: [{ taskId: 'ot', pairId: 'ot', mode: 'zones', stageId: 'tidewater', seed: 123, durationSec: 20,
+    team0: ['shooter', 'shooter', 'shooter', 'shooter'], team1: ['shooter', 'shooter', 'shooter', 'shooter'] }] }));
+  const r = spawnSync(process.execPath, [bench, '--repo', repo, '--schedule', sched, '--out', path.join(dir, 'ot.jsonl'), '--workers', '1'], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  const row = JSON.parse(fs.readFileSync(path.join(dir, 'ot.jsonl'), 'utf8').trim());
+  assert.ok(row.ticksRun > 20 * 60, `overtime must run past regulation ticks, got ${row.ticksRun}`);
+  assert.notEqual(row.winner, null, 'overtime game must record a winner');
+  assert.equal(row.ranked.winner, row.winner);
 });
 
 test('stats rejects duplicate task rows instead of silently keeping the last', () => {
