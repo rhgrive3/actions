@@ -388,3 +388,21 @@ test('Swarm 2: shouldAllowCommonRetreat handles V2 long charger safety valve, W2
   const miniBrush = { hp: 40, weapon: { id: 's3-brush-mini' }, weaponRunner: { charging: false }, pos: { x: 0, y: 0, z: 0 } };
   assert.equal(shouldAllowCommonRetreat({ seeTimer: 1.2, target: { pos: { x: 0, y: 0, z: 5.0 } } }, miniBrush), true);
 });
+
+test('Hydra sub guard suppresses a fresh low-ink autobomb but preserves an already aimed sub', () => {
+  for (const aimingSub of [false, true]) {
+    const actor = {
+      team: 0, pos: {x:0,y:0,z:0}, groundTeam: 1, hp: 100,
+      weapon: {kind:'splatling',id:'s3-spinner-hyper',sub:'autobomb',range:20},
+      intent: {fire:false,squid:false,sub:true,special:false},
+      weaponRunner: {cooldown:0,charging:false,streaming:false,charge:0,aimingSub},
+    };
+    const brain = {react:0,strafeS:0.5,seeTimer:1.2,_bombAim:true,target:{pos:{x:0,y:0,z:10}}};
+    botWeakWeaponCombat(brain,{},actor,1/60,makeMove(),{
+      family:'splatling',dist:10,range:20,dx:0,dz:10,dy:0,enemyVisible:true,
+      aimed:true,off:0.01,inkFrac:0.70,idealYaw:0,idealPitch:0,wantYaw:0,wantPitch:0
+    });
+    assert.equal(actor.intent.sub,aimingSub);
+    assert.equal(brain._bombAim,aimingSub);
+  }
+});
