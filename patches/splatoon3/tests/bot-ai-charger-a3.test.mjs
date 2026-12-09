@@ -123,8 +123,11 @@ test('A3-1: R-PEN 5th loaded round does not rescan/overwrite _pencilYaws on rele
     releaseYaws.push(relAim.wantYaw);
   }
 
-  // Must not have rescanned during shots 2..5, and 5th shot must aim at initialYaws[4]
-  assert.equal(regionCalls, callsAfterShot1, 'must not trigger corridor rescan mid-magazine before 5th shot releases');
+  // Must not have rescanned during shots 2..5, and 5th shot must aim at initialYaws[4].
+  // M3-P2 (r3) exception: exactly one lane-validation regionStats probe per press
+  // frame (4 presses) is allowed; a corridor rescan would add >=5 calls per scan
+  // and overwrite _pencilYaws (checked via releaseYaws/initialYaws below).
+  assert.equal(regionCalls, callsAfterShot1 + 4, 'must not trigger corridor rescan mid-magazine before 5th shot releases (only M3-P2 lane probes allowed)');
   assert.ok(
     Math.abs(angleDiffRad(releaseYaws[4], initialYaws[4])) < 1e-6,
     `5th shot release yaw (${releaseYaws[4]}) must match 5th queued lane (${initialYaws[4]})`

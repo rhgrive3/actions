@@ -1484,6 +1484,34 @@ export function applyChargerTurfPaint(brain, G, actor, dt, move, wantMove, baseY
       brain._pencilLastRounds = loadedRounds;
     }
     const qLen = brain._pencilQueueLen || 0;
+    // M3-P2 (r3): a queued lane can go stale while the magazine is spent
+    // (bot walks the fan; teammates/self paint ahead). dbg-D trace: ~24% of
+    // loaded presses gained zero turf. Validate the queued lane at mid-range
+    // (same 0.85 own-ink cutoff as pencilRecoveryPaintAim); skip to the next
+    // still-unpainted queued lane, or rescan the fan if none remain.
+    // Press-frame only (readyPress): release frames keep the press yaw locked.
+    if (hasRealPaintGrid && qLen > 1 && brain._pencilYaws && actor?.pos && typeof G.paint.regionStats === 'function' && (wr?.cooldown || 0) <= 1e-6 && readyPress(actor)) {
+      const laneOwn = (yaw) => {
+        const tx = actor.pos.x + Math.sin(yaw) * 12.0;
+        const tz = actor.pos.z + Math.cos(yaw) * 12.0;
+        const ty = typeof resolveProbeGroundY === 'function' ? resolveProbeGroundY(G, tx, tz, actor.pos.y || 0) : (actor.pos.y || 0);
+        const st = G.paint.regionStats(tx, ty, tz, 1.15, actor.team ?? 0, _scanStats);
+        return st && (st.n ?? 0) > 0 ? (st.own || 0) : 0;
+      };
+      const curIdx = Math.min(brain._pencilQueueIdx || 0, qLen - 1);
+      if (laneOwn(brain._pencilYaws[curIdx]) >= 0.85) {
+        let nextIdx = -1;
+        for (let k = curIdx + 1; k < qLen; k++) {
+          if (laneOwn(brain._pencilYaws[k]) < 0.85) { nextIdx = k; break; }
+        }
+        if (nextIdx >= 0) {
+          brain._pencilQueueIdx = nextIdx;
+        } else {
+          scanChargerBestCorridor(brain, G, actor, tuning, baseYaw, isRanked, true);
+          brain._pencilLastRounds = loadedRounds;
+        }
+      }
+    }
     const qIdx = qLen > 0 ? Math.min(brain._pencilQueueIdx || 0, qLen - 1) : 0;
     const queuedYaw = hasRealPaintGrid && brain._pencilYaws && qLen > 0
       ? brain._pencilYaws[qIdx]
