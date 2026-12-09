@@ -260,7 +260,12 @@ if (process.argv[1]?.endsWith('bot-ab-stats.mjs')) {
   const baseHarness = checkMeta(v.base);
   const weapons = v.weapons === 'target17' ? TARGET17 : (v.weapons === 'all' || !v.weapons) ? CATALOG66 : v.weapons.split(',');
   let fixedDen = null;
-  if (v.mirror) { const m = readRows(v.mirror); let s = 0, n = 0; for (const r of m.values()) for (const b of r.bots) if (b.weaponId === 'shooter') { s += b.turf; n++; } fixedDen = s / n; }
+  // External review round 3 (HeyDeer 4860854305): the mirror file feeds the
+  // fixed denominator, so its harness must be the base harness — a mirror
+  // measured by another harness would normalize with incompatible paint.
+  if (v.mirror) { const m = readRows(v.mirror); const mirrorHarness = checkMeta(v.mirror);
+    if (baseHarness && mirrorHarness && baseHarness !== mirrorHarness) throw new Error(`harness mismatch: --mirror ${v.mirror} was measured with harness ${mirrorHarness.slice(0, 12)} but --base ${v.base} with ${baseHarness.slice(0, 12)}; re-measure both with one harness`);
+    let s = 0, n = 0; for (const r of m.values()) for (const b of r.bots) if (b.weaponId === 'shooter') { s += b.turf; n++; } fixedDen = s / n; }
   const statink = v.statink ? JSON.parse(fs.readFileSync(v.statink, 'utf8')).avgInked ?? null : null;
   const report = { base: v.base, fixedDen, baseCpu: null, candidates: [] };
   const md = [];

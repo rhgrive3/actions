@@ -759,3 +759,27 @@ test('ext3 receipt-required: resume refuses reusable rows whose .meta.jsonl is m
   fs.writeFileSync(empty, '');
   assert.equal(run(empty).status, 0);
 });
+
+// External review round 3 (HeyDeer 4860854305): --mirror feeds the fixed
+// denominator, but its harness was never compared with --base, so a mirror
+// measured by another harness silently normalized the comparison.
+test('ext3 mirror-harness: --mirror harness must match --base harness', () => {
+  const dir = tmp();
+  const meta = (harness) => JSON.stringify({ kind: 'meta', sha: 'x', trackedClean: true, untrackedSha256: 'u', harnessSha256: harness, freshEngine: true, observe: true });
+  const file = (name, harness, bots) => {
+    const f = path.join(dir, name + '.jsonl');
+    fs.writeFileSync(f, JSON.stringify({ taskId: 'a', bots }) + '\n');
+    fs.writeFileSync(path.join(dir, name + '.meta.jsonl'), meta(harness) + '\n');
+    return f;
+  };
+  const fa = file('A', 'h1', []), fb = file('B', 'h1', []);
+  const shooterBot = { weaponId: 'shooter', team: 0, slot: 0, turf: 200 };
+  const run = (mirror, allow) => spawnSync(process.execPath, [stats, '--base', fa, '--cand', fb, '--mirror', mirror, '--weapons', 'w', '--boot', '10'],
+    { encoding: 'utf8', env: { ...process.env, BOT_AB_ALLOW_UNVERIFIED: allow ? '1' : '0' } });
+  let r = run(file('M', 'h2', [shooterBot]), false);
+  assert.notEqual(r.status, 0, 'mirror from another harness must be refused');
+  assert.match(r.stderr, /mirror/);
+  assert.match(r.stderr, /harness/);
+  r = run(file('M', 'h1', [shooterBot]), false);
+  assert.equal(r.status, 0, `matching mirror harness must be accepted: ${r.stderr}`);
+});
