@@ -86,3 +86,6 @@ node --experimental-vm-modules scripts/benchmarks/bot-validation-harness.mjs \
   --mode abba-cpu --cohort ranked --split holdout --smoke --seconds 90 --workers 1 --abba-rounds 1 \
   --repo-a <baseline_checkout> --repo-b <candidate_checkout>
 ```
+
+### Independent benchmark parity correction (2026-12-10)
+The historical navigation measurements remain diagnostics. The previous runner omitted beginning-of-tick actor motion capture, pushed perfectly overlapping actors contrary to the production threshold, and advanced delayed paint before the ranked rule update. Corrected the runner's tick order, motion capture, exact overlap predicate and ranked clock synchronization; reset traversal ownership before each bot update. No product behavior change is intended. Re-run paired base/candidate holdout measurements with this runner before relying on the reported performance or behavior deltas. Full-match remeasurement and CI for this follow-up are not yet verified.

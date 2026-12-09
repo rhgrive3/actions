@@ -159,6 +159,7 @@ async function bootEngine(repoRoot) {
       export { createRankedEffects } from './patches/splatoon3/runtime/ranked/combat.mjs';
       export { stabilizeBotForm } from './patches/splatoon3/runtime/bot-form-stability.mjs';
       export { softPushActor } from './patches/splatoon3/runtime/movement-physics.mjs';
+      export { beginActorMotionTick } from './patches/splatoon3/runtime/actor-motion.mjs';
       export { on } from './inkwave-public/src/core/ctx.js';
       export { NetSession } from './inkwave-public/src/net/session.js';
     `,
@@ -441,11 +442,13 @@ function runSingleMatch(env, task) {
     G.time = curSec;
     if (!isRanked) G.match.time = Math.max(0, task.durationSec - curSec);
 
+    f.beginActorMotionTick(G.actors);
     if (rankedWorld) rankedWorld.beforeActors(ranked, STEP);
 
     const tB0 = performance.now();
     for (let i = 0; i < bots.length; i++) {
       const { a, b } = bots[i];
+      b._nativeTraversalHandled = false;
       b.update(STEP);
       // B6 fix: match production match.js by running stabilizeBotForm after BotBrain.update
       f.stabilizeBotForm(a, STEP, !!b._nativeTraversalHandled, G);
@@ -462,9 +465,9 @@ function runSingleMatch(env, task) {
           if (!b.alive) continue;
           const dx = b.pos.x - a.pos.x, dz = b.pos.z - a.pos.z, dy = b.pos.y - a.pos.y;
           const d2 = dx * dx + dz * dz;
-          if (d2 < softR2 && Math.abs(dy) < 1.2) {
+          if (d2 < softR2 && Math.abs(dy) < 1.2 && d2 > 1e-5) {
             const d = Math.sqrt(d2), push = (softR - d) * 0.5;
-            const nx = d > 1e-4 ? dx / d : 1, nz = d > 1e-4 ? dz / d : 0;
+            const nx = dx / d, nz = dz / d;
             f.softPushActor(G.physics, softPlayer, a, -nx * push, -nz * push);
             f.softPushActor(G.physics, softPlayer, b, nx * push, nz * push);
           }
@@ -472,17 +475,18 @@ function runSingleMatch(env, task) {
       }
     }
     G.projectiles.update(STEP);
-    G.paint.advanceSimulation(STEP);
 
     if (ranked) {
       const frame = f.buildFrame(G.match, { ...f.installedRuntime, G, THREE });
       ranked.frame = frame;
       ranked.update(STEP, frame);
+      G.match.time = ranked.time;
       const events = ranked.events.splice(0);
       G.match.playRankedEvents(events);
       rankedWorld.update(ranked, STEP);
       rankedEffects.update(STEP);
     }
+    G.paint.advanceSimulation(STEP);
 
     const sample10Hz = (tick % 6 === 0);
     const teamEdges = sample10Hz ? [new Map(), new Map()] : null;
