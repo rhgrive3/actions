@@ -538,6 +538,13 @@ async function main() {
     for (const m of metas) if (identityOf(m) !== cur)
       throw new Error(`${opts.out} was produced under a different source identity, observe mode or harness; use a new --out`);
     if (truncateMetaTo !== null) fs.truncateSync(metaPath, truncateMetaTo);
+  } else if (done.size) {
+    // External review round 3 (HeyDeer 4860854294 / CodeRabbit 4860547086):
+    // reusable rows without their receipt have unknown provenance. Stamping
+    // a fresh receipt onto them would let stats treat old rows as measured
+    // by the current source/harness. A new or empty output (done empty) is
+    // still allowed.
+    throw new Error(`${opts.out} holds ${done.size} reusable row(s) but ${metaPath} is missing; refusing to reuse rows of unknown provenance — restore the .meta.jsonl or use a new --out`);
   }
   // External review round 3 (CodeRabbit 4860547035): only now — after the
   // receipt identity and capture settings have passed validation — may the

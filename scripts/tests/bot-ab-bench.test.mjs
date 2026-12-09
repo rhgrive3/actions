@@ -734,3 +734,28 @@ test('ext3 defer-truncate: a rejected resume leaves the result file byte-identic
   assert.equal(run().status, 0);
   assert.deepEqual([...readRows(out).keys()], ['x']);
 });
+
+// External review round 3 (HeyDeer 4860854294 / CodeRabbit 4860547086): if
+// only the result JSONL survives (receipt lost), resume must not reuse its
+// rows and stamp them with the current receipt — stats would then treat old
+// rows as measured by the current source/harness. Refuse when reusable rows
+// exist without a valid receipt; a new/empty output stays allowed.
+test('ext3 receipt-required: resume refuses reusable rows whose .meta.jsonl is missing', () => {
+  const dir = tmp(), sched = path.join(dir, 's.json');
+  fs.writeFileSync(sched, JSON.stringify({ tasks: [{ taskId: 'x', pairId: 'x', mode: 'turf', stageId: 'tidewater', seed: 11, durationSec: 1,
+    team0: ['charger', 'charger', 'charger', 'charger'], team1: ['shooter', 'shooter', 'shooter', 'shooter'] }] }));
+  const out = path.join(dir, 'r.jsonl'), meta = path.join(dir, 'r.meta.jsonl');
+  const run = (o, extra = []) => spawnSync(process.execPath, [bench, '--repo', repo, '--schedule', sched, '--out', o, '--workers', '1', ...extra], { encoding: 'utf8' });
+  assert.equal(run(out).status, 0);
+  fs.unlinkSync(meta); // operator copies partial results without the receipt
+  const bad = run(out);
+  assert.notEqual(bad.status, 0, 'rows of unknown provenance must not be reused');
+  assert.match(bad.stderr, /unknown provenance|missing/);
+  assert.ok(!fs.existsSync(meta), 'refused resume must not stamp a fresh receipt onto orphaned rows');
+  // A brand-new output (no pre-existing rows) is still allowed.
+  assert.equal(run(path.join(dir, 'fresh.jsonl')).status, 0);
+  // An existing but empty result file (no reusable rows) is still allowed.
+  const empty = path.join(dir, 'empty.jsonl');
+  fs.writeFileSync(empty, '');
+  assert.equal(run(empty).status, 0);
+});
