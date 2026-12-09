@@ -4544,3 +4544,35 @@ test('R36-E1: same-tick botCoverPostCombat + botCoverPreTailClearance decays _te
   botCoverPreTailClearance(brain, G, actor, dt, move, it, false);
   assert.ok(Math.abs(brain._terrainStrafeFlipCd - (0.25 - dt)) < 1e-9, `expected single-dt decay (${0.25 - dt}), got ${brain._terrainStrafeFlipCd}`);
 });
+
+test('R39-E1: cover-peek does not initiate charger pre-charge while botCoverBomb (_bombAim) is active', () => {
+  const actor = makeActor({
+    id: 1, slot: 0, team: 0, pos: { x: 0, y: 0, z: 0 }, grounded: true, groundTeam: 1, ink: 90,
+    weapon: { id: 'splatcharger', family: 'charger', range: 20, sub: 'bomb', subInkCost: 70 },
+    weaponRunner: { charging: false, charge: 0 },
+  });
+  const block = { x: 0, y: 0, z: 4, w: 3, h: 2.2, d: 1 };
+  const G = {
+    level: {
+      groundHeight: () => 0, fallDeathY: -10, blocks: [block],
+      queryBlocks: (_x, _z, _r, out) => { out.length = 0; out.push(0); return out; },
+    },
+    physics: {
+      los: (a, b) => !(a.z < 4 && b.z > 4),
+      bodyFits: () => true,
+      segment: (_a, _b, out) => { out.hit = false; return out; },
+    },
+    paint: { regionStats: () => ({ n: 10, own: 8, empty: 2, enemy: 0 }) },
+  };
+  const brain = {
+    a: actor, mode: 'fight', _coverTick: 10, _bombAim: true, _releaseBomb: false,
+    _perception: {
+      hasTarget: true, visible: false, hidden: true, muzzleClear: false, occluderBlock: 0,
+      pos: { x: 0, y: 0, z: 10 }, lastSeenPos: { x: 0, y: 0, z: 10 }, lastSeenAge: 0.4,
+    },
+  };
+  const it = { fire: false, sub: false, squid: false, special: false, jump: false };
+  botCoverPostCombat(brain, G, actor, 1 / 60, makeMove(0, 0, 0), it, 0, 0.35, 10, 20, false);
+  assert.equal(it.fire, false, 'must not start main-weapon pre-charge while _bombAim is active');
+  assert.equal(it.squid, false, 'must not force squid while _bombAim is active');
+});
