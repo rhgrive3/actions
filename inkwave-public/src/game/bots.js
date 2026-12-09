@@ -409,12 +409,16 @@ export class BotBrain {
   }
 
   // The target is out of sight (not seen by the latest perception tick) and a sighting position is on record.
-  // INVARIANT (m3-r7 F4): a non-null target ALWAYS has a sighting on record. _perceive()
-  // is the only place that sets this.target, and update() copies target.pos into
+  // INVARIANT (m3-r7 F4): in soldier mode a non-null target ALWAYS has a sighting on
+  // record. _perceive() is the only soldier-mode place that assigns a target, and
+  // update() copies target.pos into
   // lastSeenPos (hasLastSeen = true) on the same tick whenever seeTimer > 1, which is
   // guaranteed right after acquisition (seeTimer = 1.2). Any new code that assigns
   // this.target must uphold this, or _trackedTarget() silently returns the live actor
   // for an unseen enemy and every "legal" ghost read becomes a live-state leak.
+  // Exception: _bossTick (Boss Battle mode) assigns this.target = T (boss
+  // crab/shape) and aims via T directly inside that method, never through the
+  // _trackedTarget() ghost; the invariant above covers the soldier path only.
   // Production BotBrain ALWAYS provides _trackedTarget() and a numeric seeTimer, so the
   // `typeof brain._trackedTarget === 'function'` / `seeTimer === undefined` fallbacks in
   // weapon adapters (roller/slosher/weak-combat/stringer/ranked) exist only for

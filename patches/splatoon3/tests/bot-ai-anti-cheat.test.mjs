@@ -407,11 +407,26 @@ test('Anti-cheat & V1: per-weapon _perceive() vision enforces LOS, swim stealth,
   const targetExpectations = [
     ['s3-charger-longscope', 32.5],
     ['s3-charger-normalscope', 30.5],
+    ['s3-charger-long', 30.4],
     ['s3-charger-pencil', 29.5],
     ['charger', 28.5],
     ['s3-spinner-hyper', 28.5],
     ['s3-charger-light', 23.5],
   ];
+  // m5 L-1 (m9-r1fix): the expectation table must cover EVERY _wAw branch in
+  // _perceive(). Parse the composed source so adding a weapon branch without
+  // extending the table (or changing a branch value) fails here instead of
+  // silently shipping an untested awareness extension.
+  const codeAw = new Map();
+  for (const m of perceiveMethodSrc.matchAll(/_wid === '([^']+)'(?:\s*\|\|\s*_wid === '([^']+)')?\s*\)\s*_wAw\s*=\s*([\d.]+)/g)) {
+    codeAw.set(m[1], Number(m[3]));
+    if (m[2]) codeAw.set(m[2], Number(m[3]));
+  }
+  assert.ok(codeAw.size >= 7, `expected >= 7 _wAw weapon ids in _perceive(), parsed ${codeAw.size}: ${[...codeAw.keys()].join(', ')}`);
+  assert.equal(codeAw.size, targetExpectations.length, `_wAw branch count in bots.js (${codeAw.size}) must match the expectation table (${targetExpectations.length}); update targetExpectations when adding/removing a _wAw branch`);
+  for (const [id, expectedAw] of targetExpectations) {
+    assert.equal(codeAw.get(id), expectedAw, `${id}: _wAw value in bots.js (${codeAw.get(id)}) must match the expectation table (${expectedAw})`);
+  }
   for (const [id, expectedAw] of targetExpectations) {
     const weapon = deepFreeze({ id });
     const inside = runPerceive({ weapon, diffObj: DIFFICULTY.normal, enemyDist: expectedAw - 0.05 });
@@ -503,6 +518,60 @@ test('Anti-cheat: static source hygiene gate extends to bot-*-adapter.mjs and te
   // Opt-in telemetry module must never call Math.random
   const telemetrySrc = fs.readFileSync(telemetryFile, 'utf8');
   assert.equal(/\bMath\.random\s*\(/.test(telemetrySrc), false, 'bot-charger-telemetry.mjs must never call Math.random()');
+});
+
+test('Anti-cheat: static source hygiene gate covers bot-special-* and ranked bots (forbids hidden-target true-state reads, Math.random, and weapon-stat rewrites)', () => {
+  // m5 L-3 (m9-r1fix): bot-special-*.mjs and runtime/ranked/bots.mjs were
+  // outside every static gate, so a hidden-target true-state read, an
+  // unseeded Math.random, or a weapon-stat rewrite there would ship undetected.
+  const specialFiles = fs.readdirSync(RUNTIME_DIR)
+    .filter((f) => /^bot-special-.*\.mjs$/.test(f))
+    .map((f) => path.join(RUNTIME_DIR, f));
+  const rankedFile = path.join(RUNTIME_DIR, 'ranked', 'bots.mjs');
+  const files = [...specialFiles, rankedFile];
+
+  for (const required of ['bot-special-context.mjs', 'bot-special-melee.mjs', 'bot-special-movement.mjs', 'bot-special-ranged.mjs', 'bot-special-support.mjs']) {
+    assert.ok(specialFiles.some((f) => path.basename(f) === required), `${required} must exist and be covered by this gate`);
+  }
+  assert.ok(fs.existsSync(rankedFile), 'runtime/ranked/bots.mjs must exist and be covered by this gate');
+  assert.ok(files.length >= 6, `Expected >= 6 special/ranked files, found ${files.length}`);
+
+  const RX = {
+    statAssign: /\b(?:w|weapon|a\.weapon|this\.a\.weapon|actor\.weapon|catalogRecord)\.(?:damage|range|rangeMax|fireRate|inkCost|chargeTime|projectileSpeed|shotSpeed|blastRadius|splashRadius|paintRadius|moveSpeed)\s*(?:[+\-*/%&|^]?=)(?!=)/,
+    diffAssign: /\b(?:brain|this)\.diff\.\w+\s*(?:[+\-*/%&|^]?=)(?!=)/,
+    aimErrorAssign: /\baimError\s*(?:[+\-*/%&|^]?=)(?!=)/,
+    objectAssign: /Object\.assign\s*\(\s*(?:w|weapon|a\.weapon|this\.a\.weapon|actor\.weapon|brain\.diff|this\.diff)\b/,
+    losOverride: /\bG\.physics\.los\s*=(?!=)/,
+    stealthBypass: /swimming\s*&&\s*false\b/,
+    swimAnimBypass: /anim\.form\s*===?\s*['"]swim['"]\s*&&\s*false\b/,
+    mathRandom: /\bMath\.random\s*\(/,
+    targetPosAlive: /\btarget\?*\.(?:pos|alive)\b/,
+    targetVelForm: /\btarget\?*\.(?:vel|form)\b/,
+    bTgtTrueState: /\bbTgt\?*\.(?:pos|vel|form|alive)\b/,
+  };
+  const forbiddenPatterns = Object.values(RX);
+
+  for (const file of files) {
+    const src = fs.readFileSync(file, 'utf8');
+    const lines = src.split('\n');
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i].replace(/\/\/.*$/, '');
+      // The one perception-boundary recognition line in bot-special-context
+      // (the `finitePoint(target.pos)` enemy-candidate selection) may read
+      // target.alive/target.pos; visibility/LOS gates every downstream use
+      // (the enemy is nulled when not visible). Every other true-state read
+      // of the remembered target in these files is forbidden.
+      const isRecognitionLine = path.basename(file) === 'bot-special-context.mjs' && /finitePoint\(target\.pos\)/.test(line);
+      for (const rx of forbiddenPatterns) {
+        if (isRecognitionLine && rx === RX.targetPosAlive) continue;
+        assert.equal(
+          rx.test(line),
+          false,
+          `Forbidden special/ranked anti-cheat pattern ${rx} matched in ${path.basename(file)}:${i + 1}: ${line.trim()}`
+        );
+      }
+    }
+  }
 });
 
 test('Anti-cheat & Isolation: 7 target chargers are strictly disjoint from quick/keeper/shooters/dualies/UNTOUCHED_PARITY_WEAPON_IDS and quick/keeper remain isolated', async () => {
