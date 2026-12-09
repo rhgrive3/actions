@@ -447,8 +447,9 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower) {
   const rainmakerCarrier = engine.mode === 'rainmaker' && state?.carrier === actorId(a);
   if (rainmakerCarrier) {
     it.fire = finite(state.charge?.seconds) < 1 && finite(a.ink, 0) > 2;
-    if (brain.target?.alive && brain.target.team !== a.team && brain.seeTimer > 0) {
-      const enemy = brain.target;
+    const trackedEnemy = typeof brain._trackedTarget === 'function' ? brain._trackedTarget() : brain.target;
+    if (trackedEnemy && brain.target?.team !== a.team && brain.seeTimer > 0) {
+      const enemy = trackedEnemy;
       const lead = 0.08;
       const y = enemy.pos.y + (enemy.smoothY || 0) + (enemy.form === 'squid' ? 0.3 : 0.85);
       const ex = enemy.pos.x + (enemy.vel?.x || 0) * lead;
@@ -741,11 +742,11 @@ export function installRankedBots(api = {}) {
     // after BotBrain had acquired them, so every Rainmaker escort could keep
     // firing at the shield. Let the native combat controller own nearby,
     // genuinely visible duels and resume objective steering when they end.
-    const enemy = this.target;
+    const enemy = typeof this._trackedTarget === 'function' ? this._trackedTarget() : this.target;
     const rankedEscort = engine.mode === 'rainmaker'
       && escortAction(goal?.action)
       && engine.rule?.state?.carrier !== actorId(actor)
-      && (actor.slot % 2 === 1 || (enemy?.alive && Math.hypot(enemy.pos.x - actor.pos.x, enemy.pos.z - actor.pos.z) <= 8.5));
+      && (actor.slot % 2 === 1 || (enemy?.pos && Math.hypot(enemy.pos.x - actor.pos.x, enemy.pos.z - actor.pos.z) <= 8.5));
     const towerCombat = engine.mode === 'tower' && towerCombatAction(goal.action);
     // A clam holder heading for the basket fights a visible enemy too, unless
     // the throw itself is already in reach.
@@ -757,7 +758,7 @@ export function installRankedBots(api = {}) {
     const refill = !carrier && this.mode === 'refill';
     const zonesCombat = engine.mode === 'zones' && (goal.action === 'paint' || goal.action === 'defend');
     const duelMaxDist = zonesCombat ? 12 : 16;
-    const duel = (rankedEscort || towerCombat || clamCombat || zonesCombat) && enemy?.alive && enemy.team !== actor.team && this.seeTimer > 0
+    const duel = (rankedEscort || towerCombat || clamCombat || zonesCombat) && enemy?.pos && this.target?.team !== actor.team && this.seeTimer > 0
       && Math.hypot(enemy.pos.x - actor.pos.x, enemy.pos.z - actor.pos.z) <= duelMaxDist;
     if ((refill || duel) && nativeTail
       && typeof oldTail === 'function') {
