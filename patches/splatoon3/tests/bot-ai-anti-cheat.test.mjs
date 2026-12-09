@@ -577,8 +577,11 @@ test('Anti-cheat: static source hygiene gate covers bot-special-* and ranked bot
 test('Anti-cheat & Isolation: 7 target chargers are strictly disjoint from quick/keeper/shooters/dualies/UNTOUCHED_PARITY_WEAPON_IDS and quick/keeper remain isolated', async () => {
   const { LONG_CHARGER_V2_IDS } = await import('../runtime/bot-ai-charger.mjs');
   const { TARGET_18_COMBAT_IDS, SWARM2_EXTRA_COMBAT_IDS } = await import('../runtime/bot-weak-weapon-combat.mjs');
+  const { TARGET_CHARGER_7_IDS } = await import('../runtime/bot-charger-targets.mjs');
 
-  const TARGET_CHARGER_7_IDS = new Set([
+  // PR2099 G6: inspect the production set, not a test-local replica. Adding a
+  // non-target id (e.g. 's3-charger-quick') to production must fail below.
+  const expectedTargetCharger7Ids = new Set([
     'charger',
     'charger_scope',
     's3-charger-normalscope',
@@ -587,6 +590,11 @@ test('Anti-cheat & Isolation: 7 target chargers are strictly disjoint from quick
     's3-charger-pencil',
     's3-charger-light',
   ]);
+  assert.deepEqual(
+    [...TARGET_CHARGER_7_IDS].sort(),
+    [...expectedTargetCharger7Ids].sort(),
+    'production TARGET_CHARGER_7_IDS must be exactly the 7 target chargers (PR2099 G6)'
+  );
   assert.equal(TARGET_CHARGER_7_IDS.size, 7);
 
   const isolatedNonTargetIds = new Set([
