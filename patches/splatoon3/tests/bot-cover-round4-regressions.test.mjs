@@ -830,3 +830,49 @@ test('R4-C4.2: selectTacticalRetreatGoal skips A*-unreachable Top-1 candidate an
   assert.equal(ok, true, 'must find reachable fallback when Top-1 is A*-unreachable');
   assert.ok(G.nav.nearest(out, 1.0) !== 1, 'must not pick A*-unreachable node 1');
 });
+
+test('R6-A1.1: Non-main-weapon active specials (!specialAllowsMain) bypass botCoverPostCombat, botCoverPreTailClearance, and botCoverTailFireGuard', () => {
+  const GWall = {
+    level: { groundHeight: () => 0 },
+    physics: {
+      segment(_a, _b, out) {
+        if (!out) return { hit: true, dist: 1.0, normal: { x: 0, y: 0, z: -1 }, point: { x: 0, y: 1.0, z: 1.0 } };
+        out.hit = true; out.dist = 1.0; out.normal.set(0, 0, -1); out.point.set(0, 1.0, 1.0);
+        return out;
+      },
+      raycast: () => null,
+    },
+  };
+  const spActor = makeActor({
+    weapon: { id: 's3-shooter-normal', kind: 'shooter', behaviorKind: 'shooter', range: 12 },
+    specialActive: { id: 'trizooka', t: 1.0 },
+  });
+  const spBrain = {
+    mode: 'fight',
+    _coverState: { state: 'HIDE', holdDuelLock: true },
+    _terrainHoldHighGround: true,
+    _perception: { hasTarget: true, visible: false, pos: { x: 0, y: 0, z: 12 }, lastSeenPos: { x: 0, y: 0, z: 12 } },
+  };
+  const spMove = makeMove(0.5, 0, 0.5);
+  const spIt = { fire: true, squid: false };
+  const aimRes = botCoverPostCombat(spBrain, GWall, spActor, 1 / 60, spMove, spIt, 0, 0, 12, 12, false);
+  assert.equal(aimRes, null, 'trizooka must bypass botCoverPostCombat');
+  assert.equal(spBrain._coverState.state, 'OPEN', 'special bypass must reset cover state');
+  assert.equal(spBrain._terrainHoldHighGround, false, 'special bypass must reset high-ground hold');
+  assert.equal(spMove.x, 0.5, 'special bypass must preserve special movement');
+
+  botCoverPreTailClearance(spBrain, GWall, spActor, 1 / 60, spMove, spIt);
+  assert.equal(spMove.x, 0.5, 'special bypass must preserve movement in botCoverPreTailClearance');
+
+  botCoverTailFireGuard(spBrain, GWall, spActor, spIt, 12, 1 / 60);
+  assert.equal(spIt.fire, true, 'trizooka special fire must not be cancelled by main-weapon wall-clip guard');
+
+  // Killer Wail 5.1 past 40F (>= 40/60s) allows main weapon -> still guarded
+  const kwActor = makeActor({
+    weapon: { id: 's3-shooter-normal', kind: 'shooter', behaviorKind: 'shooter', range: 12 },
+    specialActive: { id: 'killerWail', t: 1.0 },
+  });
+  const kwIt = { fire: true, squid: false };
+  botCoverTailFireGuard(spBrain, GWall, kwActor, kwIt, 12, 1 / 60);
+  assert.equal(kwIt.fire, false, 'Killer Wail post-40F allows main weapon and remains guarded');
+});

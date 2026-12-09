@@ -3,6 +3,7 @@
 // Role 3 (weapon ballistics/lob/cover-bomb/anti-jitter), and Role 4 (high-ground/retreat/wall-clearance).
 // Zero per-tick heap allocations; zero live hidden-target reads; zero edits to inkwave-public/.
 
+import { specialAllowsMain } from './bot-special-movement.mjs';
 import {
   isTargetStrictlyHidden,
   updatePerceptionSnapshot,
@@ -105,6 +106,10 @@ export function botCoverSelectRetreat(brain, G, actor) {
 
 export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantPitch, dist, range, isRanked) {
   if (!brain || !G || !actor || !move || !it) return null;
+  if (!specialAllowsMain(actor)) {
+    botCoverResetState(brain);
+    return null;
+  }
   const snap = brain._perception;
   if (!snap || !snap.hasTarget || !snap.pos) {
     brain._terrainHoldHighGround = false;
@@ -205,6 +210,10 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
 
 export function botCoverPreTailClearance(brain, G, actor, dt, move, it, explicitTowerRider = false) {
   if (!brain || !G || !actor || !move || !it) return;
+  if (!specialAllowsMain(actor)) {
+    botCoverResetState(brain);
+    return;
+  }
   if (brain.mode === 'retreat' || brain.mode === 'refill' || brain.mode === 'paint') {
     resetCoverPeekState(brain);
     brain._terrainHoldHighGround = false;
@@ -258,6 +267,11 @@ export function botCoverRankedDuelParams(brain, baseDist, action, actor, dist) {
 
 export function botCoverTailFireGuard(brain, G, actor, it, aimDist, dt = 1 / 60) {
   if (!isEnabled('perception') || !brain || !G || !actor || !it) return;
+  if (!specialAllowsMain(actor)) {
+    brain._chargeHoldWallT = 0;
+    brain._splatlingWallClipT = 0;
+    return;
+  }
   if (!it.fire && !actor.weaponRunner?.charging && !actor.weaponRunner?.streaming) {
     brain._chargeHoldWallT = 0;
     brain._splatlingWallClipT = 0;
