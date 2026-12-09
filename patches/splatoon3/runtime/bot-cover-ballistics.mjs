@@ -146,7 +146,7 @@ export function deriveCombatBallistics(weapon) {
   }
 
   const isLobCapable = ballisticKind === 'lob' || ballisticKind === 'airburst';
-  const isChargeWeapon = chargeDurationSec >= 0.45 && (family === 'charger' || family === 'splatling');
+  const isChargeWeapon = family === 'charger' || family === 'splatling';
 
   // 5. Projectile speed, gravity, and aim-pose muzzle height (matching character.js & weapons.js)
   let projSpeed;

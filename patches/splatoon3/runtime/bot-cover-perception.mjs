@@ -582,8 +582,9 @@ function segmentBypassTowerPole(G, actor, brain, isVisible, start, end, outHit, 
   if (len <= 1e-4) return res;
   const invLen = 1 / len;
   let walked = 0;
+  let localDist = res.dist;
   for (let step = 0; step < 2; step++) {
-    const adv = res.dist + 0.02;
+    const adv = localDist + 0.02;
     walked += adv;
     if (walked >= len - 0.05) {
       outHit.hit = false;
@@ -601,7 +602,8 @@ function segmentBypassTowerPole(G, actor, brain, isVisible, start, end, outHit, 
     if (outHit.point) outHit.point.set(0, 0, 0);
     res = physics.segment(_poleStart, end, outHit, true) || outHit;
     if (!res.hit || !Number.isFinite(res.dist)) return res;
-    res.dist += walked;
+    localDist = res.dist;
+    res.dist = localDist + walked;
     if (!isTowerPoleBlock(G, res.block)) return res;
   }
   if (res.hit && isTowerPoleBlock(G, res.block)) {
@@ -639,7 +641,7 @@ export function checkLiveMuzzleWallClip(G, actor, brain, weapon, distToTarget, s
 
   const aimYaw = Number.isFinite(brain?.aimYaw) ? brain.aimYaw : (actor.aimYaw || actor.yaw || 0);
   const aimPitch = Number.isFinite(brain?.aimPitch) ? brain.aimPitch : (actor.aimPitch || 0);
-  const hand = family === 'dualies' ? (actor.weaponRunner?.hand ? 1 : 0) : undefined;
+  const hand = family === 'dualies' ? ((actor.weaponRunner?.hand ? 1 : 0) ^ 1) : undefined;
   getActorMuzzlePos(actor, aimYaw, w, _liveMuzzle, hand, G);
 
   const cp = Math.cos(aimPitch);
@@ -649,7 +651,7 @@ export function checkLiveMuzzleWallClip(G, actor, brain, weapon, distToTarget, s
     _liveMuzzle.z + Math.cos(aimYaw) * cp * checkDist,
   );
 
-  const isVisible = Boolean(snap ? snap.visible : brain?._perception?.visible);
+  const isVisible = Boolean(snap ? snap.visible : (brain?.mode === 'ranked' || brain?._perception?.visible));
   const res = segmentBypassTowerPole(G, actor, brain, isVisible, _liveMuzzle, _liveEnd, _liveHit, checkDist);
   if (!res.hit || !Number.isFinite(res.dist) || res.dist >= checkDist - 0.05) return false;
 

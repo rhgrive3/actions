@@ -134,7 +134,7 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
   // 1b. Exact firing-tick muzzle wall-clip gate for direct-fire weapons (shooter/dualies/splatling-streaming)
   const wr = actor.weaponRunner;
   const isDirectNonLob = Boolean(profile && !profile.isLobCapable && profile.ballisticKind !== 'lob' && profile.ballisticKind !== 'airburst');
-  const isBrellaContinuous = Boolean(wr?.catalogState?.canopy?.continuous || actor.weapon?.catalogRecord?.parameters?.WeaponParam?.CanopyContinuous);
+  const isBrellaContinuous = Boolean(wr?.catalogState?.canopy?.continuous || actor.weapon?.catalogRecord?.sourceActor === 'WeaponShelterCompact' || actor.weapon?.sourceMainActor === 'WeaponShelterCompact' || actor.weapon?.catalogRecord?.parameters?.WeaponParam?.CanopyContinuous);
   const isBrellaShield = Boolean(profile?.family === 'brella' && !isBrellaContinuous && (wr?.catalogState?.canopy?.open || wr?.catalogState?.canopy?.preparing || wr?.catalogState?.canopyOpen || wr?.catalogState?.pending));
   const isSplatanaCharge = Boolean(profile?.family === 'splatana' && wr?.charging);
   const isChargingHold = Boolean((profile?.isChargeWeapon && wr?.charging) || isSplatanaCharge || isBrellaShield);
@@ -305,7 +305,7 @@ export function botCoverTailFireGuard(brain, G, actor, it, aimDist, dt = 1 / 60)
 
   const wr = actor.weaponRunner;
   // Protect active Brella canopy shield deployment
-  const isBrellaContinuousTail = Boolean(wr?.catalogState?.canopy?.continuous || actor.weapon?.catalogRecord?.parameters?.WeaponParam?.CanopyContinuous);
+  const isBrellaContinuousTail = Boolean(wr?.catalogState?.canopy?.continuous || actor.weapon?.catalogRecord?.sourceActor === 'WeaponShelterCompact' || actor.weapon?.sourceMainActor === 'WeaponShelterCompact' || actor.weapon?.catalogRecord?.parameters?.WeaponParam?.CanopyContinuous);
   if (profile.family === 'brella' && !isBrellaContinuousTail && (wr?.catalogState?.canopy?.open || wr?.catalogState?.canopy?.preparing || wr?.catalogState?.canopyOpen || wr?.catalogState?.pending)) return;
 
   // Combat paint intent (path-making / enemy-ink foot-paint / buzzer-beater from botApplyTurfCombatPaint):
@@ -325,7 +325,7 @@ export function botCoverTailFireGuard(brain, G, actor, it, aimDist, dt = 1 / 60)
   const isRankedFloorPaint = isRankedMode && (brain._rankedAction === 'paint' || brain._rankedAction === 'collect' || brain._rankedAction === 'carry');
   const guardDist = isRankedFloorPaint
     ? 1.35
-    : (isRankedMode && Number.isFinite(aimDist) && aimDist > 0.5 ? Math.min(dist, aimDist) : dist);
+    : (isRankedMode && Number.isFinite(aimDist) && aimDist > 0.5 ? aimDist : dist);
   const wallClipSnap = isRankedMode ? null : snap;
 
   const isCharge = Boolean(profile.isChargeWeapon || (profile.family === 'splatana' && wr?.charging));
@@ -359,6 +359,15 @@ export function botCoverTailFireGuard(brain, G, actor, it, aimDist, dt = 1 / 60)
           brain._chargeHoldWallT = (brain._chargeHoldWallT || 0) + stepDt;
         } else {
           it.squid = true; // cancel held charge into squid form on timeout
+          if (!actor.weapon?.catalogRecord && wr?.charging) {
+            wr.charging = false;
+            wr.charge = 0;
+            wr.chargeT = 0;
+            wr.chargeLoop?.stop?.(0.05);
+            wr.chargeLoop = null;
+            wr.spinLoop?.stop?.(0.05);
+            wr.spinLoop = null;
+          }
           it.fire = false;
           brain._chargeHoldWallT = 0;
         }

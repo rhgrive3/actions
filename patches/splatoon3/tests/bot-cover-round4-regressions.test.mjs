@@ -1321,3 +1321,173 @@ test('R13-C1: evaluateElevationPosture clears _terrainLedgeClamped on early retu
   const ok = selectTacticalRetreatGoal(retBrain, GStacked, retActor, retBrain._perception, out);
   assert.equal(ok, false, 'selectTacticalRetreatGoal must reject stacked lower-floor nav node (|nn.y - cy| > 0.8)');
 });
+
+test('R14-A1: Real WeaponShelterCompact (sourceActor without CanopyContinuous) is blocked by wall-clip guards', () => {
+  const ucActor = makeActor({
+    pos: { x: 0, y: 0, z: 0 },
+    team: 0,
+    weapon: { id: 's3-shelter-compact', kind: 'brella', behaviorKind: 'brella', range: 11, sourceMainActor: 'WeaponShelterCompact', catalogRecord: { family: 'brella', sourceActor: 'WeaponShelterCompact' } },
+    weaponRunner: { charging: false, streaming: false, catalogState: { canopy: { open: true } } },
+  });
+  const GWall = {
+    physics: {
+      segment(_a, _b, out) {
+        if (!out) return { hit: true, dist: 0.7, block: 5, normal: { x: 0, y: 0, z: -1 }, point: { x: 0, y: 1.0, z: 0.7 } };
+        out.hit = true; out.dist = 0.7; out.block = 5; out.normal.set(0, 0, -1); out.point.set(0, 1.0, 0.7);
+        return out;
+      },
+    },
+  };
+  const enemy = makeActor({ pos: { x: 0, y: 0, z: 8 }, team: 1 });
+  const brain = {
+    mode: 'fight',
+    target: enemy,
+    seeTimer: 1.2,
+    _perception: { hasTarget: true, visible: true, muzzleClear: false, dist: 8, pos: enemy.pos, lastSeenPos: enemy.pos },
+  };
+  const it1 = { fire: true, squid: false };
+  botCoverPostCombat(brain, GWall, ucActor, 1 / 60, { x: 0, y: 0, z: 0 }, it1, 0, 0, 8, 11, false);
+  assert.equal(it1.fire, false);
+  const it2 = { fire: true, squid: false };
+  botCoverTailFireGuard(brain, GWall, ucActor, it2, 8, 1 / 60);
+  assert.equal(it2.fire, false);
+});
+
+test('R14-A2: Bamboozler 14 Mk I (chargeDurationSec=0.333s < 0.45s) is classified as isChargeWeapon and protected from wall discharge', () => {
+  const bamboozler = { id: 's3-charger-light', kind: 'charger', behaviorKind: 'charger', range: 18, chargeDurationSec: 0.3333 };
+  const prof = deriveCombatBallistics(bamboozler);
+  assert.equal(prof.isChargeWeapon, true, 'Bamboozler must be classified as isChargeWeapon despite <0.45s charge time');
+
+  const actor = makeActor({
+    pos: { x: 0, y: 0, z: 0 },
+    team: 0,
+    weapon: bamboozler,
+    weaponRunner: { charging: true, charge: 0.6, streaming: false, rolling: false },
+  });
+  const GWall = {
+    physics: {
+      segment(_a, _b, out) {
+        if (!out) return { hit: true, dist: 0.7, block: 5, normal: { x: 0, y: 0, z: -1 }, point: { x: 0, y: 1.0, z: 0.7 } };
+        out.hit = true; out.dist = 0.7; out.block = 5; out.normal.set(0, 0, -1); out.point.set(0, 1.0, 0.7);
+        return out;
+      },
+    },
+  };
+  const enemy = makeActor({ pos: { x: 0, y: 0, z: 10 }, team: 1 });
+  const brain = {
+    mode: 'fight',
+    target: enemy,
+    seeTimer: 1.2,
+    _chargeHoldWallT: 0,
+    _perception: { hasTarget: true, visible: true, muzzleClear: false, dist: 10, pos: enemy.pos, lastSeenPos: enemy.pos },
+  };
+  const it = { fire: false, squid: false };
+  botCoverTailFireGuard(brain, GWall, actor, it, 10, 1 / 60);
+  assert.equal(it.fire, true, 'Bamboozler release attempt into wall must be held instead of firing');
+});
+
+test('R14-A3: Legacy non-catalog charger clears wr.charging on 0.45s wall-hold timeout', () => {
+  const legacyCharger = { id: 'charger', kind: 'charger', behaviorKind: 'charger', range: 20, chargeTime: 1.0 };
+  const actor = makeActor({
+    pos: { x: 0, y: 0, z: 0 },
+    team: 0,
+    weapon: legacyCharger,
+    weaponRunner: { charging: true, charge: 0.8, chargeT: 0.8, streaming: false },
+  });
+  const GWall = {
+    physics: {
+      segment(_a, _b, out) {
+        if (!out) return { hit: true, dist: 0.7, block: 5, normal: { x: 0, y: 0, z: -1 }, point: { x: 0, y: 1.0, z: 0.7 } };
+        out.hit = true; out.dist = 0.7; out.block = 5; out.normal.set(0, 0, -1); out.point.set(0, 1.0, 0.7);
+        return out;
+      },
+    },
+  };
+  const enemy = makeActor({ pos: { x: 0, y: 0, z: 10 }, team: 1 });
+  const brain = {
+    mode: 'fight',
+    target: enemy,
+    seeTimer: 1.2,
+    _chargeHoldWallT: 0.46,
+    _perception: { hasTarget: true, visible: true, muzzleClear: false, dist: 10, pos: enemy.pos, lastSeenPos: enemy.pos },
+  };
+  const it = { fire: false, squid: false };
+  botCoverTailFireGuard(brain, GWall, actor, it, 10, 1 / 60);
+  assert.equal(it.squid, true);
+  assert.equal(actor.weaponRunner.charging, false, 'legacy charger charging must be cleared on timeout');
+});
+
+test('R14-B1: segmentBypassTowerPole does not double-count walked on 2-step pole hit before stage wall', () => {
+  const towerActor = makeActor({
+    pos: { x: 0, y: 2.0, z: 0 },
+    team: 0,
+    ground: { hit: true, block: 10 },
+    weapon: { id: 's3-charger-normal', kind: 'charger', behaviorKind: 'charger', range: 22 },
+  });
+  const enemy = makeActor({ pos: { x: 0, y: 2.0, z: 10 }, team: 1 });
+  // Pole hit 1 at z=0.4, Pole hit 2 at z=0.6, Stage wall at z=1.1!
+  // If walked double-counted (0.42*2 + ...), it would jump past z=1.1!
+  const GTwoStepPole = {
+    match: { rankedWorld: { towerBlockId: 10, towerPoleBlockId: 11 } },
+    level: { blocks: { 10: { id: 10 }, 11: { id: 11, tag: 'ranked-tower-pole' }, 25: { id: 25, tag: 'stage-wall' } } },
+    physics: {
+      segment(a, _b, out) {
+        if (a.z < 0.35) {
+          out.hit = true; out.dist = 0.4 - a.z; out.block = 11; out.normal.set(0, 0, -1);
+          return out;
+        }
+        if (a.z < 0.55) {
+          out.hit = true; out.dist = 0.6 - a.z; out.block = 11; out.normal.set(0, 0, -1);
+          return out;
+        }
+        if (a.z < 1.1) {
+          out.hit = true; out.dist = 1.1 - a.z; out.block = 25; out.normal.set(0, 0, -1);
+          return out;
+        }
+        out.hit = false;
+        return out;
+      },
+    },
+  };
+  const brain = { mode: 'fight', target: enemy, seeTimer: 1.5, _coverTick: 0 };
+  const snap = botCoverUpdatePerception(brain, GTwoStepPole, towerActor, 1 / 60);
+  assert.equal(snap.muzzleClear, false, '2-step pole bypass must still detect stage wall at z=1.1 without overshooting');
+  assert.equal(snap.occluderBlock, 25);
+});
+
+test('R14-B2: Ranked objective guardDist uses aimDist (not min(dist, aimDist)) and bypasses towerPoleBlock in ranked mode', () => {
+  const actor = makeActor({
+    pos: { x: 0, y: 2.0, z: 0 },
+    team: 0,
+    ground: { hit: true, block: 10 },
+    weapon: { id: 's3-shooter-normal', kind: 'shooter', behaviorKind: 'shooter', range: 14 },
+  });
+  const enemy = makeActor({ pos: { x: 0, y: 2.0, z: 1.5 }, team: 1 });
+  // Wall at z=4.0 between actor (0) and barrier aimDist (9.0), while enemy is at 1.5m
+  const GBarrierWall = {
+    match: { rankedWorld: { towerBlockId: 10, towerPoleBlockId: 11 } },
+    level: { blocks: { 10: { id: 10 }, 11: { id: 11, tag: 'ranked-tower-pole' }, 25: { id: 25, tag: 'stage-wall' } } },
+    physics: {
+      segment(a, b, out) {
+        const len = Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z);
+        if (len >= 4.0) {
+          out.hit = true; out.dist = 4.0; out.block = 25; out.normal.set(0, 0, -1);
+          return out;
+        }
+        out.hit = false;
+        return out;
+      },
+    },
+  };
+  const brain = {
+    mode: 'ranked',
+    _rankedAction: 'barrier',
+    _rankedCarrier: false,
+    aimYaw: 0,
+    aimPitch: 0,
+    _perception: { hasTarget: true, visible: false, pos: enemy.pos, lastSeenPos: enemy.pos },
+  };
+  const it = { fire: true, squid: false };
+  botCoverTailFireGuard(brain, GBarrierWall, actor, it, 9.0, 1 / 60);
+  assert.equal(it.fire, false, 'Ranked barrier guardDist must use aimDist=9.0m so wall at 4.0m is blocked even when enemy is at 1.5m');
+});

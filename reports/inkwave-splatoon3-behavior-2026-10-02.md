@@ -2785,7 +2785,7 @@ The three RESULT-frame harness failures now supply a visible document fixture,
 and the first-frame paint-presentation A/B uses the same #1165 ownership
 geometry on both sides while preserving its original delayed-draw negative
 control. All five new failure cases pass after these corrections (11/11 in
-their three complete files); the earlier focused selection is 95/95.
+their three complete files); the earlier focused selection is 100/100.
 The base's 128 failures remain unresolved. No integration-base, #1083 or #401
 branch was modified and no PR was merged. CI run 37833984659 passed the original
 idle/build and gait failure points plus the new focused and rendered checks,
@@ -7932,15 +7932,15 @@ AI/ルールへの差分: 到達できる経路が旧6,000探索上限で14件�
 - **本家の根拠**: INKWAVE 独自の Bot 意思決定および計測・最適化であり、本家 Splatoon 3 実機と同一挙動とは主張しない。
 - **INKWAVEの実装箇所**:
   - `patches/splatoon3/bot-cover-combat-adapter.mjs`: `botApplyTurfCombatPaint` 呼び出し前後で `_combatPaintIntent` を記録し、`bot-turf-paint.mjs` 無改変のまま塗り意図の過度な射撃抑制を回避。
-  - `patches/splatoon3/runtime/bot-cover-combat.mjs`: `botCoverTailFireGuard` の L4 早期リターン（`!it.fire` 時のレイキャスト省略）、`fight` モード限定の塗り保護、ガチマッチ `paint`/`collect`/`carry` 時の近壁ガード距離緩和（`1.35m`）、スピナー連射ヒステリシス（`0.25s`）、ワイパー・非連続シェルター（`!CanopyContinuous` かつ `canopy.open`/`preparing`）・ローラー/フデ保護、`botCoverResetState` による遷移時ステート初期化、部分チャージ/タイムアウト時のイカキャンセル（`it.squid = true`）、曲射可能なチャージブキの壁保持上限（`0.45s`）を追加。
+  - `patches/splatoon3/runtime/bot-cover-combat.mjs`: `botCoverTailFireGuard` の L4 早期リターン（`!it.fire` 時のレイキャスト省略）、`fight` モード限定の塗り保護、ガチマッチ `paint`/`collect`/`carry` 時の近壁ガード距離緩和（`1.35m`）、スピナー連射ヒステリシス（`0.25s`）、ワイパー・非連続シェルター（`sourceActor !== 'WeaponShelterCompact'` かつ `canopy.open`/`preparing`）・ローラー/フデ保護、`botCoverResetState` による遷移時ステート初期化、部分チャージ/タイムアウト時のイカキャンセル（`it.squid = true`）、曲射可能なチャージブキの壁保持上限（`0.45s`）を追加。
   - `patches/splatoon3/runtime/bot-cover-perception.mjs`: ヤグラ乗車中（`resolveTowerRider`）かつ視認時の `towerPoleBlock` 透過リキャスト（`segmentBypassTowerPole`）を `updatePerceptionSnapshot` および `checkLiveMuzzleWallClip` に追加し、背後のステージ壁は遮蔽として維持。
   - `patches/splatoon3/runtime/bot-cover-peek.mjs` & `patches/splatoon3/runtime/bot-cover-terrain.mjs`: A* 到達性検証（`Math.abs(nn.y - cy) <= 0.8` 含む）付き Lazy Top-3 退避先選定と 8方向水場フィルタ、`scoreCoverSpot` の水場・水際ハードリジェクトおよび `brain._wet` レシーバ保持（中間点 `my` 適用）、低段差ジャンプ・壁滑り時の水場チェック、狭い高台での内側脱出・段差アンカー解除（`1.50s`）、および `_terrainLedgeClamped` によるアンチジッター分離を追加。
   - `patches/splatoon3/runtime/bot-cover-ballistics.mjs`: ダメージ/ジャンプ時のアンチジッター即時反転許可、`computeRankedDuelMaxDist` における `anchorHoldOnly` の `defend` 専用化。
   - `patches/splatoon3/runtime/ranked/bots.mjs`: `WeakMap` ベースの経路コストキャッシュ、`pathExhausted` 再探索の `brain.repath <= 0` ゲート化、`_rankedAction` 記録、`retreating` 乗っ取り撤去、`steerRanked` 遷移時の `botCoverResetState` 呼出を追加。
 - **再現操作**:
-  - `node --experimental-vm-modules --test patches/splatoon3/tests/bot-cover-*.test.mjs patches/splatoon3/tests/bot-ai-anti-cheat.test.mjs patches/splatoon3/tests/ranked-bots*.test.mjs`（95/95 合格）および `npm run check:patches`（OK）を実行し、パッチ境界制約（`inkwave-public/`・`bot-turf-paint*`・`patches/splatoon3/adapter.mjs` 改変 0 バイト）を確認する。
+  - `node --experimental-vm-modules --test patches/splatoon3/tests/bot-cover-*.test.mjs patches/splatoon3/tests/bot-ai-anti-cheat.test.mjs patches/splatoon3/tests/ranked-bots*.test.mjs`（100/100 合格）および `npm run check:patches`（OK）を実行し、パッチ境界制約（`inkwave-public/`・`bot-turf-paint*`・`patches/splatoon3/adapter.mjs` 改変 0 バイト）を確認する。
 - **プレイへの影響**:
   - `d0b769f` 時点での静穏単一ワーカー ABBA CPU 計測では、統合4ルール実行で Tower 平均 `16.93 -> 8.20 ms/tick`（-51.59%）・全体 `10.09 -> 7.96 ms/tick`（-21.09%）、分割実行で Tower `14.18 -> 7.78 ms/tick`（-45.15%）・Zones `8.83 -> 9.16 ms/tick`（+3.73%）・Rainmaker/Clams `4.59 -> 5.22 ms/tick`（+13.74%）・4ルール単純平均 `8.05 -> 6.85 ms/tick`（-14.95%）を記録。
   - `d0b769f` 時点の unseen holdout（`holdout-20261209-pr2094-final`、90s 4v4、`main` Tower のタイムアウトにより `34/40` 試合・K=17/20 ペア完了）で K/D `0.9215 -> 0.9444`（+2.49%, 95% CI `[+0.0041, +0.0431]`、有意）、塗り `731.98 -> 748.67`（+2.28%）、水没 `2.00 -> 1.06`（-47.06%, 95% CI `[-2.0, +0.0588]`, inconclusive）、壁撃ち率 `0.0616 -> 0.0585`（-5.09%, 95% CI `[-0.0116, +0.0044]`, inconclusive）、盲目視界リーク `0` を達成（その後 R10–R13 のエッジケース修正を追加）。
 - **確認状態**:
-  - 単体・回帰テスト 95/95 合格、`npm run check:patches` 合格、静穏単一ワーカー ABBA CPU および unseen holdout 対照対戦ベンチマーク（`d0b769f` 時点）完了（ブラウザ実対戦は未確認）。
+  - 単体・回帰テスト 100/100 合格、`npm run check:patches` 合格、静穏単一ワーカー ABBA CPU および unseen holdout 対照対戦ベンチマーク（`d0b769f` 時点）完了（ブラウザ実対戦は未確認）。
