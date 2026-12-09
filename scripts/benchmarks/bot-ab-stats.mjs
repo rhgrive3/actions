@@ -31,6 +31,12 @@ export function checkMeta(file) {
   if (metas.some(m => m.freshEngine === false)) throw new Error(`${file} contains --reuse-engine runs; not valid for comparison`);
   const shas = new Set(metas.map(m => m.sha + ':' + (m.trackedClean === false ? m.dirtyDiffSha256 : '') + ':' + (m.untrackedSha256 || '')));
   if (shas.size > 1) throw new Error(`${file} mixes source identities: ${[...shas].join(' | ')}`);
+  // Review p4-R1-m1 L-1: a resumed file may span harness revisions. Earlier
+  // revisions only changed provenance checks, worker lifecycle and Zones
+  // clock handling, so this is reported, not rejected; check the listed
+  // revisions before comparing Zones rows across them.
+  const harness = new Set(metas.map(m => m.harnessSha256).filter(Boolean));
+  if (harness.size > 1) console.error(`[stats] NOTE ${file}: rows from ${harness.size} harness revisions (${[...harness].map(h => h.slice(0, 8)).join(', ')})`);
 }
 
 export function readRows(file) {
