@@ -323,3 +323,33 @@ test('ext H9: CPU summaries are computed over shared tasks only', () => {
   assert.equal(report.candidates[0].cpu.botMsPerTick, 1, 'candidate CPU over the shared pair');
   assert.equal(report.baseCpu.botMsPerTick, 1, 'base CPU must exclude the unshared slow pair (was 5)');
 });
+
+// External review H10: a .meta.jsonl that is entirely corrupt (or has a
+// corrupt interior line) must not pass the provenance check silently, and
+// the harness revision must agree within a file and across base/candidate.
+test('ext H10: corrupt or mixed-harness meta records are refused', () => {
+  const dir = tmp();
+  const meta = (harness) => JSON.stringify({ kind: 'meta', sha: 'x', trackedClean: true, untrackedSha256: 'u', harnessSha256: harness, freshEngine: true, observe: true });
+  const file = (name, metaLines) => {
+    const f = path.join(dir, name + '.jsonl');
+    fs.writeFileSync(f, JSON.stringify({ taskId: 'a', bots: [] }) + '\n');
+    fs.writeFileSync(path.join(dir, name + '.meta.jsonl'), metaLines.join('\n') + '\n');
+    return f;
+  };
+  // (a) The only meta line is truncated: zero valid provenance records.
+  assert.throws(() => readRows(file('trunc', ['{"kind":"meta",'])), /meta/);
+  // (a2) An empty meta file likewise carries no provenance.
+  const empty = file('empty', []); fs.writeFileSync(empty.replace(/\.jsonl$/, '') + '.meta.jsonl', '');
+  assert.throws(() => readRows(empty), /meta/);
+  // (b) A corrupt interior meta line invalidates the mixed-identity check.
+  assert.throws(() => readRows(file('interior', [meta('h1'), '{"kind":"meta",', meta('h1')])), /meta/);
+  // (c) A truncated final line after a valid record is a crashed append: tolerated.
+  assert.doesNotThrow(() => readRows(file('tail', [meta('h1'), '{"kind":"meta",'])));
+  // (d) Two harness revisions in one file are not one comparable run.
+  assert.throws(() => readRows(file('mixed', [meta('h1'), meta('h2')])), /harness/);
+  // (e) Base and candidate measured with different harnesses must not compare.
+  const fa = file('A', [meta('h1')]), fb = file('B', [meta('h2')]);
+  const r = spawnSync(process.execPath, [stats, '--base', fa, '--cand', fb, '--weapons', 'w', '--boot', '10'], { encoding: 'utf8' });
+  assert.notEqual(r.status, 0, 'cross-harness comparison must be refused');
+  assert.match(r.stderr, /harness/);
+});

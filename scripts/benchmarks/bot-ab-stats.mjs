@@ -26,17 +26,27 @@ const { values: v } = parseArgs({ options: {
 // dependent, BENCH-DET-1) or with mixed source identities in one file.
 export function checkMeta(file) {
   const metaFile = file.replace(/\.jsonl$/, '') + '.meta.jsonl';
-  if (!fs.existsSync(metaFile)) { console.error(`[stats] WARNING ${file}: no .meta.jsonl, provenance unchecked`); return; }
-  const metas = fs.readFileSync(metaFile, 'utf8').split('\n').filter(l => l.trim()).map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(m => m && m.kind === 'meta');
+  if (!fs.existsSync(metaFile)) { console.error(`[stats] WARNING ${file}: no .meta.jsonl, provenance unchecked`); return null; }
+  const lines = fs.readFileSync(metaFile, 'utf8').split('\n').map(l => l.trim()).filter(Boolean);
+  const metas = [];
+  let corruptAt = -1;
+  lines.forEach((l, i) => {
+    let m = null;
+    try { m = JSON.parse(l); } catch { /* handled below */ }
+    if (m && m.kind === 'meta') metas.push(m);
+    else if (corruptAt < 0) corruptAt = i;
+  });
+  // External review H10: a corrupt interior meta line destroys the basis of
+  // the mixed-identity check, and a file with no valid meta record at all
+  // has unverifiable provenance. Only a single truncated final line (a
+  // crashed append) after valid records is tolerated.
+  if (corruptAt >= 0 && corruptAt < lines.length - 1) throw new Error(`${file}: corrupt meta record at line ${corruptAt + 1} of ${metaFile}; refusing to guess provenance`);
+  if (metas.length === 0) throw new Error(`${file}: no valid meta records in ${metaFile}; provenance cannot be verified`);
+  if (corruptAt >= 0) console.error(`[stats] WARNING ${file}: ignoring truncated final meta line in ${metaFile}`);
   if (metas.some(m => m.freshEngine === false)) throw new Error(`${file} contains --reuse-engine runs; not valid for comparison`);
-  const shas = new Set(metas.map(m => m.sha + ':' + (m.trackedClean === false ? m.dirtyDiffSha256 : '') + ':' + (m.untrackedSha256 || '')));
-  if (shas.size > 1) throw new Error(`${file} mixes source identities: ${[...shas].join(' | ')}`);
-  // Review p4-R1-m1 L-1: a resumed file may span harness revisions. Earlier
-  // revisions only changed provenance checks, worker lifecycle and Zones
-  // clock handling, so this is reported, not rejected; check the listed
-  // revisions before comparing Zones rows across them.
-  const harness = new Set(metas.map(m => m.harnessSha256).filter(Boolean));
-  if (harness.size > 1) console.error(`[stats] NOTE ${file}: rows from ${harness.size} harness revisions (${[...harness].map(h => h.slice(0, 8)).join(', ')})`);
+  const shas = new Set(metas.map(m => m.sha + ':' + (m.trackedClean === false ? m.dirtyDiffSha256 : '') + ':' + (m.untrackedSha256 || '') + ':' + (m.harnessSha256 || '')));
+  if (shas.size > 1) throw new Error(`${file} mixes source identities or harness revisions: ${[...shas].join(' | ')}`);
+  return metas[0].harnessSha256 || null;
 }
 
 export function readRows(file) {
@@ -235,6 +245,7 @@ const ci = c => (c ? `[${f2(c[0])}, ${f2(c[1])}]` : '');
 
 if (process.argv[1]?.endsWith('bot-ab-stats.mjs')) {
   const baseRows = readRows(v.base);
+  const baseHarness = checkMeta(v.base);
   const weapons = v.weapons === 'target17' ? TARGET17 : (v.weapons === 'all' || !v.weapons) ? CATALOG66 : v.weapons.split(',');
   let fixedDen = null;
   if (v.mirror) { const m = readRows(v.mirror); let s = 0, n = 0; for (const r of m.values()) for (const b of r.bots) if (b.weaponId === 'shooter') { s += b.turf; n++; } fixedDen = s / n; }
@@ -243,6 +254,8 @@ if (process.argv[1]?.endsWith('bot-ab-stats.mjs')) {
   const md = [];
   for (const c of v.cand || []) {
     const candRows = readRows(c);
+    const candHarness = checkMeta(c);
+    if (baseHarness && candHarness && baseHarness !== candHarness) throw new Error(`harness mismatch: --base ${v.base} was measured with harness ${baseHarness.slice(0, 12)} but --cand ${c} with ${candHarness.slice(0, 12)}; re-measure both with one harness`);
     const rows = analyse(baseRows, candRows, weapons, { B: Number(v.boot), fixedDen, statink, subjectOnly: v.subject });
     for (const r of rows) if (r.droppedPairs) console.error(`[stats] WARNING ${r.weapon}: dropped ${r.droppedPairs} incomplete/invalid pair(s): ${r.droppedList.join(', ')}`); // BENCH-m9 audit (adopted)
     const shared = new Set([...baseRows].filter(([id, r]) => r.cpu && candRows.get(id)?.cpu).map(([id]) => id));
