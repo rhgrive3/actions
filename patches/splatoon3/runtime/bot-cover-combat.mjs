@@ -191,6 +191,8 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
       it.fire = false;
       if (!wr?.charging) brain._chargeHoldWallT = 0;
     }
+  } else if (profile?.isLobCapable && (!wr?.charging || snap.muzzleClear !== false || snap.canLobOverCover || brain.mode !== 'fight')) {
+    brain._chargeHoldWallT = 0;
   }
 
   // 6. Post-cover final direct-fire wall-clip guard (exact live check when visible; preserve pre-charge behind cover)

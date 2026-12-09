@@ -914,3 +914,52 @@ test('R9-ENV.1: scoreCoverSpot invokes brain._wet with brain as receiver (native
   const wetSc = scoreCoverSpot(G, actor, { x: 8, y: 0, z: 0 }, 3.5, 0, 0.5, false, false, null, { brain });
   assert.equal(wetSc, -Infinity, 'outward/spot _wet check must still reject wet spot');
 });
+
+test('R10-A1.1: isLobCapable charge weapon resets _chargeHoldWallT when cover clears or charge finishes', () => {
+  const stringerActor = makeActor({
+    pos: { x: 0, y: 0, z: 0 },
+    team: 0,
+    weapon: { id: 's3-stringer-short', kind: 'stringer', behaviorKind: 'stringer', range: 14, lob: true },
+    weaponRunner: { charging: true, charge: 0.5, streaming: false, rolling: false },
+  });
+  const GClear = {
+    level: { groundHeight: () => 0, fallDeathY: -10 },
+    physics: {
+      los: (_a, _b) => true,
+      segment: () => ({ hit: false }),
+      bodyFits: () => true,
+    },
+    paint: { regionStats: () => ({ n: 1, own: 1, empty: 0, enemy: 0 }) },
+  };
+  const GWall = {
+    level: { groundHeight: () => 0, fallDeathY: -10 },
+    physics: {
+      los: (a, b) => (a.x === 0 && b.x === 8 ? true : false),
+      segment: () => ({ hit: true, point: { x: 0.6, y: 1.0, z: 0 }, normal: { x: -1, y: 0, z: 0 }, dist: 0.6 }),
+      bodyFits: () => true,
+    },
+    paint: { regionStats: () => ({ n: 1, own: 1, empty: 0, enemy: 0 }) },
+  };
+  const enemy = makeActor({ pos: { x: 8, y: 0, z: 0 }, team: 1 });
+  const brain = {
+    mode: 'fight',
+    target: enemy,
+    seeTimer: 1.2,
+    react: 0,
+    _chargeHoldWallT: 0.35,
+    _perception: { hasTarget: true, visible: true, muzzleClear: false, canLobOverCover: false, dist: 8, pos: enemy.pos, lastSeenPos: enemy.pos },
+  };
+  // When muzzleClear becomes true (peeked out), _chargeHoldWallT must reset to 0
+  brain._perception.muzzleClear = true;
+  const it = { fire: true, squid: false };
+  botCoverPostCombat(brain, GClear, stringerActor, 1 / 60, { x: 0, y: 0, z: 0 }, it, 0, 0, 8, false);
+  assert.equal(brain._chargeHoldWallT, 0, 'peeking clear with isLobCapable must reset _chargeHoldWallT');
+
+  // Even if charge finishes while occluded on next tick, full 0.45s grace must apply from 0
+  brain._perception.muzzleClear = false;
+  stringerActor.weaponRunner.charging = true;
+  const it2 = { fire: true, squid: false };
+  botCoverPostCombat(brain, GWall, stringerActor, 1 / 60, { x: 0, y: 0, z: 0 }, it2, 0, 0, 8, false);
+  assert.equal(it2.fire, true, 'fresh occlusion after reset must preserve 0.45s charge hold grace');
+  assert.ok(brain._chargeHoldWallT > 0 && brain._chargeHoldWallT < 0.05);
+});
