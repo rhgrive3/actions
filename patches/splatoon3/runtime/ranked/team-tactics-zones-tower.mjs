@@ -165,7 +165,8 @@ export function getZonesPlan(ctx) {
   const state = ctx.state || {};
   const controllingTeam = state.controllingTeam ?? -1;
   const ownControlled = controllingTeam === team;
-  const disadvantaged = allies.length <= 2 || (allies.length + 1 < enemyAliveCount);
+  const liveAllies = ctx.allAllies?.length ?? allies.length;
+  const disadvantaged = liveAllies <= 2 || (liveAllies + 1 < enemyAliveCount);
 
   const focusMode =
     overtime ||
@@ -421,7 +422,7 @@ export function getTowerPlan(ctx) {
   let rideSlots = 1;
   if (ownRiders === 0 && enemyRiders === 0) {
     rideSlots = Math.min(2, n);
-  } else if (n >= 2 && atCheckpoint && allies.length > enemyAliveCount) {
+  } else if (n >= 2 && atCheckpoint && (ctx.allAllies?.length ?? allies.length) > enemyAliveCount) {
     rideSlots = 2;
   } else if (n >= 2 && overtime && overtimeTeam === team && ownRiders === 0) {
     rideSlots = 2;
