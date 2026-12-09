@@ -21,6 +21,7 @@ import {
   evaluateLobClearance,
   evaluateCoverBombTactic,
   applyAntiJitterDamping,
+  resetAntiJitterState,
   computeRankedDuelMaxDist,
 } from './bot-cover-ballistics.mjs';
 import {
@@ -67,6 +68,7 @@ export function botCoverUpdatePerception(brain, G, actor, dt) {
   // Native perception and tail own the difficulty-dependent reaction timer.
   if (brain._coverTargetRef !== brain.target) {
     resetCoverPeekState(brain);
+    resetAntiJitterState(brain);
     brain._terrainHoldHighGround = false;
     brain._coverTargetRef = brain.target;
   }
@@ -83,6 +85,7 @@ export function botCoverTrackedTarget(brain, fallback) {
 export function botCoverResetState(brain, preserveTailTimers = false) {
   if (!brain) return;
   resetCoverPeekState(brain);
+  resetAntiJitterState(brain);
   brain._terrainHoldHighGround = false;
   brain._terrainLedgeClamped = false;
   brain._terrainLipClipT = 0;
@@ -237,7 +240,10 @@ export function botCoverPreTailClearance(brain, G, actor, dt, move, it, explicit
   }
   if (brain.mode === 'retreat' || brain.mode === 'refill' || brain.mode === 'paint') {
     resetCoverPeekState(brain);
+    resetAntiJitterState(brain);
     brain._terrainHoldHighGround = false;
+  } else if (brain.mode !== 'fight') {
+    resetAntiJitterState(brain);
   }
   const isTowerRider = resolveTowerRider(G, actor, brain, explicitTowerRider);
   if (isEnabled('terrain')) {
@@ -386,6 +392,12 @@ export function botCoverTailFireGuard(brain, G, actor, it, aimDist, dt = 1 / 60)
   const wallClipSnap = isRankedMode ? null : snap;
 
   const isCharge = Boolean(profile.isChargeWeapon || (profile.family === 'splatana' && wr?.charging) || isStringerCharge);
+  const zipWallCling = actor.specialActive?.id === 'zipcaster' && Boolean(
+    (actor._s3AllSpecialState?.id === 'zipcaster' ? actor._s3AllSpecialState : actor.specialActive)?.wallCling
+  );
+  const specialCancelInput = Boolean(
+    actor.specialActive && !it.fire && (it.squid || it.sub || (zipWallCling && it.jump))
+  );
   const stepDt = Number.isFinite(dt) && dt > 0 ? dt : (1 / 60);
 
   // For loaded magazine-charger rounds (R-PEN/5H): firing triggers on release edge (!input.fire && pressed).
@@ -393,7 +405,7 @@ export function botCoverTailFireGuard(brain, G, actor, it, aimDist, dt = 1 / 60)
   if (isMagLoadedTail) {
     brain._splatlingWallClipT = 0;
     if (isMagPressedTail) {
-      if (((brain.mode === 'retreat' || isRankedMode) && it.squid) || (actor.specialActive && !it.fire && (it.squid || it.sub || it.jump))) {
+      if (((brain.mode === 'retreat' || isRankedMode) && it.squid) || specialCancelInput) {
         brain._chargeHoldWallT = 0;
         return;
       }
@@ -441,7 +453,7 @@ export function botCoverTailFireGuard(brain, G, actor, it, aimDist, dt = 1 / 60)
     }
     brain._splatlingWallClipT = 0;
     const lobStep5OwnsHold = Boolean(profile.isLobCapable && brain.mode === 'fight' && !brain._footPaint && snap.muzzleClear === false && !snap.canLobOverCover);
-    if (((brain.mode === 'retreat' || isRankedMode) && it.squid) || (actor.specialActive && !it.fire && (it.squid || it.sub || it.jump))) {
+    if (((brain.mode === 'retreat' || isRankedMode) && it.squid) || specialCancelInput) {
       brain._chargeHoldWallT = 0;
       return;
     }
@@ -452,16 +464,7 @@ export function botCoverTailFireGuard(brain, G, actor, it, aimDist, dt = 1 / 60)
           it.squid = false;
           brain._chargeHoldWallT = (brain._chargeHoldWallT || 0) + stepDt;
         } else {
-          it.squid = true; // cancel held charge into squid form on timeout
-          if (!actor.weapon?.catalogRecord && wr?.charging) {
-            wr.charging = false;
-            wr.charge = 0;
-            wr.chargeT = 0;
-            wr.chargeLoop?.stop?.(0.05);
-            wr.chargeLoop = null;
-            wr.spinLoop?.stop?.(0.05);
-            wr.spinLoop = null;
-          }
+          it.squid = true; // cancel held charge into squid form on timeout (legal input only)
           it.fire = false;
           brain._chargeHoldWallT = 0;
         }

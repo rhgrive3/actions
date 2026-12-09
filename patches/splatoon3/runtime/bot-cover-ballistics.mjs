@@ -483,6 +483,16 @@ export function evaluateCoverBombTactic(brain, G, actor, snap, it, dt) {
  * Enforces minFlipDwell >= 0.70s between sharp (> 110 deg) lateral reversals
  * while preserving intentional PEEK_OUT/HIDE transitions.
  */
+export function resetAntiJitterState(brain) {
+  const st = brain?._jitterState;
+  if (!st) return;
+  st.hasPrev = false;
+  st.dirX = 0;
+  st.dirZ = 0;
+  st.latSign = 0;
+  st.dwellT = MIN_FLIP_DWELL_SEC;
+}
+
 export function applyAntiJitterDamping(brain, dt, move, snap, actor, wallAdjusted = false) {
   if (!brain || !move || !snap?.hasTarget || !(dt > 0)) return false;
 

@@ -1396,7 +1396,7 @@ test('R14-A2: Bamboozler 14 Mk I (chargeDurationSec=0.333s < 0.45s) is classifie
   assert.equal(it.fire, true, 'Bamboozler release attempt into wall must be held instead of firing');
 });
 
-test('R14-A3: Legacy non-catalog charger clears wr.charging on 0.45s wall-hold timeout', () => {
+test('R14-A3 / R26-D1: Legacy non-catalog charger cancels via legal it.squid=true without mutating wr.charging', () => {
   const legacyCharger = { id: 'charger', kind: 'charger', behaviorKind: 'charger', range: 20, chargeTime: 1.0 };
   const actor = makeActor({
     pos: { x: 0, y: 0, z: 0 },
@@ -1424,7 +1424,8 @@ test('R14-A3: Legacy non-catalog charger clears wr.charging on 0.45s wall-hold t
   const it = { fire: false, squid: false };
   botCoverTailFireGuard(brain, GWall, actor, it, 10, 1 / 60);
   assert.equal(it.squid, true);
-  assert.equal(actor.weaponRunner.charging, false, 'legacy charger charging must be cleared on timeout');
+  assert.equal(it.fire, false, 'legacy charger must release fire on timeout');
+  assert.equal(actor.weaponRunner.charging, true, 'AI must never directly mutate actor.weaponRunner.charging');
 });
 
 test('R14-B1: segmentBypassTowerPole does not double-count walked on 2-step pole hit before stage wall', () => {
@@ -3041,4 +3042,177 @@ test('R25-A1: botCoverTailFireGuard preserves active-special squid swim and Zipc
   assert.equal(it4.fire, true, 'fight mode without active special must still hold charge on wall-clip');
   assert.equal(it4.squid, false);
   assert.ok(b4._chargeHoldWallT > 0);
+});
+
+test('R26-A1: Killer Wail 5.1 jump keeps wall-clip charge protection while Zipcaster wallCling jump exits cleanly', () => {
+  const G = {
+    PLAYER: { hp: 100, inkMax: 100, fallDeathY: -10 },
+    level: { blocks: [], groundHeight: () => 0 },
+    physics: {
+      segment(_a, _b, out) {
+        out.hit = true; out.dist = 1.0; out.block = 0; if (out.normal?.set) out.normal.set(0, 0, -1);
+        return out;
+      },
+    },
+  };
+  const snapVisible = {
+    hasTarget: true, visible: true, muzzleClear: false, aimRayClipsWall: true,
+    pos: { x: 0, y: 0, z: 10 }, lastSeenPos: { x: 0, y: 0, z: 10 },
+  };
+
+  // 1. Killer Wail 5.1 post-40F jump (Tri-Stringer / Bamboozler): must STILL hold charge on wall-clip.
+  const bamboo = makeActor({
+    pos: { x: 0, y: 0, z: 0 }, hp: 100, ink: 80, groundTeam: 1,
+    specialActive: { id: 'killerWail', t: 1.0 },
+    weapon: { kind: 'charger', id: 's3-charger-light', range: 18, catalogRecord: { sourceActor: 'WeaponChargerLight' } },
+    weaponRunner: { charging: true, streaming: false, charge: 0.7 },
+  });
+  const b1 = { mode: 'fight', aimYaw: 0, aimPitch: 0, _perception: snapVisible, _chargeHoldWallT: 0 };
+  const it1 = { fire: false, squid: false, sub: false, jump: true };
+  botCoverTailFireGuard(b1, G, bamboo, it1, 10, 1 / 60);
+  assert.equal(it1.fire, true, 'Killer Wail 5.1 jump must not bypass wall-clip charge hold');
+  assert.ok(b1._chargeHoldWallT > 0);
+
+  // 2. Zipcaster wallCling jump detach: must preserve it.fire=false, it.jump=true without clobbering.
+  const stamperCling = makeActor({
+    pos: { x: 0, y: 0, z: 0 }, hp: 100, ink: 80, groundTeam: 1,
+    specialActive: { id: 'zipcaster', phase: 'ready', wallCling: true, t: 1.0 },
+    weapon: { kind: 'splatana', id: 's3-saber-normal', range: 12, catalogRecord: { sourceActor: 'WeaponSaberNormal' } },
+    weaponRunner: { charging: true, streaming: false, charge: 0.6 },
+  });
+  const b2 = { mode: 'fight', aimYaw: 0, aimPitch: 0, _perception: snapVisible, _chargeHoldWallT: 0 };
+  const it2 = { fire: false, squid: false, sub: false, jump: true };
+  botCoverTailFireGuard(b2, G, stamperCling, it2, 8, 1 / 60);
+  assert.equal(it2.fire, false, 'Zipcaster wallCling jump detach must preserve it.fire=false');
+  assert.equal(it2.jump, true);
+  assert.equal(b2._chargeHoldWallT, 0);
+
+  // 3. Zipcaster NOT wall-clinging with ordinary jump: must still hold charge on wall-clip.
+  const stamperGround = makeActor({
+    pos: { x: 0, y: 0, z: 0 }, hp: 100, ink: 80, groundTeam: 1,
+    specialActive: { id: 'zipcaster', phase: 'ready', wallCling: false, t: 1.0 },
+    weapon: { kind: 'splatana', id: 's3-saber-normal', range: 12, catalogRecord: { sourceActor: 'WeaponSaberNormal' } },
+    weaponRunner: { charging: true, streaming: false, charge: 0.6 },
+  });
+  const b3 = { mode: 'fight', aimYaw: 0, aimPitch: 0, _perception: snapVisible, _chargeHoldWallT: 0 };
+  const it3 = { fire: false, squid: false, sub: false, jump: true };
+  botCoverTailFireGuard(b3, G, stamperGround, it3, 8, 1 / 60);
+  assert.equal(it3.fire, true, 'Non-wallCling Zipcaster jump must keep wall-clip charge hold');
+  assert.ok(b3._chargeHoldWallT > 0);
+});
+
+test('R26-B1: rankedUpdate restores _chargeHoldWallT across speculative update() so Stringer wall-hold times out cleanly', () => {
+  const mkVec = (x = 0, y = 0, z = 0) => ({
+    x, y, z,
+    set(nx, ny, nz) { this.x = nx; this.y = ny; this.z = nz; return this; },
+    lengthSq() { return this.x * this.x + this.y * this.y + this.z * this.z; },
+  });
+  const actor = makeActor({
+    pos: { x: 0, y: 0, z: 0 }, hp: 100, ink: 80, groundTeam: 1, slot: 0, team: 0,
+    aimPoint: mkVec(),
+    weapon: { kind: 'stringer', id: 's3-stringer-normal', range: 18, catalogRecord: { sourceActor: 'WeaponStringerNormal' } },
+    weaponRunner: { charging: true, streaming: false, charge: 1.0 },
+  });
+  const enemy = makeActor({ pos: { x: 0, y: 0, z: 14 }, team: 1, alive: true });
+  const G = {
+    PLAYER: { hp: 100, inkMax: 100, fallDeathY: -10 },
+    level: { blocks: [], groundHeight: () => 0 },
+    physics: {
+      segment(_a, _b, out) {
+        out.hit = true; out.dist = 1.0; out.block = 0; if (out.normal?.set) out.normal.set(0, 0, -1);
+        return out;
+      },
+      los() { return true; },
+    },
+    nav: { valid: false, nodes: [] },
+    match: {
+      ranked: {
+        mode: 'rainmaker',
+        frame: { actors: [{ id: 'a0', pos: actor.pos, team: 0, alive: true }], inputs: {} },
+        rule: {
+          state: { carrier: null },
+          botGoal: () => ({ action: 'barrier', pos: { x: 0, y: 0, z: 10 }, aim: { x: 0, y: 1, z: 10 } }),
+        },
+      },
+    },
+  };
+  function MockBrain() {}
+  MockBrain.prototype.update = function (dt) {
+    // Simulate speculative fight-mode botCoverPostCombat resetting _chargeHoldWallT to 0
+    this.mode = 'fight';
+    this.target = enemy;
+    this.seeTimer = 1.2;
+    this._perception = { hasTarget: true, visible: true, muzzleClear: true, canLobOverCover: true, pos: enemy.pos, lastSeenPos: enemy.pos };
+    this._chargeHoldWallT = 0;
+    this._tail(dt, mkVec(), 0, 0, 10, false);
+  };
+  MockBrain.prototype._tail = function (dt, _mv, _yaw, _pitch, aimDist, _moving) {
+    botCoverTailFireGuard(this, G, this.a, this.a.intent, aimDist, dt);
+  };
+  MockBrain.prototype._steer = function () { return mkVec(); };
+  MockBrain.prototype._pathTo = function () { return true; };
+  MockBrain.prototype._wet = function () { return false; };
+  MockBrain.prototype._edgeGuard = function () {};
+
+  const unwrap = installRankedBots({ G, BotBrain: MockBrain, PLAYER: G.PLAYER, nativeTower: null });
+  try {
+    const brain = new MockBrain();
+    brain.a = actor;
+    brain.mode = 'ranked';
+    brain.target = enemy;
+    brain.seeTimer = 1.2;
+    brain.aimYaw = 0;
+    brain.aimPitch = 0;
+    brain._chargeHoldWallT = 0;
+    let cancelledAt = -1;
+    for (let i = 0; i < 40; i++) {
+      actor.intent = { fire: false, squid: false, jump: false, sub: false, move: mkVec() };
+      brain.update(1 / 60);
+      if (actor.intent.squid === true && actor.intent.fire === false) {
+        cancelledAt = i;
+        break;
+      }
+    }
+    assert.ok(cancelledAt >= 20 && cancelledAt < 40, `Stringer barrier wall-clip must accumulate _chargeHoldWallT across speculative ticks and cancel around 0.45s (got tick ${cancelledAt})`);
+  } finally {
+    unwrap();
+  }
+});
+
+test('R26-C1: stale _jitterState resets on botCoverResetState, mode exit, and target switch', () => {
+  const actor = makeActor({ pos: { x: 0, y: 0, z: 0 }, hp: 100, ink: 80, lastDamage: 0.05 });
+  const enemyA = makeActor({ pos: { x: 0, y: 0, z: 10 }, team: 1 });
+  const enemyB = makeActor({ pos: { x: 0, y: 0, z: -10 }, team: 1 });
+  const G = {
+    PLAYER: { hp: 100, inkMax: 100, fallDeathY: -10 },
+    level: { blocks: [], groundHeight: () => 0 },
+    physics: { segment(_a, _b, out) { out.hit = false; return out; }, los() { return true; } },
+  };
+  const snapA = { hasTarget: true, visible: true, pos: enemyA.pos, lastSeenPos: enemyA.pos };
+  const brain = {
+    a: actor, mode: 'fight', target: enemyA, _coverTargetRef: enemyA, _perception: snapA,
+    _jitterState: { hasPrev: true, dirX: 1, dirZ: 0, latSign: 1, dwellT: 0.0 },
+  };
+
+  // 1. botCoverResetState resets stale heading so new fight reversal (-1, 0) is NOT hijacked back to (+1, 0).
+  botCoverResetState(brain);
+  assert.equal(brain._jitterState.hasPrev, false);
+  const move1 = { x: -1, y: 0, z: 0 };
+  botCoverPreTailClearance(brain, G, actor, 1 / 60, move1, { jump: false });
+  assert.ok(move1.x < -0.5, 'new fight after reset must keep intended (-1, 0) heading');
+
+  // 2. Leaving fight mode resets _jitterState.
+  brain._jitterState = { hasPrev: true, dirX: 1, dirZ: 0, latSign: 1, dwellT: 0.0 };
+  brain.mode = 'retreat';
+  botCoverPreTailClearance(brain, G, actor, 1 / 60, { x: -1, y: 0, z: 0 }, { jump: false });
+  assert.equal(brain._jitterState.hasPrev, false, 'retreat mode exit must clear stale _jitterState');
+
+  // 3. Target switch in botCoverUpdatePerception resets _jitterState.
+  brain.mode = 'fight';
+  brain._perception = null;
+  brain._coverTargetRef = enemyA;
+  brain._jitterState = { hasPrev: true, dirX: 1, dirZ: 0, latSign: 1, dwellT: 0.0 };
+  brain.target = enemyB;
+  botCoverUpdatePerception(brain, G, actor, 1 / 60);
+  assert.equal(brain._jitterState.hasPrev, false, 'target switch must clear stale _jitterState');
 });
