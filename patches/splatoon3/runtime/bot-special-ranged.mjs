@@ -446,8 +446,8 @@ export function driveRangedSpecial(c) {
   const active=c.state?.id===c.special;
   if(!active){
     if(it)it.special=false;
-    const bTgt=c.special==='tentaMissiles'&&!c.enemy&&c.brain?.seeTimer>0&&c.brain?.target?.alive&&c.brain.target.team!==actor.team&&!c.brain.target.botBossTarget?c.brain.target:null;
-    const missilePos=bTgt?(recentLockPoint(c,2.5)||recentSighting(c,2.5)||(c.brain.hasLastSeen&&finitePoint(c.brain.lastSeenPos)?c.brain.lastSeenPos:(c.brain.seeTimer>0&&finitePoint(bTgt.pos)?bTgt.pos:null))):null;
+    const bTgt=c.special==='tentaMissiles'&&!c.enemy&&c.brain?.seeTimer>0&&c.brain?.target&&c.brain.target.team!==actor.team&&!c.brain.target.botBossTarget?c.brain.target:null;
+    const missilePos=bTgt?(recentLockPoint(c,2.5)||recentSighting(c,2.5)||(c.brain.hasLastSeen&&finitePoint(c.brain.lastSeenPos)?c.brain.lastSeenPos:(c.brain.seeTimer>0&&c.brain._trackedTarget&&finitePoint(c.brain._trackedTarget().pos)?c.brain._trackedTarget().pos:null))):null;
     if((!c.enemy&&!missilePos)||((c.special==='tentaMissiles'||c.special==='killerWail')&&c.enemy?.botBossTarget))return true;
     const [near,far,height]=LIMITS[c.special];
     const dist=c.enemy?c.distance:Math.hypot(missilePos.x-actor.pos.x,missilePos.z-actor.pos.z);
@@ -507,8 +507,8 @@ export function driveRangedSpecial(c) {
   }
   if(c.special==='tentaMissiles'){
     if(s.phase==='launching'){stop(c);m.rangedLockTime=0;m.rangedLockTarget=null;return true;}
-    const bTgt=!enemy&&!(m.rangedSeenAge>1.5)&&c.brain?.seeTimer>0&&c.brain?.target?.alive&&c.brain.target.team!==actor.team&&!c.brain.target.botBossTarget?c.brain.target:null;
-    const p=enemy?.pos||recentLockPoint(c)||(bTgt&&c.brain.hasLastSeen&&finitePoint(c.brain.lastSeenPos)?c.brain.lastSeenPos:(bTgt&&finitePoint(bTgt.pos)?bTgt.pos:null));
+    const bTgt=!enemy&&!(m.rangedSeenAge>1.5)&&c.brain?.seeTimer>0&&c.brain?.target&&c.brain.target.team!==actor.team&&!c.brain.target.botBossTarget?c.brain.target:null;
+    const p=enemy?.pos||recentLockPoint(c)||(bTgt&&c.brain.hasLastSeen&&finitePoint(c.brain.lastSeenPos)?c.brain.lastSeenPos:(bTgt&&c.brain._trackedTarget&&finitePoint(c.brain._trackedTarget().pos)?c.brain._trackedTarget().pos:null));
     const target=enemy||m.rangedSeenTarget||bTgt;
     if(!p||target?.botBossTarget){m.rangedLockTime=0;m.rangedLockTarget=null;roam(c,.85);return true;}
     aim(c,p,.7);
