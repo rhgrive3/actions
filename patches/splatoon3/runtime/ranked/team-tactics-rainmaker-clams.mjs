@@ -698,19 +698,24 @@ export function getClamsPlan(ctx) {
   let focusMode = false;
   if (enemyOpen || enemyBreaking) {
     focusMode = true;
-    slots = needDefense
-      ? [
-        { role: ROLES.OBJECTIVE_PRIMARY, tag: 'clam-dunk', slotIndex: 0 },
-        { role: ROLES.OBJECTIVE_PRIMARY, tag: 'clam-dunk', slotIndex: 1 },
-        { role: ROLES.OBJECTIVE_PRIMARY, tag: 'clam-dunk', slotIndex: 2 },
-        { role: ROLES.ANCHOR_DEFEND, tag: 'clam-defend', slotIndex: 3 },
-      ]
-      : [
+    if (needDefense) {
+      const nAllies = (allies || []).length;
+      const attackCount = nAllies >= 2 ? Math.min(3, nAllies - 1) : Math.min(3, nAllies || 1);
+      slots = [];
+      for (let i = 0; i < attackCount; i++) {
+        slots.push({ role: ROLES.OBJECTIVE_PRIMARY, tag: 'clam-dunk', slotIndex: i });
+      }
+      if (nAllies >= 2) {
+        slots.push({ role: ROLES.ANCHOR_DEFEND, tag: 'clam-defend', slotIndex: slots.length });
+      }
+    } else {
+      slots = [
         { role: ROLES.OBJECTIVE_PRIMARY, tag: 'clam-dunk', slotIndex: 0 },
         { role: ROLES.OBJECTIVE_PRIMARY, tag: 'clam-dunk', slotIndex: 1 },
         { role: ROLES.OBJECTIVE_PRIMARY, tag: 'clam-dunk', slotIndex: 2 },
         { role: ROLES.VANGUARD_ESCORT, tag: 'clam-escort', slotIndex: 3 },
       ];
+    }
   } else if (needDefense) {
     focusMode = defenseUrgent;
     slots = [
@@ -911,10 +916,8 @@ export function getClamsPlan(ctx) {
         claimedClams.add(clam.id);
         const cPos = pos3(clam.pos);
         pushUsed(used, cPos);
-        const snapped = navCache?.nearestPlayable?.(cPos);
-        const collectPos = snapped && Math.hypot(snapped[0]-cPos[0],snapped[1]-cPos[1],snapped[2]-cPos[2]) <= 0.7 ? snapped : cPos;
         return {
-          goal: { pos: collectPos, action: 'collect', aim: cPos.slice() },
+          goal: { pos: cPos, action: 'collect', aim: cPos.slice() },
           duelMaxDist: 15,
           suppressAdvanceDuel: false,
         };

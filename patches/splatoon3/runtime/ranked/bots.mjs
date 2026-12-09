@@ -289,7 +289,7 @@ function rainmakerBarrierApproach(brain, objective, shieldAim, frame, G, standOf
   if (!nav?.nodes?.length || typeof nav.nearest !== 'function' || typeof nav.path !== 'function') return null;
   const center = point(shieldAim) || objective;
   const target = [center.x, center.y + 1, center.z];
-  const rawFamily = botRawWeaponFamily(actor.weapon, actor.weapon?.behaviorKind || actor.weapon?.kind || 'shooter');
+  const rawFamily = typeof botRawWeaponFamily === 'function' ? botRawWeaponFamily(actor.weapon, actor.weapon?.behaviorKind || actor.weapon?.kind || 'shooter') : (actor.weapon?.behaviorKind || actor.weapon?.kind || 'shooter');
   const rawRange = rawFamily === 'charger' && Number.isFinite(actor.weapon?.rangeMax)
     ? actor.weapon.rangeMax * 0.9
     : Number.isFinite(actor.weapon?.range)

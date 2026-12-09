@@ -747,3 +747,106 @@ test('R3 regression: Clams tucked attack basket with stale pendingBreak does not
   assert.ok(defenders.length >= 2, 'must assign 2 defenders (ANCHOR_DEFEND + VANGUARD_ESCORT) when own basket is open and attack basket is tucked');
   assert.ok(results.every(r => r.goal.action !== 'carry'), 'must not send small-clam holders to carry toward tucked attack basket');
 });
+
+test('Devin regression: Clams collect goal keeps exact clam coordinates instead of snapping to nav node', () => {
+  const team0 = [
+    makeActor('dc0', 0, 0, { kind: 'shooter', range: 12 }, [0, 0, 0]),
+    makeActor('dc1', 0, 1, { kind: 'shooter', range: 12 }, [3, 0, 0]),
+    makeActor('dc2', 0, 2, { kind: 'roller', range: 8 }, [-3, 0, 0]),
+    makeActor('dc3', 0, 3, { kind: 'charger', range: 26 }, [0, 0, -10]),
+  ];
+  const G = {
+    actors: [...team0, makeActor('de0', 1, 0, { kind: 'shooter', range: 12 }, [0, 0, 20])],
+    nav: {
+      nodes: [{ id: 0, x: 3.5, y: 0, z: -19.5, nb: [] }],
+      validIds: [0],
+      nearest: () => 0,
+    },
+    time: 10.0,
+  };
+  const engine = {
+    mode: 'clams',
+    elapsed: 10.0,
+    counts: [100, 100],
+    overtime: false,
+    stage: { clams: { goals: [[0, 0, 18], [0, 0, -18]] } },
+    rule: {
+      state: {
+        baskets: [
+          { barrierOpen: false, pendingBreak: null, tucked: false, cooldown: 0, goal: [0, 0, 18] },
+          { barrierOpen: false, pendingBreak: null, tucked: false, cooldown: 0, goal: [0, 0, -18] },
+        ],
+        inventories: { dc0: { team: 0, small: 0, power: false }, dc1: { team: 0, small: 0, power: false }, dc2: { team: 0, small: 0, power: false }, dc3: { team: 0, small: 0, power: false } },
+        clams: [{ id: 'clam_exact', kind: 'small', grounded: true, pos: [3.2, 0, -20.0] }],
+      },
+    },
+  };
+  const frame = { actors: G.actors.map(a => ({ id: a.nid, team: a.team, alive: a.alive, pos: [a.pos.x, a.pos.y, a.pos.z] })) };
+  const res = resolveRankedTeamGoal(makeBrain(team0[0]), null, engine, frame, G);
+  assert.equal(res.goal.action, 'collect');
+  assert.deepEqual(res.goal.pos, [3.2, 0, -20.0]);
+});
+
+test('Devin regression: Clams preserves ANCHOR_DEFEND slot when enemyOpen/enemyBreaking + needDefense with 2-3 alive allies', () => {
+  for (const aliveCount of [2, 3]) {
+    const team0 = Array.from({ length: aliveCount }, (_, i) =>
+      makeActor(`da${i}`, 0, i, i === aliveCount - 1 ? { kind: 'charger', range: 26 } : { kind: 'shooter', range: 12 }, [0, 0, -6 + i * 2])
+    );
+    const enemy0 = makeActor('de_pwr', 1, 0, { kind: 'shooter', range: 12 }, [0, 0, -15]);
+    const G = { actors: [...team0, enemy0], nav: makeNav(), time: 45.0 };
+    const engine = {
+      mode: 'clams',
+      elapsed: 45.0,
+      counts: [100, 100],
+      overtime: false,
+      stage: { clams: { goals: [[0, 0, 18], [0, 0, -18]] } },
+      rule: {
+        state: {
+          baskets: [
+            { barrierOpen: true, pendingBreak: null, tucked: false, cooldown: 0, goal: [0, 0, 18] },
+            { barrierOpen: false, pendingBreak: null, tucked: false, cooldown: 0, goal: [0, 0, -18] },
+          ],
+          inventories: {
+            ...Object.fromEntries(team0.map(a => [a.nid, { team: 0, small: 3, power: false }])),
+            de_pwr: { team: 1, small: 0, power: true },
+          },
+          clams: [],
+        },
+      },
+    };
+    const frame = { actors: G.actors.map(a => ({ id: a.nid, team: a.team, alive: a.alive, pos: [a.pos.x, a.pos.y, a.pos.z] })) };
+    const results = team0.map(a => resolveRankedTeamGoal(makeBrain(a), null, engine, frame, G));
+    assert.ok(results.some(r => r.role === ROLES.ANCHOR_DEFEND && r.goal.action === 'defend'),
+      `must keep 1 ANCHOR_DEFEND defender when aliveCount=${aliveCount}`);
+  }
+});
+
+test('Devin regression: Tower subtracts non-assignable own riders (human player) from bot rideSlots', () => {
+  const bot1 = makeActor('tb1', 0, 1, { kind: 'shooter', range: 12 }, [0, 0, 4]);
+  const bot2 = makeActor('tb2', 0, 2, { kind: 'roller', range: 8 }, [3, 0, 2]);
+  const bot3 = makeActor('tb3', 0, 3, { kind: 'charger', range: 26 }, [0, 0, -8]);
+  bot1.onTower = false; bot2.onTower = false; bot3.onTower = false;
+  const human = makeActor('player', 0, 0, { kind: 'shooter', range: 12 }, [0, 1, 0]);
+  human.isPlayer = true; human.onTower = true;
+  const G = { actors: [human, bot1, bot2, bot3, makeActor('te0', 1, 0, { kind: 'shooter', range: 12 }, [0, 0, 14])], nav: makeNav(), time: 20.0 };
+  const engine = {
+    mode: 'tower',
+    elapsed: 20.0,
+    counts: [100, 100],
+    overtime: false,
+    stage: { tower: { halfSize: 1.4, path: [[0, 0, -15], [0, 0, 0], [0, 0, 15]] } },
+    rule: {
+      state: {
+        position: [0, 1, 0],
+        riders: [1, 0],
+        checkpointIndex: [0, 0],
+        checkpointCleared: [[false], [false]],
+        checkpointProgress: [[0], [0]],
+      },
+    },
+  };
+  const frame = { actors: G.actors.map(a => ({ id: a.nid, team: a.team, alive: a.alive, onTower: a.onTower, pos: [a.pos.x, a.pos.y, a.pos.z] })) };
+  const results = [bot1, bot2, bot3].map(b => resolveRankedTeamGoal(makeBrain(b), null, engine, frame, G));
+  assert.ok(results.every(r => r.role !== ROLES.OBJECTIVE_PRIMARY && r.goal.action !== 'ride'),
+    'when human player already rides Tower in normal interval, all 3 bots must escort/flank/overwatch instead of riding');
+});

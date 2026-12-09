@@ -433,14 +433,17 @@ export function getTowerPlan(ctx) {
   const enemyCount = finite(ctx.engine?.counts?.[enemy], 100);
   const focusMode = overtime || (ownRiders === 0 && enemyRiders === 0 && enemyCount <= 20);
 
-  let rideSlots = 1;
+  const botRiderCount = allies.filter((a) => isActorOnTower(a, towerPos, halfSize)).length;
+  const nonAssignableOwnRiders = Math.max(0, ownRiders - botRiderCount);
+  let desiredTotalRiders = 1;
   if (ownRiders === 0 && enemyRiders === 0) {
-    rideSlots = Math.min(2, n);
+    desiredTotalRiders = Math.min(2, n);
   } else if (n >= 2 && atCheckpoint && (ctx.allAllies?.length ?? allies.length) > enemyAliveCount) {
-    rideSlots = 2;
+    desiredTotalRiders = 2;
   } else if (n >= 2 && overtime && overtimeTeam === team && ownRiders === 0) {
-    rideSlots = 2;
+    desiredTotalRiders = 2;
   }
+  const rideSlots = Math.max(0, desiredTotalRiders - nonAssignableOwnRiders);
 
   const slots = [];
   for (let i = 0; i < Math.min(n, rideSlots); i++) {
