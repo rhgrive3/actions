@@ -67,6 +67,13 @@ function safeFloor(c,p,knownFloor) {
   WATER_PROBE.pos=null;
   return !wet;
 }
+function nearWater(c,p) {
+  if(!c.brain?._nearWater||!finitePoint(p))return false;
+  WATER_PROBE.pos=p;
+  const wet=!!c.brain._nearWater(WATER_PROBE,1.5);
+  WATER_PROBE.pos=null;
+  return wet;
+}
 function aim(c,p,height=.7,lead=0) {
   AIM_OPTS.height=height;AIM_OPTS.lead=lead;
   c.aimAt?.(p,AIM_OPTS);
@@ -102,7 +109,19 @@ function navFallbackMove(c,scale) {
   // forward fallback into the direction followNav just rejected. Only when
   // every probed direction is unsafe keep the original fallback, which is
   // what prevents the inkVac freeze (never stop dead here).
-  if(!strafe(c,_navPt,s))c.move?.set(dx/d*s,0,dz/d*s);
+  // p4fix R-L1 (review m4-on-m8-p4fix): ctx.safePath checks drops/LOS but
+  // not water, so require the sidestep's probe points to be dry as well.
+  // The wrap is scoped to this strafe call and restored in finally; if the
+  // brain has no _nearWater the previous probe behaviour is kept as-is.
+  let sidestepped=false;
+  const origSafePath=c.safePath;
+  if(typeof origSafePath==='function'&&c.brain?._nearWater){
+    c.safePath=(pt,maxDistance)=>origSafePath(pt,maxDistance)&&!nearWater(c,pt);
+    try{sidestepped=strafe(c,_navPt,s);}finally{c.safePath=origSafePath;}
+  }else{
+    sidestepped=strafe(c,_navPt,s);
+  }
+  if(!sidestepped)c.move?.set(dx/d*s,0,dz/d*s);
   // Match followNav's look steering so the bot faces its travel direction.
   if(!c.enemy&&!c.aimChanged&&typeof c.aimAt==='function')c.aimAt(_navPt,{height:.7});
   return true;
