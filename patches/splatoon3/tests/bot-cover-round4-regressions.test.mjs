@@ -3873,3 +3873,117 @@ test('R31-A2: botCoverTailFireGuard honors intentional fight-mode squid-cancel (
   assert.equal(itRpen.squid, true);
   assert.equal(bRpen._chargeHoldWallT, 0);
 });
+
+test('R32-B1: stale previous-tick _footPaint does not bypass botCoverPostCombat blocked-lob suppression', () => {
+  const G = {
+    PLAYER: { hp: 100, inkMax: 100, fallDeathY: -10 },
+    level: { blocks: [{ x0: -2, x1: 2, y0: 0, y1: 4, z0: 2, z1: 3 }], groundHeight: () => 0 },
+    physics: {
+      segment(_a, _b, out) { if (out) { out.hit = true; out.dist = 1.5; out.block = 0; out.normal.set(0, 0, -1); return out; } return { hit: true }; },
+      los() { return false; },
+    },
+  };
+  const slosher = { id: 'slosher', kind: 'slosher', range: 12 };
+  const actor = makeActor({ pos: { x: 0, y: 0, z: 0 }, hp: 100, ink: 90, weapon: slosher });
+  const st = { coverShots: 1 };
+  const brain = {
+    a: actor, mode: 'fight', _footPaint: true, _coverTick: 1, _coverShotReservation: st,
+    _perception: { hasTarget: true, visible: true, muzzleClear: false, canLobOverCover: false, occluderBlock: 0, pos: { x: 0, y: 0, z: 8 }, lastSeenPos: { x: 0, y: 0, z: 8 } },
+  };
+  const it = { fire: true, squid: false, sub: false };
+  const move = { x: 0, y: 0, z: 0, set(nx, ny, nz) { this.x = nx; this.y = ny; this.z = nz; } };
+  botCoverPostCombat(brain, G, actor, 1 / 60, move, it, 0, 0, 8, 12, false);
+  assert.equal(it.fire, false, 'stale _footPaint from tick N-1 must not bypass blocked-lob suppression');
+  assert.equal(st.coverShots, 0, 'suppressed cover shot must be refunded');
+});
+
+test('R32-B2: rankedUpdate preserves _pendingCoverShotReservation across !steered fallback oldTail so tail special cancellation refunds coverShots', () => {
+  const mkVec = (x = 0, y = 0, z = 0) => ({
+    x, y, z,
+    set(nx, ny, nz) { this.x = nx; this.y = ny; this.z = nz; return this; },
+    lengthSq() { return this.x * this.x + this.y * this.y + this.z * this.z; },
+  });
+  const blaster = { id: 'blaster', kind: 'blaster', range: 10.5, splashRadius: 3.0 };
+  const actor = makeActor({ pos: { x: 0, y: 0, z: 0 }, hp: 100, ink: 90, groundTeam: 1, slot: 0, team: 0, weapon: blaster, aimPoint: mkVec() });
+  const enemy = makeActor({ pos: { x: 0, y: 0, z: 10.5 }, team: 1, alive: true });
+  const G = {
+    PLAYER: { hp: 100, inkMax: 100, fallDeathY: -10 },
+    level: { blocks: [], groundHeight: () => 0 },
+    physics: { segment(_a, _b, out) { if (out) { out.hit = false; return out; } return { hit: false }; }, los() { return true; } },
+    nav: { valid: false, nodes: [] },
+    match: {
+      ranked: {
+        mode: 'zones',
+        frame: { actors: [{ id: 'a0', pos: actor.pos, team: 0, alive: true }], inputs: {} },
+        // Invalid NaN goal.pos forces steerRanked to return false and fall back to oldTail.apply
+        rule: { state: {}, botGoal: () => ({ action: 'paint', pos: { x: NaN, y: 0, z: NaN } }) },
+      },
+    },
+  };
+  const blasterState = { coverShots: 0 };
+  function MockBrain() {}
+  MockBrain.prototype.update = function (dt) {
+    this.mode = 'fight';
+    this.target = enemy;
+    this.seeTimer = 0.5;
+    this._perception = { hasTarget: true, visible: false, hidden: true, muzzleClear: false, canLobOverCover: true, lastSeenAge: 0.3, pos: enemy.pos, lastSeenPos: enemy.pos };
+    blasterState.coverShots += 1;
+    this._coverShotReservation = blasterState;
+    this.a.intent.fire = true;
+    botCoverPostCombat(this, G, this.a, dt, mkVec(), this.a.intent, 0, 0, 10.5, 10.5, false);
+    this._tail(dt, mkVec(), 0, 0, 10.5, true);
+  };
+  MockBrain.prototype._tail = function (dt) {
+    // Simulate special activation inside fallback _tail cancelling fire before botCoverTailFireGuard
+    this.a.intent.fire = false;
+    this.a.intent.special = true;
+    botCoverTailFireGuard(this, G, this.a, this.a.intent, 10.5, dt);
+  };
+  MockBrain.prototype._steer = function () { return mkVec(); };
+  MockBrain.prototype._pathTo = function () { return true; };
+  MockBrain.prototype._wet = function () { return false; };
+  MockBrain.prototype._edgeGuard = function () {};
+
+  const unwrap = installRankedBots({ G, BotBrain: MockBrain, PLAYER: G.PLAYER, nativeTower: null });
+  try {
+    const brain = new MockBrain();
+    brain.a = actor;
+    brain.mode = 'ranked';
+    brain.target = enemy;
+    actor.intent = { fire: false, squid: false, jump: false, sub: false, special: false, move: mkVec() };
+    brain.update(1 / 60);
+    assert.equal(blasterState.coverShots, 0, '!steered fallback oldTail special cancel must refund coverShots');
+    assert.equal(brain._pendingCoverShotReservation, null);
+  } finally {
+    unwrap();
+  }
+});
+
+test('R32-D1: botCoverSelectRetreat bypasses search for _rankedCarrier and throttles successful retreat searches for 0.35s on Clam throw', () => {
+  let losCalls = 0;
+  const actor = makeActor({ pos: { x: 0, y: 0, z: 0 }, hp: 20, ink: 80 });
+  const G = {
+    level: { groundHeight: () => 0, fallDeathY: -10 },
+    physics: { los() { losCalls++; return false; }, bodyFits: () => true },
+    paint: { regionStats: () => ({ n: 10, own: 8, empty: 2, enemy: 0 }) },
+    nav: { valid: false, nodes: [] },
+  };
+  const snap = { hasTarget: true, visible: true, pos: { x: 0, y: 0, z: 10 } };
+
+  // 1. Rainmaker carrier returns true immediately with 0 LOS calls
+  const carrierBrain = { a: actor, t: 5.0, _rankedCarrier: true, _perception: snap, _pathTo: () => true };
+  assert.equal(botCoverSelectRetreat(carrierBrain, G, actor), true);
+  assert.equal(losCalls, 0, 'Rainmaker carrier must skip retreat search completely');
+
+  // 2. Clam Blitz thrower: first success runs search and throttles subsequent ticks for 0.35s
+  const clamBrain = { a: actor, t: 5.0, _rankedAction: 'throw', _perception: snap, _pathTo: () => true };
+  assert.equal(botCoverSelectRetreat(clamBrain, G, actor), true);
+  const callsAfterFirst = losCalls;
+  assert.ok(callsAfterFirst > 0);
+  for (let i = 1; i <= 15; i++) {
+    clamBrain.t = 5.0 + i / 60;
+    botCoverResetState(clamBrain, true);
+    assert.equal(botCoverSelectRetreat(clamBrain, G, actor), true);
+  }
+  assert.equal(losCalls, callsAfterFirst, 'successful retreat search must be throttled for 0.35s across speculative ranked discards');
+});

@@ -125,21 +125,27 @@ export function botCoverSelectRetreat(brain, G, actor) {
   if (!brain) return false;
   resetCoverPeekState(brain);
   brain._terrainHoldHighGround = false;
+  if (brain._rankedCarrier) return true;
   if (!isEnabled('terrain') || !G || !actor) return false;
   const nowT = Number.isFinite(brain.t) ? brain.t : 0;
   const failUntil = brain._coverRetreatFailUntil || 0;
-  if (nowT < failUntil && nowT >= failUntil - 1.0) return false;
+  if (nowT < failUntil && nowT >= failUntil - 1.0) {
+    return Boolean(brain._coverRetreatLastOk && brain._rankedAction === 'throw');
+  }
   const snap = brain._perception;
   const found = selectTacticalRetreatGoal(brain, G, actor, snap, _retreatGoal);
   if (!found || typeof brain._pathTo !== 'function') {
+    brain._coverRetreatLastOk = false;
     brain._coverRetreatFailUntil = nowT + 0.35;
     return false;
   }
   if (!brain._pathTo(_retreatGoal, 0.5)) {
+    brain._coverRetreatLastOk = false;
     brain._coverRetreatFailUntil = nowT + 0.35;
     return false;
   }
-  brain._coverRetreatFailUntil = 0;
+  brain._coverRetreatLastOk = true;
+  brain._coverRetreatFailUntil = nowT + 0.35;
   brain.repath = 1.0;
   return true;
 }
@@ -238,7 +244,7 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
   // accidentally discharging them into the obstruction.
   const isRollingPaint = Boolean((profile?.family === 'roller' || profile?.family === 'brush') && wr?.rolling);
   const blockedByTowerPole = isTowerRider && snap.visible && isTowerPoleBlock(G, snap.occluderBlock);
-  if (isEnabled('ballistics') && profile?.isLobCapable && !isRollingPaint && snap.muzzleClear === false && !snap.canLobOverCover && !blockedByTowerPole && brain.mode === 'fight' && !brain._footPaint) {
+  if (isEnabled('ballistics') && profile?.isLobCapable && !isRollingPaint && snap.muzzleClear === false && !snap.canLobOverCover && !blockedByTowerPole && brain.mode === 'fight') {
     if (wr?.charging && (brain._chargeHoldWallT || 0) < 0.45) {
       it.fire = true;
       it.squid = false;

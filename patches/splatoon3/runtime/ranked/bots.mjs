@@ -876,7 +876,9 @@ export function installRankedBots(api = {}) {
     botCoverResetState(this, true);
     const steered = steerRanked(this, dt, goal, engine, frame, G, api.PLAYER, api.nativeTower);
     if (!steered && nativeTail && typeof oldTail === 'function') {
+      this._pendingCoverShotReservation = pendingCoverShot;
       oldTail.apply(this, nativeTail);
+      this._pendingCoverShotReservation = null;
     } else if (pendingCoverShot) {
       pendingCoverShot.coverShots = Math.max(0, pendingCoverShot.coverShots - 1);
     }
