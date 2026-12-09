@@ -221,6 +221,13 @@ function navFallbackMove(c,scale) {
 function roam(c,scale=1) {
   const p=recentSighting(c,2.5);
   if(p&&Math.hypot(p.x-c.actor.pos.x,p.z-c.actor.pos.z)>2&&Math.abs(p.y-c.actor.pos.y)<=3&&c.moveToward?.(p,scale)){aim(c,p,.7);return true;}
+  // ext4 (CodeRabbit 4861472372): an active ext2 retreat latch outranks
+  // ordinary navigation. Retreating can make followNav's short (+0.75m)
+  // probe pass again; without this check followNav would command forward
+  // movement and resume wall-press long before the 0.4s latch expires.
+  // navFallbackMove decrements the latch and re-probes the reverse point
+  // every tick; non-inkVac specials fall through (it returns false).
+  if((c.memory?._nvRetreatT||0)>0&&navFallbackMove(c,scale))return true;
   if(followNav(c,scale))return true;
   if(navFallbackMove(c,scale))return true;
   stop(c);return false;

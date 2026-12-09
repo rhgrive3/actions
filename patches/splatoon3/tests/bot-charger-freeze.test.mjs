@@ -324,3 +324,29 @@ test('charger-freeze ext3: replanned path resets wall-press watch and may be dro
   assert.equal(Math.hypot(last.move.x, last.move.z), 0, 'new path trapped stop stands still');
   assert.equal(shared.brain.path, null, 'new path must be droppable again');
 });
+
+test('charger-freeze ext4: retreat latch is not preempted by followNav short probe (CodeRabbit 4861472372)', () => {
+  // Corridor along +x: forward probes pass only once the actor has
+  // retreated far enough that the +0.75m probe lands before the wall
+  // face (x<0.4); flank probes (perpendicular, |z|>=0.75) always fail.
+  // The actor actually moves while retreating (engine applies the move;
+  // the wall blocks forward progress). Without latch priority in roam(),
+  // followNav() succeeds mid-retreat via the short probe and commands
+  // forward movement long before the 0.4s latch expires.
+  const shared = sharedRoamParts('charger');
+  const safePath = (pt) => Math.abs(pt.z) < 0.5 && pt.x < 0.4;
+  const moves = [];
+  for (let i = 0; i < 70; i++) {
+    const intent = inkVacRoamScenario('charger', 'inkVac', safePath, () => false, shared);
+    moves.push([intent.move.x, intent.move.z]);
+    if (intent.move.x < 0) shared.actor.pos.x += intent.move.x * 0.1;
+  }
+  for (let i = 0; i < 30; i++) {
+    assert.ok(Math.abs(moves[i][0] - 0.8) < 1e-9,
+      `tick ${i}: wall pressed before escalation (got ${moves[i]})`);
+  }
+  for (let i = 30; i < 54; i++) {
+    assert.ok(moves[i][0] < -0.1 && Math.abs(moves[i][1]) < 1e-9,
+      `tick ${i}: retreat latch must not be preempted by followNav (got ${moves[i]})`);
+  }
+});
