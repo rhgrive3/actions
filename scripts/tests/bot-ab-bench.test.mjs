@@ -8,7 +8,7 @@ import test from 'node:test';
 // Synthetic stats fixtures below have no .meta.jsonl receipts.
 process.env.BOT_AB_ALLOW_UNVERIFIED = '1';
 import { shooterSchedule, mixedSchedule, CATALOG66, TARGET17 } from '../benchmarks/bot-ab-schedule.mjs';
-import { applySpecialGainEvent, shouldRunTick, softPushActors, pinRepoSourceEnv, ZONES_OVERTIME_LIMIT_SECONDS } from '../benchmarks/bot-ab-bench.mjs';
+import { applySpecialGainEvent, shouldRunTick, softPushActors, pinRepoSourceEnv, regulationTicks, ZONES_OVERTIME_LIMIT_SECONDS } from '../benchmarks/bot-ab-bench.mjs';
 import { readRows } from '../benchmarks/bot-ab-stats.mjs';
 import { sourceIdentity } from '../benchmarks/bot-ab-bench.mjs';
 
@@ -99,6 +99,23 @@ test('H2: tick loop continues only while zones overtime is unresolved', () => {
   assert.equal(shouldRunTick(1800, 1800, { winner: null, overtime: true }), true, 'overtime continues past regulation');
   assert.equal(shouldRunTick(1800 + 300 * 60 - 1, 1800, { winner: null, overtime: true }), true);
   assert.equal(shouldRunTick(1800, 1800, { winner: 1, overtime: true }), false, 'a decided overtime ends the loop');
+});
+
+// Ext2 (Devin 4858637467 / HeyDeer 4858844049): fractional-second zones tasks
+// must run the ranked clock to zero. Math.round(20.001*60) = 1200 leaves ~0.001s
+// unprocessed (no winner, no overtime, save-time assert); ceil gives the engine
+// the tick that reaches time-up. Turf tick count is unchanged.
+test('ext2: zones regulation ticks round up so fractional durations reach time-up, turf unchanged', () => {
+  assert.equal(Math.round(20.001 * 60), 1200, 'premise: round-to-nearest drops the fractional tick');
+  assert.ok(1200 / 60 < 20.001 && 1201 / 60 >= 20.001, 'premise: 1200 ticks cannot reach the ranked clock zero');
+  assert.equal(regulationTicks('zones', 20.001), 1201, 'zones fractional duration reaches time-up');
+  assert.equal(regulationTicks('zones', 90.04), 5403, 'Devin example: 90.04s must not end 0.0067s early');
+  assert.equal(regulationTicks('zones', 20), 1200, 'whole-second zones unchanged');
+  assert.equal(regulationTicks('turf', 20.001), 1200, 'turf keeps the existing round-to-nearest count');
+  assert.equal(regulationTicks('turf', 20), 1200, 'whole-second turf unchanged');
+  // The extra regulation tick actually runs before the loop may end unresolved:
+  assert.equal(shouldRunTick(1200, regulationTicks('zones', 20.001), { winner: null, overtime: false }), true,
+    'the tick that processes time-up is inside the loop budget');
 });
 
 test('H2: a zones match that reaches overtime runs past regulation to a winner', () => {

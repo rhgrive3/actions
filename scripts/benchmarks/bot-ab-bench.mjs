@@ -197,6 +197,17 @@ export function shouldRunTick(tick, ticks, ranked) {
   return tick < ticks || (ranked !== null && ranked.winner === null && ranked.overtime);
 }
 
+// Ext2 review (Devin 4858637467 / HeyDeer 4858844049): Math.round(durationSec*60)
+// can round DOWN for fractional-second zones tasks (20.001s -> 1200 ticks,
+// ~0.001s of ranked clock left), so the loop ended before RankedEngine ever
+// processed time-up: no winner, no overtime, and the save-time assert failed.
+// Zones regulation ticks therefore round UP so the ranked clock is always run
+// to zero and the engine's own time-up/overtime decision happens. Turf keeps
+// the existing round-to-nearest tick count unchanged.
+export function regulationTicks(mode, durationSec) {
+  return mode === 'zones' ? Math.ceil(durationSec * 60) : Math.round(durationSec * 60);
+}
+
 // H3 (PR #2099 external review): production Match.update applies a soft push
 // between every pair of living actors after all actor updates and before
 // projectiles advance (inkwave-public/src/game/match.js, PLAYER.radius * 1.7).
@@ -321,7 +332,7 @@ function runMatch(env, task, opts, traceLines) {
   } : null;
   const trace = traceLines && opts.trace.length ? new Set(opts.trace) : null;
 
-  const ticks = Math.round(task.durationSec * 60);
+  const ticks = regulationTicks(task.mode, task.durationSec);
   assert.ok(Number.isFinite(f.PLAYER?.radius), 'fixture must export PLAYER.radius for the production soft-push radius');
   const pushRadius = f.PLAYER.radius * 1.7; // Match.update soft-push radius
   let ticksRun = 0, botCpuMs = 0, tickCpuMs = 0;
