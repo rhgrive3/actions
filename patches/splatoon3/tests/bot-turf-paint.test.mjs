@@ -1624,3 +1624,28 @@ test('p4fix F-m2-2: early return clears stale _turfHoldKid for splatana and char
       `${id} must not retain stale _turfHoldKid through ${Object.keys(state).join('+')}`);
   }
 });
+
+test('p4fix R-L2: loaded charger holds kid on the pre-climb tick, cleared once climbing', () => {
+  // Review m4 R-L2 asked whether clearing _turfHoldKid on climbing ticks
+  // loosens transit-squid suppression at the wrong moment. Engine order:
+  // botApplyTurfPaintMechanics runs immediately before the adapter reader
+  // (bot-turf-paint-adapter hook), and actor._updateClimb only engages when
+  // the actor is already squid-form. So the tick that decides squid-vs-kid
+  // (climbing still false) recomputes the hold and suppresses transit; the
+  // clear only fires on ticks where the actor is already squid-climbing.
+  const rec = MAIN_WEAPON_CATALOG.records.find((r) => r.id === 'charger');
+  const brain = { _turfPaintNeedPaint: false, _turfPaintPitchReady: true, _turfPaintLatch: false };
+  const actor = {
+    team: 0, alive: true, grounded: true, groundTeam: 1, pos: { x: 0, y: 0, z: 0 },
+    weapon: { id: 'charger', sourceMainActor: rec.sourceActor, catalogRecord: rec },
+    weaponRunner: { charging: true, charge: 1.0, cooldown: 0, catalogState: { rounds: 1, pending: false } },
+    intent: { fire: false, squid: false, sub: false, special: false },
+  };
+  const move = { x: 0, z: 1 };
+  botApplyTurfPaintMechanics(brain, { match: { mode: 'turf', time: 100 } }, actor, 1 / 60, move, true, 0, 0.7);
+  assert.equal(brain._turfHoldKid, true, 'pre-climb tick must hold kid (transit squid suppressed at the decision tick)');
+
+  actor.climbing = true;
+  botApplyTurfPaintMechanics(brain, { match: { mode: 'turf', time: 100 } }, actor, 1 / 60, move, true, 0, 0.7);
+  assert.equal(brain._turfHoldKid, false, 'once climbing (already squid-form) the stale hold is dropped');
+});
