@@ -1082,3 +1082,37 @@ test('Phase 4 R1: botWeakWeaponCombat _bombAim sub-suppression, stuck strafe cut
   });
   assert.equal(healthyActor.intent.fire, true, 'Healthy Heavy Edit still holds 0.985 at 10m for 1.00 3F full-charge');
 });
+
+test('m7-leak: non-target splatlings keep the baseline sub gate in combat', () => {
+  // #2092 broadened the combat sub gate to _bombAim/_releaseBomb/aimingSub
+  // for hyper/hypershort. Identity verification (A vs D, bit-exact) showed
+  // that broadening leaking into barrel/quick/downpour/serein: with it.sub
+  // false they early-returned (fire=false, move untouched) where baseline
+  // main proceeds into combat movement/fire logic.
+  const G = { match: { mode: 'turf', time: 80 }, time: 30 };
+  for (const [weaponId, sourceMainActor] of [
+    ['splatling', 'WeaponSpinnerStandard'],
+    ['s3-spinner-quick', 'WeaponSpinnerQuick'],
+    ['s3-spinner-downpour', 'WeaponSpinnerDownpour'],
+    ['s3-spinner-serein', 'WeaponSpinnerSerein'],
+  ]) {
+    for (const gatePatch of [{ _bombAim: true }, { _releaseBomb: true }, { aimingSub: true }]) {
+      const brain = { react: 0, strafeS: 0.5, t: 2.0, ...gatePatch };
+      const actor = makeActor({
+        id: 71,
+        weapon: { id: weaponId, sourceMainActor, range: 20, sub: 'sprinkler' },
+        wr: { charging: true, streaming: false, charge: 0.60, cooldown: 0, aimingSub: gatePatch.aimingSub === true },
+      });
+      actor.intent.sub = false;
+      actor.intent.special = false;
+      const mv = makeMove(0, 0.45);
+      applySplatlingCombat(brain, G, actor, 1 / 60, mv, {
+        dist: 15, range: 20, dx: 0, dz: 15,
+        enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.80,
+      });
+      const len = Math.hypot(mv.x, mv.z);
+      assert.ok(Math.abs(len - 0.45) > 1e-4,
+        `non-target ${weaponId} with ${JSON.stringify(gatePatch)} must keep baseline gate (combat proceeds, move scaled), got untouched move length ${len}`);
+    }
+  }
+});

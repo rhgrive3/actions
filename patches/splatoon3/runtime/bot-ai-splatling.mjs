@@ -836,13 +836,18 @@ export function applySplatlingCombat(brain, G, actor, dt, move, ctx) {
     (arch.key === 'hyper' && (wr.charging || wr.streaming || (w?.sub === 'autobomb' && subInkFrac < 0.85))) ||
     (arch.key === 'hypershort' && (wr.charging || wr.streaming));
   const subPending = Boolean(it.sub || brain?._bombAim || brain?._releaseBomb);
+  // #2092 broadened the sub gate below for hyper/hypershort only. Non-target
+  // splatlings (barrel/quick/downpour/serein) must keep the baseline gate
+  // exactly (`it.sub || it.special`): identity verification showed the
+  // broadened gate leaking into them (fire/movement changes vs main).
+  const isTargetSplatling = arch.key === 'hyper' || arch.key === 'hypershort';
   if (!wr.aimingSub && !it.special && suppressSub && subPending) {
     it.sub = false;
     if (brain) {
       brain._bombAim = false;
       brain._releaseBomb = false;
     }
-  } else if (subPending || it.special || wr.aimingSub) {
+  } else if (it.special || (isTargetSplatling ? (subPending || wr.aimingSub) : it.sub)) {
     it.fire = false;
     return null;
   }
