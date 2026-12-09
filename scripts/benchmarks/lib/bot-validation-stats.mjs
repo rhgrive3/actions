@@ -543,12 +543,24 @@ export function clusterPairedBootstrap(
       continue;
     }
     const stage = bArr[0].stage;
-    pairedBlocks.push({
-      blockId: bid,
-      stage,
-      base: summarizeBlockSide(bArr, targetSet),
-      cand: summarizeBlockSide(cArr, targetSet),
+    const bSummary = summarizeBlockSide(bArr, targetSet);
+    const cSummary = summarizeBlockSide(cArr, targetSet);
+    // A ranked win is only comparable when BOTH revisions completed
+    // the corresponding match. Keep unfinished games for other metrics.
+    const commonWins = bArr.filter(b => {
+      const c = byFlip.get(b.flip);
+      return Number.isFinite(resolveActorMatchResult(b,0).winScore) &&
+        Number.isFinite(resolveActorMatchResult(c,0).winScore);
     });
+    const bWins = summarizeBlockSide(commonWins,targetSet);
+    const cWins = summarizeBlockSide(commonWins.map(b=>byFlip.get(b.flip)),targetSet);
+    for (const [summary,wins] of [[bSummary,bWins],[cSummary,cWins]]) {
+      for (const [wid,entry] of summary.byWeapon) {
+        entry.winSum = wins.byWeapon.get(wid)?.winSum ?? 0;
+        entry.winCount = wins.byWeapon.get(wid)?.winCount ?? 0;
+      }
+    }
+    pairedBlocks.push({blockId:bid,stage,base:bSummary,cand:cSummary});
   }
 
   // Group paired blocks by stage for stratified cluster bootstrap
