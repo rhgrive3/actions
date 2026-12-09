@@ -30,7 +30,7 @@ class Vec {
   lengthSq() { return this.x * this.x + this.y * this.y + this.z * this.z; }
 }
 
-function inkVacRoamScenario(weaponId, special = 'inkVac') {
+function inkVacRoamScenario(weaponId, special = 'inkVac', safePath = () => false) {
   const actor = {
     pos: new Vec(0, 1, 0), weapon: { id: weaponId }, alive: true, remote: false,
     team: 0, netLife: 0, grounded: true, groundTeam: 1, aimYaw: 0, yaw: 0,
@@ -45,7 +45,7 @@ function inkVacRoamScenario(weaponId, special = 'inkVac') {
     state: special === 'inkVac' ? { id: 'inkVac', phase: 'inhale', t: 0.2, fireHeld: false } : { id: special, phase: 'active', t: 0.2, fireStart: null },
     memory: {}, enemy: null, visible: false, distance: Infinity, height: Infinity,
     world: { time: 0, level: {}, physics: {} }, move: intent.move,
-    safePath: () => false, // forward probes rejected, as at a floor seam over water
+    safePath, // default: forward probes rejected, as at a floor seam over water
     aimAt: () => {}, isAimed: () => false, moveToward: () => false,
     brain: { mode: 'paint', goal: -1, target: null }, normalIntent: {},
   };
@@ -75,4 +75,27 @@ test('charger-freeze: non-inkVac special keeps existing stop behaviour (gate iso
   const intent = inkVacRoamScenario('s3-shooter-precision', 'crabTank');
   assert.equal(Math.hypot(intent.move.x, intent.move.z), 0,
     'crabTank: behaviour must be unchanged by the inkVac-gated fix');
+});
+
+test('charger-freeze p4fix F-2: probe-safe sidestep wins over unprobed forward fallback', () => {
+  // Forward (+x) probes are rejected, but the perpendicular probes at x=0
+  // (strafe flanks of the navigation direction) are safe. The bot must take
+  // the probe-safe sidestep instead of walking the unprobed forward fallback.
+  const intent = inkVacRoamScenario('s3-charger-normalscope', 'inkVac',
+    (pt) => Math.abs(pt.x) < 0.1);
+  assert.ok(Math.abs(intent.move.z) > 0.1,
+    `sidestep move expected (got ${intent.move.x},${intent.move.z})`);
+  assert.ok(Math.abs(intent.move.x) < 1e-9,
+    `must not move forward into the rejected direction (got ${intent.move.x})`);
+});
+
+test('charger-freeze p4fix F-2: all directions unsafe -> forward fallback kept (no freeze)', () => {
+  // Regression guard for the original freeze fix: when every probed
+  // direction is unsafe (safePath always false), the unprobed navigation
+  // fallback must still keep the bot moving instead of stopping dead.
+  const intent = inkVacRoamScenario('s3-roller-wide', 'inkVac', () => false);
+  assert.ok(Math.hypot(intent.move.x, intent.move.z) > 0.1,
+    `fallback must keep navigation move (got ${intent.move.x},${intent.move.z})`);
+  assert.ok(Math.abs(intent.move.x - 0.8) < 1e-9,
+    `fallback should follow captured navigation at roam scale 0.8 (got ${intent.move.x},${intent.move.z})`);
 });
