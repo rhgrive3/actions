@@ -1360,8 +1360,20 @@ export function applyChargerTurfPaint(brain, G, actor, dt, move, wantMove, baseY
     const maxHoldForceRelease = brain._chargerFullHoldT >= 0.18 && pitchReady;
     const lowInkFloor = isLongFamily ? 0.04 : ((isStdPair || w?.id === 'charger_scope' || isBamboo) ? 0.08 : 0.15);
     const lowInkEmergencyRelease = (safeInk < lowInkFloor && !isPencil) || safeInk <= 0.02;
+    // m6-r5: s3-charger-longscope (no isStdPair jump guard) can fire while the
+    // aim spring still trails a just-refreshed target yaw, wasting the stripe.
+    // Defer full release briefly (<=0.35s full-hold) until aim converges;
+    // low-ink emergency still releases, and the normal else-path keeps
+    // fire=true and returns corridor aim so the spring can catch up.
+    const deferLongscopeAimLag = w?.id === 's3-charger-longscope'
+      && chargeVal >= 0.999
+      && !lowInkEmergencyRelease
+      && (brain._chargerFullHoldT || 0) < 0.35
+      && Number.isFinite(actor.aimYaw)
+      && Number.isFinite(brain._chargerTargetYaw)
+      && Math.abs(angleDiffRad(actor.aimYaw, brain._chargerTargetYaw)) > 0.20;
 
-    if (reachedTarget || maxHoldForceRelease || lowInkEmergencyRelease) {
+    if (!deferLongscopeAimLag && (reachedTarget || maxHoldForceRelease || lowInkEmergencyRelease)) {
       if (!pitchReady && safeInk >= lowInkFloor) {
         // Hold charge until aimPitch climbs back from floor-look (contract in bot-turf-paint.test.mjs)
         it.fire = true;
