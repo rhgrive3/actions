@@ -8,6 +8,7 @@ const CLIMB_MAX_RISE = 4.5;
 const FIRST_NORMAL_MAX_Y = 0.2;
 const FIRST_NORMAL_DOT_MAX = -0.55; // Supports rotated OBOX stages (e.g. cargo) while > climbAttachDot (0.5)
 const CONTINUITY_DOT_MIN = 0.95;
+const DETACH_PUSH_DOT_MIN = 0.5;
 const PAINT_PHASE_TIMEOUT = 2.0;
 const APPROACH_STANCE_TIMEOUT = 1.2;
 const TOTAL_CLIMB_TIMEOUT = 4.6;
@@ -407,6 +408,30 @@ export function findWallClimbCandidate(nav, level, physics, PLAYER, startId, goa
 
 export function resetRankedWallClimbState(brain, preserveCooldown = false) {
   if (!brain) return;
+  const leg = brain._rankedClimbLeg;
+  const hasUntraversedClimbPath = Boolean(
+    leg && Array.isArray(brain.path) && brain.path.length >= 2 && (
+      !Number.isInteger(leg.upperIndex)
+      || (
+        (brain.pi ?? 0) <= leg.upperIndex
+        && (
+          !leg.edge
+          || !Number.isInteger(leg.edge.lowerId)
+          || !Number.isInteger(leg.edge.upperId)
+          || (brain.path[leg.upperIndex - 1] === leg.edge.lowerId && brain.path[leg.upperIndex] === leg.edge.upperId)
+        )
+      )
+    )
+  );
+  if (hasUntraversedClimbPath) {
+    brain.path = null;
+    brain.repath = 0;
+    brain._rankedRouteHoldUntil = 0;
+    if (brain._rankedRouteKind === 'climb') {
+      brain._rankedRouteKind = 'shortest';
+      brain._rankedAltRoute = false;
+    }
+  }
   brain._rankedWallClimb = null;
   brain._rankedClimbLeg = null;
   brain._rankedWallClimbActive = false;
@@ -592,7 +617,7 @@ export function updateRankedWallClimb(brain, G, dt, PLAYER = null) {
       if (typeof brain._edgeGuard === 'function') brain._edgeGuard(a, it.move);
     }
     const mh = Math.hypot(it.move.x, it.move.z);
-    const detachPush = nl > 1e-4 && mh > 0.01 && ((it.move.x * nx + it.move.z * nz) / (mh * nl)) > 0.5;
+    const detachPush = nl > 1e-4 && mh > 0.01 && ((it.move.x * nx + it.move.z * nz) / (mh * nl)) > DETACH_PUSH_DOT_MIN;
     it.squid = safePushBack && detachPush && a.form === 'squid';
     return true;
   }

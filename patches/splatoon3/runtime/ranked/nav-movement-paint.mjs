@@ -388,11 +388,15 @@ export function applyRankedNavMovementPaint(brain, dt, move, target, goal, engin
   // Dualies jump-edge guard: suppress transit fire right before/during a jump so tryDodge never fires off cliffs.
   let nearJumpEdge = false;
   if (rawFamily === 'dualies' && G?.nav?.nodes && Array.isArray(brain.path) && brain.pi > 0 && brain.pi < brain.path.length) {
-    const prevNode = G.nav.nodes[brain.path[brain.pi - 1]];
-    const nextNode = G.nav.nodes[brain.path[brain.pi]];
-    if (prevNode?.nb && nextNode) {
-      const e = prevNode.nb.find(nb => nb.to === brain.path[brain.pi]);
-      if (e?.edge === 'jump' && Math.hypot(nextNode.x - a.pos.x, nextNode.z - a.pos.z) < 2.2) {
+    const prevId = brain.path[brain.pi - 1];
+    const nextId = brain.path[brain.pi];
+    const prevNode = G.nav.nodes[prevId];
+    const nextNode = G.nav.nodes[nextId];
+    if (nextNode) {
+      const isJumpEdge = typeof G.nav.edgeType === 'function'
+        ? G.nav.edgeType(prevId, nextId) === 'jump'
+        : prevNode?.nb?.find(nb => nb.to === nextId)?.type === 'jump';
+      if (isJumpEdge && Math.hypot(nextNode.x - a.pos.x, nextNode.z - a.pos.z) < 2.2) {
         nearJumpEdge = true;
       }
     }

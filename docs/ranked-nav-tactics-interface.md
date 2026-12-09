@@ -11,21 +11,23 @@
 
 ```text
 BotBrain.prototype.update(dt) [wrapped by installRankedBots]
-  1. Native traversal / tower boarding guard (_nativeTraversalHandled, _nativeTowerBoarding)
-  2. Native BotBrain.update(dt) with _tail intercepted (perception + combat tail capture)
-  3. Wall-climb state machine pre-emption (Team A — Hook 3, non-native stages only):
-       if (!G.level?.native && updateRankedWallClimb(this, G, dt)) return result;
-  4. Macro Goal & Role (Rule + Optional Team Tactics PR #2091):
+  1. Pre-checks & native tower boarding guard (!G.ranked, !alive, superJumpState, !playing, _nativeTowerBoarding)
+  2. Native BotBrain.update(dt) with _tail intercepted (perception + combat tail capture; returns early on G.level?.native && _nativeTraversalHandled)
+  3. Macro Goal & Role (Rule + Optional Team Tactics PR #2091):
        baseGoal = engine.rule.botGoal(row, frame)
        teamPlan = resolveRankedTeamGoal?.(this, baseGoal, engine, frame, G) ?? null
        goal     = teamPlan ? teamPlan.goal : baseGoal
-  5. Combat / Refill Arbitration (Combat & Cover Team):
-       if ((refill || duel) && nativeTail) -> clearRankedTransitLatches(this); apply nativeTail; return
+       (if !goal -> guardWaterEdgeVelocity + apply nativeTail; return)
+  4. Combat / Refill Arbitration (Combat & Cover Team):
+       if ((refill || duel) && nativeTail) -> clearRankedTransitLatches(this); decayAccidentalClimbCd(this, dt); resetRankedWallClimbState(this, true); tower pole-orbit / hold-rider / water guard; apply nativeTail; return
+  5. Goal-specific wall-climb exclusions & Wall-climb pre-emption (Team A — Hook 3, non-native stages only):
+       if (wallClimbSuppressed: Rainmaker carrier / grounded Tower rider / reachable clam-throw / Power Clam holder) -> decayAccidentalClimbCd(this, dt); resetRankedWallClimbState(this, true)
+       else if (!G.level?.native && updateRankedWallClimb(this, G, dt)) return result
   6. Objective Navigation & Locomotion (Team A — inside steerRanked):
-       a. Hook 4A/4B: alreadyRiding early guard (Invariant T1), towerApproachPath (nav.cells + WeakMap SCC)
-       b. Hook 1: selectRankedRoute(...) (multi-candidate route scoring, bounded A* budget)
+       a. Hook 4A/4B: alreadyRiding early guard (Invariant T1), towerApproachPathFast (nav.cells + WeakMap SCC, dy <= 1.55)
+       b. Hook 1: selectRankedRoute(...) (multi-candidate route scoring, bounded A* budget; climb disabled when wallClimbSuppressed)
        c. Hook 2: applyRankedNavMovementPaint(...) (Objective Active vs Ranked Transit paint/swim/refill)
-       d. Tower hop horizontal drive (Invariant T2) & contested pole micro-orbit (Invariant T5)
+       d. Tower hop horizontal drive (Invariant T2), dualies jump-fire guard, & contested pole micro-orbit (Invariant T5)
 ```
 
 ## 3. Optional `teamPlan` Input Contract (Team Tactics → Team A)

@@ -14,6 +14,7 @@ function nativeApproachEdgeAllowed(actor, edge) {
 }
 
 const SHORT_DIST_CUTOFF = 14.0;
+const COLLECT_DIST_CUTOFF = 24.0;
 const SHORT_COST_CUTOFF = 15.0;
 const URGENCY_CUTOFF = 0.85;
 const MAX_DETOUR_RATIO = 1.45;
@@ -539,7 +540,7 @@ function selectBestPreScoredAnchor(
   // Optional external prebaked wall-climb shortcut candidate (from Agent 3).
   // Skip optional climb detours on rapid clam collect/throw (p0 === null rescue still applies).
   const skipOptionalClimb = opts._action === 'collect' || opts._action === 'throw'
-    || (opts._mode === 'clams' && opts._action === 'carry');
+    || ((opts._mode === 'clams' || opts._mode === 'rainmaker') && opts._action === 'carry');
   if (typeof opts.findClimbCandidate === 'function' && !skipOptionalClimb) {
     const climb = opts.findClimbCandidate(brain, startId, goalId, nav, opts);
     if (climb && Number.isInteger(climb.lowerId) && Number.isInteger(climb.upperId)
@@ -762,10 +763,12 @@ export function selectRankedRoute(brain, target, goal, engine, frame, G, opts = 
   const holdKind = brain._rankedRouteKind || 'shortest';
   const prevGoal = brain._rankedRouteGoalPos;
   const goalMoved = prevGoal ? Math.hypot(targetPt.x - prevGoal.x, targetPt.z - prevGoal.z) : Infinity;
+  const goalMovedY = prevGoal ? Math.abs(targetPt.y - prevGoal.y) : Infinity;
 
-  const holdMoveLimit = (routeActionKey === 'collect' || routeActionKey === 'pass') ? 0.8 : HOLD_GOAL_MOVE_LIMIT;
+  const holdMoveLimit = routeActionKey === 'collect' ? 0.25 : (routeActionKey === 'pass' ? 0.8 : HOLD_GOAL_MOVE_LIMIT);
   const holdNoProgLimit = (routeActionKey === 'collect' || routeActionKey === 'pass') ? 0.35 : 0.6;
-  if (heldPathAllowed && isHolding && brain._rankedRouteAction === routeActionKey && urgency < URGENCY_CUTOFF && goalMoved < holdMoveLimit
+  if (heldPathAllowed && isHolding && brain._rankedRouteAction === routeActionKey && urgency < URGENCY_CUTOFF
+    && goalMoved < holdMoveLimit && goalMovedY <= 0.6
     && Array.isArray(brain.path) && brain.path.length >= 2
     && (!brain._rankedPathRef || brain.path === brain._rankedPathRef)
     && brain.pi < brain.path.length && finite(brain.noProg, 0) < holdNoProgLimit) {
@@ -808,7 +811,7 @@ export function selectRankedRoute(brain, target, goal, engine, frame, G, opts = 
   const baseCost = computePathCost(nav, p0);
 
   // Short-circuit: short distance (24m for rapid clam collect) or high urgency takes pure shortest P0 (0 extra A*).
-  const distCutoff = action === 'collect' ? 24.0 : SHORT_DIST_CUTOFF;
+  const distCutoff = action === 'collect' ? COLLECT_DIST_CUTOFF : SHORT_DIST_CUTOFF;
   if (straightDist < distCutoff || baseCost < SHORT_COST_CUTOFF || urgency >= URGENCY_CUTOFF) {
     commitRoute(brain, p0, goalId, targetPt, false, 'shortest', null, nowT, routeActionKey);
     return true;

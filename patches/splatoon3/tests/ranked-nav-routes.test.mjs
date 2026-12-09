@@ -498,3 +498,46 @@ test('14. Power Clam urgency resolves actor.nid when actor.id is absent (real ru
   assert.equal(brain._rankedAltRoute, false, 'Power Clam holder keyed by actor.nid must short-circuit to P0');
   assert.equal(nav.pathCalls, 1, 'Power Clam short-circuit must use 0 extra A* calls');
 });
+
+test('15. PR2098-regression (#1, #17): collect 0.25m & vertical 0.6m break hold; Rainmaker carry skips optional climb', () => {
+  const nav = makeDiamondNav({ length: 40 });
+  const actor = makeActor({ team: 0, slot: 0, x: 0, y: 0, z: 0 });
+  const brain = makeBrain(actor, 10.0);
+  const G = { time: 10.0, nav, actors: [actor], level: { groundHeight: () => 0 }, paint: null, physics: null };
+  const engine = { mode: 'clams', time: 120, counts: [100, 100], rule: { state: { baskets: [{}, {}], inventories: {} } } };
+
+  // Collect hold: 0.15m stays held, 0.5m breaks hold
+  selectRankedRoute(brain, { x: 0, y: 0, z: 30 }, { action: 'collect' }, engine, {}, G, { action: 'collect', urgency: 0.1 });
+  nav.resetCalls();
+  G.time = 10.2; brain.t = 10.2;
+  selectRankedRoute(brain, { x: 0.15, y: 0, z: 30 }, { action: 'collect' }, engine, {}, G, { action: 'collect', urgency: 0.1 });
+  assert.equal(nav.pathCalls, 0, 'collect move < 0.25m should stay held');
+  G.time = 10.4; brain.t = 10.4;
+  selectRankedRoute(brain, { x: 0.5, y: 0, z: 30 }, { action: 'collect' }, engine, {}, G, { action: 'collect', urgency: 0.1 });
+  assert.ok(nav.pathCalls >= 1, 'collect move >= 0.25m must break hold and repath');
+
+  // Vertical move > 0.6m breaks hold even with 0m horizontal delta
+  resetRankedRouteState(brain);
+  G.time = 12.0; brain.t = 12.0;
+  selectRankedRoute(brain, { x: 0, y: 0, z: 30 }, { action: 'ride' }, { mode: 'tower', time: 120, counts: [100, 100], rule: { state: {} } }, {}, G, { action: 'ride', urgency: 0.1 });
+  nav.resetCalls();
+  G.time = 12.2; brain.t = 12.2;
+  selectRankedRoute(brain, { x: 0, y: 0.3, z: 30 }, { action: 'ride' }, { mode: 'tower', time: 120, counts: [100, 100], rule: { state: {} } }, {}, G, { action: 'ride', urgency: 0.1 });
+  assert.equal(nav.pathCalls, 0, 'vertical move <= 0.6m should stay held');
+  G.time = 12.4; brain.t = 12.4;
+  selectRankedRoute(brain, { x: 0, y: 0.8, z: 30 }, { action: 'ride' }, { mode: 'tower', time: 120, counts: [100, 100], rule: { state: {} } }, {}, G, { action: 'ride', urgency: 0.1 });
+  assert.ok(nav.pathCalls >= 1, 'vertical move > 0.6m must break hold and repath');
+
+  // Rainmaker carry must skip optional climb candidate
+  resetRankedRouteState(brain);
+  G.time = 20.0; brain.t = 20.0;
+  let climbCalled = false;
+  const rmEngine = { mode: 'rainmaker', time: 120, counts: [100, 100], rule: { state: { carrier: '0:0' } } };
+  const ok = selectRankedRoute(brain, { x: 0, y: 0, z: 40 }, { action: 'carry' }, rmEngine, {}, G, {
+    action: 'carry',
+    urgency: 0.1,
+    findClimbCandidate: () => { climbCalled = true; return { lowerId: 1, upperId: 2, rise: 2.0 }; },
+  });
+  assert.equal(ok, true);
+  assert.equal(climbCalled, false, 'Rainmaker carry must skip optional climb shortcut');
+});

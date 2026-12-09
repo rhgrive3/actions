@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { installRankedBots } from '../runtime/ranked/bots.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { fixture } from './source-fixture.mjs';
@@ -450,4 +451,235 @@ test('R1-regressions: Case A incidental detach checks _edgeGuard before keeping 
   level.faces[0].atlas = {};
   const idxWithAtlas = getWallClimbIndex(nav, level, {}, {});
   assert.equal(idxWithAtlas.requireAtlas, true);
+});
+
+test('PR2098-regression (#2): resetRankedWallClimbState invalidates untraversed virtual climb path while preserving normal routes and cooldown', () => {
+  // 1. Untraversed virtual climb edge in brain.path -> invalidated
+  const climbBrain = {
+    path: [0, 1, 2, 3],
+    pi: 1,
+    repath: 1.5,
+    _rankedPathRef: null,
+    _rankedRouteHoldUntil: 50,
+    _rankedRouteKind: 'climb',
+    _rankedAltRoute: true,
+    _rankedClimbLeg: { edge: { id: 1, lowerId: 1, upperId: 2 }, upperIndex: 2 },
+    _accidentalClimbCd: 0.5,
+  };
+  climbBrain._rankedPathRef = climbBrain.path;
+  resetRankedWallClimbState(climbBrain, true);
+  assert.equal(climbBrain.path, null, 'untraversed virtual climb path must be cleared');
+  assert.equal(climbBrain.repath, 0, 'repath must be reset to trigger immediate replan');
+  assert.equal(climbBrain._rankedRouteHoldUntil, 0, 'route hold must be cleared');
+  assert.equal(climbBrain._rankedRouteKind, 'shortest');
+  assert.equal(climbBrain._rankedClimbLeg, null);
+  assert.equal(climbBrain._accidentalClimbCd, 0.5, 'preserveCooldown=true must preserve cooldown');
+
+  // 2. Normal route (no climb leg) -> untouched
+  const normalPath = [0, 4, 5];
+  const normalBrain = {
+    path: normalPath,
+    pi: 1,
+    repath: 1.2,
+    _rankedPathRef: normalPath,
+    _rankedRouteHoldUntil: 50,
+    _rankedRouteKind: 'shortest',
+    _rankedClimbLeg: null,
+    _accidentalClimbCd: 0.4,
+  };
+  resetRankedWallClimbState(normalBrain, true);
+  assert.strictEqual(normalBrain.path, normalPath, 'normal route must remain intact');
+  assert.equal(normalBrain.repath, 1.2);
+  assert.equal(normalBrain._rankedRouteHoldUntil, 50);
+
+  // 3. Already-traversed climb suffix (pi > upperIndex) -> untouched
+  const suffixPath = [0, 1, 2, 3, 4];
+  const suffixBrain = {
+    path: suffixPath,
+    pi: 3,
+    repath: 1.0,
+    _rankedPathRef: suffixPath,
+    _rankedRouteHoldUntil: 50,
+    _rankedRouteKind: 'climb',
+    _rankedClimbLeg: { edge: { id: 1, lowerId: 1, upperId: 2 }, upperIndex: 2 },
+  };
+  resetRankedWallClimbState(suffixBrain, true);
+  assert.strictEqual(suffixBrain.path, suffixPath, 'already-traversed climb suffix must remain intact');
+});
+
+test('PR2098-regression (#3, #15, #16, #17): installRankedBots carrier cd decay, no rescue climb, dualies _needJump defer, far tower candidate fallback', () => {
+  class Vec3 {
+    constructor(x = 0, y = 0, z = 0) { this.set(x, y, z); }
+    set(x = 0, y = 0, z = 0) { this.x = x; this.y = y; this.z = z; return this; }
+    copy(v) { return this.set(v.x, v.y, v.z); }
+    lengthSq() { return this.x * this.x + this.y * this.y + this.z * this.z; }
+    length() { return Math.sqrt(this.lengthSq()); }
+    multiplyScalar(s) { this.x *= s; this.y *= s; this.z *= s; return this; }
+  }
+  const makeBrainClass = () => class MiniBrain {
+    constructor(actor) {
+      this.a = actor;
+      this.path = null; this.pi = 0; this.repath = 0; this.jumpCd = 0;
+      this.mvYaw = 0; this.mvMag = 0; this.noProg = 0; this.t = 1;
+      this._needJump = false;
+      this.pathToTargets = [];
+    }
+    update(dt) {
+      this._tail(dt, this._steer(dt), 0, 0, 6, true);
+      return 'ok';
+    }
+    _pathTo(target) {
+      this.pathToTargets.push({ x: target.x, y: target.y, z: target.z });
+      return false;
+    }
+    _steer() { return new Vec3(0, 0, 1); }
+    _tail(_dt, move) {
+      this.a.intent.move.copy(move);
+      if (this._needJump && this.jumpCd <= 0 && this.a.grounded) {
+        this.a.intent.jump = true;
+        this.jumpCd = 0.6;
+        this._needJump = false;
+      }
+    }
+  };
+  const makeActor = (extra = {}) => ({
+    team: 0, slot: 0, alive: true, grounded: true, form: 'kid', groundTeam: 1, ink: 100,
+    pos: new Vec3(0, 0, 0), vel: new Vec3(0, 0, 0), yaw: 0,
+    weapon: { id: 'shooter', kind: 'shooter', range: 10, inkCost: 1 },
+    weaponRunner: { firingT: 0 },
+    intent: { move: new Vec3(), fire: false, sub: false, special: false, jump: false, squid: false },
+    ...extra,
+  });
+
+  // (#15 & #17) Rainmaker carrier: _accidentalClimbCd decays every tick (not frozen) and never selects climb
+  {
+    const actor = makeActor();
+    const BrainCtor = makeBrainClass();
+    const brain = new BrainCtor(actor);
+    brain._accidentalClimbCd = 0.20;
+    const nodes = [
+      { id: 0, x: 0, y: 0, z: 0, zone: -1, nb: [] },
+      { id: 1, x: 0, y: 3.0, z: 20, zone: -1, nb: [] },
+    ];
+    const nav = {
+      nodes, valid: new Uint8Array([1, 1]), validIds: [0, 1],
+      nearest(p) { return p.z > 10 ? 1 : 0; },
+      path() { return null; }, // p0 === null
+    };
+    const engine = {
+      mode: 'rainmaker', phase: 'playing', time: 100, counts: [100, 100],
+      frame: { actors: [{ id: '0:0', team: 0, slot: 0, pos: [0, 0, 0], grounded: true }] },
+      rule: {
+        state: { carrier: '0:0' },
+        botGoal: () => ({ action: 'carry', pos: [0, 3.0, 20] }),
+      },
+    };
+    const G = {
+      time: 1, ranked: engine, nav, actors: [actor],
+      level: { groundHeight: () => 0, faces: [] },
+      physics: {}, match: { ranked: engine, rankedWorld: null },
+    };
+    installRankedBots({ BotBrain: BrainCtor, G, THREE: { Vector3: Vec3 }, PLAYER: { jumpVel: 8.4, gravity: 25, fallDeathY: -1.5 } });
+    // After 1 tick, cooldown decreased but still > 0
+    brain.update(1 / 60);
+    assert.ok(brain._accidentalClimbCd > 0 && brain._accidentalClimbCd < 0.20, 'carrier _accidentalClimbCd must decay by dt');
+    // After 0.25s total, cooldown reaches 0 and squid is unblocked
+    for (let i = 0; i < 15; i++) brain.update(1 / 60);
+    assert.equal(brain._accidentalClimbCd, 0, 'carrier _accidentalClimbCd must reach 0 (not freeze)');
+    assert.equal(brain._rankedClimbLeg, null, 'carrier must never receive a climb leg even when p0 === null');
+  }
+
+  // (#16) Dualies normal-route _needJump deferred while firingT > 0 without consuming jumpCd, then jumps cleanly when firingT = 0
+  {
+    const actor = makeActor({
+      weapon: { id: 'dualies', kind: 'dualies', range: 10, inkCost: 1 },
+      weaponRunner: { firingT: 0.2 },
+    });
+    const BrainCtor = makeBrainClass();
+    const brain = new BrainCtor(actor);
+    brain._needJump = true;
+    const nodes = [
+      { id: 0, x: 0, y: 0, z: 0, zone: -1, nb: [{ to: 1, cost: 2, type: 'jump' }] },
+      { id: 1, x: 0, y: 1.0, z: 1.5, zone: -1, nb: [{ to: 0, cost: 2, type: 'drop' }] },
+    ];
+    const nav = {
+      nodes, valid: new Uint8Array([1, 1]), validIds: [0, 1],
+      nearest(p) { return p.z > 0.7 ? 1 : 0; },
+      path() { return [0, 1]; },
+      edgeType: () => 'jump',
+    };
+    const engine = {
+      mode: 'zones', phase: 'playing', time: 100, counts: [100, 100],
+      frame: { actors: [{ id: '0:0', team: 0, slot: 0, pos: [0, 0, 0], grounded: true }] },
+      rule: { state: {}, botGoal: () => ({ action: 'paint', pos: [0, 1.0, 1.5] }) },
+    };
+    const G = {
+      time: 1, ranked: engine, nav, actors: [actor],
+      level: { groundHeight: () => 0 }, physics: {}, match: { ranked: engine, rankedWorld: null },
+    };
+    installRankedBots({ BotBrain: BrainCtor, G, THREE: { Vector3: Vec3 }, PLAYER: { jumpVel: 8.4, gravity: 25, fallDeathY: -1.5 } });
+    actor.intent.fire = true;
+    brain.update(1 / 60);
+    assert.equal(actor.intent.jump, false, 'dualies must defer normal-route _needJump while firingT > 0');
+    assert.equal(actor.intent.fire, false, 'dualies must clear fire while waiting to jump');
+    assert.equal(brain._needJump, true, 'deferred _needJump must be preserved for next tick');
+    assert.equal(brain.jumpCd, 0, 'deferred _needJump must not consume jumpCd');
+
+    actor.weaponRunner.firingT = 0;
+    brain.update(1 / 60);
+    assert.equal(actor.intent.jump, true, 'dualies must execute preserved _needJump once firingT === 0');
+    assert.equal(actor.intent.fire, false, 'dualies must keep intent.fire === false on jump tick');
+  }
+
+  // (#3) Far tower nodeOnly: when candidate #0 fails pathing, candidate #1 is chosen; when all fail, _rankedApproachNode is cleared
+  {
+    const actor = makeActor({ pos: new Vec3(0, 0, 0) });
+    const BrainCtor = makeBrainClass();
+    const brain = new BrainCtor(actor);
+    // Tower at (0, 1.0, 20), hs = 1.4. Two candidates near tower:
+    //   node 1 at (0, 0, 18.0) -> closer to actor (candidate #0), disconnected from node 0
+    //   node 2 at (1.9, 0, 20.0) -> slightly further (candidate #1), reachable from node 0
+    const nodes = [
+      { id: 0, x: 0, y: 0, z: 0, zone: -1, nb: [{ to: 2, cost: 20, type: 'walk' }] },
+      { id: 1, x: 0, y: 0, z: 18.0, zone: -1, nb: [] },
+      { id: 2, x: 1.9, y: 0, z: 20.0, zone: -1, nb: [{ to: 0, cost: 20, type: 'walk' }] },
+    ];
+    const nav = {
+      nodes, valid: new Uint8Array([1, 1, 1]), validIds: [0, 1, 2],
+      nearest(p) {
+        let best = -1, bd = Infinity;
+        for (const nd of nodes) {
+          const d = Math.hypot(nd.x - p.x, nd.z - p.z);
+          if (d < bd) { bd = d; best = nd.id; }
+        }
+        return best;
+      },
+      path(s, g) {
+        if (s === 0 && g === 2) return [0, 2];
+        return null;
+      },
+    };
+    const engine = {
+      mode: 'tower', phase: 'playing', time: 100, counts: [100, 100],
+      stage: { tower: { halfSize: 1.4 } },
+      frame: { actors: [{ id: '0:0', team: 0, slot: 0, pos: [0, 0, 0], grounded: true }] },
+      rule: { state: { position: [0, 1.0, 20] }, botGoal: () => ({ action: 'ride', pos: [0, 1.0, 20] }) },
+    };
+    const G = {
+      time: 1, ranked: engine, nav, actors: [actor],
+      level: { groundHeight: () => 0 }, physics: {}, match: { ranked: engine, rankedWorld: null },
+    };
+    installRankedBots({ BotBrain: BrainCtor, G, THREE: { Vector3: Vec3 }, PLAYER: { jumpVel: 8.4, gravity: 25, fallDeathY: -1.5 } });
+    brain.update(1 / 60);
+    assert.equal(brain._rankedApproachNode, 2, 'must fall through failed candidate #0 (id=1) and select reachable candidate #1 (id=2)');
+
+    // When all candidates fail pathing, _rankedApproachNode must be cleared to null
+    nav.path = () => null;
+    brain.path = null;
+    brain._rankedPathRef = null;
+    brain.repath = 0;
+    brain._rankedPathRetry = 0;
+    brain.update(1 / 60);
+    assert.equal(brain._rankedApproachNode, null, 'must clear _rankedApproachNode when all tower candidates fail pathing');
+  }
 });

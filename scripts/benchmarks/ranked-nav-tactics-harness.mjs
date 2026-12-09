@@ -158,6 +158,8 @@ async function bootEngine(repoRoot) {
       export { createRankedStage, RankedWorld } from './patches/splatoon3/runtime/ranked/world.mjs';
       export { createRankedEffects } from './patches/splatoon3/runtime/ranked/combat.mjs';
       export { stabilizeBotForm } from './patches/splatoon3/runtime/bot-form-stability.mjs';
+      export { softPushActor } from './patches/splatoon3/runtime/movement-physics.mjs';
+      export { on } from './inkwave-public/src/core/ctx.js';
       export { NetSession } from './inkwave-public/src/net/session.js';
     `,
   });
@@ -415,11 +417,24 @@ function runSingleMatch(env, task) {
   let jaccardSamples = 0, jaccardSum = 0;
   let clumpSamples = 0, clumpHits = 0;
   let towerRideTicks = [0, 0];
+  const actorByRef = new Map(bots.map(st => [st.a, st]));
+  const offSplatted = typeof f.on === 'function'
+    ? f.on('splatted', ev => {
+      if (ev?.cause !== 'water') return;
+      const st = actorByRef.get(ev.victim);
+      if (st) st.drownDeaths++;
+    })
+    : null;
+  const softPlayer = f.PLAYER ?? f.installedRuntime?.PLAYER;
+  const softR = (softPlayer?.radius ?? 0.38) * 1.7;
+  const softR2 = softR * softR;
+
   let totalBrainMs = 0;
   const ticks = Math.round(task.durationSec * 60);
   let ticksRun = 0;
   const tMatch0 = performance.now();
 
+  try {
   for (let tick = 0; tick < ticks; tick++) {
     ticksRun = tick + 1;
     const curSec = tick * STEP;
@@ -438,6 +453,24 @@ function runSingleMatch(env, task) {
     totalBrainMs += (performance.now() - tB0);
 
     for (let i = 0; i < bots.length; i++) bots[i].a.update(STEP);
+    if (typeof f.softPushActor === 'function' && softPlayer) {
+      for (let i = 0; i < bots.length; i++) {
+        const a = bots[i].a;
+        if (!a.alive) continue;
+        for (let j = i + 1; j < bots.length; j++) {
+          const b = bots[j].a;
+          if (!b.alive) continue;
+          const dx = b.pos.x - a.pos.x, dz = b.pos.z - a.pos.z, dy = b.pos.y - a.pos.y;
+          const d2 = dx * dx + dz * dz;
+          if (d2 < softR2 && Math.abs(dy) < 1.2) {
+            const d = Math.sqrt(d2), push = (softR - d) * 0.5;
+            const nx = d > 1e-4 ? dx / d : 1, nz = d > 1e-4 ? dz / d : 0;
+            f.softPushActor(G.physics, softPlayer, a, -nx * push, -nz * push);
+            f.softPushActor(G.physics, softPlayer, b, nx * push, nz * push);
+          }
+        }
+      }
+    }
     G.projectiles.update(STEP);
     G.paint.advanceSimulation(STEP);
 
@@ -458,13 +491,7 @@ function runSingleMatch(env, task) {
       const st = bots[i];
       const { a, b } = st;
 
-      // Drown / void death detection
-      if (st.prevAlive && !a.alive) {
-        const waterY = Number.isFinite(level.waterY) ? level.waterY : -2.0;
-        if (st.prevY <= waterY + 0.8 || a.pos.y <= waterY + 0.8) {
-          st.drownDeaths++;
-        }
-      }
+      // Drown / void deaths are tracked via authoritative splatted(cause === 'water') events.
       st.prevAlive = a.alive;
 
       if (!a.alive) {
@@ -493,6 +520,7 @@ function runSingleMatch(env, task) {
 
       const moveIntentSq = a.intent?.move ? (a.intent.move.x * a.intent.move.x + a.intent.move.z * a.intent.move.z) : 0;
       const wantsMove = moveIntentSq > 0.04;
+      const actuallyMoved = stepDist > 0.01;
 
       // B2 fix: real weaponRunner busy/charge/roll/dodge/sub/special + refill separation
       const wr = a.weaponRunner;
@@ -509,10 +537,12 @@ function runSingleMatch(env, task) {
         if (a.form === 'squid') {
           st.swimMovingTicks++;
         } else if (a.grounded) {
-          // B1 fix: authoritative a.groundTeam (0=unpainted, 1=own, 2=enemy)
+          // B1 fix: authoritative a.groundTeam (0=unpainted, 1=own, 2=enemy); require actual displacement
           if (a.groundTeam === 1) {
-            st.ownInkMovingTicks++;
-            st.ownInkKidWalkTicks++;
+            if (actuallyMoved) {
+              st.ownInkMovingTicks++;
+              st.ownInkKidWalkTicks++;
+            }
           } else {
             if (busyWeapon) {
               st.excludedBusyWeaponWalkTicks++;
@@ -525,7 +555,7 @@ function runSingleMatch(env, task) {
             }
           }
         }
-        if (a.form === 'squid' && a.grounded && a.groundTeam === 1) {
+        if (a.form === 'squid' && a.grounded && a.groundTeam === 1 && actuallyMoved) {
           st.ownInkMovingTicks++;
         }
       }
@@ -651,16 +681,23 @@ function runSingleMatch(env, task) {
       let goalDistH = Infinity;
       if (gPos) {
         const gx = Array.isArray(gPos) ? gPos[0] : gPos.x;
+        const gy = Array.isArray(gPos) ? gPos[1] : gPos.y;
         const gz = Array.isArray(gPos) ? gPos[2] : gPos.z;
         if (Number.isFinite(gx) && Number.isFinite(gz)) {
           goalDistH = Math.hypot(a.pos.x - gx, a.pos.z - gz);
-          const gKey = `${Math.round(gx / 2)},${Math.round(gz / 2)}`;
+          const goalDistY = Number.isFinite(gy) ? Math.abs(a.pos.y - gy) : 0;
+          const gyKey = Number.isFinite(gy) ? Math.round(gy / 2) : 'x';
+          const gKey = `${Math.round(gx / 2)},${gyKey},${Math.round(gz / 2)}`;
+          const isTowerRideGoal = task.mode === 'tower' && b._rankedGoalAction === 'ride';
+          const reached = isTowerRideGoal
+            ? Boolean(a._rankedOnTower)
+            : (goalDistH <= 2.5 && goalDistY <= 1.8);
           if (gKey !== st.lastGoalKey) {
             st.lastGoalKey = gKey;
             st.goalStartT = curSec;
             st.goalReached = false;
             st.goalsAssigned++;
-          } else if (!st.goalReached && goalDistH <= 2.5) {
+          } else if (!st.goalReached && reached) {
             st.goalReached = true;
             st.goalsReached++;
             st.travelTimes.push(curSec - st.goalStartT);
@@ -750,8 +787,11 @@ function runSingleMatch(env, task) {
     if (ranked && ranked.winner !== null) break;
   }
 
+  } finally {
+    if (typeof offSplatted === 'function') offSplatted();
+    if (rankedWorld) rankedWorld.dispose();
+  }
   const matchWallMs = performance.now() - tMatch0;
-  if (rankedWorld) rankedWorld.dispose();
 
   // Corridor entropy / max share / effective lanes (averaged across teams with transit samples)
   let maxShareSum = 0, entropyNormSum = 0, effLanesSum = 0, validTeams = 0;

@@ -17,6 +17,7 @@ const POLE_RADIUS_CLEAR = POLE_HALF_WIDTH + PLAYER_RADIUS + POLE_CLEARANCE; // 0
 const TOWER_LEAD_SECONDS = 0.22;
 const TOWER_ORBIT_SPEED = 0.6;
 const TOWER_MAX_CANDIDATES = 4;
+const TOWER_BOARD_MAX_DY = 1.55;
 
 const TOPOLOGY_CACHE = new WeakMap();
 const BUDGET_CACHE = new WeakMap();
@@ -88,7 +89,7 @@ function writeMove(outMove, x, z) {
   }
 }
 
-function tarjanLargestSccFlat(fwdOff, fwdTo, valid, n) {
+function tarjanLargestSccFlat(fwdOff, fwdTo, revOff, revTo, valid, n) {
   const index = new Int32Array(n).fill(-1);
   const lowlink = new Int32Array(n);
   const onStack = new Uint8Array(n);
@@ -166,7 +167,7 @@ function tarjanLargestSccFlat(fwdOff, fwdTo, valid, n) {
 
   const mainSccMask = new Uint8Array(n);
   const bfsQueue = new Int32Array(n);
-  const reachedFromMain = new Uint8Array(n);
+  const canReachMain = new Uint8Array(n);
   let qHead = 0;
   let qTail = 0;
 
@@ -174,23 +175,27 @@ function tarjanLargestSccFlat(fwdOff, fwdTo, valid, n) {
     for (let i = 0; i < n; i++) {
       if (compId[i] === mainSccId) {
         mainSccMask[i] = 1;
-        reachedFromMain[i] = 1;
+        canReachMain[i] = 1;
         bfsQueue[qTail++] = i;
       }
     }
   }
 
-  let sinkCount = 0;
   while (qHead < qTail) {
     const u = bfsQueue[qHead++];
-    for (let e = fwdOff[u], end = fwdOff[u + 1]; e < end; e++) {
-      const v = fwdTo[e];
-      if (!reachedFromMain[v]) {
-        reachedFromMain[v] = 1;
-        if (!mainSccMask[v]) sinkCount++;
+    for (let e = revOff[u], end = revOff[u + 1]; e < end; e++) {
+      const v = revTo[e];
+      if (!canReachMain[v]) {
+        canReachMain[v] = 1;
         bfsQueue[qTail++] = v;
       }
     }
+  }
+
+  // Match fast-path semantics: valid nodes with no return path to mainScc (!canReachMain).
+  let sinkCount = 0;
+  for (let i = 0; i < n; i++) {
+    if ((!valid || valid[i] === 1) && !canReachMain[i]) sinkCount++;
   }
 
   return { mainSccMask, mainSccCount, sinkCount };
@@ -348,7 +353,18 @@ function computeTopologyFromArrays(nodes, valid, validIds) {
   }
 
   if (!mainSccMask) {
-    const res = tarjanLargestSccFlat(fwdOff, fwdTo, valid, n);
+    if (!revBuilt) {
+      revBuilt = true;
+      revOff[0] = 0;
+      for (let i = 0; i < n; i++) revOff[i + 1] = revOff[i] + inDeg[i];
+      for (let i = 0; i < n; i++) inDeg[i] = revOff[i];
+      for (let u = 0; u < n; u++) {
+        for (let e = fwdOff[u], end = fwdOff[u + 1]; e < end; e++) {
+          revTo[inDeg[fwdTo[e]]++] = u;
+        }
+      }
+    }
+    const res = tarjanLargestSccFlat(fwdOff, fwdTo, revOff, revTo, valid, n);
     mainSccMask = res.mainSccMask;
     mainSccCount = res.mainSccCount;
     sinkCount = res.sinkCount;
@@ -460,8 +476,11 @@ export function towerApproachPathFast(actor, nav, towerPos, halfSize, nativeTowe
   const tx = _towerPosBuf[0], ty = _towerPosBuf[1], tz = _towerPosBuf[2];
   const hs = Math.max(0.8, finite(halfSize, 1.4));
   const jumpHeight = finite(opts?.jumpHeight, 1.63);
-  const lowY = ty - jumpHeight - 0.2;
+  const maxBoardDy = Math.min(jumpHeight, TOWER_BOARD_MAX_DY);
+  const lowY = ty - maxBoardDy;
   const radius = hs + 1.5;
+  const level = G?.level;
+  const hasGroundHeight = Boolean(level && typeof level.groundHeight === 'function');
 
   const dx = ax - tx, dz = az - tz;
   const radialLen = Math.hypot(dx, dz);
@@ -487,6 +506,12 @@ export function towerApproachPathFast(actor, nav, towerPos, halfSize, nativeTowe
     const toDeck = Math.hypot(deckDx, deckDz);
     const height = ty - node.y;
     if (toDeck < hs - 0.2 || toDeck > radius || node.y < lowY || height < -0.25) return;
+    if (hasGroundHeight && toDeck > hs + 0.65) {
+      const gapX = (node.x + tx) * 0.5;
+      const gapZ = (node.z + tz) * 0.5;
+      if (level.groundHeight(gapX, gapZ, node.y + 0.6) === -Infinity
+        && (toDeck > hs + 1.05 || height > 1.05)) return;
+    }
     const approachError = Math.hypot(node.x - approachX, node.z - approachZ);
     const hDist = Math.hypot(node.x - ax, node.z - az);
     const heur = hDist + approachError * 1.5 + Math.abs(height - 0.45) * 0.2;
@@ -524,9 +549,8 @@ export function towerApproachPathFast(actor, nav, towerPos, halfSize, nativeTowe
   const hasBlocked = typeof frame?.blocked === 'function';
 
   if (opts?.nodeOnly) {
-    let chosen = null;
-    const limit = Math.min(candidates.length, TOWER_MAX_CANDIDATES);
-    for (let i = 0; i < limit; i++) {
+    const nodeCandidates = [];
+    for (let i = 0; i < candidates.length && nodeCandidates.length < TOWER_MAX_CANDIDATES; i++) {
       const c = candidates[i];
       if (hasBlocked) {
         const sideX = (c.node.x - tx) / Math.max(c.toDeck, 1e-6);
@@ -539,10 +563,11 @@ export function towerApproachPathFast(actor, nav, towerPos, halfSize, nativeTowe
           continue;
         }
       }
-      chosen = c;
-      break;
+      nodeCandidates.push({ node: c.node, nodeId: c.id, score: c.heur });
     }
-    return chosen ? { path: null, node: chosen.node, nodeId: chosen.id, score: chosen.heur, tried: 0 } : null;
+    if (!nodeCandidates.length) return null;
+    const chosen = nodeCandidates[0];
+    return { path: null, node: chosen.node, nodeId: chosen.nodeId, score: chosen.score, tried: 0, candidates: nodeCandidates };
   }
   let best = null;
   let tried = 0;
@@ -605,7 +630,7 @@ export function computeTowerBoardMove(actor, towerPos, towerVel, halfSize, horiz
   const hs = Math.max(0.8, finite(halfSize, 1.4));
   const ax = _actorPosBuf[0], ay = _actorPosBuf[1], az = _actorPosBuf[2];
   const tx = _towerPosBuf[0], tz = _towerPosBuf[2];
-  if (Number.isFinite(dy) && (dy > 1.55 || dy < -1.2)) return false;
+  if (Number.isFinite(dy) && (dy > TOWER_BOARD_MAX_DY || dy < -1.2)) return false;
   const dist = Number.isFinite(horizontal) ? horizontal : Math.hypot(tx - ax, tz - az);
   if (dist > hs + 1.55 || dist <= 0.05) return false;
 

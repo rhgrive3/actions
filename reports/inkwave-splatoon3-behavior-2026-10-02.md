@@ -7927,13 +7927,20 @@ AI/ルールへの差分: 到達できる経路が旧6,000探索上限で14件�
   - 単体・統合テスト: `patches/splatoon3/tests/bot-turf-paint.test.mjs` 全15件合格。
   - クオリティ監査: `npm run check:patches`、`npm run test:ci-config`、`npm run audit:migration` 全パス。
 
-### 2026-12-09 — ランク戦 Bot 経路・登攀 (#2093 改訂)
+### 2026-12-09 — ランク戦 Bot 経路・登攀 (#2098 / #2093 改訂)
 
-- 本家参照: INKWAVE 独自の Bot 判断（壁張り付き離脱はスプラトゥーン3のイカ押し出し/ヒト解除挙動、マニューバーのジャンプ時スライド暴発抑止は本家操作仕様に整合させる設計）。実機の本家 Bot 比較は未確認。
-- 実装: `ranked/nav-routes.mjs`、`nav-movement-paint.mjs`、`nav-wall-climb.mjs`、`nav-reachability.mjs`、`ranked/bots.mjs`、`ranked/tower.mjs`（`observedVelocity` 観測フィールドのみ）。
-- 再現:
-  - 水際・足場安全: `guardWaterEdgeVelocity`（空中水際リカバリ、速度先読み減速、`brain.t` 同期）、`isLedgeJumpSafe`（マニューバー `firingT > 0` / 段差ジャンプ抑止、上り段差 `Math.max(py, node.y)` 基準）。
-  - 偶発壁離脱・壁登り: Case A 偶発壁離脱時に `_edgeGuard` 後の安全ベクトルを確認してから `climbExit`（0フリップ離脱）を発火、水際 `LEDGE_MANTLE` 減速、`APPROACH_STANCE_TIMEOUT` / 非ブラックリスト低インクガード。
-  - 移動塗り・形態切替: フォームバイパス廃止と `BOT_FORM_HOLD` 協調、マニューバー（カタログ5種含む）のジャンプエッジ射撃抑止、アサリ `throw <= 18.5m` / `collect <= 3.2m` 委譲拡張と `SAFE_REFILL` 移動維持（前方敵インク時は停止）。
-  - 経路・アサリ・ヤグラ: ガチアサリ所持時の最短経路 P0 短絡（`actor.nid` 対応）、遅延水際リスクマスク（`getWaterRiskAt`）、`pathExhausted` リトライ間引き（`collect` 0.25m 追従）、ヤグラ水上乗車時の `towerBoarding` 保護。
-- 影響: 物理的に通れない経路と隠れた敵の実座標利用を防ぎつつ、水没・形態フリップ・アサリ停滞・トポロジキャッシュスパイクを抑制。確認状態: 単体回帰テスト・`npm run check:patches`・4ラウンドの並列敵対的レビュー（R3/R4 0件）・未使用 `holdout` 40試合評価（`drownDeaths` 14→5, `stuckSecPerBot` 0.402→0.210, `cpuAuxMsPerTick` -19.0%）およびABBA CPU計測を実施（実機本家比較・GitHub CI全項目はPR上で確認）。
+- 本家の参照条件:
+  - 参照バージョン: 未確認（実機計測未実施のため、スプラトゥーン3公式操作ガイド https://splatoon.nintendo.com/en/gameplay/ の基本操作のみを参照し、フレーム単位の数値・判定条件は未確認扱い）。
+  - 対象ブキ・ギア・状態・操作条件: ランク戦 4 ルール（ガチエリア・ガチヤグラ・ガチホコ・ガチアサリ）における AI Bot の移動・登攀・段差ジャンプ制御（マニューバー系含む全カタログブキ、ギアパワー補正なし／初期状態、Bot 入力合成による移動・潜伏・射撃・ジャンプ操作）。
+- 本家の根拠:
+  - Bot 判断ロジック全般: 本家スプラトゥーン3のオンライン対戦には同一仕様の AI Bot 挙動が存在しないため、INKWAVE 独自の Bot 設計。
+  - マニューバーの射撃中ジャンプ入力（スライド発動）: 公式操作仕様（射撃中にジャンプ＋スティック入力でスライド発動）と整合させ、段差越え・ジャンプ辺接近時の意図しないスライド暴発を抑止する設計。詳細フレーム窓・硬直値の本家実機比較は未確認。
+  - 壁張り付き離脱（イカ潜伏中の押し出し／ヒト解除）: 公式ガイドは自インク壁の登攀とイカノボリの基本操作を説明するが、壁からの離脱入力と形態維持の細部は示していないため、INKWAVE 独自制御とし本家実機比較は未確認。
+- 実装箇所: `patches/splatoon3/runtime/ranked/nav-routes.mjs`、`nav-movement-paint.mjs`、`nav-wall-climb.mjs`、`nav-reachability.mjs`、`bots.mjs`、`tower.mjs`（`observedVelocity` 観測フィールドのみ）。
+- 再現操作:
+  - 単体回帰テスト（`node --experimental-vm-modules --test patches/splatoon3/tests/ranked-nav-*.test.mjs`）およびヘッドレス 4v4 対戦ハーネス（`scripts/benchmarks/ranked-nav-tactics-harness.mjs`）で、水際急停止、マニューバー段差／ジャンプ辺でのスライド抑止、偶発壁離脱、Halyard 中央ヤグラ搭乗（壁登り経由含む）、アサリ回収・投擲を再現。
+- プレイへの影響: 物理的に通行不能な経路と不可視敵の実座標参照を防ぎつつ、水没・形態フリップ・アサリ停滞・ヤグラ下段足止めを抑制。
+- 確認状態:
+  - ロジック単独測定: 単体回帰テスト（`patches/splatoon3/tests/ranked-*.test.mjs`）・`npm run check:patches`・`npm run audit:migration`・ヘッドレス評価および ABBA CPU 計測を実施。
+  - ブラウザ実動作: 未確認（CI のヘッドレスブラウザ確認および実ブラウザ 60fps 動作確認が必要）。
+  - 本家実機比較: 未確認（壁離脱入力・形態維持条件およびマニューバー射撃窓・段差ジャンプの実機計測は未実施）。

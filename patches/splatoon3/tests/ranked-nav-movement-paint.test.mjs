@@ -620,3 +620,32 @@ test('R2-regression: airborne dualiesJumpSuppress still returns handled=true eve
   assert.equal(f.actor.intent.fire, false);
   assert.equal(f.actor.intent.squid, false);
 });
+
+test('PR2098-regression (#4, #16): dualies jump-edge guard reads real NavGraph e.type and edgeType before _needJump', () => {
+  for (const weapon of [
+    { id: 'dualies', kind: 'dualies', range: 10, inkCost: 1.0 },
+    { id: 's3-maneuver-short', kind: 'catalog', behaviorKind: 'dualies', range: 10, inkCost: 1.0, catalogRecord: { family: 'dualies' } },
+  ]) {
+    const f = makeFixture({ weapon, groundTeam: 0, fwdOwn: 0.0, fwdEnemy: 0.0, ink: 80 });
+    f.actor.pos = { x: 0, y: 0, z: 0 };
+    f.actor.intent.jump = false;
+    f.brain._needJump = false;
+    f.brain.path = [0, 1];
+    f.brain.pi = 1;
+    // Real NavGraph stores edge kind in `type` (nav.js:93) and exposes `edgeType(a, b)` (nav.js:247)
+    f.G.nav = {
+      nodes: [
+        { id: 0, x: 0, y: 0, z: 0, nb: [{ to: 1, cost: 3.5, type: 'jump' }] },
+        { id: 1, x: 0, y: 1.1, z: 1.9, nb: [] },
+      ],
+      edgeType(a, b) {
+        return this.nodes[a]?.nb?.find(e => e.to === b)?.type || 'walk';
+      },
+    };
+    const res = applyRankedNavMovementPaint(f.brain, 1 / 60, makeMove(0, 1), { x: 0, y: 1.1, z: 20 }, { pos: [0, 1.1, 20], action: 'ride' }, { mode: 'tower' }, {}, f.G, {
+      action: 'ride', horizontal: 20, weaponRange: 10,
+    });
+    assert.equal(res.handled, true, `${weapon.id}: nearJumpEdge (< 2.2m) must be handled to block fallback fire`);
+    assert.equal(f.actor.intent.fire, false, `${weapon.id}: must suppress transit fire on real NavGraph jump edge`);
+  }
+});
