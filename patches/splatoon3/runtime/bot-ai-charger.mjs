@@ -1339,6 +1339,9 @@ export function applyChargerTurfPaint(brain, G, actor, dt, move, wantMove, baseY
       const movedC = Math.hypot((actor.pos.x || 0) - (brain._chargerScanX || 0), (actor.pos.z || 0) - (brain._chargerScanZ || 0));
       if (movedC > 2.2 || scanAgeC >= (isPencil ? 0.70 : 0.55)) {
         const prevTargetYaw = brain._chargerTargetYaw;
+        const prevTargetLen = brain._chargerTargetLen;
+        const prevTargetGroundY = brain._chargerTargetGroundY;
+        const prevTargetSampleD = brain._chargerTargetSampleD;
         scanChargerBestCorridor(brain, G, actor, tuning, baseYaw, isRanked, isPencil);
         if (
           isStdPair &&
@@ -1347,6 +1350,9 @@ export function applyChargerTurfPaint(brain, G, actor, dt, move, wantMove, baseY
           Math.abs(angleDiffRad(brain._chargerTargetYaw, prevTargetYaw)) > 0.35
         ) {
           brain._chargerTargetYaw = prevTargetYaw;
+          brain._chargerTargetLen = prevTargetLen;
+          brain._chargerTargetGroundY = prevTargetGroundY;
+          brain._chargerTargetSampleD = prevTargetSampleD;
         }
       }
     }
@@ -1642,6 +1648,14 @@ export function applyChargerCombat(brain, G, actor, dt, move, ctx) {
   const nz = dz / safeDist;
   const onOwnInk = actor.groundTeam === 1;
   const isPencil = archetype === 'pencil';
+  if (isPencil) {
+    // Combat may consume or reload the entire magazine between turf updates.
+    // Invalidate the old paint fan even when the new magazine has equal rounds.
+    brain._pencilQueueLen = 0;
+    brain._pencilQueueIdx = 0;
+    brain._pencilLastRounds = undefined;
+    brain._pencilRoundArmed = false;
+  }
   const isW1Target = archetype === 'standardScope' || archetype === 'long' || archetype === 'longScope';
   const isV2Long = (isW1Target || archetype === 'standard') && (!w?.id || LONG_CHARGER_V2_IDS.has(w.id));
   const isLongPair = archetype === 'long' || archetype === 'longScope';
@@ -1968,13 +1982,8 @@ export function applyChargerCombat(brain, G, actor, dt, move, ctx) {
     dist <= effRange * preMax &&
     inkFrac > 0.20
   ) {
-    if (isLongPair && move && Number.isFinite(move.x) && Number.isFinite(move.z)) {
-      const fwdDot = move.x * nx + move.z * nz;
-      if (fwdDot > 0) {
-        move.x -= nx * fwdDot;
-        move.z -= nz * fwdDot;
-      }
-    }
+    // Preserve the safe incoming navigation direction until within actual reach.
+    // Suppressing approach here strands a fully charged scoped bot outside range.
     if (!wr.charging && (wr.cooldown || 0) <= 1e-6 && (brain.react || 0) <= 0.14) {
       it.fire = true;
       it.squid = false;
