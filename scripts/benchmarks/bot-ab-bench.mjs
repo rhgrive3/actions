@@ -463,7 +463,10 @@ async function main() {
   // Review p4-pre-m9 M1: resuming must not keep rows produced by another
   // schedule under the same taskId (e.g. seed 11 -> 99 kept the old rows).
   const byId = new Map(tasks.map(t => [t.taskId, t]));
-  const matchId = r => JSON.stringify([r.mode, r.stageId, r.seed, r.requestedSec ?? r.durationSec, r.teams ?? [r.team0, r.team1]]);
+  // External review round 2 (HeyDeer 4858844028): pairId and subjectTeam are
+  // part of the identity too — correcting only those schedule fields must not
+  // reuse stale rows (stats --subject would aggregate the old team).
+  const matchId = r => JSON.stringify([r.mode, r.stageId, r.seed, r.requestedSec ?? r.durationSec, r.teams ?? [r.team0, r.team1], r.pairId ?? null, r.subjectTeam ?? null]);
   // External review H5: a crash mid-append leaves a truncated final line.
   // Truncate only that partial tail before resuming (a complete final record
   // without its newline is kept); corruption anywhere else is fatal, since

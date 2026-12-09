@@ -612,3 +612,28 @@ test('ext2 cpu-match: CPU shared taskIds must agree on match conditions', () => 
   const report = JSON.parse(fs.readFileSync(out + '.json', 'utf8'));
   assert.equal(report.candidates[0].sharedTasks, 1, 'agreeing one-sided leg still counts as a shared CPU task');
 });
+
+// External review round 2 (HeyDeer 4858844028): resume match identity must
+// include subjectTeam and pairId. Correcting only those schedule fields used
+// to leave stale rows marked done, so --subject silently aggregated the old
+// team on both sides.
+test('ext2 matchid: resume refuses changed subjectTeam or pairId under the same taskId', () => {
+  const dir = tmp(), sched = path.join(dir, 's.json');
+  const mk = (subjectTeam, pairId) => ({ tasks: [{ taskId: 'x', pairId, subjectTeam, mode: 'turf', stageId: 'tidewater', seed: 11, durationSec: 1,
+    team0: ['charger', 'charger', 'charger', 'charger'], team1: ['shooter', 'shooter', 'shooter', 'shooter'] }] });
+  const run = () => spawnSync(process.execPath, [bench, '--repo', repo, '--schedule', sched, '--out', path.join(dir, 'r.jsonl'), '--workers', '1'], { encoding: 'utf8' });
+  fs.writeFileSync(sched, JSON.stringify(mk(1, 'p0')));
+  assert.equal(run().status, 0);
+  const row = JSON.parse(fs.readFileSync(path.join(dir, 'r.jsonl'), 'utf8').trim());
+  assert.equal(row.subjectTeam, 1); assert.equal(row.pairId, 'p0');
+  fs.writeFileSync(sched, JSON.stringify(mk(0, 'p0'))); // only the subject side corrected
+  let r = run();
+  assert.notEqual(r.status, 0, 'changed subjectTeam must not reuse the stale row');
+  assert.match(r.stderr, /different schedule/);
+  fs.writeFileSync(sched, JSON.stringify(mk(1, 'p9'))); // only the pair assignment corrected
+  r = run();
+  assert.notEqual(r.status, 0, 'changed pairId must not reuse the stale row');
+  assert.match(r.stderr, /different schedule/);
+  fs.writeFileSync(sched, JSON.stringify(mk(1, 'p0'))); // identical schedule resumes cleanly
+  assert.equal(run().status, 0);
+});
