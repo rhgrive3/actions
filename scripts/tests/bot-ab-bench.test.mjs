@@ -677,3 +677,37 @@ test('ext2 harness-absent: meta without harnessSha256 is refused unless opted in
   assert.equal(r.status, 0, `explicit opt-in must allow synthetic legacy files: ${r.stderr}`);
   assert.match(r.stderr, /WARNING.*harnessSha256/);
 });
+
+// External review round 2 (HeyDeer 4858844076): the ext H8 happy path used
+// team-less rows that pairShapeError dropped before aggregation, so it
+// passed even if both legs were excluded. Use a valid side-swapped pair with
+// the same weapon on BOTH teams at different scores, and assert the output
+// contains only the subject team's values (turfB 200 = (100+300)/2, not the
+// both-teams mean 571.75).
+test('ext2 subject-values: --subject aggregates only the subject team of a valid swapped pair', () => {
+  const dir = tmp();
+  const bot = (w, team, turf) => ({ weaponId: w, team, slot: 0, turf, splats: 1, deaths: 1, specials: 0, dmgTaken: 0, dmgDealt: 0, waterDeaths: 0,
+    aliveTicks: 5400, idleTicks: 0, inkEmptyFireTicks: 0, enemyInkTicks: 0, fireTicks: 0, distTravelled: 0, cpuMs: 0 });
+  const A = [['w', 'w', 'w', 'w'], ['shooter', 'shooter', 'shooter', 'shooter']];
+  const leg = (sfx, teams, subjTurf, otherTurf, shTeam) => JSON.stringify({ taskId: `p0:${sfx}`, pairId: 'p0', mode: 'turf', stageId: 'kelpline', seed: 3, requestedSec: 90,
+    teams, winner: 0, ticksRun: 1000, subjectTeam: 0,
+    bots: [bot('w', 0, subjTurf), bot('w', 1, otherTurf), bot('shooter', shTeam, 200)] }) + '\n';
+  const file = (name, subjA, subjB) => {
+    const f = path.join(dir, name + '.jsonl');
+    fs.writeFileSync(f, leg('a', A, subjA, 999, 1) + leg('b', [A[1], A[0]], subjB, 888, 0));
+    return f;
+  };
+  const fa = file('A', 100, 300), fb = file('B', 110, 330);
+  const run = (subject) => {
+    const out = path.join(dir, subject ? 'subj' : 'all');
+    const r = spawnSync(process.execPath, [stats, '--base', fa, '--cand', fb, '--weapons', 'w', '--boot', '10', '--out', out, ...(subject ? ['--subject'] : [])], { encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+    return JSON.parse(fs.readFileSync(out + '.json', 'utf8')).candidates[0].rows.find(x => x.weapon === 'w');
+  };
+  const subj = run(true);
+  assert.equal(subj.pairs, 1, 'the swapped pair must actually be aggregated, not dropped');
+  assert.equal(subj.turfB, 200, `subject-only base turf, got ${subj.turfB}`);
+  assert.equal(subj.turfC, 220, `subject-only candidate turf, got ${subj.turfC}`);
+  const all = run(false);
+  assert.equal(all.turfB, 571.75, 'fixture sensitivity: without --subject both teams are aggregated');
+});
