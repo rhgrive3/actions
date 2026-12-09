@@ -4,6 +4,8 @@
 // short-distance & urgency short-circuiting, legal-only multi-factor scoring,
 // global per-tick A* budget compliance, and route-switching hysteresis.
 
+import { nativeApproachEdgeAllowed } from '../../../native-stages/runtime/native-bots.mjs';
+
 const SHORT_DIST_CUTOFF = 14.0;
 const SHORT_COST_CUTOFF = 15.0;
 const URGENCY_CUTOFF = 0.85;
@@ -697,6 +699,11 @@ export function selectRankedRoute(brain, target, goal, engine, frame, G, opts = 
     return false;
   }
 
+  const nativeApproach = Boolean(G.level?.native && G.level?.manifest?.sourceNavigation?.wallApproach);
+  const acceptEdge = nativeApproach ? edge => nativeApproachEdgeAllowed(actor, edge) : null;
+  const routeMaxIter = nav.defaultMaxIter || G.level?.manifest?.sourceNavigation?.pathMaxIter || undefined;
+  const findPath = (from, to, limit = routeMaxIter) => nav.path(from, to, actor.team, limit, acceptEdge);
+  const heldPathAllowed = !acceptEdge || !Array.isArray(brain.path) || brain.path.slice(Math.max(0,(brain.pi || 0)-1)).every((id,i,ids) => i === 0 || nav.nodes[ids[i-1]]?.nb?.some(e => e.to === id && acceptEdge(e)));
   const targetPt = readPoint(target, { x: 0, y: 0, z: 0 }) || readPoint(goal?.pos, { x: 0, y: 0, z: 0 });
   if (!targetPt) return false;
 
@@ -718,7 +725,7 @@ export function selectRankedRoute(brain, target, goal, engine, frame, G, opts = 
 
   const holdMoveLimit = action === 'collect' ? 1.2 : HOLD_GOAL_MOVE_LIMIT;
   const holdNoProgLimit = action === 'collect' ? 0.35 : 0.6;
-  if (isHolding && brain._rankedRouteAction === action && urgency < URGENCY_CUTOFF && goalMoved < holdMoveLimit
+  if (heldPathAllowed && isHolding && brain._rankedRouteAction === action && urgency < URGENCY_CUTOFF && goalMoved < holdMoveLimit
     && Array.isArray(brain.path) && brain.path.length >= 2
     && (!brain._rankedPathRef || brain.path === brain._rankedPathRef)
     && brain.pi < brain.path.length && finite(brain.noProg, 0) < holdNoProgLimit) {
@@ -729,7 +736,7 @@ export function selectRankedRoute(brain, target, goal, engine, frame, G, opts = 
   const goalId = nav.nearest(targetPt, maxUp);
   if (startId < 0 || goalId < 0) return false;
 
-  const p0 = nav.path(startId, goalId, actor.team);
+  const p0 = findPath(startId, goalId);
   if (!p0 || !p0.length) {
     // Isolated high platform reachable only via a paintable wall climb (NavGraph stays immutable).
     if (typeof opts.findClimbCandidate === 'function') {
@@ -740,8 +747,8 @@ export function selectRankedRoute(brain, target, goal, engine, frame, G, opts = 
         const defaultMaxIter = nav.defaultMaxIter
           || (!nav.level?.native && nav.level?.layout?.map3 ? (nav.level.layout.navPathMaxIter ?? 6000) : 6000);
         const legMaxIter = Math.max(1800, Math.round(defaultMaxIter * 0.40));
-        const l1 = nav.path(startId, climb.lowerId, actor.team, legMaxIter);
-        const l2 = l1 ? nav.path(climb.upperId, goalId, actor.team, legMaxIter) : null;
+        const l1 = findPath(startId, climb.lowerId, legMaxIter);
+        const l2 = l1 ? findPath(climb.upperId, goalId, legMaxIter) : null;
         if (l1 && l2) {
           const merged = dedupLoop(l1.concat(l2));
           let joinIdx = -1;
@@ -799,8 +806,8 @@ export function selectRankedRoute(brain, target, goal, engine, frame, G, opts = 
   let altCost = Infinity;
   let resolvedClimbLeg = null;
   if (anchor.kind === 'climb' && anchor.climbLeg) {
-    const l1 = nav.path(startId, anchor.climbLeg.lowerId, actor.team, legMaxIter);
-    const l2 = l1 ? nav.path(anchor.climbLeg.upperId, goalId, actor.team, legMaxIter) : null;
+    const l1 = findPath(startId, anchor.climbLeg.lowerId, legMaxIter);
+    const l2 = l1 ? findPath(anchor.climbLeg.upperId, goalId, legMaxIter) : null;
     if (l1 && l2) {
       const merged = dedupLoop(l1.concat(l2));
       let joinIdx = -1;
@@ -817,8 +824,8 @@ export function selectRankedRoute(brain, target, goal, engine, frame, G, opts = 
       }
     }
   } else {
-    const l1 = nav.path(startId, anchor.id, actor.team, legMaxIter);
-    const l2 = l1 ? nav.path(anchor.id, goalId, actor.team, legMaxIter) : null;
+    const l1 = findPath(startId, anchor.id, legMaxIter);
+    const l2 = l1 ? findPath(anchor.id, goalId, legMaxIter) : null;
     if (l1 && l2) {
       altPath = dedupLoop(l1.concat(l2.slice(1)));
       altCost = computePathCost(nav, altPath);
