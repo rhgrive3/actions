@@ -2067,7 +2067,6 @@ test('R17-B1: botCoverResetState(this, true) in rankedUpdate preserves _chargeHo
 
 test('R17-B2: rankedUpdate does not abort reachable Clam Blitz throw when brain.mode === retreat', () => {
   let nativeTailCalled = false;
-  let steerFire = null;
   class FakeBotBrain {
     constructor(actor) {
       this.a = actor;
@@ -2085,9 +2084,8 @@ test('R17-B2: rankedUpdate does not abort reachable Clam Blitz throw when brain.
     update(dt) {
       this._tail(dt, makeMove(-1, 0, 0), 0, 0, false, false, false, false);
     }
-    _tail(_dt, move, _wantYaw, _wantPitch, _dist, fire) {
+    _tail(_dt, move) {
       if (move && move.x === -1) nativeTailCalled = true;
-      steerFire = fire;
     }
     _clearPath() { this.path = null; this.pi = 0; }
     _pathTo() { this.path = [0, 1]; this.pi = 0; return true; }
