@@ -156,6 +156,8 @@ const TARGET_LONG_PROBE_PROFILES = Object.freeze({
   'charger_scope': Object.freeze({ dMid: 13.5, rMid: 4.5, dNear: 4.0, dFlank: 13.2, flankAngle: 0.36 }),
   's3-charger-light': Object.freeze({ dMid: 11.2, rMid: 4.2, dNear: 3.8, dFlank: 12.6, flankAngle: 0.40 }),
   's3-spinner-hyper': Object.freeze({ dMid: 13.5, rMid: 4.5, dNear: 4.0, dFlank: 13.2, flankAngle: 0.36 }),
+  's3-spinner-hypershort': Object.freeze({ dMid: 10.5, rMid: 4.0, dNear: 3.5, dFlank: 10.5, flankAngle: 0.40 }),
+  's3-slosher-washtub': Object.freeze({ dMid: 14.0, rMid: 4.5, dNear: 4.0, dFlank: 13.5, flankAngle: 0.36 }),
 });
 
 /**
@@ -390,7 +392,7 @@ export function botAdvancePathAndTrackProgress(brain, G, actor, dt, out, ti, hd)
   const outLen = Math.hypot(out.x, out.z);
   const movingForward = stepDist >= 0.024 && outLen > 0.01 && ((stepDx * out.x + stepDz * out.z) / (stepDist * outLen)) > 0.20;
   const wr = actor.weaponRunner;
-  const busySlow = !!(wr?.charging || wr?.streaming || wr?.catalogState?.canopyOpen);
+  const busySlow = !!(wr?.charging || wr?.streaming || wr?.catalogState?.canopyOpen || (actor?.weapon?.id === 's3-saber-heavy' && (wr?.catalogState?.pending || wr?.catalogState?.melee || wr?.catalogState?.stop)));
 
   if (hdTrack < (brain.bestD ?? Infinity) - 0.18 || movingForward) {
     if (hdTrack < (brain.bestD ?? Infinity)) brain.bestD = hdTrack;
@@ -421,6 +423,17 @@ export function botAdvancePathAndTrackProgress(brain, G, actor, dt, out, ti, hd)
     G?.physics && typeof G.physics.los === 'function' &&
     ((stepDist < 0.022 && hasPrev) || (hasObstacles && brain._wallSlideTick === 0));
 
+  const _wallWid = actor?.weapon?.id;
+  if (busySlow && (_wallWid === 's3-spinner-hyper' || _wallWid === 's3-spinner-hypershort') && brain.mode === 'paint' && hasPrev && outLen > 0.1) {
+    if (stepDist < 0.012) {
+      brain._trueStuckT = (brain._trueStuckT || 0) + safeDt;
+      if (brain._trueStuckT >= 0.45) {
+        brain.noProg = (brain.noProg || 0) + safeDt;
+      }
+    } else if (stepDist >= 0.025) {
+      brain._trueStuckT = 0;
+    }
+  }
   if (shouldProbeWall) {
     const ux = out.x / outLen, uz = out.z / outLen;
     _wallProbeFrom.x = px; _wallProbeFrom.y = py + 0.55; _wallProbeFrom.z = pz;
@@ -1298,6 +1311,15 @@ export function botApplyTurfPaintMechanics(brain, G, actor, dt, move, wantMove, 
   if (!it) return null;
   if (actor.alive === false || !specialAllowsMain(actor) || actor.superJumpState || actor.climbing) {
     brain._coolerPickupPending = false;
+    const _rWid = actor?.weapon?.id;
+    if (
+      _rWid === 's3-spinner-hyper' || _rWid === 's3-spinner-hypershort' ||
+      _rWid === 's3-stringer-short' || _rWid === 's3-stringer-explosion' ||
+      _rWid === 's3-slosher-washtub' ||
+      _rWid === 's3-brush-mini' || _rWid === 's3-brush-normal' || _rWid === 's3-brush-heavy'
+    ) {
+      brain._turfHoldKid = false;
+    }
     return null;
   }
   const rawFamily = botRawWeaponFamily(actor?.weapon, null);
@@ -1365,6 +1387,7 @@ export function botApplyTurfPaintMechanics(brain, G, actor, dt, move, wantMove, 
   _paintCtx.preserveAim = options?.preserveAim === true;
   _paintCtx.forcePaintLatch = forceLatch;
   _paintCtx.strafeHandled = false;
+  _paintCtx.holdKid = false;
   const shapeActive = !!(cache?.multiActive && Number.isFinite(baseYaw));
   _paintCtx.shapeActive = shapeActive;
   _paintCtx.shapeActiveCount = shapeActive ? (cache.shapeActiveCount || 0) : 0;
@@ -1401,7 +1424,12 @@ export function botApplyTurfPaintMechanics(brain, G, actor, dt, move, wantMove, 
   const strafeHandled = _paintCtx.strafeHandled === true;
   const _isV3Charger = _mechWid === 's3-charger-pencil' || _mechWid === 's3-charger-light';
   const _isTargetCharger7 = TARGET_CHARGER_7_IDS.has(_mechWid);
+  const _isTargetChargeHold =
+    _mechWid === 's3-spinner-hyper' || _mechWid === 's3-spinner-hypershort' ||
+    _mechWid === 's3-stringer-short';
   brain._turfHoldKid = Boolean(
+    (_paintCtx.holdKid === true && !it.squid) ||
+    (_isTargetChargeHold && !it.squid && (wr?.charging || wr?.streaming || wr?.catalogState?.pending)) ||
     (rawFamily === 'charger' && (wr?.catalogState?.rounds || 0) > 0 && !it.squid) ||
     (_isV3Charger && !it.squid && (wr?.charging || wr?.catalogState?.pending)) ||
     (_isTargetCharger7 && !it.squid && (wr?.charging || wr?.s3ReleaseHold || wr?.catalogState?.pending)) ||

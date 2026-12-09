@@ -276,7 +276,7 @@ test('Wellstring V uses tight 1st-ring 5-arrow intercept (< 13.5m) and grounded 
     enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.8,
     idealYaw: 0, idealPitch: 0, wantYaw: 0, wantPitch: 0,
   });
-  assert.equal(interceptActor.intent.jump, true, 'Wellstring V aligns tight 1st-ring 5-arrow intercept vertically');
+  assert.equal(interceptActor.intent.jump, false, 'Wellstring V stays grounded during 1st-ring draw to avoid 3x air charge penalty');
 
   // At 19m (long-range -12 deg wide bombardment), Wellstring V stays grounded for horizontal carpet
   const bombardActor = {
@@ -918,19 +918,19 @@ test('W4 Round 3: Wellstring V releases funded turf charge when wantPaintNow tur
   });
   assert.equal(actorHold.intent.fire, true, 'holds charge while pitchReady is false');
 
-  // 3. Combat maxHoldT <= 0.18s releases even when aimed=false and off is large
+  // 3. Combat maxHoldT <= 0.25s releases even when aimed=false and off is large
   const combatActor = {
     id: 51, weapon: w, grounded: true, groundTeam: 1,
     intent: { fire: true, squid: false, jump: false },
     weaponRunner: { charging: true, charge: 0.97, cooldown: 0 },
   };
-  const combatBrain = { react: 0, _stringerHoldT: 0.17, target: { form: 'human' } };
+  const combatBrain = { react: 0, _stringerHoldT: 0.24, target: { form: 'human' } };
   applyStringerCombat(combatBrain, {}, combatActor, 0.02, makeMove(), {
     family: 'stringer', dist: 19, range: 23, dx: 0, dz: 19,
     enemyVisible: true, aimed: false, off: 0.45, inkFrac: 0.8,
     idealYaw: 0, idealPitch: 0, wantYaw: 0, wantPitch: 0,
   });
-  assert.equal(combatActor.intent.fire, false, 'releases Wellstring V charge once holdT reaches 0.18s');
+  assert.equal(combatActor.intent.fire, false, 'releases Wellstring V charge once holdT reaches 0.25s');
 });
 
 test('W4 Round 7: LACT-450 kites & strafes inside 9.5m and stays grounded against close rushers', () => {
@@ -949,4 +949,126 @@ test('W4 Round 7: LACT-450 kites & strafes inside 9.5m and stays grounded agains
   assert.ok(move.z < 0, `LACT-450 kites backward at 8.8m < 9.5m, got move.z=${move.z}`);
   assert.ok(Math.abs(move.x) > 0.25, `LACT-450 applies lateral strafe while kiting, got move.x=${move.x}`);
   assert.equal(actor.intent.jump, false, 'stays grounded for horizontal 3-arrow fan inside 9.8m');
+});
+
+test('W1 Swarm2 isolation: Tri-Stringer (s3-stringer-normal) combat envelope and narrow-sector tiling remain 100% untouched', () => {
+  const tri = makeTriStringerWeapon();
+  // 1. Narrow single-sector turf paint still returns shapeCenterYaw unchanged
+  const actor = {
+    id: 66, weapon: tri, grounded: true, groundTeam: 1,
+    intent: { fire: true, squid: false, jump: false },
+    weaponRunner: { charging: true, charge: 0.10, cooldown: 0 },
+  };
+  const out = applyStringerTurfPaint({ _turfPaintLatch: true, _turfPaintValidated: true }, { match: { mode: 'turf', time: 100 } }, actor, 1 / 60, makeMove(), true, 0, 0.8, {
+    pitchReady: true, needPaint: true, wantPaintNow: true,
+    shapeActive: true, shapeActiveCount: 1,
+    shapeLeftYaw: -0.1, shapeRightYaw: 0.1, shapeCenterYaw: 0.05, shapeSpan: 0.2,
+  });
+  assert.equal(out.wantYaw, 0.05, 'Tri-Stringer single-sector targetYaw remains shapeCenterYaw');
+
+  // 2. Combat envelope remains strictly range * 1.12 (28.0m for range=25): cancels stale charge at 28.5m
+  const farTri = {
+    id: 67, weapon: tri, grounded: true, groundTeam: 1,
+    intent: { fire: true, squid: false, jump: false },
+    weaponRunner: { charging: true, charge: 0.50, cooldown: 0 },
+  };
+  applyStringerCombat({ react: 0, target: { form: 'human' } }, {}, farTri, 1 / 60, makeMove(), {
+    family: 'stringer', dist: 28.5, range: 25, dx: 0, dz: 28.5,
+    enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.8,
+    idealYaw: 0, idealPitch: 0, wantYaw: 0, wantPitch: 0,
+  });
+  assert.equal(farTri.intent.fire, false, 'Tri-Stringer cancels out-of-envelope charge at > range * 1.12');
+});
+
+test('Agent5 Cause 3 (LACT-450 survival, combat & narrow-sector spread): minSafeDist=10.2, prefDist=0.80*range, maxHoldT<=0.20s, needReopen<5.5m, and 0.52 rad narrow-sector tiling', () => {
+  const w = makeLactWeapon();
+
+  // 1a. minSafeDist = 10.2: kites backward at 9.8m, but switches to pure lateral strafe when nearWater
+  const kiteMove = makeMove(0, 0.3);
+  const kiteActor = {
+    id: 91, weapon: w, grounded: true, groundTeam: 1,
+    intent: { fire: true, squid: false, jump: false },
+    weaponRunner: { charging: true, charge: 0.40, cooldown: 0 },
+  };
+  applyStringerCombat({ react: 0, strafeS: 0.6, target: { form: 'human' } }, {}, kiteActor, 1 / 60, kiteMove, {
+    family: 'stringer', dist: 9.8, range: 15, dx: 0, dz: 9.8,
+    enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.8,
+    idealYaw: 0, idealPitch: 0, wantYaw: 0, wantPitch: 0,
+  });
+  assert.ok(kiteMove.z < 0, `LACT-450 kites backward at 9.8m (< 10.2m minSafeDist), got move.z=${kiteMove.z}`);
+
+  // 1b. Near water/ledge: drops backward component and strafes laterally instead of backing into water
+  const waterMove = makeMove(0, 0.3);
+  const waterActor = {
+    id: 96, weapon: w, grounded: true, groundTeam: 1,
+    intent: { fire: true, squid: false, jump: false },
+    weaponRunner: { charging: true, charge: 0.40, cooldown: 0 },
+  };
+  applyStringerCombat({ react: 0, strafeS: 0.6, _nearWater: () => true, target: { form: 'human' } }, {}, waterActor, 1 / 60, waterMove, {
+    family: 'stringer', dist: 8.5, range: 15, dx: 0, dz: 8.5,
+    enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.8,
+    idealYaw: 0, idealPitch: 0, wantYaw: 0, wantPitch: 0,
+  });
+  assert.ok(Math.abs(waterMove.z) < 1e-6, `LACT-450 drops backward kite near water, got move.z=${waterMove.z}`);
+  assert.ok(Math.abs(waterMove.x) > 0.8, `LACT-450 strafes laterally near water, got move.x=${waterMove.x}`);
+
+  // 2. prefDist widened to range*0.80 (12.0m): does not squid-advance at 13.8m (< 12.0 + 2.5 = 14.5m)
+  const prefActor = {
+    id: 92, weapon: w, grounded: true, groundTeam: 1,
+    intent: { fire: false, squid: false, jump: false },
+    weaponRunner: { charging: false, charge: 0, cooldown: 0.1 },
+  };
+  applyStringerCombat({ react: 0.2, target: { form: 'human' } }, {}, prefActor, 1 / 60, makeMove(0, 0.5), {
+    family: 'stringer', dist: 13.8, range: 15, dx: 0, dz: 13.8,
+    enemyVisible: true, aimed: false, off: 0.2, inkFrac: 0.8,
+    idealYaw: 0, idealPitch: 0, wantYaw: 0, wantPitch: 0,
+  });
+  assert.equal(prefActor.intent.squid, false, 'LACT-450 does not squid-advance at 13.8m with prefDist=0.80*range (12.0m)');
+
+  // 3. maxHoldT shortened to 0.12..0.20s for LACT-450: releases at holdT=0.21s even when off-target
+  const holdActor = {
+    id: 93, weapon: w, grounded: true, groundTeam: 1,
+    intent: { fire: true, squid: false, jump: false },
+    weaponRunner: { charging: true, charge: 0.99, cooldown: 0 },
+  };
+  applyStringerCombat({ react: 0, _stringerHoldT: 0.19, target: { form: 'human' } }, {}, holdActor, 0.02, makeMove(), {
+    family: 'stringer', dist: 12.5, range: 15, dx: 0, dz: 12.5,
+    enemyVisible: true, aimed: false, off: 0.45, inkFrac: 0.8,
+    idealYaw: 0, idealPitch: 0, wantYaw: 0, wantPitch: 0,
+  });
+  assert.equal(holdActor.intent.fire, false, 'LACT-450 releases charge once holdT reaches 0.21s (> 0.20s maxHoldT)');
+
+  // 4. needReopen shrunk to < 5.5m: initiates 1st-ring 135dmg counter-fire against rusher at 6.2m
+  const closeCounter = {
+    id: 94, weapon: w, grounded: true, groundTeam: 1,
+    intent: { fire: false, squid: false, jump: false },
+    weaponRunner: { charging: false, charge: 0, cooldown: 0 },
+  };
+  applyStringerCombat({ react: 0, target: { form: 'human', vel: { x: 0, z: -3.5 } } }, {}, closeCounter, 1 / 60, makeMove(), {
+    family: 'stringer', dist: 6.2, range: 15, dx: 0, dz: 6.2,
+    enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.8,
+    idealYaw: 0, idealPitch: 0, wantYaw: 0, wantPitch: 0,
+  });
+  assert.equal(closeCounter.intent.fire, true, 'LACT-450 counter-fires immediately at 6.2m (>= 5.5m needReopen cap)');
+
+  // 5. Narrow-sector non-overlapping spread (~0.52 rad) when effOwn < 0.55
+  const narrowBrain = {
+    _turfPaintLatch: true,
+    _turfPaintValidated: true,
+    _turfMultiCache: { effOwn: 0.35, multiActive: true },
+    _stringerTileT: 0.5,
+    _stringerTileDir: 1,
+  };
+  const narrowActor = {
+    id: 95, weapon: w, grounded: true, groundTeam: 1,
+    intent: { fire: true, squid: false, jump: false },
+    weaponRunner: { charging: true, charge: 0.15, cooldown: 0 },
+  };
+  const out = applyStringerTurfPaint(narrowBrain, { match: { mode: 'turf', time: 100 } }, narrowActor, 1 / 60, makeMove(), true, 0, 0.8, {
+    pitchReady: true, needPaint: true, wantPaintNow: true,
+    shapeActive: true, shapeActiveCount: 1,
+    shapeLeftYaw: -0.08, shapeRightYaw: 0.08, shapeCenterYaw: 0.0, shapeSpan: 0.16,
+  });
+  assert.ok(Math.abs(out.wantYaw) >= 0.18 && Math.abs(out.wantYaw) <= 0.27,
+    `LACT-450 spreads narrow-sector lane within conservative ~0.52 rad width (+/-0.26), got wantYaw=${out.wantYaw}`);
 });

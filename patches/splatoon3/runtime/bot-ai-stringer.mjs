@@ -541,6 +541,10 @@ export function applyStringerTurfPaint(brain, G, actor, dt, move, wantMove, base
   } else if (brain) {
     brain._stringerPitchHoldT = 0;
   }
+  if (archetype === 'explosion' && releasedThisTick) {
+    it.squid = false;
+    if (ctx && !Object.isFrozen(ctx)) ctx.holdKid = true;
+  }
 
   // 5-sector shape-driven aim steering tailored per Stringer archetype:
   // - Tri-Stringer (normal, 4.07m fan) & Wellstring V (explosion, 11.76m full / 7.83m uncharged):
@@ -584,7 +588,14 @@ export function applyStringerTurfPaint(brain, G, actor, dt, move, wantMove, base
       brain._stringerTileDir = tileDir;
     }
 
-    if (
+    const effOwn = Number.isFinite(ctx?.effOwn) ? ctx.effOwn : finite(cache?.effOwn, 1);
+    const lactNarrowSpread = archetype === 'short' && effOwn < 0.55 && (activeCount <= 1 || span < 0.24);
+    if (lactNarrowSpread) {
+      // LACT-450 narrow-sector non-overlapping spread (conservative 0.52 rad width to avoid wall-shooting)
+      const spreadHalf = 0.26;
+      const sampleT = lerp(-1, 1, clamp(tileT, 0, 1));
+      targetYaw = wrapAngle(ctx.shapeCenterYaw + sampleT * spreadHalf);
+    } else if (
       activeCount <= 1 ||
       span < 0.24 ||
       (archetype === 'explosion' && useWellstringFullSweep && span < 0.72)
@@ -708,24 +719,33 @@ export function applyStringerCombat(brain, G, actor, dt, move, ctx = EMPTY_CTX) 
   }
 
   // 1. Distance management & organic kiting ("間合い管理・引き撃ち")
+  const nearWater = typeof brain?._nearWater === 'function' && brain._nearWater(actor, 1.6);
   const rushBuffer = closingSpeed > 1.8 ? 0.8 : 0;
-  const minSafeDist = (archetype === 'short' ? 9.5 : archetype === 'explosion' ? 11.5 : 11.5) + rushBuffer;
-  const prefDist = archetype === 'short' ? range * 0.72 : archetype === 'explosion' ? range * 0.76 : range * 0.74;
+  const minSafeDist = (archetype === 'short' ? 10.2 : archetype === 'explosion' ? 11.5 : 11.5) + rushBuffer;
+  const prefDist = archetype === 'short' ? range * 0.80 : archetype === 'explosion' ? range * 0.76 : range * 0.74;
 
   if (move && typeof move.set === 'function') {
     if (enemyVisible && dist < minSafeDist) {
-      // Kite backward + organic strafe weave (LACT-450 uses wider lateral weave to evade around cargo/cover)
+      // Kite backward + organic strafe weave (LACT-450 switches to lateral strafe near water/ledges)
       const baseSide = brain?.strafeS || 0.60;
       const weave = 0.82 + 0.24 * Math.sin((brain?._stringerPhase || 0) * 2.1 + (seed & 63));
       const side = baseSide * weave;
-      const backWeight = archetype === 'short' ? 0.78 : 0.92;
-      const sideWeight = archetype === 'short' ? 0.72 : 0.50;
-      const mvx = -nx * backWeight - nz * side * sideWeight;
-      const mvz = -nz * backWeight + nx * side * sideWeight;
+      const waterSafe = archetype === 'short' && nearWater;
+      let mvx, mvz;
+      if (waterSafe) {
+        const latSign = side >= 0 ? 1 : -1;
+        mvx = -nz * latSign;
+        mvz = nx * latSign;
+      } else {
+        const backWeight = archetype === 'short' ? 0.78 : 0.92;
+        const sideWeight = archetype === 'short' ? 0.72 : 0.50;
+        mvx = -nx * backWeight - nz * side * sideWeight;
+        mvz = -nz * backWeight + nx * side * sideWeight;
+      }
       const ml = Math.hypot(mvx, mvz);
       if (ml > 0.01) move.set(mvx / ml, 0, mvz / ml);
       // If very close, not currently drawing, and on own ink, briefly squid-kite to reopen range
-      const kiteSquidDist = archetype === 'explosion' ? 9.5 : 7.4;
+      const kiteSquidDist = archetype === 'explosion' ? 9.5 : archetype === 'short' ? 6.2 : 7.4;
       if (!wr.charging && dist < kiteSquidDist && actor.groundTeam === 1 && !it.fire) {
         it.squid = true;
       }
@@ -747,19 +767,21 @@ export function applyStringerCombat(brain, G, actor, dt, move, ctx = EMPTY_CTX) 
       w, dist, range, archetype, closingSpeed, latSpeed, chargeNoise,
     );
     const strafeTolBoost = latSpeed > 2.5 ? 1.18 : 1.0;
-    const explTolBoost = archetype === 'explosion' ? 1.6 : 1.0;
+    const explTolBoost = archetype === 'explosion' ? 1.15 : 1.0;
     const releaseTol = Math.max(0.055, Math.atan2(0.55, Math.max(dist, 2.0))) * 1.65 * strafeTolBoost * explTolBoost;
     const pressureTrim = (closingSpeed > 1.8 || latSpeed > 2.6) ? 0.11 : 0;
     const maxHoldT = archetype === 'explosion'
-      ? clamp(0.16 + holdNoise * 0.02 - pressureTrim * 0.35, 0.12, 0.18)
-      : clamp(0.41 + holdNoise * 0.05 - pressureTrim, 0.24, 0.48);
+      ? clamp(0.22 + holdNoise * 0.025 - pressureTrim * 0.35, 0.16, 0.25)
+      : archetype === 'short'
+        ? clamp(0.17 + holdNoise * 0.025 - pressureTrim * 0.35, 0.12, 0.20)
+        : clamp(0.41 + holdNoise * 0.05 - pressureTrim, 0.24, 0.48);
 
     if (wr.catalogState?.pending) {
       it.fire = false;
     } else if (!wr.charging) {
       const needReopen = actor.groundTeam === 1 && closingSpeed > 1.0 && (
         (archetype === 'explosion' && dist < 8.5) ||
-        (archetype === 'short' && dist < 7.0)
+        (archetype === 'short' && dist < 5.5)
       );
       if (!needReopen && (wr.cooldown || 0) <= 1e-6 && (brain?.react || 0) <= 0.12) {
         it.fire = true;
@@ -803,9 +825,8 @@ export function applyStringerCombat(brain, G, actor, dt, move, ctx = EMPTY_CTX) 
     const minJumpCharge = archetype === 'short'
       ? Math.max(firstFrac * 0.78, wantCharge - jumpLeadWindow)
       : Math.max(firstFrac * 0.85, wantCharge - jumpLeadWindow);
-    const nearWater = typeof brain?._nearWater === 'function' && brain._nearWater(actor, 1.6);
-
     if (
+      archetype !== 'explosion' &&
       wr.charging &&
       it.fire &&
       actor.grounded &&
