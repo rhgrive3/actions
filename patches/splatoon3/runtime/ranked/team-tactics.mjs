@@ -611,7 +611,7 @@ export function resolveRankedTeamGoal(brain, baseGoal, engine, frame, G) {
   const allies = [];
   for (let i = 0; i < G.actors.length; i++) {
     const a = G.actors[i];
-    if (a && a.team === team && a.alive) allies.push(a);
+    if (a && a.team === team && a.alive && (a === actor || a.bot || (a.bot === undefined && a.isLocal !== true && a.isBot !== false))) allies.push(a);
   }
   if (allies.length < 2) return null;
 
