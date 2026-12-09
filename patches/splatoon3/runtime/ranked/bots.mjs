@@ -886,10 +886,12 @@ export function installRankedBots(api = {}) {
         const hs = Math.max(0.8, finite(engine.stage?.tower?.halfSize, 1.4));
         const tpX = Array.isArray(towerPos) ? towerPos[0] : towerPos?.x;
         const tpZ = Array.isArray(towerPos) ? towerPos[2] : towerPos?.z;
-        const enemyOnDeck = this.seeTimer > 1 + 1e-9 && !(typeof this._targetHidden === 'function' && this._targetHidden()) && enemy?.pos && Number.isFinite(tpX) && Number.isFinite(tpZ)
-          && Math.hypot(enemy.pos.x - tpX, enemy.pos.z - tpZ) <= hs + 1.5;
+        const orbitEnemyVisible = this.seeTimer > 1 + 1e-9 && !(typeof this._targetHidden === 'function' && this._targetHidden());
+        const orbitEnemyPos = orbitEnemyVisible ? enemy?.pos : (this.hasLastSeen && this.seeTimer > 0 ? this.lastSeenPos : null);
+        const enemyOnDeck = orbitEnemyPos && Number.isFinite(tpX) && Number.isFinite(tpZ)
+          && Math.hypot(orbitEnemyPos.x - tpX, orbitEnemyPos.z - tpZ) <= hs + 1.5;
         if (_rkFlags.reachability && contested && enemyOnDeck
-          && computeTowerPoleOrbit(actor, towerPos, hs, enemy.pos, G.physics, _navBoardScratch)) {
+          && computeTowerPoleOrbit(actor, towerPos, hs, orbitEnemyPos, G.physics, _navBoardScratch)) {
           nativeTail[1].set(_navBoardScratch.x, 0, _navBoardScratch.z);
           nativeTail[5] = true;
           this._needJump = false;
