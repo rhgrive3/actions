@@ -535,7 +535,8 @@ function findPassTarget(actor, aPos, smallCount, allies, inventories, frame) {
 }
 
 export function getClamsPlan(ctx) {
-  const { team, allies, engine, rule, state, frame, navCache, weaponMeta, ROLES } = ctx;
+  const { team, engine, rule, state, frame, navCache, weaponMeta, ROLES } = ctx;
+  const allies = ctx.allAllies || ctx.allies;
   const enemyTeam = 1 - team;
   const inventories = state?.inventories || {};
   const attackBasket = state?.baskets?.[team] || {};
@@ -782,7 +783,7 @@ export function getClamsPlan(ctx) {
       actor._rankedClamId = null;
 
       // 7. No grounded clams left on field: cancel reversed 6-7 pass and hold/advance
-      if (baseGoal && !(baseGoal.pass && small >= 6)) {
+      if (baseGoal && !baseGoal.pass) {
         return {
           goal: baseGoal,
           duelMaxDist: 15,
