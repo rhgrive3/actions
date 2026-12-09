@@ -222,13 +222,28 @@ test('charger-freeze ext G3: wall-press with verified retreat route retreats ins
   // retreat (route change) rather than pressing the wall indefinitely.
   const shared = sharedRoamParts('charger');
   const safePath = (pt) => pt.x < -0.1;
-  // After a retreat the watch resets and pressing resumes from the new
-  // anchor, so assert the retreat *occurs* within the window (route
-  // change), not that the final tick still retreats.
-  let sawRetreat = false;
+  // Strict cycle shape (f477655d1 had loosened this to "a retreat occurs
+  // sometime in the window", which also passes a hypothetical tick-0
+  // retreat with no preceding press): press first for the whole >=0.5s
+  // no-progress window, retreat exactly once at the escalation tick,
+  // then the watch resets and pressing resumes. Both "never retreats"
+  // and "retreats without pressing" fail here.
+  const moves = [];
   for (let i = 0; i < 40; i++) {
     const intent = inkVacRoamScenario('charger', 'inkVac', safePath, () => false, shared);
-    if (intent.move.x < -0.1) sawRetreat = true;
+    moves.push([intent.move.x, intent.move.z]);
   }
-  assert.ok(sawRetreat, 'verified retreat must occur after wall-press no-progress window');
+  const retreatIdx = moves.findIndex(([x]) => x < -0.1);
+  assert.equal(retreatIdx, 30, // 31st press tick: 30*(1/60) accumulated in FP stays <0.5, tick 30 crosses it
+    `retreat must follow the full 0.5s press window (first retreat at tick ${retreatIdx})`);
+  for (let i = 0; i < retreatIdx; i++) {
+    assert.ok(Math.abs(moves[i][0] - 0.8) < 1e-9 && Math.abs(moves[i][1]) < 1e-9,
+      `tick ${i}: wall must be pressed before escalation (got ${moves[i]})`);
+  }
+  assert.ok(Math.abs(moves[retreatIdx][0] + 0.8) < 1e-9 && Math.abs(moves[retreatIdx][1]) < 1e-9,
+    `retreat must oppose navigation at roam scale (got ${moves[retreatIdx]})`);
+  for (let i = retreatIdx + 1; i < moves.length; i++) {
+    assert.ok(Math.abs(moves[i][0] - 0.8) < 1e-9,
+      `tick ${i}: pressing must resume after the watch reset (got ${moves[i]})`);
+  }
 });
