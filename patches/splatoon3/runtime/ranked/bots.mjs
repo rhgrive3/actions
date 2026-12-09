@@ -461,7 +461,7 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower) {
   let towerBoardAllowed = true;
   if (navFlags.reachability && towerRide && !sourceBoarding && !alreadyRiding) {
     const hs = Math.max(0.8, finite(engine.stage?.tower?.halfSize, 1.4));
-    if (computeTowerBoardMove(a, target, engine.rule?.state?.vel, hs, horizontal, dy, _navBoardScratch, G?.level)) {
+    if (computeTowerBoardMove(a, target, engine.rule?.observedVelocity, hs, horizontal, dy, _navBoardScratch, G?.level)) {
       move.set(_navBoardScratch.x, 0, _navBoardScratch.z);
     } else if (horizontal <= hs + 1.55) {
       towerBoardAllowed = false;
