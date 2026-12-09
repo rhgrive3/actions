@@ -2920,3 +2920,54 @@ test('R23-B1: botCoverTailFireGuard never overrides retreat or it.squid=true bac
   assert.equal(it4.squid, false);
   assert.ok(b4._chargeHoldWallT > 0);
 });
+
+test('R24-B1: botCoverTailFireGuard honors ranked objective swimming (it.squid=true) and cancels immediately on Tower ride', () => {
+  const G = {
+    PLAYER: { hp: 100, inkMax: 100, fallDeathY: -10 },
+    level: { blocks: [], groundHeight: () => 0 },
+    physics: {
+      segment(_a, _b, out) {
+        out.hit = true; out.dist = 1.0; out.block = 0; out.normal = { x: 0, y: 0, z: -1 };
+        return out;
+      },
+    },
+  };
+  const snap = {
+    hasTarget: true, visible: true, muzzleClear: false, aimRayClipsWall: true,
+    pos: { x: 0, y: 0, z: 10 }, lastSeenPos: { x: 0, y: 0, z: 10 },
+  };
+  const charger = makeActor({
+    pos: { x: 0, y: 0, z: 0 }, hp: 100, ink: 80, groundTeam: 1,
+    weapon: { kind: 'charger', id: 'charger', range: 20 },
+    weaponRunner: { charging: true, streaming: false, charge: 0.65 },
+  });
+
+  // 1. Ranked ride swim (it.squid=true): must stay in squid form with it.fire=false.
+  const b1 = { mode: 'ranked', _rankedAction: 'ride', aimYaw: 0, aimPitch: 0, _perception: snap, _chargeHoldWallT: 0 };
+  const it1 = { fire: false, squid: true };
+  botCoverTailFireGuard(b1, G, charger, it1, 10, 1 / 60);
+  assert.equal(it1.squid, true, 'ranked ride swim must not be overridden back to kid form');
+  assert.equal(it1.fire, false);
+  assert.equal(b1._chargeHoldWallT, 0);
+
+  // 2. Ranked ride off own ink (it.squid=false): cancels immediately rather than holding charge for 0.45s.
+  const b2 = { mode: 'ranked', _rankedAction: 'ride', aimYaw: 0, aimPitch: 0, _perception: snap, _chargeHoldWallT: 0 };
+  const it2 = { fire: false, squid: false };
+  botCoverTailFireGuard(b2, G, charger, it2, 10, 1 / 60);
+  assert.equal(it2.squid, true, 'ranked ride off own ink must cancel stale duel charge immediately');
+  assert.equal(it2.fire, false);
+  assert.equal(b2._chargeHoldWallT, 0);
+
+  // 3. Ranked collect swim with pressed R-PEN/5H magazine (it.squid=true): must stay in squid form.
+  const pencil = makeActor({
+    pos: { x: 0, y: 0, z: 0 }, hp: 100, ink: 80, groundTeam: 1,
+    weapon: { kind: 'charger', id: 's3-charger-pencil', range: 22, catalogRecord: { sourceActor: 'WeaponChargerPencil' } },
+    weaponRunner: { charging: false, streaming: false, charge: 0, catalogState: { rounds: 4, pressed: true } },
+  });
+  const b3 = { mode: 'ranked', _rankedAction: 'collect', aimYaw: 0, aimPitch: 0, _perception: snap, _chargeHoldWallT: 0 };
+  const it3 = { fire: false, squid: true };
+  botCoverTailFireGuard(b3, G, pencil, it3, 10, 1 / 60);
+  assert.equal(it3.squid, true, 'ranked collect swim for R-PEN/5H must stay in squid form');
+  assert.equal(it3.fire, false);
+  assert.equal(b3._chargeHoldWallT, 0);
+});
