@@ -783,3 +783,32 @@ test('ext3 mirror-harness: --mirror harness must match --base harness', () => {
   r = run(file('M', 'h1', [shooterBot]), false);
   assert.equal(r.status, 0, `matching mirror harness must be accepted: ${r.stderr}`);
 });
+
+// External review round 3 (CodeRabbit 4860547114): a receipt holding only
+// {"kind":"meta"} — or a harness hash but none of the other identity/capture
+// fields the runner writes — must not pass provenance. The harness-only
+// short-circuit in make-up receipts bypassed source/freshness checks.
+test('ext3 receipt-fields: meta records must carry the required identity fields', () => {
+  const dir = tmp();
+  const file = (name, metaLine) => {
+    const f = path.join(dir, name + '.jsonl');
+    fs.writeFileSync(f, JSON.stringify({ taskId: 'a', bots: [] }) + '\n');
+    fs.writeFileSync(path.join(dir, name + '.meta.jsonl'), metaLine + '\n');
+    return f;
+  };
+  const run = (fa, fb) => spawnSync(process.execPath, [stats, '--base', fa, '--cand', fb, '--weapons', 'w', '--boot', '10'],
+    { encoding: 'utf8', env: { ...process.env, BOT_AB_ALLOW_UNVERIFIED: '0' } });
+  // Harness present but sha/trackedClean/freshEngine/observe absent: refuse.
+  const bare = (h) => JSON.stringify({ kind: 'meta', harnessSha256: h });
+  let r = run(file('A', bare('h1')), file('B', bare('h1')));
+  assert.notEqual(r.status, 0, 'receipt without identity fields must be refused');
+  assert.match(r.stderr, /identity field|sha|freshEngine|observe/);
+  // Kind-only receipt: likewise refused (never "compatible by omission").
+  r = run(file('A', '{"kind":"meta"}'), file('B', '{"kind":"meta"}'));
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /identity field|harnessSha256/);
+  // A complete runner-style receipt still passes.
+  const full = (h) => JSON.stringify({ kind: 'meta', sha: 'x', trackedClean: true, untrackedSha256: 'u', harnessSha256: h, freshEngine: true, observe: true });
+  r = run(file('A', full('h1')), file('B', full('h1')));
+  assert.equal(r.status, 0, r.stderr);
+});

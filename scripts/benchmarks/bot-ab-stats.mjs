@@ -50,13 +50,20 @@ export function checkMeta(file) {
   if (metas.some(m => m.freshEngine === false)) throw new Error(`${file} contains --reuse-engine runs; not valid for comparison`);
   const shas = new Set(metas.map(m => m.sha + ':' + (m.trackedClean === false ? m.dirtyDiffSha256 : '') + ':' + (m.untrackedSha256 || '') + ':' + (m.harnessSha256 || '')));
   if (shas.size > 1) throw new Error(`${file} mixes source identities or harness revisions: ${[...shas].join(' | ')}`);
-  // External review round 2 (Kilo 4859744307): a present meta file without
-  // harnessSha256 (legacy files predating the field) is unverified, not
-  // compatible with any harness — the cross-file check below would silently
-  // pass it. Refuse unless the caller explicitly opts in (synthetic data).
-  if (!metas[0].harnessSha256) {
-    if (process.env.BOT_AB_ALLOW_UNVERIFIED === '1') { console.error(`[stats] WARNING ${file}: meta records no harnessSha256, harness unchecked (BOT_AB_ALLOW_UNVERIFIED=1)`); return null; }
-    throw new Error(`${file}: ${path.basename(metaFile)} records no harnessSha256; harness provenance cannot be verified (BOT_AB_ALLOW_UNVERIFIED=1 is for synthetic data only)`);
+  // External review round 2 (Kilo 4859744307) + round 3 (CodeRabbit
+  // 4860547114): a receipt is only provenance if it carries the identity and
+  // capture fields the runner writes (sha, trackedClean, freshEngine,
+  // observe, harnessSha256). A harness-only (or kind-only) sidecar is
+  // unverified, not compatible with anything — the cross-file harness check
+  // would otherwise silently pass it. Refuse unless the caller explicitly
+  // opts in (synthetic data). dirtyDiffSha256/untrackedSha256 may be null
+  // for a clean tree, so they are not required.
+  const missingField = m => ['sha', 'trackedClean', 'freshEngine', 'observe', 'harnessSha256']
+    .filter(f => (f === 'sha' || f === 'harnessSha256') ? !(typeof m[f] === 'string' && m[f].length) : typeof m[f] !== 'boolean');
+  const missing = [...new Set(metas.flatMap(missingField))];
+  if (missing.length) {
+    if (process.env.BOT_AB_ALLOW_UNVERIFIED === '1') { console.error(`[stats] WARNING ${file}: meta record missing required identity field(s) (${missing.join(', ')}), provenance unchecked (BOT_AB_ALLOW_UNVERIFIED=1)`); return null; }
+    throw new Error(`${file}: meta record missing required identity field(s): ${missing.join(', ')}; provenance cannot be verified (BOT_AB_ALLOW_UNVERIFIED=1 is for synthetic data only)`);
   }
   return metas[0].harnessSha256;
 }
