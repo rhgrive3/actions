@@ -393,7 +393,7 @@ export function botCoverTailFireGuard(brain, G, actor, it, aimDist, dt = 1 / 60)
   if (isMagLoadedTail) {
     brain._splatlingWallClipT = 0;
     if (isMagPressedTail) {
-      if ((brain.mode === 'retreat' || isRankedMode) && it.squid) {
+      if (((brain.mode === 'retreat' || isRankedMode) && it.squid) || (actor.specialActive && !it.fire && (it.squid || it.sub || it.jump))) {
         brain._chargeHoldWallT = 0;
         return;
       }
@@ -441,7 +441,7 @@ export function botCoverTailFireGuard(brain, G, actor, it, aimDist, dt = 1 / 60)
     }
     brain._splatlingWallClipT = 0;
     const lobStep5OwnsHold = Boolean(profile.isLobCapable && brain.mode === 'fight' && !brain._footPaint && snap.muzzleClear === false && !snap.canLobOverCover);
-    if ((brain.mode === 'retreat' || isRankedMode) && it.squid) {
+    if (((brain.mode === 'retreat' || isRankedMode) && it.squid) || (actor.specialActive && !it.fire && (it.squid || it.sub || it.jump))) {
       brain._chargeHoldWallT = 0;
       return;
     }

@@ -2707,7 +2707,7 @@ test('R21-A1 / R22-A1: Charge-Keep stored charge (catalogState.stored & legacy s
     level: { blocks: [], groundHeight: () => 0 },
     physics: {
       segment(_a, _b, out) {
-        out.hit = true; out.dist = 1.0; out.block = 0; out.normal = { x: 0, y: 0, z: -1 };
+        out.hit = true; out.dist = 1.0; out.block = 0; if (out.normal?.set) out.normal.set(0, 0, -1);
         return out;
       },
       los: () => false,
@@ -2863,7 +2863,7 @@ test('R23-B1: botCoverTailFireGuard never overrides retreat or it.squid=true bac
     level: { blocks: [], groundHeight: () => 0 },
     physics: {
       segment(_a, _b, out) {
-        out.hit = true; out.dist = 1.0; out.block = 0; out.normal = { x: 0, y: 0, z: -1 };
+        out.hit = true; out.dist = 1.0; out.block = 0; if (out.normal?.set) out.normal.set(0, 0, -1);
         return out;
       },
     },
@@ -2927,7 +2927,7 @@ test('R24-B1: botCoverTailFireGuard honors ranked objective swimming (it.squid=t
     level: { blocks: [], groundHeight: () => 0 },
     physics: {
       segment(_a, _b, out) {
-        out.hit = true; out.dist = 1.0; out.block = 0; out.normal = { x: 0, y: 0, z: -1 };
+        out.hit = true; out.dist = 1.0; out.block = 0; if (out.normal?.set) out.normal.set(0, 0, -1);
         return out;
       },
     },
@@ -2970,4 +2970,75 @@ test('R24-B1: botCoverTailFireGuard honors ranked objective swimming (it.squid=t
   assert.equal(it3.squid, true, 'ranked collect swim for R-PEN/5H must stay in squid form');
   assert.equal(it3.fire, false);
   assert.equal(b3._chargeHoldWallT, 0);
+});
+
+test('R25-A1: botCoverTailFireGuard preserves active-special squid swim and Zipcaster grapple inputs', () => {
+  const G = {
+    PLAYER: { hp: 100, inkMax: 100, fallDeathY: -10 },
+    level: { blocks: [], groundHeight: () => 0 },
+    physics: {
+      segment(_a, _b, out) {
+        out.hit = true; out.dist = 1.0; out.block = 0; if (out.normal?.set) out.normal.set(0, 0, -1);
+        return out;
+      },
+    },
+  };
+  const snapHidden = {
+    hasTarget: true, visible: false, muzzleClear: false, aimRayClipsWall: true,
+    pos: { x: 0, y: 0, z: 10 }, lastSeenPos: { x: 0, y: 0, z: 10 },
+  };
+  const snapVisible = {
+    hasTarget: true, visible: true, muzzleClear: false, aimRayClipsWall: true,
+    pos: { x: 0, y: 0, z: 10 }, lastSeenPos: { x: 0, y: 0, z: 10 },
+  };
+
+  // 1. Zipcaster ready swim-back (!enemy -> it.fire=false, it.squid=true): must preserve squid swim.
+  const stamper = makeActor({
+    pos: { x: 0, y: 0, z: 0 }, hp: 100, ink: 80, groundTeam: 1,
+    specialActive: { id: 'zipcaster', phase: 'ready', t: 1.0 },
+    weapon: { kind: 'splatana', id: 's3-saber-normal', range: 12, catalogRecord: { sourceActor: 'WeaponSaberNormal' } },
+    weaponRunner: { charging: true, streaming: false, charge: 0.6 },
+  });
+  const b1 = { mode: 'fight', aimYaw: 0, aimPitch: 0, _perception: snapHidden, _chargeHoldWallT: 0 };
+  const it1 = { fire: false, squid: true, sub: false };
+  botCoverTailFireGuard(b1, G, stamper, it1, 8, 1 / 60);
+  assert.equal(it1.squid, true, 'Zipcaster swim-back must keep it.squid=true');
+  assert.equal(it1.fire, false, 'Zipcaster swim-back must keep it.fire=false');
+  assert.equal(b1._chargeHoldWallT, 0);
+
+  // 2. Zipcaster grapple launch (it.fire=false, it.squid=false, it.sub=true): must not re-arm fire.
+  const b2 = { mode: 'fight', aimYaw: 0, aimPitch: 0, _perception: snapVisible, _chargeHoldWallT: 0 };
+  const it2 = { fire: false, squid: false, sub: true };
+  botCoverTailFireGuard(b2, G, stamper, it2, 8, 1 / 60);
+  assert.equal(it2.fire, false, 'Zipcaster grapple must not be clobbered with it.fire=true');
+  assert.equal(it2.squid, false, 'Zipcaster grapple must not force it.squid=true');
+  assert.equal(it2.sub, true);
+  assert.equal(b2._chargeHoldWallT, 0);
+
+  // 3. Killer Wail 5.1 post-40F (!enemy -> it.fire=false, it.squid=true) on Bamboozler: preserve swim.
+  const bamboo = makeActor({
+    pos: { x: 0, y: 0, z: 0 }, hp: 100, ink: 80, groundTeam: 1,
+    specialActive: { id: 'killerWail', t: 1.0 },
+    weapon: { kind: 'charger', id: 's3-charger-light', range: 18, catalogRecord: { sourceActor: 'WeaponChargerLight' } },
+    weaponRunner: { charging: true, streaming: false, charge: 0.7 },
+  });
+  const b3 = { mode: 'fight', aimYaw: 0, aimPitch: 0, _perception: snapHidden, _chargeHoldWallT: 0 };
+  const it3 = { fire: false, squid: true, sub: false };
+  botCoverTailFireGuard(b3, G, bamboo, it3, 10, 1 / 60);
+  assert.equal(it3.squid, true, 'Killer Wail post-40F swim must keep it.squid=true');
+  assert.equal(it3.fire, false);
+  assert.equal(b3._chargeHoldWallT, 0);
+
+  // 4. Negative control: no active special in fight mode still holds charge on wall-clip (R16-A3).
+  const normalStamper = makeActor({
+    pos: { x: 0, y: 0, z: 0 }, hp: 100, ink: 80, groundTeam: 1,
+    weapon: { kind: 'splatana', id: 's3-saber-normal', range: 12, catalogRecord: { sourceActor: 'WeaponSaberNormal' } },
+    weaponRunner: { charging: true, streaming: false, charge: 0.6 },
+  });
+  const b4 = { mode: 'fight', aimYaw: 0, aimPitch: 0, _perception: snapVisible, _chargeHoldWallT: 0 };
+  const it4 = { fire: false, squid: true, sub: false };
+  botCoverTailFireGuard(b4, G, normalStamper, it4, 8, 1 / 60);
+  assert.equal(it4.fire, true, 'fight mode without active special must still hold charge on wall-clip');
+  assert.equal(it4.squid, false);
+  assert.ok(b4._chargeHoldWallT > 0);
 });
