@@ -196,7 +196,7 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
   }
 
   // 6. Post-cover final direct-fire wall-clip guard (exact live check when visible; preserve pre-charge behind cover)
-  const isPreChargeHide = Boolean(profile?.isChargeWeapon && brain._coverState?.state === 'HIDE');
+  const isPreChargeHide = Boolean(profile?.isChargeWeapon && !((wr?.catalogState?.rounds ?? 0) > 0) && brain._coverState?.state === 'HIDE');
   if (isEnabled('perception') && isDirectNonLob && !isChargingHold && !isPreChargeHide && it.fire && (!snap.visible || checkLiveMuzzleWallClip(G, actor, brain, actor.weapon, dist, snap, false))) {
     it.fire = false;
   }
@@ -336,8 +336,7 @@ export function botCoverTailFireGuard(brain, G, actor, it, aimDist, dt = 1 / 60)
   // hold charge briefly while peeking out. For Splatling streaming into a wall, apply 0.25s hysteresis
   // before cancelling the full stream so transient 1-tick cover clips never waste a full charge.
   const isMagTapShot = Boolean((wr?.catalogState?.rounds ?? 0) > 0 && !wr?.charging && !wr?.streaming && it.fire);
-  const isPreChargeHide = Boolean(profile.isChargeWeapon && brain._coverState?.state === 'HIDE');
-  if (isCharge && (!isMagTapShot || isPreChargeHide)) {
+  if (isCharge && !isMagTapShot) {
     if (wr?.streaming) {
       const clipped = (!isRankedMode && !snap.visible) || checkLiveMuzzleWallClip(G, actor, brain, actor.weapon, guardDist, wallClipSnap, false, isRankedObjFire);
       if (clipped) {
@@ -361,7 +360,7 @@ export function botCoverTailFireGuard(brain, G, actor, it, aimDist, dt = 1 / 60)
       } else {
         brain._chargeHoldWallT = 0;
       }
-    } else if (!wr?.charging) {
+    } else if (!wr?.charging || ((brain._chargeHoldWallT || 0) > 0 && (isRankedMode || snap.visible) && !checkLiveMuzzleWallClip(G, actor, brain, actor.weapon, guardDist, wallClipSnap, false, isRankedObjFire))) {
       brain._chargeHoldWallT = 0;
     }
     return;

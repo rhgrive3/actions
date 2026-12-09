@@ -676,6 +676,7 @@ test('R4-C1.1: rankedUpdate preserves retreat without anchorHoldOnly freeze, res
   installRankedBots({ BotBrain: FakeBotBrain, G, PLAYER: { jumpVel: 8.4, gravity: 25 } });
   const chargerActor = makeActor({
     pos: { x: 0, y: 0, z: 0 },
+    aimYaw: Math.PI / 2, aimPitch: 0,
     weapon: { id: 's3-charger-normal', kind: 'charger', behaviorKind: 'charger', range: 22, catalogRecord: { family: 'charger', matchmakingRange: 22 } },
   });
   const brain = new FakeBotBrain(chargerActor);
@@ -962,4 +963,76 @@ test('R10-A1.1: isLobCapable charge weapon resets _chargeHoldWallT when cover cl
   botCoverPostCombat(brain, GWall, stringerActor, 1 / 60, { x: 0, y: 0, z: 0 }, it2, 0, 0, 8, false);
   assert.equal(it2.fire, true, 'fresh occlusion after reset must preserve 0.45s charge hold grace');
   assert.ok(brain._chargeHoldWallT > 0 && brain._chargeHoldWallT < 0.05);
+});
+
+test('R11-A1.1: Snipewriter with loaded rounds (> 0) in HIDE state is still blocked by wall-clip guards', () => {
+  const snipeActor = makeActor({
+    pos: { x: 0, y: 0, z: 0 },
+    team: 0,
+    weapon: { id: 's3-charger-pencil', kind: 'charger', behaviorKind: 'charger', range: 22, chargeDurationSec: 1.0 },
+    weaponRunner: { charging: false, charge: 0, streaming: false, rolling: false, catalogState: { rounds: 5 } },
+  });
+  const GWall = {
+    level: { groundHeight: () => 0, fallDeathY: -10 },
+    physics: {
+      los: () => true,
+      segment(_a, _b, out) {
+        if (!out) return { hit: true, dist: 0.6, normal: { x: 0, y: 0, z: -1 }, point: { x: 0, y: 1.0, z: 0.6 } };
+        out.hit = true; out.dist = 0.6; out.normal.set(0, 0, -1); out.point.set(0, 1.0, 0.6);
+        return out;
+      },
+      bodyFits: () => true,
+    },
+    paint: { regionStats: () => ({ n: 1, own: 1, empty: 0, enemy: 0 }) },
+  };
+  const enemy = makeActor({ pos: { x: 0, y: 0, z: 10 }, team: 1 });
+  const brain = {
+    mode: 'fight',
+    target: enemy,
+    seeTimer: 1.2,
+    react: 0,
+    _coverState: { state: 'HIDE' },
+    _perception: { hasTarget: true, visible: true, muzzleClear: false, canLobOverCover: false, dist: 10, pos: enemy.pos, lastSeenPos: enemy.pos },
+  };
+  const it1 = { fire: true, squid: false };
+  botCoverPostCombat(brain, GWall, snipeActor, 1 / 60, { x: 0, y: 0, z: 0 }, it1, 0, 0, 10, false);
+  assert.equal(it1.fire, false, 'Snipewriter loaded tap-shot in HIDE must not bypass botCoverPostCombat wall-clip guard');
+
+  const it2 = { fire: true, squid: false };
+  botCoverTailFireGuard(brain, GWall, snipeActor, it2, 10, 1 / 60);
+  assert.equal(it2.fire, false, 'Snipewriter loaded tap-shot in HIDE must not bypass botCoverTailFireGuard');
+});
+
+test('R11-A1.2: Direct-fire charge weapon resets _chargeHoldWallT when peeking clear while charging', () => {
+  const chargerActor = makeActor({
+    pos: { x: 0, y: 0, z: 0 },
+    team: 0,
+    weapon: { id: 's3-charger-normal', kind: 'charger', behaviorKind: 'charger', range: 22, chargeDurationSec: 1.0 },
+    weaponRunner: { charging: true, charge: 0.85, streaming: false, rolling: false },
+  });
+  const GClear = {
+    level: { groundHeight: () => 0, fallDeathY: -10 },
+    physics: {
+      los: () => true,
+      segment(_a, _b, out) {
+        if (!out) return { hit: false };
+        out.hit = false;
+        return out;
+      },
+      bodyFits: () => true,
+    },
+    paint: { regionStats: () => ({ n: 1, own: 1, empty: 0, enemy: 0 }) },
+  };
+  const enemy = makeActor({ pos: { x: 0, y: 0, z: 10 }, team: 1 });
+  const brain = {
+    mode: 'fight',
+    target: enemy,
+    seeTimer: 1.2,
+    react: 0,
+    _chargeHoldWallT: 0.35,
+    _perception: { hasTarget: true, visible: true, muzzleClear: true, dist: 10, pos: enemy.pos, lastSeenPos: enemy.pos },
+  };
+  const it = { fire: true, squid: false };
+  botCoverTailFireGuard(brain, GClear, chargerActor, it, 10, 1 / 60);
+  assert.equal(brain._chargeHoldWallT, 0, 'peeking clear while charging must reset _chargeHoldWallT');
 });

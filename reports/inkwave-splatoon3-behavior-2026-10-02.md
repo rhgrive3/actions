@@ -7938,8 +7938,8 @@ AI/ルールへの差分: 到達できる経路が旧6,000探索上限で14件�
   - `patches/splatoon3/runtime/ranked/bots.mjs`: `WeakMap` ベースの経路コストキャッシュ、`pathExhausted` 再探索の `brain.repath <= 0` ゲート化、`_rankedAction` 記録、`retreating` 乗っ取り撤去、`steerRanked` 遷移時の `botCoverResetState` 呼出を追加。
   - `patches/splatoon3/runtime/bot-cover-combat.mjs` & `patches/splatoon3/runtime/bot-cover-terrain.mjs`: `!specialAllowsMain(actor)` 時のカバー/地形/壁撃ち/デュエル停止バイパス、`_terrainLedgeClamped` によるアンチジッター分離、A* 到達性検証付き Lazy Top-3 退避先選定、および `scoreCoverSpot` における `brain._wet` レシーバ保持（`nativeCombatWet` 互換）を追加。
 - **再現操作**:
-  - `node --experimental-vm-modules --test patches/splatoon3/tests/bot-cover-*.test.mjs patches/splatoon3/tests/bot-ai-anti-cheat.test.mjs patches/splatoon3/tests/ranked-bots*.test.mjs`（85/85 合格）および `npm run check:patches`（OK）を実行し、パッチ境界制約（`inkwave-public/`・`bot-turf-paint*`・`patches/splatoon3/adapter.mjs` 改変 0 バイト）を確認する。
+  - `node --experimental-vm-modules --test patches/splatoon3/tests/bot-cover-*.test.mjs patches/splatoon3/tests/bot-ai-anti-cheat.test.mjs patches/splatoon3/tests/ranked-bots*.test.mjs`（88/88 合格）および `npm run check:patches`（OK）を実行し、パッチ境界制約（`inkwave-public/`・`bot-turf-paint*`・`patches/splatoon3/adapter.mjs` 改変 0 バイト）を確認する。
 - **プレイへの影響**:
   - Tower 等の CPU 負荷（静穏単一ワーカー ABBA 計測で Tower 平均 `14.18 -> 7.78 ms/tick`、-45.15%、全4ルール平均 `8.05 -> 6.85 ms/tick`、-14.95%）を削減しつつ、unseen holdout（`holdout-20261209-pr2094-final`, K=17 ペア / 34 試合）で K/D `0.9215 -> 0.9444`（+2.49%, 95% CI `[+0.0041, +0.0431]`）、塗り `731.98 -> 748.67`（+2.28%）、水没 `2.00 -> 1.06`（-47.06%）、壁撃ち率 `0.0616 -> 0.0585`（-5.09%）、盲目視界リーク `0` を達成。
 - **確認状態**:
-  - 単体・回帰テスト 85/85 合格、`npm run check:patches` 合格、静穏単一ワーカー ABBA CPU および unseen holdout 対照対戦ベンチマーク完了（ブラウザ実対戦は未確認）。
+  - 単体・回帰テスト 88/88 合格、`npm run check:patches` 合格、静穏単一ワーカー ABBA CPU および unseen holdout 対照対戦ベンチマーク完了（ブラウザ実対戦は未確認）。
