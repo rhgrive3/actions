@@ -4,7 +4,14 @@
 // short-distance & urgency short-circuiting, legal-only multi-factor scoring,
 // global per-tick A* budget compliance, and route-switching hysteresis.
 
-import { nativeApproachEdgeAllowed } from '../../../native-stages/runtime/native-bots.mjs';
+function nativeApproachEdgeAllowed(actor, edge) {
+  if (edge.climb?.kind !== 'approach' && edge.climb?.kind !== 'gap-jump') return true;
+  if (actor?.weaponId !== 'shooter') return false;
+  const points = actor.s3?.abilityPoints;
+  if (!points) return true;
+  for (const key in points) if (Object.hasOwn(points, key) && points[key] !== 0) return false;
+  return true;
+}
 
 const SHORT_DIST_CUTOFF = 14.0;
 const SHORT_COST_CUTOFF = 15.0;
