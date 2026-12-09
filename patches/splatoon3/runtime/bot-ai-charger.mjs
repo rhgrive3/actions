@@ -1588,10 +1588,14 @@ export function applyChargerTurfPaint(brain, G, actor, dt, move, wantMove, baseY
       it.fire = true;
       it.squid = false;
     } else {
+      const holdExpired = holdActive && (brain._pencilAimHoldT || 0) > 0.35;
       it.fire = false;
-      // Preserve loaded magazine in kid form rather than accidentally cancelling into squid
-      it.squid = false;
-      if (holdActive && (brain._pencilAimHoldT || 0) > 0.35) { brain._pencilAimHoldYaw = undefined; brain._pencilAimHoldT = 0; }
+      // HeyDeer 4860854268: timeout with pitch still not ready must clear the
+      // hold WITHOUT firing — dive this tick so the runner swallows the
+      // release edge in squid form (loaded rounds are preserved, not fired
+      // mid-aim). Preserve loaded magazine in kid form otherwise.
+      it.squid = holdExpired && !pitchReady;
+      if (holdExpired) { brain._pencilAimHoldYaw = undefined; brain._pencilAimHoldT = 0; }
     }
     if (useCorridorAim && (queuedYaw !== pitchYaw || brain._chargerTargetGroundY !== pitchSampleY || brain._chargerTargetSampleD !== pitchSampleD)) {
       targetPitch = computeChargerLanePitch(brain, G, actor, tuning, ctx, useCorridorAim, isTarget6, isTarget7, isV2Long, queuedYaw);
