@@ -117,16 +117,15 @@ function navFallbackMove(c,scale) {
   // instead, and only a fully trapped bot stands still.
   // p4fix R-L1 (review m4-on-m8-p4fix): ctx.safePath checks drops/LOS but
   // not water, so require the sidestep's probe points to be dry as well.
-  // The wrap is scoped to this strafe call and restored in finally; if the
-  // brain has no _nearWater the previous probe behaviour is kept as-is.
-  let sidestepped=false;
+  // ext G4: the stricter probe is passed explicitly with its own strafe
+  // cache slot; swapping c.safePath let cached verdicts leak across
+  // policies in both directions (wet flank accepted / dry flank poisoned).
+  // If the brain has no _nearWater the previous probe behaviour is kept.
   const origSafePath=c.safePath;
-  if(typeof origSafePath==='function'&&c.brain?._nearWater){
-    c.safePath=(pt,maxDistance)=>origSafePath(pt,maxDistance)&&!nearWater(c,pt);
-    try{sidestepped=strafe(c,_navPt,s);}finally{c.safePath=origSafePath;}
-  }else{
-    sidestepped=strafe(c,_navPt,s);
-  }
+  const dryProbe=(typeof origSafePath==='function'&&c.brain?._nearWater)
+    ?{safePath:(pt,maxDistance)=>origSafePath(pt,maxDistance)&&!nearWater(c,pt),key:'dry'}
+    :null;
+  const sidestepped=dryProbe?strafe(c,_navPt,s,dryProbe):strafe(c,_navPt,s);
   if(!sidestepped){
     const ux=dx/d,uz=dz/d,py=c.actor.pos.y;
     _fallbackPt.set(c.actor.pos.x+ux*1.5,py,c.actor.pos.z+uz*1.5);

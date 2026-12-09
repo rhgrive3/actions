@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { driveRangedSpecial } from '../runtime/bot-special-ranged.mjs';
+import { strafe } from '../runtime/bot-special-movement.mjs';
 
 // Regression (m7 R3, H-C1): charger-family bots using Ink Vac stood perfectly
 // still (position and yaw unchanged, ink=100, no enemy) for up to ~5.5 s at
@@ -30,8 +31,8 @@ class Vec {
   lengthSq() { return this.x * this.x + this.y * this.y + this.z * this.z; }
 }
 
-function inkVacRoamScenario(weaponId, special = 'inkVac', safePath = () => false, nearWater = null) {
-  const actor = {
+function inkVacRoamScenario(weaponId, special = 'inkVac', safePath = () => false, nearWater = null, shared = null) {
+  const actor = shared?.actor || {
     pos: new Vec(0, 1, 0), weapon: { id: weaponId }, alive: true, remote: false,
     team: 0, netLife: 0, grounded: true, groundTeam: 1, aimYaw: 0, yaw: 0,
     specialReady: () => true, _resolve: () => {},
@@ -43,8 +44,8 @@ function inkVacRoamScenario(weaponId, special = 'inkVac', safePath = () => false
   const ctx = {
     actor, intent, dt: 1 / 60, special,
     state: special === 'inkVac' ? { id: 'inkVac', phase: 'inhale', t: 0.2, fireHeld: false } : { id: special, phase: 'active', t: 0.2, fireStart: null },
-    memory: {}, enemy: null, visible: false, distance: Infinity, height: Infinity,
-    world: { time: 0, level: {}, physics: {} }, move: intent.move,
+    memory: shared?.memory || {}, enemy: null, visible: false, distance: Infinity, height: Infinity,
+    world: shared?.world || { time: 0, level: {}, physics: {} }, move: intent.move,
     safePath, // default: forward probes rejected, as at a floor seam over water
     aimAt: () => {}, isAimed: () => false, moveToward: () => false,
     brain: { mode: 'paint', goal: -1, target: null, _nearWater: nearWater ? (probe) => nearWater(probe.pos) : undefined }, normalIntent: {},
@@ -145,4 +146,55 @@ test('charger-freeze p4-R1 M-1: wet forward with verified dry retreat -> retreat
     `dry retreat expected (got ${intent.move.x},${intent.move.z})`);
   assert.ok(Math.abs(intent.move.z) < 1e-9,
     `retreat should oppose navigation, not sidestep (got ${intent.move.x},${intent.move.z})`);
+});
+
+function sharedRoamParts(weaponId) {
+  return {
+    actor: {
+      pos: new Vec(0, 1, 0), weapon: { id: weaponId }, alive: true, remote: false,
+      team: 0, netLife: 0, grounded: true, groundTeam: 1, aimYaw: 0, yaw: 0,
+      specialReady: () => true, _resolve: () => {},
+    },
+    memory: {},
+    world: { time: 0, level: {}, physics: {} },
+  };
+}
+
+test('charger-freeze ext G4: normal strafe cache must not let fallback sidestep into water', () => {
+  // Owner finding: the dry-probe wrap swapped ctx.safePath, but strafe's
+  // cache does not key on the safePath function. A standard (water-blind)
+  // strafe success cached first was reused by the fallback, sidestepping
+  // into a wet flank. Flanks pass safePath but are water-adjacent; the
+  // forward point is dry, so the correct outcome is the forward fallback.
+  const shared = sharedRoamParts('s3-charger-normalscope');
+  const flankOk = (pt) => Math.abs(pt.x) < 0.1;
+  const navPoint = { x: 4, y: 1, z: 0 };
+  const directMove = new Vec(0, 0, 0);
+  const okNormal = strafe(
+    { actor: shared.actor, move: directMove, memory: shared.memory, safePath: flankOk, world: shared.world },
+    navPoint, 0.8);
+  assert.equal(okNormal, true, 'setup: water-blind strafe should succeed and cache');
+  const intent = inkVacRoamScenario('s3-charger-normalscope', 'inkVac', flankOk,
+    (pt) => Math.abs(pt.x) < 0.1, shared);
+  assert.ok(Math.abs(intent.move.x - 0.8) < 1e-9 && Math.abs(intent.move.z) < 1e-9,
+    `wet flank must not be reused from the standard cache (got ${intent.move.x},${intent.move.z})`);
+});
+
+test('charger-freeze ext G4: dry-probe failure cache must not poison normal strafe', () => {
+  // Reverse order: the fallback's stricter (water-aware) strafe fails both
+  // flanks and caches that failure; a subsequent standard strafe on the
+  // same actor must re-probe under its own policy and succeed.
+  const shared = sharedRoamParts('s3-charger-normalscope');
+  const flankOk = (pt) => Math.abs(pt.x) < 0.1;
+  const intent = inkVacRoamScenario('s3-charger-normalscope', 'inkVac', flankOk,
+    (pt) => Math.abs(pt.x) < 0.1, shared);
+  assert.ok(Math.abs(intent.move.x - 0.8) < 1e-9,
+    `setup: wet flanks should fall back forward (got ${intent.move.x},${intent.move.z})`);
+  const directMove = new Vec(0, 0, 0);
+  const okNormal = strafe(
+    { actor: shared.actor, move: directMove, memory: shared.memory, safePath: flankOk, world: shared.world },
+    { x: 4, y: 1, z: 0 }, 0.8);
+  assert.equal(okNormal, true, 'standard strafe must not reuse the dry-probe failure cache');
+  assert.ok(Math.abs(directMove.z) > 0.1,
+    `standard sidestep expected (got ${directMove.x},${directMove.z})`);
 });
