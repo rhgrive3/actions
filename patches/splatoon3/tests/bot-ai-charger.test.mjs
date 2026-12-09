@@ -1516,3 +1516,60 @@ test('p4fix F2: longScope disengage respects near-water and preserveMove', () =>
     assert.ok(move.z < 0, `control: move overwritten backward, got z=${move.z}`);
   }
 });
+
+// m2 review F1 (p4fix2): the site2 (2a fallback) longScope disengage exclusion
+// must mirror the full site1 guard (clearLos && inThreatRange && inkFrac>0.06).
+// At inkFrac<=0.06 the site1 engagement block is skipped, so site2 must still
+// disengage (pre-dedup behavior), while respecting water/preserveNav (I2).
+test('p4fix2 F1: longScope fallback disengages in inkFrac<=0.06 band, respecting water/preserveNav', () => {
+  const baseActor = () => ({
+    id: 93, hp: 40, groundTeam: 0, pos: { x: 0, y: 0, z: 0 },
+    weapon: { id: 's3-charger-longscope', sourceMainActor: 'WeaponChargerLongScope', scoped: true, rangeMax: 33 },
+    intent: { fire: true, squid: false },
+    weaponRunner: { charging: false, charge: 0, cooldown: 0, catalogState: { rounds: 0, pending: false } },
+    _prevIntent: { fire: false },
+  });
+  const baseCtx = (inkFrac) => ({ family: 'charger', dist: 8, range: 28, dx: 0, dz: 8,
+    enemyVisible: true, aimed: true, off: 0, inkFrac,
+    idealYaw: 0, idealPitch: 0, wantYaw: 0, wantPitch: 0 });
+
+  // A. clearLos + inThreatRange but inkFrac<=0.06: site1 skipped, site2 must disengage.
+  {
+    const actor = baseActor();
+    const brain = { seeTimer: 2, react: 0, strafeS: 0.5, _nearWater: () => false };
+    const move = makeMove(0.3, 0.5);
+    applyChargerCombat(brain, {}, actor, 1 / 60, move, baseCtx(0.03));
+    assert.equal(actor.intent.fire, false, 'ink<=0.06 band: fallback disengage must cancel fire');
+    assert.ok(move.z < 0, `ink<=0.06 band: fallback disengage must overwrite move backward, got z=${move.z}`);
+  }
+  // B. Same band near water: fire cancelled, move untouched (site2 water guard, I2).
+  {
+    const actor = baseActor();
+    const brain = { seeTimer: 2, react: 0, strafeS: 0.5, _nearWater: () => true };
+    const move = makeMove(0.3, 0.5);
+    applyChargerCombat(brain, {}, actor, 1 / 60, move, baseCtx(0.03));
+    assert.equal(actor.intent.fire, false, 'site2 near water: fire still cancelled');
+    assert.equal(move.x, 0.3, 'site2 near water: move.x untouched');
+    assert.equal(move.z, 0.5, 'site2 near water: move.z untouched');
+  }
+  // C. Same band under preserveMove: fire cancelled, move untouched (site2 nav guard, I2).
+  {
+    const actor = baseActor();
+    const brain = { seeTimer: 2, react: 0, strafeS: 0.5, _nearWater: () => false };
+    const move = makeMove(0.3, 0.5);
+    const ctx = baseCtx(0.03); ctx.preserveMove = true;
+    applyChargerCombat(brain, {}, actor, 1 / 60, move, ctx);
+    assert.equal(actor.intent.fire, false, 'site2 preserveMove: fire still cancelled');
+    assert.equal(move.x, 0.3, 'site2 preserveMove: move.x untouched');
+    assert.equal(move.z, 0.5, 'site2 preserveMove: move.z untouched');
+  }
+  // D. Gap case retained: not clearLos (seeTimer<=1), normal ink -> site2 disengages.
+  {
+    const actor = baseActor();
+    const brain = { seeTimer: 0.5, react: 0, strafeS: 0.5, _nearWater: () => false };
+    const move = makeMove(0.3, 0.5);
+    applyChargerCombat(brain, {}, actor, 1 / 60, move, baseCtx(0.5));
+    assert.equal(actor.intent.fire, false, 'gap case (seeTimer<=1): fallback disengage cancels fire');
+    assert.ok(move.z < 0, `gap case: move overwritten backward, got z=${move.z}`);
+  }
+});

@@ -2112,12 +2112,14 @@ export function applyChargerCombat(brain, G, actor, dt, move, ctx) {
   }
 
   // 2a. Scoped anchor emergency disengage when low HP & rushed inside close-mid range (stops zoomed-in deaths)
+  // The longScope exclusion mirrors the site1 guard (clearLos && inThreatRange && inkFrac > 0.06):
+  // inside that envelope site1 owns the disengage; at inkFrac<=0.06 or without clear LOS this fallback fires.
   if (
     (archetype === 'standardScope' || archetype === 'longScope') &&
     enemyVisible &&
     Number.isFinite(actor.hp) &&
     ((onOwnInk && actor.hp < 55 && dist < range * 0.62) ||
-     (archetype === 'longScope' && !onOwnInk && (!wr.charging || chargeVal < 0.70) && actor.hp < 45 && dist < 11.0 && !(clearLos && inThreatRange)))
+     (archetype === 'longScope' && !onOwnInk && (!wr.charging || chargeVal < 0.70) && actor.hp < 45 && dist < 11.0 && !(clearLos && inThreatRange && inkFrac > 0.06)))
   ) {
     it.fire = false;
     it.squid = onOwnInk;
