@@ -30,7 +30,7 @@ class Vec {
   lengthSq() { return this.x * this.x + this.y * this.y + this.z * this.z; }
 }
 
-function inkVacRoamScenario(weaponId, special = 'inkVac', safePath = () => false) {
+function inkVacRoamScenario(weaponId, special = 'inkVac', safePath = () => false, nearWater = null) {
   const actor = {
     pos: new Vec(0, 1, 0), weapon: { id: weaponId }, alive: true, remote: false,
     team: 0, netLife: 0, grounded: true, groundTeam: 1, aimYaw: 0, yaw: 0,
@@ -47,7 +47,7 @@ function inkVacRoamScenario(weaponId, special = 'inkVac', safePath = () => false
     world: { time: 0, level: {}, physics: {} }, move: intent.move,
     safePath, // default: forward probes rejected, as at a floor seam over water
     aimAt: () => {}, isAimed: () => false, moveToward: () => false,
-    brain: { mode: 'paint', goal: -1, target: null }, normalIntent: {},
+    brain: { mode: 'paint', goal: -1, target: null, _nearWater: nearWater ? (probe) => nearWater(probe.pos) : undefined }, normalIntent: {},
   };
   driveRangedSpecial(ctx);
   return intent;
@@ -98,4 +98,28 @@ test('charger-freeze p4fix F-2: all directions unsafe -> forward fallback kept (
     `fallback must keep navigation move (got ${intent.move.x},${intent.move.z})`);
   assert.ok(Math.abs(intent.move.x - 0.8) < 1e-9,
     `fallback should follow captured navigation at roam scale 0.8 (got ${intent.move.x},${intent.move.z})`);
+});
+
+test('charger-freeze p4fix R-L1: water-adjacent sidestep is rejected, forward fallback kept', () => {
+  // Flank probes pass safePath (x~0) but sit next to water (_nearWater).
+  // The sidestep must not be taken into water; with both flanks wet the
+  // original forward fallback applies (still no freeze).
+  const intent = inkVacRoamScenario('s3-charger-normalscope', 'inkVac',
+    (pt) => Math.abs(pt.x) < 0.1,
+    (pt) => Math.abs(pt.x) < 0.1);
+  assert.ok(Math.abs(intent.move.x - 0.8) < 1e-9 && Math.abs(intent.move.z) < 1e-9,
+    `wet flanks must fall back to forward navigation (got ${intent.move.x},${intent.move.z})`);
+});
+
+test('charger-freeze p4fix R-L1: only preferred flank wet -> dry opposite flank sidestep', () => {
+  // Preferred side (+z for slot/nid parity 0) is water-adjacent, -z is dry:
+  // probing must continue to the dry flank instead of giving up or
+  // sidestepping into water.
+  const intent = inkVacRoamScenario('s3-charger-normalscope', 'inkVac',
+    (pt) => Math.abs(pt.x) < 0.1,
+    (pt) => Math.abs(pt.x) < 0.1 && pt.z > 0);
+  assert.ok(intent.move.z < -0.1,
+    `dry -z sidestep expected (got ${intent.move.x},${intent.move.z})`);
+  assert.ok(Math.abs(intent.move.x) < 1e-9,
+    `must not move forward into the rejected direction (got ${intent.move.x})`);
 });
