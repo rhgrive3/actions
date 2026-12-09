@@ -140,7 +140,9 @@ export function getRainmakerPlan(ctx) {
         // while short-range weapons pull back outside blast radius.
         if (enemyWinningBarrier) {
           const safeMinR = 8.2;
-          const canSafeShoot = range * 0.80 >= safeMinR;
+          const actorPos = pos3(actor?.pos);
+          const insideBlast = actorPos ? distXZ(actorPos, rmPos) < safeMinR : false;
+          const canSafeShoot = !insideBlast && range * 0.80 >= safeMinR;
           const safeMaxR = canSafeShoot ? Math.max(safeMinR + 1.2, range * 0.80) : 12.0;
           const safePos = pushUsed(used,
             (canSafeShoot ? navCache?.findHighGround?.(rmPos, safeMinR, safeMaxR, frame, used, axisToEnemy) : null)
@@ -155,10 +157,11 @@ export function getRainmakerPlan(ctx) {
               suppressAdvanceDuel: true,
             };
           }
+          // Evacuate outside 7m blast radius first without freezing in place to duel.
           return {
             goal: { pos: safePos, action: 'defend', aim: rmPos.slice() },
-            duelMaxDist: 5,
-            suppressAdvanceDuel: true,
+            duelMaxDist: 0,
+            suppressAdvanceDuel: false,
           };
         }
 
@@ -563,15 +566,18 @@ function selectDistributedClam(actor, aPos, clams, team, claimedClams, usedPosit
     if (canBlock) {
       try {
         if (frame.blocked([aPos[0], aPos[1] + 0.45, aPos[2]], [cPos[0], cPos[1] + 0.45, cPos[2]]) === true) {
-          // Fast O(1) nav-mesh playability check avoids expensive A* route calls on every candidate.
+          // Negative O(1) pre-filter: skip off-mesh clams before spending an A* route check.
           const near = navCache?.nearestPlayable?.(cPos);
-          if (near && Math.hypot(near[0] - cPos[0], near[1] - cPos[1], near[2] - cPos[2]) <= 1.2) {
-            return clam;
+          if (navCache && (!near || Math.hypot(near[0] - cPos[0], near[1] - cPos[1], near[2] - cPos[2]) > 1.2)) {
+            continue;
           }
-          if (hasRoute && routeChecks < 2) {
+          if (hasRoute) {
+            if (routeChecks >= 2) continue;
             routeChecks++;
             if (!actorRow) actorRow = frame.actors?.find(a => a?.id === actorId(actor)) || { id: actorId(actor), team, pos: aPos };
             if (frame.botGoalRoute(actorRow, cPos) === true) return clam;
+          } else if (near) {
+            return clam;
           }
           continue;
         }

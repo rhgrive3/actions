@@ -289,9 +289,12 @@ function rainmakerBarrierApproach(brain, objective, shieldAim, frame, G, standOf
   if (!nav?.nodes?.length || typeof nav.nearest !== 'function' || typeof nav.path !== 'function') return null;
   const center = point(shieldAim) || objective;
   const target = [center.x, center.y + 1, center.z];
-  const rawRange = actor.weapon?.family === 'charger' && Number.isFinite(actor.weapon?.rangeMax)
+  const rawFamily = botRawWeaponFamily(actor.weapon, actor.weapon?.behaviorKind || actor.weapon?.kind || 'shooter');
+  const rawRange = rawFamily === 'charger' && Number.isFinite(actor.weapon?.rangeMax)
     ? actor.weapon.rangeMax * 0.9
-    : finite(actor.weapon?.range, 12);
+    : Number.isFinite(actor.weapon?.range)
+      ? actor.weapon.range
+      : rawFamily === 'roller' ? 6 : 12;
   const range = Math.max(5, rawRange);
   const maxApproachR = range * 0.82;
   const start = nav.nearest(actor.pos, 1.2);
@@ -362,7 +365,7 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower) {
     const urgentRetreat=barrier?.team===1-a.team && barrier.health<350;
     const safeMin=urgentRetreat?8.2:0;
     const standOffChanged = Boolean(standOff) !== Boolean(brain._rankedBarrierStandOff) || (standOff && horizontalDistance(standOff,brain._rankedBarrierStandOff) > 0.8);
-    if (standOffChanged || brain._rankedBarrierSafeMin !== safeMin || !brain._rankedBarrierCenter || horizontalDistance(brain._rankedBarrierCenter, objective) > 0.8) {
+    if (standOffChanged || brain._rankedBarrierSafeMin !== safeMin || !brain._rankedBarrierCenter || horizontalDistance(brain._rankedBarrierCenter, objective) > 0.8 || (urgentRetreat && !brain._rankedBarrierApproach && !brain._rankedBarrierRetreat)) {
       brain._rankedBarrierCenter = { ...objective };
       const shieldAim = point(goal.aim) || objective;
       brain._rankedBarrierStandOff = standOff;
@@ -593,16 +596,17 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower) {
   if (!rainmakerCarrier && action !== 'throw' && specialAllowsMain(a)) {
     const inkFrac = Math.max(0, Math.min(1, finite(a.ink, 0) / 100));
     const hasPaintField = !!(G?.paint && typeof G.paint.regionStats === 'function');
+    const hasExplicitAim = Boolean(point(aimGoal?.aim));
     const isLayer1 =
       action === 'barrier' ||
       alreadyRiding ||
       (action === 'carry' && a.groundTeam === 1) ||
-      (action === 'defend' && Boolean(aim));
+      (action === 'defend' && hasExplicitAim);
     const isLayer2 = !isLayer1 && hasPaintField && (
       action === 'paint' ||
       clamCollectFire ||
       (action === 'carry' && a.groundTeam !== 1) ||
-      (action === 'defend' && !aim && !alreadyRiding)
+      (action === 'defend' && !hasExplicitAim && !alreadyRiding)
     );
     if (isLayer1 || !isLayer2) {
       if (it.fire) {

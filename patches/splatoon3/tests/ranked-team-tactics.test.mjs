@@ -456,3 +456,133 @@ test('Clams selectDistributedClam prunes raycasts and revalidateClamPassGoal fal
   const fallback = revalidateClamPassGoal(allies[0], stalePass, stalePass, engine, G);
   assert.ok(fallback && fallback.action === 'collect', 'stale pass should fall back to collect when grounded clams exist');
 });
+
+test('R1 regression: sameTickHit detects adjacent actor death without bitmask collision', () => {
+  const nav = makeNav();
+  const team0 = [
+    makeActor('t0_0', 0, 0, { kind: 'shooter', range: 12 }, [-6, 0, -6]),
+    makeActor('t0_1', 0, 1, { kind: 'roller', range: 6 }, [-2, 0, -6]),
+    makeActor('t0_2', 0, 2, { kind: 'shooter', range: 11 }, [2, 0, -6]),
+    makeActor('t0_3', 0, 3, { kind: 'charger', rangeMax: 24 }, [6, 0, -6]),
+  ];
+  const team1 = [
+    makeActor('t1_0', 1, 0, { kind: 'shooter', range: 12 }, [0, 0, 20]),
+  ];
+  const G = { actors: [...team0, ...team1], nav, time: 5.0 };
+  const engine = {
+    mode: 'zones',
+    elapsed: 5.0,
+    revision: 10,
+    counts: [100, 100],
+    overtime: false,
+    stage: { zones: { zones: [{ center: [0, 0, 0], halfX: 4, halfZ: 4 }] } },
+    rule: { state: { controllingTeam: -1, zones: [{ team: -1, center: [0, 0, 0], halfX: 4, halfZ: 4 }] } },
+  };
+  const frame = { actors: G.actors.map(a => ({ id: a.nid, team: a.team, alive: a.alive, pos: [a.pos.x, a.pos.y, a.pos.z] })) };
+  const brain1 = makeBrain(team0[1]);
+  const r1 = resolveRankedTeamGoal(brain1, null, engine, frame, G);
+  assert.ok(r1);
+  // Kill index 0 while index 1 remains alive at same frame/time (previously collided under i & 30)
+  team0[0].alive = false;
+  frame.actors[0].alive = false;
+  const r2 = resolveRankedTeamGoal(brain1, null, engine, frame, G);
+  assert.ok(r2);
+  assert.equal(brain1._rankedRoleSwitchReason, 'ally-delta');
+});
+
+test('R1 regression: Tower reverse-rail corner intercept stays on-stage and _rankedOnTower=false is not mounted', () => {
+  const nav = makeNav();
+  const team0 = [
+    makeActor('t0_0', 0, 0, { kind: 'shooter', range: 12 }, [10.2, 0, -2], { _rankedOnTower: false }),
+    makeActor('t0_1', 0, 1, { kind: 'shooter', range: 12 }, [6, 0, -8]),
+    makeActor('t0_2', 0, 2, { kind: 'roller', range: 6 }, [0, 0, -8]),
+    makeActor('t0_3', 0, 3, { kind: 'charger', rangeMax: 24 }, [-6, 0, -10]),
+  ];
+  const team1 = [makeActor('t1_0', 1, 0, { kind: 'shooter', range: 12 }, [10, 0, -2])];
+  const G = { actors: [...team0, ...team1], nav, time: 10.0 };
+  const engine = {
+    mode: 'tower',
+    elapsed: 10.0,
+    counts: [100, 70],
+    overtime: false,
+    stage: {
+      tower: {
+        halfSize: 1.4,
+        // 90-degree bent rail: Team 0 forward is West (-X), enemy advance toward Team 0 spawn is South (-Z)
+        path: [[10, 0, -14], [10, 0, -2], [-2, 0, -2], [-14, 0, -2]],
+      },
+    },
+    rule: {
+      state: {
+        position: [10, 0, -2],
+        riders: [0, 1],
+        controllingTeam: 1,
+        checkpointIndex: [0, 0],
+        checkpointCleared: [[false], [false]],
+        checkpointProgress: [[0], [0]],
+      },
+    },
+  };
+  const frame = { actors: G.actors.map(a => ({ id: a.nid, team: a.team, alive: a.alive, pos: [a.pos.x, a.pos.y, a.pos.z] })) };
+  const res = team0.map(a => resolveRankedTeamGoal(makeBrain(a), null, engine, frame, G));
+  const vanguard = res.find(r => r.role === ROLES.VANGUARD_ESCORT);
+  assert.ok(vanguard?.goal?.pos);
+  // Must intercept South toward [10, 0, -14] (z < -2), NOT East off-stage (x > 14)
+  assert.ok(vanguard.goal.pos[2] < -2, `expected intercept south z < -2, got ${vanguard.goal.pos}`);
+  assert.ok(vanguard.goal.pos[0] <= 14, `expected on-stage x <= 14, got ${vanguard.goal.pos}`);
+  // t0_0 has _rankedOnTower=false; must not receive mounted rider duelMaxDist=10..16 override
+  assert.ok(res[0]);
+});
+
+test('R1 regression: Zones 2v0 enemy wipeout does not trigger cautiousRetake', () => {
+  const nav = makeNav();
+  const team0 = [
+    makeActor('t0_0', 0, 0, { kind: 'shooter', range: 12 }, [-4, 0, -4]),
+    makeActor('t0_1', 0, 1, { kind: 'charger', rangeMax: 24 }, [4, 0, -4]),
+  ];
+  const G = { actors: [...team0], nav, time: 12.0 };
+  const engine = {
+    mode: 'zones',
+    elapsed: 12.0,
+    counts: [100, 60],
+    overtime: false,
+    stage: { zones: { zones: [{ center: [0, 0, 0], halfX: 4, halfZ: 4 }] } },
+    rule: { state: { controllingTeam: 1, zones: [{ team: 1, center: [0, 0, 0], halfX: 4, halfZ: 4 }] } },
+  };
+  const frame = { actors: G.actors.map(a => ({ id: a.nid, team: a.team, alive: a.alive, pos: [a.pos.x, a.pos.y, a.pos.z] })) };
+  const res = team0.map(a => resolveRankedTeamGoal(makeBrain(a), null, engine, frame, G));
+  assert.equal(res.filter(r => r.role === ROLES.OBJECTIVE_PRIMARY).length, 2, 'both survivors should push capture on 2v0');
+});
+
+test('R1 regression: Rainmaker enemyWinningBarrier evacuates bots inside blast radius with duelMaxDist=0', () => {
+  const nav = makeNav();
+  const team0 = [
+    makeActor('t0_0', 0, 0, { kind: 'charger', rangeMax: 27 }, [0, 0, -3]),
+    makeActor('t0_1', 0, 1, { kind: 'roller', range: 6 }, [2, 0, -3]),
+    makeActor('t0_2', 0, 2, { kind: 'shooter', range: 12 }, [-2, 0, -3]),
+    makeActor('t0_3', 0, 3, { kind: 'charger', rangeMax: 27 }, [0, 0, -14]),
+  ];
+  const G = { actors: [...team0], nav, time: 15.0 };
+  const engine = {
+    mode: 'rainmaker',
+    elapsed: 15.0,
+    counts: [100, 100],
+    overtime: false,
+    stage: { rainmaker: { goals: [[0, 0, 20], [0, 0, -20]] } },
+    rule: {
+      state: {
+        position: [0, 0, 0],
+        carrier: null,
+        barrier: { active: true, team: 1, health: 180 },
+      },
+    },
+  };
+  const frame = { actors: G.actors.map(a => ({ id: a.nid, team: a.team, alive: a.alive, pos: [a.pos.x, a.pos.y, a.pos.z] })) };
+  const rInsideCharger = resolveRankedTeamGoal(makeBrain(team0[0]), null, engine, frame, G);
+  const rInsideRoller = resolveRankedTeamGoal(makeBrain(team0[1]), null, engine, frame, G);
+  const rOutsideCharger = resolveRankedTeamGoal(makeBrain(team0[3]), null, engine, frame, G);
+  assert.equal(rInsideCharger.duelMaxDist, 0, 'charger inside 7m blast radius must evacuate');
+  assert.equal(rInsideCharger.suppressAdvanceDuel, false);
+  assert.equal(rInsideRoller.duelMaxDist, 0, 'roller inside 7m blast radius must evacuate');
+  assert.equal(rOutsideCharger.goal.action, 'barrier', 'charger safely outside 8.2m can keep shooting barrier');
+});

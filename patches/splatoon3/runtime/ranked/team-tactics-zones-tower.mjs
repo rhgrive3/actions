@@ -168,7 +168,7 @@ export function getZonesPlan(ctx) {
   const controllingTeam = state.controllingTeam ?? -1;
   const ownControlled = controllingTeam === team;
   const liveAllies = ctx.allAllies?.length ?? allies.length;
-  const disadvantaged = liveAllies <= 2 || (liveAllies + 1 < enemyAliveCount);
+  const disadvantaged = liveAllies < enemyAliveCount && (liveAllies <= 2 || liveAllies + 1 < enemyAliveCount);
 
   const urgentRecapture = !ownControlled && (enemyCount <= 25 || (!overtime && timeLeft < 20 && ownCount > enemyCount));
   const cautiousRetake = !ownControlled && disadvantaged && !overtime && !urgentRecapture;
@@ -356,7 +356,7 @@ export function getZonesPlan(ctx) {
   };
 }
 
-function towerForwardTarget(ctx, towerPos, lookAhead = 10) {
+function towerForwardTarget(ctx, towerPos, lookAhead = 10, dirSign = 1) {
   const team = ctx.team === 1 ? 1 : 0;
   const path = ctx.engine?.stage?.tower?.path;
   if (Array.isArray(path) && path.length >= 2) {
@@ -368,7 +368,7 @@ function towerForwardTarget(ctx, towerPos, lookAhead = 10) {
       const d = (p[0] - towerPos[0]) ** 2 + (p[2] - towerPos[2]) ** 2;
       if (d < bestD) { bestD = d; bestIdx = i; }
     }
-    const dir = team === 0 ? 1 : -1;
+    const dir = (team === 0 ? 1 : -1) * (dirSign < 0 ? -1 : 1);
     let accum = 0;
     let idx = bestIdx;
     while (accum < lookAhead) {
@@ -384,11 +384,13 @@ function towerForwardTarget(ctx, towerPos, lookAhead = 10) {
       const dx = target[0] - towerPos[0];
       const dz = target[2] - towerPos[2];
       const len = Math.hypot(dx, dz);
-      const axis = len > 1e-3 ? [dx / len, 0, dz / len] : attackAxis(ctx, towerPos);
+      const baseAxis = attackAxis(ctx, towerPos);
+      const axis = len > 1e-3 ? [dx / len, 0, dz / len] : [baseAxis[0] * dirSign, 0, baseAxis[2] * dirSign];
       return { point: target.slice(), axis };
     }
   }
-  const axis = attackAxis(ctx, towerPos);
+  const baseAxis = attackAxis(ctx, towerPos);
+  const axis = [baseAxis[0] * dirSign, 0, baseAxis[2] * dirSign];
   return {
     point: [towerPos[0] + axis[0] * lookAhead, towerPos[1], towerPos[2] + axis[2] * lookAhead],
     axis,
@@ -397,11 +399,12 @@ function towerForwardTarget(ctx, towerPos, lookAhead = 10) {
 
 function isActorOnTower(actor, towerPos, halfSize) {
   if (actor?.onTower === true || actor?._rankedOnTower === true) return true;
+  if (actor?.onTower === false || actor?._rankedOnTower === false) return false;
   const p = posArray(actor);
   if (!p || !towerPos) return false;
   const dy = p[1] - towerPos[1];
-  return Math.abs(p[0] - towerPos[0]) <= halfSize + 0.3
-    && Math.abs(p[2] - towerPos[2]) <= halfSize + 0.3
+  return Math.abs(p[0] - towerPos[0]) <= halfSize
+    && Math.abs(p[2] - towerPos[2]) <= halfSize
     && dy >= -0.35 && dy <= 0.5;
 }
 
@@ -541,13 +544,10 @@ export function getTowerPlan(ctx) {
 
     if (slot.role === ROLES.VANGUARD_ESCORT) {
       if (enemyRiders > 0) {
-        // Enemy tower advances toward our spawn (-forward.axis); intercept ahead of its path, not behind it.
+        // Follow reverse rail path toward our spawn so bent rails (e.g. halyard) stay on-stage.
+        const enemyAdvance = towerForwardTarget(c, liveTowerPos, 10, -1);
         const interceptDist = 7.0;
-        const defensePoint = [
-          liveTowerPos[0] - forward.axis[0] * 10,
-          liveTowerPos[1],
-          liveTowerPos[2] - forward.axis[2] * 10,
-        ];
+        const defensePoint = enemyAdvance.point;
         let pos = c.navCache?.findForwardNode?.(liveTowerPos, defensePoint, interceptDist, exclude) || null;
         if (!pos) pos = snapPlayable(defensePoint, c) || liveTowerPos.slice();
         pushExclude(exclude, pos);
@@ -602,13 +602,19 @@ export function getTowerPlan(ctx) {
 
     // ANCHOR_DEFEND
     const maxR = Math.max(14, Math.min(26, range * 0.85));
-    let hg = c.navCache?.findHighGround?.(liveTowerPos, 7, maxR, c.frame, exclude, forward.axis) || null;
+    const anchorEnemyAdvance = enemyRiders > 0 ? towerForwardTarget(c, liveTowerPos, 10, -1) : null;
+    const anchorBackAxis = anchorEnemyAdvance
+      ? [-anchorEnemyAdvance.axis[0], 0, -anchorEnemyAdvance.axis[2]]
+      : forward.axis;
+    let hg = c.navCache?.findHighGround?.(liveTowerPos, 7, maxR, c.frame, exclude, anchorBackAxis) || null;
     if (!hg) {
-      hg = snapPlayable([
-        liveTowerPos[0] - forward.axis[0] * 10,
-        liveTowerPos[1],
-        liveTowerPos[2] - forward.axis[2] * 10,
-      ], c) || baseGoal?.pos || liveTowerPos.slice();
+      hg = snapPlayable(anchorEnemyAdvance
+        ? anchorEnemyAdvance.point
+        : [
+          liveTowerPos[0] - forward.axis[0] * 10,
+          liveTowerPos[1],
+          liveTowerPos[2] - forward.axis[2] * 10,
+        ], c) || baseGoal?.pos || liveTowerPos.slice();
     }
     pushExclude(exclude, hg);
     const distToGoal = horizDist(actor, hg);

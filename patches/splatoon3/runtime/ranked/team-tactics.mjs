@@ -564,7 +564,6 @@ function recomputeTeamCache(cache, engine, frame, G, allies, allAllies, team, en
   else solveLargeTeam(k, matrix, assignedPerm);
 
   const planState = { claimedClams: new Set(), claimedPositions: [] };
-  const prevEntries = reason === 'timer' ? new Map(cache.assignmentsById) : null;
   cache.assignmentsById.clear();
 
   const frameActors = Array.isArray(frame?.actors) ? frame.actors : null;
@@ -594,25 +593,11 @@ function recomputeTeamCache(cache, engine, frame, G, allies, allAllies, team, en
       allyBaseGoal = engine.rule.botGoal(allyRow, frame);
     }
     const built = plan.buildGoal(ally, slot, slotIdx, allyBaseGoal, planState, ctx) || {};
-    let goalOut = built.goal ?? null;
-    if (prevEntries && goalOut?.pos && (goalOut.action === 'defend' || goalOut.action === 'flank')) {
-      const prevEntry = prevEntries.get(id);
-      if (prevEntry && prevEntry.role === slot.role && prevEntry.goal?.action === goalOut.action && prevEntry.goal?.pos) {
-        const pp = prevEntry.goal.pos;
-        const np = goalOut.pos;
-        const ppx = Array.isArray(pp) ? pp[0] : pp.x, ppz = Array.isArray(pp) ? pp[2] : pp.z;
-        const npx = Array.isArray(np) ? np[0] : np.x, npz = Array.isArray(np) ? np[2] : np.z;
-        if (Number.isFinite(ppx) && Number.isFinite(ppz) && Number.isFinite(npx) && Number.isFinite(npz)
-          && horizDistSq(ppx, ppz, npx, npz) <= 6.25) {
-          goalOut = { ...goalOut, pos: pp };
-        }
-      }
-    }
     const prevRole = cache.prevRoleById.get(id);
     const allySwitchReason = prevRole === undefined ? 'init' : (reason === 'timer' && prevRole === slot.role ? 'hold' : reason);
     cache.prevRoleById.set(id, slot.role);
     cache.assignmentsById.set(id, {
-      goal: goalOut,
+      goal: built.goal ?? null,
       role: slot.role,
       switchReason: allySwitchReason,
       focusMode: Boolean(plan.focusMode),
@@ -650,8 +635,13 @@ export function resolveRankedTeamGoal(brain, baseGoal, engine, frame, G) {
       lastEvalTime: -Infinity,
       lastTickFrame: null,
       lastTickTime: -Infinity,
+      lastTickRev: NaN,
       lastAliveMask: 0,
       lastBotMask: 0,
+      lastAliveCount: 0,
+      lastBotCount: 0,
+      lastEnemyMask: 0,
+      lastEnemyCount: 0,
       sig: null,
       focusMode: false,
       switchReason: 'init',
@@ -661,6 +651,7 @@ export function resolveRankedTeamGoal(brain, baseGoal, engine, frame, G) {
     teamPair[team] = cache;
   }
 
+  const hasClock = Number.isFinite(engine.elapsed) || Number.isFinite(G.time);
   const nowT = Number.isFinite(engine.elapsed)
     ? engine.elapsed
     : Number.isFinite(G.time)
@@ -671,30 +662,49 @@ export function resolveRankedTeamGoal(brain, baseGoal, engine, frame, G) {
     cache.lastTickFrame = null;
   }
 
-  // Zero-alloc single pass to check ally count and per-tick cache hit
+  // Zero-alloc single pass to check ally/enemy roster and per-tick cache hit
   let aliveMask = 0;
   let botMask = 0;
+  let aliveCount = 0;
   let botCount = 0;
+  let enemyMask = 0;
+  let enemyCount = 0;
+  const enemyTeam = 1 - team;
   const actorsList = G.actors;
+  const canUseMask = actorsList.length <= 31;
   for (let i = 0; i < actorsList.length; i++) {
     const a = actorsList[i];
-    if (!a || a.team !== team || !a.alive) continue;
-    const bit = 1 << (i & 30);
-    aliveMask |= bit;
-    if (a === actor || a.bot || (a.bot === undefined && a.isLocal !== true && a.isBot !== false)) {
-      botMask |= bit;
-      botCount++;
+    if (!a || !a.alive) continue;
+    if (a.team === team) {
+      aliveCount++;
+      if (canUseMask) aliveMask |= (1 << i);
+      if (a === actor || a.bot || (a.bot === undefined && a.isLocal !== true && a.isBot !== false)) {
+        botCount++;
+        if (canUseMask) botMask |= (1 << i);
+      }
+    } else if (a.team === enemyTeam) {
+      enemyCount++;
+      if (canUseMask) enemyMask |= (1 << i);
     }
   }
   if (botCount < 2) return null;
 
-  // Same simulation tick & roster: reuse already-verified team cache in O(1)
+  const tickRev = Number.isFinite(engine.revision) ? engine.revision : 0;
+  // Same simulation tick & roster (requires monotonic clock, non-follower, <=31 actors)
   const sameTickHit = cache.valid
+    && hasClock
+    && canUseMask
+    && !G.match?.follower
     && frame != null
     && cache.lastTickFrame === frame
     && cache.lastTickTime === nowT
+    && cache.lastTickRev === tickRev
     && cache.lastAliveMask === aliveMask
-    && cache.lastBotMask === botMask;
+    && cache.lastBotMask === botMask
+    && cache.lastAliveCount === aliveCount
+    && cache.lastBotCount === botCount
+    && cache.lastEnemyMask === enemyMask
+    && cache.lastEnemyCount === enemyCount;
 
   if (!sameTickHit) {
     const allies = [];
@@ -737,8 +747,13 @@ export function resolveRankedTeamGoal(brain, baseGoal, engine, frame, G) {
     }
     cache.lastTickFrame = frame;
     cache.lastTickTime = nowT;
+    cache.lastTickRev = tickRev;
     cache.lastAliveMask = aliveMask;
     cache.lastBotMask = botMask;
+    cache.lastAliveCount = aliveCount;
+    cache.lastBotCount = botCount;
+    cache.lastEnemyMask = enemyMask;
+    cache.lastEnemyCount = enemyCount;
   }
 
   const id = actorId(actor);
