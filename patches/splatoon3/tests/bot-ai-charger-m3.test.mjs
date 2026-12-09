@@ -227,3 +227,37 @@ test('R3fix M-1: entering combat clears an armed turf lane hold', () => {
   assert.equal(brain._pencilAimHoldYaw, undefined, 'combat entry clears the turf lane hold yaw');
   assert.equal(brain._pencilAimHoldT, 0, 'combat entry clears the turf lane hold timer');
 });
+
+// G1-3 (HeyDeer 4858843991): while the post-lane-skip hold is latched, a
+// pitchReady flicker must not release ZR — the runner would fire the loaded
+// rounds mid-turn. The hold survives pitchReady=false ticks and discharges
+// only through the normal pulse path once pitch is ready and aim aligned.
+test('G1-3: pitchReady flicker during lane-skip hold does not release loaded rounds', () => {
+  const G = makeScene();
+  const pencil = makePencil(3);
+  const brain = makeBrain();
+  brain.aimYaw = 0.26; // aim still on the stale lane when the skip happens
+  const cache = { effOwn: 0.2, effEnemy: 0, flankBias: 0 };
+  const tick = (pitchReady) => {
+    applyChargerTurfPaint(brain, G, pencil, 1 / 60, makeMove(), true, 0, 0.85,
+      { pitchReady, wantPaintNow: true, cache });
+    pencil._prevIntent.fire = pencil.intent.fire;
+  };
+  tick(true); // tick 1: lane skip to -0.26, press latched (hold begins)
+  assert.equal(pencil.intent.fire, true, 'tick1: press latched for the switched lane');
+  tick(false); // tick 2: pitchReady flickers false while aim is still turning
+  assert.equal(pencil.intent.fire, true,
+    'tick2: pitchReady=false must not release ZR mid-turn (loaded rounds would fire)');
+  assert.ok(Math.abs(angDiff(brain._chargerTargetYaw, 0.26)) < 1e-9,
+    `tick2: no shot recorded yet, got ${brain._chargerTargetYaw}`);
+  brain.aimYaw = -0.26; // aim aligned, but pitch still not ready
+  tick(false); // tick 3
+  assert.equal(pencil.intent.fire, true, 'tick3: aligned but pitch-not-ready still holds');
+  assert.equal(brain._pencilAimHoldYaw, -0.26, 'tick3: hold must not be cleared by the pitch flicker');
+  tick(true); // tick 4: pitch ready + aligned -> pulse discharge through normal path
+  assert.equal(pencil.intent.fire, true, 'tick4: release pulse tick keeps fire true');
+  assert.ok(Math.abs(angDiff(brain._chargerTargetYaw, -0.26)) < 1e-9,
+    `tick4: shot recorded toward the aligned lane (-0.26), got ${brain._chargerTargetYaw}`);
+  tick(true); // tick 5: actual release
+  assert.equal(pencil.intent.fire, false, 'tick5: trigger released after discharge');
+});
