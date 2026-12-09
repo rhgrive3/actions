@@ -196,7 +196,9 @@ export function evaluateElevationPosture(brain, G, actor, snap, move, dist, effe
     const nz = dz / horiz;
 
     // Steep-angle ledge-lip unstick: only act when eye sees target but muzzle is clipped.
-    if (snap.muzzleClear === false) {
+    const coverState = brain._coverState?.state;
+    const isCoverPeekOrHide = coverState === 'PEEK_OUT' || coverState === 'HIDE';
+    if (snap.muzzleClear === false && !isCoverPeekOrHide) {
       brain._terrainLipClipT = (brain._terrainLipClipT || 0) + safeDt;
       if (brain._terrainLipClipT <= TERRAIN_COMBAT.lipStrafeDelay) {
         // Gentle forward micro-step toward lip; clamped by drop guard below.
@@ -219,7 +221,7 @@ export function evaluateElevationPosture(brain, G, actor, snap, move, dist, effe
         const side = brain.strafe === -1 ? -1 : 1;
         move.set(-nz * side * 0.65, 0, nx * side * 0.65);
       }
-    } else {
+    } else if (!isCoverPeekOrHide) {
       brain._terrainLipClipT = 0;
     }
 

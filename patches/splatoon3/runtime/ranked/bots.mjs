@@ -493,6 +493,7 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower) {
   //   apply weapon-safe firing cadence (prevents charge & non-spy brella lockups).
   // - Layer 2 (zones paint / clamCollectFire / off-ink carry / unaimed defend): delegate to
   //   bot-turf-paint.mjs (9-arg unified contract) so all 11 weapon families paint properly.
+  brain._rankedFloorPaint = false;
   if (!rainmakerCarrier && action !== 'throw' && specialAllowsMain(a)) {
     const inkFrac = Math.max(0, Math.min(1, finite(a.ink, 0) / 100));
     const hasPaintField = !!(G?.paint && typeof G.paint.regionStats === 'function');
@@ -514,6 +515,7 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower) {
         brain._rankedSafePrevFire = false;
       }
     } else if (isLayer2 && inkFrac > 0.02) {
+      brain._rankedFloorPaint = true;
       const rawFam = botRawWeaponFamily(a.weapon, a.weapon?.behaviorKind || a.weapon?.kind || 'shooter');
       const paintProfile = botWeaponPaintProfile(a.weapon, rawFam);
       // Advance sweep phase in Ranked Layer 2 so aim never freezes on a single ray (RK-2)
@@ -647,6 +649,7 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower) {
   // carrier's charge cycle, a shield attack (already firing) and a ready throw.
   const throwReady = action === 'throw' && clamThrow?.reachable && brain._rankedThrowCd <= 0;
   if (nativeFootPaint && !rainmakerCarrier && action !== 'barrier' && !throwReady) {
+    if (nativeFootFire) brain._rankedFloorPaint = true;
     it.fire = nativeFootFire;
     it.squid = false;
     wantPitch = -0.42;

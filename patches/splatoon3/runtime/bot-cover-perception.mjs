@@ -375,7 +375,7 @@ export function updatePerceptionSnapshot(brain, G, actor, dt, weapon) {
   if (isDualies) {
     const wrHand = actor.weaponRunner?.hand;
     if (wrHand === 0 || wrHand === 1) {
-      hand = wrHand;
+      hand = wrHand ^ 1;
     } else {
       snap._dualHand ^= 1;
       hand = snap._dualHand;
@@ -583,8 +583,8 @@ function segmentBypassTowerPole(G, actor, brain, isVisible, start, end, outHit, 
   const invLen = 1 / len;
   let walked = 0;
   let localDist = res.dist;
-  for (let step = 0; step < 2; step++) {
-    const adv = localDist + 0.02;
+  for (let step = 0; step < 4; step++) {
+    const adv = Math.max(localDist, 0.02) + 0.02;
     walked += adv;
     if (walked >= len - 0.05) {
       outHit.hit = false;
@@ -607,12 +607,7 @@ function segmentBypassTowerPole(G, actor, brain, isVisible, start, end, outHit, 
     if (!isTowerPoleBlock(G, res.block)) return res;
   }
   if (res.hit && isTowerPoleBlock(G, res.block)) {
-    outHit.hit = false;
-    outHit.dist = Infinity;
-    outHit.block = -1;
-    outHit.normal.set(0, 0, 0);
-    if (outHit.point) outHit.point.set(0, 0, 0);
-    return outHit;
+    return res;
   }
   return res;
 }

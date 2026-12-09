@@ -479,7 +479,8 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
   const isCharge = isChargeWeaponProfile(profile, actor);
   const charging = Boolean(wr?.charging);
   const chargeVal = Number.isFinite(wr?.charge) ? wr.charge : 0;
-  const chargeProtected = isCharge && charging;
+  const isMagPressed = Boolean((wr?.catalogState?.rounds ?? 0) > 0 && !charging && !wr?.streaming && (wr?.catalogState?.pressed || actor._prevIntent?.fire));
+  const chargeProtected = (isCharge && charging) || isMagPressed;
   const justReleasedCharge = isCharge && st.prevCharging && !charging;
   st.prevCharging = charging;
 

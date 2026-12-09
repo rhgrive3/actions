@@ -137,7 +137,9 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
   const isBrellaContinuous = Boolean(wr?.catalogState?.canopy?.continuous || actor.weapon?.catalogRecord?.sourceActor === 'WeaponShelterCompact' || actor.weapon?.sourceMainActor === 'WeaponShelterCompact' || actor.weapon?.catalogRecord?.parameters?.WeaponParam?.CanopyContinuous);
   const isBrellaShield = Boolean(profile?.family === 'brella' && !isBrellaContinuous && (wr?.catalogState?.canopy?.open || wr?.catalogState?.canopy?.preparing || wr?.catalogState?.canopyOpen || wr?.catalogState?.pending));
   const isSplatanaCharge = Boolean(profile?.family === 'splatana' && wr?.charging);
-  const isChargingHold = Boolean((profile?.isChargeWeapon && wr?.charging) || isSplatanaCharge || isBrellaShield);
+  const isMagLoaded = Boolean((wr?.catalogState?.rounds ?? 0) > 0 && !wr?.charging && !wr?.streaming);
+  const isMagPressed = Boolean(isMagLoaded && (wr?.catalogState?.pressed || actor._prevIntent?.fire));
+  const isChargingHold = Boolean((profile?.isChargeWeapon && wr?.charging) || isSplatanaCharge || isBrellaShield || isMagPressed);
   if (isEnabled('perception') && isDirectNonLob && !isChargingHold && it.fire) {
     if (!snap.visible) {
       snap.muzzleClear = false;
@@ -276,7 +278,15 @@ export function botCoverTailFireGuard(brain, G, actor, it, aimDist, dt = 1 / 60)
     brain._splatlingWallClipT = 0;
     return;
   }
-  if (!it.fire && !actor.weaponRunner?.charging && !actor.weaponRunner?.streaming) {
+  const wr = actor.weaponRunner;
+  const isMagLoadedTail = Boolean((wr?.catalogState?.rounds ?? 0) > 0 && !wr?.charging && !wr?.streaming);
+  const isMagPressedTail = Boolean(isMagLoadedTail && (wr?.catalogState?.pressed || actor._prevIntent?.fire));
+  if (brain.mode === 'ranked' && brain._rankedAction === 'throw') {
+    brain._chargeHoldWallT = 0;
+    brain._splatlingWallClipT = 0;
+    return;
+  }
+  if (!it.fire && !wr?.charging && !wr?.streaming && !isMagPressedTail) {
     brain._chargeHoldWallT = 0;
     brain._splatlingWallClipT = 0;
     return;
@@ -286,7 +296,8 @@ export function botCoverTailFireGuard(brain, G, actor, it, aimDist, dt = 1 / 60)
   const profile = isEnabled('ballistics') ? deriveCombatBallistics(actor.weapon) : null;
   if (!profile) return;
   const isDirectNonLob = !profile.isLobCapable && profile.ballisticKind !== 'lob' && profile.ballisticKind !== 'airburst';
-  if (!isDirectNonLob) return;
+  const isStringerCharge = Boolean(profile.family === 'stringer' && wr?.charging);
+  if (!isDirectNonLob && !isStringerCharge) return;
 
   // Never interfere with foot-paint, Rainmaker carrier charge, refill puddle painting, or pure turf paint
   if (brain._footPaint || brain._rankedCarrier || brain.mode === 'refill' || brain.mode === 'paint') return;
@@ -303,7 +314,6 @@ export function botCoverTailFireGuard(brain, G, actor, it, aimDist, dt = 1 / 60)
   const fl = Math.hypot(fx, fz);
   if (fl > 1e-4 && ((fx * dx + fz * dz) / (fl * dist)) < 0.766) return;
 
-  const wr = actor.weaponRunner;
   // Protect active Brella canopy shield deployment
   const isBrellaContinuousTail = Boolean(wr?.catalogState?.canopy?.continuous || actor.weapon?.catalogRecord?.sourceActor === 'WeaponShelterCompact' || actor.weapon?.sourceMainActor === 'WeaponShelterCompact' || actor.weapon?.catalogRecord?.parameters?.WeaponParam?.CanopyContinuous);
   if (profile.family === 'brella' && !isBrellaContinuousTail && (wr?.catalogState?.canopy?.open || wr?.catalogState?.canopy?.preparing || wr?.catalogState?.canopyOpen || wr?.catalogState?.pending)) return;
@@ -321,21 +331,57 @@ export function botCoverTailFireGuard(brain, G, actor, it, aimDist, dt = 1 / 60)
   // is occluded behind it, but still block live muzzle rays that slam into a solid wall.
   // For floor-painting objective modes ('paint' / 'collect'), only block close vertical wall slams (<1.35m).
   const isRankedMode = brain.mode === 'ranked';
-  const isRankedObjFire = isRankedMode && brain._rankedAction && brain._rankedAction !== 'defend';
-  const isRankedFloorPaint = isRankedMode && (brain._rankedAction === 'paint' || brain._rankedAction === 'collect' || brain._rankedAction === 'carry');
+  if (profile.isLobCapable && brain.mode === 'fight' && !brain._footPaint && snap.canLobOverCover) {
+    brain._chargeHoldWallT = 0;
+    return;
+  }
+  const isRankedObjFire = isRankedMode && Boolean(brain._rankedAction);
+  const isRankedFloorPaint = isRankedMode && (
+    brain._rankedAction === 'paint' ||
+    brain._rankedAction === 'collect' ||
+    brain._rankedAction === 'carry' ||
+    Boolean(brain._rankedFloorPaint) ||
+    (brain.aimPitch ?? 0) <= -0.35
+  );
   const guardDist = isRankedFloorPaint
     ? 1.35
     : (isRankedMode && Number.isFinite(aimDist) && aimDist > 0.5 ? aimDist : dist);
   const wallClipSnap = isRankedMode ? null : snap;
 
-  const isCharge = Boolean(profile.isChargeWeapon || (profile.family === 'splatana' && wr?.charging));
+  const isCharge = Boolean(profile.isChargeWeapon || (profile.family === 'splatana' && wr?.charging) || isStringerCharge);
   const stepDt = Number.isFinite(dt) && dt > 0 ? dt : (1 / 60);
 
-  // For charge-release weapons (charger/splatling/splatana): if releasing a charge while aimed into a wall,
+  // For loaded magazine-charger rounds (R-PEN/5H): firing triggers on release edge (!input.fire && pressed).
+  // Hold it.fire = true when wall-clipped until clear or 0.45s timeout -> squid cancel.
+  if (isMagLoadedTail) {
+    brain._splatlingWallClipT = 0;
+    if (isMagPressedTail) {
+      if ((!isRankedMode && !snap.visible) || checkLiveMuzzleWallClip(G, actor, brain, actor.weapon, guardDist, wallClipSnap, false, isRankedObjFire)) {
+        if ((brain._chargeHoldWallT ?? 0) < 0.45) {
+          it.fire = true;
+          brain._chargeHoldWallT = (brain._chargeHoldWallT || 0) + stepDt;
+        } else {
+          it.squid = true;
+          it.fire = false;
+          brain._chargeHoldWallT = 0;
+        }
+      } else {
+        brain._chargeHoldWallT = 0;
+      }
+      return;
+    }
+    brain._chargeHoldWallT = 0;
+    if (!it.fire) return;
+    if ((!isRankedMode && !snap.visible) || checkLiveMuzzleWallClip(G, actor, brain, actor.weapon, guardDist, wallClipSnap, false, isRankedObjFire)) {
+      it.fire = false;
+    }
+    return;
+  }
+
+  // For charge-release weapons (charger/splatling/splatana/stringer): if releasing a charge while aimed into a wall,
   // hold charge briefly while peeking out. For Splatling streaming into a wall, apply 0.25s hysteresis
   // before cancelling the full stream so transient 1-tick cover clips never waste a full charge.
-  const isMagTapShot = Boolean((wr?.catalogState?.rounds ?? 0) > 0 && !wr?.charging && !wr?.streaming && it.fire);
-  if (isCharge && !isMagTapShot) {
+  if (isCharge) {
     if (wr?.streaming) {
       const clipped = (!isRankedMode && !snap.visible) || checkLiveMuzzleWallClip(G, actor, brain, actor.weapon, guardDist, wallClipSnap, false, isRankedObjFire);
       if (clipped) {

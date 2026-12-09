@@ -28,6 +28,10 @@ import {
 import {
   installRankedBots,
 } from '../runtime/ranked/bots.mjs';
+import {
+  updatePerceptionSnapshot,
+  checkLiveMuzzleWallClip,
+} from '../runtime/bot-cover-perception.mjs';
 
 function makeMove(x = 0, y = 0, z = 0) {
   return {
@@ -1055,9 +1059,15 @@ test('R12-B1.1: Grounded tower rider with visible enemy is not silenced by centr
     },
     physics: {
       los: () => true,
-      segment(_a, _b, out) {
-        if (!out) return { hit: true, dist: 0.4, block: 11, normal: { x: 0, y: 0, z: -1 }, point: { x: 0, y: 2.9, z: 0.4 } };
-        out.hit = true; out.dist = 0.4; out.block = 11; out.normal.set(0, 0, -1); out.point.set(0, 2.9, 0.4);
+      segment(a, _b, out) {
+        if (a.z < 0.8) {
+          const d = Math.max(0.05, 0.7 - a.z);
+          if (!out) return { hit: true, dist: d, block: 11, normal: { x: 0, y: 0, z: -1 }, point: { x: 0, y: 2.9, z: a.z + d } };
+          out.hit = true; out.dist = d; out.block = 11; out.normal.set(0, 0, -1); out.point.set(0, 2.9, a.z + d);
+          return out;
+        }
+        if (!out) return { hit: false, dist: Infinity, block: -1, normal: { x: 0, y: 0, z: 0 } };
+        out.hit = false; out.dist = Infinity; out.block = -1;
         return out;
       },
       bodyFits: () => true,
@@ -1490,4 +1500,263 @@ test('R14-B2: Ranked objective guardDist uses aimDist (not min(dist, aimDist)) a
   const it = { fire: true, squid: false };
   botCoverTailFireGuard(brain, GBarrierWall, actor, it, 9.0, 1 / 60);
   assert.equal(it.fire, false, 'Ranked barrier guardDist must use aimDist=9.0m so wall at 4.0m is blocked even when enemy is at 1.5m');
+});
+
+test('R14-B2b: Ranked mode bypasses towerPoleBlock in checkLiveMuzzleWallClip even when perception.visible is false', () => {
+  const actor = makeActor({
+    pos: { x: 0, y: 2.0, z: 0 },
+    team: 0,
+    ground: { hit: true, block: 10 },
+    weapon: { id: 's3-shooter-normal', kind: 'shooter', behaviorKind: 'shooter', range: 14 },
+  });
+  const enemy = makeActor({ pos: { x: 0, y: 2.0, z: 10 }, team: 1 });
+  const GPoleOnly = {
+    match: { rankedWorld: { towerBlockId: 10, towerPoleBlockId: 11 } },
+    level: { blocks: { 10: { id: 10 }, 11: { id: 11, tag: 'ranked-tower-pole' } } },
+    physics: {
+      segment(a, b, out) {
+        if (a.z < 0.8) {
+          out.hit = true; out.dist = Math.max(0.05, 0.7 - a.z); out.block = 11; out.normal.set(0, 0, -1);
+          return out;
+        }
+        out.hit = false;
+        return out;
+      },
+    },
+  };
+  const brain = {
+    mode: 'ranked',
+    _rankedAction: 'ride',
+    _rankedCarrier: false,
+    aimYaw: 0,
+    aimPitch: 0,
+    _perception: { hasTarget: true, visible: false, pos: enemy.pos, lastSeenPos: enemy.pos },
+  };
+  const it = { fire: true, squid: false };
+  botCoverTailFireGuard(brain, GPoleOnly, actor, it, 9.0, 1 / 60);
+  assert.equal(it.fire, true, 'Ranked tower rider must bypass towerPoleBlock even when _perception.visible is false');
+});
+
+test('R15-A1: R-PEN/5H loaded rounds hold it.fire=true while pressed on wall-clip and squid-cancel on timeout', () => {
+  const actor = makeActor({
+    pos: { x: 0, y: 0, z: 0 },
+    team: 0,
+    weapon: { id: 's3-charger-pencil', kind: 'charger', behaviorKind: 'charger', range: 26 },
+    weaponRunner: { charging: false, streaming: false, catalogState: { rounds: 3, pressed: true } },
+    _prevIntent: { fire: true },
+  });
+  const enemy = makeActor({ pos: { x: 0, y: 0, z: 12 }, team: 1 });
+  const GWall = {
+    physics: {
+      segment(a, b, out) {
+        out.hit = true; out.dist = 1.5; out.block = 25; out.normal.set(0, 0, -1);
+        return out;
+      },
+    },
+  };
+  const brain = {
+    mode: 'fight',
+    aimYaw: 0,
+    aimPitch: 0,
+    _perception: { hasTarget: true, visible: true, pos: enemy.pos, lastSeenPos: enemy.pos, muzzleClear: false, canLobOverCover: false },
+  };
+  // 1) botCoverPostCombat must NOT clear it.fire=false when rounds>0 and pressed=true (release-edge would fire into wall)
+  const itPost = { fire: true, squid: false };
+  botCoverPostCombat(brain, GWall, actor, 1 / 60, makeMove(), itPost, 0, 0);
+  assert.equal(itPost.fire, true, 'botCoverPostCombat must not drop it.fire while R-PEN/5H is pressed');
+
+  // 2) botCoverTailFireGuard on release tick (it.fire=false, pressed=true) holds it.fire=true
+  const itTail = { fire: false, squid: false };
+  botCoverTailFireGuard(brain, GWall, actor, itTail, 12, 0.1);
+  assert.equal(itTail.fire, true, 'botCoverTailFireGuard must hold it.fire=true on wall-clipped release tick');
+  assert.equal(itTail.squid, false);
+
+  // 3) After 0.45s wall-clip timeout, squid-cancels cleanly
+  brain._chargeHoldWallT = 0.46;
+  const itTimeout = { fire: false, squid: false };
+  botCoverTailFireGuard(brain, GWall, actor, itTimeout, 12, 1 / 60);
+  assert.equal(itTimeout.squid, true);
+  assert.equal(itTimeout.fire, false);
+});
+
+test('R15-A2: Stringer charging holds release on wall-clip in tail guard and preserves valid lob arcs', () => {
+  const actor = makeActor({
+    pos: { x: 0, y: 0, z: 0 },
+    team: 0,
+    weapon: { id: 's3-stringer-normal', kind: 'stringer', behaviorKind: 'stringer', range: 20 },
+    weaponRunner: { charging: true, charge: 0.7, streaming: false },
+  });
+  const enemy = makeActor({ pos: { x: 0, y: 0, z: 12 }, team: 1 });
+  const GWall = {
+    physics: {
+      segment(a, b, out) {
+        out.hit = true; out.dist = 1.5; out.block = 25; out.normal.set(0, 0, -1);
+        return out;
+      },
+    },
+  };
+  const brain = {
+    mode: 'fight',
+    aimYaw: 0,
+    aimPitch: 0,
+    _perception: { hasTarget: true, visible: true, pos: enemy.pos, lastSeenPos: enemy.pos, canLobOverCover: false },
+  };
+  const itBlocked = { fire: false, squid: false };
+  botCoverTailFireGuard(brain, GWall, actor, itBlocked, 12, 0.1);
+  assert.equal(itBlocked.fire, true, 'Stringer release into wall without lob arc must be held');
+
+  // With valid lob arc in fight mode, do not interfere with release
+  brain._perception.canLobOverCover = true;
+  const itLob = { fire: false, squid: false };
+  botCoverTailFireGuard(brain, GWall, actor, itLob, 12, 0.1);
+  assert.equal(itLob.fire, false, 'Stringer with valid canLobOverCover arc must be allowed to release');
+});
+
+test('R15-A3: Dualies checks upcoming (hand ^ 1) muzzle in both updatePerceptionSnapshot and checkLiveMuzzleWallClip', () => {
+  const actor = makeActor({
+    pos: { x: 0, y: 0, z: 0 },
+    team: 0,
+    weapon: { id: 's3-dualies-normal', kind: 'dualies', behaviorKind: 'dualies', range: 12 },
+    weaponRunner: { hand: 0 },
+  });
+  const enemy = makeActor({ pos: { x: 0, y: 0, z: 10 }, team: 1 });
+  const GLeftWall = {
+    physics: {
+      // aimYaw=0 -> right=(-1,0,0), hand=0 -> next hand is 1 (lat=-0.18 -> x=+0.18 > 0); block only x > 0
+      segment(a, b, out) {
+        if (a.x > 0) {
+          out.hit = true; out.dist = 1.0; out.block = 25; out.normal.set(0, 0, -1);
+          return out;
+        }
+        out.hit = false;
+        return out;
+      },
+    },
+  };
+  const brain = {
+    mode: 'fight',
+    aimYaw: 0,
+    aimPitch: 0,
+    target: enemy,
+    hasLastSeen: true,
+    lastSeenPos: { x: enemy.pos.x, y: enemy.pos.y, z: enemy.pos.z },
+    seeTimer: 5,
+    _coverTick: 0,
+  };
+  const snap = updatePerceptionSnapshot(brain, GLeftWall, actor, 1 / 60);
+  assert.equal(snap.handChecked, 1, 'updatePerceptionSnapshot must check next hand (wr.hand ^ 1)');
+  assert.equal(snap.muzzleClear, false);
+  assert.equal(checkLiveMuzzleWallClip(GLeftWall, actor, brain, actor.weapon, 10, snap, false), true);
+});
+
+test('R15-A4: segmentBypassTowerPole fails closed when >4 pole hits occur without clearing', () => {
+  const actor = makeActor({
+    pos: { x: 0, y: 2.0, z: 0 },
+    team: 0,
+    ground: { hit: true, block: 10 },
+    weapon: { id: 's3-shooter-normal', kind: 'shooter', behaviorKind: 'shooter', range: 14 },
+  });
+  const enemy = makeActor({ pos: { x: 0, y: 2.0, z: 10 }, team: 1 });
+  const GThickPole = {
+    match: { rankedWorld: { towerBlockId: 10, towerPoleBlockId: 11 } },
+    level: { blocks: { 10: { id: 10 }, 11: { id: 11, tag: 'ranked-tower-pole' } } },
+    physics: {
+      segment(a, b, out) {
+        out.hit = true; out.dist = 0.2; out.block = 11; out.normal.set(0, 0, -1);
+        return out;
+      },
+    },
+  };
+  const brain = {
+    mode: 'ranked',
+    _rankedAction: 'ride',
+    aimYaw: 0,
+    aimPitch: 0,
+    _perception: { hasTarget: true, visible: true, pos: enemy.pos, lastSeenPos: enemy.pos },
+  };
+  assert.equal(checkLiveMuzzleWallClip(GThickPole, actor, brain, actor.weapon, 10, null, false), true, 'Must fail closed when pole cannot be bypassed within step budget');
+});
+
+test('R15-B1: botCoverTailFireGuard allows Ranked defend floor-paint (1.35m) and elevated defend aims', () => {
+  const actor = makeActor({
+    pos: { x: 0, y: 0, z: 0 },
+    team: 0,
+    weapon: { id: 's3-shooter-normal', kind: 'shooter', behaviorKind: 'shooter', range: 14 },
+  });
+  const enemy = makeActor({ pos: { x: 0, y: 0, z: 10 }, team: 1 });
+  const GMidBox = {
+    physics: {
+      segment(a, b, out) {
+        const len = Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z);
+        if (len >= 2.5) {
+          out.hit = true; out.dist = 2.5; out.block = 25; out.normal.set(0, 1, 0);
+          out.point.set(0, 0.5, 2.5);
+          return out;
+        }
+        out.hit = false;
+        return out;
+      },
+    },
+  };
+  const brainFloor = {
+    mode: 'ranked',
+    _rankedAction: 'defend',
+    _rankedFloorPaint: true,
+    aimYaw: 0,
+    aimPitch: -0.42,
+    _perception: { hasTarget: true, visible: false, pos: enemy.pos, lastSeenPos: enemy.pos },
+  };
+  const itFloor = { fire: true, squid: false };
+  botCoverTailFireGuard(brainFloor, GMidBox, actor, itFloor, 6.0, 1 / 60);
+  assert.equal(itFloor.fire, true, 'Ranked defend floor-paint must use 1.35m guardDist');
+});
+
+test('R15-B2: botCoverTailFireGuard exits early during Clam Blitz throw action', () => {
+  const actor = makeActor({
+    pos: { x: 0, y: 0, z: 0 },
+    team: 0,
+    weapon: { id: 's3-charger-normal', kind: 'charger', behaviorKind: 'charger', range: 24 },
+    weaponRunner: { charging: true, charge: 0.6 },
+  });
+  const enemy = makeActor({ pos: { x: 0, y: 0, z: 10 }, team: 1 });
+  const GWall = {
+    physics: {
+      segment(a, b, out) {
+        out.hit = true; out.dist = 1.5; out.block = 25; out.normal.set(0, 0, -1);
+        return out;
+      },
+    },
+  };
+  const brain = {
+    mode: 'ranked',
+    _rankedAction: 'throw',
+    aimYaw: 0,
+    aimPitch: 0,
+    _perception: { hasTarget: true, visible: true, pos: enemy.pos, lastSeenPos: enemy.pos },
+  };
+  const it = { fire: false, squid: false };
+  botCoverTailFireGuard(brain, GWall, actor, it, 10, 1 / 60);
+  assert.equal(it.fire, false, 'Throw action must not be forced into main-weapon charge hold');
+  assert.equal(it.squid, false);
+});
+
+test('R15-C1: evaluateElevationPosture does not overwrite PEEK_OUT / HIDE steering on high ground', () => {
+  const actor = makeActor({ pos: { x: 0, y: 3.0, z: 0 }, grounded: true, team: 0 });
+  const snap = {
+    hasTarget: true,
+    visible: true,
+    muzzleClear: false,
+    pos: { x: 0, y: 0, z: 8 },
+  };
+  const brain = {
+    mode: 'fight',
+    _terrainAnchorY: 3.0,
+    _coverState: { state: 'PEEK_OUT' },
+  };
+  const G = {
+    level: { groundHeight: () => 3.0 },
+  };
+  const move = makeMove(-0.8, 0, 0);
+  evaluateElevationPosture(brain, G, actor, snap, move, 8, 12, 1 / 60, false);
+  assert.ok(move.x < -0.5, 'PEEK_OUT lateral steering must not be overwritten by lip-unstick');
 });
