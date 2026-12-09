@@ -608,6 +608,12 @@ export function applySplatanaTurfPaint(brain, G, actor, dt, move, wantMove, base
     }
   }
 
+  // A paid charge must reach the weapon's falling-edge handler before transit.
+  if (wr.charging && !it.fire) {
+    it.squid = false;
+    if (ctx) ctx.holdKid = true;
+  }
+
   // Parallel Band Crab-Walk ("平行帯カニ歩き塗り") routed through resolvePathStrafeScale ([G1-BLK-6])
   const activelyPainting = it.fire || wr.charging || ((wr.cooldown || 0) > EPS && needPaint);
   const pathScale = (st.turfPathCharge || suppressStrafe)
