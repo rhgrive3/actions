@@ -387,7 +387,7 @@ export function evaluateElevationPosture(brain, G, actor, snap, move, dist, effe
       const bx = move.x + perpX * biasSide * 0.85;
       const bz = move.z + perpZ * biasSide * 0.85;
       const bl = Math.hypot(bx, bz);
-      if (bl > 0.01 && !isDirWet(brain, px, py, pz, bx / bl, bz / bl, 0.45) && !isDirWet(brain, px, py, pz, bx / bl, bz / bl, 0.9)) {
+      if (Number.isFinite(bl) && bl > 0.01 && !isDirWet(brain, px, py, pz, bx / bl, bz / bl, 0.45) && !isDirWet(brain, px, py, pz, bx / bl, bz / bl, 0.9)) {
         const scale = bl > 1 ? 1 / bl : 1;
         move.set(bx * scale, 0, bz * scale);
       }

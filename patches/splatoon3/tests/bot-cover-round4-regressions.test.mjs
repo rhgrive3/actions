@@ -4846,3 +4846,18 @@ test('R42-D2: bot-cover-terrain guards NaN and Infinity move magnitudes without 
   evaluateElevationPosture(brain, G, actor, snap, { x: Infinity, y: 0, z: 0 }, 10, 15, 1 / 60, false);
   assert.equal(nanGroundProbe, false, 'NaN/Infinity move must not probe groundHeight with NaN coordinates');
 });
+
+test('R43-C1: evaluateElevationPosture low-ground bias guards non-finite bl without leaking NaN into _wet or move', () => {
+  let wetSawNaN = false;
+  const brain = {
+    t: 1.0, _terrainLowProbeT: 1.0, _terrainLowBiasSide: 1,
+    _wet: (x, z) => { if (!Number.isFinite(x) || !Number.isFinite(z)) wetSawNaN = true; return false; },
+  };
+  const G = { level: { groundHeight: () => 0 }, physics: { los: () => false } };
+  const actor = makeActor({ id: 1, slot: 0, team: 0, pos: { x: 0, y: 0, z: 0 }, grounded: true, hp: 50, hpMax: 100 });
+  const snap = { hasTarget: true, visible: true, pos: { x: 0, y: 5, z: 10 }, lastSeenPos: { x: 0, y: 5, z: 10 } };
+  const move = makeMove(Infinity, 0, 0);
+  evaluateElevationPosture(brain, G, actor, snap, move, 10, 12, 1 / 60, false);
+  assert.equal(wetSawNaN, false, 'non-finite move must not pass NaN coordinates to brain._wet');
+  assert.equal(move.x, Infinity, 'non-finite move must not be overwritten with NaN');
+});
