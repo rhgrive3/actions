@@ -49,15 +49,7 @@ export const SWARM2_EXTRA_COMBAT_IDS = Object.freeze(new Set([
 
 // Real full-charge reach (m) for target chargers (compensates bots.js rangeMax * 0.9 truncation).
 // Excludes s3-charger-quick and s3-charger-keeper to keep them 100% untouched.
-const TARGET_CHARGER_REAL_REACH = Object.freeze({
-  'charger': 24.0,
-  's3-charger-normalscope': 26.0,
-  charger_scope: 27.0,
-  's3-charger-long': 29.05,
-  's3-charger-longscope': 31.0,
-  's3-charger-pencil': 26.04,
-  's3-charger-light': 19.5,
-});
+import { REAL_CHARGER_REACH as TARGET_CHARGER_REAL_REACH } from './bot-charger-targets.mjs';
 
 const LONG_CHARGER_V2_IDS = Object.freeze(new Set([
   'charger',
