@@ -409,6 +409,12 @@ export class BotBrain {
   }
 
   // The target is out of sight (not seen by the latest perception tick) and a sighting position is on record.
+  // INVARIANT (m3-r7 F4): a non-null target ALWAYS has a sighting on record. _perceive()
+  // is the only place that sets this.target, and update() copies target.pos into
+  // lastSeenPos (hasLastSeen = true) on the same tick whenever seeTimer > 1, which is
+  // guaranteed right after acquisition (seeTimer = 1.2). Any new code that assigns
+  // this.target must uphold this, or _trackedTarget() silently returns the live actor
+  // for an unseen enemy and every "legal" ghost read becomes a live-state leak.
   _targetHidden() { return !!this.target && this.hasLastSeen && this.seeTimer <= 1 + 1e-9; }
   // The target as the Bot knows it: the live actor while it is in sight, else a stand-in at the last seen spot.
   _trackedTarget() {
