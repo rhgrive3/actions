@@ -786,6 +786,16 @@ export function installRankedBots(api = {}) {
     // A screened native wall/drop transition owns ordinary inputs until actual
     // touchdown. Objective steering resumes after that physical transition.
     if (G.level?.native && this._nativeTraversalHandled) return result;
+    if (!actor?.alive || actor.superJumpState) {
+      if (this._nativeTowerBoarding) this._nativeTowerBoarding = null;
+      this._rankedGoalKey = null;
+      this._rankedCarrier = false;
+      this._rankedRetreatBypass = false;
+      this._rankedAction = null;
+      this._pendingCoverShotReservation = null;
+      if (!actor?.alive) botCoverResetState(this);
+      return result;
+    }
     const frame = engine.frame || { actors: [], inputs: {} };
     const reusePreGoal = engine.mode === 'clams' && engine.frame === preRawFrame;
     let rowForGoal = reusePreGoal ? preRow : frameActor(actor, frame);

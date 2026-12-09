@@ -4861,3 +4861,84 @@ test('R43-C1: evaluateElevationPosture low-ground bias guards non-finite bl with
   assert.equal(wetSawNaN, false, 'non-finite move must not pass NaN coordinates to brain._wet');
   assert.equal(move.x, Infinity, 'non-finite move must not be overwritten with NaN');
 });
+
+test('R45-D1: rankedUpdate preserves respawn-to-SuperJump launch tick without falling through to steerRanked', () => {
+  const actor = {
+    nid: 1, team: 0, slot: 0, alive: false, grounded: true, ink: 100, hp: 100,
+    yaw: 0, pos: { x: 0, y: 0, z: -20 }, vel: { x: 0, y: 0, z: 0 },
+    superJumpState: null, groundTeam: 1, weapon: { kind: 'shooter', range: 12 },
+    aimPoint: { set() {} },
+    intent: {
+      move: makeMove(0, 0, 0),
+      fire: false, squid: false, sub: false, jump: false, special: false, throw: false,
+    },
+  };
+  const G = {
+    level: {},
+    match: {
+      playing: () => true,
+      ranked: {
+        mode: 'zones',
+        frame: { actors: [], inputs: {} },
+        rule: { state: {}, botGoal: () => ({ pos: [0, 0, 0], action: 'paint', aim: [0, 0, 0] }) },
+      },
+    },
+  };
+  let tailCalls = 0;
+  let pathCalls = 0;
+  class FakeBrain {
+    constructor(a) { this.a = a; this.path = null; this.pi = 0; this.repath = 0; this.mvMag = 0; this.mode = 'paint'; }
+    _pathTo() { pathCalls++; this.path = [0, 1]; this.pi = 0; return true; }
+    _steer() { return makeMove(0, 0, 1); }
+    _tail(_dt, move) { tailCalls++; this.a.intent.move.set(move.x, 0, move.z); this.mvMag = 1; }
+    update() {
+      if (!this.a.alive) { this._wasDead = true; return; }
+      if (this._wasDead) {
+        this._wasDead = false;
+        this.a.superJumpState = { phase: 'charge', t: 0 };
+        this.path = null;
+        this.a.intent.move.set(0, 0, 0);
+        this.a.intent.fire = this.a.intent.squid = this.a.intent.sub = this.a.intent.jump = this.a.intent.special = false;
+        this.mvMag = 0;
+        return;
+      }
+    }
+  }
+  installRankedBots({ G, BotBrain: FakeBrain });
+  const brain = new FakeBrain(actor);
+  brain.update(1 / 60);
+  actor.alive = true;
+  brain.update(1 / 60);
+  assert.ok(actor.superJumpState, 'superJumpState must be active on respawn launch tick');
+  assert.equal(tailCalls, 0, 'steerRanked must not call _tail on SuperJump launch tick');
+  assert.equal(pathCalls, 0, 'steerRanked must not run pathfinding on SuperJump launch tick');
+  assert.equal(actor.intent.fire, false);
+  assert.equal(actor.intent.move.z, 0);
+  assert.equal(brain.mvMag, 0);
+  assert.equal(brain.path, null);
+});
+
+test('R45-E1: selectTacticalRetreatGoal converts Three.js actor.yaw into polar forward frame when threatPos is absent', () => {
+  const brain = { strafe: 1, _wet: () => false };
+  const makeG = (ownInkPred) => ({
+    level: { groundHeight: () => 0 },
+    paint: {
+      regionStats(x, _y, z, _r, _team, out) {
+        out.own = ownInkPred(x, z) ? 1.0 : 0;
+        out.enemy = 0;
+        out.empty = 1 - out.own;
+        out.n = 1;
+        return out;
+      },
+    },
+  });
+  const outZ = { x: 0, y: 0, z: 0 };
+  const actorZ = { pos: { x: 0, y: 0, z: 0 }, yaw: 0, team: 1, alive: true };
+  assert.equal(selectTacticalRetreatGoal(brain, makeG((x, z) => z > 2 && Math.abs(x) < 1), actorZ, { hasTarget: false }, outZ), true);
+  assert.ok(outZ.z <= 2.1, `facing +Z must not retreat straight forward into +Z (got z=${outZ.z})`);
+
+  const outX = { x: 0, y: 0, z: 0 };
+  const actorX = { pos: { x: 0, y: 0, z: 0 }, yaw: Math.PI / 2, team: 1, alive: true };
+  assert.equal(selectTacticalRetreatGoal(brain, makeG((x, z) => x > 2 && Math.abs(z) < 1), actorX, { hasTarget: false }, outX), true);
+  assert.ok(outX.x <= 2.1, `facing +X must not retreat straight forward into +X (got x=${outX.x})`);
+});

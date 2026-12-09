@@ -413,15 +413,19 @@ export function selectTacticalRetreatGoal(brain, G, actor, snap, outPos) {
   const az = actor.pos.z;
   const threatPos = snap?.hasTarget === false ? null : (isFinitePos(snap?.lastSeenPos) ? snap.lastSeenPos : isFinitePos(snap?.pos) ? snap.pos : null);
 
-  let baseAng = Number.isFinite(actor.yaw) ? actor.yaw : 0;
+  const yaw = Number.isFinite(actor.yaw) ? actor.yaw : 0;
+  let threatDx = Math.sin(yaw);
+  let threatDz = Math.cos(yaw);
+  let baseAng = Math.atan2(threatDz, threatDx);
   let threatBaseDist = 0;
-  let threatDx = 0;
-  let threatDz = 1;
   if (threatPos) {
-    threatDx = threatPos.x - ax;
-    threatDz = threatPos.z - az;
-    threatBaseDist = Math.hypot(threatDx, threatDz);
-    if (threatBaseDist > 1e-4) {
+    const dx = threatPos.x - ax;
+    const dz = threatPos.z - az;
+    const d = Math.hypot(dx, dz);
+    if (d > 1e-4) {
+      threatDx = dx;
+      threatDz = dz;
+      threatBaseDist = d;
       baseAng = Math.atan2(threatDz, threatDx);
     }
   }
