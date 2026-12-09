@@ -530,7 +530,7 @@ export function applySlosherCombat(brain, G, actor, dt, move, ctx) {
     const recentHit = finite(actor.lastDamage, 9) < 0.8;
     const dyVal = Number.isFinite(ctx.dy)
       ? ctx.dy
-      : (enemyVisible && brain.target?.pos && actor?.pos ? (brain.target.pos.y - actor.pos.y) : 0);
+      : (enemyVisible && actor?.pos && Number.isFinite(typeof brain._trackedTarget === 'function' ? brain._trackedTarget()?.pos?.y : brain.target?.pos?.y) ? (typeof brain._trackedTarget === 'function' ? brain._trackedTarget()?.pos?.y : brain.target?.pos?.y) - actor.pos.y : 0);
     const canDisengage = dyVal > -0.9 && ctx?.preserveMove !== true;
     const nearWater = isNearWaterSafe(brain, actor, 1.8);
     const wallStuck = (brain.noProg || 0) >= 0.25;

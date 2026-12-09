@@ -383,6 +383,10 @@ test('Anti-cheat & V1: per-weapon _perceive() vision enforces LOS, swim stealth,
       target: existingTarget ? enemy : null,
       react: 0,
       seeTimer: existingTarget ? 0.5 : 0,
+      // m3-r6: loss judgment uses the last sighting spot, never the live position.
+      hasLastSeen: !!existingTarget,
+      lastSeenPos: new THREE.Vector3(enemyDist, 0, 0),
+      _lastSeenForm: 'kid',
       lostTimer: 0,
       repath: 10,
       acqT: 10,
@@ -435,11 +439,13 @@ test('Anti-cheat & V1: per-weapon _perceive() vision enforces LOS, swim stealth,
     assert.equal(runPerceive({ weapon, diffObj: DIFFICULTY.hard, enemyDist: hardAw - 0.05 }).target?.id, 'enemy', `${id} hard reach`);
     assert.equal(runPerceive({ weapon, diffObj: DIFFICULTY.hard, enemyDist: 38.05 }).target, null, `${id} hard <= 38m absolute cap`);
 
-    // lostTimer aw + 6 consistency
+    // lostTimer aw + 6 consistency, judged from the last sighting spot (m3-r6):
+    // the harness sets lastSeenPos == enemyDist for existing targets, so the
+    // boundary is unchanged numerically but no longer reads the live position.
     const retained = runPerceive({ weapon, diffObj: DIFFICULTY.normal, enemyDist: expectedAw + 5.5, los: false, existingTarget: true });
-    assert.equal(retained.target?.id, 'enemy', `${id} retains target within aw + 6`);
+    assert.equal(retained.target?.id, 'enemy', `${id} retains target within aw + 6 of last sighting`);
     const dropped = runPerceive({ weapon, diffObj: DIFFICULTY.normal, enemyDist: expectedAw + 6.5, los: false, existingTarget: true });
-    assert.equal(dropped.target, null, `${id} drops target beyond aw + 6`);
+    assert.equal(dropped.target, null, `${id} drops target beyond aw + 6 of last sighting`);
   }
 
   // 2. Non-target isolation: ALL shooters, dualies, and ALL 22 UNTOUCHED_PARITY_WEAPON_IDS stay strictly at 21m with 0 extra LOS calls

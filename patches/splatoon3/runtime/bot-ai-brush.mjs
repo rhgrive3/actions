@@ -334,7 +334,7 @@ export function shouldBrushAllowCommonRetreat(brain, actor, hpFrac, inkFrac) {
   if (!brain.target || seeTimer <= 0) return true;
   const tgtPos = seeTimer > 1 + 1e-9
     ? brain.target.pos
-    : (brain.hasLastSeen && brain.lastSeenPos ? brain.lastSeenPos : brain.target.pos);
+    : (brain.hasLastSeen && brain.lastSeenPos ? brain.lastSeenPos : null);
   if (!tgtPos || !actor.pos) return true;
   const dx = tgtPos.x - actor.pos.x;
   const dz = tgtPos.z - actor.pos.z;

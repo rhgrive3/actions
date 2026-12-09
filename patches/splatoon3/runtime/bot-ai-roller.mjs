@@ -939,8 +939,8 @@ export function applyRollerCombat(brain, G, actor, dt, move, ctx = {}) {
   const enemyVisible = !!ctx?.enemyVisible;
   const dy = Number.isFinite(ctx?.dy)
     ? ctx.dy
-    : (enemyVisible && Number.isFinite(brain.target?.pos?.y) && Number.isFinite(actor.pos?.y)
-      ? brain.target.pos.y - actor.pos.y
+    : (enemyVisible && Number.isFinite(typeof brain._trackedTarget === 'function' ? brain._trackedTarget()?.pos?.y : brain.target?.pos?.y) && Number.isFinite(actor.pos?.y)
+      ? (typeof brain._trackedTarget === 'function' ? brain._trackedTarget()?.pos?.y : brain.target?.pos?.y) - actor.pos.y
       : 0);
   const aimed = !!ctx?.aimed;
   const off = Number.isFinite(ctx?.off) ? ctx.off : (aimed ? 0.05 : 0.4);

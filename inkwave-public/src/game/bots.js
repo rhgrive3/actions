@@ -41,7 +41,7 @@ export class BotBrain {
     this._chargerDropGroundY = NaN;
     this.target = null; this.seeTimer = 0; this.react = 0; this.lostTimer = 0;
     // Where the current target was when the latest perception tick saw it (see _trackedTarget).
-    this.lastSeenPos = this.lastSeenPos ? this.lastSeenPos.set(0, 0, 0) : new THREE.Vector3(); this.hasLastSeen = false;
+    this.lastSeenPos = this.lastSeenPos ? this.lastSeenPos.set(0, 0, 0) : new THREE.Vector3(); this.hasLastSeen = false; this._lastSeenForm = 'kid';
     this.stuck = 0; this.lastPos = new THREE.Vector3(); this.jumpCd = 0; this.bestD = Infinity; this.noProg = 0;
     this.mode = 'paint';
     this.sweep = Math.random() * 10;
@@ -96,11 +96,11 @@ export class BotBrain {
       this._perceive();
     }
     const tgt = this.target;
-    if (tgt && !tgt.alive) { this.target = null; }
+    if (tgt && !tgt.alive && !this._targetHidden()) { this.target = null; }
     // seeTimer is a 1.2 s memory of a sighting, but only a value above 1 means the latest perception tick had a line
     // of sight. Remember where the enemy was then; once it breaks cover the Bot works from that spot, not from the
     // enemy's live position behind the wall (no see-through aim, strafing or pursuit).
-    if (this.target && this.seeTimer > 1 + 1e-9) { this.lastSeenPos.copy(this.target.pos); this.hasLastSeen = true; }
+    if (this.target && this.seeTimer > 1 + 1e-9) { this.lastSeenPos.copy(this.target.pos); this.hasLastSeen = true; this._lastSeenForm = this.target.form; }
     else if (!this.target) this.hasLastSeen = false;
 
     // ---------------- mode selection (retreat = break line of sight and heal in own ink when losing a duel)
@@ -382,7 +382,7 @@ export class BotBrain {
 
   // Low on health mid-duel: head for own ink away from the threat (swim = heal + hard to spot), then come back.
   _pickRetreat() {
-    const a = this.a, t = this.target;
+    const a = this.a, t = this._trackedTarget();
     let bestP = null, bs = -Infinity, threatBaseDistance;
     let threatDistanceReady = false;
     for (let i = 0; i < 16; i++) {
@@ -415,7 +415,7 @@ export class BotBrain {
     const t = this.target;
     if (!t || !this._targetHidden()) return t;
     const g = this._lastSeenGhost || (this._lastSeenGhost = { pos: new THREE.Vector3(), vel: new THREE.Vector3(), smoothY: 0, form: 'human', grounded: true });
-    g.pos.copy(this.lastSeenPos); g.vel.set(0, 0, 0); g.form = t.form === 'squid' ? 'human' : t.form;
+    g.pos.copy(this.lastSeenPos); g.vel.set(0, 0, 0); g.form = this._lastSeenForm === 'squid' ? 'human' : (this._lastSeenForm || 'kid');
     return g;
   }
 
@@ -467,7 +467,8 @@ export class BotBrain {
       this.seeTimer -= 0.2;
       if (this.target) {
         this.lostTimer += 0.2;
-        if (this.lostTimer > 2.5 || this.target.pos.distanceTo(a.pos) > aw + 6) this.target = null;
+        const lastSeenFar = this.hasLastSeen && this.lastSeenPos.distanceTo(a.pos) > aw + 6;
+        if (this.lostTimer > 2.5 || lastSeenFar) this.target = null;
       }
     }
     this.react -= 0.2;
