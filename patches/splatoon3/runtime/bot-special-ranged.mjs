@@ -7,12 +7,14 @@ import { crabTankMuzzle } from './crab-tank-aim.mjs';
 // INKWAVE bot heuristics, not retail CPU behaviour or new weapon parameters.
 // Only admitted Actor inputs and the existing aim spring are driven here.
 const RANGED = new Set(['trizooka','tentaMissiles','inkjet','booyahBomb','killerWail','inkVac','crabTank','zipcaster']);
-// H-C1 (m7 R3): the two inkVac chargers can stand perfectly still for the whole
+// H-C1 (m7 R3/R4): inkVac users can stand perfectly still for the whole
 // special at floor seams — roam() below zeroes their move whenever followNav's
 // forward probe is rejected (no enemy, inhale/exhale), and the shared tail then
-// suppresses stuck recovery. For these weapon ids only, keep the brain's own
-// navigation move instead of stopping. All other weapons keep the stop.
-const INKVAC_CHARGER_IDS = new Set(['charger', 's3-charger-normalscope']);
+// suppresses stuck recovery. The mechanism is in this shared inkVac branch, so
+// it is not charger-specific: roller-wide shows the same >=3s stop in trace
+// (m5 r2traceA/CUR, sh:s3-roller-wide:1:a nid 0:2 t=79.0-82.5). For every
+// inkVac weapon (special-gated, not weapon-id-gated), keep the brain's own
+// navigation move instead of stopping. Other specials keep the stop.
 const LIMITS = {trizooka:[8,38,12],tentaMissiles:[8,90,35],inkjet:[9,28,12],booyahBomb:[8,20,9],killerWail:[5,80,30],inkVac:[6,26,10],crabTank:[10,32,10],zipcaster:[7,34,14]};
 const INPUT_KEYS = ['fire','sub','special','squid','jump','booyah'];
 const AIM_OPTS = {height:0,lead:0};
@@ -90,7 +92,7 @@ function keepDistance(c,near,far) {
 // sighting, then follow the brain's own navigation instead of idling.
 const _navPt = {x:0,y:0,z:0,set(x,y,z){this.x=x;this.y=y;this.z=z;return this;}};
 function navFallbackMove(c,scale) {
-  if(!INKVAC_CHARGER_IDS.has(c.actor?.weapon?.id))return false;
+  if(c.special!=='inkVac')return false;
   if(!navDirection(c,_navPt))return false;
   const dx=_navPt.x-c.actor.pos.x,dz=_navPt.z-c.actor.pos.z,d=Math.hypot(dx,dz);
   if(!(d>1e-6))return false;
