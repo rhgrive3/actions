@@ -286,3 +286,22 @@ test('computeRankedDuelMaxDist scales for visible muzzle-clear Charger with anch
     assert.equal(r.anchorHoldOnly, false);
   }
 });
+
+test('cover bomb can land on flat floor without ignoring a tall intervening wall', () => {
+  const actor={alive:true,grounded:true,ink:100,pos:{x:0,y:0,z:0},weapon:{sub:'bomb',subInkCost:70},weaponRunner:{}};
+  const snap={hidden:true,lastSeenPos:{x:0,y:0,z:10},lastSeenAge:0.35};
+  const run=height=>evaluateCoverBombTactic({bombCd:0},{physics:{los(a,b){
+    if (a.y<=0 || b.y<=0) return false;
+    if (Math.min(a.z,b.z)<=5 && Math.max(a.z,b.z)>=5 && Math.abs(b.z-a.z)>1e-9) {
+      if (a.y+(b.y-a.y)*(5-a.z)/(b.z-a.z)<=height) return false;
+    }
+    return true;
+  }}},actor,snap,{fire:false,sub:false},1/60);
+  assert.ok(Number.isFinite(run(1)));
+  assert.equal(run(3.2),null);
+});
+test('short weapon cannot enter long-range anchor mode using matchmaking range', () => {
+  const r=computeRankedDuelMaxDist(12,{family:'brush',effectiveRange:18},{visible:true,muzzleClear:true,dist:12.5},'paint',12.5);
+  assert.equal(r.maxDist,12);
+  assert.equal(r.anchorHoldOnly,false);
+});
