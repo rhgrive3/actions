@@ -1722,8 +1722,14 @@ export function applyChargerCombat(brain, G, actor, dt, move, ctx) {
         it.fire = false;
         it.squid = false;
       }
-      // Keep long-range spacing while strafing at fast run speed
-      if (move && typeof move.set === 'function' && dist < effRange * tuning.retreatRangeRatio) {
+      // If tracking cannot settle, recover distance instead of wasting a paid
+      // round or continuing to circle at point-blank range. Keep the native
+      // route owner when it has the move, and do not back into water.
+      const reacquire = brain._pencilCombatHoldT >= 0.18 && off > tightTol * 1.8;
+      if (reacquire && move && typeof move.set === 'function' && !ctx.preserveMove &&
+          dist < effRange * 0.86 && !(typeof brain._nearWater === 'function' && brain._nearWater(actor,2.0))) {
+        move.set(-nx,0,-nz);
+      } else if (!reacquire && move && typeof move.set === 'function' && dist < effRange * tuning.retreatRangeRatio) {
         const side = brain.strafeS || 0.6;
         const mvx = -nx * 0.78 - nz * side * 0.62;
         const mvz = -nz * 0.78 + nx * side * 0.62;
