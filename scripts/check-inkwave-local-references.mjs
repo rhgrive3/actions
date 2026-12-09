@@ -8,15 +8,6 @@ import {BUILD_ONLY_PATCH_MODULES} from './lib/inkwave-build-only-modules.mjs';
 // These immutable source/target pins do not authorize arbitrary missing imports.
 export const SOURCE_SITE_REFERENCES = Object.freeze([
   {
-    "source": "inkwave-public/src/game/bots.js",
-    "ref": "../../patches/splatoon3/runtime/bot-charger-targets.mjs",
-    "target": "patches/splatoon3/runtime/bot-charger-targets.mjs",
-    "inputKey": "patch/runtime/bot-charger-targets.mjs",
-    "sourceInputKey": "upstream/src/game/bots.js",
-    "sourceSha256": "2ef7ca873cde5aba0e7d9a5648c9764b2756ed763b03d25ea9af6fef3e50a36a",
-    "targetSha256": "ab8b659eb71373ee1031a3a1a26ca22345038fffd03e1fe385e594739773ed0b"
-  },
-  {
     "source": "inkwave-public/src/game/nav.js",
     "ref": "../../patches/native-stages/runtime/engine.mjs",
     "target": "patches/native-stages/runtime/engine.mjs",
@@ -132,6 +123,15 @@ export const SOURCE_SITE_REFERENCES = Object.freeze([
     "sourceInputKey": "upstream/src/world/stages/range-data.js",
     "sourceSha256": "659cc654b16f1defa8cc83fe5dd53195e39936f3c8fd99161c829e6206ca0d46",
     "targetSha256": "5541174932dcdc23b272f1afac24b3e761f67ee4c73113415bfa65d079bd38b2"
+  },
+  {
+    "source": "inkwave-public/src/game/bots.js",
+    "ref": "../../patches/splatoon3/runtime/bot-charger-targets.mjs",
+    "target": "patches/splatoon3/runtime/bot-charger-targets.mjs",
+    "inputKey": "patch/runtime/bot-charger-targets.mjs",
+    "sourceInputKey": "upstream/src/game/bots.js",
+    "sourceSha256": "2ef7ca873cde5aba0e7d9a5648c9764b2756ed763b03d25ea9af6fef3e50a36a",
+    "targetSha256": "ab8b659eb71373ee1031a3a1a26ca22345038fffd03e1fe385e594739773ed0b"
   }
 ]);
 const digest = b => createHash('sha256').update(b).digest('hex');
