@@ -95,7 +95,7 @@ export function adaptBotCoverCombat(rel, code, replaceOnce) {
   code = replaceOnce(
     code,
     '    a.aimYaw = this.aimYaw; a.aimPitch = this.aimPitch;\n',
-    '    a.aimYaw = this.aimYaw; a.aimPitch = this.aimPitch;\n    botCoverTailFireGuard(this, G, a, it, aimDist);\n',
+    '    a.aimYaw = this.aimYaw; a.aimPitch = this.aimPitch;\n    botCoverTailFireGuard(this, G, a, it, aimDist, dt);\n',
     'bot cover tail live muzzle wall-clip guard'
   );
 
