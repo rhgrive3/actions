@@ -26,7 +26,11 @@ const { values: v } = parseArgs({ options: {
 // dependent, BENCH-DET-1) or with mixed source identities in one file.
 export function checkMeta(file) {
   const metaFile = file.replace(/\.jsonl$/, '') + '.meta.jsonl';
-  if (!fs.existsSync(metaFile)) { console.error(`[stats] WARNING ${file}: no .meta.jsonl, provenance unchecked`); return null; }
+  // Review p4-R3-m6: a missing receipt used to bypass every provenance check.
+  if (!fs.existsSync(metaFile)) {
+    if (process.env.BOT_AB_ALLOW_UNVERIFIED === '1') { console.error(`[stats] WARNING ${file}: no .meta.jsonl, provenance unchecked (BOT_AB_ALLOW_UNVERIFIED=1)`); return null; }
+    throw new Error(`${file}: missing ${path.basename(metaFile)}; provenance cannot be verified (BOT_AB_ALLOW_UNVERIFIED=1 is for synthetic data only)`);
+  }
   const lines = fs.readFileSync(metaFile, 'utf8').split('\n').map(l => l.trim()).filter(Boolean);
   const metas = [];
   let corruptAt = -1;

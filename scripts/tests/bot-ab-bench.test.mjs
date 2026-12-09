@@ -5,6 +5,8 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
+// Synthetic stats fixtures below have no .meta.jsonl receipts.
+process.env.BOT_AB_ALLOW_UNVERIFIED = '1';
 import { shooterSchedule, mixedSchedule, CATALOG66, TARGET17 } from '../benchmarks/bot-ab-schedule.mjs';
 import { applySpecialGainEvent, shouldRunTick, softPushActors, pinRepoSourceEnv, ZONES_OVERTIME_LIMIT_SECONDS } from '../benchmarks/bot-ab-bench.mjs';
 import { readRows } from '../benchmarks/bot-ab-stats.mjs';
@@ -241,6 +243,13 @@ test('stats skips only a truncated final JSONL line', () => {
   assert.deepEqual([...readRows(ok).keys()], ['a']);
   fs.writeFileSync(bad, '{"taskId":"b","bo\n' + JSON.stringify({ taskId: 'a', bots: [] }) + '\n');
   assert.throws(() => readRows(bad), /corrupt JSONL/);
+});
+
+test('stats refuses result files without a provenance receipt unless explicitly allowed', () => {
+  const dir = tmp(), f = path.join(dir, 'nometa.jsonl');
+  fs.writeFileSync(f, JSON.stringify({ taskId: 'a', bots: [] }) + '\n');
+  const r = spawnSync(process.execPath, ['--input-type=module', '-e', `import {readRows} from ${JSON.stringify(stats)}; readRows(${JSON.stringify(f)});`], { encoding: 'utf8', env: { ...process.env, BOT_AB_ALLOW_UNVERIFIED: '' } });
+  assert.notEqual(r.status, 0); assert.match(r.stderr, /missing nometa\.meta\.jsonl/);
 });
 
 // Review p4-pre-m9 M2: results from --reuse-engine runs are not comparable.

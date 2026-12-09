@@ -553,7 +553,8 @@ async function main() {
         .map(b => ({ w: b.weaponId, team: b.team, slot: b.slot, turf: b.turf, splats: b.splats, deaths: b.deaths, specials: b.specials })) });
     let checked = 0;
     for (const id of ids) {
-      if (!obs.has(id)) continue;
+      // Review p4-R2-m3 L3 / p4-R3-m6: a task without an observed result is a failed check, not a skip.
+      assert.ok(obs.has(id), '--verify-observer: missing observed result for ' + id);
       assert.ok(noobs.has(id), '--verify-observer: missing no-observe result for ' + id);
       assert.equal(base(noobs.get(id)), base(obs.get(id)), '--verify-observer: observer changed outcome for ' + id);
       checked++;
