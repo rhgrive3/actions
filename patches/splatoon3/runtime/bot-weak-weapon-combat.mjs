@@ -283,7 +283,10 @@ export function botWeakWeaponCombat(brain, G, actor, dt, move, ctx) {
   if (!it || !wr) return null;
   const _allowSubSuppress =
     (w?.id === 's3-slosher-washtub' && w?.sub === 'pointSensor' && !wr.aimingSub && ctx.enemyVisible && ctx.dist < 17.0) ||
-    ((w?.id === 's3-spinner-hyper' || w?.id === 's3-spinner-hypershort') && (wr.charging || wr.streaming) && !wr.aimingSub);
+    (!wr.aimingSub && (
+      (w?.id === 's3-spinner-hyper' && w?.sub === 'autobomb' && (wr.charging || wr.streaming || ctx.inkFrac < 0.85)) ||
+      (w?.id === 's3-spinner-hypershort' && (wr.charging || wr.streaming))
+    ));
   if ((brain._bombAim || it.sub || wr.aimingSub) && !_allowSubSuppress) return null;
   if (!Number.isFinite(dt) || dt < 0 || !Number.isFinite(ctx.dist) || !Number.isFinite(ctx.range) || !Number.isFinite(ctx.inkFrac)) return null;
 
