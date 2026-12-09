@@ -11,6 +11,7 @@ import {
   applyChargerTurfPaint,
   applyChargerCombat,
 } from '../runtime/bot-ai-charger.mjs';
+import { TARGET_CHARGER_7_IDS } from '../runtime/bot-charger-targets.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const BOTS_JS_PATH = path.resolve(__dirname, '../../../inkwave-public/src/game/bots.js');
@@ -29,6 +30,7 @@ async function loadBotBrain() {
     if (spec === 'three') return makeSynth(THREE);
     if (spec === '../core/ctx.js') return makeSynth({ G, clamp, angleDiff });
     if (spec === '../config.js') return makeSynth({ PLAYER, DIFFICULTY, SUB });
+    if (spec === '../../patches/splatoon3/runtime/bot-charger-targets.mjs') return makeSynth({ TARGET_CHARGER_7_IDS });
     throw new Error(`Unexpected import in bots.js: ${spec}`);
   });
   await mod.evaluate();
