@@ -530,8 +530,10 @@ test('R1 regression: Tower reverse-rail corner intercept stays on-stage and _ran
   // Must intercept South toward [10, 0, -14] (z < -2), NOT East off-stage (x > 14)
   assert.ok(vanguard.goal.pos[2] < -2, `expected intercept south z < -2, got ${vanguard.goal.pos}`);
   assert.ok(vanguard.goal.pos[0] <= 14, `expected on-stage x <= 14, got ${vanguard.goal.pos}`);
-  // t0_0 has _rankedOnTower=false; must not receive mounted rider duelMaxDist=10..16 override
+  // t0_0 has _rankedOnTower=false; must take unmounted enemyRiders>0 clear-tower branch (aim set, duelMaxDist=10.2) rather than mounted branch (no aim, duelMaxDist=11.4)
   assert.ok(res[0]);
+  assert.ok(Array.isArray(res[0].goal.aim), 't0_0 with _rankedOnTower=false must aim at enemy-occupied tower instead of mounted branch');
+  assert.equal(res[0].duelMaxDist, 10.2, 't0_0 with _rankedOnTower=false must not receive mounted rider duelMaxDist=11.4');
 });
 
 test('R1 regression: Zones 2v0 enemy wipeout does not trigger cautiousRetake', () => {
@@ -849,4 +851,39 @@ test('Devin regression: Tower subtracts non-assignable own riders (human player)
   const results = [bot1, bot2, bot3].map(b => resolveRankedTeamGoal(makeBrain(b), null, engine, frame, G));
   assert.ok(results.every(r => r.role !== ROLES.OBJECTIVE_PRIMARY && r.goal.action !== 'ride'),
     'when human player already rides Tower in normal interval, all 3 bots must escort/flank/overwatch instead of riding');
+});
+
+test('Devin regression: Clams enemyOpen + needDefense with 2 allies assigns clam-holding charger to throw over empty shooter', () => {
+  const charger = makeActor('dc_chg', 0, 0, { kind: 'charger', rangeMax: 26 }, [0, 0, 12]);
+  const shooter = makeActor('dc_sht', 0, 1, { kind: 'shooter', range: 12 }, [0, 0, -14]);
+  const enemy0 = makeActor('dc_enm', 1, 0, { kind: 'shooter', range: 12 }, [0, 0, -15]);
+  const G = { actors: [charger, shooter, enemy0], nav: makeNav(), time: 50.0 };
+  const engine = {
+    mode: 'clams',
+    elapsed: 50.0,
+    counts: [100, 100],
+    overtime: false,
+    stage: { clams: { goals: [[0, 0, 18], [0, 0, -18]] } },
+    rule: {
+      state: {
+        baskets: [
+          { barrierOpen: true, pendingBreak: null, tucked: false, cooldown: 0, goal: [0, 0, 18] },
+          { barrierOpen: false, pendingBreak: null, tucked: false, cooldown: 0, goal: [0, 0, -18] },
+        ],
+        inventories: {
+          dc_chg: { team: 0, small: 1, power: false },
+          dc_sht: { team: 0, small: 0, power: false },
+          dc_enm: { team: 1, small: 0, power: true },
+        },
+        clams: [{ id: 'cl_extra', kind: 'small', grounded: true, pos: [4, 0, 0] }],
+      },
+    },
+  };
+  const frame = { actors: G.actors.map(a => ({ id: a.nid, team: a.team, alive: a.alive, pos: [a.pos.x, a.pos.y, a.pos.z] })) };
+  const rChg = resolveRankedTeamGoal(makeBrain(charger), null, engine, frame, G);
+  const rSht = resolveRankedTeamGoal(makeBrain(shooter), null, engine, frame, G);
+  assert.equal(rChg.role, ROLES.OBJECTIVE_PRIMARY);
+  assert.equal(rChg.goal.action, 'throw');
+  assert.equal(rSht.role, ROLES.ANCHOR_DEFEND);
+  assert.equal(rSht.goal.action, 'defend');
 });

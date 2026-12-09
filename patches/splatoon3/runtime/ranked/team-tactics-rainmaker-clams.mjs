@@ -757,13 +757,13 @@ export function getClamsPlan(ctx) {
         return -50;
       }
       if (slot.role === ROLES.OBJECTIVE_PRIMARY) {
-        return small * 12 + (wm.isShortRange ? 8 : 0);
+        return small * 12 + (enemyOpen && small >= 1 ? 60 : 0) + (wm.isShortRange ? 8 : 0);
       }
       if (slot.role === ROLES.FLANK_PRESSURE) {
         return (wm.isShortRange ? 18 : 0) + (wm.isAnchor ? -18 : 0);
       }
       if (slot.role === ROLES.ANCHOR_DEFEND) {
-        return (wm.isAnchor ? 25 : 0) - small * 4;
+        return (wm.isAnchor ? 25 : 0) - small * 4 - (enemyOpen && small >= 1 ? 40 : 0);
       }
       if (slot.role === ROLES.VANGUARD_ESCORT) {
         return (wm.isShortRange || wm.isSupport ? 14 : 0) + (wm.isAnchor ? -14 : 0);
