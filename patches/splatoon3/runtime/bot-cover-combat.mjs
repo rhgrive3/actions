@@ -64,10 +64,7 @@ export function botCoverIsTargetHidden(brain) {
 export function botCoverUpdatePerception(brain, G, actor, dt) {
   if (!brain || !actor) return null;
   brain._coverTick = ((brain._coverTick | 0) + 1) | 0;
-  // Per-frame reaction decay (replaces 200ms step quantization in _perceive)
-  if (Number.isFinite(dt) && dt > 0 && brain.react > 0) {
-    brain.react = Math.max(0, brain.react - dt * 0.35);
-  }
+  // Native perception and tail own the difficulty-dependent reaction timer.
   if (!isEnabled('perception')) return null;
   return updatePerceptionSnapshot(brain, G, actor, dt, actor.weapon);
 }
