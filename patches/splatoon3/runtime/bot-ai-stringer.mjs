@@ -796,7 +796,8 @@ export function applyStringerCombat(brain, G, actor, dt, move, ctx = EMPTY_CTX) 
     // - Wellstring V: hop on tight 1st-ring 5-arrow intercept (9.5..15.0m); stay grounded at long
     //   range (>15.5m) so the wide -12 deg 5-arrow bombardment carpets horizontally!
     // Suppress vertical jump against swimming squids or fast lateral strafers (horizontal fan hits better).
-    const targetHumanoid = brain?.target?.form !== 'squid';
+    const trackedTarget = typeof brain?._trackedTarget === 'function' ? brain._trackedTarget() : brain?.target;
+    const targetHumanoid = trackedTarget?.form !== 'squid';
     const fastStrafer = latSpeed > (archetype === 'short' ? 3.0 : archetype === 'explosion' ? 2.5 : 2.8);
     const verticalMinDist = archetype === 'short' ? 9.8 : archetype === 'explosion' ? 11.5 : 10.0;
     const verticalMaxDist = archetype === 'explosion' ? 15.5 : range * 1.08;
