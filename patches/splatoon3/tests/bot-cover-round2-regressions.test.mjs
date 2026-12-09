@@ -7,7 +7,6 @@ import {
 } from '../runtime/bot-cover-ballistics.mjs';
 import {
   evaluateCoverPeek,
-  resetCoverPeekState,
 } from '../runtime/bot-cover-peek.mjs';
 import {
   botCoverPostCombat,

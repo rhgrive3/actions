@@ -156,6 +156,18 @@ function isSlideDirSafe(brain, G, px, py, pz, dx, dz) {
  *
  * @returns {boolean} true while high-ground hold posture is active.
  */
+function decayStrafeFlipCd(brain, safeDt) {
+  if (!brain || !(safeDt > 0)) return;
+  if (brain._coverTick != null) {
+    const tick = brain._coverTick | 0;
+    if (brain._terrainStrafeFlipTick === tick) return;
+    brain._terrainStrafeFlipTick = tick;
+  }
+  if ((brain._terrainStrafeFlipCd || 0) > 0) {
+    brain._terrainStrafeFlipCd = Math.max(0, brain._terrainStrafeFlipCd - safeDt);
+  }
+}
+
 export function evaluateElevationPosture(brain, G, actor, snap, move, dist, effectiveRange, dt, isTowerRider = false) {
   if (!brain || !actor?.pos || !move) return false;
   brain._terrainLedgeClamped = false;
@@ -183,9 +195,7 @@ export function evaluateElevationPosture(brain, G, actor, snap, move, dist, effe
   if ((brain._terrainHoldReleaseCd || 0) > 0) {
     brain._terrainHoldReleaseCd = Math.max(0, brain._terrainHoldReleaseCd - safeDt);
   }
-  if ((brain._terrainStrafeFlipCd || 0) > 0) {
-    brain._terrainStrafeFlipCd = Math.max(0, brain._terrainStrafeFlipCd - safeDt);
-  }
+  decayStrafeFlipCd(brain, safeDt);
   brain._terrainLedgeClamped = false;
 
   // 1. High-ground hold (physics reach gate: effectiveRange >= 11.0, never weapon-family hardcoding)
@@ -568,7 +578,7 @@ export function clampCombatMoveClearance(brain, G, actor, move, it, stepDist, dt
   if (isTowerRider === true || !brain || !actor?.pos || !move || !actor.grounded) return false;
   const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 0;
   if ((brain._wallHoldT || 0) > 0) brain._wallHoldT = Math.max(0, brain._wallHoldT - safeDt);
-  if ((brain._terrainStrafeFlipCd || 0) > 0) brain._terrainStrafeFlipCd = Math.max(0, brain._terrainStrafeFlipCd - safeDt);
+  decayStrafeFlipCd(brain, safeDt);
 
   const mlSq = move.x * move.x + move.z * move.z;
   if (mlSq < 0.01) return false;

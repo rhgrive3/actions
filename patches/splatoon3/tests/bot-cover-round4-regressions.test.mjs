@@ -4339,7 +4339,7 @@ test('R34-B2: steerRanked clears brain._footPaint when declining foot-paint for 
     physics: {
       los: () => true,
       bodyFits: () => true,
-      segment: (_a, _b, out) => { segCalls++; out.hit = true; out.dist = 1.0; out.block = 1; out.normal = { x: 0, y: 0, z: -1 }; out.point = { x: 0, y: 0.92, z: 1.0 }; return out; },
+      segment: (_a, _b, out) => { segCalls++; out.hit = true; out.dist = 1.0; out.block = 1; if (out.normal?.set) out.normal.set(0, 0, -1); else out.normal = { x: 0, y: 0, z: -1 }; if (out.point?.set) out.point.set(0, 0.92, 1.0); else out.point = { x: 0, y: 0.92, z: 1.0 }; return out; },
     },
     paint: { regionStats: () => ({ n: 10, own: 2, empty: 0, enemy: 8 }) },
     nav: { valid: false, nodes: [] },
@@ -4527,4 +4527,22 @@ test('R35-C1/C2: disabling perception flag populates lastSeenPos fallback in bot
     if (prevFlags === undefined) delete globalThis.__INKWAVE_TRACKB_FLAGS;
     else globalThis.__INKWAVE_TRACKB_FLAGS = prevFlags;
   }
+});
+
+test('R36-E1: same-tick botCoverPostCombat + botCoverPreTailClearance decays _terrainStrafeFlipCd once per tick', () => {
+  const actor = makeActor({ id: 1, slot: 0, team: 0, pos: { x: 0, y: 0, z: 0 }, grounded: true, weapon: { id: 'splattershot', family: 'shooter', range: 12 } });
+  const G = {
+    level: { groundHeight: () => 0, fallDeathY: -10 },
+    physics: { los: () => true, bodyFits: () => true, segment: (_a, _b, out) => { out.hit = false; return out; } },
+  };
+  const brain = {
+    a: actor, mode: 'fight', _coverTick: 42, _terrainStrafeFlipCd: 0.25,
+    _perception: { hasTarget: true, visible: true, hidden: false, muzzleClear: true, pos: { x: 0, y: 0, z: 10 }, lastSeenPos: { x: 0, y: 0, z: 10 }, lastSeenAge: 0 },
+  };
+  const move = makeMove(1, 0, 0);
+  const it = { fire: true, sub: false, squid: false, special: false, jump: false };
+  const dt = 1 / 60;
+  botCoverPostCombat(brain, G, actor, dt, move, it, 0, 0, 10, 10, true);
+  botCoverPreTailClearance(brain, G, actor, dt, move, it, false);
+  assert.ok(Math.abs(brain._terrainStrafeFlipCd - (0.25 - dt)) < 1e-9, `expected single-dt decay (${0.25 - dt}), got ${brain._terrainStrafeFlipCd}`);
 });
