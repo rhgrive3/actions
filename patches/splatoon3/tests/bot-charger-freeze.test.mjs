@@ -123,3 +123,26 @@ test('charger-freeze p4fix R-L1: only preferred flank wet -> dry opposite flank 
   assert.ok(Math.abs(intent.move.x) < 1e-9,
     `must not move forward into the rejected direction (got ${intent.move.x})`);
 });
+
+test('charger-freeze p4-R1 M-1: all probes fail and surroundings wet -> never advance (no drowning path)', () => {
+  // Repro (review m5 M-1): followNav and both strafe flanks reject, and the
+  // ground ahead is water. The old unconditional fallback walked forward
+  // into the rejected direction (move.x = +0.8). Fully trapped by water is
+  // the one case that must stand still instead of drowning.
+  const intent = inkVacRoamScenario('s3-roller-wide', 'inkVac', () => false, () => true);
+  assert.equal(Math.hypot(intent.move.x, intent.move.z), 0,
+    `must not move into wet rejected directions (got ${intent.move.x},${intent.move.z})`);
+});
+
+test('charger-freeze p4-R1 M-1: wet forward with verified dry retreat -> retreat, no freeze', () => {
+  // Forward (+x) and flanks are wet/rejected, but the reverse point passes
+  // safePath and is dry. The bot retreats along the verified direction,
+  // which also keeps wantMove=true so stuck recovery stays armed.
+  const intent = inkVacRoamScenario('charger', 'inkVac',
+    (pt) => pt.x < -0.1,
+    (pt) => pt.x >= -0.1);
+  assert.ok(intent.move.x < -0.1,
+    `dry retreat expected (got ${intent.move.x},${intent.move.z})`);
+  assert.ok(Math.abs(intent.move.z) < 1e-9,
+    `retreat should oppose navigation, not sidestep (got ${intent.move.x},${intent.move.z})`);
+});
