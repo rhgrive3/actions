@@ -359,7 +359,12 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower) {
       const shieldAim = point(goal.aim) || objective;
       brain._rankedBarrierStandOff = standOff;
       brain._rankedBarrierApproach = rainmakerBarrierApproach(brain, objective, shieldAim, frame, G, standOff);
-      if (!brain._rankedBarrierApproach && !standOff) {
+      // Tactical spacing is a preference, not permission to bypass the native
+      // line-of-sight, weapon-range and reachability checks.
+      if (!brain._rankedBarrierApproach && standOff) {
+        brain._rankedBarrierApproach = rainmakerBarrierApproach(brain, objective, shieldAim, frame, G);
+      }
+      if (!brain._rankedBarrierApproach) {
         // If the nav graph has no valid firing node, only use a short radial
         // fallback when native collision confirms that its shot ray is clear.
         const dx = a.pos.x - objective.x, dz = a.pos.z - objective.z;
@@ -376,7 +381,7 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower) {
         if (clear) brain._rankedBarrierApproach = radial;
       }
     }
-    target = brain._rankedBarrierApproach || standOff || objective;
+    target = brain._rankedBarrierApproach || objective;
     const shieldAim = point(goal.aim) || objective;
     aimGoal = { ...goal, aim: { x: shieldAim.x, y: shieldAim.y + 1, z: shieldAim.z } };
   } else {
@@ -812,7 +817,26 @@ export function installRankedBots(api = {}) {
     let rowForGoal;
     const baseGoal = engine.rule?.botGoal?.((rowForGoal = frameActor(actor, frame)), frame);
     const teamPlan = resolveRankedTeamGoal(this, baseGoal, engine, frame, G);
-    const goal = teamPlan ? teamPlan.goal : baseGoal;
+    let goal = teamPlan ? teamPlan.goal : baseGoal;
+    // Team assignments can remain cached for 0.30 s. A teammate who was
+    // stationary at planning time may already be running when we throw.
+    // Revalidate the recipient and refresh the aim at use time, or resume the
+    // rule's original goal instead of wasting a clam at a stale position.
+    if (goal?.pass && goal.passTo != null) {
+      const recipient = G.actors?.find(a => a?.alive && a.team === actor.team && actorId(a) === String(goal.passTo));
+      const inv = engine.rule?.state?.inventories?.[goal.passTo];
+      const v = recipient?.vel;
+      const vx = v?.x ?? v?.[0], vz = v?.z ?? v?.[2];
+      const pos = point(recipient?.pos);
+      const dist = pos ? horizontalDistance(actor.pos, pos) : Infinity;
+      if (!recipient || recipient === actor || !inv || inv.power || inv.small < 6 || inv.small > 7 ||
+          !Number.isFinite(vx) || !Number.isFinite(vz) || Math.hypot(vx, vz) > 0.6 || dist < 3 || dist > 10) {
+        goal = baseGoal;
+      } else {
+        const livePos = [pos.x, pos.y, pos.z];
+        goal = { ...goal, pos: livePos, aim: livePos };
+      }
+    }
     if (!goal) {
       if (nativeTail && typeof oldTail === 'function') oldTail.apply(this, nativeTail);
       return result;
