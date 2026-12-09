@@ -194,7 +194,8 @@ export function deriveCombatBallistics(weapon) {
     grav = 0;
     muzzleY = 0.97;
   } else if (family === 'slosher') {
-    projSpeed = finitePos(weapon.projSpeed, 18);
+    const catSloshSpeed = finitePos(p?.UnitGroupParam?.Unit?.[0]?.SpawnSpeedGround, 0) * 60;
+    projSpeed = finitePos(weapon.projSpeed, catSloshSpeed > 0 ? catSloshSpeed : 18);
     grav = finitePos(weapon.grav, 28);
     muzzleY = 0.87;
   } else if (family === 'roller') {
@@ -492,6 +493,13 @@ export function evaluateCoverBombTactic(brain, G, actor, snap, it, dt) {
   const hd = Math.hypot(dx, dz);
   if (!(hd >= 5.0 && hd <= 17.0)) return null;
 
+  const curTick = Number.isFinite(brain._coverTick) ? (brain._coverTick | 0) : null;
+  if (curTick !== null && Number.isFinite(brain._coverBombEvalTick)) {
+    const delta = curTick - brain._coverBombEvalTick;
+    if (delta >= 0 && delta < 12) return null;
+  }
+  if (curTick !== null) brain._coverBombEvalTick = curTick;
+
   const invHd = 1 / hd;
   const ux = dx * invHd;
   const uz = dz * invHd;
@@ -616,11 +624,12 @@ export function applyAntiJitterDamping(brain, dt, move, snap, actor, wallAdjuste
   const wallBypass = Boolean(wallAdjusted || (brain._wallHoldT || 0) > 0);
   if (explicitResetBypass || wallBypass) {
     const prevDot = st.hasPrev ? (nx * st.dirX + nz * st.dirZ) : 1;
+    const prevLatFlipped = st.hasPrev && hasThreatAxis && curLatSign !== 0 && st.latSign !== 0 && curLatSign !== st.latSign;
     st.hasPrev = true;
     st.dirX = nx;
     st.dirZ = nz;
     if (curLatSign !== 0) st.latSign = curLatSign;
-    if (explicitResetBypass || prevDot < SHARP_REVERSAL_COS) {
+    if (explicitResetBypass || prevDot < SHARP_REVERSAL_COS || prevLatFlipped) {
       st.dwellT = 0;
     } else if (st.dwellT > 2.0) {
       st.dwellT = 2.0;

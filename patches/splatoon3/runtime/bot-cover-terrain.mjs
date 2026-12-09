@@ -618,7 +618,7 @@ export function clampCombatMoveClearance(brain, G, actor, move, it, stepDist, dt
       Number.isFinite(aheadGy) && aheadGy >= py - TERRAIN_COMBAT.ledgeDropTolerance && aheadGy <= py + 0.90 &&
       Number.isFinite(landGy) && landGy >= py - TERRAIN_COMBAT.ledgeDropTolerance && landGy <= py + 0.90 &&
       Number.isFinite(farGy) && farGy >= py - TERRAIN_COMBAT.ledgeDropTolerance;
-    const checkY = Number.isFinite(landGy) ? Math.min(py, landGy) : py;
+    const checkY = Number.isFinite(landGy) ? landGy : py;
     const safeWater =
       (typeof brain._nearWater !== 'function' || !brain._nearWater(actor, 1.2)) &&
       !isDirWet(brain, px, checkY, pz, ux, uz, 1.5) &&

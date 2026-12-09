@@ -77,11 +77,19 @@ function resetToOpen(st, clearLock = true) {
   return st;
 }
 
-export function resetCoverPeekState(brain) {
-  if (brain?._coverState) {
-    brain._coverState.rejectedPeekBlock = -1;
-    brain._coverState.rejectedPeekCooldown = 0;
-    resetToOpen(brain._coverState, true);
+export function resetCoverPeekState(brain, preserveCooldowns = false) {
+  const st = brain?._coverState;
+  if (!st) return;
+  if (preserveCooldowns) {
+    if (st.state !== 'OPEN' && st.occluderBlock >= 0) {
+      st.rejectedPeekBlock = st.occluderBlock;
+      st.rejectedPeekCooldown = Math.max(st.rejectedPeekCooldown || 0, 0.20);
+    }
+    resetToOpen(st, true);
+  } else {
+    st.rejectedPeekBlock = -1;
+    st.rejectedPeekCooldown = 0;
+    resetToOpen(st, true);
   }
 }
 
@@ -728,6 +736,7 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
       st.state = 'SHOOT';
       st.stateT = 0;
       st.lockT = 0;
+      st.flankTried = false;
       if (st.hasPeek) steerToward(move, actor, st.peekX, st.peekZ, 0.35);
     } else if (st.stateT >= peekTimeout) {
       if (!st.flankTried && st.occluderBlock >= 0 && lastSeenAge < 0.55) {
@@ -803,6 +812,7 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
       if (st.occluderBlock >= 0 && !peekCooldownActive && !rejectedCooldownActive && selectPeekEdge(st, G, actor, threatPos, st.occluderBlock, st.edgeSide, opts)) {
         st.state = 'PEEK_OUT';
         st.stateT = 0;
+        st.flankTried = false;
         steerToward(move, actor, st.peekX, st.peekZ, 0.20);
       } else {
         resetToOpen(st);

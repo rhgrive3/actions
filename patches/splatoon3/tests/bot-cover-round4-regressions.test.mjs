@@ -25,6 +25,7 @@ import {
   computeRankedDuelMaxDist,
   deriveCombatBallistics,
   evaluateLobClearance,
+  evaluateCoverBombTactic,
 } from '../runtime/bot-cover-ballistics.mjs';
 import {
   installRankedBots,
@@ -3610,4 +3611,199 @@ test('R29-B1: botCoverPreTailClearance refunds coverShots when native foot-paint
   botCoverPostCombat(brain2, G, actor, 1 / 60, move, it2, 0, 0, 10.5, 10.5, false);
   assert.equal(brain2._coverShotReservation, null);
   assert.equal(brain2._pendingCoverShotReservation, st2, 'early return with it.fire=true must promote reservation for rankedUpdate/preTail');
+});
+
+test('R30-A1 / R30-E1: botCoverPreTailClearance clears it.squid during _bombAim/_releaseBomb even after out-of-range swim-in or mode switch', () => {
+  const G = {
+    PLAYER: { hp: 100, inkMax: 100, fallDeathY: -10 },
+    level: { blocks: [], groundHeight: () => 0 },
+    physics: { segment(_a, _b, out) { if (out) { out.hit = false; return out; } return { hit: false }; }, los() { return true; } },
+  };
+  const actor = makeActor({ pos: { x: 0, y: 0, z: 0 }, hp: 100, ink: 95, grounded: true, groundTeam: 1 });
+  const move = { x: 0, y: 0, z: 1, set(nx, ny, nz) { this.x = nx; this.y = ny; this.z = nz; } };
+
+  // Cock tick: bots.js:232 set it.squid = true after botCoverPostCombat because dist > range * 1.15
+  const brain1 = { a: actor, mode: 'fight', _bombAim: true, _releaseBomb: false, _coverTick: 1 };
+  const it1 = { fire: false, sub: true, squid: true, special: false };
+  botCoverPreTailClearance(brain1, G, actor, 1 / 60, move, it1, false);
+  assert.equal(it1.squid, false, 'cock tick must clear it.squid in botCoverPreTailClearance');
+
+  // Release tick: mode switched to retreat and set it.squid = true
+  const brain2 = { a: actor, mode: 'retreat', _bombAim: false, _releaseBomb: true, _coverTick: 2 };
+  const it2 = { fire: false, sub: false, squid: true, special: false };
+  botCoverPreTailClearance(brain2, G, actor, 1 / 60, move, it2, false);
+  assert.equal(it2.squid, false, 'release tick during retreat mode switch must clear it.squid');
+});
+
+test('R30-A2: catalog Sloshers with SpawnSpeed===0 derive projSpeed from SpawnSpeedGround so lob clearance works at 13.5m', async () => {
+  const { MAIN_WEAPON_CATALOG } = await import('../runtime/main-weapon-catalog-data.mjs');
+  const G = {
+    level: { blocks: [], groundHeight: () => 0 },
+    physics: { segment(_a, _b, out) { if (out) { out.hit = false; return out; } return { hit: false }; } },
+  };
+  const machineRec = MAIN_WEAPON_CATALOG.records.find((r) => r.id === 's3-slosher-launcher');
+  assert.ok(machineRec, 's3-slosher-launcher catalog record must exist');
+  const weapon = { id: machineRec.id, projSpeed: 0, catalogRecord: machineRec };
+  const prof = deriveCombatBallistics(weapon);
+  assert.ok(prof.projSpeed > 25, `Sloshing Machine projSpeed should come from SpawnSpeedGround (>25), got ${prof.projSpeed}`);
+  const actor = makeActor({ pos: { x: 0, y: 0, z: 0 }, weapon });
+  const res = evaluateLobClearance(G, actor, { x: 0, y: 0, z: 13.5 }, prof, { hasTarget: true, visible: true, muzzleClear: false }, 1);
+  assert.equal(res.canLob, true, 'Sloshing Machine must allow clear lob at 13.5m');
+});
+
+test('R30-B1 / R30-E2: Turf War fired cover shot is cleared in botCoverTailFireGuard and not falsely refunded on Tick 2 retreat; tail special cancels refund', () => {
+  const G = {
+    PLAYER: { hp: 100, inkMax: 100, fallDeathY: -10 },
+    level: { blocks: [], groundHeight: () => 0 },
+    physics: { segment(_a, _b, out) { if (out) { out.hit = false; return out; } return { hit: false }; }, los() { return true; } },
+  };
+  const actor = makeActor({ pos: { x: 0, y: 0, z: 0 }, hp: 100, ink: 90, weapon: { id: 'blaster', kind: 'blaster', range: 10.5, splashRadius: 3.0 } });
+  const move = { x: 0, y: 0, z: 0, set(nx, ny, nz) { this.x = nx; this.y = ny; this.z = nz; } };
+
+  // Tick 1: Shot fires cleanly through botCoverTailFireGuard
+  const st1 = { coverShots: 1 };
+  const brain1 = {
+    a: actor, mode: 'fight', _coverTick: 1, _coverShotReservation: st1,
+    _perception: { hasTarget: true, visible: false, hidden: true, muzzleClear: false, canLobOverCover: true, pos: { x: 0, y: 0, z: 10.5 }, lastSeenPos: { x: 0, y: 0, z: 10.5 } },
+  };
+  const it1 = { fire: true, squid: false, sub: false, special: false };
+  botCoverPostCombat(brain1, G, actor, 1 / 60, move, it1, 0, 0, 10.5, 10.5, false);
+  botCoverPreTailClearance(brain1, G, actor, 1 / 60, move, it1, false);
+  botCoverTailFireGuard(brain1, G, actor, it1, 10.5, 1 / 60);
+  assert.equal(st1.coverShots, 1, 'fired cover shot must remain counted');
+  assert.equal(brain1._pendingCoverShotReservation, null, 'tail guard must clear pending reservation after commit');
+
+  // Tick 2: Bot enters retreat with it.fire=false -> must NOT refund Tick 1 shot
+  brain1.mode = 'retreat';
+  brain1._perception = null;
+  botCoverUpdatePerception(brain1, G, actor, 1 / 60);
+  botCoverPreTailClearance(brain1, G, actor, 1 / 60, move, { fire: false, squid: true }, false);
+  assert.equal(st1.coverShots, 1, 'Tick 2 retreat must not falsely refund Tick 1 fired cover shot');
+
+  // Case 2: _tail special activation cancels fire -> botCoverTailFireGuard refunds coverShots
+  const st2 = { coverShots: 1 };
+  const brain2 = { a: actor, mode: 'fight', _coverTick: 3, _pendingCoverShotReservation: st2 };
+  botCoverTailFireGuard(brain2, G, actor, { fire: false, special: true, squid: false }, 10.5, 1 / 60);
+  assert.equal(st2.coverShots, 0, 'special activation suppressing fire in _tail must refund coverShots');
+  assert.equal(brain2._pendingCoverShotReservation, null);
+});
+
+test('R30-C1: wallBypass lateral-sign flip resets dwellT even when prevDot >= SHARP_REVERSAL_COS', () => {
+  const actor = makeActor({ pos: { x: 0, y: 0, z: 0 }, hp: 100, ink: 90, lastDamage: 99 });
+  const brain = {
+    a: actor, mode: 'fight', _wallHoldT: 0.15,
+    _perception: { hasTarget: true, visible: true, pos: { x: 0, y: 0, z: 10 } },
+    _jitterState: { hasPrev: true, dirX: -Math.SQRT1_2, dirZ: Math.SQRT1_2, latSign: 1, dwellT: 0.90 },
+  };
+  // Rotate ~90 deg across threat +Z axis: R=(-1,0,0), so x>0 gives curLatSign=-1 while dot=0 > SHARP_REVERSAL_COS (-0.342)
+  const move = { x: Math.SQRT1_2, y: 0, z: Math.SQRT1_2 };
+  applyAntiJitterDamping(brain, 1 / 60, move, brain._perception, actor, true);
+  assert.equal(brain._jitterState.latSign, -1);
+  assert.equal(brain._jitterState.dwellT, 0, 'lateral-sign flip under wallBypass must reset dwellT to 0');
+});
+
+test('R30-C2: low-lip jump water check probes at landGy so 0.75m freestanding climbable platforms are not falsely marked wet', () => {
+  const actor = makeActor({ pos: { x: 0, y: 0, z: 0 }, hp: 100, ink: 90, grounded: true });
+  const G = {
+    level: {
+      fallDeathY: -10,
+      groundHeight(_x, _z, maxY) {
+        // Freestanding 0.75m platform: ignored when maxY < 0.75 (like bots.js _wet(y + 0.6))
+        return maxY >= 0.75 ? 0.75 : -Infinity;
+      },
+    },
+    physics: {
+      raycast(orig, _dir, _len, out) {
+        if (orig.y < 0.7) { out.hit = true; out.dist = 0.45; out.normal = { x: 0, y: 0, z: -1 }; return out; }
+        out.hit = false;
+        return out;
+      },
+    },
+  };
+  const brain = {
+    a: actor, jumpCd: 0, _wallHoldT: 0, _lipStallCount: 0,
+    _wet(x, z, y) { return !Number.isFinite(G.level.groundHeight(x, z, y + 0.6)); },
+  };
+  const move = { x: 0, y: 0, z: 1, set(nx, ny, nz) { this.x = nx; this.y = ny; this.z = nz; } };
+  const it = { jump: false, squid: false };
+  const adjusted = clampCombatMoveClearance(brain, G, actor, move, it, 1 / 60, 0.0, false);
+  assert.equal(adjusted, true);
+  assert.equal(it.jump, true, '0.75m freestanding climbable platform must allow low-lip jump');
+});
+
+test('R30-C3: PEEK_OUT -> SHOOT and SHOOT -> PEEK_OUT reset st.flankTried so re-peek keeps opposite-edge flank attempt', () => {
+  const actor = makeActor({ pos: { x: 0, y: 0, z: 0 }, hp: 100, ink: 90, lastDamage: 99 });
+  const G = {
+    PLAYER: { hp: 100, inkMax: 100, fallDeathY: -10 },
+    level: { blocks: [{ x0: -1, x1: 1, y0: 0, y1: 2.5, z0: 3, z1: 4 }], groundHeight: () => 0 },
+    physics: { segment(_a, _b, out) { if (out) { out.hit = false; return out; } return { hit: false }; }, los() { return true; }, bodyFits() { return true; } },
+    paint: { regionStats() { return { n: 10, own: 8, empty: 2, enemy: 0 }; } },
+  };
+  const brain = {
+    a: actor, mode: 'fight',
+    _coverState: { state: 'PEEK_OUT', stateT: 0.1, flankTried: true, hasPeek: true, peekX: 0, peekZ: 0, occluderBlock: 0, edgeSide: 1, lockT: 0.1, burstWindow: 0.8 },
+  };
+  const move = { x: 0, y: 0, z: 0, set(nx, ny, nz) { this.x = nx; this.y = ny; this.z = nz; } };
+  const snapClear = { hasTarget: true, visible: true, muzzleClear: true, pos: { x: 0, y: 0, z: 10 }, lastSeenPos: { x: 0, y: 0, z: 10 }, occluderBlock: 0 };
+  evaluateCoverPeek(brain, G, actor, 1 / 60, move, { fire: true, squid: false }, snapClear, { effectiveRange: 14, isChargeWeapon: false }, {});
+  assert.equal(brain._coverState.state, 'SHOOT');
+  assert.equal(brain._coverState.flankTried, false, 'PEEK_OUT -> SHOOT must reset st.flankTried');
+});
+
+test('R30-D1: botCoverResetState(brain, true) preserves peek/retreat failure cooldowns across speculative ranked discards', () => {
+  const brain = {
+    _coverRetreatFailUntil: 10.35,
+    _coverBombEvalTick: 42,
+    _coverState: {
+      state: 'PEEK_OUT', stateT: 0.1, occluderBlock: 7,
+      rejectedPeekBlock: 5, rejectedPeekCooldown: 0.25,
+      failedPeekBlock: 3, failedPeekCooldown: 1.0,
+    },
+  };
+  botCoverResetState(brain, true);
+  assert.equal(brain._coverRetreatFailUntil, 10.35, 'speculative reset must preserve _coverRetreatFailUntil');
+  assert.equal(brain._coverBombEvalTick, 42, 'speculative reset must preserve _coverBombEvalTick');
+  assert.equal(brain._coverState.state, 'OPEN');
+  assert.equal(brain._coverState.rejectedPeekBlock, 7, 'discarded active peek must throttle re-evaluation of occluderBlock');
+  assert.ok(brain._coverState.rejectedPeekCooldown >= 0.20);
+
+  // Full reset clears cooldowns
+  botCoverResetState(brain, false);
+  assert.equal(brain._coverRetreatFailUntil, 0);
+  assert.equal(brain._coverState.rejectedPeekBlock, -1);
+  assert.equal(brain._coverState.rejectedPeekCooldown, 0);
+});
+
+test('R30-D2: evaluateCoverBombTactic throttles repeated trajectory LOS checks for 12 ticks (0.20s)', () => {
+  let losCalls = 0;
+  const actor = makeActor({
+    pos: { x: 0, y: 0, z: 0 }, hp: 100, ink: 95, grounded: true,
+    weapon: { id: 'shooter', kind: 'shooter', range: 12, sub: 'splatBomb', subInkCost: 70 },
+    weaponRunner: { charging: false, streaming: false, rolling: false, aimingSub: false },
+  });
+  const G = {
+    physics: {
+      los() { losCalls++; return false; },
+    },
+  };
+  const snap = { hasTarget: true, visible: false, hidden: true, lastSeenAge: 0.35, lastSeenPos: { x: 0, y: 0, z: 10 } };
+  const brain = { a: actor, bombCd: 0, _bombAim: false, _releaseBomb: false, _coverTick: 100 };
+  const it = { fire: false, sub: false, special: false, squid: false };
+
+  // Tick 100: runs LOS checks (2 pitches x 1st segment blocked = 2 calls)
+  assert.equal(evaluateCoverBombTactic(brain, G, actor, snap, it, 1 / 60), null);
+  const afterFirst = losCalls;
+  assert.ok(afterFirst > 0);
+
+  // Ticks 101..111: throttled (0 additional LOS calls)
+  for (let t = 101; t <= 111; t++) {
+    brain._coverTick = t;
+    assert.equal(evaluateCoverBombTactic(brain, G, actor, snap, it, 1 / 60), null);
+  }
+  assert.equal(losCalls, afterFirst, 'evaluateCoverBombTactic must not re-run LOS within 12 ticks');
+
+  // Tick 112: throttle expired -> runs again
+  brain._coverTick = 112;
+  assert.equal(evaluateCoverBombTactic(brain, G, actor, snap, it, 1 / 60), null);
+  assert.ok(losCalls > afterFirst, 'evaluateCoverBombTactic must resume after 12-tick throttle');
 });

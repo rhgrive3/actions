@@ -65,6 +65,8 @@ export function botCoverUpdatePerception(brain, G, actor, dt) {
   if (!brain || !actor) return null;
   brain._coverTick = ((brain._coverTick | 0) + 1) | 0;
   brain._combatPaintIntent = false;
+  brain._coverShotReservation = null;
+  brain._pendingCoverShotReservation = null;
   // Native perception and tail own the difficulty-dependent reaction timer.
   if (brain._coverTargetRef !== brain.target) {
     resetCoverPeekState(brain);
@@ -103,16 +105,17 @@ function finalizeCoverShotReservation(brain, it) {
 
 export function botCoverResetState(brain, preserveTailTimers = false) {
   if (!brain) return;
-  resetCoverPeekState(brain);
+  resetCoverPeekState(brain, preserveTailTimers);
   resetAntiJitterState(brain);
   brain._terrainHoldHighGround = false;
   brain._terrainLedgeClamped = false;
   brain._terrainLipClipT = 0;
   brain._terrainAnchorY = NaN;
   brain._coverChargeCancelledTick = -1;
-  brain._coverRetreatFailUntil = 0;
   brain._pendingCoverShotReservation = null;
   if (!preserveTailTimers) {
+    brain._coverRetreatFailUntil = 0;
+    brain._coverBombEvalTick = -999;
     brain._chargeHoldWallT = 0;
     brain._splatlingWallClipT = 0;
   }
@@ -283,6 +286,9 @@ export function botCoverPreTailClearance(brain, G, actor, dt, move, it, explicit
     botCoverResetState(brain);
     return;
   }
+  if (brain._bombAim || brain._releaseBomb) {
+    it.squid = false;
+  }
   if (brain._pendingCoverShotReservation && (!it.fire || brain._footPaint)) {
     brain._pendingCoverShotReservation.coverShots = Math.max(0, brain._pendingCoverShotReservation.coverShots - 1);
     brain._pendingCoverShotReservation = null;
@@ -358,6 +364,12 @@ export function botCoverRankedDuelParams(brain, baseDist, action, actor, dist) {
 }
 
 export function botCoverTailFireGuard(brain, G, actor, it, aimDist, dt = 1 / 60) {
+  if (brain?._pendingCoverShotReservation) {
+    if (!it?.fire || it?.special || !specialAllowsMain(actor)) {
+      brain._pendingCoverShotReservation.coverShots = Math.max(0, brain._pendingCoverShotReservation.coverShots - 1);
+    }
+    brain._pendingCoverShotReservation = null;
+  }
   if (!isEnabled('perception') || !brain || !G || !actor || !it) return;
   if (!specialAllowsMain(actor)) {
     brain._chargeHoldWallT = 0;

@@ -780,8 +780,8 @@ export function installRankedBots(api = {}) {
     let rowForGoal;
     const goal = engine.rule?.botGoal?.((rowForGoal = frameActor(actor, frame)), frame);
     if (!goal) {
-      this._pendingCoverShotReservation = null;
       if (nativeTail && typeof oldTail === 'function') oldTail.apply(this, nativeTail);
+      this._pendingCoverShotReservation = null;
       return result;
     }
     // Ranked objective steering used to replace the native combat tail every
@@ -833,8 +833,8 @@ export function installRankedBots(api = {}) {
         nativeTail[5] = false;
         this.mvMag = 0;
       }
-      this._pendingCoverShotReservation = null;
       oldTail.apply(this, nativeTail);
+      this._pendingCoverShotReservation = null;
       if (riding && !refill && !retreat) holdGroundedTowerRider(this, actor);
       return result;
     }
