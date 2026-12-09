@@ -746,3 +746,87 @@ test('R4-A3.1: Snipewriter/tap-shot (!charging && !streaming && it.fire) hits ta
   });
   assert.ok(transformed.includes('_preCpFire && wantPitch <= -0.06 + 1e-4'), 'adapter must capture charger buzzer-beater release even when wantPitch <= -0.06');
 });
+
+test('R4-A4.1: Charger/Splatling HIDE pre-charging (wr.charging === false, it.fire === true) is preserved by botCoverTailFireGuard', () => {
+  const GWall = {
+    physics: {
+      segment(_a, _b, out) {
+        if (!out) return { hit: true, dist: 1.0, normal: { x: 0, y: 0, z: -1 }, point: { x: 0, y: 1.0, z: 1.0 } };
+        out.hit = true; out.dist = 1.0; out.normal.set(0, 0, -1); out.point.set(0, 1.0, 1.0);
+        return out;
+      },
+    },
+  };
+  const chActor = makeActor({
+    weapon: { id: 's3-charger-normal', kind: 'charger', behaviorKind: 'charger', range: 22 },
+    weaponRunner: { charging: false, streaming: false, charge: 0 },
+  });
+  const chBrain = {
+    mode: 'fight',
+    _coverState: { state: 'HIDE' },
+    _perception: { hasTarget: true, visible: false, pos: { x: 0, y: 0, z: 12 }, lastSeenPos: { x: 0, y: 0, z: 12 } },
+  };
+  const chIt = { fire: true, squid: false };
+  botCoverTailFireGuard(chBrain, GWall, chActor, chIt, 12, 1 / 60);
+  assert.equal(chIt.fire, true, 'Charger HIDE pre-charge (wr.charging=false) must not be cleared by tail fire guard');
+});
+
+test('R4-C4.1: High-ground hold without ledge clamp preserves anti-jitter dwellT accumulation while active ledge clamp sets _terrainLedgeClamped', () => {
+  const GFlat = {
+    level: { groundHeight: () => 3.0 },
+    physics: { raycast: () => null },
+  };
+  const actor = makeActor({ pos: { x: 0, y: 3.0, z: 0 }, grounded: true });
+  const brain = {
+    mode: 'fight',
+    strafe: 1,
+    _coverTick: 1,
+    _perception: { hasTarget: true, visible: true, pos: { x: 0, y: 0, z: 12 }, lastSeenPos: { x: 0, y: 0, z: 12 } },
+  };
+  const move = makeMove(1, 0, 0);
+  // 1. Evaluate elevation on safe high ground -> _terrainHoldHighGround=true, _terrainLedgeClamped=false
+  evaluateElevationPosture(brain, GFlat, actor, brain._perception, move, 12, 22, 1 / 60);
+  assert.equal(brain._terrainHoldHighGround, true);
+  assert.equal(brain._terrainLedgeClamped, false);
+
+  // 2. Feed 50 ticks (0.83s > 0.70s) into botCoverPreTailClearance -> dwellT must accumulate (not pinned to 0)
+  for (let i = 2; i <= 52; i++) {
+    brain._coverTick = i;
+    const m = makeMove(1, 0, 0);
+    botCoverPreTailClearance(brain, GFlat, actor, 1 / 60, m, { fire: false, squid: false });
+  }
+  assert.ok(brain._jitterState && brain._jitterState.dwellT >= 0.70, `expected dwellT >= 0.70 on safe high ground, got ${brain._jitterState?.dwellT}`);
+});
+
+test('R4-C4.2: selectTacticalRetreatGoal skips A*-unreachable Top-1 candidate and picks reachable Top-2/Top-3', () => {
+  const G = {
+    level: { groundHeight: (x, z) => (x < 0 ? 0 : 0) },
+    physics: {
+      los: () => false,
+      bodyFits: () => true,
+      raycast: () => null,
+    },
+    nav: {
+
+      nearest(p) {
+        if (Math.hypot(p.x, p.z) < 2) return 0;
+        if (p.x < -2.0) return 1;
+        return 2;
+      },
+      path(from, to) {
+        if (from === 0 && to === 1) return null; // Top-1 unreachable
+        return [from, to];
+      },
+    },
+  };
+  const actor = makeActor({ pos: { x: 0, y: 0, z: 0 } });
+  const brain = {
+    strafe: 1,
+    _wet: () => false,
+    _perception: { hasTarget: true, visible: true, pos: { x: 0, y: 0, z: 12 }, lastSeenPos: { x: 0, y: 0, z: 12 } },
+  };
+  const out = { x: 0, y: 0, z: 0, set(x, y, z) { this.x = x; this.y = y; this.z = z; return this; } };
+  const ok = selectTacticalRetreatGoal(brain, G, actor, brain._perception, out);
+  assert.equal(ok, true, 'must find reachable fallback when Top-1 is A*-unreachable');
+  assert.ok(G.nav.nearest(out, 1.0) !== 1, 'must not pick A*-unreachable node 1');
+});

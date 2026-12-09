@@ -85,6 +85,7 @@ export function botCoverResetState(brain) {
   if (!brain) return;
   resetCoverPeekState(brain);
   brain._terrainHoldHighGround = false;
+  brain._terrainLedgeClamped = false;
   brain._terrainLipClipT = 0;
   brain._terrainAnchorY = NaN;
 }
@@ -228,7 +229,7 @@ export function botCoverPreTailClearance(brain, G, actor, dt, move, it, explicit
   }
   // Final anti-jitter strafe damper right before _tail(); preserves active wall/corner escapes.
   if (isEnabled('ballistics') && !isTowerRider && brain.mode === 'fight' && brain._perception?.hasTarget) {
-    applyAntiJitterDamping(brain, dt, move, brain._perception, actor, Boolean(wallAdjusted || brain._terrainHoldHighGround));
+    applyAntiJitterDamping(brain, dt, move, brain._perception, actor, Boolean(wallAdjusted || brain._terrainLedgeClamped));
   }
 }
 
@@ -314,7 +315,9 @@ export function botCoverTailFireGuard(brain, G, actor, it, aimDist, dt = 1 / 60)
   // For charge-release weapons (charger/splatling/splatana): if releasing a charge while aimed into a wall,
   // hold charge briefly while peeking out. For Splatling streaming into a wall, apply 0.25s hysteresis
   // before cancelling the full stream so transient 1-tick cover clips never waste a full charge.
-  if (isCharge && (wr?.streaming || wr?.charging || !it.fire)) {
+  const isMagTapShot = Boolean((wr?.catalogState?.rounds ?? 0) > 0 && !wr?.charging && !wr?.streaming && it.fire);
+  const isPreChargeHide = Boolean(profile.isChargeWeapon && brain._coverState?.state === 'HIDE');
+  if (isCharge && (!isMagTapShot || isPreChargeHide)) {
     if (wr?.streaming) {
       const clipped = (!isRankedMode && !snap.visible) || checkLiveMuzzleWallClip(G, actor, brain, actor.weapon, guardDist, wallClipSnap, false, isRankedObjFire);
       if (clipped) {

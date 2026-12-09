@@ -167,6 +167,7 @@ export function evaluateElevationPosture(brain, G, actor, snap, move, dist, effe
   if ((brain._terrainStrafeFlipCd || 0) > 0) {
     brain._terrainStrafeFlipCd = Math.max(0, brain._terrainStrafeFlipCd - safeDt);
   }
+  brain._terrainLedgeClamped = false;
 
   // 1. High-ground hold (physics reach gate: effectiveRange >= 11.0, never weapon-family hardcoding)
   const canHoldHighGround =
@@ -233,6 +234,7 @@ export function evaluateElevationPosture(brain, G, actor, snap, move, dist, effe
 
       if (isLedgeDrop(G, px + ux * near, pz + uz * near, py, anchorY) ||
           isLedgeDrop(G, px + ux * look, pz + uz * look, py, anchorY)) {
+        brain._terrainLedgeClamped = true;
         const prefSign = brain.strafe === -1 ? -1 : 1;
         let found = false;
         for (let i = 0; i < 4; i++) {
@@ -293,6 +295,7 @@ export function evaluateElevationPosture(brain, G, actor, snap, move, dist, effe
 
   // Not holding high ground: clear latch.
   brain._terrainHoldHighGround = false;
+  brain._terrainLedgeClamped = false;
   brain._terrainLipClipT = 0;
   brain._terrainAnchorY = NaN;
 
@@ -470,6 +473,8 @@ export function selectTacticalRetreatGoal(brain, G, actor, snap, outPos) {
   // Lazy Top-3 Validation: verify bodyFits capsule and NavGraph reachability.
   const canFit = typeof G?.physics?.bodyFits === 'function';
   const canNav = typeof G?.nav?.nearest === 'function';
+  const canPath = canNav && typeof G?.nav?.path === 'function';
+  const startId = canPath ? G.nav.nearest(actor.pos, 1.2) : -1;
   let found = false;
   let bestX = 0;
   let bestY = 0;
@@ -491,6 +496,7 @@ export function selectTacticalRetreatGoal(brain, G, actor, snap, outPos) {
       if (nid < 0) continue;
       const nn = G.nav.nodes?.[nid];
       if (nn && Math.hypot(nn.x - cx, nn.z - cz) > 2.2) continue;
+      if (canPath && startId >= 0 && !G.nav.path(startId, nid, actor.team)) continue;
     }
     bestX = cx;
     bestY = cy;
