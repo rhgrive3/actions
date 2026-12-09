@@ -1592,3 +1592,35 @@ test('V3/V1: R-PEN/5H & Bamboozler hold kid form on full-charge release frame an
   assert.equal(okPen.intent.sub, true);
   assert.equal(okBrain._sprinklerRecoverT, 1.25);
 });
+
+test('p4fix F-m2-2: early return clears stale _turfHoldKid for splatana and charger suppliers', () => {
+  // _turfHoldKid is fully recomputed on every normal paint tick (1429-ish),
+  // so the death / super-jump / climbing early return must drop any value a
+  // previous tick left behind for every weapon that can supply it — not only
+  // the spinner/stringer/washtub/brush ids in the original clear list.
+  // Splatana supplies hold via ctx.holdKid (paid charge); chargers supply it
+  // via loaded rounds / charging clauses.
+  const cases = [
+    ['s3-saber-heavy', { climbing: true }],
+    ['s3-saber-lite', { alive: false }],
+    ['s3-charger-pencil', { climbing: true }],
+    ['charger', { superJumpState: true }],
+    ['s3-charger-longscope', { alive: false }],
+    // Control: already cleared before the fix.
+    ['s3-spinner-hyper', { climbing: true }],
+  ];
+  for (const [id, state] of cases) {
+    const brain = { _turfHoldKid: true };
+    const actor = {
+      team: 0, alive: true, grounded: true, groundTeam: 1, pos: { x: 0, y: 0, z: 0 },
+      weapon: { id },
+      weaponRunner: { cooldown: 0, charging: true, catalogState: { rounds: 1, pending: false } },
+      intent: { fire: false, squid: false, sub: false, special: false },
+      ...state,
+    };
+    const out = botApplyTurfPaintMechanics(brain, {}, actor, 1 / 60, { x: 0, z: 0, set() {} }, true, 0, 0.7);
+    assert.equal(out, null, `${id} early return must not run paint mechanics`);
+    assert.equal(brain._turfHoldKid, false,
+      `${id} must not retain stale _turfHoldKid through ${Object.keys(state).join('+')}`);
+  }
+});
