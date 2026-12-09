@@ -262,7 +262,9 @@ export function buildCatalog66Schedule({
   return tasks;
 }
 
-const RANKED_COMP_PAIRS = Object.freeze([
+export const RANKED_SCHEDULE_VERSION = 2;
+
+export const RANKED_COMP_PAIRS = Object.freeze([
   [
     ['shooter', 'shooter', 'charger', 's3-roller-wide'],
     ['shooter', 'shooter', 's3-brush-normal', 's3-stringer-short'],
@@ -280,6 +282,17 @@ const RANKED_COMP_PAIRS = Object.freeze([
     ['shooter', 's3-charger-normalscope', 's3-roller-wide', 'splatling'],
   ],
 ]);
+
+function gcdInt(a, b) {
+  let x = Math.abs(Math.trunc(a));
+  let y = Math.abs(Math.trunc(b));
+  while (y !== 0) {
+    const t = x % y;
+    x = y;
+    y = t;
+  }
+  return x || 1;
+}
 
 export function buildRankedSchedule({
   split = 'dev',
@@ -305,12 +318,20 @@ export function buildRankedSchedule({
   const namespace = resolveNamespace(split, holdoutNamespace);
   const tasks = [];
   let blockIndex = 0;
+  const stageCount = stages.length;
+  const compCount = RANKED_COMP_PAIRS.length;
+  const g = gcdInt(stageCount, compCount);
+  const period = (stageCount * compCount) / g;
 
-  for (const mode of modes) {
+  for (let modeIdx = 0; modeIdx < modes.length; modeIdx++) {
+    const mode = modes[modeIdx];
     for (let p = 0; p < pairsPerMode; p++) {
-      const stage = stages[p % stages.length];
-      const cycle = Math.floor(p / stages.length);
-      const [repA, repB] = RANKED_COMP_PAIRS[cycle % RANKED_COMP_PAIRS.length];
+      const stageShift = pairsPerMode < stageCount ? modeIdx : 0;
+      const stageIdx = (p + stageShift) % stageCount;
+      const compShift = g > 1 ? Math.floor(p / period) : 0;
+      const compIdx = (p + compShift + modeIdx) % compCount;
+      const stage = stages[stageIdx];
+      const [repA, repB] = RANKED_COMP_PAIRS[compIdx];
       const seed = deterministicSeed(namespace, 'ranked', mode, stage, blockIndex);
       const blockId = `ranked_${mode}_${split}_b${String(blockIndex).padStart(4, '0')}_${stage}`;
       for (const flip of [0, 1]) {
@@ -325,6 +346,8 @@ export function buildRankedSchedule({
           split,
           seedNamespace: namespace,
           cohort: 'ranked',
+          scheduleVersion: RANKED_SCHEDULE_VERSION,
+          compIndex: compIdx,
           team0: flip === 0 ? [...repA] : [...repB],
           team1: flip === 0 ? [...repB] : [...repA],
         });
@@ -334,6 +357,39 @@ export function buildRankedSchedule({
   }
 
   return tasks;
+}
+
+export function summarizeScheduleCoverage(tasks = []) {
+  const modeSet = new Set();
+  const stageSet = new Set();
+  const weaponSet = new Set();
+  const compIndexSet = new Set();
+  const isRanked = tasks.some((t) => t?.cohort === 'ranked');
+
+  for (const t of tasks) {
+    if (!t || typeof t !== 'object') continue;
+    if (t.mode) modeSet.add(t.mode);
+    if (t.stage) stageSet.add(t.stage);
+    if (Array.isArray(t.team0)) for (const w of t.team0) weaponSet.add(w);
+    if (Array.isArray(t.team1)) for (const w of t.team1) weaponSet.add(w);
+    if (Number.isInteger(t.compIndex)) compIndexSet.add(t.compIndex);
+  }
+
+  const compIndices = [...compIndexSet].sort((a, b) => a - b);
+  const totalCompPairs = isRanked ? RANKED_COMP_PAIRS.length : null;
+  const missingComps = isRanked
+    ? Array.from({ length: RANKED_COMP_PAIRS.length }, (_, i) => i).filter((i) => !compIndexSet.has(i))
+    : [];
+
+  return {
+    modes: [...modeSet].sort(),
+    stages: [...stageSet].sort(),
+    weapons: [...weaponSet].sort(),
+    weaponCount: weaponSet.size,
+    compIndices,
+    totalCompPairs,
+    missingComps,
+  };
 }
 
 export function verifyScheduleIntegrity(tasks) {

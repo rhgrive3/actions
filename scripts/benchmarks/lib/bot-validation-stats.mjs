@@ -568,9 +568,18 @@ export function clusterPairedBootstrap(
   const candBlocksMap = groupByBlock(candList);
   const allBlockIds = [...new Set([...baseBlocksMap.keys(), ...candBlocksMap.keys()])].sort();
 
+  const normalizeFlip = (v) => (v === 0 || v === false ? 0 : (v === 1 || v === true ? 1 : null));
+  const rosterSig = (m) => JSON.stringify((m.actors ?? m.bots ?? [])
+    .map((a) => [a.team, a.slot, a.weaponId]).sort((a, b) => a[0] - b[0] || a[1] - b[1]));
+  const teamWeaponsSig = (m, team) => JSON.stringify((m.actors ?? m.bots ?? [])
+    .filter((a) => a.team === team)
+    .sort((a, b) => a.slot - b.slot)
+    .map((a) => a.weaponId));
+
   const pairingWarnings = [];
   const pairedBlocks = [];
   let missingPairCount = 0;
+  let diagnosticOnlyBlockCount = 0;
 
   for (const bid of allBlockIds) {
     const bArr = baseBlocksMap.get(bid);
@@ -580,48 +589,85 @@ export function clusterPairedBootstrap(
       pairingWarnings.push(`Missing ${!bArr ? 'base' : 'cand'} matches for blockId=${bid}`);
       continue;
     }
-    const bFlips = new Set(bArr.map((m) => m.flip));
-    const cFlips = new Set(cArr.map((m) => m.flip));
-    if (bArr.length !== cArr.length || bFlips.size !== bArr.length
-      || cFlips.size !== cArr.length || [...bFlips].some(f => !cFlips.has(f))) {
+    const bFlips = new Map();
+    const cFlips = new Map();
+    let invalidFlip = false;
+    for (const m of bArr) {
+      const nf = normalizeFlip(m.flip);
+      if (nf === null || bFlips.has(nf)) { invalidFlip = true; break; }
+      bFlips.set(nf, m);
+    }
+    for (const m of cArr) {
+      const nf = normalizeFlip(m.flip);
+      if (nf === null || cFlips.has(nf)) { invalidFlip = true; break; }
+      cFlips.set(nf, m);
+    }
+    if (invalidFlip || bArr.length !== cArr.length || [...bFlips.keys()].some((f) => !cFlips.has(f))) {
       missingPairCount++;
-      pairingWarnings.push(`Asymmetric flip count in blockId=${bid} (base=${bArr.length}, cand=${cArr.length})`);
+      pairingWarnings.push(`Asymmetric or invalid flip set in blockId=${bid} (base=${bArr.length}, cand=${cArr.length})`);
       continue;
     }
     const stages = new Set([...bArr.map((m) => m.stage), ...cArr.map((m) => m.stage)]);
-    const roster = m => JSON.stringify((m.actors ?? m.bots ?? [])
-      .map(a => [a.team, a.slot, a.weaponId]).sort((a,b) => a[0]-b[0] || a[1]-b[1]));
-    const byFlip = new Map(cArr.map(m => [m.flip, m]));
-    const mismatch = bArr.some(b => {
-      const c = byFlip.get(b.flip);
+    const crossMismatch = [...bFlips.entries()].some(([nf, b]) => {
+      const c = cFlips.get(nf);
       return !c || b.seed !== c.seed || b.mode !== c.mode
-        || b.durationSec !== c.durationSec || roster(b) !== roster(c);
+        || b.durationSec !== c.durationSec || rosterSig(b) !== rosterSig(c);
     });
-    if (stages.size > 1 || mismatch) {
+    if (stages.size > 1 || crossMismatch) {
       missingPairCount++;
       pairingWarnings.push(`Stage/seed/mode/duration/roster mismatch in blockId=${bid}`);
       continue;
     }
-    const stage = bArr[0].stage;
-    const mode = String(bArr[0].mode || 'turf');
+
+    // Single-match unflipped blocks (e.g., legacy single-game catalog receipts) are kept for
+    // diagnostics only and MUST NOT count as side-swapped paired blocks.
+    if (bArr.length === 1) {
+      diagnosticOnlyBlockCount++;
+      pairingWarnings.push(`Unflipped single-match blockId=${bid} treated as diagnostic-only (excluded from formal pairs)`);
+      continue;
+    }
+
+    // Formal paired blocks require BOTH flip=0 and flip=1 with identical stage/seed/mode/duration
+    // and mirrored team0/team1 weapon rosters.
+    const bf0 = bFlips.get(0);
+    const bf1 = bFlips.get(1);
+    if (!bf0 || !bf1) {
+      missingPairCount++;
+      pairingWarnings.push(`Incomplete side-swap flips in blockId=${bid} (requires flip=0 and flip=1)`);
+      continue;
+    }
+    const internalMismatch = bf0.seed !== bf1.seed
+      || bf0.mode !== bf1.mode
+      || bf0.stage !== bf1.stage
+      || bf0.durationSec !== bf1.durationSec
+      || teamWeaponsSig(bf0, 0) !== teamWeaponsSig(bf1, 1)
+      || teamWeaponsSig(bf0, 1) !== teamWeaponsSig(bf1, 0);
+    if (internalMismatch) {
+      missingPairCount++;
+      pairingWarnings.push(`Side-swap condition or roster mirroring mismatch within blockId=${bid}`);
+      continue;
+    }
+
+    const stage = bf0.stage;
+    const mode = String(bf0.mode || 'turf');
     const bSummary = summarizeBlockSide(bArr, targetSet);
     const cSummary = summarizeBlockSide(cArr, targetSet);
     // A ranked win is only comparable when BOTH revisions completed
     // the corresponding match. Keep unfinished games for other metrics.
-    const commonWins = bArr.filter(b => {
-      const c = byFlip.get(b.flip);
-      return Number.isFinite(resolveActorMatchResult(b,0).winScore) &&
-        Number.isFinite(resolveActorMatchResult(c,0).winScore);
+    const commonWins = [...bFlips.entries()].filter(([nf, b]) => {
+      const c = cFlips.get(nf);
+      return Number.isFinite(resolveActorMatchResult(b, 0).winScore) &&
+        Number.isFinite(resolveActorMatchResult(c, 0).winScore);
     });
-    const bWins = summarizeBlockSide(commonWins,targetSet);
-    const cWins = summarizeBlockSide(commonWins.map(b=>byFlip.get(b.flip)),targetSet);
-    for (const [summary,wins] of [[bSummary,bWins],[cSummary,cWins]]) {
-      for (const [wid,entry] of summary.byWeapon) {
+    const bWins = summarizeBlockSide(commonWins.map(([, b]) => b), targetSet);
+    const cWins = summarizeBlockSide(commonWins.map(([nf]) => cFlips.get(nf)), targetSet);
+    for (const [summary, wins] of [[bSummary, bWins], [cSummary, cWins]]) {
+      for (const [wid, entry] of summary.byWeapon) {
         entry.winSum = wins.byWeapon.get(wid)?.winSum ?? 0;
         entry.winCount = wins.byWeapon.get(wid)?.winCount ?? 0;
       }
     }
-    pairedBlocks.push({blockId:bid,mode,stage,stratum:`${mode}:${stage}`,base:bSummary,cand:cSummary});
+    pairedBlocks.push({ blockId: bid, mode, stage, stratum: `${mode}:${stage}`, base: bSummary, cand: cSummary });
   }
 
   // Group paired blocks by (mode, stage) for stratified cluster bootstrap.
@@ -784,35 +830,126 @@ export function clusterPairedBootstrap(
   const byWeapon = {};
   const regressions = [];
 
-  for (const wid of weaponIds) {
+  const resolveEffectiveStrata = (blocks) => {
+    if (!blocks || blocks.length < 2 || iterations <= 0) {
+      return { mode: 'unestimable', strata: [] };
+    }
+    const byMS = new Map();
+    const byM = new Map();
+    for (const blk of blocks) {
+      if (!byMS.has(blk.stratum)) byMS.set(blk.stratum, []);
+      byMS.get(blk.stratum).push(blk);
+      if (!byM.has(blk.mode)) byM.set(blk.mode, []);
+      byM.get(blk.mode).push(blk);
+    }
+    const msEntries = [...byMS.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+    if (msEntries.every(([, arr]) => arr.length >= 2)) {
+      return { mode: 'mode_stage', strata: msEntries.map(([, arr]) => arr) };
+    }
+    const mEntries = [...byM.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+    if (mEntries.every(([, arr]) => arr.length >= 2)) {
+      return { mode: 'mode', strata: mEntries.map(([, arr]) => arr) };
+    }
+    return { mode: 'pooled', strata: [blocks] };
+  };
+
+  for (let wi = 0; wi < weaponIds.length; wi++) {
+    const wid = weaponIds[wi];
     const obs = observed.perWeapon[wid];
-    const bw = bootWeapon[wid];
 
     // Sample adequacy (block-level paired difference variance and MDE at 80% power)
+    const weaponBlocks = [];
     const blockDiffs = [];
     const baseBlockMeans = [];
     for (const blk of pairedBlocks) {
       const bSt = blk.base.byWeapon.get(wid);
       const cSt = blk.cand.byWeapon.get(wid);
       if (bSt && cSt && bSt.count > 0 && cSt.count > 0) {
+        weaponBlocks.push(blk);
         const bm = bSt.turfSum / bSt.count;
         const cm = cSt.turfSum / cSt.count;
         blockDiffs.push(cm - bm);
         baseBlockMeans.push(bm);
       }
     }
-    const K = blockDiffs.length;
+    const K = weaponBlocks.length;
+    const weaponStrata = resolveEffectiveStrata(weaponBlocks);
+    const wTurfSamples = [];
+    const wPctSamples = [];
+    const wKdSamples = [];
+    if (weaponStrata.mode !== 'unestimable') {
+      const wRng = mulberry32(seed + 1009 + wi * 31);
+      for (let iter = 0; iter < iterations; iter++) {
+        let bTurf = 0, cTurf = 0, bN = 0, cN = 0;
+        let bK = 0, bD = 0, cK = 0, cD = 0;
+        for (const stratumArr of weaponStrata.strata) {
+          const n = stratumArr.length;
+          for (let j = 0; j < n; j++) {
+            const blk = stratumArr[Math.floor(wRng() * n)];
+            const bSt = blk.base.byWeapon.get(wid);
+            const cSt = blk.cand.byWeapon.get(wid);
+            if (bSt) {
+              bTurf += bSt.turfSum;
+              bN += bSt.count;
+              bK += bSt.kills;
+              bD += bSt.deaths;
+            }
+            if (cSt) {
+              cTurf += cSt.turfSum;
+              cN += cSt.count;
+              cK += cSt.kills;
+              cD += cSt.deaths;
+            }
+          }
+        }
+        if (bN > 0 && cN > 0) {
+          const bMean = bTurf / bN;
+          const cMean = cTurf / cN;
+          const dTurf = cMean - bMean;
+          wTurfSamples.push(dTurf);
+          if (bMean > 0) wPctSamples.push((dTurf / bMean) * 100);
+          wKdSamples.push((cK / Math.max(1, cD)) - (bK / Math.max(1, bD)));
+        }
+      }
+    }
 
-    const deltaTurf = summarizeBootstrapDist(K >= 2 ? bw.turf : [], obs.deltaTurf);
-    const pctDist = summarizeBootstrapDist(K >= 2 ? bw.pct : [], obs.deltaTurfPct);
+    const deltaTurf = summarizeBootstrapDist(wTurfSamples, obs.deltaTurf);
+    const pctDist = summarizeBootstrapDist(wPctSamples, obs.deltaTurfPct);
     const deltaTurfPct = { mean: pctDist.mean, ciLow: pctDist.ciLow, ciHigh: pctDist.ciHigh };
-    const kdDist = summarizeBootstrapDist(K >= 2 ? bw.kd : [], obs.deltaKdSumRatio);
+    const kdDist = summarizeBootstrapDist(wKdSamples, obs.deltaKdSumRatio);
     const deltaKdSumRatio = { mean: kdDist.mean, ciLow: kdDist.ciLow, ciHigh: kdDist.ciHigh };
-    const winBlockCount = pairedBlocks.filter(blk => (blk.base.byWeapon.get(wid)?.winCount ?? 0) > 0 && (blk.cand.byWeapon.get(wid)?.winCount ?? 0) > 0).length;
-    const winDist = Number.isFinite(obs.deltaWinRate) && winBlockCount >= 16
-      ? summarizeBootstrapDist(bw.win, obs.deltaWinRate)
-      : {mean:obs.deltaWinRate,ciLow:null,ciHigh:null,significantNegative:false};
-    const winSampleAdequacy = {blockCount:winBlockCount,inconclusive:winBlockCount < 16};
+
+    const winBlocks = pairedBlocks.filter((blk) =>
+      (blk.base.byWeapon.get(wid)?.winCount ?? 0) > 0 && (blk.cand.byWeapon.get(wid)?.winCount ?? 0) > 0
+    );
+    const winBlockCount = winBlocks.length;
+    const winStrata = winBlockCount >= 16 ? resolveEffectiveStrata(winBlocks) : { mode: 'unestimable', strata: [] };
+    const wWinSamples = [];
+    if (Number.isFinite(obs.deltaWinRate) && winStrata.mode !== 'unestimable') {
+      const winRng = mulberry32(seed + 2017 + wi * 37);
+      for (let iter = 0; iter < iterations; iter++) {
+        let bW = 0, bWN = 0, cW = 0, cWN = 0;
+        for (const stratumArr of winStrata.strata) {
+          const n = stratumArr.length;
+          for (let j = 0; j < n; j++) {
+            const blk = stratumArr[Math.floor(winRng() * n)];
+            const bSt = blk.base.byWeapon.get(wid);
+            const cSt = blk.cand.byWeapon.get(wid);
+            if (bSt) { bW += bSt.winSum; bWN += bSt.winCount; }
+            if (cSt) { cW += cSt.winSum; cWN += cSt.winCount; }
+          }
+        }
+        if (bWN > 0 && cWN > 0) wWinSamples.push((cW / cWN) - (bW / bWN));
+      }
+    }
+    const winDist = Number.isFinite(obs.deltaWinRate) && winStrata.mode !== 'unestimable'
+      ? summarizeBootstrapDist(wWinSamples, obs.deltaWinRate)
+      : { mean: obs.deltaWinRate, ciLow: null, ciHigh: null, significantNegative: false };
+    const winSampleAdequacy = {
+      blockCount: winBlockCount,
+      resamplingStrataMode: winStrata.mode,
+      inconclusive: winBlockCount < 16,
+    };
     const deltaWinRate = { mean: winDist.mean, ciLow: winDist.ciLow, ciHigh: winDist.ciHigh };
     const baseMean = mean(baseBlockMeans);
     const stdD = stdSample(blockDiffs);
@@ -830,6 +967,7 @@ export function clusterPairedBootstrap(
       winSampleAdequacy,
       sampleAdequacy: {
         blockCount: K,
+        resamplingStrataMode: weaponStrata.mode,
         cvD: round4(cvD),
         mdeAbs: Number.isFinite(mdeAbs) ? round4(mdeAbs) : null,
         mdeRelPct: Number.isFinite(mdeRelPct) ? round4(mdeRelPct) : null,
@@ -984,6 +1122,7 @@ export function clusterPairedBootstrap(
     iterations,
     seed,
     pairedBlockCount: pairedBlocks.length,
+    diagnosticOnlyBlockCount,
     resamplingStrataMode,
     missingPairCount,
     pairingWarnings,
@@ -1136,4 +1275,297 @@ export function formatComparisonCsv(bootstrapResult) {
     pushRow(wid, bootstrapResult.byWeapon[wid]);
   }
   return rows.join('\n') + '\n';
+}
+
+
+function extractStrictFlippedBlocks(matches) {
+  const normalizeFlip = (v) => (v === 0 || v === false ? 0 : (v === 1 || v === true ? 1 : null));
+  const teamWeaponsSig = (m, team) => JSON.stringify((m.actors ?? m.bots ?? [])
+    .filter((a) => a.team === team)
+    .sort((a, b) => a.slot - b.slot)
+    .map((a) => a.weaponId));
+  const rosterSig = (m) => JSON.stringify((m.actors ?? m.bots ?? [])
+    .map((a) => [a.team, a.slot, a.weaponId]).sort((a, b) => a[0] - b[0] || a[1] - b[1]));
+
+  const byBlock = new Map();
+  for (const m of (Array.isArray(matches) ? matches : [])) {
+    const bid = String(m.blockId ?? m.id);
+    if (!byBlock.has(bid)) byBlock.set(bid, []);
+    byBlock.get(bid).push(m);
+  }
+  const valid = new Map();
+  for (const [bid, arr] of byBlock.entries()) {
+    if (arr.length !== 2) continue;
+    const f0 = arr.find((m) => normalizeFlip(m.flip) === 0);
+    const f1 = arr.find((m) => normalizeFlip(m.flip) === 1);
+    if (!f0 || !f1) continue;
+    if (
+      f0.seed !== f1.seed
+      || f0.mode !== f1.mode
+      || f0.stage !== f1.stage
+      || f0.durationSec !== f1.durationSec
+      || teamWeaponsSig(f0, 0) !== teamWeaponsSig(f1, 1)
+      || teamWeaponsSig(f0, 1) !== teamWeaponsSig(f1, 0)
+    ) continue;
+    valid.set(bid, {
+      blockId: bid,
+      mode: String(f0.mode || 'turf'),
+      stage: f0.stage,
+      stratum: `${String(f0.mode || 'turf')}:${f0.stage}`,
+      f0,
+      f1,
+      sig0: `${f0.stage}|${f0.mode}|${f0.seed}|${f0.durationSec}|${rosterSig(f0)}`,
+      sig1: `${f1.stage}|${f1.mode}|${f1.seed}|${f1.durationSec}|${rosterSig(f1)}`,
+    });
+  }
+  return valid;
+}
+
+/**
+ * Computes 4-way (Base, A, B, AB) win-rate deltas and interaction strictly on the
+ * common set of matches that are validly paired across all 4 arms AND resolved in all 4 arms.
+ */
+export function computeCommon4WayWinRateInteraction(baseMatches, aMatches, bMatches, abMatches, { targetWeaponIds = null } = {}) {
+  const targetSet = targetWeaponIds ? new Set(targetWeaponIds) : null;
+  const maps = [baseMatches, aMatches, bMatches, abMatches].map(extractStrictFlippedBlocks);
+  const [mBase, mA, mB, mAB] = maps;
+
+  const commonBlockIds = [...mBase.keys()].filter((bid) => {
+    const b0 = mBase.get(bid);
+    const bA = mA.get(bid);
+    const bB = mB.get(bid);
+    const bAB = mAB.get(bid);
+    if (!bA || !bB || !bAB) return false;
+    return (
+      b0.sig0 === bA.sig0 && b0.sig0 === bB.sig0 && b0.sig0 === bAB.sig0
+      && b0.sig1 === bA.sig1 && b0.sig1 === bB.sig1 && b0.sig1 === bAB.sig1
+    );
+  }).sort();
+
+  const resolvedMatches = [[], [], [], []];
+  for (const bid of commonBlockIds) {
+    const arms = [mBase.get(bid), mA.get(bid), mB.get(bid), mAB.get(bid)];
+    for (const flipKey of ['f0', 'f1']) {
+      const quad = arms.map((arm) => arm[flipKey]);
+      if (quad.every((m) => Number.isFinite(resolveActorMatchResult(m, 0).winScore))) {
+        for (let k = 0; k < 4; k++) resolvedMatches[k].push(quad[k]);
+      }
+    }
+  }
+
+  const commonResolvedMatchCount = resolvedMatches[0].length;
+  const sums = resolvedMatches.map((arr) => summarizeBlockSide(arr, targetSet));
+  const weaponIds = [...new Set([
+    ...(targetSet || []),
+    ...sums.flatMap((s) => [...s.byWeapon.keys()]),
+  ])].sort();
+
+  const byWeapon = {};
+  for (const wid of weaponIds) {
+    const entries = sums.map((s) => s.byWeapon.get(wid));
+    if (entries.some((e) => !e || !(e.winCount > 0))) {
+      byWeapon[wid] = {
+        deltaA: null,
+        deltaB: null,
+        deltaAB: null,
+        interaction: null,
+        commonResolvedMatchCount: 0,
+      };
+      continue;
+    }
+    const rates = entries.map((e) => e.winSum / e.winCount);
+    const deltaA = rates[1] - rates[0];
+    const deltaB = rates[2] - rates[0];
+    const deltaAB = rates[3] - rates[0];
+    const interaction = deltaAB - (deltaA + deltaB);
+    byWeapon[wid] = {
+      deltaA,
+      deltaB,
+      deltaAB,
+      interaction,
+      commonResolvedMatchCount: entries[0].winCount,
+    };
+  }
+
+  return {
+    commonBlockCount: commonBlockIds.length,
+    commonResolvedMatchCount,
+    byWeapon,
+  };
+}
+
+/**
+ * Cluster-paired bootstrap for multi-arm N-way turf interaction:
+ * I = Delta(composite vs base) - sum_j Delta(single_j vs base),
+ * evaluated simultaneously on the exact same resampled common paired blocks across all arms.
+ */
+export function bootstrapMultiArmInteraction(
+  baseMatches,
+  singleMatchesList,
+  compositeMatches,
+  { iterations = 2000, seed = 20261209, targetWeaponIds = null } = {},
+) {
+  const targetSet = targetWeaponIds ? new Set(targetWeaponIds) : null;
+  const singles = Array.isArray(singleMatchesList) ? singleMatchesList : [];
+  if (singles.length === 0 || !compositeMatches) {
+    return {
+      commonPairedBlockCount: 0,
+      resamplingStrataMode: 'unestimable',
+      interactionDeltaTurf: null,
+      ci95Low: null,
+      ci95High: null,
+      significantPositive: false,
+      significantNegative: false,
+    };
+  }
+
+  const baseMap = extractStrictFlippedBlocks(baseMatches);
+  const singleMaps = singles.map(extractStrictFlippedBlocks);
+  const compMap = extractStrictFlippedBlocks(compositeMatches);
+
+  const commonBlockIds = [...baseMap.keys()].filter((bid) => {
+    const b0 = baseMap.get(bid);
+    const bc = compMap.get(bid);
+    if (!bc || b0.sig0 !== bc.sig0 || b0.sig1 !== bc.sig1) return false;
+    return singleMaps.every((sm) => {
+      const bs = sm.get(bid);
+      return bs && b0.sig0 === bs.sig0 && b0.sig1 === bs.sig1;
+    });
+  }).sort();
+
+  if (commonBlockIds.length === 0) {
+    return {
+      commonPairedBlockCount: 0,
+      resamplingStrataMode: 'unestimable',
+      interactionDeltaTurf: null,
+      ci95Low: null,
+      ci95High: null,
+      significantPositive: false,
+      significantNegative: false,
+    };
+  }
+
+  const commonBlocks = commonBlockIds.map((bid) => {
+    const b0 = baseMap.get(bid);
+    const bc = compMap.get(bid);
+    return {
+      blockId: bid,
+      mode: b0.mode,
+      stage: b0.stage,
+      stratum: b0.stratum,
+      base: summarizeBlockSide([b0.f0, b0.f1], targetSet),
+      singles: singleMaps.map((sm) => {
+        const bs = sm.get(bid);
+        return summarizeBlockSide([bs.f0, bs.f1], targetSet);
+      }),
+      comp: summarizeBlockSide([bc.f0, bc.f1], targetSet),
+    };
+  });
+
+  const observedWeapons = new Set(targetSet || []);
+  if (!targetSet) {
+    for (const blk of commonBlocks) {
+      for (const wid of blk.base.byWeapon.keys()) observedWeapons.add(wid);
+      for (const wid of blk.comp.byWeapon.keys()) observedWeapons.add(wid);
+      for (const s of blk.singles) for (const wid of s.byWeapon.keys()) observedWeapons.add(wid);
+    }
+  }
+  const weaponIds = [...observedWeapons].sort();
+
+  const evalMacroDelta = (blocks, armSelector) => {
+    const acc = new Map();
+    for (const wid of weaponIds) acc.set(wid, { bSum: 0, bN: 0, cSum: 0, cN: 0 });
+    for (const blk of blocks) {
+      const arm = armSelector(blk);
+      for (const [wid, st] of blk.base.byWeapon) {
+        const e = acc.get(wid);
+        if (e) { e.bSum += st.turfSum; e.bN += st.count; }
+      }
+      for (const [wid, st] of arm.byWeapon) {
+        const e = acc.get(wid);
+        if (e) { e.cSum += st.turfSum; e.cN += st.count; }
+      }
+    }
+    const diffs = [];
+    for (const wid of weaponIds) {
+      const e = acc.get(wid);
+      if (e.bN > 0 && e.cN > 0) diffs.push((e.cSum / e.cN) - (e.bSum / e.bN));
+    }
+    return diffs.length > 0 ? mean(diffs) : null;
+  };
+
+  const evalInteraction = (blocks) => {
+    const dComp = evalMacroDelta(blocks, (blk) => blk.comp);
+    if (!Number.isFinite(dComp)) return null;
+    let sumSingles = 0;
+    for (let j = 0; j < singles.length; j++) {
+      const dS = evalMacroDelta(blocks, (blk) => blk.singles[j]);
+      if (!Number.isFinite(dS)) return null;
+      sumSingles += dS;
+    }
+    return dComp - sumSingles;
+  };
+
+  const observedInteraction = evalInteraction(commonBlocks);
+  if (!Number.isFinite(observedInteraction)) {
+    return {
+      commonPairedBlockCount: commonBlocks.length,
+      resamplingStrataMode: 'unestimable',
+      interactionDeltaTurf: null,
+      ci95Low: null,
+      ci95High: null,
+      significantPositive: false,
+      significantNegative: false,
+    };
+  }
+
+  let resamplingStrataMode = 'unestimable';
+  let strata = [];
+  if (commonBlocks.length >= 2 && iterations > 0) {
+    const byMS = new Map();
+    const byM = new Map();
+    for (const blk of commonBlocks) {
+      if (!byMS.has(blk.stratum)) byMS.set(blk.stratum, []);
+      byMS.get(blk.stratum).push(blk);
+      if (!byM.has(blk.mode)) byM.set(blk.mode, []);
+      byM.get(blk.mode).push(blk);
+    }
+    const msEntries = [...byMS.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+    const mEntries = [...byM.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+    if (msEntries.every(([, arr]) => arr.length >= 2)) {
+      resamplingStrataMode = 'mode_stage';
+      strata = msEntries.map(([, arr]) => arr);
+    } else if (mEntries.every(([, arr]) => arr.length >= 2)) {
+      resamplingStrataMode = 'mode';
+      strata = mEntries.map(([, arr]) => arr);
+    } else {
+      resamplingStrataMode = 'pooled';
+      strata = [commonBlocks];
+    }
+  }
+
+  const samples = [];
+  if (resamplingStrataMode !== 'unestimable') {
+    const rng = mulberry32(seed + 4099);
+    for (let iter = 0; iter < iterations; iter++) {
+      const drawn = [];
+      for (const sArr of strata) {
+        const n = sArr.length;
+        for (let j = 0; j < n; j++) drawn.push(sArr[Math.floor(rng() * n)]);
+      }
+      const val = evalInteraction(drawn);
+      if (Number.isFinite(val)) samples.push(val);
+    }
+  }
+
+  const dist = summarizeBootstrapDist(samples, observedInteraction);
+  return {
+    commonPairedBlockCount: commonBlocks.length,
+    resamplingStrataMode,
+    interactionDeltaTurf: dist.mean,
+    ci95Low: dist.ciLow,
+    ci95High: dist.ciHigh,
+    significantPositive: Boolean(dist.significantPositive),
+    significantNegative: Boolean(dist.significantNegative),
+  };
 }

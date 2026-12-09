@@ -250,7 +250,7 @@ function assertRoster(actors, idOf, label = 'actor') {
   }
 }
 
-async function bootEngine(repoRoot) {
+export async function bootEngine(repoRoot) {
   ensureWebCrypto();
   const fixturePath = path.join(repoRoot, 'patches/splatoon3/tests/source-fixture.mjs');
   const compPath = path.join(repoRoot, 'scripts/inkwave-source-composition.mjs');
@@ -279,6 +279,8 @@ async function bootEngine(repoRoot) {
       export { specialGaugeLocked, clearSpecialGaugeLocks } from './patches/splatoon3/runtime/tacticooler-gauge.mjs';
       export { actorId } from './patches/splatoon3/runtime/ranked/network.mjs';
       export { stabilizeBotForm } from './patches/splatoon3/runtime/bot-form-stability.mjs';
+      export { beginActorMotionTick } from './patches/splatoon3/runtime/actor-motion.mjs';
+      export { softPushActor } from './patches/splatoon3/runtime/movement-physics.mjs';
     `,
   });
   f.context.structuredClone = structuredClone;
@@ -528,6 +530,46 @@ function computeWinnerTeam(mode, teamOwnedCells, ranked) {
 }
 
 // Zero-branch untrace simulation loop (no trace checks inside the tick loop).
+function applyActorSoftPush(G, PLAYER, softPushActor) {
+  if (typeof softPushActor !== 'function' || !PLAYER || !G?.actors) return;
+  const actors = G.actors;
+  const r = PLAYER.radius * 1.7;
+  const r2 = r * r;
+  for (let i = 0; i < actors.length; i++) {
+    for (let j = i + 1; j < actors.length; j++) {
+      const a = actors[i];
+      const b = actors[j];
+      if (!a.alive || !b.alive) continue;
+      if (a.remote && b.remote) continue;
+      const dx = b.pos.x - a.pos.x;
+      const dz = b.pos.z - a.pos.z;
+      const dy = b.pos.y - a.pos.y;
+      const d2 = dx * dx + dz * dz;
+      if (d2 < r2 && Math.abs(dy) < 1.2) {
+        const ka = a.remote ? 0 : (b.remote ? 1 : 0.5);
+        const kb = b.remote ? 0 : (a.remote ? 1 : 0.5);
+        const d = Math.sqrt(d2);
+        const push = r - d;
+        const nx = d > 1e-4 ? dx / d : 1;
+        const nz = d > 1e-4 ? dz / d : 0;
+        softPushActor(G.physics, PLAYER, a, -nx * push * ka, -nz * push * ka);
+        softPushActor(G.physics, PLAYER, b, nx * push * kb, nz * push * kb);
+      }
+    }
+  }
+}
+
+function computeTickDistribution(tickDurations, ticksRun) {
+  if (!(ticksRun > 0)) return { tickMsMedian: 0, tickMsP95: 0 };
+  const sorted = tickDurations.subarray(0, ticksRun).sort();
+  const mid = ticksRun >> 1;
+  const median = (ticksRun & 1) === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) * 0.5;
+  return {
+    tickMsMedian: round4(median),
+    tickMsP95: round4(quantile(sorted, 0.95)),
+  };
+}
+
 export function runMatchCore(f, stageCache, task) {
   const { G, THREE } = f;
   const stageId = task.stageId ?? task.stage;
@@ -548,9 +590,11 @@ export function runMatchCore(f, stageCache, task) {
   let simWallMs = 0;
   let cpuDelta = { user: 0, system: 0 };
   let cpuTotalMs = 0;
+  const tickDurations = new Float64Array(ticks);
   try {
     const cpu0 = process.cpuUsage();
     const tSim0 = performance.now();
+    let prevTickMs = tSim0;
 
     for (let tick = 0; tick < ticks; tick++) {
       ticksRun = tick + 1;
@@ -558,6 +602,7 @@ export function runMatchCore(f, stageCache, task) {
       G.time = curSec;
       if (task.mode === 'turf') G.match.time = Math.max(0, task.durationSec - curSec);
 
+      if (typeof f.beginActorMotionTick === 'function') f.beginActorMotionTick(G.actors);
       if (rankedWorld) rankedWorld.beforeActors(ranked, STEP);
       for (let i = 0; i < 8; i++) {
         bots[i].b._nativeTraversalHandled = false;
@@ -567,8 +612,8 @@ export function runMatchCore(f, stageCache, task) {
         }
       }
       for (let i = 0; i < 8; i++) bots[i].a.update(STEP);
+      applyActorSoftPush(G, f.PLAYER, f.softPushActor);
       G.projectiles.update(STEP);
-      G.paint.advanceSimulation(STEP);
 
       if (ranked) {
         const frame = f.buildFrame(G.match, { ...f.installedRuntime, G, THREE });
@@ -582,6 +627,9 @@ export function runMatchCore(f, stageCache, task) {
         rankedWorld.update(ranked, STEP);
         rankedEffects.update(STEP);
       }
+
+      // Production clock.mjs calls paint.advanceSimulation after advanceMatchInterval (projectiles + ranked).
+      G.paint.advanceSimulation(STEP);
 
       for (let i = 0; i < 8; i++) {
         if (bots[i].a.alive) aliveTicks[i]++;
@@ -597,10 +645,14 @@ export function runMatchCore(f, stageCache, task) {
         };
       }
 
+      const tickNowMs = performance.now();
+      tickDurations[tick] = tickNowMs - prevTickMs;
+      prevTickMs = tickNowMs;
+
       if (ranked && ranked.winner !== null) break;
     }
 
-    simWallMs = performance.now() - tSim0;
+    simWallMs = prevTickMs - tSim0;
     cpuDelta = process.cpuUsage(cpu0);
     cpuTotalMs = (cpuDelta.user + cpuDelta.system) / 1000;
 
@@ -613,6 +665,7 @@ export function runMatchCore(f, stageCache, task) {
   const teamOwnedCells = [0, 1].map((t) => Number(G.paint.counts?.[t] ?? 0));
   const actorRows = buildBotResults(bots, aliveTicks, ticksRun);
   const msPerTick = round4(ticksRun > 0 ? simWallMs / ticksRun : 0);
+  const { tickMsMedian, tickMsP95 } = computeTickDistribution(tickDurations, ticksRun);
 
   return {
     id: taskId,
@@ -631,8 +684,8 @@ export function runMatchCore(f, stageCache, task) {
     simWallMs: round4(simWallMs),
     msPerTick,
     tickMsMean: msPerTick,
-    tickMsMedian: msPerTick,
-    tickMsP95: msPerTick,
+    tickMsMedian,
+    tickMsP95,
     cpuAuxUserMs: round4(cpuDelta.user / 1000),
     cpuAuxSysMs: round4(cpuDelta.system / 1000),
     cpuAuxTotalMs: round4(cpuTotalMs),
@@ -684,8 +737,10 @@ export async function runMatchTraced(f, stageCache, task) {
 
   let simWallMs = 0;
   let traceSummary = null;
+  const tickDurations = new Float64Array(ticks);
   try {
     const tSim0 = performance.now();
+    let prevTickMs = tSim0;
 
     for (let tick = 0; tick < ticks; tick++) {
       ticksRun = tick + 1;
@@ -695,6 +750,7 @@ export async function runMatchTraced(f, stageCache, task) {
 
       if (typeof tracer.beforeTick === 'function') tracer.beforeTick(tick, curSec);
 
+      if (typeof f.beginActorMotionTick === 'function') f.beginActorMotionTick(G.actors);
       if (rankedWorld) rankedWorld.beforeActors(ranked, STEP);
       for (let i = 0; i < 8; i++) {
         bots[i].b._nativeTraversalHandled = false;
@@ -704,8 +760,8 @@ export async function runMatchTraced(f, stageCache, task) {
         }
       }
       for (let i = 0; i < 8; i++) bots[i].a.update(STEP);
+      applyActorSoftPush(G, f.PLAYER, f.softPushActor);
       G.projectiles.update(STEP);
-      G.paint.advanceSimulation(STEP);
 
       if (ranked) {
         const frame = f.buildFrame(G.match, { ...f.installedRuntime, G, THREE });
@@ -719,6 +775,8 @@ export async function runMatchTraced(f, stageCache, task) {
         rankedWorld.update(ranked, STEP);
         rankedEffects.update(STEP);
       }
+
+      G.paint.advanceSimulation(STEP);
 
       for (let i = 0; i < 8; i++) {
         if (bots[i].a.alive) aliveTicks[i]++;
@@ -736,10 +794,14 @@ export async function runMatchTraced(f, stageCache, task) {
         };
       }
 
+      const tickNowMs = performance.now();
+      tickDurations[tick] = tickNowMs - prevTickMs;
+      prevTickMs = tickNowMs;
+
       if (ranked && ranked.winner !== null) break;
     }
 
-    simWallMs = performance.now() - tSim0;
+    simWallMs = prevTickMs - tSim0;
     checkRoster();
   } finally {
     if (typeof detachTracer === 'function') detachTracer();
@@ -752,6 +814,7 @@ export async function runMatchTraced(f, stageCache, task) {
   const teamOwnedCells = [0, 1].map((t) => Number(G.paint.counts?.[t] ?? 0));
   const actorRows = buildBotResults(bots, aliveTicks, ticksRun, traceActors);
   const msPerTick = round4(ticksRun > 0 ? simWallMs / ticksRun : 0);
+  const { tickMsMedian, tickMsP95 } = computeTickDistribution(tickDurations, ticksRun);
 
   return {
     id: taskId,
@@ -770,8 +833,8 @@ export async function runMatchTraced(f, stageCache, task) {
     simWallMs: round4(simWallMs),
     msPerTick,
     tickMsMean: msPerTick,
-    tickMsMedian: msPerTick,
-    tickMsP95: msPerTick,
+    tickMsMedian,
+    tickMsP95,
     rosterEntries: G.actors.length,
     uniqueActors: new Set(G.actors).size,
     teamSizes: [0, 1].map((t) => G.actors.filter((a) => a.team === t).length),
@@ -975,7 +1038,7 @@ function computeHarnessBundleSha256() {
   return hash.digest('hex');
 }
 
-function buildMeta(opts, totalWallSec, seedNamespace = null) {
+function buildMeta(opts, totalWallSec, seedNamespace = null, extra = {}) {
   return {
     command: process.argv.join(' '),
     ...sourceIdentity(opts.repo),
@@ -987,12 +1050,14 @@ function buildMeta(opts, totalWallSec, seedNamespace = null) {
     totalMemMB: Math.round(os.totalmem() / 1048576),
     mode: opts.mode,
     cohort: opts.cohort,
+    scheduleVersion: extra.scheduleVersion ?? null,
     split: opts.split,
     seedNamespace,
     appearances: opts.cohort === 'ranked' ? null : opts.appearances,
     rankedPairsPerMode: opts.cohort === 'ranked' ? opts.rankedPairs : null,
     modes: opts.cohort === 'ranked' ? (opts.modes || ['zones', 'tower', 'rainmaker', 'clams']) : null,
     stages: opts.cohort === 'ranked' ? (opts.stages || ['tidewater', 'kelpline', 'halyard', 'cargo', 'scorch']) : null,
+    coverage: extra.coverage ?? null,
     pairing: opts.pairing,
     durationSec: opts.seconds,
     zonesDurationSec: opts.zonesSeconds,
@@ -1058,13 +1123,20 @@ export async function runBench(opts) {
   }
   tasks = tasks.map((t) => ({ ...t, taskId: t.taskId ?? t.id, stageId: t.stageId ?? t.stage }));
 
+  const scheduleMeta = {
+    scheduleVersion: opts.cohort === 'ranked' ? cohortsMod.RANKED_SCHEDULE_VERSION : 1,
+    coverage: typeof cohortsMod.summarizeScheduleCoverage === 'function'
+      ? cohortsMod.summarizeScheduleCoverage(tasks)
+      : null,
+  };
+
   let payload;
   if (opts.mode === 'abba-cpu') {
     const abba = await runAbbaCpu(opts, tasks);
     const totalWallSec = round2((performance.now() - tAll) / 1000);
     payload = {
       schema: 1,
-      meta: buildMeta(opts, totalWallSec, seedNamespace),
+      meta: buildMeta(opts, totalWallSec, seedNamespace, scheduleMeta),
       abba,
     };
   } else {
@@ -1075,7 +1147,7 @@ export async function runBench(opts) {
       : null;
     payload = {
       schema: 1,
-      meta: buildMeta(opts, totalWallSec, seedNamespace),
+      meta: buildMeta(opts, totalWallSec, seedNamespace, scheduleMeta),
       stats,
       matches,
     };

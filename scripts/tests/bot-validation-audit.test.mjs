@@ -638,38 +638,97 @@ test('Audit documentation: ranked-autonomy-integration.test.mjs shares a single 
 
 test('Audit upstream-lock: inkwave-public/ has zero direct modifications on this branch', async () => {
   const { execFileSync } = await import('node:child_process');
-  const baseSha = process.env.BOT_AUDIT_BASE_SHA || 'origin/main';
+  const { createHash } = await import('node:crypto');
   const targetRepo = process.env.BOT_AUDIT_REPO || ROOT;
-  // Always check working-tree/staged changes in addition to committed branch diff.
+
+  // Layer 1: Direct SHA-256 verification of all files pinned in patches/splatoon3/upstream-lock.json
+  // (independent of git branch topology or main ref position).
+  const lockPath = path.join(targetRepo, 'patches/splatoon3/upstream-lock.json');
+  assert.ok(fs.existsSync(lockPath), `Missing upstream-lock.json at ${lockPath}`);
+  const lockJson = JSON.parse(fs.readFileSync(lockPath, 'utf8'));
+  const lockedEntries = Object.entries(lockJson?.files || {});
+  assert.ok(lockedEntries.length > 0, 'upstream-lock.json must pin at least one upstream file');
+  for (const [relPath, expectedSha] of lockedEntries) {
+    const absPath = path.join(targetRepo, 'inkwave-public', relPath);
+    assert.ok(fs.existsSync(absPath), `Missing upstream-locked file: inkwave-public/${relPath}`);
+    const actualSha = createHash('sha256').update(fs.readFileSync(absPath)).digest('hex');
+    assert.equal(
+      actualSha,
+      expectedSha,
+      `SHA-256 mismatch on upstream-locked inkwave-public/${relPath}: expected ${expectedSha}, got ${actualSha}`,
+    );
+  }
+
+  // Layer 2: Working-tree + fail-closed git diff check covering ALL files under inkwave-public/
+  // (including files not listed in upstream-lock.json, such as src/game/bots.js).
   const statusOut = execFileSync('git', ['-C', targetRepo, 'status', '--porcelain', '--', 'inkwave-public/'], {
     encoding: 'utf8',
   }).trim();
   assert.equal(statusOut, '', `Uncommitted edits to upstream-locked inkwave-public/ are forbidden: ${statusOut}`);
 
-  // Resolve base commit strictly (fail closed if no valid base ref exists).
-  const hasCommit = (ref) => {
+  const resolveRev = (ref) => {
     try {
-      execFileSync('git', ['-C', targetRepo, 'rev-parse', '--verify', `${ref}^{commit}`], { stdio: 'pipe' });
-      return true;
+      return execFileSync('git', ['-C', targetRepo, 'rev-parse', '--verify', `${ref}^{commit}`], {
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+      }).trim();
     } catch {
-      return false;
+      return null;
     }
   };
-  let diffRange = null;
-  if (process.env.BOT_AUDIT_BASE_SHA) {
-    if (!hasCommit(baseSha)) {
-      throw new Error(`Explicit BOT_AUDIT_BASE_SHA=${baseSha} could not be resolved`);
+  const mergeBase = (a, b) => {
+    try {
+      return execFileSync('git', ['-C', targetRepo, 'merge-base', a, b], {
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+      }).trim();
+    } catch {
+      return null;
     }
-    diffRange = `${baseSha}...HEAD`;
-  } else if (hasCommit('origin/main')) {
-    diffRange = 'origin/main...HEAD';
-  } else if (hasCommit('main')) {
-    diffRange = 'main...HEAD';
-  } else if (hasCommit('HEAD^2') && hasCommit('HEAD^1')) {
-    diffRange = 'HEAD^1..HEAD';
+  };
+
+  const headSha = resolveRev('HEAD');
+  assert.ok(headSha, 'Could not resolve HEAD commit');
+  const explicitBase = process.env.BOT_AUDIT_BASE_SHA || process.env.GITHUB_BASE_SHA || '';
+  let diffRange = null;
+
+  if (explicitBase) {
+    const baseSha = resolveRev(explicitBase);
+    if (!baseSha) {
+      throw new Error(`Explicit BOT_AUDIT_BASE_SHA/GITHUB_BASE_SHA=${explicitBase} could not be resolved`);
+    }
+    const mb = mergeBase(baseSha, headSha);
+    if (!mb || mb === headSha) {
+      throw new Error(`Upstream-lock check failed closed: base ${explicitBase} contains HEAD (${headSha}), producing an empty diff range`);
+    }
+    diffRange = `${mb}..HEAD`;
   } else {
-    throw new Error('Upstream-lock check failed closed: neither origin/main, main, nor PR merge parent HEAD^1/HEAD^2 is available');
+    for (const candidateRef of ['origin/main', 'main']) {
+      const refSha = resolveRev(candidateRef);
+      if (!refSha) continue;
+      const mb = mergeBase(refSha, headSha);
+      // Reject base refs that already contain HEAD (e.g. post-merge main), which would silently produce an empty diff.
+      if (mb && mb !== headSha) {
+        diffRange = `${mb}..HEAD`;
+        break;
+      }
+    }
+    if (!diffRange && resolveRev('HEAD^2') && resolveRev('HEAD^1')) {
+      diffRange = 'HEAD^1..HEAD';
+    }
   }
+
+  if (!diffRange) {
+    throw new Error(
+      'Upstream-lock check failed closed: no strict ancestor base commit found (origin/main or main contains HEAD); set BOT_AUDIT_BASE_SHA explicitly',
+    );
+  }
+
+  const commitCount = Number(execFileSync('git', ['-C', targetRepo, 'rev-list', '--count', diffRange], {
+    encoding: 'utf8',
+  }).trim());
+  assert.ok(commitCount > 0, `Upstream-lock check failed closed: diffRange ${diffRange} contains 0 commits`);
+
   const diffOut = execFileSync('git', ['-C', targetRepo, 'diff', '--name-only', diffRange, '--', 'inkwave-public/'], {
     encoding: 'utf8',
   }).trim();

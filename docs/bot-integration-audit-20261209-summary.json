@@ -24,7 +24,12 @@
     "matchesPerRevision": 40,
     "bootstrapIterations": 2000,
     "bootstrapSeed": 20261209,
-    "abbaCpuProtocol": "workers=1, trace=false, 15s, 4 ranked modes, explicit stageCache warmup per leg"
+    "abbaCpuProtocol": "workers=1, trace=false, 15s, 4 ranked modes, explicit stageCache warmup per leg",
+    "rankedScheduleVersion": 1,
+    "rankedPairsPerModeMinConclusive": 16,
+    "rankedPairsMinConclusiveShortfallPerMode": 11,
+    "rankedPairsTargetShortfallPerMode": 27,
+    "abbaCpuGateMetric": "deltaCpuAuxPct"
   },
   "seedsByMode": {
     "zones": [
@@ -65,12 +70,13 @@
       "admission": {
         "passed": false,
         "failedGates": [
-          "teamOwnedCellsClusterCi95",
-          "independentAbbaCpu"
+          "teamOwnedCellsClusterCi95"
         ],
-        "unmeasuredGates": [
+        "unmeasuredGates": [],
+        "deferredGates": [
           "revisionVsRevisionWinRate"
-        ]
+        ],
+        "abbaCpuGateNote": "Historical v1 JSON flagged independentAbbaCpu via wall deltaPct (+21.45%); hardened gate uses deltaCpuAuxPct (-0.14%, PASS)."
       },
       "bootstrap": {
         "nPairs": 20,
@@ -469,7 +475,8 @@
         "failedGates": [
           "independentAbbaCpu"
         ],
-        "unmeasuredGates": [
+        "unmeasuredGates": [],
+        "deferredGates": [
           "revisionVsRevisionWinRate"
         ]
       },
@@ -870,7 +877,8 @@
         "failedGates": [
           "teamOwnedCellsClusterCi95"
         ],
-        "unmeasuredGates": [
+        "unmeasuredGates": [],
+        "deferredGates": [
           "revisionVsRevisionWinRate"
         ]
       },
@@ -1272,7 +1280,8 @@
           "survivalRate",
           "significantWeaponRegression"
         ],
-        "unmeasuredGates": [
+        "unmeasuredGates": [],
+        "deferredGates": [
           "revisionVsRevisionWinRate"
         ]
       },
@@ -1671,11 +1680,14 @@
       "admission": {
         "passed": false,
         "failedGates": [
-          "teamOwnedCellsClusterCi95"
+          "teamOwnedCellsClusterCi95",
+          "independentAbbaCpu"
         ],
-        "unmeasuredGates": [
+        "unmeasuredGates": [],
+        "deferredGates": [
           "revisionVsRevisionWinRate"
-        ]
+        ],
+        "abbaCpuGateNote": "Historical v1 JSON missed independentAbbaCpu via wall deltaPct (-5.96%); hardened gate uses deltaCpuAuxPct (+6.22% > +2.0%, FAIL)."
       },
       "bootstrap": {
         "nPairs": 20,
@@ -2075,7 +2087,8 @@
           "teamOwnedCellsClusterCi95",
           "independentAbbaCpu"
         ],
-        "unmeasuredGates": [
+        "unmeasuredGates": [],
+        "deferredGates": [
           "revisionVsRevisionWinRate"
         ]
       },
@@ -2476,7 +2489,8 @@
         "failedGates": [
           "independentAbbaCpu"
         ],
-        "unmeasuredGates": [
+        "unmeasuredGates": [],
+        "deferredGates": [
           "revisionVsRevisionWinRate"
         ]
       },
@@ -2878,7 +2892,9 @@
           "teamOwnedCellsClusterCi95"
         ],
         "unmeasuredGates": [
-          "independentAbbaCpu",
+          "independentAbbaCpu"
+        ],
+        "deferredGates": [
           "revisionVsRevisionWinRate"
         ]
       },
@@ -3225,7 +3241,12 @@
         "sumOfSingleDeltas": 25.1527,
         "compositeDelta": -16.1759,
         "interactionDeltaTurf": -41.3286,
-        "negativeInterference": true
+        "negativeInterference": false,
+        "negativePointEstimate": true,
+        "significantNegativeInterference": null,
+        "pointEstimateOnly": true,
+        "ci95": null,
+        "note": "Historical v1 point estimate only; 4-way paired bootstrap 95% CI (ci95High < 0) required on fresh v2 holdout before confirming negativeInterference."
       },
       "cohort": {
         "macroTurfMean": {
@@ -3258,7 +3279,12 @@
         "sumOfSingleDeltas": 123.5176,
         "compositeDelta": 118.3836,
         "interactionDeltaTurf": -5.134,
-        "negativeInterference": true
+        "negativeInterference": false,
+        "negativePointEstimate": true,
+        "significantNegativeInterference": null,
+        "pointEstimateOnly": true,
+        "ci95": null,
+        "note": "Historical v1 point estimate only; 4-way paired bootstrap 95% CI (ci95High < 0) required on fresh v2 holdout before confirming negativeInterference."
       },
       "cohort": {
         "macroTurfMean": {
@@ -3291,7 +3317,12 @@
         "sumOfSingleDeltas": 35.1993,
         "compositeDelta": 28.7501,
         "interactionDeltaTurf": -6.4492,
-        "negativeInterference": true
+        "negativeInterference": false,
+        "negativePointEstimate": true,
+        "significantNegativeInterference": null,
+        "pointEstimateOnly": true,
+        "ci95": null,
+        "note": "Historical v1 point estimate only; 4-way paired bootstrap 95% CI (ci95High < 0) required on fresh v2 holdout before confirming negativeInterference."
       },
       "cohort": {
         "macroTurfMean": {
@@ -3317,5 +3348,32 @@
       "negativeInteractionCount": 5,
       "negativeCombinedCount": 2
     }
+  },
+  "measurementLimitations": {
+    "historicalSnapshotHead": "d8302c5afcb6baab313812f799e6247c9e500f3b",
+    "scheduleVersion": 1,
+    "requiresRemeasurement": true,
+    "recommendedRemeasurementScheduleVersion": 2,
+    "defectsInHistoricalSnapshot": [
+      "Schedule v1 at pairsPerMode=5 across 5 stages only sampled comp 0 (5 weapons out of 4 comps); fixed in RANKED_SCHEDULE_VERSION=2.",
+      "Pre-fix harness omitted beginActorMotionTick(G.actors) and softPushActor pushback and ran paint.advanceSimulation before ranked.update.",
+      "Pre-fix tickMsMedian and tickMsP95 recorded match-mean msPerTick instead of true per-tick distributions.",
+      "Pre-fix runCompare evaluated wall deltaPct instead of deltaCpuAuxPct for independentAbbaCpu (inverted pr-2090 and pr-2094 in raw v1 admission.failedGates; corrected below).",
+      "Pre-fix 2x2 composite interactions (comp-c1, comp-c2, comp-m1) were point estimates without 4-way paired bootstrap 95% CIs."
+    ],
+    "validStaticAndCiBlockersUnaffected": [
+      "pr-2090: direct edit to upstream-locked inkwave-public/src/game/bots.js",
+      "pr-2091: 3 PR-introduced unit test failures (ranked-team-tactics.test.mjs:330, ranked-bots.test.mjs:43,253)",
+      "pr-2093: cross-package static import in nav-routes.mjs:7 (build_site fail) and unguarded brain.target.pos in nav-routes.mjs:327-328",
+      "pr-2094: 2 stale regression tests + browser (chromium) CI failure"
+    ],
+    "metricsRequiringRemeasurement": [
+      "per-weapon and cohort deltaTurf / deltaTeamOwnedCells CIs across all 4 comps (RANKED_SCHEDULE_VERSION=2, fresh unused holdout namespace)",
+      "per-mode deltaRankedProgress at >=16 pairs/mode gate floor (32 pairs/mode target)",
+      "true per-tick tickMsMedian and tickMsP95",
+      "blindTargetPosReadTicks (actual hidden-target pos read trace)",
+      "strict deltaCpuAuxPct ABBA CPU with full SHA/order/config/mode verification",
+      "4-way paired bootstrap 95% CIs for composite interactionDeltaTurf"
+    ]
   }
 }

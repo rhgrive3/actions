@@ -50,11 +50,119 @@ function makeMatch({
   };
 }
 
-function makeSyntheticReceipt(label, matches) {
+function makeSyntheticReceipt(label, matches, metaExtra = {}) {
   return {
     schema: 1,
-    meta: { cohort: label, gitSha: `sha-${label}` },
+    meta: { cohort: label, gitSha: `sha-${label}`, ...metaExtra },
     matches,
+  };
+}
+
+function makeFlippedPair({
+  blockId,
+  mode = 'turf',
+  stageId,
+  seed,
+  durationSec = 90,
+  msPerTick = 3.1,
+  team0Bots,
+  team1Bots,
+  teamOwnedCells = [1200, 1000],
+  ranked = null,
+  snapshot45 = null,
+}) {
+  const f0 = makeMatch({
+    taskId: `${blockId}_f0`,
+    blockId,
+    mode,
+    stageId,
+    seed,
+    durationSec,
+    flip: 0,
+    msPerTick,
+    team0Bots,
+    team1Bots,
+    teamOwnedCells,
+    snapshot45,
+  });
+  const f1 = makeMatch({
+    taskId: `${blockId}_f1`,
+    blockId,
+    mode,
+    stageId,
+    seed,
+    durationSec,
+    flip: 1,
+    msPerTick,
+    team0Bots: team1Bots,
+    team1Bots: team0Bots,
+    teamOwnedCells: [teamOwnedCells[1], teamOwnedCells[0]],
+    snapshot45: snapshot45 ? {
+      actors: snapshot45.actors.map((a) => ({ ...a, team: 1 - a.team })),
+    } : null,
+  });
+  if (ranked) {
+    f0.ranked = { ...ranked };
+    f1.ranked = {
+      ...ranked,
+      winner: ranked.winner === 0 ? 1 : (ranked.winner === 1 ? 0 : ranked.winner),
+      counts: Array.isArray(ranked.counts) ? [ranked.counts[1], ranked.counts[0]] : ranked.counts,
+      penalties: Array.isArray(ranked.penalties) ? [ranked.penalties[1], ranked.penalties[0]] : ranked.penalties,
+    };
+  }
+  return [f0, f1];
+}
+
+function makeValidAbbaPayload({
+  baseSha,
+  candSha,
+  deltaCpuAuxPct = 0.2,
+  deltaPct = 0.1,
+  cohort = 'ranked',
+  modes = ['zones', 'tower', 'rainmaker', 'clams'],
+  abbaRounds = 1,
+  workers = 1,
+  trace = false,
+  smoke = false,
+  repoADirty = false,
+  repoBDirty = false,
+  legSides = null,
+}) {
+  const pattern = legSides ?? Array.from({ length: abbaRounds * 4 }, (_, i) => ['A', 'B', 'B', 'A'][i % 4]);
+  const legs = pattern.map((side, i) => ({
+    leg: i + 1,
+    side,
+    gitSha: side === 'A' ? baseSha : candSha,
+    gitDirty: side === 'A' ? repoADirty : repoBDirty,
+    totalMatches: modes.length * 2,
+    meanMsPerTick: 2.0,
+    meanCpuAuxMsPerTick: 1.5,
+  }));
+  const byMode = {};
+  for (const m of modes) {
+    byMode[m] = { matchesPerSide: abbaRounds * 2, deltaPct, deltaCpuAuxPct };
+  }
+  return {
+    schema: 1,
+    meta: {
+      mode: 'abba-cpu',
+      cohort,
+      split: 'dev',
+      modes,
+      durationSec: 15,
+      workers,
+      trace,
+      smoke,
+    },
+    abba: {
+      repoA: { gitSha: baseSha, gitDirty: repoADirty },
+      repoB: { gitSha: candSha, gitDirty: repoBDirty },
+      abbaRounds,
+      deltaPct,
+      deltaCpuAuxPct,
+      legs,
+      byMode,
+    },
   };
 }
 
@@ -189,15 +297,15 @@ test('K/D sum ratio and smoothed geometric mean stay finite with 0 kills and 0 d
 
 test('Cluster paired bootstrap is deterministic for same seed and flags inconclusive below MIN_PAIRS_FOR_CONCLUSIVE', () => {
   assert.ok(MIN_PAIRS_FOR_CONCLUSIVE >= 16);
-  const fewMatches = [0, 1, 2, 3].map((i) => makeMatch({
-    taskId: `p_${i}`,
+  const fewMatches = [0, 1, 2, 3].flatMap((i) => makeFlippedPair({
+    blockId: `p_${i}`,
     stageId: 'scorch',
     seed: 10 + i,
     team0Bots: [{ weaponId: 'shooter', engineStatsTurf: 1000, splats: 2, deaths: 1 }],
     team1Bots: [{ weaponId: 'charger', engineStatsTurf: 500, splats: 1, deaths: 1 }],
   }));
-  const fewCand = [0, 1, 2, 3].map((i) => makeMatch({
-    taskId: `p_${i}`,
+  const fewCand = [0, 1, 2, 3].flatMap((i) => makeFlippedPair({
+    blockId: `p_${i}`,
     stageId: 'scorch',
     seed: 10 + i,
     team0Bots: [{ weaponId: 'shooter', engineStatsTurf: 1000, splats: 2, deaths: 1 }],
@@ -216,8 +324,8 @@ test('Ablation detects negative interaction I = (AB - Base) - ((A - Base) + (B -
   const stages = ['tidewater', 'kelpline', 'halyard', 'cargo', 'scorch'];
   const build = (label, chargerTurf, brushTurf) => makeSyntheticReceipt(
     label,
-    stages.map((stageId, i) => makeMatch({
-      taskId: `ab_${i}`,
+    stages.flatMap((stageId, i) => makeFlippedPair({
+      blockId: `ab_${i}`,
       stageId,
       seed: 500 + i,
       team0Bots: [
@@ -314,8 +422,8 @@ test('CLI --mode compare writes non-empty JSON, multi-row CSV, and Markdown file
     const outMd = path.join(tmpDir, 'out.md');
 
     const stages = ['tidewater', 'kelpline', 'halyard', 'cargo', 'scorch'];
-    const mkMatches = (turfCharger) => stages.map((st, i) => makeMatch({
-      taskId: `cli_${i}`,
+    const mkMatches = (turfCharger) => stages.flatMap((st, i) => makeFlippedPair({
+      blockId: `cli_${i}`,
       stageId: st,
       seed: 800 + i,
       team0Bots: [
@@ -382,8 +490,8 @@ test('mismatched paired seed, stage, duration, mode, flip or roster cannot suppo
 
 test('ranked bootstrap excludes non-overlapping completed games; unobserved weapon interactions are null', async () => {
   const {clusterPairedBootstrap,aggregateRunMetrics,computeAblationInteraction} = await import('../benchmarks/lib/bot-validation-stats.mjs');
-  const m = (id, winner) => ({...makeMatch({taskId:id,stageId:'cargo',seed:1,team0Bots:[{weaponId:'charger',engineStatsTurf:600}],team1Bots:[{weaponId:'shooter',engineStatsTurf:1000}]}),mode:'tower',ranked:{winner}});
-  const b=[m('b1',0),m('b2',null)],c=[m('b1',null),m('b2',1)];
+  const m = (id, winner) => makeFlippedPair({blockId:id,mode:'tower',stageId:'cargo',seed:1,team0Bots:[{weaponId:'charger',engineStatsTurf:600}],team1Bots:[{weaponId:'shooter',engineStatsTurf:1000}],ranked:{winner}});
+  const b=[...m('b1',0),...m('b2',null)],c=[...m('b1',null),...m('b2',1)];
   assert.equal(clusterPairedBootstrap(b,c,{iterations:20}).byWeapon.charger.deltaWinRate.mean,null);
   const a=aggregateRunMetrics(b,{targetWeaponIds:['charger','s3-spinner-hyper']});
   assert.equal(computeAblationInteraction(a,a,a,a).byWeapon['s3-spinner-hyper'].turfMean,null);
@@ -394,10 +502,10 @@ test('mixed ranked durations cannot imply a duration effect', () => {
   assert.equal(runCompare(b,b,{iterations:10}).durationComparison,null);
 });
 test('AB regressions remain visible when a separate A comparison is unpaired', () => {
-  const m=(id,turf)=>makeMatch({taskId:id,stageId:'cargo',seed:1,team0Bots:[{weaponId:'charger',engineStatsTurf:turf}],team1Bots:[{weaponId:'shooter',engineStatsTurf:1000}]});
-  const base=makeSyntheticReceipt('base',[m('b1',600)]);
-  const a=makeSyntheticReceipt('a',[m('b2',600)]);
-  const ab=makeSyntheticReceipt('ab',[m('b1',300)]);
+  const m=(id,turf)=>makeFlippedPair({blockId:id,stageId:'cargo',seed:1,team0Bots:[{weaponId:'charger',engineStatsTurf:turf}],team1Bots:[{weaponId:'shooter',engineStatsTurf:1000}]});
+  const base=makeSyntheticReceipt('base',m('b1',600));
+  const a=makeSyntheticReceipt('a',m('b2',600));
+  const ab=makeSyntheticReceipt('ab',m('b1',300));
   const r=runAblation(base,a,base,ab,{iterations:10});
   assert.equal(r.interactionAvailable,false);
   assert.equal(r.combinedAvailable,true);
@@ -406,14 +514,15 @@ test('AB regressions remain visible when a separate A comparison is unpaired', (
 
 test('one common completed ranked block is insufficient for a win-rate confidence interval', async () => {
   const {clusterPairedBootstrap}=await import('../benchmarks/lib/bot-validation-stats.mjs');
-  const m=(i,winner,turf)=>({...makeMatch({taskId:'b'+i,stageId:'cargo',seed:i,team0Bots:[{weaponId:'charger',engineStatsTurf:turf}],team1Bots:[{weaponId:'shooter',engineStatsTurf:1000}]}),mode:'tower',ranked:{winner}});
-  const b=Array.from({length:20},(_,i)=>m(i,i===0?0:null,600));
-  const c=Array.from({length:20},(_,i)=>m(i,i===0?1:null,700));
+  const m=(i,winner,turf)=>makeFlippedPair({blockId:'b'+i,mode:'tower',stageId:'cargo',seed:i,team0Bots:[{weaponId:'charger',engineStatsTurf:turf}],team1Bots:[{weaponId:'shooter',engineStatsTurf:1000}],ranked:{winner}});
+  const b=Array.from({length:20},(_,i)=>m(i,i===0?0:null,600)).flat();
+  const c=Array.from({length:20},(_,i)=>m(i,i===0?1:null,700)).flat();
   const w=clusterPairedBootstrap(b,c,{iterations:100}).byWeapon.charger;
   assert.equal(w.deltaWinRate.mean,-1);
   assert.equal(w.deltaWinRate.ciLow,null);
   assert.equal(w.deltaWinRate.ciHigh,null);
-  assert.deepEqual(w.winSampleAdequacy,{blockCount:1,inconclusive:true});
+  assert.equal(w.winSampleAdequacy.blockCount,1);
+  assert.equal(w.winSampleAdequacy.inconclusive,true);
 });
 
 test('ranked 4-mode stratification emits per-mode 95% CIs and explicit 32-pair shortfall', () => {
@@ -425,25 +534,21 @@ test('ranked 4-mode stratification emits per-mode 95% CIs and explicit 32-pair s
     for (const mode of modes) {
       for (const stage of stages) {
         const bonus = mode === 'zones' ? bonusZones : 0;
-        for (const flip of [0, 1]) {
-          out.push(makeMatch({
-            taskId: `r_${mode}_${idx}_f${flip}`,
-            blockId: `r_${mode}_${idx}`,
-            mode,
-            stageId: stage,
-            seed: 5000 + idx,
-            flip,
-            durationSec: 90,
-            team0Bots: [
-              { weaponId: 'shooter', engineStatsTurf: 1000, splats: 2, deaths: 2 },
-              { weaponId: 'charger', engineStatsTurf: 500 + bonus, splats: 2, deaths: 1 },
-            ],
-            team1Bots: [
-              { weaponId: 'shooter', engineStatsTurf: 1000, splats: 2, deaths: 2 },
-              { weaponId: 's3-brush-normal', engineStatsTurf: 600 + bonus, splats: 1, deaths: 2 },
-            ],
-          }));
-        }
+        out.push(...makeFlippedPair({
+          blockId: `r_${mode}_${idx}`,
+          mode,
+          stageId: stage,
+          seed: 5000 + idx,
+          durationSec: 90,
+          team0Bots: [
+            { weaponId: 'shooter', engineStatsTurf: 1000, splats: 2, deaths: 2 },
+            { weaponId: 'charger', engineStatsTurf: 500 + bonus, splats: 2, deaths: 1 },
+          ],
+          team1Bots: [
+            { weaponId: 'shooter', engineStatsTurf: 1000, splats: 2, deaths: 2 },
+            { weaponId: 's3-brush-normal', engineStatsTurf: 600 + bonus, splats: 1, deaths: 2 },
+          ],
+        }));
         idx++;
       }
     }
@@ -461,12 +566,10 @@ test('ranked 4-mode stratification emits per-mode 95% CIs and explicit 32-pair s
 });
 
 test('verdict reports regressed before denominator_contaminated and zero-iteration bootstrap is non-significant', () => {
-  const mk = (shooterTurf, chargerTurf) => Array.from({ length: 18 }, (_, i) => [0, 1].map((flip) => makeMatch({
-    taskId: `v_${i}_f${flip}`,
+  const mk = (shooterTurf, chargerTurf) => Array.from({ length: 18 }, (_, i) => makeFlippedPair({
     blockId: `v_${i}`,
     stageId: ['tidewater', 'kelpline', 'halyard', 'cargo', 'scorch'][i % 5],
     seed: 9000 + i,
-    flip,
     durationSec: 90,
     team0Bots: [
       { weaponId: 'shooter', engineStatsTurf: shooterTurf, splats: 2, deaths: 2 },
@@ -476,7 +579,7 @@ test('verdict reports regressed before denominator_contaminated and zero-iterati
       { weaponId: 'shooter', engineStatsTurf: shooterTurf, splats: 2, deaths: 2 },
       { weaponId: 's3-brush-mini', engineStatsTurf: chargerTurf, splats: 2, deaths: 2 },
     ],
-  }))).flat();
+  })).flat();
 
   const reg = runCompare(makeSyntheticReceipt('base', mk(1000, 600)), makeSyntheticReceipt('cand', mk(940, 450)), { seed: 11, iterations: 200 });
   assert.equal(reg.diagnosticVerdict, 'regressed');
@@ -488,12 +591,10 @@ test('verdict reports regressed before denominator_contaminated and zero-iterati
 });
 
 test('runMultiAblation computes N-way interaction and rejects zero-gain PRs', () => {
-  const mk = (chargerTurf) => Array.from({ length: 18 }, (_, i) => [0, 1].map((flip) => makeMatch({
-    taskId: `m_${i}_f${flip}`,
+  const mk = (chargerTurf) => Array.from({ length: 18 }, (_, i) => makeFlippedPair({
     blockId: `m_${i}`,
     stageId: ['tidewater', 'kelpline', 'halyard', 'cargo', 'scorch'][i % 5],
     seed: 12000 + i,
-    flip,
     durationSec: 90,
     team0Bots: [
       { weaponId: 'shooter', engineStatsTurf: 1000, splats: 2, deaths: 2 },
@@ -503,7 +604,7 @@ test('runMultiAblation computes N-way interaction and rejects zero-gain PRs', ()
       { weaponId: 'shooter', engineStatsTurf: 1000, splats: 2, deaths: 2 },
       { weaponId: 's3-brush-mini', engineStatsTurf: chargerTurf, splats: 2, deaths: 2 },
     ],
-  }))).flat();
+  })).flat();
 
   const res = runMultiAblation({
     base: makeSyntheticReceipt('base', mk(500)),
@@ -527,38 +628,28 @@ test('Round-1 regression: singleton (mode, stage) strata fall back to mode-level
   const deltas = [5, 15, 25, 35, 45];
   for (let i = 0; i < 5; i++) {
     const bid = `zones-pair-${i}`;
-    for (const flip of [false, true]) {
-      baseMatches.push({
-        id: `${bid}-${flip ? 'b' : 'a'}`,
-        blockId: bid,
-        mode: 'zones',
-        stage: stages[i],
-        seed: 1000 + i,
-        flip,
-        durationSec: 90,
-        teamOwnedCells: [4000, 4000],
-        ranked: { winner: 0, counts: [50, 80], penalties: [0, 0] },
-        actors: [
-          { team: 0, slot: 0, weaponId: 'shooter', engineStatsTurf: 500, splats: 2, deaths: 2 },
-          { team: 1, slot: 0, weaponId: 's3-charger-normal', engineStatsTurf: 400, splats: 2, deaths: 2 },
-        ],
-      });
-      candMatches.push({
-        id: `${bid}-${flip ? 'b' : 'a'}`,
-        blockId: bid,
-        mode: 'zones',
-        stage: stages[i],
-        seed: 1000 + i,
-        flip,
-        durationSec: 90,
-        teamOwnedCells: [4000 + deltas[i] * 10, 4000],
-        ranked: { winner: 0, counts: [40, 80], penalties: [0, 0] },
-        actors: [
-          { team: 0, slot: 0, weaponId: 'shooter', engineStatsTurf: 500, splats: 2, deaths: 2 },
-          { team: 1, slot: 0, weaponId: 's3-charger-normal', engineStatsTurf: 400 + deltas[i], splats: 2, deaths: 2 },
-        ],
-      });
-    }
+    baseMatches.push(...makeFlippedPair({
+      blockId: bid,
+      mode: 'zones',
+      stageId: stages[i],
+      seed: 1000 + i,
+      durationSec: 90,
+      teamOwnedCells: [4000, 4000],
+      ranked: { winner: 0, counts: [50, 80], penalties: [0, 0] },
+      team0Bots: [{ weaponId: 'shooter', engineStatsTurf: 500, splats: 2, deaths: 2 }],
+      team1Bots: [{ weaponId: 's3-charger-normal', engineStatsTurf: 400, splats: 2, deaths: 2 }],
+    }));
+    candMatches.push(...makeFlippedPair({
+      blockId: bid,
+      mode: 'zones',
+      stageId: stages[i],
+      seed: 1000 + i,
+      durationSec: 90,
+      teamOwnedCells: [4000 + deltas[i] * 10, 4000],
+      ranked: { winner: 0, counts: [40, 80], penalties: [0, 0] },
+      team0Bots: [{ weaponId: 'shooter', engineStatsTurf: 500, splats: 2, deaths: 2 }],
+      team1Bots: [{ weaponId: 's3-charger-normal', engineStatsTurf: 400 + deltas[i], splats: 2, deaths: 2 }],
+    }));
   }
   const boot = clusterPairedBootstrap(baseMatches, candMatches, { iterations: 300, seed: 77 });
   assert.equal(boot.resamplingStrataMode, 'mode');
@@ -591,8 +682,16 @@ test('Round-1 regression: zero paired blocks return null metrics and runMultiAbl
     teamOwnedCells: [4100, 4000], ranked: { winner: 0, counts: [40, 80], penalties: [0, 0] },
     actors: [{ team: 0, slot: 0, weaponId: 'shooter', engineStatsTurf: 520, splats: 2, deaths: 2 }],
   }] };
-  const cmpCpu = runCompare(baseRec, baseRec, { iterations: 20, abbaCpu: { abba: { deltaPct: 12.5 } } });
-  assert.ok(cmpCpu.admission.failedGates.includes('independentAbbaCpu'), 'Nested abbaCpu.abba.deltaPct must be evaluated');
+  const validAbbaFail = makeValidAbbaPayload({
+    baseSha: 'aaaa1111',
+    candSha: 'aaaa1111',
+    deltaCpuAuxPct: 12.5,
+    deltaPct: -1.0,
+    cohort: 'custom',
+    modes: ['zones'],
+  });
+  const cmpCpu = runCompare(baseRec, baseRec, { iterations: 20, abbaCpu: validAbbaFail });
+  assert.ok(cmpCpu.admission.failedGates.includes('independentAbbaCpu'), 'Valid abbaCpu.abba.deltaCpuAuxPct > 2% must fail independentAbbaCpu');
 
   const multi = runMultiAblation({
     base: baseRec,
@@ -610,16 +709,14 @@ test('Round-1 regression: zero paired blocks return null metrics and runMultiAbl
 
 
 test('Round-2 regression: single-block weapon (K=1) gets null CI (not significant), unobserved weapon gets null mean, and empty-arm ablation returns null cohort', () => {
-  const mk = (bid, seed, extraWeapon, extraTurf) => ({
-    id: `${bid}-0`, blockId: bid, mode: 'turf', stage: 'tidewater', seed, flip: false, durationSec: 90,
+  const mk = (bid, seed, extraWeapon, extraTurf) => makeFlippedPair({
+    blockId: bid, mode: 'turf', stageId: 'tidewater', seed, durationSec: 90,
     teamOwnedCells: [4000, 4000],
-    actors: [
-      { team: 0, slot: 0, weaponId: 'shooter', engineStatsTurf: 500, splats: 2, deaths: 2 },
-      { team: 1, slot: 0, weaponId: extraWeapon, engineStatsTurf: extraTurf, splats: 2, deaths: 2 },
-    ],
+    team0Bots: [{ weaponId: 'shooter', engineStatsTurf: 500, splats: 2, deaths: 2 }],
+    team1Bots: [{ weaponId: extraWeapon, engineStatsTurf: extraTurf, splats: 2, deaths: 2 }],
   });
-  const base = [mk('b0', 1, 'rare_w', 400), mk('b1', 2, 'common_w', 400), mk('b2', 3, 'common_w', 410), mk('b3', 4, 'common_w', 420)];
-  const cand = [mk('b0', 1, 'rare_w', 350), mk('b1', 2, 'common_w', 400), mk('b2', 3, 'common_w', 410), mk('b3', 4, 'common_w', 420)];
+  const base = [...mk('b0', 1, 'rare_w', 400), ...mk('b1', 2, 'common_w', 400), ...mk('b2', 3, 'common_w', 410), ...mk('b3', 4, 'common_w', 420)];
+  const cand = [...mk('b0', 1, 'rare_w', 350), ...mk('b1', 2, 'common_w', 400), ...mk('b2', 3, 'common_w', 410), ...mk('b3', 4, 'common_w', 420)];
   const boot = clusterPairedBootstrap(base, cand, { iterations: 100, seed: 42, targetWeaponIds: ['rare_w', 'common_w', 'missing_w'] });
   assert.equal(boot.byWeapon.rare_w.sampleAdequacy.blockCount, 1);
   assert.equal(boot.byWeapon.rare_w.deltaTurf.ciLow, null);
@@ -640,24 +737,18 @@ test('Round-2 regression: runMultiAblation preserves regressed > denominator_con
     const cand = [];
     for (let i = 0; i < pairs; i++) {
       const bid = `z-${i}`;
-      for (const flip of [false, true]) {
-        base.push({
-          id: `${bid}-${flip ? 'b' : 'a'}`, blockId: bid, mode: 'zones', stage: stages[i % 5], seed: 500 + i, flip, durationSec: 90,
-          teamOwnedCells: [4000, 4000], ranked: { winner: 0, counts: [50, 80], penalties: [0, 0] },
-          actors: [
-            { team: 0, slot: 0, weaponId: 'shooter', engineStatsTurf: 1000, splats: 2, deaths: 2 },
-            { team: 1, slot: 0, weaponId: 's3-charger-normal', engineStatsTurf: 600, splats: 2, deaths: 2 },
-          ],
-        });
-        cand.push({
-          id: `${bid}-${flip ? 'b' : 'a'}`, blockId: bid, mode: 'zones', stage: stages[i % 5], seed: 500 + i, flip, durationSec: 90,
-          teamOwnedCells: [4000, 4000], ranked: { winner: 0, counts: [45, 80], penalties: [0, 0] },
-          actors: [
-            { team: 0, slot: 0, weaponId: 'shooter', engineStatsTurf: 1000 + shooterDelta, splats: 2, deaths: 2 },
-            { team: 1, slot: 0, weaponId: 's3-charger-normal', engineStatsTurf: 600 + targetDelta, splats: 2, deaths: 2 },
-          ],
-        });
-      }
+      base.push(...makeFlippedPair({
+        blockId: bid, mode: 'zones', stageId: stages[i % 5], seed: 500 + i, durationSec: 90,
+        teamOwnedCells: [4000, 4000], ranked: { winner: 0, counts: [50, 80], penalties: [0, 0] },
+        team0Bots: [{ weaponId: 'shooter', engineStatsTurf: 1000, splats: 2, deaths: 2 }],
+        team1Bots: [{ weaponId: 's3-charger-normal', engineStatsTurf: 600, splats: 2, deaths: 2 }],
+      }));
+      cand.push(...makeFlippedPair({
+        blockId: bid, mode: 'zones', stageId: stages[i % 5], seed: 500 + i, durationSec: 90,
+        teamOwnedCells: [4000, 4000], ranked: { winner: 0, counts: [45, 80], penalties: [0, 0] },
+        team0Bots: [{ weaponId: 'shooter', engineStatsTurf: 1000 + shooterDelta, splats: 2, deaths: 2 }],
+        team1Bots: [{ weaponId: 's3-charger-normal', engineStatsTurf: 600 + targetDelta, splats: 2, deaths: 2 }],
+      }));
     }
     return { base: { label: 'base', sha: '1111', matches: base }, cand: { label: 'cand', sha: '2222', matches: cand } };
   };
@@ -668,4 +759,359 @@ test('Round-2 regression: runMultiAblation preserves regressed > denominator_con
   const underPos = mkRanked(5, 0, 80);
   const m2 = runMultiAblation({ base: underPos.base, singles: [{ id: 'under', receipt: underPos.cand }], iterations: 100 });
   assert.equal(m2.singles[0].adoptDecision, 'inconclusive');
+});
+
+test('PR#2096 Threads 1/12/21: unmeasured gates & dev split block adopt_candidate while valid holdout+ABBA improvement adopts', () => {
+  const modes = ['zones', 'tower', 'rainmaker', 'clams'];
+  const stages = ['tidewater', 'kelpline', 'halyard', 'cargo', 'scorch'];
+  const mkRanked = (deltaTurf, deltaCells, metaExtra = {}) => {
+    const out = [];
+    let idx = 0;
+    for (const mode of modes) {
+      for (let p = 0; p < 16; p++) {
+        out.push(...makeFlippedPair({
+          blockId: `h_${mode}_${p}`,
+          mode,
+          stageId: stages[p % 5],
+          seed: 30000 + idx,
+          durationSec: 90,
+          teamOwnedCells: [4000 + deltaCells, 4000 + deltaCells],
+          ranked: { winner: 0, counts: [40, 80], penalties: [0, 0] },
+          team0Bots: [
+            { weaponId: 'shooter', engineStatsTurf: 1000, splats: 2, deaths: 2, aliveTicks: 4800 },
+            { weaponId: 'charger', engineStatsTurf: 500 + deltaTurf, splats: 2, deaths: 2, aliveTicks: 4800 },
+          ],
+          team1Bots: [
+            { weaponId: 'shooter', engineStatsTurf: 1000, splats: 2, deaths: 2, aliveTicks: 4800 },
+            { weaponId: 's3-brush-normal', engineStatsTurf: 600 + deltaTurf, splats: 2, deaths: 2, aliveTicks: 4800 },
+          ],
+        }));
+        idx++;
+      }
+    }
+    return {
+      schema: 1,
+      meta: { cohort: 'ranked', scheduleVersion: 2, gitSha: deltaTurf === 0 ? 'base-sha-001' : 'cand-sha-002', ...metaExtra },
+      matches: out,
+    };
+  };
+
+  const holdoutMeta = { split: 'holdout', seedNamespace: 'holdout-20261210' };
+  const baseHoldout = mkRanked(0, 0, holdoutMeta);
+  const candHoldout = mkRanked(80, 200, holdoutMeta);
+  const validAbba = makeValidAbbaPayload({
+    baseSha: 'base-sha-001',
+    candSha: 'cand-sha-002',
+    deltaCpuAuxPct: 0.5,
+    deltaPct: 12.0,
+    cohort: 'ranked',
+    modes,
+  });
+
+  // Missing ABBA -> inconclusive, never adopt_candidate
+  const noAbbaMulti = runMultiAblation({
+    base: baseHoldout,
+    singles: [{ id: 'no-abba', receipt: candHoldout, abbaCpu: null }],
+    iterations: 200,
+    seed: 101,
+  });
+  assert.equal(noAbbaMulti.singles[0].verdict, 'inconclusive');
+  assert.equal(noAbbaMulti.singles[0].admissionPassed, false);
+  assert.equal(noAbbaMulti.singles[0].adoptDecision, 'inconclusive');
+  assert.ok(noAbbaMulti.singles[0].unmeasuredGates.includes('independentAbbaCpu'));
+
+  // Valid holdout + valid passing ABBA -> adopt_candidate (true improvement is NOT unconditionally rejected)
+  const passMulti = runMultiAblation({
+    base: baseHoldout,
+    singles: [{ id: 'good-pr', receipt: candHoldout, abbaCpu: validAbba }],
+    iterations: 200,
+    seed: 101,
+  });
+  assert.equal(passMulti.singles[0].verdict, 'improved');
+  assert.equal(passMulti.singles[0].admissionPassed, true);
+  assert.equal(passMulti.singles[0].adoptDecision, 'adopt_candidate');
+  assert.deepEqual(passMulti.singles[0].unmeasuredGates, []);
+  assert.ok(passMulti.singles[0].deferredGates.includes('revisionVsRevisionWinRate'));
+
+  // Dev split -> diagnosticVerdict='improved' but holdoutSplit unmeasured -> inconclusive, never adopt_candidate
+  const devMeta = { split: 'dev', seedNamespace: 'dev' };
+  const devMulti = runMultiAblation({
+    base: mkRanked(0, 0, devMeta),
+    singles: [{ id: 'dev-pr', receipt: mkRanked(80, 200, devMeta), abbaCpu: validAbba }],
+    iterations: 200,
+    seed: 101,
+  });
+  assert.equal(devMulti.singles[0].diagnosticVerdict, 'improved');
+  assert.equal(devMulti.singles[0].verdict, 'inconclusive');
+  assert.equal(devMulti.singles[0].adoptDecision, 'inconclusive');
+  assert.ok(devMulti.singles[0].unmeasuredGates.includes('holdoutSplit'));
+  assert.equal(devMulti.singles[0].report.splitAudit.holdoutEligible, false);
+
+  // Split mismatch throws
+  assert.throws(() => runCompare(baseHoldout, mkRanked(80, 200, devMeta), { iterations: 20 }), /split mismatch/);
+  // Schedule version mismatch throws (Thread 6)
+  assert.throws(
+    () => runCompare(mkRanked(0, 0, { ...holdoutMeta, scheduleVersion: 1 }), candHoldout, { iterations: 20 }),
+    /scheduleVersion mismatch/,
+  );
+});
+
+test('PR#2096 Threads 4/5: ABBA gate uses deltaCpuAuxPct exclusively and rejects mismatched SHA/order/config/modes', () => {
+  const modes = ['zones', 'tower'];
+  const mkPair = (sha, bonus) => ({
+    schema: 1,
+    meta: { cohort: 'ranked', scheduleVersion: 2, split: 'holdout', seedNamespace: 'holdout-20261210', gitSha: sha },
+    matches: modes.flatMap((mode, mi) => makeFlippedPair({
+      blockId: `a_${mode}_0`,
+      mode,
+      stageId: 'tidewater',
+      seed: 100 + mi,
+      teamOwnedCells: [4000 + bonus, 4000],
+      ranked: { winner: 0, counts: [50, 80], penalties: [0, 0] },
+      team0Bots: [{ weaponId: 'shooter', engineStatsTurf: 1000, splats: 2, deaths: 2 }],
+      team1Bots: [{ weaponId: 'charger', engineStatsTurf: 500 + bonus, splats: 2, deaths: 2 }],
+    })),
+  });
+  const base = mkPair('sha-base-1', 0);
+  const cand = mkPair('sha-cand-2', 50);
+
+  // #2094-like: wall -5.96% (looks fine), cpuAux +6.22% (>2.0%) -> MUST FAIL
+  const cpuFail = runCompare(base, cand, {
+    iterations: 20,
+    abbaCpu: makeValidAbbaPayload({ baseSha: 'sha-base-1', candSha: 'sha-cand-2', deltaPct: -5.96, deltaCpuAuxPct: 6.22, modes }),
+  });
+  assert.equal(cpuFail.abbaAudit.valid, true);
+  assert.equal(cpuFail.abbaAudit.passed, false);
+  assert.ok(cpuFail.admission.failedGates.includes('independentAbbaCpu'));
+
+  // #2090-like: wall +21.45% (host jitter), cpuAux -0.14% (<=2.0%) -> MUST PASS
+  const cpuPass = runCompare(base, cand, {
+    iterations: 20,
+    abbaCpu: makeValidAbbaPayload({ baseSha: 'sha-base-1', candSha: 'sha-cand-2', deltaPct: 21.45, deltaCpuAuxPct: -0.14, modes }),
+  });
+  assert.equal(cpuPass.abbaAudit.valid, true);
+  assert.equal(cpuPass.abbaAudit.passed, true);
+  assert.ok(!cpuPass.admission.failedGates.includes('independentAbbaCpu'));
+
+  // Invalid ABBA payloads must be rejected into unmeasuredGates (Thread 5)
+  const badAbbas = [
+    makeValidAbbaPayload({ baseSha: 'sha-cand-2', candSha: 'sha-base-1', modes }), // swapped A/B
+    makeValidAbbaPayload({ baseSha: 'sha-base-1', candSha: 'sha-wrong-9', modes }), // wrong SHA
+    makeValidAbbaPayload({ baseSha: 'sha-base-1', candSha: 'sha-cand-2', repoBDirty: true, modes }), // dirty
+    makeValidAbbaPayload({ baseSha: 'sha-base-1', candSha: 'sha-cand-2', workers: 2, modes }), // multi-worker
+    makeValidAbbaPayload({ baseSha: 'sha-base-1', candSha: 'sha-cand-2', trace: true, modes }), // traced
+    makeValidAbbaPayload({ baseSha: 'sha-base-1', candSha: 'sha-cand-2', smoke: true, modes }), // smoke
+    makeValidAbbaPayload({ baseSha: 'sha-base-1', candSha: 'sha-cand-2', cohort: 'weak17', modes }), // cohort mismatch
+    makeValidAbbaPayload({ baseSha: 'sha-base-1', candSha: 'sha-cand-2', modes: ['zones'] }), // missing tower mode
+    makeValidAbbaPayload({ baseSha: 'sha-base-1', candSha: 'sha-cand-2', legSides: ['A', 'B', 'A', 'B'], modes }), // non-ABBA order
+  ];
+  for (const bad of badAbbas) {
+    const r = runCompare(base, cand, { iterations: 20, abbaCpu: bad });
+    assert.equal(r.abbaAudit.valid, false);
+    assert.ok(r.abbaAudit.errors.length > 0);
+    assert.ok(r.admission.unmeasuredGates.includes('independentAbbaCpu'));
+  }
+});
+
+test('PR#2096 Thread 9: single-match flip=0 blocks are diagnostic-only and unmirrored flip=0/1 blocks are rejected', () => {
+  const singleBase = [0, 1, 2].map((i) => makeMatch({
+    taskId: `s_${i}`, blockId: `s_${i}`, stageId: 'tidewater', seed: 10 + i, flip: 0,
+    team0Bots: [{ weaponId: 'shooter', engineStatsTurf: 1000 }],
+    team1Bots: [{ weaponId: 'charger', engineStatsTurf: 500 }],
+  }));
+  const singleCand = [0, 1, 2].map((i) => makeMatch({
+    taskId: `s_${i}`, blockId: `s_${i}`, stageId: 'tidewater', seed: 10 + i, flip: 0,
+    team0Bots: [{ weaponId: 'shooter', engineStatsTurf: 1000 }],
+    team1Bots: [{ weaponId: 'charger', engineStatsTurf: 580 }],
+  }));
+  const rSingle = runCompare(makeSyntheticReceipt('b', singleBase), makeSyntheticReceipt('c', singleCand), { iterations: 50 });
+  assert.equal(rSingle.bootstrap.nPairs, 0);
+  assert.equal(rSingle.bootstrap.diagnosticOnlyBlockCount, 3);
+  assert.equal(rSingle.bootstrap.missingPairCount, 0);
+  assert.equal(rSingle.verdict, 'inconclusive');
+  assert.equal(rSingle.inconclusiveReason, 'diagnostic_only_unflipped_blocks');
+  assert.ok(rSingle.perWeapon.some((w) => w.weaponId === 'charger' && w.deltaTurf === 80));
+
+  // Unmirrored flip=0/1 (same team0/team1 on both flips) must fail pairing
+  const unmirrored = [0, 1].map((flip) => makeMatch({
+    taskId: `u_${flip}`, blockId: 'u_0', stageId: 'tidewater', seed: 99, flip,
+    team0Bots: [{ weaponId: 'shooter', engineStatsTurf: 1000 }],
+    team1Bots: [{ weaponId: 'charger', engineStatsTurf: 500 }],
+  }));
+  const bootUnmirrored = clusterPairedBootstrap(unmirrored, unmirrored, { iterations: 20 });
+  assert.equal(bootUnmirrored.pairedBlockCount, 0);
+  assert.equal(bootUnmirrored.missingPairCount, 1);
+});
+
+test('PR#2096 Thread 10: weapon with 1 observation per mode falls back to pooled strata without zero-width CI collapse', () => {
+  const modes = ['zones', 'tower', 'rainmaker', 'clams'];
+  const stages = ['tidewater', 'kelpline', 'halyard', 'cargo', 'scorch'];
+  const rareDeltas = [-5, -10, -15, -20];
+  const base = [];
+  const cand = [];
+  let idx = 0;
+  for (let mi = 0; mi < modes.length; mi++) {
+    for (let p = 0; p < 6; p++) {
+      const isRare = p === 0;
+      const w1 = isRare ? 'rare_comp_w' : 'common_comp_w';
+      const d = isRare ? rareDeltas[mi] : 0;
+      base.push(...makeFlippedPair({
+        blockId: `s10_${modes[mi]}_${p}`,
+        mode: modes[mi],
+        stageId: stages[p % 5],
+        seed: 50000 + idx,
+        team0Bots: [{ weaponId: 'shooter', engineStatsTurf: 1000 }],
+        team1Bots: [{ weaponId: w1, engineStatsTurf: 500 }],
+      }));
+      cand.push(...makeFlippedPair({
+        blockId: `s10_${modes[mi]}_${p}`,
+        mode: modes[mi],
+        stageId: stages[p % 5],
+        seed: 50000 + idx,
+        team0Bots: [{ weaponId: 'shooter', engineStatsTurf: 1000 }],
+        team1Bots: [{ weaponId: w1, engineStatsTurf: 500 + d }],
+      }));
+      idx++;
+    }
+  }
+  const boot = clusterPairedBootstrap(base, cand, { iterations: 300, seed: 42 });
+  assert.equal(boot.resamplingStrataMode, 'mode');
+  assert.equal(boot.byWeapon.rare_comp_w.sampleAdequacy.blockCount, 4);
+  assert.equal(boot.byWeapon.rare_comp_w.sampleAdequacy.resamplingStrataMode, 'pooled');
+  assert.ok(boot.byWeapon.rare_comp_w.deltaTurf.ciHigh > boot.byWeapon.rare_comp_w.deltaTurf.ciLow);
+});
+
+test('PR#2096 Thread 11: runAblation computes winRate deltas and interaction strictly on 4-way common resolved matches', () => {
+  const mkArm = (label, w0, w1) => makeSyntheticReceipt(label, [
+    ...makeFlippedPair({
+      blockId: 'w_0', mode: 'tower', stageId: 'cargo', seed: 1,
+      team0Bots: [{ weaponId: 'charger', engineStatsTurf: 600 }],
+      team1Bots: [{ weaponId: 'shooter', engineStatsTurf: 1000 }],
+      ranked: { winner: w0, counts: [50, 80], penalties: [0, 0] },
+    }),
+    ...makeFlippedPair({
+      blockId: 'w_1', mode: 'tower', stageId: 'cargo', seed: 2,
+      team0Bots: [{ weaponId: 'charger', engineStatsTurf: 600 }],
+      team1Bots: [{ weaponId: 'shooter', engineStatsTurf: 1000 }],
+      ranked: { winner: w1, counts: [50, 80], penalties: [0, 0] },
+    }),
+  ]);
+  // Base resolves both (1W, 1L -> 0.5), A/B/AB only resolve block w_0 where Base won and AB lost
+  const rep = runAblation(
+    mkArm('base', 0, 1),
+    mkArm('a', 0, null),
+    mkArm('b', 0, null),
+    mkArm('ab', 1, null),
+    { iterations: 50, seed: 7 },
+  );
+  const ch = rep.perWeaponInteraction.find((r) => r.weaponId === 'charger');
+  assert.equal(ch.deltaA_winRate, 0);
+  assert.equal(ch.deltaB_winRate, 0);
+  assert.equal(ch.deltaAB_winRate, -1);
+  assert.equal(ch.interaction_winRate, -1);
+  assert.equal(ch.commonResolvedWinMatchCount, 2);
+
+  // Empty 4-way common resolved set -> all winRate fields null
+  const repEmpty = runAblation(
+    mkArm('base', 0, null),
+    mkArm('a', null, 0),
+    mkArm('b', 0, null),
+    mkArm('ab', 0, null),
+    { iterations: 50, seed: 7 },
+  );
+  const chEmpty = repEmpty.perWeaponInteraction.find((r) => r.weaponId === 'charger');
+  assert.equal(chEmpty.deltaAB_winRate, null);
+  assert.equal(chEmpty.interaction_winRate, null);
+  assert.equal(chEmpty.commonResolvedWinMatchCount, 0);
+});
+
+test('PR#2096 Thread 14: noisy negative interaction point estimate with CI crossing 0 does not set negativeInterference', () => {
+  const stages = ['tidewater', 'kelpline', 'halyard', 'cargo', 'scorch'];
+  // Block-level interaction values alternate [-40, +35, -40, +35, -40, +35, -40, +35]: mean = -2.5 (negative point estimate), CI spans 0
+  const mkArm = (label, fnDelta) => makeSyntheticReceipt(
+    label,
+    Array.from({ length: 8 }, (_, i) => makeFlippedPair({
+      blockId: `n_${i}`,
+      stageId: stages[i % 5],
+      seed: 60000 + i,
+      team0Bots: [{ weaponId: 'shooter', engineStatsTurf: 1000 }],
+      team1Bots: [{ weaponId: 'charger', engineStatsTurf: 500 + fnDelta(i) }],
+    })).flat(),
+  );
+  const res = runMultiAblation({
+    base: mkArm('base', () => 0),
+    singles: [
+      { id: 'prA', receipt: mkArm('prA', () => 60) },
+      { id: 'prB', receipt: mkArm('prB', () => 60) },
+    ],
+    composite: { id: 'comp', receipt: mkArm('comp', (i) => 120 + (i % 2 === 0 ? -40 : 35)) },
+    iterations: 400,
+    seed: 99,
+  });
+  assert.equal(res.interaction.interactionAvailable, true);
+  assert.equal(res.interaction.negativePointEstimate, true);
+  assert.ok(res.interaction.ci95High >= 0, 'CI should span zero for noisy alternating interaction');
+  assert.equal(res.interaction.significantNegativeInterference, false);
+  assert.equal(res.interaction.negativeInterference, false);
+});
+
+test('PR#2096 CLI: supports --abba-cpu, --iterations, --mode multi-ablation --manifest, and rejects conflicting --bootstrap/--iterations', () => {
+  fs.mkdirSync('/tmp/inkwave-c', { recursive: true });
+  const tmpDir = fs.mkdtempSync('/tmp/inkwave-c/ablation-cli-v2-');
+  try {
+    const mk = (sha, bonus) => ({
+      schema: 1,
+      meta: { cohort: 'ranked', scheduleVersion: 2, split: 'holdout', seedNamespace: 'holdout-20261210', gitSha: sha },
+      matches: makeFlippedPair({
+        blockId: 'c_0', mode: 'zones', stageId: 'tidewater', seed: 77,
+        team0Bots: [{ weaponId: 'shooter', engineStatsTurf: 1000 }],
+        team1Bots: [{ weaponId: 'charger', engineStatsTurf: 500 + bonus }],
+        ranked: { winner: 0, counts: [50, 80], penalties: [0, 0] },
+      }),
+    });
+    const baseFile = path.join(tmpDir, 'base.json');
+    const candFile = path.join(tmpDir, 'cand.json');
+    const abbaFile = path.join(tmpDir, 'abba.json');
+    const manifestFile = path.join(tmpDir, 'manifest.json');
+    const cmpOut = path.join(tmpDir, 'cmp.json');
+    const multiOut = path.join(tmpDir, 'multi.json');
+    const multiMd = path.join(tmpDir, 'multi.md');
+
+    fs.writeFileSync(baseFile, JSON.stringify(mk('sha-b', 0)));
+    fs.writeFileSync(candFile, JSON.stringify(mk('sha-c', 40)));
+    fs.writeFileSync(abbaFile, JSON.stringify(makeValidAbbaPayload({
+      baseSha: 'sha-b', candSha: 'sha-c', deltaCpuAuxPct: 0.4, deltaPct: 0.2, modes: ['zones'],
+    })));
+    fs.writeFileSync(manifestFile, JSON.stringify({
+      base: 'base.json',
+      singles: [{ id: 'pr-c', receipt: 'cand.json', abbaCpu: 'abba.json' }],
+      composite: { id: 'comp-c', receipt: 'cand.json', abbaCpu: 'abba.json' },
+    }));
+
+    const rCmp = spawnSync(process.execPath, [
+      ABLATION_CLI, '--mode', 'compare', '--base', baseFile, '--cand', candFile,
+      '--abba-cpu', abbaFile, '--iterations', '50', '--out-json', cmpOut,
+    ], { encoding: 'utf8' });
+    assert.equal(rCmp.status, 0, rCmp.stderr);
+    const cmpJson = JSON.parse(fs.readFileSync(cmpOut, 'utf8'));
+    assert.equal(cmpJson.abbaAudit.provided, true);
+    assert.equal(cmpJson.abbaAudit.valid, true);
+
+    const rMulti = spawnSync(process.execPath, [
+      ABLATION_CLI, '--mode', 'multi-ablation', '--manifest', manifestFile,
+      '--iterations', '50', '--out-json', multiOut, '--out-md', multiMd,
+    ], { encoding: 'utf8' });
+    assert.equal(rMulti.status, 0, rMulti.stderr);
+    const multiJson = JSON.parse(fs.readFileSync(multiOut, 'utf8'));
+    assert.equal(multiJson.mode, 'multi-ablation');
+    assert.match(fs.readFileSync(multiMd, 'utf8'), /Unmeasured Gates/);
+
+    const rBad = spawnSync(process.execPath, [
+      ABLATION_CLI, '--mode', 'compare', '--base', baseFile, '--cand', candFile,
+      '--bootstrap', '100', '--iterations', '200',
+    ], { encoding: 'utf8' });
+    assert.notEqual(rBad.status, 0);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });

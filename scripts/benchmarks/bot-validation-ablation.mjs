@@ -6,8 +6,10 @@ import path from 'node:path';
 import { parseArgs as parseCliArgs } from 'node:util';
 import {
   aggregateRunMetrics,
+  bootstrapMultiArmInteraction,
   clusterPairedBootstrap,
   computeAblationInteraction,
+  computeCommon4WayWinRateInteraction,
   formatComparisonCsv,
 } from './lib/bot-validation-stats.mjs';
 
@@ -205,6 +207,128 @@ function buildDurationComparison(baseReceipt, candReceipt, baseAgg, candAgg, tar
  * Supports both `runCompare(baseReceipt, candReceipt, opts)` and
  * `runCompare({ basePath, candPath, base, cand, outJson, outCsv, outMd, ... })`.
  */
+function validateAndExtractAbbaCpu(abbaCpu, { baseReceipt, candReceipt, baseCohort, baseModes, thresholdPct }) {
+  const audit = {
+    provided: Boolean(abbaCpu),
+    valid: false,
+    metricUsed: 'deltaCpuAuxPct',
+    cpuAuxDeltaPct: null,
+    wallDeltaPct: null,
+    thresholdPct,
+    passed: null,
+    repoASha: null,
+    repoBSha: null,
+    config: null,
+    errors: [],
+  };
+  if (!abbaCpu || typeof abbaCpu !== 'object') {
+    return audit;
+  }
+
+  const meta = abbaCpu.meta && typeof abbaCpu.meta === 'object' ? abbaCpu.meta : null;
+  const abba = abbaCpu.abba && typeof abbaCpu.abba === 'object' ? abbaCpu.abba : null;
+  if (!meta || !abba) {
+    audit.errors.push('missing_abba_meta_or_payload');
+    return audit;
+  }
+
+  const cpuAuxDeltaPct = Number.isFinite(abba.deltaCpuAuxPct) ? abba.deltaCpuAuxPct : null;
+  const wallDeltaPct = Number.isFinite(abba.deltaPct) ? abba.deltaPct : null;
+  audit.cpuAuxDeltaPct = cpuAuxDeltaPct;
+  audit.wallDeltaPct = wallDeltaPct;
+  audit.repoASha = abba.repoA?.gitSha ?? null;
+  audit.repoBSha = abba.repoB?.gitSha ?? null;
+  audit.config = {
+    mode: meta.mode ?? null,
+    cohort: meta.cohort ?? null,
+    split: meta.split ?? null,
+    modes: meta.modes ?? null,
+    stages: meta.stages ?? null,
+    durationSec: meta.durationSec ?? null,
+    rankedPairsPerMode: meta.rankedPairsPerMode ?? null,
+    abbaRounds: abba.abbaRounds ?? null,
+    workers: meta.workers ?? null,
+    trace: meta.trace ?? null,
+    smoke: meta.smoke ?? null,
+  };
+
+  if (cpuAuxDeltaPct === null) audit.errors.push('missing_deltaCpuAuxPct');
+  if (meta.mode !== 'abba-cpu') audit.errors.push(`invalid_mode:${meta.mode ?? 'missing'}`);
+  if (meta.workers !== 1) audit.errors.push(`invalid_workers:${meta.workers ?? 'missing'}`);
+  if (meta.trace !== false) audit.errors.push(`invalid_trace:${meta.trace ?? 'missing'}`);
+  if (meta.smoke !== false) audit.errors.push(`invalid_smoke:${meta.smoke ?? 'missing'}`);
+  if (!Number.isSafeInteger(abba.abbaRounds) || abba.abbaRounds < 1) {
+    audit.errors.push(`invalid_abba_rounds:${abba.abbaRounds ?? 'missing'}`);
+  }
+  if (!Number.isFinite(meta.durationSec) || meta.durationSec <= 0) {
+    audit.errors.push(`invalid_duration:${meta.durationSec ?? 'missing'}`);
+  }
+
+  const baseSha = typeof baseReceipt.sha === 'string' && baseReceipt.sha.trim().length > 0 ? baseReceipt.sha.trim() : null;
+  const candSha = typeof candReceipt.sha === 'string' && candReceipt.sha.trim().length > 0 ? candReceipt.sha.trim() : null;
+  if (!baseSha || !candSha) {
+    audit.errors.push('missing_comparison_git_sha');
+  } else {
+    if (abba.repoA?.gitSha !== baseSha) {
+      audit.errors.push(`repoA_sha_mismatch:${abba.repoA?.gitSha ?? 'missing'}!=${baseSha}`);
+    }
+    if (abba.repoB?.gitSha !== candSha) {
+      audit.errors.push(`repoB_sha_mismatch:${abba.repoB?.gitSha ?? 'missing'}!=${candSha}`);
+    }
+  }
+  if (abba.repoA?.gitDirty !== false) audit.errors.push('repoA_dirty_or_unverified');
+  if (abba.repoB?.gitDirty !== false) audit.errors.push('repoB_dirty_or_unverified');
+
+  const expectedLegs = Number.isSafeInteger(abba.abbaRounds) && abba.abbaRounds >= 1 ? abba.abbaRounds * 4 : 0;
+  if (!Array.isArray(abba.legs) || abba.legs.length !== expectedLegs || expectedLegs === 0) {
+    audit.errors.push(`invalid_legs_count:${Array.isArray(abba.legs) ? abba.legs.length : 'missing'}`);
+  } else {
+    const pattern = ['A', 'B', 'B', 'A'];
+    for (let i = 0; i < abba.legs.length; i++) {
+      const leg = abba.legs[i];
+      const expectedSide = pattern[i % 4];
+      const expectedSha = expectedSide === 'A' ? abba.repoA?.gitSha : abba.repoB?.gitSha;
+      if (!leg || leg.side !== expectedSide) {
+        audit.errors.push(`leg_${i}_side_mismatch:${leg?.side ?? 'missing'}!=${expectedSide}`);
+        break;
+      }
+      if (leg.gitSha !== expectedSha) {
+        audit.errors.push(`leg_${i}_sha_mismatch`);
+        break;
+      }
+      if (leg.gitDirty !== false) {
+        audit.errors.push(`leg_${i}_dirty`);
+        break;
+      }
+      if (!(Number(leg.totalMatches) > 0)) {
+        audit.errors.push(`leg_${i}_empty_matches`);
+        break;
+      }
+    }
+  }
+
+  const declaredCohorts = new Set(['weak17', 'catalog', 'ranked']);
+  if (declaredCohorts.has(baseCohort) && meta.cohort !== baseCohort) {
+    audit.errors.push(`cohort_mismatch:${meta.cohort ?? 'missing'}!=${baseCohort}`);
+  }
+  const byMode = abba.byMode && typeof abba.byMode === 'object' ? abba.byMode : null;
+  if (!byMode) {
+    audit.errors.push('missing_abba_byMode');
+  } else {
+    for (const m of baseModes) {
+      if (!(Number(byMode[m]?.matchesPerSide) > 0)) {
+        audit.errors.push(`missing_mode_coverage:${m}`);
+      }
+    }
+  }
+
+  if (audit.errors.length === 0) {
+    audit.valid = true;
+    audit.passed = cpuAuxDeltaPct <= thresholdPct;
+  }
+  return audit;
+}
+
 export function runCompare(arg1, arg2, arg3 = {}) {
   let baseRaw;
   let candRaw;
@@ -230,6 +354,30 @@ export function runCompare(arg1, arg2, arg3 = {}) {
   if ((declaredCohorts.has(baseCohort) || declaredCohorts.has(candCohort)) && baseCohort !== candCohort) {
     throw new Error('comparison cohort mismatch');
   }
+  if (baseCohort === 'ranked' || candCohort === 'ranked') {
+    const baseScheduleVersion = baseRaw?.meta?.scheduleVersion ?? 1;
+    const candScheduleVersion = candRaw?.meta?.scheduleVersion ?? 1;
+    if (baseScheduleVersion !== candScheduleVersion) {
+      throw new Error(`comparison ranked scheduleVersion mismatch (${baseScheduleVersion} vs ${candScheduleVersion})`);
+    }
+  }
+  const baseSplit = baseRaw?.meta?.split ?? null;
+  const candSplit = candRaw?.meta?.split ?? null;
+  const baseSeedNamespace = baseRaw?.meta?.seedNamespace ?? null;
+  const candSeedNamespace = candRaw?.meta?.seedNamespace ?? null;
+  if (baseSplit !== null && candSplit !== null && baseSplit !== candSplit) {
+    throw new Error(`comparison split mismatch (${baseSplit} vs ${candSplit})`);
+  }
+  if (baseSeedNamespace !== null && candSeedNamespace !== null && baseSeedNamespace !== candSeedNamespace) {
+    throw new Error(`comparison seedNamespace mismatch (${baseSeedNamespace} vs ${candSeedNamespace})`);
+  }
+  const holdoutEligible = baseSplit === 'holdout'
+    && candSplit === 'holdout'
+    && typeof baseSeedNamespace === 'string'
+    && baseSeedNamespace.trim().length > 0
+    && baseSeedNamespace === baseSeedNamespace.trim()
+    && baseSeedNamespace !== PRE_REGISTERED_CRITERIA.devNamespace
+    && baseSeedNamespace === candSeedNamespace;
   const targetWeaponIds = baseCohort === 'weak17'
     ? WEAK_17_2088_IDS : (opts.targetWeaponIds ?? null);
   if (baseCohort === 'weak17' && opts.targetWeaponIds &&
@@ -404,6 +552,8 @@ export function runCompare(arg1, arg2, arg3 = {}) {
   const gates = PRE_REGISTERED_CRITERIA.primaryGates;
   const failedGates = [];
   const unmeasuredGates = [];
+  const deferredGates = [];
+  if (!holdoutEligible) unmeasuredGates.push('holdoutSplit');
   if (candAgg.summary.kdSumRatio - baseAgg.summary.kdSumRatio < gates.kdSumRatioMinDelta) failedGates.push('kdSumRatio');
   if (Number.isFinite(baseAgg.summary.aliveRate) && Number.isFinite(candAgg.summary.aliveRate)
       && candAgg.summary.aliveRate - baseAgg.summary.aliveRate < gates.survivalRateMinDelta) failedGates.push('survivalRate');
@@ -416,17 +566,30 @@ export function runCompare(arg1, arg2, arg3 = {}) {
     unmeasuredGates.push('teamOwnedCellsClusterCi95');
   }
 
-  const abbaCpu = opts.abbaCpu ?? null;
-  const abbaDeltaPct = Number.isFinite(abbaCpu?.abba?.deltaPct)
-    ? abbaCpu.abba.deltaPct
-    : (Number.isFinite(abbaCpu?.deltaPct) ? abbaCpu.deltaPct : null);
-  if (abbaDeltaPct !== null) {
-    if (abbaDeltaPct > gates.abbaCpuRegressionPctMax) failedGates.push('independentAbbaCpu');
+  const baseModes = [...new Set(baseReceipt.matches.map((m) => String(m.mode || 'turf')))].sort();
+  const abbaAudit = validateAndExtractAbbaCpu(opts.abbaCpu ?? null, {
+    baseReceipt,
+    candReceipt,
+    baseCohort,
+    baseModes,
+    thresholdPct: gates.abbaCpuRegressionPctMax,
+  });
+  if (abbaAudit.valid) {
+    if (!abbaAudit.passed) failedGates.push('independentAbbaCpu');
   } else {
     unmeasuredGates.push('independentAbbaCpu');
   }
 
-  unmeasuredGates.push('revisionVsRevisionWinRate');
+  const revWin = opts.revisionVsRevisionWinRate ?? null;
+  if (revWin && Number.isFinite(revWin.deltaWinRate)) {
+    if (revWin.deltaWinRate < gates.winRateMinDelta) failedGates.push('revisionVsRevisionWinRate');
+  } else {
+    deferredGates.push('revisionVsRevisionWinRate');
+  }
+
+  const admissionPassed = diagnosticVerdict === 'improved'
+    && failedGates.length === 0
+    && unmeasuredGates.length === 0;
   if (verdict === 'improved') {
     verdict = failedGates.length ? 'mixed_with_regressions' : (unmeasuredGates.length ? 'inconclusive' : 'improved');
   }
@@ -444,14 +607,24 @@ export function runCompare(arg1, arg2, arg3 = {}) {
     candSha: candReceipt.sha,
     verdict,
     diagnosticVerdict,
-    admission: { passed: false, failedGates, unmeasuredGates },
+    admission: { passed: admissionPassed, failedGates, unmeasuredGates, deferredGates },
+    splitAudit: {
+      baseSplit,
+      candSplit,
+      baseSeedNamespace,
+      candSeedNamespace,
+      holdoutEligible,
+    },
+    abbaAudit,
     inconclusiveReason: libBoot.missingPairCount > 0
       ? 'unmatched_or_inconsistent_pairs'
+      : (pairedBlockCount === 0 && (libBoot.diagnosticOnlyBlockCount ?? 0) > 0)
+      ? 'diagnostic_only_unflipped_blocks'
       : multiModeShortfall
       ? `insufficient_pairs_by_mode:${modeEntries.filter((m) => m.observedPairs < MIN_PAIRS_FOR_CONCLUSIVE).map((m) => `${m.mode}=${m.observedPairs}<${MIN_PAIRS_FOR_CONCLUSIVE}`).join(',')}`
       : !hasEnoughPairs
       ? `insufficient_pairs:${pairedBlockCount}<${MIN_PAIRS_FOR_CONCLUSIVE}`
-      : (crossesZero ? 'ci95_crosses_zero' : (libInconclusive ? 'low_statistical_power_mde' : (verdict === 'inconclusive' ? 'unmeasured_primary_gates' : null))),
+      : (crossesZero ? 'ci95_crosses_zero' : (libInconclusive ? 'low_statistical_power_mde' : (verdict === 'inconclusive' ? (!holdoutEligible ? 'non_holdout_split' : 'unmeasured_primary_gates') : null))),
     byMode,
     referenceSeparation: {
       externalReference: EXTERNAL_STAT_INK_REFERENCE,
@@ -497,6 +670,7 @@ export function runCompare(arg1, arg2, arg3 = {}) {
     stageVariance,
     bootstrap: {
       nPairs: pairedBlockCount,
+      diagnosticOnlyBlockCount: libBoot.diagnosticOnlyBlockCount ?? 0,
       missingPairCount: libBoot.missingPairCount,
       pairingWarnings: libBoot.pairingWarnings,
       meanDeltaTurf: round4(cohortBoot?.deltaTurf?.mean),
@@ -556,14 +730,27 @@ export function runAblation(arg1, arg2, arg3, arg4, arg5 = {}) {
   const cmpB = runCompare(baseRaw, bRaw, compareOpts);
   const cmpAB = runCompare(baseRaw, abRaw, compareOpts);
 
-  const interactionAvailable = [cmpA,cmpB,cmpAB].every(c => c.bootstrap.nPairs > 0 && c.bootstrap.missingPairCount === 0);
+  const baseNorm = normalizeReceipt(baseRaw);
+  const aNorm = normalizeReceipt(aRaw);
+  const bNorm = normalizeReceipt(bRaw);
+  const abNorm = normalizeReceipt(abRaw);
+  const interactionAvailable = [cmpA, cmpB, cmpAB].every((c) => c.bootstrap.nPairs > 0 && c.bootstrap.missingPairCount === 0);
   const libInteraction = interactionAvailable
     ? computeAblationInteraction(cmpA.baseAgg, cmpA.candAgg, cmpB.candAgg, cmpAB.candAgg)
     : { byWeapon: {}, reason: 'unmatched_or_inconsistent_pairs' };
+  const common4WayWin = interactionAvailable
+    ? computeCommon4WayWinRateInteraction(baseNorm.matches, aNorm.matches, bNorm.matches, abNorm.matches, {
+      targetWeaponIds: opts.targetWeaponIds ?? null,
+    })
+    : { commonBlockCount: 0, commonResolvedMatchCount: 0, byWeapon: {} };
 
   const combinedAvailable = cmpAB.bootstrap.nPairs > 0 && cmpAB.bootstrap.missingPairCount === 0;
-  const combinedByWeapon = new Map(combinedAvailable ? cmpAB.perWeapon.map(w => [w.weaponId,w]) : []);
-  const weaponIds = [...new Set([...Object.keys(libInteraction.byWeapon || {}), ...combinedByWeapon.keys()])].sort();
+  const combinedByWeapon = new Map(combinedAvailable ? cmpAB.perWeapon.map((w) => [w.weaponId, w]) : []);
+  const weaponIds = [...new Set([
+    ...Object.keys(libInteraction.byWeapon || {}),
+    ...Object.keys(common4WayWin.byWeapon || {}),
+    ...combinedByWeapon.keys(),
+  ])].sort();
   const perWeaponInteraction = [];
   const negativeInteractions = [];
   const negativeCombined = [];
@@ -572,7 +759,7 @@ export function runAblation(arg1, arg2, arg3, arg4, arg5 = {}) {
     const entry = libInteraction.byWeapon[wid] || {};
     const t = entry.turfMean;
     const k = entry.kdSumRatio;
-    const w = entry.winRate;
+    const w4 = interactionAvailable ? (common4WayWin.byWeapon[wid] || null) : null;
     const s = entry.aliveRate;
     const combined = combinedByWeapon.get(wid);
 
@@ -586,10 +773,13 @@ export function runAblation(arg1, arg2, arg3, arg4, arg5 = {}) {
       deltaB_kdSum: k ? round4(k.deltaB) : null,
       deltaAB_kdSum: combined ? combined.deltaKdSum : null,
       interaction_kdSum: k ? round4(k.interaction) : null,
-      deltaA_winRate: w ? round4(w.deltaA) : null,
-      deltaB_winRate: w ? round4(w.deltaB) : null,
-      deltaAB_winRate: combined ? combined.deltaWinRate : null,
-      interaction_winRate: w ? round4(w.interaction) : null,
+      deltaA_winRate: w4 && w4.deltaA !== null ? round4(w4.deltaA) : null,
+      deltaB_winRate: w4 && w4.deltaB !== null ? round4(w4.deltaB) : null,
+      deltaAB_winRate: interactionAvailable
+        ? (w4 && w4.deltaAB !== null ? round4(w4.deltaAB) : null)
+        : (combined ? combined.deltaWinRate : null),
+      interaction_winRate: w4 && w4.interaction !== null ? round4(w4.interaction) : null,
+      commonResolvedWinMatchCount: w4 ? w4.commonResolvedMatchCount : 0,
       interaction_aliveRate: s ? round4(s.interaction) : null,
     };
     perWeaponInteraction.push(row);
@@ -657,10 +847,10 @@ export function renderMarkdownReport(report) {
       `- Base: \`${report.baseLabel}\` (\`${report.baseSha ?? 'unknown'}\`) | Target Ranked Pairs/Mode: ${report.targetRankedPairsPerMode}`,
       ``,
       `## Individual Candidates`,
-      `| Candidate | SHA | Diagnostic | Verdict | Decision | ΔTurf | 95% CI | Failed Gates |`,
-      `|---|---|---|---|---|---:|---|---|`,
+      `| Candidate | SHA | Diagnostic | Verdict | Decision | ΔTurf | 95% CI | Failed Gates | Unmeasured Gates |`,
+      `|---|---|---|---|---|---:|---|---|---|`,
       ...report.singles.map((s) =>
-        `| ${s.id} | \`${(s.sha ?? 'N/A').slice(0, 9)}\` | ${s.diagnosticVerdict} | ${s.verdict} | **${s.adoptDecision}** | ${s.deltaTurf ?? 'N/A'} | [${s.ci95Low ?? 'N/A'}, ${s.ci95High ?? 'N/A'}] | ${s.failedGates?.length ? s.failedGates.join(', ') : 'none'} |`),
+        `| ${s.id} | \`${(s.sha ?? 'N/A').slice(0, 9)}\` | ${s.diagnosticVerdict} | ${s.verdict} | **${s.adoptDecision}** | ${s.deltaTurf ?? 'N/A'} | [${s.ci95Low ?? 'N/A'}, ${s.ci95High ?? 'N/A'}] | ${s.failedGates?.length ? s.failedGates.join(', ') : 'none'} | ${s.unmeasuredGates?.length ? s.unmeasuredGates.join(', ') : 'none'} |`),
     ];
     if (report.composite) {
       const c = report.composite;
@@ -668,8 +858,8 @@ export function renderMarkdownReport(report) {
       lines.push(
         ``,
         `## Composite & Interaction`,
-        `- Composite: \`${c.id}\` (\`${(c.sha ?? 'N/A').slice(0, 9)}\`) | Diagnostic: **${c.diagnosticVerdict}** | ΔTurf: ${c.deltaTurf ?? 'N/A'} | 95% CI: [${c.ci95Low ?? 'N/A'}, ${c.ci95High ?? 'N/A'}]`,
-        `- Interaction Available: **${inter?.interactionAvailable ?? false}** | Sum(Singles): ${inter?.sumOfSingleDeltas ?? 'N/A'} | Composite: ${inter?.compositeDelta ?? 'N/A'} | Interaction: ${inter?.interactionDeltaTurf ?? 'N/A'} | Negative Interference: **${inter?.negativeInterference ?? false}**`,
+        `- Composite: \`${c.id}\` (\`${(c.sha ?? 'N/A').slice(0, 9)}\`) | Diagnostic: **${c.diagnosticVerdict}** | Verdict: **${c.verdict}** | ΔTurf: ${c.deltaTurf ?? 'N/A'} | 95% CI: [${c.ci95Low ?? 'N/A'}, ${c.ci95High ?? 'N/A'}]`,
+        `- Interaction Available: **${inter?.interactionAvailable ?? false}** | Sum(Singles): ${inter?.sumOfSingleDeltas ?? 'N/A'} | Composite: ${inter?.compositeDelta ?? 'N/A'} | Interaction: ${inter?.interactionDeltaTurf ?? 'N/A'} (95% CI: [${inter?.ci95Low ?? 'N/A'}, ${inter?.ci95High ?? 'N/A'}]) | Significant Negative Interference: **${inter?.significantNegativeInterference ?? false}** (pointEstimate<0: ${inter?.negativePointEstimate ?? false})`,
       );
     }
     return lines.join('\n') + '\n';
@@ -742,47 +932,154 @@ export function renderMarkdownReport(report) {
   return lines.join('\n') + '\n';
 }
 
-async function main() {
+export function printHelp() {
+  console.log([
+    'Usage: node scripts/benchmarks/bot-validation-ablation.mjs [options]',
+    '',
+    'Options:',
+    '  --mode <compare|ablation|multi-ablation>  Analysis mode (default: compare)',
+    '  --base <path>                              Base receipt JSON',
+    '  --cand <path>                              Candidate receipt JSON (compare mode)',
+    '  --abba-cpu <path>                          Independent ABBA CPU JSON (compare mode)',
+    '  --a <path> --b <path> --ab <path>          2x2 ablation arm receipt JSONs (ablation mode)',
+    '  --manifest <path>                          Multi-ablation manifest JSON (multi-ablation mode)',
+    '  --bootstrap <n> / --iterations <n>         Bootstrap iterations (default: 1000)',
+    '  --seed <n>                                 Deterministic bootstrap seed (default: 20261208)',
+    '  --out-json <path>                          Write JSON report',
+    '  --out-csv <path>                           Write CSV report (compare mode)',
+    '  --out-md <path>                            Write Markdown report',
+    '  -h, --help                                 Show help',
+  ].join('\n'));
+}
+
+export function parseArgs(args = process.argv.slice(2)) {
   const { values } = parseCliArgs({
-    args: process.argv.slice(2),
+    args,
     options: {
       mode: { type: 'string', default: 'compare' },
       base: { type: 'string' },
       cand: { type: 'string' },
+      'abba-cpu': { type: 'string' },
       a: { type: 'string' },
       b: { type: 'string' },
       ab: { type: 'string' },
+      manifest: { type: 'string' },
       'out-json': { type: 'string' },
       'out-csv': { type: 'string' },
       'out-md': { type: 'string' },
       seed: { type: 'string', default: '20261208' },
-      bootstrap: { type: 'string', default: '1000' },
+      bootstrap: { type: 'string' },
+      iterations: { type: 'string' },
+      help: { type: 'boolean', short: 'h', default: false },
     },
   });
 
-  const opts = {
-    seed: Number(values.seed),
-    iterations: Number(values.bootstrap),
+  if (values.bootstrap !== undefined && values.iterations !== undefined
+      && Number(values.bootstrap) !== Number(values.iterations)) {
+    throw new Error(`Conflicting --bootstrap (${values.bootstrap}) and --iterations (${values.iterations})`);
+  }
+  const iterationsRaw = values.iterations ?? values.bootstrap ?? '1000';
+  const iterations = Number(iterationsRaw);
+  const seed = Number(values.seed);
+  if (!Number.isFinite(iterations) || iterations < 0) {
+    throw new Error(`Invalid bootstrap iterations: ${iterationsRaw}`);
+  }
+  if (!Number.isFinite(seed)) {
+    throw new Error(`Invalid seed: ${values.seed}`);
+  }
+
+  return {
+    help: Boolean(values.help),
+    mode: values.mode,
+    base: values.base,
+    cand: values.cand,
+    abbaCpuPath: values['abba-cpu'],
+    a: values.a,
+    b: values.b,
+    ab: values.ab,
+    manifest: values.manifest,
     outJson: values['out-json'],
     outCsv: values['out-csv'],
     outMd: values['out-md'],
+    seed,
+    iterations,
+  };
+}
+
+function loadManifestReceipt(baseDir, ref) {
+  if (!ref) return null;
+  if (typeof ref === 'string') {
+    const resolved = path.isAbsolute(ref) ? ref : path.resolve(baseDir, ref);
+    return readReceipt(resolved);
+  }
+  return ref;
+}
+
+async function main() {
+  const parsed = parseArgs(process.argv.slice(2));
+  if (parsed.help) {
+    printHelp();
+    return;
+  }
+
+  const opts = {
+    seed: parsed.seed,
+    iterations: parsed.iterations,
+    outJson: parsed.outJson,
+    outCsv: parsed.outCsv,
+    outMd: parsed.outMd,
   };
 
-  if (values.mode === 'compare') {
-    if (!values.base || !values.cand) throw new Error('--mode compare requires --base and --cand');
-    runCompare({ basePath: values.base, candPath: values.cand, ...opts });
+  if (parsed.mode === 'compare') {
+    if (!parsed.base || !parsed.cand) throw new Error('--mode compare requires --base and --cand');
+    const abbaCpu = parsed.abbaCpuPath ? readReceipt(parsed.abbaCpuPath) : null;
+    runCompare({ basePath: parsed.base, candPath: parsed.cand, abbaCpu, ...opts });
     return;
   }
 
-  if (values.mode === 'ablation') {
-    if (!values.base || !values.a || !values.b || !values.ab) {
+  if (parsed.mode === 'ablation') {
+    if (!parsed.base || !parsed.a || !parsed.b || !parsed.ab) {
       throw new Error('--mode ablation requires --base, --a, --b, and --ab');
     }
-    runAblation({ basePath: values.base, aPath: values.a, bPath: values.b, abPath: values.ab, ...opts });
+    runAblation({ basePath: parsed.base, aPath: parsed.a, bPath: parsed.b, abPath: parsed.ab, ...opts });
     return;
   }
 
-  throw new Error(`Unknown --mode: ${values.mode}`);
+  if (parsed.mode === 'multi-ablation') {
+    if (!parsed.manifest) {
+      throw new Error('--mode multi-ablation requires --manifest <path>');
+    }
+    const manifestPath = path.resolve(parsed.manifest);
+    const manifestDir = path.dirname(manifestPath);
+    const manifest = readReceipt(manifestPath);
+    const base = loadManifestReceipt(manifestDir, manifest.base);
+    if (!base) throw new Error('multi-ablation manifest missing base receipt');
+    const singles = (Array.isArray(manifest.singles) ? manifest.singles : []).map((s) => ({
+      id: s.id,
+      receipt: loadManifestReceipt(manifestDir, s.receipt),
+      abbaCpu: s.abbaCpu ? loadManifestReceipt(manifestDir, s.abbaCpu) : null,
+    }));
+    const composite = manifest.composite
+      ? {
+        id: manifest.composite.id,
+        receipt: loadManifestReceipt(manifestDir, manifest.composite.receipt),
+        abbaCpu: manifest.composite.abbaCpu ? loadManifestReceipt(manifestDir, manifest.composite.abbaCpu) : null,
+      }
+      : null;
+    const report = runMultiAblation({
+      base,
+      singles,
+      composite,
+      seed: parsed.seed,
+      iterations: parsed.iterations,
+      targetWeaponIds: manifest.targetWeaponIds ?? null,
+    });
+    if (opts.outJson) writeOut(opts.outJson, JSON.stringify(report, null, 2) + '\n');
+    if (opts.outMd) writeOut(opts.outMd, renderMarkdownReport(report));
+    return;
+  }
+
+  throw new Error(`Unknown --mode: ${parsed.mode}`);
 }
 
 const isEntry = process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname);
@@ -823,7 +1120,12 @@ export function runMultiAblation({
       || cmp.admission.failedGates.some((g) => g !== 'teamOwnedCellsClusterCi95')
     ) {
       adoptDecision = 'reject_mixed_regression';
-    } else if (cmp.diagnosticVerdict === 'improved' && ciLow !== null && ciLow > 0 && cmp.admission.failedGates.length === 0) {
+    } else if (
+      cmp.verdict === 'improved'
+      && cmp.admission.passed === true
+      && ciLow !== null
+      && ciLow > 0
+    ) {
       adoptDecision = 'adopt_candidate';
     } else if (!isUnderpowered && meanVal !== null && meanVal <= 0) {
       adoptDecision = 'reject_no_gain';
@@ -833,12 +1135,15 @@ export function runMultiAblation({
       sha: item.receipt?.sha ?? item.receipt?.meta?.gitSha ?? null,
       diagnosticVerdict: cmp.diagnosticVerdict,
       verdict: cmp.verdict,
+      admissionPassed: cmp.admission.passed,
       adoptDecision,
       deltaTurf: meanVal,
       ci95Low: ciLow,
       ci95High: ciHigh,
       byMode: cmp.byMode,
       failedGates: cmp.admission.failedGates,
+      unmeasuredGates: cmp.admission.unmeasuredGates,
+      deferredGates: cmp.admission.deferredGates,
       report: cmp,
     };
   });
@@ -856,28 +1161,62 @@ export function runMultiAblation({
     const sumSingles = interactionAvailable && singleReports.every((x) => Number.isFinite(x.deltaTurf))
       ? round4(singleReports.reduce((acc, x) => acc + x.deltaTurf, 0))
       : null;
-    const interactionDeltaTurf = interactionAvailable && deltaAll !== null && sumSingles !== null
-      ? round4(deltaAll - sumSingles)
-      : null;
+
+    const baseNorm = normalizeReceipt(base);
+    const singleNorms = singles.map((s) => normalizeReceipt(s.receipt));
+    const compNorm = normalizeReceipt(composite.receipt);
+    const interBoot = interactionAvailable
+      ? bootstrapMultiArmInteraction(
+        baseNorm.matches,
+        singleNorms.map((s) => s.matches),
+        compNorm.matches,
+        { iterations, seed, targetWeaponIds },
+      )
+      : {
+        commonPairedBlockCount: 0,
+        resamplingStrataMode: 'unestimable',
+        interactionDeltaTurf: null,
+        ci95Low: null,
+        ci95High: null,
+        significantPositive: false,
+        significantNegative: false,
+      };
+    const interactionDeltaTurf = interactionAvailable && Number.isFinite(interBoot.interactionDeltaTurf)
+      ? round4(interBoot.interactionDeltaTurf)
+      : (interactionAvailable && deltaAll !== null && sumSingles !== null ? round4(deltaAll - sumSingles) : null);
+    const negativePointEstimate = interactionDeltaTurf !== null && interactionDeltaTurf < 0;
+    const significantNegativeInterference = Boolean(interBoot.significantNegative);
+
     compositeSummary = {
       id: composite.id,
       sha: composite.receipt?.sha ?? composite.receipt?.meta?.gitSha ?? null,
       diagnosticVerdict: compCmp.diagnosticVerdict,
       verdict: compCmp.verdict,
+      admissionPassed: compCmp.admission.passed,
       deltaTurf: Number.isFinite(cb.meanDeltaTurf) ? round4(cb.meanDeltaTurf) : null,
       ci95Low: Number.isFinite(cb.ci95Low) ? cb.ci95Low : null,
       ci95High: Number.isFinite(cb.ci95High) ? cb.ci95High : null,
       byMode: compCmp.byMode,
       failedGates: compCmp.admission.failedGates,
+      unmeasuredGates: compCmp.admission.unmeasuredGates,
+      deferredGates: compCmp.admission.deferredGates,
       report: compCmp,
     };
     interaction = {
-      interactionAvailable,
-      reason: interactionAvailable ? null : 'unmatched_or_inconsistent_pairs',
+      interactionAvailable: interactionAvailable && interBoot.commonPairedBlockCount > 0,
+      reason: interactionAvailable && interBoot.commonPairedBlockCount > 0 ? null : 'unmatched_or_inconsistent_pairs',
+      commonPairedBlockCount: interBoot.commonPairedBlockCount,
+      resamplingStrataMode: interBoot.resamplingStrataMode,
       sumOfSingleDeltas: sumSingles,
       compositeDelta: deltaAll,
       interactionDeltaTurf,
-      negativeInterference: interactionDeltaTurf !== null && interactionDeltaTurf < 0,
+      ci95Low: round4(interBoot.ci95Low),
+      ci95High: round4(interBoot.ci95High),
+      negativePointEstimate,
+      significantNegativeInterference,
+      // Only statistically significant negative interference (95% CI upper bound < 0) triggers rejection;
+      // a negative point estimate alone is diagnostic only.
+      negativeInterference: significantNegativeInterference,
     };
   }
 

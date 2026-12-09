@@ -120,6 +120,7 @@ export function createTracingPaintClass(BaseHeadlessPaint) {
       this._traceStack = [];
       this._traceDepth = 0;
       this._tracePool = [];
+      this._activeSplatCtx = null;
     }
 
     setTracer(tracer) {
@@ -158,81 +159,103 @@ export function createTracingPaintClass(BaseHeadlessPaint) {
       }
     }
 
-    _cpuSplat(f, lu, lv, r, team, seed, sdu, sdv, sa, kind) {
+    _paintClaimPreparedCell(index, value, orderId, orderState) {
+      const ctx = this._activeSplatCtx;
+      if (!ctx) {
+        return super._paintClaimPreparedCell(index, value, orderId, orderState);
+      }
+      const prev = this.grid ? this.grid[index] : 0;
+      const ok = super._paintClaimPreparedCell(index, value, orderId, orderState);
+      if (ok && ctx.isTurf && !(this.dead && this.dead[index])) {
+        if (prev === value) {
+          ctx.allyArea += ctx.cellA;
+        } else if (prev === 0) {
+          ctx.neutralArea += ctx.cellA;
+        } else if (prev === 3 - value) {
+          ctx.enemyArea += ctx.cellA;
+        }
+      }
+      return ok;
+    }
+
+    _cpuSplat(f, lu, lv, r, team, seed, sdu, sdv, sa, kind, orderId = 0, orderState = null) {
       const tracer = this._tracer;
       if (!tracer || r <= 0.02) {
-        return super._cpuSplat(f, lu, lv, r, team, seed, sdu, sdv, sa, kind);
+        return super._cpuSplat(f, lu, lv, r, team, seed, sdu, sdv, sa, kind, orderId, orderState);
       }
       const stack = this._traceStack;
       const frame = stack.length > 0 ? stack[stack.length - 1] : null;
       const owner = frame?.owner ?? this._paintOwnerContext?.owner ?? this._paintNextOwner ?? null;
-
-      const val = team + 1;
-      const enemyVal = (1 - team) + 1;
       const cu = f?.cu || 0.25;
       const cv = f?.cv || 0.25;
       const cellA = cu * cv;
 
-      const canScanGrid = Boolean(f && this.grid && Number.isFinite(f.nu) && Number.isFinite(f.nv) && Number.isFinite(f.grid));
-      const useTurfCounts = Boolean(f?.turf && !this.dead && (Array.isArray(this.counts) || ArrayBuffer.isView(this.counts)));
-      const prevEnemyTotal = useTurfCounts ? (this.counts[1 - team] || 0) : 0;
-
-      let allyOverwritten = 0;
-      let preEnemyInBox = 0;
-      let i0 = 0, i1 = -1, j0 = 0, j1 = -1;
-      if (canScanGrid) {
-        const scanR = r * 1.35;
-        i0 = Math.max(0, Math.floor((lu - scanR) / cu));
-        i1 = Math.min(f.nu - 1, Math.floor((lu + scanR) / cu));
-        j0 = Math.max(0, Math.floor((lv - scanR) / cv));
-        j1 = Math.min(f.nv - 1, Math.floor((lv + scanR) / cv));
-        const r2 = r * r;
-        let preAllyCount = 0;
-        for (let j = j0; j <= j1; j++) {
-          const py = (j + 0.5) * cv - lv;
-          const rowBase = f.grid + j * f.nu;
-          for (let i = i0; i <= i1; i++) {
-            const cell = this.grid[rowBase + i];
-            if (cell === enemyVal) {
-              preEnemyInBox++;
-            } else if (cell === val) {
-              const px = (i + 0.5) * cu - lu;
-              if (px * px + py * py <= r2) preAllyCount++;
-            }
-          }
-        }
-        allyOverwritten = preAllyCount * cellA;
+      // Intercept exact cells touched by the production engine via _paintClaimPreparedCell
+      // (zero shape approximation, zero RNG/state mutation).
+      const prevCtx = this._activeSplatCtx;
+      const ctx = {
+        isTurf: Boolean(f?.turf),
+        cellA,
+        neutralArea: 0,
+        enemyArea: 0,
+        allyArea: 0,
+      };
+      this._activeSplatCtx = ctx;
+      let claimed = 0;
+      try {
+        claimed = super._cpuSplat(f, lu, lv, r, team, seed, sdu, sdv, sa, kind, orderId, orderState);
+      } finally {
+        this._activeSplatCtx = prevCtx;
       }
 
-      const claimed = super._cpuSplat(f, lu, lv, r, team, seed, sdu, sdv, sa, kind);
-
-      let enemyCells = 0;
-      if (useTurfCounts) {
-        const postEnemyTotal = this.counts[1 - team] || 0;
-        enemyCells = Math.max(0, prevEnemyTotal - postEnemyTotal);
-      } else if (canScanGrid && preEnemyInBox > 0 && i1 >= i0 && j1 >= j0) {
-        // Fallback for non-turf walls or faces with dead cells: diff grid enemy count in scan box
-        let postEnemyInBox = 0;
-        for (let j = j0; j <= j1; j++) {
-          const rowBase = f.grid + j * f.nu;
-          for (let i = i0; i <= i1; i++) {
-            if (this.grid[rowBase + i] === enemyVal) postEnemyInBox++;
-          }
-        }
-        enemyCells = Math.max(0, preEnemyInBox - postEnemyInBox);
-      }
-
-      const enemyClaimed = Math.min(claimed, enemyCells * cellA);
-      const neutralClaimed = Math.max(0, claimed - enemyClaimed);
+      const enemyClaimed = ctx.enemyArea;
+      const neutralClaimed = ctx.neutralArea;
+      const allyOverwritten = ctx.allyArea;
 
       if (frame) {
         frame.neutral += neutralClaimed;
         frame.enemy += enemyClaimed;
         frame.ally += allyOverwritten;
-      } else if (owner && (claimed > 0 || allyOverwritten > 0)) {
+      } else if (owner && (neutralClaimed > 0 || enemyClaimed > 0 || allyOverwritten > 0)) {
         tracer.onSplatCellStats(owner, { neutralClaimed, enemyClaimed, allyOverwritten });
       }
       return claimed;
+    }
+
+    _traceDelayedOwnership(g, fn) {
+      const tracer = this._tracer;
+      if (!tracer || !g || typeof fn !== 'function') return fn ? fn() : 0;
+      const team = g.team;
+      const hasCounts = (team === 0 || team === 1) && (Array.isArray(this.counts) || ArrayBuffer.isView(this.counts));
+      const beforeOwn = hasCounts ? (this.counts[team] || 0) : 0;
+      const beforeEnemy = hasCounts ? (this.counts[1 - team] || 0) : 0;
+      const claimed = fn();
+      if (claimed > 0 && hasCounts) {
+        const owner = g.paintOwner ?? null;
+        if (owner) {
+          const deltaOwn = Math.max(0, (this.counts[team] || 0) - beforeOwn);
+          const deltaEnemy = Math.max(0, beforeEnemy - (this.counts[1 - team] || 0));
+          const enemyRatio = deltaOwn > 0 ? Math.min(1, deltaEnemy / deltaOwn) : 0;
+          const enemyClaimed = claimed * enemyRatio;
+          const neutralClaimed = Math.max(0, claimed - enemyClaimed);
+          tracer.onSplatCellStats(owner, {
+            neutralClaimed,
+            enemyClaimed,
+            allyOverwritten: 0,
+          });
+        }
+      }
+      return claimed;
+    }
+
+    _advanceSplatOwnership(g, ...args) {
+      if (typeof super._advanceSplatOwnership !== 'function') return 0;
+      return this._traceDelayedOwnership(g, () => super._advanceSplatOwnership(g, ...args));
+    }
+
+    _finishSplatOwnership(g, ...args) {
+      if (typeof super._finishSplatOwnership !== 'function') return 0;
+      return this._traceDelayedOwnership(g, () => super._finishSplatOwnership(g, ...args));
     }
   };
 }
@@ -257,6 +280,8 @@ function createCounterBlock() {
     modeThrashEvents: 0,
     targetThrashEvents: 0,
     blindTargetLeakTicks: 0,
+    blindTargetPosReadTicks: 0,
+    blindTargetElevationMismatchTicks: 0,
     aliveTicks: 0,
     deadTicks: 0,
     superJumpTicks: 0,
@@ -313,6 +338,7 @@ export function createBotMatchTracer({ actors = [], brains = [], G, onEvent, dur
       firedThisTick: false,
       turfAddedThisTick: 0,
       splattedThisTick: false,
+      blindTargetPosReadThisTick: false,
 
       // Previous tick snapshots
       prevMode: brain?.mode || 'paint',
@@ -364,10 +390,121 @@ export function createBotMatchTracer({ actors = [], brains = [], G, onEvent, dur
   }
 
   let unsubs = [];
+  let auditCleanups = [];
+  let auditBot = null;
+  let auditInPerceive = false;
+  let auditHitThisTick = false;
+
+  function installHiddenTargetReadAudit() {
+    uninstallHiddenTargetReadAudit();
+    // Install lightweight one-time getter traps on each actor's `pos` and wrap each
+    // bot's `update` / `_perceive` once per match (zero per-tick allocation, zero RNG/state mutation).
+    for (let i = 0; i < stateList.length; i++) {
+      const st = stateList[i];
+      const actor = st.actor;
+      if (actor && Object.prototype.hasOwnProperty.call(actor, 'pos')) {
+        const prevDesc = Object.getOwnPropertyDescriptor(actor, 'pos');
+        if (prevDesc && prevDesc.configurable !== false) {
+          let currentPos = actor.pos;
+          const prevGet = prevDesc.get;
+          const prevSet = prevDesc.set;
+          Object.defineProperty(actor, 'pos', {
+            configurable: true,
+            enumerable: prevDesc.enumerable !== false,
+            get() {
+              if (
+                auditBot &&
+                !auditInPerceive &&
+                actor === auditBot.target &&
+                (typeof auditBot._targetHidden === 'function'
+                  ? auditBot._targetHidden()
+                  : (auditBot.seeTimer ?? 0) <= 1 + EPS)
+              ) {
+                auditHitThisTick = true;
+              }
+              return prevGet ? prevGet.call(this) : currentPos;
+            },
+            set(v) {
+              if (prevSet) prevSet.call(this, v);
+              else currentPos = v;
+            },
+          });
+          auditCleanups.push(() => {
+            if (prevGet || prevSet) {
+              Object.defineProperty(actor, 'pos', prevDesc);
+            } else {
+              Object.defineProperty(actor, 'pos', {
+                configurable: true,
+                enumerable: prevDesc.enumerable !== false,
+                writable: prevDesc.writable !== false,
+                value: currentPos,
+              });
+            }
+          });
+        }
+      }
+
+      const brain = st.brain || actor?.bot || null;
+      if (brain && typeof brain.update === 'function') {
+        const hadOwnUpdate = Object.prototype.hasOwnProperty.call(brain, 'update');
+        const origUpdate = brain.update;
+        brain.update = function auditedBotUpdate(...args) {
+          const prevBot = auditBot;
+          const prevHit = auditHitThisTick;
+          auditBot = brain;
+          auditHitThisTick = false;
+          try {
+            return origUpdate.apply(this, args);
+          } finally {
+            if (auditHitThisTick) st.blindTargetPosReadThisTick = true;
+            auditBot = prevBot;
+            auditHitThisTick = prevHit;
+          }
+        };
+        auditCleanups.push(() => {
+          if (hadOwnUpdate) brain.update = origUpdate;
+          else delete brain.update;
+        });
+      }
+
+      if (brain && typeof brain._perceive === 'function') {
+        const hadOwnPerceive = Object.prototype.hasOwnProperty.call(brain, '_perceive');
+        const origPerceive = brain._perceive;
+        brain._perceive = function auditedBotPerceive(...args) {
+          const prevFlag = auditInPerceive;
+          auditInPerceive = true;
+          try {
+            return origPerceive.apply(this, args);
+          } finally {
+            auditInPerceive = prevFlag;
+          }
+        };
+        auditCleanups.push(() => {
+          if (hadOwnPerceive) brain._perceive = origPerceive;
+          else delete brain._perceive;
+        });
+      }
+    }
+  }
+
+  function uninstallHiddenTargetReadAudit() {
+    for (let i = auditCleanups.length - 1; i >= 0; i--) {
+      try {
+        auditCleanups[i]();
+      } catch {
+        // Ignore cleanup errors on already-disposed objects
+      }
+    }
+    auditCleanups = [];
+    auditBot = null;
+    auditInPerceive = false;
+    auditHitThisTick = false;
+  }
 
   function attach() {
-    if (typeof onEvent !== 'function') return () => {};
     detach();
+    installHiddenTargetReadAudit();
+    if (typeof onEvent !== 'function') return detach;
     const u1 = onEvent('weapon:fire', (ev) => {
       const st = ev?.actor ? states.get(ev.actor) : null;
       if (!st) return;
@@ -392,6 +529,7 @@ export function createBotMatchTracer({ actors = [], brains = [], G, onEvent, dur
   function detach() {
     for (let i = 0; i < unsubs.length; i++) unsubs[i]();
     unsubs = [];
+    uninstallHiddenTargetReadAudit();
   }
 
   function onSplatCellStats(actor, stats) {
@@ -428,6 +566,7 @@ export function createBotMatchTracer({ actors = [], brains = [], G, onEvent, dur
       st.firedThisTick = false;
       st.turfAddedThisTick = 0;
       st.splattedThisTick = false;
+      st.blindTargetPosReadThisTick = false;
 
       st.prevMode = b?.mode || 'paint';
       st.prevTarget = b?.target || null;
@@ -738,13 +877,21 @@ export function createBotMatchTracer({ actors = [], brains = [], G, onEvent, dur
         }
       }
 
-      // ---- 9. Blind target leak audit (Role 5 finding)
+      // ---- 9. Blind target leak audit (actual hidden-target pos read vs elevation-mismatch proxy)
+      if (st.blindTargetPosReadThisTick) {
+        c.blindTargetPosReadTicks++;
+        bk.blindTargetPosReadTicks++;
+        c.blindTargetLeakTicks++;
+        bk.blindTargetLeakTicks++;
+      }
+      // Geometry-only proxy: counts ticks where live vs lastSeen elevation cross 0.9m while hidden
+      // (does NOT imply the bot read live position; kept strictly separate from blindTargetPosReadTicks).
       if (alive && curTarget && seeTimer <= 1 + EPS && curTarget.pos && a.pos && b?.lastSeenPos) {
         const liveElevated = Math.abs(curTarget.pos.y - a.pos.y) >= 0.9;
         const lastSeenElevated = Math.abs(b.lastSeenPos.y - a.pos.y) >= 0.9;
         if (liveElevated !== lastSeenElevated) {
-          c.blindTargetLeakTicks++;
-          bk.blindTargetLeakTicks++;
+          c.blindTargetElevationMismatchTicks++;
+          bk.blindTargetElevationMismatchTicks++;
         }
       }
 
@@ -803,6 +950,8 @@ export function createBotMatchTracer({ actors = [], brains = [], G, onEvent, dur
           modeThrashEvents: c.modeThrashEvents,
           targetThrashEvents: c.targetThrashEvents,
           blindTargetLeakTicks: c.blindTargetLeakTicks,
+          blindTargetPosReadTicks: c.blindTargetPosReadTicks,
+          blindTargetElevationMismatchTicks: c.blindTargetElevationMismatchTicks,
         },
         detectToAttackLatency: {
           count: lats.length,
@@ -842,6 +991,8 @@ export function createBotMatchTracer({ actors = [], brains = [], G, onEvent, dur
           modeThrashEvents: bk.modeThrashEvents,
           targetThrashEvents: bk.targetThrashEvents,
           blindTargetLeakTicks: bk.blindTargetLeakTicks,
+          blindTargetPosReadTicks: bk.blindTargetPosReadTicks,
+          blindTargetElevationMismatchTicks: bk.blindTargetElevationMismatchTicks,
         })),
       };
     });

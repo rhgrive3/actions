@@ -134,3 +134,158 @@ test('parseArgs defaults repo to repoA in abba-cpu mode and supports holdout-nam
   assert.equal(check.ok, true);
   assert.equal(check.blockCount, 128);
 });
+
+test('PR#2096 Thread 6: buildRankedSchedule balanced rotation covers all 4 comps & all stages at 5 pairs/mode and 1 pair/mode', async () => {
+  const { buildRankedSchedule, summarizeScheduleCoverage, RANKED_SCHEDULE_VERSION } = await import('../benchmarks/lib/bot-validation-cohorts.mjs');
+
+  const sched5 = buildRankedSchedule({ pairsPerMode: 5 });
+  assert.equal(sched5.every((t) => t.scheduleVersion === RANKED_SCHEDULE_VERSION), true);
+  const cov5 = summarizeScheduleCoverage(sched5);
+  assert.deepEqual(cov5.compIndices, [0, 1, 2, 3]);
+  assert.deepEqual(cov5.missingComps, []);
+  assert.equal(cov5.stages.length, 5);
+  // Each mode at 5 pairs must cover all 5 stages and all 4 compositions
+  for (const mode of ['zones', 'tower', 'rainmaker', 'clams']) {
+    const modeTasks = sched5.filter((t) => t.mode === mode && t.flip === 0);
+    assert.equal(new Set(modeTasks.map((t) => t.stage)).size, 5, `${mode} must cover all 5 stages`);
+    assert.equal(new Set(modeTasks.map((t) => t.compIndex)).size, 4, `${mode} must cover all 4 comps`);
+  }
+  // Across all 4 modes x 5 pairs = 20 pairs: all 20 (stage, comp) pairs appear exactly once
+  const pairKeys = sched5.filter((t) => t.flip === 0).map((t) => `${t.stage}:${t.compIndex}`);
+  assert.equal(new Set(pairKeys).size, 20, 'all 20 (stage, comp) combinations must appear once across 4 modes x 5 pairs');
+
+  // ABBA 1 pair/mode across 4 modes covers 4 distinct stages and all 4 comps
+  const sched1 = buildRankedSchedule({ pairsPerMode: 1 });
+  const cov1 = summarizeScheduleCoverage(sched1);
+  assert.deepEqual(cov1.compIndices, [0, 1, 2, 3]);
+  assert.equal(cov1.stages.length, 4);
+
+  // GCD > 1 case: 4 stages x 4 comps at 16 pairs/mode covers all 16 (stage, comp) combinations
+  const schedGcd = buildRankedSchedule({
+    modes: ['zones'],
+    stages: ['tidewater', 'kelpline', 'halyard', 'cargo'],
+    pairsPerMode: 16,
+  });
+  const gcdKeys = schedGcd.filter((t) => t.flip === 0).map((t) => `${t.stage}:${t.compIndex}`);
+  assert.equal(new Set(gcdKeys).size, 16);
+});
+
+test('PR#2096 Thread 17: parallel execution is bit-exact across same-mode same-stage worker reuse (workers=1 vs 2)', async () => {
+  const { runBench } = await import('../benchmarks/bot-validation-harness.mjs');
+  fs.mkdirSync('/tmp/inkwave-c', { recursive: true });
+  const tmpDir = fs.mkdtempSync('/tmp/inkwave-c/reuse-det-');
+  try {
+    const baseOpts = {
+      mode: 'sweep',
+      cohort: 'ranked',
+      split: 'dev',
+      modes: ['zones'],
+      stages: ['tidewater'],
+      rankedPairs: 1,
+      seconds: 1,
+      zonesSeconds: 1,
+      smoke: false,
+      trace: false,
+      repo: process.cwd(),
+    };
+    const r1 = await runBench({ ...baseOpts, workers: 1, outJson: path.join(tmpDir, 'w1.json'), outCsv: null });
+    const r2 = await runBench({ ...baseOpts, workers: 2, outJson: path.join(tmpDir, 'w2.json'), outCsv: null });
+
+    assert.equal(r1.matches.length, 2);
+    assert.equal(r2.matches.length, 2);
+    assert.ok(r1.matches.every((m) => m.mode === 'zones' && m.stage === 'tidewater'));
+    assert.deepEqual(r1.matches.map((m) => m.flip).sort(), [0, 1]);
+    assert.equal(r1.meta.scheduleVersion, 2);
+    assert.ok(r1.meta.coverage && r1.meta.coverage.modes.includes('zones'));
+
+    const stripTiming = (ms) => ms.map((m) => ({
+      id: m.id,
+      blockId: m.blockId,
+      mode: m.mode,
+      stage: m.stage,
+      seed: m.seed,
+      flip: m.flip,
+      ticksRun: m.ticksRun,
+      teamOwnedCells: m.teamOwnedCells,
+      winnerTeam: m.winnerTeam,
+      ranked: m.ranked,
+      actors: m.actors.map((a) => ({
+        team: a.team,
+        slot: a.slot,
+        weaponId: a.weaponId,
+        engineStatsTurf: a.engineStatsTurf,
+        splats: a.splats,
+        deaths: a.deaths,
+        specials: a.specials,
+        aliveTicks: a.aliveTicks,
+        totalTicks: a.totalTicks,
+      })),
+    }));
+    assert.deepEqual(stripTiming(r1.matches), stripTiming(r2.matches), '1-worker same-mode same-stage reuse must match 2 isolated workers');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('PR#2096 Threads 7/8/15/16/19/20: runMatchCore and runMatchTraced match bit-for-bit (including final actor state) and record true per-tick P95', async () => {
+  const { spawnSync } = await import('node:child_process');
+  const script = `
+    import assert from 'node:assert/strict';
+    import { bootEngine, runMatchCore, runMatchTraced } from './scripts/benchmarks/bot-validation-harness.mjs';
+    const { f: fCore, stageCache: stageCacheCore } = await bootEngine(process.cwd());
+    const { f: fTraced, stageCache: stageCacheTraced } = await bootEngine(process.cwd());
+    const tasks = [
+      {
+        id: 'parity_turf',
+        blockId: 'parity_turf',
+        mode: 'turf',
+        stage: 'tidewater',
+        seed: 424242,
+        flip: 0,
+        durationSec: 5,
+        team0: ['shooter', 'charger', 's3-roller-wide', 's3-brush-normal'],
+        team1: ['shooter', 's3-charger-long', 's3-slosher-washtub', 's3-stringer-short'],
+      },
+      {
+        id: 'parity_zones',
+        blockId: 'parity_zones',
+        mode: 'zones',
+        stage: 'tidewater',
+        seed: 424243,
+        flip: 0,
+        durationSec: 5,
+        team0: ['shooter', 'charger', 's3-roller-wide', 's3-brush-normal'],
+        team1: ['shooter', 's3-charger-long', 's3-slosher-washtub', 's3-stringer-short'],
+      },
+    ];
+    const snapshotActors = (f) => f.G.actors.map((a) => ({
+      nid: a.nid, x: a.pos.x, y: a.pos.y, z: a.pos.z, alive: a.alive, hp: a.hp, ink: a.ink,
+    }));
+    for (const task of tasks) {
+      const coreRes = runMatchCore(fCore, stageCacheCore, task);
+      const coreActorsState = snapshotActors(fCore);
+      const tracedRes = await runMatchTraced(fTraced, stageCacheTraced, task);
+      const tracedActorsState = snapshotActors(fTraced);
+      assert.equal(coreRes.ticksRun, tracedRes.ticksRun, task.id + ' ticksRun mismatch');
+      assert.deepEqual(coreRes.teamOwnedCells, tracedRes.teamOwnedCells, task.id + ' teamOwnedCells mismatch');
+      assert.equal(coreRes.winnerTeam, tracedRes.winnerTeam, task.id + ' winnerTeam mismatch');
+      assert.deepEqual(coreRes.ranked, tracedRes.ranked, task.id + ' ranked mismatch');
+      assert.deepEqual(coreActorsState, tracedActorsState, task.id + ' final actor pos/hp/ink/alive mismatch');
+      assert.ok(coreRes.tickMsMean > 0 && coreRes.tickMsMedian > 0 && coreRes.tickMsP95 >= coreRes.tickMsMedian);
+      assert.ok(tracedRes.tickMsMean > 0 && tracedRes.tickMsMedian > 0 && tracedRes.tickMsP95 >= tracedRes.tickMsMedian);
+      assert.ok(
+        coreRes.tickMsP95 !== coreRes.tickMsMedian || coreRes.tickMsMedian !== coreRes.tickMsMean,
+        task.id + ' tick quantiles must reflect real per-tick distribution',
+      );
+      const ev = tracedRes.trace.actors[0].events;
+      assert.ok(Number.isInteger(ev.blindTargetPosReadTicks));
+      assert.ok(Number.isInteger(ev.blindTargetElevationMismatchTicks));
+      assert.equal(ev.blindTargetLeakTicks, ev.blindTargetPosReadTicks);
+    }
+  `;
+  const r = spawnSync(process.execPath, ['--experimental-vm-modules', '--input-type=module', '-e', script], {
+    cwd: process.cwd(),
+    encoding: 'utf8',
+  });
+  assert.equal(r.status, 0, r.stderr || r.stdout);
+});
