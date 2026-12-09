@@ -111,7 +111,7 @@ export function isHighGroundMoveDrop(G, actor, anchorY, mx, mz) {
     return false;
   }
   const ml = Math.hypot(mx, mz);
-  if (ml <= 0.05) return false;
+  if (!Number.isFinite(ml) || ml <= 0.05) return false;
   const ux = mx / ml;
   const uz = mz / ml;
   const px = actor.pos.x;
@@ -255,7 +255,7 @@ export function evaluateElevationPosture(brain, G, actor, snap, move, dist, effe
 
     // Velocity-scaled, anchorY-locked ledge-drop clamp: never step off the perch.
     const ml = Math.hypot(move.x, move.z);
-    if (ml > 0.05 && actor.grounded !== false && typeof G?.level?.groundHeight === 'function') {
+    if (Number.isFinite(ml) && ml > 0.05 && actor.grounded !== false && typeof G?.level?.groundHeight === 'function') {
       const ux = move.x / ml;
       const uz = move.z / ml;
       const speed = actor.vel ? Math.hypot(actor.vel.x, actor.vel.z) : 0;
@@ -581,7 +581,7 @@ export function clampCombatMoveClearance(brain, G, actor, move, it, stepDist, dt
   decayStrafeFlipCd(brain, safeDt);
 
   const mlSq = move.x * move.x + move.z * move.z;
-  if (mlSq < 0.01) return false;
+  if (!Number.isFinite(mlSq) || mlSq < 0.01) return false;
 
   // Event-driven CPU gate: 0 raycasts during normal unobstructed movement.
   const stalled = Number.isFinite(stepDist) && stepDist < TERRAIN_COMBAT.wallStallStep;

@@ -149,6 +149,13 @@ export function botCoverResetState(brain, preserveTailTimers = false) {
     brain._chargeHoldWallT = 0;
     brain._splatlingWallClipT = 0;
     brain._terrainHoldReleaseCd = 0;
+    brain._wallHoldT = 0;
+    brain._lipStallCount = 0;
+    brain._terrainStrafeFlipCd = 0;
+    brain._terrainLowBiasSide = 0;
+    brain._terrainLowProbeT = -9;
+    brain._coverLastX = NaN;
+    brain._coverLastZ = NaN;
   }
 }
 

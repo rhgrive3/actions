@@ -20,6 +20,7 @@ import {
   evaluateElevationPosture,
   selectTacticalRetreatGoal,
   clampCombatMoveClearance,
+  isHighGroundMoveDrop,
 } from '../runtime/bot-cover-terrain.mjs';
 import {
   applyAntiJitterDamping,
@@ -4790,4 +4791,58 @@ test('R41-B1: Step 5 and botCoverTailFireGuard never set it.squid = true during 
   const spIt = { fire: false, sub: true, squid: false, special: false, jump: false };
   botCoverTailFireGuard(spBrain, G, spActor, spIt, 10, 1 / 60);
   assert.equal(spIt.squid, false, 'Splatling streaming bomb cock must not be cancelled by it.squid = true');
+});
+
+
+test('R42-D1: full botCoverResetState clears wall-clearance and terrain probe timers to prevent post-respawn raycast leaks', () => {
+  const actor = makeActor({ id: 1, slot: 0, team: 0, pos: { x: 0, y: 0, z: 0 }, grounded: true });
+  let raycasts = 0;
+  const G = {
+    level: { groundHeight: () => 0, fallDeathY: -10 },
+    physics: {
+      raycast: (_a, _dir, _len, out) => { raycasts++; out.hit = false; return out; },
+    },
+  };
+  const brain = {
+    _wallHoldT: 0.15, _lipStallCount: 2, _terrainStrafeFlipCd: 0.25,
+    _terrainLowBiasSide: 1, _terrainLowProbeT: 10.0, _coverLastX: 0, _coverLastZ: 0,
+  };
+  botCoverResetState(brain, false);
+  assert.equal(brain._wallHoldT, 0);
+  assert.equal(brain._lipStallCount, 0);
+  assert.equal(brain._terrainStrafeFlipCd, 0);
+  assert.equal(brain._terrainLowBiasSide, 0);
+  assert.equal(brain._terrainLowProbeT, -9);
+  assert.ok(Number.isNaN(brain._coverLastX));
+  assert.ok(Number.isNaN(brain._coverLastZ));
+  clampCombatMoveClearance(brain, G, actor, makeMove(0, 0, 1), { jump: false }, 0.25, 1 / 60, false);
+  assert.equal(raycasts, 0, 'unobstructed motion after full reset must emit 0 clearance raycasts');
+});
+
+test('R42-D2: bot-cover-terrain guards NaN and Infinity move magnitudes without leaking NaN into physics or groundHeight', () => {
+  const actor = makeActor({ id: 1, slot: 0, team: 0, pos: { x: 0, y: 5, z: 0 }, grounded: true });
+  let raycastCalled = false;
+  let nanGroundProbe = false;
+  const G = {
+    level: {
+      groundHeight: (x, z) => {
+        if (!Number.isFinite(x) || !Number.isFinite(z)) nanGroundProbe = true;
+        return 5;
+      },
+      fallDeathY: -10,
+    },
+    physics: {
+      raycast: (_a, _dir, _len, out) => { raycastCalled = true; out.hit = false; return out; },
+    },
+  };
+  const brain = { _wallHoldT: 0.1, _terrainHoldHighGround: true, _terrainAnchorY: 5 };
+  assert.equal(clampCombatMoveClearance(brain, G, actor, { x: NaN, y: 0, z: 0 }, { jump: false }, 0, 1 / 60, false), false);
+  assert.equal(clampCombatMoveClearance(brain, G, actor, { x: Infinity, y: 0, z: 0 }, { jump: false }, 0, 1 / 60, false), false);
+  assert.equal(raycastCalled, false, 'NaN/Infinity move must not invoke G.physics.raycast');
+
+  assert.equal(isHighGroundMoveDrop(G, actor, 5, NaN, 0), false);
+  assert.equal(isHighGroundMoveDrop(G, actor, 5, Infinity, 0), false);
+  const snap = { hasTarget: true, visible: true, pos: { x: 0, y: 0, z: 10 } };
+  evaluateElevationPosture(brain, G, actor, snap, { x: Infinity, y: 0, z: 0 }, 10, 15, 1 / 60, false);
+  assert.equal(nanGroundProbe, false, 'NaN/Infinity move must not probe groundHeight with NaN coordinates');
 });

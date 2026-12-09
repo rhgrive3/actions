@@ -876,13 +876,13 @@ export function installRankedBots(api = {}) {
     this._laPi = savedLaPi;
     this._laPath = savedLaPath;
     this._laTi = savedLaTi;
+    const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 0;
     if (savedRankedPath && savedRankedPath === this._rankedPathRef) {
       this.path = savedRankedPath;
       this.pi = savedRankedPi;
       this.goal = savedRankedGoal;
-      if (Number.isFinite(savedRankedRepath)) this.repath = savedRankedRepath - dt;
+      if (Number.isFinite(savedRankedRepath)) this.repath = savedRankedRepath - safeDt;
     }
-    const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 0;
     const specBombCd = this.bombCd;
     const specCoverBombPitch = this._coverBombPitch;
     const specCoverBombYaw = this._coverBombYaw;
