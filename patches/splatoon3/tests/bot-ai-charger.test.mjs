@@ -1470,3 +1470,49 @@ test('V3 R-PEN 5H wall-remap, move-while-refill, bridge cooldown, and Bamboozler
   assert.equal(bamboo.intent.fire, false, 'releases Bamboozler full charge');
   assert.equal(bBrain.paintPause, 0, 'Bamboozler eliminates 0.015s post-release paintPause');
 });
+
+// m7 F2 (p4fix): longScope close-disengage must not overwrite the move vector
+// when water is behind the actor or navigation owns the move (preserveNav).
+test('p4fix F2: longScope disengage respects near-water and preserveMove', () => {
+  const baseActor = () => ({
+    id: 92, hp: 40, groundTeam: 0, pos: { x: 0, y: 0, z: 0 },
+    weapon: { id: 's3-charger-longscope', sourceMainActor: 'WeaponChargerLongScope', scoped: true, rangeMax: 33 },
+    intent: { fire: true, squid: false },
+    weaponRunner: { charging: false, charge: 0, cooldown: 0, catalogState: { rounds: 0, pending: false } },
+    _prevIntent: { fire: false },
+  });
+  const baseCtx = () => ({ family: 'charger', dist: 8, range: 28, dx: 0, dz: 8,
+    enemyVisible: true, aimed: true, off: 0, inkFrac: 0.7,
+    idealYaw: 0, idealPitch: 0, wantYaw: 0, wantPitch: 0 });
+
+  // Near water behind: move must be left untouched (disengage still cancels fire).
+  {
+    const actor = baseActor();
+    const brain = { seeTimer: 2, react: 0, strafeS: 0.5, _nearWater: () => true };
+    const move = makeMove(0.3, 0.5);
+    applyChargerCombat(brain, {}, actor, 1 / 60, move, baseCtx());
+    assert.equal(actor.intent.fire, false, 'disengage still cancels fire near water');
+    assert.equal(move.x, 0.3, 'near water: move.x must not be overwritten');
+    assert.equal(move.z, 0.5, 'near water: move.z must not be overwritten');
+  }
+  // preserveMove (navigation owns move): must be left untouched.
+  {
+    const actor = baseActor();
+    const brain = { seeTimer: 2, react: 0, strafeS: 0.5, _nearWater: () => false };
+    const move = makeMove(0.3, 0.5);
+    const ctx = baseCtx(); ctx.preserveMove = true;
+    applyChargerCombat(brain, {}, actor, 1 / 60, move, ctx);
+    assert.equal(actor.intent.fire, false, 'disengage still cancels fire under preserveMove');
+    assert.equal(move.x, 0.3, 'preserveMove: move.x must not be overwritten');
+    assert.equal(move.z, 0.5, 'preserveMove: move.z must not be overwritten');
+  }
+  // Control: no water / no preserveNav -> backward disengage overwrites move as before.
+  {
+    const actor = baseActor();
+    const brain = { seeTimer: 2, react: 0, strafeS: 0.5, _nearWater: () => false };
+    const move = makeMove(0.3, 0.5);
+    applyChargerCombat(brain, {}, actor, 1 / 60, move, baseCtx());
+    assert.equal(actor.intent.fire, false);
+    assert.ok(move.z < 0, `control: move overwritten backward, got z=${move.z}`);
+  }
+});

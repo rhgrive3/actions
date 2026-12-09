@@ -1927,7 +1927,12 @@ export function applyChargerCombat(brain, G, actor, dt, move, ctx) {
       it.fire = false;
       it.squid = false;
       brain._weakChargeHold = 0;
-      if (move && typeof move.set === 'function') {
+      // Do not overwrite the move vector into water or across a nav-owned route
+      // (m7 F2; same idiom as the pencil reacquire branch above).
+      const preserveNavDisengage = ctx.preserveMove ||
+        (Array.isArray(brain.path) && brain.pi < brain.path.length && brain._combatDirectTarget !== brain.target);
+      const nearWaterDisengage = typeof brain._nearWater === 'function' && brain._nearWater(actor, 2.0);
+      if (move && typeof move.set === 'function' && !preserveNavDisengage && !nearWaterDisengage) {
         const side = brain.strafeS || 0.5;
         const mvx = -nx * 0.88 - nz * side * 0.48;
         const mvz = -nz * 0.88 + nx * side * 0.48;
@@ -2112,13 +2117,16 @@ export function applyChargerCombat(brain, G, actor, dt, move, ctx) {
     enemyVisible &&
     Number.isFinite(actor.hp) &&
     ((onOwnInk && actor.hp < 55 && dist < range * 0.62) ||
-     (archetype === 'longScope' && !onOwnInk && (!wr.charging || chargeVal < 0.70) && actor.hp < 45 && dist < 11.0))
+     (archetype === 'longScope' && !onOwnInk && (!wr.charging || chargeVal < 0.70) && actor.hp < 45 && dist < 11.0 && !(clearLos && inThreatRange)))
   ) {
     it.fire = false;
     it.squid = onOwnInk;
     if (onOwnInk) actor._s3BotFormIntentBypass = true;
     brain._weakChargeHold = 0;
-    if (move && typeof move.set === 'function') {
+    const preserveNavFallback = ctx.preserveMove ||
+      (Array.isArray(brain.path) && brain.pi < brain.path.length && brain._combatDirectTarget !== brain.target);
+    const nearWaterFallback = typeof brain._nearWater === 'function' && brain._nearWater(actor, 2.0);
+    if (move && typeof move.set === 'function' && !preserveNavFallback && !nearWaterFallback) {
       const side = brain.strafeS || 0.5;
       const mvx = -nx * 0.88 - nz * side * 0.48;
       const mvz = -nz * 0.88 + nx * side * 0.48;
