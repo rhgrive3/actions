@@ -6,6 +6,7 @@ import {
   applySplatlingTurfPaint,
   applySplatlingCombat,
 } from '../runtime/bot-ai-splatling.mjs';
+import { botWeakWeaponCombat } from '../runtime/bot-weak-weapon-combat.mjs';
 
 function makeMove(x = 0, z = 1) {
   return {
@@ -797,4 +798,228 @@ test('Hydra (s3-spinner-hyper) strictly holds 1.00 full-charge at mid combat for
     enemyVisible: false, aimed: false, off: 0.2, inkFrac: 0.75,
   });
   assert.equal(actor.intent.fire, true, 'Hydra preserves high charge across brief 0.85s LOS break');
+});
+
+test('D1/D2/D3 Turf Paint: Hydra & Heavy Edit set ctx.holdKid on release tick, Heavy Edit bounces forward sweep with overrides & strictly holds 1.00 full charge, non-targets untouched', () => {
+  const G = { match: { mode: 'turf', time: 100 } };
+
+  // D1: Charge-release tick sets ctx.holdKid = true for hyper & hypershort so bots.js swim-transit cannot squid-cancel
+  for (const [weaponId, sourceMainActor] of [
+    ['s3-spinner-hyper', 'WeaponSpinnerHyper'],
+    ['s3-spinner-hypershort', 'WeaponSpinnerHyperShort'],
+  ]) {
+    const brain = { _turfPaintLatch: true, _turfPaintValidated: true, _splatlingShotCount: 1, t: 1.0 };
+    const actor = makeActor({
+      id: 41,
+      weapon: { id: weaponId, sourceMainActor, range: weaponId === 's3-spinner-hyper' ? 24.5 : 17 },
+      wr: { charging: true, streaming: false, charge: 1.0, cooldown: 0 },
+      groundTeam: 1,
+    });
+    const ctx = { pitchReady: true, wantPaintNow: true, holdKid: false };
+    applySplatlingTurfPaint(brain, G, actor, 1 / 60, makeMove(0, 1), true, 0, 0.80, ctx);
+    assert.equal(actor.intent.fire, false, `${weaponId} releases full charge`);
+    assert.equal(actor.intent.squid, false, `${weaponId} stays kid on release tick`);
+    assert.equal(ctx.holdKid, true, `${weaponId} sets ctx.holdKid=true on release tick`);
+  }
+
+  // Non-target isolation for D1: standard/quick/downpour/serein do NOT set ctx.holdKid
+  for (const [weaponId, sourceMainActor, releaseChg] of [
+    ['s3-spinner-quick', 'WeaponSpinnerQuick', 1.0],
+    ['splatling', 'WeaponSpinnerStandard', 1.0],
+    ['s3-spinner-downpour', 'WeaponSpinnerDownpour', 0.27],
+    ['s3-spinner-serein', 'WeaponSpinnerSerein', 1.0],
+  ]) {
+    const brain = { _turfPaintLatch: true, _turfPaintValidated: true, _splatlingShotCount: 1, t: 1.0 };
+    const actor = makeActor({
+      id: 42,
+      weapon: { id: weaponId, sourceMainActor, range: 18 },
+      wr: { charging: true, streaming: false, charge: releaseChg, cooldown: 0 },
+      groundTeam: 1,
+    });
+    const ctx = { pitchReady: true, wantPaintNow: true, holdKid: false };
+    applySplatlingTurfPaint(brain, G, actor, 1 / 60, makeMove(0, 1), true, 0, 0.80, ctx);
+    assert.equal(ctx.holdKid, false, `non-target ${weaponId} must not set ctx.holdKid`);
+  }
+
+  // D3: Heavy Edit strictly holds past 0.985 in turf paint so WeaponFullChargeParam (3F / 180F) always fires
+  for (let shot = 0; shot < 8; shot++) {
+    const brain = { _turfPaintLatch: true, _turfPaintValidated: true, _splatlingShotCount: shot, t: 1.0 };
+    const actor = makeActor({
+      id: 43,
+      weapon: { id: 's3-spinner-hypershort', sourceMainActor: 'WeaponSpinnerHyperShort', range: 17 },
+      wr: { charging: true, streaming: false, charge: 0.985, cooldown: 0 },
+      groundTeam: 1,
+    });
+    applySplatlingTurfPaint(brain, G, actor, 1 / 60, makeMove(0, 1), true, 0, 0.80, { pitchReady: true, wantPaintNow: true });
+    assert.equal(actor.intent.fire, true, `Heavy Edit shot ${shot} holds past 0.985 to guarantee 1.00 3F full-charge`);
+  }
+
+  // D2: Heavy Edit 3.0s turf stream bounces cleanly inside forward [-halfArc, +halfArc] without behind-spin
+  // and caps paintStrafe at <= 0.34 to avoid side-wall stall pushes
+  const editBrain = { _turfPaintLatch: true, _turfPaintValidated: true, _splatlingShotCount: 1, t: 1.0 };
+  const editActor = makeActor({
+    id: 44,
+    weapon: { id: 's3-spinner-hypershort', sourceMainActor: 'WeaponSpinnerHyperShort', range: 17 },
+    wr: { charging: false, streaming: true, burstFrac: 0.85, cooldown: 0 },
+    groundTeam: 1,
+  });
+  let maxMoveX = 0;
+  for (let i = 0; i < 200; i++) {
+    const mv = makeMove(0, 1);
+    const aim = applySplatlingTurfPaint(editBrain, G, editActor, 1 / 60, mv, true, 0, 0.70, {
+      pitchReady: true, wantPaintNow: true,
+    });
+    assert.ok(aim && Math.abs(aim.wantYaw) <= 1.05, `Heavy Edit stream sweep stays in forward arc at frame ${i}, got ${aim?.wantYaw}`);
+    if (Math.abs(mv.x) > maxMoveX) maxMoveX = Math.abs(mv.x);
+  }
+  assert.ok(maxMoveX > 0.25 && maxMoveX <= 0.36, `Heavy Edit caps paintStrafe <= 0.34, got maxMoveX=${maxMoveX.toFixed(4)}`);
+});
+
+test('D4 Combat: Heavy Edit (s3-spinner-hypershort) undoes 0.45x double-slowdown, suppresses mid-charge/stream sub, responds quickly <=8.5m, and keeps mid full-charge & non-target isolation', () => {
+  const G = { time: 25 };
+  const editW = { id: 's3-spinner-hypershort', sourceMainActor: 'WeaponSpinnerHyperShort', range: 17, sub: 'curling' };
+
+  // 1. Mid-range (10m / 17m = 0.588 > 0.50): holds 0.985 to reach 1.00, undoes 0.45x double-slowdown to 0.66, suppresses curling sub
+  const brain = { react: 0, strafeS: 0.5, t: 2.0, _splatlingShotCount: 1 };
+  const actor = makeActor({
+    id: 51,
+    weapon: editW,
+    wr: { charging: true, streaming: false, charge: 0.985, cooldown: 0 },
+  });
+  actor.intent.sub = true;
+  const move = makeMove(0, 0.45); // simulates upstream bots.js 0.45x slowdown
+  applySplatlingCombat(brain, G, actor, 1 / 60, move, {
+    dist: 10, range: 17, dx: 0, dz: 10,
+    enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.80,
+  });
+  assert.equal(actor.intent.sub, false, 'Heavy Edit suppresses mid-charge curling sub');
+  assert.equal(actor.intent.fire, true, 'Heavy Edit still holds past 0.985 at mid range (10m/17m)');
+  const moveLen = Math.hypot(move.x, move.z);
+  assert.ok(Math.abs(moveLen - 0.66) < 1e-4, `Heavy Edit undoes 0.45x double-slowdown to 0.66, got ${moveLen}`);
+
+  // 2. Streaming sub suppression: curling sub does not cancel active stream
+  actor.weaponRunner.charging = false;
+  actor.weaponRunner.streaming = true;
+  actor.intent.sub = true;
+  applySplatlingCombat(brain, G, actor, 1 / 60, makeMove(0, 1), {
+    dist: 10, range: 17, dx: 0, dz: 10,
+    enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.80,
+  });
+  assert.equal(actor.intent.sub, false, 'Heavy Edit suppresses mid-stream curling sub');
+
+  // 3. Close-range responsiveness (8.0m / 17m = 0.471 < 0.50): releases quick 0.38 spin instead of waiting for 1.00
+  actor.weaponRunner.streaming = false;
+  actor.weaponRunner.charging = true;
+  actor.weaponRunner.charge = 0.38;
+  applySplatlingCombat(brain, G, actor, 1 / 60, makeMove(0, 0.45), {
+    dist: 8.0, range: 17, dx: 0, dz: 8.0,
+    enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.80,
+  });
+  assert.equal(actor.intent.fire, false, 'Heavy Edit releases quick partial spin (0.38) inside 0.50 close-range ratio');
+
+  // 4. Non-target isolation: standard, downpour, serein keep 0.45x scaling and do not suppress it.sub
+  for (const [weaponId, sourceMainActor, expectedScale] of [
+    ['splatling', 'WeaponSpinnerStandard', 0.45 * 0.52],
+    ['s3-spinner-downpour', 'WeaponSpinnerDownpour', 0.45 * 0.66],
+    ['s3-spinner-serein', 'WeaponSpinnerSerein', 0.45 * 0.42],
+  ]) {
+    const ntBrain = { react: 0, strafeS: 0.5, t: 2.0 };
+    const ntActor = makeActor({
+      id: 52,
+      weapon: { id: weaponId, sourceMainActor, range: 20, sub: 'sprinkler' },
+      wr: { charging: true, streaming: false, charge: 0.60, cooldown: 0 },
+    });
+    ntActor.intent.sub = true;
+    applySplatlingCombat(ntBrain, G, ntActor, 1 / 60, makeMove(0, 0.45), {
+      dist: 12, range: 20, dx: 0, dz: 12,
+      enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.80,
+    });
+    assert.equal(ntActor.intent.sub, true, `non-target ${weaponId} preserves it.sub`);
+    assert.equal(ntActor.intent.fire, false, `non-target ${weaponId} yields fire to it.sub`);
+
+    ntActor.intent.sub = false;
+    const ntMove = makeMove(0, 0.45);
+    applySplatlingCombat(ntBrain, G, ntActor, 1 / 60, ntMove, {
+      dist: 15, range: 20, dx: 0, dz: 15,
+      enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.80,
+    });
+    assert.ok(Math.abs(Math.hypot(ntMove.x, ntMove.z) - expectedScale) < 1e-4, `non-target ${weaponId} preserves 0.45x scale`);
+  }
+});
+
+test('Phase 4 R1: botWeakWeaponCombat _bombAim sub-suppression, stuck strafe cut, baseYaw bounce clamp, and Heavy Edit under-fire counter-fire', () => {
+  const G = { match: { mode: 'turf', time: 80 }, time: 30 };
+
+  // 1. Live dispatch via botWeakWeaponCombat with brain._bombAim=true suppresses it.sub for hyper & hypershort
+  for (const [weaponId, sourceMainActor, sub] of [
+    ['s3-spinner-hyper', 'WeaponSpinnerHyper', 'autobomb'],
+    ['s3-spinner-hypershort', 'WeaponSpinnerHyperShort', 'curling'],
+  ]) {
+    const brain = { react: 0, strafeS: 0.5, t: 2.0, _bombAim: true, _releaseBomb: true };
+    const actor = makeActor({
+      id: 61,
+      weapon: { id: weaponId, sourceMainActor, range: 17, sub, catalogRecord: { family: 'splatling' } },
+      wr: { charging: true, streaming: false, charge: 0.70, cooldown: 0, aimingSub: false },
+    });
+    actor.alive = true;
+    actor.pos = { x: 0, y: 0, z: 0 };
+    actor.intent.sub = true;
+    botWeakWeaponCombat(brain, G, actor, 1 / 60, makeMove(0, 1), {
+      family: 'splatling', dist: 12, range: 17, dx: 0, dz: 12,
+      enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.80,
+    });
+    assert.equal(actor.intent.sub, false, `botWeakWeaponCombat suppresses ${weaponId} ${sub} even when _bombAim=true`);
+    assert.equal(brain._bombAim, false, `${weaponId} clears stale _bombAim flag`);
+  }
+
+  // 2. _trueStuckT > 0.08 or noProg > 0.08 zeros lateral strafe during streaming
+  for (const stuckPatch of [{ _trueStuckT: 0.12, noProg: 0 }, { _trueStuckT: 0, noProg: 0.12 }]) {
+    const brain = { _turfPaintLatch: true, _turfPaintValidated: true, t: 1.0, ...stuckPatch };
+    const actor = makeActor({
+      id: 62,
+      weapon: { id: 's3-spinner-hypershort', sourceMainActor: 'WeaponSpinnerHyperShort', range: 17 },
+      wr: { charging: false, streaming: true, burstFrac: 0.7, cooldown: 0 },
+    });
+    const mv = makeMove(0, 1);
+    applySplatlingTurfPaint(brain, G, actor, 1 / 60, mv, true, 0, 0.75, { pitchReady: true, wantPaintNow: true });
+    assert.equal(mv.x, 0, `strafe cut to 0 under ${JSON.stringify(stuckPatch)}`);
+  }
+
+  // 3. Sudden baseYaw jump during forward bounce clamps _splatlingSweepYaw within new [baseYaw - halfArc, baseYaw + halfArc]
+  const bounceBrain = {
+    _turfPaintLatch: true, _turfPaintValidated: true, t: 1.0,
+    _splatlingSweepActive: true, _splatlingSweepDir: 1,
+    _splatlingSweepYaw: 1.02, _splatlingSweepEnd: 0.98,
+  };
+  const bounceActor = makeActor({
+    id: 63,
+    weapon: { id: 's3-spinner-hypershort', sourceMainActor: 'WeaponSpinnerHyperShort', range: 17 },
+    wr: { charging: false, streaming: true, burstFrac: 0.6, cooldown: 0 },
+  });
+  const newBaseYaw = Math.PI; // sudden 180-deg turn
+  const bounced = applySplatlingTurfPaint(bounceBrain, G, bounceActor, 1 / 60, makeMove(0, -1), true, newBaseYaw, 0.75, {
+    pitchReady: true, wantPaintNow: true,
+  });
+  let rel = bounced.wantYaw - newBaseYaw;
+  while (rel > Math.PI) rel -= Math.PI * 2;
+  while (rel < -Math.PI) rel += Math.PI * 2;
+  assert.ok(Math.abs(rel) <= 0.99, `bounced sweepYaw clamped to new forward arc, got rel=${rel.toFixed(4)}`);
+
+  // 4. Heavy Edit mid-range (10m/17m): under fire releases at 0.68, while healthy holds 0.985 for 1.00
+  const editW = { id: 's3-spinner-hypershort', sourceMainActor: 'WeaponSpinnerHyperShort', range: 17, sub: 'curling' };
+  const hurtActor = makeActor({ id: 64, weapon: editW, wr: { charging: true, charge: 0.68, cooldown: 0 } });
+  hurtActor.hp = 55;
+  hurtActor.lastDamage = 0.2;
+  applySplatlingCombat({ react: 0, strafeS: 0.5, t: 2.0 }, G, hurtActor, 1 / 60, makeMove(0, 0.45), {
+    dist: 10, range: 17, dx: 0, dz: 10, enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.80,
+  });
+  assert.equal(hurtActor.intent.fire, false, 'Heavy Edit releases early (~0.62) at 10m when taking damage');
+
+  const healthyActor = makeActor({ id: 65, weapon: editW, wr: { charging: true, charge: 0.985, cooldown: 0 } });
+  healthyActor.hp = 100;
+  healthyActor.lastDamage = 2.0;
+  applySplatlingCombat({ react: 0, strafeS: 0.5, t: 2.0 }, G, healthyActor, 1 / 60, makeMove(0, 0.45), {
+    dist: 10, range: 17, dx: 0, dz: 10, enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.80,
+  });
+  assert.equal(healthyActor.intent.fire, true, 'Healthy Heavy Edit still holds 0.985 at 10m for 1.00 3F full-charge');
 });

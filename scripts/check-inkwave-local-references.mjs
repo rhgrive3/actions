@@ -8,6 +8,15 @@ import {BUILD_ONLY_PATCH_MODULES} from './lib/inkwave-build-only-modules.mjs';
 // These immutable source/target pins do not authorize arbitrary missing imports.
 export const SOURCE_SITE_REFERENCES = Object.freeze([
   {
+    "source": "inkwave-public/src/game/bots.js",
+    "ref": "../../patches/splatoon3/runtime/bot-charger-targets.mjs",
+    "target": "patches/splatoon3/runtime/bot-charger-targets.mjs",
+    "inputKey": "patch/runtime/bot-charger-targets.mjs",
+    "sourceInputKey": "upstream/src/game/bots.js",
+    "sourceSha256": "19b22970ac8090b4dd12609ce2dd2eae10cd5a451a23d01b364d8fe726b8d4a8",
+    "targetSha256": "ab8b659eb71373ee1031a3a1a26ca22345038fffd03e1fe385e594739773ed0b"
+  },
+  {
     "source": "inkwave-public/src/game/nav.js",
     "ref": "../../patches/native-stages/runtime/engine.mjs",
     "target": "patches/native-stages/runtime/engine.mjs",

@@ -25,6 +25,8 @@ const botBehaviorKind = (weapon) => {
   return family; // Do not fold Stringer/Splatana into Charger: both release on Fire-up.
 };
 
+import { TARGET_CHARGER_7_IDS } from '../../patches/splatoon3/runtime/bot-charger-targets.mjs';
+
 const botReadyPress = a => a.weaponRunner.cooldown <= 1e-6 && !a.weaponRunner.catalogState?.pending && !a._prevIntent?.fire;
 
 export class BotBrain {
@@ -36,6 +38,7 @@ export class BotBrain {
   setDifficulty(d) { this.diff = DIFFICULTY[d] || DIFFICULTY.normal; }
   reset() {
     this.path = null; this.pi = 0; this.goal = -1; this.repath = 0; this.goalTimer = 0;
+    this._chargerDropGroundY = NaN;
     this.target = null; this.seeTimer = 0; this.react = 0; this.lostTimer = 0;
     // Where the current target was when the latest perception tick saw it (see _trackedTarget).
     this.lastSeenPos = this.lastSeenPos ? this.lastSeenPos.set(0, 0, 0) : new THREE.Vector3(); this.hasLastSeen = false;
@@ -341,7 +344,15 @@ export class BotBrain {
       const cp = Math.cos(this.aimPitch);
       const d = fighting && this.target ? aimDist : this.mode === 'refill' ? 1.6 : 6;
       a.aimPoint.set(a.pos.x + Math.sin(this.aimYaw) * cp * d, a.pos.y + 1.1 + Math.sin(this.aimPitch) * d, a.pos.z + Math.cos(this.aimYaw) * cp * d);
-      if (!fighting) { const gy = a.pos.y; if (a.aimPoint.y < gy) a.aimPoint.y = gy; }
+      if (!fighting) {
+        const gy = a.pos.y;
+        const dropY = this._chargerDropGroundY;
+        const minY = (this.mode === 'paint' && !this._footPaint && TARGET_CHARGER_7_IDS.has(w?.id) && Number.isFinite(dropY) && dropY < gy - 0.5)
+          ? Math.max(gy - 2.4, dropY)
+          : gy;
+        if (a.aimPoint.y < minY) a.aimPoint.y = minY;
+        if (Number.isFinite(dropY)) this._chargerDropGroundY = NaN;
+      }
     }
 
     // ---------------- smooth the move command: heading slews (no twitch at waypoint switches / strafe flips)
@@ -417,7 +428,7 @@ export class BotBrain {
     const _wid = a.weapon?.id;
     if (_wid && baseAw > 0 && baseAw < Infinity) {
       let _wAw = 0;
-      if (_wid === 's3-charger-longscope') _wAw = 35;
+      if (_wid === 's3-charger-longscope') _wAw = 32.5;
       else if (_wid === 's3-charger-normalscope') _wAw = 30.5;
       else if (_wid === 's3-charger-pencil') _wAw = 29.5;
       else if (_wid === 'charger' || _wid === 's3-spinner-hyper') _wAw = 28.5;
