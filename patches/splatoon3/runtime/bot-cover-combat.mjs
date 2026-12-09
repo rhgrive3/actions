@@ -96,6 +96,7 @@ export function botCoverResetState(brain, preserveTailTimers = false) {
   brain._terrainAnchorY = NaN;
   brain._coverChargeCancelledTick = -1;
   brain._coverRetreatFailUntil = 0;
+  brain._pendingCoverShotReservation = null;
   if (!preserveTailTimers) {
     brain._chargeHoldWallT = 0;
     brain._splatlingWallClipT = 0;
@@ -239,7 +240,16 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
   }
 
   const reservation = brain._coverShotReservation;
-  if (reservation && !it.fire) reservation.coverShots = Math.max(0, reservation.coverShots - 1);
+  if (reservation) {
+    if (!it.fire) {
+      reservation.coverShots = Math.max(0, reservation.coverShots - 1);
+      brain._pendingCoverShotReservation = null;
+    } else {
+      brain._pendingCoverShotReservation = reservation;
+    }
+  } else {
+    brain._pendingCoverShotReservation = null;
+  }
   brain._coverShotReservation = null;
   if (!aimModified) return null;
   _aimOut.wantYaw = outYaw;

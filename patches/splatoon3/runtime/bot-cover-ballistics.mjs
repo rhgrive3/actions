@@ -38,6 +38,7 @@ const SHARP_REVERSAL_COS = -0.3420201433256687; // cos(110 deg)
 const DEFAULT_PROFILE = Object.freeze({
   family: 'shooter',
   effectiveRange: 12,
+  fuseDist: 12,
   optMin: 4.2,
   optMax: 10.56,
   ballisticKind: 'direct',
@@ -50,6 +51,38 @@ const DEFAULT_PROFILE = Object.freeze({
   muzzleY: 0.92,
   canHoldHighGround: true,
 });
+
+function simulateCatalogBlasterFuseDist(p, mp, fallback) {
+  const burstFrames = finitePos(p?.BlasterBurstParam?.BurstFrame, 0);
+  const spawnSpeed = finitePos(mp?.SpawnSpeed, 0);
+  if (!(burstFrames > 0 && spawnSpeed > 0)) return fallback;
+  const straightFrames = Number.isFinite(mp?.GoStraightToBrakeStateFrame) ? mp.GoStraightToBrakeStateFrame : 4;
+  const endMaxSpeed = Number.isFinite(mp?.GoStraightStateEndMaxSpeed) ? mp.GoStraightStateEndMaxSpeed : null;
+  const brakeDrag = Number.isFinite(mp?.BrakeAirResist) ? mp.BrakeAirResist : 0.36;
+  const freeDrag = Number.isFinite(mp?.FreeAirResist) ? mp.FreeAirResist : 0.02;
+  const brakeToFreeFrames = Number.isFinite(mp?.BrakeToFreeStateFrame) ? mp.BrakeToFreeStateFrame : null;
+  const brakeToFreeVxz = Number.isFinite(mp?.BrakeToFreeVelocityXZ) ? mp.BrakeToFreeVelocityXZ : 0.05;
+  let v = spawnSpeed;
+  let phase = 0;
+  let dist = 0;
+  const steps = Math.max(1, Math.round(burstFrames));
+  for (let f = 1; f <= steps; f++) {
+    if (f > straightFrames + 1e-6) {
+      if (phase === 0) {
+        if (endMaxSpeed != null && v > endMaxSpeed) v = endMaxSpeed;
+        phase = 1;
+      }
+      const free = phase === 2;
+      const drag = free ? freeDrag : brakeDrag;
+      v *= (1 - drag);
+      if (!free && ((brakeToFreeFrames != null && (f - straightFrames) >= brakeToFreeFrames) || v <= brakeToFreeVxz)) {
+        phase = 2;
+      }
+    }
+    dist += v;
+  }
+  return dist > 0.5 ? dist : fallback;
+}
 
 function clamp(v, lo, hi) {
   return v < lo ? lo : v > hi ? hi : v;
@@ -188,6 +221,15 @@ export function deriveCombatBallistics(weapon) {
     muzzleY = 0.92;
   }
 
+  // 5b. Blaster airburst fuse distance (catalog matchmakingRange includes outer blastRadius)
+  let fuseDist = effectiveRange;
+  if (ballisticKind === 'airburst') {
+    const catalogFallback = (Number.isFinite(cr?.matchmakingRange) && cr.matchmakingRange > 0 && blastRadius > 0)
+      ? Math.max(2.0, effectiveRange - blastRadius)
+      : effectiveRange;
+    fuseDist = simulateCatalogBlasterFuseDist(p, mp, catalogFallback);
+  }
+
   // 6. Optimal range band [optMin, optMax]
   let optMin;
   let optMax;
@@ -196,8 +238,8 @@ export function deriveCombatBallistics(weapon) {
     optMax = effectiveRange * 0.95;
   } else if (ballisticKind === 'airburst') {
     const rBlast = blastRadius > 0 ? blastRadius : 2.2;
-    optMin = Math.max(2.5, effectiveRange - rBlast * 0.9);
-    optMax = effectiveRange + rBlast * 0.7;
+    optMin = Math.max(2.5, fuseDist - rBlast * 0.9);
+    optMax = fuseDist + rBlast * 0.7;
   } else if (isChargeWeapon) {
     optMin = effectiveRange * 0.48;
     optMax = effectiveRange * 0.92;
@@ -215,6 +257,7 @@ export function deriveCombatBallistics(weapon) {
   const profile = Object.freeze({
     family,
     effectiveRange,
+    fuseDist,
     optMin,
     optMax,
     ballisticKind,
@@ -330,9 +373,9 @@ export function evaluateLobClearance(G, actor, targetPos, profile, snap, nowTick
     const uz = dz * invHd;
 
     if (profile.ballisticKind === 'airburst') {
-      // Blaster airburst: shell flies straight to fixed fuse distance effectiveRange and bursts with blastRadius
+      // Blaster airburst: shell flies straight to fixed fuse distance fuseDist and bursts with blastRadius
       const blastR = profile.blastRadius > 0 ? profile.blastRadius : 2.2;
-      const burstDist = profile.effectiveRange;
+      const burstDist = profile.fuseDist > 0 ? profile.fuseDist : profile.effectiveRange;
       const maxReach = burstDist + blastR * 0.85;
       if (hd <= maxReach && Math.abs(hd - burstDist) <= blastR * 0.85) {
         {

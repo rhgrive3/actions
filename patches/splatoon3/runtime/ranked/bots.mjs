@@ -758,6 +758,7 @@ export function installRankedBots(api = {}) {
     const hadOwnTail = Object.prototype.hasOwnProperty.call(this, '_tail');
     const oldTail = this._tail;
     this._rankedTailReady = false;
+    this._pendingCoverShotReservation = null;
     this._tail = this._rankedTailInterceptor || (this._rankedTailInterceptor = captureRankedTail.bind(this));
     // Native paint-goal selection owns RNG, route state and fallback behavior.
     // The existing scoped path memo shares duplicate endpoint searches safely.
@@ -768,11 +769,18 @@ export function installRankedBots(api = {}) {
 
     // A screened native wall/drop transition owns ordinary inputs until actual
     // touchdown. Objective steering resumes after that physical transition.
-    if (G.level?.native && this._nativeTraversalHandled) return result;
+    if (G.level?.native && this._nativeTraversalHandled) {
+      if (this._pendingCoverShotReservation) {
+        this._pendingCoverShotReservation.coverShots = Math.max(0, this._pendingCoverShotReservation.coverShots - 1);
+        this._pendingCoverShotReservation = null;
+      }
+      return result;
+    }
     const frame = engine.frame || { actors: [], inputs: {} };
     let rowForGoal;
     const goal = engine.rule?.botGoal?.((rowForGoal = frameActor(actor, frame)), frame);
     if (!goal) {
+      this._pendingCoverShotReservation = null;
       if (nativeTail && typeof oldTail === 'function') oldTail.apply(this, nativeTail);
       return result;
     }
@@ -825,6 +833,7 @@ export function installRankedBots(api = {}) {
         nativeTail[5] = false;
         this.mvMag = 0;
       }
+      this._pendingCoverShotReservation = null;
       oldTail.apply(this, nativeTail);
       if (riding && !refill && !retreat) holdGroundedTowerRider(this, actor);
       return result;
@@ -862,8 +871,15 @@ export function installRankedBots(api = {}) {
       this._coverClearanceJumpedTick = -1;
     }
     this._chargeHoldWallT = savedChargeHoldWallT;
+    const pendingCoverShot = this._pendingCoverShotReservation;
+    this._pendingCoverShotReservation = null;
     botCoverResetState(this, true);
-    if (!steerRanked(this, dt, goal, engine, frame, G, api.PLAYER, api.nativeTower) && nativeTail && typeof oldTail === 'function') oldTail.apply(this, nativeTail);
+    const steered = steerRanked(this, dt, goal, engine, frame, G, api.PLAYER, api.nativeTower);
+    if (!steered && nativeTail && typeof oldTail === 'function') {
+      oldTail.apply(this, nativeTail);
+    } else if (pendingCoverShot) {
+      pendingCoverShot.coverShots = Math.max(0, pendingCoverShot.coverShots - 1);
+    }
     return result;
   };
   proto.update = function (dt) {

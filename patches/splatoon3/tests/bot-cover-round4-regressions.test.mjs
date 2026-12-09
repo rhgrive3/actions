@@ -3291,9 +3291,9 @@ test('R27-A2: Blaster airburst clearance uses fixed effectiveRange instead of ph
   const resClose = evaluateLobClearance(G, actor, { x: 0, y: 0, z: 7.0 }, profile, snapBlocked, 1);
   assert.equal(resClose.canLob, false, 'Range Blaster must not claim airburst clearance at 7m when fuse is 17m');
 
-  // Target at 16.5m (within blastRadius * 0.85 of 17.0m fuse distance): legal airburst over clear air.
-  const resAtFuse = evaluateLobClearance(G, actor, { x: 0, y: 0, z: 16.5 }, profile, snapBlocked, 10);
-  assert.equal(resAtFuse.canLob, true, 'Range Blaster should allow airburst clearance near 17m fuse distance');
+  // Target at 13.7m (near catalog fallback fuseDist = 17.0 - 3.335 = 13.665m): legal airburst over clear air.
+  const resAtFuse = evaluateLobClearance(G, actor, { x: 0, y: 0, z: 13.7 }, profile, snapBlocked, 10);
+  assert.equal(resAtFuse.canLob, true, 'Range Blaster should allow airburst clearance near true fuse distance');
 });
 
 test('R27-A3: deriveCombatBallistics reads ChargeFrame_Second and nested ChargeParam.ChargeFrameFullCharge accurately', () => {
@@ -3430,4 +3430,86 @@ test('R27-D1: botCoverSelectRetreat throttles failed retreat searches for 0.35s 
   brain.t = 10.40;
   assert.equal(botCoverSelectRetreat(brain, G, actor), false);
   assert.ok(groundCalls > callsAfterFirst, 'search must resume after 0.35s cooldown');
+});
+
+test('R28-A1: catalog Blaster fuseDist matches BurstFrame/MoveParam physics instead of matchmakingRange', async () => {
+  const { MAIN_WEAPON_CATALOG } = await import('../runtime/main-weapon-catalog-data.mjs');
+  const G = {
+    level: { blocks: [], groundHeight: () => 0 },
+    physics: { segment(_a, _b, out) { if (out) { out.hit = false; return out; } return { hit: false }; } },
+  };
+  const lunaRec = MAIN_WEAPON_CATALOG.records.find((r) => r.id === 's3-blaster-short');
+  const rangeRec = MAIN_WEAPON_CATALOG.records.find((r) => r.id === 's3-blaster-long');
+  assert.ok(lunaRec && rangeRec, 'catalog records must exist');
+
+  const lunaProf = deriveCombatBallistics({ id: lunaRec.id, catalogRecord: lunaRec });
+  const rangeProf = deriveCombatBallistics({ id: rangeRec.id, catalogRecord: rangeRec });
+
+  assert.ok(Math.abs(lunaProf.fuseDist - 7.35) < 0.15, `Luna fuseDist should be ~7.35m (got ${lunaProf.fuseDist})`);
+  assert.ok(Math.abs(rangeProf.fuseDist - 13.37) < 0.15, `Range Blaster fuseDist should be ~13.37m (got ${rangeProf.fuseDist})`);
+  assert.ok(lunaProf.optMax < 11.25, `Luna optMax must stay within actual max reach 11.25m (got ${lunaProf.optMax})`);
+  assert.ok(rangeProf.optMax < 16.71, `Range optMax must stay within actual max reach 16.71m (got ${rangeProf.optMax})`);
+
+  const snapBlocked = { hasTarget: true, visible: true, muzzleClear: false };
+  const lunaActor = makeActor({ pos: { x: 0, y: 0, z: 0 }, weapon: { id: lunaRec.id, catalogRecord: lunaRec } });
+  assert.equal(evaluateLobClearance(G, lunaActor, { x: 0, y: 0, z: 7.35 }, lunaProf, snapBlocked, 1).canLob, true, 'Luna must allow airburst at true fuse 7.35m');
+  assert.equal(evaluateLobClearance(G, lunaActor, { x: 0, y: 0, z: 13.5 }, lunaProf, snapBlocked, 10).canLob, false, 'Luna must reject airburst past actual max reach 13.5m');
+});
+
+test('R28-B1: rankedUpdate refunds Blaster/Slosher coverShots reservation when speculative nativeTail is discarded by steerRanked', () => {
+  const mkVec = (x = 0, y = 0, z = 0) => ({
+    x, y, z,
+    set(nx, ny, nz) { this.x = nx; this.y = ny; this.z = nz; return this; },
+    lengthSq() { return this.x * this.x + this.y * this.y + this.z * this.z; },
+  });
+  const blaster = { id: 'blaster', kind: 'blaster', range: 10.5, splashRadius: 3.0 };
+  const actor = makeActor({ pos: { x: 0, y: 0, z: 0 }, hp: 100, ink: 90, groundTeam: 1, slot: 0, team: 0, weapon: blaster, aimPoint: mkVec() });
+  const enemy = makeActor({ pos: { x: 0, y: 0, z: 10.5 }, team: 1, alive: true });
+  const G = {
+    PLAYER: { hp: 100, inkMax: 100, fallDeathY: -10 },
+    level: { blocks: [], groundHeight: () => 0 },
+    physics: { segment(_a, _b, out) { if (out) { out.hit = false; return out; } return { hit: false }; }, los() { return true; } },
+    nav: { valid: false, nodes: [] },
+    match: {
+      ranked: {
+        mode: 'zones',
+        frame: { actors: [{ id: 'a0', pos: actor.pos, team: 0, alive: true }], inputs: {} },
+        rule: { state: {}, botGoal: () => ({ action: 'paint', pos: { x: 0, y: 0, z: 10 } }) },
+      },
+    },
+  };
+  const blasterState = { coverShots: 0 };
+  function MockBrain() {}
+  MockBrain.prototype.update = function (dt) {
+    this.mode = 'fight';
+    this.target = enemy;
+    this.seeTimer = 0.5;
+    this._perception = { hasTarget: true, visible: false, hidden: true, muzzleClear: false, canLobOverCover: true, lastSeenAge: 0.3, pos: enemy.pos, lastSeenPos: enemy.pos };
+    // Simulate Blaster reserving a cover shot and botCoverPostCombat keeping it.fire=true
+    blasterState.coverShots += 1;
+    this._coverShotReservation = blasterState;
+    this.a.intent.fire = true;
+    botCoverPostCombat(this, G, this.a, dt, mkVec(), this.a.intent, 0, 0, 10.5, 10.5, false);
+    this._tail(dt, mkVec(), 0, 0, 10.5, true);
+  };
+  MockBrain.prototype._tail = function () {};
+  MockBrain.prototype._steer = function () { return mkVec(); };
+  MockBrain.prototype._pathTo = function () { return true; };
+  MockBrain.prototype._wet = function () { return false; };
+  MockBrain.prototype._edgeGuard = function () {};
+
+  const unwrap = installRankedBots({ G, BotBrain: MockBrain, PLAYER: G.PLAYER, nativeTower: null });
+  try {
+    const brain = new MockBrain();
+    brain.a = actor;
+    brain.mode = 'ranked';
+    brain.target = enemy;
+    actor.intent = { fire: false, squid: false, jump: false, sub: false, move: mkVec() };
+    for (let i = 0; i < 4; i++) {
+      brain.update(1 / 60);
+    }
+    assert.equal(blasterState.coverShots, 0, `discarded speculative cover shots must be refunded every tick (got ${blasterState.coverShots})`);
+  } finally {
+    unwrap();
+  }
 });
