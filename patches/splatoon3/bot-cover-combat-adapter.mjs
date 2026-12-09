@@ -55,7 +55,7 @@ export function adaptBotCoverCombat(rel, code, replaceOnce) {
   code = replaceOnce(
     code,
     '  _pickRetreat() {\n    const a = this.a, t = this.target;\n',
-    '  _pickRetreat() {\n    const a = this.a, t = this.target;\n    if (botCoverSelectRetreat(this, G, a)) return;\n',
+    '  _pickRetreat() {\n    const a = this.a;\n    if (botCoverSelectRetreat(this, G, a)) return;\n    const t = botCoverIsTargetHidden(this) ? (this.hasLastSeen ? { pos: this.lastSeenPos } : null) : this.target;\n',
     'bot cover tactical retreat'
   );
 
