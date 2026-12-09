@@ -454,3 +454,29 @@ test('R-PEN held round preserves active detour and survives short LOS loss at 30
     assert.equal(actor.intent.fire,false,'release after the aim converges');
   }
 });
+
+test('R-PEN persistent tracking error switches to verified floor aim and releases once settled', () => {
+  for (const hz of [30,60,120]) {
+    const brain={react:0,strafeS:0.5,aimYaw:0,aimPitch:0};
+    const actor={id:502,team:0,alive:true,grounded:true,hp:100,groundTeam:1,pos:{x:0,y:0,z:0},
+      weapon:{id:'s3-charger-pencil',sourceMainActor:'WeaponChargerPencil',rangeMax:26.04},
+      weaponRunner:{charging:false,charge:0,cooldown:0,catalogState:{rounds:3,pending:false,pressed:true}},
+      intent:{fire:true,squid:false},_prevIntent:{fire:true}};
+    const ctx={dist:8,range:23.4,dx:0,dz:8,enemyVisible:true,aimed:false,off:0.30,inkFrac:0.8,
+      idealYaw:0.3,idealPitch:0,wantYaw:0.3,wantPitch:0};
+    let blocked=true;
+    const G={level:{groundHeight:()=>0},paint:{regionStats(x,y,z,r,team,out){return Object.assign(out,{own:0,enemy:0,empty:1,n:1});}},
+      physics:{raycast(o,d,len,out){out.hit=blocked;out.dist=blocked?1:0;return out;}}};
+    for(let i=0;i<hz;i++) {
+      applyChargerCombat(brain,G,actor,1/hz,makeMove(),ctx);
+      assert.equal(actor.intent.fire,true,'obstructed floor must not trigger blind release');
+    }
+    blocked=false;
+    const aim=applyChargerCombat(brain,G,actor,1/hz,makeMove(),ctx);
+    assert.ok(aim.wantPitch<0);
+    assert.equal(actor.intent.fire,true,'wait until the normal aim controller settles');
+    brain.aimYaw=aim.wantYaw;brain.aimPitch=aim.wantPitch;
+    applyChargerCombat(brain,G,actor,1/hz,makeMove(),ctx);
+    assert.equal(actor.intent.fire,false,'release held round only after aligning with verified floor');
+  }
+});
