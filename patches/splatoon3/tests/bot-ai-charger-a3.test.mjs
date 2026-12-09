@@ -476,6 +476,12 @@ test('R-PEN persistent tracking error switches to verified floor aim and release
     assert.ok(aim.wantPitch<0);
     assert.equal(actor.intent.fire,true,'wait until the normal aim controller settles');
     brain.aimYaw=aim.wantYaw;brain.aimPitch=aim.wantPitch;
+    brain.seeTimer=1;brain.lostTimer=0.2;
+    applyChargerCombat(brain,G,actor,1/hz,makeMove(),ctx);
+    assert.equal(actor.intent.fire,true,'remembered enemy is not current visibility');
+    brain.seeTimer=2;brain.lostTimer=0;
+    // Reacquire after brief occlusion: the hold timer was reset.
+    for(let i=0;i<Math.ceil(0.65*hz);i++) applyChargerCombat(brain,G,actor,1/hz,makeMove(),ctx);
     applyChargerCombat(brain,G,actor,1/hz,makeMove(),ctx);
     assert.equal(actor.intent.fire,false,'release held round only after aligning with verified floor');
   }
