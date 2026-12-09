@@ -295,3 +295,32 @@ test('charger-freeze ext2: wet trapped stop keeps brain path (water stop maintai
   assert.equal(Math.hypot(last.move.x, last.move.z), 0, 'wet trapped bot stands still');
   assert.equal(shared.brain.path, presetPath, 'wet stop must not invalidate the path');
 });
+
+test('charger-freeze ext3: replanned path resets wall-press watch and may be dropped again (HeyDeer 4860854284)', () => {
+  // After the ext2 dry trapped stop drops the path, the brain replans:
+  // _pathTo assigns a brand-new path array and resets its own noProg, but
+  // the special-side _nvPathDropped/_nvPressT were left over. With the
+  // actor unmoved, the new path's first fallback judgment then inherits
+  // _nvPressT>=0.5 (immediate stop) and the latched drop flag suppresses
+  // re-dropping the new path, so the bot stands still forever.
+  const shared = sharedRoamParts('s3-roller-wide');
+  const path1 = [{ x: 9, y: 1, z: 0 }];
+  shared.brain = { mode: 'paint', goal: -1, target: null, path: path1, goalTimer: 5, repath: 5, _nearWater: () => false, normalIntent: {} };
+  const tick = () => inkVacRoamScenario('s3-roller-wide', 'inkVac', () => false, () => false, shared);
+  for (let i = 0; i < 40; i++) tick();
+  assert.equal(shared.brain.path, null, 'setup: first path dropped at the trapped stop');
+  assert.equal(shared.memory._nvPathDropped, true, 'setup: drop latched for the first path');
+  // Brain replans onto a new path (new array identity, like _pathTo).
+  const path2 = [{ x: 9, y: 1, z: 0 }];
+  shared.brain.path = path2;
+  const firstOnNew = tick();
+  assert.ok(Math.abs(firstOnNew.move.x - 0.8) < 1e-9,
+    `new path must press afresh, not inherit the elapsed watch (got ${firstOnNew.move.x},${firstOnNew.move.z})`);
+  // The new path gets its own full press window, then its own trapped stop.
+  for (let i = 0; i < 28; i++) tick();
+  assert.equal(shared.brain.path, path2, 'new path intact inside its own press window');
+  let last = null;
+  for (let i = 0; i < 11; i++) last = tick();
+  assert.equal(Math.hypot(last.move.x, last.move.z), 0, 'new path trapped stop stands still');
+  assert.equal(shared.brain.path, null, 'new path must be droppable again');
+});

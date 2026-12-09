@@ -140,6 +140,18 @@ function navFallbackMove(c,scale) {
       // to a probe-verified retreat, reopening route choice; only when
       // the retreat is unverifiable too does the bot stand still.
       const m=c.memory;
+      // ext3 (HeyDeer 4860854284): the brain's replans assign a brand-new
+      // path array (_pathTo) and reset its own noProg, but this watch is
+      // keyed to the actor, not the path: an unmoved actor's new path
+      // inherited _nvPressT>=0.5 (immediate stop) and the latched
+      // _nvPathDropped suppressed dropping the NEW path, so the bot stood
+      // still forever. Track the path identity: a different non-null path
+      // resets the press watch and the drop latch (still one drop per path).
+      if(m&&c.brain&&c.brain.path!==m._nvPathRef){
+        const newPath=m._nvPathRef!==undefined&&c.brain.path!=null;
+        m._nvPathRef=c.brain.path;
+        if(newPath){m._nvPressT=0;m._nvPathDropped=false;}
+      }
       // ext2 (Devin 4858636890): hold the escalated retreat for a sustained
       // window. Resetting the watch on the retreat tick resumed wall-press
       // next tick (1 tick back / 0.5s press forever, no route change).
