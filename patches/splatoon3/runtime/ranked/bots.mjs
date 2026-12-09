@@ -285,7 +285,7 @@ function siftApproach(heap, index) {
   heap[index] = value;
 }
 
-function rainmakerBarrierApproach(brain, objective, shieldAim, frame, G) {
+function rainmakerBarrierApproach(brain, objective, shieldAim, frame, G, standOff = null) {
   const nav = G?.nav, actor = brain.a;
   if (!nav?.nodes?.length || typeof nav.nearest !== 'function' || typeof nav.path !== 'function') return null;
   const center = point(shieldAim) || objective;
@@ -304,7 +304,8 @@ function rainmakerBarrierApproach(brain, objective, shieldAim, frame, G) {
     // Keep a little room for projectile spread while staying inside this
     // weapon's actual reach. A point on the live nav graph avoids steering
     // through the raised center slab to a geometrically convenient point.
-    if (distance < 1.9 || distance > range * 0.82) continue;
+    const minDistance = standOff ? Math.max(1.9,horizontalDistance(standOff,center)-0.15) : 1.9;
+    if (distance < minDistance || distance > range * 0.82) continue;
     const pitch = Math.atan2(center.y + 1 - (node.y + 1.1), distance);
     // Source-guided shooter rounds are unreliable at steep downward angles;
     // prefer a reachable level firing lane when the stage offers one.
@@ -318,7 +319,7 @@ function rainmakerBarrierApproach(brain, objective, shieldAim, frame, G) {
     // Favor a close, exposed firing position inside native weapon reach. A
     // shorter real projectile path reduces spread and flight error; route cost
     // still breaks ties between equally close reachable positions.
-    const score = travel * 0.35 + distance * 5 + Math.abs(node.y - actor.pos.y) * 5;
+    const score = travel * 0.35 + (standOff ? horizontalDistance(node,standOff)*5 : distance*5) + Math.abs(node.y - actor.pos.y) * 5;
     candidates.push({ node, score, order: candidates.length });
   }
   for (let i = (candidates.length >>> 1) - 1; i >= 0; i--) siftApproach(candidates, i);
@@ -351,11 +352,14 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower) {
     // The shortest radial point can sit behind the raised center slab, where
     // native projectiles correctly collide with geometry before reaching the
     // shield.
-    if (!brain._rankedBarrierCenter || horizontalDistance(brain._rankedBarrierCenter, objective) > 0.8) {
+    const standOff = goal._tacticalStandOff ? point(goal.pos) : null;
+    const standOffChanged = Boolean(standOff) !== Boolean(brain._rankedBarrierStandOff) || (standOff && horizontalDistance(standOff,brain._rankedBarrierStandOff) > 0.8);
+    if (standOffChanged || !brain._rankedBarrierCenter || horizontalDistance(brain._rankedBarrierCenter, objective) > 0.8) {
       brain._rankedBarrierCenter = { ...objective };
       const shieldAim = point(goal.aim) || objective;
-      brain._rankedBarrierApproach = rainmakerBarrierApproach(brain, objective, shieldAim, frame, G);
-      if (!brain._rankedBarrierApproach) {
+      brain._rankedBarrierStandOff = standOff;
+      brain._rankedBarrierApproach = rainmakerBarrierApproach(brain, objective, shieldAim, frame, G, standOff);
+      if (!brain._rankedBarrierApproach && !standOff) {
         // If the nav graph has no valid firing node, only use a short radial
         // fallback when native collision confirms that its shot ray is clear.
         const dx = a.pos.x - objective.x, dz = a.pos.z - objective.z;
@@ -372,7 +376,7 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower) {
         if (clear) brain._rankedBarrierApproach = radial;
       }
     }
-    target = brain._rankedBarrierApproach || objective;
+    target = brain._rankedBarrierApproach || standOff || objective;
     const shieldAim = point(goal.aim) || objective;
     aimGoal = { ...goal, aim: { x: shieldAim.x, y: shieldAim.y + 1, z: shieldAim.z } };
   } else {
