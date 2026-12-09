@@ -167,3 +167,101 @@ test('HT-4: brush decision returns default true without a legal target position'
   assert.equal(shouldBrushAllowCommonRetreat(brain, actor, 1, 1), true,
     'no legal position (no sighting record): must not use the live position 2m away');
 });
+
+// ---- m3-r7 residual leaks (m7 review F1/F2/F3) ----
+
+import { botWeakWeaponCombat } from '../runtime/bot-weak-weapon-combat.mjs';
+import { driveRangedSpecial } from '../runtime/bot-special-ranged.mjs';
+import { createChargerTelemetrySink, recordChargerTelemetryTick, summarizeChargerTelemetry } from '../runtime/bot-charger-telemetry.mjs';
+
+function makeMoveHT(x = 0, z = 1) {
+  return {
+    x, y: 0, z,
+    set(nx, ny, nz) { this.x = nx; this.y = ny; this.z = nz; return this; },
+    multiplyScalar(s) { this.x *= s; this.y *= s; this.z *= s; return this; },
+  };
+}
+
+// HT-5 (F1): heavyGal preserveMove elevation term must come from ctx.dy
+// (tracked-derived) / tracked fallback, never the hidden enemy's live y.
+function heavyGalFixture({ ctxDy, trackedY, liveY }) {
+  const brain = {
+    path: null, pi: 0, seeTimer: 0.5, hasLastSeen: true, react: 0,
+    target: { pos: new THREE.Vector3(0, liveY, 12) },
+    _trackedTarget: () => ({ pos: new THREE.Vector3(0, trackedY, 12) }),
+  };
+  const actor = {
+    pos: new THREE.Vector3(0, 0, 0), hp: 100, groundTeam: 1,
+    weapon: { id: 's3-shooter-heavy' },
+    intent: { fire: false, squid: false, sub: false },
+    weaponRunner: { aimingSub: false, charging: false, charge: 0, cooldown: 0, catalogState: { pending: false, rounds: 0 } },
+  };
+  const ctx = {
+    family: 'shooter', dist: 12, range: 20, dx: 0, dz: 12, dy: ctxDy,
+    enemyVisible: false, aimed: false, off: 0.2, inkFrac: 0.8,
+    idealYaw: 0, idealPitch: 0, wantYaw: 0, wantPitch: 0,
+  };
+  return { brain, actor, ctx };
+}
+
+test('HT-5a: hidden enemy true-y flip does not set heavyGal preserveMove', () => {
+  const { brain, actor, ctx } = heavyGalFixture({ ctxDy: 0, trackedY: 0, liveY: 5 });
+  botWeakWeaponCombat(brain, {}, actor, 1 / 60, makeMoveHT(), ctx);
+  assert.equal(ctx.preserveMove, false, 'live y=5 unseen must not trigger elevation preserveMove');
+});
+
+test('HT-5b: adapter-reported elevation still preserves move (visible behavior unchanged)', () => {
+  const { brain, actor, ctx } = heavyGalFixture({ ctxDy: 5, trackedY: 5, liveY: 5 });
+  botWeakWeaponCombat(brain, {}, actor, 1 / 60, makeMoveHT(), ctx);
+  assert.equal(ctx.preserveMove, true, 'tracked dy >= 0.9 must still preserve move');
+});
+
+test('HT-5c: non-finite ctx.dy falls back to tracked y, not live y', () => {
+  const { brain, actor, ctx } = heavyGalFixture({ ctxDy: NaN, trackedY: 0, liveY: 5 });
+  botWeakWeaponCombat(brain, {}, actor, 1 / 60, makeMoveHT(), ctx);
+  assert.equal(ctx.preserveMove, false, 'fallback must use tracked y=0, not live y=5');
+});
+
+// HT-6 (F2): special target selection must not learn of an unseen death.
+// A hidden (seeTimer=0.5) but actually-dead remembered target is still
+// lockable from its last sighting; the old .alive gate excluded it.
+test('HT-6: hidden dead remembered target remains lockable via last sighting (no death learning)', () => {
+  const lastSeen = new THREE.Vector3(12, 0, 0);
+  const brain = {
+    seeTimer: 0.5, hasLastSeen: true, lastSeenPos: lastSeen,
+    target: { alive: false, team: 1, botBossTarget: false, pos: new THREE.Vector3(40, 0, 0) },
+    _trackedTarget: () => ({ pos: lastSeen }),
+  };
+  const intent = { special: false, fire: false };
+  const actor = {
+    team: 0, alive: true, netLife: 1, grounded: true, pos: new THREE.Vector3(0, 0, 0),
+    specialReady: () => true,
+  };
+  const c = {
+    actor, brain, intent, special: 'tentaMissiles',
+    state: { id: 'other' }, enemy: null, visible: false,
+    memory: {}, world: {}, distance: Infinity, height: Infinity, aligned: true, dt: 1 / 60,
+  };
+  driveRangedSpecial(c);
+  assert.equal(intent.special, true, 'remembered hidden target must still be lockable (it.special set)');
+});
+
+// HT-7 (F3): charger telemetry range classification uses the tracked
+// position, so an unseen enemy beyond range does not count out-of-range
+// ticks while its last sighting is inside range.
+test('HT-7: telemetry out-of-range counting ignores the hidden enemy live position', () => {
+  const sink = createChargerTelemetrySink();
+  const tracked = { pos: new THREE.Vector3(10, 0, 0) };
+  const brain = {
+    mode: 'fight', seeTimer: 0.5, hasLastSeen: true,
+    target: { pos: new THREE.Vector3(30, 0, 0) },
+    _trackedTarget: () => tracked,
+  };
+  const actor = { pos: new THREE.Vector3(0, 0, 0), vel: new THREE.Vector3(0, 0, 0), ink: 80 };
+  const weapon = { id: 's3-charger-pencil', rangeMax: 22 };
+  const runner = { charging: false, charge: 0, cooldown: 0, catalogState: { rounds: 0 } };
+  recordChargerTelemetryTick(sink, actor, brain, weapon, runner, {}, 1 / 60);
+  const summary = summarizeChargerTelemetry(sink);
+  assert.equal(summary.byWeapon['s3-charger-pencil'].outOfRangeCombatTicks, 0,
+    'tracked sighting at 10m is inside 22m range: no out-of-range tick may be counted from live pos 30m');
+});
