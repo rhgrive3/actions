@@ -835,13 +835,16 @@ export function applySplatlingCombat(brain, G, actor, dt, move, ctx) {
   const suppressSub =
     (arch.key === 'hyper' && w?.sub === 'autobomb' && (wr.charging || wr.streaming || subInkFrac < 0.85)) ||
     (arch.key === 'hypershort' && (wr.charging || wr.streaming));
-  if (it.sub && !it.special && suppressSub) {
+  // Cover-bomb scheduling sets _bombAim before _tail converts it into
+  // a sub-button press. Suppress both entry paths, but never interrupt
+  // the release of a sub that the weapon runner is already aiming.
+  if (!wr.aimingSub && !it.special && suppressSub && (it.sub || brain?._bombAim || brain?._releaseBomb)) {
     it.sub = false;
     if (brain) {
       brain._bombAim = false;
       brain._releaseBomb = false;
     }
-  } else if (it.sub || it.special) {
+  } else if (it.sub || it.special || wr.aimingSub) {
     it.fire = false;
     return null;
   }
