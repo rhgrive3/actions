@@ -812,3 +812,28 @@ test('ext3 receipt-fields: meta records must carry the required identity fields'
   r = run(file('A', full('h1')), file('B', full('h1')));
   assert.equal(r.status, 0, r.stderr);
 });
+
+// External review round 3 (HeyDeer 4860854320): when --verify-observer fails
+// (rerun error or outcome mismatch), the mkdtemp directory must still be
+// removed — previously every failed attempt leaked another bot-ab-verify-*
+// directory under os.tmpdir().
+test('ext3 verify-cleanup: temp dir is removed even when verification fails', () => {
+  const dir = tmp(), sched = path.join(dir, 's.json'), tdir = tmp();
+  fs.writeFileSync(sched, JSON.stringify({ tasks: [{ taskId: 'x', pairId: 'x', mode: 'turf', stageId: 'tidewater', seed: 11, durationSec: 1,
+    team0: ['charger', 'charger', 'charger', 'charger'], team1: ['shooter', 'shooter', 'shooter', 'shooter'] }] }));
+  const out = path.join(dir, 'r.jsonl');
+  const run = (extra = [], env = {}) => spawnSync(process.execPath, [bench, '--repo', repo, '--schedule', sched, '--out', out, '--workers', '1', ...extra],
+    { encoding: 'utf8', env: { ...process.env, ...env } });
+  assert.equal(run().status, 0);
+  // Tamper the observed turf so the no-observe rerun deterministically
+  // disagrees and the comparison assert fires.
+  const row = JSON.parse(fs.readFileSync(out, 'utf8').trim());
+  row.bots[0].turf += 1000;
+  fs.writeFileSync(out, JSON.stringify(row) + '\n');
+  const leftovers = () => fs.readdirSync(tdir).filter(n => n.startsWith('bot-ab-verify-')).length;
+  assert.equal(leftovers(), 0);
+  const bad = run(['--verify-observer'], { TMPDIR: tdir });
+  assert.notEqual(bad.status, 0, 'tampered outcome must fail verification');
+  assert.match(bad.stderr, /observer changed outcome/);
+  assert.equal(leftovers(), 0, 'failed verification must not leak its temp directory');
+});

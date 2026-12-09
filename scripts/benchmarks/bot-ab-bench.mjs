@@ -612,6 +612,10 @@ async function main() {
     // to resume itself.
     const vdir = fs.mkdtempSync(path.join(os.tmpdir(), 'bot-ab-verify-'));
     const tmpOut = path.join(vdir, 'verify-noobs.jsonl');
+    // External review round 3 (HeyDeer 4860854320): clean up in finally so
+    // a failed rerun/comparison propagates its error without leaking the
+    // temp directory.
+    try {
     const r = spawnSync(process.execPath, [__filename, '--repo', opts.repo, '--schedule', opts.schedule, '--out', tmpOut,
       '--workers', String(opts.workers), '--label', (opts.label || 'bench') + ':verify-noobs', '--no-observe',
       '--only', ids.join(',')], { encoding: 'utf8', stdio: 'inherit' });
@@ -632,7 +636,9 @@ async function main() {
     }
     assert.ok(checked > 0, '--verify-observer: no tasks checked (empty out?)');
     console.error(`[verify-observer] PASS ${checked} tasks identical with/without observer`);
-    try { fs.rmSync(vdir, { recursive: true, force: true }); } catch {}
+    } finally {
+      try { fs.rmSync(vdir, { recursive: true, force: true }); } catch {}
+    }
   }
 }
 
