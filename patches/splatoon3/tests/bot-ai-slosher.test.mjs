@@ -462,3 +462,20 @@ test('Explosher R1: disengageT guards water, wall-stuck, high-ground, Ranked pre
   applySlosherCombat(deadBrain, {}, deadActor, 1 / 60, makeMove(), { ...baseCtx, dist: 11.0 });
   assert.equal(deadActor.intent.squid, false, 'respawn clears stale disengageT latch');
 });
+
+test('Explosher m6-r1 E1: paint refill latch resumes at 0.56 cap, not #2092 0.86 (regression)', () => {
+  // Fails on D (3eaeb3991): resume threshold 0.86 keeps the latch at inkFrac 0.60
+  // (fire=false, squid=true). Expected on E1: latch clears (0.60 >= 0.56 cap for
+  // minPaintInk 0.234) and validated paint fires at cd=0. Non-Explosher sloshers
+  // use the same formula in both builds, so this also guards the shared path.
+  const actor = makeSlosherActor('WeaponSlosherWashtub', 's3-slosher-washtub', 20.7, 0.117);
+  const profile = deriveTrackBPaintProfile(actor.weapon, 'slosher');
+  const brain = { _turfPaintValidated: true, _slosherPrevCd: 0, _slosherRefillLatch: true };
+  actor.weaponRunner.cooldown = 0;
+  applySlosherTurfPaint(brain, {}, actor, 1 / 60, makeMove(), true, 0, 0.60, {
+    profile, wantPaintNow: true, currentWantYaw: 0, currentWantPitch: profile.pitch,
+  });
+  assert.equal(brain._slosherRefillLatch, false, 'Explosher paint latch clears at inkFrac 0.60 (resume cap 0.56)');
+  assert.equal(actor.intent.fire, true, 'Explosher resumes paint fire at inkFrac 0.60 without waiting for 0.86');
+  assert.equal(actor.intent.squid, false, 'Explosher does not stay in squid-refill at inkFrac 0.60');
+});

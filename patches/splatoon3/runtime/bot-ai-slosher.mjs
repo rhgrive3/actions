@@ -827,11 +827,19 @@ export function applySlosherTurfPaint(brain, G, actor, dt, move, wantMove, baseY
 
   // 3. High-cost ink hysteresis & planned squid-refill cycle on own ink
   if (minInk >= 0.15) {
-    const isExplosherHyst = arch.key === 'explosher';
-    const enterInk = minInk;
-    const resumeInk = isExplosherHyst
-      ? (forceLatch ? 0.45 : 0.86)
-      : (forceLatch ? Math.min(0.45, minInk + 0.10) : clampVal(minInk * 2.4, 0.36, 0.56));
+    // m6-r1 E1: #2092 raised the Explosher paint-refill resume threshold to 0.86.
+    // Fixed-harness paired 90s trace (freshEngine, seed-base 6000000, pairs2,
+    // A vs D, 16 actors/build): refill-mode samples rose 3873 -> 5074
+    // (242 -> 317 samples/actor, episodes 4.31 -> 5.94/actor, ~12.1 -> 15.9
+    // s/actor), idle fraction 0.190 -> 0.220, while paint-mode idle stayed flat
+    // (0.042 -> 0.039). The waste sits in the refill latch, not paint movement.
+    // Revert Explosher to the pre-#2092 formula (cap 0.56) so the paint latch
+    // resumes earlier; non-Explosher sloshers unchanged.
+    // Regression input: _slosherRefillLatch=true, inkFrac=0.60, cd=0 -> expect
+    // latch clears and fire=true (on D: still latched, fire=false, squid=true).
+    const resumeInk = forceLatch
+      ? Math.min(0.45, minInk + 0.10)
+      : clampVal(minInk * 2.4, 0.36, 0.56);
     if (brain._slosherRefillLatch) {
       if (inkFrac >= resumeInk || actor.groundTeam !== 1) {
         brain._slosherRefillLatch = false;
@@ -842,7 +850,7 @@ export function applySlosherTurfPaint(brain, G, actor, dt, move, wantMove, baseY
         }
         return aimOut;
       }
-    } else if (inkFrac < enterInk) {
+    } else if (inkFrac < minInk) {
       if (actor.groundTeam === 1) {
         brain._slosherRefillLatch = true;
         it.fire = false;
