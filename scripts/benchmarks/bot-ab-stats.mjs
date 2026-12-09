@@ -24,14 +24,28 @@ const { values: v } = parseArgs({ options: {
 
 export function readRows(file) {
   const rows = new Map();
-  for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
-    if (!line.trim()) continue;
-    const r = JSON.parse(line);
-    // BENCH-m9 audit (adopted): duplicate taskIds were silently last-wins, which can
-    // hide a resumed/appended rerun mixing two different runs in one file.
+  const lines = fs.readFileSync(file, 'utf8').split('\n');
+  lines.forEach((line, i) => {
+    if (!line.trim()) return;
+    let r;
+    try { r = JSON.parse(line); } catch (e) {
+      // A crashed run can leave a truncated final line; the bench reruns that
+      // task on resume. Anything corrupt before the end is an error.
+      if (lines.slice(i + 1).every(l => !l.trim())) { console.error(`[stats] WARNING ${file}: ignoring truncated final line ${i + 1}`); return; }
+      throw new Error(`corrupt JSONL in ${file} line ${i + 1}: ${e.message}`);
+    }
+    // duplicate taskIds would silently keep one of two different runs
     if (r.taskId) { if (rows.has(r.taskId)) throw new Error('duplicate taskId in ' + file + ': ' + r.taskId); rows.set(r.taskId, r); }
-  }
+  });
   return rows;
+}
+
+// Review F2 (m2, 2026-12-09): rows were paired by taskId only, so two files
+// built from different schedules (other seed/stage/roster under the same
+// taskId) were compared as if paired. Refuse any pair whose match identity differs.
+function assertSameMatch(rb, rc) {
+  const id = r => JSON.stringify([r.mode, r.stageId, r.seed, r.requestedSec, r.teams]);
+  if (id(rb) !== id(rc)) throw new Error(`unpaired rows for ${rb.taskId}: base ${id(rb)} vs cand ${id(rc)}`);
 }
 
 const METRICS = {
@@ -49,6 +63,7 @@ function collect(baseRows, candRows, weapon, subjectOnly) {
   const byPair = new Map();
   for (const [id, rb] of baseRows) {
     const rc = candRows.get(id); if (!rc) continue;
+    assertSameMatch(rb, rc);
     const pid = rb.pairId ?? id;
     if (!byPair.has(pid)) byPair.set(pid, []);
     byPair.get(pid).push([rb, rc]);
@@ -95,14 +110,19 @@ const meanWin = (cl, side) => { let s = 0, n = 0; for (const c of cl) { s += c[s
 const dynRatio = (cl, side) => { let s = 0, n = 0, sh = 0, shn = 0; for (const c of cl) { s += c[side].turf; n += c.n; sh += c[side].shTurf; shn += c[side].shN; } return shn && sh ? (s / n) / (sh / shn) : NaN; };
 
 function boot(cl, stat, B, seed) {
-  const rnd = mulberry32(seed), out = new Float64Array(B), m = cl.length;
+  const rnd = mulberry32(seed), vals = [], m = cl.length;
   const draw = new Array(m);
   for (let i = 0; i < B; i++) {
     for (let j = 0; j < m; j++) draw[j] = cl[(rnd() * m) | 0];
-    out[i] = stat(draw);
+    const v = stat(draw);
+    if (Number.isFinite(v)) vals.push(v);
   }
-  out.sort();
-  return [out[Math.floor(0.025 * B)], out[Math.min(B - 1, Math.ceil(0.975 * B) - 1)]];
+  // Review F5: undefined draws (e.g. K/D with zero deaths) used to sort as NaN
+  // and leak into a bound. Report an undefined CI when too few draws are finite.
+  if (vals.length < 0.95 * B) return [NaN, NaN];
+  vals.sort((a, b) => a - b);
+  const n = vals.length;
+  return [vals[Math.floor(0.025 * n)], vals[Math.min(n - 1, Math.ceil(0.975 * n) - 1)]];
 }
 
 function analyse(baseRows, candRows, weapons, opts) {

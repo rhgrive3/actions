@@ -70,6 +70,28 @@ test('stats reports a paired delta with a CI from side-swapped match pairs', () 
   assert.equal(out.verdict, 'better');
 });
 
+// Review F2 (m2, 2026-12-09): rows sharing a taskId but coming from a different
+// match (seed/stage/roster) must not be compared as a pair.
+test('stats refuses to pair rows from different matches under the same taskId', () => {
+  const dir = tmp();
+  const row = (seed, k) => JSON.stringify({ taskId: 'p0:' + k, pairId: 'p0', mode: 'turf', stageId: 'kelpline', seed, requestedSec: 90,
+    teams: [['w', 'w', 'w', 'w'], ['shooter', 'shooter', 'shooter', 'shooter']], winner: 0, bots: [] });
+  fs.writeFileSync(path.join(dir, 'A.jsonl'), row(1, 'a') + '\n' + row(1, 'b') + '\n');
+  fs.writeFileSync(path.join(dir, 'B.jsonl'), row(2, 'a') + '\n' + row(2, 'b') + '\n');
+  const r = spawnSync(process.execPath, [stats, '--base', path.join(dir, 'A.jsonl'), '--cand', path.join(dir, 'B.jsonl'), '--weapons', 'w', '--boot', '100'], { encoding: 'utf8' });
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /unpaired rows for p0:a/);
+});
+
+// Review F3: a truncated final line (crashed run) is skipped with a warning; corruption elsewhere fails.
+test('stats skips only a truncated final JSONL line', () => {
+  const dir = tmp(), ok = path.join(dir, 'ok.jsonl'), bad = path.join(dir, 'bad.jsonl');
+  fs.writeFileSync(ok, JSON.stringify({ taskId: 'a', bots: [] }) + '\n{"taskId":"b","bo');
+  assert.deepEqual([...readRows(ok).keys()], ['a']);
+  fs.writeFileSync(bad, '{"taskId":"b","bo\n' + JSON.stringify({ taskId: 'a', bots: [] }) + '\n');
+  assert.throws(() => readRows(bad), /corrupt JSONL/);
+});
+
 // Regression BENCH-DET-1 (2026-12-09): reusing one engine for several tasks
 // leaked state between matches (cfd3aebd5, sh:s3-roller-wide:0:a team-0 slot 0
 // scored 1647.29 alone and 1455.69 after sh:charger:3:b in the same worker).

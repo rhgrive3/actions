@@ -347,6 +347,8 @@ async function main() {
     try { const r = JSON.parse(line); if (r.taskId) done.add(r.taskId); } catch {}
   }
   const todo = tasks.filter(t => !done.has(t.taskId));
+  // Review F3: a crash can leave a truncated last line; start appends on a new line.
+  if (fs.existsSync(opts.out)) { const buf = fs.readFileSync(opts.out); if (buf.length && buf[buf.length - 1] !== 10) fs.appendFileSync(opts.out, '\n'); }
   const ident = sourceIdentity(opts.repo);
   const meta = { kind: 'meta', label: opts.label, repo: opts.repo, ...ident, schedule: path.basename(opts.schedule),
     scheduleSha256: createHash('sha256').update(fs.readFileSync(opts.schedule)).digest('hex'),
@@ -355,8 +357,7 @@ async function main() {
   fs.mkdirSync(path.dirname(opts.out), { recursive: true });
   fs.appendFileSync(opts.out.replace(/\.jsonl$/, '') + '.meta.jsonl', JSON.stringify(meta) + '\n');
   console.error(`[${opts.label || 'bench'}] ${todo.length}/${tasks.length} tasks to run (sha ${ident.sha?.slice(0, 9)}${ident.trackedClean ? '' : ' DIRTY'})`);
-  if (!todo.length) return;
-  const n = Math.min(opts.workers, todo.length);
+  const n = Math.min(opts.workers, Math.max(1, todo.length));
   const queue = [...todo];
   let finished = 0;
   const tStart = performance.now();
