@@ -250,7 +250,6 @@ function towerApproachPath(brain, target, engine, G, frame, jumpHeight, nativeTo
     pathChecks++;
     if (!path) {
       if (pathChecks >= maxPathChecks && best) break;
-      if (usedSpatialCells && pathChecks >= 8) break;
       continue;
     }
     let routeCost = 0;
@@ -285,7 +284,7 @@ function siftApproach(heap, index) {
   heap[index] = value;
 }
 
-function rainmakerBarrierApproach(brain, objective, shieldAim, frame, G, standOff = null) {
+function rainmakerBarrierApproach(brain, objective, shieldAim, frame, G, standOff = null, safeMin = 0) {
   const nav = G?.nav, actor = brain.a;
   if (!nav?.nodes?.length || typeof nav.nearest !== 'function' || typeof nav.path !== 'function') return null;
   const center = point(shieldAim) || objective;
@@ -304,7 +303,7 @@ function rainmakerBarrierApproach(brain, objective, shieldAim, frame, G, standOf
     // Keep a little room for projectile spread while staying inside this
     // weapon's actual reach. A point on the live nav graph avoids steering
     // through the raised center slab to a geometrically convenient point.
-    const minDistance = standOff ? Math.max(1.9,horizontalDistance(standOff,center)-0.15) : 1.9;
+    const minDistance = Math.max(safeMin, standOff ? Math.max(1.9,horizontalDistance(standOff,center)-0.15) : 1.9);
     if (distance < minDistance || distance > range * 0.82) continue;
     const pitch = Math.atan2(center.y + 1 - (node.y + 1.1), distance);
     // Source-guided shooter rounds are unreliable at steep downward angles;
@@ -344,7 +343,7 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower) {
   const nativeFootPaint = !!brain._footPaint, nativeFootFire = !!it.fire;
   const objective = point(engine.mode === 'rainmaker' && goal.action === 'barrier' ? (goal.aim || goal.pos) : goal.pos);
   if (!objective) return false;
-  const action = typeof goal.action === 'string' ? goal.action : 'paint';
+  let action = typeof goal.action === 'string' ? goal.action : 'paint';
   let target = objective;
   let aimGoal = goal;
   if (engine.mode === 'rainmaker' && action === 'barrier') {
@@ -353,18 +352,22 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower) {
     // native projectiles correctly collide with geometry before reaching the
     // shield.
     const standOff = goal._tacticalStandOff ? point(goal.pos) : null;
+    const barrier=engine.rule?.state?.barrier;
+    const urgentRetreat=barrier?.team===1-a.team && barrier.health<350;
+    const safeMin=urgentRetreat?8.2:0;
     const standOffChanged = Boolean(standOff) !== Boolean(brain._rankedBarrierStandOff) || (standOff && horizontalDistance(standOff,brain._rankedBarrierStandOff) > 0.8);
-    if (standOffChanged || !brain._rankedBarrierCenter || horizontalDistance(brain._rankedBarrierCenter, objective) > 0.8) {
+    if (standOffChanged || brain._rankedBarrierSafeMin !== safeMin || !brain._rankedBarrierCenter || horizontalDistance(brain._rankedBarrierCenter, objective) > 0.8) {
       brain._rankedBarrierCenter = { ...objective };
       const shieldAim = point(goal.aim) || objective;
       brain._rankedBarrierStandOff = standOff;
-      brain._rankedBarrierApproach = rainmakerBarrierApproach(brain, objective, shieldAim, frame, G, standOff);
+      brain._rankedBarrierSafeMin = safeMin;
+      brain._rankedBarrierApproach = rainmakerBarrierApproach(brain, objective, shieldAim, frame, G, standOff, safeMin);
       // Tactical spacing is a preference, not permission to bypass the native
       // line-of-sight, weapon-range and reachability checks.
       if (!brain._rankedBarrierApproach && standOff) {
-        brain._rankedBarrierApproach = rainmakerBarrierApproach(brain, objective, shieldAim, frame, G);
+        brain._rankedBarrierApproach = rainmakerBarrierApproach(brain, objective, shieldAim, frame, G, null, safeMin);
       }
-      if (!brain._rankedBarrierApproach) {
+      if (!brain._rankedBarrierApproach && !urgentRetreat) {
         // If the nav graph has no valid firing node, only use a short radial
         // fallback when native collision confirms that its shot ray is clear.
         const dx = a.pos.x - objective.x, dz = a.pos.z - objective.z;
@@ -381,7 +384,23 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower) {
         if (clear) brain._rankedBarrierApproach = radial;
       }
     }
-    target = brain._rankedBarrierApproach || objective;
+    if (urgentRetreat && !brain._rankedBarrierApproach) {
+      // No legal firing position: retreat without requiring a shot lane.
+      const nav=G?.nav;
+      const start=nav?.nearest?.(a.pos,1.2);
+      let retreat=null,best=Infinity;
+      if (Number.isInteger(start) && start>=0 && typeof nav.path==='function') {
+        for(const id of nav.validIds||[]) {
+          const n=nav.nodes[id];
+          if(!n || horizontalDistance(n,objective)<safeMin)continue;
+          const score=horizontalDistance(n,a.pos);
+          if(score>=best || !nav.path(start,id,a.team))continue;
+          best=score;retreat=point(n);
+        }
+      }
+      target=retreat || point(a.pos);
+      action='defend';
+    } else target = brain._rankedBarrierApproach || objective;
     const shieldAim = point(goal.aim) || objective;
     aimGoal = { ...goal, aim: { x: shieldAim.x, y: shieldAim.y + 1, z: shieldAim.z } };
   } else {
@@ -822,16 +841,17 @@ export function installRankedBots(api = {}) {
     // stationary at planning time may already be running when we throw.
     // Revalidate the recipient and refresh the aim at use time, or resume the
     // rule's original goal instead of wasting a clam at a stale position.
-    if (goal?.pass && goal.passTo != null) {
-      const recipient = G.actors?.find(a => a?.alive && a.team === actor.team && actorId(a) === String(goal.passTo));
-      const inv = engine.rule?.state?.inventories?.[goal.passTo];
+    if (goal?.pass) {
+      const passPoint=point(goal.pos);
+      const recipient = G.actors?.find(a => a?.alive && a!==actor && a.team === actor.team && (goal.passTo != null ? actorId(a) === String(goal.passTo) : passPoint && horizontalDistance(a.pos,passPoint)<0.01));
+      const inv = recipient && engine.rule?.state?.inventories?.[actorId(recipient)];
       const v = recipient?.vel;
       const vx = v?.x ?? v?.[0], vz = v?.z ?? v?.[2];
       const pos = point(recipient?.pos);
       const dist = pos ? horizontalDistance(actor.pos, pos) : Infinity;
       if (!recipient || recipient === actor || !inv || inv.power || inv.small < 6 || inv.small > 7 ||
           !Number.isFinite(vx) || !Number.isFinite(vz) || Math.hypot(vx, vz) > 0.6 || dist < 3 || dist > 10) {
-        goal = baseGoal;
+        goal = baseGoal?.pass ? null : baseGoal;
       } else {
         const livePos = [pos.x, pos.y, pos.z];
         goal = { ...goal, pos: livePos, aim: livePos };
@@ -847,13 +867,14 @@ export function installRankedBots(api = {}) {
     // firing at the shield. Let the native combat controller own nearby,
     // genuinely visible duels and resume objective steering when they end.
     const enemy = this.target;
+    const visibleEnemy = enemy?.alive && enemy.team !== actor.team && this.seeTimer > 1+1e-9 && !(typeof this._targetHidden==='function' && this._targetHidden());
     const carrier = engine.mode === 'rainmaker' && engine.rule?.state?.carrier === actorId(actor);
     const rankedEscort = engine.mode === 'rainmaker'
       && !carrier
       && (teamPlan
         ? (escortAction(goal?.action) || goal?.action === 'paint' || goal?.action === 'pickup' || goal?.action === 'carry')
         : (escortAction(goal?.action)
-          && (actor.slot % 2 === 1 || (enemy?.alive && Math.hypot(enemy.pos.x - actor.pos.x, enemy.pos.z - actor.pos.z) <= 8.5))));
+          && (actor.slot % 2 === 1 || (visibleEnemy && Math.hypot(enemy.pos.x - actor.pos.x, enemy.pos.z - actor.pos.z) <= 8.5))));
     const towerCombat = engine.mode === 'tower' && (towerCombatAction(goal.action) || (teamPlan && goal.action === 'paint'));
     // A clam holder heading for the basket fights a visible enemy too, unless
     // the throw itself is already in reach.
@@ -867,7 +888,7 @@ export function installRankedBots(api = {}) {
     const duelMaxDist = Number.isFinite(teamPlan?.duelMaxDist)
       ? teamPlan.duelMaxDist
       : (zonesCombat ? 12 : 16);
-    const duel = (rankedEscort || towerCombat || clamCombat || zonesCombat) && enemy?.alive && enemy.team !== actor.team && this.seeTimer > 0
+    const duel = (rankedEscort || towerCombat || clamCombat || zonesCombat) && visibleEnemy
       && Math.hypot(enemy.pos.x - actor.pos.x, enemy.pos.z - actor.pos.z) <= duelMaxDist;
     if ((refill || duel) && nativeTail
       && typeof oldTail === 'function') {
