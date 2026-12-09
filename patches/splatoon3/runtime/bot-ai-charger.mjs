@@ -1490,7 +1490,10 @@ export function applyChargerTurfPaint(brain, G, actor, dt, move, wantMove, baseY
     // (same 0.85 own-ink cutoff as pencilRecoveryPaintAim); skip to the next
     // still-unpainted queued lane, or rescan the fan if none remain.
     // Press-frame only (readyPress): release frames keep the press yaw locked.
-    if (hasRealPaintGrid && qLen > 1 && brain._pencilYaws && actor?.pos && typeof G.paint.regionStats === 'function' && (wr?.cooldown || 0) <= 1e-6 && readyPress(actor)) {
+    // M-1 (m8 review): gate on pitchReady too — canFireLoaded below requires it,
+    // so on pitch-not-ready ticks nothing fires and validation must not repeat
+    // (and rescan) every tick. First pitch-ready tick still validates before firing.
+    if (pitchReady && hasRealPaintGrid && qLen > 1 && brain._pencilYaws && actor?.pos && typeof G.paint.regionStats === 'function' && (wr?.cooldown || 0) <= 1e-6 && readyPress(actor)) {
       const laneOwn = (yaw) => {
         const tx = actor.pos.x + Math.sin(yaw) * 12.0;
         const tz = actor.pos.z + Math.cos(yaw) * 12.0;
