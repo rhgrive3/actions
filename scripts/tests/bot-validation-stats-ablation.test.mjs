@@ -1839,7 +1839,16 @@ test('PR#2096 HeyDeer follow-up: diagnostic-only singles excluded from admission
   assert.equal(cmpClean.bootstrap.diagnosticOnlyBlockCount, 1);
   assert.equal(cmpClean.verdict, 'improved', 'Diagnostic-only single match must not poison verdict');
   assert.equal(cmpClean.admission.passed, true, 'Diagnostic-only single match must not fail admission gates');
+  assert.equal(cmpClean.denominatorAudit.gateDenominatorShifted, false);
   assert.deepEqual(cmpClean.admission.failedGates, []);
+  const multiClean = runMultiAblation({
+    base: baseRec,
+    singles: [{ id: 'clean-with-diag', receipt: candRec, abbaCpu: validZonesAbba, revisionVsRevisionWinRate: validZonesH2H }],
+    iterations: 100,
+    seed: 123,
+  });
+  assert.equal(multiClean.singles[0].admissionPassed, true);
+  assert.equal(multiClean.singles[0].adoptDecision, 'adopt_candidate', 'Diagnostic-only single match must not cause reject_denominator_shift in runMultiAblation');
 
   // 2. ABBA with out-of-scope modes (4-mode ABBA passed to zones-only comparison) must fail closed
   const extraModesAbba = makeValidAbbaPayload({

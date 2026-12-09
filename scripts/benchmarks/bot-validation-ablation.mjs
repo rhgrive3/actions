@@ -1280,6 +1280,7 @@ export function runCompare(arg1, arg2, arg3 = {}) {
       shooterDeltaPct,
       thresholdPct: DENOM_SHIFT_THRESHOLD_PCT,
       denominatorShifted,
+      gateDenominatorShifted,
     },
     overallKd: {
       baseSplats: baseAgg.summary.killsTotal,
@@ -1760,7 +1761,7 @@ export function runMultiAblation({
       || cmp.admission.failedGates.includes('independentAbbaCpu')
     ) {
       adoptDecision = 'reject_regression';
-    } else if (cmp.diagnosticVerdict === 'denominator_contaminated' || cmp.denominatorAudit?.denominatorShifted) {
+    } else if (cmp.diagnosticVerdict === 'denominator_contaminated' || (cmp.denominatorAudit?.gateDenominatorShifted ?? cmp.denominatorAudit?.denominatorShifted)) {
       adoptDecision = 'reject_denominator_shift';
     } else if (
       cmp.diagnosticVerdict === 'mixed_with_regressions'
