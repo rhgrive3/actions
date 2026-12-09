@@ -24,7 +24,7 @@ function deepFreeze(obj) {
 function existingNavModules() {
   return TARGET_MODULES
     .map(name => ({ name, fullPath: path.join(RANKED_DIR, name) }))
-    .filter(m => fs.existsSync(m.fullPath));
+    ;
 }
 
 test('Static anti-cheat: ranked nav-tactics modules forbid weapon/diff/nav.nodes mutation and illegal enemy reads', () => {
@@ -76,7 +76,7 @@ test('Static anti-cheat: ranked nav-tactics modules forbid weapon/diff/nav.nodes
 
 test('Dynamic anti-cheat: nav-reachability never mutates frozen NavGraph nodes/edges', async () => {
   const fullPath = path.join(RANKED_DIR, 'nav-reachability.mjs');
-  if (!fs.existsSync(fullPath)) return;
+  assert.ok(fs.existsSync(fullPath), `required test module missing: ${fullPath}`);
   const mod = await import(pathToFileURL(fullPath).href);
   const fn = mod.getNavTopologyCache || mod.getNavTopology || mod.getMainSccMask || mod.computeNavTopology;
   assert.equal(typeof fn, 'function', 'nav-reachability.mjs must export topology query function');
@@ -97,7 +97,7 @@ test('Dynamic anti-cheat: nav-reachability never mutates frozen NavGraph nodes/e
 
 test('Dynamic anti-cheat: nav-routes never reads hidden enemy pos/vel and never mutates weapon/diff/nav', async () => {
   const fullPath = path.join(RANKED_DIR, 'nav-routes.mjs');
-  if (!fs.existsSync(fullPath)) return;
+  assert.ok(fs.existsSync(fullPath), `required test module missing: ${fullPath}`);
   const mod = await import(pathToFileURL(fullPath).href);
   const selectFn = mod.selectRankedRoute;
   assert.equal(typeof selectFn,'function');
@@ -125,27 +125,29 @@ test('Dynamic anti-cheat: nav-routes never reads hidden enemy pos/vel and never 
     { id: 0, x: 0, y: 0, z: -15, nb: [{ to: 1, type: 'walk', cost: 15 }] },
     { id: 1, x: 0, y: 0, z: 0, nb: [{ to: 0, type: 'walk', cost: 15 }] },
   ];
+  let pathCalls = 0;
   const nav = deepFreeze({
     nodes,
     valid: new Uint8Array([1, 1]),
     validIds: [0, 1],
     nearest: p => p.z < -7 ? 0 : 1,
-    path: (s, g) => (s === 0 && g === 1 ? [0, 1] : null),
+    path: (s, g) => { pathCalls++; return s === 0 && g === 1 ? [0, 1] : null; },
   });
   const G = { actors: [actor, hiddenEnemy], nav, paint: null, physics: null };
 
   assert.doesNotThrow(() => {
     assert.equal(selectFn(brain, {x:0,y:0,z:0}, {pos:[0,0,0],action:'paint'}, {mode:'zones',rule:{state:{}}}, {}, G, {action:'paint',urgency:0.2}),true);
     assert.deepEqual(brain.path,[0,1]);
+    assert.ok(pathCalls > 0, 'real route selection must query the graph');
   }, 'selectRankedRoute must never touch hidden enemy pos/vel or mutate frozen weapon/diff/nav');
 });
 
 test('Dynamic anti-cheat: nav-movement-paint never mutates weapon/diff and enforces fire/squid exclusion', async () => {
   const fullPath = path.join(RANKED_DIR, 'nav-movement-paint.mjs');
-  if (!fs.existsSync(fullPath)) return;
+  assert.ok(fs.existsSync(fullPath), `required test module missing: ${fullPath}`);
   const mod = await import(pathToFileURL(fullPath).href);
   const applyFn = mod.applyRankedNavMovementPaint;
-  if (typeof applyFn !== 'function') return;
+  assert.equal(typeof applyFn, 'function');
 
   const weapon = deepFreeze({ id: 'shooter', family: 'shooter', kind: 'shooter', range: 14, damage: 35, inkCost: 0.009 });
   const diff = deepFreeze({ aimError: 0.06, reaction: 0.18, leadFactor: 0.65 });
@@ -176,7 +178,7 @@ test('Dynamic anti-cheat: nav-movement-paint never mutates weapon/diff and enfor
 
 test('Dynamic anti-cheat: nav-wall-climb never mutates frozen NavGraph or weapon/diff', async () => {
   const fullPath = path.join(RANKED_DIR, 'nav-wall-climb.mjs');
-  if (!fs.existsSync(fullPath)) return;
+  assert.ok(fs.existsSync(fullPath), `required test module missing: ${fullPath}`);
   const mod = await import(pathToFileURL(fullPath).href);
   const indexFn = mod.getWallClimbIndex;
   assert.equal(typeof indexFn,'function');
