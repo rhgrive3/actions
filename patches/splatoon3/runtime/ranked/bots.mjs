@@ -797,6 +797,11 @@ export function installRankedBots(api = {}) {
         this._needJump = false;
         actor.intent.jump = false;
       }
+      if (!riding && duel && duelParams.anchorHoldOnly && !refill && !retreating) {
+        nativeTail[1].set(0, 0, 0);
+        nativeTail[5] = false;
+        this.mvMag = 0;
+      }
       oldTail.apply(this, nativeTail);
       if (riding && !refill) holdGroundedTowerRider(this, actor);
       return result;
