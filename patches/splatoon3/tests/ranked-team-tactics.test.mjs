@@ -91,7 +91,7 @@ function makeRankedSetup(mode = 'zones', opts = {}) {
   const state = opts.state || (
     mode === 'zones' ? { controllingTeam: -1, zones: [{ team: -1 }] } :
       mode === 'tower' ? { position: [0, 0, 0], controllingTeam: -1, riders: [0, 0], checkpointCleared: [[false], [false]] } :
-        mode === 'rainmaker' ? { pos: [0, 0, 0], carrier: null, carrierTeam: null, barrier: { active: true }, checkpointsCleared: [0, 0] } :
+        mode === 'rainmaker' ? { pos: [0, 0, 0], carrier: null, carrierTeam: null, barrier: { active: true }, checkpoint: { passed: [false, false] } } :
           { baskets: [{ barrierOpen: false }, { barrierOpen: false }], inventories: {}, clams: [] }
   );
   const engine = {
@@ -325,4 +325,15 @@ test('integrated bots-path shadow-enemy audit: duelMaxDist and suppressAdvanceDu
     assert.deepEqual(resA.map(r => ({ role: r.role, duelMaxDist: r.duelMaxDist, suppressAdvanceDuel: r.suppressAdvanceDuel, goal: r.goal })),
       resB.map(r => ({ role: r.role, duelMaxDist: r.duelMaxDist, suppressAdvanceDuel: r.suppressAdvanceDuel, goal: r.goal })));
   }
+});
+
+test('Rainmaker checkpoint transition invalidates the tactical cache within its refresh interval', () => {
+  const { brains, engine, frame, G } = makeRankedSetup('rainmaker');
+  const baseGoal = {pos:[0,0,0],action:'barrier'};
+  resolveRankedTeamGoal(brains[0], baseGoal, engine, frame, G);
+  assert.equal(brains[0]._rankedRoleSwitchReason,'init');
+  engine.elapsed = 0.05;
+  engine.rule.state.checkpoint.passed[0] = true;
+  resolveRankedTeamGoal(brains[0], baseGoal, engine, frame, G);
+  assert.equal(brains[0]._rankedRoleSwitchReason,'objective-shift');
 });
