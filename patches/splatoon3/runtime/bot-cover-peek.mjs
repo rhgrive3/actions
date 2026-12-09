@@ -504,10 +504,12 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
   const isCharge = isChargeWeaponProfile(profile, actor);
   const charging = Boolean(wr?.charging);
   const chargeVal = Number.isFinite(wr?.charge) ? wr.charge : 0;
-  const isMagPressed = Boolean((wr?.catalogState?.rounds ?? 0) > 0 && !charging && !wr?.streaming && (wr?.catalogState?.pressed || actor._prevIntent?.fire));
+  const isMagLoaded = Boolean((wr?.catalogState?.rounds ?? 0) > 0 && !charging && !wr?.streaming);
+  const isMagPressed = Boolean(isMagLoaded && (wr?.catalogState?.pressed || actor._prevIntent?.fire));
+  const hasStoredCharge = Boolean(isCharge && wr?.catalogState?.stored);
   const isSplatanaCharging = Boolean(profile?.family === 'splatana' && charging);
-  const chargeProtected = (isCharge && charging) || isSplatanaCharging || isMagPressed;
-  const justReleasedCharge = isCharge && st.prevCharging && !charging;
+  const chargeProtected = (isCharge && charging) || hasStoredCharge || isSplatanaCharging || isMagPressed;
+  const justReleasedCharge = isCharge && !isMagLoaded && st.prevCharging && !charging;
   st.prevCharging = charging;
 
   const hpMax = G?.PLAYER?.hp || 100;
@@ -554,7 +556,7 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
     }
     // Never break open LOS on first sighting: only duck from OPEN when LOS is already broken
     // or when HP/ink are critically low. Normal peek-shoot-hide cycles flow via PEEK_OUT -> SHOOT -> HIDE.
-    const wantPreChargeHide = isCharge && !charging && !snap.visible && dist > 6.5 && inkFrac >= 0.25;
+    const wantPreChargeHide = isCharge && !charging && !isMagLoaded && !snap.visible && dist > 6.5 && inkFrac >= 0.25;
     const wantRecoveryHide = !isLobOrBrawl && !sameFloorCqb && (
       !snap.visible
         ? (hpFrac < 0.60 || inkFrac < 0.28)
@@ -579,7 +581,7 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
         st.flankTried = false;
         steerToward(move, actor, st.hideX, st.hideZ, 0.22);
         if (it) {
-          if (chargeProtected || (isCharge && inkFrac >= 0.25)) {
+          if (chargeProtected || (isCharge && !isMagLoaded && inkFrac >= 0.25)) {
             it.fire = true;
             it.squid = false;
           } else {
@@ -601,6 +603,9 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
           st.stateT = 0;
           st.flankTried = false;
           steerToward(move, actor, st.peekX, st.peekZ, 0.20);
+        } else if (triedPeekEdge && peekEdgeOk && !st.hasHide) {
+          st.rejectedPeekBlock = st.occluderBlock;
+          st.rejectedPeekCooldown = 0.25;
         }
       } else if (triedPeekEdge && peekEdgeOk && !st.hasHide) {
         st.rejectedPeekBlock = st.occluderBlock;
@@ -678,7 +683,7 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
 
     const chargeReadyToPeek = isCharge && charging && chargeVal >= 0.72;
     const recovered = (hpFrac >= 0.60 || st.stateT >= Math.min(maxHold, 0.32)) && inkFrac >= 0.28;
-    const exitHide = st.stateT >= maxHold || chargeReadyToPeek || (st.stateT >= minHold && recovered && (!isCharge || chargeVal >= 0.72));
+    const exitHide = st.stateT >= maxHold || chargeReadyToPeek || (st.stateT >= minHold && recovered && (!isCharge || isMagLoaded || chargeVal >= 0.72));
 
     if (exitHide) {
       if (peekCooldownActive) {
@@ -688,11 +693,11 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
           selectPeekEdge(st, G, actor, threatPos, st.occluderBlock, st.edgeSide, opts);
         }
         if (st.hasPeek) {
-        st.state = 'PEEK_OUT';
-        st.stateT = 0;
-        st.flankTried = false;
-        steerToward(move, actor, st.peekX, st.peekZ, 0.20);
-          if (it && (isCharge || chargeProtected)) {
+          st.state = 'PEEK_OUT';
+          st.stateT = 0;
+          st.flankTried = false;
+          steerToward(move, actor, st.peekX, st.peekZ, 0.20);
+          if (it && (chargeProtected || (isCharge && !isMagLoaded))) {
             it.fire = true;
             st.preChargePeek = true;
           }
@@ -703,7 +708,7 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
     } else {
       if (st.hasHide) steerToward(move, actor, st.hideX, st.hideZ, 0.32);
       if (it) {
-        if (chargeProtected || (isCharge && inkFrac >= 0.25)) {
+        if (chargeProtected || (isCharge && !isMagLoaded && inkFrac >= 0.25)) {
           // Charge-weapon safety: hold pre-charge behind cover until peeking out (refill in squid if low ink)
           it.fire = true;
           it.squid = false;
@@ -767,7 +772,7 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
 
     if (needDuck) {
       let haveHide = st.hasHide;
-      if (!haveHide && st.occluderBlock >= 0) {
+      if (!haveHide && st.occluderBlock >= 0 && !peekCooldownActive && !rejectedCooldownActive) {
         haveHide = selectPeekEdge(st, G, actor, threatPos, st.occluderBlock, st.edgeSide, opts) && st.hasHide;
       }
       if (!haveHide) {

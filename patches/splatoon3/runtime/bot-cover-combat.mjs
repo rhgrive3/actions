@@ -145,7 +145,8 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
   const isSplatanaCharge = Boolean(profile?.family === 'splatana' && wr?.charging);
   const isMagLoaded = Boolean((wr?.catalogState?.rounds ?? 0) > 0 && !wr?.charging && !wr?.streaming);
   const isMagPressed = Boolean(isMagLoaded && (wr?.catalogState?.pressed || actor._prevIntent?.fire));
-  const isChargingHold = Boolean((profile?.isChargeWeapon && wr?.charging) || isSplatanaCharge || isBrellaShield || isMagPressed);
+  const hasStoredCharge = Boolean(profile?.isChargeWeapon && wr?.catalogState?.stored);
+  const isChargingHold = Boolean((profile?.isChargeWeapon && wr?.charging) || hasStoredCharge || isSplatanaCharge || isBrellaShield || isMagPressed);
   if (isEnabled('perception') && isDirectNonLob && !isChargingHold && it.fire) {
     if (!snap.visible) {
       snap.muzzleClear = false;
@@ -189,6 +190,7 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
   if (isEnabled('ballistics') && profile?.isLobCapable && !isRollingPaint && snap.muzzleClear === false && !snap.canLobOverCover && !blockedByTowerPole && brain.mode === 'fight' && !brain._footPaint) {
     if (wr?.charging && (brain._chargeHoldWallT || 0) < 0.45) {
       it.fire = true;
+      it.squid = false;
       brain._chargeHoldWallT = (brain._chargeHoldWallT || 0) + (Number.isFinite(dt) && dt > 0 ? dt : (1 / 60));
     } else {
       if (wr?.charging) {
