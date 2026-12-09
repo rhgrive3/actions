@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {
+  botCoverPostCombat,
   botCoverResetState,
   botCoverSelectRetreat,
   botCoverPreTailClearance,
@@ -300,6 +301,7 @@ test('R4-G2.2: Splatling streaming 0.25s hysteresis, Splatana charging, real Bre
     match: { ranked: false },
     physics: {
       segment(_a, _b, out) {
+        if (!out) return { hit: true, dist: 1.0, normal: { x: 0, y: 0, z: -1 }, point: { x: 0, y: 1.0, z: 1.0 } };
         out.hit = true;
         out.dist = 1.0;
         out.normal.set(0, 0, -1);
@@ -365,13 +367,74 @@ test('R4-G2.2: Splatling streaming 0.25s hysteresis, Splatana charging, real Bre
   botCoverTailFireGuard(brBrain, GWall, brActor, brIt, 7, 1 / 60);
   assert.equal(brIt.fire, true, 'active Brella canopy.open must not be cancelled by tail fire guard');
 
-  // 4. Stringer with chargeDurationSec=0.9 from deriveCombatBallistics must NOT enter pre-charge HIDE
+  // 3b. Brella canopy.preparing also bypasses cover peek & tail fire guard; charging lob-capable caps wall hold at 0.45s
+  const brPrepActor = makeActor({
+    weapon: { id: 's3-shelter-normal', kind: 'brella', behaviorKind: 'brella', range: 11 },
+    weaponRunner: { catalogState: { canopy: { open: false, preparing: true, hp: 180 }, pending: false } },
+  });
+  const brPrepIt = { fire: true, squid: false };
+  const brPrepSt = evaluateCoverPeek({}, GWall, brPrepActor, 1 / 60, makeMove(), brPrepIt, brSnap, { family: 'brella', effectiveRange: 11 }, { isRanked: false });
+  assert.equal(brPrepSt.state, 'OPEN', 'Brella canopy.preparing must bypass cover peek');
+  botCoverTailFireGuard({ mode: 'fight', _perception: brSnap }, GWall, brPrepActor, brPrepIt, 7, 1 / 60);
+  assert.equal(brPrepIt.fire, true, 'Brella canopy.preparing must not be cancelled by tail fire guard');
+
+  const lobChargeActor = makeActor({
+    weapon: { id: 's3-stringer-short', kind: 'stringer', behaviorKind: 'stringer', range: 16 },
+    weaponRunner: { charging: true, charge: 0.5 },
+  });
+  const lobChargeBrain = {
+    mode: 'fight',
+    _footPaint: false,
+    _perception: {
+      hasTarget: true, visible: true, muzzleClear: false, canLobOverCover: false,
+      pos: { x: 0, y: 0, z: 8 }, lastSeenPos: { x: 0, y: 0, z: 8 },
+    },
+  };
+  for (let i = 0; i < 28; i++) {
+    const itC = { fire: false, squid: false };
+    botCoverPostCombat(lobChargeBrain, GWall, lobChargeActor, 1 / 60, makeMove(), itC, 0, -0.1, 8, 16, false);
+    assert.equal(itC.fire, true, `lob-capable charge hold <0.45s must remain protected at tick ${i}`);
+  }
+  const itPastCap = { fire: true, squid: false };
+  botCoverPostCombat(lobChargeBrain, GWall, lobChargeActor, 1 / 60, makeMove(), itPastCap, 0, -0.1, 8, 16, false);
+  assert.equal(itPastCap.fire, false, 'lob-capable charge hold >=0.45s must stop holding into wall');
+
+  // 4. Stringer with chargeDurationSec=0.9 from deriveCombatBallistics must NOT enter pre-charge HIDE (with real cover block & Charger positive control)
+  const coverBox = {
+    solid: true, grate: false, rail: false,
+    center: { x: 0, y: 1, z: 3 },
+    half: { x: 1.5, y: 1.5, z: 0.5 },
+    aabbMin: { x: -1.5, y: -0.5, z: 2.5 },
+    aabbMax: { x: 1.5, y: 2.5, z: 3.5 },
+    axes: [{ x: 1, y: 0, z: 0 }, { x: 0, y: 1, z: 0 }, { x: 0, y: 0, z: 1 }],
+  };
+  const GCover = {
+    level: {
+      blocks: [coverBox],
+      groundHeight: () => 0,
+      queryBlocks: () => [0],
+    },
+    physics: {
+      los(a, b) {
+        const minZ = Math.min(a.z, b.z), maxZ = Math.max(a.z, b.z);
+        return !(minZ <= 3.5 && maxZ >= 2.5 && Math.abs(a.x) <= 1.5);
+      },
+      segment: GWall.physics.segment,
+    },
+  };
+  const hideSnap = {
+    hasTarget: true, visible: false, pos: { x: 0, y: 0, z: 10 }, lastSeenPos: { x: 0, y: 0, z: 10 },
+    lastSeenAge: 0.1, muzzleClear: false, aimRayClipsWall: true, occluderBlock: 0,
+  };
+  const chgWeapon = { id: 's3-charger-normal', kind: 'charger', behaviorKind: 'charger', range: 22, chargeTime: 1.0 };
+  const chgActor = makeActor({ pos: { x: 0, y: 0, z: 1.8 }, weapon: chgWeapon, weaponRunner: { charging: false, charge: 0 } });
+  const chgSt = evaluateCoverPeek({}, GCover, chgActor, 1 / 60, makeMove(), { fire: false, squid: false }, hideSnap, deriveCombatBallistics(chgWeapon), { isRanked: false });
+  assert.equal(chgSt.state, 'HIDE', 'Charger positive control must enter pre-charge HIDE under GCover');
+
   const strWeapon = { id: 's3-stringer-short', kind: 'stringer', behaviorKind: 'stringer', range: 16 };
   const strProfile = deriveCombatBallistics(strWeapon);
-  const strActor = makeActor({ weapon: strWeapon, weaponRunner: { charging: false, charge: 0 } });
-  const strSt = evaluateCoverPeek({}, GWall, strActor, 1 / 60, makeMove(), { fire: false, squid: false }, {
-    hasTarget: true, visible: false, pos: { x: 0, y: 0, z: 10 }, lastSeenPos: { x: 0, y: 0, z: 10 }, muzzleClear: true,
-  }, strProfile, { isRanked: false });
+  const strActor = makeActor({ pos: { x: 0, y: 0, z: 1.8 }, weapon: strWeapon, weaponRunner: { charging: false, charge: 0 } });
+  const strSt = evaluateCoverPeek({}, GCover, strActor, 1 / 60, makeMove(), { fire: false, squid: false }, hideSnap, strProfile, { isRanked: false });
   assert.equal(strSt.state, 'OPEN', 'Stringer must not enter HIDE via chargeDurationSec');
 
   // 5. Anti-jitter: 5-arg call suppresses reversal when lastDamage=5.0, allows immediate reversal when lastDamage=0.05
@@ -450,6 +513,36 @@ test('R4-G3.2: clampCombatMoveClearance blocks low-lip jump into 1.5m/1.9m/2.4m 
   const it = { jump: false, squid: false };
   clampCombatMoveClearance(brain, { physics: lipPhysics, level: { groundHeight: () => 1.0 } }, actor, move, it, 0.01, 1 / 60, false);
   assert.equal(it.jump, false, 'must NOT jump over low lip when 2.4m landing zone is water');
+
+  // Vertical wall (chestWall && kneeWall): must filter out wet slide tangent (+Z wet, -Z dry)
+  const wallPhysics = {
+    raycast(_o, d, _max, out) {
+      if (d.x > 0.5) {
+        out.hit = true;
+        out.dist = 0.4;
+        out.normal.set(-1, 0, 0);
+      } else {
+        out.hit = false;
+      }
+      return out;
+    },
+  };
+  const slideBrain = {
+    mode: 'fight',
+    strafe: 1,
+    _nearWater: () => false,
+    _wet: (_x, z, _y) => z > 0.3, // +Z tangent is wet, -Z tangent is dry
+  };
+  const slideMove = makeMove(1, 0, 0.1);
+  clampCombatMoveClearance(slideBrain, { physics: wallPhysics, level: { groundHeight: () => 1.0 } }, actor, slideMove, { jump: false, squid: false }, 0.01, 1 / 60, false);
+  assert.ok(slideMove.z < -0.1, `vertical wall slide must reject wet +Z tangent and pick dry -Z, got z=${slideMove.z}`);
+
+  // _lipStallCount >= 2 releases lip-jump block and falls through to wall slide
+  const stallBrain = { mode: 'fight', jumpCd: 1.0, _lipStallCount: 2, _nearWater: () => false, _wet: () => false };
+  const stallMove = makeMove(1, 0, 0);
+  clampCombatMoveClearance(stallBrain, { physics: lipPhysics, level: { groundHeight: () => 1.0 } }, actor, stallMove, { jump: false, squid: false }, 0.0, 1 / 60, false);
+  assert.equal(stallBrain._lipStallCount, 0, '_lipStallCount >= 2 must fall through to slide and reset stall counter');
+  assert.ok(Math.abs(stallMove.z) > 0.1 || stallMove.x < 0.5, 'fallthrough must redirect movement away from lip');
 });
 
 test('R4-G3.3: evaluateElevationPosture releases anchor after 1.50s lip-clip and escapes inward on narrow perch', () => {
@@ -517,4 +610,89 @@ test('R4-G3.4: scoreCoverSpot hard-rejects _wet spots & water-edge margins, and 
 test('R4-G2.3: bot-cover-combat-adapter.mjs captures _combatPaintIntent around botApplyTurfCombatPaint without touching bot-turf-paint.mjs', () => {
   const adapterSrc = fs.readFileSync(new URL('../bot-cover-combat-adapter.mjs', import.meta.url), 'utf8');
   assert.ok(adapterSrc.includes('this._combatPaintIntent = (!_preCpFire && Boolean(it.fire))'), 'adapter must capture _combatPaintIntent');
+});
+
+test('R4-C1.1: rankedUpdate preserves retreat without anchorHoldOnly freeze, resets cover on death, and gates pathExhausted in zones:defend', () => {
+  let pathCalls = 0;
+  let lastTailMoveX = 0;
+  const fakeNav = {
+    nodes: [{ id: 0, x: 0, y: 0, z: 0 }, { id: 1, x: 2, y: 0, z: 0 }],
+    adj: [[{ to: 1, c: 2 }], [{ to: 0, c: 2 }]],
+    valid: new Uint8Array([1, 1]),
+    validIds: [0, 1],
+    cells: [[0, 1]],
+    nx: 1,
+    nz: 1,
+    nearest: () => 0,
+    path: () => { pathCalls++; return [0, 1]; },
+  };
+  const engine = {
+    mode: 'zones',
+    frame: { actors: [], inputs: {} },
+    rule: {
+      botGoal: () => ({ action: 'defend', pos: { x: 2, y: 0, z: 0 } }),
+    },
+  };
+  const G = {
+    nav: fakeNav,
+    physics: { raycast: () => null, los: () => true },
+    level: { groundHeight: () => 0 },
+    paint: { sample: () => 1 },
+    match: { ranked: engine },
+  };
+  const enemy = makeActor({ id: 2, team: 2, pos: { x: 0, y: 0, z: 18 } });
+  class FakeBotBrain {
+    constructor(a) {
+      this.a = a;
+      this.mode = 'retreat';
+      this.t = 5.0;
+      this.path = [0];
+      this.pi = 1;
+      this.repath = 0.5;
+      this.jumpCd = 0;
+      this.noProg = 0;
+      this.target = enemy;
+      this.seeTimer = 1.0;
+      this._perception = { hasTarget: true, visible: true, muzzleClear: true, pos: { x: 0, y: 0, z: 18 }, lastSeenPos: { x: 0, y: 0, z: 18 } };
+      this._rankedPathRef = this.path;
+      this._rankedGoalKey = 'defend:2.0:0.0:0.0';
+      this._rankedGoalPos = { x: 2, y: 0, z: 0 };
+      this._terrainHoldHighGround = true;
+      this._coverState = { state: 'HIDE', holdDuelLock: true, occluderBlock: 3 };
+    }
+    update() {
+      const m = makeMove(-1, 0, 0);
+      this._tail(0, m, 0, 0, false, false, false, false);
+    }
+    _tail(_dt, move) { lastTailMoveX = move.x; }
+    _clearPath() { this.path = null; this.pi = 0; }
+    _pathTo() { pathCalls++; this.path = [0, 1]; this.pi = 0; return true; }
+    _steer() { return makeMove(); }
+    _wet() { return false; }
+  }
+  installRankedBots({ BotBrain: FakeBotBrain, G, PLAYER: { jumpVel: 8.4, gravity: 25 } });
+  const chargerActor = makeActor({
+    pos: { x: 0, y: 0, z: 0 },
+    weapon: { id: 's3-charger-normal', kind: 'charger', behaviorKind: 'charger', range: 22, catalogRecord: { family: 'charger', matchmakingRange: 22 } },
+  });
+  const brain = new FakeBotBrain(chargerActor);
+
+  // 1. Retreat must be preserved through native tail without anchorHoldOnly zeroing movement
+  brain.update(1 / 60);
+  assert.equal(brain.mode, 'retreat', 'rankedUpdate must not abort retreat into steerRanked');
+  assert.equal(lastTailMoveX, -1, 'anchorHoldOnly must not freeze retreating Charger');
+
+  // 2. Non-tower:ride (zones:defend) must still gate pathExhausted behind brain.repath <= 0
+  brain.mode = 'ranked';
+  brain.target = null;
+  brain.update(1 / 60);
+  assert.equal(pathCalls, 0, 'zones:defend exhausted path must not repath while brain.repath > 0');
+
+  // 3. Death (!actor.alive) must reset _coverState & _terrainHoldHighGround
+  brain._coverState = { state: 'HIDE', holdDuelLock: true, occluderBlock: 4 };
+  brain._terrainHoldHighGround = true;
+  chargerActor.alive = false;
+  brain.update(1 / 60);
+  assert.equal(brain._coverState.state, 'OPEN', 'death must reset _coverState');
+  assert.equal(brain._terrainHoldHighGround, false, 'death must reset _terrainHoldHighGround');
 });

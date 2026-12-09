@@ -325,7 +325,7 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower) {
   brain._rankedPathRetry = Math.max(0, finite(brain._rankedPathRetry) - dt);
   const movedTarget = !brain._rankedGoalKey || horizontalDistance(brain._rankedGoalPos, target) > 1.1;
   const pathChanged = brain.path !== brain._rankedPathRef;
-  const pathExhausted = Boolean(brain.path && brain.pi >= brain.path.length) && (brain.repath <= 0 || !(engine.mode === 'tower' && action === 'ride'));
+  const pathExhausted = Boolean(brain.path && brain.pi >= brain.path.length) && brain.repath <= 0;
   const needPath = movedTarget || pathChanged || brain.repath <= 0 || (!brain.path && brain._rankedPathRetry <= 0) || pathExhausted;
   if (needPath && typeof brain._pathTo === 'function') {
     const key = `${action}:${target.x.toFixed(1)}:${target.y.toFixed(1)}:${target.z.toFixed(1)}`;
@@ -712,6 +712,7 @@ export function installRankedBots(api = {}) {
         this._refillElapsed = 0;
         this._puddleAttempts = 0;
         this._rankedSafePrevFire = false;
+        botCoverResetState(this);
       }
       return update.call(this, dt);
     }
@@ -789,16 +790,17 @@ export function installRankedBots(api = {}) {
     // Refill owns its swim/paint cycle until the native controller releases it.
     // Replacing it with an objective fire input strands an empty tank on land.
     const refill = !carrier && this.mode === 'refill';
+    const retreat = !carrier && this.mode === 'retreat';
     const zonesCombat = engine.mode === 'zones' && (goal.action === 'paint' || goal.action === 'defend');
     const baseDuelMaxDist = zonesCombat ? 12 : 16;
     const duelParams = botCoverRankedDuelParams(this, baseDuelMaxDist, goal?.action, actor, enemyDist);
-    const duel = (rankedEscort || towerCombat || clamCombat || zonesCombat) && enemy?.alive && enemy.team !== actor.team
+    const duel = !retreat && (rankedEscort || towerCombat || clamCombat || zonesCombat) && enemy?.alive && enemy.team !== actor.team
       && ((!enemyHidden && this.seeTimer > 0 && enemyDist <= duelParams.duelMaxDist) || (duelParams.holdDuelLock && enemyDist <= duelParams.duelMaxDist));
-    if ((refill || duel) && nativeTail
+    if ((refill || retreat || duel) && nativeTail
       && typeof oldTail === 'function') {
       const row = rowForGoal;
       const riding = towerCombat && groundedTowerRider(actor, row, engine, match.rankedWorld);
-      if (riding && !refill) {
+      if (riding && !refill && !retreat) {
         // Aim and weapon-specific charge/release still come from combat. A
         // rider must not strafe off the moving deck while defending it.
         nativeTail[1].set(0, 0, 0);
@@ -808,13 +810,13 @@ export function installRankedBots(api = {}) {
         this._needJump = false;
         actor.intent.jump = false;
       }
-      if (!riding && duel && duelParams.anchorHoldOnly && !refill) {
+      if (!riding && duel && duelParams.anchorHoldOnly && !refill && !retreat) {
         nativeTail[1].set(0, 0, 0);
         nativeTail[5] = false;
         this.mvMag = 0;
       }
       oldTail.apply(this, nativeTail);
-      if (riding && !refill) holdGroundedTowerRider(this, actor);
+      if (riding && !refill && !retreat) holdGroundedTowerRider(this, actor);
       return result;
     }
     // Native perception and reaction timing still run; restore steer progress

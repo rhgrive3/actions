@@ -7931,13 +7931,13 @@ AI/ルールへの差分: 到達できる経路が旧6,000探索上限で14件�
 
 - **本家の根拠**: INKWAVE 独自の Bot 意思決定および計測・最適化であり、本家 Splatoon 3 実機と同一挙動とは主張しない。
 - **INKWAVEの実装箇所**:
-  - `patches/splatoon3/runtime/bot-cover-combat-adapter.mjs`: `botApplyTurfCombatPaint` 呼び出し前後で `_combatPaintIntent` を記録し、`bot-turf-paint.mjs` 無改変のまま塗り意図の過度な射撃抑制を回避。
-  - `patches/splatoon3/runtime/bot-cover-combat.mjs`: `botCoverTailFireGuard` の L4 早期リターン（`!it.fire` 時のレイキャスト省略）、`fight` モード限定の塗り保護、ガチマッチ `paint`/`collect` 時の近壁ガード距離緩和（`1.35m`）、スピナー連射ヒステリシス（`0.25s`）、ワイパー・シェルター（`canopy.open`/`preparing`）・ローラー/フデ保護、`botCoverResetState` による遷移時ステート初期化、曲射チャージャーの壁保持上限（`0.45s`）を追加。
-  - `patches/splatoon3/runtime/bot-cover-peek.mjs` & `patches/splatoon3/runtime/bot-cover-terrain.mjs`: `WeakMap` ベースの経路コストキャッシュ、Lazy Top-3 退避先選定と 8方向水場フィルタ、`scoreCoverSpot` の水場・水際ハードリジェクト、低段差ジャンプ・壁滑り時の水場チェック、狭い高台での内側脱出および段差引っかかり時のアンカー解除（`1.50s`）を追加。
+  - `patches/splatoon3/bot-cover-combat-adapter.mjs`: `botApplyTurfCombatPaint` 呼び出し前後で `_combatPaintIntent` を記録し、`bot-turf-paint.mjs` 無改変のまま塗り意図の過度な射撃抑制を回避。
+  - `patches/splatoon3/runtime/bot-cover-combat.mjs`: `botCoverTailFireGuard` の L4 早期リターン（`!it.fire` 時のレイキャスト省略）、`fight` モード限定の塗り保護、ガチマッチ `paint`/`collect` 時の近壁ガード距離緩和（`1.35m`）、スピナー連射ヒステリシス（`0.25s`）、ワイパー・シェルター（`canopy.open`/`preparing`）・ローラー/フデ保護、`botCoverResetState` による遷移時ステート初期化、曲射可能なチャージブキの壁保持上限（`0.45s`）を追加。
+  - `patches/splatoon3/runtime/bot-cover-peek.mjs` & `patches/splatoon3/runtime/bot-cover-terrain.mjs`: Lazy Top-3 退避先選定と 8方向水場フィルタ、`scoreCoverSpot` の水場・水際ハードリジェクト、低段差ジャンプ・壁滑り時の水場チェック、狭い高台での内側脱出および段差引っかかり時のアンカー解除（`1.50s`）を追加。
   - `patches/splatoon3/runtime/bot-cover-ballistics.mjs`: ダメージ/ジャンプ時のアンチジッター即時反転許可、`computeRankedDuelMaxDist` における `anchorHoldOnly` の `defend` 専用化。
-  - `patches/splatoon3/runtime/ranked/bots.mjs`: `pathExhausted` 再探索の `brain.repath <= 0` ゲート化、`_rankedAction` 記録、`retreating` 乗っ取り撤去、`steerRanked` 遷移時の `botCoverResetState` 呼出を追加。
+  - `patches/splatoon3/runtime/ranked/bots.mjs`: `WeakMap` ベースの経路コストキャッシュ、`pathExhausted` 再探索の `brain.repath <= 0` ゲート化、`_rankedAction` 記録、`retreating` 乗っ取り撤去、`steerRanked` 遷移時の `botCoverResetState` 呼出を追加。
 - **再現操作**:
-  - `node --test patches/splatoon3/tests/bot-cover-*.test.mjs patches/splatoon3/tests/ranked-bots*.test.mjs` および `npm run check:patches` を実行し、全テスト合格およびパッチ境界制約（`inkwave-public/`・`bot-turf-paint*` 改変 0 バイト）を確認する。
+  - `node --experimental-vm-modules --test patches/splatoon3/tests/bot-cover-*.test.mjs patches/splatoon3/tests/ranked-bots*.test.mjs` および `npm run check:patches` を実行し、全テスト合格およびパッチ境界制約（`inkwave-public/`・`bot-turf-paint*` 改変 0 バイト）を確認する。
 - **プレイへの影響**:
   - Tower 等の CPU 負荷増大を抑えつつ、壁撃ち抑制・合法 LOS 維持・ガチマッチでの塗り/退避/水没回避および各ブキ系統の戦闘行動を改善する。
 - **確認状態**:
