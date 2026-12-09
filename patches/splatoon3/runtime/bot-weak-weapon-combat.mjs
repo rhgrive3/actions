@@ -284,7 +284,7 @@ export function botWeakWeaponCombat(brain, G, actor, dt, move, ctx) {
   ) {
     it.sub = false;
     brain._bombAim = false;
-    brain.bombCd = Math.min(brain.bombCd || 0, 1.5);
+    brain.bombCd = Math.max(brain.bombCd || 0, 1.5);
   }
   const _allowSubSuppress =
     (w?.id === 's3-slosher-washtub' && w?.sub === 'pointSensor' && !wr.aimingSub && ctx.enemyVisible && ctx.dist < 17.0) ||
