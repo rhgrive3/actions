@@ -261,3 +261,44 @@ test('G1-3: pitchReady flicker during lane-skip hold does not release loaded rou
   tick(true); // tick 5: actual release
   assert.equal(pencil.intent.fire, false, 'tick5: trigger released after discharge');
 });
+
+// G1-4 (HeyDeer 4860854268): if pitchReady stays false past the 0.35 s
+// lane-hold timeout, expiring the hold must NOT release ZR in kid form —
+// the weapon runner fires the loaded rounds on a release edge, mid-aim.
+// Timeout clears the hold without firing: dive that tick so the release
+// edge is swallowed in squid form and the loaded rounds are preserved.
+test('G1-4: hold timeout with pitch not ready cancels without firing (dive swallows release)', () => {
+  const G = makeScene();
+  const pencil = makePencil(3);
+  const brain = makeBrain();
+  brain.aimYaw = 0.26; // aim still on the stale lane when the skip happens
+  const cache = { effOwn: 0.2, effEnemy: 0, flankBias: 0 };
+  const tick = (pitchReady) => {
+    applyChargerTurfPaint(brain, G, pencil, 1 / 60, makeMove(), true, 0, 0.85,
+      { pitchReady, wantPaintNow: true, cache });
+    pencil._prevIntent.fire = pencil.intent.fire;
+  };
+  tick(true); // tick 1: lane skip to -0.26, press latched (hold begins)
+  assert.equal(pencil.intent.fire, true, 'tick1: press latched for the switched lane');
+  assert.equal(brain._pencilAimHoldYaw, -0.26, 'tick1: hold armed for the switched lane');
+
+  let expiryTick = 0;
+  for (let i = 2; i <= 40; i++) {
+    const hadHold = brain._pencilAimHoldYaw !== undefined;
+    tick(false); // pitchReady stays false; aim never turns
+    if (hadHold && brain._pencilAimHoldYaw === undefined) { expiryTick = i; break; }
+    assert.equal(pencil.intent.fire, true, `tick${i}: before timeout, press must stay latched`);
+    assert.equal(pencil.intent.squid, false, `tick${i}: no cancel-dive before timeout`);
+  }
+  assert.ok(expiryTick > 1, 'hold must expire within the bounded window');
+  assert.equal(pencil.intent.fire, false, 'timeout tick: no kid-form release edge (runner would fire loaded rounds)');
+  assert.equal(pencil.intent.squid, true,
+    'timeout tick must dive so the runner swallows the release edge in squid form (loaded rounds preserved)');
+  assert.equal(brain._pencilAimHoldT, 0, 'timeout clears the hold timer');
+
+  brain.aimYaw = -0.26; // aim aligned with the valid lane, pitch ready again
+  tick(true);
+  assert.equal(pencil.intent.fire, true, 'after cancel: normal pulse path is available again');
+  assert.ok(Math.abs(angDiff(brain._chargerTargetYaw, -0.26)) < 1e-9,
+    `after cancel: shot recorded toward the valid lane (-0.26), got ${brain._chargerTargetYaw}`);
+});
