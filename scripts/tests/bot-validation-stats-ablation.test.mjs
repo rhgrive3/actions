@@ -11,7 +11,7 @@ import {
   renderMarkdownReport,
   MIN_PAIRS_FOR_CONCLUSIVE,
 } from '../benchmarks/bot-validation-ablation.mjs';
-import { clusterPairedBootstrap } from '../benchmarks/lib/bot-validation-stats.mjs';
+import { aggregateRunMetrics, clusterPairedBootstrap } from '../benchmarks/lib/bot-validation-stats.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ABLATION_CLI = path.resolve(__dirname, '../benchmarks/bot-validation-ablation.mjs');
@@ -517,4 +517,93 @@ test('runMultiAblation computes N-way interaction and rejects zero-gain PRs', ()
   });
   assert.equal(res.singles[1].adoptDecision, 'reject_no_gain');
   assert.equal(res.interaction.negativeInterference, true);
+});
+
+
+test('Round-1 regression: singleton (mode, stage) strata fall back to mode-level resampling without zero-width CI collapse', () => {
+  const stages = ['tidewater', 'kelpline', 'halyard', 'cargo', 'scorch'];
+  const baseMatches = [];
+  const candMatches = [];
+  const deltas = [5, 15, 25, 35, 45];
+  for (let i = 0; i < 5; i++) {
+    const bid = `zones-pair-${i}`;
+    for (const flip of [false, true]) {
+      baseMatches.push({
+        id: `${bid}-${flip ? 'b' : 'a'}`,
+        blockId: bid,
+        mode: 'zones',
+        stage: stages[i],
+        seed: 1000 + i,
+        flip,
+        durationSec: 90,
+        teamOwnedCells: [4000, 4000],
+        ranked: { winner: 0, counts: [50, 80], penalties: [0, 0] },
+        actors: [
+          { team: 0, slot: 0, weaponId: 'shooter', engineStatsTurf: 500, splats: 2, deaths: 2 },
+          { team: 1, slot: 0, weaponId: 's3-charger-normal', engineStatsTurf: 400, splats: 2, deaths: 2 },
+        ],
+      });
+      candMatches.push({
+        id: `${bid}-${flip ? 'b' : 'a'}`,
+        blockId: bid,
+        mode: 'zones',
+        stage: stages[i],
+        seed: 1000 + i,
+        flip,
+        durationSec: 90,
+        teamOwnedCells: [4000 + deltas[i] * 10, 4000],
+        ranked: { winner: 0, counts: [40, 80], penalties: [0, 0] },
+        actors: [
+          { team: 0, slot: 0, weaponId: 'shooter', engineStatsTurf: 500, splats: 2, deaths: 2 },
+          { team: 1, slot: 0, weaponId: 's3-charger-normal', engineStatsTurf: 400 + deltas[i], splats: 2, deaths: 2 },
+        ],
+      });
+    }
+  }
+  const boot = clusterPairedBootstrap(baseMatches, candMatches, { iterations: 300, seed: 77 });
+  assert.equal(boot.resamplingStrataMode, 'mode');
+  assert.ok(boot.cohort.deltaTurf.ciHigh > boot.cohort.deltaTurf.ciLow, 'Cohort CI must not collapse to zero width');
+  assert.ok(boot.byMode.zones.deltaTurf.ciHigh > boot.byMode.zones.deltaTurf.ciLow, 'byMode CI must not collapse to zero width');
+});
+
+test('Round-1 regression: zero paired blocks return null metrics and runMultiAblation guards unpaired interaction & abbaCpu unwrap', () => {
+  const emptyBoot = clusterPairedBootstrap([], [], { iterations: 50, seed: 11 });
+  assert.equal(emptyBoot.pairedBlockCount, 0);
+  assert.equal(emptyBoot.cohort.deltaTurf.mean, null);
+  assert.equal(emptyBoot.cohort.deltaTurf.ciLow, null);
+  assert.equal(emptyBoot.cohort.deltaShooterAnchorTurf.mean, null);
+
+  const agg = aggregateRunMetrics([{
+    id: 'm0', mode: 'tower', stage: 'tidewater', seed: 1, flip: false, durationSec: 90,
+    teamOwnedCells: [1000, 1000],
+    actors: [{ team: 0, slot: 0, weaponId: 'shooter', engineStatsTurf: 500, splats: 1, deaths: 1 }],
+  }]);
+  assert.equal(agg.byMode.tower.unresolvedMatches, 1);
+  assert.equal(agg.byMode.tower.resolvedMatches, 0);
+
+  const baseRec = { label: 'base', sha: 'aaaa1111', matches: [{
+    id: 'b0', blockId: 'blk0', mode: 'zones', stage: 'tidewater', seed: 1, flip: false, durationSec: 90,
+    teamOwnedCells: [4000, 4000], ranked: { winner: 0, counts: [50, 80], penalties: [0, 0] },
+    actors: [{ team: 0, slot: 0, weaponId: 'shooter', engineStatsTurf: 500, splats: 2, deaths: 2 }],
+  }] };
+  const candMismatch = { label: 'cand', sha: 'bbbb2222', matches: [{
+    id: 'c0', blockId: 'blk_other', mode: 'zones', stage: 'tidewater', seed: 2, flip: false, durationSec: 90,
+    teamOwnedCells: [4100, 4000], ranked: { winner: 0, counts: [40, 80], penalties: [0, 0] },
+    actors: [{ team: 0, slot: 0, weaponId: 'shooter', engineStatsTurf: 520, splats: 2, deaths: 2 }],
+  }] };
+  const cmpCpu = runCompare(baseRec, baseRec, { iterations: 20, abbaCpu: { abba: { deltaPct: 12.5 } } });
+  assert.ok(cmpCpu.admission.failedGates.includes('independentAbbaCpu'), 'Nested abbaCpu.abba.deltaPct must be evaluated');
+
+  const multi = runMultiAblation({
+    base: baseRec,
+    singles: [{ id: 'pr-x', receipt: candMismatch }],
+    composite: { id: 'comp-x', receipt: candMismatch },
+    iterations: 20,
+  });
+  assert.equal(multi.singles[0].adoptDecision, 'invalid_pairing');
+  assert.equal(multi.interaction.interactionAvailable, false);
+  assert.equal(multi.interaction.interactionDeltaTurf, null);
+  const md = renderMarkdownReport(multi);
+  assert.match(md, /Multi-PR Integration & Ablation Report/);
+  assert.match(md, /invalid_pairing/);
 });

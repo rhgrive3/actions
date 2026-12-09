@@ -463,6 +463,8 @@ export function aggregateRunMetrics(matches, { fixedShooterByStage = null, targe
       }
       bm.countsSum += Number(r.counts?.[0] ?? 100) + Number(r.counts?.[1] ?? 100);
       bm.penaltiesSum += Number(r.penalties?.[0] ?? 0) + Number(r.penalties?.[1] ?? 0);
+    } else if (mode !== 'turf') {
+      bm.unresolvedMatches++;
     } else {
       bm.resolvedMatches++;
     }
@@ -622,13 +624,29 @@ export function clusterPairedBootstrap(
     pairedBlocks.push({blockId:bid,mode,stage,stratum:`${mode}:${stage}`,base:bSummary,cand:cSummary});
   }
 
-  // Group paired blocks by (mode, stage) for stratified cluster bootstrap
-  const blocksByStage = new Map();
+  // Group paired blocks by (mode, stage) for stratified cluster bootstrap.
+  // If any (mode, stage) stratum has < 2 blocks (e.g. 5 pairs across 5 stages),
+  // fall back to mode-level strata (or pooled) to avoid zero-variance CI collapse.
+  const blocksByModeStage = new Map();
+  const blocksByMode = new Map();
   for (const blk of pairedBlocks) {
-    if (!blocksByStage.has(blk.stratum)) blocksByStage.set(blk.stratum, []);
-    blocksByStage.get(blk.stratum).push(blk);
+    if (!blocksByModeStage.has(blk.stratum)) blocksByModeStage.set(blk.stratum, []);
+    blocksByModeStage.get(blk.stratum).push(blk);
+    if (!blocksByMode.has(blk.mode)) blocksByMode.set(blk.mode, []);
+    blocksByMode.get(blk.mode).push(blk);
   }
-  const stageEntries = [...blocksByStage.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+  let resamplingStrataMode = 'mode_stage';
+  let stageEntries = [...blocksByModeStage.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+  if (stageEntries.some(([, arr]) => arr.length < 2)) {
+    const modeEntries = [...blocksByMode.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+    if (modeEntries.every(([, arr]) => arr.length >= 2)) {
+      resamplingStrataMode = 'mode';
+      stageEntries = modeEntries;
+    } else {
+      resamplingStrataMode = 'pooled';
+      stageEntries = pairedBlocks.length > 0 ? [['pooled', pairedBlocks]] : [];
+    }
+  }
 
   const observedWeaponSet = new Set(targetSet || []);
   if (!targetSet) {
@@ -708,15 +726,20 @@ export function clusterPairedBootstrap(
     const shooterDelta = cShMean - bShMean;
     const shooterPct = bShMean > 0 ? (shooterDelta / bShMean) * 100 : 0;
 
+    const hasMacro = macroTurfDeltas.length > 0;
+    const hasShooter = bShN > 0 && cShN > 0;
     return {
       perWeapon,
       macro: {
-        deltaTurf: mean(macroTurfDeltas),
-        deltaTurfPct: mean(macroTurfPcts),
-        deltaKdSumRatio: mean(macroKdDeltas),
+        deltaTurf: hasMacro ? mean(macroTurfDeltas) : null,
+        deltaTurfPct: hasMacro ? mean(macroTurfPcts) : null,
+        deltaKdSumRatio: hasMacro ? mean(macroKdDeltas) : null,
         deltaWinRate: null,
       },
-      shooter: { deltaTurf: shooterDelta, pct: shooterPct },
+      shooter: {
+        deltaTurf: hasShooter ? shooterDelta : null,
+        pct: hasShooter ? shooterPct : null,
+      },
     };
   };
 
@@ -730,30 +753,32 @@ export function clusterPairedBootstrap(
   const bootShooter = { delta: [], pct: [] };
 
   const rng = mulberry32(seed);
-  for (let it = 0; it < iterations; it++) {
-    const sample = [];
-    for (let s = 0; s < stageEntries.length; s++) {
-      const stageBlocks = stageEntries[s][1];
-      const n = stageBlocks.length;
-      for (let k = 0; k < n; k++) {
-        sample.push(stageBlocks[Math.floor(rng() * n)]);
+  if (pairedBlocks.length >= 2) {
+    for (let it = 0; it < iterations; it++) {
+      const sample = [];
+      for (let s = 0; s < stageEntries.length; s++) {
+        const stageBlocks = stageEntries[s][1];
+        const n = stageBlocks.length;
+        for (let k = 0; k < n; k++) {
+          sample.push(stageBlocks[Math.floor(rng() * n)]);
+        }
       }
+      const res = evalBlocks(sample);
+      for (const wid of weaponIds) {
+        const wRes = res.perWeapon[wid];
+        if (!wRes.present) continue;
+        bootWeapon[wid].turf.push(wRes.deltaTurf);
+        bootWeapon[wid].pct.push(wRes.deltaTurfPct);
+        bootWeapon[wid].kd.push(wRes.deltaKdSumRatio);
+        if (Number.isFinite(wRes.deltaWinRate)) bootWeapon[wid].win.push(wRes.deltaWinRate);
+      }
+      if (Number.isFinite(res.macro.deltaTurf)) bootMacro.turf.push(res.macro.deltaTurf);
+      if (Number.isFinite(res.macro.deltaTurfPct)) bootMacro.pct.push(res.macro.deltaTurfPct);
+      if (Number.isFinite(res.macro.deltaKdSumRatio)) bootMacro.kd.push(res.macro.deltaKdSumRatio);
+      if (Number.isFinite(res.macro.deltaWinRate)) bootMacro.win.push(res.macro.deltaWinRate);
+      if (Number.isFinite(res.shooter.deltaTurf)) bootShooter.delta.push(res.shooter.deltaTurf);
+      if (Number.isFinite(res.shooter.pct)) bootShooter.pct.push(res.shooter.pct);
     }
-    const res = evalBlocks(sample);
-    for (const wid of weaponIds) {
-      const wRes = res.perWeapon[wid];
-      if (!wRes.present) continue;
-      bootWeapon[wid].turf.push(wRes.deltaTurf);
-      bootWeapon[wid].pct.push(wRes.deltaTurfPct);
-      bootWeapon[wid].kd.push(wRes.deltaKdSumRatio);
-      if (Number.isFinite(wRes.deltaWinRate)) bootWeapon[wid].win.push(wRes.deltaWinRate);
-    }
-    bootMacro.turf.push(res.macro.deltaTurf);
-    bootMacro.pct.push(res.macro.deltaTurfPct);
-    bootMacro.kd.push(res.macro.deltaKdSumRatio);
-    if (Number.isFinite(res.macro.deltaWinRate)) bootMacro.win.push(res.macro.deltaWinRate);
-    bootShooter.delta.push(res.shooter.deltaTurf);
-    bootShooter.pct.push(res.shooter.pct);
   }
 
   const byWeapon = {};
@@ -835,7 +860,7 @@ export function clusterPairedBootstrap(
     pct: observed.shooter.pct,
     ciLow: shooterDist.ciLow,
     ciHigh: shooterDist.ciHigh,
-    denominatorShifted: Math.abs(observed.shooter.pct) > denomShiftThresholdPct,
+    denominatorShifted: Number.isFinite(observed.shooter.pct) && Math.abs(observed.shooter.pct) > denomShiftThresholdPct,
   };
 
   // Cohort-level sample adequacy across paired blocks
@@ -895,13 +920,20 @@ export function clusterPairedBootstrap(
     }
     const r = mulberry32(bootSeed);
     const byS = new Map();
+    const byM = new Map();
     for (const blk of blocks) {
       const v = extractor(blk);
       if (!Number.isFinite(v)) continue;
       if (!byS.has(blk.stratum)) byS.set(blk.stratum, []);
       byS.get(blk.stratum).push(v);
+      if (!byM.has(blk.mode)) byM.set(blk.mode, []);
+      byM.get(blk.mode).push(v);
     }
-    const strata = [...byS.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([, arr]) => arr);
+    let strata = [...byS.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([, arr]) => arr);
+    if (strata.some((arr) => arr.length < 2)) {
+      const mStrata = [...byM.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([, arr]) => arr);
+      strata = mStrata.every((arr) => arr.length >= 2) ? mStrata : [vals];
+    }
     const samples = [];
     for (let it = 0; it < iterations; it++) {
       let sum = 0, cnt = 0;
@@ -950,6 +982,7 @@ export function clusterPairedBootstrap(
     iterations,
     seed,
     pairedBlockCount: pairedBlocks.length,
+    resamplingStrataMode,
     missingPairCount,
     pairingWarnings,
     byMode,

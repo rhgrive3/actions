@@ -73,7 +73,11 @@ Options:
   --mode <sweep|abba-cpu>        Execution mode (default: sweep)
   --cohort <weak17|catalog|ranked>  Weapon/mode cohort (default: weak17)
   --split <dev|holdout>          Cohort split (default: dev)
-  --appearances <8|16|32|64|128> Target appearances per weapon (default: 8)
+  --holdout-namespace <name>     Custom unused holdout seed namespace (requires --split holdout)
+  --appearances <2|4|8|16|32|64|128> Target appearances per weapon (2,4 for catalog only; default: 8)
+  --ranked-pairs <n>             Paired blocks per Ranked mode (1..128, default: 5; target: 32)
+  --modes <csv>                  Ranked mode subset (zones,tower,rainmaker,clams)
+  --stages <csv>                 Ranked stage subset (tidewater,kelpline,halyard,cargo,scorch)
   --pairing <mixed|symmetric>    Team pairing strategy (default: mixed)
   --seconds <n>                  Match duration in seconds (default: 90)
   --zones-seconds <n>            Zones duration in seconds (default: --seconds)
@@ -129,11 +133,25 @@ export function parseArgs(args = process.argv.slice(2)) {
   assert.ok(allowedAppearances.includes(appearances), `appearances must be one of ${allowedAppearances.join(',')} (got ${values.appearances})`);
   const rankedPairs = Number(values['ranked-pairs']);
   assert.ok(Number.isSafeInteger(rankedPairs) && rankedPairs >= 1 && rankedPairs <= 128, `ranked-pairs must be an integer 1..128 (got ${values['ranked-pairs']})`);
-  const modes = values.modes ? values.modes.split(',').map((s) => s.trim()).filter(Boolean) : null;
-  if (modes) {
+  const rawHoldoutNs = values['holdout-namespace'];
+  if (rawHoldoutNs !== '') {
+    assert.equal(values.split, 'holdout', '--holdout-namespace requires --split holdout');
+    assert.ok(rawHoldoutNs.trim().length > 0 && rawHoldoutNs.trim() === rawHoldoutNs && rawHoldoutNs !== 'dev',
+      `invalid --holdout-namespace: "${rawHoldoutNs}"`);
+  }
+  let modes = null;
+  if (values.modes !== '') {
+    modes = values.modes.split(',').map((s) => s.trim()).filter(Boolean);
+    assert.ok(modes.length > 0, '--modes must specify at least one ranked mode');
+    assert.equal(new Set(modes).size, modes.length, `duplicate entries in --modes: ${values.modes}`);
     for (const m of modes) assert.ok(['zones', 'tower', 'rainmaker', 'clams'].includes(m), `unknown ranked mode: ${m}`);
   }
-  const stages = values.stages ? values.stages.split(',').map((s) => s.trim()).filter(Boolean) : null;
+  let stages = null;
+  if (values.stages !== '') {
+    stages = values.stages.split(',').map((s) => s.trim()).filter(Boolean);
+    assert.ok(stages.length > 0, '--stages must specify at least one stage');
+    assert.equal(new Set(stages).size, stages.length, `duplicate entries in --stages: ${values.stages}`);
+  }
   assert.ok(['mixed', 'symmetric'].includes(values.pairing), `unknown pairing: ${values.pairing}`);
 
   const seconds = Number(values.seconds);
@@ -797,7 +815,9 @@ function takeNextStageAwareTask(pending, preferredStageId) {
 function sanitizedWorkerEnv() {
   const env = { ...process.env };
   delete env.INKWAVE_BUILT_SITE;
+  delete env.INKWAVE_BUILT_ROOT;
   delete env.INKWAVE_UPSTREAM_SOURCE;
+  delete env.INKWAVE_DISABLE_FIXTURE_CACHES;
   return env;
 }
 
@@ -971,6 +991,8 @@ function buildMeta(opts, totalWallSec, seedNamespace = null) {
     seedNamespace,
     appearances: opts.cohort === 'ranked' ? null : opts.appearances,
     rankedPairsPerMode: opts.cohort === 'ranked' ? opts.rankedPairs : null,
+    modes: opts.cohort === 'ranked' ? (opts.modes || ['zones', 'tower', 'rainmaker', 'clams']) : null,
+    stages: opts.cohort === 'ranked' ? (opts.stages || ['tidewater', 'kelpline', 'halyard', 'cargo', 'scorch']) : null,
     pairing: opts.pairing,
     durationSec: opts.seconds,
     zonesDurationSec: opts.zonesSeconds,

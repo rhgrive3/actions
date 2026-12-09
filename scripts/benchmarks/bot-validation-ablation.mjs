@@ -417,8 +417,11 @@ export function runCompare(arg1, arg2, arg3 = {}) {
   }
 
   const abbaCpu = opts.abbaCpu ?? null;
-  if (abbaCpu && Number.isFinite(abbaCpu.deltaPct)) {
-    if (abbaCpu.deltaPct > gates.abbaCpuRegressionPctMax) failedGates.push('independentAbbaCpu');
+  const abbaDeltaPct = Number.isFinite(abbaCpu?.abba?.deltaPct)
+    ? abbaCpu.abba.deltaPct
+    : (Number.isFinite(abbaCpu?.deltaPct) ? abbaCpu.deltaPct : null);
+  if (abbaDeltaPct !== null) {
+    if (abbaDeltaPct > gates.abbaCpuRegressionPctMax) failedGates.push('independentAbbaCpu');
   } else {
     unmeasuredGates.push('independentAbbaCpu');
   }
@@ -444,6 +447,8 @@ export function runCompare(arg1, arg2, arg3 = {}) {
     admission: { passed: false, failedGates, unmeasuredGates },
     inconclusiveReason: libBoot.missingPairCount > 0
       ? 'unmatched_or_inconsistent_pairs'
+      : multiModeShortfall
+      ? `insufficient_pairs_by_mode:${modeEntries.filter((m) => m.observedPairs < MIN_PAIRS_FOR_CONCLUSIVE).map((m) => `${m.mode}=${m.observedPairs}<${MIN_PAIRS_FOR_CONCLUSIVE}`).join(',')}`
       : !hasEnoughPairs
       ? `insufficient_pairs:${pairedBlockCount}<${MIN_PAIRS_FOR_CONCLUSIVE}`
       : (crossesZero ? 'ci95_crosses_zero' : (libInconclusive ? 'low_statistical_power_mde' : (verdict === 'inconclusive' ? 'unmeasured_primary_gates' : null))),
@@ -646,6 +651,29 @@ function formatAblationCsv(rows) {
 }
 
 export function renderMarkdownReport(report) {
+  if (report.mode === 'multi-ablation') {
+    const lines = [
+      `# Multi-PR Integration & Ablation Report`,
+      `- Base: \`${report.baseLabel}\` (\`${report.baseSha ?? 'unknown'}\`) | Target Ranked Pairs/Mode: ${report.targetRankedPairsPerMode}`,
+      ``,
+      `## Individual Candidates`,
+      `| Candidate | SHA | Diagnostic | Verdict | Decision | ΔTurf | 95% CI | Failed Gates |`,
+      `|---|---|---|---|---|---:|---|---|`,
+      ...report.singles.map((s) =>
+        `| ${s.id} | \`${(s.sha ?? 'N/A').slice(0, 9)}\` | ${s.diagnosticVerdict} | ${s.verdict} | **${s.adoptDecision}** | ${s.deltaTurf ?? 'N/A'} | [${s.ci95Low ?? 'N/A'}, ${s.ci95High ?? 'N/A'}] | ${s.failedGates?.length ? s.failedGates.join(', ') : 'none'} |`),
+    ];
+    if (report.composite) {
+      const c = report.composite;
+      const inter = report.interaction;
+      lines.push(
+        ``,
+        `## Composite & Interaction`,
+        `- Composite: \`${c.id}\` (\`${(c.sha ?? 'N/A').slice(0, 9)}\`) | Diagnostic: **${c.diagnosticVerdict}** | ΔTurf: ${c.deltaTurf ?? 'N/A'} | 95% CI: [${c.ci95Low ?? 'N/A'}, ${c.ci95High ?? 'N/A'}]`,
+        `- Interaction Available: **${inter?.interactionAvailable ?? false}** | Sum(Singles): ${inter?.sumOfSingleDeltas ?? 'N/A'} | Composite: ${inter?.compositeDelta ?? 'N/A'} | Interaction: ${inter?.interactionDeltaTurf ?? 'N/A'} | Negative Interference: **${inter?.negativeInterference ?? false}**`,
+      );
+    }
+    return lines.join('\n') + '\n';
+  }
   if (report.mode === 'ablation') {
     const lines = [
       `# Bot Validation Ablation & Interaction Report`,
@@ -683,7 +711,7 @@ export function renderMarkdownReport(report) {
     `- Verdict: **${report.verdict}**${report.inconclusiveReason ? ` (${report.inconclusiveReason})` : ''}`,
     `- Pairs: ${report.bootstrap?.nPairs ?? 0} | Mean ΔTurf: ${report.bootstrap?.meanDeltaTurf ?? 'N/A'} | 95% CI: [${report.bootstrap?.ci95Low ?? 'N/A'}, ${report.bootstrap?.ci95High ?? 'N/A'}]`,
     `- Denominator Audit (Shooter): ${d.baseShooterMeanTurf} -> ${d.candShooterMeanTurf} (${d.shooterDeltaPct ?? 'N/A'}%) | **denominatorShifted=${d.denominatorShifted}**`,
-    `- K/D (Splats ${kd.baseSplats}->${kd.candSplats}, Deaths ${kd.baseDeaths}->${kd.candDeaths}): SumRatio ${kd.baseKdSumRatio}->${kd.candKdSumRatio} | GeoMean ${kd.baseKdGeoMean}->${kd.candKdGeoMean} | Median ${kd.baseKdMedian}->${kd.candKdMedian} | ArithMean ${kd.baseKdArithMean}->${kd.candKdArithMean}`,
+    `- K/D (Splats ${kd.baseSplats}->${kd.candSplats}, Deaths ${kd.baseDeaths}->${kd.candDeaths}): SumRatio ${kd.baseKdSumRatio}->${kd.candKdSumRatio} | GeoMean ${kd.baseKdGeoMean ?? 'N/A'}->${kd.candKdGeoMean ?? 'N/A'} | Median ${kd.baseKdMedian ?? 'N/A'}->${kd.candKdMedian ?? 'N/A'} | ArithMean ${kd.baseKdArithMean ?? 'N/A'}->${kd.candKdArithMean ?? 'N/A'}`,
     `- Turf Quantiles (Δpt): Mean=${q.deltaTurfMean}, P10=${q.deltaTurfP10}, P25=${q.deltaTurfP25}, P50=${q.deltaTurfP50}`,
     `- CPU (ms/tick): Base=${report.overallCpuMs?.baseMean ?? 'N/A'} | Cand=${report.overallCpuMs?.candMean ?? 'N/A'} (P95=${report.overallCpuMs?.candP95 ?? 'N/A'})`,
   ];
@@ -777,12 +805,28 @@ export function runMultiAblation({
     const meanVal = Number.isFinite(b.meanDeltaTurf) ? b.meanDeltaTurf : null;
     const ciLow = Number.isFinite(b.ci95Low) ? b.ci95Low : null;
     const ciHigh = Number.isFinite(b.ci95High) ? b.ci95High : null;
+    const validPairing = (b.nPairs ?? 0) > 0 && (b.missingPairCount ?? 0) === 0;
     let adoptDecision = 'inconclusive';
-    if (cmp.diagnosticVerdict === 'regressed' || cmp.admission.failedGates.includes('significantWeaponRegression')) {
+    if (!validPairing) {
+      adoptDecision = 'invalid_pairing';
+    } else if (cmp.diagnosticVerdict === 'denominator_contaminated' || cmp.denominatorAudit?.denominatorShifted) {
+      adoptDecision = 'reject_denominator_shift';
+    } else if (
+      cmp.diagnosticVerdict === 'regressed'
+      || cmp.admission.failedGates.includes('significantWeaponRegression')
+      || cmp.admission.failedGates.includes('independentAbbaCpu')
+    ) {
       adoptDecision = 'reject_regression';
-    } else if (ciLow !== null && ciLow > 0 && cmp.admission.failedGates.length === 0) {
+    } else if (
+      cmp.diagnosticVerdict === 'mixed_with_regressions'
+      || cmp.admission.failedGates.some((g) => g !== 'teamOwnedCellsClusterCi95')
+    ) {
+      adoptDecision = 'reject_mixed_regression';
+    } else if (cmp.diagnosticVerdict === 'improved' && ciLow !== null && ciLow > 0 && cmp.admission.failedGates.length === 0) {
       adoptDecision = 'adopt_candidate';
     } else if (meanVal !== null && meanVal <= 0) {
+      adoptDecision = 'reject_no_gain';
+    } else if (cmp.admission.failedGates.length > 0) {
       adoptDecision = 'reject_no_gain';
     }
     return {
@@ -805,17 +849,23 @@ export function runMultiAblation({
   if (composite) {
     const compCmp = runCompare(base, composite.receipt, { seed, iterations, targetWeaponIds, abbaCpu: composite.abbaCpu ?? null });
     const cb = compCmp.bootstrap ?? {};
-    const deltaAll = Number.isFinite(cb.meanDeltaTurf) ? round4(cb.meanDeltaTurf) : null;
-    const sumSingles = singleReports.every((x) => Number.isFinite(x.deltaTurf))
+    const interactionAvailable = (cb.nPairs ?? 0) > 0
+      && (cb.missingPairCount ?? 0) === 0
+      && singleReports.length > 0
+      && singleReports.every((x) => (x.report.bootstrap?.nPairs ?? 0) > 0 && (x.report.bootstrap?.missingPairCount ?? 0) === 0);
+    const deltaAll = interactionAvailable && Number.isFinite(cb.meanDeltaTurf) ? round4(cb.meanDeltaTurf) : null;
+    const sumSingles = interactionAvailable && singleReports.every((x) => Number.isFinite(x.deltaTurf))
       ? round4(singleReports.reduce((acc, x) => acc + x.deltaTurf, 0))
       : null;
-    const interactionDeltaTurf = deltaAll !== null && sumSingles !== null ? round4(deltaAll - sumSingles) : null;
+    const interactionDeltaTurf = interactionAvailable && deltaAll !== null && sumSingles !== null
+      ? round4(deltaAll - sumSingles)
+      : null;
     compositeSummary = {
       id: composite.id,
       sha: composite.receipt?.sha ?? composite.receipt?.meta?.gitSha ?? null,
       diagnosticVerdict: compCmp.diagnosticVerdict,
       verdict: compCmp.verdict,
-      deltaTurf: deltaAll,
+      deltaTurf: Number.isFinite(cb.meanDeltaTurf) ? round4(cb.meanDeltaTurf) : null,
       ci95Low: Number.isFinite(cb.ci95Low) ? cb.ci95Low : null,
       ci95High: Number.isFinite(cb.ci95High) ? cb.ci95High : null,
       byMode: compCmp.byMode,
@@ -823,6 +873,8 @@ export function runMultiAblation({
       report: compCmp,
     };
     interaction = {
+      interactionAvailable,
+      reason: interactionAvailable ? null : 'unmatched_or_inconsistent_pairs',
       sumOfSingleDeltas: sumSingles,
       compositeDelta: deltaAll,
       interactionDeltaTurf,

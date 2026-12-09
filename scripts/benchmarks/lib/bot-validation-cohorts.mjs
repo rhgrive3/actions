@@ -85,14 +85,20 @@ export const PRE_REGISTERED_CRITERIA = Object.freeze({
 export function resolveNamespace(split, holdoutNamespace = null) {
   if (split === 'holdout') {
     if (holdoutNamespace != null && holdoutNamespace !== '') {
-      if (typeof holdoutNamespace !== 'string' || holdoutNamespace === PRE_REGISTERED_CRITERIA.devNamespace) {
-        throw new Error(`Invalid holdoutNamespace "${holdoutNamespace}": must be a non-empty string distinct from "${PRE_REGISTERED_CRITERIA.devNamespace}"`);
+      const trimmed = typeof holdoutNamespace === 'string' ? holdoutNamespace.trim() : '';
+      if (!trimmed || trimmed !== holdoutNamespace || trimmed === PRE_REGISTERED_CRITERIA.devNamespace) {
+        throw new Error(`Invalid holdoutNamespace "${holdoutNamespace}": must be a trimmed non-empty string distinct from "${PRE_REGISTERED_CRITERIA.devNamespace}"`);
       }
-      return holdoutNamespace;
+      return trimmed;
     }
     return PRE_REGISTERED_CRITERIA.holdoutNamespace;
   }
-  if (split === 'dev') return PRE_REGISTERED_CRITERIA.devNamespace;
+  if (split === 'dev') {
+    if (holdoutNamespace != null && holdoutNamespace !== '') {
+      throw new Error(`holdoutNamespace "${holdoutNamespace}" requires split="holdout" (got split="dev")`);
+    }
+    return PRE_REGISTERED_CRITERIA.devNamespace;
+  }
   throw new Error(`Invalid split "${split}": expected "dev" or "holdout"`);
 }
 
@@ -244,6 +250,7 @@ export function buildCatalog66Schedule({
           flip,
           durationSec,
           split,
+          seedNamespace: namespace,
           cohort: 'catalog66',
           team0: flip === 0 ? [...a] : [...bTeam],
           team1: flip === 0 ? [...bTeam] : [...a],

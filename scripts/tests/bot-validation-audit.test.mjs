@@ -547,12 +547,21 @@ test('Audit loophole: botWeakWeaponCombat hidden target.pos read count is pinned
 
   for (const { label, weapon, expectedBaselineReads } of cases) {
     let posReads = 0;
+    let velReads = 0;
+    let xzReads = 0;
     const hiddenTarget = {
       form: 'human',
-      vel: { x: 0, y: 0, z: 0 },
+      get vel() {
+        velReads++;
+        return { x: 0, y: 0, z: 0 };
+      },
       get pos() {
         posReads++;
-        return { x: 0, y: 2.0, z: 12 };
+        return {
+          get x() { xzReads++; return 0; },
+          y: 2.0,
+          get z() { xzReads++; return 12; },
+        };
       },
     };
     const brain = {
@@ -592,12 +601,15 @@ test('Audit loophole: botWeakWeaponCombat hidden target.pos read count is pinned
       wantPitch: 0,
     });
 
+    assert.equal(velReads, 0, `${label} must not read hidden target.vel when enemyVisible=false`);
+    assert.equal(xzReads, 0, `${label} must not read hidden target.pos.x/z when enemyVisible=false`);
     if (EXPECT_FIXED) {
       assert.equal(posReads, 0, `${label} must not read hidden target.pos when enemyVisible=false`);
     } else {
-      assert.ok(
-        posReads <= expectedBaselineReads,
-        `${label}: hidden target.pos read count regressed above baseline (${expectedBaselineReads}) to ${posReads}`
+      assert.equal(
+        posReads,
+        expectedBaselineReads,
+        `${label}: hidden target.pos read count changed from pinned baseline (${expectedBaselineReads}) to ${posReads}`
       );
     }
   }
@@ -628,16 +640,28 @@ test('Audit upstream-lock: inkwave-public/ has zero direct modifications on this
   const { execFileSync } = await import('node:child_process');
   const baseSha = process.env.BOT_AUDIT_BASE_SHA || 'origin/main';
   const targetRepo = process.env.BOT_AUDIT_REPO || ROOT;
-  let diffOut = '';
-  try {
-    diffOut = execFileSync('git', ['-C', targetRepo, 'diff', '--name-only', `${baseSha}...HEAD`, '--', 'inkwave-public/'], {
+  // Always check working-tree/staged changes in addition to committed branch diff.
+  const statusOut = execFileSync('git', ['-C', targetRepo, 'status', '--porcelain', '--', 'inkwave-public/'], {
+    encoding: 'utf8',
+  }).trim();
+  assert.equal(statusOut, '', `Uncommitted edits to upstream-locked inkwave-public/ are forbidden: ${statusOut}`);
+
+  // Fail closed when an explicit baseSha is given and cannot be resolved.
+  const revCheck = (() => {
+    try {
+      execFileSync('git', ['-C', targetRepo, 'rev-parse', '--verify', `${baseSha}^{commit}`], { stdio: 'pipe' });
+      return true;
+    } catch {
+      if (process.env.BOT_AUDIT_BASE_SHA) {
+        throw new Error(`Explicit BOT_AUDIT_BASE_SHA=${baseSha} could not be resolved`);
+      }
+      return false;
+    }
+  })();
+  if (revCheck) {
+    const diffOut = execFileSync('git', ['-C', targetRepo, 'diff', '--name-only', `${baseSha}...HEAD`, '--', 'inkwave-public/'], {
       encoding: 'utf8',
     }).trim();
-  } catch {
-    // Fallback when origin/main is absent in shallow clones: verify git status has no modified inkwave-public files.
-    diffOut = execFileSync('git', ['-C', targetRepo, 'status', '--porcelain', '--', 'inkwave-public/'], {
-      encoding: 'utf8',
-    }).trim();
+    assert.equal(diffOut, '', `Committed edits to upstream-locked inkwave-public/ are forbidden: ${diffOut}`);
   }
-  assert.equal(diffOut, '', `Direct edits to upstream-locked inkwave-public/ are forbidden: ${diffOut}`);
 });
