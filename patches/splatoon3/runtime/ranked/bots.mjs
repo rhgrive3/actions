@@ -654,6 +654,8 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower) {
     it.squid = false;
     wantPitch = -0.42;
     if (move.lengthSq() > 0.01) wantYaw = Math.atan2(move.x, move.z);
+  } else {
+    brain._footPaint = false;
   }
 
   brain.mode = 'ranked';
@@ -756,10 +758,14 @@ export function installRankedBots(api = {}) {
     const savedChargeHoldWallT = this._chargeHoldWallT;
 
     const carrier = engine.mode === 'rainmaker' && engine.rule?.state?.carrier === actorId(actor);
+    const preRawFrame = engine.frame;
+    let preRow = null;
+    let preGoal = null;
     let preReachableClamThrow = false;
     if (engine.mode === 'clams') {
-      const preFrame = engine.frame || { actors: [], inputs: {} };
-      const preGoal = engine.rule?.botGoal?.(frameActor(actor, preFrame), preFrame);
+      const preFrame = preRawFrame || { actors: [], inputs: {} };
+      preRow = frameActor(actor, preFrame);
+      preGoal = engine.rule?.botGoal?.(preRow, preFrame) ?? null;
       preReachableClamThrow = Boolean(preGoal?.action === 'throw' && clamThrowAim(actor, preGoal, engine)?.reachable);
     }
     this._rankedCarrier = carrier;
@@ -787,8 +793,9 @@ export function installRankedBots(api = {}) {
       return result;
     }
     const frame = engine.frame || { actors: [], inputs: {} };
-    let rowForGoal;
-    const goal = engine.rule?.botGoal?.((rowForGoal = frameActor(actor, frame)), frame);
+    const reusePreGoal = engine.mode === 'clams' && engine.frame === preRawFrame;
+    let rowForGoal = reusePreGoal ? preRow : frameActor(actor, frame);
+    const goal = reusePreGoal ? preGoal : engine.rule?.botGoal?.(rowForGoal, frame);
     if (!goal) {
       if (nativeTail && typeof oldTail === 'function') oldTail.apply(this, nativeTail);
       this._pendingCoverShotReservation = null;
@@ -812,7 +819,9 @@ export function installRankedBots(api = {}) {
     const towerCombat = engine.mode === 'tower' && towerCombatAction(goal.action);
     // A clam holder heading for the basket fights a visible enemy too, unless
     // the throw itself is already in reach.
-    const reachableClamThrow = engine.mode === 'clams' && goal.action === 'throw' && Boolean(clamThrowAim(actor, goal, engine)?.reachable);
+    const reachableClamThrow = reusePreGoal
+      ? preReachableClamThrow
+      : (engine.mode === 'clams' && goal.action === 'throw' && Boolean(clamThrowAim(actor, goal, engine)?.reachable));
     const clamCombat = engine.mode === 'clams' && (clamCombatAction(goal.action)
       || (goal.action === 'throw' && !reachableClamThrow));
     // Refill owns its swim/paint cycle until the native controller releases it.
@@ -871,6 +880,10 @@ export function installRankedBots(api = {}) {
       if (Number.isFinite(savedRankedRepath)) this.repath = savedRankedRepath - dt;
     }
     const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 0;
+    const specBombCd = this.bombCd;
+    const specCoverBombPitch = this._coverBombPitch;
+    const specCoverBombYaw = this._coverBombYaw;
+    const specCoverBombHoldT = this._coverBombHoldT;
     this.jumpCd = Number.isFinite(savedJumpCd) ? savedJumpCd - safeDt : savedJumpCd;
     this.bombCd = Number.isFinite(savedBombCd) ? savedBombCd - safeDt : savedBombCd;
     this._wallHoldT = Number.isFinite(savedWallHoldT) ? Math.max(0, savedWallHoldT - safeDt) : savedWallHoldT;
@@ -886,6 +899,10 @@ export function installRankedBots(api = {}) {
     botCoverResetState(this, true);
     const steered = steerRanked(this, dt, goal, engine, frame, G, api.PLAYER, api.nativeTower);
     if (!steered && nativeTail && typeof oldTail === 'function') {
+      this.bombCd = specBombCd;
+      this._coverBombPitch = specCoverBombPitch;
+      this._coverBombYaw = specCoverBombYaw;
+      this._coverBombHoldT = specCoverBombHoldT;
       this._pendingCoverShotReservation = pendingCoverShot;
       oldTail.apply(this, nativeTail);
       this._pendingCoverShotReservation = null;

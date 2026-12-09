@@ -67,6 +67,11 @@ export function botCoverUpdatePerception(brain, G, actor, dt) {
   brain._combatPaintIntent = false;
   brain._coverShotReservation = null;
   brain._pendingCoverShotReservation = null;
+  if (!brain._bombAim && !brain._releaseBomb) {
+    brain._coverBombPitch = null;
+    brain._coverBombYaw = null;
+    brain._coverBombHoldT = 0;
+  }
   // Native perception and tail own the difficulty-dependent reaction timer.
   if (brain._coverTargetRef !== brain.target) {
     resetCoverPeekState(brain);
@@ -230,7 +235,10 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
     const stepDt = Number.isFinite(dt) && dt > 0 ? dt : (1 / 60);
     if (brain._bombAim || brain._releaseBomb) {
       const pitchErr = Math.abs((actor.aimPitch || 0) - brain._coverBombPitch);
-      if (brain._releaseBomb && (brain._coverBombHoldT || 0) > 0 && pitchErr >= 0.08 && specialAllowsSub(actor)) {
+      const yawErr = Number.isFinite(brain._coverBombYaw)
+        ? Math.abs(Math.atan2(Math.sin(brain._coverBombYaw - (actor.aimYaw || 0)), Math.cos(brain._coverBombYaw - (actor.aimYaw || 0))))
+        : 0;
+      if (brain._releaseBomb && (brain._coverBombHoldT || 0) > 0 && (pitchErr >= 0.08 || yawErr >= 0.12) && specialAllowsSub(actor)) {
         brain._bombAim = true;
         brain._releaseBomb = false;
         brain._coverBombHoldT = Math.max(0, (brain._coverBombHoldT || 0) - stepDt);
@@ -344,8 +352,14 @@ export function botCoverPreTailClearance(brain, G, actor, dt, move, it, explicit
     resetCoverPeekState(brain);
     resetAntiJitterState(brain);
     brain._terrainHoldHighGround = false;
+    brain._coverBombPitch = null;
+    brain._coverBombYaw = null;
+    brain._coverBombHoldT = 0;
   } else if (brain.mode !== 'fight') {
     resetAntiJitterState(brain);
+    brain._coverBombPitch = null;
+    brain._coverBombYaw = null;
+    brain._coverBombHoldT = 0;
   }
   const isTowerRider = resolveTowerRider(G, actor, brain, explicitTowerRider);
   if (isEnabled('terrain')) {

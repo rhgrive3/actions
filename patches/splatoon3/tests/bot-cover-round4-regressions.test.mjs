@@ -4286,3 +4286,191 @@ test('R33-D2 & R33-D3: botCoverPostCombat avoids duplicate Step 1b+6 live muzzle
   assert.equal(segCalls, 0, 'charging Stringer with _chargeHoldWallT===0 must not run wasted Step 5 raycast');
 });
 
+
+test('R34-A1 / R34-B1: stale _coverBombPitch/_coverBombYaw/_coverBombHoldT clear on mode exit and never hijack future native bombs', () => {
+  const actor = makeActor({ pos: { x: 0, y: 0, z: 0 }, aimYaw: 0, aimPitch: -0.1, ink: 100, weapon: { id: 'shooter', sub: 'bomb', subInkCost: 70 }, weaponRunner: {} });
+  const G = { physics: { los: () => true, segment: (_a, _b, out) => { out.hit = false; return out; } }, level: { groundHeight: () => 0 } };
+  const brain = {
+    a: actor, mode: 'fight', bombCd: 0, _bombAim: false, _releaseBomb: false, _coverTick: 10,
+    _perception: { hasTarget: true, visible: false, hidden: true, muzzleClear: true, pos: { x: 14, y: 0, z: 0 }, lastSeenPos: { x: 14, y: 0, z: 0 }, lastSeenAge: 0.35 },
+  };
+  // Tick 1: cover bomb triggers toward +X (yaw ~ +PI/2)
+  botCoverPostCombat(brain, G, actor, 1 / 60, makeMove(0, 0, 0), { fire: false, sub: false, squid: false, special: false }, 0, -0.1, 14, 12, false);
+  assert.ok(Number.isFinite(brain._coverBombPitch));
+  brain._bombAim = false;
+  brain._releaseBomb = true;
+
+  // Tick 2: exits fight to paint -> preTailClearance clears cover bomb aim fields, _tail consumes _releaseBomb
+  brain.mode = 'paint';
+  botCoverPreTailClearance(brain, G, actor, 1 / 60, makeMove(0, 0, 0), { fire: false, sub: false, squid: false });
+  assert.equal(brain._coverBombPitch, null);
+  assert.equal(brain._coverBombYaw, null);
+  assert.equal(brain._coverBombHoldT, 0);
+  brain._releaseBomb = false;
+
+  // Tick 3: new fight with native bomb toward -X (wantYaw = -PI/2) must not be hijacked
+  brain.mode = 'fight';
+  brain._bombAim = true;
+  const aim3 = botCoverPostCombat(brain, G, actor, 1 / 60, makeMove(0, 0, 0), { fire: false, sub: true, squid: false, special: false }, -Math.PI / 2, 0.1, 10, 12, false);
+  assert.equal(aim3, null, 'native bomb after paint exit must not be hijacked by old cover-bomb aim');
+});
+
+test('R34-A2: cover-bomb aim-slew hold checks wrapped yawErr >= 0.12 in addition to pitchErr', () => {
+  const actor = makeActor({ pos: { x: 0, y: 0, z: 0 }, aimYaw: 0, aimPitch: -0.02, ink: 100, weapon: { id: 'shooter', sub: 'bomb', subInkCost: 70 }, weaponRunner: {} });
+  const G = { physics: { los: () => true, segment: (_a, _b, out) => { out.hit = false; return out; } }, level: { groundHeight: () => 0 } };
+  const brain = {
+    a: actor, mode: 'fight', bombCd: 5.5, _bombAim: false, _releaseBomb: true,
+    _coverBombPitch: -0.02, _coverBombYaw: 0.5, _coverBombHoldT: 0.18, _coverTick: 11,
+    _perception: { hasTarget: true, visible: false, hidden: true, muzzleClear: true, pos: { x: 7, y: 0, z: 12 }, lastSeenPos: { x: 7, y: 0, z: 12 }, lastSeenAge: 0.35 },
+  };
+  const it = { fire: false, sub: false, squid: false, special: false };
+  const aim = botCoverPostCombat(brain, G, actor, 1 / 60, makeMove(0, 0, 0), it, 0, -0.02, 14, 12, false);
+  assert.equal(brain._bombAim, true, 'must hold _bombAim when yawErr (0.5 rad) >= 0.12 even if pitchErr === 0');
+  assert.equal(brain._releaseBomb, false);
+  assert.equal(aim.wantYaw, 0.5);
+});
+
+test('R34-B2: steerRanked clears brain._footPaint when declining foot-paint for Rainmaker barrier so tail fire guard stays active', () => {
+  let segCalls = 0;
+  const actor = makeActor({ id: 1, slot: 0, team: 0, pos: { x: 0, y: 0, z: 0 }, groundTeam: 2, ink: 80, aimYaw: 0, aimPitch: 0, aimPoint: makeMove(0, 0, 0), weapon: { id: 'splattershot', family: 'shooter', range: 12 }, weaponRunner: {} });
+  const G = {
+    level: { groundHeight: () => 0, fallDeathY: -10 },
+    physics: {
+      los: () => true,
+      bodyFits: () => true,
+      segment: (_a, _b, out) => { segCalls++; out.hit = true; out.dist = 1.0; out.block = 1; out.normal = { x: 0, y: 0, z: -1 }; out.point = { x: 0, y: 0.92, z: 1.0 }; return out; },
+    },
+    paint: { regionStats: () => ({ n: 10, own: 2, empty: 0, enemy: 8 }) },
+    nav: { valid: false, nodes: [] },
+    match: {
+      playing: () => true,
+      ranked: {
+        mode: 'rainmaker',
+        frame: { actors: [{ id: 1, team: 0, pos: actor.pos }], inputs: {} },
+        rule: {
+          state: { carrier: null },
+          botGoal: () => ({ action: 'barrier', pos: { x: 0, y: 0, z: 6 }, aim: { x: 0, y: 0.9, z: 6 } }),
+        },
+      },
+    },
+  };
+  function FakeBrain() {
+    this.a = actor;
+    this.t = 5.0;
+    this.mode = 'fight';
+    this._footPaint = true;
+    this.aimYaw = 0;
+    this.aimPitch = 0;
+    this._perception = { hasTarget: true, visible: false, muzzleClear: false, pos: { x: 0, y: 0, z: 6 } };
+  }
+  FakeBrain.prototype._pathTo = function () { return true; };
+  FakeBrain.prototype._steer = function () { return makeMove(0, 0, 0); };
+  FakeBrain.prototype._tail = function (dt, _move, _wantYaw, _wantPitch, aimDist) {
+    botCoverTailFireGuard(this, G, this.a, this.a.intent, aimDist, dt);
+  };
+  FakeBrain.prototype.update = function () {
+    this._footPaint = true;
+    this.a.intent.fire = true;
+    this._tail(1 / 60, { x: 0, y: 0, z: 0 }, 0, 0, 6, false);
+  };
+  const unwrap = installRankedBots({ G, BotBrain: FakeBrain, PLAYER: { speed: 6 } });
+  try {
+    const brain = new FakeBrain();
+    brain.update(1 / 60);
+    assert.equal(brain._footPaint, false, 'steerRanked must clear _footPaint when declining foot-paint on Rainmaker barrier');
+    assert.ok(segCalls > 0, 'botCoverTailFireGuard must run live wall-clip check instead of bypassing via stale _footPaint');
+    assert.equal(actor.intent.fire, false, 'wall at 1.0m must suppress barrier fire');
+  } finally {
+    unwrap();
+  }
+});
+
+test('R34-B3: rankedUpdate restores speculative bombCd and cover-bomb hold fields on !steered fallback to oldTail', () => {
+  const actor = makeActor({ id: 1, slot: 0, team: 0, pos: { x: 0, y: 0, z: 0 }, ink: 100, weapon: { id: 'shooter', range: 12 }, weaponRunner: {} });
+  const G = {
+    level: { groundHeight: () => 0, fallDeathY: -10 },
+    physics: { los: () => true, bodyFits: () => true, segment: (_a, _b, out) => { out.hit = false; return out; } },
+    nav: { valid: false, nodes: [] },
+    match: {
+      playing: () => true,
+      ranked: {
+        mode: 'zones',
+        frame: { actors: [{ id: 1, team: 0, pos: actor.pos }], inputs: {} },
+        rule: { state: {}, botGoal: () => ({ action: 'paint', pos: null }) },
+      },
+    },
+  };
+  function FakeBrain() {
+    this.a = actor;
+    this.t = 5.0;
+    this.mode = 'fight';
+    this.bombCd = 0;
+  }
+  FakeBrain.prototype._tail = function () {
+    if (this._bombAim) {
+      this.a.intent.sub = true;
+      this._bombAim = false;
+      this._releaseBomb = true;
+    }
+  };
+  FakeBrain.prototype.update = function () {
+    this._bombAim = true;
+    this.bombCd = 5.5;
+    this._coverBombPitch = -0.02;
+    this._coverBombYaw = 0.25;
+    this._coverBombHoldT = 0.18;
+    this._tail(1 / 60, { x: 0, y: 0, z: 0 }, 0.25, -0.02, 14, false);
+  };
+  const unwrap = installRankedBots({ G, BotBrain: FakeBrain, PLAYER: { speed: 6 } });
+  try {
+    const brain = new FakeBrain();
+    brain.update(1 / 60);
+    assert.equal(brain._releaseBomb, true);
+    assert.equal(brain.bombCd, 5.5, '!steered fallback must preserve speculative bombCd');
+    assert.equal(brain._coverBombPitch, -0.02, '!steered fallback must preserve _coverBombPitch');
+    assert.equal(brain._coverBombYaw, 0.25, '!steered fallback must preserve _coverBombYaw');
+    assert.equal(brain._coverBombHoldT, 0.18, '!steered fallback must preserve _coverBombHoldT');
+  } finally {
+    unwrap();
+  }
+});
+
+test('R34-D1: rankedUpdate invokes engine.rule.botGoal only once per tick in Clam Blitz', () => {
+  let botGoalCalls = 0;
+  const actor = makeActor({ id: 1, slot: 0, team: 0, pos: { x: 0, y: 0, z: 0 }, hp: 80, ink: 80, weapon: { id: 'shooter', range: 12 } });
+  const G = {
+    level: { groundHeight: () => 0, fallDeathY: -10 },
+    physics: { los: () => true, bodyFits: () => true, segment: (_a, _b, out) => { out.hit = false; return out; } },
+    nav: { valid: false, nodes: [] },
+    match: {
+      playing: () => true,
+      ranked: {
+        mode: 'clams',
+        frame: { actors: [{ id: 1, team: 0, pos: actor.pos }], inputs: {} },
+        rule: {
+          state: { baskets: [{ team: 1, open: true, x: 0, y: 1.5, z: 6 }] },
+          botGoal: () => { botGoalCalls++; return { action: 'throw', pos: { x: 0, y: 1.5, z: 6 } }; },
+        },
+      },
+    },
+  };
+  function FakeBrain() {
+    this.a = actor;
+    this.t = 10.0;
+    this.mode = 'paint';
+    this._perception = { hasTarget: false, visible: false, pos: null };
+  }
+  FakeBrain.prototype._pathTo = function () { return true; };
+  FakeBrain.prototype._tail = function () {};
+  FakeBrain.prototype.update = function () {
+    this._tail(1 / 60, { x: 0, y: 0, z: 0 }, 0, 0, 6, false);
+  };
+  const unwrap = installRankedBots({ G, BotBrain: FakeBrain, PLAYER: { speed: 6 } });
+  try {
+    const brain = new FakeBrain();
+    brain.update(1 / 60);
+    assert.equal(botGoalCalls, 1, 'Clam Blitz rankedUpdate must call engine.rule.botGoal only once per tick');
+  } finally {
+    unwrap();
+  }
+});
