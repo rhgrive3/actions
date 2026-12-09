@@ -619,3 +619,44 @@ test('R4-19: towerApproachPath preserves enumeration tie-break order under lower
   assert.equal(ok, true);
   assert.equal(brain.goal, 1, 'on exact score tie, earlier enumeration node (1) must win over later node (2)');
 });
+
+test('R4-20: rankedUpdate preserves native lateral dodge move+jump pair instead of overriding move toward objective', async () => {
+  const { installRankedBots } = await import('../runtime/ranked/bots.mjs');
+  const tailMoves = [];
+  const actor = {
+    id: '0:0', team: 0, slot: 0, alive: true, grounded: true, hp: 100, ink: 100,
+    pos: makeVec(0, 0, 0), vel: makeVec(0, 0, 0), yaw: 0, aimYaw: 0, aimPitch: 0,
+    weapon: { family: 'dualies', range: 12 },
+    intent: { fire: false, sub: false, special: false, squid: false, jump: false, throw: false },
+  };
+  const G = {
+    PLAYER: { hp: 100, inkMax: 100 },
+    match: { ranked: { mode: 'rainmaker', frame: { actors: [{ id: '0:0', team: 0, alive: true, pos: [0, 0, 0] }], inputs: {} }, rule: { state: {}, botGoal: () => ({ action: 'barrier', pos: [0, 0, 10] }) } } },
+  };
+  function MockBrain() {
+    this.a = actor;
+    this.mode = 'fight';
+    this.dodgeCd = 0;
+    this.jumpCd = 0;
+  }
+  MockBrain.prototype.update = function (dt) {
+    // Native dodge sets lateral move (1, 0, 0) + jump=true + dodgeCd=2.0
+    actor.intent.jump = true;
+    this.dodgeCd = 2.0;
+    this._tail(dt, makeVec(1, 0, 0), 0, 0, 6, true, actor.intent);
+  };
+  MockBrain.prototype._tail = function (_dt, move, _yaw, _pitch, _dist, _moving, it) {
+    tailMoves.push({ x: move.x, z: move.z, jump: Boolean(it?.jump) });
+  };
+  const uninstall = installRankedBots({ G, BotBrain: MockBrain });
+  try {
+    const brain = new MockBrain();
+    brain.update(1 / 60);
+    assert.equal(tailMoves.length, 1);
+    assert.equal(tailMoves[0].x, 1, 'lateral dodge move.x must be preserved on dodgedThisTick');
+    assert.equal(tailMoves[0].z, 0, 'objective forward move.z must not override lateral dodge');
+    assert.equal(tailMoves[0].jump, true, 'dodge jump must be preserved');
+  } finally {
+    uninstall();
+  }
+});

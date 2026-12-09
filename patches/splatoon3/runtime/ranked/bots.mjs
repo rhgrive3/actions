@@ -946,7 +946,11 @@ export function installRankedBots(api = {}) {
     this._wallHoldT = savedWallHoldT;
     this._terrainStrafeFlipCd = savedTerrainStrafeFlipCd;
     const dodgedThisTick = Number.isFinite(this.dodgeCd) && Number.isFinite(savedDodgeCd) && this.dodgeCd > savedDodgeCd;
-    if (actor.intent && !dodgedThisTick) actor.intent.jump = false;
+    if (dodgedThisTick && nativeTail && typeof oldTail === 'function') {
+      oldTail.apply(this, nativeTail);
+      return result;
+    }
+    if (actor.intent) actor.intent.jump = false;
     botCoverResetSteerState(this);
     if (savedRankedPath && savedRankedPath === this._rankedPathRef) {
       this.path = savedRankedPath;

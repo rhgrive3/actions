@@ -7,7 +7,7 @@
 - **PR #2091 参照用 (読み取り専用)**: `36b919562bccaef7e7c2c4da8c34796628e556b6`
 - **PR #2093 参照用 (読み取り専用)**: `1b4d655b7b4cdbc9d0f1511d707d7c160807bc58`
 - **ベンチマーク計測時コード HEAD**: `6511a19e9b5e29969fc8be194db4e31c51598515`（ABBA CPU / holdout 計測実施）
-- **PR #2095 レビュー修正後**: `R4-15`〜`R4-19` 追加・144/144 テスト合格（下記「7. PR #2095 レビュー指摘対応」参照）
+- **PR #2095 レビュー修正後**: `R4-15`〜`R4-20` 追加・145/145 テスト合格（下記「7. PR #2095 レビュー指摘対応」参照）
 - **検証基盤ハッシュ (`harnessSha256`)**: `141cff166ca2e1cc687eb7f5095c594c1ca88ba67f73f0463907182ac100c422`
 - **実行環境**: Node `v22.23.5` (`/home/spark/node22/bin/node --experimental-vm-modules`), Linux x64, 2 vCPU
 
@@ -90,7 +90,7 @@
 
 ## 6. テスト・品質ゲート・互換性チェック
 - `npm run check:patches`: **PASS** (`INKWAVE quick checks OK: upstream compatible; reference 11.3.0`)
-- 回帰・契約テスト（`/home/spark/node22/bin/node --experimental-vm-modules --test`）: **144 / 144 PASS**（`6511a19e9` 時点 139/139 PASS ＋ PR #2095 レビュー修正後 `R4-15`〜`R4-19` 追加で 144/144 PASS）
+- 回帰・契約テスト（`/home/spark/node22/bin/node --experimental-vm-modules --test`）: **145 / 145 PASS**（`6511a19e9` 時点 139/139 PASS ＋ PR #2095 レビュー修正後 `R4-15`〜`R4-20` 追加で 145/145 PASS）
 - `#2091` (`36b919562`) / `#2093` (`1b4d655b7`) 読み取り専用 `git merge-tree --write-tree` 互換性確認:
   - `#2091`: `patches/splatoon3/runtime/ranked/bots.mjs` でコンフリクト（統合時の手動マージ要）
   - `#2093`: `patches/splatoon3/runtime/ranked/bots.mjs` と `reports/inkwave-splatoon3-behavior-2026-10-02.md` でコンフリクト（統合時の手動マージ要）
