@@ -816,6 +816,9 @@ export function installRankedBots(api = {}) {
     const savedLastStepZ = this._lastStepZ;
     const savedPrevTrackNode = this._prevTrackNode;
     const savedBestD = this.bestD;
+    const savedDropPath = this.path;
+    const savedDropPi = this.pi;
+    const savedDropUnsafe = !isDropEdgeProgressSafe(this,G.nav,actor);
     const savedNoProg = this.noProg;
     const savedTrueStuckT = this._trueStuckT;
     const savedWallEscapeT = this._wallEscapeT;
@@ -939,6 +942,7 @@ export function installRankedBots(api = {}) {
     this._laPi = savedLaPi;
     this._laPath = savedLaPath;
     this._laTi = savedLaTi;
+    if (_rkFlags.reachability && savedDropUnsafe && this.path === savedDropPath && this.pi > savedDropPi) this.pi = savedDropPi;
     if (!steerRanked(this, dt, goal, engine, frame, G, api.PLAYER, api.nativeTower) && nativeTail && typeof oldTail === 'function') oldTail.apply(this, nativeTail);
     return result;
   };
