@@ -322,8 +322,8 @@ function computeSignature(engine, state, team, allies, enemyAliveCount, frame, G
   let checkpointIndex = -1;
   if (engine.mode === 'tower' && Array.isArray(state?.checkpointCleared?.[team])) {
     checkpointIndex = state.checkpointCleared[team].filter(Boolean).length;
-  } else if (engine.mode === 'rainmaker' && Array.isArray(state?.checkpointsCleared)) {
-    checkpointIndex = state.checkpointsCleared[team] ?? 0;
+  } else if (engine.mode === 'rainmaker' && Array.isArray(state?.checkpoint?.passed)) {
+    checkpointIndex = state.checkpoint.passed[team] ? 1 : 0;
   }
   const carrier = state?.carrier ?? '';
   const barrierActive = state?.barrier?.active ? 1 : 0;
