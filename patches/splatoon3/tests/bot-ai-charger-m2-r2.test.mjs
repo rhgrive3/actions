@@ -98,6 +98,8 @@ function runPerceive({ weaponId, enemyDist, los = true, swim = false, speed = 0,
   const brain = {
     a: local, diff: DIFFICULTY[diffName], target: null, react: 0,
     seeTimer: 0, lostTimer: 0, repath: 10, acqT: 10, acqSignY: 0, acqSignP: 0,
+    // reset() state that _perceive writes when LOS is confirmed (lastSeen snapshot, PR #2099 review G2)
+    lastSeenPos: { x: 0, y: 0, z: 0, copy(v) { this.x = v.x; this.y = v.y; this.z = v.z; return this; } }, hasLastSeen: false, _lastSeenForm: 'kid',
   };
   const fn = new Function('G', '_v', '_v2', 'Math', `return ({${src}})._perceive;`)(
     G, new THREE.Vector3(), new THREE.Vector3(), Math);

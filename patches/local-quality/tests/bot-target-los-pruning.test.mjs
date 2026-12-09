@@ -37,7 +37,9 @@ if (!vm.SourceTextModule) {
  });
  const make=(target=null)=>Object.assign(Object.create(BotBrain.prototype),{
   a:actor(0,0),diff:{awareness:20,reaction:.25},target,react:0,seeTimer:0,
-  lostTimer:0,repath:10,acqT:10,acqSignY:0,acqSignP:0
+  lostTimer:0,repath:10,acqT:10,acqSignY:0,acqSignP:0,
+  // reset() state that _perceive writes when LOS is confirmed (lastSeen snapshot, PR #2099 review G2)
+  lastSeenPos:new Vec(),hasLastSeen:false,_lastSeenForm:'kid'
  });
  const probe=(friends,blocked=[])=>{
   let rays=0;G.actors=friends;G.physics={los(_a,b){rays++;return !blocked.includes(b.x);}};
