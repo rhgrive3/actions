@@ -222,10 +222,13 @@ test('charger-freeze ext G3: wall-press with verified retreat route retreats ins
   // retreat (route change) rather than pressing the wall indefinitely.
   const shared = sharedRoamParts('charger');
   const safePath = (pt) => pt.x < -0.1;
-  let last = null;
+  // After a retreat the watch resets and pressing resumes from the new
+  // anchor, so assert the retreat *occurs* within the window (route
+  // change), not that the final tick still retreats.
+  let sawRetreat = false;
   for (let i = 0; i < 40; i++) {
-    last = inkVacRoamScenario('charger', 'inkVac', safePath, () => false, shared);
+    const intent = inkVacRoamScenario('charger', 'inkVac', safePath, () => false, shared);
+    if (intent.move.x < -0.1) sawRetreat = true;
   }
-  assert.ok(last.move.x < -0.1,
-    `verified retreat expected after wall-press (got ${last.move.x},${last.move.z})`);
+  assert.ok(sawRetreat, 'verified retreat must occur after wall-press no-progress window');
 });
