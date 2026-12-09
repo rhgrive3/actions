@@ -432,3 +432,18 @@ test('Hydra suppresses a queued cover bomb before native tail converts it into a
     assert.equal(brain._releaseBomb,false);
   }
 });
+
+// m8 E regression (LACT-450 / s3-stringer-short, #2092 exclusion):
+// Reason: #2092 added a low-HP close-range retreat valve for s3-stringer-short
+//   (hp<35, LOS<10.5m while charging>=0.45). Round-1 policy excludes #2092 LACT
+//   behaviour changes pending proof, restoring A: charged LACT does not abort
+//   into common retreat. Repro: hp=20, charge=0.6, target 8m away, seeTimer=1.2.
+// Expected (A/E): false. Fails on D (true), passes on E.
+test('m8 E regression: LACT-450 charged low-HP close target does not allow common retreat (A behaviour)', () => {
+  const lact = { hp: 20, weapon: { id: 's3-stringer-short' }, weaponRunner: { charging: true, charge: 0.6 }, pos: { x: 0, y: 0, z: 0 } };
+  assert.equal(
+    shouldAllowCommonRetreat({ seeTimer: 1.2, target: { pos: { x: 0, y: 0, z: 8 } } }, lact),
+    false,
+    'LACT-450 (A) holds charged shot at hp=20, dist=8m instead of retreating',
+  );
+});

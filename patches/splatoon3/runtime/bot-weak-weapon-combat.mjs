@@ -96,11 +96,8 @@ export function shouldAllowCommonRetreat(brain, actor) {
     if (wId === 's3-spinner-hyper' && hasLosDist && losDist <= 11.0) {
       return true;
     }
-    // Non-charger safety valves: Heavy Edit & LACT-450 close-range low-HP disengagement
+    // Non-charger safety valve: Heavy Edit close-range low-HP disengagement
     if (wId === 's3-spinner-hypershort' && hp < 45 && (wr.charge || 0) < 0.85 && hasLosDist && losDist <= 11.5) {
-      return true;
-    }
-    if (wId === 's3-stringer-short' && hp < 35 && hasLosDist && losDist < 10.5) {
       return true;
     }
     return false;

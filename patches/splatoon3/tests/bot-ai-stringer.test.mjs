@@ -980,10 +980,20 @@ test('W1 Swarm2 isolation: Tri-Stringer (s3-stringer-normal) combat envelope and
   assert.equal(farTri.intent.fire, false, 'Tri-Stringer cancels out-of-envelope charge at > range * 1.12');
 });
 
-test('Agent5 Cause 3 (LACT-450 survival, combat & narrow-sector spread): minSafeDist=10.2, prefDist=0.80*range, maxHoldT<=0.20s, needReopen<5.5m, and 0.52 rad narrow-sector tiling', () => {
+// m8 E regression (LACT-450 / s3-stringer-short, #2092 exclusion):
+// Reason: Round-1 re-verification policy is to exclude the #2092 LACT-450 behaviour
+//   changes (Agent5 Cause 3) unless re-measurement proves an improvement, restoring
+//   the A (cfd3aebd5) envelope in the D integration.
+// Repro inputs are the exact Agent5 Cause 3 fixtures below (distances/charge/tileT).
+// Expected (A): minSafeDist=9.5 (no backward kite at 9.8m, backward+strafe kite even
+//   near water at 8.5m), prefDist=0.72*range (squid-advance at 13.8m), generic
+//   maxHoldT>=0.24s (still holding at holdT=0.21s), needReopen<7.0m (no counter-fire
+//   at 6.2m while rusher closes), narrow sector returns shapeCenterYaw unchanged.
+// This test fails on D (#2092 values) and passes on E.
+test('m8 E regression: LACT-450 restored to A envelope (minSafeDist=9.5, prefDist=0.72*range, generic maxHoldT, needReopen<7.0m, no narrow spread)', () => {
   const w = makeLactWeapon();
 
-  // 1a. minSafeDist = 10.2: kites backward at 9.8m, but switches to pure lateral strafe when nearWater
+  // 1a. minSafeDist = 9.5 (A): does NOT kite backward at 9.8m
   const kiteMove = makeMove(0, 0.3);
   const kiteActor = {
     id: 91, weapon: w, grounded: true, groundTeam: 1,
@@ -995,9 +1005,9 @@ test('Agent5 Cause 3 (LACT-450 survival, combat & narrow-sector spread): minSafe
     enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.8,
     idealYaw: 0, idealPitch: 0, wantYaw: 0, wantPitch: 0,
   });
-  assert.ok(kiteMove.z < 0, `LACT-450 kites backward at 9.8m (< 10.2m minSafeDist), got move.z=${kiteMove.z}`);
+  assert.ok(kiteMove.z >= 0, `LACT-450 (A) does not kite backward at 9.8m (> 9.5m minSafeDist), got move.z=${kiteMove.z}`);
 
-  // 1b. Near water/ledge: drops backward component and strafes laterally instead of backing into water
+  // 1b. Near water at 8.5m (< 9.5m): A still kites backward with strafe weave (no lateral-only waterSafe branch)
   const waterMove = makeMove(0, 0.3);
   const waterActor = {
     id: 96, weapon: w, grounded: true, groundTeam: 1,
@@ -1009,10 +1019,9 @@ test('Agent5 Cause 3 (LACT-450 survival, combat & narrow-sector spread): minSafe
     enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.8,
     idealYaw: 0, idealPitch: 0, wantYaw: 0, wantPitch: 0,
   });
-  assert.ok(Math.abs(waterMove.z) < 1e-6, `LACT-450 drops backward kite near water, got move.z=${waterMove.z}`);
-  assert.ok(Math.abs(waterMove.x) > 0.8, `LACT-450 strafes laterally near water, got move.x=${waterMove.x}`);
+  assert.ok(waterMove.z < -0.5, `LACT-450 (A) kites backward at 8.5m even near water, got move.z=${waterMove.z}`);
 
-  // 2. prefDist widened to range*0.80 (12.0m): does not squid-advance at 13.8m (< 12.0 + 2.5 = 14.5m)
+  // 2. prefDist = range*0.72 (10.8m, A): squid-advances at 13.8m (> 10.8 + 2.5 = 13.3m)
   const prefActor = {
     id: 92, weapon: w, grounded: true, groundTeam: 1,
     intent: { fire: false, squid: false, jump: false },
@@ -1023,9 +1032,9 @@ test('Agent5 Cause 3 (LACT-450 survival, combat & narrow-sector spread): minSafe
     enemyVisible: true, aimed: false, off: 0.2, inkFrac: 0.8,
     idealYaw: 0, idealPitch: 0, wantYaw: 0, wantPitch: 0,
   });
-  assert.equal(prefActor.intent.squid, false, 'LACT-450 does not squid-advance at 13.8m with prefDist=0.80*range (12.0m)');
+  assert.equal(prefActor.intent.squid, true, 'LACT-450 (A) squid-advances at 13.8m with prefDist=0.72*range (10.8m)');
 
-  // 3. maxHoldT shortened to 0.12..0.20s for LACT-450: releases at holdT=0.21s even when off-target
+  // 3. Generic maxHoldT (A, >= 0.24s): still holding at holdT=0.21s even when off-target
   const holdActor = {
     id: 93, weapon: w, grounded: true, groundTeam: 1,
     intent: { fire: true, squid: false, jump: false },
@@ -1036,9 +1045,9 @@ test('Agent5 Cause 3 (LACT-450 survival, combat & narrow-sector spread): minSafe
     enemyVisible: true, aimed: false, off: 0.45, inkFrac: 0.8,
     idealYaw: 0, idealPitch: 0, wantYaw: 0, wantPitch: 0,
   });
-  assert.equal(holdActor.intent.fire, false, 'LACT-450 releases charge once holdT reaches 0.21s (> 0.20s maxHoldT)');
+  assert.equal(holdActor.intent.fire, true, 'LACT-450 (A) keeps holding at holdT=0.21s (< 0.24s generic maxHoldT floor)');
 
-  // 4. needReopen shrunk to < 5.5m: initiates 1st-ring 135dmg counter-fire against rusher at 6.2m
+  // 4. needReopen < 7.0m (A): does not counter-fire at 6.2m while rusher closes on own ink
   const closeCounter = {
     id: 94, weapon: w, grounded: true, groundTeam: 1,
     intent: { fire: false, squid: false, jump: false },
@@ -1049,9 +1058,9 @@ test('Agent5 Cause 3 (LACT-450 survival, combat & narrow-sector spread): minSafe
     enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.8,
     idealYaw: 0, idealPitch: 0, wantYaw: 0, wantPitch: 0,
   });
-  assert.equal(closeCounter.intent.fire, true, 'LACT-450 counter-fires immediately at 6.2m (>= 5.5m needReopen cap)');
+  assert.equal(closeCounter.intent.fire, false, 'LACT-450 (A) reopens range instead of counter-firing at 6.2m (< 7.0m needReopen)');
 
-  // 5. Narrow-sector non-overlapping spread (~0.52 rad) when effOwn < 0.55
+  // 5. Narrow sector (A): single-sector tiling returns shapeCenterYaw unchanged (no +/-0.26 rad spread)
   const narrowBrain = {
     _turfPaintLatch: true,
     _turfPaintValidated: true,
@@ -1069,6 +1078,5 @@ test('Agent5 Cause 3 (LACT-450 survival, combat & narrow-sector spread): minSafe
     shapeActive: true, shapeActiveCount: 1,
     shapeLeftYaw: -0.08, shapeRightYaw: 0.08, shapeCenterYaw: 0.0, shapeSpan: 0.16,
   });
-  assert.ok(Math.abs(out.wantYaw) >= 0.18 && Math.abs(out.wantYaw) <= 0.27,
-    `LACT-450 spreads narrow-sector lane within conservative ~0.52 rad width (+/-0.26), got wantYaw=${out.wantYaw}`);
+  assert.equal(out.wantYaw, 0, `LACT-450 (A) narrow-sector wantYaw remains shapeCenterYaw, got ${out.wantYaw}`);
 });

@@ -1425,8 +1425,7 @@ export function botApplyTurfPaintMechanics(brain, G, actor, dt, move, wantMove, 
   const _isV3Charger = _mechWid === 's3-charger-pencil' || _mechWid === 's3-charger-light';
   const _isTargetCharger7 = TARGET_CHARGER_7_IDS.has(_mechWid);
   const _isTargetChargeHold =
-    _mechWid === 's3-spinner-hyper' || _mechWid === 's3-spinner-hypershort' ||
-    _mechWid === 's3-stringer-short';
+    _mechWid === 's3-spinner-hyper' || _mechWid === 's3-spinner-hypershort';
   brain._turfHoldKid = Boolean(
     (_paintCtx.holdKid === true && !it.squid) ||
     (_isTargetChargeHold && !it.squid && (wr?.charging || wr?.streaming || wr?.catalogState?.pending)) ||
