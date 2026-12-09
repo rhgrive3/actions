@@ -97,7 +97,12 @@ function navFallbackMove(c,scale) {
   const dx=_navPt.x-c.actor.pos.x,dz=_navPt.z-c.actor.pos.z,d=Math.hypot(dx,dz);
   if(!(d>1e-6))return false;
   const s=Math.max(0,Math.min(1,scale));
-  c.move?.set(dx/d*s,0,dz/d*s);
+  // p4fix F-2 (review p4-pre-m8): prefer a probe-safe sidestep (strafe probes
+  // both flanks of the navigation direction) over walking the unprobed
+  // forward fallback into the direction followNav just rejected. Only when
+  // every probed direction is unsafe keep the original fallback, which is
+  // what prevents the inkVac freeze (never stop dead here).
+  if(!strafe(c,_navPt,s))c.move?.set(dx/d*s,0,dz/d*s);
   // Match followNav's look steering so the bot faces its travel direction.
   if(!c.enemy&&!c.aimChanged&&typeof c.aimAt==='function')c.aimAt(_navPt,{height:.7});
   return true;
