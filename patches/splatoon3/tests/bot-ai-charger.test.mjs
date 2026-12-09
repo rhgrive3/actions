@@ -1323,6 +1323,18 @@ test('V2 Long-vision pre-charge (28.5-35m), scoped proactive disengage, and char
   assert.equal(lsActor.intent.fire, true, 'starts pre-charge when enemy is spotted at 32m');
   assert.equal(lsActor.intent.squid, false);
 
+  // A stationary enemy outside shot range must not strand a charged scope.
+  lsActor.weaponRunner.charging = true;
+  lsActor.weaponRunner.charge = 1;
+  const approach = makeMove(0, 1);
+  applyChargerCombat(lsBrain, {}, lsActor, 1 / 60, approach, {
+    family: 'charger', dist: 32, range: 27.95, dx: 0, dz: 32,
+    enemyVisible: true, aimed: true, off: 0.01, inkFrac: 0.8,
+    idealYaw: 0, idealPitch: 0, wantYaw: 0, wantPitch: 0,
+  });
+  assert.ok(approach.z > 0, 'charged scope retains approach outside actual reach');
+  assert.equal(lsActor.intent.fire, true, 'holds rather than shooting outside range');
+
   // 2. Scoped proactive close-rush disengage when uncharged & rushed inside 13m at hp < 85
   const nsActor = {
     id: 204,
