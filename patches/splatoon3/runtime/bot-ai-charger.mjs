@@ -1674,6 +1674,11 @@ function pencilRecoveryPaintAim(brain, G, actor, cdReady) {
   if (!actor.intent.fire) {
     brain._pencilCombatHoldT=0;
     brain._pencilCombatPaintPoint=null;
+    // Latch the discharge in brain-owned state: the falling-edge hold below
+    // must not re-hold the next loaded round on a stale _prevIntent edge.
+    // (Engine _prevIntent clears next tick; this latch makes the brain's own
+    // discharge edge explicit and is cleared when aim settles or rounds end.)
+    brain._pencilCombatDischarged=true;
   }
   return makeChargerTurfAimOut(brain,aim.yaw,aim.pitch);
 }
@@ -1793,7 +1798,8 @@ export function applyChargerCombat(brain, G, actor, dt, move, ctx) {
         it.fire = true;
         it.squid = false;
         brain._pencilCombatHoldT = 0;
-      } else if (actor._prevIntent?.fire && off > tightTol * 1.8) {
+        brain._pencilCombatDischarged = false;
+      } else if (actor._prevIntent?.fire && off > tightTol * 1.8 && !brain._pencilCombatDischarged) {
         // A falling edge consumes a loaded round. Do not release merely
         // because a timer expired while the aim is still off target.
         brain._pencilCombatHoldT = Math.min(0.65,(brain._pencilCombatHoldT || 0) + safeDt);
@@ -1836,7 +1842,7 @@ export function applyChargerCombat(brain, G, actor, dt, move, ctx) {
     }
     return null;
   }
-  if (isPencil) { brain._pencilCombatHoldT = 0; brain._pencilCombatPaintPoint = null; }
+  if (isPencil) { brain._pencilCombatHoldT = 0; brain._pencilCombatPaintPoint = null; brain._pencilCombatDischarged = false; }
 
   const clearLos = enemyVisible && (brain.seeTimer === undefined || brain.seeTimer > 1 + 1e-9);
 
