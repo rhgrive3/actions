@@ -129,6 +129,7 @@ async function bootEngine(repoRoot) {
       export { RankedEngine } from './patches/splatoon3/runtime/ranked/engine.mjs';
       export { createRankedStage, RankedWorld } from './patches/splatoon3/runtime/ranked/world.mjs';
       export { createRankedEffects } from './patches/splatoon3/runtime/ranked/combat.mjs';
+      export { specialGaugeLocked } from './patches/splatoon3/runtime/tacticooler-gauge.mjs';
       export { NetSession } from './inkwave-public/src/net/session.js';
     `,
   });
@@ -154,6 +155,18 @@ function newObs() {
     distTravelled: 0, cpuMs: 0, modes: {}, lifeSec: [], _lifeStart: 0, _lastPos: null };
 }
 
+// H1 (PR #2099 external review): production playRankedEvents applies
+// special-gain events to the dominated team's gauges
+// (patches/splatoon3/runtime/ranked/install.mjs: alive, not remote, no active
+// special, gauge not locked; Special Charge Up divides the base points and the
+// gauge caps at specialCost()). The bench used to drop these events, so zones
+// measurements delayed the losing team's specials versus production. Mirror
+// the production conditions and order exactly (rankedGains first, then actors).
+export function applySpecialGainEvent(actors, rankedGains, e, gaugeLocked) {
+  rankedGains[e.team] += e.points;
+  for (const a of actors) if (a.team === e.team && a.alive && !a.remote && !a.specialActive && !gaugeLocked(a)) a.special = Math.min(a.specialCost(), a.special + e.points / (a.s3?.modifiers?.specialCharge || 1));
+}
+
 function runMatch(env, task, opts, traceLines) {
   const { f, HeadlessPaint } = env;
   const { G, THREE } = f;
@@ -177,7 +190,7 @@ function runMatch(env, task, opts, traceLines) {
   G.projectiles.clear();
   G.paint = new HeadlessPaint(makeHeadlessRenderer(THREE), level, { atlasSize: 1024, cell: 0.5 });
 
-  let ranked = null, rankedWorld = null, rankedEffects = null;
+  let ranked = null, rankedWorld = null, rankedEffects = null, rankedGainsRef = null;
   if (task.mode === 'zones') {
     const stage = f.createRankedStage(G);
     ranked = new f.RankedEngine('zones', stage);
@@ -193,8 +206,14 @@ function runMatch(env, task, opts, traceLines) {
       actors: G.actors, ranked, rankedBarrierHits: [], rankedGains: [0, 0],
       playing: () => match.state === 'playing', canRespawn: () => match.state === 'playing',
       setState(s) { this.state = s; },
-      playRankedEvents(events) { for (const e of events) if (e?.kind === 'zone-capture') rankedWorld.captureZone(e.zone, e.team); },
+      playRankedEvents(events) {
+        for (const e of events) {
+          if (e?.kind === 'zone-capture') rankedWorld.captureZone(e.zone, e.team);
+          if (e?.kind === 'special-gain') applySpecialGainEvent(match.actors, match.rankedGains, e, f.specialGaugeLocked);
+        }
+      },
     };
+    rankedGainsRef = match.rankedGains;
     rankedWorld = new f.RankedWorld({ G, THREE, Physics: f.Physics, Hit: f.Hit }, match, stage);
     rankedEffects = f.createRankedEffects({ ...f.installedRuntime, G, THREE, Hit: f.Hit, emit: f.emit }, match);
     match.rankedWorld = rankedWorld; match.rankedEffects = rankedEffects;
@@ -319,7 +338,7 @@ function runMatch(env, task, opts, traceLines) {
     taskId: task.taskId, pairId: task.pairId ?? null, workerThreadId: threadId, mode: task.mode, stageId: task.stageId, seed: task.seed,
     requestedSec: task.durationSec, ticksRun, teams: lineups.map(x => [...x]), teamOwnedCells: counts,
     winner: ranked ? ranked.winner : (counts[0] === counts[1] ? -1 : counts[0] > counts[1] ? 0 : 1),
-    ranked: ranked ? { winner: ranked.winner, counts: [...ranked.counts], penalties: [...ranked.penalties], time: ranked.time } : null,
+    ranked: ranked ? { winner: ranked.winner, counts: [...ranked.counts], penalties: [...ranked.penalties], time: ranked.time, gains: [...rankedGainsRef] } : null,
     cpu: observe ? { botMs: r3(botCpuMs), tickMs: r3(tickCpuMs), wallMs: r3(wallMs), rssMB: Math.round(process.memoryUsage().rss / 1048576), heapMB: Math.round(process.memoryUsage().heapUsed / 1048576) } : null,
     bots: bots.map(({ a, team, slot, weaponId, obs }) => {
       const turf = a.stats?.turf;

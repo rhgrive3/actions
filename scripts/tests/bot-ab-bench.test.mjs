@@ -6,6 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { shooterSchedule, mixedSchedule, CATALOG66, TARGET17 } from '../benchmarks/bot-ab-schedule.mjs';
+import { applySpecialGainEvent } from '../benchmarks/bot-ab-bench.mjs';
 import { readRows } from '../benchmarks/bot-ab-stats.mjs';
 import { sourceIdentity } from '../benchmarks/bot-ab-bench.mjs';
 
@@ -45,6 +46,43 @@ test('mixed schedule uses eight distinct weapons, swaps sides and balances appea
     assert.deepEqual(pair[0].team0, pair[1].team1);
   }
   assert.ok(TARGET17.every(w => CATALOG66.includes(w)));
+});
+
+// H1 (PR #2099 external review): zones special-gain events must charge the
+// dominated team's gauges under the production playRankedEvents conditions
+// (ranked/install.mjs). Before the fix the bench dropped these events, so a
+// team wiped of zone control for 20s gained nothing (production: +90 points).
+test('H1: special-gain events charge only alive, unlocked, non-active teammates, capped and SCU-divided', () => {
+  const mk = (team, over = {}) => ({ team, alive: true, remote: false, specialActive: null, special: 0,
+    specialCost: () => 100, s3: { modifiers: { specialCharge: 2 } }, ...over });
+  const alive = mk(0), dead = mk(0, { alive: false }), active = mk(0, { specialActive: { id: 'x' } }),
+    locked = mk(0), enemy = mk(1), noScu = mk(0, { s3: undefined });
+  const lockedSet = new Set([locked]);
+  const actors = [alive, dead, active, locked, enemy, noScu];
+  const gains = [0, 0];
+  applySpecialGainEvent(actors, gains, { kind: 'special-gain', team: 0, points: 90 }, a => lockedSet.has(a));
+  assert.deepEqual(gains, [90, 0], 'rankedGains accumulates base points for the event team only');
+  assert.equal(alive.special, 45, 'SCU 2 divides the 90 base points');
+  assert.equal(noScu.special, 90, 'missing SCU modifier divides by 1');
+  assert.equal(dead.special, 0, 'dead actors gain nothing');
+  assert.equal(active.special, 0, 'actors with an active special gain nothing');
+  assert.equal(locked.special, 0, 'gauge-locked actors gain nothing');
+  assert.equal(enemy.special, 0, 'the other team gains nothing');
+  alive.special = 80;
+  applySpecialGainEvent(actors, gains, { kind: 'special-gain', team: 0, points: 90 }, a => lockedSet.has(a));
+  assert.equal(alive.special, 100, 'gauge caps at specialCost()');
+  assert.deepEqual(gains, [180, 0]);
+});
+
+test('H1: a zones bench match charges special gains to the dominated team', () => {
+  const dir = tmp(), sched = path.join(dir, 'z.json');
+  fs.writeFileSync(sched, JSON.stringify({ tasks: [{ taskId: 'z', pairId: 'z', mode: 'zones', stageId: 'tidewater', seed: 42, durationSec: 30,
+    team0: ['shooter', 'shooter', 'shooter', 'shooter'], team1: ['shooter', 'shooter', 'shooter', 'shooter'] }] }));
+  const r = spawnSync(process.execPath, [bench, '--repo', repo, '--schedule', sched, '--out', path.join(dir, 'z.jsonl'), '--workers', '1'], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  const row = JSON.parse(fs.readFileSync(path.join(dir, 'z.jsonl'), 'utf8').trim());
+  assert.ok(Array.isArray(row.ranked.gains), 'zones result must record ranked special gains');
+  assert.ok(row.ranked.gains[0] > 0, `dominated team must accumulate special-gain points, got ${row.ranked.gains}`);
 });
 
 test('stats rejects duplicate task rows instead of silently keeping the last', () => {
