@@ -143,25 +143,9 @@ export function hasRealPaintArena(G) {
   return false;
 }
 
-const TARGET_CHARGER_7_IDS = Object.freeze(new Set([
-  'charger',
-  'charger_scope',
-  's3-charger-normalscope',
-  's3-charger-long',
-  's3-charger-longscope',
-  's3-charger-pencil',
-  's3-charger-light',
-]));
+import { TARGET_CHARGER_7_IDS, REAL_CHARGER_REACH as TARGET_CHARGER_7_REAL_REACH } from './bot-charger-targets.mjs';
 
-const TARGET_CHARGER_7_REAL_REACH = Object.freeze({
-  charger: 24.04,
-  charger_scope: 27.0,
-  's3-charger-normalscope': 26.04,
-  's3-charger-long': 29.05,
-  's3-charger-longscope': 31.05,
-  's3-charger-pencil': 26.04,
-  's3-charger-light': 19.56,
-});
+
 
 const TARGET_LONG_PROBE_PROFILES = Object.freeze({
   's3-charger-longscope': Object.freeze({ dMid: 14.8, rMid: 4.5, dNear: 4.2, dFlank: 14.5, flankAngle: 0.30 }),
