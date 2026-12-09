@@ -210,12 +210,22 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
       } else if ((brain._lobChargeHoldT ?? 0) < 0.75) {
         it.fire = true;
         brain._lobChargeHoldT = (brain._lobChargeHoldT || 0) + stepDt;
-      } else {
-        it.fire = false;
-        if (actor.grounded && actor.groundTeam === 2) {
+        if (actor.grounded && actor.groundTeam === 2 && brain._lobChargeHoldT >= 0.55) {
           outPitch = Math.min(outPitch, -0.45);
           aimModified = true;
         }
+      } else if (actor.grounded && actor.groundTeam === 2) {
+        outPitch = Math.min(outPitch, -0.45);
+        aimModified = true;
+        const curPitch = Number.isFinite(brain.aimPitch) ? brain.aimPitch : (Number.isFinite(actor.aimPitch) ? actor.aimPitch : outPitch);
+        if (curPitch > -0.35 && (brain._lobChargeHoldT ?? 0) < 1.05) {
+          it.fire = true;
+          brain._lobChargeHoldT = (brain._lobChargeHoldT || 0) + stepDt;
+        } else {
+          it.fire = false;
+        }
+      } else {
+        it.fire = false;
       }
     } else {
       it.fire = false;

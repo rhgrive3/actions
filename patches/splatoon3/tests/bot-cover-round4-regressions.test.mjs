@@ -761,20 +761,24 @@ test('R4-22: botCoverTailFireGuard runs after a.aimPoint.set and checkLiveMuzzle
       },
     },
   });
-  // Dualies next hand 0 has muzzle.x = -0.18, z = 0.35; aimPoint=(0, 0.92, 4.0) converges at z=2.0 to hx ~ -0.099
+  // Dualies next hand 0 has muzzle.x = -0.18, z = 0.35:
+  // - Normal stance (s3Turret falsy): fires parallel at x=-0.18 (weapons-fidelity.mjs:255-290)
+  // - Post-roll turret stance (s3Turret truthy): converges to aimPoint=(0, 0.92, 4.0) -> crosses z=2.0 at hx ~ -0.099
   const actor = {
     pos: { x: 0, y: 0, z: 0 },
     aimYaw: 0,
     aimPitch: 0,
     aimPoint: { x: 0, y: 0.92, z: 4.0 },
     weapon: { kind: 'dualies', range: 12 },
-    weaponRunner: { hand: 1 },
+    weaponRunner: { hand: 1, s3Turret: false },
   };
   const brain = { aimYaw: 0, aimPitch: 0 };
 
-  // Wall on x <= -0.14: parallel ray (x=-0.18) would false-positive, converged _aimFrom ray (x~-0.099) clears it
+  // Normal Dualies stance: pillar at x in [-0.14, 0] is NOT hit by parallel hand-0 ray (x=-0.18)
+  assert.equal(checkLiveMuzzleWallClip(makeCornerG((hx) => hx >= -0.14 && hx <= 0), actor, brain, actor.weapon, 4.0, null, true), false);
+  // Post-roll turret Dualies stance: converged ray (x~-0.099) hits pillar at [-0.14, 0] and clears wall at x <= -0.14
+  actor.weaponRunner.s3Turret = true;
   assert.equal(checkLiveMuzzleWallClip(makeCornerG((hx) => hx <= -0.14), actor, brain, actor.weapon, 4.0, null, true), false);
-  // Wall on x >= -0.14: parallel ray (x=-0.18) would false-negative, converged _aimFrom ray (x~-0.099) detects hit
   assert.equal(checkLiveMuzzleWallClip(makeCornerG((hx) => hx >= -0.14), actor, brain, actor.weapon, 4.0, null, true), true);
   // Short aimPoint (< 2.0m from muzzle): falls back to eye-parallel ray (x=-0.18) matching weapons.js _aimFrom
   actor.aimPoint = { x: 0, y: 0.92, z: 1.2 };
@@ -954,14 +958,21 @@ test('R4-25: Stringer charge-hold expiry guards squid cancel on enemy ink and gr
     pos: { x: 0, y: 0, z: 0 }, weapon: stringerWeapon, weaponRunner: { charging: true, charge: 0.8 },
   };
   const enemyBrain = {
-    mode: 'fight', _lobChargeHoldT: 0.76, _coverTick: 0,
+    mode: 'fight', aimPitch: 0.0, _lobChargeHoldT: 0.76, _coverTick: 0,
     _perception: { hasTarget: true, visible: false, hidden: true, pos: { x: 0, y: 0, z: 10 }, muzzleClear: false, occluderBlock: 2, occluderDist: 1.5 },
   };
   const enemyIt = { fire: true, sub: false, special: false, squid: false };
-  const enemyAim = botCoverPostCombat(enemyBrain, wallG, enemyActor, 1 / 60, makeVec(), enemyIt, 0, 0, 10, 16, false);
+  // Before actual aimPitch converges downward, must keep holding charge while pitching down to -0.45
+  const enemyAimWait = botCoverPostCombat(enemyBrain, wallG, enemyActor, 1 / 60, makeVec(), enemyIt, 0, 0, 10, 16, false);
   assert.equal(enemyIt.squid, false);
-  assert.equal(enemyIt.fire, false);
-  assert.ok(enemyAim && enemyAim.wantPitch <= -0.45, 'must pitch down toward feet when unable to squid-cancel on enemy ink');
+  assert.equal(enemyIt.fire, true, 'must hold charge until aimPitch converges downward to feet');
+  assert.ok(enemyAimWait && enemyAimWait.wantPitch <= -0.45, 'must request downward foot-paint pitch');
+  // Once actual aimPitch reaches <= -0.35, release charge safely into feet
+  enemyBrain.aimPitch = -0.40;
+  const enemyAimRelease = botCoverPostCombat(enemyBrain, wallG, enemyActor, 1 / 60, makeVec(), enemyIt, 0, 0, 10, 16, false);
+  assert.equal(enemyIt.squid, false);
+  assert.equal(enemyIt.fire, false, 'must release charge once aimPitch has converged downward');
+  assert.ok(enemyAimRelease && enemyAimRelease.wantPitch <= -0.45);
 
   // Grate -> must not squid-drop through grate
   const grate = makeCase(0, true);
@@ -1076,4 +1087,98 @@ test('R4-27: rankedUpdate clears stale _rankedAction/_rankedObjectiveCarry when 
   } finally {
     uninstall();
   }
+});
+
+test('R4-28: aborting cover bomb hold explicitly cancels sub-ready state so airborne/timeout abort never triggers throw', () => {
+  const gWall = { physics: { segment: () => ({ hit: false, dist: Infinity }) } };
+  let cancelCalls = 0;
+  const actor = {
+    alive: true, grounded: true, ink: 100, pos: { x: 0, y: 0, z: 0 },
+    weapon: { id: 'shooter', sub: 'bomb', subInkCost: 70 },
+    weaponRunner: {
+      rolling: false, streaming: false, aimingSub: true,
+      s3SubReady: { age: 0.16, pending: false, minimum: 0.1 },
+      cancelPendingInput() {
+        cancelCalls++;
+        this.s3SubReady = null;
+        this.aimingSub = false;
+      },
+      catalogState: {},
+    },
+  };
+  const brain = {
+    mode: 'fight', bombCd: 0, aimYaw: 0, aimPitch: 0,
+    _coverBomb: { phase: 'hold', yaw: 0, pitch: 0.48, holdT: 0.1, releaseT: 0 },
+    _perception: { hasTarget: true, visible: false, hidden: true, pos: { x: 0, y: 0, z: 10 }, lastSeenPos: { x: 0, y: 0, z: 10 }, lastSeenAge: 0.35, muzzleClear: false, occluderBlock: 3 },
+  };
+  const it = { fire: false, sub: true, special: false, squid: false };
+
+  // Leaving ground while holding cover bomb must call cancelPendingInput() before clearing it.sub
+  actor.grounded = false;
+  botCoverPostCombat(brain, gWall, actor, 1 / 60, makeVec(), it, 0, 0, 10, 12, false);
+  assert.equal(cancelCalls, 1, 'airborne abort must call weaponRunner.cancelPendingInput()');
+  assert.equal(actor.weaponRunner.s3SubReady, null);
+  assert.equal(actor.weaponRunner.aimingSub, false);
+  assert.equal(it.sub, false);
+  assert.equal(brain._coverBomb, null);
+  assert.equal(brain.bombCd, 0);
+});
+
+test('R4-29: catalog Stringer lob uses charge-staged speed and invalidates _lobCache when charge stage changes', () => {
+  const stringerWeapon = {
+    id: 's3-stringer-normal',
+    kind: 'catalog',
+    sourceMainActor: 'WeaponStringerNormal',
+    range: 25,
+    projSpeed: 231,
+    catalogRecord: {
+      family: 'stringer',
+      sourceActor: 'WeaponStringerNormal',
+      matchmakingRange: 25,
+      parameters: {
+        spl__WeaponStringerParam: { ChargeParam: { ChargeFrameMinCharge: 8, ChargeFrameMidCharge: 30, ChargeFrameFullCharge: 60 } },
+        spl__BulletStringerParam: {
+          MoveParam: {
+            SpawnSpeed: 0,
+            SpawnSpeedMin: 1.5,
+            SpawnSpeedMid: 2.1,
+            SpawnSpeedMax: 3.85,
+            GoStraightToBrakeStateFrame: 3,
+            BrakeAirResist: 0.14,
+            BrakeGravity: 0.08,
+            FreeAirResist: 0.24,
+            FreeGravity: 0.16,
+            BrakeToFreeVelocityXZ: 0.2,
+            BrakeToFreeVelocityY: 0.2,
+          },
+        },
+      },
+    },
+  };
+  const profile = deriveCombatBallistics(stringerWeapon);
+  assert.equal(profile.lobPhysics.isStringer, true);
+  assert.ok(Math.abs(profile.lobPhysics.spawnSpeedMid - 126) < 0.01);
+  assert.ok(Math.abs(profile.lobPhysics.spawnSpeedMax - 231) < 0.01);
+
+  const wallG = {
+    physics: {
+      los(a, b) {
+        if (Math.min(a.z, b.z) <= 8.0 && Math.max(a.z, b.z) >= 8.0 && Math.abs(b.z - a.z) > 1e-6) {
+          const t = (8.0 - a.z) / (b.z - a.z);
+          if (a.y + (b.y - a.y) * t <= 1.35) return false;
+        }
+        return true;
+      },
+    },
+  };
+  const snap = { muzzleClear: false };
+  // Partial charge (charge=0.5 -> 126 m/s) cannot clear wall at z=8, h=2.4 to target at z=14
+  const actor = { alive: true, grounded: true, pos: { x: 0, y: 0, z: 0 }, slot: 0, weapon: stringerWeapon, weaponRunner: { charging: true, charge: 0.5 } };
+  const partialRes = evaluateLobClearance(wallG, actor, { x: 0, y: 0, z: 18.5 }, profile, snap, 0, 0.08);
+  assert.equal(partialRes.canLob, false, 'partial-charge stringer must not be permitted using full-charge speed');
+
+  // Same tick+1 (within 4-tick cache window), charge reaches 1.0 (231 m/s) -> cache invalidates via speedKey and clears wall
+  actor.weaponRunner.charge = 1.0;
+  const fullRes = evaluateLobClearance(wallG, actor, { x: 0, y: 0, z: 18.5 }, profile, snap, 1, 0.08);
+  assert.equal(fullRes.canLob, true, 'full-charge stringer must invalidate _lobCache and allow valid lob');
 });

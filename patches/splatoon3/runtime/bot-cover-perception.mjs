@@ -613,9 +613,14 @@ export function checkLiveMuzzleWallClip(G, actor, brain, weapon, distToTarget, s
   let dirY = eyeDy;
   let dirZ = eyeDz;
   if (useAimPoint && isFiniteVec(actor.aimPoint)) {
-    const ax = actor.aimPoint.x - _liveMuzzle.x;
+    // Normal-stance Dualies fire parallel per-hand rays (weapons-fidelity.mjs:255-290);
+    // only post-roll turret stance (s3Turret) converges both hands onto actor.aimPoint.
+    const isParallelDualies = family === 'dualies' && !actor.weaponRunner?.s3Turret;
+    const originX = isParallelDualies ? (actor.pos.x + Math.sin(aimYaw) * 0.35) : _liveMuzzle.x;
+    const originZ = isParallelDualies ? (actor.pos.z + Math.cos(aimYaw) * 0.35) : _liveMuzzle.z;
+    const ax = actor.aimPoint.x - originX;
     const ay = actor.aimPoint.y - _liveMuzzle.y;
-    const az = actor.aimPoint.z - _liveMuzzle.z;
+    const az = actor.aimPoint.z - originZ;
     const alen = Math.hypot(ax, ay, az);
     if (alen >= 2.0 && (ax * eyeDx + ay * eyeDy + az * eyeDz) >= 0) {
       const inv = 1 / alen;

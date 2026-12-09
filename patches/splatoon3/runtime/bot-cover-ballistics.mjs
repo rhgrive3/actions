@@ -277,11 +277,27 @@ export function deriveCombatBallistics(weapon) {
       }
       if (family === 'stringer') {
         const m = p?.spl__BulletStringerParam?.MoveParam || mp;
+        const cp = p?.spl__WeaponStringerParam?.ChargeParam || p?.WeaponParam || p?.ChargeParam || {};
         const rawSpd = m ? finitePos(m.SpawnSpeed, 0) : 0;
-        const spd = rawSpd > 0 ? rawSpd * 60 : (Number.isFinite(weapon.projSpeed) && weapon.projSpeed > 40 ? weapon.projSpeed : 0);
+        const spdMin = m && Number.isFinite(m.SpawnSpeedMin) && m.SpawnSpeedMin > 0 ? m.SpawnSpeedMin * 60 : 0;
+        const spdMid = m && Number.isFinite(m.SpawnSpeedMid) && m.SpawnSpeedMid > 0 ? m.SpawnSpeedMid * 60 : 0;
+        const spdMax = m && Number.isFinite(m.SpawnSpeedMax) && m.SpawnSpeedMax > 0 ? m.SpawnSpeedMax * 60 : 0;
+        const spd = rawSpd > 0 ? rawSpd * 60 : (spdMax > 0 ? spdMax : (Number.isFinite(weapon.projSpeed) && weapon.projSpeed > 40 ? weapon.projSpeed : 0));
         if (!m || !(spd > 0)) return null;
+        const fullF = Number.isFinite(cp.ChargeFrameFullCharge) && cp.ChargeFrameFullCharge > 0
+          ? cp.ChargeFrameFullCharge
+          : (Number.isFinite(cp.ChargeFrame_Second) && cp.ChargeFrame_Second > 0 ? cp.ChargeFrame_Second : 60);
+        const minF = Number.isFinite(cp.ChargeFrameMinCharge) ? cp.ChargeFrameMinCharge : 8;
+        const midF = Number.isFinite(cp.ChargeFrameMidCharge) ? cp.ChargeFrameMidCharge : fullF;
         return Object.freeze({
+          isStringer: true,
           spawnSpeed: spd,
+          spawnSpeedMin: spdMin > 0 ? spdMin : spd,
+          spawnSpeedMid: spdMid > 0 ? spdMid : null,
+          spawnSpeedMax: spdMax > 0 ? spdMax : spd,
+          chargeMinF: minF,
+          chargeMidF: midF,
+          chargeFullF: fullF,
           addSpeedYRate: 0,
           scaleLiftByXZ: false,
           spawnRotXRad: 0,
@@ -336,15 +352,38 @@ function testParabolicLob(G, ax, muzzleY, az, ux, uz, hd, targetY, speed, grav, 
   return true;
 }
 
-function testCatalogLob(G, ax, muzzleY, az, ux, uz, hd, targetY, lp, pitch) {
+function resolveCatalogLobSpeed(lp, actor) {
+  if (!lp?.isStringer) return lp.spawnSpeed;
+  const wr = actor?.weaponRunner;
+  const charge = wr?.charging && Number.isFinite(wr.charge)
+    ? clamp(wr.charge, 0, 1)
+    : (lp.spawnSpeedMid !== null ? clamp(lp.chargeMidF / Math.max(1, lp.chargeFullF), 0, 1) : 0.5);
+  const frames = charge * lp.chargeFullF;
+  const a = lp.spawnSpeedMin;
+  const c = lp.spawnSpeedMax;
+  if (lp.spawnSpeedMid === null || lp.chargeMidF >= lp.chargeFullF) {
+    const t = clamp((frames - lp.chargeMinF) / Math.max(1e-6, lp.chargeFullF - lp.chargeMinF), 0, 1);
+    return a + (c - a) * t;
+  }
+  const b = lp.spawnSpeedMid;
+  if (frames <= lp.chargeMidF) {
+    const t = clamp((frames - lp.chargeMinF) / Math.max(1e-6, lp.chargeMidF - lp.chargeMinF), 0, 1);
+    return a + (b - a) * t;
+  }
+  const t = clamp((frames - lp.chargeMidF) / Math.max(1e-6, lp.chargeFullF - lp.chargeMidF), 0, 1);
+  return b + (c - b) * t;
+}
+
+function testCatalogLob(G, ax, muzzleY, az, ux, uz, hd, targetY, lp, pitch, speedOverride) {
   const DT = 1 / 60;
   const shotPitch = pitch + lp.spawnRotXRad;
   const cp = Math.cos(shotPitch);
   const sp = Math.sin(shotPitch);
-  let vh = cp * lp.spawnSpeed;
+  const spd0 = Number.isFinite(speedOverride) && speedOverride > 0 ? speedOverride : lp.spawnSpeed;
+  let vh = cp * spd0;
   if (vh < 1.0) return false;
   const liftScale = lp.scaleLiftByXZ ? Math.abs(cp) : 1;
-  let vy = sp * lp.spawnSpeed + lp.spawnSpeed * lp.addSpeedYRate * liftScale;
+  let vy = sp * spd0 + spd0 * lp.addSpeedYRate * liftScale;
 
   let dist = lp.forwardZ;
   let y = muzzleY;
@@ -445,16 +484,19 @@ export function evaluateLobClearance(G, actor, targetPos, profile, snap, nowTick
     return _lobOut;
   }
 
-  // 15Hz stagger cache (every 4 ticks staggered by actor.slot & 3)
+  const catalogSpeed = profile.lobPhysics ? resolveCatalogLobSpeed(profile.lobPhysics, actor) : 0;
+  const speedKey = Math.round(catalogSpeed);
+
+  // 15Hz stagger cache (every 4 ticks staggered by actor.slot & 3), invalidated on speed stage change
   const tickValid = Number.isFinite(nowTick);
   if (snap && tickValid) {
     let cache = snap._lobCache;
     if (!cache) {
-      cache = snap._lobCache = { tick: -999, canLob: false, lobPitch: 0 };
+      cache = snap._lobCache = { tick: -999, canLob: false, lobPitch: 0, speedKey: -1 };
     }
     const age = nowTick - cache.tick;
     const stagger = (actor.slot | 0) & 3;
-    if (age >= 0 && age < 4 && (nowTick & 3) !== stagger) {
+    if (age >= 0 && age < 4 && (nowTick & 3) !== stagger && cache.speedKey === speedKey) {
       _lobOut.canLob = cache.canLob;
       _lobOut.lobPitch = cache.lobPitch;
       return _lobOut;
@@ -508,7 +550,7 @@ export function evaluateLobClearance(G, actor, targetPos, profile, snap, nowTick
     } else if (hd <= profile.effectiveRange * 1.12) {
       if (profile.lobPhysics) {
         const lp = profile.lobPhysics;
-        if (Number.isFinite(proposedPitch) && testCatalogLob(G, ax, muzzleY, az, ux, uz, hd, targetY, lp, proposedPitch)) {
+        if (Number.isFinite(proposedPitch) && testCatalogLob(G, ax, muzzleY, az, ux, uz, hd, targetY, lp, proposedPitch, catalogSpeed)) {
           canLob = true;
           lobPitch = proposedPitch;
         } else {
@@ -516,13 +558,13 @@ export function evaluateLobClearance(G, actor, targetPos, profile, snap, nowTick
           const c0 = clamp(baseP + 0.08, 0.16, lp.maxCandPitch);
           const c1 = clamp(baseP + 0.16, 0.24, lp.maxCandPitch);
           const c2 = lp.maxCandPitch;
-          if (testCatalogLob(G, ax, muzzleY, az, ux, uz, hd, targetY, lp, c0)) {
+          if (testCatalogLob(G, ax, muzzleY, az, ux, uz, hd, targetY, lp, c0, catalogSpeed)) {
             canLob = true;
             lobPitch = c0;
-          } else if (c1 > c0 + 1e-3 && testCatalogLob(G, ax, muzzleY, az, ux, uz, hd, targetY, lp, c1)) {
+          } else if (c1 > c0 + 1e-3 && testCatalogLob(G, ax, muzzleY, az, ux, uz, hd, targetY, lp, c1, catalogSpeed)) {
             canLob = true;
             lobPitch = c1;
-          } else if (c2 > c1 + 1e-3 && testCatalogLob(G, ax, muzzleY, az, ux, uz, hd, targetY, lp, c2)) {
+          } else if (c2 > c1 + 1e-3 && testCatalogLob(G, ax, muzzleY, az, ux, uz, hd, targetY, lp, c2, catalogSpeed)) {
             canLob = true;
             lobPitch = c2;
           }
@@ -551,6 +593,7 @@ export function evaluateLobClearance(G, actor, targetPos, profile, snap, nowTick
     cache.tick = nowTick;
     cache.canLob = canLob;
     cache.lobPitch = lobPitch;
+    cache.speedKey = speedKey;
   }
 
   _lobOut.canLob = canLob;
@@ -568,10 +611,23 @@ export function evaluateCoverBombTactic(brain, G, actor, snap, it, dt) {
   if (!brain || !actor?.pos || !snap || !it) return null;
   const stepDt = Number.isFinite(dt) && dt > 0 ? dt : (1 / 60);
 
+  const cancelSubReady = () => {
+    const wrCancel = actor.weaponRunner;
+    if (!wrCancel) return;
+    if (typeof wrCancel.cancelPendingInput === 'function') {
+      wrCancel.cancelPendingInput();
+    } else {
+      wrCancel.s3SubReady = null;
+      wrCancel.s3SubFromSquid = false;
+      wrCancel.aimingSub = false;
+    }
+  };
+
   // Continue an in-flight cover bomb hold/release until actual aim spring converges and throw completes.
   const active = brain._coverBomb;
   if (active) {
     if (actor.alive === false || actor.superJumpState || actor.climbing || it.special || !specialAllowsSub(actor)) {
+      if (active.phase === 'hold') cancelSubReady();
       brain._coverBomb = null;
       it.sub = false;
       return null;
@@ -588,6 +644,7 @@ export function evaluateCoverBombTactic(brain, G, actor, snap, it, dt) {
     }
     active.holdT += stepDt;
     if (actor.grounded === false || active.holdT > 0.45) {
+      cancelSubReady();
       brain._coverBomb = null;
       it.sub = false;
       return null;
