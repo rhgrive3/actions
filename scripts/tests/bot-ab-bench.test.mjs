@@ -712,3 +712,25 @@ test('ext2 subject-values: --subject aggregates only the subject team of a valid
   const all = run(false);
   assert.equal(all.turfB, 571.75, 'fixture sensitivity: without --subject both teams are aggregated');
 });
+
+// External review round 3 (CodeRabbit 4860547035): resume must not mutate
+// the result file before provenance validation passes. Previously the
+// partial-tail truncation (and newline repair) ran during the result scan,
+// so a resume rejected for a capture-mode mismatch still truncated the file.
+test('ext3 defer-truncate: a rejected resume leaves the result file byte-identical', () => {
+  const dir = tmp(), sched = path.join(dir, 's.json');
+  fs.writeFileSync(sched, JSON.stringify({ tasks: [{ taskId: 'x', pairId: 'x', mode: 'turf', stageId: 'tidewater', seed: 11, durationSec: 1,
+    team0: ['charger', 'charger', 'charger', 'charger'], team1: ['shooter', 'shooter', 'shooter', 'shooter'] }] }));
+  const out = path.join(dir, 'r.jsonl');
+  const run = (extra = []) => spawnSync(process.execPath, [bench, '--repo', repo, '--schedule', sched, '--out', out, '--workers', '1', ...extra], { encoding: 'utf8' });
+  assert.equal(run().status, 0);
+  fs.appendFileSync(out, '{"taskId":"x","bo'); // crashed mid-append: partial tail, no newline
+  const before = fs.readFileSync(out);
+  const bad = run(['--no-observe']); // capture mode differs from the recorded observed run
+  assert.notEqual(bad.status, 0, 'mixed capture modes must be refused');
+  assert.match(bad.stderr, /different source identity|new --out/);
+  assert.ok(fs.readFileSync(out).equals(before), 'rejected resume must not truncate or newline-repair the result file');
+  // A valid resume still recovers the tail and completes.
+  assert.equal(run().status, 0);
+  assert.deepEqual([...readRows(out).keys()], ['x']);
+});

@@ -495,10 +495,8 @@ async function main() {
       if (t && matchId(r) !== matchId(t)) throw new Error(`${opts.out} holds ${r.taskId} from a different schedule; use a new --out`);
       done.add(r.taskId);
     }
-    if (truncateTo !== null) fs.truncateSync(opts.out, truncateTo);
   }
   const todo = tasks.filter(t => !done.has(t.taskId));
-  if (fs.existsSync(opts.out)) { const buf = fs.readFileSync(opts.out); if (buf.length && buf[buf.length - 1] !== 10) fs.appendFileSync(opts.out, '\n'); }
   const metaPath = opts.out.replace(/\.jsonl$/, '') + '.meta.jsonl';
   const ident = sourceIdentity(opts.repo, [opts.out, metaPath, ...(opts.traceOut ? [opts.traceOut] : [])]);
   const harnessSha256 = createHash('sha256').update(fs.readFileSync(__filename)).digest('hex');
@@ -541,6 +539,12 @@ async function main() {
       throw new Error(`${opts.out} was produced under a different source identity, observe mode or harness; use a new --out`);
     if (truncateMetaTo !== null) fs.truncateSync(metaPath, truncateMetaTo);
   }
+  // External review round 3 (CodeRabbit 4860547035): only now — after the
+  // receipt identity and capture settings have passed validation — may the
+  // result file be mutated (partial-tail truncation / newline repair). A
+  // rejected resume must leave the artifact byte-identical.
+  if (truncateTo !== null) fs.truncateSync(opts.out, truncateTo);
+  if (fs.existsSync(opts.out)) { const buf = fs.readFileSync(opts.out); if (buf.length && buf[buf.length - 1] !== 10) fs.appendFileSync(opts.out, '\n'); }
   const meta = { kind: 'meta', label: opts.label, repo: opts.repo, ...ident, schedule: path.basename(opts.schedule),
     scheduleSha256: createHash('sha256').update(fs.readFileSync(opts.schedule)).digest('hex'),
     harnessSha256,
