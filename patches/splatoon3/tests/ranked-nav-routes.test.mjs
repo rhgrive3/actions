@@ -474,3 +474,27 @@ test('13. Clams Power Clam holder short-circuits to P0 even before barrier opens
   selectRankedRoute(brain, { x: 1.2, y: 0, z: 30 }, { action: 'throw', pass: true }, engine, {}, G, { action: 'throw', urgency: 0.2 });
   assert.ok(nav.pathCalls >= 1, 'moving pass target (>=0.8m) must repath instead of holding stale path');
 });
+
+test('14. Power Clam urgency resolves actor.nid when actor.id is absent (real runtime contract)', () => {
+  const nav = makeDiamondNav({ length: 40 });
+  const actor = makeActor({ team: 0, slot: 0, x: 0, y: 0, z: 0 });
+  actor.nid = 7;
+  const brain = makeBrain(actor, 10.0);
+  const G = { time: 10.0, nav, actors: [actor], level: { groundHeight: () => 0 }, paint: null, physics: null };
+  const engine = {
+    mode: 'clams',
+    time: 90,
+    counts: [100, 100],
+    rule: {
+      state: {
+        baskets: [{ barrierOpen: false, tucked: false }, { barrierOpen: false, tucked: false }],
+        inventories: { '7': { power: true, clams: 0 } },
+      },
+    },
+  };
+  nav.resetCalls();
+  const ok = selectRankedRoute(brain, { x: 0, y: 0, z: 40 }, { action: 'throw', pos: [0, 0, 40] }, engine, {}, G, { action: 'throw' });
+  assert.equal(ok, true);
+  assert.equal(brain._rankedAltRoute, false, 'Power Clam holder keyed by actor.nid must short-circuit to P0');
+  assert.equal(nav.pathCalls, 1, 'Power Clam short-circuit must use 0 extra A* calls');
+});

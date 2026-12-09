@@ -567,3 +567,35 @@ test('Roller paints unpainted ground (gt=0), Clams throw <=18.5m yields UNHANDLE
   assert.equal(fC.actor.intent.squid, true);
   assert.ok(Math.hypot(cMove.x, cMove.z) > 0.5, 'Clams collect refill must not zero out movement vector');
 });
+
+test('R1-regressions: catalog dualies jump-suppress returns handled=true and clams refill stops on enemy ink', () => {
+  // 1. Catalog dualies (kind: 'catalog', behaviorKind: 'dualies') near jump must return handled=true with fire=false
+  const catDualies = {
+    id: 's3-maneuver-short',
+    kind: 'catalog',
+    behaviorKind: 'dualies',
+    range: 10,
+    inkCost: 1.0,
+    catalogRecord: { family: 'dualies' },
+  };
+  const f1 = makeFixture({ weapon: catDualies, groundTeam: 0, fwdOwn: 0.0, ink: 80 });
+  f1.brain._needJump = true;
+  const mv1 = makeMove(0, 1);
+  const res1 = applyRankedNavMovementPaint(f1.brain, 1 / 60, mv1, { x: 0, y: 0, z: 20 }, { pos: [0, 0, 20], action: 'ride' }, { mode: 'tower' }, {}, f1.G, {
+    action: 'ride', horizontal: 20, weaponRange: 10,
+  });
+  assert.equal(res1.handled, true, 'must return handled=true to block Layer 2 / nativeFootPaint fallback');
+  assert.equal(f1.actor.intent.fire, false);
+  assert.equal(f1.actor.intent.squid, false);
+
+  // 2. Clams SAFE_REFILL stops movement when enemy ink is ahead (prevents dry-ink stall)
+  const f2 = makeFixture({ groundTeam: 1, fwdOwn: 0.2, fwdEnemy: 0.4, ink: 10 });
+  const mv2 = makeMove(0, 1);
+  const res2 = applyRankedNavMovementPaint(f2.brain, 1 / 60, mv2, { x: 0, y: 0, z: 20 }, { pos: [0, 0, 20], action: 'carry' }, { mode: 'clams' }, {}, f2.G, {
+    action: 'carry', horizontal: 20, weaponRange: 12,
+  });
+  assert.equal(res2.handled, true);
+  assert.equal(f2.actor.intent.squid, true);
+  assert.equal(mv2.x, 0);
+  assert.equal(mv2.z, 0);
+});

@@ -7927,9 +7927,13 @@ AI/ルールへの差分: 到達できる経路が旧6,000探索上限で14件�
   - 単体・統合テスト: `patches/splatoon3/tests/bot-turf-paint.test.mjs` 全15件合格。
   - クオリティ監査: `npm run check:patches`、`npm run test:ci-config`、`npm run audit:migration` 全パス。
 
-### 2026-12-09 — ランク戦 Bot 経路・登攀 (#2093)
+### 2026-12-09 — ランク戦 Bot 経路・登攀 (#2093 改訂)
 
-- 本家参照: INKWAVE 独自の Bot 判断。実機の本家 Bot 比較は未確認。
-- 実装: `ranked/nav-routes.mjs`、`nav-movement-paint.mjs`、`nav-wall-climb.mjs`、`nav-reachability.mjs`、`ranked/bots.mjs`。
-- 再現: 装備制約付き原典ステージの経路、落下着地、水際の緊急減速、遮蔽されたヤグラ接近、登攀中の敵視認を確認する。
-- 影響: 物理的に通れない経路と隠れた敵の実座標利用を防ぐ。確認状態: ロジックテスト追加・最新 HEAD の全CIおよび実戦性能（溺死・形態切替を含む）は未確認。
+- 本家参照: INKWAVE 独自の Bot 判断（壁張り付き離脱はスプラトゥーン3のイカ押し出し/ヒト解除挙動、マニューバーのジャンプ時スライド暴発抑止は本家操作仕様に整合させる設計）。実機の本家 Bot 比較は未確認。
+- 実装: `ranked/nav-routes.mjs`、`nav-movement-paint.mjs`、`nav-wall-climb.mjs`、`nav-reachability.mjs`、`ranked/bots.mjs`、`ranked/tower.mjs`（`observedVelocity` 観測フィールドのみ）。
+- 再現:
+  - 水際・足場安全: `guardWaterEdgeVelocity`（空中水際リカバリ、速度先読み減速、`brain.t` 同期）、`isLedgeJumpSafe`（マニューバー `firingT > 0` / 段差ジャンプ抑止、上り段差 `Math.max(py, node.y)` 基準）。
+  - 偶発壁離脱・壁登り: Case A 偶発壁離脱時に `_edgeGuard` 後の安全ベクトルを確認してから `climbExit`（0フリップ離脱）を発火、水際 `LEDGE_MANTLE` 減速、`APPROACH_STANCE_TIMEOUT` / 非ブラックリスト低インクガード。
+  - 移動塗り・形態切替: フォームバイパス廃止と `BOT_FORM_HOLD` 協調、マニューバー（カタログ5種含む）のジャンプエッジ射撃抑止、アサリ `throw <= 18.5m` / `collect <= 3.2m` 委譲拡張と `SAFE_REFILL` 移動維持（前方敵インク時は停止）。
+  - 経路・アサリ・ヤグラ: ガチアサリ所持時の最短経路 P0 短絡（`actor.nid` 対応）、遅延水際リスクマスク（`getWaterRiskAt`）、`pathExhausted` リトライ間引き（`collect` 0.25m 追従）、ヤグラ水上乗車時の `towerBoarding` 保護。
+- 影響: 物理的に通れない経路と隠れた敵の実座標利用を防ぎつつ、水没・形態フリップ・アサリ停滞・トポロジキャッシュスパイクを抑制。確認状態: 単体回帰テストおよび `dev` コホート計測を実施（`holdout` 最終検証・最新 HEAD の全CI・実機本家比較は未確認）。

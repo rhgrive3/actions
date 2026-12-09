@@ -32,7 +32,7 @@ let _scQueue = null;
 let _scFwdTo = null;
 let _scRevTo = null;
 function ensureTopoScratch(n, edgeCap) {
-  if (n > _scN) {
+  if (n > _scN || !_scInDeg) {
     _scN = Math.max(n, _scN * 2, 16384);
     _scFwdOff = new Int32Array(_scN + 1);
     _scInDeg = new Int32Array(_scN);
@@ -228,6 +228,7 @@ function computeTopologyFromArrays(nodes, valid, validIds) {
     const nb = node.nb;
     if (!nb) continue;
     const len = nb.length;
+    if (len === 0) continue;
     if (uValid) {
       if (edgeCount + len > cap) {
         while (edgeCount + len > cap) cap *= 2;
@@ -744,6 +745,12 @@ const _AIR_RECOVERY_DIRS = [
   [0.7071, 0.7071], [-0.7071, 0.7071], [0.7071, -0.7071], [-0.7071, -0.7071],
 ];
 
+export function isDualiesWeapon(actor) {
+  const w = actor?.weapon;
+  if (!w) return false;
+  return w.kind === 'dualies' || w.behaviorKind === 'dualies' || w.catalogRecord?.family === 'dualies';
+}
+
 function isWaterHazardAt(level, x, z, refY, fallDeathY) {
   const gy = level.groundHeight(x, z, refY + 0.6);
   return gy === -Infinity || gy < fallDeathY;
@@ -758,7 +765,7 @@ function isWaterHazardAt(level, x, z, refY, fallDeathY) {
 export function isLedgeJumpSafe(actor, move, node, level, fallDeathY = -1.5) {
   if (!actor?.pos || !node || !move) return false;
   // Dualies convert jump -> dodge roll while intent.fire or weaponRunner.firingT > 0 (weapons.js:293-299).
-  if (actor.weapon?.kind === 'dualies') {
+  if (isDualiesWeapon(actor)) {
     const firingT = Number.isFinite(actor.weaponRunner?.firingT) ? actor.weaponRunner.firingT : 0;
     if (actor.intent?.fire || firingT > 0) {
       if (actor.intent) actor.intent.fire = false;
@@ -775,18 +782,19 @@ export function isLedgeJumpSafe(actor, move, node, level, fallDeathY = -1.5) {
   }
   if (level && typeof level.groundHeight === 'function') {
     const py = actor.pos.y;
+    const refY = Math.max(py, finite(node.y, py));
     const vx = Number.isFinite(actor.vel?.x) ? actor.vel.x : 0;
     const vz = Number.isFinite(actor.vel?.z) ? actor.vel.z : 0;
     const spd = Math.hypot(vx, vz);
     if (spd > 0.4) {
       const ux = vx / spd, uz = vz / spd;
-      if (isWaterHazardAt(level, actor.pos.x + ux * 0.9, actor.pos.z + uz * 0.9, py, fallDeathY)) {
+      if (isWaterHazardAt(level, actor.pos.x + ux * 0.9, actor.pos.z + uz * 0.9, refY, fallDeathY)) {
         return false;
       }
     }
     if (ml > 0.05) {
       const ux = move.x / ml, uz = move.z / ml;
-      if (isWaterHazardAt(level, actor.pos.x + ux * 0.85, actor.pos.z + uz * 0.85, py, fallDeathY)) {
+      if (isWaterHazardAt(level, actor.pos.x + ux * 0.85, actor.pos.z + uz * 0.85, refY, fallDeathY)) {
         return false;
       }
     }
@@ -895,8 +903,14 @@ export function guardWaterEdgeVelocity(actor, move, level, fallDeathY = -1.5, op
         const mx = (move.x || 0) * 0.25 + bx * 0.85;
         const mz = (move.z || 0) * 0.25 + bz * 0.85;
         const ml = Math.hypot(mx, mz);
-        if (ml > 1e-4) move.set(mx / ml, 0, mz / ml);
-        else move.set(bx, 0, bz);
+        if (ml > 1e-4) {
+          const nx = mx / ml, nz = mz / ml;
+          if (!isWet(px + nx * 1.1, pz + nz * 1.1)) {
+            move.set(nx, 0, nz);
+            return true;
+          }
+        }
+        move.set(bx, 0, bz);
         return true;
       }
       const angles = [0.75, -0.75, 1.5, -1.5, 2.25, -2.25];
@@ -927,10 +941,26 @@ export function guardWaterEdgeVelocity(actor, move, level, fallDeathY = -1.5, op
       }
       actor._s3BotFormIntentBypass = true;
       syncWaterSlow();
+      // Only steer/override move if we replace it with a verified dry direction;
+      // otherwise let native _edgeGuard handle deflection without overwriting it.
       if (isWet(px + mx * 1.3, pz + mz * 1.3)) {
-        move.set(move.x * 0.55, 0, move.z * 0.55);
+        const tangents = [
+          [-mz, mx], [mz, -mx],
+          [(-mx - mz) * 0.7071, (-mz + mx) * 0.7071],
+          [(-mx + mz) * 0.7071, (-mz - mx) * 0.7071],
+          [-mx, -mz],
+        ];
+        for (let i = 0; i < tangents.length; i++) {
+          const tx = tangents[i][0], tz = tangents[i][1];
+          if (!isWet(px + tx * 1.1, pz + tz * 1.1)) {
+            move.set(tx * 0.65, 0, tz * 0.65);
+            return true;
+          }
+        }
+        move.set(0, 0, 0);
+        return true;
       }
-      return true;
+      return false;
     }
   }
   return false;

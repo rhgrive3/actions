@@ -127,8 +127,9 @@ export function getWallClimbIndex(nav, level, physics, PLAYER) {
   if (!nav || !level || !physics || level.native) return null;
   if (!Array.isArray(nav.nodes) || !Array.isArray(nav.validIds) || !nav.cells) return null;
   const cached = _indexCache.get(nav);
-  if (cached && cached.level === level) return cached;
-  const requireAtlas = Array.isArray(level.faces) && level.faces.some(f => f && f.atlas !== null);
+  const hasAnyAtlas = Array.isArray(level.faces) && level.faces.some(f => f && f.atlas !== null);
+  if (cached && cached.level === level && cached.requireAtlas === hasAnyAtlas) return cached;
+  const requireAtlas = hasAnyAtlas;
 
   const radius = Number.isFinite(PLAYER?.radius) ? PLAYER.radius : 0.38;
   const height = Number.isFinite(PLAYER?.height) ? PLAYER.height : 1.45;
@@ -354,11 +355,15 @@ export function findWallClimbCandidate(nav, level, physics, PLAYER, startId, goa
   const cellCount = (maxCx - minCx + 1) * (maxCz - minCz + 1);
 
   if (cellCount > index.edges.length) {
+    const bx0 = minCx * CELL_SIZE;
+    const bx1 = (maxCx + 1) * CELL_SIZE;
+    const bz0 = minCz * CELL_SIZE;
+    const bz1 = (maxCz + 1) * CELL_SIZE;
     const allEdges = index.edges;
     for (let i = 0; i < allEdges.length; i++) {
       const e = allEdges[i];
       const lx = e.lower[0], lz = e.lower[2];
-      if (lx < minX || lx > maxX || lz < minZ || lz > maxZ) continue;
+      if (lx < bx0 || lx >= bx1 || lz < bz0 || lz >= bz1) continue;
       if (e.rise > maxRise) continue;
       if (blacklist && (blacklist.get(e.id) || 0) > nowT) continue;
       if (mainSccMask && mainSccMask[e.lowerId] !== 1) continue;
@@ -582,11 +587,13 @@ export function updateRankedWallClimb(brain, G, dt, PLAYER = null) {
     const fallDeathY = Number.isFinite(P?.fallDeathY) ? P.fallDeathY : -1.45;
     const safePushBack = nl > 1e-4
       && !isTrueSea(G.level, a.pos.x + (nx / nl) * 1.2, a.pos.z + (nz / nl) * 1.2, a.pos.y, fallDeathY);
-    it.squid = safePushBack && a.form === 'squid';
     if (nl > 1e-4) {
       it.move.set(nx / nl, 0, nz / nl);
       if (typeof brain._edgeGuard === 'function') brain._edgeGuard(a, it.move);
     }
+    const mh = Math.hypot(it.move.x, it.move.z);
+    const detachPush = nl > 1e-4 && mh > 0.01 && ((it.move.x * nx + it.move.z * nz) / (mh * nl)) > 0.5;
+    it.squid = safePushBack && detachPush && a.form === 'squid';
     return true;
   }
 

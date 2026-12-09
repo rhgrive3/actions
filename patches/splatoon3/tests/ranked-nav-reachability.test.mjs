@@ -304,3 +304,55 @@ test('guardWaterEdgeVelocity recovers airborne cliff drift, syncs _rkNavWaterSlo
   guardWaterEdgeVelocity(jumpActor, jMove, level, -1.5, { brain, nowT: 6.0, allowJump: true });
   assert.equal(jumpActor.intent.jump, true, 'allowJump=true must preserve intentional jump input');
 });
+
+test('R1-regressions: empty nav topology, upward ledge refY, catalog dualies, and low-speed squid guard', () => {
+  // 1. Empty nav.nodes does not crash ensureTopoScratch
+  const emptyNav = { nodes: [], valid: [], validIds: [] };
+  const emptyTopo = getNavTopologyCache(emptyNav);
+  assert.equal(emptyTopo.mainSccCount, 0);
+
+  // 2. Upward ledge hop (0.6 < dy <= 1.63) with no lower slab under upper edge is NOT misclassified as water
+  const upperOnlyLevel = {
+    groundHeight(x, z, yMax) {
+      if (z > 0.5 && yMax >= 1.2) return 1.2;
+      if (z <= 0.5 && yMax >= 0.0) return 0.0;
+      return -Infinity;
+    },
+  };
+  const climber = {
+    pos: { x: 0, y: 0, z: 0 },
+    vel: { x: 0, y: 0, z: 0 },
+    weapon: { kind: 'shooter' },
+    intent: { fire: false },
+  };
+  const upNode = { x: 0, y: 1.2, z: 0.9 };
+  assert.equal(isLedgeJumpSafe(climber, { x: 0, z: 1 }, upNode, upperOnlyLevel, -1.5), true);
+
+  // 3. Catalog dualies (kind: 'catalog', behaviorKind: 'dualies') blocked when firingT > 0
+  const catalogDualies = {
+    pos: { x: 0, y: 0, z: 0 },
+    vel: { x: 0, y: 0, z: 0 },
+    weapon: { kind: 'catalog', behaviorKind: 'dualies', catalogRecord: { family: 'dualies' } },
+    weaponRunner: { firingT: 0.2 },
+    intent: { fire: false },
+  };
+  assert.equal(isLedgeJumpSafe(catalogDualies, { x: 0, z: 1 }, { x: 0, y: 0.5, z: 0.9 }, upperOnlyLevel, -1.5), false);
+
+  // 4. Low-speed squid approaching water without immediate 1.3m cliff lets native _edgeGuard handle direction
+  const dryNearLevel = {
+    groundHeight(x, z) {
+      return z >= 1.32 ? -Infinity : 0;
+    },
+  };
+  const slowSquid = {
+    pos: { x: 0, y: 0, z: 0 },
+    vel: { x: 0, y: 0, z: 2.0 },
+    grounded: true,
+    form: 'squid',
+    intent: { squid: true, jump: false },
+  };
+  const mv = { x: 0, y: 0, z: 1, set(x, y, z) { this.x = x; this.y = y; this.z = z; } };
+  const overrode = guardWaterEdgeVelocity(slowSquid, mv, dryNearLevel, -1.5, { nowT: 5 });
+  assert.equal(overrode, false, 'must not overwrite native _edgeGuard when only canceling squid >1.3m from water');
+  assert.equal(slowSquid.intent.squid, false);
+});

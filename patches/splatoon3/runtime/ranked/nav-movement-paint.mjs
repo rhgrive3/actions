@@ -348,7 +348,8 @@ export function applyRankedNavMovementPaint(brain, dt, move, target, goal, engin
     brain._rkNavPaintLatch = false;
     it.fire = false;
     it.squid = !waterSlowActive;
-    if (!isClamTempoAction && cache.fwdN > 0 && (cache.fwdOwn < 0.45 || cache.fwdEnemy >= 0.15)) {
+    const enemyStopThresh = action === 'collect' ? 0.35 : 0.15;
+    if (cache.fwdN > 0 && (cache.fwdEnemy >= enemyStopThresh || (!isClamTempoAction && cache.fwdOwn < 0.45) || (isClamTempoAction && cache.fwdOwn < 0.45 && inkFrac <= 0.04))) {
       move.set?.(0, 0, 0);
     }
 
@@ -386,7 +387,7 @@ export function applyRankedNavMovementPaint(brain, dt, move, target, goal, engin
 
   // Dualies jump-edge guard: suppress transit fire right before/during a jump so tryDodge never fires off cliffs.
   let nearJumpEdge = false;
-  if (a.weapon?.kind === 'dualies' && G?.nav?.nodes && Array.isArray(brain.path) && brain.pi > 0 && brain.pi < brain.path.length) {
+  if (rawFamily === 'dualies' && G?.nav?.nodes && Array.isArray(brain.path) && brain.pi > 0 && brain.pi < brain.path.length) {
     const prevNode = G.nav.nodes[brain.path[brain.pi - 1]];
     const nextNode = G.nav.nodes[brain.path[brain.pi]];
     if (prevNode?.nb && nextNode) {
@@ -396,7 +397,7 @@ export function applyRankedNavMovementPaint(brain, dt, move, target, goal, engin
       }
     }
   }
-  const dualiesJumpSuppress = a.weapon?.kind === 'dualies' && (it.jump || brain._needJump || nearJumpEdge);
+  const dualiesJumpSuppress = rawFamily === 'dualies' && (it.jump || brain._needJump || nearJumpEdge);
 
   // 5. TRANSIT_SWIM: own ink underfoot & ahead (or airborne from swim), no active charge -> swim cleanly.
   if ((onOwnInk || (airborne && !airborneOverWater && brain._rkNavPrevState === 'swim'))
@@ -407,19 +408,22 @@ export function applyRankedNavMovementPaint(brain, dt, move, target, goal, engin
       it.jump = false;
       move.set?.(move.x * 0.35, 0, move.z * 0.35);
     }
-    if (brain._rkNavPrevState !== 'swim') {
-      brain._rkNavStateHoldUntil = nowT + 0.40;
-    } else if (a.form === 'squid' && !inHoldWindow) {
-      // Keep hold anchored to actual squid form rather than expiring while still in kid form.
+    if (brain._rkNavPrevState !== 'swim' || a.form !== 'squid') {
+      brain._rkNavStateHoldUntil = Math.max(finite(brain._rkNavStateHoldUntil, 0), nowT + 0.40);
     }
-    if (a.form === 'squid' || brain._rkNavPrevState !== 'swim') {
-      brain._rkNavPrevState = 'swim';
-    }
+    brain._rkNavPrevState = 'swim';
+    return { handled: true, wantYaw: moveYaw, wantPitch: -0.05 };
+  }
+
+  if (dualiesJumpSuppress && (needTransitPaint || holdingCharge)) {
+    it.fire = false;
+    it.squid = false;
+    brain._rkNavPrevState = 'jump_suppress';
     return { handled: true, wantYaw: moveYaw, wantPitch: -0.05 };
   }
 
   // 6. TRANSIT_PAINT: unpainted/enemy underfoot or ahead with ink available -> weapon-legal path painting.
-  if ((needTransitPaint || holdingCharge) && inkFrac > minPaintInk && !dualiesJumpSuppress) {
+  if ((needTransitPaint || holdingCharge) && inkFrac > minPaintInk) {
     let targetYaw = moveYaw;
     let targetPitch = Number.isFinite(profile?.pitch) ? profile.pitch : -0.14;
     if (onEnemyInk) targetPitch = Math.min(targetPitch, -0.28);

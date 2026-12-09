@@ -407,3 +407,47 @@ test('preserveCooldown prevents 30Hz accidental-climb flapping, height guard blo
   assert.equal(updateRankedWallClimb(hiBrain, G, 1 / 60, { fallDeathY: -1.45 }), false);
   assert.equal(hiBrain._rankedClimbBlacklist.has(77), false, 'low-ink arrival must not blacklist a valid wall');
 });
+
+test('R1-regressions: Case A incidental detach checks _edgeGuard before keeping squid & getWallClimbIndex respects atlas state', () => {
+  const mkVec = (x = 0, y = 0, z = 0) => ({ x, y, z, set(nx, ny, nz) { this.x = nx; this.y = ny; this.z = nz; } });
+  const level = {
+    native: false,
+    faces: [{ atlas: null, paintable: true }],
+    groundHeight() { return 0; },
+  };
+  const actor = {
+    alive: true,
+    pos: { x: 0, y: 1, z: 0 },
+    vel: { x: 0, y: 0, z: 0 },
+    climbing: true,
+    form: 'squid',
+    grounded: false,
+    wallN: { x: 0, y: 0, z: 1 },
+    intent: { fire: false, sub: false, special: false, jump: false, squid: true, move: mkVec() },
+  };
+  const brain = {
+    a: actor,
+    t: 1,
+    _edgeGuard(_a, mv) {
+      // Simulate water behind the wall forcing 90-degree tangent deflection
+      mv.set(1, 0, 0);
+    },
+  };
+  const G = { level, nav: null, physics: null, time: 1 };
+  const handled = updateRankedWallClimb(brain, G, 1 / 60, { fallDeathY: -1.45 });
+  assert.equal(handled, true);
+  assert.equal(actor.intent.squid, false, 'must drop squid when _edgeGuard deflects away from climbDetachDot');
+
+  // getWallClimbIndex must not return stale requireAtlas=false cache after faces gain atlas
+  const nav = {
+    nodes: [{ id: 0, x: 0, y: 0, z: 0, nb: [] }],
+    validIds: [0],
+    valid: [1],
+    cells: new Map(),
+  };
+  const idxNoAtlas = getWallClimbIndex(nav, level, {}, {});
+  assert.equal(idxNoAtlas.requireAtlas, false);
+  level.faces[0].atlas = {};
+  const idxWithAtlas = getWallClimbIndex(nav, level, {}, {});
+  assert.equal(idxWithAtlas.requireAtlas, true);
+});

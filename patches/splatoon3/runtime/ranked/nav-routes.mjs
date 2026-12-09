@@ -36,35 +36,47 @@ const _WATER_DIRS = [
   [0.7071, 0.7071], [-0.7071, 0.7071], [0.7071, -0.7071], [-0.7071, -0.7071],
 ];
 
-function getWaterRiskMask(nav, level, fallDeathY = -1.45) {
+function getWaterRiskMask(nav, level) {
   if (!nav?.nodes?.length || !level || typeof level.groundHeight !== 'function') return null;
   let mask = _waterRiskCache.get(nav);
-  if (mask && mask.length === nav.nodes.length) return mask;
-  const nodes = nav.nodes;
-  mask = new Uint8Array(nodes.length);
-  const valid = nav.valid;
-  for (let i = 0; i < nodes.length; i++) {
-    if (valid && !valid[i]) continue;
-    const n = nodes[i];
-    if (!n) continue;
-    let risk = 0;
-    for (let d = 0; d < 8; d++) {
-      const dx = _WATER_DIRS[d][0];
-      const dz = _WATER_DIRS[d][1];
-      const gyNear = level.groundHeight(n.x + dx * 1.25, n.z + dz * 1.25, n.y + 0.6);
-      if (gyNear === -Infinity || gyNear < fallDeathY) {
-        risk = 2;
-        break;
-      }
-      if (risk < 1) {
-        const gyFar = level.groundHeight(n.x + dx * 2.1, n.z + dz * 2.1, n.y + 0.6);
-        if (gyFar === -Infinity || gyFar < fallDeathY) risk = 1;
-      }
-    }
-    mask[i] = risk;
+  if (!mask || mask.length !== nav.nodes.length) {
+    mask = new Uint8Array(nav.nodes.length);
+    mask.fill(255); // 255 = uncomputed sentinel (lazy per-node evaluation avoids >100ms startup freeze)
+    _waterRiskCache.set(nav, mask);
   }
-  _waterRiskCache.set(nav, mask);
   return mask;
+}
+
+function getWaterRiskAt(mask, nav, level, nodeId, fallDeathY = -1.45) {
+  if (!mask || nodeId < 0 || nodeId >= mask.length) return 0;
+  const cached = mask[nodeId];
+  if (cached !== 255) return cached;
+  const valid = nav.valid;
+  if (valid && !valid[nodeId]) {
+    mask[nodeId] = 0;
+    return 0;
+  }
+  const n = nav.nodes[nodeId];
+  if (!n) {
+    mask[nodeId] = 0;
+    return 0;
+  }
+  let risk = 0;
+  for (let d = 0; d < 8; d++) {
+    const dx = _WATER_DIRS[d][0];
+    const dz = _WATER_DIRS[d][1];
+    const gyNear = level.groundHeight(n.x + dx * 1.25, n.z + dz * 1.25, n.y + 0.6);
+    if (gyNear === -Infinity || gyNear < fallDeathY) {
+      risk = 2;
+      break;
+    }
+    if (risk < 1) {
+      const gyFar = level.groundHeight(n.x + dx * 2.1, n.z + dz * 2.1, n.y + 0.6);
+      if (gyFar === -Infinity || gyFar < fallDeathY) risk = 1;
+    }
+  }
+  mask[nodeId] = risk;
+  return risk;
 }
 
 const finite = (n, fallback = 0) => (Number.isFinite(n) ? n : fallback);
@@ -116,6 +128,7 @@ function resolveRole(actor, action, teamPlan) {
 
 function actorKeyOf(actor) {
   if (!actor) return null;
+  if (actor.nid !== undefined && actor.nid !== null) return String(actor.nid);
   if (typeof actor.id === 'string' && actor.id.length) return actor.id;
   if (Number.isInteger(actor.team) && Number.isInteger(actor.slot)) return `${actor.team}:${actor.slot}`;
   return null;
@@ -452,7 +465,7 @@ function selectBestPreScoredAnchor(
         const vid = nav.nearest(_probePos, 2.5);
         if (vid < 0 || !nav.valid?.[vid]) continue;
         if (mainSccMask && mainSccMask[vid] !== 1) continue;
-        const wRisk = waterRisk ? waterRisk[vid] : 0;
+        const wRisk = waterRisk ? getWaterRiskAt(waterRisk, nav, opts._level, vid, opts._fallDeathY) : 0;
         if (wRisk >= 2) continue;
         const vn = nodes[vid];
         if (!vn || (vn.zone >= 0 && vn.zone !== team)) continue;
@@ -493,7 +506,7 @@ function selectBestPreScoredAnchor(
         const vid = nav.nearest(_probePos, 3.2);
         if (vid < 0 || !nav.valid?.[vid]) continue;
         if (mainSccMask && mainSccMask[vid] !== 1) continue;
-        const wRisk = waterRisk ? waterRisk[vid] : 0;
+        const wRisk = waterRisk ? getWaterRiskAt(waterRisk, nav, opts._level, vid, opts._fallDeathY) : 0;
         if (wRisk >= 2) continue;
         const vn = nodes[vid];
         if (!vn || (vn.zone >= 0 && vn.zone !== team)) continue;
@@ -659,10 +672,11 @@ function scoreCandidatePath(
   // 7. Water-edge & cliff exposure penalty (avoids high-speed drowning detours).
   let waterPenalty = 0;
   const wMask = getWaterRiskMask(nav, G?.level);
+  const fallDeathY = Number.isFinite(G?.PLAYER?.fallDeathY) ? G.PLAYER.fallDeathY : -1.45;
   if (wMask && len >= 3) {
     let rSum = 0, cliffHits = 0;
     for (let i = 1; i < len; i++) {
-      const r = wMask[path[i]] || 0;
+      const r = getWaterRiskAt(wMask, nav, G.level, path[i], fallDeathY);
       rSum += r;
       if (r >= 2) cliffHits++;
     }
@@ -800,7 +814,14 @@ export function selectRankedRoute(brain, target, goal, engine, frame, G, opts = 
   const role = resolveRole(actor, action, teamPlan);
 
   // O(1) Pre-scored K=2 anchor selection (with cached water-edge risk mask).
-  const anchorOpts = { ...opts, _waterRisk: getWaterRiskMask(nav, G?.level), _action: action, _mode: engine?.mode || null };
+  const anchorOpts = {
+    ...opts,
+    _waterRisk: getWaterRiskMask(nav, G?.level),
+    _level: G?.level || null,
+    _fallDeathY: Number.isFinite(G?.PLAYER?.fallDeathY) ? G.PLAYER.fallDeathY : -1.45,
+    _action: action,
+    _mode: engine?.mode || null,
+  };
   const anchor = selectBestPreScoredAnchor(
     brain, actor, startId, goalId, p0, nav,
     allyCells, threats, role, weaponRange, teamPlan, anchorOpts
@@ -873,7 +894,7 @@ export function selectRankedRoute(brain, target, goal, engine, frame, G, opts = 
   );
 
   // Adopt alternative route cleanly without double-stacking hysteresis bonus + ratio.
-  const adoptRatio = (isHolding && holdKind === 'shortest') ? ALT_IMPROVEMENT_RATIO : 0.92;
+  const adoptRatio = (isHolding && holdKind === 'shortest') ? 0.98 : ALT_IMPROVEMENT_RATIO;
   if (altScore <= p0Score * adoptRatio) {
     commitRoute(brain, altPath, goalId, targetPt, true, anchor.kind, resolvedClimbLeg, nowT, routeActionKey);
   } else {
