@@ -315,6 +315,9 @@ async function bootEngine(repoRoot) {
       export { interruptSpecialForObjective } from './patches/splatoon3/runtime/all-specials.mjs';
       export { specialGaugeLocked, clearSpecialGaugeLocks } from './patches/splatoon3/runtime/tacticooler-gauge.mjs';
       export { actorId } from './patches/splatoon3/runtime/ranked/network.mjs';
+      export { stabilizeBotForm } from './patches/splatoon3/runtime/bot-form-stability.mjs';
+      export { beginActorMotionTick } from './patches/splatoon3/runtime/actor-motion.mjs';
+      export { softPushActor } from './patches/splatoon3/runtime/movement-physics.mjs';
     `,
   });
   f.context.structuredClone = structuredClone;
@@ -467,7 +470,7 @@ function setupMatchContext(f, level, physics, nav, task, paintInstance) {
 }
 
 function buildMatchResult(task, bots, aliveTicks, ticksRun, stageCold, stageBuildMs, simWallMs, cpuDelta, G, ranked, telemetry = null) {
-  const cpuTotalMs = (cpuDelta.user + cpuDelta.system) / 1000;
+  const cpuTotalMs = cpuDelta ? (cpuDelta.user + cpuDelta.system) / 1000 : null;
   const msPerTick = round4(ticksRun > 0 ? simWallMs / ticksRun : 0);
   const teamOwnedCells = [0, 1].map((t) => Number(G.paint.counts?.[t] ?? 0));
   const counts = [...ranked.counts];
@@ -509,7 +512,8 @@ function buildMatchResult(task, bots, aliveTicks, ticksRun, stageCold, stageBuil
     stageBuildMs: round4(stageBuildMs),
     simWallMs: round4(simWallMs),
     msPerTick,
-    cpuAuxMsPerTick: round4(ticksRun > 0 ? cpuTotalMs / ticksRun : 0),
+    cpuAuxMsPerTick: cpuTotalMs !== null && ticksRun > 0 ? round4(cpuTotalMs / ticksRun) : null,
+    cpuUsageScope: cpuTotalMs !== null ? 'process-single-worker' : 'unmeasured-parallel',
     winnerTeam,
     ko: ranked.knockout === true,
     rankedWinner: ranked.winner,
@@ -534,6 +538,36 @@ function buildMatchResult(task, bots, aliveTicks, ticksRun, stageCold, stageBuil
   };
 }
 
+// Keep both measurement paths aligned with the emitted match/clock loop.
+function runActorTick(f, G, bots, ranked, rankedWorld) {
+  f.beginActorMotionTick(G.actors);
+  rankedWorld.beforeActors(ranked, STEP);
+  for (let i = 0; i < bots.length; i++) {
+    const { a, b } = bots[i];
+    b._nativeTraversalHandled = false;
+    b.update(STEP);
+    f.stabilizeBotForm(a, STEP, !!b._nativeTraversalHandled, G);
+  }
+  for (const { a } of bots) a.update(STEP);
+  const P = f.PLAYER;
+  const radius = P.radius * 1.7;
+  const r2 = radius * radius;
+  for (let i = 0; i < G.actors.length; i++) {
+    for (let j = i + 1; j < G.actors.length; j++) {
+      const a = G.actors[i], b = G.actors[j];
+      if (!a.alive || !b.alive || (a.remote && b.remote)) continue;
+      const dx = b.pos.x - a.pos.x, dz = b.pos.z - a.pos.z, dy = b.pos.y - a.pos.y;
+      const d2 = dx * dx + dz * dz;
+      if (d2 >= r2 || Math.abs(dy) >= 1.2 || d2 <= 1e-5) continue;
+      const d = Math.sqrt(d2), push = radius - d;
+      const ka = a.remote ? 0 : (b.remote ? 1 : 0.5);
+      const kb = b.remote ? 0 : (a.remote ? 1 : 0.5);
+      f.softPushActor(G.physics, P, a, -dx / d * push * ka, -dz / d * push * ka);
+      f.softPushActor(G.physics, P, b, dx / d * push * kb, dz / d * push * kb);
+    }
+  }
+}
+
 function runMatchCore(f, HeadlessPaint, stageCache, task) {
   const { G, THREE } = f;
   const { level, physics, nav, stageCold, stageBuildMs } = getOrBuildStage(f, stageCache, task.stage);
@@ -544,22 +578,19 @@ function runMatchCore(f, HeadlessPaint, stageCache, task) {
   const aliveTicks = new Uint32Array(8);
   let ticksRun = 0;
   let simWallMs = 0;
-  let cpuDelta = { user: 0, system: 0 };
+  let cpuDelta = null;
   const frameApi = { ...f.installedRuntime, G, THREE };
 
   try {
-    const cpu0 = process.cpuUsage();
+    const cpu0 = workerData?.workerCount === 1 ? process.cpuUsage() : null;
     const t0 = performance.now();
 
     for (let tick = 0; tick < ticks; tick++) {
       ticksRun = tick + 1;
       G.time = tick * STEP;
 
-      rankedWorld.beforeActors(ranked, STEP);
-      for (let i = 0; i < 8; i++) bots[i].b.update(STEP);
-      for (let i = 0; i < 8; i++) bots[i].a.update(STEP);
+      runActorTick(f, G, bots, ranked, rankedWorld);
       G.projectiles.update(STEP);
-      G.paint.advanceSimulation(STEP);
 
       const frame = f.buildFrame(G.match, frameApi);
       if (tick === 0 || frame.actors.length !== 8) {
@@ -572,6 +603,7 @@ function runMatchCore(f, HeadlessPaint, stageCache, task) {
       G.match.playRankedEvents(events);
       rankedWorld.update(ranked, STEP);
       G.match.rankedEffects.update(STEP);
+      G.paint.advanceSimulation(STEP);
 
       for (let i = 0; i < 8; i++) {
         if (bots[i].a.alive) aliveTicks[i]++;
@@ -580,7 +612,7 @@ function runMatchCore(f, HeadlessPaint, stageCache, task) {
     }
 
     simWallMs = performance.now() - t0;
-    cpuDelta = process.cpuUsage(cpu0);
+    cpuDelta = cpu0 ? process.cpuUsage(cpu0) : null;
   } finally {
     rankedWorld?.dispose?.();
   }
@@ -609,23 +641,20 @@ async function runMatchTraced(f, HeadlessPaint, stageCache, task) {
   const aliveTicks = new Uint32Array(8);
   let ticksRun = 0;
   let simWallMs = 0;
-  let cpuDelta = { user: 0, system: 0 };
+  let cpuDelta = null;
   let telemetry = null;
   const frameApi = { ...f.installedRuntime, G, THREE };
 
   try {
-    const cpu0 = process.cpuUsage();
+    const cpu0 = workerData?.workerCount === 1 ? process.cpuUsage() : null;
     const t0 = performance.now();
 
     for (let tick = 0; tick < ticks; tick++) {
       ticksRun = tick + 1;
       G.time = tick * STEP;
 
-      rankedWorld.beforeActors(ranked, STEP);
-      for (let i = 0; i < 8; i++) bots[i].b.update(STEP);
-      for (let i = 0; i < 8; i++) bots[i].a.update(STEP);
+      runActorTick(f, G, bots, ranked, rankedWorld);
       G.projectiles.update(STEP);
-      G.paint.advanceSimulation(STEP);
 
       const frame = f.buildFrame(G.match, frameApi);
       if (tick === 0 || frame.actors.length !== 8) {
@@ -639,6 +668,7 @@ async function runMatchTraced(f, HeadlessPaint, stageCache, task) {
       G.match.playRankedEvents(events);
       rankedWorld.update(ranked, STEP);
       G.match.rankedEffects.update(STEP);
+      G.paint.advanceSimulation(STEP);
 
       for (let i = 0; i < 8; i++) {
         if (bots[i].a.alive) aliveTicks[i]++;
@@ -648,7 +678,7 @@ async function runMatchTraced(f, HeadlessPaint, stageCache, task) {
     }
 
     simWallMs = performance.now() - t0;
-    cpuDelta = process.cpuUsage(cpu0);
+    cpuDelta = cpu0 ? process.cpuUsage(cpu0) : null;
   } finally {
     detach();
     rankedWorld?.dispose?.();
@@ -665,7 +695,7 @@ function summarizeGroup(matches) {
   const maxProgs = matches.map((m) => m.maxProgress);
   const combProgs = matches.map((m) => m.combinedProgress);
   const msTicks = matches.map((m) => m.msPerTick);
-  const cpuTicks = matches.map((m) => m.cpuAuxMsPerTick);
+  const cpuTicks = matches.filter(m => m.cpuUsageScope === 'process-single-worker').map(m => m.cpuAuxMsPerTick).filter(Number.isFinite);
   const koCount = matches.filter((m) => m.ko).length;
   const zeroCount = matches.filter((m) => m.zeroProgress).length;
   const splats = matches.reduce((s, m) => s + m.splatsTotal, 0);
@@ -690,7 +720,8 @@ function summarizeGroup(matches) {
     msPerTickMean: round4(mean(msTicks)),
     msPerTickMedian: round4(median(msTicks)),
     msPerTickP95: round4(quantile([...msTicks].sort((a, b) => a - b), 0.95)),
-    cpuAuxMsPerTickMean: round4(mean(cpuTicks)),
+    cpuAuxMsPerTickMean: cpuTicks.length ? round4(mean(cpuTicks)) : null,
+    cpuAuxMeasuredMatches: cpuTicks.length,
   };
 
   const traced = matches.filter((m) => m.telemetry);
@@ -801,7 +832,7 @@ async function runWorkerPool(repo, tasks, numWorkers, trace) {
   await Promise.all(
     Array.from({ length: workerCount }, () => new Promise((resolve, reject) => {
       const w = new Worker(__filename, {
-        workerData: { repo, trace },
+        workerData: { repo, trace, workerCount },
         execArgv: ['--experimental-vm-modules'],
       });
       let lastStage = null;

@@ -1,3 +1,5 @@
+> **Independent audit correction (2026-12-10):** The original measurements below are historical diagnostics, not certified post-fix results. The old runner omitted actor-motion capture, production soft push and form stabilization and applied delayed paint before the Ranked rule step. Parallel worker process CPU measurements were contaminated by other workers. The reported confidence intervals have not been independently reproduced from preserved raw receipts, and must not be used as an admission gate. Re-run identical base/candidate paired holdout matches using the corrected runner; use single-worker ABBA for process CPU. Parallel receipts now leave process CPU unmeasured. No new full-match measurements are claimed here.
+
 # Ranked Team Tactics Improvement Report (`bot/gemini-team-tactics-20261209`)
 
 ## 1. Pinned Commits & Provenance
