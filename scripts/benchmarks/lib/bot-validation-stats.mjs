@@ -838,7 +838,7 @@ export function computeAblationInteraction(baseAgg, aAgg, bAgg, abAgg) {
       const vA = wA?.[m];
       const vB = wB?.[m];
       const vAB = wAB?.[m];
-      if (![vBase, vA, vB, vAB].every(Number.isFinite)) {
+      if (![wBase, wA, wB, wAB].every(w => w && w.appearances > 0) || ![vBase, vA, vB, vAB].every(Number.isFinite)) {
         byWeapon[wid][m] = null;
         continue;
       }
