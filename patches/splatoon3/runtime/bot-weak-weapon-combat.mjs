@@ -262,7 +262,7 @@ export function botWeakWeaponCombat(brain, G, actor, dt, move, ctx) {
     if (!Number.isFinite(dt) || dt < 0 || !Number.isFinite(ctx.dist) || !Number.isFinite(ctx.range) || !Number.isFinite(ctx.inkFrac)) return null;
     if (wr.aimingSub) return null;
     ctx.preserveMove = Boolean(brain.path && brain.pi < brain.path.length && brain._combatDirectTarget !== brain.target) ||
-      Boolean(brain.target?.pos && Math.abs(brain.target.pos.y - actor.pos.y) >= 0.9);
+      Math.abs(Number.isFinite(ctx.dy) ? ctx.dy : ((typeof brain._trackedTarget === 'function' ? brain._trackedTarget()?.pos?.y : brain.target?.pos?.y) ?? actor.pos.y) - actor.pos.y) >= 0.9;
     const res = applyHeavyGalCombat(brain, actor, ctx.preserveMove ? _scratchMove : move, ctx);
     clampMoveInsideAlliedBubbler(actor, move, ctx);
     return res;
@@ -309,7 +309,9 @@ export function botWeakWeaponCombat(brain, G, actor, dt, move, ctx) {
           : (realChargerReach > 0 ? Math.max(ctx.range, realChargerReach) : ctx.range);
   const dyVal = Number.isFinite(ctx.dy)
     ? ctx.dy
-    : (brain.target?.pos && actor?.pos ? (brain.target.pos.y - actor.pos.y) : 0);
+    : (actor?.pos && Number.isFinite(typeof brain._trackedTarget === 'function' ? brain._trackedTarget()?.pos?.y : brain.target?.pos?.y)
+        ? (typeof brain._trackedTarget === 'function' ? brain._trackedTarget()?.pos?.y : brain.target?.pos?.y) - actor.pos.y
+        : 0);
   const canHoldHighGround =
     dyVal <= -0.9 &&
     (rawFamily === 'charger' || rawFamily === 'splatling' || rawFamily === 'stringer' ||
@@ -323,7 +325,7 @@ export function botWeakWeaponCombat(brain, G, actor, dt, move, ctx) {
   const navOwnsMove =
     !managedInCombat && (
       Boolean(brain.path && brain.pi < brain.path.length && brain._combatDirectTarget !== brain.target) ||
-      Boolean(brain.target?.pos && Math.abs(brain.target.pos.y - actor.pos.y) >= 0.9)
+      Math.abs(dyVal) >= 0.9
     );
   ctx.preserveMove = navOwnsMove;
   let dispatchMove = move;
