@@ -609,7 +609,9 @@ export function applySplatanaTurfPaint(brain, G, actor, dt, move, wantMove, base
   }
 
   // A paid charge must reach the weapon's falling-edge handler before transit.
-  if (wr.charging && !it.fire) {
+  // m5-leak: #2092 added this block unguarded, so it also forced kid form for
+  // lite/normal splatanas (central ident: s3-saber-normal A!=D). Heavy-only.
+  if (profile.archetype === 'heavy' && wr.charging && !it.fire) {
     it.squid = false;
     if (ctx) ctx.holdKid = true;
   }

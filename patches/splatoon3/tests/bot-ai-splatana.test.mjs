@@ -630,8 +630,16 @@ test('Phase 4C Layer 3: RC-1 no dry-ground stall on Decavitator & RC-2 immediate
     const ctx = { needPaint: false, pitchReady: true };
     applySplatanaTurfPaint(brain, {}, actor, 1 / 60, makeMove(0, 1), true, 0, 0.8, ctx);
     assert.equal(actor.intent.fire, false, `${id} releases tap-slash immediately when needPaint=false and pitchReady=true`);
-    assert.equal(actor.intent.squid, false, `${id} remains in kid form through paid release`);
-    assert.equal(ctx.holdKid, true, `${id} protects release from long own-ink path transit`);
+    if (id === 's3-saber-heavy') {
+      assert.equal(actor.intent.squid, false, `${id} remains in kid form through paid release`);
+      assert.equal(ctx.holdKid, true, `${id} protects release from long own-ink path transit`);
+    } else {
+      // m5-leak: the holdKid protection was a heavy-targeted #2092 change; keeping it
+      // for lite/normal made s3-saber-normal diverge from A (central ident check).
+      // Non-heavy splatanas keep pre-#2092 squid-transit behavior here.
+      assert.equal(actor.intent.squid, true, `${id} keeps pre-#2092 squid transit (heavy-only holdKid)`);
+      assert.notEqual(ctx.holdKid, true, `${id} does not set holdKid (heavy-only)`);
+    }
   }
 });
 
@@ -754,4 +762,41 @@ test('Decavitator (s3-saber-heavy) prioritizes 80+40 combo_followup inside lunge
   }));
   assert.equal(stepBrain._splatanaAI.plan, 'step_slash');
   assert.ok(aim && Math.abs(aim.wantYaw) <= 0.14 + 1e-6, `step_slash yawShift must be capped <= 0.14 rad, got ${aim?.wantYaw}`);
+});
+
+test('m5-leak: #2092 turf falling-edge holdKid block is heavy-only (no leak to lite/normal splatanas)', () => {
+  // Central ident check: s3-saber-normal (Drive Wiper, catalogued archetype 'lite')
+  // diverged A vs D although #2092 targeted s3-saber-heavy. The unguarded block
+  // `if (wr.charging && !it.fire) { it.squid = false; ctx.holdKid = true; }` in
+  // applySplatanaTurfPaint fired for every splatana archetype, forcing kid form
+  // (ctx.holdKid -> brain._turfHoldKid in bot-turf-paint) on ticks where pre-#2092
+  // code allowed squid transit. Guarding to 'heavy' restores A behavior for
+  // lite/normal while keeping the #2092 heavy behavior intact.
+  const runChargingReleaseTick = (id, src) => {
+    const actor = makeSplatanaActor(id, src, { groundTeam: 1 });
+    actor.weaponRunner.charging = true;
+    actor.weaponRunner.charge = 0.5;
+    const brain = {
+      t: 2.0, paintPause: 0, _turfPaintLatch: true, _turfPaintValidated: true,
+      _pathRemaining: () => 14,
+      _splatanaAI: { plan: 'idle', comboFollowupT: 0, chargeHoldT: 0, wasCharging: true, lastCharge: 0.5, turfPathCharge: false, turfSwingCount: 3, aimOut: { wantYaw: 0, wantPitch: 0 } },
+    };
+    const ctx = { needPaint: true, pitchReady: true };
+    applySplatanaTurfPaint(brain, {}, actor, 1 / 60, makeMove(0, 1), true, 0, 0.8, ctx);
+    assert.equal(actor.weaponRunner.charging, true);
+    assert.equal(actor.intent.fire, false, 'fixture must reach the falling-edge tick (charging && !fire)');
+    return ctx;
+  };
+
+  // Drive Wiper as catalogued: id s3-saber-normal with WeaponSaberLite source -> 'lite'.
+  const liteCtx = runChargingReleaseTick('s3-saber-normal', 'WeaponSaberLite');
+  assert.notEqual(liteCtx.holdKid, true, 'lite splatana must not set holdKid (#2092 leak)');
+
+  // Stamper ('normal') likewise untouched by the heavy-targeted block.
+  const normalCtx = runChargingReleaseTick('s3-saber-normal', 'WeaponSaberNormal');
+  assert.notEqual(normalCtx.holdKid, true, 'normal splatana must not set holdKid (#2092 leak)');
+
+  // Heavy (Decavitator) keeps the #2092 behavior.
+  const heavyCtx = runChargingReleaseTick('s3-saber-heavy', 'WeaponSaberHeavy');
+  assert.equal(heavyCtx.holdKid, true, 'heavy splatana keeps #2092 falling-edge holdKid');
 });
