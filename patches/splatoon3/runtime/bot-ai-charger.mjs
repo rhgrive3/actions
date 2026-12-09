@@ -397,6 +397,7 @@ function resetChargerLifeState(brain) {
   brain._pencilLastRounds = undefined;
   brain._pencilRoundArmed = false;
   brain._pencilCombatHoldT = 0;
+  brain._pencilCombatPaintPoint = null;
   brain._chargerActiveTargetCharge = undefined;
   brain._chargerReleasing = false;
   brain._chargerReleasingYaw = undefined;
@@ -1616,6 +1617,55 @@ function writeAimOut(brain, idealYaw, idealPitch, wantYaw, wantPitch, blend) {
  * }} ctx
  * @returns {{ wantYaw: number, wantPitch: number } | null}
  */
+// If a moving opponent cannot be tracked, use an already-paid round on a
+// verified paintable floor point instead of holding ZR indefinitely or firing blind.
+// A fixed world point lets the ordinary aim spring settle without changing its rate.
+function pencilRecoveryPaintAim(brain, G, actor, cdReady) {
+  const level = G?.level;
+  const paint = G?.paint;
+  const rayOwner = typeof G?.physics?.raycast === 'function' ? G.physics :
+    (typeof level?.raycast === 'function' ? level : null);
+  const yawNow = Number.isFinite(brain.aimYaw) ? brain.aimYaw : actor.aimYaw;
+  const pitchNow = Number.isFinite(brain.aimPitch) ? brain.aimPitch : actor.aimPitch;
+  if (!actor.grounded || !actor.pos || !Number.isFinite(yawNow) || !Number.isFinite(pitchNow) ||
+      typeof level?.groundHeight !== 'function' || typeof paint?.regionStats !== 'function' || !rayOwner) return null;
+  const {x:px, y:py, z:pz} = actor.pos;
+  const sample = (x,z) => {
+    const gy = level.groundHeight(x,z,py+1.0);
+    if (!Number.isFinite(gy) || gy < py-1.5 || gy > py+0.5) return null;
+    const dx=x-px, dz=z-pz, dy=gy+0.10-(py+1.1);
+    const flat=Math.hypot(dx,dz), len=Math.hypot(flat,dy);
+    if (flat<4 || flat>15 || !Number.isFinite(len)) return null;
+    const st=paint.regionStats(x,gy,z,1.1,actor.team??0,_scanStats);
+    if (!st || !(st.n>0) || (st.own??1)>=0.85) return null;
+    _rayOrigin.x=px; _rayOrigin.y=py+1.1; _rayOrigin.z=pz;
+    _rayDir.x=dx/len; _rayDir.y=dy/len; _rayDir.z=dz/len;
+    _rayHit.hit=false; _rayHit.dist=0;
+    const hit=rayOwner.raycast(_rayOrigin,_rayDir,len,_rayHit,true);
+    if (hit?.hit && (!Number.isFinite(hit.dist) || hit.dist < len-0.35)) return null;
+    return {x,z,yaw:Math.atan2(dx,dz),pitch:Math.atan2(dy,flat)};
+  };
+  let lane=brain._pencilCombatPaintPoint;
+  let aim=lane ? sample(lane.x,lane.z) : null;
+  if (!aim) {
+    brain._pencilCombatPaintPoint=null;
+    for (const delta of [0,-0.55,0.55]) {
+      const yaw=yawNow+delta;
+      aim=sample(px+Math.sin(yaw)*9,pz+Math.cos(yaw)*9);
+      if (aim) { brain._pencilCombatPaintPoint={x:aim.x,z:aim.z}; break; }
+    }
+  }
+  if (!aim) return null;
+  actor.intent.squid=false;
+  const settled=Math.abs(angleDiffRad(yawNow,aim.yaw))<=0.035 && Math.abs(pitchNow-aim.pitch)<=0.025;
+  actor.intent.fire=!(settled && cdReady);
+  if (!actor.intent.fire) {
+    brain._pencilCombatHoldT=0;
+    brain._pencilCombatPaintPoint=null;
+  }
+  return makeChargerTurfAimOut(brain,aim.yaw,aim.pitch);
+}
+
 export function applyChargerCombat(brain, G, actor, dt, move, ctx) {
   const it = actor?.intent;
   const wr = actor?.weaponRunner;
@@ -1733,7 +1783,7 @@ export function applyChargerCombat(brain, G, actor, dt, move, ctx) {
       } else if (actor._prevIntent?.fire && off > tightTol * 1.8) {
         // A falling edge consumes a loaded round. Do not release merely
         // because a timer expired while the aim is still off target.
-        brain._pencilCombatHoldT = Math.min(0.18,(brain._pencilCombatHoldT || 0) + safeDt);
+        brain._pencilCombatHoldT = Math.min(0.65,(brain._pencilCombatHoldT || 0) + safeDt);
         it.fire = true;
         it.squid = false;
       } else {
@@ -1744,6 +1794,12 @@ export function applyChargerCombat(brain, G, actor, dt, move, ctx) {
       // If tracking cannot settle, recover distance instead of wasting a paid
       // round or continuing to circle at point-blank range. Keep the native
       // route owner when it has the move, and do not back into water.
+      if (brain._pencilCombatHoldT >= 0.65 && actor._prevIntent?.fire && off > tightTol * 1.8) {
+        const paintAim = pencilRecoveryPaintAim(brain,G,actor,cdReady);
+        if (paintAim) return paintAim;
+      } else {
+        brain._pencilCombatPaintPoint = null;
+      }
       const reacquire = brain._pencilCombatHoldT >= 0.18 && off > tightTol * 1.8;
       const preserveNav = ctx.preserveMove || (Array.isArray(brain.path) && brain.pi < brain.path.length && brain._combatDirectTarget !== brain.target);
       if (reacquire && move && typeof move.set === 'function' && !preserveNav &&
@@ -1759,6 +1815,7 @@ export function applyChargerCombat(brain, G, actor, dt, move, ctx) {
       return writeAimOut(brain, idealYaw, idealPitch, wantYaw, wantPitch, tuning.aimBlend);
     }
     brain._pencilCombatHoldT = 0;
+    brain._pencilCombatPaintPoint = null;
     // Enemy briefly broke LOS while rounds are loaded: stay in kid form briefly so magazine isn't wasted
     if (!enemyVisible && (brain.lostTimer || 0) <= tuning.loadedHoldLostMax) {
       it.fire = Boolean(actor._prevIntent?.fire || wr.catalogState?.pressed);
@@ -1766,7 +1823,7 @@ export function applyChargerCombat(brain, G, actor, dt, move, ctx) {
     }
     return null;
   }
-  if (isPencil) brain._pencilCombatHoldT = 0;
+  if (isPencil) { brain._pencilCombatHoldT = 0; brain._pencilCombatPaintPoint = null; }
 
   const clearLos = enemyVisible && (brain.seeTimer === undefined || brain.seeTimer > 1 + 1e-9);
 
