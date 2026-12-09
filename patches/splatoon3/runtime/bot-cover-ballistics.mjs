@@ -39,6 +39,8 @@ const DEFAULT_PROFILE = Object.freeze({
   family: 'shooter',
   effectiveRange: 12,
   fuseDist: 12,
+  jumpFuseDist: 0,
+  jumpBlastRadius: 0,
   optMin: 4.2,
   optMax: 10.56,
   ballisticKind: 'direct',
@@ -223,11 +225,26 @@ export function deriveCombatBallistics(weapon) {
 
   // 5b. Blaster airburst fuse distance (catalog matchmakingRange includes outer blastRadius)
   let fuseDist = effectiveRange;
+  let jumpFuseDist = 0;
+  let jumpBlastRadius = 0;
   if (ballisticKind === 'airburst') {
     const catalogFallback = (Number.isFinite(cr?.matchmakingRange) && cr.matchmakingRange > 0 && blastRadius > 0)
       ? Math.max(2.0, effectiveRange - blastRadius)
       : effectiveRange;
     fuseDist = simulateCatalogBlasterFuseDist(p, mp, catalogFallback);
+    if (p?.MoveJumpParam || p?.BlasterBurstJumpParam || p?.BlastJumpParam) {
+      const jdd = p?.BlastJumpParam?.DistanceDamage;
+      if (Array.isArray(jdd) && jdd.length > 0) {
+        const jOuter = jdd[jdd.length - 1]?.Distance;
+        if (Number.isFinite(jOuter) && jOuter > 0) jumpBlastRadius = jOuter;
+      }
+      if (jumpBlastRadius <= 0) jumpBlastRadius = blastRadius;
+      jumpFuseDist = simulateCatalogBlasterFuseDist(
+        { BlasterBurstParam: p?.BlasterBurstJumpParam || p?.BlasterBurstParam },
+        p?.MoveJumpParam || mp,
+        fuseDist
+      );
+    }
   }
 
   // 6. Optimal range band [optMin, optMax]
@@ -258,6 +275,8 @@ export function deriveCombatBallistics(weapon) {
     family,
     effectiveRange,
     fuseDist,
+    jumpFuseDist,
+    jumpBlastRadius,
     optMin,
     optMax,
     ballisticKind,
@@ -338,16 +357,22 @@ export function evaluateLobClearance(G, actor, targetPos, profile, snap, nowTick
     return _lobOut;
   }
 
+  const useJumpMode = Boolean(
+    profile.ballisticKind === 'airburst' &&
+    profile.jumpFuseDist > 0 &&
+    (actor.grounded === false || actor.intent?.jump)
+  );
+
   // 15Hz stagger cache (every 4 ticks staggered by actor.slot & 3)
   const tickValid = Number.isFinite(nowTick);
   if (snap && tickValid) {
     let cache = snap._lobCache;
     if (!cache) {
-      cache = snap._lobCache = { tick: -999, canLob: false, lobPitch: 0 };
+      cache = snap._lobCache = { tick: -999, canLob: false, lobPitch: 0, jumpMode: false };
     }
     const age = nowTick - cache.tick;
     const stagger = (actor.slot | 0) & 3;
-    if (age >= 0 && age < 4 && (nowTick & 3) !== stagger) {
+    if (cache.jumpMode === useJumpMode && age >= 0 && age < 4 && (nowTick & 3) !== stagger) {
       _lobOut.canLob = cache.canLob;
       _lobOut.lobPitch = cache.lobPitch;
       return _lobOut;
@@ -373,9 +398,10 @@ export function evaluateLobClearance(G, actor, targetPos, profile, snap, nowTick
     const uz = dz * invHd;
 
     if (profile.ballisticKind === 'airburst') {
-      // Blaster airburst: shell flies straight to fixed fuse distance fuseDist and bursts with blastRadius
-      const blastR = profile.blastRadius > 0 ? profile.blastRadius : 2.2;
-      const burstDist = profile.fuseDist > 0 ? profile.fuseDist : profile.effectiveRange;
+      // Blaster airburst: shell flies straight to fixed fuse distance (grounded or jump mode) and bursts with blastRadius
+      const activeBlastR = useJumpMode ? profile.jumpBlastRadius : profile.blastRadius;
+      const blastR = activeBlastR > 0 ? activeBlastR : 2.2;
+      const burstDist = useJumpMode ? profile.jumpFuseDist : (profile.fuseDist > 0 ? profile.fuseDist : profile.effectiveRange);
       const maxReach = burstDist + blastR * 0.85;
       if (hd <= maxReach && Math.abs(hd - burstDist) <= blastR * 0.85) {
         {
@@ -414,10 +440,11 @@ export function evaluateLobClearance(G, actor, targetPos, profile, snap, nowTick
   }
 
   if (snap && tickValid) {
-    const cache = snap._lobCache || (snap._lobCache = { tick: -999, canLob: false, lobPitch: 0 });
+    const cache = snap._lobCache || (snap._lobCache = { tick: -999, canLob: false, lobPitch: 0, jumpMode: false });
     cache.tick = nowTick;
     cache.canLob = canLob;
     cache.lobPitch = lobPitch;
+    cache.jumpMode = useJumpMode;
   }
 
   _lobOut.canLob = canLob;
@@ -514,6 +541,7 @@ export function evaluateCoverBombTactic(brain, G, actor, snap, it, dt) {
     if (clear) {
       it.sub = true;
       it.fire = false;
+      it.squid = false;
       brain._bombAim = true;
       brain.bombCd = 5.5;
       // throwVelocity adds +0.28 to actor.aimPitch itself; return the input angle.

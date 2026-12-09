@@ -3513,3 +3513,101 @@ test('R28-B1: rankedUpdate refunds Blaster/Slosher coverShots reservation when s
     unwrap();
   }
 });
+
+test('R29-A1: S-BLAST 92 jump-mode airburst switches fuseDist/blastRadius and bypasses 15Hz cache on jump transition', async () => {
+  const { MAIN_WEAPON_CATALOG } = await import('../runtime/main-weapon-catalog-data.mjs');
+  const G = {
+    level: { blocks: [], groundHeight: () => 0 },
+    physics: { segment(_a, _b, out) { if (out) { out.hit = false; return out; } return { hit: false }; } },
+  };
+  const sblastRec = MAIN_WEAPON_CATALOG.records.find((r) => r.id === 's3-blaster-precision');
+  assert.ok(sblastRec, 's3-blaster-precision catalog record must exist');
+  const prof = deriveCombatBallistics({ id: sblastRec.id, catalogRecord: sblastRec });
+  assert.ok(Math.abs(prof.fuseDist - 14.34) < 0.15, `grounded fuseDist should be ~14.34m (got ${prof.fuseDist})`);
+  assert.ok(Math.abs(prof.jumpFuseDist - 7.77) < 0.20, `jumpFuseDist should be ~7.77m (got ${prof.jumpFuseDist})`);
+  assert.ok(Math.abs(prof.jumpBlastRadius - 3.635) < 0.05, `jumpBlastRadius should be ~3.635m (got ${prof.jumpBlastRadius})`);
+
+  const snapBlocked = { hasTarget: true, visible: true, muzzleClear: false };
+  const actor = makeActor({ pos: { x: 0, y: 0, z: 0 }, grounded: true, weapon: { id: sblastRec.id, catalogRecord: sblastRec } });
+  actor.intent = { jump: false };
+
+  // Tick 1: Grounded at 8.0m -> long fuse (14.34m) cannot airburst at 8.0m.
+  assert.equal(evaluateLobClearance(G, actor, { x: 0, y: 0, z: 8.0 }, prof, snapBlocked, 1).canLob, false);
+
+  // Tick 2 (within 4-tick stagger window): Jump launch -> must bypass cache and allow short jump-blast at 8.0m.
+  actor.intent.jump = true;
+  assert.equal(evaluateLobClearance(G, actor, { x: 0, y: 0, z: 8.0 }, prof, snapBlocked, 2).canLob, true, 'jump launch must immediately use jumpFuseDist');
+
+  // Tick 3: Airborne at 14.3m -> jump-blast (7.77m) cannot reach 14.3m.
+  actor.grounded = false;
+  actor.intent.jump = false;
+  assert.equal(evaluateLobClearance(G, actor, { x: 0, y: 0, z: 14.3 }, prof, snapBlocked, 6).canLob, false, 'airborne S-BLAST must reject grounded-only 14.3m airburst');
+});
+
+test('R29-A2: cover bomb triggered during HIDE on own ink clears it.squid on both cock and release ticks', () => {
+  const G = {
+    PLAYER: { hp: 100, inkMax: 100, fallDeathY: -10 },
+    level: { blocks: [], groundHeight: () => 0 },
+    physics: {
+      segment(_a, _b, out) { if (out) { out.hit = false; return out; } return { hit: false }; },
+      los() { return true; },
+    },
+  };
+  const actor = makeActor({
+    pos: { x: 0, y: 0, z: 0 }, hp: 100, ink: 95, grounded: true, groundTeam: 1,
+    weapon: { id: 'shooter', kind: 'shooter', range: 12, sub: 'splatBomb', subInkCost: 70 },
+    weaponRunner: { charging: false, streaming: false, rolling: false, aimingSub: false },
+  });
+  const enemyPos = { x: 0, y: 0, z: 9.0 };
+  const brain = {
+    a: actor, mode: 'fight', bombCd: 0, _bombAim: false, _releaseBomb: false, _coverTick: 1,
+    _perception: { hasTarget: true, visible: false, hidden: true, lastSeenAge: 0.35, pos: enemyPos, lastSeenPos: enemyPos, muzzleClear: false },
+    _coverState: { state: 'HIDE', stateT: 0.2, hasHide: true, hideX: 0, hideZ: 0, occluderBlock: -1 },
+  };
+  const move = { x: 0, y: 0, z: 0, set(nx, ny, nz) { this.x = nx; this.y = ny; this.z = nz; } };
+  const it1 = { fire: false, sub: false, squid: true, special: false };
+  botCoverPostCombat(brain, G, actor, 1 / 60, move, it1, 0, 0, 9.0, 12, false);
+  assert.equal(it1.sub, true, 'cover bomb should arm on tick 1');
+  assert.equal(it1.squid, false, 'tick 1 (cock) must clear it.squid so actor.js does not swallow sub');
+
+  // Tick 2: release tick while still in HIDE on own ink
+  brain._bombAim = false;
+  brain._releaseBomb = true;
+  const it2 = { fire: false, sub: false, squid: true, special: false };
+  botCoverPostCombat(brain, G, actor, 1 / 60, move, it2, 0, 0, 9.0, 12, false);
+  assert.equal(it2.squid, false, 'tick 2 (release) must clear it.squid so actor.js passes subReleased: true');
+});
+
+test('R29-B1: botCoverPreTailClearance refunds coverShots when native foot-paint suppresses or redirects fire, and early return finalizes reservation', () => {
+  const G = {
+    PLAYER: { hp: 100, inkMax: 100, fallDeathY: -10 },
+    level: { blocks: [], groundHeight: () => 0 },
+    physics: { segment(_a, _b, out) { if (out) { out.hit = false; return out; } return { hit: false }; }, los() { return true; } },
+  };
+  const actor = makeActor({ pos: { x: 0, y: 0, z: 0 }, hp: 100, ink: 90, grounded: true, groundTeam: 2, weapon: { id: 'blaster', kind: 'blaster', range: 10.5, splashRadius: 3.0 } });
+  const move = { x: 0, y: 0, z: 0, set(nx, ny, nz) { this.x = nx; this.y = ny; this.z = nz; } };
+
+  // Case 1: Native foot-paint runs between botCoverPostCombat and botCoverPreTailClearance, suppressing it.fire
+  const st1 = { coverShots: 1 };
+  const brain1 = {
+    a: actor, mode: 'fight', _coverTick: 10, _coverShotReservation: st1,
+    _perception: { hasTarget: true, visible: false, hidden: true, muzzleClear: false, canLobOverCover: true, pos: { x: 0, y: 0, z: 10.5 }, lastSeenPos: { x: 0, y: 0, z: 10.5 } },
+  };
+  const it1 = { fire: true, squid: false, sub: false };
+  botCoverPostCombat(brain1, G, actor, 1 / 60, move, it1, 0, 0, 10.5, 10.5, false);
+  assert.equal(brain1._pendingCoverShotReservation, st1);
+  // Simulate native foot-paint overriding it.fire = false and setting _footPaint = true
+  brain1._footPaint = true;
+  it1.fire = false;
+  botCoverPreTailClearance(brain1, G, actor, 1 / 60, move, it1, false);
+  assert.equal(st1.coverShots, 0, 'native foot-paint suppression must refund coverShots');
+  assert.equal(brain1._pendingCoverShotReservation, null);
+
+  // Case 2: botCoverPostCombat early return (!snap) still promotes/clears _coverShotReservation
+  const st2 = { coverShots: 1 };
+  const brain2 = { a: actor, mode: 'fight', _coverTick: 11, _coverShotReservation: st2, _perception: null };
+  const it2 = { fire: true, squid: false, sub: false };
+  botCoverPostCombat(brain2, G, actor, 1 / 60, move, it2, 0, 0, 10.5, 10.5, false);
+  assert.equal(brain2._coverShotReservation, null);
+  assert.equal(brain2._pendingCoverShotReservation, st2, 'early return with it.fire=true must promote reservation for rankedUpdate/preTail');
+});

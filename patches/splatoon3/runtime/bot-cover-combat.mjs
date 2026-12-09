@@ -86,6 +86,21 @@ function canSquidCancelCharge(G, actor, brain) {
   return Boolean(actor && !actor.ground?.grate && actor.groundTeam !== 2 && !resolveTowerRider(G, actor, brain, false));
 }
 
+function finalizeCoverShotReservation(brain, it) {
+  const reservation = brain._coverShotReservation;
+  if (reservation) {
+    if (!it?.fire) {
+      reservation.coverShots = Math.max(0, reservation.coverShots - 1);
+      brain._pendingCoverShotReservation = null;
+    } else {
+      brain._pendingCoverShotReservation = reservation;
+    }
+  } else {
+    brain._pendingCoverShotReservation = null;
+  }
+  brain._coverShotReservation = null;
+}
+
 export function botCoverResetState(brain, preserveTailTimers = false) {
   if (!brain) return;
   resetCoverPeekState(brain);
@@ -129,11 +144,20 @@ export function botCoverSelectRetreat(brain, G, actor) {
 export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantPitch, dist, range, isRanked) {
   if (!brain || !G || !actor || !move || !it) return null;
   if (!specialAllowsMain(actor)) {
+    if (brain._coverShotReservation) {
+      brain._coverShotReservation.coverShots = Math.max(0, brain._coverShotReservation.coverShots - 1);
+      brain._coverShotReservation = null;
+    }
+    if (brain._pendingCoverShotReservation) {
+      brain._pendingCoverShotReservation.coverShots = Math.max(0, brain._pendingCoverShotReservation.coverShots - 1);
+      brain._pendingCoverShotReservation = null;
+    }
     botCoverResetState(brain);
     return null;
   }
   const snap = brain._perception;
   if (!snap || !snap.hasTarget || !snap.pos) {
+    finalizeCoverShotReservation(brain, it);
     brain._terrainHoldHighGround = false;
     resetCoverPeekState(brain);
     return null;
@@ -195,6 +219,9 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
       aimModified = true;
     }
   }
+  if (brain._bombAim || brain._releaseBomb) {
+    it.squid = false;
+  }
 
   // 4. Elevation posture & high-ground anchorY ledge-drop clamp (Role 4)
   if (isEnabled('terrain')) {
@@ -239,18 +266,7 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
     it.fire = false;
   }
 
-  const reservation = brain._coverShotReservation;
-  if (reservation) {
-    if (!it.fire) {
-      reservation.coverShots = Math.max(0, reservation.coverShots - 1);
-      brain._pendingCoverShotReservation = null;
-    } else {
-      brain._pendingCoverShotReservation = reservation;
-    }
-  } else {
-    brain._pendingCoverShotReservation = null;
-  }
-  brain._coverShotReservation = null;
+  finalizeCoverShotReservation(brain, it);
   if (!aimModified) return null;
   _aimOut.wantYaw = outYaw;
   _aimOut.wantPitch = outPitch;
@@ -260,8 +276,16 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
 export function botCoverPreTailClearance(brain, G, actor, dt, move, it, explicitTowerRider = false) {
   if (!brain || !G || !actor || !move || !it) return;
   if (!specialAllowsMain(actor)) {
+    if (brain._pendingCoverShotReservation) {
+      brain._pendingCoverShotReservation.coverShots = Math.max(0, brain._pendingCoverShotReservation.coverShots - 1);
+      brain._pendingCoverShotReservation = null;
+    }
     botCoverResetState(brain);
     return;
+  }
+  if (brain._pendingCoverShotReservation && (!it.fire || brain._footPaint)) {
+    brain._pendingCoverShotReservation.coverShots = Math.max(0, brain._pendingCoverShotReservation.coverShots - 1);
+    brain._pendingCoverShotReservation = null;
   }
   if (brain.mode === 'retreat' || brain.mode === 'refill' || brain.mode === 'paint') {
     resetCoverPeekState(brain);
