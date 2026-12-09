@@ -11,6 +11,7 @@ import { shooterSchedule, mixedSchedule, CATALOG66, TARGET17 } from '../benchmar
 import { applySpecialGainEvent, shouldRunTick, softPushActors, pinRepoSourceEnv, regulationTicks, ZONES_OVERTIME_LIMIT_SECONDS } from '../benchmarks/bot-ab-bench.mjs';
 import { readRows } from '../benchmarks/bot-ab-stats.mjs';
 import { sourceIdentity } from '../benchmarks/bot-ab-bench.mjs';
+import { softPushActor as productionSoftPushActor } from '../../patches/splatoon3/runtime/movement-physics.mjs';
 
 const bench = fileURLToPath(new URL('../benchmarks/bot-ab-bench.mjs', import.meta.url));
 const stats = fileURLToPath(new URL('../benchmarks/bot-ab-stats.mjs', import.meta.url));
@@ -177,9 +178,37 @@ test('H3: softPushActors mirrors production Match.update pair displacement', () 
   }
 });
 
+// Ext2 (HeyDeer 4858844082): the bench push must go through the production
+// world-aware softPushActor (adapter.mjs + movement-physics bodyFits
+// sub-steps), not raw displacement: an actor whose body touches a wall must
+// not be pushed into/through it (later projectile hits use the real position).
+test('ext2: softPushActors delegates to production softPushActor so walls stop the push', () => {
+  const R = 0.38 * 1.7;
+  const P = { radius: 0.38, stepUp: 0.5, height: 1.8, squidBodyLift: 0.2, squidHeight: 0.9 };
+  const mk = (x, y, z, over = {}) => ({ alive: true, remote: false, pos: { x, y, z }, ...over });
+  const near = (a, b, v, msg) => assert.ok(Math.abs(a - b) < 1e-9, `${msg}: ${a} != ${v}`);
+  // Wall at x=0: bodyFits rejects any position with x < 0.
+  const physics = { bodyFits: pos => pos.x >= 0 };
+  const push = (a, dx, dz) => productionSoftPushActor(physics, P, a, dx, dz);
+  {
+    const a = mk(0, 0, 0), b = mk(0.3, 0, 0);
+    softPushActors([a, b], R, push);
+    assert.equal(a.pos.x, 0, 'actor against the wall is not pushed into it');
+    near(b.pos.x, 0.3 + (R - 0.3) / 2, 'free side still receives its half push');
+  }
+  {
+    // No wall: the production callback reproduces the plain displacement.
+    const free = { bodyFits: () => true };
+    const a = mk(0, 0, 0), b = mk(0.3, 0, 0);
+    softPushActors([a, b], R, (x, dx, dz) => productionSoftPushActor(free, P, x, dx, dz));
+    near(a.pos.x, -(R - 0.3) / 2, 'free-space half push for a');
+    near(b.pos.x, 0.3 + (R - 0.3) / 2, 'free-space half push for b');
+  }
+});
+
 test('H3: bench tick order is actors -> soft push -> projectiles -> ranked -> paint', () => {
   const src = fs.readFileSync(bench, 'utf8');
-  const order = ['for (const { a } of bots) a.update(STEP);', 'softPushActors(G.actors, pushRadius);',
+  const order = ['for (const { a } of bots) a.update(STEP);', 'softPushActors(G.actors, pushRadius, (a, dx, dz) => f.softPushActor(physics, f.PLAYER, a, dx, dz));',
     'G.projectiles.update(STEP);', 'rankedWorld.update(ranked, STEP);', 'G.paint.advanceSimulation(STEP);']
     .map(x => src.indexOf(x));
   assert.ok(order.every(i => i >= 0), `tick-order markers must exist: ${order}`);

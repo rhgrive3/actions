@@ -149,6 +149,7 @@ async function bootEngine(repoRoot) {
       export { createRankedStage, RankedWorld } from './patches/splatoon3/runtime/ranked/world.mjs';
       export { createRankedEffects } from './patches/splatoon3/runtime/ranked/combat.mjs';
       export { specialGaugeLocked } from './patches/splatoon3/runtime/tacticooler-gauge.mjs';
+      export { softPushActor } from './patches/splatoon3/runtime/movement-physics.mjs';
       export { NetSession } from './inkwave-public/src/net/session.js';
     `,
   });
@@ -213,7 +214,7 @@ export function regulationTicks(mode, durationSec) {
 // projectiles advance (inkwave-public/src/game/match.js, PLAYER.radius * 1.7).
 // The bench omitted it, so close-contact positioning differed from production.
 // Transcribed exactly, including the remote-side weightings.
-export function softPushActors(actors, r) {
+export function softPushActors(actors, r, pushActor) {
   for (let i = 0; i < actors.length; i++) for (let j = i + 1; j < actors.length; j++) {
     const a = actors[i], b = actors[j];
     if (!a.alive || !b.alive) continue;
@@ -222,8 +223,18 @@ export function softPushActors(actors, r) {
     if (d2 < r * r && Math.abs(dy) < 1.2 && d2 > 1e-5) {
       const ka = a.remote ? 0 : b.remote ? 1 : 0.5, kb = b.remote ? 0 : a.remote ? 1 : 0.5;
       const d = Math.sqrt(d2), push = (r - d);
-      a.pos.x -= (dx / d) * push * ka; a.pos.z -= (dz / d) * push * ka;
-      b.pos.x += (dx / d) * push * kb; b.pos.z += (dz / d) * push * kb;
+      if (pushActor) {
+        // Ext2 (HeyDeer 4858844082): production adapter.mjs replaces the raw
+        // displacement with world-aware softPushActor (bodyFits sub-steps), so
+        // a push into a wall stops at the last fitting position instead of
+        // penetrating. Delegate the same signed deltas; runMatch always
+        // supplies the production callback bound to level physics + PLAYER.
+        pushActor(a, -(dx / d) * push * ka, -(dz / d) * push * ka);
+        pushActor(b, (dx / d) * push * kb, (dz / d) * push * kb);
+      } else {
+        a.pos.x -= (dx / d) * push * ka; a.pos.z -= (dz / d) * push * ka;
+        b.pos.x += (dx / d) * push * kb; b.pos.z += (dz / d) * push * kb;
+      }
     }
   }
 }
@@ -334,6 +345,7 @@ function runMatch(env, task, opts, traceLines) {
 
   const ticks = regulationTicks(task.mode, task.durationSec);
   assert.ok(Number.isFinite(f.PLAYER?.radius), 'fixture must export PLAYER.radius for the production soft-push radius');
+  assert.equal(typeof f.softPushActor, 'function', 'fixture must export the production world-aware softPushActor');
   const pushRadius = f.PLAYER.radius * 1.7; // Match.update soft-push radius
   let ticksRun = 0, botCpuMs = 0, tickCpuMs = 0;
   const tMatch = performance.now();
@@ -351,7 +363,7 @@ function runMatch(env, task, opts, traceLines) {
       } else bots[i].b.update(STEP);
     }
     for (const { a } of bots) a.update(STEP);
-    softPushActors(G.actors, pushRadius);
+    softPushActors(G.actors, pushRadius, (a, dx, dz) => f.softPushActor(physics, f.PLAYER, a, dx, dz));
     G.projectiles.update(STEP);
     if (ranked) {
       const frame = f.buildFrame(G.match, { ...f.installedRuntime, G, THREE });
