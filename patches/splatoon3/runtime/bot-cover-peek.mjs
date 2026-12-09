@@ -480,7 +480,8 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
   const charging = Boolean(wr?.charging);
   const chargeVal = Number.isFinite(wr?.charge) ? wr.charge : 0;
   const isMagPressed = Boolean((wr?.catalogState?.rounds ?? 0) > 0 && !charging && !wr?.streaming && (wr?.catalogState?.pressed || actor._prevIntent?.fire));
-  const chargeProtected = (isCharge && charging) || isMagPressed;
+  const isSplatanaCharging = Boolean(profile?.family === 'splatana' && charging);
+  const chargeProtected = (isCharge && charging) || isSplatanaCharging || isMagPressed;
   const justReleasedCharge = isCharge && st.prevCharging && !charging;
   st.prevCharging = charging;
 
@@ -656,7 +657,7 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
     } else {
       if (st.hasHide) steerToward(move, actor, st.hideX, st.hideZ, 0.32);
       if (it) {
-        if (isCharge && (charging || inkFrac >= 0.25)) {
+        if (chargeProtected || (isCharge && inkFrac >= 0.25)) {
           // Charge-weapon safety: hold pre-charge behind cover until peeking out (refill in squid if low ink)
           it.fire = true;
           it.squid = false;
@@ -756,7 +757,11 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
   }
 
   // ---------------- Ranked Duel Lock (strictly bounded) ----------------
-  st.justTransitioned = st.state !== prevState && prevStateT >= 0.55;
+  st.justTransitioned = st.state !== prevState && (
+    prevStateT >= 0.55 ||
+    (prevState === 'HIDE' && st.state === 'PEEK_OUT') ||
+    (prevState === 'PEEK_OUT' && st.state === 'HIDE')
+  );
   const inCoverTransition = st.state === 'HIDE' || st.state === 'PEEK_OUT';
   if (inCoverTransition) {
     st.lockT += step;

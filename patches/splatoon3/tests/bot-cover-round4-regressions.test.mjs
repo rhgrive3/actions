@@ -1549,6 +1549,7 @@ test('R15-A1: R-PEN/5H loaded rounds hold it.fire=true while pressed on wall-cli
   const GWall = {
     physics: {
       segment(a, b, out) {
+        if (!out) return { hit: true, dist: 1.5, block: 25, normal: { x: 0, y: 0, z: -1 } };
         out.hit = true; out.dist = 1.5; out.block = 25; out.normal.set(0, 0, -1);
         return out;
       },
@@ -1590,6 +1591,7 @@ test('R15-A2: Stringer charging holds release on wall-clip in tail guard and pre
   const GWall = {
     physics: {
       segment(a, b, out) {
+        if (!out) return { hit: true, dist: 1.5, block: 25, normal: { x: 0, y: 0, z: -1 } };
         out.hit = true; out.dist = 1.5; out.block = 25; out.normal.set(0, 0, -1);
         return out;
       },
@@ -1709,6 +1711,19 @@ test('R15-B1: botCoverTailFireGuard allows Ranked defend floor-paint (1.35m) and
   const itFloor = { fire: true, squid: false };
   botCoverTailFireGuard(brainFloor, GMidBox, actor, itFloor, 6.0, 1 / 60);
   assert.equal(itFloor.fire, true, 'Ranked defend floor-paint must use 1.35m guardDist');
+
+  // Elevated defend target (aimPitch >= 0, _rankedFloorPaint: false) uses aimDist & skipEarlyLedgeLip=true
+  const brainElev = {
+    mode: 'ranked',
+    _rankedAction: 'defend',
+    _rankedFloorPaint: false,
+    aimYaw: 0,
+    aimPitch: 0.2,
+    _perception: { hasTarget: true, visible: false, pos: enemy.pos, lastSeenPos: enemy.pos },
+  };
+  const itElev = { fire: true, squid: false };
+  botCoverTailFireGuard(brainElev, GMidBox, actor, itElev, 6.0, 1 / 60);
+  assert.equal(itElev.fire, true, 'Ranked elevated defend must set skipEarlyLedgeLip=true so horizontal floor lip does not silence upward aim');
 });
 
 test('R15-B2: botCoverTailFireGuard exits early during Clam Blitz throw action', () => {
@@ -1722,6 +1737,7 @@ test('R15-B2: botCoverTailFireGuard exits early during Clam Blitz throw action',
   const GWall = {
     physics: {
       segment(a, b, out) {
+        if (!out) return { hit: true, dist: 1.5, block: 25, normal: { x: 0, y: 0, z: -1 } };
         out.hit = true; out.dist = 1.5; out.block = 25; out.normal.set(0, 0, -1);
         return out;
       },
@@ -1759,4 +1775,147 @@ test('R15-C1: evaluateElevationPosture does not overwrite PEEK_OUT / HIDE steeri
   const move = makeMove(-0.8, 0, 0);
   evaluateElevationPosture(brain, G, actor, snap, move, 8, 12, 1 / 60, false);
   assert.ok(move.x < -0.5, 'PEEK_OUT lateral steering must not be overwritten by lip-unstick');
+
+  const brainHide = {
+    mode: 'fight',
+    _terrainAnchorY: 3.0,
+    _coverState: { state: 'HIDE' },
+  };
+  const moveHide = makeMove(-0.8, 0, 0);
+  evaluateElevationPosture(brainHide, G, actor, snap, moveHide, 8, 12, 1 / 60, false);
+  assert.ok(moveHide.x < -0.5, 'HIDE lateral steering must not be overwritten by lip-unstick');
+});
+
+test('R16-A1: Stringer 0.45s timeout in botCoverPostCombat is not re-armed by botCoverTailFireGuard on the same tick', () => {
+  const actor = makeActor({
+    pos: { x: 0, y: 0, z: 0 },
+    team: 0,
+    weapon: { id: 's3-stringer-normal', kind: 'stringer', behaviorKind: 'stringer', range: 20 },
+    weaponRunner: { charging: true, charge: 0.7, streaming: false },
+  });
+  const enemy = makeActor({ pos: { x: 0, y: 0, z: 12 }, team: 1 });
+  const GWall = {
+    physics: {
+      segment(a, b, out) {
+        if (!out) return { hit: true, dist: 1.5, block: 25, normal: { x: 0, y: 0, z: -1 } };
+        out.hit = true; out.dist = 1.5; out.block = 25; out.normal.set(0, 0, -1);
+        return out;
+      },
+    },
+  };
+  const brain = {
+    mode: 'fight',
+    aimYaw: 0,
+    aimPitch: 0,
+    _coverTick: 10,
+    _chargeHoldWallT: 0.46,
+    _perception: { hasTarget: true, visible: true, pos: enemy.pos, lastSeenPos: enemy.pos, muzzleClear: false, canLobOverCover: false },
+  };
+  const it = { fire: true, squid: false };
+  botCoverPostCombat(brain, GWall, actor, 1 / 60, makeMove(), it, 0, 0);
+  assert.equal(it.squid, true);
+  assert.equal(it.fire, false);
+
+  botCoverTailFireGuard(brain, GWall, actor, it, 12, 1 / 60);
+  assert.equal(it.fire, false, 'botCoverTailFireGuard must not re-arm it.fire=true on the same tick after botCoverPostCombat squid-cancel');
+  assert.equal(it.squid, true);
+});
+
+test('R16-A2 & R16-A3: evaluateCoverPeek protects Splatana charging and R-PEN/5H isMagPressed in HIDE (<25% ink), and tail guard clears it.squid on hold', () => {
+  const GWall = {
+    level: {
+      blocks: { 25: { id: 25, x: 0, y: 0, z: 2, hx: 1.0, hy: 2.0, hz: 0.5 } },
+      groundHeight: () => 0,
+      fallDeathY: -10,
+    },
+    physics: {
+      segment(a, b, out) {
+        out.hit = true; out.dist = 1.5; out.block = 25; out.normal.set(0, 0, -1);
+        return out;
+      },
+    },
+  };
+
+  // 1) Splatana charging in OPEN/shotBlocked must remain chargeProtected
+  const splatana = makeActor({
+    pos: { x: 0, y: 0, z: 0 },
+    team: 0,
+    weapon: { id: 's3-splatana-normal', kind: 'splatana', behaviorKind: 'splatana', range: 10 },
+    weaponRunner: { charging: true, charge: 0.5 },
+  });
+  const enemy = makeActor({ pos: { x: 0, y: 0, z: 8 }, team: 1 });
+  const splatProfile = deriveCombatBallistics(splatana.weapon);
+  const splatBrain = {
+    mode: 'fight',
+    _coverState: { state: 'OPEN', stateT: 0, lockT: 0, edgeSide: 1, occluderBlock: 25 },
+  };
+  const itSplat = { fire: true, squid: false };
+  evaluateCoverPeek(splatBrain, GWall, splatana, 1 / 60, makeMove(), itSplat, {
+    hasTarget: true, visible: true, muzzleClear: false, canLobOverCover: false, occluderBlock: 25, pos: enemy.pos, lastSeenPos: enemy.pos,
+  }, splatProfile);
+  assert.equal(itSplat.fire, true, 'Splatana charging must not be dropped to it.fire=false during cover peek');
+
+  // 2) R-PEN/5H with rounds>0 & pressed=true in HIDE with ink<0.25 keeps it.fire=true and does not set it.squid=true
+  const rpen = makeActor({
+    pos: { x: 0, y: 0, z: 0 },
+    team: 0,
+    ink: 15,
+    groundTeam: 1,
+    weapon: { id: 's3-charger-pencil', kind: 'charger', behaviorKind: 'charger', range: 26 },
+    weaponRunner: { charging: false, streaming: false, catalogState: { rounds: 2, pressed: true } },
+    _prevIntent: { fire: true },
+  });
+  const rpenProfile = deriveCombatBallistics(rpen.weapon);
+  const rpenBrain = {
+    mode: 'fight',
+    aimYaw: 0,
+    aimPitch: 0,
+    _coverState: { state: 'HIDE', stateT: 0.1, lockT: 0.1, edgeSide: 1, occluderBlock: 25, hasHide: true, hideX: -1.5, hideZ: 1.0 },
+    _perception: { hasTarget: true, visible: true, muzzleClear: false, canLobOverCover: false, occluderBlock: 25, pos: enemy.pos, lastSeenPos: enemy.pos },
+  };
+  const itRpen = { fire: true, squid: false };
+  evaluateCoverPeek(rpenBrain, GWall, rpen, 1 / 60, makeMove(), itRpen, rpenBrain._perception, rpenProfile);
+  assert.equal(itRpen.fire, true);
+  assert.equal(itRpen.squid, false);
+
+  // 3) botCoverTailFireGuard clears it.squid when holding it.fire=true
+  const itHold = { fire: false, squid: true };
+  botCoverTailFireGuard(rpenBrain, GWall, rpen, itHold, 8, 0.1);
+  assert.equal(itHold.fire, true);
+  assert.equal(itHold.squid, false);
+});
+
+test('R16-C1: HIDE -> PEEK_OUT transition on < 0.35s hide sets justTransitioned and bypasses applyAntiJitterDamping', () => {
+  const actor = makeActor({ pos: { x: 0, y: 0, z: 0 }, team: 0, hp: 100, ink: 100 });
+  const enemy = makeActor({ pos: { x: 0, y: 0, z: 10 }, team: 1 });
+  const G = {
+    level: {
+      blocks: { 25: { id: 25, x: 0, y: 0, z: 2, hx: 1.0, hy: 2.0, hz: 0.5 } },
+      groundHeight: () => 0,
+      fallDeathY: -10,
+    },
+    physics: {
+      segment(a, b, out) {
+        if (Math.abs(a.x) < 1.0 && a.z < 2.0 && b.z > 2.0) {
+          out.hit = true; out.dist = 1.5; out.block = 25; out.normal.set(0, 0, -1);
+          return out;
+        }
+        out.hit = false;
+        return out;
+      },
+    },
+  };
+  const profile = deriveCombatBallistics(actor.weapon);
+  const brain = {
+    mode: 'fight',
+    _coverState: { state: 'HIDE', stateT: 0.26, lockT: 0.26, edgeSide: 1, occluderBlock: 25, hasHide: true, hideX: -0.5, hideZ: 0.5, hasPeek: true, peekX: 1.5, peekZ: 1.0 },
+    _jitterState: { hasPrev: true, dirX: -1, dirZ: 0, latSign: -1, dwellT: 0.26 },
+  };
+  const snap = { hasTarget: true, visible: false, muzzleClear: false, canLobOverCover: false, occluderBlock: 25, pos: enemy.pos, lastSeenPos: enemy.pos };
+  const move = makeMove(-1, 0, 0);
+  evaluateCoverPeek(brain, G, actor, 1 / 60, move, { fire: false, squid: false }, snap, profile);
+  assert.equal(brain._coverState.state, 'PEEK_OUT');
+  assert.equal(brain._coverState.justTransitioned, true, 'HIDE -> PEEK_OUT must set justTransitioned even when prevStateT < 0.55');
+  const clamped = applyAntiJitterDamping(brain, 1 / 60, move, snap, actor, false);
+  assert.equal(clamped, false, 'applyAntiJitterDamping must not block HIDE -> PEEK_OUT lateral reversal');
 });

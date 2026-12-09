@@ -85,6 +85,9 @@ export function botCoverResetState(brain) {
   brain._terrainLedgeClamped = false;
   brain._terrainLipClipT = 0;
   brain._terrainAnchorY = NaN;
+  brain._chargeHoldWallT = 0;
+  brain._coverChargeCancelledTick = -1;
+  brain._splatlingWallClipT = 0;
 }
 
 export function botCoverSelectRetreat(brain, G, actor) {
@@ -187,6 +190,7 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
     } else {
       if (wr?.charging) {
         it.squid = true;
+        brain._coverChargeCancelledTick = brain._coverTick | 0;
       }
       it.fire = false;
       brain._chargeHoldWallT = 0;
@@ -286,6 +290,12 @@ export function botCoverTailFireGuard(brain, G, actor, it, aimDist, dt = 1 / 60)
     brain._splatlingWallClipT = 0;
     return;
   }
+  if (brain._coverChargeCancelledTick != null && brain._coverChargeCancelledTick === (brain._coverTick | 0)) {
+    it.fire = false;
+    it.squid = true;
+    brain._chargeHoldWallT = 0;
+    return;
+  }
   if (!it.fire && !wr?.charging && !wr?.streaming && !isMagPressedTail) {
     brain._chargeHoldWallT = 0;
     brain._splatlingWallClipT = 0;
@@ -359,6 +369,7 @@ export function botCoverTailFireGuard(brain, G, actor, it, aimDist, dt = 1 / 60)
       if ((!isRankedMode && !snap.visible) || checkLiveMuzzleWallClip(G, actor, brain, actor.weapon, guardDist, wallClipSnap, false, isRankedObjFire)) {
         if ((brain._chargeHoldWallT ?? 0) < 0.45) {
           it.fire = true;
+          it.squid = false;
           brain._chargeHoldWallT = (brain._chargeHoldWallT || 0) + stepDt;
         } else {
           it.squid = true;
@@ -402,6 +413,7 @@ export function botCoverTailFireGuard(brain, G, actor, it, aimDist, dt = 1 / 60)
       if ((!isRankedMode && !snap.visible) || checkLiveMuzzleWallClip(G, actor, brain, actor.weapon, guardDist, wallClipSnap, false, isRankedObjFire)) {
         if ((brain._chargeHoldWallT ?? 0) < 0.45) {
           it.fire = true; // hold charge instead of firing into wall
+          it.squid = false;
           brain._chargeHoldWallT = (brain._chargeHoldWallT || 0) + stepDt;
         } else {
           it.squid = true; // cancel held charge into squid form on timeout
