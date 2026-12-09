@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { shooterSchedule, mixedSchedule, CATALOG66, TARGET17 } from '../benchmarks/bot-ab-schedule.mjs';
-import { applySpecialGainEvent, shouldRunTick, ZONES_OVERTIME_LIMIT_SECONDS } from '../benchmarks/bot-ab-bench.mjs';
+import { applySpecialGainEvent, shouldRunTick, softPushActors, ZONES_OVERTIME_LIMIT_SECONDS } from '../benchmarks/bot-ab-bench.mjs';
 import { readRows } from '../benchmarks/bot-ab-stats.mjs';
 import { sourceIdentity } from '../benchmarks/bot-ab-bench.mjs';
 
@@ -101,10 +101,12 @@ test('H2: tick loop continues only while zones overtime is unresolved', () => {
 
 test('H2: a zones match that reaches overtime runs past regulation to a winner', () => {
   const dir = tmp(), sched = path.join(dir, 'ot.json');
-  // Seed-pinned on this branch: tidewater/123 x 20s enters zones overtime and
-  // resolves 504 ticks (8.4s) past regulation. Before the fix the loop stopped
-  // at 1200 ticks with winner=null.
-  fs.writeFileSync(sched, JSON.stringify({ tasks: [{ taskId: 'ot', pairId: 'ot', mode: 'zones', stageId: 'tidewater', seed: 123, durationSec: 20,
+  // Seed-pinned on this branch: tidewater/105 x 20s enters zones overtime and
+  // resolves 132 ticks past regulation. Before the fix the loop stopped at
+  // 1200 ticks with winner=null. (Scenario re-pinned after H3 soft-push
+  // changed close-contact flow; the shouldRunTick unit test above is the
+  // flow-independent guard.)
+  fs.writeFileSync(sched, JSON.stringify({ tasks: [{ taskId: 'ot', pairId: 'ot', mode: 'zones', stageId: 'tidewater', seed: 105, durationSec: 20,
     team0: ['shooter', 'shooter', 'shooter', 'shooter'], team1: ['shooter', 'shooter', 'shooter', 'shooter'] }] }));
   const r = spawnSync(process.execPath, [bench, '--repo', repo, '--schedule', sched, '--out', path.join(dir, 'ot.jsonl'), '--workers', '1'], { encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr);
@@ -112,6 +114,57 @@ test('H2: a zones match that reaches overtime runs past regulation to a winner',
   assert.ok(row.ticksRun > 20 * 60, `overtime must run past regulation ticks, got ${row.ticksRun}`);
   assert.notEqual(row.winner, null, 'overtime game must record a winner');
   assert.equal(row.ranked.winner, row.winner);
+});
+
+// H3 (PR #2099 external review): production Match.update soft-pushes actor
+// pairs (PLAYER.radius * 1.7) after actor updates, before projectiles. The
+// bench omitted it entirely.
+test('H3: softPushActors mirrors production Match.update pair displacement', () => {
+  const R = 0.38 * 1.7;
+  const mk = (x, y, z, over = {}) => ({ alive: true, remote: false, pos: { x, y, z }, ...over });
+  const near = (a, b, v, msg) => assert.ok(Math.abs(a - b) < 1e-9, `${msg}: ${a} != ${v}`);
+  {
+    const a = mk(0, 0, 0), b = mk(0.3, 0, 0);
+    softPushActors([a, b], R);
+    near(a.pos.x, -(R - 0.3) / 2, 'half push away');
+    near(b.pos.x, 0.3 + (R - 0.3) / 2, 'half push away');
+    assert.equal(a.pos.z, 0); assert.equal(b.pos.z, 0);
+  }
+  {
+    const a = mk(0, 0, 0), b = mk(R + 0.01, 0, 0);
+    softPushActors([a, b], R);
+    assert.equal(a.pos.x, 0); assert.equal(b.pos.x, R + 0.01, 'no push at or beyond the radius');
+  }
+  {
+    const a = mk(0, 0, 0), b = mk(0.3, 1.2, 0);
+    softPushActors([a, b], R);
+    assert.equal(b.pos.x, 0.3, 'no push when |dy| >= 1.2');
+  }
+  {
+    const a = mk(0, 0, 0), b = mk(0.3, 0, 0, { alive: false });
+    softPushActors([a, b], R);
+    assert.equal(a.pos.x, 0, 'dead actors neither push nor are pushed');
+  }
+  {
+    const a = mk(0, 0, 0, { remote: true }), b = mk(0.3, 0, 0);
+    softPushActors([a, b], R);
+    assert.equal(a.pos.x, 0, 'remote side does not give way');
+    near(b.pos.x, 0.3 + (R - 0.3), 'local side absorbs the full push');
+  }
+  {
+    const a = mk(0, 0, 0), b = mk(0, 0, 0);
+    softPushActors([a, b], R);
+    assert.equal(a.pos.x, 0); assert.ok(Number.isFinite(a.pos.x), 'coincident pair is skipped, not NaN');
+  }
+});
+
+test('H3: bench tick order is actors -> soft push -> projectiles -> ranked -> paint', () => {
+  const src = fs.readFileSync(bench, 'utf8');
+  const order = ['for (const { a } of bots) a.update(STEP);', 'softPushActors(G.actors, pushRadius);',
+    'G.projectiles.update(STEP);', 'rankedWorld.update(ranked, STEP);', 'G.paint.advanceSimulation(STEP);']
+    .map(x => src.indexOf(x));
+  assert.ok(order.every(i => i >= 0), `tick-order markers must exist: ${order}`);
+  assert.deepEqual(order, [...order].sort((x, y) => x - y), 'production tick order must be preserved in runMatch');
 });
 
 test('stats rejects duplicate task rows instead of silently keeping the last', () => {

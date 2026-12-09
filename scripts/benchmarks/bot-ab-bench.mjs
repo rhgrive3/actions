@@ -178,6 +178,26 @@ export function shouldRunTick(tick, ticks, ranked) {
   return tick < ticks || (ranked !== null && ranked.winner === null && ranked.overtime);
 }
 
+// H3 (PR #2099 external review): production Match.update applies a soft push
+// between every pair of living actors after all actor updates and before
+// projectiles advance (inkwave-public/src/game/match.js, PLAYER.radius * 1.7).
+// The bench omitted it, so close-contact positioning differed from production.
+// Transcribed exactly, including the remote-side weightings.
+export function softPushActors(actors, r) {
+  for (let i = 0; i < actors.length; i++) for (let j = i + 1; j < actors.length; j++) {
+    const a = actors[i], b = actors[j];
+    if (!a.alive || !b.alive) continue;
+    const dx = b.pos.x - a.pos.x, dz = b.pos.z - a.pos.z, dy = b.pos.y - a.pos.y;
+    const d2 = dx * dx + dz * dz;
+    if (d2 < r * r && Math.abs(dy) < 1.2 && d2 > 1e-5) {
+      const ka = a.remote ? 0 : b.remote ? 1 : 0.5, kb = b.remote ? 0 : a.remote ? 1 : 0.5;
+      const d = Math.sqrt(d2), push = (r - d);
+      a.pos.x -= (dx / d) * push * ka; a.pos.z -= (dz / d) * push * ka;
+      b.pos.x += (dx / d) * push * kb; b.pos.z += (dz / d) * push * kb;
+    }
+  }
+}
+
 function runMatch(env, task, opts, traceLines) {
   const { f, HeadlessPaint } = env;
   const { G, THREE } = f;
@@ -283,6 +303,8 @@ function runMatch(env, task, opts, traceLines) {
   const trace = traceLines && opts.trace.length ? new Set(opts.trace) : null;
 
   const ticks = Math.round(task.durationSec * 60);
+  assert.ok(Number.isFinite(f.PLAYER?.radius), 'fixture must export PLAYER.radius for the production soft-push radius');
+  const pushRadius = f.PLAYER.radius * 1.7; // Match.update soft-push radius
   let ticksRun = 0, botCpuMs = 0, tickCpuMs = 0;
   const tMatch = performance.now();
   for (let tick = 0; shouldRunTick(tick, ticks, ranked); tick++) {
@@ -299,8 +321,8 @@ function runMatch(env, task, opts, traceLines) {
       } else bots[i].b.update(STEP);
     }
     for (const { a } of bots) a.update(STEP);
+    softPushActors(G.actors, pushRadius);
     G.projectiles.update(STEP);
-    G.paint.advanceSimulation(STEP);
     if (ranked) {
       const frame = f.buildFrame(G.match, { ...f.installedRuntime, G, THREE });
       ranked.frame = frame; ranked.update(STEP, frame);
@@ -309,6 +331,9 @@ function runMatch(env, task, opts, traceLines) {
       G.match.playRankedEvents(events);
       rankedWorld.update(ranked, STEP); rankedEffects.update(STEP);
     }
+    // Production order (runtime/clock.mjs): paint.advanceSimulation runs after
+    // the match interval (including advanceRanked), not before ranked.
+    G.paint.advanceSimulation(STEP);
     tickCpuMs += performance.now() - t0;
     if (observe) {
       for (const x of bots) {
