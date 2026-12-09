@@ -11,7 +11,9 @@ import {
   formatComparisonCsv,
 } from './lib/bot-validation-stats.mjs';
 
-const DENOM_SHIFT_THRESHOLD_PCT = 2.0;
+import { WEAK_17_2088_IDS, PRE_REGISTERED_CRITERIA } from './lib/bot-validation-cohorts.mjs';
+
+const DENOM_SHIFT_THRESHOLD_PCT = PRE_REGISTERED_CRITERIA.primaryGates.shooterDenominatorAbsDeltaPctMax;
 export const MIN_PAIRS_FOR_CONCLUSIVE = 16;
 
 function round4(n) {
@@ -214,10 +216,20 @@ export function runCompare(arg1, arg2, arg3 = {}) {
 
   const seed = Number.isFinite(opts.seed) ? opts.seed : 20261208;
   const iterations = Number.isFinite(opts.iterations ?? opts.bootstrap) ? (opts.iterations ?? opts.bootstrap) : 1000;
-  const targetWeaponIds = opts.targetWeaponIds ?? null;
-
   const baseReceipt = normalizeReceipt(baseRaw);
   const candReceipt = normalizeReceipt(candRaw);
+  const baseCohort = baseRaw?.meta?.cohort;
+  const candCohort = candRaw?.meta?.cohort;
+  const declaredCohorts = new Set(['weak17','catalog','ranked']);
+  if ((declaredCohorts.has(baseCohort) || declaredCohorts.has(candCohort)) && baseCohort !== candCohort) {
+    throw new Error('comparison cohort mismatch');
+  }
+  const targetWeaponIds = baseCohort === 'weak17'
+    ? WEAK_17_2088_IDS : (opts.targetWeaponIds ?? null);
+  if (baseCohort === 'weak17' && opts.targetWeaponIds &&
+      JSON.stringify([...new Set(opts.targetWeaponIds)].sort()) !== JSON.stringify([...WEAK_17_2088_IDS].sort())) {
+    throw new Error('weak17 comparison must use the registered target IDs');
+  }
 
   const baseAgg = aggregateRunMetrics(baseReceipt.matches, { targetWeaponIds });
   const candAgg = aggregateRunMetrics(candReceipt.matches, {
@@ -352,7 +364,13 @@ export function runCompare(arg1, arg2, arg3 = {}) {
     deltaTurfPctP50: round4(quantile(turfPctDeltas, 0.5)),
   };
 
-  const durationComparison = buildDurationComparison(baseReceipt, candReceipt, baseAgg, candAgg);
+  const full90 = r => ({...r, matches: r.matches.filter(m => m.durationSec === 90 && m.ticksRun >= 5400 && m.snapshot45)});
+  const b90 = full90(baseReceipt), c90 = full90(candReceipt);
+  const durationComparison = b90.matches.length && c90.matches.length
+    && b90.matches.length === baseReceipt.matches.length
+    && c90.matches.length === candReceipt.matches.length && !libBoot.missingPairCount
+    ? buildDurationComparison(b90, c90, baseAgg, candAgg)
+    : { source: 'unavailable', reason: 'requires corresponding complete 45s and 90s observations' };
   const stageVariance = buildStageVariance(baseAgg, candAgg);
 
   const cohortBoot = libBoot.cohort;
@@ -376,6 +394,19 @@ export function runCompare(arg1, arg2, arg3 = {}) {
     verdict = 'mixed_with_regressions';
   }
 
+  // Turf-only diagnostics do not constitute final admission. The registered
+  // team-area and independent ABBA CPU gates are not measured by this CLI,
+  // and the mirror schedule cannot measure revision-vs-revision win rate.
+  const diagnosticVerdict = verdict;
+  const gates = PRE_REGISTERED_CRITERIA.primaryGates;
+  const failedGates = [];
+  if (candAgg.summary.kdSumRatio - baseAgg.summary.kdSumRatio < gates.kdSumRatioMinDelta) failedGates.push('kdSumRatio');
+  if (Number.isFinite(baseAgg.summary.aliveRate) && Number.isFinite(candAgg.summary.aliveRate)
+      && candAgg.summary.aliveRate - baseAgg.summary.aliveRate < gates.survivalRateMinDelta) failedGates.push('survivalRate');
+  if (libBoot.regressions.some(r => Number.isFinite(r.ciHigh) && r.ciHigh < 0)) failedGates.push('significantWeaponRegression');
+  const unmeasuredGates = ['teamOwnedCellsClusterCi95','independentAbbaCpu','revisionVsRevisionWinRate'];
+  if (verdict === 'improved') verdict = failedGates.length ? 'mixed_with_regressions' : 'inconclusive';
+
   const baseKdArithMean = round4(mean(perWeapon.map((r) => baseAgg.byWeapon[r.weaponId].kdArithmeticMean)));
   const candKdArithMean = round4(mean(perWeapon.map((r) => candAgg.byWeapon[r.weaponId].kdArithmeticMean)));
   const baseKdMedian = round4(quantile(perWeapon.map((r) => baseAgg.byWeapon[r.weaponId].kdMedian).sort((a, b) => a - b), 0.5));
@@ -388,11 +419,13 @@ export function runCompare(arg1, arg2, arg3 = {}) {
     baseSha: baseReceipt.sha,
     candSha: candReceipt.sha,
     verdict,
+    diagnosticVerdict,
+    admission: { passed: false, failedGates, unmeasuredGates },
     inconclusiveReason: libBoot.missingPairCount > 0
       ? 'unmatched_or_inconsistent_pairs'
       : !hasEnoughPairs
       ? `insufficient_pairs:${pairedBlockCount}<${MIN_PAIRS_FOR_CONCLUSIVE}`
-      : (crossesZero ? 'ci95_crosses_zero' : (libInconclusive ? 'low_statistical_power_mde' : null)),
+      : (crossesZero ? 'ci95_crosses_zero' : (libInconclusive ? 'low_statistical_power_mde' : (verdict === 'inconclusive' ? 'unmeasured_primary_gates' : null))),
     denominatorAudit: {
       baseShooterMeanTurf: round2(baseShooter),
       candShooterMeanTurf: round2(candShooter),
@@ -486,7 +519,10 @@ export function runAblation(arg1, arg2, arg3, arg4, arg5 = {}) {
   const cmpB = runCompare(baseRaw, bRaw, compareOpts);
   const cmpAB = runCompare(baseRaw, abRaw, compareOpts);
 
-  const libInteraction = computeAblationInteraction(cmpA.baseAgg, cmpA.candAgg, cmpB.candAgg, cmpAB.candAgg);
+  const interactionAvailable = [cmpA,cmpB,cmpAB].every(c => c.bootstrap.nPairs > 0 && c.bootstrap.missingPairCount === 0);
+  const libInteraction = interactionAvailable
+    ? computeAblationInteraction(cmpA.baseAgg, cmpA.candAgg, cmpB.candAgg, cmpAB.candAgg)
+    : { byWeapon: {}, reason: 'unmatched_or_inconsistent_pairs' };
 
   const weaponIds = Object.keys(libInteraction.byWeapon || {}).sort();
   const perWeaponInteraction = [];
@@ -548,6 +584,7 @@ export function runAblation(arg1, arg2, arg3, arg4, arg5 = {}) {
     compareB: cmpB,
     compareAB: cmpAB,
     libInteraction,
+    interactionAvailable,
     perWeaponInteraction,
     negativeInteractionCount: negativeInteractions.length,
     negativeInteractions,
