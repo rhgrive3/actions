@@ -470,7 +470,7 @@ function findPublicEnemyPowerThreat(state, frame, enemyTeam, defendGoal) {
   return bestPos;
 }
 
-function selectDistributedClam(actor, aPos, clams, team, claimedClams, usedPositions, role, smallCount, attackGoal, defendGoal) {
+function selectDistributedClam(actor, aPos, clams, team, claimedClams, usedPositions, role, smallCount, attackGoal, defendGoal, frame) {
   if (!Array.isArray(clams) || !clams.length) return null;
   const prevClamId = actor?._rankedClamId ?? null;
   let best = null;
@@ -481,6 +481,14 @@ function selectDistributedClam(actor, aPos, clams, team, claimedClams, usedPosit
     if (claimedClams.has(clam.id)) continue;
     const cPos = pos3(clam.pos);
     if (!cPos) continue;
+    if (typeof frame?.blocked === 'function') {
+      try {
+        if (frame.blocked(aPos,cPos) === true) {
+          const row=frame.actors?.find(a=>a?.id===actorId(actor)) || {id:actorId(actor),team,pos:aPos};
+          if (typeof frame.botGoalRoute !== 'function' || frame.botGoalRoute(row,cPos)!==true) continue;
+        }
+      } catch { continue; }
+    }
     const d = distXZ(aPos, cPos);
     let score = d;
     if (prevClamId !== null && clam.id === prevClamId) score -= 3.0; // Hysteresis against 0.30s oscillation
@@ -764,7 +772,7 @@ export function getClamsPlan(ctx) {
           ? 'FLANK_PRESSURE'
           : slot.role === ROLES.VANGUARD_ESCORT ? 'VANGUARD_ESCORT' : 'OBJECTIVE_PRIMARY';
       const clam = selectDistributedClam(
-        actor, aPos, state?.clams, team, claimedClams, used, roleKey, small, attackGoal, defendGoal,
+        actor, aPos, state?.clams, team, claimedClams, used, roleKey, small, attackGoal, defendGoal, frame,
       );
       if (clam) {
         actor._rankedClamId = clam.id;
