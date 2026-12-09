@@ -465,6 +465,7 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
   const charging = Boolean(wr?.charging);
   const chargeVal = Number.isFinite(wr?.charge) ? wr.charge : 0;
   const chargeProtected = isCharge && charging;
+  const brellaCanopyProtected = Boolean(opts?.brellaCanopyOpen);
   const justReleasedCharge = isCharge && st.prevCharging && !charging;
   st.prevCharging = charging;
 
@@ -535,7 +536,7 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
           }
         }
       } else if (shotBlocked || (needPeekOut && isLobOrBrawl)) {
-        if (shotBlocked && it && !chargeProtected) {
+        if (shotBlocked && it && !chargeProtected && !brellaCanopyProtected) {
           it.fire = false;
           st.suppressFire = true;
         }
@@ -547,8 +548,8 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
         }
       }
     } else if (shotBlocked || (needPeekOut && isLobOrBrawl)) {
-      // Direct-fire wall-clip or aim-ray corner-clip: suppress fire (except protected charge).
-      if (shotBlocked && it && !chargeProtected) {
+      // Direct-fire wall-clip or aim-ray corner-clip: suppress fire (except protected charge / open brella canopy).
+      if (shotBlocked && it && !chargeProtected && !brellaCanopyProtected) {
         it.fire = false;
         st.suppressFire = true;
       }

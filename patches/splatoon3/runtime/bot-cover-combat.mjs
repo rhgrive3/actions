@@ -128,6 +128,10 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
   if (profile && enBallistics) {
     const lobRes = evaluateLobClearance(G, actor, snap.pos, profile, snap, brain._coverTick | 0);
     snap.canLobOverCover = Boolean(lobRes?.canLob);
+    if (lobRes?.canLob && snap.muzzleClear === false && Number.isFinite(lobRes.lobPitch) && brain.mode === 'fight' && !brain._footPaint) {
+      outPitch = Math.max(outPitch, lobRes.lobPitch);
+      aimModified = true;
+    }
   } else {
     snap.canLobOverCover = false;
   }
@@ -147,6 +151,7 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
     _peekOpts.isTowerRider = isTowerRider;
     _peekOpts.isObjectiveCarrier = isObjectiveCarrier;
     _peekOpts.holdHighGround = Boolean(brain._terrainHoldHighGround);
+    _peekOpts.brellaCanopyOpen = isBrellaCanopy;
     evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile, _peekOpts);
   }
 
@@ -179,6 +184,7 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
       brain._lobChargeHoldT = (brain._lobChargeHoldT || 0) + stepDt;
     } else {
       it.fire = false;
+      if (wr?.charging) it.squid = true;
     }
   } else if (!actor.weaponRunner?.charging || isPreChargeHide) {
     brain._lobChargeHoldT = 0;
@@ -220,7 +226,8 @@ export function botCoverPreTailClearance(brain, G, actor, dt, move, it, explicit
     var wallAdjusted = clampCombatMoveClearance(brain, G, actor, move, it, stepDist, dt, isTowerRider);
   }
   // Final anti-jitter strafe damper right before _tail(); preserves active wall/corner escapes & dodge rolls.
-  if (isEnabled('ballistics') && !isTowerRider && brain.mode === 'fight' && brain._perception?.hasTarget && !it.jump && !actor.weaponRunner?.rolling) {
+  const isPathFollowing = Boolean(brain.path && brain.pi < brain.path.length && brain._combatDirectTarget !== brain.target);
+  if (isEnabled('ballistics') && !isTowerRider && !isPathFollowing && brain.mode === 'fight' && brain._perception?.hasTarget && !it.jump && !actor.weaponRunner?.rolling) {
     applyAntiJitterDamping(brain, dt, move, brain._perception, actor, Boolean(wallAdjusted || brain._terrainHoldHighGround));
   }
 }

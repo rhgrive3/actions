@@ -129,6 +129,9 @@ export function evaluateElevationPosture(brain, G, actor, snap, move, dist, effe
   if ((brain._terrainHoldReleaseCd || 0) > 0) {
     brain._terrainHoldReleaseCd = Math.max(0, brain._terrainHoldReleaseCd - safeDt);
   }
+  if (Number.isFinite(brain._coverTick)) {
+    brain._terrainFlipDecayTick = brain._coverTick | 0;
+  }
   if ((brain._terrainStrafeFlipCd || 0) > 0) {
     brain._terrainStrafeFlipCd = Math.max(0, brain._terrainStrafeFlipCd - safeDt);
   }
@@ -427,7 +430,11 @@ export function clampCombatMoveClearance(brain, G, actor, move, it, stepDist, dt
   if (isTowerRider === true || !brain || !actor?.pos || !move || !actor.grounded) return false;
   const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 0;
   if ((brain._wallHoldT || 0) > 0) brain._wallHoldT = Math.max(0, brain._wallHoldT - safeDt);
-  if ((brain._terrainStrafeFlipCd || 0) > 0) brain._terrainStrafeFlipCd = Math.max(0, brain._terrainStrafeFlipCd - safeDt);
+  const flipNotDecayedThisTick = !Number.isFinite(brain._coverTick) || brain._terrainFlipDecayTick !== (brain._coverTick | 0);
+  if (flipNotDecayedThisTick && (brain._terrainStrafeFlipCd || 0) > 0) {
+    if (Number.isFinite(brain._coverTick)) brain._terrainFlipDecayTick = brain._coverTick | 0;
+    brain._terrainStrafeFlipCd = Math.max(0, brain._terrainStrafeFlipCd - safeDt);
+  }
 
   const mlSq = move.x * move.x + move.z * move.z;
   if (mlSq < 0.01) return false;

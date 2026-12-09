@@ -154,7 +154,7 @@ function isNavNonNegative(nav, isStandardGraph) {
   return ok;
 }
 
-function towerApproachPath(brain, target, engine, G, frame, jumpHeight, nativeTower) {
+export function towerApproachPath(brain, target, engine, G, frame, jumpHeight, nativeTower) {
   const source = nativeTower?.approach?.(brain, target, engine, G) ?? null;
   if (source !== null) return source;
   const nav = G?.nav, actor = brain.a;
@@ -207,7 +207,7 @@ function towerApproachPath(brain, target, engine, G, frame, jumpHeight, nativeTo
   let best = null;
   for (let ci = 0; ci < candidates.length; ci++) {
     const c = candidates[ci];
-    if (best && nonNegativeRouteCosts && c.lowerScore >= best.score) {
+    if (best && nonNegativeRouteCosts && c.lowerScore > best.score) {
       if (c.id !== start) break;
       continue;
     }
@@ -239,7 +239,7 @@ function towerApproachPath(brain, target, engine, G, frame, jumpHeight, nativeTo
       }
     }
     const score = routeCost + lowerScore;
-    if (!best || score < best.score) best = { path, node, score };
+    if (!best || score < best.score || (score === best.score && c.order < best.order)) best = { path, node, score, order: c.order };
   }
   if (!best) return false;
   brain.path = best.path;
@@ -790,18 +790,25 @@ export function installRankedBots(api = {}) {
     const savedRankedGoal = this.goal;
     const savedRankedRepath = this.repath;
     const savedJumpCd = this.jumpCd;
+    const savedDodgeCd = this.dodgeCd;
     const savedWallHoldT = this._wallHoldT;
     const savedTerrainStrafeFlipCd = this._terrainStrafeFlipCd;
 
     const carrier = engine.mode === 'rainmaker' && engine.rule?.state?.carrier === actorId(actor);
     this._rankedCarrier = carrier;
+    const preFrameNow = engine.frame || { actors: [], inputs: {} };
+    const preRowNow = frameActor(actor, preFrameNow);
+    const preGoalNow = engine.rule?.botGoal?.(preRowNow, preFrameNow);
+    if (preGoalNow) {
+      this._rankedAction = preGoalNow.action || null;
+      this._rankedObjectiveCarry = carrier || preGoalNow.action === 'carry' || preGoalNow.action === 'ride' || preGoalNow.action === 'barrier';
+    }
     const hpMaxPre = G?.PLAYER?.hp || 100;
     const preHpFrac = (Number.isFinite(actor.hp) ? actor.hp : hpMaxPre) / hpMaxPre;
     this._rankedRetreatBlockT = Math.max(0, (this._rankedRetreatBlockT || 0) - dt);
     let blockNativeRetreat = false;
     if (this.mode === 'retreat' || preHpFrac < 0.34) {
-      const preFrame = engine.frame || { actors: [], inputs: {} };
-      const preGoal = engine.rule?.botGoal?.(frameActor(actor, preFrame), preFrame);
+      const preGoal = preGoalNow;
       const preObjLocked = Boolean(preGoal && (preGoal.action === 'carry' || preGoal.action === 'ride'
         || preGoal.action === 'barrier' || (preGoal.action === 'paint' && preHpFrac >= 0.25)));
       const preCanRetreat = !carrier && !preObjLocked && preHpFrac < 0.34
@@ -843,9 +850,9 @@ export function installRankedBots(api = {}) {
     // A screened native wall/drop transition owns ordinary inputs until actual
     // touchdown. Objective steering resumes after that physical transition.
     if (G.level?.native && this._nativeTraversalHandled) return result;
-    const frame = engine.frame || { actors: [], inputs: {} };
-    let rowForGoal;
-    const goal = engine.rule?.botGoal?.((rowForGoal = frameActor(actor, frame)), frame);
+    const frame = preFrameNow;
+    const rowForGoal = preRowNow;
+    const goal = preGoalNow;
     if (!goal) {
       if (nativeTail && typeof oldTail === 'function') oldTail.apply(this, nativeTail);
       return result;
@@ -938,7 +945,8 @@ export function installRankedBots(api = {}) {
     this.jumpCd = Number.isFinite(savedJumpCd) ? savedJumpCd - dt : savedJumpCd;
     this._wallHoldT = savedWallHoldT;
     this._terrainStrafeFlipCd = savedTerrainStrafeFlipCd;
-    if (actor.intent) actor.intent.jump = false;
+    const dodgedThisTick = Number.isFinite(this.dodgeCd) && Number.isFinite(savedDodgeCd) && this.dodgeCd > savedDodgeCd;
+    if (actor.intent && !dodgedThisTick) actor.intent.jump = false;
     botCoverResetSteerState(this);
     if (savedRankedPath && savedRankedPath === this._rankedPathRef) {
       this.path = savedRankedPath;

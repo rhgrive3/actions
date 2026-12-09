@@ -3,13 +3,15 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
   botCoverPostCombat,
+  botCoverPreTailClearance,
   botCoverRankedDuelParams,
   botCoverTailFireGuard,
   botCoverResetSteerState,
 } from '../runtime/bot-cover-combat.mjs';
 import { evaluateCoverPeek } from '../runtime/bot-cover-peek.mjs';
-import { evaluateElevationPosture, selectTacticalRetreatGoal } from '../runtime/bot-cover-terrain.mjs';
-import { deriveCombatBallistics, applyAntiJitterDamping, evaluateLobClearance } from '../runtime/bot-cover-ballistics.mjs';
+import { evaluateElevationPosture, clampCombatMoveClearance, selectTacticalRetreatGoal } from '../runtime/bot-cover-terrain.mjs';
+import { deriveCombatBallistics, applyAntiJitterDamping, evaluateLobClearance, evaluateCoverBombTactic, computeRankedDuelMaxDist } from '../runtime/bot-cover-ballistics.mjs';
+import { checkLiveMuzzleWallClip } from '../runtime/bot-cover-perception.mjs';
 
 function makeVec(x = 0, y = 0, z = 0) {
   return {
@@ -471,4 +473,149 @@ test('R4-14: evaluateCoverPeek clears stale hasPeek/hasHide on occluder change &
   const profile = deriveCombatBallistics(actor.weapon);
   const st = evaluateCoverPeek(brain, G, actor, 1 / 60, makeVec(0, 0, 0), { fire: false }, snap, profile, { isRanked: true });
   assert.equal(st.state, 'PEEK_OUT', 'Stringer with no valid hide spot behind cover must fall back to PEEK_OUT');
+});
+
+test('R4-15: computeRankedDuelMaxDist caps charger reach by realRange (prevents Squiffer out-of-range stall)', () => {
+  const squiffer = {
+    id: 's3-charger-quick',
+    rangeMax: 16.765,
+    catalogRecord: {
+      family: 'charger',
+      matchmakingRange: 18.5,
+      parameters: { MoveParam: { DistanceFullCharge: 16.765 } },
+    },
+  };
+  const profile = deriveCombatBallistics(squiffer);
+  assert.equal(profile.realRange, 16.765);
+  const res = computeRankedDuelMaxDist(16, profile, { visible: true, muzzleClear: true, dist: 18.0 }, 'paint', 18.0);
+  assert.ok(res.maxDist <= 16.765 * 1.02 + 1e-6, `expected maxDist <= 17.10, got ${res.maxDist}`);
+  assert.equal(res.anchorHoldOnly, false, 'target at 18.0m is beyond real range and must not hold position');
+});
+
+test('R4-16: open Brella canopy survives wall-clip guard, lob clearance syncs outPitch, and expired Stringer charge cancels via squid', () => {
+  // 1. Open unlaunched Brella canopy must not be closed by peek shotBlocked guard
+  const G = {
+    PLAYER: { hp: 100, inkMax: 100 },
+    physics: { los: () => false, segment: (_a, _b, out) => { out.hit = true; out.dist = 1.2; out.normal.set(0, 0, -1); return out; } },
+    level: { groundHeight: () => 0, blocks: [] },
+  };
+  const brellaActor = {
+    alive: true, grounded: true, hp: 100, ink: 100, pos: makeVec(0, 0, 0),
+    weapon: { family: 'brella', range: 10, catalogRecord: { family: 'brella' } },
+    weaponRunner: { catalogState: { canopy: { open: true, launched: false } } },
+  };
+  const itBrella = { fire: true, squid: false };
+  const snapBrella = { hasTarget: true, visible: false, hidden: true, muzzleClear: false, canLobOverCover: false, occluderBlock: -1, pos: makeVec(0, 0, 8), lastSeenPos: makeVec(0, 0, 8), lastSeenAge: 0.2 };
+  botCoverPostCombat({ mode: 'fight', _coverTick: 1 }, G, brellaActor, 1 / 60, makeVec(0, 0, 0), itBrella, 0, 0, 8, 10, false);
+  evaluateCoverPeek({}, G, brellaActor, 1 / 60, makeVec(0, 0, 0), itBrella, snapBrella, deriveCombatBallistics(brellaActor.weapon), { brellaCanopyOpen: true });
+  assert.equal(itBrella.fire, true, 'open unlaunched Brella canopy must keep fire=true under muzzleClear=false');
+
+  // 2. Slosher lob clearance syncs outPitch when muzzleClear=false
+  const lobG = {
+    PLAYER: { hp: 100, inkMax: 100 },
+    physics: {
+      los: (a, b) => a.y > 1.5 || b.y > 1.5,
+      segment: (a, b, out) => {
+        const hitWall = (a.z < 4 && b.z > 4 && Math.min(a.y, b.y) < 1.5);
+        if (out) { out.hit = hitWall; out.dist = hitWall ? 2 : 99; out.normal.set(0, 0, -1); }
+        return { hit: hitWall };
+      },
+    },
+    level: { groundHeight: () => 0 },
+  };
+  const slosherActor = { alive: true, grounded: true, hp: 100, ink: 100, pos: makeVec(0, 0, 2), weapon: { family: 'slosher', projSpeed: 18, grav: 28, range: 14, catalogRecord: { family: 'slosher', matchmakingRange: 14.5 } }, weaponRunner: {} };
+  const slosherBrain = { mode: 'fight', _coverTick: 2, _perception: { hasTarget: true, visible: false, hidden: true, muzzleClear: false, occluderBlock: 0, pos: makeVec(0, 0, 10), lastSeenPos: makeVec(0, 0, 10), lastSeenAge: 0.1 } };
+  const aimRes = botCoverPostCombat(slosherBrain, lobG, slosherActor, 1 / 60, makeVec(0, 0, 0), { fire: true, squid: false }, 0, 0.05, 8, 14, false);
+  assert.ok(aimRes && aimRes.wantPitch >= 0.32, 'lob clearance must raise outPitch to verified lobPitch when muzzleClear=false');
+
+  // 3. Stringer expired _lobChargeHoldT sets it.squid=true to cancel without firing into cover
+  const stringerActor = { alive: true, grounded: true, hp: 100, ink: 100, pos: makeVec(0, 0, 2), weapon: { family: 'stringer', projSpeed: 24, grav: 24, range: 16, catalogRecord: { family: 'stringer' } }, weaponRunner: { charging: true, charge: 0.4 } };
+  const stringerBrain = { mode: 'fight', _coverTick: 3, _lobChargeHoldT: 0.50, _perception: { hasTarget: true, visible: false, hidden: true, muzzleClear: false, canLobOverCover: false, occluderBlock: 0, pos: makeVec(0, 0, 10), lastSeenPos: makeVec(0, 0, 10), lastSeenAge: 0.1 } };
+  const itStringer = { fire: true, squid: false };
+  botCoverPostCombat(stringerBrain, G, stringerActor, 1 / 60, makeVec(0, 0, 0), itStringer, 0, 0, 8, 16, false);
+  assert.equal(itStringer.fire, false);
+  assert.equal(itStringer.squid, true, 'expired lob hold while charging must cancel via squid=true');
+});
+
+test('R4-17: botCoverPreTailClearance skips anti-jitter during path following, and _terrainStrafeFlipCd decays once per tick', () => {
+  // 1. Path-following must not be damped
+  const target = { id: 'e1' };
+  const brain = {
+    mode: 'fight',
+    target,
+    _combatDirectTarget: null,
+    path: [1, 2, 3],
+    pi: 0,
+    _coverTick: 10,
+    _perception: { hasTarget: true, pos: makeVec(0, 0, 10) },
+    _jitterState: { hasPrev: true, dirX: 0, dirZ: 1, latSign: 1, dwellT: 0.1 },
+  };
+  const move = makeVec(0, 0, -1);
+  botCoverPreTailClearance(brain, { physics: {}, level: {} }, { pos: makeVec(0, 0, 0), grounded: true }, 1 / 60, move, { jump: false });
+  assert.equal(move.z, -1, 'path-following move reversal must not be overridden by anti-jitter damper');
+
+  // 2. _terrainStrafeFlipCd single decay per tick across evaluateElevationPosture + clampCombatMoveClearance
+  const brain2 = { _coverTick: 42, _terrainStrafeFlipCd: 0.25 };
+  const snap2 = { visible: true, pos: makeVec(0, 0, 10) };
+  const actor2 = { pos: makeVec(0, 4, 0), grounded: true };
+  evaluateElevationPosture(brain2, {}, actor2, snap2, makeVec(0, 0, 1), 10, 14, 0.05, false, false, null);
+  clampCombatMoveClearance(brain2, {}, actor2, makeVec(0, 0, 1), { jump: false }, 0.5, 0.05, false);
+  assert.ok(Math.abs(brain2._terrainStrafeFlipCd - 0.20) < 1e-6, `expected 0.20s after 1 tick, got ${brain2._terrainStrafeFlipCd}`);
+});
+
+test('R4-18: evaluateCoverBombTactic checks grates (skipGrates=false) and checkLiveMuzzleWallClip checks next dualies hand', () => {
+  // 1. Bomb grate check: los (skipGrates=true) passes, segment(..., false) hits grate
+  const G = {
+    PLAYER: { hp: 100, inkMax: 100 },
+    physics: {
+      los: () => true,
+      segment: (_a, _b, _out, skipGrates) => ({ hit: skipGrates === false }),
+    },
+  };
+  const actor = { alive: true, grounded: true, ink: 100, pos: makeVec(0, 0, 0), weapon: { sub: 'bomb', subInkCost: 70 }, weaponRunner: {} };
+  const snap = { hidden: true, lastSeenPos: makeVec(0, 0, 10), lastSeenAge: 0.3, muzzleClear: false, occluderBlock: 1 };
+  const it = { sub: false, fire: false };
+  const pitch = evaluateCoverBombTactic({ bombCd: 0 }, G, actor, snap, it, 1 / 60);
+  assert.equal(pitch, null, 'cover bomb must not be thrown when grate blocks trajectory (skipGrates=false)');
+
+  // 2. Dualies next-hand check (hand ^ 1)
+  let checkedX = null;
+  const dualG = {
+    physics: {
+      segment: (a) => { checkedX = a.x; return { hit: false }; },
+    },
+  };
+  const dualActor = { pos: makeVec(0, 0, 0), yaw: 0, aimYaw: 0, aimPitch: 0, weapon: { family: 'dualies', range: 12 }, weaponRunner: { hand: 0 } };
+  checkLiveMuzzleWallClip(dualG, dualActor, { aimYaw: 0, aimPitch: 0 }, dualActor.weapon, 8, null);
+  // hand=0 -> next hand is 1 -> lat = -0.18 -> right=(1,0,0) -> x = -0.18 (with rx = -cos(0) = -1, x = +0.18)
+  const dualActor1 = { ...dualActor, weaponRunner: { hand: 1 } };
+  let checkedX1 = null;
+  dualG.physics.segment = (a) => { checkedX1 = a.x; return { hit: false }; };
+  checkLiveMuzzleWallClip(dualG, dualActor1, { aimYaw: 0, aimPitch: 0 }, dualActor1.weapon, 8, null);
+  assert.ok(checkedX !== null && checkedX1 !== null && checkedX !== checkedX1, 'dualies muzzle check must alternate by next hand');
+});
+
+test('R4-19: towerApproachPath preserves enumeration tie-break order under lowerScore pruning', async () => {
+  const { towerApproachPath } = await import('../runtime/ranked/bots.mjs');
+  const actor = { team: 0, pos: { x: 0, y: 0, z: 0 } };
+  const target = { x: 0, y: 0.45, z: 4.0 };
+  // Both node 1 and node 2 have exact same position (0,0,2.0) -> identical lowerScore, routeCost=2 -> exact total score tie.
+  // Even after sorting, node 1 (earlier order=0) must win over node 2 (order=1), and c.lowerScore == best.score must not break early.
+  const nav = {
+    _pathMemo: [],
+    nodes: [
+      { id: 0, x: 0, y: 0, z: 0, nb: [{ to: 1, cost: 2 }, { to: 2, cost: 2 }] },
+      { id: 1, x: 0, y: 0, z: 2.0, nb: [{ to: 0, cost: 2 }] },
+      { id: 2, x: 0, y: 0, z: 2.0, nb: [{ to: 0, cost: 2 }] },
+    ],
+    validIds: [0, 1, 2],
+    nearest: () => 0,
+    withPathMemo: (fn, self, dt) => fn.call(self, dt),
+    path: (s, g) => [s, g],
+  };
+  const brain = { a: actor };
+  const engine = { stage: { tower: { halfSize: 1.4, approachY: 0 } } };
+  const ok = towerApproachPath(brain, target, engine, { nav }, null, 2.0, null);
+  assert.equal(ok, true);
+  assert.equal(brain.goal, 1, 'on exact score tie, earlier enumeration node (1) must win over later node (2)');
 });

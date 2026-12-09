@@ -38,6 +38,7 @@ const SHARP_REVERSAL_COS = -0.3420201433256687; // cos(110 deg)
 const DEFAULT_PROFILE = Object.freeze({
   family: 'shooter',
   effectiveRange: 12,
+  realRange: 12,
   optMin: 4.2,
   optMax: 10.56,
   ballisticKind: 'direct',
@@ -75,6 +76,14 @@ function isSegmentClear(G, a, b) {
   return true;
 }
 
+function isBombSegmentClear(G, a, b) {
+  const phys = G?.physics;
+  if (!phys) return true;
+  if (typeof phys.segment === 'function') return !phys.segment(a, b, undefined, false)?.hit;
+  if (typeof phys.los === 'function') return phys.los(a, b) === true;
+  return true;
+}
+
 /**
  * WeakMap-cached ballistic profile extractor grounded in actual catalog / legacy weapon params.
  */
@@ -102,6 +111,9 @@ export function deriveCombatBallistics(weapon) {
   } else {
     effectiveRange = finitePos(weapon.range ?? weapon.rangeMax, 12);
   }
+  const realRange = family === 'charger'
+    ? finitePos(mp?.DistanceFullCharge ?? weapon.rangeMax ?? weapon.range, effectiveRange)
+    : finitePos(weapon.rangeMax ?? weapon.range, effectiveRange);
 
   // 2. Blast radius (meters)
   let blastRadius = 0;
@@ -213,6 +225,7 @@ export function deriveCombatBallistics(weapon) {
   const profile = Object.freeze({
     family,
     effectiveRange,
+    realRange,
     optMin,
     optMax,
     ballisticKind,
@@ -459,7 +472,7 @@ export function evaluateCoverBombTactic(brain, G, actor, snap, it, dt) {
       const nz = az + uz * (vh * t);
       _p0.x = px; _p0.y = py; _p0.z = pz;
       _p1.x = nx; _p1.y = ny; _p1.z = nz;
-      if (!isSegmentClear(G, _p0, _p1)) {
+      if (!isBombSegmentClear(G, _p0, _p1)) {
         clear = false;
         break;
       }
@@ -610,7 +623,10 @@ export function computeRankedDuelMaxDist(baseDist, profile, snap, action, distAr
     return _duelOut;
   }
 
-  const scaled = Math.max(safeBase, Math.min(28, profile.effectiveRange * 1.02));
+  const capRange = Number.isFinite(profile.realRange) && profile.realRange > 0
+    ? Math.min(profile.effectiveRange, profile.realRange)
+    : profile.effectiveRange;
+  const scaled = Math.max(safeBase, Math.min(28, capRange * 1.02));
   const dist = Number.isFinite(distArg) ? distArg : (Number.isFinite(snap.dist) ? snap.dist : 0);
   _duelOut.maxDist = scaled;
   _duelOut.anchorHoldOnly = dist > safeBase && dist <= scaled;

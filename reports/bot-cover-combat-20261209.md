@@ -6,7 +6,8 @@
 - **PR #2089 独立検証基盤**: `3ac75e314aff9a3487adf0783dfe1e2ca1f84355`
 - **PR #2091 参照用 (読み取り専用)**: `36b919562bccaef7e7c2c4da8c34796628e556b6`
 - **PR #2093 参照用 (読み取り専用)**: `1b4d655b7b4cdbc9d0f1511d707d7c160807bc58`
-- **本ブランチ コード最終 HEAD**: `6511a19e9b5e29969fc8be194db4e31c51598515`
+- **ベンチマーク計測時コード HEAD**: `6511a19e9b5e29969fc8be194db4e31c51598515`（ABBA CPU / holdout 計測実施）
+- **PR #2095 レビュー修正後**: `R4-15`〜`R4-19` 追加・144/144 テスト合格（下記「7. PR #2095 レビュー指摘対応」参照）
 - **検証基盤ハッシュ (`harnessSha256`)**: `141cff166ca2e1cc687eb7f5095c594c1ca88ba67f73f0463907182ac100c422`
 - **実行環境**: Node `v22.23.5` (`/home/spark/node22/bin/node --experimental-vm-modules`), Linux x64, 2 vCPU
 
@@ -89,7 +90,24 @@
 
 ## 6. テスト・品質ゲート・互換性チェック
 - `npm run check:patches`: **PASS** (`INKWAVE quick checks OK: upstream compatible; reference 11.3.0`)
-- 回帰・契約テスト（`/home/spark/node22/bin/node --experimental-vm-modules --test`）: **139 / 139 PASS**
+- 回帰・契約テスト（`/home/spark/node22/bin/node --experimental-vm-modules --test`）: **144 / 144 PASS**（`6511a19e9` 時点 139/139 PASS ＋ PR #2095 レビュー修正後 `R4-15`〜`R4-19` 追加で 144/144 PASS）
 - `#2091` (`36b919562`) / `#2093` (`1b4d655b7`) 読み取り専用 `git merge-tree --write-tree` 互換性確認:
   - `#2091`: `patches/splatoon3/runtime/ranked/bots.mjs` でコンフリクト（統合時の手動マージ要）
   - `#2093`: `patches/splatoon3/runtime/ranked/bots.mjs` と `reports/inkwave-splatoon3-behavior-2026-10-02.md` でコンフリクト（統合時の手動マージ要）
+
+## 7. PR #2095 自動レビュー指摘（Devin Review / HeyDeer）対応ログ
+- **対応済（10 件）**:
+  - **D1 (`bot-cover-ballistics.mjs`)**: `realRange`（`DistanceFullCharge ?? rangeMax ?? range`）を保持し、`computeRankedDuelMaxDist` で実射程上限を適用（スクイックリン等の実射程外停止を防止）。
+  - **D2 (`bot-cover-combat.mjs`)**: 経路追従中（`brain.path && brain.pi < brain.path.length && brain._combatDirectTarget !== brain.target`）は `applyAntiJitterDamping` をバイパス。
+  - **D4 (`bot-cover-combat.mjs` / `bot-cover-peek.mjs`)**: `opts.brellaCanopyOpen` を渡し、展開済み未射出の傘を壁クリップ抑制で閉じないよう修正。
+  - **D5 / H3 (`bot-cover-combat.mjs`)**: `muzzleClear === false && canLobOverCover` 時に検証済み `lobPitch` を `outPitch` へ同期。
+  - **H2 (`bot-cover-combat.mjs`)**: `_lobChargeHoldT >= 0.45` 満了でチャージ中のときは `it.squid = true` を併用し壁への誤発射を回避。
+  - **H5 (`bot-cover-perception.mjs`)**: マニューバー銃口判定を次弾発射側（`hand ^ 1`）に修正。
+  - **H6 (`ranked/bots.mjs`)**: `savedDodgeCd` を比較し、当フレーム発生した被弾回避ジャンプを `steerRanked` 遷移時に維持。
+  - **H7 (`ranked/bots.mjs`)**: `towerApproachPath` の枝刈りを `c.lowerScore > best.score` に緩め、同点時に元の列挙順（`c.order`）を保持。
+  - **H8 (`bot-cover-terrain.mjs`)**: `_terrainFlipDecayTick` により同一ティック内の `_terrainStrafeFlipCd` 二重減算を解消。
+  - **H9 (`ranked/bots.mjs`)**: `preGoalNow` を 1 ティック 1 回だけ評価し `update.call` 前に `_rankedAction` / `_rankedObjectiveCarry` を先行設定。
+  - **H10 (`bot-cover-ballistics.mjs`)**: `evaluateCoverBombTactic` で `isBombSegmentClear` (`skipGrates=false`) を使用し金網衝突を考慮。
+- **対象外・既定仕様（2 件）**:
+  - **H1 (`_perceive` 間引き周期中の `seeTimer`)**: `BotBrain._perceive` の 0.2s 周期仕様に依存するため非改変（追加レイキャストによる CPU 増を回避）。
+  - **D3 / H4 (1 フレームボムリリースとサブ別投擲角)**: リリース制御は編集対象外の `inkwave-public/src/game/bots.js` 側にあるため非改変（金網衝突 H10 のみ対処）。

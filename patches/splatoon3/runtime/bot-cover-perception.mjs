@@ -582,7 +582,7 @@ export function checkLiveMuzzleWallClip(G, actor, brain, weapon, distToTarget, s
 
   const aimYaw = Number.isFinite(brain?.aimYaw) ? brain.aimYaw : (actor.aimYaw || actor.yaw || 0);
   const aimPitch = Number.isFinite(brain?.aimPitch) ? brain.aimPitch : (actor.aimPitch || 0);
-  const hand = family === 'dualies' ? (actor.weaponRunner?.hand ? 1 : 0) : undefined;
+  const hand = family === 'dualies' ? (actor.weaponRunner?.hand ? 0 : 1) : undefined;
   getActorMuzzlePos(actor, aimYaw, w, _liveMuzzle, hand, G);
 
   const cp = Math.cos(aimPitch);
