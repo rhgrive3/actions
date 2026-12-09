@@ -97,11 +97,10 @@ export class BotBrain {
     }
     const tgt = this.target;
     if (tgt && !tgt.alive && !this._targetHidden()) { this.target = null; }
-    // seeTimer is a 1.2 s memory of a sighting, but only a value above 1 means the latest perception tick had a line
-    // of sight. Remember where the enemy was then; once it breaks cover the Bot works from that spot, not from the
-    // enemy's live position behind the wall (no see-through aim, strafing or pursuit).
-    if (this.target && this.seeTimer > 1 + 1e-9) { this.lastSeenPos.copy(this.target.pos); this.hasLastSeen = true; this._lastSeenForm = this.target.form; }
-    else if (!this.target) this.hasLastSeen = false;
+    // lastSeenPos/_lastSeenForm are snapshotted in _perceive() at the moment a perception tick confirms
+    // line of sight. Copying the live position here between perception ticks would let the frozen ghost
+    // drift after the enemy moved behind cover (no see-through aim, strafing or pursuit).
+    if (!this.target) this.hasLastSeen = false;
 
     // ---------------- mode selection (retreat = break line of sight and heal in own ink when losing a duel)
     const inkFrac = a.ink / PLAYER.inkMax;
@@ -410,10 +409,10 @@ export class BotBrain {
 
   // The target is out of sight (not seen by the latest perception tick) and a sighting position is on record.
   // INVARIANT (m3-r7 F4): in soldier mode a non-null target ALWAYS has a sighting on
-  // record. _perceive() is the only soldier-mode place that assigns a target, and
-  // update() copies target.pos into
-  // lastSeenPos (hasLastSeen = true) on the same tick whenever seeTimer > 1, which is
-  // guaranteed right after acquisition (seeTimer = 1.2). Any new code that assigns
+  // record. _perceive() is the only soldier-mode place that assigns a target, and it
+  // snapshots best.pos/best.form into lastSeenPos/_lastSeenForm (hasLastSeen = true)
+  // on the same perception tick whenever line of sight is confirmed (seeTimer = 1.2),
+  // which is guaranteed right after acquisition. Any new code that assigns
   // this.target must uphold this, or _trackedTarget() silently returns the live actor
   // for an unseen enemy and every "legal" ghost read becomes a live-state leak.
   // Exception: _bossTick (Boss Battle mode) assigns this.target = T (boss
@@ -477,6 +476,10 @@ export class BotBrain {
       }
       this.seeTimer = 1.2;
       this.lostTimer = 0;
+      // Snapshot the sighting HERE, at the perception tick that had a line of sight. Copying the
+      // live position in update() between perception ticks would let the frozen ghost drift after
+      // the enemy moved behind cover (G2, PR #2099 external review).
+      this.lastSeenPos.copy(best.pos); this.hasLastSeen = true; this._lastSeenForm = best.form;
     } else {
       this.seeTimer -= 0.2;
       if (this.target) {
