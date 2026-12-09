@@ -103,6 +103,7 @@ export function createRankedTacticsTracer({ actors = [], brains = [], G, onEvent
     clamPickup: 0,
     clamPowerCreate: 0,
     clamThrow: 0,
+    clamPass: 0,
     clamScore: 0,
     clamBasketOpen: 0,
     clamMiss: 0,
@@ -153,6 +154,7 @@ export function createRankedTacticsTracer({ actors = [], brains = [], G, onEvent
         case 'clam-pickup': rankedEventCounts.clamPickup++; break;
         case 'clam-power-create': rankedEventCounts.clamPowerCreate++; break;
         case 'clam-throw': rankedEventCounts.clamThrow++; break;
+        case 'clam-pass': rankedEventCounts.clamPass++; break;
         case 'clam-score': rankedEventCounts.clamScore++; break;
         case 'clam-barrier-open':
         case 'clam-basket-open':
@@ -160,6 +162,7 @@ export function createRankedTacticsTracer({ actors = [], brains = [], G, onEvent
           break;
         case 'clam-goal-blocked':
         case 'clam-miss':
+        case 'clam-collision':
         case 'clam-wall-bounce':
           rankedEventCounts.clamMiss++;
           break;
