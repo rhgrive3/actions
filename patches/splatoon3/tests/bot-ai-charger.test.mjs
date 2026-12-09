@@ -267,7 +267,7 @@ test('applyChargerCombat matches pre-charge, aim-hold (zero-alloc), close-range 
   assert.equal(actor.intent.fire, true, 'pre-charges immediately on enemy sighting');
 
   actor.weaponRunner.charging = true;
-  actor.weaponRunner.charge = 0.96;
+  actor.weaponRunner.charge = 1.0;
   const aimFocus1 = applyChargerCombat(brain, {}, actor, 1 / 60, move, {
     family: 'charger', dist: 18, range: 22, dx: 0, dz: 18,
     enemyVisible: true, aimed: true, off: 0.09, inkFrac: 0.8,
