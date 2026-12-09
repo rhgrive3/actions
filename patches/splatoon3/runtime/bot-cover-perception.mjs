@@ -602,7 +602,7 @@ export function checkLiveMuzzleWallClip(G, actor, brain, weapon, distToTarget, s
 
   const ny = isFiniteVec(res.normal) ? Math.abs(res.normal.y) : 0;
   const floorRefY = isFiniteVec(snap?.pos) ? Math.min(actor.pos.y, snap.pos.y) : actor.pos.y;
-  const earlyLedgeLip = res.dist < checkDist - 0.5 && isFiniteVec(res.point) && res.point.y > floorRefY + 0.15;
+  const earlyLedgeLip = res.dist <= 3.5 && res.dist < checkDist - 0.5 && isFiniteVec(res.point) && res.point.y > floorRefY + 0.15;
   const blocked = ny < WALL_NORMAL_Y_MAX || earlyLedgeLip || Boolean(snap && !snap.visible);
   if (blocked && snap) {
     if (ny < WALL_NORMAL_Y_MAX) snap.aimRayClipsWall = true;

@@ -103,7 +103,7 @@ function isLedgeDrop(G, x, z, py, anchorY) {
  *
  * @returns {boolean} true while high-ground hold posture is active.
  */
-export function evaluateElevationPosture(brain, G, actor, snap, move, dist, effectiveRange, dt, isTowerRider = false) {
+export function evaluateElevationPosture(brain, G, actor, snap, move, dist, effectiveRange, dt, isTowerRider = false, isRanked = false, rankedAction = null) {
   if (!brain || !actor?.pos || !move) return false;
   if (isTowerRider === true || actor.alive === false || snap?.hasTarget === false) {
     brain._terrainHoldHighGround = false;
@@ -133,12 +133,17 @@ export function evaluateElevationPosture(brain, G, actor, snap, move, dist, effe
     brain._terrainStrafeFlipCd = Math.max(0, brain._terrainStrafeFlipCd - safeDt);
   }
 
-  // 1. High-ground hold (physics reach gate: effectiveRange >= 11.0, never weapon-family hardcoding)
+  // 1. High-ground hold (physics reach gate: effectiveRange >= 11.0 in Turf/defense;
+  // in Ranked active objective actions, reserve high-ground clamping for long-range anchors >= 15.0m)
+  const isRankedObjPush = Boolean(isRanked && (
+    rankedAction === 'paint' || rankedAction === 'ride' || rankedAction === 'carry' || rankedAction === 'collect' || rankedAction === 'barrier'
+  ));
+  const minHoldRange = isRankedObjPush ? 15.0 : TERRAIN_COMBAT.highGroundMinRange;
   const canHoldHighGround =
     visible &&
     !((brain._terrainHoldReleaseCd || 0) > 0) &&
     dy >= TERRAIN_COMBAT.highGroundMinDy &&
-    effectiveRange >= TERRAIN_COMBAT.highGroundMinRange &&
+    effectiveRange >= minHoldRange &&
     dist <= effectiveRange * TERRAIN_COMBAT.highGroundMaxRangeMult;
 
   if (canHoldHighGround) {
@@ -168,8 +173,8 @@ export function evaluateElevationPosture(brain, G, actor, snap, move, dist, effe
         // Strafe laterally along the ledge tangent to widen the downward sightline.
         const side = brain.strafe === -1 ? -1 : 1;
         move.set(-nz * side * 0.75, 0, nx * side * 0.75);
-      } else if (effectiveRange < TERRAIN_COMBAT.lipAnchorRangeCap) {
-        // Still clipped past 0.85s for a non-anchor: release high-ground hold to reposition.
+      } else if (effectiveRange < TERRAIN_COMBAT.lipAnchorRangeCap || brain._terrainLipClipT > 1.25) {
+        // Still clipped past delay: release high-ground hold briefly so bot repositions instead of permanent lip crab-walk.
         brain._terrainHoldHighGround = false;
         brain._terrainLipClipT = 0;
         brain._terrainAnchorY = NaN;
@@ -351,9 +356,13 @@ export function selectTacticalRetreatGoal(brain, G, actor, snap, outPos) {
       if (!Number.isFinite(my) || my < -100) continue;
 
       let own = 0;
+      let enemy = 0;
       if (canPaint) {
         const st = G.paint.regionStats(cx, gy, cz, 1.4, actor.team, _paintStats);
-        if (st && st.n > 0 && Number.isFinite(st.own)) own = st.own;
+        if (st && st.n > 0) {
+          if (Number.isFinite(st.own)) own = st.own;
+          if (Number.isFinite(st.enemy)) enemy = st.enemy;
+        }
       }
 
       const away = threatPos ? Math.hypot(cx - threatPos.x, cz - threatPos.z) - threatBaseDist : 0;
@@ -371,11 +380,12 @@ export function selectTacticalRetreatGoal(brain, G, actor, snap, outPos) {
         : 0;
 
       const score =
-        endHidden * 10 +
-        midHidden * 5 +
-        own * 4 +
+        endHidden * 7 +
+        midHidden * 3.5 +
+        own * 8 -
+        enemy * 12 +
         clamp(away, -2, 8) * 0.5 +
-        (gy - ay > 0.4 ? 2.5 : 0) -
+        (gy - ay > 0.4 ? 2.0 : 0) -
         r * 0.2;
 
       if (score > bestScore) {

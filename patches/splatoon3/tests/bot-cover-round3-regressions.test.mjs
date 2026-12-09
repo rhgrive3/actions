@@ -20,7 +20,7 @@ test('R3-1: composed bots.js has no tautological Hook 11 wrapper and preserves b
   const raw = readFileSync(new URL('../../../inkwave-public/src/game/bots.js', import.meta.url), 'utf8');
   const composed = adaptBuildSource('src/game/bots.js', raw);
   assert.ok(!composed.includes('{ if (!this._targetHidden()) this._pathTo(this.target.pos, 0.6); }'));
-  assert.ok(composed.includes('botCoverTailFireGuard(this, G, a, it, aimDist);'));
+  assert.ok(composed.includes('botCoverTailFireGuard(this, G, a, it, aimDist, dt);'));
 });
 
 test('R3-2: checkLiveMuzzleWallClip catches high-ground perch horizontal ledge-lip hits (point.y === actor.pos.y)', () => {

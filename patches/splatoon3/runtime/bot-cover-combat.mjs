@@ -45,10 +45,17 @@ function trackBFlags() {
   return f && typeof f === 'object' ? f : null;
 }
 
-function isEnabled(name) {
-  const f = trackBFlags();
-  if (!f || f[name] === undefined) return true;
-  return Boolean(f[name]);
+function isEnabled(name, flags = trackBFlags()) {
+  if (!flags || flags[name] === undefined) return true;
+  return Boolean(flags[name]);
+}
+
+export function botCoverResetSteerState(brain) {
+  if (!brain) return;
+  resetCoverPeekState(brain);
+  brain._terrainHoldHighGround = false;
+  brain._terrainLipClipT = 0;
+  brain._terrainAnchorY = NaN;
 }
 
 function resolveTowerRider(G, actor, brain, explicit) {
@@ -99,10 +106,17 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
     return null;
   }
 
-  const profile = isEnabled('ballistics') ? deriveCombatBallistics(actor.weapon) : null;
+  const flags = trackBFlags();
+  const enPerception = isEnabled('perception', flags);
+  const enBallistics = isEnabled('ballistics', flags);
+  const enCoverPeek = isEnabled('coverPeek', flags);
+  const enTerrain = isEnabled('terrain', flags);
+
+  const profile = enBallistics ? deriveCombatBallistics(actor.weapon) : null;
   const effRange = profile?.effectiveRange || range || 12;
   const isTowerRider = resolveTowerRider(G, actor, brain, false);
-  const isObjectiveCarrier = Boolean(brain._rankedCarrier);
+  const isObjectiveCarrier = Boolean(brain._rankedCarrier || brain._rankedObjectiveCarry);
+  const isBrellaCanopy = Boolean(profile?.family === 'brella' && actor.weaponRunner?.catalogState?.canopyOpen);
 
   let outYaw = wantYaw;
   let outPitch = wantPitch;
@@ -110,7 +124,7 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
 
   // 1. Gated 4-segment parabolic lob clearance (Role 3, 15Hz when !muzzleClear on lob weapons)
   // Acts purely as a permission flag so native lob/blaster aim & ink cadence are preserved.
-  if (profile && isEnabled('ballistics')) {
+  if (profile && enBallistics) {
     const lobRes = evaluateLobClearance(G, actor, snap.pos, profile, snap, brain._coverTick | 0);
     snap.canLobOverCover = Boolean(lobRes?.canLob);
   } else {
@@ -119,18 +133,15 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
 
   // 1b. Exact firing-tick muzzle wall-clip gate for direct-fire weapons (shooter/dualies/splatling-streaming)
   const isDirectNonLob = Boolean(profile && !profile.isLobCapable && profile.ballisticKind !== 'lob' && profile.ballisticKind !== 'airburst');
-  const isChargingHold = Boolean(profile?.isChargeWeapon && actor.weaponRunner?.charging);
-  if (isEnabled('perception') && isDirectNonLob && !isChargingHold && it.fire) {
-    if (!snap.visible) {
-      snap.muzzleClear = false;
-      it.fire = false;
-    } else if (checkLiveMuzzleWallClip(G, actor, brain, actor.weapon, dist, snap)) {
+  const isChargingHold = Boolean((profile?.isChargeWeapon || profile?.family === 'splatana') && actor.weaponRunner?.charging);
+  if (enPerception && isDirectNonLob && !isChargingHold && !isBrellaCanopy && it.fire) {
+    if (!snap.visible || checkLiveMuzzleWallClip(G, actor, brain, actor.weapon, dist, snap)) {
       it.fire = false;
     }
   }
 
   // 2. Unified 4-state Cover & Peek-Shoot-Hide controller (Role 2 + Role 3 charge-peek)
-  if (isEnabled('coverPeek')) {
+  if (enCoverPeek) {
     _peekOpts.isRanked = Boolean(isRanked);
     _peekOpts.isTowerRider = isTowerRider;
     _peekOpts.isObjectiveCarrier = isObjectiveCarrier;
@@ -139,7 +150,7 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
   }
 
   // 3. Event-driven 2-pitch x 4-seg cover bomb (Role 3, lostTimer 0.15..1.25s)
-  if (isEnabled('ballistics') && !it.fire && !actor.weaponRunner?.charging && !brain._bombAim) {
+  if (enBallistics && !it.fire && !actor.weaponRunner?.charging && !brain._bombAim) {
     const bombPitch = evaluateCoverBombTactic(brain, G, actor, snap, it, dt);
     if (Number.isFinite(bombPitch) && it.sub) {
       outPitch = bombPitch;
@@ -148,23 +159,25 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
   }
 
   // 4. Elevation posture & high-ground anchorY ledge-drop clamp (Role 4)
-  if (isEnabled('terrain')) {
-    evaluateElevationPosture(brain, G, actor, snap, move, dist, effRange, dt, isTowerRider);
+  if (enTerrain) {
+    evaluateElevationPosture(brain, G, actor, snap, move, dist, effRange, dt, isTowerRider, Boolean(isRanked), brain._rankedAction || null);
   } else {
     brain._terrainHoldHighGround = false;
   }
 
   // Reject a blocked lob only when the ballistic check cannot find a legal arc.
-  // Retain the existing pressed state for release-triggered charges rather than
-  // accidentally discharging them into the obstruction.
-  if (isEnabled('ballistics') && profile?.isLobCapable && snap.muzzleClear === false && !snap.canLobOverCover && brain.mode === 'fight' && !brain._footPaint) {
+  // Allow close-range roller/brush flicks only when target is actually visible (never blind wall-slams).
+  const isCloseMeleeBrawl = Boolean((profile?.family === 'roller' || profile?.family === 'brush') && snap.visible === true && dist <= 6.5);
+  if (enBallistics && profile?.isLobCapable && !isCloseMeleeBrawl && (snap.muzzleClear === false || !snap.visible) && !snap.canLobOverCover && brain.mode === 'fight' && !brain._footPaint) {
     it.fire = Boolean(actor.weaponRunner?.charging);
   }
 
   // 6. Post-cover final direct-fire wall-clip guard (exact live check when visible; preserve pre-charge behind cover)
   const isPreChargeHide = Boolean(profile?.isChargeWeapon && brain._coverState?.state === 'HIDE');
-  if (isEnabled('perception') && isDirectNonLob && !isChargingHold && !isPreChargeHide && it.fire && (!snap.visible || checkLiveMuzzleWallClip(G, actor, brain, actor.weapon, dist, snap))) {
-    it.fire = false;
+  if (enPerception && isDirectNonLob && !isChargingHold && !isPreChargeHide && !isBrellaCanopy && it.fire) {
+    if (!snap.visible || checkLiveMuzzleWallClip(G, actor, brain, actor.weapon, dist, snap)) {
+      it.fire = false;
+    }
   }
 
   const reservation = brain._coverShotReservation;
@@ -195,8 +208,8 @@ export function botCoverPreTailClearance(brain, G, actor, dt, move, it, explicit
     }
     var wallAdjusted = clampCombatMoveClearance(brain, G, actor, move, it, stepDist, dt, isTowerRider);
   }
-  // Final anti-jitter strafe damper right before _tail(); preserves active wall/corner escapes.
-  if (isEnabled('ballistics') && !isTowerRider && brain.mode === 'fight' && brain._perception?.hasTarget) {
+  // Final anti-jitter strafe damper right before _tail(); preserves active wall/corner escapes & dodge rolls.
+  if (isEnabled('ballistics') && !isTowerRider && brain.mode === 'fight' && brain._perception?.hasTarget && !it.jump && !actor.weaponRunner?.rolling) {
     applyAntiJitterDamping(brain, dt, move, brain._perception, actor, Boolean(wallAdjusted || brain._terrainHoldHighGround));
   }
 }
@@ -216,7 +229,7 @@ export function botCoverRankedDuelParams(brain, baseDist, action, actor, dist) {
     }
   }
   if (isEnabled('coverPeek') && brain._coverState?.holdDuelLock) {
-    if (action !== 'carry' && action !== 'ride' && action !== 'throw' && action !== 'barrier') {
+    if (action !== 'carry' && action !== 'ride' && action !== 'throw' && action !== 'barrier' && action !== 'paint' && action !== 'collect') {
       _duelOut.holdDuelLock = true;
     }
   }
@@ -225,21 +238,27 @@ export function botCoverRankedDuelParams(brain, baseDist, action, actor, dist) {
 }
 
 export function botCoverTailFireGuard(brain, G, actor, it, aimDist, dt = 1 / 60) {
-  if (!isEnabled('perception') || !brain || !G || !actor || !it) return;
+  const flags = trackBFlags();
+  if (!isEnabled('perception', flags) || !brain || !G || !actor || !it) return;
   const snap = brain._perception;
   if (!snap || !snap.hasTarget || !snap.pos) return;
-  const profile = isEnabled('ballistics') ? deriveCombatBallistics(actor.weapon) : null;
+  const profile = isEnabled('ballistics', flags) ? deriveCombatBallistics(actor.weapon) : null;
   if (!profile) return;
   const isDirectNonLob = !profile.isLobCapable && profile.ballisticKind !== 'lob' && profile.ballisticKind !== 'airburst';
   if (!isDirectNonLob) return;
 
-  // Never interfere with foot-paint, Rainmaker carrier charge, refill puddle painting, or pure turf paint
+  // Never interfere with foot-paint, Rainmaker carrier charge, refill puddle painting, pure turf paint, or open Brella canopy
   if (brain._footPaint || brain._rankedCarrier || brain.mode === 'refill' || brain.mode === 'paint') return;
+  if (profile.family === 'brella' && actor.weaponRunner?.catalogState?.canopyOpen) return;
+  // Preserve emergency downward enemy-ink foot clearing
+  if (actor.groundTeam === 2 && (brain.aimPitch || 0) <= -0.22) return;
 
   const dx = snap.pos.x - actor.pos.x;
   const dz = snap.pos.z - actor.pos.z;
   const dist = Math.hypot(dx, dz);
   if (dist < 1.0) return;
+  // Out-of-range downward pathing paint should not be blocked by a distant enemy in the cone
+  if (dist > profile.effectiveRange * 1.12 && (brain.aimPitch || 0) <= -0.10) return;
 
   // Only guard shots roughly aimed toward the target (within ~40 deg horizontal cone)
   const cp = Math.cos(brain.aimPitch || 0);
@@ -285,6 +304,7 @@ export function botCoverTailFireGuard(brain, G, actor, it, aimDist, dt = 1 / 60)
 
   // Non-charge direct-fire (shooter / dualies): exact 1-ray check along final (aimYaw, aimPitch)
   if (!it.fire) return;
+  if (profile.family === 'splatana' && wr?.charging) return;
   if ((!isRankedMode && !snap.visible) || checkLiveMuzzleWallClip(G, actor, brain, actor.weapon, guardDist, wallClipSnap)) {
     it.fire = false;
   }

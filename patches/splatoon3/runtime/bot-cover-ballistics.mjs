@@ -328,7 +328,7 @@ export function evaluateLobClearance(G, actor, targetPos, profile, snap, nowTick
     const uz = dz * invHd;
 
     if (profile.ballisticKind === 'airburst') {
-      // Blaster airburst: shell flies straight to min(hd, effectiveRange) and bursts with blastRadius
+      // Blaster airburst: test straight burst, over-cover top burst (+0.95m), and left/right edge splash offsets
       const blastR = profile.blastRadius > 0 ? profile.blastRadius : 2.2;
       const maxReach = profile.effectiveRange + blastR * 0.85;
       if (hd <= maxReach) {
@@ -355,7 +355,8 @@ export function evaluateLobClearance(G, actor, targetPos, profile, snap, nowTick
       }
     } else if (hd <= profile.effectiveRange * 1.12) {
       // Parabolic lob (Slosher, Roller vertical flick, Stringer):
-      // Strictly tests the real lower ballistic arc (weapons.js:884-892) with a small +0.08 rad lob margin.
+      // Strictly tests the real lower ballistic arc (weapons.js:884-892) with +0.08 rad margin,
+      // plus a modest +0.16 rad arc (capped at 0.62 rad) that still respects real slosher ceiling (~2.0m).
       const g = profile.grav > 0 ? profile.grav : 28;
       const vMax = Number.isFinite(profile.projSpeed) && profile.projSpeed > 1 ? profile.projSpeed : 18;
       const base = solveLobPitch(hd, dy, vMax, g);
@@ -363,6 +364,19 @@ export function evaluateLobClearance(G, actor, targetPos, profile, snap, nowTick
       if (testParabolicLob(G, ax, muzzleY, az, ux, uz, hd, targetY, base.speed, g, p1)) {
         canLob = true;
         lobPitch = p1;
+      } else {
+        const p2 = clamp(base.pitch + 0.16, 0.42, 0.62);
+        if (Math.abs(p2 - p1) >= 0.05) {
+          const ca = Math.cos(p2);
+          const den = 2 * ca * ca * (hd * Math.tan(p2) - dy);
+          if (den > 1e-3) {
+            const reqV = Math.sqrt((g * hd * hd) / den);
+            if (reqV <= vMax * 1.02 && testParabolicLob(G, ax, muzzleY, az, ux, uz, hd, targetY, Math.min(vMax, Math.max(5.5, reqV)), g, p2)) {
+              canLob = true;
+              lobPitch = p2;
+            }
+          }
+        }
       }
     }
   }
@@ -406,7 +420,8 @@ export function evaluateCoverBombTactic(brain, G, actor, snap, it, dt) {
   const subCost = Number.isFinite(actor.weapon?.subInkCost)
     ? actor.weapon.subInkCost
     : (SUB_DEFAULT_COSTS[subId] ?? 70);
-  if (!(ink > subCost + 8)) return null;
+  if (!(ink >= Math.max(subCost + 18, 82))) return null;
+  if (snap.muzzleClear === true && snap.occluderBlock < 0) return null;
 
   const ax = actor.pos.x;
   const ay = actor.pos.y;
@@ -510,6 +525,14 @@ export function applyAntiJitterDamping(brain, dt, move, snap, actor, wallAdjuste
     const tdx = tPos.x - aPos.x;
     const tdz = tPos.z - aPos.z;
     const tl = Math.hypot(tdx, tdz);
+    if (tl < 3.5) {
+      // Close-quarters CQC: crossing past an opponent naturally flips lateral sign; do not lock movement.
+      st.hasPrev = true;
+      st.dirX = nx;
+      st.dirZ = nz;
+      st.dwellT = 0;
+      return false;
+    }
     if (tl > 0.25) {
       tx = tdx / tl;
       tz = tdz / tl;
