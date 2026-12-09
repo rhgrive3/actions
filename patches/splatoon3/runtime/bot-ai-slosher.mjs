@@ -283,7 +283,10 @@ function getSlosherState(brain, actor) {
   }
   const life = typeof actor?.netLife === 'number' && Number.isFinite(actor.netLife) ? actor.netLife : null;
   if (life !== null) {
-    if (st.life !== null && st.life !== life) {
+    // m6-leak: #2092 life-reset was written for the target explosher only.
+    // Non-target sloshers (e.g. s3-slosher-double) must keep the pre-#2092
+    // behaviour where combat latch/edge state persists across lives.
+    if (st.life !== null && st.life !== life && resolveSlosherArchetype(actor?.weapon)?.key === 'explosher') {
       st.disengageT = 0;
       st.combatRefillLatch = false;
       st.prevCombatCd = 0;
@@ -421,13 +424,16 @@ export function applySlosherCombat(brain, G, actor, dt, move, ctx) {
   if (!it || !wr) return null;
 
   const st = getSlosherState(brain, actor);
+  // m6-leak: the alive/mode early-return terms are #2092 target (explosher)
+  // behaviour. Non-target sloshers keep the pre-#2092 guard exactly.
+  const isExplosherGuard = resolveSlosherArchetype(w)?.key === 'explosher';
   if (
-    actor.alive === false ||
+    (isExplosherGuard && actor.alive === false) ||
     actor.superJumpState ||
     actor.climbing ||
     !specialAllowsMain(actor) ||
     it.special ||
-    (brain.mode && brain.mode !== 'fight')
+    (isExplosherGuard && brain.mode && brain.mode !== 'fight')
   ) {
     st.combatRefillLatch = false;
     st.secondWaveT = 0;
