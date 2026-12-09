@@ -298,3 +298,42 @@ test('HT-11: recentLockPoint ignores unseen death of the remembered target', () 
   driveRangedSpecial(c);
   assert.equal(intent.special, true, 'remembered lock point must survive unseen death (no .alive learning)');
 });
+
+// HT-12 (m3-ext G2, PR #2099 external review): lastSeenPos/_lastSeenForm must be
+// snapshotted inside _perceive() at the perception tick that confirms line of
+// sight — NOT copied from the enemy's live position between perception ticks.
+// If the enemy moves behind cover after being seen, the frozen ghost must stay
+// at the sighting spot until the next perception tick.
+test('HT-12: lastSeen snapshot freezes at the sighting tick, not the live position', () => {
+  const enemy = makeEnemy([10, 0, 0], 'kid');
+  const local = { id: 'bot', team: 0, alive: true, pos: new THREE.Vector3(0, 0, 0), weapon: { id: 'shooter' } };
+  let losNow = true;
+  const G = { actors: [local, enemy], physics: { los: () => losNow } };
+  const brain = composeBrain(G);
+  Object.assign(brain, {
+    a: local, diff: DIFFICULTY.normal, target: null,
+    seeTimer: 0, lostTimer: 0, react: 0, repath: 10, acqT: 10, acqSignY: 0, acqSignP: 0,
+    hasLastSeen: false, lastSeenPos: new THREE.Vector3(), _lastSeenForm: 'kid',
+  });
+  // Tick 1: perception tick sees the enemy at (10,0,0) -> snapshot taken there.
+  brain._perceive();
+  assert.equal(brain.hasLastSeen, true, 'sighting must record lastSeenPos in _perceive');
+  assert.ok(Math.abs(brain.lastSeenPos.x - 10) < 1e-9 && Math.abs(brain.lastSeenPos.z) < 1e-9,
+    `snapshot must be at the sighting spot (10,0,0), got (${brain.lastSeenPos.x},${brain.lastSeenPos.z})`);
+  // Enemy runs behind cover: live position jumps to (20,0,0), LOS gone.
+  enemy.pos.set(20, 0, 0);
+  enemy.form = 'squid';
+  losNow = false;
+  brain._perceive(); // seeTimer 1.2 -> 1.0: now hidden
+  assert.ok(brain._targetHidden(), 'target must be hidden after LOS breaks');
+  const ghost = brain._trackedTarget();
+  assert.ok(Math.abs(ghost.pos.x - 10) < 1e-9 && Math.abs(ghost.pos.z) < 1e-9,
+    `ghost must stay at the sighting spot (10,0,0), not drift to live (20,0,0); got (${ghost.pos.x},${ghost.pos.z})`);
+  assert.equal(ghost.form, 'kid', 'ghost form must be the frozen sighting form, not live squid');
+  // Control: a fresh sighting at a new spot re-snapshots there.
+  enemy.pos.set(15, 0, 0);
+  enemy.form = 'kid';
+  losNow = true;
+  brain._perceive();
+  assert.ok(Math.abs(brain.lastSeenPos.x - 15) < 1e-9, 'next sighting must re-snapshot at the new spot');
+});
