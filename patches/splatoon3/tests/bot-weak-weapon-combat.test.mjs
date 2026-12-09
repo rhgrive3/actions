@@ -406,3 +406,29 @@ test('Hydra sub guard suppresses a fresh low-ink autobomb but preserves an alrea
     assert.equal(brain._bombAim,aimingSub);
   }
 });
+
+test('Hydra suppresses a queued cover bomb before native tail converts it into a sub press', () => {
+  for (const row of [
+    {id:'s3-spinner-hyper', sub:'autobomb', inkFrac:0.70, charging:false, aimingSub:false, suppressed:true},
+    {id:'s3-spinner-hyper', sub:'autobomb', inkFrac:0.85, charging:false, aimingSub:false, suppressed:false},
+    {id:'s3-spinner-hyper', sub:'autobomb', inkFrac:0.95, charging:true, aimingSub:false, suppressed:true},
+    {id:'s3-spinner-hyper', sub:'autobomb', inkFrac:0.70, charging:false, aimingSub:true, suppressed:false},
+    {id:'s3-spinner-hypershort', sub:'curling', inkFrac:0.95, charging:true, aimingSub:false, suppressed:true},
+    {id:'s3-spinner-quick', sub:'autobomb', inkFrac:0.70, charging:false, aimingSub:false, suppressed:false},
+  ]) {
+    const actor = {
+      id:90, alive:true, team:0, pos:{x:0,y:0,z:0}, groundTeam:1, hp:100,
+      weapon:{kind:'splatling',catalogRecord:{family:'splatling'},id:row.id,sub:row.sub,range:20},
+      intent:{fire:false,squid:false,sub:false,special:false},
+      weaponRunner:{cooldown:0,charging:row.charging,streaming:false,charge:row.charging?0.5:0,aimingSub:row.aimingSub},
+    };
+    const brain = {react:0,strafeS:0.5,seeTimer:0,lostTimer:0.4,_bombAim:true,_releaseBomb:false,target:{pos:{x:0,y:0,z:10}}};
+    botWeakWeaponCombat(brain,{},actor,1/60,makeMove(),{
+      family:'splatling',dist:10,range:20,dx:0,dz:10,dy:0,enemyVisible:false,
+      aimed:false,off:0.01,inkFrac:row.inkFrac,idealYaw:0,idealPitch:0,wantYaw:0,wantPitch:0
+    });
+    assert.equal(brain._bombAim,!row.suppressed,JSON.stringify(row));
+    assert.equal(actor.intent.sub,false,'no input press is introduced by suppression');
+    assert.equal(brain._releaseBomb,false);
+  }
+});
