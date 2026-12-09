@@ -50,12 +50,13 @@ export const TARGET_RANKED_PAIRS_PER_MODE = 32;
 export const EXTERNAL_STAT_INK_REFERENCE = Object.freeze({
   status: 'unpinned_in_repo',
   source: 'stat.ink',
-  url: null,
-  gameVersion: null,
-  periodStart: null,
-  periodEnd: null,
+  url: 'https://stat.ink/entire/weapons3',
+  seasonReferenceUrl: 'https://stat.ink/entire/weapons3/regular/nawabari?xp=2&season=17',
+  gameVersion: 'Splatoon 3 (Season 17 / 2026-12 observed; unpinned in repo)',
+  periodStart: '2026-09-01',
+  periodEnd: '2026-12-09',
   anchorWeapon: 'Splattershot (1.00x)',
-  note: 'No numeric stat.ink table or pinned Splatoon 3 version/period exists in-repo (only a comment in bot-ai-weapon-turf-overrides.mjs:1-2). Strictly separated from in-game fixed/dynamic shooter ratios.',
+  note: 'External stat.ink reports 3-min human Turf War / 5-min Ranked battles (uploader excluded, 7 players/battle). No numeric stat.ink table is committed in-repo (only a comment in bot-ai-weapon-turf-overrides.mjs:1-2). Strictly separated from INKWAVE 90s headless bot fixed-baseline and dynamic same-match shooter ratios.',
 });
 
 export const PRE_REGISTERED_CRITERIA = Object.freeze({
