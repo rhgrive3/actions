@@ -515,6 +515,9 @@ function findPassTarget(actor, aPos, smallCount, allies, inventories, frame) {
     if (!allyPos) continue;
     const d = distXZ(aPos, allyPos);
     if (d < 3.0 || d > 10.0) continue;
+    // Only pass to an ally currently waiting; no speculative interception.
+    const vel = ally.vel;
+    if (!vel || !Number.isFinite(vel.x ?? vel[0]) || !Number.isFinite(vel.z ?? vel[2]) || Math.hypot(vel.x ?? vel[0],vel.z ?? vel[2]) > 0.6) continue;
     if (typeof frame?.blocked === 'function') {
       try {
         if (frame.blocked([aPos[0], aPos[1] + 1.15, aPos[2]], [allyPos[0], allyPos[1] + 0.9, allyPos[2]]) === true) {
@@ -767,7 +770,8 @@ export function getClamsPlan(ctx) {
         claimedClams.add(clam.id);
         const cPos = pos3(clam.pos);
         pushUsed(used, cPos);
-        const collectPos = navCache?.nearestPlayable?.(cPos) || cPos;
+        const snapped = navCache?.nearestPlayable?.(cPos);
+        const collectPos = snapped && Math.hypot(snapped[0]-cPos[0],snapped[1]-cPos[1],snapped[2]-cPos[2]) <= 0.7 ? snapped : cPos;
         return {
           goal: { pos: collectPos, action: 'collect', aim: cPos.slice() },
           duelMaxDist: 15,
