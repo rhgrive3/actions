@@ -568,7 +568,8 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
           it.fire = false;
           st.suppressFire = true;
         }
-        if (needPeekOut && st.occluderBlock >= 0 && selectPeekEdge(st, G, actor, threatPos, st.occluderBlock, st.edgeSide, opts)) {
+        const peekCooldownActive = st.occluderBlock >= 0 && st.occluderBlock === st.failedPeekBlock && (st.failedPeekCooldown || 0) > 0;
+        if (needPeekOut && !sameFloorCqb && st.occluderBlock >= 0 && !peekCooldownActive && selectPeekEdge(st, G, actor, threatPos, st.occluderBlock, st.edgeSide, opts)) {
           st.state = 'PEEK_OUT';
           st.stateT = 0;
           st.flankTried = false;

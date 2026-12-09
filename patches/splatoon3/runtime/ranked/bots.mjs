@@ -793,7 +793,7 @@ export function installRankedBots(api = {}) {
       || (goal.action === 'throw' && !reachableClamThrow));
     // Refill owns its swim/paint cycle until the native controller releases it.
     // Replacing it with an objective fire input strands an empty tank on land.
-    const refill = !carrier && this.mode === 'refill';
+    const refill = !carrier && !reachableClamThrow && this.mode === 'refill';
     const retreat = !carrier && !reachableClamThrow && this.mode === 'retreat';
     const zonesCombat = engine.mode === 'zones' && (goal.action === 'paint' || goal.action === 'defend');
     const baseDuelMaxDist = zonesCombat ? 12 : 16;

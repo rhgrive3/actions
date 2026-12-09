@@ -411,6 +411,7 @@ export function botCoverTailFireGuard(brain, G, actor, it, aimDist, dt = 1 / 60)
       return;
     }
     brain._splatlingWallClipT = 0;
+    const lobStep5OwnsHold = Boolean(profile.isLobCapable && brain.mode === 'fight' && !brain._footPaint && snap.muzzleClear === false && !snap.canLobOverCover);
     if (!it.fire && wr?.charging && (wr.charge ?? 0) > 0) {
       if ((!isRankedMode && !snap.visible) || checkLiveMuzzleWallClip(G, actor, brain, actor.weapon, guardDist, wallClipSnap, false, isRankedObjFire)) {
         if ((brain._chargeHoldWallT ?? 0) < 0.45) {
@@ -434,7 +435,7 @@ export function botCoverTailFireGuard(brain, G, actor, it, aimDist, dt = 1 / 60)
       } else {
         brain._chargeHoldWallT = 0;
       }
-    } else if (!wr?.charging || ((brain._chargeHoldWallT || 0) > 0 && (isRankedMode || snap.visible) && !checkLiveMuzzleWallClip(G, actor, brain, actor.weapon, guardDist, wallClipSnap, false, isRankedObjFire))) {
+    } else if (!wr?.charging || (!lobStep5OwnsHold && (brain._chargeHoldWallT || 0) > 0 && (isRankedMode || snap.visible) && !checkLiveMuzzleWallClip(G, actor, brain, actor.weapon, guardDist, wallClipSnap, false, isRankedObjFire))) {
       brain._chargeHoldWallT = 0;
     }
     return;

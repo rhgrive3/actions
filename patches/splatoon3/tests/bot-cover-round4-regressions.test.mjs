@@ -2210,3 +2210,153 @@ test('R17-C2: PEEK_OUT timeout sets per-block cooldown so OPEN does not immediat
   evaluateCoverPeek(brain, G, actor, 1 / 60, makeMove(), { fire: false, squid: false }, snap, profile);
   assert.equal(brain._coverState.state, 'OPEN', 'OPEN must respect per-block peek cooldown instead of looping PEEK_OUT');
 });
+
+test('R18-A1: Stringer botCoverTailFireGuard does not reset _chargeHoldWallT when straight aimPitch clears a lob-rejected wall', () => {
+  const stringer = makeActor({
+    pos: { x: 0, y: 0, z: 0 },
+    team: 0,
+    hp: 100,
+    ink: 100,
+    weapon: { kind: 'stringer', id: 's3-stringer-normal', range: 18, inkPerShot: 12 },
+    weaponRunner: { charging: true, streaming: false, charge: 0.7 },
+  });
+  const enemy = makeActor({ pos: { x: 0, y: 0, z: 12 }, team: 1 });
+  const G = {
+    physics: {
+      segment(_a, _b, out) {
+        // Straight upward aimPitch ray clears the wall, even though parabolic lob was rejected by Step 5
+        out.hit = false;
+        return out;
+      },
+    },
+  };
+  const brain = {
+    mode: 'fight',
+    aimYaw: 0,
+    aimPitch: 0.35,
+    _coverTick: 20,
+    _chargeHoldWallT: 0.25,
+    _perception: { hasTarget: true, visible: true, muzzleClear: false, canLobOverCover: false, occluderBlock: 5, pos: enemy.pos, lastSeenPos: enemy.pos },
+  };
+  const it = { fire: true, squid: false };
+  botCoverTailFireGuard(brain, G, stringer, it, 12, 1 / 60);
+  assert.equal(brain._chargeHoldWallT, 0.25, 'botCoverTailFireGuard must not reset _chargeHoldWallT owned by Step 5 when canLobOverCover is false');
+});
+
+test('R18-B1: rankedUpdate does not abort reachable Clam Blitz throw when brain.mode === refill', () => {
+  let nativeTailCalled = false;
+  class FakeBotBrain {
+    constructor(actor) {
+      this.a = actor;
+      this.mode = 'refill';
+      this.t = 5.0;
+      this.goal = null;
+      this.path = null;
+      this.pi = 0;
+      this.repath = 0;
+      this.jumpCd = 0;
+      this.noProg = 0;
+      this.seeTimer = 0;
+      this.target = null;
+    }
+    update(dt) {
+      this._tail(dt, makeMove(-1, 0, 0), 0, 0, 0, false, false, false);
+    }
+    _tail(_dt, move) {
+      if (move && move.x === -1) nativeTailCalled = true;
+    }
+    _clearPath() { this.path = null; this.pi = 0; }
+    _pathTo() { this.path = [0, 1]; this.pi = 0; return true; }
+    _steer() { return makeMove(); }
+    _wet() { return false; }
+  }
+  const actor = makeActor({
+    id: 2,
+    team: 0,
+    pos: { x: 0, y: 0, z: 0 },
+    ink: 5,
+    weapon: { kind: 'shooter', range: 12 },
+  });
+  const G = {
+    actors: [actor],
+    nav: {
+      nodes: [{ id: 0, x: 0, y: 0, z: 0 }, { id: 1, x: 0, y: 0, z: 4 }],
+      nearest: () => ({ id: 0, x: 0, y: 0, z: 0 }),
+      path: () => [0, 1],
+    },
+    level: { groundHeight: () => 0, fallDeathY: -10 },
+    physics: { segment: (_a, _b, out) => { out.hit = false; return out; } },
+    match: {
+      ranked: {
+        mode: 'clams',
+        rule: {
+          state: { carrier: null },
+          botGoal: () => ({ action: 'throw', pos: { x: 0, y: 1.5, z: 4 } }),
+        },
+        frame: () => ({}),
+      },
+      rankedWorld: {},
+    },
+  };
+  installRankedBots({ BotBrain: FakeBotBrain, G, PLAYER: { jumpVel: 8.4, gravity: 25 } });
+  const brain = new FakeBotBrain(actor);
+  brain.update(1 / 60);
+  assert.equal(nativeTailCalled, false, 'reachable Clam Blitz throw must not be aborted by refill');
+  assert.equal(brain._rankedAction, 'throw', 'steerRanked should execute the reachable clam throw even in refill mode');
+});
+
+test('R18-C1: OPEN wantPreChargeHide fallback respects failedPeekBlock cooldown and does not loop PEEK_OUT', () => {
+  const charger = makeActor({
+    pos: { x: 0, y: 0, z: 0 },
+    team: 0,
+    hp: 100,
+    ink: 100,
+    weapon: { kind: 'charger', id: 's3-charger-normal', range: 22, inkPerShot: 18 },
+    weaponRunner: { charging: false, streaming: false, charge: 0 },
+  });
+  const enemy = makeActor({ pos: { x: 0, y: 0, z: 12 }, team: 1 });
+  const blk42 = {
+    id: 42,
+    solid: true,
+    center: { x: 0, y: 1.0, z: 2 },
+    half: { x: 1.5, y: 1.0, z: 0.5 },
+    axes: [{ x: 1, y: 0, z: 0 }, { x: 0, y: 1, z: 0 }, { x: 0, y: 0, z: 1 }],
+    aabbMin: { x: -1.5, y: 0, z: 1.5 },
+    aabbMax: { x: 1.5, y: 2.0, z: 2.5 },
+  };
+  const G = {
+    level: {
+      blocks: { 42: blk42 },
+      queryBlocks: () => [],
+      groundHeight: (x, z) => (Math.abs(x) < 1.5 && z < 1.8 ? -50 : 0),
+      fallDeathY: -10,
+    },
+    physics: {
+      segment(a, b, out) {
+        if (Math.abs(a.x) < 1.5 && a.z < 2.0 && b.z > 2.0) {
+          out.hit = true; out.dist = 1.5; out.block = 42; out.normal.set(0, 0, -1);
+          return out;
+        }
+        out.hit = false;
+        return out;
+      },
+    },
+  };
+  const profile = deriveCombatBallistics(charger.weapon);
+  const brain = {
+    mode: 'fight',
+    _coverState: {
+      state: 'OPEN',
+      stateT: 0.1,
+      lockT: 0,
+      edgeSide: 1,
+      occluderBlock: 42,
+      failedPeekBlock: 42,
+      failedPeekCooldown: 1.1,
+      scanCooldown: 0.2,
+    },
+  };
+  const snap = { hasTarget: true, visible: false, muzzleClear: false, canLobOverCover: false, occluderBlock: 42, pos: enemy.pos, lastSeenPos: enemy.pos };
+  evaluateCoverPeek(brain, G, charger, 1 / 60, makeMove(), { fire: false, squid: false }, snap, profile);
+  assert.equal(brain._coverState.state, 'OPEN', 'wantPreChargeHide fallback must respect failedPeekBlock cooldown');
+});
