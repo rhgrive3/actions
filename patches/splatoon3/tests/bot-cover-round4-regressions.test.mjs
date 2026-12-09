@@ -375,3 +375,35 @@ test('R4-12: perception invalidates _lobCache on target switch and findNearbyCov
   const peekSrc = readFileSync(new URL('../runtime/bot-cover-peek.mjs', import.meta.url), 'utf8');
   assert.ok(peekSrc.includes('st.hasHide = true;\n    st.hasPeek = false;'), 'findNearbyCoverSpot must clear stale hasPeek when switching cover blocks');
 });
+
+test('R4-13: ranked/bots.mjs avoids 30Hz suppressed-retreat oscillation and avoids double-decaying _wallHoldT/_terrainStrafeFlipCd', () => {
+  const src = readFileSync(new URL('../runtime/ranked/bots.mjs', import.meta.url), 'utf8');
+  assert.ok(src.includes("const wasSuppressedRetreat = this.mode === 'retreat' && !retreating;"), 'must preserve retreat mode across suppressed retreat steerRanked ticks to prevent 30Hz oscillation');
+  assert.ok(src.includes("if (wasSuppressedRetreat) this.mode = 'retreat';"), 'must restore retreat mode after steerRanked when retreat was suppressed');
+  assert.ok(src.includes('if (Number.isFinite(brain._wallHoldT) && brain._wallHoldT > 0) brain._wallHoldT = Math.max(0, brain._wallHoldT - dt);'), 'must decay _wallHoldT exactly once in else branch when preTailClearance does not run');
+});
+
+test('R4-14: evaluateCoverPeek clears stale hasPeek/hasHide on occluder change & failed selectPeekEdge, and allows Stringer OPEN->PEEK_OUT fallback', () => {
+  const peekSrc = readFileSync(new URL('../runtime/bot-cover-peek.mjs', import.meta.url), 'utf8');
+  assert.ok(peekSrc.includes('if (st.occluderBlock !== occluderBlock) { st.hasPeek = false; st.hasHide = false; }'), 'occluder block switch must invalidate cached peek/hide');
+  assert.ok(peekSrc.includes('if (scR === -Infinity && scL === -Infinity) { st.hasPeek = false; st.hasHide = false; return false; }'), 'failed selectPeekEdge must clear stale peek/hide');
+
+  // Behavioral test: Stringer in OPEN with valid peek edge but invalid hide spot enters PEEK_OUT
+  const G = {
+    PLAYER: { hp: 100, inkMax: 100 },
+    physics: {
+      los: (a, b) => Math.abs(a.x) >= 1.2 || Math.abs(b.x) >= 1.2,
+    },
+    level: {
+      // Behind block (z < 1) has pit except at actor's current spot or peek edge x >= 1.5
+      groundHeight: (x, z) => (z < 2.2 && Math.abs(x) < 1.0 ? -50 : 0),
+      blocks: [{ x: 0, y: 1.5, z: 4, w: 2, h: 3, d: 1 }],
+    },
+  };
+  const actor = { alive: true, grounded: true, hp: 100, ink: 100, pos: makeVec(0, 0, 2.5), weapon: { family: 'stringer', range: 16 }, weaponRunner: { charging: false, charge: 0 } };
+  const snap = { hasTarget: true, visible: false, hidden: true, muzzleClear: false, canLobOverCover: false, occluderBlock: 0, pos: { x: 0, y: 0, z: 12.5 }, lastSeenPos: { x: 0, y: 0, z: 12.5 }, lastSeenAge: 0.2 };
+  const brain = {};
+  const profile = deriveCombatBallistics(actor.weapon);
+  const st = evaluateCoverPeek(brain, G, actor, 1 / 60, makeVec(0, 0, 0), { fire: false }, snap, profile, { isRanked: true });
+  assert.equal(st.state, 'PEEK_OUT', 'Stringer with no valid hide spot behind cover must fall back to PEEK_OUT');
+});

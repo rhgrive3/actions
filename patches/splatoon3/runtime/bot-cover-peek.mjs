@@ -368,6 +368,8 @@ function findNearbyCoverSpot(st, G, actor, threatPos, opts) {
 
 function selectPeekEdge(st, G, actor, threatPos, blockId, preferredSide, opts) {
   if (!computeOccluderPeekEdges(G, actor, threatPos, blockId, _leftEdge, _rightEdge)) {
+    st.hasPeek = false;
+    st.hasHide = false;
     return false;
   }
   const leftDmg = st.damagedEdgeSide === -1 && st.damagedEdgeT > 0;
@@ -388,7 +390,7 @@ function selectPeekEdge(st, G, actor, threatPos, blockId, preferredSide, opts) {
   if (preferredSide === -1 && scL > -Infinity) scL += 0.85;
   if (preferredSide === 1 && scR > -Infinity) scR += 0.85;
 
-  if (scR === -Infinity && scL === -Infinity) return false;
+  if (scR === -Infinity && scL === -Infinity) { st.hasPeek = false; st.hasHide = false; return false; }
   let chosenHideX, chosenHideZ;
   if (scR >= scL) {
     st.edgeSide = 1;
@@ -482,7 +484,10 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
   // Allow lob/blaster weapons to peek out when neither direct muzzle nor lob arc can clear the wall
   const needPeekOut = !canLob && !isCloseMelee && !muzzleClear;
   const occluderBlock = Number.isInteger(snap.occluderBlock) && snap.occluderBlock >= 0 ? snap.occluderBlock : -1;
-  if (occluderBlock >= 0) st.occluderBlock = occluderBlock;
+  if (occluderBlock >= 0) {
+    if (st.occluderBlock !== occluderBlock) { st.hasPeek = false; st.hasHide = false; }
+    st.occluderBlock = occluderBlock;
+  }
 
   const isRanked = Boolean(opts?.isRanked);
   const minHold = 0.25;
@@ -529,8 +534,8 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
             if (actor.groundTeam === 1) { it.squid = true; st.forceSquid = true; }
           }
         }
-      } else if (shotBlocked) {
-        if (it && !chargeProtected) {
+      } else if (shotBlocked || (needPeekOut && isLobOrBrawl)) {
+        if (shotBlocked && it && !chargeProtected) {
           it.fire = false;
           st.suppressFire = true;
         }

@@ -698,7 +698,12 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower) {
   brain.mode = 'ranked';
   brain._bombAim = false;
   brain._releaseBomb = false;
-  if (!alreadyRiding && (brain.noProg || 0) > 0.25) botCoverPreTailClearance(brain, G, a, dt, move, it, alreadyRiding);
+  if (!alreadyRiding && (brain.noProg || 0) > 0.25) {
+    botCoverPreTailClearance(brain, G, a, dt, move, it, alreadyRiding);
+  } else {
+    if (Number.isFinite(brain._wallHoldT) && brain._wallHoldT > 0) brain._wallHoldT = Math.max(0, brain._wallHoldT - dt);
+    if (Number.isFinite(brain._terrainStrafeFlipCd) && brain._terrainStrafeFlipCd > 0) brain._terrainStrafeFlipCd = Math.max(0, brain._terrainStrafeFlipCd - dt);
+  }
   if (alreadyRiding) holdGroundedTowerRider(brain, a);
   brain._tail(dt, move, wantYaw, wantPitch, aimDist, move.lengthSq() > 0.01);
   if (alreadyRiding) holdGroundedTowerRider(brain, a);
@@ -891,9 +896,10 @@ export function installRankedBots(api = {}) {
     this._laPi = savedLaPi;
     this._laPath = savedLaPath;
     this._laTi = savedLaTi;
+    const wasSuppressedRetreat = this.mode === 'retreat' && !retreating;
     this.jumpCd = Number.isFinite(savedJumpCd) ? savedJumpCd - dt : savedJumpCd;
-    this._wallHoldT = Number.isFinite(savedWallHoldT) ? Math.max(0, savedWallHoldT - dt) : savedWallHoldT;
-    this._terrainStrafeFlipCd = Number.isFinite(savedTerrainStrafeFlipCd) ? Math.max(0, savedTerrainStrafeFlipCd - dt) : savedTerrainStrafeFlipCd;
+    this._wallHoldT = savedWallHoldT;
+    this._terrainStrafeFlipCd = savedTerrainStrafeFlipCd;
     if (actor.intent) actor.intent.jump = false;
     botCoverResetSteerState(this);
     if (savedRankedPath && savedRankedPath === this._rankedPathRef) {
@@ -902,7 +908,12 @@ export function installRankedBots(api = {}) {
       this.goal = savedRankedGoal;
       if (Number.isFinite(savedRankedRepath)) this.repath = savedRankedRepath - dt;
     }
-    if (!steerRanked(this, dt, goal, engine, frame, G, api.PLAYER, api.nativeTower) && nativeTail && typeof oldTail === 'function') oldTail.apply(this, nativeTail);
+    const steered = steerRanked(this, dt, goal, engine, frame, G, api.PLAYER, api.nativeTower);
+    if (steered) {
+      if (wasSuppressedRetreat) this.mode = 'retreat';
+    } else if (nativeTail && typeof oldTail === 'function') {
+      oldTail.apply(this, nativeTail);
+    }
     return result;
   };
   proto.update = function (dt) {
