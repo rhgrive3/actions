@@ -45,6 +45,9 @@ function ensureCoverState(brain) {
       suppressFire: false,
       forceSquid: false,
       justTransitioned: false,
+      preChargePeek: false,
+      failedPeekBlock: -1,
+      failedPeekCooldown: 0,
       prevCharging: false,
       burstWindow: 0.95,
       lastBlockHit: -1,
@@ -68,6 +71,7 @@ function resetToOpen(st, clearLock = true) {
   st.suppressFire = false;
   st.forceSquid = false;
   st.justTransitioned = false;
+  st.preChargePeek = false;
   return st;
 }
 
@@ -378,6 +382,7 @@ function findNearbyCoverSpot(st, G, actor, threatPos, opts) {
     st.hideY = _bestPos.y;
     st.hideZ = _bestPos.z;
     st.hasHide = true;
+    st.hasPeek = false;
     return true;
   }
   return false;
@@ -468,12 +473,15 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
   st.scanCooldown = Math.max(0, st.scanCooldown - step);
   st.damagedEdgeT = Math.max(0, st.damagedEdgeT - step);
   if (st.damagedEdgeT <= 0) st.damagedEdgeSide = 0;
+  st.failedPeekCooldown = Math.max(0, (st.failedPeekCooldown || 0) - step);
+  if (st.failedPeekCooldown <= 0) st.failedPeekBlock = -1;
   const prevState = st.state;
   const prevStateT = st.stateT;
   st.stateT += step;
   st.suppressFire = false;
   st.forceSquid = false;
   st.justTransitioned = false;
+  st.preChargePeek = false;
 
   const wr = getWeaponRunner(actor);
   const isCharge = isChargeWeaponProfile(profile, actor);
@@ -546,7 +554,7 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
         st.flankTried = false;
         steerToward(move, actor, st.hideX, st.hideZ, 0.22);
         if (it) {
-          if (isCharge && (charging || inkFrac >= 0.25)) {
+          if (chargeProtected || (isCharge && inkFrac >= 0.25)) {
             it.fire = true;
             it.squid = false;
           } else {
@@ -576,12 +584,13 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
       // Only enter PEEK_OUT when muzzle->target is genuinely occluded (not transient aim-ray clip).
       if (needPeekOut && !sameFloorCqb) {
         const blk = st.occluderBlock;
-        if (blk >= 0 && selectPeekEdge(st, G, actor, threatPos, blk, st.edgeSide, opts)) {
+        const peekCooldownActive = blk >= 0 && blk === st.failedPeekBlock && (st.failedPeekCooldown || 0) > 0;
+        if (blk >= 0 && !peekCooldownActive && selectPeekEdge(st, G, actor, threatPos, blk, st.edgeSide, opts)) {
           st.state = 'PEEK_OUT';
           st.stateT = 0;
           st.flankTried = false;
           steerToward(move, actor, st.peekX, st.peekZ, 0.20);
-        } else if (blk < 0 && move && typeof move.set === 'function') {
+        } else if ((blk < 0 || peekCooldownActive) && move && typeof move.set === 'function') {
           // Safe fallback lateral step ONLY when occluder block id is unavailable (never override rejected ledges/water)
           const tdx = threatPos.x - actor.pos.x;
           const tdz = threatPos.z - actor.pos.z;
@@ -650,7 +659,10 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
         st.stateT = 0;
         st.flankTried = false;
         steerToward(move, actor, st.peekX, st.peekZ, 0.20);
-        if (it && isCharge) it.fire = true;
+        if (it && (isCharge || chargeProtected)) {
+          it.fire = true;
+          st.preChargePeek = true;
+        }
       } else {
         resetToOpen(st);
       }
@@ -689,10 +701,14 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
           steerToward(move, actor, st.peekX, st.peekZ, 0.20);
           if (it && chargeProtected) it.fire = true;
         } else {
-          resetToOpen(st, false);
+          st.failedPeekBlock = st.occluderBlock;
+          st.failedPeekCooldown = 1.2;
+          resetToOpen(st, true);
         }
       } else {
-        resetToOpen(st, false);
+        st.failedPeekBlock = st.occluderBlock;
+        st.failedPeekCooldown = 1.2;
+        resetToOpen(st, true);
       }
     } else {
       if (st.hasPeek) steerToward(move, actor, st.peekX, st.peekZ, 0.18);

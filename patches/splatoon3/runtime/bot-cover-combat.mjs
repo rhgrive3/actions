@@ -78,16 +78,18 @@ export function botCoverTrackedTarget(brain, fallback) {
   return buildTrackedGhost(brain, brain._lastSeenGhost) || fallback;
 }
 
-export function botCoverResetState(brain) {
+export function botCoverResetState(brain, preserveTailTimers = false) {
   if (!brain) return;
   resetCoverPeekState(brain);
   brain._terrainHoldHighGround = false;
   brain._terrainLedgeClamped = false;
   brain._terrainLipClipT = 0;
   brain._terrainAnchorY = NaN;
-  brain._chargeHoldWallT = 0;
   brain._coverChargeCancelledTick = -1;
-  brain._splatlingWallClipT = 0;
+  if (!preserveTailTimers) {
+    brain._chargeHoldWallT = 0;
+    brain._splatlingWallClipT = 0;
+  }
 }
 
 export function botCoverSelectRetreat(brain, G, actor) {
@@ -200,7 +202,7 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
   }
 
   // 6. Post-cover final direct-fire wall-clip guard (exact live check when visible; preserve pre-charge behind cover)
-  const isPreChargeHide = Boolean(profile?.isChargeWeapon && !((wr?.catalogState?.rounds ?? 0) > 0) && brain._coverState?.state === 'HIDE');
+  const isPreChargeHide = Boolean((profile?.isChargeWeapon || profile?.family === 'splatana') && !((wr?.catalogState?.rounds ?? 0) > 0) && (brain._coverState?.state === 'HIDE' || brain._coverState?.preChargePeek));
   if (isEnabled('perception') && isDirectNonLob && !isChargingHold && !isPreChargeHide && it.fire && (!snap.visible || checkLiveMuzzleWallClip(G, actor, brain, actor.weapon, dist, snap, false))) {
     it.fire = false;
   }

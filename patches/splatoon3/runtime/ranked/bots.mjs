@@ -788,12 +788,13 @@ export function installRankedBots(api = {}) {
     const towerCombat = engine.mode === 'tower' && towerCombatAction(goal.action);
     // A clam holder heading for the basket fights a visible enemy too, unless
     // the throw itself is already in reach.
+    const reachableClamThrow = engine.mode === 'clams' && goal.action === 'throw' && Boolean(clamThrowAim(actor, goal, engine)?.reachable);
     const clamCombat = engine.mode === 'clams' && (clamCombatAction(goal.action)
-      || goal.action === 'throw' && !clamThrowAim(actor, goal, engine)?.reachable);
+      || (goal.action === 'throw' && !reachableClamThrow));
     // Refill owns its swim/paint cycle until the native controller releases it.
     // Replacing it with an objective fire input strands an empty tank on land.
     const refill = !carrier && this.mode === 'refill';
-    const retreat = !carrier && this.mode === 'retreat';
+    const retreat = !carrier && !reachableClamThrow && this.mode === 'retreat';
     const zonesCombat = engine.mode === 'zones' && (goal.action === 'paint' || goal.action === 'defend');
     const baseDuelMaxDist = zonesCombat ? 12 : 16;
     const duelParams = botCoverRankedDuelParams(this, baseDuelMaxDist, goal?.action, actor, enemyDist);
@@ -844,7 +845,7 @@ export function installRankedBots(api = {}) {
       this.goal = savedRankedGoal;
       if (Number.isFinite(savedRankedRepath)) this.repath = savedRankedRepath - dt;
     }
-    botCoverResetState(this);
+    botCoverResetState(this, true);
     if (!steerRanked(this, dt, goal, engine, frame, G, api.PLAYER, api.nativeTower) && nativeTail && typeof oldTail === 'function') oldTail.apply(this, nativeTail);
     return result;
   };
