@@ -501,7 +501,6 @@ export function towerApproachPathFast(actor, nav, towerPos, halfSize, nativeTowe
       chosen = c;
       break;
     }
-    if (!chosen) chosen = candidates[0];
     return chosen ? { path: null, node: chosen.node, nodeId: chosen.id, score: chosen.heur, tried: 0 } : null;
   }
   let best = null;
@@ -639,7 +638,7 @@ export function computeTowerPoleOrbit(actor, towerPos, halfSize, targetPos, phys
 
   const hs = Math.max(0.8, finite(halfSize, 1.4));
   const rSafe = Math.max(0.45, hs - PLAYER_RADIUS - DECK_EDGE_MARGIN);
-  const rPoleClear = Math.min(POLE_RADIUS_CLEAR, Math.max(0.35, rSafe - 0.08)); // 0.87m when hs=1.4
+  const rPoleClear = Math.min(POLE_RADIUS_CLEAR, Math.max(0.35, rSafe - 0.08));
   const rx = ax - tx;
   const rz = az - tz;
   const rDist = Math.hypot(rx, rz);
