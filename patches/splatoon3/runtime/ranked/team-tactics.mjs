@@ -503,6 +503,7 @@ function recomputeTeamCache(cache, engine, frame, G, allies, team, enemyAliveCou
   const ctx = {
     team,
     allies,
+    allAllies: G.actors.filter(a => a && a.team === team && a.alive),
     enemyAliveCount,
     engine,
     rule: engine.rule,
@@ -649,7 +650,9 @@ export function resolveRankedTeamGoal(brain, baseGoal, engine, frame, G) {
   if (nowT < cache.lastEvalTime) cache.lastEvalTime = -Infinity;
 
   const enemyAliveCount = countHudEnemyAlive(team, frame, G);
-  const sig = computeSignature(engine, engine.rule?.state, team, allies, enemyAliveCount, frame, G);
+  const allAllies = G.actors.filter(a => a && a.team === team && a.alive).sort((a,b)=>actorId(a).localeCompare(actorId(b)));
+  const sig = computeSignature(engine, engine.rule?.state, team, allAllies, enemyAliveCount, frame, G);
+  sig.key += ':bots:' + allies.map(actorId).join(',');
   const sigChanged = !cache.sig || cache.sig.key !== sig.key;
   const timerExpired = (nowT - cache.lastEvalTime) >= CACHE_INTERVAL_S;
 
