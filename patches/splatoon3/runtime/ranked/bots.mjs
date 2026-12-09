@@ -708,6 +708,9 @@ export function installRankedBots(api = {}) {
       this._rankedBarrierApproach = null;
       this._rankedGoalKey = null;
       this._rankedThrowCd = 0;
+      this._rankedCarrier = false;
+      this._rankedRetreatBypass = false;
+      this._rankedAction = null;
       if (!actor?.alive) {
         this.mode = 'paint';
         this.refillUntil = 0;
@@ -753,7 +756,14 @@ export function installRankedBots(api = {}) {
     const savedChargeHoldWallT = this._chargeHoldWallT;
 
     const carrier = engine.mode === 'rainmaker' && engine.rule?.state?.carrier === actorId(actor);
+    let preReachableClamThrow = false;
+    if (engine.mode === 'clams') {
+      const preFrame = engine.frame || { actors: [], inputs: {} };
+      const preGoal = engine.rule?.botGoal?.(frameActor(actor, preFrame), preFrame);
+      preReachableClamThrow = Boolean(preGoal?.action === 'throw' && clamThrowAim(actor, preGoal, engine)?.reachable);
+    }
     this._rankedCarrier = carrier;
+    this._rankedRetreatBypass = carrier || preReachableClamThrow;
     let nativeTail = null;
     const hadOwnTail = Object.prototype.hasOwnProperty.call(this, '_tail');
     const oldTail = this._tail;

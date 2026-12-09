@@ -547,11 +547,11 @@ test('R4-G3.2: clampCombatMoveClearance blocks low-lip jump into 1.5m/1.9m/2.4m 
   clampCombatMoveClearance(slideBrain, { physics: wallPhysics, level: { groundHeight: () => 1.0 } }, actor, slideMove, { jump: false, squid: false }, 0.01, 1 / 60, false);
   assert.ok(slideMove.z < -0.1, `vertical wall slide must reject wet +Z tangent and pick dry -Z, got z=${slideMove.z}`);
 
-  // _lipStallCount >= 2 releases lip-jump block and falls through to wall slide
+  // _lipStallCount >= 2 releases lip-jump block, sustains wall slide without resetting mid-slide, and resets once unstalled
   const stallBrain = { mode: 'fight', jumpCd: 1.0, _lipStallCount: 2, _nearWater: () => false, _wet: () => false };
   const stallMove = makeMove(1, 0, 0);
   clampCombatMoveClearance(stallBrain, { physics: lipPhysics, level: { groundHeight: () => 1.0 } }, actor, stallMove, { jump: false, squid: false }, 0.0, 1 / 60, false);
-  assert.equal(stallBrain._lipStallCount, 0, '_lipStallCount >= 2 must fall through to slide and reset stall counter');
+  assert.equal(stallBrain._lipStallCount, 2, '_lipStallCount must stay >= 2 while sliding along lip');
   assert.ok(Math.abs(stallMove.z) > 0.1 || stallMove.x < 0.5, 'fallthrough must redirect movement away from lip');
 });
 
@@ -3959,7 +3959,7 @@ test('R32-B2: rankedUpdate preserves _pendingCoverShotReservation across !steere
   }
 });
 
-test('R32-D1: botCoverSelectRetreat bypasses search for _rankedCarrier and throttles successful retreat searches for 0.35s on Clam throw', () => {
+test('R32-D1: botCoverSelectRetreat bypasses search for _rankedCarrier and _rankedRetreatBypass with 0 LOS calls', () => {
   let losCalls = 0;
   const actor = makeActor({ pos: { x: 0, y: 0, z: 0 }, hp: 20, ink: 80 });
   const G = {
@@ -3975,15 +3975,314 @@ test('R32-D1: botCoverSelectRetreat bypasses search for _rankedCarrier and throt
   assert.equal(botCoverSelectRetreat(carrierBrain, G, actor), true);
   assert.equal(losCalls, 0, 'Rainmaker carrier must skip retreat search completely');
 
-  // 2. Clam Blitz thrower: first success runs search and throttles subsequent ticks for 0.35s
-  const clamBrain = { a: actor, t: 5.0, _rankedAction: 'throw', _perception: snap, _pathTo: () => true };
-  assert.equal(botCoverSelectRetreat(clamBrain, G, actor), true);
-  const callsAfterFirst = losCalls;
-  assert.ok(callsAfterFirst > 0);
-  for (let i = 1; i <= 15; i++) {
+  // 2. Reachable Clam Blitz thrower (_rankedRetreatBypass=true) skips retreat search completely
+  const clamBrain = { a: actor, t: 5.0, _rankedRetreatBypass: true, _perception: snap, _pathTo: () => true };
+  for (let i = 0; i < 15; i++) {
     clamBrain.t = 5.0 + i / 60;
     botCoverResetState(clamBrain, true);
     assert.equal(botCoverSelectRetreat(clamBrain, G, actor), true);
   }
-  assert.equal(losCalls, callsAfterFirst, 'successful retreat search must be throttled for 0.35s across speculative ranked discards');
+  assert.equal(losCalls, 0, 'reachable Clam thrower must skip retreat search completely');
 });
+test('R33-A1: evaluateCoverBombTactic uses S3 bomb-family physics (covers 11.5m-16.5m and avoids +9m overshoot at 7m)', () => {
+  const actor = makeActor({ pos: { x: 0, y: 0, z: 0 }, ink: 100, weapon: { id: 'shooter', sub: 'bomb', subInkCost: 70 }, weaponRunner: {} });
+  const G = { physics: { los: () => true } };
+
+  // Flat-ground 14m and 16m throws must succeed (previously dead zone >10.92m under legacy physics)
+  for (const zDist of [11.5, 14.0, 16.0]) {
+    const brain = { bombCd: 0, _bombAim: false, _releaseBomb: false };
+    const it = { fire: false, sub: false, squid: false, special: false };
+    const pitch = evaluateCoverBombTactic(brain, G, actor, { hidden: true, lastSeenAge: 0.35, lastSeenPos: { x: 0, y: 0, z: zDist } }, it, 1 / 60);
+    assert.ok(Number.isFinite(pitch), `S3 cover bomb must cover z=${zDist}m`);
+    assert.equal(it.sub, true);
+  }
+
+  // Flat-ground 7.0m throw must select a downward S3 pitch (< 0) rather than +0.25 (which flies 16.1m)
+  const brain7 = { bombCd: 0, _bombAim: false, _releaseBomb: false };
+  const it7 = { fire: false, sub: false, squid: false, special: false };
+  const pitch7 = evaluateCoverBombTactic(brain7, G, actor, { hidden: true, lastSeenAge: 0.35, lastSeenPos: { x: 0, y: 0, z: 7.0 } }, it7, 1 / 60);
+  assert.ok(Number.isFinite(pitch7) && pitch7 < 0, `7.0m S3 bomb throw must use negative pitch, got ${pitch7}`);
+});
+
+test('R33-A2: botCoverPostCombat holds cover-bomb aim until aimPitch converges and drives aim on _releaseBomb tick', () => {
+  const actor = makeActor({ pos: { x: 0, y: 0, z: 0 }, aimPitch: -0.10, ink: 100, weapon: { id: 'shooter', sub: 'bomb', subInkCost: 70 }, weaponRunner: {} });
+  const G = { physics: { los: () => true, segment: () => ({ hit: false }) }, level: { groundHeight: () => 0 } };
+  const brain = { a: actor, mode: 'fight', bombCd: 0, _bombAim: false, _releaseBomb: false, _coverTick: 10, _perception: {
+    hasTarget: true, visible: false, hidden: true, muzzleClear: true,
+    pos: { x: 0, y: 0, z: 15.5 }, lastSeenPos: { x: 0, y: 0, z: 15.5 }, lastSeenAge: 0.35,
+  } };
+  const move = makeMove(0, 0, 0);
+  const it = { fire: false, sub: false, squid: false, special: false };
+
+  // Tick 1: trigger cover bomb (aimPitch = -0.10, target pitch >= -0.02 -> error >= 0.08)
+  const aim1 = botCoverPostCombat(brain, G, actor, 1 / 60, move, it, 0, -0.10, 15.5, 12, false);
+  assert.ok(aim1 && Number.isFinite(aim1.wantPitch));
+  assert.equal(brain._bombAim, true);
+  const targetPitch = brain._coverBombPitch;
+  assert.ok(Number.isFinite(targetPitch));
+
+  // Simulate _tail flipping _bombAim -> _releaseBomb while aimPitch only slewed slightly
+  brain._bombAim = false;
+  brain._releaseBomb = true;
+  actor.aimPitch = targetPitch - 0.15;
+
+  // Tick 2: pitchErr >= 0.08 -> re-arms _bombAim to keep holding sub while slewing
+  const it2 = { fire: false, sub: false, squid: false, special: false };
+  const aim2 = botCoverPostCombat(brain, G, actor, 1 / 60, move, it2, 1.0, -0.10, 15.5, 12, false);
+  assert.equal(brain._bombAim, true, 'must hold _bombAim while pitchErr >= 0.08');
+  assert.equal(brain._releaseBomb, false);
+  assert.equal(it2.sub, true);
+  assert.equal(aim2.wantPitch, targetPitch);
+
+  // Tick 3: aimPitch converged (< 0.08) -> allows _releaseBomb and still drives targetPitch on release tick
+  brain._bombAim = false;
+  brain._releaseBomb = true;
+  actor.aimPitch = targetPitch - 0.02;
+  const it3 = { fire: false, sub: false, squid: false, special: false };
+  const aim3 = botCoverPostCombat(brain, G, actor, 1 / 60, move, it3, 1.0, -0.10, 15.5, 12, false);
+  assert.equal(brain._releaseBomb, true, 'must allow release once aimPitch converges');
+  assert.equal(aim3.wantPitch, targetPitch, 'must keep driving coverBombPitch on release tick');
+  assert.equal(brain._coverBombPitch, null, 'must clear _coverBombPitch after release tick');
+});
+
+test('R33-A3 / R33-D4: snap._lobCache invalidates immediately on target switch', () => {
+  const enemyA = { id: 'A', alive: true, pos: { x: 0, y: 0, z: 8 }, vel: { x: 0, y: 0, z: 0 }, form: 'human' };
+  const enemyB = { id: 'B', alive: true, pos: { x: 0, y: 0, z: -8 }, vel: { x: 0, y: 0, z: 0 }, form: 'human' };
+  const actor = makeActor({ slot: 0, pos: { x: 0, y: 0, z: 0 }, weapon: { id: 'slosher', family: 'slosher', range: 12, projSpeed: 18, grav: 28 } });
+  const profile = deriveCombatBallistics(actor.weapon);
+  // +Z is clear (Enemy A), -Z has a solid 5m wall at z=-3 (Enemy B)
+  const G = {
+    physics: {
+      los: (a, b) => !(Math.min(a.z, b.z) <= -3 && Math.max(a.z, b.z) >= -3),
+      segment: (a, b, out) => {
+        if (Math.min(a.z, b.z) <= -3 && Math.max(a.z, b.z) >= -3) {
+          out.hit = true; out.dist = 3; out.block = 1; out.normal = { x: 0, y: 0, z: 1 }; out.point = { x: 0, y: 1, z: -3 };
+          return out;
+        }
+        out.hit = false;
+        return out;
+      },
+    },
+  };
+  const brain = { a: actor, target: enemyA, seeTimer: 2.0, hasLastSeen: true };
+  const snap = updatePerceptionSnapshot(brain, G, actor, 1 / 60);
+  snap.muzzleClear = false;
+  const resA = evaluateLobClearance(G, actor, enemyA.pos, profile, snap, 4);
+  assert.equal(resA.canLob, true, 'Enemy A on +Z should be lob-clear');
+
+  // Switch to Enemy B on tick 5 (non-stagger tick for slot 0)
+  brain.target = enemyB;
+  updatePerceptionSnapshot(brain, G, actor, 1 / 60);
+  snap.muzzleClear = false;
+  const resB = evaluateLobClearance(G, actor, enemyB.pos, profile, snap, 5);
+  assert.equal(resB.canLob, false, 'Target switch to blocked Enemy B must not return stale Enemy A canLob=true');
+});
+
+test('R33-A4: applyAntiJitterDamping ignores NaN move vectors without poisoning _jitterState', () => {
+  const brain = {};
+  const snap = { hasTarget: true, pos: { x: 0, y: 0, z: 10 } };
+  const actor = makeActor({ pos: { x: 0, y: 0, z: 0 } });
+  const nanMove = makeMove(Number.NaN, 0, 1);
+  assert.equal(applyAntiJitterDamping(brain, 1 / 60, nanMove, snap, actor), false);
+  assert.equal(brain._jitterState.hasPrev, false, 'NaN move must not poison _jitterState');
+
+  const okMove = makeMove(1, 0, 0);
+  assert.equal(applyAntiJitterDamping(brain, 1 / 60, okMove, snap, actor), false);
+  assert.ok(Number.isFinite(okMove.x) && Number.isFinite(okMove.z));
+});
+
+test('R33-B1: evaluateCoverBombTactic skips when 0 < _footPaintCooldown <= dt so bombCd is not wasted', () => {
+  const actor = makeActor({ pos: { x: 0, y: 0, z: 0 }, ink: 100, groundTeam: 2, specialActive: false, weapon: { id: 'shooter', sub: 'bomb', subInkCost: 70 }, weaponRunner: {} });
+  const G = { physics: { los: () => true } };
+  const brain = { bombCd: 0, seeTimer: 0, _footPaintCooldown: 0.008, _bombAim: false, _releaseBomb: false };
+  const it = { fire: false, sub: false, squid: false, special: false };
+  const snap = { hidden: true, lastSeenAge: 0.35, lastSeenPos: { x: 0, y: 0, z: 14 } };
+  const pitch = evaluateCoverBombTactic(brain, G, actor, snap, it, 1 / 60);
+  assert.equal(pitch, null, 'must skip cover bomb when _footPaintCooldown will expire on this tick');
+  assert.equal(brain.bombCd, 0, 'must not burn 5.5s bombCd');
+  assert.equal(it.sub, false);
+});
+
+test('R33-C1: clampCombatMoveClearance sustains wall-slide after 2 low-lip jumps without aborting on frame 2', () => {
+  const actor = makeActor({ pos: { x: 0, y: 0, z: 0 }, grounded: true });
+  const lipPhysics = {
+    raycast(orig, _dir, _reach, out) {
+      if (orig.y < 0.5) {
+        out.hit = true;
+        out.normal = { x: -1, y: 0, z: 0 };
+        return out;
+      }
+      out.hit = false;
+      return out;
+    },
+  };
+  const G = { physics: lipPhysics, level: { groundHeight: () => 0.4 } };
+  const brain = { mode: 'fight', strafe: 1, jumpCd: 0, _nearWater: () => false, _wet: () => false };
+
+  // 2 low-lip jumps
+  const m1 = makeMove(1, 0, 0.2);
+  const it1 = { jump: false, squid: false };
+  assert.equal(clampCombatMoveClearance(brain, G, actor, m1, it1, 0.0, 1 / 60, false), true);
+  assert.equal(it1.jump, true);
+  assert.equal(brain._lipStallCount, 1);
+
+  brain.jumpCd = 0;
+  const m2 = makeMove(1, 0, 0.2);
+  const it2 = { jump: false, squid: false };
+  assert.equal(clampCombatMoveClearance(brain, G, actor, m2, it2, 0.0, 1 / 60, false), true);
+  assert.equal(it2.jump, true);
+  assert.equal(brain._lipStallCount, 2);
+
+  // Frame 3 & Frame 4: both must slide along the lip (never abort back into lip on frame 4)
+  for (let f = 0; f < 3; f++) {
+    const ms = makeMove(1, 0, 0.2);
+    const its = { jump: false, squid: false };
+    assert.equal(clampCombatMoveClearance(brain, G, actor, ms, its, 0.0, 1 / 60, false), true);
+    assert.equal(its.jump, false, `frame ${f} must not jump again after 2 stalled attempts`);
+    assert.ok(Math.abs(ms.x) < 0.05 && Math.abs(ms.z) > 0.5, `frame ${f} must sustain wall-slide tangent`);
+    assert.equal(brain._lipStallCount, 2);
+  }
+
+  // Once unstalled and _wallHoldT expires, _lipStallCount resets to 0
+  brain._wallHoldT = 0;
+  const mFree = makeMove(1, 0, 0);
+  assert.equal(clampCombatMoveClearance(brain, G, actor, mFree, { jump: false, squid: false }, 0.2, 1 / 60, false), false);
+  assert.equal(brain._lipStallCount, 0);
+});
+
+test('R33-C2: selectPeekEdge failure clears stale st.hasPeek so HIDE -> PEEK_OUT falls back to OPEN instead of rejected wet edge', () => {
+  const actor = makeActor({ pos: { x: 0, y: 0, z: 0 }, grounded: true, hp: 100, ink: 100, lastDamage: 0.1, groundTeam: 1 });
+  const block = { minX: -1.2, maxX: 1.2, minY: 0, maxY: 2.0, minZ: 1.5, maxZ: 2.5 };
+  const G = {
+    level: {
+      blocks: [block],
+      groundHeight: () => 0,
+      fallDeathY: -10,
+      queryBlocks: (_x, _z, _r, out) => { out.push(0); return out; },
+    },
+    physics: {
+      los: () => true,
+      segment: (_a, _b, out) => { out.hit = false; return out; },
+      bodyFits: () => true,
+    },
+  };
+  const brain = { a: actor, mode: 'fight', _wet: () => true };
+  const snap = { hasTarget: true, visible: false, hidden: true, muzzleClear: false, occluderBlock: 0, pos: { x: 0, y: 0, z: 10 }, lastSeenPos: { x: 0, y: 0, z: 10 } };
+  const profile = deriveCombatBallistics(actor.weapon);
+
+  // Pre-seed HIDE with stale hasPeek=true from earlier edge selection
+  brain._coverState = {
+    state: 'HIDE', stateT: 0.06, occluderBlock: 0, hasPeek: true, hasHide: true,
+    peekX: -1.72, peekY: 0, peekZ: 1.2, hideX: 0, hideY: 0, hideZ: 0.5,
+    edgeSide: 1, damagedEdgeSide: 0, damagedEdgeT: 0, flankTried: false,
+    failedPeekBlock: -1, failedPeekCooldown: 0, rejectedPeekBlock: -1, rejectedPeekCooldown: 0,
+    scanCooldown: 0, holdDuelLock: 0, preChargePeek: false, justTransitioned: false,
+  };
+
+  // Damage tick in HIDE: selectPeekEdge fails (wet edges) and MUST clear stale hasPeek=false
+  const move1 = makeMove(0, 0, 0);
+  evaluateCoverPeek(brain, G, actor, 1 / 60, move1, { fire: false, squid: false }, snap, profile, { brain });
+  assert.equal(brain._coverState.hasPeek, false, 'failed selectPeekEdge must clear stale hasPeek');
+
+  // Advance past exitHide: must fall back to OPEN instead of steering to stale (-1.72, 1.2)
+  brain._coverState.stateT = 0.85;
+  actor.lastDamage = 99;
+  const move2 = makeMove(0, 0, 0);
+  evaluateCoverPeek(brain, G, actor, 1 / 60, move2, { fire: false, squid: false }, snap, profile, { brain });
+  assert.equal(brain._coverState.state, 'OPEN', 'HIDE exit with rejected edges must fall back to OPEN');
+});
+
+test('R33-D1: rankedUpdate sets _rankedRetreatBypass for reachable Clam throw and runs urgent retreat immediately when throw ends', () => {
+  let losCalls = 0;
+  let pathCalls = 0;
+  let throwReachable = true;
+  const actor = makeActor({ id: 1, slot: 0, team: 0, pos: { x: 0, y: 0, z: 0 }, hp: 15, ink: 80, weapon: { id: 'shooter', range: 12 } });
+  const G = {
+    level: { groundHeight: () => 0, fallDeathY: -10 },
+    physics: { los() { losCalls++; return false; }, bodyFits: () => true, segment: (_a, _b, out) => { out.hit = false; return out; } },
+    paint: { regionStats: () => ({ n: 10, own: 8, empty: 2, enemy: 0 }) },
+    nav: { valid: false, nodes: [] },
+    match: {
+      playing: () => true,
+      ranked: {
+        mode: 'clams',
+        frame: { actors: [{ id: 1, team: 0, pos: actor.pos }], inputs: {} },
+        rule: {
+          state: { baskets: [{ team: 1, open: true, x: 0, y: 1.5, z: 6 }] },
+          botGoal: () => (throwReachable
+            ? { action: 'throw', pos: { x: 0, y: 1.5, z: 6 } }
+            : { action: 'collect', x: 0, y: 0, z: 10 }),
+        },
+      },
+    },
+  };
+  function FakeBrain() {
+    this.a = actor;
+    this.t = 10.0;
+    this.mode = 'retreat';
+    this.repath = 0;
+    this.path = [{ x: 0, y: 0, z: 6 }];
+    this._perception = { hasTarget: true, visible: true, pos: { x: 0, y: 0, z: 10 } };
+  }
+  let inRetreat = false;
+  FakeBrain.prototype._pathTo = function () { if (inRetreat) pathCalls++; this.path = [{ x: -5, y: 0, z: -5 }]; return true; };
+  FakeBrain.prototype._tail = function () {};
+  FakeBrain.prototype.update = function () {
+    inRetreat = true;
+    botCoverSelectRetreat(this, G, this.a);
+    inRetreat = false;
+    this._tail(1 / 60, { x: 0, y: 0, z: 0 }, 0, 0, 10, false);
+  };
+  const unwrap = installRankedBots({ G, BotBrain: FakeBrain, PLAYER: { speed: 6 } });
+  try {
+    const brain = new FakeBrain();
+    // Tick 1: reachable Clam throw -> _rankedRetreatBypass = true -> 0 LOS/path calls
+    brain.update(1 / 60);
+    assert.equal(brain._rankedRetreatBypass, true);
+    assert.equal(losCalls, 0, 'reachable Clam throw must bypass retreat search');
+    assert.equal(pathCalls, 0);
+
+    // Tick 2 (16ms later): throw no longer reachable -> urgent retreat MUST run immediately!
+    throwReachable = false;
+    brain.t = 10.0 + 1 / 60;
+    brain.update(1 / 60);
+    assert.equal(brain._rankedRetreatBypass, false);
+    assert.ok(losCalls > 0 && pathCalls === 1, 'urgent retreat must run immediately once Clam throw is no longer reachable');
+  } finally {
+    unwrap();
+  }
+});
+
+test('R33-D2 & R33-D3: botCoverPostCombat avoids duplicate Step 1b+6 live muzzle raycast and skips Step 5 raycast when _chargeHoldWallT===0', () => {
+  let segCalls = 0;
+  const G = {
+    physics: {
+      los: () => true,
+      segment: (_a, _b, out) => { segCalls++; out.hit = false; return out; },
+    },
+    level: { groundHeight: () => 0 },
+  };
+  // 1. Direct-fire shooter firing with clear LOS: at most 1 live muzzle segment call (no duplicate Step 6)
+  const shooter = makeActor({ pos: { x: 0, y: 0, z: 0 }, aimYaw: 0, aimPitch: 0, weapon: { id: 'splattershot', family: 'shooter', range: 12 }, weaponRunner: {} });
+  const brain1 = {
+    a: shooter, mode: 'fight', _coverTick: 10,
+    _perception: { hasTarget: true, visible: true, hidden: false, muzzleClear: true, occluderBlock: -1, pos: { x: 0, y: 0, z: 8 } },
+  };
+  botCoverPostCombat(brain1, G, shooter, 1 / 60, makeMove(0, 0, 0), { fire: true, sub: false, squid: false }, 0, 0, 8, 12, false);
+  assert.equal(segCalls, 1, 'firing direct-fire bot must run checkLiveMuzzleWallClip only once per tick');
+
+  // 2. Charging lob-capable Stringer with _chargeHoldWallT === 0: Step 5 reset branch must skip checkLiveMuzzleWallClip
+  segCalls = 0;
+  const stringer = makeActor({
+    pos: { x: 0, y: 0, z: 0 }, aimYaw: 0, aimPitch: 0,
+    weapon: { id: 'tri-stringer', family: 'stringer', range: 18, projSpeed: 28, grav: 28 },
+    weaponRunner: { charging: true, charge: 0.5 },
+  });
+  const brain2 = {
+    a: stringer, mode: 'fight', _coverTick: 10, _chargeHoldWallT: 0,
+    _perception: { hasTarget: true, visible: true, hidden: false, muzzleClear: true, occluderBlock: -1, canLobOverCover: false, pos: { x: 0, y: 0, z: 12 } },
+  };
+  botCoverPostCombat(brain2, G, stringer, 1 / 60, makeMove(0, 0, 0), { fire: true, sub: false, squid: false }, 0, 0, 12, 18, false);
+  assert.equal(segCalls, 0, 'charging Stringer with _chargeHoldWallT===0 must not run wasted Step 5 raycast');
+});
+

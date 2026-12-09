@@ -250,6 +250,7 @@ export function updatePerceptionSnapshot(brain, G, actor, dt, weapon) {
     snap.occluderNormal.set(0, 0, 0);
     snap.aimRayClipsWall = false;
     snap.canLobOverCover = false;
+    if (snap._lobCache) snap._lobCache.tick = -999;
     snap._forceProbe = true;
   }
 
@@ -273,6 +274,7 @@ export function updatePerceptionSnapshot(brain, G, actor, dt, weapon) {
     snap.occluderDist = Infinity;
     snap.occluderNormal.set(0, 0, 0);
     snap.aimRayClipsWall = false;
+    if (snap._lobCache) snap._lobCache.tick = -999;
     return snap;
   }
 

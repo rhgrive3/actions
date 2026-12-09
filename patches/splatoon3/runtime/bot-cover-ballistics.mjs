@@ -31,7 +31,14 @@ const SUB_DEFAULT_COSTS = Object.freeze({
   pointSensor: 45,
 });
 
-const COVER_BOMB_CANDIDATE_PITCHES = Object.freeze([0.25, 0.48]);
+const COVER_BOMB_CANDIDATE_PITCHES = Object.freeze([-0.26, -0.16, -0.02, 0.16, 0.36]);
+// Active Splatoon 3 bomb-family flight law (sub-special-fidelity.mjs & kit-subs.mjs)
+const S3_BOMB_SPAWN_SPEED_Z = 1.12 * 60;
+const S3_BOMB_SPAWN_SPEED_Y = 0.24 * 60;
+const S3_BOMB_SPAWN_VY_MIN = -0.4 * 60;
+const S3_BOMB_GRAVITY = 0.016 * 3600;
+const S3_BOMB_AIR_RESIST = 0.05866;
+const S3_BOMB_DRAG_K = -60 * Math.log(1 - S3_BOMB_AIR_RESIST);
 const MIN_FLIP_DWELL_SEC = 0.70;
 const SHARP_REVERSAL_COS = -0.3420201433256687; // cos(110 deg)
 
@@ -366,14 +373,15 @@ export function evaluateLobClearance(G, actor, targetPos, profile, snap, nowTick
 
   // 15Hz stagger cache (every 4 ticks staggered by actor.slot & 3)
   const tickValid = Number.isFinite(nowTick);
+  const cacheTarget = snap ? (snap._lastTarget ?? null) : null;
   if (snap && tickValid) {
     let cache = snap._lobCache;
     if (!cache) {
-      cache = snap._lobCache = { tick: -999, canLob: false, lobPitch: 0, jumpMode: false };
+      cache = snap._lobCache = { tick: -999, canLob: false, lobPitch: 0, jumpMode: false, target: null };
     }
     const age = nowTick - cache.tick;
     const stagger = (actor.slot | 0) & 3;
-    if (cache.jumpMode === useJumpMode && age >= 0 && age < 4 && (nowTick & 3) !== stagger) {
+    if (cache.target === cacheTarget && cache.jumpMode === useJumpMode && age >= 0 && age < 4 && (nowTick & 3) !== stagger) {
       _lobOut.canLob = cache.canLob;
       _lobOut.lobPitch = cache.lobPitch;
       return _lobOut;
@@ -441,11 +449,12 @@ export function evaluateLobClearance(G, actor, targetPos, profile, snap, nowTick
   }
 
   if (snap && tickValid) {
-    const cache = snap._lobCache || (snap._lobCache = { tick: -999, canLob: false, lobPitch: 0, jumpMode: false });
+    const cache = snap._lobCache || (snap._lobCache = { tick: -999, canLob: false, lobPitch: 0, jumpMode: false, target: null });
     cache.tick = nowTick;
     cache.canLob = canLob;
     cache.lobPitch = lobPitch;
     cache.jumpMode = useJumpMode;
+    cache.target = cacheTarget;
   }
 
   _lobOut.canLob = canLob;
@@ -467,7 +476,8 @@ export function evaluateCoverBombTactic(brain, G, actor, snap, it, dt) {
   if (!snap.hidden || !snap.lastSeenPos) return null;
   if (!(snap.lastSeenAge >= 0.15 && snap.lastSeenAge <= 1.25)) return null;
   if ((brain.bombCd || 0) > 0) return null;
-  if ((brain.seeTimer ?? 0) <= 0 && actor.groundTeam === 2 && !actor.specialActive && (brain._footPaintCooldown || 0) <= 0) {
+  const stepDt = Number.isFinite(dt) && dt > 0 ? dt : 0;
+  if ((brain.seeTimer ?? 0) <= 0 && actor.groundTeam === 2 && !actor.specialActive && (brain._footPaintCooldown || 0) <= stepDt) {
     return null;
   }
 
@@ -507,28 +517,29 @@ export function evaluateCoverBombTactic(brain, G, actor, snap, it, dt) {
   const ux = dx * invHd;
   const uz = dz * invHd;
 
-  // Match weapons.js:1095-1109 throwVelocity + conservative air-drag & 0.25m bomb radius margin
-  // so bombs never graze/bounce off tall wall lips (e.g. 3.2m walls).
-  const speed = 13.5;
-  const g = 25;
+  // Match active S3 bomb-family physics (sub-special-fidelity.mjs + kit-subs.mjs)
+  // with 0.25m bomb radius margin so bombs clear wall lips and overhangs accurately.
+  const g = S3_BOMB_GRAVITY;
   const y0 = ay + 1.35;
-  const dragKeep = 0.90;
   const radiusMargin = 0.25;
+  const invDragK = 1 / S3_BOMB_DRAG_K;
 
   for (let c = 0; c < COVER_BOMB_CANDIDATE_PITCHES.length; c++) {
     const candPitch = COVER_BOMB_CANDIDATE_PITCHES[c];
-    const effPitch = clamp(candPitch + 0.28, -0.3, 1.1);
-    const vh = Math.cos(effPitch) * speed * dragKeep;
-    const vy0 = (Math.sin(effPitch) * speed + 1.5) * dragKeep;
+    const pitch = clamp(candPitch, -1.05, 1.15);
+    const cp = Math.cos(pitch);
+    const sp = Math.sin(pitch);
+    const vh0 = S3_BOMB_SPAWN_SPEED_Z * cp - S3_BOMB_SPAWN_SPEED_Y * sp;
+    if (!(vh0 > 1)) continue;
+    const vy0 = Math.max(S3_BOMB_SPAWN_VY_MIN, S3_BOMB_SPAWN_SPEED_Z * sp + S3_BOMB_SPAWN_SPEED_Y * cp);
     // Stop at first contact of the bomb's lower surface with the landing plane.
-    // A small positive tolerance avoids counting the expected floor contact as a wall.
     const landingCenterY = ly + radiusMargin + 0.02;
     const rad = vy0 * vy0 + 2 * g * (y0 - landingCenterY);
     if (rad < 0) continue;
     const tLand = (vy0 + Math.sqrt(rad)) / g;
-    if (!(tLand > 0.1 && tLand < 3.0)) continue;
+    if (!(tLand > 0.08 && tLand < 3.0)) continue;
 
-    const landDist = vh * tLand;
+    const landDist = vh0 * invDragK * (1 - Math.exp(-S3_BOMB_DRAG_K * tLand));
     if (Math.abs(landDist - hd) > 3.2) continue;
 
     let px = ax;
@@ -537,9 +548,10 @@ export function evaluateCoverBombTactic(brain, G, actor, snap, it, dt) {
     let clear = true;
     for (let s = 1; s <= 4; s++) {
       const t = (tLand * s) * 0.25;
-      const nx = ax + ux * (vh * t);
+      const dStep = vh0 * invDragK * (1 - Math.exp(-S3_BOMB_DRAG_K * t));
+      const nx = ax + ux * dStep;
       const ny = (y0 + vy0 * t - 0.5 * g * t * t) - radiusMargin;
-      const nz = az + uz * (vh * t);
+      const nz = az + uz * dStep;
       _p0.x = px; _p0.y = py; _p0.z = pz;
       _p1.x = nx; _p1.y = ny; _p1.z = nz;
       if (!isSegmentClear(G, _p0, _p1)) {
@@ -555,8 +567,10 @@ export function evaluateCoverBombTactic(brain, G, actor, snap, it, dt) {
       it.squid = false;
       brain._bombAim = true;
       brain.bombCd = 5.5;
-      // throwVelocity adds +0.28 to actor.aimPitch itself; return the input angle.
-      return candPitch;
+      brain._coverBombPitch = pitch;
+      brain._coverBombYaw = Math.atan2(dx, dz);
+      brain._coverBombHoldT = 0.18;
+      return pitch;
     }
   }
 
@@ -588,7 +602,7 @@ export function applyAntiJitterDamping(brain, dt, move, snap, actor, wallAdjuste
 
   st.dwellT += dt;
   const mag = Math.hypot(move.x, move.z);
-  if (mag < 0.05) {
+  if (!(mag >= 0.05)) {
     return false;
   }
 

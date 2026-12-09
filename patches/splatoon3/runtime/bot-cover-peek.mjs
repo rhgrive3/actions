@@ -403,6 +403,7 @@ function findNearbyCoverSpot(st, G, actor, threatPos, opts) {
 
 function selectPeekEdge(st, G, actor, threatPos, blockId, preferredSide, opts) {
   if (!computeOccluderPeekEdges(G, actor, threatPos, blockId, _leftEdge, _rightEdge)) {
+    st.hasPeek = false;
     st.rejectedPeekBlock = blockId;
     st.rejectedPeekCooldown = 0.25;
     return false;
@@ -426,6 +427,7 @@ function selectPeekEdge(st, G, actor, threatPos, blockId, preferredSide, opts) {
   if (preferredSide === 1 && scR > -Infinity) scR += 0.85;
 
   if (scR <= -4.0 && scL <= -4.0) {
+    st.hasPeek = false;
     st.rejectedPeekBlock = blockId;
     st.rejectedPeekCooldown = 0.25;
     return false;

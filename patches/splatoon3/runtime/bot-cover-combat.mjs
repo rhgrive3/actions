@@ -3,7 +3,7 @@
 // Role 3 (weapon ballistics/lob/cover-bomb/anti-jitter), and Role 4 (high-ground/retreat/wall-clearance).
 // Zero per-tick heap allocations; zero live hidden-target reads; zero edits to inkwave-public/.
 
-import { specialAllowsMain } from './bot-special-movement.mjs';
+import { specialAllowsMain, specialAllowsSub } from './bot-special-movement.mjs';
 import {
   isTargetStrictlyHidden,
   updatePerceptionSnapshot,
@@ -113,6 +113,9 @@ export function botCoverResetState(brain, preserveTailTimers = false) {
   brain._terrainAnchorY = NaN;
   brain._coverChargeCancelledTick = -1;
   brain._pendingCoverShotReservation = null;
+  brain._coverBombPitch = null;
+  brain._coverBombYaw = null;
+  brain._coverBombHoldT = 0;
   if (!preserveTailTimers) {
     brain._coverRetreatFailUntil = 0;
     brain._coverBombEvalTick = -999;
@@ -125,27 +128,22 @@ export function botCoverSelectRetreat(brain, G, actor) {
   if (!brain) return false;
   resetCoverPeekState(brain);
   brain._terrainHoldHighGround = false;
-  if (brain._rankedCarrier) return true;
+  if (brain._rankedCarrier || brain._rankedRetreatBypass) return true;
   if (!isEnabled('terrain') || !G || !actor) return false;
   const nowT = Number.isFinite(brain.t) ? brain.t : 0;
   const failUntil = brain._coverRetreatFailUntil || 0;
-  if (nowT < failUntil && nowT >= failUntil - 1.0) {
-    return Boolean(brain._coverRetreatLastOk && brain._rankedAction === 'throw');
-  }
+  if (nowT < failUntil && nowT >= failUntil - 1.0) return false;
   const snap = brain._perception;
   const found = selectTacticalRetreatGoal(brain, G, actor, snap, _retreatGoal);
   if (!found || typeof brain._pathTo !== 'function') {
-    brain._coverRetreatLastOk = false;
     brain._coverRetreatFailUntil = nowT + 0.35;
     return false;
   }
   if (!brain._pathTo(_retreatGoal, 0.5)) {
-    brain._coverRetreatLastOk = false;
     brain._coverRetreatFailUntil = nowT + 0.35;
     return false;
   }
-  brain._coverRetreatLastOk = true;
-  brain._coverRetreatFailUntil = nowT + 0.35;
+  brain._coverRetreatFailUntil = 0;
   brain.repath = 1.0;
   return true;
 }
@@ -167,6 +165,9 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
   const snap = brain._perception;
   if (!snap || !snap.hasTarget || !snap.pos) {
     finalizeCoverShotReservation(brain, it);
+    brain._coverBombPitch = null;
+    brain._coverBombYaw = null;
+    brain._coverBombHoldT = 0;
     brain._terrainHoldHighGround = false;
     resetCoverPeekState(brain);
     return null;
@@ -200,12 +201,16 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
   const isMagPressed = Boolean(isMagLoaded && (wr?.catalogState?.pressed || actor._prevIntent?.fire));
   const hasStoredCharge = Boolean(profile?.isChargeWeapon && (wr?.catalogState?.stored || wr?.s3Stored));
   const isChargingHold = Boolean((profile?.isChargeWeapon && wr?.charging) || hasStoredCharge || isSplatanaCharge || isBrellaShield || isMagPressed);
+  let liveClipChecked = false;
   if (isEnabled('perception') && isDirectNonLob && !isChargingHold && it.fire) {
     if (!snap.visible) {
       snap.muzzleClear = false;
       it.fire = false;
-    } else if (checkLiveMuzzleWallClip(G, actor, brain, actor.weapon, dist, snap, false)) {
-      it.fire = false;
+    } else {
+      liveClipChecked = true;
+      if (checkLiveMuzzleWallClip(G, actor, brain, actor.weapon, dist, snap, false)) {
+        it.fire = false;
+      }
     }
   }
 
@@ -220,11 +225,39 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
     _peekOpts.brain = null;
   }
 
-  // 3. Event-driven 2-pitch x 4-seg cover bomb (Role 3, lostTimer 0.15..1.25s)
-  if (isEnabled('ballistics') && !it.fire && !actor.weaponRunner?.charging && !brain._bombAim) {
+  // 3. Event-driven S3 ballistic cover bomb with bounded aim-slew hold (Role 3, lostTimer 0.15..1.25s)
+  if (Number.isFinite(brain._coverBombPitch)) {
+    const stepDt = Number.isFinite(dt) && dt > 0 ? dt : (1 / 60);
+    if (brain._bombAim || brain._releaseBomb) {
+      const pitchErr = Math.abs((actor.aimPitch || 0) - brain._coverBombPitch);
+      if (brain._releaseBomb && (brain._coverBombHoldT || 0) > 0 && pitchErr >= 0.08 && specialAllowsSub(actor)) {
+        brain._bombAim = true;
+        brain._releaseBomb = false;
+        brain._coverBombHoldT = Math.max(0, (brain._coverBombHoldT || 0) - stepDt);
+      } else if (brain._releaseBomb) {
+        brain._coverBombHoldT = 0;
+      }
+      it.fire = false;
+      it.squid = false;
+      if (brain._bombAim) it.sub = true;
+      outPitch = brain._coverBombPitch;
+      if (Number.isFinite(brain._coverBombYaw)) outYaw = brain._coverBombYaw;
+      aimModified = true;
+      if (brain._releaseBomb) {
+        brain._coverBombPitch = null;
+        brain._coverBombYaw = null;
+        brain._coverBombHoldT = 0;
+      }
+    } else {
+      brain._coverBombPitch = null;
+      brain._coverBombYaw = null;
+      brain._coverBombHoldT = 0;
+    }
+  } else if (isEnabled('ballistics') && !it.fire && !actor.weaponRunner?.charging && !brain._bombAim && !brain._releaseBomb) {
     const bombPitch = evaluateCoverBombTactic(brain, G, actor, snap, it, dt);
     if (Number.isFinite(bombPitch) && it.sub) {
       outPitch = bombPitch;
+      if (Number.isFinite(brain._coverBombYaw)) outYaw = brain._coverBombYaw;
       aimModified = true;
     }
   }
@@ -258,6 +291,7 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
       brain._chargeHoldWallT = 0;
     }
   } else if (
+    (brain._chargeHoldWallT || 0) > 0 &&
     profile?.isLobCapable &&
     (
       !wr?.charging ||
@@ -271,7 +305,7 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
 
   // 6. Post-cover final direct-fire wall-clip guard (exact live check when visible; preserve pre-charge behind cover)
   const isPreChargeHide = Boolean((profile?.isChargeWeapon || profile?.family === 'splatana') && !((wr?.catalogState?.rounds ?? 0) > 0) && (brain._coverState?.state === 'HIDE' || brain._coverState?.preChargePeek));
-  if (isEnabled('perception') && isDirectNonLob && !isChargingHold && !isPreChargeHide && it.fire && (!snap.visible || checkLiveMuzzleWallClip(G, actor, brain, actor.weapon, dist, snap, false))) {
+  if (isEnabled('perception') && isDirectNonLob && !isChargingHold && !isPreChargeHide && it.fire && (!snap.visible || (!liveClipChecked && checkLiveMuzzleWallClip(G, actor, brain, actor.weapon, dist, snap, false)))) {
     it.fire = false;
   }
 
@@ -292,8 +326,12 @@ export function botCoverPreTailClearance(brain, G, actor, dt, move, it, explicit
     botCoverResetState(brain);
     return;
   }
-  if (brain._footPaint && brain._bombAim) {
+  if (brain._footPaint && (brain._bombAim || brain._releaseBomb)) {
     brain._bombAim = false;
+    brain._releaseBomb = false;
+    brain._coverBombPitch = null;
+    brain._coverBombYaw = null;
+    brain._coverBombHoldT = 0;
     it.sub = false;
   } else if (brain._bombAim || brain._releaseBomb) {
     it.squid = false;

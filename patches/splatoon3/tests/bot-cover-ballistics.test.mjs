@@ -184,7 +184,7 @@ test('evaluateLobClearance passes 0.75m parapet & 2.0m low-to-high ledge; reject
   assert.equal(cached.canLob, true);
 });
 
-test('evaluateCoverBombTactic triggers at lastSeenAge=0.35s, clears cover, and rejects curling & 3.2m tall wall', () => {
+test('evaluateCoverBombTactic triggers at lastSeenAge=0.35s, clears cover with S3 physics, and rejects curling & 5.5m tall wall', () => {
   const makeActor = (sub = 'bomb') => ({
     alive: true,
     grounded: true,
@@ -196,11 +196,11 @@ test('evaluateCoverBombTactic triggers at lastSeenAge=0.35s, clears cover, and r
     weaponRunner: { rolling: false, streaming: false, aimingSub: false, catalogState: {} },
   });
 
-  // 1. Triggers at lastSeenAge=0.35s over 1.6m wall (z in [4.5, 5.5]), target at z=10
+  // 1. Triggers at lastSeenAge=0.35s over 1.6m wall (z in [4.5, 5.5]), target at z=13 (S3 Splat Bomb band)
   const gLow = { physics: makeWallPhysics([{ minX: -3, maxX: 3, minY: 0, maxY: 1.6, minZ: 4.5, maxZ: 5.5 }]) };
   const brain1 = { bombCd: 0, _bombAim: false, _releaseBomb: false };
   const it1 = { fire: true, sub: false, special: false };
-  const snap1 = { hidden: true, lastSeenAge: 0.35, lastSeenPos: { x: 0, y: 0, z: 10 } };
+  const snap1 = { hidden: true, lastSeenAge: 0.35, lastSeenPos: { x: 0, y: 0, z: 13 } };
   const pitch1 = evaluateCoverBombTactic(brain1, gLow, makeActor('bomb'), snap1, it1, 1 / 60);
   assert.ok(Number.isFinite(pitch1), 'Should throw cover bomb at lastSeenAge=0.35s');
   assert.equal(it1.sub, true);
@@ -215,12 +215,12 @@ test('evaluateCoverBombTactic triggers at lastSeenAge=0.35s, clears cover, and r
   assert.equal(pitchCurling, null, 'Curling bomb must be rejected for over-cover lobs');
   assert.equal(it2.sub, false);
 
-  // 3. Rejects 3.2m tall wall
-  const gTall = { physics: makeWallPhysics([{ minX: -3, maxX: 3, minY: 0, maxY: 3.2, minZ: 4.5, maxZ: 5.5 }]) };
+  // 3. Rejects 5.5m tall wall that blocks all S3 cover-bomb arcs at z=13
+  const gTall = { physics: makeWallPhysics([{ minX: -3, maxX: 3, minY: 0, maxY: 5.5, minZ: 4.5, maxZ: 5.5 }]) };
   const brain3 = { bombCd: 0, _bombAim: false, _releaseBomb: false };
   const it3 = { fire: false, sub: false, special: false };
   const pitchTall = evaluateCoverBombTactic(brain3, gTall, makeActor('bomb'), snap1, it3, 1 / 60);
-  assert.equal(pitchTall, null, 'Cover bomb must be rejected against 3.2m wall');
+  assert.equal(pitchTall, null, 'Cover bomb must be rejected against 5.5m wall');
   assert.equal(it3.sub, false);
 });
 

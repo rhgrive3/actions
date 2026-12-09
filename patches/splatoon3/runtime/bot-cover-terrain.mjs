@@ -575,7 +575,10 @@ export function clampCombatMoveClearance(brain, G, actor, move, it, stepDist, dt
 
   // Event-driven CPU gate: 0 raycasts during normal unobstructed movement.
   const stalled = Number.isFinite(stepDist) && stepDist < TERRAIN_COMBAT.wallStallStep;
-  if (!stalled && !((brain._wallHoldT || 0) > 0)) return false;
+  if (!stalled && !((brain._wallHoldT || 0) > 0)) {
+    brain._lipStallCount = 0;
+    return false;
+  }
   if (typeof G?.physics?.raycast !== 'function') return false;
 
   const ml = Math.sqrt(mlSq);
@@ -624,7 +627,7 @@ export function clampCombatMoveClearance(brain, G, actor, move, it, stepDist, dt
       !isDirWet(brain, px, checkY, pz, ux, uz, 1.5) &&
       !isDirWet(brain, px, checkY, pz, ux, uz, 1.9) &&
       !isDirWet(brain, px, checkY, pz, ux, uz, 2.4);
-    if (it && safeAhead && safeWater && (brain.jumpCd || 0) <= 0) {
+    if (it && safeAhead && safeWater && (brain.jumpCd || 0) <= 0 && (brain._lipStallCount || 0) < 2) {
       it.squid = false;
       it.jump = true;
       brain.jumpCd = 0.65;
@@ -634,8 +637,9 @@ export function clampCombatMoveClearance(brain, G, actor, move, it, stepDist, dt
     }
     // If jump is on cooldown on a safe lip, allow one cooldown cycle before falling through to wall slide.
     if (safeAhead && safeWater && (brain._lipStallCount || 0) < 2) return false;
+  } else {
+    brain._lipStallCount = 0;
   }
-  brain._lipStallCount = 0;
 
   // 2. Full vertical wall: project onto wall tangent, flip combat strafe, escape corners.
   if (chestWall || kneeWall) {
