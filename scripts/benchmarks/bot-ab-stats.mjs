@@ -224,9 +224,9 @@ function analyse(baseRows, candRows, weapons, opts) {
   return res;
 }
 
-function cpuSummary(rows) {
+function cpuSummary(rows, sharedIds) {
   let bot = 0, tick = 0, ticks = 0, rss = 0, m = 0;
-  for (const r of rows.values()) if (r.cpu) { bot += r.cpu.botMs; tick += r.cpu.tickMs; ticks += r.ticksRun; rss = Math.max(rss, r.cpu.rssMB); m++; }
+  for (const r of rows.values()) if (r.cpu && (!sharedIds || sharedIds.has(r.taskId))) { bot += r.cpu.botMs; tick += r.cpu.tickMs; ticks += r.ticksRun; rss = Math.max(rss, r.cpu.rssMB); m++; }
   return { matches: m, botMsPerTick: bot / ticks, tickMsPerTick: tick / ticks, peakRssMB: rss };
 }
 
@@ -239,16 +239,19 @@ if (process.argv[1]?.endsWith('bot-ab-stats.mjs')) {
   let fixedDen = null;
   if (v.mirror) { const m = readRows(v.mirror); let s = 0, n = 0; for (const r of m.values()) for (const b of r.bots) if (b.weaponId === 'shooter') { s += b.turf; n++; } fixedDen = s / n; }
   const statink = v.statink ? JSON.parse(fs.readFileSync(v.statink, 'utf8')).avgInked ?? null : null;
-  const report = { base: v.base, fixedDen, baseCpu: cpuSummary(baseRows), candidates: [] };
+  const report = { base: v.base, fixedDen, baseCpu: null, candidates: [] };
   const md = [];
   for (const c of v.cand || []) {
     const candRows = readRows(c);
     const rows = analyse(baseRows, candRows, weapons, { B: Number(v.boot), fixedDen, statink, subjectOnly: v.subject });
     for (const r of rows) if (r.droppedPairs) console.error(`[stats] WARNING ${r.weapon}: dropped ${r.droppedPairs} incomplete/invalid pair(s): ${r.droppedList.join(', ')}`); // BENCH-m9 audit (adopted)
-    const cpu = cpuSummary(candRows);
-    report.candidates.push({ cand: c, cpu, rows });
+    const shared = new Set([...baseRows].filter(([id, r]) => r.cpu && candRows.get(id)?.cpu).map(([id]) => id));
+    const cpu = cpuSummary(candRows, shared);
+    const baseCpuShared = cpuSummary(baseRows, shared);
+    if (report.baseCpu === null) report.baseCpu = baseCpuShared;
+    report.candidates.push({ cand: c, cpu, baseCpu: baseCpuShared, sharedTasks: shared.size, rows });
     md.push(`### ${path.basename(c)} vs ${path.basename(v.base)}`, '',
-      `CPU bot ms/tick ${f2(report.baseCpu.botMsPerTick * 1000)}µs -> ${f2(cpu.botMsPerTick * 1000)}µs; tick ${f2(report.baseCpu.tickMsPerTick * 1000)}µs -> ${f2(cpu.tickMsPerTick * 1000)}µs (not a controlled CPU comparison unless run ABBA on an idle host)`, '',
+      `CPU bot ms/tick (shared tasks only) ${f2(baseCpuShared.botMsPerTick * 1000)}µs -> ${f2(cpu.botMsPerTick * 1000)}µs; tick ${f2(baseCpuShared.tickMsPerTick * 1000)}µs -> ${f2(cpu.tickMsPerTick * 1000)}µs (not a controlled CPU comparison unless run ABBA on an idle host)`, '',
       '| weapon | pairs | n | turf B→C | Δ [95% CI] | Δ% | dyn ratio B→C | K/D B→C | ΔK/D CI | deaths B→C | dmgTaken B→C | alive s B→C | win B→C | verdict |',
       '|---|---:|---:|---|---|---:|---|---|---|---|---|---|---|---|');
     for (const r of rows) md.push(`| ${r.weapon} | ${r.pairs} | ${r.n} | ${f2(r.turfB)}→${f2(r.turfC)} | ${f2(r.dTurf)} ${ci(r.dTurfCI)} | ${f2(r.dTurfPct)} | ${f2(r.dynB)}→${f2(r.dynC)} | ${f2(r.kdB)}→${f2(r.kdC)} | ${ci(r.dKdCI)} | ${f2(r.deathsB)}→${f2(r.deathsC)} | ${f2(r.dmgTakenB)}→${f2(r.dmgTakenC)} | ${f2(r.aliveSecB)}→${f2(r.aliveSecC)} | ${f2(r.winB)}→${f2(r.winC)} | ${r.verdict} |`);

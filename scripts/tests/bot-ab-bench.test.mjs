@@ -298,3 +298,28 @@ test('ext H7: stats validates exact side-swapped pairs and reports one-sided pai
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stderr, /p0.*(invalid|dropped|WARNING)/s, 'three-leg pair must be reported');
 });
+
+// External review H9: the headline CPU comparison must use only tasks
+// present (with timing) in both runs, or coverage differences fake a
+// CPU improvement.
+test('ext H9: CPU summaries are computed over shared tasks only', () => {
+  const dir = tmp();
+  const bot = (w, team, turf) => ({ weaponId: w, team, slot: 0, turf, splats: 1, deaths: 1, specials: 0, dmgTaken: 0, dmgDealt: 0, waterDeaths: 0,
+    aliveTicks: 5400, idleTicks: 0, inkEmptyFireTicks: 0, enemyInkTicks: 0, fireTicks: 0, distTravelled: 0, cpuMs: 0 });
+  const A = [['w', 'w', 'w', 'w'], ['shooter', 'shooter', 'shooter', 'shooter']];
+  const leg = (pid, sfx, teams, botMs) => JSON.stringify({ taskId: `${pid}:${sfx}`, pairId: pid, mode: 'turf', stageId: 'kelpline', seed: 3, requestedSec: 90,
+    teams, winner: 0, ticksRun: 1000, cpu: { botMs, tickMs: botMs, wallMs: 1, rssMB: 10, heapMB: 5 },
+    bots: [bot('w', teams[0][0] === 'w' ? 0 : 1, 100), bot('shooter', teams[0][0] === 'w' ? 1 : 0, 200)] });
+  const pair = (pid, botMs) => leg(pid, 'a', A, botMs) + '\n' + leg(pid, 'b', [A[1], A[0]], botMs) + '\n';
+  const fa = path.join(dir, 'A.jsonl'), fb = path.join(dir, 'B.jsonl');
+  // Base has a fast pair (1000ms/1000ticks per leg) and a slow pair (9000ms);
+  // candidate contains only the fast pair at identical timing.
+  fs.writeFileSync(fa, pair('p0', 1000) + pair('p1', 9000));
+  fs.writeFileSync(fb, pair('p0', 1000));
+  const out = path.join(dir, 'o');
+  const r = spawnSync(process.execPath, [stats, '--base', fa, '--cand', fb, '--weapons', 'w', '--boot', '10', '--out', out], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  const report = JSON.parse(fs.readFileSync(out + '.json', 'utf8'));
+  assert.equal(report.candidates[0].cpu.botMsPerTick, 1, 'candidate CPU over the shared pair');
+  assert.equal(report.baseCpu.botMsPerTick, 1, 'base CPU must exclude the unshared slow pair (was 5)');
+});
