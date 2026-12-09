@@ -92,7 +92,16 @@ function collect(baseRows, candRows, weapon, subjectOnly) {
     if (list.length < 2) { collect.dropped.push(pid); continue; } // only complete side-swapped pairs
     const acc = { pid, base: {}, cand: {}, n: 0, cpuB: 0, cpuC: 0, ticksB: 0, ticksC: 0, baseWinN: 0, candWinN: 0 };
     for (const [rb, rc] of list) {
-      const pick = r => r.bots.filter(b => b.weaponId === weapon && (!subjectOnly || r.subjectTeam == null || b.team === r.subjectTeam));
+      // External review H8: --subject must select the recorded subject side.
+      // Legacy rows without subjectTeam cannot be reconstructed — refuse
+      // instead of silently aggregating the opponent team as well.
+      if (subjectOnly) {
+        if (rb.subjectTeam == null || rc.subjectTeam == null)
+          throw new Error(`${rb.taskId}: --subject requires subjectTeam in both results; re-measure with a current bench`);
+        if (rb.subjectTeam !== rc.subjectTeam)
+          throw new Error(`${rb.taskId}: subjectTeam mismatch between base (${rb.subjectTeam}) and candidate (${rc.subjectTeam})`);
+      }
+      const pick = r => r.bots.filter(b => b.weaponId === weapon && (!subjectOnly || b.team === r.subjectTeam));
       const bb = pick(rb), bc = pick(rc);
       // BENCH-m9 audit (adopted): missing/non-numeric metric fields were coerced to 0 by
       // `|| 0` below, making corrupted rows indistinguishable from real zeros.

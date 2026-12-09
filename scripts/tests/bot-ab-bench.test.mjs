@@ -224,3 +224,39 @@ test('ext H6: split runs in one checkout stay comparable; resume with different 
     for (const f of [outInRepo, outInRepo.replace(/\.jsonl$/, '') + '.meta.jsonl']) { try { fs.unlinkSync(f); } catch {} }
   }
 });
+
+// External review H8: the subject team must be recorded in the result row.
+// Without it, --subject silently aggregates both teams (opponent
+// Splattershots contaminate the subject weapon's numbers).
+test('ext H8: bench records subjectTeam; stats --subject requires it and agreement', () => {
+  const dir = tmp();
+  const tasks = shooterSchedule(['charger'], 1, 4242, 1);
+  const sched = path.join(dir, 's.json');
+  fs.writeFileSync(sched, JSON.stringify({ tasks }));
+  const out = path.join(dir, 'r.jsonl');
+  const r = spawnSync(process.execPath, [bench, '--repo', repo, '--schedule', sched, '--out', out, '--workers', '1', '--only', 'sh:charger:0:b'], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  const row = JSON.parse(fs.readFileSync(out, 'utf8').trim());
+  assert.equal(row.subjectTeam, 1, 'subjectTeam from the schedule task must be persisted (side b = team 1)');
+
+  const bot = (w, team, turf) => ({ weaponId: w, team, slot: 0, turf, splats: 1, deaths: 1, specials: 0, dmgTaken: 0, dmgDealt: 0, waterDeaths: 0,
+    aliveTicks: 5400, idleTicks: 0, inkEmptyFireTicks: 0, enemyInkTicks: 0, fireTicks: 0, distTravelled: 0, cpuMs: 0 });
+  const pair = (subjectTeam) => ['a', 'b'].map((s, k) => JSON.stringify({ taskId: `p0:${s}`, pairId: 'p0', winner: 0, subjectTeam,
+    bots: [bot('w', k, 100), bot('shooter', 1 - k, 200)] })).join('\n') + '\n';
+  const statsRun = (a, b) => spawnSync(process.execPath, [stats, '--base', a, '--cand', b, '--weapons', 'w', '--subject', '--boot', '10'], { encoding: 'utf8' });
+  // Missing subjectTeam (pre-H8 result files): must refuse, not aggregate all teams.
+  const f1 = path.join(dir, 'A.jsonl'), f2 = path.join(dir, 'B.jsonl');
+  fs.writeFileSync(f1, pair(undefined)); fs.writeFileSync(f2, pair(undefined));
+  let sr = statsRun(f1, f2);
+  assert.notEqual(sr.status, 0, '--subject without subjectTeam must be refused');
+  assert.match(sr.stderr, /subjectTeam/);
+  // Disagreeing subjectTeam between base and candidate: refuse.
+  fs.writeFileSync(f1, pair(0)); fs.writeFileSync(f2, pair(1));
+  sr = statsRun(f1, f2);
+  assert.notEqual(sr.status, 0, 'subjectTeam disagreement must be refused');
+  assert.match(sr.stderr, /subjectTeam/);
+  // Agreeing subjectTeam: works.
+  fs.writeFileSync(f2, pair(0));
+  sr = statsRun(f1, f2);
+  assert.equal(sr.status, 0, sr.stderr);
+});

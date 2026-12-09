@@ -427,7 +427,11 @@ async function main() {
   const wopts = { observe: opts.observe, trace: opts.trace, traceEvery: opts.traceEvery, freshEngine: opts.freshEngine };
   const onResult = msg => {
     if (msg.trace && traceFd !== null) fs.writeSync(traceFd, msg.trace.join('\n') + (msg.trace.length ? '\n' : ''));
-    fs.appendFileSync(opts.out, JSON.stringify({ ...msg.result, label: opts.label, sha: ident.sha }) + '\n');
+    // External review H8: persist the schedule's subjectTeam with the row so
+    // stats --subject can select the subject side (and refuse legacy rows
+    // that lack it) instead of silently aggregating both teams.
+    const subj = byId.get(msg.result.taskId)?.subjectTeam;
+    fs.appendFileSync(opts.out, JSON.stringify({ ...msg.result, label: opts.label, sha: ident.sha, subjectTeam: subj ?? null }) + '\n');
     finished++;
     if (finished % 10 === 0 || finished === todo.length) console.error(`[${opts.label || 'bench'}] ${finished}/${todo.length} (${((performance.now() - tStart) / 1000).toFixed(0)}s)`);
   };
