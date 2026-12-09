@@ -690,7 +690,12 @@ export function resolveRankedTeamGoal(brain, baseGoal, engine, frame, G) {
       if (canUseMask) enemyMask |= (1 << i);
     }
   }
-  if (botCount < 2) return null;
+  if (botCount < 2) {
+    brain._rankedRole = undefined;
+    brain._rankedFocusMode = undefined;
+    brain._rankedRoleSwitchReason = undefined;
+    return null;
+  }
 
   const tickRev = Number.isFinite(engine.revision) ? engine.revision : 0;
   // Same simulation tick & roster (requires monotonic clock, non-follower, <=31 actors)

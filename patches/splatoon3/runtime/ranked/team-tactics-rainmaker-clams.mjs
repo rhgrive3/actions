@@ -699,7 +699,8 @@ export function getClamsPlan(ctx) {
   if (enemyOpen || enemyBreaking) {
     focusMode = true;
     if (needDefense) {
-      const nAllies = (allies || []).length;
+      // Only assignable bots consume role slots; human teammates cannot fill them.
+      const nAllies = (ctx.allies || allies || []).length;
       const attackCount = nAllies >= 2 ? Math.min(3, nAllies - 1) : Math.min(3, nAllies || 1);
       slots = [];
       for (let i = 0; i < attackCount; i++) {

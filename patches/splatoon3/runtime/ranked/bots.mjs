@@ -866,7 +866,7 @@ export function installRankedBots(api = {}) {
     // stationary at planning time may already be running when we throw.
     // Revalidate the recipient and refresh the aim at use time, or resume the
     // rule's original goal instead of wasting a clam at a stale position.
-    if (goal?.pass) {
+    if (teamPlan && goal !== baseGoal && goal?.pass) {
       goal = revalidateClamPassGoal(actor, goal, baseGoal, engine, G);
     }
     if (!goal) {
@@ -918,7 +918,7 @@ export function installRankedBots(api = {}) {
         this.noProg = 0;
         this._needJump = false;
         actor.intent.jump = false;
-      } else if (teamPlan?.suppressAdvanceDuel && duel && !refill && actor.grounded && nativeTail[1]?.set) {
+      } else if (teamPlan?.suppressAdvanceDuel && duel && !refill && this.mode !== 'retreat' && actor.grounded && nativeTail[1]?.set) {
         // Anchor roles hold high ground instead of walking down into short range.
         nativeTail[1].set(0, 0, 0);
         nativeTail[5] = false;

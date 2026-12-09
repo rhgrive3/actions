@@ -474,9 +474,8 @@ function buildMatchResult(task, bots, aliveTicks, ticksRun, stageCold, stageBuil
   const penalties = [...ranked.penalties];
   const progress0 = 100 - counts[0];
   const progress1 = 100 - counts[1];
-  const winnerTeam = (ranked.winner === 0 || ranked.winner === 1)
-    ? ranked.winner
-    : (teamOwnedCells[0] > teamOwnedCells[1] ? 0 : (teamOwnedCells[1] > teamOwnedCells[0] ? 1 : -1));
+  // A time-limited ranked receipt without a rule winner is unresolved, not a Turf victory.
+  const winnerTeam = (ranked.winner === 0 || ranked.winner === 1) ? ranked.winner : null;
 
   const actors = bots.map(({ a, team, slot, weaponId, family }, idx) => ({
     weaponId,
@@ -1040,7 +1039,11 @@ if (!isMainThread) {
     const payload = { schema: 1, base: opts.basePath, cand: opts.candPath, warnings, comparison: cmp };
     if (opts.out) {
       const realOut = fs.existsSync(opts.out) ? fs.realpathSync(opts.out) : path.resolve(opts.out);
+      const outStat = fs.existsSync(opts.out) ? fs.statSync(opts.out, { bigint: true }) : null;
       for (const input of [opts.basePath, opts.candPath]) {
+        const inputStat = fs.statSync(input, { bigint: true });
+        assert.ok(!outStat || outStat.dev !== inputStat.dev || outStat.ino !== inputStat.ino,
+          'comparison output must not overwrite an input receipt (including hard links)');
         assert.notEqual(realOut, fs.realpathSync(input), 'comparison output must not overwrite an input receipt');
         assert.notEqual(path.resolve(opts.out), path.resolve(input), 'comparison output must not overwrite an input receipt');
       }

@@ -1035,3 +1035,42 @@ test('PR #2097 regression: Clams urgent defense (enemyCount<=25 + close enemy Po
   assert.ok(vanguard && vanguard.goal.action === 'defend', 'VANGUARD_ESCORT must also defend under defenseUrgent');
   assert.equal(anchor.focusMode, true);
 });
+
+
+test('HeyDeer regression: mixed human/bot Clams team reserves a bot for defense', () => {
+  const human = makeActor('mix-human', 0, 0, {}, [0, 0, 8], { isLocal: true, isBot: false, bot: null });
+  const bots = [makeActor('mix-a', 0, 1, {}, [0, 0, 12]),
+    makeActor('mix-b', 0, 2, {}, [2, 0, 10]),
+    makeActor('mix-c', 0, 3, { kind: 'charger', rangeMax: 26 }, [0, 0, -12])];
+  const enemy = makeActor('mix-enemy', 1, 0, {}, [0, 0, -15]);
+  const { G, engine, frame } = makeRankedSetup('clams', {
+    allies: [human, ...bots], enemies: [enemy],
+    state: {
+      baskets: [{ barrierOpen: true, goal: [0, 0, 18] }, { barrierOpen: true, goal: [0, 0, -18] }],
+      inventories: {
+        'mix-human': { team: 0, small: 0, power: false },
+        'mix-a': { team: 0, small: 2, power: false },
+        'mix-b': { team: 0, small: 2, power: false },
+        'mix-c': { team: 0, small: 0, power: false },
+        'mix-enemy': { team: 1, small: 0, power: true },
+      }, clams: [],
+    },
+  });
+  const plans = bots.map(a => resolveRankedTeamGoal(makeBrain(a), null, engine, frame, G));
+  assert.equal(plans.filter(p => p?.role === ROLES.ANCHOR_DEFEND && p.goal.action === 'defend').length, 1);
+  assert.equal(plans.filter(p => p?.role === ROLES.OBJECTIVE_PRIMARY).length, 2);
+});
+
+test('HeyDeer regression: dropping to one living bot clears obsolete role telemetry', () => {
+  const a = makeActor('solo-a', 0, 0);
+  const b = makeActor('solo-b', 0, 1);
+  const { G, engine, frame } = makeRankedSetup('zones', { allies: [a, b] });
+  const brain = makeBrain(a);
+  assert.ok(resolveRankedTeamGoal(brain, null, engine, frame, G));
+  assert.ok(brain._rankedRole);
+  b.alive = false;
+  assert.equal(resolveRankedTeamGoal(brain, null, engine, frame, G), null);
+  assert.equal(brain._rankedRole, undefined);
+  assert.equal(brain._rankedFocusMode, undefined);
+  assert.equal(brain._rankedRoleSwitchReason, undefined);
+});
