@@ -54,6 +54,37 @@ test('CPU-4: bot-weak-weapon-combat-adapter reuses this._weakCombatCtx scratch a
   assert.throws(() => adaptBotWeakWeaponCombat('src/game/bots.js', out, replaceOnce), /repeated bots\.js transform/);
 });
 
+test('G5: retreat entry gate reflects R-PEN hp<50 / hypershort hp<45 valves (PR2099 ext review)', () => {
+  // Review repro: hp=40 with loaded R-PEN rounds (helper returns true) must reach the
+  // retreat decision instead of being short-circuited by the shared hpFrac < 0.34 gate.
+  const src = [
+    "const RETREAT_OK = hpFrac < 0.34 && family !== 'roller' && a.lastDamage < 0.8;",
+    "        if (!it.fire && !a.weaponRunner.charging) wantPitch += botCoverBomb(this, a, dist, a.ink, selectedSubCost(a, SUB), dt);",
+    "        // retreat: swim away through own ink, keep eyes on the threat",
+    "        it.squid = true;",
+    "      this.sweep += dt * (family === 'charger' ? 0.8 : 2.1);",
+    "",
+  ].join('\n');
+  const out = adaptBotWeakWeaponCombat('src/game/bots.js', src, replaceOnce);
+  const m = out.match(/const RETREAT_OK = (.*);/);
+  assert.ok(m, 'transformed retreat condition present');
+  const allow = () => true;
+  const evalGate = new Function('hpFrac', 'family', 'brush', 'a', 'shouldAllowCommonRetreat', `return (${m[1]});`);
+  const pencil = (rounds) => ({ weapon: { id: 's3-charger-pencil' }, weaponRunner: { catalogState: { rounds } }, lastDamage: 0.1 });
+  const hyper = (charge) => ({ weapon: { id: 's3-spinner-hypershort' }, weaponRunner: { charging: true, charge }, lastDamage: 0.1 });
+  const other = { weapon: { id: 'charger' }, weaponRunner: { catalogState: { rounds: 1 } }, lastDamage: 0.1 };
+  assert.equal(evalGate(0.40, 'charger', false, pencil(3), allow), true, 'R-PEN hp40 loaded rounds reaches retreat decision');
+  assert.equal(evalGate(0.49, 'charger', false, pencil(3), allow), true, 'R-PEN hp49 loaded rounds reaches retreat decision');
+  assert.equal(evalGate(0.40, 'charger', false, pencil(0), allow), false, 'R-PEN without rounds keeps shared 0.34 gate');
+  assert.equal(evalGate(0.40, 'splatling', false, hyper(0.6), allow), true, 'hypershort hp40 charging reaches retreat decision');
+  assert.equal(evalGate(0.40, 'splatling', false, hyper(0.3), allow), false, 'hypershort below valve charge keeps shared gate');
+  assert.equal(evalGate(0.40, 'charger', false, other, allow), false, 'other weapons keep shared 0.34 gate');
+  assert.equal(evalGate(0.30, 'shooter', false, other, allow), true, 'existing hp<0.34 path intact');
+  assert.equal(evalGate(0.30, 'roller', false, other, allow), false, 'roller exclusion intact');
+  assert.equal(evalGate(0.30, 'roller', true, other, allow), true, 'brush allowance intact');
+  assert.equal(evalGate(0.40, 'charger', false, { ...pencil(3), lastDamage: 5 }, allow), false, 'recent-damage condition still applies to widened paths');
+});
+
 test('CPU-4: getBlasterArchetype WeakMap caches weapon objects and handles non-objects safely', () => {
   assert.equal(getBlasterArchetype(null), BLASTER_ARCHETYPES.hot);
   assert.equal(getBlasterArchetype(undefined), BLASTER_ARCHETYPES.hot);
