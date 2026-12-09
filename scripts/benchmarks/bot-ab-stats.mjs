@@ -76,31 +76,58 @@ const METRICS = {
   win: (b, r) => (r.winner == null ? NaN : r.winner === -1 ? 0.5 : r.winner === b.team ? 1 : 0),
 };
 
-// clusters: Map pairId -> { base: {sum per metric, n}, cand: {...} }
-function collect(baseRows, candRows, weapon, subjectOnly) {
+// External review H7: a cluster is exactly the two legs of a side swap —
+// same mode/stage/seed/duration, rosters exchanged — present with the same
+// task membership in base and candidate. Anything else (one leg, three
+// legs, unswapped rosters, a pair wholly missing on one side) is dropped
+// and reported, never silently counted as a complete pair.
+function groupPairs(rows) {
   const byPair = new Map();
-  for (const [id, rb] of baseRows) {
-    const rc = candRows.get(id); if (!rc) continue;
-    assertSameMatch(rb, rc);
-    const pid = rb.pairId ?? id;
+  for (const [id, r] of rows) {
+    const pid = r.pairId ?? id;
     if (!byPair.has(pid)) byPair.set(pid, []);
-    byPair.get(pid).push([rb, rc]);
+    byPair.get(pid).push(r);
   }
+  return byPair;
+}
+function pairShapeError(legs) {
+  const [x, y] = legs;
+  const idOf = r => JSON.stringify([r.mode, r.stageId, r.seed, r.requestedSec ?? r.durationSec]);
+  if (!Array.isArray(x.teams) || !Array.isArray(y.teams)) return 'no rosters recorded';
+  if (idOf(x) !== idOf(y)) return 'legs differ in mode/stage/seed/duration';
+  if (JSON.stringify(x.teams[0]) !== JSON.stringify(y.teams[1]) || JSON.stringify(x.teams[1]) !== JSON.stringify(y.teams[0]))
+    return 'rosters are not a side swap';
+  return null;
+}
+function collect(baseRows, candRows, weapon, subjectOnly) {
+  // External review H8: --subject must select the recorded subject side.
+  // Legacy rows without subjectTeam cannot be reconstructed — refuse
+  // instead of silently aggregating the opponent team as well.
+  if (subjectOnly) for (const [id, rb] of baseRows) {
+    const rc = candRows.get(id); if (!rc) continue;
+    if (rb.subjectTeam == null || rc.subjectTeam == null)
+      throw new Error(`${id}: --subject requires subjectTeam in both results; re-measure with a current bench`);
+    if (rb.subjectTeam !== rc.subjectTeam)
+      throw new Error(`${id}: subjectTeam mismatch between base (${rb.subjectTeam}) and candidate (${rc.subjectTeam})`);
+  }
+  const basePairs = groupPairs(baseRows), candPairs = groupPairs(candRows);
   const clusters = [];
   collect.dropped = []; // BENCH-m9 audit (adopted): incomplete pairs were silently dropped.
-  for (const [pid, list] of byPair) {
-    if (list.length < 2) { collect.dropped.push(pid); continue; } // only complete side-swapped pairs
+  for (const pid of new Set([...basePairs.keys(), ...candPairs.keys()])) {
+    const bl = basePairs.get(pid), cl = candPairs.get(pid);
+    if (!bl || !cl) { collect.dropped.push(`${pid} (missing ${bl ? 'in candidate' : 'in base'})`); continue; }
+    if (bl.map(r => r.taskId).sort().join('|') !== cl.map(r => r.taskId).sort().join('|')) {
+      collect.dropped.push(`${pid} (invalid pair: task membership differs between base and candidate)`); continue;
+    }
+    if (bl.length !== 2 || cl.length !== 2) {
+      collect.dropped.push(`${pid} (invalid pair: expected exactly 2 legs, base ${bl.length} candidate ${cl.length})`); continue;
+    }
+    for (const rb of bl) assertSameMatch(rb, candRows.get(rb.taskId));
+    const shape = pairShapeError(bl) || pairShapeError(cl);
+    if (shape) { collect.dropped.push(`${pid} (invalid pair: ${shape})`); continue; }
+    const list = bl.map(rb => [rb, candRows.get(rb.taskId)]);
     const acc = { pid, base: {}, cand: {}, n: 0, cpuB: 0, cpuC: 0, ticksB: 0, ticksC: 0, baseWinN: 0, candWinN: 0 };
     for (const [rb, rc] of list) {
-      // External review H8: --subject must select the recorded subject side.
-      // Legacy rows without subjectTeam cannot be reconstructed — refuse
-      // instead of silently aggregating the opponent team as well.
-      if (subjectOnly) {
-        if (rb.subjectTeam == null || rc.subjectTeam == null)
-          throw new Error(`${rb.taskId}: --subject requires subjectTeam in both results; re-measure with a current bench`);
-        if (rb.subjectTeam !== rc.subjectTeam)
-          throw new Error(`${rb.taskId}: subjectTeam mismatch between base (${rb.subjectTeam}) and candidate (${rc.subjectTeam})`);
-      }
       const pick = r => r.bots.filter(b => b.weaponId === weapon && (!subjectOnly || b.team === r.subjectTeam));
       const bb = pick(rb), bc = pick(rc);
       // BENCH-m9 audit (adopted): missing/non-numeric metric fields were coerced to 0 by
@@ -167,6 +194,7 @@ function analyse(baseRows, candRows, weapons, opts) {
       row[k + 'B'] = mean(cl, 'base', k); row[k + 'C'] = mean(cl, 'cand', k);
     }
     row.droppedPairs = collect.dropped ? collect.dropped.length : 0; // BENCH-m9 audit (adopted)
+    row.droppedList = collect.dropped ? [...collect.dropped] : []; // ext H7: name the dropped pairs, not just the count
     row.insufficientPairs = cl.length < 2; // BENCH-m9 audit (adopted): m=1 bootstrap CI is zero-width by construction
     const seed = [...w].reduce((h, ch) => Math.imul(h ^ ch.charCodeAt(0), 16777619) >>> 0, 2166136261);
     row.dTurf = row.turfC - row.turfB;
@@ -216,7 +244,7 @@ if (process.argv[1]?.endsWith('bot-ab-stats.mjs')) {
   for (const c of v.cand || []) {
     const candRows = readRows(c);
     const rows = analyse(baseRows, candRows, weapons, { B: Number(v.boot), fixedDen, statink, subjectOnly: v.subject });
-    for (const r of rows) if (r.droppedPairs) console.error(`[stats] WARNING ${r.weapon}: dropped ${r.droppedPairs} incomplete pair(s) (present on one side only or unpaired)`); // BENCH-m9 audit (adopted)
+    for (const r of rows) if (r.droppedPairs) console.error(`[stats] WARNING ${r.weapon}: dropped ${r.droppedPairs} incomplete/invalid pair(s): ${r.droppedList.join(', ')}`); // BENCH-m9 audit (adopted)
     const cpu = cpuSummary(candRows);
     report.candidates.push({ cand: c, cpu, rows });
     md.push(`### ${path.basename(c)} vs ${path.basename(v.base)}`, '',

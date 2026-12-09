@@ -58,7 +58,9 @@ test('stats reports a paired delta with a CI from side-swapped match pairs', () 
   const dir = tmp();
   const bot = (w, team, turf) => ({ weaponId: w, team, slot: 0, turf, splats: 1, deaths: 1, specials: 0, dmgTaken: 0, dmgDealt: 0, waterDeaths: 0,
     aliveTicks: 5400, idleTicks: 0, inkEmptyFireTicks: 0, enemyInkTicks: 0, fireTicks: 0, distTravelled: 0, cpuMs: 0 });
-  const rows = (delta) => Array.from({ length: 6 }, (_, p) => ['a', 'b'].map((s, k) => JSON.stringify({ taskId: `p${p}:${s}`, pairId: `p${p}`, winner: 0,
+  const teamsA = [['w', 'w', 'w', 'w'], ['shooter', 'shooter', 'shooter', 'shooter']];
+  const rows = (delta) => Array.from({ length: 6 }, (_, p) => ['a', 'b'].map((s, k) => JSON.stringify({ taskId: `p${p}:${s}`, pairId: `p${p}`, mode: 'turf', stageId: 'kelpline', seed: p, requestedSec: 90,
+    teams: k === 0 ? teamsA : [teamsA[1], teamsA[0]], winner: 0,
     bots: [bot('w', k, 100 + p * 10 + delta), bot('shooter', 1 - k, 200)] }))).flat().join('\n') + '\n';
   fs.writeFileSync(path.join(dir, 'A.jsonl'), rows(0));
   fs.writeFileSync(path.join(dir, 'B.jsonl'), rows(25));
@@ -259,4 +261,40 @@ test('ext H8: bench records subjectTeam; stats --subject requires it and agreeme
   fs.writeFileSync(f2, pair(0));
   sr = statsRun(f1, f2);
   assert.equal(sr.status, 0, sr.stderr);
+});
+
+// External review H7: a cluster is exactly two legs with swapped rosters on
+// the same mode/stage/seed/duration; pairs missing wholesale on one side
+// are reported as dropped instead of vanishing from the comparison.
+test('ext H7: stats validates exact side-swapped pairs and reports one-sided pairs', () => {
+  const dir = tmp();
+  const bot = (w, team, turf) => ({ weaponId: w, team, slot: 0, turf, splats: 1, deaths: 1, specials: 0, dmgTaken: 0, dmgDealt: 0, waterDeaths: 0,
+    aliveTicks: 5400, idleTicks: 0, inkEmptyFireTicks: 0, enemyInkTicks: 0, fireTicks: 0, distTravelled: 0, cpuMs: 0 });
+  const A = [['w', 'w', 'w', 'w'], ['shooter', 'shooter', 'shooter', 'shooter']];
+  const leg = (pid, sfx, teams, turf) => JSON.stringify({ taskId: `${pid}:${sfx}`, pairId: pid, mode: 'turf', stageId: 'kelpline', seed: 7, requestedSec: 90,
+    teams, winner: 0, bots: [bot('w', teams[0][0] === 'w' ? 0 : 1, turf), bot('shooter', teams[0][0] === 'w' ? 1 : 0, 200)] });
+  const goodPair = (pid, turf) => leg(pid, 'a', A, turf) + '\n' + leg(pid, 'b', [A[1], A[0]], turf) + '\n';
+  const statsRun = (a, b) => spawnSync(process.execPath, [stats, '--base', a, '--cand', b, '--weapons', 'w', '--boot', '50'], { encoding: 'utf8' });
+  const fa = path.join(dir, 'A.jsonl'), fb = path.join(dir, 'B.jsonl');
+
+  // Unswapped legs are not a pair: dropped with a warning, no weapon row.
+  fs.writeFileSync(fa, leg('p0', 'a', A, 100) + '\n' + leg('p0', 'b', A, 100) + '\n');
+  fs.writeFileSync(fb, leg('p0', 'a', A, 110) + '\n' + leg('p0', 'b', A, 110) + '\n');
+  let r = statsRun(fa, fb);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stderr, /p0.*(invalid|dropped|WARNING)/s, 'unswapped pair must be reported, not silently paired');
+
+  // A pair present only in base is reported as dropped for the candidate.
+  fs.writeFileSync(fa, goodPair('p0', 100) + goodPair('p1', 100));
+  fs.writeFileSync(fb, goodPair('p0', 110));
+  r = statsRun(fa, fb);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stderr, /p1/, 'one-sided pair p1 must be reported as dropped');
+
+  // Three legs under one pairId are not an exact pair.
+  fs.writeFileSync(fa, goodPair('p0', 100) + leg('p0', 'c', A, 100) + '\n');
+  fs.writeFileSync(fb, goodPair('p0', 110) + leg('p0', 'c', A, 110) + '\n');
+  r = statsRun(fa, fb);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stderr, /p0.*(invalid|dropped|WARNING)/s, 'three-leg pair must be reported');
 });
