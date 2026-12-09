@@ -1506,6 +1506,7 @@ export function applyChargerTurfPaint(brain, G, actor, dt, move, wantMove, baseY
     // M-1 (m8 review): gate on pitchReady too — canFireLoaded below requires it,
     // so on pitch-not-ready ticks nothing fires and validation must not repeat
     // (and rescan) every tick. First pitch-ready tick still validates before firing.
+    let laneSwitched = false;
     if (pitchReady && hasRealPaintGrid && qLen > 1 && brain._pencilYaws && actor?.pos && typeof G.paint.regionStats === 'function' && (wr?.cooldown || 0) <= 1e-6 && readyPress(actor)) {
       const laneOwn = (yaw) => {
         const tx = actor.pos.x + Math.sin(yaw) * 12.0;
@@ -1522,9 +1523,11 @@ export function applyChargerTurfPaint(brain, G, actor, dt, move, wantMove, baseY
         }
         if (nextIdx >= 0) {
           brain._pencilQueueIdx = nextIdx;
+          laneSwitched = true;
         } else {
           scanChargerBestCorridor(brain, G, actor, tuning, baseYaw, isRanked, true);
           brain._pencilLastRounds = loadedRounds;
+          laneSwitched = true;
         }
       }
     }
@@ -1535,7 +1538,22 @@ export function applyChargerTurfPaint(brain, G, actor, dt, move, wantMove, baseY
     // Allow immediate firing of already-paid rounds even if turf latch briefly flips
     const canFireLoaded = pitchReady && (wantPaintNow || hasRealPaintGrid || (safeInk <= 0.10 && brain._turfPaintLatch !== false && (brain.paintPause || 0) <= 0));
     const cdReady = (wr?.cooldown || 0) <= 1e-6;
-    if (canFireLoaded && cdReady && readyPress(actor)) {
+    // G1 (PR #2099 external review): after a lane skip, the aim spring has not yet
+    // turned to the new lane when this same tick presses fire, so the 5-shell fan
+    // paints the OLD (already own-ink) lane. Hold the press (bounded 0.35 s) until
+    // aimYaw aligns with the switched lane, then fire through the normal pulse path.
+    if (laneSwitched && Number.isFinite(queuedYaw)) {
+      brain._pencilAimHoldYaw = queuedYaw;
+      brain._pencilAimHoldT = 0;
+    }
+    const _curAimYaw = brain.aimYaw; // production BotBrain always provides it; absent/non-finite => aligned, no hold
+    const holdActive = Number.isFinite(brain._pencilAimHoldYaw) && Number.isFinite(_curAimYaw);
+    const holdErr = holdActive ? Math.abs(angleDiffRad(_curAimYaw, brain._pencilAimHoldYaw)) : 0;
+    if (holdActive) brain._pencilAimHoldT = (brain._pencilAimHoldT || 0) + dt;
+    const holdWait = holdActive && holdErr > 0.05 && (brain._pencilAimHoldT || 0) <= 0.35;
+    const holdRelease = holdActive && !holdWait && canFireLoaded && cdReady && actor._prevIntent?.fire;
+    const pulseReady = canFireLoaded && cdReady && readyPress(actor);
+    if ((pulseReady && !holdWait) || holdRelease) {
       it.fire = true;
       it.squid = false;
       brain._pencilRoundArmed = true;
@@ -1544,6 +1562,7 @@ export function applyChargerTurfPaint(brain, G, actor, dt, move, wantMove, baseY
         brain._chargerTargetYaw = queuedYaw;
       }
       advanceChargerFanSweep(brain, actor, tuning, cache, archetype, loadedRounds);
+      brain._pencilAimHoldYaw = undefined; brain._pencilAimHoldT = 0;
       if (wantMove) {
         const hasNav = Array.isArray(brain.path) && brain.path.length > 1 && (G?.nav?.nodes?.length || 0) > 4;
         const pathScale = ctx?.suppressStrafe ? 0 : (hasNav ? getChargerPathStrafeScale(brain, G, actor, w, ctx) : 1.0);
@@ -1553,10 +1572,16 @@ export function applyChargerTurfPaint(brain, G, actor, dt, move, wantMove, baseY
       } else if (ctx?.suppressStrafe && ctx) {
         ctx.strafeHandled = true;
       }
+    } else if (holdWait && canFireLoaded && cdReady) {
+      // Aim still turning toward the switched lane: keep the trigger held (no fire
+      // yet — release happens on the holdRelease tick above through the pulse path).
+      it.fire = true;
+      it.squid = false;
     } else {
       it.fire = false;
       // Preserve loaded magazine in kid form rather than accidentally cancelling into squid
       it.squid = false;
+      if (holdActive && !holdWait) { brain._pencilAimHoldYaw = undefined; brain._pencilAimHoldT = 0; }
     }
     if (useCorridorAim && (queuedYaw !== pitchYaw || brain._chargerTargetGroundY !== pitchSampleY || brain._chargerTargetSampleD !== pitchSampleD)) {
       targetPitch = computeChargerLanePitch(brain, G, actor, tuning, ctx, useCorridorAim, isTarget6, isTarget7, isV2Long, queuedYaw);
@@ -1570,6 +1595,7 @@ export function applyChargerTurfPaint(brain, G, actor, dt, move, wantMove, baseY
     }
     brain._pencilLastRounds = undefined;
     brain._pencilRoundArmed = false;
+    brain._pencilAimHoldYaw = undefined; brain._pencilAimHoldT = 0;
   }
 
   // 5. Post-shot cooldown on own ink: brief squid dip speeds repositioning & starts ink regen
