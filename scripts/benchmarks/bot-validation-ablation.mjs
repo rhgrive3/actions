@@ -173,6 +173,9 @@ function buildDurationComparison(baseReceipt, candReceipt, baseAgg, candAgg, tar
     };
   }
 
+  // Different ranked modes may deliberately use different durations; only
+  // homogeneous turf receipts support this cross-duration comparison.
+  if ([...baseReceipt.matches, ...candReceipt.matches].some(m => m.mode !== 'turf')) return null;
   // 2) Separate 45s and 90s matches in the same receipts
   const splitMean = (receipt, dur) => {
     const ms = receipt.matches.filter((m) => m.durationSec === dur && m.ticksRun >= dur * 60);
@@ -298,7 +301,7 @@ export function runCompare(arg1, arg2, arg3 = {}) {
     const deltaKdGeo = round4(cw.kdGeoMean - bw.kdGeoMean);
     const deltaKdMedian = round4(cw.kdMedian - bw.kdMedian);
     const deltaKdArith = round4(cw.kdArithmeticMean - bw.kdArithmeticMean);
-    const deltaWinRate = round4(cw.winRate - bw.winRate);
+    const deltaWinRate = Number.isFinite(bw.winRate) && Number.isFinite(cw.winRate) ? round4(cw.winRate - bw.winRate) : null;
     const deltaSurvival = bw.aliveRate !== null && cw.aliveRate !== null
       ? round4(cw.aliveRate - bw.aliveRate)
       : null;
@@ -522,7 +525,9 @@ export function runAblation(arg1, arg2, arg3, arg4, arg5 = {}) {
     ? computeAblationInteraction(cmpA.baseAgg, cmpA.candAgg, cmpB.candAgg, cmpAB.candAgg)
     : { byWeapon: {}, reason: 'unmatched_or_inconsistent_pairs' };
 
-  const weaponIds = Object.keys(libInteraction.byWeapon || {}).sort();
+  const combinedAvailable = cmpAB.bootstrap.nPairs > 0 && cmpAB.bootstrap.missingPairCount === 0;
+  const combinedByWeapon = new Map(combinedAvailable ? cmpAB.perWeapon.map(w => [w.weaponId,w]) : []);
+  const weaponIds = [...new Set([...Object.keys(libInteraction.byWeapon || {}), ...combinedByWeapon.keys()])].sort();
   const perWeaponInteraction = [];
   const negativeInteractions = [];
   const negativeCombined = [];
@@ -533,20 +538,21 @@ export function runAblation(arg1, arg2, arg3, arg4, arg5 = {}) {
     const k = entry.kdSumRatio;
     const w = entry.winRate;
     const s = entry.aliveRate;
+    const combined = combinedByWeapon.get(wid);
 
     const row = {
       weaponId: wid,
       deltaA_turf: t ? round2(t.deltaA) : null,
       deltaB_turf: t ? round2(t.deltaB) : null,
-      deltaAB_turf: t ? round2(t.deltaAB) : null,
+      deltaAB_turf: combined ? combined.deltaTurf : null,
       interaction_turf: t ? round2(t.interaction) : null,
       deltaA_kdSum: k ? round4(k.deltaA) : null,
       deltaB_kdSum: k ? round4(k.deltaB) : null,
-      deltaAB_kdSum: k ? round4(k.deltaAB) : null,
+      deltaAB_kdSum: combined ? combined.deltaKdSum : null,
       interaction_kdSum: k ? round4(k.interaction) : null,
       deltaA_winRate: w ? round4(w.deltaA) : null,
       deltaB_winRate: w ? round4(w.deltaB) : null,
-      deltaAB_winRate: w ? round4(w.deltaAB) : null,
+      deltaAB_winRate: combined ? combined.deltaWinRate : null,
       interaction_winRate: w ? round4(w.interaction) : null,
       interaction_aliveRate: s ? round4(s.interaction) : null,
     };
@@ -583,6 +589,7 @@ export function runAblation(arg1, arg2, arg3, arg4, arg5 = {}) {
     compareAB: cmpAB,
     libInteraction,
     interactionAvailable,
+    combinedAvailable,
     perWeaponInteraction,
     negativeInteractionCount: negativeInteractions.length,
     negativeInteractions,
