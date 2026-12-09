@@ -202,7 +202,10 @@ function towerApproachPath(brain, target, engine, G, frame, jumpHeight, nativeTo
       for (let ix = minIx; ix <= maxIx; ix++) {
         const bucket = nav.cells[rowOff + ix];
         if (bucket) {
-          for (let bi = 0; bi < bucket.length; bi++) localIds.push(bucket[bi]);
+          for (let bi = 0; bi < bucket.length; bi++) {
+            const id = bucket[bi];
+            if (nav.valid ? nav.valid[id] : (nav.validIds || []).includes(id)) localIds.push(id);
+          }
         }
       }
     }
@@ -338,12 +341,12 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower) {
   // underfoot (grounded on enemy ink, no visible enemy, not retreating, ink
   // left; bounded 1.5 s with a 2 s rest) and set the family's fire input.
   const nativeFootPaint = !!brain._footPaint, nativeFootFire = !!it.fire;
-  const objective = point(goal.pos);
+  const objective = point(engine.mode === 'rainmaker' && goal.action === 'barrier' ? (goal.aim || goal.pos) : goal.pos);
   if (!objective) return false;
   const action = typeof goal.action === 'string' ? goal.action : 'paint';
   let target = objective;
   let aimGoal = goal;
-  if (engine.mode === 'rainmaker' && action === 'barrier' && !goal._tacticalStandOff) {
+  if (engine.mode === 'rainmaker' && action === 'barrier') {
     // Choose a reachable static firing position with real world line of sight.
     // The shortest radial point can sit behind the raised center slab, where
     // native projectiles correctly collide with geometry before reaching the
@@ -370,11 +373,6 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower) {
       }
     }
     target = brain._rankedBarrierApproach || objective;
-    const shieldAim = point(goal.aim) || objective;
-    aimGoal = { ...goal, aim: { x: shieldAim.x, y: shieldAim.y + 1, z: shieldAim.z } };
-  } else if (engine.mode === 'rainmaker' && action === 'barrier' && goal._tacticalStandOff) {
-    brain._rankedBarrierCenter = null;
-    brain._rankedBarrierApproach = null;
     const shieldAim = point(goal.aim) || objective;
     aimGoal = { ...goal, aim: { x: shieldAim.x, y: shieldAim.y + 1, z: shieldAim.z } };
   } else {
@@ -575,7 +573,7 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower) {
       let baseYaw = action === 'paint' && aim ? wantYaw : (horizontal > 0.25 ? Math.atan2(dx, dz) : a.yaw);
       // RK-2 + Roller ACTIVITY_STALL fix: when near zone center, scan 4 zone quadrants (0.25s cache, zero-alloc),
       // steer & orient toward the most unpainted quadrant so bots paint the full zone and keep wantMove active.
-      if (action === 'paint' && horizontal < 7.5 && G?.paint && typeof G.paint.regionStats === 'function' && a.pos) {
+      if (engine.mode === 'zones' && action === 'paint' && horizontal < 7.5 && G?.paint && typeof G.paint.regionStats === 'function' && a.pos) {
         const nowT = Number.isFinite(brain.t) ? brain.t : 0;
         const lastScan = Number.isFinite(brain._rankedZoneScanT) ? brain._rankedZoneScanT : -9;
         if (nowT - lastScan >= 0.25 || nowT < lastScan || !Number.isFinite(brain._rankedZoneTargetYaw)) {
@@ -772,7 +770,8 @@ export function installRankedBots(api = {}) {
     this._nativeTraversalHandled = false;
     if(this._nativeTowerBoarding){
       const boardingFrame=engine.frame||{actors:[],inputs:{}};
-      const boardingGoal=engine.rule?.botGoal?.(frameActor(actor,boardingFrame),boardingFrame);
+      const nativeGoal=engine.rule?.botGoal?.(frameActor(actor,boardingFrame),boardingFrame);
+      const boardingGoal=resolveRankedTeamGoal(this,nativeGoal,engine,boardingFrame,G)?.goal || nativeGoal;
       if(!specialAllowsMain(actor) || boardingGoal?.action!=='ride')this._nativeTowerBoarding=null;
       else if(api.nativeTower?.update?.(this,G,engine,dt))return;
     }
