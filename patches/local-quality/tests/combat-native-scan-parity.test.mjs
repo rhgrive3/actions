@@ -65,6 +65,9 @@ function perception(mode, setup = () => {}) {
   const rays = [], rng = [], G = { actors: [enemy], physics: { los(_from, to) { rays.push(to.toArray()); return true; } } };
   const brain = { a: local, diff: { ...DIFFICULTY.normal }, target: null, react: 0, seeTimer: 0, lostTimer: 0,
     repath: 10, acqT: 10, acqSignY: 0, acqSignP: 0,
+    // G2 (external review): _perceive snapshots the sighting into these fields on
+    // every LOS-confirmed tick, so the minimal stub must provide them (as BotBrain does).
+    hasLastSeen: false, lastSeenPos: new THREE.Vector3(), _lastSeenForm: 'kid',
     _range: () => 30, _fatLos: () => true, _dryLine: () => true };
   setup({ brain, enemy, G, local, rays });
   const math = Object.create(Math); math.random = () => { rng.push(.25); return .25; };
