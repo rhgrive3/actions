@@ -12,6 +12,7 @@ import {
   runMultiAblation,
   renderMarkdownReport,
   MIN_PAIRS_FOR_CONCLUSIVE,
+  validateAndComputeRevisionWinRate,
 } from '../benchmarks/bot-validation-ablation.mjs';
 import { aggregateRunMetrics, clusterPairedBootstrap, computeAblationInteraction } from '../benchmarks/lib/bot-validation-stats.mjs';
 
@@ -142,7 +143,7 @@ function makeValidRevisionWinRateReceipt({
       for (const flip of [0, 1]) {
         const candTeam = flip === 0 ? 1 : 0;
         const baseTeam = 1 - candTeam;
-        const teams = flip === 0 ? [r0, r1] : [r1, r0];
+        const teams = [r0, r1];
         const teamRevisions = flip === 0 ? [baseSha, candSha] : [candSha, baseSha];
         const isUnresolved = unresolvedAt(mode, p, flip);
         let winnerTeam;
@@ -1474,9 +1475,17 @@ test('PR#2096 raw head-to-head gate: recomputes win rate from raw flipped receip
   const badReceipts = [
     ['null', null],
     ['unflipped', { ...baseRawH2h, matches: cloneMatches().slice(0, -1) }],
-    ['unmirrored_rosters', {
+    ['comp_swapped_with_revision', {
       ...baseRawH2h,
-      matches: cloneMatches().map((m, i) => (i === 1 ? { ...m, teams: [...baseRawH2h.matches[0].teams] } : m)),
+      matches: cloneMatches().map((m, i) => (i === 1 ? { ...m, teams: [baseRawH2h.matches[0].teams[1], baseRawH2h.matches[0].teams[0]] } : m)),
+    }],
+    ['conflicting_nested_repoB_sha', {
+      ...baseRawH2h,
+      meta: { repoA: { gitSha: 'base-sha-h2h', gitDirty: false }, repoB: { gitSha: 'other-sha', gitDirty: false } },
+    }],
+    ['conflicting_nested_repoB_dirty', {
+      ...baseRawH2h,
+      meta: { repoA: { gitSha: 'base-sha-h2h', gitDirty: false }, repoB: { gitSha: 'cand-sha-h2h', gitDirty: true } },
     }],
     ['same_candTeam', {
       ...baseRawH2h,
@@ -1675,4 +1684,36 @@ test('PR#2096 CLI --revision-win-rate & multi-ablation manifest accept valid raw
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test('PR#2096 Devin follow-up: head-to-head gate rejects rounding boundary below -0.02 (407/848)', () => {
+  // 424 pairs = 848 matches; 407 cand wins -> cwr = 407/848 = 0.47995283..., delta = -0.02004717 < -0.02
+  // round4(-0.02004717) === -0.02, so comparing rounded deltaWinRate would falsely pass.
+  let winsRemaining = 407;
+  const boundaryReceipt = makeValidRevisionWinRateReceipt({
+    baseSha: 'base-sha-b',
+    candSha: 'cand-sha-b',
+    modes: ['zones'],
+    pairsPerMode: 424,
+    seedNamespace: 'holdout-h2h-boundary',
+    candWinAt: () => {
+      if (winsRemaining > 0) {
+        winsRemaining--;
+        return true;
+      }
+      return false;
+    },
+  });
+  const audit = validateAndComputeRevisionWinRate(boundaryReceipt, {
+    baseReceipt: { sha: 'base-sha-b' },
+    candReceipt: { sha: 'cand-sha-b' },
+    baseCohort: 'ranked',
+    baseModes: ['zones'],
+    candModes: ['zones'],
+    baseSeedNamespace: 'holdout-self-b',
+    candSeedNamespace: 'holdout-self-b',
+  });
+  assert.equal(audit.valid, true);
+  assert.equal(audit.deltaWinRate, -0.02);
+  assert.equal(audit.passed, false);
 });

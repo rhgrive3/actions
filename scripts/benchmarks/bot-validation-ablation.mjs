@@ -521,8 +521,18 @@ export function validateAndComputeRevisionWinRate(
     return a !== undefined ? a : b;
   };
 
-  const revBaseSha = pickMeta('baseSha') ?? meta?.repoA?.gitSha ?? null;
-  const revCandSha = pickMeta('candSha') ?? meta?.repoB?.gitSha ?? null;
+  const directBaseSha = pickMeta('baseSha');
+  const nestedBaseSha = meta?.repoA?.gitSha;
+  if (directBaseSha !== undefined && nestedBaseSha !== undefined && directBaseSha !== nestedBaseSha) {
+    audit.errors.push('conflicting_base_sha_repoA');
+  }
+  const directCandSha = pickMeta('candSha');
+  const nestedCandSha = meta?.repoB?.gitSha;
+  if (directCandSha !== undefined && nestedCandSha !== undefined && directCandSha !== nestedCandSha) {
+    audit.errors.push('conflicting_cand_sha_repoB');
+  }
+  const revBaseSha = directBaseSha ?? nestedBaseSha ?? null;
+  const revCandSha = directCandSha ?? nestedCandSha ?? null;
   const split = pickMeta('split') ?? null;
   const seedNamespace = pickMeta('seedNamespace') ?? null;
   const cohort = pickMeta('cohort') ?? null;
@@ -576,8 +586,18 @@ export function validateAndComputeRevisionWinRate(
     if (audit.candSha !== candSha) audit.errors.push(`cand_sha_mismatch:${audit.candSha ?? 'missing'}!=${candSha}`);
   }
 
-  const baseDirty = pickMeta('baseGitDirty') ?? meta?.repoA?.gitDirty;
-  const candDirty = pickMeta('candGitDirty') ?? meta?.repoB?.gitDirty;
+  const directBaseDirty = pickMeta('baseGitDirty');
+  const nestedBaseDirty = meta?.repoA?.gitDirty;
+  if (directBaseDirty !== undefined && nestedBaseDirty !== undefined && directBaseDirty !== nestedBaseDirty) {
+    audit.errors.push('conflicting_base_git_dirty_repoA');
+  }
+  const directCandDirty = pickMeta('candGitDirty');
+  const nestedCandDirty = meta?.repoB?.gitDirty;
+  if (directCandDirty !== undefined && nestedCandDirty !== undefined && directCandDirty !== nestedCandDirty) {
+    audit.errors.push('conflicting_cand_git_dirty_repoB');
+  }
+  const baseDirty = directBaseDirty ?? nestedBaseDirty;
+  const candDirty = directCandDirty ?? nestedCandDirty;
   if (baseDirty !== false) audit.errors.push('base_dirty_or_unverified');
   if (candDirty !== false) audit.errors.push('cand_dirty_or_unverified');
 
@@ -761,11 +781,11 @@ export function validateAndComputeRevisionWinRate(
       continue;
     }
     if (
-      JSON.stringify(f0.rosters[0]) !== JSON.stringify(f1.rosters[1])
-      || JSON.stringify(f0.rosters[1]) !== JSON.stringify(f1.rosters[0])
+      JSON.stringify(f0.rosters[0]) !== JSON.stringify(f1.rosters[0])
+      || JSON.stringify(f0.rosters[1]) !== JSON.stringify(f1.rosters[1])
     ) {
       audit.counts.invalidBlocks++;
-      audit.errors.push(`block_${blockId}_unmirrored_rosters`);
+      audit.errors.push(`block_${blockId}_unbalanced_rosters_across_flips`);
       continue;
     }
 
@@ -848,9 +868,9 @@ export function validateAndComputeRevisionWinRate(
     }
   }
 
-  if (audit.errors.length === 0 && audit.deltaWinRate !== null) {
+  if (audit.errors.length === 0 && pooledResolvedMatches > 0 && audit.deltaWinRate !== null) {
     audit.valid = true;
-    audit.passed = audit.deltaWinRate >= thresholdMinDelta;
+    audit.passed = pooledCandScore >= (0.5 + thresholdMinDelta) * pooledResolvedMatches;
   }
   return audit;
 }
