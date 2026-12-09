@@ -126,7 +126,7 @@ function navFallbackMove(c,scale) {
     ?{safePath:(pt,maxDistance)=>origSafePath(pt,maxDistance)&&!nearWater(c,pt),key:'dry'}
     :null;
   const sidestepped=dryProbe?strafe(c,_navPt,s,dryProbe):strafe(c,_navPt,s);
-  if(sidestepped&&c.memory&&c.actor?.pos){c.memory._nvAx=c.actor.pos.x;c.memory._nvAz=c.actor.pos.z;c.memory._nvPressT=0;}
+  if(sidestepped&&c.memory&&c.actor?.pos){c.memory._nvAx=c.actor.pos.x;c.memory._nvAz=c.actor.pos.z;c.memory._nvPressT=0;c.memory._nvRetreatT=0;}
   if(!sidestepped){
     const ux=dx/d,uz=dz/d,py=c.actor.pos.y;
     _fallbackPt.set(c.actor.pos.x+ux*1.5,py,c.actor.pos.z+uz*1.5);
@@ -140,8 +140,24 @@ function navFallbackMove(c,scale) {
       // to a probe-verified retreat, reopening route choice; only when
       // the retreat is unverifiable too does the bot stand still.
       const m=c.memory;
+      // ext2 (Devin 4858636890): hold the escalated retreat for a sustained
+      // window. Resetting the watch on the retreat tick resumed wall-press
+      // next tick (1 tick back / 0.5s press forever, no route change).
+      let retreatHeld=false;
+      if(m&&c.actor?.pos&&(m._nvRetreatT||0)>0){
+        retreatHeld=true;
+        m._nvRetreatT-=(Number.isFinite(c.dt)?c.dt:1/60);
+        _fallbackPt.set(c.actor.pos.x-ux*1.5,py,c.actor.pos.z-uz*1.5);
+        const backSafe=typeof origSafePath==='function'&&origSafePath(_fallbackPt,1.5)&&!nearWater(c,_fallbackPt);
+        if(backSafe){
+          c.move?.set(-ux*s,0,-uz*s);
+          if(m._nvRetreatT<=0){m._nvRetreatT=0;m._nvAx=c.actor.pos.x;m._nvAz=c.actor.pos.z;m._nvPressT=0;}
+        }else{
+          m._nvRetreatT=0;m._nvAx=c.actor.pos.x;m._nvAz=c.actor.pos.z;m._nvPressT=0;stop(c);
+        }
+      }
       let escalate=false;
-      if(m&&c.actor?.pos){
+      if(!retreatHeld&&m&&c.actor?.pos){
         const px=c.actor.pos.x,pz=c.actor.pos.z;
         if(m._nvAx===undefined){m._nvAx=px;m._nvAz=pz;m._nvPressT=0;}
         const adx=px-m._nvAx,adz=pz-m._nvAz;
@@ -151,13 +167,17 @@ function navFallbackMove(c,scale) {
           escalate=m._nvPressT>=0.5;
         }
       }
-      if(!escalate){
-        c.move?.set(ux*s,0,uz*s);
-      }else{
-        _fallbackPt.set(c.actor.pos.x-ux*1.5,py,c.actor.pos.z-uz*1.5);
-        const backSafe=typeof origSafePath==='function'&&origSafePath(_fallbackPt,1.5)&&!nearWater(c,_fallbackPt);
-        if(backSafe){c.move?.set(-ux*s,0,-uz*s);if(m){m._nvAx=c.actor.pos.x;m._nvAz=c.actor.pos.z;m._nvPressT=0;}}
-        else stop(c);
+      if(!retreatHeld){
+        if(!escalate){
+          c.move?.set(ux*s,0,uz*s);
+        }else{
+          _fallbackPt.set(c.actor.pos.x-ux*1.5,py,c.actor.pos.z-uz*1.5);
+          const backSafe=typeof origSafePath==='function'&&origSafePath(_fallbackPt,1.5)&&!nearWater(c,_fallbackPt);
+          // Arm the sustained-retreat latch; the watch anchor resets only
+          // when the latch expires (above), not on this tick.
+          if(backSafe){c.move?.set(-ux*s,0,-uz*s);if(m)m._nvRetreatT=0.4;}
+          else stop(c);
+        }
       }
     }else{
       if(c.memory)c.memory._nvPressT=0;

@@ -229,7 +229,7 @@ test('charger-freeze ext G3: wall-press with verified retreat route retreats ins
   // then the watch resets and pressing resumes. Both "never retreats"
   // and "retreats without pressing" fail here.
   const moves = [];
-  for (let i = 0; i < 40; i++) {
+  for (let i = 0; i < 70; i++) {
     const intent = inkVacRoamScenario('charger', 'inkVac', safePath, () => false, shared);
     moves.push([intent.move.x, intent.move.z]);
   }
@@ -240,10 +240,20 @@ test('charger-freeze ext G3: wall-press with verified retreat route retreats ins
     assert.ok(Math.abs(moves[i][0] - 0.8) < 1e-9 && Math.abs(moves[i][1]) < 1e-9,
       `tick ${i}: wall must be pressed before escalation (got ${moves[i]})`);
   }
-  assert.ok(Math.abs(moves[retreatIdx][0] + 0.8) < 1e-9 && Math.abs(moves[retreatIdx][1]) < 1e-9,
-    `retreat must oppose navigation at roam scale (got ${moves[retreatIdx]})`);
-  for (let i = retreatIdx + 1; i < moves.length; i++) {
+  // ext2 (Devin 4858636890): the retreat is sustained (~0.4s latch), not a
+  // single tick after which pressing resumes and the cycle repeats with
+  // no route change. Run length is ~0.4s of ticks (24-26 at dt=1/60; the
+  // arming tick itself retreats, then decrements run to <=0, FP edge).
+  let runLen = 0;
+  while (retreatIdx + runLen < moves.length && moves[retreatIdx + runLen][0] < -0.1) runLen++;
+  assert.ok(runLen >= 24 && runLen <= 26,
+    `retreat must be sustained, not 1 tick (run length ${runLen})`);
+  for (let i = retreatIdx; i < retreatIdx + runLen; i++) {
+    assert.ok(Math.abs(moves[i][0] + 0.8) < 1e-9 && Math.abs(moves[i][1]) < 1e-9,
+      `tick ${i}: sustained retreat must oppose navigation (got ${moves[i]})`);
+  }
+  for (let i = retreatIdx + runLen; i < moves.length; i++) {
     assert.ok(Math.abs(moves[i][0] - 0.8) < 1e-9,
-      `tick ${i}: pressing must resume after the watch reset (got ${moves[i]})`);
+      `tick ${i}: pressing must resume only after the retreat latch expires (got ${moves[i]})`);
   }
 });
