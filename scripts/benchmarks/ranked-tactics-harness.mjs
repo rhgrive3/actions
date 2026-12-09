@@ -157,8 +157,8 @@ function parseArgs(args = process.argv.slice(2)) {
   }
 
   if (values.compare || (values.base && values.cand)) {
-    const basePath = values.base ? path.resolve(values.base) : path.resolve(positionals[0] || '');
-    const candPath = values.cand ? path.resolve(values.cand) : path.resolve(positionals[1] || '');
+    const basePath = values.base ? path.resolve(values.base) : (positionals[0] ? path.resolve(positionals[0]) : '');
+    const candPath = values.cand ? path.resolve(values.cand) : (positionals[1] ? path.resolve(positionals[1]) : '');
     assert.ok(basePath && candPath, '--compare requires <base.json> <cand.json> (or --base and --cand)');
     return { help: false, action: 'compare', basePath, candPath, out: values.out ? path.resolve(values.out) : '' };
   }
@@ -845,9 +845,20 @@ function comparePairedBootstrap(baseMatches, candMatches, { iterations = 2000, s
   for (const bid of [...bMap.keys()].sort()) {
     const bArr = bMap.get(bid);
     const cArr = cMap.get(bid);
-    if (!bArr || !cArr || bArr.length !== cArr.length) continue;
+    assert.ok(cArr && bArr.length === cArr.length, `unmatched block ${bid}`);
+    const byId = new Map(cArr.map(m => [m.id,m]));
+    assert.equal(byId.size,cArr.length,`duplicate candidate match ${bid}`);
+    assert.equal(new Set(bArr.map(m => m.id)).size,bArr.length,`duplicate baseline match ${bid}`);
+    for (const b of bArr) {
+      const c = byId.get(b.id);
+      assert.ok(c,`missing candidate match ${b.id}`);
+      for (const k of ['mode','stage','compId','difficulty','seed','flip','durationSec']) {
+        assert.equal(c[k],b[k],`paired match ${b.id}: ${k} mismatch`);
+      }
+    }
     paired.push({ blockId: bid, mode: bArr[0].mode, stage: bArr[0].stage, bArr, cArr });
   }
+  assert.equal(cMap.size,bMap.size,'baseline/candidate block sets differ');
   assert.ok(paired.length > 0, 'no paired blocks found between base and cand');
 
   const bothTraced = paired.every((blk) =>
@@ -1007,7 +1018,14 @@ if (!isMainThread) {
     }
     const cmp = comparePairedBootstrap(base.matches || [], cand.matches || []);
     const payload = { schema: 1, base: opts.basePath, cand: opts.candPath, warnings, comparison: cmp };
-    if (opts.out) writeOut(opts.out, payload, null);
+    if (opts.out) {
+      const realOut = fs.existsSync(opts.out) ? fs.realpathSync(opts.out) : path.resolve(opts.out);
+      for (const input of [opts.basePath, opts.candPath]) {
+        assert.notEqual(realOut, fs.realpathSync(input), 'comparison output must not overwrite an input receipt');
+        assert.notEqual(path.resolve(opts.out), path.resolve(input), 'comparison output must not overwrite an input receipt');
+      }
+      writeOut(opts.out, payload, null);
+    }
     console.log(JSON.stringify(payload, null, 2));
     process.exit(0);
   }
