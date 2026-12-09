@@ -20,6 +20,11 @@ function mean(arr) {
   return sum / arr.length;
 }
 
+function observedMean(values) {
+  const valid = values.filter(Number.isFinite);
+  return valid.length ? mean(valid) : null;
+}
+
 function quantile(sortedAsc, p) {
   if (!sortedAsc || sortedAsc.length === 0) return 0;
   if (sortedAsc.length === 1) return sortedAsc[0];
@@ -85,15 +90,15 @@ function resolveActorMatchResult(match, team) {
   const oppCells = Number(cells[1 - team] ?? 0);
   const cellDiff = ownCells - oppCells;
 
-  let winScore = 0.5;
-  if (match.mode === 'turf' || (match.winnerTeam !== 0 && match.winnerTeam !== 1 && match.winnerTeam !== -1)) {
-    if (ownCells > oppCells) winScore = 1;
-    else if (ownCells < oppCells) winScore = 0;
-    else winScore = 0.5;
+  let winScore = null;
+  if (match.mode === 'turf' || !match.mode) {
+    winScore = ownCells > oppCells ? 1 : ownCells < oppCells ? 0 : 0.5;
   } else {
-    if (match.winnerTeam === team) winScore = 1;
-    else if (match.winnerTeam === 1 - team) winScore = 0;
-    else winScore = 0.5;
+    // A ranked receipt is often a truncated 90s observation of a 300s match.
+    // Its actual engine result, never the turf-area leader, owns the win.
+    const winner = match.ranked && Object.hasOwn(match.ranked,'winner')
+      ? match.ranked.winner : null;
+    if (winner === 0 || winner === 1) winScore = Number(winner === team);
   }
   return { winScore, cellDiff };
 }
@@ -157,7 +162,7 @@ function computeWeaponAggregate(weaponId, records, shooterAnchorByStage, fixedSh
       kdGeoMean: null,
       kdMedian: 0,
       kdArithmeticMean: 0,
-      winRate: 0,
+      winRate: null,
       meanCellDiff: 0,
       aliveRate: null,
       effectiveUptimeRate: null,
@@ -207,7 +212,7 @@ function computeWeaponAggregate(weaponId, records, shooterAnchorByStage, fixedSh
   const kdMedian = median(perMatchKds);
   const kdArithmeticMean = mean(perMatchKds);
 
-  const winRate = mean(records.map((r) => r.winScore));
+  const winRate = observedMean(records.map((r) => r.winScore));
   const meanCellDiff = mean(records.map((r) => r.cellDiff));
 
   let aliveSum = 0;
@@ -252,7 +257,7 @@ function computeWeaponAggregate(weaponId, records, shooterAnchorByStage, fixedSh
       turfStd: stdSample(sTurfs),
       turfMin: Math.min(...sTurfs),
       turfMax: Math.max(...sTurfs),
-      winRate: mean(sRecs.map((x) => x.winScore)),
+      winRate: observedMean(sRecs.map((x) => x.winScore)),
       killsPerMatch: sKills / sRecs.length,
       deathsPerMatch: sDeaths / sRecs.length,
       kdSumRatio: sKills / Math.max(1, sDeaths),
@@ -417,7 +422,10 @@ export function aggregateRunMetrics(matches, { fixedShooterByStage = null, targe
       : 1,
     killsTotal: totalKills,
     deathsTotal: totalDeaths,
-    winRate: cohortAllRecs.length > 0 ? mean(cohortAllRecs.map((r) => r.winScore)) : 0,
+    // Both teams run the same AI revision; pooled wins cannot identify a revision effect.
+    winRate: null,
+    withinRunTeamWinRate: observedMean(cohortAllRecs.map(r => r.winScore)),
+    unresolvedRankedMatches: list.filter(m => m.mode && m.mode !== 'turf' && ![0,1].includes(m.ranked?.winner)).length,
     aliveRate: cohortHasAlive && cohortTickSum > 0 ? cohortAliveSum / cohortTickSum : null,
     cpuTickMsMean: tickMeans.length > 0 ? mean(tickMeans) : null,
     cpuTickMsMedian: tickMedians.length > 0 ? median(tickMedians) : null,
@@ -441,7 +449,7 @@ function summarizeBlockSide(matchesInBlock, targetSet) {
       }
       if (targetSet && !targetSet.has(a.weaponId)) continue;
       if (!byWeapon.has(a.weaponId)) {
-        byWeapon.set(a.weaponId, { turfSum: 0, count: 0, kills: 0, deaths: 0, winSum: 0 });
+        byWeapon.set(a.weaponId, { turfSum: 0, count: 0, kills: 0, deaths: 0, winSum: 0, winCount: 0 });
       }
       const entry = byWeapon.get(a.weaponId);
       const { winScore } = resolveActorMatchResult(m, a.team);
@@ -449,7 +457,7 @@ function summarizeBlockSide(matchesInBlock, targetSet) {
       entry.count += 1;
       entry.kills += Number(a.splats ?? 0);
       entry.deaths += Number(a.deaths ?? 0);
-      entry.winSum += winScore;
+      if (Number.isFinite(winScore)) { entry.winSum += winScore; entry.winCount++; }
     }
   }
   return { byWeapon, shooterTurfSum, shooterCount };
@@ -566,7 +574,7 @@ export function clusterPairedBootstrap(
       wAcc.set(wid, {
         bTurf: 0, cTurf: 0, bN: 0, cN: 0,
         bK: 0, bD: 0, cK: 0, cD: 0,
-        bW: 0, cW: 0,
+        bW: 0, cW: 0, bWN: 0, cWN: 0,
       });
     }
     let bShTurf = 0, bShN = 0, cShTurf = 0, cShN = 0;
@@ -584,7 +592,7 @@ export function clusterPairedBootstrap(
         a.bN += st.count;
         a.bK += st.kills;
         a.bD += st.deaths;
-        a.bW += st.winSum;
+        a.bW += st.winSum; a.bWN += st.winCount;
       }
       for (const [wid, st] of blk.cand.byWeapon.entries()) {
         const a = wAcc.get(wid);
@@ -593,7 +601,7 @@ export function clusterPairedBootstrap(
         a.cN += st.count;
         a.cK += st.kills;
         a.cD += st.deaths;
-        a.cW += st.winSum;
+        a.cW += st.winSum; a.cWN += st.winCount;
       }
     }
 
@@ -612,9 +620,7 @@ export function clusterPairedBootstrap(
       const bKd = a.bK / Math.max(1, a.bD);
       const cKd = a.cK / Math.max(1, a.cD);
       const deltaKdSumRatio = cKd - bKd;
-      const bWin = a.bN > 0 ? a.bW / a.bN : 0;
-      const cWin = a.cN > 0 ? a.cW / a.cN : 0;
-      const deltaWinRate = cWin - bWin;
+      const deltaWinRate = a.bWN > 0 && a.cWN > 0 ? a.cW / a.cWN - a.bW / a.bWN : null;
 
       const present = a.bN > 0 && a.cN > 0;
       perWeapon[wid] = { present, deltaTurf, deltaTurfPct, deltaKdSumRatio, deltaWinRate };
@@ -622,7 +628,7 @@ export function clusterPairedBootstrap(
         macroTurfDeltas.push(deltaTurf);
         macroTurfPcts.push(deltaTurfPct);
         macroKdDeltas.push(deltaKdSumRatio);
-        macroWinDeltas.push(deltaWinRate);
+        if (Number.isFinite(deltaWinRate)) macroWinDeltas.push(deltaWinRate);
       }
     }
 
@@ -637,7 +643,7 @@ export function clusterPairedBootstrap(
         deltaTurf: mean(macroTurfDeltas),
         deltaTurfPct: mean(macroTurfPcts),
         deltaKdSumRatio: mean(macroKdDeltas),
-        deltaWinRate: mean(macroWinDeltas),
+        deltaWinRate: null,
       },
       shooter: { deltaTurf: shooterDelta, pct: shooterPct },
     };
@@ -669,12 +675,12 @@ export function clusterPairedBootstrap(
       bootWeapon[wid].turf.push(wRes.deltaTurf);
       bootWeapon[wid].pct.push(wRes.deltaTurfPct);
       bootWeapon[wid].kd.push(wRes.deltaKdSumRatio);
-      bootWeapon[wid].win.push(wRes.deltaWinRate);
+      if (Number.isFinite(wRes.deltaWinRate)) bootWeapon[wid].win.push(wRes.deltaWinRate);
     }
     bootMacro.turf.push(res.macro.deltaTurf);
     bootMacro.pct.push(res.macro.deltaTurfPct);
     bootMacro.kd.push(res.macro.deltaKdSumRatio);
-    bootMacro.win.push(res.macro.deltaWinRate);
+    if (Number.isFinite(res.macro.deltaWinRate)) bootMacro.win.push(res.macro.deltaWinRate);
     bootShooter.delta.push(res.shooter.deltaTurf);
     bootShooter.pct.push(res.shooter.pct);
   }
@@ -691,7 +697,7 @@ export function clusterPairedBootstrap(
     const deltaTurfPct = { mean: pctDist.mean, ciLow: pctDist.ciLow, ciHigh: pctDist.ciHigh };
     const kdDist = summarizeBootstrapDist(bw.kd, obs.deltaKdSumRatio);
     const deltaKdSumRatio = { mean: kdDist.mean, ciLow: kdDist.ciLow, ciHigh: kdDist.ciHigh };
-    const winDist = summarizeBootstrapDist(bw.win, obs.deltaWinRate);
+    const winDist = Number.isFinite(obs.deltaWinRate) ? summarizeBootstrapDist(bw.win, obs.deltaWinRate) : {mean:null,ciLow:null,ciHigh:null,significantNegative:false};
     const deltaWinRate = { mean: winDist.mean, ciLow: winDist.ciLow, ciHigh: winDist.ciHigh };
 
     // Sample adequacy (block-level paired difference variance and MDE at 80% power)
@@ -745,7 +751,7 @@ export function clusterPairedBootstrap(
   const macroTurf = summarizeBootstrapDist(bootMacro.turf, observed.macro.deltaTurf);
   const macroPctDist = summarizeBootstrapDist(bootMacro.pct, observed.macro.deltaTurfPct);
   const macroKdDist = summarizeBootstrapDist(bootMacro.kd, observed.macro.deltaKdSumRatio);
-  const macroWinDist = summarizeBootstrapDist(bootMacro.win, observed.macro.deltaWinRate);
+  const macroWinDist = { mean: null, ciLow: null, ciHigh: null };
 
   const shooterDist = summarizeBootstrapDist(bootShooter.delta, observed.shooter.deltaTurf);
   const deltaShooterAnchorTurf = {
