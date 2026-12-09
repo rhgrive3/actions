@@ -886,7 +886,7 @@ export function installRankedBots(api = {}) {
         const hs = Math.max(0.8, finite(engine.stage?.tower?.halfSize, 1.4));
         const tpX = Array.isArray(towerPos) ? towerPos[0] : towerPos?.x;
         const tpZ = Array.isArray(towerPos) ? towerPos[2] : towerPos?.z;
-        const enemyOnDeck = enemy?.pos && Number.isFinite(tpX) && Number.isFinite(tpZ)
+        const enemyOnDeck = this.seeTimer > 1 + 1e-9 && !(typeof this._targetHidden === 'function' && this._targetHidden()) && enemy?.pos && Number.isFinite(tpX) && Number.isFinite(tpZ)
           && Math.hypot(enemy.pos.x - tpX, enemy.pos.z - tpZ) <= hs + 1.5;
         if (_rkFlags.reachability && contested && enemyOnDeck
           && computeTowerPoleOrbit(actor, towerPos, hs, enemy.pos, G.physics, _navBoardScratch)) {
