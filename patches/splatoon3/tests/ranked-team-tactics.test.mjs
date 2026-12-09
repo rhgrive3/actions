@@ -1074,3 +1074,146 @@ test('HeyDeer regression: dropping to one living bot clears obsolete role teleme
   assert.equal(brain._rankedFocusMode, undefined);
   assert.equal(brain._rankedRoleSwitchReason, undefined);
 });
+
+test('PR #2097 regression: Clams 7-small bot verifies botGoalRoute on 8th clam even when unblocked', () => {
+  const a = makeActor('c7-a', 0, 0, {}, [0, 0, 0]);
+  const b = makeActor('c7-b', 0, 1, {}, [10, 0, -10]);
+  const enemy = makeActor('c7-e', 1, 0, {}, [0, 0, 20]);
+  const routeCalls = [];
+  const { G, engine, frame } = makeRankedSetup('clams', {
+    allies: [a, b], enemies: [enemy],
+    state: {
+      baskets: [{ barrierOpen: false, goal: [0, 0, 18] }, { barrierOpen: false, goal: [0, 0, -18] }],
+      inventories: {
+        'c7-a': { team: 0, small: 7, power: false },
+        'c7-b': { team: 0, small: 0, power: false },
+        'c7-e': { team: 1, small: 0, power: false },
+      },
+      clams: [
+        { id: 'unreach-8', kind: 'small', grounded: true, pos: [4, 0, 0] },
+        { id: 'reach-8', kind: 'small', grounded: true, pos: [8, 0, 0] },
+      ],
+    },
+  });
+  frame.blocked = () => false; // Clear LOS to both clams (e.g. across a chasm)
+  frame.botGoalRoute = (_row, pos) => {
+    routeCalls.push(pos[0]);
+    return pos[0] > 6;
+  };
+  const plan = resolveRankedTeamGoal(makeBrain(a), null, engine, frame, G);
+  assert.ok(plan?.goal);
+  assert.equal(plan.goal.action, 'collect');
+  assert.equal(plan.goal.pos[0], 8, 'must reject unroutable 8th clam even when unblocked and pick routable clam');
+  assert.ok(routeCalls.includes(4) && routeCalls.includes(8));
+});
+
+test('PR #2097 regression: Clams routeChecks cap falls back lazily to ClamsRule.botGoal for 3rd reachable clam', () => {
+  const a = makeActor('cap-a', 0, 0, {}, [0, 0, 0]);
+  const b = makeActor('cap-b', 0, 1, {}, [12, 0, -12]);
+  const enemy = makeActor('cap-e', 1, 0, {}, [0, 0, 20]);
+  const { G, engine, frame } = makeRankedSetup('clams', {
+    allies: [a, b], enemies: [enemy],
+    state: {
+      baskets: [{ barrierOpen: false, goal: [0, 0, 18] }, { barrierOpen: false, goal: [0, 0, -18] }],
+      inventories: {
+        'cap-a': { team: 0, small: 2, power: false },
+        'cap-b': { team: 0, small: 0, power: false },
+        'cap-e': { team: 1, small: 0, power: false },
+      },
+      clams: [
+        { id: 'blk-1', kind: 'small', grounded: true, pos: [0, 0, 2.5] },
+        { id: 'blk-2', kind: 'small', grounded: true, pos: [0, 0, 5.0] },
+        { id: 'blk-3', kind: 'small', grounded: true, pos: [0, 0, 7.5] },
+      ],
+    },
+  });
+  frame.blocked = () => true;
+  let fallbackCalls = 0;
+  frame.botGoalRoute = (_row, pos) => pos[2] >= 7.5;
+  engine.rule.botGoal = (row) => {
+    if (String(row?.id) === 'cap-a') {
+      fallbackCalls++;
+      return { pos: [0, 0, 7.5], action: 'collect', clamId: 'blk-3' };
+    }
+    return { pos: [12, 0, -12], action: 'collect' };
+  };
+  const plan = resolveRankedTeamGoal(makeBrain(a), null, engine, frame, G);
+  assert.equal(fallbackCalls, 1, 'should lazily invoke ClamsRule.botGoal when routeChecks cap skipped remaining clams');
+  assert.equal(plan?.goal?.action, 'collect');
+  assert.equal(plan?.goal?.pos?.[2], 7.5);
+});
+
+test('PR #2097 regression: mixed human1+bot2 defense slot and human-only Power Clam handling', () => {
+  const human = makeActor('h1', 0, 0, {}, [0, 0, 10]);
+  human.isBot = false;
+  const bot1 = makeActor('b1', 0, 1, {}, [2, 0, 8]);
+  const bot2 = makeActor('b2', 0, 2, { kind: 'charger', rangeMax: 26 }, [0, 0, -10]);
+  const enemy = makeActor('e1', 1, 0, {}, [0, 0, -14]);
+  const { G, engine, frame } = makeRankedSetup('clams', {
+    allies: [human, bot1, bot2], enemies: [enemy],
+    state: {
+      baskets: [{ barrierOpen: true, goal: [0, 0, 18] }, { barrierOpen: true, goal: [0, 0, -18] }],
+      inventories: {
+        h1: { team: 0, small: 0, power: true },
+        b1: { team: 0, small: 2, power: false },
+        b2: { team: 0, small: 0, power: false },
+        e1: { team: 1, small: 0, power: true },
+      },
+      clams: [],
+    },
+  });
+  const plans = [bot1, bot2].map(a => resolveRankedTeamGoal(makeBrain(a), null, engine, frame, G));
+  assert.equal(plans.filter(p => p?.role === ROLES.ANCHOR_DEFEND && p.goal.action === 'defend').length, 1);
+  assert.equal(plans.filter(p => p?.role === ROLES.OBJECTIVE_PRIMARY).length, 1);
+});
+
+test('PR #2097 regression: all early-return paths clear stale role telemetry', () => {
+  const a = makeActor('clr-a', 0, 0);
+  const b = makeActor('clr-b', 0, 1);
+  const { G, engine, frame } = makeRankedSetup('zones', { allies: [a, b] });
+  const brain = makeBrain(a);
+  assert.ok(resolveRankedTeamGoal(brain, null, engine, frame, G));
+  assert.ok(brain._rankedRole);
+
+  // Dead actor early return
+  a.alive = false;
+  assert.equal(resolveRankedTeamGoal(brain, null, engine, frame, G), null);
+  assert.equal(brain._rankedRole, undefined);
+  a.alive = true;
+
+  // Non-ranked mode early return
+  assert.ok(resolveRankedTeamGoal(brain, null, engine, frame, G));
+  assert.ok(brain._rankedRole);
+  engine.mode = 'turf';
+  assert.equal(resolveRankedTeamGoal(brain, null, engine, frame, G), null);
+  assert.equal(brain._rankedRole, undefined);
+  engine.mode = 'zones';
+
+  // Missing nav early return
+  assert.ok(resolveRankedTeamGoal(brain, null, engine, frame, G));
+  assert.ok(brain._rankedRole);
+  const savedNav = G.nav;
+  G.nav = null;
+  assert.equal(resolveRankedTeamGoal(brain, null, engine, frame, G), null);
+  assert.equal(brain._rankedRole, undefined);
+  G.nav = savedNav;
+});
+
+test('PR #2097 regression: Zones paint goals include zoneCenter and zoneSize for actual bounds clamping', () => {
+  const allies = [
+    makeActor('z-a', 0, 0, {}, [0, 0, -5]),
+    makeActor('z-b', 0, 1, {}, [2, 0, -5]),
+    makeActor('z-c', 0, 2, {}, [-2, 0, -5]),
+    makeActor('z-d', 0, 3, { kind: 'charger', rangeMax: 26 }, [0, 0, -8]),
+  ];
+  const enemy = makeActor('z-e', 1, 0, {}, [0, 0, 12]);
+  const { G, engine, frame } = makeRankedSetup('zones', { allies, enemies: [enemy] });
+  engine.stage.zones = [{ center: [0, 0, 0], size: [6, 2, 6] }];
+  const plans = allies.map(a => resolveRankedTeamGoal(makeBrain(a), null, engine, frame, G));
+  const paintPlans = plans.filter(p => p?.goal?.action === 'paint');
+  assert.ok(paintPlans.length >= 1);
+  for (const p of paintPlans) {
+    assert.deepEqual(p.goal.zoneCenter, [0, 0, 0]);
+    assert.deepEqual(p.goal.zoneSize, [6, 2, 6]);
+  }
+});

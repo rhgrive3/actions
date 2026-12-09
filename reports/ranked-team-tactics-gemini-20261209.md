@@ -86,10 +86,11 @@ On `#2091` (`36b919562`), unit tests failed 6 assertions that passed on `main` (
   - `main`: Zones `40.30 / 55.40 / 0.00 / 0.000 / 17.32`; Tower `0.00 / 0.00 / 0.00 / 1.000 / 62.41`; Rainmaker `52.60 / 64.20 / 8.40 / 0.000 / 7.75`; Clams `33.60 / 45.00 / 0.60 / 0.100 / 9.88`.
   - `#2091`: Zones `44.80 / 69.20 / 0.20 / 0.000 / 13.92`; Tower `0.00 / 0.00 / 1.50 / 1.000 / 27.85`; Rainmaker `49.00 / 71.20 / 3.00 / 0.000 / 9.62`; Clams `42.30 / 59.40 / 0.20 / 0.100 / 18.85`.
   - `e550baf0b`: Zones `43.50 / 60.00 / 0.00 / 0.000 / 16.57`; Tower `0.00 / 0.00 / 1.50 / 1.000 / 78.00`; Rainmaker `56.90 / 69.40 / 1.20 / 0.000 / 9.58`; Clams `50.40 / 63.70 / 0.80 / 0.000 / 10.11`.
-- **Paired Deltas & 95% Bootstrap CI (`e550baf0b` vs `main`, 16 pairs)**:
+- **Stratified CI Reproducibility Caveat**: The Tower stratum above contains only `N = 1` seed (`4119369532`). Under `scripts/benchmarks/ranked-tactics-harness.mjs` (`runBootstrapFor`, which requires `strata.every(st => st.length >= 2)`), stratified overall bootstrap CIs return `inferenceSupported: false` and `ciLow/ciHigh: null`. The legacy CI intervals below are non-reproducible historical diagnostics from an earlier run and are not certified admission metrics.
+- **Historical Paired Deltas & Unreproduced 95% Bootstrap CI (`e550baf0b` vs `main`, 16 pairs, non-certified)**:
   - Overall `maxProgress`: **+7.5938, 95% CI [+1.156, +14.906]**; `combinedProgress`: **+8.9063, 95% CI [-0.625, +20.281]**; `zeroProgress`: **-0.0312**; `nonCombatDeathsApprox`: **-2.0937** (Rainmaker **-7.20**).
   - Clams (`N=5`): `maxProgress` **+16.8000, 95% CI [+3.400, +32.400]**; `combinedProgress` **+18.7000**; `zeroProgress` **-0.1000**.
-- **Paired Deltas & 95% Bootstrap CI (`e550baf0b` vs `#2091`, 16 pairs)**:
+- **Historical Paired Deltas & Unreproduced 95% Bootstrap CI (`e550baf0b` vs `#2091`, 16 pairs, non-certified)**:
   - Overall `maxProgress`: **+4.5938, 95% CI [-6.250, +17.188]**; `nonCombatDeathsApprox`: **-0.4375** (Rainmaker **-1.80**).
   - Clams (`N=5`): `maxProgress` **+8.1000**; `combinedProgress` **+4.3000**; `zeroProgress` **-0.1000**; `msPerTick` **-8.7368, 95% CI [-10.481, -6.913]**.
 

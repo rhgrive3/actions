@@ -170,6 +170,96 @@ function clamThrowAim(actor, goal, engine, frame = null) {
   };
 }
 
+const _navCostPropsCache = new WeakMap();
+function getNavCostProps(nav) {
+  const nodes = nav?.nodes;
+  if (!Array.isArray(nodes) || !nodes.length) return { nonNegative: false, metric: false };
+  const useCache = nodes.length >= 64;
+  if (useCache) {
+    const cached = _navCostPropsCache.get(nodes);
+    if (cached) return cached;
+  }
+  let nonNegative = true;
+  let metric = true;
+  for (let i = 0; i < nodes.length; i++) {
+    const n = nodes[i];
+    if (!n || !Array.isArray(n.nb)) continue;
+    for (let j = 0; j < n.nb.length; j++) {
+      const edge = n.nb[j];
+      const cost = edge?.cost;
+      if (!Number.isFinite(cost) || cost < 0) {
+        nonNegative = false;
+        metric = false;
+        break;
+      }
+      if (metric) {
+        const dst = nodes[edge.to];
+        if (!dst || cost + 1e-6 < Math.hypot(dst.x - n.x, dst.z - n.z)) {
+          metric = false;
+        }
+      }
+    }
+    if (!nonNegative) break;
+  }
+  const props = { nonNegative, metric };
+  if (useCache) _navCostPropsCache.set(nodes, props);
+  return props;
+}
+
+const _rankedZoneBoundsScratch = { hasZone: false, cx: 0, cz: 0, halfX: 0, halfZ: 0 };
+function resolveZoneScanBounds(goal, engine, objective, out) {
+  out.hasZone = false;
+  out.cx = objective.x;
+  out.cz = objective.z;
+  out.halfX = 0;
+  out.halfZ = 0;
+  if (Array.isArray(goal?.zoneCenter) && Array.isArray(goal?.zoneSize)
+    && Number.isFinite(goal.zoneCenter[0]) && Number.isFinite(goal.zoneCenter[2])
+    && Number.isFinite(goal.zoneSize[0]) && Number.isFinite(goal.zoneSize[2])
+    && goal.zoneSize[0] > 0 && goal.zoneSize[2] > 0) {
+    out.hasZone = true;
+    out.cx = goal.zoneCenter[0];
+    out.cz = goal.zoneCenter[2];
+    out.halfX = Math.max(1.0, goal.zoneSize[0] * 0.5);
+    out.halfZ = Math.max(1.0, goal.zoneSize[2] * 0.5);
+    return out;
+  }
+  const zones = engine?.stage?.zones;
+  if (Array.isArray(zones) && zones.length) {
+    let bestZ = null;
+    let bestD = Infinity;
+    for (let i = 0; i < zones.length; i++) {
+      const z = zones[i];
+      const c = z?.center || z?.pos;
+      const sz = z?.size;
+      if (!Array.isArray(c) || !Array.isArray(sz)) continue;
+      if (!Number.isFinite(c[0]) || !Number.isFinite(c[2]) || !Number.isFinite(sz[0]) || !Number.isFinite(sz[2])) continue;
+      if (sz[0] <= 0 || sz[2] <= 0) continue;
+      const hx = Math.max(1.0, sz[0] * 0.5);
+      const hz = Math.max(1.0, sz[2] * 0.5);
+      const dx = Math.abs(objective.x - c[0]);
+      const dz = Math.abs(objective.z - c[2]);
+      if (dx <= hx + 0.5 && dz <= hz + 0.5) {
+        bestZ = { cx: c[0], cz: c[2], halfX: hx, halfZ: hz };
+        break;
+      }
+      const d = Math.hypot(dx, dz);
+      if (d < bestD && d <= Math.max(hx, hz) + 4.0) {
+        bestD = d;
+        bestZ = { cx: c[0], cz: c[2], halfX: hx, halfZ: hz };
+      }
+    }
+    if (bestZ) {
+      out.hasZone = true;
+      out.cx = bestZ.cx;
+      out.cz = bestZ.cz;
+      out.halfX = bestZ.halfX;
+      out.halfZ = bestZ.halfZ;
+    }
+  }
+  return out;
+}
+
 function towerApproachPath(brain, target, engine, G, frame, jumpHeight, nativeTower) {
   const source = nativeTower?.approach?.(brain, target, engine, G) ?? null;
   if (source !== null) return source;
@@ -185,9 +275,11 @@ function towerApproachPath(brain, target, engine, G, frame, jumpHeight, nativeTo
   const approachX = target.x + ux * (halfSize + 0.45);
   const approachZ = target.z + uz * (halfSize + 0.45);
   const lowY = target.y - jumpHeight - 0.2;
-  let best = null, nonNegativeRouteCosts;
+  let best = null;
+  const costProps = getNavCostProps(nav);
+  const startNode = nav.nodes[start];
+  const useMetricBound = costProps.metric && !!startNode;
   let candidateIds = nav.validIds || [];
-  let usedSpatialCells = false;
   if (Array.isArray(nav.cells) && Number.isFinite(nav.step) && nav.step > 0
     && Number.isFinite(nav.x0) && Number.isFinite(nav.z0)
     && Number.isInteger(nav.nx) && Number.isInteger(nav.nz) && nav.nx > 0 && nav.nz > 0) {
@@ -211,7 +303,6 @@ function towerApproachPath(brain, target, engine, G, frame, jumpHeight, nativeTo
     }
     if (localIds.length > 0) {
       candidateIds = localIds;
-      usedSpatialCells = true;
     }
   }
   const scoredCandidates = [];
@@ -226,17 +317,18 @@ function towerApproachPath(brain, target, engine, G, frame, jumpHeight, nativeTo
     if (toDeck < halfSize - 0.2 || toDeck > halfSize + 1.5 || node.y < lowY || height < -0.25) continue;
     const approachError = Math.hypot(node.x - approachX, node.z - approachZ);
     const lowerScore = approachError * 1.5 + Math.abs(height - 0.45) * 0.2;
-    const heur = lowerScore + Math.hypot(node.x - actor.pos.x, node.z - actor.pos.z) * 0.35;
-    scoredCandidates.push({ id, node, toDeck, height, approachError, lowerScore, heur });
+    const bound = useMetricBound
+      ? lowerScore + Math.hypot(node.x - startNode.x, node.z - startNode.z)
+      : lowerScore + Math.hypot(node.x - actor.pos.x, node.z - actor.pos.z) * 0.35;
+    scoredCandidates.push({ id, node, toDeck, height, approachError, lowerScore, bound });
   }
-  scoredCandidates.sort((a, b) => a.heur - b.heur);
-  let pathChecks = 0;
-  const maxPathChecks = usedSpatialCells ? 4 : scoredCandidates.length;
+  scoredCandidates.sort((a, b) => a.bound - b.bound);
   for (let ci = 0; ci < scoredCandidates.length; ci++) {
-    const { id, node, toDeck, height, approachError, lowerScore } = scoredCandidates[ci];
-    if (best && lowerScore >= best.score) {
-      if (nonNegativeRouteCosts === undefined) nonNegativeRouteCosts = nav.nodes.every(n => n.nb.every(edge => Number.isFinite(edge.cost) && edge.cost >= 0));
-      if (nonNegativeRouteCosts) continue;
+    const { id, node, toDeck, height, approachError, lowerScore, bound } = scoredCandidates[ci];
+    if (best) {
+      // Exact branch-and-bound: when edge costs satisfy Euclidean metric, remaining sorted bounds cannot beat best.score.
+      if (useMetricBound && bound >= best.score - 1e-9) break;
+      if (costProps.nonNegative && lowerScore >= best.score - 1e-9) continue;
     }
     const sideX = (node.x - target.x) / Math.max(toDeck, 1e-6);
     const sideZ = (node.z - target.z) / Math.max(toDeck, 1e-6);
@@ -247,11 +339,7 @@ function towerApproachPath(brain, target, engine, G, frame, jumpHeight, nativeTo
       } catch { continue; }
     }
     const path = nav.path(start, id, actor.team);
-    pathChecks++;
-    if (!path) {
-      if (pathChecks >= maxPathChecks && best) break;
-      continue;
-    }
+    if (!path) continue;
     let routeCost = 0;
     for (let i = 1; i < path.length; i++) {
       const edge = nav.nodes[path[i - 1]].nb.find(item => item.to === path[i]);
@@ -259,7 +347,6 @@ function towerApproachPath(brain, target, engine, G, frame, jumpHeight, nativeTo
     }
     const score = routeCost + approachError * 1.5 + Math.abs(height - 0.45) * 0.2;
     if (!best || score < best.score) best = { path, node, score };
-    if (pathChecks >= maxPathChecks) break;
   }
   if (!best) return false;
   brain.path = best.path;
@@ -627,18 +714,26 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower) {
       // RK-2 + Roller ACTIVITY_STALL fix: when near zone center, scan 4 zone quadrants (0.25s cache, zero-alloc),
       // steer & orient toward the most unpainted quadrant so bots paint the full zone and keep wantMove active.
       if (engine.mode === 'zones' && action === 'paint' && horizontal < 7.5 && G?.paint && typeof G.paint.regionStats === 'function' && a.pos) {
+        const zb = resolveZoneScanBounds(goal, engine, objective, _rankedZoneBoundsScratch);
         const nowT = Number.isFinite(brain.t) ? brain.t : 0;
         const lastScan = Number.isFinite(brain._rankedZoneScanT) ? brain._rankedZoneScanT : -9;
         if (nowT - lastScan >= 0.25 || nowT < lastScan || !Number.isFinite(brain._rankedZoneTargetYaw)) {
           brain._rankedZoneScanT = nowT;
-          let bestNeed = -1, bestQx = objective.x, bestQz = objective.z;
-          // Pass 1: inner zone core (±3.2m); Pass 2 (only if core is painted): outer zone edges & approaches (±6.2m)
+          let bestNeed = -1, bestQx = zb.cx, bestQz = zb.cz;
+          // Pass 1: inner zone core; Pass 2 (only if core is painted): outer zone edges clamped inside actual zone bounds
           for (let ring = 0; ring < 2; ring++) {
-            const off = ring === 0 ? 3.2 : 6.2;
-            const rad = ring === 0 ? 2.2 : 2.6;
+            const offX = zb.hasZone
+              ? (ring === 0 ? Math.min(3.2, Math.max(0.6, zb.halfX * 0.55)) : Math.min(6.2, Math.max(0.8, zb.halfX - 0.5)))
+              : (ring === 0 ? 3.2 : 6.2);
+            const offZ = zb.hasZone
+              ? (ring === 0 ? Math.min(3.2, Math.max(0.6, zb.halfZ * 0.55)) : Math.min(6.2, Math.max(0.8, zb.halfZ - 0.5)))
+              : (ring === 0 ? 3.2 : 6.2);
+            const rad = zb.hasZone
+              ? Math.min(ring === 0 ? 2.2 : 2.6, Math.max(0.8, Math.min(zb.halfX, zb.halfZ) * 0.45))
+              : (ring === 0 ? 2.2 : 2.6);
             for (let qi = 0; qi < 4; qi++) {
-              const qx = objective.x + ((qi & 1) ? off : -off);
-              const qz = objective.z + ((qi & 2) ? off : -off);
+              const qx = zb.cx + ((qi & 1) ? offX : -offX);
+              const qz = zb.cz + ((qi & 2) ? offZ : -offZ);
               if (typeof brain._wet === 'function' && brain._wet(qx, qz, objective.y)) continue;
               const qst = G.paint.regionStats(qx, objective.y, qz, rad, a.team, _rankedAheadScratch);
               const qn = qst?.n ?? 0;
@@ -662,10 +757,12 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower) {
               brain._rankedZoneMoveZ = Math.cos(ang);
             }
           } else {
-            // Entire zone & immediate perimeter painted: gently patrol zone perimeter to defend & coat approaches
+            // Entire zone & immediate perimeter painted: gently patrol inside zone bounds
             const ang = (brain.sweep || 0) * 0.45;
-            const px = objective.x + Math.sin(ang) * 5.2;
-            const pz = objective.z + Math.cos(ang) * 5.2;
+            const patrolRx = zb.hasZone ? Math.min(5.2, Math.max(0.8, zb.halfX - 0.6)) : 5.2;
+            const patrolRz = zb.hasZone ? Math.min(5.2, Math.max(0.8, zb.halfZ - 0.6)) : 5.2;
+            const px = zb.cx + Math.sin(ang) * patrolRx;
+            const pz = zb.cz + Math.cos(ang) * patrolRz;
             const pdx = px - a.pos.x, pdz = pz - a.pos.z;
             const pDist = Math.hypot(pdx, pdz) || 1;
             brain._rankedZoneTargetYaw = Math.atan2(pdx, pdz);
@@ -681,11 +778,13 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower) {
         if ((move.lengthSq() <= 0.01 || horizontal < 6.8) && !alreadyRiding) {
           const zmx = brain._rankedZoneMoveX || 0, zmz = brain._rankedZoneMoveZ || 0;
           if (zmx * zmx + zmz * zmz > 0.01) {
-            const distFromObj = Math.hypot(a.pos.x - objective.x, a.pos.z - objective.z);
-            if (distFromObj < 7.2) {
+            const insideLeash = zb.hasZone
+              ? (Math.abs(a.pos.x - zb.cx) <= zb.halfX + 1.0 && Math.abs(a.pos.z - zb.cz) <= zb.halfZ + 1.0)
+              : (Math.hypot(a.pos.x - objective.x, a.pos.z - objective.z) < 7.2);
+            if (insideLeash) {
               move.set(zmx, 0, zmz);
             } else {
-              const bx = objective.x - a.pos.x, bz = objective.z - a.pos.z;
+              const bx = zb.cx - a.pos.x, bz = zb.cz - a.pos.z;
               const bl = Math.hypot(bx, bz) || 1;
               move.set(bx / bl, 0, bz / bl);
             }

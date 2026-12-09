@@ -617,12 +617,20 @@ function recomputeTeamCache(cache, engine, frame, G, allies, allAllies, team, en
   return true;
 }
 
+function clearBrainRole(brain) {
+  if (!brain) return null;
+  brain._rankedRole = undefined;
+  brain._rankedFocusMode = undefined;
+  brain._rankedRoleSwitchReason = undefined;
+  return null;
+}
+
 export function resolveRankedTeamGoal(brain, baseGoal, engine, frame, G) {
   const actor = brain?.a;
-  if (!actor || !actor.alive || (actor.team !== 0 && actor.team !== 1)) return null;
-  if (!engine || !RANKED_MODES.has(engine.mode)) return null;
+  if (!actor || !actor.alive || (actor.team !== 0 && actor.team !== 1)) return clearBrainRole(brain);
+  if (!engine || !RANKED_MODES.has(engine.mode)) return clearBrainRole(brain);
   if (!G || !Array.isArray(G.actors) || !G.nav || !Array.isArray(G.nav.nodes) || !G.nav.nodes.length) {
-    return null;
+    return clearBrainRole(brain);
   }
 
   const team = actor.team;
@@ -690,12 +698,7 @@ export function resolveRankedTeamGoal(brain, baseGoal, engine, frame, G) {
       if (canUseMask) enemyMask |= (1 << i);
     }
   }
-  if (botCount < 2) {
-    brain._rankedRole = undefined;
-    brain._rankedFocusMode = undefined;
-    brain._rankedRoleSwitchReason = undefined;
-    return null;
-  }
+  if (botCount < 2) return clearBrainRole(brain);
 
   const tickRev = Number.isFinite(engine.revision) ? engine.revision : 0;
   // Same simulation tick & roster (requires monotonic clock, non-follower, <=31 actors)
@@ -751,7 +754,7 @@ export function resolveRankedTeamGoal(brain, baseGoal, engine, frame, G) {
     if (!cache.valid || sigChanged || timerExpired) {
       const reason = sigChanged ? classifySwitchReason(cache.sig, sig) : 'timer';
       const ok = recomputeTeamCache(cache, engine, frame, G, allies, allAllies, team, enemyAliveCount, sig, reason, nowT, actor, baseGoal);
-      if (!ok) return null;
+      if (!ok) return clearBrainRole(brain);
     }
     cache.lastTickFrame = frame;
     cache.lastTickTime = nowT;
@@ -766,7 +769,7 @@ export function resolveRankedTeamGoal(brain, baseGoal, engine, frame, G) {
 
   const id = actorId(actor);
   const entry = cache.assignmentsById.get(id);
-  if (!entry) return null;
+  if (!entry) return clearBrainRole(brain);
 
   brain._rankedRole = entry.role;
   brain._rankedFocusMode = entry.focusMode;

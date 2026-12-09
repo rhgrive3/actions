@@ -554,38 +554,71 @@ function selectDistributedClam(actor, aPos, clams, team, claimedClams, usedPosit
     }
     ranked.push({ clam, cPos, score });
   }
-  if (!ranked.length) return null;
+  const hasRoute = typeof frame?.botGoalRoute === 'function';
+  // Match ClamsRule.botGoal: 8th clam requires explicit botGoalRoute verification.
+  if (smallCount >= 8 || (smallCount === 7 && !hasRoute)) {
+    return { clam: null, skippedByRouteCap: false };
+  }
+  if (!ranked.length) return { clam: null, skippedByRouteCap: false };
   // Sort best-first so raycast / A* route check terminates on the first valid clam.
   ranked.sort((a, b) => a.score - b.score);
   const canBlock = typeof frame?.blocked === 'function';
-  const hasRoute = typeof frame?.botGoalRoute === 'function';
+  const requireFinalRoute = smallCount === 7 && hasRoute;
+  const id = actorId(actor);
   let actorRow = null;
   let routeChecks = 0;
+  let skippedByRouteCap = false;
+  const failedNearKeys = navCache ? new Set() : null;
+  const getActorRow = () => {
+    if (!actorRow) {
+      actorRow = frame.actors?.find(a => a && String(a.id) === id) || { id, team, pos: aPos };
+    }
+    return actorRow;
+  };
+  const checkRoute = (cPos, near, requireNearMesh) => {
+    if (requireNearMesh && navCache && (!near || Math.hypot(near[0] - cPos[0], near[1] - cPos[1], near[2] - cPos[2]) > 1.2)) {
+      return false;
+    }
+    const nearKey = (near && Math.hypot(near[0] - cPos[0], near[1] - cPos[1], near[2] - cPos[2]) <= 1.2)
+      ? `${near[0]},${near[1]},${near[2]}`
+      : null;
+    if (nearKey && failedNearKeys.has(nearKey)) return false;
+    if (routeChecks >= 2) {
+      skippedByRouteCap = true;
+      return false;
+    }
+    routeChecks++;
+    if (frame.botGoalRoute(getActorRow(), cPos) === true) return true;
+    if (nearKey) failedNearKeys.add(nearKey);
+    return false;
+  };
   for (let i = 0; i < ranked.length; i++) {
     const { clam, cPos } = ranked[i];
+    let isBlocked = false;
     if (canBlock) {
       try {
-        if (frame.blocked([aPos[0], aPos[1] + 0.45, aPos[2]], [cPos[0], cPos[1] + 0.45, cPos[2]]) === true) {
-          // Negative O(1) pre-filter: skip off-mesh clams before spending an A* route check.
-          const near = navCache?.nearestPlayable?.(cPos);
-          if (navCache && (!near || Math.hypot(near[0] - cPos[0], near[1] - cPos[1], near[2] - cPos[2]) > 1.2)) {
-            continue;
-          }
-          if (hasRoute) {
-            if (routeChecks >= 2) continue;
-            routeChecks++;
-            if (!actorRow) actorRow = frame.actors?.find(a => a?.id === actorId(actor)) || { id: actorId(actor), team, pos: aPos };
-            if (frame.botGoalRoute(actorRow, cPos) === true) return clam;
-          } else if (near) {
-            return clam;
-          }
-          continue;
-        }
-      } catch { continue; }
+        isBlocked = frame.blocked([aPos[0], aPos[1] + 0.45, aPos[2]], [cPos[0], cPos[1] + 0.45, cPos[2]]) === true;
+      } catch {
+        continue;
+      }
     }
-    return clam;
+    if (isBlocked) {
+      // Negative O(1) pre-filter: skip off-mesh clams before spending an A* route check.
+      const near = navCache?.nearestPlayable?.(cPos);
+      if (hasRoute) {
+        if (checkRoute(cPos, near, true)) return { clam, skippedByRouteCap: false };
+      } else if (near && Math.hypot(near[0] - cPos[0], near[1] - cPos[1], near[2] - cPos[2]) <= 1.2) {
+        return { clam, skippedByRouteCap: false };
+      }
+      continue;
+    }
+    if (requireFinalRoute) {
+      const near = navCache?.nearestPlayable?.(cPos);
+      if (!checkRoute(cPos, near, false)) continue;
+    }
+    return { clam, skippedByRouteCap: false };
   }
-  return null;
+  return { clam: null, skippedByRouteCap };
 }
 
 export function revalidateClamPassGoal(actor, goal, baseGoal, engine, G) {
@@ -909,9 +942,10 @@ export function getClamsPlan(ctx) {
         : slot.role === ROLES.FLANK_PRESSURE
           ? 'FLANK_PRESSURE'
           : slot.role === ROLES.VANGUARD_ESCORT ? 'VANGUARD_ESCORT' : 'OBJECTIVE_PRIMARY';
-      const clam = selectDistributedClam(
+      const selected = selectDistributedClam(
         actor, aPos, state?.clams, team, claimedClams, used, roleKey, small, attackGoal, defendGoal, frame, navCache,
       );
+      const clam = selected?.clam || null;
       if (clam) {
         actor._rankedClamId = clam.id;
         claimedClams.add(clam.id);
@@ -926,10 +960,26 @@ export function getClamsPlan(ctx) {
 
       actor._rankedClamId = null;
 
+      // Lazy fallback to ClamsRule.botGoal only when routeChecks cap skipped blocked candidates.
+      let effectiveBaseGoal = baseGoal;
+      if (!effectiveBaseGoal && selected?.skippedByRouteCap && typeof ctx.rule?.botGoal === 'function') {
+        const frameActors = Array.isArray(frame?.actors) ? frame.actors : null;
+        const allyRow = (frameActors && frameActors.find(r => r && String(r.id) === id)) || {
+          id,
+          team: actor.team,
+          slot: actor.slot,
+          pos: aPos,
+          alive: true,
+          grounded: !!actor.grounded,
+          weight: actor.weapon?.weight || 'middle',
+        };
+        effectiveBaseGoal = ctx.rule.botGoal(allyRow, frame);
+      }
+
       // 7. No grounded clams left on field: cancel reversed 6-7 pass and hold/advance
-      if (baseGoal && !baseGoal.pass) {
+      if (effectiveBaseGoal && !effectiveBaseGoal.pass) {
         return {
-          goal: baseGoal,
+          goal: effectiveBaseGoal,
           duelMaxDist: 15,
           suppressAdvanceDuel: !!wm.isAnchor,
         };

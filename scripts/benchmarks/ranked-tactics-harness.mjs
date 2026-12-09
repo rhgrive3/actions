@@ -558,12 +558,13 @@ function runActorTick(f, G, bots, ranked, rankedWorld) {
       if (!a.alive || !b.alive || (a.remote && b.remote)) continue;
       const dx = b.pos.x - a.pos.x, dz = b.pos.z - a.pos.z, dy = b.pos.y - a.pos.y;
       const d2 = dx * dx + dz * dz;
-      if (d2 >= r2 || Math.abs(dy) >= 1.2 || d2 <= 1e-5) continue;
+      if (d2 >= r2 || Math.abs(dy) >= 1.2) continue;
       const d = Math.sqrt(d2), push = radius - d;
+      const nx = d > 1e-4 ? dx / d : 1, nz = d > 1e-4 ? dz / d : 0;
       const ka = a.remote ? 0 : (b.remote ? 1 : 0.5);
       const kb = b.remote ? 0 : (a.remote ? 1 : 0.5);
-      f.softPushActor(G.physics, P, a, -dx / d * push * ka, -dz / d * push * ka);
-      f.softPushActor(G.physics, P, b, dx / d * push * kb, dz / d * push * kb);
+      f.softPushActor(G.physics, P, a, -nx * push * ka, -nz * push * ka);
+      f.softPushActor(G.physics, P, b, nx * push * kb, nz * push * kb);
     }
   }
 }
@@ -587,7 +588,7 @@ function runMatchCore(f, HeadlessPaint, stageCache, task) {
 
     for (let tick = 0; tick < ticks; tick++) {
       ticksRun = tick + 1;
-      G.time = tick * STEP;
+      G.time = (tick + 1) * STEP;
 
       runActorTick(f, G, bots, ranked, rankedWorld);
       G.projectiles.update(STEP);
@@ -1012,7 +1013,7 @@ if (!isMainThread) {
     const aliases=(a,b)=>{
       if(path.resolve(a)===path.resolve(b))return true;
       if(!fs.existsSync(a)||!fs.existsSync(b))return false;
-      const sa=fs.statSync(a),sb=fs.statSync(b);
+      const sa=fs.statSync(a,{bigint:true}),sb=fs.statSync(b,{bigint:true});
       return fs.realpathSync(a)===fs.realpathSync(b)||(sa.dev===sb.dev&&sa.ino===sb.ino);
     };
     for(const input of opts.mergeFiles) for(const out of [opts.out,csvFor(opts.out)]) for(const src of [input,csvFor(input)]) {

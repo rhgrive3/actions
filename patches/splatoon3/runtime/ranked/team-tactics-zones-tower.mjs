@@ -299,6 +299,10 @@ export function getZonesPlan(ctx) {
         pos,
         action: ownControlled ? 'defend' : 'paint',
       };
+      if (!ownControlled && targetZone) {
+        goal.zoneCenter = zoneCenter.slice();
+        if (Array.isArray(targetZone.size)) goal.zoneSize = targetZone.size.slice();
+      }
       if (ownControlled && dist <= 4.0) {
         goal.aim = [pos[0] + axis[0] * 8, pos[1] + 0.8, pos[2] + axis[2] * 8];
       }
@@ -337,11 +341,16 @@ export function getZonesPlan(ctx) {
     }
     if (!pos) pos = posArray(baseGoal?.pos) || zoneCenter.slice();
     pushExclude(exclude, pos);
+    const goal = {
+      pos,
+      action: ownControlled && !focusMode ? 'defend' : 'paint',
+    };
+    if (goal.action === 'paint' && targetZone) {
+      goal.zoneCenter = zoneCenter.slice();
+      if (Array.isArray(targetZone.size)) goal.zoneSize = targetZone.size.slice();
+    }
     return {
-      goal: {
-        pos,
-        action: ownControlled && !focusMode ? 'defend' : 'paint',
-      },
+      goal,
       duelMaxDist: focusMode ? 8 : 12,
       suppressAdvanceDuel: false,
     };

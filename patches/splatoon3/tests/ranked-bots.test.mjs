@@ -439,3 +439,119 @@ test('actual grounded Tower riders suppress late native jump requests without ch
     assert.deepEqual(actor.intent.move, new Vec3());
   }
 });
+
+test('PR #2097 regression: anchor suppressAdvanceDuel preserves native retreat movement when mode === retreat', () => {
+  const actor = {
+    team: 0, slot: 0, nid: 1, alive: true, grounded: true, remote: false, isBot: true,
+    superJumpState: false, form: 'human', groundTeam: 0, ink: 100, yaw: 0,
+    pos: new Vec3(0, 0, -10), vel: new Vec3(), aimPoint: new Vec3(),
+    weapon: { weight: 'middle', kind: 'charger', rangeMax: 26 }, weaponRunner: { charging: false },
+    intent: { move: new Vec3(), fire: false, sub: false, jump: false, squid: false, special: false, throw: false },
+  };
+  const ally = { ...actor, nid: 2, slot: 1, pos: new Vec3(2, 0, -10), weapon: { weight: 'middle', kind: 'shooter', range: 12 }, intent: { move: new Vec3() } };
+  const ally2 = { ...actor, nid: 3, slot: 2, pos: new Vec3(-2, 0, -10), weapon: { weight: 'light', kind: 'dualies', range: 9.5 }, intent: { move: new Vec3() } };
+  const ally3 = { ...actor, nid: 4, slot: 3, pos: new Vec3(4, 0, -10), weapon: { weight: 'light', kind: 'roller', range: 6 }, intent: { move: new Vec3() } };
+  const enemy = { ...actor, team: 1, nid: 11, slot: 0, pos: new Vec3(0, 0, -2), weapon: { weight: 'middle', kind: 'shooter', range: 12 }, intent: { move: new Vec3() } };
+  const nav = {
+    nodes: [
+      { id: 0, x: 0, y: 0, z: -10, nb: [{ to: 1, cost: 10 }] },
+      { id: 1, x: 0, y: 0, z: 0, nb: [{ to: 0, cost: 10 }] },
+    ],
+    validIds: [0, 1],
+    nearest: () => 0,
+    path: () => [0, 1],
+  };
+  const engine = {
+    mode: 'zones', elapsed: 0, time: 300, revision: 1,
+    stage: { zones: [{ center: [0, 0, 0], size: [8, 2, 8] }] },
+    frame: {
+      actors: [
+        { id: '1', team: 0, slot: 0, pos: [0, 0, -10], alive: true, grounded: true, remote: false, weight: 'middle' },
+        { id: '2', team: 0, slot: 1, pos: [2, 0, -10], alive: true, grounded: true, remote: false, weight: 'middle' },
+        { id: '3', team: 0, slot: 2, pos: [-2, 0, -10], alive: true, grounded: true, remote: false, weight: 'light' },
+        { id: '4', team: 0, slot: 3, pos: [4, 0, -10], alive: true, grounded: true, remote: false, weight: 'light' },
+        { id: '11', team: 1, slot: 0, pos: [0, 0, -2], alive: true, grounded: true, remote: false, weight: 'middle' },
+      ],
+      inputs: {},
+    },
+    rule: { state: { controllingTeam: 0, zones: [{ team: 0 }] }, botGoal: () => ({ pos: [0, 0, 0], action: 'defend' }) },
+  };
+  const match = { ranked: engine, playing: () => true };
+  const G = { match, actors: [actor, ally, ally2, ally3, enemy], nav, time: 1 };
+  class LocalBotBrain extends FakeBotBrain {}
+  installRankedBots({ G, BotBrain: LocalBotBrain });
+  const brain = new LocalBotBrain(actor);
+  brain._steer = () => new Vec3(0, 0, -1);
+  brain.target = enemy;
+  brain.seeTimer = 1;
+  // Control: in 'fight' mode, anchor suppressAdvanceDuel zeroes forward/strafe move
+  brain.nativeMode = 'fight';
+  brain.update(1 / 60);
+  assert.equal(brain.mode, 'fight');
+  assert.equal(actor.intent.move.lengthSq(), 0, 'anchor fight duel should suppress movement');
+  // In 'retreat' mode, anchor suppressAdvanceDuel must preserve native retreat movement
+  brain.nativeMode = 'retreat';
+  brain.update(1 / 60);
+  assert.equal(brain.mode, 'retreat');
+  assert.ok(actor.intent.move.lengthSq() > 0.5, 'native retreat movement must not be zeroed by suppressAdvanceDuel');
+});
+
+test('PR #2097 regression: solo bot preserves rule-owned Clams pass goal without team-tactics revalidation override', () => {
+  const { actor, brain, engine } = setup('clams', 'throw', [0, 1.2, 6], { pos: new Vec3(0, 0, 0) });
+  engine.rule.state = {
+    baskets: [{ barrierOpen: false, goal: [0, 0, 18] }, { barrierOpen: false, goal: [0, 0, -18] }],
+    inventories: { '0:1': { team: 0, small: 2, power: false } },
+  };
+  engine.rule.botGoal = () => ({ pos: [0, 1.2, 6], action: 'throw', pass: true, targetId: '2' });
+  brain.yaw = 0;
+  brain.pitch = 0;
+  brain.update(1 / 60);
+  // Solo bot (teamPlan === null) must not run team-tactics revalidateClamPassGoal (which would cancel pass when targetId is absent from G.actors).
+  assert.equal(actor.intent.throw, true, 'solo bot rule-owned pass throw must execute without team-tactics revalidation override');
+});
+
+test('PR #2097 regression: steerRanked clamps Zones regionStats probes and leash inside actual zone bounds', () => {
+  const actor = {
+    team: 0, slot: 1, nid: null, alive: true, grounded: true, remote: false,
+    superJumpState: false, form: 'human', groundTeam: 0, ink: 100, yaw: 0,
+    pos: new Vec3(1.5, 0, -13.5), aimPoint: new Vec3(),
+    weapon: { weight: 'middle', kind: 'shooter' }, weaponRunner: { charging: false },
+    intent: { move: new Vec3(), fire: false, sub: false, jump: false, squid: false, special: false, throw: false },
+  };
+  const probed = [];
+  const engine = {
+    mode: 'zones',
+    frame: { actors: [{ id: '0:1', team: 0, pos: [1.5, 0, -13.5], alive: true, grounded: true, remote: false, weight: 'middle' }], inputs: {} },
+    stage: { zones: [{ center: [0, 0, -15], size: [6, 2, 6] }] },
+    rule: {
+      botGoal: () => ({
+        pos: [1.5, 0, -13.5],
+        action: 'paint',
+        zoneCenter: [0, 0, -15],
+        zoneSize: [6, 2, 6],
+      }),
+    },
+  };
+  const match = { ranked: engine, playing: () => true };
+  const G = {
+    match,
+    paint: {
+      sample: () => 0,
+      regionStats(x, _y, z, r, _team, out) {
+        probed.push({ x, z, r });
+        out.own = 0.2; out.enemy = 0.3; out.empty = 0.5; out.n = 10;
+        return out;
+      },
+    },
+  };
+  class LocalBotBrain extends FakeBotBrain {}
+  installRankedBots({ G, BotBrain: LocalBotBrain });
+  const brain = new LocalBotBrain(actor);
+  brain.t = 1;
+  brain.update(1 / 60);
+  assert.ok(probed.length >= 4);
+  for (let i = 0; i < 4; i++) {
+    assert.ok(probed[i].x >= -3 && probed[i].x <= 3, `probe x=${probed[i].x} must stay inside zone [-3, 3]`);
+    assert.ok(probed[i].z >= -18 && probed[i].z <= -12, `probe z=${probed[i].z} must stay inside zone [-18, -12]`);
+  }
+});
