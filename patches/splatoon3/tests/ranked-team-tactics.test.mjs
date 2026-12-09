@@ -887,3 +887,151 @@ test('Devin regression: Clams enemyOpen + needDefense with 2 allies assigns clam
   assert.equal(rSht.role, ROLES.ANCHOR_DEFEND);
   assert.equal(rSht.goal.action, 'defend');
 });
+
+test('PR #2097 regression: Clams both baskets open with hysteresis switches clam-holding charger from ANCHOR_DEFEND to OBJECTIVE_PRIMARY throw', () => {
+  const charger = makeActor('dh_chg', 0, 0, { kind: 'charger', rangeMax: 26 }, [0, 0, 12]);
+  const shooter = makeActor('dh_sht', 0, 1, { kind: 'shooter', range: 12 }, [0, 0, -14]);
+  const enemy0 = makeActor('dh_enm', 1, 0, { kind: 'shooter', range: 12 }, [0, 0, -15]);
+  const G = { actors: [charger, shooter, enemy0], nav: makeNav(), time: 50.0 };
+  const engine = {
+    mode: 'clams',
+    elapsed: 50.0,
+    counts: [100, 100],
+    overtime: false,
+    stage: { clams: { goals: [[0, 0, 18], [0, 0, -18]] } },
+    rule: {
+      state: {
+        baskets: [
+          { barrierOpen: false, pendingBreak: null, tucked: false, cooldown: 0, goal: [0, 0, 18] },
+          { barrierOpen: true, pendingBreak: null, tucked: false, cooldown: 0, goal: [0, 0, -18] },
+        ],
+        inventories: {
+          dh_chg: { team: 0, small: 1, power: false },
+          dh_sht: { team: 0, small: 0, power: false },
+          dh_enm: { team: 1, small: 0, power: true },
+        },
+        clams: [{ id: 'cl_hyst', kind: 'small', grounded: true, pos: [4, 0, 0] }],
+      },
+    },
+  };
+  const frame = { actors: G.actors.map(a => ({ id: a.nid, team: a.team, alive: a.alive, pos: [a.pos.x, a.pos.y, a.pos.z] })) };
+  const initChg = resolveRankedTeamGoal(makeBrain(charger), null, engine, frame, G);
+  assert.equal(initChg.role, ROLES.ANCHOR_DEFEND);
+  assert.equal(initChg.goal.action, 'defend');
+
+  // Both baskets open after cache interval
+  G.time = 50.35;
+  engine.elapsed = 50.35;
+  engine.rule.state.baskets[0].barrierOpen = true;
+  const openChg = resolveRankedTeamGoal(makeBrain(charger), null, engine, frame, G);
+  const openSht = resolveRankedTeamGoal(makeBrain(shooter), null, engine, frame, G);
+  assert.equal(openChg.role, ROLES.OBJECTIVE_PRIMARY);
+  assert.equal(openChg.goal.action, 'throw');
+  assert.equal(openSht.role, ROLES.ANCHOR_DEFEND);
+  assert.equal(openSht.goal.action, 'defend');
+});
+
+test('PR #2097 regression: Clams single survivor (nAllies === 1) cleanly returns null without crash', () => {
+  const solo = makeActor('ds_chg', 0, 0, { kind: 'charger', rangeMax: 26 }, [0, 0, 12]);
+  const enemy0 = makeActor('ds_enm', 1, 0, { kind: 'shooter', range: 12 }, [0, 0, -15]);
+  const G = { actors: [solo, enemy0], nav: makeNav(), time: 51.0 };
+  const engine = {
+    mode: 'clams',
+    elapsed: 51.0,
+    counts: [100, 100],
+    overtime: false,
+    stage: { clams: { goals: [[0, 0, 18], [0, 0, -18]] } },
+    rule: {
+      state: {
+        baskets: [
+          { barrierOpen: true, pendingBreak: null, tucked: false, cooldown: 0, goal: [0, 0, 18] },
+          { barrierOpen: true, pendingBreak: null, tucked: false, cooldown: 0, goal: [0, 0, -18] },
+        ],
+        inventories: {
+          ds_chg: { team: 0, small: 1, power: false },
+          ds_enm: { team: 1, small: 0, power: true },
+        },
+        clams: [],
+      },
+    },
+  };
+  const frame = { actors: G.actors.map(a => ({ id: a.nid, team: a.team, alive: a.alive, pos: [a.pos.x, a.pos.y, a.pos.z] })) };
+  const res = resolveRankedTeamGoal(makeBrain(solo), null, engine, frame, G);
+  assert.equal(res, null);
+});
+
+test('PR #2097 regression: Clams Power Clam holder with both baskets open + needDefense attacks while ally defends', () => {
+  const carrier = makeActor('dp_chg', 0, 0, { kind: 'charger', rangeMax: 26 }, [0, 0, 12]);
+  const ally = makeActor('dp_sht', 0, 1, { kind: 'shooter', range: 12 }, [0, 0, -14]);
+  const enemy0 = makeActor('dp_enm', 1, 0, { kind: 'shooter', range: 12 }, [0, 0, -15]);
+  const G = { actors: [carrier, ally, enemy0], nav: makeNav(), time: 52.0 };
+  const engine = {
+    mode: 'clams',
+    elapsed: 52.0,
+    counts: [100, 100],
+    overtime: false,
+    stage: { clams: { goals: [[0, 0, 18], [0, 0, -18]] } },
+    rule: {
+      state: {
+        baskets: [
+          { barrierOpen: true, pendingBreak: null, tucked: false, cooldown: 0, goal: [0, 0, 18] },
+          { barrierOpen: true, pendingBreak: null, tucked: false, cooldown: 0, goal: [0, 0, -18] },
+        ],
+        inventories: {
+          dp_chg: { team: 0, small: 0, power: true },
+          dp_sht: { team: 0, small: 2, power: false },
+          dp_enm: { team: 1, small: 0, power: true },
+        },
+        clams: [],
+      },
+    },
+  };
+  const frame = { actors: G.actors.map(a => ({ id: a.nid, team: a.team, alive: a.alive, pos: [a.pos.x, a.pos.y, a.pos.z] })) };
+  const rCarrier = resolveRankedTeamGoal(makeBrain(carrier), null, engine, frame, G);
+  const rAlly = resolveRankedTeamGoal(makeBrain(ally), null, engine, frame, G);
+  assert.equal(rCarrier.role, ROLES.OBJECTIVE_PRIMARY);
+  assert.equal(rCarrier.goal.action, 'throw');
+  assert.equal(rAlly.role, ROLES.ANCHOR_DEFEND);
+  assert.equal(rAlly.goal.action, 'defend');
+});
+
+test('PR #2097 regression: Clams urgent defense (enemyCount<=25 + close enemy Power Clam) keeps ANCHOR_DEFEND and VANGUARD_ESCORT on defense', () => {
+  const team0 = [
+    makeActor('du_0', 0, 0, { kind: 'shooter', range: 12 }, [0, 0, -4]),
+    makeActor('du_1', 0, 1, { kind: 'roller', range: 7 }, [4, 0, -6]),
+    makeActor('du_2', 0, 2, { kind: 'shooter', range: 12 }, [-4, 0, -8]),
+    makeActor('du_3', 0, 3, { kind: 'charger', rangeMax: 26 }, [0, 0, -14]),
+  ];
+  const enemy0 = makeActor('du_enm', 1, 0, { kind: 'shooter', range: 12 }, [0, 0, -10]);
+  const G = { actors: [...team0, enemy0], nav: makeNav(), time: 53.0 };
+  const engine = {
+    mode: 'clams',
+    elapsed: 53.0,
+    counts: [100, 20],
+    overtime: false,
+    stage: { clams: { goals: [[0, 0, 18], [0, 0, -18]] } },
+    rule: {
+      state: {
+        baskets: [
+          { barrierOpen: false, pendingBreak: null, tucked: false, cooldown: 0, goal: [0, 0, 18] },
+          { barrierOpen: false, pendingBreak: null, tucked: false, cooldown: 0, goal: [0, 0, -18] },
+        ],
+        inventories: {
+          du_0: { team: 0, small: 1, power: false },
+          du_1: { team: 0, small: 0, power: false },
+          du_2: { team: 0, small: 0, power: false },
+          du_3: { team: 0, small: 1, power: false },
+          du_enm: { team: 1, small: 0, power: true },
+        },
+        clams: [{ id: 'cl_urg', kind: 'small', grounded: true, pos: [2, 0, 2] }],
+      },
+    },
+  };
+  const frame = { actors: G.actors.map(a => ({ id: a.nid, team: a.team, alive: a.alive, pos: [a.pos.x, a.pos.y, a.pos.z] })) };
+  const results = team0.map(a => resolveRankedTeamGoal(makeBrain(a), null, engine, frame, G));
+  const anchor = results.find(r => r.role === ROLES.ANCHOR_DEFEND);
+  const vanguard = results.find(r => r.role === ROLES.VANGUARD_ESCORT);
+  assert.ok(anchor && anchor.goal.action === 'defend', 'ANCHOR_DEFEND must defend under defenseUrgent');
+  assert.ok(vanguard && vanguard.goal.action === 'defend', 'VANGUARD_ESCORT must also defend under defenseUrgent');
+  assert.equal(anchor.focusMode, true);
+});
