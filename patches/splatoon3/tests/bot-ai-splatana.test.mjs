@@ -625,8 +625,13 @@ test('Phase 4C Layer 3: RC-1 no dry-ground stall on Decavitator & RC-2 immediate
     actor.weaponRunner.charging = true;
     actor.weaponRunner.charge = 0.08;
     const brain = { t: 5.0, paintPause: 0, _turfPaintLatch: false, _turfPaintValidated: false };
-    applySplatanaTurfPaint(brain, {}, actor, 1 / 60, makeMove(0, 1), true, 0, 0.8, { needPaint: false, pitchReady: true });
+    brain._pathRemaining = () => 10;
+    actor.intent.squid = true;
+    const ctx = { needPaint: false, pitchReady: true };
+    applySplatanaTurfPaint(brain, {}, actor, 1 / 60, makeMove(0, 1), true, 0, 0.8, ctx);
     assert.equal(actor.intent.fire, false, `${id} releases tap-slash immediately when needPaint=false and pitchReady=true`);
+    assert.equal(actor.intent.squid, false, `${id} remains in kid form through paid release`);
+    assert.equal(ctx.holdKid, true, `${id} protects release from long own-ink path transit`);
   }
 });
 
