@@ -7927,3 +7927,9 @@ AI/ルールへの差分: 到達できる経路が旧6,000探索上限で14件�
   - 単体・統合テスト: `patches/splatoon3/tests/bot-turf-paint.test.mjs` 全15件合格。
   - クオリティ監査: `npm run check:patches`、`npm run test:ci-config`、`npm run audit:migration` 全パス。
 
+### 2026-12-09 — 遮蔽・射撃・退避 Bot レビュー対応 (#2094)
+
+- 本家参照: INKWAVE 独自の Bot 意思決定。本家と同等と主張しない。
+- 実装: `bot-cover-combat-adapter.mjs`、`bot-cover-combat.mjs`、`bot-cover-ballistics.mjs`、`ranked/bots.mjs`。
+- 再現: 平地のボム着地、壁で遮られた曲射、遮蔽中の退避、遠距離の短射程ブキ、高台の移動を確認する。
+- 影響: 正常な着地の拒否、空撃ち、持ち場放棄、不正な隠れ敵参照を抑える。確認状態: 最新 HEAD の全CIとブラウザ対戦は未確認。
