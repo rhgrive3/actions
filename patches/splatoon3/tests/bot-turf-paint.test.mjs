@@ -283,6 +283,14 @@ test('composed bots.js wires bot-turf-paint hooks exactly once and resets all st
   assert.ok(composed.includes('this._smoothStrafe = null'));
 });
 
+test('p4pre L-3: composed reset assigns _brushHoldKid and _turfHoldKid exactly once each', () => {
+  const raw = fs.readFileSync(new URL('../../../inkwave-public/src/game/bots.js', import.meta.url), 'utf8');
+  const composed = adaptBuildSource('src/game/bots.js', raw);
+  const count = (needle) => composed.split(needle).length - 1;
+  assert.equal(count('this._brushHoldKid = false'), 1, 'reset must assign _brushHoldKid exactly once (no duplicate)');
+  assert.equal(count('this._turfHoldKid = false'), 1, 'reset must assign _turfHoldKid exactly once');
+});
+
 test('roller weapon-calibrated rollHold controls rolling cycle per weapon archetype (Carbon vs Big Swig)', () => {
   const G = { match: { mode: 'turf', time: 100 } };
   const move = { x: 0, z: 1 };
