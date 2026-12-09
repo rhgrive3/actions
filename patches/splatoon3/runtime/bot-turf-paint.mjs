@@ -1311,15 +1311,12 @@ export function botApplyTurfPaintMechanics(brain, G, actor, dt, move, wantMove, 
   if (!it) return null;
   if (actor.alive === false || !specialAllowsMain(actor) || actor.superJumpState || actor.climbing) {
     brain._coolerPickupPending = false;
-    const _rWid = actor?.weapon?.id;
-    if (
-      _rWid === 's3-spinner-hyper' || _rWid === 's3-spinner-hypershort' ||
-      _rWid === 's3-stringer-short' || _rWid === 's3-stringer-explosion' ||
-      _rWid === 's3-slosher-washtub' ||
-      _rWid === 's3-brush-mini' || _rWid === 's3-brush-normal' || _rWid === 's3-brush-heavy'
-    ) {
-      brain._turfHoldKid = false;
-    }
+    // p4fix F-m2-2 (review p4-pre-m2): _turfHoldKid is fully recomputed on
+    // every normal paint tick, so drop any stale value here unconditionally.
+    // The previous per-weapon list missed splatana (ctx.holdKid paid charge)
+    // and charger suppliers (loaded rounds / charging clauses), leaving a
+    // stale hold through death / climb / super-jump ticks.
+    brain._turfHoldKid = false;
     return null;
   }
   const rawFamily = botRawWeaponFamily(actor?.weapon, null);
