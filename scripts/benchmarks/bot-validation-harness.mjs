@@ -477,9 +477,7 @@ function buildBotResults(bots, aliveTicks, totalTicks, traceActors = null) {
 }
 
 function computeWinnerTeam(mode, teamOwnedCells, ranked) {
-  if (mode !== 'turf' && ranked && (ranked.winner === 0 || ranked.winner === 1)) {
-    return ranked.winner;
-  }
+  if (mode !== 'turf') return ranked?.winner === 0 || ranked?.winner === 1 ? ranked.winner : null;
   if (teamOwnedCells[0] > teamOwnedCells[1]) return 0;
   if (teamOwnedCells[1] > teamOwnedCells[0]) return 1;
   return -1;
@@ -904,19 +902,20 @@ export async function runBench(opts) {
   } else if (opts.cohort === 'ranked') {
     tasks = cohortsMod.buildRankedSchedule({
       split: opts.split,
-      durationSec: opts.zonesSeconds ?? opts.seconds,
-    });
+      durationSec: opts.seconds,
+    }).map(t => t.mode === 'zones' && opts.zonesSeconds != null ? {...t,durationSec:opts.zonesSeconds} : t);
   } else {
     throw new Error(`Unsupported cohort: ${opts.cohort}`);
   }
   if (opts.smoke) {
-    const turfSample = tasks.find((t) => t.mode === 'turf') ?? tasks[0];
+    const turfSample = tasks.find((t) => t.mode === 'turf');
     const rankedTasks = cohortsMod.buildRankedSchedule({
       split: opts.split,
       durationSec: opts.zonesSeconds ?? opts.seconds,
       modes: ['zones'],
     });
-    tasks = [turfSample, rankedTasks[0]].filter(Boolean);
+    tasks = turfSample ? [turfSample, rankedTasks[0]].filter(Boolean)
+      : tasks.filter((t,i,all) => all.findIndex(x => x.mode === t.mode) === i);
   }
   tasks = tasks.map((t) => ({ ...t, taskId: t.taskId ?? t.id, stageId: t.stageId ?? t.stage }));
 
