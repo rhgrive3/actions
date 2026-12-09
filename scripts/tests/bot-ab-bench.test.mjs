@@ -131,3 +131,17 @@ test('each task runs in its own worker and is independent of the previous task',
   assert.notEqual(r2.status, 0); assert.match(r2.stderr, /different schedule/);
   assert.equal(outcome(noObs.get('y')), outcome(seq.get('y')), 'instrumentation must not change outcomes');
 });
+
+// External review H11: --verify-observer combined with --no-observe (or
+// --reuse-engine) compares no-observe against no-observe and vacuously
+// passes; the combination must be rejected before any match runs.
+test('ext H11: --verify-observer rejects --no-observe and --reuse-engine combinations', () => {
+  const dir = tmp(), sched = path.join(dir, 's.json');
+  fs.writeFileSync(sched, JSON.stringify({ tasks: [{ taskId: 'x', pairId: 'x', mode: 'turf', stageId: 'tidewater', seed: 11, durationSec: 1,
+    team0: ['charger', 'charger', 'charger', 'charger'], team1: ['shooter', 'shooter', 'shooter', 'shooter'] }] }));
+  for (const [name, extra] of [['no-obs', ['--no-observe']], ['reuse', ['--reuse-engine']]]) {
+    const r = spawnSync(process.execPath, [bench, '--repo', repo, '--schedule', sched, '--out', path.join(dir, name + '.jsonl'), '--verify-observer', ...extra], { encoding: 'utf8' });
+    assert.notEqual(r.status, 0, `${name}: combination must be rejected`);
+    assert.match(r.stderr, /--verify-observer/);
+  }
+});

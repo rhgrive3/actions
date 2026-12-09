@@ -60,6 +60,10 @@ function parseArgs(args) {
     'trace-every': { type: 'string', default: '6' }, only: { type: 'string', default: '' },
   } });
   assert.ok(values.repo && values.schedule && values.out, '--repo, --schedule and --out are required');
+  // External review H11: verifying the observer against a no-observe run is
+  // vacuous, and against a reused engine compares history-dependent results.
+  assert.ok(!(values['verify-observer'] && (values['no-observe'] || values['reuse-engine'])),
+    '--verify-observer cannot be combined with --no-observe or --reuse-engine');
   const workers = Number(values.workers);
   assert.ok(Number.isSafeInteger(workers) && workers >= 1 && workers <= 16, 'workers 1..16');
   return {
