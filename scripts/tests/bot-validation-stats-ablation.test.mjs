@@ -391,3 +391,15 @@ test('AB regressions remain visible when a separate A comparison is unpaired', (
   assert.equal(r.combinedAvailable,true);
   assert.ok(r.negativeCombined.some(w=>w.weaponId==='charger'));
 });
+
+test('one common completed ranked block is insufficient for a win-rate confidence interval', async () => {
+  const {clusterPairedBootstrap}=await import('../benchmarks/lib/bot-validation-stats.mjs');
+  const m=(i,winner,turf)=>({...makeMatch({taskId:'b'+i,stageId:'cargo',seed:i,team0Bots:[{weaponId:'charger',engineStatsTurf:turf}],team1Bots:[{weaponId:'shooter',engineStatsTurf:1000}]}),mode:'tower',ranked:{winner}});
+  const b=Array.from({length:20},(_,i)=>m(i,i===0?0:null,600));
+  const c=Array.from({length:20},(_,i)=>m(i,i===0?1:null,700));
+  const w=clusterPairedBootstrap(b,c,{iterations:100}).byWeapon.charger;
+  assert.equal(w.deltaWinRate.mean,-1);
+  assert.equal(w.deltaWinRate.ciLow,null);
+  assert.equal(w.deltaWinRate.ciHigh,null);
+  assert.deepEqual(w.winSampleAdequacy,{blockCount:1,inconclusive:true});
+});
