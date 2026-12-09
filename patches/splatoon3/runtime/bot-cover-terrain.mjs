@@ -175,6 +175,8 @@ export function evaluateElevationPosture(brain, G, actor, snap, move, dist, effe
     brain._terrainHoldHighGround = false;
     brain._terrainLipClipT = 0;
     brain._terrainAnchorY = NaN;
+    brain._terrainLowBiasSide = 0;
+    brain._terrainLowProbeT = -9;
     return false;
   }
   const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 0;
@@ -183,6 +185,8 @@ export function evaluateElevationPosture(brain, G, actor, snap, move, dist, effe
     brain._terrainHoldHighGround = false;
     brain._terrainLipClipT = 0;
     brain._terrainAnchorY = NaN;
+    brain._terrainLowBiasSide = 0;
+    brain._terrainLowProbeT = -9;
     return false;
   }
 
@@ -321,6 +325,8 @@ export function evaluateElevationPosture(brain, G, actor, snap, move, dist, effe
         }
       }
     }
+    brain._terrainLowBiasSide = 0;
+    brain._terrainLowProbeT = -9;
     return true;
   }
 
@@ -394,6 +400,7 @@ export function evaluateElevationPosture(brain, G, actor, snap, move, dist, effe
     }
   } else {
     brain._terrainLowBiasSide = 0;
+    brain._terrainLowProbeT = -9;
   }
 
   return false;

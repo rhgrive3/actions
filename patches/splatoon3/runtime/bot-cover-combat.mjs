@@ -77,6 +77,8 @@ export function botCoverUpdatePerception(brain, G, actor, dt) {
     resetCoverPeekState(brain);
     resetAntiJitterState(brain);
     brain._terrainHoldHighGround = false;
+    brain._terrainLowBiasSide = 0;
+    brain._terrainLowProbeT = -9;
     brain._coverTargetRef = brain.target;
   }
   if (!isEnabled('perception')) {

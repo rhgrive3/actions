@@ -566,6 +566,7 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
 
   // ---------------- State Transitions & Actions ----------------
   const bombBusy = Boolean(brain._bombAim || brain._releaseBomb || it?.sub || (!it?.sub && (actor?._prevIntent?.sub || actor?.weaponRunner?.aimingSub)));
+  const isStreaming = Boolean(wr?.streaming);
 
   if (st.state === 'OPEN') {
     st.lockT = Math.max(0, st.lockT - step * 0.5);
@@ -574,8 +575,8 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
     }
     // Never break open LOS on first sighting: only duck from OPEN when LOS is already broken
     // or when HP/ink are critically low. Normal peek-shoot-hide cycles flow via PEEK_OUT -> SHOOT -> HIDE.
-    const wantPreChargeHide = !bombBusy && isCharge && !charging && !isMagLoaded && !snap.visible && dist > 6.5 && inkFrac >= 0.25;
-    const wantRecoveryHide = !isLobOrBrawl && !sameFloorCqb && (
+    const wantPreChargeHide = !bombBusy && !isStreaming && !hasStoredCharge && isCharge && !charging && !isMagLoaded && !snap.visible && dist > 6.5 && inkFrac >= 0.25;
+    const wantRecoveryHide = !isStreaming && !isLobOrBrawl && !sameFloorCqb && (
       !snap.visible
         ? (hpFrac < 0.60 || inkFrac < 0.28)
         : ((hpFrac < 0.38 && lastDmg < 0.45) || inkFrac < 0.14)
@@ -601,7 +602,7 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
         if (it) {
           if (chargeProtected || (!bombBusy && isCharge && !isMagLoaded && inkFrac >= 0.25)) {
             it.fire = true;
-            it.squid = false;
+            if (!hasStoredCharge) it.squid = false;
           } else {
             it.fire = false;
             st.suppressFire = true;
@@ -729,7 +730,7 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
         if (chargeProtected || (!bombBusy && isCharge && !isMagLoaded && inkFrac >= 0.25)) {
           // Charge-weapon safety: hold pre-charge behind cover until peeking out (refill in squid if low ink)
           it.fire = true;
-          it.squid = false;
+          if (!hasStoredCharge) it.squid = false;
         } else {
           it.fire = false;
           st.suppressFire = true;
@@ -784,7 +785,6 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
     if (sameFloorCqb) {
       resetToOpen(st);
     } else {
-    const isStreaming = Boolean(wr?.streaming);
     const effectiveBurst = (hpFrac >= 0.78 && lastDmg >= 0.6 && !isCharge) ? Math.max(st.burstWindow, 0.95) : st.burstWindow;
     const needDuck = !isStreaming && (
       st.stateT >= effectiveBurst ||

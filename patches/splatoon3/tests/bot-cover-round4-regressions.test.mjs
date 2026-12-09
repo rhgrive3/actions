@@ -2448,7 +2448,7 @@ test('R19-B1 / R20-B1: rankedUpdate restores speculative jump mutations without 
       raycast(origin, _dir, _len, out) {
         if (triggerLowLip && origin.y < 0.7) {
           out.hit = true; out.dist = 0.4; out.block = 9;
-          out.normal = { x: 0, y: 0, z: -1 };
+          if (out.normal?.set) out.normal.set(0, 0, -1); else out.normal = { x: 0, y: 0, z: -1 };
           return out;
         }
         out.hit = false;
@@ -3714,7 +3714,7 @@ test('R30-C2: low-lip jump water check probes at landGy so 0.75m freestanding cl
     },
     physics: {
       raycast(orig, _dir, _len, out) {
-        if (orig.y < 0.7) { out.hit = true; out.dist = 0.45; out.normal = { x: 0, y: 0, z: -1 }; return out; }
+        if (orig.y < 0.7) { out.hit = true; out.dist = 0.45; if (out.normal?.set) out.normal.set(0, 0, -1); else out.normal = { x: 0, y: 0, z: -1 }; return out; }
         out.hit = false;
         return out;
       },
@@ -4056,7 +4056,7 @@ test('R33-A3 / R33-D4: snap._lobCache invalidates immediately on target switch',
       los: (a, b) => !(Math.min(a.z, b.z) <= -3 && Math.max(a.z, b.z) >= -3),
       segment: (a, b, out) => {
         if (Math.min(a.z, b.z) <= -3 && Math.max(a.z, b.z) >= -3) {
-          out.hit = true; out.dist = 3; out.block = 1; out.normal = { x: 0, y: 0, z: 1 }; out.point = { x: 0, y: 1, z: -3 };
+          out.hit = true; out.dist = 3; out.block = 1; if (out.normal?.set) out.normal.set(0, 0, 1); else out.normal = { x: 0, y: 0, z: 1 }; if (out.point?.set) out.point.set(0, 1, -3); else out.point = { x: 0, y: 1, z: -3 };
           return out;
         }
         out.hit = false;
@@ -4109,7 +4109,7 @@ test('R33-C1: clampCombatMoveClearance sustains wall-slide after 2 low-lip jumps
     raycast(orig, _dir, _reach, out) {
       if (orig.y < 0.5) {
         out.hit = true;
-        out.normal = { x: -1, y: 0, z: 0 };
+        if (out.normal?.set) out.normal.set(-1, 0, 0); else out.normal = { x: -1, y: 0, z: 0 };
         return out;
       }
       out.hit = false;
@@ -4941,4 +4941,118 @@ test('R45-E1: selectTacticalRetreatGoal converts Three.js actor.yaw into polar f
   const actorX = { pos: { x: 0, y: 0, z: 0 }, yaw: Math.PI / 2, team: 1, alive: true };
   assert.equal(selectTacticalRetreatGoal(brain, makeG((x, z) => x > 2 && Math.abs(z) < 1), actorX, { hasTarget: false }, outX), true);
   assert.ok(outX.x <= 2.1, `facing +X must not retreat straight forward into +X (got x=${outX.x})`);
+});
+
+test('R46-A1: evaluateCoverPeek preserves it.squid = true during active Charge Keep (hasStoredCharge) in OPEN and HIDE', () => {
+  const G = {
+    PLAYER: { hp: 100, inkMax: 100, fallDeathY: -1.5 },
+    level: {
+      blocks: [{
+        solid: true, grate: false, rail: false,
+        center: { x: 0, y: 1, z: 4 }, half: { x: 1.5, y: 1.5, z: 0.5 },
+        axes: [{ x: 1, y: 0, z: 0 }, { x: 0, y: 1, z: 0 }, { x: 0, y: 0, z: 1 }],
+        aabbMin: { x: -1.5, y: 0, z: 3.5 }, aabbMax: { x: 1.5, y: 2.5, z: 4.5 },
+      }],
+      groundHeight: () => 0,
+      queryBlocks: (_x0, _z0, _x1, _z1, out) => { out.length = 0; out.push(0); return out; },
+    },
+    physics: { bodyFits: () => true, los: (a) => Math.abs(a.x) > 1.6 },
+    paint: { regionStats: (_x, _y, _z, _r, _t, out) => { out.own = 1; out.empty = 0; out.enemy = 0; out.n = 1; return out; } },
+  };
+  const actor = {
+    alive: true, hp: 100, ink: 80, groundTeam: 1, team: 0, slot: 0, lastDamage: 99,
+    pos: { x: 0, y: 0, z: 2 },
+    weapon: { family: 'charger', kind: 'charger' },
+    weaponRunner: { charging: false, streaming: false, charge: 0, s3Stored: { charge: 1, remaining: 1.2, fireDelay: 0.15 } },
+  };
+  const snap = { hasTarget: true, visible: false, hidden: true, muzzleClear: false, occluderBlock: 0, lastSeenPos: { x: 0, y: 0, z: 14 }, pos: { x: 0, y: 0, z: 14 }, lastSeenAge: 0.2 };
+  const profile = { family: 'charger', isChargeWeapon: true, effectiveRange: 22, isLobCapable: false, ballisticKind: 'hitscan' };
+
+  // OPEN: Charge Keep must not trigger wantPreChargeHide or clear it.squid
+  const brain1 = { _coverState: null };
+  const it1 = { fire: true, squid: true, sub: false, jump: false, special: false };
+  evaluateCoverPeek(brain1, G, actor, 1 / 60, makeMove(0, 0, 0), it1, snap, profile, {});
+  assert.equal(it1.fire, true);
+  assert.equal(it1.squid, true, 'OPEN must preserve it.squid during Charge Keep');
+
+  // HIDE: Charge Keep must keep it.squid = true even if already in HIDE
+  const brain2 = { _coverState: { state: 'HIDE', stateT: 0.1, occluderBlock: 0, hasHide: true, hideX: 0, hideZ: 2, edgeSide: 1 } };
+  const it2 = { fire: true, squid: true, sub: false, jump: false, special: false };
+  evaluateCoverPeek(brain2, G, actor, 1 / 60, makeMove(0, 0, 0), it2, snap, profile, {});
+  assert.equal(it2.fire, true);
+  assert.equal(it2.squid, true, 'HIDE must preserve it.squid during Charge Keep');
+});
+
+test('R46-A2: evaluateCoverPeek OPEN does not squid-cancel a streaming Splatling on low post-charge ink', () => {
+  const G = {
+    PLAYER: { hp: 100, inkMax: 100, fallDeathY: -1.5 },
+    level: {
+      blocks: [{
+        solid: true, grate: false, rail: false,
+        center: { x: 2, y: 1, z: 4 }, half: { x: 1.5, y: 1.5, z: 0.5 },
+        axes: [{ x: 1, y: 0, z: 0 }, { x: 0, y: 1, z: 0 }, { x: 0, y: 0, z: 1 }],
+        aabbMin: { x: 0.5, y: 0, z: 3.5 }, aabbMax: { x: 3.5, y: 2.5, z: 4.5 },
+      }],
+      groundHeight: () => 0,
+      queryBlocks: (_x0, _z0, _x1, _z1, out) => { out.length = 0; out.push(0); return out; },
+    },
+    physics: { bodyFits: () => true, los: (a) => a.x < 0.4 || a.x > 3.6 },
+    paint: { regionStats: (_x, _y, _z, _r, _t, out) => { out.own = 1; out.empty = 0; out.enemy = 0; out.n = 1; return out; } },
+  };
+  const actor = {
+    alive: true, hp: 100, ink: 12, groundTeam: 1, team: 0, slot: 0, lastDamage: 99,
+    pos: { x: 0, y: 0, z: 2 },
+    weapon: { family: 'splatling', kind: 'splatling' },
+    weaponRunner: { charging: false, streaming: true, charge: 0 },
+  };
+  const brain = { _coverState: null };
+  const it = { fire: false, squid: false, sub: false, jump: false, special: false };
+  const snap = { hasTarget: true, visible: true, hidden: false, muzzleClear: true, aimRayClipsWall: false, occluderBlock: -1, lastSeenPos: { x: 0, y: 0, z: 14 }, pos: { x: 0, y: 0, z: 14 }, lastSeenAge: 0 };
+  const profile = { family: 'splatling', isChargeWeapon: true, effectiveRange: 22, isLobCapable: false, ballisticKind: 'direct' };
+  const st = evaluateCoverPeek(brain, G, actor, 1 / 60, makeMove(0, 0, 0), it, snap, profile, {});
+  assert.equal(st.state, 'OPEN', 'streaming Splatling must remain in OPEN');
+  assert.equal(it.squid, false, 'streaming Splatling must not be squid-cancelled');
+  assert.equal(st.forceSquid, false);
+});
+
+test('R46-D1: _terrainLowBiasSide and _terrainLowProbeT invalidate cleanly on target switch and low-ground exit', () => {
+  const G = {
+    level: { groundHeight: () => 0 },
+    physics: {
+      segment: (_a, _b, out) => { out.hit = false; out.dist = Infinity; out.block = -1; return out; },
+      los: (a) => !(a.x < -1.5),
+    },
+  };
+  const targetNorth = { alive: true, pos: { x: 0, y: 3, z: 10 }, vel: { x: 0, y: 0, z: 0 }, form: 'human' };
+  const targetSouth = { alive: true, pos: { x: 0, y: 3, z: -10 }, vel: { x: 0, y: 0, z: 0 }, form: 'human' };
+  const actor = {
+    alive: true, hp: 50, hpMax: 100, ink: 100, grounded: true, slot: 0,
+    pos: { x: 0, y: 0, z: 0 }, vel: { x: 0, y: 0, z: 0 }, yaw: 0, aimYaw: 0, aimPitch: 0,
+    weapon: { family: 'shooter', range: 12 },
+    intent: { fire: false, squid: false, sub: false, jump: false, special: false },
+  };
+  const brain = { a: actor, t: 10.0, mode: 'fight', target: targetNorth, seeTimer: 1.2, hasLastSeen: true, lastSeenPos: { x: 0, y: 3, z: 10 } };
+  botCoverUpdatePerception(brain, G, actor, 1 / 60);
+  const m1 = makeMove(0, 0, 0);
+  botCoverPostCombat(brain, G, actor, 1 / 60, m1, actor.intent, 0, 0, 10, 12, false);
+  assert.ok(m1.x < -0.5, `Target North should bias West toward cover (got ${m1.x})`);
+
+  brain.t = 10.02;
+  brain.target = targetSouth;
+  brain.seeTimer = 1.2;
+  botCoverUpdatePerception(brain, G, actor, 1 / 60);
+  const m2 = makeMove(0, 0, 0);
+  botCoverPostCombat(brain, G, actor, 1 / 60, m2, actor.intent, Math.PI, 0, 10, 12, false);
+  assert.ok(m2.x < -0.5, `Target South switch must re-probe and steer West toward cover, not East (got ${m2.x})`);
+
+  const brain2 = { a: actor, t: 20.0, mode: 'fight' };
+  const snapVis = { hasTarget: true, visible: true, pos: { x: 0, y: 3, z: 10 }, lastSeenPos: { x: 0, y: 3, z: 10 } };
+  const snapOcc = { hasTarget: true, visible: false, pos: { x: 0, y: 3, z: 10 }, lastSeenPos: { x: 0, y: 3, z: 10 } };
+  evaluateElevationPosture(brain2, G, actor, snapVis, makeMove(0, 0, 0), 10, 12, 1 / 60, false);
+  brain2.t = 20.02;
+  evaluateElevationPosture(brain2, G, actor, snapOcc, makeMove(0, 0, 0), 10, 12, 1 / 60, false);
+  brain2.t = 20.04;
+  const m3 = makeMove(0, 0, 0);
+  evaluateElevationPosture(brain2, G, actor, snapVis, m3, 10, 12, 1 / 60, false);
+  assert.ok(m3.x < -0.5, `Re-entering low-ground after 1-tick occlusion must re-probe immediately (got ${m3.x})`);
 });
