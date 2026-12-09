@@ -752,6 +752,7 @@ export function installRankedBots(api = {}) {
       this._rankedBarrierApproach = null;
       this._rankedGoalKey = null;
       this._rankedThrowCd = 0;
+      this._rankedRetreatBlockT = 0;
       if (!actor?.alive) {
         this.mode = 'paint';
         this.refillUntil = 0;
@@ -794,6 +795,36 @@ export function installRankedBots(api = {}) {
 
     const carrier = engine.mode === 'rainmaker' && engine.rule?.state?.carrier === actorId(actor);
     this._rankedCarrier = carrier;
+    const hpMaxPre = G?.PLAYER?.hp || 100;
+    const preHpFrac = (Number.isFinite(actor.hp) ? actor.hp : hpMaxPre) / hpMaxPre;
+    this._rankedRetreatBlockT = Math.max(0, (this._rankedRetreatBlockT || 0) - dt);
+    let blockNativeRetreat = false;
+    if (this.mode === 'retreat' || preHpFrac < 0.34) {
+      const preFrame = engine.frame || { actors: [], inputs: {} };
+      const preGoal = engine.rule?.botGoal?.(frameActor(actor, preFrame), preFrame);
+      const preObjLocked = Boolean(preGoal && (preGoal.action === 'carry' || preGoal.action === 'ride'
+        || preGoal.action === 'barrier' || (preGoal.action === 'paint' && preHpFrac >= 0.25)));
+      const preCanRetreat = !carrier && !preObjLocked && preHpFrac < 0.34
+        && (actor.lastDamage ?? 99) < 0.75 && this.retreatT > 1.5
+        && Boolean(this.path && this.pi < this.path.length);
+      if (this.mode === 'retreat' && !preCanRetreat) {
+        this.mode = this.target ? 'fight' : 'paint';
+        this.retreatT = 0;
+        this.path = null;
+        if (this._rankedRetreatBlockT <= 0) this._rankedRetreatBlockT = 1.5;
+      }
+      blockNativeRetreat = preHpFrac < 0.34
+        && (carrier || preObjLocked || this._rankedRetreatBlockT > 0 || (actor.lastDamage ?? 99) >= 0.75);
+    }
+    const savedDiff = this.diff;
+    if (blockNativeRetreat && savedDiff) {
+      let zd = this._rankedZeroDisciplineDiff;
+      if (!zd || zd._base !== savedDiff) {
+        zd = Object.defineProperty({ ...savedDiff, fireDiscipline: 0 }, '_base', { value: savedDiff });
+        this._rankedZeroDisciplineDiff = zd;
+      }
+      this.diff = zd;
+    }
     let nativeTail = null;
     const hadOwnTail = Object.prototype.hasOwnProperty.call(this, '_tail');
     const oldTail = this._tail;
@@ -803,7 +834,10 @@ export function installRankedBots(api = {}) {
     // The existing scoped path memo shares duplicate endpoint searches safely.
     let result;
     try { result = update.call(this, dt); }
-    finally { if (hadOwnTail) this._tail = oldTail; else delete this._tail; }
+    finally {
+      this.diff = savedDiff;
+      if (hadOwnTail) this._tail = oldTail; else delete this._tail;
+    }
     if (this._rankedTailReady) nativeTail = this._rankedTailArguments;
 
     // A screened native wall/drop transition owns ordinary inputs until actual
@@ -848,6 +882,11 @@ export function installRankedBots(api = {}) {
     const retreating = !carrier && !objectiveLocked && this.mode === 'retreat'
       && hpFrac < 0.34 && (actor.lastDamage ?? 99) < 0.75
       && this.retreatT > 1.5 && Boolean(this.path && this.pi < this.path.length);
+    if (this.mode === 'retreat' && !retreating) {
+      this.mode = this.target ? 'fight' : 'paint';
+      this.retreatT = 0;
+      if (this._rankedRetreatBlockT <= 0) this._rankedRetreatBlockT = 1.5;
+    }
     const zonesCombat = engine.mode === 'zones' && (goal.action === 'paint' || goal.action === 'defend');
     const baseDuelMaxDist = zonesCombat ? 12 : 16;
     const duelParams = botCoverRankedDuelParams(this, baseDuelMaxDist, goal?.action, actor, enemyDist);
@@ -896,7 +935,6 @@ export function installRankedBots(api = {}) {
     this._laPi = savedLaPi;
     this._laPath = savedLaPath;
     this._laTi = savedLaTi;
-    const wasSuppressedRetreat = this.mode === 'retreat' && !retreating;
     this.jumpCd = Number.isFinite(savedJumpCd) ? savedJumpCd - dt : savedJumpCd;
     this._wallHoldT = savedWallHoldT;
     this._terrainStrafeFlipCd = savedTerrainStrafeFlipCd;
@@ -909,9 +947,7 @@ export function installRankedBots(api = {}) {
       if (Number.isFinite(savedRankedRepath)) this.repath = savedRankedRepath - dt;
     }
     const steered = steerRanked(this, dt, goal, engine, frame, G, api.PLAYER, api.nativeTower);
-    if (steered) {
-      if (wasSuppressedRetreat) this.mode = 'retreat';
-    } else if (nativeTail && typeof oldTail === 'function') {
+    if (!steered && nativeTail && typeof oldTail === 'function') {
       oldTail.apply(this, nativeTail);
     }
     return result;

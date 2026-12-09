@@ -376,11 +376,70 @@ test('R4-12: perception invalidates _lobCache on target switch and findNearbyCov
   assert.ok(peekSrc.includes('st.hasHide = true;\n    st.hasPeek = false;'), 'findNearbyCoverSpot must clear stale hasPeek when switching cover blocks');
 });
 
-test('R4-13: ranked/bots.mjs avoids 30Hz suppressed-retreat oscillation and avoids double-decaying _wallHoldT/_terrainStrafeFlipCd', () => {
+test('R4-13: ranked/bots.mjs avoids 30Hz suppressed-retreat oscillation, avoids 2.5s pacifist lockout, and avoids double-decaying _wallHoldT/_terrainStrafeFlipCd', async () => {
   const src = readFileSync(new URL('../runtime/ranked/bots.mjs', import.meta.url), 'utf8');
-  assert.ok(src.includes("const wasSuppressedRetreat = this.mode === 'retreat' && !retreating;"), 'must preserve retreat mode across suppressed retreat steerRanked ticks to prevent 30Hz oscillation');
-  assert.ok(src.includes("if (wasSuppressedRetreat) this.mode = 'retreat';"), 'must restore retreat mode after steerRanked when retreat was suppressed');
   assert.ok(src.includes('if (Number.isFinite(brain._wallHoldT) && brain._wallHoldT > 0) brain._wallHoldT = Math.max(0, brain._wallHoldT - dt);'), 'must decay _wallHoldT exactly once in else branch when preTailClearance does not run');
+
+  // Behavioral test: Tower rider at 28% HP with visible enemy must neither oscillate into retreat nor lock out duel fire
+  const { installRankedBots } = await import('../runtime/ranked/bots.mjs');
+  const enemy = { alive: true, team: 1, pos: makeVec(0, 0, 6) };
+  const actor = {
+    nid: 1, team: 0, slot: 0, alive: true, grounded: true, hp: 28, lastDamage: 0.1,
+    pos: makeVec(0, 1, 0), intent: { move: makeVec(0, 0, 0), jump: false, fire: false },
+    weapon: { family: 'shooter', range: 12 }, _rankedOnTower: true,
+  };
+  const G = {
+    PLAYER: { hp: 100 },
+    level: { blocks: [] },
+    nav: { near: () => 0, path: () => [makeVec(0, 1, 0)], nodes: [{ x: 0, y: 1, z: 0 }] },
+    match: {
+      playing: () => true,
+      ranked: {
+        mode: 'tower',
+        frame: { actors: [{ id: '1', team: 0, slot: 0, pos: [0, 1, 0], alive: true, grounded: true, onTower: true }], inputs: {} },
+        rule: { botGoal: () => ({ action: 'ride', pos: [0, 1, 0], aim: [0, 1, 5] }) },
+        state: { position: [0, 1, 0] },
+      },
+    },
+  };
+  let fireTrueTicks = 0;
+  let retreatEntries = 0;
+  function MockBrain() {
+    this.a = actor;
+    this.mode = 'fight';
+    this.target = enemy;
+    this.seeTimer = 1.2;
+    this.retreatT = 0;
+    this.diff = { fireDiscipline: 0.95 };
+    this.mvMag = 0;
+    this.noProg = 0;
+  }
+  MockBrain.prototype.update = function (dt) {
+    if (this.mode === 'retreat') {
+      this.retreatT -= dt;
+      if (this.retreatT <= 0) this.mode = 'paint';
+    } else if (this.target && this.seeTimer > 0 && (this.a.hp / 100) < 0.34 && this.diff.fireDiscipline > 0) {
+      this.mode = 'retreat';
+      this.retreatT = 2.5;
+      this.path = [makeVec(0, 1, -2)];
+      this.pi = 0;
+      retreatEntries++;
+    }
+    const it = { fire: this.mode !== 'retreat', squid: this.mode === 'retreat' };
+    this._tail(dt, makeVec(0, 0, 0), 0, 0, 6, false, it);
+  };
+  MockBrain.prototype._tail = function (_dt, _move, _yaw, _pitch, _dist, _moving, it) {
+    if (it?.fire) fireTrueTicks++;
+  };
+  const uninstall = installRankedBots({ G, BotBrain: MockBrain });
+  try {
+    const brain = new MockBrain();
+    for (let i = 0; i < 60; i++) brain.update(1 / 60);
+    assert.equal(retreatEntries, 0, 'objectiveLocked Tower rider must not enter native retreat');
+    assert.equal(fireTrueTicks, 60, 'objectiveLocked Tower rider must keep firing in duel across all 60 ticks');
+  } finally {
+    uninstall();
+  }
 });
 
 test('R4-14: evaluateCoverPeek clears stale hasPeek/hasHide on occluder change & failed selectPeekEdge, and allows Stringer OPEN->PEEK_OUT fallback', () => {
