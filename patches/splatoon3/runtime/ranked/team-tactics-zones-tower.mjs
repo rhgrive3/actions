@@ -86,7 +86,7 @@ function snapPlayable(pos, ctx) {
   return p.slice();
 }
 
-function zonePaintOffset(zone, slotIdx, team, ctx) {
+function zonePaintOffset(zone, slotIdx, team, ctx, exclude = []) {
   const center = posArray(zone?.center);
   if (!center) return null;
   const size = Array.isArray(zone?.size) ? zone.size : [6, 6];
@@ -109,6 +109,7 @@ function zonePaintOffset(zone, slotIdx, team, ctx) {
     const cz = center[2] + quadrants[qi][1];
     const cand = snapPlayable([cx, center[1], cz], ctx);
     if (!cand || Math.abs(cand[1] - center[1]) > 1.2) continue;
+    if (exclude.some(p => Math.hypot(p[0]-cand[0],p[2]-cand[2]) < 1.5)) continue;
     let need = 0.5;
     if (paint && typeof paint.regionStats === 'function') {
       const st = paint.regionStats(cand[0], cand[1], cand[2], 2.0, team, scratch);
@@ -321,7 +322,7 @@ export function getZonesPlan(ctx) {
     // OBJECTIVE_PRIMARY
     let pos = null;
     if (targetZone) {
-      pos = zonePaintOffset(targetZone, slotIdx, team, c);
+      pos = zonePaintOffset(targetZone, slotIdx, team, c, exclude);
     }
     if (!pos) pos = posArray(baseGoal?.pos) || zoneCenter.slice();
     pushExclude(exclude, pos);
