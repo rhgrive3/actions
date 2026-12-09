@@ -591,16 +591,14 @@ export function computeRankedDuelMaxDist(baseDist, profile, snap, action, distAr
     !snap ||
     snap.visible !== true ||
     snap.muzzleClear !== true ||
-    action === 'carry' ||
-    action === 'throw' ||
-    action === 'barrier'
+    action !== 'defend'
   ) {
     _duelOut.maxDist = safeBase;
     _duelOut.anchorHoldOnly = false;
     return _duelOut;
   }
 
-  const scaled = Math.max(safeBase, Math.min(28, profile.effectiveRange * 1.02));
+  const scaled = Math.max(safeBase, Math.min(22, profile.effectiveRange * 0.95));
   const dist = Number.isFinite(distArg) ? distArg : (Number.isFinite(snap.dist) ? snap.dist : 0);
   _duelOut.maxDist = scaled;
   _duelOut.anchorHoldOnly = dist > safeBase && dist <= scaled;

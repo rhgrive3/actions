@@ -715,8 +715,8 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
   }
   st.holdDuelLock =
     inCoverTransition &&
-    lastSeenAge <= 1.2 &&
-    st.lockT <= 1.2 &&
+    lastSeenAge <= 0.55 &&
+    st.lockT <= 0.55 &&
     !opts?.isTowerRider &&
     !opts?.isObjectiveCarrier;
 

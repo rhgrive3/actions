@@ -64,6 +64,7 @@ export function botCoverIsTargetHidden(brain) {
 export function botCoverUpdatePerception(brain, G, actor, dt) {
   if (!brain || !actor) return null;
   brain._coverTick = ((brain._coverTick | 0) + 1) | 0;
+  brain._combatPaintIntent = false;
   // Native perception and tail own the difficulty-dependent reaction timer.
   if (brain._coverTargetRef !== brain.target) {
     resetCoverPeekState(brain);
@@ -81,7 +82,10 @@ export function botCoverTrackedTarget(brain, fallback) {
 }
 
 export function botCoverSelectRetreat(brain, G, actor) {
-  if (!isEnabled('terrain') || !brain || !G || !actor) return false;
+  if (!brain) return false;
+  resetCoverPeekState(brain);
+  brain._terrainHoldHighGround = false;
+  if (!isEnabled('terrain') || !G || !actor) return false;
   const snap = brain._perception;
   const found = selectTacticalRetreatGoal(brain, G, actor, snap, _retreatGoal);
   if (!found || typeof brain._pathTo !== 'function') return false;
@@ -178,11 +182,16 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
 
 export function botCoverPreTailClearance(brain, G, actor, dt, move, it, explicitTowerRider = false) {
   if (!brain || !G || !actor || !move || !it) return;
+  if (brain.mode === 'retreat' || brain.mode === 'refill' || brain.mode === 'paint') {
+    resetCoverPeekState(brain);
+    brain._terrainHoldHighGround = false;
+  }
   const isTowerRider = resolveTowerRider(G, actor, brain, explicitTowerRider);
   if (isEnabled('terrain')) {
     const tick = brain._coverTick | 0;
+    const sameTick = brain._coverClearanceTick === tick;
     let stepDist = brain._coverStepDist;
-    if (brain._coverClearanceTick !== tick) {
+    if (!sameTick) {
       const lx = brain._coverLastX;
       const lz = brain._coverLastZ;
       stepDist = Number.isFinite(lx) && Number.isFinite(lz)
@@ -193,7 +202,7 @@ export function botCoverPreTailClearance(brain, G, actor, dt, move, it, explicit
       brain._coverStepDist = stepDist;
       brain._coverClearanceTick = tick;
     }
-    var wallAdjusted = clampCombatMoveClearance(brain, G, actor, move, it, stepDist, dt, isTowerRider);
+    var wallAdjusted = clampCombatMoveClearance(brain, G, actor, move, it, stepDist, sameTick ? 0 : dt, isTowerRider);
   }
   // Final anti-jitter strafe damper right before _tail(); preserves active wall/corner escapes.
   if (isEnabled('ballistics') && !isTowerRider && brain.mode === 'fight' && brain._perception?.hasTarget) {
@@ -216,7 +225,7 @@ export function botCoverRankedDuelParams(brain, baseDist, action, actor, dist) {
     }
   }
   if (isEnabled('coverPeek') && brain._coverState?.holdDuelLock) {
-    if (action !== 'carry' && action !== 'ride' && action !== 'throw' && action !== 'barrier') {
+    if (action !== 'carry' && action !== 'ride' && action !== 'throw' && action !== 'barrier' && action !== 'paint' && action !== 'collect') {
       _duelOut.holdDuelLock = true;
     }
   }
@@ -226,6 +235,11 @@ export function botCoverRankedDuelParams(brain, baseDist, action, actor, dist) {
 
 export function botCoverTailFireGuard(brain, G, actor, it, aimDist, dt = 1 / 60) {
   if (!isEnabled('perception') || !brain || !G || !actor || !it) return;
+  if (!it.fire && !actor.weaponRunner?.charging && !actor.weaponRunner?.streaming) {
+    brain._chargeHoldWallT = 0;
+    brain._splatlingWallClipT = 0;
+    return;
+  }
   const snap = brain._perception;
   if (!snap || !snap.hasTarget || !snap.pos) return;
   const profile = isEnabled('ballistics') ? deriveCombatBallistics(actor.weapon) : null;

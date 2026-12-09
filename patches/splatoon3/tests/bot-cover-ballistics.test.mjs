@@ -265,22 +265,22 @@ test('computeRankedDuelMaxDist scales for visible muzzle-clear Charger with anch
     catalogRecord: { family: 'charger', matchmakingRange: 26 },
   });
 
-  // Visible + muzzleClear at 20m in Zones (baseDist=12) -> scaled to ~26.52m, anchorHoldOnly=true
-  const res = computeRankedDuelMaxDist(12, chargerProfile, { visible: true, muzzleClear: true, dist: 20 }, 'paint');
-  assert.ok(res.maxDist >= 26 && res.maxDist <= 28);
+  // Visible + muzzleClear at 20m in defend (baseDist=12) -> scaled up to 22m, anchorHoldOnly=true
+  const res = computeRankedDuelMaxDist(12, chargerProfile, { visible: true, muzzleClear: true, dist: 20 }, 'defend');
+  assert.ok(res.maxDist >= 20 && res.maxDist <= 22);
   assert.equal(res.anchorHoldOnly, true);
 
   // Inside baseDist (10m) -> anchorHoldOnly=false
-  const resClose = computeRankedDuelMaxDist(12, chargerProfile, { visible: true, muzzleClear: true, dist: 10 }, 'paint');
+  const resClose = computeRankedDuelMaxDist(12, chargerProfile, { visible: true, muzzleClear: true, dist: 10 }, 'defend');
   assert.equal(resClose.anchorHoldOnly, false);
 
   // Occluded (muzzleClear=false) -> falls back to baseDist
-  const resOccluded = computeRankedDuelMaxDist(12, chargerProfile, { visible: true, muzzleClear: false, dist: 20 }, 'paint');
+  const resOccluded = computeRankedDuelMaxDist(12, chargerProfile, { visible: true, muzzleClear: false, dist: 20 }, 'defend');
   assert.equal(resOccluded.maxDist, 12);
   assert.equal(resOccluded.anchorHoldOnly, false);
 
-  // Objective-locked actions (carry, throw, barrier) -> always baseDist
-  for (const act of ['carry', 'throw', 'barrier']) {
+  // Objective-locked & active advance actions (carry, throw, barrier, paint, ride, collect) -> always baseDist
+  for (const act of ['carry', 'throw', 'barrier', 'paint', 'ride', 'collect']) {
     const r = computeRankedDuelMaxDist(12, chargerProfile, { visible: true, muzzleClear: true, dist: 20 }, act);
     assert.equal(r.maxDist, 12, `action=${act} must keep baseDist`);
     assert.equal(r.anchorHoldOnly, false);
