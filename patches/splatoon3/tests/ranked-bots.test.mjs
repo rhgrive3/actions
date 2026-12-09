@@ -439,3 +439,38 @@ test('actual grounded Tower riders suppress late native jump requests without ch
     assert.deepEqual(actor.intent.move, new Vec3());
   }
 });
+
+// HT-8 (m3-r8 H-1): rainmaker carrier aim must come from the last sighting
+// while the target is hidden (seeTimer in (0,1]), never from its live
+// position/velocity behind cover. Moving only the true position must not
+// change the aim.
+test('HT-8: rainmaker carrier aim uses last sighting while target hidden', () => {
+  const { brain, engine } = setup('rainmaker', 'carry', [8, 0, 0]);
+  engine.rule.state = { carrier: '0:1', charge: { seconds: 0 } };
+  brain.target = { team: 1, alive: true, form: 'squid', smoothY: 0, pos: new Vec3(40, 0, 0), vel: new Vec3(10, 0, 0) };
+  brain.seeTimer = 0.5;
+  brain._trackedTarget = () => ({ pos: new Vec3(0, 0, 5), vel: new Vec3(0, 0, 0), form: 'kid', smoothY: 0 });
+  brain.update(1 / 60);
+  const tail = brain.tailCalls[brain.tailCalls.length - 1];
+  assert.ok(Math.abs(tail.yaw) < 0.01, `carrier must aim at last sighting (yaw~0), got ${tail.yaw}`);
+  assert.ok(tail.aimDist < 10, `carrier aimDist must use last-sighting distance (~5m), got ${tail.aimDist}`);
+});
+
+// HT-9 (m3-r8 H-1): the ranked escort/duel delegation must be decided by the
+// last sighting distance while hidden, not by the live enemy position.
+// Flipping only the true position must not change the decision.
+test('HT-9: ranked duel delegation ignores hidden live enemy position', () => {
+  const duelPathCalls = (livePos, ghostPos) => {
+    const { brain, engine } = setup('tower', 'ride', [4, 0, 0], { pos: new Vec3(0, 1, 0) });
+    engine.rule.state = { position: [4, 0, 0] };
+    brain.target = { team: 1, alive: true, pos: livePos };
+    brain.seeTimer = 0.5;
+    brain._trackedTarget = () => ({ pos: ghostPos });
+    brain.update(1 / 60);
+    return brain.pathCalls.length;
+  };
+  assert.ok(duelPathCalls(new Vec3(0, 1, 5), new Vec3(0, 1, 40)) >= 1,
+    'last sighting far: live near position must not trigger duel delegation');
+  assert.equal(duelPathCalls(new Vec3(0, 1, 40), new Vec3(0, 1, 5)), 0,
+    'last sighting near: duel delegation must trigger despite live far position');
+});

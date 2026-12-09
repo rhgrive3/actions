@@ -1080,3 +1080,32 @@ test('m8 E regression: LACT-450 restored to A envelope (minSafeDist=9.5, prefDis
   });
   assert.equal(out.wantYaw, 0, `LACT-450 (A) narrow-sector wantYaw remains shapeCenterYaw, got ${out.wantYaw}`);
 });
+
+// HT-10 (m3-r8 H-2): the vertical-shot suppression must use the tracked
+// (frozen last-seen) form while the target is hidden. Flipping only the
+// enemy's live form behind cover must not change jump timing.
+test('HT-10: stringer vertical jump ignores hidden live enemy form', () => {
+  const jumpWithLiveForm = (liveForm) => {
+    const actor = {
+      id: 11,
+      weapon: makeLactWeapon(),
+      grounded: true,
+      groundTeam: 1,
+      intent: { fire: true, squid: false, jump: false },
+      weaponRunner: { charging: true, charge: 0.68, cooldown: 0 },
+    };
+    const brain = {
+      react: 0, seeTimer: 0.5, _stringerJumpCd: 0,
+      target: { form: liveForm, vel: { x: 0, y: 0, z: 0 } },
+      _trackedTarget: () => ({ form: 'kid', vel: { x: 0, y: 0, z: 0 } }),
+    };
+    applyStringerCombat(brain, {}, actor, 1 / 60, makeMove(), {
+      family: 'stringer', dist: 12, range: 15, dx: 0, dz: 12,
+      enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.8,
+      idealYaw: 0, idealPitch: 0, wantYaw: 0, wantPitch: 0,
+    });
+    return actor.intent.jump;
+  };
+  assert.equal(jumpWithLiveForm('squid'), true, 'hidden live squid form must not suppress the vertical jump');
+  assert.equal(jumpWithLiveForm('kid'), true, 'control: hidden live kid form keeps the vertical jump');
+});

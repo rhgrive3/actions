@@ -265,3 +265,36 @@ test('HT-7: telemetry out-of-range counting ignores the hidden enemy live positi
   assert.equal(summary.byWeapon['s3-charger-pencil'].outOfRangeCombatTicks, 0,
     'tracked sighting at 10m is inside 22m range: no out-of-range tick may be counted from live pos 30m');
 });
+
+// HT-11 (m3-r8 H-3): recentLockPoint must not learn of an unseen death via
+// the remembered target's .alive flag. With every other fallback removed
+// (movement sighting aged out, no lastSeen, no tracked target), the lock
+// point is the only source: a hidden-but-actually-dead remembered target
+// must still produce it.
+test('HT-11: recentLockPoint ignores unseen death of the remembered target', () => {
+  const enemy = { alive: true, team: 1, botBossTarget: false, pos: new THREE.Vector3(12, 0, 0) };
+  const brain = {
+    seeTimer: 1.2, hasLastSeen: true, lastSeenPos: new THREE.Vector3(12, 0, 0),
+    target: enemy,
+  };
+  const intent = { special: false, fire: false };
+  const actor = {
+    team: 0, alive: true, netLife: 1, grounded: true, pos: new THREE.Vector3(0, 0, 0),
+    specialReady: () => true,
+  };
+  const c = {
+    actor, brain, intent, special: 'tentaMissiles',
+    state: { id: 'other' }, enemy, visible: true,
+    memory: {}, world: { time: 100 }, distance: 12, height: 0, aligned: true, dt: 1 / 60,
+  };
+  driveRangedSpecial(c); // visible lock seeds the ranged lock memory
+  enemy.alive = false; // dies unseen
+  brain.seeTimer = 0.5; brain.hasLastSeen = false; brain.target = enemy;
+  c.enemy = null; c.visible = false; c.distance = Infinity; c.height = Infinity;
+  intent.special = false;
+  c.world.time = 103; // age the movement sighting past its 2.5s window
+  driveRangedSpecial(c);
+  c.memory.rangedSeenAge = 0; // resync only the ranged lock age
+  driveRangedSpecial(c);
+  assert.equal(intent.special, true, 'remembered lock point must survive unseen death (no .alive learning)');
+});
