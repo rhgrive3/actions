@@ -92,3 +92,36 @@ test('M3-P2c: without a paint grid, queued lane behavior is unchanged', () => {
   assert.ok(Math.abs(angDiff(brain._chargerTargetYaw, 0.26)) < 1e-9,
     `expected unchanged queued lane (0.26), got ${brain._chargerTargetYaw}`);
 });
+
+// M3-P2d (m8 review M-1): while pitch is not ready nothing can fire, so the
+// lane-validation block must not probe/rescan every tick. The first
+// pitch-ready tick must still validate (skip stale lane) before firing.
+test('M3-P2d: no lane validation probes while pitchReady is false; validates on first ready tick', () => {
+  const G = makeScene();
+  let regionCalls = 0;
+  const origRegionStats = G.paint.regionStats;
+  G.paint.regionStats = (x, y, z, r, team, out) => { regionCalls++; return origRegionStats(x, y, z, r, team, out); };
+  const pencil = makePencil(3);
+  const brain = makeBrain();
+  const cache = { effOwn: 0.2, effEnemy: 0, flankBias: 0 };
+
+  for (let i = 0; i < 3; i++) {
+    pencil.intent.fire = false;
+    pencil._prevIntent.fire = false;
+    applyChargerTurfPaint(brain, G, pencil, 1 / 60, makeMove(), true, 0, 0.85, {
+      pitchReady: false, wantPaintNow: true, cache,
+    });
+    assert.equal(pencil.intent.fire, false, 'must not fire while pitchReady is false');
+  }
+  assert.equal(regionCalls, 0, `no regionStats probes while pitchReady is false, got ${regionCalls}`);
+
+  pencil.intent.fire = false;
+  pencil._prevIntent.fire = false;
+  applyChargerTurfPaint(brain, G, pencil, 1 / 60, makeMove(), true, 0, 0.85, {
+    pitchReady: true, wantPaintNow: true, cache,
+  });
+  assert.ok(regionCalls > 0, 'first pitch-ready tick must run lane validation');
+  assert.equal(pencil.intent.fire, true, 'loaded round fires on first pitch-ready tick');
+  assert.ok(Math.abs(angDiff(brain._chargerTargetYaw, -0.26)) < 1e-9,
+    `stale lane still skipped on ready tick, got ${brain._chargerTargetYaw}`);
+});
