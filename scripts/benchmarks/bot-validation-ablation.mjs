@@ -806,17 +806,18 @@ export function runMultiAblation({
     const ciLow = Number.isFinite(b.ci95Low) ? b.ci95Low : null;
     const ciHigh = Number.isFinite(b.ci95High) ? b.ci95High : null;
     const validPairing = (b.nPairs ?? 0) > 0 && (b.missingPairCount ?? 0) === 0;
+    const isUnderpowered = String(cmp.inconclusiveReason || '').startsWith('insufficient_pairs');
     let adoptDecision = 'inconclusive';
     if (!validPairing) {
       adoptDecision = 'invalid_pairing';
-    } else if (cmp.diagnosticVerdict === 'denominator_contaminated' || cmp.denominatorAudit?.denominatorShifted) {
-      adoptDecision = 'reject_denominator_shift';
     } else if (
       cmp.diagnosticVerdict === 'regressed'
       || cmp.admission.failedGates.includes('significantWeaponRegression')
       || cmp.admission.failedGates.includes('independentAbbaCpu')
     ) {
       adoptDecision = 'reject_regression';
+    } else if (cmp.diagnosticVerdict === 'denominator_contaminated' || cmp.denominatorAudit?.denominatorShifted) {
+      adoptDecision = 'reject_denominator_shift';
     } else if (
       cmp.diagnosticVerdict === 'mixed_with_regressions'
       || cmp.admission.failedGates.some((g) => g !== 'teamOwnedCellsClusterCi95')
@@ -824,9 +825,7 @@ export function runMultiAblation({
       adoptDecision = 'reject_mixed_regression';
     } else if (cmp.diagnosticVerdict === 'improved' && ciLow !== null && ciLow > 0 && cmp.admission.failedGates.length === 0) {
       adoptDecision = 'adopt_candidate';
-    } else if (meanVal !== null && meanVal <= 0) {
-      adoptDecision = 'reject_no_gain';
-    } else if (cmp.admission.failedGates.length > 0) {
+    } else if (!isUnderpowered && meanVal !== null && meanVal <= 0) {
       adoptDecision = 'reject_no_gain';
     }
     return {

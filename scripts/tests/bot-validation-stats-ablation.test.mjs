@@ -11,7 +11,7 @@ import {
   renderMarkdownReport,
   MIN_PAIRS_FOR_CONCLUSIVE,
 } from '../benchmarks/bot-validation-ablation.mjs';
-import { aggregateRunMetrics, clusterPairedBootstrap } from '../benchmarks/lib/bot-validation-stats.mjs';
+import { aggregateRunMetrics, clusterPairedBootstrap, computeAblationInteraction } from '../benchmarks/lib/bot-validation-stats.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ABLATION_CLI = path.resolve(__dirname, '../benchmarks/bot-validation-ablation.mjs');
@@ -606,4 +606,66 @@ test('Round-1 regression: zero paired blocks return null metrics and runMultiAbl
   const md = renderMarkdownReport(multi);
   assert.match(md, /Multi-PR Integration & Ablation Report/);
   assert.match(md, /invalid_pairing/);
+});
+
+
+test('Round-2 regression: single-block weapon (K=1) gets null CI (not significant), unobserved weapon gets null mean, and empty-arm ablation returns null cohort', () => {
+  const mk = (bid, seed, extraWeapon, extraTurf) => ({
+    id: `${bid}-0`, blockId: bid, mode: 'turf', stage: 'tidewater', seed, flip: false, durationSec: 90,
+    teamOwnedCells: [4000, 4000],
+    actors: [
+      { team: 0, slot: 0, weaponId: 'shooter', engineStatsTurf: 500, splats: 2, deaths: 2 },
+      { team: 1, slot: 0, weaponId: extraWeapon, engineStatsTurf: extraTurf, splats: 2, deaths: 2 },
+    ],
+  });
+  const base = [mk('b0', 1, 'rare_w', 400), mk('b1', 2, 'common_w', 400), mk('b2', 3, 'common_w', 410), mk('b3', 4, 'common_w', 420)];
+  const cand = [mk('b0', 1, 'rare_w', 350), mk('b1', 2, 'common_w', 400), mk('b2', 3, 'common_w', 410), mk('b3', 4, 'common_w', 420)];
+  const boot = clusterPairedBootstrap(base, cand, { iterations: 100, seed: 42, targetWeaponIds: ['rare_w', 'common_w', 'missing_w'] });
+  assert.equal(boot.byWeapon.rare_w.sampleAdequacy.blockCount, 1);
+  assert.equal(boot.byWeapon.rare_w.deltaTurf.ciLow, null);
+  assert.equal(boot.byWeapon.rare_w.deltaTurf.significantNegative, false);
+  assert.equal(boot.byWeapon.missing_w.deltaTurf.mean, null);
+  assert.equal(boot.byWeapon.missing_w.deltaKdSumRatio.mean, null);
+
+  const emptyAgg = aggregateRunMetrics([]);
+  const popAgg = aggregateRunMetrics(base);
+  const inter = computeAblationInteraction(emptyAgg, popAgg, popAgg, popAgg);
+  assert.equal(inter.cohort.macroTurfMean, null);
+});
+
+test('Round-2 regression: runMultiAblation preserves regressed > denominator_contaminated precedence and keeps underpowered positive runs inconclusive', () => {
+  const mkRanked = (pairs, shooterDelta, targetDelta) => {
+    const stages = ['tidewater', 'kelpline', 'halyard', 'cargo', 'scorch'];
+    const base = [];
+    const cand = [];
+    for (let i = 0; i < pairs; i++) {
+      const bid = `z-${i}`;
+      for (const flip of [false, true]) {
+        base.push({
+          id: `${bid}-${flip ? 'b' : 'a'}`, blockId: bid, mode: 'zones', stage: stages[i % 5], seed: 500 + i, flip, durationSec: 90,
+          teamOwnedCells: [4000, 4000], ranked: { winner: 0, counts: [50, 80], penalties: [0, 0] },
+          actors: [
+            { team: 0, slot: 0, weaponId: 'shooter', engineStatsTurf: 1000, splats: 2, deaths: 2 },
+            { team: 1, slot: 0, weaponId: 's3-charger-normal', engineStatsTurf: 600, splats: 2, deaths: 2 },
+          ],
+        });
+        cand.push({
+          id: `${bid}-${flip ? 'b' : 'a'}`, blockId: bid, mode: 'zones', stage: stages[i % 5], seed: 500 + i, flip, durationSec: 90,
+          teamOwnedCells: [4000, 4000], ranked: { winner: 0, counts: [45, 80], penalties: [0, 0] },
+          actors: [
+            { team: 0, slot: 0, weaponId: 'shooter', engineStatsTurf: 1000 + shooterDelta, splats: 2, deaths: 2 },
+            { team: 1, slot: 0, weaponId: 's3-charger-normal', engineStatsTurf: 600 + targetDelta, splats: 2, deaths: 2 },
+          ],
+        });
+      }
+    }
+    return { base: { label: 'base', sha: '1111', matches: base }, cand: { label: 'cand', sha: '2222', matches: cand } };
+  };
+  const regAndDenom = mkRanked(18, -60, -150);
+  const m1 = runMultiAblation({ base: regAndDenom.base, singles: [{ id: 'reg', receipt: regAndDenom.cand }], iterations: 100 });
+  assert.equal(m1.singles[0].adoptDecision, 'reject_regression');
+
+  const underPos = mkRanked(5, 0, 80);
+  const m2 = runMultiAblation({ base: underPos.base, singles: [{ id: 'under', receipt: underPos.cand }], iterations: 100 });
+  assert.equal(m2.singles[0].adoptDecision, 'inconclusive');
 });

@@ -702,16 +702,16 @@ export function clusterPairedBootstrap(
 
     for (const wid of weaponIds) {
       const a = wAcc.get(wid);
+      const present = a.bN > 0 && a.cN > 0;
       const bMean = a.bN > 0 ? a.bTurf / a.bN : 0;
       const cMean = a.cN > 0 ? a.cTurf / a.cN : 0;
-      const deltaTurf = cMean - bMean;
-      const deltaTurfPct = bMean > 0 ? (deltaTurf / bMean) * 100 : 0;
+      const deltaTurf = present ? (cMean - bMean) : null;
+      const deltaTurfPct = present ? (bMean > 0 ? (deltaTurf / bMean) * 100 : 0) : null;
       const bKd = a.bK / Math.max(1, a.bD);
       const cKd = a.cK / Math.max(1, a.cD);
-      const deltaKdSumRatio = cKd - bKd;
+      const deltaKdSumRatio = present ? (cKd - bKd) : null;
       const deltaWinRate = a.bWN > 0 && a.cWN > 0 ? a.cW / a.cWN - a.bW / a.bWN : null;
 
-      const present = a.bN > 0 && a.cN > 0;
       perWeapon[wid] = { present, deltaTurf, deltaTurfPct, deltaKdSumRatio, deltaWinRate };
       if (a.bN > 0 && a.cN > 0) {
         macroTurfDeltas.push(deltaTurf);
@@ -788,18 +788,6 @@ export function clusterPairedBootstrap(
     const obs = observed.perWeapon[wid];
     const bw = bootWeapon[wid];
 
-    const deltaTurf = summarizeBootstrapDist(bw.turf, obs.deltaTurf);
-    const pctDist = summarizeBootstrapDist(bw.pct, obs.deltaTurfPct);
-    const deltaTurfPct = { mean: pctDist.mean, ciLow: pctDist.ciLow, ciHigh: pctDist.ciHigh };
-    const kdDist = summarizeBootstrapDist(bw.kd, obs.deltaKdSumRatio);
-    const deltaKdSumRatio = { mean: kdDist.mean, ciLow: kdDist.ciLow, ciHigh: kdDist.ciHigh };
-    const winBlockCount = pairedBlocks.filter(blk => (blk.base.byWeapon.get(wid)?.winCount ?? 0) > 0 && (blk.cand.byWeapon.get(wid)?.winCount ?? 0) > 0).length;
-    const winDist = Number.isFinite(obs.deltaWinRate) && winBlockCount >= 16
-      ? summarizeBootstrapDist(bw.win, obs.deltaWinRate)
-      : {mean:obs.deltaWinRate,ciLow:null,ciHigh:null,significantNegative:false};
-    const winSampleAdequacy = {blockCount:winBlockCount,inconclusive:winBlockCount < 16};
-    const deltaWinRate = { mean: winDist.mean, ciLow: winDist.ciLow, ciHigh: winDist.ciHigh };
-
     // Sample adequacy (block-level paired difference variance and MDE at 80% power)
     const blockDiffs = [];
     const baseBlockMeans = [];
@@ -814,6 +802,18 @@ export function clusterPairedBootstrap(
       }
     }
     const K = blockDiffs.length;
+
+    const deltaTurf = summarizeBootstrapDist(K >= 2 ? bw.turf : [], obs.deltaTurf);
+    const pctDist = summarizeBootstrapDist(K >= 2 ? bw.pct : [], obs.deltaTurfPct);
+    const deltaTurfPct = { mean: pctDist.mean, ciLow: pctDist.ciLow, ciHigh: pctDist.ciHigh };
+    const kdDist = summarizeBootstrapDist(K >= 2 ? bw.kd : [], obs.deltaKdSumRatio);
+    const deltaKdSumRatio = { mean: kdDist.mean, ciLow: kdDist.ciLow, ciHigh: kdDist.ciHigh };
+    const winBlockCount = pairedBlocks.filter(blk => (blk.base.byWeapon.get(wid)?.winCount ?? 0) > 0 && (blk.cand.byWeapon.get(wid)?.winCount ?? 0) > 0).length;
+    const winDist = Number.isFinite(obs.deltaWinRate) && winBlockCount >= 16
+      ? summarizeBootstrapDist(bw.win, obs.deltaWinRate)
+      : {mean:obs.deltaWinRate,ciLow:null,ciHigh:null,significantNegative:false};
+    const winSampleAdequacy = {blockCount:winBlockCount,inconclusive:winBlockCount < 16};
+    const deltaWinRate = { mean: winDist.mean, ciLow: winDist.ciLow, ciHigh: winDist.ciHigh };
     const baseMean = mean(baseBlockMeans);
     const stdD = stdSample(blockDiffs);
     const cvD = baseMean > 0 ? stdD / baseMean : 0;
@@ -838,35 +838,23 @@ export function clusterPairedBootstrap(
     };
 
     // Never hide negative regressions
-    if (deltaTurf.mean < 0 || deltaTurf.significantNegative) {
+    if ((Number.isFinite(deltaTurf.mean) && deltaTurf.mean < 0) || deltaTurf.significantNegative) {
       regressions.push({ weaponId: wid, metric: 'deltaTurf', delta: deltaTurf.mean, ciLow: deltaTurf.ciLow, ciHigh: deltaTurf.ciHigh, significantNegative: Boolean(deltaTurf.significantNegative) });
     }
-    if (deltaKdSumRatio.mean < 0 || kdDist.significantNegative) {
+    if ((Number.isFinite(deltaKdSumRatio.mean) && deltaKdSumRatio.mean < 0) || kdDist.significantNegative) {
       regressions.push({ weaponId: wid, metric: 'deltaKdSumRatio', delta: deltaKdSumRatio.mean, ciLow: deltaKdSumRatio.ciLow, ciHigh: deltaKdSumRatio.ciHigh, significantNegative: Boolean(kdDist.significantNegative) });
     }
-    if (deltaWinRate.mean < 0 || winDist.significantNegative) {
+    if ((Number.isFinite(deltaWinRate.mean) && deltaWinRate.mean < 0) || winDist.significantNegative) {
       regressions.push({ weaponId: wid, metric: 'deltaWinRate', delta: deltaWinRate.mean, ciLow: deltaWinRate.ciLow, ciHigh: deltaWinRate.ciHigh, significantNegative: Boolean(winDist.significantNegative) });
     }
   }
 
-  const macroTurf = summarizeBootstrapDist(bootMacro.turf, observed.macro.deltaTurf);
-  const macroPctDist = summarizeBootstrapDist(bootMacro.pct, observed.macro.deltaTurfPct);
-  const macroKdDist = summarizeBootstrapDist(bootMacro.kd, observed.macro.deltaKdSumRatio);
-  const macroWinDist = { mean: null, ciLow: null, ciHigh: null };
-
-  const shooterDist = summarizeBootstrapDist(bootShooter.delta, observed.shooter.deltaTurf);
-  const deltaShooterAnchorTurf = {
-    mean: shooterDist.mean,
-    pct: observed.shooter.pct,
-    ciLow: shooterDist.ciLow,
-    ciHigh: shooterDist.ciHigh,
-    denominatorShifted: Number.isFinite(observed.shooter.pct) && Math.abs(observed.shooter.pct) > denomShiftThresholdPct,
-  };
-
   // Cohort-level sample adequacy across paired blocks
   const cohortBlockDiffs = [];
   const cohortBaseMeans = [];
+  let shooterBlockCount = 0;
   for (const blk of pairedBlocks) {
+    if (blk.base.shooterCount > 0 && blk.cand.shooterCount > 0) shooterBlockCount++;
     let bSum = 0, cSum = 0, nW = 0;
     for (const wid of weaponIds) {
       const bSt = blk.base.byWeapon.get(wid);
@@ -883,6 +871,20 @@ export function clusterPairedBootstrap(
     }
   }
   const cohortK = cohortBlockDiffs.length;
+
+  const macroTurf = summarizeBootstrapDist(cohortK >= 2 ? bootMacro.turf : [], observed.macro.deltaTurf);
+  const macroPctDist = summarizeBootstrapDist(cohortK >= 2 ? bootMacro.pct : [], observed.macro.deltaTurfPct);
+  const macroKdDist = summarizeBootstrapDist(cohortK >= 2 ? bootMacro.kd : [], observed.macro.deltaKdSumRatio);
+  const macroWinDist = { mean: null, ciLow: null, ciHigh: null };
+
+  const shooterDist = summarizeBootstrapDist(shooterBlockCount >= 2 ? bootShooter.delta : [], observed.shooter.deltaTurf);
+  const deltaShooterAnchorTurf = {
+    mean: shooterDist.mean,
+    pct: observed.shooter.pct,
+    ciLow: shooterDist.ciLow,
+    ciHigh: shooterDist.ciHigh,
+    denominatorShifted: Number.isFinite(observed.shooter.pct) && Math.abs(observed.shooter.pct) > denomShiftThresholdPct,
+  };
   const cohortBaseMean = mean(cohortBaseMeans);
   const cohortStdD = stdSample(cohortBlockDiffs);
   const cohortCvD = cohortBaseMean > 0 ? cohortStdD / cohortBaseMean : 0;
@@ -1057,12 +1059,13 @@ export function computeAblationInteraction(baseAgg, aAgg, bAgg, abAgg) {
     ['aliveRate', 'aliveRate'],
   ];
   const cohort = {};
+  const allArmsHaveWeapons = [baseAgg, aAgg, bAgg, abAgg].every((agg) => (agg?.summary?.weaponCount ?? 0) > 0);
   for (const [key] of summaryMetrics) {
     const vBase = baseAgg?.summary?.[key];
     const vA = aAgg?.summary?.[key];
     const vB = bAgg?.summary?.[key];
     const vAB = abAgg?.summary?.[key];
-    if (![vBase, vA, vB, vAB].every(Number.isFinite)) {
+    if (!allArmsHaveWeapons || ![vBase, vA, vB, vAB].every(Number.isFinite)) {
       cohort[key] = null;
       continue;
     }

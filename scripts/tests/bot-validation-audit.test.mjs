@@ -646,22 +646,32 @@ test('Audit upstream-lock: inkwave-public/ has zero direct modifications on this
   }).trim();
   assert.equal(statusOut, '', `Uncommitted edits to upstream-locked inkwave-public/ are forbidden: ${statusOut}`);
 
-  // Fail closed when an explicit baseSha is given and cannot be resolved.
-  const revCheck = (() => {
+  // Resolve base commit strictly (fail closed if no valid base ref exists).
+  const hasCommit = (ref) => {
     try {
-      execFileSync('git', ['-C', targetRepo, 'rev-parse', '--verify', `${baseSha}^{commit}`], { stdio: 'pipe' });
+      execFileSync('git', ['-C', targetRepo, 'rev-parse', '--verify', `${ref}^{commit}`], { stdio: 'pipe' });
       return true;
     } catch {
-      if (process.env.BOT_AUDIT_BASE_SHA) {
-        throw new Error(`Explicit BOT_AUDIT_BASE_SHA=${baseSha} could not be resolved`);
-      }
       return false;
     }
-  })();
-  if (revCheck) {
-    const diffOut = execFileSync('git', ['-C', targetRepo, 'diff', '--name-only', `${baseSha}...HEAD`, '--', 'inkwave-public/'], {
-      encoding: 'utf8',
-    }).trim();
-    assert.equal(diffOut, '', `Committed edits to upstream-locked inkwave-public/ are forbidden: ${diffOut}`);
+  };
+  let diffRange = null;
+  if (process.env.BOT_AUDIT_BASE_SHA) {
+    if (!hasCommit(baseSha)) {
+      throw new Error(`Explicit BOT_AUDIT_BASE_SHA=${baseSha} could not be resolved`);
+    }
+    diffRange = `${baseSha}...HEAD`;
+  } else if (hasCommit('origin/main')) {
+    diffRange = 'origin/main...HEAD';
+  } else if (hasCommit('main')) {
+    diffRange = 'main...HEAD';
+  } else if (hasCommit('HEAD^2') && hasCommit('HEAD^1')) {
+    diffRange = 'HEAD^1..HEAD';
+  } else {
+    throw new Error('Upstream-lock check failed closed: neither origin/main, main, nor PR merge parent HEAD^1/HEAD^2 is available');
   }
+  const diffOut = execFileSync('git', ['-C', targetRepo, 'diff', '--name-only', diffRange, '--', 'inkwave-public/'], {
+    encoding: 'utf8',
+  }).trim();
+  assert.equal(diffOut, '', `Committed edits to upstream-locked inkwave-public/ are forbidden: ${diffOut}`);
 });

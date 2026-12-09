@@ -86,6 +86,8 @@ test('harness determinism (workers=1 vs 2), opt-in trace zero-impact, and compar
       stage: m.stage,
       seed: m.seed,
       flip: m.flip,
+      ticksRun: m.ticksRun,
+      ranked: m.ranked ?? null,
       teamOwnedCells: m.teamOwnedCells,
       winnerTeam: m.winnerTeam,
       actors: m.actors.map((a) => ({
