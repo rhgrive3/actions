@@ -48,7 +48,7 @@ function inkVacRoamScenario(weaponId, special = 'inkVac', safePath = () => false
     world: shared?.world || { time: 0, level: {}, physics: {} }, move: intent.move,
     safePath, // default: forward probes rejected, as at a floor seam over water
     aimAt: () => {}, isAimed: () => false, moveToward: () => false,
-    brain: { mode: 'paint', goal: -1, target: null, _nearWater: nearWater ? (probe) => nearWater(probe.pos) : undefined }, normalIntent: {},
+    brain: shared?.brain || { mode: 'paint', goal: -1, target: null, _nearWater: nearWater ? (probe) => nearWater(probe.pos) : undefined, normalIntent: {} },
   };
   driveRangedSpecial(ctx);
   return intent;
@@ -256,4 +256,42 @@ test('charger-freeze ext G3: wall-press with verified retreat route retreats ins
     assert.ok(Math.abs(moves[i][0] - 0.8) < 1e-9,
       `tick ${i}: pressing must resume only after the retreat latch expires (got ${moves[i]})`);
   }
+});
+
+test('charger-freeze ext2: dry trapped stop invalidates brain path so common stuck recovery replans (Devin 4858637182)', () => {
+  // Dry wall: every probe (forward/flanks/reverse) rejected, forward dry.
+  // Pressing fills the 0.5s watch, then the fallback stops. A zero move
+  // makes the shared tail treat the bot as not trying and reset noProg
+  // every tick, so the normal replan (noProg>2.4: path=null, goalTimer=0,
+  // repath=0) can never fire. The dry trapped stop must therefore hand
+  // over by invalidating the path the same way, once per episode.
+  const shared = sharedRoamParts('s3-roller-wide');
+  const presetPath = [{ x: 9, y: 1, z: 0 }];
+  shared.brain = { mode: 'paint', goal: -1, target: null, path: presetPath, goalTimer: 5, repath: 5, _nearWater: () => false, normalIntent: {} };
+  let last = null;
+  for (let i = 0; i < 40; i++) {
+    last = inkVacRoamScenario('s3-roller-wide', 'inkVac', () => false, () => false, shared);
+    if (i === 29) {
+      assert.equal(shared.brain.path, presetPath, 'path intact while still pressing');
+    }
+  }
+  assert.equal(Math.hypot(last.move.x, last.move.z), 0, 'dry trapped bot stands still');
+  assert.equal(shared.brain.path, null, 'dry trapped stop must invalidate the brain path for replan');
+  assert.equal(shared.brain.goalTimer, 0, 'goalTimer reset like the noProg>2.4 replan');
+  assert.equal(shared.brain.repath, 0, 'repath reset like the noProg>2.4 replan');
+});
+
+test('charger-freeze ext2: wet trapped stop keeps brain path (water stop maintained)', () => {
+  // Same trapped geometry but the surroundings are wet: standing still is
+  // the safety behaviour and must not hand over to a replan that would
+  // walk the bot toward water.
+  const shared = sharedRoamParts('s3-roller-wide');
+  const presetPath = [{ x: 9, y: 1, z: 0 }];
+  shared.brain = { mode: 'paint', goal: -1, target: null, path: presetPath, goalTimer: 5, repath: 5, _nearWater: () => true, normalIntent: {} };
+  let last = null;
+  for (let i = 0; i < 40; i++) {
+    last = inkVacRoamScenario('s3-roller-wide', 'inkVac', () => false, () => true, shared);
+  }
+  assert.equal(Math.hypot(last.move.x, last.move.z), 0, 'wet trapped bot stands still');
+  assert.equal(shared.brain.path, presetPath, 'wet stop must not invalidate the path');
 });

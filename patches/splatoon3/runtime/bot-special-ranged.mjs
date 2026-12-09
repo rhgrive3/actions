@@ -126,7 +126,7 @@ function navFallbackMove(c,scale) {
     ?{safePath:(pt,maxDistance)=>origSafePath(pt,maxDistance)&&!nearWater(c,pt),key:'dry'}
     :null;
   const sidestepped=dryProbe?strafe(c,_navPt,s,dryProbe):strafe(c,_navPt,s);
-  if(sidestepped&&c.memory&&c.actor?.pos){c.memory._nvAx=c.actor.pos.x;c.memory._nvAz=c.actor.pos.z;c.memory._nvPressT=0;c.memory._nvRetreatT=0;}
+  if(sidestepped&&c.memory&&c.actor?.pos){c.memory._nvAx=c.actor.pos.x;c.memory._nvAz=c.actor.pos.z;c.memory._nvPressT=0;c.memory._nvRetreatT=0;c.memory._nvPathDropped=false;}
   if(!sidestepped){
     const ux=dx/d,uz=dz/d,py=c.actor.pos.y;
     _fallbackPt.set(c.actor.pos.x+ux*1.5,py,c.actor.pos.z+uz*1.5);
@@ -169,14 +169,27 @@ function navFallbackMove(c,scale) {
       }
       if(!retreatHeld){
         if(!escalate){
+          if(m)m._nvPathDropped=false;
           c.move?.set(ux*s,0,uz*s);
         }else{
           _fallbackPt.set(c.actor.pos.x-ux*1.5,py,c.actor.pos.z-uz*1.5);
           const backSafe=typeof origSafePath==='function'&&origSafePath(_fallbackPt,1.5)&&!nearWater(c,_fallbackPt);
           // Arm the sustained-retreat latch; the watch anchor resets only
           // when the latch expires (above), not on this tick.
-          if(backSafe){c.move?.set(-ux*s,0,-uz*s);if(m)m._nvRetreatT=0.4;}
-          else stop(c);
+          if(backSafe){c.move?.set(-ux*s,0,-uz*s);if(m){m._nvRetreatT=0.4;m._nvPathDropped=false;}}
+          else{
+            stop(c);
+            // ext2 (Devin 4858637182): a dry-wall trapped stop zeroes the move
+            // every tick, so the shared tail's trying=false resets noProg and
+            // the normal stuck recovery (skip waypoint / replan at noProg>2.4)
+            // never fires. Hand over to it by invalidating the current path
+            // exactly as the noProg>2.4 branch does (path/goalTimer/repath),
+            // once per trapped episode. Wet stops keep standing still.
+            if(m&&c.brain&&!m._nvPathDropped){
+              m._nvPathDropped=true;
+              c.brain.path=null;c.brain.goalTimer=0;c.brain.repath=0;
+            }
+          }
         }
       }
     }else{
