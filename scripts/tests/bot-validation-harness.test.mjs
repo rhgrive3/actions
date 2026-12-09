@@ -115,3 +115,20 @@ test('harness determinism (workers=1 vs 2), opt-in trace zero-impact, and compar
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('parseArgs defaults repo to repoA in abba-cpu mode and supports holdout-namespace & ranked-pairs', async () => {
+  const { parseArgs } = await import('../benchmarks/bot-validation-harness.mjs');
+  const { buildRankedSchedule, verifyScheduleIntegrity } = await import('../benchmarks/lib/bot-validation-cohorts.mjs');
+  const opts = parseArgs(['--mode', 'abba-cpu', '--repo-a', '/tmp/a', '--repo-b', '/tmp/b', '--split', 'holdout', '--holdout-namespace', 'holdout-20261209', '--cohort', 'ranked', '--ranked-pairs', '32']);
+  assert.equal(opts.repo, opts.repoA);
+  assert.equal(opts.workers, 1);
+  assert.equal(opts.trace, false);
+  assert.equal(opts.holdoutNamespace, 'holdout-20261209');
+  assert.equal(opts.rankedPairs, 32);
+
+  const sched = buildRankedSchedule({ split: 'holdout', holdoutNamespace: 'holdout-20261209', pairsPerMode: 32 });
+  assert.equal(sched.length, 32 * 4 * 2);
+  const check = verifyScheduleIntegrity(sched);
+  assert.equal(check.ok, true);
+  assert.equal(check.blockCount, 128);
+});

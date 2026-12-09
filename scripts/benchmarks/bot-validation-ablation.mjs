@@ -11,7 +11,7 @@ import {
   formatComparisonCsv,
 } from './lib/bot-validation-stats.mjs';
 
-import { WEAK_17_2088_IDS, PRE_REGISTERED_CRITERIA } from './lib/bot-validation-cohorts.mjs';
+import { EXTERNAL_STAT_INK_REFERENCE, WEAK_17_2088_IDS, PRE_REGISTERED_CRITERIA, TARGET_RANKED_PAIRS_PER_MODE } from './lib/bot-validation-cohorts.mjs';
 
 const DENOM_SHIFT_THRESHOLD_PCT = PRE_REGISTERED_CRITERIA.primaryGates.shooterDenominatorAbsDeltaPctMax;
 export const MIN_PAIRS_FOR_CONCLUSIVE = 16;
@@ -301,7 +301,7 @@ export function runCompare(arg1, arg2, arg3 = {}) {
     const deltaKdGeo = round4(cw.kdGeoMean - bw.kdGeoMean);
     const deltaKdMedian = round4(cw.kdMedian - bw.kdMedian);
     const deltaKdArith = round4(cw.kdArithmeticMean - bw.kdArithmeticMean);
-    const deltaWinRate = Number.isFinite(bw.winRate) && Number.isFinite(cw.winRate) ? round4(cw.winRate - bw.winRate) : null;
+    const deltaWinRate = bootW && Number.isFinite(bootW.deltaWinRate?.mean) ? round4(bootW.deltaWinRate.mean) : null;
     const deltaSurvival = bw.aliveRate !== null && cw.aliveRate !== null
       ? round4(cw.aliveRate - bw.aliveRate)
       : null;
@@ -347,7 +347,7 @@ export function runCompare(arg1, arg2, arg3 = {}) {
     if (deltaFixedRatio !== null && deltaFixedRatio < 0) negReasons.push(`fixedShooterRatio:${deltaFixedRatio}`);
     if (deltaKdSum < 0) negReasons.push(`kdSum:${deltaKdSum}`);
     if (deltaKdGeo < 0) negReasons.push(`kdGeo:${deltaKdGeo}`);
-    if (deltaWinRate < 0) negReasons.push(`winRate:${deltaWinRate}`);
+    if (deltaWinRate !== null && deltaWinRate < 0) negReasons.push(`winRate:${deltaWinRate}`);
     if (deltaSurvival !== null && deltaSurvival < 0) negReasons.push(`survival:${deltaSurvival}`);
     if (negReasons.length > 0) {
       regressions.push({ weaponId: wid, reasons: negReasons, ...row });
@@ -376,7 +376,12 @@ export function runCompare(arg1, arg2, arg3 = {}) {
 
   const cohortBoot = libBoot.cohort;
   const pairedBlockCount = libBoot.pairedBlockCount ?? 0;
-  const hasEnoughPairs = pairedBlockCount >= MIN_PAIRS_FOR_CONCLUSIVE;
+  const byMode = libBoot.byMode ?? {};
+  const modeEntries = Object.values(byMode);
+  const multiModeShortfall = modeEntries.length > 1
+    ? modeEntries.some((m) => m.observedPairs < MIN_PAIRS_FOR_CONCLUSIVE)
+    : false;
+  const hasEnoughPairs = pairedBlockCount >= MIN_PAIRS_FOR_CONCLUSIVE && !multiModeShortfall;
   const ciLow = cohortBoot?.deltaTurf?.ciLow ?? null;
   const ciHigh = cohortBoot?.deltaTurf?.ciHigh ?? null;
   const crossesZero = ciLow !== null && ciHigh !== null && ciLow <= 0 && ciHigh >= 0;
@@ -385,28 +390,43 @@ export function runCompare(arg1, arg2, arg3 = {}) {
   let verdict = 'inconclusive';
   if (libBoot.missingPairCount > 0 || !hasEnoughPairs || crossesZero || libInconclusive || ciLow === null) {
     verdict = 'inconclusive';
+  } else if (ciHigh < 0) {
+    verdict = 'regressed';
   } else if (denominatorShifted) {
     verdict = 'denominator_contaminated';
   } else if (ciLow > 0 && (quantiles.deltaTurfP25 ?? 0) >= 0) {
     verdict = 'improved';
-  } else if (ciHigh < 0) {
-    verdict = 'regressed';
   } else {
     verdict = 'mixed_with_regressions';
   }
 
-  // Turf-only diagnostics do not constitute final admission. The registered
-  // team-area and independent ABBA CPU gates are not measured by this CLI,
-  // and the mirror schedule cannot measure revision-vs-revision win rate.
   const diagnosticVerdict = verdict;
   const gates = PRE_REGISTERED_CRITERIA.primaryGates;
   const failedGates = [];
+  const unmeasuredGates = [];
   if (candAgg.summary.kdSumRatio - baseAgg.summary.kdSumRatio < gates.kdSumRatioMinDelta) failedGates.push('kdSumRatio');
   if (Number.isFinite(baseAgg.summary.aliveRate) && Number.isFinite(candAgg.summary.aliveRate)
       && candAgg.summary.aliveRate - baseAgg.summary.aliveRate < gates.survivalRateMinDelta) failedGates.push('survivalRate');
-  if (libBoot.regressions.some(r => Number.isFinite(r.ciHigh) && r.ciHigh < 0)) failedGates.push('significantWeaponRegression');
-  const unmeasuredGates = ['teamOwnedCellsClusterCi95','independentAbbaCpu','revisionVsRevisionWinRate'];
-  if (verdict === 'improved') verdict = failedGates.length ? 'mixed_with_regressions' : 'inconclusive';
+  if (libBoot.regressions.some((r) => Number.isFinite(r.ciHigh) && r.ciHigh < 0)) failedGates.push('significantWeaponRegression');
+
+  const cellsBoot = cohortBoot?.deltaTeamOwnedCells ?? null;
+  if (cellsBoot && Number.isFinite(cellsBoot.ciLow)) {
+    if (cellsBoot.ciLow <= gates.teamOwnedCellsClusterCi95LowGt) failedGates.push('teamOwnedCellsClusterCi95');
+  } else {
+    unmeasuredGates.push('teamOwnedCellsClusterCi95');
+  }
+
+  const abbaCpu = opts.abbaCpu ?? null;
+  if (abbaCpu && Number.isFinite(abbaCpu.deltaPct)) {
+    if (abbaCpu.deltaPct > gates.abbaCpuRegressionPctMax) failedGates.push('independentAbbaCpu');
+  } else {
+    unmeasuredGates.push('independentAbbaCpu');
+  }
+
+  unmeasuredGates.push('revisionVsRevisionWinRate');
+  if (verdict === 'improved') {
+    verdict = failedGates.length ? 'mixed_with_regressions' : (unmeasuredGates.length ? 'inconclusive' : 'improved');
+  }
 
   const baseKdArithMean = round4(mean(perWeapon.map((r) => baseAgg.byWeapon[r.weaponId].kdArithmeticMean)));
   const candKdArithMean = round4(mean(perWeapon.map((r) => candAgg.byWeapon[r.weaponId].kdArithmeticMean)));
@@ -427,6 +447,17 @@ export function runCompare(arg1, arg2, arg3 = {}) {
       : !hasEnoughPairs
       ? `insufficient_pairs:${pairedBlockCount}<${MIN_PAIRS_FOR_CONCLUSIVE}`
       : (crossesZero ? 'ci95_crosses_zero' : (libInconclusive ? 'low_statistical_power_mde' : (verdict === 'inconclusive' ? 'unmeasured_primary_gates' : null))),
+    byMode,
+    referenceSeparation: {
+      externalReference: EXTERNAL_STAT_INK_REFERENCE,
+      inGameShooterRatio: {
+        fixedBaselineNote: 'Stage-stratified fixed baseline shooter anchor (baseAgg.summary.shooterAnchorByStage).',
+        dynamicSameMatchNote: 'Same-match shooter mean; vulnerable to denominator contamination when shooter shifts.',
+        baseShooterMeanTurf: round2(baseShooter),
+        candShooterMeanTurf: round2(candShooter),
+        shooterDeltaPct,
+      },
+    },
     denominatorAudit: {
       baseShooterMeanTurf: round2(baseShooter),
       candShooterMeanTurf: round2(candShooter),
@@ -442,8 +473,8 @@ export function runCompare(arg1, arg2, arg3 = {}) {
       baseKdSumRatio: round4(baseAgg.summary.kdSumRatio),
       candKdSumRatio: round4(candAgg.summary.kdSumRatio),
       deltaKdSumRatio: round4(candAgg.summary.kdSumRatio - baseAgg.summary.kdSumRatio),
-      baseKdGeoMean: round4(baseAgg.summary.kdGeoMean),
-      candKdGeoMean: round4(candAgg.summary.kdGeoMean),
+      baseKdGeoMean: baseAgg.summary.kdGeoMean !== null ? round4(baseAgg.summary.kdGeoMean) : null,
+      candKdGeoMean: candAgg.summary.kdGeoMean !== null ? round4(candAgg.summary.kdGeoMean) : null,
       baseKdMedian,
       candKdMedian,
       baseKdArithMean,
@@ -729,4 +760,83 @@ async function main() {
 const isEntry = process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname);
 if (isEntry) {
   await main();
+}
+
+
+export function runMultiAblation({
+  base,
+  singles = [],
+  composite = null,
+  seed = 20261209,
+  iterations = 1000,
+  targetWeaponIds = null,
+} = {}) {
+  const singleReports = singles.map((item) => {
+    const cmp = runCompare(base, item.receipt, { seed, iterations, targetWeaponIds, abbaCpu: item.abbaCpu ?? null });
+    const b = cmp.bootstrap ?? {};
+    const meanVal = Number.isFinite(b.meanDeltaTurf) ? b.meanDeltaTurf : null;
+    const ciLow = Number.isFinite(b.ci95Low) ? b.ci95Low : null;
+    const ciHigh = Number.isFinite(b.ci95High) ? b.ci95High : null;
+    let adoptDecision = 'inconclusive';
+    if (cmp.diagnosticVerdict === 'regressed' || cmp.admission.failedGates.includes('significantWeaponRegression')) {
+      adoptDecision = 'reject_regression';
+    } else if (ciLow !== null && ciLow > 0 && cmp.admission.failedGates.length === 0) {
+      adoptDecision = 'adopt_candidate';
+    } else if (meanVal !== null && meanVal <= 0) {
+      adoptDecision = 'reject_no_gain';
+    }
+    return {
+      id: item.id,
+      sha: item.receipt?.sha ?? item.receipt?.meta?.gitSha ?? null,
+      diagnosticVerdict: cmp.diagnosticVerdict,
+      verdict: cmp.verdict,
+      adoptDecision,
+      deltaTurf: meanVal,
+      ci95Low: ciLow,
+      ci95High: ciHigh,
+      byMode: cmp.byMode,
+      failedGates: cmp.admission.failedGates,
+      report: cmp,
+    };
+  });
+
+  let compositeSummary = null;
+  let interaction = null;
+  if (composite) {
+    const compCmp = runCompare(base, composite.receipt, { seed, iterations, targetWeaponIds, abbaCpu: composite.abbaCpu ?? null });
+    const cb = compCmp.bootstrap ?? {};
+    const deltaAll = Number.isFinite(cb.meanDeltaTurf) ? round4(cb.meanDeltaTurf) : null;
+    const sumSingles = singleReports.every((x) => Number.isFinite(x.deltaTurf))
+      ? round4(singleReports.reduce((acc, x) => acc + x.deltaTurf, 0))
+      : null;
+    const interactionDeltaTurf = deltaAll !== null && sumSingles !== null ? round4(deltaAll - sumSingles) : null;
+    compositeSummary = {
+      id: composite.id,
+      sha: composite.receipt?.sha ?? composite.receipt?.meta?.gitSha ?? null,
+      diagnosticVerdict: compCmp.diagnosticVerdict,
+      verdict: compCmp.verdict,
+      deltaTurf: deltaAll,
+      ci95Low: Number.isFinite(cb.ci95Low) ? cb.ci95Low : null,
+      ci95High: Number.isFinite(cb.ci95High) ? cb.ci95High : null,
+      byMode: compCmp.byMode,
+      failedGates: compCmp.admission.failedGates,
+      report: compCmp,
+    };
+    interaction = {
+      sumOfSingleDeltas: sumSingles,
+      compositeDelta: deltaAll,
+      interactionDeltaTurf,
+      negativeInterference: interactionDeltaTurf !== null && interactionDeltaTurf < 0,
+    };
+  }
+
+  return {
+    mode: 'multi-ablation',
+    baseLabel: base?.label ?? 'base',
+    baseSha: base?.sha ?? base?.meta?.gitSha ?? null,
+    targetRankedPairsPerMode: TARGET_RANKED_PAIRS_PER_MODE,
+    singles: singleReports,
+    composite: compositeSummary,
+    interaction,
+  };
 }

@@ -419,7 +419,7 @@ export function aggregateRunMetrics(matches, { fixedShooterByStage = null, targe
     kdSumRatio: totalKills / Math.max(1, totalDeaths),
     kdGeoMean: cohortAllRecs.length > 0
       ? Math.exp(mean(cohortAllRecs.map((r) => Math.log((r.splats + 0.5) / (r.deaths + 0.5)))))
-      : 1,
+      : null,
     killsTotal: totalKills,
     deathsTotal: totalDeaths,
     // Both teams run the same AI revision; pooled wins cannot identify a revision effect.
@@ -432,7 +432,51 @@ export function aggregateRunMetrics(matches, { fixedShooterByStage = null, targe
     cpuTickMsP95: tickP95s.length > 0 ? quantile([...tickP95s].sort((a, b) => a - b), 0.95) : null,
   };
 
-  return { weapons, byWeapon, summary };
+  const byMode = {};
+  for (const m of list) {
+    const mode = String(m.mode || 'turf');
+    if (!byMode[mode]) {
+      byMode[mode] = {
+        mode,
+        matches: 0,
+        resolvedMatches: 0,
+        unresolvedMatches: 0,
+        knockoutCount: 0,
+        teamOwnedCellsSum: 0,
+        countsSum: 0,
+        penaltiesSum: 0,
+        rankedMatches: 0,
+      };
+    }
+    const bm = byMode[mode];
+    bm.matches++;
+    const cells = Array.isArray(m.teamOwnedCells) ? (Number(m.teamOwnedCells[0] || 0) + Number(m.teamOwnedCells[1] || 0)) : 0;
+    bm.teamOwnedCellsSum += cells;
+    if (m.ranked) {
+      bm.rankedMatches++;
+      const r = m.ranked;
+      if (r.winner === 0 || r.winner === 1) {
+        bm.resolvedMatches++;
+        if (Number(r.counts?.[0]) === 0 || Number(r.counts?.[1]) === 0) bm.knockoutCount++;
+      } else {
+        bm.unresolvedMatches++;
+      }
+      bm.countsSum += Number(r.counts?.[0] ?? 100) + Number(r.counts?.[1] ?? 100);
+      bm.penaltiesSum += Number(r.penalties?.[0] ?? 0) + Number(r.penalties?.[1] ?? 0);
+    } else {
+      bm.resolvedMatches++;
+    }
+  }
+  for (const bm of Object.values(byMode)) {
+    bm.meanTotalTeamOwnedCells = bm.matches > 0 ? round4(bm.teamOwnedCellsSum / bm.matches) : 0;
+    bm.meanCombinedCount = bm.rankedMatches > 0 ? round4(bm.countsSum / bm.rankedMatches) : null;
+    bm.meanCombinedPenalties = bm.rankedMatches > 0 ? round4(bm.penaltiesSum / bm.rankedMatches) : null;
+    delete bm.teamOwnedCellsSum;
+    delete bm.countsSum;
+    delete bm.penaltiesSum;
+  }
+
+  return { weapons, byWeapon, byMode, summary };
 }
 
 function summarizeBlockSide(matchesInBlock, targetSet) {
@@ -460,17 +504,31 @@ function summarizeBlockSide(matchesInBlock, targetSet) {
       if (Number.isFinite(winScore)) { entry.winSum += winScore; entry.winCount++; }
     }
   }
-  return { byWeapon, shooterTurfSum, shooterCount };
+  let teamOwnedCellsSum = 0;
+  let teamOwnedCellsCount = 0;
+  let rankedProgressSum = 0;
+  let rankedProgressCount = 0;
+  for (const m of matchesInBlock) {
+    if (Array.isArray(m.teamOwnedCells) && m.teamOwnedCells.length >= 2) {
+      teamOwnedCellsSum += Number(m.teamOwnedCells[0] || 0) + Number(m.teamOwnedCells[1] || 0);
+      teamOwnedCellsCount++;
+    }
+    if (m.ranked && Array.isArray(m.ranked.counts) && m.ranked.counts.length >= 2) {
+      rankedProgressSum += (100 - Number(m.ranked.counts[0] ?? 100)) + (100 - Number(m.ranked.counts[1] ?? 100));
+      rankedProgressCount++;
+    }
+  }
+  return { byWeapon, shooterTurfSum, shooterCount, teamOwnedCellsSum, teamOwnedCellsCount, rankedProgressSum, rankedProgressCount };
 }
 
 function summarizeBootstrapDist(samples, observedMean) {
   if (!samples || samples.length === 0) {
     return {
       mean: observedMean,
-      ciLow: observedMean,
-      ciHigh: observedMean,
-      significantPositive: observedMean > 0,
-      significantNegative: observedMean < 0,
+      ciLow: null,
+      ciHigh: null,
+      significantPositive: false,
+      significantNegative: false,
     };
   }
   const sorted = [...samples].sort((a, b) => a - b);
@@ -488,7 +546,7 @@ function summarizeBootstrapDist(samples, observedMean) {
 export function clusterPairedBootstrap(
   baseMatches,
   candMatches,
-  { iterations = 2000, seed = 20261208, targetWeaponIds = null } = {},
+  { iterations = 2000, seed = 20261208, targetWeaponIds = null, denomShiftThresholdPct = 2.0, targetPairsPerMode = 32 } = {},
 ) {
   const baseList = Array.isArray(baseMatches) ? baseMatches : [];
   const candList = Array.isArray(candMatches) ? candMatches : [];
@@ -543,6 +601,7 @@ export function clusterPairedBootstrap(
       continue;
     }
     const stage = bArr[0].stage;
+    const mode = String(bArr[0].mode || 'turf');
     const bSummary = summarizeBlockSide(bArr, targetSet);
     const cSummary = summarizeBlockSide(cArr, targetSet);
     // A ranked win is only comparable when BOTH revisions completed
@@ -560,14 +619,14 @@ export function clusterPairedBootstrap(
         entry.winCount = wins.byWeapon.get(wid)?.winCount ?? 0;
       }
     }
-    pairedBlocks.push({blockId:bid,stage,base:bSummary,cand:cSummary});
+    pairedBlocks.push({blockId:bid,mode,stage,stratum:`${mode}:${stage}`,base:bSummary,cand:cSummary});
   }
 
-  // Group paired blocks by stage for stratified cluster bootstrap
+  // Group paired blocks by (mode, stage) for stratified cluster bootstrap
   const blocksByStage = new Map();
   for (const blk of pairedBlocks) {
-    if (!blocksByStage.has(blk.stage)) blocksByStage.set(blk.stage, []);
-    blocksByStage.get(blk.stage).push(blk);
+    if (!blocksByStage.has(blk.stratum)) blocksByStage.set(blk.stratum, []);
+    blocksByStage.get(blk.stratum).push(blk);
   }
   const stageEntries = [...blocksByStage.entries()].sort((a, b) => a[0].localeCompare(b[0]));
 
@@ -755,13 +814,13 @@ export function clusterPairedBootstrap(
 
     // Never hide negative regressions
     if (deltaTurf.mean < 0 || deltaTurf.significantNegative) {
-      regressions.push({ weaponId: wid, metric: 'deltaTurf', delta: deltaTurf.mean, ciLow: deltaTurf.ciLow, ciHigh: deltaTurf.ciHigh });
+      regressions.push({ weaponId: wid, metric: 'deltaTurf', delta: deltaTurf.mean, ciLow: deltaTurf.ciLow, ciHigh: deltaTurf.ciHigh, significantNegative: Boolean(deltaTurf.significantNegative) });
     }
     if (deltaKdSumRatio.mean < 0 || kdDist.significantNegative) {
-      regressions.push({ weaponId: wid, metric: 'deltaKdSumRatio', delta: deltaKdSumRatio.mean, ciLow: deltaKdSumRatio.ciLow, ciHigh: deltaKdSumRatio.ciHigh });
+      regressions.push({ weaponId: wid, metric: 'deltaKdSumRatio', delta: deltaKdSumRatio.mean, ciLow: deltaKdSumRatio.ciLow, ciHigh: deltaKdSumRatio.ciHigh, significantNegative: Boolean(kdDist.significantNegative) });
     }
     if (deltaWinRate.mean < 0 || winDist.significantNegative) {
-      regressions.push({ weaponId: wid, metric: 'deltaWinRate', delta: deltaWinRate.mean, ciLow: deltaWinRate.ciLow, ciHigh: deltaWinRate.ciHigh });
+      regressions.push({ weaponId: wid, metric: 'deltaWinRate', delta: deltaWinRate.mean, ciLow: deltaWinRate.ciLow, ciHigh: deltaWinRate.ciHigh, significantNegative: Boolean(winDist.significantNegative) });
     }
   }
 
@@ -776,7 +835,7 @@ export function clusterPairedBootstrap(
     pct: observed.shooter.pct,
     ciLow: shooterDist.ciLow,
     ciHigh: shooterDist.ciHigh,
-    denominatorShifted: Math.abs(observed.shooter.pct) > 2,
+    denominatorShifted: Math.abs(observed.shooter.pct) > denomShiftThresholdPct,
   };
 
   // Cohort-level sample adequacy across paired blocks
@@ -805,15 +864,99 @@ export function clusterPairedBootstrap(
   const cohortMdeAbs = cohortK >= 2 ? (tFactor80Power(cohortK - 1) * cohortStdD) / Math.sqrt(cohortK) : Infinity;
   const cohortMdeRelPct = cohortBaseMean > 0 && Number.isFinite(cohortMdeAbs) ? (cohortMdeAbs / cohortBaseMean) * 100 : Infinity;
 
+  const blockMeanCellsDelta = (blk) => {
+    if (!blk.base.teamOwnedCellsCount || !blk.cand.teamOwnedCellsCount) return null;
+    return (blk.cand.teamOwnedCellsSum / blk.cand.teamOwnedCellsCount) - (blk.base.teamOwnedCellsSum / blk.base.teamOwnedCellsCount);
+  };
+  const blockMeanTurfDelta = (blk) => {
+    let bSum = 0, cSum = 0, nW = 0;
+    for (const wid of weaponIds) {
+      const bSt = blk.base.byWeapon.get(wid);
+      const cSt = blk.cand.byWeapon.get(wid);
+      if (bSt && cSt && bSt.count > 0 && cSt.count > 0) {
+        bSum += bSt.turfSum / bSt.count;
+        cSum += cSt.turfSum / cSt.count;
+        nW++;
+      }
+    }
+    return nW > 0 ? (cSum - bSum) / nW : null;
+  };
+  const blockMeanRankedProgressDelta = (blk) => {
+    if (!blk.base.rankedProgressCount || !blk.cand.rankedProgressCount) return null;
+    return (blk.cand.rankedProgressSum / blk.cand.rankedProgressCount) - (blk.base.rankedProgressSum / blk.base.rankedProgressCount);
+  };
+
+  const bootstrapPairMetric = (blocks, extractor, bootSeed) => {
+    const vals = blocks.map(extractor).filter(Number.isFinite);
+    if (vals.length === 0) return { mean: null, ciLow: null, ciHigh: null, significantPositive: false, significantNegative: false };
+    const obs = mean(vals);
+    if (iterations <= 0 || vals.length < 2) {
+      return { mean: round4(obs), ciLow: null, ciHigh: null, significantPositive: false, significantNegative: false };
+    }
+    const r = mulberry32(bootSeed);
+    const byS = new Map();
+    for (const blk of blocks) {
+      const v = extractor(blk);
+      if (!Number.isFinite(v)) continue;
+      if (!byS.has(blk.stratum)) byS.set(blk.stratum, []);
+      byS.get(blk.stratum).push(v);
+    }
+    const strata = [...byS.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([, arr]) => arr);
+    const samples = [];
+    for (let it = 0; it < iterations; it++) {
+      let sum = 0, cnt = 0;
+      for (const arr of strata) {
+        const m = arr.length;
+        for (let k = 0; k < m; k++) {
+          sum += arr[Math.floor(r() * m)];
+          cnt++;
+        }
+      }
+      if (cnt > 0) samples.push(sum / cnt);
+    }
+    const d = summarizeBootstrapDist(samples, obs);
+    return {
+      mean: round4(d.mean),
+      ciLow: d.ciLow !== null ? round4(d.ciLow) : null,
+      ciHigh: d.ciHigh !== null ? round4(d.ciHigh) : null,
+      significantPositive: d.significantPositive,
+      significantNegative: d.significantNegative,
+    };
+  };
+
+  const deltaTeamOwnedCells = bootstrapPairMetric(pairedBlocks, blockMeanCellsDelta, seed + 101);
+
+  const modesPresent = [...new Set(pairedBlocks.map((b) => b.mode))].sort();
+  const byMode = {};
+  for (let mi = 0; mi < modesPresent.length; mi++) {
+    const mode = modesPresent[mi];
+    const modeBlocks = pairedBlocks.filter((b) => b.mode === mode);
+    const observedPairs = modeBlocks.length;
+    const targetPairs = targetPairsPerMode;
+    const shortfall = Math.max(0, targetPairs - observedPairs);
+    byMode[mode] = {
+      mode,
+      observedPairs,
+      targetPairs,
+      shortfall,
+      meetsTarget: observedPairs >= targetPairs,
+      deltaTurf: bootstrapPairMetric(modeBlocks, blockMeanTurfDelta, seed + 200 + mi * 17),
+      deltaTeamOwnedCells: bootstrapPairMetric(modeBlocks, blockMeanCellsDelta, seed + 300 + mi * 17),
+      deltaRankedProgress: mode === 'turf' ? null : bootstrapPairMetric(modeBlocks, blockMeanRankedProgressDelta, seed + 400 + mi * 17),
+    };
+  }
+
   return {
     iterations,
     seed,
     pairedBlockCount: pairedBlocks.length,
     missingPairCount,
     pairingWarnings,
+    byMode,
     cohort: {
       deltaTurf: macroTurf,
       deltaTurfPct: { mean: macroPctDist.mean, ciLow: macroPctDist.ciLow, ciHigh: macroPctDist.ciHigh },
+      deltaTeamOwnedCells,
       deltaKdSumRatio: { mean: macroKdDist.mean, ciLow: macroKdDist.ciLow, ciHigh: macroKdDist.ciHigh },
       deltaWinRate: { mean: macroWinDist.mean, ciLow: macroWinDist.ciLow, ciHigh: macroWinDist.ciHigh },
       deltaShooterAnchorTurf,

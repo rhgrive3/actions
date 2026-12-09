@@ -98,14 +98,18 @@ export function parseArgs(args = process.argv.slice(2)) {
       mode: { type: 'string', default: 'sweep' },
       cohort: { type: 'string', default: 'weak17' },
       split: { type: 'string', default: 'dev' },
+      'holdout-namespace': { type: 'string', default: '' },
       appearances: { type: 'string', default: '8' },
+      'ranked-pairs': { type: 'string', default: '5' },
+      modes: { type: 'string', default: '' },
+      stages: { type: 'string', default: '' },
       pairing: { type: 'string', default: 'mixed' },
       seconds: { type: 'string', default: '90' },
       'zones-seconds': { type: 'string', default: '' },
       workers: { type: 'string', default: defaultWorkers },
       trace: { type: 'boolean', default: false },
       smoke: { type: 'boolean', default: false },
-      repo: { type: 'string', default: process.cwd() },
+      repo: { type: 'string', default: '' },
       'repo-a': { type: 'string', default: '' },
       'repo-b': { type: 'string', default: '' },
       'abba-rounds': { type: 'string', default: '1' },
@@ -121,7 +125,15 @@ export function parseArgs(args = process.argv.slice(2)) {
   assert.ok(['weak17', 'catalog', 'ranked'].includes(values.cohort), `unknown cohort: ${values.cohort}`);
   assert.ok(['dev', 'holdout'].includes(values.split), `unknown split: ${values.split}`);
   const appearances = Number(values.appearances);
-  assert.ok([8, 16, 32, 64, 128].includes(appearances), `appearances must be one of 8,16,32,64,128 (got ${values.appearances})`);
+  const allowedAppearances = values.cohort === 'catalog' ? [2, 4, 8, 16, 32, 64, 128] : [8, 16, 32, 64, 128];
+  assert.ok(allowedAppearances.includes(appearances), `appearances must be one of ${allowedAppearances.join(',')} (got ${values.appearances})`);
+  const rankedPairs = Number(values['ranked-pairs']);
+  assert.ok(Number.isSafeInteger(rankedPairs) && rankedPairs >= 1 && rankedPairs <= 128, `ranked-pairs must be an integer 1..128 (got ${values['ranked-pairs']})`);
+  const modes = values.modes ? values.modes.split(',').map((s) => s.trim()).filter(Boolean) : null;
+  if (modes) {
+    for (const m of modes) assert.ok(['zones', 'tower', 'rainmaker', 'clams'].includes(m), `unknown ranked mode: ${m}`);
+  }
+  const stages = values.stages ? values.stages.split(',').map((s) => s.trim()).filter(Boolean) : null;
   assert.ok(['mixed', 'symmetric'].includes(values.pairing), `unknown pairing: ${values.pairing}`);
 
   const seconds = Number(values.seconds);
@@ -142,21 +154,30 @@ export function parseArgs(args = process.argv.slice(2)) {
     trace = false;
   }
 
+  const explicitRepo = values.repo ? path.resolve(values.repo) : '';
+  const repoA = values['repo-a'] ? path.resolve(values['repo-a']) : (explicitRepo || path.resolve(process.cwd()));
+  const repoB = values['repo-b'] ? path.resolve(values['repo-b']) : (explicitRepo || path.resolve(process.cwd()));
+  const effectiveRepo = explicitRepo || (values.mode === 'abba-cpu' ? repoA : path.resolve(process.cwd()));
+
   return {
     help: false,
     mode: values.mode,
     cohort: values.cohort,
     split: values.split,
+    holdoutNamespace: values['holdout-namespace'] || null,
     appearances,
+    rankedPairs,
+    modes,
+    stages,
     pairing: values.pairing,
     seconds,
     zonesSeconds,
     workers,
     trace,
     smoke: Boolean(values.smoke),
-    repo: path.resolve(values.repo || ROOT),
-    repoA: values['repo-a'] ? path.resolve(values['repo-a']) : path.resolve(values.repo || ROOT),
-    repoB: values['repo-b'] ? path.resolve(values['repo-b']) : path.resolve(values.repo || ROOT),
+    repo: effectiveRepo,
+    repoA,
+    repoB,
     abbaRounds,
     outJson: path.resolve(values['out-json']),
     outCsv: values['out-csv'] ? path.resolve(values['out-csv']) : '',
@@ -239,6 +260,7 @@ async function bootEngine(repoRoot) {
       export { interruptSpecialForObjective } from './patches/splatoon3/runtime/all-specials.mjs';
       export { specialGaugeLocked, clearSpecialGaugeLocks } from './patches/splatoon3/runtime/tacticooler-gauge.mjs';
       export { actorId } from './patches/splatoon3/runtime/ranked/network.mjs';
+      export { stabilizeBotForm } from './patches/splatoon3/runtime/bot-form-stability.mjs';
     `,
   });
   f.context.structuredClone = structuredClone;
@@ -348,6 +370,10 @@ function setupMatchContext(f, level, physics, nav, task, paintInstance) {
       canRespawn: () => match.state === 'playing',
       setState(s) { this.state = s; },
       playRankedEvents(events) {
+        if (typeof f.Match?.prototype?.playRankedEvents === 'function') {
+          f.Match.prototype.playRankedEvents.call(match, events, false);
+          return;
+        }
         for (const e of events) {
           if (!e || typeof e.kind !== 'string') continue;
           if (e.kind === 'zone-capture') rankedWorld.captureZone(e.zone, e.team);
@@ -515,7 +541,13 @@ export function runMatchCore(f, stageCache, task) {
       if (task.mode === 'turf') G.match.time = Math.max(0, task.durationSec - curSec);
 
       if (rankedWorld) rankedWorld.beforeActors(ranked, STEP);
-      for (let i = 0; i < 8; i++) bots[i].b.update(STEP);
+      for (let i = 0; i < 8; i++) {
+        bots[i].b._nativeTraversalHandled = false;
+        bots[i].b.update(STEP);
+        if (typeof f.stabilizeBotForm === 'function') {
+          f.stabilizeBotForm(bots[i].a, STEP, !!bots[i].b._nativeTraversalHandled);
+        }
+      }
       for (let i = 0; i < 8; i++) bots[i].a.update(STEP);
       G.projectiles.update(STEP);
       G.paint.advanceSimulation(STEP);
@@ -557,6 +589,7 @@ export function runMatchCore(f, stageCache, task) {
     checkRoster();
   } finally {
     rankedWorld?.dispose?.();
+    rankedEffects?.dispose?.();
   }
 
   const teamOwnedCells = [0, 1].map((t) => Number(G.paint.counts?.[t] ?? 0));
@@ -645,7 +678,13 @@ export async function runMatchTraced(f, stageCache, task) {
       if (typeof tracer.beforeTick === 'function') tracer.beforeTick(tick, curSec);
 
       if (rankedWorld) rankedWorld.beforeActors(ranked, STEP);
-      for (let i = 0; i < 8; i++) bots[i].b.update(STEP);
+      for (let i = 0; i < 8; i++) {
+        bots[i].b._nativeTraversalHandled = false;
+        bots[i].b.update(STEP);
+        if (typeof f.stabilizeBotForm === 'function') {
+          f.stabilizeBotForm(bots[i].a, STEP, !!bots[i].b._nativeTraversalHandled);
+        }
+      }
       for (let i = 0; i < 8; i++) bots[i].a.update(STEP);
       G.projectiles.update(STEP);
       G.paint.advanceSimulation(STEP);
@@ -688,6 +727,7 @@ export async function runMatchTraced(f, stageCache, task) {
     if (typeof detachTracer === 'function') detachTracer();
     if (typeof paint.setTracer === 'function') paint.setTracer(null);
     rankedWorld?.dispose?.();
+    rankedEffects?.dispose?.();
     traceSummary = typeof tracer.finalize === 'function' ? tracer.finalize() : null;
   }
   const traceActors = traceSummary?.actors ?? null;
@@ -754,16 +794,25 @@ function takeNextStageAwareTask(pending, preferredStageId) {
   return pending.shift();
 }
 
-async function runDynamicWorkerPool(repo, tasks, numWorkers, trace) {
+function sanitizedWorkerEnv() {
+  const env = { ...process.env };
+  delete env.INKWAVE_BUILT_SITE;
+  delete env.INKWAVE_UPSTREAM_SOURCE;
+  return env;
+}
+
+async function runDynamicWorkerPool(repo, tasks, numWorkers, trace, { warmupStages = false } = {}) {
   const pending = [...tasks];
   const results = [];
   const workerCount = Math.min(numWorkers, tasks.length);
+  const uniqueStages = warmupStages ? [...new Set(tasks.map((t) => t.stageId ?? t.stage))] : [];
 
   await Promise.all(
     Array.from({ length: workerCount }, () => new Promise((resolve, reject) => {
       const w = new Worker(__filename, {
-        workerData: { repo, trace },
+        workerData: { repo, trace, warmupStages: uniqueStages },
         execArgv: ['--experimental-vm-modules'],
+        env: sanitizedWorkerEnv(),
       });
       let lastStageId = null;
       const dispatchNext = () => {
@@ -812,51 +861,106 @@ async function runAbbaCpu(opts, tasks) {
 
   const legResults = [];
   for (const entry of order) {
-    const matches = await runDynamicWorkerPool(entry.repo, tasks, 1, false);
-    const steadyMatches = matches.filter((m) => !m.stageCold);
-    const coldFallbackUsed = steadyMatches.length === 0;
-    const sample = coldFallbackUsed ? matches : steadyMatches;
-    const wallMsPerTick = sample.map((m) => m.msPerTick);
-    const cpuAuxMsPerTick = sample.map((m) => m.cpuAuxMsPerTick);
+    const matches = await runDynamicWorkerPool(entry.repo, tasks, 1, false, { warmupStages: true });
+    const wallMsPerTick = matches.map((m) => m.msPerTick);
+    const cpuAuxMsPerTick = matches.map((m) => m.cpuAuxMsPerTick);
     legResults.push({
       leg: entry.leg,
       side: entry.side,
       repo: entry.repo,
       ...sourceIdentity(entry.repo),
       totalMatches: matches.length,
-      excludedColdStageMatches: coldFallbackUsed ? 0 : matches.length - steadyMatches.length,
-      coldFallbackUsed,
+      excludedColdStageMatches: 0,
+      coldFallbackUsed: false,
       steadyWallMsPerTick: summarizeTimings(wallMsPerTick),
       steadyCpuAuxMsPerTick: summarizeTimings(cpuAuxMsPerTick),
       matches,
     });
   }
 
-  const sideSamples = (side, key) => legResults
-    .filter((l) => l.side === side)
-    .flatMap((l) => (l.matches.filter((m) => !m.stageCold).length ? l.matches.filter((m) => !m.stageCold) : l.matches).map((m) => m[key]));
+  const sideMatches = (side) => legResults.filter((l) => l.side === side).flatMap((l) => l.matches);
+  const ticksWeightedMean = (arr, key) => {
+    let wSum = 0;
+    let tSum = 0;
+    for (const m of arr) {
+      const t = Number(m.ticksRun) || 0;
+      const v = Number(m[key]);
+      if (t > 0 && Number.isFinite(v)) { wSum += v * t; tSum += t; }
+    }
+    return tSum > 0 ? round4(wSum / tSum) : 0;
+  };
 
-  const summaryA = summarizeTimings(sideSamples('A', 'msPerTick'));
-  const summaryB = summarizeTimings(sideSamples('B', 'msPerTick'));
-  const cpuAuxA = summarizeTimings(sideSamples('A', 'cpuAuxMsPerTick'));
-  const cpuAuxB = summarizeTimings(sideSamples('B', 'cpuAuxMsPerTick'));
+  const matchesA = sideMatches('A');
+  const matchesB = sideMatches('B');
+  const summaryA = summarizeTimings(matchesA.map((m) => m.msPerTick));
+  const summaryB = summarizeTimings(matchesB.map((m) => m.msPerTick));
+  const cpuAuxA = summarizeTimings(matchesA.map((m) => m.cpuAuxMsPerTick));
+  const cpuAuxB = summarizeTimings(matchesB.map((m) => m.cpuAuxMsPerTick));
+
+  const weightedWallA = ticksWeightedMean(matchesA, 'msPerTick');
+  const weightedWallB = ticksWeightedMean(matchesB, 'msPerTick');
+  const weightedCpuA = ticksWeightedMean(matchesA, 'cpuAuxMsPerTick');
+  const weightedCpuB = ticksWeightedMean(matchesB, 'cpuAuxMsPerTick');
+
+  const modes = [...new Set(tasks.map((t) => t.mode))].sort();
+  const byMode = {};
+  for (const mode of modes) {
+    const mA = matchesA.filter((m) => m.mode === mode);
+    const mB = matchesB.filter((m) => m.mode === mode);
+    const wA = ticksWeightedMean(mA, 'msPerTick');
+    const wB = ticksWeightedMean(mB, 'msPerTick');
+    const cA = ticksWeightedMean(mA, 'cpuAuxMsPerTick');
+    const cB = ticksWeightedMean(mB, 'cpuAuxMsPerTick');
+    byMode[mode] = {
+      matchesPerSide: mA.length,
+      wallMsPerTickA: wA,
+      wallMsPerTickB: wB,
+      deltaWallMsPerTick: round4(wB - wA),
+      deltaWallPct: wA > 0 ? round2(((wB - wA) / wA) * 100) : null,
+      cpuAuxMsPerTickA: cA,
+      cpuAuxMsPerTickB: cB,
+      deltaCpuAuxMsPerTick: round4(cB - cA),
+      deltaCpuAuxPct: cA > 0 ? round2(((cB - cA) / cA) * 100) : null,
+    };
+  }
 
   return {
-    protocol: 'ABBA (workers=1, trace=false, bootEngine & cold stageCache excluded)',
+    protocol: 'ABBA (workers=1, trace=false, explicit stageCache warmup per leg, zero modes dropped)',
     abbaRounds: opts.abbaRounds,
-    repoA: { path: opts.repoA, ...sourceIdentity(opts.repoA), wallMsPerTick: summaryA, cpuAuxMsPerTick: cpuAuxA },
-    repoB: { path: opts.repoB, ...sourceIdentity(opts.repoB), wallMsPerTick: summaryB, cpuAuxMsPerTick: cpuAuxB },
-    deltaMsPerTick: round4(summaryB.mean - summaryA.mean),
-    deltaPct: summaryA.mean > 0 ? round2(((summaryB.mean - summaryA.mean) / summaryA.mean) * 100) : null,
+    repoA: { path: opts.repoA, ...sourceIdentity(opts.repoA), wallMsPerTick: summaryA, cpuAuxMsPerTick: cpuAuxA, ticksWeightedWallMsPerTick: weightedWallA, ticksWeightedCpuAuxMsPerTick: weightedCpuA },
+    repoB: { path: opts.repoB, ...sourceIdentity(opts.repoB), wallMsPerTick: summaryB, cpuAuxMsPerTick: cpuAuxB, ticksWeightedWallMsPerTick: weightedWallB, ticksWeightedCpuAuxMsPerTick: weightedCpuB },
+    deltaMsPerTick: round4(weightedWallB - weightedWallA),
+    deltaPct: weightedWallA > 0 ? round2(((weightedWallB - weightedWallA) / weightedWallA) * 100) : null,
+    deltaCpuAuxMsPerTick: round4(weightedCpuB - weightedCpuA),
+    deltaCpuAuxPct: weightedCpuA > 0 ? round2(((weightedCpuB - weightedCpuA) / weightedCpuA) * 100) : null,
+    byMode,
     legs: legResults,
   };
 }
 
-function buildMeta(opts, totalWallSec) {
+function computeHarnessBundleSha256() {
+  const hash = createHash('sha256');
+  const files = [
+    __filename,
+    path.join(path.dirname(__filename), 'lib/bot-validation-cohorts.mjs'),
+    path.join(path.dirname(__filename), 'lib/bot-validation-stats.mjs'),
+    path.join(path.dirname(__filename), 'lib/bot-trace.mjs'),
+  ];
+  for (const file of files) {
+    if (fs.existsSync(file)) {
+      hash.update(path.basename(file));
+      hash.update(fs.readFileSync(file));
+    }
+  }
+  return hash.digest('hex');
+}
+
+function buildMeta(opts, totalWallSec, seedNamespace = null) {
   return {
     command: process.argv.join(' '),
     ...sourceIdentity(opts.repo),
     harnessSha256: createHash('sha256').update(fs.readFileSync(__filename)).digest('hex'),
+    harnessBundleSha256: computeHarnessBundleSha256(),
     nodeVersion: process.version,
     platform: `${process.platform}-${process.arch}`,
     cpuCount: os.cpus().length,
@@ -864,7 +968,9 @@ function buildMeta(opts, totalWallSec) {
     mode: opts.mode,
     cohort: opts.cohort,
     split: opts.split,
-    appearances: opts.appearances,
+    seedNamespace,
+    appearances: opts.cohort === 'ranked' ? null : opts.appearances,
+    rankedPairsPerMode: opts.cohort === 'ranked' ? opts.rankedPairs : null,
     pairing: opts.pairing,
     durationSec: opts.seconds,
     zonesDurationSec: opts.zonesSeconds,
@@ -884,12 +990,14 @@ export async function runBench(opts) {
   const weapons = await readWeaponCatalog(opts.repo);
   let tasks;
   let targetWeaponIds = null;
+  const seedNamespace = cohortsMod.resolveNamespace(opts.split, opts.holdoutNamespace);
   if (opts.cohort === 'weak17') {
     tasks = cohortsMod.buildWeak17PairedSchedule({
       appearancesPerWeapon: opts.appearances,
       split: opts.split,
       durationSec: opts.seconds,
       pairingMode: opts.pairing,
+      holdoutNamespace: opts.holdoutNamespace,
     });
     targetWeaponIds = cohortsMod.WEAK_17_2088_IDS;
   } else if (opts.cohort === 'catalog') {
@@ -898,12 +1006,17 @@ export async function runBench(opts) {
       split: opts.split,
       durationSec: opts.seconds,
       rounds: Math.max(1, Math.round(opts.appearances / 2)),
+      holdoutNamespace: opts.holdoutNamespace,
     });
   } else if (opts.cohort === 'ranked') {
     tasks = cohortsMod.buildRankedSchedule({
       split: opts.split,
       durationSec: opts.seconds,
-    }).map(t => t.mode === 'zones' && opts.zonesSeconds != null ? {...t,durationSec:opts.zonesSeconds} : t);
+      modes: opts.modes || ['zones', 'tower', 'rainmaker', 'clams'],
+      stages: opts.stages || cohortsMod.FALLBACK_LAYOUTS,
+      pairsPerMode: opts.rankedPairs,
+      holdoutNamespace: opts.holdoutNamespace,
+    }).map((t) => (t.mode === 'zones' && opts.zonesSeconds != null ? { ...t, durationSec: opts.zonesSeconds } : t));
   } else {
     throw new Error(`Unsupported cohort: ${opts.cohort}`);
   }
@@ -913,9 +1026,13 @@ export async function runBench(opts) {
       split: opts.split,
       durationSec: opts.zonesSeconds ?? opts.seconds,
       modes: ['zones'],
+      pairsPerMode: 1,
+      holdoutNamespace: opts.holdoutNamespace,
     });
     tasks = turfSample ? [turfSample, rankedTasks[0]].filter(Boolean)
-      : tasks.filter((t,i,all) => all.findIndex(x => x.mode === t.mode) === i);
+      : tasks.filter((t, i, all) => all.findIndex((x) => x.mode === t.mode) === i);
+  } else {
+    cohortsMod.verifyScheduleIntegrity(tasks);
   }
   tasks = tasks.map((t) => ({ ...t, taskId: t.taskId ?? t.id, stageId: t.stageId ?? t.stage }));
 
@@ -925,7 +1042,7 @@ export async function runBench(opts) {
     const totalWallSec = round2((performance.now() - tAll) / 1000);
     payload = {
       schema: 1,
-      meta: buildMeta(opts, totalWallSec),
+      meta: buildMeta(opts, totalWallSec, seedNamespace),
       abba,
     };
   } else {
@@ -936,7 +1053,7 @@ export async function runBench(opts) {
       : null;
     payload = {
       schema: 1,
-      meta: buildMeta(opts, totalWallSec),
+      meta: buildMeta(opts, totalWallSec, seedNamespace),
       stats,
       matches,
     };
@@ -954,8 +1071,11 @@ export async function runBench(opts) {
 }
 
 if (!isMainThread) {
-  const { repo, trace } = workerData;
+  const { repo, trace, warmupStages = [] } = workerData;
   const { f, stageCache } = await bootEngine(repo);
+  for (const sid of warmupStages) {
+    getOrBuildStage(f, stageCache, sid);
+  }
   const runner = trace ? runMatchTraced : runMatchCore;
   parentPort.postMessage({ type: 'ready' });
   parentPort.on('message', async (msg) => {

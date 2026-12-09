@@ -7,9 +7,11 @@ import test from 'node:test';
 import {
   runCompare,
   runAblation,
+  runMultiAblation,
   renderMarkdownReport,
   MIN_PAIRS_FOR_CONCLUSIVE,
 } from '../benchmarks/bot-validation-ablation.mjs';
+import { clusterPairedBootstrap } from '../benchmarks/lib/bot-validation-stats.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ABLATION_CLI = path.resolve(__dirname, '../benchmarks/bot-validation-ablation.mjs');
@@ -17,6 +19,7 @@ const ABLATION_CLI = path.resolve(__dirname, '../benchmarks/bot-validation-ablat
 function makeMatch({
   taskId,
   blockId,
+  mode = 'turf',
   stageId,
   seed,
   durationSec = 90,
@@ -34,7 +37,7 @@ function makeMatch({
   return {
     id: taskId,
     blockId: blockId ?? taskId,
-    mode: 'turf',
+    mode,
     stage: stageId,
     seed,
     flip,
@@ -274,21 +277,30 @@ test('snapshot45 aggregation, msPerTick CPU, and missingWeapons are surfaced acc
     }),
   ];
 
-  // At 45s cand charger is +100, but by 90s cand charger falls behind (-50) -> flippedNegativeAt90s
-  const report = runCompare(
+  // Matched roster: at 45s cand charger is +100, by 90s cand charger falls behind (-50) -> flippedNegativeAt90s
+  const matched = runCompare(
+    makeSyntheticReceipt('base', mk(300, 600, 's3-brush-mini')),
+    makeSyntheticReceipt('cand', mk(400, 550, 's3-brush-mini')),
+    { seed: 55, iterations: 100 },
+  );
+
+  assert.equal(matched.baseSha, 'sha-base');
+  assert.equal(matched.overallCpuMs.candMean, 3.25);
+  assert.equal(matched.durationComparison.source, 'snapshot45');
+  assert.ok(matched.durationComparison.deltaTurf45s > 0);
+  assert.ok(matched.durationComparison.deltaTurf90s < 0);
+  assert.equal(matched.durationComparison.flippedNegativeAt90s, true);
+  assert.equal(matched.missingWeaponCount, 0);
+
+  // Mismatched roster: rejected by paired pairing check (durationComparison null) and surfaced in missingWeapons
+  const mismatched = runCompare(
     makeSyntheticReceipt('base', mk(300, 600, 's3-brush-mini')),
     makeSyntheticReceipt('cand', mk(400, 550, 's3-saber-heavy')),
     { seed: 55, iterations: 100 },
   );
-
-  assert.equal(report.baseSha, 'sha-base');
-  assert.equal(report.overallCpuMs.candMean, 3.25);
-  assert.equal(report.durationComparison.source, 'snapshot45');
-  assert.ok(report.durationComparison.deltaTurf45s > 0);
-  assert.ok(report.durationComparison.deltaTurf90s < 0);
-  assert.equal(report.durationComparison.flippedNegativeAt90s, true);
-  assert.equal(report.missingWeaponCount, 2);
-  assert.deepEqual(report.missingWeapons.map((m) => m.weaponId).sort(), ['s3-brush-mini', 's3-saber-heavy']);
+  assert.equal(mismatched.durationComparison, null);
+  assert.equal(mismatched.missingWeaponCount, 2);
+  assert.deepEqual(mismatched.missingWeapons.map((m) => m.weaponId).sort(), ['s3-brush-mini', 's3-saber-heavy']);
 });
 
 test('CLI --mode compare writes non-empty JSON, multi-row CSV, and Markdown files', () => {
@@ -402,4 +414,107 @@ test('one common completed ranked block is insufficient for a win-rate confidenc
   assert.equal(w.deltaWinRate.ciLow,null);
   assert.equal(w.deltaWinRate.ciHigh,null);
   assert.deepEqual(w.winSampleAdequacy,{blockCount:1,inconclusive:true});
+});
+
+test('ranked 4-mode stratification emits per-mode 95% CIs and explicit 32-pair shortfall', () => {
+  const modes = ['zones', 'tower', 'rainmaker', 'clams'];
+  const stages = ['tidewater', 'kelpline', 'halyard', 'cargo', 'scorch'];
+  const mk = (bonusZones) => {
+    const out = [];
+    let idx = 0;
+    for (const mode of modes) {
+      for (const stage of stages) {
+        const bonus = mode === 'zones' ? bonusZones : 0;
+        for (const flip of [0, 1]) {
+          out.push(makeMatch({
+            taskId: `r_${mode}_${idx}_f${flip}`,
+            blockId: `r_${mode}_${idx}`,
+            mode,
+            stageId: stage,
+            seed: 5000 + idx,
+            flip,
+            durationSec: 90,
+            team0Bots: [
+              { weaponId: 'shooter', engineStatsTurf: 1000, splats: 2, deaths: 2 },
+              { weaponId: 'charger', engineStatsTurf: 500 + bonus, splats: 2, deaths: 1 },
+            ],
+            team1Bots: [
+              { weaponId: 'shooter', engineStatsTurf: 1000, splats: 2, deaths: 2 },
+              { weaponId: 's3-brush-normal', engineStatsTurf: 600 + bonus, splats: 1, deaths: 2 },
+            ],
+          }));
+        }
+        idx++;
+      }
+    }
+    return out;
+  };
+  const report = runCompare(makeSyntheticReceipt('base', mk(0)), makeSyntheticReceipt('cand', mk(120)), { seed: 77, iterations: 200 });
+  assert.equal(report.verdict, 'inconclusive');
+  for (const m of modes) {
+    assert.equal(report.byMode[m].observedPairs, 5);
+    assert.equal(report.byMode[m].targetPairs, 32);
+    assert.equal(report.byMode[m].shortfall, 27);
+  }
+  assert.equal(report.referenceSeparation.externalReference.source, 'stat.ink');
+  assert.equal(report.referenceSeparation.externalReference.status, 'unpinned_in_repo');
+});
+
+test('verdict reports regressed before denominator_contaminated and zero-iteration bootstrap is non-significant', () => {
+  const mk = (shooterTurf, chargerTurf) => Array.from({ length: 18 }, (_, i) => [0, 1].map((flip) => makeMatch({
+    taskId: `v_${i}_f${flip}`,
+    blockId: `v_${i}`,
+    stageId: ['tidewater', 'kelpline', 'halyard', 'cargo', 'scorch'][i % 5],
+    seed: 9000 + i,
+    flip,
+    durationSec: 90,
+    team0Bots: [
+      { weaponId: 'shooter', engineStatsTurf: shooterTurf, splats: 2, deaths: 2 },
+      { weaponId: 'charger', engineStatsTurf: chargerTurf, splats: 2, deaths: 2 },
+    ],
+    team1Bots: [
+      { weaponId: 'shooter', engineStatsTurf: shooterTurf, splats: 2, deaths: 2 },
+      { weaponId: 's3-brush-mini', engineStatsTurf: chargerTurf, splats: 2, deaths: 2 },
+    ],
+  }))).flat();
+
+  const reg = runCompare(makeSyntheticReceipt('base', mk(1000, 600)), makeSyntheticReceipt('cand', mk(940, 450)), { seed: 11, iterations: 200 });
+  assert.equal(reg.diagnosticVerdict, 'regressed');
+  assert.equal(reg.verdict, 'regressed');
+
+  const zeroBoot = clusterPairedBootstrap(mk(1000, 600), mk(1000, 700), { iterations: 0 });
+  assert.equal(zeroBoot.cohort.deltaTurf.ciLow, null);
+  assert.equal(zeroBoot.cohort.deltaTurf.significantPositive, false);
+});
+
+test('runMultiAblation computes N-way interaction and rejects zero-gain PRs', () => {
+  const mk = (chargerTurf) => Array.from({ length: 18 }, (_, i) => [0, 1].map((flip) => makeMatch({
+    taskId: `m_${i}_f${flip}`,
+    blockId: `m_${i}`,
+    stageId: ['tidewater', 'kelpline', 'halyard', 'cargo', 'scorch'][i % 5],
+    seed: 12000 + i,
+    flip,
+    durationSec: 90,
+    team0Bots: [
+      { weaponId: 'shooter', engineStatsTurf: 1000, splats: 2, deaths: 2 },
+      { weaponId: 'charger', engineStatsTurf: chargerTurf, splats: 2, deaths: 2 },
+    ],
+    team1Bots: [
+      { weaponId: 'shooter', engineStatsTurf: 1000, splats: 2, deaths: 2 },
+      { weaponId: 's3-brush-mini', engineStatsTurf: chargerTurf, splats: 2, deaths: 2 },
+    ],
+  }))).flat();
+
+  const res = runMultiAblation({
+    base: makeSyntheticReceipt('base', mk(500)),
+    singles: [
+      { id: 'prA', receipt: makeSyntheticReceipt('prA', mk(560)) },
+      { id: 'prNoGain', receipt: makeSyntheticReceipt('prNoGain', mk(500)) },
+    ],
+    composite: { id: 'prA+prNoGain', receipt: makeSyntheticReceipt('comp', mk(530)) },
+    seed: 19,
+    iterations: 200,
+  });
+  assert.equal(res.singles[1].adoptDecision, 'reject_no_gain');
+  assert.equal(res.interaction.negativeInterference, true);
 });

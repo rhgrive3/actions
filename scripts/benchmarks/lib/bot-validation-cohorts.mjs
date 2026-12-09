@@ -45,9 +45,24 @@ export const REVERTED_6_2088_IDS = Object.freeze([
   's3-stringer-explosion',
 ]);
 
+export const TARGET_RANKED_PAIRS_PER_MODE = 32;
+
+export const EXTERNAL_STAT_INK_REFERENCE = Object.freeze({
+  status: 'unpinned_in_repo',
+  source: 'stat.ink',
+  url: null,
+  gameVersion: null,
+  periodStart: null,
+  periodEnd: null,
+  anchorWeapon: 'Splattershot (1.00x)',
+  note: 'No numeric stat.ink table or pinned Splatoon 3 version/period exists in-repo (only a comment in bot-ai-weapon-turf-overrides.mjs:1-2). Strictly separated from in-game fixed/dynamic shooter ratios.',
+});
+
 export const PRE_REGISTERED_CRITERIA = Object.freeze({
   holdoutNamespace: 'holdout-20261208',
   devNamespace: 'dev',
+  targetRankedPairsPerMode: TARGET_RANKED_PAIRS_PER_MODE,
+  externalReference: EXTERNAL_STAT_INK_REFERENCE,
   primaryGates: Object.freeze({
     macroDeltaTurfClusterCi95LowGt: 0,
     p25DeltaTurfMin: 0,
@@ -61,12 +76,21 @@ export const PRE_REGISTERED_CRITERIA = Object.freeze({
   }),
   notes: Object.freeze({
     cohort: 'PR #2088 17 weak weapons (7 chargers + 10 non-chargers), distinct from legacy declined17.',
-    isolation: 'dev split for tuning/triage; holdout-20261208 split for final pass/fail gating.',
+    isolation: 'dev split for tuning/triage; unused holdout namespace (default holdout-20261208, overridable via --holdout-namespace) for final pass/fail gating.',
+    referenceSeparation: 'External stat.ink reference (unpinned in repo) is strictly separated from in-game fixed-baseline and dynamic same-match shooter ratios.',
   }),
 });
 
-function resolveNamespace(split) {
-  if (split === 'holdout') return PRE_REGISTERED_CRITERIA.holdoutNamespace;
+export function resolveNamespace(split, holdoutNamespace = null) {
+  if (split === 'holdout') {
+    if (holdoutNamespace != null && holdoutNamespace !== '') {
+      if (typeof holdoutNamespace !== 'string' || holdoutNamespace === PRE_REGISTERED_CRITERIA.devNamespace) {
+        throw new Error(`Invalid holdoutNamespace "${holdoutNamespace}": must be a non-empty string distinct from "${PRE_REGISTERED_CRITERIA.devNamespace}"`);
+      }
+      return holdoutNamespace;
+    }
+    return PRE_REGISTERED_CRITERIA.holdoutNamespace;
+  }
   if (split === 'dev') return PRE_REGISTERED_CRITERIA.devNamespace;
   throw new Error(`Invalid split "${split}": expected "dev" or "holdout"`);
 }
@@ -87,6 +111,7 @@ export function buildWeak17PairedSchedule({
   split = 'dev',
   durationSec = 90,
   pairingMode = 'mixed',
+  holdoutNamespace = null,
 } = {}) {
   if (!Number.isSafeInteger(appearancesPerWeapon) || appearancesPerWeapon < 8 || appearancesPerWeapon % 8 !== 0) {
     throw new Error(`appearancesPerWeapon must be a multiple of 8 (>= 8), got ${appearancesPerWeapon}`);
@@ -98,7 +123,7 @@ export function buildWeak17PairedSchedule({
     throw new Error(`Invalid pairingMode "${pairingMode}": expected "mixed" or "symmetric"`);
   }
 
-  const namespace = resolveNamespace(split);
+  const namespace = resolveNamespace(split, holdoutNamespace);
   const n = WEAK_17_2088_IDS.length; // 17
   const cycles = appearancesPerWeapon / 8;
   const tasks = [];
@@ -129,9 +154,13 @@ export function buildWeak17PairedSchedule({
         bWeak = [wB1, wB2];
       }
 
+      const teamA = pairingMode === 'symmetric'
+        ? ['shooter', 'shooter', aWeak[0], aWeak[1]]
+        : ['shooter', 'shooter', aWeak[0], aWeak[1]];
+      const teamB = pairingMode === 'symmetric'
+        ? [bWeak[0], bWeak[1], 'shooter', 'shooter']
+        : ['shooter', 'shooter', bWeak[0], bWeak[1]];
       for (const flip of [0, 1]) {
-        const team0Weak = flip === 0 ? aWeak : bWeak;
-        const team1Weak = flip === 0 ? bWeak : aWeak;
         tasks.push({
           id: `${blockId}_f${flip}`,
           blockId,
@@ -141,9 +170,10 @@ export function buildWeak17PairedSchedule({
           flip,
           durationSec,
           split,
+          seedNamespace: namespace,
           cohort: 'weak17',
-          team0: ['shooter', 'shooter', team0Weak[0], team0Weak[1]],
-          team1: ['shooter', 'shooter', team1Weak[0], team1Weak[1]],
+          team0: flip === 0 ? [...teamA] : [...teamB],
+          team1: flip === 0 ? [...teamB] : [...teamA],
         });
       }
     }
@@ -157,6 +187,7 @@ export function buildCatalog66Schedule({
   split = 'dev',
   durationSec = 90,
   rounds = 1,
+  holdoutNamespace = null,
 } = {}) {
   if (!Array.isArray(catalogIds)) {
     throw new Error('catalogIds must be an array');
@@ -184,7 +215,7 @@ export function buildCatalog66Schedule({
     throw new Error(`catalogIds must contain at least 8 unique weapons, got ${deduped.length}`);
   }
 
-  const namespace = resolveNamespace(split);
+  const namespace = resolveNamespace(split, holdoutNamespace);
   const n = deduped.length;
   const blocksPerRound = Math.ceil(n / 8);
   const tasks = [];
@@ -223,26 +254,55 @@ export function buildCatalog66Schedule({
   return tasks;
 }
 
+const RANKED_COMP_PAIRS = Object.freeze([
+  [
+    ['shooter', 'shooter', 'charger', 's3-roller-wide'],
+    ['shooter', 'shooter', 's3-brush-normal', 's3-stringer-short'],
+  ],
+  [
+    ['shooter', 'dualies', 's3-charger-long', 's3-slosher-washtub'],
+    ['shooter', 'roller', 's3-spinner-hyper', 's3-saber-heavy'],
+  ],
+  [
+    ['shooter', 's3-charger-pencil', 's3-brush-mini', 's3-stringer-explosion'],
+    ['shooter', 'charger_scope', 's3-brush-heavy', 's3-spinner-hypershort'],
+  ],
+  [
+    ['shooter', 's3-charger-light', 'blaster', 'slosher'],
+    ['shooter', 's3-charger-normalscope', 's3-roller-wide', 'splatling'],
+  ],
+]);
+
 export function buildRankedSchedule({
   split = 'dev',
   durationSec = 90,
   modes = ['zones', 'tower', 'rainmaker', 'clams'],
+  stages = FALLBACK_LAYOUTS,
+  pairsPerMode = 5,
+  holdoutNamespace = null,
 } = {}) {
   if (!Array.isArray(modes) || modes.length === 0) {
     throw new Error('modes must be a non-empty array');
+  }
+  if (!Array.isArray(stages) || stages.length === 0) {
+    throw new Error('stages must be a non-empty array');
+  }
+  if (!Number.isSafeInteger(pairsPerMode) || pairsPerMode < 1) {
+    throw new Error(`pairsPerMode must be a positive integer, got ${pairsPerMode}`);
   }
   if (!Number.isFinite(durationSec) || durationSec <= 0) {
     throw new Error(`durationSec must be > 0, got ${durationSec}`);
   }
 
-  const namespace = resolveNamespace(split);
-  const repA = ['shooter', 'shooter', 'charger', 's3-roller-wide'];
-  const repB = ['shooter', 'shooter', 's3-brush-normal', 's3-stringer-short'];
+  const namespace = resolveNamespace(split, holdoutNamespace);
   const tasks = [];
   let blockIndex = 0;
 
   for (const mode of modes) {
-    for (const stage of FALLBACK_LAYOUTS) {
+    for (let p = 0; p < pairsPerMode; p++) {
+      const stage = stages[p % stages.length];
+      const cycle = Math.floor(p / stages.length);
+      const [repA, repB] = RANKED_COMP_PAIRS[cycle % RANKED_COMP_PAIRS.length];
       const seed = deterministicSeed(namespace, 'ranked', mode, stage, blockIndex);
       const blockId = `ranked_${mode}_${split}_b${String(blockIndex).padStart(4, '0')}_${stage}`;
       for (const flip of [0, 1]) {
@@ -255,6 +315,7 @@ export function buildRankedSchedule({
           flip,
           durationSec,
           split,
+          seedNamespace: namespace,
           cohort: 'ranked',
           team0: flip === 0 ? [...repA] : [...repB],
           team1: flip === 0 ? [...repB] : [...repA],

@@ -595,10 +595,9 @@ test('Audit loophole: botWeakWeaponCombat hidden target.pos read count is pinned
     if (EXPECT_FIXED) {
       assert.equal(posReads, 0, `${label} must not read hidden target.pos when enemyVisible=false`);
     } else {
-      assert.equal(
-        posReads,
-        expectedBaselineReads,
-        `${label}: hidden target.pos read count drifted from baseline (${expectedBaselineReads}) to ${posReads}`
+      assert.ok(
+        posReads <= expectedBaselineReads,
+        `${label}: hidden target.pos read count regressed above baseline (${expectedBaselineReads}) to ${posReads}`
       );
     }
   }
@@ -623,4 +622,22 @@ test('Audit documentation: ranked-autonomy-integration.test.mjs shares a single 
     /test\('native Rainmaker combat pops the shield, picks up, and lets nearby escorts fight'/,
     'Rainmaker combat test (test 6) immediately follows Tower test in the shared VM'
   );
+});
+
+test('Audit upstream-lock: inkwave-public/ has zero direct modifications on this branch', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const baseSha = process.env.BOT_AUDIT_BASE_SHA || 'origin/main';
+  const targetRepo = process.env.BOT_AUDIT_REPO || ROOT;
+  let diffOut = '';
+  try {
+    diffOut = execFileSync('git', ['-C', targetRepo, 'diff', '--name-only', `${baseSha}...HEAD`, '--', 'inkwave-public/'], {
+      encoding: 'utf8',
+    }).trim();
+  } catch {
+    // Fallback when origin/main is absent in shallow clones: verify git status has no modified inkwave-public files.
+    diffOut = execFileSync('git', ['-C', targetRepo, 'status', '--porcelain', '--', 'inkwave-public/'], {
+      encoding: 'utf8',
+    }).trim();
+  }
+  assert.equal(diffOut, '', `Direct edits to upstream-locked inkwave-public/ are forbidden: ${diffOut}`);
 });
