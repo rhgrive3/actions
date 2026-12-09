@@ -192,7 +192,7 @@ export function scoreCoverSpot(G, actor, threatPos, px, py, pz, isHide, edgeDama
   if (level && typeof level.groundHeight === 'function') {
     const backY = level.groundHeight(px - tx * 1.5, pz - tz * 1.5, gy + 0.6);
     const backSafe = Number.isFinite(backY) && backY !== -Infinity && backY >= fdy && Math.abs(backY - gy) <= 1.2;
-    score += backSafe ? 1.5 : -2.2;
+    score += backSafe ? 1.5 : -8.0;
     // Also check outward water margin (0.85m further from actor-threat axis)
     const adx = px - actor.pos.x;
     const adz = pz - actor.pos.z;
