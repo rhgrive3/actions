@@ -148,14 +148,17 @@ function buildStageVariance(baseAgg, candAgg) {
   };
 }
 
-function buildDurationComparison(baseReceipt, candReceipt, baseAgg, candAgg) {
+function buildDurationComparison(baseReceipt, candReceipt, baseAgg, candAgg, targetWeaponIds) {
+  const eligible = m => m.durationSec === 90 && m.ticksRun >= 5400 && m.snapshot45;
+  const completeSnapshots = baseReceipt.matches.length > 0 && candReceipt.matches.length > 0
+    && baseReceipt.matches.every(eligible) && candReceipt.matches.every(eligible);
   // 1) Embedded 45s midpoint snapshots inside 90s matches
   const base45 = baseAgg.weapons.map((w) => w.turf45Mean).filter(Number.isFinite);
   const cand45 = candAgg.weapons.map((w) => w.turf45Mean).filter(Number.isFinite);
   const base90 = baseAgg.weapons.filter((w) => Number.isFinite(w.turf45Mean)).map((w) => w.turfMean);
   const cand90 = candAgg.weapons.filter((w) => Number.isFinite(w.turf45Mean)).map((w) => w.turfMean);
 
-  if (base45.length > 0 && cand45.length > 0) {
+  if (completeSnapshots && base45.length > 0 && cand45.length > 0) {
     const d45 = round2(mean(cand45) - mean(base45));
     const d90 = round2(mean(cand90) - mean(base90));
     const baseGain = mean(baseAgg.weapons.map((w) => w.turf45to90DeltaMean).filter(Number.isFinite));
@@ -172,9 +175,9 @@ function buildDurationComparison(baseReceipt, candReceipt, baseAgg, candAgg) {
 
   // 2) Separate 45s and 90s matches in the same receipts
   const splitMean = (receipt, dur) => {
-    const ms = receipt.matches.filter((m) => m.durationSec === dur);
+    const ms = receipt.matches.filter((m) => m.durationSec === dur && m.ticksRun >= dur * 60);
     if (!ms.length) return null;
-    const turfs = ms.flatMap((m) => m.actors.map((a) => a.engineStatsTurf));
+    const turfs = ms.flatMap((m) => m.actors.filter(a => !targetWeaponIds || targetWeaponIds.includes(a.weaponId)).map((a) => a.engineStatsTurf));
     return mean(turfs);
   };
   const b45 = splitMean(baseReceipt, 45);
@@ -364,13 +367,8 @@ export function runCompare(arg1, arg2, arg3 = {}) {
     deltaTurfPctP50: round4(quantile(turfPctDeltas, 0.5)),
   };
 
-  const full90 = r => ({...r, matches: r.matches.filter(m => m.durationSec === 90 && m.ticksRun >= 5400 && m.snapshot45)});
-  const b90 = full90(baseReceipt), c90 = full90(candReceipt);
-  const durationComparison = b90.matches.length && c90.matches.length
-    && b90.matches.length === baseReceipt.matches.length
-    && c90.matches.length === candReceipt.matches.length && !libBoot.missingPairCount
-    ? buildDurationComparison(b90, c90, baseAgg, candAgg)
-    : { source: 'unavailable', reason: 'requires corresponding complete 45s and 90s observations' };
+  const durationComparison = libBoot.missingPairCount ? null
+    : buildDurationComparison(baseReceipt, candReceipt, baseAgg, candAgg, targetWeaponIds);
   const stageVariance = buildStageVariance(baseAgg, candAgg);
 
   const cohortBoot = libBoot.cohort;
