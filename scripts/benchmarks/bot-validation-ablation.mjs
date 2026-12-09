@@ -207,7 +207,7 @@ function buildDurationComparison(baseReceipt, candReceipt, baseAgg, candAgg, tar
  * Supports both `runCompare(baseReceipt, candReceipt, opts)` and
  * `runCompare({ basePath, candPath, base, cand, outJson, outCsv, outMd, ... })`.
  */
-function validateAndExtractAbbaCpu(abbaCpu, { baseReceipt, candReceipt, baseCohort, baseModes, thresholdPct }) {
+function validateAndExtractAbbaCpu(abbaCpu, { baseReceipt, candReceipt, baseRaw = null, candRaw = null, baseCohort, baseModes, thresholdPct }) {
   const audit = {
     provided: Boolean(abbaCpu),
     valid: false,
@@ -320,6 +320,41 @@ function validateAndExtractAbbaCpu(abbaCpu, { baseReceipt, candReceipt, baseCoho
         audit.errors.push(`missing_mode_coverage:${m}`);
       }
     }
+    for (const [m, entry] of Object.entries(byMode)) {
+      if (Number(entry?.matchesPerSide) > 0 && !baseModes.includes(m)) {
+        audit.errors.push(`extra_mode_in_abba:${m}`);
+      }
+    }
+  }
+
+  const baseScheduleVersion = baseRaw?.meta?.scheduleVersion ?? (baseCohort === 'ranked' ? 1 : null);
+  const candScheduleVersion = candRaw?.meta?.scheduleVersion ?? (baseCohort === 'ranked' ? 1 : null);
+  const expectedScheduleVersion = baseScheduleVersion ?? candScheduleVersion;
+  if (expectedScheduleVersion !== null) {
+    const abbaScheduleVersion = meta.scheduleVersion ?? null;
+    if (abbaScheduleVersion !== expectedScheduleVersion) {
+      audit.errors.push(`schedule_version_mismatch:${abbaScheduleVersion ?? 'missing'}!=${expectedScheduleVersion}`);
+    }
+  }
+
+  const baseHarnessSha = typeof baseRaw?.meta?.harnessBundleSha256 === 'string' && baseRaw.meta.harnessBundleSha256.trim().length > 0
+    ? baseRaw.meta.harnessBundleSha256.trim()
+    : null;
+  const candHarnessSha = typeof candRaw?.meta?.harnessBundleSha256 === 'string' && candRaw.meta.harnessBundleSha256.trim().length > 0
+    ? candRaw.meta.harnessBundleSha256.trim()
+    : null;
+  if (baseHarnessSha && candHarnessSha && baseHarnessSha !== candHarnessSha) {
+    audit.errors.push('comparison_harness_bundle_sha_mismatch');
+  } else {
+    const expectedHarnessSha = baseHarnessSha ?? candHarnessSha;
+    if (expectedHarnessSha) {
+      const abbaHarnessSha = typeof meta.harnessBundleSha256 === 'string' && meta.harnessBundleSha256.trim().length > 0
+        ? meta.harnessBundleSha256.trim()
+        : null;
+      if (abbaHarnessSha !== expectedHarnessSha) {
+        audit.errors.push(`harness_bundle_sha_mismatch:${abbaHarnessSha ?? 'missing'}!=${expectedHarnessSha}`);
+      }
+    }
   }
 
   if (audit.errors.length === 0) {
@@ -411,6 +446,9 @@ function resolveHeadToHeadCandTeam(m, baseSha, candSha) {
     return { candTeam: null, error: 'candTeam_teamRevisions_mismatch' };
   }
   const finalTeam = candTeamVal ?? derived ?? (m.baseTeam === 0 || m.baseTeam === 1 ? 1 - m.baseTeam : null);
+  if (finalTeam !== null && m.baseTeam !== undefined && m.baseTeam !== null && m.baseTeam !== 1 - finalTeam) {
+    return { candTeam: null, error: 'baseTeam_candTeam_conflict' };
+  }
   return finalTeam === null
     ? { candTeam: null, error: 'missing_candTeam_and_teamRevisions' }
     : { candTeam: finalTeam, error: null };
@@ -1081,14 +1119,51 @@ export function runCompare(arg1, arg2, arg3 = {}) {
   const crossesZero = ciLow !== null && ciHigh !== null && ciLow <= 0 && ciHigh >= 0;
   const libInconclusive = Boolean(cohortBoot?.sampleAdequacy?.inconclusive);
 
+  // Keep full-match baseAgg/candAgg for diagnostics, but exclude diagnostic-only
+  // single-match blocks from verdict & admission gates when present.
+  let gateBaseAgg = baseAgg;
+  let gateCandAgg = candAgg;
+  let gateDeltaTurfP25 = quantiles.deltaTurfP25;
+  let gateDenominatorShifted = denominatorShifted;
+  if ((libBoot.diagnosticOnlyBlockCount ?? 0) > 0 && Array.isArray(libBoot.pairedBlockIds) && libBoot.pairedBlockIds.length > 0) {
+    const pairedIdSet = new Set(libBoot.pairedBlockIds);
+    const pairedBaseMatches = baseReceipt.matches.filter((m) => pairedIdSet.has(String(m.blockId ?? m.id)));
+    const pairedCandMatches = candReceipt.matches.filter((m) => pairedIdSet.has(String(m.blockId ?? m.id)));
+    gateBaseAgg = aggregateRunMetrics(pairedBaseMatches, { targetWeaponIds });
+    gateCandAgg = aggregateRunMetrics(pairedCandMatches, {
+      fixedShooterByStage: gateBaseAgg.summary.shooterAnchorByStage,
+      targetWeaponIds,
+    });
+    const pBaseShooter = gateBaseAgg.summary.shooterAnchorTurfMean;
+    const pCandShooter = gateCandAgg.summary.shooterAnchorTurfMean;
+    const pShooterDeltaPct = (pBaseShooter && pCandShooter && pBaseShooter > 0)
+      ? round4(((pCandShooter - pBaseShooter) / pBaseShooter) * 100)
+      : (Number.isFinite(libBoot?.cohort?.deltaShooterAnchorTurf?.pct) ? round4(libBoot.cohort.deltaShooterAnchorTurf.pct) : null);
+    gateDenominatorShifted = Boolean(
+      libBoot?.cohort?.deltaShooterAnchorTurf?.denominatorShifted
+      || (pShooterDeltaPct !== null && Math.abs(pShooterDeltaPct) > DENOM_SHIFT_THRESHOLD_PCT),
+    );
+    const pWeaponIds = [...new Set([...Object.keys(gateBaseAgg.byWeapon), ...Object.keys(gateCandAgg.byWeapon)])];
+    const pTurfDeltas = [];
+    for (const wid of pWeaponIds) {
+      const bw = gateBaseAgg.byWeapon[wid];
+      const cw = gateCandAgg.byWeapon[wid];
+      if (bw && cw && bw.appearances > 0 && cw.appearances > 0) {
+        pTurfDeltas.push(round2(cw.turfMean - bw.turfMean));
+      }
+    }
+    pTurfDeltas.sort((a, b) => a - b);
+    gateDeltaTurfP25 = round2(quantile(pTurfDeltas, 0.25));
+  }
+
   let verdict = 'inconclusive';
   if (libBoot.missingPairCount > 0 || !hasEnoughPairs || crossesZero || libInconclusive || ciLow === null) {
     verdict = 'inconclusive';
   } else if (ciHigh < 0) {
     verdict = 'regressed';
-  } else if (denominatorShifted) {
+  } else if (gateDenominatorShifted) {
     verdict = 'denominator_contaminated';
-  } else if (ciLow > 0 && (quantiles.deltaTurfP25 ?? 0) >= 0) {
+  } else if (ciLow > 0 && (gateDeltaTurfP25 ?? 0) >= 0) {
     verdict = 'improved';
   } else {
     verdict = 'mixed_with_regressions';
@@ -1100,9 +1175,9 @@ export function runCompare(arg1, arg2, arg3 = {}) {
   const unmeasuredGates = [];
   const deferredGates = [];
   if (!holdoutEligible) unmeasuredGates.push('holdoutSplit');
-  if (candAgg.summary.kdSumRatio - baseAgg.summary.kdSumRatio < gates.kdSumRatioMinDelta) failedGates.push('kdSumRatio');
-  if (Number.isFinite(baseAgg.summary.aliveRate) && Number.isFinite(candAgg.summary.aliveRate)
-      && candAgg.summary.aliveRate - baseAgg.summary.aliveRate < gates.survivalRateMinDelta) failedGates.push('survivalRate');
+  if (gateCandAgg.summary.kdSumRatio - gateBaseAgg.summary.kdSumRatio < gates.kdSumRatioMinDelta) failedGates.push('kdSumRatio');
+  if (Number.isFinite(gateBaseAgg.summary.aliveRate) && Number.isFinite(gateCandAgg.summary.aliveRate)
+      && gateCandAgg.summary.aliveRate - gateBaseAgg.summary.aliveRate < gates.survivalRateMinDelta) failedGates.push('survivalRate');
   if (libBoot.regressions.some((r) => Number.isFinite(r.ciHigh) && r.ciHigh < 0)) failedGates.push('significantWeaponRegression');
 
   const cellsBoot = cohortBoot?.deltaTeamOwnedCells ?? null;
@@ -1116,6 +1191,8 @@ export function runCompare(arg1, arg2, arg3 = {}) {
   const abbaAudit = validateAndExtractAbbaCpu(opts.abbaCpu ?? null, {
     baseReceipt,
     candReceipt,
+    baseRaw,
+    candRaw,
     baseCohort,
     baseModes,
     thresholdPct: gates.abbaCpuRegressionPctMax,
@@ -1299,9 +1376,12 @@ export function runAblation(arg1, arg2, arg3, arg4, arg5 = {}) {
   const libInteraction = interactionAvailable
     ? computeAblationInteraction(cmpA.baseAgg, cmpA.candAgg, cmpB.candAgg, cmpAB.candAgg)
     : { byWeapon: {}, reason: 'unmatched_or_inconsistent_pairs' };
+  const effectiveTargetWeaponIds = baseNorm.meta?.cohort === 'weak17'
+    ? WEAK_17_2088_IDS
+    : (opts.targetWeaponIds ?? null);
   const common4WayWin = interactionAvailable
     ? computeCommon4WayWinRateInteraction(baseNorm.matches, aNorm.matches, bNorm.matches, abNorm.matches, {
-      targetWeaponIds: opts.targetWeaponIds ?? null,
+      targetWeaponIds: effectiveTargetWeaponIds,
     })
     : { commonBlockCount: 0, commonResolvedMatchCount: 0, byWeapon: {} };
 

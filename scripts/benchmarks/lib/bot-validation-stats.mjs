@@ -523,8 +523,10 @@ function summarizeBlockSide(matchesInBlock, targetSet) {
   return { byWeapon, shooterTurfSum, shooterCount, teamOwnedCellsSum, teamOwnedCellsCount, rankedProgressSum, rankedProgressCount };
 }
 
+const MIN_BOOTSTRAP_SAMPLES_FOR_CI = 40;
+
 function summarizeBootstrapDist(samples, observedMean) {
-  if (!samples || samples.length === 0) {
+  if (!samples || samples.length < MIN_BOOTSTRAP_SAMPLES_FOR_CI) {
     return {
       mean: observedMean,
       ciLow: null,
@@ -1122,6 +1124,7 @@ export function clusterPairedBootstrap(
     iterations,
     seed,
     pairedBlockCount: pairedBlocks.length,
+    pairedBlockIds: pairedBlocks.map((b) => b.blockId),
     diagnosticOnlyBlockCount,
     resamplingStrataMode,
     missingPairCount,

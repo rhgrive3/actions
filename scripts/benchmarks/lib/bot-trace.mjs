@@ -226,18 +226,61 @@ export function createTracingPaintClass(BaseHeadlessPaint) {
       const tracer = this._tracer;
       if (!tracer || !g || typeof fn !== 'function') return fn ? fn() : 0;
       const team = g.team;
-      const hasCounts = (team === 0 || team === 1) && (Array.isArray(this.counts) || ArrayBuffer.isView(this.counts));
+      const owner = g.paintOwner ?? null;
+      const validTeam = team === 0 || team === 1;
+      const hasGrid = validTeam && this.grid && typeof this.grid.length === 'number' && Array.isArray(g.entries) && g.entries.length > 0;
+      let faceSnapshots = null;
+      if (owner && hasGrid) {
+        const stride = g.entryStride === 8 ? 8 : 7;
+        const seenFaces = new Set();
+        faceSnapshots = [];
+        for (let i = 0; i < g.entries.length; i += stride) {
+          const face = g.entries[i];
+          if (!face || !face.turf || seenFaces.has(face)) continue;
+          if (!Number.isInteger(face.grid) || !(face.nu > 0) || !(face.nv > 0)) continue;
+          const start = face.grid;
+          const end = start + face.nu * face.nv;
+          if (start < 0 || end > this.grid.length) continue;
+          seenFaces.add(face);
+          faceSnapshots.push({
+            face,
+            start,
+            end,
+            cellArea: (face.cu || 0.25) * (face.cv || 0.25),
+            before: this.grid.slice(start, end),
+          });
+        }
+      }
+      const hasCounts = validTeam && (Array.isArray(this.counts) || ArrayBuffer.isView(this.counts));
       const beforeOwn = hasCounts ? (this.counts[team] || 0) : 0;
       const beforeEnemy = hasCounts ? (this.counts[1 - team] || 0) : 0;
       const claimed = fn();
-      if (claimed > 0 && hasCounts) {
-        const owner = g.paintOwner ?? null;
-        if (owner) {
+      if (claimed > 0 && owner && validTeam) {
+        let neutralClaimed = 0;
+        let enemyClaimed = 0;
+        if (faceSnapshots && faceSnapshots.length > 0) {
+          const ownVal = team + 1;
+          const enemyVal = (1 - team) + 1;
+          for (const snap of faceSnapshots) {
+            const { start, end, cellArea, before } = snap;
+            for (let k = start; k < end; k++) {
+              if (this.dead && this.dead[k]) continue;
+              const after = this.grid[k];
+              if (after !== ownVal) continue;
+              const prev = before[k - start];
+              if (prev === ownVal) continue;
+              if (prev === enemyVal) enemyClaimed += cellArea;
+              else if (prev === 0) neutralClaimed += cellArea;
+            }
+          }
+        } else if (hasCounts) {
           const deltaOwn = Math.max(0, (this.counts[team] || 0) - beforeOwn);
           const deltaEnemy = Math.max(0, beforeEnemy - (this.counts[1 - team] || 0));
           const enemyRatio = deltaOwn > 0 ? Math.min(1, deltaEnemy / deltaOwn) : 0;
-          const enemyClaimed = claimed * enemyRatio;
-          const neutralClaimed = Math.max(0, claimed - enemyClaimed);
+          enemyClaimed = claimed * enemyRatio;
+          neutralClaimed = Math.max(0, claimed - enemyClaimed);
+        }
+        if (neutralClaimed > 0 || enemyClaimed > 0) {
           tracer.onSplatCellStats(owner, {
             neutralClaimed,
             enemyClaimed,

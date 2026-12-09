@@ -15,6 +15,7 @@ import {
   validateAndComputeRevisionWinRate,
 } from '../benchmarks/bot-validation-ablation.mjs';
 import { aggregateRunMetrics, clusterPairedBootstrap, computeAblationInteraction } from '../benchmarks/lib/bot-validation-stats.mjs';
+import { createTracingPaintClass } from '../benchmarks/lib/bot-trace.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ABLATION_CLI = path.resolve(__dirname, '../benchmarks/bot-validation-ablation.mjs');
@@ -215,6 +216,8 @@ function makeValidAbbaPayload({
   repoADirty = false,
   repoBDirty = false,
   legSides = null,
+  scheduleVersion = cohort === 'ranked' ? 2 : 1,
+  harnessBundleSha256 = undefined,
 }) {
   const pattern = legSides ?? Array.from({ length: abbaRounds * 4 }, (_, i) => ['A', 'B', 'B', 'A'][i % 4]);
   const legs = pattern.map((side, i) => ({
@@ -241,6 +244,8 @@ function makeValidAbbaPayload({
       workers,
       trace,
       smoke,
+      scheduleVersion,
+      ...(harnessBundleSha256 !== undefined ? { harnessBundleSha256 } : {}),
     },
     abba: {
       repoA: { gitSha: baseSha, gitDirty: repoADirty },
@@ -1716,4 +1721,310 @@ test('PR#2096 Devin follow-up: head-to-head gate rejects rounding boundary below
   assert.equal(audit.valid, true);
   assert.equal(audit.deltaWinRate, -0.02);
   assert.equal(audit.passed, false);
+});
+
+
+test('PR#2096 HeyDeer follow-up: diagnostic-only singles excluded from admission, ABBA rejects extra modes/v1/bundle mismatch, H2H rejects baseTeam/teamRevisions conflict, weak17 runAblation excludes shooter, and iterations=1 never flags significance', () => {
+  // 1. Diagnostic-only single-match block mixed with >=16 valid flipped pairs must NOT alter admission/verdict
+  const stages = ['tidewater', 'kelpline', 'halyard', 'cargo', 'scorch'];
+  const baseMatches = [];
+  const candMatches = [];
+  for (let p = 0; p < 16; p++) {
+    baseMatches.push(...makeFlippedPair({
+      blockId: `z_pair_${p}`,
+      mode: 'zones',
+      stageId: stages[p % stages.length],
+      seed: 91000 + p,
+      durationSec: 90,
+      teamOwnedCells: [4000, 4000],
+      ranked: { winner: 0, counts: [40, 80], penalties: [0, 0] },
+      team0Bots: [
+        { weaponId: 'shooter', engineStatsTurf: 1000, splats: 3, deaths: 2, aliveTicks: 5000 },
+        { weaponId: 'charger', engineStatsTurf: 600, splats: 3, deaths: 2, aliveTicks: 5000 },
+      ],
+      team1Bots: [
+        { weaponId: 'shooter', engineStatsTurf: 1000, splats: 3, deaths: 2, aliveTicks: 5000 },
+        { weaponId: 's3-brush-normal', engineStatsTurf: 650, splats: 3, deaths: 2, aliveTicks: 5000 },
+      ],
+    }));
+    candMatches.push(...makeFlippedPair({
+      blockId: `z_pair_${p}`,
+      mode: 'zones',
+      stageId: stages[p % stages.length],
+      seed: 91000 + p,
+      durationSec: 90,
+      teamOwnedCells: [4250, 4250],
+      ranked: { winner: 0, counts: [20, 80], penalties: [0, 0] },
+      team0Bots: [
+        { weaponId: 'shooter', engineStatsTurf: 1000, splats: 3, deaths: 2, aliveTicks: 5000 },
+        { weaponId: 'charger', engineStatsTurf: 720, splats: 3, deaths: 2, aliveTicks: 5000 },
+      ],
+      team1Bots: [
+        { weaponId: 'shooter', engineStatsTurf: 1000, splats: 3, deaths: 2, aliveTicks: 5000 },
+        { weaponId: 's3-brush-normal', engineStatsTurf: 770, splats: 3, deaths: 2, aliveTicks: 5000 },
+      ],
+    }));
+  }
+  // Inject a poisoned diagnostic-only single-match (flip=0 only) block with huge death/survival/shooter collapse in cand
+  const poisonBase = makeMatch({
+    taskId: 'diag_single_0',
+    blockId: 'diag_single_0',
+    mode: 'zones',
+    stageId: 'tidewater',
+    seed: 99999,
+    durationSec: 90,
+    flip: 0,
+    teamOwnedCells: [4000, 4000],
+    team0Bots: [
+      { weaponId: 'shooter', engineStatsTurf: 1000, splats: 3, deaths: 2, aliveTicks: 5000 },
+      { weaponId: 'charger', engineStatsTurf: 600, splats: 3, deaths: 2, aliveTicks: 5000 },
+    ],
+    team1Bots: [
+      { weaponId: 'shooter', engineStatsTurf: 1000, splats: 3, deaths: 2, aliveTicks: 5000 },
+      { weaponId: 's3-brush-normal', engineStatsTurf: 650, splats: 3, deaths: 2, aliveTicks: 5000 },
+    ],
+  });
+  const poisonCand = makeMatch({
+    taskId: 'diag_single_0',
+    blockId: 'diag_single_0',
+    mode: 'zones',
+    stageId: 'tidewater',
+    seed: 99999,
+    durationSec: 90,
+    flip: 0,
+    teamOwnedCells: [4000, 4000],
+    team0Bots: [
+      { weaponId: 'shooter', engineStatsTurf: 100, splats: 0, deaths: 200, aliveTicks: 100 },
+      { weaponId: 'charger', engineStatsTurf: 50, splats: 0, deaths: 200, aliveTicks: 100 },
+    ],
+    team1Bots: [
+      { weaponId: 'shooter', engineStatsTurf: 100, splats: 0, deaths: 200, aliveTicks: 100 },
+      { weaponId: 's3-brush-normal', engineStatsTurf: 50, splats: 0, deaths: 200, aliveTicks: 100 },
+    ],
+  });
+  const baseRec = {
+    schema: 1,
+    meta: { cohort: 'ranked', scheduleVersion: 2, split: 'holdout', seedNamespace: 'holdout-hd-1', gitSha: 'base-hd', harnessBundleSha256: 'bundle-v2-aaa' },
+    matches: [...baseMatches, poisonBase],
+  };
+  const candRec = {
+    schema: 1,
+    meta: { cohort: 'ranked', scheduleVersion: 2, split: 'holdout', seedNamespace: 'holdout-hd-1', gitSha: 'cand-hd', harnessBundleSha256: 'bundle-v2-aaa' },
+    matches: [...candMatches, poisonCand],
+  };
+  const validZonesAbba = makeValidAbbaPayload({
+    baseSha: 'base-hd',
+    candSha: 'cand-hd',
+    deltaCpuAuxPct: 0.4,
+    cohort: 'ranked',
+    modes: ['zones'],
+    scheduleVersion: 2,
+    harnessBundleSha256: 'bundle-v2-aaa',
+  });
+  const validZonesH2H = makeValidRevisionWinRateReceipt({
+    baseSha: 'base-hd',
+    candSha: 'cand-hd',
+    modes: ['zones'],
+    seedNamespace: 'h2h-hd-zones-1',
+    cohort: 'ranked',
+    pairsPerMode: 16,
+    candWinAt: () => true,
+  });
+  const cmpClean = runCompare(baseRec, candRec, {
+    iterations: 100,
+    seed: 123,
+    abbaCpu: validZonesAbba,
+    revisionVsRevisionWinRate: validZonesH2H,
+  });
+  assert.equal(cmpClean.bootstrap.diagnosticOnlyBlockCount, 1);
+  assert.equal(cmpClean.verdict, 'improved', 'Diagnostic-only single match must not poison verdict');
+  assert.equal(cmpClean.admission.passed, true, 'Diagnostic-only single match must not fail admission gates');
+  assert.deepEqual(cmpClean.admission.failedGates, []);
+
+  // 2. ABBA with out-of-scope modes (4-mode ABBA passed to zones-only comparison) must fail closed
+  const extraModesAbba = makeValidAbbaPayload({
+    baseSha: 'base-hd',
+    candSha: 'cand-hd',
+    deltaCpuAuxPct: -1.0,
+    cohort: 'ranked',
+    modes: ['zones', 'tower', 'rainmaker', 'clams'],
+    scheduleVersion: 2,
+    harnessBundleSha256: 'bundle-v2-aaa',
+  });
+  const cmpExtraAbba = runCompare(baseRec, candRec, {
+    iterations: 100,
+    seed: 123,
+    abbaCpu: extraModesAbba,
+    revisionVsRevisionWinRate: validZonesH2H,
+  });
+  assert.equal(cmpExtraAbba.abbaAudit.valid, false);
+  assert.ok(cmpExtraAbba.abbaAudit.errors.some((e) => e.startsWith('extra_mode_in_abba:')));
+  assert.ok(cmpExtraAbba.admission.unmeasuredGates.includes('independentAbbaCpu'));
+
+  // 3. ABBA with v1 scheduleVersion or mismatched harnessBundleSha256 must fail closed
+  const v1Abba = makeValidAbbaPayload({
+    baseSha: 'base-hd',
+    candSha: 'cand-hd',
+    deltaCpuAuxPct: 0.1,
+    cohort: 'ranked',
+    modes: ['zones'],
+    scheduleVersion: 1,
+    harnessBundleSha256: 'bundle-v2-aaa',
+  });
+  const cmpV1Abba = runCompare(baseRec, candRec, {
+    iterations: 100,
+    seed: 123,
+    abbaCpu: v1Abba,
+    revisionVsRevisionWinRate: validZonesH2H,
+  });
+  assert.equal(cmpV1Abba.abbaAudit.valid, false);
+  assert.ok(cmpV1Abba.abbaAudit.errors.some((e) => e.startsWith('schedule_version_mismatch:')));
+
+  const wrongBundleAbba = makeValidAbbaPayload({
+    baseSha: 'base-hd',
+    candSha: 'cand-hd',
+    deltaCpuAuxPct: 0.1,
+    cohort: 'ranked',
+    modes: ['zones'],
+    scheduleVersion: 2,
+    harnessBundleSha256: 'bundle-v1-stale',
+  });
+  const cmpWrongBundle = runCompare(baseRec, candRec, {
+    iterations: 100,
+    seed: 123,
+    abbaCpu: wrongBundleAbba,
+    revisionVsRevisionWinRate: validZonesH2H,
+  });
+  assert.equal(cmpWrongBundle.abbaAudit.valid, false);
+  assert.ok(cmpWrongBundle.abbaAudit.errors.some((e) => e.startsWith('harness_bundle_sha_mismatch:')));
+
+  // 4. H2H receipt with candTeam omitted and conflicting baseTeam vs teamRevisions must fail closed
+  const conflictH2H = structuredClone(validZonesH2H);
+  delete conflictH2H.matches[0].candTeam;
+  conflictH2H.matches[0].baseTeam = 0;
+  conflictH2H.matches[0].teamRevisions = ['cand', 'base'];
+  const conflictAudit = validateAndComputeRevisionWinRate(conflictH2H, {
+    baseReceipt: { sha: 'base-hd' },
+    candReceipt: { sha: 'cand-hd' },
+    baseCohort: 'ranked',
+    baseModes: ['zones'],
+    candModes: ['zones'],
+    baseSeedNamespace: 'holdout-hd-1',
+    candSeedNamespace: 'holdout-hd-1',
+    thresholdMinDelta: -0.02,
+    minPairsPerMode: 16,
+  });
+  assert.equal(conflictAudit.valid, false);
+  assert.ok(conflictAudit.errors.some((e) => e.includes('baseTeam_candTeam_conflict')));
+
+  // 5. weak17 runAblation with targetWeaponIds omitted must exclude shooter from 4-way winRate interaction
+  const mkWeak17 = (deltaW, shooterWin) => {
+    const ms = [];
+    for (let p = 0; p < 4; p++) {
+      ms.push(...makeFlippedPair({
+        blockId: `w17_b${p}`,
+        mode: 'turf',
+        stageId: 'tidewater',
+        seed: 95000 + p,
+        durationSec: 90,
+        teamOwnedCells: shooterWin ? [4500, 3500] : [3500, 4500],
+        team0Bots: [
+          { weaponId: 'shooter', engineStatsTurf: 1000, splats: 2, deaths: 2, aliveTicks: 5000 },
+          { weaponId: 'charger', engineStatsTurf: 500 + deltaW, splats: 2, deaths: 2, aliveTicks: 5000 },
+        ],
+        team1Bots: [
+          { weaponId: 'shooter', engineStatsTurf: 1000, splats: 2, deaths: 2, aliveTicks: 5000 },
+          { weaponId: 's3-brush-normal', engineStatsTurf: 600 + deltaW, splats: 2, deaths: 2, aliveTicks: 5000 },
+        ],
+      }));
+    }
+    return { schema: 1, meta: { cohort: 'weak17', split: 'dev', seedNamespace: 'dev' }, matches: ms };
+  };
+  const ablW17 = runAblation(mkWeak17(0, true), mkWeak17(50, true), mkWeak17(50, true), mkWeak17(100, false), { iterations: 50 });
+  assert.ok(!ablW17.perWeaponInteraction.some((r) => r.weaponId === 'shooter'), 'shooter must not leak into weak17 2x2 ablation');
+  assert.ok(!ablW17.negativeInteractions.some((r) => r.weaponId === 'shooter'));
+  assert.ok(!ablW17.negativeCombined.some((r) => r.weaponId === 'shooter'));
+
+  // 6. iterations=1 must NEVER mark negative interference statistically significant
+  const mkArm = (delta) => ({
+    schema: 1,
+    meta: { cohort: 'ranked', scheduleVersion: 2, split: 'dev', seedNamespace: 'dev' },
+    matches: [0, 1, 2, 3].flatMap((p) => makeFlippedPair({
+      blockId: `iter1_${p}`,
+      mode: 'zones',
+      stageId: 'tidewater',
+      seed: 96000 + p,
+      durationSec: 90,
+      teamOwnedCells: [4000, 4000],
+      ranked: { winner: 0, counts: [40, 80], penalties: [0, 0] },
+      team0Bots: [
+        { weaponId: 'shooter', engineStatsTurf: 1000, splats: 2, deaths: 2, aliveTicks: 5000 },
+        { weaponId: 'charger', engineStatsTurf: 500 + delta, splats: 2, deaths: 2, aliveTicks: 5000 },
+      ],
+      team1Bots: [
+        { weaponId: 'shooter', engineStatsTurf: 1000, splats: 2, deaths: 2, aliveTicks: 5000 },
+        { weaponId: 's3-brush-normal', engineStatsTurf: 600 + delta, splats: 2, deaths: 2, aliveTicks: 5000 },
+      ],
+    })),
+  });
+  const multiIter1 = runMultiAblation({
+    base: mkArm(0),
+    singles: [
+      { id: 'A', receipt: mkArm(80) },
+      { id: 'B', receipt: mkArm(80) },
+    ],
+    composite: { id: 'AB', receipt: mkArm(10) },
+    iterations: 1,
+    seed: 7,
+  });
+  assert.equal(multiIter1.interaction.ci95Low, null);
+  assert.equal(multiIter1.interaction.ci95High, null);
+  assert.equal(multiIter1.interaction.significantNegativeInterference, false);
+  assert.equal(multiIter1.interaction.negativeInterference, false);
+});
+
+test('PR#2096 HeyDeer follow-up: _traceDelayedOwnership weights enemy vs neutral area by per-face cell area (cu*cv)', () => {
+  class MockPaintBase {
+    constructor() {
+      this.grid = new Uint8Array(2);
+      this.dead = new Uint8Array(2);
+      this.counts = [0, 1];
+      // cell 0 on smallFace (0.2*0.2 = 0.04) is enemy (team1 => value 2)
+      // cell 1 on bigFace (0.6*0.6 = 0.36) is neutral (0)
+      this.grid[0] = 2;
+      this.grid[1] = 0;
+    }
+    _finishSplatOwnership(g) {
+      // Team 0 claims both cells: 0.04 enemy + 0.36 neutral = 0.40 total
+      this.grid[0] = 1;
+      this.grid[1] = 1;
+      this.counts[0] = 2;
+      this.counts[1] = 0;
+      return 0.40;
+    }
+  }
+  const TracedPaint = createTracingPaintClass(MockPaintBase);
+  const paint = new TracedPaint();
+  const recorded = [];
+  paint._tracer = {
+    onSplatCellStats(owner, stats) {
+      recorded.push({ owner, ...stats });
+    },
+  };
+  const smallFace = { turf: true, grid: 0, nu: 1, nv: 1, cu: 0.2, cv: 0.2 };
+  const bigFace = { turf: true, grid: 1, nu: 1, nv: 1, cu: 0.6, cv: 0.6 };
+  const g = {
+    team: 0,
+    paintOwner: { id: 'bot0' },
+    entryStride: 7,
+    entries: [
+      smallFace, 0, 0, 0, 0, 0, 0,
+      bigFace, 0, 0, 0, 0, 0, 0,
+    ],
+  };
+  const claimed = paint._finishSplatOwnership(g);
+  assert.equal(claimed, 0.40);
+  assert.equal(recorded.length, 1);
+  assert.ok(Math.abs(recorded[0].enemyClaimed - 0.04) < 1e-9, `expected enemyClaimed=0.04, got ${recorded[0].enemyClaimed}`);
+  assert.ok(Math.abs(recorded[0].neutralClaimed - 0.36) < 1e-9, `expected neutralClaimed=0.36, got ${recorded[0].neutralClaimed}`);
 });
