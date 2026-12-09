@@ -65,6 +65,11 @@ export function botCoverUpdatePerception(brain, G, actor, dt) {
   if (!brain || !actor) return null;
   brain._coverTick = ((brain._coverTick | 0) + 1) | 0;
   // Native perception and tail own the difficulty-dependent reaction timer.
+  if (brain._coverTargetRef !== brain.target) {
+    resetCoverPeekState(brain);
+    brain._terrainHoldHighGround = false;
+    brain._coverTargetRef = brain.target;
+  }
   if (!isEnabled('perception')) return null;
   return updatePerceptionSnapshot(brain, G, actor, dt, actor.weapon);
 }
@@ -79,12 +84,8 @@ export function botCoverSelectRetreat(brain, G, actor) {
   if (!isEnabled('terrain') || !brain || !G || !actor) return false;
   const snap = brain._perception;
   const found = selectTacticalRetreatGoal(brain, G, actor, snap, _retreatGoal);
-  if (found && typeof brain._pathTo === 'function') {
-    const ok = brain._pathTo(_retreatGoal, 0.5);
-    if (!ok) brain.path = null;
-  } else if (!found) {
-    brain.path = null;
-  }
+  if (!found || typeof brain._pathTo !== 'function') return false;
+  if (!brain._pathTo(_retreatGoal, 0.5)) return false;
   brain.repath = 1.0;
   return true;
 }
@@ -186,7 +187,7 @@ export function botCoverPreTailClearance(brain, G, actor, dt, move, it, explicit
   }
   // Final anti-jitter strafe damper right before _tail(); preserves active wall/corner escapes.
   if (isEnabled('ballistics') && !isTowerRider && brain.mode === 'fight' && brain._perception?.hasTarget) {
-    applyAntiJitterDamping(brain, dt, move, brain._perception, actor, Boolean(wallAdjusted));
+    applyAntiJitterDamping(brain, dt, move, brain._perception, actor, Boolean(wallAdjusted || brain._terrainHoldHighGround));
   }
 }
 
