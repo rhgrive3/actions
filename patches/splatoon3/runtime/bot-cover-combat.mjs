@@ -286,7 +286,10 @@ export function botCoverPreTailClearance(brain, G, actor, dt, move, it, explicit
     botCoverResetState(brain);
     return;
   }
-  if (brain._bombAim || brain._releaseBomb) {
+  if (brain._footPaint && brain._bombAim) {
+    brain._bombAim = false;
+    it.sub = false;
+  } else if (brain._bombAim || brain._releaseBomb) {
     it.squid = false;
   }
   if (brain._pendingCoverShotReservation && (!it.fire || brain._footPaint)) {
@@ -459,6 +462,13 @@ export function botCoverTailFireGuard(brain, G, actor, it, aimDist, dt = 1 / 60)
   const specialCancelInput = Boolean(
     actor.specialActive && !it.fire && (it.squid || it.sub || (zipWallCling && it.jump))
   );
+  const intentionalSquidCancel = Boolean(
+    it.squid && (
+      brain.mode === 'retreat' ||
+      isRankedMode ||
+      (!it.fire && canSquidCancelCharge(G, actor, brain))
+    )
+  );
   const stepDt = Number.isFinite(dt) && dt > 0 ? dt : (1 / 60);
 
   // For loaded magazine-charger rounds (R-PEN/5H): firing triggers on release edge (!input.fire && pressed).
@@ -466,7 +476,7 @@ export function botCoverTailFireGuard(brain, G, actor, it, aimDist, dt = 1 / 60)
   if (isMagLoadedTail) {
     brain._splatlingWallClipT = 0;
     if (isMagPressedTail) {
-      if (((brain.mode === 'retreat' || isRankedMode) && it.squid) || specialCancelInput) {
+      if (intentionalSquidCancel || specialCancelInput) {
         brain._chargeHoldWallT = 0;
         return;
       }
@@ -514,7 +524,7 @@ export function botCoverTailFireGuard(brain, G, actor, it, aimDist, dt = 1 / 60)
     }
     brain._splatlingWallClipT = 0;
     const lobStep5OwnsHold = Boolean(profile.isLobCapable && brain.mode === 'fight' && !brain._footPaint && snap.muzzleClear === false && !snap.canLobOverCover);
-    if (((brain.mode === 'retreat' || isRankedMode) && it.squid) || specialCancelInput) {
+    if (intentionalSquidCancel || specialCancelInput) {
       brain._chargeHoldWallT = 0;
       return;
     }

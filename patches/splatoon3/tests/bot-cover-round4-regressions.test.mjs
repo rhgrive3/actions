@@ -1893,8 +1893,8 @@ test('R16-A2 & R16-A3: evaluateCoverPeek protects Splatana charging and R-PEN/5H
   assert.equal(itRpen.fire, true);
   assert.equal(itRpen.squid, false);
 
-  // 3) botCoverTailFireGuard clears it.squid when holding it.fire=true
-  const itHold = { fire: false, squid: true };
+  // 3) botCoverTailFireGuard clears stray it.squid when holding it.fire=true
+  const itHold = { fire: true, squid: true };
   botCoverTailFireGuard(rpenBrain, GWall, rpen, itHold, 8, 0.1);
   assert.equal(itHold.fire, true);
   assert.equal(itHold.squid, false);
@@ -3044,14 +3044,14 @@ test('R25-A1: botCoverTailFireGuard preserves active-special squid swim and Zipc
   assert.equal(it3.fire, false);
   assert.equal(b3._chargeHoldWallT, 0);
 
-  // 4. Negative control: no active special in fight mode still holds charge on wall-clip (R16-A3).
+  // 4. Negative control: no active special releasing charge (it.fire=false, it.squid=false) in fight mode still holds charge on wall-clip.
   const normalStamper = makeActor({
     pos: { x: 0, y: 0, z: 0 }, hp: 100, ink: 80, groundTeam: 1,
     weapon: { kind: 'splatana', id: 's3-saber-normal', range: 12, catalogRecord: { sourceActor: 'WeaponSaberNormal' } },
     weaponRunner: { charging: true, streaming: false, charge: 0.6 },
   });
   const b4 = { mode: 'fight', aimYaw: 0, aimPitch: 0, _perception: snapVisible, _chargeHoldWallT: 0 };
-  const it4 = { fire: false, squid: true, sub: false };
+  const it4 = { fire: false, squid: false, sub: true };
   botCoverTailFireGuard(b4, G, normalStamper, it4, 8, 1 / 60);
   assert.equal(it4.fire, true, 'fight mode without active special must still hold charge on wall-clip');
   assert.equal(it4.squid, false);
@@ -3806,4 +3806,70 @@ test('R30-D2: evaluateCoverBombTactic throttles repeated trajectory LOS checks f
   brain._coverTick = 112;
   assert.equal(evaluateCoverBombTactic(brain, G, actor, snap, it, 1 / 60), null);
   assert.ok(losCalls > afterFirst, 'evaluateCoverBombTactic must resume after 12-tick throttle');
+});
+
+test('R31-A1: cover bomb skips initiation when native _footPaint is eligible and pre-tail cancels _bombAim if _footPaint took over', () => {
+  const G = {
+    PLAYER: { hp: 100, inkMax: 100, fallDeathY: -10 },
+    level: { blocks: [], groundHeight: () => 0 },
+    physics: { segment(_a, _b, out) { if (out) { out.hit = false; return out; } return { hit: false }; }, los() { return true; } },
+  };
+  const actor = makeActor({
+    pos: { x: 0, y: 0, z: 0 }, hp: 100, ink: 95, grounded: true, groundTeam: 2,
+    weapon: { id: 'shooter', kind: 'shooter', range: 12, sub: 'splatBomb', subInkCost: 70 },
+    weaponRunner: { charging: false, streaming: false, rolling: false, aimingSub: false },
+  });
+  const snap = { hasTarget: true, visible: false, hidden: true, lastSeenAge: 1.22, lastSeenPos: { x: 0, y: 0, z: 9.0 } };
+
+  // 1. evaluateCoverBombTactic skips when seeTimer <= 0 on enemy ink (_footPaint eligible)
+  const brain1 = { a: actor, seeTimer: 0, bombCd: 0, _bombAim: false, _releaseBomb: false, _footPaintCooldown: 0, _coverTick: 50 };
+  const it1 = { fire: false, sub: false, squid: false, special: false };
+  assert.equal(evaluateCoverBombTactic(brain1, G, actor, snap, it1, 1 / 60), null);
+  assert.equal(brain1._bombAim, false);
+  assert.equal(brain1.bombCd, 0);
+
+  // 2. If _bombAim was armed earlier and _footPaint took over, botCoverPreTailClearance cancels _bombAim
+  const brain2 = { a: actor, mode: 'fight', _footPaint: true, _bombAim: true, _releaseBomb: false, _coverTick: 51 };
+  const it2 = { fire: true, sub: true, squid: false, special: false };
+  const move = { x: 0, y: 0, z: 1, set(nx, ny, nz) { this.x = nx; this.y = ny; this.z = nz; } };
+  botCoverPreTailClearance(brain2, G, actor, 1 / 60, move, it2, false);
+  assert.equal(brain2._bombAim, false, 'pre-tail must cancel _bombAim when _footPaint hijacked aim');
+  assert.equal(it2.sub, false);
+});
+
+test('R31-A2: botCoverTailFireGuard honors intentional fight-mode squid-cancel (!it.fire && it.squid) for scoped charger disengage and R-PEN/5H HIDE', () => {
+  const GWall = {
+    level: { blocks: { 25: { id: 25, x: 0, y: 0, z: 2, hx: 1.0, hy: 2.0, hz: 0.5 } }, groundHeight: () => 0, fallDeathY: -10 },
+    physics: { segment(_a, _b, out) { out.hit = true; out.dist = 1.2; out.block = 25; out.normal.set(0, 0, -1); return out; } },
+  };
+  const snap = { hasTarget: true, visible: false, muzzleClear: false, canLobOverCover: false, occluderBlock: 25, pos: { x: 0, y: 0, z: 10 }, lastSeenPos: { x: 0, y: 0, z: 10 } };
+
+  // 1. Scoped charger emergency disengage on own ink: !it.fire && it.squid must be honored
+  const scope = makeActor({
+    pos: { x: 0, y: 0, z: 0 }, hp: 40, ink: 80, groundTeam: 1,
+    ground: { hit: true, block: 1, grate: false },
+    weapon: { id: 's3-charger-normalscope', kind: 'charger', range: 24 },
+    weaponRunner: { charging: true, streaming: false, charge: 0.7 },
+  });
+  const bScope = { mode: 'fight', aimYaw: 0, aimPitch: 0, _perception: snap, _chargeHoldWallT: 0 };
+  const itScope = { fire: false, squid: true };
+  botCoverTailFireGuard(bScope, GWall, scope, itScope, 10, 1 / 60);
+  assert.equal(itScope.fire, false, 'scoped charger intentional squid-cancel must not be forced back to fire=true');
+  assert.equal(itScope.squid, true);
+  assert.equal(bScope._chargeHoldWallT, 0);
+
+  // 2. R-PEN/5H loaded magazine in HIDE on own ink: !it.fire && it.squid must be honored
+  const rpen = makeActor({
+    pos: { x: 0, y: 0, z: 0 }, hp: 80, ink: 80, groundTeam: 1,
+    ground: { hit: true, block: 1, grate: false },
+    weapon: { id: 's3-charger-pencil', kind: 'charger', range: 26 },
+    weaponRunner: { charging: false, streaming: false, catalogState: { rounds: 3, pressed: true } },
+    _prevIntent: { fire: true },
+  });
+  const bRpen = { mode: 'fight', aimYaw: 0, aimPitch: 0, _perception: snap, _chargeHoldWallT: 0 };
+  const itRpen = { fire: false, squid: true };
+  botCoverTailFireGuard(bRpen, GWall, rpen, itRpen, 10, 1 / 60);
+  assert.equal(itRpen.fire, false, 'R-PEN/5H intentional HIDE squid-cancel must not be forced back to fire=true');
+  assert.equal(itRpen.squid, true);
+  assert.equal(bRpen._chargeHoldWallT, 0);
 });

@@ -467,6 +467,9 @@ export function evaluateCoverBombTactic(brain, G, actor, snap, it, dt) {
   if (!snap.hidden || !snap.lastSeenPos) return null;
   if (!(snap.lastSeenAge >= 0.15 && snap.lastSeenAge <= 1.25)) return null;
   if ((brain.bombCd || 0) > 0) return null;
+  if ((brain.seeTimer ?? 0) <= 0 && actor.groundTeam === 2 && !actor.specialActive && (brain._footPaintCooldown || 0) <= 0) {
+    return null;
+  }
 
   const wr = actor.weaponRunner;
   if (wr && (wr.rolling || wr.streaming || wr.aimingSub || wr.catalogState?.pending || wr.catalogState?.canopy?.open || wr.catalogState?.canopy?.preparing || wr.catalogState?.canopyOpen)) {
