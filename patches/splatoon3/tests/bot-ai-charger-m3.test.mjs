@@ -125,3 +125,48 @@ test('M3-P2d: no lane validation probes while pitchReady is false; validates on 
   assert.ok(Math.abs(angDiff(brain._chargerTargetYaw, -0.26)) < 1e-9,
     `stale lane still skipped on ready tick, got ${brain._chargerTargetYaw}`);
 });
+
+// G1 (m3-ext, PR #2099 external review): after the lane skip switches the
+// queued lane on the press tick, the aim spring has not yet turned to the new
+// lane. Firing on that same tick paints the OLD (already own-ink) lane. The
+// press must be held (bounded) until aimYaw aligns with the switched lane,
+// then released through the normal pulse path.
+test('G1-1: press is held after lane skip until aim aligns with the new lane', () => {
+  const G = makeScene();
+  const pencil = makePencil(3);
+  const brain = makeBrain();
+  brain.aimYaw = 0.26; // aim still on the stale lane when the skip happens
+  const cache = { effOwn: 0.2, effEnemy: 0, flankBias: 0 };
+  const tick = () => {
+    applyChargerTurfPaint(brain, G, pencil, 1 / 60, makeMove(), true, 0, 0.85,
+      { pitchReady: true, wantPaintNow: true, cache });
+    pencil._prevIntent.fire = pencil.intent.fire;
+  };
+  tick(); // tick 1: lane skip to -0.26 happens; press held (fire latched, no shot yet)
+  assert.equal(pencil.intent.fire, true, 'tick1: press begins (held)');
+  assert.equal(brain._pencilAimHoldYaw, -0.26, 'tick1: hold armed at the switched lane');
+  tick(); // tick 2: aim still on old lane -> still holding, no release yet
+  assert.equal(pencil.intent.fire, true, 'tick2: still holding while aim is misaligned');
+  assert.ok(Math.abs(angDiff(brain._chargerTargetYaw, 0.26)) < 1e-9,
+    `tick2: no shot recorded toward the new lane yet, got ${brain._chargerTargetYaw}`);
+  brain.aimYaw = -0.26; // aim spring reaches the new lane
+  tick(); // tick 3: holdRelease runs the pulse body (fire stays true this tick)
+  assert.equal(pencil.intent.fire, true, 'tick3: release pulse tick keeps fire true');
+  assert.ok(Math.abs(angDiff(brain._chargerTargetYaw, -0.26)) < 1e-9,
+    `tick3: shot recorded toward the aligned lane (-0.26), got ${brain._chargerTargetYaw}`);
+  tick(); // tick 4: actual release toward the aligned lane
+  assert.equal(pencil.intent.fire, false, 'tick4: trigger released after alignment');
+});
+
+test('G1-2: no hold delay when aim is already aligned with the switched lane', () => {
+  const G = makeScene();
+  const pencil = makePencil(3);
+  const brain = makeBrain();
+  brain.aimYaw = -0.26; // already facing the next valid lane
+  const cache = { effOwn: 0.2, effEnemy: 0, flankBias: 0 };
+  applyChargerTurfPaint(brain, G, pencil, 1 / 60, makeMove(), true, 0, 0.85,
+    { pitchReady: true, wantPaintNow: true, cache });
+  assert.equal(pencil.intent.fire, true, 'aligned aim: fires on the press tick as before');
+  assert.ok(Math.abs(angDiff(brain._chargerTargetYaw, -0.26)) < 1e-9,
+    `aligned aim: shot recorded same tick, got ${brain._chargerTargetYaw}`);
+});
