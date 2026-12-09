@@ -728,6 +728,7 @@ export function installRankedBots(api = {}) {
     const savedRankedPath = this.path;
     const savedRankedPi = this.pi;
     const savedRankedGoal = this.goal;
+    const savedRankedRepath = this.repath;
 
     const carrier = engine.mode === 'rainmaker' && engine.rule?.state?.carrier === actorId(actor);
     this._rankedCarrier = carrier;
@@ -820,6 +821,7 @@ export function installRankedBots(api = {}) {
       this.path = savedRankedPath;
       this.pi = savedRankedPi;
       this.goal = savedRankedGoal;
+      if (Number.isFinite(savedRankedRepath)) this.repath = savedRankedRepath - dt;
     }
     if (!steerRanked(this, dt, goal, engine, frame, G, api.PLAYER, api.nativeTower) && nativeTail && typeof oldTail === 'function') oldTail.apply(this, nativeTail);
     return result;
