@@ -427,3 +427,30 @@ test('A3-8 (Phase 4 R2): longscope override longLineInkMin=0.30, bamboo lowInkFl
   });
   assert.equal(pActor.intent.squid, false, '_sprinklerRecoverT must not force squid=true and cancel R-PEN loaded rounds');
 });
+
+test('R-PEN held round preserves active detour and survives short LOS loss at 30/60/120 Hz', () => {
+  for (const hz of [30,60,120]) {
+    const target = {};
+    const brain = {react:0, strafeS:0.5, target, path:[0,1], pi:0, _combatDirectTarget:null, lostTimer:0};
+    const actor = {
+      id:501, team:0, alive:true, hp:100, groundTeam:1, pos:{x:0,y:0,z:0},
+      weapon:{id:'s3-charger-pencil',sourceMainActor:'WeaponChargerPencil',rangeMax:26.04},
+      weaponRunner:{charging:false,charge:0,cooldown:0,catalogState:{rounds:3,pending:false,pressed:true}},
+      intent:{fire:true,squid:false}, _prevIntent:{fire:true},
+    };
+    const ctx = {dist:20,range:23.4,dx:0,dz:20,enemyVisible:true,aimed:false,off:0.30,inkFrac:0.8,
+      idealYaw:0,idealPitch:0,wantYaw:0.30,wantPitch:0};
+    for (let i=0;i<Math.ceil(hz*0.3);i++) {
+      const move=makeMove(1,0);
+      applyChargerCombat(brain,{},actor,1/hz,move,ctx);
+      assert.equal(actor.intent.fire,true);
+      assert.equal(move.x,1);
+      assert.equal(move.z,0);
+    }
+    brain.lostTimer=0.1;
+    applyChargerCombat(brain,{},actor,1/hz,makeMove(),{...ctx,enemyVisible:false});
+    assert.equal(actor.intent.fire,true,'temporary LOS loss must not consume a loaded round');
+    applyChargerCombat(brain,{},actor,1/hz,makeMove(),{...ctx,aimed:true,off:0.01});
+    assert.equal(actor.intent.fire,false,'release after the aim converges');
+  }
+});
