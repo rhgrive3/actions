@@ -287,9 +287,21 @@ function getSlosherState(brain, actor) {
     // Non-target sloshers (e.g. s3-slosher-double) must keep the pre-#2092
     // behaviour where combat latch/edge state persists across lives.
     if (st.life !== null && st.life !== life && resolveSlosherArchetype(actor?.weapon)?.key === 'explosher') {
+      // m6-r3fix (P4 R3 m3 L1): clear ALL explosher temporary state on life
+      // change, matching sibling adapters. The brain-attached turf state is
+      // reset here too because getSlosherState is the life-change detector
+      // reached from both the combat and turf entries. Non-target sloshers
+      // never enter this block, so their A behaviour is unchanged.
       st.disengageT = 0;
       st.combatRefillLatch = false;
       st.prevCombatCd = 0;
+      st.coverShots = 0;
+      st.lastCoverTarget = null;
+      st.combatJumpCd = 0;
+      st.secondWaveT = 0;
+      brain._slosherPrevCd = 0;
+      brain._slosherSectorIdx = 0;
+      brain._slosherRefillLatch = false;
     }
     st.life = life;
   }
@@ -753,8 +765,10 @@ export function applySlosherCombat(brain, G, actor, dt, move, ctx) {
  * - High-cost ink hysteresis + between-swing squid-glide on own ink during long cooldowns
  */
 export function applySlosherTurfPaint(brain, G, actor, dt, move, wantMove, baseYaw, inkFrac, ctx) {
-  const stPaint = _slosherStates.get(brain);
-  if (stPaint) stPaint.disengageT = 0;
+  // Route through getSlosherState so a life change that lands while only the
+  // turf adapter runs still triggers the explosher life-change reset.
+  const stPaint = getSlosherState(brain, actor);
+  stPaint.disengageT = 0;
   const it = actor.intent;
   const wr = actor.weaponRunner;
   const profile = ctx?.profile;
