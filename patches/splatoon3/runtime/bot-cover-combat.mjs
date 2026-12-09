@@ -56,6 +56,8 @@ export function botCoverResetSteerState(brain) {
   brain._terrainHoldHighGround = false;
   brain._terrainLipClipT = 0;
   brain._terrainAnchorY = NaN;
+  brain._coverBomb = null;
+  brain._lobAimWaitT = 0;
 }
 
 function resolveTowerRider(G, actor, brain, explicit) {
@@ -125,22 +127,36 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
 
   // 1. Gated 4-segment parabolic lob clearance (Role 3, 15Hz when !muzzleClear on lob weapons)
   // Acts purely as a permission flag so native lob/blaster aim & ink cadence are preserved.
+  const stepDtCombat = Number.isFinite(dt) && dt > 0 ? dt : (1 / 60);
   if (profile && enBallistics) {
-    const lobRes = evaluateLobClearance(G, actor, snap.pos, profile, snap, brain._coverTick | 0);
+    const lobRes = evaluateLobClearance(G, actor, snap.pos, profile, snap, brain._coverTick | 0, outPitch);
     snap.canLobOverCover = Boolean(lobRes?.canLob);
     if (lobRes?.canLob && snap.muzzleClear === false && Number.isFinite(lobRes.lobPitch) && brain.mode === 'fight' && !brain._footPaint) {
-      outPitch = Math.max(outPitch, lobRes.lobPitch);
-      aimModified = true;
+      if (lobRes.lobPitch > outPitch + 1e-4) {
+        outPitch = lobRes.lobPitch;
+        aimModified = true;
+      }
+      const curPitch = Number.isFinite(brain.aimPitch) ? brain.aimPitch : (Number.isFinite(actor.aimPitch) ? actor.aimPitch : outPitch);
+      if (lobRes.lobPitch > 0.01 && curPitch < lobRes.lobPitch - 0.06 && (brain._lobAimWaitT ?? 0) < 0.25) {
+        brain._lobAimWaitT = (brain._lobAimWaitT || 0) + stepDtCombat;
+        if (actor.weaponRunner?.charging) it.fire = true;
+        else it.fire = false;
+      } else {
+        brain._lobAimWaitT = 0;
+      }
+    } else {
+      brain._lobAimWaitT = 0;
     }
   } else {
     snap.canLobOverCover = false;
+    brain._lobAimWaitT = 0;
   }
 
   // 1b. Exact firing-tick muzzle wall-clip gate for direct-fire weapons (shooter/dualies/splatling-streaming)
   const isDirectNonLob = Boolean(profile && !profile.isLobCapable && profile.ballisticKind !== 'lob' && profile.ballisticKind !== 'airburst');
   const isChargingHold = Boolean((profile?.isChargeWeapon || profile?.family === 'splatana') && actor.weaponRunner?.charging);
   if (enPerception && isDirectNonLob && !isChargingHold && !isBrellaCanopy && it.fire) {
-    if (!snap.visible || checkLiveMuzzleWallClip(G, actor, brain, actor.weapon, dist, snap)) {
+    if (!snap.visible || checkLiveMuzzleWallClip(G, actor, brain, actor.weapon, dist, snap, false)) {
       it.fire = false;
     }
   }
@@ -156,10 +172,13 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
   }
 
   // 3. Event-driven 2-pitch x 4-seg cover bomb (Role 3, lostTimer 0.15..1.25s)
-  if (enBallistics && !it.fire && !actor.weaponRunner?.charging && !brain._bombAim) {
+  if (enBallistics && (brain._coverBomb || (!it.fire && !actor.weaponRunner?.charging && !brain._bombAim))) {
     const bombPitch = evaluateCoverBombTactic(brain, G, actor, snap, it, dt);
-    if (Number.isFinite(bombPitch) && it.sub) {
+    if (Number.isFinite(bombPitch)) {
       outPitch = bombPitch;
+      if (brain._coverBomb && Number.isFinite(brain._coverBomb.yaw)) {
+        outYaw = brain._coverBomb.yaw;
+      }
       aimModified = true;
     }
   }
@@ -182,9 +201,24 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
     if (wr?.charging && (brain._lobChargeHoldT ?? 0) < 0.45) {
       it.fire = true;
       brain._lobChargeHoldT = (brain._lobChargeHoldT || 0) + stepDt;
+    } else if (wr?.charging) {
+      const canSquidCancel = !(actor.grounded && actor.groundTeam === 2 && !actor.climbing)
+        && !actor.ground?.grate && !isTowerRider;
+      if (canSquidCancel) {
+        it.fire = false;
+        it.squid = true;
+      } else if ((brain._lobChargeHoldT ?? 0) < 0.75) {
+        it.fire = true;
+        brain._lobChargeHoldT = (brain._lobChargeHoldT || 0) + stepDt;
+      } else {
+        it.fire = false;
+        if (actor.grounded && actor.groundTeam === 2) {
+          outPitch = Math.min(outPitch, -0.45);
+          aimModified = true;
+        }
+      }
     } else {
       it.fire = false;
-      if (wr?.charging) it.squid = true;
     }
   } else if (!actor.weaponRunner?.charging || isPreChargeHide) {
     brain._lobChargeHoldT = 0;
@@ -192,7 +226,7 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
 
   // 6. Post-cover final direct-fire wall-clip guard (exact live check when visible; preserve pre-charge behind cover)
   if (enPerception && isDirectNonLob && !isChargingHold && !isPreChargeHide && !isBrellaCanopy && it.fire) {
-    if (!snap.visible || checkLiveMuzzleWallClip(G, actor, brain, actor.weapon, dist, snap)) {
+    if (!snap.visible || checkLiveMuzzleWallClip(G, actor, brain, actor.weapon, dist, snap, false)) {
       it.fire = false;
     }
   }

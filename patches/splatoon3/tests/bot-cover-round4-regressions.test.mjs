@@ -11,7 +11,8 @@ import {
 import { evaluateCoverPeek } from '../runtime/bot-cover-peek.mjs';
 import { evaluateElevationPosture, clampCombatMoveClearance, selectTacticalRetreatGoal } from '../runtime/bot-cover-terrain.mjs';
 import { deriveCombatBallistics, applyAntiJitterDamping, evaluateLobClearance, evaluateCoverBombTactic, computeRankedDuelMaxDist } from '../runtime/bot-cover-ballistics.mjs';
-import { checkLiveMuzzleWallClip } from '../runtime/bot-cover-perception.mjs';
+import { checkLiveMuzzleWallClip, updatePerceptionSnapshot, buildTrackedGhost } from '../runtime/bot-cover-perception.mjs';
+import { adaptBuildSource } from '../../../scripts/inkwave-source-composition.mjs';
 
 function makeVec(x = 0, y = 0, z = 0) {
   return {
@@ -670,6 +671,408 @@ test('R4-20: rankedUpdate preserves native lateral dodge move+jump pair instead 
     brain.update(1 / 60);
     assert.equal(tailMoves.length, 1);
     assert.ok(tailMoves[0].z > 0.5, 'dodgeCd bump without jump=true must still steer toward objective');
+  } finally {
+    uninstall();
+  }
+});
+
+test('R4-21: inter-perceive ticks never read hidden target pos/vel/form when _coverPerceiveSeq is unchanged', () => {
+  const actor = {
+    alive: true,
+    pos: { x: 0, y: 0, z: 0 },
+    yaw: 0,
+    aimYaw: 0,
+    slot: 0,
+    weapon: { kind: 'shooter', range: 12 },
+  };
+  let trapArmed = false;
+  const livePos = { x: 0, y: 0, z: 8 };
+  const liveVel = { x: 4, y: 0, z: 0 };
+  let liveForm = 'human';
+  const target = {
+    alive: true,
+    get pos() { if (trapArmed) throw new Error('inter-perceive pos leak'); return livePos; },
+    get vel() { if (trapArmed) throw new Error('inter-perceive vel leak'); return liveVel; },
+    get form() { if (trapArmed) throw new Error('inter-perceive form leak'); return liveForm; },
+  };
+  const brain = {
+    a: actor,
+    target,
+    seeTimer: 1.2,
+    hasLastSeen: true,
+    lastSeenPos: { x: 0, y: 0, z: 8 },
+    aimYaw: 0,
+    _coverPerceiveSeq: 1,
+  };
+  const G = { physics: { segment: (_a, _b, out) => { out.hit = false; return out; } } };
+
+  // Perceive tick 1: legal read
+  const snap1 = updatePerceptionSnapshot(brain, G, actor, 1 / 60, actor.weapon);
+  assert.equal(snap1.visible, true);
+  assert.equal(snap1.lastSeenVel.x, 4);
+  assert.equal(snap1.lastSeenForm, 'human');
+
+  // Inter-perceive tick (seq unchanged, seeTimer still 1.2): target ducks behind cover, reverses vel, goes squid
+  livePos.x = 1.5; livePos.z = 9.5;
+  liveVel.x = -5;
+  liveForm = 'squid';
+  trapArmed = true;
+  const snapMid = updatePerceptionSnapshot(brain, G, actor, 1 / 60, actor.weapon);
+  assert.equal(snapMid.visible, true);
+  assert.equal(snapMid.lastSeenPos.x, 0, 'inter-perceive tick must keep last perceived pos');
+  assert.equal(snapMid.lastSeenVel.x, 4, 'inter-perceive tick must keep last perceived vel');
+  assert.equal(snapMid.lastSeenForm, 'human', 'inter-perceive tick must keep last perceived form');
+
+  // Perceive tick 2: occlusion detected (seeTimer drops to 1.0) -> ghost must retain pre-cover velocity & form
+  brain._coverPerceiveSeq = 2;
+  brain.seeTimer = 1.0;
+  updatePerceptionSnapshot(brain, G, actor, 1 / 60, actor.weapon);
+  const ghost = buildTrackedGhost(brain, { pos: makeVec(), vel: makeVec(), form: 'human' });
+  assert.equal(ghost.pos.x, 0);
+  assert.ok(ghost.vel.x > 0, 'tracked ghost must preserve pre-cover velocity direction');
+  assert.equal(ghost.form, 'human', 'tracked ghost must preserve pre-cover form');
+});
+
+test('R4-22: botCoverTailFireGuard runs after a.aimPoint.set and checkLiveMuzzleWallClip aligns with _aimFrom()', () => {
+  const rawBots = readFileSync(new URL('../../../inkwave-public/src/game/bots.js', import.meta.url), 'utf8');
+  const composed = adaptBuildSource('src/game/bots.js', rawBots);
+  const aimPointIdx = composed.indexOf('a.aimPoint.set(');
+  const guardIdx = composed.indexOf('botCoverTailFireGuard(this, G, a, it, aimDist, dt);');
+  assert.ok(aimPointIdx > 0 && guardIdx > aimPointIdx, 'botCoverTailFireGuard must execute after a.aimPoint.set');
+
+  // Corner wall at z=2.0; muzzle is at x=-0.25, aimPoint=(0, 1.1, 4.0) -> converged ray crosses z=2.0 around x=-0.137
+  const makeCornerG = (wallTest) => ({
+    physics: {
+      segment(a, b, out) {
+        if (a.z <= 2.0 && b.z >= 2.0 && Math.abs(b.z - a.z) > 1e-6) {
+          const t = (2.0 - a.z) / (b.z - a.z);
+          const hx = a.x + (b.x - a.x) * t;
+          if (wallTest(hx)) {
+            out.hit = true;
+            out.dist = Math.hypot((b.x - a.x) * t, (b.y - a.y) * t, (b.z - a.z) * t);
+            out.block = 7;
+            out.normal.set(0, 0, -1);
+            out.point.set(hx, a.y + (b.y - a.y) * t, 2.0);
+            return out;
+          }
+        }
+        out.hit = false; out.dist = Infinity; out.block = -1; out.normal.set(0, 0, 0);
+        return out;
+      },
+    },
+  });
+  // Dualies next hand 0 has muzzle.x = -0.18, z = 0.35; aimPoint=(0, 0.92, 4.0) converges at z=2.0 to hx ~ -0.099
+  const actor = {
+    pos: { x: 0, y: 0, z: 0 },
+    aimYaw: 0,
+    aimPitch: 0,
+    aimPoint: { x: 0, y: 0.92, z: 4.0 },
+    weapon: { kind: 'dualies', range: 12 },
+    weaponRunner: { hand: 1 },
+  };
+  const brain = { aimYaw: 0, aimPitch: 0 };
+
+  // Wall on x <= -0.14: parallel ray (x=-0.18) would false-positive, converged _aimFrom ray (x~-0.099) clears it
+  assert.equal(checkLiveMuzzleWallClip(makeCornerG((hx) => hx <= -0.14), actor, brain, actor.weapon, 4.0, null, true), false);
+  // Wall on x >= -0.14: parallel ray (x=-0.18) would false-negative, converged _aimFrom ray (x~-0.099) detects hit
+  assert.equal(checkLiveMuzzleWallClip(makeCornerG((hx) => hx >= -0.14), actor, brain, actor.weapon, 4.0, null, true), true);
+  // Short aimPoint (< 2.0m from muzzle): falls back to eye-parallel ray (x=-0.18) matching weapons.js _aimFrom
+  actor.aimPoint = { x: 0, y: 0.92, z: 1.2 };
+  assert.equal(checkLiveMuzzleWallClip(makeCornerG((hx) => hx <= -0.14), actor, brain, actor.weapon, 4.0, null, true), true);
+});
+
+test('R4-23: catalog Slosher lob uses 60Hz 3-stage physics, preserves valid proposedPitch, rejects stalled walls, and waits for aim settle', () => {
+  const slosherWeapon = {
+    id: 'slosher',
+    kind: 'catalog',
+    sourceMainActor: 'WeaponSlosherStrong',
+    catalogRecord: {
+      family: 'slosher',
+      sourceActor: 'WeaponSlosherStrong',
+      matchmakingRange: 14,
+      parameters: {
+        UnitGroupParam: {
+          Unit: [{
+            SpawnSpeedGround: 1.22,
+            AddSpawnSpeedYRateByXZ: 0.1,
+            SpawnRotateXDegree: 0,
+            MoveParam: {
+              GoStraightToBrakeStateFrame: 2,
+              GoStraightStateEndMaxSpeed: 10,
+              BrakeToFreeStateFrame: 1,
+              BrakeAirResist: 0.10,
+              BrakeGravity: 0.04,
+              FreeAirResist: 0.12,
+              FreeGravity: 0.05,
+              BrakeToFreeVelocityXZ: 20,
+              BrakeToFreeVelocityY: 10,
+            },
+          }],
+        },
+      },
+    },
+  };
+  const profile = deriveCombatBallistics(slosherWeapon);
+  assert.ok(profile.lobPhysics, 'catalog slosher must extract 60Hz lobPhysics');
+  assert.ok(Math.abs(profile.lobPhysics.spawnSpeed - 73.2) < 0.01);
+
+  const makeBoxG = (wallZ, wallH) => ({
+    physics: {
+      los(a, b) {
+        if (Math.min(a.z, b.z) <= wallZ && Math.max(a.z, b.z) >= wallZ && Math.abs(b.z - a.z) > 1e-6) {
+          const t = (wallZ - a.z) / (b.z - a.z);
+          const yAt = a.y + (b.y - a.y) * t;
+          if (yAt <= wallH) return false;
+        }
+        return true;
+      },
+    },
+  });
+  const actor = { alive: true, grounded: true, pos: { x: 0, y: 0, z: 0 }, slot: 0, weapon: slosherWeapon, weaponRunner: {} };
+
+  // 1. Low wall (wallZ=3.0, wallH=1.0, dist=8.5): proposedPitch=0.18 already clears -> must NOT be overwritten to >=0.40
+  const lowRes = evaluateLobClearance(makeBoxG(3.0, 1.0), actor, { x: 0, y: 0, z: 8.5 }, profile, { muzzleClear: false }, 0, 0.18);
+  assert.equal(lowRes.canLob, true);
+  assert.equal(lowRes.lobPitch, 0.18, 'calibrated proposedPitch that clears cover must be preserved');
+
+  // 2. Far wall at dist=11m (wallZ=8.5, wallH=1.2): real 60Hz slosher stalls/hits wall -> must reject (no false positive)
+  const stallRes = evaluateLobClearance(makeBoxG(8.5, 1.2), actor, { x: 0, y: 0, z: 11.0 }, profile, { muzzleClear: false }, 4, 0.22);
+  assert.equal(stallRes.canLob, false, 'stalling/wall-clipping slosher arc must not return false-positive canLob');
+
+  // 3. When lobPitch lifts aim above current brain.aimPitch, botCoverPostCombat holds fire until aim settles
+  const brain = {
+    mode: 'fight',
+    aimYaw: 0,
+    aimPitch: 0.0,
+    _coverTick: 8,
+    _perception: { hasTarget: true, visible: true, hidden: false, pos: { x: 0, y: 0, z: 8.0 }, muzzleClear: false, occluderBlock: 1, occluderDist: 2.5 },
+  };
+  const it = { fire: true, sub: false, special: false, squid: false };
+  const liftG = makeBoxG(2.5, 1.55);
+  const aimOut = botCoverPostCombat(brain, liftG, actor, 1 / 60, makeVec(0, 0, 0), it, 0, 0.05, 8.0, 12, false);
+  assert.ok(aimOut && aimOut.wantPitch > 0.15, 'must request lifted lobPitch');
+  assert.equal(it.fire, false, 'must hold fire while brain.aimPitch has not yet converged to lobPitch');
+  // Once aimPitch converges, fire is allowed
+  brain.aimPitch = aimOut.wantPitch;
+  brain._coverTick = 9;
+  it.fire = true;
+  botCoverPostCombat(brain, liftG, actor, 1 / 60, makeVec(0, 0, 0), it, 0, 0.05, 8.0, 12, false);
+  assert.equal(it.fire, true, 'must allow fire once brain.aimPitch converges to lobPitch');
+});
+
+test('R4-24: cover bomb holds target yaw/pitch until spring settles, keeps aim during s3SubReady, and refunds bombCd on cancel', () => {
+  const gWall = {
+    physics: {
+      segment(a, b, out) {
+        if (Math.min(a.z, b.z) <= 5.0 && Math.max(a.z, b.z) >= 5.0 && Math.abs(b.z - a.z) > 1e-6) {
+          const t = (5.0 - a.z) / (b.z - a.z);
+          const yAt = a.y + (b.y - a.y) * t;
+          if (yAt <= 2.2) return { hit: true, dist: 5 };
+        }
+        return { hit: false, dist: Infinity };
+      },
+    },
+  };
+  const actor = {
+    alive: true, grounded: true, ink: 100, pos: { x: 0, y: 0, z: 0 },
+    weapon: { id: 'shooter', sub: 'bomb', subInkCost: 70 },
+    weaponRunner: { rolling: false, streaming: false, aimingSub: false, s3SubReady: { pending: false }, catalogState: {} },
+  };
+  const snap = { hasTarget: true, visible: false, hidden: true, pos: { x: 0, y: 0, z: 10 }, lastSeenPos: { x: 0, y: 0, z: 10 }, lastSeenAge: 0.35, muzzleClear: false, occluderBlock: 3 };
+  const brain = { mode: 'fight', bombCd: 0, aimYaw: 0, aimPitch: 0, _perception: snap };
+  const it = { fire: false, sub: false, special: false, squid: false };
+
+  // Select frame: starts aim hold at 0.48 without setting _bombAim or consuming bombCd
+  const a0 = botCoverPostCombat(brain, gWall, actor, 1 / 60, makeVec(), it, 0, 0, 10, 12, false);
+  assert.ok(a0 && Math.abs(a0.wantPitch - 0.48) < 1e-6);
+  assert.equal(it.sub, true);
+  assert.equal(brain._bombAim, undefined);
+  assert.equal(brain.bombCd, 0);
+
+  // Unsettled frame: continues holding sub & target pitch
+  actor.weaponRunner.aimingSub = true;
+  brain.aimPitch = 0.15;
+  const a1 = botCoverPostCombat(brain, gWall, actor, 1 / 60, makeVec(), it, 0, 0, 10, 12, false);
+  assert.ok(a1 && Math.abs(a1.wantPitch - 0.48) < 1e-6);
+  assert.equal(it.sub, true);
+  assert.equal(brain.bombCd, 0);
+
+  // Settled frame: releases sub, sets bombCd=5.5, keeps aim during s3SubReady.pending
+  brain.aimPitch = 0.47;
+  actor.weaponRunner.s3SubReady.pending = true;
+  const a2 = botCoverPostCombat(brain, gWall, actor, 1 / 60, makeVec(), it, 0, 0, 10, 12, false);
+  assert.ok(a2 && Math.abs(a2.wantPitch - 0.48) < 1e-6);
+  assert.equal(it.sub, false);
+  assert.equal(brain.bombCd, 5.5);
+
+  const a3 = botCoverPostCombat(brain, gWall, actor, 1 / 60, makeVec(), it, 0, 0, 10, 12, false);
+  assert.ok(a3 && Math.abs(a3.wantPitch - 0.48) < 1e-6, 'must keep pitch while s3SubReady.pending is true');
+  actor.weaponRunner.s3SubReady.pending = false;
+  actor.weaponRunner.aimingSub = false;
+  botCoverPostCombat(brain, gWall, actor, 1 / 60, makeVec(), it, 0, 0, 10, 12, false);
+  assert.equal(brain._coverBomb, null);
+
+  // Timeout cancel must not consume bombCd
+  brain.bombCd = 0;
+  brain.aimPitch = 0;
+  botCoverPostCombat(brain, gWall, actor, 1 / 60, makeVec(), it, 0, 0, 10, 12, false);
+  assert.ok(brain._coverBomb);
+  brain._coverBomb.holdT = 0.46;
+  botCoverPostCombat(brain, gWall, actor, 1 / 60, makeVec(), it, 0, 0, 10, 12, false);
+  assert.equal(brain._coverBomb, null);
+  assert.equal(brain.bombCd, 0, 'cancelled cover bomb must not consume bombCd');
+});
+
+test('R4-25: Stringer charge-hold expiry guards squid cancel on enemy ink and grates', () => {
+  const stringerWeapon = { id: 'stringer', kind: 'stringer', family: 'stringer', range: 16 };
+  const wallG = { physics: { los: () => false, segment: (_a, _b, out) => { out.hit = true; out.dist = 1.5; out.block = 2; out.normal.set(0, 0, -1); return out; } } };
+  const makeCase = (groundTeam, grate) => {
+    const actor = {
+      alive: true, grounded: true, groundTeam, climbing: false, ground: { hit: true, grate },
+      pos: { x: 0, y: 1.6, z: 0 }, weapon: stringerWeapon, weaponRunner: { charging: true, charge: 0.8 },
+    };
+    const brain = {
+      mode: 'fight', _lobChargeHoldT: 0.46, _coverTick: 0,
+      _perception: { hasTarget: true, visible: false, hidden: true, pos: { x: 0, y: 1.6, z: 10 }, muzzleClear: false, occluderBlock: 2, occluderDist: 1.5 },
+    };
+    const it = { fire: true, sub: false, special: false, squid: false };
+    const aim = botCoverPostCombat(brain, wallG, actor, 1 / 60, makeVec(), it, 0, 0, 10, 16, false);
+    return { it, brain, aim };
+  };
+
+  // Own ink solid floor -> clean squid cancel
+  const own = makeCase(1, false);
+  assert.equal(own.it.fire, false);
+  assert.equal(own.it.squid, true);
+
+  // Enemy ink -> cannot squid cancel, extends hold up to 0.75s then pitches down to feet instead of wall-firing
+  const enemy = makeCase(2, false);
+  assert.equal(enemy.it.squid, false, 'must not set squid on enemy ink');
+  assert.equal(enemy.it.fire, true, 'must hold charge instead of releasing into wall before 0.75s');
+  const enemyActor = {
+    alive: true, grounded: true, groundTeam: 2, climbing: false, ground: { hit: true, grate: false },
+    pos: { x: 0, y: 0, z: 0 }, weapon: stringerWeapon, weaponRunner: { charging: true, charge: 0.8 },
+  };
+  const enemyBrain = {
+    mode: 'fight', _lobChargeHoldT: 0.76, _coverTick: 0,
+    _perception: { hasTarget: true, visible: false, hidden: true, pos: { x: 0, y: 0, z: 10 }, muzzleClear: false, occluderBlock: 2, occluderDist: 1.5 },
+  };
+  const enemyIt = { fire: true, sub: false, special: false, squid: false };
+  const enemyAim = botCoverPostCombat(enemyBrain, wallG, enemyActor, 1 / 60, makeVec(), enemyIt, 0, 0, 10, 16, false);
+  assert.equal(enemyIt.squid, false);
+  assert.equal(enemyIt.fire, false);
+  assert.ok(enemyAim && enemyAim.wantPitch <= -0.45, 'must pitch down toward feet when unable to squid-cancel on enemy ink');
+
+  // Grate -> must not squid-drop through grate
+  const grate = makeCase(0, true);
+  assert.equal(grate.it.squid, false, 'must not set squid on grate');
+  assert.equal(grate.it.fire, true);
+});
+
+test('R4-26: grounded tower rider does not lose stationary hold when dodgedThisTick triggers from distant damage', async () => {
+  const { installRankedBots } = await import('../runtime/ranked/bots.mjs');
+  const tailCalls = [];
+  const actor = {
+    slot: 0, team: 0, alive: true, grounded: true, hp: 70, ink: 100,
+    pos: { x: 0, y: 2, z: 0 },
+    ground: { hit: true, block: 42 },
+    weapon: { kind: 'shooter', range: 12 },
+    weaponRunner: {},
+    intent: { move: makeVec(0, 0, 0), fire: false, sub: false, special: false, squid: false, jump: false, throw: false },
+  };
+  const G = {
+    PLAYER: { hp: 100, inkMax: 100 },
+    match: {
+      rankedWorld: { towerBlockId: 42 },
+      ranked: {
+        mode: 'tower',
+        frame: { actors: [{ id: '0:0', team: 0, alive: true, pos: [0, 2, 0] }], inputs: {} },
+        rule: { state: { tower: { x: 0, y: 2, z: 0 } }, botGoal: () => ({ action: 'ride', pos: [0, 2, 0] }) },
+      },
+    },
+  };
+  function MockBrain() {
+    this.a = actor;
+    this.mode = 'fight';
+    this.dodgeCd = 0;
+    this.jumpCd = 0;
+    this.mvMag = 1;
+    this.target = { alive: true, team: 1, pos: { x: 0, y: 2, z: 22 } };
+    this.seeTimer = 1.2;
+  }
+  MockBrain.prototype.update = function (dt) {
+    actor.intent.jump = true;
+    this.dodgeCd = 2.5;
+    this._tail(dt, makeVec(0.8, 0, 0.6), 0, 0, 22, true, actor.intent);
+  };
+  MockBrain.prototype._steer = function () { const v = makeVec(0, 0, 1); v.lengthSq = () => v.x*v.x + v.y*v.y + v.z*v.z; return v; };
+  MockBrain.prototype._tail = function (_dt, move, _yaw, _pitch, _dist, moving, it) {
+    tailCalls.push({ x: move.x, z: move.z, moving: Boolean(moving), jump: Boolean(it?.jump) });
+  };
+  const uninstall = installRankedBots({ G, BotBrain: MockBrain });
+  try {
+    const brain = new MockBrain();
+    brain.update(1 / 60);
+    assert.equal(tailCalls.length, 1);
+    assert.equal(tailCalls[0].x, 0, 'grounded tower rider must not receive native dodge lateral move');
+    assert.equal(tailCalls[0].z, 0, 'grounded tower rider must not receive native dodge forward move');
+    assert.equal(tailCalls[0].jump, false, 'grounded tower rider must not jump on dodgedThisTick');
+    assert.equal(actor.intent.jump, false);
+    assert.equal(brain.mvMag, 0);
+  } finally {
+    uninstall();
+  }
+});
+
+test('R4-27: rankedUpdate clears stale _rankedAction/_rankedObjectiveCarry when botGoal returns null and restores _terrainFlipDecayTick', async () => {
+  const { installRankedBots } = await import('../runtime/ranked/bots.mjs');
+  let currentGoal = { action: 'carry', pos: [0, 0, 10] };
+  const observed = [];
+  const actor = {
+    slot: 0, team: 0, alive: true, grounded: true, hp: 100, ink: 100,
+    pos: { x: 0, y: 0, z: 0 },
+    weapon: { kind: 'shooter', range: 12 },
+    weaponRunner: {},
+    intent: { move: makeVec(0, 0, 0), fire: false, sub: false, special: false, squid: false, jump: false, throw: false },
+  };
+  const G = {
+    PLAYER: { hp: 100, inkMax: 100 },
+    match: {
+      ranked: {
+        mode: 'clams',
+        frame: { actors: [{ id: '0:0', team: 0, alive: true, pos: [0, 0, 0] }], inputs: {} },
+        rule: { state: {}, botGoal: () => currentGoal },
+      },
+    },
+  };
+  function MockBrain() {
+    this.a = actor;
+    this.mode = 'fight';
+    this.dodgeCd = 0;
+    this.jumpCd = 0;
+    this._terrainStrafeFlipCd = 0.25;
+    this._terrainFlipDecayTick = 4;
+  }
+  MockBrain.prototype.update = function (dt) {
+    observed.push({ action: this._rankedAction, carry: this._rankedObjectiveCarry });
+    this._terrainStrafeFlipCd = 0.23;
+    this._terrainFlipDecayTick = 5;
+    this._tail(dt, makeVec(0, 0, 1), 0, 0, 6, true, actor.intent);
+  };
+  MockBrain.prototype._steer = function () { const v = makeVec(0, 0, 1); v.lengthSq = () => v.x*v.x + v.y*v.y + v.z*v.z; return v; };
+  MockBrain.prototype._tail = function () {};
+  const uninstall = installRankedBots({ G, BotBrain: MockBrain });
+  try {
+    const brain = new MockBrain();
+    brain.update(1 / 60);
+    assert.deepEqual(observed[0], { action: 'carry', carry: true });
+    assert.equal(brain._terrainFlipDecayTick, 4, '_terrainFlipDecayTick must be restored before steerRanked');
+
+    currentGoal = null;
+    brain.update(1 / 60);
+    assert.deepEqual(observed[1], { action: null, carry: false }, 'null botGoal must clear stale _rankedAction and _rankedObjectiveCarry');
+    assert.equal(brain._rankedAction, null);
+    assert.equal(brain._rankedObjectiveCarry, false);
   } finally {
     uninstall();
   }

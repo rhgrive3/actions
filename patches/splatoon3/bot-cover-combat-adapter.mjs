@@ -8,11 +8,30 @@ export function adaptBotCoverCombat(rel, code, replaceOnce) {
   if (rel !== 'src/game/bots.js') return code;
   if (code.includes(IMPORT)) throw new Error('INKWAVE bot cover combat: repeated bots.js transform');
 
+  // 1a. Track real _perceive() ticks so inter-perceive ticks never read hidden target.pos/vel/form
+  code = replaceOnce(
+    code,
+    '      this._perceive();\n',
+    '      this._perceive();\n      this._coverPerceiveSeq = ((this._coverPerceiveSeq | 0) + 1) | 0;\n',
+    'bot cover perceive sequence counter'
+  );
+  code = replaceOnce(
+    code,
+    '    if (this.target && this.seeTimer > 1 + 1e-9) { this.lastSeenPos.copy(this.target.pos); this.hasLastSeen = true; }\n',
+    '    if (this.target && this.seeTimer > 1 + 1e-9) {\n' +
+    '      if (this._coverPerceiveSeq !== this._coverLastSyncedPerceiveSeq || this._coverLastSyncedTarget !== this.target) {\n' +
+    '        this.lastSeenPos.copy(this.target.pos); this.hasLastSeen = true;\n' +
+    '        this._coverLastSyncedPerceiveSeq = this._coverPerceiveSeq; this._coverLastSyncedTarget = this.target;\n' +
+    '      }\n' +
+    '    }\n',
+    'bot cover perceive-gated lastSeenPos sync'
+  );
+
   // 1. Update zero-leak perception snapshot + per-frame react decay right after lastSeenPos sync
   code = replaceOnce(
     code,
     '    else if (!this.target) this.hasLastSeen = false;\n',
-    '    else if (!this.target) this.hasLastSeen = false;\n' +
+    '    else if (!this.target) { this.hasLastSeen = false; this._coverLastSyncedTarget = null; }\n' +
     '    botCoverUpdatePerception(this, G, a, dt);\n',
     'bot cover perception update'
   );
@@ -93,11 +112,11 @@ export function adaptBotCoverCombat(rel, code, replaceOnce) {
     'bot cover special hidden-target mask'
   );
 
-  // 12. Exact post-aim-spring live muzzle wall-clip guard in _tail() (catches aim-spring lag & ranked defend wall shots)
+  // 12. Exact post-aim-spring & post-aimPoint live muzzle wall-clip guard in _tail()
   code = replaceOnce(
     code,
-    '    a.aimYaw = this.aimYaw; a.aimPitch = this.aimPitch;\n',
-    '    a.aimYaw = this.aimYaw; a.aimPitch = this.aimPitch;\n    botCoverTailFireGuard(this, G, a, it, aimDist, dt);\n',
+    '      if (!fighting) { const gy = a.pos.y; if (a.aimPoint.y < gy) a.aimPoint.y = gy; }\n    }\n',
+    '      if (!fighting) { const gy = a.pos.y; if (a.aimPoint.y < gy) a.aimPoint.y = gy; }\n    }\n    botCoverTailFireGuard(this, G, a, it, aimDist, dt);\n',
     'bot cover tail live muzzle wall-clip guard'
   );
 

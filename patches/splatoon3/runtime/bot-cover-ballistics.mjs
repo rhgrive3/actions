@@ -50,10 +50,18 @@ const DEFAULT_PROFILE = Object.freeze({
   blastRadius: 0,
   muzzleY: 0.92,
   canHoldHighGround: true,
+  lobPhysics: null,
 });
 
 function clamp(v, lo, hi) {
   return v < lo ? lo : v > hi ? hi : v;
+}
+
+function angleDiff(from, to) {
+  let d = to - from;
+  while (d > Math.PI) d -= Math.PI * 2;
+  while (d < -Math.PI) d += Math.PI * 2;
+  return d;
 }
 
 function finitePos(v, fallback) {
@@ -169,9 +177,12 @@ export function deriveCombatBallistics(weapon) {
     grav = 0;
     muzzleY = 0.97;
   } else if (family === 'slosher') {
-    projSpeed = finitePos(weapon.projSpeed, 18);
+    const u0 = p?.UnitGroupParam?.Unit?.[0];
+    const srcSpd = u0 ? finitePos(u0.SpawnSpeedGround ?? u0.SpawnSpeedAir, 0) : 0;
+    projSpeed = srcSpd > 0 ? srcSpd * 60 : finitePos(weapon.projSpeed, 18);
     grav = finitePos(weapon.grav, 28);
-    muzzleY = 0.87;
+    const srcActor = weapon.sourceMainActor || cr?.sourceActor || '';
+    muzzleY = (srcActor === 'WeaponSlosherDiffusion' || srcActor === 'WeaponSlosherDouble') ? 1.05 : 0.87;
   } else if (family === 'roller') {
     projSpeed = finitePos(weapon.flickSpeed ?? weapon.projSpeed, 17.5);
     grav = finitePos(weapon.grav, 26);
@@ -237,6 +248,58 @@ export function deriveCombatBallistics(weapon) {
     blastRadius,
     muzzleY,
     canHoldHighGround: effectiveRange >= 11.0,
+    lobPhysics: (() => {
+      if (family === 'slosher') {
+        const u0 = p?.UnitGroupParam?.Unit?.[0];
+        if (!u0) return null;
+        const rawSpd = finitePos(u0.SpawnSpeedGround ?? u0.SpawnSpeedAir, 0);
+        if (!(rawSpd > 0)) return null;
+        const m = u0.MoveParam || mp || {};
+        const srcActor = weapon.sourceMainActor || cr?.sourceActor || '';
+        const bodyOrigin = srcActor === 'WeaponSlosherDiffusion' || srcActor === 'WeaponSlosherDouble';
+        return Object.freeze({
+          spawnSpeed: rawSpd * 60,
+          addSpeedYRate: Number.isFinite(u0.AddSpawnSpeedYRateByXZ) ? u0.AddSpawnSpeedYRateByXZ : (Number.isFinite(u0.AddSpawnSpeedYRateBySpeed) ? u0.AddSpawnSpeedYRateBySpeed : 0),
+          scaleLiftByXZ: Number.isFinite(u0.AddSpawnSpeedYRateByXZ),
+          spawnRotXRad: (Number.isFinite(u0.SpawnRotateXDegree) ? u0.SpawnRotateXDegree : (Number.isFinite(u0.SpawnRotateXDegreeBase) ? u0.SpawnRotateXDegreeBase : 0)) * (Math.PI / 180),
+          straightFrames: Math.max(0, Number.isFinite(m.GoStraightToBrakeStateFrame) ? m.GoStraightToBrakeStateFrame : 4),
+          straightEndCap: Number.isFinite(m.GoStraightStateEndMaxSpeed) ? m.GoStraightStateEndMaxSpeed * 60 : null,
+          brakeToFreeFrame: Number.isFinite(m.BrakeToFreeStateFrame) ? m.BrakeToFreeStateFrame : null,
+          brakeDrag: clamp(Number.isFinite(m.BrakeAirResist) ? m.BrakeAirResist : 0.10, 0, 0.9),
+          freeDrag: clamp(Number.isFinite(m.FreeAirResist) ? m.FreeAirResist : 0.12, 0, 0.9),
+          brakeGravPerTick: (Number.isFinite(m.BrakeGravity) ? m.BrakeGravity : 0.04) * 60,
+          freeGravPerTick: (Number.isFinite(m.FreeGravity) ? m.FreeGravity : 0.05) * 60,
+          brakeToFreeVelXZ: (Number.isFinite(m.BrakeToFreeVelocityXZ) ? m.BrakeToFreeVelocityXZ : 0.15) * 60,
+          brakeToFreeVelY: (Number.isFinite(m.BrakeToFreeVelocityY) ? m.BrakeToFreeVelocityY : 0.15) * 60,
+          forwardZ: bodyOrigin ? 0.30 : 0,
+          maxCandPitch: 0.45,
+        });
+      }
+      if (family === 'stringer') {
+        const m = p?.spl__BulletStringerParam?.MoveParam || mp;
+        const rawSpd = m ? finitePos(m.SpawnSpeed, 0) : 0;
+        const spd = rawSpd > 0 ? rawSpd * 60 : (Number.isFinite(weapon.projSpeed) && weapon.projSpeed > 40 ? weapon.projSpeed : 0);
+        if (!m || !(spd > 0)) return null;
+        return Object.freeze({
+          spawnSpeed: spd,
+          addSpeedYRate: 0,
+          scaleLiftByXZ: false,
+          spawnRotXRad: 0,
+          straightFrames: Math.max(0, Number.isFinite(m.GoStraightToBrakeStateFrame) ? m.GoStraightToBrakeStateFrame : 4),
+          straightEndCap: Number.isFinite(m.GoStraightStateEndMaxSpeed) ? m.GoStraightStateEndMaxSpeed * 60 : null,
+          brakeToFreeFrame: Number.isFinite(m.BrakeToFreeStateFrame) ? m.BrakeToFreeStateFrame : null,
+          brakeDrag: clamp(Number.isFinite(m.BrakeAirResist) ? m.BrakeAirResist : 0.12, 0, 0.9),
+          freeDrag: clamp(Number.isFinite(m.FreeAirResist) ? m.FreeAirResist : 0.24, 0, 0.9),
+          brakeGravPerTick: (Number.isFinite(m.BrakeGravity) ? m.BrakeGravity : 0.06) * 60,
+          freeGravPerTick: (Number.isFinite(m.FreeGravity) ? m.FreeGravity : 0.15) * 60,
+          brakeToFreeVelXZ: (Number.isFinite(m.BrakeToFreeVelocityXZ) ? m.BrakeToFreeVelocityXZ : 0.15) * 60,
+          brakeToFreeVelY: (Number.isFinite(m.BrakeToFreeVelocityY) ? m.BrakeToFreeVelocityY : 0.15) * 60,
+          forwardZ: 0,
+          maxCandPitch: 0.42,
+        });
+      }
+      return null;
+    })(),
   });
 
   _profileCache.set(weapon, profile);
@@ -273,6 +336,82 @@ function testParabolicLob(G, ax, muzzleY, az, ux, uz, hd, targetY, speed, grav, 
   return true;
 }
 
+function testCatalogLob(G, ax, muzzleY, az, ux, uz, hd, targetY, lp, pitch) {
+  const DT = 1 / 60;
+  const shotPitch = pitch + lp.spawnRotXRad;
+  const cp = Math.cos(shotPitch);
+  const sp = Math.sin(shotPitch);
+  let vh = cp * lp.spawnSpeed;
+  if (vh < 1.0) return false;
+  const liftScale = lp.scaleLiftByXZ ? Math.abs(cp) : 1;
+  let vy = sp * lp.spawnSpeed + lp.spawnSpeed * lp.addSpeedYRate * liftScale;
+
+  let dist = lp.forwardZ;
+  let y = muzzleY;
+  let phase = 0;
+
+  let segX = ax + ux * dist;
+  let segY = y;
+  let segZ = az + uz * dist;
+  let segSteps = 0;
+
+  for (let step = 1; step <= 72; step++) {
+    if (step > lp.straightFrames) {
+      if (phase === 0) {
+        if (lp.straightEndCap !== null) {
+          const spd = Math.hypot(vh, vy);
+          if (spd > lp.straightEndCap && spd > 1e-6) {
+            const s = lp.straightEndCap / spd;
+            vh *= s;
+            vy *= s;
+          }
+        }
+        phase = 1;
+      }
+      const free = phase === 2;
+      const drag = free ? lp.freeDrag : lp.brakeDrag;
+      const gravTick = free ? lp.freeGravPerTick : lp.brakeGravPerTick;
+      vh *= (1 - drag);
+      vy = vy * (1 - drag) - gravTick;
+      if (!free && (
+        (lp.brakeToFreeFrame !== null && (step - lp.straightFrames) >= lp.brakeToFreeFrame) ||
+        (Math.abs(vh) <= lp.brakeToFreeVelXZ && vy <= lp.brakeToFreeVelY)
+      )) {
+        phase = 2;
+      }
+    }
+
+    const prevDist = dist;
+    const prevY = y;
+    dist += vh * DT;
+    y += vy * DT;
+    segSteps++;
+
+    if (dist >= hd) {
+      const span = dist - prevDist;
+      const frac = span > 1e-6 ? clamp((hd - prevDist) / span, 0, 1) : 1;
+      const endY = prevY + (y - prevY) * frac;
+      if (endY < targetY - 1.25 || endY > targetY + 1.85) return false;
+      _p0.x = segX; _p0.y = segY; _p0.z = segZ;
+      _p1.x = ax + ux * hd; _p1.y = endY; _p1.z = az + uz * hd;
+      return isSegmentClear(G, _p0, _p1);
+    }
+
+    if (y < Math.min(muzzleY, targetY) - 2.2) return false;
+
+    if (segSteps >= 4) {
+      const nx = ax + ux * dist;
+      const nz = az + uz * dist;
+      _p0.x = segX; _p0.y = segY; _p0.z = segZ;
+      _p1.x = nx; _p1.y = y; _p1.z = nz;
+      if (!isSegmentClear(G, _p0, _p1)) return false;
+      segX = nx; segY = y; segZ = nz;
+      segSteps = 0;
+    }
+  }
+  return false;
+}
+
 function solveLobPitch(hd, dy, vMax, g) {
   // Matches weapons.js:884-892 lower ballistic solution
   const T0 = 0.32;
@@ -298,7 +437,7 @@ function solveLobPitch(hd, dy, vMax, g) {
  * Runs ONLY when profile.isLobCapable && !snap.muzzleClear && targetPos,
  * throttled to 15Hz (every 4 ticks staggered by actor.slot & 3, cached on snap._lobCache).
  */
-export function evaluateLobClearance(G, actor, targetPos, profile, snap, nowTick) {
+export function evaluateLobClearance(G, actor, targetPos, profile, snap, nowTick, proposedPitch) {
   _lobOut.canLob = false;
   _lobOut.lobPitch = 0;
 
@@ -367,15 +506,42 @@ export function evaluateLobClearance(G, actor, targetPos, profile, snap, nowTick
         }
       }
     } else if (hd <= profile.effectiveRange * 1.12) {
-      // Parabolic lob (Slosher, Roller vertical flick, Stringer):
-      // Strictly tests the real lower ballistic arc (weapons.js:884-892) with +0.08 rad margin.
-      const g = profile.grav > 0 ? profile.grav : 28;
-      const vMax = Number.isFinite(profile.projSpeed) && profile.projSpeed > 1 ? profile.projSpeed : 18;
-      const base = solveLobPitch(hd, dy, vMax, g);
-      const p1 = clamp(base.pitch + 0.08, 0.32, 1.12);
-      if (testParabolicLob(G, ax, muzzleY, az, ux, uz, hd, targetY, base.speed, g, p1)) {
-        canLob = true;
-        lobPitch = p1;
+      if (profile.lobPhysics) {
+        const lp = profile.lobPhysics;
+        if (Number.isFinite(proposedPitch) && testCatalogLob(G, ax, muzzleY, az, ux, uz, hd, targetY, lp, proposedPitch)) {
+          canLob = true;
+          lobPitch = proposedPitch;
+        } else {
+          const baseP = Number.isFinite(proposedPitch) ? clamp(proposedPitch, -0.1, lp.maxCandPitch) : 0.16;
+          const c0 = clamp(baseP + 0.08, 0.16, lp.maxCandPitch);
+          const c1 = clamp(baseP + 0.16, 0.24, lp.maxCandPitch);
+          const c2 = lp.maxCandPitch;
+          if (testCatalogLob(G, ax, muzzleY, az, ux, uz, hd, targetY, lp, c0)) {
+            canLob = true;
+            lobPitch = c0;
+          } else if (c1 > c0 + 1e-3 && testCatalogLob(G, ax, muzzleY, az, ux, uz, hd, targetY, lp, c1)) {
+            canLob = true;
+            lobPitch = c1;
+          } else if (c2 > c1 + 1e-3 && testCatalogLob(G, ax, muzzleY, az, ux, uz, hd, targetY, lp, c2)) {
+            canLob = true;
+            lobPitch = c2;
+          }
+        }
+      } else {
+        // Legacy parabolic lob fallback (non-catalog Slosher/Roller/Stringer):
+        const g = profile.grav > 0 ? profile.grav : 28;
+        const vMax = Number.isFinite(profile.projSpeed) && profile.projSpeed > 1 ? profile.projSpeed : 18;
+        const base = solveLobPitch(hd, dy, vMax, g);
+        if (Number.isFinite(proposedPitch) && testParabolicLob(G, ax, muzzleY, az, ux, uz, hd, targetY, base.speed, g, proposedPitch)) {
+          canLob = true;
+          lobPitch = proposedPitch;
+        } else {
+          const p1 = clamp(base.pitch + 0.08, 0.32, 1.12);
+          if (testParabolicLob(G, ax, muzzleY, az, ux, uz, hd, targetY, base.speed, g, p1)) {
+            canLob = true;
+            lobPitch = p1;
+          }
+        }
       }
     }
   }
@@ -400,6 +566,50 @@ export function evaluateLobClearance(G, actor, targetPos, profile, snap, nowTick
  */
 export function evaluateCoverBombTactic(brain, G, actor, snap, it, dt) {
   if (!brain || !actor?.pos || !snap || !it) return null;
+  const stepDt = Number.isFinite(dt) && dt > 0 ? dt : (1 / 60);
+
+  // Continue an in-flight cover bomb hold/release until actual aim spring converges and throw completes.
+  const active = brain._coverBomb;
+  if (active) {
+    if (actor.alive === false || actor.superJumpState || actor.climbing || it.special || !specialAllowsSub(actor)) {
+      brain._coverBomb = null;
+      it.sub = false;
+      return null;
+    }
+    if (active.phase === 'release') {
+      active.releaseT += stepDt;
+      it.sub = false;
+      it.fire = false;
+      if (actor.weaponRunner?.s3SubReady?.pending && active.releaseT < 0.25) {
+        return active.pitch;
+      }
+      brain._coverBomb = null;
+      return null;
+    }
+    active.holdT += stepDt;
+    if (actor.grounded === false || active.holdT > 0.45) {
+      brain._coverBomb = null;
+      it.sub = false;
+      return null;
+    }
+    const curYaw = Number.isFinite(brain.aimYaw) ? brain.aimYaw : (Number.isFinite(actor.aimYaw) ? actor.aimYaw : active.yaw);
+    const curPitch = Number.isFinite(brain.aimPitch) ? brain.aimPitch : (Number.isFinite(actor.aimPitch) ? actor.aimPitch : active.pitch);
+    const yawOk = Math.abs(angleDiff(curYaw, active.yaw)) <= 0.08;
+    const pitchOk = Math.abs(curPitch - active.pitch) <= 0.05;
+    const subArmed = actor.weaponRunner ? Boolean(actor.weaponRunner.aimingSub) : true;
+    if (yawOk && pitchOk && subArmed) {
+      it.sub = false;
+      it.fire = false;
+      brain.bombCd = 5.5;
+      active.phase = 'release';
+      active.releaseT = 0;
+      return active.pitch;
+    }
+    it.sub = true;
+    it.fire = false;
+    return active.pitch;
+  }
+
   if (actor.alive === false || actor.grounded === false || actor.superJumpState || actor.climbing) return null;
   if (it.special || brain._bombAim || brain._releaseBomb) return null;
   if (!specialAllowsSub(actor)) return null;
@@ -482,8 +692,15 @@ export function evaluateCoverBombTactic(brain, G, actor, snap, it, dt) {
     if (clear) {
       it.sub = true;
       it.fire = false;
-      brain._bombAim = true;
-      brain.bombCd = 5.5;
+      // Hold aim via _coverBomb state machine instead of native 1-frame _bombAim/_releaseBomb,
+      // and consume bombCd only once actual aim converges and sub is released.
+      brain._coverBomb = {
+        yaw: Math.atan2(dx, dz),
+        pitch: candPitch,
+        holdT: 0,
+        releaseT: 0,
+        phase: 'aim',
+      };
       // throwVelocity adds +0.28 to actor.aimPitch itself; return the input angle.
       return candPitch;
     }

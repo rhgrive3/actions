@@ -793,16 +793,15 @@ export function installRankedBots(api = {}) {
     const savedDodgeCd = this.dodgeCd;
     const savedWallHoldT = this._wallHoldT;
     const savedTerrainStrafeFlipCd = this._terrainStrafeFlipCd;
+    const savedTerrainFlipDecayTick = this._terrainFlipDecayTick;
 
     const carrier = engine.mode === 'rainmaker' && engine.rule?.state?.carrier === actorId(actor);
     this._rankedCarrier = carrier;
     const preFrameNow = engine.frame || { actors: [], inputs: {} };
     const preRowNow = frameActor(actor, preFrameNow);
     const preGoalNow = engine.rule?.botGoal?.(preRowNow, preFrameNow);
-    if (preGoalNow) {
-      this._rankedAction = preGoalNow.action || null;
-      this._rankedObjectiveCarry = carrier || preGoalNow.action === 'carry' || preGoalNow.action === 'ride' || preGoalNow.action === 'barrier';
-    }
+    this._rankedAction = preGoalNow?.action || null;
+    this._rankedObjectiveCarry = carrier || preGoalNow?.action === 'carry' || preGoalNow?.action === 'ride' || preGoalNow?.action === 'barrier';
     const hpMaxPre = G?.PLAYER?.hp || 100;
     const preHpFrac = (Number.isFinite(actor.hp) ? actor.hp : hpMaxPre) / hpMaxPre;
     this._rankedRetreatBlockT = Math.max(0, (this._rankedRetreatBlockT || 0) - dt);
@@ -945,8 +944,10 @@ export function installRankedBots(api = {}) {
     this.jumpCd = Number.isFinite(savedJumpCd) ? savedJumpCd - dt : savedJumpCd;
     this._wallHoldT = savedWallHoldT;
     this._terrainStrafeFlipCd = savedTerrainStrafeFlipCd;
+    this._terrainFlipDecayTick = savedTerrainFlipDecayTick;
+    const ridingTower = towerCombat && groundedTowerRider(actor, rowForGoal, engine, match.rankedWorld, goal.action === 'ride' ? point(goal.pos) : null);
     const nativeJump = Boolean(nativeTail?.[6]?.jump ?? actor.intent?.jump);
-    const dodgedThisTick = !carrier && nativeJump && Number.isFinite(this.dodgeCd) && Number.isFinite(savedDodgeCd) && this.dodgeCd > savedDodgeCd;
+    const dodgedThisTick = !carrier && !ridingTower && nativeJump && Number.isFinite(this.dodgeCd) && Number.isFinite(savedDodgeCd) && this.dodgeCd > savedDodgeCd;
     if (dodgedThisTick && nativeTail && typeof oldTail === 'function') {
       oldTail.apply(this, nativeTail);
       return result;

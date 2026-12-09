@@ -7,7 +7,7 @@
 - **PR #2091 参照用 (読み取り専用)**: `36b919562bccaef7e7c2c4da8c34796628e556b6`
 - **PR #2093 参照用 (読み取り専用)**: `1b4d655b7b4cdbc9d0f1511d707d7c160807bc58`
 - **ベンチマーク計測時コード HEAD**: `6511a19e9b5e29969fc8be194db4e31c51598515`（ABBA CPU / holdout 計測実施）
-- **PR #2095 レビュー修正後**: `R4-15`〜`R4-20` 追加・145/145 テスト合格（下記「7. PR #2095 レビュー指摘対応」参照）
+- **PR #2095 レビュー修正後（Round 2 専任修正）**: `R4-15`〜`R4-27` 追加・関連テスト全件合格（下記「7. PR #2095 レビュー指摘対応」参照）。**大規模計測（ABBA CPU / holdout 32 ペア/ルール）は本修正後 HEAD では未実施**。
 - **検証基盤ハッシュ (`harnessSha256`)**: `141cff166ca2e1cc687eb7f5095c594c1ca88ba67f73f0463907182ac100c422`
 - **実行環境**: Node `v22.23.5` (`/home/spark/node22/bin/node --experimental-vm-modules`), Linux x64, 2 vCPU
 
@@ -79,7 +79,7 @@
 - 全体指標 (`main` → `6511a19e9`):
   - **塗り (`macroTurfMean`)**: `622.89 -> 629.62` (**`+6.74 pt`**, paired 95% CI `[-23.42, +37.72]`, Shooter 分母シフト `-1.52%` / `denominatorShifted=false`)
   - **K/D (`kdSumRatio`)**: `0.9368 -> 0.9260` (Splats `964 -> 939`, Deaths `1029 -> 1014`, `kdGeoMean 0.7760 -> 0.7808`, 中央値 `0.7083 -> 0.7083`)
-  - **オブジェクト進行合計 (`sum(100 - count)`)**: `2558 -> 2328`（内訳: `tower 569 -> 603 (+6.0%)`, `zones 762 -> 577`, `rainmaker 924 -> 869`, `clams 303 -> 279`）
+  - **オブジェクト進行合計 (`sum(100 - count)`)**: `2558 -> 2328 (-9.0%)`（内訳: `tower 569 -> 603 (+6.0%)`、**退行あり: `zones 762 -> 577 (-24.3%)`, `rainmaker 924 -> 869 (-6.0%)`, `clams 303 -> 279 (-7.9%)`**）
   - **トレース安定性指標**: `wallPinEvents 38 -> 13 (-65.8%)`, `movementStallTicks 8273 -> 7712 (-6.8%)`, `overPaintShots 11937 -> 10496 (-12.1%)`, `wastedChargeCancel 399 -> 377`
 - 武器別 塗り / K/D (`main -> 6511a19e9`):
   - `charger`: Turf `309.93 -> 415.14 (+105.21)`, ΔK/D Sum `+0.3197`
@@ -108,6 +108,12 @@
   - **H8 (`bot-cover-terrain.mjs`)**: `_terrainFlipDecayTick` により同一ティック内の `_terrainStrafeFlipCd` 二重減算を解消。
   - **H9 (`ranked/bots.mjs`)**: `preGoalNow` を 1 ティック 1 回だけ評価し `update.call` 前に `_rankedAction` / `_rankedObjectiveCarry` を先行設定。
   - **H10 (`bot-cover-ballistics.mjs`)**: `evaluateCoverBombTactic` で `isBombSegmentClear` (`skipGrates=false`) を使用し金網衝突を考慮。
-- **対象外・既定仕様（2 件）**:
-  - **H1 (`_perceive` 間引き周期中の `seeTimer`)**: `BotBrain._perceive` の 0.2s 周期仕様に依存するため非改変（追加レイキャストによる CPU 増を回避）。
-  - **D3 / H4 (1 フレームボムリリースとサブ別投擲角)**: リリース制御は編集対象外の `inkwave-public/src/game/bots.js` 側にあるため非改変（金網衝突 H10 のみ対処）。
+- **Round 2 独立反証・追加修正（未解決 12 スレッド全件精査・対応済、回帰テスト `R4-21`〜`R4-27` 追加）**:
+  - **① 視界 (`bot-cover-combat-adapter.mjs` / `bot-cover-perception.mjs`, `R4-21`)**: `BotBrain._perceive()` 実行ごとに `_coverPerceiveSeq` をインクリメントし、`updatePerceptionSnapshot()` は `_lastPerceiveSeq !== _coverPerceiveSeq` の実視認ティックでのみ `target.{pos,vel,form}` を記録。索敵間の `seeTimer > 1` ティックで遮蔽後生座標・速度・形態が漏れる問題を解消。
+  - **② ボム収束 (`bot-cover-ballistics.mjs` / `bot-cover-combat.mjs`, `R4-24`)**: 1 フレーム `_bombAim`/`_releaseBomb` 依存を廃し、`_coverBomb` 状態機械で実 `aimYaw`/`aimPitch` が候補角に収束し `weaponRunner.aimingSub` が立つまで `it.sub = true` を保持してからリリース・`bombCd = 5.5` 消費、`s3SubReady.pending` 完了まで照準角を維持（キャンセル時は `bombCd` 未消費）。
+  - **③ マズル実射撃方向 (`bot-cover-combat-adapter.mjs` / `bot-cover-perception.mjs`, `R4-22`)**: Hook 12（`botCoverTailFireGuard`）を `a.aimPoint.set(...)` 実行直後へ移動し、`checkLiveMuzzleWallClip(..., useAimPoint = true)` で `weapons.js` の `_aimFrom()` と同じ `muzzle -> actor.aimPoint`（距離 `>= 2.0m` かつ前方 `dot >= 0`、未満は目線平行フォールバック）を検査。
+  - **④ ヤグラ搭乗中回避 (`ranked/bots.mjs`, `R4-26`)**: `dodgedThisTick` 早期 return に `!ridingTower`（`towerCombat && groundedTowerRider(...)`）を追加し、搭乗中の遠距離被弾で `holdGroundedTowerRider` がスキップされる退行を修正。
+  - **⑤ カタログ曲射物理・照準収束 (`bot-cover-ballistics.mjs` / `bot-cover-combat.mjs`, `R4-23`)**: `deriveCombatBallistics()` でカタログ武器（`UnitGroupParam.Unit[0]` / `MoveParam`）の 60Hz 3 段階物理を抽出し、`testCatalogLob()`（4 ティック分割）で `proposedPitch` を優先検証。有効な武器固有照準角の上書きを防止しつつ、角度引き上げ時は実 `aimPitch` 収束まで発射を待機（上限 `0.25s`）。
+  - **⑥ ストリンガー遮蔽待ち満了 (`bot-cover-combat.mjs`, `R4-25`)**: 遮蔽待ち満了時の `it.squid = true` キャンセルを `canSquidCancel`（`groundTeam !== 2 && !ground?.grate && !isTowerRider`）でガード。敵インク上では `0.75s` までホールド延長後、壁撃ちを避けて足元塗りピッチ（`-0.45`）へフォールバック。
+  - **⑦ 既修正 5 件の再検証＋エッジケース補強 (`R4-17`〜`R4-20`, `R4-27`)**: 回避ジャンプ維持（`R4-20`）、ヤグラ同点順序（`R4-19`）、`_terrainStrafeFlipCd` 二重減算防止（`R4-17`＋`steerRanked` 内 `_terrainFlipDecayTick` 退避復元 `R4-27`）、金網ボム判定（`R4-18`）、`preGoalNow` 整合（`botGoal() === null` 時の残留 `_rankedAction`/`_rankedObjectiveCarry` クリア `R4-27`）を全件再現確認。
+- **未実施事項の明記**: 本修正後 HEAD での大規模 ABBA CPU / holdout（32 ペア/ルール）再計測は未実施。`6511a19e9` 時点の 5 ペア/ルール holdout で確認されたエリア（`-24.3%`）・ホコ（`-6.0%`）・アサリ（`-7.9%`）の進行度退行は引き続き要追跡課題として残る。
