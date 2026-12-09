@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { shooterSchedule, mixedSchedule, CATALOG66, TARGET17 } from '../benchmarks/bot-ab-schedule.mjs';
-import { applySpecialGainEvent, shouldRunTick, softPushActors, ZONES_OVERTIME_LIMIT_SECONDS } from '../benchmarks/bot-ab-bench.mjs';
+import { applySpecialGainEvent, shouldRunTick, softPushActors, pinRepoSourceEnv, ZONES_OVERTIME_LIMIT_SECONDS } from '../benchmarks/bot-ab-bench.mjs';
 import { readRows } from '../benchmarks/bot-ab-stats.mjs';
 import { sourceIdentity } from '../benchmarks/bot-ab-bench.mjs';
 
@@ -165,6 +165,34 @@ test('H3: bench tick order is actors -> soft push -> projectiles -> ranked -> pa
     .map(x => src.indexOf(x));
   assert.ok(order.every(i => i >= 0), `tick-order markers must exist: ${order}`);
   assert.deepEqual(order, [...order].sort((x, y) => x - y), 'production tick order must be preserved in runMatch');
+});
+
+// H4 (PR #2099 external review): INKWAVE_UPSTREAM_SOURCE / INKWAVE_BUILT_SITE
+// must not redirect a --repo bench run to another checkout's game source.
+test('H4: pinRepoSourceEnv binds the fixture source to --repo', () => {
+  const env = {};
+  assert.equal(pinRepoSourceEnv('/tmp/some-checkout', env), '/tmp/some-checkout/inkwave-public');
+  assert.equal(env.INKWAVE_UPSTREAM_SOURCE, '/tmp/some-checkout/inkwave-public');
+  assert.throws(() => pinRepoSourceEnv('/tmp/a', { INKWAVE_UPSTREAM_SOURCE: '/tmp/b/inkwave-public' }), /INKWAVE_UPSTREAM_SOURCE/);
+  assert.throws(() => pinRepoSourceEnv('/tmp/a', { INKWAVE_BUILT_SITE: '/tmp/site' }), /INKWAVE_BUILT_SITE/);
+  const matching = { INKWAVE_UPSTREAM_SOURCE: '/tmp/a/inkwave-public' };
+  pinRepoSourceEnv('/tmp/a', matching);
+  assert.equal(matching.INKWAVE_UPSTREAM_SOURCE, '/tmp/a/inkwave-public', 'a matching override is accepted and normalized');
+});
+
+test('H4: bench subprocess refuses conflicting source overrides before recording results', () => {
+  const dir = tmp(), sched = path.join(dir, 's.json');
+  fs.writeFileSync(sched, JSON.stringify({ tasks: [{ taskId: 'x', pairId: 'x', mode: 'turf', stageId: 'tidewater', seed: 11, durationSec: 1,
+    team0: ['shooter', 'shooter', 'shooter', 'shooter'], team1: ['shooter', 'shooter', 'shooter', 'shooter'] }] }));
+  const runEnv = env => spawnSync(process.execPath, [bench, '--repo', repo, '--schedule', sched, '--out', path.join(dir, 'o.jsonl'), '--workers', '1'],
+    { encoding: 'utf8', env: { ...process.env, ...env } });
+  const badUpstream = runEnv({ INKWAVE_UPSTREAM_SOURCE: path.join(dir, 'elsewhere', 'inkwave-public') });
+  assert.notEqual(badUpstream.status, 0);
+  assert.match(badUpstream.stderr, /INKWAVE_UPSTREAM_SOURCE/);
+  const built = runEnv({ INKWAVE_BUILT_SITE: path.join(dir, 'site') });
+  assert.notEqual(built.status, 0);
+  assert.match(built.stderr, /INKWAVE_BUILT_SITE/);
+  assert.ok(!fs.existsSync(path.join(dir, 'o.jsonl')), 'no results may be recorded under a conflicting source override');
 });
 
 test('stats rejects duplicate task rows instead of silently keeping the last', () => {

@@ -50,6 +50,23 @@ export function mulberry32(seed) {
 }
 const r3 = n => Math.round(n * 1000) / 1000;
 
+// H4 (PR #2099 external review): source-fixture.mjs honors
+// INKWAVE_UPSTREAM_SOURCE / INKWAVE_BUILT_SITE from the environment, so a
+// stray export could make a --repo candidate run load another checkout's
+// game source while sourceIdentity still records the requested repo. Bind the
+// fixture source to --repo explicitly: reject conflicting overrides, then pin
+// the variables for worker processes (fixture reads them at import time).
+export function pinRepoSourceEnv(repo, env = process.env) {
+  const expected = path.join(path.resolve(repo), 'inkwave-public');
+  assert.ok(!env.INKWAVE_BUILT_SITE, 'INKWAVE_BUILT_SITE conflicts with --repo: bench source must come from the requested checkout');
+  if (env.INKWAVE_UPSTREAM_SOURCE) {
+    assert.equal(path.resolve(env.INKWAVE_UPSTREAM_SOURCE), expected, 'INKWAVE_UPSTREAM_SOURCE must point at the --repo checkout (inkwave-public)');
+  }
+  env.INKWAVE_UPSTREAM_SOURCE = expected;
+  delete env.INKWAVE_BUILT_SITE;
+  return expected;
+}
+
 function parseArgs(args) {
   const { values } = parseCliArgs({ args, options: {
     repo: { type: 'string' }, schedule: { type: 'string' }, out: { type: 'string' },
@@ -66,6 +83,7 @@ function parseArgs(args) {
     '--verify-observer cannot be combined with --no-observe or --reuse-engine');
   const workers = Number(values.workers);
   assert.ok(Number.isSafeInteger(workers) && workers >= 1 && workers <= 16, 'workers 1..16');
+  pinRepoSourceEnv(values.repo);
   return {
     repo: path.resolve(values.repo), schedule: path.resolve(values.schedule), out: path.resolve(values.out),
     workers, label: values.label, freshEngine: !values['reuse-engine'], observe: !values['no-observe'],
@@ -114,6 +132,7 @@ function makeHeadlessRenderer(THREE) {
 }
 
 async function bootEngine(repoRoot) {
+  pinRepoSourceEnv(repoRoot);
   const { fixture } = await import(pathToFileURL(path.join(repoRoot, 'patches/splatoon3/tests/source-fixture.mjs')).href);
   const { adaptBuildSource } = await import(pathToFileURL(path.join(repoRoot, 'scripts/inkwave-source-composition.mjs')).href);
   const f = await fixture({
