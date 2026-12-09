@@ -11,6 +11,7 @@ async function setup() {
  f.G.paint.sample=()=>1;
  f.G.paint.regionStats=(_x,_y,_z,_r,_team,out)=>Object.assign(out||{},{own:1,enemy:0,empty:0,n:1});
  f.G.physics.segment=(_a,_b,hit)=>{hit.hit=false;return hit;};
+ f.G.physics.los=()=>true; // perception visibility is driven by explicit _perceive ticks below
  return f;
 }
 function scenario(f,{enemyAt=[0,0,6]}={}) {
@@ -20,11 +21,17 @@ function scenario(f,{enemyAt=[0,0,6]}={}) {
  f.G.actors=[a,e];
  const b=a.bot=new f.BotBrain(a,'normal');
  const paths=[];
+ // G2 (PR #2099 external review): the sighting record (lastSeenPos/_lastSeenForm)
+ // is snapshotted inside _perceive at the tick that confirms line of sight, not
+ // copied from the live enemy between perception ticks. Keep the real _perceive
+ // for explicit sighting ticks, then stub it so steering steps stay controlled.
+ const realPerceive=b._perceive.bind(b);
  b._perceive=()=>{};b._pickPaintGoal=()=>{b.goalTimer=1;b.path=null;};b._pickRefill=()=>{b.repath=1;b.path=null;};
  b._steer=()=>new f.THREE.Vector3(0,0,0);
  b._pathTo=(p)=>{paths.push([p.x,p.y,p.z]);b.repath=0.5;return false;};
  b.target=e;b.react=0;b.seeTimer=1.2;
- return {a,b,e,paths,step(n=1,dt=1/60){for(let i=0;i<n;i++){f.G.time+=dt;b.update(dt);}}};
+ realPerceive(); // the initial sighting tick records the enemy at enemyAt
+ return {a,b,e,paths,perceive(){realPerceive();},step(n=1,dt=1/60){for(let i=0;i<n;i++){f.G.time+=dt;b.update(dt);}}};
 }
 
 test('an enemy in sight is tracked at its live position and recorded as last seen',async()=>{
@@ -33,8 +40,8 @@ test('an enemy in sight is tracked at its live position and recorded as last see
  assert.deepEqual([s.b.lastSeenPos.x,s.b.lastSeenPos.z],[0,6]);
  assert.equal(s.b._targetHidden(),false);
  assert.equal(s.b._trackedTarget(),s.e,'in sight: the live actor');
- s.e.pos.set(3,0,6);s.step(3);
- assert.deepEqual([s.b.lastSeenPos.x,s.b.lastSeenPos.z],[3,6],'follows the enemy while the latest perception tick sees it');
+ s.e.pos.set(3,0,6);s.perceive();s.step(3); // next LOS perception tick re-snapshots at (3,6)
+ assert.deepEqual([s.b.lastSeenPos.x,s.b.lastSeenPos.z],[3,6],'re-snapshots at the next perception tick that sees it');
  assert.ok(s.paths.length>0&&s.paths.every(p=>p[2]===6),'pursuit uses the live enemy while it is visible');
 });
 
