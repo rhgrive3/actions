@@ -722,7 +722,7 @@ export function guardWaterEdgeVelocity(actor, move, level, fallDeathY = -1.5) {
     const midLook = maxLook * 0.55;
     if (isWet(px + ux * midLook, pz + uz * midLook) || isWet(px + ux * maxLook, pz + uz * maxLook)) {
       if (actor.intent) { actor.intent.squid = false; actor.intent.jump = false; }
-      actor._s3BotFormIntentBypass = false;
+      actor._s3BotFormIntentBypass = true;
       const bx = -ux;
       const bz = -uz;
       if (!isWet(px + bx * 1.1, pz + bz * 1.1)) {
@@ -756,7 +756,7 @@ export function guardWaterEdgeVelocity(actor, move, level, fallDeathY = -1.5) {
     const look = Math.min(2.6, 1.2 + speed * 0.15);
     if (isWet(px + mx * look, pz + mz * look)) {
       if (actor.intent) { actor.intent.squid = false; actor.intent.jump = false; }
-      actor._s3BotFormIntentBypass = false;
+      actor._s3BotFormIntentBypass = true;
       if (isWet(px + mx * 1.3, pz + mz * 1.3)) {
         move.set(move.x * 0.55, 0, move.z * 0.55);
       }
