@@ -124,13 +124,10 @@ function buildNavCache(nav) {
     const a = nodes[i];
     let sumY = 0;
     let count = 0;
-    for (let j = 0; j < nodes.length; j++) {
-      const b = nodes[j];
-      const d2 = horizDistSq(a.x, a.z, b.x, b.z);
-      if (d2 <= 36) {
-        sumY += b.y;
-        count++;
-      }
+    const reach = Math.ceil(6 / cellSize);
+    for (let dx=-reach;dx<=reach;dx++) for(let dz=-reach;dz<=reach;dz++) {
+      const b=buckets.get(`${a.gx+dx},${a.gz+dz}`);
+      if (b && horizDistSq(a.x,a.z,b.x,b.z)<=36) {sumY+=b.y;count++;}
     }
     a.localAvgY = count > 0 ? sumY / count : a.y;
   }
@@ -139,27 +136,11 @@ function buildNavCache(nav) {
     nodeCount: nav.nodes.length,
     nodes,
     _hgRankedCache: new Map(),
-    _hgResultCache: new Map(),
     findHighGround(center, minR = 4, maxR = 20, frame = null, excludePosList = null) {
       const c = toXYZ(center);
       if (!c || !nodes.length) return null;
-      const rx = Math.round(c.x);
-      const rz = Math.round(c.z);
-      const baseKey = `${rx}:${rz}:${minR}:${maxR}`;
-      let exKey = '';
-      if (excludePosList && excludePosList.length) {
-        for (let i = 0; i < excludePosList.length; i++) {
-          const p = excludePosList[i];
-          if (!p) continue;
-          const px = Array.isArray(p) ? p[0] : p.x;
-          const pz = Array.isArray(p) ? p[2] : p.z;
-          exKey += `${Math.round(finite(px))},${Math.round(finite(pz))};`;
-        }
-      }
-      const fullKey = `${baseKey}|${exKey}`;
-      if (this._hgResultCache.has(fullKey)) {
-        return this._hgResultCache.get(fullKey);
-      }
+      // Static candidate ranks depend on all three center coordinates. LOS and exclusions are live.
+      const baseKey = `${c.x}:${c.y}:${c.z}:${minR}:${maxR}`;
       let candidates = this._hgRankedCache.get(baseKey);
       if (!candidates) {
         const minR2 = minR * minR;
@@ -184,14 +165,10 @@ function buildNavCache(nav) {
       if (!candidates.length) return null;
       const canCheckLos = typeof frame?.blocked === 'function';
       const aimPos = [c.x, c.y + 1.0, c.z];
-      let checked = 0;
-      let firstUnexcluded = null;
       let chosen = null;
-      for (let i = 0; i < candidates.length && checked < 6; i++) {
+      for (let i = 0; i < candidates.length; i++) {
         const n = candidates[i].n;
         if (isExcluded(n.x, n.z, excludePosList, 12.25)) continue;
-        if (!firstUnexcluded) firstUnexcluded = n;
-        checked++;
         if (canCheckLos) {
           try {
             if (frame.blocked([n.x, n.y + 1.1, n.z], aimPos) === true) continue;
@@ -202,9 +179,6 @@ function buildNavCache(nav) {
         chosen = [n.x, n.y, n.z];
         break;
       }
-      if (!chosen && firstUnexcluded) chosen = [firstUnexcluded.x, firstUnexcluded.y, firstUnexcluded.z];
-      if (this._hgResultCache.size > 64) this._hgResultCache.clear();
-      this._hgResultCache.set(fullKey, chosen);
       return chosen;
     },
 
@@ -327,6 +301,9 @@ function computeSignature(engine, state, team, allies, enemyAliveCount, frame, G
   }
   const carrier = state?.carrier ?? '';
   const barrierActive = state?.barrier?.active ? 1 : 0;
+  const barrierDanger = state?.barrier?.team === 1-team && state?.barrier?.health < 350 ? 1 : 0;
+  const pendingBreakMask=(state?.baskets?.[0]?.pendingBreak?1:0)|(state?.baskets?.[1]?.pendingBreak?2:0);
+  const checkpointInProgress=state?.checkpointProgress>0?1:0;
   const b0 = state?.baskets?.[0]?.barrierOpen ? 1 : 0;
   const b1 = state?.baskets?.[1]?.barrierOpen ? 2 : 0;
   const basketsOpenMask = b0 | b1;
@@ -363,7 +340,7 @@ function computeSignature(engine, state, team, allies, enemyAliveCount, frame, G
   const enemyCountVal = engine.counts?.[1 - team] ?? 100;
   const crisis = (enemyCountVal <= 25 || (engine.mode === 'clams' && (state?.baskets?.[1 - team]?.barrierOpen || enemyPowerThreat === 1))) ? 1 : 0;
   return {
-    key: `${allyIds}|${enemyAliveCount}|${overtime}|${controllingTeam}|${riders0}|${riders1}|${checkpointIndex}|${carrier}|${barrierActive}|${basketsOpenMask}|${teamPowerCount}|${smallClamMask}|${enemyPowerThreat}|${crisis}`,
+    key: `${allyIds}|${enemyAliveCount}|${overtime}|${controllingTeam}|${riders0}|${riders1}|${checkpointIndex}|${carrier}|${barrierActive}|${barrierDanger}|${pendingBreakMask}|${checkpointInProgress}|${basketsOpenMask}|${teamPowerCount}|${smallClamMask}|${enemyPowerThreat}|${crisis}`,
     allyIds,
     enemyAliveCount,
     overtime,
