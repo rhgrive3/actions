@@ -2360,3 +2360,163 @@ test('R18-C1: OPEN wantPreChargeHide fallback respects failedPeekBlock cooldown 
   evaluateCoverPeek(brain, G, charger, 1 / 60, makeMove(), { fire: false, squid: false }, snap, profile);
   assert.equal(brain._coverState.state, 'OPEN', 'wantPreChargeHide fallback must respect failedPeekBlock cooldown');
 });
+
+test('R19-A1: botCoverPostCombat Step 5 does not wipe Stringer _chargeHoldWallT when !snap.visible or live muzzle wall-clip while muzzleClear=true', () => {
+  const stringer = makeActor({
+    pos: { x: 0, y: 0, z: 0 },
+    team: 0,
+    hp: 100,
+    ink: 100,
+    weapon: { kind: 'stringer', id: 's3-stringer-normal', range: 18, inkPerShot: 12 },
+    weaponRunner: { charging: true, streaming: false, charge: 0.7 },
+  });
+  const enemy = makeActor({ pos: { x: 0, y: 0, z: 12 }, team: 1 });
+  const G = {
+    physics: {
+      segment(_a, _b, out) {
+        out.hit = true; out.dist = 1.2; out.block = 7; out.normal.set(0, 0, -1);
+        return out;
+      },
+    },
+  };
+  // Scenario A: !snap.visible with snap.muzzleClear === true
+  const brainA = {
+    mode: 'fight',
+    aimYaw: 0,
+    aimPitch: 0,
+    _coverTick: 30,
+    _chargeHoldWallT: 0.30,
+    _perception: { hasTarget: true, visible: false, muzzleClear: true, canLobOverCover: false, occluderBlock: -1, pos: enemy.pos, lastSeenPos: enemy.pos },
+  };
+  botCoverPostCombat(brainA, G, stringer, 1 / 60, makeMove(), { fire: false, squid: false, sub: false }, 0, 0, 12, 18, false);
+  assert.equal(brainA._chargeHoldWallT, 0.30, 'Step 5 must not wipe _chargeHoldWallT when !snap.visible');
+
+  // Scenario B: snap.visible === true, snap.muzzleClear === true, live muzzle wall-clip === true
+  const brainB = {
+    mode: 'fight',
+    aimYaw: 0,
+    aimPitch: 0,
+    _coverTick: 31,
+    _chargeHoldWallT: 0.30,
+    _perception: { hasTarget: true, visible: true, muzzleClear: true, canLobOverCover: false, occluderBlock: -1, pos: enemy.pos, lastSeenPos: enemy.pos },
+  };
+  botCoverPostCombat(brainB, G, stringer, 1 / 60, makeMove(), { fire: false, squid: false, sub: false }, 0, 0, 12, 18, false);
+  assert.equal(brainB._chargeHoldWallT, 0.30, 'Step 5 must not wipe _chargeHoldWallT when checkLiveMuzzleWallClip is true');
+});
+
+test('R19-B1: rankedUpdate restores jumpCd, _wallHoldT, _lipStallCount, and clearance-injected it.jump before steerRanked', () => {
+  let sawJumpInSteer = null;
+  let sawJumpCdInSteer = null;
+  const actor = makeActor({
+    id: 3,
+    team: 0,
+    pos: { x: 0, y: 0, z: 0 },
+    ink: 100,
+    weapon: { kind: 'shooter', range: 12 },
+  });
+  actor.intent = { fire: false, sub: false, special: false, squid: false, jump: false, throw: false, move: makeMove() };
+  const G = {
+    actors: [actor],
+    nav: {
+      nodes: [{ id: 0, x: 0, y: 0, z: 0 }, { id: 1, x: 0, y: 0, z: 4 }],
+      nearest: () => ({ id: 0, x: 0, y: 0, z: 0 }),
+      path: () => [0, 1],
+    },
+    level: { groundHeight: () => 0, fallDeathY: -10 },
+    physics: {
+      segment(a, _b, out) {
+        if (a.y < 0.7) {
+          out.hit = true; out.dist = 0.4; out.block = 9; out.normal.set(0, 0, -1);
+          return out;
+        }
+        out.hit = false;
+        return out;
+      },
+    },
+    match: {
+      ranked: {
+        mode: 'clams',
+        rule: {
+          state: { carrier: null },
+          botGoal: () => ({ action: 'throw', pos: { x: 0, y: 1.5, z: 4 } }),
+        },
+        frame: () => ({}),
+      },
+      rankedWorld: {},
+    },
+  };
+  class FakeBotBrain {
+    constructor(a) {
+      this.a = a;
+      this.mode = 'paint';
+      this.t = 5.0;
+      this.goal = null;
+      this.path = null;
+      this.pi = 0;
+      this.repath = 0;
+      this.jumpCd = 0;
+      this.noProg = 0;
+      this.seeTimer = 0;
+      this.target = null;
+      this._coverTick = 5;
+      this._coverLastX = 0;
+      this._coverLastZ = 0;
+      this._wallHoldT = 0;
+      this._lipStallCount = 0;
+    }
+    update(dt) {
+      const m = makeMove(0, 0, 1);
+      botCoverPreTailClearance(this, G, this.a, dt, m, this.a.intent);
+      this._tail(dt, m, 0, 0, 0, false, false, false);
+    }
+    _tail() {
+      sawJumpInSteer = this.a.intent.jump;
+      sawJumpCdInSteer = this.jumpCd;
+    }
+    _clearPath() { this.path = null; this.pi = 0; }
+    _pathTo() { this.path = [0, 1]; this.pi = 0; return true; }
+    _steer() { return makeMove(); }
+    _wet() { return false; }
+  }
+  installRankedBots({ BotBrain: FakeBotBrain, G, PLAYER: { jumpVel: 8.4, gravity: 25 } });
+  const brain = new FakeBotBrain(actor);
+  brain.update(1 / 60);
+  assert.equal(sawJumpInSteer, false, 'clearance-injected it.jump from discarded native pass must not leak into steerRanked');
+  assert.equal(sawJumpCdInSteer, 0, 'clearance-mutated jumpCd must be restored before steerRanked');
+  assert.equal(brain._wallHoldT, 0, 'clearance-mutated _wallHoldT must be restored before steerRanked');
+  assert.equal(brain._lipStallCount, 0, 'clearance-mutated _lipStallCount must be restored before steerRanked');
+});
+
+test('R19-C1: evaluateCoverPeek resets non-OPEN states to OPEN when enemy kites beyond effRange * 1.22', () => {
+  const actor = makeActor({
+    pos: { x: 0, y: 0, z: 0 },
+    team: 0,
+    hp: 100,
+    ink: 100,
+    weapon: { kind: 'shooter', id: 's3-shooter-short', range: 9.0, inkPerShot: 1 },
+  });
+  const profile = deriveCombatBallistics(actor.weapon);
+  const farDist = profile.effectiveRange * 1.35;
+  const brain = {
+    mode: 'fight',
+    _coverState: { state: 'SHOOT', stateT: 0.2, lockT: 0, edgeSide: 1, occluderBlock: 12, hasPeek: true, peekX: 1, peekZ: 0 },
+  };
+  const snap = { hasTarget: true, visible: true, muzzleClear: true, canLobOverCover: false, occluderBlock: 12, pos: { x: 0, y: 0, z: farDist }, lastSeenPos: { x: 0, y: 0, z: farDist } };
+  evaluateCoverPeek(brain, { level: { fallDeathY: -10 } }, actor, 1 / 60, makeMove(0, 0, 1), { fire: true, squid: false }, snap, profile);
+  assert.equal(brain._coverState.state, 'OPEN', 'non-OPEN cover state must release to OPEN when target kites out of range');
+});
+
+test('R19-C2: evaluateElevationPosture low-ground evasion does not fight active PEEK_OUT or HIDE steering', () => {
+  const actor = makeActor({ pos: { x: 0, y: 0, z: 0 }, team: 0, hp: 50, ink: 100 });
+  const snap = { hasTarget: true, visible: true, muzzleClear: false, pos: { x: 0, y: 2.0, z: 10 }, lastSeenPos: { x: 0, y: 2.0, z: 10 } };
+  const G = {
+    level: { groundHeight: () => 0, fallDeathY: -10 },
+    physics: { los: (a) => a.x >= 0 },
+  };
+  for (const stName of ['PEEK_OUT', 'HIDE']) {
+    const brain = { mode: 'fight', t: 2.0, _terrainLowProbeT: -9, _coverState: { state: stName } };
+    const move = makeMove(1, 0, 0);
+    evaluateElevationPosture(brain, G, actor, snap, move, 10, 12, 1 / 60, false);
+    assert.equal(move.x, 1, `low-ground evasion must not overwrite ${stName} steering`);
+  }
+});

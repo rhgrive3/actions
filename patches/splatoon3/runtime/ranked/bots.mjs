@@ -745,6 +745,9 @@ export function installRankedBots(api = {}) {
     const savedRankedPi = this.pi;
     const savedRankedGoal = this.goal;
     const savedRankedRepath = this.repath;
+    const savedJumpCd = this.jumpCd;
+    const savedWallHoldT = this._wallHoldT;
+    const savedLipStallCount = this._lipStallCount;
 
     const carrier = engine.mode === 'rainmaker' && engine.rule?.state?.carrier === actorId(actor);
     this._rankedCarrier = carrier;
@@ -844,6 +847,13 @@ export function installRankedBots(api = {}) {
       this.pi = savedRankedPi;
       this.goal = savedRankedGoal;
       if (Number.isFinite(savedRankedRepath)) this.repath = savedRankedRepath - dt;
+    }
+    this.jumpCd = savedJumpCd;
+    this._wallHoldT = savedWallHoldT;
+    this._lipStallCount = savedLipStallCount;
+    if (this._coverClearanceJumpedTick != null && this._coverClearanceJumpedTick === (this._coverTick | 0) && actor.intent) {
+      actor.intent.jump = false;
+      this._coverClearanceJumpedTick = -1;
     }
     botCoverResetState(this, true);
     if (!steerRanked(this, dt, goal, engine, frame, G, api.PLAYER, api.nativeTower) && nativeTail && typeof oldTail === 'function') oldTail.apply(this, nativeTail);

@@ -305,7 +305,9 @@ export function evaluateElevationPosture(brain, G, actor, snap, move, dist, effe
   // 2. Low-ground disadvantage: laterally bias combat steering toward nearby cover.
   const hpMax = Number.isFinite(actor.hpMax) && actor.hpMax > 0 ? actor.hpMax : 100;
   const hpFrac = Number.isFinite(actor.hp) ? actor.hp / hpMax : 1;
-  if (visible && dy <= TERRAIN_COMBAT.lowGroundMaxDy && (dist > effectiveRange * 0.65 || hpFrac < 0.65)) {
+  const coverStateLow = brain._coverState?.state;
+  const isCoverPeekOrHideLow = coverStateLow === 'PEEK_OUT' || coverStateLow === 'HIDE';
+  if (!isCoverPeekOrHideLow && visible && dy <= TERRAIN_COMBAT.lowGroundMaxDy && (dist > effectiveRange * 0.65 || hpFrac < 0.65)) {
     const threatPos = isFinitePos(snap?.lastSeenPos) ? snap.lastSeenPos : targetPos;
     const dx = threatPos.x - px;
     const dz = threatPos.z - pz;

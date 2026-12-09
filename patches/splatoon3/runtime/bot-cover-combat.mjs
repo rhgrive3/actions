@@ -197,7 +197,15 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
       it.fire = false;
       brain._chargeHoldWallT = 0;
     }
-  } else if (profile?.isLobCapable && (!wr?.charging || snap.muzzleClear !== false || snap.canLobOverCover || brain.mode !== 'fight')) {
+  } else if (
+    profile?.isLobCapable &&
+    (
+      !wr?.charging ||
+      snap.canLobOverCover ||
+      brain.mode !== 'fight' ||
+      (snap.muzzleClear !== false && snap.visible && !checkLiveMuzzleWallClip(G, actor, brain, actor.weapon, dist, snap, false))
+    )
+  ) {
     brain._chargeHoldWallT = 0;
   }
 
@@ -242,7 +250,9 @@ export function botCoverPreTailClearance(brain, G, actor, dt, move, it, explicit
       brain._coverStepDist = stepDist;
       brain._coverClearanceTick = tick;
     }
+    const hadJumpBefore = Boolean(it.jump);
     var wallAdjusted = clampCombatMoveClearance(brain, G, actor, move, it, stepDist, sameTick ? 0 : dt, isTowerRider);
+    if (!hadJumpBefore && it.jump) brain._coverClearanceJumpedTick = tick;
   }
   // Final anti-jitter strafe damper right before _tail(); preserves active wall/corner escapes.
   if (isEnabled('ballistics') && !isTowerRider && brain.mode === 'fight' && brain._perception?.hasTarget) {

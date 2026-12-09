@@ -504,7 +504,8 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
   const effRange = Number.isFinite(profile?.effectiveRange) && profile.effectiveRange > 0 ? profile.effectiveRange : 14;
   const isBrellaContinuous = Boolean(wr?.catalogState?.canopy?.continuous || actor.weapon?.catalogRecord?.sourceActor === 'WeaponShelterCompact' || actor.weapon?.sourceMainActor === 'WeaponShelterCompact' || actor.weapon?.catalogRecord?.parameters?.WeaponParam?.CanopyContinuous);
   const isBrellaShield = Boolean(profile?.family === 'brella' && !isBrellaContinuous && (wr?.catalogState?.canopy?.open || wr?.catalogState?.canopy?.preparing || wr?.catalogState?.canopyOpen || wr?.catalogState?.pending));
-  if (isBrellaShield || (st.state === 'OPEN' && dist > effRange * 1.08)) {
+  const rangeExitMult = st.state === 'OPEN' ? 1.08 : 1.22;
+  if (isBrellaShield || dist > effRange * rangeExitMult) {
     if (st.state !== 'OPEN') resetToOpen(st);
     return st;
   }
