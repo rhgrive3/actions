@@ -1,0 +1,62 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { driveRangedSpecial } from '../runtime/bot-special-ranged.mjs';
+
+// Regression (m7 R3, H-C1): charger-family bots using Ink Vac stood perfectly
+// still (position and yaw unchanged, ink=100, no enemy) for up to ~5.5 s at
+// floor seams. Tick-level cause (trace sh:s3-charger-normalscope:0:a nid 0:2,
+// activation t=73.25, frozen t=74.85-80.35): while the special is active the
+// ranged driver roams; followNav() rejects the captured brain navigation move
+// when its +1.5 m/+0.75 m safePath probes cross a floor edge, and roam() then
+// zeroes the move via stop(). The shared tail recomputes wantMove=false and
+// resets stuck recovery every tick, so the bot never replans or sidesteps
+// until the special itself ends (inhale 6 s + exhale hold).
+// Fix: for the two inkVac charger ids only, keep the brain navigation move
+// (scaled) when followNav rejects it, instead of stopping dead.
+
+class Vec {
+  constructor(x = 0, y = 0, z = 0) { this.x = x; this.y = y; this.z = z; }
+  set(x, y, z) { this.x = x; this.y = y; this.z = z; return this; }
+  copy(v) { this.x = v.x; this.y = v.y; this.z = v.z; return this; }
+  clone() { return new Vec(this.x, this.y, this.z); }
+  lengthSq() { return this.x * this.x + this.y * this.y + this.z * this.z; }
+}
+
+function inkVacRoamScenario(weaponId) {
+  const actor = {
+    pos: new Vec(0, 1, 0), weapon: { id: weaponId }, alive: true, remote: false,
+    team: 0, netLife: 0, grounded: true, groundTeam: 1, aimYaw: 0, yaw: 0,
+    specialReady: () => true, _resolve: () => {},
+  };
+  const intent = {
+    fire: false, sub: false, squid: false, jump: false, booyah: false, special: false,
+    move: new Vec(1, 0, 0), // the brain's own navigation move this tick
+  };
+  const ctx = {
+    actor, intent, dt: 1 / 60, special: 'inkVac',
+    state: { id: 'inkVac', phase: 'inhale', t: 0.2, fireHeld: false },
+    memory: {}, enemy: null, visible: false, distance: Infinity, height: Infinity,
+    world: { time: 0, level: {}, physics: {} }, move: intent.move,
+    safePath: () => false, // forward probes rejected, as at a floor seam over water
+    aimAt: () => {}, isAimed: () => false, moveToward: () => false,
+    brain: { mode: 'paint', goal: -1, target: null }, normalIntent: {},
+  };
+  driveRangedSpecial(ctx);
+  return intent;
+}
+
+test('charger-freeze: inkVac chargers keep navigation move when followNav probe fails', () => {
+  for (const wid of ['charger', 's3-charger-normalscope']) {
+    const intent = inkVacRoamScenario(wid);
+    assert.ok(Math.hypot(intent.move.x, intent.move.z) > 0.1,
+      `${wid}: move must not be zeroed by roam() (got ${intent.move.x},${intent.move.z})`);
+    assert.ok(Math.abs(intent.move.x - 0.8) < 1e-9 && Math.abs(intent.move.z) < 1e-9,
+      `${wid}: move should follow captured navigation at roam scale 0.8 (got ${intent.move.x},${intent.move.z})`);
+  }
+});
+
+test('charger-freeze: non-gated inkVac weapon keeps existing stop behaviour (gate isolation)', () => {
+  const intent = inkVacRoamScenario('s3-shelter-wide');
+  assert.equal(Math.hypot(intent.move.x, intent.move.z), 0,
+    's3-shelter-wide: behaviour must be unchanged by the charger-gated fix');
+});

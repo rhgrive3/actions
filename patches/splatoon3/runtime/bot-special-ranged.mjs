@@ -7,6 +7,12 @@ import { crabTankMuzzle } from './crab-tank-aim.mjs';
 // INKWAVE bot heuristics, not retail CPU behaviour or new weapon parameters.
 // Only admitted Actor inputs and the existing aim spring are driven here.
 const RANGED = new Set(['trizooka','tentaMissiles','inkjet','booyahBomb','killerWail','inkVac','crabTank','zipcaster']);
+// H-C1 (m7 R3): the two inkVac chargers can stand perfectly still for the whole
+// special at floor seams — roam() below zeroes their move whenever followNav's
+// forward probe is rejected (no enemy, inhale/exhale), and the shared tail then
+// suppresses stuck recovery. For these weapon ids only, keep the brain's own
+// navigation move instead of stopping. All other weapons keep the stop.
+const INKVAC_CHARGER_IDS = new Set(['charger', 's3-charger-normalscope']);
 const LIMITS = {trizooka:[8,38,12],tentaMissiles:[8,90,35],inkjet:[9,28,12],booyahBomb:[8,20,9],killerWail:[5,80,30],inkVac:[6,26,10],crabTank:[10,32,10],zipcaster:[7,34,14]};
 const INPUT_KEYS = ['fire','sub','special','squid','jump','booyah'];
 const AIM_OPTS = {height:0,lead:0};
@@ -82,10 +88,23 @@ function keepDistance(c,near,far) {
 }
 // No visible target while a moving special is active: chase the recent
 // sighting, then follow the brain's own navigation instead of idling.
+const _navPt = {x:0,y:0,z:0,set(x,y,z){this.x=x;this.y=y;this.z=z;return this;}};
+function navFallbackMove(c,scale) {
+  if(!INKVAC_CHARGER_IDS.has(c.actor?.weapon?.id))return false;
+  if(!navDirection(c,_navPt))return false;
+  const dx=_navPt.x-c.actor.pos.x,dz=_navPt.z-c.actor.pos.z,d=Math.hypot(dx,dz);
+  if(!(d>1e-6))return false;
+  const s=Math.max(0,Math.min(1,scale));
+  c.move?.set(dx/d*s,0,dz/d*s);
+  // Match followNav's look steering so the bot faces its travel direction.
+  if(!c.enemy&&!c.aimChanged&&typeof c.aimAt==='function')c.aimAt(_navPt,{height:.7});
+  return true;
+}
 function roam(c,scale=1) {
   const p=recentSighting(c,2.5);
   if(p&&Math.hypot(p.x-c.actor.pos.x,p.z-c.actor.pos.z)>2&&Math.abs(p.y-c.actor.pos.y)<=3&&c.moveToward?.(p,scale)){aim(c,p,.7);return true;}
   if(followNav(c,scale))return true;
+  if(navFallbackMove(c,scale))return true;
   stop(c);return false;
 }
 // Crab Tank paints while travelling; aim the stream at the ground ahead.
