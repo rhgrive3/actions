@@ -72,7 +72,9 @@
         "failedGates": [
           "teamOwnedCellsClusterCi95"
         ],
-        "unmeasuredGates": [],
+        "unmeasuredGates": [
+          "revisionVsRevisionWinRate"
+        ],
         "deferredGates": [
           "revisionVsRevisionWinRate"
         ],
@@ -475,7 +477,9 @@
         "failedGates": [
           "independentAbbaCpu"
         ],
-        "unmeasuredGates": [],
+        "unmeasuredGates": [
+          "revisionVsRevisionWinRate"
+        ],
         "deferredGates": [
           "revisionVsRevisionWinRate"
         ]
@@ -877,7 +881,9 @@
         "failedGates": [
           "teamOwnedCellsClusterCi95"
         ],
-        "unmeasuredGates": [],
+        "unmeasuredGates": [
+          "revisionVsRevisionWinRate"
+        ],
         "deferredGates": [
           "revisionVsRevisionWinRate"
         ]
@@ -1280,7 +1286,9 @@
           "survivalRate",
           "significantWeaponRegression"
         ],
-        "unmeasuredGates": [],
+        "unmeasuredGates": [
+          "revisionVsRevisionWinRate"
+        ],
         "deferredGates": [
           "revisionVsRevisionWinRate"
         ]
@@ -1683,7 +1691,9 @@
           "teamOwnedCellsClusterCi95",
           "independentAbbaCpu"
         ],
-        "unmeasuredGates": [],
+        "unmeasuredGates": [
+          "revisionVsRevisionWinRate"
+        ],
         "deferredGates": [
           "revisionVsRevisionWinRate"
         ],
@@ -2087,7 +2097,9 @@
           "teamOwnedCellsClusterCi95",
           "independentAbbaCpu"
         ],
-        "unmeasuredGates": [],
+        "unmeasuredGates": [
+          "revisionVsRevisionWinRate"
+        ],
         "deferredGates": [
           "revisionVsRevisionWinRate"
         ]
@@ -2489,7 +2501,9 @@
         "failedGates": [
           "independentAbbaCpu"
         ],
-        "unmeasuredGates": [],
+        "unmeasuredGates": [
+          "revisionVsRevisionWinRate"
+        ],
         "deferredGates": [
           "revisionVsRevisionWinRate"
         ]
@@ -2892,7 +2906,8 @@
           "teamOwnedCellsClusterCi95"
         ],
         "unmeasuredGates": [
-          "independentAbbaCpu"
+          "independentAbbaCpu",
+          "revisionVsRevisionWinRate"
         ],
         "deferredGates": [
           "revisionVsRevisionWinRate"

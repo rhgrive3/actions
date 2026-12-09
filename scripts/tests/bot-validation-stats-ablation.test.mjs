@@ -762,7 +762,7 @@ test('Round-2 regression: runMultiAblation preserves regressed > denominator_con
   assert.equal(m2.singles[0].adoptDecision, 'inconclusive');
 });
 
-test('PR#2096 Threads 1/12/21: unmeasured gates & dev split block adopt_candidate while valid holdout+ABBA improvement adopts', () => {
+test('PR#2096 Threads 1/12/21: unmeasured mandatory gates block adoption until valid independent evidence is present', () => {
   const modes = ['zones', 'tower', 'rainmaker', 'clams'];
   const stages = ['tidewater', 'kelpline', 'halyard', 'cargo', 'scorch'];
   const mkRanked = (deltaTurf, deltaCells, metaExtra = {}) => {
@@ -821,10 +821,28 @@ test('PR#2096 Threads 1/12/21: unmeasured gates & dev split block adopt_candidat
   assert.equal(noAbbaMulti.singles[0].adoptDecision, 'inconclusive');
   assert.ok(noAbbaMulti.singles[0].unmeasuredGates.includes('independentAbbaCpu'));
 
-  // Valid holdout + valid passing ABBA -> adopt_candidate (true improvement is NOT unconditionally rejected)
+  // Passing self-play holdout and ABBA is insufficient without the primary
+  // direct revision-vs-revision win-rate gate.
+  const pendingWin = runMultiAblation({
+    base: baseHoldout,
+    singles: [{ id: 'missing-win', receipt: candHoldout, abbaCpu: validAbba }],
+    iterations: 200,
+    seed: 101,
+  });
+  assert.equal(pendingWin.singles[0].diagnosticVerdict, 'improved');
+  assert.equal(pendingWin.singles[0].verdict, 'inconclusive');
+  assert.equal(pendingWin.singles[0].admissionPassed, false);
+  assert.equal(pendingWin.singles[0].adoptDecision, 'inconclusive');
+  assert.ok(pendingWin.singles[0].unmeasuredGates.includes('revisionVsRevisionWinRate'));
+  // Synthetic evidence exercises the gate; it is not a product measurement.
+  const validWin = {
+    baseSha: 'base-sha-001', candSha: 'cand-sha-002',
+    split: 'holdout', seedNamespace: 'holdout-direct-test', deltaWinRate: 0,
+    byMode: Object.fromEntries(modes.map(mode => [mode, { pairedBlockCount: 16 }])),
+  };
   const passMulti = runMultiAblation({
     base: baseHoldout,
-    singles: [{ id: 'good-pr', receipt: candHoldout, abbaCpu: validAbba }],
+    singles: [{ id: 'good-pr', receipt: candHoldout, abbaCpu: validAbba, revisionVsRevisionWinRate: validWin }],
     iterations: 200,
     seed: 101,
   });
@@ -832,7 +850,16 @@ test('PR#2096 Threads 1/12/21: unmeasured gates & dev split block adopt_candidat
   assert.equal(passMulti.singles[0].admissionPassed, true);
   assert.equal(passMulti.singles[0].adoptDecision, 'adopt_candidate');
   assert.deepEqual(passMulti.singles[0].unmeasuredGates, []);
-  assert.ok(passMulti.singles[0].deferredGates.includes('revisionVsRevisionWinRate'));
+  const mismatchedWin = runCompare(baseHoldout, candHoldout, {
+    abbaCpu: validAbba, revisionVsRevisionWinRate: { ...validWin, candSha: 'other-sha' }, iterations: 100,
+  });
+  assert.equal(mismatchedWin.admission.passed, false);
+  assert.ok(mismatchedWin.admission.unmeasuredGates.includes('revisionVsRevisionWinRate'));
+  const regressedWin = runCompare(baseHoldout, candHoldout, {
+    abbaCpu: validAbba, revisionVsRevisionWinRate: { ...validWin, deltaWinRate: -0.03 }, iterations: 100,
+  });
+  assert.equal(regressedWin.admission.passed, false);
+  assert.ok(regressedWin.admission.failedGates.includes('revisionVsRevisionWinRate'));
 
   // Dev split -> diagnosticVerdict='improved' but holdoutSplit unmeasured -> inconclusive, never adopt_candidate
   const devMeta = { split: 'dev', seedNamespace: 'dev' };

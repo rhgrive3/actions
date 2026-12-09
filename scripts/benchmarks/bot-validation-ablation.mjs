@@ -580,10 +580,23 @@ export function runCompare(arg1, arg2, arg3 = {}) {
     unmeasuredGates.push('independentAbbaCpu');
   }
 
+  // Direct revision-vs-revision evidence is a preregistered primary gate,
+  // not a disposable follow-up. Self-play paint/wins cannot substitute for it.
   const revWin = opts.revisionVsRevisionWinRate ?? null;
-  if (revWin && Number.isFinite(revWin.deltaWinRate)) {
+  const winReceiptValid = Boolean(revWin
+    && baseReceipt.sha && candReceipt.sha
+    && revWin.baseSha === baseReceipt.sha && revWin.candSha === candReceipt.sha
+    && revWin.split === 'holdout'
+    && typeof revWin.seedNamespace === 'string' && revWin.seedNamespace.trim() !== ''
+    && revWin.seedNamespace.trim() === revWin.seedNamespace && revWin.seedNamespace !== 'dev'
+    && Number.isFinite(revWin.deltaWinRate) && Math.abs(revWin.deltaWinRate) <= 1
+    && baseModes.length > 0
+    && baseModes.every(mode => Number.isSafeInteger(revWin.byMode?.[mode]?.pairedBlockCount)
+      && revWin.byMode[mode].pairedBlockCount >= MIN_PAIRS_FOR_CONCLUSIVE));
+  if (winReceiptValid) {
     if (revWin.deltaWinRate < gates.winRateMinDelta) failedGates.push('revisionVsRevisionWinRate');
   } else {
+    unmeasuredGates.push('revisionVsRevisionWinRate');
     deferredGates.push('revisionVsRevisionWinRate');
   }
 
@@ -941,6 +954,7 @@ export function printHelp() {
     '  --base <path>                              Base receipt JSON',
     '  --cand <path>                              Candidate receipt JSON (compare mode)',
     '  --abba-cpu <path>                          Independent ABBA CPU JSON (compare mode)',
+    '  --revision-win-rate <path>                 Independent head-to-head holdout evidence (compare mode)',
     '  --a <path> --b <path> --ab <path>          2x2 ablation arm receipt JSONs (ablation mode)',
     '  --manifest <path>                          Multi-ablation manifest JSON (multi-ablation mode)',
     '  --bootstrap <n> / --iterations <n>         Bootstrap iterations (default: 1000)',
@@ -960,6 +974,7 @@ export function parseArgs(args = process.argv.slice(2)) {
       base: { type: 'string' },
       cand: { type: 'string' },
       'abba-cpu': { type: 'string' },
+      'revision-win-rate': { type: 'string' },
       a: { type: 'string' },
       b: { type: 'string' },
       ab: { type: 'string' },
@@ -994,6 +1009,7 @@ export function parseArgs(args = process.argv.slice(2)) {
     base: values.base,
     cand: values.cand,
     abbaCpuPath: values['abba-cpu'],
+    revisionWinRatePath: values['revision-win-rate'],
     a: values.a,
     b: values.b,
     ab: values.ab,
@@ -1033,7 +1049,8 @@ async function main() {
   if (parsed.mode === 'compare') {
     if (!parsed.base || !parsed.cand) throw new Error('--mode compare requires --base and --cand');
     const abbaCpu = parsed.abbaCpuPath ? readReceipt(parsed.abbaCpuPath) : null;
-    runCompare({ basePath: parsed.base, candPath: parsed.cand, abbaCpu, ...opts });
+    const revisionVsRevisionWinRate = parsed.revisionWinRatePath ? readReceipt(parsed.revisionWinRatePath) : null;
+    runCompare({ basePath: parsed.base, candPath: parsed.cand, abbaCpu, revisionVsRevisionWinRate, ...opts });
     return;
   }
 
@@ -1058,12 +1075,14 @@ async function main() {
       id: s.id,
       receipt: loadManifestReceipt(manifestDir, s.receipt),
       abbaCpu: s.abbaCpu ? loadManifestReceipt(manifestDir, s.abbaCpu) : null,
+      revisionVsRevisionWinRate: loadManifestReceipt(manifestDir, s.revisionVsRevisionWinRate),
     }));
     const composite = manifest.composite
       ? {
         id: manifest.composite.id,
         receipt: loadManifestReceipt(manifestDir, manifest.composite.receipt),
         abbaCpu: manifest.composite.abbaCpu ? loadManifestReceipt(manifestDir, manifest.composite.abbaCpu) : null,
+        revisionVsRevisionWinRate: loadManifestReceipt(manifestDir, manifest.composite.revisionVsRevisionWinRate),
       }
       : null;
     const report = runMultiAblation({
@@ -1097,7 +1116,7 @@ export function runMultiAblation({
   targetWeaponIds = null,
 } = {}) {
   const singleReports = singles.map((item) => {
-    const cmp = runCompare(base, item.receipt, { seed, iterations, targetWeaponIds, abbaCpu: item.abbaCpu ?? null });
+    const cmp = runCompare(base, item.receipt, { seed, iterations, targetWeaponIds, abbaCpu: item.abbaCpu ?? null, revisionVsRevisionWinRate: item.revisionVsRevisionWinRate ?? null });
     const b = cmp.bootstrap ?? {};
     const meanVal = Number.isFinite(b.meanDeltaTurf) ? b.meanDeltaTurf : null;
     const ciLow = Number.isFinite(b.ci95Low) ? b.ci95Low : null;
@@ -1151,7 +1170,7 @@ export function runMultiAblation({
   let compositeSummary = null;
   let interaction = null;
   if (composite) {
-    const compCmp = runCompare(base, composite.receipt, { seed, iterations, targetWeaponIds, abbaCpu: composite.abbaCpu ?? null });
+    const compCmp = runCompare(base, composite.receipt, { seed, iterations, targetWeaponIds, abbaCpu: composite.abbaCpu ?? null, revisionVsRevisionWinRate: composite.revisionVsRevisionWinRate ?? null });
     const cb = compCmp.bootstrap ?? {};
     const interactionAvailable = (cb.nPairs ?? 0) > 0
       && (cb.missingPairCount ?? 0) === 0
