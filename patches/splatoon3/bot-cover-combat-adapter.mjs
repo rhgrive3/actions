@@ -25,6 +25,8 @@ export function adaptBotCoverCombat(rel, code, replaceOnce) {
     'bot cover weak-weapon enemyVisible guard'
   );
 
+  code = replaceOnce(code, '        const _weakAim = botWeakWeaponCombat(this, G, a, dt, move, _wctx);\n', '        this._coverShotReservation = null;\n        const _weakAim = botWeakWeaponCombat(this, G, a, dt, move, _wctx);\n', 'cover shot reservation reset');
+
   // 3. Post-combat tactical hook (lob clearance, cover/peek-shoot-hide, cover-bomb, elevation clamp)
   code = replaceOnce(
     code,
