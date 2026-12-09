@@ -69,6 +69,10 @@ function createSlotState(slotKey, weaponId) {
     prevRounds: 0,
     prevMode: null,
     hadRetreat: false,
+    // Last strictly-seen target position (seeTimer>1); the only position
+    // telemetry may use for distance-derived counters (m7 F1 / p4fix).
+    lastSeenX: null,
+    lastSeenZ: null,
     pendingReleaseCharge: null,
     // Detect-to-attack latency state
     detectTargetRef: null,
@@ -98,6 +102,8 @@ function resetSlotTransientState(slot) {
   slot.pendingReleaseCharge = null;
   slot.prevMode = null;
   slot.hadRetreat = false;
+  slot.lastSeenX = null;
+  slot.lastSeenZ = null;
   slot.detectTargetRef = null;
   slot.detectElapsedSec = 0;
   slot.detectAwaitingAttack = false;
@@ -253,6 +259,13 @@ export function recordChargerTelemetryTick(sink, actor, brain, weapon, runner, i
   const inkFrac = resolveInkFrac(actor);
   const mode = typeof brain?.mode === 'string' ? brain.mode : 'other';
   const enemyVisible = Boolean(brain?.target && (brain.seeTimer === undefined || brain.seeTimer > 0));
+  // Track the last strictly-seen target position; distance-derived counters
+  // below must use this tracked position, never the live target pos (m7 F1).
+  if (brain?.target?.pos && (brain.seeTimer === undefined || brain.seeTimer > 1) &&
+      Number.isFinite(brain.target.pos.x) && Number.isFinite(brain.target.pos.z)) {
+    slot.lastSeenX = brain.target.pos.x;
+    slot.lastSeenZ = brain.target.pos.z;
+  }
 
   if (fire) {
     sc.fireIntentTicks++;
@@ -322,9 +335,9 @@ export function recordChargerTelemetryTick(sink, actor, brain, weapon, runner, i
 
   // Out-of-range combat ticks
   let inCombatRange = false;
-  if (enemyVisible && brain?.target?.pos && actor.pos) {
-    const dx = brain.target.pos.x - actor.pos.x;
-    const dz = brain.target.pos.z - actor.pos.z;
+  if (enemyVisible && slot.lastSeenX !== null && actor.pos) {
+    const dx = slot.lastSeenX - actor.pos.x;
+    const dz = slot.lastSeenZ - actor.pos.z;
     const dist = Math.hypot(dx, dz);
     if (Number.isFinite(dist)) {
       const effRange = resolveEffectiveRange(w, brain);

@@ -333,3 +333,33 @@ test('Phase 4 R1: R-PEN magazine cancel counts as wastedCharge (not fake shots),
   assert.equal(st.detectTargetRef, null, 'resetChargerTelemetryMatchState must clear transient detectTargetRef');
   assert.equal(st.prevRounds, 0, 'resetChargerTelemetryMatchState must clear transient prevRounds');
 });
+
+// m7 F1 (p4fix): out-of-range combat ticks must use the last-seen (tracked)
+// target position, not the live target position, while the enemy is not
+// strictly visible (seeTimer<=1). The live pos of a barely/lost target is
+// true-state information the brain cannot legitimately use.
+test('p4fix F1: outOfRange uses last-seen position, not live target pos', () => {
+  const sink = createChargerTelemetrySink();
+  const dt = 1 / 60;
+  const enemy = { pos: { x: 0, y: 0, z: 12 } }; // in range (23.4) when strictly seen
+  const weapon = Object.freeze({ id: 's3-charger-normalscope', rangeMax: 26, catalogRecord: { id: 's3-charger-normalscope' } });
+  const actor = {
+    nid: '0:2', alive: true, form: 'kid', ink: 80, inkMax: 100,
+    pos: { x: 0, y: 0, z: 0 }, vel: { x: 0, y: 0, z: 0 }, weapon,
+  };
+  const brain = { mode: 'fight', target: enemy, seeTimer: 1.2, _range: () => 23.4 };
+  const runner = { charging: false, charge: 0, cooldown: 0, s3ChargerPostShot: 0, s3ReleaseHold: false, catalogState: { pending: false, rounds: 0 } };
+  const intent = { fire: false, squid: false };
+
+  // Tick 1: strictly visible (seeTimer>1) at 12m -> last-seen recorded, in range.
+  recordChargerTelemetryTick(sink, actor, brain, weapon, runner, intent, dt);
+  // Tick 2: no longer strictly visible (seeTimer=0.5, enemyVisible still true);
+  // live target position jumps to 30m (true state only). Must NOT count.
+  brain.seeTimer = 0.5;
+  enemy.pos.z = 30;
+  recordChargerTelemetryTick(sink, actor, brain, weapon, runner, intent, dt);
+
+  const w = summarizeChargerTelemetry(sink).byWeapon['s3-charger-normalscope'];
+  assert.ok(w, 'weapon summary must exist');
+  assert.equal(w.outOfRangeCombatTicks, 0, 'live pos of a not-strictly-visible target must not drive out-of-range counting');
+});
