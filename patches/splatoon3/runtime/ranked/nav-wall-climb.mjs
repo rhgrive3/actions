@@ -614,7 +614,7 @@ export function updateRankedWallClimb(brain, G, dt, PLAYER = null) {
 
   // Emergency combat abort: visible close enemy actively damaging us.
   const enemy = brain.target;
-  if (enemy?.alive && brain.seeTimer > 0 && a.lastDamage < 0.4) {
+  if (enemy?.alive && brain.seeTimer > 1 + 1e-9 && !(typeof brain._targetHidden === 'function' && brain._targetHidden()) && a.lastDamage < 0.4) {
     const ed = Math.hypot(enemy.pos.x - a.pos.x, enemy.pos.z - a.pos.z);
     const combatAbortDist = (!a.climbing && st.phase !== 'LEDGE_MANTLE') ? 10.0 : 7.0;
     if (ed < combatAbortDist) {
