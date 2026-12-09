@@ -201,7 +201,11 @@ function resolveBrushPhase(brain, actor) {
   return 0;
 }
 
-function resetBrushTransientState(st) {
+function resetBrushTransientState(st, brain) {
+  // _brushHoldKid lives on the brain (not st) and is only cleared at combat
+  // entry, so a death/life change that bypasses combat would leak the
+  // previous life's kid-form hold into the new life's paint ticks.
+  if (brain) brain._brushHoldKid = false;
   st.paintSwings = 0;
   st.paintRecovering = false;
   st.paintPauseT = 0;
@@ -247,7 +251,7 @@ function ensureBrushState(brain, actor) {
       aimOut: { wantYaw: 0, wantPitch: 0 },
     };
   } else if (life !== null && st.lastLife !== null && st.lastLife !== life) {
-    resetBrushTransientState(st);
+    resetBrushTransientState(st, brain);
     st.lastLife = life;
   } else if (life !== null && st.lastLife === null) {
     st.lastLife = life;
@@ -365,13 +369,13 @@ export function applyBrushTurfPaint(brain, G, actor, dt, move, wantMove, baseYaw
   const wr = actor.weaponRunner;
   const st = ensureBrushState(brain, actor);
   if (actor.alive === false || actor.superJumpState) {
-    resetBrushTransientState(st);
+    resetBrushTransientState(st, brain);
     it.fire = false;
     it.squid = false;
     return null;
   }
   if (!specialAllowsMain(actor)) {
-    resetBrushTransientState(st);
+    resetBrushTransientState(st, brain);
     return null;
   }
   if (it.special || it.sub || wr?.aimingSub) {
@@ -874,13 +878,13 @@ export function applyBrushCombat(brain, G, actor, dt, move, ctx) {
 
   const st = ensureBrushState(brain, actor);
   if (actor.alive === false || actor.superJumpState) {
-    resetBrushTransientState(st);
+    resetBrushTransientState(st, brain);
     it.fire = false;
     it.squid = false;
     return null;
   }
   if (!specialAllowsMain(actor)) {
-    resetBrushTransientState(st);
+    resetBrushTransientState(st, brain);
     return null;
   }
   if (it.special || it.sub || wr.aimingSub) {

@@ -956,3 +956,28 @@ test('p4pre M-1: paint holdKid signalling and recovery drift pathRem gate (fails
     assert.ok(Math.hypot(move2.x, move2.z) <= 0.25, 'drift slowed when pathRem <= 3.5');
   }
 });
+
+test('r3fix: _brushHoldKid does not survive death or a life change into paint mode', () => {
+  const G = { match: { mode: 'turf', time: 90 } };
+  // Previous life ended in combat with kid form held; after respawn the paint
+  // path must drop the stale flag on the life-change tick (before any combat
+  // entry), or the turf swim-in gate stays suppressed for the new life.
+  {
+    const brain = { react: 0, t: 1.0, ph1: 0.2, _brushHoldKid: false };
+    const actor = makeActor({ weapon: makeWeapon('normal'), form: 'kid', groundTeam: 1, netLife: 1 });
+    applyBrushTurfPaint(brain, G, actor, 1 / 60, makeMove(0, 1), false, 0, 0.8, { wantPaintNow: false });
+    brain._brushHoldKid = true; // previous life's combat left the flag set
+    actor.netLife = 2; // respawned: new life epoch
+    applyBrushTurfPaint(brain, G, actor, 1 / 60, makeMove(0, 1), false, 0, 0.8, { wantPaintNow: false });
+    assert.equal(brain._brushAI.lastLife, 2, 'life change was observed');
+    assert.equal(brain._brushHoldKid, false, 'life change clears stale _brushHoldKid in paint mode');
+  }
+  // Death tick itself: the dead branch of the paint path resets transient
+  // state, and the brain-level hold flag must go with it.
+  {
+    const brain = { react: 0, t: 1.0, ph1: 0.2, _brushHoldKid: true };
+    const actor = makeActor({ weapon: makeWeapon('heavy'), form: 'kid', groundTeam: 1, alive: false });
+    applyBrushTurfPaint(brain, G, actor, 1 / 60, makeMove(0, 1), false, 0, 0.8, { wantPaintNow: false });
+    assert.equal(brain._brushHoldKid, false, 'death tick clears _brushHoldKid');
+  }
+});
