@@ -470,3 +470,23 @@ test('p4fix m2: R-PEN sprinkler suppression floors bombCd at 1.5 without shorten
   assert.equal(brain._bombAim, false, 'bomb aim cleared by suppression');
   assert.equal(brain.bombCd, 5, 'suppression must not shorten remaining bombCd');
 });
+
+// m2 review I1 (p4fix2): pin the floor side of the R-PEN bombCd fix —
+// a short remaining cooldown is raised to the 1.5s floor, not left as-is.
+test('p4fix2 I1: R-PEN sprinkler suppression floors short bombCd up to 1.5', () => {
+  const actor = {
+    team: 0, pos: { x: 0, y: 0, z: 0 }, groundTeam: 1, alive: true,
+    weapon: { id: 's3-charger-pencil', sub: 'sprinkler', range: 26 },
+    intent: { fire: false, squid: false, sub: true, special: false },
+    _prevIntent: { fire: false },
+    weaponRunner: { cooldown: 0, charging: false, charge: 0, catalogState: { rounds: 3, pending: false } },
+  };
+  const brain = { bombCd: 0.2, _bombAim: true, react: 0 };
+  botWeakWeaponCombat(brain, {}, actor, 1 / 60, makeMove(), {
+    family: 'charger', dist: 10, range: 26, dx: 0, dz: 10,
+    enemyVisible: true, aimed: true, off: 0.01, inkFrac: 0.8,
+    idealYaw: 0, idealPitch: 0, wantYaw: 0, wantPitch: 0,
+  });
+  assert.equal(actor.intent.sub, false, 'sprinkler throw suppressed while rounds loaded');
+  assert.equal(brain.bombCd, 1.5, 'suppression must floor short remaining bombCd at 1.5');
+});
