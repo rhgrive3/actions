@@ -415,6 +415,10 @@ export class BotBrain {
   // guaranteed right after acquisition (seeTimer = 1.2). Any new code that assigns
   // this.target must uphold this, or _trackedTarget() silently returns the live actor
   // for an unseen enemy and every "legal" ghost read becomes a live-state leak.
+  // Production BotBrain ALWAYS provides _trackedTarget() and a numeric seeTimer, so the
+  // `typeof brain._trackedTarget === 'function'` / `seeTimer === undefined` fallbacks in
+  // weapon adapters (roller/slosher/weak-combat/stringer/ranked) exist only for
+  // unit-test mock brains and are unreachable in production (m3-r8 H-4).
   _targetHidden() { return !!this.target && this.hasLastSeen && this.seeTimer <= 1 + 1e-9; }
   // The target as the Bot knows it: the live actor while it is in sight, else a stand-in at the last seen spot.
   _trackedTarget() {
