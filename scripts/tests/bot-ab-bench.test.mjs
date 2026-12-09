@@ -1,0 +1,98 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import test from 'node:test';
+import { shooterSchedule, mixedSchedule, CATALOG66, TARGET17 } from '../benchmarks/bot-ab-schedule.mjs';
+import { readRows } from '../benchmarks/bot-ab-stats.mjs';
+
+const bench = fileURLToPath(new URL('../benchmarks/bot-ab-bench.mjs', import.meta.url));
+const stats = fileURLToPath(new URL('../benchmarks/bot-ab-stats.mjs', import.meta.url));
+const repo = fileURLToPath(new URL('../../', import.meta.url));
+const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'bot-ab-'));
+
+test('shooter schedule pairs each weapon with an exact side swap on one stage and seed', () => {
+  const tasks = shooterSchedule(['s3-brush-mini', 'charger'], 5, 1000, 90);
+  assert.equal(tasks.length, 2 * 5 * 2);
+  const byPair = Map.groupBy(tasks, t => t.pairId);
+  for (const [, pair] of byPair) {
+    assert.equal(pair.length, 2);
+    const [a, b] = pair;
+    assert.equal(a.stageId, b.stageId);
+    assert.equal(a.seed, b.seed);
+    assert.deepEqual(a.team0, b.team1);
+    assert.deepEqual(a.team1, b.team0);
+  }
+  // Every weapon meets the same seeds and stages.
+  const key = w => tasks.filter(t => t.subject === w).map(t => t.seed + t.stageId).join();
+  assert.equal(key('s3-brush-mini'), key('charger'));
+});
+
+test('mixed schedule uses eight distinct weapons, swaps sides and balances appearances', () => {
+  const tasks = mixedSchedule(CATALOG66, 2, 5000, 90);
+  const count = new Map();
+  for (const t of tasks) {
+    assert.equal(new Set([...t.team0, ...t.team1]).size, 8);
+    for (const w of [...t.team0, ...t.team1]) count.set(w, (count.get(w) || 0) + 1);
+  }
+  assert.equal(count.size, 66);
+  assert.equal(new Set(count.values()).size, 1, 'every weapon appears equally often');
+  for (const [, pair] of Map.groupBy(tasks, t => t.pairId)) {
+    assert.equal(pair.length, 2);
+    assert.deepEqual(pair[0].team0, pair[1].team1);
+  }
+  assert.ok(TARGET17.every(w => CATALOG66.includes(w)));
+});
+
+test('stats rejects duplicate task rows instead of silently keeping the last', () => {
+  const dir = tmp(), file = path.join(dir, 'dup.jsonl');
+  const row = JSON.stringify({ taskId: 'a', bots: [] });
+  fs.writeFileSync(file, row + '\n' + row + '\n');
+  assert.throws(() => readRows(file), /duplicate taskId/);
+});
+
+test('stats reports a paired delta with a CI from side-swapped match pairs', () => {
+  const dir = tmp();
+  const bot = (w, team, turf) => ({ weaponId: w, team, slot: 0, turf, splats: 1, deaths: 1, specials: 0, dmgTaken: 0, dmgDealt: 0, waterDeaths: 0,
+    aliveTicks: 5400, idleTicks: 0, inkEmptyFireTicks: 0, enemyInkTicks: 0, fireTicks: 0, distTravelled: 0, cpuMs: 0 });
+  const rows = (delta) => Array.from({ length: 6 }, (_, p) => ['a', 'b'].map((s, k) => JSON.stringify({ taskId: `p${p}:${s}`, pairId: `p${p}`, winner: 0,
+    bots: [bot('w', k, 100 + p * 10 + delta), bot('shooter', 1 - k, 200)] }))).flat().join('\n') + '\n';
+  fs.writeFileSync(path.join(dir, 'A.jsonl'), rows(0));
+  fs.writeFileSync(path.join(dir, 'B.jsonl'), rows(25));
+  const r = spawnSync(process.execPath, [stats, '--base', path.join(dir, 'A.jsonl'), '--cand', path.join(dir, 'B.jsonl'), '--weapons', 'w', '--boot', '500', '--out', path.join(dir, 'o')], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  const out = JSON.parse(fs.readFileSync(path.join(dir, 'o.json'), 'utf8')).candidates[0].rows[0];
+  assert.equal(out.pairs, 6);
+  assert.equal(out.dTurf, 25);
+  for (const bound of out.dTurfCI) assert.ok(Math.abs(bound - 25) < 1e-9, 'constant paired shift gives a degenerate CI at the shift');
+  assert.equal(out.verdict, 'better');
+});
+
+// Regression BENCH-DET-1 (2026-12-09): reusing one engine for several tasks
+// leaked state between matches (cfd3aebd5, sh:s3-roller-wide:0:a team-0 slot 0
+// scored 1647.29 alone and 1455.69 after sh:charger:3:b in the same worker).
+// The reproduction needs two 90 s matches, so this guard checks the invariant
+// that removes the leak: every task runs in its own worker thread and gives
+// the same result alone or after another task. --reuse-engine is the negative
+// control proving the check can fail.
+test('each task runs in its own worker and is independent of the previous task', () => {
+  const dir = tmp(), sched = path.join(dir, 's.json');
+  const task = (id, w, seed) => ({ taskId: id, pairId: id, mode: 'turf', stageId: 'tidewater', seed, durationSec: 2,
+    team0: [w, w, w, w], team1: ['shooter', 'shooter', 'shooter', 'shooter'] });
+  fs.writeFileSync(sched, JSON.stringify({ tasks: [task('x', 's3-charger-long', 11), task('y', 's3-roller-wide', 12)] }));
+  const run = (out, extra = []) => {
+    const r = spawnSync(process.execPath, [bench, '--repo', repo, '--schedule', sched, '--out', path.join(dir, out), '--workers', '1', ...extra], { encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+    return new Map(fs.readFileSync(path.join(dir, out), 'utf8').trim().split('\n').map(JSON.parse).map(x => [x.taskId, x]));
+  };
+  const seq = run('seq.jsonl'), alone = run('alone.jsonl', ['--only', 'y']);
+  assert.notEqual(seq.get('x').workerThreadId, seq.get('y').workerThreadId, 'tasks must not share a worker/engine');
+  const outcome = r => JSON.stringify([r.teamOwnedCells, r.bots.map(b => [b.weaponId, b.turf, b.splats, b.deaths])]);
+  assert.equal(outcome(seq.get('y')), outcome(alone.get('y')));
+  const reused = run('reuse.jsonl', ['--reuse-engine']);
+  assert.equal(reused.get('x').workerThreadId, reused.get('y').workerThreadId, 'negative control: --reuse-engine shares one worker');
+  const noObs = run('noobs.jsonl', ['--no-observe']);
+  assert.equal(outcome(noObs.get('y')), outcome(seq.get('y')), 'instrumentation must not change outcomes');
+});
