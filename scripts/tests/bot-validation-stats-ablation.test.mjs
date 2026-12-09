@@ -367,3 +367,27 @@ test('mismatched paired seed, stage, duration, mode, flip or roster cannot suppo
     assert.equal(report.inconclusiveReason, 'unmatched_or_inconsistent_pairs');
   }
 });
+
+test('ranked bootstrap excludes non-overlapping completed games; unobserved weapon interactions are null', async () => {
+  const {clusterPairedBootstrap,aggregateRunMetrics,computeAblationInteraction} = await import('../benchmarks/lib/bot-validation-stats.mjs');
+  const m = (id, winner) => ({...makeMatch({taskId:id,stageId:'cargo',seed:1,team0Bots:[{weaponId:'charger',engineStatsTurf:600}],team1Bots:[{weaponId:'shooter',engineStatsTurf:1000}]}),mode:'tower',ranked:{winner}});
+  const b=[m('b1',0),m('b2',null)],c=[m('b1',null),m('b2',1)];
+  assert.equal(clusterPairedBootstrap(b,c,{iterations:20}).byWeapon.charger.deltaWinRate.mean,null);
+  const a=aggregateRunMetrics(b,{targetWeaponIds:['charger','s3-spinner-hyper']});
+  assert.equal(computeAblationInteraction(a,a,a,a).byWeapon['s3-spinner-hyper'].turfMean,null);
+});
+test('mixed ranked durations cannot imply a duration effect', () => {
+  const m=(id,mode,durationSec)=>({...makeMatch({taskId:id,stageId:'cargo',seed:1,durationSec,team0Bots:[{weaponId:'charger',engineStatsTurf:600}],team1Bots:[{weaponId:'shooter',engineStatsTurf:1000}]}),mode,ranked:{winner:null}});
+  const b=makeSyntheticReceipt('base',[m('b1','zones',45),m('b2','tower',90)]);
+  assert.equal(runCompare(b,b,{iterations:10}).durationComparison,null);
+});
+test('AB regressions remain visible when a separate A comparison is unpaired', () => {
+  const m=(id,turf)=>makeMatch({taskId:id,stageId:'cargo',seed:1,team0Bots:[{weaponId:'charger',engineStatsTurf:turf}],team1Bots:[{weaponId:'shooter',engineStatsTurf:1000}]});
+  const base=makeSyntheticReceipt('base',[m('b1',600)]);
+  const a=makeSyntheticReceipt('a',[m('b2',600)]);
+  const ab=makeSyntheticReceipt('ab',[m('b1',300)]);
+  const r=runAblation(base,a,base,ab,{iterations:10});
+  assert.equal(r.interactionAvailable,false);
+  assert.equal(r.combinedAvailable,true);
+  assert.ok(r.negativeCombined.some(w=>w.weaponId==='charger'));
+});
