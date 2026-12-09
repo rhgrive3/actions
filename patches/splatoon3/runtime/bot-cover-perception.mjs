@@ -570,6 +570,20 @@ const _liveHit = {
  * Runs ONLY when a direct-fire bot actually intends to shoot (it.fire === true),
  * preventing both noLos wall-shooting and corner-clipping with ~0.004 ms/tick total cost.
  */
+
+export function resolveTowerRider(G, actor, brain, explicit = false) {
+  if (explicit === true || actor?._rankedOnTower || brain?._rankedTowerRider) return true;
+  const towerBlockId = G?.match?.rankedWorld?.towerBlockId;
+  return Boolean(Number.isInteger(towerBlockId) && actor?.ground?.hit === true && actor.ground.block === towerBlockId);
+}
+
+export function isTowerPoleBlock(G, blockId) {
+  if (!Number.isInteger(blockId) || blockId < 0) return false;
+  const poleId = G?.match?.rankedWorld?.towerPoleBlockId;
+  if (Number.isInteger(poleId) && poleId >= 0 && blockId === poleId) return true;
+  return G?.level?.blocks?.[blockId]?.tag === 'ranked-tower-pole';
+}
+
 export function checkLiveMuzzleWallClip(G, actor, brain, weapon, distToTarget, snap, mutateSnap = true, skipEarlyLedgeLip = false) {
   const physics = G?.physics;
   if (!physics || typeof physics.segment !== 'function' || !actor?.pos) return false;
@@ -599,6 +613,10 @@ export function checkLiveMuzzleWallClip(G, actor, brain, weapon, distToTarget, s
 
   const res = physics.segment(_liveMuzzle, _liveEnd, _liveHit, true) || _liveHit;
   if (!res.hit || !Number.isFinite(res.dist) || res.dist >= checkDist - 0.05) return false;
+  const isVisible = Boolean(snap ? snap.visible : brain?._perception?.visible);
+  if (isVisible && resolveTowerRider(G, actor, brain, false) && isTowerPoleBlock(G, res.block)) {
+    return false;
+  }
 
   const ny = isFiniteVec(res.normal) ? Math.abs(res.normal.y) : 0;
   const floorRefY = isFiniteVec(snap?.pos) ? Math.min(actor.pos.y, snap.pos.y) : actor.pos.y;

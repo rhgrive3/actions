@@ -9,6 +9,8 @@ import {
   updatePerceptionSnapshot,
   buildTrackedGhost,
   checkLiveMuzzleWallClip,
+  resolveTowerRider,
+  isTowerPoleBlock,
 } from './bot-cover-perception.mjs';
 import {
   evaluateCoverPeek,
@@ -50,12 +52,6 @@ function isEnabled(name) {
   const f = trackBFlags();
   if (!f || f[name] === undefined) return true;
   return Boolean(f[name]);
-}
-
-function resolveTowerRider(G, actor, brain, explicit) {
-  if (explicit === true || actor?._rankedOnTower || brain?._rankedTowerRider) return true;
-  const towerBlockId = G?.match?.rankedWorld?.towerBlockId;
-  return Boolean(Number.isInteger(towerBlockId) && actor?.ground?.hit === true && actor.ground.block === towerBlockId);
 }
 
 export function botCoverIsTargetHidden(brain) {
@@ -180,7 +176,8 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
   // Retain the existing pressed state for release-triggered charges rather than
   // accidentally discharging them into the obstruction.
   const isRollingPaint = Boolean((profile?.family === 'roller' || profile?.family === 'brush') && wr?.rolling);
-  if (isEnabled('ballistics') && profile?.isLobCapable && !isRollingPaint && snap.muzzleClear === false && !snap.canLobOverCover && brain.mode === 'fight' && !brain._footPaint) {
+  const blockedByTowerPole = isTowerRider && snap.visible && isTowerPoleBlock(G, snap.occluderBlock);
+  if (isEnabled('ballistics') && profile?.isLobCapable && !isRollingPaint && snap.muzzleClear === false && !snap.canLobOverCover && !blockedByTowerPole && brain.mode === 'fight' && !brain._footPaint) {
     if (wr?.charging && (brain._chargeHoldWallT || 0) < 0.45) {
       it.fire = true;
       brain._chargeHoldWallT = (brain._chargeHoldWallT || 0) + (Number.isFinite(dt) && dt > 0 ? dt : (1 / 60));
@@ -323,7 +320,7 @@ export function botCoverTailFireGuard(brain, G, actor, it, aimDist, dt = 1 / 60)
   // For floor-painting objective modes ('paint' / 'collect'), only block close vertical wall slams (<1.35m).
   const isRankedMode = brain.mode === 'ranked';
   const isRankedObjFire = isRankedMode && brain._rankedAction && brain._rankedAction !== 'defend';
-  const isRankedFloorPaint = isRankedMode && (brain._rankedAction === 'paint' || brain._rankedAction === 'collect');
+  const isRankedFloorPaint = isRankedMode && (brain._rankedAction === 'paint' || brain._rankedAction === 'collect' || brain._rankedAction === 'carry');
   const guardDist = isRankedFloorPaint
     ? 1.35
     : (isRankedMode && Number.isFinite(aimDist) && aimDist > 0.5 ? Math.min(dist, aimDist) : dist);

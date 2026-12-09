@@ -1036,3 +1036,103 @@ test('R11-A1.2: Direct-fire charge weapon resets _chargeHoldWallT when peeking c
   botCoverTailFireGuard(brain, GClear, chargerActor, it, 10, 1 / 60);
   assert.equal(brain._chargeHoldWallT, 0, 'peeking clear while charging must reset _chargeHoldWallT');
 });
+
+test('R12-B1.1: Grounded tower rider with visible enemy is not silenced by central towerPoleBlock muzzle clip, while external stage wall still blocks', () => {
+  const towerActor = makeActor({
+    pos: { x: 0, y: 2.0, z: 0 },
+    team: 0,
+    ground: { hit: true, block: 10 },
+    weapon: { id: 's3-shooter-normal', kind: 'shooter', behaviorKind: 'shooter', range: 12 },
+  });
+  const enemy = makeActor({ pos: { x: 0, y: 2.0, z: 8 }, team: 1 });
+  const GPole = {
+    match: { rankedWorld: { towerBlockId: 10, towerPoleBlockId: 11 } },
+    level: {
+      groundHeight: () => 0,
+      fallDeathY: -10,
+      blocks: { 10: { id: 10, tag: 'ranked-tower' }, 11: { id: 11, tag: 'ranked-tower-pole' }, 25: { id: 25, tag: 'stage-wall' } },
+    },
+    physics: {
+      los: () => true,
+      segment(_a, _b, out) {
+        if (!out) return { hit: true, dist: 0.4, block: 11, normal: { x: 0, y: 0, z: -1 }, point: { x: 0, y: 2.9, z: 0.4 } };
+        out.hit = true; out.dist = 0.4; out.block = 11; out.normal.set(0, 0, -1); out.point.set(0, 2.9, 0.4);
+        return out;
+      },
+      bodyFits: () => true,
+    },
+    paint: { regionStats: () => ({ n: 1, own: 1, empty: 0, enemy: 0 }) },
+  };
+  const brain = {
+    mode: 'fight',
+    target: enemy,
+    seeTimer: 1.2,
+    react: 0,
+    _perception: { hasTarget: true, visible: true, muzzleClear: true, dist: 8, pos: enemy.pos, lastSeenPos: enemy.pos },
+  };
+  const itPole = { fire: true, squid: false };
+  botCoverPostCombat(brain, GPole, towerActor, 1 / 60, { x: 0, y: 0, z: 0 }, itPole, 0, 0, 8, 12, true);
+  assert.equal(itPole.fire, true, 'tower rider with visible enemy must not be silenced by central towerPoleBlock');
+  botCoverTailFireGuard(brain, GPole, towerActor, itPole, 8, 1 / 60);
+  assert.equal(itPole.fire, true, 'tail fire guard must not silence visible tower rider on towerPoleBlock');
+
+  // External stage wall (block 25) must still block tower rider fire
+  const GStageWall = {
+    ...GPole,
+    physics: {
+      ...GPole.physics,
+      segment(_a, _b, out) {
+        if (!out) return { hit: true, dist: 0.8, block: 25, normal: { x: 0, y: 0, z: -1 }, point: { x: 0, y: 2.9, z: 0.8 } };
+        out.hit = true; out.dist = 0.8; out.block = 25; out.normal.set(0, 0, -1); out.point.set(0, 2.9, 0.8);
+        return out;
+      },
+    },
+  };
+  const itWall = { fire: true, squid: false };
+  botCoverPostCombat(brain, GStageWall, towerActor, 1 / 60, { x: 0, y: 0, z: 0 }, itWall, 0, 0, 8, 12, true);
+  assert.equal(itWall.fire, false, 'external stage wall must still block tower rider fire');
+});
+
+test('R12-B1.2: Clam Blitz carrier (mode=ranked, _rankedAction=carry) Layer-2 floor paint uses 1.35m guardDist instead of full target dist', () => {
+  const clamActor = makeActor({
+    pos: { x: 0, y: 0, z: 0 },
+    team: 0,
+    weapon: { id: 's3-shooter-normal', kind: 'shooter', behaviorKind: 'shooter', range: 12 },
+  });
+  const enemy = makeActor({ pos: { x: 0, y: 0, z: 10 }, team: 1 });
+  // Wall at 4.0m (far beyond 1.35m floor paint reach, but closer than 10m enemy)
+  const GFarWall = {
+    physics: {
+      segment(_a, _b, out) {
+        if (!out) return { hit: true, dist: 4.0, block: 5, normal: { x: 0, y: 0, z: -1 }, point: { x: 0, y: 1.0, z: 4.0 } };
+        out.hit = true; out.dist = 4.0; out.block = 5; out.normal.set(0, 0, -1); out.point.set(0, 1.0, 4.0);
+        return out;
+      },
+    },
+  };
+  const brain = {
+    mode: 'ranked',
+    _rankedAction: 'carry',
+    _rankedCarrier: false,
+    aimYaw: 0,
+    aimPitch: -0.2,
+    _perception: { hasTarget: true, visible: true, pos: enemy.pos, lastSeenPos: enemy.pos },
+  };
+  const it = { fire: true, squid: false };
+  botCoverTailFireGuard(brain, GFarWall, clamActor, it, 10, 1 / 60);
+  assert.equal(it.fire, true, 'Clam carrier painting floor at feet must not be blocked by distant 4.0m wall');
+
+  // Close wall (< 1.35m) must still block
+  const GCloseWall = {
+    physics: {
+      segment(_a, _b, out) {
+        if (!out) return { hit: true, dist: 0.7, block: 5, normal: { x: 0, y: 0, z: -1 }, point: { x: 0, y: 1.0, z: 0.7 } };
+        out.hit = true; out.dist = 0.7; out.block = 5; out.normal.set(0, 0, -1); out.point.set(0, 1.0, 0.7);
+        return out;
+      },
+    },
+  };
+  const itClose = { fire: true, squid: false };
+  botCoverTailFireGuard(brain, GCloseWall, clamActor, itClose, 10, 1 / 60);
+  assert.equal(itClose.fire, false, 'Close vertical wall (<1.35m) must still block Clam carrier fire');
+});

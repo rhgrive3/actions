@@ -7932,14 +7932,14 @@ AI/ルールへの差分: 到達できる経路が旧6,000探索上限で14件�
 - **本家の根拠**: INKWAVE 独自の Bot 意思決定および計測・最適化であり、本家 Splatoon 3 実機と同一挙動とは主張しない。
 - **INKWAVEの実装箇所**:
   - `patches/splatoon3/bot-cover-combat-adapter.mjs`: `botApplyTurfCombatPaint` 呼び出し前後で `_combatPaintIntent` を記録し、`bot-turf-paint.mjs` 無改変のまま塗り意図の過度な射撃抑制を回避。
-  - `patches/splatoon3/runtime/bot-cover-combat.mjs`: `botCoverTailFireGuard` の L4 早期リターン（`!it.fire` 時のレイキャスト省略）、`fight` モード限定の塗り保護、ガチマッチ `paint`/`collect` 時の近壁ガード距離緩和（`1.35m`）、スピナー連射ヒステリシス（`0.25s`）、ワイパー・シェルター（`canopy.open`/`preparing`）・ローラー/フデ保護、`botCoverResetState` による遷移時ステート初期化、曲射可能なチャージブキの壁保持上限（`0.45s`）を追加。
+  - `patches/splatoon3/runtime/bot-cover-combat.mjs`: `botCoverTailFireGuard` の L4 早期リターン（`!it.fire` 時のレイキャスト省略）、`fight` モード限定の塗り保護、ガチマッチ `paint`/`collect`/`carry` 時の近壁ガード距離緩和（`1.35m`）、スピナー連射ヒステリシス（`0.25s`）、ワイパー・シェルター（`canopy.open`/`preparing`）・ローラー/フデ保護、`botCoverResetState` による遷移時ステート初期化、曲射可能なチャージブキの壁保持上限（`0.45s`）を追加。
   - `patches/splatoon3/runtime/bot-cover-peek.mjs` & `patches/splatoon3/runtime/bot-cover-terrain.mjs`: Lazy Top-3 退避先選定と 8方向水場フィルタ、`scoreCoverSpot` の水場・水際ハードリジェクト、低段差ジャンプ・壁滑り時の水場チェック、狭い高台での内側脱出および段差引っかかり時のアンカー解除（`1.50s`）を追加。
   - `patches/splatoon3/runtime/bot-cover-ballistics.mjs`: ダメージ/ジャンプ時のアンチジッター即時反転許可、`computeRankedDuelMaxDist` における `anchorHoldOnly` の `defend` 専用化。
   - `patches/splatoon3/runtime/ranked/bots.mjs`: `WeakMap` ベースの経路コストキャッシュ、`pathExhausted` 再探索の `brain.repath <= 0` ゲート化、`_rankedAction` 記録、`retreating` 乗っ取り撤去、`steerRanked` 遷移時の `botCoverResetState` 呼出を追加。
-  - `patches/splatoon3/runtime/bot-cover-combat.mjs` & `patches/splatoon3/runtime/bot-cover-terrain.mjs`: `!specialAllowsMain(actor)` 時のカバー/地形/壁撃ち/デュエル停止バイパス、`_terrainLedgeClamped` によるアンチジッター分離、A* 到達性検証付き Lazy Top-3 退避先選定、および `scoreCoverSpot` における `brain._wet` レシーバ保持（`nativeCombatWet` 互換）を追加。
+  - `patches/splatoon3/runtime/bot-cover-combat.mjs` & `patches/splatoon3/runtime/bot-cover-terrain.mjs`: `!specialAllowsMain(actor)` 時のカバー/地形/壁撃ち/デュエル停止バイパス、`_terrainLedgeClamped` によるアンチジッター分離、A* 到達性検証付き Lazy Top-3 退避先選定、および `scoreCoverSpot` における `brain._wet` レシーバ保持（`nativeCombatWet` 互換）および `towerPoleBlock` によるヤグラ乗車中射撃停止の回避を追加。
 - **再現操作**:
-  - `node --experimental-vm-modules --test patches/splatoon3/tests/bot-cover-*.test.mjs patches/splatoon3/tests/bot-ai-anti-cheat.test.mjs patches/splatoon3/tests/ranked-bots*.test.mjs`（88/88 合格）および `npm run check:patches`（OK）を実行し、パッチ境界制約（`inkwave-public/`・`bot-turf-paint*`・`patches/splatoon3/adapter.mjs` 改変 0 バイト）を確認する。
+  - `node --experimental-vm-modules --test patches/splatoon3/tests/bot-cover-*.test.mjs patches/splatoon3/tests/bot-ai-anti-cheat.test.mjs patches/splatoon3/tests/ranked-bots*.test.mjs`（90/90 合格）および `npm run check:patches`（OK）を実行し、パッチ境界制約（`inkwave-public/`・`bot-turf-paint*`・`patches/splatoon3/adapter.mjs` 改変 0 バイト）を確認する。
 - **プレイへの影響**:
   - Tower 等の CPU 負荷（静穏単一ワーカー ABBA 計測で Tower 平均 `14.18 -> 7.78 ms/tick`、-45.15%、全4ルール平均 `8.05 -> 6.85 ms/tick`、-14.95%）を削減しつつ、unseen holdout（`holdout-20261209-pr2094-final`, K=17 ペア / 34 試合）で K/D `0.9215 -> 0.9444`（+2.49%, 95% CI `[+0.0041, +0.0431]`）、塗り `731.98 -> 748.67`（+2.28%）、水没 `2.00 -> 1.06`（-47.06%）、壁撃ち率 `0.0616 -> 0.0585`（-5.09%）、盲目視界リーク `0` を達成。
 - **確認状態**:
-  - 単体・回帰テスト 88/88 合格、`npm run check:patches` 合格、静穏単一ワーカー ABBA CPU および unseen holdout 対照対戦ベンチマーク完了（ブラウザ実対戦は未確認）。
+  - 単体・回帰テスト 90/90 合格、`npm run check:patches` 合格、静穏単一ワーカー ABBA CPU および unseen holdout 対照対戦ベンチマーク完了（ブラウザ実対戦は未確認）。
