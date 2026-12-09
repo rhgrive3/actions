@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { adaptBotCoverCombat } from '../bot-cover-combat-adapter.mjs';
 import {
   botCoverPostCombat,
   botCoverResetState,
@@ -398,6 +399,7 @@ test('R4-G2.2: Splatling streaming 0.25s hysteresis, Splatana charging, real Bre
   const itPastCap = { fire: true, squid: false };
   botCoverPostCombat(lobChargeBrain, GWall, lobChargeActor, 1 / 60, makeMove(), itPastCap, 0, -0.1, 8, 16, false);
   assert.equal(itPastCap.fire, false, 'lob-capable charge hold >=0.45s must stop holding into wall');
+  assert.equal(itPastCap.squid, true, 'lob-capable charge hold >=0.45s must cancel charge safely via squid instead of discharging into wall');
 
   // 4. Stringer with chargeDurationSec=0.9 from deriveCombatBallistics must NOT enter pre-charge HIDE (with real cover block & Charger positive control)
   const coverBox = {
@@ -695,4 +697,52 @@ test('R4-C1.1: rankedUpdate preserves retreat without anchorHoldOnly freeze, res
   brain.update(1 / 60);
   assert.equal(brain._coverState.state, 'OPEN', 'death must reset _coverState');
   assert.equal(brain._terrainHoldHighGround, false, 'death must reset _terrainHoldHighGround');
+});
+
+test('R4-A3.1: Snipewriter/tap-shot (!charging && !streaming && it.fire) hits tail wall-clip guard, and adapter captures buzzer-beater release when wantPitch <= -0.06', () => {
+  const GWall = {
+    match: { ranked: { mode: 'zones' } },
+    physics: {
+      segment(_a, _b, out) {
+        if (!out) return { hit: true, dist: 1.0, normal: { x: 0, y: 0, z: -1 }, point: { x: 0, y: 1.0, z: 1.0 } };
+        out.hit = true; out.dist = 1.0; out.normal.set(0, 0, -1); out.point.set(0, 1.0, 1.0);
+        return out;
+      },
+    },
+  };
+  const swActor = makeActor({
+    weapon: { id: 's3-charger-pencil', kind: 'charger', behaviorKind: 'charger', range: 24 },
+    weaponRunner: { charging: false, streaming: false, charge: 0, catalogState: { rounds: 5 } },
+  });
+  const swBrain = {
+    mode: 'ranked',
+    _rankedAction: 'defend',
+    _perception: { hasTarget: true, visible: true, pos: { x: 0, y: 0, z: 12 }, lastSeenPos: { x: 0, y: 0, z: 12 } },
+  };
+  const swIt = { fire: true, squid: false };
+  botCoverTailFireGuard(swBrain, GWall, swActor, swIt, 12, 1 / 60);
+  assert.equal(swIt.fire, false, 'Snipewriter loaded round (!charging && !streaming) must be blocked by wall-clip guard');
+
+  const fakeCode = [
+    '    else if (!this.target) this.hasLastSeen = false;',
+    '        _wctx.enemyVisible = enemyVisible;',
+    '        const _weakAim = botWeakWeaponCombat(this, G, a, dt, move, _wctx);',
+    '        if (_weakAim) { wantYaw = _weakAim.wantYaw; wantPitch = _weakAim.wantPitch; }',
+    '        wantPitch = botApplyTurfCombatPaint(this, G, a, dt, move, wantMove, wantYaw, wantPitch, dist, range, inkFrac);',
+    '        // retreat: swim away through own ink, keep eyes on the threat\n        it.squid = true;',
+    '      }\n    }\n    this._tail(dt, move, wantYaw, wantPitch, aimDist, wantMove);\n  }',
+    '  _pickRetreat() {\n    const a = this.a, t = this.target;',
+    "    g.pos.copy(this.lastSeenPos); g.vel.set(0, 0, 0); g.form = t.form === 'squid' ? 'human' : t.form;\n    return g;",
+    '        if (this.lostTimer > 2.5 || this.target.pos.distanceTo(a.pos) > aw + 6) this.target = null;',
+    '      if (o === a || !o.alive || Math.abs(o.pos.y - a.pos.y) > 1.2) continue;',
+    '    const specialControl = driveCanonicalBotSpecial(a, it, dt, this.target, {',
+    'this._pathTo(this.target.pos, 0.6);',
+    '    a.aimYaw = this.aimYaw; a.aimPitch = this.aimPitch;',
+  ].join('\n') + '\n';
+  const transformed = adaptBotCoverCombat('src/game/bots.js', fakeCode, (src, find, rep, label) => {
+    const idx = src.indexOf(find);
+    assert.notEqual(idx, -1, `missing anchor: ${label || find}`);
+    return src.slice(0, idx) + rep + src.slice(idx + find.length);
+  });
+  assert.ok(transformed.includes('_preCpFire && wantPitch <= -0.06 + 1e-4'), 'adapter must capture charger buzzer-beater release even when wantPitch <= -0.06');
 });

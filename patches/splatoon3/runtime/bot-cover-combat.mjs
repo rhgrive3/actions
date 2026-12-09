@@ -174,11 +174,14 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
   // Retain the existing pressed state for release-triggered charges rather than
   // accidentally discharging them into the obstruction.
   const isRollingPaint = Boolean((profile?.family === 'roller' || profile?.family === 'brush') && wr?.rolling);
-  if (isEnabled('ballistics') && profile?.isLobCapable && !isRollingPaint && !brain._combatPaintIntent && snap.muzzleClear === false && !snap.canLobOverCover && brain.mode === 'fight' && !brain._footPaint) {
+  if (isEnabled('ballistics') && profile?.isLobCapable && !isRollingPaint && snap.muzzleClear === false && !snap.canLobOverCover && brain.mode === 'fight' && !brain._footPaint) {
     if (wr?.charging && (brain._chargeHoldWallT || 0) < 0.45) {
       it.fire = true;
       brain._chargeHoldWallT = (brain._chargeHoldWallT || 0) + (Number.isFinite(dt) && dt > 0 ? dt : (1 / 60));
     } else {
+      if (wr?.charging && actor.groundTeam !== 2 && !actor.ground?.grate && !isTowerRider) {
+        it.squid = true;
+      }
       it.fire = false;
       if (!wr?.charging) brain._chargeHoldWallT = 0;
     }
@@ -311,7 +314,7 @@ export function botCoverTailFireGuard(brain, G, actor, it, aimDist, dt = 1 / 60)
   // For charge-release weapons (charger/splatling/splatana): if releasing a charge while aimed into a wall,
   // hold charge briefly while peeking out. For Splatling streaming into a wall, apply 0.25s hysteresis
   // before cancelling the full stream so transient 1-tick cover clips never waste a full charge.
-  if (isCharge) {
+  if (isCharge && (wr?.streaming || wr?.charging || !it.fire)) {
     if (wr?.streaming) {
       const clipped = (!isRankedMode && !snap.visible) || checkLiveMuzzleWallClip(G, actor, brain, actor.weapon, guardDist, wallClipSnap, false, isRankedObjFire);
       if (clipped) {
