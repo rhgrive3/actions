@@ -1,0 +1,95 @@
+# INKWAVE PR #2094 後続改善検証レポート (`bot/gemini-cover-combat-20261209`)
+
+## 1. 基準リビジョンと検証環境
+- **Base (`origin/main`)**: `cfd3aebd5eb436e4b8dc03fd277c0c9ca16877ae`
+- **PR #2094 原案 (`bot/ranked-cover-combat-20261208`)**: `f636adb0a0487c4a4705ee45fdfca5f2276548a8`
+- **PR #2089 独立検証基盤**: `3ac75e314aff9a3487adf0783dfe1e2ca1f84355`
+- **PR #2091 参照用 (読み取り専用)**: `36b919562bccaef7e7c2c4da8c34796628e556b6`
+- **PR #2093 参照用 (読み取り専用)**: `1b4d655b7b4cdbc9d0f1511d707d7c160807bc58`
+- **本ブランチ コード最終 HEAD**: `6511a19e9b5e29969fc8be194db4e31c51598515`
+- **検証基盤ハッシュ (`harnessSha256`)**: `141cff166ca2e1cc687eb7f5095c594c1ca88ba67f73f0463907182ac100c422`
+- **実行環境**: Node `v22.23.5` (`/home/spark/node22/bin/node --experimental-vm-modules`), Linux x64, 2 vCPU
+
+## 2. 変更スコープ（#2094 所管のみ、#2090/#2092・`inkwave-public/` 非接触）
+- `patches/splatoon3/runtime/ranked/bots.mjs`
+- `patches/splatoon3/runtime/bot-cover-combat.mjs`
+- `patches/splatoon3/runtime/bot-cover-perception.mjs`
+- `patches/splatoon3/runtime/bot-cover-ballistics.mjs`
+- `patches/splatoon3/runtime/bot-cover-peek.mjs`
+- `patches/splatoon3/runtime/bot-cover-terrain.mjs`
+- `patches/splatoon3/tests/bot-cover-round{1,3,4}-regressions.test.mjs`
+- `reports/inkwave-splatoon3-behavior-2026-10-02.md`
+- `reports/bot-cover-combat-20261209.md`
+
+## 3. 原因特定・仮説採否ログ（5並列調査＋相互批判＋敵対的レビュー）
+| 仮説 / 指摘 | 判定 | 根拠・処置 |
+|---|---|---|
+| `towerApproachPath` の無条件 A* ループおよび毎ティック `nav.nodes.every` がヤグラ CPU 悪化の主因 | **採択** | `isStandardGraph` (`withPathMemo` かつ `Array.isArray(nav._pathMemo)`) に限定した非負グラフメモ化・`lowerScore` 昇順枝刈り、`alreadyRiding` 先行判定・デッキ端 `pathDone` 60Hz 再探索抑制を実装 |
+| `botCoverTailFireGuard` による過剰な塗り射撃抑制（`aimPitch` / 経路塗り / Splatana チャージ） | **採択** | 敵インク足元クリアを `aimPitch <= -0.55` に限定し、射程外移動中の下方経路塗り・Splatana チャージホールド・Brella 展開 (`canopy?.open && !canopy.launched`) を保護 |
+| `evaluateLobClearance` の仮想低速 `p2` 弾道による壁撃ち許容漏れ | **採択** | 実弾道 `p1` (`base.speed`) のみで曲射クリアランスを厳密判定するよう修正、ターゲット切替時に `_lobCache.tick = -999` を無効化 |
+| ガチルール積極進行中の高台クランプ（`_terrainAnchorY`）が降りるべき前線押し上げを阻害 | **採択** | `paint`/`ride`/`carry`/`collect`/`barrier`/`throw` 時は `< 15.0m` の高台クランプを解除、長距離アンカーもリップ衝突 `1.25s` で解放 |
+| `wasSuppressedRetreat` 維持による 1.5〜3.6s 無抵抗ロックアウト / 30Hz `retreat`-`duel` 振動 | **採択** | `preCanRetreat` / `_rankedRetreatBlockT = 1.5s` / スコープ付き `fireDiscipline: 0`（`finally` 復元）および更新後正規化で双方を完全解消 |
+| `bot-cover-peek.mjs` 状態機械の `lockT` リセット漏れ・ブロック切替時 `hasPeek`/`hasHide` 残留・ストリンガー `OPEN->PEEK_OUT` 停滞 | **採択** | `SHOOT` での `lockT = 0` リセット撤去、`selectPeekEdge` 失敗・`occluderBlock` 変更・遠距離 `hidePos` 棄却時の `hasPeek`/`hasHide` 初期化、`needPeekOut && isLobOrBrawl` フォールバック追加 |
+| 武器性能・エイム・反応速度バフや壁越し索敵による K/D 回復 | **却下** | アンチチート契約違反のため不採用（`bot-ai-anti-cheat.test.mjs` 全件合格を維持） |
+
+## 4. 独立敵対的レビュー（スワップロール）収束履歴
+- **Round 1** (on `e4a21d214`): 10+ 件指摘 → `9a8cba974` で全修正
+- **Round 2** (on `9a8cba974`): 6 件指摘 → `58da22488` で全修正
+- **Round 3** (on `58da22488`): R3-A 2 件, R3-B 0 件, R3-C 2 件 → `f4b69d233` / `bdebb706c` で全修正＋`R4-13`/`R4-14` 追加
+- **Round 4** (on `bdebb706c`): 全 3 名 `SUBSTANTIVE_BUGS: 0`
+- **Round 5** (on `bdebb706c`): R5-B 0 件, R5-C 0 件, **R5-A 1 件**（`wasSuppressedRetreat` 無抵抗ロックアウト）→ `6511a19e9` で修正＋`R4-13` 行動テスト化
+- **Round 6** (on `6511a19e9`): R6-A `0`, R6-B `0`, R6-C `0`
+- **Round 7** (on `6511a19e9`, 同一 HEAD で 2 ラウンド連続): R7-A `0`, R7-B `0`, R7-C `0` (**収束ゲート達成**)
+
+## 5. 最終計測結果（#2089 検証ハーネス）
+
+### 5.1 静穏単一ワーカー ABBA CPU 比較 (`main` vs `6511a19e9`)
+- コマンド:
+  ```bash
+  /home/spark/node22/bin/node /tmp/inkwave-wt/pr2089/scripts/benchmarks/bot-validation-harness.mjs \
+    --mode abba-cpu --cohort ranked --split dev --seconds 15 --workers 1 --abba-rounds 1 \
+    --repo-a /tmp/inkwave-wt/main --repo-b /working_dir/c_34f6372f0f4f787a/actions \
+    --out-json /tmp/abba-cpu-main-vs-cand.json
+  ```
+- 定常状態 (`stageCold` 除外、各 70 試合):
+  - **`wallMsPerTick` 平均**: `8.8436 -> 5.8465 ms/tick` (**`-2.9971 ms`, `-33.89%`**)
+  - **`wallMsPerTick` 中央値**: `6.5637 -> 5.6964 ms/tick` (`-13.21%`)
+  - **`wallMsPerTick` P95**: `33.1150 -> 8.2419 ms/tick`
+  - **`cpuAuxMsPerTick` 平均**: `4.9484 -> 3.5228 ms/tick` (`-28.81%`)
+  - **`cpuAuxMsPerTick` 中央値**: `3.5941 -> 3.3199 ms/tick` (`-7.63%`)
+- ルール別 `cpuAuxMsPerTick` 平均 (`main -> 6511a19e9`):
+  - `zones`: `3.816 -> 4.041 ms/tick` (`+5.89%`)
+  - **`tower`**: `8.953 -> 3.804 ms/tick` (**`-57.51%`**; `wallMean 15.439 -> 6.433 ms/tick`, `wallMed 8.433 -> 6.138 ms/tick`)
+  - `rainmaker`: `3.209 -> 3.227 ms/tick` (`+0.54%`)
+  - `clams`: `3.250 -> 3.279 ms/tick` (`+0.91%`)
+
+### 5.2 未使用 `holdout` 90s 4v4 ペア比較 (`main` vs `6511a19e9`)
+- コマンド:
+  ```bash
+  /home/spark/node22/bin/node /tmp/inkwave-wt/pr2089/scripts/benchmarks/bot-validation-harness.mjs \
+    --mode sweep --cohort ranked --split holdout --seconds 90 --workers 2 --trace \
+    --repo <REPO> --out-json <OUT_JSON>
+  /home/spark/node22/bin/node /tmp/inkwave-wt/pr2089/scripts/benchmarks/bot-validation-ablation.mjs \
+    --mode compare --base /tmp/holdout-main-40.json --cand /tmp/holdout-cand-40.json
+  ```
+- スケジュール・ショートフォール明記:
+  - 全 5 ステージ (`cargo`, `halyard`, `kelpline`, `scorch`, `tidewater`) × 4 ガチルール (`zones`, `tower`, `rainmaker`, `clams`) × 2 flips = **20 ペア（40 試合/アーム、各ルール 5 ペア）**。
+  - **目標 32 ペア/ルールとの差分（ショートフォール）**: `--cohort ranked` 標準スケジュールが 5 ペア/ルールであり、2 コア VM 上で 90s `--trace` 40 試合/アームに約 12〜22 分（ABBA CPU 160 試合に約 21 分）を要するため、計算時間制約上 **各ルール 5 ペア（不足 27 ペア/ルール）** で実施。よって 95% 信頼区間は `ci95_crosses_zero` (`inconclusive`)。
+- 全体指標 (`main` → `6511a19e9`):
+  - **塗り (`macroTurfMean`)**: `622.89 -> 629.62` (**`+6.74 pt`**, paired 95% CI `[-23.42, +37.72]`, Shooter 分母シフト `-1.52%` / `denominatorShifted=false`)
+  - **K/D (`kdSumRatio`)**: `0.9368 -> 0.9260` (Splats `964 -> 939`, Deaths `1029 -> 1014`, `kdGeoMean 0.7760 -> 0.7808`, 中央値 `0.7083 -> 0.7083`)
+  - **オブジェクト進行合計 (`sum(100 - count)`)**: `2558 -> 2328`（内訳: `tower 569 -> 603 (+6.0%)`, `zones 762 -> 577`, `rainmaker 924 -> 869`, `clams 303 -> 279`）
+  - **トレース安定性指標**: `wallPinEvents 38 -> 13 (-65.8%)`, `movementStallTicks 8273 -> 7712 (-6.8%)`, `overPaintShots 11937 -> 10496 (-12.1%)`, `wastedChargeCancel 399 -> 377`
+- 武器別 塗り / K/D (`main -> 6511a19e9`):
+  - `charger`: Turf `309.93 -> 415.14 (+105.21)`, ΔK/D Sum `+0.3197`
+  - `s3-brush-normal`: Turf `401.60 -> 474.88 (+73.28)`, ΔK/D Sum `-0.1005`
+  - `shooter`: Turf `672.69 -> 662.49 (-10.21)`, ΔK/D Sum `-0.0570`
+  - `s3-stringer-short`: Turf `862.89 -> 802.76 (-60.13)`, ΔK/D Sum `-0.2731`
+  - `s3-roller-wide`: Turf `867.33 -> 792.85 (-74.48)`, ΔK/D Sum `+0.1463`
+
+## 6. テスト・品質ゲート・互換性チェック
+- `npm run check:patches`: **PASS** (`INKWAVE quick checks OK: upstream compatible; reference 11.3.0`)
+- 回帰・契約テスト（`/home/spark/node22/bin/node --experimental-vm-modules --test`）: **139 / 139 PASS**
+- `#2091` (`36b919562`) / `#2093` (`1b4d655b7`) 読み取り専用 `git merge-tree --write-tree` 互換性確認:
+  - `#2091`: `patches/splatoon3/runtime/ranked/bots.mjs` でコンフリクト（統合時の手動マージ要）
+  - `#2093`: `patches/splatoon3/runtime/ranked/bots.mjs` と `reports/inkwave-splatoon3-behavior-2026-10-02.md` でコンフリクト（統合時の手動マージ要）
