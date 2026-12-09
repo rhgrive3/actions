@@ -154,7 +154,7 @@ function parseArgs(args = process.argv.slice(2)) {
   if (values.merge) {
     const mergeFiles = values.merge.split(',').map((s) => s.trim()).filter(Boolean).map((p) => path.resolve(p));
     assert.ok(mergeFiles.length >= 1, '--merge requires at least 1 JSON file');
-    return { help: false, action: 'merge', mergeFiles, out: path.resolve(values.out ?? path.join(os.tmpdir(), 'inkwave-ranked-tactics.json')) };
+    return { help: false, action: 'merge', mergeFiles, out: path.resolve(values.out ?? path.join(os.tmpdir(), 'inkwave-ranked-tactics-merged.json')) };
   }
 
   if (values.compare || (values.base && values.cand)) {
@@ -512,7 +512,7 @@ function buildMatchResult(task, bots, aliveTicks, ticksRun, stageCold, stageBuil
     msPerTick,
     cpuAuxMsPerTick: round4(ticksRun > 0 ? cpuTotalMs / ticksRun : 0),
     winnerTeam,
-    ko: ranked.winner !== null,
+    ko: ranked.knockout === true,
     rankedWinner: ranked.winner,
     counts,
     penalties,
@@ -831,7 +831,7 @@ async function runWorkerPool(repo, tasks, numWorkers, trace) {
   return results;
 }
 
-function comparePairedBootstrap(baseMatches, candMatches, { iterations = 2000, seed = 20261208 } = {}) {
+function comparePairedBootstrap(baseMatches, candMatches, { iterations = 2000, seed = 20261208, performanceComparable = true } = {}) {
   const groupBlocks = (ms) => {
     const map = new Map();
     for (const m of ms) {
@@ -872,8 +872,8 @@ function comparePairedBootstrap(baseMatches, candMatches, { iterations = 2000, s
     koRateDelta: (m) => (m.ko ? 1 : 0),
     zeroProgressRateDelta: (m) => (m.zeroProgress ? 1 : 0),
     nonCombatDeathsDelta: (m) => m.nonCombatDeathsApprox,
-    msPerTickDelta: (m) => m.msPerTick,
   };
+  if (performanceComparable) metricExtractors.msPerTickDelta = (m) => m.msPerTick;
   if (bothTraced) {
     metricExtractors.stallRateDelta = (m) => m.telemetry?.movementRates?.stallRate ?? 0;
     metricExtractors.nonFocusClumpRateDelta = (m) => m.telemetry?.nonFocusClumpRate ?? 0;
@@ -901,6 +901,7 @@ function comparePairedBootstrap(baseMatches, candMatches, { iterations = 2000, s
       byStratum.get(sk).push(blk);
     }
     const strata = [...byStratum.values()];
+    const inferenceSupported = strata.every(st=>st.length>=2);
     const obs = evalSet(blocks);
     const dists = Object.fromEntries(Object.keys(metricExtractors).map((k) => [k, []]));
     const rng = mulberry32(seed);
@@ -925,18 +926,18 @@ function comparePairedBootstrap(baseMatches, candMatches, { iterations = 2000, s
     ]);
     for (const k of Object.keys(metricExtractors)) {
       const s = [...dists[k]].sort((a, b) => a - b);
-      const ciLow = round4(quantile(s, 0.025));
-      const ciHigh = round4(quantile(s, 0.975));
+      const ciLow = inferenceSupported ? round4(quantile(s, 0.025)) : null;
+      const ciHigh = inferenceSupported ? round4(quantile(s, 0.975)) : null;
       const mVal = round4(obs[k]);
       out[k] = { mean: mVal, ciLow, ciHigh };
       const isNegReg = badIfNegative.has(k) && mVal < 0;
       const isPosReg = badIfPositive.has(k) && mVal > 0;
       if (isNegReg || isPosReg) {
-        const significant = isNegReg ? ciHigh < 0 : ciLow > 0;
+        const significant = inferenceSupported && (isNegReg ? ciHigh < 0 : ciLow > 0);
         regressions.push({ metric: k, delta: mVal, ciLow, ciHigh, significant });
       }
     }
-    return { pairedBlocks: blocks.length, bothTraced, metrics: out, regressions };
+    return { pairedBlocks: blocks.length, bothTraced, inferenceSupported, metrics: out, regressions };
   };
 
   const overall = runBootstrapFor(paired);
@@ -977,6 +978,16 @@ if (!isMainThread) {
   }
 
   if (opts.action === 'merge') {
+    const csvFor=p=>p.replace(/\.json$/i,'')+'.csv';
+    const aliases=(a,b)=>{
+      if(path.resolve(a)===path.resolve(b))return true;
+      if(!fs.existsSync(a)||!fs.existsSync(b))return false;
+      const sa=fs.statSync(a),sb=fs.statSync(b);
+      return fs.realpathSync(a)===fs.realpathSync(b)||(sa.dev===sb.dev&&sa.ino===sb.ino);
+    };
+    for(const input of opts.mergeFiles) for(const out of [opts.out,csvFor(opts.out)]) for(const src of [input,csvFor(input)]) {
+      assert.ok(!aliases(out,src),'merge output must not overwrite input JSON/CSV receipts');
+    }
     const allMatches = [];
     const metas = [];
     const seenIds = new Set();
@@ -987,7 +998,8 @@ if (!isMainThread) {
         for (const m of raw.matches) {
           assert.ok(m?.id && !seenIds.has(m.id), `--merge duplicate or missing match id: ${m?.id} (in ${file})`);
           seenIds.add(m.id);
-          allMatches.push(m);
+          const measurement=m.measurement ?? (typeof raw.meta?.trace==='boolean' && Number.isInteger(raw.meta?.workers) ? {trace:raw.meta.trace,workers:raw.meta.workers} : null);
+          allMatches.push({...m,measurement});
         }
       }
     }
@@ -1018,7 +1030,13 @@ if (!isMainThread) {
       warnings.push(w);
       console.warn(`[compare] WARNING: ${w}`);
     }
-    const cmp = comparePairedBootstrap(base.matches || [], cand.matches || []);
+    const matchesWithConditions=payload=>(payload.matches||[]).map(m=>({...m,measurement:m.measurement??(typeof payload.meta?.trace==='boolean'&&Number.isInteger(payload.meta?.workers)?{trace:payload.meta.trace,workers:payload.meta.workers}:null)}));
+    const bMatches=matchesWithConditions(base),cMatches=matchesWithConditions(cand);
+    const cById=new Map(cMatches.map(m=>[m.id,m]));
+    const conditionKey=m=>typeof m?.measurement?.trace==='boolean'&&Number.isInteger(m?.measurement?.workers)?JSON.stringify([m.measurement.trace,m.measurement.workers]):null;
+    const performanceComparable=bMatches.length>0 && bMatches.every(b=>conditionKey(b)!==null && conditionKey(b)===conditionKey(cById.get(b.id)));
+    if(!performanceComparable)warnings.push('CPU timing comparison omitted: per-match trace/worker conditions are missing or mismatched');
+    const cmp = comparePairedBootstrap(bMatches,cMatches,{performanceComparable});
     const payload = { schema: 1, base: opts.basePath, cand: opts.candPath, warnings, comparison: cmp };
     if (opts.out) {
       const realOut = fs.existsSync(opts.out) ? fs.realpathSync(opts.out) : path.resolve(opts.out);
