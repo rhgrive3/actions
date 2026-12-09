@@ -75,17 +75,31 @@ function parseArgs(args) {
   };
 }
 
-export function sourceIdentity(repo) {
-  const read = a => { const r = spawnSync('git', ['-C', repo, ...a], { encoding: 'utf8' }); return r.status === 0 ? r.stdout.trim() : null; };
-  const status = read(['status', '--porcelain', '--untracked-files=no']);
-  const untracked = (read(['status', '--porcelain', '--untracked-files=all']) || '')
-    .split('\n').filter(l => l.startsWith('??')).map(l => l.slice(3).trim()).sort();
+export function sourceIdentity(repo, excludePaths = []) {
+  // External review H6: identity inputs must be exact — a git/read failure
+  // stops the run instead of silently weakening the identity, and untracked
+  // paths come from -z output (porcelain quoting mangles non-ASCII names,
+  // which previously made their contents vanish from the hash). Bench
+  // outputs inside the measured checkout are excluded so split runs in one
+  // checkout keep a single identity.
+  const read = a => { const r = spawnSync('git', ['-C', repo, ...a], { encoding: 'utf8' });
+    if (r.status !== 0) throw new Error(`sourceIdentity: git ${a.join(' ')} failed in ${repo}: ${(r.stderr || '').trim()}`);
+    return r.stdout; };
+  const status = read(['status', '--porcelain=v1', '--untracked-files=no']);
+  const excluded = new Set(excludePaths.map(p => path.resolve(p)));
+  const untracked = read(['status', '--porcelain=v1', '-z', '--untracked-files=all'])
+    .split('\0').filter(l => l.startsWith('?? ')).map(l => l.slice(3))
+    .filter(f => !excluded.has(path.resolve(repo, f))).sort();
   // Hash of the bot-relevant source so a dirty tree is still identifiable.
-  const diff = read(['diff', 'HEAD', '--', 'inkwave-public', 'patches', 'scripts']) || '';
-  return { sha: read(['rev-parse', 'HEAD']), trackedClean: status == null ? null : status === '', dirtyDiffSha256: diff ? createHash('sha256').update(diff).digest('hex') : null,
-    // BENCH-m9 audit (adopted): untracked files were invisible to identity (new bot file could change results under same sha+clean).
-    // Review p4-pre-m9 M3: bind untracked file contents, not just names.
-    untrackedFiles: untracked, untrackedSha256: untracked.length ? untracked.reduce((h, f) => { h.update(f + '\0'); try { h.update(fs.readFileSync(path.join(repo, f))); } catch {} return h; }, createHash('sha256')).digest('hex') : null };
+  const diff = read(['diff', 'HEAD', '--', 'inkwave-public', 'patches', 'scripts']);
+  const untrackedSha256 = untracked.length ? untracked.reduce((h, f) => {
+    h.update(f + '\0');
+    try { h.update(fs.readFileSync(path.join(repo, f))); }
+    catch (e) { throw new Error(`sourceIdentity: cannot read untracked file ${f} in ${repo}: ${e.message}`); }
+    return h;
+  }, createHash('sha256')).digest('hex') : null;
+  return { sha: read(['rev-parse', 'HEAD']).trim(), trackedClean: status.trim() === '', dirtyDiffSha256: diff ? createHash('sha256').update(diff).digest('hex') : null,
+    untrackedFiles: untracked, untrackedSha256 };
 }
 
 function makeHeadlessRenderer(THREE) {
@@ -383,13 +397,27 @@ async function main() {
   }
   const todo = tasks.filter(t => !done.has(t.taskId));
   if (fs.existsSync(opts.out)) { const buf = fs.readFileSync(opts.out); if (buf.length && buf[buf.length - 1] !== 10) fs.appendFileSync(opts.out, '\n'); }
-  const ident = sourceIdentity(opts.repo);
+  const metaPath = opts.out.replace(/\.jsonl$/, '') + '.meta.jsonl';
+  const ident = sourceIdentity(opts.repo, [opts.out, metaPath, ...(opts.traceOut ? [opts.traceOut] : [])]);
+  const harnessSha256 = createHash('sha256').update(fs.readFileSync(__filename)).digest('hex');
+  // External review H6: never append rows to a file whose recorded source
+  // identity, observe mode, engine freshness or harness differs from this
+  // run — stats would (rightly) refuse the mixture, but only after the fact.
+  const identityOf = m => JSON.stringify([m.sha, m.trackedClean === false ? m.dirtyDiffSha256 : '', m.untrackedSha256 || '', m.harnessSha256 || '', m.observe, m.freshEngine]);
+  if (fs.existsSync(metaPath)) {
+    const metas = fs.readFileSync(metaPath, 'utf8').split('\n').filter(l => l.trim())
+      .map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(m => m && m.kind === 'meta');
+    if (!metas.length) throw new Error(`${metaPath} exists but holds no valid meta record; refusing to resume`);
+    const cur = identityOf({ ...ident, harnessSha256, observe: opts.observe, freshEngine: opts.freshEngine });
+    for (const m of metas) if (identityOf(m) !== cur)
+      throw new Error(`${opts.out} was produced under a different source identity, observe mode or harness; use a new --out`);
+  }
   const meta = { kind: 'meta', label: opts.label, repo: opts.repo, ...ident, schedule: path.basename(opts.schedule),
     scheduleSha256: createHash('sha256').update(fs.readFileSync(opts.schedule)).digest('hex'),
-    harnessSha256: createHash('sha256').update(fs.readFileSync(__filename)).digest('hex'),
+    harnessSha256,
     observe: opts.observe, freshEngine: opts.freshEngine, workers: opts.workers, host: os.hostname(), node: process.version, startedAt: new Date().toISOString() };
   fs.mkdirSync(path.dirname(opts.out), { recursive: true });
-  fs.appendFileSync(opts.out.replace(/\.jsonl$/, '') + '.meta.jsonl', JSON.stringify(meta) + '\n');
+  fs.appendFileSync(metaPath, JSON.stringify(meta) + '\n');
   console.error(`[${opts.label || 'bench'}] ${todo.length}/${tasks.length} tasks to run (sha ${ident.sha?.slice(0, 9)}${ident.trackedClean && !ident.untrackedFiles?.length ? '' : ' DIRTY'})`);
   const n = Math.min(opts.workers, Math.max(1, todo.length));
   const queue = [...todo];

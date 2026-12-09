@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { shooterSchedule, mixedSchedule, CATALOG66, TARGET17 } from '../benchmarks/bot-ab-schedule.mjs';
 import { readRows } from '../benchmarks/bot-ab-stats.mjs';
+import { sourceIdentity } from '../benchmarks/bot-ab-bench.mjs';
 
 const bench = fileURLToPath(new URL('../benchmarks/bot-ab-bench.mjs', import.meta.url));
 const stats = fileURLToPath(new URL('../benchmarks/bot-ab-stats.mjs', import.meta.url));
@@ -177,4 +178,49 @@ test('ext H5: resume truncates a partial final line and refuses interior corrupt
   const r3 = run('r.jsonl');
   assert.notEqual(r3.status, 0, 'interior corruption must be refused');
   assert.match(r3.stderr, /corrupt/);
+});
+
+// External review H6: source identity must use real paths (git -z) and fail
+// loudly on unreadable input; bench outputs inside the measured checkout
+// must not enter the identity (split runs in one checkout stay comparable);
+// resuming with a different observe mode / source / harness is refused.
+test('ext H6: sourceIdentity uses -z paths, excludes outputs, fails on unreadable repo', () => {
+  const dir = tmp();
+  const git = (...a) => { const r = spawnSync('git', ['-C', dir, ...a], { encoding: 'utf8' }); assert.equal(r.status, 0, r.stderr); };
+  git('init', '-q'); git('config', 'user.email', 't@t'); git('config', 'user.name', 't');
+  fs.writeFileSync(path.join(dir, 'seed.txt'), 'x\n');
+  git('add', 'seed.txt'); git('commit', '-qm', 'init');
+  const uni = path.join(dir, '日本語.mjs');
+  fs.writeFileSync(uni, 'one');
+  const id1 = sourceIdentity(dir);
+  assert.ok(id1.untrackedFiles.includes('日本語.mjs'), `non-ASCII path must survive verbatim, got ${JSON.stringify(id1.untrackedFiles)}`);
+  fs.writeFileSync(uni, 'two');
+  const id2 = sourceIdentity(dir);
+  assert.notEqual(id2.untrackedSha256, id1.untrackedSha256, 'untracked content change must change the identity hash');
+  const outAbs = path.join(dir, 'res.jsonl');
+  fs.writeFileSync(outAbs, '{}\n');
+  const id3 = sourceIdentity(dir, [outAbs]);
+  assert.ok(!id3.untrackedFiles.includes('res.jsonl'), 'bench output must be excluded from untracked identity');
+  assert.equal(id3.untrackedSha256, id2.untrackedSha256, 'excluding the output must restore the pre-output identity');
+  assert.throws(() => sourceIdentity(path.join(dir, 'does-not-exist')), /git/, 'unreadable repo must fail loudly');
+});
+
+test('ext H6: split runs in one checkout stay comparable; resume with different observe mode is refused', () => {
+  const dir = tmp(), sched = path.join(dir, 's.json');
+  const task = (id, w, seed) => ({ taskId: id, pairId: id, mode: 'turf', stageId: 'tidewater', seed, durationSec: 1,
+    team0: [w, w, w, w], team1: ['shooter', 'shooter', 'shooter', 'shooter'] });
+  fs.writeFileSync(sched, JSON.stringify({ tasks: [task('x', 's3-charger-long', 11), task('y', 's3-roller-wide', 12)] }));
+  const outInRepo = path.join(repo, 'scripts/benchmarks/.ext-h6-res.jsonl');
+  const run = (extra = []) => spawnSync(process.execPath, [bench, '--repo', repo, '--schedule', sched, '--out', outInRepo, '--workers', '1', ...extra], { encoding: 'utf8' });
+  try {
+    assert.equal(run(['--only', 'x']).status, 0);
+    const rBad = run(['--only', 'y', '--no-observe']);
+    assert.notEqual(rBad.status, 0, 'resume under a different observe mode must be refused');
+    assert.match(rBad.stderr, /new --out/);
+    assert.equal(run(['--only', 'y']).status, 0, 'same-identity split resume must succeed');
+    const rows = readRows(outInRepo); // stats must accept the split-run file (checkMeta identity)
+    assert.deepEqual([...rows.keys()].sort(), ['x', 'y']);
+  } finally {
+    for (const f of [outInRepo, outInRepo.replace(/\.jsonl$/, '') + '.meta.jsonl']) { try { fs.unlinkSync(f); } catch {} }
+  }
 });
