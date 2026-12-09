@@ -429,6 +429,7 @@ export class BotBrain {
     if (_wid && baseAw > 0 && baseAw < Infinity) {
       let _wAw = 0;
       if (_wid === 's3-charger-longscope') _wAw = 32.5;
+      else if (_wid === 's3-charger-long') _wAw = 30.4;
       else if (_wid === 's3-charger-normalscope') _wAw = 30.5;
       else if (_wid === 's3-charger-pencil') _wAw = 29.5;
       else if (_wid === 'charger' || _wid === 's3-spinner-hyper') _wAw = 28.5;
