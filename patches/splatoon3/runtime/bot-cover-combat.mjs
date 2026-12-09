@@ -105,6 +105,16 @@ function canSquidCancelCharge(G, actor, brain) {
   return Boolean(actor && !actor.ground?.grate && actor.groundTeam !== 2 && !resolveTowerRider(G, actor, brain, false));
 }
 
+function isBombLifecycleActive(brain, actor, it) {
+  const wr = actor?.weaponRunner;
+  return Boolean(
+    it?.sub ||
+    brain?._bombAim ||
+    brain?._releaseBomb ||
+    (!it?.sub && (actor?._prevIntent?.sub || wr?.aimingSub))
+  );
+}
+
 function finalizeCoverShotReservation(brain, it) {
   const reservation = brain._coverShotReservation;
   if (reservation) {
@@ -282,7 +292,8 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
       aimModified = true;
     }
   }
-  if (brain._bombAim || brain._releaseBomb || it.sub) {
+  const bombActive = isBombLifecycleActive(brain, actor, it);
+  if (bombActive) {
     it.squid = false;
   }
 
@@ -298,7 +309,7 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
   // accidentally discharging them into the obstruction.
   const isRollingPaint = Boolean((profile?.family === 'roller' || profile?.family === 'brush') && wr?.rolling);
   const blockedByTowerPole = isTowerRider && snap.visible && isTowerPoleBlock(G, snap.occluderBlock);
-  if (isEnabled('ballistics') && profile?.isLobCapable && !isRollingPaint && snap.muzzleClear === false && !snap.canLobOverCover && !blockedByTowerPole && brain.mode === 'fight') {
+  if (!bombActive && isEnabled('ballistics') && profile?.isLobCapable && !isRollingPaint && snap.muzzleClear === false && !snap.canLobOverCover && !blockedByTowerPole && brain.mode === 'fight') {
     if (wr?.charging && (brain._chargeHoldWallT || 0) < 0.45) {
       it.fire = true;
       it.squid = false;
@@ -315,6 +326,7 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
     (brain._chargeHoldWallT || 0) > 0 &&
     profile?.isLobCapable &&
     (
+      bombActive ||
       !wr?.charging ||
       snap.canLobOverCover ||
       brain.mode !== 'fight' ||
@@ -354,7 +366,7 @@ export function botCoverPreTailClearance(brain, G, actor, dt, move, it, explicit
     brain._coverBombYaw = null;
     brain._coverBombHoldT = 0;
     it.sub = false;
-  } else if (brain._bombAim || brain._releaseBomb || it.sub) {
+  } else if (isBombLifecycleActive(brain, actor, it)) {
     it.squid = false;
   }
   if (brain._pendingCoverShotReservation && (!it.fire || brain._footPaint)) {
@@ -453,6 +465,7 @@ export function botCoverTailFireGuard(brain, G, actor, it, aimDist, dt = 1 / 60)
   const wr = actor.weaponRunner;
   const isMagLoadedTail = Boolean((wr?.catalogState?.rounds ?? 0) > 0 && !wr?.charging && !wr?.streaming);
   const isMagPressedTail = Boolean(isMagLoadedTail && (wr?.catalogState?.pressed || actor._prevIntent?.fire));
+  const bombActive = isBombLifecycleActive(brain, actor, it);
   if (brain.mode === 'ranked' && brain._rankedAction === 'throw') {
     brain._chargeHoldWallT = 0;
     brain._splatlingWallClipT = 0;
@@ -460,7 +473,7 @@ export function botCoverTailFireGuard(brain, G, actor, it, aimDist, dt = 1 / 60)
   }
   if (brain._coverChargeCancelledTick != null && brain._coverChargeCancelledTick === (brain._coverTick | 0)) {
     it.fire = false;
-    if (canSquidCancelCharge(G, actor, brain)) it.squid = true;
+    if (!bombActive && canSquidCancelCharge(G, actor, brain)) it.squid = true;
     brain._chargeHoldWallT = 0;
     return;
   }
@@ -547,7 +560,7 @@ export function botCoverTailFireGuard(brain, G, actor, it, aimDist, dt = 1 / 60)
   if (isMagLoadedTail) {
     brain._splatlingWallClipT = 0;
     if (isMagPressedTail) {
-      if (intentionalSquidCancel || specialCancelInput) {
+      if (intentionalSquidCancel || specialCancelInput || bombActive) {
         brain._chargeHoldWallT = 0;
         return;
       }
@@ -579,6 +592,10 @@ export function botCoverTailFireGuard(brain, G, actor, it, aimDist, dt = 1 / 60)
   // before cancelling the full stream so transient 1-tick cover clips never waste a full charge.
   if (isCharge) {
     if (wr?.streaming) {
+      if (bombActive) {
+        brain._splatlingWallClipT = 0;
+        return;
+      }
       const clipped = (!isRankedMode && !snap.visible) || checkLiveMuzzleWallClip(G, actor, brain, actor.weapon, guardDist, wallClipSnap, false, isRankedObjFire);
       if (clipped) {
         brain._splatlingWallClipT = (brain._splatlingWallClipT || 0) + stepDt;
@@ -595,7 +612,7 @@ export function botCoverTailFireGuard(brain, G, actor, it, aimDist, dt = 1 / 60)
     }
     brain._splatlingWallClipT = 0;
     const lobStep5OwnsHold = Boolean(profile.isLobCapable && brain.mode === 'fight' && !brain._footPaint && snap.muzzleClear === false && !snap.canLobOverCover);
-    if (intentionalSquidCancel || specialCancelInput) {
+    if (intentionalSquidCancel || specialCancelInput || bombActive) {
       brain._chargeHoldWallT = 0;
       return;
     }

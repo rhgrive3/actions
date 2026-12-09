@@ -3050,7 +3050,7 @@ test('R25-A1: botCoverTailFireGuard preserves active-special squid swim and Zipc
     weaponRunner: { charging: true, streaming: false, charge: 0.6 },
   });
   const b4 = { mode: 'fight', aimYaw: 0, aimPitch: 0, _perception: snapVisible, _chargeHoldWallT: 0 };
-  const it4 = { fire: false, squid: false, sub: true };
+  const it4 = { fire: false, squid: false, sub: false };
   botCoverTailFireGuard(b4, G, normalStamper, it4, 8, 1 / 60);
   assert.equal(it4.fire, true, 'fight mode without active special must still hold charge on wall-clip');
   assert.equal(it4.squid, false);
@@ -4545,36 +4545,67 @@ test('R36-E1: same-tick botCoverPostCombat + botCoverPreTailClearance decays _te
   assert.ok(Math.abs(brain._terrainStrafeFlipCd - (0.25 - dt)) < 1e-9, `expected single-dt decay (${0.25 - dt}), got ${brain._terrainStrafeFlipCd}`);
 });
 
-test('R39-E1: cover-peek does not initiate charger pre-charge while botCoverBomb (_bombAim) is active', () => {
-  const actor = makeActor({
-    id: 1, slot: 0, team: 0, pos: { x: 0, y: 0, z: 0 }, grounded: true, groundTeam: 1, ink: 90,
-    weapon: { id: 'splatcharger', family: 'charger', range: 20, sub: 'bomb', subInkCost: 70 },
-    weaponRunner: { charging: false, charge: 0 },
+test('R39-E1: cover-peek suppresses charger pre-charge and forced squid during _bombAim in both OPEN and HIDE', () => {
+  const block = {
+    solid: true,
+    aabbMin: { x: -1.5, y: 0, z: 3.5 },
+    aabbMax: { x: 1.5, y: 2.2, z: 4.5 },
+    axes: [{ x: 1, y: 0, z: 0 }, { x: 0, y: 1, z: 0 }, { x: 0, y: 0, z: 1 }],
+    half: { x: 1.5, y: 1.1, z: 0.5 },
+    center: { x: 0, y: 1.1, z: 4 },
+  };
+  const makeFixture = (bombAim, coverState = null) => {
+    const actor = makeActor({
+      id: 1, slot: 0, team: 0, pos: { x: 0, y: 0, z: 0 }, grounded: true, groundTeam: 1, ink: 90,
+      weapon: { id: 'splatcharger', family: 'charger', range: 20, sub: 'bomb', subInkCost: 70 },
+      weaponRunner: { charging: false, charge: 0 },
+    });
+    const G = {
+      level: {
+        groundHeight: () => 0, fallDeathY: -10, blocks: [block],
+        queryBlocks: (_x0, _z0, _x1, _z1, out) => { out.length = 0; out.push(0); return out; },
+      },
+      physics: {
+        los: (a, b) => !(a.z < 4 && b.z > 4 && Math.abs(a.x) < 1.5),
+        bodyFits: () => true,
+        segment: (_a, _b, out) => { out.hit = false; return out; },
+      },
+      paint: { regionStats: () => ({ n: 10, own: 8, empty: 2, enemy: 0 }) },
+    };
+    const brain = {
+      a: actor, mode: 'fight', _coverTick: 10, _bombAim: bombAim, _releaseBomb: false,
+      ...(coverState ? { _coverState: coverState } : {}),
+      _perception: {
+        hasTarget: true, visible: false, hidden: true, muzzleClear: false, occluderBlock: 0,
+        pos: { x: 0, y: 0, z: 10 }, lastSeenPos: { x: 0, y: 0, z: 10 }, lastSeenAge: 0.4,
+      },
+    };
+    const it = { fire: false, sub: false, squid: false, special: false, jump: false };
+    return { actor, G, brain, it };
+  };
+
+  // Control run (_bombAim: false): OPEN transitions to HIDE and starts charger pre-charge
+  const ctrl = makeFixture(false);
+  botCoverPostCombat(ctrl.brain, ctrl.G, ctrl.actor, 1 / 60, makeMove(0, 0, 0), ctrl.it, 0, 0.35, 10, 20, false);
+  assert.equal(ctrl.brain._coverState?.state, 'HIDE', 'control run must enter HIDE behind valid OBB cover');
+  assert.equal(ctrl.it.fire, true, 'control run must start charger pre-charge when not aiming a bomb');
+
+  // OPEN with _bombAim: true suppresses pre-charge and forced squid
+  const openBomb = makeFixture(true);
+  botCoverPostCombat(openBomb.brain, openBomb.G, openBomb.actor, 1 / 60, makeMove(0, 0, 0), openBomb.it, 0, 0.35, 10, 20, false);
+  assert.equal(openBomb.it.fire, false, 'OPEN must not start main-weapon pre-charge while _bombAim is active');
+  assert.equal(openBomb.it.squid, false, 'OPEN must not force squid while _bombAim is active');
+
+  // HIDE with _bombAim: true suppresses both pre-charge and forced squid
+  const hideBomb = makeFixture(true, {
+    state: 'HIDE', stateT: 0.3, occluderBlock: 0, edgeSide: 1,
+    hasHide: true, hideX: 0, hideZ: 2.5, hasPeek: true, peekX: 2.2, peekZ: 2.5,
+    scanCooldown: 0, damagedEdgeT: 0, failedPeekCooldown: 0, rejectedPeekCooldown: 0, lockT: 0,
   });
-  const block = { x: 0, y: 0, z: 4, w: 3, h: 2.2, d: 1 };
-  const G = {
-    level: {
-      groundHeight: () => 0, fallDeathY: -10, blocks: [block],
-      queryBlocks: (_x, _z, _r, out) => { out.length = 0; out.push(0); return out; },
-    },
-    physics: {
-      los: (a, b) => !(a.z < 4 && b.z > 4),
-      bodyFits: () => true,
-      segment: (_a, _b, out) => { out.hit = false; return out; },
-    },
-    paint: { regionStats: () => ({ n: 10, own: 8, empty: 2, enemy: 0 }) },
-  };
-  const brain = {
-    a: actor, mode: 'fight', _coverTick: 10, _bombAim: true, _releaseBomb: false,
-    _perception: {
-      hasTarget: true, visible: false, hidden: true, muzzleClear: false, occluderBlock: 0,
-      pos: { x: 0, y: 0, z: 10 }, lastSeenPos: { x: 0, y: 0, z: 10 }, lastSeenAge: 0.4,
-    },
-  };
-  const it = { fire: false, sub: false, squid: false, special: false, jump: false };
-  botCoverPostCombat(brain, G, actor, 1 / 60, makeMove(0, 0, 0), it, 0, 0.35, 10, 20, false);
-  assert.equal(it.fire, false, 'must not start main-weapon pre-charge while _bombAim is active');
-  assert.equal(it.squid, false, 'must not force squid while _bombAim is active');
+  hideBomb.actor.hp = 40;
+  botCoverPostCombat(hideBomb.brain, hideBomb.G, hideBomb.actor, 1 / 60, makeMove(0, 0, 0), hideBomb.it, 0, 0.35, 10, 20, false);
+  assert.equal(hideBomb.it.fire, false, 'HIDE must not pre-charge while _bombAim is active');
+  assert.equal(hideBomb.it.squid, false, 'HIDE must not force squid while _bombAim is active');
 });
 
 test('R40-A1: SHOOT -> HIDE duck does not force it.squid = true during direct it.sub = true throw', () => {
@@ -4634,7 +4665,7 @@ test('R40-E1: rankedUpdate anchorHoldOnly cancels speculative botCoverPreTailCle
     level: { groundHeight: () => 0, fallDeathY: -10 },
     physics: {
       los: () => true, bodyFits: () => true,
-      segment: (a, _b, out) => {
+      raycast: (a, _dir, _len, out) => {
         if (a.y < 0.7) {
           out.hit = true; out.dist = 0.5;
           if (out.normal?.set) out.normal.set(0, 0, -1); else out.normal = { x: 0, y: 0, z: -1 };
@@ -4656,6 +4687,7 @@ test('R40-E1: rankedUpdate anchorHoldOnly cancels speculative botCoverPreTailCle
     },
   };
   let lastTailJump = null;
+  const preTailJumps = [];
   function FakeBrain() {
     this.a = actor; this.t = 5.0; this.mode = 'fight'; this.target = enemy; this.seeTimer = 2.0;
     this.jumpCd = 0; this._wallHoldT = 0; this._lipStallCount = 0; this._coverTick = 0;
@@ -4667,6 +4699,7 @@ test('R40-E1: rankedUpdate anchorHoldOnly cancels speculative botCoverPreTailCle
     const mv = makeMove(0, 0, 0.45);
     this.a.intent.jump = false;
     botCoverPreTailClearance(this, G, this.a, dt, mv, this.a.intent, false);
+    preTailJumps.push({ jump: this.a.intent.jump, tick: this._coverClearanceJumpedTick, lip: this._lipStallCount });
     this._tail(dt, mv, 0, 0, 15, true);
   };
   const unwrap = installRankedBots({ G, BotBrain: FakeBrain, PLAYER: { speed: 6 } });
@@ -4674,9 +4707,87 @@ test('R40-E1: rankedUpdate anchorHoldOnly cancels speculative botCoverPreTailCle
     const brain = new FakeBrain();
     brain.update(1 / 60);
     brain.update(1 / 60);
+    assert.equal(preTailJumps[1].jump, true, 'pre-tail clearance must actually emit low-lip jump on tick 2');
+    assert.equal(preTailJumps[1].tick, 2, 'pre-tail clearance must stamp _coverClearanceJumpedTick on tick 2');
     assert.equal(lastTailJump, false, 'anchorHoldOnly must suppress speculative low-lip jump');
     assert.equal(brain._lipStallCount, 0);
+    assert.ok(brain.jumpCd <= 0, `jumpCd must be rolled back, got ${brain.jumpCd}`);
+    assert.equal(brain._wallHoldT, 0);
   } finally {
     unwrap();
   }
+});
+
+test('R41-B1: Step 5 and botCoverTailFireGuard never set it.squid = true during active bomb cock or release', () => {
+  const G = {
+    level: { groundHeight: () => 0, fallDeathY: -10, blocks: [] },
+    physics: {
+      los: () => false, bodyFits: () => true,
+      segment: (_a, _b, out) => {
+        out.hit = true; out.dist = 1.0; out.block = 0;
+        if (out.normal?.set) out.normal.set(0, 0, -1); else out.normal = { x: 0, y: 0, z: -1 };
+        if (out.point?.set) out.point.set(0, 1.0, 1.0); else out.point = { x: 0, y: 1.0, z: 1.0 };
+        return out;
+      },
+    },
+  };
+  const snap = {
+    hasTarget: true, visible: false, hidden: true, muzzleClear: false, canLobOverCover: false,
+    occluderBlock: 0, pos: { x: 0, y: 0, z: 10 }, lastSeenPos: { x: 0, y: 0, z: 10 }, lastSeenAge: 0.4,
+  };
+
+  // Path A: Stringer Step 5 -> _tail (it.sub = true) -> botCoverTailFireGuard
+  const strActor = makeActor({
+    id: 1, slot: 0, team: 0, pos: { x: 0, y: 0, z: 0 }, grounded: true, groundTeam: 1,
+    weapon: { id: 'tristringer', family: 'stringer', range: 18 },
+    weaponRunner: { charging: true, charge: 0.8 },
+  });
+  const strBrain = {
+    a: strActor, mode: 'fight', _coverTick: 100, _bombAim: true, _releaseBomb: false,
+    _chargeHoldWallT: 0.50, aimYaw: 0, aimPitch: 0, _perception: snap,
+  };
+  const strIt = { fire: false, sub: false, squid: false, special: false, jump: false };
+  botCoverPostCombat(strBrain, G, strActor, 1 / 60, makeMove(0, 0, 0), strIt, 0, 0, 10, 18, false);
+  botCoverPreTailClearance(strBrain, G, strActor, 1 / 60, makeMove(0, 0, 0), strIt, false);
+  strIt.sub = true; strBrain._bombAim = false; strBrain._releaseBomb = true;
+  botCoverTailFireGuard(strBrain, G, strActor, strIt, 10, 1 / 60);
+  assert.equal(strIt.squid, false, 'Stringer bomb cock must not be cancelled by it.squid = true');
+  assert.notEqual(strBrain._coverChargeCancelledTick, 100, 'Step 5 must not stamp _coverChargeCancelledTick while bomb-active');
+
+  // Path B: Charger & R-PEN/5H on both cock (it.sub=true) and release (!it.sub, _prevIntent.sub=true, aimingSub=true)
+  for (const phase of ['cock', 'release']) {
+    const chActor = makeActor({
+      id: 2, slot: 1, team: 0, pos: { x: 0, y: 0, z: 0 }, grounded: true, groundTeam: 1,
+      weapon: { id: 'splatcharger', family: 'charger', range: 20 },
+      weaponRunner: { charging: true, charge: 0.8, aimingSub: phase === 'release' },
+      _prevIntent: { sub: phase === 'release' },
+    });
+    const chBrain = { a: chActor, mode: 'fight', _coverTick: 101, _chargeHoldWallT: 0.50, aimYaw: 0, aimPitch: 0, _perception: snap };
+    const chIt = { fire: false, sub: phase === 'cock', squid: false, special: false, jump: false };
+    botCoverTailFireGuard(chBrain, G, chActor, chIt, 10, 1 / 60);
+    assert.equal(chIt.squid, false, `Charger bomb ${phase} must not be cancelled by it.squid = true`);
+    assert.equal(chIt.fire, false, `Charger bomb ${phase} must not force it.fire = true`);
+
+    const penActor = makeActor({
+      id: 3, slot: 2, team: 0, pos: { x: 0, y: 0, z: 0 }, grounded: true, groundTeam: 1,
+      weapon: { id: 'snipewriter5h', family: 'charger', range: 22 },
+      weaponRunner: { charging: false, streaming: false, aimingSub: phase === 'release', catalogState: { rounds: 3, pressed: true } },
+      _prevIntent: { fire: true, sub: phase === 'release' },
+    });
+    const penBrain = { a: penActor, mode: 'fight', _coverTick: 102, _chargeHoldWallT: 0.50, aimYaw: 0, aimPitch: 0, _perception: snap };
+    const penIt = { fire: false, sub: phase === 'cock', squid: false, special: false, jump: false };
+    botCoverTailFireGuard(penBrain, G, penActor, penIt, 10, 1 / 60);
+    assert.equal(penIt.squid, false, `R-PEN/5H bomb ${phase} must not be cancelled by it.squid = true`);
+  }
+
+  // Path C: Streaming Splatling on bomb cock & release
+  const spActor = makeActor({
+    id: 4, slot: 3, team: 0, pos: { x: 0, y: 0, z: 0 }, grounded: true, groundTeam: 1,
+    weapon: { id: 'heavysplatling', family: 'splatling', range: 19 },
+    weaponRunner: { charging: false, streaming: true, aimingSub: false },
+  });
+  const spBrain = { a: spActor, mode: 'fight', _coverTick: 103, _splatlingWallClipT: 0.30, aimYaw: 0, aimPitch: 0, _perception: snap };
+  const spIt = { fire: false, sub: true, squid: false, special: false, jump: false };
+  botCoverTailFireGuard(spBrain, G, spActor, spIt, 10, 1 / 60);
+  assert.equal(spIt.squid, false, 'Splatling streaming bomb cock must not be cancelled by it.squid = true');
 });

@@ -565,7 +565,7 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
   let flankFlipped = false;
 
   // ---------------- State Transitions & Actions ----------------
-  const bombBusy = Boolean(brain._bombAim || brain._releaseBomb || it?.sub);
+  const bombBusy = Boolean(brain._bombAim || brain._releaseBomb || it?.sub || (!it?.sub && (actor?._prevIntent?.sub || actor?.weaponRunner?.aimingSub)));
 
   if (st.state === 'OPEN') {
     st.lockT = Math.max(0, st.lockT - step * 0.5);
