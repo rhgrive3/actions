@@ -767,7 +767,7 @@ export function isLedgeJumpSafe(actor, move, node, level, fallDeathY = -1.5) {
   // Dualies convert jump -> dodge roll while intent.fire or weaponRunner.firingT > 0 (weapons.js:293-299).
   if (isDualiesWeapon(actor)) {
     const firingT = Number.isFinite(actor.weaponRunner?.firingT) ? actor.weaponRunner.firingT : 0;
-    if (actor.intent?.fire || firingT > 0) {
+    if (firingT > 0) {
       if (actor.intent) actor.intent.fire = false;
       return false;
     }

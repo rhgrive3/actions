@@ -356,3 +356,15 @@ test('R1-regressions: empty nav topology, upward ledge refY, catalog dualies, an
   assert.equal(overrode, false, 'must not overwrite native _edgeGuard when only canceling squid >1.3m from water');
   assert.equal(slowSquid.intent.squid, false);
 });
+
+test('R2-regression: isLedgeJumpSafe allows dualies jump when firingT=0 even if intent.fire was pre-set', () => {
+  const level = { groundHeight: () => 0 };
+  const dualiesPreFire = {
+    pos: { x: 0, y: 0, z: 0 },
+    vel: { x: 0, y: 0, z: 0 },
+    weapon: { kind: 'dualies' },
+    weaponRunner: { firingT: 0 },
+    intent: { fire: true },
+  };
+  assert.equal(isLedgeJumpSafe(dualiesPreFire, { x: 0, z: 1 }, { x: 0, y: 0.5, z: 0.9 }, level, -1.5), true);
+});

@@ -599,3 +599,24 @@ test('R1-regressions: catalog dualies jump-suppress returns handled=true and cla
   assert.equal(mv2.x, 0);
   assert.equal(mv2.z, 0);
 });
+
+test('R2-regression: airborne dualiesJumpSuppress still returns handled=true even when needTransitPaint=false', () => {
+  const catDualies = {
+    id: 's3-maneuver-short',
+    kind: 'catalog',
+    behaviorKind: 'dualies',
+    range: 10,
+    inkCost: 1.0,
+    catalogRecord: { family: 'dualies' },
+  };
+  const f = makeFixture({ weapon: catDualies, groundTeam: 0, fwdOwn: 1.0, fwdEnemy: 0.0, ink: 80 });
+  f.actor.grounded = false;
+  f.actor.intent.jump = true;
+  f.brain._rkNavPrevState = 'jump_suppress';
+  const res = applyRankedNavMovementPaint(f.brain, 1 / 60, makeMove(0, 1), { x: 0, y: 0, z: 20 }, { pos: [0, 0, 20], action: 'paint' }, { mode: 'zones' }, {}, f.G, {
+    action: 'paint', horizontal: 20, weaponRange: 10,
+  });
+  assert.equal(res.handled, true, 'must block Layer 2 / nativeFootPaint fallback while airborne jumping');
+  assert.equal(f.actor.intent.fire, false);
+  assert.equal(f.actor.intent.squid, false);
+});

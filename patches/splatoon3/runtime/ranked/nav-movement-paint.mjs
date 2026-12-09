@@ -415,7 +415,7 @@ export function applyRankedNavMovementPaint(brain, dt, move, target, goal, engin
     return { handled: true, wantYaw: moveYaw, wantPitch: -0.05 };
   }
 
-  if (dualiesJumpSuppress && (needTransitPaint || holdingCharge)) {
+  if (dualiesJumpSuppress) {
     it.fire = false;
     it.squid = false;
     brain._rkNavPrevState = 'jump_suppress';
