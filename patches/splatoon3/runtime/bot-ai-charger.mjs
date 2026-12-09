@@ -406,6 +406,7 @@ function resetChargerLifeState(brain) {
   brain._chargerCorridorBlocked = false;
   brain._chargerTargetGroundY = undefined;
   brain._chargerTargetSampleD = 0;
+  brain._chargerTargetSampleYaw = undefined;
   brain._chargerAimWaitT = 0;
   brain._pencilBridgeCd = 0;
   brain._chargerAltToggle = 0;
@@ -883,6 +884,7 @@ function scanChargerBestCorridor(brain, G, actor, tuning, baseYaw, isRanked, isP
     brain._pencilQueueIdx = 0;
     brain._chargerTargetYaw = q[0];
   }
+  brain._chargerTargetSampleYaw = brain._chargerTargetYaw;
   return true;
 }
 
@@ -1071,6 +1073,41 @@ function applyChargerPaintStrafe(brain, actor, dt, move, baseYaw, strafeRatio, c
  * @param {number} inkFrac
  * @param {{ profile?: object, cache?: object, pitchReady?: boolean, wantPaintNow?: boolean }} [ctx]
  */
+function computeChargerLanePitch(brain, G, actor, tuning, ctx, useCorridorAim, isTarget6, isTarget7, isV2Long, yaw) {
+  if (isTarget7) brain._chargerDropGroundY = NaN;
+  let targetPitch = Number.isFinite(ctx?.currentWantPitch) && Math.abs(ctx.currentWantPitch) > 0.06
+    ? ctx.currentWantPitch
+    : 0.0;
+  if (
+    useCorridorAim &&
+    Number.isFinite(yaw) &&
+    actor?.pos &&
+    Number.isFinite(actor.pos.x) &&
+    Number.isFinite(actor.pos.y) &&
+    Number.isFinite(actor.pos.z)
+  ) {
+    let gy = NaN;
+    let dSample = 0;
+    if (isTarget6 && (brain._chargerTargetSampleYaw === undefined || brain._chargerTargetSampleYaw === yaw) && Number.isFinite(brain._chargerTargetGroundY) && (brain._chargerTargetSampleD || 0) > 1.0 && brain._chargerTargetGroundY < actor.pos.y - 0.6) {
+      gy = brain._chargerTargetGroundY;
+      dSample = brain._chargerTargetSampleD;
+    } else if (typeof G?.level?.groundHeight === 'function') {
+      dSample = Math.min((tuning.fullReach || 20.0) * (isV2Long ? 0.68 : 0.5), isV2Long ? 21.0 : 13.0);
+      const gx = actor.pos.x + Math.sin(yaw) * dSample;
+      const gz = actor.pos.z + Math.cos(yaw) * dSample;
+      gy = G.level.groundHeight(gx, gz, actor.pos.y + 1.0);
+    }
+    if (Number.isFinite(gy) && dSample > 1.0 && gy < actor.pos.y - 0.6) {
+      if (isTarget7) brain._chargerDropGroundY = gy;
+      const dropPitch = Math.max(-0.36, Math.atan2(gy - (actor.pos.y + 0.4), dSample));
+      if (dropPitch < targetPitch) targetPitch = dropPitch;
+    }
+  }
+  targetPitch = Math.min(0.02, targetPitch);
+
+  return targetPitch;
+}
+
 export function applyChargerTurfPaint(brain, G, actor, dt, move, wantMove, baseYaw, inkFrac, ctx = {}) {
   const it = actor?.intent;
   if (!brain || !it) return null;
@@ -1159,38 +1196,12 @@ export function applyChargerTurfPaint(brain, G, actor, dt, move, wantMove, baseY
     }
   }
 
-  // Preserve current corridor aim pitch (flat 0.0 rad unless terrain slope is already applied in ctx)
+  // Compute pitch and drop clamp from the same lane as the outgoing yaw.
   const isTarget7 = TARGET_CHARGER_7_IDS.has(w?.id);
-  if (isTarget7) brain._chargerDropGroundY = NaN;
-  let targetPitch = Number.isFinite(ctx?.currentWantPitch) && Math.abs(ctx.currentWantPitch) > 0.06
-    ? ctx.currentWantPitch
-    : 0.0;
-  if (
-    useCorridorAim &&
-    Number.isFinite(brain._chargerTargetYaw) &&
-    actor?.pos &&
-    Number.isFinite(actor.pos.x) &&
-    Number.isFinite(actor.pos.y) &&
-    Number.isFinite(actor.pos.z)
-  ) {
-    let gy = NaN;
-    let dSample = 0;
-    if (isTarget6 && Number.isFinite(brain._chargerTargetGroundY) && (brain._chargerTargetSampleD || 0) > 1.0 && brain._chargerTargetGroundY < actor.pos.y - 0.6) {
-      gy = brain._chargerTargetGroundY;
-      dSample = brain._chargerTargetSampleD;
-    } else if (typeof G?.level?.groundHeight === 'function') {
-      dSample = Math.min((tuning.fullReach || 20.0) * (isV2Long ? 0.68 : 0.5), isV2Long ? 21.0 : 13.0);
-      const gx = actor.pos.x + Math.sin(brain._chargerTargetYaw) * dSample;
-      const gz = actor.pos.z + Math.cos(brain._chargerTargetYaw) * dSample;
-      gy = G.level.groundHeight(gx, gz, actor.pos.y + 1.0);
-    }
-    if (Number.isFinite(gy) && dSample > 1.0 && gy < actor.pos.y - 0.6) {
-      if (isTarget7) brain._chargerDropGroundY = gy;
-      const dropPitch = Math.max(-0.36, Math.atan2(gy - (actor.pos.y + 0.4), dSample));
-      if (dropPitch < targetPitch) targetPitch = dropPitch;
-    }
-  }
-  targetPitch = Math.min(0.02, targetPitch);
+  const pitchYaw = brain._chargerTargetYaw;
+  const pitchSampleY = brain._chargerTargetGroundY;
+  const pitchSampleD = brain._chargerTargetSampleD;
+  let targetPitch = computeChargerLanePitch(brain, G, actor, tuning, ctx, useCorridorAim, isTarget6, isTarget7, isV2Long, pitchYaw);
 
   // 1. Micro-refill squid hysteresis on own ink:
   //    Exploit Charger's ultra-short 20F ink recovery lag to swim-regen between bursts
@@ -1327,6 +1338,7 @@ export function applyChargerTurfPaint(brain, G, actor, dt, move, wantMove, baseY
         const prevTargetLen = brain._chargerTargetLen;
         const prevTargetGroundY = brain._chargerTargetGroundY;
         const prevTargetSampleD = brain._chargerTargetSampleD;
+        const prevTargetSampleYaw = brain._chargerTargetSampleYaw;
         scanChargerBestCorridor(brain, G, actor, tuning, baseYaw, isRanked, isPencil);
         if (
           isStdPair &&
@@ -1338,6 +1350,7 @@ export function applyChargerTurfPaint(brain, G, actor, dt, move, wantMove, baseY
           brain._chargerTargetLen = prevTargetLen;
           brain._chargerTargetGroundY = prevTargetGroundY;
           brain._chargerTargetSampleD = prevTargetSampleD;
+          brain._chargerTargetSampleYaw = prevTargetSampleYaw;
         }
       }
     }
@@ -1428,6 +1441,9 @@ export function applyChargerTurfPaint(brain, G, actor, dt, move, wantMove, baseY
     } else if (ctx?.suppressStrafe && ctx) {
       ctx.strafeHandled = true;
     }
+    if (useCorridorAim && (brain._chargerTargetYaw !== pitchYaw || brain._chargerTargetGroundY !== pitchSampleY || brain._chargerTargetSampleD !== pitchSampleD)) {
+      targetPitch = computeChargerLanePitch(brain, G, actor, tuning, ctx, useCorridorAim, isTarget6, isTarget7, isV2Long, brain._chargerTargetYaw);
+    }
     return useCorridorAim ? makeChargerTurfAimOut(brain, brain._chargerTargetYaw, targetPitch) : null;
   }
 
@@ -1484,6 +1500,9 @@ export function applyChargerTurfPaint(brain, G, actor, dt, move, wantMove, baseY
       it.fire = false;
       // Preserve loaded magazine in kid form rather than accidentally cancelling into squid
       it.squid = false;
+    }
+    if (useCorridorAim && (queuedYaw !== pitchYaw || brain._chargerTargetGroundY !== pitchSampleY || brain._chargerTargetSampleD !== pitchSampleD)) {
+      targetPitch = computeChargerLanePitch(brain, G, actor, tuning, ctx, useCorridorAim, isTarget6, isTarget7, isV2Long, queuedYaw);
     }
     return useCorridorAim ? makeChargerTurfAimOut(brain, queuedYaw, targetPitch) : null;
   }
@@ -1647,7 +1666,7 @@ export function applyChargerCombat(brain, G, actor, dt, move, ctx) {
   const effRange = (isV2Long || w?.id === 's3-charger-long' || isPencil) && w?.id && REAL_CHARGER_REACH[w.id]
     ? Math.max(range, REAL_CHARGER_REACH[w.id])
     : range;
-  const inThreatRange = dist < effRange * (isLongPair ? 1.02 : 1.12);
+  const inThreatRange = isLongPair ? dist <= effRange : dist < effRange * 1.12;
   const isTarget6 = isW1Target || archetype === 'standard' || archetype === 'bamboo' || isPencil;
   const loadedRounds = isPencil ? (wr.catalogState?.rounds || 0) : 0;
   const hasStoredCharge = Boolean(wr.s3Stored || wr.catalogState?.stored);
@@ -1726,7 +1745,8 @@ export function applyChargerCombat(brain, G, actor, dt, move, ctx) {
       // round or continuing to circle at point-blank range. Keep the native
       // route owner when it has the move, and do not back into water.
       const reacquire = brain._pencilCombatHoldT >= 0.18 && off > tightTol * 1.8;
-      if (reacquire && move && typeof move.set === 'function' && !ctx.preserveMove &&
+      const preserveNav = ctx.preserveMove || (Array.isArray(brain.path) && brain.pi < brain.path.length && brain._combatDirectTarget !== brain.target);
+      if (reacquire && move && typeof move.set === 'function' && !preserveNav &&
           dist < effRange * 0.86 && !(typeof brain._nearWater === 'function' && brain._nearWater(actor,2.0))) {
         move.set(-nx,0,-nz);
       } else if (!reacquire && move && typeof move.set === 'function' && dist < effRange * tuning.retreatRangeRatio) {
@@ -1741,7 +1761,7 @@ export function applyChargerCombat(brain, G, actor, dt, move, ctx) {
     brain._pencilCombatHoldT = 0;
     // Enemy briefly broke LOS while rounds are loaded: stay in kid form briefly so magazine isn't wasted
     if (!enemyVisible && (brain.lostTimer || 0) <= tuning.loadedHoldLostMax) {
-      it.fire = false;
+      it.fire = Boolean(actor._prevIntent?.fire || wr.catalogState?.pressed);
       it.squid = false;
     }
     return null;
@@ -1921,7 +1941,7 @@ export function applyChargerCombat(brain, G, actor, dt, move, ctx) {
     // Cut bots.js:188 forward walk-off component for long/longScope while already inside effective reach
     if (
       isLongPair &&
-      dist <= effRange * 1.02 &&
+      dist <= effRange &&
       dist >= effRange * tuning.retreatRangeRatio &&
       move && Number.isFinite(move.x) && Number.isFinite(move.z)
     ) {
@@ -1955,7 +1975,7 @@ export function applyChargerCombat(brain, G, actor, dt, move, ctx) {
   // 2-pre. V1 long-vision pre-charge: start charging just outside threat range (1.05x longPair, 1.16x stdPair)
   const preMax = isLongPair ? 1.05 : 1.16;
   if (
-    isV2Long &&
+    (isV2Long || isLongPair) &&
     clearLos &&
     !inThreatRange &&
     dist <= effRange * preMax &&
