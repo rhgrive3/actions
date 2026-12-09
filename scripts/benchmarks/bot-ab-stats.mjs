@@ -263,6 +263,11 @@ if (process.argv[1]?.endsWith('bot-ab-stats.mjs')) {
     const rows = analyse(baseRows, candRows, weapons, { B: Number(v.boot), fixedDen, statink, subjectOnly: v.subject });
     for (const r of rows) if (r.droppedPairs) console.error(`[stats] WARNING ${r.weapon}: dropped ${r.droppedPairs} incomplete/invalid pair(s): ${r.droppedList.join(', ')}`); // BENCH-m9 audit (adopted)
     const shared = new Set([...baseRows].filter(([id, r]) => r.cpu && candRows.get(id)?.cpu).map(([id]) => id));
+    // External review round 2 (Devin 4858636147 / HeyDeer 4858844063): a
+    // shared taskId is only a shared match if the recorded conditions agree.
+    // One-sided legs stay CPU-comparable, but different seed/stage/roster
+    // under one taskId must be refused instead of reported as a CPU delta.
+    for (const id of shared) assertSameMatch(baseRows.get(id), candRows.get(id));
     const cpu = cpuSummary(candRows, shared);
     const baseCpuShared = cpuSummary(baseRows, shared);
     if (report.baseCpu === null) report.baseCpu = baseCpuShared;

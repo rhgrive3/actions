@@ -585,3 +585,30 @@ test('ext2 meta-tail: resume truncates a partial final meta line and refuses int
   assert.notEqual(bad.status, 0, 'interior meta corruption must be refused');
   assert.match(bad.stderr, /meta/);
 });
+
+// External review round 2 (Devin 4858636147 / HeyDeer 4858844063): the CPU
+// comparison paired rows by taskId alone, so a one-sided leg measured under
+// different match conditions (seed/stage/roster) was reported as a shared
+// task. CPU aggregation must assertSameMatch every shared taskId first;
+// one-sided pairs remain allowed for CPU when conditions actually agree.
+test('ext2 cpu-match: CPU shared taskIds must agree on match conditions', () => {
+  const dir = tmp();
+  const bot = (w, team, turf) => ({ weaponId: w, team, slot: 0, turf, splats: 1, deaths: 1, specials: 0, dmgTaken: 0, dmgDealt: 0, waterDeaths: 0,
+    aliveTicks: 5400, idleTicks: 0, inkEmptyFireTicks: 0, enemyInkTicks: 0, fireTicks: 0, distTravelled: 0, cpuMs: 0 });
+  const leg = (seed) => JSON.stringify({ taskId: 'mx:0:0:a', pairId: 'mx:0', mode: 'turf', stageId: 'kelpline', seed, requestedSec: 90,
+    teams: [['w', 'w', 'w', 'w'], ['shooter', 'shooter', 'shooter', 'shooter']], winner: 0, ticksRun: 1000,
+    cpu: { botMs: 1000, tickMs: 1000, wallMs: 1, rssMB: 10, heapMB: 5 }, bots: [bot('w', 0, 100), bot('shooter', 1, 200)] }) + '\n';
+  const fa = path.join(dir, 'A.jsonl'), fb = path.join(dir, 'B.jsonl'), out = path.join(dir, 'o');
+  const run = () => spawnSync(process.execPath, [stats, '--base', fa, '--cand', fb, '--weapons', 'w', '--boot', '10', '--out', out], { encoding: 'utf8' });
+  // Same taskId, different seed, incomplete pair on both sides: refuse.
+  fs.writeFileSync(fa, leg(11)); fs.writeFileSync(fb, leg(99));
+  let r = run();
+  assert.notEqual(r.status, 0, 'CPU comparison of different matches under one taskId must be refused');
+  assert.match(r.stderr, /unpaired rows/);
+  // Same conditions, still one-sided: CPU sharing stays allowed.
+  fs.writeFileSync(fb, leg(11));
+  r = run();
+  assert.equal(r.status, 0, r.stderr);
+  const report = JSON.parse(fs.readFileSync(out + '.json', 'utf8'));
+  assert.equal(report.candidates[0].sharedTasks, 1, 'agreeing one-sided leg still counts as a shared CPU task');
+});
