@@ -116,7 +116,8 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
   const effRange = profile?.effectiveRange || range || 12;
   const isTowerRider = resolveTowerRider(G, actor, brain, false);
   const isObjectiveCarrier = Boolean(brain._rankedCarrier || brain._rankedObjectiveCarry);
-  const isBrellaCanopy = Boolean(profile?.family === 'brella' && actor.weaponRunner?.catalogState?.canopyOpen);
+  const canopy = actor.weaponRunner?.catalogState?.canopy;
+  const isBrellaCanopy = Boolean(profile?.family === 'brella' && canopy?.open && !canopy.launched);
 
   let outYaw = wantYaw;
   let outPitch = wantPitch;
@@ -168,8 +169,17 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
   // Reject a blocked lob only when the ballistic check cannot find a legal arc.
   // Allow close-range roller/brush flicks only when target is actually visible (never blind wall-slams).
   const isCloseMeleeBrawl = Boolean((profile?.family === 'roller' || profile?.family === 'brush') && snap.visible === true && dist <= 6.5);
-  if (enBallistics && profile?.isLobCapable && !isCloseMeleeBrawl && (snap.muzzleClear === false || !snap.visible) && !snap.canLobOverCover && brain.mode === 'fight' && !brain._footPaint) {
-    it.fire = Boolean(actor.weaponRunner?.charging);
+  if (enBallistics && profile?.isLobCapable && !isCloseMeleeBrawl && snap.muzzleClear === false && !snap.canLobOverCover && brain.mode === 'fight' && !brain._footPaint) {
+    const wr = actor.weaponRunner;
+    const stepDt = Number.isFinite(dt) && dt > 0 ? dt : (1 / 60);
+    if (wr?.charging && (brain._lobChargeHoldT ?? 0) < 0.45) {
+      it.fire = true;
+      brain._lobChargeHoldT = (brain._lobChargeHoldT || 0) + stepDt;
+    } else {
+      it.fire = false;
+    }
+  } else if (!actor.weaponRunner?.charging) {
+    brain._lobChargeHoldT = 0;
   }
 
   // 6. Post-cover final direct-fire wall-clip guard (exact live check when visible; preserve pre-charge behind cover)
@@ -249,9 +259,10 @@ export function botCoverTailFireGuard(brain, G, actor, it, aimDist, dt = 1 / 60)
 
   // Never interfere with foot-paint, Rainmaker carrier charge, refill puddle painting, pure turf paint, or open Brella canopy
   if (brain._footPaint || brain._rankedCarrier || brain.mode === 'refill' || brain.mode === 'paint') return;
-  if (profile.family === 'brella' && actor.weaponRunner?.catalogState?.canopyOpen) return;
-  // Preserve emergency downward enemy-ink foot clearing
-  if (actor.groundTeam === 2 && (brain.aimPitch || 0) <= -0.22) return;
+  const canopy = actor.weaponRunner?.catalogState?.canopy;
+  if (profile.family === 'brella' && canopy?.open && !canopy.launched) return;
+  // Preserve emergency downward enemy-ink foot clearing (strict steep downward pitch only)
+  if (actor.groundTeam === 2 && (brain.aimPitch || 0) <= -0.55) return;
 
   const dx = snap.pos.x - actor.pos.x;
   const dz = snap.pos.z - actor.pos.z;

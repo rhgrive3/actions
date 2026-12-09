@@ -169,9 +169,9 @@ function towerApproachPath(brain, target, engine, G, frame, jumpHeight, nativeTo
   const approachX = target.x + ux * (halfSize + 0.45);
   const approachZ = target.z + uz * (halfSize + 0.45);
   const lowY = target.y - jumpHeight - 0.2;
-  // Standard runtime NavGraph (which exposes withPathMemo) is immutable after build;
-  // custom test graphs without withPathMemo always verify non-negativity synchronously.
-  const isStandardGraph = typeof nav.withPathMemo === 'function';
+  // Standard runtime NavGraph (active canonical withPathMemo) is immutable after build;
+  // custom or monkey-patched test graphs always verify non-negativity synchronously.
+  const isStandardGraph = typeof nav.withPathMemo === 'function' && Array.isArray(nav._pathMemo);
   const nodeCount = nav.nodes.length;
   let unreachable = null;
   if (isStandardGraph) {
@@ -203,7 +203,7 @@ function towerApproachPath(brain, target, engine, G, frame, jumpHeight, nativeTo
     // optimal candidates prune unreachable high-cost nodes without running failing A*.
     candidates.sort((a, b) => (b.id === start ? 1 : 0) - (a.id === start ? 1 : 0) || a.lowerScore - b.lowerScore || a.order - b.order);
   }
-  const teamSlot = (actor.team | 0) & 3;
+  const teamSlot = Number.isInteger(actor.team) && actor.team >= 0 && actor.team < 4 ? actor.team : -1;
   let best = null;
   for (let ci = 0; ci < candidates.length; ci++) {
     const c = candidates[ci];
@@ -225,11 +225,12 @@ function towerApproachPath(brain, target, engine, G, frame, jumpHeight, nativeTo
     if (id === start && nonNegativeRouteCosts) {
       path = [start];
     } else {
-      const pairKey = unreachable ? ((teamSlot * nodeCount + start) * nodeCount + id) : -1;
-      if (unreachable && unreachable.has(pairKey)) continue;
+      const useUnreachable = Boolean(unreachable && teamSlot >= 0);
+      const pairKey = useUnreachable ? ((teamSlot * nodeCount + start) * nodeCount + id) : -1;
+      if (useUnreachable && unreachable.has(pairKey)) continue;
       path = nav.path(start, id, actor.team);
       if (!path) {
-        if (unreachable && unreachable.size < UNREACHABLE_MEMO_LIMIT) unreachable.add(pairKey);
+        if (useUnreachable && unreachable.size < UNREACHABLE_MEMO_LIMIT) unreachable.add(pairKey);
         continue;
       }
       for (let i = 1; i < path.length; i++) {
@@ -785,7 +786,6 @@ export function installRankedBots(api = {}) {
     const savedJumpCd = this.jumpCd;
     const savedWallHoldT = this._wallHoldT;
     const savedTerrainStrafeFlipCd = this._terrainStrafeFlipCd;
-    const savedIntentJump = Boolean(actor.intent?.jump);
 
     const carrier = engine.mode === 'rainmaker' && engine.rule?.state?.carrier === actorId(actor);
     this._rankedCarrier = carrier;
@@ -871,6 +871,10 @@ export function installRankedBots(api = {}) {
       if (riding && !refill) holdGroundedTowerRider(this, actor);
       return result;
     }
+    if (!point(goal.pos)) {
+      if (nativeTail && typeof oldTail === 'function') oldTail.apply(this, nativeTail);
+      return result;
+    }
     // Native perception and reaction timing still run; restore steer progress
     // fields before steerRanked runs its own _steer(dt) so same-tick double
     // steering never reports stepDist === 0 or double-decays timers.
@@ -890,7 +894,7 @@ export function installRankedBots(api = {}) {
     this.jumpCd = savedJumpCd;
     this._wallHoldT = savedWallHoldT;
     this._terrainStrafeFlipCd = savedTerrainStrafeFlipCd;
-    if (actor.intent) actor.intent.jump = savedIntentJump;
+    if (actor.intent) actor.intent.jump = false;
     botCoverResetSteerState(this);
     if (savedRankedPath && savedRankedPath === this._rankedPathRef) {
       this.path = savedRankedPath;

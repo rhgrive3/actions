@@ -136,7 +136,7 @@ export function evaluateElevationPosture(brain, G, actor, snap, move, dist, effe
   // 1. High-ground hold (physics reach gate: effectiveRange >= 11.0 in Turf/defense;
   // in Ranked active objective actions, reserve high-ground clamping for long-range anchors >= 15.0m)
   const isRankedObjPush = Boolean(isRanked && (
-    rankedAction === 'paint' || rankedAction === 'ride' || rankedAction === 'carry' || rankedAction === 'collect' || rankedAction === 'barrier'
+    rankedAction === 'paint' || rankedAction === 'ride' || rankedAction === 'carry' || rankedAction === 'collect' || rankedAction === 'barrier' || rankedAction === 'throw'
   ));
   const minHoldRange = isRankedObjPush ? 15.0 : TERRAIN_COMBAT.highGroundMinRange;
   const canHoldHighGround =

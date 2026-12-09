@@ -9,7 +9,7 @@ import {
 } from '../runtime/bot-cover-combat.mjs';
 import { evaluateCoverPeek } from '../runtime/bot-cover-peek.mjs';
 import { evaluateElevationPosture, selectTacticalRetreatGoal } from '../runtime/bot-cover-terrain.mjs';
-import { deriveCombatBallistics, applyAntiJitterDamping } from '../runtime/bot-cover-ballistics.mjs';
+import { deriveCombatBallistics, applyAntiJitterDamping, evaluateLobClearance } from '../runtime/bot-cover-ballistics.mjs';
 
 function makeVec(x = 0, y = 0, z = 0) {
   return {
@@ -25,16 +25,19 @@ function makeVec(x = 0, y = 0, z = 0) {
   };
 }
 
-test('R4-1: botCoverPostCombat does not pollute snap.muzzleClear when !snap.visible and preserves Brella canopy & close visible melee', () => {
+test('R4-1: botCoverPostCombat preserves real Brella canopy schema, close visible melee, and does not pollute snap.muzzleClear', () => {
   const G = {
     PLAYER: { hp: 100, inkMax: 100 },
     physics: {
       segment: (_a, _b, out) => {
-        out.hit = false;
-        out.dist = Infinity;
+        out.hit = true;
+        out.dist = 1.5;
+        out.normal.set(0, 0, -1);
+        out.point.set(0, 1, 1.5);
+        out.block = 2;
         return out;
       },
-      los: () => true,
+      los: () => false,
     },
     level: { groundHeight: () => 0 },
   };
@@ -48,13 +51,7 @@ test('R4-1: botCoverPostCombat does not pollute snap.muzzleClear when !snap.visi
     lastSeenPos: { x: 0, y: 0, z: 8 },
     lastSeenAge: 0.3,
   };
-  const brain = {
-    mode: 'fight',
-    _perception: snap,
-    _coverTick: 1,
-    aimYaw: 0,
-    aimPitch: 0,
-  };
+  const brain = { mode: 'fight', _perception: snap, _coverTick: 1, aimYaw: 0, aimPitch: 0 };
   const brellaActor = {
     alive: true,
     grounded: true,
@@ -62,15 +59,48 @@ test('R4-1: botCoverPostCombat does not pollute snap.muzzleClear when !snap.visi
     ink: 80,
     pos: makeVec(0, 0, 0),
     weapon: { id: 's3-shelter-normal', family: 'brella', range: 11 },
-    weaponRunner: { catalogState: { canopyOpen: true } },
+    weaponRunner: { catalogState: { canopy: { open: true, launched: false } } },
   };
   const it = { fire: true, sub: false, squid: false, jump: false };
   botCoverPostCombat(brain, G, brellaActor, 1 / 60, makeVec(0, 0, 0), it, 0, 0, 8, 11, true);
-  assert.equal(snap.muzzleClear, true, 'must never overwrite snap.muzzleClear when !snap.visible');
-  assert.equal(it.fire, true, 'open Brella canopy must not have fire suppressed');
+  assert.equal(snap.muzzleClear, true, 'must never overwrite snap.muzzleClear');
+  assert.equal(it.fire, true, 'open unlaunched Brella canopy must not have fire suppressed');
+
+  // Launched canopy is no longer shielding the actor and must be guarded normally
+  const brellaLaunched = {
+    ...brellaActor,
+    weaponRunner: { catalogState: { canopy: { open: true, launched: true } } },
+  };
+  const itLaunched = { fire: true, sub: false, squid: false, jump: false };
+  botCoverPostCombat({ mode: 'fight', _perception: { ...snap }, _coverTick: 2, aimYaw: 0, aimPitch: 0 }, G, brellaLaunched, 1 / 60, makeVec(0, 0, 0), itLaunched, 0, 0, 8, 11, true);
+  assert.equal(itLaunched.fire, false, 'launched Brella canopy must not bypass direct-fire wall guard');
+
+  // Close visible roller melee is allowed; hidden roller behind wall is blocked
+  const rollerActor = {
+    alive: true,
+    grounded: true,
+    hp: 100,
+    ink: 80,
+    pos: makeVec(0, 0, 0),
+    weapon: { id: 'roller', family: 'roller', range: 6 },
+    weaponRunner: {},
+  };
+  const itVisMelee = { fire: true, sub: false, squid: false, jump: false };
+  botCoverPostCombat(
+    { mode: 'fight', _perception: { hasTarget: true, visible: true, hidden: false, muzzleClear: false, occluderBlock: 2, pos: { x: 0, y: 0, z: 4 }, lastSeenAge: 0 }, _coverTick: 3, aimYaw: 0, aimPitch: 0 },
+    G, rollerActor, 1 / 60, makeVec(0, 0, 0), itVisMelee, 0, 0, 4, 6, true,
+  );
+  assert.equal(itVisMelee.fire, true, 'close visible roller melee must remain allowed');
+
+  const itHidMelee = { fire: true, sub: false, squid: false, jump: false };
+  botCoverPostCombat(
+    { mode: 'fight', _perception: { hasTarget: true, visible: false, hidden: true, muzzleClear: false, occluderBlock: 2, pos: { x: 0, y: 0, z: 4 }, lastSeenPos: { x: 0, y: 0, z: 4 }, lastSeenAge: 0.4 }, _coverTick: 4, aimYaw: 0, aimPitch: 0 },
+    G, rollerActor, 1 / 60, makeVec(0, 0, 0), itHidMelee, 0, 0, 4, 6, true,
+  );
+  assert.equal(itHidMelee.fire, false, 'hidden roller behind solid wall must be suppressed');
 });
 
-test('R4-2: botCoverTailFireGuard preserves downward out-of-range paint and emergency enemy-ink foot clearing while blocking wall slams', () => {
+test('R4-2: botCoverTailFireGuard preserves downward out-of-range paint and steep enemy-ink foot clearing while blocking shallow wall slams', () => {
   const wallPhysics = {
     segment: (_a, _b, out) => {
       out.hit = true;
@@ -97,13 +127,19 @@ test('R4-2: botCoverTailFireGuard preserves downward out-of-range paint and emer
   botCoverTailFireGuard(brainPaint, G, actor, itPaint, 6, 1 / 60);
   assert.equal(itPaint.fire, true, 'out-of-range downward pathing paint must not be suppressed');
 
-  // Emergency enemy-ink foot clearing (groundTeam=2, aimPitch=-0.30)
+  // Emergency steep enemy-ink foot clearing (groundTeam=2, aimPitch=-0.60)
   const actorEnemyInk = { ...actor, groundTeam: 2 };
   const snapClose = { hasTarget: true, visible: true, pos: { x: 0, y: 0, z: 8 } };
-  const brainFoot = { mode: 'fight', _perception: snapClose, aimYaw: 0, aimPitch: -0.3 };
+  const brainFoot = { mode: 'fight', _perception: snapClose, aimYaw: 0, aimPitch: -0.60 };
   const itFoot = { fire: true, squid: false };
   botCoverTailFireGuard(brainFoot, G, actorEnemyInk, itFoot, 8, 1 / 60);
-  assert.equal(itFoot.fire, true, 'downward enemy-ink foot clearing must not be suppressed');
+  assert.equal(itFoot.fire, true, 'steep downward enemy-ink foot clearing must not be suppressed');
+
+  // Shallow downward shot on enemy ink (e.g. high-ground perch clip at -0.30) must STILL be blocked
+  const brainShallow = { mode: 'fight', _perception: snapClose, aimYaw: 0, aimPitch: -0.30 };
+  const itShallow = { fire: true, squid: false };
+  botCoverTailFireGuard(brainShallow, G, actorEnemyInk, itShallow, 8, 1 / 60);
+  assert.equal(itShallow.fire, false, 'shallow downward wall clip on enemy ink must remain blocked');
 
   // Direct combat wall slam still blocked
   const brainSlam = { mode: 'fight', _perception: snapClose, aimYaw: 0, aimPitch: 0 };
@@ -112,7 +148,7 @@ test('R4-2: botCoverTailFireGuard preserves downward out-of-range paint and emer
   assert.equal(itSlam.fire, false, 'direct combat wall slam must remain blocked');
 });
 
-test('R4-3: Ranked active objective push releases frontline high-ground hold (< 15m) while keeping long-range anchor (>= 15m)', () => {
+test('R4-3: Ranked active objective push (including throw) releases frontline high-ground hold (< 15m) while keeping long-range anchor (>= 15m)', () => {
   const G = { level: { groundHeight: () => 4.0 }, physics: { los: () => true } };
   const snap = { hasTarget: true, visible: true, muzzleClear: true, pos: { x: 0, y: 0, z: 10 } };
   const actor = { alive: true, grounded: true, hp: 100, hpMax: 100, pos: makeVec(0, 4, 0), vel: makeVec(0, 0, 0) };
@@ -120,6 +156,10 @@ test('R4-3: Ranked active objective push releases frontline high-ground hold (< 
   const brainFront = { strafe: 1 };
   const heldFront = evaluateElevationPosture(brainFront, G, actor, snap, makeVec(0, 0, 1), 10, 12.9, 1 / 60, false, true, 'paint');
   assert.equal(heldFront, false, 'frontline weapon (<15m) must not be clamped to high ground during Ranked paint push');
+
+  const brainThrow = { strafe: 1 };
+  const heldThrow = evaluateElevationPosture(brainThrow, G, actor, snap, makeVec(0, 0, 1), 10, 12.9, 1 / 60, false, true, 'throw');
+  assert.equal(heldThrow, false, 'frontline weapon (<15m) must not be clamped to high ground during Clam Blitz throw');
 
   const brainAnchor = { strafe: 1 };
   const heldAnchor = evaluateElevationPosture(brainAnchor, G, actor, snap, makeVec(0, 0, 1), 10, 18.0, 1 / 60, false, true, 'paint');
@@ -173,51 +213,115 @@ test('R4-5: botCoverRankedDuelParams excludes paint/collect from holdDuelLock, a
   assert.equal(brain._coverState.holdDuelLock, false);
 });
 
-test('R4-6: applyAntiJitterDamping bypasses close-quarters CQC (< 3.5m) while keeping >= 3.5m 0.70s dwell', () => {
+test('R4-6: applyAntiJitterDamping bypasses CQC (< 3.5m) and resets stale latSign on exit', () => {
   const brain = {};
   const actor = { pos: makeVec(0, 0, 0) };
+  // Establish latSign = +1 at 6m
+  const snapMid = { hasTarget: true, visible: true, pos: { x: 0, y: 0, z: 6.0 } };
+  applyAntiJitterDamping(brain, 1 / 60, makeVec(-1, 0, 0), snapMid, actor, false);
+  assert.notEqual(brain._jitterState.latSign, 0);
+
+  // Enter CQC (< 3.5m): must bypass AND clear latSign to 0
   const snapClose = { hasTarget: true, visible: true, pos: { x: 0, y: 0, z: 2.5 } };
   const mv = makeVec(1, 0, 0);
-  applyAntiJitterDamping(brain, 1 / 60, mv, snapClose, actor, false);
-  mv.set(-1, 0, 0);
-  const damped = applyAntiJitterDamping(brain, 1 / 60, mv, snapClose, actor, false);
-  assert.equal(damped, false, 'CQC (< 3.5m) lateral reversal must not be locked');
-  assert.ok(mv.x < -0.9, 'CQC reversal vector must be preserved');
+  const dampedCqc = applyAntiJitterDamping(brain, 1 / 60, mv, snapClose, actor, false);
+  assert.equal(dampedCqc, false, 'CQC (< 3.5m) lateral reversal must not be locked');
+  assert.equal(brain._jitterState.latSign, 0, 'CQC bypass must clear stale latSign');
+  assert.ok(mv.x > 0.9, 'CQC vector must be preserved');
 });
 
-test('R4-7: ranked/bots.mjs caches nonNegativeRouteCosts & unreachable pairs only on standard NavGraph and checks alreadyRiding before needPath', () => {
+test('R4-7: ranked/bots.mjs restricts NavGraph memos to active canonical withPathMemo and does not latch jump intent', () => {
   const src = readFileSync(new URL('../runtime/ranked/bots.mjs', import.meta.url), 'utf8');
   assert.ok(src.includes('_nonNegGraphMemo = new WeakMap()'), 'must memoize standard NavGraph non-negativity');
   assert.ok(src.includes('_unreachableGraphMemo = new WeakMap()'), 'must memoize unreachable standard NavGraph pairs');
-  assert.ok(src.includes("typeof nav.withPathMemo === 'function'"), 'must restrict caching to standard immutable NavGraph');
+  assert.ok(src.includes("typeof nav.withPathMemo === 'function' && Array.isArray(nav._pathMemo)"), 'must restrict caching to active canonical NavGraph');
+  assert.ok(!src.includes('savedIntentJump'), 'must not restore previous-tick jump intent across steerRanked');
   const ridingIdx = src.indexOf('const alreadyRiding = towerPlatformAction');
   const needPathIdx = src.indexOf('const needPath = !alreadyRiding &&');
   assert.ok(ridingIdx > 0 && needPathIdx > ridingIdx, 'alreadyRiding must be evaluated before needPath');
   assert.ok(src.includes('botCoverResetSteerState(this);'), 'steerRanked handoff must clear stale cover state');
 });
 
-test('R4-8: evaluateCoverPeek does not reset lockT during SHOOT so holdDuelLock stays bounded across cycles', () => {
-  const brain = {
+test('R4-8: evaluateCoverPeek keeps lockT bounded in SHOOT, resets on failed re-peek, and drops stale distant hidePos', () => {
+  const G = { PLAYER: { hp: 100, inkMax: 100 }, physics: { los: () => false }, level: { groundHeight: () => 0 } };
+  const actor = { alive: true, hp: 100, ink: 100, pos: makeVec(0, 0, 0), weapon: { family: 'shooter' } };
+  const profile = deriveCombatBallistics(actor.weapon);
+
+  // 1. lockT is preserved during SHOOT
+  const brain1 = {
     _coverState: {
-      state: 'SHOOT',
-      stateT: 0.1,
-      lockT: 0.9,
-      hasPeek: true,
-      peekX: 0,
-      peekZ: 0,
-      hasHide: true,
-      hideX: -1,
-      hideZ: 0,
-      occluderBlock: -1,
-      edgeSide: 1,
-      holdDuelLock: false,
-      burstWindow: 0.65,
+      state: 'SHOOT', stateT: 0.1, lockT: 0.9,
+      hasPeek: true, peekX: 0, peekZ: 0,
+      hasHide: true, hideX: -1, hideZ: 0,
+      occluderBlock: -1, edgeSide: 1, holdDuelLock: false, burstWindow: 0.65,
     },
   };
-  const actor = { alive: true, hp: 100, ink: 100, pos: makeVec(0, 0, 0), weapon: { family: 'shooter' } };
-  const snap = { hasTarget: true, visible: true, muzzleClear: true, pos: { x: 0, y: 0, z: 8 }, lastSeenAge: 0 };
-  const G = { PLAYER: { hp: 100, inkMax: 100 }, physics: {}, level: {} };
-  const profile = deriveCombatBallistics(actor.weapon);
-  const st = evaluateCoverPeek(brain, G, actor, 1 / 60, makeVec(0, 0, 0), { fire: true }, snap, profile, { isRanked: true });
-  assert.ok(st.lockT >= 0.89, `SHOOT must not reset lockT to 0 (got ${st.lockT})`);
+  const snapVis = { hasTarget: true, visible: true, muzzleClear: true, pos: { x: 0, y: 0, z: 8 }, lastSeenAge: 0 };
+  const st1 = evaluateCoverPeek(brain1, G, actor, 1 / 60, makeVec(0, 0, 0), { fire: true }, snapVis, profile, { isRanked: true });
+  assert.ok(st1.lockT >= 0.89, `SHOOT must not reset lockT to 0 (got ${st1.lockT})`);
+
+  // 2. Re-occlusion in SHOOT with no valid peek edge resets to OPEN instead of deadlocking
+  const brain2 = {
+    _coverState: {
+      state: 'SHOOT', stateT: 0.1, lockT: 0.2,
+      hasPeek: true, peekX: 0, peekZ: 0,
+      hasHide: true, hideX: -1, hideZ: 0,
+      occluderBlock: -1, edgeSide: 1, holdDuelLock: false, burstWindow: 0.65,
+    },
+  };
+  const snapBlocked = { hasTarget: true, visible: false, hidden: true, muzzleClear: false, occluderBlock: -1, pos: { x: 0, y: 0, z: 8 }, lastSeenPos: { x: 0, y: 0, z: 8 }, lastSeenAge: 0.2 };
+  const st2 = evaluateCoverPeek(brain2, G, actor, 1 / 60, makeVec(0, 0, 0), { fire: true }, snapBlocked, profile, { isRanked: true });
+  assert.equal(st2.state, 'OPEN', 'SHOOT re-occlusion without valid peek edge must reset to OPEN');
+
+  // 3. Unpinned Ranked bot advancing > 4.5m from peek resets to OPEN instead of carrying stale hidePos 12m behind
+  const brain3 = {
+    _coverState: {
+      state: 'SHOOT', stateT: 0.2, lockT: 0.2,
+      hasPeek: true, peekX: 0, peekZ: -10,
+      hasHide: true, hideX: 0, hideZ: -12,
+      occluderBlock: -1, edgeSide: 1, holdDuelLock: false, burstWindow: 0.65,
+    },
+  };
+  const st3 = evaluateCoverPeek(brain3, G, actor, 1 / 60, makeVec(0, 0, 1), { fire: true }, snapVis, profile, { isRanked: true });
+  assert.equal(st3.state, 'OPEN', 'unpinned Ranked bot drifting > 4.5m from peek must reset to OPEN');
+});
+
+test('R4-9: Stringer blocked lob charge-hold is capped at 0.45s and clear Blaster lastSeenPos fire is allowed', () => {
+  const G = {
+    PLAYER: { hp: 100, inkMax: 100 },
+    physics: {
+      segment: (_a, _b, out) => { out.hit = true; out.dist = 1.5; out.normal.set(0, 0, -1); out.point.set(0, 1, 1.5); out.block = 2; return out; },
+      los: () => false,
+    },
+    level: { groundHeight: () => 0 },
+  };
+  const stringerActor = {
+    alive: true, grounded: true, hp: 100, ink: 80, pos: makeVec(0, 0, 0),
+    weapon: { id: 'stringer', family: 'stringer', range: 16, projSpeed: 22 },
+    weaponRunner: { charging: true, charge: 0.6 },
+  };
+  const brain = {
+    mode: 'fight',
+    _perception: { hasTarget: true, visible: false, hidden: true, muzzleClear: false, occluderBlock: 2, pos: { x: 0, y: 0, z: 10 }, lastSeenPos: { x: 0, y: 0, z: 10 }, lastSeenAge: 0.2 },
+    _coverTick: 1,
+    aimYaw: 0,
+    aimPitch: 0,
+    _lobChargeHoldT: 0.46,
+  };
+  const it = { fire: true, sub: false, squid: false, jump: false };
+  botCoverPostCombat(brain, G, stringerActor, 1 / 60, makeVec(0, 0, 0), it, 0, 0, 10, 16, true);
+  assert.equal(it.fire, false, 'blocked Stringer charge-hold must expire after 0.45s');
+
+  // Blaster with muzzleClear === true and !visible (clear line to lastSeenPos) must not be suppressed
+  const blasterActor = {
+    alive: true, grounded: true, hp: 100, ink: 80, pos: makeVec(0, 0, 0),
+    weapon: { id: 'blaster', family: 'blaster', range: 10, blastRadius: 2.5 },
+    weaponRunner: {},
+  };
+  const itBlaster = { fire: true, sub: false, squid: false, jump: false };
+  botCoverPostCombat(
+    { mode: 'fight', _perception: { hasTarget: true, visible: false, hidden: true, muzzleClear: true, occluderBlock: -1, pos: { x: 0, y: 0, z: 8 }, lastSeenPos: { x: 0, y: 0, z: 8 }, lastSeenAge: 0.2 }, _coverTick: 2, aimYaw: 0, aimPitch: 0 },
+    G, blasterActor, 1 / 60, makeVec(0, 0, 0), itBlaster, 0, 0, 8, 10, true,
+  );
+  assert.equal(itBlaster.fire, true, 'Blaster with muzzleClear=true shooting clear lastSeenPos must not be blocked');
 });

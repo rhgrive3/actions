@@ -355,8 +355,7 @@ export function evaluateLobClearance(G, actor, targetPos, profile, snap, nowTick
       }
     } else if (hd <= profile.effectiveRange * 1.12) {
       // Parabolic lob (Slosher, Roller vertical flick, Stringer):
-      // Strictly tests the real lower ballistic arc (weapons.js:884-892) with +0.08 rad margin,
-      // plus a modest +0.16 rad arc (capped at 0.62 rad) that still respects real slosher ceiling (~2.0m).
+      // Strictly tests the real lower ballistic arc (weapons.js:884-892) with +0.08 rad margin.
       const g = profile.grav > 0 ? profile.grav : 28;
       const vMax = Number.isFinite(profile.projSpeed) && profile.projSpeed > 1 ? profile.projSpeed : 18;
       const base = solveLobPitch(hd, dy, vMax, g);
@@ -364,19 +363,6 @@ export function evaluateLobClearance(G, actor, targetPos, profile, snap, nowTick
       if (testParabolicLob(G, ax, muzzleY, az, ux, uz, hd, targetY, base.speed, g, p1)) {
         canLob = true;
         lobPitch = p1;
-      } else {
-        const p2 = clamp(base.pitch + 0.16, 0.42, 0.62);
-        if (Math.abs(p2 - p1) >= 0.05) {
-          const ca = Math.cos(p2);
-          const den = 2 * ca * ca * (hd * Math.tan(p2) - dy);
-          if (den > 1e-3) {
-            const reqV = Math.sqrt((g * hd * hd) / den);
-            if (reqV <= vMax * 1.02 && testParabolicLob(G, ax, muzzleY, az, ux, uz, hd, targetY, Math.min(vMax, Math.max(5.5, reqV)), g, p2)) {
-              canLob = true;
-              lobPitch = p2;
-            }
-          }
-        }
       }
     }
   }
@@ -409,7 +395,7 @@ export function evaluateCoverBombTactic(brain, G, actor, snap, it, dt) {
   if ((brain.bombCd || 0) > 0) return null;
 
   const wr = actor.weaponRunner;
-  if (wr && (wr.rolling || wr.streaming || wr.aimingSub || wr.catalogState?.pending || wr.catalogState?.canopyOpen)) {
+  if (wr && (wr.rolling || wr.streaming || wr.aimingSub || wr.catalogState?.pending || (wr.catalogState?.canopy?.open && !wr.catalogState.canopy.launched))) {
     return null;
   }
 
@@ -530,6 +516,7 @@ export function applyAntiJitterDamping(brain, dt, move, snap, actor, wallAdjuste
       st.hasPrev = true;
       st.dirX = nx;
       st.dirZ = nz;
+      st.latSign = 0;
       st.dwellT = 0;
       return false;
     }

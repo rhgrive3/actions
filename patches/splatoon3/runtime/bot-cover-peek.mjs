@@ -658,6 +658,10 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
       }
     }
   } else if (st.state === 'SHOOT') {
+    const driftedFromPeek = isRanked && !isCharge && (
+      (st.hasPeek && Math.hypot(st.peekX - actor.pos.x, st.peekZ - actor.pos.z) > 4.5) ||
+      (st.hasHide && Math.hypot(st.hideX - actor.pos.x, st.hideZ - actor.pos.z) > 5.5)
+    );
     const burstExpired = isRanked && !isCharge
       ? (st.stateT >= st.burstWindow * 1.8 && (hpFrac < 0.72 || inkFrac < 0.35))
       : st.stateT >= st.burstWindow;
@@ -668,9 +672,11 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
       (hpFrac < 0.55 && lastDmg < 0.35);
 
     if (needDuck) {
-      let haveHide = st.hasHide;
+      let haveHide = st.hasHide && Math.hypot(st.hideX - actor.pos.x, st.hideZ - actor.pos.z) <= 5.5;
       if (!haveHide && st.occluderBlock >= 0) {
-        haveHide = selectPeekEdge(st, G, actor, threatPos, st.occluderBlock, st.edgeSide, opts) && st.hasHide;
+        haveHide = selectPeekEdge(st, G, actor, threatPos, st.occluderBlock, st.edgeSide, opts)
+          && st.hasHide
+          && Math.hypot(st.hideX - actor.pos.x, st.hideZ - actor.pos.z) <= 5.5;
       }
       if (!haveHide) {
         haveHide = findNearbyCoverSpot(st, G, actor, threatPos, opts);
@@ -687,8 +693,8 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
       } else {
         resetToOpen(st);
       }
-    } else if (shotBlocked) {
-      if (it && !chargeProtected) {
+    } else if (shotBlocked || (needPeekOut && isLobOrBrawl)) {
+      if (shotBlocked && it && !chargeProtected) {
         it.fire = false;
         st.suppressFire = true;
       }
@@ -696,7 +702,11 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
         st.state = 'PEEK_OUT';
         st.stateT = 0;
         steerToward(move, actor, st.peekX, st.peekZ, 0.20);
+      } else {
+        resetToOpen(st, false);
       }
+    } else if (driftedFromPeek) {
+      resetToOpen(st);
     } else if (st.hasPeek && (isCharge || !isRanked)) {
       // Hold within peekPos +/- 0.35m for charge weapons / turf (non-charge Ranked bots may advance to finish kills)
       const dx = st.peekX - actor.pos.x;
