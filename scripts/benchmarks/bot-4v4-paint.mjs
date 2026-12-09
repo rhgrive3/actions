@@ -442,9 +442,11 @@ async function main() {
   const runOne=task=>new Promise((resolve,reject)=>{
     // source-fixture.mjs uses vm.SourceTextModule, which requires this flag.
     const w=new Worker(__filename,{workerData:{repo:opts.repo,tasks:[task]},execArgv:['--experimental-vm-modules']});
-    w.on('message',result=>results.push(result));
+    let got=false;
+    w.on('message',result=>{got=true;results.push(result);});
     w.on('error',reject);
-    w.on('exit',code=>code===0?resolve():reject(new Error('Benchmark worker exited '+code)));
+    // Review p4-pre-m9 L1: a clean exit without a result is still a failure.
+    w.on('exit',code=>code===0&&got?resolve():reject(new Error(`Benchmark worker for ${task.taskId} exited ${code}${got?'':' without a result'}`)));
   });
   await Promise.all(buckets.map(async bucket=>{ for (const task of bucket) await runOne(task); }));
   assert.deepEqual(results.map(x=>x.taskId).sort(),tasks.map(x=>x.taskId).sort(),'benchmark returned incomplete or duplicate tasks');

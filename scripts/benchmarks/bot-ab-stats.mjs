@@ -22,7 +22,19 @@ const { values: v } = parseArgs({ options: {
   out: { type: 'string', default: '' }, subject: { type: 'boolean', default: false },
 } });
 
+// Review p4-pre-m9 M2: refuse results produced with --reuse-engine (history
+// dependent, BENCH-DET-1) or with mixed source identities in one file.
+export function checkMeta(file) {
+  const metaFile = file.replace(/\.jsonl$/, '') + '.meta.jsonl';
+  if (!fs.existsSync(metaFile)) { console.error(`[stats] WARNING ${file}: no .meta.jsonl, provenance unchecked`); return; }
+  const metas = fs.readFileSync(metaFile, 'utf8').split('\n').filter(l => l.trim()).map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(m => m && m.kind === 'meta');
+  if (metas.some(m => m.freshEngine === false)) throw new Error(`${file} contains --reuse-engine runs; not valid for comparison`);
+  const shas = new Set(metas.map(m => m.sha + ':' + (m.trackedClean === false ? m.dirtyDiffSha256 : '') + ':' + (m.untrackedSha256 || '')));
+  if (shas.size > 1) throw new Error(`${file} mixes source identities: ${[...shas].join(' | ')}`);
+}
+
 export function readRows(file) {
+  checkMeta(file);
   const rows = new Map();
   const lines = fs.readFileSync(file, 'utf8').split('\n');
   lines.forEach((line, i) => {

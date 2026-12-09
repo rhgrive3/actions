@@ -80,7 +80,8 @@ export function sourceIdentity(repo) {
   const diff = read(['diff', 'HEAD', '--', 'inkwave-public', 'patches', 'scripts']) || '';
   return { sha: read(['rev-parse', 'HEAD']), trackedClean: status == null ? null : status === '', dirtyDiffSha256: diff ? createHash('sha256').update(diff).digest('hex') : null,
     // BENCH-m9 audit (adopted): untracked files were invisible to identity (new bot file could change results under same sha+clean).
-    untrackedFiles: untracked, untrackedSha256: untracked.length ? createHash('sha256').update(untracked.join('\n')).digest('hex') : null };
+    // Review p4-pre-m9 M3: bind untracked file contents, not just names.
+    untrackedFiles: untracked, untrackedSha256: untracked.length ? untracked.reduce((h, f) => { h.update(f + '\0'); try { h.update(fs.readFileSync(path.join(repo, f))); } catch {} return h; }, createHash('sha256')).digest('hex') : null };
 }
 
 function makeHeadlessRenderer(THREE) {
@@ -342,9 +343,17 @@ async function main() {
     tasks = tasks.filter(t => opts.only.has(t.taskId));
   }
   const done = new Set();
+  // Review p4-pre-m9 M1: resuming must not keep rows produced by another
+  // schedule under the same taskId (e.g. seed 11 -> 99 kept the old rows).
+  const byId = new Map(tasks.map(t => [t.taskId, t]));
+  const matchId = r => JSON.stringify([r.mode, r.stageId, r.seed, r.requestedSec ?? r.durationSec, r.teams ?? [r.team0, r.team1]]);
   if (fs.existsSync(opts.out)) for (const line of fs.readFileSync(opts.out, 'utf8').split('\n')) {
     if (!line.trim()) continue;
-    try { const r = JSON.parse(line); if (r.taskId) done.add(r.taskId); } catch {}
+    let r; try { r = JSON.parse(line); } catch { continue; }
+    if (!r.taskId) continue;
+    const t = byId.get(r.taskId);
+    if (t && matchId(r) !== matchId(t)) throw new Error(`${opts.out} holds ${r.taskId} from a different schedule; use a new --out`);
+    done.add(r.taskId);
   }
   const todo = tasks.filter(t => !done.has(t.taskId));
   // Review F3: a crash can leave a truncated last line; start appends on a new line.
@@ -356,7 +365,7 @@ async function main() {
     observe: opts.observe, freshEngine: opts.freshEngine, workers: opts.workers, host: os.hostname(), node: process.version, startedAt: new Date().toISOString() };
   fs.mkdirSync(path.dirname(opts.out), { recursive: true });
   fs.appendFileSync(opts.out.replace(/\.jsonl$/, '') + '.meta.jsonl', JSON.stringify(meta) + '\n');
-  console.error(`[${opts.label || 'bench'}] ${todo.length}/${tasks.length} tasks to run (sha ${ident.sha?.slice(0, 9)}${ident.trackedClean ? '' : ' DIRTY'})`);
+  console.error(`[${opts.label || 'bench'}] ${todo.length}/${tasks.length} tasks to run (sha ${ident.sha?.slice(0, 9)}${ident.trackedClean && !ident.untrackedFiles?.length ? '' : ' DIRTY'})`);
   const n = Math.min(opts.workers, Math.max(1, todo.length));
   const queue = [...todo];
   let finished = 0;

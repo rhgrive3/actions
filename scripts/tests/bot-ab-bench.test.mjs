@@ -92,6 +92,14 @@ test('stats skips only a truncated final JSONL line', () => {
   assert.throws(() => readRows(bad), /corrupt JSONL/);
 });
 
+// Review p4-pre-m9 M2: results from --reuse-engine runs are not comparable.
+test('stats refuses results recorded with --reuse-engine', () => {
+  const dir = tmp(), f = path.join(dir, 'R.jsonl');
+  fs.writeFileSync(f, JSON.stringify({ taskId: 'a', bots: [] }) + '\n');
+  fs.writeFileSync(path.join(dir, 'R.meta.jsonl'), JSON.stringify({ kind: 'meta', sha: 'x', freshEngine: false }) + '\n');
+  assert.throws(() => readRows(f), /reuse-engine/);
+});
+
 // Regression BENCH-DET-1 (2026-12-09): reusing one engine for several tasks
 // leaked state between matches (cfd3aebd5, sh:s3-roller-wide:0:a team-0 slot 0
 // scored 1647.29 alone and 1455.69 after sh:charger:3:b in the same worker).
@@ -116,5 +124,10 @@ test('each task runs in its own worker and is independent of the previous task',
   const reused = run('reuse.jsonl', ['--reuse-engine']);
   assert.equal(reused.get('x').workerThreadId, reused.get('y').workerThreadId, 'negative control: --reuse-engine shares one worker');
   const noObs = run('noobs.jsonl', ['--no-observe']);
+  // Review p4-pre-m9 M1: resuming an output file with a changed schedule must fail, not reuse old rows.
+  const other = JSON.parse(fs.readFileSync(sched, 'utf8')); other.tasks[1].seed = 99;
+  const sched2 = path.join(dir, 's2.json'); fs.writeFileSync(sched2, JSON.stringify(other));
+  const r2 = spawnSync(process.execPath, [bench, '--repo', repo, '--schedule', sched2, '--out', path.join(dir, 'seq.jsonl'), '--workers', '1'], { encoding: 'utf8' });
+  assert.notEqual(r2.status, 0); assert.match(r2.stderr, /different schedule/);
   assert.equal(outcome(noObs.get('y')), outcome(seq.get('y')), 'instrumentation must not change outcomes');
 });
