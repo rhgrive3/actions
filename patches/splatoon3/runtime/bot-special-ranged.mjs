@@ -126,6 +126,7 @@ function navFallbackMove(c,scale) {
     ?{safePath:(pt,maxDistance)=>origSafePath(pt,maxDistance)&&!nearWater(c,pt),key:'dry'}
     :null;
   const sidestepped=dryProbe?strafe(c,_navPt,s,dryProbe):strafe(c,_navPt,s);
+  if(sidestepped&&c.memory&&c.actor?.pos){c.memory._nvAx=c.actor.pos.x;c.memory._nvAz=c.actor.pos.z;c.memory._nvPressT=0;}
   if(!sidestepped){
     const ux=dx/d,uz=dz/d,py=c.actor.pos.y;
     _fallbackPt.set(c.actor.pos.x+ux*1.5,py,c.actor.pos.z+uz*1.5);
@@ -133,8 +134,33 @@ function navFallbackMove(c,scale) {
       // Forward ground is dry even though safePath rejected it (floor seam,
       // wall): keep the navigation move so the shared tail keeps
       // wantMove=true and stuck recovery stays armed (no freeze).
-      c.move?.set(ux*s,0,uz*s);
+      // ext G3: a real wall lands here too and would be pressed for the
+      // whole special with no route change. Watch actual displacement
+      // while pressing: confirmed no-progress (>=0.5s, <0.25m) escalates
+      // to a probe-verified retreat, reopening route choice; only when
+      // the retreat is unverifiable too does the bot stand still.
+      const m=c.memory;
+      let escalate=false;
+      if(m&&c.actor?.pos){
+        const px=c.actor.pos.x,pz=c.actor.pos.z;
+        if(m._nvAx===undefined){m._nvAx=px;m._nvAz=pz;m._nvPressT=0;}
+        const adx=px-m._nvAx,adz=pz-m._nvAz;
+        if(adx*adx+adz*adz>0.0625){m._nvAx=px;m._nvAz=pz;m._nvPressT=0;}
+        else{
+          m._nvPressT=(m._nvPressT||0)+(Number.isFinite(c.dt)?c.dt:1/60);
+          escalate=m._nvPressT>=0.5;
+        }
+      }
+      if(!escalate){
+        c.move?.set(ux*s,0,uz*s);
+      }else{
+        _fallbackPt.set(c.actor.pos.x-ux*1.5,py,c.actor.pos.z-uz*1.5);
+        const backSafe=typeof origSafePath==='function'&&origSafePath(_fallbackPt,1.5)&&!nearWater(c,_fallbackPt);
+        if(backSafe){c.move?.set(-ux*s,0,-uz*s);if(m){m._nvAx=c.actor.pos.x;m._nvAz=c.actor.pos.z;m._nvPressT=0;}}
+        else stop(c);
+      }
     }else{
+      if(c.memory)c.memory._nvPressT=0;
       // Forward was rejected and is wet: do not advance into it. Retreat
       // only along a direction that passes the same safePath+water probe;
       // fully surrounded by water is the one case that stands still.
