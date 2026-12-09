@@ -145,3 +145,36 @@ test('ext H11: --verify-observer rejects --no-observe and --reuse-engine combina
     assert.match(r.stderr, /--verify-observer/);
   }
 });
+
+// External review H5: a crashed run can leave a truncated final JSONL line.
+// Resume must truncate only that partial tail (keeping a complete final
+// record that merely lacks its newline) and refuse interior corruption,
+// instead of appending after the partial bytes and poisoning the file.
+test('ext H5: resume truncates a partial final line and refuses interior corruption', () => {
+  const dir = tmp(), sched = path.join(dir, 's.json');
+  const task = (id, w, seed) => ({ taskId: id, pairId: id, mode: 'turf', stageId: 'tidewater', seed, durationSec: 1,
+    team0: [w, w, w, w], team1: ['shooter', 'shooter', 'shooter', 'shooter'] });
+  fs.writeFileSync(sched, JSON.stringify({ tasks: [task('x', 's3-charger-long', 11), task('y', 's3-roller-wide', 12)] }));
+  const run = (out, extra = []) => spawnSync(process.execPath, [bench, '--repo', repo, '--schedule', sched, '--out', path.join(dir, out), '--workers', '1', ...extra], { encoding: 'utf8' });
+  const outFile = path.join(dir, 'r.jsonl');
+  const r1 = run('r.jsonl', ['--only', 'x']);
+  assert.equal(r1.status, 0, r1.stderr);
+  fs.appendFileSync(outFile, '{"taskId":"y","bo'); // crashed mid-write: partial final line, no newline
+  const r2 = run('r.jsonl');
+  assert.equal(r2.status, 0, r2.stderr);
+  const rows = readRows(outFile);
+  assert.deepEqual([...rows.keys()].sort(), ['x', 'y'], 'partial tail truncated, both tasks present exactly once');
+  // A complete final record without trailing newline is kept.
+  const out2 = path.join(dir, 'r2.jsonl');
+  assert.equal(run('r2.jsonl', ['--only', 'x']).status, 0);
+  const kept = fs.readFileSync(out2, 'utf8').replace(/\n$/, '');
+  fs.writeFileSync(out2, kept); // strip the trailing newline only
+  assert.equal(run('r2.jsonl', ['--only', 'y']).status, 0);
+  assert.deepEqual([...readRows(out2).keys()].sort(), ['x', 'y'], 'complete newline-less final record must be kept');
+  // Interior corruption is refused, not silently skipped.
+  const lines = fs.readFileSync(outFile, 'utf8').trim().split('\n');
+  fs.writeFileSync(outFile, [lines[0], '{"taskId":"broken"', ...lines.slice(1)].join('\n') + '\n');
+  const r3 = run('r.jsonl');
+  assert.notEqual(r3.status, 0, 'interior corruption must be refused');
+  assert.match(r3.stderr, /corrupt/);
+});

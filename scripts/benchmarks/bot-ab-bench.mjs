@@ -351,16 +351,37 @@ async function main() {
   // schedule under the same taskId (e.g. seed 11 -> 99 kept the old rows).
   const byId = new Map(tasks.map(t => [t.taskId, t]));
   const matchId = r => JSON.stringify([r.mode, r.stageId, r.seed, r.requestedSec ?? r.durationSec, r.teams ?? [r.team0, r.team1]]);
-  if (fs.existsSync(opts.out)) for (const line of fs.readFileSync(opts.out, 'utf8').split('\n')) {
-    if (!line.trim()) continue;
-    let r; try { r = JSON.parse(line); } catch { continue; }
-    if (!r.taskId) continue;
-    const t = byId.get(r.taskId);
-    if (t && matchId(r) !== matchId(t)) throw new Error(`${opts.out} holds ${r.taskId} from a different schedule; use a new --out`);
-    done.add(r.taskId);
+  // External review H5: a crash mid-append leaves a truncated final line.
+  // Truncate only that partial tail before resuming (a complete final record
+  // without its newline is kept); corruption anywhere else is fatal, since
+  // appending after it would strand an unparseable record mid-file.
+  let truncateTo = null;
+  if (fs.existsSync(opts.out)) {
+    const buf = fs.readFileSync(opts.out);
+    const segs = [];
+    let start = 0;
+    for (let i = 0; i <= buf.length; i++) {
+      if (i === buf.length || buf[i] === 10) { segs.push([start, i]); start = i + 1; }
+    }
+    for (let k = 0; k < segs.length; k++) {
+      const [a, b] = segs[k];
+      const line = buf.toString('utf8', a, b);
+      if (!line.trim()) continue;
+      let r;
+      try { r = JSON.parse(line); } catch (e) {
+        const restBlank = segs.slice(k + 1).every(([x, y]) => !buf.toString('utf8', x, y).trim());
+        if (!restBlank) throw new Error(`${opts.out} line ${k + 1} is corrupt (${e.message}); refusing to resume a damaged result file`);
+        truncateTo = a;
+        break;
+      }
+      if (!r.taskId) continue;
+      const t = byId.get(r.taskId);
+      if (t && matchId(r) !== matchId(t)) throw new Error(`${opts.out} holds ${r.taskId} from a different schedule; use a new --out`);
+      done.add(r.taskId);
+    }
+    if (truncateTo !== null) fs.truncateSync(opts.out, truncateTo);
   }
   const todo = tasks.filter(t => !done.has(t.taskId));
-  // Review F3: a crash can leave a truncated last line; start appends on a new line.
   if (fs.existsSync(opts.out)) { const buf = fs.readFileSync(opts.out); if (buf.length && buf[buf.length - 1] !== 10) fs.appendFileSync(opts.out, '\n'); }
   const ident = sourceIdentity(opts.repo);
   const meta = { kind: 'meta', label: opts.label, repo: opts.repo, ...ident, schedule: path.basename(opts.schedule),
