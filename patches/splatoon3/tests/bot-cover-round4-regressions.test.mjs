@@ -1276,3 +1276,95 @@ test('R4-30: uncharged Stringer can start charging over low cover, holds through
   assert.equal(itTall.fire, false, 'impassable wall must still abort Stringer charge after 0.45s');
   assert.equal(itTall.squid, true, 'impassable wall on own ink must cleanly squid-cancel');
 });
+
+test('R4-31: Stringer unified catalog lob search covers elevated cover continuation, mid-charge-only arcs, and 71/72 -> 72/72 charge completion', () => {
+  const triStringer = {
+    id: 's3-stringer-normal',
+    kind: 'catalog',
+    sourceMainActor: 'WeaponStringerNormal',
+    range: 25,
+    projSpeed: 231,
+    catalogRecord: {
+      family: 'stringer',
+      sourceActor: 'WeaponStringerNormal',
+      matchmakingRange: 25,
+      parameters: {
+        spl__WeaponStringerParam: { ChargeParam: { ChargeFrameMinCharge: 8, ChargeFrameMidCharge: 30, ChargeFrameFullCharge: 72 } },
+        spl__BulletStringerParam: {
+          MoveParam: {
+            SpawnSpeed: 0,
+            SpawnSpeedMin: 1.5,
+            SpawnSpeedMid: 2.1,
+            SpawnSpeedMax: 3.85,
+            GoStraightToBrakeStateFrame: 3,
+            BrakeAirResist: 0.14,
+            BrakeGravity: 0.08,
+            FreeAirResist: 0.24,
+            FreeGravity: 0.16,
+            BrakeToFreeVelocityXZ: 0.2,
+            BrakeToFreeVelocityY: 0.2,
+          },
+        },
+      },
+    },
+  };
+  const profile = deriveCombatBallistics(triStringer);
+  const makeWallG = (wallZ, wallH) => ({
+    physics: {
+      los(a, b) {
+        if (Math.min(a.z, b.z) <= wallZ && Math.max(a.z, b.z) >= wallZ && Math.abs(b.z - a.z) > 1e-6) {
+          const t = (wallZ - a.z) / (b.z - a.z);
+          if (a.y + (b.y - a.y) * t <= wallH) return false;
+        }
+        return true;
+      },
+      segment(_a, _b, out) {
+        out.hit = true; out.dist = wallZ; out.block = 2; out.normal.set(0, 0, -1);
+        return out;
+      },
+    },
+  });
+
+  // 1. Same muzzleY/distance/pitch search between uncharged start and mid-charge continuation (1.2m wall at 1m, target at 15.25m, +2m up)
+  const g1 = makeWallG(1.0, 1.2);
+  const actor1 = {
+    alive: true, grounded: true, groundTeam: 1, climbing: false, ground: { hit: true, grate: false },
+    pos: { x: 0, y: 0, z: 0 }, slot: 0, weapon: triStringer, weaponRunner: { charging: false, charge: 0 },
+  };
+  const snap1 = { hasTarget: true, visible: true, hidden: false, pos: { x: 0, y: 2.0, z: 15.25 }, muzzleClear: false, occluderBlock: 2, occluderDist: 1.0 };
+  const start1 = evaluateLobClearance(g1, actor1, snap1.pos, profile, snap1, 0, 0.05);
+  assert.equal(start1.canLob, true, 'uncharged Stringer finds elevated cover lob');
+  actor1.weaponRunner = { charging: true, charge: 0.35 };
+  const brain1 = { mode: 'fight', aimYaw: 0, aimPitch: 0.05, _coverTick: 1, _lobChargeHoldT: 0.50, _perception: snap1 };
+  const it1 = { fire: true, sub: false, special: false, squid: false };
+  botCoverPostCombat(brain1, g1, actor1, 1 / 60, makeVec(), it1, 0, 0.05, 15.25, 25, false);
+  assert.equal(it1.fire, true, 'continuation must use identical muzzleY/pitch search and hold charge');
+  assert.equal(it1.squid, false);
+
+  // 2. Mid-charge-only lob (6m wall h=1.12m, target at 11m same height, pitch=0): full-charge overshoots, mid-charge clears
+  const g2 = makeWallG(6.0, 1.12);
+  const actor2 = {
+    alive: true, grounded: true, groundTeam: 1, climbing: false, ground: { hit: true, grate: false },
+    pos: { x: 0, y: 0, z: 0 }, slot: 0, weapon: triStringer, weaponRunner: { charging: false, charge: 0 },
+  };
+  const snap2 = { hasTarget: true, visible: true, hidden: false, pos: { x: 0, y: 0, z: 11.0 }, muzzleClear: false, occluderBlock: 2, occluderDist: 6.0 };
+  const start2 = evaluateLobClearance(g2, actor2, snap2.pos, profile, snap2, 0, 0);
+  assert.equal(start2.canLob, true, 'uncharged Stringer must permit starting charge when mid-charge lob clears cover');
+
+  // 3. 71/72 -> 72/72 continuity: charge=71/72 (> 0.98) must NOT squid-cancel 1 frame before full charge
+  const g3 = makeWallG(1.0, 1.4);
+  const actor3 = {
+    alive: true, grounded: true, groundTeam: 1, climbing: false, ground: { hit: true, grate: false },
+    pos: { x: 0, y: 0, z: 0 }, slot: 0, weapon: triStringer, weaponRunner: { charging: true, charge: 71 / 72 },
+  };
+  const snap3 = { hasTarget: true, visible: true, hidden: false, pos: { x: 0, y: 10.5, z: 27.0 }, muzzleClear: false, occluderBlock: 2, occluderDist: 1.0 };
+  const brain3 = { mode: 'fight', aimYaw: 0, aimPitch: 0.178, _coverTick: 0, _lobChargeHoldT: 0.90, _perception: snap3 };
+  const it3 = { fire: true, sub: false, special: false, squid: false };
+  botCoverPostCombat(brain3, g3, actor3, 1 / 60, makeVec(), it3, 0, 0.178, 27.0, 25, false);
+  assert.equal(snap3.canLobOverCover, false, '71/72 live speed does not clear yet');
+  assert.equal(it3.fire, true, '71/72 charge must keep holding for final frame instead of cancelling at 98%');
+  assert.equal(it3.squid, false);
+  actor3.weaponRunner.charge = 1.0;
+  const full3 = evaluateLobClearance(g3, actor3, snap3.pos, profile, snap3, 1, 0.178);
+  assert.equal(full3.canLob, true, '72/72 full charge clears cover');
+});

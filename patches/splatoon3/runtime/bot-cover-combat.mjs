@@ -205,7 +205,7 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
     const stringerRamping = Boolean(
       wr?.charging &&
       profile?.lobPhysics?.isStringer &&
-      (wr.charge ?? 0) < 0.98 &&
+      (wr.charge ?? 0) < 1 &&
       (brain._lobChargeHoldT ?? 0) >= 0.45 &&
       (brain._lobChargeHoldT ?? 0) < fullChargeHoldCap &&
       canStringerFullChargeLob(G, actor, snap.pos, profile, outPitch)

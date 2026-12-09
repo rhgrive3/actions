@@ -450,6 +450,20 @@ function testCatalogLob(G, ax, muzzleY, az, ux, uz, hd, targetY, lp, pitch, spee
   return false;
 }
 
+function findCatalogLobPitch(G, ax, muzzleY, az, ux, uz, hd, targetY, lp, proposedPitch, speed) {
+  if (Number.isFinite(proposedPitch) && testCatalogLob(G, ax, muzzleY, az, ux, uz, hd, targetY, lp, proposedPitch, speed)) {
+    return proposedPitch;
+  }
+  const baseP = Number.isFinite(proposedPitch) ? clamp(proposedPitch, -0.1, lp.maxCandPitch) : 0.16;
+  const c0 = clamp(baseP + 0.08, 0.16, lp.maxCandPitch);
+  const c1 = clamp(baseP + 0.16, 0.24, lp.maxCandPitch);
+  const c2 = lp.maxCandPitch;
+  if (testCatalogLob(G, ax, muzzleY, az, ux, uz, hd, targetY, lp, c0, speed)) return c0;
+  if (c1 > c0 + 1e-3 && testCatalogLob(G, ax, muzzleY, az, ux, uz, hd, targetY, lp, c1, speed)) return c1;
+  if (c2 > c1 + 1e-3 && testCatalogLob(G, ax, muzzleY, az, ux, uz, hd, targetY, lp, c2, speed)) return c2;
+  return NaN;
+}
+
 function solveLobPitch(hd, dy, vMax, g) {
   // Matches weapons.js:884-892 lower ballistic solution
   const T0 = 0.32;
@@ -549,24 +563,13 @@ export function evaluateLobClearance(G, actor, targetPos, profile, snap, nowTick
     } else if (hd <= profile.effectiveRange * 1.12) {
       if (profile.lobPhysics) {
         const lp = profile.lobPhysics;
-        if (Number.isFinite(proposedPitch) && testCatalogLob(G, ax, muzzleY, az, ux, uz, hd, targetY, lp, proposedPitch, catalogSpeed)) {
+        let foundPitch = findCatalogLobPitch(G, ax, muzzleY, az, ux, uz, hd, targetY, lp, proposedPitch, catalogSpeed);
+        if (!Number.isFinite(foundPitch) && lp.isStringer && !actor?.weaponRunner?.charging && lp.spawnSpeedMid !== null) {
+          foundPitch = findCatalogLobPitch(G, ax, muzzleY, az, ux, uz, hd, targetY, lp, proposedPitch, lp.spawnSpeedMid);
+        }
+        if (Number.isFinite(foundPitch)) {
           canLob = true;
-          lobPitch = proposedPitch;
-        } else {
-          const baseP = Number.isFinite(proposedPitch) ? clamp(proposedPitch, -0.1, lp.maxCandPitch) : 0.16;
-          const c0 = clamp(baseP + 0.08, 0.16, lp.maxCandPitch);
-          const c1 = clamp(baseP + 0.16, 0.24, lp.maxCandPitch);
-          const c2 = lp.maxCandPitch;
-          if (testCatalogLob(G, ax, muzzleY, az, ux, uz, hd, targetY, lp, c0, catalogSpeed)) {
-            canLob = true;
-            lobPitch = c0;
-          } else if (c1 > c0 + 1e-3 && testCatalogLob(G, ax, muzzleY, az, ux, uz, hd, targetY, lp, c1, catalogSpeed)) {
-            canLob = true;
-            lobPitch = c1;
-          } else if (c2 > c1 + 1e-3 && testCatalogLob(G, ax, muzzleY, az, ux, uz, hd, targetY, lp, c2, catalogSpeed)) {
-            canLob = true;
-            lobPitch = c2;
-          }
+          lobPitch = foundPitch;
         }
       } else {
         // Legacy parabolic lob fallback (non-catalog Slosher/Roller/Stringer):
@@ -609,26 +612,25 @@ export function evaluateLobClearance(G, actor, targetPos, profile, snap, nowTick
 export function canStringerFullChargeLob(G, actor, targetPos, profile, proposedPitch) {
   const lp = profile?.lobPhysics;
   if (!lp?.isStringer || !G?.physics || !actor?.pos || !targetPos) return false;
-  const dx = targetPos.x - actor.pos.x;
-  const dz = targetPos.z - actor.pos.z;
+  const ax = actor.pos.x;
+  const az = actor.pos.z;
+  const dx = targetPos.x - ax;
+  const dz = targetPos.z - az;
   const hd = Math.hypot(dx, dz);
-  if (hd < 2.2 || hd > (profile.effectiveRange || 14) * 1.15) return false;
+  if (hd < 1.0 || hd > profile.effectiveRange * 1.12) return false;
   const invHd = 1 / hd;
   const ux = dx * invHd;
   const uz = dz * invHd;
-  const muzzleY = actor.pos.y + (profile.muzzleHeight || 1.05);
+  const muzzleY = actor.pos.y + profile.muzzleY;
   const targetY = targetPos.y + 0.85;
-  const speed = lp.spawnSpeedMax;
-  const maxCand = lp.maxCandPitch;
-  if (Number.isFinite(proposedPitch) && proposedPitch >= -0.25 && proposedPitch <= maxCand + 0.05) {
-    if (testCatalogLob(G, actor.pos.x, muzzleY, actor.pos.z, ux, uz, hd, targetY, lp, proposedPitch, speed)) return true;
+  if (Number.isFinite(findCatalogLobPitch(G, ax, muzzleY, az, ux, uz, hd, targetY, lp, proposedPitch, lp.spawnSpeedMax))) {
+    return true;
   }
-  const dy = targetY - muzzleY;
-  const directPitch = Math.atan2(dy, hd);
-  const basePitch = clamp(directPitch + 0.16, 0.08, maxCand);
-  for (let i = 0; i < 3; i++) {
-    const candPitch = clamp(basePitch + i * 0.10, 0.05, maxCand);
-    if (testCatalogLob(G, actor.pos.x, muzzleY, actor.pos.z, ux, uz, hd, targetY, lp, candPitch, speed)) return true;
+  const curFrames = (actor.weaponRunner?.charging && Number.isFinite(actor.weaponRunner.charge))
+    ? clamp(actor.weaponRunner.charge, 0, 1) * lp.chargeFullF
+    : 0;
+  if (lp.spawnSpeedMid !== null && curFrames < lp.chargeMidF) {
+    return Number.isFinite(findCatalogLobPitch(G, ax, muzzleY, az, ux, uz, hd, targetY, lp, proposedPitch, lp.spawnSpeedMid));
   }
   return false;
 }
