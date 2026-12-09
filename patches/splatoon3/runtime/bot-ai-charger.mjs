@@ -32,30 +32,15 @@ export const LONG_CHARGER_V2_IDS = Object.freeze(new Set([
 ]));
 
 // Strict 7-weapon target charger set (excludes s3-charger-quick & s3-charger-keeper)
-export const TARGET_CHARGER_7_IDS = Object.freeze(new Set([
-  'charger',
-  'charger_scope',
-  's3-charger-normalscope',
-  's3-charger-long',
-  's3-charger-longscope',
-  's3-charger-pencil',
-  's3-charger-light',
-]));
+export { TARGET_CHARGER_7_IDS } from './bot-charger-targets.mjs';
+import { TARGET_CHARGER_7_IDS, REAL_CHARGER_REACH } from './bot-charger-targets.mjs';
 
 // Authentic catalog full-charge horizontal reach (m) for V2 long/scoped chargers
 const _RECENT_PEN_BAMBOO = Object.freeze([9.5, 5.5, 3.8, 2.4]);
 const _RECENT_PEN_DEFAULT = Object.freeze([7.5, 4.0, 2.8, 1.8]);
 const _RECENT_SEP_SCALES = Object.freeze([1.0, 0.85, 0.80, 0.75]);
 
-const REAL_CHARGER_REACH = Object.freeze({
-  charger: 24.04,
-  charger_scope: 27.0,
-  's3-charger-normalscope': 26.04,
-  's3-charger-long': 29.05,
-  's3-charger-longscope': 31.05,
-  's3-charger-pencil': 26.04,
-  's3-charger-light': 19.56,
-});
+
 
 function resolveProbeGroundY(G, x, z, fallbackY) {
   if (typeof turfPaint.botResolveProbeGroundY === 'function') {
