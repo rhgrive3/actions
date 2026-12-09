@@ -652,3 +652,28 @@ test('ext2 verify-tmp: --verify-observer leaves no verify outputs beside --out',
   assert.ok(!fs.existsSync(path.join(dir, 'r.verify-noobs.jsonl')), 'verify result must not be left beside --out');
   assert.ok(!fs.existsSync(path.join(dir, 'r.verify-noobs.meta.jsonl')), 'verify meta must not be left beside --out');
 });
+
+// External review round 2 (Kilo 4859744307): a present .meta.jsonl without
+// harnessSha256 (legacy files predating the field) used to compare silently
+// against any harness. Unknown provenance must be refused unless the caller
+// explicitly opts in with BOT_AB_ALLOW_UNVERIFIED=1.
+test('ext2 harness-absent: meta without harnessSha256 is refused unless opted in', () => {
+  const dir = tmp();
+  const file = (name, meta) => {
+    const f = path.join(dir, name + '.jsonl');
+    fs.writeFileSync(f, JSON.stringify({ taskId: 'a', bots: [] }) + '\n');
+    fs.writeFileSync(path.join(dir, name + '.meta.jsonl'), JSON.stringify(meta) + '\n');
+    return f;
+  };
+  const base = { kind: 'meta', sha: 'x', trackedClean: true, untrackedSha256: 'u', freshEngine: true, observe: true }; // no harnessSha256
+  const cand = { ...base, harnessSha256: 'h1' };
+  const fa = file('A', base), fb = file('B', cand);
+  const run = (allow) => spawnSync(process.execPath, [stats, '--base', fa, '--cand', fb, '--weapons', 'w', '--boot', '10'],
+    { encoding: 'utf8', env: { ...process.env, BOT_AB_ALLOW_UNVERIFIED: allow ? '1' : '0' } });
+  let r = run(false);
+  assert.notEqual(r.status, 0, 'harness-less meta must not silently pass comparison');
+  assert.match(r.stderr, /harnessSha256/);
+  r = run(true);
+  assert.equal(r.status, 0, `explicit opt-in must allow synthetic legacy files: ${r.stderr}`);
+  assert.match(r.stderr, /WARNING.*harnessSha256/);
+});

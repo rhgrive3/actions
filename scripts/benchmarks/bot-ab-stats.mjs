@@ -50,7 +50,15 @@ export function checkMeta(file) {
   if (metas.some(m => m.freshEngine === false)) throw new Error(`${file} contains --reuse-engine runs; not valid for comparison`);
   const shas = new Set(metas.map(m => m.sha + ':' + (m.trackedClean === false ? m.dirtyDiffSha256 : '') + ':' + (m.untrackedSha256 || '') + ':' + (m.harnessSha256 || '')));
   if (shas.size > 1) throw new Error(`${file} mixes source identities or harness revisions: ${[...shas].join(' | ')}`);
-  return metas[0].harnessSha256 || null;
+  // External review round 2 (Kilo 4859744307): a present meta file without
+  // harnessSha256 (legacy files predating the field) is unverified, not
+  // compatible with any harness — the cross-file check below would silently
+  // pass it. Refuse unless the caller explicitly opts in (synthetic data).
+  if (!metas[0].harnessSha256) {
+    if (process.env.BOT_AB_ALLOW_UNVERIFIED === '1') { console.error(`[stats] WARNING ${file}: meta records no harnessSha256, harness unchecked (BOT_AB_ALLOW_UNVERIFIED=1)`); return null; }
+    throw new Error(`${file}: ${path.basename(metaFile)} records no harnessSha256; harness provenance cannot be verified (BOT_AB_ALLOW_UNVERIFIED=1 is for synthetic data only)`);
+  }
+  return metas[0].harnessSha256;
 }
 
 export function readRows(file) {
