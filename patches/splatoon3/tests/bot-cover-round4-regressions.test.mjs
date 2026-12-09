@@ -395,9 +395,15 @@ test('R4-14: evaluateCoverPeek clears stale hasPeek/hasHide on occluder change &
       los: (a, b) => Math.abs(a.x) >= 1.2 || Math.abs(b.x) >= 1.2,
     },
     level: {
-      // Behind block (z < 1) has pit except at actor's current spot or peek edge x >= 1.5
-      groundHeight: (x, z) => (z < 2.2 && Math.abs(x) < 1.0 ? -50 : 0),
-      blocks: [{ x: 0, y: 1.5, z: 4, w: 2, h: 3, d: 1 }],
+      // Hide inset behind block (|x| < 1.0, z < 3.0) has a drop-off, while peek edges (|x| >= 1.2) are solid
+      groundHeight: (x, z) => (Math.abs(x) < 0.65 && z > 2.55 && z < 3.2 ? -50 : 0),
+      blocks: [{
+        solid: true,
+        center: { x: 0, y: 1.5, z: 4 },
+        half: { x: 1.0, y: 1.5, z: 0.5 },
+        axes: [{ x: 1, y: 0, z: 0 }, { x: 0, y: 1, z: 0 }, { x: 0, y: 0, z: 1 }],
+        aabbMax: { x: 1.0, y: 3.0, z: 4.5 },
+      }],
     },
   };
   const actor = { alive: true, grounded: true, hp: 100, ink: 100, pos: makeVec(0, 0, 2.5), weapon: { family: 'stringer', range: 16 }, weaponRunner: { charging: false, charge: 0 } };
