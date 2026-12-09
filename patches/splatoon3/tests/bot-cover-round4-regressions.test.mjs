@@ -891,3 +891,26 @@ test('R6-A1.1: Non-main-weapon active specials (!specialAllowsMain) bypass botCo
   assert.equal(duelRes.holdDuelLock, false, 'active special must not enforce holdDuelLock');
   assert.equal(spDuelBrain._rankedAnchorHoldOnly, false);
 });
+
+test('R9-ENV.1: scoreCoverSpot invokes brain._wet with brain as receiver (nativeCombatWet compatibility)', () => {
+  const actor = makeActor({ pos: { x: 0, y: 0, z: 0 }, team: 0 });
+  let sawSelf = false;
+  const brain = {
+    a: actor,
+    _wet(x, _z, _y) {
+      if (!this || !this.a) throw new TypeError("Cannot read properties of undefined (reading 'a')");
+      sawSelf = true;
+      return x > 3.0;
+    },
+  };
+  const G = {
+    level: { groundHeight: () => 0, fallDeathY: -10 },
+    physics: { bodyFits: () => true, los: () => true },
+    paint: { regionStats: () => ({ n: 1, own: 0.5, empty: 0.5, enemy: 0 }) },
+  };
+  const sc = scoreCoverSpot(G, actor, { x: 8, y: 0, z: 0 }, 1.5, 0, 0.5, false, false, null, { brain });
+  assert.ok(sawSelf, 'brain._wet must be invoked with brain receiver');
+  assert.ok(Number.isFinite(sc), 'valid dry spot with receiver-bound _wet must score finitely');
+  const wetSc = scoreCoverSpot(G, actor, { x: 8, y: 0, z: 0 }, 3.5, 0, 0.5, false, false, null, { brain });
+  assert.equal(wetSc, -Infinity, 'outward/spot _wet check must still reject wet spot');
+});

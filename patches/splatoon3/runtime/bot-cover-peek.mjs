@@ -137,17 +137,18 @@ export function scoreCoverSpot(G, actor, threatPos, px, py, pz, isHide, edgeDama
       return -Infinity;
     }
   }
-  const wetFn = opts?.brain?._wet;
-  if (typeof wetFn === 'function') {
+  const brain = opts?.brain;
+  const hasWet = typeof brain?._wet === 'function';
+  if (hasWet) {
     const mx = (actor.pos.x + px) * 0.5;
     const mz = (actor.pos.z + pz) * 0.5;
     if (
-      wetFn(px, pz, gy) ||
-      wetFn(mx, mz, gy) ||
-      wetFn(px + 0.85, pz, gy) ||
-      wetFn(px - 0.85, pz, gy) ||
-      wetFn(px, pz + 0.85, gy) ||
-      wetFn(px, pz - 0.85, gy)
+      brain._wet(px, pz, gy) ||
+      brain._wet(mx, mz, gy) ||
+      brain._wet(px + 0.85, pz, gy) ||
+      brain._wet(px - 0.85, pz, gy) ||
+      brain._wet(px, pz + 0.85, gy) ||
+      brain._wet(px, pz - 0.85, gy)
     ) {
       return -Infinity;
     }
@@ -216,7 +217,7 @@ export function scoreCoverSpot(G, actor, threatPos, px, py, pz, isHide, edgeDama
       const oz = pz + (adz / al) * 0.9;
       const outY = level.groundHeight(ox, oz, gy + 0.6);
       const outSafe = Number.isFinite(outY) && outY !== -Infinity && outY >= fdy && Math.abs(outY - gy) <= 1.2;
-      if (!outSafe || (typeof wetFn === 'function' && wetFn(ox, oz, gy))) return -Infinity;
+      if (!outSafe || (hasWet && brain._wet(ox, oz, gy))) return -Infinity;
     }
   }
 
