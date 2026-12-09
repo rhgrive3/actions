@@ -436,7 +436,10 @@ export function evaluateCoverBombTactic(brain, G, actor, snap, it, dt) {
     const effPitch = clamp(candPitch + 0.28, -0.3, 1.1);
     const vh = Math.cos(effPitch) * speed * dragKeep;
     const vy0 = (Math.sin(effPitch) * speed + 1.5) * dragKeep;
-    const rad = vy0 * vy0 + 2 * g * (y0 - ly);
+    // Stop at first contact of the bomb's lower surface with the landing plane.
+    // A small positive tolerance avoids counting the expected floor contact as a wall.
+    const landingCenterY = ly + radiusMargin + 0.02;
+    const rad = vy0 * vy0 + 2 * g * (y0 - landingCenterY);
     if (rad < 0) continue;
     const tLand = (vy0 + Math.sqrt(rad)) / g;
     if (!(tLand > 0.1 && tLand < 3.0)) continue;
@@ -467,6 +470,7 @@ export function evaluateCoverBombTactic(brain, G, actor, snap, it, dt) {
       it.fire = false;
       brain._bombAim = true;
       brain.bombCd = 5.5;
+      // throwVelocity adds +0.28 to actor.aimPitch itself; return the input angle.
       return candPitch;
     }
   }
@@ -583,7 +587,7 @@ export function applyAntiJitterDamping(brain, dt, move, snap, actor, wallAdjuste
 export function computeRankedDuelMaxDist(baseDist, profile, snap, action, distArg) {
   const safeBase = Number.isFinite(baseDist) && baseDist > 0 ? baseDist : 12;
   if (
-    !profile ||
+    !profile || (profile.family !== 'charger' && profile.family !== 'splatling') ||
     !snap ||
     snap.visible !== true ||
     snap.muzzleClear !== true ||
