@@ -154,6 +154,13 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
     brain._terrainHoldHighGround = false;
   }
 
+  // Reject a blocked lob only when the ballistic check cannot find a legal arc.
+  // Retain the existing pressed state for release-triggered charges rather than
+  // accidentally discharging them into the obstruction.
+  if (isEnabled('ballistics') && profile?.isLobCapable && snap.muzzleClear === false && !snap.canLobOverCover && brain.mode === 'fight' && !brain._footPaint) {
+    it.fire = Boolean(actor.weaponRunner?.charging);
+  }
+
   // 6. Post-cover final direct-fire wall-clip guard (exact live check when visible; preserve pre-charge behind cover)
   const isPreChargeHide = Boolean(profile?.isChargeWeapon && brain._coverState?.state === 'HIDE');
   if (isEnabled('perception') && isDirectNonLob && !isChargingHold && !isPreChargeHide && it.fire && (!snap.visible || checkLiveMuzzleWallClip(G, actor, brain, actor.weapon, dist, snap))) {
