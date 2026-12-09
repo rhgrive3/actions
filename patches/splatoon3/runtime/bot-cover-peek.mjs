@@ -89,6 +89,11 @@ export function resetCoverPeekState(brain, preserveCooldowns = false) {
   } else {
     st.rejectedPeekBlock = -1;
     st.rejectedPeekCooldown = 0;
+    st.failedPeekBlock = -1;
+    st.failedPeekCooldown = 0;
+    st.damagedEdgeSide = 0;
+    st.damagedEdgeT = 0;
+    st.scanCooldown = 0;
     resetToOpen(st, true);
   }
 }
@@ -803,7 +808,7 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
         if (it && !chargeProtected) {
           it.fire = false;
           st.suppressFire = true;
-          if (!isCharge && actor.groundTeam === 1) { it.squid = true; st.forceSquid = true; }
+          if (!bombBusy && !isCharge && actor.groundTeam === 1) { it.squid = true; st.forceSquid = true; }
         }
       } else {
         resetToOpen(st);

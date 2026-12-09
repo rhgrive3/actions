@@ -138,6 +138,7 @@ export function botCoverResetState(brain, preserveTailTimers = false) {
     brain._coverBombEvalTick = -999;
     brain._chargeHoldWallT = 0;
     brain._splatlingWallClipT = 0;
+    brain._terrainHoldReleaseCd = 0;
   }
 }
 
@@ -281,7 +282,7 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
       aimModified = true;
     }
   }
-  if (brain._bombAim || brain._releaseBomb) {
+  if (brain._bombAim || brain._releaseBomb || it.sub) {
     it.squid = false;
   }
 
@@ -353,7 +354,7 @@ export function botCoverPreTailClearance(brain, G, actor, dt, move, it, explicit
     brain._coverBombYaw = null;
     brain._coverBombHoldT = 0;
     it.sub = false;
-  } else if (brain._bombAim || brain._releaseBomb) {
+  } else if (brain._bombAim || brain._releaseBomb || it.sub) {
     it.squid = false;
   }
   if (brain._pendingCoverShotReservation && (!it.fire || brain._footPaint)) {

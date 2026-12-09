@@ -4576,3 +4576,107 @@ test('R39-E1: cover-peek does not initiate charger pre-charge while botCoverBomb
   assert.equal(it.fire, false, 'must not start main-weapon pre-charge while _bombAim is active');
   assert.equal(it.squid, false, 'must not force squid while _bombAim is active');
 });
+
+test('R40-A1: SHOOT -> HIDE duck does not force it.squid = true during direct it.sub = true throw', () => {
+  const actor = makeActor({
+    id: 1, slot: 0, team: 0, pos: { x: 0, y: 0, z: 0 }, grounded: true, groundTeam: 1, ink: 90,
+    weapon: { id: 'splatanastamper', family: 'splatana', range: 12, sub: 'burst', subInkCost: 45 },
+    weaponRunner: { charging: false, charge: 0 },
+  });
+  const G = {
+    level: { groundHeight: () => 0, fallDeathY: -10, blocks: [{ x: 0, y: 0, z: 3, w: 3, h: 2.2, d: 1 }] },
+    physics: { los: () => true, bodyFits: () => true, segment: (_a, _b, out) => { out.hit = false; return out; } },
+  };
+  const brain = {
+    a: actor, mode: 'fight', _coverTick: 15, _bombAim: false, _releaseBomb: false,
+    _coverState: {
+      state: 'SHOOT', stateT: 1.0, occluderBlock: 0, edgeSide: 1,
+      hasHide: true, hideX: -2, hideZ: 0, hasPeek: true, peekX: 2, peekZ: 0,
+      scanCooldown: 0, damagedEdgeT: 0, failedPeekCooldown: 0, rejectedPeekCooldown: 0, lockT: 0,
+    },
+    _perception: { hasTarget: true, visible: true, hidden: false, muzzleClear: true, pos: { x: 0, y: 0, z: 9 }, lastSeenPos: { x: 0, y: 0, z: 9 }, lastSeenAge: 0 },
+  };
+  const move = makeMove(0, 0, 0);
+  const it = { fire: false, sub: true, squid: false, special: false, jump: false };
+  botCoverPostCombat(brain, G, actor, 1 / 60, move, it, 0, 0, 9, 12, false);
+  botCoverPreTailClearance(brain, G, actor, 1 / 60, move, it, false);
+  assert.equal(brain._coverState.state, 'HIDE');
+  assert.equal(it.squid, false, 'direct it.sub throw must not be cancelled by forced squid in SHOOT -> HIDE');
+  assert.equal(brain._coverState.forceSquid, false);
+});
+
+test('R40-D1: full botCoverResetState clears failedPeekCooldown, damagedEdgeT, scanCooldown, and _terrainHoldReleaseCd', () => {
+  const brain = {
+    _coverState: {
+      state: 'HIDE', stateT: 0.5, occluderBlock: 2, edgeSide: 1, hasPeek: true, hasHide: true,
+      failedPeekBlock: 2, failedPeekCooldown: 1.2, damagedEdgeSide: 1, damagedEdgeT: 2.4,
+      scanCooldown: 0.2, rejectedPeekBlock: 2, rejectedPeekCooldown: 0.25, lockT: 0.3,
+    },
+    _terrainHoldReleaseCd: 1.2,
+  };
+  botCoverResetState(brain, false);
+  assert.equal(brain._coverState.failedPeekBlock, -1);
+  assert.equal(brain._coverState.failedPeekCooldown, 0);
+  assert.equal(brain._coverState.damagedEdgeSide, 0);
+  assert.equal(brain._coverState.damagedEdgeT, 0);
+  assert.equal(brain._coverState.scanCooldown, 0);
+  assert.equal(brain._terrainHoldReleaseCd, 0);
+});
+
+test('R40-E1: rankedUpdate anchorHoldOnly cancels speculative botCoverPreTailClearance low-lip jump', () => {
+  const actor = makeActor({
+    id: 1, slot: 0, team: 0, pos: { x: 0, y: 0, z: 0 }, grounded: true, ink: 100,
+    weapon: { id: 'splatcharger', family: 'charger', range: 20 },
+    weaponRunner: { charging: true, charge: 0.6 },
+  });
+  const enemy = makeActor({ id: 2, slot: 1, team: 1, pos: { x: 0, y: 0, z: 15 } });
+  const G = {
+    level: { groundHeight: () => 0, fallDeathY: -10 },
+    physics: {
+      los: () => true, bodyFits: () => true,
+      segment: (a, _b, out) => {
+        if (a.y < 0.7) {
+          out.hit = true; out.dist = 0.5;
+          if (out.normal?.set) out.normal.set(0, 0, -1); else out.normal = { x: 0, y: 0, z: -1 };
+          if (out.point?.set) out.point.set(0, 0.45, 0.5); else out.point = { x: 0, y: 0.45, z: 0.5 };
+        } else {
+          out.hit = false;
+        }
+        return out;
+      },
+    },
+    nav: { valid: false, nodes: [] },
+    match: {
+      playing: () => true,
+      ranked: {
+        mode: 'zones',
+        frame: { actors: [{ id: 1, team: 0, pos: actor.pos }], inputs: {} },
+        rule: { state: {}, botGoal: () => ({ action: 'defend', pos: { x: 0, y: 0, z: 0 } }) },
+      },
+    },
+  };
+  let lastTailJump = null;
+  function FakeBrain() {
+    this.a = actor; this.t = 5.0; this.mode = 'fight'; this.target = enemy; this.seeTimer = 2.0;
+    this.jumpCd = 0; this._wallHoldT = 0; this._lipStallCount = 0; this._coverTick = 0;
+    this._perception = { hasTarget: true, visible: true, hidden: false, muzzleClear: true, pos: enemy.pos };
+  }
+  FakeBrain.prototype._tail = function () { lastTailJump = this.a.intent.jump; };
+  FakeBrain.prototype.update = function (dt) {
+    this._coverTick++;
+    const mv = makeMove(0, 0, 0.45);
+    this.a.intent.jump = false;
+    botCoverPreTailClearance(this, G, this.a, dt, mv, this.a.intent, false);
+    this._tail(dt, mv, 0, 0, 15, true);
+  };
+  const unwrap = installRankedBots({ G, BotBrain: FakeBrain, PLAYER: { speed: 6 } });
+  try {
+    const brain = new FakeBrain();
+    brain.update(1 / 60);
+    brain.update(1 / 60);
+    assert.equal(lastTailJump, false, 'anchorHoldOnly must suppress speculative low-lip jump');
+    assert.equal(brain._lipStallCount, 0);
+  } finally {
+    unwrap();
+  }
+});

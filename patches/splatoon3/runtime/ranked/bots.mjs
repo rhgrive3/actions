@@ -845,6 +845,15 @@ export function installRankedBots(api = {}) {
         nativeTail[1].set(0, 0, 0);
         nativeTail[5] = false;
         this.mvMag = 0;
+        this._needJump = false;
+        if (this._coverClearanceJumpedTick != null && this._coverClearanceJumpedTick === (this._coverTick | 0) && actor.intent) {
+          const safeDtAnchor = Number.isFinite(dt) && dt > 0 ? dt : 0;
+          actor.intent.jump = false;
+          this._coverClearanceJumpedTick = -1;
+          this.jumpCd = Number.isFinite(savedJumpCd) ? savedJumpCd - safeDtAnchor : savedJumpCd;
+          this._wallHoldT = Number.isFinite(savedWallHoldT) ? Math.max(0, savedWallHoldT - safeDtAnchor) : savedWallHoldT;
+          this._lipStallCount = savedLipStallCount;
+        }
       }
       oldTail.apply(this, nativeTail);
       this._pendingCoverShotReservation = null;
