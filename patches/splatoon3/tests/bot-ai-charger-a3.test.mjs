@@ -269,24 +269,24 @@ test('A3-4: R-PEN suppresses mid-duel sprinkler with loaded rounds/charging, all
     'R-PEN with hp=45 and enemy at 10m allows retreat even with loaded rounds'
   );
 
-  // Loaded-round ZR-hold stall must release after <= 0.18s even if off stays wide
+  // A falling edge fires an already-paid loaded round, not a free cancel.
   const holdBrain = { react: 0, strafeS: 0.5 };
   pencil.intent.sub = false;
   pencil.intent.fire = true;
   pencil._prevIntent.fire = true;
-  let released = false;
   for (let i = 0; i < 15; i++) {
     applyChargerCombat(holdBrain, {}, pencil, 0.02, makeMove(), {
       dist: 16, range: 23.4, dx: 0, dz: 16,
       enemyVisible: true, aimed: false, off: 0.30, inkFrac: 0.50,
       idealYaw: 0, idealPitch: 0, wantYaw: 0.30, wantPitch: 0,
     });
-    if (!pencil.intent.fire) {
-      released = true;
-      break;
-    }
+    assert.equal(pencil.intent.fire,true,'off-target loaded round must survive the old timer limit');
   }
-  assert.equal(released, true, 'R-PEN loaded-round hold must release within bounded time instead of stalling forever');
+  applyChargerCombat(holdBrain, {}, pencil, 0.02, makeMove(), {
+    dist:16,range:23.4,dx:0,dz:16,enemyVisible:true,aimed:true,off:0.01,inkFrac:0.50,
+    idealYaw:0,idealPitch:0,wantYaw:0.01,wantPitch:0,
+  });
+  assert.equal(pencil.intent.fire,false,'release once aim converges');
 });
 
 test('A3-5: Bamboozler 14 enters micro-refill at 0.18 ink before falling below 0.12 common refill threshold', () => {
