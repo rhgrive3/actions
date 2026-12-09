@@ -595,8 +595,12 @@ async function main() {
   // into a temp file and asserts identical per-actor outcomes.
   if (opts.verifyObserver) {
     const ids = tasks.map(t => t.taskId);
-    const tmpOut = opts.out.replace(/\.jsonl$/, '') + '.verify-noobs.jsonl';
-    for (const f of [tmpOut, tmpOut.replace(/\.jsonl$/, '') + '.meta.jsonl']) { try { fs.unlinkSync(f); } catch {} }
+    // External review round 2 (HeyDeer 4858844100): keep verify outputs
+    // outside the measured checkout. Left beside --out inside the repo they
+    // entered the next sourceIdentity and made this same measurement refuse
+    // to resume itself.
+    const vdir = fs.mkdtempSync(path.join(os.tmpdir(), 'bot-ab-verify-'));
+    const tmpOut = path.join(vdir, 'verify-noobs.jsonl');
     const r = spawnSync(process.execPath, [__filename, '--repo', opts.repo, '--schedule', opts.schedule, '--out', tmpOut,
       '--workers', String(opts.workers), '--label', (opts.label || 'bench') + ':verify-noobs', '--no-observe',
       '--only', ids.join(',')], { encoding: 'utf8', stdio: 'inherit' });
@@ -617,6 +621,7 @@ async function main() {
     }
     assert.ok(checked > 0, '--verify-observer: no tasks checked (empty out?)');
     console.error(`[verify-observer] PASS ${checked} tasks identical with/without observer`);
+    try { fs.rmSync(vdir, { recursive: true, force: true }); } catch {}
   }
 }
 

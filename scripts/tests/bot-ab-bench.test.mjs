@@ -637,3 +637,18 @@ test('ext2 matchid: resume refuses changed subjectTeam or pairId under the same 
   fs.writeFileSync(sched, JSON.stringify(mk(1, 'p0'))); // identical schedule resumes cleanly
   assert.equal(run().status, 0);
 });
+
+// External review round 2 (HeyDeer 4858844100): --verify-observer left its
+// verify-noobs outputs next to --out. Inside the measured checkout those
+// untracked files enter the next sourceIdentity, so the same measurement
+// refuses to resume itself. Verify outputs must live outside the checkout.
+test('ext2 verify-tmp: --verify-observer leaves no verify outputs beside --out', () => {
+  const dir = tmp(), sched = path.join(dir, 's.json');
+  fs.writeFileSync(sched, JSON.stringify({ tasks: [{ taskId: 'x', pairId: 'x', mode: 'turf', stageId: 'tidewater', seed: 11, durationSec: 1,
+    team0: ['charger', 'charger', 'charger', 'charger'], team1: ['shooter', 'shooter', 'shooter', 'shooter'] }] }));
+  const r = spawnSync(process.execPath, [bench, '--repo', repo, '--schedule', sched, '--out', path.join(dir, 'r.jsonl'), '--workers', '1', '--verify-observer'], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stderr, /verify-observer.*PASS/);
+  assert.ok(!fs.existsSync(path.join(dir, 'r.verify-noobs.jsonl')), 'verify result must not be left beside --out');
+  assert.ok(!fs.existsSync(path.join(dir, 'r.verify-noobs.meta.jsonl')), 'verify meta must not be left beside --out');
+});
