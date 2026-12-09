@@ -167,6 +167,9 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
     it.fire = false;
   }
 
+  const reservation = brain._coverShotReservation;
+  if (reservation && !it.fire) reservation.coverShots = Math.max(0, reservation.coverShots - 1);
+  brain._coverShotReservation = null;
   if (!aimModified) return null;
   _aimOut.wantYaw = outYaw;
   _aimOut.wantPitch = outPitch;
