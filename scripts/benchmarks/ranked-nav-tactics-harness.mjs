@@ -559,7 +559,7 @@ function runSingleMatch(env, task) {
           if (b._navClimbIntent) st.climbHadIntent = true;
         }
       } else if (st.climbActive) {
-        if (st.climbTicks >= 9 || st.climbHadIntent) {
+        if (st.climbHadIntent) {
           st.intentionalWallClimbAttempts++;
           st.pendingClimbVerify = { startY: st.climbStartY, expireT: curSec + 0.75 };
         } else {
