@@ -1727,16 +1727,11 @@ export function applyChargerCombat(brain, G, actor, dt, move, ctx) {
         it.squid = false;
         brain._pencilCombatHoldT = 0;
       } else if (actor._prevIntent?.fire && off > tightTol * 1.8) {
-        const holdT = (brain._pencilCombatHoldT || 0) + safeDt;
-        if (holdT < 0.18) {
-          brain._pencilCombatHoldT = holdT;
-          it.fire = true;
-          it.squid = false;
-        } else {
-          brain._pencilCombatHoldT = 0;
-          it.fire = false;
-          it.squid = false;
-        }
+        // A falling edge consumes a loaded round. Do not release merely
+        // because a timer expired while the aim is still off target.
+        brain._pencilCombatHoldT = Math.min(0.18,(brain._pencilCombatHoldT || 0) + safeDt);
+        it.fire = true;
+        it.squid = false;
       } else {
         brain._pencilCombatHoldT = 0;
         it.fire = false;
@@ -1767,14 +1762,7 @@ export function applyChargerCombat(brain, G, actor, dt, move, ctx) {
   // 2. Active engagement inside threat range
   if (clearLos && inThreatRange && inkFrac > 0.06) {
     // Select authentic Splatoon 3 target charge by weapon archetype & distance band
-    const isMockLegacyStandard =
-      !w?.catalogRecord &&
-      archetype === 'standard' &&
-      !w?.sourceMainActor &&
-      !Number.isFinite(w?.chargeTime) &&
-      !G?.match &&
-      !G?.level;
-    let targetCharge = isMockLegacyStandard ? 0.95 : tuning.fullCharge;
+    let targetCharge = tuning.fullCharge;
     let maxHold = tuning.maxHoldFar;
 
     // R-PEN loads a five-round magazine only at full charge. A close target
