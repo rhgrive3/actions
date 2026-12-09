@@ -393,8 +393,12 @@ export function botCoverTailFireGuard(brain, G, actor, it, aimDist, dt = 1 / 60)
   if (isMagLoadedTail) {
     brain._splatlingWallClipT = 0;
     if (isMagPressedTail) {
+      if (brain.mode === 'retreat' && it.squid) {
+        brain._chargeHoldWallT = 0;
+        return;
+      }
       if ((!isRankedMode && !snap.visible) || checkLiveMuzzleWallClip(G, actor, brain, actor.weapon, guardDist, wallClipSnap, false, isRankedObjFire)) {
-        if ((brain._chargeHoldWallT ?? 0) < 0.45) {
+        if (brain.mode !== 'retreat' && (brain._chargeHoldWallT ?? 0) < 0.45) {
           it.fire = true;
           it.squid = false;
           brain._chargeHoldWallT = (brain._chargeHoldWallT || 0) + stepDt;
@@ -437,9 +441,13 @@ export function botCoverTailFireGuard(brain, G, actor, it, aimDist, dt = 1 / 60)
     }
     brain._splatlingWallClipT = 0;
     const lobStep5OwnsHold = Boolean(profile.isLobCapable && brain.mode === 'fight' && !brain._footPaint && snap.muzzleClear === false && !snap.canLobOverCover);
+    if (brain.mode === 'retreat' && it.squid) {
+      brain._chargeHoldWallT = 0;
+      return;
+    }
     if (!it.fire && wr?.charging && (wr.charge ?? 0) > 0) {
       if ((!isRankedMode && !snap.visible) || checkLiveMuzzleWallClip(G, actor, brain, actor.weapon, guardDist, wallClipSnap, false, isRankedObjFire)) {
-        if ((brain._chargeHoldWallT ?? 0) < 0.45) {
+        if (brain.mode !== 'retreat' && (brain._chargeHoldWallT ?? 0) < 0.45) {
           it.fire = true; // hold charge instead of firing into wall
           it.squid = false;
           brain._chargeHoldWallT = (brain._chargeHoldWallT || 0) + stepDt;

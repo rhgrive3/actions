@@ -2856,3 +2856,67 @@ test('R22-C1: SHOOT -> HIDE cover duck sets justTransitioned and is not reversed
   botCoverPreTailClearance(brain, G, actor, 1 / 60, move, it, false);
   assert.ok(move.x < -0.5, `anti-jitter must not reverse SHOOT -> HIDE cover duck back into the open (got move.x=${move.x})`);
 });
+
+test('R23-B1: botCoverTailFireGuard never overrides retreat or it.squid=true back into charge-hold', () => {
+  const G = {
+    PLAYER: { hp: 100, inkMax: 100, fallDeathY: -10 },
+    level: { blocks: [], groundHeight: () => 0 },
+    physics: {
+      segment(_a, _b, out) {
+        out.hit = true; out.dist = 1.0; out.block = 0; out.normal = { x: 0, y: 0, z: -1 };
+        return out;
+      },
+    },
+  };
+  const snap = {
+    hasTarget: true, visible: false, muzzleClear: false, aimRayClipsWall: true,
+    pos: { x: 0, y: 0, z: 10 }, lastSeenPos: { x: 0, y: 0, z: 10 },
+  };
+
+  // 1. Retreating charger on own ink (it.squid=true): must stay in squid form with it.fire=false.
+  const charger = makeActor({
+    pos: { x: 0, y: 0, z: 0 }, hp: 30, ink: 80, groundTeam: 1,
+    weapon: { kind: 'charger', id: 'charger', range: 20 },
+    weaponRunner: { charging: true, streaming: false, charge: 0.65 },
+  });
+  const b1 = { mode: 'retreat', _perception: snap, _chargeHoldWallT: 0 };
+  const it1 = { fire: false, squid: true };
+  botCoverTailFireGuard(b1, G, charger, it1, 10, 1 / 60);
+  assert.equal(it1.squid, true, 'retreat squid-cancel must not be overridden back to kid form');
+  assert.equal(it1.fire, false, 'retreat squid-cancel must not force it.fire=true');
+  assert.equal(b1._chargeHoldWallT, 0);
+
+  // 2. Retreating charger off own ink (it.squid=false): cancels immediately rather than holding charge for 0.45s.
+  const b2 = { mode: 'retreat', _perception: snap, _chargeHoldWallT: 0 };
+  const it2 = { fire: false, squid: false };
+  botCoverTailFireGuard(b2, G, charger, it2, 10, 1 / 60);
+  assert.equal(it2.squid, true, 'retreating charger off own ink must cancel immediately instead of holding charge');
+  assert.equal(it2.fire, false);
+  assert.equal(b2._chargeHoldWallT, 0);
+
+  // 3. Retreating R-PEN/5H with loaded pressed magazine and it.squid=true: must stay in squid form.
+  const pencil = makeActor({
+    pos: { x: 0, y: 0, z: 0 }, hp: 30, ink: 80, groundTeam: 1,
+    weapon: { kind: 'charger', id: 's3-charger-pencil', range: 22, catalogRecord: { sourceActor: 'WeaponChargerPencil' } },
+    weaponRunner: { charging: false, streaming: false, charge: 0, catalogState: { rounds: 4, pressed: true } },
+  });
+  const b3 = { mode: 'retreat', _perception: snap, _chargeHoldWallT: 0 };
+  const it3 = { fire: false, squid: true };
+  botCoverTailFireGuard(b3, G, pencil, it3, 10, 1 / 60);
+  assert.equal(it3.squid, true, 'retreating R-PEN/5H squid-cancel must not be overridden');
+  assert.equal(it3.fire, false);
+  assert.equal(b3._chargeHoldWallT, 0);
+
+  // 4. Negative control: fighting charger with it.squid=false still holds charge while peeking.
+  const chargerFight = makeActor({
+    pos: { x: 0, y: 0, z: 0 }, hp: 100, ink: 80, groundTeam: 1,
+    weapon: { kind: 'charger', id: 'charger', range: 20 },
+    weaponRunner: { charging: true, streaming: false, charge: 0.65 },
+  });
+  const b4 = { mode: 'fight', _perception: snap, _chargeHoldWallT: 0 };
+  const it4 = { fire: false, squid: false };
+  botCoverTailFireGuard(b4, G, chargerFight, it4, 10, 1 / 60);
+  assert.equal(it4.fire, true, 'negative control: fight-mode wall-clipped charger must still hold charge');
+  assert.equal(it4.squid, false);
+  assert.ok(b4._chargeHoldWallT > 0);
+});
