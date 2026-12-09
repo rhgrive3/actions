@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { applyChargerTurfPaint } from '../runtime/bot-ai-charger.mjs';
+import { applyChargerCombat, applyChargerTurfPaint } from '../runtime/bot-ai-charger.mjs';
 
 function makeMove(x = 0, z = 1) {
   return {
@@ -169,4 +169,61 @@ test('G1-2: no hold delay when aim is already aligned with the switched lane', (
   assert.equal(pencil.intent.fire, true, 'aligned aim: fires on the press tick as before');
   assert.ok(Math.abs(angDiff(brain._chargerTargetYaw, -0.26)) < 1e-9,
     `aligned aim: shot recorded same tick, got ${brain._chargerTargetYaw}`);
+});
+
+// R3fix (m7 R3 M-1): the G1 lane hold is per-life turf state. It must not
+// survive death/respawn, and entering combat must abandon it (a stale hold
+// whose timer only advances inside the turf block would otherwise delay the
+// first paint shot after combat for its remaining hold window).
+test('R3fix M-1: lane hold does not survive death or respawn', () => {
+  const G = makeScene();
+  const pencil = makePencil(3);
+  pencil.alive = true;
+  pencil.netLife = 1;
+  const brain = makeBrain();
+  brain.aimYaw = 0.26;
+  const cache = { effOwn: 0.2, effEnemy: 0, flankBias: 0 };
+  const tick = () => {
+    applyChargerTurfPaint(brain, G, pencil, 1 / 60, makeMove(), true, 0, 0.85,
+      { pitchReady: true, wantPaintNow: true, cache });
+    pencil._prevIntent.fire = pencil.intent.fire;
+  };
+  tick(); // lane skip arms the hold, as in G1-1
+  assert.equal(brain._pencilAimHoldYaw, -0.26, 'hold armed after lane skip');
+  assert.ok(brain._pencilAimHoldT > 0, 'hold timer running');
+
+  pencil.alive = false; // death: syncChargerLifeState resets per-life state at entry
+  tick();
+  assert.equal(brain._pencilAimHoldYaw, undefined, 'death clears the lane hold yaw');
+  assert.equal(brain._pencilAimHoldT, 0, 'death clears the lane hold timer');
+
+  // Respawn aligned with the valid lane: no fresh skip, so no fresh hold may appear.
+  pencil.alive = true;
+  pencil.netLife = 2;
+  brain.aimYaw = -0.26;
+  pencil.intent.fire = false;
+  pencil._prevIntent.fire = false;
+  tick();
+  assert.equal(brain._pencilAimHoldYaw, undefined, 'no stale hold after respawn');
+  assert.equal(brain._pencilAimHoldT, 0, 'no stale hold timer after respawn');
+});
+
+test('R3fix M-1: entering combat clears an armed turf lane hold', () => {
+  const G = makeScene();
+  const pencil = makePencil(3);
+  pencil.alive = true;
+  pencil.netLife = 1;
+  const brain = makeBrain();
+  brain.aimYaw = 0.26;
+  const cache = { effOwn: 0.2, effEnemy: 0, flankBias: 0 };
+  applyChargerTurfPaint(brain, G, pencil, 1 / 60, makeMove(), true, 0, 0.85,
+    { pitchReady: true, wantPaintNow: true, cache });
+  assert.equal(brain._pencilAimHoldYaw, -0.26, 'hold armed in turf before combat');
+
+  applyChargerCombat(brain, { match: { mode: 'turf', time: 110 } }, pencil, 1 / 60, makeMove(), {
+    dist: 10, range: 24, dx: 0, dz: 10, enemyVisible: true, aimed: true, off: 0.01, inkFrac: 0.8,
+    idealYaw: 0.26, idealPitch: 0, wantYaw: 0.26, wantPitch: 0,
+  });
+  assert.equal(brain._pencilAimHoldYaw, undefined, 'combat entry clears the turf lane hold yaw');
+  assert.equal(brain._pencilAimHoldT, 0, 'combat entry clears the turf lane hold timer');
 });

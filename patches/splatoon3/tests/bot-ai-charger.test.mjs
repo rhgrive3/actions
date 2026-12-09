@@ -553,15 +553,70 @@ test('resets stale per-bot charger state across deaths and netLife respawns', ()
   assert.equal(brain._chargerMicroRefill, true);
 
   // Respawn (netLife increments 1 -> 2) clears stale per-life timers and micro-refill latch
+  brain._pencilAimHoldYaw = -0.26; brain._pencilAimHoldT = 0.2;
   actor.netLife = 2;
   applyChargerTurfPaint(brain, G, actor, 1 / 60, makeMove(), true, 0, 0.35, { pitchReady: true, wantPaintNow: true });
   assert.equal(brain._chargerMicroRefill, false);
   assert.equal(brain._bambooComboT, 0);
   assert.equal(brain._chargerJumpCd, 0);
   assert.equal(brain._weakChargeHold, 0);
+  assert.equal(brain._pencilAimHoldYaw, undefined, 'respawn clears G1 lane hold yaw');
+  assert.equal(brain._pencilAimHoldT, 0, 'respawn clears G1 lane hold timer');
 
-  // Death (alive === false) resets and returns early without mutating intent
-  brain._chargerMicroRefill = true;
+  // Death (alive === false) resets and returns early without mutating intent.
+  // R1 Low-1 / R3 M-1: enumerate EVERY field resetChargerLifeState owns (not a
+  // sample) so a newly added per-life field cannot silently skip the reset.
+  const LIFE_FIELDS = [
+    ['_chargerMicroRefill', true, false],
+    ['_bambooComboT', 0.6, 0],
+    ['_chargerJumpCd', 1.0, 0],
+    ['_weakChargeHold', 0.4, 0],
+    ['_chargerFlankSmooth', 'stale', undefined],
+    ['_chargerSmoothStrafe', 'stale', undefined],
+    ['_chargerPencilDir', 'stale', undefined],
+    ['_chargerSweepPos', 'stale', undefined],
+    ['_chargerSweepDir', 'stale', undefined],
+    ['_chargerLastNorm', 'stale', undefined],
+    ['_chargerTargetYaw', 9, undefined],
+    ['_chargerTargetLen', 9, 0],
+    ['_chargerScanT', 123, -9],
+    ['_chargerScanX', 9, 0],
+    ['_chargerScanZ', 9, 0],
+    ['_chargerRecentYaw0', 9, undefined],
+    ['_chargerRecentYaw1', 9, undefined],
+    ['_chargerRecentYaws', [0.1, 0.2], undefined],
+    ['_chargerDropGroundY', 999, NaN],
+    ['_chargerScanParity', 1, 0],
+    ['_chargerRecentX', 9, 0],
+    ['_chargerRecentZ', 9, 0],
+    ['_chargerStepT', 9, 0],
+    ['_chargerStepSign', -1, 1],
+    ['_chargerFullHoldT', 9, 0],
+    ['_pencilQueueLen', 9, 0],
+    ['_pencilQueueIdx', 9, 0],
+    ['_pencilLastRounds', 3, undefined],
+    ['_pencilRoundArmed', true, false],
+    ['_pencilCombatHoldT', 9, 0],
+    ['_pencilCombatPaintPoint', { x: 1, y: 2, z: 3 }, null],
+    ['_pencilCombatDischarged', true, false],
+    ['_chargerActiveTargetCharge', 9, undefined],
+    ['_chargerReleasing', true, false],
+    ['_chargerReleasingYaw', 9, undefined],
+    ['_chargerFinishT', 9, 0],
+    ['_chargerSecondYaw', 9, undefined],
+    ['_chargerSecondLen', 9, 0],
+    ['_chargerCorridorBlocked', true, false],
+    ['_chargerTargetGroundY', 9, undefined],
+    ['_chargerTargetSampleD', 9, 0],
+    ['_chargerTargetSampleYaw', 9, undefined],
+    ['_chargerAimWaitT', 9, 0],
+    ['_pencilBridgeCd', 9, 0],
+    ['_chargerAltToggle', 1, 0],
+    ['_chargerWideScan', true, false],
+    ['_pencilAimHoldYaw', -0.26, undefined],
+    ['_pencilAimHoldT', 0.2, 0],
+  ];
+  for (const [field, stale] of LIFE_FIELDS) brain[field] = stale;
   actor.alive = false;
   actor.intent.fire = false;
   actor.intent.squid = false;
@@ -571,6 +626,10 @@ test('resets stale per-bot charger state across deaths and netLife respawns', ()
   });
   assert.equal(brain._chargerMicroRefill, false);
   assert.equal(actor.intent.fire, false);
+  for (const [field, , expected] of LIFE_FIELDS) {
+    if (Number.isNaN(expected)) assert.ok(Number.isNaN(brain[field]), `${field} resets to NaN`);
+    else assert.equal(brain[field], expected, `${field} resets on death`);
+  }
 });
 
 test('Charge Keep continues across frames when stored in s3Stored or catalogState.stored', () => {

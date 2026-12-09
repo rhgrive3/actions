@@ -399,6 +399,8 @@ function resetChargerLifeState(brain) {
   brain._pencilCombatHoldT = 0;
   brain._pencilCombatPaintPoint = null;
   brain._pencilCombatDischarged = false;
+  brain._pencilAimHoldYaw = undefined;
+  brain._pencilAimHoldT = 0;
   brain._chargerActiveTargetCharge = undefined;
   brain._chargerReleasing = false;
   brain._chargerReleasingYaw = undefined;
@@ -1758,6 +1760,11 @@ export function applyChargerCombat(brain, G, actor, dt, move, ctx) {
   const wr = actor?.weaponRunner;
   if (!brain || !it || !wr || !ctx) return null;
   syncChargerLifeState(brain, actor);
+  // R3 M-1: the G1 lane hold is turf-aim state whose timer only advances inside
+  // the turf block. Entering combat abandons it so a stale hold cannot delay
+  // the first paint shot after combat (death/life resets clear it as well).
+  brain._pencilAimHoldYaw = undefined;
+  brain._pencilAimHoldT = 0;
   if (actor.alive === false || actor.superJumpState || !specialAllowsMain(actor) || actor.climbing) return null;
   if (it.sub || it.special) {
     it.fire = false;
