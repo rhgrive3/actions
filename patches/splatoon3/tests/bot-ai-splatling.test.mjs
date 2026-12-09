@@ -947,6 +947,65 @@ test('D4 Combat: Heavy Edit (s3-spinner-hypershort) undoes 0.45x double-slowdown
   }
 });
 
+test('p4-pre-m1 L-2: splatling aimingSub=true yields fire and preserves pending sub (hyper & hypershort)', () => {
+  const G = { match: { mode: 'turf', time: 80 }, time: 30 };
+  for (const [weaponId, sourceMainActor, sub] of [
+    ['s3-spinner-hyper', 'WeaponSpinnerHyper', 'autobomb'],
+    ['s3-spinner-hypershort', 'WeaponSpinnerHyperShort', 'curling'],
+  ]) {
+    const ctx = {
+      dist: 12, range: 17, dx: 0, dz: 12,
+      enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.80,
+    };
+    // A. aimingSub=true while charging, no sub pending (m1 L-2 repro):
+    //    bot yields the tick — fire cleared, null return, pending flags untouched.
+    const brainA = { react: 0, strafeS: 0.5, t: 2.0, _bombAim: false };
+    const actorA = makeActor({
+      id: 9101,
+      weapon: { id: weaponId, sourceMainActor, range: 17, sub },
+      wr: { charging: true, streaming: false, charge: 0.70, cooldown: 0, aimingSub: true },
+    });
+    actorA.intent.fire = true;
+    actorA.intent.sub = false;
+    const resA = applySplatlingCombat(brainA, G, actorA, 1 / 60, makeMove(0, 1), ctx);
+    assert.equal(resA, null, `${weaponId} aimingSub=true returns null`);
+    assert.equal(actorA.intent.fire, false, `${weaponId} aimingSub=true clears fire`);
+    assert.equal(actorA.intent.sub, false, `${weaponId} aimingSub=true leaves it.sub unchanged`);
+    assert.equal(brainA._bombAim, false, `${weaponId} aimingSub=true leaves _bombAim unchanged`);
+
+    // B. aimingSub=true with sub pending: NOT suppressed (native sub aim owns the tick),
+    //    in direct contrast to the aimingSub=false suppression covered by the Phase 4 R1 test.
+    const brainB = { react: 0, strafeS: 0.5, t: 2.0, _bombAim: true, _releaseBomb: true };
+    const actorB = makeActor({
+      id: 9102,
+      weapon: { id: weaponId, sourceMainActor, range: 17, sub },
+      wr: { charging: true, streaming: false, charge: 0.70, cooldown: 0, aimingSub: true },
+    });
+    actorB.intent.fire = true;
+    actorB.intent.sub = true;
+    const resB = applySplatlingCombat(brainB, G, actorB, 1 / 60, makeMove(0, 1), ctx);
+    assert.equal(resB, null, `${weaponId} aimingSub=true with pending sub returns null`);
+    assert.equal(actorB.intent.fire, false, `${weaponId} aimingSub=true yields fire even with sub pending`);
+    assert.equal(actorB.intent.sub, true, `${weaponId} aimingSub=true must not suppress pending sub`);
+    assert.equal(brainB._bombAim, true, `${weaponId} aimingSub=true leaves _bombAim for native sub aim`);
+    assert.equal(brainB._releaseBomb, true, `${weaponId} aimingSub=true leaves _releaseBomb unchanged`);
+
+    // C. Control: identical setup with aimingSub=false DOES suppress (pins the branch difference).
+    const brainC = { react: 0, strafeS: 0.5, t: 2.0, _bombAim: true, _releaseBomb: true };
+    const actorC = makeActor({
+      id: 9103,
+      weapon: { id: weaponId, sourceMainActor, range: 17, sub },
+      wr: { charging: true, streaming: false, charge: 0.70, cooldown: 0, aimingSub: false },
+    });
+    actorC.intent.fire = true;
+    actorC.intent.sub = true;
+    applySplatlingCombat(brainC, G, actorC, 1 / 60, makeMove(0, 1), ctx);
+    assert.equal(actorC.intent.sub, false, `${weaponId} control aimingSub=false suppresses it.sub`);
+    assert.equal(brainC._bombAim, false, `${weaponId} control aimingSub=false clears _bombAim`);
+    assert.equal(brainC._releaseBomb, false, `${weaponId} control aimingSub=false clears _releaseBomb`);
+  }
+});
+
 test('Phase 4 R1: botWeakWeaponCombat _bombAim sub-suppression, stuck strafe cut, baseYaw bounce clamp, and Heavy Edit under-fire counter-fire', () => {
   const G = { match: { mode: 'turf', time: 80 }, time: 30 };
 
