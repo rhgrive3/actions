@@ -130,7 +130,7 @@ export const SOURCE_SITE_REFERENCES = Object.freeze([
     "target": "patches/splatoon3/runtime/bot-charger-targets.mjs",
     "inputKey": "patch/runtime/bot-charger-targets.mjs",
     "sourceInputKey": "upstream/src/game/bots.js",
-    "sourceSha256": "034f511419433b48c61d574b19b04919c516c442e39e7634df322634f363d07b",
+    "sourceSha256": "a2de380905939835316275d01e8b0da3e57bb6021c250759e379a5e62d2bb145",
     "targetSha256": "ab8b659eb71373ee1031a3a1a26ca22345038fffd03e1fe385e594739773ed0b"
   }
 ]);
