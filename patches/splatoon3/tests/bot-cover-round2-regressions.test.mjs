@@ -83,7 +83,7 @@ test('R2-3 & R2-4: botCoverTailFireGuard skips ranked objective mode, checks aim
   // 3) mode === 'fight' aiming at occluded target on grate / non-own ink: cancels fire WITHOUT squid dip
   const fightBrain = { mode: 'fight', aimYaw: 0, aimPitch: 0, _perception: snap };
   const itGrate = { fire: true, squid: false };
-  botCoverTailFireGuard(fightBrain, G, actor, itGrate, 10);
+  botCoverTailFireGuard(fightBrain, G, actor, itGrate, 10, 0.25);
   assert.equal(itGrate.fire, false);
   assert.equal(itGrate.squid, false, 'must not force squid dip on grate or non-own ink');
 
@@ -91,7 +91,7 @@ test('R2-3 & R2-4: botCoverTailFireGuard skips ranked objective mode, checks aim
   actor.groundTeam = 1;
   actor.ground.grate = false;
   const itOwn = { fire: true, squid: false };
-  botCoverTailFireGuard(fightBrain, G, actor, itOwn, 10);
+  botCoverTailFireGuard(fightBrain, G, actor, itOwn, 10, 0.25);
   assert.equal(itOwn.fire, false);
   assert.equal(itOwn.squid, true);
 });

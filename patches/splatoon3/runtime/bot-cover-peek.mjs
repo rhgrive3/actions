@@ -97,7 +97,7 @@ function isChargeWeaponProfile(profile, actor) {
   if (profile?.isChargeWeapon) return true;
   if (Number.isFinite(profile?.chargeDurationSec) && profile.chargeDurationSec >= 0.45) return true;
   const fam = profile?.family || actor?.weapon?.behaviorKind || actor?.weapon?.kind;
-  return fam === 'charger' || fam === 'splatling' || fam === 'stringer';
+  return fam === 'charger' || fam === 'splatling';
 }
 
 function burstWindowForProfile(profile, actor) {
@@ -471,6 +471,14 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
   const inkFrac = (Number.isFinite(actor.ink) ? actor.ink : inkMax) / inkMax;
   const lastDmg = Number.isFinite(actor.lastDamage) ? actor.lastDamage : 99;
   const dist = Math.hypot(threatPos.x - actor.pos.x, threatPos.z - actor.pos.z);
+  const dyThreat = threatPos.y - actor.pos.y;
+  const sameFloorCqb = dist < 5.0 && Math.abs(dyThreat) < 0.85;
+  const effRange = Number.isFinite(profile?.effectiveRange) && profile.effectiveRange > 0 ? profile.effectiveRange : 14;
+  const isBrellaShield = Boolean(profile?.family === 'brella' && (wr?.catalogState?.canopyOpen || wr?.catalogState?.pending));
+  if (isBrellaShield || (st.state === 'OPEN' && dist > effRange * 1.08)) {
+    if (st.state !== 'OPEN') resetToOpen(st);
+    return st;
+  }
 
   const muzzleClear = snap.muzzleClear !== false;
   const aimClips = Boolean(snap.aimRayClipsWall);
@@ -497,7 +505,7 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
     // Never break open LOS on first sighting: only duck from OPEN when LOS is already broken
     // or when HP/ink are critically low. Normal peek-shoot-hide cycles flow via PEEK_OUT -> SHOOT -> HIDE.
     const wantPreChargeHide = isCharge && !charging && !snap.visible && dist > 6.5 && inkFrac >= 0.25;
-    const wantRecoveryHide = !isLobOrBrawl && (
+    const wantRecoveryHide = !isLobOrBrawl && !sameFloorCqb && (
       !snap.visible
         ? (hpFrac < 0.60 || inkFrac < 0.28)
         : ((hpFrac < 0.38 && lastDmg < 0.45) || inkFrac < 0.14)
@@ -545,7 +553,7 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
         st.suppressFire = true;
       }
       // Only enter PEEK_OUT when muzzle->target is genuinely occluded (not transient aim-ray clip).
-      if (needPeekOut) {
+      if (needPeekOut && !sameFloorCqb) {
         const blk = st.occluderBlock;
         if (blk >= 0 && selectPeekEdge(st, G, actor, threatPos, blk, st.edgeSide, opts)) {
           st.state = 'PEEK_OUT';
@@ -658,11 +666,14 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
     }
   } else if (st.state === 'SHOOT') {
     st.lockT = 0;
-    const needDuck =
-      st.stateT >= st.burstWindow ||
+    const isStreaming = Boolean(wr?.streaming);
+    const effectiveBurst = (hpFrac >= 0.78 && lastDmg >= 0.6 && !isCharge) ? Math.max(st.burstWindow, 0.95) : st.burstWindow;
+    const needDuck = !isStreaming && (
+      (!sameFloorCqb && st.stateT >= effectiveBurst) ||
       justReleasedCharge ||
-      inkFrac < 0.24 ||
-      (hpFrac < 0.55 && lastDmg < 0.35);
+      inkFrac < 0.22 ||
+      (!sameFloorCqb && hpFrac < 0.55 && lastDmg < 0.35)
+    );
 
     if (needDuck) {
       let haveHide = st.hasHide;

@@ -570,7 +570,7 @@ const _liveHit = {
  * Runs ONLY when a direct-fire bot actually intends to shoot (it.fire === true),
  * preventing both noLos wall-shooting and corner-clipping with ~0.004 ms/tick total cost.
  */
-export function checkLiveMuzzleWallClip(G, actor, brain, weapon, distToTarget, snap) {
+export function checkLiveMuzzleWallClip(G, actor, brain, weapon, distToTarget, snap, mutateSnap = true, skipEarlyLedgeLip = false) {
   const physics = G?.physics;
   if (!physics || typeof physics.segment !== 'function' || !actor?.pos) return false;
   const w = weapon || actor.weapon;
@@ -602,9 +602,9 @@ export function checkLiveMuzzleWallClip(G, actor, brain, weapon, distToTarget, s
 
   const ny = isFiniteVec(res.normal) ? Math.abs(res.normal.y) : 0;
   const floorRefY = isFiniteVec(snap?.pos) ? Math.min(actor.pos.y, snap.pos.y) : actor.pos.y;
-  const earlyLedgeLip = res.dist < checkDist - 0.5 && isFiniteVec(res.point) && res.point.y > floorRefY + 0.15;
+  const earlyLedgeLip = !skipEarlyLedgeLip && res.dist < checkDist - 0.5 && isFiniteVec(res.point) && res.point.y > floorRefY + 0.15;
   const blocked = ny < WALL_NORMAL_Y_MAX || earlyLedgeLip || Boolean(snap && !snap.visible);
-  if (blocked && snap) {
+  if (blocked && snap && mutateSnap) {
     if (ny < WALL_NORMAL_Y_MAX) snap.aimRayClipsWall = true;
     if (Number.isInteger(res.block) && res.block >= 0) {
       snap.occluderBlock = res.block;

@@ -37,6 +37,16 @@ export function adaptBotCoverCombat(rel, code, replaceOnce) {
     'bot cover post-combat hook'
   );
 
+  // 3b. Detect botApplyTurfCombatPaint floor/path/buzzer paint intent without touching bot-turf-paint.mjs (#2090/#2092)
+  code = replaceOnce(
+    code,
+    '        wantPitch = botApplyTurfCombatPaint(this, G, a, dt, move, wantMove, wantYaw, wantPitch, dist, range, inkFrac);\n',
+    '        const _preCpFire = Boolean(it.fire), _preCpPitch = wantPitch;\n' +
+    '        wantPitch = botApplyTurfCombatPaint(this, G, a, dt, move, wantMove, wantYaw, wantPitch, dist, range, inkFrac);\n' +
+    '        this._combatPaintIntent = (!_preCpFire && Boolean(it.fire)) || (Boolean(a.weaponRunner?.charging) && !it.fire && wantPitch < _preCpPitch - 1e-4);\n',
+    'bot cover combat paint intent capture'
+  );
+
   // 4. Retreat ink discipline: only hold squid during retreat when standing on own ink
   code = replaceOnce(
     code,

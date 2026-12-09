@@ -139,13 +139,13 @@ test('R3-5: Splatling streaming wall-cancel skips squid dip on enemy ink (ground
   const brain = { mode: 'fight', aimYaw: 0, aimPitch: 0, _perception: snap };
 
   const itEnemy = { fire: true, squid: false };
-  botCoverTailFireGuard(brain, G, actor, itEnemy, 10);
+  botCoverTailFireGuard(brain, G, actor, itEnemy, 10, 0.25);
   assert.equal(itEnemy.fire, false);
   assert.equal(itEnemy.squid, false, 'must not force squid dip on enemy ink');
 
   actor.groundTeam = 0; // neutral solid ground
   const itNeutral = { fire: true, squid: false };
-  botCoverTailFireGuard(brain, G, actor, itNeutral, 10);
+  botCoverTailFireGuard(brain, G, actor, itNeutral, 10, 0.25);
   assert.equal(itNeutral.fire, false);
   assert.equal(itNeutral.squid, true, 'neutral non-grate ground safely cancels splatling wall stream');
 });

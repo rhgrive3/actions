@@ -527,7 +527,8 @@ export function applyAntiJitterDamping(brain, dt, move, snap, actor, wallAdjuste
   const coverJustTransitioned = Boolean(
     cs?.justTransitioned || (cs && cs.state !== 'OPEN' && Number.isFinite(cs.stateT) && cs.stateT <= dt * 1.5)
   );
-  if (wallAdjusted || (brain._wallHoldT || 0) > 0 || cs?.justTransitioned || (coverJustTransitioned && st.dwellT >= 0.35)) {
+  const evadingFire = Boolean((Number.isFinite(actor?.lastDamage) && actor.lastDamage < 0.20) || actor?.intent?.jump);
+  if (wallAdjusted || evadingFire || (brain._wallHoldT || 0) > 0 || cs?.justTransitioned || (coverJustTransitioned && st.dwellT >= 0.35)) {
     st.hasPrev = true;
     st.dirX = nx;
     st.dirZ = nz;
