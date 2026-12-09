@@ -709,7 +709,11 @@ export function clusterPairedBootstrap(
     const deltaTurfPct = { mean: pctDist.mean, ciLow: pctDist.ciLow, ciHigh: pctDist.ciHigh };
     const kdDist = summarizeBootstrapDist(bw.kd, obs.deltaKdSumRatio);
     const deltaKdSumRatio = { mean: kdDist.mean, ciLow: kdDist.ciLow, ciHigh: kdDist.ciHigh };
-    const winDist = Number.isFinite(obs.deltaWinRate) ? summarizeBootstrapDist(bw.win, obs.deltaWinRate) : {mean:null,ciLow:null,ciHigh:null,significantNegative:false};
+    const winBlockCount = pairedBlocks.filter(blk => (blk.base.byWeapon.get(wid)?.winCount ?? 0) > 0 && (blk.cand.byWeapon.get(wid)?.winCount ?? 0) > 0).length;
+    const winDist = Number.isFinite(obs.deltaWinRate) && winBlockCount >= 16
+      ? summarizeBootstrapDist(bw.win, obs.deltaWinRate)
+      : {mean:obs.deltaWinRate,ciLow:null,ciHigh:null,significantNegative:false};
+    const winSampleAdequacy = {blockCount:winBlockCount,inconclusive:winBlockCount < 16};
     const deltaWinRate = { mean: winDist.mean, ciLow: winDist.ciLow, ciHigh: winDist.ciHigh };
 
     // Sample adequacy (block-level paired difference variance and MDE at 80% power)
@@ -739,6 +743,7 @@ export function clusterPairedBootstrap(
       deltaTurfPct,
       deltaKdSumRatio,
       deltaWinRate,
+      winSampleAdequacy,
       sampleAdequacy: {
         blockCount: K,
         cvD: round4(cvD),
