@@ -36,7 +36,7 @@ const _WATER_DIRS = [
   [0.7071, 0.7071], [-0.7071, 0.7071], [0.7071, -0.7071], [-0.7071, -0.7071],
 ];
 
-function getWaterRiskMask(nav, level) {
+function getWaterRiskMask(nav, level, fallDeathY = -1.45) {
   if (!nav?.nodes?.length || !level || typeof level.groundHeight !== 'function') return null;
   let mask = _waterRiskCache.get(nav);
   if (mask && mask.length === nav.nodes.length) return mask;
@@ -47,19 +47,18 @@ function getWaterRiskMask(nav, level) {
     if (valid && !valid[i]) continue;
     const n = nodes[i];
     if (!n) continue;
-    const deg = n.nb ? n.nb.length : 0;
-    let risk = deg <= 4 ? 2 : (deg <= 5 ? 1 : 0);
-    if (risk < 2) {
-      for (let d = 0; d < 8; d++) {
-        const dx = _WATER_DIRS[d][0];
-        const dz = _WATER_DIRS[d][1];
-        if (level.groundHeight(n.x + dx * 1.25, n.z + dz * 1.25, n.y + 0.6) === -Infinity) {
-          risk = 2;
-          break;
-        }
-        if (risk < 1 && level.groundHeight(n.x + dx * 2.1, n.z + dz * 2.1, n.y + 0.6) === -Infinity) {
-          risk = 1;
-        }
+    let risk = 0;
+    for (let d = 0; d < 8; d++) {
+      const dx = _WATER_DIRS[d][0];
+      const dz = _WATER_DIRS[d][1];
+      const gyNear = level.groundHeight(n.x + dx * 1.25, n.z + dz * 1.25, n.y + 0.6);
+      if (gyNear === -Infinity || gyNear < fallDeathY) {
+        risk = 2;
+        break;
+      }
+      if (risk < 1) {
+        const gyFar = level.groundHeight(n.x + dx * 2.1, n.z + dz * 2.1, n.y + 0.6);
+        if (gyFar === -Infinity || gyFar < fallDeathY) risk = 1;
       }
     }
     mask[i] = risk;
@@ -115,7 +114,14 @@ function resolveRole(actor, action, teamPlan) {
   return 'flank';
 }
 
-function computeUrgency(engine, action, straightDist, teamPlan, opts) {
+function actorKeyOf(actor) {
+  if (!actor) return null;
+  if (typeof actor.id === 'string' && actor.id.length) return actor.id;
+  if (Number.isInteger(actor.team) && Number.isInteger(actor.slot)) return `${actor.team}:${actor.slot}`;
+  return null;
+}
+
+function computeUrgency(engine, action, straightDist, teamPlan, opts, actor = null) {
   if (Number.isFinite(opts?.urgency)) return Math.max(0, Math.min(1, opts.urgency));
   let u = 0;
   if (teamPlan?.focusMode === true) u = Math.max(u, 0.90);
@@ -128,6 +134,12 @@ function computeUrgency(engine, action, straightDist, teamPlan, opts) {
     else if (minCount <= 30) u = Math.max(u, 0.55);
   }
   if (engine?.mode === 'clams' && (action === 'throw' || action === 'carry')) {
+    const invs = engine.rule?.state?.inventories;
+    const aid = actorKeyOf(actor);
+    if (invs && aid && invs[aid]?.power === true) {
+      // Power Clam holder is publicly visible and must score immediately via shortest route.
+      u = Math.max(u, 0.90);
+    }
     const baskets = engine.rule?.state?.baskets;
     if (Array.isArray(baskets)) {
       for (let bi = 0; bi < baskets.length; bi++) {
@@ -425,7 +437,7 @@ function selectBestPreScoredAnchor(
   const slotPrefLeft = (finite(actor.slot, 0) % 2) === 0;
 
   const candidates = [];
-  const offsets = dist < 24 ? [6, 10, 14] : [8, 13, 18];
+  const offsets = dist < 24 ? [7, 12] : [9, 15];
 
   for (const side of ['left', 'right']) {
     const sign = side === 'left' ? 1 : -1;
@@ -481,7 +493,8 @@ function selectBestPreScoredAnchor(
         const vid = nav.nearest(_probePos, 3.2);
         if (vid < 0 || !nav.valid?.[vid]) continue;
         if (mainSccMask && mainSccMask[vid] !== 1) continue;
-        if (waterRisk && waterRisk[vid] >= 2) continue;
+        const wRisk = waterRisk ? waterRisk[vid] : 0;
+        if (wRisk >= 2) continue;
         const vn = nodes[vid];
         if (!vn || (vn.zone >= 0 && vn.zone !== team)) continue;
         if (vn.y < midNode.y + 0.8) continue;
@@ -493,7 +506,8 @@ function selectBestPreScoredAnchor(
         const allyHits = chordAllyHits(s.x, s.z, vn.x, vn.z, g.x, g.z, allyCells);
         const thRisk = pointThreatRisk(vn.x, vn.y, vn.z, threats);
         const hintBonus = laneHint === 'high' ? -3.5 : 0;
-        const preScore = geomRatio * 10 + allyHits * 4.0 + thRisk * 5.5 - 3.5 + hintBonus;
+        const waterEdgePen = wRisk === 1 ? 6.5 : 0;
+        const preScore = geomRatio * 10 + allyHits * 4.0 + thRisk * 5.5 - 3.5 + hintBonus + waterEdgePen;
         if (!bestHigh || preScore < bestHigh.preScore) {
           bestHigh = { id: vid, kind: 'high', preScore, climbLeg: null };
         }
@@ -504,7 +518,9 @@ function selectBestPreScoredAnchor(
 
   // Optional external prebaked wall-climb shortcut candidate (from Agent 3).
   // Skip optional climb detours on rapid clam collect/throw (p0 === null rescue still applies).
-  if (typeof opts.findClimbCandidate === 'function' && opts._action !== 'collect' && opts._action !== 'throw') {
+  const skipOptionalClimb = opts._action === 'collect' || opts._action === 'throw'
+    || (opts._mode === 'clams' && opts._action === 'carry');
+  if (typeof opts.findClimbCandidate === 'function' && !skipOptionalClimb) {
     const climb = opts.findClimbCandidate(brain, startId, goalId, nav, opts);
     if (climb && Number.isInteger(climb.lowerId) && Number.isInteger(climb.upperId)
       && nav.valid?.[climb.lowerId] && nav.valid?.[climb.upperId]) {
@@ -515,7 +531,7 @@ function selectBestPreScoredAnchor(
         if (geomRatio <= MAX_GEOM_DETOUR_RATIO) {
           const allyHits = chordAllyHits(s.x, s.z, ln.x, ln.z, g.x, g.z, allyCells);
           const thRisk = pointThreatRisk(un.x, un.y, un.z, threats);
-          const preScore = geomRatio * 10 + allyHits * 4.0 + thRisk * 5.5 - 2.0;
+          const preScore = geomRatio * 10 + allyHits * 4.0 + thRisk * 5.5 - 0.8;
           candidates.push({ id: climb.lowerId, kind: 'climb', preScore, climbLeg: climb });
         }
       }
@@ -644,13 +660,14 @@ function scoreCandidatePath(
   let waterPenalty = 0;
   const wMask = getWaterRiskMask(nav, G?.level);
   if (wMask && len >= 3) {
-    const stride = Math.max(1, Math.floor(len / 8));
-    let rSum = 0, rCnt = 0;
-    for (let i = 1; i < len; i += stride) {
-      rSum += wMask[path[i]] || 0;
-      rCnt++;
+    let rSum = 0, cliffHits = 0;
+    for (let i = 1; i < len; i++) {
+      const r = wMask[path[i]] || 0;
+      rSum += r;
+      if (r >= 2) cliffHits++;
     }
-    if (rCnt > 0) waterPenalty = (rSum / rCnt) * baseCost * 0.45;
+    const rCnt = len - 1;
+    waterPenalty = (rSum / rCnt) * baseCost * 0.45 + Math.min(cliffHits, 4) * Math.max(1.5, baseCost * 0.08);
   }
 
   return wTime * (pathCost * paintFactor)
@@ -671,7 +688,8 @@ function commitRoute(brain, path, goalId, targetPt, isAltRoute, routeKind, climb
   brain._rankedAltRoute = !!isAltRoute;
   brain._rankedRouteKind = routeKind;
   brain._rankedClimbLeg = climbLeg || null;
-  brain._rankedRouteHoldUntil = nowT + ROUTE_HOLD_SECONDS;
+  const holdSec = (action === 'collect' || action === 'pass') ? 0.6 : ROUTE_HOLD_SECONDS;
+  brain._rankedRouteHoldUntil = nowT + holdSec;
   brain._rankedRouteAction = action;
   if (!brain._rankedRouteGoalPos) {
     brain._rankedRouteGoalPos = { x: targetPt.x, y: targetPt.y, z: targetPt.z };
@@ -713,9 +731,10 @@ export function selectRankedRoute(brain, target, goal, engine, frame, G, opts = 
   const nowT = nowTime(brain, G);
 
   const straightDist = Math.hypot(targetPt.x - actor.pos.x, targetPt.z - actor.pos.z);
-  const urgency = computeUrgency(engine, action, straightDist, teamPlan, opts);
+  const urgency = computeUrgency(engine, action, straightDist, teamPlan, opts, actor);
+  const routeActionKey = (action === 'throw' && goal?.pass === true) ? 'pass' : action;
 
-  // Hysteresis fast-hold: while inside the 1.8s hold window, if the current path
+  // Hysteresis fast-hold: while inside the hold window, if the current path
   // is still valid, progressing, and aimed near the same target, keep it without
   // oscillating or spending extra A* budget.
   const isHolding = Number.isFinite(brain._rankedRouteHoldUntil) && nowT < brain._rankedRouteHoldUntil;
@@ -723,9 +742,9 @@ export function selectRankedRoute(brain, target, goal, engine, frame, G, opts = 
   const prevGoal = brain._rankedRouteGoalPos;
   const goalMoved = prevGoal ? Math.hypot(targetPt.x - prevGoal.x, targetPt.z - prevGoal.z) : Infinity;
 
-  const holdMoveLimit = action === 'collect' ? 1.2 : HOLD_GOAL_MOVE_LIMIT;
-  const holdNoProgLimit = action === 'collect' ? 0.35 : 0.6;
-  if (heldPathAllowed && isHolding && brain._rankedRouteAction === action && urgency < URGENCY_CUTOFF && goalMoved < holdMoveLimit
+  const holdMoveLimit = (routeActionKey === 'collect' || routeActionKey === 'pass') ? 0.8 : HOLD_GOAL_MOVE_LIMIT;
+  const holdNoProgLimit = (routeActionKey === 'collect' || routeActionKey === 'pass') ? 0.35 : 0.6;
+  if (heldPathAllowed && isHolding && brain._rankedRouteAction === routeActionKey && urgency < URGENCY_CUTOFF && goalMoved < holdMoveLimit
     && Array.isArray(brain.path) && brain.path.length >= 2
     && (!brain._rankedPathRef || brain.path === brain._rankedPathRef)
     && brain.pi < brain.path.length && finite(brain.noProg, 0) < holdNoProgLimit) {
@@ -756,7 +775,7 @@ export function selectRankedRoute(brain, target, goal, engine, frame, G, opts = 
             if (merged[i] === climb.lowerId && merged[i + 1] === climb.upperId) { joinIdx = i; break; }
           }
           if (joinIdx >= 0) {
-            commitRoute(brain, merged, goalId, targetPt, true, 'climb', { edge: climb, upperIndex: joinIdx + 1 }, nowT, action);
+            commitRoute(brain, merged, goalId, targetPt, true, 'climb', { edge: climb, upperIndex: joinIdx + 1 }, nowT, routeActionKey);
             return true;
           }
         }
@@ -767,10 +786,10 @@ export function selectRankedRoute(brain, target, goal, engine, frame, G, opts = 
 
   const baseCost = computePathCost(nav, p0);
 
-  // Short-circuit: short distance (18m for rapid clam collect) or high urgency takes pure shortest P0 (0 extra A*).
-  const distCutoff = action === 'collect' ? 18.0 : SHORT_DIST_CUTOFF;
+  // Short-circuit: short distance (24m for rapid clam collect) or high urgency takes pure shortest P0 (0 extra A*).
+  const distCutoff = action === 'collect' ? 24.0 : SHORT_DIST_CUTOFF;
   if (straightDist < distCutoff || baseCost < SHORT_COST_CUTOFF || urgency >= URGENCY_CUTOFF) {
-    commitRoute(brain, p0, goalId, targetPt, false, 'shortest', null, nowT, action);
+    commitRoute(brain, p0, goalId, targetPt, false, 'shortest', null, nowT, routeActionKey);
     return true;
   }
 
@@ -781,20 +800,20 @@ export function selectRankedRoute(brain, target, goal, engine, frame, G, opts = 
   const role = resolveRole(actor, action, teamPlan);
 
   // O(1) Pre-scored K=2 anchor selection (with cached water-edge risk mask).
-  const anchorOpts = { ...opts, _waterRisk: getWaterRiskMask(nav, G?.level), _action: action };
+  const anchorOpts = { ...opts, _waterRisk: getWaterRiskMask(nav, G?.level), _action: action, _mode: engine?.mode || null };
   const anchor = selectBestPreScoredAnchor(
     brain, actor, startId, goalId, p0, nav,
     allyCells, threats, role, weaponRange, teamPlan, anchorOpts
   );
 
   if (!anchor) {
-    commitRoute(brain, p0, goalId, targetPt, false, 'shortest', null, nowT, action);
+    commitRoute(brain, p0, goalId, targetPt, false, 'shortest', null, nowT, routeActionKey);
     return true;
   }
 
   // Global per-tick A* budget gate before issuing the 2 additional A* calls.
   if (typeof opts.consumeBudget === 'function' && !opts.consumeBudget(G, 2, actor.team)) {
-    commitRoute(brain, p0, goalId, targetPt, false, 'shortest', null, nowT, action);
+    commitRoute(brain, p0, goalId, targetPt, false, 'shortest', null, nowT, routeActionKey);
     return true;
   }
 
@@ -835,7 +854,7 @@ export function selectRankedRoute(brain, target, goal, engine, frame, G, opts = 
   // Validate detour bound & topological independence from P0.
   if (!altPath || altPath.length < 2 || altCost / Math.max(baseCost, 1e-3) > MAX_DETOUR_RATIO
     || edgeJaccard(p0, altPath) > MAX_EDGE_JACCARD) {
-    commitRoute(brain, p0, goalId, targetPt, false, 'shortest', null, nowT, action);
+    commitRoute(brain, p0, goalId, targetPt, false, 'shortest', null, nowT, routeActionKey);
     return true;
   }
 
@@ -854,11 +873,11 @@ export function selectRankedRoute(brain, target, goal, engine, frame, G, opts = 
   );
 
   // Adopt alternative route cleanly without double-stacking hysteresis bonus + ratio.
-  const adoptRatio = (isHolding && holdKind === 'shortest') ? 0.94 : 0.99;
+  const adoptRatio = (isHolding && holdKind === 'shortest') ? ALT_IMPROVEMENT_RATIO : 0.92;
   if (altScore <= p0Score * adoptRatio) {
-    commitRoute(brain, altPath, goalId, targetPt, true, anchor.kind, resolvedClimbLeg, nowT, action);
+    commitRoute(brain, altPath, goalId, targetPt, true, anchor.kind, resolvedClimbLeg, nowT, routeActionKey);
   } else {
-    commitRoute(brain, p0, goalId, targetPt, false, 'shortest', null, nowT, action);
+    commitRoute(brain, p0, goalId, targetPt, false, 'shortest', null, nowT, routeActionKey);
   }
   return true;
 }

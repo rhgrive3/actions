@@ -15,6 +15,7 @@ import {
   computeTowerPoleOrbit,
   isDropEdgeProgressSafe,
   guardWaterEdgeVelocity,
+  isLedgeJumpSafe,
 } from '../runtime/ranked/nav-reachability.mjs';
 
 const ALL_STAGES = ['tidewater', 'kelpline', 'halyard', 'cargo', 'scorch'];
@@ -255,4 +256,51 @@ test('guardWaterEdgeVelocity brakes high-speed squid inertia sliding toward wate
   assert.equal(braked, true);
   assert.equal(actor.intent.squid, false, 'must exit squid for kid-form braking');
   assert.ok(move.z < -0.5, `must steer inland (-Z) against +Z inertia, got move.z=${move.z}`);
+});
+
+test('isLedgeJumpSafe blocks dualies dodge-roll misfire during firingT window and off-cliff jumps', () => {
+  const level = { groundHeight: (x, z) => (z < -21.2 ? -Infinity : 1.8) };
+  const node = { x: 10.5, y: 2.6, z: -20.5 };
+  const dualiesActor = {
+    pos: { x: 9.6, y: 1.8, z: -20.6 },
+    vel: { x: 0, y: 0, z: 0 },
+    grounded: true,
+    weapon: { kind: 'dualies' },
+    weaponRunner: { firingT: 0.25 },
+    intent: { fire: false, jump: false, squid: false },
+  };
+  assert.equal(isLedgeJumpSafe(dualiesActor, { x: 1, y: 0, z: 0 }, node, level, -1.5), false);
+  dualiesActor.weaponRunner.firingT = 0;
+  assert.equal(isLedgeJumpSafe(dualiesActor, { x: 1, y: 0, z: 0 }, node, level, -1.5), true);
+  // Facing off-cliff (-Z) toward water must be rejected
+  assert.equal(isLedgeJumpSafe(dualiesActor, { x: 0, y: 0, z: -1 }, node, level, -1.5), false);
+});
+
+test('guardWaterEdgeVelocity recovers airborne cliff drift, syncs _rkNavWaterSlowUntil, and respects allowJump', () => {
+  const level = { groundHeight: (x, z) => (z < -10 ? -Infinity : 0) };
+  const move = { x: 0, y: 0, z: -1, set(x, y, z) { this.x = x; this.y = y; this.z = z; } };
+  const brain = { _rkNavWaterSlowUntil: 0 };
+  const airActor = {
+    pos: { x: 0, y: 1.2, z: -9.5 },
+    vel: { x: 0, y: 2.0, z: -2.0 },
+    grounded: false,
+    form: 'squid',
+    intent: { squid: true, jump: false },
+  };
+  const braked = guardWaterEdgeVelocity(airActor, move, level, -1.5, { brain, nowT: 5.0 });
+  assert.equal(braked, true);
+  assert.equal(airActor.intent.squid, false);
+  assert.ok(move.z > 0, 'airborne recovery must steer back toward dry land (+Z)');
+  assert.ok(brain._rkNavWaterSlowUntil >= 5.5, 'must extend _rkNavWaterSlowUntil to avoid re-submerge chatter');
+
+  const jumpActor = {
+    pos: { x: 0, y: 0, z: -8.0 },
+    vel: { x: 0, y: 0, z: -8.0 },
+    grounded: true,
+    form: 'squid',
+    intent: { squid: true, jump: true },
+  };
+  const jMove = { x: 0, y: 0, z: -1, set(x, y, z) { this.x = x; this.y = y; this.z = z; } };
+  guardWaterEdgeVelocity(jumpActor, jMove, level, -1.5, { brain, nowT: 6.0, allowJump: true });
+  assert.equal(jumpActor.intent.jump, true, 'allowJump=true must preserve intentional jump input');
 });

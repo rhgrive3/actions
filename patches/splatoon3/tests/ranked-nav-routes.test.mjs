@@ -440,3 +440,37 @@ test('12. Anti-cheat boundary: 0 < seeTimer <= 1.0 with hasLastSeen never reads 
   const ok = selectRankedRoute(brain, { x: 0, y: 0, z: 20 }, { action: 'paint' }, { mode: 'zones' }, {}, G, { action: 'paint' });
   assert.equal(ok, true);
 });
+
+test('13. Clams Power Clam holder short-circuits to P0 even before barrier opens, and pass goal breaks hold quickly', () => {
+  const nav = makeDiamondNav({ length: 40 });
+  const actor = makeActor({ team: 0, slot: 0, x: 0, y: 0, z: 0 });
+  actor.id = '0:0';
+  const brain = makeBrain(actor, 10.0);
+  const G = { time: 10.0, nav, actors: [actor], level: { groundHeight: () => 0 }, paint: null, physics: null };
+  const engine = {
+    mode: 'clams',
+    time: 90,
+    counts: [100, 100],
+    rule: {
+      state: {
+        baskets: [{ barrierOpen: false, tucked: false }, { barrierOpen: false, tucked: false }],
+        inventories: { '0:0': { power: true, clams: 0 } },
+      },
+    },
+  };
+  nav.resetCalls();
+  const ok = selectRankedRoute(brain, { x: 0, y: 0, z: 40 }, { action: 'throw', pos: [0, 0, 40] }, engine, {}, G, { action: 'throw' });
+  assert.equal(ok, true);
+  assert.equal(brain._rankedAltRoute, false, 'Power Clam holder must take shortest P0');
+  assert.equal(nav.pathCalls, 1, 'Power Clam short-circuit must use 0 extra A* calls');
+
+  // Dynamic pass goal moving by 1.2m must break hold immediately
+  engine.rule.state.inventories['0:0'].power = false;
+  resetRankedRouteState(brain);
+  selectRankedRoute(brain, { x: 0, y: 0, z: 30 }, { action: 'throw', pass: true }, engine, {}, G, { action: 'throw', urgency: 0.2 });
+  nav.resetCalls();
+  G.time = 10.2;
+  brain.t = 10.2;
+  selectRankedRoute(brain, { x: 1.2, y: 0, z: 30 }, { action: 'throw', pass: true }, engine, {}, G, { action: 'throw', urgency: 0.2 });
+  assert.ok(nav.pathCalls >= 1, 'moving pass target (>=0.8m) must repath instead of holding stale path');
+});

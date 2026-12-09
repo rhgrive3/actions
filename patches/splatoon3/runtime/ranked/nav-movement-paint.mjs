@@ -88,7 +88,7 @@ function sampleForwardPaint(brain, actor, G, moveYaw, weaponRange) {
   const invalidated = cache.paint !== paint || cache.team !== actor.team;
 
   if (invalidated || groundChanged || moved || turned || cache.ticks >= PROBE_TICK_INTERVAL || timeDue) {
-    let probeDist = clamp(weaponRange * 0.25, 1.6, 3.0);
+    let probeDist = clamp(weaponRange * 0.42, 3.2, 5.2);
     const navNode = G?.nav?.nodes?.[brain.path?.[brain.pi]];
     if (navNode && Number.isFinite(navNode.x) && Number.isFinite(navNode.z)) {
       const wpDist = Math.hypot(navNode.x - actor.pos.x, navNode.z - actor.pos.z);
@@ -146,7 +146,7 @@ function applyTransitChargeCap(actor, rawFamily) {
   }
 }
 
-function ensureLegalTransitFire(brain, actor, rawFamily, onEnemyInk) {
+function ensureLegalTransitFire(brain, actor, rawFamily, onEnemyInk, offOwnGround = false) {
   const it = actor.intent;
   const wr = actor.weaponRunner;
   if (wr?.s3ReleaseHold || wr?.streaming || wr?.catalogState?.pending) {
@@ -191,7 +191,7 @@ function ensureLegalTransitFire(brain, actor, rawFamily, onEnemyInk) {
     return;
   }
   if (rawFamily === 'roller') {
-    if (onEnemyInk && (wr?.rolling || readyPress(actor))) it.fire = true;
+    if ((onEnemyInk || offOwnGround) && (wr?.rolling || readyPress(actor))) it.fire = true;
     return;
   }
   if (!it.fire && (wr?.cooldown || 0) <= 1e-6) {
@@ -277,7 +277,7 @@ export function applyRankedNavMovementPaint(brain, dt, move, target, goal, engin
   const preOnOwnInk = a.grounded !== false && a.groundTeam === 1 && !a.ground?.grate;
   const preOnEnemyInk = a.grounded !== false && a.groundTeam === 2;
 
-  if (action === 'throw' && horizontal <= 16) {
+  if (action === 'throw' && horizontal <= 18.5) {
     brain._rkNavPrevState = 'none';
     return UNHANDLED;
   }
@@ -287,7 +287,7 @@ export function applyRankedNavMovementPaint(brain, dt, move, target, goal, engin
     return UNHANDLED;
   }
 
-  if (action === 'collect' && !preOnOwnInk && horizontal <= 2.4) {
+  if (action === 'collect' && horizontal <= 3.2) {
     brain._rkNavPrevState = 'none';
     return UNHANDLED;
   }
@@ -311,35 +311,44 @@ export function applyRankedNavMovementPaint(brain, dt, move, target, goal, engin
   const refillExit = clamp(Math.max(0.48, refillEnter + 0.30), 0.48, 0.62);
 
   const nowT = Number.isFinite(brain.t) ? brain.t : (Number.isFinite(G?.time) ? G.time : 0);
-  const canBypassForm = brain._rkNavPrevState === 'paint'
-    && nowT >= finite(brain._rkNavBypassUntil, 0)
-    && (nowT - finite(brain._rkNavPaintStartT, 0)) >= 0.38;
   const climbCdActive = finite(brain._accidentalClimbCd, 0) > 0;
 
-  // Water-edge proximity check for high-speed swim deceleration (zero coordinate hardcoding).
+  // Water-edge proximity check (both desired moveYaw and actual actor.vel inertia).
   let waterAhead = false;
   let airborneOverWater = false;
   if (typeof brain._wet === 'function' && typeof G?.level?.groundHeight === 'function' && a.pos) {
     const sx = Math.sin(moveYaw), sz = Math.cos(moveYaw);
     if (a.grounded === false) {
-      airborneOverWater = brain._wet(a.pos.x, a.pos.z, a.pos.y);
+      airborneOverWater = brain._wet(a.pos.x, a.pos.z, a.pos.y)
+        || brain._wet(a.pos.x + sx * 1.1, a.pos.z + sz * 1.1, a.pos.y);
     } else {
       waterAhead = brain._wet(a.pos.x + sx * 1.6, a.pos.z + sz * 1.6, a.pos.y)
         || brain._wet(a.pos.x + sx * 2.6, a.pos.z + sz * 2.6, a.pos.y);
+      if (!waterAhead && a.vel) {
+        const vx = finite(a.vel.x, 0), vz = finite(a.vel.z, 0);
+        const spd = Math.hypot(vx, vz);
+        if (spd >= 2.0) {
+          const ux = vx / spd, uz = vz / spd;
+          const vLook = clamp(spd * 0.28, 1.4, 3.2);
+          waterAhead = brain._wet(a.pos.x + ux * (vLook * 0.6), a.pos.z + uz * (vLook * 0.6), a.pos.y)
+            || brain._wet(a.pos.x + ux * vLook, a.pos.z + uz * vLook, a.pos.y);
+        }
+      }
     }
   }
   if (waterAhead) {
-    brain._rkNavWaterSlowUntil = nowT + 0.45;
+    brain._rkNavWaterSlowUntil = Math.max(finite(brain._rkNavWaterSlowUntil, 0), nowT + 0.50);
   }
   const waterSlowActive = waterAhead || nowT < finite(brain._rkNavWaterSlowUntil, 0);
 
   // 3. SAFE_REFILL: low ink on own ink -> submerge safely and recover (strict fire/squid exclusion).
+  const isClamTempoAction = engine?.mode === 'clams' && (action === 'collect' || action === 'throw' || action === 'carry');
   if (onOwnInk && !climbCdActive && (inkFrac < refillEnter || (brain._rkNavRefillLatch && inkFrac < refillExit))) {
     brain._rkNavRefillLatch = true;
     brain._rkNavPaintLatch = false;
     it.fire = false;
-    it.squid = true;
-    if (cache.fwdN > 0 && (cache.fwdOwn < 0.45 || cache.fwdEnemy >= 0.15)) {
+    it.squid = !waterSlowActive;
+    if (!isClamTempoAction && cache.fwdN > 0 && (cache.fwdOwn < 0.45 || cache.fwdEnemy >= 0.15)) {
       move.set?.(0, 0, 0);
     }
 
@@ -361,8 +370,9 @@ export function applyRankedNavMovementPaint(brain, dt, move, target, goal, engin
 
   const minPaintInk = onEnemyInk ? 0.03 : 0.08;
   const inHoldWindow = nowT < finite(brain._rkNavStateHoldUntil, 0);
+  const paintElapsed = nowT - finite(brain._rkNavPaintStartT, 0);
   if (inHoldWindow) {
-    if (brain._rkNavPrevState === 'paint' && !alreadyOwnCorridor && !airborne && inkFrac > minPaintInk) {
+    if (brain._rkNavPrevState === 'paint' && (!alreadyOwnCorridor || paintElapsed < 0.28) && !airborne && inkFrac > minPaintInk) {
       needTransitPaint = true;
     } else if (brain._rkNavPrevState === 'swim' && (onOwnInk || airborne) && !onEnemyInk && !(cache.fwdN > 0 && cache.fwdEnemy >= 0.25)) {
       needTransitPaint = false;
@@ -374,32 +384,48 @@ export function applyRankedNavMovementPaint(brain, dt, move, target, goal, engin
     wr && (wr.charging || wr.streaming || wr.s3ReleaseHold || wr.catalogState?.pending || (wr.catalogState?.rounds || 0) > 0)
   );
 
+  // Dualies jump-edge guard: suppress transit fire right before/during a jump so tryDodge never fires off cliffs.
+  let nearJumpEdge = false;
+  if (a.weapon?.kind === 'dualies' && G?.nav?.nodes && Array.isArray(brain.path) && brain.pi > 0 && brain.pi < brain.path.length) {
+    const prevNode = G.nav.nodes[brain.path[brain.pi - 1]];
+    const nextNode = G.nav.nodes[brain.path[brain.pi]];
+    if (prevNode?.nb && nextNode) {
+      const e = prevNode.nb.find(nb => nb.to === brain.path[brain.pi]);
+      if (e?.edge === 'jump' && Math.hypot(nextNode.x - a.pos.x, nextNode.z - a.pos.z) < 2.2) {
+        nearJumpEdge = true;
+      }
+    }
+  }
+  const dualiesJumpSuppress = a.weapon?.kind === 'dualies' && (it.jump || brain._needJump || nearJumpEdge);
+
   // 5. TRANSIT_SWIM: own ink underfoot & ahead (or airborne from swim), no active charge -> swim cleanly.
   if ((onOwnInk || (airborne && !airborneOverWater && brain._rkNavPrevState === 'swim'))
     && !needTransitPaint && !holdingCharge && !brain._coolerPickupPending && !climbCdActive) {
     it.fire = false;
     it.squid = !waterSlowActive;
     if (waterAhead) {
-      move.set?.(move.x * 0.65, 0, move.z * 0.65);
-    }
-    if (it.squid && canBypassForm) {
-      a._s3BotFormIntentBypass = true;
-      brain._rkNavBypassUntil = nowT + 0.80;
+      it.jump = false;
+      move.set?.(move.x * 0.35, 0, move.z * 0.35);
     }
     if (brain._rkNavPrevState !== 'swim') {
-      brain._rkNavStateHoldUntil = nowT + 0.35;
+      brain._rkNavStateHoldUntil = nowT + 0.40;
+    } else if (a.form === 'squid' && !inHoldWindow) {
+      // Keep hold anchored to actual squid form rather than expiring while still in kid form.
     }
-    brain._rkNavPrevState = 'swim';
+    if (a.form === 'squid' || brain._rkNavPrevState !== 'swim') {
+      brain._rkNavPrevState = 'swim';
+    }
     return { handled: true, wantYaw: moveYaw, wantPitch: -0.05 };
   }
 
   // 6. TRANSIT_PAINT: unpainted/enemy underfoot or ahead with ink available -> weapon-legal path painting.
-  if ((needTransitPaint || holdingCharge) && inkFrac > minPaintInk) {
+  if ((needTransitPaint || holdingCharge) && inkFrac > minPaintInk && !dualiesJumpSuppress) {
     let targetYaw = moveYaw;
     let targetPitch = Number.isFinite(profile?.pitch) ? profile.pitch : -0.14;
     if (onEnemyInk) targetPitch = Math.min(targetPitch, -0.28);
 
     it.squid = false;
+    brain._turfPaintLatch = needTransitPaint;
     brain._turfPaintNeedPaint = needTransitPaint;
     brain._turfPaintPitchReady = true;
     brain._turfPaintValidated = needTransitPaint;
@@ -429,29 +455,25 @@ export function applyRankedNavMovementPaint(brain, dt, move, target, goal, engin
 
     // If still needing paint and not actively swimming/refilling from mechanics, ensure legal fire edge.
     if (needTransitPaint && !it.squid) {
-      ensureLegalTransitFire(brain, a, rawFamily, onEnemyInk);
+      ensureLegalTransitFire(brain, a, rawFamily, onEnemyInk, offOwnGround);
     }
 
     if (rawFamily === 'roller' && onEnemyInk && !it.fire && !it.squid) {
       return UNHANDLED;
     }
 
-    // Strict mutual exclusion: never emit it.fire === true && it.squid === true simultaneously.
-    if (it.squid && !climbCdActive && !it.jump && !waterSlowActive) {
+    // Strict mutual exclusion + require onOwnInk before allowing sub-module squid takeover.
+    if (it.squid && onOwnInk && !needTransitPaint && !climbCdActive && !it.jump && !waterSlowActive) {
       it.fire = false;
-      if (canBypassForm) {
-        a._s3BotFormIntentBypass = true;
-        brain._rkNavBypassUntil = nowT + 0.90;
-      }
       if (brain._rkNavPrevState !== 'swim') {
-        brain._rkNavStateHoldUntil = nowT + 0.35;
+        brain._rkNavStateHoldUntil = nowT + 0.40;
       }
       brain._rkNavPrevState = 'swim';
     } else {
       it.squid = false;
       if (brain._rkNavPrevState !== 'paint') {
         brain._rkNavPaintStartT = nowT;
-        brain._rkNavStateHoldUntil = nowT + 0.40;
+        brain._rkNavStateHoldUntil = nowT + 0.45;
       }
       brain._rkNavPrevState = 'paint';
     }

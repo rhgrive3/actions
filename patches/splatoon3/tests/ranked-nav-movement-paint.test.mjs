@@ -533,3 +533,37 @@ test('Airborne swim jump preserves squid momentum and roller on enemy ink with 3
   const rR = applyRankedNavMovementPaint(fR.brain, 1 / 60, makeMove(0, 1), { x: 0, y: 0, z: 20 }, goal, { mode: 'tower' }, {}, fR.G, ctx);
   assert.ok(!rR.handled || fR.actor.intent.fire === true, 'roller on enemy ink with 8% ink must fire or delegate');
 });
+
+test('Roller paints unpainted ground (gt=0), Clams throw <=18.5m yields UNHANDLED, and Clams collect SAFE_REFILL keeps moving', () => {
+  // 1. Roller on unpainted ground (gt=0) must fire (prevents Zones nonOwnInkNoFireWalk)
+  const fR = makeFixture({
+    groundTeam: 0,
+    fwdOwn: 0.0,
+    fwdEnemy: 0.0,
+    ink: 80,
+    weapon: { id: 'roller', kind: 'roller', behaviorKind: 'roller', range: 9, inkCost: 8.5, catalogRecord: { family: 'roller' } },
+  });
+  const rR = applyRankedNavMovementPaint(fR.brain, 1 / 60, makeMove(0, 1), { x: 0, y: 0, z: 20 }, { pos: [0, 0, 20], action: 'paint' }, { mode: 'zones' }, {}, fR.G, {
+    action: 'paint', horizontal: 20, weaponRange: 9,
+  });
+  assert.equal(rR.handled, true);
+  assert.equal(fR.actor.intent.fire, true, 'roller must paint unpainted ground in transit');
+  assert.equal(fR.actor.intent.squid, false, 'must never submerge on unpainted ground');
+
+  // 2. Clams throw at 17.5m (within 18m throw reach) yields UNHANDLED without corrupting aim pitch
+  const fT = makeFixture({ groundTeam: 0, fwdOwn: 0.0 });
+  const rT = applyRankedNavMovementPaint(fT.brain, 1 / 60, makeMove(0, 1), { x: 0, y: 0, z: 17.5 }, { pos: [0, 0, 17.5], action: 'throw' }, { mode: 'clams' }, {}, fT.G, {
+    action: 'throw', horizontal: 17.5, clamThrow: { reachable: false }, weaponRange: 12,
+  });
+  assert.equal(rT.handled, false, 'Clams throw within 18.5m must delegate cleanly to ballistic throw aim');
+
+  // 3. Clams collect SAFE_REFILL must not freeze movement to (0,0,0)
+  const fC = makeFixture({ groundTeam: 1, fwdOwn: 0.1, fwdEnemy: 0.2, ink: 10 });
+  const cMove = makeMove(0, 1);
+  const rC = applyRankedNavMovementPaint(fC.brain, 1 / 60, cMove, { x: 0, y: 0, z: 12 }, { pos: [0, 0, 12], action: 'collect' }, { mode: 'clams' }, {}, fC.G, {
+    action: 'collect', horizontal: 12, weaponRange: 12,
+  });
+  assert.equal(rC.handled, true);
+  assert.equal(fC.actor.intent.squid, true);
+  assert.ok(Math.hypot(cMove.x, cMove.z) > 0.5, 'Clams collect refill must not zero out movement vector');
+});

@@ -20,6 +20,33 @@ const TOWER_MAX_CANDIDATES = 4;
 
 const TOPOLOGY_CACHE = new WeakMap();
 const BUDGET_CACHE = new WeakMap();
+// Reusable scratch TypedArrays for getNavTopologyCache (zero per-call GC pressure; mainSccMask is always freshly allocated).
+let _scN = 0;
+let _scEdgeCap = 0;
+let _scFwdOff = null;
+let _scInDeg = null;
+let _scRevOff = null;
+let _scFwd = null;
+let _scRev = null;
+let _scQueue = null;
+let _scFwdTo = null;
+let _scRevTo = null;
+function ensureTopoScratch(n, edgeCap) {
+  if (n > _scN) {
+    _scN = Math.max(n, _scN * 2, 16384);
+    _scFwdOff = new Int32Array(_scN + 1);
+    _scInDeg = new Int32Array(_scN);
+    _scRevOff = new Int32Array(_scN + 1);
+    _scFwd = new Uint8Array(_scN);
+    _scRev = new Uint8Array(_scN);
+    _scQueue = new Int32Array(_scN);
+  }
+  if (edgeCap > _scEdgeCap) {
+    _scEdgeCap = Math.max(edgeCap, _scEdgeCap * 2, 131072);
+    _scFwdTo = new Int32Array(_scEdgeCap);
+    _scRevTo = new Int32Array(_scEdgeCap);
+  }
+}
 let fallbackBudgetState = { tick: -1, used: 0 };
 
 function finite(value, fallback = 0) {
@@ -177,55 +204,53 @@ function tarjanLargestSccFlat(fwdOff, fwdTo, valid, n) {
  *   whenever |F ∩ R| > validCount / 2), with iterative Tarjan SCC fallback.
  * - Single-pass non-negative edge-cost check (hasNonNegativeCosts).
  */
-export function getNavTopologyCache(nav) {
-  if (!nav || !Array.isArray(nav.nodes)) {
-    return {
-      mainSccMask: new Uint8Array(0),
-      hasNonNegativeCosts: true,
-      sinkCount: 0,
-      mainSccCount: 0,
-      validCount: 0,
-    };
-  }
-  const cached = TOPOLOGY_CACHE.get(nav);
-  if (cached) return cached;
-
-  const nodes = nav.nodes;
+function computeTopologyFromArrays(nodes, valid, validIds) {
   const n = nodes.length;
-  const valid = nav.valid || null;
 
   let hasNonNegativeCosts = true;
   let validCount = 0;
-  let cap = Math.max(64, n * 8);
-  let fwdTo = new Int32Array(cap);
-  const fwdOff = new Int32Array(n + 1);
-  const inDeg = new Int32Array(n);
+  ensureTopoScratch(n, Math.max(64, n * 9));
+  let fwdTo = _scFwdTo;
+  let cap = _scEdgeCap;
+  const fwdOff = _scFwdOff;
+  const inDeg = _scInDeg;
+  inDeg.fill(0, 0, n);
   let edgeCount = 0;
+  const hasValid = valid !== null;
 
   // Single pass over JS node/edge objects -> flat CSR forward graph + in-degrees + cost check
   for (let u = 0; u < n; u++) {
     fwdOff[u] = edgeCount;
     const node = nodes[u];
-    const nb = node ? node.nb : null;
-    const uValid = !valid || valid[u] === 1;
+    if (!node) continue;
+    const uValid = !hasValid || valid[u] === 1;
     if (uValid) validCount++;
+    const nb = node.nb;
     if (!nb) continue;
-    for (let j = 0, len = nb.length; j < len; j++) {
-      const e = nb[j];
-      const cost = e.cost;
-      if (!(cost >= 0) || !Number.isFinite(cost)) hasNonNegativeCosts = false;
-      if (uValid) {
+    const len = nb.length;
+    if (uValid) {
+      if (edgeCount + len > cap) {
+        while (edgeCount + len > cap) cap *= 2;
+        const next = new Int32Array(cap);
+        next.set(fwdTo.subarray(0, edgeCount));
+        fwdTo = _scFwdTo = next;
+        _scRevTo = new Int32Array(cap);
+        _scEdgeCap = cap;
+      }
+      for (let j = 0; j < len; j++) {
+        const e = nb[j];
+        const cost = e.cost;
+        if (!(cost >= 0 && cost < Infinity)) hasNonNegativeCosts = false;
         const v = e.to;
-        if (v >= 0 && v < n && (!valid || valid[v] === 1)) {
-          if (edgeCount >= cap) {
-            cap *= 2;
-            const next = new Int32Array(cap);
-            next.set(fwdTo);
-            fwdTo = next;
-          }
+        if (v >= 0 && v < n && (!hasValid || valid[v] === 1)) {
           fwdTo[edgeCount++] = v;
           inDeg[v]++;
         }
+      }
+    } else if (hasNonNegativeCosts) {
+      for (let j = 0; j < len; j++) {
+        const cost = nb[j].cost;
+        if (!(cost >= 0 && cost < Infinity)) { hasNonNegativeCosts = false; break; }
       }
     }
   }
@@ -233,7 +258,6 @@ export function getNavTopologyCache(nav) {
 
   // Candidate seeds (midpoint, 25%, 75%) so isolated islands never force Tarjan fallback
   const candidateSeeds = [];
-  const validIds = nav.validIds;
   if (validIds && validIds.length > 0) {
     const vl = validIds.length;
     candidateSeeds.push(validIds[vl >> 1]);
@@ -247,17 +271,18 @@ export function getNavTopologyCache(nav) {
   let mainSccMask = null;
   let mainSccCount = 0;
   let sinkCount = 0;
-  let revOff = null;
-  let revTo = null;
-  const fwd = new Uint8Array(n);
-  const rev = new Uint8Array(n);
-  const queue = new Int32Array(n);
+  let revBuilt = false;
+  const revOff = _scRevOff;
+  const revTo = _scRevTo;
+  const fwd = _scFwd;
+  const rev = _scRev;
+  const queue = _scQueue;
 
   for (let si = 0; si < candidateSeeds.length && !mainSccMask; si++) {
     const seed = candidateSeeds[si];
     if (seed < 0 || seed >= n || (valid && valid[seed] !== 1)) continue;
 
-    fwd.fill(0);
+    fwd.fill(0, 0, n);
     let qh = 0, qt = 0;
     fwd[seed] = 1;
     queue[qt++] = seed;
@@ -275,10 +300,10 @@ export function getNavTopologyCache(nav) {
     if (fwdCount <= (validCount >> 1)) continue;
 
     // Build flat CSR reverse graph purely from TypedArrays (zero JS object reads)
-    if (!revOff) {
-      revOff = new Int32Array(n + 1);
+    if (!revBuilt) {
+      revBuilt = true;
+      revOff[0] = 0;
       for (let i = 0; i < n; i++) revOff[i + 1] = revOff[i] + inDeg[i];
-      revTo = new Int32Array(edgeCount);
       for (let i = 0; i < n; i++) inDeg[i] = revOff[i];
       for (let u = 0; u < n; u++) {
         for (let e = fwdOff[u], end = fwdOff[u + 1]; e < end; e++) {
@@ -287,7 +312,7 @@ export function getNavTopologyCache(nav) {
       }
     }
 
-    rev.fill(0);
+    rev.fill(0, 0, n);
     qh = 0; qt = 0;
     rev[seed] = 1;
     queue[qt++] = seed;
@@ -328,13 +353,28 @@ export function getNavTopologyCache(nav) {
     sinkCount = res.sinkCount;
   }
 
-  const entry = {
+  return {
     mainSccMask,
     hasNonNegativeCosts,
     sinkCount,
     mainSccCount,
     validCount,
   };
+}
+
+export function getNavTopologyCache(nav) {
+  if (!nav || !Array.isArray(nav.nodes)) {
+    return {
+      mainSccMask: new Uint8Array(0),
+      hasNonNegativeCosts: true,
+      sinkCount: 0,
+      mainSccCount: 0,
+      validCount: 0,
+    };
+  }
+  const cached = TOPOLOGY_CACHE.get(nav);
+  if (cached) return cached;
+  const entry = computeTopologyFromArrays(nav.nodes, nav.valid || null, nav.validIds || null);
   TOPOLOGY_CACHE.set(nav, entry);
   return entry;
 }
@@ -699,8 +739,63 @@ export function isDropEdgeProgressSafe(brain, nav, actor) {
  * Upstream _edgeGuard only probes desired input `move`, allowing squid inertia along
  * `actor.vel` to slide off water corners. Uses generic `level.groundHeight` only.
  */
-export function guardWaterEdgeVelocity(actor, move, level, fallDeathY = -1.5) {
-  if (!actor?.pos || !actor.grounded || !move || typeof move.set !== 'function') return false;
+const _AIR_RECOVERY_DIRS = [
+  [1, 0], [-1, 0], [0, 1], [0, -1],
+  [0.7071, 0.7071], [-0.7071, 0.7071], [0.7071, -0.7071], [-0.7071, -0.7071],
+];
+
+function isWaterHazardAt(level, x, z, refY, fallDeathY) {
+  const gy = level.groundHeight(x, z, refY + 0.6);
+  return gy === -Infinity || gy < fallDeathY;
+}
+
+/**
+ * Checks whether a stalled-ledge recovery jump toward `node` is physically safe:
+ * - Prevents dualies dodge-roll misfire when firing or within post-fire `firingT > 0` window.
+ * - Requires desired `move` to align with the target node rather than facing off a cliff.
+ * - Rejects jumps when horizontal velocity or immediate step ahead points over water.
+ */
+export function isLedgeJumpSafe(actor, move, node, level, fallDeathY = -1.5) {
+  if (!actor?.pos || !node || !move) return false;
+  // Dualies convert jump -> dodge roll while intent.fire or weaponRunner.firingT > 0 (weapons.js:293-299).
+  if (actor.weapon?.kind === 'dualies') {
+    const firingT = Number.isFinite(actor.weaponRunner?.firingT) ? actor.weaponRunner.firingT : 0;
+    if (actor.intent?.fire || firingT > 0) {
+      if (actor.intent) actor.intent.fire = false;
+      return false;
+    }
+  }
+  const ndx = node.x - actor.pos.x;
+  const ndz = node.z - actor.pos.z;
+  const nlen = Math.hypot(ndx, ndz);
+  const ml = Math.hypot(move.x || 0, move.z || 0);
+  if (nlen > 0.15 && ml > 0.05) {
+    const align = ((move.x * ndx) + (move.z * ndz)) / (ml * nlen);
+    if (align < 0.30) return false;
+  }
+  if (level && typeof level.groundHeight === 'function') {
+    const py = actor.pos.y;
+    const vx = Number.isFinite(actor.vel?.x) ? actor.vel.x : 0;
+    const vz = Number.isFinite(actor.vel?.z) ? actor.vel.z : 0;
+    const spd = Math.hypot(vx, vz);
+    if (spd > 0.4) {
+      const ux = vx / spd, uz = vz / spd;
+      if (isWaterHazardAt(level, actor.pos.x + ux * 0.9, actor.pos.z + uz * 0.9, py, fallDeathY)) {
+        return false;
+      }
+    }
+    if (ml > 0.05) {
+      const ux = move.x / ml, uz = move.z / ml;
+      if (isWaterHazardAt(level, actor.pos.x + ux * 0.85, actor.pos.z + uz * 0.85, py, fallDeathY)) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+export function guardWaterEdgeVelocity(actor, move, level, fallDeathY = -1.5, opts = null) {
+  if (!actor?.pos || !move || typeof move.set !== 'function') return false;
   if (!level || typeof level.groundHeight !== 'function') return false;
 
   const px = actor.pos.x;
@@ -709,20 +804,91 @@ export function guardWaterEdgeVelocity(actor, move, level, fallDeathY = -1.5) {
   const vx = Number.isFinite(actor.vel?.x) ? actor.vel.x : 0;
   const vz = Number.isFinite(actor.vel?.z) ? actor.vel.z : 0;
   const speed = Math.hypot(vx, vz);
+  const allowJump = opts?.allowJump === true;
+  const brain = opts?.brain || null;
+  const nowT = Number.isFinite(opts?.nowT) ? opts.nowT : 0;
 
-  // Matches actor.js:337 & bot-navigation-adapter.mjs:11 (supported dry docks below sea level are walkable).
-  const isWet = (x, z) => level.groundHeight(x, z, py + 0.6) === -Infinity;
+  // Matches actor.js:337 & bots.js:536 (supported dry docks above fallDeathY are walkable).
+  const isWet = (x, z) => isWaterHazardAt(level, x, z, py, fallDeathY);
+  const syncWaterSlow = () => {
+    if (brain) {
+      brain._rkNavWaterSlowUntil = Math.max(finite(brain._rkNavWaterSlowUntil, 0), nowT + 0.55);
+    }
+  };
+
+  // Airborne water-edge recovery: prevent mid-air strafe or inertia from carrying the bot off a cliff.
+  if (!actor.grounded) {
+    const ml = Math.hypot(move.x || 0, move.z || 0);
+    const overWaterNow = isWet(px, pz);
+    let velOverWater = false;
+    if (speed >= 1.2) {
+      const ux = vx / speed, uz = vz / speed;
+      velOverWater = isWet(px + ux * 0.75, pz + uz * 0.75) || isWet(px + ux * 1.35, pz + uz * 1.35);
+    }
+    let moveOverWater = false;
+    if (ml > 0.1) {
+      const mx = move.x / ml, mz = move.z / ml;
+      moveOverWater = isWet(px + mx * 0.75, pz + mz * 0.75) || isWet(px + mx * 1.3, pz + mz * 1.3);
+    }
+    if (!overWaterNow && !velOverWater && !moveOverWater) return false;
+    if (actor.intent) actor.intent.squid = false;
+    syncWaterSlow();
+    // Steer back toward nearest dry land direction (preferring opposing velocity).
+    const prefX = speed >= 0.8 ? -vx / speed : (ml > 0.1 ? -move.x / ml : 0);
+    const prefZ = speed >= 0.8 ? -vz / speed : (ml > 0.1 ? -move.z / ml : 0);
+    let bestX = 0, bestZ = 0, bestScore = -Infinity;
+    for (let i = 0; i < _AIR_RECOVERY_DIRS.length; i++) {
+      const dx = _AIR_RECOVERY_DIRS[i][0];
+      const dz = _AIR_RECOVERY_DIRS[i][1];
+      if (!isWet(px + dx * 0.9, pz + dz * 0.9) && !isWet(px + dx * 1.6, pz + dz * 1.6)) {
+        const sc = dx * prefX + dz * prefZ;
+        if (sc > bestScore) { bestScore = sc; bestX = dx; bestZ = dz; }
+      }
+    }
+    if (bestScore > -Infinity) {
+      move.set(bestX, 0, bestZ);
+    } else if (speed >= 0.8) {
+      move.set(-vx / speed, 0, -vz / speed);
+    } else {
+      move.set(0, 0, 0);
+    }
+    return true;
+  }
 
   if (speed >= 2.2) {
     const ux = vx / speed;
     const uz = vz / speed;
     const isSquid = actor.form === 'squid' || Boolean(actor.intent?.squid);
     const tLook = isSquid ? 0.28 : 0.16;
-    const maxLook = Math.min(3.0, 0.55 + speed * tLook);
+    const maxLook = Math.min(isSquid && speed >= 8.0 ? 3.6 : 3.0, 0.55 + speed * tLook);
     const midLook = maxLook * 0.55;
-    if (isWet(px + ux * midLook, pz + uz * midLook) || isWet(px + ux * maxLook, pz + uz * maxLook)) {
-      if (actor.intent) { actor.intent.squid = false; actor.intent.jump = false; }
+    const nearLook = Math.min(1.15, 0.45 + speed * 0.10);
+    const wetNear = isWet(px + ux * nearLook, pz + uz * nearLook);
+    const wetFar = wetNear || isWet(px + ux * midLook, pz + uz * midLook) || isWet(px + ux * maxLook, pz + uz * maxLook);
+    if (wetFar) {
+      if (actor.intent) {
+        actor.intent.squid = false;
+        if (!allowJump) actor.intent.jump = false;
+      }
       actor._s3BotFormIntentBypass = true;
+      syncWaterSlow();
+
+      // At low/medium speed with water still far (>1.15m), decelerate along safe tangent instead of
+      // reversing violently (prevents bridge/pier oscillation stucks while still stopping squid inertia).
+      if (!wetNear && speed < 6.0) {
+        const ml = Math.hypot(move.x || 0, move.z || 0);
+        if (ml > 0.1) {
+          const dotV = move.x * ux + move.z * uz;
+          let tx = move.x - Math.max(0, dotV) * ux;
+          let tz = move.z - Math.max(0, dotV) * uz;
+          const tl = Math.hypot(tx, tz);
+          if (tl > 0.15 && !isWet(px + (tx / tl) * 1.1, pz + (tz / tl) * 1.1)) {
+            move.set((tx / tl) * 0.7, 0, (tz / tl) * 0.7);
+            return true;
+          }
+        }
+      }
+
       const bx = -ux;
       const bz = -uz;
       if (!isWet(px + bx * 1.1, pz + bz * 1.1)) {
@@ -755,8 +921,12 @@ export function guardWaterEdgeVelocity(actor, move, level, fallDeathY = -1.5) {
     const mz = move.z / ml;
     const look = Math.min(2.6, 1.2 + speed * 0.15);
     if (isWet(px + mx * look, pz + mz * look)) {
-      if (actor.intent) { actor.intent.squid = false; actor.intent.jump = false; }
+      if (actor.intent) {
+        actor.intent.squid = false;
+        if (!allowJump) actor.intent.jump = false;
+      }
       actor._s3BotFormIntentBypass = true;
+      syncWaterSlow();
       if (isWet(px + mx * 1.3, pz + mz * 1.3)) {
         move.set(move.x * 0.55, 0, move.z * 0.55);
       }

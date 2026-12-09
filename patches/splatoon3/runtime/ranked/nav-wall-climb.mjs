@@ -8,12 +8,13 @@ const CLIMB_MAX_RISE = 4.5;
 const FIRST_NORMAL_MAX_Y = 0.2;
 const FIRST_NORMAL_DOT_MAX = -0.55; // Supports rotated OBOX stages (e.g. cargo) while > climbAttachDot (0.5)
 const CONTINUITY_DOT_MIN = 0.95;
-const PAINT_PHASE_TIMEOUT = 1.5;
+const PAINT_PHASE_TIMEOUT = 2.0;
+const APPROACH_STANCE_TIMEOUT = 1.2;
 const TOTAL_CLIMB_TIMEOUT = 4.6;
 const CLIMB_STALL_TIMEOUT = 1.2;
 const MANTLE_TIMEOUT = 0.75;
 const BLACKLIST_DURATION = 8.0;
-const MAX_REPAINT_RETRIES = 2;
+const MAX_REPAINT_RETRIES = 1;
 
 const _indexCache = new WeakMap();
 
@@ -91,16 +92,17 @@ function isReadyPress(actor) {
  * Strict wall climbability check: excludes unpaintable walls, glass/noPaint,
  * grates, rails, roofs, perches, hidden prop colliders, and tower sides.
  */
-function isTrueSea(level, x, z) {
+function isTrueSea(level, x, z, refY = 50, fallDeathY = -1.45) {
   if (!level || typeof level.groundHeight !== 'function') return false;
-  return level.groundHeight(x, z, 50) === -Infinity;
+  const gy = level.groundHeight(x, z, refY + 0.6);
+  return gy === -Infinity || gy < fallDeathY;
 }
 
-function nearTrueSea(level, x, z, r, fallDeathY) {
+function nearTrueSea(level, x, z, r, refY = 50, fallDeathY = -1.45) {
   if (!level || typeof level.groundHeight !== 'function') return false;
   for (let i = 0; i < 8; i++) {
     const a = (i / 8) * Math.PI * 2;
-    if (isTrueSea(level, x + Math.cos(a) * r, z + Math.sin(a) * r, fallDeathY)) return true;
+    if (isTrueSea(level, x + Math.cos(a) * r, z + Math.sin(a) * r, refY, fallDeathY)) return true;
   }
   return false;
 }
@@ -124,9 +126,9 @@ export function isClimbableWallFace(level, blockId, faceId, requireAtlas = true)
 export function getWallClimbIndex(nav, level, physics, PLAYER) {
   if (!nav || !level || !physics || level.native) return null;
   if (!Array.isArray(nav.nodes) || !Array.isArray(nav.validIds) || !nav.cells) return null;
-  const requireAtlas = Array.isArray(level.faces) && level.faces.some(f => f && f.atlas !== null);
   const cached = _indexCache.get(nav);
-  if (cached && cached.level === level && cached.requireAtlas === requireAtlas) return cached;
+  if (cached && cached.level === level) return cached;
+  const requireAtlas = Array.isArray(level.faces) && level.faces.some(f => f && f.atlas !== null);
 
   const radius = Number.isFinite(PLAYER?.radius) ? PLAYER.radius : 0.38;
   const height = Number.isFinite(PLAYER?.height) ? PLAYER.height : 1.45;
@@ -209,6 +211,21 @@ export function getWallClimbIndex(nav, level, physics, PLAYER) {
         }
         if (!ok || samples.length < 2) continue;
 
+        // Grounded paint stance coordinates & cheap sea-hazard rejection BEFORE expensive bodyFits.
+        const stanceDist = clamp((rise - 0.5) / Math.tan(0.85), 1.4, 3.6);
+        const sx = _sWallPt.x + _sNormal.x * stanceDist;
+        const sz = _sWallPt.z + _sNormal.z * stanceDist;
+        // Exclude climb edges whose landing, stance, push-back, or mantle overshoot is over true sea.
+        if (nearTrueSea(level, lower.x, lower.z, 0.95, lower.y, fallDeathY)
+          || nearTrueSea(level, sx, sz, 0.95, lower.y, fallDeathY)
+          || nearTrueSea(level, upper.x, upper.z, 0.95, upper.y, fallDeathY)
+          || isTrueSea(level, sx + _sNormal.x * 1.0, sz + _sNormal.z * 1.0, lower.y, fallDeathY)
+          || isTrueSea(level, lower.x + _sNormal.x * 1.0, lower.z + _sNormal.z * 1.0, lower.y, fallDeathY)
+          || isTrueSea(level, upper.x - _sNormal.x * 0.9, upper.z - _sNormal.z * 0.9, upper.y, fallDeathY)
+          || isTrueSea(level, upper.x - _sNormal.x * 1.4, upper.z - _sNormal.z * 1.4, upper.y, fallDeathY)) {
+          continue;
+        }
+
         // Vertical squid capsule clearance.
         for (let y = lower.y; y <= upper.y + 0.4; y += 0.3) {
           _sProbe.set(_sSpine.x, y, _sSpine.z);
@@ -233,20 +250,6 @@ export function getWallClimbIndex(nav, level, physics, PLAYER) {
           }
         }
         if (!ok) continue;
-
-        // Grounded paint stance + human body fit + LOS to all wall samples.
-        const stanceDist = clamp((rise - 0.5) / Math.tan(0.85), 1.4, 3.6);
-        const sx = _sWallPt.x + _sNormal.x * stanceDist;
-        const sz = _sWallPt.z + _sNormal.z * stanceDist;
-        // Exclude climb edges whose landing, stance, push-back, or mantle overshoot is over true sea.
-        if (nearTrueSea(level, lower.x, lower.z, 0.95, fallDeathY)
-          || nearTrueSea(level, sx, sz, 0.95, fallDeathY)
-          || nearTrueSea(level, upper.x, upper.z, 0.95, fallDeathY)
-          || isTrueSea(level, sx + _sNormal.x * 1.0, sz + _sNormal.z * 1.0, fallDeathY)
-          || isTrueSea(level, lower.x + _sNormal.x * 1.0, lower.z + _sNormal.z * 1.0, fallDeathY)
-          || isTrueSea(level, upper.x - _sNormal.x * 0.9, upper.z - _sNormal.z * 0.9, fallDeathY)) {
-          continue;
-        }
         for (let k = 0; k <= 4; k++) {
           const t = k / 4;
           const px = lower.x + (sx - lower.x) * t;
@@ -344,6 +347,34 @@ export function findWallClimbCandidate(nav, level, physics, PLAYER, startId, goa
   let best = null;
   let bestScore = Infinity;
 
+  const minX = Math.min(start.x, goal.x) - pad;
+  const maxX = Math.max(start.x, goal.x) + pad;
+  const minZ = Math.min(start.z, goal.z) - pad;
+  const maxZ = Math.max(start.z, goal.z) + pad;
+  const cellCount = (maxCx - minCx + 1) * (maxCz - minCz + 1);
+
+  if (cellCount > index.edges.length) {
+    const allEdges = index.edges;
+    for (let i = 0; i < allEdges.length; i++) {
+      const e = allEdges[i];
+      const lx = e.lower[0], lz = e.lower[2];
+      if (lx < minX || lx > maxX || lz < minZ || lz > maxZ) continue;
+      if (e.rise > maxRise) continue;
+      if (blacklist && (blacklist.get(e.id) || 0) > nowT) continue;
+      if (mainSccMask && mainSccMask[e.lowerId] !== 1) continue;
+      if (!goalIsolated && e.upper[1] > goal.y + 1.8 && goal.y <= start.y + 0.5) continue;
+
+      const dStart = Math.hypot(lx - start.x, lz - start.z) + Math.abs(e.lower[1] - start.y) * 1.5;
+      const dGoal = Math.hypot(goal.x - e.upper[0], goal.z - e.upper[2]) + Math.abs(goal.y - e.upper[1]) * 2.5;
+      const score = dStart + e.cost + dGoal;
+      if (score < bestScore) {
+        bestScore = score;
+        best = e;
+      }
+    }
+    return best;
+  }
+
   for (let cz = minCz; cz <= maxCz; cz++) {
     for (let cx = minCx; cx <= maxCx; cx++) {
       const list = index.cellGrid.get(((cx + 32768) * 65536) + (cz + 32768));
@@ -369,13 +400,13 @@ export function findWallClimbCandidate(nav, level, physics, PLAYER, startId, goa
   return best;
 }
 
-export function resetRankedWallClimbState(brain) {
+export function resetRankedWallClimbState(brain, preserveCooldown = false) {
   if (!brain) return;
   brain._rankedWallClimb = null;
   brain._rankedClimbLeg = null;
   brain._rankedWallClimbActive = false;
   brain._navClimbIntent = false;
-  brain._accidentalClimbCd = 0;
+  if (!preserveCooldown) brain._accidentalClimbCd = 0;
 }
 
 function findFirstUnpaintedSample(edge, paint, team, minY = -Infinity) {
@@ -538,15 +569,20 @@ export function updateRankedWallClimb(brain, G, dt, PLAYER = null) {
       it.move.set(-nx / dnl, 0, -nz / dnl);
       return true;
     }
-    // Unintended wall cling: detach cleanly with edge-guard protection.
+    // Unintended wall cling: detach cleanly without 30Hz squid<->kid flapping.
+    // When dry land exists behind +wallN, pushing away in squid form triggers native
+    // climbExit (0.3s, actor.js:644-648) with 0 form flips; over water, drop to kid + edgeGuard.
     brain._rankedWallClimbActive = false;
     brain._navClimbIntent = false;
     brain._incidentalClimbT = 0;
     brain._incidentalClimbStallT = 0;
     brain._accidentalClimbCd = 0.65;
-    it.squid = false;
     it.fire = false;
     it.jump = false;
+    const fallDeathY = Number.isFinite(P?.fallDeathY) ? P.fallDeathY : -1.45;
+    const safePushBack = nl > 1e-4
+      && !isTrueSea(G.level, a.pos.x + (nx / nl) * 1.2, a.pos.z + (nz / nl) * 1.2, a.pos.y, fallDeathY);
+    it.squid = safePushBack && a.form === 'squid';
     if (nl > 1e-4) {
       it.move.set(nx / nl, 0, nz / nl);
       if (typeof brain._edgeGuard === 'function') brain._edgeGuard(a, it.move);
@@ -575,9 +611,10 @@ export function updateRankedWallClimb(brain, G, dt, PLAYER = null) {
     return false;
   }
 
-  // Wait until close enough to the wall base before taking ownership from normal navigation.
+  // Wait until close enough to the wall base (both horizontally and vertically) before taking ownership.
   const distLower = Math.hypot(a.pos.x - edge.lower[0], a.pos.z - edge.lower[2]);
-  if (!brain._rankedWallClimb && !a.climbing && distLower > (edge.stanceDist || 2.0) + 0.8) {
+  if (!brain._rankedWallClimb && !a.climbing
+    && (distLower > (edge.stanceDist || 2.0) + 0.8 || Math.abs(a.pos.y - edge.lower[1]) > 1.2)) {
     brain._rankedWallClimbActive = false;
     brain._navClimbIntent = false;
     return false;
@@ -595,6 +632,7 @@ export function updateRankedWallClimb(brain, G, dt, PLAYER = null) {
       phase: 'APPROACH_STANCE',
       totalT: 0,
       paintT: 0,
+      approachT: 0,
       stallT: 0,
       mantleT: 0,
       lastY: a.pos.y,
@@ -661,8 +699,11 @@ export function updateRankedWallClimb(brain, G, dt, PLAYER = null) {
     if (ml > 0.05) it.move.set(mx / ml, 0, mz / ml);
     else it.move.set(-edge.normal[0], 0, -edge.normal[2]);
     if (a.grounded && typeof brain._edgeGuard === 'function') brain._edgeGuard(a, it.move);
-    // Avoid falling through a grate at the top landing.
-    it.squid = !(edge.upperGrate || a.ground?.grate);
+    const fallDeathY = Number.isFinite(P?.fallDeathY) ? P.fallDeathY : -1.45;
+    const mantleWaterAhead = isTrueSea(G.level, a.pos.x + it.move.x * 1.4, a.pos.z + it.move.z * 1.4, edge.upper[1], fallDeathY);
+    // Avoid falling through a grate or overshooting into water at the top landing.
+    it.squid = !(edge.upperGrate || a.ground?.grate || mantleWaterAhead);
+    if (mantleWaterAhead) it.move.set(it.move.x * 0.4, 0, it.move.z * 0.4);
     if (a.grounded && a.pos.y >= edge.upper[1] - 0.5) {
       if (leg && Number.isInteger(leg.upperIndex) && brain.path) {
         brain.pi = Math.min(brain.path.length, leg.upperIndex + 1);
@@ -690,11 +731,11 @@ export function updateRankedWallClimb(brain, G, dt, PLAYER = null) {
         return false;
       }
       st.repaintCount++;
-      st.paintT = 0;
       st.swimEntered = false;
     }
     if (a.ink < 8) {
-      abortWallClimb(brain, edge, nowT, true);
+      // Do not blacklist a climbable wall merely because the bot arrived low on ink.
+      resetRankedWallClimbState(brain, true);
       return false;
     }
     st.paintT += safeDt;
@@ -713,6 +754,13 @@ export function updateRankedWallClimb(brain, G, dt, PLAYER = null) {
     const dStance = Math.hypot(dStanceX, dStanceZ);
 
     st.phase = dStance > 0.65 ? 'APPROACH_STANCE' : 'PAINT_WALL';
+    if (st.phase === 'APPROACH_STANCE') {
+      st.approachT = (st.approachT || 0) + safeDt;
+      if (st.approachT > APPROACH_STANCE_TIMEOUT) {
+        abortWallClimb(brain, edge, nowT, true);
+        return false;
+      }
+    }
     if (dStance > 0.22) {
       it.move.set(dStanceX / dStance, 0, dStanceZ / dStance);
       if (a.grounded && typeof brain._edgeGuard === 'function') brain._edgeGuard(a, it.move);
@@ -753,11 +801,6 @@ export function updateRankedWallClimb(brain, G, dt, PLAYER = null) {
   if (st.phase !== 'SWIM_CLIMB') {
     st.phase = 'SWIM_CLIMB';
     st.stallT = 0;
-    if (!st.swimEntered) {
-      // Single-frame form-stability bypass so BOT_FORM_HOLD (0.30s) does not block squid entry.
-      a._s3BotFormIntentBypass = true;
-      st.swimEntered = true;
-    }
   }
 
   it.fire = false;
@@ -775,6 +818,11 @@ export function updateRankedWallClimb(brain, G, dt, PLAYER = null) {
 
   // Avoid dry-ground squid while still approaching the painted wall base.
   it.squid = !(!a.climbing && distToSpine > 0.65 && a.groundTeam !== 1);
+  if (it.squid && !st.swimEntered) {
+    // Single-frame form-stability bypass only on the actual tick squid entry is requested.
+    a._s3BotFormIntentBypass = true;
+    st.swimEntered = true;
+  }
 
   if (!a.climbing && a.pos.y < edge.upper[1] - 0.35 && distToSpine > 0.35) {
     it.move.set(dxSpine / distToSpine, 0, dzSpine / distToSpine);

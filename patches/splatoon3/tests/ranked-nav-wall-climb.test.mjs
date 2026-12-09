@@ -352,3 +352,58 @@ test('incidental climbing guard prevents 1-tick drop and abort blacklists persis
   assert.equal(bAbort._rankedWallClimbActive, false);
   assert.equal(bAbort._navClimbIntent, false);
 });
+
+test('preserveCooldown prevents 30Hz accidental-climb flapping, height guard blocks cross-floor hijack, and low ink skips blacklist', () => {
+  const brain = {
+    _accidentalClimbCd: 0.65,
+    _rankedWallClimb: { phase: 'PAINT_WALL' },
+    _rankedClimbLeg: { edge: { id: 1 } },
+    _rankedWallClimbActive: true,
+    _navClimbIntent: true,
+  };
+  resetRankedWallClimbState(brain, true);
+  assert.equal(brain._rankedWallClimbActive, false);
+  assert.equal(brain._accidentalClimbCd, 0.65, 'preserveCooldown=true must keep _accidentalClimbCd');
+  resetRankedWallClimbState(brain, false);
+  assert.equal(brain._accidentalClimbCd, 0, 'preserveCooldown=false (death) must reset _accidentalClimbCd');
+
+  // Cross-floor hijack check: actor is 2.5m above edge.lower -> must not hijack control
+  const edge = {
+    id: 77,
+    lowerId: 1,
+    upperId: 2,
+    lower: [0, 0, 0],
+    upper: [0, 2.0, -1],
+    wallPoint: [0, 0.5, -0.5],
+    normal: [0, 0, 1],
+    spine: [0, 0, -0.1],
+    paintStance: [0, 0, 1.5],
+    stanceDist: 1.5,
+    upperGrate: false,
+    samples: [{ point: [0, 0.6, -0.5], face: 0, block: 0, u: 0.5, v: 0.5 }],
+  };
+  const mkMove = () => ({ x: 0, y: 0, z: 0, set(x, y, z) { this.x = x; this.y = y; this.z = z; } });
+  const hiBrain = {
+    a: {
+      alive: true, grounded: true, climbing: false, form: 'kid', team: 0, ink: 50,
+      pos: { x: 0, y: 2.5, z: 1.0 }, yaw: 0, aimYaw: 0, aimPitch: 0,
+      weapon: { kind: 'shooter', range: 12 },
+      intent: { fire: false, squid: false, jump: false, sub: false, special: false, move: mkMove() },
+    },
+    _rankedClimbLeg: { edge, upperIndex: 1 },
+    _rankedClimbBlacklist: new Map(),
+  };
+  const G = {
+    time: 10.0,
+    level: { native: false, groundHeight: () => 0 },
+    paint: { sample: () => 0 },
+  };
+  assert.equal(updateRankedWallClimb(hiBrain, G, 1 / 60, { fallDeathY: -1.45 }), false);
+  assert.equal(hiBrain._rankedWallClimbActive, false);
+
+  // Low ink (<8) arrival must abort cleanly WITHOUT blacklisting the climbable wall
+  hiBrain.a.pos.y = 0.0;
+  hiBrain.a.ink = 5;
+  assert.equal(updateRankedWallClimb(hiBrain, G, 1 / 60, { fallDeathY: -1.45 }), false);
+  assert.equal(hiBrain._rankedClimbBlacklist.has(77), false, 'low-ink arrival must not blacklist a valid wall');
+});
