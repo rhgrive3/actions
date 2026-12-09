@@ -49,13 +49,7 @@ export const SWARM2_EXTRA_COMBAT_IDS = Object.freeze(new Set([
 
 // Real full-charge reach (m) for target chargers (compensates bots.js rangeMax * 0.9 truncation).
 // Excludes s3-charger-quick and s3-charger-keeper to keep them 100% untouched.
-const TARGET_CHARGER_REAL_REACH = Object.freeze({
-  'charger': 24.0,
-  's3-charger-normalscope': 26.0,
-  's3-charger-longscope': 31.0,
-  's3-charger-pencil': 26.0,
-  's3-charger-light': 19.5,
-});
+import { REAL_CHARGER_REACH as TARGET_CHARGER_REAL_REACH } from './bot-charger-targets.mjs';
 
 const LONG_CHARGER_V2_IDS = Object.freeze(new Set([
   'charger',
@@ -74,7 +68,7 @@ const STRONG_FAMILIES = new Set(['shooter', 'dualies']);
 export function shouldAllowCommonRetreat(brain, actor) {
   if (!brain || !actor) return true;
   const wId = actor.weapon?.id;
-  if (!TARGET_18_COMBAT_IDS.has(wId) && !SWARM2_EXTRA_COMBAT_IDS.has(wId)) return true;
+  if (!TARGET_18_COMBAT_IDS.has(wId) && !SWARM2_EXTRA_COMBAT_IDS.has(wId) && wId !== 'charger_scope') return true;
 
   const wr = actor.weaponRunner;
   const hp = actor.hp ?? 100;
@@ -84,8 +78,9 @@ export function shouldAllowCommonRetreat(brain, actor) {
     : Infinity;
 
   if ((wr?.catalogState?.rounds || 0) > 0) {
-    if (hp >= 35) return false;
     const pinchDist = hasLosDist ? losDist : 0;
+    if (wId === 's3-charger-pencil' && hp < 50 && hasLosDist && losDist < 14) return true;
+    if (hp >= 35) return false;
     if (pinchDist < 14) return true;
     return false;
   }
@@ -94,7 +89,7 @@ export function shouldAllowCommonRetreat(brain, actor) {
   }
   if (wr?.charging && (wr.charge || 0) >= 0.45) {
     // V2 safety valve: long/scoped anchor rushed close at critical HP (< 35) before near-full charge
-    if (LONG_CHARGER_V2_IDS.has(wId) && hp < 35 && (wr.charge || 0) < 0.70 && hasLosDist && losDist < 11.5) {
+    if ((LONG_CHARGER_V2_IDS.has(wId) || wId === 's3-charger-long' || wId === 'charger_scope') && hp < 35 && (wr.charge || 0) < 0.70 && hasLosDist && losDist < 11.5) {
       return true;
     }
     // W5 safety valve: Hydra Splatling rushed inside 11m before streaming may still disengage
@@ -274,6 +269,18 @@ export function botWeakWeaponCombat(brain, G, actor, dt, move, ctx) {
   }
 
   if (!it || !wr) return null;
+  // Suppress mid-duel Sprinkler throws for R-PEN/5H while magazine rounds are loaded or charging
+  // (sub throw triggers cancel(this), wiping all loaded rounds and draining 60% ink).
+  if (
+    w?.id === 's3-charger-pencil' &&
+    (!w.sub || w.sub === 'sprinkler') &&
+    ((wr.catalogState?.rounds || 0) > 0 || wr.charging) &&
+    (it.sub || brain._bombAim)
+  ) {
+    it.sub = false;
+    brain._bombAim = false;
+    brain.bombCd = Math.min(brain.bombCd || 0, 1.5);
+  }
   if (brain._bombAim || it.sub || wr.aimingSub) return null;
   if (!Number.isFinite(dt) || dt < 0 || !Number.isFinite(ctx.dist) || !Number.isFinite(ctx.range) || !Number.isFinite(ctx.inkFrac)) return null;
 

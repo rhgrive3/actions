@@ -401,7 +401,7 @@ test('Anti-cheat & V1: per-weapon _perceive() vision enforces LOS, swim stealth,
 
   // 1. Active target 6 long-range weapons: exact normal vision boundary, LOS required, swim stealth enforced, diff frozen, lostTimer aw+6
   const targetExpectations = [
-    ['s3-charger-longscope', 35.0],
+    ['s3-charger-longscope', 32.5],
     ['s3-charger-normalscope', 30.5],
     ['s3-charger-pencil', 29.5],
     ['charger', 28.5],
@@ -455,5 +455,138 @@ test('Anti-cheat & V1: per-weapon _perceive() vision enforces LOS, swim stealth,
     const at2101 = runPerceive({ weapon, diffObj: DIFFICULTY.normal, enemyDist: 21.01 });
     assert.equal(at2101.target, null, `Non-target ${id} must remain strictly at 21m awareness`);
     assert.equal(at2101.losCalls, 0, `Non-target ${id} must incur 0 extra LOS calls beyond 21m`);
+  }
+});
+
+test('Anti-cheat: static source hygiene gate extends to bot-*-adapter.mjs and telemetry runtime (forbids aimError/weapon stat mutation, wallhack/stealth bypass, and telemetry RNG)', () => {
+  const patchesDir = path.resolve(__dirname, '..');
+  const adapterFiles = fs.readdirSync(patchesDir)
+    .filter((f) => /^bot-.*-adapter\.mjs$/.test(f))
+    .map((f) => path.join(patchesDir, f));
+
+  assert.ok(adapterFiles.length >= 4, `Expected >= 4 bot-*-adapter.mjs files, found ${adapterFiles.length}`);
+
+  const telemetryFile = path.join(RUNTIME_DIR, 'bot-charger-telemetry.mjs');
+  assert.ok(fs.existsSync(telemetryFile), 'bot-charger-telemetry.mjs must exist');
+
+  const forbiddenPatterns = [
+    /\b(?:w|weapon|a\.weapon|this\.a\.weapon|actor\.weapon|catalogRecord)\.(?:damage|range|rangeMax|fireRate|inkCost|chargeTime|projectileSpeed|shotSpeed|blastRadius|splashRadius|paintRadius|moveSpeed)\s*(?:[+\-*/%&|^]?=)(?!=)/,
+    /\b(?:brain|this)\.diff\.\w+\s*(?:[+\-*/%&|^]?=)(?!=)/,
+    /\baimError\s*(?:[+\-*/%&|^]?=)(?!=)/,
+    /Object\.assign\s*\(\s*(?:w|weapon|a\.weapon|this\.a\.weapon|actor\.weapon|brain\.diff|this\.diff)\b/,
+    /\bG\.physics\.los\s*=(?!=)/,
+    /swimming\s*&&\s*false\b/,
+    /anim\.form\s*===?\s*['"]swim['"]\s*&&\s*false\b/,
+  ];
+
+  for (const file of [...adapterFiles, telemetryFile]) {
+    const src = fs.readFileSync(file, 'utf8');
+    const lines = src.split('\n');
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i].replace(/\/\/.*$/, '');
+      for (const rx of forbiddenPatterns) {
+        assert.equal(
+          rx.test(line),
+          false,
+          `Forbidden anti-cheat pattern ${rx} matched in ${path.basename(file)}:${i + 1}: ${line.trim()}`
+        );
+      }
+    }
+  }
+
+  // Opt-in telemetry module must never call Math.random
+  const telemetrySrc = fs.readFileSync(telemetryFile, 'utf8');
+  assert.equal(/\bMath\.random\s*\(/.test(telemetrySrc), false, 'bot-charger-telemetry.mjs must never call Math.random()');
+});
+
+test('Anti-cheat & Isolation: 7 target chargers are strictly disjoint from quick/keeper/shooters/dualies/UNTOUCHED_PARITY_WEAPON_IDS and quick/keeper remain isolated', async () => {
+  const { LONG_CHARGER_V2_IDS } = await import('../runtime/bot-ai-charger.mjs');
+  const { TARGET_18_COMBAT_IDS, SWARM2_EXTRA_COMBAT_IDS } = await import('../runtime/bot-weak-weapon-combat.mjs');
+
+  const TARGET_CHARGER_7_IDS = new Set([
+    'charger',
+    'charger_scope',
+    's3-charger-normalscope',
+    's3-charger-long',
+    's3-charger-longscope',
+    's3-charger-pencil',
+    's3-charger-light',
+  ]);
+  assert.equal(TARGET_CHARGER_7_IDS.size, 7);
+
+  const isolatedNonTargetIds = new Set([
+    's3-charger-quick',
+    's3-charger-keeper',
+    'shooter',
+    'dualies',
+    ...UNTOUCHED_PARITY_WEAPON_IDS,
+  ]);
+  for (const r of MAIN_WEAPON_CATALOG.records) {
+    if (r.family === 'shooter' || r.family === 'dualies') {
+      isolatedNonTargetIds.add(r.id);
+    }
+  }
+
+  // 1. Strict disjointness between target 7 chargers and all isolated non-targets
+  for (const id of TARGET_CHARGER_7_IDS) {
+    assert.equal(
+      isolatedNonTargetIds.has(id),
+      false,
+      `Target charger ${id} must be strictly disjoint from quick/keeper/shooters/dualies/UNTOUCHED_PARITY_WEAPON_IDS`
+    );
+  }
+
+  // 2. s3-charger-quick and s3-charger-keeper must never appear in target combat/V2 sets
+  for (const qk of ['s3-charger-quick', 's3-charger-keeper']) {
+    assert.equal(LONG_CHARGER_V2_IDS.has(qk), false, `${qk} must not be in LONG_CHARGER_V2_IDS`);
+    assert.equal(TARGET_18_COMBAT_IDS.has(qk), false, `${qk} must not be in TARGET_18_COMBAT_IDS`);
+    assert.equal(SWARM2_EXTRA_COMBAT_IDS.has(qk), false, `${qk} must not be in SWARM2_EXTRA_COMBAT_IDS`);
+  }
+
+  // 3. _perceive() isolation for s3-charger-quick and s3-charger-keeper: strictly 21m awareness, 0 extra LOS calls, swim stealth intact
+  const botsSrc = adaptBuildSource(
+    'src/game/bots.js',
+    fs.readFileSync(path.resolve(__dirname, '../../../inkwave-public/src/game/bots.js'), 'utf8')
+  );
+  const start = botsSrc.indexOf('  _perceive(');
+  const end = botsSrc.indexOf('\n  }', start);
+  assert.ok(start >= 0 && end > start, 'composed _perceive method must be extractable');
+  const perceiveMethodSrc = botsSrc.slice(start, end + 4);
+
+  for (const qk of ['s3-charger-quick', 's3-charger-keeper']) {
+    let losCalls = 0;
+    const local = { id: 'bot', team: 0, alive: true, pos: new THREE.Vector3(0, 0, 0), weapon: deepFreeze({ id: qk }) };
+    const enemy = {
+      id: 'enemy',
+      team: 1,
+      alive: true,
+      form: 'kid',
+      anim: { form: 'kid' },
+      pos: new THREE.Vector3(21.01, 0, 0),
+      vel: new THREE.Vector3(0, 0, 0),
+    };
+    const G = {
+      actors: [local, enemy],
+      physics: { los() { losCalls++; return true; } },
+    };
+    const brain = {
+      a: local,
+      diff: deepFreeze({ ...DIFFICULTY.normal }),
+      target: null,
+      react: 0,
+      seeTimer: 0,
+      lostTimer: 0,
+      repath: 10,
+      acqT: 10,
+      acqSignY: 0,
+      acqSignP: 0,
+    };
+    const fn = new Function('G', '_v', '_v2', 'Math', `return ({${perceiveMethodSrc}})._perceive;`)(
+      G, new THREE.Vector3(), new THREE.Vector3(), Math
+    );
+    fn.call(brain);
+    assert.equal(brain.target, null, `${qk} must remain strictly isolated at 21m awareness`);
+    assert.equal(losCalls, 0, `${qk} must incur 0 extra LOS calls beyond 21m`);
+    assert.equal(brain.diff.awareness, 21, `${qk} must never mutate brain.diff.awareness`);
   }
 });

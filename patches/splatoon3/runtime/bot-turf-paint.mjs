@@ -143,11 +143,17 @@ export function hasRealPaintArena(G) {
   return false;
 }
 
+import { TARGET_CHARGER_7_IDS, REAL_CHARGER_REACH as TARGET_CHARGER_7_REAL_REACH } from './bot-charger-targets.mjs';
+
+
+
 const TARGET_LONG_PROBE_PROFILES = Object.freeze({
   's3-charger-longscope': Object.freeze({ dMid: 14.8, rMid: 4.5, dNear: 4.2, dFlank: 14.5, flankAngle: 0.30 }),
+  's3-charger-long': Object.freeze({ dMid: 14.5, rMid: 4.5, dNear: 4.2, dFlank: 14.0, flankAngle: 0.30 }),
   's3-charger-normalscope': Object.freeze({ dMid: 14.0, rMid: 4.5, dNear: 4.0, dFlank: 13.8, flankAngle: 0.34 }),
   's3-charger-pencil': Object.freeze({ dMid: 13.8, rMid: 4.5, dNear: 4.0, dFlank: 13.6, flankAngle: 0.36 }),
   'charger': Object.freeze({ dMid: 13.5, rMid: 4.5, dNear: 4.0, dFlank: 13.2, flankAngle: 0.36 }),
+  'charger_scope': Object.freeze({ dMid: 13.5, rMid: 4.5, dNear: 4.0, dFlank: 13.2, flankAngle: 0.36 }),
   's3-charger-light': Object.freeze({ dMid: 11.2, rMid: 4.2, dNear: 3.8, dFlank: 12.6, flankAngle: 0.40 }),
   's3-spinner-hyper': Object.freeze({ dMid: 13.5, rMid: 4.5, dNear: 4.0, dFlank: 13.2, flankAngle: 0.36 }),
 });
@@ -524,7 +530,7 @@ export function botTrySprinklerTurfThrow(brain, G, actor, inkFrac, cache) {
   actor.intent.squid = false;
   brain.bombCd = minInterval;
   if (Number.isFinite(G?.time)) brain._lastSprinklerT = G.time;
-  brain._sprinklerRecoverT = isPencil ? 0.85 : 0.45;
+  brain._sprinklerRecoverT = isPencil ? 1.25 : 0.45;
   return true;
 }
 
@@ -1394,9 +1400,11 @@ export function botApplyTurfPaintMechanics(brain, G, actor, dt, move, wantMove, 
   }
   const strafeHandled = _paintCtx.strafeHandled === true;
   const _isV3Charger = _mechWid === 's3-charger-pencil' || _mechWid === 's3-charger-light';
+  const _isTargetCharger7 = TARGET_CHARGER_7_IDS.has(_mechWid);
   brain._turfHoldKid = Boolean(
     (rawFamily === 'charger' && (wr?.catalogState?.rounds || 0) > 0 && !it.squid) ||
     (_isV3Charger && !it.squid && (wr?.charging || wr?.catalogState?.pending)) ||
+    (_isTargetCharger7 && !it.squid && (wr?.charging || wr?.s3ReleaseHold || wr?.catalogState?.pending)) ||
     (wantPaintNow && !it.squid &&
       (rawFamily === 'brush' || rawFamily === 'splatana' || rawFamily === 'roller' ||
        rawFamily === 'charger' || rawFamily === 'stringer' || rawFamily === 'blaster' || rawFamily === 'slosher') &&
@@ -1424,7 +1432,10 @@ export function botApplyTurfPaintMechanics(brain, G, actor, dt, move, wantMove, 
   // 3b. Post-sprinkler short squid recovery (96-3)
   if ((brain._sprinklerRecoverT || 0) > 0) {
     brain._sprinklerRecoverT = Math.max(0, brain._sprinklerRecoverT - (Number.isFinite(dt) && dt > 0 ? dt : 0));
-    if (actor.groundTeam === 1 && !it.fire && !coolerPending) {
+    const _blockSprinklerSquid = _isTargetCharger7 && (
+      brain._turfHoldKid || wr?.charging || (wr?.catalogState?.rounds || 0) > 0 || wr?.catalogState?.pending || wr?.s3ReleaseHold
+    );
+    if (actor.groundTeam === 1 && !it.fire && !coolerPending && !_blockSprinklerSquid) {
       it.squid = true;
     }
   }
@@ -1707,7 +1718,11 @@ export function botApplyTurfCombatPaint(brain, G, actor, dt, move, wantMove, wan
   }
 
   // 5. Long-range charge cancellation
-  const _maxCancelDist = rawFamily === 'splatana' ? (actor?.weapon?.id === 's3-saber-lite' ? Math.max(range * 1.38, 18.0) : range * 1.32) : range * 1.12;
+  const _cancelWid = actor?.weapon?.id;
+  const _chargerRealReach = rawFamily === 'charger' && _cancelWid ? TARGET_CHARGER_7_REAL_REACH[_cancelWid] : 0;
+  const _maxCancelDist = rawFamily === 'splatana'
+    ? (_cancelWid === 's3-saber-lite' ? Math.max(range * 1.38, 18.0) : range * 1.32)
+    : (_chargerRealReach > 0 ? Math.max(range * 1.12, _chargerRealReach * 1.16) : range * 1.12);
   if ((rawFamily === 'splatana' || rawFamily === 'stringer' || rawFamily === 'charger') && dist > _maxCancelDist) {
     if (wr?.charging && wr.charge >= 0.15) {
       it.fire = false;
