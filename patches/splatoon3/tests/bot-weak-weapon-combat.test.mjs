@@ -83,9 +83,9 @@ test('charger pre-charges on enemy sighting and holds until aim tightens', () =>
   });
   assert.equal(actor.intent.fire, true, 'charger begins pre-charge before aim locks');
 
-  // Fully charged (0.96) but aim is slightly off -> holds briefly
+  // Fully charged (1.0) but aim is slightly off -> holds briefly
   actor.weaponRunner.charging = true;
-  actor.weaponRunner.charge = 0.96;
+  actor.weaponRunner.charge = 1.0;
   botWeakWeaponCombat(brain, {}, actor, 1 / 60, move, {
     family: 'charger', dist: 18, range: 22, dx: 0, dz: 18,
     enemyVisible: true, aimed: true, off: 0.09, inkFrac: 0.8,
