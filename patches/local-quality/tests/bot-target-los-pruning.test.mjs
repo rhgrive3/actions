@@ -4,6 +4,7 @@ import vm from 'node:vm';
 import fs from 'node:fs';
 import {execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
+import {TARGET_CHARGER_7_IDS} from '../../splatoon3/runtime/bot-charger-targets.mjs';
 
 if (!vm.SourceTextModule) {
  test('bot perception LOS runtime fixture subprocess',()=>{
@@ -23,7 +24,9 @@ if (!vm.SourceTextModule) {
  const imports={
   three:synthetic({Vector3:Vec}),
   '../core/ctx.js':synthetic({G,clamp:(x,a,b)=>Math.min(b,Math.max(a,x)),angleDiff:(a,b)=>a-b}),
-  '../config.js':synthetic({PLAYER:{},DIFFICULTY:{},SUB:{}})
+  '../config.js':synthetic({PLAYER:{},DIFFICULTY:{},SUB:{}}),
+  // bots.js imports the shared charger target set since PR #2090; link the real values.
+  '../../patches/splatoon3/runtime/bot-charger-targets.mjs':synthetic({TARGET_CHARGER_7_IDS})
  };
  const src=fs.readFileSync(new URL('../../../inkwave-public/src/game/bots.js',import.meta.url),'utf8');
  const mod=new vm.SourceTextModule(src,{context});
