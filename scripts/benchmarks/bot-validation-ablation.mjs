@@ -1163,6 +1163,10 @@ export function runMultiAblation({
       : null;
 
     const baseNorm = normalizeReceipt(base);
+    const baseCohort = baseNorm.meta?.cohort ?? null;
+    const effectiveTargetWeaponIds = baseCohort === 'weak17'
+      ? WEAK_17_2088_IDS
+      : (targetWeaponIds ?? null);
     const singleNorms = singles.map((s) => normalizeReceipt(s.receipt));
     const compNorm = normalizeReceipt(composite.receipt);
     const interBoot = interactionAvailable
@@ -1170,7 +1174,7 @@ export function runMultiAblation({
         baseNorm.matches,
         singleNorms.map((s) => s.matches),
         compNorm.matches,
-        { iterations, seed, targetWeaponIds },
+        { iterations, seed, targetWeaponIds: effectiveTargetWeaponIds },
       )
       : {
         commonPairedBlockCount: 0,

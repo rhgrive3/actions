@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { WEAK_17_2088_IDS } from '../benchmarks/lib/bot-validation-cohorts.mjs';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import {
@@ -1114,4 +1115,71 @@ test('PR#2096 CLI: supports --abba-cpu, --iterations, --mode multi-ablation --ma
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test('PR#2096 Devin follow-up: weak17 runMultiAblation with targetWeaponIds=null excludes shooter from interaction bootstrap', () => {
+  const mkWeak17 = (targetTurf, shooterTurf, sha) => {
+    const matches = [];
+    for (let b = 0; b < 8; b++) {
+      const w = WEAK_17_2088_IDS[b % WEAK_17_2088_IDS.length];
+      for (const flip of [0, 1]) {
+        const t0 = flip === 0 ? ['shooter', 'shooter', w, w] : [w, w, 'shooter', 'shooter'];
+        const t1 = flip === 0 ? [w, w, 'shooter', 'shooter'] : ['shooter', 'shooter', w, w];
+        const actors = [...t0, ...t1].map((wid, idx) => ({
+          id: `b${idx}`,
+          team: idx < 4 ? 0 : 1,
+          weaponId: wid,
+          turf: wid === 'shooter' ? shooterTurf : targetTurf,
+          kills: 3,
+          deaths: 3,
+          aliveTicks: 5000,
+          ticksRun: 5400,
+          turf45: wid === 'shooter' ? shooterTurf * 0.5 : targetTurf * 0.5,
+        }));
+        matches.push({
+          id: `w17_b${b}_f${flip}`,
+          blockId: `w17_b${b}`,
+          mode: 'turf',
+          stage: 'tidewater',
+          seed: 7000 + b,
+          flip,
+          durationSec: 90,
+          ticksRun: 5400,
+          msPerTick: 1.0,
+          teamOwnedCells: [1000, 1000],
+          winnerTeam: 0,
+          teams: [t0, t1],
+          actors,
+        });
+      }
+    }
+    return {
+      meta: {
+        cohort: 'weak17',
+        split: 'holdout',
+        seedNamespace: 'holdout-weak17-test',
+        pairing: 'symmetric',
+        durationSec: 90,
+        gitSha: sha,
+      },
+      matches,
+    };
+  };
+  const base = mkWeak17(1000, 1000, 'base-sha');
+  const armA = mkWeak17(1010, 1000, 'armA-sha');
+  const armB = mkWeak17(1010, 1000, 'armB-sha');
+  // Shooter drops by -10 (-1%, below 2% denominator threshold) only in composite, while target weak17 weapons are strictly additive (+20 = +10 + +10)
+  const comp = mkWeak17(1020, 990, 'comp-sha');
+  const res = runMultiAblation({
+    base,
+    singles: [{ id: 'A', receipt: armA }, { id: 'B', receipt: armB }],
+    composite: { id: 'AB', receipt: comp },
+    iterations: 200,
+    seed: 20261209,
+    targetWeaponIds: null,
+  });
+  assert.equal(res.interaction.sumOfSingleDeltas, 20);
+  assert.equal(res.interaction.compositeDelta, 20);
+  assert.equal(res.interaction.interactionDeltaTurf, 0);
+  assert.equal(res.interaction.negativeInterference, false);
 });
