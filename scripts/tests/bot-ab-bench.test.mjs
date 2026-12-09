@@ -121,12 +121,13 @@ test('ext2: zones regulation ticks round up so fractional durations reach time-u
 
 test('H2: a zones match that reaches overtime runs past regulation to a winner', () => {
   const dir = tmp(), sched = path.join(dir, 'ot.json');
-  // Seed-pinned on this branch: tidewater/105 x 20s enters zones overtime and
-  // resolves 132 ticks past regulation. Before the fix the loop stopped at
-  // 1200 ticks with winner=null. (Scenario re-pinned after H3 soft-push
-  // changed close-contact flow; the shouldRunTick unit test above is the
-  // flow-independent guard.)
-  fs.writeFileSync(sched, JSON.stringify({ tasks: [{ taskId: 'ot', pairId: 'ot', mode: 'zones', stageId: 'tidewater', seed: 105, durationSec: 20,
+  // Seed-pinned on this branch: tidewater/110 x 20s enters zones overtime and
+  // resolves 144 ticks past regulation. Before the fix the loop stopped at
+  // 1200 ticks with winner=null. (Re-pinned twice as harness fidelity fixes
+  // changed close-contact flow: H3 soft-push, then the collision-checked
+  // production softPushActor (ext2); seed 105 no longer reaches overtime.
+  // The shouldRunTick unit test above is the flow-independent guard.)
+  fs.writeFileSync(sched, JSON.stringify({ tasks: [{ taskId: 'ot', pairId: 'ot', mode: 'zones', stageId: 'tidewater', seed: 110, durationSec: 20,
     team0: ['shooter', 'shooter', 'shooter', 'shooter'], team1: ['shooter', 'shooter', 'shooter', 'shooter'] }] }));
   const r = spawnSync(process.execPath, [bench, '--repo', repo, '--schedule', sched, '--out', path.join(dir, 'ot.jsonl'), '--workers', '1'], { encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr);
