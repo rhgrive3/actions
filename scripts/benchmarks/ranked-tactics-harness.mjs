@@ -139,7 +139,7 @@ function parseArgs(args = process.argv.slice(2)) {
       duration: { type: 'string', default: '90' },
       workers: { type: 'string', default: defaultWorkers },
       trace: { type: 'boolean', default: false },
-      out: { type: 'string', default: path.join(os.tmpdir(), 'inkwave-ranked-tactics.json') },
+      out: { type: 'string' },
       merge: { type: 'string', default: '' },
       compare: { type: 'boolean', default: false },
       base: { type: 'string', default: '' },
@@ -153,7 +153,7 @@ function parseArgs(args = process.argv.slice(2)) {
   if (values.merge) {
     const mergeFiles = values.merge.split(',').map((s) => s.trim()).filter(Boolean).map((p) => path.resolve(p));
     assert.ok(mergeFiles.length >= 1, '--merge requires at least 1 JSON file');
-    return { help: false, action: 'merge', mergeFiles, out: path.resolve(values.out) };
+    return { help: false, action: 'merge', mergeFiles, out: path.resolve(values.out || path.join(os.tmpdir(), 'inkwave-ranked-tactics.json')) };
   }
 
   if (values.compare || (values.base && values.cand)) {
@@ -196,7 +196,7 @@ function parseArgs(args = process.argv.slice(2)) {
     durationSec,
     workers,
     trace: Boolean(values.trace),
-    out: path.resolve(values.out),
+    out: path.resolve(values.out || path.join(os.tmpdir(), 'inkwave-ranked-tactics.json')),
   };
 }
 
