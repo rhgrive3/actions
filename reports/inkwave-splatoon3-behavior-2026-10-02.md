@@ -7927,3 +7927,9 @@ AI/ルールへの差分: 到達できる経路が旧6,000探索上限で14件�
   - 単体・統合テスト: `patches/splatoon3/tests/bot-turf-paint.test.mjs` 全15件合格。
   - クオリティ監査: `npm run check:patches`、`npm run test:ci-config`、`npm run audit:migration` 全パス。
 
+### 2026-12-09 — ランク戦 Bot 経路・登攀 (#2093)
+
+- 本家参照: INKWAVE 独自の Bot 判断。実機の本家 Bot 比較は未確認。
+- 実装: `ranked/nav-routes.mjs`、`nav-movement-paint.mjs`、`nav-wall-climb.mjs`、`nav-reachability.mjs`、`ranked/bots.mjs`。
+- 再現: 装備制約付き原典ステージの経路、落下着地、水際の緊急減速、遮蔽されたヤグラ接近、登攀中の敵視認を確認する。
+- 影響: 物理的に通れない経路と隠れた敵の実座標利用を防ぐ。確認状態: ロジックテスト追加・最新 HEAD の全CIおよび実戦性能（溺死・形態切替を含む）は未確認。
