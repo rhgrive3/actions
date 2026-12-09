@@ -398,6 +398,7 @@ function resetChargerLifeState(brain) {
   brain._pencilRoundArmed = false;
   brain._pencilCombatHoldT = 0;
   brain._pencilCombatPaintPoint = null;
+  brain._pencilCombatDischarged = false;
   brain._chargerActiveTargetCharge = undefined;
   brain._chargerReleasing = false;
   brain._chargerReleasingYaw = undefined;
