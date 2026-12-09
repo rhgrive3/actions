@@ -122,6 +122,7 @@ test('Round 1 regression: adaptBotCoverCombat uses G.match.ranked and closes !ha
   const fakeCode = [
     '    else if (!this.target) this.hasLastSeen = false;',
     '        _wctx.enemyVisible = enemyVisible;',
+    '        const _weakAim = botWeakWeaponCombat(this, G, a, dt, move, _wctx);',
     '        if (_weakAim) { wantYaw = _weakAim.wantYaw; wantPitch = _weakAim.wantPitch; }',
     '        // retreat: swim away through own ink, keep eyes on the threat\n        it.squid = true;',
     '      }\n    }\n    this._tail(dt, move, wantYaw, wantPitch, aimDist, wantMove);\n  }',
