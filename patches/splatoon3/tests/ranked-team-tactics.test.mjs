@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ROLES, resolveRankedTeamGoal, weaponMeta, getNavCache } from '../runtime/ranked/team-tactics.mjs';
+import { ROLES, resolveRankedTeamGoal, revalidateClamPassGoal, weaponMeta, getNavCache } from '../runtime/ranked/team-tactics.mjs';
 
 function makeActor(idNum, team, slot, weaponCfg = {}, pos = [0, 0, 0], extra = {}) {
   return {
@@ -336,4 +336,123 @@ test('Rainmaker checkpoint transition invalidates the tactical cache within its 
   engine.rule.state.checkpoint.passed[0] = true;
   resolveRankedTeamGoal(brains[0], baseGoal, engine, frame, G);
   assert.equal(brains[0]._rankedRoleSwitchReason,'objective-shift');
+});
+
+test('Zones non-primary roles use defend (no raw 7.5m paint-steer falls) and ownControlled keeps 4-role spread when enemyCount<=25', () => {
+  const { brains, engine, frame, G } = makeRankedSetup('zones');
+  engine.counts = [40, 15];
+  engine.rule.state.controllingTeam = 0;
+  const baseGoal = { pos: [0, 0, 0], action: 'paint' };
+  const plans = brains.map(b => resolveRankedTeamGoal(b, baseGoal, engine, frame, G));
+  assert.equal(plans.every(p => p && !p.focusMode), true, 'ownControlled must not trigger focusMode clumping');
+  for (const plan of plans) {
+    if (plan.role !== ROLES.OBJECTIVE_PRIMARY) {
+      assert.equal(plan.goal.action, 'defend', `non-primary role ${plan.role} should use defend`);
+    }
+  }
+});
+
+test('Zones 2-zone single-capture invalidates cache immediately and retains 1 defender on owned zone', () => {
+  const { brains, engine, frame, G } = makeRankedSetup('zones');
+  const twoZones = [
+    { center: [-10, 0, 10], size: [6, 6] },
+    { center: [10, 0, 10], size: [6, 6] },
+  ];
+  engine.stage.zones = twoZones;
+  engine.rule.zones = twoZones;
+  engine.rule.state.zones = [{ team: -1 }, { team: -1 }];
+  const baseGoal = { pos: [0, 0, 0], action: 'paint' };
+  resolveRankedTeamGoal(brains[0], baseGoal, engine, frame, G);
+  assert.equal(brains[0]._rankedRoleSwitchReason, 'init');
+
+  engine.elapsed = 0.05;
+  engine.rule.state.zones = [{ team: 0 }, { team: -1 }];
+  const plans = brains.map(b => resolveRankedTeamGoal(b, baseGoal, engine, frame, G));
+  assert.equal(brains[0]._rankedRoleSwitchReason, 'objective-shift');
+  const anchorPlan = plans.find(p => p.role === ROLES.ANCHOR_DEFEND);
+  assert.ok(anchorPlan, 'should assign an ANCHOR_DEFEND');
+  assert.ok(anchorPlan.goal.pos[0] < 0, `ANCHOR_DEFEND should guard owned zone (x<0), got x=${anchorPlan.goal.pos[0]}`);
+});
+
+test('Tower mounted rider gets full weapon-range duelMaxDist and enemy-riding vanguard intercepts ahead toward own spawn', () => {
+  const { allies, brains, engine, frame, G } = makeRankedSetup('tower');
+  engine.rule.state.position = [0, 1, 0];
+  engine.rule.state.riders = [1, 0];
+  allies[0].pos = { x: 0, y: 1.5, z: 0 };
+  const baseGoal = { pos: [0, 1, 0], action: 'ride' };
+  const plans = brains.map(b => resolveRankedTeamGoal(b, baseGoal, engine, frame, G));
+  const riderPlan = plans[0];
+  assert.equal(riderPlan.role, ROLES.OBJECTIVE_PRIMARY);
+  assert.ok(riderPlan.duelMaxDist >= 10, `mounted rider duelMaxDist should be >=10, got ${riderPlan.duelMaxDist}`);
+
+  // Enemy riding: tower advances toward Team 0 spawn (-Z); VANGUARD_ESCORT should intercept on -Z side.
+  engine.elapsed = 0.05;
+  engine.rule.state.riders = [0, 1];
+  allies[0].pos = { x: -4, y: 0, z: -8 };
+  const defPlans = brains.map(b => resolveRankedTeamGoal(b, baseGoal, engine, frame, G));
+  const vanguard = defPlans.find(p => p.role === ROLES.VANGUARD_ESCORT);
+  assert.ok(vanguard, 'should assign VANGUARD_ESCORT');
+  assert.ok(vanguard.goal.pos[2] <= 0.5, `enemy-riding VANGUARD_ESCORT should intercept toward own spawn (z<=0.5), got z=${vanguard.goal.pos[2]}`);
+});
+
+test('Tower 2D checkpointProgress invalidates cache immediately and ride goal tracks live tower position', () => {
+  const { brains, engine, frame, G } = makeRankedSetup('tower');
+  engine.rule.state.checkpointCleared = [[false], [false]];
+  engine.rule.state.checkpointProgress = [[0], [0]];
+  engine.rule.state.checkpointIndex = [0, 0];
+  engine.rule.state.position = [0, 1, 0];
+  const baseGoal = { pos: [0, 1, 0], action: 'ride' };
+  resolveRankedTeamGoal(brains[0], baseGoal, engine, frame, G);
+  assert.equal(brains[0]._rankedRoleSwitchReason, 'init');
+
+  // Move tower within cache interval (no signature change): ride goal.pos must still track live position
+  engine.elapsed = 0.05;
+  engine.rule.state.position = [0, 1, 4.5];
+  const movedPlans = brains.map(b => resolveRankedTeamGoal(b, baseGoal, engine, frame, G));
+  const rider = movedPlans.find(p => p.goal.action === 'ride');
+  assert.ok(rider, 'should have a ride goal');
+  assert.equal(rider.goal.pos[2], 4.5);
+
+  // Checkpoint progress starts (2D array) within cache interval -> immediate invalidation
+  engine.elapsed = 0.10;
+  engine.rule.state.checkpointProgress = [[0.5], [0]];
+  resolveRankedTeamGoal(brains[0], baseGoal, engine, frame, G);
+  assert.equal(brains[0]._rankedRoleSwitchReason, 'objective-shift');
+});
+
+test('Rainmaker respawnRemaining > 0 pre-positions safely instead of charging onto unpickable Rainmaker', () => {
+  const { brains, engine, frame, G } = makeRankedSetup('rainmaker');
+  engine.rule.state.barrier = { active: false, team: -1, health: 0 };
+  engine.rule.state.carrier = null;
+  engine.rule.state.respawnRemaining = 2.0;
+  const baseGoal = { pos: [0, 0, 0], action: 'carry' };
+  const plans = brains.map(b => resolveRankedTeamGoal(b, baseGoal, engine, frame, G));
+  assert.equal(plans.every(p => p.goal.action === 'defend'), true, 'respawning Rainmaker must use defend pre-positioning');
+
+  engine.elapsed = 0.05;
+  engine.rule.state.respawnRemaining = 0;
+  const readyPlans = brains.map(b => resolveRankedTeamGoal(b, baseGoal, engine, frame, G));
+  assert.equal(brains[0]._rankedRoleSwitchReason, 'objective-shift');
+  assert.equal(readyPlans.some(p => p.goal.action === 'carry'), true, 'once pickable, primary should pick up');
+});
+
+test('Clams selectDistributedClam prunes raycasts and revalidateClamPassGoal falls back safely', () => {
+  const { allies, brains, engine, frame, G } = makeRankedSetup('clams');
+  engine.rule.state.clams = Array.from({ length: 40 }, (_, i) => ({
+    id: i + 1,
+    kind: 'small',
+    team: -1,
+    grounded: true,
+    pos: [(i % 8) * 3 - 10, 0, Math.floor(i / 8) * 4 - 8],
+  }));
+  let blockedCalls = 0;
+  frame.blocked = () => { blockedCalls++; return false; };
+  const baseGoal = { pos: [0, 0, 0], action: 'collect' };
+  brains.map(b => resolveRankedTeamGoal(b, baseGoal, engine, frame, G));
+  assert.ok(blockedCalls < 120, `expected pruned raycast calls < 120 across 4 bots × 40 clams, got ${blockedCalls}`);
+
+  // Pass revalidation when recipient moved away and baseGoal is also a pass must fall back to collect, not null
+  const stalePass = { pos: [5, 0, 5], action: 'throw', aim: [5, 0, 5], pass: true, passTo: '999' };
+  const fallback = revalidateClamPassGoal(allies[0], stalePass, stalePass, engine, G);
+  assert.ok(fallback && fallback.action === 'collect', 'stale pass should fall back to collect when grounded clams exist');
 });

@@ -1,6 +1,7 @@
 import { botRawWeaponFamily } from '../bot-turf-paint.mjs';
 import { getZonesPlan, getTowerPlan } from './team-tactics-zones-tower.mjs';
-import { getRainmakerPlan, getClamsPlan } from './team-tactics-rainmaker-clams.mjs';
+import { getRainmakerPlan, getClamsPlan, revalidateClamPassGoal } from './team-tactics-rainmaker-clams.mjs';
+export { revalidateClamPassGoal };
 
 export const ROLES = Object.freeze({
   OBJECTIVE_PRIMARY: 'OBJECTIVE_PRIMARY',
@@ -37,7 +38,12 @@ const _scoreMatrix = [
 const _usedSlots = new Uint8Array(4);
 
 const finite = (n, fallback = 0) => (Number.isFinite(n) ? n : fallback);
-const actorId = actor => String(actor?.nid ?? `${actor?.team ?? 0}:${actor?.slot ?? 0}`);
+const actorId = actor => {
+  const nid = actor?.nid;
+  if (typeof nid === 'string') return nid;
+  if (nid !== undefined && nid !== null) return '' + nid;
+  return `${actor?.team ?? 0}:${actor?.slot ?? 0}`;
+};
 
 function toXYZ(p) {
   if (!p) return null;
@@ -136,21 +142,23 @@ function buildNavCache(nav) {
     nodeCount: nav.nodes.length,
     nodes,
     _hgRankedCache: new Map(),
-    findHighGround(center, minR = 4, maxR = 20, frame = null, excludePosList = null) {
+    findHighGround(center, minR = 4, maxR = 20, frame = null, excludePosList = null, preferBackAxis = null) {
       const c = toXYZ(center);
       if (!c || !nodes.length) return null;
-      // Static candidate ranks depend on all three center coordinates. LOS and exclusions are live.
-      const baseKey = `${c.x}:${c.y}:${c.z}:${minR}:${maxR}`;
+      // 0.5m quantized key prevents cache thrashing on moving objectives (Tower/Rainmaker).
+      const qx = Math.round(c.x * 2), qy = Math.round(c.y * 2), qz = Math.round(c.z * 2);
+      const baseKey = `${qx}:${qy}:${qz}:${Math.round(minR * 2)}:${Math.round(maxR * 2)}`;
       let candidates = this._hgRankedCache.get(baseKey);
       if (!candidates) {
+        const cx = qx * 0.5, cy = qy * 0.5, cz = qz * 0.5;
         const minR2 = minR * minR;
         const maxR2 = maxR * maxR;
         candidates = [];
         for (let i = 0; i < nodes.length; i++) {
           const n = nodes[i];
-          const d2 = horizDistSq(n.x, n.z, c.x, c.z);
+          const d2 = horizDistSq(n.x, n.z, cx, cz);
           if (d2 < minR2 || d2 > maxR2) continue;
-          const elevCenter = n.y - c.y;
+          const elevCenter = n.y - cy;
           const elevLocal = n.y - n.localAvgY;
           if (elevCenter < -0.5 && elevLocal < 0.5) continue;
           const dist = Math.sqrt(d2);
@@ -165,21 +173,27 @@ function buildNavCache(nav) {
       if (!candidates.length) return null;
       const canCheckLos = typeof frame?.blocked === 'function';
       const aimPos = [c.x, c.y + 1.0, c.z];
-      let chosen = null;
-      for (let i = 0; i < candidates.length; i++) {
-        const n = candidates[i].n;
-        if (isExcluded(n.x, n.z, excludePosList, 12.25)) continue;
-        if (canCheckLos) {
-          try {
-            if (frame.blocked([n.x, n.y + 1.1, n.z], aimPos) === true) continue;
-          } catch {
-            continue;
+      const hasBack = Array.isArray(preferBackAxis) && Number.isFinite(preferBackAxis[0]) && Number.isFinite(preferBackAxis[2]);
+      const passes = hasBack ? 2 : 1;
+      for (let pass = 0; pass < passes; pass++) {
+        for (let i = 0; i < candidates.length; i++) {
+          const n = candidates[i].n;
+          if (hasBack && pass === 0) {
+            const dot = (n.x - c.x) * preferBackAxis[0] + (n.z - c.z) * preferBackAxis[2];
+            if (dot > 3.0) continue;
           }
+          if (isExcluded(n.x, n.z, excludePosList, 12.25)) continue;
+          if (canCheckLos) {
+            try {
+              if (frame.blocked([n.x, n.y + 1.1, n.z], aimPos) === true) continue;
+            } catch {
+              continue;
+            }
+          }
+          return [n.x, n.y, n.z];
         }
-        chosen = [n.x, n.y, n.z];
-        break;
       }
-      return chosen;
+      return null;
     },
 
     findFlankNode(center, axisDir, sideSign = 1, minR = 5, maxR = 22, excludePosList = null) {
@@ -204,16 +218,15 @@ function buildNavCache(nav) {
         const dz = n.z - c.z;
         const d2 = dx * dx + dz * dz;
         if (d2 < minR2 || d2 > maxR2) continue;
-        if (isExcluded(n.x, n.z, excludePosList, 12.25)) continue;
         const lateral = dx * sx + dz * sz;
         if (lateral <= 1.0) continue;
         const forward = dx * fx + dz * fz;
         const dist = Math.sqrt(d2);
         const score = lateral * 1.6 - Math.abs(forward) * 0.35 - Math.abs(dist - (minR + maxR) * 0.5) * 0.1;
-        if (score > bestScore) {
-          bestScore = score;
-          best = n;
-        }
+        if (score <= bestScore) continue;
+        if (isExcluded(n.x, n.z, excludePosList, 12.25)) continue;
+        bestScore = score;
+        best = n;
       }
       return best ? [best.x, best.y, best.z] : null;
     },
@@ -231,12 +244,11 @@ function buildNavCache(nav) {
       let bestD2 = Infinity;
       for (let i = 0; i < nodes.length; i++) {
         const n = nodes[i];
-        if (isExcluded(n.x, n.z, excludePosList, 9.0)) continue;
         const d2 = horizDistSq(n.x, n.z, tx, tz) + Math.abs(n.y - c.y) * 1.5;
-        if (d2 < bestD2) {
-          bestD2 = d2;
-          best = n;
-        }
+        if (d2 >= bestD2) continue;
+        if (isExcluded(n.x, n.z, excludePosList, 9.0)) continue;
+        bestD2 = d2;
+        best = n;
       }
       return best ? [best.x, best.y, best.z] : null;
     },
@@ -288,36 +300,60 @@ function countHudEnemyAlive(team, frame, G) {
 }
 
 function computeSignature(engine, state, team, allies, enemyAliveCount, frame, G) {
-  const allyIds = allies.map(actorId).join(',');
+  let allyIds = '';
+  for (let i = 0; i < allies.length; i++) {
+    if (i > 0) allyIds += ',';
+    allyIds += actorId(allies[i]);
+  }
   const overtime = engine.overtime ? 1 : 0;
   const controllingTeam = state?.controllingTeam ?? -1;
+  let zoneOwnerMask = 0;
+  if (engine.mode === 'zones' && Array.isArray(state?.zones)) {
+    for (let i = 0; i < state.zones.length; i++) {
+      zoneOwnerMask |= (((state.zones[i]?.team ?? -1) + 1) & 3) << (i * 2);
+    }
+  }
   const riders0 = state?.riders?.[0] ?? 0;
   const riders1 = state?.riders?.[1] ?? 0;
   let checkpointIndex = -1;
+  let checkpointInProgress = 0;
   if (engine.mode === 'tower' && Array.isArray(state?.checkpointCleared?.[team])) {
-    checkpointIndex = state.checkpointCleared[team].filter(Boolean).length;
+    const cleared = state.checkpointCleared[team];
+    let clearedCount = 0;
+    for (let i = 0; i < cleared.length; i++) if (cleared[i]) clearedCount++;
+    checkpointIndex = clearedCount;
+    const cpIdx = state?.checkpointIndex?.[team] ?? clearedCount;
+    if (!cleared[cpIdx] && finite(state?.checkpointProgress?.[team]?.[cpIdx], 0) > 0) {
+      checkpointInProgress = 1;
+    }
   } else if (engine.mode === 'rainmaker' && Array.isArray(state?.checkpoint?.passed)) {
-    checkpointIndex = state.checkpoint.passed[team] ? 1 : 0;
+    checkpointIndex = (state.checkpoint.passed[0] ? 1 : 0) | (state.checkpoint.passed[1] ? 2 : 0);
   }
   const carrier = state?.carrier ?? '';
   const barrierActive = state?.barrier?.active ? 1 : 0;
-  const barrierDanger = state?.barrier?.team === 1-team && state?.barrier?.health < 350 ? 1 : 0;
-  const pendingBreakMask=(state?.baskets?.[0]?.pendingBreak?1:0)|(state?.baskets?.[1]?.pendingBreak?2:0);
-  const checkpointInProgress=state?.checkpointProgress>0?1:0;
+  const barrierDanger = state?.barrier?.team === 1 - team && state?.barrier?.health < 350 ? 1 : 0;
+  const barrierRespawning = engine.mode === 'rainmaker' && !barrierActive && !carrier && finite(state?.respawnRemaining, 0) > 0 ? 1 : 0;
+  const pendingBreakMask = (state?.baskets?.[0]?.pendingBreak ? 1 : 0) | (state?.baskets?.[1]?.pendingBreak ? 2 : 0);
+  const tuckedMask = ((state?.baskets?.[0]?.tucked || finite(state?.baskets?.[0]?.cooldown, 0) > 0) ? 1 : 0)
+    | ((state?.baskets?.[1]?.tucked || finite(state?.baskets?.[1]?.cooldown, 0) > 0) ? 2 : 0);
   const b0 = state?.baskets?.[0]?.barrierOpen ? 1 : 0;
   const b1 = state?.baskets?.[1]?.barrierOpen ? 2 : 0;
   const basketsOpenMask = b0 | b1;
   let teamPowerCount = 0;
   let smallClamMask = 0;
+  let openSmallMask = 0;
   let enemyPowerThreat = 0;
   if (engine.mode === 'clams' && state?.inventories) {
+    const attackBasketOpen = Boolean(state?.baskets?.[team]?.barrierOpen && !state?.baskets?.[team]?.tucked);
     for (let i = 0; i < allies.length; i++) {
       const inv = state.inventories[actorId(allies[i])];
       if (inv?.power) teamPowerCount++;
-      if (finite(inv?.small, 0) >= 6) smallClamMask |= (1 << i);
+      const sm = finite(inv?.small, 0);
+      if (sm >= 6) smallClamMask |= (1 << i);
+      if (attackBasketOpen && sm > 0) openSmallMask |= (1 << i);
     }
     // Only inspect positions of enemies carrying a public Power Clam marker
-    const ownBasket = engine.stage?.clams?.goals?.[1 - team];
+    const ownBasket = state?.baskets?.[1 - team]?.goal || engine.stage?.clams?.goals?.[1 - team];
     const bx = Array.isArray(ownBasket) ? ownBasket[0] : ownBasket?.x;
     const bz = Array.isArray(ownBasket) ? ownBasket[2] : ownBasket?.z;
     if (Number.isFinite(bx) && Number.isFinite(bz)) {
@@ -340,7 +376,7 @@ function computeSignature(engine, state, team, allies, enemyAliveCount, frame, G
   const enemyCountVal = engine.counts?.[1 - team] ?? 100;
   const crisis = (enemyCountVal <= 25 || (engine.mode === 'clams' && (state?.baskets?.[1 - team]?.barrierOpen || enemyPowerThreat === 1))) ? 1 : 0;
   return {
-    key: `${allyIds}|${enemyAliveCount}|${overtime}|${controllingTeam}|${riders0}|${riders1}|${checkpointIndex}|${carrier}|${barrierActive}|${barrierDanger}|${pendingBreakMask}|${checkpointInProgress}|${basketsOpenMask}|${teamPowerCount}|${smallClamMask}|${enemyPowerThreat}|${crisis}`,
+    key: `${allyIds}|${enemyAliveCount}|${overtime}|${controllingTeam}|${zoneOwnerMask}|${riders0}|${riders1}|${checkpointIndex}|${carrier}|${barrierActive}|${barrierDanger}|${barrierRespawning}|${pendingBreakMask}|${tuckedMask}|${checkpointInProgress}|${basketsOpenMask}|${teamPowerCount}|${smallClamMask}|${openSmallMask}|${enemyPowerThreat}|${crisis}`,
     allyIds,
     enemyAliveCount,
     overtime,
@@ -474,13 +510,13 @@ function selectPlan(mode, ctx) {
   return null;
 }
 
-function recomputeTeamCache(cache, engine, frame, G, allies, team, enemyAliveCount, sig, reason, nowT, callerActor, callerBaseGoal) {
+function recomputeTeamCache(cache, engine, frame, G, allies, allAllies, team, enemyAliveCount, sig, reason, nowT, callerActor, callerBaseGoal) {
   const navCache = getNavCache(G.nav);
   const state = engine.rule?.state || {};
   const ctx = {
     team,
     allies,
-    allAllies: G.actors.filter(a => a && a.team === team && a.alive),
+    allAllies,
     enemyAliveCount,
     engine,
     rule: engine.rule,
@@ -528,17 +564,19 @@ function recomputeTeamCache(cache, engine, frame, G, allies, team, enemyAliveCou
   else solveLargeTeam(k, matrix, assignedPerm);
 
   const planState = { claimedClams: new Set(), claimedPositions: [] };
+  const prevEntries = reason === 'timer' ? new Map(cache.assignmentsById) : null;
   cache.assignmentsById.clear();
 
   const frameActors = Array.isArray(frame?.actors) ? frame.actors : null;
-  const hasBotGoalFn = typeof engine.rule?.botGoal === 'function';
+  const needsBaseGoal = plan.needsBaseGoal !== false;
+  const hasBotGoalFn = needsBaseGoal && typeof engine.rule?.botGoal === 'function';
   for (let i = 0; i < k; i++) {
     const ally = allies[i];
     const id = actorId(ally);
     const slotIdx = assignedPerm[i];
     const slot = slots[slotIdx];
     let allyBaseGoal = null;
-    if (ally === callerActor) {
+    if (needsBaseGoal && ally === callerActor) {
       allyBaseGoal = callerBaseGoal;
     } else if (hasBotGoalFn) {
       let allyRow = frameActors ? frameActors.find(r => r && String(r.id) === id) : null;
@@ -556,11 +594,25 @@ function recomputeTeamCache(cache, engine, frame, G, allies, team, enemyAliveCou
       allyBaseGoal = engine.rule.botGoal(allyRow, frame);
     }
     const built = plan.buildGoal(ally, slot, slotIdx, allyBaseGoal, planState, ctx) || {};
+    let goalOut = built.goal ?? null;
+    if (prevEntries && goalOut?.pos && (goalOut.action === 'defend' || goalOut.action === 'flank')) {
+      const prevEntry = prevEntries.get(id);
+      if (prevEntry && prevEntry.role === slot.role && prevEntry.goal?.action === goalOut.action && prevEntry.goal?.pos) {
+        const pp = prevEntry.goal.pos;
+        const np = goalOut.pos;
+        const ppx = Array.isArray(pp) ? pp[0] : pp.x, ppz = Array.isArray(pp) ? pp[2] : pp.z;
+        const npx = Array.isArray(np) ? np[0] : np.x, npz = Array.isArray(np) ? np[2] : np.z;
+        if (Number.isFinite(ppx) && Number.isFinite(ppz) && Number.isFinite(npx) && Number.isFinite(npz)
+          && horizDistSq(ppx, ppz, npx, npz) <= 6.25) {
+          goalOut = { ...goalOut, pos: pp };
+        }
+      }
+    }
     const prevRole = cache.prevRoleById.get(id);
-    const allySwitchReason = prevRole === undefined ? 'init' : (prevRole === slot.role ? 'hold' : reason);
+    const allySwitchReason = prevRole === undefined ? 'init' : (reason === 'timer' && prevRole === slot.role ? 'hold' : reason);
     cache.prevRoleById.set(id, slot.role);
     cache.assignmentsById.set(id, {
-      goal: built.goal ?? null,
+      goal: goalOut,
       role: slot.role,
       switchReason: allySwitchReason,
       focusMode: Boolean(plan.focusMode),
@@ -586,20 +638,6 @@ export function resolveRankedTeamGoal(brain, baseGoal, engine, frame, G) {
   }
 
   const team = actor.team;
-  const allies = [];
-  for (let i = 0; i < G.actors.length; i++) {
-    const a = G.actors[i];
-    if (a && a.team === team && a.alive && (a === actor || a.bot || (a.bot === undefined && a.isLocal !== true && a.isBot !== false))) allies.push(a);
-  }
-  if (allies.length < 2) return null;
-
-  // Deterministic ordering by actorId
-  allies.sort((a, b) => {
-    const ia = actorId(a);
-    const ib = actorId(b);
-    return ia < ib ? -1 : ia > ib ? 1 : 0;
-  });
-
   let teamPair = engineCaches.get(engine);
   if (!teamPair) {
     teamPair = [null, null];
@@ -610,6 +648,10 @@ export function resolveRankedTeamGoal(brain, baseGoal, engine, frame, G) {
     cache = {
       valid: false,
       lastEvalTime: -Infinity,
+      lastTickFrame: null,
+      lastTickTime: -Infinity,
+      lastAliveMask: 0,
+      lastBotMask: 0,
       sig: null,
       focusMode: false,
       switchReason: 'init',
@@ -624,19 +666,79 @@ export function resolveRankedTeamGoal(brain, baseGoal, engine, frame, G) {
     : Number.isFinite(G.time)
       ? G.time
       : 0;
-  if (nowT < cache.lastEvalTime) cache.lastEvalTime = -Infinity;
+  if (nowT < cache.lastEvalTime) {
+    cache.lastEvalTime = -Infinity;
+    cache.lastTickFrame = null;
+  }
 
-  const enemyAliveCount = countHudEnemyAlive(team, frame, G);
-  const allAllies = G.actors.filter(a => a && a.team === team && a.alive).sort((a,b)=>actorId(a).localeCompare(actorId(b)));
-  const sig = computeSignature(engine, engine.rule?.state, team, allAllies, enemyAliveCount, frame, G);
-  sig.key += ':bots:' + allies.map(actorId).join(',');
-  const sigChanged = !cache.sig || cache.sig.key !== sig.key;
-  const timerExpired = (nowT - cache.lastEvalTime) >= CACHE_INTERVAL_S;
+  // Zero-alloc single pass to check ally count and per-tick cache hit
+  let aliveMask = 0;
+  let botMask = 0;
+  let botCount = 0;
+  const actorsList = G.actors;
+  for (let i = 0; i < actorsList.length; i++) {
+    const a = actorsList[i];
+    if (!a || a.team !== team || !a.alive) continue;
+    const bit = 1 << (i & 30);
+    aliveMask |= bit;
+    if (a === actor || a.bot || (a.bot === undefined && a.isLocal !== true && a.isBot !== false)) {
+      botMask |= bit;
+      botCount++;
+    }
+  }
+  if (botCount < 2) return null;
 
-  if (!cache.valid || sigChanged || timerExpired) {
-    const reason = sigChanged ? classifySwitchReason(cache.sig, sig) : 'timer';
-    const ok = recomputeTeamCache(cache, engine, frame, G, allies, team, enemyAliveCount, sig, reason, nowT, actor, baseGoal);
-    if (!ok) return null;
+  // Same simulation tick & roster: reuse already-verified team cache in O(1)
+  const sameTickHit = cache.valid
+    && frame != null
+    && cache.lastTickFrame === frame
+    && cache.lastTickTime === nowT
+    && cache.lastAliveMask === aliveMask
+    && cache.lastBotMask === botMask;
+
+  if (!sameTickHit) {
+    const allies = [];
+    const allAllies = [];
+    for (let i = 0; i < actorsList.length; i++) {
+      const a = actorsList[i];
+      if (!a || a.team !== team || !a.alive) continue;
+      allAllies.push(a);
+      if (a === actor || a.bot || (a.bot === undefined && a.isLocal !== true && a.isBot !== false)) {
+        allies.push(a);
+      }
+    }
+    const cmpActorId = (a, b) => {
+      const ia = actorId(a);
+      const ib = actorId(b);
+      return ia < ib ? -1 : ia > ib ? 1 : 0;
+    };
+    allies.sort(cmpActorId);
+    if (allAllies.length === allies.length) {
+      for (let i = 0; i < allies.length; i++) allAllies[i] = allies[i];
+    } else {
+      allAllies.sort(cmpActorId);
+    }
+
+    const enemyAliveCount = countHudEnemyAlive(team, frame, G);
+    const sig = computeSignature(engine, engine.rule?.state, team, allAllies, enemyAliveCount, frame, G);
+    let botIdsKey = ':bots:';
+    for (let i = 0; i < allies.length; i++) {
+      if (i > 0) botIdsKey += ',';
+      botIdsKey += actorId(allies[i]);
+    }
+    sig.key += botIdsKey;
+    const sigChanged = !cache.sig || cache.sig.key !== sig.key;
+    const timerExpired = (nowT - cache.lastEvalTime) >= CACHE_INTERVAL_S;
+
+    if (!cache.valid || sigChanged || timerExpired) {
+      const reason = sigChanged ? classifySwitchReason(cache.sig, sig) : 'timer';
+      const ok = recomputeTeamCache(cache, engine, frame, G, allies, allAllies, team, enemyAliveCount, sig, reason, nowT, actor, baseGoal);
+      if (!ok) return null;
+    }
+    cache.lastTickFrame = frame;
+    cache.lastTickTime = nowT;
+    cache.lastAliveMask = aliveMask;
+    cache.lastBotMask = botMask;
   }
 
   const id = actorId(actor);
@@ -647,8 +749,17 @@ export function resolveRankedTeamGoal(brain, baseGoal, engine, frame, G) {
   brain._rankedFocusMode = entry.focusMode;
   brain._rankedRoleSwitchReason = entry.switchReason;
 
+  let resolvedGoal = entry.goal || baseGoal || null;
+  // Keep moving Tower ride goal aligned to live tower position during the 0.30s cache window.
+  if (engine.mode === 'tower' && resolvedGoal?.action === 'ride') {
+    const livePos = engine.rule?.state?.position;
+    if (Array.isArray(livePos) && livePos.length >= 3 && Number.isFinite(livePos[0]) && Number.isFinite(livePos[2])) {
+      resolvedGoal = { ...resolvedGoal, pos: [livePos[0], livePos[1], livePos[2]] };
+    }
+  }
+
   return {
-    goal: entry.goal || baseGoal || null,
+    goal: resolvedGoal,
     role: entry.role,
     focusMode: entry.focusMode,
     duelMaxDist: entry.duelMaxDist,

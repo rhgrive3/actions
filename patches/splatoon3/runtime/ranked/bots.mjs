@@ -5,7 +5,7 @@ const towerCombatAction = value => value === 'ride' || value === 'defend';
 const clamCombatAction = value => value === 'collect' || value === 'carry' || value === 'defend';
 import { firstThreeFinite } from './coordinates.mjs';
 import { OWNED_RANKED_BLOCKED } from './frame-ownership.mjs';
-import { resolveRankedTeamGoal } from './team-tactics.mjs';
+import { resolveRankedTeamGoal, revalidateClamPassGoal } from './team-tactics.mjs';
 import { specialAllowsMain } from '../bot-special-movement.mjs';
 import {
   botEvaluateTurfPaint,
@@ -289,22 +289,28 @@ function rainmakerBarrierApproach(brain, objective, shieldAim, frame, G, standOf
   if (!nav?.nodes?.length || typeof nav.nearest !== 'function' || typeof nav.path !== 'function') return null;
   const center = point(shieldAim) || objective;
   const target = [center.x, center.y + 1, center.z];
-  const range = Math.max(5, finite(actor.weapon?.range, 12));
+  const rawRange = actor.weapon?.family === 'charger' && Number.isFinite(actor.weapon?.rangeMax)
+    ? actor.weapon.rangeMax * 0.9
+    : finite(actor.weapon?.range, 12);
+  const range = Math.max(5, rawRange);
+  const maxApproachR = range * 0.82;
   const start = nav.nearest(actor.pos, 1.2);
   if (start < 0) return null;
 
   const candidates = [];
   const lazyBlocked = typeof frame?.blocked === 'function' && frame[OWNED_RANKED_BLOCKED] === frame.blocked;
+  const standOffDist = standOff ? Math.min(horizontalDistance(standOff, center) - 0.5, range * 0.78) : 1.9;
+  const minDistance = Math.max(safeMin, Math.max(1.9, standOffDist));
+  if (minDistance > maxApproachR) return null;
   for (const id of nav.validIds || []) {
     const node = nav.nodes[id];
     const centerDx=node.x-center.x, centerDz=node.z-center.z;
-    if((Math.abs(centerDx)>range*.82 || Math.abs(centerDz)>range*.82) && Number.isFinite(centerDx) && Number.isFinite(centerDz))continue;
+    if((Math.abs(centerDx)>maxApproachR || Math.abs(centerDz)>maxApproachR) && Number.isFinite(centerDx) && Number.isFinite(centerDz))continue;
     const distance = Math.hypot(centerDx,centerDz);
     // Keep a little room for projectile spread while staying inside this
     // weapon's actual reach. A point on the live nav graph avoids steering
     // through the raised center slab to a geometrically convenient point.
-    const minDistance = Math.max(safeMin, standOff ? Math.max(1.9,horizontalDistance(standOff,center)-0.15) : 1.9);
-    if (distance < minDistance || distance > range * 0.82) continue;
+    if (distance < minDistance || distance > maxApproachR) continue;
     const pitch = Math.atan2(center.y + 1 - (node.y + 1.1), distance);
     // Source-guided shooter rounds are unreliable at steep downward angles;
     // prefer a reachable level firing lane when the stage offers one.
@@ -367,7 +373,31 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower) {
       if (!brain._rankedBarrierApproach && standOff) {
         brain._rankedBarrierApproach = rainmakerBarrierApproach(brain, objective, shieldAim, frame, G, null, safeMin);
       }
-      if (!brain._rankedBarrierApproach && !urgentRetreat) {
+      brain._rankedBarrierRetreat = null;
+      if (!brain._rankedBarrierApproach && urgentRetreat) {
+        // No legal firing position: cache nearest reachable node outside blast radius (bounded top-8 A*).
+        const nav = G?.nav;
+        const start = nav?.nearest?.(a.pos, 1.2);
+        if (Number.isInteger(start) && start >= 0 && typeof nav.path === 'function') {
+          const top = [];
+          for (const id of nav.validIds || []) {
+            const n = nav.nodes[id];
+            if (!n || horizontalDistance(n, objective) < safeMin) continue;
+            const d = horizontalDistance(n, a.pos);
+            if (top.length < 8 || d < top[top.length - 1].d) {
+              top.push({ id, n, d });
+              top.sort((u, v) => u.d - v.d);
+              if (top.length > 8) top.length = 8;
+            }
+          }
+          for (let i = 0; i < top.length; i++) {
+            if (nav.path(start, top[i].id, a.team)) {
+              brain._rankedBarrierRetreat = point(top[i].n);
+              break;
+            }
+          }
+        }
+      } else if (!brain._rankedBarrierApproach && !urgentRetreat) {
         // If the nav graph has no valid firing node, only use a short radial
         // fallback when native collision confirms that its shot ray is clear.
         const dx = a.pos.x - objective.x, dz = a.pos.z - objective.z;
@@ -385,27 +415,15 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower) {
       }
     }
     if (urgentRetreat && !brain._rankedBarrierApproach) {
-      // No legal firing position: retreat without requiring a shot lane.
-      const nav=G?.nav;
-      const start=nav?.nearest?.(a.pos,1.2);
-      let retreat=null,best=Infinity;
-      if (Number.isInteger(start) && start>=0 && typeof nav.path==='function') {
-        for(const id of nav.validIds||[]) {
-          const n=nav.nodes[id];
-          if(!n || horizontalDistance(n,objective)<safeMin)continue;
-          const score=horizontalDistance(n,a.pos);
-          if(score>=best || !nav.path(start,id,a.team))continue;
-          best=score;retreat=point(n);
-        }
-      }
-      target=retreat || point(a.pos);
-      action='defend';
+      target = brain._rankedBarrierRetreat || point(a.pos);
+      action = 'defend';
     } else target = brain._rankedBarrierApproach || objective;
     const shieldAim = point(goal.aim) || objective;
     aimGoal = { ...goal, aim: { x: shieldAim.x, y: shieldAim.y + 1, z: shieldAim.z } };
   } else {
     brain._rankedBarrierCenter = null;
     brain._rankedBarrierApproach = null;
+    brain._rankedBarrierRetreat = null;
   }
   const dx = target.x - a.pos.x, dy = target.y - a.pos.y, dz = target.z - a.pos.z;
   const horizontal = Math.hypot(dx, dz);
@@ -546,7 +564,10 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower) {
   const rainmakerCarrier = engine.mode === 'rainmaker' && state?.carrier === actorId(a);
   if (rainmakerCarrier) {
     it.fire = finite(state.charge?.seconds) < 1 && finite(a.ink, 0) > 2;
-    if (brain.target?.alive && brain.target.team !== a.team && brain.seeTimer > 0) {
+    const carrierTargetHidden = typeof brain._targetHidden === 'function'
+      ? brain._targetHidden()
+      : Boolean(brain.hasLastSeen && brain.seeTimer <= 1 + 1e-9);
+    if (brain.target?.alive && brain.target.team !== a.team && brain.seeTimer > 0 && !carrierTargetHidden) {
       const enemy = brain.target;
       const lead = 0.08;
       const y = enemy.pos.y + (enemy.smoothY || 0) + (enemy.form === 'squid' ? 0.3 : 0.85);
@@ -842,20 +863,7 @@ export function installRankedBots(api = {}) {
     // Revalidate the recipient and refresh the aim at use time, or resume the
     // rule's original goal instead of wasting a clam at a stale position.
     if (goal?.pass) {
-      const passPoint=point(goal.pos);
-      const recipient = G.actors?.find(a => a?.alive && a!==actor && a.team === actor.team && (goal.passTo != null ? actorId(a) === String(goal.passTo) : passPoint && horizontalDistance(a.pos,passPoint)<0.01));
-      const inv = recipient && engine.rule?.state?.inventories?.[actorId(recipient)];
-      const v = recipient?.vel;
-      const vx = v?.x ?? v?.[0], vz = v?.z ?? v?.[2];
-      const pos = point(recipient?.pos);
-      const dist = pos ? horizontalDistance(actor.pos, pos) : Infinity;
-      if (!recipient || recipient === actor || !inv || inv.power || inv.small < 6 || inv.small > 7 ||
-          !Number.isFinite(vx) || !Number.isFinite(vz) || Math.hypot(vx, vz) > 0.6 || dist < 3 || dist > 10) {
-        goal = baseGoal?.pass ? null : baseGoal;
-      } else {
-        const livePos = [pos.x, pos.y, pos.z];
-        goal = { ...goal, pos: livePos, aim: livePos };
-      }
+      goal = revalidateClamPassGoal(actor, goal, baseGoal, engine, G);
     }
     if (!goal) {
       if (nativeTail && typeof oldTail === 'function') oldTail.apply(this, nativeTail);
@@ -867,7 +875,10 @@ export function installRankedBots(api = {}) {
     // firing at the shield. Let the native combat controller own nearby,
     // genuinely visible duels and resume objective steering when they end.
     const enemy = this.target;
-    const visibleEnemy = enemy?.alive && enemy.team !== actor.team && this.seeTimer > 1+1e-9 && !(typeof this._targetHidden==='function' && this._targetHidden());
+    const targetHidden = typeof this._targetHidden === 'function'
+      ? this._targetHidden()
+      : Boolean(this.hasLastSeen && this.seeTimer <= 1 + 1e-9);
+    const visibleEnemy = enemy?.alive && enemy.team !== actor.team && this.seeTimer > 0 && !targetHidden;
     const carrier = engine.mode === 'rainmaker' && engine.rule?.state?.carrier === actorId(actor);
     const rankedEscort = engine.mode === 'rainmaker'
       && !carrier

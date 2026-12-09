@@ -90,8 +90,8 @@ function zonePaintOffset(zone, slotIdx, team, ctx, exclude = []) {
   const center = posArray(zone?.center);
   if (!center) return null;
   const size = Array.isArray(zone?.size) ? zone.size : [6, 6];
-  const offX = Math.max(1.6, Math.min(3.6, finite(size[0], 6) * 0.28));
-  const offZ = Math.max(1.6, Math.min(3.6, finite(size[1], 6) * 0.28));
+  const offX = Math.max(1.0, Math.min(2.0, finite(size[0], 6) * 0.25));
+  const offZ = Math.max(1.0, Math.min(2.0, finite(size[1], 6) * 0.25));
   const quadrants = [
     [offX, offZ],
     [-offX, -offZ],
@@ -127,16 +127,18 @@ function zonePaintOffset(zone, slotIdx, team, ctx, exclude = []) {
   return bestPos || center.slice();
 }
 
-function pickZonesIndex(zones, stateZones, zoneCov, team, slotIdx) {
+function pickZonesIndex(zones, stateZones, zoneCov, team, slotIdx, role = null) {
   if (!zones.length) return 0;
   if (zones.length === 1) return 0;
   let unowned = [];
+  let owned = [];
   for (let i = 0; i < zones.length; i++) {
     if ((stateZones[i]?.team ?? -1) !== team) unowned.push(i);
+    else owned.push(i);
   }
   if (unowned.length === 1) {
-    // One zone captured, one uncaptured: send primary painters to uncaptured,
-    // or split if multiple primary painters exist.
+    // Keep 1 defender (ANCHOR_DEFEND) watching the already-owned zone so enemies cannot silently neutralize it.
+    if (owned.length > 0 && role === 'ANCHOR_DEFEND') return owned[0];
     return unowned[0];
   }
   if (unowned.length >= 2) {
@@ -168,11 +170,9 @@ export function getZonesPlan(ctx) {
   const liveAllies = ctx.allAllies?.length ?? allies.length;
   const disadvantaged = liveAllies <= 2 || (liveAllies + 1 < enemyAliveCount);
 
-  const focusMode =
-    overtime ||
-    enemyCount <= 25 ||
-    (!ownControlled && disadvantaged) ||
-    (!overtime && timeLeft < 20 && ownCount > enemyCount);
+  const urgentRecapture = !ownControlled && (enemyCount <= 25 || (!overtime && timeLeft < 20 && ownCount > enemyCount));
+  const cautiousRetake = !ownControlled && disadvantaged && !overtime && !urgentRecapture;
+  const focusMode = overtime || urgentRecapture;
 
   const slots = [];
   if (focusMode) {
@@ -182,6 +182,16 @@ export function getZonesPlan(ctx) {
     }
     if (n > primaryCount) {
       slots.push({ role: ROLES.ANCHOR_DEFEND, tag: 'zones-focus-anchor', slotIndex: primaryCount });
+    }
+  } else if (cautiousRetake) {
+    // Disadvantaged retake: keep 1 anchor alive on own-side high ground while remaining bots contest safely.
+    const anchorCount = n >= 2 ? 1 : 0;
+    const primaryCount = n - anchorCount;
+    for (let i = 0; i < primaryCount; i++) {
+      slots.push({ role: ROLES.OBJECTIVE_PRIMARY, tag: 'zones-retake-paint', slotIndex: i });
+    }
+    if (anchorCount > 0) {
+      slots.push({ role: ROLES.ANCHOR_DEFEND, tag: 'zones-retake-anchor', slotIndex: primaryCount });
     }
   } else if (ownControlled) {
     const template = [
@@ -238,14 +248,14 @@ export function getZonesPlan(ctx) {
     const meta = safeMeta(c.weaponMeta, actor);
     const range = finite(meta.range, 12);
     const exclude = excludeList(planState);
-    const zIdx = pickZonesIndex(zones, stateZones, zoneCov, team, slotIdx);
+    const zIdx = pickZonesIndex(zones, stateZones, zoneCov, team, slotIdx, slot.role);
     const targetZone = zones[zIdx];
     const zoneCenter = posArray(targetZone?.center) || posArray(baseGoal?.pos) || [0, 0, 0];
     const axis = attackAxis(c, zoneCenter);
 
     if (slot.role === ROLES.ANCHOR_DEFEND) {
       const maxR = Math.max(12, Math.min(24, range * 0.85));
-      let hg = c.navCache?.findHighGround?.(zoneCenter, 7, maxR, c.frame, exclude) || null;
+      let hg = c.navCache?.findHighGround?.(zoneCenter, 7, maxR, c.frame, exclude, axis) || null;
       if (!hg) {
         const back = [zoneCenter[0] - axis[0] * 9, zoneCenter[1], zoneCenter[2] - axis[2] * 9];
         hg = snapPlayable(back, c);
@@ -255,7 +265,7 @@ export function getZonesPlan(ctx) {
       const dist = horizDist(actor, pos);
       const goal = {
         pos,
-        action: ownControlled ? 'defend' : 'paint',
+        action: 'defend',
       };
       if (dist <= 3.5) {
         goal.aim = [zoneCenter[0], zoneCenter[1] + 0.9, zoneCenter[2]];
@@ -268,7 +278,7 @@ export function getZonesPlan(ctx) {
     }
 
     if (slot.role === ROLES.VANGUARD_ESCORT) {
-      const forwardDist = ownControlled ? 10.0 : 7.0;
+      const forwardDist = ownControlled ? 9.5 : 2.5;
       const towardPos = [
         zoneCenter[0] + axis[0] * (forwardDist + 4),
         zoneCenter[1],
@@ -314,7 +324,7 @@ export function getZonesPlan(ctx) {
       const pos = flank || zoneCenter.slice();
       pushExclude(exclude, pos);
       return {
-        goal: { pos, action: 'paint' },
+        goal: { pos, action: 'defend' },
         duelMaxDist: 13,
         suppressAdvanceDuel: false,
       };
@@ -340,6 +350,7 @@ export function getZonesPlan(ctx) {
   return {
     slots,
     focusMode,
+    needsBaseGoal: zones.length === 0,
     scoreBonus,
     buildGoal,
   };
@@ -490,10 +501,20 @@ export function getTowerPlan(ctx) {
     const liveTowerPos = posArray(c.state?.position) || towerPos;
 
     if (slot.role === ROLES.OBJECTIVE_PRIMARY) {
-      // Phase 2 self-critique guard:
-      // Only lock duelMaxDist to 5.5m when no enemy is riding the tower.
+      const mounted = isActorOnTower(actor, liveTowerPos, halfSize);
+      // Already riding: holdGroundedTowerRider locks deck position, so allow full weapon-range self-defense.
+      if (mounted) {
+        return {
+          goal: {
+            pos: liveTowerPos.slice(),
+            action: 'ride',
+          },
+          duelMaxDist: Math.min(16, Math.max(10, range * 0.95)),
+          suppressAdvanceDuel: false,
+        };
+      }
       // When an enemy is on the tower (riders[enemy] > 0), clear them first instead of suiciding under the deck.
-      if (enemyRiders > 0 && !isActorOnTower(actor, liveTowerPos, halfSize)) {
+      if (enemyRiders > 0) {
         const distToTower = horizDist(actor, liveTowerPos);
         const goal = {
           pos: liveTowerPos.slice(),
@@ -520,9 +541,15 @@ export function getTowerPlan(ctx) {
 
     if (slot.role === ROLES.VANGUARD_ESCORT) {
       if (enemyRiders > 0) {
+        // Enemy tower advances toward our spawn (-forward.axis); intercept ahead of its path, not behind it.
         const interceptDist = 7.0;
-        let pos = c.navCache?.findForwardNode?.(liveTowerPos, forward.point, interceptDist, exclude) || null;
-        if (!pos) pos = snapPlayable(forward.point, c) || liveTowerPos.slice();
+        const defensePoint = [
+          liveTowerPos[0] - forward.axis[0] * 10,
+          liveTowerPos[1],
+          liveTowerPos[2] - forward.axis[2] * 10,
+        ];
+        let pos = c.navCache?.findForwardNode?.(liveTowerPos, defensePoint, interceptDist, exclude) || null;
+        if (!pos) pos = snapPlayable(defensePoint, c) || liveTowerPos.slice();
         pushExclude(exclude, pos);
         const distToTower = horizDist(actor, liveTowerPos);
         const goal = { pos, action: 'defend' };
@@ -575,7 +602,7 @@ export function getTowerPlan(ctx) {
 
     // ANCHOR_DEFEND
     const maxR = Math.max(14, Math.min(26, range * 0.85));
-    let hg = c.navCache?.findHighGround?.(liveTowerPos, 7, maxR, c.frame, exclude) || null;
+    let hg = c.navCache?.findHighGround?.(liveTowerPos, 7, maxR, c.frame, exclude, forward.axis) || null;
     if (!hg) {
       hg = snapPlayable([
         liveTowerPos[0] - forward.axis[0] * 10,
@@ -602,6 +629,7 @@ export function getTowerPlan(ctx) {
   return {
     slots,
     focusMode,
+    needsBaseGoal: false,
     scoreBonus,
     buildGoal,
   };
