@@ -25,15 +25,7 @@ const botBehaviorKind = (weapon) => {
   return family; // Do not fold Stringer/Splatana into Charger: both release on Fire-up.
 };
 
-const TARGET_CHARGER_7_IDS = new Set([
-  'charger',
-  'charger_scope',
-  's3-charger-normalscope',
-  's3-charger-long',
-  's3-charger-longscope',
-  's3-charger-pencil',
-  's3-charger-light',
-]);
+import { TARGET_CHARGER_7_IDS } from '../../patches/splatoon3/runtime/bot-charger-targets.mjs';
 
 const botReadyPress = a => a.weaponRunner.cooldown <= 1e-6 && !a.weaponRunner.catalogState?.pending && !a._prevIntent?.fire;
 
