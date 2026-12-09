@@ -100,7 +100,7 @@ test('Dynamic anti-cheat: nav-routes never reads hidden enemy pos/vel and never 
   if (!fs.existsSync(fullPath)) return;
   const mod = await import(pathToFileURL(fullPath).href);
   const selectFn = mod.selectRankedRoute;
-  if (typeof selectFn !== 'function') return;
+  assert.equal(typeof selectFn,'function');
 
   const hiddenEnemy = {
     id: '1:0',
@@ -129,19 +129,14 @@ test('Dynamic anti-cheat: nav-routes never reads hidden enemy pos/vel and never 
     nodes,
     valid: new Uint8Array([1, 1]),
     validIds: [0, 1],
-    nearest: () => 0,
+    nearest: p => p.z < -7 ? 0 : 1,
     path: (s, g) => (s === 0 && g === 1 ? [0, 1] : null),
   });
   const G = { actors: [actor, hiddenEnemy], nav, paint: null, physics: null };
 
   assert.doesNotThrow(() => {
-    selectFn(brain, 0, 1, { x: 0, y: 0, z: 0 }, nav, {
-      allies: [],
-      knownThreats: [],
-      G,
-      action: 'paint',
-      urgency: 0.2,
-    });
+    assert.equal(selectFn(brain, {x:0,y:0,z:0}, {pos:[0,0,0],action:'paint'}, {mode:'zones',rule:{state:{}}}, {}, G, {action:'paint',urgency:0.2}),true);
+    assert.deepEqual(brain.path,[0,1]);
   }, 'selectRankedRoute must never touch hidden enemy pos/vel or mutate frozen weapon/diff/nav');
 });
 
@@ -183,8 +178,9 @@ test('Dynamic anti-cheat: nav-wall-climb never mutates frozen NavGraph or weapon
   const fullPath = path.join(RANKED_DIR, 'nav-wall-climb.mjs');
   if (!fs.existsSync(fullPath)) return;
   const mod = await import(pathToFileURL(fullPath).href);
-  const indexFn = mod.getClimbEdgeIndex || mod.ensureLegacyWallClimbEdges;
-  if (typeof indexFn === 'function') {
+  const indexFn = mod.getWallClimbIndex;
+  assert.equal(typeof indexFn,'function');
+  {
     const nav = deepFreeze({
       step: 1.0,
       nx: 2, nz: 2, x0: 0, z0: 0,
@@ -198,6 +194,6 @@ test('Dynamic anti-cheat: nav-wall-climb never mutates frozen NavGraph or weapon
     });
     const level = { native: false, faces: [], blocks: [], groundHeight: () => 0 };
     const physics = { raycast: (_o, _d, _m, out) => { out.hit = false; return out; }, bodyFits: () => false };
-    assert.doesNotThrow(() => indexFn(nav, level, physics), 'nav-wall-climb must not mutate frozen nav.nodes');
+    assert.ok(indexFn(nav, level, physics, {}), 'nav-wall-climb must actually construct an index from frozen nodes');
   }
 });
