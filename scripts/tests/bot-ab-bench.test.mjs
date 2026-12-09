@@ -416,7 +416,13 @@ test('ext H6: split runs in one checkout stay comparable; resume with different 
   const task = (id, w, seed) => ({ taskId: id, pairId: id, mode: 'turf', stageId: 'tidewater', seed, durationSec: 1,
     team0: [w, w, w, w], team1: ['shooter', 'shooter', 'shooter', 'shooter'] });
   fs.writeFileSync(sched, JSON.stringify({ tasks: [task('x', 's3-charger-long', 11), task('y', 's3-roller-wide', 12)] }));
-  const outInRepo = path.join(repo, 'scripts/benchmarks/.ext-h6-res.jsonl');
+  // External review round 3 (CodeRabbit 4860547145): a fixed in-checkout
+  // output name would resume (and the finally would delete) a pre-existing
+  // operator file at that path. Use a unique name owned by this test run;
+  // the output still lives inside the measured checkout, preserving the
+  // in-checkout identity/exclusion check.
+  const outInRepo = path.join(repo, 'scripts/benchmarks', `.ext-h6-res-${process.pid}-${Date.now()}-${Math.floor(Math.random() * 1e9)}.jsonl`);
+  assert.ok(!fs.existsSync(outInRepo), 'unique output path must not pre-exist');
   const run = (extra = []) => spawnSync(process.execPath, [bench, '--repo', repo, '--schedule', sched, '--out', outInRepo, '--workers', '1', ...extra], { encoding: 'utf8' });
   try {
     assert.equal(run(['--only', 'x']).status, 0);
