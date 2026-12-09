@@ -547,8 +547,11 @@ export function applySplatanaTurfPaint(brain, G, actor, dt, move, wantMove, base
     return null;
   }
 
-  // Decide whether to carve a long unpainted/enemy corridor with one full-charge non-stepped vertical slash
-  // (Stamper normal only; Wiper lite & Decavitator heavy stay 100% on horizontal band-painting).
+  // Decide whether to carve a long unpainted/enemy corridor with one full-charge non-stepped vertical slash.
+  // Stamper (normal): gates inkFrac>0.55, effOwn<0.25, and longPathAhead (_pathRemaining>14).
+  // Decavitator (heavy): path-charge wave (usePathChargeInTurf) with relaxed gates inkFrac>0.36,
+  // effOwn<0.45 and no long-path requirement (release CD 1.1s vs normal 3.5s; see release branch).
+  // Wiper (lite): usePathChargeInTurf=false, always horizontal band-painting.
   const longPathAhead = typeof brain._pathRemaining === 'function' ? brain._pathRemaining() > 14.0 : false;
   const effOwn = cache?.multiActive && Number.isFinite(cache.effOwn) ? cache.effOwn : 0.5;
   const _spNoChg = Boolean(actor.weapon?.catalogRecord?.parameters && getWeaponTurfOverride(actor.weapon)?.noTurfCharge);

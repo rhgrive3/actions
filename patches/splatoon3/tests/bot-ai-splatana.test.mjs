@@ -105,7 +105,7 @@ test('turf paint drives fast horizontal tap-slashes with lateral crab-walk and r
   assert.equal(actor.intent.fire, true, 'uses saberReserve window for zero-gap turf slashing');
 });
 
-test('turf paint uses occasional vertical path-charge on Stamper/Wiper but keeps Decavitator on horizontal slashes', () => {
+test('turf paint path-charge: Stamper hold/release cycle and Decavitator heavy wave gate (effOwn<0.45)', () => {
   const stamper = makeSplatanaActor('s3-saber-normal', 'WeaponSaberNormal', { groundTeam: 2 });
   const brain = {
     t: 2.0, paintPause: 0, _turfPaintLatch: true, _turfPaintValidated: true,
@@ -131,7 +131,10 @@ test('turf paint uses occasional vertical path-charge on Stamper/Wiper but keeps
   assert.equal(stamper.intent.fire, false, 'releases full vertical path slash');
   assert.ok(move.z < 0.85, 'suppresses accidental step-lunge on turf path slash');
 
-  // Decavitator must NOT use vertical path-charge in turf mode
+  // Decavitator (heavy) DOES use the path-charge wave, but only through its
+  // relaxed gates (inkFrac>0.36, effOwn<0.45, no long-path requirement). The
+  // cache-less call below uses the effOwn=0.5 default, so the gate stays closed
+  // and it band-paints horizontally; with a low-effOwn cache the wave starts.
   const heavy = makeSplatanaActor('s3-saber-heavy', 'WeaponSaberHeavy', { groundTeam: 2 });
   const heavyBrain = {
     t: 2.0, paintPause: 0, _turfPaintLatch: true, _turfPaintValidated: true,
@@ -139,7 +142,17 @@ test('turf paint uses occasional vertical path-charge on Stamper/Wiper but keeps
     _splatanaAI: { plan: 'idle', comboFollowupT: 0, chargeHoldT: 0, wasCharging: false, lastCharge: 0, turfPathCharge: false, turfSwingCount: 3, aimOut: { wantYaw: 0, wantPitch: 0 } },
   };
   applySplatanaTurfPaint(heavyBrain, {}, heavy, 1 / 60, makeMove(0, 1), true, 0, 0.75, { needPaint: true, pitchReady: true });
-  assert.equal(heavyBrain._splatanaAI.turfPathCharge, false, 'Decavitator stays on high-density horizontal turf slashes');
+  assert.equal(heavyBrain._splatanaAI.turfPathCharge, false, 'Decavitator gate closed at default effOwn=0.5: stays on horizontal turf slashes');
+
+  const heavyOpen = makeSplatanaActor('s3-saber-heavy', 'WeaponSaberHeavy', { groundTeam: 2 });
+  const heavyOpenBrain = {
+    t: 2.0, paintPause: 0, _turfPaintLatch: true, _turfPaintValidated: true,
+    _pathRemaining: () => 14,
+    _splatanaAI: { plan: 'idle', comboFollowupT: 0, chargeHoldT: 0, wasCharging: false, lastCharge: 0, turfPathCharge: false, turfSwingCount: 3, aimOut: { wantYaw: 0, wantPitch: 0 } },
+  };
+  applySplatanaTurfPaint(heavyOpenBrain, {}, heavyOpen, 1 / 60, makeMove(0, 1), true, 0, 0.75, { needPaint: true, pitchReady: true, cache: { multiActive: true, effOwn: 0.3 } });
+  assert.equal(heavyOpenBrain._splatanaAI.turfPathCharge, true, 'Decavitator starts path-charge wave when inkFrac>0.36 and effOwn<0.45');
+  assert.equal(heavyOpen.intent.fire, true, 'Decavitator path-charge press is held');
 });
 
 test('combat Stamper executes full-charge vertical slash -> horizontal cross-slash combo without cancelling mid-charge', () => {
