@@ -131,6 +131,7 @@ test('Round 1 regression: adaptBotCoverCombat uses G.match.ranked and closes !ha
     '  _pickRetreat() {\n    const a = this.a, t = this.target;',
     "    g.pos.copy(this.lastSeenPos); g.vel.set(0, 0, 0); g.form = t.form === 'squid' ? 'human' : t.form;\n    return g;",
     '        if (this.lostTimer > 2.5 || this.target.pos.distanceTo(a.pos) > aw + 6) this.target = null;',
+    '    this.react -= 0.2;\n  }',
     '      if (o === a || !o.alive || Math.abs(o.pos.y - a.pos.y) > 1.2) continue;',
     '    const specialControl = driveCanonicalBotSpecial(a, it, dt, this.target, {',
     'this._pathTo(this.target.pos, 0.6);',

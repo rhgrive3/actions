@@ -1182,3 +1182,97 @@ test('R4-29: catalog Stringer lob uses charge-staged speed and invalidates _lobC
   const fullRes = evaluateLobClearance(wallG, actor, { x: 0, y: 0, z: 18.5 }, profile, snap, 1, 0.08);
   assert.equal(fullRes.canLob, true, 'full-charge stringer must invalidate _lobCache and allow valid lob');
 });
+
+test('R4-30: uncharged Stringer can start charging over low cover, holds through ramp-up, and cancels on impassable wall', () => {
+  const stringerWeapon = {
+    id: 's3-stringer-normal',
+    kind: 'catalog',
+    sourceMainActor: 'WeaponStringerNormal',
+    range: 25,
+    projSpeed: 231,
+    catalogRecord: {
+      family: 'stringer',
+      sourceActor: 'WeaponStringerNormal',
+      matchmakingRange: 25,
+      parameters: {
+        spl__WeaponStringerParam: { ChargeParam: { ChargeFrameMinCharge: 8, ChargeFrameMidCharge: 30, ChargeFrameFullCharge: 60 } },
+        spl__BulletStringerParam: {
+          MoveParam: {
+            SpawnSpeed: 0,
+            SpawnSpeedMin: 1.5,
+            SpawnSpeedMid: 2.1,
+            SpawnSpeedMax: 3.85,
+            GoStraightToBrakeStateFrame: 3,
+            BrakeAirResist: 0.14,
+            BrakeGravity: 0.08,
+            FreeAirResist: 0.24,
+            FreeGravity: 0.16,
+            BrakeToFreeVelocityXZ: 0.2,
+            BrakeToFreeVelocityY: 0.2,
+          },
+        },
+      },
+    },
+  };
+  const profile = deriveCombatBallistics(stringerWeapon);
+  const makeWallG = (wallH) => ({
+    physics: {
+      los(a, b) {
+        if (Math.min(a.z, b.z) <= 2.0 && Math.max(a.z, b.z) >= 2.0 && Math.abs(b.z - a.z) > 1e-6) {
+          const t = (2.0 - a.z) / (b.z - a.z);
+          if (a.y + (b.y - a.y) * t <= wallH) return false;
+        }
+        return true;
+      },
+      segment(_a, _b, out) {
+        out.hit = true; out.dist = 2.0; out.block = 2; out.normal.set(0, 0, -1);
+        return out;
+      },
+    },
+  });
+
+  // 1. Low cover (1.0m wall at z=2m, enemy at z=18m): uncharged Stringer evaluates full-charge potential and can start charging
+  const lowWallG = makeWallG(1.0);
+  const actor = {
+    alive: true, grounded: true, groundTeam: 1, climbing: false, ground: { hit: true, grate: false },
+    pos: { x: 0, y: 0, z: 0 }, slot: 0, weapon: stringerWeapon, weaponRunner: { charging: false, charge: 0 },
+  };
+  const snap = { hasTarget: true, visible: true, hidden: false, pos: { x: 0, y: 0, z: 18 }, muzzleClear: false, occluderBlock: 2, occluderDist: 2.0 };
+  const startLob = evaluateLobClearance(lowWallG, actor, snap.pos, profile, snap, 0, 0.10);
+  const startPitch = startLob.lobPitch;
+  assert.equal(startLob.canLob, true, 'uncharged Stringer must evaluate full-charge potential over low cover');
+
+  const brain = { mode: 'fight', aimYaw: 0, aimPitch: startPitch, _coverTick: 1, _perception: snap };
+  const itStart = { fire: true, sub: false, special: false, squid: false };
+  botCoverPostCombat(brain, lowWallG, actor, 1 / 60, makeVec(), itStart, 0, startPitch, 18, 25, false);
+  assert.equal(itStart.fire, true, 'uncharged Stringer must be allowed to press fire and start charging over low cover');
+
+  // 2. Mid-charge (charge=0.4, past 0.45s hold): live speed cannot clear yet, but full-charge will -> must hold fire, not squid-cancel
+  actor.weaponRunner = { charging: true, charge: 0.4 };
+  brain._coverTick = 2;
+  brain._lobChargeHoldT = 0.50;
+  const itMid = { fire: true, sub: false, special: false, squid: false };
+  botCoverPostCombat(brain, lowWallG, actor, 1 / 60, makeVec(), itMid, 0, startPitch, 18, 25, false);
+  assert.equal(snap.canLobOverCover, false, 'mid-charge live speed must still report cannot-lob to prevent early wall release');
+  assert.equal(itMid.fire, true, 'mid-charge Stringer must keep charging toward feasible full-charge lob');
+  assert.equal(itMid.squid, false, 'must not squid-cancel a feasible Stringer charge halfway through');
+
+  // 3. Full charge (charge=1.0): clears low cover cleanly
+  actor.weaponRunner = { charging: true, charge: 1.0 };
+  const fullLob = evaluateLobClearance(lowWallG, actor, snap.pos, profile, snap, 3, startPitch);
+  assert.equal(fullLob.canLob, true, 'full-charge Stringer must clear low cover');
+
+  // 4. Tall impassable wall (4.0m at z=2m): uncharged blocked AND mid-charge past 0.45s still squid-cancels
+  const tallWallG = makeWallG(4.0);
+  actor.weaponRunner = { charging: false, charge: 0 };
+  const tallStart = evaluateLobClearance(tallWallG, actor, snap.pos, profile, snap, 4, 0.10);
+  assert.equal(tallStart.canLob, false, 'impassable tall wall must still block uncharged Stringer');
+
+  actor.weaponRunner = { charging: true, charge: 0.4 };
+  brain._coverTick = 5;
+  brain._lobChargeHoldT = 0.50;
+  const itTall = { fire: true, sub: false, special: false, squid: false };
+  botCoverPostCombat(brain, tallWallG, actor, 1 / 60, makeVec(), itTall, 0, 0.10, 18, 25, false);
+  assert.equal(itTall.fire, false, 'impassable wall must still abort Stringer charge after 0.45s');
+  assert.equal(itTall.squid, true, 'impassable wall on own ink must cleanly squid-cancel');
+});

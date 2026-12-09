@@ -355,9 +355,8 @@ function testParabolicLob(G, ax, muzzleY, az, ux, uz, hd, targetY, speed, grav, 
 function resolveCatalogLobSpeed(lp, actor) {
   if (!lp?.isStringer) return lp.spawnSpeed;
   const wr = actor?.weaponRunner;
-  const charge = wr?.charging && Number.isFinite(wr.charge)
-    ? clamp(wr.charge, 0, 1)
-    : (lp.spawnSpeedMid !== null ? clamp(lp.chargeMidF / Math.max(1, lp.chargeFullF), 0, 1) : 0.5);
+  if (!wr?.charging) return lp.spawnSpeedMax;
+  const charge = Number.isFinite(wr.charge) ? clamp(wr.charge, 0, 1) : 0;
   const frames = charge * lp.chargeFullF;
   const a = lp.spawnSpeedMin;
   const c = lp.spawnSpeedMax;
@@ -607,6 +606,33 @@ export function evaluateLobClearance(G, actor, targetPos, profile, snap, nowTick
  * 2 candidate pitches (+0.25, +0.48) x 4 parabolic segments against world geometry.
  * Returns aim pitch if thrown, else null.
  */
+export function canStringerFullChargeLob(G, actor, targetPos, profile, proposedPitch) {
+  const lp = profile?.lobPhysics;
+  if (!lp?.isStringer || !G?.physics || !actor?.pos || !targetPos) return false;
+  const dx = targetPos.x - actor.pos.x;
+  const dz = targetPos.z - actor.pos.z;
+  const hd = Math.hypot(dx, dz);
+  if (hd < 2.2 || hd > (profile.effectiveRange || 14) * 1.15) return false;
+  const invHd = 1 / hd;
+  const ux = dx * invHd;
+  const uz = dz * invHd;
+  const muzzleY = actor.pos.y + (profile.muzzleHeight || 1.05);
+  const targetY = targetPos.y + 0.85;
+  const speed = lp.spawnSpeedMax;
+  const maxCand = lp.maxCandPitch;
+  if (Number.isFinite(proposedPitch) && proposedPitch >= -0.25 && proposedPitch <= maxCand + 0.05) {
+    if (testCatalogLob(G, actor.pos.x, muzzleY, actor.pos.z, ux, uz, hd, targetY, lp, proposedPitch, speed)) return true;
+  }
+  const dy = targetY - muzzleY;
+  const directPitch = Math.atan2(dy, hd);
+  const basePitch = clamp(directPitch + 0.16, 0.08, maxCand);
+  for (let i = 0; i < 3; i++) {
+    const candPitch = clamp(basePitch + i * 0.10, 0.05, maxCand);
+    if (testCatalogLob(G, actor.pos.x, muzzleY, actor.pos.z, ux, uz, hd, targetY, lp, candPitch, speed)) return true;
+  }
+  return false;
+}
+
 export function evaluateCoverBombTactic(brain, G, actor, snap, it, dt) {
   if (!brain || !actor?.pos || !snap || !it) return null;
   const stepDt = Number.isFinite(dt) && dt > 0 ? dt : (1 / 60);

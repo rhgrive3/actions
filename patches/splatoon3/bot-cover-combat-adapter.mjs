@@ -8,18 +8,19 @@ export function adaptBotCoverCombat(rel, code, replaceOnce) {
   if (rel !== 'src/game/bots.js') return code;
   if (code.includes(IMPORT)) throw new Error('INKWAVE bot cover combat: repeated bots.js transform');
 
-  // 1a. Track real _perceive() ticks so inter-perceive ticks never read hidden target.pos/vel/form
+  // 1a. Track real BotBrain.prototype._perceive() executions so inter-perceive ticks never read hidden target.pos/vel/form,
+  // while preserving legacy unit tests that stub b._perceive = () => {} and drive seeTimer directly.
   code = replaceOnce(
     code,
-    '      this._perceive();\n',
-    '      this._perceive();\n      this._coverPerceiveSeq = ((this._coverPerceiveSeq | 0) + 1) | 0;\n',
+    '    this.react -= 0.2;\n  }\n',
+    '    this._coverPerceiveSeq = ((this._coverPerceiveSeq | 0) + 1) | 0;\n    this.react -= 0.2;\n  }\n',
     'bot cover perceive sequence counter'
   );
   code = replaceOnce(
     code,
     '    if (this.target && this.seeTimer > 1 + 1e-9) { this.lastSeenPos.copy(this.target.pos); this.hasLastSeen = true; }\n',
     '    if (this.target && this.seeTimer > 1 + 1e-9) {\n' +
-    '      if (this._coverPerceiveSeq !== this._coverLastSyncedPerceiveSeq || this._coverLastSyncedTarget !== this.target) {\n' +
+    '      if (!Number.isInteger(this._coverPerceiveSeq) || this._coverPerceiveSeq !== this._coverLastSyncedPerceiveSeq || this._coverLastSyncedTarget !== this.target) {\n' +
     '        this.lastSeenPos.copy(this.target.pos); this.hasLastSeen = true;\n' +
     '        this._coverLastSyncedPerceiveSeq = this._coverPerceiveSeq; this._coverLastSyncedTarget = this.target;\n' +
     '      }\n' +

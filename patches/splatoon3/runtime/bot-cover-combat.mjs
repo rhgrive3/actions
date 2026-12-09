@@ -16,6 +16,7 @@ import {
 import {
   deriveCombatBallistics,
   evaluateLobClearance,
+  canStringerFullChargeLob,
   evaluateCoverBombTactic,
   applyAntiJitterDamping,
   computeRankedDuelMaxDist,
@@ -198,7 +199,18 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
   if (enBallistics && profile?.isLobCapable && !isCloseMeleeBrawl && !isPreChargeHide && snap.muzzleClear === false && !snap.canLobOverCover && brain.mode === 'fight' && !brain._footPaint) {
     const wr = actor.weaponRunner;
     const stepDt = Number.isFinite(dt) && dt > 0 ? dt : (1 / 60);
-    if (wr?.charging && (brain._lobChargeHoldT ?? 0) < 0.45) {
+    const fullChargeHoldCap = profile?.lobPhysics?.isStringer
+      ? Math.max(0.45, ((profile.lobPhysics.chargeFullF || 60) / 60) + 0.15)
+      : 0.45;
+    const stringerRamping = Boolean(
+      wr?.charging &&
+      profile?.lobPhysics?.isStringer &&
+      (wr.charge ?? 0) < 0.98 &&
+      (brain._lobChargeHoldT ?? 0) >= 0.45 &&
+      (brain._lobChargeHoldT ?? 0) < fullChargeHoldCap &&
+      canStringerFullChargeLob(G, actor, snap.pos, profile, outPitch)
+    );
+    if (wr?.charging && ((brain._lobChargeHoldT ?? 0) < 0.45 || stringerRamping)) {
       it.fire = true;
       brain._lobChargeHoldT = (brain._lobChargeHoldT || 0) + stepDt;
     } else if (wr?.charging) {
