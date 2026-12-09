@@ -48,6 +48,8 @@ function ensureCoverState(brain) {
       preChargePeek: false,
       failedPeekBlock: -1,
       failedPeekCooldown: 0,
+      rejectedPeekBlock: -1,
+      rejectedPeekCooldown: 0,
       prevCharging: false,
       burstWindow: 0.95,
       lastBlockHit: -1,
@@ -77,6 +79,8 @@ function resetToOpen(st, clearLock = true) {
 
 export function resetCoverPeekState(brain) {
   if (brain?._coverState) {
+    brain._coverState.rejectedPeekBlock = -1;
+    brain._coverState.rejectedPeekCooldown = 0;
     resetToOpen(brain._coverState, true);
   }
 }
@@ -254,6 +258,36 @@ export function scoreCoverSpot(G, actor, threatPos, px, py, pz, isHide, edgeDama
  * and computes left-shoulder (`outLeft`, side=-1) and right-shoulder (`outRight`, side=+1)
  * peek & hide inset coordinates.
  */
+function fillOccluderSide(out, side, clearance, cx, cz, ay, rx, rz, tx, tz, E, backAlong, frontAlong, hideInset, physics, threatPos) {
+  if (!out) return;
+  // side = +1 -> right-shoulder (+R), side = -1 -> left-shoulder (-R)
+  const lat = side * (E + clearance);
+  let px = cx + rx * lat + tx * backAlong;
+  let pz = cz + rz * lat + tz * backAlong;
+  // For deep blocks (e.g. fuel-hut), if standing behind the near face still clips the far corner,
+  // advance along the flank toward the front corner so muzzle clears without overshooting outward.
+  if (frontAlong !== backAlong && physics && typeof physics.los === 'function') {
+    _probeA.x = px + rx * MUZZLE_RIGHT_OFFSET + tx * 0.28;
+    _probeA.y = ay + MUZZLE_HEIGHT;
+    _probeA.z = pz + rz * MUZZLE_RIGHT_OFFSET + tz * 0.28;
+    _probeB.x = threatPos.x;
+    _probeB.y = threatPos.y + TARGET_CHEST_HEIGHT;
+    _probeB.z = threatPos.z;
+    if (!physics.los(_probeA, _probeB)) {
+      px = cx + rx * lat + tx * frontAlong;
+      pz = cz + rz * lat + tz * frontAlong;
+    }
+  }
+  out.x = px;
+  out.y = ay;
+  out.z = pz;
+  out.hideX = cx + rx * (side * hideInset) + tx * backAlong;
+  out.hideY = ay;
+  out.hideZ = cz + rz * (side * hideInset) + tz * backAlong;
+  out.side = side;
+  out.valid = true;
+}
+
 export function computeOccluderPeekEdges(G, actor, threatPos, blockId, outLeft, outRight) {
   if (outLeft) outLeft.valid = false;
   if (outRight) outRight.valid = false;
@@ -288,38 +322,8 @@ export function computeOccluderPeekEdges(G, actor, threatPos, blockId, outLeft, 
   const frontAlong = D > 0.6 ? D * 0.65 : backAlong;
   const hideInset = Math.max(0, E - 0.55);
 
-  const fillSide = (out, side, clearance) => {
-    if (!out) return;
-    // side = +1 -> right-shoulder (+R), side = -1 -> left-shoulder (-R)
-    const lat = side * (E + clearance);
-    let px = cx + rx * lat + tx * backAlong;
-    let pz = cz + rz * lat + tz * backAlong;
-    // For deep blocks (e.g. fuel-hut), if standing behind the near face still clips the far corner,
-    // advance along the flank toward the front corner so muzzle clears without overshooting outward.
-    if (frontAlong !== backAlong && physics && typeof physics.los === 'function') {
-      _probeA.x = px + rx * MUZZLE_RIGHT_OFFSET + tx * 0.28;
-      _probeA.y = ay + MUZZLE_HEIGHT;
-      _probeA.z = pz + rz * MUZZLE_RIGHT_OFFSET + tz * 0.28;
-      _probeB.x = threatPos.x;
-      _probeB.y = threatPos.y + TARGET_CHEST_HEIGHT;
-      _probeB.z = threatPos.z;
-      if (!physics.los(_probeA, _probeB)) {
-        px = cx + rx * lat + tx * frontAlong;
-        pz = cz + rz * lat + tz * frontAlong;
-      }
-    }
-    out.x = px;
-    out.y = ay;
-    out.z = pz;
-    out.hideX = cx + rx * (side * hideInset) + tx * backAlong;
-    out.hideY = ay;
-    out.hideZ = cz + rz * (side * hideInset) + tz * backAlong;
-    out.side = side;
-    out.valid = true;
-  };
-
-  fillSide(outRight, 1, RIGHT_SHOULDER_CLEARANCE);
-  fillSide(outLeft, -1, LEFT_SHOULDER_CLEARANCE);
+  fillOccluderSide(outRight, 1, RIGHT_SHOULDER_CLEARANCE, cx, cz, ay, rx, rz, tx, tz, E, backAlong, frontAlong, hideInset, physics, threatPos);
+  fillOccluderSide(outLeft, -1, LEFT_SHOULDER_CLEARANCE, cx, cz, ay, rx, rz, tx, tz, E, backAlong, frontAlong, hideInset, physics, threatPos);
   return true;
 }
 
@@ -353,6 +357,7 @@ function findNearbyCoverSpot(st, G, actor, threatPos, opts) {
 
   for (let i = 0; i < ids.length && checkedBlocks < 6 && evaluated < 4; i++) {
     const bid = ids[i];
+    if (bid === st.failedPeekBlock && (st.failedPeekCooldown || 0) > 0) continue;
     const b = level.blocks[bid];
     if (!b || !b.solid || b.grate || b.rail) continue;
     if (b.aabbMax.y < ay + 0.95 || b.aabbMin.y > ay + 0.65) continue;
@@ -390,6 +395,8 @@ function findNearbyCoverSpot(st, G, actor, threatPos, opts) {
 
 function selectPeekEdge(st, G, actor, threatPos, blockId, preferredSide, opts) {
   if (!computeOccluderPeekEdges(G, actor, threatPos, blockId, _leftEdge, _rightEdge)) {
+    st.rejectedPeekBlock = blockId;
+    st.rejectedPeekCooldown = 0.25;
     return false;
   }
   const leftDmg = st.damagedEdgeSide === -1 && st.damagedEdgeT > 0;
@@ -410,7 +417,15 @@ function selectPeekEdge(st, G, actor, threatPos, blockId, preferredSide, opts) {
   if (preferredSide === -1 && scL > -Infinity) scL += 0.85;
   if (preferredSide === 1 && scR > -Infinity) scR += 0.85;
 
-  if (scR <= -4.0 && scL <= -4.0) return false;
+  if (scR <= -4.0 && scL <= -4.0) {
+    st.rejectedPeekBlock = blockId;
+    st.rejectedPeekCooldown = 0.25;
+    return false;
+  }
+  if (st.rejectedPeekBlock === blockId) {
+    st.rejectedPeekBlock = -1;
+    st.rejectedPeekCooldown = 0;
+  }
   let chosenHideX, chosenHideZ;
   if (scR >= scL) {
     st.edgeSide = 1;
@@ -475,6 +490,8 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
   if (st.damagedEdgeT <= 0) st.damagedEdgeSide = 0;
   st.failedPeekCooldown = Math.max(0, (st.failedPeekCooldown || 0) - step);
   if (st.failedPeekCooldown <= 0) st.failedPeekBlock = -1;
+  st.rejectedPeekCooldown = Math.max(0, (st.rejectedPeekCooldown || 0) - step);
+  if (st.rejectedPeekCooldown <= 0) st.rejectedPeekBlock = -1;
   const prevState = st.state;
   const prevStateT = st.stateT;
   st.stateT += step;
@@ -526,6 +543,9 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
   const lastSeenAge = Number.isFinite(snap.lastSeenAge) ? snap.lastSeenAge : 0;
   st.burstWindow = burstWindowForProfile(profile, actor);
 
+  const peekCooldownActive = st.occluderBlock >= 0 && st.occluderBlock === st.failedPeekBlock && (st.failedPeekCooldown || 0) > 0;
+  const rejectedCooldownActive = st.occluderBlock >= 0 && st.occluderBlock === st.rejectedPeekBlock && (st.rejectedPeekCooldown || 0) > 0;
+
   // ---------------- State Transitions & Actions ----------------
   if (st.state === 'OPEN') {
     st.lockT = Math.max(0, st.lockT - step * 0.5);
@@ -543,8 +563,12 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
 
     if (wantPreChargeHide || (!shotBlocked && wantRecoveryHide)) {
       let haveHide = false;
-      if (st.occluderBlock >= 0 && selectPeekEdge(st, G, actor, threatPos, st.occluderBlock, st.edgeSide, opts) && st.hasHide) {
-        haveHide = true;
+      let triedPeekEdge = false;
+      let peekEdgeOk = false;
+      if (st.occluderBlock >= 0 && !peekCooldownActive && !rejectedCooldownActive) {
+        triedPeekEdge = true;
+        peekEdgeOk = selectPeekEdge(st, G, actor, threatPos, st.occluderBlock, st.edgeSide, opts);
+        if (peekEdgeOk && st.hasHide) haveHide = true;
       }
       if (!haveHide) {
         haveHide = findNearbyCoverSpot(st, G, actor, threatPos, opts);
@@ -569,13 +593,18 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
           it.fire = false;
           st.suppressFire = true;
         }
-        const peekCooldownActive = st.occluderBlock >= 0 && st.occluderBlock === st.failedPeekBlock && (st.failedPeekCooldown || 0) > 0;
-        if (needPeekOut && !sameFloorCqb && st.occluderBlock >= 0 && !peekCooldownActive && selectPeekEdge(st, G, actor, threatPos, st.occluderBlock, st.edgeSide, opts)) {
+        const canPeek = needPeekOut && !sameFloorCqb && st.occluderBlock >= 0 && !peekCooldownActive && (
+          triedPeekEdge ? peekEdgeOk : (!rejectedCooldownActive && selectPeekEdge(st, G, actor, threatPos, st.occluderBlock, st.edgeSide, opts))
+        );
+        if (canPeek) {
           st.state = 'PEEK_OUT';
           st.stateT = 0;
           st.flankTried = false;
           steerToward(move, actor, st.peekX, st.peekZ, 0.20);
         }
+      } else if (triedPeekEdge && peekEdgeOk && !st.hasHide) {
+        st.rejectedPeekBlock = st.occluderBlock;
+        st.rejectedPeekCooldown = 0.25;
       }
     } else if (shotBlocked) {
       // Direct-fire wall-clip or aim-ray corner-clip: suppress fire (except protected charge).
@@ -586,8 +615,7 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
       // Only enter PEEK_OUT when muzzle->target is genuinely occluded (not transient aim-ray clip).
       if (needPeekOut && !sameFloorCqb) {
         const blk = st.occluderBlock;
-        const peekCooldownActive = blk >= 0 && blk === st.failedPeekBlock && (st.failedPeekCooldown || 0) > 0;
-        if (blk >= 0 && !peekCooldownActive && selectPeekEdge(st, G, actor, threatPos, blk, st.edgeSide, opts)) {
+        if (blk >= 0 && !peekCooldownActive && !rejectedCooldownActive && selectPeekEdge(st, G, actor, threatPos, blk, st.edgeSide, opts)) {
           st.state = 'PEEK_OUT';
           st.stateT = 0;
           st.flankTried = false;
@@ -643,7 +671,7 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
       st.damagedEdgeSide = st.edgeSide;
       st.damagedEdgeT = 2.4;
       st.edgeSide = -st.edgeSide;
-      if (st.occluderBlock >= 0) {
+      if (st.occluderBlock >= 0 && !peekCooldownActive && !rejectedCooldownActive) {
         selectPeekEdge(st, G, actor, threatPos, st.occluderBlock, st.edgeSide, opts);
       }
     }
@@ -653,20 +681,24 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
     const exitHide = st.stateT >= maxHold || chargeReadyToPeek || (st.stateT >= minHold && recovered && (!isCharge || chargeVal >= 0.72));
 
     if (exitHide) {
-      if (st.occluderBlock >= 0 && !st.hasPeek) {
-        selectPeekEdge(st, G, actor, threatPos, st.occluderBlock, st.edgeSide, opts);
-      }
-      if (st.hasPeek) {
+      if (peekCooldownActive) {
+        resetToOpen(st);
+      } else {
+        if (st.occluderBlock >= 0 && !st.hasPeek && !rejectedCooldownActive) {
+          selectPeekEdge(st, G, actor, threatPos, st.occluderBlock, st.edgeSide, opts);
+        }
+        if (st.hasPeek) {
         st.state = 'PEEK_OUT';
         st.stateT = 0;
         st.flankTried = false;
         steerToward(move, actor, st.peekX, st.peekZ, 0.20);
-        if (it && (isCharge || chargeProtected)) {
-          it.fire = true;
-          st.preChargePeek = true;
+          if (it && (isCharge || chargeProtected)) {
+            it.fire = true;
+            st.preChargePeek = true;
+          }
+        } else {
+          resetToOpen(st);
         }
-      } else {
-        resetToOpen(st);
       }
     } else {
       if (st.hasHide) steerToward(move, actor, st.hideX, st.hideZ, 0.32);
@@ -758,7 +790,7 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
         it.fire = false;
         st.suppressFire = true;
       }
-      if (st.occluderBlock >= 0 && selectPeekEdge(st, G, actor, threatPos, st.occluderBlock, st.edgeSide, opts)) {
+      if (st.occluderBlock >= 0 && !peekCooldownActive && !rejectedCooldownActive && selectPeekEdge(st, G, actor, threatPos, st.occluderBlock, st.edgeSide, opts)) {
         st.state = 'PEEK_OUT';
         st.stateT = 0;
         steerToward(move, actor, st.peekX, st.peekZ, 0.20);

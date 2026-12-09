@@ -2404,9 +2404,14 @@ test('R19-A1: botCoverPostCombat Step 5 does not wipe Stringer _chargeHoldWallT 
   assert.equal(brainB._chargeHoldWallT, 0.30, 'Step 5 must not wipe _chargeHoldWallT when checkLiveMuzzleWallClip is true');
 });
 
-test('R19-B1: rankedUpdate restores jumpCd, _wallHoldT, _lipStallCount, and clearance-injected it.jump before steerRanked', () => {
+test('R19-B1 / R20-B1: rankedUpdate restores speculative jump mutations without freezing jumpCd or _wallHoldT decay', () => {
   let sawJumpInSteer = null;
   let sawJumpCdInSteer = null;
+  let sawNeedJumpInSteer = null;
+  let preRestoreJump = null;
+  let preRestoreJumpCd = null;
+  let preRestoreWallHoldT = null;
+  let preRestoreLipStallCount = null;
   const actor = makeActor({
     id: 3,
     team: 0,
@@ -2415,6 +2420,7 @@ test('R19-B1: rankedUpdate restores jumpCd, _wallHoldT, _lipStallCount, and clea
     weapon: { kind: 'shooter', range: 12 },
   });
   actor.intent = { fire: false, sub: false, special: false, squid: false, jump: false, throw: false, move: makeMove() };
+  let triggerLowLip = true;
   const G = {
     actors: [actor],
     nav: {
@@ -2424,9 +2430,10 @@ test('R19-B1: rankedUpdate restores jumpCd, _wallHoldT, _lipStallCount, and clea
     },
     level: { groundHeight: () => 0, fallDeathY: -10 },
     physics: {
-      segment(a, _b, out) {
-        if (a.y < 0.7) {
-          out.hit = true; out.dist = 0.4; out.block = 9; out.normal.set(0, 0, -1);
+      raycast(origin, _dir, _len, out) {
+        if (triggerLowLip && origin.y < 0.7) {
+          out.hit = true; out.dist = 0.4; out.block = 9;
+          out.normal = { x: 0, y: 0, z: -1 };
           return out;
         }
         out.hit = false;
@@ -2458,6 +2465,7 @@ test('R19-B1: rankedUpdate restores jumpCd, _wallHoldT, _lipStallCount, and clea
       this.noProg = 0;
       this.seeTimer = 0;
       this.target = null;
+      this._needJump = false;
       this._coverTick = 5;
       this._coverLastX = 0;
       this._coverLastZ = 0;
@@ -2465,13 +2473,23 @@ test('R19-B1: rankedUpdate restores jumpCd, _wallHoldT, _lipStallCount, and clea
       this._lipStallCount = 0;
     }
     update(dt) {
+      this.jumpCd -= dt;
+      this._coverTick = (this._coverTick + 1) | 0;
+      if (triggerLowLip) this._needJump = true;
       const m = makeMove(0, 0, 1);
       botCoverPreTailClearance(this, G, this.a, dt, m, this.a.intent);
+      if (triggerLowLip) {
+        preRestoreJump = this.a.intent.jump;
+        preRestoreJumpCd = this.jumpCd;
+        preRestoreWallHoldT = this._wallHoldT;
+        preRestoreLipStallCount = this._lipStallCount;
+      }
       this._tail(dt, m, 0, 0, 0, false, false, false);
     }
     _tail() {
       sawJumpInSteer = this.a.intent.jump;
       sawJumpCdInSteer = this.jumpCd;
+      sawNeedJumpInSteer = this._needJump;
     }
     _clearPath() { this.path = null; this.pi = 0; }
     _pathTo() { this.path = [0, 1]; this.pi = 0; return true; }
@@ -2481,10 +2499,27 @@ test('R19-B1: rankedUpdate restores jumpCd, _wallHoldT, _lipStallCount, and clea
   installRankedBots({ BotBrain: FakeBotBrain, G, PLAYER: { jumpVel: 8.4, gravity: 25 } });
   const brain = new FakeBotBrain(actor);
   brain.update(1 / 60);
+  // Prove the discarded native pass actually triggered low-lip clearance mutations before rollback.
+  assert.equal(preRestoreJump, true, 'fixture must trigger clearance lip jump during native pass');
+  assert.ok(preRestoreJumpCd > 0, 'fixture must set positive jumpCd during native pass');
+  assert.ok(preRestoreWallHoldT > 0, 'fixture must set positive _wallHoldT during native pass');
+  assert.ok(preRestoreLipStallCount > 0, 'fixture must increment _lipStallCount during native pass');
+  // Verify rollback before steerRanked.
   assert.equal(sawJumpInSteer, false, 'clearance-injected it.jump from discarded native pass must not leak into steerRanked');
-  assert.equal(sawJumpCdInSteer, 0, 'clearance-mutated jumpCd must be restored before steerRanked');
+  assert.ok(sawJumpCdInSteer <= 0, 'clearance-mutated jumpCd must be restored (and decayed by dt) before steerRanked');
+  assert.equal(sawNeedJumpInSteer, false, 'speculative _needJump must not leak into steerRanked');
   assert.equal(brain._wallHoldT, 0, 'clearance-mutated _wallHoldT must be restored before steerRanked');
   assert.equal(brain._lipStallCount, 0, 'clearance-mutated _lipStallCount must be restored before steerRanked');
+
+  // R20-B1: Positive jumpCd and _wallHoldT must decay normally over consecutive steerRanked ticks.
+  triggerLowLip = false;
+  brain.jumpCd = 0.65;
+  brain._wallHoldT = 0.15;
+  for (let i = 0; i < 60; i++) {
+    brain.update(1 / 60);
+  }
+  assert.ok(brain.jumpCd < 0, `jumpCd must decay below 0 over 60 ticks of steerRanked, got ${brain.jumpCd}`);
+  assert.equal(brain._wallHoldT, 0, `_wallHoldT must decay to 0 over 60 ticks of steerRanked, got ${brain._wallHoldT}`);
 });
 
 test('R19-C1: evaluateCoverPeek resets non-OPEN states to OPEN when enemy kites beyond effRange * 1.22', () => {
@@ -2519,4 +2554,148 @@ test('R19-C2: evaluateElevationPosture low-ground evasion does not fight active 
     evaluateElevationPosture(brain, G, actor, snap, move, 10, 12, 1 / 60, false);
     assert.equal(move.x, 1, `low-ground evasion must not overwrite ${stName} steering`);
   }
+});
+
+test('R20-C1: botCoverPreTailClearance anti-jitter must not override a safe inward reversal back off a high-ground ledge', () => {
+  const actor = makeActor({ pos: { x: 0, y: 2.0, z: 0 }, vel: { x: 0, y: 0, z: 0 }, grounded: true, team: 0 });
+  const G = {
+    level: {
+      // Ledge drop to y=0 for x > 0.25; safe high-ground perch at y=2.0 for x <= 0.25.
+      groundHeight: (x) => (x > 0.25 ? 0 : 2.0),
+      fallDeathY: -10,
+    },
+  };
+  const brain = {
+    mode: 'fight',
+    _coverTick: 10,
+    _coverLastX: 0,
+    _coverLastZ: 0,
+    _terrainHoldHighGround: true,
+    _terrainAnchorY: 2.0,
+    _terrainLedgeClamped: false,
+    _perception: { hasTarget: true, visible: true, pos: { x: 0, y: 0, z: 10 } },
+    _jitterState: { hasPrev: true, dirX: 1, dirZ: 0, latSign: -1, dwellT: 0.20 },
+  };
+  const move = makeMove(-1, 0, 0);
+  const it = { fire: true, squid: false, jump: false };
+  botCoverPreTailClearance(brain, G, actor, 1 / 60, move, it, false);
+  assert.ok(move.x < -0.5, `safe inward reversal must not be overridden back toward ledge drop, got move.x=${move.x}`);
+  assert.ok(brain._jitterState.dirX < -0.5, 'safe inward reversal must be committed into _jitterState');
+});
+
+test('R20-C2: failedPeekBlock cooldown blocks OPEN->HIDE->PEEK_OUT, findNearbyCoverSpot, and SHOOT->PEEK_OUT on failed block', () => {
+  const block = {
+    solid: true,
+    grate: false,
+    rail: false,
+    center: { x: 0, y: 1.0, z: 3.0 },
+    half: { x: 1.0, y: 1.0, z: 0.5 },
+    aabbMin: { x: -1.0, y: 0, z: 2.5 },
+    aabbMax: { x: 1.0, y: 2.0, z: 3.5 },
+    axes: [{ x: 1, y: 0, z: 0 }, { x: 0, y: 1, z: 0 }, { x: 0, y: 0, z: 1 }],
+  };
+  const G = {
+    PLAYER: { hp: 100, inkMax: 100, fallDeathY: -10 },
+    level: {
+      blocks: [block],
+      queryBlocks: (_x0, _z0, _x1, _z1, out) => { out.length = 0; out.push(0); return out; },
+      groundHeight: () => 0,
+    },
+    physics: {
+      los: () => true,
+      bodyFits: () => true,
+    },
+  };
+  const actor = makeActor({
+    pos: { x: 0, y: 0, z: 0 },
+    hp: 100,
+    ink: 100,
+    weapon: { kind: 'charger', id: 's3-charger', range: 20 },
+    weaponRunner: { charging: false, charge: 0 },
+  });
+  const profile = deriveCombatBallistics(actor.weapon);
+  const snap = {
+    hasTarget: true,
+    visible: false,
+    muzzleClear: false,
+    aimRayClipsWall: true,
+    canLobOverCover: false,
+    occluderBlock: 0,
+    pos: { x: 0, y: 0, z: 12 },
+    lastSeenPos: { x: 0, y: 0, z: 12 },
+    lastSeenAge: 0.1,
+  };
+
+  // 1. OPEN with wantPreChargeHide must not re-enter HIDE on failedPeekBlock 0.
+  const brain1 = {
+    mode: 'fight',
+    _coverState: {
+      state: 'OPEN', stateT: 0, lockT: 0, occluderBlock: 0, edgeSide: 1,
+      failedPeekBlock: 0, failedPeekCooldown: 1.0, scanCooldown: 0, scanTick: 0,
+    },
+  };
+  evaluateCoverPeek(brain1, G, actor, 1 / 60, makeMove(), { fire: false, squid: false }, snap, profile, { isRanked: true });
+  assert.equal(brain1._coverState.state, 'OPEN', 'OPEN must not re-enter HIDE on a failedPeekBlock while cooldown is active');
+
+  // 2. HIDE exit on failedPeekBlock must reset to OPEN instead of transitioning to PEEK_OUT.
+  const brain2 = {
+    mode: 'fight',
+    _coverState: {
+      state: 'HIDE', stateT: 0.60, lockT: 0, occluderBlock: 0, edgeSide: 1, hasPeek: true, peekX: 2, peekZ: 2,
+      failedPeekBlock: 0, failedPeekCooldown: 0.8, scanCooldown: 0, scanTick: 0,
+    },
+  };
+  evaluateCoverPeek(brain2, G, actor, 1 / 60, makeMove(), { fire: false, squid: false }, snap, profile, { isRanked: true });
+  assert.equal(brain2._coverState.state, 'OPEN', 'HIDE exit on failedPeekBlock must reset to OPEN instead of PEEK_OUT');
+
+  // 3. SHOOT with shotBlocked on failedPeekBlock must not transition to PEEK_OUT.
+  const brain3 = {
+    mode: 'fight',
+    _coverState: {
+      state: 'SHOOT', stateT: 0.1, lockT: 0, occluderBlock: 0, edgeSide: 1, hasPeek: true, peekX: 2, peekZ: 2,
+      failedPeekBlock: 0, failedPeekCooldown: 0.8, scanCooldown: 0, scanTick: 0, burstWindow: 0.95,
+    },
+  };
+  const snapVisibleBlocked = { ...snap, visible: true };
+  evaluateCoverPeek(brain3, G, actor, 1 / 60, makeMove(), { fire: true, squid: false }, snapVisibleBlocked, profile, { isRanked: true });
+  assert.equal(brain3._coverState.state, 'SHOOT', 'SHOOT must not transition to PEEK_OUT on failedPeekBlock while cooldown is active');
+});
+
+test('R20-D1: rejected selectPeekEdge is throttled by rejectedPeekCooldown without triggering blind lateral fallback', () => {
+  let groundCalls = 0;
+  const block = {
+    solid: true,
+    grate: false,
+    rail: false,
+    center: { x: 0, y: 1.0, z: 3.0 },
+    half: { x: 1.0, y: 1.0, z: 0.5 },
+    aabbMin: { x: -1.0, y: 0, z: 2.5 },
+    aabbMax: { x: 1.0, y: 2.0, z: 3.5 },
+    axes: [{ x: 1, y: 0, z: 0 }, { x: 0, y: 1, z: 0 }, { x: 0, y: 0, z: 1 }],
+  };
+  const G = {
+    PLAYER: { hp: 100, inkMax: 100, fallDeathY: -10 },
+    level: {
+      blocks: [block],
+      groundHeight: () => { groundCalls++; return -20; }, // Both edges over abyss -> rejected
+    },
+    physics: { los: () => true, bodyFits: () => true },
+  };
+  const actor = makeActor({ pos: { x: 0, y: 0, z: 0 }, hp: 100, ink: 100, weapon: { kind: 'shooter', range: 14 } });
+  const profile = deriveCombatBallistics(actor.weapon);
+  const snap = {
+    hasTarget: true, visible: true, muzzleClear: false, aimRayClipsWall: true,
+    canLobOverCover: false, occluderBlock: 0,
+    pos: { x: 0, y: 0, z: 10 }, lastSeenPos: { x: 0, y: 0, z: 10 },
+  };
+  const brain = { mode: 'fight' };
+  let callsAfterTick1 = 0;
+  for (let i = 0; i < 10; i++) {
+    const move = makeMove(0, 0, 0);
+    evaluateCoverPeek(brain, G, actor, 1 / 60, move, { fire: true, squid: false }, snap, profile, { isRanked: true });
+    assert.equal(move.x, 0, 'rejected peek edges must NOT trigger blind lateral step fallback (R3-3 preserved)');
+    if (i === 0) callsAfterTick1 = groundCalls;
+  }
+  assert.ok(callsAfterTick1 > 0, 'first tick must evaluate candidate edges');
+  assert.equal(groundCalls, callsAfterTick1, `subsequent ticks within 0.25s cooldown must not re-run selectPeekEdge (${groundCalls} vs ${callsAfterTick1})`);
 });

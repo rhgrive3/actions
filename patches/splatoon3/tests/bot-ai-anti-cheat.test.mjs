@@ -324,7 +324,7 @@ test('Anti-cheat: target-18 weapons never read hidden target.vel or target.pos w
 
 test('Anti-cheat: static source hygiene gate forbids weapon stat & brain.diff assignments in all AI modules', () => {
   const files = fs.readdirSync(RUNTIME_DIR)
-    .filter((f) => /^bot-(ai-.*|weak-weapon-combat|turf-paint)\.mjs$/.test(f))
+    .filter((f) => /^bot-(ai-.*|cover-.*|weak-weapon-combat|turf-paint)\.mjs$/.test(f))
     .map((f) => path.join(RUNTIME_DIR, f));
 
   assert.ok(files.length >= 10, `Expected >= 10 AI runtime files, found ${files.length}`);

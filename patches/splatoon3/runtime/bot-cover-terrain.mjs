@@ -106,6 +106,24 @@ function isLedgeDrop(G, x, z, py, anchorY) {
   return !Number.isFinite(gy) || gy < anchorY - TERRAIN_COMBAT.ledgeDropTolerance;
 }
 
+export function isHighGroundMoveDrop(G, actor, anchorY, mx, mz) {
+  if (!G || !actor?.pos || actor.grounded === false || !Number.isFinite(anchorY) || typeof G?.level?.groundHeight !== 'function') {
+    return false;
+  }
+  const ml = Math.hypot(mx, mz);
+  if (ml <= 0.05) return false;
+  const ux = mx / ml;
+  const uz = mz / ml;
+  const px = actor.pos.x;
+  const py = actor.pos.y;
+  const pz = actor.pos.z;
+  const speed = actor.vel ? Math.hypot(actor.vel.x, actor.vel.z) : 0;
+  const look = TERRAIN_COMBAT.ledgeBaseLook + speed * TERRAIN_COMBAT.ledgeVelLook;
+  const near = TERRAIN_COMBAT.ledgeNearProbe;
+  return isLedgeDrop(G, px + ux * near, pz + uz * near, py, anchorY) ||
+    isLedgeDrop(G, px + ux * look, pz + uz * look, py, anchorY);
+}
+
 function isDirWet(brain, px, py, pz, dx, dz, dist = 0.9) {
   return typeof brain._wet === 'function' && brain._wet(px + dx * dist, pz + dz * dist, py);
 }

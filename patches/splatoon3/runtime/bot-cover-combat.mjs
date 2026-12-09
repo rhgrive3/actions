@@ -27,6 +27,7 @@ import {
   evaluateElevationPosture,
   selectTacticalRetreatGoal,
   clampCombatMoveClearance,
+  isHighGroundMoveDrop,
 } from './bot-cover-terrain.mjs';
 
 const _aimOut = { wantYaw: 0, wantPitch: 0 };
@@ -254,9 +255,19 @@ export function botCoverPreTailClearance(brain, G, actor, dt, move, it, explicit
     var wallAdjusted = clampCombatMoveClearance(brain, G, actor, move, it, stepDist, sameTick ? 0 : dt, isTowerRider);
     if (!hadJumpBefore && it.jump) brain._coverClearanceJumpedTick = tick;
   }
-  // Final anti-jitter strafe damper right before _tail(); preserves active wall/corner escapes.
+  // Final anti-jitter strafe damper right before _tail(); preserves active wall/corner escapes
+  // and never overrides a safe inward reversal back off a high-ground perch.
   if (isEnabled('ballistics') && !isTowerRider && brain.mode === 'fight' && brain._perception?.hasTarget) {
-    applyAntiJitterDamping(brain, dt, move, brain._perception, actor, Boolean(wallAdjusted || brain._terrainLedgeClamped));
+    const preMx = move.x;
+    const preMz = move.z;
+    const damped = applyAntiJitterDamping(brain, dt, move, brain._perception, actor, Boolean(wallAdjusted || brain._terrainLedgeClamped));
+    if (damped && brain._terrainHoldHighGround && Number.isFinite(brain._terrainAnchorY) &&
+        isHighGroundMoveDrop(G, actor, brain._terrainAnchorY, move.x, move.z) &&
+        !isHighGroundMoveDrop(G, actor, brain._terrainAnchorY, preMx, preMz)) {
+      move.x = preMx;
+      move.z = preMz;
+      applyAntiJitterDamping(brain, dt, move, brain._perception, actor, true);
+    }
   }
 }
 
