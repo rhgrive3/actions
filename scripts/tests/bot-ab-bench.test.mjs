@@ -556,3 +556,32 @@ test('ext H10: corrupt or mixed-harness meta records are refused', () => {
   assert.notEqual(r.status, 0, 'cross-harness comparison must be refused');
   assert.match(r.stderr, /harness/);
 });
+
+// External review round 2 (Devin 4858636500 / HeyDeer 4858844010): a crashed
+// meta append leaves a truncated final .meta.jsonl line. Resume must recover
+// it the same way as the result body (truncate the partial tail, refuse
+// interior corruption) instead of appending onto the fragment, which strands
+// a corrupt line mid-file on the next resume and makes stats refuse the file.
+test('ext2 meta-tail: resume truncates a partial final meta line and refuses interior meta corruption', () => {
+  const dir = tmp(), sched = path.join(dir, 's.json');
+  const task = (id, w, seed) => ({ taskId: id, pairId: id, mode: 'turf', stageId: 'tidewater', seed, durationSec: 1,
+    team0: [w, w, w, w], team1: ['shooter', 'shooter', 'shooter', 'shooter'] });
+  fs.writeFileSync(sched, JSON.stringify({ tasks: [task('x', 's3-charger-long', 11), task('y', 's3-roller-wide', 12)] }));
+  const run = (extra = []) => spawnSync(process.execPath, [bench, '--repo', repo, '--schedule', sched, '--out', path.join(dir, 'r.jsonl'), '--workers', '1', ...extra], { encoding: 'utf8' });
+  const outFile = path.join(dir, 'r.jsonl');
+  const metaFile = path.join(dir, 'r.meta.jsonl');
+  assert.equal(run(['--only', 'x']).status, 0);
+  fs.appendFileSync(metaFile, '{"kind":"meta",'); // crashed mid-append: partial final line, no newline
+  assert.equal(run().status, 0, 'first resume after a truncated meta tail must succeed');
+  assert.equal(run().status, 0, 'second resume must still succeed (no stranded corrupt interior line)');
+  const metas = fs.readFileSync(metaFile, 'utf8').trim().split('\n').map(l => JSON.parse(l));
+  assert.equal(metas.length, 3, `every meta line must parse after recovery, got ${metas.length}`);
+  assert.ok(metas.every(m => m.kind === 'meta'));
+  assert.deepEqual([...readRows(outFile).keys()].sort(), ['x', 'y'], 'stats must accept the recovered file');
+  // Interior meta corruption is refused before appending.
+  const lines = fs.readFileSync(metaFile, 'utf8').trim().split('\n');
+  fs.writeFileSync(metaFile, [lines[0], '{"kind":"meta",', ...lines.slice(1)].join('\n') + '\n');
+  const bad = run();
+  assert.notEqual(bad.status, 0, 'interior meta corruption must be refused');
+  assert.match(bad.stderr, /meta/);
+});

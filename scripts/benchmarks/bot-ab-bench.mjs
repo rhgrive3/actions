@@ -503,19 +503,49 @@ async function main() {
   // identity, observe mode, engine freshness or harness differs from this
   // run — stats would (rightly) refuse the mixture, but only after the fact.
   const identityOf = m => JSON.stringify([m.sha, m.trackedClean === false ? m.dirtyDiffSha256 : '', m.untrackedSha256 || '', m.harnessSha256 || '', m.observe, m.freshEngine]);
+  // External review round 2 (Devin 4858636500 / HeyDeer 4858844010): apply
+  // the same tail recovery to the meta file as to the result body. A crash
+  // mid-append leaves a truncated final line; truncating only that partial
+  // tail (a complete final record without its newline is kept) prevents the
+  // next append from stranding a corrupt line mid-file, which stats would
+  // then refuse as interior corruption. Corruption anywhere else is fatal.
+  let truncateMetaTo = null;
   if (fs.existsSync(metaPath)) {
-    const metas = fs.readFileSync(metaPath, 'utf8').split('\n').filter(l => l.trim())
-      .map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(m => m && m.kind === 'meta');
+    const buf = fs.readFileSync(metaPath);
+    const segs = [];
+    let start = 0;
+    for (let i = 0; i <= buf.length; i++) {
+      if (i === buf.length || buf[i] === 10) { segs.push([start, i]); start = i + 1; }
+    }
+    const metas = [];
+    for (let k = 0; k < segs.length; k++) {
+      const [a, b] = segs[k];
+      const line = buf.toString('utf8', a, b);
+      if (!line.trim()) continue;
+      let m = null;
+      try { m = JSON.parse(line); } catch { /* corrupt, handled below */ }
+      if (!m || m.kind !== 'meta') {
+        const restBlank = segs.slice(k + 1).every(([x, y]) => !buf.toString('utf8', x, y).trim());
+        if (!restBlank) throw new Error(`${metaPath} line ${k + 1} is corrupt; refusing to resume a damaged meta file`);
+        truncateMetaTo = a;
+        break;
+      }
+      metas.push(m);
+    }
     if (!metas.length) throw new Error(`${metaPath} exists but holds no valid meta record; refusing to resume`);
     const cur = identityOf({ ...ident, harnessSha256, observe: opts.observe, freshEngine: opts.freshEngine });
     for (const m of metas) if (identityOf(m) !== cur)
       throw new Error(`${opts.out} was produced under a different source identity, observe mode or harness; use a new --out`);
+    if (truncateMetaTo !== null) fs.truncateSync(metaPath, truncateMetaTo);
   }
   const meta = { kind: 'meta', label: opts.label, repo: opts.repo, ...ident, schedule: path.basename(opts.schedule),
     scheduleSha256: createHash('sha256').update(fs.readFileSync(opts.schedule)).digest('hex'),
     harnessSha256,
     observe: opts.observe, freshEngine: opts.freshEngine, workers: opts.workers, host: os.hostname(), node: process.version, startedAt: new Date().toISOString() };
   fs.mkdirSync(path.dirname(opts.out), { recursive: true });
+  // A kept complete final meta record may lack its newline; terminate it
+  // before appending so the new record is not glued onto it.
+  if (fs.existsSync(metaPath)) { const buf = fs.readFileSync(metaPath); if (buf.length && buf[buf.length - 1] !== 10) fs.appendFileSync(metaPath, '\n'); }
   fs.appendFileSync(metaPath, JSON.stringify(meta) + '\n');
   console.error(`[${opts.label || 'bench'}] ${todo.length}/${tasks.length} tasks to run (sha ${ident.sha?.slice(0, 9)}${ident.trackedClean && !ident.untrackedFiles?.length ? '' : ' DIRTY'})`);
   const n = Math.min(opts.workers, Math.max(1, todo.length));
