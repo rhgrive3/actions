@@ -110,6 +110,28 @@ function isDirWet(brain, px, py, pz, dx, dz, dist = 0.9) {
   return typeof brain._wet === 'function' && brain._wet(px + dx * dist, pz + dz * dist, py);
 }
 
+function isSlideDirSafe(brain, G, px, py, pz, dx, dz) {
+  if (typeof brain._wet === 'function') {
+    if (
+      brain._wet(px + dx * 0.45, pz + dz * 0.45, py) ||
+      brain._wet(px + dx * 0.9, pz + dz * 0.9, py) ||
+      brain._wet(px + dx * 1.4, pz + dz * 1.4, py)
+    ) {
+      return false;
+    }
+  }
+  if (brain._terrainHoldHighGround && Number.isFinite(brain._terrainAnchorY) && typeof G?.level?.groundHeight === 'function') {
+    const anchorY = brain._terrainAnchorY;
+    if (
+      isLedgeDrop(G, px + dx * 0.45, pz + dz * 0.45, py, anchorY) ||
+      isLedgeDrop(G, px + dx * 0.9, pz + dz * 0.9, py, anchorY)
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 /**
  * Evaluates high-ground hold / ledge-drop clamp and low-ground lateral LOS evasion.
  * Strictly reads threat coordinates from Role 1's `snap` (never live `brain.target.pos`).
@@ -220,7 +242,9 @@ export function evaluateElevationPosture(brain, G, actor, snap, move, dist, effe
           const tx = ux * c + uz * s;
           const tz = -ux * s + uz * c;
           if (!isLedgeDrop(G, px + tx * near, pz + tz * near, py, anchorY) &&
-              !isLedgeDrop(G, px + tx * look, pz + tz * look, py, anchorY)) {
+              !isLedgeDrop(G, px + tx * look, pz + tz * look, py, anchorY) &&
+              !isDirWet(brain, px, py, pz, tx, tz, near) &&
+              !isDirWet(brain, px, py, pz, tx, tz, look)) {
             move.set(tx * ml, 0, tz * ml);
             if ((i & 1) === 1 && !((brain._terrainStrafeFlipCd || 0) > 0) && (!brain._jitterState || brain._jitterState.dwellT >= 0.70)) {
               brain.strafe = -prefSign;
@@ -253,12 +277,14 @@ export function evaluateElevationPosture(brain, G, actor, snap, move, dist, effe
               break;
             }
           }
-          if (!((brain._terrainStrafeFlipCd || 0) > 0) && (!brain._jitterState || brain._jitterState.dwellT >= 0.70)) {
-            brain.strafe = -prefSign;
-            brain.strafeT = 0.9;
-            brain._terrainStrafeFlipCd = TERRAIN_COMBAT.strafeFlipCooldown;
+          if (!escaped) {
+            if (!((brain._terrainStrafeFlipCd || 0) > 0) && (!brain._jitterState || brain._jitterState.dwellT >= 0.70)) {
+              brain.strafe = -prefSign;
+              brain.strafeT = 0.9;
+              brain._terrainStrafeFlipCd = TERRAIN_COMBAT.strafeFlipCooldown;
+            }
+            move.set(0, 0, 0);
           }
-          if (!escaped) move.set(0, 0, 0);
         }
       }
     }
@@ -296,7 +322,10 @@ export function evaluateElevationPosture(brain, G, actor, snap, move, dist, effe
             const probeR = ri === 0 ? 2.5 : 4.0;
             const cx = px + perpX * side * probeR;
             const cz = pz + perpZ * side * probeR;
-            if (typeof brain._wet === 'function' && brain._wet(cx, cz, py)) continue;
+            if (typeof brain._wet === 'function' && (
+              brain._wet(cx, cz, py) ||
+              brain._wet(px + perpX * side * (probeR * 0.5), pz + perpZ * side * (probeR * 0.5), py)
+            )) continue;
             const gy = canGround ? G.level.groundHeight(cx, cz, py + 0.6) : py;
             if (!Number.isFinite(gy) || Math.abs(gy - py) > 1.2) continue;
             const hidden = !G.physics.los(
@@ -322,7 +351,7 @@ export function evaluateElevationPosture(brain, G, actor, snap, move, dist, effe
       const bx = move.x + perpX * biasSide * 0.85;
       const bz = move.z + perpZ * biasSide * 0.85;
       const bl = Math.hypot(bx, bz);
-      if (bl > 0.01 && !isDirWet(brain, px, py, pz, bx / bl, bz / bl, 0.9)) {
+      if (bl > 0.01 && !isDirWet(brain, px, py, pz, bx / bl, bz / bl, 0.45) && !isDirWet(brain, px, py, pz, bx / bl, bz / bl, 0.9)) {
         const scale = bl > 1 ? 1 / bl : 1;
         move.set(bx * scale, 0, bz * scale);
       }
@@ -375,15 +404,27 @@ export function selectTacticalRetreatGoal(brain, G, actor, snap, outPos) {
       const r = RETREAT_RADII[ri];
       const cx = ax + ca * r;
       const cz = az + sa * r;
-      if (typeof brain._wet === 'function' && brain._wet(cx, cz, ay)) continue;
+      const canWet = typeof brain._wet === 'function';
+      if (canWet && brain._wet(cx, cz, ay)) continue;
       const gy = G.level.groundHeight(cx, cz, ay + 0.6);
       if (!Number.isFinite(gy) || gy < -100 || Math.abs(gy - ay) > TERRAIN_COMBAT.retreatMaxDy) continue;
+      // Pre-filter 8-direction 1.0m water margin so water-edge spots never crowd out safe inland candidates in Top-3
+      if (canWet && (
+        brain._wet(cx + 1.0, cz, gy) ||
+        brain._wet(cx - 1.0, cz, gy) ||
+        brain._wet(cx, cz + 1.0, gy) ||
+        brain._wet(cx, cz - 1.0, gy) ||
+        brain._wet(cx + 0.71, cz + 0.71, gy) ||
+        brain._wet(cx + 0.71, cz - 0.71, gy) ||
+        brain._wet(cx - 0.71, cz + 0.71, gy) ||
+        brain._wet(cx - 0.71, cz - 0.71, gy)
+      )) continue;
 
       const mx = (ax + cx) * 0.5;
       const mz = (az + cz) * 0.5;
-      if (typeof brain._wet === 'function' && brain._wet(mx, mz, ay)) continue;
+      if (canWet && brain._wet(mx, mz, ay)) continue;
       const my = G.level.groundHeight(mx, mz, (ay > gy ? ay : gy) + 0.6);
-      if (!Number.isFinite(my) || my < -100) continue;
+      if (!Number.isFinite(my) || my < -100 || Math.abs(my - ay) > 1.2) continue;
 
       let own = 0;
       if (canPaint) {
@@ -426,8 +467,7 @@ export function selectTacticalRetreatGoal(brain, G, actor, snap, outPos) {
     }
   }
 
-  // Lazy Top-3 Validation: verify 4-dir 1.0m water margin, bodyFits capsule, and NavGraph reachability.
-  const canWet = typeof brain._wet === 'function';
+  // Lazy Top-3 Validation: verify bodyFits capsule and NavGraph reachability.
   const canFit = typeof G?.physics?.bodyFits === 'function';
   const canNav = typeof G?.nav?.nearest === 'function';
   let found = false;
@@ -440,14 +480,6 @@ export function selectTacticalRetreatGoal(brain, G, actor, snap, outPos) {
     const cx = _topX[ti];
     const cy = _topY[ti];
     const cz = _topZ[ti];
-    if (canWet && (
-      brain._wet(cx + 1.0, cz, cy) ||
-      brain._wet(cx - 1.0, cz, cy) ||
-      brain._wet(cx, cz + 1.0, cy) ||
-      brain._wet(cx, cz - 1.0, cy)
-    )) {
-      continue;
-    }
     if (canFit) {
       _bodyPos.set(cx, cy + 0.01, cz);
       if (!G.physics.bodyFits(_bodyPos, BODY_RADIUS, BODY_LIFT, BODY_HEIGHT, false, 0.01)) {
@@ -550,24 +582,31 @@ export function clampCombatMoveClearance(brain, G, actor, move, it, stepDist, dt
     const landGy = hasGroundFn
       ? G.level.groundHeight(px + ux * 1.5, pz + uz * 1.5, py + 1.25)
       : py;
+    const farGy = hasGroundFn
+      ? G.level.groundHeight(px + ux * 1.9, pz + uz * 1.9, py + 1.25)
+      : py;
     const safeAhead =
-      Number.isFinite(aheadGy) && aheadGy >= py - TERRAIN_COMBAT.ledgeDropTolerance &&
-      Number.isFinite(landGy) && landGy >= py - TERRAIN_COMBAT.ledgeDropTolerance;
+      Number.isFinite(aheadGy) && aheadGy >= py - TERRAIN_COMBAT.ledgeDropTolerance && aheadGy <= py + 0.90 &&
+      Number.isFinite(landGy) && landGy >= py - TERRAIN_COMBAT.ledgeDropTolerance && landGy <= py + 0.90 &&
+      Number.isFinite(farGy) && farGy >= py - TERRAIN_COMBAT.ledgeDropTolerance;
+    const checkY = Number.isFinite(landGy) ? Math.min(py, landGy) : py;
     const safeWater =
       (typeof brain._nearWater !== 'function' || !brain._nearWater(actor, 1.2)) &&
-      !isDirWet(brain, px, py, pz, ux, uz, 1.5) &&
-      !isDirWet(brain, px, py, pz, ux, uz, 1.9);
+      !isDirWet(brain, px, checkY, pz, ux, uz, 1.5) &&
+      !isDirWet(brain, px, checkY, pz, ux, uz, 1.9) &&
+      !isDirWet(brain, px, checkY, pz, ux, uz, 2.4);
     if (it && safeAhead && safeWater && (brain.jumpCd || 0) <= 0) {
       it.squid = false;
       it.jump = true;
       brain.jumpCd = 0.65;
       brain._wallHoldT = TERRAIN_COMBAT.wallHoldSeconds;
+      brain._lipStallCount = (brain._lipStallCount || 0) + 1;
       return true;
     }
-    // If jump is merely on cooldown on a safe lip, don't slide sideways off the approach;
-    // only fall through to tangent slide when jumping ahead is unsafe (gap/water).
-    if (safeAhead && safeWater) return false;
+    // If jump is on cooldown on a safe lip, allow one cooldown cycle before falling through to wall slide.
+    if (safeAhead && safeWater && (brain._lipStallCount || 0) < 2) return false;
   }
+  brain._lipStallCount = 0;
 
   // 2. Full vertical wall: project onto wall tangent, flip combat strafe, escape corners.
   if (chestWall || kneeWall) {
@@ -583,75 +622,80 @@ export function clampCombatMoveClearance(brain, G, actor, move, it, stepDist, dt
     }
 
     const dot = ux * nx + uz * nz;
-    if (dot < 0) {
-      let tx = ux - dot * nx;
-      let tz = uz - dot * nz;
-      const tl = Math.hypot(tx, tz);
-      if (tl > 0.12) {
-        tx /= tl;
-        tz /= tl;
-        // Corner detection: check if the tangent itself is blocked by a second wall.
-        const corner = G.physics.raycast(
-          _vA.set(px, py + TERRAIN_COMBAT.wallChestLift, pz),
-          _vDir.set(tx, 0, tz),
-          reach,
-          _hitCorner
-        );
-        if (corner && corner.hit && Math.abs(corner.normal.y) < TERRAIN_COMBAT.wallNormalYMax) {
-          const cLen = Math.hypot(corner.normal.x, corner.normal.z) || 1;
-          const bx = nx + corner.normal.x / cLen;
-          const bz = nz + corner.normal.z / cLen;
-          const bl = Math.hypot(bx, bz);
-          if (bl > 0.05 && !isDirWet(brain, px, py, pz, bx / bl, bz / bl, 0.9)) {
-            move.set((bx / bl) * ml, 0, (bz / bl) * ml);
-          } else if (!isDirWet(brain, px, py, pz, nx, nz, 0.9)) {
-            move.set(nx * ml, 0, nz * ml);
-          } else {
-            move.set(0, 0, 0);
-          }
-        } else if (!isDirWet(brain, px, py, pz, tx, tz, 0.9)) {
-          move.set(tx * ml, 0, tz * ml);
-        } else if (!isDirWet(brain, px, py, pz, -tx, -tz, 0.9)) {
-          move.set(-tx * ml, 0, -tz * ml);
-        } else if (!isDirWet(brain, px, py, pz, nx, nz, 0.9)) {
+    if (dot >= 0) return false;
+    let tx = ux - dot * nx;
+    let tz = uz - dot * nz;
+    const tl = Math.hypot(tx, tz);
+    if (tl > 0.12) {
+      tx /= tl;
+      tz /= tl;
+      const corner = G.physics.raycast(
+        _vA.set(px, py + TERRAIN_COMBAT.wallChestLift, pz),
+        _vDir.set(tx, 0, tz),
+        reach,
+        _hitCorner
+      );
+      if (corner && corner.hit && Math.abs(corner.normal.y) < TERRAIN_COMBAT.wallNormalYMax) {
+        const cLen = Math.hypot(corner.normal.x, corner.normal.z) || 1;
+        const bx = nx + corner.normal.x / cLen;
+        const bz = nz + corner.normal.z / cLen;
+        const bl = Math.hypot(bx, bz);
+        if (bl > 0.05 && isSlideDirSafe(brain, G, px, py, pz, bx / bl, bz / bl)) {
+          move.set((bx / bl) * ml, 0, (bz / bl) * ml);
+        } else if (isSlideDirSafe(brain, G, px, py, pz, nx, nz)) {
           move.set(nx * ml, 0, nz * ml);
         } else {
           move.set(0, 0, 0);
         }
+      } else if (isSlideDirSafe(brain, G, px, py, pz, tx, tz)) {
+        move.set(tx * ml, 0, tz * ml);
       } else {
-        // Head-on wall impact: try dry perpendicular tangents, then outward normal.
-        const pref = brain.strafe === -1 ? -1 : 1;
-        const p1x = -nz * pref;
-        const p1z = nx * pref;
-        const c1 = G.physics.raycast(
+        const oppCorner = G.physics.raycast(
           _vA.set(px, py + TERRAIN_COMBAT.wallChestLift, pz),
-          _vDir.set(p1x, 0, p1z),
+          _vDir.set(-tx, 0, -tz),
           reach,
           _hitCorner
         );
-        const p1Ok = !(c1 && c1.hit && Math.abs(c1.normal.y) < TERRAIN_COMBAT.wallNormalYMax) &&
-          !isDirWet(brain, px, py, pz, p1x, p1z, 0.9);
-        if (p1Ok) {
-          move.set(p1x * ml, 0, p1z * ml);
+        const oppClear = !(oppCorner && oppCorner.hit && Math.abs(oppCorner.normal.y) < TERRAIN_COMBAT.wallNormalYMax);
+        if (oppClear && isSlideDirSafe(brain, G, px, py, pz, -tx, -tz)) {
+          move.set(-tx * ml, 0, -tz * ml);
+        } else if (isSlideDirSafe(brain, G, px, py, pz, nx, nz)) {
+          move.set(nx * ml, 0, nz * ml);
         } else {
-          const p2x = -p1x;
-          const p2z = -p1z;
-          const c2 = G.physics.raycast(
-            _vA.set(px, py + TERRAIN_COMBAT.wallChestLift, pz),
-            _vDir.set(p2x, 0, p2z),
-            reach,
-            _hitCorner
-          );
-          const p2Ok = !(c2 && c2.hit && Math.abs(c2.normal.y) < TERRAIN_COMBAT.wallNormalYMax) &&
-            !isDirWet(brain, px, py, pz, p2x, p2z, 0.9);
-          if (p2Ok) {
-            move.set(p2x * ml, 0, p2z * ml);
-          } else if (!isDirWet(brain, px, py, pz, nx, nz, 0.9)) {
-            // Both tangents blocked/wet: push cleanly outward along dry wall normal.
-            move.set(nx * ml, 0, nz * ml);
-          } else {
-            move.set(0, 0, 0);
-          }
+          move.set(0, 0, 0);
+        }
+      }
+    } else {
+      const pref = brain.strafe === -1 ? -1 : 1;
+      const p1x = -nz * pref;
+      const p1z = nx * pref;
+      const c1 = G.physics.raycast(
+        _vA.set(px, py + TERRAIN_COMBAT.wallChestLift, pz),
+        _vDir.set(p1x, 0, p1z),
+        reach,
+        _hitCorner
+      );
+      const p1Ok = !(c1 && c1.hit && Math.abs(c1.normal.y) < TERRAIN_COMBAT.wallNormalYMax) &&
+        isSlideDirSafe(brain, G, px, py, pz, p1x, p1z);
+      if (p1Ok) {
+        move.set(p1x * ml, 0, p1z * ml);
+      } else {
+        const p2x = -p1x;
+        const p2z = -p1z;
+        const c2 = G.physics.raycast(
+          _vA.set(px, py + TERRAIN_COMBAT.wallChestLift, pz),
+          _vDir.set(p2x, 0, p2z),
+          reach,
+          _hitCorner
+        );
+        const p2Ok = !(c2 && c2.hit && Math.abs(c2.normal.y) < TERRAIN_COMBAT.wallNormalYMax) &&
+          isSlideDirSafe(brain, G, px, py, pz, p2x, p2z);
+        if (p2Ok) {
+          move.set(p2x * ml, 0, p2z * ml);
+        } else if (isSlideDirSafe(brain, G, px, py, pz, nx, nz)) {
+          move.set(nx * ml, 0, nz * ml);
+        } else {
+          move.set(0, 0, 0);
         }
       }
     }

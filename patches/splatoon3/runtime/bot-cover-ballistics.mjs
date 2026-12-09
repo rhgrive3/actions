@@ -395,7 +395,7 @@ export function evaluateCoverBombTactic(brain, G, actor, snap, it, dt) {
   if ((brain.bombCd || 0) > 0) return null;
 
   const wr = actor.weaponRunner;
-  if (wr && (wr.rolling || wr.streaming || wr.aimingSub || wr.catalogState?.pending || wr.catalogState?.canopyOpen)) {
+  if (wr && (wr.rolling || wr.streaming || wr.aimingSub || wr.catalogState?.pending || wr.catalogState?.canopy?.open || wr.catalogState?.canopy?.preparing || wr.catalogState?.canopyOpen)) {
     return null;
   }
 
@@ -592,7 +592,7 @@ export function computeRankedDuelMaxDist(baseDist, profile, snap, action, distAr
     !snap ||
     snap.visible !== true ||
     snap.muzzleClear !== true ||
-    action !== 'defend'
+    action === 'carry' || action === 'throw' || action === 'barrier'
   ) {
     _duelOut.maxDist = safeBase;
     _duelOut.anchorHoldOnly = false;
@@ -602,6 +602,6 @@ export function computeRankedDuelMaxDist(baseDist, profile, snap, action, distAr
   const scaled = Math.max(safeBase, Math.min(22, profile.effectiveRange * 0.95));
   const dist = Number.isFinite(distArg) ? distArg : (Number.isFinite(snap.dist) ? snap.dist : 0);
   _duelOut.maxDist = scaled;
-  _duelOut.anchorHoldOnly = dist > safeBase && dist <= scaled;
+  _duelOut.anchorHoldOnly = action === 'defend' && dist > safeBase && dist <= scaled;
   return _duelOut;
 }

@@ -94,8 +94,7 @@ function getWeaponRunner(actor) {
 }
 
 function isChargeWeaponProfile(profile, actor) {
-  if (profile?.isChargeWeapon) return true;
-  if (Number.isFinite(profile?.chargeDurationSec) && profile.chargeDurationSec >= 0.45) return true;
+  if (profile && 'isChargeWeapon' in profile) return Boolean(profile.isChargeWeapon);
   const fam = profile?.family || actor?.weapon?.behaviorKind || actor?.weapon?.kind;
   return fam === 'charger' || fam === 'splatling';
 }
@@ -135,6 +134,21 @@ export function scoreCoverSpot(G, actor, threatPos, px, py, pz, isHide, edgeDama
     const mz = (actor.pos.z + pz) * 0.5;
     const my = level.groundHeight(mx, mz, Math.max(py, gy) + 0.6);
     if (!Number.isFinite(my) || my === -Infinity || my < fdy || Math.abs(my - py) > maxDy + 0.35) {
+      return -Infinity;
+    }
+  }
+  const wetFn = opts?.brain?._wet;
+  if (typeof wetFn === 'function') {
+    const mx = (actor.pos.x + px) * 0.5;
+    const mz = (actor.pos.z + pz) * 0.5;
+    if (
+      wetFn(px, pz, gy) ||
+      wetFn(mx, mz, gy) ||
+      wetFn(px + 0.85, pz, gy) ||
+      wetFn(px - 0.85, pz, gy) ||
+      wetFn(px, pz + 0.85, gy) ||
+      wetFn(px, pz - 0.85, gy)
+    ) {
       return -Infinity;
     }
   }
@@ -193,14 +207,16 @@ export function scoreCoverSpot(G, actor, threatPos, px, py, pz, isHide, edgeDama
     const backY = level.groundHeight(px - tx * 1.5, pz - tz * 1.5, gy + 0.6);
     const backSafe = Number.isFinite(backY) && backY !== -Infinity && backY >= fdy && Math.abs(backY - gy) <= 1.2;
     score += backSafe ? 1.5 : -8.0;
-    // Also check outward water margin (0.85m further from actor-threat axis)
+    // Hard-reject outward water/void margin (0.9m further along travel vector)
     const adx = px - actor.pos.x;
     const adz = pz - actor.pos.z;
     const al = Math.hypot(adx, adz);
     if (al > 0.2) {
-      const outY = level.groundHeight(px + (adx / al) * 0.9, pz + (adz / al) * 0.9, gy + 0.6);
-      const outSafe = Number.isFinite(outY) && outY !== -Infinity && outY >= fdy;
-      if (!outSafe) score -= 2.0;
+      const ox = px + (adx / al) * 0.9;
+      const oz = pz + (adz / al) * 0.9;
+      const outY = level.groundHeight(ox, oz, gy + 0.6);
+      const outSafe = Number.isFinite(outY) && outY !== -Infinity && outY >= fdy && Math.abs(outY - gy) <= 1.2;
+      if (!outSafe || (typeof wetFn === 'function' && wetFn(ox, oz, gy))) return -Infinity;
     }
   }
 
@@ -387,7 +403,7 @@ function selectPeekEdge(st, G, actor, threatPos, blockId, preferredSide, opts) {
   if (preferredSide === -1 && scL > -Infinity) scL += 0.85;
   if (preferredSide === 1 && scR > -Infinity) scR += 0.85;
 
-  if (scR === -Infinity && scL === -Infinity) return false;
+  if (scR <= -4.0 && scL <= -4.0) return false;
   let chosenHideX, chosenHideZ;
   if (scR >= scL) {
     st.edgeSide = 1;
@@ -474,7 +490,7 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
   const dyThreat = threatPos.y - actor.pos.y;
   const sameFloorCqb = dist < 5.0 && Math.abs(dyThreat) < 0.85;
   const effRange = Number.isFinite(profile?.effectiveRange) && profile.effectiveRange > 0 ? profile.effectiveRange : 14;
-  const isBrellaShield = Boolean(profile?.family === 'brella' && (wr?.catalogState?.canopyOpen || wr?.catalogState?.pending));
+  const isBrellaShield = Boolean(profile?.family === 'brella' && (wr?.catalogState?.canopy?.open || wr?.catalogState?.canopy?.preparing || wr?.catalogState?.canopyOpen || wr?.catalogState?.pending));
   if (isBrellaShield || (st.state === 'OPEN' && dist > effRange * 1.08)) {
     if (st.state !== 'OPEN') resetToOpen(st);
     return st;
@@ -571,14 +587,33 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
           const maxDy = opts?.holdHighGround ? 0.45 : 0.75;
           const level = G?.level;
           let chosenSide = 0;
-          for (let attempt = 0; attempt < 2; attempt++) {
-            const side = attempt === 0 ? st.edgeSide : -st.edgeSide;
-            if (typeof level?.groundHeight === 'function') {
-              const gy = level.groundHeight(actor.pos.x + rx * side * 1.1, actor.pos.z + rz * side * 1.1, actor.pos.y + 0.6);
-              if (!Number.isFinite(gy) || gy < deathY + 0.5 || Math.abs(gy - actor.pos.y) > maxDy) continue;
+          const hasGround = typeof level?.groundHeight === 'function';
+          const hasWet = typeof brain._wet === 'function';
+          if (hasGround || hasWet) {
+            for (let attempt = 0; attempt < 2; attempt++) {
+              const side = attempt === 0 ? st.edgeSide : -st.edgeSide;
+              let sideOk = true;
+              for (let di = 0; di < 3; di++) {
+                const probeD = di === 0 ? 0.55 : di === 1 ? 1.1 : 1.6;
+                const pxProbe = actor.pos.x + rx * side * probeD;
+                const pzProbe = actor.pos.z + rz * side * probeD;
+                if (hasWet && brain._wet(pxProbe, pzProbe, actor.pos.y)) {
+                  sideOk = false;
+                  break;
+                }
+                if (hasGround) {
+                  const gy = level.groundHeight(pxProbe, pzProbe, actor.pos.y + 0.6);
+                  if (!Number.isFinite(gy) || gy < deathY + 0.5 || Math.abs(gy - actor.pos.y) > maxDy) {
+                    sideOk = false;
+                    break;
+                  }
+                }
+              }
+              if (sideOk) {
+                chosenSide = side;
+                break;
+              }
             }
-            chosenSide = side;
-            break;
           }
           if (chosenSide !== 0) {
             move.set(rx * chosenSide, 0, rz * chosenSide);

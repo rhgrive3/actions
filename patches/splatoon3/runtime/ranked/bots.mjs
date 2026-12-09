@@ -6,7 +6,7 @@ const clamCombatAction = value => value === 'collect' || value === 'carry' || va
 import { firstThreeFinite } from './coordinates.mjs';
 import { OWNED_RANKED_BLOCKED } from './frame-ownership.mjs';
 import { specialAllowsMain } from '../bot-special-movement.mjs';
-import { botCoverRankedDuelParams, botCoverIsTargetHidden, botCoverPreTailClearance } from '../bot-cover-combat.mjs';
+import { botCoverRankedDuelParams, botCoverIsTargetHidden, botCoverPreTailClearance, botCoverResetState } from '../bot-cover-combat.mjs';
 import {
   botEvaluateTurfPaint,
   botStabilizeTurfAim,
@@ -325,7 +325,7 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower) {
   brain._rankedPathRetry = Math.max(0, finite(brain._rankedPathRetry) - dt);
   const movedTarget = !brain._rankedGoalKey || horizontalDistance(brain._rankedGoalPos, target) > 1.1;
   const pathChanged = brain.path !== brain._rankedPathRef;
-  const pathExhausted = Boolean(brain.path && brain.pi >= brain.path.length) && (brain.repath <= 0 || !(engine.mode === 'tower' && action === 'ride' && Number.isInteger(brain._rankedApproachNode)));
+  const pathExhausted = Boolean(brain.path && brain.pi >= brain.path.length) && (brain.repath <= 0 || !(engine.mode === 'tower' && action === 'ride'));
   const needPath = movedTarget || pathChanged || brain.repath <= 0 || (!brain.path && brain._rankedPathRetry <= 0) || pathExhausted;
   if (needPath && typeof brain._pathTo === 'function') {
     const key = `${action}:${target.x.toFixed(1)}:${target.y.toFixed(1)}:${target.z.toFixed(1)}`;
@@ -839,11 +839,7 @@ export function installRankedBots(api = {}) {
       this.goal = savedRankedGoal;
       if (Number.isFinite(savedRankedRepath)) this.repath = savedRankedRepath - dt;
     }
-    if (this._coverState && this._coverState.state !== 'OPEN') {
-      this._coverState.state = 'OPEN';
-      this._coverState.holdDuelLock = false;
-      this._coverState.lockT = 0;
-    }
+    botCoverResetState(this);
     if (!steerRanked(this, dt, goal, engine, frame, G, api.PLAYER, api.nativeTower) && nativeTail && typeof oldTail === 'function') oldTail.apply(this, nativeTail);
     return result;
   };

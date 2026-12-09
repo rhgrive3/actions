@@ -279,11 +279,17 @@ test('computeRankedDuelMaxDist scales for visible muzzle-clear Charger with anch
   assert.equal(resOccluded.maxDist, 12);
   assert.equal(resOccluded.anchorHoldOnly, false);
 
-  // Objective-locked & active advance actions (carry, throw, barrier, paint, ride, collect) -> always baseDist
-  for (const act of ['carry', 'throw', 'barrier', 'paint', 'ride', 'collect']) {
+  // Objective-locked actions (carry, throw, barrier) -> always baseDist
+  for (const act of ['carry', 'throw', 'barrier']) {
     const r = computeRankedDuelMaxDist(12, chargerProfile, { visible: true, muzzleClear: true, dist: 20 }, act);
     assert.equal(r.maxDist, 12, `action=${act} must keep baseDist`);
     assert.equal(r.anchorHoldOnly, false);
+  }
+  // Active objective actions (paint, ride, collect) -> scale range for visible muzzle-clear long-range duels without anchorHoldOnly freeze
+  for (const act of ['paint', 'ride', 'collect']) {
+    const r = computeRankedDuelMaxDist(12, chargerProfile, { visible: true, muzzleClear: true, dist: 20 }, act);
+    assert.ok(r.maxDist >= 20 && r.maxDist <= 22, `action=${act} must preserve range scaling`);
+    assert.equal(r.anchorHoldOnly, false, `action=${act} must not freeze movement with anchorHoldOnly`);
   }
 });
 

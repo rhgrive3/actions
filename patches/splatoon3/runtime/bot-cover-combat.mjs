@@ -81,6 +81,14 @@ export function botCoverTrackedTarget(brain, fallback) {
   return buildTrackedGhost(brain, brain._lastSeenGhost) || fallback;
 }
 
+export function botCoverResetState(brain) {
+  if (!brain) return;
+  resetCoverPeekState(brain);
+  brain._terrainHoldHighGround = false;
+  brain._terrainLipClipT = 0;
+  brain._terrainAnchorY = NaN;
+}
+
 export function botCoverSelectRetreat(brain, G, actor) {
   if (!brain) return false;
   resetCoverPeekState(brain);
@@ -124,7 +132,7 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
   // 1b. Exact firing-tick muzzle wall-clip gate for direct-fire weapons (shooter/dualies/splatling-streaming)
   const wr = actor.weaponRunner;
   const isDirectNonLob = Boolean(profile && !profile.isLobCapable && profile.ballisticKind !== 'lob' && profile.ballisticKind !== 'airburst');
-  const isBrellaShield = Boolean(profile?.family === 'brella' && (wr?.catalogState?.canopyOpen || wr?.catalogState?.pending));
+  const isBrellaShield = Boolean(profile?.family === 'brella' && (wr?.catalogState?.canopy?.open || wr?.catalogState?.canopy?.preparing || wr?.catalogState?.canopyOpen || wr?.catalogState?.pending));
   const isSplatanaCharge = Boolean(profile?.family === 'splatana' && wr?.charging);
   const isChargingHold = Boolean((profile?.isChargeWeapon && wr?.charging) || isSplatanaCharge || isBrellaShield);
   if (isEnabled('perception') && isDirectNonLob && !isChargingHold && it.fire) {
@@ -142,6 +150,7 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
     _peekOpts.isTowerRider = isTowerRider;
     _peekOpts.isObjectiveCarrier = isObjectiveCarrier;
     _peekOpts.holdHighGround = Boolean(brain._terrainHoldHighGround);
+    _peekOpts.brain = brain;
     evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile, _peekOpts);
   }
 
@@ -166,7 +175,13 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
   // accidentally discharging them into the obstruction.
   const isRollingPaint = Boolean((profile?.family === 'roller' || profile?.family === 'brush') && wr?.rolling);
   if (isEnabled('ballistics') && profile?.isLobCapable && !isRollingPaint && !brain._combatPaintIntent && snap.muzzleClear === false && !snap.canLobOverCover && brain.mode === 'fight' && !brain._footPaint) {
-    it.fire = Boolean(wr?.charging);
+    if (wr?.charging && (brain._chargeHoldWallT || 0) < 0.45) {
+      it.fire = true;
+      brain._chargeHoldWallT = (brain._chargeHoldWallT || 0) + (Number.isFinite(dt) && dt > 0 ? dt : (1 / 60));
+    } else {
+      it.fire = false;
+      if (!wr?.charging) brain._chargeHoldWallT = 0;
+    }
   }
 
   // 6. Post-cover final direct-fire wall-clip guard (exact live check when visible; preserve pre-charge behind cover)
@@ -268,11 +283,11 @@ export function botCoverTailFireGuard(brain, G, actor, it, aimDist, dt = 1 / 60)
 
   const wr = actor.weaponRunner;
   // Protect active Brella canopy shield deployment
-  if (profile.family === 'brella' && (wr?.catalogState?.canopyOpen || wr?.catalogState?.pending)) return;
+  if (profile.family === 'brella' && (wr?.catalogState?.canopy?.open || wr?.catalogState?.canopy?.preparing || wr?.catalogState?.canopyOpen || wr?.catalogState?.pending)) return;
 
   // Combat paint intent (path-making / enemy-ink foot-paint / buzzer-beater from botApplyTurfCombatPaint):
   // allow floor painting even when target is occluded, blocking only close vertical wall slams (<1.35m).
-  if (brain._combatPaintIntent) {
+  if (brain._combatPaintIntent && brain.mode === 'fight') {
     if (it.fire && checkLiveMuzzleWallClip(G, actor, brain, actor.weapon, 1.35, null, false, true)) {
       it.fire = false;
     }
@@ -281,9 +296,13 @@ export function botCoverTailFireGuard(brain, G, actor, it, aimDist, dt = 1 / 60)
 
   // In Ranked objective mode, allow clear objective fire (barrier/zone/clam) even if an enemy
   // is occluded behind it, but still block live muzzle rays that slam into a solid wall.
+  // For floor-painting objective modes ('paint' / 'collect'), only block close vertical wall slams (<1.35m).
   const isRankedMode = brain.mode === 'ranked';
   const isRankedObjFire = isRankedMode && brain._rankedAction && brain._rankedAction !== 'defend';
-  const guardDist = isRankedMode && Number.isFinite(aimDist) && aimDist > 0.5 ? Math.min(dist, aimDist) : dist;
+  const isRankedFloorPaint = isRankedMode && (brain._rankedAction === 'paint' || brain._rankedAction === 'collect');
+  const guardDist = isRankedFloorPaint
+    ? 1.35
+    : (isRankedMode && Number.isFinite(aimDist) && aimDist > 0.5 ? Math.min(dist, aimDist) : dist);
   const wallClipSnap = isRankedMode ? null : snap;
 
   const isCharge = Boolean(profile.isChargeWeapon || (profile.family === 'splatana' && wr?.charging));
