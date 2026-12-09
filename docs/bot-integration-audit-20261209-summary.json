@@ -3374,7 +3374,8 @@
       "Pre-fix harness omitted beginActorMotionTick(G.actors) and softPushActor pushback and ran paint.advanceSimulation before ranked.update.",
       "Pre-fix tickMsMedian and tickMsP95 recorded match-mean msPerTick instead of true per-tick distributions.",
       "Pre-fix runCompare evaluated wall deltaPct instead of deltaCpuAuxPct for independentAbbaCpu (inverted pr-2090 and pr-2094 in raw v1 admission.failedGates; corrected below).",
-      "Pre-fix 2x2 composite interactions (comp-c1, comp-c2, comp-m1) were point estimates without 4-way paired bootstrap 95% CIs."
+      "Pre-fix 2x2 composite interactions (comp-c1, comp-c2, comp-m1) were point estimates without 4-way paired bootstrap 95% CIs.",
+      "Historical d8302c5af snapshot ran self-play sweeps only and collected no direct revision-vs-revision head-to-head raw match receipts."
     ],
     "validStaticAndCiBlockersUnaffected": [
       "pr-2090: direct edit to upstream-locked inkwave-public/src/game/bots.js",
@@ -3388,7 +3389,8 @@
       "true per-tick tickMsMedian and tickMsP95",
       "blindTargetPosReadTicks (actual hidden-target pos read trace)",
       "strict deltaCpuAuxPct ABBA CPU with full SHA/order/config/mode verification",
-      "4-way paired bootstrap 95% CIs for composite interactionDeltaTurf"
+      "4-way paired bootstrap 95% CIs for composite interactionDeltaTurf",
+      "direct revision-vs-revision head-to-head win-rate (revisionVsRevisionWinRate recomputed from raw mirrored-match receipts on an independent holdout namespace at >=16 pairs/mode floor / 32 pairs/mode target)"
     ]
   }
 }

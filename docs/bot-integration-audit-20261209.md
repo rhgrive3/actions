@@ -94,7 +94,7 @@ The 360-match `holdout-20261209` numbers in Section 7 were collected on pre-revi
 
 **Validity boundary**:
 - **Still valid without re-measurement (static / CI / structural blockers)**: `#2090` upstream-lock violation (`inkwave-public/src/game/bots.js`), `#2091` 3 PR-introduced unit test failures, `#2093` cross-package import build break (`nav-routes.mjs:7`) and unguarded `brain.target.pos` (`nav-routes.mjs:327-328`), `#2094` 2 stale regression tests + `browser (chromium)` failure.
-- **Must be re-measured on a fresh holdout namespace (`RANKED_SCHEDULE_VERSION = 2`, ≥16 pairs/mode floor / 32 pairs/mode target)**: per-weapon and cohort `ΔTurf` / `ΔTeamCells` CIs across all 4 comps, per-mode `ΔRankedProgress`, true per-tick `tickMsMedian`/`tickMsP95`, `blindTargetPosReadTicks`, strict `deltaCpuAuxPct` ABBA with full SHA/order/config verification, and 4-way paired bootstrap interaction CIs for `comp-c1`/`comp-c2`/`comp-m1`.
+- **Must be re-measured on a fresh holdout namespace (`RANKED_SCHEDULE_VERSION = 2`, ≥16 pairs/mode floor / 32 pairs/mode target)**: per-weapon and cohort `ΔTurf` / `ΔTeamCells` CIs across all 4 comps, per-mode `ΔRankedProgress`, true per-tick `tickMsMedian`/`tickMsP95`, `blindTargetPosReadTicks`, strict `deltaCpuAuxPct` ABBA with full SHA/order/config verification, direct revision-vs-revision head-to-head `revisionVsRevisionWinRate` recomputed from raw mirrored-match receipts on an independent holdout namespace, and 4-way paired bootstrap interaction CIs for `comp-c1`/`comp-c2`/`comp-m1`.
 
 ### Exact Repro Commands (Current Hardened CLI)
 ```bash
@@ -116,6 +116,7 @@ node --experimental-vm-modules scripts/benchmarks/bot-validation-ablation.mjs \
   --mode compare \
   --base <OUT_DIR>/main.json --cand <OUT_DIR>/<REV>.json \
   --abba-cpu <OUT_DIR>/main-vs-<REV>.json \
+  --revision-win-rate <OUT_DIR>/h2h-<REV>.json \
   --iterations 2000 --seed 20261209 \
   --out-json <OUT_DIR>/cmp-<REV>.json --out-csv <OUT_DIR>/cmp-<REV>.csv --out-md <OUT_DIR>/cmp-<REV>.md
 
@@ -179,3 +180,6 @@ node --experimental-vm-modules scripts/benchmarks/bot-validation-ablation.mjs \
 
 ### Independent primary-gate follow-up (2026-12-10)
 The historical audit did not run direct revision-vs-revision matches. Passing independent self-play and ABBA does not prove the preregistered win-rate non-regression gate. A missing or mismatched direct-comparison receipt keeps admission false and positive diagnostics inconclusive. The optional compare CLI `--revision-win-rate <path>` (or each multi-ablation manifest arm's `revisionVsRevisionWinRate` path/object) accepts independently obtained evidence with matching `baseSha`, `candSha`, `split: "holdout"`, nonempty independent `seedNamespace`, finite `deltaWinRate` in [-1,1], and `byMode[mode].pairedBlockCount >= 16` for each comparison mode (32 is still the target). This validates metadata, not the truth of an externally supplied measurement; raw direct-match receipts must be independently audited. No new product head-to-head measurements are claimed. Regression tests use synthetic evidence only; new CI has not yet been verified.
+
+#### Raw-Receipt Re-Computation Hardening (2026-12-10)
+Following PR #2096 review (`PRRT_kwDOUbp58s7B2jpY`, `PRRT_kwDOUbp58s7B2jt1`), `validateAndComputeRevisionWinRate` in `scripts/benchmarks/bot-validation-ablation.mjs` now requires raw mirrored head-to-head match receipts (`matches[]`) and recomputes `deltaWinRate = candWinRate - 0.5` and per-mode `resolvedPairedBlocks` directly from those raw matches rather than trusting self-reported summary fields. Receipts are rejected fail-closed (keeping `revisionVsRevisionWinRate` unmeasured and positive runs `inconclusive`) if raw matches are absent, `seedNamespace` collides with self-play or uses `dev`/`dev-*`, any out-of-scope mode is mixed in, target modes lack `>= 16` complete resolved flipped pairs (excluding unresolved blocks symmetrically), rosters/sides are not mirrored, `baseSha`/`candSha` mismatch or `gitDirty !== false`, or self-reported summary fields contradict recomputed values. No new product head-to-head measurements are claimed; all new regression tests use synthetic fixtures only.

@@ -329,6 +329,532 @@ function validateAndExtractAbbaCpu(abbaCpu, { baseReceipt, candReceipt, baseCoho
   return audit;
 }
 
+
+const VALID_MATCH_MODES = new Set(['turf', 'zones', 'tower', 'rainmaker', 'clams']);
+
+function normalizeFlipStrict(v) {
+  if (v === 0 || v === false) return 0;
+  if (v === 1 || v === true) return 1;
+  return null;
+}
+
+function isDevLikeNamespace(ns) {
+  const lower = ns.toLowerCase();
+  const devNs = String(PRE_REGISTERED_CRITERIA.devNamespace || 'dev').toLowerCase();
+  return lower === devNs || /^dev(?:[-_:/]|$)/i.test(ns);
+}
+
+function extractRosterFromTeams(raw) {
+  if (!Array.isArray(raw) || raw.length !== 2) return null;
+  const out = [];
+  for (let t = 0; t < 2; t++) {
+    const team = raw[t];
+    if (!Array.isArray(team) || team.length !== 4) return null;
+    const weapons = [];
+    for (const w of team) {
+      if (typeof w !== 'string' || w.trim() === '') return null;
+      weapons.push(w);
+    }
+    out.push(weapons);
+  }
+  return out;
+}
+
+function extractRosterFromActors(raw) {
+  if (!Array.isArray(raw) || raw.length !== 8) return null;
+  const byTeam = [[], []];
+  for (const a of raw) {
+    if (!a || (a.team !== 0 && a.team !== 1)) return null;
+    if (!Number.isSafeInteger(a.slot) || a.slot < 0 || a.slot > 3) return null;
+    if (typeof a.weaponId !== 'string' || a.weaponId.trim() === '') return null;
+    byTeam[a.team].push({ slot: a.slot, weaponId: a.weaponId });
+  }
+  const out = [];
+  for (let t = 0; t < 2; t++) {
+    if (byTeam[t].length !== 4) return null;
+    byTeam[t].sort((a, b) => a.slot - b.slot);
+    if (byTeam[t].some((x, i) => x.slot !== i)) return null;
+    out.push(byTeam[t].map((x) => x.weaponId));
+  }
+  return out;
+}
+
+function resolveHeadToHeadCandTeam(m, baseSha, candSha) {
+  const hasCandTeam = m.candTeam !== undefined && m.candTeam !== null;
+  const candTeamVal = hasCandTeam ? m.candTeam : null;
+  if (hasCandTeam && candTeamVal !== 0 && candTeamVal !== 1) {
+    return { candTeam: null, error: 'invalid_candTeam' };
+  }
+  if (m.baseTeam !== undefined && m.baseTeam !== null) {
+    if (m.baseTeam !== 0 && m.baseTeam !== 1) return { candTeam: null, error: 'invalid_baseTeam' };
+    if (candTeamVal !== null && m.baseTeam !== 1 - candTeamVal) {
+      return { candTeam: null, error: 'baseTeam_candTeam_conflict' };
+    }
+  }
+
+  let derived = null;
+  if (m.teamRevisions !== undefined && m.teamRevisions !== null) {
+    if (!Array.isArray(m.teamRevisions) || m.teamRevisions.length !== 2) {
+      return { candTeam: null, error: 'invalid_teamRevisions' };
+    }
+    const roles = m.teamRevisions.map((r) => {
+      if (r === candSha || r === 'cand') return 'cand';
+      if (r === baseSha || r === 'base') return 'base';
+      return null;
+    });
+    if (roles[0] === 'cand' && roles[1] === 'base') derived = 0;
+    else if (roles[0] === 'base' && roles[1] === 'cand') derived = 1;
+    else return { candTeam: null, error: 'invalid_teamRevisions_pair' };
+  }
+
+  if (candTeamVal !== null && derived !== null && candTeamVal !== derived) {
+    return { candTeam: null, error: 'candTeam_teamRevisions_mismatch' };
+  }
+  const finalTeam = candTeamVal ?? derived ?? (m.baseTeam === 0 || m.baseTeam === 1 ? 1 - m.baseTeam : null);
+  return finalTeam === null
+    ? { candTeam: null, error: 'missing_candTeam_and_teamRevisions' }
+    : { candTeam: finalTeam, error: null };
+}
+
+function resolveHeadToHeadWinner(m, mode, candTeam, baseSha, candSha) {
+  const hasTeam = Object.hasOwn(m, 'winnerTeam') && m.winnerTeam !== undefined;
+  const hasRev = Object.hasOwn(m, 'winnerRevision') && m.winnerRevision !== undefined;
+  if (!hasTeam && !hasRev) return { winnerTeam: null, error: 'missing_winner' };
+
+  let wt = hasTeam ? m.winnerTeam : undefined;
+  if (hasTeam) {
+    const validTurf = wt === 0 || wt === 1 || wt === -1;
+    const validRanked = wt === 0 || wt === 1 || wt === null;
+    if ((mode === 'turf' && !validTurf) || (mode !== 'turf' && !validRanked)) {
+      return { winnerTeam: null, error: `invalid_winnerTeam:${wt}` };
+    }
+  }
+
+  let wtFromRev;
+  if (hasRev) {
+    const wr = m.winnerRevision;
+    if (wr === null) wtFromRev = null;
+    else if (wr === 'draw') wtFromRev = -1;
+    else if (wr === candSha || wr === 'cand') wtFromRev = candTeam;
+    else if (wr === baseSha || wr === 'base') wtFromRev = 1 - candTeam;
+    else return { winnerTeam: null, error: `invalid_winnerRevision:${wr}` };
+    if (mode === 'turf' && wtFromRev === null) return { winnerTeam: null, error: 'unresolved_turf_match' };
+    if (mode !== 'turf' && wtFromRev === -1) return { winnerTeam: null, error: 'invalid_ranked_draw' };
+  }
+
+  if (hasTeam && hasRev && wt !== wtFromRev) {
+    return { winnerTeam: null, error: 'winnerTeam_winnerRevision_mismatch' };
+  }
+  const winnerTeam = hasTeam ? wt : wtFromRev;
+
+  if (mode === 'turf' && Array.isArray(m.teamOwnedCells) && m.teamOwnedCells.length === 2
+      && Number.isFinite(m.teamOwnedCells[0]) && Number.isFinite(m.teamOwnedCells[1])) {
+    const expected = m.teamOwnedCells[0] > m.teamOwnedCells[1] ? 0
+      : (m.teamOwnedCells[1] > m.teamOwnedCells[0] ? 1 : -1);
+    if (winnerTeam !== expected) return { winnerTeam: null, error: 'winnerTeam_cells_mismatch' };
+  }
+  if (mode !== 'turf' && m.ranked && typeof m.ranked === 'object' && Object.hasOwn(m.ranked, 'winner')) {
+    const expected = (m.ranked.winner === 0 || m.ranked.winner === 1) ? m.ranked.winner : null;
+    if (winnerTeam !== expected) return { winnerTeam: null, error: 'winnerTeam_ranked_mismatch' };
+  }
+
+  return { winnerTeam, error: null };
+}
+
+export function validateAndComputeRevisionWinRate(
+  revWin,
+  {
+    baseReceipt,
+    candReceipt,
+    baseCohort = null,
+    baseModes = [],
+    candModes = null,
+    baseSeedNamespace = null,
+    candSeedNamespace = null,
+    thresholdMinDelta = PRE_REGISTERED_CRITERIA.primaryGates.winRateMinDelta,
+    minPairsPerMode = MIN_PAIRS_FOR_CONCLUSIVE,
+  } = {},
+) {
+  const audit = {
+    provided: Boolean(revWin),
+    valid: false,
+    source: null,
+    metricUsed: 'candWinRateMinusParity',
+    candWinRate: null,
+    baseWinRate: null,
+    deltaWinRate: null,
+    thresholdMinDelta,
+    minPairsPerMode,
+    passed: null,
+    baseSha: null,
+    candSha: null,
+    config: { split: null, seedNamespace: null, cohort: null },
+    counts: {
+      totalMatches: 0,
+      validMatches: 0,
+      invalidMatches: 0,
+      totalBlocks: 0,
+      validPairedBlocks: 0,
+      resolvedPairedBlocks: 0,
+      unresolvedBlocks: 0,
+      partialUnresolvedBlocks: 0,
+      unresolvedMatches: 0,
+      invalidBlocks: 0,
+    },
+    byMode: {},
+    reported: { deltaWinRate: null, byModePairedBlockCount: null },
+    errors: [],
+  };
+
+  if (!revWin || typeof revWin !== 'object' || Array.isArray(revWin)) {
+    if (revWin !== null && revWin !== undefined) audit.errors.push('invalid_receipt_type');
+    return audit;
+  }
+
+  const meta = revWin.meta && typeof revWin.meta === 'object' && !Array.isArray(revWin.meta) ? revWin.meta : null;
+  const pickMeta = (key) => {
+    const a = meta && meta[key] !== undefined ? meta[key] : undefined;
+    const b = revWin[key] !== undefined ? revWin[key] : undefined;
+    if (a !== undefined && b !== undefined && a !== b) {
+      audit.errors.push(`conflicting_meta_${key}`);
+    }
+    return a !== undefined ? a : b;
+  };
+
+  const revBaseSha = pickMeta('baseSha') ?? meta?.repoA?.gitSha ?? null;
+  const revCandSha = pickMeta('candSha') ?? meta?.repoB?.gitSha ?? null;
+  const split = pickMeta('split') ?? null;
+  const seedNamespace = pickMeta('seedNamespace') ?? null;
+  const cohort = pickMeta('cohort') ?? null;
+  const smoke = pickMeta('smoke');
+  if (smoke === true) audit.errors.push('smoke_receipt_not_allowed');
+
+  audit.baseSha = typeof revBaseSha === 'string' && revBaseSha.trim() === revBaseSha && revBaseSha.length > 0
+    ? revBaseSha : null;
+  audit.candSha = typeof revCandSha === 'string' && revCandSha.trim() === revCandSha && revCandSha.length > 0
+    ? revCandSha : null;
+  audit.config = { split, seedNamespace, cohort };
+  audit.reported.deltaWinRate = Number.isFinite(revWin.deltaWinRate) ? revWin.deltaWinRate : null;
+
+  const targetModes = Array.isArray(baseModes) ? [...new Set(baseModes)].sort() : [];
+  const targetModeSet = new Set(targetModes);
+  if (targetModes.length === 0) {
+    audit.errors.push('missing_base_modes');
+  }
+  if (Array.isArray(candModes)) {
+    const sortedCand = [...new Set(candModes)].sort();
+    if (JSON.stringify(sortedCand) !== JSON.stringify(targetModes)) {
+      audit.errors.push(`base_cand_modes_mismatch:${targetModes.join(',')}!=${sortedCand.join(',')}`);
+    }
+  }
+
+  if (revWin.byMode !== undefined && revWin.byMode !== null) {
+    if (typeof revWin.byMode !== 'object' || Array.isArray(revWin.byMode)) {
+      audit.errors.push('invalid_reported_byMode');
+    } else {
+      const map = {};
+      for (const k of Object.keys(revWin.byMode)) {
+        if (!targetModeSet.has(k)) {
+          audit.errors.push(`out_of_scope_byMode:${k}`);
+        }
+        const v = revWin.byMode[k];
+        if (v && Number.isSafeInteger(v.pairedBlockCount)) map[k] = v.pairedBlockCount;
+      }
+      if (Object.keys(map).length > 0) audit.reported.byModePairedBlockCount = map;
+    }
+  }
+
+  const baseSha = typeof baseReceipt?.sha === 'string' && baseReceipt.sha.trim() === baseReceipt.sha && baseReceipt.sha.length > 0
+    ? baseReceipt.sha : null;
+  const candSha = typeof candReceipt?.sha === 'string' && candReceipt.sha.trim() === candReceipt.sha && candReceipt.sha.length > 0
+    ? candReceipt.sha : null;
+  if (!baseSha || !candSha) {
+    audit.errors.push('missing_comparison_git_sha');
+  } else {
+    if (baseSha === candSha) audit.errors.push('identical_comparison_git_sha');
+    if (audit.baseSha !== baseSha) audit.errors.push(`base_sha_mismatch:${audit.baseSha ?? 'missing'}!=${baseSha}`);
+    if (audit.candSha !== candSha) audit.errors.push(`cand_sha_mismatch:${audit.candSha ?? 'missing'}!=${candSha}`);
+  }
+
+  const baseDirty = pickMeta('baseGitDirty') ?? meta?.repoA?.gitDirty;
+  const candDirty = pickMeta('candGitDirty') ?? meta?.repoB?.gitDirty;
+  if (baseDirty !== false) audit.errors.push('base_dirty_or_unverified');
+  if (candDirty !== false) audit.errors.push('cand_dirty_or_unverified');
+
+  if (split !== 'holdout') audit.errors.push(`invalid_split:${split ?? 'missing'}`);
+  if (
+    typeof seedNamespace !== 'string'
+    || seedNamespace.trim() === ''
+    || seedNamespace.trim() !== seedNamespace
+    || /\s/.test(seedNamespace)
+    || isDevLikeNamespace(seedNamespace)
+  ) {
+    audit.errors.push(`invalid_seed_namespace:${seedNamespace ?? 'missing'}`);
+  } else {
+    const nsLower = seedNamespace.toLowerCase();
+    if (typeof baseSeedNamespace === 'string' && baseSeedNamespace.trim() !== ''
+        && nsLower === baseSeedNamespace.trim().toLowerCase()) {
+      audit.errors.push(`seed_namespace_collides_with_base:${seedNamespace}`);
+    }
+    if (typeof candSeedNamespace === 'string' && candSeedNamespace.trim() !== ''
+        && nsLower === candSeedNamespace.trim().toLowerCase()) {
+      audit.errors.push(`seed_namespace_collides_with_cand:${seedNamespace}`);
+    }
+  }
+
+  const declaredCohorts = new Set(['weak17', 'catalog', 'ranked']);
+  if (declaredCohorts.has(baseCohort) && cohort !== null && cohort !== baseCohort) {
+    audit.errors.push(`cohort_mismatch:${cohort}!=${baseCohort}`);
+  }
+
+  if (!Array.isArray(revWin.matches) || revWin.matches.length === 0) {
+    audit.errors.push('missing_raw_matches');
+    return audit;
+  }
+  audit.source = 'raw_matches';
+  audit.counts.totalMatches = revWin.matches.length;
+
+  const blocks = new Map();
+  const seenBlockFlip = new Set();
+  const seenSeedKey = new Set();
+  const effectiveBaseSha = audit.baseSha ?? baseSha;
+  const effectiveCandSha = audit.candSha ?? candSha;
+
+  for (let i = 0; i < revWin.matches.length; i++) {
+    const m = revWin.matches[i];
+    const matchErrors = [];
+    if (!m || typeof m !== 'object' || Array.isArray(m)) {
+      audit.counts.invalidMatches++;
+      audit.errors.push(`match_${i}_not_object`);
+      continue;
+    }
+
+    if (m.error || m.aborted || (m.status !== undefined && m.status !== 'ok')) {
+      matchErrors.push('match_errored_or_aborted');
+    }
+    if (m.split !== undefined && m.split !== 'holdout') matchErrors.push(`match_invalid_split:${m.split}`);
+    if (m.seedNamespace !== undefined && m.seedNamespace !== seedNamespace) {
+      matchErrors.push(`match_seedNamespace_mismatch:${m.seedNamespace}`);
+    }
+
+    const blockId = typeof m.blockId === 'string' && m.blockId.trim() === m.blockId && m.blockId.length > 0
+      ? m.blockId : null;
+    if (!blockId) matchErrors.push('missing_blockId');
+
+    const mode = typeof m.mode === 'string' && VALID_MATCH_MODES.has(m.mode) ? m.mode : null;
+    if (!mode) {
+      matchErrors.push(`invalid_mode:${m.mode ?? 'missing'}`);
+    } else if (!targetModeSet.has(mode)) {
+      matchErrors.push(`out_of_scope_mode:${mode}`);
+    }
+
+    const stage = typeof m.stage === 'string' && m.stage.trim() ? m.stage.trim()
+      : (typeof m.stageId === 'string' && m.stageId.trim() ? m.stageId.trim() : null);
+    if (!stage) matchErrors.push('missing_stage');
+    if (m.stage && m.stageId && m.stage !== m.stageId) matchErrors.push('stage_stageId_mismatch');
+
+    if (!Number.isSafeInteger(m.seed)) matchErrors.push('invalid_seed');
+    const flip = normalizeFlipStrict(m.flip);
+    if (flip === null) matchErrors.push('invalid_flip');
+    if (!Number.isFinite(m.durationSec) || m.durationSec <= 0) matchErrors.push('invalid_durationSec');
+
+    const { candTeam, error: teamErr } = resolveHeadToHeadCandTeam(m, effectiveBaseSha, effectiveCandSha);
+    if (teamErr) matchErrors.push(teamErr);
+
+    const { winnerTeam, error: winErr } = mode && candTeam !== null
+      ? resolveHeadToHeadWinner(m, mode, candTeam, effectiveBaseSha, effectiveCandSha)
+      : { winnerTeam: null, error: null };
+    if (winErr) matchErrors.push(winErr);
+
+    const explicitRoster = m.teams !== undefined
+      ? extractRosterFromTeams(m.teams)
+      : (m.rosters !== undefined ? extractRosterFromTeams(m.rosters) : null);
+    const actorRoster = (m.actors !== undefined || m.bots !== undefined)
+      ? extractRosterFromActors(m.actors ?? m.bots) : null;
+    if ((m.teams !== undefined || m.rosters !== undefined) && !explicitRoster) matchErrors.push('invalid_teams_roster');
+    if ((m.actors !== undefined || m.bots !== undefined) && !actorRoster) matchErrors.push('invalid_actors_roster');
+    if (explicitRoster && actorRoster && JSON.stringify(explicitRoster) !== JSON.stringify(actorRoster)) {
+      matchErrors.push('roster_actors_mismatch');
+    }
+    const rosters = explicitRoster ?? actorRoster;
+    if (!rosters) matchErrors.push('missing_roster');
+
+    if (blockId && flip !== null) {
+      const bfKey = `${blockId}|${flip}`;
+      if (seenBlockFlip.has(bfKey)) matchErrors.push(`duplicate_block_flip:${bfKey}`);
+      seenBlockFlip.add(bfKey);
+    }
+    if (mode && stage && Number.isSafeInteger(m.seed) && flip !== null) {
+      const seedKey = `${mode}|${stage}|${m.seed}|${flip}`;
+      if (seenSeedKey.has(seedKey)) matchErrors.push(`duplicate_seed_flip:${seedKey}`);
+      seenSeedKey.add(seedKey);
+    }
+
+    if (matchErrors.length > 0) {
+      audit.counts.invalidMatches++;
+      audit.errors.push(`match_${i}:${matchErrors.join(',')}`);
+      continue;
+    }
+
+    audit.counts.validMatches++;
+    if (!blocks.has(blockId)) blocks.set(blockId, []);
+    blocks.get(blockId).push({
+      blockId,
+      mode,
+      stage,
+      seed: m.seed,
+      flip,
+      durationSec: m.durationSec,
+      candTeam,
+      winnerTeam,
+      rosters,
+    });
+  }
+
+  audit.counts.totalBlocks = blocks.size;
+  const ensureModeBucket = (mode) => {
+    if (!audit.byMode[mode]) {
+      audit.byMode[mode] = {
+        mode,
+        validPairedBlocks: 0,
+        resolvedPairedBlocks: 0,
+        unresolvedBlocks: 0,
+        partialUnresolvedBlocks: 0,
+        unresolvedMatches: 0,
+        candWins: 0,
+        baseWins: 0,
+        draws: 0,
+        candWinRate: null,
+        baseWinRate: null,
+        deltaWinRate: null,
+        meetsMinPairs: false,
+      };
+    }
+    return audit.byMode[mode];
+  };
+
+  let pooledCandScore = 0;
+  let pooledResolvedMatches = 0;
+  let pooledResolvedBlocks = 0;
+
+  for (const [blockId, legs] of [...blocks.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
+    if (legs.length !== 2) {
+      audit.counts.invalidBlocks++;
+      audit.errors.push(`block_${blockId}_invalid_leg_count:${legs.length}`);
+      continue;
+    }
+    const f0 = legs.find((x) => x.flip === 0);
+    const f1 = legs.find((x) => x.flip === 1);
+    if (!f0 || !f1) {
+      audit.counts.invalidBlocks++;
+      audit.errors.push(`block_${blockId}_missing_flip_pair`);
+      continue;
+    }
+    if (f0.mode !== f1.mode || f0.stage !== f1.stage || f0.seed !== f1.seed || f0.durationSec !== f1.durationSec) {
+      audit.counts.invalidBlocks++;
+      audit.errors.push(`block_${blockId}_condition_mismatch`);
+      continue;
+    }
+    if (f0.candTeam === f1.candTeam) {
+      audit.counts.invalidBlocks++;
+      audit.errors.push(`block_${blockId}_same_candTeam:${f0.candTeam}`);
+      continue;
+    }
+    if (
+      JSON.stringify(f0.rosters[0]) !== JSON.stringify(f1.rosters[1])
+      || JSON.stringify(f0.rosters[1]) !== JSON.stringify(f1.rosters[0])
+    ) {
+      audit.counts.invalidBlocks++;
+      audit.errors.push(`block_${blockId}_unmirrored_rosters`);
+      continue;
+    }
+
+    audit.counts.validPairedBlocks++;
+    const bm = ensureModeBucket(f0.mode);
+    bm.validPairedBlocks++;
+
+    const scoreOf = (leg) => (
+      leg.winnerTeam === null ? null
+        : leg.winnerTeam === -1 ? 0.5
+          : (leg.winnerTeam === leg.candTeam ? 1 : 0)
+    );
+    const s0 = scoreOf(f0);
+    const s1 = scoreOf(f1);
+
+    if (s0 === null || s1 === null) {
+      const unresLegs = (s0 === null ? 1 : 0) + (s1 === null ? 1 : 0);
+      audit.counts.unresolvedBlocks++;
+      audit.counts.unresolvedMatches += unresLegs;
+      bm.unresolvedBlocks++;
+      bm.unresolvedMatches += unresLegs;
+      if (unresLegs === 1) {
+        audit.counts.partialUnresolvedBlocks++;
+        bm.partialUnresolvedBlocks++;
+      }
+      continue;
+    }
+
+    bm.resolvedPairedBlocks++;
+    for (const s of [s0, s1]) {
+      if (s === 1) bm.candWins++;
+      else if (s === 0) bm.baseWins++;
+      else bm.draws++;
+    }
+
+    if (targetModeSet.has(f0.mode)) {
+      pooledCandScore += s0 + s1;
+      pooledResolvedMatches += 2;
+      pooledResolvedBlocks++;
+    }
+  }
+
+  audit.counts.resolvedPairedBlocks = pooledResolvedBlocks;
+
+  for (const bm of Object.values(audit.byMode)) {
+    const denom = bm.resolvedPairedBlocks * 2;
+    if (denom > 0) {
+      const cwr = (bm.candWins + 0.5 * bm.draws) / denom;
+      bm.candWinRate = round4(cwr);
+      bm.baseWinRate = round4(1 - cwr);
+      bm.deltaWinRate = round4(cwr - 0.5);
+    }
+    bm.meetsMinPairs = bm.resolvedPairedBlocks >= minPairsPerMode;
+  }
+
+  if (pooledResolvedMatches > 0) {
+    const cwr = pooledCandScore / pooledResolvedMatches;
+    audit.candWinRate = round4(cwr);
+    audit.baseWinRate = round4(1 - cwr);
+    audit.deltaWinRate = round4(cwr - 0.5);
+  }
+
+  for (const mode of targetModes) {
+    const count = audit.byMode[mode]?.resolvedPairedBlocks ?? 0;
+    if (count < minPairsPerMode) {
+      audit.errors.push(`insufficient_resolved_pairs:${mode}=${count}<${minPairsPerMode}`);
+    }
+  }
+
+  if (audit.reported.deltaWinRate !== null && audit.deltaWinRate !== null
+      && Math.abs(audit.reported.deltaWinRate - audit.deltaWinRate) > 1e-4) {
+    audit.errors.push(`reported_delta_mismatch:${audit.reported.deltaWinRate}!=${audit.deltaWinRate}`);
+  }
+  if (audit.reported.byModePairedBlockCount) {
+    for (const [mode, repCount] of Object.entries(audit.reported.byModePairedBlockCount)) {
+      const actual = audit.byMode[mode]?.resolvedPairedBlocks ?? 0;
+      if (repCount !== actual) {
+        audit.errors.push(`reported_pair_count_mismatch:${mode}=${repCount}!=${actual}`);
+      }
+    }
+  }
+
+  if (audit.errors.length === 0 && audit.deltaWinRate !== null) {
+    audit.valid = true;
+    audit.passed = audit.deltaWinRate >= thresholdMinDelta;
+  }
+  return audit;
+}
+
 export function runCompare(arg1, arg2, arg3 = {}) {
   let baseRaw;
   let candRaw;
@@ -582,19 +1108,20 @@ export function runCompare(arg1, arg2, arg3 = {}) {
 
   // Direct revision-vs-revision evidence is a preregistered primary gate,
   // not a disposable follow-up. Self-play paint/wins cannot substitute for it.
-  const revWin = opts.revisionVsRevisionWinRate ?? null;
-  const winReceiptValid = Boolean(revWin
-    && baseReceipt.sha && candReceipt.sha
-    && revWin.baseSha === baseReceipt.sha && revWin.candSha === candReceipt.sha
-    && revWin.split === 'holdout'
-    && typeof revWin.seedNamespace === 'string' && revWin.seedNamespace.trim() !== ''
-    && revWin.seedNamespace.trim() === revWin.seedNamespace && revWin.seedNamespace !== 'dev'
-    && Number.isFinite(revWin.deltaWinRate) && Math.abs(revWin.deltaWinRate) <= 1
-    && baseModes.length > 0
-    && baseModes.every(mode => Number.isSafeInteger(revWin.byMode?.[mode]?.pairedBlockCount)
-      && revWin.byMode[mode].pairedBlockCount >= MIN_PAIRS_FOR_CONCLUSIVE));
-  if (winReceiptValid) {
-    if (revWin.deltaWinRate < gates.winRateMinDelta) failedGates.push('revisionVsRevisionWinRate');
+  const candModes = [...new Set(candReceipt.matches.map((m) => String(m.mode || 'turf')))].sort();
+  const revisionWinRateAudit = validateAndComputeRevisionWinRate(opts.revisionVsRevisionWinRate ?? null, {
+    baseReceipt,
+    candReceipt,
+    baseCohort,
+    baseModes,
+    candModes,
+    baseSeedNamespace,
+    candSeedNamespace,
+    thresholdMinDelta: gates.winRateMinDelta,
+    minPairsPerMode: MIN_PAIRS_FOR_CONCLUSIVE,
+  });
+  if (revisionWinRateAudit.valid) {
+    if (!revisionWinRateAudit.passed) failedGates.push('revisionVsRevisionWinRate');
   } else {
     unmeasuredGates.push('revisionVsRevisionWinRate');
     deferredGates.push('revisionVsRevisionWinRate');
@@ -629,6 +1156,7 @@ export function runCompare(arg1, arg2, arg3 = {}) {
       holdoutEligible,
     },
     abbaAudit,
+    revisionWinRateAudit,
     inconclusiveReason: libBoot.missingPairCount > 0
       ? 'unmatched_or_inconsistent_pairs'
       : (pairedBlockCount === 0 && (libBoot.diagnosticOnlyBlockCount ?? 0) > 0)

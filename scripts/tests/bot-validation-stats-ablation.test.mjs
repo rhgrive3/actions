@@ -1,3 +1,4 @@
+import os from 'node:os';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -112,6 +113,91 @@ function makeFlippedPair({
     };
   }
   return [f0, f1];
+}
+
+
+function makeValidRevisionWinRateReceipt({
+  baseSha = 'base-sha-001',
+  candSha = 'cand-sha-002',
+  modes = ['zones', 'tower', 'rainmaker', 'clams'],
+  pairsPerMode = 16,
+  split = 'holdout',
+  seedNamespace = 'holdout-h2h-20261210',
+  cohort = 'ranked',
+  baseGitDirty = false,
+  candGitDirty = false,
+  stages = ['tidewater', 'kelpline', 'halyard', 'cargo', 'scorch'],
+  candWinAt = (_mode, _p, flip) => flip === 0,
+  unresolvedAt = () => false,
+} = {}) {
+  const matches = [];
+  const r0 = ['shooter', 'charger', 's3-roller-wide', 's3-brush-normal'];
+  const r1 = ['shooter', 's3-charger-long', 's3-slosher-washtub', 's3-stringer-short'];
+  let seedCursor = 900000;
+  for (const mode of modes) {
+    for (let p = 0; p < pairsPerMode; p++) {
+      const seed = seedCursor++;
+      const stage = stages[p % stages.length];
+      const blockId = `h2h_${mode}_b${p}`;
+      for (const flip of [0, 1]) {
+        const candTeam = flip === 0 ? 1 : 0;
+        const baseTeam = 1 - candTeam;
+        const teams = flip === 0 ? [r0, r1] : [r1, r0];
+        const teamRevisions = flip === 0 ? [baseSha, candSha] : [candSha, baseSha];
+        const isUnresolved = unresolvedAt(mode, p, flip);
+        let winnerTeam;
+        let ranked = null;
+        let teamOwnedCells = [4000, 4000];
+        if (isUnresolved && mode !== 'turf') {
+          winnerTeam = null;
+          ranked = { winner: null, counts: [50, 50], penalties: [0, 0] };
+          // Deliberately bias cells toward candidate to prove ranked never falls back to cells
+          teamOwnedCells = candTeam === 0 ? [5000, 3000] : [3000, 5000];
+        } else {
+          const outcome = candWinAt(mode, p, flip);
+          if (outcome === 'draw' && mode === 'turf') {
+            winnerTeam = -1;
+            teamOwnedCells = [4000, 4000];
+          } else {
+            winnerTeam = outcome ? candTeam : baseTeam;
+            if (mode !== 'turf') {
+              ranked = { winner: winnerTeam, counts: winnerTeam === 0 ? [0, 80] : [80, 0], penalties: [0, 0] };
+            } else {
+              teamOwnedCells = winnerTeam === 0 ? [4500, 3500] : [3500, 4500];
+            }
+          }
+        }
+        matches.push({
+          id: `${blockId}_f${flip}`,
+          blockId,
+          mode,
+          stage,
+          seed,
+          flip,
+          durationSec: 90,
+          candTeam,
+          baseTeam,
+          teamRevisions,
+          teams,
+          winnerTeam,
+          teamOwnedCells,
+          ranked,
+        });
+      }
+    }
+  }
+  return {
+    schema: 1,
+    baseSha,
+    candSha,
+    baseGitDirty,
+    candGitDirty,
+    split,
+    seedNamespace,
+    cohort,
+    smoke: false,
+    matches,
+  };
 }
 
 function makeValidAbbaPayload({
@@ -834,12 +920,15 @@ test('PR#2096 Threads 1/12/21: unmeasured mandatory gates block adoption until v
   assert.equal(pendingWin.singles[0].admissionPassed, false);
   assert.equal(pendingWin.singles[0].adoptDecision, 'inconclusive');
   assert.ok(pendingWin.singles[0].unmeasuredGates.includes('revisionVsRevisionWinRate'));
-  // Synthetic evidence exercises the gate; it is not a product measurement.
-  const validWin = {
-    baseSha: 'base-sha-001', candSha: 'cand-sha-002',
-    split: 'holdout', seedNamespace: 'holdout-direct-test', deltaWinRate: 0,
-    byMode: Object.fromEntries(modes.map(mode => [mode, { pairedBlockCount: 16 }])),
-  };
+  // Synthetic raw head-to-head receipt exercises the gate; it is not a product measurement.
+  const validWin = makeValidRevisionWinRateReceipt({
+    baseSha: 'base-sha-001',
+    candSha: 'cand-sha-002',
+    modes,
+    pairsPerMode: 16,
+    seedNamespace: 'holdout-direct-test',
+    candWinAt: (_mode, _p, flip) => flip === 0, // 50% cand win rate -> deltaWinRate = 0
+  });
   const passMulti = runMultiAblation({
     base: baseHoldout,
     singles: [{ id: 'good-pr', receipt: candHoldout, abbaCpu: validAbba, revisionVsRevisionWinRate: validWin }],
@@ -855,8 +944,17 @@ test('PR#2096 Threads 1/12/21: unmeasured mandatory gates block adoption until v
   });
   assert.equal(mismatchedWin.admission.passed, false);
   assert.ok(mismatchedWin.admission.unmeasuredGates.includes('revisionVsRevisionWinRate'));
+  const regressedRawWin = makeValidRevisionWinRateReceipt({
+    baseSha: 'base-sha-001',
+    candSha: 'cand-sha-002',
+    modes,
+    pairsPerMode: 16,
+    seedNamespace: 'holdout-direct-reg',
+    // Candidate wins 0.4375 of matches (7/16 per flip -> deltaWinRate = -0.0625 < -0.02)
+    candWinAt: (_mode, p, flip) => (flip === 0 ? p < 7 : p < 7),
+  });
   const regressedWin = runCompare(baseHoldout, candHoldout, {
-    abbaCpu: validAbba, revisionVsRevisionWinRate: { ...validWin, deltaWinRate: -0.03 }, iterations: 100,
+    abbaCpu: validAbba, revisionVsRevisionWinRate: regressedRawWin, iterations: 100,
   });
   assert.equal(regressedWin.admission.passed, false);
   assert.ok(regressedWin.admission.failedGates.includes('revisionVsRevisionWinRate'));
@@ -1209,4 +1307,372 @@ test('PR#2096 Devin follow-up: weak17 runMultiAblation with targetWeaponIds=null
   assert.equal(res.interaction.compositeDelta, 20);
   assert.equal(res.interaction.interactionDeltaTurf, 0);
   assert.equal(res.interaction.negativeInterference, false);
+});
+
+test('PR#2096 raw head-to-head gate: recomputes win rate from raw flipped receipts and fails closed on summary/namespace/scope/tampering/unresolved shortfalls', () => {
+  const modes = ['zones', 'tower'];
+  const stages = ['tidewater', 'kelpline', 'halyard', 'cargo', 'scorch'];
+  const mkRanked = (deltaTurf, deltaCells, sha) => {
+    const out = [];
+    let idx = 0;
+    for (const mode of modes) {
+      for (let p = 0; p < 16; p++) {
+        out.push(...makeFlippedPair({
+          blockId: `h2h_self_${mode}_${p}`,
+          mode,
+          stageId: stages[p % 5],
+          seed: 55000 + idx,
+          durationSec: 90,
+          teamOwnedCells: [4000 + deltaCells, 4000 + deltaCells],
+          ranked: { winner: 0, counts: [40, 80], penalties: [0, 0] },
+          team0Bots: [
+            { weaponId: 'shooter', engineStatsTurf: 1000, splats: 2, deaths: 2, aliveTicks: 4800 },
+            { weaponId: 'charger', engineStatsTurf: 500 + deltaTurf, splats: 2, deaths: 2, aliveTicks: 4800 },
+          ],
+          team1Bots: [
+            { weaponId: 'shooter', engineStatsTurf: 1000, splats: 2, deaths: 2, aliveTicks: 4800 },
+            { weaponId: 's3-brush-normal', engineStatsTurf: 600 + deltaTurf, splats: 2, deaths: 2, aliveTicks: 4800 },
+          ],
+        }));
+        idx++;
+      }
+    }
+    return {
+      schema: 1,
+      meta: {
+        cohort: 'ranked',
+        scheduleVersion: 2,
+        split: 'holdout',
+        seedNamespace: 'holdout-20261210',
+        gitSha: sha,
+      },
+      matches: out,
+    };
+  };
+
+  const baseHoldout = mkRanked(0, 0, 'base-sha-h2h');
+  const candHoldout = mkRanked(80, 200, 'cand-sha-h2h');
+  const validAbba = makeValidAbbaPayload({
+    baseSha: 'base-sha-h2h',
+    candSha: 'cand-sha-h2h',
+    deltaCpuAuxPct: 0.4,
+    cohort: 'ranked',
+    modes,
+  });
+
+  const baseRawH2h = makeValidRevisionWinRateReceipt({
+    baseSha: 'base-sha-h2h',
+    candSha: 'cand-sha-h2h',
+    modes,
+    pairsPerMode: 16,
+    seedNamespace: 'holdout-h2h-independent',
+    candWinAt: (_mode, p, flip) => (flip === 0 ? p < 9 : p < 8), // 17/32 = 0.53125 -> delta = +0.03125
+  });
+
+  // Positive control: genuine improvement with valid raw receipt passes cleanly
+  const passCmp = runCompare(baseHoldout, candHoldout, {
+    abbaCpu: validAbba,
+    revisionVsRevisionWinRate: baseRawH2h,
+    iterations: 100,
+    seed: 77,
+  });
+  assert.equal(passCmp.verdict, 'improved');
+  assert.equal(passCmp.admission.passed, true);
+  assert.deepEqual(passCmp.admission.unmeasuredGates, []);
+  assert.deepEqual(passCmp.admission.failedGates, []);
+  assert.equal(passCmp.revisionWinRateAudit.valid, true);
+  assert.equal(passCmp.revisionWinRateAudit.source, 'raw_matches');
+  assert.equal(passCmp.revisionWinRateAudit.deltaWinRate, 0.0313);
+
+  // (1) Self-reported summary-only receipts (without raw matches or with empty matches) are rejected
+  const summaryOnly = {
+    baseSha: 'base-sha-h2h',
+    candSha: 'cand-sha-h2h',
+    baseGitDirty: false,
+    candGitDirty: false,
+    split: 'holdout',
+    seedNamespace: 'holdout-h2h-independent',
+    deltaWinRate: 0.1,
+    byMode: { zones: { pairedBlockCount: 16 }, tower: { pairedBlockCount: 16 } },
+  };
+  for (const stub of [summaryOnly, { ...summaryOnly, matches: [] }]) {
+    const r = runCompare(baseHoldout, candHoldout, {
+      abbaCpu: validAbba,
+      revisionVsRevisionWinRate: stub,
+      iterations: 40,
+      seed: 77,
+    });
+    assert.equal(r.admission.passed, false);
+    assert.equal(r.verdict, 'inconclusive');
+    assert.ok(r.admission.unmeasuredGates.includes('revisionVsRevisionWinRate'));
+    assert.equal(r.revisionWinRateAudit.valid, false);
+    assert.ok(r.revisionWinRateAudit.errors.includes('missing_raw_matches'));
+  }
+
+  // (2) Devin PRRT_kwDOUbp58s7B2jpY: same seedNamespace as self-play & dev/dev-* namespaces rejected
+  for (const badNs of ['holdout-20261210', 'HOLDOUT-20261210', 'dev', 'DEV', 'dev-h2h', ' holdout-h2h ', '']) {
+    const r = runCompare(baseHoldout, candHoldout, {
+      abbaCpu: validAbba,
+      revisionVsRevisionWinRate: { ...baseRawH2h, seedNamespace: badNs },
+      iterations: 40,
+      seed: 77,
+    });
+    assert.equal(r.admission.passed, false, `namespace ${JSON.stringify(badNs)} must fail closed`);
+    assert.equal(r.verdict, 'inconclusive');
+    assert.ok(r.admission.unmeasuredGates.includes('revisionVsRevisionWinRate'));
+    assert.equal(r.revisionWinRateAudit.valid, false);
+  }
+  const devSplitCmp = runCompare(baseHoldout, candHoldout, {
+    abbaCpu: validAbba,
+    revisionVsRevisionWinRate: { ...baseRawH2h, split: 'dev' },
+    iterations: 40,
+    seed: 77,
+  });
+  assert.equal(devSplitCmp.admission.passed, false);
+  assert.ok(devSplitCmp.admission.unmeasuredGates.includes('revisionVsRevisionWinRate'));
+
+  // (3) Devin PRRT_kwDOUbp58s7B2jt1: out-of-scope mode cannot pad target-mode regression; missing mode rejected
+  const outOfScopeReceipt = makeValidRevisionWinRateReceipt({
+    baseSha: 'base-sha-h2h',
+    candSha: 'cand-sha-h2h',
+    modes: ['zones', 'tower', 'clams'],
+    pairsPerMode: 16,
+    seedNamespace: 'holdout-h2h-oos',
+    // Candidate loses zones & tower (0.4375) but wins 100% of out-of-scope clams
+    candWinAt: (mode, p) => (mode === 'clams' ? true : p < 7),
+  });
+  const oosCmp = runCompare(baseHoldout, candHoldout, {
+    abbaCpu: validAbba,
+    revisionVsRevisionWinRate: outOfScopeReceipt,
+    iterations: 40,
+    seed: 77,
+  });
+  assert.equal(oosCmp.admission.passed, false);
+  assert.equal(oosCmp.verdict, 'inconclusive');
+  assert.ok(oosCmp.admission.unmeasuredGates.includes('revisionVsRevisionWinRate'));
+  assert.ok(oosCmp.revisionWinRateAudit.errors.some((e) => e.includes('out_of_scope_mode:clams')));
+
+  const missingModeReceipt = makeValidRevisionWinRateReceipt({
+    baseSha: 'base-sha-h2h',
+    candSha: 'cand-sha-h2h',
+    modes: ['zones'],
+    pairsPerMode: 16,
+    seedNamespace: 'holdout-h2h-missing-mode',
+  });
+  const mmCmp = runCompare(baseHoldout, candHoldout, {
+    abbaCpu: validAbba,
+    revisionVsRevisionWinRate: missingModeReceipt,
+    iterations: 40,
+    seed: 77,
+  });
+  assert.equal(mmCmp.admission.passed, false);
+  assert.ok(mmCmp.admission.unmeasuredGates.includes('revisionVsRevisionWinRate'));
+  assert.ok(mmCmp.revisionWinRateAudit.errors.some((e) => e.includes('insufficient_resolved_pairs:tower')));
+
+  // (4) Structural & provenance tampering cases
+  const cloneMatches = () => baseRawH2h.matches.map((m) => ({ ...m, teams: m.teams.map((t) => [...t]), teamRevisions: [...m.teamRevisions] }));
+  const badReceipts = [
+    ['null', null],
+    ['unflipped', { ...baseRawH2h, matches: cloneMatches().slice(0, -1) }],
+    ['unmirrored_rosters', {
+      ...baseRawH2h,
+      matches: cloneMatches().map((m, i) => (i === 1 ? { ...m, teams: [...baseRawH2h.matches[0].teams] } : m)),
+    }],
+    ['same_candTeam', {
+      ...baseRawH2h,
+      matches: cloneMatches().map((m, i) => (i === 1 ? { ...m, candTeam: baseRawH2h.matches[0].candTeam, baseTeam: baseRawH2h.matches[0].baseTeam, teamRevisions: [...baseRawH2h.matches[0].teamRevisions] } : m)),
+    }],
+    ['seed_mismatch_across_flip', {
+      ...baseRawH2h,
+      matches: cloneMatches().map((m, i) => (i === 1 ? { ...m, seed: m.seed + 999 } : m)),
+    }],
+    ['duplicate_block_flip', { ...baseRawH2h, matches: [...cloneMatches(), { ...cloneMatches()[0] }] }],
+    ['duplicate_seed_flip', {
+      ...baseRawH2h,
+      matches: cloneMatches().map((m, i) => (i === 2 ? { ...m, seed: baseRawH2h.matches[0].seed, stage: baseRawH2h.matches[0].stage } : m)),
+    }],
+    ['sha_mismatch', { ...baseRawH2h, candSha: 'wrong-sha' }],
+    ['dirty_base', { ...baseRawH2h, baseGitDirty: true }],
+    ['dirty_cand', { ...baseRawH2h, candGitDirty: true }],
+    ['tampered_reported_delta', { ...baseRawH2h, deltaWinRate: 0.45 }],
+  ];
+  for (const [label, bad] of badReceipts) {
+    const r = runCompare(baseHoldout, candHoldout, {
+      abbaCpu: validAbba,
+      revisionVsRevisionWinRate: bad,
+      iterations: 40,
+      seed: 77,
+    });
+    assert.equal(r.admission.passed, false, `bad receipt ${label} must not pass`);
+    assert.equal(r.verdict, 'inconclusive', `bad receipt ${label} must be inconclusive`);
+    assert.ok(r.admission.unmeasuredGates.includes('revisionVsRevisionWinRate'), `bad receipt ${label} must mark gate unmeasured`);
+    assert.equal(r.revisionWinRateAudit.valid, false, `bad receipt ${label} must have valid=false`);
+  }
+
+  // (5) Unresolved matches: (a) 16 pairs with 1 unresolved -> 15 resolved < 16 -> inconclusive (never fake fail/pass)
+  const unresolvedShortfall = makeValidRevisionWinRateReceipt({
+    baseSha: 'base-sha-h2h',
+    candSha: 'cand-sha-h2h',
+    modes,
+    pairsPerMode: 16,
+    seedNamespace: 'holdout-h2h-unres-short',
+    candWinAt: () => true,
+    unresolvedAt: (mode, p, flip) => mode === 'zones' && p === 0 && flip === 0,
+  });
+  const unresShortCmp = runCompare(baseHoldout, candHoldout, {
+    abbaCpu: validAbba,
+    revisionVsRevisionWinRate: unresolvedShortfall,
+    iterations: 40,
+    seed: 77,
+  });
+  assert.equal(unresShortCmp.admission.passed, false);
+  assert.equal(unresShortCmp.verdict, 'inconclusive');
+  assert.ok(unresShortCmp.admission.unmeasuredGates.includes('revisionVsRevisionWinRate'));
+  assert.deepEqual(unresShortCmp.admission.failedGates, []);
+  assert.equal(unresShortCmp.revisionWinRateAudit.byMode.zones.resolvedPairedBlocks, 15);
+  assert.equal(unresShortCmp.revisionWinRateAudit.byMode.zones.partialUnresolvedBlocks, 1);
+
+  // (5b) 17 pairs with 1 unresolved pair -> 16 complete resolved pairs -> passes cleanly
+  const unresolvedSufficient = makeValidRevisionWinRateReceipt({
+    baseSha: 'base-sha-h2h',
+    candSha: 'cand-sha-h2h',
+    modes,
+    pairsPerMode: 17,
+    seedNamespace: 'holdout-h2h-unres-ok',
+    candWinAt: (_mode, _p, flip) => flip === 0, // 50% -> deltaWinRate = 0 >= -0.02
+    unresolvedAt: (mode, p) => mode === 'zones' && p === 0,
+  });
+  const unresOkCmp = runCompare(baseHoldout, candHoldout, {
+    abbaCpu: validAbba,
+    revisionVsRevisionWinRate: unresolvedSufficient,
+    iterations: 100,
+    seed: 77,
+  });
+  assert.equal(unresOkCmp.verdict, 'improved');
+  assert.equal(unresOkCmp.admission.passed, true);
+  assert.deepEqual(unresOkCmp.admission.unmeasuredGates, []);
+  assert.equal(unresOkCmp.revisionWinRateAudit.byMode.zones.resolvedPairedBlocks, 16);
+  assert.equal(unresOkCmp.revisionWinRateAudit.byMode.zones.unresolvedBlocks, 1);
+});
+
+test('PR#2096 CLI --revision-win-rate & multi-ablation manifest accept valid raw receipts and reject summary-only stubs', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'inkwave-h2h-cli-'));
+  try {
+    const stages = ['tidewater', 'kelpline', 'halyard', 'cargo', 'scorch'];
+    const mk = (deltaTurf, deltaCells, sha) => {
+      const out = [];
+      for (let p = 0; p < 16; p++) {
+        out.push(...makeFlippedPair({
+          blockId: `cli_z_${p}`,
+          mode: 'zones',
+          stageId: stages[p % 5],
+          seed: 66000 + p,
+          durationSec: 90,
+          teamOwnedCells: [4000 + deltaCells, 4000 + deltaCells],
+          ranked: { winner: 0, counts: [40, 80], penalties: [0, 0] },
+          team0Bots: [
+            { weaponId: 'shooter', engineStatsTurf: 1000, splats: 2, deaths: 2, aliveTicks: 4800 },
+            { weaponId: 'charger', engineStatsTurf: 500 + deltaTurf, splats: 2, deaths: 2, aliveTicks: 4800 },
+          ],
+          team1Bots: [
+            { weaponId: 'shooter', engineStatsTurf: 1000, splats: 2, deaths: 2, aliveTicks: 4800 },
+            { weaponId: 's3-brush-normal', engineStatsTurf: 600 + deltaTurf, splats: 2, deaths: 2, aliveTicks: 4800 },
+          ],
+        }));
+      }
+      return {
+        schema: 1,
+        meta: { cohort: 'ranked', scheduleVersion: 2, split: 'holdout', seedNamespace: 'holdout-cli-self', gitSha: sha },
+        matches: out,
+      };
+    };
+    const baseJson = mk(0, 0, 'cli-base-sha');
+    const candJson = mk(80, 200, 'cli-cand-sha');
+    const abbaJson = makeValidAbbaPayload({
+      baseSha: 'cli-base-sha',
+      candSha: 'cli-cand-sha',
+      deltaCpuAuxPct: 0.2,
+      cohort: 'ranked',
+      modes: ['zones'],
+    });
+    const h2hValid = makeValidRevisionWinRateReceipt({
+      baseSha: 'cli-base-sha',
+      candSha: 'cli-cand-sha',
+      modes: ['zones'],
+      pairsPerMode: 16,
+      seedNamespace: 'holdout-cli-h2h',
+      candWinAt: (_m, _p, flip) => flip === 0,
+    });
+    const h2hSummaryOnly = {
+      baseSha: 'cli-base-sha',
+      candSha: 'cli-cand-sha',
+      baseGitDirty: false,
+      candGitDirty: false,
+      split: 'holdout',
+      seedNamespace: 'holdout-cli-h2h',
+      deltaWinRate: 0.05,
+      byMode: { zones: { pairedBlockCount: 16 } },
+    };
+
+    const write = (name, obj) => {
+      const fp = path.join(tmpDir, name);
+      fs.writeFileSync(fp, JSON.stringify(obj));
+      return fp;
+    };
+    const basePath = write('base.json', baseJson);
+    const candPath = write('cand.json', candJson);
+    const abbaPath = write('abba.json', abbaJson);
+    const h2hValidPath = write('h2h-valid.json', h2hValid);
+    const h2hStubPath = write('h2h-stub.json', h2hSummaryOnly);
+    const manifestPath = write('manifest.json', {
+      base: 'base.json',
+      singles: [{ id: 'pr-good', receipt: 'cand.json', abbaCpu: 'abba.json', revisionVsRevisionWinRate: 'h2h-valid.json' }],
+    });
+
+    const cliPath = path.join(process.cwd(), 'scripts/benchmarks/bot-validation-ablation.mjs');
+
+    // 1) --mode compare with valid raw receipt -> improved & admission.passed=true
+    const cmpOkOut = path.join(tmpDir, 'cmp-ok.json');
+    const rOk = spawnSync(process.execPath, [
+      cliPath, '--mode', 'compare',
+      '--base', basePath, '--cand', candPath,
+      '--abba-cpu', abbaPath, '--revision-win-rate', h2hValidPath,
+      '--iterations', '100', '--seed', '42', '--out-json', cmpOkOut,
+    ], { encoding: 'utf8' });
+    assert.equal(rOk.status, 0, rOk.stderr);
+    const cmpOk = JSON.parse(fs.readFileSync(cmpOkOut, 'utf8'));
+    assert.equal(cmpOk.verdict, 'improved');
+    assert.equal(cmpOk.admission.passed, true);
+    assert.deepEqual(cmpOk.admission.unmeasuredGates, []);
+    assert.equal(cmpOk.revisionWinRateAudit.valid, true);
+
+    // 2) --mode compare with summary-only stub -> inconclusive & gate unmeasured
+    const cmpStubOut = path.join(tmpDir, 'cmp-stub.json');
+    const rStub = spawnSync(process.execPath, [
+      cliPath, '--mode', 'compare',
+      '--base', basePath, '--cand', candPath,
+      '--abba-cpu', abbaPath, '--revision-win-rate', h2hStubPath,
+      '--iterations', '40', '--seed', '42', '--out-json', cmpStubOut,
+    ], { encoding: 'utf8' });
+    assert.equal(rStub.status, 0, rStub.stderr);
+    const cmpStub = JSON.parse(fs.readFileSync(cmpStubOut, 'utf8'));
+    assert.equal(cmpStub.verdict, 'inconclusive');
+    assert.equal(cmpStub.admission.passed, false);
+    assert.ok(cmpStub.admission.unmeasuredGates.includes('revisionVsRevisionWinRate'));
+
+    // 3) --mode multi-ablation --manifest with valid raw receipt -> adopt_candidate
+    const multiOut = path.join(tmpDir, 'multi.json');
+    const rMulti = spawnSync(process.execPath, [
+      cliPath, '--mode', 'multi-ablation',
+      '--manifest', manifestPath,
+      '--iterations', '100', '--seed', '42', '--out-json', multiOut,
+    ], { encoding: 'utf8' });
+    assert.equal(rMulti.status, 0, rMulti.stderr);
+    const multi = JSON.parse(fs.readFileSync(multiOut, 'utf8'));
+    assert.equal(multi.singles[0].adoptDecision, 'adopt_candidate');
+    assert.equal(multi.singles[0].admissionPassed, true);
+    assert.deepEqual(multi.singles[0].unmeasuredGates, []);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });
