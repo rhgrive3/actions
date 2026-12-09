@@ -7927,3 +7927,9 @@ AI/ルールへの差分: 到達できる経路が旧6,000探索上限で14件�
   - 単体・統合テスト: `patches/splatoon3/tests/bot-turf-paint.test.mjs` 全15件合格。
   - クオリティ監査: `npm run check:patches`、`npm run test:ci-config`、`npm run audit:migration` 全パス。
 
+### 2026-12-09 — Bot チャージャー判断のレビュー対応 (#2090)
+
+- 本家参照: INKWAVE 独自の Bot 意思決定。本家 Bot との同等性は未確認。武器性能は変更しない。
+- 実装: `bot-ai-charger.mjs`、`bot-turf-paint.mjs`、`bot-weak-weapon-combat.mjs`、`bots.js`。レーン再走査の座標整合、射撃解放、装填弾の照準待ち、実射程を扱う。
+- 再現: チャージ中に異なる高さのレーンへ再走査、R-PEN 装填中の横移動する標的、射程境界を確認する。
+- 影響: 無駄な発射と不整合な照準を抑える。確認状態: 回帰テスト追加・最新 HEAD の全CIと実戦再計測は未確認。
