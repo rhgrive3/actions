@@ -231,6 +231,7 @@ function clamp01(v) {
 
 function angleDiff(a, b) {
   let d = a - b;
+  if (!Number.isFinite(d)) return 0;
   while (d > Math.PI) d -= Math.PI * 2;
   while (d < -Math.PI) d += Math.PI * 2;
   return d;
@@ -264,7 +265,7 @@ function isNearWaterSafe(brain, actor, margin) {
   return typeof brain?._nearWater === 'function' && brain._nearWater(actor, margin);
 }
 
-function getSlosherState(brain) {
+function getSlosherState(brain, actor) {
   let st = _slosherStates.get(brain);
   if (!st) {
     st = {
@@ -275,9 +276,19 @@ function getSlosherState(brain) {
       secondWaveT: 0,
       combatRefillLatch: false,
       disengageT: 0,
+      life: null,
       _aimOut: { wantYaw: 0, wantPitch: 0 },
     };
     _slosherStates.set(brain, st);
+  }
+  const life = typeof actor?.netLife === 'number' && Number.isFinite(actor.netLife) ? actor.netLife : null;
+  if (life !== null) {
+    if (st.life !== null && st.life !== life) {
+      st.disengageT = 0;
+      st.combatRefillLatch = false;
+      st.prevCombatCd = 0;
+    }
+    st.life = life;
   }
   return st;
 }
@@ -409,7 +420,7 @@ export function applySlosherCombat(brain, G, actor, dt, move, ctx) {
   const wr = actor.weaponRunner;
   if (!it || !wr) return null;
 
-  const st = getSlosherState(brain);
+  const st = getSlosherState(brain, actor);
   if (
     actor.alive === false ||
     actor.superJumpState ||
@@ -519,7 +530,7 @@ export function applySlosherCombat(brain, G, actor, dt, move, ctx) {
     const recentHit = finite(actor.lastDamage, 9) < 0.8;
     const dyVal = Number.isFinite(ctx.dy)
       ? ctx.dy
-      : (brain.target?.pos && actor?.pos ? (brain.target.pos.y - actor.pos.y) : 0);
+      : (enemyVisible && brain.target?.pos && actor?.pos ? (brain.target.pos.y - actor.pos.y) : 0);
     const canDisengage = dyVal > -0.9 && ctx?.preserveMove !== true;
     const nearWater = isNearWaterSafe(brain, actor, 1.8);
     const wallStuck = (brain.noProg || 0) >= 0.25;
@@ -790,20 +801,37 @@ export function applySlosherTurfPaint(brain, G, actor, dt, move, wantMove, baseY
         ? (brain._slosherSectorIdx === 1 ? 1 : (brain._slosherSectorIdx === 2 ? -1 : 0))
         : (brain._slosherSectorIdx === 1 ? 1 : (brain._slosherSectorIdx === 3 ? -1 : 0));
       const flankBias = ctx?.cache?.flankBias || 0;
-      _slosherPaintAimOut.wantYaw = baseYaw + lanePattern * arch.paintSectorStepRad + flankBias;
+      let targetYaw = baseYaw + lanePattern * arch.paintSectorStepRad + flankBias;
+      if (isExplosher && ctx?.shapeActive && (ctx.shapeActiveCount || 0) > 0 && Number.isFinite(ctx.shapeCenterYaw)) {
+        if (ctx.shapeActiveCount === 1) {
+          targetYaw = ctx.shapeCenterYaw;
+        } else if (Number.isFinite(ctx.shapeLeftYaw) && Number.isFinite(ctx.shapeRightYaw)) {
+          const spanDelta = Math.atan2(Math.sin(ctx.shapeRightYaw - ctx.shapeLeftYaw), Math.cos(ctx.shapeRightYaw - ctx.shapeLeftYaw));
+          const frac = lanePattern < 0 ? 0.12 : (lanePattern > 0 ? 0.88 : 0.50);
+          targetYaw = ctx.shapeLeftYaw + spanDelta * frac;
+        }
+      }
+      _slosherPaintAimOut.wantYaw = targetYaw;
       const baseP = Number.isFinite(ctx.currentWantPitch) ? ctx.currentWantPitch : profile.pitch;
       // Preserve G-2 high-ground downward guard; on flat ground keep full reach on sides
-      // and slightly lower center lane for Slosher so near-feet stay inked cleanly.
-      _slosherPaintAimOut.wantPitch = (arch.key === 'bucket' && baseP > -0.03 && lanePattern === 0) ? -0.03 : baseP;
+      // and dip center lane when near-mid has a gap.
+      let outPitch = (arch.key === 'bucket' && baseP > -0.03 && lanePattern === 0) ? -0.03 : baseP;
+      if (isExplosher && lanePattern === 0 && baseP > -0.06 &&
+          (ctx?.cache?.nearOwn ?? 1) < 0.45 && (ctx?.cache?.sampledMidOwn ?? 0) > 0.65) {
+        outPitch = -0.08;
+      }
+      _slosherPaintAimOut.wantPitch = outPitch;
       aimOut = _slosherPaintAimOut;
     }
   }
 
   // 3. High-cost ink hysteresis & planned squid-refill cycle on own ink
   if (minInk >= 0.15) {
-    const resumeInk = forceLatch
-      ? Math.min(0.45, minInk + 0.10)
-      : clampVal(minInk * 2.4, 0.36, 0.56);
+    const isExplosherHyst = arch.key === 'explosher';
+    const enterInk = minInk;
+    const resumeInk = isExplosherHyst
+      ? (forceLatch ? 0.45 : 0.86)
+      : (forceLatch ? Math.min(0.45, minInk + 0.10) : clampVal(minInk * 2.4, 0.36, 0.56));
     if (brain._slosherRefillLatch) {
       if (inkFrac >= resumeInk || actor.groundTeam !== 1) {
         brain._slosherRefillLatch = false;
@@ -814,7 +842,7 @@ export function applySlosherTurfPaint(brain, G, actor, dt, move, wantMove, baseY
         }
         return aimOut;
       }
-    } else if (inkFrac < minInk) {
+    } else if (inkFrac < enterInk) {
       if (actor.groundTeam === 1) {
         brain._slosherRefillLatch = true;
         it.fire = false;
@@ -831,23 +859,21 @@ export function applySlosherTurfPaint(brain, G, actor, dt, move, wantMove, baseY
   }
 
   // 4. Rhythmic between-swing squid-glide on own ink during long cooldowns
-  // For Explosher: hold kid form (ctx.holdKid = true) while ink >= 0.55 to avoid unnecessary form-switching;
-  // only dip to squid-glide during cooldown (cd > 0.22) when ink recovery is actually needed.
+  // For Explosher: scope holdKid strictly to post-shot lock so between-swing squid-glide
+  // moves 3-4x faster to fresh unpainted turf without overlapping 20m shells.
   const dreadWaveActive = (brain._moprinWaveT || 0) > 0;
   const isExplosherPaint = arch.key === 'explosher';
-  const paintRecovering = Boolean(brain._slosherRefillLatch) || inkFrac < 0.55;
-  if (isExplosherPaint && !paintRecovering) {
-    if (ctx && !it.squid && (ctx.wantPaintNow || cd > EPS || isPostShotLocked(wr))) {
-      ctx.holdKid = true;
-    }
-  } else if (
+  if (isExplosherPaint && ctx && !Object.isFrozen(ctx) && !it.squid && isPostShotLocked(wr)) {
+    ctx.holdKid = true;
+  }
+  if (
     wantMove &&
     actor.groundTeam === 1 &&
     !brain._coolerPickupPending &&
     !dreadWaveActive &&
     !isPostShotLocked(wr) &&
     cd > arch.paintSwimCdMin &&
-    inkFrac < 0.85
+    (isExplosherPaint || inkFrac < 0.85)
   ) {
     it.fire = false;
     it.squid = true;

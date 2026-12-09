@@ -355,17 +355,17 @@ test('hysteresis prevents mechanical plan thrashing across Wiper horiz and Decav
   applySplatanaCombat(wBrain, {}, wiper, 1 / 60, move, makeCombatCtx({ dist: 10.2, dz: 10.2, range: 13.0 }));
   assert.equal(wBrain._splatanaAI.plan, 'charge_slash', 'exits horiz_spam cleanly past 9.7m');
 
-  // Decavitator: enters step_slash at 6.5m (<= 6.8m) and holds through 7.1m (<= 6.8 + 0.55 = 7.35m)
+  // Decavitator: enters step_slash at 5.4m (<= 5.6m) and holds through 5.95m (<= 5.6 + 0.50 = 6.10m)
   const heavy = makeSplatanaActor('s3-saber-heavy', 'WeaponSaberHeavy');
   const hBrain = { react: 0, strafeS: 0.4, seeTimer: 1.2 };
-  applySplatanaCombat(hBrain, {}, heavy, 1 / 60, move, makeCombatCtx({ dist: 6.5, dz: 6.5, range: 14.5 }));
-  assert.equal(hBrain._splatanaAI.plan, 'step_slash', 'enters Decavitator long-lunge band at 6.5m');
+  applySplatanaCombat(hBrain, {}, heavy, 1 / 60, move, makeCombatCtx({ dist: 5.4, dz: 5.4, range: 14.5 }));
+  assert.equal(hBrain._splatanaAI.plan, 'step_slash', 'enters Decavitator lunge band at 5.4m');
 
-  applySplatanaCombat(hBrain, {}, heavy, 1 / 60, move, makeCombatCtx({ dist: 7.1, dz: 7.1, range: 14.5 }));
-  assert.equal(hBrain._splatanaAI.plan, 'step_slash', 'hysteresis holds lunge band at 7.1m');
+  applySplatanaCombat(hBrain, {}, heavy, 1 / 60, move, makeCombatCtx({ dist: 5.95, dz: 5.95, range: 14.5 }));
+  assert.equal(hBrain._splatanaAI.plan, 'step_slash', 'hysteresis holds lunge band at 5.95m');
 
-  applySplatanaCombat(hBrain, {}, heavy, 1 / 60, move, makeCombatCtx({ dist: 7.6, dz: 7.6, range: 14.5 }));
-  assert.equal(hBrain._splatanaAI.plan, 'charge_slash', 'exits lunge band cleanly past 7.35m');
+  applySplatanaCombat(hBrain, {}, heavy, 1 / 60, move, makeCombatCtx({ dist: 6.3, dz: 6.3, range: 14.5 }));
+  assert.equal(hBrain._splatanaAI.plan, 'charge_slash', 'exits lunge band cleanly past 6.10m');
 });
 
 test('Stamper kites backward diagonally while charging at mid-close range ("中距離引きタメ斬り")', () => {
@@ -412,22 +412,22 @@ test('Wiper uses lively crab-walk strafing, agile closing-in, and early 14F step
 });
 
 test('Decavitator executes 80+40 combo, long 5.5m lunge ambush, and ink-economy squid recovery', () => {
-  // 1. Long 5.5m lunge ambush at 5.8m commits straight forward on late charge
+  // 1. Long 5.5m lunge ambush at 5.2m commits straight forward on late charge
   const heavy = makeSplatanaActor('s3-saber-heavy', 'WeaponSaberHeavy');
   const brain = { react: 0, strafeS: 0.3, seeTimer: 1.2 };
   const move = makeMove(1, 0);
   heavy.weaponRunner.charging = true;
   heavy.weaponRunner.charge = 0.80;
-  applySplatanaCombat(brain, {}, heavy, 1 / 60, move, makeCombatCtx({ dist: 5.8, dx: 0, dz: 5.8, range: 14.5 }));
+  applySplatanaCombat(brain, {}, heavy, 1 / 60, move, makeCombatCtx({ dist: 5.2, dx: 0, dz: 5.2, range: 14.5 }));
   assert.equal(brain._splatanaAI.plan, 'step_slash');
   assert.ok(move.z >= 0.95, 'Decavitator commits straight forward for 5.5m lunge ambush');
 
-  // 2. Just outside lunge reach (8.0m) with healthy ink -> closes in aggressively to threaten lunge
+  // 2. Just outside lunge reach (6.5m) with healthy ink -> closes in to threaten lunge
   heavy.weaponRunner.charging = false;
   heavy.weaponRunner.charge = 0;
   brain._splatanaAI.inStepBand = false;
-  applySplatanaCombat(brain, {}, heavy, 1 / 60, move, makeCombatCtx({ dist: 8.0, dx: 0, dz: 8.0, range: 14.5, inkFrac: 0.70 }));
-  assert.ok(move.z > 0.20, `expected Decavitator to close in from 8m toward 5.5m lunge band, got move.z=${move.z}`);
+  applySplatanaCombat(brain, {}, heavy, 1 / 60, move, makeCombatCtx({ dist: 6.5, dx: 0, dz: 6.5, range: 14.5, inkFrac: 0.70 }));
+  assert.ok(move.z > 0.20, `expected Decavitator to close in from 6.5m toward lunge band, got move.z=${move.z}`);
 
   // 3. Low ink (0.20 < 0.24) on own ink at safe mid-range (9.5m) -> brief squid ink recovery with hysteresis
   applySplatanaCombat(brain, {}, heavy, 1 / 60, move, makeCombatCtx({ dist: 9.5, dx: 0, dz: 9.5, range: 14.5, inkFrac: 0.20 }));

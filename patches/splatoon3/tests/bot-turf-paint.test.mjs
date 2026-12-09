@@ -1428,6 +1428,7 @@ test('V1: per-weapon unpainted probe params honor DistanceFullCharge, legacy ran
     ['charger', 'charger', 24.037, 13.5, 13.2],
     ['s3-charger-light', 'charger', 19.564, 11.2, 12.6],
     ['s3-spinner-hyper', 'splatling', 24.5, 13.5, 13.2],
+    ['s3-slosher-washtub', 'slosher', 20.7, 14.0, 13.5],
   ];
   for (const [id, fam, expectedRange, expectedDMid, expectedDFlank] of targetCases) {
     const rec = recById.get(id);
@@ -1474,7 +1475,7 @@ test('V1: per-weapon unpainted probe params honor DistanceFullCharge, legacy ran
   };
   const untouchedSet = new Set(UNTOUCHED_PARITY_WEAPON_IDS);
   for (const rec of MAIN_WEAPON_CATALOG.records) {
-    if (rec.family === 'shooter' || rec.family === 'dualies' || untouchedSet.has(rec.id) || rec.id === 's3-charger-quick' || rec.id === 's3-charger-keeper') {
+    if (rec.id !== 's3-slosher-washtub' && (rec.family === 'shooter' || rec.family === 'dualies' || untouchedSet.has(rec.id) || rec.id === 's3-charger-quick' || rec.id === 's3-charger-keeper')) {
       const w = { id: rec.id, sourceMainActor: rec.sourceActor, catalogRecord: rec };
       const actual = botMidProbeParams(w, rec.family);
       const expected = baselineProbe(rec, rec.family);

@@ -138,33 +138,33 @@ export const SPLATANA_PROFILES = Object.freeze({
     vertSpeed: 42.0,     // 0.70 * 60
     chargeBulletDelay: 23 / HZ,
     stepMin: 2.2,        // Long 5.5m lunge passes through enemies closer than ~2.2m
-    stepMax: 6.8,        // Step (5.5m) + wide horizontal-blade 1-shot reach (~1.6m)
-    stepHyst: 0.55,      // Stay committed to lunge band up to 7.35m, exit below 2.0m
+    stepMax: 5.6,        // Tighter lunge ceiling prevents over-committing into shooter crossfire
+    stepHyst: 0.50,      // Stay committed to lunge band up to 6.10m, exit below 2.0m
     stepCommitCharge: 0.48,
     stepSuppressCharge: 0.64,
-    prefDistRatio: 0.66,
-    prefDistMax: 10.2,
-    kiteChargeDist: 7.4,
-    kiteBackBias: -0.32,
+    prefDistRatio: 0.74,
+    prefDistMax: 11.8,
+    kiteChargeDist: 9.5,
+    kiteBackBias: -0.46,
     preferHorizCloseDist: 0, // Heavy horiz is slow (30F); rely on 80+40 combo & step 1-shot
     horizHyst: 0,
     agileCloseDist: 0,
     agileFwdBias: 0,
-    ambushCloseMin: 6.8, // Just outside lunge band: push in diagonally to threaten 5.5m lunge
-    ambushCloseMax: 9.2,
-    ambushFwdBias: 0.48,
+    ambushCloseMin: 5.8, // Just outside tighter lunge band
+    ambushCloseMax: 7.4,
+    ambushFwdBias: 0.30,
     lowInkChargeFrac: 0.22,  // Heavy 13% charge cost + 50F ink recovery lag
     inkRecoverFrac: 0.24,    // Brief squid-recover on own ink when outside immediate danger
     inkRecoverExitFrac: 0.44,
-    paintPitch: -0.040,
+    paintPitch: -0.020,
     paintSweepAmp: 0.14,
-    paintStrafe: 0.95,
+    paintStrafe: 0.45,
     bandHoldMin: 1.8,
     bandHoldMax: 2.6,
     bandLeadYaw: 0.06,
     laneStepYaw: 0.40,
     maxFollowYaw: 0.48,
-    usePathChargeInTurf: false, // Decavitator horiz painting is denser & far more ink-efficient
+    usePathChargeInTurf: true, // Non-stepped charged slash emits a 4.8m-wide 7-lobe paint wave
     reserveWindow: 14 / HZ,
     chargeHoldMax: 0.26,
     stepHoldMax: 0.16,
@@ -552,14 +552,15 @@ export function applySplatanaTurfPaint(brain, G, actor, dt, move, wantMove, base
   const longPathAhead = typeof brain._pathRemaining === 'function' ? brain._pathRemaining() > 14.0 : false;
   const effOwn = cache?.multiActive && Number.isFinite(cache.effOwn) ? cache.effOwn : 0.5;
   const _spNoChg = Boolean(actor.weapon?.catalogRecord?.parameters && getWeaponTurfOverride(actor.weapon)?.noTurfCharge);
+  const isHeavyWave = profile.archetype === 'heavy';
   const wantPathCharge = !_spNoChg && Boolean(
     profile.usePathChargeInTurf &&
     !brain.target &&
     wantMove &&
     wantPaintNow &&
-    inkFrac > 0.55 &&
-    longPathAhead &&
-    effOwn < 0.25 &&
+    inkFrac > (isHeavyWave ? 0.36 : 0.55) &&
+    (isHeavyWave || longPathAhead) &&
+    effOwn < (isHeavyWave ? 0.45 : 0.25) &&
     (st.pathChargeCd || 0) <= 0
   );
 
@@ -574,8 +575,8 @@ export function applySplatanaTurfPaint(brain, G, actor, dt, move, wantMove, base
         // Release full-charge vertical path slash without accidental step-lunge lag
         it.fire = false;
         st.turfPathCharge = false;
-        st.pathChargeCd = 3.5;
-        st.postPathSwimT = 0.42;
+        st.pathChargeCd = profile.archetype === 'heavy' ? 1.1 : 3.5;
+        st.postPathSwimT = profile.archetype === 'heavy' ? 0.28 : 0.42;
         suppressForwardStep(move, baseYaw, brain._smoothStrafe ?? st.turfStrafeDir);
       } else {
         it.fire = true;
@@ -748,6 +749,17 @@ export function applySplatanaCombat(brain, G, actor, dt, move, ctx) {
     st.inkRecovering = false;
     return null;
   }
+  if (
+    profile.archetype === 'heavy' &&
+    actor.weapon?.sub === 'suction' &&
+    !wr.aimingSub &&
+    (it.sub || brain._bombAim) &&
+    ((Number.isFinite(ctx?.inkFrac) && ctx.inkFrac < 0.80) || (Number.isFinite(ctx?.dist) && ctx.dist < 9.5))
+  ) {
+    it.sub = false;
+    brain._bombAim = false;
+    brain.bombCd = Math.max(brain.bombCd || 0, 1.5);
+  }
   if (it.sub || brain._bombAim || wr.aimingSub) {
     it.fire = false;
     it.squid = false;
@@ -884,7 +896,7 @@ export function applySplatanaCombat(brain, G, actor, dt, move, ctx) {
   const emergencyClose =
     (dist < 5.5 && typeof actor.hp === 'number' && actor.hp < 45) ||
     (profile.archetype === 'heavy' && dist < 9.0 && typeof actor.hp === 'number' && actor.hp < 60) ||
-    (profile.archetype === 'heavy' && !wr.charging && dist < 4.5 && typeof actor.hp === 'number' && actor.hp < 75);
+    (profile.archetype === 'heavy' && !wr.charging && dist < 5.2 && typeof actor.hp === 'number' && actor.hp < 80);
 
   // Decavitator ink-economy recovery hysteresis (13% charge + 50F ink recovery lag)
   const canSafeInkRecover = Boolean(

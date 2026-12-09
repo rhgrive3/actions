@@ -541,6 +541,10 @@ export function applyStringerTurfPaint(brain, G, actor, dt, move, wantMove, base
   } else if (brain) {
     brain._stringerPitchHoldT = 0;
   }
+  if (archetype === 'explosion' && releasedThisTick) {
+    it.squid = false;
+    if (ctx && !Object.isFrozen(ctx)) ctx.holdKid = true;
+  }
 
   // 5-sector shape-driven aim steering tailored per Stringer archetype:
   // - Tri-Stringer (normal, 4.07m fan) & Wellstring V (explosion, 11.76m full / 7.83m uncharged):
@@ -763,11 +767,11 @@ export function applyStringerCombat(brain, G, actor, dt, move, ctx = EMPTY_CTX) 
       w, dist, range, archetype, closingSpeed, latSpeed, chargeNoise,
     );
     const strafeTolBoost = latSpeed > 2.5 ? 1.18 : 1.0;
-    const explTolBoost = archetype === 'explosion' ? 1.6 : 1.0;
+    const explTolBoost = archetype === 'explosion' ? 1.15 : 1.0;
     const releaseTol = Math.max(0.055, Math.atan2(0.55, Math.max(dist, 2.0))) * 1.65 * strafeTolBoost * explTolBoost;
     const pressureTrim = (closingSpeed > 1.8 || latSpeed > 2.6) ? 0.11 : 0;
     const maxHoldT = archetype === 'explosion'
-      ? clamp(0.16 + holdNoise * 0.02 - pressureTrim * 0.35, 0.12, 0.18)
+      ? clamp(0.22 + holdNoise * 0.025 - pressureTrim * 0.35, 0.16, 0.25)
       : archetype === 'short'
         ? clamp(0.17 + holdNoise * 0.025 - pressureTrim * 0.35, 0.12, 0.20)
         : clamp(0.41 + holdNoise * 0.05 - pressureTrim, 0.24, 0.48);
@@ -822,6 +826,7 @@ export function applyStringerCombat(brain, G, actor, dt, move, ctx = EMPTY_CTX) 
       ? Math.max(firstFrac * 0.78, wantCharge - jumpLeadWindow)
       : Math.max(firstFrac * 0.85, wantCharge - jumpLeadWindow);
     if (
+      archetype !== 'explosion' &&
       wr.charging &&
       it.fire &&
       actor.grounded &&

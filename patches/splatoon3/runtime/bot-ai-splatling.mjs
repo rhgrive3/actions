@@ -763,7 +763,7 @@ export function applySplatlingTurfPaint(brain, G, actor, dt, move, wantMove, bas
       } else {
         it.fire = false;
         it.squid = false;
-        if (ctx && (arch.key === 'hyper' || arch.key === 'hypershort')) ctx.holdKid = true;
+        if (ctx && !Object.isFrozen(ctx) && (arch.key === 'hyper' || arch.key === 'hypershort')) ctx.holdKid = true;
         if (brain) {
           brain._splatlingHold = 0;
           brain._splatlingPaintKeepCount = 0;
@@ -833,18 +833,16 @@ export function applySplatlingCombat(brain, G, actor, dt, move, ctx) {
   const arch = resolveSplatlingArchetype(w);
   const subInkFrac = Number.isFinite(ctx.inkFrac) ? ctx.inkFrac : 1;
   const suppressSub =
-    (arch.key === 'hyper' && w?.sub === 'autobomb' && (wr.charging || wr.streaming || subInkFrac < 0.85)) ||
+    (arch.key === 'hyper' && (wr.charging || wr.streaming || (w?.sub === 'autobomb' && subInkFrac < 0.85))) ||
     (arch.key === 'hypershort' && (wr.charging || wr.streaming));
-  // Cover-bomb scheduling sets _bombAim before _tail converts it into
-  // a sub-button press. Suppress both entry paths, but never interrupt
-  // the release of a sub that the weapon runner is already aiming.
-  if (!wr.aimingSub && !it.special && suppressSub && (it.sub || brain?._bombAim || brain?._releaseBomb)) {
+  const subPending = Boolean(it.sub || brain?._bombAim || brain?._releaseBomb);
+  if (!wr.aimingSub && !it.special && suppressSub && subPending) {
     it.sub = false;
     if (brain) {
       brain._bombAim = false;
       brain._releaseBomb = false;
     }
-  } else if (it.sub || it.special || wr.aimingSub) {
+  } else if (subPending || it.special || wr.aimingSub) {
     it.fire = false;
     return null;
   }

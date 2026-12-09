@@ -376,16 +376,16 @@ test('Explosher H4: uniform 3-lane turf sector cycle and reduced paint form-swit
   // Must visit +0.34, -0.34, 0.00 evenly (no 50% center duplication)
   assert.deepEqual(yaws, [0.34, -0.34, 0], `Explosher turf swings cycle 3 uniform lanes, got ${JSON.stringify(yaws)}`);
 
-  // High ink (>= 0.55): stays in kid form with ctx.holdKid = true instead of thrashing into squid during cooldown
+  // Mid ink (< 0.80) during cooldown (> 0.14): squid-glides on own ink to advance & recover ink without holdKid lock
   actor.intent.squid = false;
   actor.weaponRunner.cooldown = 0.40;
   brain._slosherPrevCd = 0.42;
-  const highInkCtx = {
+  const midInkCtx = {
     profile, wantPaintNow: true, currentWantYaw: 0, currentWantPitch: profile.pitch, holdKid: false,
   };
-  applySlosherTurfPaint(brain, {}, actor, 1 / 60, move, true, 0, 0.65, highInkCtx);
-  assert.equal(actor.intent.squid, false, 'Explosher stays kid when ink >= 0.55 during cooldown');
-  assert.equal(highInkCtx.holdKid, true, 'Explosher sets ctx.holdKid=true at high ink to prevent form thrash');
+  applySlosherTurfPaint(brain, {}, actor, 1 / 60, move, true, 0, 0.65, midInkCtx);
+  assert.equal(actor.intent.squid, true, 'Explosher squid-glides during cooldown when ink < 0.80');
+  assert.equal(midInkCtx.holdKid, false, 'Explosher does not lock holdKid=true during between-swing squid glide');
 
   // Low ink (< 0.55) with cd > 0.22: dips into squid-glide to recover ink
   actor.intent.squid = false;

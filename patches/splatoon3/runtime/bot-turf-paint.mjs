@@ -151,6 +151,7 @@ const TARGET_LONG_PROBE_PROFILES = Object.freeze({
   's3-charger-light': Object.freeze({ dMid: 11.2, rMid: 4.2, dNear: 3.8, dFlank: 12.6, flankAngle: 0.40 }),
   's3-spinner-hyper': Object.freeze({ dMid: 13.5, rMid: 4.5, dNear: 4.0, dFlank: 13.2, flankAngle: 0.36 }),
   's3-spinner-hypershort': Object.freeze({ dMid: 10.5, rMid: 4.0, dNear: 3.5, dFlank: 10.5, flankAngle: 0.40 }),
+  's3-slosher-washtub': Object.freeze({ dMid: 14.0, rMid: 4.5, dNear: 4.0, dFlank: 13.5, flankAngle: 0.36 }),
 });
 
 /**
@@ -385,7 +386,7 @@ export function botAdvancePathAndTrackProgress(brain, G, actor, dt, out, ti, hd)
   const outLen = Math.hypot(out.x, out.z);
   const movingForward = stepDist >= 0.024 && outLen > 0.01 && ((stepDx * out.x + stepDz * out.z) / (stepDist * outLen)) > 0.20;
   const wr = actor.weaponRunner;
-  const busySlow = !!(wr?.charging || wr?.streaming || wr?.catalogState?.canopyOpen);
+  const busySlow = !!(wr?.charging || wr?.streaming || wr?.catalogState?.canopyOpen || (actor?.weapon?.id === 's3-saber-heavy' && (wr?.catalogState?.pending || wr?.catalogState?.melee || wr?.catalogState?.stop)));
 
   if (hdTrack < (brain.bestD ?? Infinity) - 0.18 || movingForward) {
     if (hdTrack < (brain.bestD ?? Infinity)) brain.bestD = hdTrack;
@@ -1304,7 +1305,15 @@ export function botApplyTurfPaintMechanics(brain, G, actor, dt, move, wantMove, 
   if (!it) return null;
   if (actor.alive === false || !specialAllowsMain(actor) || actor.superJumpState || actor.climbing) {
     brain._coolerPickupPending = false;
-    brain._turfHoldKid = false;
+    const _rWid = actor?.weapon?.id;
+    if (
+      _rWid === 's3-spinner-hyper' || _rWid === 's3-spinner-hypershort' ||
+      _rWid === 's3-stringer-short' || _rWid === 's3-stringer-explosion' ||
+      _rWid === 's3-slosher-washtub' ||
+      _rWid === 's3-brush-mini' || _rWid === 's3-brush-normal' || _rWid === 's3-brush-heavy'
+    ) {
+      brain._turfHoldKid = false;
+    }
     return null;
   }
   const rawFamily = botRawWeaponFamily(actor?.weapon, null);

@@ -276,7 +276,7 @@ test('Wellstring V uses tight 1st-ring 5-arrow intercept (< 13.5m) and grounded 
     enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.8,
     idealYaw: 0, idealPitch: 0, wantYaw: 0, wantPitch: 0,
   });
-  assert.equal(interceptActor.intent.jump, true, 'Wellstring V aligns tight 1st-ring 5-arrow intercept vertically');
+  assert.equal(interceptActor.intent.jump, false, 'Wellstring V stays grounded during 1st-ring draw to avoid 3x air charge penalty');
 
   // At 19m (long-range -12 deg wide bombardment), Wellstring V stays grounded for horizontal carpet
   const bombardActor = {
@@ -918,19 +918,19 @@ test('W4 Round 3: Wellstring V releases funded turf charge when wantPaintNow tur
   });
   assert.equal(actorHold.intent.fire, true, 'holds charge while pitchReady is false');
 
-  // 3. Combat maxHoldT <= 0.18s releases even when aimed=false and off is large
+  // 3. Combat maxHoldT <= 0.25s releases even when aimed=false and off is large
   const combatActor = {
     id: 51, weapon: w, grounded: true, groundTeam: 1,
     intent: { fire: true, squid: false, jump: false },
     weaponRunner: { charging: true, charge: 0.97, cooldown: 0 },
   };
-  const combatBrain = { react: 0, _stringerHoldT: 0.17, target: { form: 'human' } };
+  const combatBrain = { react: 0, _stringerHoldT: 0.24, target: { form: 'human' } };
   applyStringerCombat(combatBrain, {}, combatActor, 0.02, makeMove(), {
     family: 'stringer', dist: 19, range: 23, dx: 0, dz: 19,
     enemyVisible: true, aimed: false, off: 0.45, inkFrac: 0.8,
     idealYaw: 0, idealPitch: 0, wantYaw: 0, wantPitch: 0,
   });
-  assert.equal(combatActor.intent.fire, false, 'releases Wellstring V charge once holdT reaches 0.18s');
+  assert.equal(combatActor.intent.fire, false, 'releases Wellstring V charge once holdT reaches 0.25s');
 });
 
 test('W4 Round 7: LACT-450 kites & strafes inside 9.5m and stays grounded against close rushers', () => {
