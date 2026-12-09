@@ -222,7 +222,7 @@ function towerApproachPath(brain, target, engine, G, frame, jumpHeight, nativeTo
     }
     let path;
     let routeCost = 0;
-    if (id === start && nonNegativeRouteCosts) {
+    if (id === start && isStandardGraph && nonNegativeRouteCosts) {
       path = [start];
     } else {
       const useUnreachable = Boolean(unreachable && teamSlot >= 0);
@@ -846,7 +846,7 @@ export function installRankedBots(api = {}) {
     const zonesCombat = engine.mode === 'zones' && (goal.action === 'paint' || goal.action === 'defend');
     const baseDuelMaxDist = zonesCombat ? 12 : 16;
     const duelParams = botCoverRankedDuelParams(this, baseDuelMaxDist, goal?.action, actor, enemyDist);
-    const duel = (rankedEscort || towerCombat || clamCombat || zonesCombat) && enemy?.alive && enemy.team !== actor.team
+    const duel = this.mode !== 'retreat' && (rankedEscort || towerCombat || clamCombat || zonesCombat) && enemy?.alive && enemy.team !== actor.team
       && ((!enemyHidden && this.seeTimer > 0 && enemyDist <= duelParams.duelMaxDist) || (duelParams.holdDuelLock && enemyDist <= duelParams.duelMaxDist));
     if ((refill || retreating || duel) && nativeTail
       && typeof oldTail === 'function') {
@@ -891,9 +891,9 @@ export function installRankedBots(api = {}) {
     this._laPi = savedLaPi;
     this._laPath = savedLaPath;
     this._laTi = savedLaTi;
-    this.jumpCd = savedJumpCd;
-    this._wallHoldT = savedWallHoldT;
-    this._terrainStrafeFlipCd = savedTerrainStrafeFlipCd;
+    this.jumpCd = Number.isFinite(savedJumpCd) ? savedJumpCd - dt : savedJumpCd;
+    this._wallHoldT = Number.isFinite(savedWallHoldT) ? Math.max(0, savedWallHoldT - dt) : savedWallHoldT;
+    this._terrainStrafeFlipCd = Number.isFinite(savedTerrainStrafeFlipCd) ? Math.max(0, savedTerrainStrafeFlipCd - dt) : savedTerrainStrafeFlipCd;
     if (actor.intent) actor.intent.jump = false;
     botCoverResetSteerState(this);
     if (savedRankedPath && savedRankedPath === this._rankedPathRef) {

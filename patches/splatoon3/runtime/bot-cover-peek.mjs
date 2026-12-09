@@ -360,6 +360,7 @@ function findNearbyCoverSpot(st, G, actor, threatPos, opts) {
     st.hideY = _bestPos.y;
     st.hideZ = _bestPos.z;
     st.hasHide = true;
+    st.hasPeek = false;
     return true;
   }
   return false;
@@ -673,10 +674,12 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
 
     if (needDuck) {
       let haveHide = st.hasHide && Math.hypot(st.hideX - actor.pos.x, st.hideZ - actor.pos.z) <= 5.5;
+      if (!haveHide) st.hasHide = false;
       if (!haveHide && st.occluderBlock >= 0) {
         haveHide = selectPeekEdge(st, G, actor, threatPos, st.occluderBlock, st.edgeSide, opts)
           && st.hasHide
           && Math.hypot(st.hideX - actor.pos.x, st.hideZ - actor.pos.z) <= 5.5;
+        if (!haveHide) st.hasHide = false;
       }
       if (!haveHide) {
         haveHide = findNearbyCoverSpot(st, G, actor, threatPos, opts);

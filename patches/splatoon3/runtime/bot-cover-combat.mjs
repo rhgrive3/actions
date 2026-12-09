@@ -167,9 +167,11 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
   }
 
   // Reject a blocked lob only when the ballistic check cannot find a legal arc.
-  // Allow close-range roller/brush flicks only when target is actually visible (never blind wall-slams).
+  // Allow close-range roller/brush flicks only when target is actually visible (never blind wall-slams),
+  // and preserve Stringer HIDE pre-charge behind cover (matching isPreChargeHide below).
+  const isPreChargeHide = Boolean((profile?.isChargeWeapon || profile?.family === 'stringer') && brain._coverState?.state === 'HIDE');
   const isCloseMeleeBrawl = Boolean((profile?.family === 'roller' || profile?.family === 'brush') && snap.visible === true && dist <= 6.5);
-  if (enBallistics && profile?.isLobCapable && !isCloseMeleeBrawl && snap.muzzleClear === false && !snap.canLobOverCover && brain.mode === 'fight' && !brain._footPaint) {
+  if (enBallistics && profile?.isLobCapable && !isCloseMeleeBrawl && !isPreChargeHide && snap.muzzleClear === false && !snap.canLobOverCover && brain.mode === 'fight' && !brain._footPaint) {
     const wr = actor.weaponRunner;
     const stepDt = Number.isFinite(dt) && dt > 0 ? dt : (1 / 60);
     if (wr?.charging && (brain._lobChargeHoldT ?? 0) < 0.45) {
@@ -178,12 +180,11 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
     } else {
       it.fire = false;
     }
-  } else if (!actor.weaponRunner?.charging) {
+  } else if (!actor.weaponRunner?.charging || isPreChargeHide) {
     brain._lobChargeHoldT = 0;
   }
 
   // 6. Post-cover final direct-fire wall-clip guard (exact live check when visible; preserve pre-charge behind cover)
-  const isPreChargeHide = Boolean(profile?.isChargeWeapon && brain._coverState?.state === 'HIDE');
   if (enPerception && isDirectNonLob && !isChargingHold && !isPreChargeHide && !isBrellaCanopy && it.fire) {
     if (!snap.visible || checkLiveMuzzleWallClip(G, actor, brain, actor.weapon, dist, snap)) {
       it.fire = false;

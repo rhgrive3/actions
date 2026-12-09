@@ -325,3 +325,53 @@ test('R4-9: Stringer blocked lob charge-hold is capped at 0.45s and clear Blaste
   );
   assert.equal(itBlaster.fire, true, 'Blaster with muzzleClear=true shooting clear lastSeenPos must not be blocked');
 });
+
+test('R4-10: Stringer preserves HIDE pre-charge behind cover while keeping 0.45s cap outside HIDE', () => {
+  const G = {
+    PLAYER: { hp: 100, inkMax: 100 },
+    physics: {
+      segment: (_a, _b, out) => { out.hit = true; out.dist = 1.5; out.normal.set(0, 0, -1); out.point.set(0, 1, 1.5); out.block = 0; return out; },
+      los: () => false,
+    },
+    level: {
+      groundHeight: () => 0,
+      blocks: [{ x: 0, y: 1.5, z: 2, w: 3, h: 3, d: 1 }],
+    },
+  };
+  const stringerActor = {
+    alive: true, grounded: true, hp: 100, ink: 80, pos: makeVec(0, 0, 0),
+    weapon: { id: 'stringer', family: 'stringer', range: 16, projSpeed: 22 },
+    weaponRunner: { charging: false, charge: 0 },
+  };
+  const brain = {
+    mode: 'fight',
+    _perception: { hasTarget: true, visible: false, hidden: true, muzzleClear: false, occluderBlock: 0, pos: { x: 0, y: 0, z: 10 }, lastSeenPos: { x: 0, y: 0, z: 10 }, lastSeenAge: 0.2 },
+    _coverState: {
+      state: 'HIDE', stateT: 0.1, lockT: 0.1,
+      hasHide: true, hideX: 0, hideZ: 0,
+      hasPeek: false, peekX: 0, peekZ: 0,
+      occluderBlock: 0, edgeSide: 1, holdDuelLock: false, burstWindow: 0.65,
+    },
+    _coverTick: 1,
+    aimYaw: 0,
+    aimPitch: 0,
+  };
+  const it = { fire: true, sub: false, squid: false, jump: false };
+  botCoverPostCombat(brain, G, stringerActor, 1 / 60, makeVec(0, 0, 0), it, 0, 0, 10, 16, true);
+  assert.equal(brain._coverState.state, 'HIDE');
+  assert.equal(it.fire, true, 'Stringer HIDE pre-charge must not be suppressed by blocked-lob gate');
+});
+
+test('R4-11: ranked/bots.mjs decays savedJumpCd by dt, excludes retreat from duel, and honors custom nav.path(start, start)', () => {
+  const src = readFileSync(new URL('../runtime/ranked/bots.mjs', import.meta.url), 'utf8');
+  assert.ok(src.includes('this.jumpCd = Number.isFinite(savedJumpCd) ? savedJumpCd - dt : savedJumpCd;'), 'jumpCd must decay by dt on ranked steering ticks');
+  assert.ok(src.includes("const duel = this.mode !== 'retreat' &&"), 'duel must exclude mode === retreat so objectiveLocked and retreat gates are respected');
+  assert.ok(src.includes('if (id === start && isStandardGraph && nonNegativeRouteCosts)'), 'start === id shortcut must only apply to canonical standard NavGraph');
+});
+
+test('R4-12: perception invalidates _lobCache on target switch and findNearbyCoverSpot clears stale hasPeek', () => {
+  const percSrc = readFileSync(new URL('../runtime/bot-cover-perception.mjs', import.meta.url), 'utf8');
+  assert.ok(percSrc.includes('if (snap._lobCache) snap._lobCache.tick = -999;'), 'target switch must invalidate _lobCache');
+  const peekSrc = readFileSync(new URL('../runtime/bot-cover-peek.mjs', import.meta.url), 'utf8');
+  assert.ok(peekSrc.includes('st.hasHide = true;\n    st.hasPeek = false;'), 'findNearbyCoverSpot must clear stale hasPeek when switching cover blocks');
+});
