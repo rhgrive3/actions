@@ -945,7 +945,8 @@ export function installRankedBots(api = {}) {
     this.jumpCd = Number.isFinite(savedJumpCd) ? savedJumpCd - dt : savedJumpCd;
     this._wallHoldT = savedWallHoldT;
     this._terrainStrafeFlipCd = savedTerrainStrafeFlipCd;
-    const dodgedThisTick = Number.isFinite(this.dodgeCd) && Number.isFinite(savedDodgeCd) && this.dodgeCd > savedDodgeCd;
+    const nativeJump = Boolean(nativeTail?.[6]?.jump ?? actor.intent?.jump);
+    const dodgedThisTick = !carrier && nativeJump && Number.isFinite(this.dodgeCd) && Number.isFinite(savedDodgeCd) && this.dodgeCd > savedDodgeCd;
     if (dodgedThisTick && nativeTail && typeof oldTail === 'function') {
       oldTail.apply(this, nativeTail);
       return result;
