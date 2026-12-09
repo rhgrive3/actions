@@ -671,10 +671,11 @@ export function getClamsPlan(ctx) {
 
   const attackGoal = pos3(attackBasket.goal || rule?.goals?.[team]);
   const defendGoal = pos3(ownBasket.goal || rule?.goals?.[enemyTeam]);
-  const enemyOpen = !!attackBasket.barrierOpen && !attackBasket.tucked;
-  const enemyBreaking = !!attackBasket.pendingBreak;
   const enemyTucked = !!attackBasket.tucked || finite(attackBasket.cooldown, 0) > 0;
-  const ownGoalThreatened = !!ownBasket.barrierOpen || !!ownBasket.pendingBreak;
+  const enemyOpen = !!attackBasket.barrierOpen && !enemyTucked;
+  const enemyBreaking = !!attackBasket.pendingBreak && !enemyTucked;
+  const ownTucked = !!ownBasket.tucked || finite(ownBasket.cooldown, 0) > 0;
+  const ownGoalThreatened = (!!ownBasket.barrierOpen || !!ownBasket.pendingBreak) && !ownTucked;
 
   const enemyPowerThreat = findPublicEnemyPowerThreat(state, frame, enemyTeam, defendGoal);
   const needDefense = ownGoalThreatened || !!enemyPowerThreat;
@@ -811,7 +812,7 @@ export function getClamsPlan(ctx) {
       }
 
       // 2. Active basket break / open window: small-clam holders rush to dunk
-      if ((enemyOpen || enemyBreaking) && small > 0 && attackGoal) {
+      if ((enemyOpen || enemyBreaking) && small > 0 && attackGoal && !(needDefense && slot.role === ROLES.ANCHOR_DEFEND)) {
         actor._rankedClamId = null;
         const dunkPos = attackGoal.slice();
         const dGoal = distXZ(aPos, attackGoal);

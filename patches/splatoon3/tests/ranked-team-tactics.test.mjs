@@ -645,3 +645,105 @@ test('R2 regression: revalidateClamPassGoal falls back when passer has 0 small c
   assert.equal(out.action, 'collect', '0-clam passer must not keep pass throw goal');
   assert.ok(!out.pass);
 });
+
+test('R3 regression: Zones overtime while ownControlled keeps 4-role defensive spread instead of clumping', () => {
+  const team0 = [
+    makeActor('z0', 0, 0, { kind: 'shooter', range: 12 }, [-2, 0, -4]),
+    makeActor('z1', 0, 1, { kind: 'shooter', range: 13 }, [2, 0, -4]),
+    makeActor('z2', 0, 2, { kind: 'roller', range: 8 }, [-4, 0, -6]),
+    makeActor('z3', 0, 3, { kind: 'charger', range: 26 }, [0, 0, -14]),
+  ];
+  const G = { actors: [...team0, makeActor('e0', 1, 0, { kind: 'shooter', range: 12 }, [0, 0, 14])], nav: makeNav(), time: 305.0 };
+  const engine = {
+    mode: 'zones',
+    elapsed: 305.0,
+    time: 0,
+    counts: [40, 20],
+    overtime: true,
+    stage: { zones: [{ center: [0, 0, 0], size: [10, 10] }] },
+    rule: {
+      state: {
+        controllingTeam: 0,
+        zones: [{ owner: 0, center: [0, 0, 0], size: [10, 10] }],
+      },
+    },
+  };
+  const frame = { actors: G.actors.map(a => ({ id: a.nid, team: a.team, alive: a.alive, pos: [a.pos.x, a.pos.y, a.pos.z] })) };
+  const results = team0.map(a => resolveRankedTeamGoal(makeBrain(a), null, engine, frame, G));
+  const roles = new Set(results.map(r => r.role));
+  assert.equal(roles.size, 4, 'ownControlled overtime must keep 4-role defensive spread');
+  assert.equal(results[0].focusMode, false, 'ownControlled overtime must not trigger focusMode clumping');
+});
+
+test('R3 regression: Clams ANCHOR_DEFEND with small clams stays on own basket defense when needDefense is true', () => {
+  const team0 = [
+    makeActor('c0', 0, 0, { kind: 'shooter', range: 12 }, [0, 0, 10]),
+    makeActor('c1', 0, 1, { kind: 'shooter', range: 12 }, [3, 0, 8]),
+    makeActor('c2', 0, 2, { kind: 'roller', range: 8 }, [-3, 0, 8]),
+    makeActor('c3', 0, 3, { kind: 'charger', range: 26 }, [0, 0, -12]),
+  ];
+  const G = { actors: [...team0, makeActor('ce0', 1, 0, { kind: 'shooter', range: 12 }, [0, 0, -16])], nav: makeNav(), time: 25.0 };
+  const engine = {
+    mode: 'clams',
+    elapsed: 25.0,
+    counts: [100, 100],
+    overtime: false,
+    stage: { clams: { goals: [[0, 0, 18], [0, 0, -18]] } },
+    rule: {
+      state: {
+        baskets: [
+          { barrierOpen: true, pendingBreak: null, tucked: false, cooldown: 0, goal: [0, 0, 18] },
+          { barrierOpen: false, pendingBreak: { remaining: 0.7 }, tucked: false, cooldown: 0, goal: [0, 0, -18] },
+        ],
+        inventories: {
+          c0: { team: 0, small: 3, power: false },
+          c1: { team: 0, small: 2, power: false },
+          c2: { team: 0, small: 2, power: false },
+          c3: { team: 0, small: 2, power: false },
+        },
+        clams: [{ id: 'cl1', kind: 'small', grounded: true, pos: [6, 0, 4] }],
+      },
+    },
+  };
+  const frame = { actors: G.actors.map(a => ({ id: a.nid, team: a.team, alive: a.alive, pos: [a.pos.x, a.pos.y, a.pos.z] })) };
+  const rAnchor = resolveRankedTeamGoal(makeBrain(team0[3]), null, engine, frame, G);
+  assert.equal(rAnchor.role, ROLES.ANCHOR_DEFEND);
+  assert.equal(rAnchor.goal.action, 'defend', 'ANCHOR_DEFEND holding small clams must defend own basket instead of dunking');
+});
+
+test('R3 regression: Clams tucked attack basket with stale pendingBreak does not trigger enemyBreaking dunk rush', () => {
+  const team0 = [
+    makeActor('t0', 0, 0, { kind: 'shooter', range: 12 }, [0, 0, 6]),
+    makeActor('t1', 0, 1, { kind: 'shooter', range: 12 }, [3, 0, -6]),
+    makeActor('t2', 0, 2, { kind: 'roller', range: 8 }, [-3, 0, -6]),
+    makeActor('t3', 0, 3, { kind: 'charger', range: 26 }, [0, 0, -14]),
+  ];
+  const G = { actors: [...team0, makeActor('te0', 1, 0, { kind: 'shooter', range: 12 }, [0, 0, -16])], nav: makeNav(), time: 30.0 };
+  const engine = {
+    mode: 'clams',
+    elapsed: 30.0,
+    counts: [100, 100],
+    overtime: false,
+    stage: { clams: { goals: [[0, 0, 18], [0, 0, -18]] } },
+    rule: {
+      state: {
+        baskets: [
+          { barrierOpen: false, pendingBreak: { remaining: 0.4 }, tucked: true, cooldown: 0, goal: [0, 0, 18] },
+          { barrierOpen: true, pendingBreak: null, tucked: false, cooldown: 0, goal: [0, 0, -18] },
+        ],
+        inventories: {
+          t0: { team: 0, small: 2, power: false },
+          t1: { team: 0, small: 2, power: false },
+          t2: { team: 0, small: 1, power: false },
+          t3: { team: 0, small: 1, power: false },
+        },
+        clams: [{ id: 'cl2', kind: 'small', grounded: true, pos: [6, 0, 4] }],
+      },
+    },
+  };
+  const frame = { actors: G.actors.map(a => ({ id: a.nid, team: a.team, alive: a.alive, pos: [a.pos.x, a.pos.y, a.pos.z] })) };
+  const results = team0.map(a => resolveRankedTeamGoal(makeBrain(a), null, engine, frame, G));
+  const defenders = results.filter(r => r.goal.action === 'defend');
+  assert.ok(defenders.length >= 2, 'must assign 2 defenders (ANCHOR_DEFEND + VANGUARD_ESCORT) when own basket is open and attack basket is tucked');
+  assert.ok(results.every(r => r.goal.action !== 'carry'), 'must not send small-clam holders to carry toward tucked attack basket');
+});

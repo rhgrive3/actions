@@ -374,7 +374,10 @@ function computeSignature(engine, state, team, allies, enemyAliveCount, frame, G
     }
   }
   const enemyCountVal = engine.counts?.[1 - team] ?? 100;
-  const crisis = (enemyCountVal <= 25 || (engine.mode === 'clams' && (state?.baskets?.[1 - team]?.barrierOpen || state?.baskets?.[1 - team]?.pendingBreak || enemyPowerThreat === 1))) ? 1 : 0;
+  const ownBasketObj = engine.mode === 'clams' ? state?.baskets?.[1 - team] : null;
+  const ownBasketTucked = ownBasketObj ? (!!ownBasketObj.tucked || finite(ownBasketObj.cooldown, 0) > 0) : false;
+  const ownBasketThreat = ownBasketObj ? ((!!ownBasketObj.barrierOpen || !!ownBasketObj.pendingBreak) && !ownBasketTucked) : false;
+  const crisis = (enemyCountVal <= 25 || (engine.mode === 'clams' && (ownBasketThreat || enemyPowerThreat === 1))) ? 1 : 0;
   return {
     key: `${allyIds}|${enemyAliveCount}|${overtime}|${controllingTeam}|${zoneOwnerMask}|${riders0}|${riders1}|${checkpointIndex}|${carrier}|${barrierActive}|${barrierDanger}|${barrierRespawning}|${pendingBreakMask}|${tuckedMask}|${checkpointInProgress}|${basketsOpenMask}|${teamPowerCount}|${smallClamMask}|${openSmallMask}|${enemyPowerThreat}|${crisis}`,
     allyIds,

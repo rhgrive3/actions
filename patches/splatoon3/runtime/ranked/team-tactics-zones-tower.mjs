@@ -172,7 +172,7 @@ export function getZonesPlan(ctx) {
 
   const urgentRecapture = !ownControlled && (enemyCount <= 25 || (!overtime && timeLeft < 20 && ownCount > enemyCount));
   const cautiousRetake = !ownControlled && disadvantaged && !overtime && !urgentRecapture;
-  const focusMode = overtime || urgentRecapture;
+  const focusMode = !ownControlled && (overtime || urgentRecapture);
 
   const slots = [];
   if (focusMode) {
