@@ -79,13 +79,25 @@ export function botCoverUpdatePerception(brain, G, actor, dt) {
     brain._terrainHoldHighGround = false;
     brain._coverTargetRef = brain.target;
   }
-  if (!isEnabled('perception')) return null;
+  if (!isEnabled('perception')) {
+    brain._perception = null;
+    return null;
+  }
   return updatePerceptionSnapshot(brain, G, actor, dt, actor.weapon);
 }
 
 export function botCoverTrackedTarget(brain, fallback) {
   if (!brain || !isTargetStrictlyHidden(brain)) return fallback;
-  if (!isEnabled('perception')) return fallback;
+  if (!isEnabled('perception')) {
+    if (fallback && brain.lastSeenPos && Number.isFinite(brain.lastSeenPos.x) && Number.isFinite(brain.lastSeenPos.y) && Number.isFinite(brain.lastSeenPos.z)) {
+      if (typeof fallback.pos?.copy === 'function') fallback.pos.copy(brain.lastSeenPos);
+      else if (fallback.pos) { fallback.pos.x = brain.lastSeenPos.x; fallback.pos.y = brain.lastSeenPos.y; fallback.pos.z = brain.lastSeenPos.z; }
+      if (typeof fallback.vel?.set === 'function') fallback.vel.set(0, 0, 0);
+      else if (fallback.vel) { fallback.vel.x = 0; fallback.vel.y = 0; fallback.vel.z = 0; }
+      fallback.form = 'human';
+    }
+    return fallback;
+  }
   return buildTrackedGhost(brain, brain._lastSeenGhost) || fallback;
 }
 

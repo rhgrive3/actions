@@ -11,7 +11,6 @@ import {
 } from '../runtime/bot-cover-peek.mjs';
 import {
   botCoverPostCombat,
-  botCoverPreTailClearance,
   botCoverTailFireGuard,
 } from '../runtime/bot-cover-combat.mjs';
 import {

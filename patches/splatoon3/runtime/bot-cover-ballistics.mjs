@@ -593,7 +593,7 @@ export function resetAntiJitterState(brain) {
 }
 
 export function applyAntiJitterDamping(brain, dt, move, snap, actor, wallAdjusted = false) {
-  if (!brain || !move || !snap?.hasTarget || !(dt > 0)) return false;
+  if (!brain || !move || !snap?.hasTarget || !Number.isFinite(dt) || !(dt > 0)) return false;
 
   let st = brain._jitterState;
   if (!st) {
@@ -602,7 +602,7 @@ export function applyAntiJitterDamping(brain, dt, move, snap, actor, wallAdjuste
 
   st.dwellT += dt;
   const mag = Math.hypot(move.x, move.z);
-  if (!(mag >= 0.05)) {
+  if (!Number.isFinite(mag) || !(mag >= 0.05)) {
     return false;
   }
 

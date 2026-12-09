@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import { adaptBotCoverCombat } from '../bot-cover-combat-adapter.mjs';
 import {
   botCoverUpdatePerception,
+  botCoverTrackedTarget,
   botCoverPostCombat,
   botCoverResetState,
   botCoverSelectRetreat,
@@ -4472,5 +4473,58 @@ test('R34-D1: rankedUpdate invokes engine.rule.botGoal only once per tick in Cla
     assert.equal(botGoalCalls, 1, 'Clam Blitz rankedUpdate must call engine.rule.botGoal only once per tick');
   } finally {
     unwrap();
+  }
+});
+
+test('R35-A1: applyAntiJitterDamping rejects Infinity move components and Infinity dt without NaN poisoning', () => {
+  const actor = makeActor({ id: 1, slot: 0, team: 0, pos: { x: 0, y: 0, z: 0 } });
+  const snap = { hasTarget: true, visible: true, pos: { x: 0, y: 0, z: 10 } };
+  const brain = { a: actor };
+  applyAntiJitterDamping(brain, 1 / 60, { x: 1, y: 0, z: 0 }, snap, actor, false);
+  const resInf = applyAntiJitterDamping(brain, 1 / 60, { x: Infinity, y: 0, z: 0 }, snap, actor, false);
+  assert.equal(resInf, false);
+  assert.equal(Number.isFinite(brain._jitterState.dirX), true);
+  const m2 = { x: -1, y: 0, z: 0 };
+  applyAntiJitterDamping(brain, 1 / 60, m2, snap, actor, false);
+  assert.equal(Number.isFinite(m2.x), true, 'subsequent finite move must not become NaN');
+  assert.equal(Number.isFinite(m2.z), true);
+  const brain2 = { a: actor };
+  assert.equal(applyAntiJitterDamping(brain2, Infinity, { x: 1, y: 0, z: 0 }, snap, actor, false), false);
+  assert.equal(brain2._jitterState, undefined);
+});
+
+test('R35-B1: ranked/bots.mjs preserves exact single-line _nativeTraversalHandled anchor required by native-sturgeon.test.mjs', () => {
+  const src = fs.readFileSync(new URL('../runtime/ranked/bots.mjs', import.meta.url), 'utf8');
+  assert.ok(src.includes('    if (G.level?.native && this._nativeTraversalHandled) return result;\n'));
+});
+
+test('R35-C1/C2: disabling perception flag populates lastSeenPos fallback in botCoverTrackedTarget and clears stale _perception', () => {
+  const prevFlags = globalThis.__INKWAVE_TRACKB_FLAGS;
+  try {
+    const actor = makeActor({ id: 1, slot: 0, team: 0, pos: { x: 0, y: 0, z: 0 }, weapon: { id: 'splattershot', family: 'shooter', range: 12 } });
+    const target = makeActor({ id: 2, slot: 1, team: 1, pos: { x: 25, y: 2, z: -15 } });
+    const G = { physics: { los: () => true, segment: (_a, _b, out) => { out.hit = false; return out; } }, level: { groundHeight: () => 0 } };
+    const brain = { a: actor, target, seeTimer: 2.0, hasLastSeen: true, lastSeenPos: { x: 12, y: 1.5, z: -8 } };
+    globalThis.__INKWAVE_TRACKB_FLAGS = { perception: true };
+    const snapOn = botCoverUpdatePerception(brain, G, actor, 1 / 60);
+    assert.ok(snapOn && brain._perception?.visible === true);
+
+    globalThis.__INKWAVE_TRACKB_FLAGS = { perception: false };
+    brain.seeTimer = 0.5;
+    const snapOff = botCoverUpdatePerception(brain, G, actor, 1 / 60);
+    assert.equal(snapOff, null);
+    assert.equal(brain._perception, null, 'stale _perception must be cleared when perception flag is toggled off');
+
+    const fallback = { pos: { x: 0, y: 0, z: 0, copy(v) { this.x = v.x; this.y = v.y; this.z = v.z; } }, vel: { x: 5, y: 0, z: 5, set(x, y, z) { this.x = x; this.y = y; this.z = z; } }, form: 'squid' };
+    const ghost = botCoverTrackedTarget(brain, fallback);
+    assert.equal(ghost.pos.x, 12);
+    assert.equal(ghost.pos.y, 1.5);
+    assert.equal(ghost.pos.z, -8);
+    assert.equal(ghost.vel.x, 0);
+    assert.equal(ghost.vel.z, 0);
+    assert.equal(ghost.form, 'human');
+  } finally {
+    if (prevFlags === undefined) delete globalThis.__INKWAVE_TRACKB_FLAGS;
+    else globalThis.__INKWAVE_TRACKB_FLAGS = prevFlags;
   }
 });
