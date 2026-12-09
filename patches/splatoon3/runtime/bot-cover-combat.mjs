@@ -37,6 +37,7 @@ const _peekOpts = {
   isTowerRider: false,
   isObjectiveCarrier: false,
   holdHighGround: false,
+  brain: null,
 };
 const _duelOut = {
   duelMaxDist: 16,
@@ -145,7 +146,7 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
   const isSplatanaCharge = Boolean(profile?.family === 'splatana' && wr?.charging);
   const isMagLoaded = Boolean((wr?.catalogState?.rounds ?? 0) > 0 && !wr?.charging && !wr?.streaming);
   const isMagPressed = Boolean(isMagLoaded && (wr?.catalogState?.pressed || actor._prevIntent?.fire));
-  const hasStoredCharge = Boolean(profile?.isChargeWeapon && wr?.catalogState?.stored);
+  const hasStoredCharge = Boolean(profile?.isChargeWeapon && (wr?.catalogState?.stored || wr?.s3Stored));
   const isChargingHold = Boolean((profile?.isChargeWeapon && wr?.charging) || hasStoredCharge || isSplatanaCharge || isBrellaShield || isMagPressed);
   if (isEnabled('perception') && isDirectNonLob && !isChargingHold && it.fire) {
     if (!snap.visible) {
@@ -164,6 +165,7 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
     _peekOpts.holdHighGround = Boolean(brain._terrainHoldHighGround);
     _peekOpts.brain = brain;
     evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile, _peekOpts);
+    _peekOpts.brain = null;
   }
 
   // 3. Event-driven 2-pitch x 4-seg cover bomb (Role 3, lostTimer 0.15..1.25s)

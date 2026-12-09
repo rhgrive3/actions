@@ -2701,14 +2701,7 @@ test('R20-D1: rejected selectPeekEdge is throttled by rejectedPeekCooldown witho
   assert.equal(groundCalls, callsAfterTick1, `subsequent ticks within 0.25s cooldown must not re-run selectPeekEdge (${groundCalls} vs ${callsAfterTick1})`);
 });
 
-test('R21-A1: Charge-Keep catalogState.stored surfacing preserves it.fire=true in botCoverPostCombat and botCoverTailFireGuard', () => {
-  const actor = makeActor({
-    pos: { x: 0, y: 0, z: 0 },
-    hp: 100,
-    ink: 80,
-    weapon: { kind: 'splatling', id: 's3-splatling-nautilus', range: 16, catalogRecord: { sourceActor: 'WeaponSpinnerSerein' } },
-    weaponRunner: { charging: false, streaming: false, charge: 0, catalogState: { stored: { frames: 60, paid: 18, remaining: 1.5 } } },
-  });
+test('R21-A1 / R22-A1: Charge-Keep stored charge (catalogState.stored & legacy s3Stored) preserves it.fire=true across combat/peek/tail guards', () => {
   const G = {
     PLAYER: { hp: 100, inkMax: 100, fallDeathY: -10 },
     level: { blocks: [], groundHeight: () => 0 },
@@ -2720,20 +2713,48 @@ test('R21-A1: Charge-Keep catalogState.stored surfacing preserves it.fire=true i
       los: () => false,
     },
   };
-  const brain = {
-    mode: 'fight',
-    _coverTick: 20,
-    _perception: {
-      hasTarget: true, visible: false, muzzleClear: false, aimRayClipsWall: true,
-      canLobOverCover: false, occluderBlock: -1,
-      pos: { x: 0, y: 0, z: 10 }, lastSeenPos: { x: 0, y: 0, z: 10 }, lastSeenAge: 0.2,
-    },
-  };
-  const it = { fire: true, squid: false, sub: false, jump: false };
-  botCoverPostCombat(brain, G, actor, 1 / 60, makeMove(0, 0, 1), it, 0, 0, false);
-  assert.equal(it.fire, true, 'botCoverPostCombat must preserve it.fire=true while catalogState.stored is surfacing');
-  botCoverTailFireGuard(brain, G, actor, 1 / 60, it, 0, 0, 10);
-  assert.equal(it.fire, true, 'botCoverTailFireGuard must preserve it.fire=true while catalogState.stored is surfacing');
+  const makeSnap = () => ({
+    hasTarget: true, visible: false, muzzleClear: false, aimRayClipsWall: true,
+    canLobOverCover: false, occluderBlock: -1,
+    pos: { x: 0, y: 0, z: 10 }, lastSeenPos: { x: 0, y: 0, z: 10 }, lastSeenAge: 0.2,
+  });
+
+  // 1. Catalog Charge-Keep (Nautilus 47: wr.catalogState.stored)
+  const naut = makeActor({
+    pos: { x: 0, y: 0, z: 0 }, hp: 100, ink: 80,
+    weapon: { kind: 'splatling', id: 's3-splatling-nautilus', range: 16, catalogRecord: { sourceActor: 'WeaponSpinnerSerein' } },
+    weaponRunner: { charging: false, streaming: false, charge: 0, catalogState: { stored: { frames: 60, paid: 18, remaining: 1.5 } } },
+  });
+  const brain1 = { mode: 'fight', _coverTick: 20, _perception: makeSnap() };
+  const it1 = { fire: true, squid: false, sub: false, jump: false };
+  botCoverPostCombat(brain1, G, naut, 1 / 60, makeMove(0, 0, 1), it1, 0, 0, 10, 16, false);
+  assert.equal(it1.fire, true, 'botCoverPostCombat must preserve it.fire=true while catalogState.stored is surfacing');
+  botCoverTailFireGuard(brain1, G, naut, it1, 10, 1 / 60);
+  assert.equal(it1.fire, true, 'botCoverTailFireGuard must preserve it.fire=true while catalogState.stored is surfacing');
+  const it1Peek = { fire: true, squid: false };
+  evaluateCoverPeek({ mode: 'fight' }, G, naut, 1 / 60, makeMove(), it1Peek, makeSnap(), deriveCombatBallistics(naut.weapon), { isRanked: false });
+  assert.equal(it1Peek.fire, true, 'evaluateCoverPeek must preserve it.fire=true while catalogState.stored is active');
+
+  // 2. Legacy Splat Charger Charge-Keep (id: 'charger', wr.s3Stored, wr.catalogState: null)
+  const splatCharger = makeActor({
+    pos: { x: 0, y: 0, z: 0 }, hp: 100, ink: 80,
+    weapon: { kind: 'charger', id: 'charger', range: 20 },
+    weaponRunner: { charging: false, streaming: false, charge: 0, catalogState: null, s3Stored: { remaining: 1.0, fireDelay: 0.15 } },
+  });
+  const brain2 = { mode: 'fight', _coverTick: 21, _perception: makeSnap() };
+  const it2 = { fire: true, squid: false, sub: false, jump: false };
+  botCoverPostCombat(brain2, G, splatCharger, 1 / 60, makeMove(0, 0, 1), it2, 0, 0, 10, 20, false);
+  assert.equal(it2.fire, true, 'botCoverPostCombat must preserve it.fire=true while legacy wr.s3Stored is active');
+  const it2Peek = { fire: true, squid: false };
+  evaluateCoverPeek({ mode: 'fight' }, G, splatCharger, 1 / 60, makeMove(), it2Peek, makeSnap(), deriveCombatBallistics(splatCharger.weapon), { isRanked: false });
+  assert.equal(it2Peek.fire, true, 'evaluateCoverPeek must preserve it.fire=true while legacy wr.s3Stored is active');
+
+  // 3. Negative control: without stored charge (stored: null, s3Stored: null), wall-clipped it.fire is suppressed.
+  naut.weaponRunner.catalogState.stored = null;
+  const brain3 = { mode: 'fight', _coverTick: 22, _perception: makeSnap() };
+  const it3 = { fire: true, squid: false, sub: false, jump: false };
+  botCoverPostCombat(brain3, G, naut, 1 / 60, makeMove(0, 0, 1), it3, 0, 0, 10, 16, false);
+  assert.equal(it3.fire, false, 'negative control: without stored charge, occluded direct-fire it.fire must be suppressed');
 });
 
 test('R21-A2: R-PEN/5H loaded magazine rounds stay in SHOOT after shot 1 and do not trigger false pre-charge HIDE', () => {
@@ -2798,4 +2819,40 @@ test('R21-A2: R-PEN/5H loaded magazine rounds stay in SHOOT after shot 1 and do 
   evaluateCoverPeek(brainHide, G, actor, 1 / 60, makeMove(), itHide, snapOcc, profile, { isRanked: true });
   assert.equal(brainHide._coverState.state, 'PEEK_OUT', 'R-PEN/5H in HIDE with loaded rounds must exit once recovered instead of stalling for maxHold');
   assert.equal(itHide.fire, false, 'R-PEN/5H HIDE->PEEK_OUT with loaded unpressed rounds must not force it.fire=true');
+});
+
+test('R22-C1: SHOOT -> HIDE cover duck sets justTransitioned and is not reversed back into the open by anti-jitter', () => {
+  const actor = makeActor({
+    pos: { x: 2.0, y: 0, z: 2.0 }, hp: 100, ink: 80, groundTeam: 1,
+    weapon: { kind: 'charger', id: 'charger', range: 20 },
+    weaponRunner: { charging: false, streaming: false, charge: 0 },
+  });
+  const profile = deriveCombatBallistics(actor.weapon);
+  const G = { PLAYER: { hp: 100, inkMax: 100, fallDeathY: -10 }, level: { blocks: [], groundHeight: () => 0 } };
+  const snap = {
+    hasTarget: true, visible: true, muzzleClear: true, aimRayClipsWall: false,
+    canLobOverCover: false, occluderBlock: 0,
+    pos: { x: 0, y: 0, z: 12 }, lastSeenPos: { x: 0, y: 0, z: 12 },
+  };
+  const brain = {
+    mode: 'fight',
+    _coverTick: 30,
+    _coverLastX: 2.0,
+    _coverLastZ: 2.0,
+    _perception: snap,
+    _coverState: {
+      state: 'SHOOT', stateT: 0.08, lockT: 0, occluderBlock: 0, edgeSide: 1,
+      hasHide: true, hideX: 0, hideZ: 2.0, hasPeek: true, peekX: 2.0, peekZ: 2.0,
+      prevCharging: true, burstWindow: 0.55,
+    },
+    _jitterState: { hasPrev: true, dirX: 1, dirZ: 0, latSign: -1, dwellT: 0.20 },
+  };
+  const move = makeMove(1, 0, 0);
+  const it = { fire: false, squid: false, jump: false };
+  evaluateCoverPeek(brain, G, actor, 1 / 60, move, it, snap, profile, { isRanked: true });
+  assert.equal(brain._coverState.state, 'HIDE', 'charger releasing shot in SHOOT must transition to HIDE');
+  assert.equal(brain._coverState.justTransitioned, true, 'SHOOT -> HIDE must set justTransitioned even when prevStateT < 0.55');
+  assert.ok(move.x < -0.5, 'HIDE must steer back toward hideX behind cover');
+  botCoverPreTailClearance(brain, G, actor, 1 / 60, move, it, false);
+  assert.ok(move.x < -0.5, `anti-jitter must not reverse SHOOT -> HIDE cover duck back into the open (got move.x=${move.x})`);
 });

@@ -506,7 +506,7 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
   const chargeVal = Number.isFinite(wr?.charge) ? wr.charge : 0;
   const isMagLoaded = Boolean((wr?.catalogState?.rounds ?? 0) > 0 && !charging && !wr?.streaming);
   const isMagPressed = Boolean(isMagLoaded && (wr?.catalogState?.pressed || actor._prevIntent?.fire));
-  const hasStoredCharge = Boolean(isCharge && wr?.catalogState?.stored);
+  const hasStoredCharge = Boolean(isCharge && (wr?.catalogState?.stored || wr?.s3Stored));
   const isSplatanaCharging = Boolean(profile?.family === 'splatana' && charging);
   const chargeProtected = (isCharge && charging) || hasStoredCharge || isSplatanaCharging || isMagPressed;
   const justReleasedCharge = isCharge && !isMagLoaded && st.prevCharging && !charging;
@@ -547,6 +547,7 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
 
   const peekCooldownActive = st.occluderBlock >= 0 && st.occluderBlock === st.failedPeekBlock && (st.failedPeekCooldown || 0) > 0;
   const rejectedCooldownActive = st.occluderBlock >= 0 && st.occluderBlock === st.rejectedPeekBlock && (st.rejectedPeekCooldown || 0) > 0;
+  let flankFlipped = false;
 
   // ---------------- State Transitions & Actions ----------------
   if (st.state === 'OPEN') {
@@ -737,6 +738,7 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
         st.edgeSide = -st.edgeSide;
         if (selectPeekEdge(st, G, actor, threatPos, st.occluderBlock, st.edgeSide, opts)) {
           st.stateT = 0;
+          flankFlipped = true;
           steerToward(move, actor, st.peekX, st.peekZ, 0.20);
           if (it && chargeProtected) it.fire = true;
         } else {
@@ -812,11 +814,11 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
   }
 
   // ---------------- Ranked Duel Lock (strictly bounded) ----------------
-  st.justTransitioned = st.state !== prevState && (
+  st.justTransitioned = flankFlipped || (st.state !== prevState && (
     prevStateT >= 0.55 ||
     (prevState === 'HIDE' && st.state === 'PEEK_OUT') ||
-    (prevState === 'PEEK_OUT' && st.state === 'HIDE')
-  );
+    (prevState === 'SHOOT' && st.state === 'HIDE')
+  ));
   const inCoverTransition = st.state === 'HIDE' || st.state === 'PEEK_OUT';
   if (inCoverTransition) {
     st.lockT += step;
