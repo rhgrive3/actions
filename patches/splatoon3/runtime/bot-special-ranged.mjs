@@ -230,7 +230,7 @@ function rememberVisible(c) {
 }
 function recentLockPoint(c, maxAge = .8) {
   const s=rangedSeen.get(c.actor);
-  return s&&s.life===c.actor.netLife&&s.age<=maxAge&&s.target?.alive&&s.target.team!==c.actor.team?s.point:null;
+  return s&&s.life===c.actor.netLife&&s.age<=maxAge&&s.target&&s.target.team!==c.actor.team?s.point:null;
 }
 function bombThreat(c) {
   for(const bomb of c.world?.projectiles?.bombs||[]){
