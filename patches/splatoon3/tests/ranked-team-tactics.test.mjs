@@ -586,3 +586,62 @@ test('R1 regression: Rainmaker enemyWinningBarrier evacuates bots inside blast r
   assert.equal(rInsideRoller.duelMaxDist, 0, 'roller inside 7m blast radius must evacuate');
   assert.equal(rOutsideCharger.goal.action, 'barrier', 'charger safely outside 8.2m can keep shooting barrier');
 });
+
+test('R2 regression: Clams Power Clam carrier holds carry during pendingBreak and defenders hold own basket during own pendingBreak', () => {
+  const nav = makeNav();
+  const team0 = [
+    makeActor('t0_0', 0, 0, { kind: 'shooter', range: 12 }, [0, 0, 10]),
+    makeActor('t0_1', 0, 1, { kind: 'shooter', range: 12 }, [0, 0, -10]),
+    makeActor('t0_2', 0, 2, { kind: 'roller', range: 6 }, [-4, 0, 0]),
+    makeActor('t0_3', 0, 3, { kind: 'charger', rangeMax: 24 }, [4, 0, -14]),
+  ];
+  const G = { actors: [...team0], nav, time: 20.0 };
+  const engine = {
+    mode: 'clams',
+    elapsed: 20.0,
+    counts: [100, 100],
+    overtime: false,
+    stage: { clams: { goals: [[0, 0, 18], [0, 0, -18]] } },
+    rule: {
+      state: {
+        baskets: [
+          { barrierOpen: false, pendingBreak: { remaining: 0.8 }, tucked: false, cooldown: 0, goal: [0, 0, 18] },
+          { barrierOpen: false, pendingBreak: { remaining: 0.8 }, tucked: false, cooldown: 0, goal: [0, 0, -18] },
+        ],
+        inventories: {
+          t0_0: { team: 0, small: 0, power: true },
+          t0_1: { team: 0, small: 2, power: false },
+          t0_2: { team: 0, small: 1, power: false },
+          t0_3: { team: 0, small: 0, power: false },
+        },
+        clams: [{ id: 'c1', kind: 'small', grounded: true, pos: [6, 0, 4] }],
+      },
+    },
+  };
+  const frame = { actors: G.actors.map(a => ({ id: a.nid, team: a.team, alive: a.alive, pos: [a.pos.x, a.pos.y, a.pos.z] })) };
+  const rCarrier = resolveRankedTeamGoal(makeBrain(team0[0]), null, engine, frame, G);
+  assert.equal(rCarrier.goal.action, 'carry', 'second Power Clam carrier must wait in carry while attack basket is pendingBreak');
+  const rAnchor = resolveRankedTeamGoal(makeBrain(team0[3]), null, engine, frame, G);
+  assert.equal(rAnchor.role, ROLES.ANCHOR_DEFEND);
+  assert.equal(rAnchor.goal.action, 'defend', 'anchor must stay on own basket defense during own pendingBreak');
+});
+
+test('R2 regression: revalidateClamPassGoal falls back when passer has 0 small clams left', () => {
+  const passer = makeActor('t0_0', 0, 0, { kind: 'shooter', range: 12 }, [0, 0, 0]);
+  const recipient = makeActor('t0_1', 0, 1, { kind: 'shooter', range: 12 }, [5, 0, 0]);
+  const G = { actors: [passer, recipient] };
+  const engine = {
+    rule: {
+      state: {
+        inventories: {
+          t0_0: { team: 0, small: 0, power: false },
+          t0_1: { team: 0, small: 6, power: false },
+        },
+        clams: [{ id: 'c1', kind: 'small', grounded: true, pos: [2, 0, 3] }],
+      },
+    },
+  };
+  const out = revalidateClamPassGoal(passer, { pos: [5, 0, 0], action: 'throw', pass: true, passTo: 't0_1' }, null, engine, G);
+  assert.equal(out.action, 'collect', '0-clam passer must not keep pass throw goal');
+  assert.ok(!out.pass);
+});

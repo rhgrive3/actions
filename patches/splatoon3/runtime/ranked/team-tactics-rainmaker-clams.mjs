@@ -596,13 +596,16 @@ export function revalidateClamPassGoal(actor, goal, baseGoal, engine, G) {
       ? actorId(a) === String(goal.passTo)
       : (passPoint && pos3(a.pos) && distXZ(pos3(a.pos), passPoint) < 0.01)
   ));
-  const inv = recipient && engine?.rule?.state?.inventories?.[actorId(recipient)];
+  const inventories = engine?.rule?.state?.inventories;
+  const selfInv = inventories?.[actorId(actor)];
+  const inv = recipient && inventories?.[actorId(recipient)];
   const v = recipient?.vel;
   const vx = v?.x ?? v?.[0], vz = v?.z ?? v?.[2];
   const rPos = pos3(recipient?.pos);
   const aPos = pos3(actor?.pos);
   const dist = (rPos && aPos) ? distXZ(aPos, rPos) : Infinity;
-  if (!recipient || recipient === actor || !inv || inv.power || inv.small < 6 || inv.small > 7 ||
+  if (!selfInv || selfInv.power || finite(selfInv.small, 0) < 1 ||
+      !recipient || recipient === actor || !inv || inv.power || inv.small < 6 || inv.small > 7 ||
       !Number.isFinite(vx) || !Number.isFinite(vz) || Math.hypot(vx, vz) > 0.6 || dist < 3 || dist > 10) {
     if (baseGoal && !baseGoal.pass) return baseGoal;
     // Safe fallback instead of null when baseGoal is also a pass: move toward nearest grounded clam.
@@ -671,7 +674,7 @@ export function getClamsPlan(ctx) {
   const enemyOpen = !!attackBasket.barrierOpen && !attackBasket.tucked;
   const enemyBreaking = !!attackBasket.pendingBreak;
   const enemyTucked = !!attackBasket.tucked || finite(attackBasket.cooldown, 0) > 0;
-  const ownGoalThreatened = !!ownBasket.barrierOpen;
+  const ownGoalThreatened = !!ownBasket.barrierOpen || !!ownBasket.pendingBreak;
 
   const enemyPowerThreat = findPublicEnemyPowerThreat(state, frame, enemyTeam, defendGoal);
   const needDefense = ownGoalThreatened || !!enemyPowerThreat;
@@ -784,6 +787,14 @@ export function getClamsPlan(ctx) {
             || attackGoal);
           return {
             goal: { pos: holdPos, action: 'carry', aim: attackGoal.slice() },
+            duelMaxDist: 12,
+            suppressAdvanceDuel: false,
+          };
+        }
+        // Wait out the 1.2s pendingBreak drill so a second Power Clam does not reflect off the drilling barrier.
+        if (enemyBreaking && !enemyOpen) {
+          return {
+            goal: { pos: attackGoal.slice(), action: 'carry', aim: attackGoal.slice() },
             duelMaxDist: 12,
             suppressAdvanceDuel: false,
           };
