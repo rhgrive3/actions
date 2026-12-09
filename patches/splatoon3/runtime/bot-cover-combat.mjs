@@ -134,7 +134,8 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
   // 1b. Exact firing-tick muzzle wall-clip gate for direct-fire weapons (shooter/dualies/splatling-streaming)
   const wr = actor.weaponRunner;
   const isDirectNonLob = Boolean(profile && !profile.isLobCapable && profile.ballisticKind !== 'lob' && profile.ballisticKind !== 'airburst');
-  const isBrellaShield = Boolean(profile?.family === 'brella' && (wr?.catalogState?.canopy?.open || wr?.catalogState?.canopy?.preparing || wr?.catalogState?.canopyOpen || wr?.catalogState?.pending));
+  const isBrellaContinuous = Boolean(wr?.catalogState?.canopy?.continuous || actor.weapon?.catalogRecord?.parameters?.WeaponParam?.CanopyContinuous);
+  const isBrellaShield = Boolean(profile?.family === 'brella' && !isBrellaContinuous && (wr?.catalogState?.canopy?.open || wr?.catalogState?.canopy?.preparing || wr?.catalogState?.canopyOpen || wr?.catalogState?.pending));
   const isSplatanaCharge = Boolean(profile?.family === 'splatana' && wr?.charging);
   const isChargingHold = Boolean((profile?.isChargeWeapon && wr?.charging) || isSplatanaCharge || isBrellaShield);
   if (isEnabled('perception') && isDirectNonLob && !isChargingHold && it.fire) {
@@ -182,11 +183,11 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
       it.fire = true;
       brain._chargeHoldWallT = (brain._chargeHoldWallT || 0) + (Number.isFinite(dt) && dt > 0 ? dt : (1 / 60));
     } else {
-      if (wr?.charging && actor.groundTeam !== 2 && !actor.ground?.grate && !isTowerRider) {
+      if (wr?.charging) {
         it.squid = true;
       }
       it.fire = false;
-      if (!wr?.charging) brain._chargeHoldWallT = 0;
+      brain._chargeHoldWallT = 0;
     }
   } else if (profile?.isLobCapable && (!wr?.charging || snap.muzzleClear !== false || snap.canLobOverCover || brain.mode !== 'fight')) {
     brain._chargeHoldWallT = 0;
@@ -304,7 +305,8 @@ export function botCoverTailFireGuard(brain, G, actor, it, aimDist, dt = 1 / 60)
 
   const wr = actor.weaponRunner;
   // Protect active Brella canopy shield deployment
-  if (profile.family === 'brella' && (wr?.catalogState?.canopy?.open || wr?.catalogState?.canopy?.preparing || wr?.catalogState?.canopyOpen || wr?.catalogState?.pending)) return;
+  const isBrellaContinuousTail = Boolean(wr?.catalogState?.canopy?.continuous || actor.weapon?.catalogRecord?.parameters?.WeaponParam?.CanopyContinuous);
+  if (profile.family === 'brella' && !isBrellaContinuousTail && (wr?.catalogState?.canopy?.open || wr?.catalogState?.canopy?.preparing || wr?.catalogState?.canopyOpen || wr?.catalogState?.pending)) return;
 
   // Combat paint intent (path-making / enemy-ink foot-paint / buzzer-beater from botApplyTurfCombatPaint):
   // allow floor painting even when target is occluded, blocking only close vertical wall slams (<1.35m).
@@ -350,10 +352,16 @@ export function botCoverTailFireGuard(brain, G, actor, it, aimDist, dt = 1 / 60)
       return;
     }
     brain._splatlingWallClipT = 0;
-    if (!it.fire && wr?.charging && (wr.charge ?? 0) >= 0.45 && (brain._chargeHoldWallT ?? 0) < 0.45) {
+    if (!it.fire && wr?.charging && (wr.charge ?? 0) > 0) {
       if ((!isRankedMode && !snap.visible) || checkLiveMuzzleWallClip(G, actor, brain, actor.weapon, guardDist, wallClipSnap, false, isRankedObjFire)) {
-        it.fire = true; // hold charge instead of firing into wall
-        brain._chargeHoldWallT = (brain._chargeHoldWallT || 0) + stepDt;
+        if ((brain._chargeHoldWallT ?? 0) < 0.45) {
+          it.fire = true; // hold charge instead of firing into wall
+          brain._chargeHoldWallT = (brain._chargeHoldWallT || 0) + stepDt;
+        } else {
+          it.squid = true; // cancel held charge into squid form on timeout
+          it.fire = false;
+          brain._chargeHoldWallT = 0;
+        }
       } else {
         brain._chargeHoldWallT = 0;
       }

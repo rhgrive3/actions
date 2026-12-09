@@ -140,6 +140,7 @@ function isSlideDirSafe(brain, G, px, py, pz, dx, dz) {
  */
 export function evaluateElevationPosture(brain, G, actor, snap, move, dist, effectiveRange, dt, isTowerRider = false) {
   if (!brain || !actor?.pos || !move) return false;
+  brain._terrainLedgeClamped = false;
   if (isTowerRider === true || actor.alive === false || snap?.hasTarget === false) {
     brain._terrainHoldHighGround = false;
     brain._terrainLipClipT = 0;
@@ -495,7 +496,7 @@ export function selectTacticalRetreatGoal(brain, G, actor, snap, outPos) {
       const nid = G.nav.nearest(_vA.set(cx, cy, cz), 0.5);
       if (nid < 0) continue;
       const nn = G.nav.nodes?.[nid];
-      if (nn && Math.hypot(nn.x - cx, nn.z - cz) > 2.2) continue;
+      if (nn && (Math.hypot(nn.x - cx, nn.z - cz) > 2.2 || Math.abs(nn.y - cy) > 0.8)) continue;
       if (canPath && startId >= 0 && !G.nav.path(startId, nid, actor.team)) continue;
     }
     bestX = cx;

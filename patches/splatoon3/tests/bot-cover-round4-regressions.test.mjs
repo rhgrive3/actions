@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { adaptBotCoverCombat } from '../bot-cover-combat-adapter.mjs';
 import {
+  botCoverUpdatePerception,
   botCoverPostCombat,
   botCoverResetState,
   botCoverSelectRetreat,
@@ -1135,4 +1136,188 @@ test('R12-B1.2: Clam Blitz carrier (mode=ranked, _rankedAction=carry) Layer-2 fl
   const itClose = { fire: true, squid: false };
   botCoverTailFireGuard(brain, GCloseWall, clamActor, itClose, 10, 1 / 60);
   assert.equal(itClose.fire, false, 'Close vertical wall (<1.35m) must still block Clam carrier fire');
+});
+
+test('R13-A1: Undercover Brella (continuous: true) with open canopy is still blocked by wall-clip guards', () => {
+  const ucActor = makeActor({
+    pos: { x: 0, y: 0, z: 0 },
+    team: 0,
+    weapon: { id: 's3-brella-undercover', kind: 'brella', behaviorKind: 'brella', range: 11, catalogRecord: { family: 'brella', parameters: { WeaponParam: { CanopyContinuous: true } } } },
+    weaponRunner: { charging: false, streaming: false, catalogState: { canopy: { open: true, continuous: true } } },
+  });
+  const GWall = {
+    physics: {
+      segment(_a, _b, out) {
+        if (!out) return { hit: true, dist: 0.7, block: 5, normal: { x: 0, y: 0, z: -1 }, point: { x: 0, y: 1.0, z: 0.7 } };
+        out.hit = true; out.dist = 0.7; out.block = 5; out.normal.set(0, 0, -1); out.point.set(0, 1.0, 0.7);
+        return out;
+      },
+    },
+  };
+  const enemy = makeActor({ pos: { x: 0, y: 0, z: 8 }, team: 1 });
+  const brain = {
+    mode: 'fight',
+    target: enemy,
+    seeTimer: 1.2,
+    _perception: { hasTarget: true, visible: true, muzzleClear: false, dist: 8, pos: enemy.pos, lastSeenPos: enemy.pos },
+  };
+  const it1 = { fire: true, squid: false };
+  botCoverPostCombat(brain, GWall, ucActor, 1 / 60, { x: 0, y: 0, z: 0 }, it1, 0, 0, 8, 11, false);
+  assert.equal(it1.fire, false, 'Undercover Brella with continuous open canopy must be blocked by post-combat wall-clip guard');
+
+  const it2 = { fire: true, squid: false };
+  botCoverTailFireGuard(brain, GWall, ucActor, it2, 8, 1 / 60);
+  assert.equal(it2.fire, false, 'Undercover Brella with continuous open canopy must be blocked by tail fire guard');
+});
+
+test('R13-A2: botCoverTailFireGuard holds partial charge (<0.45) and cancels into squid form on 0.45s wall-hold timeout', () => {
+  const chargerActor = makeActor({
+    pos: { x: 0, y: 0, z: 0 },
+    team: 0,
+    weapon: { id: 's3-charger-normal', kind: 'charger', behaviorKind: 'charger', range: 22, chargeDurationSec: 1.0 },
+    weaponRunner: { charging: true, charge: 0.25, streaming: false, rolling: false },
+  });
+  const GWall = {
+    physics: {
+      segment(_a, _b, out) {
+        if (!out) return { hit: true, dist: 0.7, block: 5, normal: { x: 0, y: 0, z: -1 }, point: { x: 0, y: 1.0, z: 0.7 } };
+        out.hit = true; out.dist = 0.7; out.block = 5; out.normal.set(0, 0, -1); out.point.set(0, 1.0, 0.7);
+        return out;
+      },
+    },
+  };
+  const enemy = makeActor({ pos: { x: 0, y: 0, z: 10 }, team: 1 });
+  const brain = {
+    mode: 'fight',
+    target: enemy,
+    seeTimer: 1.2,
+    _chargeHoldWallT: 0,
+    _perception: { hasTarget: true, visible: true, muzzleClear: false, dist: 10, pos: enemy.pos, lastSeenPos: enemy.pos },
+  };
+  // Partial charge (<0.45) with !it.fire must hold it.fire=true instead of releasing into wall
+  const itPartial = { fire: false, squid: false };
+  botCoverTailFireGuard(brain, GWall, chargerActor, itPartial, 10, 1 / 60);
+  assert.equal(itPartial.fire, true, 'partial charge <0.45 must be held instead of released into wall');
+
+  // After 0.45s timeout, must cancel into squid form (it.squid=true, it.fire=false)
+  brain._chargeHoldWallT = 0.46;
+  const itTimeout = { fire: false, squid: false };
+  botCoverTailFireGuard(brain, GWall, chargerActor, itTimeout, 10, 1 / 60);
+  assert.equal(itTimeout.squid, true, '0.45s timeout must cancel charge into squid form');
+  assert.equal(itTimeout.fire, false, '0.45s timeout must not leave fire=true');
+  assert.equal(brain._chargeHoldWallT, 0);
+});
+
+test('R13-A3: Stringer (isLobCapable) on Tower/enemy ink cancels charge into squid form on 0.45s wall-hold timeout', () => {
+  const stringerActor = makeActor({
+    pos: { x: 0, y: 2.0, z: 0 },
+    team: 0,
+    groundTeam: 2,
+    ground: { hit: true, block: 10, grate: true },
+    weapon: { id: 's3-stringer-short', kind: 'stringer', behaviorKind: 'stringer', range: 14, lob: true },
+    weaponRunner: { charging: true, charge: 0.7, streaming: false, rolling: false },
+  });
+  const GWall = {
+    match: { rankedWorld: { towerBlockId: 10, towerPoleBlockId: 11 } },
+    level: { groundHeight: () => 0, fallDeathY: -10, blocks: { 10: { id: 10 }, 25: { id: 25 } } },
+    physics: {
+      los: () => false,
+      segment(_a, _b, out) {
+        if (!out) return { hit: true, dist: 0.6, block: 25, normal: { x: 0, y: 0, z: -1 }, point: { x: 0, y: 6.0, z: 0.6 } };
+        out.hit = true; out.dist = 0.6; out.block = 25; out.normal.set(0, 0, -1); out.point.set(0, 6.0, 0.6);
+        return out;
+      },
+      bodyFits: () => true,
+    },
+    paint: { regionStats: () => ({ n: 1, own: 1, empty: 0, enemy: 0 }) },
+  };
+  const enemy = makeActor({ pos: { x: 0, y: 2.0, z: 8 }, team: 1 });
+  const brain = {
+    mode: 'fight',
+    target: enemy,
+    seeTimer: 1.2,
+    _chargeHoldWallT: 0.46,
+    _perception: { hasTarget: true, visible: true, muzzleClear: false, canLobOverCover: false, occluderBlock: 25, dist: 8, pos: enemy.pos, lastSeenPos: enemy.pos },
+  };
+  const it = { fire: true, squid: false };
+  botCoverPostCombat(brain, GWall, stringerActor, 1 / 60, { x: 0, y: 0, z: 0 }, it, 0, 0, 8, 14, true);
+  assert.equal(it.squid, true, 'Stringer on enemy ink/grate/tower must cancel charge into squid form on timeout');
+  assert.equal(it.fire, false);
+});
+
+test('R13-B1: updatePerceptionSnapshot bypasses towerPoleBlock for visible Tower rider while detecting stage wall behind pole', () => {
+  const towerActor = makeActor({
+    pos: { x: 0, y: 2.0, z: 0 },
+    team: 0,
+    ground: { hit: true, block: 10 },
+    weapon: { id: 's3-charger-normal', kind: 'charger', behaviorKind: 'charger', range: 22 },
+  });
+  const enemy = makeActor({ pos: { x: 0, y: 2.0, z: 10 }, team: 1 });
+  // Segment hits pole at z=0.4, then clear past z=0.42
+  const GPoleOnly = {
+    match: { rankedWorld: { towerBlockId: 10, towerPoleBlockId: 11 } },
+    level: { blocks: { 10: { id: 10, tag: 'ranked-tower' }, 11: { id: 11, tag: 'ranked-tower-pole' } } },
+    physics: {
+      segment(a, _b, out) {
+        const hitPole = a.z < 0.35;
+        if (!out) return hitPole ? { hit: true, dist: 0.4, block: 11, normal: { x: 0, y: 0, z: -1 }, point: { x: 0, y: 2.9, z: 0.4 } } : { hit: false };
+        out.hit = hitPole;
+        out.dist = hitPole ? 0.4 : Infinity;
+        out.block = hitPole ? 11 : -1;
+        if (hitPole) out.normal.set(0, 0, -1);
+        return out;
+      },
+    },
+  };
+  const brain = { mode: 'fight', target: enemy, seeTimer: 1.5, _coverTick: 0 };
+  const snap1 = botCoverUpdatePerception(brain, GPoleOnly, towerActor, 1 / 60);
+  assert.equal(snap1.muzzleClear, true, 'updatePerceptionSnapshot must treat towerPoleBlock as transparent for visible tower rider');
+  assert.equal(snap1.aimRayClipsWall, false);
+
+  // Pole at z=0.4 followed by real stage wall (block 25) at z=3.0
+  const GPoleThenWall = {
+    ...GPoleOnly,
+    level: { blocks: { ...GPoleOnly.level.blocks, 25: { id: 25, tag: 'stage-wall' } } },
+    physics: {
+      segment(a, _b, out) {
+        if (a.z < 0.35) {
+          out.hit = true; out.dist = 0.4; out.block = 11; out.normal.set(0, 0, -1);
+          return out;
+        }
+        out.hit = true; out.dist = 2.5; out.block = 25; out.normal.set(0, 0, -1);
+        return out;
+      },
+    },
+  };
+  const brain2 = { mode: 'fight', target: enemy, seeTimer: 1.5, _coverTick: 0 };
+  const snap2 = botCoverUpdatePerception(brain2, GPoleThenWall, towerActor, 1 / 60);
+  assert.equal(snap2.muzzleClear, false, 'stage wall behind towerPoleBlock must still be detected by updatePerceptionSnapshot');
+  assert.equal(snap2.occluderBlock, 25);
+});
+
+test('R13-C1: evaluateElevationPosture clears _terrainLedgeClamped on early return and selectTacticalRetreatGoal rejects wrong-floor nearest nav nodes', () => {
+  const actor = makeActor({ pos: { x: 0, y: 5.0, z: 0 }, alive: false });
+  const brain = { _terrainLedgeClamped: true };
+  evaluateElevationPosture(brain, {}, actor, { hasTarget: false }, makeMove(0, 0, 0), 10, 22, 1 / 60);
+  assert.equal(brain._terrainLedgeClamped, false, 'early return in evaluateElevationPosture must clear _terrainLedgeClamped');
+
+  // selectTacticalRetreatGoal must reject lower-floor nav node (y=0 vs cy=5.0)
+  const GStacked = {
+    level: { groundHeight: () => 5.0, fallDeathY: -10 },
+    physics: { los: () => false, bodyFits: () => true, raycast: () => null },
+    nav: {
+      nodes: [{ x: 0, y: 5.0, z: 0 }, { x: -3.0, y: 0.0, z: 0 }],
+      nearest(p) { return p.x < -1 ? 1 : 0; },
+      path() { return [0, 1]; },
+    },
+  };
+  const retActor = makeActor({ pos: { x: 0, y: 5.0, z: 0 }, alive: true });
+  const retBrain = {
+    strafe: 1,
+    _wet: () => false,
+    _perception: { hasTarget: true, visible: true, pos: { x: 8, y: 5.0, z: 0 }, lastSeenPos: { x: 8, y: 5.0, z: 0 } },
+  };
+  const out = { x: 0, y: 0, z: 0, set(x, y, z) { this.x = x; this.y = y; this.z = z; return this; } };
+  const ok = selectTacticalRetreatGoal(retBrain, GStacked, retActor, retBrain._perception, out);
+  assert.equal(ok, false, 'selectTacticalRetreatGoal must reject stacked lower-floor nav node (|nn.y - cy| > 0.8)');
 });

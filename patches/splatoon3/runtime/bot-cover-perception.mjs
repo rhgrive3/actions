@@ -394,12 +394,7 @@ export function updatePerceptionSnapshot(brain, G, actor, dt, weapon) {
   const tdz = _targetAim.z - _muzzle.z;
   const targetRayLen = Math.hypot(tdx, tdy, tdz);
 
-  _hit.hit = false;
-  _hit.dist = Infinity;
-  _hit.block = -1;
-  _hit.normal.set(0, 0, 0);
-
-  const res = physics.segment(_muzzle, _targetAim, _hit, true) || _hit;
+  const res = segmentBypassTowerPole(G, actor, brain, visible, _muzzle, _targetAim, _hit, targetRayLen);
   const hitWall = Boolean(res.hit && Number.isFinite(res.dist) && res.dist < targetRayLen - 0.08);
 
   if (hitWall) {
@@ -455,11 +450,7 @@ export function updatePerceptionSnapshot(brain, G, actor, dt, weapon) {
         } else {
           // Aim ray diverges from target ray: probe short 3.5m segment along actual aimDir
           _aimEnd.set(_muzzle.x + ax * clipMax, _muzzle.y + ay * clipMax, _muzzle.z + az * clipMax);
-          _hit.hit = false;
-          _hit.dist = Infinity;
-          _hit.block = -1;
-          _hit.normal.set(0, 0, 0);
-          const aimRes = physics.segment(_muzzle, _aimEnd, _hit, true) || _hit;
+          const aimRes = segmentBypassTowerPole(G, actor, brain, visible, _muzzle, _aimEnd, _hit, clipMax);
           clipsWall = Boolean(
             aimRes.hit &&
             Number.isFinite(aimRes.dist) &&
@@ -554,6 +545,7 @@ export function buildTrackedGhost(brain, out) {
 
 const _liveMuzzle = makeVec3();
 const _liveEnd = makeVec3();
+const _poleStart = makeVec3();
 const _liveHit = {
   hit: false,
   dist: 0,
@@ -570,6 +562,58 @@ const _liveHit = {
  * Runs ONLY when a direct-fire bot actually intends to shoot (it.fire === true),
  * preventing both noLos wall-shooting and corner-clipping with ~0.004 ms/tick total cost.
  */
+
+
+function segmentBypassTowerPole(G, actor, brain, isVisible, start, end, outHit, totalLen) {
+  const physics = G.physics;
+  outHit.hit = false;
+  outHit.dist = Infinity;
+  outHit.block = -1;
+  outHit.normal.set(0, 0, 0);
+  if (outHit.point) outHit.point.set(0, 0, 0);
+  let res = physics.segment(start, end, outHit, true) || outHit;
+  if (!isVisible || !res.hit || !Number.isFinite(res.dist) || res.dist >= totalLen - 0.05) return res;
+  if (!resolveTowerRider(G, actor, brain, false) || !isTowerPoleBlock(G, res.block)) return res;
+
+  const dx = end.x - start.x;
+  const dy = end.y - start.y;
+  const dz = end.z - start.z;
+  const len = Math.hypot(dx, dy, dz);
+  if (len <= 1e-4) return res;
+  const invLen = 1 / len;
+  let walked = 0;
+  for (let step = 0; step < 2; step++) {
+    const adv = res.dist + 0.02;
+    walked += adv;
+    if (walked >= len - 0.05) {
+      outHit.hit = false;
+      outHit.dist = Infinity;
+      outHit.block = -1;
+      outHit.normal.set(0, 0, 0);
+      if (outHit.point) outHit.point.set(0, 0, 0);
+      return outHit;
+    }
+    _poleStart.set(start.x + dx * invLen * walked, start.y + dy * invLen * walked, start.z + dz * invLen * walked);
+    outHit.hit = false;
+    outHit.dist = Infinity;
+    outHit.block = -1;
+    outHit.normal.set(0, 0, 0);
+    if (outHit.point) outHit.point.set(0, 0, 0);
+    res = physics.segment(_poleStart, end, outHit, true) || outHit;
+    if (!res.hit || !Number.isFinite(res.dist)) return res;
+    res.dist += walked;
+    if (!isTowerPoleBlock(G, res.block)) return res;
+  }
+  if (res.hit && isTowerPoleBlock(G, res.block)) {
+    outHit.hit = false;
+    outHit.dist = Infinity;
+    outHit.block = -1;
+    outHit.normal.set(0, 0, 0);
+    if (outHit.point) outHit.point.set(0, 0, 0);
+    return outHit;
+  }
+  return res;
+}
 
 export function resolveTowerRider(G, actor, brain, explicit = false) {
   if (explicit === true || actor?._rankedOnTower || brain?._rankedTowerRider) return true;
@@ -605,18 +649,9 @@ export function checkLiveMuzzleWallClip(G, actor, brain, weapon, distToTarget, s
     _liveMuzzle.z + Math.cos(aimYaw) * cp * checkDist,
   );
 
-  _liveHit.hit = false;
-  _liveHit.dist = Infinity;
-  _liveHit.block = -1;
-  _liveHit.normal.set(0, 0, 0);
-  _liveHit.point.set(0, 0, 0);
-
-  const res = physics.segment(_liveMuzzle, _liveEnd, _liveHit, true) || _liveHit;
-  if (!res.hit || !Number.isFinite(res.dist) || res.dist >= checkDist - 0.05) return false;
   const isVisible = Boolean(snap ? snap.visible : brain?._perception?.visible);
-  if (isVisible && resolveTowerRider(G, actor, brain, false) && isTowerPoleBlock(G, res.block)) {
-    return false;
-  }
+  const res = segmentBypassTowerPole(G, actor, brain, isVisible, _liveMuzzle, _liveEnd, _liveHit, checkDist);
+  if (!res.hit || !Number.isFinite(res.dist) || res.dist >= checkDist - 0.05) return false;
 
   const ny = isFiniteVec(res.normal) ? Math.abs(res.normal.y) : 0;
   const floorRefY = isFiniteVec(snap?.pos) ? Math.min(actor.pos.y, snap.pos.y) : actor.pos.y;

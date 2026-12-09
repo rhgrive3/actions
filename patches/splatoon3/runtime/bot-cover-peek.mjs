@@ -125,6 +125,7 @@ export function scoreCoverSpot(G, actor, threatPos, px, py, pz, isHide, edgeDama
 
   // 1. Ground support & edge-drop rejection (endpoint + midpoint).
   let gy = py;
+  let my = gy;
   if (level && typeof level.groundHeight === 'function') {
     gy = level.groundHeight(px, pz, py + 0.6);
     if (!Number.isFinite(gy) || gy === -Infinity || gy < fdy || Math.abs(gy - py) > maxDy) {
@@ -132,7 +133,7 @@ export function scoreCoverSpot(G, actor, threatPos, px, py, pz, isHide, edgeDama
     }
     const mx = (actor.pos.x + px) * 0.5;
     const mz = (actor.pos.z + pz) * 0.5;
-    const my = level.groundHeight(mx, mz, Math.max(py, gy) + 0.6);
+    my = level.groundHeight(mx, mz, Math.max(py, gy) + 0.6);
     if (!Number.isFinite(my) || my === -Infinity || my < fdy || Math.abs(my - py) > maxDy + 0.35) {
       return -Infinity;
     }
@@ -144,7 +145,7 @@ export function scoreCoverSpot(G, actor, threatPos, px, py, pz, isHide, edgeDama
     const mz = (actor.pos.z + pz) * 0.5;
     if (
       brain._wet(px, pz, gy) ||
-      brain._wet(mx, mz, gy) ||
+      brain._wet(mx, mz, my) ||
       brain._wet(px + 0.85, pz, gy) ||
       brain._wet(px - 0.85, pz, gy) ||
       brain._wet(px, pz + 0.85, gy) ||
@@ -491,7 +492,8 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
   const dyThreat = threatPos.y - actor.pos.y;
   const sameFloorCqb = dist < 5.0 && Math.abs(dyThreat) < 0.85;
   const effRange = Number.isFinite(profile?.effectiveRange) && profile.effectiveRange > 0 ? profile.effectiveRange : 14;
-  const isBrellaShield = Boolean(profile?.family === 'brella' && (wr?.catalogState?.canopy?.open || wr?.catalogState?.canopy?.preparing || wr?.catalogState?.canopyOpen || wr?.catalogState?.pending));
+  const isBrellaContinuous = Boolean(wr?.catalogState?.canopy?.continuous || actor.weapon?.catalogRecord?.parameters?.WeaponParam?.CanopyContinuous);
+  const isBrellaShield = Boolean(profile?.family === 'brella' && !isBrellaContinuous && (wr?.catalogState?.canopy?.open || wr?.catalogState?.canopy?.preparing || wr?.catalogState?.canopyOpen || wr?.catalogState?.pending));
   if (isBrellaShield || (st.state === 'OPEN' && dist > effRange * 1.08)) {
     if (st.state !== 'OPEN') resetToOpen(st);
     return st;
