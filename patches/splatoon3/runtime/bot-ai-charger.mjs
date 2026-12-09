@@ -1538,7 +1538,8 @@ export function applyChargerTurfPaint(brain, G, actor, dt, move, wantMove, baseY
       ? brain._pencilYaws[qIdx]
       : brain._chargerTargetYaw;
     // Allow immediate firing of already-paid rounds even if turf latch briefly flips
-    const canFireLoaded = pitchReady && (wantPaintNow || hasRealPaintGrid || (safeInk <= 0.10 && brain._turfPaintLatch !== false && (brain.paintPause || 0) <= 0));
+    const paintIntent = wantPaintNow || hasRealPaintGrid || (safeInk <= 0.10 && brain._turfPaintLatch !== false && (brain.paintPause || 0) <= 0);
+    const canFireLoaded = pitchReady && paintIntent;
     const cdReady = (wr?.cooldown || 0) <= 1e-6;
     // G1 (PR #2099 external review): after a lane skip, the aim spring has not yet
     // turned to the new lane when this same tick presses fire, so the 5-shell fan
@@ -1554,6 +1555,12 @@ export function applyChargerTurfPaint(brain, G, actor, dt, move, wantMove, baseY
     if (holdActive) brain._pencilAimHoldT = (brain._pencilAimHoldT || 0) + dt;
     const holdWait = holdActive && holdErr > 0.05 && (brain._pencilAimHoldT || 0) <= 0.35;
     const holdRelease = holdActive && !holdWait && canFireLoaded && cdReady && actor._prevIntent?.fire;
+    // HeyDeer 4858843991: once the trigger is latched for the switched lane, a
+    // pitchReady flicker must NOT release it (the runner fires the loaded rounds
+    // on release, mid-turn). Keep holding while paint intent lasts (bounded by
+    // the same 0.35 s), independent of pitchReady; only the pulse path above
+    // (which requires pitchReady) actually discharges.
+    const holdLatch = holdActive && (brain._pencilAimHoldT || 0) <= 0.35 && cdReady && paintIntent;
     const pulseReady = canFireLoaded && cdReady && readyPress(actor);
     if ((pulseReady && !holdWait) || holdRelease) {
       it.fire = true;
@@ -1574,16 +1581,17 @@ export function applyChargerTurfPaint(brain, G, actor, dt, move, wantMove, baseY
       } else if (ctx?.suppressStrafe && ctx) {
         ctx.strafeHandled = true;
       }
-    } else if (holdWait && canFireLoaded && cdReady) {
-      // Aim still turning toward the switched lane: keep the trigger held (no fire
-      // yet — release happens on the holdRelease tick above through the pulse path).
+    } else if (holdLatch) {
+      // Aim still turning toward the switched lane (or pitch not yet ready):
+      // keep the trigger held (no fire yet — release happens on the holdRelease
+      // tick above through the pulse path).
       it.fire = true;
       it.squid = false;
     } else {
       it.fire = false;
       // Preserve loaded magazine in kid form rather than accidentally cancelling into squid
       it.squid = false;
-      if (holdActive && !holdWait) { brain._pencilAimHoldYaw = undefined; brain._pencilAimHoldT = 0; }
+      if (holdActive && (brain._pencilAimHoldT || 0) > 0.35) { brain._pencilAimHoldYaw = undefined; brain._pencilAimHoldT = 0; }
     }
     if (useCorridorAim && (queuedYaw !== pitchYaw || brain._chargerTargetGroundY !== pitchSampleY || brain._chargerTargetSampleD !== pitchSampleD)) {
       targetPitch = computeChargerLanePitch(brain, G, actor, tuning, ctx, useCorridorAim, isTarget6, isTarget7, isV2Long, queuedYaw);
