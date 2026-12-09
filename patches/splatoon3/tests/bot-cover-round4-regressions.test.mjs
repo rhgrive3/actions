@@ -8,6 +8,7 @@ import {
   botCoverSelectRetreat,
   botCoverPreTailClearance,
   botCoverTailFireGuard,
+  botCoverRankedDuelParams,
 } from '../runtime/bot-cover-combat.mjs';
 import {
   evaluateCoverPeek,
@@ -875,4 +876,18 @@ test('R6-A1.1: Non-main-weapon active specials (!specialAllowsMain) bypass botCo
   const kwIt = { fire: true, squid: false };
   botCoverTailFireGuard(spBrain, GWall, kwActor, kwIt, 12, 1 / 60);
   assert.equal(kwIt.fire, false, 'Killer Wail post-40F allows main weapon and remains guarded');
+
+  // botCoverRankedDuelParams must also bypass anchorHoldOnly & holdDuelLock when !specialAllowsMain(actor)
+  const spSplatActor = makeActor({
+    weapon: { id: 's3-charger-normal', kind: 'charger', behaviorKind: 'charger', range: 22 },
+    specialActive: { id: 'kraken', t: 0.5 },
+  });
+  const spDuelBrain = {
+    _coverState: { holdDuelLock: true },
+    _perception: { hasTarget: true, visible: true, muzzleClear: true },
+  };
+  const duelRes = botCoverRankedDuelParams(spDuelBrain, 12, 'defend', spSplatActor, 16);
+  assert.equal(duelRes.anchorHoldOnly, false, 'active special must not freeze special navigation via anchorHoldOnly');
+  assert.equal(duelRes.holdDuelLock, false, 'active special must not enforce holdDuelLock');
+  assert.equal(spDuelBrain._rankedAnchorHoldOnly, false);
 });

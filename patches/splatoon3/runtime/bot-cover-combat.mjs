@@ -247,6 +247,10 @@ export function botCoverRankedDuelParams(brain, baseDist, action, actor, dist) {
   _duelOut.anchorHoldOnly = false;
   _duelOut.holdDuelLock = false;
   if (!brain || !actor) return _duelOut;
+  if (!specialAllowsMain(actor)) {
+    brain._rankedAnchorHoldOnly = false;
+    return _duelOut;
+  }
   const snap = brain._perception;
   if (isEnabled('ballistics') && snap) {
     const profile = deriveCombatBallistics(actor.weapon);
