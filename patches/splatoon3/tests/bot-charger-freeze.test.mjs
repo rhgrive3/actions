@@ -198,3 +198,34 @@ test('charger-freeze ext G4: dry-probe failure cache must not poison normal stra
   assert.ok(Math.abs(directMove.z) > 0.1,
     `standard sidestep expected (got ${directMove.x},${directMove.z})`);
 });
+
+test('charger-freeze ext G3: dry wall-press escalates after confirmed no progress', () => {
+  // All probes reject, forward ground is dry, actor never moves (wall).
+  // The seam case (first ticks) must keep the forward move, but pressing
+  // the wall forever is wrong: after the no-progress window the fallback
+  // must stop pressing (and with no verified retreat, stand still).
+  const shared = sharedRoamParts('s3-roller-wide');
+  const first = inkVacRoamScenario('s3-roller-wide', 'inkVac', () => false, () => false, shared);
+  assert.ok(Math.abs(first.move.x - 0.8) < 1e-9,
+    `seam case: forward move kept initially (got ${first.move.x},${first.move.z})`);
+  let last = first;
+  for (let i = 0; i < 39; i++) {
+    last = inkVacRoamScenario('s3-roller-wide', 'inkVac', () => false, () => false, shared);
+  }
+  assert.equal(Math.hypot(last.move.x, last.move.z), 0,
+    `wall-press must escalate, not push forever (got ${last.move.x},${last.move.z})`);
+});
+
+test('charger-freeze ext G3: wall-press with verified retreat route retreats instead', () => {
+  // Forward/flanks rejected and dry, but the reverse point passes
+  // safePath. After confirmed no progress the bot must take the verified
+  // retreat (route change) rather than pressing the wall indefinitely.
+  const shared = sharedRoamParts('charger');
+  const safePath = (pt) => pt.x < -0.1;
+  let last = null;
+  for (let i = 0; i < 40; i++) {
+    last = inkVacRoamScenario('charger', 'inkVac', safePath, () => false, shared);
+  }
+  assert.ok(last.move.x < -0.1,
+    `verified retreat expected after wall-press (got ${last.move.x},${last.move.z})`);
+});
