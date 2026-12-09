@@ -853,6 +853,7 @@ function comparePairedBootstrap(baseMatches, candMatches, { iterations = 2000, s
     for (const b of bArr) {
       const c = byId.get(b.id);
       assert.ok(c,`missing candidate match ${b.id}`);
+      assert.ok(Number.isFinite(b.durationSec) && b.durationSec > 0 && Number.isFinite(c.durationSec) && c.durationSec > 0, `paired match ${b.id}: durationSec required`);
       for (const k of ['mode','stage','compId','difficulty','seed','flip','durationSec']) {
         assert.equal(c[k],b[k],`paired match ${b.id}: ${k} mismatch`);
       }
