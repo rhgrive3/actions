@@ -271,6 +271,71 @@ function pathLengthXZ(nav, pathIds) {
   return len;
 }
 
+// Matches composed production src/game/match.js (after audit-fixes-20261122-adapter.mjs)
+export function applyHarnessSoftPush(actors, physics, playerCfg, softPushActorFn) {
+  if (typeof softPushActorFn !== 'function' || !playerCfg || !Array.isArray(actors)) return;
+  const softR = (playerCfg.radius ?? 0.38) * 1.7;
+  const softR2 = softR * softR;
+  for (let i = 0; i < actors.length; i++) {
+    const a = actors[i];
+    if (!a?.alive) continue;
+    for (let j = i + 1; j < actors.length; j++) {
+      const b = actors[j];
+      if (!b?.alive || (a.remote && b.remote)) continue;
+      const dx = b.pos.x - a.pos.x, dz = b.pos.z - a.pos.z, dy = b.pos.y - a.pos.y;
+      const d2 = dx * dx + dz * dz;
+      if (d2 < softR2 && Math.abs(dy) < 1.2) {
+        const ka = a.remote ? 0 : b.remote ? 1 : 0.5;
+        const kb = b.remote ? 0 : a.remote ? 1 : 0.5;
+        const d = Math.sqrt(d2), push = (softR - d);
+        const nx = d > 1e-4 ? dx / d : 1, nz = d > 1e-4 ? dz / d : 0;
+        softPushActorFn(physics, playerCfg, a, -nx * push * ka, -nz * push * ka);
+        softPushActorFn(physics, playerCfg, b, nx * push * kb, nz * push * kb);
+      }
+    }
+  }
+}
+
+// Per-tick simulation sequence aligned with composed production clock/turf-finish/match/ranked
+export function stepHarnessTick({
+  G, bots, f, softPlayer, ranked, rankedWorld, rankedEffects,
+  isRanked, durationSec, tick, step, runtimeThree = null,
+}) {
+  const curSec = tick * step;
+  G.time = curSec;
+  if (!isRanked) G.match.time = Math.max(0, durationSec - curSec);
+
+  f.beginActorMotionTick(G.actors);
+  if (rankedWorld) rankedWorld.beforeActors(ranked, step);
+
+  const tB0 = performance.now();
+  for (let i = 0; i < bots.length; i++) {
+    const { a, b } = bots[i];
+    b._nativeTraversalHandled = false;
+    b.update(step);
+    // B6 fix: match production match.js by running stabilizeBotForm after BotBrain.update
+    f.stabilizeBotForm(a, step, !!b._nativeTraversalHandled, G);
+  }
+  const brainMs = performance.now() - tB0;
+
+  for (let i = 0; i < bots.length; i++) bots[i].a.update(step);
+  applyHarnessSoftPush(G.actors, G.physics, softPlayer, f.softPushActor);
+  G.projectiles.update(step);
+
+  if (ranked) {
+    const frame = f.buildFrame(G.match, { ...f.installedRuntime, G, THREE: runtimeThree });
+    ranked.frame = frame;
+    ranked.update(step, frame);
+    G.match.time = ranked.time;
+    const events = ranked.events.splice(0);
+    G.match.playRankedEvents(events);
+    rankedWorld.update(ranked, step);
+    rankedEffects.update(step);
+  }
+  G.paint.advanceSimulation(step);
+  return brainMs;
+}
+
 function runSingleMatch(env, task) {
   const { f, HeadlessPaint } = env;
   const { G, THREE } = f;
@@ -427,8 +492,6 @@ function runSingleMatch(env, task) {
     })
     : null;
   const softPlayer = f.PLAYER ?? f.installedRuntime?.PLAYER;
-  const softR = (softPlayer?.radius ?? 0.38) * 1.7;
-  const softR2 = softR * softR;
 
   let totalBrainMs = 0;
   const ticks = Math.round(task.durationSec * 60);
@@ -439,54 +502,10 @@ function runSingleMatch(env, task) {
   for (let tick = 0; tick < ticks; tick++) {
     ticksRun = tick + 1;
     const curSec = tick * STEP;
-    G.time = curSec;
-    if (!isRanked) G.match.time = Math.max(0, task.durationSec - curSec);
-
-    f.beginActorMotionTick(G.actors);
-    if (rankedWorld) rankedWorld.beforeActors(ranked, STEP);
-
-    const tB0 = performance.now();
-    for (let i = 0; i < bots.length; i++) {
-      const { a, b } = bots[i];
-      b._nativeTraversalHandled = false;
-      b.update(STEP);
-      // B6 fix: match production match.js by running stabilizeBotForm after BotBrain.update
-      f.stabilizeBotForm(a, STEP, !!b._nativeTraversalHandled, G);
-    }
-    totalBrainMs += (performance.now() - tB0);
-
-    for (let i = 0; i < bots.length; i++) bots[i].a.update(STEP);
-    if (typeof f.softPushActor === 'function' && softPlayer) {
-      for (let i = 0; i < bots.length; i++) {
-        const a = bots[i].a;
-        if (!a.alive) continue;
-        for (let j = i + 1; j < bots.length; j++) {
-          const b = bots[j].a;
-          if (!b.alive) continue;
-          const dx = b.pos.x - a.pos.x, dz = b.pos.z - a.pos.z, dy = b.pos.y - a.pos.y;
-          const d2 = dx * dx + dz * dz;
-          if (d2 < softR2 && Math.abs(dy) < 1.2 && d2 > 1e-5) {
-            const d = Math.sqrt(d2), push = (softR - d) * 0.5;
-            const nx = dx / d, nz = dz / d;
-            f.softPushActor(G.physics, softPlayer, a, -nx * push, -nz * push);
-            f.softPushActor(G.physics, softPlayer, b, nx * push, nz * push);
-          }
-        }
-      }
-    }
-    G.projectiles.update(STEP);
-
-    if (ranked) {
-      const frame = f.buildFrame(G.match, { ...f.installedRuntime, G, THREE });
-      ranked.frame = frame;
-      ranked.update(STEP, frame);
-      G.match.time = ranked.time;
-      const events = ranked.events.splice(0);
-      G.match.playRankedEvents(events);
-      rankedWorld.update(ranked, STEP);
-      rankedEffects.update(STEP);
-    }
-    G.paint.advanceSimulation(STEP);
+    totalBrainMs += stepHarnessTick({
+      G, bots, f, softPlayer, ranked, rankedWorld, rankedEffects,
+      isRanked, durationSec: task.durationSec, tick, step: STEP, runtimeThree: THREE,
+    });
 
     const sample10Hz = (tick % 6 === 0);
     const teamEdges = sample10Hz ? [new Map(), new Map()] : null;
