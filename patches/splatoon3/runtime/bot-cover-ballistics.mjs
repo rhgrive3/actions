@@ -170,11 +170,16 @@ export function deriveCombatBallistics(weapon) {
 
   // 3. Charge duration (seconds)
   let chargeDurationSec = 0;
+  const cp = p?.ChargeParam || wp?.ChargeParam || null;
   const chargeFrames =
     wp?.ChargeFrameFullCharge ??
+    cp?.ChargeFrameFullCharge ??
     wp?.ChargeFrameSecond ??
+    cp?.ChargeFrameSecond ??
     wp?.ChargeFrameMax ??
-    wp?.ChargeFrameFirst;
+    cp?.ChargeFrameMax ??
+    wp?.ChargeFrameFirst ??
+    cp?.ChargeFrameFirst;
   if (Number.isFinite(chargeFrames) && chargeFrames > 0) {
     chargeDurationSec = chargeFrames / 60;
   } else if (Number.isFinite(weapon.chargeTime) && weapon.chargeTime > 0) {
