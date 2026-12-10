@@ -1,0 +1,142 @@
+name: Bot follow-up isolated verification (not for merge)
+on:
+  push:
+    branches: [verify/bot-followups-2102]
+permissions:
+  contents: read
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: review-followups
+            sha: fb382521d4aa5c58df976015f5a92c3f3d3b25d8
+            tests: scripts/tests/bot-validation-stats-ablation.test.mjs scripts/tests/bot-validation-harness.test.mjs scripts/tests/bot-validation-audit.test.mjs patches/splatoon3/tests/ranked-bots.test.mjs
+          - name: cover-defense
+            sha: 2366e064154d1e016bb7565ee9c9253e91be37f8
+            tests: patches/splatoon3/tests/ranked-cover-defense.test.mjs patches/splatoon3/tests/ranked-bots.test.mjs patches/splatoon3/tests/bot-ai-anti-cheat.test.mjs
+          - name: wide-roller
+            sha: a9ab07c5ba5d1382d7f148cdcec216f12023aff3
+            tests: patches/splatoon3/tests/bot-ai-wide-roller-recovery.test.mjs patches/splatoon3/tests/bot-ai-roller.test.mjs patches/splatoon3/tests/bot-ai-anti-cheat.test.mjs
+    name: focused (${{ matrix.name }})
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify exact candidate and run focused tests
+        env:
+          EXPECTED_SHA: ${{ matrix.sha }}
+          TESTS: ${{ matrix.tests }}
+          BOT_AUDIT_BASE_SHA: cfd3aebd5eb436e4b8dc03fd277c0c9ca16877ae
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          test -z "$(git status --porcelain)"
+          node --experimental-vm-modules --test $TESTS
+  paired:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: wide-roller
+            sha: a9ab07c5ba5d1382d7f148cdcec216f12023aff3
+            weapons: s3-roller-wide
+            pairs: '8'
+          - name: cover-chargers
+            sha: 2366e064154d1e016bb7565ee9c9253e91be37f8
+            weapons: charger,charger_scope,s3-charger-normalscope,s3-charger-long,s3-charger-longscope,s3-charger-light,s3-charger-pencil
+            pairs: '2'
+          - name: cover-brushes-roller-saber
+            sha: 2366e064154d1e016bb7565ee9c9253e91be37f8
+            weapons: s3-brush-mini,s3-brush-normal,s3-brush-heavy,s3-roller-wide,s3-saber-heavy
+            pairs: '2'
+          - name: cover-slosher-spinner-stringer
+            sha: 2366e064154d1e016bb7565ee9c9253e91be37f8
+            weapons: s3-slosher-washtub,s3-spinner-hyper,s3-spinner-hypershort,s3-stringer-short,s3-stringer-explosion
+            pairs: '2'
+    name: paired turf (${{ matrix.name }})
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 7a502bf9a17aa3f3db3566200d01812b4e440ed3
+          path: baseline
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.sha }}
+          path: candidate
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Same-seed side-swapped production matches
+        env:
+          CANDIDATE: ${{ matrix.sha }}
+          WEAPONS: ${{ matrix.weapons }}
+          PAIRS: ${{ matrix.pairs }}
+        run: |
+          set -euo pipefail
+          test "$(git -C baseline rev-parse HEAD)" = 7a502bf9a17aa3f3db3566200d01812b4e440ed3
+          test "$(git -C candidate rev-parse HEAD)" = "$CANDIDATE"
+          test -z "$(git -C baseline status --porcelain)"
+          test -z "$(git -C candidate status --porcelain)"
+          mkdir -p evidence
+          node baseline/scripts/benchmarks/bot-ab-schedule.mjs --kind shooter --weapons "$WEAPONS" --pairs "$PAIRS" --seed-base 8122301 --seconds 90 --out evidence/schedule.json
+          node --experimental-vm-modules baseline/scripts/benchmarks/bot-ab-bench.mjs --repo "$PWD/baseline" --schedule evidence/schedule.json --out evidence/base.jsonl --workers 2 --label base
+          node --experimental-vm-modules baseline/scripts/benchmarks/bot-ab-bench.mjs --repo "$PWD/candidate" --schedule evidence/schedule.json --out evidence/candidate.jsonl --workers 2 --label candidate
+          node baseline/scripts/benchmarks/bot-ab-stats.mjs --base evidence/base.jsonl --cand evidence/candidate.jsonl --weapons "$WEAPONS" --subject --boot 10000 --out evidence/comparison
+          cat evidence/comparison.md
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bot-followup-${{ matrix.name }}
+          path: evidence/
+  ranked:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [zones, tower, rainmaker, clams]
+    name: paired ranked (${{ matrix.mode }})
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 7a502bf9a17aa3f3db3566200d01812b4e440ed3
+          path: baseline
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 2366e064154d1e016bb7565ee9c9253e91be37f8
+          path: candidate
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Ranked production match comparison
+        env:
+          MODE: ${{ matrix.mode }}
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          for rev in baseline candidate; do
+            node --experimental-vm-modules baseline/scripts/benchmarks/bot-validation-harness.mjs --repo "$PWD/$rev" --mode sweep --cohort ranked --split holdout --holdout-namespace holdout-20261210-cover-defense-v1 --ranked-pairs 16 --modes "$MODE" --seconds 90 --workers 2 --out-json "evidence/$rev.json"
+          done
+          node --experimental-vm-modules baseline/scripts/benchmarks/bot-validation-harness.mjs --repo-a "$PWD/baseline" --repo-b "$PWD/candidate" --mode abba-cpu --cohort ranked --split holdout --holdout-namespace holdout-20261210-cover-defense-v1 --ranked-pairs 5 --modes "$MODE" --seconds 15 --workers 1 --out-json evidence/cpu.json
+          node baseline/scripts/benchmarks/bot-validation-ablation.mjs --mode compare --base evidence/baseline.json --cand evidence/candidate.json --abba-cpu evidence/cpu.json --iterations 2000 --out-json evidence/comparison.json --out-md evidence/comparison.md
+          cat evidence/comparison.md
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ranked-cover-${{ matrix.mode }}
+          path: evidence/
