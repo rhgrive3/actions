@@ -1,0 +1,113 @@
+name: Fresh-engine benchmark determinism and regression
+on:
+  push:
+    branches: [verify/bot-isolation-retest]
+permissions:
+  contents: read
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: e829e481914a6b8507e19c7d8259215e44362051
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Regressions and exact upstream audit
+        env:
+          BOT_AUDIT_BASE_SHA: cfd3aebd5eb436e4b8dc03fd277c0c9ca16877ae
+        run: |
+          test "$(git rev-parse HEAD)" = e829e481914a6b8507e19c7d8259215e44362051
+          node --experimental-vm-modules --test scripts/tests/bot-validation-stats-ablation.test.mjs scripts/tests/bot-validation-harness.test.mjs scripts/tests/bot-validation-audit.test.mjs patches/splatoon3/tests/ranked-bots.test.mjs
+  determinism:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: e829e481914a6b8507e19c7d8259215e44362051
+          path: harness
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 7a502bf9a17aa3f3db3566200d01812b4e440ed3
+          path: baseline
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Reproduce original Rainmaker schedule with different worker counts
+        run: |
+          set -euo pipefail
+          test "$(git -C harness rev-parse HEAD)" = e829e481914a6b8507e19c7d8259215e44362051
+          test "$(git -C baseline rev-parse HEAD)" = 7a502bf9a17aa3f3db3566200d01812b4e440ed3
+          mkdir -p evidence
+          for workers in 2 3; do
+            node --experimental-vm-modules harness/scripts/benchmarks/bot-validation-harness.mjs --repo "$PWD/baseline" --mode sweep --cohort ranked --split holdout --holdout-namespace holdout-20261210-cover-defense-v1 --ranked-pairs 16 --modes rainmaker --seconds 90 --workers "$workers" --out-json "evidence/w$workers.json"
+          done
+          python3 - <<'PY'
+          import json
+          a,b=[json.load(open('evidence/w%d.json'%w)) for w in (2,3)]
+          def norm(x):
+              assert x['meta']['freshEnginePerMatch'] is True
+              return {m['taskId']:(m['mode'],m['stage'],m['seed'],m['teams'],m['ticksRun'],m['teamOwnedCells'],m['winnerTeam'],m['ranked'],[(v['team'],v['slot'],v['weaponId'],v['engineStatsTurf'],v['splats'],v['deaths'],v['specials'],v['aliveTicks']) for v in m['actors']]) for m in x['matches'] if m['freshEnginePerMatch'] is True}
+          A,B=norm(a),norm(b)
+          assert len(A)==len(B)==32 and set(A)==set(B)
+          bad=[k for k in A if A[k]!=B[k]]
+          print('Exact same-source replay:',len(A)-len(bad),'/',len(A),'identical; mismatches:',bad)
+          assert not bad
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fresh-engine-rainmaker-determinism
+          path: evidence/
+  ranked:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [zones, tower, rainmaker, clams]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: e829e481914a6b8507e19c7d8259215e44362051
+          path: harness
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 7a502bf9a17aa3f3db3566200d01812b4e440ed3
+          path: baseline
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ff8fadfb38a94ee979b57a02c9887f57a4937550
+          path: candidate
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Fresh-engine cover candidate comparison
+        env:
+          MODE: ${{ matrix.mode }}
+        run: |
+          set -euo pipefail
+          test "$(git -C harness rev-parse HEAD)" = e829e481914a6b8507e19c7d8259215e44362051
+          test "$(git -C baseline rev-parse HEAD)" = 7a502bf9a17aa3f3db3566200d01812b4e440ed3
+          test "$(git -C candidate rev-parse HEAD)" = ff8fadfb38a94ee979b57a02c9887f57a4937550
+          mkdir -p evidence
+          for rev in baseline candidate; do
+            node --experimental-vm-modules harness/scripts/benchmarks/bot-validation-harness.mjs --repo "$PWD/$rev" --mode sweep --cohort ranked --split holdout --holdout-namespace holdout-20261210-cover-defense-v1 --ranked-pairs 16 --modes "$MODE" --seconds 90 --workers 2 --out-json "evidence/$rev.json"
+          done
+          node --experimental-vm-modules harness/scripts/benchmarks/bot-validation-harness.mjs --repo-a "$PWD/baseline" --repo-b "$PWD/candidate" --mode abba-cpu --cohort ranked --split holdout --holdout-namespace holdout-20261210-cover-defense-v1 --ranked-pairs 5 --modes "$MODE" --seconds 15 --workers 1 --out-json evidence/cpu.json
+          node harness/scripts/benchmarks/bot-validation-ablation.mjs --mode compare --base evidence/baseline.json --cand evidence/candidate.json --abba-cpu evidence/cpu.json --iterations 2000 --out-json evidence/comparison.json --out-md evidence/comparison.md
+          cat evidence/comparison.md
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cover-isolated-${{ matrix.mode }}
+          path: evidence/
