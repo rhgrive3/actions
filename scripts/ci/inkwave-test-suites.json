@@ -196,6 +196,7 @@
           "--test",
           "patches/splatoon3/tests/bot-turf-paint.test.mjs",
           "scripts/tests/bot-4v4-paint-bench.test.mjs",
+          "scripts/tests/bot-ab-bench.test.mjs",
           "patches/local-quality/tests/bot-weapon-territory.test.mjs",
           "patches/splatoon3/tests/bot-splatling-charge.test.mjs",
           "patches/splatoon3/tests/bot-special-support.test.mjs",

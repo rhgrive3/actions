@@ -434,13 +434,21 @@ async function main() {
   const buckets=Array.from({length:numWorkers},()=>[]);
   tasks.forEach((t,i)=>buckets[i%numWorkers].push(t));
   const results=[];
-  await Promise.all(buckets.map(bucket=>new Promise((resolve,reject)=>{
+  // Regression BENCH-DET-1 (2026-12-09): one engine reused for several tasks
+  // leaked state between matches, so a task's result depended on which tasks
+  // the same worker ran before it (bot-ab-bench.mjs reproduction on cfd3aebd5:
+  // sh:s3-roller-wide:0:a team-0 slot 0 turf 1647.29 alone, 1455.69 after
+  // sh:charger:3:b). Each task now runs in its own worker thread.
+  const runOne=task=>new Promise((resolve,reject)=>{
     // source-fixture.mjs uses vm.SourceTextModule, which requires this flag.
-    const w=new Worker(__filename,{workerData:{repo:opts.repo,tasks:bucket},execArgv:['--experimental-vm-modules']});
-    w.on('message',result=>results.push(result));
+    const w=new Worker(__filename,{workerData:{repo:opts.repo,tasks:[task]},execArgv:['--experimental-vm-modules']});
+    let got=false;
+    w.on('message',result=>{got=true;results.push(result);});
     w.on('error',reject);
-    w.on('exit',code=>code===0?resolve():reject(new Error('Benchmark worker exited '+code)));
-  })));
+    // Review p4-pre-m9 L1: a clean exit without a result is still a failure.
+    w.on('exit',code=>code===0&&got?resolve():reject(new Error(`Benchmark worker for ${task.taskId} exited ${code}${got?'':' without a result'}`)));
+  });
+  await Promise.all(buckets.map(async bucket=>{ for (const task of bucket) await runOne(task); }));
   assert.deepEqual(results.map(x=>x.taskId).sort(),tasks.map(x=>x.taskId).sort(),'benchmark returned incomplete or duplicate tasks');
   results.sort((a,b)=>a.taskId.localeCompare(b.taskId));
   const payload={

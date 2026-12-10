@@ -80,18 +80,31 @@ test('R2-3 & R2-4: botCoverTailFireGuard skips ranked objective mode, checks aim
   botCoverTailFireGuard(awayBrain, G, actor, itAway, 10);
   assert.equal(itAway.fire, true);
 
-  // 3) mode === 'fight' aiming at occluded target on grate / non-own ink: cancels fire WITHOUT squid dip
+  // 3) Transient !visible alone must NOT delete a paid Splatling stream
   const fightBrain = { mode: 'fight', aimYaw: 0, aimPitch: 0, _perception: snap };
+  const itTransient = { fire: true, squid: false };
+  botCoverTailFireGuard(fightBrain, G, actor, itTransient, 10);
+  assert.equal(itTransient.fire, true, 'transient !visible must preserve paid Splatling stream');
+  assert.equal(itTransient.squid, false);
+
+  // 4) Sustained close-range hard wall-clip (<= 2.5m for >= 0.20s): cancels without squid dip on grate, WITH squid dip on own solid ink
+  const wallG = {
+    physics: {
+      segment: (_a, _b, out) => { out.hit = true; out.dist = 1.0; out.normal.set(0, 0, -1); out.point.set(0, 2.8, 1.0); return out; },
+    },
+    match: {},
+  };
+  const closeSnap = { hasTarget: true, visible: false, pos: makeVec(0, 2, 2.0) };
+  const wallBrain = { mode: 'fight', aimYaw: 0, aimPitch: 0, _perception: closeSnap, _streamWallClipT: 0.20 };
   const itGrate = { fire: true, squid: false };
-  botCoverTailFireGuard(fightBrain, G, actor, itGrate, 10);
+  botCoverTailFireGuard(wallBrain, wallG, actor, itGrate, 2.0);
   assert.equal(itGrate.fire, false);
   assert.equal(itGrate.squid, false, 'must not force squid dip on grate or non-own ink');
 
-  // 4) On own non-grate solid ink: cancels fire WITH squid dip
   actor.groundTeam = 1;
   actor.ground.grate = false;
   const itOwn = { fire: true, squid: false };
-  botCoverTailFireGuard(fightBrain, G, actor, itOwn, 10);
+  botCoverTailFireGuard(wallBrain, wallG, actor, itOwn, 2.0);
   assert.equal(itOwn.fire, false);
   assert.equal(itOwn.squid, true);
 });

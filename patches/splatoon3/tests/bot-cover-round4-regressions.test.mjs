@@ -237,12 +237,11 @@ test('R4-6: applyAntiJitterDamping bypasses CQC (< 3.5m) and resets stale latSig
 
 test('R4-7: ranked/bots.mjs restricts NavGraph memos to active canonical withPathMemo and does not latch jump intent', () => {
   const src = readFileSync(new URL('../runtime/ranked/bots.mjs', import.meta.url), 'utf8');
-  assert.ok(src.includes('_nonNegGraphMemo = new WeakMap()'), 'must memoize standard NavGraph non-negativity');
-  assert.ok(src.includes('_unreachableGraphMemo = new WeakMap()'), 'must memoize unreachable standard NavGraph pairs');
-  assert.ok(src.includes("typeof nav.withPathMemo === 'function' && Array.isArray(nav._pathMemo)"), 'must restrict caching to active canonical NavGraph');
+  assert.ok(src.includes('_navCostPropsCache = new WeakMap()'), 'must memoize standard NavGraph cost properties');
+  assert.ok(src.includes('const useCache = nodes.length >= 64 && Array.isArray(nav.cells)'), 'must restrict caching to published canonical NavGraph');
   assert.ok(!src.includes('savedIntentJump'), 'must not restore previous-tick jump intent across steerRanked');
-  const ridingIdx = src.indexOf('const alreadyRiding = towerPlatformAction');
-  const needPathIdx = src.indexOf('const needPath = !alreadyRiding &&');
+  const ridingIdx = src.indexOf('const alreadyRidingEarly = towerPlatformEarly');
+  const needPathIdx = src.indexOf('const needPath = !(navFlags.reachability && alreadyRidingEarly)');
   assert.ok(ridingIdx > 0 && needPathIdx > ridingIdx, 'alreadyRiding must be evaluated before needPath');
   assert.ok(src.includes('botCoverResetSteerState(this);'), 'steerRanked handoff must clear stale cover state');
 });
@@ -301,7 +300,7 @@ test('R4-9: Stringer blocked lob charge-hold is capped at 0.45s and clear Blaste
     level: { groundHeight: () => 0 },
   };
   const stringerActor = {
-    alive: true, grounded: true, hp: 100, ink: 80, pos: makeVec(0, 0, 0),
+    alive: true, grounded: true, groundTeam: 1, hp: 100, ink: 80, pos: makeVec(0, 0, 0),
     weapon: { id: 'stringer', family: 'stringer', range: 16, projSpeed: 22 },
     weaponRunner: { charging: true, charge: 0.6 },
   };
@@ -369,9 +368,9 @@ test('R4-10: Stringer preserves HIDE pre-charge behind cover while keeping 0.45s
 
 test('R4-11: ranked/bots.mjs decays savedJumpCd by dt, excludes retreat from duel, and honors custom nav.path(start, start)', () => {
   const src = readFileSync(new URL('../runtime/ranked/bots.mjs', import.meta.url), 'utf8');
-  assert.ok(src.includes('this.jumpCd = Number.isFinite(savedJumpCd) ? savedJumpCd - dt : savedJumpCd;'), 'jumpCd must decay by dt on ranked steering ticks');
+  assert.ok(src.includes('this.jumpCd = Number.isFinite(savedJumpCd) ? Math.max(0, savedJumpCd - dt) : savedJumpCd;'), 'jumpCd must decay by dt on ranked steering ticks');
   assert.ok(src.includes("const duel = this.mode !== 'retreat' &&"), 'duel must exclude mode === retreat so objectiveLocked and retreat gates are respected');
-  assert.ok(src.includes('if (id === start && isStandardGraph && nonNegativeRouteCosts)'), 'start === id shortcut must only apply to canonical standard NavGraph');
+  assert.ok(src.includes('const costProps = getNavCostProps(nav);'), 'must check getNavCostProps before shortcutting or bounding nav paths');
 });
 
 test('R4-12: perception invalidates _lobCache on target switch and findNearbyCoverSpot clears stale hasPeek', () => {
@@ -532,7 +531,7 @@ test('R4-16: open Brella canopy survives wall-clip guard, lob clearance syncs ou
   assert.ok(aimRes && aimRes.wantPitch >= 0.32, 'lob clearance must raise outPitch to verified lobPitch when muzzleClear=false');
 
   // 3. Stringer expired _lobChargeHoldT sets it.squid=true to cancel without firing into cover
-  const stringerActor = { alive: true, grounded: true, hp: 100, ink: 100, pos: makeVec(0, 0, 2), weapon: { family: 'stringer', projSpeed: 24, grav: 24, range: 16, catalogRecord: { family: 'stringer' } }, weaponRunner: { charging: true, charge: 0.4 } };
+  const stringerActor = { alive: true, grounded: true, groundTeam: 1, hp: 100, ink: 100, pos: makeVec(0, 0, 2), weapon: { family: 'stringer', projSpeed: 24, grav: 24, range: 16, catalogRecord: { family: 'stringer' } }, weaponRunner: { charging: true, charge: 0.4 } };
   const stringerBrain = { mode: 'fight', _coverTick: 3, _lobChargeHoldT: 0.50, _perception: { hasTarget: true, visible: false, hidden: true, muzzleClear: false, canLobOverCover: false, occluderBlock: 0, pos: makeVec(0, 0, 10), lastSeenPos: makeVec(0, 0, 10), lastSeenAge: 0.1 } };
   const itStringer = { fire: true, squid: false };
   botCoverPostCombat(stringerBrain, G, stringerActor, 1 / 60, makeVec(0, 0, 0), itStringer, 0, 0, 8, 16, false);

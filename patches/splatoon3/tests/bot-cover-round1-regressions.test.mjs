@@ -121,22 +121,22 @@ test('Round 1 regression: checkLiveMuzzleWallClip catches early horizontal ledge
 test('Round 1 regression: adaptBotCoverCombat uses G.match.ranked and closes !hasLastSeen _perceive drop leak', () => {
   const fakeCode = [
     '      this._perceive();',
-    '    if (this.target && this.seeTimer > 1 + 1e-9) { this.lastSeenPos.copy(this.target.pos); this.hasLastSeen = true; }',
+    '    if (this.target && this.seeTimer > 1 + 1e-9) { this.lastSeenPos.copy(this.target.pos); this.hasLastSeen = true; this._lastSeenForm = this.target.form; }',
     '    else if (!this.target) this.hasLastSeen = false;',
     '        _wctx.enemyVisible = enemyVisible;',
     '        const _weakAim = botWeakWeaponCombat(this, G, a, dt, move, _wctx);',
     '        if (_weakAim) { wantYaw = _weakAim.wantYaw; wantPitch = _weakAim.wantPitch; }',
     '        // retreat: swim away through own ink, keep eyes on the threat\n        it.squid = true;',
     '      }\n    }\n    this._tail(dt, move, wantYaw, wantPitch, aimDist, wantMove);\n  }',
-    '  _pickRetreat() {\n    const a = this.a, t = this.target;',
-    "    g.pos.copy(this.lastSeenPos); g.vel.set(0, 0, 0); g.form = t.form === 'squid' ? 'human' : t.form;\n    return g;",
-    '        if (this.lostTimer > 2.5 || this.target.pos.distanceTo(a.pos) > aw + 6) this.target = null;',
+    '  _pickRetreat() {\n    const a = this.a, t = this._trackedTarget();',
+    "    g.pos.copy(this.lastSeenPos); g.vel.set(0, 0, 0); g.form = this._lastSeenForm === 'squid' ? 'human' : (this._lastSeenForm || 'kid');\n    return g;",
+    '        const lastSeenFar = this.hasLastSeen && this.lastSeenPos.distanceTo(a.pos) > aw + 6;\n        if (this.lostTimer > 2.5 || lastSeenFar) this.target = null;',
     '    this.react -= 0.2;\n  }',
     '      if (o === a || !o.alive || Math.abs(o.pos.y - a.pos.y) > 1.2) continue;',
     '    const specialControl = driveCanonicalBotSpecial(a, it, dt, this.target, {',
     'this._pathTo(this.target.pos, 0.6);',
     '    a.aimYaw = this.aimYaw; a.aimPitch = this.aimPitch;',
-    '      if (!fighting) { const gy = a.pos.y; if (a.aimPoint.y < gy) a.aimPoint.y = gy; }\n    }',
+    '        if (Number.isFinite(dropY)) this._chargerDropGroundY = NaN;\n      }\n    }',
   ].join('\n') + '\n';
 
   const replaceOnce = (src, from, to, label) => {
@@ -148,7 +148,7 @@ test('Round 1 regression: adaptBotCoverCombat uses G.match.ranked and closes !ha
   assert.ok(out.includes('Boolean(G.match?.ranked)'), 'must use G.match?.ranked (not rankedEngine)');
   assert.ok(!out.includes('rankedEngine'), 'must not reference nonexistent rankedEngine');
   assert.ok(
-    out.includes('if (this.lostTimer > 2.5 || (this.hasLastSeen && this.lastSeenPos.distanceTo(a.pos) > aw + 6))'),
+    out.includes('const lastSeenFar = this.hasLastSeen && this.lastSeenPos.distanceTo(a.pos) > aw + 6;'),
     '_perceive drop must never read live this.target.pos when !hasLastSeen'
   );
 });

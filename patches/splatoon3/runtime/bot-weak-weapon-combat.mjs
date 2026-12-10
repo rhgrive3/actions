@@ -49,13 +49,7 @@ export const SWARM2_EXTRA_COMBAT_IDS = Object.freeze(new Set([
 
 // Real full-charge reach (m) for target chargers (compensates bots.js rangeMax * 0.9 truncation).
 // Excludes s3-charger-quick and s3-charger-keeper to keep them 100% untouched.
-const TARGET_CHARGER_REAL_REACH = Object.freeze({
-  'charger': 24.0,
-  's3-charger-normalscope': 26.0,
-  's3-charger-longscope': 31.0,
-  's3-charger-pencil': 26.0,
-  's3-charger-light': 19.5,
-});
+import { REAL_CHARGER_REACH as TARGET_CHARGER_REAL_REACH } from './bot-charger-targets.mjs';
 
 const LONG_CHARGER_V2_IDS = Object.freeze(new Set([
   'charger',
@@ -74,7 +68,7 @@ const STRONG_FAMILIES = new Set(['shooter', 'dualies']);
 export function shouldAllowCommonRetreat(brain, actor) {
   if (!brain || !actor) return true;
   const wId = actor.weapon?.id;
-  if (!TARGET_18_COMBAT_IDS.has(wId) && !SWARM2_EXTRA_COMBAT_IDS.has(wId)) return true;
+  if (!TARGET_18_COMBAT_IDS.has(wId) && !SWARM2_EXTRA_COMBAT_IDS.has(wId) && wId !== 'charger_scope') return true;
 
   const wr = actor.weaponRunner;
   const hp = actor.hp ?? 100;
@@ -84,8 +78,9 @@ export function shouldAllowCommonRetreat(brain, actor) {
     : Infinity;
 
   if ((wr?.catalogState?.rounds || 0) > 0) {
-    if (hp >= 35) return false;
     const pinchDist = hasLosDist ? losDist : 0;
+    if (wId === 's3-charger-pencil' && hp < 50 && hasLosDist && losDist < 14) return true;
+    if (hp >= 35) return false;
     if (pinchDist < 14) return true;
     return false;
   }
@@ -94,11 +89,15 @@ export function shouldAllowCommonRetreat(brain, actor) {
   }
   if (wr?.charging && (wr.charge || 0) >= 0.45) {
     // V2 safety valve: long/scoped anchor rushed close at critical HP (< 35) before near-full charge
-    if (LONG_CHARGER_V2_IDS.has(wId) && hp < 35 && (wr.charge || 0) < 0.70 && hasLosDist && losDist < 11.5) {
+    if ((LONG_CHARGER_V2_IDS.has(wId) || wId === 's3-charger-long' || wId === 'charger_scope') && hp < 35 && (wr.charge || 0) < 0.70 && hasLosDist && losDist < 11.5) {
       return true;
     }
     // W5 safety valve: Hydra Splatling rushed inside 11m before streaming may still disengage
     if (wId === 's3-spinner-hyper' && hasLosDist && losDist <= 11.0) {
+      return true;
+    }
+    // Non-charger safety valve: Heavy Edit close-range low-HP disengagement
+    if (wId === 's3-spinner-hypershort' && hp < 45 && (wr.charge || 0) < 0.85 && hasLosDist && losDist <= 11.5) {
       return true;
     }
     return false;
@@ -250,6 +249,7 @@ const _scratchMove = {
 
 export function botWeakWeaponCombat(brain, G, actor, dt, move, ctx) {
   if (!brain || !actor || !ctx) return null;
+  if (brain._brushHoldKid) brain._brushHoldKid = false;
   if (actor.alive === false || !specialAllowsMain(actor) || actor.superJumpState || actor.climbing) return null;
   const w = actor.weapon;
   const rawFamily = botRawWeaponFamily(w, ctx.family);
@@ -263,7 +263,7 @@ export function botWeakWeaponCombat(brain, G, actor, dt, move, ctx) {
     if (wr.aimingSub) return null;
     const heavyDy = Number.isFinite(ctx.dy) ? ctx.dy : (!brain._targetHidden?.() && brain.target?.pos && actor?.pos ? (brain.target.pos.y - actor.pos.y) : 0);
     ctx.preserveMove = Boolean(brain.path && brain.pi < brain.path.length && brain._combatDirectTarget !== brain.target) ||
-      Math.abs(heavyDy) >= 0.9;
+      Math.abs(Number.isFinite(ctx.dy) ? ctx.dy : ((typeof brain._trackedTarget === 'function' ? brain._trackedTarget()?.pos?.y : brain.target?.pos?.y) ?? actor.pos.y) - actor.pos.y) >= 0.9;
     const res = applyHeavyGalCombat(brain, actor, ctx.preserveMove ? _scratchMove : move, ctx);
     clampMoveInsideAlliedBubbler(actor, move, ctx);
     return res;
@@ -275,7 +275,26 @@ export function botWeakWeaponCombat(brain, G, actor, dt, move, ctx) {
   }
 
   if (!it || !wr) return null;
-  if (brain._bombAim || it.sub || wr.aimingSub) return null;
+  // Suppress mid-duel Sprinkler throws for R-PEN/5H while magazine rounds are loaded or charging
+  // (sub throw triggers cancel(this), wiping all loaded rounds and draining 60% ink).
+  if (
+    w?.id === 's3-charger-pencil' &&
+    (!w.sub || w.sub === 'sprinkler') &&
+    ((wr.catalogState?.rounds || 0) > 0 || wr.charging) &&
+    (it.sub || brain._bombAim)
+  ) {
+    it.sub = false;
+    brain._bombAim = false;
+    brain.bombCd = Math.max(brain.bombCd || 0, 1.5);
+  }
+  const _allowSubSuppress =
+    (w?.id === 's3-slosher-washtub' && w?.sub === 'pointSensor' && !wr.aimingSub && ctx.enemyVisible && ctx.dist < 17.0) ||
+    (!wr.aimingSub && (
+      (w?.id === 's3-spinner-hyper' && (wr.charging || wr.streaming || (w?.sub === 'autobomb' && Number.isFinite(ctx.inkFrac) && ctx.inkFrac < 0.85))) ||
+      (w?.id === 's3-spinner-hypershort' && (wr.charging || wr.streaming)) ||
+      (w?.id === 's3-saber-heavy' && w?.sub === 'suction' && (ctx.inkFrac < 0.80 || ctx.dist < 9.5))
+    ));
+  if ((brain._bombAim || it.sub || wr.aimingSub) && !_allowSubSuppress) return null;
   if (!Number.isFinite(dt) || dt < 0 || !Number.isFinite(ctx.dist) || !Number.isFinite(ctx.range) || !Number.isFinite(ctx.inkFrac)) return null;
 
   // Managed weak weapons retain their dedicated movement/spacing/kiting control while
@@ -287,11 +306,13 @@ export function botWeakWeaponCombat(brain, G, actor, dt, move, ctx) {
   const effNavRange = w?.id === 's3-blaster-short'
     ? 8.0
     : (rawFamily === 'brush' || rawFamily === 'roller')
-        ? (Number.isFinite(w?.range) && w.range > 0 ? w.range : (rawFamily === 'brush' ? 8.6 : 9.5))
-        : (realChargerReach > 0 ? Math.max(ctx.range, realChargerReach) : ctx.range);
+          ? (Number.isFinite(w?.range) && w.range > 0 ? w.range : (rawFamily === 'brush' ? 8.6 : 9.5))
+          : (realChargerReach > 0 ? Math.max(ctx.range, realChargerReach) : ctx.range);
   const dyVal = Number.isFinite(ctx.dy)
     ? ctx.dy
-    : (!brain._targetHidden?.() && brain.target?.pos && actor?.pos ? (brain.target.pos.y - actor.pos.y) : 0);
+    : (actor?.pos && Number.isFinite(typeof brain._trackedTarget === 'function' ? brain._trackedTarget()?.pos?.y : brain.target?.pos?.y)
+        ? (typeof brain._trackedTarget === 'function' ? brain._trackedTarget()?.pos?.y : brain.target?.pos?.y) - actor.pos.y
+        : 0);
   const canHoldHighGround =
     dyVal <= -0.9 &&
     (rawFamily === 'charger' || rawFamily === 'splatling' || rawFamily === 'stringer' ||

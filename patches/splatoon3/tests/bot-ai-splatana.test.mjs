@@ -105,7 +105,7 @@ test('turf paint drives fast horizontal tap-slashes with lateral crab-walk and r
   assert.equal(actor.intent.fire, true, 'uses saberReserve window for zero-gap turf slashing');
 });
 
-test('turf paint uses occasional vertical path-charge on Stamper/Wiper but keeps Decavitator on horizontal slashes', () => {
+test('turf paint path-charge: Stamper hold/release cycle and Decavitator heavy wave gate (effOwn<0.45)', () => {
   const stamper = makeSplatanaActor('s3-saber-normal', 'WeaponSaberNormal', { groundTeam: 2 });
   const brain = {
     t: 2.0, paintPause: 0, _turfPaintLatch: true, _turfPaintValidated: true,
@@ -131,7 +131,10 @@ test('turf paint uses occasional vertical path-charge on Stamper/Wiper but keeps
   assert.equal(stamper.intent.fire, false, 'releases full vertical path slash');
   assert.ok(move.z < 0.85, 'suppresses accidental step-lunge on turf path slash');
 
-  // Decavitator must NOT use vertical path-charge in turf mode
+  // Decavitator (heavy) DOES use the path-charge wave, but only through its
+  // relaxed gates (inkFrac>0.36, effOwn<0.45, no long-path requirement). The
+  // cache-less call below uses the effOwn=0.5 default, so the gate stays closed
+  // and it band-paints horizontally; with a low-effOwn cache the wave starts.
   const heavy = makeSplatanaActor('s3-saber-heavy', 'WeaponSaberHeavy', { groundTeam: 2 });
   const heavyBrain = {
     t: 2.0, paintPause: 0, _turfPaintLatch: true, _turfPaintValidated: true,
@@ -139,7 +142,17 @@ test('turf paint uses occasional vertical path-charge on Stamper/Wiper but keeps
     _splatanaAI: { plan: 'idle', comboFollowupT: 0, chargeHoldT: 0, wasCharging: false, lastCharge: 0, turfPathCharge: false, turfSwingCount: 3, aimOut: { wantYaw: 0, wantPitch: 0 } },
   };
   applySplatanaTurfPaint(heavyBrain, {}, heavy, 1 / 60, makeMove(0, 1), true, 0, 0.75, { needPaint: true, pitchReady: true });
-  assert.equal(heavyBrain._splatanaAI.turfPathCharge, false, 'Decavitator stays on high-density horizontal turf slashes');
+  assert.equal(heavyBrain._splatanaAI.turfPathCharge, false, 'Decavitator gate closed at default effOwn=0.5: stays on horizontal turf slashes');
+
+  const heavyOpen = makeSplatanaActor('s3-saber-heavy', 'WeaponSaberHeavy', { groundTeam: 2 });
+  const heavyOpenBrain = {
+    t: 2.0, paintPause: 0, _turfPaintLatch: true, _turfPaintValidated: true,
+    _pathRemaining: () => 14,
+    _splatanaAI: { plan: 'idle', comboFollowupT: 0, chargeHoldT: 0, wasCharging: false, lastCharge: 0, turfPathCharge: false, turfSwingCount: 3, aimOut: { wantYaw: 0, wantPitch: 0 } },
+  };
+  applySplatanaTurfPaint(heavyOpenBrain, {}, heavyOpen, 1 / 60, makeMove(0, 1), true, 0, 0.75, { needPaint: true, pitchReady: true, cache: { multiActive: true, effOwn: 0.3 } });
+  assert.equal(heavyOpenBrain._splatanaAI.turfPathCharge, true, 'Decavitator starts path-charge wave when inkFrac>0.36 and effOwn<0.45');
+  assert.equal(heavyOpen.intent.fire, true, 'Decavitator path-charge press is held');
 });
 
 test('combat Stamper executes full-charge vertical slash -> horizontal cross-slash combo without cancelling mid-charge', () => {
@@ -355,17 +368,17 @@ test('hysteresis prevents mechanical plan thrashing across Wiper horiz and Decav
   applySplatanaCombat(wBrain, {}, wiper, 1 / 60, move, makeCombatCtx({ dist: 10.2, dz: 10.2, range: 13.0 }));
   assert.equal(wBrain._splatanaAI.plan, 'charge_slash', 'exits horiz_spam cleanly past 9.7m');
 
-  // Decavitator: enters step_slash at 6.5m (<= 6.8m) and holds through 7.1m (<= 6.8 + 0.55 = 7.35m)
+  // Decavitator: enters step_slash at 5.4m (<= 5.6m) and holds through 5.95m (<= 5.6 + 0.50 = 6.10m)
   const heavy = makeSplatanaActor('s3-saber-heavy', 'WeaponSaberHeavy');
   const hBrain = { react: 0, strafeS: 0.4, seeTimer: 1.2 };
-  applySplatanaCombat(hBrain, {}, heavy, 1 / 60, move, makeCombatCtx({ dist: 6.5, dz: 6.5, range: 14.5 }));
-  assert.equal(hBrain._splatanaAI.plan, 'step_slash', 'enters Decavitator long-lunge band at 6.5m');
+  applySplatanaCombat(hBrain, {}, heavy, 1 / 60, move, makeCombatCtx({ dist: 5.4, dz: 5.4, range: 14.5 }));
+  assert.equal(hBrain._splatanaAI.plan, 'step_slash', 'enters Decavitator lunge band at 5.4m');
 
-  applySplatanaCombat(hBrain, {}, heavy, 1 / 60, move, makeCombatCtx({ dist: 7.1, dz: 7.1, range: 14.5 }));
-  assert.equal(hBrain._splatanaAI.plan, 'step_slash', 'hysteresis holds lunge band at 7.1m');
+  applySplatanaCombat(hBrain, {}, heavy, 1 / 60, move, makeCombatCtx({ dist: 5.95, dz: 5.95, range: 14.5 }));
+  assert.equal(hBrain._splatanaAI.plan, 'step_slash', 'hysteresis holds lunge band at 5.95m');
 
-  applySplatanaCombat(hBrain, {}, heavy, 1 / 60, move, makeCombatCtx({ dist: 7.6, dz: 7.6, range: 14.5 }));
-  assert.equal(hBrain._splatanaAI.plan, 'charge_slash', 'exits lunge band cleanly past 7.35m');
+  applySplatanaCombat(hBrain, {}, heavy, 1 / 60, move, makeCombatCtx({ dist: 6.3, dz: 6.3, range: 14.5 }));
+  assert.equal(hBrain._splatanaAI.plan, 'charge_slash', 'exits lunge band cleanly past 6.10m');
 });
 
 test('Stamper kites backward diagonally while charging at mid-close range ("中距離引きタメ斬り")', () => {
@@ -412,22 +425,22 @@ test('Wiper uses lively crab-walk strafing, agile closing-in, and early 14F step
 });
 
 test('Decavitator executes 80+40 combo, long 5.5m lunge ambush, and ink-economy squid recovery', () => {
-  // 1. Long 5.5m lunge ambush at 5.8m commits straight forward on late charge
+  // 1. Long 5.5m lunge ambush at 5.2m commits straight forward on late charge
   const heavy = makeSplatanaActor('s3-saber-heavy', 'WeaponSaberHeavy');
   const brain = { react: 0, strafeS: 0.3, seeTimer: 1.2 };
   const move = makeMove(1, 0);
   heavy.weaponRunner.charging = true;
   heavy.weaponRunner.charge = 0.80;
-  applySplatanaCombat(brain, {}, heavy, 1 / 60, move, makeCombatCtx({ dist: 5.8, dx: 0, dz: 5.8, range: 14.5 }));
+  applySplatanaCombat(brain, {}, heavy, 1 / 60, move, makeCombatCtx({ dist: 5.2, dx: 0, dz: 5.2, range: 14.5 }));
   assert.equal(brain._splatanaAI.plan, 'step_slash');
   assert.ok(move.z >= 0.95, 'Decavitator commits straight forward for 5.5m lunge ambush');
 
-  // 2. Just outside lunge reach (8.0m) with healthy ink -> closes in aggressively to threaten lunge
+  // 2. Just outside lunge reach (6.5m) with healthy ink -> closes in to threaten lunge
   heavy.weaponRunner.charging = false;
   heavy.weaponRunner.charge = 0;
   brain._splatanaAI.inStepBand = false;
-  applySplatanaCombat(brain, {}, heavy, 1 / 60, move, makeCombatCtx({ dist: 8.0, dx: 0, dz: 8.0, range: 14.5, inkFrac: 0.70 }));
-  assert.ok(move.z > 0.20, `expected Decavitator to close in from 8m toward 5.5m lunge band, got move.z=${move.z}`);
+  applySplatanaCombat(brain, {}, heavy, 1 / 60, move, makeCombatCtx({ dist: 6.5, dx: 0, dz: 6.5, range: 14.5, inkFrac: 0.70 }));
+  assert.ok(move.z > 0.20, `expected Decavitator to close in from 6.5m toward lunge band, got move.z=${move.z}`);
 
   // 3. Low ink (0.20 < 0.24) on own ink at safe mid-range (9.5m) -> brief squid ink recovery with hysteresis
   applySplatanaCombat(brain, {}, heavy, 1 / 60, move, makeCombatCtx({ dist: 9.5, dx: 0, dz: 9.5, range: 14.5, inkFrac: 0.20 }));
@@ -625,8 +638,21 @@ test('Phase 4C Layer 3: RC-1 no dry-ground stall on Decavitator & RC-2 immediate
     actor.weaponRunner.charging = true;
     actor.weaponRunner.charge = 0.08;
     const brain = { t: 5.0, paintPause: 0, _turfPaintLatch: false, _turfPaintValidated: false };
-    applySplatanaTurfPaint(brain, {}, actor, 1 / 60, makeMove(0, 1), true, 0, 0.8, { needPaint: false, pitchReady: true });
+    brain._pathRemaining = () => 10;
+    actor.intent.squid = true;
+    const ctx = { needPaint: false, pitchReady: true };
+    applySplatanaTurfPaint(brain, {}, actor, 1 / 60, makeMove(0, 1), true, 0, 0.8, ctx);
     assert.equal(actor.intent.fire, false, `${id} releases tap-slash immediately when needPaint=false and pitchReady=true`);
+    if (id === 's3-saber-heavy') {
+      assert.equal(actor.intent.squid, false, `${id} remains in kid form through paid release`);
+      assert.equal(ctx.holdKid, true, `${id} protects release from long own-ink path transit`);
+    } else {
+      // m5-leak: the holdKid protection was a heavy-targeted #2092 change; keeping it
+      // for lite/normal made s3-saber-normal diverge from A (central ident check).
+      // Non-heavy splatanas keep pre-#2092 squid-transit behavior here.
+      assert.equal(actor.intent.squid, true, `${id} keeps pre-#2092 squid transit (heavy-only holdKid)`);
+      assert.notEqual(ctx.holdKid, true, `${id} does not set holdKid (heavy-only)`);
+    }
   }
 });
 
@@ -749,4 +775,41 @@ test('Decavitator (s3-saber-heavy) prioritizes 80+40 combo_followup inside lunge
   }));
   assert.equal(stepBrain._splatanaAI.plan, 'step_slash');
   assert.ok(aim && Math.abs(aim.wantYaw) <= 0.14 + 1e-6, `step_slash yawShift must be capped <= 0.14 rad, got ${aim?.wantYaw}`);
+});
+
+test('m5-leak: #2092 turf falling-edge holdKid block is heavy-only (no leak to lite/normal splatanas)', () => {
+  // Central ident check: s3-saber-normal (Drive Wiper, catalogued archetype 'lite')
+  // diverged A vs D although #2092 targeted s3-saber-heavy. The unguarded block
+  // `if (wr.charging && !it.fire) { it.squid = false; ctx.holdKid = true; }` in
+  // applySplatanaTurfPaint fired for every splatana archetype, forcing kid form
+  // (ctx.holdKid -> brain._turfHoldKid in bot-turf-paint) on ticks where pre-#2092
+  // code allowed squid transit. Guarding to 'heavy' restores A behavior for
+  // lite/normal while keeping the #2092 heavy behavior intact.
+  const runChargingReleaseTick = (id, src) => {
+    const actor = makeSplatanaActor(id, src, { groundTeam: 1 });
+    actor.weaponRunner.charging = true;
+    actor.weaponRunner.charge = 0.5;
+    const brain = {
+      t: 2.0, paintPause: 0, _turfPaintLatch: true, _turfPaintValidated: true,
+      _pathRemaining: () => 14,
+      _splatanaAI: { plan: 'idle', comboFollowupT: 0, chargeHoldT: 0, wasCharging: true, lastCharge: 0.5, turfPathCharge: false, turfSwingCount: 3, aimOut: { wantYaw: 0, wantPitch: 0 } },
+    };
+    const ctx = { needPaint: true, pitchReady: true };
+    applySplatanaTurfPaint(brain, {}, actor, 1 / 60, makeMove(0, 1), true, 0, 0.8, ctx);
+    assert.equal(actor.weaponRunner.charging, true);
+    assert.equal(actor.intent.fire, false, 'fixture must reach the falling-edge tick (charging && !fire)');
+    return ctx;
+  };
+
+  // Drive Wiper as catalogued: id s3-saber-normal with WeaponSaberLite source -> 'lite'.
+  const liteCtx = runChargingReleaseTick('s3-saber-normal', 'WeaponSaberLite');
+  assert.notEqual(liteCtx.holdKid, true, 'lite splatana must not set holdKid (#2092 leak)');
+
+  // Stamper ('normal') likewise untouched by the heavy-targeted block.
+  const normalCtx = runChargingReleaseTick('s3-saber-normal', 'WeaponSaberNormal');
+  assert.notEqual(normalCtx.holdKid, true, 'normal splatana must not set holdKid (#2092 leak)');
+
+  // Heavy (Decavitator) keeps the #2092 behavior.
+  const heavyCtx = runChargingReleaseTick('s3-saber-heavy', 'WeaponSaberHeavy');
+  assert.equal(heavyCtx.holdKid, true, 'heavy splatana keeps #2092 falling-edge holdKid');
 });

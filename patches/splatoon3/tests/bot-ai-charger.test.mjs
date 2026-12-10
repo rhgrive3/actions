@@ -267,7 +267,7 @@ test('applyChargerCombat matches pre-charge, aim-hold (zero-alloc), close-range 
   assert.equal(actor.intent.fire, true, 'pre-charges immediately on enemy sighting');
 
   actor.weaponRunner.charging = true;
-  actor.weaponRunner.charge = 0.96;
+  actor.weaponRunner.charge = 1.0;
   const aimFocus1 = applyChargerCombat(brain, {}, actor, 1 / 60, move, {
     family: 'charger', dist: 18, range: 22, dx: 0, dz: 18,
     enemyVisible: true, aimed: true, off: 0.09, inkFrac: 0.8,
@@ -553,15 +553,70 @@ test('resets stale per-bot charger state across deaths and netLife respawns', ()
   assert.equal(brain._chargerMicroRefill, true);
 
   // Respawn (netLife increments 1 -> 2) clears stale per-life timers and micro-refill latch
+  brain._pencilAimHoldYaw = -0.26; brain._pencilAimHoldT = 0.2;
   actor.netLife = 2;
   applyChargerTurfPaint(brain, G, actor, 1 / 60, makeMove(), true, 0, 0.35, { pitchReady: true, wantPaintNow: true });
   assert.equal(brain._chargerMicroRefill, false);
   assert.equal(brain._bambooComboT, 0);
   assert.equal(brain._chargerJumpCd, 0);
   assert.equal(brain._weakChargeHold, 0);
+  assert.equal(brain._pencilAimHoldYaw, undefined, 'respawn clears G1 lane hold yaw');
+  assert.equal(brain._pencilAimHoldT, 0, 'respawn clears G1 lane hold timer');
 
-  // Death (alive === false) resets and returns early without mutating intent
-  brain._chargerMicroRefill = true;
+  // Death (alive === false) resets and returns early without mutating intent.
+  // R1 Low-1 / R3 M-1: enumerate EVERY field resetChargerLifeState owns (not a
+  // sample) so a newly added per-life field cannot silently skip the reset.
+  const LIFE_FIELDS = [
+    ['_chargerMicroRefill', true, false],
+    ['_bambooComboT', 0.6, 0],
+    ['_chargerJumpCd', 1.0, 0],
+    ['_weakChargeHold', 0.4, 0],
+    ['_chargerFlankSmooth', 'stale', undefined],
+    ['_chargerSmoothStrafe', 'stale', undefined],
+    ['_chargerPencilDir', 'stale', undefined],
+    ['_chargerSweepPos', 'stale', undefined],
+    ['_chargerSweepDir', 'stale', undefined],
+    ['_chargerLastNorm', 'stale', undefined],
+    ['_chargerTargetYaw', 9, undefined],
+    ['_chargerTargetLen', 9, 0],
+    ['_chargerScanT', 123, -9],
+    ['_chargerScanX', 9, 0],
+    ['_chargerScanZ', 9, 0],
+    ['_chargerRecentYaw0', 9, undefined],
+    ['_chargerRecentYaw1', 9, undefined],
+    ['_chargerRecentYaws', [0.1, 0.2], undefined],
+    ['_chargerDropGroundY', 999, NaN],
+    ['_chargerScanParity', 1, 0],
+    ['_chargerRecentX', 9, 0],
+    ['_chargerRecentZ', 9, 0],
+    ['_chargerStepT', 9, 0],
+    ['_chargerStepSign', -1, 1],
+    ['_chargerFullHoldT', 9, 0],
+    ['_pencilQueueLen', 9, 0],
+    ['_pencilQueueIdx', 9, 0],
+    ['_pencilLastRounds', 3, undefined],
+    ['_pencilRoundArmed', true, false],
+    ['_pencilCombatHoldT', 9, 0],
+    ['_pencilCombatPaintPoint', { x: 1, y: 2, z: 3 }, null],
+    ['_pencilCombatDischarged', true, false],
+    ['_chargerActiveTargetCharge', 9, undefined],
+    ['_chargerReleasing', true, false],
+    ['_chargerReleasingYaw', 9, undefined],
+    ['_chargerFinishT', 9, 0],
+    ['_chargerSecondYaw', 9, undefined],
+    ['_chargerSecondLen', 9, 0],
+    ['_chargerCorridorBlocked', true, false],
+    ['_chargerTargetGroundY', 9, undefined],
+    ['_chargerTargetSampleD', 9, 0],
+    ['_chargerTargetSampleYaw', 9, undefined],
+    ['_chargerAimWaitT', 9, 0],
+    ['_pencilBridgeCd', 9, 0],
+    ['_chargerAltToggle', 1, 0],
+    ['_chargerWideScan', true, false],
+    ['_pencilAimHoldYaw', -0.26, undefined],
+    ['_pencilAimHoldT', 0.2, 0],
+  ];
+  for (const [field, stale] of LIFE_FIELDS) brain[field] = stale;
   actor.alive = false;
   actor.intent.fire = false;
   actor.intent.squid = false;
@@ -571,6 +626,10 @@ test('resets stale per-bot charger state across deaths and netLife respawns', ()
   });
   assert.equal(brain._chargerMicroRefill, false);
   assert.equal(actor.intent.fire, false);
+  for (const [field, , expected] of LIFE_FIELDS) {
+    if (Number.isNaN(expected)) assert.ok(Number.isNaN(brain[field]), `${field} resets to NaN`);
+    else assert.equal(brain[field], expected, `${field} resets on death`);
+  }
 });
 
 test('Charge Keep continues across frames when stored in s3Stored or catalogState.stored', () => {
@@ -922,7 +981,7 @@ test('W2 Bamboozler 14: enables useCorridorAim on real paint grid and avoids pos
   assert.ok(aimOut && Number.isFinite(aimOut.wantYaw), 'Bamboozler enables corridor aimOut on real paint grid');
   assert.ok(aimOut.wantYaw > 0.1, `Bamboozler targets unpainted positive-X corridor, got ${aimOut.wantYaw}`);
 
-  // During 0.10s post-shot cooldown on own ink, dips into squid for fast repositioning (postShotSwimMinCd=0.05)
+  // During 0.10s post-shot cooldown on own ink, stays in kid form (postShotSwimMinCd=0.14 > 0.10s) to stop 3F squid flapping
   bamboo.weaponRunner.cooldown = 0.10;
   bamboo.intent.fire = false;
   bamboo.intent.squid = false;
@@ -930,7 +989,7 @@ test('W2 Bamboozler 14: enables useCorridorAim on real paint grid and avoids pos
     pitchReady: true,
     wantPaintNow: true,
   });
-  assert.equal(bamboo.intent.squid, true, 'Bamboozler uses fast squid reposition during 6F post-shot cooldown');
+  assert.equal(bamboo.intent.squid, false, 'Bamboozler avoids 3F squid flapping during 6F post-shot cooldown');
 });
 
 test('W1 Scoped chargers: longLineInkMin no longer deadlocks below swimRefillResume and allows full-charge turf lines', async () => {
@@ -1162,14 +1221,23 @@ test('W2 R-PEN 5H: does not skip _pencilQueueIdx while loadedRounds > 0 and cool
     assert.ok(aim && Math.abs(aim.wantYaw - expectedShot2Yaw) < 1e-6, `frame ${f}: holds aim on queued shot 2 yaw`);
   }
 
-  // Once cooldown reaches 0, fires shot 2 on exact expectedShot2Yaw and advances queue to index 2
+  // Once cooldown reaches 0, press frame keeps queue locked on shot 2 yaw until round is consumed
   pencil.weaponRunner.cooldown = 0;
   const fireAim = applyChargerTurfPaint(brain, G, pencil, 1 / 60, makeMove(), true, 0, 0.48, {
     pitchReady: true, wantPaintNow: true, cache: { effOwn: 0.1, effEnemy: 0, flankBias: 0 },
   });
-  assert.equal(pencil.intent.fire, true, 'fires shot 2 once cooldown finishes');
-  assert.equal(brain._pencilQueueIdx, 2, 'advances _pencilQueueIdx to 2 only when shot 2 fires');
-  assert.ok(fireAim && Math.abs(fireAim.wantYaw - expectedShot2Yaw) < 1e-6, 'fires shot 2 at expected queued yaw');
+  assert.equal(pencil.intent.fire, true, 'presses fire for shot 2 once cooldown finishes');
+  assert.equal(brain._pencilQueueIdx, 1, 'holds _pencilQueueIdx at 1 on press frame so release stays aimed at shot 2');
+  assert.ok(fireAim && Math.abs(fireAim.wantYaw - expectedShot2Yaw) < 1e-6, 'aims shot 2 at expected queued yaw');
+  // Release consumes round (rounds 4 -> 3) and advances queue to index 2 on next tick
+  pencil.weaponRunner.catalogState.rounds = 3;
+  pencil.weaponRunner.cooldown = 15 / 60;
+  pencil.intent.fire = false;
+  pencil._prevIntent.fire = false;
+  applyChargerTurfPaint(brain, G, pencil, 1 / 60, makeMove(), true, 0, 0.48, {
+    pitchReady: true, wantPaintNow: true, cache: { effOwn: 0.1, effEnemy: 0, flankBias: 0 },
+  });
+  assert.equal(brain._pencilQueueIdx, 2, 'advances _pencilQueueIdx to 2 after shot 2 is consumed');
 });
 
 // V1/V2/V3 Swarm Round 1 regression tests:
@@ -1294,7 +1362,7 @@ test('V2 Wall hard-cut (<3.5m only) & ADV baseline aimBlend invariant', () => {
 });
 
 test('V2 Long-vision pre-charge (28.5-35m), scoped proactive disengage, and charge-to-paint salvage', () => {
-  // 1. Pre-charge just outside 31.05m reach when V1 long vision spots enemy at 35.0m
+  // 1. Pre-charge just outside 31.05m reach when V1 long vision spots enemy at 32.0m (<= 1.05x effRange)
   const lsActor = {
     id: 203,
     alive: true,
@@ -1307,12 +1375,24 @@ test('V2 Long-vision pre-charge (28.5-35m), scoped proactive disengage, and char
   };
   const lsBrain = { seeTimer: 2, react: 0, strafeS: 0.5 };
   applyChargerCombat(lsBrain, {}, lsActor, 1 / 60, makeMove(), {
-    family: 'charger', dist: 35.0, range: 27.95, dx: 0, dz: 35.0,
+    family: 'charger', dist: 32.0, range: 27.95, dx: 0, dz: 32.0,
     enemyVisible: true, aimed: false, off: 0.05, inkFrac: 0.8,
     idealYaw: 0, idealPitch: 0, wantYaw: 0.05, wantPitch: 0,
   });
-  assert.equal(lsActor.intent.fire, true, 'starts pre-charge when enemy is spotted at 35m');
+  assert.equal(lsActor.intent.fire, true, 'starts pre-charge when enemy is spotted at 32m');
   assert.equal(lsActor.intent.squid, false);
+
+  // A stationary enemy outside shot range must not strand a charged scope.
+  lsActor.weaponRunner.charging = true;
+  lsActor.weaponRunner.charge = 1;
+  const approach = makeMove(0, 1);
+  applyChargerCombat(lsBrain, {}, lsActor, 1 / 60, approach, {
+    family: 'charger', dist: 32, range: 27.95, dx: 0, dz: 32,
+    enemyVisible: true, aimed: true, off: 0.01, inkFrac: 0.8,
+    idealYaw: 0, idealPitch: 0, wantYaw: 0, wantPitch: 0,
+  });
+  assert.ok(approach.z > 0, 'charged scope retains approach outside actual reach');
+  assert.equal(lsActor.intent.fire, true, 'holds rather than shooting outside range');
 
   // 2. Scoped proactive close-rush disengage when uncharged & rushed inside 13m at hp < 85
   const nsActor = {
@@ -1448,4 +1528,107 @@ test('V3 R-PEN 5H wall-remap, move-while-refill, bridge cooldown, and Bamboozler
   });
   assert.equal(bamboo.intent.fire, false, 'releases Bamboozler full charge');
   assert.equal(bBrain.paintPause, 0, 'Bamboozler eliminates 0.015s post-release paintPause');
+});
+
+// m7 F2 (p4fix): longScope close-disengage must not overwrite the move vector
+// when water is behind the actor or navigation owns the move (preserveNav).
+test('p4fix F2: longScope disengage respects near-water and preserveMove', () => {
+  const baseActor = () => ({
+    id: 92, hp: 40, groundTeam: 0, pos: { x: 0, y: 0, z: 0 },
+    weapon: { id: 's3-charger-longscope', sourceMainActor: 'WeaponChargerLongScope', scoped: true, rangeMax: 33 },
+    intent: { fire: true, squid: false },
+    weaponRunner: { charging: false, charge: 0, cooldown: 0, catalogState: { rounds: 0, pending: false } },
+    _prevIntent: { fire: false },
+  });
+  const baseCtx = () => ({ family: 'charger', dist: 8, range: 28, dx: 0, dz: 8,
+    enemyVisible: true, aimed: true, off: 0, inkFrac: 0.7,
+    idealYaw: 0, idealPitch: 0, wantYaw: 0, wantPitch: 0 });
+
+  // Near water behind: move must be left untouched (disengage still cancels fire).
+  {
+    const actor = baseActor();
+    const brain = { seeTimer: 2, react: 0, strafeS: 0.5, _nearWater: () => true };
+    const move = makeMove(0.3, 0.5);
+    applyChargerCombat(brain, {}, actor, 1 / 60, move, baseCtx());
+    assert.equal(actor.intent.fire, false, 'disengage still cancels fire near water');
+    assert.equal(move.x, 0.3, 'near water: move.x must not be overwritten');
+    assert.equal(move.z, 0.5, 'near water: move.z must not be overwritten');
+  }
+  // preserveMove (navigation owns move): must be left untouched.
+  {
+    const actor = baseActor();
+    const brain = { seeTimer: 2, react: 0, strafeS: 0.5, _nearWater: () => false };
+    const move = makeMove(0.3, 0.5);
+    const ctx = baseCtx(); ctx.preserveMove = true;
+    applyChargerCombat(brain, {}, actor, 1 / 60, move, ctx);
+    assert.equal(actor.intent.fire, false, 'disengage still cancels fire under preserveMove');
+    assert.equal(move.x, 0.3, 'preserveMove: move.x must not be overwritten');
+    assert.equal(move.z, 0.5, 'preserveMove: move.z must not be overwritten');
+  }
+  // Control: no water / no preserveNav -> backward disengage overwrites move as before.
+  {
+    const actor = baseActor();
+    const brain = { seeTimer: 2, react: 0, strafeS: 0.5, _nearWater: () => false };
+    const move = makeMove(0.3, 0.5);
+    applyChargerCombat(brain, {}, actor, 1 / 60, move, baseCtx());
+    assert.equal(actor.intent.fire, false);
+    assert.ok(move.z < 0, `control: move overwritten backward, got z=${move.z}`);
+  }
+});
+
+// m2 review F1 (p4fix2): the site2 (2a fallback) longScope disengage exclusion
+// must mirror the full site1 guard (clearLos && inThreatRange && inkFrac>0.06).
+// At inkFrac<=0.06 the site1 engagement block is skipped, so site2 must still
+// disengage (pre-dedup behavior), while respecting water/preserveNav (I2).
+test('p4fix2 F1: longScope fallback disengages in inkFrac<=0.06 band, respecting water/preserveNav', () => {
+  const baseActor = () => ({
+    id: 93, hp: 40, groundTeam: 0, pos: { x: 0, y: 0, z: 0 },
+    weapon: { id: 's3-charger-longscope', sourceMainActor: 'WeaponChargerLongScope', scoped: true, rangeMax: 33 },
+    intent: { fire: true, squid: false },
+    weaponRunner: { charging: false, charge: 0, cooldown: 0, catalogState: { rounds: 0, pending: false } },
+    _prevIntent: { fire: false },
+  });
+  const baseCtx = (inkFrac) => ({ family: 'charger', dist: 8, range: 28, dx: 0, dz: 8,
+    enemyVisible: true, aimed: true, off: 0, inkFrac,
+    idealYaw: 0, idealPitch: 0, wantYaw: 0, wantPitch: 0 });
+
+  // A. clearLos + inThreatRange but inkFrac<=0.06: site1 skipped, site2 must disengage.
+  {
+    const actor = baseActor();
+    const brain = { seeTimer: 2, react: 0, strafeS: 0.5, _nearWater: () => false };
+    const move = makeMove(0.3, 0.5);
+    applyChargerCombat(brain, {}, actor, 1 / 60, move, baseCtx(0.03));
+    assert.equal(actor.intent.fire, false, 'ink<=0.06 band: fallback disengage must cancel fire');
+    assert.ok(move.z < 0, `ink<=0.06 band: fallback disengage must overwrite move backward, got z=${move.z}`);
+  }
+  // B. Same band near water: fire cancelled, move untouched (site2 water guard, I2).
+  {
+    const actor = baseActor();
+    const brain = { seeTimer: 2, react: 0, strafeS: 0.5, _nearWater: () => true };
+    const move = makeMove(0.3, 0.5);
+    applyChargerCombat(brain, {}, actor, 1 / 60, move, baseCtx(0.03));
+    assert.equal(actor.intent.fire, false, 'site2 near water: fire still cancelled');
+    assert.equal(move.x, 0.3, 'site2 near water: move.x untouched');
+    assert.equal(move.z, 0.5, 'site2 near water: move.z untouched');
+  }
+  // C. Same band under preserveMove: fire cancelled, move untouched (site2 nav guard, I2).
+  {
+    const actor = baseActor();
+    const brain = { seeTimer: 2, react: 0, strafeS: 0.5, _nearWater: () => false };
+    const move = makeMove(0.3, 0.5);
+    const ctx = baseCtx(0.03); ctx.preserveMove = true;
+    applyChargerCombat(brain, {}, actor, 1 / 60, move, ctx);
+    assert.equal(actor.intent.fire, false, 'site2 preserveMove: fire still cancelled');
+    assert.equal(move.x, 0.3, 'site2 preserveMove: move.x untouched');
+    assert.equal(move.z, 0.5, 'site2 preserveMove: move.z untouched');
+  }
+  // D. Gap case retained: not clearLos (seeTimer<=1), normal ink -> site2 disengages.
+  {
+    const actor = baseActor();
+    const brain = { seeTimer: 0.5, react: 0, strafeS: 0.5, _nearWater: () => false };
+    const move = makeMove(0.3, 0.5);
+    applyChargerCombat(brain, {}, actor, 1 / 60, move, baseCtx(0.5));
+    assert.equal(actor.intent.fire, false, 'gap case (seeTimer<=1): fallback disengage cancels fire');
+    assert.ok(move.z < 0, `gap case: move overwritten backward, got z=${move.z}`);
+  }
 });

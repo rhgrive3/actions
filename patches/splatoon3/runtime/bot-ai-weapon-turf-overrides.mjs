@@ -68,13 +68,13 @@ const OVERRIDES_BY_ID = Object.freeze({
 
   // === Track 4: Chargers (target chargers + existing non-untouched chargers; quick/keeper unchanged) ===
   'charger': Object.freeze({
-    longLineInkMin: 0.22, strafeRatio: 0.54, earlyAdvanceOwn: 0.70,
+    longLineInkMin: 0.28, strafeRatio: 0.54, earlyAdvanceOwn: 0.70,
   }),
   's3-charger-normalscope': Object.freeze({
-    longLineInkMin: 0.24, strafeRatio: 0.56, earlyAdvanceOwn: 0.62,
+    longLineInkMin: 0.30, strafeRatio: 0.56, earlyAdvanceOwn: 0.62,
   }),
   's3-charger-longscope': Object.freeze({
-    longLineInkMin: 0.28, strafeRatio: 0.52, earlyAdvanceOwn: 0.58,
+    longLineInkMin: 0.30, strafeRatio: 0.52, earlyAdvanceOwn: 0.58,
   }),
   's3-charger-pencil': Object.freeze({
     longLineInkMin: 0.39, strafeRatio: 0.56, earlyAdvanceOwn: 0.64,

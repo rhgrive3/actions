@@ -63,6 +63,7 @@ const RETREAT_ANGLES = Object.freeze([
   3.14159265,  // 180°
 ]);
 const RETREAT_RADII = Object.freeze([3.5, 7.0]);
+const RETREAT_RADII_LONG = Object.freeze([3.5, 7.0, 10.5]);
 
 export const TERRAIN_COMBAT = Object.freeze({
   highGroundMinDy: 0.85,
@@ -142,7 +143,9 @@ export function evaluateElevationPosture(brain, G, actor, snap, move, dist, effe
     rankedAction === 'paint' || rankedAction === 'ride' || rankedAction === 'carry' || rankedAction === 'collect' || rankedAction === 'barrier' || rankedAction === 'throw'
   ));
   const minHoldRange = isRankedObjPush ? 15.0 : TERRAIN_COMBAT.highGroundMinRange;
+  const weaponFamT = actor?.weapon?.family || actor?.weapon?.behaviorKind || actor?.weapon?.kind;
   const canHoldHighGround =
+    weaponFamT !== 'brush' &&
     visible &&
     !((brain._terrainHoldReleaseCd || 0) > 0) &&
     dy >= TERRAIN_COMBAT.highGroundMinDy &&
@@ -344,8 +347,10 @@ export function selectTacticalRetreatGoal(brain, G, actor, snap, outPos) {
     const ang = baseAng + RETREAT_ANGLES[ai];
     const ca = Math.cos(ang);
     const sa = Math.sin(ang);
-    for (let ri = 0; ri < RETREAT_RADII.length; ri++) {
-      const r = RETREAT_RADII[ri];
+    const radii = (actor?.weapon?.range || 12) >= 15 ? RETREAT_RADII_LONG : RETREAT_RADII;
+    const ownWeight = actor.groundTeam !== 1 ? 12 : 8;
+    for (let ri = 0; ri < radii.length; ri++) {
+      const r = radii[ri];
       const cx = ax + ca * r;
       const cz = az + sa * r;
       if (typeof brain._wet === 'function' && brain._wet(cx, cz, ay)) continue;
@@ -385,7 +390,7 @@ export function selectTacticalRetreatGoal(brain, G, actor, snap, outPos) {
       const score =
         endHidden * 7 +
         midHidden * 3.5 +
-        own * 8 -
+        own * ownWeight -
         enemy * 12 +
         clamp(away, -2, 8) * 0.5 +
         (gy - ay > 0.4 ? 2.0 : 0) -
@@ -440,7 +445,8 @@ export function clampCombatMoveClearance(brain, G, actor, move, it, stepDist, dt
   if (mlSq < 0.01) return false;
 
   // Event-driven CPU gate: 0 raycasts during normal unobstructed movement.
-  const stalled = Number.isFinite(stepDist) && stepDist < TERRAIN_COMBAT.wallStallStep;
+  const stallThresh = (it?.fire || actor.groundTeam === 2 || actor.weaponRunner?.charging) ? 0.014 : TERRAIN_COMBAT.wallStallStep;
+  const stalled = Number.isFinite(stepDist) && stepDist < stallThresh;
   if (!stalled && !((brain._wallHoldT || 0) > 0)) return false;
   if (typeof G?.physics?.raycast !== 'function') return false;
 
@@ -475,7 +481,7 @@ export function clampCombatMoveClearance(brain, G, actor, move, it, stepDist, dt
       : py;
     const safeAhead = Number.isFinite(aheadGy) && aheadGy >= py - TERRAIN_COMBAT.ledgeDropTolerance;
     const safeWater = typeof brain._nearWater !== 'function' || !brain._nearWater(actor, 1.2);
-    if (it && safeAhead && safeWater && (brain.jumpCd || 0) <= 0) {
+    if (it && safeAhead && safeWater && (brain.jumpCd || 0) <= 0 && !actor.weaponRunner?.charging && brain.mode !== 'paint') {
       it.squid = false;
       it.jump = true;
       brain.jumpCd = 0.65;

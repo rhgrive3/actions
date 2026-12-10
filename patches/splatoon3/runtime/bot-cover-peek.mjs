@@ -94,6 +94,7 @@ function getWeaponRunner(actor) {
 }
 
 function isChargeWeaponProfile(profile, actor) {
+  if (profile?.isFastCharge || profile?.isShortStringer) return false;
   if (profile?.isChargeWeapon) return true;
   if (Number.isFinite(profile?.chargeDurationSec) && profile.chargeDurationSec >= 0.45) return true;
   const fam = profile?.family || actor?.weapon?.behaviorKind || actor?.weapon?.kind;
@@ -105,9 +106,11 @@ function burstWindowForProfile(profile, actor) {
     return Math.max(0.65, Math.min(1.30, profile.burstWindow));
   }
   const fam = profile?.family || actor?.weapon?.behaviorKind || actor?.weapon?.kind;
-  if (fam === 'charger' || fam === 'stringer') return 0.55;
+  const cDur = Number.isFinite(profile?.chargeDurationSec) ? profile.chargeDurationSec : 0;
+  if (fam === 'charger') return Math.max(0.55, Math.min(2.2, cDur > 0.6 ? cDur + 0.45 : 0.55));
+  if (fam === 'stringer') return 0.55;
   if (fam === 'blaster') return 0.60;
-  if (fam === 'splatling') return 0.95;
+  if (fam === 'splatling') return Math.max(0.95, Math.min(2.6, cDur > 0.6 ? cDur + 0.50 : 0.95));
   return 0.65;
 }
 
@@ -460,13 +463,24 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
   st.forceSquid = false;
   st.justTransitioned = false;
 
+  if (profile?.family === 'brush') {
+    resetToOpen(st);
+    return st;
+  }
+
   const wr = getWeaponRunner(actor);
   const isCharge = isChargeWeaponProfile(profile, actor);
   const charging = Boolean(wr?.charging);
+  const streaming = Boolean(wr?.streaming);
   const chargeVal = Number.isFinite(wr?.charge) ? wr.charge : 0;
-  const chargeProtected = isCharge && charging;
+  const chargeProtected = (isCharge && charging) || streaming;
   const brellaCanopyProtected = Boolean(opts?.brellaCanopyOpen);
-  const justReleasedCharge = isCharge && st.prevCharging && !charging;
+  const justReleasedCharge = isCharge
+    && profile?.family !== 'splatling'
+    && !streaming
+    && !((brain._bambooComboT || 0) > 0)
+    && !((brain._chargerFinishT || 0) > 0)
+    && st.prevCharging && !charging;
   st.prevCharging = charging;
 
   const hpMax = G?.PLAYER?.hp || 100;
@@ -491,8 +505,12 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
   }
 
   const isRanked = Boolean(opts?.isRanked);
+  const turfPeekOnly = Boolean(opts?.turfPeekOnly);
   const minHold = 0.25;
-  const maxHold = isRanked ? 0.55 : 0.85;
+  const baseMaxHold = isRanked ? 0.55 : 0.85;
+  const maxHold = (profile?.family === 'splatling' && Number.isFinite(profile?.chargeDurationSec) && profile.chargeDurationSec > baseMaxHold)
+    ? Math.min(2.6, profile.chargeDurationSec * 0.95)
+    : baseMaxHold;
   const peekTimeout = 0.45;
   const lastSeenAge = Number.isFinite(snap.lastSeenAge) ? snap.lastSeenAge : 0;
   st.burstWindow = burstWindowForProfile(profile, actor);
@@ -505,8 +523,8 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
     }
     // Never break open LOS on first sighting: only duck from OPEN when LOS is already broken
     // or when HP/ink are critically low. Normal peek-shoot-hide cycles flow via PEEK_OUT -> SHOOT -> HIDE.
-    const wantPreChargeHide = isCharge && !charging && !snap.visible && dist > 6.5 && inkFrac >= 0.25;
-    const wantRecoveryHide = !isLobOrBrawl && (
+    const wantPreChargeHide = !turfPeekOnly && !streaming && hpFrac >= 0.55 && isCharge && !charging && !snap.visible && dist > 6.5 && inkFrac >= 0.25;
+    const wantRecoveryHide = !turfPeekOnly && !streaming && !isLobOrBrawl && (
       !snap.visible
         ? (hpFrac < 0.60 || inkFrac < 0.28)
         : ((hpFrac < 0.38 && lastDmg < 0.45) || inkFrac < 0.14)
@@ -588,6 +606,10 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
       }
     }
   } else if (st.state === 'HIDE') {
+    if (streaming || turfPeekOnly) {
+      resetToOpen(st);
+      return st;
+    }
     // If damaged while hiding behind this edge, flip to opposite edge immediately!
     if (lastDmg < 0.25 && st.stateT >= 0.05 && st.damagedEdgeT <= 0) {
       st.damagedEdgeSide = st.edgeSide;
@@ -598,9 +620,10 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
       }
     }
 
-    const chargeReadyToPeek = isCharge && charging && chargeVal >= 0.72;
+    const readyThresh = profile?.family === 'splatling' ? 0.92 : 0.72;
+    const chargeReadyToPeek = isCharge && charging && chargeVal >= readyThresh;
     const recovered = (hpFrac >= 0.60 || st.stateT >= Math.min(maxHold, 0.32)) && inkFrac >= 0.28;
-    const exitHide = st.stateT >= maxHold || chargeReadyToPeek || (st.stateT >= minHold && recovered && (!isCharge || chargeVal >= 0.72));
+    const exitHide = st.stateT >= maxHold || chargeReadyToPeek || (st.stateT >= minHold && recovered && (!isCharge || chargeVal >= readyThresh));
 
     if (exitHide) {
       if (st.occluderBlock >= 0 && !st.hasPeek) {
@@ -618,7 +641,7 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
     } else {
       if (st.hasHide) steerToward(move, actor, st.hideX, st.hideZ, 0.32);
       if (it) {
-        if (isCharge && (charging || inkFrac >= 0.25)) {
+        if (isCharge && hpFrac >= 0.55 && (charging || inkFrac >= 0.25)) {
           // Charge-weapon safety: hold pre-charge behind cover until peeking out (refill in squid if low ink)
           it.fire = true;
           it.squid = false;
@@ -672,11 +695,12 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
     const burstExpired = isRanked && !isCharge
       ? (st.stateT >= st.burstWindow * 1.8 && (hpFrac < 0.72 || inkFrac < 0.35))
       : st.stateT >= st.burstWindow;
-    const needDuck =
+    const needDuck = !turfPeekOnly && !streaming && (
       burstExpired ||
       justReleasedCharge ||
       inkFrac < 0.24 ||
-      (hpFrac < 0.55 && lastDmg < 0.35);
+      (hpFrac < 0.55 && lastDmg < 0.35)
+    );
 
     if (needDuck) {
       let haveHide = st.hasHide && Math.hypot(st.hideX - actor.pos.x, st.hideZ - actor.pos.z) <= 5.5;
@@ -714,9 +738,9 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
       } else {
         resetToOpen(st, false);
       }
-    } else if (driftedFromPeek) {
+    } else if (driftedFromPeek || turfPeekOnly) {
       resetToOpen(st);
-    } else if (st.hasPeek && (isCharge || !isRanked)) {
+    } else if (st.hasPeek && (isCharge || !isRanked) && !streaming && profile?.family !== 'splatling' && !(Number.isFinite(profile?.optMin) && dist < profile.optMin)) {
       // Hold within peekPos +/- 0.35m for charge weapons / turf (non-charge Ranked bots may advance to finish kills)
       const dx = st.peekX - actor.pos.x;
       const dz = st.peekZ - actor.pos.z;

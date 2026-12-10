@@ -190,17 +190,23 @@ export function deriveCombatBallistics(weapon) {
   }
 
   // 4. Ballistic classification (physics-driven)
+  const isShortStringer = family === 'stringer' && (
+    weapon.sourceMainActor === 'WeaponStringerShort' ||
+    cr?.sourceActor === 'WeaponStringerShort' ||
+    weapon.id === 's3-stringer-short'
+  );
   let ballisticKind = 'direct';
   if (family === 'charger') {
     ballisticKind = 'hitscan';
   } else if (family === 'blaster' || (bp && blastRadius > 0)) {
     ballisticKind = 'airburst';
-  } else if (family === 'slosher' || family === 'roller' || family === 'brush' || family === 'stringer') {
+  } else if (family === 'slosher' || family === 'roller' || family === 'brush' || (family === 'stringer' && !isShortStringer)) {
     ballisticKind = 'lob';
   }
 
   const isLobCapable = ballisticKind === 'lob' || ballisticKind === 'airburst';
-  const isChargeWeapon = chargeDurationSec >= 0.45 && (family === 'charger' || family === 'splatling');
+  const isChargeWeapon = family === 'charger' || family === 'splatling';
+  const isFastCharge = isChargeWeapon && chargeDurationSec < 0.45;
 
   // 5. Projectile speed, gravity, and aim-pose muzzle height (matching character.js & weapons.js)
   let projSpeed;
@@ -276,12 +282,14 @@ export function deriveCombatBallistics(weapon) {
     ballisticKind,
     isLobCapable,
     isChargeWeapon,
+    isFastCharge,
+    isShortStringer,
     chargeDurationSec,
     projSpeed,
     grav,
     blastRadius,
     muzzleY,
-    canHoldHighGround: effectiveRange >= 11.0,
+    canHoldHighGround: effectiveRange >= 11.0 && family !== 'brush',
     lobPhysics: (() => {
       if (family === 'slosher') {
         const u0 = p?.UnitGroupParam?.Unit?.[0];
@@ -926,11 +934,20 @@ export function evaluateCoverBombTactic(brain, G, actor, snap, it, dt) {
   const subId = actor.weapon?.sub || 'bomb';
   if (NON_COVER_BOMB_SUBS.has(subId)) return null;
 
+  const cbProfile = deriveCombatBallistics(actor.weapon);
+  if (cbProfile?.family === 'brush') {
+    if (!G?.match?.ranked || brain._brushHoldKid) return null;
+  }
+  if (cbProfile?.isFastCharge && (brain._bambooComboT || 0) > 0) return null;
+
   const ink = Number.isFinite(actor.ink) ? actor.ink : 0;
   const subCost = Number.isFinite(actor.weapon?.subInkCost)
     ? actor.weapon.subInkCost
     : (SUB_DEFAULT_COSTS[subId] ?? 70);
-  if (!(ink >= Math.max(subCost + 18, 82))) return null;
+  const minInkForCoverBomb = cbProfile?.family === 'splatling'
+    ? Math.max(subCost + 35, 90)
+    : (cbProfile?.isFastCharge ? Math.max(subCost + 30, 90) : Math.max(subCost + 18, 82));
+  if (!(ink >= minInkForCoverBomb)) return null;
   if (snap.muzzleClear === true && snap.occluderBlock < 0) return null;
 
   const ax = actor.pos.x;
@@ -981,6 +998,8 @@ export function evaluateCoverBombTactic(brain, G, actor, snap, it, dt) {
  */
 export function applyAntiJitterDamping(brain, dt, move, snap, actor, wallAdjusted = false) {
   if (!brain || !move || !snap?.hasTarget || !(dt > 0)) return false;
+  const weaponFam = actor?.weapon?.family || actor?.weapon?.behaviorKind || actor?.weapon?.kind;
+  if (weaponFam === 'brush') return false;
 
   let st = brain._jitterState;
   if (!st) {
@@ -1052,6 +1071,16 @@ export function applyAntiJitterDamping(brain, dt, move, snap, actor, wallAdjuste
 
   const dot = nx * st.dirX + nz * st.dirZ;
   const latFlipped = hasThreatAxis && curLatSign !== 0 && st.latSign !== 0 && curLatSign !== st.latSign;
+
+  // Never block urgent straight-back kiting/retreat reversals when rushed
+  if (hasThreatAxis && fwd < -0.55) {
+    st.hasPrev = true;
+    st.dirX = nx;
+    st.dirZ = nz;
+    if (curLatSign !== 0) st.latSign = curLatSign;
+    st.dwellT = 0;
+    return false;
+  }
 
   if (dot < SHARP_REVERSAL_COS || latFlipped) {
     if (st.dwellT < MIN_FLIP_DWELL_SEC) {

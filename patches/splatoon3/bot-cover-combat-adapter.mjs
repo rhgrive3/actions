@@ -18,10 +18,10 @@ export function adaptBotCoverCombat(rel, code, replaceOnce) {
   );
   code = replaceOnce(
     code,
-    '    if (this.target && this.seeTimer > 1 + 1e-9) { this.lastSeenPos.copy(this.target.pos); this.hasLastSeen = true; }\n',
+    '    if (this.target && this.seeTimer > 1 + 1e-9) { this.lastSeenPos.copy(this.target.pos); this.hasLastSeen = true; this._lastSeenForm = this.target.form; }\n',
     '    if (this.target && this.seeTimer > 1 + 1e-9) {\n' +
     '      if (!Number.isInteger(this._coverPerceiveSeq) || this._coverPerceiveSeq !== this._coverLastSyncedPerceiveSeq || this._coverLastSyncedTarget !== this.target) {\n' +
-    '        this.lastSeenPos.copy(this.target.pos); this.hasLastSeen = true;\n' +
+    '        this.lastSeenPos.copy(this.target.pos); this.hasLastSeen = true; this._lastSeenForm = this.target.form;\n' +
     '        this._coverLastSyncedPerceiveSeq = this._coverPerceiveSeq; this._coverLastSyncedTarget = this.target;\n' +
     '      }\n' +
     '    }\n',
@@ -37,13 +37,8 @@ export function adaptBotCoverCombat(rel, code, replaceOnce) {
     'bot cover perception update'
   );
 
-  // 2. Tighten _wctx.enemyVisible for weak-weapon combat (owned here instead of bot-weak-weapon-combat-adapter.mjs)
-  code = replaceOnce(
-    code,
-    '_wctx.enemyVisible = enemyVisible;',
-    '_wctx.enemyVisible = enemyVisible && !this._targetHidden() && (!this._perception || this._perception.visible);',
-    'bot cover weak-weapon enemyVisible guard'
-  );
+  // 2. Keep _wctx.enemyVisible aligned with bots.js (which already masks hidden targets via _trackedTarget())
+  // so dedicated weapon AIs never split-brain with native charge/release during brief 0 < seeTimer <= 1 blinks.
 
   code = replaceOnce(code, '        const _weakAim = botWeakWeaponCombat(this, G, a, dt, move, _wctx);\n', '        this._coverShotReservation = null;\n        const _weakAim = botWeakWeaponCombat(this, G, a, dt, move, _wctx);\n', 'cover shot reservation reset');
 
@@ -76,25 +71,17 @@ export function adaptBotCoverCombat(rel, code, replaceOnce) {
   // 6. Delegate _pickRetreat to zero-leak 8-sector real-groundHeight cover search
   code = replaceOnce(
     code,
-    '  _pickRetreat() {\n    const a = this.a, t = this.target;\n',
-    '  _pickRetreat() {\n    const a = this.a;\n    if (botCoverSelectRetreat(this, G, a)) return;\n    const t = (this._targetHidden() || (this.target && this.seeTimer <= 1 + 1e-9)) ? (this.hasLastSeen ? { pos: this.lastSeenPos } : null) : this.target;\n',
+    '  _pickRetreat() {\n    const a = this.a, t = this._trackedTarget();\n',
+    '  _pickRetreat() {\n    const a = this.a;\n    if (botCoverSelectRetreat(this, G, a)) return;\n    const t = this._trackedTarget();\n',
     'bot cover tactical retreat'
   );
 
   // 7. _trackedTarget: never read live hidden target.form; use frozen lastSeenForm + decayed velocity
   code = replaceOnce(
     code,
-    "    g.pos.copy(this.lastSeenPos); g.vel.set(0, 0, 0); g.form = t.form === 'squid' ? 'human' : t.form;\n    return g;\n",
+    "    g.pos.copy(this.lastSeenPos); g.vel.set(0, 0, 0); g.form = this._lastSeenForm === 'squid' ? 'human' : (this._lastSeenForm || 'kid');\n    return g;\n",
     '    return botCoverTrackedTarget(this, g);\n',
     'bot cover tracked target zero-leak'
-  );
-
-  // 8. _perceive drop check: never read live hidden target.pos when !hasLastSeen
-  code = replaceOnce(
-    code,
-    '        if (this.lostTimer > 2.5 || this.target.pos.distanceTo(a.pos) > aw + 6) this.target = null;\n',
-    '        if (this.lostTimer > 2.5 || (this.hasLastSeen && this.lastSeenPos.distanceTo(a.pos) > aw + 6)) this.target = null;\n',
-    'bot cover perceive drop zero-leak'
   );
 
   // 9. _steer teammate separation: add o.team !== a.team check (eliminates 52% of blind pos leaks!)
@@ -116,8 +103,8 @@ export function adaptBotCoverCombat(rel, code, replaceOnce) {
   // 12. Exact post-aim-spring & post-aimPoint live muzzle wall-clip guard in _tail()
   code = replaceOnce(
     code,
-    '      if (!fighting) { const gy = a.pos.y; if (a.aimPoint.y < gy) a.aimPoint.y = gy; }\n    }\n',
-    '      if (!fighting) { const gy = a.pos.y; if (a.aimPoint.y < gy) a.aimPoint.y = gy; }\n    }\n    botCoverTailFireGuard(this, G, a, it, aimDist, dt);\n',
+    '        if (Number.isFinite(dropY)) this._chargerDropGroundY = NaN;\n      }\n    }\n',
+    '        if (Number.isFinite(dropY)) this._chargerDropGroundY = NaN;\n      }\n    }\n    botCoverTailFireGuard(this, G, a, it, aimDist, dt);\n',
     'bot cover tail live muzzle wall-clip guard'
   );
 

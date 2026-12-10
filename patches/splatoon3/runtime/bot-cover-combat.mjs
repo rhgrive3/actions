@@ -133,7 +133,7 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
   // 1. Gated 4-segment parabolic lob clearance (Role 3, 15Hz when !muzzleClear on lob weapons)
   // Acts purely as a permission flag so native lob/blaster aim & ink cadence are preserved.
   const stepDtCombat = Number.isFinite(dt) && dt > 0 ? dt : (1 / 60);
-  if (profile && enBallistics) {
+  if (profile && enBallistics && profile.family !== 'brush') {
     const lobRes = evaluateLobClearance(G, actor, snap.pos, profile, snap, brain._coverTick | 0, outPitch);
     snap.canLobOverCover = Boolean(lobRes?.canLob);
     if (lobRes?.canLob && snap.muzzleClear === false && Number.isFinite(lobRes.lobPitch) && brain.mode === 'fight' && !brain._footPaint) {
@@ -169,6 +169,7 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
   // 2. Unified 4-state Cover & Peek-Shoot-Hide controller (Role 2 + Role 3 charge-peek)
   if (enCoverPeek) {
     _peekOpts.isRanked = Boolean(isRanked);
+    _peekOpts.turfPeekOnly = !isRanked;
     _peekOpts.isTowerRider = isTowerRider;
     _peekOpts.isObjectiveCarrier = isObjectiveCarrier;
     _peekOpts.holdHighGround = Boolean(brain._terrainHoldHighGround);
@@ -199,7 +200,11 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
   // Allow close-range roller/brush flicks only when target is actually visible (never blind wall-slams),
   // and preserve Stringer HIDE pre-charge behind cover (matching isPreChargeHide below).
   const isPreChargeHide = Boolean((profile?.isChargeWeapon || profile?.family === 'stringer') && brain._coverState?.state === 'HIDE');
-  const isCloseMeleeBrawl = Boolean((profile?.family === 'roller' || profile?.family === 'brush') && snap.visible === true && dist <= 6.5);
+  const isBrushRolling = profile?.family === 'brush' && Boolean(actor.weaponRunner?.rolling || brain._brushHoldKid);
+  const isCloseMeleeBrawl = Boolean(
+    (profile?.family === 'roller' && snap.visible === true && dist <= 6.5) ||
+    (profile?.family === 'brush' && (isBrushRolling || (snap.visible === true && dist <= Math.max(6.5, (actor.weapon?.range || effRange) * 1.05))))
+  );
   if (enBallistics && profile?.isLobCapable && !isCloseMeleeBrawl && !isPreChargeHide && snap.muzzleClear === false && !snap.canLobOverCover && brain.mode === 'fight' && !brain._footPaint) {
     const wr = actor.weaponRunner;
     const stepDt = Number.isFinite(dt) && dt > 0 ? dt : (1 / 60);
@@ -218,7 +223,7 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
       it.fire = true;
       brain._lobChargeHoldT = (brain._lobChargeHoldT || 0) + stepDt;
     } else if (wr?.charging) {
-      const canSquidCancel = !(actor.grounded && actor.groundTeam === 2 && !actor.climbing)
+      const canSquidCancel = actor.groundTeam === 1
         && !actor.ground?.grate && !isTowerRider;
       if (canSquidCancel) {
         it.fire = false;
@@ -304,7 +309,7 @@ export function botCoverPreTailClearance(brain, G, actor, dt, move, it, explicit
     cancelCoverBombHold(brain, actor, it);
   }
   const isTowerRider = resolveTowerRider(G, actor, brain, explicitTowerRider);
-  if (isEnabled('terrain')) {
+  if (isEnabled('terrain') && brain.mode !== 'paint') {
     const tick = brain._coverTick | 0;
     let stepDist = brain._coverStepDist;
     if (brain._coverClearanceTick !== tick) {
@@ -395,15 +400,27 @@ export function botCoverTailFireGuard(brain, G, actor, it, aimDist, dt = 1 / 60)
   // hold charge briefly while peeking out. For Splatling streaming into a wall, cancel safely.
   if (isCharge) {
     if (wr?.streaming) {
-      if ((!isRankedMode && !snap.visible) || checkLiveMuzzleWallClip(G, actor, brain, actor.weapon, guardDist, wallClipSnap)) {
-        if (actor.groundTeam !== 2 && !actor.ground?.grate && !resolveTowerRider(G, actor, brain, false)) {
-          it.squid = true;
+      const hardWallClip = guardDist <= 2.5 && checkLiveMuzzleWallClip(G, actor, brain, actor.weapon, guardDist, wallClipSnap);
+      if (hardWallClip) {
+        brain._streamWallClipT = (brain._streamWallClipT || 0) + stepDt;
+        if (brain._streamWallClipT >= 0.20) {
+          if (actor.groundTeam === 1 && !actor.ground?.grate && !resolveTowerRider(G, actor, brain, false)) {
+            it.squid = true;
+          }
+          it.fire = false;
         }
-        it.fire = false;
+      } else {
+        brain._streamWallClipT = 0;
       }
       return;
     }
-    if (!it.fire && wr?.charging && (wr.charge ?? 0) >= 0.45 && (brain._chargeHoldWallT ?? 0) < 0.45) {
+    brain._streamWallClipT = 0;
+    const inkMaxG = G?.PLAYER?.inkMax || 100;
+    const inkFracG = (Number.isFinite(actor.ink) ? actor.ink : inkMaxG) / inkMaxG;
+    const allowHoldOverride = inkFracG > 0.08
+      && !((actor.hp ?? 100) < 50 && dist < 12)
+      && !(!snap.visible && (brain.lostTimer || 0) > 0.38);
+    if (allowHoldOverride && !it.fire && wr?.charging && (wr.charge ?? 0) >= 0.45 && (brain._chargeHoldWallT ?? 0) < 0.45) {
       if ((!isRankedMode && !snap.visible) || checkLiveMuzzleWallClip(G, actor, brain, actor.weapon, guardDist, wallClipSnap)) {
         it.fire = true; // hold charge instead of firing into wall
         brain._chargeHoldWallT = (brain._chargeHoldWallT || 0) + stepDt;

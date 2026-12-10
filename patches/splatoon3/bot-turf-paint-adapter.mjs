@@ -15,7 +15,7 @@ export function adaptBotTurfPaint(rel, code, replaceOnce) {
   code = replaceOnce(
     code,
     '    this._paintObservation = null; this._paintObservationEpoch = 0;\n',
-    '    this._paintObservation = null; this._paintObservationEpoch = 0; this._turfPaintLatch = false; this._brushHoldKid = false; this._turfPaintNeedPaint = false; this._turfPaintPitchReady = true; this._turfPaintValidated = false; this._coolerPickupPending = false; this._rollerRollTime = 0; this._rollerSwimGap = 0; this._smoothStrafe = null; this._smoothFlankBias = 0; this._shapeYawOff = 0; this._shapeSweepDir = 1; this._shapeStepped = false; this._turfHighGroundDrop = false; this._trueStuckT = 0; this._wallEscapeT = 0; this._wallEscapeYaw = 0; this._lastStepX = NaN; this._lastStepZ = NaN; this._prevTrackNode = null; this._refillElapsed = 0; this._puddleAttempts = 0; this._puddleLastShotT = -9; this._puddleT = -9; this._puddleHold = 0; this._sprinklerRecoverT = 0; this._rankedSafePrevFire = false; this._rankedZoneScanT = -9; this._rankedZoneTargetYaw = NaN; this._rankedZoneMoveX = 0; this._rankedZoneMoveZ = 0; if (this._turfMultiCache) this._turfMultiCache.epoch = -1;\n',
+    '    this._paintObservation = null; this._paintObservationEpoch = 0; this._turfPaintLatch = false; this._brushHoldKid = false; this._turfPaintNeedPaint = false; this._turfPaintPitchReady = true; this._turfPaintValidated = false; this._coolerPickupPending = false; this._rollerRollTime = 0; this._rollerSwimGap = 0; this._smoothStrafe = null; this._smoothFlankBias = 0; this._shapeYawOff = 0; this._shapeSweepDir = 1; this._shapeStepped = false; this._turfHighGroundDrop = false; this._trueStuckT = 0; this._wallEscapeT = 0; this._wallEscapeYaw = 0; this._lastStepX = NaN; this._lastStepZ = NaN; this._prevTrackNode = null; this._refillElapsed = 0; this._puddleAttempts = 0; this._puddleLastShotT = -9; this._puddleT = -9; this._puddleHold = 0; this._turfHoldKid = false; this._sprinklerRecoverT = 0; this._rankedSafePrevFire = false; this._rankedZoneScanT = -9; this._rankedZoneTargetYaw = NaN; this._rankedZoneMoveX = 0; this._rankedZoneMoveZ = 0; if (this._turfMultiCache) this._turfMultiCache.epoch = -1;\n',
     'bot turf paint reset state'
   );
 
@@ -25,7 +25,7 @@ export function adaptBotTurfPaint(rel, code, replaceOnce) {
     "        // out of range with own ink underfoot: swim in (fast, hard to hit) instead of walking\n" +
     "        if (!it.fire && !a.weaponRunner.charging && dist > range * 1.15 && a.groundTeam === 1) it.squid = true;",
     "        // out of range with own ink underfoot: swim in (fast, hard to hit) instead of walking\n" +
-    "        if (!it.fire && !a.weaponRunner.charging && dist > range * 1.15 && a.groundTeam === 1) it.squid = true;\n" +
+    "        if (!it.fire && !a.weaponRunner.charging && !this._brushHoldKid && dist > range * 1.15 && a.groundTeam === 1) it.squid = true;\n" +
     "        wantPitch = botApplyTurfCombatPaint(this, G, a, dt, move, wantMove, wantYaw, wantPitch, dist, range, inkFrac);",
     'bot turf combat approach paint'
   );

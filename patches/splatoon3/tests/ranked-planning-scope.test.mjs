@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import * as THREE from '../../../inkwave-public/vendor/three/build/three.module.js';
 import {installRankedBots} from '../runtime/ranked/bots.mjs';
+// bots.js imports the shared charger target set since PR #2090; the eval loader strips imports, so pass the real values.
+import {TARGET_CHARGER_7_IDS} from '../runtime/bot-charger-targets.mjs';
 const read=p=>fs.readFileSync(new URL('../../../'+p,import.meta.url),'utf8');
 const loadNav=()=>new Function('THREE','PLAYER','buildNativeNav','buildNativeNavAsync',read('inkwave-public/src/game/nav.js').replace(/^import .*;$/gm,'').replace(/^export /gm,'')+';return NavGraph;')(THREE,{},()=>{},()=>{});
 const NavGraph=loadNav();
@@ -20,7 +22,7 @@ test('planning memo preserves detached routes, null, limits, teams, callbacks an
  assert.throws(()=>graph.withPathMemo(()=>{throw Error('plan failed')}),/plan failed/);assert.equal(graph._pathMemo,undefined);assert(graph._pathMemoPool.every(rows=>rows.length===0));
  const custom=graph._pathUncached;graph._pathUncached=function(...args){return custom.apply(this,args)};graph.withPathMemo(()=>assert.equal(graph._pathMemo,undefined),'custom source fallback');
 });
-function brainClass(G,math){return new Function('THREE','G','clamp','angleDiff','PLAYER','DIFFICULTY','SUB','Math',read('inkwave-public/src/game/bots.js').replace(/^import .*;$/gm,'').replace(/^export /gm,'')+';return BotBrain;')(THREE,G,(n,a,b)=>Math.max(a,Math.min(b,n)),(a,b)=>Math.atan2(Math.sin(b-a),Math.cos(b-a)),{inkMax:100,hp:100},{normal:{reaction:.2,fireDiscipline:.7,aimError:.1}}, {bomb:{inkCost:50}},math);}
+function brainClass(G,math){return new Function('THREE','G','clamp','angleDiff','PLAYER','DIFFICULTY','SUB','Math','TARGET_CHARGER_7_IDS',read('inkwave-public/src/game/bots.js').replace(/^import .*;$/gm,'').replace(/^export /gm,'')+';return BotBrain;')(THREE,G,(n,a,b)=>Math.max(a,Math.min(b,n)),(a,b)=>Math.atan2(Math.sin(b-a),Math.cos(b-a)),{inkMax:100,hp:100},{normal:{reaction:.2,fireDiscipline:.7,aimError:.1}}, {bomb:{inkCost:50}},math,TARGET_CHARGER_7_IDS);}
 function actor(){return{team:0,slot:0,nid:'bot',alive:true,grounded:true,pos:new THREE.Vector3(),vel:new THREE.Vector3(),yaw:0,aimPoint:new THREE.Vector3(),ink:100,hp:100,groundTeam:0,lastDamage:1,weapon:{kind:'roller',range:10},weaponRunner:{},intent:{move:new THREE.Vector3()},specialReady:()=>true};}
 function environment(graph){const G={nav:graph,actors:[],level:{spawnPads:[new THREE.Vector3(-10,0,0),new THREE.Vector3(10,0,0)]},paint:{regionStats(x,y,z,r,t,out){return Object.assign(out,{n:1,own:x>2?1:0,enemy:0,empty:1})}},physics:{los:()=>true},match:{playing:()=>true}};return G;}
 function prepare(brain){Object.assign(brain,{think:100,mode:'paint',goalTimer:10,repath:10,path:[0,1],pi:1,sweep:0});brain._fatLos=()=>true;brain._dryLine=()=>true;brain._edgeGuard=()=>{};brain._nearWater=()=>false;}

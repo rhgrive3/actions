@@ -134,20 +134,31 @@ test('R3-5: Splatling streaming wall-cancel skips squid dip on enemy ink (ground
     weapon: { id: 'heavy-splatling', family: 'splatling', range: 18, chargeTime: 1.2 },
     weaponRunner: { streaming: true, charging: false, charge: 0 },
   };
-  const G = { physics: { raycast: () => ({ hit: false }) }, match: {} };
-  const snap = { hasTarget: true, visible: false, pos: makeVec(0, 2, 10) };
-  const brain = { mode: 'fight', aimYaw: 0, aimPitch: 0, _perception: snap };
+  const G = {
+    physics: {
+      segment: (_a, _b, out) => { out.hit = true; out.dist = 1.0; out.normal.set(0, 0, -1); out.point.set(0, 2.8, 1.0); return out; },
+    },
+    match: {},
+  };
+  const snap = { hasTarget: true, visible: false, pos: makeVec(0, 2, 2.0) };
+  const brain = { mode: 'fight', aimYaw: 0, aimPitch: 0, _perception: snap, _streamWallClipT: 0.20 };
 
   const itEnemy = { fire: true, squid: false };
-  botCoverTailFireGuard(brain, G, actor, itEnemy, 10);
+  botCoverTailFireGuard(brain, G, actor, itEnemy, 2.0);
   assert.equal(itEnemy.fire, false);
   assert.equal(itEnemy.squid, false, 'must not force squid dip on enemy ink');
 
-  actor.groundTeam = 0; // neutral solid ground
+  actor.groundTeam = 0; // neutral unpainted ground: cancel fire without slow dry-land squid
   const itNeutral = { fire: true, squid: false };
-  botCoverTailFireGuard(brain, G, actor, itNeutral, 10);
+  botCoverTailFireGuard(brain, G, actor, itNeutral, 2.0);
   assert.equal(itNeutral.fire, false);
-  assert.equal(itNeutral.squid, true, 'neutral non-grate ground safely cancels splatling wall stream');
+  assert.equal(itNeutral.squid, false, 'neutral unpainted ground must not flop into dry-land squid');
+
+  actor.groundTeam = 1; // own ink: safe squid cancel
+  const itOwn = { fire: true, squid: false };
+  botCoverTailFireGuard(brain, G, actor, itOwn, 2.0);
+  assert.equal(itOwn.fire, false);
+  assert.equal(itOwn.squid, true, 'own solid ink safely cancels splatling wall stream');
 });
 
 test('R3-6: botCoverTailFireGuard in ranked mode allows clear objective fire when enemy occluded, but blocks live wall clip', () => {
