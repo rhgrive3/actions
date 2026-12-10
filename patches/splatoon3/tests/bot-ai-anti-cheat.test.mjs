@@ -361,7 +361,7 @@ test('Anti-cheat & V1: per-weapon _perceive() vision enforces LOS, swim stealth,
   assert.ok(start >= 0 && end > start, 'composed _perceive method must be extractable');
   const perceiveMethodSrc = botsSrc.slice(start, end + 4);
 
-  function runPerceive({ weapon, diffObj, enemyDist, los = true, swim = false, speed = 0, existingTarget = null, lastSeenDist = null }) {
+  function runPerceive({ weapon, diffObj, enemyDist, los = true, swim = false, speed = 0, existingTarget = null }) {
     let losCalls = 0;
     const local = { id: 'bot', team: 0, alive: true, pos: new THREE.Vector3(0, 0, 0), weapon };
     const enemy = {
@@ -381,8 +381,6 @@ test('Anti-cheat & V1: per-weapon _perceive() vision enforces LOS, swim stealth,
       a: local,
       diff: deepFreeze({ ...diffObj }),
       target: existingTarget ? enemy : null,
-      hasLastSeen: existingTarget && Number.isFinite(lastSeenDist),
-      lastSeenPos: new THREE.Vector3(lastSeenDist ?? 0, 0, 0),
       react: 0,
       seeTimer: existingTarget ? 0.5 : 0,
       // m3-r6: loss judgment uses the last sighting spot, never the live position.

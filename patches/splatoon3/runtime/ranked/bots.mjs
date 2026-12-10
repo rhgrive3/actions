@@ -1315,9 +1315,10 @@ export function installRankedBots(api = {}) {
       const preGoal = preGoalNow;
       const preObjLocked = Boolean(preGoal && (preGoal.action === 'carry' || preGoal.action === 'ride'
         || preGoal.action === 'barrier' || (preGoal.action === 'paint' && preHpFrac >= 0.25)));
-      const preCanRetreat = !carrier && !preObjLocked && preHpFrac < 0.34
-        && (actor.lastDamage ?? 99) < 0.75 && this.retreatT > 1.5
-        && Boolean(this.path && this.pi < this.path.length);
+      const preCanRetreat = !carrier && !preObjLocked
+        && (!Number.isFinite(actor.hp) || (preHpFrac < 0.34
+          && (actor.lastDamage ?? 99) < 0.75 && this.retreatT > 1.5
+          && Boolean(this.path && this.pi < this.path.length)));
       if (this.mode === 'retreat' && !preCanRetreat) {
         this.mode = this.target ? 'fight' : 'paint';
         this.retreatT = 0;
@@ -1496,6 +1497,13 @@ export function installRankedBots(api = {}) {
       if (riding && !refill && !poleOrbiting) holdGroundedTowerRider(this, actor);
       return result;
     }
+    if (savedRankedPath && savedRankedPath === this._rankedPathRef) {
+      this.path = savedRankedPath;
+      this.pi = savedRankedPi;
+      this.goal = savedRankedGoal;
+      if (Number.isFinite(savedRankedRepath)) this.repath = savedRankedRepath - dt;
+    }
+    if (_rkFlags.reachability && savedDropUnsafe && this.path === savedDropPath && this.pi > savedDropPi) this.pi = savedDropPi;
     if (wallClimbSuppressed(actor, goal, engine, rowForGoal, match.rankedWorld, frame)) {
       decayAccidentalClimbCd(this, dt);
       resetRankedWallClimbState(this, true);
@@ -1536,13 +1544,6 @@ export function installRankedBots(api = {}) {
     this._terrainFlipDecayTick = savedTerrainFlipDecayTick;
     if (actor.intent) actor.intent.jump = false;
     botCoverResetSteerState(this);
-    if (savedRankedPath && savedRankedPath === this._rankedPathRef) {
-      this.path = savedRankedPath;
-      this.pi = savedRankedPi;
-      this.goal = savedRankedGoal;
-      if (Number.isFinite(savedRankedRepath)) this.repath = savedRankedRepath - dt;
-    }
-    if (_rkFlags.reachability && savedDropUnsafe && this.path === savedDropPath && this.pi > savedDropPi) this.pi = savedDropPi;
     if (!steerRanked(this, dt, goal, engine, frame, G, api.PLAYER, api.nativeTower, teamPlan) && nativeTail && typeof oldTail === 'function') {
       const fbWb = _rkFlags.reachability && G?.level && nativeTail[1]
         && guardWaterEdgeVelocity(actor, nativeTail[1], G.level, finite(api.PLAYER?.fallDeathY, -1.5), { brain: this, nowT: Number.isFinite(this.t) ? this.t : finite(G?.time, 0) });

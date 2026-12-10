@@ -174,10 +174,14 @@ export function deriveCombatBallistics(weapon) {
   const chargeFrames =
     wp?.ChargeFrameFullCharge ??
     cp?.ChargeFrameFullCharge ??
+    wp?.ChargeFrame_Second ??
+    cp?.ChargeFrame_Second ??
     wp?.ChargeFrameSecond ??
     cp?.ChargeFrameSecond ??
     wp?.ChargeFrameMax ??
     cp?.ChargeFrameMax ??
+    wp?.ChargeFrame_First ??
+    cp?.ChargeFrame_First ??
     wp?.ChargeFrameFirst ??
     cp?.ChargeFrameFirst;
   if (Number.isFinite(chargeFrames) && chargeFrames > 0) {

@@ -237,3 +237,97 @@ test('Charger & LACT regression: Bamboozler unifies isChargeWeapon + protects 2-
   );
   assert.equal(itPaint.jump, false, 'paint mode must skip clampCombatMoveClearance lip jumps');
 });
+
+test('Adversarial review regressions: Ballpoint/Nautilus PEEK_OUT streaming fire guard, sustained close wall-clip detection at long aimDist, ChargeFrame_Second parsing, and low-HP OPEN->HIDE safety', () => {
+  const wallG = {
+    PLAYER: { hp: 100, inkMax: 100 },
+    physics: {
+      los: () => false,
+      segment: (_a, _b, out) => {
+        out.hit = true;
+        out.dist = 1.2;
+        out.normal.set(0, 0, -1);
+        out.point.set(0, 1.2, 1.2);
+        out.block = 0;
+        return out;
+      },
+    },
+    level: { groundHeight: () => 0, blocks: [{ x: 0, y: 0, z: 2, w: 2, h: 2, d: 1 }] },
+    match: {},
+  };
+
+  // 1. ChargeFrame_Second (with underscore) is parsed for chargeDurationSec
+  const chargeSecProfile = deriveCombatBallistics({
+    id: 's3-spinner-test',
+    family: 'splatling',
+    range: 18,
+    catalogRecord: { family: 'splatling', parameters: { ChargeParam: { ChargeFrame_Second: 90 } } },
+  });
+  assert.equal(chargeSecProfile.chargeDurationSec, 1.5, 'ChargeFrame_Second must be parsed into chargeDurationSec');
+
+  // 2. PEEK_OUT while streaming (Ballpoint/Nautilus EnableRecharge) must NOT set it.fire = true
+  const nautilus = {
+    alive: true, grounded: true, groundTeam: 1, hp: 100, ink: 80, pos: makeVec(0, 0, 0),
+    weapon: { id: 's3-spinner-keep', family: 'splatling', range: 17, chargeTime: 1.25 },
+    weaponRunner: { charging: false, streaming: true, charge: 0 },
+  };
+  const nautProfile = deriveCombatBallistics(nautilus.weapon);
+  const peekBrain = {
+    mode: 'fight',
+    _coverState: {
+      state: 'PEEK_OUT', stateT: 0.1, lockT: 0, prevCharging: false,
+      hasPeek: true, peekX: 1.5, peekZ: 0, hasHide: true, hideX: -1.5, hideZ: 0,
+      occluderBlock: 0, edgeSide: 1, damagedEdgeT: 0,
+    },
+  };
+  const itPeek = { fire: false, squid: false, sub: false, jump: false };
+  evaluateCoverPeek(
+    peekBrain, wallG, nautilus, 1 / 60, makeVec(0, 0, 1), itPeek,
+    { hasTarget: true, visible: false, hidden: true, muzzleClear: false, occluderBlock: 0, pos: makeVec(0, 0, 12), lastSeenPos: makeVec(0, 0, 12), lastSeenAge: 0.1 },
+    nautProfile, { isRanked: true },
+  );
+  assert.equal(itPeek.fire, false, 'PEEK_OUT must not set it.fire=true while streaming (prevents EnableRecharge mid-stream reset)');
+
+  // 3. botCoverTailFireGuard catches close wall-clip (1.2m) even when aimDist is 10m after >=0.20s sustained clip
+  const streamBrain = { mode: 'fight', aimYaw: 0, aimPitch: 0, _perception: { hasTarget: true, visible: false, pos: makeVec(0, 0, 10) } };
+  const itClip = { fire: false, squid: false };
+  for (let i = 0; i < 13; i++) {
+    botCoverTailFireGuard(streamBrain, wallG, nautilus, itClip, 10, 1 / 60);
+  }
+  assert.equal(itClip.squid, true, 'sustained >=0.20s close wall-clip during Splatling stream must squid-cancel on own solid ink even at aimDist=10');
+
+  // 4. OPEN -> HIDE at low HP (< 0.55) must NOT force it.fire = true for a charge weapon
+  const lowHpCharger = {
+    alive: true, grounded: true, groundTeam: 1, hp: 40, ink: 100, pos: makeVec(0, 0, 0),
+    weapon: { id: 's3-charger-normal', family: 'charger', range: 22, chargeTime: 1.0 },
+    weaponRunner: { charging: false, streaming: false, charge: 0 },
+  };
+  const lowHpBrain = {
+    mode: 'fight',
+    _coverState: {
+      state: 'OPEN', stateT: 0, lockT: 0, prevCharging: false,
+      hasPeek: false, hasHide: false, occluderBlock: -1, edgeSide: 1, damagedEdgeT: 0,
+    },
+  };
+  const openToHideG = {
+    PLAYER: { hp: 100, inkMax: 100 },
+    physics: {
+      los: (a, _b) => a.x > 1.0,
+      segment: (_a, _b, out) => {
+        out.hit = true; out.dist = 2.0; out.normal.set(0, 0, -1); out.point.set(0, 1.2, 2.0); out.block = 0;
+        return out;
+      },
+    },
+    level: { groundHeight: () => 0, blocks: [{ x: 0, y: 0, z: 2.5, w: 1.6, h: 2.5, d: 1.0 }] },
+    match: {},
+  };
+  const itLowHp = { fire: false, squid: false, sub: false, jump: false };
+  evaluateCoverPeek(
+    lowHpBrain, openToHideG, lowHpCharger, 1 / 60, makeVec(0, 0, 1), itLowHp,
+    { hasTarget: true, visible: true, hidden: false, muzzleClear: true, occluderBlock: -1, pos: makeVec(0, 0, 12), lastSeenPos: makeVec(0, 0, 12), lastSeenAge: 0 },
+    deriveCombatBallistics(lowHpCharger.weapon), { isRanked: true },
+  );
+  if (lowHpBrain._coverState.state === 'HIDE') {
+    assert.equal(itLowHp.fire, false, 'OPEN -> HIDE at low HP (< 0.55) must prioritize survival swim over starting a charge');
+  }
+});

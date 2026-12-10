@@ -56,7 +56,7 @@ export function adaptBotCoverCombat(rel, code, replaceOnce) {
   code = replaceOnce(
     code,
     '        // retreat: swim away through own ink, keep eyes on the threat\n        it.squid = true;\n',
-    '        // retreat: swim away through own ink, keep eyes on the threat\n        it.squid = a.groundTeam !== 2;\n',
+    '        // retreat: swim away through own ink, keep eyes on the threat\n        it.squid = a.groundTeam === 1;\n',
     'bot cover retreat squid discipline'
   );
 

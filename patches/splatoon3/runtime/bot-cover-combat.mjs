@@ -399,7 +399,7 @@ export function botCoverTailFireGuard(brain, G, actor, it, aimDist, dt = 1 / 60)
   // hold charge briefly while peeking out. For Splatling streaming into a wall, cancel safely.
   if (isCharge) {
     if (wr?.streaming) {
-      const hardWallClip = guardDist <= 2.5 && checkLiveMuzzleWallClip(G, actor, brain, actor.weapon, guardDist, wallClipSnap);
+      const hardWallClip = checkLiveMuzzleWallClip(G, actor, brain, actor.weapon, Math.min(guardDist, 2.85), wallClipSnap);
       if (hardWallClip) {
         brain._streamWallClipT = (brain._streamWallClipT || 0) + stepDt;
         if (brain._streamWallClipT >= 0.20) {

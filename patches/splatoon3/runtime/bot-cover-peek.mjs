@@ -473,7 +473,8 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
   const charging = Boolean(wr?.charging);
   const streaming = Boolean(wr?.streaming);
   const chargeVal = Number.isFinite(wr?.charge) ? wr.charge : 0;
-  const chargeProtected = (isCharge && charging) || streaming;
+  const chargeHoldProtected = isCharge && charging;
+  const chargeProtected = chargeHoldProtected || streaming;
   const brellaCanopyProtected = Boolean(opts?.brellaCanopyOpen);
   const justReleasedCharge = isCharge
     && profile?.family !== 'splatling'
@@ -544,7 +545,7 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
         st.flankTried = false;
         steerToward(move, actor, st.hideX, st.hideZ, 0.22);
         if (it) {
-          if (isCharge && (charging || inkFrac >= 0.25)) {
+          if (isCharge && hpFrac >= 0.55 && (charging || inkFrac >= 0.25)) {
             it.fire = true;
             it.squid = false;
           } else {
@@ -670,7 +671,7 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
         if (selectPeekEdge(st, G, actor, threatPos, st.occluderBlock, st.edgeSide, opts)) {
           st.stateT = 0;
           steerToward(move, actor, st.peekX, st.peekZ, 0.20);
-          if (it && chargeProtected) it.fire = true;
+          if (it && chargeHoldProtected) it.fire = true;
         } else {
           resetToOpen(st, false);
         }
@@ -679,7 +680,7 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
       }
     } else {
       if (st.hasPeek) steerToward(move, actor, st.peekX, st.peekZ, 0.18);
-      if (it && chargeProtected) {
+      if (it && chargeHoldProtected) {
         // Keep holding charge while stepping out so full charge is never released into wall
         it.fire = true;
       } else if (it && !canLob && !isLobOrBrawl && !brellaCanopyProtected) {
