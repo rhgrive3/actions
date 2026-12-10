@@ -6,7 +6,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { createMap3SignAtlas, MAP3_SIGN_TILES } from './map3-sign-atlas.js';
-import { dressTidewaterLife } from './map3-tidewater-life.js';
+import { dressTidewaterLife, arcadeClerestorySide } from './map3-tidewater-life.js';
 import { dressKelplineLife, drawKelplinePortalMember } from './map3-kelpline-life.js';
 import { G } from '../../core/ctx.js';
 
@@ -523,6 +523,8 @@ function builtSpaceArt(b, layout) {
         f.panel('metal', p.warm, x + .25, 1.02, .045, .18);
         const width = Math.min(2.3, f.width * .23), height = width / 2;
         const tile = tide ? (/market/.test(wall.id) ? 'market' : 'poster') : (/cargo|warehouse/.test(wall.id) ? 'cargo' : 'service');
+        // The Tidewater arcade clerestory occupies this band on its own face.
+        if (tide && side === arcadeClerestorySide(wall)) return;
         b.decal(tile, f.at(-end * Math.min(1.7, f.width * .15), h - .55 - height / 2, .026), width, height, [0, f.yaw, 0]);
       });
     });

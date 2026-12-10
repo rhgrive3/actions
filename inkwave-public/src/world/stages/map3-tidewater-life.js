@@ -130,14 +130,22 @@ function publicFountain(b, o) {
   });
 }
 
+// The arcade clerestory sits on the arcade-facing long side of these walls
+// (east for team A, west for team B; both families run along Z). Returns that
+// face index, or -1. builtSpaceArt keeps its poster decal off this face so the
+// two flush layers cannot z-fight.
+export function arcadeClerestorySide(wall) {
+  if (!/_(?:west_terrace_facade|market_arcade_partition)$/.test(wall.id)) return -1;
+  return wall.id.startsWith('A_') ? 1 : 3;
+}
+
 function arcadeClerestory(b, o) {
   // Glazed, arched upper ventilators read as a real arcade from the approach.
   // They are opaque, short clerestories, not imitation person-sized openings.
   // Place them above the human-scale service panels on the existing wall and
   // leave its climbable broad middle unmasked.
-  const s=o.id.startsWith('A_')?1:-1;
   // Both architecture families run along Z with the arcade opening to X.
-  const side = s>0 ? 1 : 3;
+  const side = arcadeClerestorySide(o);
   const f=face(o,side), h=o.y1-o.y0, hw=.60, rise=.49, spring=h-1.16;
   const usable = f.width*.53, count=Math.max(2,Math.min(4,Math.floor(usable/1.47)));
   b.scope(o.id,'architecture-skin',()=>{
@@ -473,7 +481,7 @@ export function dressTidewaterLife(b, layout) {
     if (/_belvedere$/.test(floor.id)) landingNotice(b,floor,face);
     else if (/_market_hall$/.test(floor.id)) marketCofferFrame(b,floor);
   for (const wall of layout.map3Architecture?.walls || []) {
-    if (/_(?:west_terrace_facade|market_arcade_partition)$/.test(wall.id)) arcadeClerestory(b,wall);
+    if (arcadeClerestorySide(wall) >= 0) arcadeClerestory(b,wall);
     if (/_bridge_street_wall_rear$/.test(wall.id)) galleryWalls(b,wall,face);
   }
   for (const s of [-1,1]) marketBunting(b, s);
