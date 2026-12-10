@@ -41,6 +41,7 @@ function inkVacRoamScenario(weaponId, special = 'inkVac', safePath = () => false
     fire: false, sub: false, squid: false, jump: false, booyah: false, special: false,
     move: new Vec(1, 0, 0), // the brain's own navigation move this tick
   };
+  if (shared?.moveDir) intent.move.set(shared.moveDir[0], 0, shared.moveDir[2]);
   const ctx = {
     actor, intent, dt: 1 / 60, special,
     // Production keeps one specialActive object for a whole activation
@@ -515,4 +516,39 @@ test('charger-freeze ext5 Devin4866365875: latch ticks down at a wet shoreline a
   assert.ok(resumeIdx > 31 && resumeIdx <= 55,
     `normal following must resume instead of stopping forever (resume at ${resumeIdx})`);
   assert.equal(shared.memory._nvRetreatT || 0, 0, 'latch must not remain latched');
+});
+
+test('charger-freeze ext6 Devin4866919051: a route turning >45deg gets a fresh press watch', () => {
+  // Press east for ~0.48s without progress, then the brain selects a
+  // northbound route (new path array, captured nav move turns 90deg).
+  // The inherited _nvPressT crossed the 0.5s threshold on the first
+  // northbound tick, so the new route was dropped (stop + path=null)
+  // before the bot ever walked north -- even though the northbound
+  // forward point is a dry seam it should press like any other seam.
+  // A direction change >45deg resets the watch; same-direction routine
+  // replans keep preserving it (ext5 CR4862417152 test above).
+  const shared = sharedRoamParts('s3-roller-wide');
+  shared.brain = { mode: 'paint', goal: -1, target: null, path: [{ x: 9, y: 1, z: 0 }], goalTimer: 5, repath: 5, _nearWater: () => false, normalIntent: {} };
+  shared.moveDir = [1, 0, 0];
+  for (let i = 0; i < 29; i++) {
+    const intent = inkVacRoamScenario('s3-roller-wide', 'inkVac', () => false, () => false, shared);
+    assert.ok(Math.abs(intent.move.x - 0.8) < 1e-9, `tick ${i}: east wall pressed (got ${intent.move.x},${intent.move.z})`);
+  }
+  assert.ok(shared.memory._nvPressT > 0.4 && shared.memory._nvPressT < 0.5,
+    `setup: east no-progress watch nearly full (got ${shared.memory._nvPressT})`);
+  // Brain replans onto a northbound route.
+  const northPath = [{ x: 0, y: 1, z: 9 }];
+  shared.brain.path = northPath;
+  shared.moveDir = [0, 0, 1];
+  const firstNorth = inkVacRoamScenario('s3-roller-wide', 'inkVac', () => false, () => false, shared);
+  assert.ok(Math.abs(firstNorth.move.z - 0.8) < 1e-9 && Math.abs(firstNorth.move.x) < 1e-9,
+    `new direction must press afresh, not escalate on inherited time (got ${firstNorth.move.x},${firstNorth.move.z})`);
+  assert.equal(shared.brain.path, northPath, 'northbound path must not be dropped on its first tick');
+  // The new direction still gets its own full window, then drops.
+  let droppedAt = -1;
+  for (let i = 1; i < 45; i++) {
+    const intent = inkVacRoamScenario('s3-roller-wide', 'inkVac', () => false, () => false, shared);
+    if (Math.hypot(intent.move.x, intent.move.z) === 0 && shared.brain.path === null) { droppedAt = i; break; }
+  }
+  assert.ok(droppedAt >= 28, `northbound path drops only after its own window (droppedAt=${droppedAt})`);
 });
