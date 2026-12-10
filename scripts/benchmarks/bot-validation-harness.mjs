@@ -1074,7 +1074,7 @@ async function runAbbaCpu(opts, tasks, snapshots) {
   }
 
   return {
-    protocol: 'ABBA (workers=1, trace=false, explicit stageCache warmup per leg, zero modes dropped)',
+    protocol: 'ABBA (workers=1, trace=false, fresh VM and explicit stage warmup per match, zero modes dropped)',
     abbaRounds: opts.abbaRounds,
     repoA: { path: opts.repoA, ...snapshots.get(path.resolve(opts.repoA)).identity, wallMsPerTick: summaryA, cpuAuxMsPerTick: cpuAuxA, ticksWeightedWallMsPerTick: weightedWallA, ticksWeightedCpuAuxMsPerTick: weightedCpuA },
     repoB: { path: opts.repoB, ...snapshots.get(path.resolve(opts.repoB)).identity, wallMsPerTick: summaryB, cpuAuxMsPerTick: cpuAuxB, ticksWeightedWallMsPerTick: weightedWallB, ticksWeightedCpuAuxMsPerTick: weightedCpuB },
@@ -1252,17 +1252,20 @@ async function runPinnedBench(opts, snapshots) {
 
 if (!isMainThread) {
   const { repo, trace, warmupStages = [] } = workerData;
-  const { f, stageCache } = await bootEngine(repo);
-  for (const sid of warmupStages) {
-    getOrBuildStage(f, stageCache, sid);
-  }
+  // A worker is a scheduler slot, not a persistent game. Module/engine state
+  // can survive even a different stage's first match (reproduced on identical
+  // main 7a502bf9 with identical Rainmaker seeds). Recreate the VM per task
+  // so results cannot depend on the previous task or dynamic worker order.
   const runner = trace ? runMatchTraced : runMatchCore;
   parentPort.postMessage({ type: 'ready' });
   parentPort.on('message', async (msg) => {
     if (msg?.type === 'done') {
       process.exit(0);
     } else if (msg?.type === 'task') {
+      const { f, stageCache } = await bootEngine(repo);
+      if (warmupStages.length) getOrBuildStage(f, stageCache, msg.task.stageId ?? msg.task.stage);
       const result = await runner(f, stageCache, msg.task);
+      result.freshEnginePerMatch = true;
       parentPort.postMessage({ type: 'result', result });
     }
   });
