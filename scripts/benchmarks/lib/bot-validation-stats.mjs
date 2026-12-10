@@ -1032,8 +1032,20 @@ export function clusterPairedBootstrap(
   const cohortMdeRelPct = cohortBaseMean > 0 && Number.isFinite(cohortMdeAbs) ? (cohortMdeAbs / cohortBaseMean) * 100 : Infinity;
 
   const blockMeanCellsDelta = (blk) => {
-    if (!blk.base.teamOwnedCellsCount || !blk.cand.teamOwnedCellsCount) return null;
-    return (blk.cand.teamOwnedCellsSum / blk.cand.teamOwnedCellsCount) - (blk.base.teamOwnedCellsSum / blk.base.teamOwnedCellsCount);
+    // Gate evidence requires finite cell counts for BOTH flips in BOTH arms.
+    // A formal paired block holds exactly one flip-0 and one flip-1 match per
+    // arm, so a count below 2 means that flip's cell data is missing; comparing
+    // means over different flip sets would fabricate a gain or loss.
+    if (blk.base.teamOwnedCellsCount < 2 || blk.cand.teamOwnedCellsCount < 2) return null;
+    const baseMean = blk.base.teamOwnedCellsSum / blk.base.teamOwnedCellsCount;
+    const candMean = blk.cand.teamOwnedCellsSum / blk.cand.teamOwnedCellsCount;
+    if (!Number.isFinite(baseMean) || !Number.isFinite(candMean)) return null;
+    return candMean - baseMean;
+  };
+  const cellsMetricFor = (blocks, bootSeed) => {
+    const complete = blocks.length > 0 && blocks.every((blk) => blockMeanCellsDelta(blk) !== null);
+    if (!complete) return { mean: null, ciLow: null, ciHigh: null, significantPositive: false, significantNegative: false };
+    return bootstrapPairMetric(blocks, blockMeanCellsDelta, bootSeed);
   };
   const blockMeanTurfDelta = (blk) => {
     let bSum = 0, cSum = 0, nW = 0;
@@ -1098,7 +1110,7 @@ export function clusterPairedBootstrap(
     };
   };
 
-  const deltaTeamOwnedCells = bootstrapPairMetric(pairedBlocks, blockMeanCellsDelta, seed + 101);
+  const deltaTeamOwnedCells = cellsMetricFor(pairedBlocks, seed + 101);
 
   const modesPresent = [...new Set(pairedBlocks.map((b) => b.mode))].sort();
   const byMode = {};
@@ -1115,7 +1127,7 @@ export function clusterPairedBootstrap(
       shortfall,
       meetsTarget: observedPairs >= targetPairs,
       deltaTurf: bootstrapPairMetric(modeBlocks, blockMeanTurfDelta, seed + 200 + mi * 17),
-      deltaTeamOwnedCells: bootstrapPairMetric(modeBlocks, blockMeanCellsDelta, seed + 300 + mi * 17),
+      deltaTeamOwnedCells: cellsMetricFor(modeBlocks, seed + 300 + mi * 17),
       deltaRankedProgress: mode === 'turf' ? null : bootstrapPairMetric(modeBlocks, blockMeanRankedProgressDelta, seed + 400 + mi * 17),
     };
   }

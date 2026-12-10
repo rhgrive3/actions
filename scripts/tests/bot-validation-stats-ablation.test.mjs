@@ -2037,3 +2037,48 @@ test('PR#2096 HeyDeer follow-up: _traceDelayedOwnership weights enemy vs neutral
   assert.ok(Math.abs(recorded[0].enemyClaimed - 0.04) < 1e-9, `expected enemyClaimed=0.04, got ${recorded[0].enemyClaimed}`);
   assert.ok(Math.abs(recorded[0].neutralClaimed - 0.36) < 1e-9, `expected neutralClaimed=0.36, got ${recorded[0].neutralClaimed}`);
 });
+
+test('ext10 4869992776: cell gate evidence requires both flips with finite cells in both arms', () => {
+  const bots = () => [
+    { weaponId: 'shooter', engineStatsTurf: 1000, splats: 2, deaths: 2, aliveTicks: 4800 },
+    { weaponId: 'charger', engineStatsTurf: 500, splats: 1, deaths: 1, aliveTicks: 4800 },
+  ];
+  const mkBlock = (bid, cellsByFlip) => [0, 1].map((flip) => {
+    const m = makeMatch({
+      taskId: `${bid}_f${flip}`, blockId: bid, mode: 'turf', stageId: 'tidewater',
+      seed: 777, durationSec: 90, flip,
+      team0Bots: bots(), team1Bots: bots(),
+      teamOwnedCells: cellsByFlip[flip] ?? [0, 0],
+    });
+    if (cellsByFlip[flip] === null) delete m.teamOwnedCells;
+    return m;
+  });
+  const arm = (n, candMissingFlip0From = Infinity) => {
+    const out = [];
+    for (let i = 0; i < n; i++) {
+      const complete = { 0: [60, 40], 1: [180, 120] }; // flip totals 100 and 300
+      const cells = i >= candMissingFlip0From ? { 0: null, 1: [180, 120] } : complete;
+      out.push(...mkBlock(`cells_blk_${i}`, cells));
+    }
+    return out;
+  };
+  const unmeasured = { mean: null, ciLow: null, ciHigh: null };
+
+  // Every candidate block loses flip-0 cells: comparing cand flip-1-only mean
+  // (300) against base both-flip mean (200) would fabricate a +100 gain.
+  const allMissing = clusterPairedBootstrap(arm(8), arm(8, 0), { iterations: 200, seed: 5 });
+  assert.deepEqual(
+    { mean: allMissing.cohort.deltaTeamOwnedCells.mean, ciLow: allMissing.cohort.deltaTeamOwnedCells.ciLow, ciHigh: allMissing.cohort.deltaTeamOwnedCells.ciHigh },
+    unmeasured,
+    'incomplete flip coverage must be unmeasured, not a fabricated gain',
+  );
+
+  // One incomplete block out of eight still makes the gate evidence incomplete.
+  const oneMissing = clusterPairedBootstrap(arm(8), arm(8, 7), { iterations: 200, seed: 5 });
+  assert.equal(oneMissing.cohort.deltaTeamOwnedCells.ciLow, null, 'partial coverage must be unmeasured');
+
+  // Control: complete coverage in both arms still measures (identical arms -> 0).
+  const complete = clusterPairedBootstrap(arm(8), arm(8), { iterations: 200, seed: 5 });
+  assert.equal(complete.cohort.deltaTeamOwnedCells.mean, 0);
+  assert.equal(complete.cohort.deltaTeamOwnedCells.ciLow, 0);
+});
