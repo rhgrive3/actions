@@ -2230,3 +2230,33 @@ test('ext10 4869992734: ABBA admission recomputes the CPU delta from raw leg mat
   assert.ok(bareReport.abbaAudit.errors.includes('missing_raw_leg_match_evidence'));
   assert.ok(bareReport.admission.unmeasuredGates.includes('independentAbbaCpu'));
 });
+
+test('2102: null or absent CPU samples cannot pass the ABBA gate', () => {
+  const metaExtra = { split: 'holdout', seedNamespace: 'holdout-20261210' };
+  const base = mkExt10Ranked({ metaExtra });
+  const cand = mkExt10Ranked({ metaExtra, sha: 'cand-sha-002', deltaTurf: 80, deltaCells: 200 });
+  for (const missing of [null, undefined, '0']) {
+    const receipt = makeValidAbbaPayload({
+      baseSha: 'base-sha-001', candSha: 'cand-sha-002', deltaCpuAuxPct: 0.5, deltaPct: 0.5, cohort: 'ranked',
+    });
+    for (const leg of receipt.abba.legs) {
+      if (leg.side === 'B') for (const m of leg.matches) m.cpuAuxMsPerTick = missing;
+    }
+    const report = runCompare(base, cand, { abbaCpu: receipt, iterations: 50 });
+    assert.equal(report.abbaAudit.valid, false);
+    assert.equal(report.abbaAudit.recomputedCpuAuxDeltaPct, null);
+    assert.ok(report.admission.unmeasuredGates.includes('independentAbbaCpu'));
+  }
+});
+
+test('2102: a single missing targeted survival sample makes the gate unmeasured', () => {
+  const metaExtra = { split: 'holdout', seedNamespace: 'holdout-20261210' };
+  const base = mkExt10Ranked({ metaExtra });
+  const cand = mkExt10Ranked({ metaExtra, sha: 'cand-sha-002', deltaTurf: 80, deltaCells: 200 });
+  assert.ok(Number.isFinite(aggregateRunMetrics(cand.matches).summary.aliveRate));
+  delete cand.matches[0].actors[0].aliveTicks;
+  delete cand.matches[0].actors[0].aliveSec;
+  const report = runCompare(base, cand, { iterations: 50 });
+  assert.ok(report.admission.unmeasuredGates.includes('survivalRate'));
+  assert.equal(report.admission.passed, false);
+});
