@@ -552,3 +552,159 @@ test('charger-freeze ext6 Devin4866919051: a route turning >45deg gets a fresh p
   }
   assert.ok(droppedAt >= 28, `northbound path drops only after its own window (droppedAt=${droppedAt})`);
 });
+
+function r8MoveToward(safePath) {
+  return (pt, scale, ctx) => {
+    const a = ctx.actor, dx = pt.x - a.pos.x, dz = pt.z - a.pos.z, d = Math.hypot(dx, dz);
+    if (!(d > 1e-6)) return false;
+    const ux = dx / d, uz = dz / d, sgn = scale < 0 ? -1 : 1;
+    if (!safePath({ x: a.pos.x + ux * 0.65 * sgn, y: a.pos.y, z: a.pos.z + uz * 0.65 * sgn })) return false;
+    const cl = Math.max(-1, Math.min(1, scale));
+    ctx.move.set(ux * cl, 0, uz * cl);
+    return true;
+  };
+}
+function r8SeedSight(shared, safePath) {
+  shared.moveToward = r8MoveToward(safePath);
+  shared.enemy = { alive: true, team: 1, pos: new Vec(6, 1, 0) };
+  shared.visible = true;
+  inkVacRoamScenario('charger', 'inkVac', safePath, () => false, shared);
+  shared.enemy = null;
+  shared.visible = false;
+}
+function r8PresetLatch(shared) {
+  shared.memory._nvRetreatT = 0.3;
+  shared.memory._nvDirX = 1; shared.memory._nvDirZ = 0;
+  shared.memory._nvAx = 0; shared.memory._nvAz = 0;
+}
+
+test('charger-freeze r8fix matrix A: RETREAT owns sighting entry for nav zero/nonzero x env', () => {
+  // m1 Medium-1 cell: captured nav ~zero made navFallbackMove return
+  // false at the roam gate, the sighting chase commanded forward, and
+  // the latch clock froze. Matrix: entry=sighting chase, state=RETREAT.
+  const envs = {
+    openReverse: { safePath: (pt) => pt.x < 0.8, nearWater: () => false, reverseSafe: true },
+    wetForward: { safePath: (pt) => pt.x < 0.8, nearWater: (pt) => pt.x > 1.0, reverseSafe: true },
+    blockedAll: { safePath: () => false, nearWater: () => false, reverseSafe: false },
+  };
+  for (const navName of ['zero', 'east']) {
+    for (const [envName, env] of Object.entries(envs)) {
+      const shared = sharedRoamParts('charger');
+      r8SeedSight(shared, env.safePath);
+      r8PresetLatch(shared);
+      shared.moveDir = navName === 'zero' ? [0, 0, 0] : [1, 0, 0];
+      let prevLatch = 0.3;
+      for (let i = 0; i < 5; i++) {
+        const intent = inkVacRoamScenario('charger', 'inkVac', env.safePath, env.nearWater, shared);
+        const latch = shared.memory._nvRetreatT || 0;
+        const cell = `${envName}/nav-${navName} tick${i}`;
+        if (navName === 'zero') {
+          assert.ok(intent.move.x <= 1e-9, `${cell}: never forward while RETREAT owns (got ${intent.move.x})`);
+          assert.ok(latch < prevLatch, `${cell}: latch clock must tick (was ${prevLatch}, now ${latch})`);
+        } else if (env.reverseSafe) {
+          assert.ok(intent.move.x < -0.1, `${cell}: reverse while latch active (got ${intent.move.x})`);
+          assert.ok(latch < prevLatch || latch === 0, `${cell}: latch clock must tick (was ${prevLatch}, now ${latch})`);
+        } else {
+          assert.equal(latch, 0, `${cell}: unsafe reverse abandons latch instead of freezing it`);
+        }
+        prevLatch = latch;
+      }
+    }
+  }
+});
+
+test('charger-freeze r8fix matrix B: RETREAT owns flicker / keepDistance entries and outranks sidestep', () => {
+  const openReverse = (pt) => pt.x < 0.8;
+  // flicker entry (inhale, enemy just lost): latch must preempt moveToward(flicker)
+  for (const navName of ['zero', 'east']) {
+    const shared = sharedRoamParts('charger');
+    r8SeedSight(shared, openReverse);
+    r8PresetLatch(shared);
+    shared.moveDir = navName === 'zero' ? [0, 0, 0] : [1, 0, 0];
+    const intent = inkVacRoamScenario('charger', 'inkVac', openReverse, () => false, shared);
+    assert.ok(intent.move.x < -0.1, `flicker/nav-${navName}: retreat owns, no forward chase (got ${intent.move.x},${intent.move.z})`);
+    assert.ok((shared.memory._nvRetreatT || 0) < 0.3, `flicker/nav-${navName}: latch clock ticks`);
+  }
+  // keepDistance entries (enemy visible): latch clock must not freeze (Low-1)
+  for (const phase of ['inhale', 'exhale']) {
+    const shared = sharedRoamParts('charger');
+    shared.state = { id: 'inkVac', phase, t: phase === 'exhale' ? 1 : 0.2, fireHeld: false };
+    shared.moveToward = r8MoveToward(openReverse);
+    shared.memory.rangedState = shared.state;
+    shared.memory.rangedLife = shared.actor.netLife;
+    r8PresetLatch(shared);
+    shared.moveDir = [1, 0, 0];
+    shared.enemy = { alive: true, team: 1, pos: new Vec(10, 1, 0) };
+    shared.visible = true;
+    const intent = inkVacRoamScenario('charger', 'inkVac', openReverse, () => false, shared);
+    assert.ok(intent.move.x < -0.1, `keepDistance/${phase}: retreat owns movement (got ${intent.move.x},${intent.move.z})`);
+    assert.ok((shared.memory._nvRetreatT || 0) < 0.3, `keepDistance/${phase}: latch clock ticks`);
+  }
+  // followNav entry: open forward must not preempt the latch (ext4 guard, nav east)
+  {
+    const shared = sharedRoamParts('charger');
+    shared.memory.rangedState = shared.state;
+    shared.memory.rangedLife = shared.actor.netLife;
+    r8PresetLatch(shared);
+    shared.moveDir = [1, 0, 0];
+    const intent = inkVacRoamScenario('charger', 'inkVac', openReverse, () => false, shared);
+    assert.ok(intent.move.x < -0.1, `followNav: retreat owns over open forward (got ${intent.move.x})`);
+  }
+  // sidestep vs RETREAT (Low-2): reverse safe AND flank safe -> retreat phase wins
+  {
+    const shared = sharedRoamParts('charger');
+    shared.memory.rangedState = shared.state;
+    shared.memory.rangedLife = shared.actor.netLife;
+    r8PresetLatch(shared);
+    shared.moveDir = [1, 0, 0];
+    const intent = inkVacRoamScenario('charger', 'inkVac', openReverse, () => false, shared);
+    assert.ok(intent.move.x < -0.1 && Math.abs(intent.move.z) < 1e-9,
+      `sidestep-vs-retreat: sustained reverse outranks sidestep (got ${intent.move.x},${intent.move.z})`);
+    assert.ok((shared.memory._nvRetreatT || 0) > 0, 'sidestep-vs-retreat: latch not cleared by a flank opening');
+  }
+});
+
+test('charger-freeze r8fix matrix C: PRESS/FOLLOW invariants, boundaries, non-inkVac isolation', () => {
+  // FOLLOW: no latch, nav east, open forward -> followNav moves forward
+  {
+    const shared = sharedRoamParts('charger');
+    shared.moveDir = [1, 0, 0];
+    const intent = inkVacRoamScenario('charger', 'inkVac', () => true, () => false, shared);
+    assert.ok(intent.move.x > 0.1, `FOLLOW: forward expected (got ${intent.move.x})`);
+  }
+  // PRESS with captured nav zero: nothing to press along; no watch accumulation, no movement, no crash
+  {
+    const shared = sharedRoamParts('charger');
+    shared.moveDir = [0, 0, 0];
+    for (let i = 0; i < 40; i++) {
+      const intent = inkVacRoamScenario('charger', 'inkVac', () => false, () => false, shared);
+      assert.equal(Math.hypot(intent.move.x, intent.move.z), 0, `PRESS/nav-zero tick${i}: no direction, no movement`);
+    }
+    assert.ok(!(shared.memory._nvPressT > 0), 'PRESS/nav-zero: watch must not accumulate without a direction');
+  }
+  // Boundaries with nav zero + sighting entry: activation change and death clear the latch
+  for (const boundary of ['activation', 'death']) {
+    const shared = sharedRoamParts('charger');
+    r8SeedSight(shared, (pt) => pt.x < 0.8);
+    r8PresetLatch(shared);
+    shared.moveDir = [0, 0, 0];
+    if (boundary === 'activation') {
+      shared.state = { id: 'inkVac', phase: 'inhale', t: 0.2, fireHeld: false };
+    } else {
+      shared.actor.alive = false;
+      inkVacRoamScenario('charger', 'inkVac', () => true, () => false, shared);
+      shared.actor.alive = true;
+      shared.actor.netLife = 1;
+    }
+    inkVacRoamScenario('charger', 'inkVac', (pt) => pt.x < 0.8, () => false, shared);
+    assert.equal(shared.memory._nvRetreatT || 0, 0, `${boundary}/nav-zero: latch cleared at boundary`);
+  }
+  // Non-inkVac isolation: crabTank ignores any _nv latch residue entirely
+  {
+    const shared = sharedRoamParts('s3-shooter-precision');
+    shared.memory._nvRetreatT = 0.3;
+    shared.moveDir = [0, 0, 0];
+    const intent = inkVacRoamScenario('s3-shooter-precision', 'crabTank', () => false, () => false, shared);
+    assert.equal(Math.hypot(intent.move.x, intent.move.z), 0, 'crabTank: _nv state must not engage');
+  }
+});
