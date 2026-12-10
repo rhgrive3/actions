@@ -1,0 +1,30 @@
+name: Bot followup focused retest
+on:
+  push:
+    branches: [verify/bot-followups-2102-retest]
+permissions:
+  contents: read
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 66b9ebb31a3949ad62bb5b0f6e348a0bacfc448a
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify exact candidate
+        run: |
+          test "$(git rev-parse HEAD)" = "66b9ebb31a3949ad62bb5b0f6e348a0bacfc448a"
+          test -z "$(git status --porcelain)"
+      - name: Review regression tests
+        env:
+          BOT_AUDIT_BASE_SHA: cfd3aebd5eb436e4b8dc03fd277c0c9ca16877ae
+        run: |
+          node --experimental-vm-modules --test scripts/tests/bot-validation-stats-ablation.test.mjs scripts/tests/bot-validation-harness.test.mjs scripts/tests/bot-validation-audit.test.mjs patches/splatoon3/tests/ranked-bots.test.mjs
+      - name: Migrated source fixture and anti-cheat tests
+        run: |
+          node --experimental-vm-modules --test patches/splatoon3/tests/ranked-planning-scope.test.mjs patches/splatoon3/tests/ranked-queue-equivalence.test.mjs patches/splatoon3/tests/bot-ai-charger-a2.test.mjs patches/splatoon3/tests/bot-ai-charger-a4.test.mjs patches/splatoon3/tests/bot-ai-charger-m2-r2.test.mjs patches/splatoon3/tests/bot-ai-hidden-truth.test.mjs patches/splatoon3/tests/bot-ai-anti-cheat.test.mjs patches/local-quality/tests/bot-target-los-pruning.test.mjs patches/local-quality/tests/retreat-los-bound.test.mjs
