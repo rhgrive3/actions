@@ -470,3 +470,41 @@ test('PR2098-regression (#14 E2E): Halyard central tower actually boards via wal
   assert.ok(tower.towerRideSecTotal > 0, `Halyard tower must achieve real boarding contact (got towerRideSecTotal=${tower.towerRideSecTotal})`);
   assert.ok(tower.avgScoreProgress > 0, `Halyard tower must advance score count (got avgScoreProgress=${tower.avgScoreProgress})`);
 });
+
+test('ext10-4869779102: finite low floor below fallDeathY is supported ground, not water', () => {
+  // actor.js drowning requires groundHeight === -Infinity in addition to
+  // pos.y < fallDeathY; a dry dock at y=-2 with fallDeathY=-1.45 is safe.
+  const lowLevel = { groundHeight: () => -2 };
+  const mkMove = () => ({ x: 1, y: 0, z: 0, set(x, y, z) { this.x = x; this.y = y; this.z = z; } });
+
+  const groundedActor = {
+    grounded: true, form: 'squid',
+    pos: { x: 0, y: -2, z: 0 }, vel: { x: 3, y: 0, z: 0 },
+    intent: { squid: true, jump: true },
+  };
+  const groundedMove = mkMove();
+  assert.equal(guardWaterEdgeVelocity(groundedActor, groundedMove, lowLevel, -1.45), false,
+    'supported low floor must not trigger water-edge braking');
+  assert.deepEqual([groundedMove.x, groundedMove.z], [1, 0], 'move must pass through unchanged on a dry dock');
+  assert.equal(groundedActor.intent.squid, true, 'squid form must not be cancelled over a finite low floor');
+
+  const airActor = {
+    grounded: false, form: 'kid',
+    pos: { x: 0, y: -1, z: 0 }, vel: { x: 3, y: 0, z: 0 },
+    intent: { squid: false, jump: true },
+  };
+  const airMove = mkMove();
+  assert.equal(guardWaterEdgeVelocity(airActor, airMove, lowLevel, -1.45), false,
+    'airborne over a finite low floor must not trigger water recovery');
+  assert.deepEqual([airMove.x, airMove.z], [1, 0]);
+
+  // Control: floorless sea still brakes.
+  const seaLevel = { groundHeight: () => -Infinity };
+  const seaActor = {
+    grounded: true, form: 'squid',
+    pos: { x: 0, y: -2, z: 0 }, vel: { x: 3, y: 0, z: 0 },
+    intent: { squid: true, jump: true },
+  };
+  assert.equal(guardWaterEdgeVelocity(seaActor, mkMove(), seaLevel, -1.45), true,
+    'floorless sea must still trigger water-edge braking');
+});

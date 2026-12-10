@@ -683,3 +683,30 @@ test('PR2098-regression (#3, #15, #16, #17): installRankedBots carrier cd decay,
     assert.equal(brain._rankedApproachNode, null, 'must clear _rankedApproachNode when all tower candidates fail pathing');
   }
 });
+
+test('ext10-4869779102: incidental detach over a finite low floor keeps squid push-back (not sea)', () => {
+  const mkVec = (x = 0, y = 0, z = 0) => ({ x, y, z, set(nx, ny, nz) { this.x = nx; this.y = ny; this.z = nz; } });
+  const runDetach = (groundY) => {
+    const level = { native: false, faces: [{ atlas: null, paintable: true }], groundHeight: () => groundY };
+    const actor = {
+      alive: true,
+      pos: { x: 0, y: -2, z: 0 },
+      vel: { x: 0, y: 0, z: 0 },
+      climbing: true,
+      form: 'squid',
+      grounded: false,
+      wallN: { x: 0, y: 0, z: 1 },
+      intent: { fire: false, sub: false, special: false, jump: false, squid: true, move: mkVec() },
+    };
+    const brain = { a: actor, t: 1, _edgeGuard() {} };
+    const G = { level, nav: null, physics: null, time: 1 };
+    const handled = updateRankedWallClimb(brain, G, 1 / 60, { fallDeathY: -1.45 });
+    assert.equal(handled, true);
+    return actor.intent.squid;
+  };
+  // Finite floor at y=-2 (below fallDeathY) is a supported dry dock: the
+  // push-back direction is dry, so squid form is kept for the native climbExit.
+  assert.equal(runDetach(-2), true, 'finite low floor behind the wall must count as dry land');
+  // Control: floorless sea still forces kid-form detach.
+  assert.equal(runDetach(-Infinity), false, 'floorless sea behind the wall must still force kid detach');
+});

@@ -541,3 +541,29 @@ test('15. PR2098-regression (#1, #17): collect 0.25m & vertical 0.6m break hold;
   assert.equal(ok, true);
   assert.equal(climbCalled, false, 'Rainmaker carry must skip optional climb shortcut');
 });
+
+test('ext10-4869779102: finite low floor beside the center spine is not water risk', () => {
+  const nav = makeDiamondNav({ length: 40 });
+  const actor = makeActor({ slot: 0, x: 0, y: 0, z: 0 });
+  const brain = makeBrain(actor, 10);
+  // Center spine probes (|x| < 1.3) find a finite dry-dock floor at y=-2,
+  // below fallDeathY=-1.45; flanks find y=0. A finite floor is supported
+  // ground (actor.js drowning needs -Infinity), so no water penalty may
+  // push the bot off the shortest center route.
+  const level = { groundHeight: (x) => (Math.abs(x) < 1.3 ? -2 : 0) };
+  const G = { time: 10, nav, actors: [actor], level };
+  const target = { x: 0, y: 0, z: 40 };
+  const ok = selectRankedRoute(brain, target, { pos: [0, 0, 40], action: 'paint' }, { mode: 'zones', time: 200 }, {}, G);
+  assert.equal(ok, true);
+  assert.equal(brain._rankedAltRoute, false, 'finite low floor must not be scored as water risk');
+  assert.equal(brain._rankedRouteKind, 'shortest');
+
+  // Control: floorless sea beside the spine still penalizes the center.
+  // Fresh nav: the water-risk mask is cached per NavGraph (WeakMap).
+  const seaBrain = makeBrain(actor, 10);
+  const seaLevel = { groundHeight: (x) => (Math.abs(x) < 1.3 ? -Infinity : 0) };
+  const seaG = { time: 10, nav: makeDiamondNav({ length: 40 }), actors: [actor], level: seaLevel };
+  const seaOk = selectRankedRoute(seaBrain, target, { pos: [0, 0, 40], action: 'paint' }, { mode: 'zones', time: 200 }, {}, seaG);
+  assert.equal(seaOk, true);
+  assert.equal(seaBrain._rankedAltRoute, true, 'floorless sea beside the spine must still divert the route');
+});

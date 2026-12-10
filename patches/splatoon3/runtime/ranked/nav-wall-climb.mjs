@@ -95,8 +95,11 @@ function isReadyPress(actor) {
  */
 function isTrueSea(level, x, z, refY = 50, fallDeathY = -1.45) {
   if (!level || typeof level.groundHeight !== 'function') return false;
+  // True sea = no floor (actor.js drowning also requires groundHeight ===
+  // -Infinity); a finite low floor is a supported dry dock, not sea.
+  void fallDeathY;
   const gy = level.groundHeight(x, z, refY + 0.6);
-  return gy === -Infinity || gy < fallDeathY;
+  return gy === -Infinity;
 }
 
 function nearTrueSea(level, x, z, r, refY = 50, fallDeathY = -1.45) {

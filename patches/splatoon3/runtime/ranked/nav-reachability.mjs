@@ -777,8 +777,12 @@ export function isDualiesWeapon(actor) {
 }
 
 function isWaterHazardAt(level, x, z, refY, fallDeathY) {
+  // Hazard only where there is no floor at all, matching actor.js drowning
+  // (pos.y < fallDeathY AND groundHeight === -Infinity): a finite low floor
+  // (dry dock below the waterline) is supported ground, never sea.
+  void fallDeathY;
   const gy = level.groundHeight(x, z, refY + 0.6);
-  return gy === -Infinity || gy < fallDeathY;
+  return gy === -Infinity;
 }
 
 /**
@@ -841,7 +845,7 @@ export function guardWaterEdgeVelocity(actor, move, level, fallDeathY = -1.5, op
   const brain = opts?.brain || null;
   const nowT = Number.isFinite(opts?.nowT) ? opts.nowT : 0;
 
-  // Matches actor.js:337 & bots.js:536 (supported dry docks above fallDeathY are walkable).
+  // Matches actor.js:337 (drowning needs groundHeight === -Infinity; supported low floors are walkable).
   const isWet = (x, z) => isWaterHazardAt(level, x, z, py, fallDeathY);
   const syncWaterSlow = () => {
     if (brain) {

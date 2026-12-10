@@ -74,13 +74,16 @@ function getWaterRiskAt(mask, nav, level, nodeId, fallDeathY = -1.45) {
     const dx = _WATER_DIRS[d][0];
     const dz = _WATER_DIRS[d][1];
     const gyNear = level.groundHeight(n.x + dx * 1.25, n.z + dz * 1.25, n.y + 0.6);
-    if (gyNear === -Infinity || gyNear < fallDeathY) {
+    // Finite low floors are supported dry ground (actor.js drowning needs
+    // groundHeight === -Infinity); only floorless probes are water risk.
+    void fallDeathY;
+    if (gyNear === -Infinity) {
       risk = 2;
       break;
     }
     if (risk < 1) {
       const gyFar = level.groundHeight(n.x + dx * 2.1, n.z + dz * 2.1, n.y + 0.6);
-      if (gyFar === -Infinity || gyFar < fallDeathY) risk = 1;
+      if (gyFar === -Infinity) risk = 1;
     }
   }
   mask[nodeId] = risk;
