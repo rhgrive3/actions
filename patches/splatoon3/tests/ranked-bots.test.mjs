@@ -76,7 +76,7 @@ test('ranked refill preserves the native swim cycle, then resumes objective inpu
   assert.equal(brain.pathCalls.length, 1);
 });
 
-function setup(mode, action, pos = [4, 0, 0], actorOptions = {}) {
+function setup(mode, action, pos = [4, 0, 0], actorOptions = {}, nav = null) {
   const initialPos = actorOptions.pos instanceof Vec3 ? actorOptions.pos : new Vec3(...(actorOptions.pos || [0, 0, 0]));
   const actor = {
     team: 0, slot: 1, nid: null, alive: true, grounded: true, remote: false,
@@ -96,7 +96,7 @@ function setup(mode, action, pos = [4, 0, 0], actorOptions = {}) {
   };
   const match = { ranked: engine, playing: () => true };
   class LocalBotBrain extends FakeBotBrain {}
-  installRankedBots({ G: { match }, BotBrain: LocalBotBrain });
+  installRankedBots({ G: { match, nav }, BotBrain: LocalBotBrain });
   return { actor, brain: new LocalBotBrain(actor), engine, goal, seen, match };
 }
 
@@ -837,4 +837,30 @@ test('ext10 5086: same-waypoint refresh preserves stall progress', () => {
   brain.update(1 / 60);
   assert.equal(brain.noProg, 0, 'a different waypoint resets noProg');
   assert.equal(brain.bestD, Infinity, 'a different waypoint resets bestD');
+});
+
+// ext10 (4869992711): when the urgent barrier search finds no firing
+// position and none of the 8 retreat candidates is reachable, the failure
+// is throttled (retry after a short deadline or start-node change) instead
+// of rescanning the graph and retrying every A* on the next tick.
+test('ext10 2711: failed urgent barrier search is throttled', () => {
+  let pathCalls = 0;
+  const nodes = Array.from({ length: 12 }, (_, i) => {
+    const t = (i / 12) * Math.PI * 2;
+    return { id: i, x: Math.cos(t) * 10, y: 0, z: Math.sin(t) * 10, nb: [] };
+  });
+  const nav = {
+    nodes, validIds: nodes.map((n) => n.id),
+    nearest: () => 0,
+    path: () => { pathCalls++; return null; },
+  };
+  const { brain, engine } = setup('rainmaker', 'barrier', [0, 0, 0], { pos: new Vec3(0, 0, 0), vel: { x: 0, y: 0, z: 0 } }, nav);
+  engine.rule.state = { barrier: { team: 1, health: 100 } };
+  brain.update(1 / 60);
+  const afterFirst = pathCalls;
+  assert.ok(afterFirst > 0, 'first tick really searches');
+  brain.update(1 / 60);
+  assert.equal(pathCalls, afterFirst, 'failed search must not repeat on the next tick');
+  for (let i = 0; i < 40; i++) brain.update(1 / 60);
+  assert.ok(pathCalls > afterFirst, 'search retries after the throttle deadline');
 });

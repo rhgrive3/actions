@@ -533,7 +533,21 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower) {
     const urgentRetreat=barrier?.team===1-a.team && barrier.health<350;
     const safeMin=urgentRetreat?8.2:0;
     const standOffChanged = Boolean(standOff) !== Boolean(brain._rankedBarrierStandOff) || (standOff && horizontalDistance(standOff,brain._rankedBarrierStandOff) > 0.8);
-    if (standOffChanged || brain._rankedBarrierSafeMin !== safeMin || !brain._rankedBarrierCenter || horizontalDistance(brain._rankedBarrierCenter, objective) > 0.8 || (urgentRetreat && !brain._rankedBarrierApproach && !brain._rankedBarrierRetreat)) {
+    // ext10 (4869992711): a failed urgent search (no firing position and no
+    // reachable retreat candidate) is throttled instead of rescanning the
+    // graph + retrying every A* next tick (the native path memo is cleared
+    // per bot update). Retry after the TTL or when the start node changes.
+    let barrierSearchSkip = false;
+    if (finite(brain._rankedBarrierFailTtl, 0) > 0) {
+      brain._rankedBarrierFailTtl = Math.max(0, finite(brain._rankedBarrierFailTtl, 0) - dt);
+      if (brain._rankedBarrierFailTtl > 0 && urgentRetreat && brain._rankedBarrierSafeMin === safeMin
+        && brain._rankedBarrierCenter && horizontalDistance(brain._rankedBarrierCenter, objective) <= 0.8
+        && !brain._rankedBarrierApproach && !brain._rankedBarrierRetreat) {
+        const failStart = G?.nav?.nearest?.(a.pos, 1.2);
+        barrierSearchSkip = Number.isInteger(failStart) && failStart >= 0 && failStart === brain._rankedBarrierFailStart;
+      }
+    }
+    if (!barrierSearchSkip && (standOffChanged || brain._rankedBarrierSafeMin !== safeMin || !brain._rankedBarrierCenter || horizontalDistance(brain._rankedBarrierCenter, objective) > 0.8 || (urgentRetreat && !brain._rankedBarrierApproach && !brain._rankedBarrierRetreat))) {
       brain._rankedBarrierCenter = { ...objective };
       const shieldAim = point(goal.aim) || objective;
       brain._rankedBarrierStandOff = standOff;
@@ -545,6 +559,7 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower) {
         brain._rankedBarrierApproach = rainmakerBarrierApproach(brain, objective, shieldAim, frame, G, null, safeMin);
       }
       brain._rankedBarrierRetreat = null;
+      let budgetBlocked = false;
       if (!brain._rankedBarrierApproach && urgentRetreat) {
         // No legal firing position: cache nearest reachable node outside blast radius (bounded top-8 A*).
         const nav = G?.nav;
@@ -561,7 +576,12 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower) {
               if (top.length > 8) top.length = 8;
             }
           }
+          // ext10 (4869992711): retreat searches count against the ranked
+          // A* budget (production clock only; unclocked mocks keep legacy
+          // behavior). Budget denial stops the loop without caching failure.
+          const budgetGated = navTacticsFlags(G).reachability && Number.isFinite(G?.time);
           for (let i = 0; i < top.length; i++) {
+            if (budgetGated && consumeAstarBudget(G, 1) === false) { budgetBlocked = true; break; }
             if (nav.path(start, top[i].id, a.team)) {
               brain._rankedBarrierRetreat = point(top[i].n);
               break;
@@ -584,6 +604,13 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower) {
         }
         if (clear) brain._rankedBarrierApproach = radial;
       }
+      if (urgentRetreat && !brain._rankedBarrierApproach && !brain._rankedBarrierRetreat && !budgetBlocked) {
+        brain._rankedBarrierFailTtl = 0.5;
+        const failStart = G?.nav?.nearest?.(a.pos, 1.2);
+        brain._rankedBarrierFailStart = Number.isInteger(failStart) ? failStart : -1;
+      } else {
+        brain._rankedBarrierFailTtl = 0;
+      }
     }
     if (urgentRetreat && !brain._rankedBarrierApproach) {
       target = brain._rankedBarrierRetreat || point(a.pos);
@@ -595,6 +622,8 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower) {
     brain._rankedBarrierCenter = null;
     brain._rankedBarrierApproach = null;
     brain._rankedBarrierRetreat = null;
+    brain._rankedBarrierFailTtl = 0;
+    brain._rankedBarrierFailStart = -1;
   }
   const navFlags = navTacticsFlags(G);
   const dx = target.x - a.pos.x, dy = target.y - a.pos.y, dz = target.z - a.pos.z;
@@ -1202,6 +1231,8 @@ export function installRankedBots(api = {}) {
       if(this._nativeTowerBoarding)this._nativeTowerBoarding=null;
       this._rankedBarrierCenter = null;
       this._rankedBarrierApproach = null;
+      this._rankedBarrierFailTtl = 0;
+      this._rankedBarrierFailStart = -1;
       this._rankedGoalKey = null;
       this._rankedThrowCd = 0;
       this._rankedRole = undefined;
