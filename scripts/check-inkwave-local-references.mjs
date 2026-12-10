@@ -123,6 +123,15 @@ export const SOURCE_SITE_REFERENCES = Object.freeze([
     "sourceInputKey": "upstream/src/world/stages/range-data.js",
     "sourceSha256": "659cc654b16f1defa8cc83fe5dd53195e39936f3c8fd99161c829e6206ca0d46",
     "targetSha256": "5541174932dcdc23b272f1afac24b3e761f67ee4c73113415bfa65d079bd38b2"
+  },
+  {
+    "source": "inkwave-public/src/game/bots.js",
+    "ref": "../../patches/splatoon3/runtime/bot-charger-targets.mjs",
+    "target": "patches/splatoon3/runtime/bot-charger-targets.mjs",
+    "inputKey": "patch/runtime/bot-charger-targets.mjs",
+    "sourceInputKey": "upstream/src/game/bots.js",
+    "sourceSha256": "a2de380905939835316275d01e8b0da3e57bb6021c250759e379a5e62d2bb145",
+    "targetSha256": "ab8b659eb71373ee1031a3a1a26ca22345038fffd03e1fe385e594739773ed0b"
   }
 ]);
 const digest = b => createHash('sha256').update(b).digest('hex');

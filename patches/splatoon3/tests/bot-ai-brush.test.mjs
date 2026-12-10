@@ -820,3 +820,164 @@ test('W2-5: Octobrush preserves PR#2086 recovery (22%->64%), swim mobility in re
   });
   assert.ok(cMove.z > 0.3, 'Octobrush at 44% HP closes in rather than turning back to retreat');
 });
+
+test('p4pre M-1: archetype paintSweepFreq values (fails on cfd3aebd5 code)', () => {
+  // Raised from 2.6/2.0/2.1 (real-engine sweep measurement per archetype comments)
+  assert.equal(BRUSH_ARCHETYPES.mini.paintSweepFreq, 3.4);
+  assert.equal(BRUSH_ARCHETYPES.normal.paintSweepFreq, 2.8);
+  assert.equal(BRUSH_ARCHETYPES.heavy.paintSweepFreq, 2.9);
+});
+
+test('p4pre M-1: triWave waveform and flank aim sign (fails on cfd3aebd5 code)', () => {
+  const G = { match: { mode: 'turf', time: 90 } };
+  const runPaint = (brain, actor, move, ticks) => {
+    let aim = null;
+    for (let i = 0; i < ticks; i++) {
+      actor._prevIntent.fire = false;
+      aim = applyBrushTurfPaint(brain, G, actor, 1 / 60, move, true, 0, 0.8, { wantPaintNow: true });
+    }
+    return aim;
+  };
+
+  // Waveform: triWave starts at -1 (sin started at 0 rising). No cache -> pure sweep.
+  // After 8 ticks the smoothed yaw must be well negative; sin-based code stays positive.
+  {
+    const brain = { _turfPaintLatch: true, t: 2.0, ph1: 0, _pathRemaining: () => 12.0 };
+    const actor = makeActor({ weapon: makeWeapon('normal'), form: 'kid', groundTeam: 1 });
+    const aim = runPaint(brain, actor, makeMove(0, 1), 8);
+    assert.ok(aim && aim.wantYaw < -0.1, `triWave sweep starts negative, got ${aim && aim.wantYaw}`);
+  }
+
+  // Flank aim sign: leftNeed >> rightNeed must bias the sweep centre toward the sign
+  // matching cache convention (leftNeed - rightNeed), not the pre-fix inverted sign.
+  // Mean over ~one full sweep period cancels the sweep waveform itself.
+  {
+    const brain = {
+      _turfPaintLatch: true, t: 2.0, ph1: 0, _pathRemaining: () => 12.0,
+      _turfMultiCache: { multiActive: true, leftNeed: 0.9, rightNeed: 0.1, effOwn: 0.2, effEnemy: 0 },
+    };
+    const actor = makeActor({ weapon: makeWeapon('normal'), form: 'kid', groundTeam: 1 });
+    let sum = 0;
+    const ticks = 140;
+    for (let i = 0; i < ticks; i++) {
+      actor._prevIntent.fire = false;
+      const aim = applyBrushTurfPaint(brain, G, actor, 1 / 60, makeMove(0, 1), true, 0, 0.8, { wantPaintNow: true });
+      sum += aim.wantYaw;
+    }
+    const mean = sum / ticks;
+    assert.ok(mean > 0.15, `left-heavy cache biases sweep positive (leftNeed-rightNeed), mean=${mean}`);
+  }
+});
+
+test('p4pre M-1: paint strafe flank sign, 0.16 threshold, and triWave weave branch (fails on cfd3aebd5 code)', () => {
+  const G = { match: { mode: 'turf', time: 90 } };
+  const runStrafe = (cache, brainT, ph1) => {
+    const brain = {
+      _turfPaintLatch: true, t: brainT, ph1, _pathRemaining: () => 12.0,
+      _turfMultiCache: { multiActive: true, effOwn: 0.2, effEnemy: 0, ...cache },
+    };
+    const actor = makeActor({ weapon: makeWeapon('normal'), form: 'kid', groundTeam: 1 });
+    const move = makeMove(0, 1);
+    for (let i = 0; i < 40; i++) {
+      actor._prevIntent.fire = false;
+      applyBrushTurfPaint(brain, G, actor, 1 / 60, move, true, 0, 0.8, { wantPaintNow: true });
+    }
+    return move;
+  };
+
+  // Large flank diff: sign must follow leftNeed-rightNeed (positive x at yaw 0), pre-fix sign was inverted.
+  assert.ok(runStrafe({ leftNeed: 0.9, rightNeed: 0.1 }, 2.0, 0.2).x > 0.02, 'left-heavy cache strafes positive');
+  // Threshold lowered 0.22 -> 0.16: diff 0.20 must now engage (pre-fix stayed centred).
+  assert.ok(runStrafe({ leftNeed: 0.25, rightNeed: 0.05 }, 2.0, 0.2).x > 0.02, 'flank diff 0.20 exceeds lowered 0.16 threshold');
+  // Weave branch: balanced needs above 0.30 use triWave(t*0.45+ph1); t=5/6, ph1=0 -> triWave(0.375)=0.5.
+  assert.ok(runStrafe({ leftNeed: 0.5, rightNeed: 0.5 }, 5 / 6, 0).x > 0.02, 'balanced high needs take the triWave weave branch');
+});
+
+test('p4pre M-1: paint holdKid signalling and recovery drift pathRem gate (fails on cfd3aebd5 code)', () => {
+  const G = { match: { mode: 'turf', time: 90 } };
+
+  // holdKid #1: mid-windup (pending) branch in paint mode
+  {
+    const brain = { _turfPaintLatch: true, t: 2.0, ph1: 0.2, _pathRemaining: () => 12.0 };
+    const actor = makeActor({
+      weapon: makeWeapon('normal'), form: 'kid', groundTeam: 1,
+      weaponRunner: { rolling: false, cooldown: 0, catalogState: { pending: true } },
+    });
+    const ctx = { wantPaintNow: true };
+    applyBrushTurfPaint(brain, G, actor, 1 / 60, makeMove(0, 1), true, 0, 0.8, ctx);
+    assert.equal(ctx.holdKid, true, 'pending paint branch holds kid form');
+  }
+  // holdKid #2: squid-emerge frame 1 in paint mode
+  {
+    const brain = { _turfPaintLatch: true, t: 2.0, ph1: 0.2, _pathRemaining: () => 12.0 };
+    const actor = makeActor({ weapon: makeWeapon('mini'), form: 'squid', groundTeam: 1 });
+    const ctx = { wantPaintNow: true };
+    applyBrushTurfPaint(brain, G, actor, 1 / 60, makeMove(0, 1), true, 0, 0.85, ctx);
+    assert.equal(ctx.holdKid, true, 'emerge frame 1 holds kid form');
+  }
+  // holdKid #3: tap-cadence gap (prevFire) branch in paint mode
+  {
+    const brain = { _turfPaintLatch: true, t: 2.0, ph1: 0.2, _pathRemaining: () => 12.0 };
+    const actor = makeActor({ weapon: makeWeapon('normal'), form: 'kid', groundTeam: 1 });
+    actor._prevIntent.fire = true;
+    const ctx = { wantPaintNow: true };
+    applyBrushTurfPaint(brain, G, actor, 1 / 60, makeMove(0, 1), true, 0, 0.8, ctx);
+    assert.equal(actor.intent.fire, false);
+    assert.equal(ctx.holdKid, true, 'tap-cadence gap holds kid form');
+  }
+  // Combat entry clears stale _brushHoldKid even on the sub early-return path
+  {
+    const brain = { react: 0, t: 1.0, ph1: 0.2, _brushHoldKid: true };
+    const actor = makeActor({ weapon: makeWeapon('normal'), form: 'kid', groundTeam: 1 });
+    actor.intent.sub = true;
+    applyBrushCombat(brain, G, actor, 1 / 60, makeMove(0, 1), {
+      dist: 5.0, dx: 0, dz: 5.0, dy: 0, enemyVisible: true, aimed: true, off: 0.05, inkFrac: 0.8, wantYaw: 0, wantPitch: 0,
+    });
+    assert.equal(brain._brushHoldKid, false, 'combat entry resets _brushHoldKid');
+  }
+  // Recovery drift gate: heavy/mini drift is slowed only when pathRem <= 3.5
+  {
+    const brain = { _turfPaintLatch: true, t: 4.0, ph1: 0.1, _pathRemaining: () => 10.0 };
+    const heavy = makeActor({ weapon: makeWeapon('heavy'), form: 'kid', groundTeam: 1 });
+    const move = makeMove(0, 1);
+    applyBrushTurfPaint(brain, G, heavy, 1 / 60, move, true, 0, 0.24, { wantPaintNow: true });
+    assert.equal(brain._brushAI.paintRecovering, true);
+    assert.ok(Math.hypot(move.x, move.z) > 0.9, 'drift not slowed while pathRem > 3.5 (recovery entry)');
+    setMoveReset(move);
+    applyBrushTurfPaint(brain, G, heavy, 1 / 60, move, true, 0, 0.24, { wantPaintNow: true });
+    assert.ok(Math.hypot(move.x, move.z) > 0.9, 'drift not slowed while pathRem > 3.5 (recovering branch)');
+
+    function setMoveReset(m) { m.x = 0; m.z = 1; }
+
+    const brain2 = { _turfPaintLatch: true, t: 4.0, ph1: 0.1, _pathRemaining: () => 2.0 };
+    const heavy2 = makeActor({ weapon: makeWeapon('heavy'), form: 'kid', groundTeam: 1 });
+    const move2 = makeMove(0, 1);
+    applyBrushTurfPaint(brain2, G, heavy2, 1 / 60, move2, true, 0, 0.24, { wantPaintNow: true });
+    assert.ok(Math.hypot(move2.x, move2.z) <= 0.25, 'drift slowed when pathRem <= 3.5');
+  }
+});
+
+test('r3fix: _brushHoldKid does not survive death or a life change into paint mode', () => {
+  const G = { match: { mode: 'turf', time: 90 } };
+  // Previous life ended in combat with kid form held; after respawn the paint
+  // path must drop the stale flag on the life-change tick (before any combat
+  // entry), or the turf swim-in gate stays suppressed for the new life.
+  {
+    const brain = { react: 0, t: 1.0, ph1: 0.2, _brushHoldKid: false };
+    const actor = makeActor({ weapon: makeWeapon('normal'), form: 'kid', groundTeam: 1, netLife: 1 });
+    applyBrushTurfPaint(brain, G, actor, 1 / 60, makeMove(0, 1), false, 0, 0.8, { wantPaintNow: false });
+    brain._brushHoldKid = true; // previous life's combat left the flag set
+    actor.netLife = 2; // respawned: new life epoch
+    applyBrushTurfPaint(brain, G, actor, 1 / 60, makeMove(0, 1), false, 0, 0.8, { wantPaintNow: false });
+    assert.equal(brain._brushAI.lastLife, 2, 'life change was observed');
+    assert.equal(brain._brushHoldKid, false, 'life change clears stale _brushHoldKid in paint mode');
+  }
+  // Death tick itself: the dead branch of the paint path resets transient
+  // state, and the brain-level hold flag must go with it.
+  {
+    const brain = { react: 0, t: 1.0, ph1: 0.2, _brushHoldKid: true };
+    const actor = makeActor({ weapon: makeWeapon('heavy'), form: 'kid', groundTeam: 1, alive: false });
+    applyBrushTurfPaint(brain, G, actor, 1 / 60, makeMove(0, 1), false, 0, 0.8, { wantPaintNow: false });
+    assert.equal(brain._brushHoldKid, false, 'death tick clears _brushHoldKid');
+  }
+});

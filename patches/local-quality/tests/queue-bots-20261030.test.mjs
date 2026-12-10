@@ -35,7 +35,7 @@ test('actual perception preserves target, random draws and combat scalars while 
   let state=seed,calls=0;f.setRandom(()=>((state=(Math.imul(state,1664525)+1013904223)>>>0)/2**32));
   const a={pos:new THREE.Vector3(),team:0},enemies=Array.from({length:8},(_,i)=>({id:i,team:1,alive:true,anim:{form:'swim'},form:'squid',pos:new THREE.Vector3(2+i*.8,0,0),vel:{get x(){calls++;return i%2?10:0;},z:0}}));
   G.actors=[a,...enemies];G.physics={los:()=>true};
-  const owner={a,target:enemies[seed%8],diff:{awareness:20,reaction:.5},_range:()=>10,_fatLos:()=>true,_dryLine:()=>true,react:.3,seeTimer:1,lostTimer:0};
+  const owner={a,target:enemies[seed%8],diff:{awareness:20,reaction:.5},_range:()=>10,_fatLos:()=>true,_dryLine:()=>true,react:.3,seeTimer:1,lostTimer:0,hasLastSeen:false,lastSeenPos:new THREE.Vector3(),_lastSeenForm:'kid'}; // G2: _perceive snapshots sightings into these fields
   fn.call(owner);return{calls,state,target:owner.target?.id,direct:owner._combatDirectTarget?.id,react:owner.react,seeTimer:owner.seeTimer,acqT:owner.acqT,acqSignY:owner.acqSignY,acqSignP:owner.acqSignP};
  }
  let skipped=0;

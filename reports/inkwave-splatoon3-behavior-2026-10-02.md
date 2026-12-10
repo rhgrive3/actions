@@ -7927,6 +7927,58 @@ AI/ルールへの差分: 到達できる経路が旧6,000探索上限で14件�
   - 単体・統合テスト: `patches/splatoon3/tests/bot-turf-paint.test.mjs` 全15件合格。
   - クオリティ監査: `npm run check:patches`、`npm run test:ci-config`、`npm run audit:migration` 全パス。
 
+### 2026-12-09 — Bot チャージャー判断のレビュー対応 (#2090)
+
+- 本家参照: INKWAVE 独自の Bot 意思決定。本家 Bot との同等性は未確認。武器性能は変更しない。
+- 比較条件: スプラトゥーン3 Ver.11.3.0（比較対象バージョン、実機未検証）。R-PEN/5H、リッター4K/4Kスコープ、ギア効果なし、ヒト状態、平坦な床、静止標的および横移動標的。R-PENはフルチャージ後、残弾についてZRの押下・解放を繰り返し、遮蔽による短い視線切れと照準復帰を比較する。
+- INKWAVE側の根拠: `main-weapon-catalog.mjs` の装填弾分岐は解放エッジで発射し、`bot-charger-targets.mjs` はBotの射程判断値を定義する。4K/4Kスコープの29.05/31.05mはINKWAVE内部値であり、本家の測定値ではない。射程境界の内外で前進・解放を検証する。本家の実際の発射条件・射程測定およびブラウザ実戦は未確認であり、同等性を主張しない。
+- 実装: `bot-ai-charger.mjs`、`bot-turf-paint.mjs`、`bot-weak-weapon-combat.mjs`、`bots.js`。レーン再走査の座標整合、射撃解放、装填弾の照準待ち、実射程を扱う。
+- 再現: チャージ中に異なる高さのレーンへ再走査、R-PEN 装填中の横移動する標的、射程境界を確認する。
+- 影響: 無駄な発射と不整合な照準を抑える。確認状態: 回帰テスト追加・最新 HEAD の全CIと実戦再計測は未確認。
+
+## 2026-12-10: PR #2097 独立レビュー修正（役割枠・退避・経路・エリア範囲・計測整合）
+
+- **参照**: Splatoon 3 のガチルール（エリア・ヤグラ・ホコ・アサリ）。実機バージョン・ブキ・ギア条件ごとの CPU 意思決定は未測定であり、本家同等との主張はしない。
+- **INKWAVE 実装変更**:
+  - `patches/splatoon3/runtime/ranked/team-tactics-rainmaker-clams.mjs`:
+    - 役割枠を実際に割当可能な生存 Bot 数で算出し、人間 1 + Bot 3 / 人間 1 + Bot 2 でも防衛枠を適正確保（人間を操作・強制配置しない）。
+    - `selectDistributedClam`: 7個所持（8個目・ガチアサリ生成直前）時は遮蔽有無に関わらず `frame.botGoalRoute` を必須検証し、`ClamsRule.botGoal` と到達判定を統一。
+    - `selectDistributedClam` / `getClamsPlan`: 同一ナビノード上の別アサリを誤排除する失敗キャッシュと予約無視の `ctx.rule.botGoal` フォールバックを廃止し、未予約候補内で `MAX_ROUTE_CHECKS = 8` の有界経路検証を実施（例外時も候補スキップで安全継続、全候補失敗時は `_rankedClamId = null` 解放）。
+  - `patches/splatoon3/runtime/ranked/team-tactics-zones-tower.mjs` / `patches/splatoon3/runtime/ranked/bots.mjs`:
+    - `towerApproachPath`: 空間セル使用時の固定4件上限を廃止し、ユークリッド距離下界に基づく厳密な分枝限定法（`getNavCostProps` キャッシュ付き）に置換。開けたステージでの探索数を維持したまま、上位4候補が迂回を要する場合の5番目以降の最適候補取りこぼしを解消。
+    - `getZonesPlan` / `steerRanked`: エリア塗り目標に `zoneCenter` / `zoneSize`（実ステージ正規形式の2要素 `[幅, 奥行き]`）を付与し、`resolveZoneScanBounds` で `size[0]`/`size[1]` を参照して `regionStats` 走査・巡回・リーシュを全5ステージの実エリア境界内にクランプ。`rankedUpdate` の全早期リターン経路で役割テレメトリを消去。
+    - `steerRanked` / `installRankedBotHooks`: `this.mode === 'retreat'` でネイティブ退避移動を消去せず維持。チーム戦術が生成したパスだけを戦術固有条件で再検証し、単独 Bot や元ルールのパスを変更しない。
+  - `patches/splatoon3/runtime/ranked/team-tactics.mjs`:
+    - 単独 Bot 化に加え、全早期リターン経路（非生存・非ガチルール・nav 不在・再計算失敗・割当欠落）で `clearBrainRole` により古い `_rankedRole` / `_rankedFocusMode` / `_rankedRoleSwitchReason` を消去。
+  - `scripts/benchmarks/ranked-tactics-harness.mjs`:
+    - 未決着試合は `winnerTeam = null`（塗り面積で補わない）、並列ワーカー時は `cpuAuxMsPerTick = null`（`cpuUsageScope: 'unmeasured-parallel'`）。
+    - `runActorTick` の `softPushActor` を adapter 適用後の `src/game/match.js` と一致させ（`d2 <= 1e-5` スキップを撤去し `d > 1e-4 ? dx / d : 1` フォールバックを適用）、`runMatchCore` と `runMatchTraced` の両方で共通の `advanceMatchClock(G)` (`G.time += STEP`) と `rankedEffects?.dispose?.()` を適用して `clock.mjs` およびトレース有無の同シード再現性を整合。
+    - `--compare` および `--merge` のハードリンク検査で `fs.statSync(..., { bigint: true })` を使用。
+- **再現・検証コマンド**:
+  - `node --experimental-vm-modules --test patches/splatoon3/tests/ranked-team-tactics.test.mjs patches/splatoon3/tests/ranked-bots.test.mjs patches/splatoon3/tests/ranked-tactics-harness-parity.test.mjs patches/splatoon3/tests/ranked-queue-equivalence.test.mjs patches/splatoon3/tests/ranked-clams.test.mjs patches/splatoon3/tests/bot-ai-anti-cheat.test.mjs patches/splatoon3/tests/bot-ranked-and-special-cache.test.mjs patches/splatoon3/tests/ranked-autonomy-integration.test.mjs`
+  - `npm run check:patches && npm run audit:migration && npm run test:direct-source`
+- **プレイへの影響**:
+  - ガチアサリで8個目の到達不能アサリへの固執や2件上限による回収放棄がなくなり、人間混在チームでも防衛・攻撃の役割が安定する。
+  - ガチヤグラで上位候補が迂回を要する地形でも最適な接近経路を選択でき、ガチエリアで担当分散点と実エリア範囲のズレによるエリア外塗りを防ぐ。
+  - 退避状態の維持・単独 Bot のパス保持・役割テレメトリのクリーンアップにより、戦術とネイティブ挙動の競合を解消。
+- **確認状態**: 単体・回帰テストおよびパッチ監査を Node 22 で検証。ブラウザ実走、全ブキ実戦、異なるフレーム間隔、実機比較、および補正済みハーネスでのフル試合性能再測定は未実施。
+### 2026-12-09 — ランク戦 Bot 経路・登攀 (#2098 / #2093 改訂)
+
+- 本家の参照条件:
+  - 参照バージョン: 未確認（実機計測未実施のため、スプラトゥーン3公式操作ガイド https://splatoon.nintendo.com/en/gameplay/ の基本操作のみを参照し、フレーム単位の数値・判定条件は未確認扱い）。
+  - 対象ブキ・ギア・状態・操作条件: ランク戦 4 ルール（ガチエリア・ガチヤグラ・ガチホコ・ガチアサリ）における AI Bot の移動・登攀・段差ジャンプ制御（マニューバー系含む全カタログブキ、ギアパワー補正なし／初期状態、Bot 入力合成による移動・潜伏・射撃・ジャンプ操作）。
+- 本家の根拠:
+  - Bot 判断ロジック全般: 本家スプラトゥーン3のオンライン対戦には同一仕様の AI Bot 挙動が存在しないため、INKWAVE 独自の Bot 設計。
+  - マニューバーの射撃中ジャンプ入力（スライド発動）: 公式操作仕様（射撃中にジャンプ＋スティック入力でスライド発動）と整合させ、段差越え・ジャンプ辺接近時の意図しないスライド暴発を抑止する設計。詳細フレーム窓・硬直値の本家実機比較は未確認。
+  - 壁張り付き離脱（イカ潜伏中の押し出し／ヒト解除）: 公式ガイドは自インク壁の登攀とイカノボリの基本操作を説明するが、壁からの離脱入力と形態維持の細部は示していないため、INKWAVE 独自制御とし本家実機比較は未確認。
+- 実装箇所: `patches/splatoon3/runtime/ranked/nav-routes.mjs`、`nav-movement-paint.mjs`、`nav-wall-climb.mjs`、`nav-reachability.mjs`、`bots.mjs`、`tower.mjs`（`observedVelocity` 観測フィールドのみ）。
+- 再現操作:
+  - 単体回帰テスト（`node --experimental-vm-modules --test patches/splatoon3/tests/ranked-nav-*.test.mjs`）およびヘッドレス 4v4 対戦ハーネス（`scripts/benchmarks/ranked-nav-tactics-harness.mjs`）で、水際急停止、マニューバー段差／ジャンプ辺でのスライド抑止、偶発壁離脱、Halyard 中央ヤグラ搭乗（壁登り経由含む）、アサリ回収・投擲を再現。
+- プレイへの影響: 物理的に通行不能な経路と不可視敵の実座標参照を防ぎつつ、水没・形態フリップ・アサリ停滞・ヤグラ下段足止めを抑制。
+- 確認状態:
+  - ロジック単独測定: 単体回帰テスト（`patches/splatoon3/tests/ranked-*.test.mjs`）・`npm run check:patches`・`npm run audit:migration`・ヘッドレス評価および ABBA CPU 計測を実施。
+  - ブラウザ実動作: 未確認（CI のヘッドレスブラウザ確認および実ブラウザ 60fps 動作確認が必要）。
+  - 本家実機比較: 未確認（壁離脱入力・形態維持条件およびマニューバー射撃窓・段差ジャンプの実機計測は未実施）。
 
 ## 2026-12-10：自作ステージ（タイドウォーター広場・ケルプライン埠頭）の地形改善
 

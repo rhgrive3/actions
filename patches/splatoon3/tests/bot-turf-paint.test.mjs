@@ -283,6 +283,14 @@ test('composed bots.js wires bot-turf-paint hooks exactly once and resets all st
   assert.ok(composed.includes('this._smoothStrafe = null'));
 });
 
+test('p4pre L-3: composed reset assigns _brushHoldKid and _turfHoldKid exactly once each', () => {
+  const raw = fs.readFileSync(new URL('../../../inkwave-public/src/game/bots.js', import.meta.url), 'utf8');
+  const composed = adaptBuildSource('src/game/bots.js', raw);
+  const count = (needle) => composed.split(needle).length - 1;
+  assert.equal(count('this._brushHoldKid = false'), 1, 'reset must assign _brushHoldKid exactly once (no duplicate)');
+  assert.equal(count('this._turfHoldKid = false'), 1, 'reset must assign _turfHoldKid exactly once');
+});
+
 test('roller weapon-calibrated rollHold controls rolling cycle per weapon archetype (Carbon vs Big Swig)', () => {
   const G = { match: { mode: 'turf', time: 100 } };
   const move = { x: 0, z: 1 };
@@ -1428,6 +1436,7 @@ test('V1: per-weapon unpainted probe params honor DistanceFullCharge, legacy ran
     ['charger', 'charger', 24.037, 13.5, 13.2],
     ['s3-charger-light', 'charger', 19.564, 11.2, 12.6],
     ['s3-spinner-hyper', 'splatling', 24.5, 13.5, 13.2],
+    ['s3-slosher-washtub', 'slosher', 20.7, 14.0, 13.5],
   ];
   for (const [id, fam, expectedRange, expectedDMid, expectedDFlank] of targetCases) {
     const rec = recById.get(id);
@@ -1474,7 +1483,7 @@ test('V1: per-weapon unpainted probe params honor DistanceFullCharge, legacy ran
   };
   const untouchedSet = new Set(UNTOUCHED_PARITY_WEAPON_IDS);
   for (const rec of MAIN_WEAPON_CATALOG.records) {
-    if (rec.family === 'shooter' || rec.family === 'dualies' || untouchedSet.has(rec.id) || rec.id === 's3-charger-quick' || rec.id === 's3-charger-keeper') {
+    if (rec.id !== 's3-slosher-washtub' && (rec.family === 'shooter' || rec.family === 'dualies' || untouchedSet.has(rec.id) || rec.id === 's3-charger-quick' || rec.id === 's3-charger-keeper')) {
       const w = { id: rec.id, sourceMainActor: rec.sourceActor, catalogRecord: rec };
       const actual = botMidProbeParams(w, rec.family);
       const expected = baselineProbe(rec, rec.family);
@@ -1581,5 +1590,62 @@ test('V3/V1: R-PEN/5H & Bamboozler hold kid form on full-charge release frame an
   const okBrain = { bombCd: 0 };
   assert.equal(botTrySprinklerTurfThrow(okBrain, { match: { mode: 'turf', time: 60 }, time: 30 }, okPen, 0.85, cache), true, 'R-PEN allowed on own ink with 0 rounds');
   assert.equal(okPen.intent.sub, true);
-  assert.equal(okBrain._sprinklerRecoverT, 0.85);
+  assert.equal(okBrain._sprinklerRecoverT, 1.25);
+});
+
+test('p4fix F-m2-2: early return clears stale _turfHoldKid for splatana and charger suppliers', () => {
+  // _turfHoldKid is fully recomputed on every normal paint tick (1429-ish),
+  // so the death / super-jump / climbing early return must drop any value a
+  // previous tick left behind for every weapon that can supply it — not only
+  // the spinner/stringer/washtub/brush ids in the original clear list.
+  // Splatana supplies hold via ctx.holdKid (paid charge); chargers supply it
+  // via loaded rounds / charging clauses.
+  const cases = [
+    ['s3-saber-heavy', { climbing: true }],
+    ['s3-saber-lite', { alive: false }],
+    ['s3-charger-pencil', { climbing: true }],
+    ['charger', { superJumpState: true }],
+    ['s3-charger-longscope', { alive: false }],
+    // Control: already cleared before the fix.
+    ['s3-spinner-hyper', { climbing: true }],
+  ];
+  for (const [id, state] of cases) {
+    const brain = { _turfHoldKid: true };
+    const actor = {
+      team: 0, alive: true, grounded: true, groundTeam: 1, pos: { x: 0, y: 0, z: 0 },
+      weapon: { id },
+      weaponRunner: { cooldown: 0, charging: true, catalogState: { rounds: 1, pending: false } },
+      intent: { fire: false, squid: false, sub: false, special: false },
+      ...state,
+    };
+    const out = botApplyTurfPaintMechanics(brain, {}, actor, 1 / 60, { x: 0, z: 0, set() {} }, true, 0, 0.7);
+    assert.equal(out, null, `${id} early return must not run paint mechanics`);
+    assert.equal(brain._turfHoldKid, false,
+      `${id} must not retain stale _turfHoldKid through ${Object.keys(state).join('+')}`);
+  }
+});
+
+test('p4fix R-L2: loaded charger holds kid on the pre-climb tick, cleared once climbing', () => {
+  // Review m4 R-L2 asked whether clearing _turfHoldKid on climbing ticks
+  // loosens transit-squid suppression at the wrong moment. Engine order:
+  // botApplyTurfPaintMechanics runs immediately before the adapter reader
+  // (bot-turf-paint-adapter hook), and actor._updateClimb only engages when
+  // the actor is already squid-form. So the tick that decides squid-vs-kid
+  // (climbing still false) recomputes the hold and suppresses transit; the
+  // clear only fires on ticks where the actor is already squid-climbing.
+  const rec = MAIN_WEAPON_CATALOG.records.find((r) => r.id === 'charger');
+  const brain = { _turfPaintNeedPaint: false, _turfPaintPitchReady: true, _turfPaintLatch: false };
+  const actor = {
+    team: 0, alive: true, grounded: true, groundTeam: 1, pos: { x: 0, y: 0, z: 0 },
+    weapon: { id: 'charger', sourceMainActor: rec.sourceActor, catalogRecord: rec },
+    weaponRunner: { charging: true, charge: 1.0, cooldown: 0, catalogState: { rounds: 1, pending: false } },
+    intent: { fire: false, squid: false, sub: false, special: false },
+  };
+  const move = { x: 0, z: 1 };
+  botApplyTurfPaintMechanics(brain, { match: { mode: 'turf', time: 100 } }, actor, 1 / 60, move, true, 0, 0.7);
+  assert.equal(brain._turfHoldKid, true, 'pre-climb tick must hold kid (transit squid suppressed at the decision tick)');
+
+  actor.climbing = true;
+  botApplyTurfPaintMechanics(brain, { match: { mode: 'turf', time: 100 } }, actor, 1 / 60, move, true, 0, 0.7);
+  assert.equal(brain._turfHoldKid, false, 'once climbing (already squid-form) the stale hold is dropped');
 });
