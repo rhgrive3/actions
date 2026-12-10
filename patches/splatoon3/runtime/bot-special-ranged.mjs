@@ -122,6 +122,16 @@ const _fallbackPt = {x:0,y:0,z:0,set(x,y,z){this.x=x;this.y=y;this.z=z;return th
 function nvInvalidatePath(m,c){
   if(!m||!c.brain||m._nvPathDropped)return;
   m._nvPathDropped=true;
+  // ext7b (Devin 4867674806): ranked replans to a fixed goal are
+  // deterministic, so the path just dropped would be returned again
+  // verbatim and the stop/drop/replan loop never departs. Record the
+  // rejected segment (node ids of the hop being followed) on the brain;
+  // ranked steering excludes entering the rejected node from the next
+  // replan while the actor stays at the drop point. Turf never reads
+  // this field.
+  const bp=c.brain.path,pi=c.brain.pi|0,from=Array.isArray(bp)?bp[pi-1]:undefined,to=Array.isArray(bp)?bp[pi]:undefined;
+  if(Number.isInteger(from)&&Number.isInteger(to)&&from>=0&&to>=0&&from!==to&&c.actor?.pos)
+    c.brain._nvBlocked={from,to,x:c.actor.pos.x,z:c.actor.pos.z,ttl:2.5};
   c.brain.path=null;c.brain.goalTimer=0;c.brain.repath=0;
 }
 function nvClearWatch(m,c){
@@ -246,7 +256,7 @@ function inputsOff(c) {
   const it=c.intent;if(!it)return;
   for(let i=0;i<INPUT_KEYS.length;i++)it[INPUT_KEYS[i]]=false;
 }
-function resetActivationMemory(m) {
+function resetActivationMemory(m, brain) {
   m.rangedLockTime=0;m.rangedLockTarget=null;
   m.rangedCrabRolling=false;m.rangedCrabRollHold=0;
   m.inkVacExhaleLost=0;
@@ -256,6 +266,7 @@ function resetActivationMemory(m) {
   // first untried route.
   m._nvPressT=0;m._nvAx=undefined;m._nvAz=undefined;
   m._nvPathRef=undefined;m._nvPathDropped=false;m._nvDirX=undefined;m._nvDirZ=undefined;
+  if(brain)brain._nvBlocked=null;
 }
 function ownState(c) {
   if(c.special==='trizooka')return trizookaState(c.actor)||c.state;
@@ -493,18 +504,18 @@ export function driveRangedSpecial(c) {
   if(!actor?.alive||actor.remote||!finitePoint(actor.pos)||!(c.dt>0)||!Number.isFinite(c.dt)){
     if(!actor?.alive){
       clearRangedSeen(actor,c.memory);
-      if(c.memory)resetActivationMemory(c.memory);
+      if(c.memory)resetActivationMemory(c.memory,c.brain);
     }
     inputsOff(c);return true;
   }
   const m=(c.memory ||= {});
   if(m.rangedLife!==actor.netLife){
     m.rangedLife=actor.netLife;
-    resetActivationMemory(m);
+    resetActivationMemory(m,c.brain);
   }
   if(m.rangedState!==c.state){
     m.rangedState=c.state;
-    resetActivationMemory(m);
+    resetActivationMemory(m,c.brain);
   }
   const valid=c.enemy?.alive&&c.enemy.team!==actor.team&&finitePoint(c.enemy.pos)&&c.visible===true;
   if(!valid)c.enemy=null;
