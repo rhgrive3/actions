@@ -1271,12 +1271,19 @@ export function installRankedBots(api = {}) {
     const towerCombat = engine.mode === 'tower' && (towerCombatAction(goal.action) || (teamPlan && goal.action === 'paint'));
     // A clam holder heading for the basket fights a visible enemy too, unless
     // the throw itself is already in reach.
+    // ext10 (4869779096 + 4869992721): reachability is judged on the FINAL
+    // goal (after team-tactics resolution/revalidation above) with the same
+    // frame steering uses, never on a pre-resolution goal. A reachable
+    // final-goal throw owns its tick ahead of both duel and refill replay.
+    const clamThrowReachable = engine.mode === 'clams' && goal?.action === 'throw'
+      && clamThrowAim(actor, goal, engine, frame)?.reachable === true;
     const clamCombat = engine.mode === 'clams' && (clamCombatAction(goal.action)
       || (teamPlan && goal.action === 'paint')
-      || goal.action === 'throw' && !clamThrowAim(actor, goal, engine, frame)?.reachable);
+      || goal.action === 'throw' && !clamThrowReachable);
     // Refill owns its swim/paint cycle until the native controller releases it.
     // Replacing it with an objective fire input strands an empty tank on land.
-    const refill = !carrier && this.mode === 'refill';
+    // Exception: a reachable final-goal throw must still be emitted this tick.
+    const refill = !carrier && this.mode === 'refill' && !clamThrowReachable;
     const zonesCombat = engine.mode === 'zones' && (goal.action === 'paint' || goal.action === 'defend');
     const duelMaxDist = Number.isFinite(teamPlan?.duelMaxDist)
       ? teamPlan.duelMaxDist

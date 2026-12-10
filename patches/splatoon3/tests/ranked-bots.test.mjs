@@ -729,3 +729,15 @@ test('ext10 5058: getNavCostProps rescans mutable custom graphs but caches publi
   const first = getNavCostProps(published);
   assert.equal(getNavCostProps(published), first, 'published immutable graph keeps the cached fast path');
 });
+
+// ext10 (4869779096 + 4869992721): throw reachability must be judged on the
+// FINAL goal (after team-tactics resolution) with the steering frame. A
+// reachable final-goal throw must not lose its tick to the native refill
+// replay, even when the native update left the brain in refill mode.
+test('ext10 2721: reachable final-goal clam throw beats native refill replay', () => {
+  const { actor, brain } = setup('clams', 'throw', [4, 0, 0]);
+  brain.nativeMode = 'refill';
+  brain.update(1 / 60);
+  assert.equal(brain.mode, 'ranked', 'objective steering owns a reachable throw tick');
+  assert.equal(actor.intent.throw, true, 'the reachable throw is emitted, not suppressed by refill');
+});
