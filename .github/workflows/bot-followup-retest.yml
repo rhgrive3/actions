@@ -11,14 +11,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 66b9ebb31a3949ad62bb5b0f6e348a0bacfc448a
+          ref: d929149fb18f25f684ad091b9e0793aa4c91e053
           fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
       - name: Verify exact candidate
         run: |
-          test "$(git rev-parse HEAD)" = "66b9ebb31a3949ad62bb5b0f6e348a0bacfc448a"
+          test "$(git rev-parse HEAD)" = "d929149fb18f25f684ad091b9e0793aa4c91e053"
           test -z "$(git status --porcelain)"
       - name: Review regression tests
         env:
