@@ -62,6 +62,18 @@ export function applyRankedCoverDefense(brain, G, engine, goal, nativeTail, { ri
   if (typeof physics?.segment !== 'function' || typeof physics.los !== 'function'
     || typeof physics.bodyFits !== 'function' || typeof level?.groundHeight !== 'function'
     || !level.blocks) return false;
+  // Let the native duel keep ownership unless its proposed movement is
+  // physically obstructed. A blocked muzzle alone does not justify
+  // overriding a usable strafe, a deliberate stationary shot or a retreat.
+  const moveLen = Math.hypot(move.x, move.z);
+  if (!(moveLen > 0.2)) return false;
+  const probeX = actor.pos.x + move.x / moveLen * 0.65;
+  const probeZ = actor.pos.z + move.z / moveLen * 0.65;
+  const probeY = level.groundHeight(probeX, probeZ, actor.pos.y + 0.6);
+  if (!Number.isFinite(probeY) || Math.abs(probeY - actor.pos.y) > 0.45
+      || (typeof brain._wet === 'function' && brain._wet(probeX, probeZ, probeY))) return false;
+  body.x = probeX; body.y = probeY + 0.01; body.z = probeZ;
+  if (physics.bodyFits(body, 0.35, 0.32, 1.5, false, 0.01)) return false;
   const now = Number.isFinite(brain.t) ? brain.t : null;
   if (now !== null && brain._rankedCoverRetryTarget === brain.target && now < (brain._rankedCoverRetryAt || 0)) return false;
   // Use the same muzzle helper as the previously integrated cover version.
@@ -94,9 +106,10 @@ export function applyRankedCoverDefense(brain, G, engine, goal, nativeTail, { ri
   const mx = bestX - actor.pos.x, mz = bestZ - actor.pos.z, d = Math.hypot(mx, mz);
   if (!(d > 0.2)) return false;
   // Exactly one ownership transfer for this committed native duel tick.
-  // Do not suppress an open shot, or change aim, charge, RNG or weapon stats.
+  // Preserve native fire, aim, charge, RNG and weapon stats.
   move.set(mx / d, 0, mz / d);
   nativeTail[5] = true;
-  it.fire = false;
+  // Keep native fire: pellet spread and useful obstacle painting must not
+  // be suppressed merely because one center ray hits geometry.
   return true;
 }
