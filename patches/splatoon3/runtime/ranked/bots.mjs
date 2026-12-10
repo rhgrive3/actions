@@ -611,9 +611,12 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower) {
     || horizontalDistance(brain._rankedGoalPos, target) > movedLimit
     || (brain._rankedGoalPos && Math.abs(target.y - brain._rankedGoalPos.y) > 0.6);
   const pathChanged = brain.path !== brain._rankedPathRef;
+  // ext10 (4871355069): a finished path respects the retry timer in both
+  // configurations; the reachability-disabled bypass reran the Tower
+  // approach search every update. A moved target still searches at once
+  // via movedTarget above.
   const pathExhausted = (!brain.path && brain._rankedPathRetry <= 0)
-    || (Boolean(brain.path) && brain.pi >= brain.path.length
-      && (!navFlags.reachability || brain._rankedPathRetry <= 0));
+    || (Boolean(brain.path) && brain.pi >= brain.path.length && brain._rankedPathRetry <= 0);
   const needPath = !(navFlags.reachability && alreadyRidingEarly)
     && (movedTarget || pathChanged || brain.repath <= 0 || pathExhausted);
   if (needPath && typeof brain._pathTo === 'function') {
@@ -730,7 +733,7 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower) {
       brain._rankedGoalAction = action;
       brain._rankedGoalPos = { ...target };
       brain.repath = action === 'ride' ? 0.45 : (brain._rankedAltRoute && engine.mode !== 'clams' ? 1.2 : 0.7);
-      brain._rankedPathRetry = navFlags.reachability ? (towerRideEarly ? 0.35 : 0.30) : 0;
+      brain._rankedPathRetry = towerRideEarly ? 0.35 : 0.30;
     } else {
       brain._rankedPathRef = brain.path;
       brain._rankedGoalKey = key;

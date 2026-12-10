@@ -786,3 +786,20 @@ test('ext10 5110: remembered sighting does not take over as a visible duel', () 
   seen.brain.update(1 / 60);
   assert.equal(seen.brain.pathCalls.length, 0, 'a current sighting still delegates the duel');
 });
+
+// ext10 (4871355069): with reachability disabled, a finished one-node Tower
+// approach path must still respect the retry timer instead of rerunning
+// towerApproachPath on every update. A changed Tower target searches now.
+test('ext10 5069: finished tower path keeps retry gate without reachability', () => {
+  const { brain, engine, match } = setup('tower', 'ride', [1, 1, 0], { pos: new Vec3(0, 0, 0) });
+  match.opts = { navTacticsAblation: { reachability: false } };
+  brain.update(1 / 60);
+  const callsAfterInstall = brain.pathCalls.length;
+  assert.ok(callsAfterInstall > 0, 'first approach search installs a path');
+  brain.pi = brain.path.length; // one-node path finished on the same tick
+  brain.update(1 / 60);
+  assert.equal(brain.pathCalls.length, callsAfterInstall, 'unchanged finished path must not research immediately');
+  engine.rule.botGoal = () => ({ pos: [3, 1, 0], action: 'ride' });
+  brain.update(1 / 60);
+  assert.ok(brain.pathCalls.length > callsAfterInstall, 'changed tower target searches immediately');
+});
