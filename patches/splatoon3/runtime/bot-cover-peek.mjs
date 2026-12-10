@@ -532,7 +532,7 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
   const isSplatlingRecharge = Boolean(profile?.family === 'splatling' && wr?.streaming && it?.fire && _canSplatlingRecharge);
   const enteringChargeKeep = Boolean(isCharge && charging && it?.fire && it?.squid && actor.groundTeam === 1);
   const chargeProtected = (isCharge && charging) || hasStoredCharge || isSplatlingRecharge || isSplatanaCharging || isMagPressed;
-  const justReleasedCharge = isCharge && !isMagLoaded && st.prevCharging && !charging;
+  const justReleasedCharge = isCharge && !isMagLoaded && !hasStoredCharge && st.prevCharging && !charging;
   st.prevCharging = charging;
 
   const hpMax = G?.PLAYER?.hp || 100;
@@ -708,9 +708,9 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
       }
     }
 
-    const chargeReadyToPeek = isCharge && charging && chargeVal >= 0.72;
+    const chargeReadyToPeek = isCharge && (hasStoredCharge || (charging && chargeVal >= 0.72));
     const recovered = (hpFrac >= 0.60 || st.stateT >= Math.min(maxHold, 0.32)) && inkFrac >= 0.28;
-    const exitHide = st.stateT >= maxHold || chargeReadyToPeek || (st.stateT >= minHold && recovered && (!isCharge || isMagLoaded || chargeVal >= 0.72));
+    const exitHide = st.stateT >= maxHold || chargeReadyToPeek || (st.stateT >= minHold && recovered && (!isCharge || isMagLoaded || hasStoredCharge || chargeVal >= 0.72));
 
     if (exitHide) {
       if (peekCooldownActive) {

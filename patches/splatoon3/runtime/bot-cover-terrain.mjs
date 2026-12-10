@@ -196,9 +196,16 @@ export function evaluateElevationPosture(brain, G, actor, snap, move, dist, effe
   const dy = py - targetPos.y;
   const visible = snap?.visible === true;
 
-  if ((brain._terrainHoldReleaseCd || 0) > 0 && brain._terrainHoldReleaseTick !== (brain._coverTick | 0)) {
-    brain._terrainHoldReleaseCd = Math.max(0, brain._terrainHoldReleaseCd - safeDt);
-    brain._terrainHoldReleaseTick = brain._coverTick | 0;
+  if ((brain._terrainHoldReleaseCd || 0) > 0 && safeDt > 0) {
+    if (brain._coverTick != null) {
+      const tick = brain._coverTick | 0;
+      if (brain._terrainHoldReleaseTick !== tick) {
+        brain._terrainHoldReleaseCd = Math.max(0, brain._terrainHoldReleaseCd - safeDt);
+        brain._terrainHoldReleaseTick = tick;
+      }
+    } else {
+      brain._terrainHoldReleaseCd = Math.max(0, brain._terrainHoldReleaseCd - safeDt);
+    }
   }
   decayStrafeFlipCd(brain, safeDt);
   brain._terrainLedgeClamped = false;

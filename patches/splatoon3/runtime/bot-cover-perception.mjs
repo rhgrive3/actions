@@ -108,6 +108,31 @@ function createPerceptionSnapshot() {
  * confirmed on the latest perception tick (seeTimer <= 1 + 1e-9).
  * Preserves legacy unit-test fixtures that set `seeTimer = 1` without `hasLastSeen`.
  */
+export function resetPerceptionSnapshot(brain) {
+  const snap = brain?._perception;
+  if (!snap) return;
+  snap.hasTarget = false;
+  snap.visible = false;
+  snap.hidden = false;
+  snap.pos = null;
+  if (snap.vel?.set) snap.vel.set(0, 0, 0);
+  snap.form = 'human';
+  snap.lastSeenAge = 0;
+  snap.muzzleClear = true;
+  snap.occluderBlock = -1;
+  snap.occluderDist = Infinity;
+  if (snap.occluderNormal?.set) snap.occluderNormal.set(0, 0, 0);
+  snap.aimRayClipsWall = false;
+  snap.canLobOverCover = false;
+  snap._hasSeenPos = false;
+  snap._lastTarget = null;
+  snap._forceProbe = true;
+  if (snap._lobCache) {
+    snap._lobCache.tick = -999;
+    snap._lobCache.target = null;
+  }
+}
+
 export function isTargetStrictlyHidden(brain) {
   return Boolean(brain?.target && brain.hasLastSeen && (brain.seeTimer ?? 0) <= 1 + EPS);
 }

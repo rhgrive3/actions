@@ -7,6 +7,7 @@ import { specialAllowsMain, specialAllowsSub } from './bot-special-movement.mjs'
 import {
   isTargetStrictlyHidden,
   updatePerceptionSnapshot,
+  resetPerceptionSnapshot,
   buildTrackedGhost,
   checkLiveMuzzleWallClip,
   resolveTowerRider,
@@ -139,7 +140,7 @@ function finalizeCoverShotReservation(brain, it) {
   brain._coverShotReservation = null;
 }
 
-export function botCoverResetState(brain, preserveTailTimers = false) {
+export function botCoverResetState(brain, preserveTailTimers = false, resetPerception = false) {
   if (!brain) return;
   resetCoverPeekState(brain, preserveTailTimers);
   resetAntiJitterState(brain);
@@ -166,6 +167,10 @@ export function botCoverResetState(brain, preserveTailTimers = false) {
     brain._terrainLowProbeT = -9;
     brain._coverLastX = NaN;
     brain._coverLastZ = NaN;
+    if (resetPerception) {
+      brain._coverTargetRef = null;
+      resetPerceptionSnapshot(brain);
+    }
   }
 }
 
@@ -423,8 +428,9 @@ export function botCoverPreTailClearance(brain, G, actor, dt, move, it, explicit
   }
   const isTowerRider = resolveTowerRider(G, actor, brain, explicitTowerRider);
   if (isEnabled('terrain')) {
-    const tick = brain._coverTick | 0;
-    const sameTick = brain._coverClearanceTick === tick;
+    const hasTick = brain._coverTick != null;
+    const tick = hasTick ? (brain._coverTick | 0) : -1;
+    const sameTick = hasTick && brain._coverClearanceTick === tick;
     let stepDist = brain._coverStepDist;
     if (!sameTick) {
       const lx = brain._coverLastX;
@@ -435,11 +441,11 @@ export function botCoverPreTailClearance(brain, G, actor, dt, move, it, explicit
       brain._coverLastX = actor.pos.x;
       brain._coverLastZ = actor.pos.z;
       brain._coverStepDist = stepDist;
-      brain._coverClearanceTick = tick;
+      if (hasTick) brain._coverClearanceTick = tick;
     }
     const hadJumpBefore = Boolean(it.jump);
     var wallAdjusted = clampCombatMoveClearance(brain, G, actor, move, it, stepDist, sameTick ? 0 : dt, isTowerRider);
-    if (!hadJumpBefore && it.jump) brain._coverClearanceJumpedTick = tick;
+    if (!hadJumpBefore && it.jump && hasTick) brain._coverClearanceJumpedTick = tick;
   }
   // Final anti-jitter strafe damper right before _tail(); preserves active wall/corner escapes
   // and never overrides a safe inward reversal back off a high-ground perch.

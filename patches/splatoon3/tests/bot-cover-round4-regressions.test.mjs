@@ -756,7 +756,7 @@ test('R4-A3.1: Snipewriter/tap-shot (!charging && !streaming && it.fire) hits ta
     assert.notEqual(idx, -1, `missing anchor: ${label || find}`);
     return src.slice(0, idx) + rep + src.slice(idx + find.length);
   });
-  assert.ok(transformed.includes('_preCpFire && wantPitch <= -0.06 + 1e-4'), 'adapter must capture charger buzzer-beater release even when wantPitch <= -0.06');
+  assert.ok(transformed.includes('_preCpFire && _cpTLeft <= 6.5 && wantPitch <= -0.06 + 1e-4'), 'adapter must capture charger buzzer-beater release even when wantPitch <= -0.06');
 });
 
 test('R4-A4.1: Charger/Splatling HIDE pre-charging (wr.charging === false, it.fire === true) is preserved by botCoverTailFireGuard', () => {
@@ -5296,4 +5296,131 @@ test('R48-C3: clampCombatMoveClearance preserves it.squid=true on low-lip jump d
   assert.equal(adjusted, true);
   assert.equal(it.jump, true);
   assert.equal(it.squid, true, 'low-lip jump must preserve it.squid=true during active Charge Keep');
+});
+
+test('R49-A1: botCoverResetState on death clears stale _perception occlusion, _lobCache, and _coverTargetRef', () => {
+  const enemy = makeActor({ slot: 4, team: 1, pos: { x: 0, y: 0, z: 10 }, weapon: { id: 'shooter', family: 'shooter', range: 12 } });
+  const brain = {
+    target: null,
+    hasLastSeen: false,
+    _coverTargetRef: enemy,
+    _perception: {
+      hasTarget: true, visible: true, hidden: false,
+      pos: makeMove(0, 0, 10), vel: makeMove(1, 0, 0), form: 'human',
+      lastSeenAge: 0.1, muzzleClear: false, occluderBlock: 42, occluderDist: 2.0,
+      occluderNormal: makeMove(0, 0, -1), aimRayClipsWall: true, canLobOverCover: false,
+      _hasSeenPos: true, _lastTarget: enemy, _forceProbe: false,
+      _lobCache: { tick: 100, canLob: false, target: enemy },
+    },
+  };
+  botCoverResetState(brain, false, true);
+  assert.equal(brain._coverTargetRef, null);
+  assert.equal(brain._perception.hasTarget, false);
+  assert.equal(brain._perception.muzzleClear, true);
+  assert.equal(brain._perception.occluderBlock, -1);
+  assert.equal(brain._perception.aimRayClipsWall, false);
+  assert.equal(brain._perception._lastTarget, null);
+  assert.equal(brain._perception._forceProbe, true);
+  assert.equal(brain._perception._lobCache.tick, -999);
+  assert.equal(brain._perception._lobCache.target, null);
+});
+
+test('R49-B1: evaluateCoverPeek Charge Keep (hasStoredCharge) does not trigger false justReleasedCharge or trap bot in HIDE', () => {
+  const weapon = { id: 's3-charger-keeper', family: 'charger', rangeMax: 21.0 };
+  const profile = deriveCombatBallistics(weapon);
+  const actor = makeActor({
+    slot: 0, team: 0, groundTeam: 1, hp: 100, ink: 80,
+    pos: { x: 0, y: 0, z: 0 }, weapon,
+    weaponRunner: { charging: false, streaming: false, charge: 0, catalogState: { stored: { charge: 1 } }, s3Stored: null },
+  });
+  const G = {
+    PLAYER: { hp: 100, inkMax: 100, fallDeathY: -5 },
+    level: { groundHeight: () => 0, blocks: [{ x: 0, y: 0, z: 3, w: 3, h: 3, d: 1 }], queryBlocks: () => [] },
+    physics: { los: () => true, bodyFits: () => true },
+  };
+  const snap = {
+    hasTarget: true, visible: true, hidden: false,
+    pos: makeMove(0, 0, 12), lastSeenPos: makeMove(0, 0, 12),
+    lastSeenAge: 0, muzzleClear: true, occluderBlock: -1, aimRayClipsWall: false, canLobOverCover: false,
+  };
+  // 1) In SHOOT with prevCharging=true transitioning into stored Charge Keep: must NOT duck into HIDE
+  const brainShoot = {
+    mode: 'fight',
+    _coverState: {
+      state: 'SHOOT', stateT: 0.1, prevCharging: true, coverValid: true,
+      hideX: -1, hideZ: 0, peekX: 1, peekZ: 0, occluderBlock: 0, peekSide: 1,
+      hideCooldown: 0, suppressFire: false,
+    },
+  };
+  const it1 = { fire: true, squid: true, sub: false, jump: false };
+  evaluateCoverPeek(brainShoot, G, actor, 1 / 60, makeMove(0, 0, 0), it1, snap, profile, false);
+  assert.equal(brainShoot._coverState.state, 'SHOOT', 'stored Charge Keep must not trigger false justReleasedCharge -> HIDE');
+
+  // 2) Already in HIDE with hasStoredCharge=true: chargeReadyToPeek exits HIDE immediately to PEEK_OUT
+  const brainHide = {
+    mode: 'fight',
+    _coverState: {
+      state: 'HIDE', stateT: 0.05, prevCharging: false, coverValid: true, hasPeek: true,
+      hideX: -1, hideZ: 0, peekX: 1, peekZ: 0, occluderBlock: 0, peekSide: 1,
+      hideCooldown: 0, suppressFire: false,
+    },
+  };
+  const it2 = { fire: true, squid: true, sub: false, jump: false };
+  evaluateCoverPeek(brainHide, G, actor, 1 / 60, makeMove(0, 0, 0), it2, snap, profile, false);
+  assert.equal(brainHide._coverState.state, 'PEEK_OUT', 'stored Charge Keep in HIDE must exit early to PEEK_OUT');
+});
+
+test('R49-B2: adaptBotCoverCombat gates downward charge-release _combatPaintIntent on buzzer-beater window (<= 6.5s)', () => {
+  const fakeCode = [
+    '    if (!a.alive) { it.move.set(0, 0, 0); it.fire = it.squid = it.sub = it.jump = it.special = false; this.path = null; this.target = null; this.hasLastSeen = false; this._wasDead = true; this.mvMag = 0; return; }',
+    '    else if (!this.target) this.hasLastSeen = false;',
+    '        _wctx.enemyVisible = enemyVisible;',
+    '        const _weakAim = botWeakWeaponCombat(this, G, a, dt, move, _wctx);',
+    '        if (_weakAim) { wantYaw = _weakAim.wantYaw; wantPitch = _weakAim.wantPitch; }',
+    '        wantPitch = botApplyTurfCombatPaint(this, G, a, dt, move, wantMove, wantYaw, wantPitch, dist, range, inkFrac);',
+    '        // retreat: swim away through own ink, keep eyes on the threat\n        it.squid = true;',
+    '      }\n    }\n    this._tail(dt, move, wantYaw, wantPitch, aimDist, wantMove);\n  }',
+    '  _pickRetreat() {\n    const a = this.a, t = this.target;',
+    "    g.pos.copy(this.lastSeenPos); g.vel.set(0, 0, 0); g.form = t.form === 'squid' ? 'human' : t.form;\n    return g;",
+    '        if (this.lostTimer > 2.5 || this.target.pos.distanceTo(a.pos) > aw + 6) this.target = null;',
+    '      if (o === a || !o.alive || Math.abs(o.pos.y - a.pos.y) > 1.2) continue;',
+    '    const specialControl = driveCanonicalBotSpecial(a, it, dt, this.target, {',
+    'this._pathTo(this.target.pos, 0.6);',
+    '    a.aimYaw = this.aimYaw; a.aimPitch = this.aimPitch;',
+  ].join('\n') + '\n';
+  const transformed = adaptBotCoverCombat('src/game/bots.js', fakeCode, (src, find, rep) => {
+    const idx = src.indexOf(find);
+    assert.notEqual(idx, -1);
+    return src.slice(0, idx) + rep + src.slice(idx + find.length);
+  });
+  assert.ok(transformed.includes('const _cpTLeft = typeof G.match?.time === "number"'), 'must compute _cpTLeft');
+  assert.ok(transformed.includes('_preCpFire && _cpTLeft <= 6.5 && wantPitch <= -0.06 + 1e-4'), 'must gate downward charge-release paint intent on buzzer-beater window');
+});
+
+test('R49-D1: evaluateElevationPosture decays _terrainHoldReleaseCd continuously even when brain._coverTick == null', () => {
+  const actor = makeActor({ slot: 0, team: 0, pos: { x: 0, y: 2, z: 0 }, weapon: { id: 'shooter', family: 'shooter', range: 12 } });
+  const G = { PLAYER: { hp: 100, inkMax: 100, fallDeathY: -5 }, level: { groundHeight: () => 2, blocks: [], queryBlocks: () => [] }, physics: { los: () => true } };
+  const snap = { hasTarget: true, visible: true, hidden: false, pos: makeMove(0, 0, 10), lastSeenPos: makeMove(0, 0, 10), lastSeenAge: 0, muzzleClear: true, occluderBlock: -1, aimRayClipsWall: false };
+  const brain = { mode: 'fight', _terrainHoldReleaseCd: 1.0 }; // _coverTick intentionally undefined
+  for (let i = 0; i < 10; i++) {
+    evaluateElevationPosture(brain, G, actor, snap, makeMove(0, 0, 1), 10, 12, 0.1, false);
+  }
+  assert.ok(brain._terrainHoldReleaseCd <= 1e-6, `expected _terrainHoldReleaseCd to reach 0, got ${brain._terrainHoldReleaseCd}`);
+});
+
+test('R49-D2: botCoverPreTailClearance does not freeze stepDist or dt timers when brain._coverTick == null', () => {
+  const actor = makeActor({ slot: 0, team: 0, pos: { x: 0, y: 0, z: 0 }, weapon: { id: 'shooter', family: 'shooter', range: 12 } });
+  const G = {
+    PLAYER: { hp: 100, inkMax: 100, fallDeathY: -5 },
+    level: { groundHeight: () => 0, blocks: [], queryBlocks: () => [] },
+    physics: { segment: (_a, _b, out) => { out.hit = false; return out; } },
+  };
+  const brain = { mode: 'fight', _terrainStrafeFlipCd: 0.25, _wallHoldT: 0.15 }; // _coverTick intentionally undefined
+  const it = { fire: false, squid: false, sub: false, jump: false };
+  for (let i = 0; i < 20; i++) {
+    botCoverPreTailClearance(brain, G, actor, 1 / 60, makeMove(0, 0, 1), it, false);
+  }
+  assert.equal(brain._coverStepDist, 0, 'stalled actor must update _coverStepDist to 0 on subsequent calls');
+  assert.equal(brain._terrainStrafeFlipCd, 0, '_terrainStrafeFlipCd must decay to 0 even when _coverTick == null');
+  assert.equal(brain._wallHoldT, 0, '_wallHoldT must decay to 0 even when _coverTick == null');
 });

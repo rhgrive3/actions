@@ -7938,9 +7938,9 @@ AI/ルールへの差分: 到達できる経路が旧6,000探索上限で14件�
   - `patches/splatoon3/runtime/bot-cover-ballistics.mjs`: ダメージ/ジャンプ時のアンチジッター即時反転許可、`computeRankedDuelMaxDist` における `anchorHoldOnly` の `defend` 専用化。
   - `patches/splatoon3/runtime/ranked/bots.mjs`: `pathExhausted` 再探索の `brain.repath <= 0` ゲート化、`_rankedAction` 記録、`retreating` 乗っ取り撤去、`steerRanked` 遷移時の `botCoverResetState` 呼出および `_rankedFloorPaint` フラグ連携を追加。
 - **再現操作**:
-  - `node --experimental-vm-modules --test patches/splatoon3/tests/bot-cover-*.test.mjs patches/splatoon3/tests/bot-ai-anti-cheat.test.mjs patches/splatoon3/tests/ranked-bots*.test.mjs`（200/200 合格）および `npm run check:patches`（OK）を実行し、パッチ境界制約（`inkwave-public/`・`bot-turf-paint*`・`patches/splatoon3/adapter.mjs` 改変 0 バイト）を確認する。
+  - `node --experimental-vm-modules --test patches/splatoon3/tests/bot-cover-*.test.mjs patches/splatoon3/tests/bot-ai-anti-cheat.test.mjs patches/splatoon3/tests/ranked-bots*.test.mjs`（205/205 合格）および `npm run check:patches`（OK）を実行し、パッチ境界制約（`inkwave-public/`・`bot-turf-paint*`・`patches/splatoon3/adapter.mjs` 改変 0 バイト）を確認する。
 - **プレイへの影響**:
   - `d0b769f` 時点での静穏単一ワーカー ABBA CPU 計測では、統合4ルール実行で Tower 平均 `16.93 -> 8.20 ms/tick`（-51.59%）・全体 `10.09 -> 7.96 ms/tick`（-21.09%）、分割実行で Tower `14.18 -> 7.78 ms/tick`（-45.15%）・Zones `8.83 -> 9.16 ms/tick`（+3.73%）・Rainmaker/Clams `4.59 -> 5.22 ms/tick`（+13.74%）・4ルール単純平均 `8.05 -> 6.85 ms/tick`（-14.95%）を記録。
-  - `d0b769f` 時点の unseen holdout（`holdout-20261209-pr2094-final`、90s 4v4、`main` Tower のタイムアウトにより `34/40` 試合・K=17/20 ペア完了）で K/D `0.9215 -> 0.9444`（+2.49%, 95% CI `[+0.0041, +0.0431]`、有意）、塗り `731.98 -> 748.67`（+2.28%）、水没 `2.00 -> 1.06`（-47.06%, 95% CI `[-2.0, +0.0588]`, inconclusive）、壁撃ち率 `0.0616 -> 0.0585`（-5.09%, 95% CI `[-0.0116, +0.0044]`, inconclusive）、盲目視界リーク `0` を達成（その後 R10–R48 のエッジケース修正を追加）。
+  - `d0b769f` 時点の unseen holdout（`holdout-20261209-pr2094-final`、90s 4v4、`main` Tower のタイムアウトにより `34/40` 試合・K=17/20 ペア完了）で K/D `0.9215 -> 0.9444`（+2.49%, 95% CI `[+0.0041, +0.0431]`、有意）、塗り `731.98 -> 748.67`（+2.28%）、水没 `2.00 -> 1.06`（-47.06%, 95% CI `[-2.0, +0.0588]`, inconclusive）、壁撃ち率 `0.0616 -> 0.0585`（-5.09%, 95% CI `[-0.0116, +0.0044]`, inconclusive）、盲目視界リーク `0` を達成（その後 R10–R49 のエッジケース修正を追加）。
 - **確認状態**:
-  - 単体・回帰テスト 200/200 合格、`npm run check:patches` 合格、静穏単一ワーカー ABBA CPU および unseen holdout 対照対戦ベンチマーク（`d0b769f` 時点）完了（ブラウザ実対戦は未確認）。
+  - 単体・回帰テスト 205/205 合格、`npm run check:patches` 合格、静穏単一ワーカー ABBA CPU および unseen holdout 対照対戦ベンチマーク（`d0b769f` 時点）完了（ブラウザ実対戦は未確認）。

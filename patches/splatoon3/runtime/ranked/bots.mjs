@@ -712,7 +712,7 @@ export function installRankedBots(api = {}) {
         this._refillElapsed = 0;
         this._puddleAttempts = 0;
         this._rankedSafePrevFire = false;
-        botCoverResetState(this);
+        botCoverResetState(this, false, !actor?.alive);
       }
       return update.call(this, dt);
     }
@@ -785,7 +785,7 @@ export function installRankedBots(api = {}) {
       this._rankedRetreatBypass = false;
       this._rankedAction = null;
       this._pendingCoverShotReservation = null;
-      if (!actor?.alive) botCoverResetState(this);
+      if (!actor?.alive) botCoverResetState(this, false, true);
       return result;
     }
     const frame = engine.frame || { actors: [], inputs: {} };

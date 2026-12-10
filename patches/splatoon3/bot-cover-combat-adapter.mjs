@@ -12,7 +12,7 @@ export function adaptBotCoverCombat(rel, code, replaceOnce) {
   code = replaceOnce(
     code,
     'this.hasLastSeen = false; this._wasDead = true; this.mvMag = 0; return; }\n',
-    'this.hasLastSeen = false; this._wasDead = true; this.mvMag = 0; botCoverResetState(this); return; }\n',
+    'this.hasLastSeen = false; this._wasDead = true; this.mvMag = 0; botCoverResetState(this, false, true); return; }\n',
     'bot cover death reset'
   );
 
@@ -51,7 +51,8 @@ export function adaptBotCoverCombat(rel, code, replaceOnce) {
     '        wantPitch = botApplyTurfCombatPaint(this, G, a, dt, move, wantMove, wantYaw, wantPitch, dist, range, inkFrac);\n',
     '        const _preCpFire = Boolean(it.fire), _preCpPitch = wantPitch;\n' +
     '        wantPitch = botApplyTurfCombatPaint(this, G, a, dt, move, wantMove, wantYaw, wantPitch, dist, range, inkFrac);\n' +
-    '        this._combatPaintIntent = (!_preCpFire && Boolean(it.fire)) || (Boolean(a.weaponRunner?.charging) && !it.fire && ((_preCpFire && wantPitch <= -0.06 + 1e-4) || wantPitch < _preCpPitch - 1e-4));\n',
+    '        const _cpTLeft = typeof G.match?.time === "number" ? G.match.time : (typeof G.timeLeft === "number" ? G.timeLeft : 120);\n' +
+    '        this._combatPaintIntent = (!_preCpFire && Boolean(it.fire)) || (Boolean(a.weaponRunner?.charging) && !it.fire && ((_preCpFire && _cpTLeft <= 6.5 && wantPitch <= -0.06 + 1e-4) || wantPitch < _preCpPitch - 1e-4));\n',
     'bot cover combat paint intent capture'
   );
 
