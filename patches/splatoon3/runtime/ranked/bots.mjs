@@ -504,16 +504,6 @@ function rankedDetourPath(G, actor, target, maxUp, badNode, badFrom) {
 
 function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, teamPlan) {
   const a = brain.a, it = a.intent;
-  // ext10 (CR 4870005052): the Ink Vac blocked-segment TTL must advance
-  // on every tick, not only inside the needPath planning block below --
-  // after a failed detour the 0.35s retry delay otherwise subtracted
-  // just one tick of dt per attempt and the exclusion outlived its
-  // 2.5s TTL many times over. Activation/death resets clear _nvBlocked
-  // in bot-special-ranged; expiry here drops a stale record.
-  if (brain._nvBlocked) {
-    brain._nvBlocked.ttl = finite(brain._nvBlocked.ttl, 0) - dt;
-    if (!(brain._nvBlocked.ttl > 0)) brain._nvBlocked = null;
-  }
   // Native perception already decided this tick whether to shoot the enemy ink
   // underfoot (grounded on enemy ink, no visible enemy, not retreating, ink
   // left; bounded 1.5 s with a 2 s rest) and set the family's fire input.
@@ -777,7 +767,12 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, tea
       // ext10 (4871355079): commit shortest-route metadata with a
       // non-selected install; keep the flag selectRankedRoute set when it
       // actually installed the alternate route.
-      if (!routeSelected || detourApplied) brain._rankedAltRoute = false;
+      if (!routeSelected || detourApplied) {
+        // Clear route ownership before resetting climb state, so the new plain
+        // path cannot be mistaken for the old, untraversed climb path.
+        resetRankedRouteState(brain);
+        resetRankedWallClimbState(brain, true);
+      }
       // ext10 (4871355086): same goal + same active waypoint -> keep stall
       // progress so native waypoint-skip/stuck thresholds stay reachable.
       if (!detourApplied && prevGoalKey === key && prevWp !== undefined
@@ -928,10 +923,6 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, tea
       }
     }
   }
-
-  if (action === 'throw') {
-    brain._rankedThrowCd = Math.max(0, finite(brain._rankedThrowCd) - dt);
-  } else brain._rankedThrowCd = 0;
 
   // Rainmaker fire charges while held and fires only on release. Cycle the
   // dedicated shot at full charge; a permanently held input never launches.
@@ -1254,6 +1245,11 @@ export function installRankedBots(api = {}) {
       }
       return update.call(this, dt);
     }
+    // Expire rejected Ink Vac edges once per ranked tick, including native-tail replay.
+    if (this._nvBlocked) {
+      this._nvBlocked.ttl = finite(this._nvBlocked.ttl, 0) - dt;
+      if (!(this._nvBlocked.ttl > 0)) this._nvBlocked = null;
+    }
     if(engine.mode!=='tower'&&this._nativeTowerBoarding)this._nativeTowerBoarding=null;
 
     this._nativeTraversalHandled = false;
@@ -1270,6 +1266,7 @@ export function installRankedBots(api = {}) {
     const savedBestD = this.bestD;
     const savedDropPath = this.path;
     const savedDropPi = this.pi;
+    const savedProgressWp = Array.isArray(this.path) ? this.path[this.pi] : undefined;
     const savedDropUnsafe = !isDropEdgeProgressSafe(this,G.nav,actor);
     const savedNoProg = this.noProg;
     const savedTrueStuckT = this._trueStuckT;
@@ -1339,6 +1336,9 @@ export function installRankedBots(api = {}) {
     // goal (after team-tactics resolution/revalidation above) with the same
     // frame steering uses, never on a pre-resolution goal. A reachable
     // final-goal throw owns its tick ahead of both duel and refill replay.
+    if (goal.action === 'throw') {
+      this._rankedThrowCd = Math.max(0, finite(this._rankedThrowCd) - dt);
+    } else this._rankedThrowCd = 0;
     const clamThrowReachable = engine.mode === 'clams' && goal?.action === 'throw'
       && clamThrowAim(actor, goal, engine, frame)?.reachable === true;
     const clamCombat = engine.mode === 'clams' && (clamCombatAction(goal.action)
@@ -1346,8 +1346,10 @@ export function installRankedBots(api = {}) {
       || goal.action === 'throw' && !clamThrowReachable);
     // Refill owns its swim/paint cycle until the native controller releases it.
     // Replacing it with an objective fire input strands an empty tank on land.
-    // Exception: a reachable final-goal throw must still be emitted this tick.
-    const refill = !carrier && this.mode === 'refill' && !clamThrowReachable;
+    // Exception: a reachable throw that is ready for release owns the tick.
+    const clamThrowReady = clamThrowReachable && this._rankedThrowCd <= 0
+      && !actor.specialActive && !actor.intent?.special;
+    const refill = !carrier && this.mode === 'refill' && !clamThrowReady;
     const zonesCombat = engine.mode === 'zones' && (goal.action === 'paint' || goal.action === 'defend');
     const duelMaxDist = Number.isFinite(teamPlan?.duelMaxDist)
       ? teamPlan.duelMaxDist
@@ -1437,8 +1439,15 @@ export function installRankedBots(api = {}) {
     this._lastStepX = savedLastStepX;
     this._lastStepZ = savedLastStepZ;
     this._prevTrackNode = savedPrevTrackNode;
-    this.bestD = savedBestD;
-    this.noProg = savedNoProg;
+    if (_rkFlags.reachability && savedDropUnsafe && this.path === savedDropPath && this.pi > savedDropPi) this.pi = savedDropPi;
+    const currentProgressWp = Array.isArray(this.path) ? this.path[this.pi] : undefined;
+    if (savedProgressWp !== undefined && currentProgressWp === savedProgressWp) {
+      this.bestD = savedBestD;
+      this.noProg = savedNoProg;
+    } else if (savedProgressWp !== currentProgressWp) {
+      this.bestD = Infinity;
+      this.noProg = 0;
+    }
     this._trueStuckT = savedTrueStuckT;
     this._wallEscapeT = savedWallEscapeT;
     this._wallEscapeYaw = savedWallEscapeYaw;
@@ -1447,7 +1456,6 @@ export function installRankedBots(api = {}) {
     this._laPi = savedLaPi;
     this._laPath = savedLaPath;
     this._laTi = savedLaTi;
-    if (_rkFlags.reachability && savedDropUnsafe && this.path === savedDropPath && this.pi > savedDropPi) this.pi = savedDropPi;
     if (!steerRanked(this, dt, goal, engine, frame, G, api.PLAYER, api.nativeTower, teamPlan) && nativeTail && typeof oldTail === 'function') {
       const fbWb = _rkFlags.reachability && G?.level && nativeTail[1]
         && guardWaterEdgeVelocity(actor, nativeTail[1], G.level, finite(api.PLAYER?.fallDeathY, -1.5), { brain: this, nowT: Number.isFinite(this.t) ? this.t : finite(G?.time, 0) });
