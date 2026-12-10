@@ -2,7 +2,7 @@
 // into src/game/bots.js with minimal surgical hooks. Applied after adaptBotWeakWeaponCombat.
 
 const IMPORT =
-  "import { botCoverUpdatePerception, botCoverTrackedTarget, botCoverSelectRetreat, botCoverPostCombat, botCoverPreTailClearance, botCoverTailFireGuard, botCoverResetState } from '../../patches/splatoon3/runtime/bot-cover-combat.mjs';\n";
+  "import { botCoverUpdatePerception, botCoverTrackedTarget, botCoverSelectRetreat, botCoverPostCombat, botCoverPreTailClearance, botCoverTailFireGuard, botCoverResetState, botCoverDetectCombatPaintIntent } from '../../patches/splatoon3/runtime/bot-cover-combat.mjs';\n";
 
 export function adaptBotCoverCombat(rel, code, replaceOnce) {
   if (rel !== 'src/game/bots.js') return code;
@@ -51,8 +51,7 @@ export function adaptBotCoverCombat(rel, code, replaceOnce) {
     '        wantPitch = botApplyTurfCombatPaint(this, G, a, dt, move, wantMove, wantYaw, wantPitch, dist, range, inkFrac);\n',
     '        const _preCpFire = Boolean(it.fire), _preCpPitch = wantPitch;\n' +
     '        wantPitch = botApplyTurfCombatPaint(this, G, a, dt, move, wantMove, wantYaw, wantPitch, dist, range, inkFrac);\n' +
-    '        const _cpTLeft = typeof G.match?.time === "number" ? G.match.time : (typeof G.timeLeft === "number" ? G.timeLeft : 120);\n' +
-    '        this._combatPaintIntent = (!_preCpFire && Boolean(it.fire)) || (Boolean(a.weaponRunner?.charging) && !it.fire && ((_preCpFire && _cpTLeft <= 6.5 && wantPitch <= -0.06 + 1e-4) || wantPitch < _preCpPitch - 1e-4));\n',
+    '        this._combatPaintIntent = botCoverDetectCombatPaintIntent(this, G, a, it, _preCpFire, _preCpPitch, wantPitch, dist, range, inkFrac);\n',
     'bot cover combat paint intent capture'
   );
 

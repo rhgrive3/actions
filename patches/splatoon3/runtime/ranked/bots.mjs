@@ -324,6 +324,9 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower) {
     const jumpVelocity = finite(PLAYER?.jumpVel, 8.4);
     const gravity = Math.max(1, finite(PLAYER?.gravity, 25));
     const maxJumpHeight = jumpVelocity * jumpVelocity / (2 * gravity) + 0.22;
+    const prevNoProg = brain.noProg;
+    const prevBestD = brain.bestD;
+    const prevNode = brain.path?.[brain.pi];
     const foundTowerApproach = engine.mode === 'tower' && action === 'ride'
       && specialAllowsMain(a)
       && towerApproachPath(brain, target, engine, G, frame, maxJumpHeight, nativeTower);
@@ -332,9 +335,6 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower) {
     // short direct approach so a jump still carries the actor onto the deck.
     if (!foundTowerApproach) brain._rankedApproachNode = null;
     const maxUp = action === 'ride' ? 4.2 : 2.5;
-    const prevNoProg = brain.noProg;
-    const prevBestD = brain.bestD;
-    const prevNode = brain.path?.[brain.pi];
     if (foundTowerApproach || brain._pathTo(target, maxUp)) {
       if (!movedTarget && !pathChanged && prevNoProg > 0) {
         brain.noProg = prevNoProg;
@@ -650,6 +650,7 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower) {
     brain._footPaint = false;
   }
 
+  botCoverResetState(brain, true);
   brain.mode = 'ranked';
   brain._bombAim = false;
   brain._releaseBomb = false;
@@ -909,7 +910,6 @@ export function installRankedBots(api = {}) {
     this._chargeHoldWallT = savedChargeHoldWallT;
     const pendingCoverShot = this._pendingCoverShotReservation;
     this._pendingCoverShotReservation = null;
-    botCoverResetState(this, true);
     const steered = steerRanked(this, dt, goal, engine, frame, G, api.PLAYER, api.nativeTower);
     if (!steered && nativeTail && typeof oldTail === 'function') {
       this.jumpCd = specJumpCd;

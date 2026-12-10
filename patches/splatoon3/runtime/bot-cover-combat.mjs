@@ -244,7 +244,7 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
   // 1. Gated 4-segment parabolic lob clearance (Role 3, 15Hz when !muzzleClear on lob weapons)
   // Acts purely as a permission flag so native lob/blaster aim & ink cadence are preserved.
   if (profile && isEnabled('ballistics')) {
-    const lobRes = evaluateLobClearance(G, actor, snap.pos, profile, snap, brain._coverTick | 0);
+    const lobRes = evaluateLobClearance(G, actor, snap.pos, profile, snap, Number.isFinite(brain._coverTick) ? (brain._coverTick | 0) : NaN);
     snap.canLobOverCover = Boolean(lobRes?.canLob);
   } else {
     snap.canLobOverCover = false;
@@ -357,7 +357,7 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
     } else {
       if (wr?.charging) {
         if (canSquidCancelCharge(G, actor, brain)) it.squid = true;
-        brain._coverChargeCancelledTick = brain._coverTick | 0;
+        brain._coverChargeCancelledTick = Number.isFinite(brain._coverTick) ? (brain._coverTick | 0) : -2;
       }
       it.fire = false;
       brain._chargeHoldWallT = 0;
@@ -387,6 +387,27 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
   _aimOut.wantYaw = outYaw;
   _aimOut.wantPitch = outPitch;
   return _aimOut;
+}
+
+export function botCoverDetectCombatPaintIntent(brain, G, actor, it, preFire, prePitch, wantPitch, dist, range, inkFrac) {
+  if (!preFire && Boolean(it?.fire)) return true;
+  const wr = actor?.weaponRunner;
+  if (!Boolean(wr?.charging) || Boolean(it?.fire)) return false;
+  if (wantPitch < prePitch - 1e-4) return true;
+  if (!preFire) return false;
+  const tLeft = typeof G?.match?.time === 'number' ? G.match.time : (typeof G?.timeLeft === 'number' ? G.timeLeft : 120);
+  if (tLeft > 6.5) return false;
+  const activeLosDuel = Boolean(brain?.target && (brain.seeTimer || 0) > 1 + 1e-9 && dist <= Math.max(range * 1.25, 14));
+  if (activeLosDuel || !(inkFrac > 0.14)) return false;
+  const rawFamily = actor?.weapon?.family || '';
+  const srcActor = actor?.weapon?.sourceMainActor || '';
+  if (rawFamily === 'charger' || srcActor === 'WeaponChargerLong') {
+    return (wr.charge || 0) >= 0.45 && wantPitch <= -0.06 + 1e-4;
+  }
+  if (rawFamily === 'splatana') {
+    return (wr.charge || 0) >= 0.06 && Math.abs(wantPitch - (-0.14)) < 1e-4;
+  }
+  return false;
 }
 
 export function botCoverPreTailClearance(brain, G, actor, dt, move, it, explicitTowerRider = false) {
@@ -428,7 +449,7 @@ export function botCoverPreTailClearance(brain, G, actor, dt, move, it, explicit
   }
   const isTowerRider = resolveTowerRider(G, actor, brain, explicitTowerRider);
   if (isEnabled('terrain')) {
-    const hasTick = brain._coverTick != null;
+    const hasTick = Number.isFinite(brain._coverTick);
     const tick = hasTick ? (brain._coverTick | 0) : -1;
     const sameTick = hasTick && brain._coverClearanceTick === tick;
     let stepDist = brain._coverStepDist;
@@ -512,7 +533,9 @@ export function botCoverTailFireGuard(brain, G, actor, it, aimDist, dt = 1 / 60)
     brain._splatlingWallClipT = 0;
     return;
   }
-  if (brain._coverChargeCancelledTick != null && brain._coverChargeCancelledTick === (brain._coverTick | 0)) {
+  const _cancelledThisTick = brain._coverChargeCancelledTick === -2 || (Number.isFinite(brain._coverTick) && brain._coverChargeCancelledTick === (brain._coverTick | 0));
+  if (brain._coverChargeCancelledTick === -2) brain._coverChargeCancelledTick = -1;
+  if (_cancelledThisTick) {
     it.fire = false;
     if (!bombActive && canSquidCancelCharge(G, actor, brain)) it.squid = true;
     brain._chargeHoldWallT = 0;

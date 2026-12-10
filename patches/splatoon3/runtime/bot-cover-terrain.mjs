@@ -158,7 +158,7 @@ function isSlideDirSafe(brain, G, px, py, pz, dx, dz) {
  */
 function decayStrafeFlipCd(brain, safeDt) {
   if (!brain || !(safeDt > 0)) return;
-  if (brain._coverTick != null) {
+  if (Number.isFinite(brain._coverTick)) {
     const tick = brain._coverTick | 0;
     if (brain._terrainStrafeFlipTick === tick) return;
     brain._terrainStrafeFlipTick = tick;
@@ -169,7 +169,7 @@ function decayStrafeFlipCd(brain, safeDt) {
 }
 
 export function evaluateElevationPosture(brain, G, actor, snap, move, dist, effectiveRange, dt, isTowerRider = false) {
-  if (!brain || !actor?.pos || !move) return false;
+  if (!brain || !isFinitePos(actor?.pos) || !move) return false;
   brain._terrainLedgeClamped = false;
   if (isTowerRider === true || actor.alive === false || snap?.hasTarget === false) {
     brain._terrainHoldHighGround = false;
@@ -197,7 +197,7 @@ export function evaluateElevationPosture(brain, G, actor, snap, move, dist, effe
   const visible = snap?.visible === true;
 
   if ((brain._terrainHoldReleaseCd || 0) > 0 && safeDt > 0) {
-    if (brain._coverTick != null) {
+    if (Number.isFinite(brain._coverTick)) {
       const tick = brain._coverTick | 0;
       if (brain._terrainHoldReleaseTick !== tick) {
         brain._terrainHoldReleaseCd = Math.max(0, brain._terrainHoldReleaseCd - safeDt);
@@ -422,7 +422,7 @@ export function evaluateElevationPosture(brain, G, actor, snap, move, dist, effe
  * @returns {boolean} true when a valid cover destination is written to `outPos`.
  */
 export function selectTacticalRetreatGoal(brain, G, actor, snap, outPos) {
-  if (!brain || !actor?.pos || typeof G?.level?.groundHeight !== 'function') return false;
+  if (!brain || !isFinitePos(actor?.pos) || typeof G?.level?.groundHeight !== 'function') return false;
   const ax = actor.pos.x;
   const ay = actor.pos.y;
   const az = actor.pos.z;
@@ -594,10 +594,11 @@ export function selectTacticalRetreatGoal(brain, G, actor, snap, outPos) {
  * @returns {boolean} true when steering or jump was adjusted.
  */
 export function clampCombatMoveClearance(brain, G, actor, move, it, stepDist, dt, isTowerRider) {
-  if (isTowerRider === true || !brain || !actor?.pos || !move || !actor.grounded) return false;
+  if (!brain || !actor?.pos || !move) return false;
   const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 0;
-  if ((brain._wallHoldT || 0) > 0) brain._wallHoldT = Math.max(0, brain._wallHoldT - safeDt);
+  if ((brain._wallHoldT || 0) > 0 && safeDt > 0) brain._wallHoldT = Math.max(0, brain._wallHoldT - safeDt);
   decayStrafeFlipCd(brain, safeDt);
+  if (isTowerRider === true || !actor.grounded || !isFinitePos(actor.pos)) return false;
 
   const mlSq = move.x * move.x + move.z * move.z;
   if (!Number.isFinite(mlSq) || mlSq < 0.01) return false;

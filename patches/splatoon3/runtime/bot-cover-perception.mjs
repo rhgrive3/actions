@@ -654,15 +654,18 @@ export function isTowerPoleBlock(G, blockId) {
 
 export function checkLiveMuzzleWallClip(G, actor, brain, weapon, distToTarget, snap, mutateSnap = true, skipEarlyLedgeLip = false) {
   const physics = G?.physics;
-  if (!physics || typeof physics.segment !== 'function' || !actor?.pos) return false;
+  if (!physics || typeof physics.segment !== 'function' || !isFiniteVec(actor?.pos)) return false;
   const w = weapon || actor.weapon;
   const family = resolveRawFamily(w);
   const effRange = resolveEffRange(w, family);
   const checkDist = Math.min(effRange, Math.max(0, (Number.isFinite(distToTarget) ? distToTarget : effRange) - 0.35));
   if (checkDist <= 0.15) return false;
 
-  const aimYaw = Number.isFinite(brain?.aimYaw) ? brain.aimYaw : (actor.aimYaw || actor.yaw || 0);
-  const aimPitch = Number.isFinite(brain?.aimPitch) ? brain.aimPitch : (actor.aimPitch || 0);
+  const aimYaw = Number.isFinite(brain?.aimYaw) ? brain.aimYaw
+    : (Number.isFinite(actor.aimYaw) ? actor.aimYaw
+      : (Number.isFinite(actor.yaw) ? actor.yaw : 0));
+  const aimPitch = Number.isFinite(brain?.aimPitch) ? brain.aimPitch
+    : (Number.isFinite(actor.aimPitch) ? actor.aimPitch : 0);
   const hand = family === 'dualies' ? ((actor.weaponRunner?.hand ? 1 : 0) ^ 1) : undefined;
   getActorMuzzlePos(actor, aimYaw, w, _liveMuzzle, hand, G);
 

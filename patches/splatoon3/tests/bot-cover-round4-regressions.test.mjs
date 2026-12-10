@@ -11,6 +11,7 @@ import {
   botCoverPreTailClearance,
   botCoverTailFireGuard,
   botCoverRankedDuelParams,
+  botCoverDetectCombatPaintIntent,
 } from '../runtime/bot-cover-combat.mjs';
 import {
   evaluateCoverPeek,
@@ -621,7 +622,7 @@ test('R4-G3.4: scoreCoverSpot hard-rejects _wet spots & water-edge margins, and 
 
 test('R4-G2.3: bot-cover-combat-adapter.mjs captures _combatPaintIntent around botApplyTurfCombatPaint without touching bot-turf-paint.mjs', () => {
   const adapterSrc = fs.readFileSync(new URL('../bot-cover-combat-adapter.mjs', import.meta.url), 'utf8');
-  assert.ok(adapterSrc.includes('this._combatPaintIntent = (!_preCpFire && Boolean(it.fire))'), 'adapter must capture _combatPaintIntent');
+  assert.ok(adapterSrc.includes('this._combatPaintIntent = botCoverDetectCombatPaintIntent('), 'adapter must capture _combatPaintIntent');
 });
 
 test('R4-C1.1: rankedUpdate preserves retreat without anchorHoldOnly freeze, resets cover on death, and gates pathExhausted in zones:defend', () => {
@@ -756,7 +757,7 @@ test('R4-A3.1: Snipewriter/tap-shot (!charging && !streaming && it.fire) hits ta
     assert.notEqual(idx, -1, `missing anchor: ${label || find}`);
     return src.slice(0, idx) + rep + src.slice(idx + find.length);
   });
-  assert.ok(transformed.includes('_preCpFire && _cpTLeft <= 6.5 && wantPitch <= -0.06 + 1e-4'), 'adapter must capture charger buzzer-beater release even when wantPitch <= -0.06');
+  assert.ok(transformed.includes('botCoverDetectCombatPaintIntent(this, G, a, it, _preCpFire, _preCpPitch, wantPitch, dist, range, inkFrac)'), 'adapter must capture charger buzzer-beater release even when wantPitch <= -0.06');
 });
 
 test('R4-A4.1: Charger/Splatling HIDE pre-charging (wr.charging === false, it.fire === true) is preserved by botCoverTailFireGuard', () => {
@@ -5393,8 +5394,7 @@ test('R49-B2: adaptBotCoverCombat gates downward charge-release _combatPaintInte
     assert.notEqual(idx, -1);
     return src.slice(0, idx) + rep + src.slice(idx + find.length);
   });
-  assert.ok(transformed.includes('const _cpTLeft = typeof G.match?.time === "number"'), 'must compute _cpTLeft');
-  assert.ok(transformed.includes('_preCpFire && _cpTLeft <= 6.5 && wantPitch <= -0.06 + 1e-4'), 'must gate downward charge-release paint intent on buzzer-beater window');
+  assert.ok(transformed.includes('botCoverDetectCombatPaintIntent(this, G, a, it, _preCpFire, _preCpPitch, wantPitch, dist, range, inkFrac)'), 'must delegate to botCoverDetectCombatPaintIntent');
 });
 
 test('R49-D1: evaluateElevationPosture decays _terrainHoldReleaseCd continuously even when brain._coverTick == null', () => {
@@ -5423,4 +5423,123 @@ test('R49-D2: botCoverPreTailClearance does not freeze stepDist or dt timers whe
   assert.equal(brain._coverStepDist, 0, 'stalled actor must update _coverStepDist to 0 on subsequent calls');
   assert.equal(brain._terrainStrafeFlipCd, 0, '_terrainStrafeFlipCd must decay to 0 even when _coverTick == null');
   assert.equal(brain._wallHoldT, 0, '_wallHoldT must decay to 0 even when _coverTick == null');
+});
+
+test('R50-C1: clampCombatMoveClearance decays _wallHoldT and _terrainStrafeFlipCd while airborne or riding Tower', () => {
+  const actor = makeActor({ slot: 0, team: 0, grounded: false, pos: { x: 0, y: 1, z: 0 }, weapon: { id: 'shooter', family: 'shooter', range: 12 } });
+  const G = { PLAYER: { hp: 100, inkMax: 100, fallDeathY: -5 }, level: { groundHeight: () => 0, blocks: [], queryBlocks: () => [] }, physics: { segment: (_a, _b, out) => { out.hit = false; return out; } } };
+  const brain = { mode: 'fight', _wallHoldT: 0.15, _terrainStrafeFlipCd: 0.20 };
+  for (let i = 0; i < 15; i++) {
+    clampCombatMoveClearance(brain, G, actor, makeMove(0, 0, 1), { jump: false }, 0, 1 / 60, false);
+  }
+  assert.equal(brain._wallHoldT, 0, '_wallHoldT must decay while airborne');
+  assert.equal(brain._terrainStrafeFlipCd, 0, '_terrainStrafeFlipCd must decay while airborne');
+
+  const brainTower = { mode: 'fight', _wallHoldT: 0.15, _terrainStrafeFlipCd: 0.20 };
+  actor.grounded = true;
+  for (let i = 0; i < 15; i++) {
+    clampCombatMoveClearance(brainTower, G, actor, makeMove(0, 0, 1), { jump: false }, 0, 1 / 60, true);
+  }
+  assert.equal(brainTower._wallHoldT, 0, '_wallHoldT must decay while riding Tower');
+  assert.equal(brainTower._terrainStrafeFlipCd, 0, '_terrainStrafeFlipCd must decay while riding Tower');
+});
+
+test('R50-C2: botCoverPostCombat passes NaN tick to evaluateLobClearance when _coverTick is null/undefined so _lobCache never freezes', () => {
+  const actor = makeActor({ slot: 1, team: 0, pos: { x: 0, y: 0, z: 0 }, weapon: { id: 's3-slosher-normal', family: 'slosher', range: 14, speed: 24, grav: 24 } });
+  let segCalls = 0;
+  const G = {
+    PLAYER: { hp: 100, inkMax: 100, fallDeathY: -5 },
+    level: { groundHeight: () => 0, blocks: [], queryBlocks: () => [] },
+    physics: { segment: (_a, _b, out) => { segCalls++; if (out) { out.hit = false; return out; } return null; } },
+  };
+  const brain = {
+    mode: 'fight',
+    _perception: {
+      hasTarget: true, visible: true, hidden: false,
+      pos: makeMove(0, 0, 6), lastSeenPos: makeMove(0, 0, 6), lastSeenAge: 0,
+      muzzleClear: false, occluderBlock: 0, aimRayClipsWall: true, canLobOverCover: false,
+    },
+  };
+  botCoverPostCombat(brain, G, actor, 1 / 60, makeMove(0, 0, 0), { fire: true, squid: false, sub: false, jump: false }, 0, 0, 6, 14, false);
+  const firstCalls = segCalls;
+  botCoverPostCombat(brain, G, actor, 1 / 60, makeMove(0, 0, 0), { fire: true, squid: false, sub: false, jump: false }, 0, 0, 6, 14, false);
+  assert.ok(segCalls > firstCalls, 'evaluateLobClearance must not freeze _lobCache when _coverTick is undefined');
+});
+
+test('R50-C3: _coverChargeCancelledTick does not permanently suppress fire in botCoverTailFireGuard when _coverTick is null/undefined', () => {
+  const actor = makeActor({
+    slot: 0, team: 0, groundTeam: 1, pos: { x: 0, y: 0, z: 0 },
+    weapon: { id: 's3-stringer-normal', family: 'stringer', range: 16 },
+    weaponRunner: { charging: true, streaming: false, charge: 0.7 },
+  });
+  const GClear = {
+    PLAYER: { hp: 100, inkMax: 100, fallDeathY: -5 },
+    level: { groundHeight: () => 0, blocks: [], queryBlocks: () => [] },
+    physics: { segment: (_a, _b, out) => { out.hit = false; return out; }, los: () => true },
+  };
+  const brain = {
+    mode: 'fight',
+    _coverChargeCancelledTick: -2,
+    _perception: { hasTarget: true, visible: true, hidden: false, pos: makeMove(0, 0, 10), lastSeenPos: makeMove(0, 0, 10), lastSeenAge: 0, muzzleClear: true, occluderBlock: -1, aimRayClipsWall: false },
+  };
+  const it1 = { fire: true, squid: false, sub: false, jump: false };
+  botCoverTailFireGuard(brain, GClear, actor, it1, 10, 1 / 60);
+  assert.equal(it1.fire, false, 'first tick consumes 1-shot cancel handoff');
+  const it2 = { fire: true, squid: false, sub: false, jump: false };
+  botCoverTailFireGuard(brain, GClear, actor, it2, 10, 1 / 60);
+  assert.equal(it2.fire, true, 'subsequent clear tick must not stay permanently suppressed when _coverTick is undefined');
+});
+
+test('R50-C4: NaN _coverTick does not freeze stepDist, _wallHoldT, _terrainStrafeFlipCd, or _terrainHoldReleaseCd', () => {
+  const actor = makeActor({ slot: 0, team: 0, pos: { x: 0, y: 2, z: 0 }, weapon: { id: 'shooter', family: 'shooter', range: 12 } });
+  const G = {
+    PLAYER: { hp: 100, inkMax: 100, fallDeathY: -5 },
+    level: { groundHeight: () => 2, blocks: [], queryBlocks: () => [] },
+    physics: { segment: (_a, _b, out) => { out.hit = false; return out; }, los: () => true },
+  };
+  const snap = { hasTarget: true, visible: true, hidden: false, pos: makeMove(0, 0, 10), lastSeenPos: makeMove(0, 0, 10), lastSeenAge: 0, muzzleClear: true, occluderBlock: -1, aimRayClipsWall: false };
+  const brain = { mode: 'fight', _coverTick: NaN, _terrainHoldReleaseCd: 0.5, _terrainStrafeFlipCd: 0.25, _wallHoldT: 0.15 };
+  for (let i = 0; i < 20; i++) {
+    evaluateElevationPosture(brain, G, actor, snap, makeMove(0, 0, 1), 10, 12, 0.05, false);
+    botCoverPreTailClearance(brain, G, actor, 1 / 60, makeMove(0, 0, 1), { jump: false }, false);
+  }
+  assert.equal(brain._terrainHoldReleaseCd, 0);
+  assert.equal(brain._terrainStrafeFlipCd, 0);
+  assert.equal(brain._wallHoldT, 0);
+  assert.equal(brain._coverStepDist, 0);
+});
+
+test('R50-C5: non-finite actor.pos and aimYaw/aimPitch do not propagate NaN into move, retreat escape, or physics.segment', () => {
+  let segCalled = false;
+  const G = {
+    PLAYER: { hp: 100, inkMax: 100, fallDeathY: -5 },
+    level: { groundHeight: () => 0, blocks: [], queryBlocks: () => [] },
+    physics: { segment: (_a, _b, out) => { segCalled = true; assert.ok(Number.isFinite(_b.x) && Number.isFinite(_b.y) && Number.isFinite(_b.z)); out.hit = false; return out; }, los: () => true },
+  };
+  const badActor = makeActor({ slot: 0, team: 0, pos: { x: NaN, y: 5, z: 0 }, weapon: { id: 'shooter', family: 'shooter', range: 12 } });
+  const mv = makeMove(0, 0, 1);
+  const snap = { hasTarget: true, visible: true, hidden: false, pos: makeMove(0, 0, 10), lastSeenPos: makeMove(0, 0, 10), lastSeenAge: 0, muzzleClear: false, occluderBlock: -1, aimRayClipsWall: false };
+  assert.equal(evaluateElevationPosture({ mode: 'fight' }, G, badActor, snap, mv, 10, 12, 1 / 60, false), false);
+  assert.ok(Number.isFinite(mv.x) && Number.isFinite(mv.z));
+  assert.equal(selectTacticalRetreatGoal({ mode: 'retreat' }, G, badActor, snap), false);
+  assert.equal(checkLiveMuzzleWallClip(G, badActor, {}, badActor.weapon, 10, snap, false), false);
+  assert.equal(segCalled, false);
+
+  const infAimActor = makeActor({ slot: 0, team: 0, pos: { x: 0, y: 0, z: 0 }, aimYaw: Infinity, aimPitch: Infinity, weapon: { id: 'shooter', family: 'shooter', range: 12 } });
+  checkLiveMuzzleWallClip(G, infAimActor, { aimYaw: NaN, aimPitch: NaN }, infAimActor.weapon, 10, snap, false);
+  assert.equal(segCalled, true);
+});
+
+test('R50-E1: botCoverDetectCombatPaintIntent excludes Section 5 long-range cancel in final 6.5s for Stringers, low-charge Chargers, activeLosDuel, and low ink', () => {
+  const GFinal = { match: { time: 4.0 } };
+  const stringer = makeActor({ slot: 0, team: 0, weapon: { id: 's3-stringer-normal', family: 'stringer', range: 20 }, weaponRunner: { charging: true, charge: 0.80 } });
+  assert.equal(botCoverDetectCombatPaintIntent({ target: null, seeTimer: 0 }, GFinal, stringer, { fire: false }, true, -0.10, -0.10, 24, 20, 0.8), false, 'Stringer Section 5 cancel must not set _combatPaintIntent');
+
+  const lowChargeCharger = makeActor({ slot: 0, team: 0, weapon: { id: 's3-charger-normal', family: 'charger', range: 20 }, weaponRunner: { charging: true, charge: 0.30 } });
+  assert.equal(botCoverDetectCombatPaintIntent({ target: null, seeTimer: 0 }, GFinal, lowChargeCharger, { fire: false }, true, -0.10, -0.10, 24, 20, 0.8), false, 'Charger <0.45 charge Section 5 cancel must not set _combatPaintIntent');
+
+  const fullCharger = makeActor({ slot: 0, team: 0, weapon: { id: 's3-charger-normal', family: 'charger', range: 20 }, weaponRunner: { charging: true, charge: 0.80 } });
+  assert.equal(botCoverDetectCombatPaintIntent({ target: {}, seeTimer: 2.0 }, GFinal, fullCharger, { fire: false }, true, -0.10, -0.10, 23, 20, 0.8), false, 'activeLosDuel Section 5 cancel must not set _combatPaintIntent');
+  assert.equal(botCoverDetectCombatPaintIntent({ target: null, seeTimer: 0 }, GFinal, fullCharger, { fire: false }, true, -0.10, -0.10, 24, 20, 0.10), false, 'low ink <=0.14 must not set _combatPaintIntent');
+  assert.equal(botCoverDetectCombatPaintIntent({ target: null, seeTimer: 0 }, GFinal, fullCharger, { fire: false }, true, -0.10, -0.10, 24, 20, 0.8), true, 'genuine Charger buzzer-beater release must set _combatPaintIntent');
 });
