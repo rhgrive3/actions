@@ -399,7 +399,7 @@ export function botCoverDetectCombatPaintIntent(brain, G, actor, it, preFire, pr
   if (it?.sub || brain?._bombAim || wr?.aimingSub) return false;
   const tLeft = typeof G?.match?.time === 'number' ? G.match.time : (typeof G?.timeLeft === 'number' ? G.timeLeft : 120);
   if (tLeft > 6.5) return false;
-  const activeLosDuel = Boolean(brain?.target && (brain.seeTimer || 0) > 1 + 1e-9 && dist <= Math.max(range * 1.25, 14));
+  const activeLosDuel = Boolean(brain?.target && Number.isFinite(brain.seeTimer) && brain.seeTimer > 1 + 1e-9 && dist <= Math.max(range * 1.25, 14));
   if (activeLosDuel || !(inkFrac > 0.14)) return false;
   const w = actor?.weapon;
   const rawFamily = w?.catalogRecord?.family || w?.family || w?.behaviorKind || (w?.kind === 'catalog' ? w?.modelKind : w?.kind) || '';

@@ -350,6 +350,13 @@ export function updatePerceptionSnapshot(brain, G, actor, dt, weapon) {
       snap.pos = snap._pos;
     } else {
       snap.pos = null;
+      if (!brain.hasLastSeen) {
+        snap._hasSeenPos = false;
+        snap.lastSeenPos.set(0, 0, 0);
+        snap.lastSeenVel.set(0, 0, 0);
+        snap.lastSeenForm = 'human';
+        snap.vel.set(0, 0, 0);
+      }
     }
 
     if (snap.lastSeenAge > VEL_ZERO_AGE) {
@@ -558,7 +565,7 @@ export function buildTrackedGhost(brain, out) {
     return ghost;
   }
 
-  if (target && (brain.seeTimer ?? 0) > 1 + EPS && isFiniteVec(target.pos)) {
+  if (target && Number.isFinite(brain.seeTimer) && brain.seeTimer > 1 + EPS && isFiniteVec(target.pos)) {
     ghost.pos.x = target.pos.x;
     ghost.pos.y = target.pos.y;
     ghost.pos.z = target.pos.z;

@@ -464,7 +464,7 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower) {
   const rainmakerCarrier = engine.mode === 'rainmaker' && state?.carrier === actorId(a);
   if (rainmakerCarrier) {
     it.fire = finite(state.charge?.seconds) < 1 && finite(a.ink, 0) > 2;
-    if (brain.target?.alive && brain.target.team !== a.team && brain.seeTimer > 0 && !botCoverIsTargetHidden(brain) && (!brain._perception || brain._perception.visible)) {
+    if (brain.target?.alive && brain.target.team !== a.team && Number.isFinite(brain.seeTimer) && brain.seeTimer > 0 && !botCoverIsTargetHidden(brain) && (!brain._perception || brain._perception.visible)) {
       const snap = brain._perception;
       const enemy = snap?.pos ? snap : (typeof brain._trackedTarget === 'function' ? brain._trackedTarget() : brain.target);
       if (enemy?.pos) {
@@ -834,7 +834,7 @@ export function installRankedBots(api = {}) {
     const baseDuelMaxDist = zonesCombat ? 12 : 16;
     const duelParams = botCoverRankedDuelParams(this, baseDuelMaxDist, goal?.action, actor, enemyDist);
     const duel = !retreat && (rankedEscort || towerCombat || clamCombat || zonesCombat) && enemy?.alive && enemy.team !== actor.team
-      && ((!enemyHidden && this.seeTimer > 0 && enemyDist <= duelParams.duelMaxDist) || (duelParams.holdDuelLock && enemyDist <= duelParams.duelMaxDist));
+      && ((!enemyHidden && Number.isFinite(this.seeTimer) && this.seeTimer > 0 && enemyDist <= duelParams.duelMaxDist) || (duelParams.holdDuelLock && enemyDist <= duelParams.duelMaxDist));
     if ((refill || retreat || duel) && nativeTail
       && typeof oldTail === 'function') {
       const row = rowForGoal;

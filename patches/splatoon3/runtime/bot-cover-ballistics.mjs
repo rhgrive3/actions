@@ -477,11 +477,12 @@ export function evaluateCoverBombTactic(brain, G, actor, snap, it, dt) {
   if (actor.alive === false || actor.grounded === false || actor.superJumpState || actor.climbing) return null;
   if (it.special || brain._bombAim || brain._releaseBomb) return null;
   if (!specialAllowsSub(actor)) return null;
-  if (!snap.hidden || !snap.lastSeenPos) return null;
+  if (!snap.hidden || !snap.lastSeenPos || snap._hasSeenPos === false) return null;
   if (!(snap.lastSeenAge >= 0.15 && snap.lastSeenAge <= 1.25)) return null;
   if ((brain.bombCd || 0) > 0) return null;
   const stepDt = Number.isFinite(dt) && dt > 0 ? dt : 0;
-  if ((brain.seeTimer ?? 0) <= 0 && actor.groundTeam === 2 && !actor.specialActive && (brain._footPaintCooldown || 0) <= stepDt) {
+  const seeTimerVal = Number.isFinite(brain.seeTimer) ? brain.seeTimer : 0;
+  if (seeTimerVal <= 0 && actor.groundTeam === 2 && !actor.specialActive && (brain._footPaintCooldown || 0) <= stepDt) {
     return null;
   }
 
@@ -616,7 +617,7 @@ export function applyAntiJitterDamping(brain, dt, move, snap, actor, wallAdjuste
 
   // Compute threat-relative lateral projection when actor & threat position are available
   const aPos = actor?.pos || brain.a?.pos;
-  const tPos = snap.pos || (snap.hidden ? snap.lastSeenPos : null);
+  const tPos = snap.pos || (snap.hidden && snap._hasSeenPos !== false ? snap.lastSeenPos : null);
   let hasThreatAxis = false;
   let tx = 0, tz = 0, rx = 0, rz = 0, lat = 0, fwd = 0, curLatSign = 0;
   if (aPos && tPos && Number.isFinite(tPos.x) && Number.isFinite(tPos.z)) {

@@ -38,6 +38,7 @@ import {
   updatePerceptionSnapshot,
   resetPerceptionSnapshot,
   isTargetStrictlyHidden,
+  buildTrackedGhost,
   checkLiveMuzzleWallClip,
 } from '../runtime/bot-cover-perception.mjs';
 
@@ -5958,4 +5959,71 @@ test('R54-B2: evaluateElevationPosture low-ground branch ignores stale lastSeenP
   evaluateElevationPosture(brain, G, actor, snap, makeMove(1, 0, 0), 5, 14, 1 / 60, false);
   assert.ok(probes.length > 0, 'low-ground evasion should run LOS probes');
   assert.ok(probes.every((p) => p.bx === 15 && p.bz === 10), 'low-ground LOS probes must target snap.pos (15,10) rather than phantom (0,0) lastSeenPos');
+});
+
+test('R55-C1: applyAntiJitterDamping and evaluateCoverBombTactic ignore phantom (0,0,0) lastSeenPos when _hasSeenPos=false', () => {
+  const actor = makeActor({ slot: 0, team: 0, hp: 100, ink: 100, pos: { x: 8, y: 0, z: 0 }, weapon: { id: 'shooter', family: 'shooter', range: 14, sub: 'splat_bomb' } });
+  const enemy = makeActor({ slot: 4, team: 1, pos: { x: 20, y: 0, z: 0 } });
+  const G = {
+    PLAYER: { hp: 100, inkMax: 100, fallDeathY: -5 },
+    level: { groundHeight: () => 0, blocks: [], queryBlocks: () => [] },
+    physics: { segment: (_a, _b, out) => { out.hit = false; return out; }, los: () => true },
+  };
+  const brain = { mode: 'fight', target: enemy, hasLastSeen: true, seeTimer: 0.5, lastSeenPos: { x: NaN, y: 0, z: 0 }, bombCd: 0 };
+  const snap = updatePerceptionSnapshot(brain, G, actor, 0.25, actor.weapon);
+  assert.equal(snap._hasSeenPos, false);
+  assert.equal(snap.pos, null);
+
+  applyAntiJitterDamping(brain, 1 / 60, makeMove(0, 0, 1), snap, actor);
+  assert.equal(brain._jitterState?.latSign ?? 0, 0, 'applyAntiJitterDamping must not compute threat axis toward phantom (0,0,0)');
+
+  const it = { fire: false, squid: false, sub: false };
+  const bombRes = evaluateCoverBombTactic(brain, G, actor, snap, it, 1 / 60);
+  assert.equal(bombRes, null, 'evaluateCoverBombTactic must return null when _hasSeenPos=false');
+  assert.equal(it.sub, false);
+});
+
+test('R55-D1: buildTrackedGhost fails closed on seeTimer=Infinity without reading live target.pos', () => {
+  let reads = 0;
+  const enemy = {
+    get pos() { reads++; return { x: 10, y: 0, z: 10 }; },
+    get vel() { reads++; return { x: 1, y: 0, z: 0 }; },
+    get form() { reads++; return 'squid'; },
+  };
+  const brain = { target: enemy, hasLastSeen: false, seeTimer: Infinity };
+  const ghost = buildTrackedGhost(brain);
+  assert.equal(reads, 0, 'buildTrackedGhost must not read live target properties when seeTimer is Infinity');
+  assert.equal(ghost.pos.x, 0);
+});
+
+test('R55-D2: updatePerceptionSnapshot clears _hasSeenPos and lastSeenPos when hasLastSeen becomes false on same target, and adopts new lastSeenPos later', () => {
+  const actor = makeActor({ slot: 0, team: 0, pos: { x: 0, y: 0, z: 0 }, weapon: { id: 'shooter', family: 'shooter', range: 14 } });
+  const enemy = makeActor({ slot: 4, team: 1, pos: { x: 18, y: 0, z: 12 }, vel: { x: 1, y: 0, z: 2 }, form: 'squid' });
+  const G = {
+    PLAYER: { hp: 100, inkMax: 100, fallDeathY: -5 },
+    level: { groundHeight: () => 0, blocks: [], queryBlocks: () => [] },
+    physics: { segment: (_a, _b, out) => { out.hit = false; return out; }, los: () => true },
+  };
+  const brain = { target: enemy, hasLastSeen: true, seeTimer: 2.0 };
+  const snap1 = updatePerceptionSnapshot(brain, G, actor, 1 / 60);
+  assert.equal(snap1._hasSeenPos, true);
+  assert.equal(snap1.lastSeenPos.x, 18);
+
+  // Tick 2: clear hasLastSeen on same target
+  brain.hasLastSeen = false;
+  brain.seeTimer = 0;
+  const snap2 = updatePerceptionSnapshot(brain, G, actor, 1 / 60);
+  assert.equal(snap2._hasSeenPos, false);
+  assert.equal(snap2.pos, null);
+  assert.equal(snap2.lastSeenPos.x, 0);
+  assert.equal(snap2.lastSeenForm, 'human');
+
+  // Tick 3: new lastSeenPos while !visible must be adopted cleanly
+  brain.hasLastSeen = true;
+  brain.lastSeenPos = { x: 2, y: 0, z: 4 };
+  const snap3 = updatePerceptionSnapshot(brain, G, actor, 1 / 60);
+  assert.equal(snap3._hasSeenPos, true);
+  assert.equal(snap3.lastSeenPos.x, 2);
+  assert.equal(snap3.lastSeenPos.z, 4);
+  assert.equal(snap3.pos?.x, 2);
 });
