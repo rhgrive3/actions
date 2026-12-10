@@ -621,6 +621,12 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower) {
     && (movedTarget || pathChanged || brain.repath <= 0 || pathExhausted);
   if (needPath && typeof brain._pathTo === 'function') {
     const key = `${action}:${target.x.toFixed(1)}:${target.y.toFixed(1)}:${target.z.toFixed(1)}`;
+    // ext10 (4871355086): stall progress snapshot before any install below
+    // resets it (bots.js _pathTo sets noProg=0/bestD=Infinity).
+    const prevGoalKey = brain._rankedGoalKey;
+    const prevWp = Array.isArray(brain.path) ? brain.path[brain.pi] : undefined;
+    const prevNoProg = brain.noProg;
+    const prevBestD = brain.bestD;
     const jumpVelocity = finite(PLAYER?.jumpVel, 8.4);
     const gravity = Math.max(1, finite(PLAYER?.gravity, 25));
     const maxJumpHeight = jumpVelocity * jumpVelocity / (2 * gravity) + 0.22;
@@ -740,6 +746,13 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower) {
       // non-selected install; keep the flag selectRankedRoute set when it
       // actually installed the alternate route.
       if (!routeSelected || detourApplied) brain._rankedAltRoute = false;
+      // ext10 (4871355086): same goal + same active waypoint -> keep stall
+      // progress so native waypoint-skip/stuck thresholds stay reachable.
+      if (!detourApplied && prevGoalKey === key && prevWp !== undefined
+        && Array.isArray(brain.path) && brain.path[brain.pi] === prevWp) {
+        brain.noProg = prevNoProg;
+        brain.bestD = prevBestD;
+      }
       brain._rankedPathRef = brain.path;
       brain._rankedGoalKey = key;
       brain._rankedGoalAction = action;

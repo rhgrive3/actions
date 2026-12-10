@@ -814,3 +814,27 @@ test('ext10 5079: shortest-path install clears stale _rankedAltRoute', () => {
   assert.equal(brain._rankedAltRoute, false, 'shortest install commits shortest-route metadata');
   assert.equal(brain.repath, 0.7, 'repath uses the shortest-route interval, not the 1.2 s alternate interval');
 });
+
+// ext10 (4871355086): a same-goal route refresh that keeps the active
+// waypoint must preserve noProg/bestD so the native 1.5 s waypoint-skip and
+// 2.4 s stuck-replan thresholds stay reachable; a different waypoint resets.
+test('ext10 5086: same-waypoint refresh preserves stall progress', () => {
+  const { brain } = setup('zones', 'paint', [5, 0, 0]);
+  let nextPath = [0, 1];
+  brain._pathTo = function () {
+    this.path = nextPath; this.pi = 1; this.bestD = Infinity; this.noProg = 0;
+    this.pathCalls.push({ target: null, maxUp: 0 });
+    return true;
+  };
+  brain.update(1 / 60);
+  brain.noProg = 1.8; brain.bestD = 3.5; brain.repath = 0;
+  nextPath = [0, 1];
+  brain.update(1 / 60);
+  assert.equal(brain.noProg, 1.8, 'same goal + same waypoint keeps noProg');
+  assert.equal(brain.bestD, 3.5, 'same goal + same waypoint keeps bestD');
+  brain.repath = 0;
+  nextPath = [0, 2];
+  brain.update(1 / 60);
+  assert.equal(brain.noProg, 0, 'a different waypoint resets noProg');
+  assert.equal(brain.bestD, Infinity, 'a different waypoint resets bestD');
+});
