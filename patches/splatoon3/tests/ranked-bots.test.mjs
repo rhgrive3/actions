@@ -17,6 +17,37 @@ class Vec3 {
   multiplyScalar(s) { this.x *= s; this.y *= s; this.z *= s; return this; }
 }
 
+// ext10-4870005056: HT-8/HT-9 must exercise the production hidden-target
+// gate, not a stubbed _trackedTarget. Extract the real _targetHidden /
+// _trackedTarget methods from inkwave-public/src/game/bots.js (same
+// extraction pattern as bot-ai-hidden-truth.test.mjs) and compose them
+// onto the fake brain, so removing the sighting gate in production code
+// fails these fixtures.
+function extractBotsMethod(src, name) {
+  const start = src.indexOf(`  ${name}(`);
+  assert.ok(start >= 0, `${name} must exist in bots.js`);
+  const braceStart = src.indexOf('{', start);
+  let depth = 0;
+  for (let i = braceStart; i < src.length; i++) {
+    if (src[i] === '{') depth++;
+    else if (src[i] === '}' && --depth === 0) return src.slice(start, i + 1);
+  }
+  assert.fail(`${name} body must be extractable`);
+}
+let _prodHiddenMethods = null;
+function installProductionHiddenGate(brain) {
+  if (!_prodHiddenMethods) {
+    const botsSrc = fs.readFileSync(
+      path.join(path.dirname(fileURLToPath(import.meta.url)), '../../../inkwave-public/src/game/bots.js'),
+      'utf8',
+    );
+    const methods = ['_targetHidden', '_trackedTarget'].map((n) => extractBotsMethod(botsSrc, n)).join(',\n');
+    _prodHiddenMethods = new Function('THREE', `return ({${methods}});`)({ Vector3: Vec3 });
+  }
+  brain._targetHidden = _prodHiddenMethods._targetHidden;
+  brain._trackedTarget = _prodHiddenMethods._trackedTarget;
+}
+
 class FakeBotBrain {
   constructor(actor) {
     this.a = actor;
@@ -455,7 +486,12 @@ test('HT-8: rainmaker carrier aim uses last sighting while target hidden', () =>
   engine.rule.state = { carrier: '0:1', charge: { seconds: 0 } };
   brain.target = { team: 1, alive: true, form: 'squid', smoothY: 0, pos: new Vec3(40, 0, 0), vel: new Vec3(10, 0, 0) };
   brain.seeTimer = 0.5;
-  brain._trackedTarget = () => ({ pos: new Vec3(0, 0, 5), vel: new Vec3(0, 0, 0), form: 'kid', smoothY: 0 });
+  // Recorded sighting: production gate (_targetHidden) requires hasLastSeen;
+  // the ghost comes from lastSeenPos via the real _trackedTarget().
+  brain.hasLastSeen = true;
+  brain.lastSeenPos = new Vec3(0, 0, 5);
+  brain._lastSeenForm = 'kid';
+  installProductionHiddenGate(brain);
   brain.update(1 / 60);
   const tail = brain.tailCalls[brain.tailCalls.length - 1];
   assert.ok(Math.abs(tail.yaw) < 0.01, `carrier must aim at last sighting (yaw~0), got ${tail.yaw}`);
@@ -471,7 +507,10 @@ test('HT-9: ranked duel delegation ignores hidden live enemy position', () => {
     engine.rule.state = { position: [4, 0, 0] };
     brain.target = { team: 1, alive: true, pos: livePos };
     brain.seeTimer = 0.5;
-    brain._trackedTarget = () => ({ pos: ghostPos });
+    brain.hasLastSeen = true;
+    brain.lastSeenPos = ghostPos;
+    brain._lastSeenForm = 'kid';
+    installProductionHiddenGate(brain);
     brain.update(1 / 60);
     return brain.pathCalls.length;
   };
