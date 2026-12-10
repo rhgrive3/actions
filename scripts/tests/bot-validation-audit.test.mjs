@@ -302,9 +302,14 @@ test('Audit #2088-1a: Tri-Stringer (s3-stringer-normal) remains untouched by tur
   assert.equal(dispatchCombatActor.intent.fire, false, 'botWeakWeaponCombat dispatcher preserves Tri-Stringer envelope cancellation');
 });
 
-test('Audit #2088-1b: 3 reverted _perceive() weapons (s3-charger-long, charger_scope, s3-stringer-explosion) return to 21m baseline', () => {
+test('Audit #2088-1b: 2 reverted _perceive() weapons (charger_scope, s3-stringer-explosion) return to 21m baseline', () => {
+  // ext10-4870005061 decision: s3-charger-long KEEPS its 30.4m awareness
+  // (H2, adopted after the 128-pair holdout; also pinned by
+  // bot-ai-anti-cheat.test.mjs targetExpectations and
+  // bot-ai-charger-m2-r2.test.mjs). It is therefore removed from this
+  // 21m-baseline list and pinned separately below.
   const runPerceive = extractPerceiveFn();
-  const revertedPerceiveIds = ['s3-charger-long', 'charger_scope', 's3-stringer-explosion'];
+  const revertedPerceiveIds = ['charger_scope', 's3-stringer-explosion'];
 
   for (const id of revertedPerceiveIds) {
     const weapon = deepFreeze({ id });
@@ -317,6 +322,23 @@ test('Audit #2088-1b: 3 reverted _perceive() weapons (s3-charger-long, charger_s
     assert.equal(outside21.losCalls, 0);
     assert.equal(outside21.diffAwareness, 21);
   }
+});
+
+test('Audit ext10-4870005061: s3-charger-long keeps 30.4m awareness (normal difficulty)', () => {
+  const runPerceive = extractPerceiveFn();
+  const weapon = deepFreeze({ id: 's3-charger-long' });
+
+  const inside30 = runPerceive({ weapon, diffObj: DIFFICULTY.normal, enemyDist: 30.35 });
+  assert.equal(inside30.target?.id, 'enemy', 's3-charger-long must detect a visible enemy at 30.35m (inside its 30.4m awareness)');
+  assert.equal(inside30.losCalls, 1);
+
+  const beyond21 = runPerceive({ weapon, diffObj: DIFFICULTY.normal, enemyDist: 21.05 });
+  assert.equal(beyond21.target?.id, 'enemy', 's3-charger-long must detect beyond the generic 21m baseline');
+  assert.equal(beyond21.losCalls, 1);
+
+  const outside30 = runPerceive({ weapon, diffObj: DIFFICULTY.normal, enemyDist: 30.45 });
+  assert.equal(outside30.target, null, 's3-charger-long must NOT detect beyond its 30.4m awareness');
+  assert.equal(outside30.losCalls, 0, 'no LOS raycast may be spent beyond awareness range');
 });
 
 // ---------------------------------------------------------------------------
