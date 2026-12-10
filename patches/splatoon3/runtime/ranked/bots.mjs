@@ -497,6 +497,16 @@ function rankedDetourPath(G, actor, target, maxUp, badNode, badFrom) {
 
 function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower) {
   const a = brain.a, it = a.intent;
+  // ext10 (CR 4870005052): the Ink Vac blocked-segment TTL must advance
+  // on every tick, not only inside the needPath planning block below --
+  // after a failed detour the 0.35s retry delay otherwise subtracted
+  // just one tick of dt per attempt and the exclusion outlived its
+  // 2.5s TTL many times over. Activation/death resets clear _nvBlocked
+  // in bot-special-ranged; expiry here drops a stale record.
+  if (brain._nvBlocked) {
+    brain._nvBlocked.ttl = finite(brain._nvBlocked.ttl, 0) - dt;
+    if (!(brain._nvBlocked.ttl > 0)) brain._nvBlocked = null;
+  }
   // Native perception already decided this tick whether to shoot the enemy ink
   // underfoot (grounded on enemy ink, no visible enemy, not retreating, ink
   // left; bounded 1.5 s with a 2 s rest) and set the family's fire input.
@@ -683,7 +693,6 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower) {
     let badFrom = -1;
     const blockedSeg = brain._nvBlocked;
     if (blockedSeg && Number.isInteger(blockedSeg.to)) {
-      blockedSeg.ttl = finite(blockedSeg.ttl, 0) - dt;
       const nearX = a.pos.x - blockedSeg.x, nearZ = a.pos.z - blockedSeg.z;
       if (blockedSeg.ttl > 0 && nearX * nearX + nearZ * nearZ <= 1) {
         badNode = blockedSeg.to;
