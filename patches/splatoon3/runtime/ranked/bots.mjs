@@ -464,14 +464,16 @@ function decayAccidentalClimbCd(brain, dt) {
   }
 }
 
-function wallClimbSuppressed(actor, goal, engine, row, rankedWorld) {
+// ext10 (4871355097): frame is the steering frame; the pass-reachability
+// result here must match the frame-aware throw gate/emission exactly.
+function wallClimbSuppressed(actor, goal, engine, row, rankedWorld, frame = null) {
   if (!actor || !engine) return false;
   const id = actorId(actor);
   if (engine.mode === 'rainmaker' && engine.rule?.state?.carrier === id) return true;
   if (engine.mode === 'tower' && groundedTowerRider(actor, row, engine, rankedWorld)) return true;
   if (engine.mode === 'clams') {
     if (engine.rule?.state?.inventories?.[id]?.power) return true;
-    if (goal?.action === 'throw' && clamThrowAim(actor, goal, engine)?.reachable) return true;
+    if (goal?.action === 'throw' && clamThrowAim(actor, goal, engine, frame)?.reachable) return true;
   }
   return false;
 }
@@ -653,7 +655,7 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower) {
     const topo = !routed && navFlags.routes && navFlags.reachability && G?.nav ? getNavTopologyCache(G.nav) : null;
     const rowForClimb = rowEarly || (engine.mode === 'tower' && a.grounded ? frameActor(a, frame) : null);
     const climbAllowed = navFlags.climb && !G?.level?.native && G?.nav
-      && !wallClimbSuppressed(a, goal, engine, rowForClimb, G.match?.rankedWorld);
+      && !wallClimbSuppressed(a, goal, engine, rowForClimb, G.match?.rankedWorld, frame);
     const climbIdx = !routed && navFlags.routes && climbAllowed ? getWallClimbIndex(G.nav, G.level, G.physics, PLAYER) : null;
     const wRange = !routed && navFlags.routes ? finite(typeof brain._range === 'function' ? brain._range() : a.weapon?.range, 10) : 10;
     const routeOpts = !routed && navFlags.routes ? {
@@ -1346,7 +1348,7 @@ export function installRankedBots(api = {}) {
       if (riding && !refill && !poleOrbiting) holdGroundedTowerRider(this, actor);
       return result;
     }
-    if (wallClimbSuppressed(actor, goal, engine, rowForGoal, match.rankedWorld)) {
+    if (wallClimbSuppressed(actor, goal, engine, rowForGoal, match.rankedWorld, frame)) {
       decayAccidentalClimbCd(this, dt);
       resetRankedWallClimbState(this, true);
     } else if (_rkFlags.climb && !G.level?.native && updateRankedWallClimb(this, G, dt, api.PLAYER)) {

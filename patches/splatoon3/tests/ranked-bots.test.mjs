@@ -741,3 +741,23 @@ test('ext10 2721: reachable final-goal clam throw beats native refill replay', (
   assert.equal(brain.mode, 'ranked', 'objective steering owns a reachable throw tick');
   assert.equal(actor.intent.throw, true, 'the reachable throw is emitted, not suppressed by refill');
 });
+
+// ext10 (4871355097): wallClimbSuppressed must use the same frame-aware pass
+// reachability as the throw gate/emission. An obstructed pass (lob chord
+// blocked) must not suppress a wall climb for a throw that will never fire;
+// a clear reachable pass still suppresses climbing.
+test('ext10 5097: obstructed pass does not suppress wall climb', () => {
+  const src = readFileSync(new URL('../runtime/ranked/bots.mjs', import.meta.url), 'utf8');
+  const start = src.indexOf('const _rankedAheadScratch');
+  const end = src.indexOf('// ext7b');
+  assert.ok(start >= 0 && end > start, 'planning segment must be locatable');
+  const { wallClimbSuppressed } = new Function('firstThreeFinite', 'OWNED_RANKED_BLOCKED',
+    src.slice(start, end) + '\nreturn { wallClimbSuppressed };')((...a) => a.find(Number.isFinite), true);
+  const actor = { pos: { x: 0, y: 0, z: 0 }, team: 0, slot: 1 };
+  const engine = { mode: 'clams', rule: { state: { inventories: { '0:1': { power: false } } } } };
+  const goal = { action: 'throw', pass: true, pos: { x: 4, y: 0, z: 0 } };
+  assert.equal(wallClimbSuppressed(actor, goal, engine, null, null, { blocked: () => true }), false,
+    'obstructed pass arc must not cancel a climb');
+  assert.equal(wallClimbSuppressed(actor, goal, engine, null, null, { blocked: () => false }), true,
+    'clear reachable pass still takes priority over climbing');
+});
