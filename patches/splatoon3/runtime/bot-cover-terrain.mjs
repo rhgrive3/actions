@@ -107,7 +107,7 @@ function isLedgeDrop(G, x, z, py, anchorY) {
 }
 
 export function isHighGroundMoveDrop(G, actor, anchorY, mx, mz) {
-  if (!G || !actor?.pos || actor.grounded === false || !Number.isFinite(anchorY) || typeof G?.level?.groundHeight !== 'function') {
+  if (!G || !isFinitePos(actor?.pos) || actor.grounded === false || !Number.isFinite(anchorY) || typeof G?.level?.groundHeight !== 'function') {
     return false;
   }
   const ml = Math.hypot(mx, mz);
@@ -117,7 +117,8 @@ export function isHighGroundMoveDrop(G, actor, anchorY, mx, mz) {
   const px = actor.pos.x;
   const py = actor.pos.y;
   const pz = actor.pos.z;
-  const speed = actor.vel ? Math.hypot(actor.vel.x, actor.vel.z) : 0;
+  const rawSpeed = actor.vel ? Math.hypot(actor.vel.x, actor.vel.z) : 0;
+  const speed = Number.isFinite(rawSpeed) ? rawSpeed : 0;
   const look = TERRAIN_COMBAT.ledgeBaseLook + speed * TERRAIN_COMBAT.ledgeVelLook;
   const near = TERRAIN_COMBAT.ledgeNearProbe;
   return isLedgeDrop(G, px + ux * near, pz + uz * near, py, anchorY) ||
@@ -169,8 +170,22 @@ function decayStrafeFlipCd(brain, safeDt) {
 }
 
 export function evaluateElevationPosture(brain, G, actor, snap, move, dist, effectiveRange, dt, isTowerRider = false) {
-  if (!brain || !isFinitePos(actor?.pos) || !move) return false;
+  if (!brain) return false;
+  const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 0;
+  if ((brain._terrainHoldReleaseCd || 0) > 0 && safeDt > 0) {
+    if (Number.isFinite(brain._coverTick)) {
+      const tick = brain._coverTick | 0;
+      if (brain._terrainHoldReleaseTick !== tick) {
+        brain._terrainHoldReleaseCd = Math.max(0, brain._terrainHoldReleaseCd - safeDt);
+        brain._terrainHoldReleaseTick = tick;
+      }
+    } else {
+      brain._terrainHoldReleaseCd = Math.max(0, brain._terrainHoldReleaseCd - safeDt);
+    }
+  }
+  decayStrafeFlipCd(brain, safeDt);
   brain._terrainLedgeClamped = false;
+  if (!isFinitePos(actor?.pos) || !move) return false;
   if (isTowerRider === true || actor.alive === false || snap?.hasTarget === false) {
     brain._terrainHoldHighGround = false;
     brain._terrainLipClipT = 0;
@@ -179,8 +194,8 @@ export function evaluateElevationPosture(brain, G, actor, snap, move, dist, effe
     brain._terrainLowProbeT = -9;
     return false;
   }
-  const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 0;
-  const targetPos = isFinitePos(snap?.pos) ? snap.pos : isFinitePos(snap?.lastSeenPos) ? snap.lastSeenPos : null;
+  const hasValidLastSeen = snap?._hasSeenPos !== false && isFinitePos(snap?.lastSeenPos);
+  const targetPos = isFinitePos(snap?.pos) ? snap.pos : (hasValidLastSeen ? snap.lastSeenPos : null);
   if (!targetPos || !Number.isFinite(dist) || !Number.isFinite(effectiveRange)) {
     brain._terrainHoldHighGround = false;
     brain._terrainLipClipT = 0;
@@ -195,20 +210,6 @@ export function evaluateElevationPosture(brain, G, actor, snap, move, dist, effe
   const pz = actor.pos.z;
   const dy = py - targetPos.y;
   const visible = snap?.visible === true;
-
-  if ((brain._terrainHoldReleaseCd || 0) > 0 && safeDt > 0) {
-    if (Number.isFinite(brain._coverTick)) {
-      const tick = brain._coverTick | 0;
-      if (brain._terrainHoldReleaseTick !== tick) {
-        brain._terrainHoldReleaseCd = Math.max(0, brain._terrainHoldReleaseCd - safeDt);
-        brain._terrainHoldReleaseTick = tick;
-      }
-    } else {
-      brain._terrainHoldReleaseCd = Math.max(0, brain._terrainHoldReleaseCd - safeDt);
-    }
-  }
-  decayStrafeFlipCd(brain, safeDt);
-  brain._terrainLedgeClamped = false;
 
   // 1. High-ground hold (physics reach gate: effectiveRange >= 11.0, never weapon-family hardcoding)
   const canHoldHighGround =
@@ -270,7 +271,8 @@ export function evaluateElevationPosture(brain, G, actor, snap, move, dist, effe
     if (Number.isFinite(ml) && ml > 0.05 && actor.grounded !== false && typeof G?.level?.groundHeight === 'function') {
       const ux = move.x / ml;
       const uz = move.z / ml;
-      const speed = actor.vel ? Math.hypot(actor.vel.x, actor.vel.z) : 0;
+      const rawSpeed = actor.vel ? Math.hypot(actor.vel.x, actor.vel.z) : 0;
+      const speed = Number.isFinite(rawSpeed) ? rawSpeed : 0;
       const look = TERRAIN_COMBAT.ledgeBaseLook + speed * TERRAIN_COMBAT.ledgeVelLook;
       const near = TERRAIN_COMBAT.ledgeNearProbe;
       const anchorY = brain._terrainAnchorY;
@@ -426,7 +428,8 @@ export function selectTacticalRetreatGoal(brain, G, actor, snap, outPos) {
   const ax = actor.pos.x;
   const ay = actor.pos.y;
   const az = actor.pos.z;
-  const threatPos = snap?.hasTarget === false ? null : (isFinitePos(snap?.lastSeenPos) ? snap.lastSeenPos : isFinitePos(snap?.pos) ? snap.pos : null);
+  const hasValidLastSeen = snap?._hasSeenPos !== false && isFinitePos(snap?.lastSeenPos);
+  const threatPos = snap?.hasTarget === false ? null : (hasValidLastSeen ? snap.lastSeenPos : isFinitePos(snap?.pos) ? snap.pos : null);
 
   const yaw = Number.isFinite(actor.yaw) ? actor.yaw : 0;
   let threatDx = Math.sin(yaw);

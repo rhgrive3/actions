@@ -16,6 +16,7 @@ import {
 import {
   evaluateCoverPeek,
   scoreCoverSpot,
+  computeOccluderPeekEdges,
 } from '../runtime/bot-cover-peek.mjs';
 import {
   evaluateElevationPosture,
@@ -35,6 +36,7 @@ import {
 } from '../runtime/ranked/bots.mjs';
 import {
   updatePerceptionSnapshot,
+  resetPerceptionSnapshot,
   checkLiveMuzzleWallClip,
 } from '../runtime/bot-cover-perception.mjs';
 
@@ -5644,4 +5646,266 @@ test('R52-D1: botCoverTailFireGuard resets stale _chargeHoldWallT on non-chargin
   const brain = { mode: 'ranked', _chargeHoldWallT: 0.40, _perception: { hasTarget: true, visible: true, pos: makeMove(0, 0, 10) } };
   botCoverTailFireGuard(brain, G, actor, { fire: true, squid: false }, 10, 1 / 60);
   assert.equal(brain._chargeHoldWallT, 0, 'non-charging Stringer early return must clear stale _chargeHoldWallT');
+});
+
+test('R53-B1: SHOOT does not oscillate into HIDE while chargeProtected, and HIDE -> PEEK_OUT does not suppress charge release over open LOS', () => {
+  const weapon = { id: 's3-charger-liter', family: 'charger', range: 26, inkPerShot: 25 };
+  const profile = deriveCombatBallistics(weapon);
+  const blk = {
+    id: 0, solid: true,
+    center: { x: 0, y: 1, z: 3 }, half: { x: 1.5, y: 1, z: 0.5 },
+    axes: [{ x: 1, y: 0, z: 0 }, { x: 0, y: 1, z: 0 }, { x: 0, y: 0, z: 1 }],
+    aabbMin: { x: -1.5, y: 0, z: 2.5 }, aabbMax: { x: 1.5, y: 2, z: 3.5 },
+  };
+  const G = {
+    PLAYER: { hp: 100, inkMax: 100, fallDeathY: -5 },
+    level: { groundHeight: () => 0, blocks: [blk], queryBlocks: () => [0] },
+    physics: { los: () => true, bodyFits: () => true },
+  };
+  const snap = { hasTarget: true, visible: true, hidden: false, pos: makeMove(0, 0, 14), lastSeenPos: makeMove(0, 0, 14), lastSeenAge: 0, muzzleClear: true, occluderBlock: 0, aimRayClipsWall: false };
+
+  // 1) Charging Charger in SHOOT with low ink (< 22%) stays in SHOOT instead of oscillating SHOOT -> HIDE -> PEEK_OUT
+  const actor = makeActor({ slot: 0, team: 0, groundTeam: 1, hp: 100, ink: 18, pos: { x: 2.2, y: 0, z: 2 }, weapon, weaponRunner: { charging: true, streaming: false, charge: 0.90 } });
+  const brain = { mode: 'fight', _coverState: { state: 'SHOOT', stateT: 0.70, burstWindow: 0.55, hasHide: true, hideX: 0, hideZ: 1.8, hasPeek: true, peekX: 2.2, peekZ: 2.0, occluderBlock: 0 } };
+  const it = { fire: true, squid: false };
+  evaluateCoverPeek(brain, G, actor, 1 / 60, makeMove(0, 0, 0), it, snap, profile, false);
+  assert.equal(brain._coverState.state, 'SHOOT', 'charging Charger in SHOOT must not duck to HIDE');
+
+  // 2) HIDE -> PEEK_OUT with open LOS (muzzleClear && !aimClips) and intentional release (it.fire=false) preserves it.fire=false
+  const brainHide = { mode: 'fight', _coverState: { state: 'HIDE', stateT: 0.10, hasHide: true, hideX: 0, hideZ: 1.8, hasPeek: true, peekX: 2.2, peekZ: 2.0, occluderBlock: 0 } };
+  const itRel = { fire: false, squid: false };
+  evaluateCoverPeek(brainHide, G, actor, 1 / 60, makeMove(0, 0, 0), itRel, snap, profile, false);
+  assert.equal(brainHide._coverState.state, 'PEEK_OUT');
+  assert.equal(itRel.fire, false, 'HIDE -> PEEK_OUT must not overwrite intentional charge release over open LOS');
+});
+
+test('R53-B2: OPEN wantRecoveryHide does not suppress charge release over visible unblocked LOS', () => {
+  const blk = {
+    id: 0, solid: true,
+    center: { x: 0, y: 1, z: 3 }, half: { x: 1.5, y: 1, z: 0.5 },
+    axes: [{ x: 1, y: 0, z: 0 }, { x: 0, y: 1, z: 0 }, { x: 0, y: 0, z: 1 }],
+    aabbMin: { x: -1.5, y: 0, z: 2.5 }, aabbMax: { x: 1.5, y: 2, z: 3.5 },
+  };
+  const G = {
+    PLAYER: { hp: 100, inkMax: 100, fallDeathY: -5 },
+    level: { groundHeight: () => 0, blocks: [blk], queryBlocks: () => [0] },
+    physics: { los: (_a, _b) => false, bodyFits: () => true },
+  };
+  const weapon = { id: 's3-spinner-hydra', family: 'splatling', range: 24, inkPerShot: 35 };
+  const profile = deriveCombatBallistics(weapon);
+  const actor = makeActor({ slot: 0, team: 0, groundTeam: 1, hp: 100, ink: 10, pos: { x: 0, y: 0, z: 0 }, weapon, weaponRunner: { charging: true, streaming: false, charge: 1.0 } });
+  const brain = { mode: 'fight', _coverState: { state: 'OPEN', stateT: 0.2, edgeSide: 1, occluderBlock: -1 } };
+  const snap = { hasTarget: true, visible: true, hidden: false, pos: makeMove(0, 0, 12), lastSeenPos: makeMove(0, 0, 12), lastSeenAge: 0, muzzleClear: true, occluderBlock: -1, aimRayClipsWall: false };
+  const it = { fire: false, squid: false };
+  evaluateCoverPeek(brain, G, actor, 1 / 60, makeMove(0, 0, 0), it, snap, profile, false);
+  assert.equal(brain._coverState.state, 'OPEN', 'releasing full Splatling charge over open LOS must not duck into HIDE');
+  assert.equal(it.fire, false, 'release edge must not be overwritten to true');
+});
+
+test('R53-B3: evaluateCoverPeek, computeOccluderPeekEdges, and scoreCoverSpot guard non-finite actor.pos and threatPos', () => {
+  const blk = {
+    id: 0, solid: true,
+    center: { x: 0, y: 1, z: 3 }, half: { x: 1.5, y: 1, z: 0.5 },
+    axes: [{ x: 1, y: 0, z: 0 }, { x: 0, y: 1, z: 0 }, { x: 0, y: 0, z: 1 }],
+    aabbMin: { x: -1.5, y: 0, z: 2.5 }, aabbMax: { x: 1.5, y: 2, z: 3.5 },
+  };
+  const G = {
+    PLAYER: { hp: 100, inkMax: 100, fallDeathY: -5 },
+    level: { groundHeight: () => 0, blocks: [blk], queryBlocks: () => [0] },
+    physics: { los: () => true, bodyFits: () => true },
+  };
+  const badActor = makeActor({ slot: 0, team: 0, pos: { x: NaN, y: 0, z: 0 }, weapon: { id: 'shooter', family: 'shooter', range: 14 } });
+  const move = makeMove(1, 0, 0);
+  const brain = { mode: 'fight', _coverState: { state: 'HIDE', stateT: 0.1, hasHide: true, hideX: 0, hideZ: 1 } };
+  const snap = { hasTarget: true, visible: true, pos: makeMove(0, 0, 10), lastSeenPos: makeMove(0, 0, 10), muzzleClear: true };
+  evaluateCoverPeek(brain, G, badActor, 1 / 60, move, { fire: true, squid: false }, snap, null, false);
+  assert.equal(brain._coverState.state, 'OPEN');
+  assert.ok(Number.isFinite(move.x) && Number.isFinite(move.z), 'move must not be poisoned with NaN');
+
+  const outL = { valid: true, x: 0, y: 0, z: 0 };
+  const outR = { valid: true, x: 0, y: 0, z: 0 };
+  assert.equal(computeOccluderPeekEdges(G, badActor, { x: 0, y: 0, z: 10 }, 0, outL, outR), false);
+  assert.equal(outL.valid, false);
+  assert.equal(outR.valid, false);
+  assert.equal(scoreCoverSpot(G, badActor, { x: 0, y: 0, z: 10 }, 1, 0, 1, false), -Infinity);
+  assert.equal(scoreCoverSpot(G, makeActor({ pos: { x: 0, y: 0, z: 0 } }), { x: NaN, y: 0, z: 10 }, 1, 0, 1, false), -Infinity);
+});
+
+test('R53-C1: resetPerceptionSnapshot and target switch clear lastSeenPos/Vel/Form and terrain ignores unsighted _hasSeenPos=false', () => {
+  const actor = makeActor({ slot: 0, team: 0, pos: { x: 0, y: 0, z: 0 }, yaw: 0, weapon: { id: 'shooter', family: 'shooter', range: 14 } });
+  const enemyA = makeActor({ slot: 4, team: 1, pos: { x: 18, y: 2, z: -12 }, vel: { x: 2, y: 0, z: 1 }, form: 'squid' });
+  const enemyB = makeActor({ slot: 5, team: 1, pos: { x: -10, y: 0, z: 10 } });
+  let losCalls = 0;
+  const G = {
+    PLAYER: { hp: 100, inkMax: 100, fallDeathY: -5 },
+    level: { groundHeight: () => 0, blocks: [], queryBlocks: () => [] },
+    physics: { segment: (_a, _b, out) => { out.hit = false; return out; }, los: () => { losCalls++; return true; } },
+  };
+  const brain = { target: enemyA, hasLastSeen: true, seeTimer: 2.0 };
+  updatePerceptionSnapshot(brain, G, actor, 1 / 60);
+  assert.equal(brain._perception._hasSeenPos, true);
+  assert.equal(brain._perception.lastSeenPos.x, 18);
+
+  resetPerceptionSnapshot(brain);
+  assert.equal(brain._perception._hasSeenPos, false);
+  assert.equal(brain._perception.lastSeenPos.x, 0);
+  assert.equal(brain._perception.lastSeenVel.x, 0);
+  assert.equal(brain._perception.lastSeenForm, 'human');
+
+  // Switch to unsighted target B: selectTacticalRetreatGoal must not fire LOS checks against phantom origin/stale lastSeenPos
+  brain.target = enemyB;
+  brain.hasLastSeen = false;
+  brain.seeTimer = 0;
+  const snapB = updatePerceptionSnapshot(brain, G, actor, 1 / 60);
+  assert.equal(snapB._hasSeenPos, false);
+  losCalls = 0;
+  selectTacticalRetreatGoal(brain, G, actor, snapB, makeMove());
+  assert.equal(losCalls, 0, 'unsighted target (_hasSeenPos=false) must not run LOS checks against stale/origin lastSeenPos');
+});
+
+test('R53-C2: evaluateElevationPosture decays _terrainHoldReleaseCd and _terrainStrafeFlipCd on Tower-rider and early returns', () => {
+  const actor = makeActor({ slot: 0, team: 0, pos: { x: 0, y: 4, z: 0 } });
+  const G = { level: { groundHeight: () => 4 } };
+  const brain = { mode: 'fight', _coverTick: 10, _terrainHoldReleaseCd: 1.0, _terrainStrafeFlipCd: 0.25 };
+  const snap = { hasTarget: true, visible: true, pos: { x: 0, y: 0, z: 10 } };
+  evaluateElevationPosture(brain, G, actor, snap, makeMove(0, 0, 1), 10, 15, 0.1, true);
+  assert.ok(brain._terrainHoldReleaseCd < 0.95, 'Tower-rider early return must decay _terrainHoldReleaseCd');
+  assert.ok(brain._terrainStrafeFlipCd < 0.20, 'Tower-rider early return must decay _terrainStrafeFlipCd');
+
+  brain._coverTick = 11;
+  evaluateElevationPosture(brain, G, actor, { hasTarget: false }, makeMove(0, 0, 1), 10, 15, 0.1, false);
+  assert.ok(brain._terrainHoldReleaseCd < 0.85, '!hasTarget early return must decay _terrainHoldReleaseCd');
+  assert.ok(brain._terrainStrafeFlipCd < 0.10, '!hasTarget early return must decay _terrainStrafeFlipCd');
+});
+
+test('R53-C3: isHighGroundMoveDrop and evaluateElevationPosture guard non-finite actor.vel and actor.pos without passing NaN to groundHeight', () => {
+  let sawNaN = false;
+  const G = {
+    level: {
+      groundHeight(x, z) {
+        if (!Number.isFinite(x) || !Number.isFinite(z)) sawNaN = true;
+        return 5;
+      },
+    },
+  };
+  const nanPosActor = makeActor({ pos: { x: NaN, y: 5, z: 0 }, grounded: true });
+  assert.equal(isHighGroundMoveDrop(G, nanPosActor, 5, 0, 1), false);
+  assert.equal(sawNaN, false);
+
+  const nanVelActor = makeActor({ pos: { x: 0, y: 5, z: 0 }, vel: { x: NaN, y: 0, z: 0 }, grounded: true });
+  assert.equal(isHighGroundMoveDrop(G, nanVelActor, 5, 0, 1), false);
+  assert.equal(sawNaN, false);
+
+  const brain = { mode: 'fight', _coverTick: 1 };
+  const move = makeMove(0, 0, 1);
+  const snap = { hasTarget: true, visible: true, muzzleClear: true, pos: { x: 0, y: 0, z: 10 } };
+  const held = evaluateElevationPosture(brain, G, nanVelActor, snap, move, 10, 15, 1 / 60, false);
+  assert.equal(held, true);
+  assert.equal(sawNaN, false, 'evaluateElevationPosture must not pass NaN to groundHeight when actor.vel is non-finite');
+  assert.ok(move.lengthSq() > 0.5, 'high-ground movement must not be zeroed out on flat perch when actor.vel is NaN');
+});
+
+test('R53-D1: null savedRankedPath with active _rankedPathRetry restores null path and repath cooldown instead of repathing at 60Hz', () => {
+  let pathToCalls = 0;
+  function FakeBrain(actor) {
+    this.a = actor;
+    this.mode = 'paint';
+    this.path = null;
+    this.pi = 0;
+    this.goal = null;
+    this.repath = 0;
+    this.jumpCd = 0;
+    this.bombCd = 0;
+    this.noProg = 0;
+    this.bestD = Infinity;
+  }
+  FakeBrain.prototype._pathTo = function () {
+    pathToCalls++;
+    this.path = null;
+    return false;
+  };
+  FakeBrain.prototype._steer = function () { return makeMove(0, 0, 0); };
+  FakeBrain.prototype._tail = function () {};
+  FakeBrain.prototype.update = function () {
+    // Simulate native _pickPaintGoal assigning a fresh paint path when this.path is null
+    if (!this.path) this.path = [{ x: 1, y: 0, z: 1 }];
+    this._tail(1 / 60, makeMove(0, 0, 1), 0, 0, false, false);
+  };
+  const actor = makeActor({ slot: 0, team: 0, alive: true, pos: { x: 0, y: 0, z: 0 }, intent: { move: makeMove(), fire: false, squid: false, jump: false } });
+  const G = {
+    PLAYER: { hp: 100, inkMax: 100, fallDeathY: -5 },
+    level: { groundHeight: () => 0, blocks: [] },
+    nav: { nodes: [] },
+    match: {
+      ranked: {
+        mode: 'zones',
+        frame: { actors: [{ id: 't0_0', team: 0, slot: 0, pos: actor.pos }], inputs: {} },
+        rule: { botGoal: () => ({ action: 'paint', pos: { x: 10, y: 0, z: 10 } }) },
+      },
+    },
+  };
+  installRankedBots({ BotBrain: FakeBrain, G, PLAYER: G.PLAYER });
+  const brain = new FakeBrain(actor);
+  brain.update(1 / 60);
+  const callsAfterTick1 = pathToCalls;
+  assert.ok(callsAfterTick1 >= 1, 'tick 1 attempts ranked pathing');
+  assert.equal(brain._rankedPathRef, null);
+  assert.ok(brain._rankedPathRetry > 0.3, 'failed path sets 0.35s retry cooldown');
+
+  // Tick 2: native update assigns paint path, but rankedUpdate must restore null path & cooldown so _pathTo is NOT retried
+  brain.update(1 / 60);
+  assert.equal(pathToCalls, callsAfterTick1, 'tick 2 must respect _rankedPathRetry instead of repathing at 60Hz');
+});
+
+test('R53-D2: !steered fallback in rankedUpdate restores post-update steering/progress and path state before oldTail', () => {
+  let tailObserved = null;
+  function FakeBrain(actor) {
+    this.a = actor;
+    this.mode = 'paint';
+    this.path = [{ x: 9, y: 0, z: 9 }];
+    this.pi = 2;
+    this.goal = { x: 9, y: 0, z: 9 };
+    this.repath = 0.5;
+    this.noProg = 0.1;
+    this.bestD = 5.0;
+    this._trueStuckT = 0.05;
+    this.jumpCd = 0;
+    this.bombCd = 0;
+  }
+  FakeBrain.prototype._tail = function () {
+    tailObserved = { noProg: this.noProg, bestD: this.bestD, trueStuckT: this._trueStuckT, path: this.path, pi: this.pi };
+  };
+  const nativePath = [{ x: 1, y: 0, z: 1 }, { x: 2, y: 0, z: 2 }];
+  FakeBrain.prototype.update = function () {
+    this.noProg = 0.25;
+    this.bestD = 4.2;
+    this._trueStuckT = 0.18;
+    this.path = nativePath;
+    this.pi = 1;
+    this._tail(1 / 60, makeMove(0, 0, 1), 0, 0, false, false);
+  };
+  const actor = makeActor({ slot: 0, team: 0, alive: true, pos: { x: 0, y: 0, z: 0 }, intent: { move: makeMove(), fire: false, squid: false, jump: false } });
+  const G = {
+    PLAYER: { hp: 100, inkMax: 100, fallDeathY: -5 },
+    level: { groundHeight: () => 0, blocks: [] },
+    nav: { nodes: [] },
+    match: {
+      ranked: {
+        mode: 'zones',
+        frame: { actors: [{ id: 't0_0', team: 0, slot: 0, pos: actor.pos }], inputs: {} },
+        // Missing/non-finite goal.pos causes steerRanked to return false (!steered fallback)
+        rule: { botGoal: () => ({ action: 'paint', pos: { x: NaN, y: 0, z: 0 } }) },
+      },
+    },
+  };
+  installRankedBots({ BotBrain: FakeBrain, G, PLAYER: G.PLAYER });
+  const brain = new FakeBrain(actor);
+  brain._rankedPathRef = brain.path;
+  brain.update(1 / 60);
+  assert.ok(tailObserved, 'oldTail must run on !steered fallback');
+  assert.equal(tailObserved.noProg, 0.25, 'fallback must restore post-update noProg');
+  assert.equal(tailObserved.bestD, 4.2, 'fallback must restore post-update bestD');
+  assert.equal(tailObserved.trueStuckT, 0.18, 'fallback must restore post-update _trueStuckT');
+  assert.equal(tailObserved.path, nativePath, 'fallback must restore post-update native path');
+  assert.equal(tailObserved.pi, 1, 'fallback must restore post-update pi');
 });

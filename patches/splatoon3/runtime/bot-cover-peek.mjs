@@ -103,10 +103,13 @@ function fallDeathY(G) {
   return Number.isFinite(y) ? y : FALL_DEATH_Y_DEFAULT;
 }
 
+function isFinitePos(p) {
+  return Boolean(p && Number.isFinite(p.x) && Number.isFinite(p.y) && Number.isFinite(p.z));
+}
+
 function resolveThreatPos(snap) {
   if (!snap || snap.hasTarget === false) return null;
-  const p = snap.pos || snap.lastSeenPos;
-  if (!p || !Number.isFinite(p.x) || !Number.isFinite(p.y) || !Number.isFinite(p.z)) return null;
+  const p = isFinitePos(snap.pos) ? snap.pos : (snap._hasSeenPos !== false && isFinitePos(snap.lastSeenPos) ? snap.lastSeenPos : null);
   return p;
 }
 
@@ -136,7 +139,7 @@ function burstWindowForProfile(profile, actor) {
  * Returns finite score or -Infinity if rejected.
  */
 export function scoreCoverSpot(G, actor, threatPos, px, py, pz, isHide, edgeDamaged = false, outPos = null, opts = null) {
-  if (!G || !actor?.pos || !threatPos) return -Infinity;
+  if (!G || !isFinitePos(actor?.pos) || !isFinitePos(threatPos)) return -Infinity;
   if (!Number.isFinite(px) || !Number.isFinite(py) || !Number.isFinite(pz)) return -Infinity;
 
   const level = G.level;
@@ -188,7 +191,7 @@ export function scoreCoverSpot(G, actor, threatPos, px, py, pz, isHide, edgeDama
   const tdx = threatPos.x - px;
   const tdz = threatPos.z - pz;
   const tDist = Math.hypot(tdx, tdz);
-  if (tDist < 0.25) return -Infinity;
+  if (!Number.isFinite(tDist) || tDist < 0.25) return -Infinity;
   const tx = tdx / tDist;
   const tz = tdz / tDist;
   // Right-hand perpendicular in Three.js Y-up: right = (-tz, 0, tx).
@@ -257,6 +260,7 @@ export function scoreCoverSpot(G, actor, threatPos, px, py, pz, isHide, edgeDama
 
   // 8. Recently damaged edge penalty (encourages opposite-side flank).
   if (edgeDamaged) score -= 2.5;
+  if (!Number.isFinite(score)) return -Infinity;
 
   if (outPos) {
     outPos.x = px;
@@ -305,14 +309,14 @@ export function computeOccluderPeekEdges(G, actor, threatPos, blockId, outLeft, 
   if (outLeft) outLeft.valid = false;
   if (outRight) outRight.valid = false;
   const b = G?.level?.blocks?.[blockId];
-  if (!b || !b.solid || b.grate || b.rail || !actor?.pos || !threatPos) return false;
+  if (!b || !b.solid || b.grate || b.rail || !isFinitePos(actor?.pos) || !isFinitePos(threatPos)) return false;
   // Ignore floor slabs that don't rise above waist height relative to actor.
   if (b.aabbMax && b.aabbMax.y < actor.pos.y + 0.75) return false;
 
   const tdx = threatPos.x - actor.pos.x;
   const tdz = threatPos.z - actor.pos.z;
   const tLen = Math.hypot(tdx, tdz);
-  if (tLen < 0.25) return false;
+  if (!Number.isFinite(tLen) || tLen < 0.25) return false;
   const tx = tdx / tLen;
   const tz = tdz / tLen;
   // Horizontal axes: T = (tx, 0, tz), R (right-shoulder) = (-tz, 0, tx), L (left-shoulder) = (tz, 0, -tx).
@@ -328,6 +332,7 @@ export function computeOccluderPeekEdges(G, actor, threatPos, blockId, outLeft, 
 
   const cx = b.center.x;
   const cz = b.center.z;
+  if (!Number.isFinite(E) || !Number.isFinite(D) || !Number.isFinite(cx) || !Number.isFinite(cz)) return false;
   const ay = actor.pos.y;
   const physics = G.physics;
 
@@ -463,11 +468,11 @@ function selectPeekEdge(st, G, actor, threatPos, blockId, preferredSide, opts) {
 }
 
 function steerToward(move, actor, tx, tz, stopRadius = 0.18) {
-  if (!move || typeof move.set !== 'function' || !actor?.pos) return false;
+  if (!move || typeof move.set !== 'function' || !isFinitePos(actor?.pos) || !Number.isFinite(tx) || !Number.isFinite(tz)) return false;
   const dx = tx - actor.pos.x;
   const dz = tz - actor.pos.z;
   const d = Math.hypot(dx, dz);
-  if (d <= stopRadius) {
+  if (!Number.isFinite(d) || d <= stopRadius) {
     move.set(0, 0, 0);
     return true;
   }
@@ -494,7 +499,7 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
   }
 
   const threatPos = resolveThreatPos(snap);
-  if (!threatPos || !actor.alive || actor.superJumpState || actor.climbing) {
+  if (!threatPos || !isFinitePos(actor.pos) || !actor.alive || actor.superJumpState || actor.climbing) {
     return resetToOpen(st);
   }
 
@@ -585,10 +590,12 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
     // Never break open LOS on first sighting: only duck from OPEN when LOS is already broken
     // or when HP/ink are critically low. Normal peek-shoot-hide cycles flow via PEEK_OUT -> SHOOT -> HIDE.
     const wantPreChargeHide = !bombBusy && !isStreaming && !hasStoredCharge && isCharge && !charging && !isMagLoaded && !snap.visible && dist > 6.5 && inkFrac >= 0.25;
+    const releasingProtectedCharge = Boolean(chargeProtected && it && !it.fire);
+    const readyChargeNoHide = Boolean(isCharge && (hasStoredCharge || (charging && chargeVal >= 0.72)));
     const wantRecoveryHide = !isStreaming && !isLobOrBrawl && !sameFloorCqb && (
       !snap.visible
         ? (hpFrac < 0.60 || inkFrac < 0.28)
-        : ((hpFrac < 0.38 && lastDmg < 0.45) || inkFrac < 0.14)
+        : (!releasingProtectedCharge && !readyChargeNoHide && ((hpFrac < 0.38 && lastDmg < 0.45) || inkFrac < 0.14))
     );
 
     if (wantPreChargeHide || (!shotBlocked && wantRecoveryHide)) {
@@ -729,8 +736,10 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
           st.flankTried = false;
           steerToward(move, actor, st.peekX, st.peekZ, 0.20);
           if (it && (chargeProtected || (!bombBusy && isCharge && !isMagLoaded))) {
-            it.fire = true;
-            st.preChargePeek = true;
+            if (!(chargeProtected && muzzleClear && !aimClips && !it.fire)) {
+              it.fire = true;
+              st.preChargePeek = true;
+            }
           }
         } else {
           resetToOpen(st);
@@ -800,7 +809,7 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
     } else {
     const effectiveBurst = (hpFrac >= 0.78 && lastDmg >= 0.6 && !isCharge) ? Math.max(st.burstWindow, 0.95) : st.burstWindow;
     const releasingSplatlingStream = Boolean(profile?.family === 'splatling' && charging && !it?.fire);
-    const needDuck = !isStreaming && !releasingSplatlingStream && (
+    const needDuck = !isStreaming && !releasingSplatlingStream && !chargeProtected && (
       st.stateT >= effectiveBurst ||
       justReleasedCharge ||
       inkFrac < 0.22 ||

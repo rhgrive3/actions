@@ -117,6 +117,9 @@ export function resetPerceptionSnapshot(brain) {
   snap.pos = null;
   if (snap.vel?.set) snap.vel.set(0, 0, 0);
   snap.form = 'human';
+  if (snap.lastSeenPos?.set) snap.lastSeenPos.set(0, 0, 0);
+  if (snap.lastSeenVel?.set) snap.lastSeenVel.set(0, 0, 0);
+  snap.lastSeenForm = 'human';
   snap.lastSeenAge = 0;
   snap.muzzleClear = true;
   snap.occluderBlock = -1;
@@ -266,6 +269,7 @@ export function updatePerceptionSnapshot(brain, G, actor, dt, weapon) {
   if (targetChanged) {
     snap._lastTarget = target;
     snap._hasSeenPos = false;
+    snap.lastSeenPos.set(0, 0, 0);
     snap.lastSeenAge = 0;
     snap.lastSeenVel.set(0, 0, 0);
     snap.lastSeenForm = 'human';
@@ -293,6 +297,10 @@ export function updatePerceptionSnapshot(brain, G, actor, dt, weapon) {
     snap.pos = null;
     snap.vel.set(0, 0, 0);
     snap.form = 'human';
+    snap._hasSeenPos = false;
+    snap.lastSeenPos.set(0, 0, 0);
+    snap.lastSeenVel.set(0, 0, 0);
+    snap.lastSeenForm = 'human';
     snap.lastSeenAge = 0;
     snap.muzzleClear = true;
     snap.occluderBlock = -1;

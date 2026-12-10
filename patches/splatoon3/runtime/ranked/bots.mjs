@@ -868,9 +868,27 @@ export function installRankedBots(api = {}) {
       if (riding && !refill && !retreat) holdGroundedTowerRider(this, actor);
       return result;
     }
-    // Native perception and reaction timing still run; restore steer progress
-    // fields before steerRanked runs its own _steer(dt) so same-tick double
-    // steering never reports stepDist === 0 or double-decays timers.
+    // Native perception and reaction timing still run; snapshot post-update
+    // steering/path state for !steered fallback, then restore pre-update
+    // steer progress fields before steerRanked runs its own _steer(dt) so
+    // same-tick double steering never reports stepDist === 0 or double-decays timers.
+    const specLastStepX = this._lastStepX;
+    const specLastStepZ = this._lastStepZ;
+    const specPrevTrackNode = this._prevTrackNode;
+    const specBestD = this.bestD;
+    const specNoProg = this.noProg;
+    const specTrueStuckT = this._trueStuckT;
+    const specWallEscapeT = this._wallEscapeT;
+    const specWallEscapeYaw = this._wallEscapeYaw;
+    const specWallSlideTick = this._wallSlideTick;
+    const specLaT = this._laT;
+    const specLaPi = this._laPi;
+    const specLaPath = this._laPath;
+    const specLaTi = this._laTi;
+    const specPath = this.path;
+    const specPi = this.pi;
+    const specGoal = this.goal;
+    const specRepath = this.repath;
     this._lastStepX = savedLastStepX;
     this._lastStepZ = savedLastStepZ;
     this._prevTrackNode = savedPrevTrackNode;
@@ -885,7 +903,8 @@ export function installRankedBots(api = {}) {
     this._laPath = savedLaPath;
     this._laTi = savedLaTi;
     const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 0;
-    if (savedRankedPath && savedRankedPath === this._rankedPathRef) {
+    if ((savedRankedPath && savedRankedPath === this._rankedPathRef) ||
+        (savedRankedPath === null && this._rankedPathRef === null && (this._rankedPathRetry || 0) > 0)) {
       this.path = savedRankedPath;
       this.pi = savedRankedPi;
       this.goal = savedRankedGoal;
@@ -917,6 +936,23 @@ export function installRankedBots(api = {}) {
     this._pendingCoverShotReservation = null;
     const steered = steerRanked(this, dt, goal, engine, frame, G, api.PLAYER, api.nativeTower);
     if (!steered && nativeTail && typeof oldTail === 'function') {
+      this._lastStepX = specLastStepX;
+      this._lastStepZ = specLastStepZ;
+      this._prevTrackNode = specPrevTrackNode;
+      this.bestD = specBestD;
+      this.noProg = specNoProg;
+      this._trueStuckT = specTrueStuckT;
+      this._wallEscapeT = specWallEscapeT;
+      this._wallEscapeYaw = specWallEscapeYaw;
+      this._wallSlideTick = specWallSlideTick;
+      this._laT = specLaT;
+      this._laPi = specLaPi;
+      this._laPath = specLaPath;
+      this._laTi = specLaTi;
+      this.path = specPath;
+      this.pi = specPi;
+      this.goal = specGoal;
+      this.repath = specRepath;
       this.jumpCd = specJumpCd;
       this.bombCd = specBombCd;
       this._wallHoldT = specWallHoldT;
