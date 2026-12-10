@@ -16,7 +16,7 @@ import {
   buildRankedSchedule,
   verifyScheduleIntegrity,
 } from '../benchmarks/lib/bot-validation-cohorts.mjs';
-import { runBench, applyActorSoftPush, createSourceSnapshot } from '../benchmarks/bot-validation-harness.mjs';
+import { runBench, applyActorSoftPush, createSourceSnapshot, throwBenchmarkFailures } from '../benchmarks/bot-validation-harness.mjs';
 import { runCompare } from '../benchmarks/bot-validation-ablation.mjs';
 
 test('WEAK_17_2088 cohort has 7 chargers + 10 non-chargers = 17 unique IDs and disjoint dev/holdout seeds', () => {
@@ -372,4 +372,36 @@ test('2102: clean and dirty source snapshots are isolated from caller edits', ()
   }
   assert.ok(!fs.existsSync(clean.repo));
   assert.ok(!fs.existsSync(dirty.repo));
+});
+
+test('clean benchmark snapshot skips network-dependent LFS smudging', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(),'inkwave-lfs-snapshot-'));
+  let snapshot;
+  const git = (...args) => {
+    const result = spawnSync('git',['-C',tmp,...args],{encoding:'utf8'});
+    assert.equal(result.status,0,result.stderr);
+  };
+  try {
+    git('init','-q'); git('config','user.email','test@example.invalid'); git('config','user.name','fixture');
+    fs.writeFileSync(path.join(tmp,'.gitattributes'),'asset.bin filter=lfs\n');
+    fs.writeFileSync(path.join(tmp,'asset.bin'),'pointer-data\n');
+    git('config','filter.lfs.clean','cat');
+    git('config','filter.lfs.smudge','test "$GIT_LFS_SKIP_SMUDGE" = 1 && cat');
+    git('config','filter.lfs.required','true');
+    git('add','.'); git('commit','-qm','fixture');
+    snapshot=createSourceSnapshot(tmp);
+    assert.equal(fs.readFileSync(path.join(snapshot.repo,'asset.bin'),'utf8'),'pointer-data\n');
+    assert.equal(snapshot.identity.gitDirty,false);
+  } finally {
+    try { snapshot?.cleanup(); } finally { fs.rmSync(tmp,{recursive:true,force:true}); }
+  }
+});
+
+test('benchmark failures preserve primary error and all cleanup failures',()=>{
+  const primary=new Error('worker failed'), cleanup=new Error('cleanup failed'), cleanup2=new Error('second cleanup failed');
+  assert.throws(()=>throwBenchmarkFailures(true,primary,[]),e=>e===primary);
+  assert.throws(()=>throwBenchmarkFailures(false,undefined,[cleanup]),e=>e===cleanup);
+  assert.throws(()=>throwBenchmarkFailures(true,primary,[cleanup,cleanup2]),e=>e instanceof AggregateError
+    && e.cause===primary && e.errors.length===3 && e.errors[0]===primary && e.errors[1]===cleanup && e.errors[2]===cleanup2);
+  assert.doesNotThrow(()=>throwBenchmarkFailures(false,undefined,[]));
 });
