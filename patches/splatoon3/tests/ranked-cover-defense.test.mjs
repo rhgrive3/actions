@@ -16,7 +16,7 @@ function fixture() {
   const block={solid:true, center:{x:0,y:0.9,z:1}, half:{x:0.35,y:0.9,z:0.25},
     axes:[{x:1,z:0},{x:0,z:0},{x:0,z:1}], aabbMax:{y:1.8}};
   const G={match:{ranked:engine}, level:{blocks:[block],groundHeight:()=>0},
-    physics:{los:()=>true, segment:()=>({hit:true,dist:0.3,block:0}),bodyFits:()=>true}};
+    physics:{los:()=>true, segment:()=>({hit:true,dist:0.3,block:0}),bodyFits:p=>!(Math.abs(p.x)<0.01 && Math.abs(p.z-0.65)<0.01)}};
   const tail=[1/60,move,0,0,8,false];
   return {brain,actor,engine,goal,G,tail,move};
 }
@@ -24,7 +24,7 @@ function fixture() {
 test('confirmed blocked defensive shot takes a dry, clear shoulder step without changing aim or reading live enemy',()=>{
   const f=fixture();
   assert.equal(applyRankedCoverDefense(f.brain,f.G,f.engine,f.goal,f.tail),true);
-  assert.equal(f.actor.intent.fire,false);
+  assert.equal(f.actor.intent.fire,true);
   assert.equal(f.tail[5],true);
   assert.ok(Math.abs(f.move.x)>0.8);
   assert.ok(Math.abs(Math.hypot(f.move.x,f.move.z)-1)<1e-9);
@@ -35,6 +35,8 @@ test('confirmed blocked defensive shot takes a dry, clear shoulder step without 
 test('open shot and all protected contexts keep exact native inputs',()=>{
   const cases=[
     f=>{f.G.physics.segment=()=>({hit:false});},
+    f=>{f.G.physics.bodyFits=()=>true;},
+    f=>{f.move.set(0,0,0);},
     f=>{f.engine.mode='turf';},
     f=>{f.G.match.ranked=null;},
     f=>{f.goal.action='carry';},
@@ -54,10 +56,10 @@ test('open shot and all protected contexts keep exact native inputs',()=>{
   ];
   for(const prepare of cases){
     const f=fixture();prepare(f);
-    const before={...f.actor.intent};
+    const before={...f.actor.intent}; const beforeMove=[f.move.x,f.move.y,f.move.z];
     assert.equal(applyRankedCoverDefense(f.brain,f.G,f.engine,f.goal,f.tail),false);
     assert.deepEqual(f.actor.intent,before);
-    assert.deepEqual([f.move.x,f.move.y,f.move.z],[0,0,1]);
+    assert.deepEqual([f.move.x,f.move.y,f.move.z],beforeMove);
     assert.equal(f.tail[5],false);
   }
   for(const context of [{riding:true},{carrier:true},{refill:true},{anchor:true}]){
@@ -79,7 +81,7 @@ test('failure is throttled, but a new target or expiry permits re-evaluation',()
   const f=fixture();
   f.G.physics.bodyFits=()=>false;
   assert.equal(applyRankedCoverDefense(f.brain,f.G,f.engine,f.goal,f.tail),false);
-  f.G.physics.bodyFits=()=>true;
+  f.G.physics.bodyFits=p=>!(Math.abs(p.x)<0.01 && Math.abs(p.z-0.65)<0.01);
   assert.equal(applyRankedCoverDefense(f.brain,f.G,f.engine,f.goal,f.tail),false);
   f.brain.t+=0.21;
   assert.equal(applyRankedCoverDefense(f.brain,f.G,f.engine,f.goal,f.tail),true);
