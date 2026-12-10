@@ -1426,11 +1426,16 @@ export function installRankedBots(api = {}) {
       ? teamPlan.duelMaxDist
       : duelParams.duelMaxDist;
     // enemyDist is tracked-target based (ghost last sighting while hidden),
-    // so delegation keys on the last sighting, not the hidden live position
-    // (HT-9). coverPeek's holdDuelLock remains as the extension path when the
-    // sighting itself has aged out (seeTimer == 0).
+    // so the delegation decision never keys on the hidden live position
+    // (HT-9). A strictly-hidden target (perception snapshot says not visible,
+    // or target+lastSeen record with seeTimer <= 1) does not seize the tick
+    // through clause 1 -- steerRanked owns it and speculative cover state is
+    // discarded/refunded there (R27/R28); coverPeek's holdDuelLock remains
+    // the extension path for locked duels. Brains without a perception
+    // snapshot (HT-9 mocks) are not strictly hidden, so clause 1 keys on the
+    // tracked ghost distance exactly as HT-9 requires.
     const duel = !retreat && (rankedEscort || towerCombat || clamCombat || zonesCombat) && enemy && this.target?.team !== actor.team
-      && ((this.seeTimer > 0 && enemyDist <= duelMaxDist)
+      && ((!enemyHidden && this.seeTimer > 0 && enemyDist <= duelMaxDist)
         || (duelParams.holdDuelLock && enemyDist <= duelMaxDist));
     if ((refill || retreat || duel) && nativeTail
       && typeof oldTail === 'function') {
