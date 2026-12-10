@@ -60,12 +60,12 @@ function floorStyle(stage, floor) {
     if (/departure_terrace|headhouse|rear_concourse/.test(floor.id)) return top('#e1c59a', PATTERN.tiles);
     if (floor.id === 'central_service') return top('#d7c6a4', PATTERN.pavers);
     if (/_boarding_(main|west|joint|rear|east_shoulder)$/.test(floor.id))
-      return top('#b5c6ba', PATTERN.nonslip, /_boarding_(main|rear)$/.test(floor.id) ? 'boarding' : 'continuous');
+      return top('#b5c6ba', PATTERN.gangdeck, /_boarding_(main|rear)$/.test(floor.id) ? 'boarding' : 'continuous');
     if (/terminal_lower_apron|freight_lower_street|freight_low_landing/.test(floor.id))
-      return top('#a1aba4', PATTERN.concrete, 'freight');
-    if (/cargo/.test(floor.id)) return top('#b4beb0', PATTERN.yard, 'freight');
+      return top('#a1aba4', PATTERN.asphalt, 'freight');
+    if (/cargo/.test(floor.id)) return top('#b4beb0', PATTERN.asphalt, 'freight');
     if (/service|recovery_foot/.test(floor.id)) return top('#959f9a', PATTERN.asphalt);
-    if (/freight_quay_landing|ferry$/.test(floor.id)) return top('#c6c1ae', PATTERN.concrete, 'freight');
+    if (/freight_quay_landing|ferry$/.test(floor.id)) return top('#c6c1ae', PATTERN.pavers, 'freight');
     if (/quay|outer_foot/.test(floor.id)) return top('#c6c1ae', PATTERN.concrete);
     if (/gantry|high_neck|outer_top/.test(floor.id)) return top('#92aab0', PATTERN.nonslip);
     return top('#dfd4b9', PATTERN.tiles);
@@ -97,7 +97,7 @@ function floorStyle(stage, floor) {
 // share one world-space bay grid, not three independent edge outlines.
 function kelplineRampStyle(id) {
   if (/cargo|freight|ferry_to_center/.test(id))
-    return { color: '#b6b7a4', pattern: PATTERN.nonslip, ...map3FloorFinish('freight') };
+    return { color: '#b6b7a4', pattern: PATTERN.gangdeck, ...map3FloorFinish('freight') };
   if (/main_descent|gantry_to_boarding|boarding_recovery|concourse_loop_descent|departure_terrace_ramp/.test(id))
     return { color: '#beccbf', pattern: PATTERN.gangdeck, ...map3FloorFinish('boarding') };
   return { color: '#c8c6ac', pattern: PATTERN.concrete, ...map3FloorFinish('continuous') };
