@@ -555,28 +555,40 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, tea
         const nav = G?.nav;
         const start = nav?.nearest?.(a.pos, 1.2);
         if (Number.isInteger(start) && start >= 0 && typeof nav.path === 'function') {
-          const top = [];
-          for (const id of nav.validIds || []) {
-            const n = nav.nodes[id];
-            if (!n || horizontalDistance(n, objective) < safeMin) continue;
-            const d = horizontalDistance(n, a.pos);
-            if (top.length < 8 || d < top[top.length - 1].d) {
-              top.push({ id, n, d });
-              top.sort((u, v) => u.d - v.d);
-              if (top.length > 8) top.length = 8;
+          let pending = brain._rankedBarrierRetreatSearch;
+          if (!pending || pending.nav !== nav || pending.start !== start
+            || pending.team !== a.team || pending.safeMin !== safeMin
+            || pending.objective.x !== objective.x || pending.objective.y !== objective.y
+            || pending.objective.z !== objective.z) {
+            const top = [];
+            for (const id of nav.validIds || []) {
+              const n = nav.nodes[id];
+              if (!n || horizontalDistance(n, objective) < safeMin) continue;
+              const d = horizontalDistance(n, a.pos);
+              if (top.length < 8 || d < top[top.length - 1].d) {
+                top.push({ id, d });
+                top.sort((u, v) => u.d - v.d);
+                if (top.length > 8) top.length = 8;
+              }
             }
+            pending = brain._rankedBarrierRetreatSearch = {
+              nav, start, team: a.team, safeMin, objective: { ...objective }, top, next: 0,
+            };
           }
-          // ext10 (4869992711): retreat searches count against the ranked
-          // A* budget (production clock only; unclocked mocks keep legacy
-          // behavior). Budget denial stops the loop without caching failure.
+          // Retain the cursor only on budget denial; a complete failure may
+          // be retried after the existing failure TTL.
           const budgetGated = navTacticsFlags(G).reachability && Number.isFinite(G?.time);
-          for (let i = 0; i < top.length; i++) {
+          while (pending.next < pending.top.length) {
             if (budgetGated && consumeAstarBudget(G, 1) === false) { budgetBlocked = true; break; }
-            if (nav.path(start, top[i].id, a.team)) {
-              brain._rankedBarrierRetreat = point(top[i].n);
-              break;
+            const candidate = pending.top[pending.next++];
+            if (nav.path(start, candidate.id, a.team)) {
+              brain._rankedBarrierRetreat = point(nav.nodes[candidate.id]);
+              if (brain._rankedBarrierRetreat) break;
             }
           }
+          if (!budgetBlocked) brain._rankedBarrierRetreatSearch = null;
+        } else {
+          brain._rankedBarrierRetreatSearch = null;
         }
       } else if (!brain._rankedBarrierApproach && !urgentRetreat) {
         // If the nav graph has no valid firing node, only use a short radial
@@ -594,6 +606,7 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, tea
         }
         if (clear) brain._rankedBarrierApproach = radial;
       }
+      if (!urgentRetreat || brain._rankedBarrierApproach) brain._rankedBarrierRetreatSearch = null;
       if (urgentRetreat && !brain._rankedBarrierApproach && !brain._rankedBarrierRetreat && !budgetBlocked) {
         brain._rankedBarrierFailTtl = 0.5;
         const failStart = G?.nav?.nearest?.(a.pos, 1.2);
@@ -612,6 +625,7 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, tea
     brain._rankedBarrierCenter = null;
     brain._rankedBarrierApproach = null;
     brain._rankedBarrierRetreat = null;
+    brain._rankedBarrierRetreatSearch = null;
     brain._rankedBarrierFailTtl = 0;
     brain._rankedBarrierFailStart = -1;
   }
@@ -1225,6 +1239,7 @@ export function installRankedBots(api = {}) {
       if(this._nativeTowerBoarding)this._nativeTowerBoarding=null;
       this._rankedBarrierCenter = null;
       this._rankedBarrierApproach = null;
+      this._rankedBarrierRetreatSearch = null;
       this._rankedBarrierFailTtl = 0;
       this._rankedBarrierFailStart = -1;
       this._rankedGoalKey = null;
