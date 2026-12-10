@@ -153,31 +153,33 @@ function navFallbackMove(c,scale) {
   if(!(d>1e-6))return false;
   const s=Math.max(0,Math.min(1,scale)),m=c.memory,origSafePath=c.safePath;
   const ux=dx/d,uz=dz/d,py=c.actor.pos.y,dt=Number.isFinite(c.dt)?c.dt:1/60;
-  // Probe-safe sidestep first (p4fix F-2/R-L1, ext G4 cache separation):
+  nvNewPath(m,c,ux,uz);
+  if(m){m._nvDirX=ux;m._nvDirZ=uz;}
+  // RETREAT ticks down every tick, independent of the wet/dry split
+  // (Devin 4866365875: a water-adjacent 1.5m forward point used to freeze
+  // the latch forever) and outranks the sidestep (r8fix Low-2: the
+  // sustained reverse is the phase; a flank opening only takes over once
+  // the reverse is unverifiable). Unsafe reverse abandons the latch and
+  // falls through to re-evaluate this same tick instead of stopping latched.
+  if(m&&(m._nvRetreatT||0)>0){
+    m._nvRetreatT-=dt;
+    if(nvReverseSafe(c,origSafePath,ux,uz,py)){
+      c.move?.set(-ux*s,0,-uz*s);
+      if(m._nvRetreatT<=0)nvClearWatch(m,c);
+      if(!c.enemy&&!c.aimChanged&&typeof c.aimAt==='function')c.aimAt(_navPt,{height:.7});
+      return true;
+    }
+    m._nvRetreatT=0;m._nvAx=c.actor.pos.x;m._nvAz=c.actor.pos.z;m._nvPressT=0;
+  }
+  _fallbackPt.set(c.actor.pos.x+ux*1.5,py,c.actor.pos.z+uz*1.5);
+  const forwardWet=nearWater(c,_fallbackPt);
+  // Probe-safe sidestep (p4fix F-2/R-L1, ext G4 cache separation):
   // prefer a dry flank over walking the direction followNav rejected.
   const dryProbe=(typeof origSafePath==='function'&&c.brain?._nearWater)
     ?{safePath:(pt,maxDistance)=>origSafePath(pt,maxDistance)&&!nearWater(c,pt),key:'dry'}
     :null;
   if(dryProbe?strafe(c,_navPt,s,dryProbe):strafe(c,_navPt,s)){nvClearWatch(m,c);}
-  else{
-    nvNewPath(m,c,ux,uz);
-    if(m){m._nvDirX=ux;m._nvDirZ=uz;}
-    _fallbackPt.set(c.actor.pos.x+ux*1.5,py,c.actor.pos.z+uz*1.5);
-    const forwardWet=nearWater(c,_fallbackPt);
-    // RETREAT ticks down every tick, independent of the wet/dry split
-    // (Devin 4866365875: a water-adjacent 1.5m forward point used to freeze
-    // the latch forever). Unsafe reverse abandons the latch and falls
-    // through to re-evaluate this same tick instead of stopping latched.
-    if(m&&(m._nvRetreatT||0)>0){
-      m._nvRetreatT-=dt;
-      if(nvReverseSafe(c,origSafePath,ux,uz,py)){
-        c.move?.set(-ux*s,0,-uz*s);
-        if(m._nvRetreatT<=0)nvClearWatch(m,c);
-        if(!c.enemy&&!c.aimChanged&&typeof c.aimAt==='function')c.aimAt(_navPt,{height:.7});
-        return true;
-      }
-      m._nvRetreatT=0;m._nvAx=c.actor.pos.x;m._nvAz=c.actor.pos.z;m._nvPressT=0;
-    }
+  else
     if(forwardWet){
       if(m)m._nvPressT=0;
       if(nvReverseSafe(c,origSafePath,ux,uz,py))c.move?.set(-ux*s,0,-uz*s);else stop(c);
@@ -209,16 +211,34 @@ function navFallbackMove(c,scale) {
         }
       }
     }
-  }
   if(!c.enemy&&!c.aimChanged&&typeof c.aimAt==='function')c.aimAt(_navPt,{height:.7});
+  return true;
+}
+// r8fix (m1 Medium-1): RETREAT with no captured nav this tick. There is
+// no current direction to reverse along, so navFallbackMove cannot run;
+// the latch still owns the tick -- its clock ticks, movement is the
+// probe-verified reverse of the last pressed direction (or a stop) --
+// instead of falling through to the sighting chase with a frozen latch.
+function nvRetreatNoNav(c,scale) {
+  if(c.special!=='inkVac')return false;
+  const m=c.memory;
+  if(!m||!(m._nvRetreatT>0)||!c.actor?.pos)return false;
+  const s=Math.max(0,Math.min(1,scale));
+  m._nvRetreatT-=(Number.isFinite(c.dt)?c.dt:1/60);
+  if(m._nvDirX!==undefined&&nvReverseSafe(c,c.safePath,m._nvDirX,m._nvDirZ,c.actor.pos.y))c.move?.set(-m._nvDirX*s,0,-m._nvDirZ*s);
+  else stop(c);
+  if(m._nvRetreatT<=0)nvClearWatch(m,c);
   return true;
 }
 function roam(c,scale=1) {
   // RETREAT outranks every roam entry, sighting chase included (ext4
   // followNav case; ext5 HeyDeer 4866361820 sighting case): a short probe
-  // passing mid-retreat must not resume forward movement. Visible-enemy
-  // combat positioning (keepDistance) is outside roam and unchanged.
-  if((c.memory?._nvRetreatT||0)>0&&navFallbackMove(c,scale))return true;
+  // passing mid-retreat must not resume forward movement. With captured
+  // nav ~zero, navFallbackMove has no direction and returns false; the
+  // latch still owns the tick via nvRetreatNoNav instead of freezing
+  // while the chase advances (r8fix m1 Medium-1). The inkVac branch's
+  // keepDistance entries defer here too while the latch is active.
+  if((c.memory?._nvRetreatT||0)>0&&(navFallbackMove(c,scale)||nvRetreatNoNav(c,scale)))return true;
   const p=recentSighting(c,2.5);
   if(p&&Math.hypot(p.x-c.actor.pos.x,p.z-c.actor.pos.z)>2&&Math.abs(p.y-c.actor.pos.y)<=3&&c.moveToward?.(p,scale)){aim(c,p,.7);return true;}
   if(followNav(c,scale))return true;
@@ -660,7 +680,7 @@ export function driveRangedSpecial(c) {
       if(enemy){
         m.inkVacExhaleLost=0;
         if(c.distance<=32&&Math.abs(c.height)<=12&&aimed(c,.13)&&(s.t||0)>=20/60)it.fire=!s.fireHeld;
-        keepDistance(c,8,22);
+        if((m._nvRetreatT||0)>0)roam(c,.75);else keepDistance(c,8,22); // r8fix Low-1: RETREAT owns movement while latched
       }else{
         m.inkVacExhaleLost=(Number.isFinite(m.inkVacExhaleLost)?m.inkVacExhaleLost:0)+(Number.isFinite(c.dt)&&c.dt>0?c.dt:0);
         roam(c,.75);
@@ -684,7 +704,7 @@ export function driveRangedSpecial(c) {
       m.inkVacExhaleLost=0;
       const keepInhale=(!!enemy&&c.distance<=30&&Math.abs(c.height)<=10)||(!!flicker&&flickerDist<=30&&flickerHeight<=10);
       it.fire=keepInhale;
-      if(enemy)keepDistance(c,7,18);
+      if(enemy){if((m._nvRetreatT||0)>0)roam(c,.8);else keepDistance(c,7,18);}
       else if(flicker){if((m._nvRetreatT||0)>0)roam(c,.7);else if(!c.moveToward?.(flicker,.65)&&!strafe(c,flicker,.55))roam(c,.7);}
       else roam(c,.8);
     }
