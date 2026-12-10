@@ -213,6 +213,7 @@ function validateAndExtractAbbaCpu(abbaCpu, { baseReceipt, candReceipt, baseRaw 
     valid: false,
     metricUsed: 'deltaCpuAuxPct',
     cpuAuxDeltaPct: null,
+    recomputedCpuAuxDeltaPct: null,
     wallDeltaPct: null,
     thresholdPct,
     passed: null,
@@ -307,6 +308,41 @@ function validateAndExtractAbbaCpu(abbaCpu, { baseReceipt, candReceipt, baseRaw 
     }
   }
 
+  // Recompute the tick-weighted CPU delta from raw leg matches. The summary
+  // deltaCpuAuxPct alone is not admission evidence (it can be stale while the
+  // legs show a regression); receipts without sufficient raw leg evidence are
+  // unmeasured.
+  let recomputedCpuAuxDeltaPct = null;
+  if (Array.isArray(abba.legs) && abba.legs.length > 0) {
+    const weighted = { A: { w: 0, t: 0 }, B: { w: 0, t: 0 } };
+    let rawOk = true;
+    for (const leg of abba.legs) {
+      const side = leg?.side === 'A' || leg?.side === 'B' ? leg.side : null;
+      const legMatches = Array.isArray(leg?.matches) ? leg.matches : null;
+      if (!side || !legMatches || legMatches.length === 0 || legMatches.length !== Number(leg.totalMatches)) {
+        rawOk = false;
+        break;
+      }
+      for (const m of legMatches) {
+        const ticks = Number(m?.ticksRun);
+        const cpu = Number(m?.cpuAuxMsPerTick);
+        if (!(ticks > 0) || !Number.isFinite(cpu)) { rawOk = false; break; }
+        weighted[side].w += cpu * ticks;
+        weighted[side].t += ticks;
+      }
+      if (!rawOk) break;
+    }
+    if (rawOk && weighted.A.t > 0 && weighted.B.t > 0) {
+      const wA = weighted.A.w / weighted.A.t;
+      const wB = weighted.B.w / weighted.B.t;
+      recomputedCpuAuxDeltaPct = wA > 0 ? round2(((wB - wA) / wA) * 100) : null;
+    }
+    if (recomputedCpuAuxDeltaPct === null) {
+      audit.errors.push('missing_raw_leg_match_evidence');
+    }
+  }
+  audit.recomputedCpuAuxDeltaPct = recomputedCpuAuxDeltaPct;
+
   const declaredCohorts = new Set(['weak17', 'catalog', 'ranked']);
   if (declaredCohorts.has(baseCohort) && meta.cohort !== baseCohort) {
     audit.errors.push(`cohort_mismatch:${meta.cohort ?? 'missing'}!=${baseCohort}`);
@@ -359,7 +395,7 @@ function validateAndExtractAbbaCpu(abbaCpu, { baseReceipt, candReceipt, baseRaw 
 
   if (audit.errors.length === 0) {
     audit.valid = true;
-    audit.passed = cpuAuxDeltaPct <= thresholdPct;
+    audit.passed = recomputedCpuAuxDeltaPct !== null && recomputedCpuAuxDeltaPct <= thresholdPct;
   }
   return audit;
 }

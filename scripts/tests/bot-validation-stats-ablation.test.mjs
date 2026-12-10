@@ -228,6 +228,14 @@ function makeValidAbbaPayload({
     totalMatches: modes.length * 2,
     meanMsPerTick: 2.0,
     meanCpuAuxMsPerTick: 1.5,
+    // Producer-faithful raw matches: tick-weighted delta equals deltaCpuAuxPct.
+    matches: Array.from({ length: modes.length * 2 }, (_, j) => ({
+      id: `leg${i + 1}_m${j}`,
+      mode: modes[j % modes.length],
+      ticksRun: 100,
+      cpuAuxMsPerTick: side === 'A' ? 1 : 1 + deltaCpuAuxPct / 100,
+      msPerTick: 2,
+    })),
   }));
   const byMode = {};
   for (const m of modes) {
@@ -2187,4 +2195,38 @@ test('ext10 4869992740: holdout eligibility requires verified clean sweep receip
   const cleanCand = mkExt10Ranked({ deltaTurf: 80, deltaCells: 200, sha: 'cand-sha-002', metaExtra: holdoutMeta });
   const cleanReport = runCompare(base, cleanCand, { abbaCpu: validAbba, revisionVsRevisionWinRate: validWin, iterations: 200 });
   assert.equal(cleanReport.splitAudit.holdoutEligible, true, 'clean holdout sweeps remain eligible');
+});
+
+test('ext10 4869992734: ABBA admission recomputes the CPU delta from raw leg matches', () => {
+  const holdoutMeta = { split: 'holdout', seedNamespace: 'holdout-20261210' };
+  const base = mkExt10Ranked({ metaExtra: holdoutMeta });
+  const cand = mkExt10Ranked({ deltaTurf: 80, deltaCells: 200, metaExtra: holdoutMeta, sha: 'cand-sha-002' });
+  const validWin = makeValidRevisionWinRateReceipt({
+    baseSha: 'base-sha-001', candSha: 'cand-sha-002', modes: ['zones', 'tower', 'rainmaker', 'clams'],
+    pairsPerMode: 16, seedNamespace: 'holdout-direct-test', candWinAt: (_m, _p, flip) => flip === 0,
+  });
+
+  // Summary claims +0.5% (passing) but raw B-leg matches show +6% cpuAux.
+  const staleSummary = makeValidAbbaPayload({
+    baseSha: 'base-sha-001', candSha: 'cand-sha-002', deltaCpuAuxPct: 0.5, deltaPct: 0.5, cohort: 'ranked',
+  });
+  for (const leg of staleSummary.abba.legs) {
+    if (leg.side === 'B') for (const m of leg.matches) m.cpuAuxMsPerTick = 1.06;
+  }
+  const report = runCompare(base, cand, { abbaCpu: staleSummary, revisionVsRevisionWinRate: validWin, iterations: 200 });
+  assert.equal(report.abbaAudit.valid, true);
+  assert.ok(Math.abs(report.abbaAudit.recomputedCpuAuxDeltaPct - 6) < 0.01,
+    `recomputed delta must come from raw legs, got ${report.abbaAudit.recomputedCpuAuxDeltaPct}`);
+  assert.equal(report.abbaAudit.passed, false, 'stale summary must not pass the gate');
+  assert.ok(report.admission.failedGates.includes('independentAbbaCpu'));
+
+  // No raw leg match evidence -> unmeasured, never passed on the summary alone.
+  const bare = makeValidAbbaPayload({
+    baseSha: 'base-sha-001', candSha: 'cand-sha-002', deltaCpuAuxPct: 0.5, deltaPct: 0.5, cohort: 'ranked',
+  });
+  for (const leg of bare.abba.legs) delete leg.matches;
+  const bareReport = runCompare(base, cand, { abbaCpu: bare, revisionVsRevisionWinRate: validWin, iterations: 200 });
+  assert.equal(bareReport.abbaAudit.valid, false);
+  assert.ok(bareReport.abbaAudit.errors.includes('missing_raw_leg_match_evidence'));
+  assert.ok(bareReport.admission.unmeasuredGates.includes('independentAbbaCpu'));
 });
