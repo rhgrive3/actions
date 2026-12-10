@@ -10,6 +10,9 @@ const _profileCache = new WeakMap();
 const _solveOut = { speed: 0, pitch: 0 };
 const _p0 = { x: 0, y: 0, z: 0 };
 const _p1 = { x: 0, y: 0, z: 0 };
+const _zeroVel = Object.freeze({ x: 0, y: 0, z: 0 });
+const _velScratch = { x: 0, y: 0, z: 0, set(x, y, z) { this.x = x; this.y = y; this.z = z; return this; } };
+const _throwProxy = { aimYaw: 0, aimPitch: 0, vel: _zeroVel, s3: null, weapon: null };
 const _lobOut = { canLob: false, lobPitch: 0 };
 const _duelOut = { maxDist: 0, anchorHoldOnly: false };
 
@@ -635,27 +638,120 @@ export function canStringerFullChargeLob(G, actor, targetPos, profile, proposedP
   return false;
 }
 
+export function canCatalogLobAtPitch(G, actor, targetPos, profile, pitch) {
+  const lp = profile?.lobPhysics;
+  if (!lp || !G?.physics || !actor?.pos || !targetPos || !Number.isFinite(pitch)) return false;
+  const ax = actor.pos.x;
+  const az = actor.pos.z;
+  const dx = targetPos.x - ax;
+  const dz = targetPos.z - az;
+  const hd = Math.hypot(dx, dz);
+  if (hd < 1.0 || hd > profile.effectiveRange * 1.12) return false;
+  const invHd = 1 / hd;
+  const speed = resolveCatalogLobSpeed(lp, actor);
+  return testCatalogLob(G, ax, actor.pos.y + profile.muzzleY, az, dx * invHd, dz * invHd, hd, targetPos.y + 0.85, lp, pitch, speed);
+}
+
+export function cancelCoverBombSubReady(actor) {
+  const wr = actor?.weaponRunner;
+  if (!wr) return;
+  if (typeof wr.cancelPendingInput === 'function') {
+    wr.cancelPendingInput();
+  } else {
+    wr.s3SubReady = null;
+    wr.s3SubFromSquid = false;
+    wr.aimingSub = false;
+  }
+}
+
+export function cancelCoverBombHold(brain, actor, it) {
+  const active = brain?._coverBomb;
+  if (!active) return false;
+  // Never cancel an intentionally committed throw finishing its 1F useStartup.
+  if (active.phase === 'release') {
+    if (!actor?.weaponRunner?.s3SubReady?.pending) brain._coverBomb = null;
+    return false;
+  }
+  cancelCoverBombSubReady(actor || brain.a);
+  brain._coverBomb = null;
+  if (it) it.sub = false;
+  return true;
+}
+
+function validateCoverBombArc(G, actor, yaw, pitch, targetX, targetY, targetZ) {
+  if (!G?.physics || !actor?.pos || !Number.isFinite(yaw) || !Number.isFinite(pitch)) return false;
+  const ox = actor.pos.x;
+  const oy = actor.pos.y + 1.35;
+  const oz = actor.pos.z;
+  const dragKeep = 0.90;
+  const bombRadius = 0.25;
+  const landingCenterY = targetY + bombRadius + 0.02;
+
+  let vx = 0;
+  let vy0 = 0;
+  let vz = 0;
+  let g = 25;
+
+  if (typeof G.projectiles?.throwVelocity === 'function') {
+    _throwProxy.aimYaw = yaw;
+    _throwProxy.aimPitch = pitch;
+    _throwProxy.vel = actor.vel || _zeroVel;
+    _throwProxy.s3 = actor.s3 || null;
+    _throwProxy.weapon = actor.weapon || null;
+    const throwSpeed = Number.isFinite(G.projectiles.s3PreviewSubSpeed)
+      ? G.projectiles.s3PreviewSubSpeed
+      : (actor.s3 ? 67.2 : 13.5);
+    const outV = G.projectiles.throwVelocity(_throwProxy, throwSpeed, _velScratch) || _velScratch;
+    vx = outV.x * dragKeep;
+    vy0 = outV.y * dragKeep;
+    vz = outV.z * dragKeep;
+    g = Number.isFinite(G.projectiles.bombGravity) ? G.projectiles.bombGravity : (actor.s3 ? 57.6 : 25);
+  } else {
+    const effPitch = clamp(pitch + 0.28, -0.3, 1.1);
+    const cp = Math.cos(effPitch);
+    const sp = Math.sin(effPitch);
+    const speed = 13.5;
+    const avx = Number.isFinite(actor.vel?.x) ? actor.vel.x : 0;
+    const avz = Number.isFinite(actor.vel?.z) ? actor.vel.z : 0;
+    vx = (Math.sin(yaw) * cp * speed + avx * 0.4) * dragKeep;
+    vy0 = (sp * speed + 1.5) * dragKeep;
+    vz = (Math.cos(yaw) * cp * speed + avz * 0.4) * dragKeep;
+  }
+
+  const rad = vy0 * vy0 + 2 * g * (oy - landingCenterY);
+  if (rad < 0) return false;
+  const tLand = (vy0 + Math.sqrt(rad)) / g;
+  if (!(tLand > 0.1 && tLand < 3.0)) return false;
+
+  const landX = ox + vx * tLand;
+  const landZ = oz + vz * tLand;
+  if (Math.hypot(landX - targetX, landZ - targetZ) > 3.2) return false;
+
+  let px = ox;
+  let py = oy - bombRadius;
+  let pz = oz;
+  for (let s = 1; s <= 4; s++) {
+    const t = (tLand * s) * 0.25;
+    const nx = ox + vx * t;
+    const ny = (oy + vy0 * t - 0.5 * g * t * t) - bombRadius;
+    const nz = oz + vz * t;
+    _p0.x = px; _p0.y = py; _p0.z = pz;
+    _p1.x = nx; _p1.y = ny; _p1.z = nz;
+    if (!isBombSegmentClear(G, _p0, _p1)) return false;
+    px = nx; py = ny; pz = nz;
+  }
+  return true;
+}
+
 export function evaluateCoverBombTactic(brain, G, actor, snap, it, dt) {
   if (!brain || !actor?.pos || !snap || !it) return null;
   const stepDt = Number.isFinite(dt) && dt > 0 ? dt : (1 / 60);
-
-  const cancelSubReady = () => {
-    const wrCancel = actor.weaponRunner;
-    if (!wrCancel) return;
-    if (typeof wrCancel.cancelPendingInput === 'function') {
-      wrCancel.cancelPendingInput();
-    } else {
-      wrCancel.s3SubReady = null;
-      wrCancel.s3SubFromSquid = false;
-      wrCancel.aimingSub = false;
-    }
-  };
 
   // Continue an in-flight cover bomb hold/release until actual aim spring converges and throw completes.
   const active = brain._coverBomb;
   if (active) {
     if (actor.alive === false || actor.superJumpState || actor.climbing || it.special || !specialAllowsSub(actor)) {
-      if (active.phase === 'hold') cancelSubReady();
+      if (active.phase !== 'release') cancelCoverBombSubReady(actor);
       brain._coverBomb = null;
       it.sub = false;
       return null;
@@ -672,7 +768,7 @@ export function evaluateCoverBombTactic(brain, G, actor, snap, it, dt) {
     }
     active.holdT += stepDt;
     if (actor.grounded === false || active.holdT > 0.45) {
-      cancelSubReady();
+      cancelCoverBombSubReady(actor);
       brain._coverBomb = null;
       it.sub = false;
       return null;
@@ -683,6 +779,18 @@ export function evaluateCoverBombTactic(brain, G, actor, snap, it, dt) {
     const pitchOk = Math.abs(curPitch - active.pitch) <= 0.05;
     const subArmed = actor.weaponRunner ? Boolean(actor.weaponRunner.aimingSub) : true;
     if (yawOk && pitchOk && subArmed) {
+      // Re-validate release trajectory from live moved position, velocity, and converged aim before committing throw.
+      if (
+        Number.isFinite(active.targetX) &&
+        Number.isFinite(active.targetY) &&
+        Number.isFinite(active.targetZ) &&
+        !validateCoverBombArc(G, actor, curYaw, curPitch, active.targetX, active.targetY, active.targetZ)
+      ) {
+        cancelCoverBombSubReady(actor);
+        brain._coverBomb = null;
+        it.sub = false;
+        return null;
+      }
       it.sub = false;
       it.fire = false;
       brain.bombCd = 5.5;
@@ -728,64 +836,28 @@ export function evaluateCoverBombTactic(brain, G, actor, snap, it, dt) {
   const hd = Math.hypot(dx, dz);
   if (!(hd >= 5.0 && hd <= 17.0)) return null;
 
-  const invHd = 1 / hd;
-  const ux = dx * invHd;
-  const uz = dz * invHd;
-
-  // Match weapons.js:1095-1109 throwVelocity + conservative air-drag & 0.25m bomb radius margin
-  // so bombs never graze/bounce off tall wall lips (e.g. 3.2m walls).
-  const speed = 13.5;
-  const g = 25;
-  const y0 = ay + 1.35;
-  const dragKeep = 0.90;
-  const radiusMargin = 0.25;
+  const candYaw = Math.atan2(dx, dz);
 
   for (let c = 0; c < COVER_BOMB_CANDIDATE_PITCHES.length; c++) {
     const candPitch = COVER_BOMB_CANDIDATE_PITCHES[c];
-    const effPitch = clamp(candPitch + 0.28, -0.3, 1.1);
-    const vh = Math.cos(effPitch) * speed * dragKeep;
-    const vy0 = (Math.sin(effPitch) * speed + 1.5) * dragKeep;
-    // Stop at first contact of the bomb's lower surface with the landing plane.
-    // A small positive tolerance avoids counting the expected floor contact as a wall.
-    const landingCenterY = ly + radiusMargin + 0.02;
-    const rad = vy0 * vy0 + 2 * g * (y0 - landingCenterY);
-    if (rad < 0) continue;
-    const tLand = (vy0 + Math.sqrt(rad)) / g;
-    if (!(tLand > 0.1 && tLand < 3.0)) continue;
-
-    const landDist = vh * tLand;
-    if (Math.abs(landDist - hd) > 3.2) continue;
-
-    let px = ax;
-    let py = y0 - radiusMargin;
-    let pz = az;
-    let clear = true;
-    for (let s = 1; s <= 4; s++) {
-      const t = (tLand * s) * 0.25;
-      const nx = ax + ux * (vh * t);
-      const ny = (y0 + vy0 * t - 0.5 * g * t * t) - radiusMargin;
-      const nz = az + uz * (vh * t);
-      _p0.x = px; _p0.y = py; _p0.z = pz;
-      _p1.x = nx; _p1.y = ny; _p1.z = nz;
-      if (!isBombSegmentClear(G, _p0, _p1)) {
-        clear = false;
-        break;
-      }
-      px = nx; py = ny; pz = nz;
-    }
-
-    if (clear) {
+    if (validateCoverBombArc(G, actor, candYaw, candPitch, lx, ly, lz)) {
       it.sub = true;
       it.fire = false;
       // Hold aim via _coverBomb state machine instead of native 1-frame _bombAim/_releaseBomb,
-      // and consume bombCd only once actual aim converges and sub is released.
-      brain._coverBomb = {
-        yaw: Math.atan2(dx, dz),
-        pitch: candPitch,
-        holdT: 0,
-        releaseT: 0,
-        phase: 'aim',
-      };
+      // and consume bombCd only once actual aim converges and live release arc is verified.
+      let pool = brain._coverBombPool;
+      if (!pool) {
+        pool = brain._coverBombPool = { yaw: 0, pitch: 0, holdT: 0, releaseT: 0, phase: 'aim', targetX: 0, targetY: 0, targetZ: 0 };
+      }
+      pool.yaw = candYaw;
+      pool.pitch = candPitch;
+      pool.holdT = 0;
+      pool.releaseT = 0;
+      pool.phase = 'aim';
+      pool.targetX = lx;
+      pool.targetY = ly;
+      pool.targetZ = lz;
+      brain._coverBomb = pool;
       // throwVelocity adds +0.28 to actor.aimPitch itself; return the input angle.
       return candPitch;
     }

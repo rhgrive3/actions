@@ -925,6 +925,13 @@ export function installRankedBots(api = {}) {
       if (nativeTail && typeof oldTail === 'function') oldTail.apply(this, nativeTail);
       return result;
     }
+    const ridingTower = towerCombat && groundedTowerRider(actor, rowForGoal, engine, match.rankedWorld, goal.action === 'ride' ? point(goal.pos) : null);
+    const nativeJump = Boolean(nativeTail?.[6]?.jump ?? actor.intent?.jump);
+    const dodgedThisTick = !carrier && !ridingTower && nativeJump && Number.isFinite(this.dodgeCd) && Number.isFinite(savedDodgeCd) && this.dodgeCd > savedDodgeCd;
+    if (dodgedThisTick && nativeTail && typeof oldTail === 'function') {
+      oldTail.apply(this, nativeTail);
+      return result;
+    }
     // Native perception and reaction timing still run; restore steer progress
     // fields before steerRanked runs its own _steer(dt) so same-tick double
     // steering never reports stepDist === 0 or double-decays timers.
@@ -945,13 +952,6 @@ export function installRankedBots(api = {}) {
     this._wallHoldT = savedWallHoldT;
     this._terrainStrafeFlipCd = savedTerrainStrafeFlipCd;
     this._terrainFlipDecayTick = savedTerrainFlipDecayTick;
-    const ridingTower = towerCombat && groundedTowerRider(actor, rowForGoal, engine, match.rankedWorld, goal.action === 'ride' ? point(goal.pos) : null);
-    const nativeJump = Boolean(nativeTail?.[6]?.jump ?? actor.intent?.jump);
-    const dodgedThisTick = !carrier && !ridingTower && nativeJump && Number.isFinite(this.dodgeCd) && Number.isFinite(savedDodgeCd) && this.dodgeCd > savedDodgeCd;
-    if (dodgedThisTick && nativeTail && typeof oldTail === 'function') {
-      oldTail.apply(this, nativeTail);
-      return result;
-    }
     if (actor.intent) actor.intent.jump = false;
     botCoverResetSteerState(this);
     if (savedRankedPath && savedRankedPath === this._rankedPathRef) {

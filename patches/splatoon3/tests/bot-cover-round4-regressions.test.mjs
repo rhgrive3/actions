@@ -7,10 +7,11 @@ import {
   botCoverRankedDuelParams,
   botCoverTailFireGuard,
   botCoverResetSteerState,
+  botCoverUpdatePerception,
 } from '../runtime/bot-cover-combat.mjs';
 import { evaluateCoverPeek } from '../runtime/bot-cover-peek.mjs';
 import { evaluateElevationPosture, clampCombatMoveClearance, selectTacticalRetreatGoal } from '../runtime/bot-cover-terrain.mjs';
-import { deriveCombatBallistics, applyAntiJitterDamping, evaluateLobClearance, evaluateCoverBombTactic, computeRankedDuelMaxDist } from '../runtime/bot-cover-ballistics.mjs';
+import { deriveCombatBallistics, applyAntiJitterDamping, evaluateLobClearance, canCatalogLobAtPitch, evaluateCoverBombTactic, computeRankedDuelMaxDist } from '../runtime/bot-cover-ballistics.mjs';
 import { checkLiveMuzzleWallClip, updatePerceptionSnapshot, buildTrackedGhost } from '../runtime/bot-cover-perception.mjs';
 import { adaptBuildSource } from '../../../scripts/inkwave-source-composition.mjs';
 
@@ -1367,4 +1368,453 @@ test('R4-31: Stringer unified catalog lob search covers elevated cover continuat
   actor3.weaponRunner.charge = 1.0;
   const full3 = evaluateLobClearance(g3, actor3, snap3.pos, profile, snap3, 1, 0.178);
   assert.equal(full3.canLob, true, '72/72 full charge clears cover');
+});
+
+test('R4-32: Stringer releases cleanly during valid mid-charge-only lob window without overshooting into squid-cancel', () => {
+  const triStringer = {
+    id: 's3-stringer-normal',
+    kind: 'catalog',
+    sourceMainActor: 'WeaponStringerNormal',
+    range: 25,
+    projSpeed: 231,
+    catalogRecord: {
+      family: 'stringer',
+      sourceActor: 'WeaponStringerNormal',
+      matchmakingRange: 25,
+      parameters: {
+        spl__WeaponStringerParam: { ChargeParam: { ChargeFrameMinCharge: 8, ChargeFrameMidCharge: 30, ChargeFrameFullCharge: 72 } },
+        spl__BulletStringerParam: {
+          MoveParam: {
+            SpawnSpeed: 0,
+            SpawnSpeedMin: 1.5,
+            SpawnSpeedMid: 2.1,
+            SpawnSpeedMax: 3.85,
+            GoStraightToBrakeStateFrame: 3,
+            BrakeAirResist: 0.14,
+            BrakeGravity: 0.08,
+            FreeAirResist: 0.24,
+            FreeGravity: 0.16,
+            BrakeToFreeVelocityXZ: 0.2,
+            BrakeToFreeVelocityY: 0.2,
+          },
+        },
+      },
+    },
+  };
+  const profile = deriveCombatBallistics(triStringer);
+  const makeWallG = (wallZ, wallH) => ({
+    physics: {
+      los(a, b) {
+        if (Math.min(a.z, b.z) <= wallZ && Math.max(a.z, b.z) >= wallZ && Math.abs(b.z - a.z) > 1e-6) {
+          const t = (wallZ - a.z) / (b.z - a.z);
+          if (a.y + (b.y - a.y) * t <= wallH) return false;
+        }
+        return true;
+      },
+      segment(_a, _b, out) {
+        out.hit = true; out.dist = wallZ; out.block = 2; out.normal.set(0, 0, -1);
+        return out;
+      },
+    },
+  });
+
+  // 11m target behind 6m wall (h=1.12m): mid-charge clears cover, full-charge overshoots
+  const wallG = makeWallG(6.0, 1.12);
+  const actor = {
+    alive: true, grounded: true, groundTeam: 1, climbing: false, ground: { hit: true, grate: false },
+    pos: { x: 0, y: 0, z: 0 }, slot: 0, weapon: triStringer, weaponRunner: { charging: false, charge: 0 },
+  };
+  const snap = { hasTarget: true, visible: true, hidden: false, pos: { x: 0, y: 0, z: 11.0 }, muzzleClear: false, occluderBlock: 2, occluderDist: 6.0 };
+  const brain = { mode: 'fight', aimYaw: 0, aimPitch: 0.16, _coverTick: 0, _perception: snap };
+
+  let releasedAtFrame = -1;
+  let squidCancelled = false;
+  for (let f = 0; f <= 60; f++) {
+    brain._coverTick = f;
+    const it = { fire: true, sub: false, special: false, squid: false };
+    const aim = botCoverPostCombat(brain, wallG, actor, 1 / 60, makeVec(), it, 0, 0, 11.0, 25, false);
+    if (aim && Number.isFinite(aim.wantPitch)) {
+      brain.aimPitch += (aim.wantPitch - brain.aimPitch) * 0.45;
+    }
+    if (it.squid) { squidCancelled = true; break; }
+    if (!actor.weaponRunner.charging) {
+      if (it.fire) { actor.weaponRunner.charging = true; actor.weaponRunner.charge = 1 / 72; }
+    } else if (!it.fire) {
+      assert.equal(canCatalogLobAtPitch(wallG, actor, snap.pos, profile, brain.aimPitch), true, 'release frame live trajectory must clear cover');
+      releasedAtFrame = f;
+      break;
+    } else {
+      actor.weaponRunner.charge = Math.min(1, actor.weaponRunner.charge + 1 / 72);
+    }
+  }
+  assert.equal(squidCancelled, false, 'mid-charge-only Stringer lob must never overshoot into squid-cancel');
+  assert.ok(releasedAtFrame >= 30 && releasedAtFrame <= 45, `expected clean mid-charge release around 30..45F, got ${releasedAtFrame}`);
+
+  // Negative guards:
+  // (a) Unconverged aimPitch at 30F must hold fire
+  actor.weaponRunner = { charging: true, charge: 30 / 72 };
+  brain.aimPitch = 0.0;
+  brain._coverTick = 100;
+  const itHold = { fire: true, sub: false, special: false, squid: false };
+  botCoverPostCombat(brain, wallG, actor, 1 / 60, makeVec(), itHold, 0, 0, 11.0, 25, false);
+  assert.equal(itHold.fire, true, 'must hold charge while aimPitch is not converged');
+
+  // (b) Unoccluded Stringer (muzzleClear === true) must not be early-released
+  const openSnap = { hasTarget: true, visible: true, hidden: false, pos: { x: 0, y: 0, z: 13.0 }, muzzleClear: true, occluderBlock: -1, occluderDist: Infinity };
+  brain._perception = openSnap;
+  brain.aimPitch = 0.08;
+  brain._coverTick = 101;
+  const itOpen = { fire: true, sub: false, special: false, squid: false };
+  botCoverPostCombat(brain, wallG, actor, 1 / 60, makeVec(), itOpen, 0, 0.08, 13.0, 25, false);
+  assert.equal(itOpen.fire, true, 'unoccluded Stringer must keep normal distance-based charge');
+});
+
+test('R4-33: botCoverPostCombat adopts lower verified lobPitch, waits when curPitch is too high, and enforces cached lobPitch', () => {
+  const slosherWeapon = {
+    id: 'slosher',
+    kind: 'catalog',
+    sourceMainActor: 'WeaponSlosherStrong',
+    range: 14,
+    catalogRecord: {
+      family: 'slosher',
+      sourceActor: 'WeaponSlosherStrong',
+      matchmakingRange: 14,
+      parameters: {
+        UnitGroupParam: {
+          Unit: [{
+            SpawnSpeedGround: 1.22,
+            AddSpawnSpeedYRateByXZ: 0.1,
+            SpawnRotateXDegree: 0,
+            MoveParam: {
+              GoStraightToBrakeStateFrame: 2,
+              GoStraightStateEndMaxSpeed: 10,
+              BrakeToFreeStateFrame: 1,
+              BrakeAirResist: 0.10,
+              BrakeGravity: 0.04,
+              FreeAirResist: 0.12,
+              FreeGravity: 0.05,
+              BrakeToFreeVelocityXZ: 20,
+              BrakeToFreeVelocityY: 10,
+            },
+          }],
+        },
+      },
+    },
+  };
+  const wallG = {
+    physics: {
+      los(a, b) {
+        if (Math.min(a.z, b.z) <= 2.5 && Math.max(a.z, b.z) >= 2.5 && Math.abs(b.z - a.z) > 1e-6) {
+          const t = (2.5 - a.z) / (b.z - a.z);
+          if (a.y + (b.y - a.y) * t <= 1.5) return false;
+        }
+        return true;
+      },
+      segment(_a, _b, out) {
+        out.hit = true; out.dist = 2.5; out.block = 1; out.normal.set(0, 0, -1);
+        return out;
+      },
+    },
+  };
+  const actor = { alive: true, grounded: true, pos: { x: 0, y: 0, z: 0 }, slot: 0, weapon: slosherWeapon, weaponRunner: {} };
+  const snap = { hasTarget: true, visible: true, hidden: false, pos: { x: 0, y: 0, z: 10.0 }, muzzleClear: false, occluderBlock: 1, occluderDist: 2.5 };
+  const brain = { mode: 'fight', aimYaw: 0, aimPitch: 0.60, _coverTick: 0, _perception: snap };
+
+  // Proposed wantPitch=0.60 fails; verified lower candidate 0.45 succeeds -> must adopt 0.45 and hold fire while curPitch settles down
+  const itWait = { fire: true, sub: false, special: false, squid: false };
+  const aimWait = botCoverPostCombat(brain, wallG, actor, 1 / 60, makeVec(), itWait, 0, 0.60, 10.0, 14, false);
+  assert.ok(aimWait && Math.abs(aimWait.wantPitch - 0.45) < 1e-4, `must adopt lower verified lobPitch 0.45, got ${aimWait?.wantPitch}`);
+  assert.equal(itWait.fire, false, 'must hold fire while curPitch (0.60) is above verified lobPitch (0.45)');
+  assert.ok(brain._lobAimWaitT > 0);
+
+  // Cache-hit tick (tick=1, age<4) with elevated wantPitch=0.60 still enforces cached 0.45 and waits until curPitch settles
+  brain._coverTick = 1;
+  const itCache = { fire: true, sub: false, special: false, squid: false };
+  const aimCache = botCoverPostCombat(brain, wallG, actor, 1 / 60, makeVec(), itCache, 0, 0.60, 10.0, 14, false);
+  assert.ok(aimCache && Math.abs(aimCache.wantPitch - 0.45) < 1e-4, 'cached lobPitch must override higher wantPitch');
+  assert.equal(itCache.fire, false);
+
+  // Once aimPitch converges downward to 0.45, fire is permitted
+  brain.aimPitch = 0.45;
+  brain._coverTick = 4;
+  const itFire = { fire: true, sub: false, special: false, squid: false };
+  const aimFire = botCoverPostCombat(brain, wallG, actor, 1 / 60, makeVec(), itFire, 0, 0.60, 10.0, 14, false);
+  assert.ok(aimFire && Math.abs(aimFire.wantPitch - 0.45) < 1e-4);
+  assert.equal(itFire.fire, true, 'fire permitted once curPitch converges downward to verified lobPitch');
+  assert.equal(brain._lobAimWaitT, 0);
+});
+
+test('R4-34: uncommitted cover-bomb holds cancel s3SubReady on ranked reset, target loss, _footPaint, and aim-phase aborts while preserving confirmed release', () => {
+  const makeState = (phase = 'aim', pending = false) => {
+    let cancelCalls = 0;
+    const intent = { fire: false, sub: true, special: false, squid: false };
+    const actor = {
+      alive: true, grounded: true, climbing: false, ink: 100, pos: { x: 0, y: 0, z: 0 },
+      weapon: { id: 'shooter', sub: 'bomb', subInkCost: 70 },
+      intent,
+      weaponRunner: {
+        aimingSub: true,
+        s3SubReady: { age: 0.08, pending, minimum: 0.1 },
+        cancelPendingInput() {
+          cancelCalls++;
+          this.s3SubReady = null;
+          this.aimingSub = false;
+        },
+      },
+    };
+    const brain = {
+      a: actor, mode: 'fight', bombCd: 0, aimYaw: 0, aimPitch: 0, target: { alive: true, pos: { x: 0, y: 0, z: 10 } },
+      _coverTargetRef: null,
+      _coverBomb: { phase, yaw: 0, pitch: 0.48, holdT: 0.05, releaseT: 0, targetX: 0, targetY: 0, targetZ: 10 },
+      _perception: { hasTarget: true, visible: false, hidden: true, pos: { x: 0, y: 0, z: 10 }, lastSeenPos: { x: 0, y: 0, z: 10 }, lastSeenAge: 0.35 },
+    };
+    brain._coverTargetRef = brain.target;
+    return { actor, brain, intent, getCancelCalls: () => cancelCalls };
+  };
+
+  // 1. Ranked objective handoff (botCoverResetSteerState) cancels uncommitted 'aim' hold
+  const s1 = makeState('aim', false);
+  botCoverResetSteerState(s1.brain);
+  assert.equal(s1.getCancelCalls(), 1, 'botCoverResetSteerState must cancel s3SubReady on uncommitted aim hold');
+  assert.equal(s1.brain._coverBomb, null);
+  assert.equal(s1.actor.weaponRunner.s3SubReady, null);
+
+  // 2. Confirmed 'release' throw with pending=true must NOT be cancelled by reset or target loss
+  const s2 = makeState('release', true);
+  botCoverResetSteerState(s2.brain);
+  assert.equal(s2.getCancelCalls(), 0, 'confirmed release throw must not be cancelled');
+  assert.equal(s2.actor.weaponRunner.s3SubReady.pending, true);
+
+  // 3. Target loss in botCoverUpdatePerception cancels uncommitted 'aim' hold
+  const s3 = makeState('aim', false);
+  s3.brain._perception = null;
+  s3.brain.target = null;
+  botCoverUpdatePerception(s3.brain, { physics: { segment: (_a, _b, out) => { out.hit = false; return out; } } }, s3.actor, 1 / 60);
+  assert.equal(s3.getCancelCalls(), 1, 'target loss must cancel uncommitted cover bomb hold');
+  assert.equal(s3.brain._coverBomb, null);
+
+  // 4. _footPaint clobbering it.sub = false before _tail cancels uncommitted 'aim' hold in botCoverPreTailClearance
+  const s4 = makeState('aim', false);
+  s4.intent.sub = false;
+  botCoverPreTailClearance(s4.brain, { physics: {} }, s4.actor, 1 / 60, makeVec(), s4.intent);
+  assert.equal(s4.getCancelCalls(), 1, 'botCoverPreTailClearance must cancel uncommitted cover bomb when it.sub was cleared');
+  assert.equal(s4.brain._coverBomb, null);
+
+  // 5. Real 'aim'-phase abort on climbing/special in evaluateCoverBombTactic cancels s3SubReady
+  const s5 = makeState('aim', false);
+  s5.actor.climbing = true;
+  evaluateCoverBombTactic(s5.brain, { physics: {} }, s5.actor, s5.brain._perception, s5.intent, 1 / 60);
+  assert.equal(s5.getCancelCalls(), 1, 'climbing abort during phase=aim must cancel s3SubReady');
+  assert.equal(s5.brain._coverBomb, null);
+  assert.equal(s5.intent.sub, false);
+});
+
+test('R4-35: cover bomb re-validates live release position, velocity, and throwVelocity before committing throw', () => {
+  const gWall = {
+    physics: {
+      segment(a, b, out) {
+        const r = out || { normal: makeVec() };
+        if (Math.min(a.z, b.z) <= 5.0 && Math.max(a.z, b.z) >= 5.0 && Math.abs(b.z - a.z) > 1e-6) {
+          const t = (5.0 - a.z) / (b.z - a.z);
+          if (a.y + (b.y - a.y) * t <= 2.2) {
+            r.hit = true; r.dist = 5.0; r.block = 3; r.normal.set(0, 0, -1);
+            return r;
+          }
+        }
+        r.hit = false; r.dist = Infinity; r.block = -1; r.normal.set(0, 0, 0);
+        return r;
+      },
+    },
+  };
+  const makeBombCase = () => {
+    let cancelCalls = 0;
+    const actor = {
+      alive: true, grounded: true, ink: 100, pos: { x: 0, y: 0, z: 0 }, vel: { x: 0, y: 0, z: 0 },
+      weapon: { id: 'shooter', sub: 'bomb', subInkCost: 70 },
+      weaponRunner: {
+        aimingSub: false, s3SubReady: null,
+        cancelPendingInput() { cancelCalls++; this.s3SubReady = null; this.aimingSub = false; },
+      },
+    };
+    const brain = {
+      mode: 'fight', bombCd: 0, aimYaw: 0, aimPitch: 0,
+      _perception: { hasTarget: true, visible: false, hidden: true, pos: { x: 0, y: 0, z: 10 }, lastSeenPos: { x: 0, y: 0, z: 10 }, lastSeenAge: 0.35, muzzleClear: false, occluderBlock: 3 },
+    };
+    const it = { fire: false, sub: false, special: false, squid: false };
+    return { actor, brain, it, getCancelCalls: () => cancelCalls };
+  };
+
+  // Case A: Position shift closer to wall before release -> release arc clips wall -> abort & refund bombCd
+  const cA = makeBombCase();
+  const pA = evaluateCoverBombTactic(cA.brain, gWall, cA.actor, cA.brain._perception, cA.it, 1 / 60);
+  assert.ok(Number.isFinite(pA) && cA.brain._coverBomb?.phase === 'aim');
+  cA.actor.pos.z = 4.2; // moved right up against the 2.2m wall at z=5
+  cA.actor.weaponRunner.aimingSub = true;
+  cA.actor.weaponRunner.s3SubReady = { age: 0.1, pending: false };
+  cA.brain.aimYaw = cA.brain._coverBomb.yaw;
+  cA.brain.aimPitch = cA.brain._coverBomb.pitch;
+  evaluateCoverBombTactic(cA.brain, gWall, cA.actor, cA.brain._perception, cA.it, 1 / 60);
+  assert.equal(cA.getCancelCalls(), 1, 'moved-behind-wall release must cancel s3SubReady');
+  assert.equal(cA.brain._coverBomb, null);
+  assert.equal(cA.brain.bombCd, 0, 'aborted release must not consume bombCd');
+
+  // Case B: High lateral velocity at release -> landing shifts >3.2m off target -> abort & refund bombCd
+  const cB = makeBombCase();
+  const pB = evaluateCoverBombTactic(cB.brain, gWall, cB.actor, cB.brain._perception, cB.it, 1 / 60);
+  assert.ok(Number.isFinite(pB) && cB.brain._coverBomb?.phase === 'aim');
+  cB.actor.vel.x = 12; // lateral throw drift
+  cB.actor.weaponRunner.aimingSub = true;
+  cB.actor.weaponRunner.s3SubReady = { age: 0.1, pending: false };
+  cB.brain.aimYaw = cB.brain._coverBomb.yaw;
+  cB.brain.aimPitch = cB.brain._coverBomb.pitch;
+  evaluateCoverBombTactic(cB.brain, gWall, cB.actor, cB.brain._perception, cB.it, 1 / 60);
+  assert.equal(cB.getCancelCalls(), 1, 'velocity-shifted off-target release must cancel s3SubReady');
+  assert.equal(cB.brain._coverBomb, null);
+  assert.equal(cB.brain.bombCd, 0);
+});
+
+test('R4-36: rankedUpdate preserves adopted native movement/cooldown progress on dodgedThisTick while restoring before steerRanked on non-dodge ticks', async () => {
+  const { installRankedBots } = await import('../runtime/ranked/bots.mjs');
+  let steerCalls = 0;
+  let observedBeforeSteer = null;
+  let doDodge = true;
+  const actor = {
+    slot: 0, team: 0, alive: true, grounded: true, hp: 70, ink: 100,
+    pos: { x: 0, y: 0, z: 0 },
+    weapon: { kind: 'shooter', range: 12 },
+    weaponRunner: {},
+    intent: { move: makeVec(0, 0, 0), fire: false, sub: false, special: false, squid: false, jump: false, throw: false },
+  };
+  const G = {
+    PLAYER: { hp: 100, inkMax: 100 },
+    match: {
+      ranked: {
+        mode: 'zones',
+        frame: { actors: [{ id: '0:0', team: 0, alive: true, pos: [0, 0, 0] }], inputs: {} },
+        rule: { state: {}, botGoal: () => ({ action: 'paint', pos: [0, 0, 15] }) },
+      },
+    },
+  };
+  function MockBrain() {
+    this.a = actor;
+    this.mode = 'fight';
+    this.dodgeCd = 0;
+    this.jumpCd = 0.50;
+    this._lastStepX = 1.0;
+    this._lastStepZ = 2.0;
+    this.noProg = 0.15;
+    this._wallEscapeT = 0.30;
+    this._wallHoldT = 0.25;
+    this._terrainStrafeFlipCd = 0.20;
+    this._terrainFlipDecayTick = 9;
+  }
+  MockBrain.prototype.update = function (dt) {
+    this._lastStepX = 1.5;
+    this._lastStepZ = 2.5;
+    this.noProg = 0;
+    this._wallEscapeT = 0.25;
+    this._wallHoldT = 0.20;
+    this._terrainStrafeFlipCd = 0.15;
+    this._terrainFlipDecayTick = 10;
+    this.jumpCd = 0.35;
+    if (doDodge) {
+      this.dodgeCd = 2.0;
+      actor.intent.jump = true;
+    } else {
+      actor.intent.jump = false;
+    }
+    this._tail(dt, makeVec(0.8, 0, 0.6), 0, 0, 10, true, actor.intent);
+  };
+  MockBrain.prototype._steer = function () {
+    steerCalls++;
+    observedBeforeSteer = {
+      wallEscapeT: this._wallEscapeT,
+      wallHoldT: this._wallHoldT,
+      flipCd: this._terrainStrafeFlipCd,
+      flipTick: this._terrainFlipDecayTick,
+      jumpCd: this.jumpCd,
+    };
+    const v = makeVec(0, 0, 1); v.lengthSq = () => v.x*v.x + v.y*v.y + v.z*v.z; return v;
+  };
+  MockBrain.prototype._tail = function () {};
+  const uninstall = installRankedBots({ G, BotBrain: MockBrain });
+  try {
+    // Tick 1: dodgedThisTick early return preserves adopted native progress & cooldowns
+    const brain = new MockBrain();
+    brain.update(0.05);
+    assert.equal(steerCalls, 0, 'dodgedThisTick must skip steerRanked');
+    assert.equal(brain._lastStepX, 1.5);
+    assert.equal(brain._lastStepZ, 2.5);
+    assert.equal(brain.noProg, 0);
+    assert.equal(brain._wallEscapeT, 0.25);
+    assert.equal(brain._wallHoldT, 0.20);
+    assert.equal(brain._terrainStrafeFlipCd, 0.15);
+    assert.equal(brain._terrainFlipDecayTick, 10);
+    assert.equal(brain.jumpCd, 0.35);
+
+    // Tick 2: non-dodge tick restores pre-native state before steerRanked (no double decay)
+    doDodge = false;
+    brain._wallEscapeT = 0.30;
+    brain._wallHoldT = 0.25;
+    brain._terrainStrafeFlipCd = 0.20;
+    brain._terrainFlipDecayTick = 9;
+    brain.jumpCd = 0.50;
+    brain.update(0.05);
+    assert.equal(steerCalls, 1);
+    assert.equal(observedBeforeSteer.wallEscapeT, 0.30);
+    assert.equal(observedBeforeSteer.wallHoldT, 0.25);
+    assert.equal(observedBeforeSteer.flipCd, 0.20);
+    assert.equal(observedBeforeSteer.flipTick, 9);
+    assert.ok(Math.abs(observedBeforeSteer.jumpCd - 0.45) < 1e-6);
+  } finally {
+    uninstall();
+  }
+});
+
+test('R4-37: open unlaunched Brella canopy stays protected during PEEK_OUT and SHOOT re-peek while preserving intentional release and launched suppression', () => {
+  const G = {
+    physics: {
+      los: () => true,
+      segment: (_a, _b, out) => { out.hit = false; out.dist = Infinity; return out; },
+    },
+    level: {
+      blocks: [{ solid: true, center: { x: 0, y: 1.0, z: 2.0 }, half: { x: 0.8, y: 1.0, z: 0.3 }, axes: [{ x: 1, y: 0, z: 0 }, { x: 0, y: 1, z: 0 }, { x: 0, y: 0, z: 1 }], aabbMax: { x: 0.8, y: 2.0, z: 2.3 } }],
+      groundHeight: () => 0,
+    },
+  };
+  const actor = { alive: true, grounded: true, hp: 100, ink: 80, pos: { x: 0, y: 0, z: 0 }, weaponRunner: {} };
+  const profile = { family: 'brella', isChargeWeapon: false, isLobCapable: false, effectiveRange: 11 };
+  const snap = { hasTarget: true, visible: true, hidden: false, pos: { x: 0, y: 0, z: 8 }, muzzleClear: false, occluderBlock: 0, occluderDist: 2.0 };
+  const brain = { mode: 'fight' };
+
+  // 1. OPEN -> PEEK_OUT tick 1 & tick 2 with open unlaunched canopy
+  const it1 = { fire: true, sub: false, squid: false };
+  evaluateCoverPeek(brain, G, actor, 1 / 60, makeVec(), it1, snap, profile, { brellaCanopyOpen: true });
+  assert.equal(brain._coverState.state, 'PEEK_OUT');
+  assert.equal(it1.fire, true);
+
+  const it2 = { fire: true, sub: false, squid: false };
+  evaluateCoverPeek(brain, G, actor, 1 / 60, makeVec(), it2, snap, profile, { brellaCanopyOpen: true });
+  assert.equal(brain._coverState.state, 'PEEK_OUT');
+  assert.equal(it2.fire, true, 'PEEK_OUT must keep open unlaunched Brella canopy raised');
+  assert.equal(brain._coverState.suppressFire, false);
+
+  // 2. SHOOT with shotBlocked must keep open unlaunched Brella canopy raised
+  brain._coverState.state = 'SHOOT';
+  brain._coverState.stateT = 0.05;
+  const itShoot = { fire: true, sub: false, squid: false };
+  evaluateCoverPeek(brain, G, actor, 1 / 60, makeVec(), itShoot, snap, profile, { brellaCanopyOpen: true });
+  assert.equal(itShoot.fire, true, 'SHOOT re-peek must keep open unlaunched Brella canopy raised');
+  assert.equal(brain._coverState.suppressFire, false);
+
+  // 3. Weapon-intentional release (it.fire === false) must remain false
+  const itRel = { fire: false, sub: false, squid: false };
+  evaluateCoverPeek(brain, G, actor, 1 / 60, makeVec(), itRel, snap, profile, { brellaCanopyOpen: true });
+  assert.equal(itRel.fire, false, 'must never force it.fire=true when weapon intentionally released');
+
+  // 4. Launched/closed Brella (brellaCanopyOpen: false) is suppressed normally in PEEK_OUT
+  const itClosed = { fire: true, sub: false, squid: false };
+  evaluateCoverPeek(brain, G, actor, 1 / 60, makeVec(), itClosed, snap, profile, { brellaCanopyOpen: false });
+  assert.equal(itClosed.fire, false, 'launched/closed Brella must still be wall-clip suppressed');
+  assert.equal(brain._coverState.suppressFire, true);
 });

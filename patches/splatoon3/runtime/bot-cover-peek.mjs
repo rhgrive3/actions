@@ -659,7 +659,7 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
       if (it && chargeProtected) {
         // Keep holding charge while stepping out so full charge is never released into wall
         it.fire = true;
-      } else if (it && !canLob && !isLobOrBrawl) {
+      } else if (it && !canLob && !isLobOrBrawl && !brellaCanopyProtected) {
         it.fire = false;
         st.suppressFire = true;
       }
@@ -703,7 +703,7 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
         resetToOpen(st);
       }
     } else if (shotBlocked || (needPeekOut && isLobOrBrawl)) {
-      if (shotBlocked && it && !chargeProtected) {
+      if (shotBlocked && it && !chargeProtected && !brellaCanopyProtected) {
         it.fire = false;
         st.suppressFire = true;
       }

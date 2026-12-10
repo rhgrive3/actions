@@ -17,6 +17,8 @@ import {
   deriveCombatBallistics,
   evaluateLobClearance,
   canStringerFullChargeLob,
+  canCatalogLobAtPitch,
+  cancelCoverBombHold,
   evaluateCoverBombTactic,
   applyAntiJitterDamping,
   computeRankedDuelMaxDist,
@@ -57,7 +59,7 @@ export function botCoverResetSteerState(brain) {
   brain._terrainHoldHighGround = false;
   brain._terrainLipClipT = 0;
   brain._terrainAnchorY = NaN;
-  brain._coverBomb = null;
+  cancelCoverBombHold(brain, brain.a, brain.a?.intent);
   brain._lobAimWaitT = 0;
 }
 
@@ -77,6 +79,7 @@ export function botCoverUpdatePerception(brain, G, actor, dt) {
   // Native perception and tail own the difficulty-dependent reaction timer.
   if (brain._coverTargetRef !== brain.target) {
     resetCoverPeekState(brain);
+    cancelCoverBombHold(brain, actor, actor?.intent);
     brain._terrainHoldHighGround = false;
     brain._coverTargetRef = brain.target;
   }
@@ -106,6 +109,7 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
   if (!snap || !snap.hasTarget || !snap.pos) {
     brain._terrainHoldHighGround = false;
     resetCoverPeekState(brain);
+    cancelCoverBombHold(brain, actor, it);
     return null;
   }
 
@@ -133,12 +137,12 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
     const lobRes = evaluateLobClearance(G, actor, snap.pos, profile, snap, brain._coverTick | 0, outPitch);
     snap.canLobOverCover = Boolean(lobRes?.canLob);
     if (lobRes?.canLob && snap.muzzleClear === false && Number.isFinite(lobRes.lobPitch) && brain.mode === 'fight' && !brain._footPaint) {
-      if (lobRes.lobPitch > outPitch + 1e-4) {
+      if (Math.abs(lobRes.lobPitch - outPitch) > 1e-4) {
         outPitch = lobRes.lobPitch;
         aimModified = true;
       }
       const curPitch = Number.isFinite(brain.aimPitch) ? brain.aimPitch : (Number.isFinite(actor.aimPitch) ? actor.aimPitch : outPitch);
-      if (lobRes.lobPitch > 0.01 && curPitch < lobRes.lobPitch - 0.06 && (brain._lobAimWaitT ?? 0) < 0.25) {
+      if (Math.abs(curPitch - lobRes.lobPitch) > 0.06 && (brain._lobAimWaitT ?? 0) < 0.25) {
         brain._lobAimWaitT = (brain._lobAimWaitT || 0) + stepDtCombat;
         if (actor.weaponRunner?.charging) it.fire = true;
         else it.fire = false;
@@ -242,6 +246,38 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
     } else {
       it.fire = false;
     }
+  } else if (
+    enBallistics &&
+    profile?.lobPhysics?.isStringer &&
+    !isPreChargeHide &&
+    snap.muzzleClear === false &&
+    snap.canLobOverCover &&
+    brain.mode === 'fight' &&
+    !brain._footPaint &&
+    actor.weaponRunner?.charging &&
+    it.fire
+  ) {
+    const lp = profile.lobPhysics;
+    const wr = actor.weaponRunner;
+    const curFrames = Number.isFinite(wr.charge) ? Math.max(0, Math.min(1, wr.charge)) * lp.chargeFullF : 0;
+    if (lp.spawnSpeedMid !== null && lp.chargeMidF < lp.chargeFullF && curFrames >= lp.chargeMidF - 1e-6 && curFrames < lp.chargeFullF - 1e-4) {
+      const curPitch = Number.isFinite(brain.aimPitch) ? brain.aimPitch : (Number.isFinite(actor.aimPitch) ? actor.aimPitch : outPitch);
+      const curYaw = Number.isFinite(brain.aimYaw) ? brain.aimYaw : (Number.isFinite(actor.aimYaw) ? actor.aimYaw : outYaw);
+      let dYaw = outYaw - curYaw;
+      while (dYaw > Math.PI) dYaw -= Math.PI * 2;
+      while (dYaw < -Math.PI) dYaw += Math.PI * 2;
+      if (
+        Math.abs(curPitch - outPitch) <= 0.06 &&
+        Math.abs(dYaw) <= 0.14 &&
+        !canStringerFullChargeLob(G, actor, snap.pos, profile, outPitch) &&
+        canCatalogLobAtPitch(G, actor, snap.pos, profile, curPitch)
+      ) {
+        it.fire = false;
+        it.squid = false;
+        brain._lobChargeHoldT = 0;
+        brain._lobAimWaitT = 0;
+      }
+    }
   } else if (!actor.weaponRunner?.charging || isPreChargeHide) {
     brain._lobChargeHoldT = 0;
   }
@@ -264,6 +300,9 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
 
 export function botCoverPreTailClearance(brain, G, actor, dt, move, it, explicitTowerRider = false) {
   if (!brain || !G || !actor || !move || !it) return;
+  if (brain._coverBomb && brain._coverBomb.phase !== 'release' && !it.sub) {
+    cancelCoverBombHold(brain, actor, it);
+  }
   const isTowerRider = resolveTowerRider(G, actor, brain, explicitTowerRider);
   if (isEnabled('terrain')) {
     const tick = brain._coverTick | 0;
