@@ -34,7 +34,10 @@ const SUB_DEFAULT_COSTS = Object.freeze({
   pointSensor: 45,
 });
 
-const COVER_BOMB_CANDIDATE_PITCHES = Object.freeze([0.25, 0.48]);
+const COVER_BOMB_CANDIDATE_PITCHES = Object.freeze([0.25, 0.48, 0.72, 0.92]);
+const S3_BOMB_FLY_AIR_RESIST = 0.05866;
+const S3_BOMB_GRAVITY = 57.6;
+const COVER_BOMB_STEP_DT = 1 / 60;
 const MIN_FLIP_DWELL_SEC = 0.70;
 const SHARP_REVERSAL_COS = -0.3420201433256687; // cos(110 deg)
 
@@ -638,7 +641,7 @@ export function canStringerFullChargeLob(G, actor, targetPos, profile, proposedP
   return false;
 }
 
-export function canCatalogLobAtPitch(G, actor, targetPos, profile, pitch) {
+export function canCatalogLobAtPitch(G, actor, targetPos, profile, pitch, yawOverride) {
   const lp = profile?.lobPhysics;
   if (!lp || !G?.physics || !actor?.pos || !targetPos || !Number.isFinite(pitch)) return false;
   const ax = actor.pos.x;
@@ -647,9 +650,18 @@ export function canCatalogLobAtPitch(G, actor, targetPos, profile, pitch) {
   const dz = targetPos.z - az;
   const hd = Math.hypot(dx, dz);
   if (hd < 1.0 || hd > profile.effectiveRange * 1.12) return false;
-  const invHd = 1 / hd;
+  let ux;
+  let uz;
+  if (Number.isFinite(yawOverride)) {
+    ux = Math.sin(yawOverride);
+    uz = Math.cos(yawOverride);
+  } else {
+    const invHd = 1 / hd;
+    ux = dx * invHd;
+    uz = dz * invHd;
+  }
   const speed = resolveCatalogLobSpeed(lp, actor);
-  return testCatalogLob(G, ax, actor.pos.y + profile.muzzleY, az, dx * invHd, dz * invHd, hd, targetPos.y + 0.85, lp, pitch, speed);
+  return testCatalogLob(G, ax, actor.pos.y + profile.muzzleY, az, ux, uz, hd, targetPos.y + 0.85, lp, pitch, speed);
 }
 
 export function cancelCoverBombSubReady(actor) {
@@ -664,15 +676,25 @@ export function cancelCoverBombSubReady(actor) {
   }
 }
 
-export function cancelCoverBombHold(brain, actor, it) {
+export function cancelCoverBombHold(brain, actor, it, forceCancelRelease = false) {
   const active = brain?._coverBomb;
   if (!active) return false;
-  // Never cancel an intentionally committed throw finishing its 1F useStartup.
+  const targetActor = actor || brain.a;
+  // Normally preserve an intentionally committed throw finishing its 1F useStartup,
+  // unless caller (e.g. ranked objective steering handoff) is about to overwrite aim.
   if (active.phase === 'release') {
-    if (!actor?.weaponRunner?.s3SubReady?.pending) brain._coverBomb = null;
-    return false;
+    if (!forceCancelRelease) {
+      if (!targetActor?.weaponRunner?.s3SubReady?.pending) brain._coverBomb = null;
+      return false;
+    }
+    const hadUnfiredSub = Boolean(targetActor?.weaponRunner?.s3SubReady);
+    cancelCoverBombSubReady(targetActor);
+    if (hadUnfiredSub && (brain.bombCd || 0) > 0) brain.bombCd = 0;
+    brain._coverBomb = null;
+    if (it) it.sub = false;
+    return true;
   }
-  cancelCoverBombSubReady(actor || brain.a);
+  cancelCoverBombSubReady(targetActor);
   brain._coverBomb = null;
   if (it) it.sub = false;
   return true;
@@ -683,14 +705,14 @@ function validateCoverBombArc(G, actor, yaw, pitch, targetX, targetY, targetZ) {
   const ox = actor.pos.x;
   const oy = actor.pos.y + 1.35;
   const oz = actor.pos.z;
-  const dragKeep = 0.90;
   const bombRadius = 0.25;
   const landingCenterY = targetY + bombRadius + 0.02;
 
   let vx = 0;
-  let vy0 = 0;
+  let vy = 0;
   let vz = 0;
   let g = 25;
+  let airResist = 0;
 
   if (typeof G.projectiles?.throwVelocity === 'function') {
     _throwProxy.aimYaw = yaw;
@@ -698,15 +720,29 @@ function validateCoverBombArc(G, actor, yaw, pitch, targetX, targetY, targetZ) {
     _throwProxy.vel = actor.vel || _zeroVel;
     _throwProxy.s3 = actor.s3 || null;
     _throwProxy.weapon = actor.weapon || null;
+    const subThrowScale = Number.isFinite(actor.s3?.modifiers?.subThrowScale) ? actor.s3.modifiers.subThrowScale : 1;
     const throwSpeed = Number.isFinite(G.projectiles.s3PreviewSubSpeed)
       ? G.projectiles.s3PreviewSubSpeed
-      : (actor.s3 ? 67.2 : 13.5);
+      : (actor.s3 ? 67.2 * subThrowScale : 13.5);
     const outV = G.projectiles.throwVelocity(_throwProxy, throwSpeed, _velScratch) || _velScratch;
-    vx = outV.x * dragKeep;
-    vy0 = outV.y * dragKeep;
-    vz = outV.z * dragKeep;
-    g = Number.isFinite(G.projectiles.bombGravity) ? G.projectiles.bombGravity : (actor.s3 ? 57.6 : 25);
+    const initSpeed = Math.hypot(outV.x, outV.y, outV.z);
+    const isS3Flight = Boolean(actor.s3) || initSpeed > 25;
+    if (isS3Flight) {
+      // Match kitBombStep() / predictKitSub() per-60Hz-frame horizontal air drag and S3 flight gravity.
+      vx = outV.x;
+      vy = outV.y;
+      vz = outV.z;
+      g = Number.isFinite(G.projectiles.bombGravity) ? G.projectiles.bombGravity : S3_BOMB_GRAVITY;
+      airResist = S3_BOMB_FLY_AIR_RESIST;
+    } else {
+      const dragKeep = 0.90;
+      vx = outV.x * dragKeep;
+      vy = outV.y * dragKeep;
+      vz = outV.z * dragKeep;
+      g = Number.isFinite(G.projectiles.bombGravity) ? G.projectiles.bombGravity : 25;
+    }
   } else {
+    const dragKeep = 0.90;
     const effPitch = clamp(pitch + 0.28, -0.3, 1.1);
     const cp = Math.cos(effPitch);
     const sp = Math.sin(effPitch);
@@ -714,13 +750,51 @@ function validateCoverBombArc(G, actor, yaw, pitch, targetX, targetY, targetZ) {
     const avx = Number.isFinite(actor.vel?.x) ? actor.vel.x : 0;
     const avz = Number.isFinite(actor.vel?.z) ? actor.vel.z : 0;
     vx = (Math.sin(yaw) * cp * speed + avx * 0.4) * dragKeep;
-    vy0 = (sp * speed + 1.5) * dragKeep;
+    vy = (sp * speed + 1.5) * dragKeep;
     vz = (Math.cos(yaw) * cp * speed + avz * 0.4) * dragKeep;
   }
 
-  const rad = vy0 * vy0 + 2 * g * (oy - landingCenterY);
+  if (airResist > 0) {
+    const keep = 1 - airResist;
+    let px = ox;
+    let py = oy;
+    let pz = oz;
+    let segX = ox;
+    let segY = oy - bombRadius;
+    let segZ = oz;
+    for (let f = 1; f <= 180; f++) {
+      vx *= keep;
+      vz *= keep;
+      vy -= g * COVER_BOMB_STEP_DT;
+      const nx = px + vx * COVER_BOMB_STEP_DT;
+      const ny = py + vy * COVER_BOMB_STEP_DT;
+      const nz = pz + vz * COVER_BOMB_STEP_DT;
+      if (vy < 0 && ny <= landingCenterY) {
+        const denom = py - ny;
+        const frac = denom > 1e-6 ? clamp((py - landingCenterY) / denom, 0, 1) : 1;
+        const lx = px + (nx - px) * frac;
+        const lz = pz + (nz - pz) * frac;
+        const tLand = (f - 1 + frac) * COVER_BOMB_STEP_DT;
+        if (!(tLand > 0.1 && tLand < 3.0)) return false;
+        if (Math.hypot(lx - targetX, lz - targetZ) > 3.2) return false;
+        _p0.x = segX; _p0.y = segY; _p0.z = segZ;
+        _p1.x = lx; _p1.y = landingCenterY - bombRadius; _p1.z = lz;
+        return isBombSegmentClear(G, _p0, _p1);
+      }
+      if ((f & 3) === 0) {
+        _p0.x = segX; _p0.y = segY; _p0.z = segZ;
+        _p1.x = nx; _p1.y = ny - bombRadius; _p1.z = nz;
+        if (!isBombSegmentClear(G, _p0, _p1)) return false;
+        segX = nx; segY = ny - bombRadius; segZ = nz;
+      }
+      px = nx; py = ny; pz = nz;
+    }
+    return false;
+  }
+
+  const rad = vy * vy + 2 * g * (oy - landingCenterY);
   if (rad < 0) return false;
-  const tLand = (vy0 + Math.sqrt(rad)) / g;
+  const tLand = (vy + Math.sqrt(rad)) / g;
   if (!(tLand > 0.1 && tLand < 3.0)) return false;
 
   const landX = ox + vx * tLand;
@@ -733,7 +807,7 @@ function validateCoverBombArc(G, actor, yaw, pitch, targetX, targetY, targetZ) {
   for (let s = 1; s <= 4; s++) {
     const t = (tLand * s) * 0.25;
     const nx = ox + vx * t;
-    const ny = (oy + vy0 * t - 0.5 * g * t * t) - bombRadius;
+    const ny = (oy + vy * t - 0.5 * g * t * t) - bombRadius;
     const nz = oz + vz * t;
     _p0.x = px; _p0.y = py; _p0.z = pz;
     _p1.x = nx; _p1.y = ny; _p1.z = nz;

@@ -59,7 +59,7 @@ export function botCoverResetSteerState(brain) {
   brain._terrainHoldHighGround = false;
   brain._terrainLipClipT = 0;
   brain._terrainAnchorY = NaN;
-  cancelCoverBombHold(brain, brain.a, brain.a?.intent);
+  cancelCoverBombHold(brain, brain.a, brain.a?.intent, true);
   brain._lobAimWaitT = 0;
 }
 
@@ -270,7 +270,7 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
         Math.abs(curPitch - outPitch) <= 0.06 &&
         Math.abs(dYaw) <= 0.14 &&
         !canStringerFullChargeLob(G, actor, snap.pos, profile, outPitch) &&
-        canCatalogLobAtPitch(G, actor, snap.pos, profile, curPitch)
+        canCatalogLobAtPitch(G, actor, snap.pos, profile, curPitch, curYaw)
       ) {
         it.fire = false;
         it.squid = false;

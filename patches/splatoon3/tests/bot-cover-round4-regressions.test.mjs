@@ -10,6 +10,7 @@ import {
   botCoverUpdatePerception,
 } from '../runtime/bot-cover-combat.mjs';
 import { evaluateCoverPeek } from '../runtime/bot-cover-peek.mjs';
+import { fidelityThrowVelocity } from '../runtime/sub-special-fidelity.mjs';
 import { evaluateElevationPosture, clampCombatMoveClearance, selectTacticalRetreatGoal } from '../runtime/bot-cover-terrain.mjs';
 import { deriveCombatBallistics, applyAntiJitterDamping, evaluateLobClearance, canCatalogLobAtPitch, evaluateCoverBombTactic, computeRankedDuelMaxDist } from '../runtime/bot-cover-ballistics.mjs';
 import { checkLiveMuzzleWallClip, updatePerceptionSnapshot, buildTrackedGhost } from '../runtime/bot-cover-perception.mjs';
@@ -1579,10 +1580,11 @@ test('R4-34: uncommitted cover-bomb holds cancel s3SubReady on ranked reset, tar
   assert.equal(s1.brain._coverBomb, null);
   assert.equal(s1.actor.weaponRunner.s3SubReady, null);
 
-  // 2. Confirmed 'release' throw with pending=true must NOT be cancelled by reset or target loss
+  // 2. Confirmed 'release' throw with pending=true must NOT be cancelled by same-tick botCoverPreTailClearance
   const s2 = makeState('release', true);
-  botCoverResetSteerState(s2.brain);
-  assert.equal(s2.getCancelCalls(), 0, 'confirmed release throw must not be cancelled');
+  s2.intent.sub = false;
+  botCoverPreTailClearance(s2.brain, { physics: {} }, s2.actor, 1 / 60, makeVec(), s2.intent);
+  assert.equal(s2.getCancelCalls(), 0, 'confirmed release throw must not be cancelled during normal duel tick');
   assert.equal(s2.actor.weaponRunner.s3SubReady.pending, true);
 
   // 3. Target loss in botCoverUpdatePerception cancels uncommitted 'aim' hold
@@ -1817,4 +1819,147 @@ test('R4-37: open unlaunched Brella canopy stays protected during PEEK_OUT and S
   evaluateCoverPeek(brain, G, actor, 1 / 60, makeVec(), itClosed, snap, profile, { brellaCanopyOpen: false });
   assert.equal(itClosed.fire, false, 'launched/closed Brella must still be wall-clip suppressed');
   assert.equal(brain._coverState.suppressFire, true);
+});
+
+test('R4-38: production S3 fidelityThrowVelocity cover bomb uses per-frame air drag so 5-17m cover throws succeed and re-validate', () => {
+  const gS3 = {
+    projectiles: {
+      throwVelocity(actorProxy, speed, out) {
+        return fidelityThrowVelocity(actorProxy, 'bomb', out, speed);
+      },
+    },
+    physics: {
+      segment(a, b) {
+        // Low solid wall at z=6.0, height 2.2m (clears over top on lobbed bomb arc)
+        if (Math.min(a.z, b.z) <= 6.0 && Math.max(a.z, b.z) >= 6.0 && Math.abs(b.z - a.z) > 1e-6) {
+          const t = (6.0 - a.z) / (b.z - a.z);
+          if (a.y + (b.y - a.y) * t <= 2.2) return { hit: true, dist: 1 };
+        }
+        return { hit: false, dist: Infinity };
+      },
+    },
+  };
+
+  for (const dist of [8.5, 11.5, 16.0]) {
+    const actor = {
+      alive: true, grounded: true, ink: 100,
+      pos: { x: 0, y: 0, z: 0 }, vel: { x: 0, y: 0, z: 0 },
+      aimYaw: 0, aimPitch: 0,
+      s3: { modifiers: { subThrowScale: 1 } },
+      weapon: { sub: 'bomb', subInkCost: 70 },
+      weaponRunner: { rolling: false, streaming: false, aimingSub: false, catalogState: {} },
+    };
+    const brain = { mode: 'fight', bombCd: 0, aimYaw: 0, aimPitch: 0 };
+    const snap = {
+      hidden: true,
+      lastSeenPos: { x: 0, y: 0, z: dist },
+      lastSeenAge: 0.4,
+      muzzleClear: false,
+      occluderBlock: 1,
+    };
+    const it = { fire: false, sub: false, special: false, squid: false };
+
+    const initPitch = evaluateCoverBombTactic(brain, gS3, actor, snap, it, 1 / 60);
+    assert.ok(Number.isFinite(initPitch), `S3 cover bomb must initiate at dist=${dist}m`);
+    assert.equal(it.sub, true);
+    assert.equal(brain._coverBomb.phase, 'aim');
+
+    // Converge aim and arm sub -> must pass release-time re-validation and release
+    brain.aimYaw = brain._coverBomb.yaw;
+    brain.aimPitch = initPitch;
+    actor.weaponRunner.aimingSub = true;
+    const relPitch = evaluateCoverBombTactic(brain, gS3, actor, snap, it, 1 / 60);
+    assert.ok(Number.isFinite(relPitch), `S3 cover bomb must release after re-validation at dist=${dist}m`);
+    assert.equal(it.sub, false);
+    assert.equal(brain._coverBomb.phase, 'release');
+    assert.equal(brain.bombCd, 5.5);
+  }
+});
+
+test('R4-39: mid-charge-only Stringer checks actual firing curYaw clearance before releasing near adjacent tall wall', () => {
+  const stringerWeapon = {
+    id: 's3-stringer-normal',
+    kind: 'catalog',
+    sourceMainActor: 'WeaponStringerNormal',
+    range: 25,
+    projSpeed: 231,
+    catalogRecord: {
+      family: 'stringer',
+      sourceActor: 'WeaponStringerNormal',
+      matchmakingRange: 25,
+      parameters: {
+        spl__WeaponStringerParam: { ChargeParam: { ChargeFrameMinCharge: 8, ChargeFrameMidCharge: 30, ChargeFrameFullCharge: 60 } },
+        spl__BulletStringerParam: {
+          MoveParam: {
+            SpawnSpeed: 0,
+            SpawnSpeedMin: 1.5,
+            SpawnSpeedMid: 2.1,
+            SpawnSpeedMax: 3.85,
+            GoStraightToBrakeStateFrame: 3,
+            BrakeAirResist: 0.14,
+            BrakeGravity: 0.08,
+            FreeAirResist: 0.24,
+            FreeGravity: 0.16,
+            BrakeToFreeVelocityXZ: 0.2,
+            BrakeToFreeVelocityY: 0.2,
+          },
+        },
+      },
+    },
+  };
+  const profile = deriveCombatBallistics(stringerWeapon);
+  // Wall at z=6.0: low (h=1.9m) on straight line (x <= 0.35), tall (h=6.0m) on side (x > 0.35),
+  // plus ceiling at z=6.0 (y >= 3.1m) so full-charge cannot lob while mid-charge along x=0 can.
+  const gEdge = {
+    physics: {
+      los(a, b) {
+        if (Math.min(a.z, b.z) <= 6.0 && Math.max(a.z, b.z) >= 6.0 && Math.abs(b.z - a.z) > 1e-6) {
+          const t = (6.0 - a.z) / (b.z - a.z);
+          const xAt = a.x + (b.x - a.x) * t;
+          const yAt = a.y + (b.y - a.y) * t;
+          if (xAt > 0.35 && yAt <= 6.0) return false;
+          if (yAt <= 1.9 || yAt >= 3.1) return false;
+        }
+        return true;
+      },
+    },
+  };
+  const actor = {
+    alive: true, grounded: true, pos: { x: 0, y: 0, z: 0 }, slot: 0,
+    weapon: stringerWeapon,
+    weaponRunner: { charging: true, charge: 0.5 },
+  };
+  const targetPos = { x: 0, y: 0, z: 10.5 };
+  // Along straight line (yaw=0), mid-charge pitch 0.24 clears the low wall; along curYaw=0.10 (xAt ~ 0.6m > 0.35), it hits the tall adjacent wall.
+  assert.equal(canCatalogLobAtPitch(gEdge, actor, targetPos, profile, 0.20, 0), true, 'straight-line yaw=0 should clear low wall');
+  assert.equal(canCatalogLobAtPitch(gEdge, actor, targetPos, profile, 0.20, 0.10), false, 'offset curYaw=0.10 must be blocked by adjacent tall wall');
+});
+
+test('R4-40: botCoverResetSteerState cancels uncommitted release-phase cover bomb s3SubReady before steerRanked overwrites aim', () => {
+  let cancelCalls = 0;
+  const actor = {
+    alive: true, grounded: true, ink: 100,
+    pos: { x: 0, y: 0, z: 0 },
+    intent: { fire: false, sub: false, special: false, squid: false },
+    weaponRunner: {
+      aimingSub: true,
+      s3SubReady: { age: 0.15, pending: false, minimum: 0.1 },
+      cancelPendingInput() {
+        cancelCalls++;
+        this.s3SubReady = null;
+        this.aimingSub = false;
+      },
+    },
+  };
+  const brain = {
+    a: actor,
+    bombCd: 5.5,
+    _coverBomb: { phase: 'release', yaw: 0.1, pitch: 0.48, holdT: 0.12, releaseT: 0, targetX: 0, targetY: 0, targetZ: 12 },
+  };
+
+  botCoverResetSteerState(brain);
+  assert.equal(cancelCalls, 1, 'ranked handoff must cancel s3SubReady even during release phase before steerRanked overwrites aim');
+  assert.equal(actor.weaponRunner.s3SubReady, null);
+  assert.equal(brain._coverBomb, null);
+  assert.equal(brain.bombCd, 0, 'unfired release-phase abort must refund bombCd');
 });
