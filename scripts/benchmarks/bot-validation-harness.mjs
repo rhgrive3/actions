@@ -1110,6 +1110,7 @@ function buildMeta(opts, totalWallSec, seedNamespace = null, extra = {}) {
     ...extra.sourceIdentity,
     harnessSha256: createHash('sha256').update(fs.readFileSync(__filename)).digest('hex'),
     harnessBundleSha256: computeHarnessBundleSha256(),
+    freshEnginePerMatch: true,
     nodeVersion: process.version,
     platform: `${process.platform}-${process.arch}`,
     cpuCount: os.cpus().length,
