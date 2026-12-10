@@ -23,17 +23,13 @@ export function adaptBotCoverCombat(rel, code, replaceOnce) {
     '    this._coverPerceiveSeq = ((this._coverPerceiveSeq | 0) + 1) | 0;\n    this.react -= 0.2;\n  }\n',
     'bot cover perceive sequence counter'
   );
-  code = replaceOnce(
-    code,
-    '    if (this.target && this.seeTimer > 1 + 1e-9) { this.lastSeenPos.copy(this.target.pos); this.hasLastSeen = true; this._lastSeenForm = this.target.form; }\n',
-    '    if (this.target && this.seeTimer > 1 + 1e-9) {\n' +
-    '      if (!Number.isInteger(this._coverPerceiveSeq) || this._coverPerceiveSeq !== this._coverLastSyncedPerceiveSeq || this._coverLastSyncedTarget !== this.target) {\n' +
-    '        this.lastSeenPos.copy(this.target.pos); this.hasLastSeen = true; this._lastSeenForm = this.target.form;\n' +
-    '        this._coverLastSyncedPerceiveSeq = this._coverPerceiveSeq; this._coverLastSyncedTarget = this.target;\n' +
-    '      }\n' +
-    '    }\n',
-    'bot cover perceive-gated lastSeenPos sync'
-  );
+  // 1b. The lastSeenPos sync itself is intentionally left ungated: #2099's
+  // settled spec copies target pos/form EVERY tick while seeTimer > 1 (the
+  // latest perception tick confirmed line of sight) and never reads the
+  // live target at seeTimer <= 1. G2's perceive-tick-only snapshot was
+  // reverted in #2099; do not re-impose it here. (The cover runtime's own
+  // perception snapshot still freezes between perceives via the
+  // _coverPerceiveSeq counter above — bot-cover-perception.mjs.)
 
   // 1. Update zero-leak perception snapshot + per-frame react decay right after lastSeenPos sync
   code = replaceOnce(
