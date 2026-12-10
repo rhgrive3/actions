@@ -129,10 +129,24 @@ function isSegmentClear(G, a, b) {
   return true;
 }
 
+// Segment producers (stock physics.segment and the integrated
+// weapons-collision / native sweep wrappers) write hits through the full
+// Vector3 mutator surface -- copy().addScaledVector(), multiplyScalar() --
+// on out.point/out.normal, so this zero-import scratch must offer the same
+// methods or the integrated segment throws `out.point.copy is not a function`.
+function _segVec(x, y, z) {
+  return {
+    x, y, z,
+    set(nx, ny, nz) { this.x = nx; this.y = ny; this.z = nz; return this; },
+    copy(v) { this.x = v.x; this.y = v.y; this.z = v.z; return this; },
+    addScaledVector(v, s) { this.x += v.x * s; this.y += v.y * s; this.z += v.z * s; return this; },
+    multiplyScalar(s) { this.x *= s; this.y *= s; this.z *= s; return this; },
+  };
+}
 const _bombSegScratch = {
   hit: false, dist: Infinity, block: -1,
-  normal: { x: 0, y: 1, z: 0, set(nx, ny, nz) { this.x = nx; this.y = ny; this.z = nz; return this; } },
-  point: { x: 0, y: 0, z: 0, set(nx, ny, nz) { this.x = nx; this.y = ny; this.z = nz; return this; } },
+  normal: _segVec(0, 1, 0),
+  point: _segVec(0, 0, 0),
 };
 function isBombSegmentClear(G, a, b) {
   const phys = G?.physics;
