@@ -122,7 +122,7 @@ test('R2-5 & R2-7: high-ground ledge-drop clamp respects anti-jitter dwellT, and
         // Knee ray hits guardrail, chest ray is clear
         if (origin.y < 4.5) {
           out.hit = true;
-          out.normal = { x: 0, y: 0, z: -1 };
+          if (out.normal?.set) out.normal.set(0, 0, -1); else out.normal = { x: 0, y: 0, z: -1 };
           return out;
         }
         out.hit = false;

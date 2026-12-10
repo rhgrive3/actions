@@ -313,7 +313,7 @@ function testParabolicLob(G, ax, muzzleY, az, ux, uz, hd, targetY, speed, grav, 
 
   // Verify the arc actually reaches near targetY at horizontal distance hd
   const endY = muzzleY + vy0 * totalT - 0.5 * grav * totalT * totalT;
-  if (endY < targetY - 1.2 || endY > targetY + 2.2) return false;
+  if (!Number.isFinite(endY) || !Number.isFinite(targetY) || endY < targetY - 1.2 || endY > targetY + 2.2) return false;
 
   // 4-segment parabolic integration against world collision
   let px = ax;
@@ -361,7 +361,11 @@ export function evaluateLobClearance(G, actor, targetPos, profile, snap, nowTick
   _lobOut.canLob = false;
   _lobOut.lobPitch = 0;
 
-  if (!profile?.isLobCapable || !actor?.pos || !targetPos || snap?.muzzleClear === true) {
+  if (
+    !profile?.isLobCapable || !actor?.pos || !targetPos || snap?.muzzleClear === true ||
+    !Number.isFinite(actor.pos.x) || !Number.isFinite(actor.pos.y) || !Number.isFinite(actor.pos.z) ||
+    !Number.isFinite(targetPos.x) || !Number.isFinite(targetPos.y) || !Number.isFinite(targetPos.z)
+  ) {
     return _lobOut;
   }
 

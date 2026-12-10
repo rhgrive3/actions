@@ -735,6 +735,7 @@ test('R4-A3.1: Snipewriter/tap-shot (!charging && !streaming && it.fire) hits ta
   assert.equal(swIt.fire, false, 'Snipewriter loaded round (!charging && !streaming) must be blocked by wall-clip guard');
 
   const fakeCode = [
+    '    if (!a.alive) { it.move.set(0, 0, 0); it.fire = it.squid = it.sub = it.jump = it.special = false; this.path = null; this.target = null; this.hasLastSeen = false; this._wasDead = true; this.mvMag = 0; return; }',
     '    else if (!this.target) this.hasLastSeen = false;',
     '        _wctx.enemyVisible = enemyVisible;',
     '        const _weakAim = botWeakWeaponCombat(this, G, a, dt, move, _wctx);',
@@ -4152,13 +4153,19 @@ test('R33-C1: clampCombatMoveClearance sustains wall-slide after 2 low-lip jumps
 
 test('R33-C2: selectPeekEdge failure clears stale st.hasPeek so HIDE -> PEEK_OUT falls back to OPEN instead of rejected wet edge', () => {
   const actor = makeActor({ pos: { x: 0, y: 0, z: 0 }, grounded: true, hp: 100, ink: 100, lastDamage: 0.1, groundTeam: 1 });
-  const block = { minX: -1.2, maxX: 1.2, minY: 0, maxY: 2.0, minZ: 1.5, maxZ: 2.5 };
+  const block = {
+    solid: true, grate: false, rail: false,
+    center: { x: 0, y: 1.0, z: 2.0 }, half: { x: 1.2, y: 1.0, z: 0.5 },
+    axes: [{ x: 1, y: 0, z: 0 }, { x: 0, y: 1, z: 0 }, { x: 0, y: 0, z: 1 }],
+    aabbMin: { x: -1.2, y: 0, z: 1.5 }, aabbMax: { x: 1.2, y: 2.0, z: 2.5 },
+  };
+  let wetCalls = 0;
   const G = {
     level: {
       blocks: [block],
       groundHeight: () => 0,
       fallDeathY: -10,
-      queryBlocks: (_x, _z, _r, out) => { out.push(0); return out; },
+      queryBlocks: (_x0, _z0, _x1, _z1, out) => { out.length = 0; out.push(0); return out; },
     },
     physics: {
       los: () => true,
@@ -4166,7 +4173,7 @@ test('R33-C2: selectPeekEdge failure clears stale st.hasPeek so HIDE -> PEEK_OUT
       bodyFits: () => true,
     },
   };
-  const brain = { a: actor, mode: 'fight', _wet: () => true };
+  const brain = { a: actor, mode: 'fight', _wet: () => { wetCalls++; return true; } };
   const snap = { hasTarget: true, visible: false, hidden: true, muzzleClear: false, occluderBlock: 0, pos: { x: 0, y: 0, z: 10 }, lastSeenPos: { x: 0, y: 0, z: 10 } };
   const profile = deriveCombatBallistics(actor.weapon);
 
@@ -4182,6 +4189,7 @@ test('R33-C2: selectPeekEdge failure clears stale st.hasPeek so HIDE -> PEEK_OUT
   // Damage tick in HIDE: selectPeekEdge fails (wet edges) and MUST clear stale hasPeek=false
   const move1 = makeMove(0, 0, 0);
   evaluateCoverPeek(brain, G, actor, 1 / 60, move1, { fire: false, squid: false }, snap, profile, { brain });
+  assert.ok(wetCalls > 0, 'selectPeekEdge must actually invoke brain._wet on valid OBB edges');
   assert.equal(brain._coverState.hasPeek, false, 'failed selectPeekEdge must clear stale hasPeek');
 
   // Advance past exitHide: must fall back to OPEN instead of steering to stale (-1.72, 1.2)
@@ -5055,4 +5063,237 @@ test('R46-D1: _terrainLowBiasSide and _terrainLowProbeT invalidate cleanly on ta
   const m3 = makeMove(0, 0, 0);
   evaluateElevationPosture(brain2, G, actor, snapVis, m3, 10, 12, 1 / 60, false);
   assert.ok(m3.x < -0.5, `Re-entering low-ground after 1-tick occlusion must re-probe immediately (got ${m3.x})`);
+});
+
+test('R48-A1: towerApproachPath re-verifies graph non-negativity across in-place edge edits', () => {
+  const nodes = [
+    { id: 0, x: 0, y: 0, z: 0, nb: [{ to: 1, cost: 1 }, { to: 2, cost: 1 }] },
+    { id: 1, x: 2.0, y: 0, z: 0, nb: [{ to: 0, cost: 1 }] },
+    { id: 2, x: -2.0, y: 0, z: 0, nb: [{ to: 0, cost: 1 }] },
+  ];
+  const nav = {
+    nodes, validIds: [0, 1, 2], cells: [], valid: true,
+    withPathMemo(fn, thisArg, ...args) { return fn.apply(thisArg, args); },
+    nearest: () => 0, path: (s, g) => [s, g],
+  };
+  const actor = {
+    nid: 1, team: 0, slot: 0, alive: true, grounded: true, ink: 100, hp: 100,
+    pos: makeMove(3, 0, 0), vel: makeMove(0, 0, 0), aimPoint: makeMove(0, 0, 0),
+    aimYaw: 0, aimPitch: 0, yaw: 0,
+    weapon: { id: 'splattershot', family: 'shooter', range: 12 },
+    intent: { move: makeMove(0, 0, 0), fire: false, squid: false, sub: false, jump: false, special: false },
+  };
+  const engine = {
+    mode: 'tower',
+    stage: { tower: { halfSize: 1.4 } },
+    frame: { actors: [{ id: '1', team: 0, slot: 0, pos: [3, 0, 0], alive: true, grounded: true }], inputs: {} },
+    rule: { state: { position: [0, 0.5, 0] }, botGoal: () => ({ action: 'ride', pos: [0, 0.5, 0] }) },
+  };
+  const G = { nav, match: { ranked: engine, playing: () => true }, level: { groundHeight: () => 0 }, physics: { segment: () => ({ hit: false }), los: () => true } };
+  class FakeBrain {
+    constructor() { this.a = actor; this.mode = 'paint'; this.repath = 0; this.path = null; this.pi = 0; this.goal = null; this.bestD = Infinity; this.noProg = 0; this.jumpCd = 0; this.bombCd = 0; this.seeTimer = 0; this.target = null; this.aimYaw = 0; this.aimPitch = 0; }
+    update(dt) { this._tail(dt, makeMove(0, 0, 0), 0, 0, 6, false); }
+    _tail() {}
+    _steer() { return makeMove(0, 0, 0); }
+    _pathTo() { return false; }
+  }
+  installRankedBots({ G, BotBrain: FakeBrain, PLAYER: { jumpVel: 8.4, grav: 26, hp: 100, inkMax: 100 } });
+  const brain = new FakeBrain();
+  brain.update(1 / 60);
+  assert.equal(brain.goal, 1);
+  nodes[0].nb[1].cost = -50;
+  brain.repath = 0;
+  brain._rankedGoalKey = null;
+  brain.update(1 / 60);
+  assert.equal(brain.goal, 2, 'in-place negative edge edit must not be pruned by stale cache');
+});
+
+test('R48-A2: botCoverTailFireGuard reuses same-tick botCoverPostCombat live wall-clip check when aim is unchanged', () => {
+  let losCalls = 0;
+  let segCalls = 0;
+  const G = {
+    physics: {
+      los() { losCalls++; return true; },
+      segment(_a, _b, out) { segCalls++; if (out) { out.hit = false; out.dist = Infinity; out.block = -1; } return out; },
+    },
+    level: { groundHeight: () => 0, blocks: [] },
+    PLAYER: { hp: 100, inkMax: 100 },
+  };
+  const actor = {
+    slot: 1, team: 0, alive: true, grounded: true, hp: 100, ink: 100,
+    pos: makeMove(0, 0, 0), vel: makeMove(0, 0, 0), aimYaw: 0, aimPitch: 0, yaw: 0, form: 'human',
+    character: { getMuzzle(out) { out.set(0.2, 0.92, 0.35); return true; }, aimReady: () => 1 },
+    weapon: { id: 'splattershot', family: 'shooter', range: 12 },
+    weaponRunner: { charging: false, streaming: false },
+    intent: { move: makeMove(0, 0, 0), fire: true, squid: false, sub: false, jump: false, special: false },
+  };
+  const enemy = { pos: makeMove(0, 0, 8), vel: makeMove(0, 0, 0), alive: true, team: 1, form: 'human' };
+  const brain = { a: actor, target: enemy, seeTimer: 1.2, hasLastSeen: true, lastSeenPos: makeMove(0, 0, 8), mode: 'fight', aimYaw: 0, aimPitch: 0, t: 1.0 };
+  botCoverUpdatePerception(brain, G, actor, 1 / 60);
+  losCalls = 0;
+  segCalls = 0;
+  botCoverUpdatePerception(brain, G, actor, 1 / 60);
+  actor.intent.fire = true;
+  botCoverPostCombat(brain, G, actor, 1 / 60, actor.intent.move, actor.intent, 0, 0, 8, 12, false);
+  botCoverTailFireGuard(brain, G, actor, actor.intent, 8, 1 / 60);
+  assert.equal(losCalls, 1, 'same-tick unchanged aim must not repeat getActorMuzzlePos LOS');
+  assert.equal(segCalls, 1, 'same-tick unchanged aim must not repeat segment wall-clip ray');
+});
+
+test('R48-A3: evaluateLobClearance fails closed on NaN vertical coordinates without poisoning _lobCache', () => {
+  const profile = deriveCombatBallistics({ id: 'slosher', family: 'slosher', range: 14, projSpeed: 18, grav: 28 });
+  const actor = { slot: 0, pos: { x: 0, y: 0, z: 0 }, grounded: true };
+  const snap = { muzzleClear: false, _lastTarget: { id: 'e1' } };
+  const G = { physics: { los: () => true } };
+  const r1 = evaluateLobClearance(G, actor, { x: 0, y: NaN, z: 8 }, profile, snap, 4);
+  const r2 = evaluateLobClearance(G, actor, { x: 0, y: NaN, z: 8 }, profile, snap, 5);
+  assert.equal(r1.canLob, false);
+  assert.equal(r2.canLob, false);
+});
+
+test('R48-A4: _terrainHoldReleaseCd decays out of combat and clears on target switch', () => {
+  const G = {
+    physics: { los: () => true, segment(_a, _b, out) { if (out) { out.hit = false; out.dist = Infinity; out.block = -1; } return out; } },
+    level: { groundHeight: () => 0, blocks: [] },
+    PLAYER: { hp: 100, inkMax: 100 },
+  };
+  const actor = makeActor({ slot: 0, team: 0, pos: { x: 0, y: 3, z: 0 } });
+  const brain = { a: actor, target: null, hasLastSeen: false, mode: 'paint', _coverTargetRef: null, _terrainHoldReleaseCd: 1.0 };
+  for (let i = 0; i < 60; i++) botCoverUpdatePerception(brain, G, actor, 1 / 60);
+  assert.ok(brain._terrainHoldReleaseCd <= 0.01, `expected _terrainHoldReleaseCd to decay out of combat, got ${brain._terrainHoldReleaseCd}`);
+});
+
+test('R48-B1: rankedUpdate !steered fallback preserves speculative jump and cancelled charge state', () => {
+  const actor = makeActor({
+    id: 1, slot: 0, team: 0, groundTeam: 2,
+    pos: { x: 0, y: 0, z: 0 },
+    weapon: { id: 's3-stringer-normal', family: 'stringer', range: 18 },
+    weaponRunner: { charging: true, streaming: false, charge: 0.8 },
+  });
+  actor.intent.move = makeMove(0, 0, 1);
+  actor.aimPoint = makeMove(0, 0, 10);
+  const G = {
+    level: { groundHeight: () => 0, blocks: [] },
+    physics: {
+      los: () => true,
+      segment: (_a, _b, out) => {
+        out.hit = true; out.dist = 2.0; out.block = 1;
+        if (out.normal?.set) out.normal.set(0, 0, -1);
+        if (out.point?.set) out.point.set(0, 0.92, 2.0);
+        return out;
+      },
+    },
+    match: {
+      playing: () => true,
+      ranked: {
+        mode: 'zones',
+        frame: { actors: [], inputs: {} },
+        rule: { state: {}, botGoal: () => ({ action: 'paint', pos: null }) },
+      },
+    },
+  };
+  let sawNeedJump = false;
+  let sawIntentJump = false;
+  class FakeBrain {
+    constructor(a) {
+      this.a = a; this.mode = 'fight'; this.path = null; this.pi = 0; this.repath = 0; this.mvMag = 1;
+      this.jumpCd = 0; this.bombCd = 0; this._chargeHoldWallT = 0.44; this._coverTick = 10;
+      this._perception = { hasTarget: true, visible: true, hidden: false, muzzleClear: false, canLobOverCover: false, pos: makeMove(0, 0, 10), lastSeenPos: makeMove(0, 0, 10) };
+    }
+    _tail(dt) {
+      sawNeedJump = this._needJump === true;
+      sawIntentJump = this.a.intent.jump === true;
+      botCoverTailFireGuard(this, G, this.a, this.a.intent, 10, dt);
+    }
+    update(dt) {
+      this._needJump = true;
+      this.a.intent.jump = true;
+      this._coverClearanceJumpedTick = this._coverTick | 0;
+      this._coverChargeCancelledTick = this._coverTick | 0;
+      this._chargeHoldWallT = 0;
+      this.a.intent.fire = false;
+      this.a.intent.squid = false;
+      this._tail(dt, makeMove(0, 0, 1), 0, 0, 10, false);
+    }
+  }
+  installRankedBots({ G, BotBrain: FakeBrain });
+  const brain = new FakeBrain(actor);
+  brain.update(1 / 60);
+  assert.equal(sawNeedJump, true, '!steered fallback must preserve _needJump');
+  assert.equal(sawIntentJump, true, '!steered fallback must preserve clearance intent.jump');
+  assert.equal(actor.intent.fire, false, '!steered fallback must preserve _coverChargeCancelledTick so tail guard does not re-arm charge');
+});
+
+test('R48-C1: streaming Splatling mid-stream recharge (it.fire=true) is not clobbered by direct-fire wall-clip guards', () => {
+  const actor = makeActor({
+    slot: 0, team: 0, groundTeam: 1, hp: 100, ink: 80,
+    pos: { x: 0, y: 0, z: 0 },
+    weapon: { id: 's3-spinner-downpour', family: 'splatling', range: 24.5 },
+    weaponRunner: { charging: false, streaming: true, charge: 0, catalogState: { stream: 1 } },
+  });
+  const G = {
+    PLAYER: { hp: 100, inkMax: 100, fallDeathY: -5 },
+    level: { groundHeight: () => 0, blocks: [], queryBlocks: () => [] },
+    physics: {
+      los: () => false,
+      segment: (_a, _b, out) => { out.hit = true; out.dist = 2; out.block = 0; if (out.normal?.set) out.normal.set(0, 0, -1); return out; },
+    },
+  };
+  const brain = {
+    mode: 'fight', _coverTick: 10, _splatlingWallClipT: 0.30,
+    _perception: { hasTarget: true, visible: true, hidden: false, pos: makeMove(0, 0, 10), lastSeenPos: makeMove(0, 0, 10), lastSeenAge: 0, muzzleClear: false, occluderBlock: -1, aimRayClipsWall: false, canLobOverCover: false },
+  };
+  const it = { fire: true, squid: false, sub: false, jump: false };
+  botCoverPostCombat(brain, G, actor, 1 / 60, makeMove(0, 0, 0), it, 0, 0, 10, 24.5, false);
+  assert.equal(it.fire, true, 'botCoverPostCombat must preserve Splatling mid-stream recharge it.fire=true');
+  botCoverTailFireGuard(brain, G, actor, it, 10, 1 / 60);
+  assert.equal(it.fire, true, 'botCoverTailFireGuard must preserve Splatling mid-stream recharge it.fire=true');
+  assert.equal(it.squid, false);
+});
+
+test('R48-C2: evaluateCoverPeek HIDE preserves it.squid=true during Charge Keep entry (wr.charging && it.fire && it.squid on own ink)', () => {
+  const weapon = { id: 's3-charger-keeper', family: 'charger', rangeMax: 21.0 };
+  const profile = deriveCombatBallistics(weapon);
+  const actor = makeActor({
+    slot: 0, team: 0, groundTeam: 1, hp: 100, ink: 80,
+    pos: { x: 0, y: 0, z: 0 }, weapon,
+    weaponRunner: { charging: true, streaming: false, charge: 0.65, catalogState: { stored: null }, s3Stored: null },
+  });
+  const G = {
+    PLAYER: { hp: 100, inkMax: 100, fallDeathY: -5 },
+    level: { groundHeight: () => 0, blocks: [], queryBlocks: () => [] },
+    physics: { los: () => false, bodyFits: () => true },
+  };
+  const brain = {
+    mode: 'fight',
+    _coverState: { state: 'HIDE', stateT: 0.1, occluderBlock: -1, hasHide: true, hideX: 0, hideZ: 0, edgeSide: 1 },
+  };
+  const snap = { hasTarget: true, visible: false, hidden: true, pos: makeMove(0, 0, 14), lastSeenPos: makeMove(0, 0, 14), lastSeenAge: 0.2, muzzleClear: false, occluderBlock: -1 };
+  const it = { fire: true, squid: true, sub: false, jump: false };
+  evaluateCoverPeek(brain, G, actor, 1 / 60, makeMove(0, 0, 0), it, snap, profile, { brain });
+  assert.equal(it.fire, true);
+  assert.equal(it.squid, true, 'HIDE must preserve it.squid=true when entering Charge Keep on own ink');
+});
+
+test('R48-C3: clampCombatMoveClearance preserves it.squid=true on low-lip jump during active Charge Keep', () => {
+  const actor = makeActor({
+    pos: { x: 0, y: 0, z: 0 }, grounded: true, groundTeam: 1, form: 'squid', submerged: true,
+    weapon: { id: 's3-charger-keeper', family: 'charger' },
+    weaponRunner: { charging: false, streaming: false, charge: 0, catalogState: { stored: { frames: 60, remaining: 4.5 } }, s3Stored: null },
+  });
+  const G = {
+    level: { groundHeight: () => 0.4 },
+    physics: {
+      raycast: (origin, _dir, _reach, out) => {
+        if (origin.y < 0.5) { out.hit = true; out.dist = 0.4; if (out.normal?.set) out.normal.set(0, 0, -1); return out; }
+        out.hit = false; return out;
+      },
+    },
+  };
+  const brain = { mode: 'fight', jumpCd: 0, _lipStallCount: 0 };
+  const it = { fire: true, squid: true, sub: false, jump: false };
+  const adjusted = clampCombatMoveClearance(brain, G, actor, makeMove(0, 0, 1), it, 0.005, 1 / 60, false);
+  assert.equal(adjusted, true);
+  assert.equal(it.jump, true);
+  assert.equal(it.squid, true, 'low-lip jump must preserve it.squid=true during active Charge Keep');
 });

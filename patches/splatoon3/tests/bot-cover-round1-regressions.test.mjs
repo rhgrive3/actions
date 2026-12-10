@@ -120,6 +120,7 @@ test('Round 1 regression: checkLiveMuzzleWallClip catches early horizontal ledge
 
 test('Round 1 regression: adaptBotCoverCombat uses G.match.ranked and closes !hasLastSeen _perceive drop leak', () => {
   const fakeCode = [
+    '    if (!a.alive) { it.move.set(0, 0, 0); it.fire = it.squid = it.sub = it.jump = it.special = false; this.path = null; this.target = null; this.hasLastSeen = false; this._wasDead = true; this.mvMag = 0; return; }',
     '    else if (!this.target) this.hasLastSeen = false;',
     '        _wctx.enemyVisible = enemyVisible;',
     '        const _weakAim = botWeakWeaponCombat(this, G, a, dt, move, _wctx);',

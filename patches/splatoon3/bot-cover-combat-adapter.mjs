@@ -2,11 +2,19 @@
 // into src/game/bots.js with minimal surgical hooks. Applied after adaptBotWeakWeaponCombat.
 
 const IMPORT =
-  "import { botCoverUpdatePerception, botCoverTrackedTarget, botCoverSelectRetreat, botCoverPostCombat, botCoverPreTailClearance, botCoverTailFireGuard } from '../../patches/splatoon3/runtime/bot-cover-combat.mjs';\n";
+  "import { botCoverUpdatePerception, botCoverTrackedTarget, botCoverSelectRetreat, botCoverPostCombat, botCoverPreTailClearance, botCoverTailFireGuard, botCoverResetState } from '../../patches/splatoon3/runtime/bot-cover-combat.mjs';\n";
 
 export function adaptBotCoverCombat(rel, code, replaceOnce) {
   if (rel !== 'src/game/bots.js') return code;
   if (code.includes(IMPORT)) throw new Error('INKWAVE bot cover combat: repeated bots.js transform');
+
+  // 0. Reset Track B cover/terrain timers on death even in standalone Turf War
+  code = replaceOnce(
+    code,
+    'this.hasLastSeen = false; this._wasDead = true; this.mvMag = 0; return; }\n',
+    'this.hasLastSeen = false; this._wasDead = true; this.mvMag = 0; botCoverResetState(this); return; }\n',
+    'bot cover death reset'
+  );
 
   // 1. Update zero-leak perception snapshot + per-frame react decay right after lastSeenPos sync
   code = replaceOnce(

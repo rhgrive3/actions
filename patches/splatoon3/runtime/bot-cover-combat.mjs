@@ -67,6 +67,12 @@ export function botCoverUpdatePerception(brain, G, actor, dt) {
   brain._combatPaintIntent = false;
   brain._coverShotReservation = null;
   brain._pendingCoverShotReservation = null;
+  brain._liveClipTick = -1;
+  const safeUpdDt = Number.isFinite(dt) && dt > 0 ? dt : 0;
+  if ((brain._terrainHoldReleaseCd || 0) > 0 && safeUpdDt > 0) {
+    brain._terrainHoldReleaseCd = Math.max(0, brain._terrainHoldReleaseCd - safeUpdDt);
+    brain._terrainHoldReleaseTick = brain._coverTick;
+  }
   if (!brain._bombAim && !brain._releaseBomb) {
     brain._coverBombPitch = null;
     brain._coverBombYaw = null;
@@ -77,6 +83,7 @@ export function botCoverUpdatePerception(brain, G, actor, dt) {
     resetCoverPeekState(brain);
     resetAntiJitterState(brain);
     brain._terrainHoldHighGround = false;
+    brain._terrainHoldReleaseCd = 0;
     brain._terrainLowBiasSide = 0;
     brain._terrainLowProbeT = -9;
     brain._coverTargetRef = brain.target;
@@ -141,6 +148,7 @@ export function botCoverResetState(brain, preserveTailTimers = false) {
   brain._terrainLipClipT = 0;
   brain._terrainAnchorY = NaN;
   brain._coverChargeCancelledTick = -1;
+  brain._liveClipTick = -1;
   brain._pendingCoverShotReservation = null;
   brain._coverBombPitch = null;
   brain._coverBombYaw = null;
@@ -183,6 +191,15 @@ export function botCoverSelectRetreat(brain, G, actor) {
   brain._coverRetreatFailUntil = 0;
   brain.repath = 1.0;
   return true;
+}
+
+function isSplatlingRechargeable(weapon) {
+  const param = weapon?.catalogRecord?.parameters?.WeaponParam;
+  if (param && typeof param.EnableRecharge === 'boolean') return param.EnableRecharge;
+  const id = String(weapon?.id || '');
+  const src = String(weapon?.sourceMainActor || weapon?.sourceActor || '');
+  return id === 's3-spinner-downpour' || id === 's3-spinner-serein' ||
+    src === 'WeaponSpinnerDownpour' || src === 'WeaponSpinnerSerein';
 }
 
 export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantPitch, dist, range, isRanked) {
@@ -237,7 +254,8 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
   const isMagLoaded = Boolean((wr?.catalogState?.rounds ?? 0) > 0 && !wr?.charging && !wr?.streaming);
   const isMagPressed = Boolean(isMagLoaded && (wr?.catalogState?.pressed || actor._prevIntent?.fire));
   const hasStoredCharge = Boolean(profile?.isChargeWeapon && (wr?.catalogState?.stored || wr?.s3Stored));
-  const isChargingHold = Boolean((profile?.isChargeWeapon && wr?.charging) || hasStoredCharge || isSplatanaCharge || isBrellaShield || isMagPressed);
+  const isSplatlingRecharge = Boolean(profile?.family === 'splatling' && wr?.streaming && it.fire && isSplatlingRechargeable(actor.weapon));
+  const isChargingHold = Boolean((profile?.isChargeWeapon && wr?.charging) || hasStoredCharge || isSplatlingRecharge || isSplatanaCharge || isBrellaShield || isMagPressed);
   let liveClipChecked = false;
   if (isEnabled('perception') && isDirectNonLob && !isChargingHold && it.fire) {
     if (!snap.visible) {
@@ -245,7 +263,15 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
       it.fire = false;
     } else {
       liveClipChecked = true;
-      if (checkLiveMuzzleWallClip(G, actor, brain, actor.weapon, dist, snap, false)) {
+      const liveClipped = checkLiveMuzzleWallClip(G, actor, brain, actor.weapon, dist, snap, false);
+      if (Number.isFinite(brain._coverTick) && Number.isFinite(brain.aimYaw) && Number.isFinite(brain.aimPitch) && Number.isFinite(dist)) {
+        brain._liveClipTick = brain._coverTick | 0;
+        brain._liveClipYaw = brain.aimYaw;
+        brain._liveClipPitch = brain.aimPitch;
+        brain._liveClipDist = dist;
+        brain._liveClipResult = liveClipped;
+      }
+      if (liveClipped) {
         it.fire = false;
       }
     }
@@ -601,7 +627,7 @@ export function botCoverTailFireGuard(brain, G, actor, it, aimDist, dt = 1 / 60)
   // before cancelling the full stream so transient 1-tick cover clips never waste a full charge.
   if (isCharge) {
     if (wr?.streaming) {
-      if (bombActive) {
+      if (bombActive || (it.fire && isSplatlingRechargeable(actor.weapon))) {
         brain._splatlingWallClipT = 0;
         return;
       }
@@ -647,7 +673,26 @@ export function botCoverTailFireGuard(brain, G, actor, it, aimDist, dt = 1 / 60)
 
   // Non-charge direct-fire (shooter / dualies): exact 1-ray check along final (aimYaw, aimPitch)
   if (!it.fire) return;
-  if ((!isRankedMode && !snap.visible) || checkLiveMuzzleWallClip(G, actor, brain, actor.weapon, guardDist, wallClipSnap, false, isRankedObjFire)) {
+  if (!isRankedMode && !snap.visible) {
+    it.fire = false;
+    return;
+  }
+  const yawDelta = Number.isFinite(brain.aimYaw) && Number.isFinite(brain._liveClipYaw)
+    ? Math.abs(Math.atan2(Math.sin(brain.aimYaw - brain._liveClipYaw), Math.cos(brain.aimYaw - brain._liveClipYaw)))
+    : Infinity;
+  const canReuseLiveClip =
+    !isRankedObjFire &&
+    Number.isFinite(brain._coverTick) &&
+    brain._liveClipTick === (brain._coverTick | 0) &&
+    yawDelta < 0.01 &&
+    Number.isFinite(brain.aimPitch) && Number.isFinite(brain._liveClipPitch) &&
+    Math.abs(brain.aimPitch - brain._liveClipPitch) < 0.01 &&
+    Number.isFinite(guardDist) && Number.isFinite(brain._liveClipDist) &&
+    Math.abs(guardDist - brain._liveClipDist) < 0.05;
+  const tailClipped = canReuseLiveClip
+    ? Boolean(brain._liveClipResult)
+    : checkLiveMuzzleWallClip(G, actor, brain, actor.weapon, guardDist, wallClipSnap, false, isRankedObjFire);
+  if (tailClipped) {
     it.fire = false;
   }
 }

@@ -156,8 +156,8 @@ test('R3-6: botCoverTailFireGuard in ranked mode allows clear objective fire whe
       if (hitWall) {
         out.hit = true;
         out.dist = 1.5;
-        out.normal = { x: 0, y: 0, z: -1 };
-        out.point = { x: 0, y: 1.0, z: 1.5 };
+        if (out.normal?.set) out.normal.set(0, 0, -1); else out.normal = { x: 0, y: 0, z: -1 };
+        if (out.point?.set) out.point.set(0, 1.0, 1.5); else out.point = { x: 0, y: 1.0, z: 1.5 };
       } else {
         out.hit = false;
         out.dist = Infinity;

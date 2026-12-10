@@ -44,7 +44,6 @@ function captureRankedTail(dt, move, yaw, pitch, distance, moving) {
   this._rankedTailReady = true;
 }
 const RANKED_MODES = new Set(['zones', 'tower', 'rainmaker', 'clams']);
-const _navNonNegCostCache = new WeakMap();
 const CHARGE_KINDS = new Set(['charger', 'splatling', 'stringer', 'splatana']);
 const finite = (n, fallback = 0) => Number.isFinite(n) ? n : fallback;
 const point = value => {
@@ -173,14 +172,7 @@ function towerApproachPath(brain, target, engine, G, frame, jumpHeight, nativeTo
     const lowerScore = 0 + approachError * 1.5 + Math.abs(height - 0.45) * 0.2;
     if (best && lowerScore >= best.score) {
       if (nonNegativeRouteCosts === undefined) {
-        const canCache = typeof nav.withPathMemo === 'function' && Array.isArray(nav.cells) && nav.valid;
-        const cached = canCache ? _navNonNegCostCache.get(nav) : null;
-        if (cached && cached.len === nav.nodes.length) {
-          nonNegativeRouteCosts = cached.ok;
-        } else {
-          nonNegativeRouteCosts = nav.nodes.every(n => n.nb.every(edge => Number.isFinite(edge.cost) && edge.cost >= 0));
-          if (canCache) _navNonNegCostCache.set(nav, { len: nav.nodes.length, ok: nonNegativeRouteCosts });
-        }
+        nonNegativeRouteCosts = nav.nodes.every(n => n.nb.every(edge => Number.isFinite(edge.cost) && edge.cost >= 0));
       }
       if (nonNegativeRouteCosts) continue;
     }
@@ -893,7 +885,15 @@ export function installRankedBots(api = {}) {
       this.goal = savedRankedGoal;
       if (Number.isFinite(savedRankedRepath)) this.repath = savedRankedRepath - safeDt;
     }
+    const specJumpCd = this.jumpCd;
     const specBombCd = this.bombCd;
+    const specWallHoldT = this._wallHoldT;
+    const specLipStallCount = this._lipStallCount;
+    const specNeedJump = this._needJump;
+    const specIntentJump = Boolean(actor.intent?.jump);
+    const specClearanceJumpedTick = this._coverClearanceJumpedTick;
+    const specChargeHoldWallT = this._chargeHoldWallT;
+    const specCoverChargeCancelledTick = this._coverChargeCancelledTick;
     const specCoverBombPitch = this._coverBombPitch;
     const specCoverBombYaw = this._coverBombYaw;
     const specCoverBombHoldT = this._coverBombHoldT;
@@ -912,7 +912,15 @@ export function installRankedBots(api = {}) {
     botCoverResetState(this, true);
     const steered = steerRanked(this, dt, goal, engine, frame, G, api.PLAYER, api.nativeTower);
     if (!steered && nativeTail && typeof oldTail === 'function') {
+      this.jumpCd = specJumpCd;
       this.bombCd = specBombCd;
+      this._wallHoldT = specWallHoldT;
+      this._lipStallCount = specLipStallCount;
+      this._needJump = specNeedJump;
+      if (actor.intent) actor.intent.jump = specIntentJump;
+      this._coverClearanceJumpedTick = specClearanceJumpedTick;
+      this._chargeHoldWallT = specChargeHoldWallT;
+      this._coverChargeCancelledTick = specCoverChargeCancelledTick;
       this._coverBombPitch = specCoverBombPitch;
       this._coverBombYaw = specCoverBombYaw;
       this._coverBombHoldT = specCoverBombHoldT;

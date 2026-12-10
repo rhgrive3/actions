@@ -523,7 +523,15 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
   const isMagPressed = Boolean(isMagLoaded && (wr?.catalogState?.pressed || actor._prevIntent?.fire));
   const hasStoredCharge = Boolean(isCharge && (wr?.catalogState?.stored || wr?.s3Stored));
   const isSplatanaCharging = Boolean(profile?.family === 'splatana' && charging);
-  const chargeProtected = (isCharge && charging) || hasStoredCharge || isSplatanaCharging || isMagPressed;
+  const _wParam = actor.weapon?.catalogRecord?.parameters?.WeaponParam;
+  const _wId = String(actor.weapon?.id || '');
+  const _wSrc = String(actor.weapon?.sourceMainActor || actor.weapon?.sourceActor || '');
+  const _canSplatlingRecharge = (_wParam && typeof _wParam.EnableRecharge === 'boolean')
+    ? _wParam.EnableRecharge
+    : (_wId === 's3-spinner-downpour' || _wId === 's3-spinner-serein' || _wSrc === 'WeaponSpinnerDownpour' || _wSrc === 'WeaponSpinnerSerein');
+  const isSplatlingRecharge = Boolean(profile?.family === 'splatling' && wr?.streaming && it?.fire && _canSplatlingRecharge);
+  const enteringChargeKeep = Boolean(isCharge && charging && it?.fire && it?.squid && actor.groundTeam === 1);
+  const chargeProtected = (isCharge && charging) || hasStoredCharge || isSplatlingRecharge || isSplatanaCharging || isMagPressed;
   const justReleasedCharge = isCharge && !isMagLoaded && st.prevCharging && !charging;
   st.prevCharging = charging;
 
@@ -602,7 +610,7 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
         if (it) {
           if (chargeProtected || (!bombBusy && isCharge && !isMagLoaded && inkFrac >= 0.25)) {
             it.fire = true;
-            if (!hasStoredCharge) it.squid = false;
+            if (!hasStoredCharge && !enteringChargeKeep) it.squid = false;
           } else {
             it.fire = false;
             st.suppressFire = true;
@@ -730,7 +738,7 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
         if (chargeProtected || (!bombBusy && isCharge && !isMagLoaded && inkFrac >= 0.25)) {
           // Charge-weapon safety: hold pre-charge behind cover until peeking out (refill in squid if low ink)
           it.fire = true;
-          if (!hasStoredCharge) it.squid = false;
+          if (!hasStoredCharge && !enteringChargeKeep) it.squid = false;
         } else {
           it.fire = false;
           st.suppressFire = true;

@@ -196,8 +196,9 @@ export function evaluateElevationPosture(brain, G, actor, snap, move, dist, effe
   const dy = py - targetPos.y;
   const visible = snap?.visible === true;
 
-  if ((brain._terrainHoldReleaseCd || 0) > 0) {
+  if ((brain._terrainHoldReleaseCd || 0) > 0 && brain._terrainHoldReleaseTick !== (brain._coverTick | 0)) {
     brain._terrainHoldReleaseCd = Math.max(0, brain._terrainHoldReleaseCd - safeDt);
+    brain._terrainHoldReleaseTick = brain._coverTick | 0;
   }
   decayStrafeFlipCd(brain, safeDt);
   brain._terrainLedgeClamped = false;
@@ -649,7 +650,15 @@ export function clampCombatMoveClearance(brain, G, actor, move, it, stepDist, dt
       !isDirWet(brain, px, checkY, pz, ux, uz, 1.9) &&
       !isDirWet(brain, px, checkY, pz, ux, uz, 2.4);
     if (it && safeAhead && safeWater && (brain.jumpCd || 0) <= 0 && (brain._lipStallCount || 0) < 2) {
-      it.squid = false;
+      const wr = actor.weaponRunner;
+      const keepChargeSquid = Boolean(
+        it.squid && (
+          wr?.catalogState?.stored ||
+          wr?.s3Stored ||
+          (it.fire && (wr?.charging || wr?.streaming))
+        )
+      );
+      if (!keepChargeSquid) it.squid = false;
       it.jump = true;
       brain.jumpCd = 0.65;
       brain._wallHoldT = TERRAIN_COMBAT.wallHoldSeconds;
