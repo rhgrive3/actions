@@ -19,7 +19,8 @@ const out = path.resolve(value('--evidence-dir', 'docs/stage-redesign/map3/livel
 const label = value('--label', 'candidate');
 const onlyView = value('--only-view', null);
 const viewsFile = value('--views', null);
-const checkStickerAtlas = process.argv.includes('--check-sticker-atlas');
+const checkChannelPrints = process.argv.includes('--check-channel-prints');
+const checkStickerAtlas = checkChannelPrints || process.argv.includes('--check-sticker-atlas');
 const sha256 = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 const manifestBytes = fs.readFileSync(path.join(site, 'inkwave-build.json'));
 const manifest = JSON.parse(manifestBytes);
@@ -213,13 +214,13 @@ try {
       let decalAtlas = null;
       if (checkStickerAtlas) {
         const mural = game.murals, canvas = mural.image, rows = mural.userData.murals;
-        const pixels = rows.map(({rect:[u,w,v,h]}, i) => {
+        const pixels = rows.map(({rect:[u,w,v,h], place}, i) => {
           const sx = Math.round(u*canvas.width), sy = Math.round((1-v-h)*canvas.height);
           const data = canvas.getContext('2d').getImageData(sx, sy,
             Math.round(w*canvas.width), Math.round(h*canvas.height)).data;
           let filled = 0;
           for (let k=3;k<data.length;k+=4) if (data[k]>=32) filled++;
-          return { id:i, filled };
+          return { id:i, filled, faceFitted:place[1]>0 };
         });
         decalAtlas = {width:canvas.width, height:canvas.height, pixels};
       }
@@ -235,6 +236,10 @@ try {
       assert.equal(state.decalAtlas.width, 2048);
       assert.equal(state.decalAtlas.height, 1280);
       assert.deepEqual(state.decalAtlas.pixels.filter(r=>r.id>=4).map(r=>r.id),stage==='tidewater'?[4,5,6,7,8,9,10,11]:[4,5,6,7,8,9]);
+      if (checkChannelPrints) {
+        const channel = state.decalAtlas.pixels.filter(r => (r.id===0 || r.id===3) && r.faceFitted).map(r=>r.id);
+        assert.deepEqual(channel, stage==='tidewater'?[0,3]:[], 'only Tidewater remaps the two unused strips');
+      }
       for (const r of state.decalAtlas.pixels) assert.ok(r.filled>500,`${stage}: blank or nearly blank atlas slot ${r.id}`);
     }
     assert.equal(state.stage, stage); assert.equal(state.state, 'playing'); assert.ok(state.art);

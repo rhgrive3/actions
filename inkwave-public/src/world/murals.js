@@ -1,7 +1,8 @@
 // Procedural wall murals / signage, drawn into one canvas atlas that the level shader samples underneath the ink
 // layer. Rows 0-3 are the original tileable 2048x256 strips (ids 0-3, unchanged pixels); below them sit face-fitted
 // decals (ids 4…11) in one stage region, (re)drawn for the loaded stage by texture.userData.setStage(id).
-// Stages with their own decals (src/world/stages/<id>/murals.js) draw them into the expanded atlas.
+// Stage decals draw into the expanded atlas. Tidewater remaps its unused
+// strip slots 0 and 3 to face-fitted tiles without rewriting those shared pixels.
 // Stages without decals use only the four shared strip rows; Halyard explicitly draws its ferry livery. The placement table
 // travels on texture.userData.murals (indexed by mural id) and is read by levelMaterial.js:
 //   rect  [u0, uw, v0, vh]     atlas rectangle in texture space (v from the bottom: CanvasTexture flips Y)
@@ -97,7 +98,9 @@ export async function createMuralTexture(stageId = 'tidewater') {
       list = key === 'shared' ? [] : key === 'halyard' ? halyard() : (stageMural(key)(g, region, kit) || []);
     } catch (e) { console.error('[inkwave] stage murals failed', key, e); } finally { g.restore(); }
     for (const m of list) {
-      if (!(m.id >= 4 && m.id <= 11)) { console.warn('[inkwave] mural id out of range (4…11)', key, m.id); continue; }
+      const stageSlot = Number.isInteger(m.id) && m.id >= 4 && m.id <= 11;
+      const unusedTidewaterStrip = key === 'tidewater' && (m.id === 0 || m.id === 3);
+      if (!stageSlot && !unusedTidewaterStrip) { console.warn('[inkwave] invalid stage mural id', key, m.id); continue; }
       murals[m.id] = { rect: rect(m), place: m.place, fx: m.fx || [0.85, 1] };
     }
     tex.userData.murals = murals;

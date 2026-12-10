@@ -58,7 +58,9 @@ test('mural atlas and world branding use directly editable source without rebuil
       compactMuralAtlas: id === 'tidewater' || id === 'kelpline',
       drawMurals: (_g, r) => {
         assert.equal(r.h, descriptors[id].compactMuralAtlas ? 240 : 1008);
-        return [];
+        return id === 'tidewater' ? [0,3].map((id,i)=>({
+          id, x:1680+i*160, y:r.y, w:155, h:220, place:[.4,3,.4,2],
+        })) : [];
       },
     };
   };
@@ -77,7 +79,9 @@ test('mural atlas and world branding use directly editable source without rebuil
     assert.equal(texture.disposals,0);
   }
   const texture = await initialize('tidewater');
+  for (const id of [0,3]) assert.ok(texture.userData.murals[id].place[1] > 0, 'channel prints are face-fitted');
   texture.userData.setStage('kelpline');
+  for (const id of [0,3]) assert.ok(texture.userData.murals[id].place[1] < 0, 'leaving Tidewater restores the shared strips');
   assert.equal(texture.disposals,0,'switch between compact stages retains the GPU dimensions');
   for (const [i,[id,height]] of [['cargo',2048],['shared',1024],['tidewater',1280]].entries()) {
     texture.userData.setStage(id);

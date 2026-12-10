@@ -149,6 +149,7 @@ const FACE_PRINTS = {
     ['west_courtyard_facade', [1,0,0], 6], ['belvedere', [0,0,1], 7],
     ['east_forecourt_screen', [0,0,1], 8], ['market_arcade_partition', [1,0,0], 9],
     ['bridge_street_wall_rear', [0,0,-1], 10],
+    ['bridge_street_wall_front', [0,0,-1], 0],
   ],
   kelpline: [
     ['departure_terrace', [1,0,0], 4], ['gantry_warehouse_side', [1,0,0], 6],
@@ -167,6 +168,10 @@ function applyMap3Prints(stageId, blocks) {
     // Composite ID 13 retains marketPavers and samples mural atlas row 11.
     const basin = byTag.get('C_basin');
     basin.mural = [{ n: [0,1,0], id: 13 }];
+    // Mid-channel sidewalls, not the overhead grate or a playable top. The
+    // two marks live between the quay coping at 0 and real water at -1.6.
+    add(byTag.get('C_west_underpass'), [0,0,-1], 3);
+    add(byTag.get('C_east_underpass'), [0,0,1], 3);
   }
 }
 

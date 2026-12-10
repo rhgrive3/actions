@@ -44,7 +44,9 @@ test('MAP3 artwork is assigned only to its paired real inkable surfaces and stay
       }
       if (mark === 13) assert.equal(level.blocks[faces[0].block].tag, 'C_basin');
     }
-    assert.deepEqual(Array.from(rows, x => x.id).sort((a,b) => a-b), Array.from({length:max-3},(_,i) => i+4));
+    const ids = Array.from({length:max-3},(_,i) => i+4);
+    if (id === 'tidewater') ids.unshift(0,3);
+    assert.deepEqual(Array.from(rows, x => x.id).sort((a,b) => a-b), ids);
     seenIds.set(id, level.faces.filter(f => f.mural === 12 || f.mural === 13).map(f => f.mural));
   }
   assert.deepEqual(Array.from(seenIds.get('tidewater')), [13]);

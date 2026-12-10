@@ -2,6 +2,7 @@
 // the separated exterior quay. Everything is static, opaque and merged by the
 // MAP3 art builder. There are no gameplay solids, lights or per-frame updates.
 import * as THREE from 'three';
+import { dressChannelFittings } from './tidewater/map3-channel-fittings.js';
 import { washstandChandlery, marketString, galleryCables, galleryWalls, landingNotice, bakeryFront } from './map3-tidewater-rigging.js';
 
 import { bridgeTransferFrame, marketCofferFrame } from './tidewater/map3-gallery-frame.js';
@@ -466,6 +467,7 @@ export function dressTidewaterLife(b, layout) {
   for (const w of layout.map3Architecture?.walls || []) if (/_bridge_street_wall_front$/.test(w.id)) marketJunctionPrint(b, w);
   const bridges=(layout.map3Floors || layout.map3.floors).filter(f=>/_market_bridge$/.test(f.id));
   marketString(b,bridges);
+  dressChannelFittings(b,layout);
   for (const floor of bridges) { bridgeSoffit(b,floor); galleryCables(b,floor); bridgeTransferFrame(b,floor); }
   for (const floor of layout.map3Floors || layout.map3.floors)
     if (/_belvedere$/.test(floor.id)) landingNotice(b,floor,face);

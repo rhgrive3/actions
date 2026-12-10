@@ -1,0 +1,10 @@
+{
+  "tidewater": [
+    { "id": "span", "title": "Tidewater — approach to the market bridge", "position": [-26, 2.15, -12.2], "look": [-22, 2.35, -3.6] },
+    { "id": "channel", "title": "Tidewater — pier and recessed waterline net", "position": [-23.3, 1.45, -10.4], "look": [-17.2, 0.75, -4.6] }
+  ],
+  "kelpline": [
+    { "id": "span", "title": "Kelpline — comparison control", "position": [12,7.1,-17], "look": [0,10.5,0] },
+    { "id": "channel", "title": "Kelpline — comparison control below crane", "position": [5,4.7,-9], "look": [0,12.7,0] }
+  ]
+}

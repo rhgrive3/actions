@@ -46,6 +46,24 @@ for (const id of ['tidewater', 'kelpline']) {
           const below=level.groundHeight(x,z,f.bottom-.08);
           assert.ok(Number.isFinite(below)&&r.min[1]-below>=3.37,'real underdeck floor headroom: '+r.id);
         }
+      } else if (r.constraint === 'tidewater-channel-fittings') {
+        assert.equal(id, 'tidewater');
+        assert.match(r.id, /^[AB]_market_channel:fittings$/);
+        const sign = r.id.startsWith('A_') ? 1 : -1;
+        inside(r, sign > 0 ? [-21.83,-1.40,-6.43] : [16.30,-1.40,5.96],
+          sign > 0 ? [-16.30,-.055,-5.96] : [21.83,-.055,6.43]);
+        assert.ok(r.max[1] < -.06 && r.min[1] > layout.map3.waterY);
+        const level = new Level(layout,map3ArtColliders(layout));
+        for (const x of [-21.65,-20,-18.8,-17,-16.4]) {
+          assert.equal(level.groundHeight(sign*x,sign*-5.95,.10),0,'bearing wall is real');
+          assert.ok(level.groundHeight(sign*x,sign*-6.14,.10) < layout.map3.waterY,
+            'wire hangs into the existing open water recess, not across a lane');
+        }
+      } else if (r.constraint === 'tidewater-grate-frame') {
+        assert.equal(id, 'tidewater');
+        const floor = layout.map3.floors.find(f => f.id+':brace' === r.id && f.material === 'grate');
+        assert.ok(floor, r.id);
+        inside(r, [floor.rect[0],floor.bottom,floor.rect[2]], [floor.rect[1],floor.bottom+.11,floor.rect[3]]);
       } else if (r.constraint === 'tidewater-gallery-frame') {
         assert.equal(id, 'tidewater');
         const key = r.id.match(/^([AB]_market_(?:bridge|hall)):(transfer-frame|coffer-frame)$/);
@@ -124,6 +142,10 @@ for (const id of ['tidewater', 'kelpline']) {
       assert.deepEqual(Array.from(recs.filter(r=>r.constraint==='tidewater-high-rig'),r=>r.id),['market-festoon']);
       assert.deepEqual(Array.from(recs.filter(r=>r.constraint==='tidewater-underdeck-rig'),r=>r.id).sort(),
         ['A_market_bridge:power','B_market_bridge:power']);
+      assert.deepEqual(Array.from(recs.filter(r=>r.constraint==='tidewater-channel-fittings'),r=>r.id).sort(),
+        ['A_market_channel:fittings','B_market_channel:fittings']);
+      assert.deepEqual(Array.from(recs.filter(r=>r.constraint==='tidewater-grate-frame'),r=>r.id).sort(),
+        ['A_market_grate:brace','B_market_grate:brace']);
       const galleries = recs.filter(r => r.constraint === 'tidewater-gallery-frame');
       assert.deepEqual(Array.from(galleries,r=>r.id).sort(),
         ['A_market_bridge:transfer-frame','A_market_hall:coffer-frame','B_market_bridge:transfer-frame','B_market_hall:coffer-frame']);

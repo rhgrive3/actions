@@ -147,12 +147,61 @@ function basinStencil(g) {
   g.restore();
 }
 
+// Pier service board: an enamel "mind the hanging load" triangle, old tape,
+// crossed-out freight numbers and hand-marked labels. Blank gaps deliberately
+// let the concrete, and then player ink, continue between the separate prints.
+function servicePier(g) {
+  g.save();g.translate(50,38);g.rotate(-.08);
+  path(g,'M -18 -24 L 18 -24 L 18 24 L -18 24 Z','#c7c3a8','#605a4d',1.6);
+  path(g,'M -14 11 L 0 -17 L 15 11 Z','#edbb4c','#423e36',2.2);
+  path(g,'M 0 -11 L 0 -5 Q 5 -4 4 -1 Q 3 2 0 2 L -1 4 M -3 6 L 3 6',null,'#443c33',1.7);
+  path(g,'M -12 15 L 9 15 M -9 18 L 4 18',null,'#60584c',1.8);
+  for(const x of [-15,15])for(const y of [-21,21])oval(g,x,y,.92,.92,'#625d4f');
+  g.restore();
+  g.save();g.globalAlpha=.72;
+  path(g,'M 11 70 Q 20 56 29 66 Q 34 72 26 78 Q 19 81 19 76 Q 20 72 32 65 M 27 82 Q 43 70 37 62 M 37 77 L 45 70',null,'#746978',2.5);
+  path(g,'M 9 85 Q 25 79 43 80 M 12 88 L 23 86',null,'#7b6878',1.5);
+  path(g,'M 77 30 L 90 22 L 86 32 L 101 24 M 89 36 L 103 32',null,'#7797a0',2.2);
+  path(g,'M 120 27 L 123 18 L 126 24 L 132 17 M 119 31 L 132 29',null,'#927b65',1.8);
+  g.restore();
+  g.save();g.translate(90,67);g.rotate(.085);
+  path(g,'M -18 -10 L 17 -9 L 17 9 L -16 10 L -18 6 Z','#e2d8c6','#776d65',1.2);
+  path(g,'M -12 -3 L 0 -3 M -12 0 L 11 0 M -12 3 L 5 3',null,'#817268',1.25);
+  path(g,'M -16 -12 L -9 -12 L -9 -6 L -16 -6 Z','#c4ac7b');g.restore();
+  path(g,'M 108 80 Q 117 58 127 64 Q 132 68 121 76 Q 113 82 115 75 Q 121 68 136 64 M 122 82 L 139 70 M 127 86 L 142 82',null,'#a57580',2.6);
+  path(g,'M 81 91 L 84 88 L 97 88 M 90 92 L 102 91',null,'#887b6b',1.4);
+}
+
+// Pale grease-pencil script and adjacent old stencils on the damp side of
+// the canal. A narrow strip of substrate remains below and above this line;
+// it never paints over the water surface or the metal coping.
+function canalChalk(g) {
+  g.save();g.globalAlpha=.83;
+  const long='M 10 17 Q 19 6 25 6 Q 29 8 21 14 Q 13 20 15 16 Q 18 11 32 8 Q 35 9 29 14 Q 24 19 28 18 Q 39 11 44 5 M 37 17 Q 47 8 52 9 Q 57 11 53 14 Q 47 18 43 17 M 19 23 Q 36 18 58 18';
+  path(g,long,null,'#c0bca9',2.1);
+  path(g,'M 15 23 L 26 21 M 51 20 L 64 17 M 67 11 L 73 8 L 70 15 L 77 12',null,'#c3baae',1.35);
+  path(g,'M 86 20 Q 91 8 97 6 Q 99 8 95 13 Q 99 10 104 11 Q 106 13 100 15 M 88 23 L 104 20',null,'#7e9886',1.65);
+  path(g,'M 124 19 Q 115 16 119 10 Q 121 7 126 10 Q 128 4 133 7 Q 137 7 136 13 Q 143 10 145 14 Q 146 20 135 23 L 136 17 Q 126 23 125 20',null,'#bd8ba0',2);
+  path(g,'M 135 26 L 147 22 M 145 8 L 148 6',null,'#b08897',1.4);
+  g.restore();
+  // Compact worn metal registration strip, with asymmetric chipped corner.
+  path(g,'M 73 19 L 80 18 L 81 22 L 79 24 L 73 24 Z','#ae8e59');
+  path(g,'M 75 22 L 79 20',null,'#685e50',.9);
+}
+
 const PRINTS = [
   [patchSet,[.30,1.40,.51,1.06],112], [citrus,[3.03,.70,.47,.55],112],
   [tape,[1.1,2.25,1.02,1.55],112], [roseTag,[6.55,2.65,5.14,1.80],112],
   [noodle,[3.56,2.05,.66,1.48],112], [radish,[5.9,2.18,.85,1.52],112],
   [pierFish,[1.70,2.02,1.45,1.98],149], [basinStencil,[7.7,4.2,1.1,2.9],112],
 ];
+// Tidewater has no level surfaces using shared strip ids 0/3. Those two
+// stage-local table entries can point into the same compact region; other
+// stages still use their shared strip pixels. Nothing touches the shared rows.
+const PRINT_IDS=[4,5,6,7,8,9,10,11,0,3];
+PRINTS.push([servicePier,[.30,3.35,.58,2.48],112],
+  [canalChalk,[.36,5.35,2.61,1.10],32]);
+
 export function drawTidewaterStickers(g, region) {
   return PRINTS.map(([draw,place,vh],i)=>{
     // Leave 6 atlas pixels between adjacent sample rects, then another 5%
@@ -168,6 +217,6 @@ export function drawTidewaterStickers(g, region) {
       g.translate(x+w*.05,y+h*.05);g.scale(w*.90/160,h*.90/vh);
       g.lineJoin='round';g.lineCap='round';draw(g);
     } finally { g.restore(); }
-    return {id:4+i,x,y,w,h,place:[...place],fx:i === 7 ? [.75,.86] : [.48,.52]};
+    return {id:PRINT_IDS[i],x,y,w,h,place:[...place],fx:i >= 8 ? [.57,.60] : i === 7 ? [.75,.86] : [.48,.52]};
   });
 }
