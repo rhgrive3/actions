@@ -48,3 +48,15 @@ test('production-composed BotBrain wires the recovery before native path selecti
   assert.match(src,/const _wideResumePaint = selectWideRollerPaintMode\(this, G, a\)/);
   assert.match(src,/this\.target && !_wideResumePaint \? 'fight' : 'paint'/);
 });
+
+test('safe paint commitment survives neutral ground but not enemy ink or reacquisition',()=>{
+  const f=fixture();
+  assert.equal(selectWideRollerPaintMode(f.brain,f.G,f.actor),true);
+  f.brain.mode='paint'; f.brain.path=[3,4]; f.actor.groundTeam=0;
+  assert.equal(selectWideRollerPaintMode(f.brain,f.G,f.actor),true);
+  assert.deepEqual(f.brain.path,[3,4]);
+  f.actor.groundTeam=2;
+  assert.equal(selectWideRollerPaintMode(f.brain,f.G,f.actor),false);
+  assert.equal(f.brain.path,null);
+  assert.equal(f.brain.repath,0);
+});
