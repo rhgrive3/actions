@@ -31,7 +31,7 @@ test('PR #2097 regression: ranked-tactics-harness core and traced runs are bit-i
     assert.equal(core.matches.length, 2);
     assert.equal(traced.matches.length, 2);
 
-    const fields = ['seed', 'mode', 'stage', 'ticksRun', 'winnerTeam', 'knockout', 'maxProgress', 'combinedProgress', 'zeroProgress', 'nonCombatDeathsApprox'];
+    const fields = ['seed', 'mode', 'stage', 'ticksRun', 'winnerTeam', 'ko', 'maxProgress', 'combinedProgress', 'zeroProgress', 'nonCombatDeathsApprox'];
     for (let i = 0; i < core.matches.length; i++) {
       for (const f of fields) {
         assert.deepEqual(traced.matches[i][f], core.matches[i][f], `match[${i}].${f} must match between core and traced`);
@@ -40,7 +40,7 @@ test('PR #2097 regression: ranked-tactics-harness core and traced runs are bit-i
     }
     // Unsettled 2s matches must report winnerTeam: null rather than silently defaulting to 0
     for (const m of core.matches) {
-      if (!m.knockout && m.progress[0] === m.progress[1]) {
+      if (!m.ko && m.progress[0] === m.progress[1]) {
         assert.equal(m.winnerTeam, null, 'tied unsettled match must have winnerTeam === null');
       }
     }
@@ -61,26 +61,53 @@ test('PR #2097 regression: ranked-tactics-harness softPushActor matches post-ada
 });
 
 test('PR #2097 regression: ranked-tactics-harness rejects hardlinked --out in --merge and --compare modes', () => {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ranked-harness-hardlink-'));
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ranked-harness-linkguard-'));
   try {
-    const srcJson = path.join(tmpDir, 'src.json');
-    const outLink = path.join(tmpDir, 'hardlink-out.json');
+    const srcJson = path.join(tmpDir, 'receipt-a.json');
+    const outLink = path.join(tmpDir, 'receipt-alias.json');
     const sample = {
       schemaVersion: 2,
       kind: 'ranked-team-tactics-benchmark',
       tacticsMode: 'enabled',
-      matches: [{ seed: 1, mode: 'zones', stage: 'tidewater', ticksRun: 60, winnerTeam: null, knockout: false, progress: [0, 0], maxProgress: 0, combinedProgress: 0, zeroProgress: true, nonCombatDeathsApprox: 0, cpuAuxMsPerTick: null }],
+      matches: [{
+        id: 'zones:tidewater:0:0',
+        blockId: 'zones:tidewater:0',
+        compId: 'balanced',
+        difficulty: 'normal',
+        flip: false,
+        durationSec: 2,
+        seed: 1,
+        mode: 'zones',
+        stage: 'tidewater',
+        ticksRun: 60,
+        winnerTeam: null,
+        ko: false,
+        progress: [0, 0],
+        maxProgress: 0,
+        combinedProgress: 0,
+        zeroProgress: true,
+        nonCombatDeathsApprox: 0,
+        cpuAuxMsPerTick: null,
+      }],
     };
     fs.writeFileSync(srcJson, JSON.stringify(sample));
     fs.linkSync(srcJson, outLink);
 
     assert.throws(() => {
       execFileSync(process.execPath, [HARNESS, '--merge', srcJson, '--out', outLink], { cwd: REPO_ROOT, stdio: 'pipe' });
-    }, /hardlink|Refusing to overwrite/i);
+    }, (err) => {
+      const stderr = String(err?.stderr || '');
+      assert.match(stderr, /merge output must not overwrite input JSON\/CSV receipts/);
+      return true;
+    });
 
     assert.throws(() => {
       execFileSync(process.execPath, [HARNESS, '--compare', srcJson, srcJson, '--out', outLink], { cwd: REPO_ROOT, stdio: 'pipe' });
-    }, /hardlink|Refusing to overwrite/i);
+    }, (err) => {
+      const stderr = String(err?.stderr || '');
+      assert.match(stderr, /comparison output must not overwrite an input receipt \(including hard links\)/);
+      return true;
+    });
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

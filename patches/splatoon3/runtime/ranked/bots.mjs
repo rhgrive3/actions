@@ -333,7 +333,7 @@ function towerApproachPath(brain, target, engine, G, frame, jumpHeight, nativeTo
     if (best) {
       // Exact branch-and-bound: when edge costs satisfy Euclidean metric, remaining sorted bounds cannot beat best.score.
       if (useMetricBound && bound >= best.score + 1e-9) break;
-      if (costProps.nonNegative && lowerScore >= best.score - 1e-9) continue;
+      if (costProps.nonNegative && lowerScore >= best.score + 1e-9) continue;
     }
     const sideX = (node.x - target.x) / Math.max(toDeck, 1e-6);
     const sideZ = (node.z - target.z) / Math.max(toDeck, 1e-6);

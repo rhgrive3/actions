@@ -1238,7 +1238,7 @@ test('PR #2097 regression: Clams caps route checks at <= 8 per bot per replan an
   };
   const plan = resolveRankedTeamGoal(makeBrain(a), null, engine, frame, G);
   assert.ok(plan, 'throwing botGoalRoute must be caught cleanly');
-  assert.ok(routeCallsForA <= 8, `route checks for bound-a (${routeCallsForA}) must stay bounded at <= 8`);
+  assert.equal(routeCallsForA, 8, `route checks for bound-a (${routeCallsForA}) must exercise throw-recovery and cap at exactly 8`);
   assert.equal(a._rankedClamId, null);
 });
 

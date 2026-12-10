@@ -7947,7 +7947,7 @@ AI/ルールへの差分: 到達できる経路が旧6,000探索上限で14件�
     - `runActorTick` の `softPushActor` を adapter 適用後の `src/game/match.js` と一致させ（`d2 <= 1e-5` スキップを撤去し `d > 1e-4 ? dx / d : 1` フォールバックを適用）、`runMatchCore` と `runMatchTraced` の両方で共通の `advanceMatchClock(G)` (`G.time += STEP`) と `rankedEffects?.dispose?.()` を適用して `clock.mjs` およびトレース有無の同シード再現性を整合。
     - `--compare` および `--merge` のハードリンク検査で `fs.statSync(..., { bigint: true })` を使用。
 - **再現・検証コマンド**:
-  - `node --experimental-vm-modules --test patches/splatoon3/tests/ranked-team-tactics.test.mjs patches/splatoon3/tests/ranked-bots.test.mjs patches/splatoon3/tests/ranked-queue-equivalence.test.mjs patches/splatoon3/tests/ranked-clams.test.mjs patches/splatoon3/tests/bot-ai-anti-cheat.test.mjs patches/splatoon3/tests/bot-ranked-and-special-cache.test.mjs patches/splatoon3/tests/ranked-autonomy-integration.test.mjs`
+  - `node --experimental-vm-modules --test patches/splatoon3/tests/ranked-team-tactics.test.mjs patches/splatoon3/tests/ranked-bots.test.mjs patches/splatoon3/tests/ranked-tactics-harness-parity.test.mjs patches/splatoon3/tests/ranked-queue-equivalence.test.mjs patches/splatoon3/tests/ranked-clams.test.mjs patches/splatoon3/tests/bot-ai-anti-cheat.test.mjs patches/splatoon3/tests/bot-ranked-and-special-cache.test.mjs patches/splatoon3/tests/ranked-autonomy-integration.test.mjs`
   - `npm run check:patches && npm run audit:migration && npm run test:direct-source`
 - **プレイへの影響**:
   - ガチアサリで8個目の到達不能アサリへの固執や2件上限による回収放棄がなくなり、人間混在チームでも防衛・攻撃の役割が安定する。

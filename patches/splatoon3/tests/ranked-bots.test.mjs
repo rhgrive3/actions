@@ -625,12 +625,14 @@ test('PR #2097 regression: Zones resolveZoneScanBounds handles all 5 real stages
           const maxDz = Math.max(...zoneProbes.map(pt => Math.abs(pt.z - cz)));
           assert.ok(maxDz > maxDx + 0.1, `${id} non-square [${width},${depth}] should probe deeper along Z (${maxDz.toFixed(2)}) than X (${maxDx.toFixed(2)})`);
         }
-        // Verify leash triggers outside the Z edge of the rectangle and steers back toward zone center
+        // Verify rectangular leash overrides outward (+Z) cached zone vector when outside the +Z edge
         actor.pos.set(cx, cy, cz + halfZ + 1.5);
         engine.frame.actors[0].pos = [cx, cy, cz + halfZ + 1.5];
-        brain.t = 2;
+        brain._rankedZoneMoveX = 0;
+        brain._rankedZoneMoveZ = 1;
+        brain.t = 1.1; // within 0.25s scan cache so +Z vector would persist if leash did not fire
         brain.update(1 / 60);
-        assert.ok(actor.intent.move.z < -0.1, `${id} (meta=${withGoalMeta}) actor outside +Z edge must be leashed back toward zone center`);
+        assert.ok(actor.intent.move.z < -0.5, `${id} (meta=${withGoalMeta}) actor outside +Z edge must override +Z vector and leash back toward zone center (got z=${actor.intent.move.z})`);
       }
     }
   }
