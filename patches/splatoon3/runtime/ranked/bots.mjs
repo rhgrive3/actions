@@ -502,7 +502,7 @@ function rankedDetourPath(G, actor, target, maxUp, badNode, badFrom) {
   return p ? { path: p, goal: g } : null;
 }
 
-function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower) {
+function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, teamPlan) {
   const a = brain.a, it = a.intent;
   // ext10 (CR 4870005052): the Ink Vac blocked-segment TTL must advance
   // on every tick, not only inside the needPath planning block below --
@@ -703,6 +703,9 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower) {
     const routeOpts = !routed && navFlags.routes ? {
       action,
       maxUp,
+      // Forward the resolved team tactics (role/focusMode) so route urgency
+      // and role scoring in nav-routes see them; null keeps count-based fallback.
+      teamPlan: teamPlan || null,
       mainSccMask: topo?.mainSccMask || null,
       climbIndex: climbIdx,
       consumeBudget: navFlags.reachability ? consumeAstarBudget : null,
@@ -1445,7 +1448,7 @@ export function installRankedBots(api = {}) {
     this._laPath = savedLaPath;
     this._laTi = savedLaTi;
     if (_rkFlags.reachability && savedDropUnsafe && this.path === savedDropPath && this.pi > savedDropPi) this.pi = savedDropPi;
-    if (!steerRanked(this, dt, goal, engine, frame, G, api.PLAYER, api.nativeTower) && nativeTail && typeof oldTail === 'function') {
+    if (!steerRanked(this, dt, goal, engine, frame, G, api.PLAYER, api.nativeTower, teamPlan) && nativeTail && typeof oldTail === 'function') {
       const fbWb = _rkFlags.reachability && G?.level && nativeTail[1]
         && guardWaterEdgeVelocity(actor, nativeTail[1], G.level, finite(api.PLAYER?.fallDeathY, -1.5), { brain: this, nowT: Number.isFinite(this.t) ? this.t : finite(G?.time, 0) });
       if (fbWb) this._needJump = false;

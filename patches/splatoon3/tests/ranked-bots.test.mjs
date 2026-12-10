@@ -1,6 +1,9 @@
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { installRankedBots } from '../runtime/ranked/bots.mjs';
 import { createRankedStage } from '../runtime/ranked/stages.mjs';
 import { getMap3Stage } from '../../../inkwave-public/src/world/stages/map3-data.js';
@@ -878,4 +881,29 @@ test('ext10 5110b: clam combat keeps ghost-duel grace while hidden', () => {
   brain.mode = 'fight';
   brain.update(1 / 60);
   assert.equal(brain.pathCalls.length, 0, 'clam duel delegation survives a brief occlusion');
+});
+
+test('ext10-4869779114: resolved teamPlan is forwarded through steerRanked into routeOpts', () => {
+  // nav-routes selectRankedRoute() reads only opts.teamPlan (role/focusMode);
+  // ranked-bots must forward the plan resolved by resolveRankedTeamGoal()
+  // through steerRanked() into routeOpts. The behavioral effect of a
+  // forwarded focusMode plan (urgency 0.90 -> shortest route) is pinned by
+  // ranked-nav-routes.test.mjs test 2; this contract pins the wiring.
+  const src = fs.readFileSync(
+    path.join(path.dirname(fileURLToPath(import.meta.url)), '../runtime/ranked/bots.mjs'),
+    'utf8',
+  );
+  const steerStart = src.indexOf('function steerRanked(');
+  assert.ok(steerStart >= 0, 'steerRanked must exist');
+  const steerHeader = src.slice(steerStart, src.indexOf(') {', steerStart));
+  assert.match(steerHeader, /teamPlan/, 'steerRanked must accept the resolved teamPlan');
+
+  const routeOptsStart = src.indexOf('const routeOpts', steerStart);
+  assert.ok(routeOptsStart >= 0, 'routeOpts must exist inside steerRanked');
+  const routeOptsBlock = src.slice(routeOptsStart, src.indexOf('} : null;', routeOptsStart));
+  assert.match(routeOptsBlock, /teamPlan:\s*teamPlan\s*\|\|\s*null/,
+    'routeOpts must carry teamPlan (null keeps the count-based fallback)');
+
+  assert.match(src, /steerRanked\(this, dt, goal, engine, frame, G, api\.PLAYER, api\.nativeTower, teamPlan\)/,
+    'the ranked wrapper must pass its resolved teamPlan to steerRanked');
 });
