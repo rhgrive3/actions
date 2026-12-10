@@ -470,20 +470,28 @@ function wallClimbSuppressed(actor, goal, engine, row, rankedWorld) {
   }
   return false;
 }
-// ext7b (Devin 4867674806): replan to `target` while excluding every edge
-// into `badNode` (the node Ink Vac just dropped its path for at a water
-// edge), using nav.path's existing 1-argument acceptEdge contract -- no
-// upstream nav/bots.js change. Passing acceptEdge bypasses the path
-// memo, so the canonical cached route is untouched. Returns
-// {path, goal} or null when no detour exists.
-function rankedDetourPath(G, actor, target, maxUp, badNode) {
+// ext7b (Devin 4867674806) + ext10 (CR 4870005046): replan to `target`
+// while excluding only the rejected DIRECTED segment badFrom->badNode
+// (the hop Ink Vac just dropped its path for at a water edge), using
+// nav.path's existing 1-argument acceptEdge contract -- no upstream
+// nav/bots.js change. Excluding every edge into badNode would also
+// reject safe re-entries (0->1 wet but 0->N->1->G safe), leaving no
+// route to a goal reachable only via badNode. Nav edges carry no
+// `from` field ({to,cost,type}), so the rejected segment is matched
+// by edge-object identity against nodes[badFrom].nb. Passing
+// acceptEdge bypasses the path memo, so the canonical cached route is
+// untouched. Returns {path, goal} or null when no detour exists.
+function rankedDetourPath(G, actor, target, maxUp, badNode, badFrom) {
   const nav = G?.nav;
   if (!nav?.nodes?.length || typeof nav.nearest !== 'function' || typeof nav.path !== 'function') return null;
   const s = nav.nearest(actor.pos, 1.2);
   const g = nav.nearest(target, maxUp);
   if (s < 0 || g < 0) return null;
   const maxIter = Math.max(6000, nav.nodes.length * 4);
-  const p = nav.path(s, g, actor.team, maxIter, e => e.to !== badNode);
+  const rejected = Number.isInteger(badFrom) && badFrom >= 0
+    ? new Set((nav.nodes[badFrom]?.nb || []).filter(e => e.to === badNode))
+    : null;
+  const p = nav.path(s, g, actor.team, maxIter, rejected ? e => !rejected.has(e) : e => e.to !== badNode);
   return p ? { path: p, goal: g } : null;
 }
 
@@ -672,16 +680,21 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower) {
     // (nocover port: grafted onto the routes/climb planning above instead
     // of the pre-routes `foundTowerApproach || _pathTo` shape.)
     let badNode = -1;
+    let badFrom = -1;
     const blockedSeg = brain._nvBlocked;
     if (blockedSeg && Number.isInteger(blockedSeg.to)) {
       blockedSeg.ttl = finite(blockedSeg.ttl, 0) - dt;
       const nearX = a.pos.x - blockedSeg.x, nearZ = a.pos.z - blockedSeg.z;
-      if (blockedSeg.ttl > 0 && nearX * nearX + nearZ * nearZ <= 1) badNode = blockedSeg.to;
+      if (blockedSeg.ttl > 0 && nearX * nearX + nearZ * nearZ <= 1) {
+        badNode = blockedSeg.to;
+        badFrom = Number.isInteger(blockedSeg.from) ? blockedSeg.from : -1;
+      }
       else brain._nvBlocked = null;
     }
     let planned = routed || brain._pathTo(target, maxUp);
-    if (planned && !foundTowerApproach && badNode >= 0 && Array.isArray(brain.path) && brain.path[1] === badNode) {
-      const detour = rankedDetourPath(G, a, target, maxUp, badNode);
+    if (planned && !foundTowerApproach && badNode >= 0 && Array.isArray(brain.path) && brain.path[1] === badNode
+      && (badFrom < 0 || brain.path[0] === badFrom)) {
+      const detour = rankedDetourPath(G, a, target, maxUp, badNode, badFrom);
       if (detour) {
         // Same post-path state _pathTo installs on success (bots.js);
         // repath is overwritten by the success branch below.
