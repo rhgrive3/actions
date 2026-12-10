@@ -288,6 +288,12 @@ function resetActivationMemory(m) {
   m.rangedLockTime=0;m.rangedLockTarget=null;
   m.rangedCrabRolling=false;m.rangedCrabRollHold=0;
   m.inkVacExhaleLost=0;
+  // r6fix (review p4-R6-m6 M-1): the Ink Vac navFallbackMove watch/latch
+  // fields in this same memory must not leak across an activation
+  // boundary or death -- a leftover _nvRetreatT made roam() command a
+  // reverse move on the first tick of the next activation.
+  m._nvRetreatT=0;m._nvPressT=0;m._nvAx=undefined;m._nvAz=undefined;
+  m._nvPathRef=undefined;m._nvPathDropped=false;
 }
 function ownState(c) {
   if(c.special==='trizooka')return trizookaState(c.actor)||c.state;

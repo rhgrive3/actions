@@ -43,7 +43,10 @@ function inkVacRoamScenario(weaponId, special = 'inkVac', safePath = () => false
   };
   const ctx = {
     actor, intent, dt: 1 / 60, special,
-    state: special === 'inkVac' ? { id: 'inkVac', phase: 'inhale', t: 0.2, fireHeld: false } : { id: special, phase: 'active', t: 0.2, fireStart: null },
+    // Production keeps one specialActive object for a whole activation
+    // (fresh identity per activation); shared scenarios therefore reuse
+    // shared.state across ticks and replace it to cross an activation.
+    state: shared?.state || (special === 'inkVac' ? { id: 'inkVac', phase: 'inhale', t: 0.2, fireHeld: false } : { id: special, phase: 'active', t: 0.2, fireStart: null }),
     memory: shared?.memory || {}, enemy: null, visible: false, distance: Infinity, height: Infinity,
     world: shared?.world || { time: 0, level: {}, physics: {} }, move: intent.move,
     safePath, // default: forward probes rejected, as at a floor seam over water
@@ -156,6 +159,7 @@ function sharedRoamParts(weaponId) {
       specialReady: () => true, _resolve: () => {},
     },
     memory: {},
+    state: { id: 'inkVac', phase: 'inhale', t: 0.2, fireHeld: false },
     world: { time: 0, level: {}, physics: {} },
   };
 }
@@ -349,4 +353,48 @@ test('charger-freeze ext4: retreat latch is not preempted by followNav short pro
     assert.ok(moves[i][0] < -0.1 && Math.abs(moves[i][1]) < 1e-9,
       `tick ${i}: retreat latch must not be preempted by followNav (got ${moves[i]})`);
   }
+});
+
+test('charger-freeze r6fix M-1: retreat latch does not survive the activation boundary', () => {
+  // Review p4-R6-m6 M-1: resetActivationMemory fires when the state
+  // identity changes (new activation) but left _nvRetreatT/_nvPressT/
+  // _nvAx/_nvAz/_nvPathRef/_nvPathDropped untouched, so the ext2 latch
+  // from the previous activation made the first tick of the next one
+  // retreat (move.x=-0.8) instead of pressing/navigation (move.x=+0.8).
+  const shared = sharedRoamParts('charger');
+  const safePath = (pt) => pt.x < -0.1;
+  let last = null;
+  for (let i = 0; i < 31; i++) {
+    last = inkVacRoamScenario('charger', 'inkVac', safePath, () => false, shared);
+  }
+  assert.ok(last.move.x < -0.1, 'setup: escalation retreat at tick 30');
+  assert.ok((shared.memory._nvRetreatT || 0) > 0, 'setup: retreat latch armed');
+  // New activation: production supplies a fresh specialActive-style state
+  // object while the same per-actor memory is handed to the driver.
+  shared.state = { id: 'inkVac', phase: 'inhale', t: 0.2, fireHeld: false };
+  const first = inkVacRoamScenario('charger', 'inkVac', safePath, () => false, shared);
+  assert.ok(Math.abs(first.move.x - 0.8) < 1e-9 && Math.abs(first.move.z) < 1e-9,
+    `new activation must start clean, not inherit the old retreat (got ${first.move.x},${first.move.z})`);
+  assert.equal(shared.memory._nvRetreatT || 0, 0, 'retreat latch cleared at the activation boundary');
+});
+
+test('charger-freeze r6fix M-1: retreat latch does not survive death', () => {
+  // Same leftover through the death/life-change resets: die while the
+  // latch is armed, respawn (netLife increments), first tick must press.
+  const shared = sharedRoamParts('charger');
+  const safePath = (pt) => pt.x < -0.1;
+  let last = null;
+  for (let i = 0; i < 31; i++) {
+    last = inkVacRoamScenario('charger', 'inkVac', safePath, () => false, shared);
+  }
+  assert.ok(last.move.x < -0.1, 'setup: escalation retreat at tick 30');
+  assert.ok((shared.memory._nvRetreatT || 0) > 0, 'setup: retreat latch armed');
+  shared.actor.alive = false;
+  inkVacRoamScenario('charger', 'inkVac', safePath, () => false, shared);
+  shared.actor.alive = true;
+  shared.actor.netLife = 1;
+  const first = inkVacRoamScenario('charger', 'inkVac', safePath, () => false, shared);
+  assert.ok(Math.abs(first.move.x - 0.8) < 1e-9 && Math.abs(first.move.z) < 1e-9,
+    `respawn first tick must press, not inherit the pre-death retreat (got ${first.move.x},${first.move.z})`);
+  assert.equal(shared.memory._nvRetreatT || 0, 0, 'retreat latch cleared on death/life change');
 });
