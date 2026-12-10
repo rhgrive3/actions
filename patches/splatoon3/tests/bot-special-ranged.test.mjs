@@ -16,11 +16,11 @@ async function setup(id,distance=18,active=true){
  Object.assign(a.intent,{fire:false,sub:false,squid:false,jump:false,booyah:false});
  const events=[];f.on('all:special',e=>events.push(e));
  const memory={};
- function drive({dt=1/60,visible=true,target=enemy,apply=true,align=true}={}){
+ function drive({dt=1/60,visible=true,target=enemy,apply=true,align=true,brain}={}){
   const c={actor:a,intent:a.intent,dt,special:id,state:a.specialActive,memory,enemy:target,visible,
    distance:target?Math.hypot(target.pos.x-a.pos.x,target.pos.z-a.pos.z):Infinity,height:target?target.pos.y-a.pos.y:Infinity,
    world:f.G,move:new f.THREE.Vector3(),normalIntent:{fire:true},wantYaw:a.aimYaw,wantPitch:a.aimPitch,aimDistance:distance,
-   brain:{_range:()=>12,_nearWater:()=>false}};
+   brain:brain||{_range:()=>12,_nearWater:()=>false}};
   c.aimAt=(p,{height=0,lead=0}={})=>{const dx=p.x+(target?.vel.x||0)*lead-a.pos.x,dz=p.z+(target?.vel.z||0)*lead-a.pos.z,dy=p.y+height-a.pos.y-1.1;c.wantYaw=Math.atan2(dx,dz);c.wantPitch=Math.atan2(dy,Math.hypot(dx,dz));c.aimDistance=Math.hypot(dx,dy,dz);};
   c.isAimed=(t=.13)=>align&&Math.hypot(Math.atan2(Math.sin(c.wantYaw-a.aimYaw),Math.cos(c.wantYaw-a.aimYaw)),c.wantPitch-a.aimPitch)<=t;
   c.moveToward=(p,scale=1)=>c.move.copy(p).sub(a.pos).setY(0).normalize().multiplyScalar(scale);
@@ -130,6 +130,20 @@ test('bot missile locks use their own view even when the human camera faces away
  for(let i=0;i<90&&x.a.specialActive;i++)x.drive();
  assert.equal(x.events.filter(e=>e.action==='target').length,1);
  assert.equal(x.f.G.projectiles.list.filter(p=>p.s3AllSpecial==='tentaMissiles').length,10);
+});
+
+test('ext8: missiles are not spent on a remembered target that died out of sight',async()=>{
+ const x=await setup('tentaMissiles',18,false);
+ x.drive({apply:false}); // seed the sighting memory with the live enemy
+ const brain={seeTimer:1,target:x.enemy,hasLastSeen:true,lastSeenPos:x.enemy.pos.clone(),
+  _trackedTarget:()=>({pos:x.enemy.pos}),_range:()=>12,_nearWater:()=>false};
+ const aliveDrive=x.drive({target:null,visible:false,apply:false,brain});
+ assert.equal(x.a.intent.special,true,'living remembered target still activates missiles');
+ x.enemy.alive=false;
+ x.a.intent.special=false;
+ const deadDrive=x.drive({target:null,visible:false,apply:false,brain});
+ assert.equal(x.a.intent.special,false,'dead remembered target must not spend missiles');
+ assert.notEqual(deadDrive.wantYaw,undefined,'aim preparation toward the remembered point is kept');
 });
 
 test('Booyah eye-based aiming reaches the intended ground target with the real projectile step',async()=>{

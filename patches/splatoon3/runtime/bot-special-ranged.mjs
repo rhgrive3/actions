@@ -536,7 +536,12 @@ export function driveRangedSpecial(c) {
     }
     if(c.special==='zipcaster'&&!hookPoint(c))return true;
     aim(c,c.enemy?c.enemy.pos:missilePos,.7);
-    if(aimed(c,.2)&&it)it.special=true;
+    // ext8 (CodeRabbit 4868235953): the remembered target may have died out
+    // of sight (the brain keeps it while seeTimer<=1). Its last seen point is
+    // still used above to prepare aim, but never spend the special on it:
+    // life/death of a remembered target is HUD-public information, so the
+    // alive flag alone may gate activation (no pos/vel/form reads).
+    if(aimed(c,.2)&&it&&(!bTgt||bTgt.alive))it.special=true;
     return true;
   }
   inputsOff(c);

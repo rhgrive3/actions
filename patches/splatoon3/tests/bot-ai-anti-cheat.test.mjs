@@ -562,8 +562,20 @@ test('Anti-cheat: static source hygiene gate covers bot-special-* and ranked bot
       // (the enemy is nulled when not visible). Every other true-state read
       // of the remembered target in these files is forbidden.
       const isRecognitionLine = path.basename(file) === 'bot-special-context.mjs' && /finitePoint\(target\.pos\)/.test(line);
+      // ext8 (owner spec, CodeRabbit 4868235953): the life/death of a
+      // remembered target is HUD-public information, so the Tenta Missiles
+      // activation gate in bot-special-ranged may read bTgt.alive -- and
+      // only that read, on that exact gate line. pos/vel/form true-state
+      // reads of the remembered target stay forbidden everywhere.
+      // (nocover integration: the cover perception-boundary exemption from
+      // db89940d7 is intentionally NOT carried over -- bot-cover-* does not
+      // exist in this tree.)
+      const isMissileAliveGateLine =
+        path.basename(file) === 'bot-special-ranged.mjs' &&
+        /aimed\(c,\.2\)&&it&&\(!bTgt\|\|bTgt\.alive\)/.test(line);
       for (const rx of forbiddenPatterns) {
         if (isRecognitionLine && rx === RX.targetPosAlive) continue;
+        if (isMissileAliveGateLine && rx === RX.bTgtTrueState) continue;
         assert.equal(
           rx.test(line),
           false,
