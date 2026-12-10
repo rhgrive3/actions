@@ -1105,6 +1105,7 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower) {
   if (deferDualiesNeedJump) {
     brain._needJump = false;
     it.fire = false;
+    brain._jumpCdDeferred = true;
   }
   brain._tail(dt, move, wantYaw, wantPitch, aimDist, move.lengthSq() > 0.01);
   if (deferDualiesNeedJump) {
@@ -1592,10 +1593,16 @@ export function installRankedBots(api = {}) {
   };
   proto.update = function (dt) {
     const nav = G?.nav, engine = G?.match?.ranked;
-    if (engine && RANKED_MODES.has(engine.mode) && typeof nav?.withPathMemo === 'function') {
-      return nav.withPathMemo(rankedUpdate, this, dt);
-    }
-    return rankedUpdate.call(this, dt);
+    const entryJumpCd = this.jumpCd;
+    this._jumpCdDeferred = false;
+    const result = (engine && RANKED_MODES.has(engine.mode) && typeof nav?.withPathMemo === 'function')
+      ? nav.withPathMemo(rankedUpdate, this, dt)
+      : rankedUpdate.call(this, dt);
+    // PR #2098: a deferred _needJump must not consume jumpCd for that tick
+    // (the save/restore wrappers decay it by dt). Ordinary ticks keep the
+    // decay, including below 0.
+    if (this._jumpCdDeferred && Number.isFinite(entryJumpCd)) this.jumpCd = entryJumpCd;
+    return result;
   };
   return () => { proto.update = update; delete proto._rankedBotWrapped; };
 }
