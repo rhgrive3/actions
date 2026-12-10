@@ -1,3 +1,4 @@
+import { adaptIntegratedBotSource } from '../bot-integration-2099-adapter.mjs';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
@@ -37,10 +38,10 @@ function extractBotsMethod(src, name) {
 let _prodHiddenMethods = null;
 function installProductionHiddenGate(brain) {
   if (!_prodHiddenMethods) {
-    const botsSrc = fs.readFileSync(
+    const botsSrc = adaptIntegratedBotSource('src/game/bots.js', fs.readFileSync(
       path.join(path.dirname(fileURLToPath(import.meta.url)), '../../../inkwave-public/src/game/bots.js'),
       'utf8',
-    );
+    ));
     const methods = ['_targetHidden', '_trackedTarget'].map((n) => extractBotsMethod(botsSrc, n)).join(',\n');
     _prodHiddenMethods = new Function('THREE', `return ({${methods}});`)({ Vector3: Vec3 });
   }
