@@ -140,13 +140,23 @@ function nvClearWatch(m,c){
   if(c?.actor?.pos){m._nvAx=c.actor.pos.x;m._nvAz=c.actor.pos.z;}
 }
 function nvNewPath(m,c,ux,uz){
-  if(!m||!c.brain||c.brain.path===m._nvPathRef)return;
+  if(!m||!c.brain)return;
+  // ext6 (Devin 4866919051) + ext8 (CR 4868235938): a >45deg heading
+  // change is a different attempt, not a routine refresh -- inherited
+  // no-progress time must not drop it untried. The turn can happen on
+  // a REPLACED path (ext6) or on the SAME path array when steering
+  // advances a waypoint (ext8: bots.js _steer pi++ flips the captured
+  // heading without replacing brain.path), so test it against the
+  // stored press heading independently of path identity. Path
+  // identity below still governs re-arming the once-per-path drop,
+  // and same-heading routine replans keep _nvPressT (CR 4862417152).
+  const turned=m._nvDirX!==undefined&&(m._nvDirX*ux+m._nvDirZ*uz)<Math.SQRT1_2;
+  if(c.brain.path===m._nvPathRef){
+    if(turned){m._nvPressT=0;m._nvAx=undefined;m._nvAz=undefined;}
+    return;
+  }
   const newPath=m._nvPathRef!==undefined&&c.brain.path!=null;
   const recovery=newPath&&m._nvPathDropped===true;
-  // ext6 (Devin 4866919051): a replan onto a route heading >45deg away
-  // from the pressed direction is a different attempt, not a routine
-  // refresh -- inherited no-progress time must not drop it untried.
-  const turned=newPath&&m._nvDirX!==undefined&&(m._nvDirX*ux+m._nvDirZ*uz)<Math.SQRT1_2;
   m._nvPathRef=c.brain.path;
   if(!newPath)return;
   m._nvPathDropped=false; // re-arm the once-per-path drop
