@@ -1,10 +1,15 @@
 // m3-r6 (F1): while a target is hidden (_targetHidden()), the bot brain must
-// never read the enemy's LIVE state (pos/vel/form/alive). Decisions may use
+// never read the enemy's LIVE state (pos/vel/form). Decisions may use
 // only legal information: lastSeenPos (last sighting spot), the frozen
 // last-seen form, timers, and the bot's own state. Moving only the enemy's
 // true position while it is unseen must not change the loss judgment, the
 // retreat choice, or the ghost the brain aims at. While visible
 // (seeTimer > 1) behavior is unchanged.
+// Owner-spec exception (rhgrive3, PR thread bot-special-ranged.mjs:233 /
+// comment 4866590231): the life/death of a *remembered* target is HUD-public
+// information (teamHudSnapshot/_updSquads), so gating an action on its
+// `alive` flag is legal. pos/vel/form of an unseen target remain
+// last-sighting-only; HT-6/HT-11 below pin exactly that split.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -222,10 +227,14 @@ test('HT-5c: non-finite ctx.dy falls back to tracked y, not live y', () => {
   assert.equal(ctx.preserveMove, false, 'fallback must use tracked y=0, not live y=5');
 });
 
-// HT-6 (F2): special target selection must not learn of an unseen death.
-// A hidden (seeTimer=0.5) but actually-dead remembered target is still
-// lockable from its last sighting; the old .alive gate excluded it.
-test('HT-6: hidden dead remembered target remains lockable via last sighting (no death learning)', () => {
+// HT-6 (F2, owner spec ext8/ext9): life/death of a remembered target is
+// HUD-public information, so a hidden but actually-dead remembered target
+// must NOT be spent on (no missile activation), while its aim point must
+// still come from the last sighting only -- never the live pos (40,0,0).
+// Grounds: owner ruling (rhgrive3, PR thread bot-special-ranged.mjs:233 /
+// comment 4866590231) and CodeRabbit 4868235953. A living remembered target
+// remains lockable (control), so the gate is alive-specific.
+test('HT-6: hidden dead remembered target is not activated on, aim uses last sighting only', () => {
   const lastSeen = new THREE.Vector3(12, 0, 0);
   const brain = {
     seeTimer: 0.5, hasLastSeen: true, lastSeenPos: lastSeen,
@@ -237,13 +246,23 @@ test('HT-6: hidden dead remembered target remains lockable via last sighting (no
     team: 0, alive: true, netLife: 1, grounded: true, pos: new THREE.Vector3(0, 0, 0),
     specialReady: () => true,
   };
+  const aimedAt = [];
   const c = {
     actor, brain, intent, special: 'tentaMissiles',
     state: { id: 'other' }, enemy: null, visible: false,
     memory: {}, world: {}, distance: Infinity, height: Infinity, aligned: true, dt: 1 / 60,
+    aimAt: (p) => aimedAt.push({ x: p.x, y: p.y, z: p.z }),
   };
   driveRangedSpecial(c);
-  assert.equal(intent.special, true, 'remembered hidden target must still be lockable (it.special set)');
+  assert.equal(intent.special, false, 'dead remembered target must not spend missiles (alive is HUD-public)');
+  assert.ok(aimedAt.length >= 1, 'aim preparation toward the remembered point is kept');
+  assert.deepEqual(aimedAt[aimedAt.length - 1], { x: 12, y: 0, z: 0 },
+    'aim point must be the last sighting (12,0,0), never the live pos (40,0,0)');
+  // Control: the same remembered target alive still activates.
+  brain.target.alive = true;
+  intent.special = false;
+  driveRangedSpecial({ ...c, memory: {} });
+  assert.equal(intent.special, true, 'living remembered target remains lockable (it.special set)');
 });
 
 // HT-7 (F3): charger telemetry range classification uses the tracked
@@ -266,12 +285,16 @@ test('HT-7: telemetry out-of-range counting ignores the hidden enemy live positi
     'tracked sighting at 10m is inside 22m range: no out-of-range tick may be counted from live pos 30m');
 });
 
-// HT-11 (m3-r8 H-3): recentLockPoint must not learn of an unseen death via
-// the remembered target's .alive flag. With every other fallback removed
+// HT-11 (m3-r8 H-3, owner spec ext8/ext9): recentLockPoint still yields the
+// remembered point after an unseen death (aim preparation keeps working
+// from the stored sighting copy, never the live pos), but activation is
+// gated on the target being alive -- life/death is HUD-public information
+// (owner ruling rhgrive3, PR thread bot-special-ranged.mjs:233 / comment
+// 4866590231; CodeRabbit 4868235953). With every other fallback removed
 // (movement sighting aged out, no lastSeen, no tracked target), the lock
-// point is the only source: a hidden-but-actually-dead remembered target
-// must still produce it.
-test('HT-11: recentLockPoint ignores unseen death of the remembered target', () => {
+// point is the only aim source: dead => aimed but not activated; the same
+// target alive => activated (control).
+test('HT-11: recentLockPoint survives unseen death for aim, activation gated on alive', () => {
   const enemy = { alive: true, team: 1, botBossTarget: false, pos: new THREE.Vector3(12, 0, 0) };
   const brain = {
     seeTimer: 1.2, hasLastSeen: true, lastSeenPos: new THREE.Vector3(12, 0, 0),
@@ -282,19 +305,31 @@ test('HT-11: recentLockPoint ignores unseen death of the remembered target', () 
     team: 0, alive: true, netLife: 1, grounded: true, pos: new THREE.Vector3(0, 0, 0),
     specialReady: () => true,
   };
+  const aimedAt = [];
   const c = {
     actor, brain, intent, special: 'tentaMissiles',
     state: { id: 'other' }, enemy, visible: true,
     memory: {}, world: { time: 100 }, distance: 12, height: 0, aligned: true, dt: 1 / 60,
+    aimAt: (p) => aimedAt.push({ x: p.x, y: p.y, z: p.z }),
   };
   driveRangedSpecial(c); // visible lock seeds the ranged lock memory
   enemy.alive = false; // dies unseen
+  enemy.pos.set(40, 0, 0); // live pos moves on; the stored lock copy must not follow
   brain.seeTimer = 0.5; brain.hasLastSeen = false; brain.target = enemy;
   c.enemy = null; c.visible = false; c.distance = Infinity; c.height = Infinity;
   intent.special = false;
   c.world.time = 103; // age the movement sighting past its 2.5s window
   driveRangedSpecial(c);
   c.memory.rangedSeenAge = 0; // resync only the ranged lock age
+  aimedAt.length = 0;
   driveRangedSpecial(c);
-  assert.equal(intent.special, true, 'remembered lock point must survive unseen death (no .alive learning)');
+  assert.equal(intent.special, false, 'dead remembered target must not spend missiles (alive is HUD-public)');
+  assert.ok(aimedAt.length >= 1, 'recentLockPoint still yields the remembered point for aim preparation');
+  assert.deepEqual(aimedAt[aimedAt.length - 1], { x: 12, y: 0, z: 0 },
+    'aim point must be the stored sighting copy (12,0,0), never the live pos (40,0,0)');
+  // Control: the same remembered target alive activates from the lock point.
+  enemy.alive = true;
+  intent.special = false;
+  driveRangedSpecial(c);
+  assert.equal(intent.special, true, 'living remembered target remains lockable from the lock point');
 });
