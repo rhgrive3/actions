@@ -57,7 +57,7 @@ function makeMatch({
 function makeSyntheticReceipt(label, matches, metaExtra = {}) {
   return {
     schema: 1,
-    meta: { cohort: label, gitSha: `sha-${label}`, ...metaExtra },
+    meta: { cohort: label, gitSha: `sha-${label}`, gitDirty: false, ...metaExtra },
     matches,
   };
 }
@@ -884,7 +884,7 @@ test('PR#2096 Threads 1/12/21: unmeasured mandatory gates block adoption until v
     }
     return {
       schema: 1,
-      meta: { cohort: 'ranked', scheduleVersion: 2, gitSha: deltaTurf === 0 ? 'base-sha-001' : 'cand-sha-002', ...metaExtra },
+      meta: { cohort: 'ranked', scheduleVersion: 2, gitDirty: false, gitSha: deltaTurf === 0 ? 'base-sha-001' : 'cand-sha-002', ...metaExtra },
       matches: out,
     };
   };
@@ -992,7 +992,7 @@ test('PR#2096 Threads 4/5: ABBA gate uses deltaCpuAuxPct exclusively and rejects
   const modes = ['zones', 'tower'];
   const mkPair = (sha, bonus) => ({
     schema: 1,
-    meta: { cohort: 'ranked', scheduleVersion: 2, split: 'holdout', seedNamespace: 'holdout-20261210', gitSha: sha },
+    meta: { cohort: 'ranked', scheduleVersion: 2, split: 'holdout', seedNamespace: 'holdout-20261210', gitSha: sha, gitDirty: false },
     matches: modes.flatMap((mode, mi) => makeFlippedPair({
       blockId: `a_${mode}_0`,
       mode,
@@ -1193,7 +1193,7 @@ test('PR#2096 CLI: supports --abba-cpu, --iterations, --mode multi-ablation --ma
   try {
     const mk = (sha, bonus) => ({
       schema: 1,
-      meta: { cohort: 'ranked', scheduleVersion: 2, split: 'holdout', seedNamespace: 'holdout-20261210', gitSha: sha },
+      meta: { cohort: 'ranked', scheduleVersion: 2, split: 'holdout', seedNamespace: 'holdout-20261210', gitSha: sha, gitDirty: false },
       matches: makeFlippedPair({
         blockId: 'c_0', mode: 'zones', stageId: 'tidewater', seed: 77,
         team0Bots: [{ weaponId: 'shooter', engineStatsTurf: 1000 }],
@@ -1292,6 +1292,7 @@ test('PR#2096 Devin follow-up: weak17 runMultiAblation with targetWeaponIds=null
         pairing: 'symmetric',
         durationSec: 90,
         gitSha: sha,
+        gitDirty: false,
       },
       matches,
     };
@@ -1351,6 +1352,7 @@ test('PR#2096 raw head-to-head gate: recomputes win rate from raw flipped receip
         split: 'holdout',
         seedNamespace: 'holdout-20261210',
         gitSha: sha,
+        gitDirty: false,
       },
       matches: out,
     };
@@ -1596,7 +1598,7 @@ test('PR#2096 CLI --revision-win-rate & multi-ablation manifest accept valid raw
       }
       return {
         schema: 1,
-        meta: { cohort: 'ranked', scheduleVersion: 2, split: 'holdout', seedNamespace: 'holdout-cli-self', gitSha: sha },
+        meta: { cohort: 'ranked', scheduleVersion: 2, split: 'holdout', seedNamespace: 'holdout-cli-self', gitSha: sha, gitDirty: false },
         matches: out,
       };
     };
@@ -1804,12 +1806,12 @@ test('PR#2096 HeyDeer follow-up: diagnostic-only singles excluded from admission
   });
   const baseRec = {
     schema: 1,
-    meta: { cohort: 'ranked', scheduleVersion: 2, split: 'holdout', seedNamespace: 'holdout-hd-1', gitSha: 'base-hd', harnessBundleSha256: 'bundle-v2-aaa' },
+    meta: { cohort: 'ranked', scheduleVersion: 2, split: 'holdout', seedNamespace: 'holdout-hd-1', gitSha: 'base-hd', gitDirty: false, harnessBundleSha256: 'bundle-v2-aaa' },
     matches: [...baseMatches, poisonBase],
   };
   const candRec = {
     schema: 1,
-    meta: { cohort: 'ranked', scheduleVersion: 2, split: 'holdout', seedNamespace: 'holdout-hd-1', gitSha: 'cand-hd', harnessBundleSha256: 'bundle-v2-aaa' },
+    meta: { cohort: 'ranked', scheduleVersion: 2, split: 'holdout', seedNamespace: 'holdout-hd-1', gitSha: 'cand-hd', gitDirty: false, harnessBundleSha256: 'bundle-v2-aaa' },
     matches: [...candMatches, poisonCand],
   };
   const validZonesAbba = makeValidAbbaPayload({
@@ -2161,4 +2163,28 @@ test('ext10 4869992757: survival gate is unmeasured when either aliveRate is una
   const report = runCompare(base, cand, { abbaCpu: validAbba, revisionVsRevisionWinRate: validWin, iterations: 200 });
   assert.ok(report.admission.unmeasuredGates.includes('survivalRate'), `survivalRate must be unmeasured, got ${JSON.stringify(report.admission)}`);
   assert.equal(report.admission.passed, false, 'admission must not pass without survival evidence');
+});
+
+test('ext10 4869992740: holdout eligibility requires verified clean sweep receipts', () => {
+  const holdoutMeta = { split: 'holdout', seedNamespace: 'holdout-20261210' };
+  const base = mkExt10Ranked({ metaExtra: holdoutMeta });
+  const dirtyCand = mkExt10Ranked({
+    deltaTurf: 80, deltaCells: 200, sha: 'cand-sha-002',
+    metaExtra: { ...holdoutMeta, gitDirty: true },
+  });
+  const validAbba = makeValidAbbaPayload({
+    baseSha: 'base-sha-001', candSha: 'cand-sha-002', deltaCpuAuxPct: 0.5, deltaPct: 0.5, cohort: 'ranked',
+  });
+  const validWin = makeValidRevisionWinRateReceipt({
+    baseSha: 'base-sha-001', candSha: 'cand-sha-002', modes: ['zones', 'tower', 'rainmaker', 'clams'],
+    pairsPerMode: 16, seedNamespace: 'holdout-direct-test', candWinAt: (_m, _p, flip) => flip === 0,
+  });
+  const dirtyReport = runCompare(base, dirtyCand, { abbaCpu: validAbba, revisionVsRevisionWinRate: validWin, iterations: 200 });
+  assert.equal(dirtyReport.splitAudit.holdoutEligible, false, 'dirty candidate sweep must not be holdout-eligible');
+  assert.ok(dirtyReport.admission.unmeasuredGates.includes('holdoutSplit'));
+  assert.equal(dirtyReport.admission.passed, false, 'dirty sweep paint gain must not contribute to admission');
+
+  const cleanCand = mkExt10Ranked({ deltaTurf: 80, deltaCells: 200, sha: 'cand-sha-002', metaExtra: holdoutMeta });
+  const cleanReport = runCompare(base, cleanCand, { abbaCpu: validAbba, revisionVsRevisionWinRate: validWin, iterations: 200 });
+  assert.equal(cleanReport.splitAudit.holdoutEligible, true, 'clean holdout sweeps remain eligible');
 });

@@ -955,8 +955,14 @@ export function runCompare(arg1, arg2, arg3 = {}) {
   if (baseSeedNamespace !== null && candSeedNamespace !== null && baseSeedNamespace !== candSeedNamespace) {
     throw new Error(`comparison seedNamespace mismatch (${baseSeedNamespace} vs ${candSeedNamespace})`);
   }
+  // Sweep receipts record gitSha and gitDirty separately: a sweep run dirty
+  // can share the SHA of clean runs collected after the edit is reverted.
+  // Admission evidence requires verified clean source on BOTH sweeps; dirty
+  // sweeps stay available for diagnostics only.
   const holdoutEligible = baseSplit === 'holdout'
     && candSplit === 'holdout'
+    && baseRaw?.meta?.gitDirty === false
+    && candRaw?.meta?.gitDirty === false
     && typeof baseSeedNamespace === 'string'
     && baseSeedNamespace.trim().length > 0
     && baseSeedNamespace === baseSeedNamespace.trim()
