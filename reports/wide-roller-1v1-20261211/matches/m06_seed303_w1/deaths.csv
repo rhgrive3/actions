@@ -1,0 +1,10 @@
+deathId,tick,time,victim,attacker,cause,isEnvDeath,killingAttackId,killingAttackKind,killingDamage,victimHpBeforeKillingHit,dist,victimX,victimY,victimZ,attackerX,attackerY,attackerZ,victimGrounded,victimGroundTeam,victimForm,victimInkFrac,victimMode,wideWasPending,widePendingSwingMode,wideWasJumpVert,wideWasCommit,respawnTick,respawnTime
+D-001,1601,26.6833,wide,shooter,shooter,false,S-0150,shooter_main,36,24,5.4,-3.804,0.073,14.149,-6.945,2.462,10.464,false,none,kid,0.91,fight,false,,true,false,2110,35.1667
+D-002,2479,41.3167,wide,shooter,trizooka,false,S-0224,shooter_blast,220,99.1,7.193,0.315,1.464,4.805,4.269,0,-1.022,false,none,kid,0.307,retreat,true,vertical,false,false,2988,49.8
+D-003,3087,51.45,shooter,wide,s3-roller-wide,false,W-0041,wide_vertical,120,30,3.071,5.454,0,18.52,2.395,0,18.247,true,own,squid,0.671,retreat,false,,false,false,3596,59.9333
+D-004,3776,62.9333,wide,shooter,shooter,false,S-0277,shooter_main,36,24,5.718,3.595,0,-7.602,3.572,0,-13.32,true,own,kid,1,retreat,false,,false,false,4285,71.4167
+D-005,4388,73.1333,shooter,wide,s3-roller-wide,false,W-0054,wide_vertical,120,100,5.709,1.955,0,14.427,1.63,0.503,20.104,true,enemy,kid,0.688,retreat,false,,false,false,4897,81.6167
+D-006,5308,88.4667,shooter,wide,inkVac,false,W-0065,wide_blast,220,100,2.097,3.45,0,-14.113,4.401,0,-12.244,true,own,squid,0.378,refill,false,,false,false,5817,96.95
+D-007,6175,102.9167,wide,shooter,shooter,false,S-0380,shooter_main,36,27.4,3.113,-0.873,1.251,-5.88,1.105,0,-7.933,false,none,kid,0.255,retreat,false,,false,false,6684,111.4
+D-008,6821,113.6833,shooter,wide,s3-roller-wide,false,W-0083,wide_vertical,120,97.75,3.562,6.978,0,10.925,6.635,1.612,14.083,true,own,kid,0.241,retreat,false,,false,false,7330,122.1667
+D-009,7933,132.2167,wide,shooter,shooter,false,S-0521,shooter_main,36,27.3,3.983,-4.793,0,-0.286,-1.349,0,-2.288,true,enemy,kid,1,fight,false,,false,false,,

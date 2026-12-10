@@ -1,0 +1,407 @@
+{
+  "generatedAt": "2026-12-10T17:14:07.724Z",
+  "repo": "rhgrive3/actions",
+  "pinnedSha": "7a502bf9a17aa3f3db3566200d01812b4e440ed3",
+  "branch": "investigation/wide-roller-1v1-20261211",
+  "stageId": "depot",
+  "stageName": "Inkbox Depot (インクボックス倉庫)",
+  "difficulty": "normal",
+  "hz": 60,
+  "targetKills": 5,
+  "maxSeconds": 300,
+  "seeds": [
+    101,
+    202,
+    303
+  ],
+  "weaponSpecs": {
+    "wide": {
+      "id": "s3-roller-wide",
+      "name": "ワイドローラー",
+      "family": "roller",
+      "sub": "splashWall",
+      "special": "inkVac",
+      "specialCost": 180,
+      "catalogSourceActor": "WeaponRollerWide"
+    },
+    "shooter": {
+      "id": "shooter",
+      "name": "スプラシューター",
+      "family": "shooter",
+      "sub": "suction",
+      "special": "trizooka",
+      "specialCost": 200,
+      "catalogSourceActor": null
+    }
+  },
+  "verification": {
+    "targetMatchId": "m01_seed101_w0",
+    "zeroPerturbationOk": true,
+    "reproStateOk": true,
+    "reproTickHashOk": true,
+    "m01TickSha256": "d88d46262a8975f9a9962c5a177a9700b2ab56879325afc5a0e7fa2dc66e4a9f",
+    "reproTickSha256": "d88d46262a8975f9a9962c5a177a9700b2ab56879325afc5a0e7fa2dc66e4a9f"
+  },
+  "matches": [
+    {
+      "matchId": "m01_seed101_w0",
+      "seed": 101,
+      "wideTeam": 0,
+      "shooterTeam": 1,
+      "tickSha256": "d88d46262a8975f9a9962c5a177a9700b2ab56879325afc5a0e7fa2dc66e4a9f",
+      "wallMs": 16228,
+      "finalState": {
+        "finalTick": 6164,
+        "durationSec": 102.75,
+        "timedOut": false,
+        "winner": "wide",
+        "score": {
+          "wideOpponentKills": 5,
+          "shooterOpponentKills": 4,
+          "wideEnvDeaths": 0,
+          "shooterEnvDeaths": 0,
+          "wideDeaths": 4,
+          "shooterDeaths": 5
+        },
+        "wide": {
+          "pos": [
+            8.3993,
+            1.4642,
+            15.695
+          ],
+          "vel": [
+            -2.815,
+            3.5667,
+            2.1716
+          ],
+          "hp": 63.4,
+          "ink": 91,
+          "alive": true,
+          "splats": 5,
+          "deaths": 4,
+          "turf": 1510.074,
+          "specials": 3
+        },
+        "shooter": {
+          "pos": [
+            0.0159,
+            0,
+            15.4964
+          ],
+          "vel": [
+            -0.0006,
+            0,
+            -0.0002
+          ],
+          "hp": 0,
+          "ink": 52.6467,
+          "alive": false,
+          "splats": 4,
+          "deaths": 5,
+          "turf": 1564.85,
+          "specials": 1
+        }
+      }
+    },
+    {
+      "matchId": "m02_seed101_w1",
+      "seed": 101,
+      "wideTeam": 1,
+      "shooterTeam": 0,
+      "tickSha256": "1ea22b87f784e5f6e64a98c084fd4f8e21cdfce5fecd66436287e7a156aea2aa",
+      "wallMs": 14982,
+      "finalState": {
+        "finalTick": 4925,
+        "durationSec": 82.1,
+        "timedOut": false,
+        "winner": "wide",
+        "score": {
+          "wideOpponentKills": 5,
+          "shooterOpponentKills": 0,
+          "wideEnvDeaths": 0,
+          "shooterEnvDeaths": 1,
+          "wideDeaths": 0,
+          "shooterDeaths": 6
+        },
+        "wide": {
+          "pos": [
+            -3.7042,
+            0,
+            -11.6371
+          ],
+          "vel": [
+            -1.7478,
+            0,
+            6.4884
+          ],
+          "hp": 100,
+          "ink": 56.1667,
+          "alive": true,
+          "splats": 5,
+          "deaths": 0,
+          "turf": 1501.78,
+          "specials": 2
+        },
+        "shooter": {
+          "pos": [
+            1.7899,
+            0.1172,
+            -7.7287
+          ],
+          "vel": [
+            -1.5956,
+            2.6517,
+            -0.7738
+          ],
+          "hp": 0,
+          "ink": 60.0867,
+          "alive": false,
+          "splats": 0,
+          "deaths": 6,
+          "turf": 786.387,
+          "specials": 0
+        }
+      }
+    },
+    {
+      "matchId": "m03_seed202_w0",
+      "seed": 202,
+      "wideTeam": 0,
+      "shooterTeam": 1,
+      "tickSha256": "3c8826e3f05cc45ad72bed4f2831859e2f12d228c7611cd366f2fe9909dc6379",
+      "wallMs": 20373,
+      "finalState": {
+        "finalTick": 7512,
+        "durationSec": 125.2167,
+        "timedOut": false,
+        "winner": "shooter",
+        "score": {
+          "wideOpponentKills": 3,
+          "shooterOpponentKills": 5,
+          "wideEnvDeaths": 0,
+          "shooterEnvDeaths": 0,
+          "wideDeaths": 5,
+          "shooterDeaths": 3
+        },
+        "wide": {
+          "pos": [
+            -5.7117,
+            0,
+            5.2459
+          ],
+          "vel": [
+            0.5649,
+            0,
+            4.1904
+          ],
+          "hp": 0,
+          "ink": 46,
+          "alive": false,
+          "splats": 3,
+          "deaths": 5,
+          "turf": 1686.946,
+          "specials": 3
+        },
+        "shooter": {
+          "pos": [
+            -3.3501,
+            0,
+            11.8075
+          ],
+          "vel": [
+            0,
+            0,
+            1.8685
+          ],
+          "hp": 97.18,
+          "ink": 26.32,
+          "alive": true,
+          "splats": 5,
+          "deaths": 3,
+          "turf": 2145.358,
+          "specials": 2
+        }
+      }
+    },
+    {
+      "matchId": "m04_seed202_w1",
+      "seed": 202,
+      "wideTeam": 1,
+      "shooterTeam": 0,
+      "tickSha256": "b7554fd41ded3bae36fa326352902506f4610d9e947d333573b7b872d5b8c24c",
+      "wallMs": 16669,
+      "finalState": {
+        "finalTick": 5186,
+        "durationSec": 86.45,
+        "timedOut": false,
+        "winner": "shooter",
+        "score": {
+          "wideOpponentKills": 2,
+          "shooterOpponentKills": 5,
+          "wideEnvDeaths": 0,
+          "shooterEnvDeaths": 0,
+          "wideDeaths": 5,
+          "shooterDeaths": 2
+        },
+        "wide": {
+          "pos": [
+            -0.2836,
+            1.5665,
+            -22.8587
+          ],
+          "vel": [
+            0.7373,
+            0,
+            -4.9846
+          ],
+          "hp": 0,
+          "ink": 15.3333,
+          "alive": false,
+          "splats": 2,
+          "deaths": 5,
+          "turf": 1325.552,
+          "specials": 3
+        },
+        "shooter": {
+          "pos": [
+            0.6729,
+            0.3666,
+            -19.7499
+          ],
+          "vel": [
+            0.5002,
+            0,
+            -5.1007
+          ],
+          "hp": 100,
+          "ink": 97.24,
+          "alive": true,
+          "splats": 5,
+          "deaths": 2,
+          "turf": 1587.15,
+          "specials": 3
+        }
+      }
+    },
+    {
+      "matchId": "m05_seed303_w0",
+      "seed": 303,
+      "wideTeam": 0,
+      "shooterTeam": 1,
+      "tickSha256": "fa0ae6dbc534694b09fe13675f38fb5d44f3dfbf8de78f4091714ba0b6eaf43a",
+      "wallMs": 17294,
+      "finalState": {
+        "finalTick": 6402,
+        "durationSec": 106.7167,
+        "timedOut": false,
+        "winner": "shooter",
+        "score": {
+          "wideOpponentKills": 4,
+          "shooterOpponentKills": 5,
+          "wideEnvDeaths": 0,
+          "shooterEnvDeaths": 0,
+          "wideDeaths": 5,
+          "shooterDeaths": 4
+        },
+        "wide": {
+          "pos": [
+            -0.1126,
+            1.4921,
+            22.666
+          ],
+          "vel": [
+            0.0147,
+            0,
+            1.4398
+          ],
+          "hp": 0,
+          "ink": 15.2222,
+          "alive": false,
+          "splats": 4,
+          "deaths": 5,
+          "turf": 1668.133,
+          "specials": 2
+        },
+        "shooter": {
+          "pos": [
+            1.7139,
+            0.5236,
+            20.1565
+          ],
+          "vel": [
+            4.3535,
+            0,
+            0.2158
+          ],
+          "hp": 100,
+          "ink": 94.48,
+          "alive": true,
+          "splats": 5,
+          "deaths": 4,
+          "turf": 1558.514,
+          "specials": 2
+        }
+      }
+    },
+    {
+      "matchId": "m06_seed303_w1",
+      "seed": 303,
+      "wideTeam": 1,
+      "shooterTeam": 0,
+      "tickSha256": "0213fcae776598001d1b00f7965ab15f18ba9e1d8f35e5a2548cf933695d0f08",
+      "wallMs": 15541,
+      "finalState": {
+        "finalTick": 7933,
+        "durationSec": 132.2333,
+        "timedOut": false,
+        "winner": "shooter",
+        "score": {
+          "wideOpponentKills": 4,
+          "shooterOpponentKills": 5,
+          "wideEnvDeaths": 0,
+          "shooterEnvDeaths": 0,
+          "wideDeaths": 5,
+          "shooterDeaths": 4
+        },
+        "wide": {
+          "pos": [
+            -4.793,
+            0,
+            -0.2863
+          ],
+          "vel": [
+            -3.4934,
+            0,
+            1.9398
+          ],
+          "hp": 0,
+          "ink": 100,
+          "alive": false,
+          "splats": 4,
+          "deaths": 5,
+          "turf": 1972.573,
+          "specials": 4
+        },
+        "shooter": {
+          "pos": [
+            -1.3494,
+            0,
+            -2.288
+          ],
+          "vel": [
+            -1.9455,
+            0,
+            -1.7127
+          ],
+          "hp": 100,
+          "ink": 43.9822,
+          "alive": true,
+          "splats": 5,
+          "deaths": 4,
+          "turf": 2298.915,
+          "specials": 2
+        }
+      }
+    }
+  ]
+}

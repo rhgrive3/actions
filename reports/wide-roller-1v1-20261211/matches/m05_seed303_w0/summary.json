@@ -1,0 +1,91 @@
+{
+  "matchId": "m05_seed303_w0",
+  "seed": 303,
+  "wideTeam": 0,
+  "shooterTeam": 1,
+  "stageId": "depot",
+  "difficulty": "normal",
+  "hz": 60,
+  "targetKills": 5,
+  "maxSeconds": 300,
+  "weaponSpecs": {
+    "wide": {
+      "id": "s3-roller-wide",
+      "name": "ワイドローラー",
+      "family": "roller",
+      "sub": "splashWall",
+      "special": "inkVac",
+      "specialCost": 180,
+      "catalogSourceActor": "WeaponRollerWide"
+    },
+    "shooter": {
+      "id": "shooter",
+      "name": "スプラシューター",
+      "family": "shooter",
+      "sub": "suction",
+      "special": "trizooka",
+      "specialCost": 200,
+      "catalogSourceActor": null
+    }
+  },
+  "tickSha256": "fa0ae6dbc534694b09fe13675f38fb5d44f3dfbf8de78f4091714ba0b6eaf43a",
+  "counts": {
+    "ticks": 6403,
+    "attacks": 443,
+    "hits": 35,
+    "deaths": 9,
+    "modeSwitches": 49
+  },
+  "finalState": {
+    "finalTick": 6402,
+    "durationSec": 106.7167,
+    "timedOut": false,
+    "winner": "shooter",
+    "score": {
+      "wideOpponentKills": 4,
+      "shooterOpponentKills": 5,
+      "wideEnvDeaths": 0,
+      "shooterEnvDeaths": 0,
+      "wideDeaths": 5,
+      "shooterDeaths": 4
+    },
+    "wide": {
+      "pos": [
+        -0.1126,
+        1.4921,
+        22.666
+      ],
+      "vel": [
+        0.0147,
+        0,
+        1.4398
+      ],
+      "hp": 0,
+      "ink": 15.2222,
+      "alive": false,
+      "splats": 4,
+      "deaths": 5,
+      "turf": 1668.133,
+      "specials": 2
+    },
+    "shooter": {
+      "pos": [
+        1.7139,
+        0.5236,
+        20.1565
+      ],
+      "vel": [
+        4.3535,
+        0,
+        0.2158
+      ],
+      "hp": 100,
+      "ink": 94.48,
+      "alive": true,
+      "splats": 5,
+      "deaths": 4,
+      "turf": 1558.514,
+      "specials": 2
+    }
+  }
+}

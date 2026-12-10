@@ -1,0 +1,10 @@
+hitId,tick,time,attacker,victim,attackId,attackKind,weaponId,rawDamage,actualDamage,victimHpBefore,victimHpAfter,killed,dist,victimGrounded,victimGroundTeam,victimForm,victimMode,victimRollerPhase,victimPending
+H-0001,303,5.05,wide,shooter,W-0007,wide_horizontal,s3-roller-wide,70,70,100,30,false,3.447,true,own,kid,fight,,false
+H-0002,342,5.7,wide,shooter,W-0008,wide_horizontal,s3-roller-wide,70,70,30,-40,true,1.126,true,own,squid,retreat,,false
+H-0003,1356,22.6,shooter,wide,S-0045,shooter_main,shooter,36,36,92.5,56.5,false,2.507,true,own,kid,fight,idle,false
+H-0004,1360,22.6667,wide,shooter,W-0016,wide_blast,inkVac,220,220,100,-120,true,2.757,false,none,kid,fight,,false
+H-0005,2990,49.8333,shooter,wide,S-0139,shooter_main,shooter,36,36,92.2,56.2,false,5.332,false,none,kid,fight,idle,true
+H-0006,2993,49.8833,wide,shooter,W-0045,wide_horizontal,s3-roller-wide,70,70,100,30,false,5.381,true,own,kid,fight,,false
+H-0007,3036,50.6,wide,shooter,W-0046,wide_vertical,s3-roller-wide,120,120,30,-90,true,5.682,true,enemy,kid,retreat,,false
+H-0008,3972,66.2,wide,shooter,W-0054,wide_blast,inkVac,220,220,100,-120,true,4.548,true,own,squid,refill,,false
+H-0009,4924,82.0667,wide,shooter,W-0071,wide_vertical,s3-roller-wide,111.286,111.2,97.6,-13.6,true,6.783,false,none,kid,fight,,false
