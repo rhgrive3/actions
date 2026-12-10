@@ -16,12 +16,14 @@ function makeScratchVec3() {
     x: 0, y: 0, z: 0,
     set(x, y, z) { this.x = x; this.y = y; this.z = z; return this; },
     copy(v) { this.x = v.x; this.y = v.y; this.z = v.z; return this; },
+    addScaledVector(v, s) { this.x += v.x * s; this.y += v.y * s; this.z += v.z * s; return this; },
+    multiplyScalar(s) { this.x *= s; this.y *= s; this.z *= s; return this; },
   };
 }
 const _velScratch = makeScratchVec3();
 const _bombHit = {
-  hit: false, dist: Infinity, point: makeScratchVec3(), normal: makeScratchVec3(), block: -1, face: -1,
-  reset() { this.hit = false; this.dist = Infinity; this.block = -1; this.face = -1; return this; },
+  hit: false, dist: Infinity, point: makeScratchVec3(), normal: makeScratchVec3(), block: -1, face: -1, u: 0, v: 0,
+  reset() { this.hit = false; this.dist = Infinity; this.block = -1; this.face = -1; this.u = 0; this.v = 0; return this; },
 };
 const _throwProxy = { aimYaw: 0, aimPitch: 0, vel: _zeroVel, s3: null, weapon: null };
 const _lobOut = { canLob: false, lobPitch: 0 };
@@ -795,8 +797,8 @@ function validateCoverBombArc(G, actor, yaw, pitch, targetX, targetY, targetZ) {
     for (let f = 1; f <= 180; f++) {
       vx *= keep;
       vz *= keep;
-      if (dragY) vy *= keep;
       vy -= g * COVER_BOMB_STEP_DT;
+      if (dragY) vy *= keep;
       const nx = px + vx * COVER_BOMB_STEP_DT;
       const ny = py + vy * COVER_BOMB_STEP_DT;
       const nz = pz + vz * COVER_BOMB_STEP_DT;

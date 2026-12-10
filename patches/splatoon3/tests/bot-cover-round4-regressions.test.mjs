@@ -2072,3 +2072,67 @@ test('R4-42: S3 cover bomb rejects unreachable elevated targets and reuses scrat
   assert.equal(seenOuts.size, 1, 'isBombSegmentClear must reuse one module-level scratch Hit');
   assert.equal(seenOuts.has(undefined), false, 'isBombSegmentClear must never pass undefined to physics.segment');
 });
+
+test('R4-43: _bombHit scratch supports real Physics.raycast vector ops on wall hit and dragY applies after gravity', () => {
+  let raycastWallHits = 0;
+  const gRealHit = {
+    projectiles: {
+      throwVelocity(actorProxy, speed, out) {
+        return fidelityThrowVelocity(actorProxy, 'bomb', out, speed);
+      },
+    },
+    physics: {
+      segment(a, b, out) {
+        if (Math.min(a.z, b.z) <= 6.0 && Math.max(a.z, b.z) >= 6.0 && Math.abs(b.z - a.z) > 1e-6) {
+          const t = (6.0 - a.z) / (b.z - a.z);
+          if (a.y + (b.y - a.y) * t <= 8.0) {
+            raycastWallHits++;
+            // Mirrors inkwave-public/src/game/physics.js:69-70 exact call chain on solid hit
+            out.hit = true;
+            out.dist = 1.0;
+            out.point.copy(a).addScaledVector({ x: 0, y: 0, z: 1 }, 1.0);
+            out.normal.copy({ x: 0, y: 0, z: 1 }).multiplyScalar(-1);
+            return out;
+          }
+        }
+        out.hit = false;
+        out.dist = Infinity;
+        return out;
+      },
+    },
+  };
+  const actor = {
+    alive: true, grounded: true, ink: 100,
+    pos: { x: 0, y: 0, z: 0 }, vel: { x: 0, y: 0, z: 0 },
+    aimYaw: 0, aimPitch: 0,
+    s3: { modifiers: { subPower: 1 } },
+    weapon: { sub: 'bomb', subInkCost: 70 },
+    weaponRunner: { rolling: false, streaming: false, aimingSub: false, catalogState: {} },
+  };
+  const brain = { mode: 'fight', bombCd: 0, aimYaw: 0, aimPitch: 0 };
+  const snap = { hidden: true, lastSeenPos: { x: 0, y: 0, z: 14.0 }, lastSeenAge: 0.4, muzzleClear: false, occluderBlock: 1 };
+  const it = { fire: false, sub: false, special: false, squid: false };
+  // Must not throw TypeError when Physics.raycast writes hit.point / hit.normal via addScaledVector & multiplyScalar
+  const pitch = evaluateCoverBombTactic(brain, gRealHit, actor, snap, it, 1 / 60);
+  assert.ok(raycastWallHits > 0, 'test must exercise solid-block wall hit path');
+  assert.ok(pitch === null || Number.isFinite(pitch));
+
+  // Fizzy Bomb at y=11.2m (landingCenterY=11.47m) with 0.72 rad: gravity-before-drag reaches apex ~11.64m (passes),
+  // whereas drag-before-gravity only reached ~11.42m (failed).
+  const gOpen = {
+    projectiles: gRealHit.projectiles,
+    physics: {
+      segment(_a, _b, out) {
+        out.hit = false;
+        out.dist = Infinity;
+        return out;
+      },
+    },
+  };
+  const fizzyActor = { ...actor, weapon: { sub: 'fizzy', subInkCost: 60 } };
+  const bFizzy = { mode: 'fight', bombCd: 0, aimYaw: 0, aimPitch: 0 };
+  const snapElev = { hidden: true, lastSeenPos: { x: 0, y: 11.2, z: 12.0 }, lastSeenAge: 0.4, muzzleClear: false, occluderBlock: 1 };
+  const itFizzy = { fire: false, sub: false, special: false, squid: false };
+  const elevPitch = evaluateCoverBombTactic(bFizzy, gOpen, fizzyActor, snapElev, itFizzy, 1 / 60);
+  assert.equal(elevPitch, 0.72, 'fizzy gravity-before-drag order must reach y=11.2m perch at pitch 0.72');
+});
