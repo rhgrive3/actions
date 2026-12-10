@@ -395,13 +395,13 @@ export function shouldWideRollerResumePaint(brain, G, actor) {
   if (actor?.weapon?.id !== 's3-roller-wide' || G?.match?.mode !== 'turf' || G.match.ranked
     || G.boss || !actor.alive || !actor.grounded || actor.climbing || actor.superJumpState
     || actor.specialActive || actor.groundTeam === 2 || (!brain?._widePaintDisengaged && actor.groundTeam !== 1) || !(actor.hp >= 70)
-    || !(actor.lastDamage >= 0.8) || !(actor.ink >= 25) || (brain?._s3Alert || 0) > 0
+    || !(actor.lastDamage >= 0.8) || !(actor.ink >= 25)
     || !brain?.target || !brain.hasLastSeen || !(brain.lostTimer >= 0.4)
     || !Number.isFinite(brain.seeTimer) || brain.seeTimer > 1 + 1e-9
     || typeof brain._targetHidden !== 'function' || !brain._targetHidden()) return false;
   const p = brain.lastSeenPos, a = actor.pos;
   if (!p || !a || ![p.x,p.y,p.z,a.x,a.y,a.z].every(Number.isFinite)) return false;
-  return Math.hypot(p.x - a.x, p.z - a.z) > 9;
+  // Preserve the separate alert and aim state, but do not let its 2.5 s\n  // horizon force an unproductive pursuit of a confirmed-lost target.\n  return Math.hypot(p.x - a.x, p.z - a.z) > 9;
 }
 
 // Called at the native mode-selection boundary. Keep the original target
