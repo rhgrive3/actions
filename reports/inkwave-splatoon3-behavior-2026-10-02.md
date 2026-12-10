@@ -7935,3 +7935,30 @@ AI/ルールへの差分: 到達できる経路が旧6,000探索上限で14件�
 - 実装: `bot-ai-charger.mjs`、`bot-turf-paint.mjs`、`bot-weak-weapon-combat.mjs`、`bots.js`。レーン再走査の座標整合、射撃解放、装填弾の照準待ち、実射程を扱う。
 - 再現: チャージ中に異なる高さのレーンへ再走査、R-PEN 装填中の横移動する標的、射程境界を確認する。
 - 影響: 無駄な発射と不整合な照準を抑える。確認状態: 回帰テスト追加・最新 HEAD の全CIと実戦再計測は未確認。
+
+## 2026-12-10: PR #2097 独立レビュー修正（役割枠・退避・経路・エリア範囲・計測整合）
+
+- **参照**: Splatoon 3 のガチルール（エリア・ヤグラ・ホコ・アサリ）。実機バージョン・ブキ・ギア条件ごとの CPU 意思決定は未測定であり、本家同等との主張はしない。
+- **INKWAVE 実装変更**:
+  - `patches/splatoon3/runtime/ranked/team-tactics-rainmaker-clams.mjs`:
+    - 役割枠を実際に割当可能な生存 Bot 数で算出し、人間 1 + Bot 3 / 人間 1 + Bot 2 でも防衛枠を適正確保（人間を操作・強制配置しない）。
+    - `selectDistributedClam`: 7個所持（8個目・ガチアサリ生成直前）時は遮蔽有無に関わらず `frame.botGoalRoute` を必須検証し、`ClamsRule.botGoal` と到達判定を統一。
+    - `selectDistributedClam` / `getClamsPlan`: 同一ナビノード上の別アサリを誤排除する失敗キャッシュと予約無視の `ctx.rule.botGoal` フォールバックを廃止し、未予約候補内で `MAX_ROUTE_CHECKS = 8` の有界経路検証を実施（例外時も候補スキップで安全継続、全候補失敗時は `_rankedClamId = null` 解放）。
+  - `patches/splatoon3/runtime/ranked/team-tactics-zones-tower.mjs` / `patches/splatoon3/runtime/ranked/bots.mjs`:
+    - `towerApproachPath`: 空間セル使用時の固定4件上限を廃止し、ユークリッド距離下界に基づく厳密な分枝限定法（`getNavCostProps` キャッシュ付き）に置換。開けたステージでの探索数を維持したまま、上位4候補が迂回を要する場合の5番目以降の最適候補取りこぼしを解消。
+    - `getZonesPlan` / `steerRanked`: エリア塗り目標に `zoneCenter` / `zoneSize`（実ステージ正規形式の2要素 `[幅, 奥行き]`）を付与し、`resolveZoneScanBounds` で `size[0]`/`size[1]` を参照して `regionStats` 走査・巡回・リーシュを全5ステージの実エリア境界内にクランプ。`rankedUpdate` の全早期リターン経路で役割テレメトリを消去。
+    - `steerRanked` / `installRankedBotHooks`: `this.mode === 'retreat'` でネイティブ退避移動を消去せず維持。チーム戦術が生成したパスだけを戦術固有条件で再検証し、単独 Bot や元ルールのパスを変更しない。
+  - `patches/splatoon3/runtime/ranked/team-tactics.mjs`:
+    - 単独 Bot 化に加え、全早期リターン経路（非生存・非ガチルール・nav 不在・再計算失敗・割当欠落）で `clearBrainRole` により古い `_rankedRole` / `_rankedFocusMode` / `_rankedRoleSwitchReason` を消去。
+  - `scripts/benchmarks/ranked-tactics-harness.mjs`:
+    - 未決着試合は `winnerTeam = null`（塗り面積で補わない）、並列ワーカー時は `cpuAuxMsPerTick = null`（`cpuUsageScope: 'unmeasured-parallel'`）。
+    - `runActorTick` の `softPushActor` を adapter 適用後の `src/game/match.js` と一致させ（`d2 <= 1e-5` スキップを撤去し `d > 1e-4 ? dx / d : 1` フォールバックを適用）、`runMatchCore` と `runMatchTraced` の両方で共通の `advanceMatchClock(G)` (`G.time += STEP`) と `rankedEffects?.dispose?.()` を適用して `clock.mjs` およびトレース有無の同シード再現性を整合。
+    - `--compare` および `--merge` のハードリンク検査で `fs.statSync(..., { bigint: true })` を使用。
+- **再現・検証コマンド**:
+  - `node --experimental-vm-modules --test patches/splatoon3/tests/ranked-team-tactics.test.mjs patches/splatoon3/tests/ranked-bots.test.mjs patches/splatoon3/tests/ranked-tactics-harness-parity.test.mjs patches/splatoon3/tests/ranked-queue-equivalence.test.mjs patches/splatoon3/tests/ranked-clams.test.mjs patches/splatoon3/tests/bot-ai-anti-cheat.test.mjs patches/splatoon3/tests/bot-ranked-and-special-cache.test.mjs patches/splatoon3/tests/ranked-autonomy-integration.test.mjs`
+  - `npm run check:patches && npm run audit:migration && npm run test:direct-source`
+- **プレイへの影響**:
+  - ガチアサリで8個目の到達不能アサリへの固執や2件上限による回収放棄がなくなり、人間混在チームでも防衛・攻撃の役割が安定する。
+  - ガチヤグラで上位候補が迂回を要する地形でも最適な接近経路を選択でき、ガチエリアで担当分散点と実エリア範囲のズレによるエリア外塗りを防ぐ。
+  - 退避状態の維持・単独 Bot のパス保持・役割テレメトリのクリーンアップにより、戦術とネイティブ挙動の競合を解消。
+- **確認状態**: 単体・回帰テストおよびパッチ監査を Node 22 で検証。ブラウザ実走、全ブキ実戦、異なるフレーム間隔、実機比較、および補正済みハーネスでのフル試合性能再測定は未実施。
