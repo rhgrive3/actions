@@ -643,7 +643,7 @@ export class PlayerController {`, 'one shared map target picker with controller-
     patch('  float big = fbm(vWPos.xz * 0.18 + vWPos.y * 0.1);\n  float fine = vnoise(fu * 9.0);',
       '  float big, fine;\n#ifndef USE_TEXLIB\n  big = fbm(vWPos.xz * 0.18 + vWPos.y * 0.1);\n  fine = vnoise(fu * 9.0);\n#endif',
       'retain fallback noise while deferring unused texlib evaluations');
-    patch('    if (pid == 21 && isTop) {', '    if (pid == 21 && isTop) {\n      fine = vnoise(fu * 9.0);', 'evaluate texlib drain noise only in its consumer');
+    patch('    if (pid == 21 && isTop && !map3Floor) {', '    if (pid == 21 && isTop && !map3Floor) {\n      fine = vnoise(fu * 9.0);', 'evaluate texlib drain noise only in its consumer');
     patch('  // murals / signage\n  if (vFaceFlags.z > -0.5) {',
       '  // murals / signage\n  if (vFaceFlags.z > -0.5) {\n#ifdef USE_TEXLIB\n    big = fbm(vWPos.xz * 0.18 + vWPos.y * 0.1);\n#endif',
       'evaluate texlib mural noise only in its consumer');

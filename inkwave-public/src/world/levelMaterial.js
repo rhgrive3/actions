@@ -270,6 +270,15 @@ float gWake = 0.0;`)
     }
   }
   vec2 fu = vFaceUv;
+  // MAP3 opts in only on its authored floor and ramp tops. Keep the paint
+  // atlas and projection local; only neutral-material phase joins in world
+  // space across adjacent level panels. Inclined treads keep their slope UVs.
+  float floorFinish = -vFaceFlags.z;
+  bool map3Floor = floorFinish >= 1.5 && floorFinish < 6.5 && vWNorm.y > 0.7;
+  vec2 materialUv = fu;
+  if (map3Floor && vWNorm.y > 0.995) {
+    materialUv = vec2(dot(vWPos, vFaceTan), dot(vWPos, cross(vWNorm, vFaceTan)));
+  }
   float pattern = vFaceData.x;
 #ifdef GRATE
   // bar grating: 4 cm bars on a 7 cm pitch one way, 2 cm cross-bars every 20 cm; holes are cut out
@@ -297,7 +306,7 @@ float gWake = 0.0;`)
     vec4 tl = uTL[pid]; vec4 tt = uTLt[pid];
     // stairs / ramps: sample in the ramp's own frame — u across, v downhill from the top landing — with v phase-locked so
     // a whole number of steps fits the visible flight (the slab runs 0.6 m on under the floor at its low end, level.js)
-    vec2 tuv = fu * tl.y;
+    vec2 tuv = materialUv * tl.y;
     vec4 sp = uTLs[pid];
     vec2 tA = vec2(1.0, 0.0), tD = vec2(0.0, 1.0);
     if (sp.x > 0.0 && vWNorm.y > 0.5) {
@@ -338,7 +347,7 @@ float gWake = 0.0;`)
     float wz = fwidth(vWPos.z);
     mark = max(mark, (1.0 - smoothstep(0.07 - wz, 0.07 + wz, abs(vWPos.z))) * step(9.5, abs(vWPos.x)));
     mark *= 0.75 + 0.25 * step(0.35, vnoise(vWPos.xz * 6.0));
-    if (vWNorm.y > 0.5) base = mix(base, vec3(0.97, 0.96, 0.92), mark * 0.9);
+    if (vWNorm.y > 0.5 && !map3Floor) base = mix(base, vec3(0.97, 0.96, 0.92), mark * 0.9);
   } else if (pattern > 3.5 && pattern < 4.5) {
     float edge = 1.0 - smoothstep(0.16, 0.2, min(fu.x, fsz.x - fu.x));
     if (vWNorm.y > 0.5) { base = mix(base, vec3(0.93, 0.72, 0.12), edge * 0.95); rough = mix(rough, 0.6, edge); }
@@ -354,7 +363,7 @@ float gWake = 0.0;`)
     base = mix(base, grass, bed);
     rough = mix(rough, 0.95, bed);
     gTexStr *= 1.0 - bed;
-  } else if (pattern > 9.5 && pattern < 10.5 && abs(vWNorm.y) >= 0.5) {
+  } else if (pattern > 9.5 && pattern < 10.5 && abs(vWNorm.y) >= 0.5 && !map3Floor) {
       vec2 wp = vWPos.xz;
       float ax = abs(wp.x), az = abs(wp.y);
       float mw = fwidth(ax) + 1e-4;
@@ -391,7 +400,9 @@ float gWake = 0.0;`)
     if (pid == 0 || pid == 2 || pid == 3 || pid == 13 || pid == 15 || pid == 16 || pid == 23) {
       float cop = 0.0, groove = 0.0;
       float cw = mix(0.2, 0.26, step(3.0, min(fsz.x, fsz.y)));
-      if (isTop) {
+      // The general cap is suitable on walls but implies fake slab joints
+      // between flush MAP3 floor records. Real ledges retain their side skins.
+      if (isTop && !map3Floor) {
         cop = min(fsz.x, fsz.y) < 1.15 ? 1.0 : 1.0 - smoothstep(cw - 0.008, cw + 0.008, ef);
         groove = (1.0 - smoothstep(0.004, 0.012, abs(ef - cw))) * step(1.15, min(fsz.x, fsz.y));
       } else if (isWall && vFaceFlags.x > 0.5) {
@@ -444,7 +455,7 @@ float gWake = 0.0;`)
       rough = mix(rough, 0.9, streak * 0.6);
     }
     // boatyard: galvanised slot drain round the tug's wash-down bay (Alpha-half coordinates; the 180° twin follows)
-    if (pid == 21 && isTop) {
+    if (pid == 21 && isTop && !map3Floor) {
       vec2 q = wp.y > 0.0 ? -wp : wp;
       vec2 d = abs(q - vec2(17.5, -18.4)) - vec2(4.4, 7.0);
       float sd = length(max(d, 0.0)) + min(max(d.x, d.y), 0.0);
@@ -473,6 +484,7 @@ float gWake = 0.0;`)
   }
   if (false) { if (pattern < 0.5) {   // legacy procedural chain below is compiled out of use
 #else
+  fu = materialUv;
   base *= 0.93 + 0.1 * big;
   if (pattern < 0.5) {
 #endif
@@ -609,6 +621,8 @@ float gWake = 0.0;`)
   }
 #ifdef USE_TEXLIB
   }
+#else
+  fu = vFaceUv; // paint, signs and actual-edge masks are face-local
 #endif
   // murals / signage
   if (vFaceFlags.z > -0.5) {
@@ -624,6 +638,69 @@ float gWake = 0.0;`)
     mc.rgb *= mix(vec3(1.0), gTexMod, mC.x);
     mc.a *= mix(1.0, gTexPaint, mC.y);
     base = mix(base, mc.rgb * (0.92 + 0.1 * big), mc.a * 0.96);
+  }
+  // Original floor lettering/finish, below the wet ink layer. Restrict hard
+  // artificial cues to surface edges or thin strips instead of painting the
+  // whole lane a team-like colour. World grid lines do not restart at slabs.
+  if (map3Floor && floorFinish > 2.5) {
+    vec2 wp = vWPos.xz;
+    vec2 fw = clamp(fwidth(wp), vec2(0.006), vec2(0.22));
+    bool slope = vWNorm.y < 0.995;
+    bool alongU = slope ? abs(vFaceTan.y) > 0.02 : fsz.x > fsz.y;
+    float crossLane = alongU ? fu.y : fu.x;
+    float widthLane = alongU ? fsz.y : fsz.x;
+    float longitudinal = alongU ? fu.x : fu.y;
+    float sideDistance = min(crossLane, widthLane - crossLane);
+    float edgeAA = clamp(fwidth(crossLane), 0.005, 0.15);
+    float wear = 0.70 + 0.30 * vnoise(wp * 2.1);
+    if (floorFinish < 3.5) {
+      // Market stone: staggered large repair bays and a paired brass channel
+      // at the edges of the municipal paving. No black slit across the floor.
+      float row = floor(wp.y / 3.6);
+      float paverX = abs(fract(wp.x / 4.2 + 0.5 + 0.5 * mod(row, 2.0)) - 0.5) * 4.2;
+      float paverZ = abs(fract(wp.y / 3.6 + 0.5) - 0.5) * 3.6;
+      float seam = max(1.0 - smoothstep(0.022, 0.022 + fw.x, paverX),
+                       1.0 - smoothstep(0.024, 0.024 + fw.y, paverZ));
+      float drain = 1.0 - smoothstep(0.018, 0.018 + edgeAA,
+                        min(abs(sideDistance - 0.48), abs(sideDistance - 0.64)));
+      base *= 1.0 - 0.16 * seam;
+      base = mix(base, vec3(0.67, 0.55, 0.36), drain * 0.46 * wear * smoothstep(2.4, 5.0, widthLane));
+    } else if (floorFinish < 4.5) {
+      // Timber gangway: inset end fixings and a darker edge board. The
+      // fasteners are paint, not an unpaintable strip over the mesh.
+      float inset = 0.0, bolt = 0.0;
+      if (slope) {
+        inset = 1.0 - smoothstep(0.24, 0.24 + edgeAA, sideDistance);
+        float boltRun = abs(fract(longitudinal / 0.72 + 0.5) - 0.5) * 0.72;
+        float boltDist = length(vec2(boltRun, sideDistance - 0.29));
+        bolt = 1.0 - smoothstep(0.027, 0.027 + edgeAA, boltDist);
+      } else {
+        // The same plate outline may be shared by separate deck pieces. No
+        // dark per-piece border here; nail rows keep the plank's world phase.
+        vec2 pitch = vec2(2.24, 0.28);
+        vec2 drill = (fract((materialUv + vec2(0.08, 0.07)) / pitch + 0.5) - 0.5) * pitch;
+        bolt = 1.0 - smoothstep(0.018, 0.018 + max(fw.x, fw.y), length(drill));
+      }
+      base *= 1.0 - 0.22 * inset;
+      base = mix(base, vec3(0.69, 0.63, 0.48), bolt * 0.75 * wear);
+    } else if (floorFinish < 5.5) {
+      // Terminal boarding lanes: two inset cream/amber guides. They stop at
+      // the real edges and use the sloping frame on ramps, not a decal plane.
+      float edge = 1.0 - smoothstep(0.038, 0.038 + edgeAA, abs(sideDistance - 0.57));
+      float narrow = 1.0 - smoothstep(0.015, 0.015 + edgeAA, abs(sideDistance - 0.78));
+      float dash = smoothstep(0.08, 0.13, fract(longitudinal / 1.7));
+      base = mix(base, vec3(0.79, 0.64, 0.35), (edge * 0.83 + narrow * dash * 0.44) * wear);
+    } else {
+      // Freight apron: worn loading bays and expansion joints at the world
+      // grid instead of each individual slab starting a new tile sequence.
+      vec2 distance = abs(fract(wp / vec2(3.7, 5.4) + 0.5) - 0.5) * vec2(3.7, 5.4);
+      float joint = max(1.0 - smoothstep(0.033, 0.033 + fw.x, distance.x),
+                        1.0 - smoothstep(0.033, 0.033 + fw.y, distance.y));
+      float stripe = (1.0 - smoothstep(0.04, 0.04 + fw.x, distance.x)) *
+                     (1.0 - smoothstep(0.58, 0.65, distance.y));
+      base *= 1.0 - 0.15 * joint;
+      base = mix(base, vec3(0.76, 0.69, 0.51), stripe * (0.56 * wear));
+    }
   }
   // crisp modelled edges: thin bright chamfer + soft inner shadow
   float e = min(min(fu.x, fsz.x - fu.x), min(fu.y, fsz.y - fu.y));

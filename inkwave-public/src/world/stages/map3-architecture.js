@@ -270,6 +270,10 @@ const kelpline = architecture('kelpline', {
     floor('concourse_approach_west', [-20, -16, -50, -44], 3.6, 'solid terminal abutment beside the new descent'),
     floor('concourse_approach_east', [-10, -8, -50, -44], 3.6, 'boarding shoulder beside the main approach'),
     floor('concourse_approach_landing', [-20, -8, -44, -42], 3.6, 'terminal loop merges with the boarding court'),
+    // A two-wide landlocked slit separated the gantry ramp's side from the
+    // boarding court. Close only this isolated service joint, flush with the
+    // real passenger deck, not the outside water or the marked west drop.
+    floor('boarding_joint', [-22, -12, -34, -32], 3.6, 'transfer landing between gantry ramp and boarding court', 'slab'),
     floor('boarding_east_shoulder', [8, 12, -50, -42], 3.6, 'continuous shoulder between main ramp and cargo approach'),
     floor('terminal_lower_apron', [0, 12, -28, -10], 0, 'real covered ground under the boarding deck'),
     floor('freight_lower_street', [12, 20, -24, -16], 0, 'low service street joins the covered terminal to loading ramps'),

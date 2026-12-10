@@ -4,6 +4,7 @@
 import { B, R, PATTERN } from '../mapkit.js';
 import { MAP3_STAGES, MAP3_SOURCE, getMap3Stage } from './map3-data.js';
 import { MAP3_MINIMAP } from './map3-minimap.js';
+import { map3FloorFinish } from './map3-floor-finish.js';
 import { getMap3Architecture, map3ShapeBlocks, map3RampSupportBoxes } from './map3-architecture.js';
 export { getMap3Stage };
 
@@ -18,8 +19,8 @@ const WALL_LOOKS = {
   board: () => ({ color: '#56656e', pattern: PATTERN.metalpanel, bevel: .05 }),
   stone: () => ({ color: '#c7c2b8', pattern: PATTERN.brick, bevel: .1 }),
   // v5 Kelpline centre: a steel transfer island and its ramps.
-  island: () => ({ color: '#8cabb3', pattern: PATTERN.nonslip }),
-  ramp: () => ({ color: '#c0ac84', pattern: PATTERN.rampboard }),
+  island: () => ({ color: '#8cabb3', pattern: PATTERN.nonslip, ...map3FloorFinish('freight') }),
+  ramp: () => ({ color: '#c0ac84', pattern: PATTERN.rampboard, ...map3FloorFinish('boarding') }),
 };
 const wallLook = (style, palette) => WALL_LOOKS[style]?.(palette) || {};
 
@@ -53,34 +54,53 @@ function floorStyle(stage, floor) {
   // Material follows the place's use, not only its height. These are the
   // existing ink-aware texlib layers: no coplanar overlays hide painted turf.
   if (stage.id === 'kelpline') {
-    // v3: the departure terrace, rear boarding tiles and the covered street read apart.
-    if (/departure_terrace|headhouse|rear_concourse/.test(floor.id)) return { color: '#e1c59a', pattern: PATTERN.tiles };
-    // v5: the open low plaza around the island is paved, not a service street.
-    if (floor.id === 'central_service') return { color: '#d7c6a4', pattern: PATTERN.pavers };
-    if (/boarding_rear/.test(floor.id)) return { color: '#cfdfd7', pattern: PATTERN.tiles };
-    if (/terminal_lower_apron|freight_lower_street|freight_low_landing/.test(floor.id)) return { color: '#9eaaa6', pattern: PATTERN.asphalt };
-    if (/cargo/.test(floor.id)) return { color: '#aab6aa', pattern: PATTERN.yard };
-    if (/service|recovery_foot/.test(floor.id)) return { color: '#919f9d', pattern: PATTERN.asphalt };
-    if (/quay|outer_foot|ferry/.test(floor.id)) return { color: '#d1c9b4', pattern: PATTERN.concrete };
-    if (/gantry|high_neck|outer_top/.test(floor.id)) return { color: '#92aab0', pattern: PATTERN.nonslip };
-    if (/boarding|central_/.test(floor.id)) return { color: '#b0cac2', pattern: PATTERN.gangdeck };
-    return { color: '#dfd4b9', pattern: PATTERN.tiles };
+    const top = (color, pattern, finish = 'continuous') => ({ color, pattern, ...map3FloorFinish(finish) });
+    // Public boarding surfaces and freight paving have different scales and
+    // markings. The stripes, bolts and worn bay joints live under wet ink.
+    if (/departure_terrace|headhouse|rear_concourse/.test(floor.id)) return top('#e1c59a', PATTERN.tiles);
+    if (floor.id === 'central_service') return top('#d7c6a4', PATTERN.pavers);
+    if (/_boarding_(main|west|joint|rear|east_shoulder)$/.test(floor.id))
+      return top('#b5c6ba', PATTERN.nonslip, /_boarding_(main|rear)$/.test(floor.id) ? 'boarding' : 'continuous');
+    if (/terminal_lower_apron|freight_lower_street|freight_low_landing/.test(floor.id))
+      return top('#a1aba4', PATTERN.concrete, 'freight');
+    if (/cargo/.test(floor.id)) return top('#b4beb0', PATTERN.yard, 'freight');
+    if (/service|recovery_foot/.test(floor.id)) return top('#959f9a', PATTERN.asphalt);
+    if (/freight_quay_landing|ferry$/.test(floor.id)) return top('#c6c1ae', PATTERN.concrete, 'freight');
+    if (/quay|outer_foot/.test(floor.id)) return top('#c6c1ae', PATTERN.concrete);
+    if (/gantry|high_neck|outer_top/.test(floor.id)) return top('#92aab0', PATTERN.nonslip);
+    return top('#dfd4b9', PATTERN.tiles);
   }
-  // v3: the raised court terraces, streets, quays and forecourts each read as
-  // their own place (deck, tiles, brick, asphalt) instead of one paver field.
-  if (/court_east_terrace/.test(floor.id)) return { color: '#c99a7e', pattern: PATTERN.brick };
-  if (/court_west_terrace/.test(floor.id)) return { color: '#c9d9d2', pattern: PATTERN.tiles };
-  if (/basin_dais/.test(floor.id)) return { color: '#c8a27a', pattern: PATTERN.planks };
-  if (/inner_street/.test(floor.id)) return { color: '#a8aba3', pattern: PATTERN.asphalt };
-  if (/market_rear/.test(floor.id)) return { color: '#d2b097', pattern: PATTERN.brick };
-  if (/east_forecourt/.test(floor.id)) return { color: '#e2bf98', pattern: PATTERN.pavers };
-  if (/court_cross|east_turn|court_arm_shelf/.test(floor.id)) return { color: '#c3c4b8', pattern: PATTERN.concrete };
-  if (/east_terrace/.test(floor.id)) return { color: '#d3dccf', pattern: PATTERN.nonslip };
-  if (/market/.test(floor.id)) return { color, pattern: PATTERN.planks };
-  if (/low_|underpass|central_arm/.test(floor.id)) return { color: '#b0b8ad', pattern: PATTERN.concrete };
-  if (/arrival|civic|lower_court|belvedere/.test(floor.id)) return { color: '#dfdcc7', pattern: PATTERN.tiles };
-  if (/west_terrace/.test(floor.id)) return { color: '#cfb293', pattern: PATTERN.pavers };
-  return { color: '#d7cbb4', pattern: PATTERN.pavers };
+  // The centre and arrival are civic squares; the timber boards belong on
+  // the elevated market, not the public street *below* its hall. All finish
+  // marks are terrain substrate, so ink covers them. Flush paving across
+  // adjoining records uses one world phase instead of restarting each slab.
+  const surface = (color, pattern, finish = 'continuous') =>
+    ({ color, pattern, ...map3FloorFinish(finish) });
+  if (floor.id === 'C_basin' || /^(A|B)_(arrival|lower_court)$/.test(floor.id))
+    return surface('#d7cbb4', PATTERN.pavers, 'marketPavers');
+  if (/_(market_hall|market_edge|market_bridge|basin_dais)$/.test(floor.id))
+    return surface('#c8a27a', PATTERN.planks, 'marketTimber');
+  if (/court_east_terrace/.test(floor.id)) return surface('#c99a7e', PATTERN.brick);
+  if (/court_west_terrace/.test(floor.id)) return surface('#c9d9d2', PATTERN.tiles);
+  if (/inner_street/.test(floor.id)) return surface('#a8aba3', PATTERN.asphalt);
+  if (/market_rear/.test(floor.id)) return surface('#d2b097', PATTERN.brick);
+  if (/east_forecourt/.test(floor.id)) return surface('#e2bf98', PATTERN.pavers);
+  if (/court_cross|east_turn|court_arm_shelf/.test(floor.id)) return surface('#c3c4b8', PATTERN.concrete);
+  if (/east_terrace/.test(floor.id)) return surface('#d3dccf', PATTERN.nonslip);
+  if (/market_ground_arcade|low_|underpass|central_arm/.test(floor.id)) return surface('#b0b8ad', PATTERN.concrete);
+  if (/civic|belvedere/.test(floor.id)) return surface('#dfdcc7', PATTERN.tiles);
+  if (/west_terrace/.test(floor.id)) return surface('#cfb293', PATTERN.pavers);
+  return surface('#d7cbb4', PATTERN.pavers);
+}
+
+// The three adjacent cargo-to-quay records form one loading incline; all
+// share one world-space bay grid, not three independent edge outlines.
+function kelplineRampStyle(id) {
+  if (/cargo|freight|ferry_to_center/.test(id))
+    return { color: '#b6b7a4', pattern: PATTERN.nonslip, ...map3FloorFinish('freight') };
+  if (/main_descent|gantry_to_boarding|boarding_recovery|concourse_loop_descent|departure_terrace_ramp/.test(id))
+    return { color: '#beccbf', pattern: PATTERN.gangdeck, ...map3FloorFinish('boarding') };
+  return { color: '#c8c6ac', pattern: PATTERN.concrete, ...map3FloorFinish('continuous') };
 }
 
 function rampDefinition(stage, ramp) {
@@ -100,15 +120,16 @@ function rampDefinition(stage, ramp) {
     // `solid` ramps climb onto a raised terrace from its own floor, so their
     // wedge is filled down to that floor and no slit opens under the slope.
     tag: ramp.id, thin: !ramp.solid, thickness, bevel: 0,
-    color: stage.id === 'tidewater' ? '#dbc7a6' : PALETTES[stage.id].floor[Math.round(Math.min(ramp.y0, ramp.y1) / 1.2)],
-    // Public promenades and market climbs use materials from the spaces
-    // they lead to: warm civic paving, timber hall and metal service decking.
-    // Change the base material, never lay opaque geometry over painted turf.
-    pattern: stage.id !== 'tidewater' ? PATTERN.concrete
-      : /market_west_rise|market_return|basin_dais_ramp/.test(ramp.id) ? PATTERN.rampboard
-      : /low_street_entry|inner_market_descent/.test(ramp.id) ? PATTERN.gangdeck
-      : /arrival_ramp|court_east_terrace_ramp|court_west_terrace_ramp/.test(ramp.id) ? PATTERN.stonestep
-      : PATTERN.concrete,
+    ...(stage.id === 'kelpline' ? kelplineRampStyle(ramp.id) : {
+      // Ink is composited over the true slope; no extra quad or step.
+      color: '#dbc7a6',
+      ...(/_(market_west_rise|market_return|basin_dais_ramp)$/.test(ramp.id)
+        ? map3FloorFinish('marketTimber') : {}),
+      pattern: /market_west_rise|market_return|basin_dais_ramp/.test(ramp.id) ? PATTERN.rampboard
+        : /low_street_entry|inner_market_descent/.test(ramp.id) ? PATTERN.gangdeck
+        : /arrival_ramp|court_east_terrace_ramp|court_west_terrace_ramp/.test(ramp.id) ? PATTERN.stonestep
+        : PATTERN.concrete,
+    }),
   });
 }
 
