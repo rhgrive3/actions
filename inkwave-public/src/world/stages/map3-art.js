@@ -457,6 +457,19 @@ function builtSpaceArt(b, layout) {
     // Rounded walls keep their own octagon/arc faces; rectangular joinery
     // would float off the curve, so they are left as clean paintable surfaces.
     if (wall.shape) continue;
+    // Crates, planters, hedges, railings, boards and piers are not building
+    // facades: their own texture is the detail, so no facade bays or shutters.
+    if (wall.style === 'board') {
+      // Boards carry one printed sheet per long face from the existing atlas.
+      const h = wall.y1 - wall.y0, longSides = wall.rect[1] - wall.rect[0] >= wall.rect[3] - wall.rect[2] ? [0, 2] : [1, 3];
+      b.scope(wall.id, 'architecture-skin', () => {
+        for (const side of longSides) faceFrame(b, wall, side, f => {
+          const width = Math.min(3.2, f.width * .7), height = Math.min(width / 2, h * .6);
+          b.decal(tide ? 'poster' : 'service', f.at(0, h / 2 + .1, .026), width, height, [0, f.yaw, 0]);
+        });
+      });
+    }
+    if (wall.style && wall.style !== 'facade') continue;
     const h = wall.y1 - wall.y0;
     b.scope(wall.id, 'architecture-skin', () => {
       band(b, wall, .12, .18, p.dark, 'stone', .04);

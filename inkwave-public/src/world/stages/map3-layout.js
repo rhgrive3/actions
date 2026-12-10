@@ -7,6 +7,20 @@ import { MAP3_MINIMAP } from './map3-minimap.js';
 import { getMap3Architecture, map3ShapeBlocks } from './map3-architecture.js';
 export { getMap3Stage };
 
+// Extension walls are not all building facades: market crates, planters,
+// hedges, railings, boards and stone piers take their own existing texture
+// patterns so the added cover does not repeat one slab. Facade and round
+// walls keep the stage default.
+const WALL_LOOKS = {
+  crate: p => ({ color: p.accent, pattern: PATTERN.container, bevel: .08 }),
+  planter: () => ({ color: '#b9ad9a', pattern: PATTERN.planter, bevel: .1 }),
+  hedge: () => ({ color: '#86a873', pattern: PATTERN.plain, bevel: .22 }),
+  rail: p => ({ color: p.edge, pattern: PATTERN.metalpanel, bevel: .03 }),
+  board: () => ({ color: '#56656e', pattern: PATTERN.metalpanel, bevel: .05 }),
+  stone: () => ({ color: '#c7c2b8', pattern: PATTERN.brick, bevel: .1 }),
+};
+const wallLook = (style, palette) => WALL_LOOKS[style]?.(palette) || {};
+
 const PALETTES = {
   tidewater: {
     floor: ['#c2c6bd', '#dfcdae', '#d8b89a', '#e4d8bf', '#d6e2db'],
@@ -90,6 +104,7 @@ export function createMap3Layout(stageOrId) {
       tag: w.id, paint: true, bevel: .04,
       color: stage.id === 'tidewater' ? '#dcd5bf' : '#c9d2c9',
       pattern: stage.id === 'tidewater' ? PATTERN.render : PATTERN.concrete,
+      ...wallLook(w.style, PALETTES[stage.id] || {}),
     };
     // Rounded walls are the same mapkit OCT/ARC oriented boxes other stages use.
     if (w.shape) return map3ShapeBlocks(w.shape, w.y0, w.y1, { ...style, bevel: 0 });

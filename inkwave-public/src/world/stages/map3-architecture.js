@@ -106,11 +106,18 @@ const tidewater = architecture('tidewater', {
     // path only 1.04x the spawn distance). Two walls outside the tower sweep
     // turn the centre line into the same zigzag as the tower: west of the
     // main-descent landing, then east to the central descent.
-    wall('court_axis_screen', [-1.2, 5, -33.2, -32], 1.2, 3.6, 'breaks the straight main-descent-to-basin line at the court landing'),
-    wall('court_edge_screen', [-8, 1.2, -21.2, -20], 1.2, 3.6, 'closes the straight drop from the court to the inner street'),
-    wall('court_west_screen', [-14, -6.6, -31.2, -30], 1.2, 3.6, 'the inner market lane no longer lines up with the main descent'),
-    wall('basin_lane_screen', [6.5, 10.5, -3, -1.8], 0, 2.4, 'joins the mid screen and round planter: the lane from our central descent no longer lines up with their inner market descent'),
-    wall('arm_shelf_parapet', [10, 17.6, -18.6, -18], 1.2, 3.6, 'east lane turns onto the belvedere descent instead of dropping straight to the arm'),
+    // v3: each screen has its own build so the court does not read as one
+    // repeated slab. Market crate stack: a 1.2 step up to a 2.4 crate.
+    wall('court_axis_screen', [-1.2, 2.6, -33.2, -32], 1.2, 3.6, 'tall market crate breaks the straight main-descent-to-basin line at the court landing', 'crate'),
+    wall('court_axis_step', [2.6, 5, -33.4, -31.8], 1.2, 2.4, 'low crate is a jumpable step up onto the tall crate', 'crate'),
+    // Curved stone bench wall, convex towards the enemy side.
+    roundWall('court_edge_screen', { kind: 'arc', center: [-3.4, -27], r: 6.6, t: .7, a0: 50, a1: 130, n: 4 }, 1.2, 3.6,
+      'curved wall closes the straight drop from the court to the inner street'),
+    // Planter with a hedge on top: a 1.0 rim to stand on, a 1.2 hedge above.
+    wall('court_west_planter', [-14, -6.6, -31.6, -29.6], 1.2, 2.2, 'planter rim beside the inner market lane', 'planter'),
+    wall('court_west_screen', [-13.6, -7, -31.2, -30], 2.2, 3.4, 'hedge: the inner market lane no longer lines up with the main descent', 'hedge'),
+    wall('basin_lane_screen', [6.5, 10.5, -3, -1.8], 0, 2.4, 'info board joins the mid screen and round planter: the lane from our central descent no longer lines up with their inner market descent', 'board'),
+    wall('arm_shelf_parapet', [10, 17.6, -18.6, -18], 1.2, 3.6, 'railing panel: the east lane turns onto the belvedere descent instead of dropping straight to the arm', 'rail'),
     // v2: the basin had only two thin screens. A jumpable round planter beside the
     // zone gives a contested low perch and cover, clear of the zone, the
     // tower sweep and every authored basin route.
@@ -160,6 +167,9 @@ const kelpline = architecture('kelpline', {
     ramp('concourse_loop_descent', [-16, -10, -50, -44], 'z', 4.8, 3.6, 'six-wide concourse-to-boarding alternative'),
     ramp('freight_quay_descent', [20, 26, -24, -16], 'z', 2.4, 1.2, 'six-wide freight loop from cargo court to the ferry quay'),
     ramp('freight_service_return', [14, 20, -16, -10], 'x', 0, 1.2, 'six-wide recovery between service street and ferry quay'),
+    // Closes the lethal two-wide water slot between the two parallel ferry
+    // ramps; together they now read as one broad loading ramp.
+    ramp('freight_ramp_median', [26, 28, -24, -16], 'z', 2.4, 1.2, 'fills the gap between the two ferry ramps'),
   ],
   walls: [
     wall('concourse_approach_facade', [-20, -18.6, -49, -43], 3.6, 7.8, 'terminal facade encloses one side of the new concourse loop'),
@@ -171,14 +181,30 @@ const kelpline = architecture('kelpline', {
     wall('terminal_ground_wall_front', [10.6, 12, -14, -10], 0, 3, 'four-wide opening connects the covered street to freight quay'),
     wall('central_transfer_divider', [-4, -2.6, -7, -3], 3.6, 7, 'local bridge wall cuts lateral sightlines and preserves the tower crossing'),
     wall('central_transfer_side', [10.6, 12, -8, -1], 3.6, 6.8, 'terminal-side wall leaves the primary upper route clear'),
+    // The tower lane (x 4.5..9.5 for z > -30.5) stays clear, but the boarding
+    // deck beside it previously had no cover from the main ramp foot to the bridge.
+    roundWall('boarding_gate_screen', { kind: 'arc', center: [6, -42], r: 4.2, t: 1, a0: 45, a1: 135, n: 3 }, 3.6, 5.8,
+      'curved ticket-gate screen at the main ramp foot, outside the tower sweep'),
+    // The deck front had an open axis (|x| < 4) from the A ramp foot to the B
+    // descent. This wall, with its rotated partner and the transfer dividers,
+    // makes the centre approach turn to either side; the tower lane stays clear.
+    wall('departure_board_wall', [-2.8, 2.8, -14, -12.6], 3.6, 7.2, 'departure-board wall splits the centre axis in front of the bridge', 'board'),
+    // An under-deck pier carries the boarding deck and splits the long covered street.
+    wall('service_kiosk_pier', [-14, -12.6, -23.5, -19.5], 0, 3, 'under-deck pier below the boarding kiosk', 'stone'),
   ],
   routes: [
     route('concourse_loop', [[-13,4.8,-53],[-13,4.8,-50],[-13,3.6,-44],[-10,3.6,-44],[-10,3.6,-40],[-6,3.6,-38]], 'new concourse descent reconnects to boarding and high flank'),
     route('freight_service_loop', [[23,2.4,-29],[23,2.4,-24],[23,1.2,-16],[21,1.2,-13],[20,1.2,-13],[14,0,-13],[13,0,-13],[13,0,-16],[6,0,-16],[6,0,-8]], 'cargo to ferry quay to covered service street and low center'),
+    route('loading_ramp_median', [[23,2.4,-31],[23,2.4,-26],[27,2.4,-25.2],[27,2.4,-24],[27,1.2,-16],[31,1.2,-13]], 'cargo court down the filled median to the ferry'),
+    route('under_deck_pier', [[-24,0,-17],[-11,0,-17],[-4,0,-17],[-4,0,-9],[2,0,-9],[2,0,-16]], 'covered street past the pier to the low center and terminal apron'),
+    route('boarding_gate_edge', [[6,3.6,-41],[10.6,3.6,-41],[10.6,3.6,-35],[8,3.6,-30],[8,3.6,-15],[11,3.6,-14]], 'ramp foot around the curved gate onto the tower-lane deck'),
   ],
   sightlines: [
     { id:'transfer-wall', wallId:'A_central_transfer_divider', from:[-6,5,-5], to:[0,5,-5] },
     { id:'boarding-wall', wallId:'A_boarding_divider', from:[-5,5,-26], to:[4,5,-26] },
+    { id:'boarding-gate', wallId:'A_boarding_gate_screen', from:[6,4.65,-41], to:[6,4.65,-30] },
+    { id:'kiosk-pier', wallId:'A_service_kiosk_pier', from:[-22,1.05,-21.5], to:[-11,1.05,-21.5] },
+    { id:'departure-board', wallId:'A_departure_board_wall', from:[0,4.65,-20], to:[0,4.65,-6] },
   ],
 });
 
