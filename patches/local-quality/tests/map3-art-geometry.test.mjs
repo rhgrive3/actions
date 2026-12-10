@@ -33,6 +33,35 @@ for (const id of ['tidewater', 'kelpline']) {
     for (const r of art.group.userData.map3Art.records) {
       if (r.constraint === 'exterior') {
         assert.ok((r.id === 'north-fish-auction-quay' && id === 'tidewater' ? r.min[2] > layout.bounds.maxZ + 14 : r.max[0] < layout.bounds.minX - 0.5 || r.min[0] > layout.bounds.maxX + 0.5), `${r.id}: exterior geometry entered playable bounds`);
+      } else if (r.constraint === 'tidewater-underdeck-rig') {
+        assert.equal(id,'tidewater');
+        const f=layout.map3.floors.find(f=>r.id===f.id+':power'&&/_market_bridge$/.test(f.id));
+        assert.ok(f,r.id);
+        // The wiring follows the physically open central passage between the
+        // two wall solids; no wire belongs in a grate, a wall or a head path.
+        const sign=f.id.startsWith('A_')?1:-1, z0=sign>0?-4.09:1.91, z1=sign>0?-1.91:4.09;
+        inside(r,[f.rect[0],f.bottom-.84,z0],[f.rect[1],f.bottom,z1]);
+        const level=new Level(layout,map3ArtColliders(layout));
+        for(let x=r.min[0];x<=r.max[0];x+=.20)for(const z of [r.min[2],(r.min[2]+r.max[2])*.5,r.max[2]]){
+          const below=level.groundHeight(x,z,f.bottom-.08);
+          assert.ok(Number.isFinite(below)&&r.min[1]-below>=3.37,'real underdeck floor headroom: '+r.id);
+        }
+      } else if (r.constraint === 'tidewater-high-rig') {
+        assert.equal(id,'tidewater'); assert.equal(r.id,'market-festoon');
+        inside(r,[-16.15,6.52,-1.20],[16.15,7.98,1.20]);
+        // The string meets the two existing 180-degree-opposed arch crowns.
+        const solids=map3ArtColliders(layout), level=new Level(layout,solids);
+        for(const sign of [-1,1]){
+          const crown=[sign*16,7.8,sign*.30];
+          assert.ok(solids.some(c=>c.map3ArtKind==='market-bridge' && crown.every((v,i)=>c.min[i]-.01<=v&&v<=c.max[i]+.01)));
+          assert.ok(r.min[0]<=crown[0]&&r.max[0]>=crown[0]&&r.max[1]>=crown[1]);
+        }
+        // Entire width of the folded flags, at each point on the actual chord,
+        // not a basin-centre-only sample. Outriggers move cloth off high decks.
+        for(let x=-15.5;x<=15.5;x+=.11)for(const dz of [-.10,0,.35]){
+          const below=level.groundHeight(x,-x*.93/16+dz,6.50);
+          assert.ok(r.min[1]-below>=3.12,'flag string crosses playable headroom at '+x+','+dz);
+        }
       } else if (r.constraint === 'obstacle-skin') {
         const o = layout.map3.obstacles.find(o => o.id === r.id); assert.ok(o, r.id);
         inside(r, [o.rect[0], o.y0, o.rect[2]], [o.rect[1], o.y1, o.rect[3]]);
@@ -45,6 +74,12 @@ for (const id of ['tidewater', 'kelpline']) {
       } else {
         const c = map3ArtColliders(layout).find(c => c.map3ArtSupport === r.id); assert.ok(c, r.id); inside(r, c.min, c.max);
       }
+    }
+    if (id==='tidewater') {
+      const recs=art.group.userData.map3Art.records;
+      assert.deepEqual(Array.from(recs.filter(r=>r.constraint==='tidewater-high-rig'),r=>r.id),['market-festoon']);
+      assert.deepEqual(Array.from(recs.filter(r=>r.constraint==='tidewater-underdeck-rig'),r=>r.id).sort(),
+        ['A_market_bridge:power','B_market_bridge:power']);
     }
     assert.ok(art.stats.draws <= 8, `material batching budget: ${art.stats.draws}`);
     assert.ok(art.stats.triangles < 150000, `triangle budget: ${art.stats.triangles}`);

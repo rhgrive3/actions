@@ -24,6 +24,66 @@ function label(b, f, tile, x, y, width, height) {
   b.decal(tile, f.at(x, y), width, height, [0, f.yaw, 0]);
 }
 
+// The real, uninkable transfer portal is the midcourt landmark. Build into
+// the EXACT authored box/cylinder envelope. The stowed carriage sits astride
+// the existing rail; no empty span gets an invisible hanging load collider.
+export function drawKelplinePortalMember(b, part) {
+  const [x, y, z] = part.center;
+  const [w, h, d] = part.size;
+  const blue = '#235869', web = '#387583', shoe = '#253e4b';
+  const yellow = '#d8a535', light = '#e8e6cd';
+  if (part.kind === 'post') {
+    const bottom = y-h/2, r = w/2;
+    // Duplex steel channel instead of a featureless mast. Flanges reach the
+    // actual post edges; no change to gameplay's already square post bounds.
+    b.box('metal', web, x, y, z, w*.38, h, d*.81);
+    for (const s of [-1,1]) b.box('metal', blue, x, y, z+s*d*.405, w, h, d*.19);
+    for (const [dy, height, color] of [[.6,1.19,shoe],[1.32,.18,yellow],[3.0,.16,'#abb5a5'],[h-.32,.57,blue]]) {
+      b.box('metal', color, x, bottom+dy, z, w+.018, height, d+.018);
+    }
+    // Not an extra ladder: a factory stencil on the heel, visible from the
+    // service lane but below eye height. Same clearance on either approach.
+    for (const s of [-1,1]) for (const yy of [.38,.70,.99])
+      b.box('metal', yellow,x,bottom+yy,z+s*(r+.014),w*.74,.082,.008);
+    return;
+  }
+  const [section,,length] = part.obb.size;
+  // Small lateral ties are recessed I-sections, not another display sign.
+  const longX = Math.abs(part.a0[0]-part.a1[0]) > Math.abs(part.a0[2]-part.a1[2]);
+  const member = (col,yy,a,hh,ww) => b.box('metal',col,x,yy,z,longX?a:ww,hh,longX?ww:a);
+  member(web,y,length,section*.72,section*.55);
+  for (const s of [-1,1]) member(s>0?blue:shoe,y+s*section*.425,length,section*.15,section);
+  if (!longX) return;
+  const sign = Math.sign(z);
+  // Front local X is viewer-right, including the reverse side. Web infills
+  // leave the split flange visible. Keep signage, bolts and bogie 35 mm from
+  // the existing envelope. All geometry batches into pre-existing materials.
+  const zz = z+sign*(section*.5-.029), yaw = sign>0?0:Math.PI;
+  const plate = (xx,yy,ww,hh,depth,col) => b.box('metal',col,x+sign*xx,y+yy,
+    zz+sign*depth,ww,hh,.014);
+  plate(0,0,length-.14,section*.66,0,blue);
+  for (const xx of [-8.45,-3.2,3.1,8.45]) {
+    plate(xx,0,.23,section*.91,.010,web);
+    for (const yy of [-.12,.12]) plate(xx,yy,.057,.049,.022,light);
+  }
+  // Legibility at approach distance comes from the three broad cream slashes
+  // and opposite counterweight, not a field of tiny warning decals.
+  for (let k=0;k<3;k++) {
+    const cx=x+sign*(-7.3+k*.53);
+    b.beam('metal',light,[cx-sign*.13,y-.15,zz+sign*.02],[cx+sign*.13,y+.15,zz+sign*.02],.16,.012);
+  }
+  b.decal('terminalHeader',[x+sign*5.7,y,zz+sign*.023],.30*HEADER_ASPECT,.30,[0,yaw,0]);
+  const car = 1.30;
+  plate(car,0,1.65,section*.95,.028,yellow);
+  for (const dd of [-.54,.54]) {
+    // Bogie hubs are horizontal wheel faces inside the rail, not misleading
+    // suspended hooks. The solid plate behind gives a clear yellow silhouette.
+    b.cylinder('rubber',shoe,x+sign*(car+dd),y,zz+sign*.043,.132,.014,[Math.PI/2,0,0]);
+    b.cylinder('metal','#c7bc97',x+sign*(car+dd),y,zz+sign*.052,.060,.007,[Math.PI/2,0,0]);
+  }
+  for (const dx of [-.17,.0,.17]) plate(car+dx,-.015,.062,.20,.042,shoe);
+}
+
 function coverDetails(b, o) {
   const team = o.id.startsWith('B_') ? -1 : 1, front = team > 0 ? 0 : 2;
   const h = o.y1 - o.y0, kiosk = /kiosk/.test(o.id), cargo = /cargo|stack/.test(o.id);
@@ -287,7 +347,8 @@ function transferIsland(b, layout) {
       b.box('metal', '#dbb759', ...on(0, cap + 0.15, 0.029), 2 * half - 0.20, 0.075, 0.009, yaw);
       // Keep the middle of each face mostly open for ink. A small route plate
       // right below the rim is consistently visible from both low plazas.
-      b.decal('terminal', on(0, cap - 0.57, 0.022), Math.min(1.46, half), 0.52, [0, yaw, 0]);
+      // The two plant faces carry their large pier code directly below ink.
+      if (face % 2 === 0) b.decal('terminal', on(0, cap - 0.57, 0.022), Math.min(1.46, half), 0.52, [0, yaw, 0]);
       // The boarding-facing ends take two impact shoes. The cross-terminal
       // faces instead house the tide circulation plant. Grey-green housings,
       // worn rubber and one warm gauge panel read differently at player scale.

@@ -624,8 +624,33 @@ float gWake = 0.0;`)
 #else
   fu = vFaceUv; // paint, signs and actual-edge masks are face-local
 #endif
+  // Pier 03: drawing in the island face's own coordinates keeps a sprayed
+  // shot ABOVE the stencil. ID 12 is procedural, outside the 0..11 atlas.
+  if (abs(vFaceFlags.z - 12.0) < 0.5) {
+    vec2 q = fu - vec2(fsz.x * .5, fsz.y - 1.31);
+    float aa = clamp(max(fwidth(q.x), fwidth(q.y)), .003, .12);
+    // A broken-stroke die cut, not a typeface or imported image. Left 0
+    // and right 3 share top/bottom blades; gaps in the strokes are bridges.
+    vec2 d = vec2(q.x + .38 - (q.x > -.38 ? .46 : -.46), q.y);
+    vec2 a = abs(d);
+    float h = max(a.x - .265, abs(a.y - .49) - .078);
+    float v = max(abs(a.x - .275) - .077, max(a.y - .39, .045 - a.y));
+    if (q.x > -.38) {
+      v = max(v, -d.x);
+      h = min(h, max(a.x - .24, a.y - .072));
+    }
+    float digits = 1.0 - smoothstep(-aa, aa, min(h,v));
+    // Two amber slashes at the end of the serial field make the terminal
+    // identifiable both at street level and from across the open plaza.
+    vec2 stripe = vec2(q.x - .96 - .47*q.y, q.y);
+    float blade = max(abs(abs(stripe.x) - .21) - .107, abs(stripe.y) - .46);
+    float accent = 1.0 - smoothstep(-aa, aa, blade);
+    float wear = .80 + .18 * vnoise(vWPos.xz * 6.3 + vec2(fu.y));
+    base = mix(base, vec3(.90,.90,.79), digits * wear);
+    base = mix(base, vec3(.88,.57,.14), accent * wear);
+  }
   // murals / signage
-  if (vFaceFlags.z > -0.5) {
+  if (vFaceFlags.z > -0.5 && vFaceFlags.z < 11.5) {
     // atlas rect (mA) + placement on the face in metres (mB: x0, xLen, y0, yLen; xLen < 0 = strip repeating every
     // -xLen face heights, yLen <= 0 = full face height) + weathering (mC: surface shows through, paint damage cuts it)
     int mi = int(vFaceFlags.z + 0.5);
@@ -690,6 +715,17 @@ float gWake = 0.0;`)
       float narrow = 1.0 - smoothstep(0.015, 0.015 + edgeAA, abs(sideDistance - 0.78));
       float dash = smoothstep(0.08, 0.13, fract(longitudinal / 1.7));
       base = mix(base, vec3(0.79, 0.64, 0.35), (edge * 0.83 + narrow * dash * 0.44) * wear);
+      // A tactile safety threshold at each boarding mouth: one interrupted
+      // strip plus diagonal anti-slip ribs. Not a false border round every
+      // small patch; only broad boarding slabs/ramps receive the stamping.
+      float laneLength = alongU ? fsz.x : fsz.y;
+      float endOffset = min(longitudinal, laneLength-longitudinal);
+      float longitudinalAA = clamp(fwidth(longitudinal), .006, .16);
+      float swath = 1.0 - smoothstep(.18, .18 + longitudinalAA, abs(endOffset-1.25));
+      float phase = fract((crossLane + .70*endOffset)/.74);
+      float ribs = smoothstep(.08,.15,phase) * (1.0-smoothstep(.65,.76,phase));
+      float cut = smoothstep(.84,1.06,sideDistance) * smoothstep(4.0,7.0,widthLane);
+      base = mix(base, vec3(.85,.62,.25), swath * cut * (.33 + .49*ribs) * wear);
     } else {
       // Freight apron: worn loading bays and expansion joints at the world
       // grid instead of each individual slab starting a new tile sequence.

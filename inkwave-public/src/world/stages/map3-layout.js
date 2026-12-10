@@ -57,8 +57,14 @@ function floorStyle(stage, floor) {
     const top = (color, pattern, finish = 'continuous') => ({ color, pattern, ...map3FloorFinish(finish) });
     // Public boarding surfaces and freight paving have different scales and
     // markings. The stripes, bolts and worn bay joints live under wet ink.
-    if (/departure_terrace|headhouse|rear_concourse/.test(floor.id)) return top('#e1c59a', PATTERN.tiles);
-    if (floor.id === 'central_service') return top('#d7c6a4', PATTERN.pavers);
+    if (/_departure_terrace$/.test(floor.id)) {
+      // Riveted transfer plinth: the original sea-freight stencil is printed
+      // on the outward wall IN the level material, so ink covers the lettering.
+      const look = top('#82929a', PATTERN.nonslip, 'freight');
+      return { ...look, mural: [...look.mural, { n: [0, 0, 1], id: 3 }, { n: [0, 0, -1], id: 3 }] };
+    }
+    if (/headhouse|rear_concourse/.test(floor.id)) return top('#e1c59a', PATTERN.tiles);
+    if (floor.id === 'central_service') return top('#8d999b', PATTERN.nonslip, 'freight');
     if (/_boarding_(main|west|joint|rear|east_shoulder)$/.test(floor.id))
       return top('#b5c6ba', PATTERN.gangdeck, /_boarding_(main|rear)$/.test(floor.id) ? 'boarding' : 'continuous');
     if (/terminal_lower_apron|freight_lower_street|freight_low_landing/.test(floor.id))
@@ -67,7 +73,8 @@ function floorStyle(stage, floor) {
     if (/service|recovery_foot/.test(floor.id)) return top('#959f9a', PATTERN.asphalt);
     if (/freight_quay_landing|ferry$/.test(floor.id)) return top('#c6c1ae', PATTERN.pavers, 'freight');
     if (/quay|outer_foot/.test(floor.id)) return top('#c6c1ae', PATTERN.concrete);
-    if (/gantry|high_neck|outer_top/.test(floor.id)) return top('#92aab0', PATTERN.nonslip);
+    if (/_high_gantry$/.test(floor.id)) return top('#82959b', PATTERN.nonslip, 'boarding');
+    if (/high_neck|outer_top/.test(floor.id)) return top('#92aab0', PATTERN.nonslip);
     return top('#dfd4b9', PATTERN.tiles);
   }
   // The centre and arrival are civic squares; the timber boards belong on
@@ -188,7 +195,15 @@ export function createMap3Layout(stageOrId) {
         ? { mural: [{ n: [0, 0, w.id.startsWith('A_') ? 1 : -1], id: 2 }] } : {}),
     };
     // Rounded walls are the same mapkit OCT/ARC oriented boxes other stages use.
-    if (w.shape) return map3ShapeBlocks(w.shape, w.y0, w.y1, { ...style, bevel: 0 });
+    if (w.shape) {
+      const parts = map3ShapeBlocks(w.shape, w.y0, w.y1, { ...style, bevel: 0 });
+      if (stage.id === 'kelpline' && w.id === 'central_island') {
+        // OCT's full-width centre slab owns the two exterior X normals; don't
+        // repeat the marking on all seven overlapping pieces of the octagon.
+        parts[0].mural = [...style.mural, { n: [1,0,0], id: 12 }, { n: [-1,0,0], id: 12 }];
+      }
+      return parts;
+    }
     return [B(w.rect[0], w.rect[1], w.y0, w.y1, w.rect[2], w.rect[3], style)];
   }));
   return {

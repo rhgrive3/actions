@@ -2,6 +2,7 @@
 // the separated exterior quay. Everything is static, opaque and merged by the
 // MAP3 art builder. There are no gameplay solids, lights or per-frame updates.
 import * as THREE from 'three';
+import { washstandChandlery, marketString, galleryCables, galleryWalls, landingNotice, bakeryFront } from './map3-tidewater-rigging.js';
 
 const SHOP_TILES = ['market', 'bakery', 'drinks', 'poster'];
 const CLOTH = ['#bb7357', '#eee2c7', '#7e9b88', '#d1b174'];
@@ -455,15 +456,21 @@ export function dressTidewaterLife(b, layout) {
   for (const o of layout.map3Obstacles || layout.map3.obstacles) {
     if (/market_screen|civic_screen|arrival_screen/.test(o.id)) coverShop(b, o);
     else if (/mid_screen|spawn_front_screen/.test(o.id)) civicNotices(b, o);
+    if (/_market_screen$/.test(o.id)) bakeryFront(b,o,face);
   }
   for (const o of layout.map3Obstacles || layout.map3.obstacles) if (/_mid_screen$/.test(o.id)) {
-    publicFountain(b,o); marketJunctionPrint(b, o);
+    publicFountain(b,o); marketJunctionPrint(b, o); washstandChandlery(b,o,face);
   }
   for (const w of layout.map3Architecture?.walls || []) if (/_bridge_street_wall_front$/.test(w.id)) marketJunctionPrint(b, w);
+  const bridges=(layout.map3Floors || layout.map3.floors).filter(f=>/_market_bridge$/.test(f.id));
+  marketString(b,bridges);
+  for (const floor of bridges) { bridgeSoffit(b,floor); galleryCables(b,floor); }
   for (const floor of layout.map3Floors || layout.map3.floors)
-    if (/_market_bridge$/.test(floor.id)) bridgeSoffit(b,floor);
-  for (const wall of layout.map3Architecture?.walls || [])
+    if (/_belvedere$/.test(floor.id)) landingNotice(b,floor,face);
+  for (const wall of layout.map3Architecture?.walls || []) {
     if (/_(?:west_terrace_facade|market_arcade_partition)$/.test(wall.id)) arcadeClerestory(b,wall);
+    if (/_bridge_street_wall_rear$/.test(wall.id)) galleryWalls(b,wall,face);
+  }
   for (const s of [-1,1]) marketBunting(b, s);
   // Doglegs around the water channel connect the end quay to the side quays.
   for (const s of [-1,1]) b.scope(`north-market-pier-${s}`, 'exterior', () => {

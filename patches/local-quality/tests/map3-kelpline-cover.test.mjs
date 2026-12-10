@@ -10,7 +10,7 @@ import { fixture, emitMainShot } from '../../splatoon3/tests/source-fixture.mjs'
 // additions stay independently auditable.
 const extraExports = `
   export { MAP_LAYOUTS } from './inkwave-public/src/world/maps.js';
-  export { map3ArtColliders } from './inkwave-public/src/world/stages/map3-art.js';
+  export { map3ArtColliders, createMap3Art } from './inkwave-public/src/world/stages/map3-art.js';
 `;
 // Independently chosen approach points on the side a player arrives from.
 // The round dais is tested on its own octagon face. The pier reaches the
@@ -133,4 +133,32 @@ test('Kelpline: new cover and the under-deck pier keep CameraRig lens and near p
     scenarios++; G.actors = [];
   }
   t.diagnostic(`${scenarios} mirrored Kelpline cover camera scenarios.`);
+});
+
+
+test('Kelpline: both Pier 03 stencils are on inkable outer island faces; neither other octagon pieces nor Tidewater get the serial', async t => {
+  const f = await api(), { G, THREE } = f; inkWorld(f);
+  const marked = G.level.faces.filter(q => q.mural === 12);
+  assert.equal(marked.length, 2, 'no stencil on octagon interior partitions');
+  for (const side of [1,-1]) {
+    const ray = G.physics.raycast(new THREE.Vector3(side * 8, 3.5, 0), new THREE.Vector3(-side,0,0), 4, new f.Hit());
+    assert.ok(ray.hit);
+    const wall = G.level.faces[ray.face];
+    assert.ok(marked.includes(wall) && wall.wall && wall.paintable && !wall.turf);
+    assert.equal(G.level.blocks[ray.block].tag, 'central_island');
+    assert.equal(G.paint.sampleWorld(ray.face,ray.point),0);
+    G.paint.splat(ray.point.clone().addScaledVector(ray.normal,.02), .85, 0, { face: ray.face, seed:.32, instant:true });
+    assert.equal(G.paint.sampleWorld(ray.face,ray.point),1, "wet ink registers on the stencil's wall, not a prop");
+    const team = side === 1 ? 'A' : 'B';
+    const terrace = G.level.faces.filter(q => G.level.blocks[q.block].tag === team + '_departure_terrace');
+    assert.equal(terrace.filter(q => q.wall && q.paintable && q.mural === 3 && Math.abs(q.n.z) > .99).length,2);
+    assert.ok(terrace.some(q => q.turf && q.paintable && q.mural === -6));
+  }
+  const elsewhere = f.MAP_LAYOUTS.tidewater;
+  assert.ok(new f.Level(elsewhere, f.map3ArtColliders(elsewhere)).faces.every(q => q.mural !== 12));
+  for (const quality of ['high','low']) {
+    const art = f.createMap3Art(new THREE.Scene(), {layout: G.level.layout}, {quality});
+    t.diagnostic(quality+': '+art.stats.draws+' material batches, '+art.stats.triangles+' art triangles');
+    art.dispose();
+  }
 });

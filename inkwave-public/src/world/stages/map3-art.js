@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { createMap3SignAtlas, MAP3_SIGN_TILES } from './map3-sign-atlas.js';
 import { dressTidewaterLife } from './map3-tidewater-life.js';
-import { dressKelplineLife } from './map3-kelpline-life.js';
+import { dressKelplineLife, drawKelplinePortalMember } from './map3-kelpline-life.js';
 import { G } from '../../core/ctx.js';
 
 const TAU = Math.PI * 2;
@@ -642,7 +642,9 @@ function assemblyArt(b, layout) {
     for (const [partIndex, p] of a.parts.entries()) {
       b.scope(`${a.id}:${partIndex}`, 'assembly-part', () => {
         const [x, y, z] = p.center, [w, h, d] = p.size;
-        if (p.kind === 'portal-beam') {
+        if (a.family === 'terminal-portal') {
+          drawKelplinePortalMember(b, p);
+        } else if (p.kind === 'portal-beam') {
           b.add('metal', box, p.color, p.center, p.obb.size, [0, p.obb.rotY * Math.PI / 180, 0]);
         } else if (p.kind === 'roof-strip') {
           const length = Math.hypot(p.right - p.left, p.yr - p.yl), angle = Math.atan2(p.yr - p.yl, p.right - p.left);
