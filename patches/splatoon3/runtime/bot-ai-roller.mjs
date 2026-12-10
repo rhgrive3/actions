@@ -407,6 +407,7 @@ export function shouldWideRollerResumePaint(brain, G, actor) {
 // Called at the native mode-selection boundary. Keep the original target
 // and sighting so a subsequent confirmed sighting can immediately fight.
 export function selectWideRollerPaintMode(brain, G, actor) {
+  if (actor?.weapon?.id !== 's3-roller-wide') return false;
   const resume = shouldWideRollerResumePaint(brain, G, actor);
   if (resume && brain.mode !== 'paint') {
     brain.path = null;
