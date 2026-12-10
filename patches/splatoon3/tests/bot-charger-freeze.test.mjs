@@ -873,6 +873,140 @@ test('ext7b: ranked Ink Vac at a water edge departs via the detour after droppin
   assert.ok(actor.pos.z > 1.5, `bot must depart along the detour (pos=${actor.pos.x.toFixed(2)},${actor.pos.z.toFixed(2)})`);
 });
 
+// --- ext10 (CodeRabbit 4870005046 / 4870005052) ---
+// 5046: the ext7b detour filter excluded EVERY edge into the rejected
+// node (`e.to !== badNode`). If the only safe route re-enters that node
+// from another predecessor (0->1 wet, 0->N->1->G safe), the detour
+// search returned null and the route was cleared -- the bot could not
+// depart past a goal reachable only via the rejected node. Only the
+// rejected DIRECTED segment (from->to) may be excluded. Nav edges have
+// no `from` field ({to,cost,type}), so the segment is identified by
+// the edge objects in nodes[from].nb.
+// 5052: the blocked-segment TTL was decremented only inside the
+// needPath planning block. After a failed detour the retry delay
+// (0.35s) meant each attempt subtracted just one tick of dt, so the
+// exclusion outlived its 2.5s TTL many times over. The TTL must
+// advance on every steerRanked tick.
+test('ext10 CR4870005046: detour may re-enter the rejected node from another predecessor', async () => {
+  const NavGraph = await loadExt7NavGraph();
+  const nodes = [
+    { x: 0, y: 0, z: 0, zone: -1, nb: [] },
+    { x: 3, y: 0, z: 0, zone: -1, nb: [] },
+    { x: 6, y: 0, z: 0, zone: -1, nb: [] },
+    { x: 0, y: 0, z: 5, zone: -1, nb: [] },
+  ];
+  const link = (A, B) => {
+    const a = nodes[A], b = nodes[B], c = Math.hypot(a.x - b.x, a.z - b.z);
+    a.nb.push({ to: B, cost: c, type: 'walk' }); b.nb.push({ to: A, cost: c, type: 'walk' });
+  };
+  // 0->1 is the wet segment Ink Vac drops; the only route to goal 2 is
+  // 0->3->1->2, which re-enters node 1 via node 3.
+  link(0, 1); link(1, 2); link(0, 3); link(3, 1);
+  const nav = Object.create(NavGraph.prototype);
+  nav.nodes = nodes;
+  nav.nearest = pos => {
+    let best = -1, bd = Infinity;
+    nodes.forEach((n, i) => { const d = (n.x - pos.x) ** 2 + (n.z - pos.z) ** 2; if (d < bd) { bd = d; best = i; } });
+    return best;
+  };
+  const actor = {
+    team: 0, slot: 1, nid: null, alive: true, grounded: true, remote: false,
+    superJumpState: false, form: 'human', groundTeam: 0, ink: 100, yaw: 0, aimYaw: 0, aimPitch: 0,
+    vel: new Vec(0, 0, 0), pos: new Vec(0, 0, 0), aimPoint: new Vec(0, 0, 0), netLife: 0,
+    weapon: { id: 'charger', kind: 'charger', weight: 'middle' }, specialReady: () => true, _resolve: () => {},
+  };
+  actor.intent = { move: new Vec(0, 0, 0), fire: false, sub: false, jump: false, squid: false, special: false, throw: false, booyah: false };
+  const engine = {
+    mode: 'zones',
+    frame: { actors: [{ id: '0:1', team: 0, pos: [0, 0, 0], alive: true, grounded: true, remote: false, weight: 'middle' }], inputs: {} },
+    stage: { tower: { halfSize: 1.4 } },
+    rule: { botGoal: () => ({ pos: [6, 0, 0], action: 'paint' }) },
+  };
+  const match = { ranked: engine, playing: () => true };
+  const G = { match, nav };
+  class LocalExt10Brain extends Ext7Brain {}
+  installRankedBots({ G, BotBrain: LocalExt10Brain, PLAYER: { jumpVel: 8.4, gravity: 25 } });
+  const brain = new LocalExt10Brain(actor, nav);
+  const memory = {};
+  const state = { id: 'inkVac', phase: 'inhale', t: 0.2, fireHeld: false };
+  memory.rangedState = state; memory.rangedLife = actor.netLife;
+  const level = {}, physics = {};
+  const safePath = pt => !(pt.x > 0.4 && Math.abs(pt.z) < 1.0);
+  brain._nearWater = probe => {
+    const p = probe.pos;
+    return (p.x > 0.4 && Math.abs(p.z) < 2.2) || (Math.abs(p.x) < 0.6 && Math.abs(p.z) >= 0.6 && Math.abs(p.z) <= 1.8);
+  };
+  const firstHops = [];
+  let tick = 0;
+  brain._makeCtx = () => ({
+    actor, intent: actor.intent, dt: 1 / 60, special: 'inkVac', state, memory,
+    enemy: null, visible: false, distance: Infinity, height: Infinity,
+    world: { time: tick / 60, level, physics }, move: actor.intent.move,
+    safePath, aimAt: () => {}, isAimed: () => false, moveToward: () => false, brain,
+  });
+  for (; tick < 150; tick++) {
+    state.t += 1 / 60;
+    brain.update(1 / 60);
+    const mv = actor.intent.move;
+    actor.pos.x += mv.x * 3.0 / 60;
+    actor.pos.z += mv.z * 3.0 / 60;
+    if (actor.pos.x > 1.0 && Math.abs(actor.pos.z) < 2.2) actor.pos.x = 1.0; // shore physics: pond blocks eastward walk
+    firstHops.push(brain.path && brain.path.length > 1 ? brain.path[1] : -1);
+  }
+  const firstDetour = firstHops.findIndex(h => h === 3);
+  assert.ok(firstHops.slice(0, 3).includes(1), `east route must be chosen first (hops=${firstHops.slice(0, 6).join(',')})`);
+  assert.ok(firstDetour >= 0, `detour re-entering node 1 via node 3 must be found (hops=${firstHops.join(',')})`);
+  assert.ok(actor.pos.z > 1.5, `bot must depart via the re-entry detour (pos=${actor.pos.x.toFixed(2)},${actor.pos.z.toFixed(2)})`);
+});
+
+test('ext10 CR4870005052: blocked-segment TTL advances on ticks without replanning', async () => {
+  const NavGraph = await loadExt7NavGraph();
+  const nodes = [
+    { x: 0, y: 0, z: 0, zone: -1, nb: [] },
+    { x: 3, y: 0, z: 0, zone: -1, nb: [] },
+    { x: 6, y: 0, z: 0, zone: -1, nb: [] },
+  ];
+  const link = (A, B) => {
+    const a = nodes[A], b = nodes[B], c = Math.hypot(a.x - b.x, a.z - b.z);
+    a.nb.push({ to: B, cost: c, type: 'walk' }); b.nb.push({ to: A, cost: c, type: 'walk' });
+  };
+  link(0, 1); link(1, 2);
+  const nav = Object.create(NavGraph.prototype);
+  nav.nodes = nodes;
+  nav.nearest = pos => {
+    let best = -1, bd = Infinity;
+    nodes.forEach((n, i) => { const d = (n.x - pos.x) ** 2 + (n.z - pos.z) ** 2; if (d < bd) { bd = d; best = i; } });
+    return best;
+  };
+  const actor = {
+    team: 0, slot: 1, nid: null, alive: true, grounded: true, remote: false,
+    superJumpState: false, form: 'human', groundTeam: 0, ink: 100, yaw: 0, aimYaw: 0, aimPitch: 0,
+    vel: new Vec(0, 0, 0), pos: new Vec(0, 0, 0), aimPoint: new Vec(0, 0, 0), netLife: 0,
+    weapon: { id: 'charger', kind: 'charger', weight: 'middle' }, specialReady: () => true, _resolve: () => {},
+  };
+  actor.intent = { move: new Vec(0, 0, 0), fire: false, sub: false, jump: false, squid: false, special: false, throw: false, booyah: false };
+  const engine = {
+    mode: 'zones',
+    frame: { actors: [{ id: '0:1', team: 0, pos: [0, 0, 0], alive: true, grounded: true, remote: false, weight: 'middle' }], inputs: {} },
+    stage: { tower: { halfSize: 1.4 } },
+    rule: { botGoal: () => ({ pos: [6, 0, 0], action: 'paint' }) },
+  };
+  const match = { ranked: engine, playing: () => true };
+  const G = { match, nav };
+  class LocalExt10BrainB extends Ext7Brain {}
+  installRankedBots({ G, BotBrain: LocalExt10BrainB, PLAYER: { jumpVel: 8.4, gravity: 25 } });
+  const brain = new LocalExt10BrainB(actor, nav);
+  brain.update(1 / 60); // plan once so goal/path refs are installed
+  assert.ok(Array.isArray(brain.path) && brain.path.length > 1, 'setup: route planned');
+  // Recorded block exactly as nvInvalidatePath writes it, at the actor.
+  brain._nvBlocked = { from: 0, to: 1, x: 0, z: 0, ttl: 2.5 };
+  brain.repath = 999; // no replanning: needPath stays false for the whole run
+  for (let i = 0; i < 100; i++) brain.update(1 / 60);
+  assert.ok(brain._nvBlocked, 'block must still be alive inside its 2.5s TTL');
+  for (let i = 0; i < 100; i++) brain.update(1 / 60);
+  assert.strictEqual(brain._nvBlocked, null, 'TTL must expire with elapsed ticks even when needPath never fires');
+});
+
 // --- ext8 (CodeRabbit 4868235938 / 4868235945) ---
 test('charger-freeze ext8 CR4868235938: heading turn on the same path array resets the press watch', () => {
   // Steering can turn >45deg WITHOUT replacing brain.path: bots.js
