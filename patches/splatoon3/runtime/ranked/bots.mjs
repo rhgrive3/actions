@@ -655,6 +655,10 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower) {
     if (!foundTowerApproach) brain._rankedApproachNode = null;
     const maxUp = action === 'ride' ? 4.2 : 2.5;
     let routed = foundTowerApproach;
+    // ext10 (4871355079): whether selectRankedRoute installed the path.
+    // _pathTo / tower-approach / detour installs are shortest-route installs
+    // and must clear stale alternate-route metadata on commit below.
+    let routeSelected = false;
     const topo = !routed && navFlags.routes && navFlags.reachability && G?.nav ? getNavTopologyCache(G.nav) : null;
     const rowForClimb = rowEarly || (engine.mode === 'tower' && a.grounded ? frameActor(a, frame) : null);
     const climbAllowed = navFlags.climb && !G?.level?.native && G?.nav
@@ -674,8 +678,9 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower) {
     if (!routed && farTowerCandidates) {
       for (let ci = 0; ci < farTowerCandidates.length; ci++) {
         const cand = farTowerCandidates[ci];
-        const ok = (navFlags.routes && selectRankedRoute(brain, cand.node, goal, engine, frame, G, routeOpts))
-          || brain._pathTo(cand.node, maxUp);
+        const selected = navFlags.routes ? selectRankedRoute(brain, cand.node, goal, engine, frame, G, routeOpts) : false;
+        if (selected) routeSelected = true;
+        const ok = selected || brain._pathTo(cand.node, maxUp);
         if (ok) {
           brain._rankedApproachNode = cand.nodeId;
           routed = true;
@@ -689,6 +694,7 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower) {
     // scoring interaction).
     if (!routed && navFlags.routes && !(engine.mode === 'rainmaker' && (action === 'barrier' || action === 'carry'))) {
       routed = selectRankedRoute(brain, target, goal, engine, frame, G, routeOpts);
+      if (routed) routeSelected = true;
     }
     // ext7b (Devin 4867674806): an Ink Vac drop at a water edge records the
     // rejected segment on the brain (bot-special-ranged). Replanning the
@@ -710,6 +716,7 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower) {
       }
       else brain._nvBlocked = null;
     }
+    let detourApplied = false;
     let planned = routed || brain._pathTo(target, maxUp);
     if (planned && !foundTowerApproach && badNode >= 0 && Array.isArray(brain.path) && brain.path[1] === badNode
       && (badFrom < 0 || brain.path[0] === badFrom)) {
@@ -722,12 +729,17 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower) {
         brain.goal = detour.goal;
         brain.bestD = Infinity;
         brain.noProg = 0;
+        detourApplied = true;
       } else {
         planned = false;
         brain.path = null;
       }
     }
     if (planned) {
+      // ext10 (4871355079): commit shortest-route metadata with a
+      // non-selected install; keep the flag selectRankedRoute set when it
+      // actually installed the alternate route.
+      if (!routeSelected || detourApplied) brain._rankedAltRoute = false;
       brain._rankedPathRef = brain.path;
       brain._rankedGoalKey = key;
       brain._rankedGoalAction = action;

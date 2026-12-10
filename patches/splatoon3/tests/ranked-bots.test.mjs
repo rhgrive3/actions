@@ -803,3 +803,14 @@ test('ext10 5069: finished tower path keeps retry gate without reachability', ()
   brain.update(1 / 60);
   assert.ok(brain.pathCalls.length > callsAfterInstall, 'changed tower target searches immediately');
 });
+
+// ext10 (4871355079): when Rainmaker barrier/carry steering installs a plain
+// shortest path via _pathTo, stale alternate-route metadata from a previous
+// defender route must be cleared (1.2 s repath interval + harness counting).
+test('ext10 5079: shortest-path install clears stale _rankedAltRoute', () => {
+  const { brain } = setup('rainmaker', 'carry', [8, 0, 0]);
+  brain._rankedAltRoute = true;
+  brain.update(1 / 60);
+  assert.equal(brain._rankedAltRoute, false, 'shortest install commits shortest-route metadata');
+  assert.equal(brain.repath, 0.7, 'repath uses the shortest-route interval, not the 1.2 s alternate interval');
+});
