@@ -5543,3 +5543,63 @@ test('R50-E1: botCoverDetectCombatPaintIntent excludes Section 5 long-range canc
   assert.equal(botCoverDetectCombatPaintIntent({ target: null, seeTimer: 0 }, GFinal, fullCharger, { fire: false }, true, -0.10, -0.10, 24, 20, 0.10), false, 'low ink <=0.14 must not set _combatPaintIntent');
   assert.equal(botCoverDetectCombatPaintIntent({ target: null, seeTimer: 0 }, GFinal, fullCharger, { fire: false }, true, -0.10, -0.10, 24, 20, 0.8), true, 'genuine Charger buzzer-beater release must set _combatPaintIntent');
 });
+
+test('R51-A1 & R51-A2: botCoverDetectCombatPaintIntent resolves catalogRecord.family/kind and handles preFire=false buzzer-beater releases', () => {
+  const GFinal = { match: { time: 4.0 } };
+  const catalogCharger = makeActor({ slot: 0, team: 0, weapon: { id: 's3-charger-normal', kind: 'catalog', catalogRecord: { family: 'charger' }, range: 20 }, weaponRunner: { charging: true, charge: 0.70 } });
+  assert.equal(botCoverDetectCombatPaintIntent({ target: null, seeTimer: 0 }, GFinal, catalogCharger, { fire: false }, true, -0.10, -0.10, 24, 20, 0.8), true, 'catalog Charger buzzer-beater release with preFire=true');
+  assert.equal(botCoverDetectCombatPaintIntent({ target: null, seeTimer: 0 }, GFinal, catalogCharger, { fire: false }, false, -0.10, -0.10, 24, 20, 0.8), true, 'catalog Charger buzzer-beater release with preFire=false');
+
+  const legacyCharger = makeActor({ slot: 0, team: 0, weapon: { id: 'charger', kind: 'charger', range: 20 }, weaponRunner: { charging: true, charge: 0.70 } });
+  assert.equal(botCoverDetectCombatPaintIntent({ target: null, seeTimer: 0 }, GFinal, legacyCharger, { fire: false }, true, -0.10, -0.10, 24, 20, 0.8), true, 'legacy Charger kind=charger buzzer-beater release');
+
+  const catalogSplatana = makeActor({ slot: 0, team: 0, weapon: { id: 's3-saber-normal', kind: 'catalog', catalogRecord: { family: 'splatana' }, range: 12 }, weaponRunner: { charging: true, charge: 0.20 } });
+  assert.equal(botCoverDetectCombatPaintIntent({ target: null, seeTimer: 0 }, GFinal, catalogSplatana, { fire: false }, false, -0.14, -0.14, 18, 12, 0.8), true, 'catalog Splatana buzzer-beater release');
+});
+
+test('R51-B1: botCoverUpdatePerception target switch and botCoverTailFireGuard early returns clear stale _splatlingWallClipT and _chargeHoldWallT', () => {
+  const actor = makeActor({ slot: 0, team: 0, pos: { x: 0, y: 0, z: 0 }, weapon: { id: 's3-spinner-standard', family: 'splatling', range: 18 }, weaponRunner: { charging: false, streaming: true } });
+  const G = { PLAYER: { hp: 100, inkMax: 100, fallDeathY: -5 }, level: { groundHeight: () => 0, blocks: [], queryBlocks: () => [] }, physics: { segment: (_a, _b, out) => { out.hit = false; return out; }, los: () => true } };
+  const brain = {
+    mode: 'fight', _splatlingWallClipT: 0.22, _chargeHoldWallT: 0.40,
+    _perception: { hasTarget: false, visible: false, pos: null },
+  };
+  botCoverTailFireGuard(brain, G, actor, { fire: false, squid: false }, 10, 1 / 60);
+  assert.equal(brain._splatlingWallClipT, 0);
+  assert.equal(brain._chargeHoldWallT, 0);
+
+  // Aim >40 deg away from target also clears wall-clip timers
+  const brainAimAway = {
+    mode: 'fight', aimYaw: Math.PI, aimPitch: 0, _splatlingWallClipT: 0.22, _chargeHoldWallT: 0.40,
+    _perception: { hasTarget: true, visible: true, pos: makeMove(0, 0, 10) },
+  };
+  botCoverTailFireGuard(brainAimAway, G, actor, { fire: false, squid: false }, 10, 1 / 60);
+  assert.equal(brainAimAway._splatlingWallClipT, 0);
+  assert.equal(brainAimAway._chargeHoldWallT, 0);
+});
+
+test('R51-B2: updatePerceptionSnapshot with non-finite actor.pos does not call physics.segment or falsely set muzzleClear=true', () => {
+  let segCalled = false;
+  const actor = makeActor({ slot: 0, team: 0, pos: { x: NaN, y: 0, z: 0 }, yaw: Infinity, weapon: { id: 'shooter', family: 'shooter', range: 12 } });
+  const enemy = makeActor({ slot: 4, team: 1, pos: { x: 0, y: 0, z: 8 }, weapon: { id: 'shooter', family: 'shooter', range: 12 } });
+  const G = { PLAYER: { hp: 100, inkMax: 100, fallDeathY: -5 }, level: { groundHeight: () => 0, blocks: [], queryBlocks: () => [] }, physics: { segment: () => { segCalled = true; return null; }, los: () => false } };
+  const brain = { target: enemy, hasLastSeen: true, lastSeenPos: makeMove(0, 0, 8), seeTimer: 0.5, lostTimer: 0.1 };
+  const snap = botCoverUpdatePerception(brain, G, actor, 1 / 60);
+  assert.equal(segCalled, false);
+  assert.equal(snap.muzzleClear, false);
+});
+
+test('R51-B3: botCoverTailFireGuard guards non-finite actor.pos and Infinity aimYaw/aimPitch without mutating fire/squid', () => {
+  const badActor = makeActor({ slot: 0, team: 0, pos: { x: NaN, y: 0, z: 0 }, weapon: { id: 'shooter', family: 'shooter', range: 12 } });
+  const G = { PLAYER: { hp: 100, inkMax: 100, fallDeathY: -5 }, level: { groundHeight: () => 0, blocks: [], queryBlocks: () => [] }, physics: { segment: (_a, _b, out) => { out.hit = false; return out; } } };
+  const it = { fire: true, squid: false, sub: false, jump: false };
+  const brain = { mode: 'fight', _perception: { hasTarget: true, visible: false, pos: makeMove(0, 0, 8) } };
+  botCoverTailFireGuard(brain, G, badActor, it, 8, 1 / 60);
+  assert.equal(it.fire, true, 'non-finite actor.pos must return early without mutating it.fire');
+
+  const awayActor = makeActor({ slot: 0, team: 0, pos: { x: 0, y: 0, z: 0 }, aimYaw: Math.PI, weapon: { id: 'shooter', family: 'shooter', range: 12 } });
+  const it2 = { fire: true, squid: false, sub: false, jump: false };
+  const brainInf = { mode: 'fight', aimYaw: Infinity, aimPitch: Infinity, _perception: { hasTarget: true, visible: false, pos: makeMove(0, 0, 8) } };
+  botCoverTailFireGuard(brainInf, G, awayActor, it2, 8, 1 / 60);
+  assert.equal(it2.fire, true, 'Infinity brain.aimYaw must fall back to finite actor.aimYaw (Math.PI) and exit 40-deg cone');
+});

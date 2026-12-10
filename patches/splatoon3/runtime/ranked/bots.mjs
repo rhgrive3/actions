@@ -354,8 +354,13 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower) {
     }
   }
 
+  const prevMode = brain.mode;
+  brain.mode = 'ranked';
   let move = typeof brain._steer === 'function' ? brain._steer(dt) : null;
-  if (!move || typeof move.set !== 'function') return false;
+  if (!move || typeof move.set !== 'function') {
+    brain.mode = prevMode;
+    return false;
+  }
   // A moving tower deck (and a few dropped objective objects) may not be a
   // node in the static navigation mesh. If replanning fails, walk the final
   // short approach directly when the world adapter confirms a clear segment.

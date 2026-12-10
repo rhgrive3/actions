@@ -144,7 +144,7 @@ export function isTargetStrictlyHidden(brain) {
  */
 export function getActorMuzzlePos(actor, aimYaw, weapon, out, handOverride, G) {
   const dst = out || _muzzle;
-  if (!actor?.pos) {
+  if (!isFiniteVec(actor?.pos)) {
     dst.x = 0; dst.y = 0; dst.z = 0;
     return dst;
   }
@@ -195,7 +195,7 @@ export function getActorMuzzlePos(actor, aimYaw, weapon, out, handOverride, G) {
           dst.y = _chestTmp.y + ad.y * 0.3;
           dst.z = _chestTmp.z + ad.z * 0.3;
         } else {
-          const yFallback = Number.isFinite(aimYaw) ? aimYaw : (actor.aimYaw || actor.yaw || 0);
+          const yFallback = Number.isFinite(aimYaw) ? aimYaw : (Number.isFinite(actor.aimYaw) ? actor.aimYaw : (Number.isFinite(actor.yaw) ? actor.yaw : 0));
           dst.x = _chestTmp.x + Math.sin(yFallback) * 0.3;
           dst.y = _chestTmp.y;
           dst.z = _chestTmp.z + Math.cos(yFallback) * 0.3;
@@ -207,7 +207,7 @@ export function getActorMuzzlePos(actor, aimYaw, weapon, out, handOverride, G) {
     }
   }
 
-  const yaw = Number.isFinite(aimYaw) ? aimYaw : (Number.isFinite(actor.aimYaw) ? actor.aimYaw : (actor.yaw || 0));
+  const yaw = Number.isFinite(aimYaw) ? aimYaw : (Number.isFinite(actor.aimYaw) ? actor.aimYaw : (Number.isFinite(actor.yaw) ? actor.yaw : 0));
   const fx = Math.sin(yaw);
   const fz = Math.cos(yaw);
   // Right-handed Y-up: forward = (sin y, 0, cos y), right = (-cos y, 0, sin y)
@@ -358,7 +358,7 @@ export function updatePerceptionSnapshot(brain, G, actor, dt, weapon) {
 
   // ---- Amortized 1-ray muzzle-to-target segment & aim-ray wall-clip check ----
   const physics = G?.physics;
-  if (!actor || actor.alive === false || !snap.pos || !actor.pos || !physics || typeof physics.segment !== 'function') {
+  if (!actor || actor.alive === false || !snap.pos || !isFiniteVec(actor.pos) || !physics || typeof physics.segment !== 'function') {
     snap.muzzleClear = visible;
     snap.occluderBlock = -1;
     snap.occluderDist = Infinity;
@@ -410,7 +410,7 @@ export function updatePerceptionSnapshot(brain, G, actor, dt, weapon) {
   }
   snap.handChecked = hand;
 
-  const aimYaw = Number.isFinite(brain.aimYaw) ? brain.aimYaw : (Number.isFinite(actor.aimYaw) ? actor.aimYaw : (actor.yaw || 0));
+  const aimYaw = Number.isFinite(brain.aimYaw) ? brain.aimYaw : (Number.isFinite(actor.aimYaw) ? actor.aimYaw : (Number.isFinite(actor.yaw) ? actor.yaw : 0));
   getActorMuzzlePos(actor, aimYaw, w, _muzzle, isDualies ? hand : undefined, G);
 
   const targetLift = snap.form === 'squid' ? 0.30 : 0.85;

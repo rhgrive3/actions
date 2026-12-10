@@ -87,6 +87,8 @@ export function botCoverUpdatePerception(brain, G, actor, dt) {
     brain._terrainHoldReleaseCd = 0;
     brain._terrainLowBiasSide = 0;
     brain._terrainLowProbeT = -9;
+    brain._chargeHoldWallT = 0;
+    brain._splatlingWallClipT = 0;
     brain._coverTargetRef = brain.target;
   }
   if (!isEnabled('perception')) {
@@ -394,13 +396,14 @@ export function botCoverDetectCombatPaintIntent(brain, G, actor, it, preFire, pr
   const wr = actor?.weaponRunner;
   if (!Boolean(wr?.charging) || Boolean(it?.fire)) return false;
   if (wantPitch < prePitch - 1e-4) return true;
-  if (!preFire) return false;
+  if (it?.sub || brain?._bombAim || wr?.aimingSub) return false;
   const tLeft = typeof G?.match?.time === 'number' ? G.match.time : (typeof G?.timeLeft === 'number' ? G.timeLeft : 120);
   if (tLeft > 6.5) return false;
   const activeLosDuel = Boolean(brain?.target && (brain.seeTimer || 0) > 1 + 1e-9 && dist <= Math.max(range * 1.25, 14));
   if (activeLosDuel || !(inkFrac > 0.14)) return false;
-  const rawFamily = actor?.weapon?.family || '';
-  const srcActor = actor?.weapon?.sourceMainActor || '';
+  const w = actor?.weapon;
+  const rawFamily = w?.catalogRecord?.family || w?.family || w?.behaviorKind || (w?.kind === 'catalog' ? w?.modelKind : w?.kind) || '';
+  const srcActor = w?.sourceMainActor || '';
   if (rawFamily === 'charger' || srcActor === 'WeaponChargerLong') {
     return (wr.charge || 0) >= 0.45 && wantPitch <= -0.06 + 1e-4;
   }
@@ -547,7 +550,11 @@ export function botCoverTailFireGuard(brain, G, actor, it, aimDist, dt = 1 / 60)
     return;
   }
   const snap = brain._perception;
-  if (!snap || !snap.hasTarget || !snap.pos) return;
+  if (!snap || !snap.hasTarget || !snap.pos) {
+    brain._chargeHoldWallT = 0;
+    brain._splatlingWallClipT = 0;
+    return;
+  }
   const profile = isEnabled('ballistics') ? deriveCombatBallistics(actor.weapon) : null;
   if (!profile) return;
   const isDirectNonLob = !profile.isLobCapable && profile.ballisticKind !== 'lob' && profile.ballisticKind !== 'airburst';
@@ -555,19 +562,42 @@ export function botCoverTailFireGuard(brain, G, actor, it, aimDist, dt = 1 / 60)
   if (!isDirectNonLob && !isStringerCharge) return;
 
   // Never interfere with foot-paint, Rainmaker carrier charge, refill puddle painting, or pure turf paint
-  if (brain._footPaint || brain._rankedCarrier || brain.mode === 'refill' || brain.mode === 'paint') return;
+  if (brain._footPaint || brain._rankedCarrier || brain.mode === 'refill' || brain.mode === 'paint') {
+    brain._chargeHoldWallT = 0;
+    brain._splatlingWallClipT = 0;
+    return;
+  }
 
+  if (!Number.isFinite(actor.pos?.x) || !Number.isFinite(actor.pos?.y) || !Number.isFinite(actor.pos?.z) ||
+      !Number.isFinite(snap.pos.x) || !Number.isFinite(snap.pos.z)) {
+    brain._chargeHoldWallT = 0;
+    brain._splatlingWallClipT = 0;
+    return;
+  }
   const dx = snap.pos.x - actor.pos.x;
   const dz = snap.pos.z - actor.pos.z;
   const dist = Math.hypot(dx, dz);
-  if (dist < 1.0) return;
+  if (!Number.isFinite(dist) || dist < 1.0) {
+    brain._chargeHoldWallT = 0;
+    brain._splatlingWallClipT = 0;
+    return;
+  }
 
   // Only guard shots roughly aimed toward the target (within ~40 deg horizontal cone)
-  const cp = Math.cos(brain.aimPitch || 0);
-  const fx = Math.sin(brain.aimYaw || 0) * cp;
-  const fz = Math.cos(brain.aimYaw || 0) * cp;
+  const coneYaw = Number.isFinite(brain.aimYaw) ? brain.aimYaw
+    : (Number.isFinite(actor.aimYaw) ? actor.aimYaw
+      : (Number.isFinite(actor.yaw) ? actor.yaw : 0));
+  const conePitch = Number.isFinite(brain.aimPitch) ? brain.aimPitch
+    : (Number.isFinite(actor.aimPitch) ? actor.aimPitch : 0);
+  const cp = Math.cos(conePitch);
+  const fx = Math.sin(coneYaw) * cp;
+  const fz = Math.cos(coneYaw) * cp;
   const fl = Math.hypot(fx, fz);
-  if (fl > 1e-4 && ((fx * dx + fz * dz) / (fl * dist)) < 0.766) return;
+  if (fl > 1e-4 && ((fx * dx + fz * dz) / (fl * dist)) < 0.766) {
+    brain._chargeHoldWallT = 0;
+    brain._splatlingWallClipT = 0;
+    return;
+  }
 
   // Protect active Brella canopy shield deployment
   const isBrellaContinuousTail = Boolean(wr?.catalogState?.canopy?.continuous || actor.weapon?.catalogRecord?.sourceActor === 'WeaponShelterCompact' || actor.weapon?.sourceMainActor === 'WeaponShelterCompact' || actor.weapon?.catalogRecord?.parameters?.WeaponParam?.CanopyContinuous);
@@ -576,6 +606,8 @@ export function botCoverTailFireGuard(brain, G, actor, it, aimDist, dt = 1 / 60)
   // Combat paint intent (path-making / enemy-ink foot-paint / buzzer-beater from botApplyTurfCombatPaint):
   // allow floor painting even when target is occluded, blocking only close vertical wall slams (<1.35m).
   if (brain._combatPaintIntent && brain.mode === 'fight') {
+    brain._chargeHoldWallT = 0;
+    brain._splatlingWallClipT = 0;
     if (it.fire && checkLiveMuzzleWallClip(G, actor, brain, actor.weapon, 1.35, null, false, true)) {
       it.fire = false;
     }
