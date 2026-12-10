@@ -1845,7 +1845,7 @@ test('R4-38: production S3 fidelityThrowVelocity cover bomb uses per-frame air d
       alive: true, grounded: true, ink: 100,
       pos: { x: 0, y: 0, z: 0 }, vel: { x: 0, y: 0, z: 0 },
       aimYaw: 0, aimPitch: 0,
-      s3: { modifiers: { subThrowScale: 1 } },
+      s3: { modifiers: { subPower: 1 } },
       weapon: { sub: 'bomb', subInkCost: 70 },
       weaponRunner: { rolling: false, streaming: false, aimingSub: false, catalogState: {} },
     };
@@ -1962,4 +1962,113 @@ test('R4-40: botCoverResetSteerState cancels uncommitted release-phase cover bom
   assert.equal(actor.weaponRunner.s3SubReady, null);
   assert.equal(brain._coverBomb, null);
   assert.equal(brain.bombCd, 0, 'unfired release-phase abort must refund bombCd');
+});
+
+test('R4-41: S3 cover bomb applies per-sub speed/3-axis drag (fizzy/torpedo) and modifiers.subPower gear scaling', () => {
+  const observedSpeeds = [];
+  const gS3 = {
+    projectiles: {
+      throwVelocity(actorProxy, speed, out) {
+        observedSpeeds.push(speed);
+        return fidelityThrowVelocity(actorProxy, 'bomb', out, speed);
+      },
+    },
+    physics: {
+      segment(a, b, out) {
+        if (out) { out.hit = false; out.dist = Infinity; }
+        // Low solid wall at z=6.0, height 2.0m
+        if (Math.min(a.z, b.z) <= 6.0 && Math.max(a.z, b.z) >= 6.0 && Math.abs(b.z - a.z) > 1e-6) {
+          const t = (6.0 - a.z) / (b.z - a.z);
+          if (a.y + (b.y - a.y) * t <= 2.0) {
+            if (out) { out.hit = true; out.dist = 1; }
+            return out || { hit: true, dist: 1 };
+          }
+        }
+        return out || { hit: false, dist: Infinity };
+      },
+    },
+  };
+
+  // 1. Fizzy Bomb (base 81.6 m/s, 3-axis drag): at dist=14m, pitch=0.25 overshoots (~19.4m), must pick higher pitch (>= 0.72)
+  const fizzyActor = {
+    alive: true, grounded: true, ink: 100,
+    pos: { x: 0, y: 0, z: 0 }, vel: { x: 0, y: 0, z: 0 },
+    aimYaw: 0, aimPitch: 0,
+    s3: { modifiers: { subPower: 1 } },
+    weapon: { sub: 'fizzy', subInkCost: 60 },
+    weaponRunner: { rolling: false, streaming: false, aimingSub: false, catalogState: {} },
+  };
+  const fizzyBrain = { mode: 'fight', bombCd: 0, aimYaw: 0, aimPitch: 0 };
+  const snap14 = { hidden: true, lastSeenPos: { x: 0, y: 0, z: 14.0 }, lastSeenAge: 0.4, muzzleClear: false, occluderBlock: 1 };
+  const itFizzy = { fire: false, sub: false, special: false, squid: false };
+  const fizzyPitch = evaluateCoverBombTactic(fizzyBrain, gS3, fizzyActor, snap14, itFizzy, 1 / 60);
+  assert.ok(Number.isFinite(fizzyPitch), 'fizzy cover bomb must find valid pitch for 14m target');
+  assert.ok(fizzyPitch >= 0.70, `fizzy at 14m must reject 0.25 overshoot and choose higher pitch, got ${fizzyPitch}`);
+  assert.ok(observedSpeeds.some(s => Math.abs(s - 81.6) < 0.01), 'fizzy must pass 81.6 m/s to throwVelocity');
+
+  // 2. Splat Bomb with Sub Power Up (modifiers.subPower = 1.35): must pass scaled speed (67.2 * 1.35)
+  observedSpeeds.length = 0;
+  const spuActor = {
+    alive: true, grounded: true, ink: 100,
+    pos: { x: 0, y: 0, z: 0 }, vel: { x: 0, y: 0, z: 0 },
+    aimYaw: 0, aimPitch: 0,
+    s3: { modifiers: { subPower: 1.35 } },
+    weapon: { sub: 'bomb', subInkCost: 70 },
+    weaponRunner: { rolling: false, streaming: false, aimingSub: false, catalogState: {} },
+  };
+  const spuBrain = { mode: 'fight', bombCd: 0, aimYaw: 0, aimPitch: 0 };
+  const itSpu = { fire: false, sub: false, special: false, squid: false };
+  const spuPitch = evaluateCoverBombTactic(spuBrain, gS3, spuActor, snap14, itSpu, 1 / 60);
+  assert.ok(Number.isFinite(spuPitch), 'Sub Power Up bomb must find steeper valid pitch for 14m target');
+  assert.ok(spuPitch > 0.48, `Sub Power Up 1.35x at 14m must reject flat 0.25/0.48 overshoot, got ${spuPitch}`);
+  assert.ok(observedSpeeds.some(s => Math.abs(s - 67.2 * 1.35) < 0.01), 'must scale throwSpeed by modifiers.subPower');
+
+  // 3. pointSensor is excluded from cover bombs
+  const psActor = { ...fizzyActor, weapon: { sub: 'pointSensor', subInkCost: 45 } };
+  const psBrain = { mode: 'fight', bombCd: 0, aimYaw: 0, aimPitch: 0 };
+  const itPs = { fire: false, sub: false, special: false, squid: false };
+  assert.equal(evaluateCoverBombTactic(psBrain, gS3, psActor, snap14, itPs, 1 / 60), null, 'pointSensor must be excluded from cover bombs');
+});
+
+test('R4-42: S3 cover bomb rejects unreachable elevated targets and reuses scratch Hit in physics.segment', () => {
+  const seenOuts = new Set();
+  const gOpen = {
+    projectiles: {
+      throwVelocity(actorProxy, speed, out) {
+        return fidelityThrowVelocity(actorProxy, 'bomb', out, speed);
+      },
+    },
+    physics: {
+      segment(_a, _b, out) {
+        seenOuts.add(out);
+        if (out) { out.hit = false; out.dist = Infinity; }
+        return out || { hit: false, dist: Infinity };
+      },
+    },
+  };
+  const actor = {
+    alive: true, grounded: true, ink: 100,
+    pos: { x: 0, y: 0, z: 0 }, vel: { x: 0, y: 0, z: 0 },
+    aimYaw: 0, aimPitch: 0,
+    s3: { modifiers: { subPower: 1 } },
+    weapon: { sub: 'bomb', subInkCost: 70 },
+    weaponRunner: { rolling: false, streaming: false, aimingSub: false, catalogState: {} },
+  };
+
+  // 1. Target at y=100m is physically unreachable at all candidate pitches -> must return null
+  const bUnreach = { mode: 'fight', bombCd: 0, aimYaw: 0, aimPitch: 0 };
+  const snapHigh = { hidden: true, lastSeenPos: { x: 0, y: 100.0, z: 14.0 }, lastSeenAge: 0.4, muzzleClear: false, occluderBlock: 1 };
+  const itHigh = { fire: false, sub: false, special: false, squid: false };
+  assert.equal(evaluateCoverBombTactic(bUnreach, gOpen, actor, snapHigh, itHigh, 1 / 60), null, 'unreachable y=100m target must be rejected');
+
+  // 2. Target at y=11.0m, z=13.0m: pitch=0.25 apex is 9.21m (unreachable), must reject 0.25 and pick >= 0.48
+  const bMid = { mode: 'fight', bombCd: 0, aimYaw: 0, aimPitch: 0 };
+  const snapMid = { hidden: true, lastSeenPos: { x: 0, y: 11.0, z: 13.0 }, lastSeenAge: 0.4, muzzleClear: false, occluderBlock: 1 };
+  const itMid = { fire: false, sub: false, special: false, squid: false };
+  const midPitch = evaluateCoverBombTactic(bMid, gOpen, actor, snapMid, itMid, 1 / 60);
+  assert.ok(Number.isFinite(midPitch) && midPitch >= 0.48, `elevated y=11m target must reject pitch=0.25 (apex 9.21m) and select >=0.48, got ${midPitch}`);
+
+  // 3. physics.segment must receive a single reused non-undefined scratch Hit object (zero per-call Hit allocation)
+  assert.equal(seenOuts.size, 1, 'isBombSegmentClear must reuse one module-level scratch Hit');
+  assert.equal(seenOuts.has(undefined), false, 'isBombSegmentClear must never pass undefined to physics.segment');
 });

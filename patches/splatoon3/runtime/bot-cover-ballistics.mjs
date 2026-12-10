@@ -11,7 +11,18 @@ const _solveOut = { speed: 0, pitch: 0 };
 const _p0 = { x: 0, y: 0, z: 0 };
 const _p1 = { x: 0, y: 0, z: 0 };
 const _zeroVel = Object.freeze({ x: 0, y: 0, z: 0 });
-const _velScratch = { x: 0, y: 0, z: 0, set(x, y, z) { this.x = x; this.y = y; this.z = z; return this; } };
+function makeScratchVec3() {
+  return {
+    x: 0, y: 0, z: 0,
+    set(x, y, z) { this.x = x; this.y = y; this.z = z; return this; },
+    copy(v) { this.x = v.x; this.y = v.y; this.z = v.z; return this; },
+  };
+}
+const _velScratch = makeScratchVec3();
+const _bombHit = {
+  hit: false, dist: Infinity, point: makeScratchVec3(), normal: makeScratchVec3(), block: -1, face: -1,
+  reset() { this.hit = false; this.dist = Infinity; this.block = -1; this.face = -1; return this; },
+};
 const _throwProxy = { aimYaw: 0, aimPitch: 0, vel: _zeroVel, s3: null, weapon: null };
 const _lobOut = { canLob: false, lobPitch: 0 };
 const _duelOut = { maxDist: 0, anchorHoldOnly: false };
@@ -19,8 +30,20 @@ const _duelOut = { maxDist: 0, anchorHoldOnly: false };
 // Deployables, zero-gravity Angle Shooter, and ground-sliding Curling Bomb
 // cannot be lobbed over solid cover walls.
 const NON_COVER_BOMB_SUBS = Object.freeze(new Set([
-  'beakon', 'inkMine', 'splashWall', 'sprinkler', 'angleShooter', 'curling',
+  'beakon', 'inkMine', 'splashWall', 'sprinkler', 'angleShooter', 'curling', 'pointSensor',
 ]));
+
+// Per-sub S3 flight specs grounded in kit-subs.mjs (horizontal drag) and all-subs.mjs (3-axis drag).
+const S3_COVER_SUB_SPECS = Object.freeze({
+  bomb: Object.freeze({ speed: 67.2, gravity: 57.6, airResist: 0.05866, dragY: false }),
+  splatBomb: Object.freeze({ speed: 67.2, gravity: 57.6, airResist: 0.05866, dragY: false }),
+  suction: Object.freeze({ speed: 67.2, gravity: 57.6, airResist: 0.05866, dragY: false }),
+  autobomb: Object.freeze({ speed: 67.2, gravity: 57.6, airResist: 0.05866, dragY: false }),
+  burst: Object.freeze({ speed: 67.2, gravity: 57.6, airResist: 0.05866, dragY: true }),
+  fizzy: Object.freeze({ speed: 81.6, gravity: 57.6, airResist: 0.05866, dragY: true }),
+  torpedo: Object.freeze({ speed: 84.0, gravity: 57.6, airResist: 0.05866, dragY: true }),
+  toxicMist: Object.freeze({ speed: 67.2, gravity: 57.6, airResist: 0.05866, dragY: true }),
+});
 
 const SUB_DEFAULT_COSTS = Object.freeze({
   bomb: 70,
@@ -93,7 +116,10 @@ function isSegmentClear(G, a, b) {
 function isBombSegmentClear(G, a, b) {
   const phys = G?.physics;
   if (!phys) return true;
-  if (typeof phys.segment === 'function') return !phys.segment(a, b, undefined, false)?.hit;
+  if (typeof phys.segment === 'function') {
+    _bombHit.reset();
+    return !phys.segment(a, b, _bombHit, false)?.hit;
+  }
   if (typeof phys.los === 'function') return phys.los(a, b) === true;
   return true;
 }
@@ -713,6 +739,7 @@ function validateCoverBombArc(G, actor, yaw, pitch, targetX, targetY, targetZ) {
   let vz = 0;
   let g = 25;
   let airResist = 0;
+  let dragY = false;
 
   if (typeof G.projectiles?.throwVelocity === 'function') {
     _throwProxy.aimYaw = yaw;
@@ -720,20 +747,23 @@ function validateCoverBombArc(G, actor, yaw, pitch, targetX, targetY, targetZ) {
     _throwProxy.vel = actor.vel || _zeroVel;
     _throwProxy.s3 = actor.s3 || null;
     _throwProxy.weapon = actor.weapon || null;
-    const subThrowScale = Number.isFinite(actor.s3?.modifiers?.subThrowScale) ? actor.s3.modifiers.subThrowScale : 1;
+    const subId = actor.weapon?.sub || 'bomb';
+    const s3Spec = S3_COVER_SUB_SPECS[subId] || S3_COVER_SUB_SPECS.bomb;
+    const subPower = Number.isFinite(actor.s3?.modifiers?.subPower) ? actor.s3.modifiers.subPower : 1;
     const throwSpeed = Number.isFinite(G.projectiles.s3PreviewSubSpeed)
       ? G.projectiles.s3PreviewSubSpeed
-      : (actor.s3 ? 67.2 * subThrowScale : 13.5);
+      : (actor.s3 ? s3Spec.speed * subPower : 13.5);
     const outV = G.projectiles.throwVelocity(_throwProxy, throwSpeed, _velScratch) || _velScratch;
     const initSpeed = Math.hypot(outV.x, outV.y, outV.z);
     const isS3Flight = Boolean(actor.s3) || initSpeed > 25;
     if (isS3Flight) {
-      // Match kitBombStep() / predictKitSub() per-60Hz-frame horizontal air drag and S3 flight gravity.
+      // Match kitBombStep() (horizontal drag) / all-subs.mjs advanceInitialSubFlight() (3-axis drag) + S3 gravity.
       vx = outV.x;
       vy = outV.y;
       vz = outV.z;
-      g = Number.isFinite(G.projectiles.bombGravity) ? G.projectiles.bombGravity : S3_BOMB_GRAVITY;
-      airResist = S3_BOMB_FLY_AIR_RESIST;
+      g = Number.isFinite(G.projectiles.bombGravity) ? G.projectiles.bombGravity : s3Spec.gravity;
+      airResist = s3Spec.airResist;
+      dragY = s3Spec.dragY;
     } else {
       const dragKeep = 0.90;
       vx = outV.x * dragKeep;
@@ -765,11 +795,13 @@ function validateCoverBombArc(G, actor, yaw, pitch, targetX, targetY, targetZ) {
     for (let f = 1; f <= 180; f++) {
       vx *= keep;
       vz *= keep;
+      if (dragY) vy *= keep;
       vy -= g * COVER_BOMB_STEP_DT;
       const nx = px + vx * COVER_BOMB_STEP_DT;
       const ny = py + vy * COVER_BOMB_STEP_DT;
       const nz = pz + vz * COVER_BOMB_STEP_DT;
-      if (vy < 0 && ny <= landingCenterY) {
+      if (vy < 0 && py < landingCenterY) return false;
+      if (vy < 0 && py >= landingCenterY && ny <= landingCenterY) {
         const denom = py - ny;
         const frac = denom > 1e-6 ? clamp((py - landingCenterY) / denom, 0, 1) : 1;
         const lx = px + (nx - px) * frac;
