@@ -325,7 +325,7 @@ function validateAndExtractAbbaCpu(abbaCpu, { baseReceipt, candReceipt, baseRaw 
       }
       for (const m of legMatches) {
         const ticks = Number(m?.ticksRun);
-        const cpu = Number(m?.cpuAuxMsPerTick);
+        const cpu = m?.cpuAuxMsPerTick;
         if (!(ticks > 0) || !Number.isFinite(cpu)) { rawOk = false; break; }
         weighted[side].w += cpu * ticks;
         weighted[side].t += ticks;
