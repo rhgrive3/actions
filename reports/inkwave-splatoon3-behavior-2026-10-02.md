@@ -7979,3 +7979,20 @@ AI/ルールへの差分: 到達できる経路が旧6,000探索上限で14件�
   - ロジック単独測定: 単体回帰テスト（`patches/splatoon3/tests/ranked-*.test.mjs`）・`npm run check:patches`・`npm run audit:migration`・ヘッドレス評価および ABBA CPU 計測を実施。
   - ブラウザ実動作: 未確認（CI のヘッドレスブラウザ確認および実ブラウザ 60fps 動作確認が必要）。
   - 本家実機比較: 未確認（壁離脱入力・形態維持条件およびマニューバー射撃窓・段差ジャンプの実機計測は未実施）。
+### 2026-12-09 — 遮蔽・射撃・退避 Bot 検証・最適化・水没/塗り/CPU回帰改善 (#2094 フォローアップ)
+
+- **本家の根拠**: INKWAVE 独自の Bot 意思決定および計測・最適化であり、本家 Splatoon 3 実機と同一挙動とは主張しない。
+- **INKWAVEの実装箇所**:
+  - `patches/splatoon3/bot-cover-combat-adapter.mjs`: `botApplyTurfCombatPaint` 呼び出し前後で `_combatPaintIntent` を記録し、`bot-turf-paint.mjs` 無改変のまま塗り意図の過度な射撃抑制を回避。
+  - `patches/splatoon3/runtime/bot-cover-combat.mjs`: `botCoverTailFireGuard` の L4 早期リターン（`!it.fire` 時のレイキャスト省略）、`fight` モード限定の塗り保護、ガチマッチ `paint`/`collect`/`carry` 時の近壁ガード距離緩和（`1.35m`）、スピナー連射ヒステリシス（`0.25s`）、R-PEN/5H 装填弾リリースエッジ保護・ストリンガー曲射/チャージ保護・バレル/スクイックリン/竹筒（`isChargeWeapon`）対応、ワイパー・非連続シェルター（`sourceActor !== 'WeaponShelterCompact'` かつ `canopy.open`/`preparing`）・ローラー/フデ保護、`botCoverResetState` による遷移時ステート初期化、部分チャージ/タイムアウト時のイカキャンセル（`it.squid = true`）、`defend` 床塗り・`throw` 例外・曲射可能なチャージブキの壁保持上限（`0.45s`）を追加。
+  - `patches/splatoon3/runtime/bot-cover-perception.mjs`: ヤグラ乗車中（`resolveTowerRider`）時の `towerPoleBlock` 透過リキャスト（`segmentBypassTowerPole`、ステップ超過時はフェイルクローズ）およびマニューバー次射撃ハンド（`wr.hand ^ 1`）判定を `updatePerceptionSnapshot`・`checkLiveMuzzleWallClip` に追加し、背後のステージ壁は遮蔽として維持。
+  - `patches/splatoon3/runtime/bot-cover-peek.mjs` & `patches/splatoon3/runtime/bot-cover-terrain.mjs`: A* 到達性検証（`Math.abs(nn.y - cy) <= 0.8` 含む）付き Lazy Top-3 退避先選定と 8方向水場フィルタ、`scoreCoverSpot` の水場・水際ハードリジェクトおよび `brain._wet` レシーバ保持（中間点 `my` 適用）、低段差ジャンプ・壁滑り時の水場チェック、狭い高台での内側脱出・段差アンカー解除（`1.50s`）、および `_terrainLedgeClamped` によるアンチジッター分離・`PEEK_OUT`/`HIDE` 時の高台段差アンスタック抑止・`HIDE ↔ PEEK_OUT` 遷移時のアンチジッターバイパスを追加。
+  - `patches/splatoon3/runtime/bot-cover-ballistics.mjs`: ダメージ/ジャンプ時のアンチジッター即時反転許可、`computeRankedDuelMaxDist` における `anchorHoldOnly` の `defend` 専用化。
+  - `patches/splatoon3/runtime/ranked/bots.mjs`: `pathExhausted` 再探索の `brain.repath <= 0` ゲート化、`_rankedAction` 記録、`retreating` 乗っ取り撤去、`steerRanked` 遷移時の `botCoverResetState` 呼出および `_rankedFloorPaint` フラグ連携を追加。
+- **再現操作**:
+  - `node --experimental-vm-modules --test patches/splatoon3/tests/bot-cover-*.test.mjs patches/splatoon3/tests/bot-ai-anti-cheat.test.mjs patches/splatoon3/tests/ranked-bots*.test.mjs`（231/231 合格）および `npm run check:patches`（OK）を実行し、パッチ境界制約（`inkwave-public/`・`bot-turf-paint*`・`patches/splatoon3/adapter.mjs` 改変 0 バイト）を確認する。
+- **プレイへの影響**:
+  - `d0b769f` 時点での静穏単一ワーカー ABBA CPU 計測では、統合4ルール実行で Tower 平均 `16.93 -> 8.20 ms/tick`（-51.59%）・全体 `10.09 -> 7.96 ms/tick`（-21.09%）、分割実行で Tower `14.18 -> 7.78 ms/tick`（-45.15%）・Zones `8.83 -> 9.16 ms/tick`（+3.73%）・Rainmaker/Clams `4.59 -> 5.22 ms/tick`（+13.74%）・4ルール単純平均 `8.05 -> 6.85 ms/tick`（-14.95%）を記録。
+  - `d0b769f` 時点の unseen holdout（`holdout-20261209-pr2094-final`、90s 4v4、`main` Tower のタイムアウトにより `34/40` 試合・K=17/20 ペア完了）で K/D `0.9215 -> 0.9444`（+2.49%, 95% CI `[+0.0041, +0.0431]`、有意）、塗り `731.98 -> 748.67`（+2.28%）、水没 `2.00 -> 1.06`（-47.06%, 95% CI `[-2.0, +0.0588]`, inconclusive）、壁撃ち率 `0.0616 -> 0.0585`（-5.09%, 95% CI `[-0.0116, +0.0044]`, inconclusive）、盲目視界リーク `0` を達成（その後 R10–R55 のエッジケース修正を追加）。
+- **確認状態**:
+  - 単体・回帰テスト 231/231 合格、`npm run check:patches` 合格、静穏単一ワーカー ABBA CPU および unseen holdout 対照対戦ベンチマーク（`d0b769f` 時点）完了（ブラウザ実対戦は未確認）。

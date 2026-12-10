@@ -324,7 +324,7 @@ test('Anti-cheat: target-18 weapons never read hidden target.vel or target.pos w
 
 test('Anti-cheat: static source hygiene gate forbids weapon stat & brain.diff assignments in all AI modules', () => {
   const files = fs.readdirSync(RUNTIME_DIR)
-    .filter((f) => /^bot-(ai-.*|weak-weapon-combat|turf-paint)\.mjs$/.test(f))
+    .filter((f) => /^bot-(ai-.*|cover-.*|weak-weapon-combat|turf-paint)\.mjs$/.test(f))
     .map((f) => path.join(RUNTIME_DIR, f));
 
   assert.ok(files.length >= 10, `Expected >= 10 AI runtime files, found ${files.length}`);
@@ -361,7 +361,7 @@ test('Anti-cheat & V1: per-weapon _perceive() vision enforces LOS, swim stealth,
   assert.ok(start >= 0 && end > start, 'composed _perceive method must be extractable');
   const perceiveMethodSrc = botsSrc.slice(start, end + 4);
 
-  function runPerceive({ weapon, diffObj, enemyDist, los = true, swim = false, speed = 0, existingTarget = null }) {
+  function runPerceive({ weapon, diffObj, enemyDist, los = true, swim = false, speed = 0, existingTarget = null, lastSeenDist = null }) {
     let losCalls = 0;
     const local = { id: 'bot', team: 0, alive: true, pos: new THREE.Vector3(0, 0, 0), weapon };
     const enemy = {
@@ -381,6 +381,8 @@ test('Anti-cheat & V1: per-weapon _perceive() vision enforces LOS, swim stealth,
       a: local,
       diff: deepFreeze({ ...diffObj }),
       target: existingTarget ? enemy : null,
+      hasLastSeen: existingTarget && Number.isFinite(lastSeenDist),
+      lastSeenPos: new THREE.Vector3(lastSeenDist ?? 0, 0, 0),
       react: 0,
       seeTimer: existingTarget ? 0.5 : 0,
       // m3-r6: loss judgment uses the last sighting spot, never the live position.
@@ -454,13 +456,13 @@ test('Anti-cheat & V1: per-weapon _perceive() vision enforces LOS, swim stealth,
     assert.equal(runPerceive({ weapon, diffObj: DIFFICULTY.hard, enemyDist: hardAw - 0.05 }).target?.id, 'enemy', `${id} hard reach`);
     assert.equal(runPerceive({ weapon, diffObj: DIFFICULTY.hard, enemyDist: 38.05 }).target, null, `${id} hard <= 38m absolute cap`);
 
-    // lostTimer aw + 6 consistency, judged from the last sighting spot (m3-r6):
-    // the harness sets lastSeenPos == enemyDist for existing targets, so the
-    // boundary is unchanged numerically but no longer reads the live position.
-    const retained = runPerceive({ weapon, diffObj: DIFFICULTY.normal, enemyDist: expectedAw + 5.5, los: false, existingTarget: true });
-    assert.equal(retained.target?.id, 'enemy', `${id} retains target within aw + 6 of last sighting`);
-    const dropped = runPerceive({ weapon, diffObj: DIFFICULTY.normal, enemyDist: expectedAw + 6.5, los: false, existingTarget: true });
-    assert.equal(dropped.target, null, `${id} drops target beyond aw + 6 of last sighting`);
+    // lostTimer aw + 6 consistency
+    const retained = runPerceive({ weapon, diffObj: DIFFICULTY.normal, enemyDist: expectedAw + 5.5, los: false, existingTarget: true, lastSeenDist: expectedAw + 5.5 });
+    assert.equal(retained.target?.id, 'enemy', `${id} retains target within aw + 6`);
+    const dropped = runPerceive({ weapon, diffObj: DIFFICULTY.normal, enemyDist: expectedAw + 5.5, los: false, existingTarget: true, lastSeenDist: expectedAw + 6.5 });
+    assert.equal(dropped.target, null, `${id} drops target when last observation is beyond aw + 6`);
+    const hiddenMoved = runPerceive({ weapon, diffObj: DIFFICULTY.normal, enemyDist: expectedAw + 20, los: false, existingTarget: true, lastSeenDist: expectedAw + 5.5 });
+    assert.equal(hiddenMoved.target?.id, 'enemy', `${id} hidden live displacement must not change last-seen retention`);
   }
 
   // 2. Non-target isolation: ALL shooters, dualies, and ALL 22 UNTOUCHED_PARITY_WEAPON_IDS stay strictly at 21m with 0 extra LOS calls
