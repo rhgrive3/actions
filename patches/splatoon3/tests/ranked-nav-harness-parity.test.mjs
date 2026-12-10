@@ -256,3 +256,22 @@ test('composed production src/game/match.js keeps coincident soft-push adapter a
   assert.doesNotMatch(composedMatch, /core\/trace/, 'composed match.js has no core/trace hook');
   assert.doesNotMatch(harnessSrc, /core\/trace/, 'harness has no core/trace hook');
 });
+
+test('ext10 4869992786: ranked-nav workers ignore inherited fixture source overrides', async () => {
+  const harnessPath = path.join(REPO_ROOT, 'scripts', 'benchmarks', 'ranked-nav-tactics-harness.mjs');
+  const harnessSrc = fs.readFileSync(harnessPath, 'utf8');
+  assert.ok(harnessSrc.includes('delete env.INKWAVE_UPSTREAM_SOURCE'), 'harness must delete INKWAVE_UPSTREAM_SOURCE for workers');
+  assert.ok(/env:\s*sanitizedWorkerEnv\(\)/.test(harnessSrc), 'workers must receive sanitizedWorkerEnv()');
+
+  const { sanitizedWorkerEnv } = await import('../../../scripts/benchmarks/ranked-nav-tactics-harness.mjs');
+  const prev = process.env.INKWAVE_UPSTREAM_SOURCE;
+  process.env.INKWAVE_UPSTREAM_SOURCE = '/tmp/elsewhere-checkout';
+  try {
+    const env = sanitizedWorkerEnv();
+    assert.equal(env.INKWAVE_UPSTREAM_SOURCE, undefined, 'inherited upstream override must not reach workers');
+    assert.equal(env.PATH, process.env.PATH, 'unrelated vars preserved');
+  } finally {
+    if (prev === undefined) delete process.env.INKWAVE_UPSTREAM_SOURCE;
+    else process.env.INKWAVE_UPSTREAM_SOURCE = prev;
+  }
+});

@@ -22,6 +22,19 @@ const ALL_STAGES = ['tidewater', 'kelpline', 'halyard', 'cargo', 'scorch'];
 const ALL_RANKED_MODES = ['zones', 'tower', 'rainmaker', 'clams'];
 const CORRIDOR_BANDS = 5;
 
+// Workers load native gameplay files via source-fixture, which honors
+// INKWAVE_UPSTREAM_SOURCE. An inherited override would redirect imports
+// away from the --repo checkout while the receipt records --repo's Git
+// identity. Strip fixture overrides (mirror bot-validation-harness).
+export function sanitizedWorkerEnv() {
+  const env = { ...process.env };
+  delete env.INKWAVE_BUILT_SITE;
+  delete env.INKWAVE_BUILT_ROOT;
+  delete env.INKWAVE_UPSTREAM_SOURCE;
+  delete env.INKWAVE_DISABLE_FIXTURE_CACHES;
+  return env;
+}
+
 function ensureWebCrypto() {
   if (!globalThis.crypto && webcrypto) {
     Object.defineProperty(globalThis, 'crypto', { value: webcrypto, configurable: true });
@@ -1038,6 +1051,7 @@ async function main() {
     const w = new Worker(__filename, {
       workerData: { repo: opts.repo, tasks: bucket },
       execArgv: ['--experimental-vm-modules'],
+      env: sanitizedWorkerEnv(),
     });
     w.on('message', r => results.push(r));
     w.on('error', reject);
