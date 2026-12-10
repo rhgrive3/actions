@@ -34,6 +34,17 @@ const PALETTES = {
   },
 };
 
+function obstacleLook(stage, obstacle, palette) {
+  if (obstacle.paint === false) return { color: palette.edge, pattern: PATTERN.metalpanel };
+  if (/cargo|stack/.test(obstacle.id)) return { color: palette.accent, pattern: PATTERN.container };
+  // The two market washstands are glazed brick. Keeping their masonry on
+  // the original terrain mesh lets ink cover the broad, climbable faces.
+  if (stage.id === 'tidewater' && /^(A|B)_mid_screen$/.test(obstacle.id)) {
+    return { color: '#bb8064', pattern: PATTERN.brick };
+  }
+  return { color: palette.cover, pattern: PATTERN.render };
+}
+
 function floorStyle(stage, floor) {
   const p = PALETTES[stage.id];
   if (floor.material === 'grate') return { color: p.grate, pattern: PATTERN.grate, grate: true };
@@ -135,8 +146,7 @@ export function createMap3Layout(stageOrId) {
   single.push(...obstacles.map(o => B(o.rect[0], o.rect[1], o.y0, o.y1, o.rect[2], o.rect[3], {
     tag: o.id, paint: o.paint !== false,
     bevel: stage.id === 'kelpline' ? .16 : /sea_lip/.test(o.id) ? .08 : /spawn/.test(o.id) ? .12 : .22,
-    color: o.paint === false ? p.edge : /cargo|stack/.test(o.id) ? p.accent : p.cover,
-    pattern: o.paint === false ? PATTERN.metalpanel : /cargo|stack/.test(o.id) ? PATTERN.container : PATTERN.render,
+    ...obstacleLook(stage, o, p),
   })));
   single.push(...architecture.floors.map(f => B(f.rect[0], f.rect[1], f.bottom, f.y, f.rect[2], f.rect[3], {
     ...floorStyle(stage, f), tag: f.id, bevel: 0,

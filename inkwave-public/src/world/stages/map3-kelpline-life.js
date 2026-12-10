@@ -236,6 +236,41 @@ function workingQuay(b, leaf, sign) {
   });
 }
 
+// Shallow equipment cassettes use the same actual face frame as the rail and
+// paintable wall. Small cast shadows come from the rim and individual blades;
+// the rest of the playable face is deliberately not covered with a decal.
+function airIntake(b, at, yaw, x, y, w, h) {
+  const box = (color, xx, yy, width, height, depth) =>
+    b.box('metal', color, ...at(xx, yy, depth), width, height, .008, yaw);
+  box('#839a94', x, y, w, h, .007);
+  box('#33494c', x, y - .012, w - .10, h - .10, .015);
+  // Broken blades and the dark centre mullion read as a two-bay sea-air
+  // intake; the deep horizontal shadows remain legible from the lower plaza.
+  for (let k = 0; k < 4; k++) {
+    const yy = y - h * .32 + h * .20 * k, span = (w - .25) / 2;
+    for (const side of [-1, 1]) box(k === 3 ? '#abc0ac' : '#82978c',
+      x + side * (span / 2 + .035), yy, span, .052, .026);
+  }
+}
+
+// A pressed-rubber quay fender with clipped corners. Even head-on its edge
+// taper and worn ribs describe the load path, instead of a painted black bar.
+// The face-normal extent never exceeds the 35 mm structural-skin allowance.
+function rubberFender(b, at, yaw, x, y) {
+  const shape = new THREE.Shape(), w = .50, h = 1.51;
+  shape.moveTo(-w/2 + .09, -h/2); shape.lineTo(w/2 - .09, -h/2);
+  shape.lineTo(w/2, -h/2 + .14); shape.lineTo(w/2, h/2 - .14);
+  shape.lineTo(w/2 - .09, h/2); shape.lineTo(-w/2 + .09, h/2);
+  shape.lineTo(-w/2, h/2 - .14); shape.lineTo(-w/2, -h/2 + .14); shape.closePath();
+  const shoe = new THREE.ShapeGeometry(shape);
+  try {
+    b.add('metal', shoe, '#9b9988', at(x, y, .010), [1.22, 1.12, 1], [0, yaw, 0]);
+    b.add('rubber', shoe, '#32484b', at(x, y, .018), [1, 1, 1], [0, yaw, 0]);
+  } finally { shoe.dispose(); }
+  for (const dy of [-.42, -.14, .14, .42]) b.box('rubber', '#657374',
+    ...at(x, y + dy, .026), .41, .084, .011, yaw);
+}
+
 // The island is a transfer station, not an anonymous blue puck. Its bands
 // sit on the four cardinal faces of the real OCT, not on the ramp openings.
 function transferIsland(b, layout) {
@@ -253,6 +288,28 @@ function transferIsland(b, layout) {
       // Keep the middle of each face mostly open for ink. A small route plate
       // right below the rim is consistently visible from both low plazas.
       b.decal('terminal', on(0, cap - 0.57, 0.022), Math.min(1.46, half), 0.52, [0, yaw, 0]);
+      // The boarding-facing ends take two impact shoes. The cross-terminal
+      // faces instead house the tide circulation plant. Grey-green housings,
+      // worn rubber and one warm gauge panel read differently at player scale.
+      if (face % 2 === 0) {
+        for (const dir of [-1, 1]) rubberFender(b, on, yaw, dir * (half - .68), 1.32);
+        b.box('metal', '#bd9e65', ...on(0, 2.22, .011), .45, 1.67, .012, yaw);
+        for (let k = 0; k < 6; k++) {
+          const width = k % 2 ? .17 : .31;
+          b.box('metal', '#334e54', ...on((width - .35) / 2, 1.57 + k * .255, .024),
+            width, .062, .010, yaw);
+        }
+      } else {
+        airIntake(b, on, yaw, -.59, 2.17, 2.23, .78);
+        // Corrosion-resistant access panel: outline and latch only. The
+        // centre is the real wall, so fresh ink can cross it unobscured.
+        const x = 1.22, y = 1.80;
+        for (const dir of [-1, 1]) {
+          b.box('metal', '#697e7d', ...on(x + dir * .48, y, .012), .055, 1.27, .012, yaw);
+          b.box('metal', '#697e7d', ...on(x, y + dir * .62, .012), .97, .052, .012, yaw);
+        }
+        b.box('metal', '#cb9e62', ...on(x + .28, y, .024), .12, .18, .010, yaw);
+      }
     }
   });
 }
@@ -345,6 +402,53 @@ function concourseJoinery(b, layout) {
   }
 }
 
+// The passenger deck shades the service passage. Closed access plates and
+// low fixtures live on its actual walls/soffit, not in the play volume.
+function lowerPlantRoom(b, layout) {
+  for (const wall of layout.map3Architecture.walls) {
+    if (!/terminal_ground_wall_(front|rear)$/.test(wall.id)) continue;
+    const sign = wall.id.startsWith('A_') ? 1 : -1;
+    const f = face(wall, sign > 0 ? 3 : 1), { at, yaw } = f;
+    b.scope(wall.id, 'architecture-skin', () => {
+      if (wall.id.endsWith('_rear')) {
+        airIntake(b, at, yaw, .06, 1.46, 1.86, .64);
+        // Exposed coupling leads; small bands anchor the pair to the same
+        // cabinet rather than implying a conduit through the open doorway.
+        for (const dy of [-.09, .09]) b.box('metal', '#a27a5f',
+          ...at(1.57, .62 + dy, .012), 2.24, .068, .017, yaw);
+        for (const x of [.68, 1.71, 2.49]) b.box('metal', '#687e7a',
+          ...at(x, .62, .025), .076, .31, .010, yaw);
+      } else {
+        // Watertight inspection hatch: raised weld perimeter, dog levers
+        // and a narrow observation slit. No false opening or unpaintable door.
+        const x = -.28, y = 1.22, w = 1.22, h = 1.51;
+        for (const d of [-1, 1]) {
+          b.box('metal', '#628181', ...at(x + d*w/2, y, .012), .058, h, .013, yaw);
+          b.box('metal', '#628181', ...at(x, y + d*h/2, .012), w, .058, .013, yaw);
+          b.box('metal', '#a78361', ...at(x + .47, y + d*.31, .022), .20, .058, .012, yaw);
+        }
+        b.box('metal', '#495e63', ...at(x, y+.40, .010), .65, .15, .016, yaw);
+        b.box('metal', '#9eafa3', ...at(x, y+.43, .023), .52, .039, .009, yaw);
+      }
+    });
+  }
+  for (const deck of layout.map3.floors.filter(f => /_boarding_main$/.test(f.id))) {
+    const sign = deck.id.startsWith('A_') ? 1 : -1;
+    b.scope(deck.id, 'floor-skin', () => {
+      // Parallel marine strip lamps pick out the central exit as well as the
+      // darker interior bay. Reuse the existing glow bucket without adding
+      // point lights or any per-frame work.
+      for (const [x,z] of [[6.8,-12.1], [6.8,-20.2], [-5.8,-12.1], [-5.8,-20.2]]) {
+        const wx = sign*x, wz = sign*z, y = deck.bottom;
+        b.box('metal', '#43575b', wx, y-.010, wz, 2.54, .012, .33);
+        b.box('glow', '#e7d7ab', wx, y-.023, wz, 2.24, .008, .14);
+        for (const dx of [-.94,0,.94]) b.box('metal', '#526c6c',
+          wx+dx, y-.031, wz, .050, .006, .21);
+      }
+    });
+  }
+}
+
 /** Static, non-colliding detail pass; the root builder owns all merged assets. */
 export function dressKelplineLife(b, layout) {
   if (layout?.map3?.id !== 'kelpline') return;
@@ -354,6 +458,7 @@ export function dressKelplineLife(b, layout) {
     (layout.map3Obstacles || layout.map3.obstacles).forEach(o => coverDetails(b, o));
     transferIsland(b, layout);
     concourseJoinery(b, layout);
+    lowerPlantRoom(b, layout);
     for (const sign of [-1, 1]) {
       freightGantry(b, sign);
       harborShuttle(b, sign);

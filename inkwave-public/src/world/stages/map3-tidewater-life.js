@@ -23,14 +23,34 @@ function coverShop(b, o) {
   b.scope(o.id, 'obstacle-skin', () => {
     for (const side of [0, 2]) {
       const f = face(o, side), y = f.height * 0.65;
-      // Four merchandise silhouettes sit on the existing opaque service window,
-      // clear of its mullions. Only 0.032 WU of relief; no false shelf collision.
-      for (const [i, t] of [-0.32, -0.12, 0.12, 0.32].entries()) {
-        const xx = f.width * t, h = (tile === 'drinks' ? 0.28 : 0.20) + (i % 2) * 0.055;
-        const col = tile === 'drinks' ? ['#b78c55', '#d7ceaf', '#a2aa7c', '#bc8660'][i]
-          : ['#d8b16c', '#bd795b', '#e0c99a', '#98a173'][i];
-        b.box('wood', col, ...f.at(xx, y - 0.11 + h / 2, 0.027), 0.14, h, 0.008, f.yaw);
-        if (tile === 'drinks') b.box('metal', b.palette.stone, ...f.at(xx, y - 0.09 + h, 0.027), 0.09, 0.045, 0.009, f.yaw);
+      // Dress the pre-existing opaque shop window, not the inkable stucco.
+      // Each trade has its own wares at player eye height: fish with forked
+      // tails on ice, scored loaves in baskets, or narrow-necked glass bottles.
+      const height = Math.min(.8, f.height * .25), width = f.width - .65;
+      for (let i = 0; i < 3; i++) {
+        const x = (i - 1) * width * .30, shelf = y - height * .33;
+        const stock = (col, points, d = .028) =>
+          wallMotif(b, f, 'canopy', col, points.map(([xx, yy]) => [x + xx, shelf + yy]), d);
+        const slat = (col, xx, yy, w, h) =>
+          b.box('wood', col, ...f.at(x + xx, shelf + yy, .031), w, h, .004, f.yaw);
+        if (tile === 'market') {
+          // Tail, dark back and silvery belly share a horizontal silhouette.
+          stock('#829d96', [[-.31,.25],[-.17,.18],[-.06,.28],[.13,.29],[.27,.21],[.33,.17],[.19,.10],[-.07,.11],[-.17,.16],[-.31,.06]]);
+          stock('#e4dabb', [[-.16,.16],[.29,.17],[.15,.10],[-.05,.10]], .030);
+          slat('#354e4a',.17,.21,.035,.036);
+          slat('#cabfa3',0,.055,.66,.065);
+        } else if (tile === 'bakery') {
+          stock('#e2b871', [[-.3,.09],[-.28,.20],[-.20,.29],[-.02,.34],[.17,.30],[.27,.23],[.30,.09]]);
+          for (const k of [-1,0,1]) stock('#a56e43', [[k*.13-.045,.27],[k*.13-.018,.28],[k*.13+.035,.19],[k*.13+.008,.18]], .030);
+          slat('#ac7d50',0,.075,.66,.075);
+        } else {
+          for (const [j, tone] of ['#89b69e','#d99e5b'].entries()) {
+            const u = (j - .5) * .28, hh = height * (.60 - j * .09);
+            stock(tone, [[u-.09,0],[u-.09,hh*.62],[u-.04,hh*.78],[u-.04,hh],[u+.04,hh],[u+.04,hh*.78],[u+.09,hh*.62],[u+.09,0]]);
+            slat('#efe4c8',u,hh*.4,.16,hh*.2);
+            slat('#d0a75d',u,hh,.10,.045);
+          }
+        }
       }
       // A small menu on the lower corner leaves the central paintable wall open.
       const menuX = -f.width * 0.27, menuY = f.height * 0.29;
@@ -53,6 +73,110 @@ function coverShop(b, o) {
     for (const dx of [-0.84, 0.84]) {
       b.box('wood', '#dec18d', x + dx, y, z - s * 0.004, 0.16, 0.10, 0.008);
       b.box('metal', '#f0e5cb', x + dx, y - 0.095, z - s * 0.004, 0.24, 0.025, 0.008);
+    }
+  });
+}
+
+// Flush faces for shaped loads, ironwork and terracotta joinery. The motifs
+// have no back/side triangles and are prebatched with the normal art material.
+// Ear clipping handles contours such as forked tails and springline arches.
+function wallMotif(b, f, mat, color, points, proud) {
+  const shape = points.map(([x, y]) => new THREE.Vector2(x, y));
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(points.flatMap(([x, y]) => f.at(x, y, proud)), 3));
+  geo.setIndex(THREE.ShapeUtils.triangulateShape(shape, []).flat());
+  geo.computeVertexNormals();
+  b.add(mat, geo, color); geo.dispose();
+}
+
+function publicFountain(b, o) {
+  // The central planting beds sit on the two original brick screen volumes.
+  // Build only the small closed water fittings, low ceramic tile courses and
+  // corner guards. The brick field between them remains paintable and legible.
+  const inward = o.id.startsWith('A_') ? 1 : 3;
+  b.scope(o.id, 'obstacle-skin', () => {
+    for (let side = 0; side < 4; side++) {
+      const f = face(o, side), left = -.5*f.width+.19, right = -left;
+      const plate = (col, x, y, w, h, depth=.026) =>
+        b.box('metal', col, ...f.at(x,y,depth),w,h,.004,f.yaw);
+      // Individually glazed tiles, paired tone variation and broken joints,
+      // instead of a long flat band. Keep the contemporary warm brick above.
+      const count = Math.max(2,Math.round((right-left)/.46)), span = (right-left)/count;
+      for (let row=0;row<2;row++) {
+        for (let k=0;k<=count;k++) {
+          const x0 = Math.max(left,left + (k-row*.5)*span);
+          const x1 = Math.min(right,left + (k+1-row*.5)*span);
+          if (x1-x0>.04) plate(['#447e79','#548d82','#63978a'][(k + row*2) % 3],(x0+x1)/2,.24+row*.155,x1-x0-.014,.143);
+        }
+      }
+      plate('#e6ca8c', 0,.508,right-left,.043);
+      if (side !== inward) continue;
+      // A single offset brass fill valve with wall straps and a slotted drain.
+      // Existing center crest/brick stays open; no phantom/walkable spout.
+      const x = -.31*f.width, y=.98;
+      const disc = (color, r, proud) => wallMotif(b, f,'canopy', color,
+        Array.from({length:16},(_,j)=>[x+r*Math.cos(j*Math.PI/8),y+r*Math.sin(j*Math.PI/8)]), proud);
+      plate('#48685e', x,.73,.13,.43);
+      disc('#415951',.222,.027); disc('#c39558',.175,.029); disc('#52695c',.115,.0305);
+      plate('#ddbc78',x,y,.25,.046,.032);
+      plate('#ddbc78',x,y,.046,.25,.032);
+      plate('#3d5651',x,.41,.54,.115,.030);
+      for (let i=-2;i<=2;i++) plate('#b4b7a2',x+i*.09,.41,.022,.088,.0325);
+    }
+  });
+}
+
+function arcadeClerestory(b, o) {
+  // Glazed, arched upper ventilators read as a real arcade from the approach.
+  // They are opaque, short clerestories, not imitation person-sized openings.
+  // Place them above the human-scale service panels on the existing wall and
+  // leave its climbable broad middle unmasked.
+  const s=o.id.startsWith('A_')?1:-1;
+  // Both architecture families run along Z with the arcade opening to X.
+  const side = s>0 ? 1 : 3;
+  const f=face(o,side), h=o.y1-o.y0, hw=.60, rise=.49, spring=h-1.16;
+  const usable = f.width*.53, count=Math.max(2,Math.min(4,Math.floor(usable/1.47)));
+  b.scope(o.id,'architecture-skin',()=>{
+    for (let i=0;i<count;i++) {
+      const cx=(i-(count-1)*.5)*1.53;
+      // Brick arch with a shaped transom, mullions and a central keystone.
+      const arch=(w,r,bottom)=>[
+        [cx-w,bottom],[cx+w,bottom],...Array.from({length:11},(_,j)=>{
+          const a=j*Math.PI/10; return [cx+w*Math.cos(a),spring+r*Math.sin(a)];
+        }),
+      ];
+      wallMotif(b,f,'canopy','#a97152',arch(hw+.10,rise+.09,spring-.23),.022);
+      wallMotif(b,f,'canopy','#385b59',arch(hw,rise,spring-.15),.0255);
+      wallMotif(b,f,'canopy','#75a095',arch(hw-.06,rise-.065,spring-.10),.027);
+      const stick=(col,x,y,w,hh,depth=.031)=>b.box('metal',col,...f.at(x,y,depth),w,hh,.004,f.yaw);
+      for (const k of [-1,0,1]) {
+        const x=cx+k*.23, ht=rise*Math.sqrt(1-((x-cx)/hw)**2)-.06;
+        stick('#496b62',x,spring+(ht-.095)/2,.042,ht+.095);
+      }
+      stick('#d2bb94',cx,spring-.18,hw*2+.24,.075);
+      stick('#d7b98b',cx,spring+rise+.032,.15,.109);
+    }
+  });
+}
+
+function bridgeSoffit(b, floor) {
+  // This is the existing non-inkable opaque deck underside, with enough real
+  // ceiling for flush switchgear. Nothing crosses the void between solids.
+  const [x0,x1,z0,z1]=floor.rect, z=(z0+z1)/2, ceiling=floor.bottom;
+  b.scope(floor.id, 'floor-skin', () => {
+    const a=x0+.65, span=x1-x0-1.3, y=ceiling-.010;
+    // A clipped conduit runs along the gallery, with elbows at each paired
+    // recessed lamp. Deliberately not a point light or emissive bloom effect.
+    const zz = z+.66;
+    b.box('metal','#72817a',a+span*.5,y,zz,span,.013,.083);
+    for(let i=0;i<5;i++) {
+      const x=a+(i+.5)/5*span;
+      b.box('metal','#bfb396',x,ceiling-.019,zz,.073,.014,.14);
+      if(i%2) continue;
+      b.box('metal','#687775',x,y,(z+zz)*.5,.071,.014,zz-z);
+      b.box('metal','#546e6a',x,ceiling-.015,z,1.23,.016,.34);
+      b.box('metal','#ead5a6',x,ceiling-.024,z,1.11,.009,.235);
+      for(const dx of [-.38,0,.38]) b.box('metal','#968873',x+dx,ceiling-.031,z,.036,.006,.238);
     }
   });
 }
@@ -284,7 +408,28 @@ function marketJunctionPrint(b, o) {
   b.scope(o.id, underground ? 'architecture-skin' : 'obstacle-skin', () => {
     const side = s > 0 ? 1 : 3;
     const f = face(o, side), w = Math.min(2.65, f.width - .28), y = f.height - .59;
-    const ink = underground ? '#237e78' : '#b45540', pale = '#f3deaa';
+    if (!underground) {
+      // A shaped ceramic maker's plaque uses the pre-existing sign footprint:
+      // municipal water-drop, hairline inlays and a pair of anchoring rivets.
+      // Keep the original brick visible around its clipped corners.
+      const outline = (ww,hh) => [[-ww+.16,-hh],[ww-.16,-hh],[ww,-hh+.12],
+        [ww,hh-.12],[ww-.16,hh],[-ww+.16,hh],[-ww,hh-.12],[-ww,-hh+.12]];
+      const layer = (col, pts, d) => wallMotif(b,f,'canopy',col,pts.map(([x,v])=>[x,y+v]),d);
+      layer('#c3aa78',outline(w/2,.267),.024);
+      layer('#3e6d69',outline(w/2-.055,.216),.026);
+      for (const dx of [-1,1]) {
+        for (const [j,run] of [.47,.31].entries()) {
+          const xx=dx*(.47+run/2);
+          b.box('metal',j?'#a8bb9d':'#e2cea0',...f.at(xx,y+.045-j*.094,.029),run,.027,.004,f.yaw);
+        }
+        b.box('metal','#d3bb84',...f.at(dx*(w/2-.16),y,.030),.053,.053,.004,f.yaw);
+      }
+      layer('#d4bb83',[[-.12,-.11],[-.16,-.028],[-.13,.045],[0,.181],
+        [.13,.045],[.16,-.028],[.12,-.11],[0,-.15]],.030);
+      layer('#769790',[[-.09,-.055],[-.07,.021],[0,.104],[-.025,.018],[.01,-.057]],.032);
+      return;
+    }
+    const ink = '#237e78', pale = '#f3deaa';
     b.box('metal', ink, ...f.at(0, y, .025), w, .61, .012, f.yaw);
     // Three tidal crests are the waterfront's original wayfinding mark.
     const start = -w*.40, reach = w*.22;
@@ -311,8 +456,14 @@ export function dressTidewaterLife(b, layout) {
     if (/market_screen|civic_screen|arrival_screen/.test(o.id)) coverShop(b, o);
     else if (/mid_screen|spawn_front_screen/.test(o.id)) civicNotices(b, o);
   }
-  for (const o of layout.map3Obstacles || layout.map3.obstacles) if (/_mid_screen$/.test(o.id)) marketJunctionPrint(b, o);
+  for (const o of layout.map3Obstacles || layout.map3.obstacles) if (/_mid_screen$/.test(o.id)) {
+    publicFountain(b,o); marketJunctionPrint(b, o);
+  }
   for (const w of layout.map3Architecture?.walls || []) if (/_bridge_street_wall_front$/.test(w.id)) marketJunctionPrint(b, w);
+  for (const floor of layout.map3Floors || layout.map3.floors)
+    if (/_market_bridge$/.test(floor.id)) bridgeSoffit(b,floor);
+  for (const wall of layout.map3Architecture?.walls || [])
+    if (/_(?:west_terrace_facade|market_arcade_partition)$/.test(wall.id)) arcadeClerestory(b,wall);
   for (const s of [-1,1]) marketBunting(b, s);
   // Doglegs around the water channel connect the end quay to the side quays.
   for (const s of [-1,1]) b.scope(`north-market-pier-${s}`, 'exterior', () => {

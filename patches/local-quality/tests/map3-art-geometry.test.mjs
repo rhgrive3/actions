@@ -110,6 +110,21 @@ test('Tidewater: colour-coded approach materials remain inkable; underpass chevr
   }
 });
 
+test('Tidewater market washstands use real inkable terrain faces, not substitute colliders', () => {
+  const layout = MAP3_LAYOUTS.tidewater, level = new Level(layout, map3ArtColliders(layout));
+  for (const side of ['A', 'B']) {
+    const id = side + '_mid_screen';
+    const source = layout.map3Obstacles.find(o => o.id === id);
+    const definition = layout.single.find(o => o.tag === id);
+    assert.deepEqual(Array.from(definition.min), [source.rect[0], source.y0, source.rect[2]]);
+    assert.deepEqual(Array.from(definition.max), [source.rect[1], source.y1, source.rect[3]]);
+    assert.notEqual(definition.pattern, layout.single.find(o => o.tag === side + '_civic_screen').pattern);
+    const index = level.blocks.findIndex(b => b.tag === id);
+    assert.equal(level.blocks.filter(b => b.tag === id).length, 1);
+    assert.equal(level.faces.filter(f => f.block === index && f.wall && f.paintable).length, 4);
+  }
+});
+
 test('material textures are shared by live stages and are released once after last dispose', () => {
   const scene = new THREE.Scene(), a = createMap3Art(scene, { layout: MAP3_LAYOUTS.tidewater }), b = createMap3Art(scene, { layout: MAP3_LAYOUTS.kelpline });
   const textures = new Map(a.group.children.filter(m => m.material.map).map(m => [m.material.map.name, m.material.map]));

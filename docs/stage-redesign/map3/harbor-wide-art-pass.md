@@ -20,3 +20,11 @@ Existing paint-compatible materials color the traversable surfaces. Flush skins 
 Run the production build and matched-camera stages in Chromium. Run MAP3 geometry, collision/traversal, ranked rules, water-edge, art quality/containment, and minimap regressions. In particular, verify the diagonal ramp's lower page under both mirrored slopes and upper page just outside the rotated slab, and independent ink on the two levels.
 
 This does not establish physical-device frame rates, 4v4 balance or perceptual equivalence to retail Splatoon 3.
+
+## Playfield follow-up
+
+The follow-up changes the area visible from player height, not the outside skyline. The two original Tidewater center screens read as brick-and-glazed-tile washstands. Existing shops show different wares, the arcade has opaque arched upper windows, and the low market lane has fixed light housings. On Kelpline the island's docking faces have fenders and tide scales; the service faces have louvres and inspection covers. The lower deck has fixed protected fixtures. Do not interpret these opaque apertures or lights as openings or traversable ledges.
+
+The large central surfaces keep their original paint ownership. The Tidewater brick is on the existing terrain material so the normal paint shader still covers it. Trim occupies a small portion of the surface; no play-volume geometry, paint face, route, or exterior asset is changed. Verify the panel finish both clean and inked, not just in a distant overview.
+
+The [matched patrol cameras](inside-detail-views.json) are usable with `node scripts/check-map3-liveliness.mjs --views docs/stage-redesign/map3/inside-detail-views.json` against a production build. Keep the same daylight and coordinates for A/B screenshots; use the native actor camera for the view labeled `game`.
