@@ -117,7 +117,8 @@ const _fallbackPt = {x:0,y:0,z:0,set(x,y,z){this.x=x;this.y=y;this.z=z;return th
 // while _nvPathDropped is false) preserve _nvPressT (CR 4862417152: tower
 // ride replans every 0.45s must not erase the 0.5s no-progress window) but
 // abandon an active latch (r6fix Low-1); only a recovery replan (right
-// after our own drop) also resets the press watch (ext3).
+// after our own drop) also resets the press watch (ext3), as does a
+// new route heading >45deg from the pressed direction (ext6).
 function nvReverseSafe(c,origSafePath,ux,uz,py){
   _fallbackPt.set(c.actor.pos.x-ux*1.5,py,c.actor.pos.z-uz*1.5);
   return typeof origSafePath==='function'&&origSafePath(_fallbackPt,1.5)&&!nearWater(c,_fallbackPt);
@@ -127,18 +128,23 @@ function nvClearWatch(m,c){
   m._nvPressT=0;m._nvRetreatT=0;m._nvPathDropped=false;
   if(c?.actor?.pos){m._nvAx=c.actor.pos.x;m._nvAz=c.actor.pos.z;}
 }
-function nvNewPath(m,c){
+function nvNewPath(m,c,ux,uz){
   if(!m||!c.brain||c.brain.path===m._nvPathRef)return;
   const newPath=m._nvPathRef!==undefined&&c.brain.path!=null;
   const recovery=newPath&&m._nvPathDropped===true;
+  // ext6 (Devin 4866919051): a replan onto a route heading >45deg away
+  // from the pressed direction is a different attempt, not a routine
+  // refresh -- inherited no-progress time must not drop it untried.
+  const turned=newPath&&m._nvDirX!==undefined&&(m._nvDirX*ux+m._nvDirZ*uz)<Math.SQRT1_2;
   m._nvPathRef=c.brain.path;
   if(!newPath)return;
   m._nvPathDropped=false; // re-arm the once-per-path drop
   const wasRetreating=(m._nvRetreatT||0)>0;
   m._nvRetreatT=0;        // a fresh route abandons the old latch (r6fix Low-1)
-  // Recovery from our own drop, or abandoning a latch: fresh press watch.
-  // A routine replan mid-press preserves _nvPressT (CR 4862417152).
-  if(recovery||wasRetreating){m._nvPressT=0;m._nvAx=undefined;m._nvAz=undefined;}
+  // Recovery from our own drop, abandoning a latch, or a >45deg turn:
+  // fresh press watch. A same-direction routine replan mid-press
+  // preserves _nvPressT (CR 4862417152).
+  if(recovery||wasRetreating||turned){m._nvPressT=0;m._nvAx=undefined;m._nvAz=undefined;}
 }
 function navFallbackMove(c,scale) {
   if(c.special!=='inkVac')return false;
@@ -154,7 +160,8 @@ function navFallbackMove(c,scale) {
     :null;
   if(dryProbe?strafe(c,_navPt,s,dryProbe):strafe(c,_navPt,s)){nvClearWatch(m,c);}
   else{
-    nvNewPath(m,c);
+    nvNewPath(m,c,ux,uz);
+    if(m){m._nvDirX=ux;m._nvDirZ=uz;}
     _fallbackPt.set(c.actor.pos.x+ux*1.5,py,c.actor.pos.z+uz*1.5);
     const forwardWet=nearWater(c,_fallbackPt);
     // RETREAT ticks down every tick, independent of the wet/dry split
@@ -279,7 +286,7 @@ function resetActivationMemory(m) {
   // boundary or death -- a leftover _nvRetreatT made roam() command a
   // reverse move on the first tick of the next activation.
   m._nvRetreatT=0;m._nvPressT=0;m._nvAx=undefined;m._nvAz=undefined;
-  m._nvPathRef=undefined;m._nvPathDropped=false;
+  m._nvPathRef=undefined;m._nvPathDropped=false;m._nvDirX=undefined;m._nvDirZ=undefined;
 }
 function ownState(c) {
   if(c.special==='trizooka')return trizookaState(c.actor)||c.state;
