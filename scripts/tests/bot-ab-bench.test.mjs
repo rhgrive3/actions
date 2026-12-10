@@ -120,21 +120,24 @@ test('ext2: zones regulation ticks round up so fractional durations reach time-u
 });
 
 test('H2: a zones match that reaches overtime runs past regulation to a winner', () => {
-  const dir = tmp(), sched = path.join(dir, 'ot.json');
-  // Seed-pinned on this branch: tidewater/139 x 20s enters zones overtime and
-  // resolves 339 ticks past regulation. Before the fix the loop stopped at
-  // 1200 ticks with winner=null. Re-pinned whenever match flow changes:
-  // H3 soft-push (105 -> 110 era), the collision-checked softPushActor
-  // (ext2, -> 110), then the ranked team-tactics/navigation integration
-  // (#2097/#2098, -> 139; 110 now ends in regulation). Only seed 139 of
-  // 100-179 reaches overtime on this tree. The shouldRunTick unit test above
-  // is the flow-independent guard.
-  fs.writeFileSync(sched, JSON.stringify({ tasks: [{ taskId: 'ot', pairId: 'ot', mode: 'zones', stageId: 'tidewater', seed: 139, durationSec: 20,
-    team0: ['shooter', 'shooter', 'shooter', 'shooter'], team1: ['shooter', 'shooter', 'shooter', 'shooter'] }] }));
-  const r = spawnSync(process.execPath, [bench, '--repo', repo, '--schedule', sched, '--out', path.join(dir, 'ot.jsonl'), '--workers', '1'], { encoding: 'utf8' });
-  assert.equal(r.status, 0, r.stderr);
-  const row = JSON.parse(fs.readFileSync(path.join(dir, 'ot.jsonl'), 'utf8').trim());
-  assert.ok(row.ticksRun > 20 * 60, `overtime must run past regulation ticks, got ${row.ticksRun}`);
+  // Overtime depends on match flow, which every ranked/bot change shifts, so a
+  // single pinned seed kept going stale (105 -> 110 -> 139 -> none). These
+  // tidewater 30s seeds each entered overtime on the integration branch (47 of
+  // 200 seeds there did); the first one that still does is checked. Before the
+  // H2 fix the loop stopped at regulation with winner=null. The
+  // shouldRunTick unit test above is the flow-independent guard.
+  const dir = tmp();
+  let row = null;
+  for (const seed of [101, 104, 105, 107, 110, 115, 118, 119]) {
+    const sched = path.join(dir, `ot${seed}.json`), out = path.join(dir, `ot${seed}.jsonl`);
+    fs.writeFileSync(sched, JSON.stringify({ tasks: [{ taskId: 'ot', pairId: 'ot', mode: 'zones', stageId: 'tidewater', seed, durationSec: 30,
+      team0: ['shooter', 'shooter', 'shooter', 'shooter'], team1: ['shooter', 'shooter', 'shooter', 'shooter'] }] }));
+    const r = spawnSync(process.execPath, [bench, '--repo', repo, '--schedule', sched, '--out', out, '--workers', '1'], { encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+    const got = JSON.parse(fs.readFileSync(out, 'utf8').trim());
+    if (got.ticksRun > 30 * 60) { row = got; break; }
+  }
+  assert.ok(row, 'at least one candidate seed must reach zones overtime (re-pick seeds if match flow changed)');
   assert.notEqual(row.winner, null, 'overtime game must record a winner');
   assert.equal(row.ranked.winner, row.winner);
 });
