@@ -1359,7 +1359,11 @@ export function installRankedBots(api = {}) {
     const enemyHidden = typeof this._targetHidden === 'function'
       ? this._targetHidden() === true
       : !!(this.target && this.hasLastSeen && finite(this.seeTimer, 0) <= 1 + 1e-9);
-    const duel = (rankedEscort || towerCombat || clamCombat || zonesCombat) && enemy?.pos && this.target?.team !== actor.team && !enemyHidden && this.seeTimer > 0
+    // Clam combat is exempt: the carrier/collector duel tail must survive
+    // brief occlusions or the Power Clam throw never launches (kelpline
+    // autonomy regression when this gate applied to clamCombat).
+    const ghostDuelBlocked = enemyHidden && !clamCombat;
+    const duel = (rankedEscort || towerCombat || clamCombat || zonesCombat) && enemy?.pos && this.target?.team !== actor.team && !ghostDuelBlocked && this.seeTimer > 0
       && Math.hypot(enemy.pos.x - actor.pos.x, enemy.pos.z - actor.pos.z) <= duelMaxDist;
     if ((refill || duel) && nativeTail
       && typeof oldTail === 'function') {

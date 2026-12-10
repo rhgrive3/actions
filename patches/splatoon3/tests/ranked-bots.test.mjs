@@ -864,3 +864,18 @@ test('ext10 2711: failed urgent barrier search is throttled', () => {
   for (let i = 0; i < 40; i++) brain.update(1 / 60);
   assert.ok(pathCalls > afterFirst, 'search retries after the throttle deadline');
 });
+
+// ext10 5110 follow-up: clam combat keeps the remembered-sighting duel grace.
+// Kelpline Clam Blitz regressed when the hidden gate applied to clamCombat
+// (carrier never launches the Power Clam through brief occlusions); zones
+// objective steering is the case the reviewer actually flagged.
+test('ext10 5110b: clam combat keeps ghost-duel grace while hidden', () => {
+  const { brain } = setup('clams', 'collect', [5, 0, 0]);
+  brain.target = { team: 1, alive: true, pos: new Vec3(0, 0, 5) };
+  brain.seeTimer = 0.6;
+  brain.hasLastSeen = true;
+  brain.lastSeenPos = new Vec3(0, 0, 5);
+  brain.mode = 'fight';
+  brain.update(1 / 60);
+  assert.equal(brain.pathCalls.length, 0, 'clam duel delegation survives a brief occlusion');
+});
