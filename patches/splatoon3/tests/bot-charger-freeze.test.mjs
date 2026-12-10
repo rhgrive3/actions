@@ -47,10 +47,13 @@ function inkVacRoamScenario(weaponId, special = 'inkVac', safePath = () => false
     // (fresh identity per activation); shared scenarios therefore reuse
     // shared.state across ticks and replace it to cross an activation.
     state: shared?.state || (special === 'inkVac' ? { id: 'inkVac', phase: 'inhale', t: 0.2, fireHeld: false } : { id: special, phase: 'active', t: 0.2, fireStart: null }),
-    memory: shared?.memory || {}, enemy: null, visible: false, distance: Infinity, height: Infinity,
+    memory: shared?.memory || {},
+    enemy: shared?.enemy || null, visible: shared?.visible || false,
+    distance: shared?.enemy ? Math.hypot(shared.enemy.pos.x-actor.pos.x,shared.enemy.pos.z-actor.pos.z) : Infinity,
+    height: shared?.enemy ? shared.enemy.pos.y-actor.pos.y : Infinity,
     world: shared?.world || { time: 0, level: {}, physics: {} }, move: intent.move,
     safePath, // default: forward probes rejected, as at a floor seam over water
-    aimAt: () => {}, isAimed: () => false, moveToward: () => false,
+    aimAt: () => {}, isAimed: () => false, moveToward: (pt,scale) => shared?.moveToward ? shared.moveToward(pt,scale,ctx) : false,
     brain: shared?.brain || { mode: 'paint', goal: -1, target: null, _nearWater: nearWater ? (probe) => nearWater(probe.pos) : undefined, normalIntent: {} },
   };
   driveRangedSpecial(ctx);
@@ -422,4 +425,94 @@ test('charger-freeze r6fix Low-1: replanned path also drops the active retreat l
   assert.ok(Math.abs(first.move.x - 0.8) < 1e-9 && Math.abs(first.move.z) < 1e-9,
     `new path must press, not keep retreating on the old latch (got ${first.move.x},${first.move.z})`);
   assert.equal(shared.memory._nvRetreatT || 0, 0, 'retreat latch cleared by the path-identity reset');
+});
+
+test('charger-freeze ext5 CR4862417152: routine 0.45s replans preserve the no-progress watch', () => {
+  // Tower Control steerRanked() replans a ride route every 0.45s, each
+  // time a brand-new path array. The ext3 new-path reset zeroed
+  // _nvPressT, so with replans arriving before the 0.5s threshold the
+  // wall-press never escalated. Routine replans must preserve the watch;
+  // only recovery from our own dropped path resets it.
+  const shared = sharedRoamParts('s3-roller-wide');
+  shared.brain = { mode: 'paint', goal: -1, target: null, path: [{ x: 9, y: 1, z: 0 }], goalTimer: 5, repath: 5, _nearWater: () => false, normalIntent: {} };
+  let dropped = false, pressBefore = 0, pressAfterReplan = 0;
+  for (let i = 0; i < 90; i++) {
+    if (i === 26) pressBefore = shared.memory._nvPressT || 0;
+    const intent = inkVacRoamScenario('s3-roller-wide', 'inkVac', () => false, () => false, shared);
+    if (Math.hypot(intent.move.x, intent.move.z) === 0 && shared.brain.path === null) dropped = true;
+    if (i === 26) pressAfterReplan = shared.memory._nvPressT || 0;
+    if ((i + 1) % 27 === 0) shared.brain.path = [{ x: 9, y: 1, z: 0 }]; // routine 0.45s replan
+  }
+  assert.ok(pressAfterReplan > pressBefore,
+    `routine replan must preserve press watch (before=${pressBefore}, after=${pressAfterReplan})`);
+  assert.ok(dropped, 'wall-press must still escalate and drop the path despite 0.45s routine replans');
+});
+
+test('charger-freeze ext5 HeyDeer4866361820: sighting chase does not preempt the retreat latch', () => {
+  // Seed a last-sighting at (6,1,0) with one visible tick, then lose the
+  // enemy. roam()'s moveToward chase used to run before the ext4 latch
+  // check; once the 0.65m probe starts passing mid-retreat it commanded
+  // forward movement and froze the latch clock.
+  const shared = sharedRoamParts('charger');
+  const safePath = (pt) => Math.abs(pt.z) < 0.5 && pt.x < 0.4;
+  shared.moveToward = (pt, scale, ctx) => {
+    const a = ctx.actor, dx = pt.x - a.pos.x, dz = pt.z - a.pos.z, d = Math.hypot(dx, dz);
+    if (!(d > 1e-6)) return false;
+    const ux = dx / d, uz = dz / d, sgn = scale < 0 ? -1 : 1;
+    if (!safePath({ x: a.pos.x + ux * 0.65 * sgn, y: a.pos.y, z: a.pos.z + uz * 0.65 * sgn })) return false;
+    const cl = Math.max(-1, Math.min(1, scale));
+    ctx.move.set(ux * cl, 0, uz * cl);
+    return true;
+  };
+  shared.enemy = { alive: true, team: 1, pos: new Vec(6, 1, 0) };
+  shared.visible = true;
+  inkVacRoamScenario('charger', 'inkVac', safePath, () => false, shared); // seed sighting
+  shared.enemy = null;
+  shared.visible = false;
+  const moves = [], posAt = [];
+  for (let i = 0; i < 70; i++) {
+    posAt.push(shared.actor.pos.x);
+    const intent = inkVacRoamScenario('charger', 'inkVac', safePath, () => false, shared);
+    moves.push(intent.move.x);
+    if (intent.move.x < 0) shared.actor.pos.x += intent.move.x * 0.1;
+  }
+  const retreatIdx = moves.findIndex((x) => x < -0.1);
+  assert.ok(retreatIdx > 0, 'setup: retreat must arm after the press window');
+  // Precondition: by retreat tick 4 the 0.65m chase probe passes, so the
+  // old ordering would have commanded forward movement here.
+  assert.ok(posAt[retreatIdx + 4] + 0.65 < 0.4,
+    `setup: chase probe must pass mid-retreat (actor x=${posAt[retreatIdx + 4]})`);
+  for (let i = retreatIdx; i < retreatIdx + 24; i++) {
+    assert.ok(moves[i] < -0.1,
+      `tick ${i}: retreat latch must complete despite the sighting chase (got ${moves[i]})`);
+  }
+});
+
+test('charger-freeze ext5 Devin4866365875: latch ticks down at a wet shoreline and normal following resumes', () => {
+  // Arm the latch with a dry forward point, then the 1.5m forward point
+  // becomes water-adjacent while the reverse is walled off. The old wet
+  // branch never decremented _nvRetreatT and stopped forever with the
+  // latch latched, even though the 0.75m followNav probe passes.
+  const shared = sharedRoamParts('charger');
+  const safePath = (pt) => Math.abs(pt.z) < 0.5 && pt.x < 0.65 && pt.x > -1.6;
+  let wet = false;
+  const nearWater = (pt) => wet && pt.x > 1.0;
+  const moves = [];
+  let retreatTAfterWet = null;
+  for (let i = 0; i < 60; i++) {
+    shared.world.time += 1 / 60; // production time advances; followNav cache TTL is in world time
+    const intent = inkVacRoamScenario('charger', 'inkVac', safePath, nearWater, shared);
+    moves.push(intent.move.x);
+    if (intent.move.x < 0) shared.actor.pos.x += intent.move.x * 0.1;
+    if (i === 30) { wet = true; retreatTAfterWet = shared.memory._nvRetreatT; }
+    if (i === 31) retreatTAfterWet = shared.memory._nvRetreatT;
+  }
+  const retreatIdx = moves.findIndex((x) => x < -0.1);
+  assert.equal(retreatIdx, 30, `setup: latch arms at tick 30 (got ${retreatIdx})`);
+  assert.ok(moves[31] < -0.1, 'retreat continues on the first wet-forward tick');
+  assert.ok(retreatTAfterWet < 0.4, `latch must tick down in the wet branch (got ${retreatTAfterWet})`);
+  const resumeIdx = moves.findIndex((x, i) => i > 31 && x > 0.1);
+  assert.ok(resumeIdx > 31 && resumeIdx <= 55,
+    `normal following must resume instead of stopping forever (resume at ${resumeIdx})`);
+  assert.equal(shared.memory._nvRetreatT || 0, 0, 'latch must not remain latched');
 });
