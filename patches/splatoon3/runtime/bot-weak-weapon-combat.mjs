@@ -261,7 +261,6 @@ export function botWeakWeaponCombat(brain, G, actor, dt, move, ctx) {
     if (!it || !wr) return null;
     if (!Number.isFinite(dt) || dt < 0 || !Number.isFinite(ctx.dist) || !Number.isFinite(ctx.range) || !Number.isFinite(ctx.inkFrac)) return null;
     if (wr.aimingSub) return null;
-    const heavyDy = Number.isFinite(ctx.dy) ? ctx.dy : (!brain._targetHidden?.() && brain.target?.pos && actor?.pos ? (brain.target.pos.y - actor.pos.y) : 0);
     ctx.preserveMove = Boolean(brain.path && brain.pi < brain.path.length && brain._combatDirectTarget !== brain.target) ||
       Math.abs(Number.isFinite(ctx.dy) ? ctx.dy : ((typeof brain._trackedTarget === 'function' ? brain._trackedTarget()?.pos?.y : brain.target?.pos?.y) ?? actor.pos.y) - actor.pos.y) >= 0.9;
     const res = applyHeavyGalCombat(brain, actor, ctx.preserveMove ? _scratchMove : move, ctx);

@@ -496,7 +496,7 @@ export function towerApproachPathFast(actor, nav, towerPos, halfSize, nativeTowe
   const candidates = [];
 
   const considerNode = id => {
-    if (valid && typeof valid === 'object' && valid[id] !== 1) return;
+    if (valid && valid[id] !== 1) return;
     if (enforceMainScc && topo.mainSccMask[id] !== 1) return;
     const node = nodes[id];
     if (!node) return;

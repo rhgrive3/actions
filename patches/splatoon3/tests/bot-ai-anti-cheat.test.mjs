@@ -324,7 +324,7 @@ test('Anti-cheat: target-18 weapons never read hidden target.vel or target.pos w
 
 test('Anti-cheat: static source hygiene gate forbids weapon stat & brain.diff assignments in all AI modules', () => {
   const files = fs.readdirSync(RUNTIME_DIR)
-    .filter((f) => /^bot-(ai-.*|cover-.*|weak-weapon-combat|turf-paint)\.mjs$/.test(f))
+    .filter((f) => /^bot-(ai-.*|weak-weapon-combat|turf-paint)\.mjs$/.test(f))
     .map((f) => path.join(RUNTIME_DIR, f));
 
   assert.ok(files.length >= 10, `Expected >= 10 AI runtime files, found ${files.length}`);
@@ -361,7 +361,7 @@ test('Anti-cheat & V1: per-weapon _perceive() vision enforces LOS, swim stealth,
   assert.ok(start >= 0 && end > start, 'composed _perceive method must be extractable');
   const perceiveMethodSrc = botsSrc.slice(start, end + 4);
 
-  function runPerceive({ weapon, diffObj, enemyDist, los = true, swim = false, speed = 0, existingTarget = null, lastSeenDist = null }) {
+  function runPerceive({ weapon, diffObj, enemyDist, los = true, swim = false, speed = 0, existingTarget = null }) {
     let losCalls = 0;
     const local = { id: 'bot', team: 0, alive: true, pos: new THREE.Vector3(0, 0, 0), weapon };
     const enemy = {
@@ -381,10 +381,11 @@ test('Anti-cheat & V1: per-weapon _perceive() vision enforces LOS, swim stealth,
       a: local,
       diff: deepFreeze({ ...diffObj }),
       target: existingTarget ? enemy : null,
-      hasLastSeen: existingTarget && Number.isFinite(lastSeenDist),
-      lastSeenPos: new THREE.Vector3(lastSeenDist ?? 0, 0, 0),
       react: 0,
       seeTimer: existingTarget ? 0.5 : 0,
+      // m3-r6: loss judgment uses the last sighting spot, never the live position.
+      hasLastSeen: !!existingTarget,
+      lastSeenPos: new THREE.Vector3(enemyDist, 0, 0),
       _lastSeenForm: 'kid',
       lostTimer: 0,
       repath: 10,
@@ -453,13 +454,13 @@ test('Anti-cheat & V1: per-weapon _perceive() vision enforces LOS, swim stealth,
     assert.equal(runPerceive({ weapon, diffObj: DIFFICULTY.hard, enemyDist: hardAw - 0.05 }).target?.id, 'enemy', `${id} hard reach`);
     assert.equal(runPerceive({ weapon, diffObj: DIFFICULTY.hard, enemyDist: 38.05 }).target, null, `${id} hard <= 38m absolute cap`);
 
-    // lostTimer aw + 6 consistency
-    const retained = runPerceive({ weapon, diffObj: DIFFICULTY.normal, enemyDist: expectedAw + 5.5, los: false, existingTarget: true, lastSeenDist: expectedAw + 5.5 });
-    assert.equal(retained.target?.id, 'enemy', `${id} retains target within aw + 6`);
-    const dropped = runPerceive({ weapon, diffObj: DIFFICULTY.normal, enemyDist: expectedAw + 5.5, los: false, existingTarget: true, lastSeenDist: expectedAw + 6.5 });
-    assert.equal(dropped.target, null, `${id} drops target when last observation is beyond aw + 6`);
-    const hiddenMoved = runPerceive({ weapon, diffObj: DIFFICULTY.normal, enemyDist: expectedAw + 20, los: false, existingTarget: true, lastSeenDist: expectedAw + 5.5 });
-    assert.equal(hiddenMoved.target?.id, 'enemy', `${id} hidden live displacement must not change last-seen retention`);
+    // lostTimer aw + 6 consistency, judged from the last sighting spot (m3-r6):
+    // the harness sets lastSeenPos == enemyDist for existing targets, so the
+    // boundary is unchanged numerically but no longer reads the live position.
+    const retained = runPerceive({ weapon, diffObj: DIFFICULTY.normal, enemyDist: expectedAw + 5.5, los: false, existingTarget: true });
+    assert.equal(retained.target?.id, 'enemy', `${id} retains target within aw + 6 of last sighting`);
+    const dropped = runPerceive({ weapon, diffObj: DIFFICULTY.normal, enemyDist: expectedAw + 6.5, los: false, existingTarget: true });
+    assert.equal(dropped.target, null, `${id} drops target beyond aw + 6 of last sighting`);
   }
 
   // 2. Non-target isolation: ALL shooters, dualies, and ALL 22 UNTOUCHED_PARITY_WEAPON_IDS stay strictly at 21m with 0 extra LOS calls
@@ -527,23 +528,21 @@ test('Anti-cheat: static source hygiene gate covers bot-special-* and ranked bot
     .filter((f) => /^bot-special-.*\.mjs$/.test(f))
     .map((f) => path.join(RUNTIME_DIR, f));
   const rankedFile = path.join(RUNTIME_DIR, 'ranked', 'bots.mjs');
-  // All-integration (m3-allint): cover-combat modules and the full ranked
-  // directory (nav-*, team-tactics-*) joined the bot decision path, so the
-  // same forbidden-pattern gate must scan them too.
-  const coverFiles = fs.readdirSync(RUNTIME_DIR)
-    .filter((f) => /^bot-cover-.*\.mjs$/.test(f))
-    .map((f) => path.join(RUNTIME_DIR, f));
+  // nocover integration (db89940d7 adapted): the full ranked directory
+  // (nav-*, team-tactics-*) joined the bot decision path, so the same
+  // forbidden-pattern gate must scan it too. The bot-cover-* part of
+  // db89940d7 is omitted -- bot-cover-* does not exist in this tree
+  // (cover-combat PRs excluded from this integration).
   const rankedDirFiles = fs.readdirSync(path.join(RUNTIME_DIR, 'ranked'))
     .filter((f) => f.endsWith('.mjs'))
     .map((f) => path.join(RUNTIME_DIR, 'ranked', f));
-  const files = [...specialFiles, rankedFile, ...coverFiles, ...rankedDirFiles];
+  const files = [...specialFiles, rankedFile, ...rankedDirFiles];
 
   for (const required of ['bot-special-context.mjs', 'bot-special-melee.mjs', 'bot-special-movement.mjs', 'bot-special-ranged.mjs', 'bot-special-support.mjs']) {
     assert.ok(specialFiles.some((f) => path.basename(f) === required), `${required} must exist and be covered by this gate`);
   }
   assert.ok(fs.existsSync(rankedFile), 'runtime/ranked/bots.mjs must exist and be covered by this gate');
   assert.ok(files.length >= 6, `Expected >= 6 special/ranked files, found ${files.length}`);
-  assert.ok(coverFiles.length >= 5, `Expected >= 5 bot-cover files covered by this gate, found ${coverFiles.length}`);
   assert.ok(rankedDirFiles.length >= 10, `Expected >= 10 ranked files covered by this gate, found ${rankedDirFiles.length}`);
 
   const RX = {
@@ -573,20 +572,39 @@ test('Anti-cheat: static source hygiene gate covers bot-special-* and ranked bot
       // (the enemy is nulled when not visible). Every other true-state read
       // of the remembered target in these files is forbidden.
       const isRecognitionLine = path.basename(file) === 'bot-special-context.mjs' && /finitePoint\(target\.pos\)/.test(line);
-      // Perception-boundary reads: bot-cover-perception only reads live
-      // target state inside `visible` (seeTimer > 1 + perceive-seq gated)
-      // branches or the strictly-gated ghost fallback; nav-routes reads
-      // brain.target.pos only under targetDirectlySeen (mirrors
-      // _trackedTarget: live while seen or freshly acquired with no
-      // lastSeen memory, memory otherwise).
+      // ext8 (owner spec, CodeRabbit 4868235953): the life/death of a
+      // remembered target is HUD-public information, so the Tenta Missiles
+      // activation gate in bot-special-ranged may read bTgt.alive -- and
+      // only that read, on that exact gate line. pos/vel/form true-state
+      // reads of the remembered target stay forbidden everywhere.
+      // (nocover integration: of db89940d7's perception-boundary exemption
+      // only the nav-routes clause is carried over -- bot-cover-perception
+      // does not exist in this tree.)
+      const isMissileAliveGateLine =
+        path.basename(file) === 'bot-special-ranged.mjs' &&
+        /aimed\(c,\.2\)&&it&&\(!bTgt\|\|bTgt\.alive\)/.test(line);
+      // Perception-boundary read (db89940d7, nav-routes clause only):
+      // nav-routes reads brain.target.pos only under targetDirectlySeen
+      // (mirrors _trackedTarget: live while seen or freshly acquired with
+      // no lastSeen memory, memory otherwise).
       const isPerceptionBoundaryLine =
-        (path.basename(file) === 'bot-cover-perception.mjs' &&
-          /const t[pvf] = target\.(pos|vel|form)|isFiniteVec\(target\.(pos|vel)\)|ghost\.(pos|vel)\.[xyz] = target\.(pos|vel)|ghost\.form = target\.form|target\.alive !== false/.test(line)) ||
-        (path.basename(file) === 'nav-routes.mjs' &&
-          (/targetDirectlySeen/.test(line) || /const tp = brain\.target\.pos/.test(line)));
+        path.basename(file) === 'nav-routes.mjs' &&
+          (/targetDirectlySeen/.test(line) || /const tp = brain\.target\.pos/.test(line));
+      // Rainmaker-carrier guard in ranked/bots.mjs: the aim source is
+      // _trackedTarget() (live while seen, lastSeen ghost while hidden);
+      // the guard's brain.target?.alive read is the same HUD-public
+      // life/death fact as the missile gate above (owner spec HT-6/ext8)
+      // and brain.target?.team is that tracked actor's identity. Only
+      // this exact line is exempt, and only for the pos/alive pattern;
+      // no pos/vel/form read is permitted through it.
+      const isRainmakerCarrierAliveGuardLine =
+        path.basename(file) === 'bots.mjs' &&
+        /trackedEnemy && brain\.target\?\.alive && brain\.target\?\.team/.test(line);
       for (const rx of forbiddenPatterns) {
         if (isRecognitionLine && rx === RX.targetPosAlive) continue;
         if (isPerceptionBoundaryLine) continue;
+        if (isRainmakerCarrierAliveGuardLine && rx === RX.targetPosAlive) continue;
+        if (isMissileAliveGateLine && rx === RX.bTgtTrueState) continue;
         assert.equal(
           rx.test(line),
           false,

@@ -140,13 +140,23 @@ function nvClearWatch(m,c){
   if(c?.actor?.pos){m._nvAx=c.actor.pos.x;m._nvAz=c.actor.pos.z;}
 }
 function nvNewPath(m,c,ux,uz){
-  if(!m||!c.brain||c.brain.path===m._nvPathRef)return;
+  if(!m||!c.brain)return;
+  // ext6 (Devin 4866919051) + ext8 (CR 4868235938): a >45deg heading
+  // change is a different attempt, not a routine refresh -- inherited
+  // no-progress time must not drop it untried. The turn can happen on
+  // a REPLACED path (ext6) or on the SAME path array when steering
+  // advances a waypoint (ext8: bots.js _steer pi++ flips the captured
+  // heading without replacing brain.path), so test it against the
+  // stored press heading independently of path identity. Path
+  // identity below still governs re-arming the once-per-path drop,
+  // and same-heading routine replans keep _nvPressT (CR 4862417152).
+  const turned=m._nvDirX!==undefined&&(m._nvDirX*ux+m._nvDirZ*uz)<Math.SQRT1_2;
+  if(c.brain.path===m._nvPathRef){
+    if(turned){m._nvPressT=0;m._nvAx=undefined;m._nvAz=undefined;}
+    return;
+  }
   const newPath=m._nvPathRef!==undefined&&c.brain.path!=null;
   const recovery=newPath&&m._nvPathDropped===true;
-  // ext6 (Devin 4866919051): a replan onto a route heading >45deg away
-  // from the pressed direction is a different attempt, not a routine
-  // refresh -- inherited no-progress time must not drop it untried.
-  const turned=newPath&&m._nvDirX!==undefined&&(m._nvDirX*ux+m._nvDirZ*uz)<Math.SQRT1_2;
   m._nvPathRef=c.brain.path;
   if(!newPath)return;
   m._nvPathDropped=false; // re-arm the once-per-path drop
@@ -154,6 +164,30 @@ function nvNewPath(m,c,ux,uz){
   // same-direction routine replan mid-press preserves _nvPressT
   // (CR 4862417152).
   if(recovery||turned){m._nvPressT=0;m._nvAx=undefined;m._nvAz=undefined;}
+}
+function forwardSegmentWet(c,ux,uz){
+  // ext8 (CR 4868235945): _nearWater samples only a ring around the
+  // forward probe -- a small gap between actor and probe (no center /
+  // mid-segment sample) is missed, and the fallback then presses
+  // forward into it. Check support along the segment itself: prefer
+  // brain._dryLine (_wet sampled every 0.45m incl. the endpoint);
+  // fall back to small-ring _nearWater probes at mid-segment and the
+  // endpoint. Supported ground that only fails the stricter safePath
+  // seam checks is unaffected (segment stays dry -> PRESS as before).
+  const brain=c.brain,pos=c.actor?.pos;
+  if(!brain||!pos||!Number.isFinite(ux+uz))return false;
+  if(typeof brain._dryLine==='function'){
+    try{return brain._dryLine(pos.x,pos.y,pos.z,pos.x+ux*1.5,pos.z+uz*1.5)!==true;}
+    catch{/* fall through to the ring probes */}
+  }
+  if(typeof brain._nearWater!=='function')return false;
+  for(const t of [0.75,1.5]){
+    WATER_PROBE.pos=_fallbackPt.set(pos.x+ux*t,pos.y,pos.z+uz*t);
+    const wet=!!brain._nearWater(WATER_PROBE,0.45);
+    WATER_PROBE.pos=null;
+    if(wet)return true;
+  }
+  return false;
 }
 function navFallbackMove(c,scale) {
   if(c.special!=='inkVac')return false;
@@ -165,7 +199,7 @@ function navFallbackMove(c,scale) {
   nvNewPath(m,c,ux,uz);
   if(m){m._nvDirX=ux;m._nvDirZ=uz;}
   _fallbackPt.set(c.actor.pos.x+ux*1.5,py,c.actor.pos.z+uz*1.5);
-  const forwardWet=nearWater(c,_fallbackPt);
+  const forwardWet=nearWater(c,_fallbackPt)||forwardSegmentWet(c,ux,uz);
   // Probe-safe sidestep (p4fix F-2/R-L1, ext G4 cache separation):
   // prefer a dry flank over walking the direction followNav rejected.
   const dryProbe=(typeof origSafePath==='function'&&c.brain?._nearWater)
@@ -547,7 +581,12 @@ export function driveRangedSpecial(c) {
     }
     if(c.special==='zipcaster'&&!hookPoint(c))return true;
     aim(c,c.enemy?c.enemy.pos:missilePos,.7);
-    if(aimed(c,.2)&&it)it.special=true;
+    // ext8 (CodeRabbit 4868235953): the remembered target may have died out
+    // of sight (the brain keeps it while seeTimer<=1). Its last seen point is
+    // still used above to prepare aim, but never spend the special on it:
+    // life/death of a remembered target is HUD-public information, so the
+    // alive flag alone may gate activation (no pos/vel/form reads).
+    if(aimed(c,.2)&&it&&(!bTgt||bTgt.alive))it.special=true;
     return true;
   }
   inputsOff(c);

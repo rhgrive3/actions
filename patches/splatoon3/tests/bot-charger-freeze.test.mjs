@@ -872,3 +872,86 @@ test('ext7b: ranked Ink Vac at a water edge departs via the detour after droppin
   assert.ok(firstHops.slice(firstDetour).every(h => h === 4 || h === 5 || h === 3 || h === -1), 'detour ticks must not fall back to the east first hop');
   assert.ok(actor.pos.z > 1.5, `bot must depart along the detour (pos=${actor.pos.x.toFixed(2)},${actor.pos.z.toFixed(2)})`);
 });
+
+// --- ext8 (CodeRabbit 4868235938 / 4868235945) ---
+test('charger-freeze ext8 CR4868235938: heading turn on the same path array resets the press watch', () => {
+  // Steering can turn >45deg WITHOUT replacing brain.path: bots.js
+  // _steer advances brain.pi past the corner waypoint, so the captured
+  // nav heading flips east -> north on the identical path array.
+  // nvNewPath early-returned on path identity, so the inherited east
+  // press time (~0.49s) crossed the 0.5s threshold on the first
+  // northbound tick and dropped the path untried. The >45deg turn must
+  // reset the watch independently of path identity (path identity still
+  // governs re-arming the drop; ext6 covers the new-path-array case).
+  const shared = sharedRoamParts('s3-roller-wide');
+  const eastPath = [{ x: 9, y: 1, z: 0 }];
+  shared.brain = { mode: 'paint', goal: -1, target: null, path: eastPath, goalTimer: 5, repath: 5, _nearWater: () => false, normalIntent: {} };
+  shared.moveDir = [1, 0, 0];
+  for (let i = 0; i < 29; i++) {
+    const intent = inkVacRoamScenario('s3-roller-wide', 'inkVac', () => false, () => false, shared);
+    assert.ok(Math.abs(intent.move.x - 0.8) < 1e-9, `tick ${i}: east wall pressed (got ${intent.move.x},${intent.move.z})`);
+  }
+  assert.ok(shared.memory._nvPressT > 0.4 && shared.memory._nvPressT < 0.5,
+    `setup: east no-progress watch nearly full (got ${shared.memory._nvPressT})`);
+  // Same array, heading turns north (waypoint advance, no replan).
+  shared.moveDir = [0, 0, 1];
+  const firstNorth = inkVacRoamScenario('s3-roller-wide', 'inkVac', () => false, () => false, shared);
+  assert.ok(Math.abs(firstNorth.move.z - 0.8) < 1e-9 && Math.abs(firstNorth.move.x) < 1e-9,
+    `same-path turn must press afresh, not escalate on inherited time (got ${firstNorth.move.x},${firstNorth.move.z})`);
+  assert.equal(shared.brain.path, eastPath, 'same-path northbound route must not be dropped on its first tick');
+  let droppedAt = -1;
+  for (let i = 1; i < 45; i++) {
+    const intent = inkVacRoamScenario('s3-roller-wide', 'inkVac', () => false, () => false, shared);
+    if (Math.hypot(intent.move.x, intent.move.z) === 0 && shared.brain.path === null) { droppedAt = i; break; }
+  }
+  assert.ok(droppedAt >= 28, `northbound press drops only after its own window (droppedAt=${droppedAt})`);
+});
+
+test('charger-freeze ext8 CR4868235945: unsupported forward segment (gap before the probe) stops and drops instead of pressing', () => {
+  // Production-faithful water model: brain._nearWater samples 8 points
+  // on a ring of radius r around the probe (bots.js); _dryLine samples
+  // _wet every 0.45m along a segment. A gap x in [0.5,1.1], |z| < 0.5
+  // sits between the actor (origin) and the 1.5m forward probe: the
+  // 1.5m ring around the probe misses it entirely, so the old
+  // forwardWet check passed and the fallback pressed forward into the
+  // gap. Supported ground that only fails the stricter safePath seam
+  // checks must still press (positive control below).
+  const wetAt = (x, z) => x >= 0.5 && x <= 1.1 && Math.abs(z) < 0.5;
+  const ringNearWater = (probe, r = 1.5) => {
+    const p = probe.pos || probe;
+    for (let k = 0; k < 8; k++) {
+      const t = (k / 8) * Math.PI * 2;
+      if (wetAt(p.x + Math.cos(t) * r, p.z + Math.sin(t) * r)) return true;
+    }
+    return false;
+  };
+  const dryLine = (x0, y0, z0, x1, z1) => {
+    const d = Math.hypot(x1 - x0, z1 - z0), n = Math.ceil(d / 0.45);
+    for (let i = 1; i <= n; i++) {
+      const t = i / n;
+      if (wetAt(x0 + (x1 - x0) * t, z0 + (z1 - z0) * t)) return false;
+    }
+    return true;
+  };
+  const shared = sharedRoamParts('s3-roller-wide');
+  shared.brain = { mode: 'paint', goal: -1, target: null, path: [{ x: 9, y: 1, z: 0 }], goalTimer: 5, repath: 5, _nearWater: ringNearWater, _dryLine: dryLine, normalIntent: {} };
+  shared.moveDir = [1, 0, 0];
+  assert.equal(ringNearWater({ pos: { x: 1.5, y: 1, z: 0 } }, 1.5), false,
+    'setup: the 1.5m ring around the forward probe misses the gap (old check)');
+  assert.equal(dryLine(0, 1, 0, 1.5, 0), false,
+    'setup: the segment itself crosses the gap');
+  const intent = inkVacRoamScenario('s3-roller-wide', 'inkVac', () => false, null, shared);
+  assert.equal(Math.hypot(intent.move.x, intent.move.z), 0,
+    `gap ahead must stop, not press forward (got ${intent.move.x},${intent.move.z})`);
+  assert.equal(shared.brain.path, null, 'unsupported forward segment must drop the path for a replan');
+  assert.equal(shared.memory._nvPressT, 0, 'wet branch must not leave press time behind');
+
+  // Positive control: fully supported ground, safePath seam rejects ->
+  // the press must remain available.
+  const shared2 = sharedRoamParts('s3-roller-wide');
+  shared2.brain = { mode: 'paint', goal: -1, target: null, path: [{ x: 9, y: 1, z: 0 }], goalTimer: 5, repath: 5, _nearWater: () => false, _dryLine: () => true, normalIntent: {} };
+  shared2.moveDir = [1, 0, 0];
+  const pressIntent = inkVacRoamScenario('s3-roller-wide', 'inkVac', () => false, null, shared2);
+  assert.ok(Math.abs(pressIntent.move.x - 0.8) < 1e-9 && Math.abs(pressIntent.move.z) < 1e-9,
+    `supported seam must still press (got ${pressIntent.move.x},${pressIntent.move.z})`);
+});
