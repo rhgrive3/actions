@@ -62,7 +62,7 @@ const RETREAT_ANGLES = Object.freeze([
   2.79252680,  // +160°
   3.14159265,  // 180°
 ]);
-const RETREAT_RADII = Object.freeze([3.5, 7.0]);
+const RETREAT_RADII = Object.freeze([3.5, 7.0, 9.5]);
 const RETREAT_RADII_LONG = Object.freeze([3.5, 7.0, 10.5]);
 
 export const TERRAIN_COMBAT = Object.freeze({
@@ -247,7 +247,7 @@ export function evaluateElevationPosture(brain, G, actor, snap, move, dist, effe
   // 2. Low-ground disadvantage: laterally bias combat steering toward nearby cover.
   const hpMax = Number.isFinite(actor.hpMax) && actor.hpMax > 0 ? actor.hpMax : 100;
   const hpFrac = Number.isFinite(actor.hp) ? actor.hp / hpMax : 1;
-  if (visible && dy <= TERRAIN_COMBAT.lowGroundMaxDy && (dist > effectiveRange * 0.65 || hpFrac < 0.65)) {
+  if (weaponFamT !== 'brush' && visible && dy <= TERRAIN_COMBAT.lowGroundMaxDy && (dist > effectiveRange * 0.65 || hpFrac < 0.65)) {
     const threatPos = isFinitePos(snap?.lastSeenPos) ? snap.lastSeenPos : targetPos;
     const dx = threatPos.x - px;
     const dz = threatPos.z - pz;
@@ -392,9 +392,9 @@ export function selectTacticalRetreatGoal(brain, G, actor, snap, outPos) {
         midHidden * 3.5 +
         own * ownWeight -
         enemy * 12 +
-        clamp(away, -2, 8) * 0.5 +
+        clamp(away, -2, 10) * 1.0 +
         (gy - ay > 0.4 ? 2.0 : 0) -
-        r * 0.2;
+        r * 0.08;
 
       if (score > bestScore) {
         bestScore = score;

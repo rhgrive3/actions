@@ -159,9 +159,9 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
 
   // 1b. Exact firing-tick muzzle wall-clip gate for direct-fire weapons (shooter/dualies/splatling-streaming)
   const isDirectNonLob = Boolean(profile && !profile.isLobCapable && profile.ballisticKind !== 'lob' && profile.ballisticKind !== 'airburst');
-  const isChargingHold = Boolean((profile?.isChargeWeapon || profile?.family === 'splatana') && actor.weaponRunner?.charging);
+  const isChargingHold = Boolean((profile?.isChargeWeapon || profile?.family === 'splatana' || profile?.family === 'stringer') && actor.weaponRunner?.charging);
   if (enPerception && isDirectNonLob && !isChargingHold && !isBrellaCanopy && it.fire) {
-    if (!snap.visible || checkLiveMuzzleWallClip(G, actor, brain, actor.weapon, dist, snap, false)) {
+    if ((!profile.isShortStringer && !snap.visible) || checkLiveMuzzleWallClip(G, actor, brain, actor.weapon, dist, snap, false)) {
       it.fire = false;
     }
   }
@@ -200,10 +200,9 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
   // Allow close-range roller/brush flicks only when target is actually visible (never blind wall-slams),
   // and preserve Stringer HIDE pre-charge behind cover (matching isPreChargeHide below).
   const isPreChargeHide = Boolean((profile?.isChargeWeapon || profile?.family === 'stringer') && brain._coverState?.state === 'HIDE');
-  const isBrushRolling = profile?.family === 'brush' && Boolean(actor.weaponRunner?.rolling || brain._brushHoldKid);
   const isCloseMeleeBrawl = Boolean(
-    (profile?.family === 'roller' && snap.visible === true && dist <= 6.5) ||
-    (profile?.family === 'brush' && (isBrushRolling || (snap.visible === true && dist <= Math.max(6.5, (actor.weapon?.range || effRange) * 1.05))))
+    profile?.family === 'brush' ||
+    (profile?.family === 'roller' && snap.visible === true && dist <= 6.5)
   );
   if (enBallistics && profile?.isLobCapable && !isCloseMeleeBrawl && !isPreChargeHide && snap.muzzleClear === false && !snap.canLobOverCover && brain.mode === 'fight' && !brain._footPaint) {
     const wr = actor.weaponRunner;
@@ -289,7 +288,7 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
 
   // 6. Post-cover final direct-fire wall-clip guard (exact live check when visible; preserve pre-charge behind cover)
   if (enPerception && isDirectNonLob && !isChargingHold && !isPreChargeHide && !isBrellaCanopy && it.fire) {
-    if (!snap.visible || checkLiveMuzzleWallClip(G, actor, brain, actor.weapon, dist, snap, false)) {
+    if ((!profile.isShortStringer && !snap.visible) || checkLiveMuzzleWallClip(G, actor, brain, actor.weapon, dist, snap, false)) {
       it.fire = false;
     }
   }
@@ -435,7 +434,13 @@ export function botCoverTailFireGuard(brain, G, actor, it, aimDist, dt = 1 / 60)
 
   // Non-charge direct-fire (shooter / dualies): exact 1-ray check along final (aimYaw, aimPitch)
   if (!it.fire) return;
-  if (profile.family === 'splatana' && wr?.charging) return;
+  if ((profile.family === 'splatana' || profile.family === 'stringer') && wr?.charging) return;
+  if (profile.isShortStringer) {
+    if (checkLiveMuzzleWallClip(G, actor, brain, actor.weapon, guardDist, wallClipSnap)) {
+      it.fire = false;
+    }
+    return;
+  }
   if ((!isRankedMode && !snap.visible) || checkLiveMuzzleWallClip(G, actor, brain, actor.weapon, guardDist, wallClipSnap)) {
     it.fire = false;
   }
