@@ -73,7 +73,7 @@ export function drawKelplinePortalMember(b, part) {
     b.beam('metal',light,[cx-sign*.13,y-.15,zz+sign*.02],[cx+sign*.13,y+.15,zz+sign*.02],.16,.012);
   }
   b.decal('terminalHeader',[x+sign*5.7,y,zz+sign*.023],.30*HEADER_ASPECT,.30,[0,yaw,0]);
-  const car = 1.30;
+  const car = 0; // The transverse trolley has a bogie on both rails at the same X.
   plate(car,0,1.65,section*.95,.028,yellow);
   for (const dd of [-.54,.54]) {
     // Bogie hubs are horizontal wheel faces inside the rail, not misleading
@@ -82,6 +82,85 @@ export function drawKelplinePortalMember(b, part) {
     b.cylinder('metal','#c7bc97',x+sign*(car+dd),y,zz+sign*.052,.060,.007,[Math.PI/2,0,0]);
   }
   for (const dx of [-.17,.0,.17]) plate(car+dx,-.015,.062,.20,.042,shoe);
+
+  // The two +/−Z rails are one mechanism. Generate its spanning elements once,
+  // from the real positive-Z rail: no per-frame assembly or duplicate mesh.
+  if (sign > 0) transferHoist(b, x, y, length / 2, z);
+}
+
+// A rail-mounted overhead hoist, not a roof or an extra gameplay platform.
+// The crown is open between girders. All load paths terminate at the four
+// existing column heads; nothing dangles into the departure island.
+function transferHoist(b, cx, railY, halfSpan, halfGauge) {
+  const web='#447e81', flange='#2d5965', dark='#2b4951', seat='#809693';
+  const yellow='#dfa633', face='#f0c15c', motor='#5c7375';
+  const point=(x,dy,z)=>[cx+x,railY+dy,z];
+  const strut=(color,a,c,w,h=w)=>b.beam('metal',color,point(...a),point(...c),w,h);
+  const block=(color,x,dy,z,w,h,d)=>b.box('metal',color,...point(x,dy,z),w,h,d);
+  const end=halfSpan, g=halfGauge;
+  b.scope('transfer-hoist:bridge','kelpline-overhead-rig',()=>{
+    // A shallow haunch at each bent carries the load from the overhead runway
+    // into the existing upright. The web is open, with daylight behind it.
+    for(const side of [-1,1]) {
+      const z=side*g;
+      for(const dir of [-1,1]) {
+        block(seat,dir*end,-.13,z,.32,.50,.39);
+        strut(flange,[dir*end,-1.42,z],[dir*(end-1.55),-.10,z],.23,.20);
+      }
+      // Pitched end panels and an open Warren web distinguish the girder
+      // from the long solid lintel. Blue chords carry across each node.
+      const X=[-end,-end*.75,-end*.25,end*.25,end*.75,end];
+      const H=[.22,1.76,2.35,2.35,1.76,.22];
+      for(let j=0;j<X.length-1;j++) {
+        strut(flange,[X[j],H[j],z],[X[j+1],H[j+1],z],.25,.31);
+        if(j===0 || j===X.length-2) continue;
+        const mid=(X[j]+X[j+1])/2;
+        strut(web,[X[j],H[j]-.03,z],[mid,.10,z],.19,.19);
+        strut(web,[mid,.10,z],[X[j+1],H[j+1]-.03,z],.19,.19);
+      }
+      for(const j of [1,2,3,4]) {
+        block(seat,X[j],H[j]-.05,z,.37,.29,.36);
+      }
+    }
+    // Tie the side trusses into a genuine space frame. Leave the central
+    // trolley bay unroofed; one diagonal in each outer bay prevents racking.
+    for(const [fraction,dy] of [[-.75,1.76],[-.25,2.35],[.25,2.35],[.75,1.76]])
+      strut(web,[end*fraction,dy,-g],[end*fraction,dy,g],.19,.22);
+    for(const dir of [-1,1])
+      strut(seat,[dir*end*.75,1.74,-dir*g],[dir*end*.25,2.33,dir*g],.12);
+  });
+  b.scope('transfer-hoist:cradle','kelpline-overhead-rig',()=>{
+    // Transverse end carriages and wheel axles join the two real rails.
+    // The drum is stowed. A line or hook down to the island would falsely
+    // suggest that it intercepts the player's shots.
+    for(const dir of [-1,1]) {
+      const xx=dir*.78;
+      block(yellow,xx,-.01,0,.26,.35,2*g);
+      block(face,xx,.14,0,.32,.11,2*g-.15);
+      for(const side of [-1,1]) {
+        strut(yellow,[xx,-.03,side*(g-.12)],[xx,-.75,side*.88],.14,.17);
+        block(dark,xx,-.74,side*.84,.25,.22,.20);
+      }
+      block(flange,xx,-.72,0,.22,.16,1.82);
+    }
+    // Actual coaxial flanges & cable layers, with a separate capped drive
+    // casing on one end. The ridged cylinder is readable from below.
+    const axle=[0,0,Math.PI/2], dy=-.68;
+    function drum(color,x,r,w) {
+      b.cylinder('metal',color,...point(x,dy,0),r,w,axle);
+    }
+    drum(dark,0,.14,2.33);
+    drum(motor,0,.41,1.24);
+    for(const xx of [-.58,-.38,-.18,.02,.22,.42,.58]) drum(seat,xx,.44,.072);
+    for(const xx of [-.70,.70]) drum(yellow,xx,.60,.125);
+    drum(dark,1.0,.33,.32);
+    drum(yellow,1.24,.31,.25);
+    for(const xx of [1.15,1.31]) drum(face,xx,.34,.055);
+    // The dark, slotted cradle is raised against the drum, not floating.
+    for(const dir of [-1,1])
+      strut(flange,[dir*.78,-.73,.55],[dir*.53,-1.27,.12],.13,.10);
+    block(yellow,0,-1.24,.12,1.18,.17,.30);
+  });
 }
 
 function coverDetails(b, o) {

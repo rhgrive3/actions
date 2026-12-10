@@ -46,6 +46,50 @@ for (const id of ['tidewater', 'kelpline']) {
           const below=level.groundHeight(x,z,f.bottom-.08);
           assert.ok(Number.isFinite(below)&&r.min[1]-below>=3.37,'real underdeck floor headroom: '+r.id);
         }
+      } else if (r.constraint === 'tidewater-gallery-frame') {
+        assert.equal(id, 'tidewater');
+        const key = r.id.match(/^([AB]_market_(?:bridge|hall)):(transfer-frame|coffer-frame)$/);
+        assert.ok(key && key[1].endsWith(key[2] === 'transfer-frame' ? 'bridge' : 'hall'), r.id);
+        const deck = layout.map3.floors.find(f => f.id === key[1]);
+        assert.ok(deck, r.id);
+        const [x0,x1,z0,z1] = deck.rect;
+        inside(r, [x0,deck.bottom-.84,z0], [x1,deck.bottom,z1]);
+        const level = new Level(layout, map3ArtColliders(layout));
+        const probe = new THREE.Vector3(), minClear = key[2] === 'transfer-frame' ? 2.9 : 3.35;
+        let open = 0;
+        // The AABB spans both the true bearing piers and the open passage.
+        // Skip masonry already sealed before the art pass, not raised ground.
+        for (let x=r.min[0]; x<=r.max[0]; x+=.20) for (let z=r.min[2]; z<=r.max[2]; z+=.20) {
+          if (level.pointInside(probe.set(x,deck.bottom-.04,z))) continue;
+          const ground = level.groundHeight(x,z,deck.bottom-.04);
+          assert.ok(Number.isFinite(ground) && r.min[1]-ground >= minClear, r.id + ': headroom at ' + x + ',' + z);
+          open++;
+        }
+        assert.ok(open > 100, r.id + ': check the real open underside');
+      } else if (r.constraint === 'kelpline-overhead-rig') {
+        assert.equal(id, 'kelpline');
+        const envelopes = {
+          'transfer-hoist:bridge': [[-9.17, 11.40, -1.72], [9.17, 15.80, 1.72]],
+          'transfer-hoist:cradle': [[-2.16, 11.38, -1.74], [2.16, 14.18, 1.74]],
+        };
+        assert.ok(envelopes[r.id], r.id);
+        inside(r, ...envelopes[r.id]);
+        const supports = map3ArtColliders(layout), level = new Level(layout, supports);
+        // Inspect the top playable floor under the full overhead footprint,
+        // rather than trusting assumed floor heights or only the center lane.
+        for (let x = r.min[0]; x <= r.max[0] + .12; x += .12) {
+          for (let z = r.min[2]; z <= r.max[2] + .12; z += .12) {
+            const ground = level.groundHeight(Math.min(x, r.max[0]), Math.min(z, r.max[2]), 11.3);
+            assert.ok(Number.isFinite(ground) && r.min[1] - ground >= 6.4, r.id + ': ground clearance at ' + x + ',' + z);
+          }
+        }
+        if (r.id === 'transfer-hoist:bridge') {
+          for (const x of [-9,9]) for (const z of [-1.5,1.5]) {
+            const seat = [x,13,z];
+            assert.ok(supports.some(s => seat.every((v,i) => s.min[i]-.01 <= v && v <= s.max[i]+.01)), 'real crane support at ' + seat);
+            assert.ok(seat.every((v,i) => r.min[i] <= v && v <= r.max[i]), 'bridge reaches support at ' + seat);
+          }
+        }
       } else if (r.constraint === 'tidewater-high-rig') {
         assert.equal(id,'tidewater'); assert.equal(r.id,'market-festoon');
         inside(r,[-16.15,6.52,-1.20],[16.15,7.98,1.20]);
@@ -80,6 +124,25 @@ for (const id of ['tidewater', 'kelpline']) {
       assert.deepEqual(Array.from(recs.filter(r=>r.constraint==='tidewater-high-rig'),r=>r.id),['market-festoon']);
       assert.deepEqual(Array.from(recs.filter(r=>r.constraint==='tidewater-underdeck-rig'),r=>r.id).sort(),
         ['A_market_bridge:power','B_market_bridge:power']);
+      const galleries = recs.filter(r => r.constraint === 'tidewater-gallery-frame');
+      assert.deepEqual(Array.from(galleries,r=>r.id).sort(),
+        ['A_market_bridge:transfer-frame','A_market_hall:coffer-frame','B_market_bridge:transfer-frame','B_market_hall:coffer-frame']);
+      for (const record of galleries) {
+        assert.ok(record.parts >= 24, record.id + ': joined construction, not a decal');
+        if (!record.id.startsWith('A_')) continue;
+        const opposite = galleries.find(r => r.id === 'B_' + record.id.slice(2));
+        assert.equal(opposite.parts, record.parts);
+        for (const axis of [0, 2]) {
+          assert.ok(Math.abs(opposite.min[axis] + record.max[axis]) < 1e-4);
+          assert.ok(Math.abs(opposite.max[axis] + record.min[axis]) < 1e-4);
+        }
+        assert.ok(Math.abs(opposite.min[1]-record.min[1]) < 1e-4);
+        assert.ok(Math.abs(opposite.max[1]-record.max[1]) < 1e-4);
+      }
+    } else {
+      const overhead = art.group.userData.map3Art.records.filter(r => r.constraint === 'kelpline-overhead-rig');
+      assert.deepEqual(Array.from(overhead, r => r.id).sort(), ['transfer-hoist:bridge', 'transfer-hoist:cradle']);
+      for (const r of overhead) assert.ok(r.parts >= 20, r.id + ': joined volumes, not a single plate');
     }
     assert.ok(art.stats.draws <= 8, `material batching budget: ${art.stats.draws}`);
     assert.ok(art.stats.triangles < 150000, `triangle budget: ${art.stats.triangles}`);
