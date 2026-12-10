@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 import {
   CHARGER_7_IDS,
   NONCHARGER_10_IDS,
@@ -15,7 +16,7 @@ import {
   buildRankedSchedule,
   verifyScheduleIntegrity,
 } from '../benchmarks/lib/bot-validation-cohorts.mjs';
-import { runBench, applyActorSoftPush } from '../benchmarks/bot-validation-harness.mjs';
+import { runBench, applyActorSoftPush, createSourceSnapshot } from '../benchmarks/bot-validation-harness.mjs';
 import { runCompare } from '../benchmarks/bot-validation-ablation.mjs';
 
 test('WEAK_17_2088 cohort has 7 chargers + 10 non-chargers = 17 unique IDs and disjoint dev/holdout seeds', () => {
@@ -327,4 +328,41 @@ test('ext10 4869992760: applyActorSoftPush separates coincident actors (producti
   calls.length = 0;
   push([mk(0, 0, 0, { remote: true }), mk(0, 0, 0, { remote: true })]);
   assert.equal(calls.length, 0, 'both-remote pair still skipped');
+});
+
+test('2102: clean and dirty source snapshots are isolated from caller edits', () => {
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'inkwave-snapshot-test-'));
+  const git = (...args) => {
+    const result = spawnSync('git', ['-C', repo, ...args], { encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout.trim();
+  };
+  let clean, dirty;
+  try {
+    git('init', '-q');
+    const file = path.join(repo, 'game.mjs');
+    fs.writeFileSync(file, 'export const speed = 1;\n');
+    git('add', 'game.mjs');
+    git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'fixture');
+    const sha = git('rev-parse', 'HEAD');
+    clean = createSourceSnapshot(repo);
+    assert.equal(clean.identity.gitSha, sha);
+    assert.equal(clean.identity.gitDirty, false);
+    fs.writeFileSync(file, 'export const speed = 2;\n');
+    fs.writeFileSync(path.join(repo, 'new.mjs'), 'export const extra = true;\n');
+    dirty = createSourceSnapshot(repo);
+    assert.equal(dirty.identity.gitDirty, true);
+    assert.match(dirty.identity.snapshotSha256, /^[0-9a-f]{64}$/);
+    fs.writeFileSync(file, 'export const speed = 1;\n');
+    fs.unlinkSync(path.join(repo, 'new.mjs'));
+    assert.equal(fs.readFileSync(path.join(clean.repo, 'game.mjs'), 'utf8'), 'export const speed = 1;\n');
+    assert.equal(fs.readFileSync(path.join(dirty.repo, 'game.mjs'), 'utf8'), 'export const speed = 2;\n');
+    assert.ok(fs.existsSync(path.join(dirty.repo, 'new.mjs')));
+  } finally {
+    if (clean) clean.cleanup();
+    if (dirty) dirty.cleanup();
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+  assert.ok(!fs.existsSync(clean.repo));
+  assert.ok(!fs.existsSync(dirty.repo));
 });
