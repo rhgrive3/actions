@@ -1,0 +1,67 @@
+name: Wide Roller out-of-range v3 validation
+on:
+  push:
+    branches: [verify/wide-roller-v3]
+permissions:
+  contents: read
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 234118932f281a58e93e5a811ac5a14c452cb9fc
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          test "$(git rev-parse HEAD)" = 234118932f281a58e93e5a811ac5a14c452cb9fc
+          node --experimental-vm-modules --test patches/splatoon3/tests/bot-ai-wide-roller-recovery.test.mjs patches/splatoon3/tests/bot-ai-roller.test.mjs patches/splatoon3/tests/bot-ai-anti-cheat.test.mjs
+  paired:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        seed: [8122301, 9123753]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 7a502bf9a17aa3f3db3566200d01812b4e440ed3
+          path: baseline
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: cfd3aebd5eb436e4b8dc03fd277c0c9ca16877ae
+          path: pre-integration
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 234118932f281a58e93e5a811ac5a14c452cb9fc
+          path: v3
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Paired 90s comparison against both baselines
+        env:
+          SEED: ${{ matrix.seed }}
+        run: |
+          set -euo pipefail
+          test "$(git -C baseline rev-parse HEAD)" = 7a502bf9a17aa3f3db3566200d01812b4e440ed3
+          test "$(git -C pre-integration rev-parse HEAD)" = cfd3aebd5eb436e4b8dc03fd277c0c9ca16877ae
+          test "$(git -C v3 rev-parse HEAD)" = 234118932f281a58e93e5a811ac5a14c452cb9fc
+          mkdir -p evidence
+          node baseline/scripts/benchmarks/bot-ab-schedule.mjs --kind shooter --weapons s3-roller-wide --pairs 8 --seed-base "$SEED" --seconds 90 --out evidence/schedule.json
+          for rev in baseline pre-integration v3; do
+            test -z "$(git -C "$rev" status --porcelain)"
+            node --experimental-vm-modules baseline/scripts/benchmarks/bot-ab-bench.mjs --repo "$PWD/$rev" --schedule evidence/schedule.json --out "evidence/$rev.jsonl" --workers 2 --label "$rev"
+          done
+          node baseline/scripts/benchmarks/bot-ab-stats.mjs --base evidence/baseline.jsonl --cand evidence/pre-integration.jsonl --cand evidence/v3.jsonl --weapons s3-roller-wide --subject --boot 10000 --out evidence/comparison
+          cat evidence/comparison.md
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: wide-v3-${{ matrix.seed }}
+          path: evidence/
