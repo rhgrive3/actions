@@ -918,6 +918,7 @@ export function evaluateCoverBombTactic(brain, G, actor, snap, it, dt) {
       }
       it.sub = false;
       it.fire = false;
+      it.squid = false;
       brain.bombCd = 5.5;
       active.phase = 'release';
       active.releaseT = 0;
@@ -925,6 +926,7 @@ export function evaluateCoverBombTactic(brain, G, actor, snap, it, dt) {
     }
     it.sub = true;
     it.fire = false;
+    it.squid = false;
     return active.pitch;
   }
 
@@ -977,6 +979,7 @@ export function evaluateCoverBombTactic(brain, G, actor, snap, it, dt) {
     if (validateCoverBombArc(G, actor, candYaw, candPitch, lx, ly, lz)) {
       it.sub = true;
       it.fire = false;
+      it.squid = false;
       // Hold aim via _coverBomb state machine instead of native 1-frame _bombAim/_releaseBomb,
       // and consume bombCd only once actual aim converges and live release arc is verified.
       let pool = brain._coverBombPool;

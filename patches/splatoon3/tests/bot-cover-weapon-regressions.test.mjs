@@ -331,3 +331,80 @@ test('Adversarial review regressions: Ballpoint/Nautilus PEEK_OUT streaming fire
     assert.equal(itLowHp.fire, false, 'OPEN -> HIDE at low HP (< 0.55) must prioritize survival swim over starting a charge');
   }
 });
+
+test('Adversarial review R2 regressions: Snipewriter 5H loaded rounds never duck/squid-cancel, and evaluateCoverBombTactic clears it.squid on aim & release', () => {
+  const G = {
+    PLAYER: { hp: 100, inkMax: 100 },
+    physics: {
+      los: () => false,
+      segment: (_a, _b, out) => { out.hit = false; out.dist = Infinity; return out; },
+    },
+    level: { groundHeight: () => 0, blocks: [{ x: 0, y: 0, z: 3, w: 2, h: 1.4, d: 1 }] },
+    match: { ranked: { mode: 'zones' } },
+  };
+
+  // 1. Snipewriter 5H with 4 remaining rounds must NOT duck to HIDE after round 1 or squid-cancel its magazine
+  const pencil = {
+    alive: true, grounded: true, groundTeam: 1, hp: 50, ink: 62, pos: makeVec(0, 0, 0),
+    weapon: { id: 's3-charger-pencil', family: 'charger', range: 26, chargeTime: 1.2 },
+    weaponRunner: { charging: false, streaming: false, charge: 0, catalogState: { rounds: 4 } },
+  };
+  const pencilProfile = deriveCombatBallistics(pencil.weapon);
+  const pencilBrain = {
+    mode: 'fight',
+    _coverState: {
+      state: 'SHOOT', stateT: 0.2, lockT: 0, prevCharging: true,
+      hasPeek: true, peekX: 0, peekZ: 0, hasHide: true, hideX: -2, hideZ: 0,
+      occluderBlock: 0, edgeSide: 1, damagedEdgeT: 0,
+    },
+  };
+  const itPencil = { fire: false, squid: false, sub: false, jump: false };
+  evaluateCoverPeek(
+    pencilBrain, G, pencil, 1 / 60, makeVec(0, 0, 1), itPencil,
+    { hasTarget: true, visible: true, muzzleClear: true, aimRayClipsWall: false, pos: makeVec(0, 0, 15), lastSeenPos: makeVec(0, 0, 15), lastSeenAge: 0 },
+    pencilProfile, { isRanked: true },
+  );
+  assert.equal(pencilBrain._coverState.state, 'SHOOT', 'Snipewriter 5H with loaded rounds must stay in SHOOT instead of ducking to HIDE');
+  assert.equal(itPencil.squid, false, 'Snipewriter 5H with loaded rounds must never be squid-canceled');
+
+  // Even if already in HIDE, loaded rounds immediately exit to OPEN without setting it.squid = true
+  pencilBrain._coverState.state = 'HIDE';
+  const itHidePencil = { fire: false, squid: false, sub: false, jump: false };
+  evaluateCoverPeek(
+    pencilBrain, G, pencil, 1 / 60, makeVec(0, 0, 1), itHidePencil,
+    { hasTarget: true, visible: true, muzzleClear: true, aimRayClipsWall: false, pos: makeVec(0, 0, 15), lastSeenPos: makeVec(0, 0, 15), lastSeenAge: 0 },
+    pencilProfile, { isRanked: true },
+  );
+  assert.equal(pencilBrain._coverState.state, 'OPEN', 'Snipewriter 5H with loaded rounds must immediately exit HIDE');
+  assert.equal(itHidePencil.squid, false, 'Snipewriter 5H exiting HIDE must not set it.squid=true');
+
+  // 2. evaluateCoverBombTactic clears it.squid = false on initiation, aim hold, and release
+  const bomber = {
+    alive: true, grounded: true, groundTeam: 1, hp: 100, ink: 100, pos: makeVec(0, 0, 0),
+    aimYaw: 0, aimPitch: 0.25,
+    weapon: { id: 's3-shooter-normal', family: 'shooter', sub: 'bomb', subInkCost: 70, range: 12 },
+    weaponRunner: { aimingSub: false },
+  };
+  const bombBrain = { mode: 'fight', bombCd: 0, aimYaw: 0, aimPitch: 0.25 };
+  const snapHidden = { hasTarget: true, visible: false, hidden: true, muzzleClear: false, occluderBlock: 0, lastSeenPos: makeVec(0, 0, 10), lastSeenAge: 0.3 };
+  const itBomb = { fire: false, squid: true, sub: false, special: false };
+  const initPitch = evaluateCoverBombTactic(bombBrain, G, bomber, snapHidden, itBomb, 1 / 60);
+  assert.ok(Number.isFinite(initPitch), 'cover bomb should initiate over clear arc');
+  assert.equal(itBomb.sub, true);
+  assert.equal(itBomb.squid, false, 'cover bomb initiation must clear it.squid so actor.js arms sub');
+
+  // Aim hold tick with squid re-set by caller must also clear it.squid
+  itBomb.squid = true;
+  evaluateCoverBombTactic(bombBrain, G, bomber, snapHidden, itBomb, 1 / 60);
+  assert.equal(itBomb.sub, true);
+  assert.equal(itBomb.squid, false, 'cover bomb aim hold must clear it.squid');
+
+  // Release tick with aimingSub=true and converged aim must clear it.squid
+  bomber.weaponRunner.aimingSub = true;
+  bombBrain.aimYaw = bombBrain._coverBomb.yaw;
+  bombBrain.aimPitch = bombBrain._coverBomb.pitch;
+  itBomb.squid = true;
+  evaluateCoverBombTactic(bombBrain, G, bomber, snapHidden, itBomb, 1 / 60);
+  assert.equal(itBomb.sub, false);
+  assert.equal(itBomb.squid, false, 'cover bomb release commit must clear it.squid so subReleased is not masked');
+});

@@ -1230,6 +1230,14 @@ function horizontalDistance(a, b) {
   return Math.hypot(a.x - b.x, a.z - b.z);
 }
 
+function retreatHpThreshold(actor) {
+  const id = actor?.weapon?.id;
+  const wr = actor?.weaponRunner;
+  if (id === 's3-charger-pencil' && (wr?.catalogState?.rounds || 0) > 0) return 0.50;
+  if (id === 's3-spinner-hypershort' && wr?.charging && (wr?.charge || 0) >= 0.45) return 0.45;
+  return 0.34;
+}
+
 export function installRankedBots(api = {}) {
   const { G, BotBrain } = api;
   const proto = BotBrain?.prototype;
@@ -1262,6 +1270,7 @@ export function installRankedBots(api = {}) {
         clearRankedTransitLatches(this);
         resetRankedWallClimbState(this);
       }
+      if (!actor?.alive || actor.superJumpState) botCoverResetSteerState(this);
       return update.call(this, dt);
     }
     if(engine.mode!=='tower'&&this._nativeTowerBoarding)this._nativeTowerBoarding=null;
@@ -1310,13 +1319,14 @@ export function installRankedBots(api = {}) {
     const hpMaxPre = G?.PLAYER?.hp || 100;
     const preHpFrac = (Number.isFinite(actor.hp) ? actor.hp : hpMaxPre) / hpMaxPre;
     this._rankedRetreatBlockT = Math.max(0, (this._rankedRetreatBlockT || 0) - dt);
+    const preRetreatHp = retreatHpThreshold(actor);
     let blockNativeRetreat = false;
-    if (this.mode === 'retreat' || preHpFrac < 0.34) {
+    if (this.mode === 'retreat' || preHpFrac < preRetreatHp) {
       const preGoal = preGoalNow;
       const preObjLocked = Boolean(preGoal && (preGoal.action === 'carry' || preGoal.action === 'ride'
         || preGoal.action === 'barrier' || (preGoal.action === 'paint' && preHpFrac >= 0.25)));
       const preCanRetreat = !carrier && !preObjLocked
-        && (!Number.isFinite(actor.hp) || (preHpFrac < 0.34
+        && (!Number.isFinite(actor.hp) || (preHpFrac < preRetreatHp
           && (actor.lastDamage ?? 99) < 0.75 && this.retreatT > 1.5
           && Boolean(this.path && this.pi < this.path.length)));
       if (this.mode === 'retreat' && !preCanRetreat) {
@@ -1325,7 +1335,7 @@ export function installRankedBots(api = {}) {
         this.path = null;
         if (this._rankedRetreatBlockT <= 0) this._rankedRetreatBlockT = 1.5;
       }
-      blockNativeRetreat = preHpFrac < 0.34
+      blockNativeRetreat = preHpFrac < preRetreatHp
         && (carrier || preObjLocked || this._rankedRetreatBlockT > 0 || (actor.lastDamage ?? 99) >= 0.75);
     }
     const savedDiff = this.diff;
@@ -1418,8 +1428,9 @@ export function installRankedBots(api = {}) {
     const hpFrac = (Number.isFinite(actor.hp) ? actor.hp : hpMax) / hpMax;
     const objectiveLocked = goal.action === 'carry' || goal.action === 'ride' || goal.action === 'barrier'
       || (goal.action === 'paint' && hpFrac >= 0.25);
+    const retreatHp = retreatHpThreshold(actor);
     const retreating = !carrier && !objectiveLocked && !clamThrowReachable && this.mode === 'retreat'
-      && (!Number.isFinite(actor.hp) || (hpFrac < 0.34 && (actor.lastDamage ?? 99) < 0.75
+      && (!Number.isFinite(actor.hp) || (hpFrac < retreatHp && (actor.lastDamage ?? 99) < 0.75
         && this.retreatT > 1.5 && Boolean(this.path && this.pi < this.path.length)));
     if (this.mode === 'retreat' && !retreating) {
       this.mode = this.target ? 'fight' : 'paint';
@@ -1509,10 +1520,17 @@ export function installRankedBots(api = {}) {
       resetRankedWallClimbState(this, true);
     } else if (_rkFlags.climb && !G.level?.native && updateRankedWallClimb(this, G, dt, api.PLAYER)) {
       if (this._navClimbIntent) clearRankedTransitLatches(this);
+      botCoverResetSteerState(this);
       return result;
     }
     if (!point(goal.pos)) {
-      if (nativeTail && typeof oldTail === 'function') oldTail.apply(this, nativeTail);
+      if (nativeTail && typeof oldTail === 'function') {
+        const npWb = _rkFlags.reachability && G?.level && nativeTail[1]
+          && guardWaterEdgeVelocity(actor, nativeTail[1], G.level, finite(api.PLAYER?.fallDeathY, -1.5), { brain: this, nowT: Number.isFinite(this.t) ? this.t : finite(G?.time, 0) });
+        if (npWb) this._needJump = false;
+        oldTail.apply(this, nativeTail);
+        if (npWb) { actor.intent.move.set(nativeTail[1].x, 0, nativeTail[1].z); actor.intent.jump = false; }
+      }
       return result;
     }
     const ridingTower = towerCombat && groundedTowerRider(actor, rowForGoal, engine, match.rankedWorld, goal.action === 'ride' ? point(goal.pos) : null);

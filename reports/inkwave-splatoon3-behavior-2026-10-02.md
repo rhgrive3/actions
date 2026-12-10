@@ -7984,7 +7984,7 @@ AI/ルールへの差分: 到達できる経路が旧6,000探索上限で14件�
 
 - **本家参照**: INKWAVE 独自の Bot 意思決定（スプラトゥーン3 Ver. 11.3.0 準拠ステージ・武器パラメータ上で動作）。本家実機 AI との一致は主張しない。
 - **実装箇所**:
-  - `patches/splatoon3/runtime/ranked/bots.mjs`: `towerApproachPath` の非負コスト判定メモ化・最適枝刈り（`NavGraph.withPathMemo` かつ標準 `Array.isArray(nav._pathMemo)` のみ有効、カスタムグラフは厳密フォールバック）、`alreadyRiding` 先行評価とデッキ端 `pathDone` 60Hz 再探索抑制、前処理・後処理による撤退抑制整合（`preCanRetreat` / `_rankedRetreatBlockT = 1.5s` / `finally` 復元付き `fireDiscipline: 0` で 30Hz 再突入振動と 1.5〜3.6s 無抵抗ロックアウトの両方を解消）、`savedJumpCd - dt` 単一減算および `_wallHoldT`/`_terrainStrafeFlipCd` 二重減算解消。
+  - `patches/splatoon3/runtime/ranked/bots.mjs`: `towerApproachPath` の `getNavCostProps(nav)` + 空間グリッド `nav.cells` + ユークリッド下界枝刈り（`useMetricBound` + 同点 `c.order` 保持）、`alreadyRiding` 先行評価とデッキ端 `pathDone` 60Hz 再探索抑制、前処理・後処理による撤退抑制整合（`preCanRetreat` / `_rankedRetreatBlockT = 1.5s` / `finally` 復元付き `fireDiscipline: 0` で 30Hz 再突入振動と 1.5〜3.6s 無抵抗ロックアウトの両方を解消）、`savedJumpCd - dt` 単一減算および `_wallHoldT`/`_terrainStrafeFlipCd` 二重減算解消。
   - `patches/splatoon3/runtime/bot-cover-combat.mjs` / `bot-cover-perception.mjs` / `bot-cover-ballistics.mjs`: Brella 傘展開スキーマ整合（`canopy?.open && !canopy.launched`）、チャージャー/スピナー/ストリンガーの `HIDE` 中プリチャージ維持とブロック時曲射ホールド `0.45s` 上限、ターゲット切替時 `_lobCache.tick = -999` 無効化、`earlyLedgeLip` 距離上限撤去、CQC (`< 3.5m`) バイパス時 `latSign = 0` リセット、敵インク足元クリア（`aimPitch <= -0.55`）と経路塗り保護、`evaluateLobClearance` 実弾道（`p1`）厳密検証。
   - `patches/splatoon3/runtime/bot-cover-peek.mjs` / `bot-cover-terrain.mjs`: `SHOOT` 状態での `lockT` リセット除去と再ピーク失敗・遠距離 `hidePos` 乖離時の `OPEN` 復帰、遮蔽ブロック切替・`selectPeekEdge` 失敗時の `hasPeek`/`hasHide` 無効化、ストリンガー `OPEN -> PEEK_OUT` フォールバック、ガチルール積極進行時（`paint`/`ride`/`carry`/`collect`/`barrier`/`throw`）の前線 `< 15.0m` 高台クランプ解除、戦術撤退時の自陣インク優先（`+8` / 敵陣 `-12`）。
 - **再現操作**:
