@@ -37,6 +37,7 @@ import {
 import {
   updatePerceptionSnapshot,
   resetPerceptionSnapshot,
+  isTargetStrictlyHidden,
   checkLiveMuzzleWallClip,
 } from '../runtime/bot-cover-perception.mjs';
 
@@ -5908,4 +5909,53 @@ test('R53-D2: !steered fallback in rankedUpdate restores post-update steering/pr
   assert.equal(tailObserved.trueStuckT, 0.18, 'fallback must restore post-update _trueStuckT');
   assert.equal(tailObserved.path, nativePath, 'fallback must restore post-update native path');
   assert.equal(tailObserved.pi, 1, 'fallback must restore post-update pi');
+});
+
+test('R54-A1: OPEN wantRecoveryHide on !snap.visible does not enter HIDE when readyChargeNoHide or releasingProtectedCharge is true', () => {
+  const blk = {
+    id: 0, solid: true,
+    center: { x: 0, y: 1, z: 3 }, half: { x: 1.5, y: 1, z: 0.5 },
+    axes: [{ x: 1, y: 0, z: 0 }, { x: 0, y: 1, z: 0 }, { x: 0, y: 0, z: 1 }],
+    aabbMin: { x: -1.5, y: 0, z: 2.5 }, aabbMax: { x: 1.5, y: 2, z: 3.5 },
+  };
+  const G = {
+    PLAYER: { hp: 100, inkMax: 100, fallDeathY: -5 },
+    level: { groundHeight: () => 0, blocks: [blk], queryBlocks: () => [0] },
+    physics: { los: () => false, bodyFits: () => true },
+  };
+  const weapon = { id: 's3-charger-normal', family: 'charger', range: 22, inkPerShot: 18 };
+  const profile = deriveCombatBallistics(weapon);
+  const actor = makeActor({ slot: 0, team: 0, groundTeam: 1, hp: 50, ink: 20, pos: { x: 0, y: 0, z: 0 }, weapon, weaponRunner: { charging: true, streaming: false, charge: 0.90 } });
+  const brain = { mode: 'fight', _coverState: { state: 'OPEN', stateT: 0.2, edgeSide: 1, occluderBlock: -1 } };
+  const snap = { hasTarget: true, visible: false, hidden: true, pos: makeMove(0, 0, 12), lastSeenPos: makeMove(0, 0, 12), lastSeenAge: 0.2, muzzleClear: true, occluderBlock: -1, aimRayClipsWall: false };
+  const it = { fire: true, squid: false };
+  evaluateCoverPeek(brain, G, actor, 1 / 60, makeMove(0, 0, 0), it, snap, profile, false);
+  assert.equal(brain._coverState.state, 'OPEN', 'ready charge on !snap.visible must not enter HIDE only to kick out on next tick');
+});
+
+test('R54-B1: isTargetStrictlyHidden fails closed (true) when brain.seeTimer is NaN', () => {
+  const enemy = makeActor({ slot: 4, team: 1, pos: { x: 10, y: 0, z: 10 } });
+  const brain = { target: enemy, hasLastSeen: true, seeTimer: NaN, lastSeenPos: makeMove(1, 0, 1) };
+  assert.equal(isTargetStrictlyHidden(brain), true, 'NaN seeTimer with hasLastSeen=true must fail closed as strictly hidden');
+  const tracked = botCoverTrackedTarget(brain, enemy);
+  assert.notEqual(tracked, enemy, 'botCoverTrackedTarget must not leak raw live enemy when seeTimer is NaN');
+});
+
+test('R54-B2: evaluateElevationPosture low-ground branch ignores stale lastSeenPos when _hasSeenPos=false', () => {
+  const probes = [];
+  const G = {
+    level: { groundHeight: () => 0 },
+    physics: {
+      los(a, b) {
+        probes.push({ bx: b.x, by: b.y, bz: b.z });
+        return true;
+      },
+    },
+  };
+  const actor = makeActor({ slot: 0, team: 0, hp: 50, pos: { x: 10, y: 0, z: 10 }, grounded: true });
+  const brain = { mode: 'fight', _coverTick: 5 };
+  const snap = { hasTarget: true, visible: true, pos: { x: 15, y: 4, z: 10 }, lastSeenPos: { x: 0, y: 0, z: 0 }, _hasSeenPos: false };
+  evaluateElevationPosture(brain, G, actor, snap, makeMove(1, 0, 0), 5, 14, 1 / 60, false);
+  assert.ok(probes.length > 0, 'low-ground evasion should run LOS probes');
+  assert.ok(probes.every((p) => p.bx === 15 && p.bz === 10), 'low-ground LOS probes must target snap.pos (15,10) rather than phantom (0,0) lastSeenPos');
 });

@@ -592,10 +592,10 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
     const wantPreChargeHide = !bombBusy && !isStreaming && !hasStoredCharge && isCharge && !charging && !isMagLoaded && !snap.visible && dist > 6.5 && inkFrac >= 0.25;
     const releasingProtectedCharge = Boolean(chargeProtected && it && !it.fire);
     const readyChargeNoHide = Boolean(isCharge && (hasStoredCharge || (charging && chargeVal >= 0.72)));
-    const wantRecoveryHide = !isStreaming && !isLobOrBrawl && !sameFloorCqb && (
+    const wantRecoveryHide = !isStreaming && !isLobOrBrawl && !sameFloorCqb && !releasingProtectedCharge && !readyChargeNoHide && (
       !snap.visible
         ? (hpFrac < 0.60 || inkFrac < 0.28)
-        : (!releasingProtectedCharge && !readyChargeNoHide && ((hpFrac < 0.38 && lastDmg < 0.45) || inkFrac < 0.14))
+        : ((hpFrac < 0.38 && lastDmg < 0.45) || inkFrac < 0.14)
     );
 
     if (wantPreChargeHide || (!shotBlocked && wantRecoveryHide)) {

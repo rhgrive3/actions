@@ -137,7 +137,8 @@ export function resetPerceptionSnapshot(brain) {
 }
 
 export function isTargetStrictlyHidden(brain) {
-  return Boolean(brain?.target && brain.hasLastSeen && (brain.seeTimer ?? 0) <= 1 + EPS);
+  const seeTimer = Number.isFinite(brain?.seeTimer) ? brain.seeTimer : 0;
+  return Boolean(brain?.target && brain.hasLastSeen && seeTimer <= 1 + EPS);
 }
 
 /**

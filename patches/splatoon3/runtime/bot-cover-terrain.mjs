@@ -352,7 +352,7 @@ export function evaluateElevationPosture(brain, G, actor, snap, move, dist, effe
   const coverStateLow = brain._coverState?.state;
   const isCoverPeekOrHideLow = coverStateLow === 'PEEK_OUT' || coverStateLow === 'HIDE';
   if (!isCoverPeekOrHideLow && visible && dy <= TERRAIN_COMBAT.lowGroundMaxDy && (dist > effectiveRange * 0.65 || hpFrac < 0.65)) {
-    const threatPos = isFinitePos(snap?.lastSeenPos) ? snap.lastSeenPos : targetPos;
+    const threatPos = hasValidLastSeen ? snap.lastSeenPos : targetPos;
     const dx = threatPos.x - px;
     const dz = threatPos.z - pz;
     const horiz = Math.hypot(dx, dz) || 1;
