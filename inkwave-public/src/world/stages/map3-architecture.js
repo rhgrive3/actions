@@ -2,7 +2,7 @@
 // describe real Level geometry, not a background skirt. Every route and wall
 // is rotated for the other team; the original source remains independently
 // auditable. See docs/stage-redesign/map3/built-space-review.md.
-import { OCT, ARC } from '../mapkit.js';
+import { OCT, ARC, OCTRAMP } from '../mapkit.js';
 
 const floor = (id, rect, y, role, bottom = -4) => ({ id: `A_${id}`, rect, y, bottom: bottom === 'slab' ? +(y - .6).toFixed(2) : bottom, material: 'solid', role });
 const ramp = (id, rect, axis, y0, y1, role, solid = false) => ({ id: `A_${id}`, rect, axis, y0, y1, thickness: .6, role,
@@ -19,6 +19,15 @@ const rotatePoint = p => [-p[0], p[1], -p[2]];
 export function map3ShapeBlocks(shape, y0, y1, o = {}) {
   if (shape.kind === 'octagon') return OCT(shape.center[0], shape.center[1], shape.radius, y0, y1, o);
   if (shape.kind === 'arc') return ARC(shape.center[0], shape.center[1], shape.r, shape.t, y0, y1, shape.a0, shape.a1, shape.n, o);
+  // A thin ramp onto an octagon's diagonal face (mapkit OCTRAMP). Its top runs
+  // from yLow at the far end to the octagon's 45-degree corner slab (yTop - .1).
+  if (shape.kind === 'octramp') {
+    const [cx, cz] = shape.center, [sx, sz] = shape.dir;
+    const run = shape.run, rise = shape.yTop - .1 - shape.yLow;
+    // Level.R measures thickness normal to the slope; keep a vertical .6 slab.
+    return [OCTRAMP(cx, cz, shape.radius, shape.yLow, shape.yTop, sx, sz, run, shape.width,
+      { ...o, thin: true, thickness: .6 * run / Math.hypot(run, rise) })];
+  }
   throw new Error(`Unknown MAP3 wall shape ${shape.kind}`);
 }
 // A thin ramp laid on a deck that has a street beneath it cannot be a filled
@@ -41,11 +50,17 @@ export function map3RampSupportBoxes(ramp) {
 }
 export const map3RecordBlockCount = record => record.shape ? map3ShapeBlocks(record.shape, 0, 1).length
   : 1 + map3RampSupportBoxes(record).length;
+// Plan corners of an R ramp: its low and high edges, width across the run.
+function rampCorners(r) {
+  const dx = r.high[0] - r.low[0], dz = r.high[2] - r.low[2], len = Math.hypot(dx, dz);
+  const px = -dz / len * r.width / 2, pz = dx / len * r.width / 2;
+  return [r.low, r.high].flatMap(e => [[e[0] + px, e[2] + pz], [e[0] - px, e[2] - pz]]);
+}
 const round6 = n => Math.round(n * 1e6) / 1e6 + 0;
 function shapeRect(shape) {
   const rect = [Infinity, -Infinity, Infinity, -Infinity];
   for (const b of map3ShapeBlocks(shape, 0, 1)) {
-    const corners = b.kind === 'box' ? [[b.min[0], b.min[2]], [b.max[0], b.max[2]]] : [-1, 1].flatMap(sx => [-1, 1].map(sz => {
+    const corners = b.kind === 'box' ? [[b.min[0], b.min[2]], [b.max[0], b.max[2]]] : b.kind === 'ramp' ? rampCorners(b) : [-1, 1].flatMap(sx => [-1, 1].map(sz => {
       const a = b.rotY * Math.PI / 180, lx = sx * b.size[0] / 2, lz = sz * b.size[2] / 2;
       // Level's obox: local x/z turned by rotY about +Y
       return [b.center[0] + lx * Math.cos(a) + lz * Math.sin(a), b.center[2] - lx * Math.sin(a) + lz * Math.cos(a)];
@@ -58,7 +73,8 @@ function shapeRect(shape) {
 }
 const roundWall = (id, shape, y0, y1, role) => ({ id: `A_${id}`, rect: shapeRect(shape), y0, y1, paint: true, role, style: 'round', shape });
 const rotateShape = s => ({ ...s, center: [-s.center[0] + 0, -s.center[1] + 0],
-  ...(s.kind === 'arc' ? { a0: s.a0 + 180, a1: s.a1 + 180 } : {}) });
+  ...(s.kind === 'arc' ? { a0: s.a0 + 180, a1: s.a1 + 180 } : {}),
+  ...(s.kind === 'octramp' ? { dir: [-s.dir[0] + 0, -s.dir[1] + 0] } : {}) });
 function paired(records, kind) {
   return records.concat(records.map(record => ({ ...record,
     id: record.id.replace(/^A_/, 'B_'),
@@ -77,10 +93,22 @@ function freeze(value) {
 function architecture(id, spec) {
   return freeze({ id, version: 1,
     floors: paired(spec.floors, 'floors'), ramps: paired(spec.ramps, 'ramps'),
-    walls: paired(spec.walls, 'walls'), routes: paired(spec.routes, 'routes'),
+    // `centre` walls stand on the half-turn centre itself and are their own
+    // rotation, so they are emitted once rather than paired.
+    walls: [...(spec.centre || []), ...paired(spec.walls, 'walls')], routes: paired(spec.routes, 'routes'),
     sightlines: spec.sightlines,
     // Frozen source obstacles the owner asked to take out of play (both teams).
-    removedObstacles: Object.freeze((spec.removeObstacles || []).flatMap(id => [id, id.replace(/^A_/, 'B_')])),
+    removedObstacles: Object.freeze([...new Set((spec.removeObstacles || []).flatMap(id => [id, id.replace(/^A_/, 'B_')]))]),
+    // Frozen floors the owner asked to rebuild: neither built nor dressed. The
+    // source record is untouched and stays the audit reference.
+    removedFloors: Object.freeze([...new Set((spec.removeFloors || []).flatMap(id => [id, id.replace(/^A_/, 'B_')]))]),
+    // Objective placements that had to follow the rebuilt terrain. Zones are
+    // never overridden; every other key replaces the frozen rule record.
+    ruleOverrides: freeze({ ...(spec.rules || {}) }),
+    // Frozen nominal routes whose tail had to follow the rebuilt terrain; the
+    // A record is given and the B record is its half turn, like every record.
+    routeOverrides: freeze(Object.fromEntries(Object.entries(spec.routeOverrides || {}).flatMap(([id, points]) =>
+      [[id, points], [id.replace(/^A_/, 'B_'), points.map(p => rotatePoint(p).map(n => n + 0))]]))),
   });
 }
 
@@ -194,10 +222,50 @@ const tidewater = architecture('tidewater', {
   ],
 });
 
+// v5 centre (2026-12-10, owner chose a rebuild): a round raised island in the
+// open low junction. Octagon apothem and the diagonal ramp that lands on its
+// 45-degree face from the corner of each boarding deck (low end (10, 3.6, -10)).
+const ISLAND = Object.freeze({ center: [0, 0], radius: 6.5, top: 4.8 });
+const ISLAND_A = ISLAND.radius * Math.cos(Math.PI / 8), ISLAND_FACE = ISLAND_A / Math.SQRT2;
+const ISLAND_RAMP_RUN = 10 * Math.SQRT2 - ISLAND_A;
+const islandRamp = { kind: 'octramp', center: ISLAND.center, radius: ISLAND.radius, yLow: 3.6, yTop: ISLAND.top,
+  dir: [1, -1], run: ISLAND_RAMP_RUN, width: 5 };
+// The tower and the main route climb that ramp, cross the corner slab (4.7),
+// step onto the island top (4.8) and pass over the centre.
+const islandClimb = [[10, 3.6, -10], [ISLAND_FACE, 4.7, -ISLAND_FACE], [2.55, 4.7, -2.55], [2.45, 4.8, -2.45], [0, 4.8, 0]];
+const half = p => [-p[0] + 0, p[1], -p[2] + 0];
+
 const kelpline = architecture('kelpline', {
   // Owner request (2026-12-10): no wall directly in front of the spawn. The
   // launch court opens straight onto its descent, as Splatoon 3 spawns do.
-  removeObstacles: ['A_spawn_screen'],
+  // v5: the bridge-edge shelters stood on the removed bridge; the low service
+  // cover stood where the island now is.
+  removeObstacles: ['A_spawn_screen', 'A_bridge_edge', 'central_service_cover'],
+  // v5: the centre was one flat 3.6 bridge running from boarding deck to
+  // boarding deck over a hidden low junction, with nothing to hold. The three
+  // bridge slabs are not built: the junction is an open low plaza (0) with the
+  // splat zones, and in its middle a round island (4.8) one step above both
+  // boarding decks (3.6), reached by a diagonal ramp from each deck corner and
+  // otherwise by ink-climbing its walls from the plaza.
+  removeFloors: ['central_west', 'central_solid', 'central_east'],
+  centre: [{ id: 'central_island', rect: [-ISLAND_A, ISLAND_A, -ISLAND_A, ISLAND_A].map(n => Math.round(n * 1e6) / 1e6 + 0),
+    y0: 0, y1: ISLAND.top, paint: true, walkable: true, style: 'island',
+    role: 'round raised island in the open low plaza: the held centre, ink-climbable from the plaza',
+    shape: { kind: 'octagon', center: ISLAND.center, radius: ISLAND.radius } }],
+  // Objectives that rode the removed bridge follow the island. Zones (low plaza)
+  // are unchanged; the tower keeps its two lanes on the boarding decks.
+  rules: {
+    tower: { path: [[7, 3.6, -28], [7, 3.6, -13], ...islandClimb, ...islandClimb.slice(0, -1).reverse().map(half), half([7, 3.6, -13]), half([7, 3.6, -28])] },
+    rainmaker: { center: [0, ISLAND.top, 0] },
+    clams: { pickupPoints: [[-18, 0, -16], [18, 0, 16], [24, 2.4, -32], [-24, 2.4, 32], [-26, 6, -48], [26, 6, 48], [0, ISLAND.top, 0]] },
+  },
+  // The frozen main route ran over the bridge; it now climbs our island ramp.
+  // The frozen high flank ended on the bridge; it now ends at our deck edge
+  // above the plaza.
+  routeOverrides: {
+    A_main: [[0,6,-68],[8,6,-68],[8,6,-66],[8,4.8,-60],[0,4.8,-54],[0,4.8,-50],[0,3.6,-42],[0,3.6,-32],[7,3.6,-16],[7,3.6,-13], ...islandClimb],
+    A_high_flank: [[0,6,-68],[-8,6,-68],[-8,6,-63],[-34,6,-63],[-34,6,-56],[-34,6,-50],[-26,6,-50],[-26,6,-38],[-20,6,-38],[-12,3.6,-38],[-6,3.6,-38],[-6,3.6,-11]],
+  },
   floors: [
     floor('concourse_approach_west', [-20, -16, -50, -44], 3.6, 'solid terminal abutment beside the new descent'),
     floor('concourse_approach_east', [-10, -8, -50, -44], 3.6, 'boarding shoulder beside the main approach'),
@@ -242,6 +310,9 @@ const kelpline = architecture('kelpline', {
     wall('departure_crate', [-3.6, -1.2, -13.8, -12.6], 6, 7.2, 'wood crate on the departure terrace front edge', 'crate'),
     // An under-deck pier carries the boarding deck and splits the long covered street.
     wall('service_kiosk_pier', [-14, -12.6, -23.5, -19.5], 0, 3, 'under-deck pier below the boarding kiosk', 'stone'),
+    // v5: the diagonal ramp from our deck corner onto the island's 45-degree face.
+    { ...roundWall('island_ramp', islandRamp, 3.0, ISLAND.top - .1, 'diagonal ramp from our boarding deck corner onto the central island'),
+      style: 'ramp', walkable: true },
   ],
   routes: [
     route('concourse_loop', [[-13,4.8,-53],[-13,4.8,-50],[-13,3.6,-44],[-10,3.6,-44],[-10,3.6,-40],[-6,3.6,-38]], 'new concourse descent reconnects to boarding and high flank'),
@@ -255,6 +326,8 @@ const kelpline = architecture('kelpline', {
     { id:'boarding-gate', wallId:'A_boarding_gate_dais', from:[6,4.2,-41.5], to:[6,4.2,-34] },
     { id:'kiosk-pier', wallId:'A_service_kiosk_pier', from:[-22,1.05,-21.5], to:[-11,1.05,-21.5] },
     { id:'departure-crate', wallId:'A_departure_crate', from:[-2.4,7,-17], to:[-2.4,7,-6] },
+    // v5: zone to zone across the low plaza now meets the island wall.
+    { id:'central-island', wallId:'central_island', from:[-11,1.3,-1], to:[11,1.3,1] },
   ],
 });
 

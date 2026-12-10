@@ -148,7 +148,11 @@ const WALLS = [
   // that stood on the flat bridge deck were removed in favour of the terrace).
   { stage: 'tidewater', tag: 'court_east_terrace', start: [8.2, 1.2, -27], face: [8.2, 2.4, -29.6], normal: [0, 0, 1], base: 1.2, top: 3.6 },
   { stage: 'kelpline', tag: 'departure_terrace', start: [2, 3.6, -23], face: [2, 4.8, -20], normal: [0, 0, -1], base: 3.6, top: 6 },
+  // 2026-12 v5: the Kelpline centre island (one unpaired record on the half-turn
+  // centre) is reached from the low plaza by inking and climbing its arm face.
+  { stage: 'kelpline', tag: 'central_island', centre: true, start: [0, 0, -9], face: [0, 2.4, -6.005217], normal: [0, 0, -1], base: 0, top: 4.8 },
 ];
+const wallTag = (scenario, mirror) => scenario.centre ? scenario.tag : `${mirror === 1 ? 'A' : 'B'}_${scenario.tag}`;
 let cachedPaint;
 async function paintApi() {
   return cachedPaint ||= fixture({ fullRuntime: true, realProjectiles: true, productionComposition: true, extraExports });
@@ -184,7 +188,7 @@ test('the installed weapon admission and real projectiles paint the new cover wa
       actor.aimPitch = Math.asin(actor.aimDir.y);
       const hit = G.physics.raycast(origin, actor.aimDir, 4, new f.Hit());
       assert.ok(hit.hit && G.level.faces[hit.face].paintable);
-      assert.equal(G.level.blocks[hit.block].tag, `${mirror === 1 ? 'A' : 'B'}_${scenario.tag}`);
+      assert.equal(G.level.blocks[hit.block].tag, wallTag(scenario, mirror));
       assert.equal(G.paint.sampleWorld(hit.face, hit.point), 0);
       emitMainShot(f, actor);
       for (let i = 0; i < 60; i++) { G.time += 1 / 60; G.projectiles.update(1 / 60); G.paint.advanceSimulation(1 / 60); }
@@ -205,7 +209,7 @@ test('inked architectural cover can be climbed and crested by the actual squid c
       const normal = new THREE.Vector3(scenario.normal[0] * mirror, 0, scenario.normal[2] * mirror);
       const hit = G.physics.raycast(face.clone().add(normal), normal.clone().negate(), 2, new f.Hit());
       assert.ok(hit.hit && G.level.faces[hit.face].paintable);
-      assert.equal(G.level.blocks[hit.block].tag, `${mirror === 1 ? 'A' : 'B'}_${scenario.tag}`);
+      assert.equal(G.level.blocks[hit.block].tag, wallTag(scenario, mirror));
       G.paint.splat(face, 3, 0, { face: hit.face, instant: true, seed: .5 });
       for (const y of [scenario.base + .3, scenario.base + .85, scenario.top - .1]) {
         assert.equal(G.paint.sampleWorld(hit.face, new THREE.Vector3(face.x, y, face.z)), 1);

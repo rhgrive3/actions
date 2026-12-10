@@ -52,7 +52,9 @@ function pointFace(level, x, y, z) {
 }
 
 for (const [id, x, z, upperY] of [
-  ['tidewater', -19, -3, 4.8], ['kelpline', 7, 0, 3.6],
+  // Kelpline v5: the centre bridge was rebuilt as an island, so the frozen
+  // boarding deck over the frozen service street is the same-XZ case.
+  ['tidewater', -19, -3, 4.8], ['kelpline', -8, -14, 3.6],
   // These two lower floors did not exist in the frozen blockout. Reverting the
   // map3Playable projection would hide their ink and mislabel the real actor.
   ['tidewater', -32, -10, 4.8], ['kelpline', 6, -16, 3.6],
@@ -105,9 +107,9 @@ for (const [id, x, z, upperY] of [
 test('ordinary layouts without MAP3 retain the original highest-floor projection', async () => {
   const api = await boot(), { map, paint } = make(api, 'kelpline', false);
   const before = map.pixCell;
-  api.G.local = { alive: true, pos: new api.THREE.Vector3(7, 0, 0) };
+  api.G.local = { alive: true, pos: new api.THREE.Vector3(-8, 0, -14) };
   for (let i = 0; i < 30; i++) map.update(1 / 60);
   assert.equal(map.map3Layer, undefined); assert.equal(map._map3Layers, undefined);
-  assert.equal(map.pixCell, before); assert.ok(Math.abs(map.hgt[pixel(map, 7, 0)] - 3.6) < 1e-6);
+  assert.equal(map.pixCell, before); assert.ok(Math.abs(map.hgt[pixel(map, -8, -14)] - 3.6) < 1e-6);
   assert.ok(paint.turfArea > 0);
 });

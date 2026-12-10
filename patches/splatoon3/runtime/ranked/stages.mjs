@@ -142,8 +142,11 @@ function normalizeStage(level, id, spec, mode) {
   };
 }
 
-function map3TowerFloorSampler(level, source) {
-  const ids = new Set([...source.floors, ...source.ramps].map(part => part.id));
+function map3TowerFloorSampler(level, source, playable = source) {
+  // Authored support: the frozen floors and ramps the stage still builds, plus
+  // walkable rebuilt terrain (the Kelpline centre island and its ramps).
+  const ids = new Set([...playable.floors.filter(f => source.floors.includes(f)), ...source.ramps,
+    ...(playable.obstacles || []).filter(o => o.walkable)].map(part => part.id));
   const point = level.blocks[0].center.clone(), query = [];
   const maxGrade = Math.max(0, ...source.ramps.map(r => Math.abs(r.y1 - r.y0) /
     (r.axis === 'x' ? r.rect[1] - r.rect[0] : r.rect[3] - r.rect[2])));
@@ -176,7 +179,9 @@ function map3TowerFloorSampler(level, source) {
 }
 
 function normalizeMap3Stage(level, mode) {
-  const source = level.layout.map3, { id, rules } = source;
+  const source = level.layout.map3, playable = level.layout.map3Playable || source, { id } = source;
+  // Objectives follow owner-rebuilt terrain (zones are never overridden).
+  const rules = playable.rules || source.rules;
   // Preserve the authored storey. Highest-XZ sampling moves lower objectives
   // onto bridges and silently changes the intended attack/defence routes.
   const point = p => p.slice();
@@ -189,7 +194,7 @@ function normalizeMap3Stage(level, mode) {
     route.splice(n, 0, a.map((v, axis) => (v + b[axis]) / 2));
   }
   const towerSpec = { path: route.map(p => [p[0], p[2]]), heights:route.map(p => p[1]),
-    floorAt:map3TowerFloorSampler(level, source), centerIndex: Math.floor(route.length / 2) };
+    floorAt:map3TowerFloorSampler(level, source, playable), centerIndex: Math.floor(route.length / 2) };
   let towerPath = mode === undefined || mode === 'tower' ? buildTowerPath(level, id, towerSpec, false, 1.4) : null;
   const getTowerPath = () => towerPath || (towerPath = buildTowerPath(level, id, towerSpec, false, 1.4));
   // The design lists A-home then B-home. Both live rule engines index these

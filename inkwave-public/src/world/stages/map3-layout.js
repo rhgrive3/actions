@@ -17,6 +17,9 @@ const WALL_LOOKS = {
   parapet: () => ({ color: '#d9d1bd', pattern: PATTERN.render, bevel: .06 }),
   board: () => ({ color: '#56656e', pattern: PATTERN.metalpanel, bevel: .05 }),
   stone: () => ({ color: '#c7c2b8', pattern: PATTERN.brick, bevel: .1 }),
+  // v5 Kelpline centre: a steel transfer island and its ramps.
+  island: () => ({ color: '#aebfc9', pattern: PATTERN.nonslip }),
+  ramp: () => ({ color: '#c4cfc9', pattern: PATTERN.rampboard }),
 };
 const wallLook = (style, palette) => WALL_LOOKS[style]?.(palette) || {};
 
@@ -41,6 +44,8 @@ function floorStyle(stage, floor) {
   if (stage.id === 'kelpline') {
     // v3: the departure terrace, rear boarding tiles and the covered street read apart.
     if (/departure_terrace/.test(floor.id)) return { color: '#d8c9a8', pattern: PATTERN.tiles };
+    // v5: the open low plaza around the island is paved, not a service street.
+    if (floor.id === 'central_service') return { color: '#cbbfa4', pattern: PATTERN.pavers };
     if (/boarding_rear/.test(floor.id)) return { color: '#d5d8cc', pattern: PATTERN.tiles };
     if (/terminal_lower_apron|freight_lower_street|freight_low_landing/.test(floor.id)) return { color: '#9eaaa6', pattern: PATTERN.asphalt };
     if (/cargo/.test(floor.id)) return { color: '#aaada2', pattern: PATTERN.yard };
@@ -98,13 +103,25 @@ export function createMap3Layout(stageOrId) {
   // directly in front of each spawn) are simply not built or dressed.
   const removed = new Set(architecture.removedObstacles || []);
   const obstacles = Object.freeze(stage.obstacles.filter(o => !removed.has(o.id)));
-  const playable = Object.freeze({ ...stage,
-    floors: Object.freeze([...stage.floors, ...architecture.floors]),
+  // Owner-rebuilt frozen floors (the Kelpline bridge) are likewise not built.
+  const removedFloors = new Set(architecture.removedFloors || []);
+  const floors = Object.freeze(stage.floors.filter(f => !removedFloors.has(f.id)));
+  // Walkable shaped walls (the Kelpline island) are listed as playable floors
+  // by their plan bounds and top, so HUD and objective queries see a floor.
+  const walkable = architecture.walls.filter(w => w.walkable && w.shape?.kind === 'octagon')
+    .map(w => Object.freeze({ id: w.id, rect: w.rect, y: w.y1, bottom: w.y0, material: 'solid', role: w.role, shape: w.shape }));
+  // Rule records follow rebuilt terrain per key (zones are never overridden).
+  const ruleOverrides = architecture.ruleOverrides || {};
+  const rules = Object.freeze(Object.fromEntries(Object.entries(stage.rules).map(([key, value]) =>
+    [key, ruleOverrides[key] ? Object.freeze({ ...value, ...ruleOverrides[key] }) : value])));
+  const playable = Object.freeze({ ...stage, rules,
+    floors: Object.freeze([...floors, ...architecture.floors, ...walkable]),
     ramps: Object.freeze([...stage.ramps, ...architecture.ramps]),
     obstacles: Object.freeze([...obstacles, ...architecture.walls]),
-    routes: Object.freeze([...stage.routes, ...architecture.routes]),
+    routes: Object.freeze([...stage.routes.map(r => architecture.routeOverrides?.[r.id]
+      ? Object.freeze({ ...r, points: architecture.routeOverrides[r.id], sourcePoints: r.points }) : r), ...architecture.routes]),
   });
-  const single = stage.floors.map(f => B(f.rect[0], f.rect[1], f.bottom, f.y, f.rect[2], f.rect[3], {
+  const single = floors.map(f => B(f.rect[0], f.rect[1], f.bottom, f.y, f.rect[2], f.rect[3], {
     ...floorStyle(stage, f), tag: f.id, bevel: 0,
   }));
   single.push(...stage.ramps.map(r => rampDefinition(stage, r)));
@@ -149,6 +166,7 @@ export function createMap3Layout(stageOrId) {
     map3: stage,
     map3Architecture: architecture,
     map3Obstacles: obstacles,
+    map3Floors: floors,
     map3Playable: playable,
     map3Source: MAP3_SOURCE,
     minimapProjection: MAP3_MINIMAP,

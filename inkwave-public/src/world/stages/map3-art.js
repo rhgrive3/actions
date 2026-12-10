@@ -549,7 +549,7 @@ export function createMap3Art(scene, level, { castShadow = true, quality } = {})
     signage: new THREE.MeshStandardMaterial({ ...base, map: tex.signage, roughness: 0.86 }),
   };
   try {
-    stage.floors.forEach(f => floorArt(b, f));
+    (level.layout.map3Floors || stage.floors).forEach(f => floorArt(b, f));
     supportArt(b, level.layout);
     assemblyArt(b, level.layout);
     (level.layout.map3Obstacles || stage.obstacles).forEach((o, i) => stage.id === 'tidewater' ? tidewaterCover(b, o, i) : kelplineCover(b, o, i));
@@ -775,11 +775,11 @@ function bridgeAssemblies(stage) {
     }
   } else {
     const a = { id: 'central-transfer-portals', owner: 'central_service', family: 'terminal-portal', parts: [] };
-    const supports = [[-11.6, -5.4], [10.4, 8.6], [-10.4, -8.6], [11.6, 5.4]], top = 13.0;
-    for (const [x, z] of supports) {
-      const owner = x < 0 ? 'A_bridge_edge' : 'B_bridge_edge';
-      member(a, 'post', [x, 5.98, z], [x, top, z], 0.32, p.dark, owner);
-    }
+    // v5: the bridge and its edge shelters are gone; the gantry now stands on
+    // the open low plaza either side of the island, clear of both island ramps,
+    // the zones and every route, and spans the island at the same height.
+    const supports = [[9, 1.5], [-9, 1.5], [9, -1.5], [-9, -1.5]], top = 13.0;
+    for (const [x, z] of supports) member(a, 'post', [x, .18, z], [x, top, z], 0.32, p.dark, 'central_service');
     for (const [i, j] of [[0, 1], [2, 3]]) member(a, 'portal-beam', [supports[i][0], top, supports[i][1]], [supports[j][0], top, supports[j][1]], 0.48, p.accent, 'central_service');
     for (const [i, j] of [[0, 2], [1, 3]]) member(a, 'portal-beam', [supports[i][0], top, supports[i][1]], [supports[j][0], top, supports[j][1]], 0.24, p.warm, 'central_service');
     result.push(a);

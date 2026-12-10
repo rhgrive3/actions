@@ -90,12 +90,19 @@ test('ordinary public stages preserve every frozen MAP3 coordinate and contain n
       assert.ok(stage.obstacles.some(o => o.id === id), `${id}: removal names a real source obstacle`);
       assert.ok(!level.blocks.some(b => b.tag === id), `${id}: removed obstacle has no collision`);
     }
-    assert.equal(level.blocks.length, stage.floors.length + stage.ramps.length + layout.map3Obstacles.length + extensionBlocks + map3ArtColliders(layout).length);
-    assert.equal(new Set(level.blocks.filter(b => b.tag).map(b => b.tag)).size, stage.floors.length + stage.ramps.length + layout.map3Obstacles.length + extensionCount);
+    assert.equal(level.blocks.length, layout.map3Floors.length + stage.ramps.length + layout.map3Obstacles.length + extensionBlocks + map3ArtColliders(layout).length);
+    assert.equal(new Set(level.blocks.filter(b => b.tag).map(b => b.tag)).size, layout.map3Floors.length + stage.ramps.length + layout.map3Obstacles.length + extensionCount);
     assert.deepEqual(plain(level.spawnPads.map(p => p.toArray())), source.spawns.map(s => s.point));
     const heights = new Set(stage.floors.filter(f => f.material !== 'grate').map(f => f.y));
     assert.equal(heights.size, stage.id === 'tidewater' ? 5 : 6);
-    for (const floor of stage.floors) {
+    // Owner-rebuilt frozen floors (the Kelpline centre bridge) stay in the
+    // source but are neither built nor collidable; every other floor is exact.
+    for (const id of architecture.removedFloors) {
+      assert.ok(stage.floors.some(f => f.id === id), `${id}: removal names a real source floor`);
+      assert.ok(!level.blocks.some(b => b.tag === id), `${id}: removed floor has no collision`);
+    }
+    assert.equal(layout.map3Floors.length, stage.floors.length - architecture.removedFloors.length);
+    for (const floor of layout.map3Floors) {
       const b = level.blocks.find(b => b.tag === floor.id);
       assert.ok(b.aabbMin.toArray().every((n, i) => Math.abs(n - [floor.rect[0], floor.bottom, floor.rect[2]][i]) < 1e-9));
       assert.ok(Math.abs(b.aabbMax.y - floor.y) < 1e-9);
@@ -136,12 +143,21 @@ test('real Level ramp OBBs retain exact tops and nominal vertical thickness incl
   }
 });
 
+// The nominal routes as built: a frozen route whose tail crossed rebuilt
+// floor follows its documented architecture override instead.
+const builtRoutes = (layouts, stage) => layouts[stage.id].map3Playable.routes.filter(r => stage.routes.some(s => s.id === r.id));
+
 test('all 26 nominal routes have real support and body clearance, with independently selected lower/upper layers', async t => {
-  const { MAP3_STAGES, levels, Physics, Hit, THREE } = await world();
+  const { MAP3_STAGES, MAP_LAYOUTS, levels, Physics, Hit, THREE } = await world();
   let count = 0, routes = 0;
   for (const stage of Object.values(MAP3_STAGES)) {
     const level = levels[stage.id], physics = new Physics(level), down = new THREE.Vector3(0, -1, 0);
-    for (const route of stage.routes) {
+    for (const [id, points] of Object.entries(MAP_LAYOUTS[stage.id].map3Architecture.routeOverrides)) {
+      const source = stage.routes.find(r => r.id === id);
+      assert.ok(source, `${id}: override names a real source route`);
+      assert.deepEqual(points[0], source.points[0], `${id}: override keeps the spawn start`);
+    }
+    for (const route of builtRoutes(MAP_LAYOUTS, stage)) {
       routes++;
       for (const p of samples(route.points)) {
         count++;
@@ -170,7 +186,8 @@ test('actual underpasses retain headroom and real grates distinguish human suppo
   const up = new THREE.Vector3(0, 1, 0), down = new THREE.Vector3(0, -1, 0);
   for (const [id, probes] of Object.entries({
     tidewater: [[-25, 0, -12, 4.2], [-16, 0, -3, 4.2], [25, 0, 12, 4.2]],
-    kelpline: [[-26, 1.2, -50, 4.2], [-18, 0, -16, 3], [7, 0, 0, 3]],
+    // v5: the centre bridge is gone; the covered street under our boarding deck.
+    kelpline: [[-26, 1.2, -50, 4.2], [-18, 0, -16, 3], [7, 0, -14, 3]],
   })) {
     const level = levels[id], physics = new Physics(level);
     for (const [x, y, z, clearance] of probes) {
@@ -193,13 +210,13 @@ test('actual underpasses retain headroom and real grates distinguish human suppo
 });
 
 test('composed Actor walks, swims and fires along MAP3 routes at 30/60/120 Hz through real Level and Physics', async t => {
-  const { MAP3_STAGES, levels } = await world();
+  const { MAP3_STAGES, MAP_LAYOUTS, levels } = await world();
   const api = await production();
   const { G, Physics, THREE } = api;
   let completed = 0, ticks = 0, maximumError = 0;
   for (const stage of Object.values(MAP3_STAGES)) {
     G.level = levels[stage.id]; G.physics = new Physics(G.level); G.actors = [];
-    for (const mode of ['walk', 'swim', 'fire']) for (const hz of [30, 60, 120]) for (const route of stage.routes) {
+    for (const mode of ['walk', 'swim', 'fire']) for (const hz of [30, 60, 120]) for (const route of builtRoutes(MAP_LAYOUTS, stage)) {
       // These two upper routes intentionally cross mesh; squid continuity there
       // is a drop and separately exercised below, not a walkable bridge claim.
       if (mode === 'swim' && stage.id === 'tidewater' && /^[AB]_market$/.test(route.id)) continue;
@@ -246,7 +263,7 @@ test('production NavGraph keeps every MAP3 floor reachable in both directions an
     const misses = [];
     assert.equal(level.layout.navPathMaxIter, 12000);
     const spawnNodes = stage.spawns.map(s => nav.nearest(new THREE.Vector3(...s.point)));
-    for (const floor of stage.floors) {
+    for (const floor of MAP_LAYOUTS[stage.id].map3Floors) {
       const node = nav.nodes.find(n => nav.valid[n.id] && Math.abs(n.y - floor.y) < 1e-8 &&
         n.x > floor.rect[0] && n.x < floor.rect[1] && n.z > floor.rect[2] && n.z < floor.rect[3]);
       assert.ok(node, `${stage.id}/${floor.id} has actual retained nav nodes`);
@@ -258,7 +275,7 @@ test('production NavGraph keeps every MAP3 floor reachable in both directions an
         paths += 2;
       }
     }
-    for (const route of stage.routes) {
+    for (const route of builtRoutes(MAP_LAYOUTS, stage)) {
       const nodes = route.points.map(p => nav.nearest(new THREE.Vector3(...p)));
       nodes.forEach((id, i) => {
         assert.ok(id >= 0, route.id + ' waypoint node');
@@ -313,7 +330,8 @@ test('production CameraRig underpasses keep lens and near plane out of solids du
   const failures = [], cases = [];
   for (const [id, places] of Object.entries({
     tidewater: [[-25, 0, -12], [-16, 0, -3]],
-    kelpline: [[-26, 1.2, -50], [-18, 0, -16], [7, 0, 0], [-20.8, 1.2, -51.5]],
+    // v5: [7, 0, -7] is the low plaza under the island ramp (former bridge underside).
+    kelpline: [[-26, 1.2, -50], [-18, 0, -16], [7, 0, -7], [-20.8, 1.2, -51.5]],
   })) {
     G.level = levels[id]; G.physics = new Physics(G.level);
     for (const hz of [30, 60, 120]) for (const place of places) for (const pitch of [-.8, 0, .9]) {

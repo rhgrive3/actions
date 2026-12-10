@@ -77,7 +77,7 @@ for (const id of ['tidewater', 'kelpline']) {
         const overlapsXZ = c.min[0] < ramp.rect[1] && c.max[0] > ramp.rect[0] && c.min[2] < ramp.rect[3] && c.max[2] > ramp.rect[2];
         assert.ok(!overlapsXZ || Math.min(ramp.y0, ramp.y1) >= c.max[1] - 1e-8, `${c.map3ArtSupport} obstructs ramp ${ramp.id}`);
       }
-      for (const route of layout.map3.routes) for (let i = 1; i < route.points.length; i++) {
+      for (const route of layout.map3Playable.routes) for (let i = 1; i < route.points.length; i++) {
         const a = route.points[i - 1], end = route.points[i];
         const count = Math.max(1, Math.ceil(Math.hypot(...end.map((v, k) => v - a[k])) / 0.25));
         for (let j = 0; j <= count; j++) {
