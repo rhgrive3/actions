@@ -60,3 +60,16 @@ test('safe paint commitment survives neutral ground but not enemy ink or reacqui
   assert.equal(f.brain.path,null);
   assert.equal(f.brain.repath,0);
 });
+
+test('a long-range stale sighting does not force pursuit for the entire alert interval',()=>{
+  const f=fixture();
+  f.brain._s3Alert=2.2;
+  f.brain.lastSeenPos.z=16;
+  assert.equal(selectWideRollerPaintMode(f.brain,f.G,f.actor),true);
+  assert.equal(f.brain._s3Alert,2.2,'alert remains available to aim and other policies');
+  f.brain.lastSeenPos.z=15.5;
+  assert.equal(selectWideRollerPaintMode(f.brain,f.G,f.actor),false);
+  f.brain.lastSeenPos.z=20;
+  f.brain.seeTimer=1.2;
+  assert.equal(selectWideRollerPaintMode(f.brain,f.G,f.actor),false);
+});
