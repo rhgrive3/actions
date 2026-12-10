@@ -416,6 +416,7 @@ function selectPeekEdge(st, G, actor, threatPos, blockId, preferredSide, opts) {
     st.hasPeek = false;
     st.rejectedPeekBlock = blockId;
     st.rejectedPeekCooldown = 0.25;
+    st.hasHide = false;
     return false;
   }
   const leftDmg = st.damagedEdgeSide === -1 && st.damagedEdgeT > 0;
@@ -438,6 +439,7 @@ function selectPeekEdge(st, G, actor, threatPos, blockId, preferredSide, opts) {
 
   if (scR <= -4.0 && scL <= -4.0) {
     st.hasPeek = false;
+    st.hasHide = false;
     st.rejectedPeekBlock = blockId;
     st.rejectedPeekCooldown = 0.25;
     return false;
@@ -539,6 +541,7 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
   const enteringChargeKeep = Boolean(isCharge && (charging || (isSplatlingRecharge && _canKeepAnytime)) && it?.fire && it?.squid && actor.groundTeam === 1);
   const chargeProtected = (isCharge && charging) || hasStoredCharge || isSplatlingRecharge || isSplatanaCharging || isMagPressed;
   const justReleasedCharge = isCharge && !isMagLoaded && !hasStoredCharge && st.prevCharging && !charging;
+  const brellaCanopyProtected = Boolean(opts?.brellaCanopyOpen);
   st.prevCharging = charging;
 
   const hpMax = G?.PLAYER?.hp || 100;
@@ -562,10 +565,15 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
   const aimClips = Boolean(snap.aimRayClipsWall);
   const canLob = Boolean(snap.canLobOverCover);
   const isLobOrBrawl = Boolean(profile?.isLobCapable || profile?.ballisticKind === 'lob' || profile?.ballisticKind === 'airburst');
+  const isCloseMelee = Boolean((profile?.family === 'roller' || profile?.family === 'brush') && dist <= 7.5);
   const shotBlocked = !canLob && !isLobOrBrawl && (!muzzleClear || aimClips);
-  const needPeekOut = !canLob && !isLobOrBrawl && !muzzleClear;
+  // Allow lob/blaster weapons to peek out when neither direct muzzle nor lob arc can clear the wall
+  const needPeekOut = !canLob && !isCloseMelee && !muzzleClear;
   const occluderBlock = Number.isInteger(snap.occluderBlock) && snap.occluderBlock >= 0 ? snap.occluderBlock : -1;
-  if (occluderBlock >= 0) st.occluderBlock = occluderBlock;
+  if (occluderBlock >= 0) {
+    if (st.occluderBlock !== occluderBlock) { st.hasPeek = false; st.hasHide = false; }
+    st.occluderBlock = occluderBlock;
+  }
 
   const isRanked = Boolean(opts?.isRanked);
   const minHold = 0.25;
@@ -589,7 +597,7 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
     }
     // Never break open LOS on first sighting: only duck from OPEN when LOS is already broken
     // or when HP/ink are critically low. Normal peek-shoot-hide cycles flow via PEEK_OUT -> SHOOT -> HIDE.
-    const wantPreChargeHide = !bombBusy && !isStreaming && !hasStoredCharge && isCharge && !charging && !isMagLoaded && !snap.visible && dist > 6.5 && inkFrac >= 0.25;
+    const wantPreChargeHide = !bombBusy && !isStreaming && !hasStoredCharge && isCharge && profile?.family !== 'stringer' && !charging && !isMagLoaded && !snap.visible && dist > 6.5 && inkFrac >= 0.25;
     const releasingProtectedCharge = Boolean(chargeProtected && it && !it.fire);
     const readyChargeNoHide = Boolean(isCharge && (hasStoredCharge || (charging && chargeVal >= 0.72)));
     const wantRecoveryHide = !isStreaming && !isLobOrBrawl && !sameFloorCqb && !releasingProtectedCharge && !readyChargeNoHide && (
@@ -625,8 +633,8 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
             if (!bombBusy && actor.groundTeam === 1) { it.squid = true; st.forceSquid = true; }
           }
         }
-      } else if (shotBlocked) {
-        if (it && !chargeProtected) {
+      } else if (shotBlocked || (needPeekOut && isLobOrBrawl && isRanked)) {
+        if (shotBlocked && it && !chargeProtected && !brellaCanopyProtected) {
           it.fire = false;
           st.suppressFire = true;
         }
@@ -646,9 +654,9 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
         st.rejectedPeekBlock = st.occluderBlock;
         st.rejectedPeekCooldown = 0.25;
       }
-    } else if (shotBlocked) {
-      // Direct-fire wall-clip or aim-ray corner-clip: suppress fire (except protected charge).
-      if (it && !chargeProtected) {
+    } else if (shotBlocked || (needPeekOut && isLobOrBrawl && isRanked)) {
+      // Direct-fire wall-clip or aim-ray corner-clip: suppress fire (except protected charge / open brella canopy).
+      if (shotBlocked && it && !chargeProtected && !brellaCanopyProtected) {
         it.fire = false;
         st.suppressFire = true;
       }
@@ -748,7 +756,7 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
     } else {
       if (st.hasHide) steerToward(move, actor, st.hideX, st.hideZ, 0.32);
       if (it) {
-        if (chargeProtected || (!bombBusy && isCharge && !isMagLoaded && inkFrac >= 0.25)) {
+        if (chargeProtected || (!bombBusy && profile?.family === 'stringer') || (!bombBusy && isCharge && !isMagLoaded && inkFrac >= 0.25)) {
           // Charge-weapon safety: hold pre-charge behind cover until peeking out (refill in squid if low ink)
           it.fire = true;
           if (!hasStoredCharge && !enteringChargeKeep) it.squid = false;
@@ -767,11 +775,10 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
     if (muzzleClear && !aimClips) {
       st.state = 'SHOOT';
       st.stateT = 0;
-      st.lockT = 0;
       st.flankTried = false;
       if (st.hasPeek) steerToward(move, actor, st.peekX, st.peekZ, 0.35);
     } else if (st.stateT >= peekTimeout) {
-      if (!st.flankTried && st.occluderBlock >= 0 && lastSeenAge < 0.55) {
+      if (!isRanked && !st.flankTried && st.occluderBlock >= 0 && lastSeenAge < 0.55) {
         // Flip to opposite edge once before releasing back to nav
         st.flankTried = true;
         st.damagedEdgeSide = st.edgeSide;
@@ -797,29 +804,40 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
       if (it && chargeProtected) {
         // Keep holding charge while stepping out so full charge is never released into wall
         it.fire = true;
-      } else if (it && !canLob && !isLobOrBrawl) {
+      } else if (it && !canLob && !isLobOrBrawl && !brellaCanopyProtected) {
         it.fire = false;
         st.suppressFire = true;
       }
     }
   } else if (st.state === 'SHOOT') {
-    st.lockT = 0;
     if (sameFloorCqb) {
       resetToOpen(st);
     } else {
     const effectiveBurst = (hpFrac >= 0.78 && lastDmg >= 0.6 && !isCharge) ? Math.max(st.burstWindow, 0.95) : st.burstWindow;
     const releasingSplatlingStream = Boolean(profile?.family === 'splatling' && charging && !it?.fire);
+    const driftedFromPeek = isRanked && !isCharge && (
+      (st.hasPeek && Math.hypot(st.peekX - actor.pos.x, st.peekZ - actor.pos.z) > 4.5) ||
+      (st.hasHide && Math.hypot(st.hideX - actor.pos.x, st.hideZ - actor.pos.z) > 5.5)
+    );
+    const burstExpired = isRanked && !isCharge
+      ? (st.stateT >= st.burstWindow * 1.8 && (hpFrac < 0.72 || inkFrac < 0.35))
+      : st.stateT >= st.burstWindow;
     const needDuck = !isStreaming && !releasingSplatlingStream && !chargeProtected && (
       st.stateT >= effectiveBurst ||
+      burstExpired ||
       justReleasedCharge ||
       inkFrac < 0.22 ||
       (hpFrac < 0.55 && lastDmg < 0.35)
     );
 
     if (needDuck) {
-      let haveHide = st.hasHide;
+      let haveHide = st.hasHide && Math.hypot(st.hideX - actor.pos.x, st.hideZ - actor.pos.z) <= 5.5;
+      if (!haveHide) st.hasHide = false;
       if (!haveHide && st.occluderBlock >= 0 && !peekCooldownActive && !rejectedCooldownActive) {
-        haveHide = selectPeekEdge(st, G, actor, threatPos, st.occluderBlock, st.edgeSide, opts) && st.hasHide;
+        haveHide = selectPeekEdge(st, G, actor, threatPos, st.occluderBlock, st.edgeSide, opts)
+          && st.hasHide
+          && Math.hypot(st.hideX - actor.pos.x, st.hideZ - actor.pos.z) <= 5.5;
+        if (!haveHide) st.hasHide = false;
       }
       if (!haveHide) {
         haveHide = findNearbyCoverSpot(st, G, actor, threatPos, opts);
@@ -836,8 +854,8 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
       } else {
         resetToOpen(st);
       }
-    } else if (shotBlocked) {
-      if (it && !chargeProtected) {
+    } else if (shotBlocked || (needPeekOut && isLobOrBrawl && isRanked)) {
+      if (shotBlocked && it && !chargeProtected && !brellaCanopyProtected) {
         it.fire = false;
         st.suppressFire = true;
       }
@@ -847,10 +865,12 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
         st.flankTried = false;
         steerToward(move, actor, st.peekX, st.peekZ, 0.20);
       } else {
-        resetToOpen(st);
+        resetToOpen(st, false);
       }
-    } else if (st.hasPeek) {
-      // Hold within peekPos +/- 0.35m (clamp drift so bot never falls off deck or back behind wall)
+    } else if (driftedFromPeek) {
+      resetToOpen(st);
+    } else if (st.hasPeek && (isCharge || !isRanked)) {
+      // Hold within peekPos +/- 0.35m for charge weapons / turf (non-charge Ranked bots may advance to finish kills)
       const dx = st.peekX - actor.pos.x;
       const dz = st.peekZ - actor.pos.z;
       const d = Math.hypot(dx, dz);
@@ -870,8 +890,6 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
   const inCoverTransition = st.state === 'HIDE' || st.state === 'PEEK_OUT';
   if (inCoverTransition) {
     st.lockT += step;
-  } else if (st.state === 'SHOOT') {
-    st.lockT = 0;
   }
   st.holdDuelLock =
     inCoverTransition &&

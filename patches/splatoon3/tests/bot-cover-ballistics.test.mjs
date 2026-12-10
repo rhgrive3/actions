@@ -198,15 +198,28 @@ test('evaluateCoverBombTactic triggers at lastSeenAge=0.35s, clears cover with S
 
   // 1. Triggers at lastSeenAge=0.35s over 1.6m wall (z in [4.5, 5.5]), target at z=13 (S3 Splat Bomb band)
   const gLow = { physics: makeWallPhysics([{ minX: -3, maxX: 3, minY: 0, maxY: 1.6, minZ: 4.5, maxZ: 5.5 }]) };
-  const brain1 = { bombCd: 0, _bombAim: false, _releaseBomb: false };
+  const actor1 = makeActor('bomb');
+  const brain1 = { bombCd: 0, _bombAim: false, _releaseBomb: false, aimYaw: 0, aimPitch: 0 };
   const it1 = { fire: true, sub: false, special: false };
-  const snap1 = { hidden: true, lastSeenAge: 0.35, lastSeenPos: { x: 0, y: 0, z: 13 } };
-  const pitch1 = evaluateCoverBombTactic(brain1, gLow, makeActor('bomb'), snap1, it1, 1 / 60);
-  assert.ok(Number.isFinite(pitch1), 'Should throw cover bomb at lastSeenAge=0.35s');
+  const snap1 = { hidden: true, lastSeenAge: 0.35, lastSeenPos: { x: 0, y: 0, z: 10 } };
+  const pitch1 = evaluateCoverBombTactic(brain1, gLow, actor1, snap1, it1, 1 / 60);
+  assert.ok(Number.isFinite(pitch1), 'Should select cover bomb at lastSeenAge=0.35s');
   assert.equal(it1.sub, true);
   assert.equal(it1.fire, false);
-  assert.equal(brain1._bombAim, true);
-  assert.ok(brain1.bombCd > 0);
+  assert.equal(brain1._coverBomb?.phase, 'aim');
+  assert.equal(brain1.bombCd, 0, 'Must not consume bombCd before aim converges and sub releases');
+  // Hold while aimPitch has not converged yet
+  actor1.weaponRunner.aimingSub = true;
+  const pitchHold = evaluateCoverBombTactic(brain1, gLow, actor1, snap1, it1, 1 / 60);
+  assert.equal(pitchHold, pitch1);
+  assert.equal(it1.sub, true, 'Must keep holding sub until aimPitch converges');
+  assert.equal(brain1.bombCd, 0);
+  // Release once aimPitch converges to candidate pitch
+  brain1.aimPitch = pitch1;
+  const pitchRelease = evaluateCoverBombTactic(brain1, gLow, actor1, snap1, it1, 1 / 60);
+  assert.equal(pitchRelease, pitch1);
+  assert.equal(it1.sub, false, 'Must release sub once aim converges');
+  assert.ok(brain1.bombCd > 0, 'Must set bombCd upon actual release');
 
   // 2. Rejects curling sub-weapon over cover
   const brain2 = { bombCd: 0, _bombAim: false, _releaseBomb: false };

@@ -169,7 +169,7 @@ function decayStrafeFlipCd(brain, safeDt) {
   }
 }
 
-export function evaluateElevationPosture(brain, G, actor, snap, move, dist, effectiveRange, dt, isTowerRider = false) {
+export function evaluateElevationPosture(brain, G, actor, snap, move, dist, effectiveRange, dt, isTowerRider = false, isRanked = false, rankedAction = null) {
   if (!brain) return false;
   const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 0;
   if ((brain._terrainHoldReleaseCd || 0) > 0 && safeDt > 0) {
@@ -211,12 +211,17 @@ export function evaluateElevationPosture(brain, G, actor, snap, move, dist, effe
   const dy = py - targetPos.y;
   const visible = snap?.visible === true;
 
-  // 1. High-ground hold (physics reach gate: effectiveRange >= 11.0, never weapon-family hardcoding)
+  // 1. High-ground hold (physics reach gate: effectiveRange >= 11.0 in Turf/defense;
+  // in Ranked active objective actions, reserve high-ground clamping for long-range anchors >= 15.0m)
+  const isRankedObjPush = Boolean(isRanked && (
+    rankedAction === 'paint' || rankedAction === 'ride' || rankedAction === 'carry' || rankedAction === 'collect' || rankedAction === 'barrier' || rankedAction === 'throw'
+  ));
+  const minHoldRange = isRankedObjPush ? 15.0 : TERRAIN_COMBAT.highGroundMinRange;
   const canHoldHighGround =
     visible &&
     !((brain._terrainHoldReleaseCd || 0) > 0) &&
     dy >= TERRAIN_COMBAT.highGroundMinDy &&
-    effectiveRange >= TERRAIN_COMBAT.highGroundMinRange &&
+    effectiveRange >= minHoldRange &&
     dist <= effectiveRange * TERRAIN_COMBAT.highGroundMaxRangeMult;
 
   if (canHoldHighGround) {
@@ -485,9 +490,13 @@ export function selectTacticalRetreatGoal(brain, G, actor, snap, outPos) {
       if (!Number.isFinite(my) || my < -100 || Math.abs(my - ay) > 1.2) continue;
 
       let own = 0;
+      let enemy = 0;
       if (canPaint) {
         const st = G.paint.regionStats(cx, gy, cz, 1.4, actor.team, _paintStats);
-        if (st && st.n > 0 && Number.isFinite(st.own)) own = st.own;
+        if (st && st.n > 0) {
+          if (Number.isFinite(st.own)) own = st.own;
+          if (Number.isFinite(st.enemy)) enemy = st.enemy;
+        }
       }
 
       const away = threatPos ? Math.hypot(cx - threatPos.x, cz - threatPos.z) - threatBaseDist : 0;
@@ -505,11 +514,12 @@ export function selectTacticalRetreatGoal(brain, G, actor, snap, outPos) {
         : 0;
 
       const score =
-        endHidden * 10 +
-        midHidden * 5 +
-        own * 4 +
+        endHidden * 7 +
+        midHidden * 3.5 +
+        own * 8 -
+        enemy * 12 +
         clamp(away, -2, 8) * 0.5 +
-        (gy - ay > 0.4 ? 2.5 : 0) -
+        (gy - ay > 0.4 ? 2.0 : 0) -
         r * 0.55;
 
       if (score > _topScores[0]) {

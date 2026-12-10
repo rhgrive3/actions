@@ -281,6 +281,7 @@ export function updatePerceptionSnapshot(brain, G, actor, dt, weapon) {
     snap.aimRayClipsWall = false;
     snap.canLobOverCover = false;
     if (snap._lobCache) snap._lobCache.tick = -999;
+    snap._lastPerceiveSeq = -1;
     snap._forceProbe = true;
   }
 
@@ -313,29 +314,48 @@ export function updatePerceptionSnapshot(brain, G, actor, dt, weapon) {
   }
 
   if (visible) {
-    // Live LOS confirmed: legal to read target.{pos,vel,form} and refresh memory.
-    const tp = target.pos;
-    if (isFiniteVec(tp)) {
-      snap.lastSeenPos.copy(tp);
-      snap._pos.copy(tp);
-      snap.pos = snap._pos;
-      snap._hasSeenPos = true;
+    const hasPerceiveSeq = Number.isInteger(brain._coverPerceiveSeq);
+    const perceivedNow = !hasPerceiveSeq || (brain._coverPerceiveSeq !== snap._lastPerceiveSeq);
+    if (perceivedNow) {
+      if (hasPerceiveSeq) snap._lastPerceiveSeq = brain._coverPerceiveSeq;
+      // Live LOS confirmed on this perceive tick: legal to read target.{pos,vel,form} and refresh memory.
+      const tp = target.pos;
+      if (isFiniteVec(tp)) {
+        snap.lastSeenPos.copy(tp);
+        snap._pos.copy(tp);
+        snap.pos = snap._pos;
+        snap._hasSeenPos = true;
+      } else {
+        snap.pos = null;
+      }
+      const tv = target.vel;
+      if (isFiniteVec(tv)) {
+        snap.lastSeenVel.copy(tv);
+        snap.vel.copy(tv);
+      } else {
+        snap.lastSeenVel.set(0, 0, 0);
+        snap.vel.set(0, 0, 0);
+      }
+      const tf = target.form;
+      const formVal = (tf === 'squid' || tf === 'kid' || tf === 'human') ? tf : 'human';
+      snap.lastSeenForm = formVal;
+      snap.form = formVal;
+      snap.lastSeenAge = 0;
     } else {
-      snap.pos = null;
+      // Inter-perceive tick: do NOT read live target.{pos,vel,form} in case target ducked behind cover.
+      if (!snap._hasSeenPos && brain.hasLastSeen && isFiniteVec(brain.lastSeenPos)) {
+        snap.lastSeenPos.copy(brain.lastSeenPos);
+        snap._hasSeenPos = true;
+      }
+      if (snap._hasSeenPos) {
+        snap._pos.copy(snap.lastSeenPos);
+        snap.pos = snap._pos;
+      } else {
+        snap.pos = null;
+      }
+      snap.vel.copy(snap.lastSeenVel);
+      snap.form = snap.lastSeenForm;
     }
-    const tv = target.vel;
-    if (isFiniteVec(tv)) {
-      snap.lastSeenVel.copy(tv);
-      snap.vel.copy(tv);
-    } else {
-      snap.lastSeenVel.set(0, 0, 0);
-      snap.vel.set(0, 0, 0);
-    }
-    const tf = target.form;
-    const formVal = (tf === 'squid' || tf === 'kid' || tf === 'human') ? tf : 'human';
-    snap.lastSeenForm = formVal;
-    snap.form = formVal;
-    snap.lastSeenAge = 0;
   } else {
     // Occluded or unconfirmed LOS: ZERO reads of target.{pos,vel,form,hp}!
     snap.lastSeenAge += stepDt;
@@ -668,7 +688,7 @@ export function isTowerPoleBlock(G, blockId) {
   return G?.level?.blocks?.[blockId]?.tag === 'ranked-tower-pole';
 }
 
-export function checkLiveMuzzleWallClip(G, actor, brain, weapon, distToTarget, snap, mutateSnap = true, skipEarlyLedgeLip = false) {
+export function checkLiveMuzzleWallClip(G, actor, brain, weapon, distToTarget, snap, mutateSnap = true, skipEarlyLedgeLip = false, useAimPoint = true) {
   const physics = G?.physics;
   if (!physics || typeof physics.segment !== 'function' || !isFiniteVec(actor?.pos)) return false;
   const w = weapon || actor.weapon;
@@ -686,10 +706,33 @@ export function checkLiveMuzzleWallClip(G, actor, brain, weapon, distToTarget, s
   getActorMuzzlePos(actor, aimYaw, w, _liveMuzzle, hand, G);
 
   const cp = Math.cos(aimPitch);
+  const eyeDx = Math.sin(aimYaw) * cp;
+  const eyeDy = Math.sin(aimPitch);
+  const eyeDz = Math.cos(aimYaw) * cp;
+  let dirX = eyeDx;
+  let dirY = eyeDy;
+  let dirZ = eyeDz;
+  if (useAimPoint && isFiniteVec(actor.aimPoint)) {
+    // Normal-stance Dualies fire parallel per-hand rays (weapons-fidelity.mjs:255-290);
+    // only post-roll turret stance (s3Turret) converges both hands onto actor.aimPoint.
+    const isParallelDualies = family === 'dualies' && !actor.weaponRunner?.s3Turret;
+    const originX = isParallelDualies ? (actor.pos.x + Math.sin(aimYaw) * 0.35) : _liveMuzzle.x;
+    const originZ = isParallelDualies ? (actor.pos.z + Math.cos(aimYaw) * 0.35) : _liveMuzzle.z;
+    const ax = actor.aimPoint.x - originX;
+    const ay = actor.aimPoint.y - _liveMuzzle.y;
+    const az = actor.aimPoint.z - originZ;
+    const alen = Math.hypot(ax, ay, az);
+    if (alen >= 2.0 && (ax * eyeDx + ay * eyeDy + az * eyeDz) >= 0) {
+      const inv = 1 / alen;
+      dirX = ax * inv;
+      dirY = ay * inv;
+      dirZ = az * inv;
+    }
+  }
   _liveEnd.set(
-    _liveMuzzle.x + Math.sin(aimYaw) * cp * checkDist,
-    _liveMuzzle.y + Math.sin(aimPitch) * checkDist,
-    _liveMuzzle.z + Math.cos(aimYaw) * cp * checkDist,
+    _liveMuzzle.x + dirX * checkDist,
+    _liveMuzzle.y + dirY * checkDist,
+    _liveMuzzle.z + dirZ * checkDist,
   );
 
   const isVisible = Boolean(snap ? snap.visible : (brain?.mode === 'ranked' || brain?._perception?.visible));

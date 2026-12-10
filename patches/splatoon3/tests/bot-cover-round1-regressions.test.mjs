@@ -121,6 +121,8 @@ test('Round 1 regression: checkLiveMuzzleWallClip catches early horizontal ledge
 test('Round 1 regression: adaptBotCoverCombat uses G.match.ranked and closes !hasLastSeen _perceive drop leak', () => {
   const fakeCode = [
     '    if (!a.alive) { it.move.set(0, 0, 0); it.fire = it.squid = it.sub = it.jump = it.special = false; this.path = null; this.target = null; this.hasLastSeen = false; this._wasDead = true; this.mvMag = 0; return; }',
+    '      this._perceive();',
+    '    if (this.target && this.seeTimer > 1 + 1e-9) { this.lastSeenPos.copy(this.target.pos); this.hasLastSeen = true; }',
     '    else if (!this.target) this.hasLastSeen = false;',
     '        _wctx.enemyVisible = enemyVisible;',
     '        const _weakAim = botWeakWeaponCombat(this, G, a, dt, move, _wctx);',
@@ -131,10 +133,12 @@ test('Round 1 regression: adaptBotCoverCombat uses G.match.ranked and closes !ha
     '  _pickRetreat() {\n    const a = this.a, t = this.target;',
     "    g.pos.copy(this.lastSeenPos); g.vel.set(0, 0, 0); g.form = t.form === 'squid' ? 'human' : t.form;\n    return g;",
     '        if (this.lostTimer > 2.5 || this.target.pos.distanceTo(a.pos) > aw + 6) this.target = null;',
+    '    this.react -= 0.2;\n  }',
     '      if (o === a || !o.alive || Math.abs(o.pos.y - a.pos.y) > 1.2) continue;',
     '    const specialControl = driveCanonicalBotSpecial(a, it, dt, this.target, {',
     'this._pathTo(this.target.pos, 0.6);',
     '    a.aimYaw = this.aimYaw; a.aimPitch = this.aimPitch;',
+    '      if (!fighting) { const gy = a.pos.y; if (a.aimPoint.y < gy) a.aimPoint.y = gy; }\n    }',
   ].join('\n') + '\n';
 
   const replaceOnce = (src, from, to, label) => {
