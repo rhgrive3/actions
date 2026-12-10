@@ -171,3 +171,30 @@ test('ordinary layouts without MAP3 retain the original highest-floor projection
   assert.equal(map.pixCell, before); assert.ok(Math.abs(map.hgt[pixel(map, -8, -14)] - 3.6) < 1e-6);
   assert.ok(paint.turfArea > 0);
 });
+
+test('solid terrace ramps never cut the minimap down to the floor buried inside their wedge', async () => {
+  const api = await boot(), { THREE } = api;
+  for (const id of ['tidewater', 'kelpline']) {
+    const { level, map } = make(api, id), stage = level.layout.map3Playable || level.layout.map3;
+    const physics = new api.Physics(level), down = new THREE.Vector3(0, -1, 0);
+    const solid = stage.ramps.filter(r => r.solid);
+    if (id === 'tidewater') assert.ok(solid.some(r => /court_east_terrace_ramp$/.test(r.id)) && solid.length >= 4);
+    for (const r of solid) {
+      const axis = r.axis === 'x' ? 0 : 2, side = axis === 0 ? 2 : 0;
+      const mid = (r.rect[side] + r.rect[side + 1]) / 2;
+      for (const t of [.25, .5, .75]) {
+        const along = r.rect[axis] + (r.rect[axis + 1] - r.rect[axis]) * t;
+        const [x, z] = axis === 0 ? [along, mid] : [mid, along];
+        // The walkable top is the ramp itself; nothing open lies beneath it.
+        const hit = physics.raycast(new THREE.Vector3(x, Math.max(r.y0, r.y1) + 2, z), down, 9, new api.Hit(), false);
+        assert.ok(hit.hit && level.blocks[hit.block].tag === r.id, `${r.id} top at ${x},${z}`);
+        // A real bridge may still pass overhead, but the cut must never fall
+        // below the ramp's own walkable top (the old top - thickness slab rule).
+        const top = r.y0 + (r.y1 - r.y0) * t;
+        assert.ok(api.map3MinimapCeiling(map, x, z) >= top - 1e-6, `${r.id} at ${x},${z}`);
+      }
+    }
+  }
+  // Heydeer's reported column on the east court terrace ramp.
+  assert.equal(api.map3MinimapCeiling(make(api, 'tidewater').map, 9.5, -33), Infinity);
+});

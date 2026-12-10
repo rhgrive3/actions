@@ -28,7 +28,10 @@ function upperSurfaces(stage, level) {
   return [
     ...level.blocks.filter(b => b.solid && slopedWalls.has(b.tag)).map(slabSurface),
     ...stage.floors.filter(f => f.bottom > 0).map(f => ({ rect: f.rect, bottom: () => f.bottom, top: () => f.y })),
-    ...stage.ramps.map(r => {
+    // A `solid` ramp's wedge is filled down to the floor it climbs from
+    // (map3-layout emits it with thin: false), so any floor under its plan is
+    // buried, not a walkable underpass. Only thin ramps can roof a lower floor.
+    ...stage.ramps.filter(r => !r.solid).map(r => {
       const axis = r.axis === 'x' ? 0 : 2, run = r.rect[axis + 1] - r.rect[axis];
       const top = (x, z) => r.y0 + (r.y1 - r.y0) * ((axis === 0 ? x : z) - r.rect[axis]) / run;
       return { rect: r.rect, bottom: (x, z) => top(x, z) - r.thickness, top };
