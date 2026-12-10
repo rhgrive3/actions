@@ -394,7 +394,7 @@ function computeNaturalSwimGap(arch, pState, onOwnInk, inkFrac, timeLeft) {
 export function shouldWideRollerResumePaint(brain, G, actor) {
   if (actor?.weapon?.id !== 's3-roller-wide' || G?.match?.mode !== 'turf' || G.match.ranked
     || G.boss || !actor.alive || !actor.grounded || actor.climbing || actor.superJumpState
-    || actor.specialActive || actor.groundTeam !== 1 || !(actor.hp >= 70)
+    || actor.specialActive || actor.groundTeam === 2 || (!brain?._widePaintDisengaged && actor.groundTeam !== 1) || !(actor.hp >= 70)
     || !(actor.lastDamage >= 0.8) || !(actor.ink >= 25) || (brain?._s3Alert || 0) > 0
     || !brain?.target || !brain.hasLastSeen || !(brain.lostTimer >= 0.4)
     || !Number.isFinite(brain.seeTimer) || brain.seeTimer > 1 + 1e-9
@@ -414,7 +414,7 @@ export function selectWideRollerPaintMode(brain, G, actor) {
     brain.goalTimer = 0;
     brain.repath = 0;
   }
-  if (!resume && brain._widePaintDisengaged && brain.target) brain.repath = 0;
+  if (!resume && brain._widePaintDisengaged && brain.target) { brain.path = null; brain.repath = 0; }
   brain._widePaintDisengaged = resume;
   return resume;
 }
