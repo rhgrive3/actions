@@ -655,7 +655,11 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower) {
         }
       }
     }
-    if (!routed && navFlags.routes) {
+    // Rainmaker barrier/carry keeps plain shortest-path steering: these
+    // are live rule objectives, and scored alt-routes delay the barrier
+    // break and the checkpoint push (team-tactics breakPos x nav-routes
+    // scoring interaction).
+    if (!routed && navFlags.routes && !(engine.mode === 'rainmaker' && (action === 'barrier' || action === 'carry'))) {
       routed = selectRankedRoute(brain, target, goal, engine, frame, G, routeOpts);
     }
     // ext7b (Devin 4867674806): an Ink Vac drop at a water edge records the
