@@ -30,7 +30,9 @@ test('added ground replaces internal water, keeps real channels, and contains no
       }
       // New ramps have their own clear footprints. A lower floor is not laid
       // underneath a short ramp merely to make the coverage number look larger.
-      for (const ramp of architecture.ramps) assert.equal(overlap(floor.rect, ramp.rect), 0,
+      // A `solid` ramp is a filled wedge climbing onto a raised terrace: the
+      // floor under it is the ground it stands on, not added coverage.
+      for (const ramp of architecture.ramps.filter(r => !r.solid)) assert.equal(overlap(floor.rect, ramp.rect), 0,
         `${id}/${floor.id}/${ramp.id}: hidden duplicate floor beneath new ramp`);
     }
     t.diagnostic(`${id}: projected land ${oldArea} -> ${oldArea + addedArea} WU²; internal-water footprint ${oldWater} -> ${oldWater - addedArea} WU² (not scoring/turf area).`);

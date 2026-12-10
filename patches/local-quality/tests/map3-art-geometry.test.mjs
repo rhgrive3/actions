@@ -49,7 +49,9 @@ for (const id of ['tidewater', 'kelpline']) {
     assert.ok(art.stats.draws <= 8, `material batching budget: ${art.stats.draws}`);
     assert.ok(art.stats.triangles < 150000, `triangle budget: ${art.stats.triangles}`);
     const dressed = new Set(art.group.userData.map3Art.records.filter(r => r.constraint === 'obstacle-skin').map(r => r.id));
-    assert.equal(dressed.size, layout.map3.obstacles.length, 'every gameplay cover must receive its authored skin');
+    // Owner-removed source obstacles (spawn-front screens) are not built, so they get no skin.
+    assert.equal(dressed.size, layout.map3Obstacles.length, 'every gameplay cover must receive its authored skin');
+    for (const id of layout.map3Architecture.removedObstacles) assert.ok(!dressed.has(id), `${id}: removed cover must not be dressed`);
     for (const mesh of art.group.children) {
       assert.ok(mesh.geometry.boundingSphere.radius > 0);
       for (const key of ['position', 'normal', 'uv', 'color']) for (const value of mesh.geometry.attributes[key].array) assert.ok(Number.isFinite(value), `${mesh.name}: finite ${key}`);

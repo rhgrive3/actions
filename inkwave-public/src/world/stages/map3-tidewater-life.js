@@ -171,7 +171,7 @@ function marketPavilion(b, sphere, crown, s, index, centerZ) {
 
 export function dressTidewaterLife(b, layout) {
   if (layout?.map3?.id !== 'tidewater') return;
-  for (const o of layout.map3.obstacles) {
+  for (const o of layout.map3Obstacles || layout.map3.obstacles) {
     if (/market_screen|civic_screen|arrival_screen/.test(o.id)) coverShop(b, o);
     else if (/mid_screen|spawn_front_screen/.test(o.id)) civicNotices(b, o);
   }

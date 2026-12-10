@@ -242,7 +242,7 @@ export function dressKelplineLife(b, layout) {
   const leaf = new THREE.IcosahedronGeometry(1, 1);
   const ring = new THREE.TorusGeometry(0.47, 0.095, 6, 16);
   try {
-    layout.map3.obstacles.forEach(o => coverDetails(b, o));
+    (layout.map3Obstacles || layout.map3.obstacles).forEach(o => coverDetails(b, o));
     for (const sign of [-1, 1]) {
       terminalFront(b, leaf, sign);
       dockSafety(b, ring, sign);

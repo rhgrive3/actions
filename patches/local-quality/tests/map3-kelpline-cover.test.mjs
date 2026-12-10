@@ -2,9 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fixture, emitMainShot } from '../../splatoon3/tests/source-fixture.mjs';
 
-// Kelpline cover added after the built-space pass (curved boarding gate,
-// departure-board wall on the centre axis, under-deck pier and the filled
-// ramp median).
+// Kelpline cover added after the built-space pass (round boarding gate dais,
+// crates on the raised departure terrace over the centre axis, under-deck
+// pier and the filled ramp median).
 // Same real Level/Physics/projectile/CameraRig checks as
 // map3-architecture-gameplay, kept in a separate file so the two stages'
 // additions stay independently auditable.
@@ -13,12 +13,11 @@ const extraExports = `
   export { map3ArtColliders } from './inkwave-public/src/world/stages/map3-art.js';
 `;
 // Independently chosen approach points on the side a player arrives from.
-// Curved walls are tested on a segment's own face (the inner apex of the gate
-// arc). The pier reaches the boarding deck underside, so it is inked but not
-// crested.
+// The round dais is tested on its own octagon face. The pier reaches the
+// boarding deck underside, so it is inked but not crested.
 const WALLS = [
-  { tag: 'boarding_gate_screen', start: [6, 3.6, -41], face: [6, 4.7, -38.3], normal: [0, 0, -1], base: 3.6, top: 5.8, crest: true },
-  { tag: 'departure_board_wall', start: [0, 3.6, -16], face: [0, 4.7, -14], normal: [0, 0, -1], base: 3.6, top: 7.2, crest: true },
+  { tag: 'boarding_gate_dais', start: [6, 3.6, -41.9], face: [6, 4.2, -40.6173], normal: [0, 0, -1], base: 3.6, top: 4.8, crest: true },
+  { tag: 'departure_crate', start: [-2.4, 6, -16.5], face: [-2.4, 6.6, -13.8], normal: [0, 0, -1], base: 6, top: 7.2, crest: true },
   { tag: 'service_kiosk_pier', start: [-16, 0, -21.5], face: [-14, 1.5, -21.5], normal: [-1, 0, 0], base: 0, top: 3, crest: false },
 ];
 let cached;

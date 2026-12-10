@@ -4,18 +4,17 @@
 import { B, R, PATTERN } from '../mapkit.js';
 import { MAP3_STAGES, MAP3_SOURCE, getMap3Stage } from './map3-data.js';
 import { MAP3_MINIMAP } from './map3-minimap.js';
-import { getMap3Architecture, map3ShapeBlocks } from './map3-architecture.js';
+import { getMap3Architecture, map3ShapeBlocks, map3RampSupportBoxes } from './map3-architecture.js';
 export { getMap3Stage };
 
-// Extension walls are not all building facades: market crates, planters,
-// hedges, railings, boards and stone piers take their own existing texture
+// Extension walls are not all building facades: wood and plastic crates,
+// ledge parapets, boards and stone piers take their own existing texture
 // patterns so the added cover does not repeat one slab. Facade and round
 // walls keep the stage default.
 const WALL_LOOKS = {
-  crate: p => ({ color: p.accent, pattern: PATTERN.container, bevel: .08 }),
-  planter: () => ({ color: '#b9ad9a', pattern: PATTERN.planter, bevel: .1 }),
-  hedge: () => ({ color: '#86a873', pattern: PATTERN.plain, bevel: .22 }),
-  rail: p => ({ color: p.edge, pattern: PATTERN.metalpanel, bevel: .03 }),
+  crate: () => ({ color: '#b98d5f', pattern: PATTERN.wood, bevel: .05 }),
+  pcrate: () => ({ color: '#d6ae4c', pattern: PATTERN.container, bevel: .05 }),
+  parapet: () => ({ color: '#d9d1bd', pattern: PATTERN.render, bevel: .06 }),
   board: () => ({ color: '#56656e', pattern: PATTERN.metalpanel, bevel: .05 }),
   stone: () => ({ color: '#c7c2b8', pattern: PATTERN.brick, bevel: .1 }),
 };
@@ -40,6 +39,10 @@ function floorStyle(stage, floor) {
   // Material follows the place's use, not only its height. These are the
   // existing ink-aware texlib layers: no coplanar overlays hide painted turf.
   if (stage.id === 'kelpline') {
+    // v3: the departure terrace, rear boarding tiles and the covered street read apart.
+    if (/departure_terrace/.test(floor.id)) return { color: '#d8c9a8', pattern: PATTERN.tiles };
+    if (/boarding_rear/.test(floor.id)) return { color: '#d5d8cc', pattern: PATTERN.tiles };
+    if (/terminal_lower_apron|freight_lower_street|freight_low_landing/.test(floor.id)) return { color: '#9eaaa6', pattern: PATTERN.asphalt };
     if (/cargo/.test(floor.id)) return { color: '#aaada2', pattern: PATTERN.yard };
     if (/service|recovery_foot/.test(floor.id)) return { color: '#a5b3ad', pattern: PATTERN.asphalt };
     if (/quay|outer_foot|ferry/.test(floor.id)) return { color: '#d1c9b4', pattern: PATTERN.concrete };
@@ -47,6 +50,16 @@ function floorStyle(stage, floor) {
     if (/boarding|central_/.test(floor.id)) return { color: '#c4d2c6', pattern: PATTERN.concrete };
     return { color: '#dfd4b9', pattern: PATTERN.tiles };
   }
+  // v3: the raised court terraces, streets, quays and forecourts each read as
+  // their own place (deck, tiles, brick, asphalt) instead of one paver field.
+  if (/court_east_terrace/.test(floor.id)) return { color: '#c99a7e', pattern: PATTERN.brick };
+  if (/court_west_terrace/.test(floor.id)) return { color: '#c9d9d2', pattern: PATTERN.tiles };
+  if (/basin_dais/.test(floor.id)) return { color: '#c8a27a', pattern: PATTERN.planks };
+  if (/inner_street/.test(floor.id)) return { color: '#a8aba3', pattern: PATTERN.asphalt };
+  if (/market_rear/.test(floor.id)) return { color: '#d2b097', pattern: PATTERN.brick };
+  if (/east_forecourt/.test(floor.id)) return { color: '#e2bf98', pattern: PATTERN.pavers };
+  if (/court_cross|east_turn|court_arm_shelf/.test(floor.id)) return { color: '#c3c4b8', pattern: PATTERN.concrete };
+  if (/east_terrace/.test(floor.id)) return { color: '#d3dccf', pattern: PATTERN.nonslip };
   if (/market/.test(floor.id)) return { color, pattern: PATTERN.planks };
   if (/low_|underpass|central_arm/.test(floor.id)) return { color: '#b0b8ad', pattern: PATTERN.concrete };
   if (/arrival|civic|lower_court|belvedere/.test(floor.id)) return { color: '#dfdcc7', pattern: PATTERN.tiles };
@@ -68,7 +81,9 @@ function rampDefinition(stage, ramp) {
   // the adjoining lower floor; its actual OBB is exercised by runtime tests.
   const thickness = ramp.thickness * run / Math.hypot(run, rise);
   return R(a[1] <= b[1] ? a : b, a[1] <= b[1] ? b : a, alongX ? z1 - z0 : x1 - x0, {
-    tag: ramp.id, thin: true, thickness, bevel: 0,
+    // `solid` ramps climb onto a raised terrace from its own floor, so their
+    // wedge is filled down to that floor and no slit opens under the slope.
+    tag: ramp.id, thin: !ramp.solid, thickness, bevel: 0,
     color: PALETTES[stage.id].floor[Math.round(Math.min(ramp.y0, ramp.y1) / 1.2)],
     pattern: PATTERN.concrete,
   });
@@ -79,17 +94,21 @@ export function createMap3Layout(stageOrId) {
   if (!stage || !PALETTES[stage.id]) throw new Error('Unknown MAP3 stage');
   const p = PALETTES[stage.id];
   const architecture = getMap3Architecture(stage.id);
+  // The frozen source stays untouched; owner-removed obstacles (the screens
+  // directly in front of each spawn) are simply not built or dressed.
+  const removed = new Set(architecture.removedObstacles || []);
+  const obstacles = Object.freeze(stage.obstacles.filter(o => !removed.has(o.id)));
   const playable = Object.freeze({ ...stage,
     floors: Object.freeze([...stage.floors, ...architecture.floors]),
     ramps: Object.freeze([...stage.ramps, ...architecture.ramps]),
-    obstacles: Object.freeze([...stage.obstacles, ...architecture.walls]),
+    obstacles: Object.freeze([...obstacles, ...architecture.walls]),
     routes: Object.freeze([...stage.routes, ...architecture.routes]),
   });
   const single = stage.floors.map(f => B(f.rect[0], f.rect[1], f.bottom, f.y, f.rect[2], f.rect[3], {
     ...floorStyle(stage, f), tag: f.id, bevel: 0,
   }));
   single.push(...stage.ramps.map(r => rampDefinition(stage, r)));
-  single.push(...stage.obstacles.map(o => B(o.rect[0], o.rect[1], o.y0, o.y1, o.rect[2], o.rect[3], {
+  single.push(...obstacles.map(o => B(o.rect[0], o.rect[1], o.y0, o.y1, o.rect[2], o.rect[3], {
     tag: o.id, paint: o.paint !== false,
     bevel: stage.id === 'kelpline' ? .16 : /sea_lip/.test(o.id) ? .08 : /spawn/.test(o.id) ? .12 : .22,
     color: o.paint === false ? p.edge : /cargo|stack/.test(o.id) ? p.accent : p.cover,
@@ -98,7 +117,10 @@ export function createMap3Layout(stageOrId) {
   single.push(...architecture.floors.map(f => B(f.rect[0], f.rect[1], f.bottom, f.y, f.rect[2], f.rect[3], {
     ...floorStyle(stage, f), tag: f.id, bevel: 0,
   })));
-  single.push(...architecture.ramps.map(r => rampDefinition(stage, r)));
+  single.push(...architecture.ramps.flatMap(r => [rampDefinition(stage, r),
+    ...map3RampSupportBoxes(r).map(([x0, x1, y0, y1, z0, z1]) => B(x0, x1, y0, y1, z0, z1, {
+      tag: r.id, paint: true, bevel: 0, color: p.cover, pattern: PATTERN.concrete,
+    }))]));
   single.push(...architecture.walls.flatMap(w => {
     const style = {
       tag: w.id, paint: true, bevel: .04,
@@ -126,6 +148,7 @@ export function createMap3Layout(stageOrId) {
     // objectives, navigation diagnostics and browser probes without copying it.
     map3: stage,
     map3Architecture: architecture,
+    map3Obstacles: obstacles,
     map3Playable: playable,
     map3Source: MAP3_SOURCE,
     minimapProjection: MAP3_MINIMAP,

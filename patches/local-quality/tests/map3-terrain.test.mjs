@@ -79,10 +79,19 @@ test('ordinary public stages preserve every frozen MAP3 coordinate and contain n
     const architecture = layout.map3Architecture;
     const extensionCount = architecture.floors.length + architecture.ramps.length + architecture.walls.length;
     // A rounded wall record is emitted as its mapkit OCT/ARC boxes, all carrying the record's tag.
-    const extensionBlocks = architecture.floors.length + architecture.ramps.length +
+    // Supported ramps add their stepped support boxes under the same tag.
+    const extensionBlocks = architecture.floors.length + architecture.ramps.reduce((sum, ramp) => sum + map3RecordBlockCount(ramp), 0) +
       architecture.walls.reduce((sum, wall) => sum + map3RecordBlockCount(wall), 0);
-    assert.equal(level.blocks.length, stage.floors.length + stage.ramps.length + stage.obstacles.length + extensionBlocks + map3ArtColliders(layout).length);
-    assert.equal(new Set(level.blocks.filter(b => b.tag).map(b => b.tag)).size, stage.floors.length + stage.ramps.length + stage.obstacles.length + extensionCount);
+    // The owner asked for the screens directly in front of each spawn to go:
+    // they stay in the frozen source but are neither built nor collidable.
+    const removed = architecture.removedObstacles;
+    assert.equal(layout.map3Obstacles.length, stage.obstacles.length - removed.length);
+    for (const id of removed) {
+      assert.ok(stage.obstacles.some(o => o.id === id), `${id}: removal names a real source obstacle`);
+      assert.ok(!level.blocks.some(b => b.tag === id), `${id}: removed obstacle has no collision`);
+    }
+    assert.equal(level.blocks.length, stage.floors.length + stage.ramps.length + layout.map3Obstacles.length + extensionBlocks + map3ArtColliders(layout).length);
+    assert.equal(new Set(level.blocks.filter(b => b.tag).map(b => b.tag)).size, stage.floors.length + stage.ramps.length + layout.map3Obstacles.length + extensionCount);
     assert.deepEqual(plain(level.spawnPads.map(p => p.toArray())), source.spawns.map(s => s.point));
     const heights = new Set(stage.floors.filter(f => f.material !== 'grate').map(f => f.y));
     assert.equal(heights.size, stage.id === 'tidewater' ? 5 : 6);

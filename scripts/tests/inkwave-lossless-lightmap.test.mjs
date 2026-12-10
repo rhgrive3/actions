@@ -9,8 +9,8 @@ const crc32 = zlib.crc32 || fallbackCrc32;
 
 const known = Object.freeze({
   'cargo.png': '56de109b4c842372020605b718ef84bfbcb605fff2509ab8caf26fd3c1c0b874',
-  'kelpline.png': '4d2934313bab406af910e7adc792c3fbe23fef0ecd2268982ff1ab3c56028db6',
-  'tidewater.png': '222b2e74099ef2a327530b34328feab0462c4ff8be16112738fcedb48dbeabd6',
+  'kelpline.png': 'd14b4a6de3a1013834642d34d7d2e62c69dee0a9845e28f06536c9a7917590ed',
+  'tidewater.png': 'bc781f717db6f5871cdb5e71f290813d008242e4ced574806135b2090e40dd8f',
   'halyard.png': '5452532be3a23c4dd0383f2ad3ff54cf1554cc348c5cf378ca5633433ecb11ef',
 });
 

@@ -448,6 +448,45 @@ function supportArt(b, layout) {
   });
 }
 
+const TAPE = '#e2b93b';
+function coverSkin(b, wall, tide) {
+  const p = b.palette, h = wall.y1 - wall.y0, style = wall.style;
+  const longSides = wall.rect[1] - wall.rect[0] >= wall.rect[3] - wall.rect[2] ? [0, 2] : [1, 3];
+  const corners = (color, mat, w = .12) => { for (let side = 0; side < 4; side++) faceFrame(b, wall, side, f => {
+    for (const end of [-1, 1]) f.panel(mat, color, end * (f.width / 2 - w / 2), h / 2, w, h - .02);
+  }); };
+  b.scope(wall.id, 'architecture-skin', () => {
+    if (style === 'crate') {
+      // Wood crates: dark straps, and a seam every 1.2 so a tall crate reads as a stack.
+      corners(p.dark, 'wood', .1);
+      for (let y = 1.2; y < h - .1; y += 1.2) band(b, wall, y, .1, p.dark, 'wood', 0);
+      band(b, wall, h - .05, .08, p.dark, 'wood', 0);
+      for (const side of longSides) faceFrame(b, wall, side, f => {
+        for (let x = -f.width / 2 + .6; x < f.width / 2 - .3; x += Math.max(.9, f.width / Math.ceil(f.width / 1.1))) f.panel('wood', p.dark, x, h / 2, .07, h - .04);
+      });
+    } else if (style === 'pcrate') {
+      // Plastic crate pile: a lip every 0.6 and yellow corner tape.
+      corners(TAPE, 'metal', .1);
+      for (let y = .6; y < h; y += .6) band(b, wall, Math.min(y, h - .04), .07, tide ? p.accent : p.dark, 'metal', .1);
+    } else if (style === 'parapet') {
+      // Ledge parapet: a stone coping and a dark base course.
+      band(b, wall, h - .06, .12, p.stone, 'stone', 0);
+      band(b, wall, .08, .14, p.dark, 'stone', .02);
+    } else if (style === 'board') {
+      // Hammerhead-style case: yellow corner tape and a printed sheet.
+      corners(TAPE, 'metal', .12);
+      band(b, wall, h - .05, .08, TAPE, 'metal', 0);
+      for (const side of longSides) faceFrame(b, wall, side, f => {
+        const width = Math.min(3.2, f.width * .7), height = Math.min(width / 2, h * .6);
+        b.decal(tide ? 'poster' : 'service', f.at(0, h / 2 + .1, .026), width, height, [0, f.yaw, 0]);
+      });
+    } else if (style === 'stone') {
+      band(b, wall, h - .07, .12, p.metal, 'metal', 0);
+      corners(p.dark, 'stone', .1);
+    }
+  });
+}
+
 // Narrow architectural joinery belongs to the same real walls as collision and
 // ink. The large faces stay uncovered: these are street facades, not more props
 // on top of empty platforms. Existing material buckets/print atlas are reused.
@@ -457,18 +496,11 @@ function builtSpaceArt(b, layout) {
     // Rounded walls keep their own octagon/arc faces; rectangular joinery
     // would float off the curve, so they are left as clean paintable surfaces.
     if (wall.shape) continue;
-    // Crates, planters, hedges, railings, boards and piers are not building
-    // facades: their own texture is the detail, so no facade bays or shutters.
-    if (wall.style === 'board') {
-      // Boards carry one printed sheet per long face from the existing atlas.
-      const h = wall.y1 - wall.y0, longSides = wall.rect[1] - wall.rect[0] >= wall.rect[3] - wall.rect[2] ? [0, 2] : [1, 3];
-      b.scope(wall.id, 'architecture-skin', () => {
-        for (const side of longSides) faceFrame(b, wall, side, f => {
-          const width = Math.min(3.2, f.width * .7), height = Math.min(width / 2, h * .6);
-          b.decal(tide ? 'poster' : 'service', f.at(0, h / 2 + .1, .026), width, height, [0, f.yaw, 0]);
-        });
-      });
-    }
+    // Cover that is not a building facade gets the edge reading the reviewed
+    // Splatoon 3 cover has (Eeltail crates, Hammerhead cases, Undertow rims):
+    // corner guards, a top cap and, for stacks, the seams between units.
+    // All of it is flush skin inside MAP3_ART_SKIN_EPSILON.
+    if (wall.style && wall.style !== 'facade') coverSkin(b, wall, tide);
     if (wall.style && wall.style !== 'facade') continue;
     const h = wall.y1 - wall.y0;
     b.scope(wall.id, 'architecture-skin', () => {
@@ -520,7 +552,7 @@ export function createMap3Art(scene, level, { castShadow = true, quality } = {})
     stage.floors.forEach(f => floorArt(b, f));
     supportArt(b, level.layout);
     assemblyArt(b, level.layout);
-    stage.obstacles.forEach((o, i) => stage.id === 'tidewater' ? tidewaterCover(b, o, i) : kelplineCover(b, o, i));
+    (level.layout.map3Obstacles || stage.obstacles).forEach((o, i) => stage.id === 'tidewater' ? tidewaterCover(b, o, i) : kelplineCover(b, o, i));
     builtSpaceArt(b, level.layout);
     if (stage.id === 'tidewater') tidewaterExterior(b); else kelplineExterior(b);
     if (stage.id === 'tidewater') dressTidewaterLife(b, level.layout); else dressKelplineLife(b, level.layout);
@@ -546,7 +578,7 @@ export function createMap3Art(scene, level, { castShadow = true, quality } = {})
 export function map3ArtAssemblies(layout) {
   const stage = layout?.map3; if (!stage || !MAP3_ART_PALETTES[stage.id]) return [];
   const out = [], p = MAP3_ART_PALETTES[stage.id];
-  for (const o of stage.obstacles) {
+  for (const o of layout.map3Obstacles || stage.obstacles) {
     const [x0, x1, z0, z1] = o.rect, w = x1 - x0, d = z1 - z0, x = (x0 + x1) / 2, z = (z0 + z1) / 2, y = o.y1;
     const family = /sea_lip/.test(o.id) ? 'arch-rail' : stage.id === 'tidewater'
       ? /market_screen|civic_screen|arrival_screen/.test(o.id) ? 'vendor' : /terrace_screen/.test(o.id) ? 'crates' : /court_cover|bridge_cover|mid_screen/.test(o.id) ? 'planter' : /east_screen/.test(o.id) ? 'machine' : null
