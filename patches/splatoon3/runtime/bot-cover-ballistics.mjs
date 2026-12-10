@@ -1091,7 +1091,7 @@ export function applyAntiJitterDamping(brain, dt, move, snap, actor, wallAdjuste
     st.dirX = nx;
     st.dirZ = nz;
     if (curLatSign !== 0) st.latSign = curLatSign;
-    st.dwellT = 0;
+    if (dot < SHARP_REVERSAL_COS || latFlipped) st.dwellT = 0;
     return false;
   }
 

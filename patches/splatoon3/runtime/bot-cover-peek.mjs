@@ -474,7 +474,7 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
   const streaming = Boolean(wr?.streaming);
   const hasLoadedRounds = (wr?.catalogState?.rounds || 0) > 0;
   const chargeVal = Number.isFinite(wr?.charge) ? wr.charge : 0;
-  const chargeHoldProtected = isCharge && charging;
+  const chargeHoldProtected = charging && (isCharge || profile?.family === 'stringer');
   const chargeProtected = chargeHoldProtected || streaming || hasLoadedRounds;
   const brellaCanopyProtected = Boolean(opts?.brellaCanopyOpen);
   const justReleasedCharge = isCharge
@@ -547,7 +547,7 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
         st.flankTried = false;
         steerToward(move, actor, st.hideX, st.hideZ, 0.22);
         if (it) {
-          if (isCharge && hpFrac >= 0.55 && (charging || inkFrac >= 0.25)) {
+          if (isCharge && ((hpFrac >= 0.55 && (charging || inkFrac >= 0.25)) || (charging && actor.groundTeam !== 1))) {
             it.fire = true;
             it.squid = false;
           } else {
@@ -644,7 +644,7 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
     } else {
       if (st.hasHide) steerToward(move, actor, st.hideX, st.hideZ, 0.32);
       if (it) {
-        if (isCharge && hpFrac >= 0.55 && (charging || inkFrac >= 0.25)) {
+        if (isCharge && ((hpFrac >= 0.55 && (charging || inkFrac >= 0.25)) || (charging && actor.groundTeam !== 1))) {
           // Charge-weapon safety: hold pre-charge behind cover until peeking out (refill in squid if low ink)
           it.fire = true;
           it.squid = false;

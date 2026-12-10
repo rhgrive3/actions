@@ -408,3 +408,93 @@ test('Adversarial review R2 regressions: Snipewriter 5H loaded rounds never duck
   assert.equal(itBomb.sub, false);
   assert.equal(itBomb.squid, false, 'cover bomb release commit must clear it.squid so subReleased is not masked');
 });
+
+test('PR review regressions: low-HP off-ink charge hold in HIDE, LACT active charge in OPEN/PEEK_OUT, Splatling unpainted wall-clip cancel, and backpedal->forward dwellT preservation', () => {
+  const wallG = {
+    PLAYER: { hp: 100, inkMax: 100 },
+    physics: {
+      los: () => false,
+      segment: (_a, _b, out) => {
+        out.hit = true;
+        out.dist = 1.1;
+        out.normal.set(0, 0, -1);
+        out.point.set(0, 1.2, 1.1);
+        out.block = 0;
+        return out;
+      },
+    },
+    level: { groundHeight: () => 0, blocks: [{ x: 0, y: 0, z: 2, w: 2, h: 2, d: 1 }] },
+    match: { ranked: { mode: 'zones' } },
+  };
+
+  // 1. HeyDeer: low-HP Charger already charging in HIDE on neutral floor (groundTeam=0) holds fire instead of firing into cover
+  const neutralCharger = {
+    alive: true, grounded: true, groundTeam: 0, hp: 40, ink: 80, pos: makeVec(0, 0, 0),
+    weapon: { id: 's3-charger-normal', family: 'charger', range: 22, chargeTime: 1.0 },
+    weaponRunner: { charging: true, streaming: false, charge: 0.5 },
+  };
+  const hideBrain = {
+    mode: 'fight',
+    _coverState: {
+      state: 'HIDE', stateT: 0.1, lockT: 0, prevCharging: true,
+      hasPeek: true, peekX: 1.5, peekZ: 0, hasHide: true, hideX: -1.5, hideZ: 0,
+      occluderBlock: 0, edgeSide: 1, damagedEdgeT: 0,
+    },
+  };
+  const itHide = { fire: true, squid: false, sub: false, jump: false };
+  evaluateCoverPeek(
+    hideBrain, wallG, neutralCharger, 1 / 60, makeVec(0, 0, 1), itHide,
+    { hasTarget: true, visible: false, hidden: true, muzzleClear: false, occluderBlock: 0, pos: makeVec(0, 0, 10), lastSeenPos: makeVec(0, 0, 10), lastSeenAge: 0.1 },
+    deriveCombatBallistics(neutralCharger.weapon), { isRanked: true },
+  );
+  assert.equal(itHide.fire, true, 'existing charge in HIDE off own ink must be held instead of releasing into cover');
+
+  // 2. Devin #1: LACT-450 active charging in OPEN and PEEK_OUT is never force-released into cover
+  const lact = {
+    alive: true, grounded: true, groundTeam: 1, hp: 100, ink: 80, pos: makeVec(0, 0, 0),
+    weapon: { id: 's3-stringer-short', family: 'stringer', sourceMainActor: 'WeaponStringerShort', range: 13, catalogRecord: { family: 'stringer', sourceActor: 'WeaponStringerShort' } },
+    weaponRunner: { charging: true, streaming: false, charge: 0.4 },
+  };
+  const lactProfile = deriveCombatBallistics(lact.weapon);
+  const lactOpenBrain = { mode: 'fight', _coverState: { state: 'OPEN', stateT: 0, lockT: 0, prevCharging: true, hasPeek: false, hasHide: false, occluderBlock: 0, edgeSide: 1, damagedEdgeT: 0 } };
+  const itLactOpen = { fire: true, squid: false, sub: false, jump: false };
+  evaluateCoverPeek(
+    lactOpenBrain, wallG, lact, 1 / 60, makeVec(0, 0, 1), itLactOpen,
+    { hasTarget: true, visible: false, hidden: true, muzzleClear: false, occluderBlock: 0, pos: makeVec(0, 0, 10), lastSeenPos: makeVec(0, 0, 10), lastSeenAge: 0.1 },
+    lactProfile, { isRanked: true },
+  );
+  assert.equal(itLactOpen.fire, true, 'LACT-450 active charge in OPEN must not be force-released into wall');
+
+  const lactPeekBrain = { mode: 'fight', _coverState: { state: 'PEEK_OUT', stateT: 0.1, lockT: 0, prevCharging: true, hasPeek: true, peekX: 1.5, peekZ: 0, hasHide: false, occluderBlock: 0, edgeSide: 1, damagedEdgeT: 0 } };
+  const itLactPeek = { fire: true, squid: false, sub: false, jump: false };
+  evaluateCoverPeek(
+    lactPeekBrain, wallG, lact, 1 / 60, makeVec(0, 0, 1), itLactPeek,
+    { hasTarget: true, visible: false, hidden: true, muzzleClear: false, occluderBlock: 0, pos: makeVec(0, 0, 10), lastSeenPos: makeVec(0, 0, 10), lastSeenAge: 0.1 },
+    lactProfile, { isRanked: true },
+  );
+  assert.equal(itLactPeek.fire, true, 'LACT-450 active charge in PEEK_OUT must not be force-released into wall');
+
+  // 3. Devin #2: Splatling sustained wall-clip on unpainted floor (groundTeam=0) triggers squid-cancel
+  const neutralHydra = {
+    alive: true, grounded: true, groundTeam: 0, hp: 100, ink: 70, pos: makeVec(0, 0, 0),
+    weapon: { id: 's3-spinner-hyper', family: 'splatling', range: 22, chargeTime: 2.0 },
+    weaponRunner: { charging: false, streaming: true, charge: 0 },
+  };
+  const hydraBrain = { mode: 'fight', aimYaw: 0, aimPitch: 0, _perception: { hasTarget: true, visible: false, pos: makeVec(0, 0, 10) } };
+  const itHydra = { fire: false, squid: false };
+  for (let i = 0; i < 13; i++) {
+    botCoverTailFireGuard(hydraBrain, wallG, neutralHydra, itHydra, 10, 1 / 60);
+  }
+  assert.equal(itHydra.squid, false, 'sustained Splatling wall-clip on unpainted floor must avoid dry-land squid flop (R3-5)');
+
+  // 4. Devin #3: sustained backpedal (~1.0s) preserves dwellT so switching to forward pursuit happens immediately
+  const bpBrain = { _jitterState: { hasPrev: true, dirX: 0, dirZ: -1, latSign: 0, dwellT: 0 } };
+  const threatSnap = { hasTarget: true, visible: true, pos: makeVec(0, 0, 8) };
+  for (let i = 0; i < 60; i++) {
+    applyAntiJitterDamping(bpBrain, 1 / 60, makeVec(0, 0, -1), threatSnap, neutralHydra, false);
+  }
+  const fwdMove = makeVec(0, 0, 1);
+  const dampedFwd = applyAntiJitterDamping(bpBrain, 1 / 60, fwdMove, threatSnap, neutralHydra, false);
+  assert.equal(dampedFwd, false, 'forward pursuit after 1.0s backpedal must not be damped');
+  assert.ok(fwdMove.z > 0.9, 'forward pursuit vector must take effect immediately');
+});

@@ -1456,7 +1456,12 @@ export function installRankedBots(api = {}) {
       ? teamPlan.duelMaxDist
       : (zonesCombat ? 12 : 16);
     const duelParams = botCoverRankedDuelParams(this, baseDuelMaxDist, goal?.action, actor, enemyDist);
-    const ghostDuelBlocked = enemyHidden && !clamCombat;
+    const towerContested = towerCombat
+      && Array.isArray(engine.rule?.state?.riders)
+      && engine.rule.state.riders[0] > 0
+      && engine.rule.state.riders[1] > 0
+      && groundedTowerRider(actor, rowForGoal, engine, match.rankedWorld);
+    const ghostDuelBlocked = enemyHidden && !clamCombat && !towerContested;
     const duel = this.mode !== 'retreat' && (rankedEscort || towerCombat || clamCombat || zonesCombat)
       && enemy?.pos && this.target?.team !== actor.team
       && ((!ghostDuelBlocked && this.seeTimer > 0 && enemyDist <= duelParams.duelMaxDist)
