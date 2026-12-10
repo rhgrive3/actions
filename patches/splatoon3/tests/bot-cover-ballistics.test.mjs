@@ -237,6 +237,41 @@ test('evaluateCoverBombTactic triggers at lastSeenAge=0.35s, clears cover with S
   assert.equal(it3.sub, false);
 });
 
+test('allint regression: isBombSegmentClear scratch survives integrated segment producers that write via point.copy/addScaledVector', () => {
+  // The merged weapons-collision/native segment wrappers write hits through
+  // out.point.copy(...).addScaledVector(...) and
+  // out.normal.copy(...).multiplyScalar(...) (full Vector3 mutator surface).
+  // The cover-bomb scratch must offer those methods or rankedUpdate throws
+  // `out.point.copy is not a function` (ranked-nav-reachability E2E).
+  const walls = [{ minX: -3, maxX: 3, minY: 0, maxY: 1.6, minZ: 4.5, maxZ: 5.5 }];
+  const losFn = makeWallPhysics(walls).los;
+  const segPhysics = {
+    segment(a, b, out) {
+      const o = out || { hit: false, dist: Infinity, point: { x: 0, y: 0, z: 0 }, normal: { x: 0, y: 1, z: 0 } };
+      const blocked = !losFn(a, b);
+      o.hit = blocked;
+      if (blocked) {
+        o.dist = Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z) / 2;
+        o.point.copy(a).addScaledVector({ x: b.x - a.x, y: b.y - a.y, z: b.z - a.z }, 0.5);
+        o.normal.copy({ x: 0, y: 1, z: 0 }).multiplyScalar(1);
+      }
+      return o;
+    },
+  };
+  const actor = {
+    alive: true, grounded: true, superJumpState: null, climbing: false, ink: 100,
+    pos: { x: 0, y: 0, z: 0 },
+    weapon: { id: 'shooter', sub: 'bomb' },
+    weaponRunner: { rolling: false, streaming: false, aimingSub: false, catalogState: {} },
+  };
+  const brain = { bombCd: 0, _bombAim: false, _releaseBomb: false, aimYaw: 0, aimPitch: 0 };
+  const it = { fire: true, sub: false, special: false };
+  const snap = { hidden: true, lastSeenAge: 0.35, lastSeenPos: { x: 0, y: 0, z: 10 } };
+  const pitch = evaluateCoverBombTactic(brain, { physics: segPhysics }, actor, snap, it, 1 / 60);
+  assert.ok(Number.isFinite(pitch), 'cover bomb must still trigger with integrated-style segment producer');
+  assert.equal(it.sub, true);
+});
+
 test('applyAntiJitterDamping blocks rapid <0.70s 180-deg lateral reversals while preserving normal movement & cover transitions', () => {
   const brain = {};
   const snap = { hasTarget: true };
