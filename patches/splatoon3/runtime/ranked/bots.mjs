@@ -1304,9 +1304,13 @@ export function installRankedBots(api = {}) {
     }
     const _rkFlags = navTacticsFlags(G);
     const frame = engine.frame || { actors: [], inputs: {} };
-    const reusePreGoal = engine.mode === 'clams' && engine.frame === preRawFrame;
-    let rowForGoal = reusePreGoal ? preRow : frameActor(actor, frame);
-    const baseGoal = reusePreGoal ? preGoal : engine.rule?.botGoal?.(rowForGoal, frame);
+    // Integration (team-tactics pre-goal x #2099): preGoalNow already fetched the
+    // rule goal for this frame before the native update. Reuse it when the frame
+    // object is unchanged so botGoal runs once per frame; a frame swap during the
+    // native update still fetches a fresh goal below.
+    const reusePreGoal = engine.frame === (engine.mode === 'clams' ? preRawFrame : preFrameNow);
+    let rowForGoal = reusePreGoal ? (engine.mode === 'clams' ? preRow : preRowNow) : frameActor(actor, frame);
+    const baseGoal = reusePreGoal ? preGoalNow : engine.rule?.botGoal?.(rowForGoal, frame);
     const teamPlan = resolveRankedTeamGoal(this, baseGoal, engine, frame, G);
     let goal = teamPlan ? teamPlan.goal : baseGoal;
     if (teamPlan && goal !== baseGoal && goal?.pass) {
