@@ -398,3 +398,28 @@ test('charger-freeze r6fix M-1: retreat latch does not survive death', () => {
     `respawn first tick must press, not inherit the pre-death retreat (got ${first.move.x},${first.move.z})`);
   assert.equal(shared.memory._nvRetreatT || 0, 0, 'retreat latch cleared on death/life change');
 });
+
+test('charger-freeze r6fix Low-1: replanned path also drops the active retreat latch', () => {
+  // Review p4-R6-m6 Low-1 (same lifecycle leak, route side): the ext3
+  // path-identity reset zeroed _nvPressT/_nvPathDropped for a brand-new
+  // path but left _nvRetreatT armed, so mid-latch replans kept retreating
+  // along the NEW path's reverse for the remaining latch instead of
+  // pressing along the new route.
+  const shared = sharedRoamParts('charger');
+  const path1 = [{ x: 9, y: 1, z: 0 }];
+  shared.brain = { mode: 'paint', goal: -1, target: null, path: path1, goalTimer: 5, repath: 5, _nearWater: () => false, normalIntent: {} };
+  const safePath = (pt) => pt.x < -0.1;
+  let last = null;
+  for (let i = 0; i < 31; i++) {
+    last = inkVacRoamScenario('charger', 'inkVac', safePath, () => false, shared);
+  }
+  assert.ok(last.move.x < -0.1, 'setup: escalation retreat at tick 30');
+  assert.ok((shared.memory._nvRetreatT || 0) > 0, 'setup: retreat latch armed');
+  assert.equal(shared.brain.path, path1, 'setup: original path still current');
+  // Brain replans mid-latch: brand-new path array (like _pathTo).
+  shared.brain.path = [{ x: 9, y: 1, z: 0 }];
+  const first = inkVacRoamScenario('charger', 'inkVac', safePath, () => false, shared);
+  assert.ok(Math.abs(first.move.x - 0.8) < 1e-9 && Math.abs(first.move.z) < 1e-9,
+    `new path must press, not keep retreating on the old latch (got ${first.move.x},${first.move.z})`);
+  assert.equal(shared.memory._nvRetreatT || 0, 0, 'retreat latch cleared by the path-identity reset');
+});

@@ -150,7 +150,7 @@ function navFallbackMove(c,scale) {
       if(m&&c.brain&&c.brain.path!==m._nvPathRef){
         const newPath=m._nvPathRef!==undefined&&c.brain.path!=null;
         m._nvPathRef=c.brain.path;
-        if(newPath){m._nvPressT=0;m._nvPathDropped=false;}
+        if(newPath){m._nvPressT=0;m._nvPathDropped=false;m._nvRetreatT=0;} // r6fix Low-1: a fresh path must not inherit the old path's retreat latch
       }
       // ext2 (Devin 4858636890): hold the escalated retreat for a sustained
       // window. Resetting the watch on the retreat tick resumed wall-press
