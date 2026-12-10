@@ -2253,9 +2253,12 @@ test('2102: a single missing targeted survival sample makes the gate unmeasured'
   const metaExtra = { split: 'holdout', seedNamespace: 'holdout-20261210' };
   const base = mkExt10Ranked({ metaExtra });
   const cand = mkExt10Ranked({ metaExtra, sha: 'cand-sha-002', deltaTurf: 80, deltaCells: 200 });
-  assert.ok(Number.isFinite(aggregateRunMetrics(cand.matches).summary.aliveRate));
-  delete cand.matches[0].actors[0].aliveTicks;
-  delete cand.matches[0].actors[0].aliveSec;
+  const complete = runCompare(base, cand, { iterations: 50 });
+  assert.ok(!complete.admission.unmeasuredGates.includes('survivalRate'), 'complete normalized receipts must measure survival');
+  const targeted = cand.matches[0].actors.find(a => a.weaponId === 'charger');
+  assert.ok(targeted, 'fixture must contain a targeted weapon');
+  delete targeted.aliveTicks;
+  delete targeted.aliveSec;
   const report = runCompare(base, cand, { iterations: 50 });
   assert.ok(report.admission.unmeasuredGates.includes('survivalRate'));
   assert.equal(report.admission.passed, false);
