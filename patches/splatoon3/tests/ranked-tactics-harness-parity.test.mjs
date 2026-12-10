@@ -133,3 +133,35 @@ test('ext10 4869992795: ranked-tactics workers ignore inherited fixture source o
     delete process.env.INKWAVE_BUILT_SITE;
   }
 });
+
+test('ext10 4869992805: comparePairedBootstrap requires both side swaps per block in each arm', async () => {
+  const { comparePairedBootstrap } = await import('../../../scripts/benchmarks/ranked-tactics-harness.mjs');
+  const mk = (bid, flip) => ({
+    id: `${bid}_f${flip}`, blockId: bid, mode: 'zones', stage: 'tidewater',
+    compId: 'single_repA_vs_repB', difficulty: 'normal', seed: 42, flip, durationSec: 90,
+    maxProgress: 50, combinedProgress: 50, ko: false, zeroProgress: false,
+    nonCombatDeathsApprox: 1, msPerTick: 2,
+  });
+
+  // Both arms lose every flip-1 row: remaining IDs and lengths still match,
+  // but the blocks are flip-0-only and must not reach the bootstrap.
+  const baseFlip0Only = [mk('b0', 0), mk('b1', 0)];
+  const candFlip0Only = [mk('b0', 0), mk('b1', 0)];
+  assert.throws(
+    () => comparePairedBootstrap(baseFlip0Only, candFlip0Only, { iterations: 10 }),
+    /exactly one flip 0 and one flip 1/,
+    'flip-0-only blocks must be rejected before bootstrapping',
+  );
+
+  // Candidate-only flip loss is rejected too.
+  const baseFull = [mk('b0', 0), mk('b0', 1), mk('b1', 0), mk('b1', 1)];
+  assert.throws(
+    () => comparePairedBootstrap(baseFull, candFlip0Only, { iterations: 10 }),
+    /exactly one flip 0 and one flip 1|unmatched block/,
+    'candidate flip loss must be rejected',
+  );
+
+  // Complete pairs still bootstrap.
+  const cmp = comparePairedBootstrap(baseFull, [mk('b0', 0), mk('b0', 1), mk('b1', 0), mk('b1', 1)], { iterations: 10 });
+  assert.equal(cmp.overall.pairedBlocks, 2);
+});

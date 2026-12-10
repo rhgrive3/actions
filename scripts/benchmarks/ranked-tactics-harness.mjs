@@ -883,7 +883,7 @@ async function runWorkerPool(repo, tasks, numWorkers, trace) {
   return results;
 }
 
-function comparePairedBootstrap(baseMatches, candMatches, { iterations = 2000, seed = 20261208, performanceComparable = true } = {}) {
+export function comparePairedBootstrap(baseMatches, candMatches, { iterations = 2000, seed = 20261208, performanceComparable = true } = {}) {
   const groupBlocks = (ms) => {
     const map = new Map();
     for (const m of ms) {
@@ -914,6 +914,19 @@ function comparePairedBootstrap(baseMatches, candMatches, { iterations = 2000, s
   }
   assert.equal(cMap.size,bMap.size,'baseline/candidate block sets differ');
   assert.ok(paired.length > 0, 'no paired blocks found between base and cand');
+
+  // Formal paired blocks require both side swaps: exactly one flip-0 and one
+  // flip-1 row per block in EACH arm. Matching IDs/lengths alone would let
+  // two flip-0-only blocks (both arms lost flip-1) reach the bootstrap.
+  for (const blk of paired) {
+    for (const [armName, arr] of [['baseline', blk.bArr], ['candidate', blk.cArr]]) {
+      const flips = arr.map((m) => Number(m.flip));
+      assert.ok(
+        arr.length === 2 && new Set(flips).size === 2 && flips.includes(0) && flips.includes(1),
+        `${armName} block ${blk.blockId}: exactly one flip 0 and one flip 1 required (got ${arr.length} rows, flips ${flips.join(',')})`,
+      );
+    }
+  }
 
   const bothTraced = paired.every((blk) =>
     blk.bArr.every((m) => m.telemetry) && blk.cArr.every((m) => m.telemetry));
