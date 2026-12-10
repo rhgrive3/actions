@@ -142,17 +142,22 @@ test('charger-freeze p4-R1 M-1: all probes fail and surroundings wet -> never ad
     `must not move into wet rejected directions (got ${intent.move.x},${intent.move.z})`);
 });
 
-test('charger-freeze p4-R1 M-1: wet forward with verified dry retreat -> retreat, no freeze', () => {
-  // Forward (+x) and flanks are wet/rejected, but the reverse point passes
-  // safePath and is dry. The bot retreats along the verified direction,
-  // which also keeps wantMove=true so stuck recovery stays armed.
+test('charger-freeze p4-R1 M-1/simplify: wet forward with dry reverse -> stands still, drops path, never reverses', () => {
+  // Same geometry as the old retreat test: forward (+x) rejected/wet,
+  // reverse point passes safePath and is dry. m8-simplify removed the
+  // reverse walk: the bot must not advance into the wet rejected
+  // direction and must not reverse either; it stands still and drops
+  // the brain path so the common replan can find another route (a wet
+  // stop that kept the path would freeze the route forever).
+  const shared = sharedRoamParts('charger');
+  const presetPath = [{ x: 9, y: 1, z: 0 }];
+  shared.brain = { mode: 'paint', goal: -1, target: null, path: presetPath, goalTimer: 5, repath: 5, _nearWater: (probe) => probe.pos.x >= -0.1, normalIntent: {} };
   const intent = inkVacRoamScenario('charger', 'inkVac',
     (pt) => pt.x < -0.1,
-    (pt) => pt.x >= -0.1);
-  assert.ok(intent.move.x < -0.1,
-    `dry retreat expected (got ${intent.move.x},${intent.move.z})`);
-  assert.ok(Math.abs(intent.move.z) < 1e-9,
-    `retreat should oppose navigation, not sidestep (got ${intent.move.x},${intent.move.z})`);
+    (pt) => pt.x >= -0.1, shared);
+  assert.equal(Math.hypot(intent.move.x, intent.move.z), 0,
+    `wet forward must stand still, never advance or reverse (got ${intent.move.x},${intent.move.z})`);
+  assert.equal(shared.brain.path, null, 'wet stop must drop the brain path for replan');
 });
 
 function sharedRoamParts(weaponId) {
@@ -224,46 +229,33 @@ test('charger-freeze ext G3: dry wall-press escalates after confirmed no progres
     `wall-press must escalate, not push forever (got ${last.move.x},${last.move.z})`);
 });
 
-test('charger-freeze ext G3: wall-press with verified retreat route retreats instead', () => {
+test('charger-freeze ext G3/simplify: wall-press escalates to a path drop at tick 30, never reverses', () => {
   // Forward/flanks rejected and dry, but the reverse point passes
-  // safePath. After confirmed no progress the bot must take the verified
-  // retreat (route change) rather than pressing the wall indefinitely.
+  // safePath. m8-simplify replaced the sustained reverse with: press
+  // for the whole >=0.5s no-progress window, then stand still and drop
+  // the brain path (route change via the common replan). Strict cycle
+  // shape kept: both "never drops" and "drops without pressing" fail.
   const shared = sharedRoamParts('charger');
+  shared.brain = { mode: 'paint', goal: -1, target: null, path: [{ x: 9, y: 1, z: 0 }], goalTimer: 5, repath: 5, _nearWater: () => false, normalIntent: {} };
   const safePath = (pt) => pt.x < -0.1;
-  // Strict cycle shape (f477655d1 had loosened this to "a retreat occurs
-  // sometime in the window", which also passes a hypothetical tick-0
-  // retreat with no preceding press): press first for the whole >=0.5s
-  // no-progress window, retreat exactly once at the escalation tick,
-  // then the watch resets and pressing resumes. Both "never retreats"
-  // and "retreats without pressing" fail here.
   const moves = [];
+  let dropIdx = -1;
   for (let i = 0; i < 70; i++) {
     const intent = inkVacRoamScenario('charger', 'inkVac', safePath, () => false, shared);
     moves.push([intent.move.x, intent.move.z]);
+    if (dropIdx < 0 && shared.brain.path === null) dropIdx = i;
   }
-  const retreatIdx = moves.findIndex(([x]) => x < -0.1);
-  assert.equal(retreatIdx, 30, // 31st press tick: 30*(1/60) accumulated in FP stays <0.5, tick 30 crosses it
-    `retreat must follow the full 0.5s press window (first retreat at tick ${retreatIdx})`);
-  for (let i = 0; i < retreatIdx; i++) {
+  assert.equal(dropIdx, 30, // 31st press tick: 30*(1/60) accumulated in FP stays <0.5, tick 30 crosses it
+    `path must drop only after the full press window (dropped at tick ${dropIdx})`);
+  for (let i = 0; i < dropIdx; i++) {
     assert.ok(Math.abs(moves[i][0] - 0.8) < 1e-9 && Math.abs(moves[i][1]) < 1e-9,
       `tick ${i}: wall must be pressed before escalation (got ${moves[i]})`);
   }
-  // ext2 (Devin 4858636890): the retreat is sustained (~0.4s latch), not a
-  // single tick after which pressing resumes and the cycle repeats with
-  // no route change. Run length is ~0.4s of ticks (24-26 at dt=1/60; the
-  // arming tick itself retreats, then decrements run to <=0, FP edge).
-  let runLen = 0;
-  while (retreatIdx + runLen < moves.length && moves[retreatIdx + runLen][0] < -0.1) runLen++;
-  assert.ok(runLen >= 24 && runLen <= 26,
-    `retreat must be sustained, not 1 tick (run length ${runLen})`);
-  for (let i = retreatIdx; i < retreatIdx + runLen; i++) {
-    assert.ok(Math.abs(moves[i][0] + 0.8) < 1e-9 && Math.abs(moves[i][1]) < 1e-9,
-      `tick ${i}: sustained retreat must oppose navigation (got ${moves[i]})`);
+  for (let i = dropIdx; i < moves.length; i++) {
+    assert.equal(Math.hypot(moves[i][0], moves[i][1]), 0,
+      `tick ${i}: after the drop the bot stands still (no reverse, no re-press) (got ${moves[i]})`);
   }
-  for (let i = retreatIdx + runLen; i < moves.length; i++) {
-    assert.ok(Math.abs(moves[i][0] - 0.8) < 1e-9,
-      `tick ${i}: pressing must resume only after the retreat latch expires (got ${moves[i]})`);
-  }
+  assert.equal(shared.memory._nvPathDropped, true, 'drop latched once per episode');
 });
 
 test('charger-freeze ext2: dry trapped stop invalidates brain path so common stuck recovery replans (Devin 4858637182)', () => {
@@ -289,10 +281,13 @@ test('charger-freeze ext2: dry trapped stop invalidates brain path so common stu
   assert.equal(shared.brain.repath, 0, 'repath reset like the noProg>2.4 replan');
 });
 
-test('charger-freeze ext2: wet trapped stop keeps brain path (water stop maintained)', () => {
-  // Same trapped geometry but the surroundings are wet: standing still is
-  // the safety behaviour and must not hand over to a replan that would
-  // walk the bot toward water.
+test('charger-freeze ext2/simplify: wet trapped stop drops brain path once for replan (stands still, never advances)', () => {
+  // Same trapped geometry but the surroundings are wet. Meaning change
+  // under m8-simplify: with no reverse walk left, keeping the path on a
+  // wet stop would freeze the route (a zero move resets the common
+  // noProg). The stop must drop the path once like the dry case so
+  // replan can try another route -- while still never advancing into
+  // the wet rejected directions this tick.
   const shared = sharedRoamParts('s3-roller-wide');
   const presetPath = [{ x: 9, y: 1, z: 0 }];
   shared.brain = { mode: 'paint', goal: -1, target: null, path: presetPath, goalTimer: 5, repath: 5, _nearWater: () => true, normalIntent: {} };
@@ -301,7 +296,8 @@ test('charger-freeze ext2: wet trapped stop keeps brain path (water stop maintai
     last = inkVacRoamScenario('s3-roller-wide', 'inkVac', () => false, () => true, shared);
   }
   assert.equal(Math.hypot(last.move.x, last.move.z), 0, 'wet trapped bot stands still');
-  assert.equal(shared.brain.path, presetPath, 'wet stop must not invalidate the path');
+  assert.equal(shared.brain.path, null, 'wet stop must invalidate the path so replan is not frozen out');
+  assert.equal(shared.memory._nvPathDropped, true, 'wet drop latched once per episode');
 });
 
 test('charger-freeze ext3: replanned path resets wall-press watch and may be dropped again (HeyDeer 4860854284)', () => {
@@ -333,99 +329,107 @@ test('charger-freeze ext3: replanned path resets wall-press watch and may be dro
   assert.equal(shared.brain.path, null, 'new path must be droppable again');
 });
 
-test('charger-freeze ext4: retreat latch is not preempted by followNav short probe (CodeRabbit 4861472372)', () => {
-  // Corridor along +x: forward probes pass only once the actor has
-  // retreated far enough that the +0.75m probe lands before the wall
-  // face (x<0.4); flank probes (perpendicular, |z|>=0.75) always fail.
-  // The actor actually moves while retreating (engine applies the move;
-  // the wall blocks forward progress). Without latch priority in roam(),
-  // followNav() succeeds mid-retreat via the short probe and commands
-  // forward movement long before the 0.4s latch expires.
+test('charger-freeze ext4/simplify: escalation stops and drops the path; the short probe never resumes a walk into the wall (CodeRabbit 4861472372, historical)', () => {
+  // Same corridor geometry as the old latch test: forward probes pass
+  // only once the actor has moved back far enough that the +0.75m
+  // probe lands before the wall face (x<0.4); flank probes always
+  // fail. Under m8-simplify there is no reverse, so the actor never
+  // moves back and the short probe never passes either: ticks 0..29
+  // press, tick 30 escalates (stop + path drop), and no tick reverses
+  // or walks forward into the wall again while trapped.
   const shared = sharedRoamParts('charger');
+  shared.brain = { mode: 'paint', goal: -1, target: null, path: [{ x: 9, y: 1, z: 0 }], goalTimer: 5, repath: 5, _nearWater: () => false, normalIntent: {} };
   const safePath = (pt) => Math.abs(pt.z) < 0.5 && pt.x < 0.4;
   const moves = [];
+  let dropIdx = -1;
   for (let i = 0; i < 70; i++) {
     const intent = inkVacRoamScenario('charger', 'inkVac', safePath, () => false, shared);
     moves.push([intent.move.x, intent.move.z]);
-    if (intent.move.x < 0) shared.actor.pos.x += intent.move.x * 0.1;
+    if (dropIdx < 0 && shared.brain.path === null) dropIdx = i;
   }
+  assert.equal(dropIdx, 30, `path must drop at the escalation tick (dropped at ${dropIdx})`);
   for (let i = 0; i < 30; i++) {
     assert.ok(Math.abs(moves[i][0] - 0.8) < 1e-9,
       `tick ${i}: wall pressed before escalation (got ${moves[i]})`);
   }
-  for (let i = 30; i < 54; i++) {
-    assert.ok(moves[i][0] < -0.1 && Math.abs(moves[i][1]) < 1e-9,
-      `tick ${i}: retreat latch must not be preempted by followNav (got ${moves[i]})`);
+  for (let i = 30; i < moves.length; i++) {
+    assert.equal(Math.hypot(moves[i][0], moves[i][1]), 0,
+      `tick ${i}: trapped bot stands still after the drop (no reverse, no probe walk into the wall) (got ${moves[i]})`);
   }
 });
 
-test('charger-freeze r6fix M-1: retreat latch does not survive the activation boundary', () => {
-  // Review p4-R6-m6 M-1: resetActivationMemory fires when the state
-  // identity changes (new activation) but left _nvRetreatT/_nvPressT/
-  // _nvAx/_nvAz/_nvPathRef/_nvPathDropped untouched, so the ext2 latch
-  // from the previous activation made the first tick of the next one
-  // retreat (move.x=-0.8) instead of pressing/navigation (move.x=+0.8).
+test('charger-freeze r6fix/simplify: press watch does not survive the activation boundary', () => {
+  // Lifecycle leak, watch side (r6fix M-1, meaning migrated with
+  // m8-simplify): resetActivationMemory must clear _nvPressT when the
+  // state identity changes, or the new activation's first untried route
+  // would be dropped on inherited no-progress time (immediate stop
+  // instead of pressing).
   const shared = sharedRoamParts('charger');
   const safePath = (pt) => pt.x < -0.1;
   let last = null;
-  for (let i = 0; i < 31; i++) {
+  for (let i = 0; i < 29; i++) {
     last = inkVacRoamScenario('charger', 'inkVac', safePath, () => false, shared);
   }
-  assert.ok(last.move.x < -0.1, 'setup: escalation retreat at tick 30');
-  assert.ok((shared.memory._nvRetreatT || 0) > 0, 'setup: retreat latch armed');
+  assert.ok(Math.abs(last.move.x - 0.8) < 1e-9, 'setup: still pressing just before the boundary');
+  assert.ok(shared.memory._nvPressT > 0.4 && shared.memory._nvPressT < 0.5,
+    `setup: press watch nearly full (got ${shared.memory._nvPressT})`);
   // New activation: production supplies a fresh specialActive-style state
   // object while the same per-actor memory is handed to the driver.
   shared.state = { id: 'inkVac', phase: 'inhale', t: 0.2, fireHeld: false };
   const first = inkVacRoamScenario('charger', 'inkVac', safePath, () => false, shared);
   assert.ok(Math.abs(first.move.x - 0.8) < 1e-9 && Math.abs(first.move.z) < 1e-9,
-    `new activation must start clean, not inherit the old retreat (got ${first.move.x},${first.move.z})`);
-  assert.equal(shared.memory._nvRetreatT || 0, 0, 'retreat latch cleared at the activation boundary');
+    `new activation must press afresh, not escalate on inherited time (got ${first.move.x},${first.move.z})`);
+  assert.ok((shared.memory._nvPressT || 0) < 0.05,
+    `press watch must restart at the boundary (got ${shared.memory._nvPressT})`);
 });
 
-test('charger-freeze r6fix M-1: retreat latch does not survive death', () => {
-  // Same leftover through the death/life-change resets: die while the
-  // latch is armed, respawn (netLife increments), first tick must press.
+test('charger-freeze r6fix/simplify: press watch does not survive death', () => {
+  // Same leftover through the death/life-change resets: die with the
+  // press watch nearly full, respawn (netLife increments), first tick
+  // must press afresh instead of escalating on the pre-death watch.
   const shared = sharedRoamParts('charger');
   const safePath = (pt) => pt.x < -0.1;
   let last = null;
-  for (let i = 0; i < 31; i++) {
+  for (let i = 0; i < 29; i++) {
     last = inkVacRoamScenario('charger', 'inkVac', safePath, () => false, shared);
   }
-  assert.ok(last.move.x < -0.1, 'setup: escalation retreat at tick 30');
-  assert.ok((shared.memory._nvRetreatT || 0) > 0, 'setup: retreat latch armed');
+  assert.ok(Math.abs(last.move.x - 0.8) < 1e-9, 'setup: still pressing just before death');
+  assert.ok(shared.memory._nvPressT > 0.4 && shared.memory._nvPressT < 0.5,
+    `setup: press watch nearly full (got ${shared.memory._nvPressT})`);
   shared.actor.alive = false;
   inkVacRoamScenario('charger', 'inkVac', safePath, () => false, shared);
   shared.actor.alive = true;
   shared.actor.netLife = 1;
   const first = inkVacRoamScenario('charger', 'inkVac', safePath, () => false, shared);
   assert.ok(Math.abs(first.move.x - 0.8) < 1e-9 && Math.abs(first.move.z) < 1e-9,
-    `respawn first tick must press, not inherit the pre-death retreat (got ${first.move.x},${first.move.z})`);
-  assert.equal(shared.memory._nvRetreatT || 0, 0, 'retreat latch cleared on death/life change');
+    `respawn first tick must press afresh (got ${first.move.x},${first.move.z})`);
+  assert.ok((shared.memory._nvPressT || 0) < 0.05,
+    `press watch must restart on death/life change (got ${shared.memory._nvPressT})`);
 });
 
-test('charger-freeze r6fix Low-1: replanned path also drops the active retreat latch', () => {
-  // Review p4-R6-m6 Low-1 (same lifecycle leak, route side): the ext3
-  // path-identity reset zeroed _nvPressT/_nvPathDropped for a brand-new
-  // path but left _nvRetreatT armed, so mid-latch replans kept retreating
-  // along the NEW path's reverse for the remaining latch instead of
-  // pressing along the new route.
+test('charger-freeze simplify Devin4867430767: a replanned route ending at the actor never reverses along the old route', () => {
+  // Repro (Devin 4867430767): pressed east toward a wall, the brain
+  // replans and the new route's arrival point is the actor's current
+  // position, so captured nav is zero. The old retreat (nvRetreatNoNav)
+  // kept walking west along the PREVIOUS route's direction from the
+  // arrival point. Under m8-simplify there is no reverse at all: with
+  // nav zero the fallback has no direction and roam() stops; stale
+  // _nvDirX/Z and an inherited near-full press watch must not
+  // manufacture movement (and must not accumulate without a direction).
   const shared = sharedRoamParts('charger');
-  const path1 = [{ x: 9, y: 1, z: 0 }];
-  shared.brain = { mode: 'paint', goal: -1, target: null, path: path1, goalTimer: 5, repath: 5, _nearWater: () => false, normalIntent: {} };
-  const safePath = (pt) => pt.x < -0.1;
-  let last = null;
-  for (let i = 0; i < 31; i++) {
-    last = inkVacRoamScenario('charger', 'inkVac', safePath, () => false, shared);
+  shared.memory.rangedState = shared.state;
+  shared.memory.rangedLife = shared.actor.netLife;
+  shared.memory._nvRetreatT = 0.3; // the old nvRetreatNoNav latch
+  shared.memory._nvDirX = 1; shared.memory._nvDirZ = 0;
+  shared.memory._nvPressT = 0.49;
+  shared.memory._nvAx = 0; shared.memory._nvAz = 0;
+  shared.moveDir = [0, 0, 0];
+  for (let i = 0; i < 5; i++) {
+    const intent = inkVacRoamScenario('charger', 'inkVac', (pt) => pt.x < 0.8, () => false, shared);
+    assert.equal(Math.hypot(intent.move.x, intent.move.z), 0,
+      `tick${i}: nav zero at the new arrival point must not move along the old route (got ${intent.move.x},${intent.move.z})`);
   }
-  assert.ok(last.move.x < -0.1, 'setup: escalation retreat at tick 30');
-  assert.ok((shared.memory._nvRetreatT || 0) > 0, 'setup: retreat latch armed');
-  assert.equal(shared.brain.path, path1, 'setup: original path still current');
-  // Brain replans mid-latch: brand-new path array (like _pathTo).
-  shared.brain.path = [{ x: 9, y: 1, z: 0 }];
-  const first = inkVacRoamScenario('charger', 'inkVac', safePath, () => false, shared);
-  assert.ok(Math.abs(first.move.x - 0.8) < 1e-9 && Math.abs(first.move.z) < 1e-9,
-    `new path must press, not keep retreating on the old latch (got ${first.move.x},${first.move.z})`);
-  assert.equal(shared.memory._nvRetreatT || 0, 0, 'retreat latch cleared by the path-identity reset');
+  assert.equal(shared.memory._nvPressT, 0.49, 'watch neither accumulates nor escalates without a direction');
 });
 
 test('charger-freeze ext5 CR4862417152: routine 0.45s replans preserve the no-progress watch', () => {
@@ -449,12 +453,14 @@ test('charger-freeze ext5 CR4862417152: routine 0.45s replans preserve the no-pr
   assert.ok(dropped, 'wall-press must still escalate and drop the path despite 0.45s routine replans');
 });
 
-test('charger-freeze ext5 HeyDeer4866361820: sighting chase does not preempt the retreat latch', () => {
-  // Seed a last-sighting at (6,1,0) with one visible tick, then lose the
-  // enemy. roam()'s moveToward chase used to run before the ext4 latch
-  // check; once the 0.65m probe starts passing mid-retreat it commanded
-  // forward movement and froze the latch clock.
+test('charger-freeze ext5/simplify HeyDeer4866361820: the sighting chase never preempts press escalation or walks the blocked route', () => {
+  // Seeded last-sighting at (6,1,0), then enemy lost. The chase probe
+  // (0.65m) keeps failing near the wall; the fallback presses, then
+  // escalates (stop + path drop). Under m8-simplify there is no latch
+  // for the chase to preempt: the invariants are that the chase never
+  // walks the rejected route forward and the bot never reverses.
   const shared = sharedRoamParts('charger');
+  shared.brain = { mode: 'paint', goal: -1, target: null, path: [{ x: 9, y: 1, z: 0 }], goalTimer: 5, repath: 5, _nearWater: () => false, normalIntent: {} };
   const safePath = (pt) => Math.abs(pt.z) < 0.5 && pt.x < 0.4;
   shared.moveToward = (pt, scale, ctx) => {
     const a = ctx.actor, dx = pt.x - a.pos.x, dz = pt.z - a.pos.z, d = Math.hypot(dx, dz);
@@ -470,52 +476,57 @@ test('charger-freeze ext5 HeyDeer4866361820: sighting chase does not preempt the
   inkVacRoamScenario('charger', 'inkVac', safePath, () => false, shared); // seed sighting
   shared.enemy = null;
   shared.visible = false;
-  const moves = [], posAt = [];
+  const moves = [];
+  let dropIdx = -1;
   for (let i = 0; i < 70; i++) {
-    posAt.push(shared.actor.pos.x);
     const intent = inkVacRoamScenario('charger', 'inkVac', safePath, () => false, shared);
     moves.push(intent.move.x);
-    if (intent.move.x < 0) shared.actor.pos.x += intent.move.x * 0.1;
+    if (dropIdx < 0 && shared.brain.path === null) dropIdx = i;
   }
-  const retreatIdx = moves.findIndex((x) => x < -0.1);
-  assert.ok(retreatIdx > 0, 'setup: retreat must arm after the press window');
-  // Precondition: by retreat tick 4 the 0.65m chase probe passes, so the
-  // old ordering would have commanded forward movement here.
-  assert.ok(posAt[retreatIdx + 4] + 0.65 < 0.4,
-    `setup: chase probe must pass mid-retreat (actor x=${posAt[retreatIdx + 4]})`);
-  for (let i = retreatIdx; i < retreatIdx + 24; i++) {
-    assert.ok(moves[i] < -0.1,
-      `tick ${i}: retreat latch must complete despite the sighting chase (got ${moves[i]})`);
+  assert.equal(dropIdx, 30, `setup: path drops at the escalation tick (got ${dropIdx})`);
+  for (let i = 0; i < dropIdx; i++) {
+    // Forward press at the entry's roam scale (0.7 while the flicker
+    // entry is live, 0.8 after it expires) -- never zero, never reverse.
+    assert.ok(moves[i] > 0.1,
+      `tick ${i}: pressing must continue despite the sighting chase (got ${moves[i]})`);
+  }
+  for (let i = dropIdx; i < moves.length; i++) {
+    assert.equal(moves[i], 0,
+      `tick ${i}: after the drop the bot stands still (no reverse, chase probe still blocked) (got ${moves[i]})`);
   }
 });
 
-test('charger-freeze ext5 Devin4866365875: latch ticks down at a wet shoreline and normal following resumes', () => {
-  // Arm the latch with a dry forward point, then the 1.5m forward point
-  // becomes water-adjacent while the reverse is walled off. The old wet
-  // branch never decremented _nvRetreatT and stopped forever with the
-  // latch latched, even though the 0.75m followNav probe passes.
+test('charger-freeze ext5/simplify Devin4866365875: wet shoreline after escalation stands still with the path dropped once (never advances, never reverses)', () => {
+  // Press dry toward the wall; at the escalation tick the forward
+  // point becomes water-adjacent. Under m8-simplify the escalation
+  // already stopped and dropped the path; the wet ticks that follow
+  // must keep standing still (never walk into the wet rejected point,
+  // never reverse) with the drop latched once -- no frozen latch state
+  // can remain because there is no latch.
   const shared = sharedRoamParts('charger');
+  shared.brain = { mode: 'paint', goal: -1, target: null, path: [{ x: 9, y: 1, z: 0 }], goalTimer: 5, repath: 5, _nearWater: undefined, normalIntent: {} };
   const safePath = (pt) => Math.abs(pt.z) < 0.5 && pt.x < 0.65 && pt.x > -1.6;
   let wet = false;
   const nearWater = (pt) => wet && pt.x > 1.0;
+  shared.brain._nearWater = (probe) => nearWater(probe.pos);
   const moves = [];
-  let retreatTAfterWet = null;
+  let dropIdx = -1;
   for (let i = 0; i < 60; i++) {
     shared.world.time += 1 / 60; // production time advances; followNav cache TTL is in world time
     const intent = inkVacRoamScenario('charger', 'inkVac', safePath, nearWater, shared);
     moves.push(intent.move.x);
-    if (intent.move.x < 0) shared.actor.pos.x += intent.move.x * 0.1;
-    if (i === 30) { wet = true; retreatTAfterWet = shared.memory._nvRetreatT; }
-    if (i === 31) retreatTAfterWet = shared.memory._nvRetreatT;
+    if (dropIdx < 0 && shared.brain.path === null) dropIdx = i;
+    if (i === 30) wet = true;
   }
-  const retreatIdx = moves.findIndex((x) => x < -0.1);
-  assert.equal(retreatIdx, 30, `setup: latch arms at tick 30 (got ${retreatIdx})`);
-  assert.ok(moves[31] < -0.1, 'retreat continues on the first wet-forward tick');
-  assert.ok(retreatTAfterWet < 0.4, `latch must tick down in the wet branch (got ${retreatTAfterWet})`);
-  const resumeIdx = moves.findIndex((x, i) => i > 31 && x > 0.1);
-  assert.ok(resumeIdx > 31 && resumeIdx <= 55,
-    `normal following must resume instead of stopping forever (resume at ${resumeIdx})`);
-  assert.equal(shared.memory._nvRetreatT || 0, 0, 'latch must not remain latched');
+  assert.equal(dropIdx, 30, `setup: path drops at the dry escalation tick (got ${dropIdx})`);
+  for (let i = 0; i < dropIdx; i++) {
+    assert.ok(Math.abs(moves[i] - 0.8) < 1e-9, `tick ${i}: pressed before escalation (got ${moves[i]})`);
+  }
+  for (let i = dropIdx; i < moves.length; i++) {
+    assert.equal(moves[i], 0,
+      `tick ${i}: wet shoreline stands still after the drop (never advances, never reverses) (got ${moves[i]})`);
+  }
+  assert.equal(shared.memory._nvPathDropped, true, 'drop latched once per episode');
 });
 
 test('charger-freeze ext6 Devin4866919051: a route turning >45deg gets a fresh press watch', () => {
@@ -572,107 +583,112 @@ function r8SeedSight(shared, safePath) {
   shared.enemy = null;
   shared.visible = false;
 }
-function r8PresetLatch(shared) {
-  shared.memory._nvRetreatT = 0.3;
+// Stale PRESS residue of an eastbound press (m8-simplify has no retreat
+// latch to preset; the watch + pressed direction must be inert unless
+// the fallback actually drives them).
+function r8PresetPress(shared) {
+  shared.memory._nvRetreatT = 0.3; // legacy latch residue: must be inert
+  shared.memory._nvPressT = 0.49;
   shared.memory._nvDirX = 1; shared.memory._nvDirZ = 0;
   shared.memory._nvAx = 0; shared.memory._nvAz = 0;
 }
 
-test('charger-freeze r8fix matrix A: RETREAT owns sighting entry for nav zero/nonzero x env', () => {
-  // m1 Medium-1 cell: captured nav ~zero made navFallbackMove return
-  // false at the roam gate, the sighting chase commanded forward, and
-  // the latch clock froze. Matrix: entry=sighting chase, state=RETREAT.
+test('charger-freeze simplify matrix A: sighting entry never reverses along a stale direction (nav zero/nonzero x env)', () => {
+  // Entry=sighting chase, state=PRESS residue preset. Invariant: no
+  // entry/input combination manufactures a reverse walk (the removed
+  // RETREAT did exactly that from the stale pressed direction).
   const envs = {
-    openReverse: { safePath: (pt) => pt.x < 0.8, nearWater: () => false, reverseSafe: true },
-    wetForward: { safePath: (pt) => pt.x < 0.8, nearWater: (pt) => pt.x > 1.0, reverseSafe: true },
-    blockedAll: { safePath: () => false, nearWater: () => false, reverseSafe: false },
+    openReverse: { safePath: (pt) => pt.x < 0.8, nearWater: () => false },
+    wetForward: { safePath: (pt) => pt.x < 0.8, nearWater: (pt) => pt.x > 1.0 },
+    blockedAll: { safePath: () => false, nearWater: () => false },
   };
   for (const navName of ['zero', 'east']) {
     for (const [envName, env] of Object.entries(envs)) {
       const shared = sharedRoamParts('charger');
+      shared.brain = { mode: 'paint', goal: -1, target: null, path: [{ x: 9, y: 1, z: 0 }], goalTimer: 5, repath: 5, _nearWater: (probe) => env.nearWater(probe.pos), normalIntent: {} };
       r8SeedSight(shared, env.safePath);
-      r8PresetLatch(shared);
+      r8PresetPress(shared);
       shared.moveDir = navName === 'zero' ? [0, 0, 0] : [1, 0, 0];
-      let prevLatch = 0.3;
-      for (let i = 0; i < 5; i++) {
+      for (let i = 0; i < 35; i++) {
         const intent = inkVacRoamScenario('charger', 'inkVac', env.safePath, env.nearWater, shared);
-        const latch = shared.memory._nvRetreatT || 0;
-        const cell = `${envName}/nav-${navName} tick${i}`;
-        if (navName === 'zero') {
-          assert.ok(intent.move.x <= 1e-9, `${cell}: never forward while RETREAT owns (got ${intent.move.x})`);
-          assert.ok(latch < prevLatch, `${cell}: latch clock must tick (was ${prevLatch}, now ${latch})`);
-        } else if (env.reverseSafe) {
-          assert.ok(intent.move.x < -0.1, `${cell}: reverse while latch active (got ${intent.move.x})`);
-          assert.ok(latch < prevLatch || latch === 0, `${cell}: latch clock must tick (was ${prevLatch}, now ${latch})`);
-        } else {
-          assert.equal(latch, 0, `${cell}: unsafe reverse abandons latch instead of freezing it`);
+        assert.ok(intent.move.x >= -1e-9,
+          `${envName}/nav-${navName} tick${i}: never reverse along the stale direction (got ${intent.move.x})`);
+        if (navName === 'east' && envName === 'blockedAll' && i === 0) {
+          assert.equal(Math.hypot(intent.move.x, intent.move.z), 0,
+            `blockedAll/nav-east tick0: inherited watch escalates immediately (got ${intent.move.x},${intent.move.z})`);
+          assert.equal(shared.brain.path, null, 'blockedAll/nav-east tick0: escalation drops the path');
         }
-        prevLatch = latch;
       }
     }
   }
 });
 
-test('charger-freeze r8fix matrix B: RETREAT owns flicker / keepDistance entries and outranks sidestep', () => {
+test('charger-freeze simplify matrix B: enemy re-acquisition moves away, never reversed into the enemy (Devin 4867430654); ordinary entries restored', () => {
   const openReverse = (pt) => pt.x < 0.8;
-  // flicker entry (inhale, enemy just lost): latch must preempt moveToward(flicker)
-  for (const navName of ['zero', 'east']) {
-    const shared = sharedRoamParts('charger');
-    r8SeedSight(shared, openReverse);
-    r8PresetLatch(shared);
-    shared.moveDir = navName === 'zero' ? [0, 0, 0] : [1, 0, 0];
-    const intent = inkVacRoamScenario('charger', 'inkVac', openReverse, () => false, shared);
-    assert.ok(intent.move.x < -0.1, `flicker/nav-${navName}: retreat owns, no forward chase (got ${intent.move.x},${intent.move.z})`);
-    assert.ok((shared.memory._nvRetreatT || 0) < 0.3, `flicker/nav-${navName}: latch clock ticks`);
-  }
-  // keepDistance entries (enemy visible): latch clock must not freeze (Low-1)
+  // Devin-1 cell, both phases: enemy re-acquired to the east while the
+  // captured nav is the combat away-move (west). The old retreat
+  // reversed that west input into an eastward walk toward the enemy.
+  // Now keepDistance owns the tick and moves away (west).
   for (const phase of ['inhale', 'exhale']) {
     const shared = sharedRoamParts('charger');
     shared.state = { id: 'inkVac', phase, t: phase === 'exhale' ? 1 : 0.2, fireHeld: false };
     shared.moveToward = r8MoveToward(openReverse);
     shared.memory.rangedState = shared.state;
     shared.memory.rangedLife = shared.actor.netLife;
-    r8PresetLatch(shared);
-    shared.moveDir = [1, 0, 0];
-    shared.enemy = { alive: true, team: 1, pos: new Vec(10, 1, 0) };
+    r8PresetPress(shared);
+    shared.moveDir = [-1, 0, 0];
+    shared.enemy = { alive: true, team: 1, pos: new Vec(5, 1, 0) };
     shared.visible = true;
-    const intent = inkVacRoamScenario('charger', 'inkVac', openReverse, () => false, shared);
-    assert.ok(intent.move.x < -0.1, `keepDistance/${phase}: retreat owns movement (got ${intent.move.x},${intent.move.z})`);
-    assert.ok((shared.memory._nvRetreatT || 0) < 0.3, `keepDistance/${phase}: latch clock ticks`);
+    // safePath lets the +1.5m east point pass (Devin's precondition):
+    // the old retreat reversed the west combat input into +0.8 east.
+    const intent = inkVacRoamScenario('charger', 'inkVac', (pt) => pt.x < 2.0, () => false, shared);
+    assert.ok(intent.move.x < -0.1,
+      `keepDistance/${phase}: moves away from the re-acquired enemy, never toward it (got ${intent.move.x},${intent.move.z})`);
   }
-  // followNav entry: open forward must not preempt the latch (ext4 guard, nav east)
+  // Flicker entry (inhale, enemy just lost east): ordinary chase east.
+  {
+    const shared = sharedRoamParts('charger');
+    r8SeedSight(shared, openReverse);
+    r8PresetPress(shared);
+    shared.moveDir = [1, 0, 0];
+    const intent = inkVacRoamScenario('charger', 'inkVac', openReverse, () => false, shared);
+    assert.ok(intent.move.x > 0.1, `flicker: ordinary chase, no stale reverse (got ${intent.move.x},${intent.move.z})`);
+  }
+  // followNav entry: open forward moves forward (nothing preempts it).
   {
     const shared = sharedRoamParts('charger');
     shared.memory.rangedState = shared.state;
     shared.memory.rangedLife = shared.actor.netLife;
-    r8PresetLatch(shared);
+    r8PresetPress(shared);
     shared.moveDir = [1, 0, 0];
     const intent = inkVacRoamScenario('charger', 'inkVac', openReverse, () => false, shared);
-    assert.ok(intent.move.x < -0.1, `followNav: retreat owns over open forward (got ${intent.move.x})`);
+    assert.ok(intent.move.x > 0.1, `followNav: forward (got ${intent.move.x})`);
   }
-  // sidestep vs RETREAT (Low-2): reverse safe AND flank safe -> retreat phase wins
+  // Sidestep priority: flank safe, forward rejected -> sidestep wins
+  // (there is no reverse phase above it anymore).
   {
     const shared = sharedRoamParts('charger');
     shared.memory.rangedState = shared.state;
     shared.memory.rangedLife = shared.actor.netLife;
-    r8PresetLatch(shared);
+    r8PresetPress(shared);
     shared.moveDir = [1, 0, 0];
-    const intent = inkVacRoamScenario('charger', 'inkVac', openReverse, () => false, shared);
-    assert.ok(intent.move.x < -0.1 && Math.abs(intent.move.z) < 1e-9,
-      `sidestep-vs-retreat: sustained reverse outranks sidestep (got ${intent.move.x},${intent.move.z})`);
-    assert.ok((shared.memory._nvRetreatT || 0) > 0, 'sidestep-vs-retreat: latch not cleared by a flank opening');
+    const intent = inkVacRoamScenario('charger', 'inkVac',
+      (pt) => Math.abs(pt.z) > 0.5 && pt.x < 0.8, () => false, shared);
+    assert.ok(Math.abs(intent.move.z) > 0.1 && Math.abs(intent.move.x) < 1e-9,
+      `sidestep: flank movement expected (got ${intent.move.x},${intent.move.z})`);
   }
 });
 
-test('charger-freeze r8fix matrix C: PRESS/FOLLOW invariants, boundaries, non-inkVac isolation', () => {
-  // FOLLOW: no latch, nav east, open forward -> followNav moves forward
+test('charger-freeze simplify matrix C: PRESS/FOLLOW invariants, boundaries clear the watch, non-inkVac isolation', () => {
+  // FOLLOW: no watch, nav east, open forward -> followNav moves forward
   {
     const shared = sharedRoamParts('charger');
     shared.moveDir = [1, 0, 0];
     const intent = inkVacRoamScenario('charger', 'inkVac', () => true, () => false, shared);
     assert.ok(intent.move.x > 0.1, `FOLLOW: forward expected (got ${intent.move.x})`);
   }
-  // PRESS with captured nav zero: nothing to press along; no watch accumulation, no movement, no crash
+  // PRESS with captured nav zero: nothing to press along; no watch
+  // accumulation, no movement, no crash.
   {
     const shared = sharedRoamParts('charger');
     shared.moveDir = [0, 0, 0];
@@ -682,11 +698,13 @@ test('charger-freeze r8fix matrix C: PRESS/FOLLOW invariants, boundaries, non-in
     }
     assert.ok(!(shared.memory._nvPressT > 0), 'PRESS/nav-zero: watch must not accumulate without a direction');
   }
-  // Boundaries with nav zero + sighting entry: activation change and death clear the latch
+  // Boundaries with nav zero + sighting entry and a stale near-full
+  // press watch: activation change and death clear the watch (the
+  // r6fix invariant, migrated from the removed latch field).
   for (const boundary of ['activation', 'death']) {
     const shared = sharedRoamParts('charger');
     r8SeedSight(shared, (pt) => pt.x < 0.8);
-    r8PresetLatch(shared);
+    r8PresetPress(shared);
     shared.moveDir = [0, 0, 0];
     if (boundary === 'activation') {
       shared.state = { id: 'inkVac', phase: 'inhale', t: 0.2, fireHeld: false };
@@ -697,12 +715,12 @@ test('charger-freeze r8fix matrix C: PRESS/FOLLOW invariants, boundaries, non-in
       shared.actor.netLife = 1;
     }
     inkVacRoamScenario('charger', 'inkVac', (pt) => pt.x < 0.8, () => false, shared);
-    assert.equal(shared.memory._nvRetreatT || 0, 0, `${boundary}/nav-zero: latch cleared at boundary`);
+    assert.equal(shared.memory._nvPressT || 0, 0, `${boundary}/nav-zero: press watch cleared at boundary`);
   }
-  // Non-inkVac isolation: crabTank ignores any _nv latch residue entirely
+  // Non-inkVac isolation: crabTank ignores any _nv residue entirely.
   {
     const shared = sharedRoamParts('s3-shooter-precision');
-    shared.memory._nvRetreatT = 0.3;
+    shared.memory._nvPressT = 0.49;
     shared.moveDir = [0, 0, 0];
     const intent = inkVacRoamScenario('s3-shooter-precision', 'crabTank', () => false, () => false, shared);
     assert.equal(Math.hypot(intent.move.x, intent.move.z), 0, 'crabTank: _nv state must not engage');
