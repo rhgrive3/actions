@@ -761,3 +761,28 @@ test('ext10 5097: obstructed pass does not suppress wall climb', () => {
   assert.equal(wallClimbSuppressed(actor, goal, engine, null, null, { blocked: () => false }), true,
     'clear reachable pass still takes priority over climbing');
 });
+
+// ext10 (4871355110, anti-cheat related): a remembered sighting (seeTimer<=1
+// with a last-seen record, i.e. strictly hidden per the perception snapshot)
+// must not seize the tick as a visible duel via the _trackedTarget() ghost.
+// Objective steering resumes; brains without a last-seen record (mocks/HT-9
+// shape) are not strictly hidden and keep duel delegation.
+test('ext10 5110: remembered sighting does not take over as a visible duel', () => {
+  const { brain } = setup('zones', 'paint', [5, 0, 0]);
+  brain.target = { team: 1, alive: true, pos: new Vec3(0, 0, 5) };
+  brain.seeTimer = 0.6;
+  brain.hasLastSeen = true;
+  brain.lastSeenPos = new Vec3(0, 0, 5);
+  brain.mode = 'fight';
+  brain.update(1 / 60);
+  assert.ok(brain.pathCalls.length > 0, 'objective steering must resume for a remembered sighting');
+  assert.equal(brain.mode, 'ranked');
+
+  const seen = setup('zones', 'paint', [5, 0, 0]);
+  seen.brain.target = { team: 1, alive: true, pos: new Vec3(0, 0, 5) };
+  seen.brain.seeTimer = 1.2;
+  seen.brain.hasLastSeen = true;
+  seen.brain.lastSeenPos = new Vec3(0, 0, 5);
+  seen.brain.update(1 / 60);
+  assert.equal(seen.brain.pathCalls.length, 0, 'a current sighting still delegates the duel');
+});

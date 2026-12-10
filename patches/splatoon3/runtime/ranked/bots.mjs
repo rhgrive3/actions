@@ -1290,7 +1290,17 @@ export function installRankedBots(api = {}) {
     const duelMaxDist = Number.isFinite(teamPlan?.duelMaxDist)
       ? teamPlan.duelMaxDist
       : (zonesCombat ? 12 : 16);
-    const duel = (rankedEscort || towerCombat || clamCombat || zonesCombat) && enemy?.pos && this.target?.team !== actor.team && this.seeTimer > 0
+    // ext10 (4871355110): a strictly-hidden target (perception snapshot:
+    // last-seen record with seeTimer <= 1) must not seize the tick as a
+    // visible duel through the _trackedTarget() ghost; objective steering
+    // resumes and tracked positions remain for intentional remembered-
+    // sighting decisions. Brains without a last-seen record (HT-9 mocks)
+    // are not strictly hidden. The decision reads only the bot's own
+    // perception snapshot, never the hidden live state.
+    const enemyHidden = typeof this._targetHidden === 'function'
+      ? this._targetHidden() === true
+      : !!(this.target && this.hasLastSeen && finite(this.seeTimer, 0) <= 1 + 1e-9);
+    const duel = (rankedEscort || towerCombat || clamCombat || zonesCombat) && enemy?.pos && this.target?.team !== actor.team && !enemyHidden && this.seeTimer > 0
       && Math.hypot(enemy.pos.x - actor.pos.x, enemy.pos.z - actor.pos.z) <= duelMaxDist;
     if ((refill || duel) && nativeTail
       && typeof oldTail === 'function') {
