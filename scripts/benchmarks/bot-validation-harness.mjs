@@ -230,8 +230,8 @@ export function createSourceSnapshot(repo) {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'inkwave-bench-source-'));
   const checkout = path.join(temp, 'source');
   let worktree = false;
-  const git = (args, encoding = 'utf8') => {
-    const result = spawnSync('git', ['-C', repo, ...args], { encoding, maxBuffer: 64 * 1024 * 1024 });
+  const git = (args, encoding = 'utf8', env = process.env) => {
+    const result = spawnSync('git', ['-C', repo, ...args], { encoding, env, maxBuffer: 64 * 1024 * 1024 });
     if (result.status !== 0) throw new Error('Cannot snapshot benchmark source: ' + (result.stderr?.toString() || result.error || args.join(' ')));
     return result.stdout;
   };
@@ -244,7 +244,9 @@ export function createSourceSnapshot(repo) {
   };
   try {
     if (identity.gitDirty === false) {
-      git(['worktree', 'add', '--detach', '--quiet', checkout, identity.gitSha]);
+      // Headless fixture only needs tracked source, not native-prebuilt LFS payloads.
+      git(['worktree', 'add', '--detach', '--quiet', checkout, identity.gitSha], 'utf8',
+        { ...process.env, GIT_LFS_SKIP_SMUDGE: '1' });
       worktree = true;
       const pinned = sourceIdentity(checkout);
       assert.equal(pinned.gitSha, identity.gitSha);
@@ -276,9 +278,19 @@ export function createSourceSnapshot(repo) {
     }
     return { repo: checkout, identity, cleanup };
   } catch (err) {
-    cleanup();
-    throw err;
+    let cleanupErrors = [];
+    try { cleanup(); } catch (cleanupError) { cleanupErrors = [cleanupError]; }
+    throwBenchmarkFailures(true, err, cleanupErrors);
   }
+}
+
+// Keep the primary failure and every cleanup error visible to callers.
+export function throwBenchmarkFailures(primaryFailed, primaryError, cleanupErrors) {
+  const errors = primaryFailed ? [primaryError, ...cleanupErrors] : cleanupErrors;
+  if (errors.length === 1) throw errors[0];
+  if (errors.length > 1) throw new AggregateError(errors,
+    primaryFailed ? 'Benchmark failed and cleanup also failed' : 'Benchmark cleanup failed',
+    primaryFailed ? { cause: primaryError } : undefined);
 }
 
 function makeHeadlessRenderer(THREE) {
@@ -1138,20 +1150,24 @@ function buildMeta(opts, totalWallSec, seedNamespace = null, extra = {}) {
 
 export async function runBench(opts) {
   const snapshots = new Map();
+  let result, primaryError, primaryFailed = false;
   try {
     const repos = opts.mode === 'abba-cpu' ? [opts.repo, opts.repoA, opts.repoB] : [opts.repo];
     for (const repo of repos) {
       const key = path.resolve(repo);
       if (!snapshots.has(key)) snapshots.set(key, createSourceSnapshot(key));
     }
-    return await runPinnedBench(opts, snapshots);
-  } finally {
-    let cleanupError;
-    for (const snapshot of snapshots.values()) {
-      try { snapshot.cleanup(); } catch (err) { cleanupError ||= err; }
-    }
-    if (cleanupError) throw cleanupError;
+    result = await runPinnedBench(opts, snapshots);
+  } catch (err) {
+    primaryFailed = true;
+    primaryError = err;
   }
+  const cleanupErrors = [];
+  for (const snapshot of snapshots.values()) {
+    try { snapshot.cleanup(); } catch (err) { cleanupErrors.push(err); }
+  }
+  throwBenchmarkFailures(primaryFailed, primaryError, cleanupErrors);
+  return result;
 }
 
 async function runPinnedBench(opts, snapshots) {
