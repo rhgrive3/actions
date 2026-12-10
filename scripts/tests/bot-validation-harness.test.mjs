@@ -15,7 +15,7 @@ import {
   buildRankedSchedule,
   verifyScheduleIntegrity,
 } from '../benchmarks/lib/bot-validation-cohorts.mjs';
-import { runBench } from '../benchmarks/bot-validation-harness.mjs';
+import { runBench, applyActorSoftPush } from '../benchmarks/bot-validation-harness.mjs';
 import { runCompare } from '../benchmarks/bot-validation-ablation.mjs';
 
 test('WEAK_17_2088 cohort has 7 chargers + 10 non-chargers = 17 unique IDs and disjoint dev/holdout seeds', () => {
@@ -288,4 +288,43 @@ test('PR#2096 Threads 7/8/15/16/19/20: runMatchCore and runMatchTraced match bit
     encoding: 'utf8',
   });
   assert.equal(r.status, 0, r.stderr || r.stdout);
+});
+
+test('ext10 4869992760: applyActorSoftPush separates coincident actors (production parity)', () => {
+  const PLAYER = { radius: 0.38 };
+  const calls = [];
+  const spy = (_physics, _player, actor, dx, dz) => calls.push({ actor, dx, dz });
+  const mk = (x, y = 0, z = 0, extra = {}) => ({ pos: { x, y, z }, alive: true, ...extra });
+  const push = (actors) => applyActorSoftPush({ actors, physics: {} }, PLAYER, spy);
+
+  const a = mk(0); const b = mk(0);
+  push([a, b]);
+  assert.equal(calls.length, 2, 'coincident actors must both be pushed');
+  const r = PLAYER.radius * 1.7;
+  const pa = calls.find((c) => c.actor === a);
+  const pb = calls.find((c) => c.actor === b);
+  assert.ok(Math.abs(pa.dx - (-r * 0.5)) < 1e-9 && pa.dz === 0, `a pushed -X by half, got dx=${pa.dx} dz=${pa.dz}`);
+  assert.ok(Math.abs(pb.dx - (r * 0.5)) < 1e-9 && pb.dz === 0, `b pushed +X by half, got dx=${pb.dx} dz=${pb.dz}`);
+
+  calls.length = 0;
+  const c = mk(0); const d = mk(0.00005);
+  push([c, d]);
+  assert.equal(calls.length, 2, 'sub-epsilon separation must still push');
+  const pc = calls.find((x) => x.actor === c);
+  const pd = calls.find((x) => x.actor === d);
+  assert.ok(pc.dx < 0 && pc.dz === 0 && pd.dx > 0 && pd.dz === 0);
+
+  calls.length = 0;
+  const e = mk(0); const f2 = mk(0.3);
+  push([e, f2]);
+  assert.equal(calls.length, 2, 'ordinary separation unchanged');
+  assert.ok(calls.find((x) => x.actor === f2).dx > 0);
+
+  calls.length = 0;
+  push([mk(0, 0), mk(0, 2)]);
+  assert.equal(calls.length, 0, 'vertical separation still suppresses push');
+
+  calls.length = 0;
+  push([mk(0, 0, 0, { remote: true }), mk(0, 0, 0, { remote: true })]);
+  assert.equal(calls.length, 0, 'both-remote pair still skipped');
 });

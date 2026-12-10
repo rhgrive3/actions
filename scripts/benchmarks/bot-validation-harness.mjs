@@ -530,7 +530,7 @@ function computeWinnerTeam(mode, teamOwnedCells, ranked) {
 }
 
 // Zero-branch untrace simulation loop (no trace checks inside the tick loop).
-function applyActorSoftPush(G, PLAYER, softPushActor) {
+export function applyActorSoftPush(G, PLAYER, softPushActor) {
   if (typeof softPushActor !== 'function' || !PLAYER || !G?.actors) return;
   const actors = G.actors;
   const r = PLAYER.radius * 1.7;
@@ -545,13 +545,13 @@ function applyActorSoftPush(G, PLAYER, softPushActor) {
       const dz = b.pos.z - a.pos.z;
       const dy = b.pos.y - a.pos.y;
       const d2 = dx * dx + dz * dz;
-      if (d2 < r2 && Math.abs(dy) < 1.2 && d2 > 1e-5) {
+      if (d2 < r2 && Math.abs(dy) < 1.2) {
         const ka = a.remote ? 0 : (b.remote ? 1 : 0.5);
         const kb = b.remote ? 0 : (a.remote ? 1 : 0.5);
         const d = Math.sqrt(d2);
         const push = r - d;
-        const nx = dx / d;
-        const nz = dz / d;
+        const nx = d > 1e-4 ? dx / d : 1;
+        const nz = d > 1e-4 ? dz / d : 0;
         softPushActor(G.physics, PLAYER, a, -nx * push * ka, -nz * push * ka);
         softPushActor(G.physics, PLAYER, b, nx * push * kb, nz * push * kb);
       }
