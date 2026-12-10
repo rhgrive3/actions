@@ -514,10 +514,20 @@ test('HT-9: ranked duel delegation ignores hidden live enemy position', () => {
     brain.update(1 / 60);
     return brain.pathCalls.length;
   };
-  assert.ok(duelPathCalls(new Vec3(0, 1, 5), new Vec3(0, 1, 40)) >= 1,
-    'last sighting far: live near position must not trigger duel delegation');
-  assert.equal(duelPathCalls(new Vec3(0, 1, 40), new Vec3(0, 1, 5)), 0,
-    'last sighting near: duel delegation must trigger despite live far position');
+  // The live position must never change the decision (anti-cheat core).
+  const nearLive = duelPathCalls(new Vec3(0, 1, 5), new Vec3(0, 1, 40));
+  const farLive = duelPathCalls(new Vec3(0, 1, 40), new Vec3(0, 1, 40));
+  assert.equal(nearLive, farLive, 'flipping only the hidden live position must not change the decision');
+  assert.ok(nearLive >= 1, 'last sighting far: live near position must not trigger duel delegation');
+  // ext10 (CodeRabbit 4871355110, fix 46cf5c0): a strictly hidden target is
+  // never treated as a visible duel outside Clam Blitz, so a near last
+  // sighting keeps the objective route instead of delegating to the duel.
+  // Before that fix this case delegated (pathCalls 0); either way the live
+  // position is not read, which the equality above pins.
+  const nearGhost = duelPathCalls(new Vec3(0, 1, 40), new Vec3(0, 1, 5));
+  assert.equal(nearGhost, duelPathCalls(new Vec3(0, 1, 5), new Vec3(0, 1, 5)),
+    'near last sighting: decision independent of the hidden live position');
+  assert.ok(nearGhost >= 1, 'strictly hidden near sighting keeps the objective route (no duel takeover)');
 });
 
 test('PR #2097 regression: anchor suppressAdvanceDuel preserves native retreat movement when mode === retreat', () => {
