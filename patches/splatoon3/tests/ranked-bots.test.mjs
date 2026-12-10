@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { installRankedBots } from '../runtime/ranked/bots.mjs';
 import { createRankedStage } from '../runtime/ranked/stages.mjs';
@@ -708,4 +709,23 @@ test('PR #2097 regression: rankedUpdate clears stale role telemetry on living-ac
   assert.equal(brain._rankedRole, undefined);
   assert.equal(brain._rankedFocusMode, undefined);
   assert.equal(brain._rankedRoleSwitchReason, undefined);
+});
+
+// ext10 (CodeRabbit 4871355058): a mutable custom nav graph must not reuse a
+// stale nonNegative cache entry after an edge cost changes in place. Only
+// published official NavGraphs (grid cells/step present) may use the cache.
+test('ext10 5058: getNavCostProps rescans mutable custom graphs but caches published ones', () => {
+  const src = readFileSync(new URL('../runtime/ranked/bots.mjs', import.meta.url), 'utf8');
+  const start = src.indexOf('const _navCostPropsCache');
+  const end = src.indexOf('const _rankedZoneBoundsScratch');
+  assert.ok(start >= 0 && end > start, 'cost-props segment must be locatable');
+  const getNavCostProps = new Function(src.slice(start, end) + '\nreturn getNavCostProps;')();
+  const mkNodes = () => Array.from({ length: 64 }, (_, i) => ({ x: i, y: 0, z: 0, nb: [{ to: (i + 1) % 64, cost: 1 }] }));
+  const custom = { nodes: mkNodes() };
+  assert.equal(getNavCostProps(custom).nonNegative, true);
+  custom.nodes[0].nb[0].cost = -20;
+  assert.equal(getNavCostProps(custom).nonNegative, false, 'mutated edge cost must be re-read, not served from cache');
+  const published = { nodes: mkNodes(), cells: [[]], step: 1, x0: 0, z0: 0, nx: 1, nz: 1 };
+  const first = getNavCostProps(published);
+  assert.equal(getNavCostProps(published), first, 'published immutable graph keeps the cached fast path');
 });

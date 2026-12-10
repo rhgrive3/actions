@@ -190,7 +190,12 @@ const _navCostPropsCache = new WeakMap();
 function getNavCostProps(nav) {
   const nodes = nav?.nodes;
   if (!Array.isArray(nodes) || !nodes.length) return { nonNegative: false, metric: false };
-  const useCache = nodes.length >= 64;
+  // ext10 (4871355058): only a published official NavGraph (grid cells/step,
+  // immutable after publication per nav.js) may reuse the cached cost props.
+  // A mutable custom graph can change an edge cost in place under the same
+  // nodes array, so it must be rescanned instead of served a stale entry.
+  const useCache = nodes.length >= 64 && Array.isArray(nav.cells)
+    && Number.isFinite(nav.step) && nav.step > 0 && Number.isFinite(nav.x0);
   if (useCache) {
     const cached = _navCostPropsCache.get(nodes);
     if (cached) return cached;
