@@ -2146,3 +2146,19 @@ test('ext10 4869992747: sweep floor counts compared modes with zero formal pairs
   assert.ok(String(report.inconclusiveReason).includes('tower=0<16'), `reason must name tower shortfall, got ${report.inconclusiveReason}`);
   assert.equal(report.admission.passed, false);
 });
+
+test('ext10 4869992757: survival gate is unmeasured when either aliveRate is unavailable', () => {
+  const holdoutMeta = { split: 'holdout', seedNamespace: 'holdout-20261210' };
+  const base = mkExt10Ranked({ metaExtra: holdoutMeta, stripAlive: true });
+  const cand = mkExt10Ranked({ deltaTurf: 80, deltaCells: 200, metaExtra: holdoutMeta, sha: 'cand-sha-002', stripAlive: true });
+  const validAbba = makeValidAbbaPayload({
+    baseSha: 'base-sha-001', candSha: 'cand-sha-002', deltaCpuAuxPct: 0.5, deltaPct: 0.5, cohort: 'ranked',
+  });
+  const validWin = makeValidRevisionWinRateReceipt({
+    baseSha: 'base-sha-001', candSha: 'cand-sha-002', modes: ['zones', 'tower', 'rainmaker', 'clams'],
+    pairsPerMode: 16, seedNamespace: 'holdout-direct-test', candWinAt: (_m, _p, flip) => flip === 0,
+  });
+  const report = runCompare(base, cand, { abbaCpu: validAbba, revisionVsRevisionWinRate: validWin, iterations: 200 });
+  assert.ok(report.admission.unmeasuredGates.includes('survivalRate'), `survivalRate must be unmeasured, got ${JSON.stringify(report.admission)}`);
+  assert.equal(report.admission.passed, false, 'admission must not pass without survival evidence');
+});

@@ -1186,8 +1186,13 @@ export function runCompare(arg1, arg2, arg3 = {}) {
   const deferredGates = [];
   if (!holdoutEligible) unmeasuredGates.push('holdoutSplit');
   if (gateCandAgg.summary.kdSumRatio - gateBaseAgg.summary.kdSumRatio < gates.kdSumRatioMinDelta) failedGates.push('kdSumRatio');
-  if (Number.isFinite(gateBaseAgg.summary.aliveRate) && Number.isFinite(gateCandAgg.summary.aliveRate)
-      && gateCandAgg.summary.aliveRate - gateBaseAgg.summary.aliveRate < gates.survivalRateMinDelta) failedGates.push('survivalRate');
+  if (Number.isFinite(gateBaseAgg.summary.aliveRate) && Number.isFinite(gateCandAgg.summary.aliveRate)) {
+    if (gateCandAgg.summary.aliveRate - gateBaseAgg.summary.aliveRate < gates.survivalRateMinDelta) failedGates.push('survivalRate');
+  } else {
+    // aliveRate null (either sweep omits alive counts) is unmeasured evidence,
+    // not a pass: admission needs the registered survival floor measured.
+    unmeasuredGates.push('survivalRate');
+  }
   if (libBoot.regressions.some((r) => Number.isFinite(r.ciHigh) && r.ciHigh < 0)) failedGates.push('significantWeaponRegression');
 
   const cellsBoot = cohortBoot?.deltaTeamOwnedCells ?? null;
