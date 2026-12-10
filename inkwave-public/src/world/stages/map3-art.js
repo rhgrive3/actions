@@ -454,6 +454,9 @@ function supportArt(b, layout) {
 function builtSpaceArt(b, layout) {
   const p = b.palette, tide = b.stage.id === 'tidewater';
   for (const wall of layout.map3Architecture?.walls || []) {
+    // Rounded walls keep their own octagon/arc faces; rectangular joinery
+    // would float off the curve, so they are left as clean paintable surfaces.
+    if (wall.shape) continue;
     const h = wall.y1 - wall.y0;
     b.scope(wall.id, 'architecture-skin', () => {
       band(b, wall, .12, .18, p.dark, 'stone', .04);

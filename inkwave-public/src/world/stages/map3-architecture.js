@@ -2,16 +2,48 @@
 // describe real Level geometry, not a background skirt. Every route and wall
 // is rotated for the other team; the original source remains independently
 // auditable. See docs/stage-redesign/map3/built-space-review.md.
-const floor = (id, rect, y, role) => ({ id: `A_${id}`, rect, y, bottom: -4, material: 'solid', role });
+import { OCT, ARC } from '../mapkit.js';
+
+const floor = (id, rect, y, role, bottom = -4) => ({ id: `A_${id}`, rect, y, bottom: bottom === 'slab' ? +(y - .6).toFixed(2) : bottom, material: 'solid', role });
 const ramp = (id, rect, axis, y0, y1, role) => ({ id: `A_${id}`, rect, axis, y0, y1, thickness: .6, role });
 const wall = (id, rect, y0, y1, role, style = 'facade') => ({ id: `A_${id}`, rect, y0, y1, paint: true, role, style });
 const route = (id, points, role) => ({ id: `A_${id}`, team: 'A', points, role });
 const rotateRect = r => [-r[1], -r[0], -r[3], -r[2]];
 const rotatePoint = p => [-p[0], p[1], -p[2]];
+
+// Rounded walls (v2). `shape` is emitted through the shared mapkit OCT/ARC
+// builders, so collision, ink and the rendered faces are the same oriented
+// boxes. `rect` stays the exact plan bounds of those boxes: half-turn parity,
+// minimap/obstacle queries and art containment keep working on it.
+export function map3ShapeBlocks(shape, y0, y1, o = {}) {
+  if (shape.kind === 'octagon') return OCT(shape.center[0], shape.center[1], shape.radius, y0, y1, o);
+  if (shape.kind === 'arc') return ARC(shape.center[0], shape.center[1], shape.r, shape.t, y0, y1, shape.a0, shape.a1, shape.n, o);
+  throw new Error(`Unknown MAP3 wall shape ${shape.kind}`);
+}
+export const map3RecordBlockCount = record => record.shape ? map3ShapeBlocks(record.shape, 0, 1).length : 1;
+const round6 = n => Math.round(n * 1e6) / 1e6 + 0;
+function shapeRect(shape) {
+  const rect = [Infinity, -Infinity, Infinity, -Infinity];
+  for (const b of map3ShapeBlocks(shape, 0, 1)) {
+    const corners = b.kind === 'box' ? [[b.min[0], b.min[2]], [b.max[0], b.max[2]]] : [-1, 1].flatMap(sx => [-1, 1].map(sz => {
+      const a = b.rotY * Math.PI / 180, lx = sx * b.size[0] / 2, lz = sz * b.size[2] / 2;
+      // Level's obox: local x/z turned by rotY about +Y
+      return [b.center[0] + lx * Math.cos(a) + lz * Math.sin(a), b.center[2] - lx * Math.sin(a) + lz * Math.cos(a)];
+    }));
+    for (const [x, z] of corners) {
+      rect[0] = Math.min(rect[0], x); rect[1] = Math.max(rect[1], x); rect[2] = Math.min(rect[2], z); rect[3] = Math.max(rect[3], z);
+    }
+  }
+  return rect.map(round6);
+}
+const roundWall = (id, shape, y0, y1, role) => ({ id: `A_${id}`, rect: shapeRect(shape), y0, y1, paint: true, role, style: 'round', shape });
+const rotateShape = s => ({ ...s, center: [-s.center[0] + 0, -s.center[1] + 0],
+  ...(s.kind === 'arc' ? { a0: s.a0 + 180, a1: s.a1 + 180 } : {}) });
 function paired(records, kind) {
   return records.concat(records.map(record => ({ ...record,
     id: record.id.replace(/^A_/, 'B_'),
     ...(record.rect ? { rect: rotateRect(record.rect) } : {}),
+    ...(record.shape ? { shape: rotateShape(record.shape) } : {}),
     ...(kind === 'ramps' ? { y0: record.y1, y1: record.y0 } : {}),
     ...(record.points ? { team: 'B', points: record.points.map(rotatePoint) } : {}),
   })));
@@ -30,6 +62,10 @@ function architecture(id, spec) {
   });
 }
 
+// Infill slabs sit between full-depth neighbours and thin ramps: only their
+// top and a 0.6-WU lip are ever visible, so they do not carry buried side
+// faces down to y=-4 into the paint atlas.
+const SLAB = 'slab';
 const tidewater = architecture('tidewater', {
   floors: [
     floor('market_rear_west', [-18, -7, -64, -56], 3.6, 'rear market arcade joins west landing to arrival court'),
@@ -43,10 +79,18 @@ const tidewater = architecture('tidewater', {
     floor('inner_street_east', [-8, 0, -20, -8], 0, 'low inner street beside the main approach'),
     floor('inner_street_landing', [-14, -8, -14, -8], 0, 'lower market landing reconnects to the central basin'),
     floor('market_ground_arcade', [-36, -28, -18, -6], 0, 'walkable floor under the market hall, around real support walls'),
+    // v2 (2026-12): the remaining enclosed water slots between walkways were
+    // lethal cracks, not channels; the Splatoon 3 market/alley maps reviewed
+    // for this pass keep their interior as continuous ground.
+    floor('east_turn_shelf', [18, 24, -20, -18], 1.2, 'closes the crack between the east turn and the belvedere descent', SLAB),
+    floor('civic_slot_infill', [18, 22, -64, -54], 2.4, 'east civic courtyard reaches the arrival shoulder; one jumpable step', SLAB),
+    floor('civic_cross_infill', [18, 22, -48, -46], 2.4, 'closes the gap between the civic cross ramp and the east forecourt', SLAB),
+    floor('low_turn_corner', [-16, -14, -24, -20], 0, 'low turn meets the inner market street instead of a water corner', SLAB),
   ],
   ramps: [
     ramp('east_court_descent', [12, 18, -46, -38], 'z', 3.6, 1.2, 'six-wide alternative from arrival to the eastern civic court'),
     ramp('inner_market_descent', [-14, -8, -20, -14], 'z', 1.2, 0, 'six-wide return between civic court and low central street'),
+    ramp('court_arm_descent', [10, 18, -24, -18], 'z', 1.2, 0, 'eight-wide grounded link from the cross street to the low central arm'),
   ],
   walls: [
     wall('arrival_arcade_wall', [-16.8, -8.2, -63.8, -62.4], 3.6, 7.3, 'long shop back wall beside the rear circulation loop'),
@@ -58,16 +102,32 @@ const tidewater = architecture('tidewater', {
     wall('market_arcade_partition', [-30.8, -29.6, -18, -8], 0, 4.2, 'divides the covered arcade; both ends remain accessible'),
     wall('bridge_street_wall_rear', [-16, -12, -6, -4.2], 0, 4.2, 'full-height bridge wall beside the existing lower passage'),
     wall('bridge_street_wall_front', [-16, -12, -1.8, 0], 0, 4.2, 'paired bridge wall leaves a 2.4-wide, 4.2-high opening'),
+    // v2: the basin had only two thin screens. A jumpable round planter beside the
+    // zone gives a contested low perch and cover, clear of the zone, the
+    // tower sweep and every authored basin route.
+    roundWall('basin_round_planter', { kind: 'octagon', center: [12.3, -3.3], radius: 2.2 }, 0, 1.2,
+      'jumpable octagonal planter: low perch and round cover beside the central zone'),
+    // v2: a curved shelter bay where the east flank turns down to the terrace;
+    // breaks the open courtyard without closing the 4.5-WU route beside it.
+    roundWall('civic_curve', { kind: 'arc', center: [34, -50.5], r: 4.5, t: .7, a0: 135, a1: 225, n: 4 }, 2.4, 4.8,
+      'curved courtyard shelter wall beside the east descent'),
   ],
   routes: [
     route('rear_arcade_loop', [[-24,3.6,-60],[-12,3.6,-60],[-12,3.6,-56],[-5,3.6,-56],[-5,3.6,-50]], 'west landing to the arrival court through the new rear arcade'),
     route('east_court_loop', [[15,3.6,-49],[15,3.6,-46],[15,1.2,-38],[15,1.2,-28],[8,1.2,-28],[-4,1.2,-28]], 'arrival ramp to east cross street and back to civic court'),
     route('inner_market_loop', [[-11,1.2,-24],[-11,1.2,-20],[-11,0,-14],[-11,0,-9],[-8,0,-9],[-8,0,-3]], 'new inner descent rejoins the original low center route'),
     route('covered_market_loop', [[-25,0,-22],[-25,0,-16],[-28.5,0,-16],[-28.5,0,-9],[-25,0,-9]], 'covered quay beside the market partition and back to the low street'),
+    route('court_arm_link', [[14,1.2,-28],[14,1.2,-24],[14,0,-18],[13,0,-12],[13,0,-8.5],[8,0,-5.5]], 'cross street descends straight to the low arm and the basin'),
+    route('east_turn_shelf', [[22,1.2,-24],[22,1.2,-19],[19,1.2,-19]], 'east turn continues onto the former crack'),
+    route('civic_slot', [[25,2.4,-60],[20,2.4,-60],[20,2.4,-55]], 'east civic court reaches the arrival shoulder step'),
+    route('civic_cross_gap', [[25,2.4,-50],[25,2.4,-47],[19.5,2.4,-47]], 'east civic court beside the civic cross ramp'),
+    route('low_turn_corner', [[-24,0,-22],[-15,0,-22],[-15,0,-18.5]], 'low turn joins the inner market street footing'),
   ],
   sightlines: [
     { id:'market-bridge-wall', wallId:'A_bridge_street_wall_rear', from:[-18,1.3,-5], to:[-10,1.3,-5] },
     { id:'courtyard-wall', wallId:'A_west_courtyard_facade', from:[-20,3,-40], to:[-12,3,-40] },
+    { id:'basin-round-planter', wallId:'A_basin_round_planter', from:[17,.8,-3.3], to:[7,.8,-3.3] },
+    { id:'civic-curve', wallId:'A_civic_curve', from:[26,3.4,-50.5], to:[33.5,3.4,-50.5] },
   ],
 });
 

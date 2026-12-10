@@ -26,6 +26,7 @@ async function world() {
     export { MAP_LAYOUTS } from './src/world/maps.js';
     export { MAP3_STAGES, MAP3_SOURCE } from './src/world/stages/map3-data.js';
     export { map3ArtColliders } from './src/world/stages/map3-art.js';
+    export { map3RecordBlockCount } from './src/world/stages/map3-architecture.js';
     export { Physics, Hit, GroundHit } from './src/game/physics.js';
     export * as THREE from 'three';
   `, { context, identifier: path.join(SRC, 'map3-test-entry.mjs') });
@@ -66,7 +67,7 @@ function* samples(points, step = .2) {
 }
 
 test('ordinary public stages preserve every frozen MAP3 coordinate and contain no legacy base floor', async () => {
-  const { MAP3_STAGES, MAP3_SOURCE, MAP_LAYOUTS, map3ArtColliders, levels } = await world();
+  const { MAP3_STAGES, MAP3_SOURCE, MAP_LAYOUTS, map3ArtColliders, map3RecordBlockCount, levels } = await world();
   const bytes = fs.readFileSync(path.join(ROOT, 'docs/stage-redesign/map3/design.json'));
   const design = JSON.parse(bytes);
   assert.equal(MAP3_SOURCE.designSha256, createHash('sha256').update(bytes).digest('hex'));
@@ -77,7 +78,10 @@ test('ordinary public stages preserve every frozen MAP3 coordinate and contain n
     assert.equal(layout.half.length, 0);
     const architecture = layout.map3Architecture;
     const extensionCount = architecture.floors.length + architecture.ramps.length + architecture.walls.length;
-    assert.equal(level.blocks.length, stage.floors.length + stage.ramps.length + stage.obstacles.length + extensionCount + map3ArtColliders(layout).length);
+    // A rounded wall record is emitted as its mapkit OCT/ARC boxes, all carrying the record's tag.
+    const extensionBlocks = architecture.floors.length + architecture.ramps.length +
+      architecture.walls.reduce((sum, wall) => sum + map3RecordBlockCount(wall), 0);
+    assert.equal(level.blocks.length, stage.floors.length + stage.ramps.length + stage.obstacles.length + extensionBlocks + map3ArtColliders(layout).length);
     assert.equal(new Set(level.blocks.filter(b => b.tag).map(b => b.tag)).size, stage.floors.length + stage.ramps.length + stage.obstacles.length + extensionCount);
     assert.deepEqual(plain(level.spawnPads.map(p => p.toArray())), source.spawns.map(s => s.point));
     const heights = new Set(stage.floors.filter(f => f.material !== 'grate').map(f => f.y));

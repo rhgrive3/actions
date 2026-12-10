@@ -4,7 +4,7 @@
 import { B, R, PATTERN } from '../mapkit.js';
 import { MAP3_STAGES, MAP3_SOURCE, getMap3Stage } from './map3-data.js';
 import { MAP3_MINIMAP } from './map3-minimap.js';
-import { getMap3Architecture } from './map3-architecture.js';
+import { getMap3Architecture, map3ShapeBlocks } from './map3-architecture.js';
 export { getMap3Stage };
 
 const PALETTES = {
@@ -85,11 +85,16 @@ export function createMap3Layout(stageOrId) {
     ...floorStyle(stage, f), tag: f.id, bevel: 0,
   })));
   single.push(...architecture.ramps.map(r => rampDefinition(stage, r)));
-  single.push(...architecture.walls.map(w => B(w.rect[0], w.rect[1], w.y0, w.y1, w.rect[2], w.rect[3], {
-    tag: w.id, paint: true, bevel: .04,
-    color: stage.id === 'tidewater' ? '#dcd5bf' : '#c9d2c9',
-    pattern: stage.id === 'tidewater' ? PATTERN.render : PATTERN.concrete,
-  })));
+  single.push(...architecture.walls.flatMap(w => {
+    const style = {
+      tag: w.id, paint: true, bevel: .04,
+      color: stage.id === 'tidewater' ? '#dcd5bf' : '#c9d2c9',
+      pattern: stage.id === 'tidewater' ? PATTERN.render : PATTERN.concrete,
+    };
+    // Rounded walls are the same mapkit OCT/ARC oriented boxes other stages use.
+    if (w.shape) return map3ShapeBlocks(w.shape, w.y0, w.y1, { ...style, bevel: 0 });
+    return [B(w.rect[0], w.rect[1], w.y0, w.y1, w.rect[2], w.rect[3], style)];
+  }));
   return {
     id: stage.id,
     bounds: { minX: stage.bounds[0], maxX: stage.bounds[1], minZ: stage.bounds[2], maxZ: stage.bounds[3] },
