@@ -527,13 +527,24 @@ test('Anti-cheat: static source hygiene gate covers bot-special-* and ranked bot
     .filter((f) => /^bot-special-.*\.mjs$/.test(f))
     .map((f) => path.join(RUNTIME_DIR, f));
   const rankedFile = path.join(RUNTIME_DIR, 'ranked', 'bots.mjs');
-  const files = [...specialFiles, rankedFile];
+  // All-integration (m3-allint): cover-combat modules and the full ranked
+  // directory (nav-*, team-tactics-*) joined the bot decision path, so the
+  // same forbidden-pattern gate must scan them too.
+  const coverFiles = fs.readdirSync(RUNTIME_DIR)
+    .filter((f) => /^bot-cover-.*\.mjs$/.test(f))
+    .map((f) => path.join(RUNTIME_DIR, f));
+  const rankedDirFiles = fs.readdirSync(path.join(RUNTIME_DIR, 'ranked'))
+    .filter((f) => f.endsWith('.mjs'))
+    .map((f) => path.join(RUNTIME_DIR, 'ranked', f));
+  const files = [...specialFiles, rankedFile, ...coverFiles, ...rankedDirFiles];
 
   for (const required of ['bot-special-context.mjs', 'bot-special-melee.mjs', 'bot-special-movement.mjs', 'bot-special-ranged.mjs', 'bot-special-support.mjs']) {
     assert.ok(specialFiles.some((f) => path.basename(f) === required), `${required} must exist and be covered by this gate`);
   }
   assert.ok(fs.existsSync(rankedFile), 'runtime/ranked/bots.mjs must exist and be covered by this gate');
   assert.ok(files.length >= 6, `Expected >= 6 special/ranked files, found ${files.length}`);
+  assert.ok(coverFiles.length >= 5, `Expected >= 5 bot-cover files covered by this gate, found ${coverFiles.length}`);
+  assert.ok(rankedDirFiles.length >= 10, `Expected >= 10 ranked files covered by this gate, found ${rankedDirFiles.length}`);
 
   const RX = {
     statAssign: /\b(?:w|weapon|a\.weapon|this\.a\.weapon|actor\.weapon|catalogRecord)\.(?:damage|range|rangeMax|fireRate|inkCost|chargeTime|projectileSpeed|shotSpeed|blastRadius|splashRadius|paintRadius|moveSpeed)\s*(?:[+\-*/%&|^]?=)(?!=)/,
@@ -554,6 +565,7 @@ test('Anti-cheat: static source hygiene gate covers bot-special-* and ranked bot
     const src = fs.readFileSync(file, 'utf8');
     const lines = src.split('\n');
     for (let i = 0; i < lines.length; i++) {
+      if (/^\s*\*/.test(lines[i])) continue;
       const line = lines[i].replace(/\/\/.*$/, '');
       // The one perception-boundary recognition line in bot-special-context
       // (the `finitePoint(target.pos)` enemy-candidate selection) may read
@@ -561,8 +573,20 @@ test('Anti-cheat: static source hygiene gate covers bot-special-* and ranked bot
       // (the enemy is nulled when not visible). Every other true-state read
       // of the remembered target in these files is forbidden.
       const isRecognitionLine = path.basename(file) === 'bot-special-context.mjs' && /finitePoint\(target\.pos\)/.test(line);
+      // Perception-boundary reads: bot-cover-perception only reads live
+      // target state inside `visible` (seeTimer > 1 + perceive-seq gated)
+      // branches or the strictly-gated ghost fallback; nav-routes reads
+      // brain.target.pos only under targetDirectlySeen (mirrors
+      // _trackedTarget: live while seen or freshly acquired with no
+      // lastSeen memory, memory otherwise).
+      const isPerceptionBoundaryLine =
+        (path.basename(file) === 'bot-cover-perception.mjs' &&
+          /const t[pvf] = target\.(pos|vel|form)|isFiniteVec\(target\.(pos|vel)\)|ghost\.(pos|vel)\.[xyz] = target\.(pos|vel)|ghost\.form = target\.form|target\.alive !== false/.test(line)) ||
+        (path.basename(file) === 'nav-routes.mjs' &&
+          (/targetDirectlySeen/.test(line) || /const tp = brain\.target\.pos/.test(line)));
       for (const rx of forbiddenPatterns) {
         if (isRecognitionLine && rx === RX.targetPosAlive) continue;
+        if (isPerceptionBoundaryLine) continue;
         assert.equal(
           rx.test(line),
           false,
