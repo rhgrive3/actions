@@ -273,7 +273,10 @@ float gWake = 0.0;`)
   // MAP3 opts in only on its authored floor and ramp tops. Keep the paint
   // atlas and projection local; only neutral-material phase joins in world
   // space across adjacent level panels. Inclined treads keep their slope UVs.
-  float floorFinish = -vFaceFlags.z;
+  // ID 13 aliases the Tidewater floor print to atlas row 11, without
+  // dropping its paver finish or changing cargo/range uses of row 11.
+  bool marketFloorPrint = abs(vFaceFlags.z - 13.0) < 0.5 && vWNorm.y > 0.995;
+  float floorFinish = marketFloorPrint ? 3.0 : -vFaceFlags.z;
   bool map3Floor = floorFinish >= 1.5 && floorFinish < 6.5 && vWNorm.y > 0.7;
   vec2 materialUv = fu;
   if (map3Floor && vWNorm.y > 0.995) {
@@ -650,10 +653,10 @@ float gWake = 0.0;`)
     base = mix(base, vec3(.88,.57,.14), accent * wear);
   }
   // murals / signage
-  if (vFaceFlags.z > -0.5 && vFaceFlags.z < 11.5) {
+  if ((vFaceFlags.z > -0.5 && vFaceFlags.z < 11.5) || marketFloorPrint) {
     // atlas rect (mA) + placement on the face in metres (mB: x0, xLen, y0, yLen; xLen < 0 = strip repeating every
     // -xLen face heights, yLen <= 0 = full face height) + weathering (mC: surface shows through, paint damage cuts it)
-    int mi = int(vFaceFlags.z + 0.5);
+    int mi = marketFloorPrint ? 11 : int(vFaceFlags.z + 0.5);
     vec4 mA = uMurA[mi], mB = uMurB[mi];
     vec2 mC = uMurC[mi];
     float my = mB.w > 0.0 ? (fu.y - mB.z) / mB.w : fu.y / fsz.y;

@@ -12,7 +12,7 @@ import * as THREE from 'three';
 import { waitForFontBudget, repaintAfterFonts } from '../core/font-ready-budget.js';
 import { STAGES, prepareStageData } from './stages/data.js';
 
-const W = 2048, RH = 256, ROWS = 4, FULL_H = 2048;
+const W = 2048, RH = 256, ROWS = 4, FULL_H = 2048, COMPACT_H = 1280;
 const NAVY = '#27304d', CORAL = '#ec7a6b', TEAL = '#3fa8a2', MUSTARD = '#eec35c', CREAM = '#fbf5e8', SKY = '#7cc6e6';
 
 // Halyard decals: canvas rects (px) + face size (m). 64 px/m on the deck, 96 px/m on the cabin.
@@ -24,10 +24,13 @@ const CEND = { x: 1264, y: 1696, w: 557, h: 240, m: [5.8, 2.5] };      // ferry-
 // the stage region (ids 4…11) and the stages that draw their own decals into it
 const STAGE_R = { x: 0, y: 1040, w: 2048, h: 1008 };
 const stageMural = (id) => STAGES[id]?.drawMurals;
+const heightForStage = (id) => id === 'halyard' ? FULL_H
+  : stageMural(id) ? (STAGES[id].compactMuralAtlas ? COMPACT_H : FULL_H)
+  : RH * ROWS;
 
 export async function createMuralTexture(stageId = 'tidewater') {
   await prepareStageData(stageId);
-  let H = stageId === 'halyard' || stageMural(stageId) ? FULL_H : RH * ROWS;
+  let H = heightForStage(stageId);
   const fontLoad = await waitForFontBudget(() => Promise.all([document.fonts.load('120px "Titan One"'), document.fonts.load('800 100px Rubik')]));
   const c = document.createElement('canvas');
   c.width = W; c.height = H;
@@ -75,7 +78,7 @@ export async function createMuralTexture(stageId = 'tidewater') {
     const key = id === 'halyard' || stageMural(id) ? id : 'shared';
     if (key === cur) return;
     cur = key;
-    const nextHeight = key === 'shared' ? RH * ROWS : FULL_H;
+    const nextHeight = key === 'shared' ? RH * ROWS : heightForStage(key);
     if (nextHeight !== H) {
       const redraw = canRedrawShared();
       const shared = redraw ? null : g.getImageData(0, 0, W, RH * ROWS);
@@ -84,13 +87,14 @@ export async function createMuralTexture(stageId = 'tidewater') {
       c.height = H = nextHeight;
       if (redraw) drawShared(); else g.putImageData(shared, 0, 0);
     }
-    g.clearRect(STAGE_R.x, STAGE_R.y, STAGE_R.w, STAGE_R.h);
+    const region = { ...STAGE_R, h: Math.max(0, H - STAGE_R.y) };
+    g.clearRect(region.x, region.y, region.w, region.h);
     const murals = [0, 1, 2, 3].map((k) => ({ rect: [0, 1, 1 - (k + 1) * RH / H, RH / H], place: [0, -8, 0, 0], fx: [0, 0] }));
     let list = [];
     g.save();
     try {
-      g.beginPath(); g.rect(STAGE_R.x, STAGE_R.y, STAGE_R.w, STAGE_R.h); g.clip();
-      list = key === 'shared' ? [] : key === 'halyard' ? halyard() : (stageMural(key)(g, { ...STAGE_R }, kit) || []);
+      g.beginPath(); g.rect(region.x, region.y, region.w, region.h); g.clip();
+      list = key === 'shared' ? [] : key === 'halyard' ? halyard() : (stageMural(key)(g, region, kit) || []);
     } catch (e) { console.error('[inkwave] stage murals failed', key, e); } finally { g.restore(); }
     for (const m of list) {
       if (!(m.id >= 4 && m.id <= 11)) { console.warn('[inkwave] mural id out of range (4…11)', key, m.id); continue; }

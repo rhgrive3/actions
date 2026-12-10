@@ -140,6 +140,36 @@ function rampDefinition(stage, ramp) {
   });
 }
 
+// In-arena prints are assigned to real inkable faces. Opposing halves use
+// inverse normals so the hand-picked face-local placement does not mirror text.
+const FACE_PRINTS = {
+  tidewater: [
+    ['mid_screen', [0,0,-1], 4], ['mid_screen', [0,0,1], 4],
+    ['market_screen', [0,0,-1], 5],
+    ['west_courtyard_facade', [1,0,0], 6], ['belvedere', [0,0,1], 7],
+    ['east_forecourt_screen', [0,0,1], 8], ['market_arcade_partition', [1,0,0], 9],
+    ['bridge_street_wall_rear', [0,0,-1], 10],
+  ],
+  kelpline: [
+    ['departure_terrace', [1,0,0], 4], ['gantry_warehouse_side', [1,0,0], 6],
+    ['cargo_warehouse_return', [0,0,1], 7], ['terminal_ground_wall_rear', [1,0,0], 8],
+    ['service_kiosk_pier', [1,0,0], 9],
+  ],
+};
+function applyMap3Prints(stageId, blocks) {
+  const byTag = new Map(blocks.map(b => [b.tag, b]));
+  const add = (box, n, id) => { if (box) box.mural = [...(box.mural || []), {n,id}]; };
+  for (const [tag, n, id] of FACE_PRINTS[stageId]) {
+    add(byTag.get('A_' + tag), n, id);
+    add(byTag.get('B_' + tag), n.map(v => -v), id);
+  }
+  if (stageId === 'tidewater') {
+    // Composite ID 13 retains marketPavers and samples mural atlas row 11.
+    const basin = byTag.get('C_basin');
+    basin.mural = [{ n: [0,1,0], id: 13 }];
+  }
+}
+
 export function createMap3Layout(stageOrId) {
   const stage = typeof stageOrId === 'string' ? getMap3Stage(stageOrId) : stageOrId;
   if (!stage || !PALETTES[stage.id]) throw new Error('Unknown MAP3 stage');
@@ -201,11 +231,14 @@ export function createMap3Layout(stageOrId) {
         // OCT's full-width centre slab owns the two exterior X normals; don't
         // repeat the marking on all seven overlapping pieces of the octagon.
         parts[0].mural = [...style.mural, { n: [1,0,0], id: 12 }, { n: [-1,0,0], id: 12 }];
+        parts[1].mural = [...style.mural, { n: [0,0,1], id: 5 }];
+        parts[2].mural = [...style.mural, { n: [0,0,-1], id: 5 }];
       }
       return parts;
     }
     return [B(w.rect[0], w.rect[1], w.y0, w.y1, w.rect[2], w.rect[3], style)];
   }));
+  applyMap3Prints(stage.id, single);
   return {
     id: stage.id,
     bounds: { minX: stage.bounds[0], maxX: stage.bounds[1], minZ: stage.bounds[2], maxZ: stage.bounds[3] },

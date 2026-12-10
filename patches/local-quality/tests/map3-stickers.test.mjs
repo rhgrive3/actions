@@ -1,0 +1,52 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { fixture } from '../../splatoon3/tests/source-fixture.mjs';
+
+const api = fixture({ productionComposition: true, fullRuntime: true, extraExports: `
+  export { MAP_LAYOUTS } from './inkwave-public/src/world/maps.js';
+  export { map3ArtColliders } from './inkwave-public/src/world/stages/map3-art.js';
+  export { drawTidewaterStickers } from './inkwave-public/src/world/stages/tidewater/map3-stickers.js';
+  export { drawKelplineStickers } from './inkwave-public/src/world/stages/kelpline/map3-stickers.js';
+` });
+
+test('MAP3 artwork is assigned only to its paired real inkable surfaces and stays within every face', async () => {
+  const { Level, Physics, Hit, MAP_LAYOUTS, map3ArtColliders, drawTidewaterStickers, drawKelplineStickers } = await api;
+  // Canvas artwork is sampled on the real browser; this verifies the atlas
+  // table and authored placement against the runtime faces without a GPU.
+  const ctx = new Proxy({}, {get: () => () => {}});
+  const region = { x:0, y:1040, w:2048, h:240 };
+  const seenIds = new Map();
+  for (const [id, draw, max] of [
+    ['tidewater', drawTidewaterStickers, 11], ['kelpline',drawKelplineStickers, 9],
+  ]) {
+    const layout = MAP_LAYOUTS[id], level = new Level(layout, map3ArtColliders(layout));
+    const physics = new Physics(level), rows = draw(ctx, region);
+    for (const [a,row] of rows.entries()) {
+      assert.ok(row.x >= 0 && row.x + row.w <= region.w && row.y >= region.y &&
+        row.y + row.h <= region.y + region.h && row.w > 150 && row.h > 145);
+      for (const prev of rows.slice(0,a)) assert.ok(
+        row.x >= prev.x + prev.w || row.x + row.w <= prev.x || row.y >= prev.y + prev.h || row.y + row.h <= prev.y,
+        'print atlas rows must not overlap');
+      const {place:[u,w,v,h]} = row;
+      const mark = id === 'tidewater' && row.id === 11 ? 13 : row.id;
+      const faces = level.faces.filter(f => f.mural === mark);
+      const expected = mark === 13 ? 1 : id === 'tidewater' && mark === 4 ? 4 : 2;
+      assert.equal(faces.length, expected, id + '/' + mark);
+      for (const f of faces) {
+        assert.ok(f.paintable && (mark === 13 ? f.turf : f.wall), id + '/' + mark);
+        const clear = [.25,.5,.75].flatMap(x => [.25,.5,.75].map(y => {
+          const p = f.origin.clone().addScaledVector(f.u,u+w*x).addScaledVector(f.v,v+h*y);
+          const hit = physics.raycast(p.addScaledVector(f.n,.65), f.n.clone().negate(), .72, new Hit());
+          return hit.hit && hit.face === f.id;
+        })).filter(Boolean).length;
+        assert.ok(clear >= 6, `${id}/${mark}/${level.blocks[f.block].tag}: print mostly hidden by adjacent terrain (${clear}/9)`);
+        assert.ok(u > .10 && u+w < f.su-.10 && v > .10 && v+h < f.sv-.10, id + '/' + mark);
+      }
+      if (mark === 13) assert.equal(level.blocks[faces[0].block].tag, 'C_basin');
+    }
+    assert.deepEqual(Array.from(rows, x => x.id).sort((a,b) => a-b), Array.from({length:max-3},(_,i) => i+4));
+    seenIds.set(id, level.faces.filter(f => f.mural === 12 || f.mural === 13).map(f => f.mural));
+  }
+  assert.deepEqual(Array.from(seenIds.get('tidewater')), [13]);
+  assert.deepEqual(Array.from(seenIds.get('kelpline')), [12,12]);
+});
