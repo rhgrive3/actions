@@ -144,12 +144,16 @@ export function getRainmakerPlan(ctx) {
           const insideBlast = actorPos ? distXZ(actorPos, rmPos) < safeMinR : false;
           const canSafeShoot = !insideBlast && range * 0.80 >= safeMinR;
           const safeMaxR = canSafeShoot ? Math.max(safeMinR + 1.2, range * 0.80) : 12.0;
-          const safePos = pushUsed(used,
-            (canSafeShoot ? navCache?.findHighGround?.(rmPos, safeMinR, safeMaxR, frame, used, axisToEnemy) : null)
+          const chosenPos = (canSafeShoot ? navCache?.findHighGround?.(rmPos, safeMinR, safeMaxR, frame, used, axisToEnemy) : null)
             || navCache?.findFlankNode?.(rmPos, axisToOwn, sideSign, safeMinR, safeMaxR, used)
-            || navCache?.findForwardNode?.(rmPos, defendGoal || rmPos, safeMinR, used)
+            || navCache?.findForwardNode?.(rmPos, defendGoal || rmPos, safeMinR, used, 7.0)
             || defendGoal
-            || [rmPos[0] + axisToOwn[0] * 9.0, rmPos[1], rmPos[2] + axisToOwn[2] * 9.0]);
+            || [rmPos[0] + axisToOwn[0] * 9.0, rmPos[1], rmPos[2] + axisToOwn[2] * 9.0];
+          // ext10 (4869992728): never hand the bot a destination inside the
+          // 7 m blast radius (900 damage on pop); the synthetic 9 m point is
+          // the last-resort fallback when no chain entry qualifies.
+          const safePos = pushUsed(used, distXZ(chosenPos, rmPos) >= 7.0 ? chosenPos
+            : [rmPos[0] + axisToOwn[0] * 9.0, rmPos[1], rmPos[2] + axisToOwn[2] * 9.0]);
           if (canSafeShoot) {
             return {
               goal: { pos: safePos, action: 'barrier', aim: rmPos.slice(), _tacticalStandOff: true },

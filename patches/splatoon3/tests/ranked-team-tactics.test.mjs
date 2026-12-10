@@ -1316,3 +1316,24 @@ test('PR #2097 regression: Zones paint goals include zoneCenter and zoneSize for
     assert.deepEqual(p.goal.zoneSize, [6, 6]);
   }
 });
+
+// ext10 (CodeRabbit 4869992728): the emergency-evacuation fallback must never
+// select a node inside the 7 m Rainmaker barrier blast radius, even when it is
+// nearest to the 8.2 m projection point.
+test('ext10 2728: findForwardNode honors a minimum distance from the center', () => {
+  const nav = {
+    nodes: [
+      { id: 0, x: 6.5, y: 0, z: 0 },
+      { id: 1, x: 11, y: 0, z: 0 },
+      { id: 2, x: 0, y: 0, z: 12 },
+    ],
+    validIds: [0, 1, 2],
+  };
+  const nc = getNavCache(nav);
+  const picked = nc.findForwardNode([0, 0, 0], [10, 0, 0], 8.2, null, 7.0);
+  assert.ok(picked, 'a qualifying node exists');
+  assert.ok(Math.hypot(picked[0], picked[2]) >= 7.0, `fallback must stay outside the 7 m blast radius, got ${picked}`);
+  assert.deepEqual(picked, [11, 0, 0]);
+  const ncNone = getNavCache({ nodes: [{ id: 0, x: 6.5, y: 0, z: 0 }], validIds: [0] });
+  assert.equal(ncNone.findForwardNode([0, 0, 0], [10, 0, 0], 8.2, null, 7.0), null, 'no qualifying node -> null, not a blast-radius node');
+});

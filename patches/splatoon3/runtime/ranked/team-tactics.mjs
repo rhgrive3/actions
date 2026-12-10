@@ -231,10 +231,14 @@ function buildNavCache(nav) {
       return best ? [best.x, best.y, best.z] : null;
     },
 
-    findForwardNode(center, towardPos, dist = 6, excludePosList = null) {
+    // ext10 (4869992728): minCenterDist optionally rejects nodes closer than
+    // that to the center (e.g. inside the 7 m Rainmaker blast radius), even
+    // when they are nearest to the projected point.
+    findForwardNode(center, towardPos, dist = 6, excludePosList = null, minCenterDist = 0) {
       const c = toXYZ(center);
       const t = toXYZ(towardPos);
       if (!c || !t || !nodes.length) return null;
+      const minCenterD2 = Number.isFinite(minCenterDist) && minCenterDist > 0 ? minCenterDist * minCenterDist : 0;
       const dx = t.x - c.x;
       const dz = t.z - c.z;
       const len = Math.hypot(dx, dz) || 1;
@@ -244,6 +248,7 @@ function buildNavCache(nav) {
       let bestD2 = Infinity;
       for (let i = 0; i < nodes.length; i++) {
         const n = nodes[i];
+        if (minCenterD2 && horizDistSq(n.x, n.z, c.x, c.z) < minCenterD2) continue;
         const d2 = horizDistSq(n.x, n.z, tx, tz) + Math.abs(n.y - c.y) * 1.5;
         if (d2 >= bestD2) continue;
         if (isExcluded(n.x, n.z, excludePosList, 9.0)) continue;
