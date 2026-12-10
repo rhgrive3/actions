@@ -25,6 +25,19 @@ const CAMERA_HEIGHT = 24;
 export const ALL_RANKED_MODES = ['zones', 'tower', 'rainmaker', 'clams'];
 export const ALL_STAGES = ['halyard', 'cargo', 'scorch', 'tidewater', 'kelpline'];
 
+// Workers load native gameplay files via source-fixture, which honors
+// INKWAVE_UPSTREAM_SOURCE. An inherited override would redirect imports
+// away from the --repo checkout while the receipt records --repo's Git
+// identity. Strip fixture overrides (mirror bot-validation-harness).
+export function sanitizedWorkerEnv() {
+  const env = { ...process.env };
+  delete env.INKWAVE_BUILT_SITE;
+  delete env.INKWAVE_BUILT_ROOT;
+  delete env.INKWAVE_UPSTREAM_SOURCE;
+  delete env.INKWAVE_DISABLE_FIXTURE_CACHES;
+  return env;
+}
+
 const COMP_SINGLE = [
   {
     id: 'single_repA_vs_repB',
@@ -842,6 +855,7 @@ async function runWorkerPool(repo, tasks, numWorkers, trace) {
       const w = new Worker(__filename, {
         workerData: { repo, trace, workerCount },
         execArgv: ['--experimental-vm-modules'],
+        env: sanitizedWorkerEnv(),
       });
       let lastStage = null;
       const dispatch = () => {

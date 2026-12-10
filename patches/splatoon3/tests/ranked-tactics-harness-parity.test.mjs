@@ -112,3 +112,24 @@ test('PR #2097 regression: ranked-tactics-harness rejects hardlinked --out in --
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('ext10 4869992795: ranked-tactics workers ignore inherited fixture source overrides', async () => {
+  const harnessSrc = fs.readFileSync(HARNESS, 'utf8');
+  assert.ok(harnessSrc.includes('delete env.INKWAVE_UPSTREAM_SOURCE'), 'harness must delete INKWAVE_UPSTREAM_SOURCE for workers');
+  assert.ok(/env:\s*sanitizedWorkerEnv\(\)/.test(harnessSrc), 'workers must receive sanitizedWorkerEnv()');
+
+  const { sanitizedWorkerEnv } = await import('../../../scripts/benchmarks/ranked-tactics-harness.mjs');
+  const prev = process.env.INKWAVE_UPSTREAM_SOURCE;
+  process.env.INKWAVE_UPSTREAM_SOURCE = '/tmp/elsewhere-checkout';
+  process.env.INKWAVE_BUILT_SITE = '/tmp/elsewhere-built';
+  try {
+    const env = sanitizedWorkerEnv();
+    assert.equal(env.INKWAVE_UPSTREAM_SOURCE, undefined, 'inherited upstream override must not reach workers');
+    assert.equal(env.INKWAVE_BUILT_SITE, undefined);
+    assert.equal(env.PATH, process.env.PATH, 'unrelated vars preserved');
+  } finally {
+    if (prev === undefined) delete process.env.INKWAVE_UPSTREAM_SOURCE;
+    else process.env.INKWAVE_UPSTREAM_SOURCE = prev;
+    delete process.env.INKWAVE_BUILT_SITE;
+  }
+});
