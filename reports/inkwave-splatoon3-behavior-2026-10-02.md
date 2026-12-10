@@ -8026,7 +8026,7 @@ Inkipedia の画像を取得し、目で見た。マップ表示は斜め俯瞰�
   - `map3-kelpline-cover`：看板壁・曲面スクリーンの代わりに、高台の木箱と八角形の台を検証対象にした。
 - AO は `scripts/bake-map3-ao.mjs --verify` で、両ステージとも現在の面配置・当たり判定と一致。画素ハッシュは Pillow で別にデコードして再固定した。
 - 新しい段・箱は、実 Actor のジャンプで両陣営・30/60/120Hz で登れる（作業用の検証。リポジトリには入れていない）。
-- ブラウザ：本番ビルド（Chromium、SwiftShader）で撮影し、ページエラーは0件。`scripts/check-inkwave-map3-browser.mjs` の結果は下記。
+- ブラウザ：本番ビルド（Chromium、SwiftShader）の `scripts/check-inkwave-map3-browser.mjs` で status passed、エラー0件。両ステージ×4ルール（エリア・ヤグラ・ホコ・アサリ）が playing に到達した。撮影時のページエラーも0件。
 
 ### 残件・未確認
 
