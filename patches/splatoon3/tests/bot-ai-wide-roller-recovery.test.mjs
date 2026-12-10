@@ -32,7 +32,7 @@ test('nearby, recent, visible, dangerous, ranked and non-wide contexts are untou
     f=>{f.brain.lastSeenPos.z=4;},f=>{f.brain.lostTimer=0.2;},f=>{f.brain.seeTimer=1.2;},
     f=>{f.brain.hasLastSeen=false;},f=>{f.brain._targetHidden=()=>false;},
     f=>{f.actor.lastDamage=0.1;},f=>{f.actor.groundTeam=2;},f=>{f.actor.hp=50;},
-    f=>{f.actor.ink=10;},f=>{f.brain._s3Alert=1;},f=>{f.G.match.ranked={mode:'zones'};},
+    f=>{f.actor.ink=10;},f=>{f.brain._s3Alert=1; f.brain.lastSeenPos.z=8;},f=>{f.G.match.ranked={mode:'zones'};},
     f=>{f.G.match.mode='boss';},f=>{f.actor.weapon.id='roller';},
   ]){
     const f=fixture();prepare(f);
@@ -59,4 +59,14 @@ test('safe paint commitment survives neutral ground but not enemy ink or reacqui
   assert.equal(selectWideRollerPaintMode(f.brain,f.G,f.actor),false);
   assert.equal(f.brain.path,null);
   assert.equal(f.brain.repath,0);
+});
+
+test('alert stays active when a healthy Wide Roller resumes paint rather than pursuing a confirmed distant stale sighting',()=>{
+  const f=fixture(); f.brain._s3Alert=2;
+  assert.equal(selectWideRollerPaintMode(f.brain,f.G,f.actor),true);
+  assert.equal(f.brain._s3Alert,2);
+  f.brain.lastSeenPos.z=9;
+  assert.equal(selectWideRollerPaintMode(f.brain,f.G,f.actor),false);
+  f.brain.lastSeenPos.z=12; f.brain.seeTimer=1.2;
+  assert.equal(selectWideRollerPaintMode(f.brain,f.G,f.actor),false);
 });
