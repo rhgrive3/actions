@@ -194,7 +194,9 @@ function getNavCostProps(nav) {
       }
       if (metric) {
         const dst = nodes[edge.to];
-        if (!dst || cost + 1e-6 < Math.hypot(dst.x - n.x, dst.z - n.z)) {
+        if (!dst || !Number.isFinite(n.x) || !Number.isFinite(n.z)
+          || !Number.isFinite(dst.x) || !Number.isFinite(dst.z)
+          || cost + 1e-6 < Math.hypot(dst.x - n.x, dst.z - n.z)) {
           metric = false;
         }
       }
@@ -213,15 +215,17 @@ function resolveZoneScanBounds(goal, engine, objective, out) {
   out.cz = objective.z;
   out.halfX = 0;
   out.halfZ = 0;
+  const gzW = goal?.zoneSize?.[0];
+  const gzD = goal?.zoneSize?.[1];
   if (Array.isArray(goal?.zoneCenter) && Array.isArray(goal?.zoneSize)
     && Number.isFinite(goal.zoneCenter[0]) && Number.isFinite(goal.zoneCenter[2])
-    && Number.isFinite(goal.zoneSize[0]) && Number.isFinite(goal.zoneSize[2])
-    && goal.zoneSize[0] > 0 && goal.zoneSize[2] > 0) {
+    && Number.isFinite(gzW) && Number.isFinite(gzD)
+    && gzW > 0 && gzD > 0) {
     out.hasZone = true;
     out.cx = goal.zoneCenter[0];
     out.cz = goal.zoneCenter[2];
-    out.halfX = Math.max(1.0, goal.zoneSize[0] * 0.5);
-    out.halfZ = Math.max(1.0, goal.zoneSize[2] * 0.5);
+    out.halfX = Math.max(1.0, gzW * 0.5);
+    out.halfZ = Math.max(1.0, gzD * 0.5);
     return out;
   }
   const zones = engine?.stage?.zones;
@@ -233,10 +237,11 @@ function resolveZoneScanBounds(goal, engine, objective, out) {
       const c = z?.center || z?.pos;
       const sz = z?.size;
       if (!Array.isArray(c) || !Array.isArray(sz)) continue;
-      if (!Number.isFinite(c[0]) || !Number.isFinite(c[2]) || !Number.isFinite(sz[0]) || !Number.isFinite(sz[2])) continue;
-      if (sz[0] <= 0 || sz[2] <= 0) continue;
-      const hx = Math.max(1.0, sz[0] * 0.5);
-      const hz = Math.max(1.0, sz[2] * 0.5);
+      const szW = sz[0], szD = sz[1];
+      if (!Number.isFinite(c[0]) || !Number.isFinite(c[2]) || !Number.isFinite(szW) || !Number.isFinite(szD)) continue;
+      if (szW <= 0 || szD <= 0) continue;
+      const hx = Math.max(1.0, szW * 0.5);
+      const hz = Math.max(1.0, szD * 0.5);
       const dx = Math.abs(objective.x - c[0]);
       const dz = Math.abs(objective.z - c[2]);
       if (dx <= hx + 0.5 && dz <= hz + 0.5) {
@@ -327,7 +332,7 @@ function towerApproachPath(brain, target, engine, G, frame, jumpHeight, nativeTo
     const { id, node, toDeck, height, approachError, lowerScore, bound } = scoredCandidates[ci];
     if (best) {
       // Exact branch-and-bound: when edge costs satisfy Euclidean metric, remaining sorted bounds cannot beat best.score.
-      if (useMetricBound && bound >= best.score - 1e-9) break;
+      if (useMetricBound && bound >= best.score + 1e-9) break;
       if (costProps.nonNegative && lowerScore >= best.score - 1e-9) continue;
     }
     const sideX = (node.x - target.x) / Math.max(toDeck, 1e-6);
@@ -904,6 +909,9 @@ export function installRankedBots(api = {}) {
       this._rankedBarrierApproach = null;
       this._rankedGoalKey = null;
       this._rankedThrowCd = 0;
+      this._rankedRole = undefined;
+      this._rankedFocusMode = undefined;
+      this._rankedRoleSwitchReason = undefined;
       if (!actor?.alive) {
         this.mode = 'paint';
         this.refillUntil = 0;
@@ -911,9 +919,6 @@ export function installRankedBots(api = {}) {
         this._refillElapsed = 0;
         this._puddleAttempts = 0;
         this._rankedSafePrevFire = false;
-        this._rankedRole = null;
-        this._rankedFocusMode = false;
-        this._rankedRoleSwitchReason = null;
       }
       return update.call(this, dt);
     }

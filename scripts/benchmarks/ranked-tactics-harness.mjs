@@ -569,11 +569,16 @@ function runActorTick(f, G, bots, ranked, rankedWorld) {
   }
 }
 
+function advanceMatchClock(G) {
+  // Matches patches/splatoon3/runtime/clock.mjs:125 (G.time += step before actors/projectiles).
+  G.time += STEP;
+}
+
 function runMatchCore(f, HeadlessPaint, stageCache, task) {
   const { G, THREE } = f;
   const { level, physics, nav, stageCold, stageBuildMs } = getOrBuildStage(f, stageCache, task.stage);
   const paint = new HeadlessPaint(makeHeadlessRenderer(THREE), level, { atlasSize: 1024, cell: 0.5 });
-  const { bots, ranked, rankedWorld } = setupMatchContext(f, level, physics, nav, task, paint);
+  const { bots, ranked, rankedWorld, rankedEffects } = setupMatchContext(f, level, physics, nav, task, paint);
 
   const ticks = Math.round(task.durationSec * 60);
   const aliveTicks = new Uint32Array(8);
@@ -588,7 +593,7 @@ function runMatchCore(f, HeadlessPaint, stageCache, task) {
 
     for (let tick = 0; tick < ticks; tick++) {
       ticksRun = tick + 1;
-      G.time = (tick + 1) * STEP;
+      advanceMatchClock(G);
 
       runActorTick(f, G, bots, ranked, rankedWorld);
       G.projectiles.update(STEP);
@@ -615,6 +620,7 @@ function runMatchCore(f, HeadlessPaint, stageCache, task) {
     simWallMs = performance.now() - t0;
     cpuDelta = cpu0 ? process.cpuUsage(cpu0) : null;
   } finally {
+    rankedEffects?.dispose?.();
     rankedWorld?.dispose?.();
   }
 
@@ -626,7 +632,7 @@ async function runMatchTraced(f, HeadlessPaint, stageCache, task) {
   const { G, THREE } = f;
   const { level, physics, nav, stageCold, stageBuildMs } = getOrBuildStage(f, stageCache, task.stage);
   const paint = new HeadlessPaint(makeHeadlessRenderer(THREE), level, { atlasSize: 1024, cell: 0.5 });
-  const { bots, ranked, rankedWorld } = setupMatchContext(f, level, physics, nav, task, paint);
+  const { bots, ranked, rankedWorld, rankedEffects } = setupMatchContext(f, level, physics, nav, task, paint);
 
   const tracer = createRankedTacticsTracer({
     actors: bots.map((b) => b.a),
@@ -652,7 +658,7 @@ async function runMatchTraced(f, HeadlessPaint, stageCache, task) {
 
     for (let tick = 0; tick < ticks; tick++) {
       ticksRun = tick + 1;
-      G.time = tick * STEP;
+      advanceMatchClock(G);
 
       runActorTick(f, G, bots, ranked, rankedWorld);
       G.projectiles.update(STEP);
@@ -682,6 +688,7 @@ async function runMatchTraced(f, HeadlessPaint, stageCache, task) {
     cpuDelta = cpu0 ? process.cpuUsage(cpu0) : null;
   } finally {
     detach();
+    rankedEffects?.dispose?.();
     rankedWorld?.dispose?.();
     telemetry = tracer.finalize();
   }

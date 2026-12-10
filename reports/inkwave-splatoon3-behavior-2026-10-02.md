@@ -7935,16 +7935,16 @@ AI/ルールへの差分: 到達できる経路が旧6,000探索上限で14件�
   - `patches/splatoon3/runtime/ranked/team-tactics-rainmaker-clams.mjs`:
     - 役割枠を実際に割当可能な生存 Bot 数で算出し、人間 1 + Bot 3 / 人間 1 + Bot 2 でも防衛枠を適正確保（人間を操作・強制配置しない）。
     - `selectDistributedClam`: 7個所持（8個目・ガチアサリ生成直前）時は遮蔽有無に関わらず `frame.botGoalRoute` を必須検証し、`ClamsRule.botGoal` と到達判定を統一。
-    - `selectDistributedClam` / `getClamsPlan`: `routeChecks` 2件上限で未検証候補が残った場合のみ失敗クラスタを重複排除しつつ `ctx.rule.botGoal` へ遅延フォールバックし、通常ケースの計算量増加を防ぎつつ到達可能な3個目以降のアサリ回収漏れを防止。
+    - `selectDistributedClam` / `getClamsPlan`: 同一ナビノード上の別アサリを誤排除する失敗キャッシュと予約無視の `ctx.rule.botGoal` フォールバックを廃止し、未予約候補内で `MAX_ROUTE_CHECKS = 8` の有界経路検証を実施（例外時も候補スキップで安全継続、全候補失敗時は `_rankedClamId = null` 解放）。
   - `patches/splatoon3/runtime/ranked/team-tactics-zones-tower.mjs` / `patches/splatoon3/runtime/ranked/bots.mjs`:
     - `towerApproachPath`: 空間セル使用時の固定4件上限を廃止し、ユークリッド距離下界に基づく厳密な分枝限定法（`getNavCostProps` キャッシュ付き）に置換。開けたステージでの探索数を維持したまま、上位4候補が迂回を要する場合の5番目以降の最適候補取りこぼしを解消。
-    - `getZonesPlan` / `steerRanked`: エリア塗り目標に `zoneCenter` / `zoneSize` を付与し、`resolveZoneScanBounds` で `regionStats` 走査・巡回・リーシュを実エリア境界内にクランプ。分散オフセットによるエリア外塗り・リーシュ逸脱を防止。
+    - `getZonesPlan` / `steerRanked`: エリア塗り目標に `zoneCenter` / `zoneSize`（実ステージ正規形式の2要素 `[幅, 奥行き]`）を付与し、`resolveZoneScanBounds` で `size[0]`/`size[1]` を参照して `regionStats` 走査・巡回・リーシュを全5ステージの実エリア境界内にクランプ。`rankedUpdate` の全早期リターン経路で役割テレメトリを消去。
     - `steerRanked` / `installRankedBotHooks`: `this.mode === 'retreat'` でネイティブ退避移動を消去せず維持。チーム戦術が生成したパスだけを戦術固有条件で再検証し、単独 Bot や元ルールのパスを変更しない。
   - `patches/splatoon3/runtime/ranked/team-tactics.mjs`:
     - 単独 Bot 化に加え、全早期リターン経路（非生存・非ガチルール・nav 不在・再計算失敗・割当欠落）で `clearBrainRole` により古い `_rankedRole` / `_rankedFocusMode` / `_rankedRoleSwitchReason` を消去。
   - `scripts/benchmarks/ranked-tactics-harness.mjs`:
     - 未決着試合は `winnerTeam = null`（塗り面積で補わない）、並列ワーカー時は `cpuAuxMsPerTick = null`（`cpuUsageScope: 'unmeasured-parallel'`）。
-    - `runActorTick` の `softPushActor` を adapter 適用後の `src/game/match.js` と一致させ（`d2 <= 1e-5` スキップを撤去し `d > 1e-4 ? dx / d : 1` フォールバックを適用）、`G.time = (tick + 1) * STEP` で `clock.mjs` と整合。
+    - `runActorTick` の `softPushActor` を adapter 適用後の `src/game/match.js` と一致させ（`d2 <= 1e-5` スキップを撤去し `d > 1e-4 ? dx / d : 1` フォールバックを適用）、`runMatchCore` と `runMatchTraced` の両方で共通の `advanceMatchClock(G)` (`G.time += STEP`) と `rankedEffects?.dispose?.()` を適用して `clock.mjs` およびトレース有無の同シード再現性を整合。
     - `--compare` および `--merge` のハードリンク検査で `fs.statSync(..., { bigint: true })` を使用。
 - **再現・検証コマンド**:
   - `node --experimental-vm-modules --test patches/splatoon3/tests/ranked-team-tactics.test.mjs patches/splatoon3/tests/ranked-bots.test.mjs patches/splatoon3/tests/ranked-queue-equivalence.test.mjs patches/splatoon3/tests/ranked-clams.test.mjs patches/splatoon3/tests/bot-ai-anti-cheat.test.mjs patches/splatoon3/tests/bot-ranked-and-special-cache.test.mjs patches/splatoon3/tests/ranked-autonomy-integration.test.mjs`

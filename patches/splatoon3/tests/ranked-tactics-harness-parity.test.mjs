@@ -1,0 +1,87 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { adaptBuildSource } from '../../../scripts/inkwave-source-composition.mjs';
+
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
+const HARNESS = path.join(REPO_ROOT, 'scripts', 'benchmarks', 'ranked-tactics-harness.mjs');
+
+test('PR #2097 regression: ranked-tactics-harness core and traced runs are bit-identical for same seed', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ranked-harness-parity-'));
+  try {
+    const coreOut = path.join(tmpDir, 'core.json');
+    const traceOut = path.join(tmpDir, 'trace.json');
+    const commonArgs = [
+      HARNESS,
+      '--modes', 'zones',
+      '--stages', 'tidewater',
+      '--matches-per-mode', '2',
+      '--duration', '2',
+      '--workers', '1',
+    ];
+    execFileSync(process.execPath, [...commonArgs, '--out', coreOut], { cwd: REPO_ROOT, stdio: 'pipe' });
+    execFileSync(process.execPath, [...commonArgs, '--trace', '--out', traceOut], { cwd: REPO_ROOT, stdio: 'pipe' });
+
+    const core = JSON.parse(fs.readFileSync(coreOut, 'utf8'));
+    const traced = JSON.parse(fs.readFileSync(traceOut, 'utf8'));
+    assert.equal(core.matches.length, 2);
+    assert.equal(traced.matches.length, 2);
+
+    const fields = ['seed', 'mode', 'stage', 'ticksRun', 'winnerTeam', 'knockout', 'maxProgress', 'combinedProgress', 'zeroProgress', 'nonCombatDeathsApprox'];
+    for (let i = 0; i < core.matches.length; i++) {
+      for (const f of fields) {
+        assert.deepEqual(traced.matches[i][f], core.matches[i][f], `match[${i}].${f} must match between core and traced`);
+      }
+      assert.deepEqual(traced.matches[i].progress, core.matches[i].progress, `match[${i}].progress must match between core and traced`);
+    }
+    // Unsettled 2s matches must report winnerTeam: null rather than silently defaulting to 0
+    for (const m of core.matches) {
+      if (!m.knockout && m.progress[0] === m.progress[1]) {
+        assert.equal(m.winnerTeam, null, 'tied unsettled match must have winnerTeam === null');
+      }
+    }
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('PR #2097 regression: ranked-tactics-harness softPushActor matches post-adapter src/game/match.js (d2 === 0 separation)', () => {
+  const matchSrc = fs.readFileSync(path.join(REPO_ROOT, 'inkwave-public', 'src', 'game', 'match.js'), 'utf8');
+  const adapted = adaptBuildSource('src/game/match.js', matchSrc);
+  const harnessSrc = fs.readFileSync(HARNESS, 'utf8');
+
+  assert.ok(!/d2\s*>\s*1e-5/.test(adapted), 'post-adapter match.js must not guard pushback with d2>1e-5');
+  assert.ok(/d\s*>\s*1e-4\s*\?\s*dx\s*\/\s*d\s*:\s*1/.test(adapted), 'post-adapter match.js must separate coincident actors via d>1e-4?dx/d:1');
+  assert.ok(!harnessSrc.includes('d2 > 1e-5'), 'harness must not guard pushback with d2 > 1e-5');
+  assert.ok(harnessSrc.includes('d > 1e-4 ? dx / d : 1'), 'harness must match post-adapter coincident separation');
+});
+
+test('PR #2097 regression: ranked-tactics-harness rejects hardlinked --out in --merge and --compare modes', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ranked-harness-hardlink-'));
+  try {
+    const srcJson = path.join(tmpDir, 'src.json');
+    const outLink = path.join(tmpDir, 'hardlink-out.json');
+    const sample = {
+      schemaVersion: 2,
+      kind: 'ranked-team-tactics-benchmark',
+      tacticsMode: 'enabled',
+      matches: [{ seed: 1, mode: 'zones', stage: 'tidewater', ticksRun: 60, winnerTeam: null, knockout: false, progress: [0, 0], maxProgress: 0, combinedProgress: 0, zeroProgress: true, nonCombatDeathsApprox: 0, cpuAuxMsPerTick: null }],
+    };
+    fs.writeFileSync(srcJson, JSON.stringify(sample));
+    fs.linkSync(srcJson, outLink);
+
+    assert.throws(() => {
+      execFileSync(process.execPath, [HARNESS, '--merge', srcJson, '--out', outLink], { cwd: REPO_ROOT, stdio: 'pipe' });
+    }, /hardlink|Refusing to overwrite/i);
+
+    assert.throws(() => {
+      execFileSync(process.execPath, [HARNESS, '--compare', srcJson, srcJson, '--out', outLink], { cwd: REPO_ROOT, stdio: 'pipe' });
+    }, /hardlink|Refusing to overwrite/i);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

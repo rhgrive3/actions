@@ -1107,40 +1107,139 @@ test('PR #2097 regression: Clams 7-small bot verifies botGoalRoute on 8th clam e
   assert.ok(routeCalls.includes(4) && routeCalls.includes(8));
 });
 
-test('PR #2097 regression: Clams routeChecks cap falls back lazily to ClamsRule.botGoal for 3rd reachable clam', () => {
-  const a = makeActor('cap-a', 0, 0, {}, [0, 0, 0]);
-  const b = makeActor('cap-b', 0, 1, {}, [12, 0, -12]);
-  const enemy = makeActor('cap-e', 1, 0, {}, [0, 0, 20]);
+test('PR #2097 regression: Clams failed route on one clam does not falsely exclude sibling clam sharing the same nav node', () => {
+  const a = makeActor('sib-a', 0, 0, {}, [0, 0, 0]);
+  const b = makeActor('sib-b', 0, 1, {}, [14, 0, -14]);
+  const enemy = makeActor('sib-e', 1, 0, {}, [0, 0, 20]);
   const { G, engine, frame } = makeRankedSetup('clams', {
     allies: [a, b], enemies: [enemy],
     state: {
       baskets: [{ barrierOpen: false, goal: [0, 0, 18] }, { barrierOpen: false, goal: [0, 0, -18] }],
       inventories: {
-        'cap-a': { team: 0, small: 2, power: false },
-        'cap-b': { team: 0, small: 0, power: false },
-        'cap-e': { team: 1, small: 0, power: false },
+        'sib-a': { team: 0, small: 2, power: false },
+        'sib-b': { team: 0, small: 0, power: false },
+        'sib-e': { team: 1, small: 0, power: false },
+      },
+      clams: [
+        // Both clams snap to the exact same nav node, but clam-bad has failed terminal foothold while clam-good is reachable.
+        { id: 'clam-bad', kind: 'small', grounded: true, pos: [0.0, 0, 3.0] },
+        { id: 'clam-good', kind: 'small', grounded: true, pos: [0.2, 0, 3.4] },
+      ],
+    },
+  });
+  G.nav.nearest = () => 0; // Force identical nav node for both clams
+  frame.blocked = () => true;
+  const checked = [];
+  frame.botGoalRoute = (_row, pos) => {
+    checked.push(pos[2]);
+    return pos[2] >= 3.3;
+  };
+  const plan = resolveRankedTeamGoal(makeBrain(a), null, engine, frame, G);
+  assert.equal(plan?.goal?.action, 'collect');
+  assert.equal(plan?.goal?.pos?.[2], 3.4, 'sibling clam on the same nav node must still be evaluated and selected');
+  assert.equal(a._rankedClamId, 'clam-good');
+  assert.ok(checked.includes(3.0) && checked.includes(3.4));
+});
+
+test('PR #2097 regression: Clams 3rd+ clam selection respects ally reservations without calling reservation-blind ClamsRule.botGoal', () => {
+  const a = makeActor('res-a', 0, 0, {}, [0, 0, 0]);
+  const b = makeActor('res-b', 0, 1, {}, [0.2, 0, 0]);
+  const enemy = makeActor('res-e', 1, 0, {}, [0, 0, 20]);
+  const { G, engine, frame } = makeRankedSetup('clams', {
+    allies: [a, b], enemies: [enemy],
+    state: {
+      baskets: [{ barrierOpen: false, goal: [0, 0, 18] }, { barrierOpen: false, goal: [0, 0, -18] }],
+      inventories: {
+        'res-a': { team: 0, small: 2, power: false },
+        'res-b': { team: 0, small: 2, power: false },
+        'res-e': { team: 1, small: 0, power: false },
       },
       clams: [
         { id: 'blk-1', kind: 'small', grounded: true, pos: [0, 0, 2.5] },
         { id: 'blk-2', kind: 'small', grounded: true, pos: [0, 0, 5.0] },
         { id: 'blk-3', kind: 'small', grounded: true, pos: [0, 0, 7.5] },
+        { id: 'blk-4', kind: 'small', grounded: true, pos: [0, 0, 9.0] },
       ],
     },
   });
   frame.blocked = () => true;
   let fallbackCalls = 0;
   frame.botGoalRoute = (_row, pos) => pos[2] >= 7.5;
-  engine.rule.botGoal = (row) => {
-    if (String(row?.id) === 'cap-a') {
-      fallbackCalls++;
-      return { pos: [0, 0, 7.5], action: 'collect', clamId: 'blk-3' };
+  engine.rule.botGoal = () => {
+    fallbackCalls++;
+    return { pos: [0, 0, 7.5], action: 'collect', clamId: 'blk-3' };
+  };
+  const planA = resolveRankedTeamGoal(makeBrain(a), null, engine, frame, G);
+  const planB = resolveRankedTeamGoal(makeBrain(b), null, engine, frame, G);
+  assert.equal(fallbackCalls, 0, 'selectDistributedClam must resolve 3rd+ clams directly without reservation-blind ClamsRule.botGoal fallback');
+  assert.equal(planA?.goal?.action, 'collect');
+  assert.equal(planB?.goal?.action, 'collect');
+  assert.equal(a._rankedClamId, 'blk-3');
+  assert.equal(b._rankedClamId, 'blk-4', 'second bot must pick unreserved blk-4 instead of stealing blk-3');
+});
+
+test('PR #2097 regression: Clams releases stale _rankedClamId and never steals ally-reserved clam when all unreserved clams fail', () => {
+  const a = makeActor('steal-a', 0, 0, {}, [0, 0, 0]);
+  const b = makeActor('steal-b', 0, 1, {}, [0.2, 0, 0]);
+  b._rankedClamId = 'stale-old-clam';
+  const enemy = makeActor('steal-e', 1, 0, {}, [0, 0, 20]);
+  const { G, engine, frame } = makeRankedSetup('clams', {
+    allies: [a, b], enemies: [enemy],
+    state: {
+      baskets: [{ barrierOpen: false, goal: [0, 0, 18] }, { barrierOpen: false, goal: [0, 0, -18] }],
+      inventories: {
+        'steal-a': { team: 0, small: 2, power: false },
+        'steal-b': { team: 0, small: 2, power: false },
+        'steal-e': { team: 1, small: 0, power: false },
+      },
+      clams: [
+        { id: 'only-ok', kind: 'small', grounded: true, pos: [0, 0, 3.0] },
+        { id: 'unreach-1', kind: 'small', grounded: true, pos: [0, 0, 6.0] },
+      ],
+    },
+  });
+  frame.blocked = () => true;
+  frame.botGoalRoute = (_row, pos) => pos[2] <= 3.5;
+  const planA = resolveRankedTeamGoal(makeBrain(a), null, engine, frame, G);
+  const planB = resolveRankedTeamGoal(makeBrain(b), null, engine, frame, G);
+  assert.equal(a._rankedClamId, 'only-ok');
+  assert.equal(planA?.goal?.pos?.[2], 3.0);
+  assert.equal(b._rankedClamId, null, 'bot with no reachable unreserved clam must release stale _rankedClamId');
+  assert.notEqual(planB?.goal?.pos?.[2], 3.0, 'bot must not steal ally-reserved only-ok clam');
+});
+
+test('PR #2097 regression: Clams caps route checks at <= 8 per bot per replan and survives throwing botGoalRoute', () => {
+  const a = makeActor('bound-a', 0, 0, {}, [0, 0, 0]);
+  const b = makeActor('bound-b', 0, 1, {}, [14, 0, -14]);
+  const enemy = makeActor('bound-e', 1, 0, {}, [0, 0, 20]);
+  const clams = Array.from({ length: 15 }, (_, i) => ({
+    id: `c-${i + 1}`, kind: 'small', grounded: true, pos: [0, 0, 2 + i * 1.2],
+  }));
+  const { G, engine, frame } = makeRankedSetup('clams', {
+    allies: [a, b], enemies: [enemy],
+    state: {
+      baskets: [{ barrierOpen: false, goal: [0, 0, 18] }, { barrierOpen: false, goal: [0, 0, -18] }],
+      inventories: {
+        'bound-a': { team: 0, small: 2, power: false },
+        'bound-b': { team: 0, small: 0, power: false },
+        'bound-e': { team: 1, small: 0, power: false },
+      },
+      clams,
+    },
+  });
+  frame.blocked = () => true;
+  let routeCallsForA = 0;
+  frame.botGoalRoute = (row, pos) => {
+    if (String(row?.id) === 'bound-a') {
+      routeCallsForA++;
+      if (routeCallsForA === 1) throw new Error('synthetic nav failure');
     }
-    return { pos: [12, 0, -12], action: 'collect' };
+    return false;
   };
   const plan = resolveRankedTeamGoal(makeBrain(a), null, engine, frame, G);
-  assert.equal(fallbackCalls, 1, 'should lazily invoke ClamsRule.botGoal when routeChecks cap skipped remaining clams');
-  assert.equal(plan?.goal?.action, 'collect');
-  assert.equal(plan?.goal?.pos?.[2], 7.5);
+  assert.ok(plan, 'throwing botGoalRoute must be caught cleanly');
+  assert.ok(routeCallsForA <= 8, `route checks for bound-a (${routeCallsForA}) must stay bounded at <= 8`);
+  assert.equal(a._rankedClamId, null);
 });
 
 test('PR #2097 regression: mixed human1+bot2 defense slot and human-only Power Clam handling', () => {
@@ -1208,12 +1307,12 @@ test('PR #2097 regression: Zones paint goals include zoneCenter and zoneSize for
   ];
   const enemy = makeActor('z-e', 1, 0, {}, [0, 0, 12]);
   const { G, engine, frame } = makeRankedSetup('zones', { allies, enemies: [enemy] });
-  engine.stage.zones = [{ center: [0, 0, 0], size: [6, 2, 6] }];
+  engine.stage.zones = [{ center: [0, 0, 0], size: [6, 6] }];
   const plans = allies.map(a => resolveRankedTeamGoal(makeBrain(a), null, engine, frame, G));
   const paintPlans = plans.filter(p => p?.goal?.action === 'paint');
   assert.ok(paintPlans.length >= 1);
   for (const p of paintPlans) {
     assert.deepEqual(p.goal.zoneCenter, [0, 0, 0]);
-    assert.deepEqual(p.goal.zoneSize, [6, 2, 6]);
+    assert.deepEqual(p.goal.zoneSize, [6, 6]);
   }
 });

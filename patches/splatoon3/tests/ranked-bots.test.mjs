@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { installRankedBots } from '../runtime/ranked/bots.mjs';
+import { createRankedStage } from '../runtime/ranked/stages.mjs';
+import { getMap3Stage } from '../../../inkwave-public/src/world/stages/map3-data.js';
 
 class Vec3 {
   constructor(x = 0, y = 0, z = 0) { this.set(x, y, z); }
@@ -463,7 +465,7 @@ test('PR #2097 regression: anchor suppressAdvanceDuel preserves native retreat m
   };
   const engine = {
     mode: 'zones', elapsed: 0, time: 300, revision: 1,
-    stage: { zones: [{ center: [0, 0, 0], size: [8, 2, 8] }] },
+    stage: { zones: [{ center: [0, 0, 0], size: [8, 8] }] },
     frame: {
       actors: [
         { id: '1', team: 0, slot: 0, pos: [0, 0, -10], alive: true, grounded: true, remote: false, weight: 'middle' },
@@ -522,13 +524,13 @@ test('PR #2097 regression: steerRanked clamps Zones regionStats probes and leash
   const engine = {
     mode: 'zones',
     frame: { actors: [{ id: '0:1', team: 0, pos: [1.5, 0, -13.5], alive: true, grounded: true, remote: false, weight: 'middle' }], inputs: {} },
-    stage: { zones: [{ center: [0, 0, -15], size: [6, 2, 6] }] },
+    stage: { zones: [{ center: [0, 0, -15], size: [6, 6] }] },
     rule: {
       botGoal: () => ({
         pos: [1.5, 0, -13.5],
         action: 'paint',
         zoneCenter: [0, 0, -15],
-        zoneSize: [6, 2, 6],
+        zoneSize: [6, 6],
       }),
     },
   };
@@ -554,4 +556,119 @@ test('PR #2097 regression: steerRanked clamps Zones regionStats probes and leash
     assert.ok(probed[i].x >= -3 && probed[i].x <= 3, `probe x=${probed[i].x} must stay inside zone [-3, 3]`);
     assert.ok(probed[i].z >= -18 && probed[i].z <= -12, `probe z=${probed[i].z} must stay inside zone [-18, -12]`);
   }
+});
+
+test('PR #2097 regression: Zones resolveZoneScanBounds handles all 5 real stages (goal zoneSize & stage.zones fallback) with rectangular bounds', () => {
+  const stageIds = ['halyard', 'cargo', 'scorch', 'tidewater', 'kelpline'];
+  const map3Ids = new Set(['tidewater', 'kelpline']);
+  for (const id of stageIds) {
+    const layout = map3Ids.has(id) ? { id, map3: getMap3Stage(id) } : { id };
+    const stage = createRankedStage({ level: { layout, groundHeight: () => 0, blocks: [{ center: { clone: () => ({}) } }] } }, 'zones');
+    assert.ok(Array.isArray(stage.zones) && stage.zones.length >= 1, `${id} should have zones`);
+    for (const zone of stage.zones) {
+      assert.equal(zone.size.length, 2, `${id} zone.size must be 2-element [width, depth]`);
+      const [cx, cy, cz] = zone.center;
+      const [width, depth] = zone.size;
+      const halfX = width / 2;
+      const halfZ = depth / 2;
+      for (const withGoalMeta of [true, false]) {
+        const probed = [];
+        const actor = {
+          team: 0, slot: 1, nid: null, alive: true, grounded: true, remote: false,
+          superJumpState: false, form: 'human', groundTeam: 0, ink: 100, yaw: 0,
+          pos: new Vec3(cx + 0.4, cy, cz + 0.4), aimPoint: new Vec3(),
+          weapon: { weight: 'middle', kind: 'shooter' }, weaponRunner: { charging: false },
+          intent: { move: new Vec3(), fire: false, sub: false, jump: false, squid: false, special: false, throw: false },
+        };
+        const engine = {
+          mode: 'zones',
+          stage,
+          frame: { actors: [{ id: '0:1', team: 0, pos: [cx + 0.4, cy, cz + 0.4], alive: true, grounded: true, remote: false, weight: 'middle' }], inputs: {} },
+          rule: {
+            botGoal: () => withGoalMeta
+              ? { pos: [cx, cy, cz], action: 'paint', zoneCenter: zone.center, zoneSize: zone.size }
+              : { pos: [cx, cy, cz], action: 'paint' },
+          },
+        };
+        const match = { ranked: engine, playing: () => true };
+        const G = {
+          match,
+          paint: {
+            sample: () => 0,
+            regionStats(x, _y, z, r, _team, out) {
+              probed.push({ x, z, r });
+              // Ring 0 probes (first 4) report already painted so Ring 1 (next 4) is exercised too.
+              const isRing0 = probed.length <= 4;
+              out.own = isRing0 ? 0.95 : 0.1;
+              out.enemy = isRing0 ? 0.0 : 0.5;
+              out.empty = isRing0 ? 0.05 : 0.4;
+              out.n = 10;
+              return out;
+            },
+          },
+        };
+        class LocalBotBrain extends FakeBotBrain {}
+        installRankedBots({ G, BotBrain: LocalBotBrain });
+        const brain = new LocalBotBrain(actor);
+        brain.t = 1;
+        brain.update(1 / 60);
+        assert.ok(probed.length >= 8, `${id} (meta=${withGoalMeta}) should probe Ring 0 + Ring 1`);
+        const zoneProbes = probed.slice(0, 8);
+        for (const pt of zoneProbes) {
+          assert.ok(pt.x >= cx - halfX - 1e-6 && pt.x <= cx + halfX + 1e-6, `${id} probe x=${pt.x} out of [${cx - halfX}, ${cx + halfX}]`);
+          assert.ok(pt.z >= cz - halfZ - 1e-6 && pt.z <= cz + halfZ + 1e-6, `${id} probe z=${pt.z} out of [${cz - halfZ}, ${cz + halfZ}]`);
+        }
+        // For non-square zones (scorch [6, 7], kelpline [6, 8]), verify Z span exceeds X span on Ring 1 probes
+        // (proving size[1] is used rather than size[2] fallback 3.5).
+        if (Math.abs(halfZ - halfX) >= 0.4) {
+          const maxDx = Math.max(...zoneProbes.map(pt => Math.abs(pt.x - cx)));
+          const maxDz = Math.max(...zoneProbes.map(pt => Math.abs(pt.z - cz)));
+          assert.ok(maxDz > maxDx + 0.1, `${id} non-square [${width},${depth}] should probe deeper along Z (${maxDz.toFixed(2)}) than X (${maxDx.toFixed(2)})`);
+        }
+        // Verify leash triggers outside the Z edge of the rectangle and steers back toward zone center
+        actor.pos.set(cx, cy, cz + halfZ + 1.5);
+        engine.frame.actors[0].pos = [cx, cy, cz + halfZ + 1.5];
+        brain.t = 2;
+        brain.update(1 / 60);
+        assert.ok(actor.intent.move.z < -0.1, `${id} (meta=${withGoalMeta}) actor outside +Z edge must be leashed back toward zone center`);
+      }
+    }
+  }
+});
+
+test('PR #2097 regression: rankedUpdate clears stale role telemetry on living-actor early returns', () => {
+  const { actor, brain, match, engine } = setup('zones', 'paint', [0, 0, 0], { pos: new Vec3(0, 0, -4) });
+  // Seed role telemetry as if team tactics previously ran
+  brain._rankedRole = 'OBJECTIVE_PRIMARY';
+  brain._rankedFocusMode = 'zone_paint';
+  brain._rankedRoleSwitchReason = 'initial';
+
+  // 1. match.playing() === false
+  match.playing = () => false;
+  brain.update(1 / 60);
+  assert.equal(brain._rankedRole, undefined);
+  assert.equal(brain._rankedFocusMode, undefined);
+  assert.equal(brain._rankedRoleSwitchReason, undefined);
+
+  // 2. Non-ranked mode
+  match.playing = () => true;
+  brain._rankedRole = 'ANCHOR_DEFEND';
+  brain._rankedFocusMode = 'hold';
+  brain._rankedRoleSwitchReason = 'anchor';
+  engine.mode = 'turf';
+  brain.update(1 / 60);
+  assert.equal(brain._rankedRole, undefined);
+  assert.equal(brain._rankedFocusMode, undefined);
+  assert.equal(brain._rankedRoleSwitchReason, undefined);
+
+  // 3. Super-jumping actor
+  engine.mode = 'zones';
+  brain._rankedRole = 'FLANK_INTERCEPT';
+  brain._rankedFocusMode = 'flank';
+  brain._rankedRoleSwitchReason = 'flank';
+  actor.superJumpState = true;
+  brain.update(1 / 60);
+  assert.equal(brain._rankedRole, undefined);
+  assert.equal(brain._rankedFocusMode, undefined);
+  assert.equal(brain._rankedRoleSwitchReason, undefined);
 });
