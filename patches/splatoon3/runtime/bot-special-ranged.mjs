@@ -165,6 +165,30 @@ function nvNewPath(m,c,ux,uz){
   // (CR 4862417152).
   if(recovery||turned){m._nvPressT=0;m._nvAx=undefined;m._nvAz=undefined;}
 }
+function forwardSegmentWet(c,ux,uz){
+  // ext8 (CR 4868235945): _nearWater samples only a ring around the
+  // forward probe -- a small gap between actor and probe (no center /
+  // mid-segment sample) is missed, and the fallback then presses
+  // forward into it. Check support along the segment itself: prefer
+  // brain._dryLine (_wet sampled every 0.45m incl. the endpoint);
+  // fall back to small-ring _nearWater probes at mid-segment and the
+  // endpoint. Supported ground that only fails the stricter safePath
+  // seam checks is unaffected (segment stays dry -> PRESS as before).
+  const brain=c.brain,pos=c.actor?.pos;
+  if(!brain||!pos||!Number.isFinite(ux+uz))return false;
+  if(typeof brain._dryLine==='function'){
+    try{return brain._dryLine(pos.x,pos.y,pos.z,pos.x+ux*1.5,pos.z+uz*1.5)!==true;}
+    catch{/* fall through to the ring probes */}
+  }
+  if(typeof brain._nearWater!=='function')return false;
+  for(const t of [0.75,1.5]){
+    WATER_PROBE.pos=_fallbackPt.set(pos.x+ux*t,pos.y,pos.z+uz*t);
+    const wet=!!brain._nearWater(WATER_PROBE,0.45);
+    WATER_PROBE.pos=null;
+    if(wet)return true;
+  }
+  return false;
+}
 function navFallbackMove(c,scale) {
   if(c.special!=='inkVac')return false;
   if(!navDirection(c,_navPt))return false;
@@ -175,7 +199,7 @@ function navFallbackMove(c,scale) {
   nvNewPath(m,c,ux,uz);
   if(m){m._nvDirX=ux;m._nvDirZ=uz;}
   _fallbackPt.set(c.actor.pos.x+ux*1.5,py,c.actor.pos.z+uz*1.5);
-  const forwardWet=nearWater(c,_fallbackPt);
+  const forwardWet=nearWater(c,_fallbackPt)||forwardSegmentWet(c,ux,uz);
   // Probe-safe sidestep (p4fix F-2/R-L1, ext G4 cache separation):
   // prefer a dry flank over walking the direction followNav rejected.
   const dryProbe=(typeof origSafePath==='function'&&c.brain?._nearWater)
