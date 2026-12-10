@@ -401,7 +401,9 @@ export function shouldWideRollerResumePaint(brain, G, actor) {
     || typeof brain._targetHidden !== 'function' || !brain._targetHidden()) return false;
   const p = brain.lastSeenPos, a = actor.pos;
   if (!p || !a || ![p.x,p.y,p.z,a.x,a.y,a.z].every(Number.isFinite)) return false;
-  // Preserve the separate alert and aim state, but do not let its 2.5 s\n  // horizon force an unproductive pursuit of a confirmed-lost target.\n  return Math.hypot(p.x - a.x, p.z - a.z) > 9;
+  // Preserve the separate alert and aim state, but do not let its 2.5 s
+  // horizon force an unproductive pursuit of a confirmed-lost target.
+  return Math.hypot(p.x - a.x, p.z - a.z) > 9;
 }
 
 // Called at the native mode-selection boundary. Keep the original target
