@@ -1,3 +1,4 @@
+import { adaptIntegratedBotSource } from '../bot-integration-2099-adapter.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -82,8 +83,8 @@ const STANDARD = { id: 'charger', sourceMainActor: 'WeaponChargerNormal', rangeM
 // 17.4-21m anchored band). Perception stays LOS- and swim-stealth-gated
 // (same _perceive mechanism as longscope since #2090).
 function runPerceive({ weaponId, enemyDist, los = true, swim = false, speed = 0, diffName = 'normal' }) {
-  const botsSrc = fs.readFileSync(
-    path.resolve(__dirname, '../../../inkwave-public/src/game/bots.js'), 'utf8');
+  const botsSrc = adaptIntegratedBotSource('src/game/bots.js', fs.readFileSync(
+    path.resolve(__dirname, '../../../inkwave-public/src/game/bots.js'), 'utf8'));
   const start = botsSrc.indexOf('  _perceive(');
   const end = botsSrc.indexOf('\n  }', start);
   assert.ok(start >= 0 && end > start, 'composed _perceive method must be extractable');
@@ -137,8 +138,8 @@ test('H2 isolation: light/standard perception unchanged', () => {
 // (_wAw * baseAw/21, max 38), and stays behind the same LOS raycast and
 // swim-stealth early-out as every other weapon entry (anti-cheat gate).
 test('H2-r3 calibration: long awareness uses same scope factor as longscope (reach x 1.047)', () => {
-  const botsSrc = fs.readFileSync(
-    path.resolve(__dirname, '../../../inkwave-public/src/game/bots.js'), 'utf8');
+  const botsSrc = adaptIntegratedBotSource('src/game/bots.js', fs.readFileSync(
+    path.resolve(__dirname, '../../../inkwave-public/src/game/bots.js'), 'utf8'));
   const grab = (id) => {
     const m = botsSrc.match(new RegExp(`_wid === '${id}'\\) _wAw = ([0-9.]+)`));
     assert.ok(m, `bots.js must carry a _wAw entry for ${id}`);
