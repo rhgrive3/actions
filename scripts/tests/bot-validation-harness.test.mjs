@@ -171,7 +171,7 @@ test('PR#2096 Thread 6: buildRankedSchedule balanced rotation covers all 4 comps
   assert.equal(new Set(gcdKeys).size, 16);
 });
 
-test('PR#2096 Thread 17: parallel execution is bit-exact across same-mode same-stage worker reuse (workers=1 vs 2)', async () => {
+test('PR#2096 Thread 17: parallel execution is bit-exact across isolated same-stage matches (workers=1 vs 2)', async () => {
   const { runBench } = await import('../benchmarks/bot-validation-harness.mjs');
   fs.mkdirSync('/tmp/inkwave-c', { recursive: true });
   const tmpDir = fs.mkdtempSync('/tmp/inkwave-c/reuse-det-');
@@ -194,6 +194,13 @@ test('PR#2096 Thread 17: parallel execution is bit-exact across same-mode same-s
 
     assert.equal(r1.matches.length, 2);
     assert.equal(r2.matches.length, 2);
+    // Before the fresh-VM fix a single worker's second match reused its
+    // predecessor's cached stage; this assertion fails on the old harness.
+    for (const run of [r1,r2]) {
+      assert.equal(run.meta.freshEnginePerMatch,true);
+      assert.ok(run.matches.every(m=>m.freshEnginePerMatch===true && m.stageCold===true),
+        'every sweep task must boot a new VM and stage');
+    }
     assert.ok(r1.matches.every((m) => m.mode === 'zones' && m.stage === 'tidewater'));
     assert.deepEqual(r1.matches.map((m) => m.flip).sort(), [0, 1]);
     assert.equal(r1.meta.scheduleVersion, 2);
@@ -222,7 +229,7 @@ test('PR#2096 Thread 17: parallel execution is bit-exact across same-mode same-s
         totalTicks: a.totalTicks,
       })),
     }));
-    assert.deepEqual(stripTiming(r1.matches), stripTiming(r2.matches), '1-worker same-mode same-stage reuse must match 2 isolated workers');
+    assert.deepEqual(stripTiming(r1.matches), stripTiming(r2.matches), '1-worker isolated matches must match 2 isolated workers');
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
