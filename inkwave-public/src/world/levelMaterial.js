@@ -270,6 +270,9 @@ float gWake = 0.0;`)
     }
   }
   vec2 fu = vFaceUv;
+  // Face-local copy for the edge/frame masks of the legacy chain, where fu
+  // may carry MAP3 world-phase floor UVs (materialUv) for its periodic patterns.
+  vec2 eu = vFaceUv;
   // MAP3 opts in only on its authored floor and ramp tops. Keep the paint
   // atlas and projection local; only neutral-material phase joins in world
   // space across adjacent level panels. Inclined treads keep their slope UVs.
@@ -522,13 +525,13 @@ float gWake = 0.0;`)
     base *= 1.0 - 0.14 * band;
     vec2 tp = vec2(fract(fu.x / 1.2) - 0.5, fract(fu.y / 1.2 - 0.25) - 0.5) * 1.2;
     base *= 1.0 - 0.35 * (1.0 - smoothstep(0.02, 0.035, length(tp)));
-    base *= 0.94 + 0.06 * smoothstep(0.0, 0.9, fu.y);
+    base *= 0.94 + 0.06 * smoothstep(0.0, 0.9, eu.y);
     rough = 0.9;
   } else if (pattern < 4.5) {
     // ramps: grip grooves + yellow safety edges
     float g = gridLine(fu.y, 0.35, 0.02);
     base *= 1.0 - 0.18 * g;
-    float edge = 1.0 - smoothstep(0.16, 0.2, min(fu.x, fsz.x - fu.x));
+    float edge = 1.0 - smoothstep(0.16, 0.2, min(eu.x, fsz.x - eu.x));
     if (vWNorm.y > 0.5) base = mix(base, vec3(0.93, 0.72, 0.12), edge * 0.95);
     rough = 0.75;
   } else if (pattern < 5.5) {
@@ -536,7 +539,7 @@ float gWake = 0.0;`)
     float rib = sin(fu.x / 0.28 * 6.2831);
     gRib = rib;
     base *= 0.92 + 0.1 * rib;
-    float frame = 1.0 - smoothstep(0.08, 0.1, min(min(fu.y, fsz.y - fu.y), min(fu.x, fsz.x - fu.x)));
+    float frame = 1.0 - smoothstep(0.08, 0.1, min(min(eu.y, fsz.y - eu.y), min(eu.x, fsz.x - eu.x)));
     base = mix(base, base * 0.7, frame);
     base *= 0.95 + 0.07 * fbm(fu * vec2(3.0, 0.7));
     rough = 0.55;
@@ -547,13 +550,13 @@ float gWake = 0.0;`)
     float grain = fbm(vec2(fu.x * 0.7 + h21(vec2(plank)) * 30.0, fu.y * 18.0));
     base *= 0.84 + 0.22 * grain;
     base *= 1.0 - 0.35 * pl;
-    float frame = 1.0 - smoothstep(0.1, 0.12, min(min(fu.y, fsz.y - fu.y), min(fu.x, fsz.x - fu.x)));
+    float frame = 1.0 - smoothstep(0.1, 0.12, min(min(eu.y, fsz.y - eu.y), min(eu.x, fsz.x - eu.x)));
     base = mix(base, base * 0.82, frame * step(fsz.x, 3.0) * step(fsz.y, 3.0));
     rough = 0.78;
   } else if (pattern < 7.5) {
     // metal railing: brushed + rivets
     base *= 0.92 + 0.08 * vnoise(vec2(fu.x * 40.0, fu.y * 1.5));
-    vec2 rp = vec2(fract(fu.x / 0.8) - 0.5, fu.y - fsz.y + 0.12) * vec2(0.8, 1.0);
+    vec2 rp = vec2(fract(fu.x / 0.8) - 0.5, eu.y - fsz.y + 0.12) * vec2(0.8, 1.0);
     base *= 1.0 - 0.3 * (1.0 - smoothstep(0.02, 0.03, length(rp)));
     rough = 0.45;
   } else if (pattern < 8.5) {
@@ -562,7 +565,7 @@ float gWake = 0.0;`)
     base *= 0.95 + 0.06 * h21(cell + 7.7);
     float j = max(gridLine(fu.x, 0.6, 0.01), gridLine(fu.y, 0.6, 0.01));
     base *= 1.0 - 0.15 * j;
-    float e = min(min(fu.x, fsz.x - fu.x), min(fu.y, fsz.y - fu.y));
+    float e = min(min(eu.x, fsz.x - eu.x), min(eu.y, fsz.y - eu.y));
     float band = 1.0 - smoothstep(0.34, 0.36, e);
     float chev = step(0.5, fract((fu.x + fu.y) * 1.6));
     if (vWNorm.y > 0.5) base = mix(base, mix(vec3(0.95, 0.76, 0.1), vec3(0.12), chev), band * step(0.05, e));
@@ -616,7 +619,7 @@ float gWake = 0.0;`)
     rough = 0.7;
   } else {
     // planter: stone rim with grass bed on top
-    float e = min(min(fu.x, fsz.x - fu.x), min(fu.y, fsz.y - fu.y));
+    float e = min(min(eu.x, fsz.x - eu.x), min(eu.y, fsz.y - eu.y));
     float bed = smoothstep(0.24, 0.27, e) * step(0.5, vWNorm.y);
     vec3 grass = vec3(0.32, 0.55, 0.22) * (0.8 + 0.35 * fbm(fu * 6.0));
     base = mix(base * (0.95 + 0.05 * fine), grass, bed);
