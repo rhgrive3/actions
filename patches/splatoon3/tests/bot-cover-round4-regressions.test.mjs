@@ -5576,6 +5576,14 @@ test('R51-B1: botCoverUpdatePerception target switch and botCoverTailFireGuard e
   botCoverTailFireGuard(brainAimAway, G, actor, { fire: false, squid: false }, 10, 1 / 60);
   assert.equal(brainAimAway._splatlingWallClipT, 0);
   assert.equal(brainAimAway._chargeHoldWallT, 0);
+
+  // Target switch in botCoverUpdatePerception clears both timers
+  const enemyA = makeActor({ slot: 4, team: 1, pos: { x: 0, y: 0, z: 8 }, weapon: { id: 'shooter', family: 'shooter', range: 12 } });
+  const enemyB = makeActor({ slot: 5, team: 1, pos: { x: 2, y: 0, z: 8 }, weapon: { id: 'shooter', family: 'shooter', range: 12 } });
+  const brainSwitch = { target: enemyB, _coverTargetRef: enemyA, _splatlingWallClipT: 0.22, _chargeHoldWallT: 0.40, seeTimer: 2, hasLastSeen: true, lastSeenPos: makeMove(2, 0, 8) };
+  botCoverUpdatePerception(brainSwitch, G, actor, 1 / 60);
+  assert.equal(brainSwitch._splatlingWallClipT, 0, 'target switch must reset _splatlingWallClipT');
+  assert.equal(brainSwitch._chargeHoldWallT, 0, 'target switch must reset _chargeHoldWallT');
 });
 
 test('R51-B2: updatePerceptionSnapshot with non-finite actor.pos does not call physics.segment or falsely set muzzleClear=true', () => {
@@ -5583,7 +5591,7 @@ test('R51-B2: updatePerceptionSnapshot with non-finite actor.pos does not call p
   const actor = makeActor({ slot: 0, team: 0, pos: { x: NaN, y: 0, z: 0 }, yaw: Infinity, weapon: { id: 'shooter', family: 'shooter', range: 12 } });
   const enemy = makeActor({ slot: 4, team: 1, pos: { x: 0, y: 0, z: 8 }, weapon: { id: 'shooter', family: 'shooter', range: 12 } });
   const G = { PLAYER: { hp: 100, inkMax: 100, fallDeathY: -5 }, level: { groundHeight: () => 0, blocks: [], queryBlocks: () => [] }, physics: { segment: () => { segCalled = true; return null; }, los: () => false } };
-  const brain = { target: enemy, hasLastSeen: true, lastSeenPos: makeMove(0, 0, 8), seeTimer: 0.5, lostTimer: 0.1 };
+  const brain = { target: enemy, hasLastSeen: true, lastSeenPos: makeMove(0, 0, 8), seeTimer: 2.0, lostTimer: 0.0 };
   const snap = botCoverUpdatePerception(brain, G, actor, 1 / 60);
   assert.equal(segCalled, false);
   assert.equal(snap.muzzleClear, false);
@@ -5602,4 +5610,38 @@ test('R51-B3: botCoverTailFireGuard guards non-finite actor.pos and Infinity aim
   const brainInf = { mode: 'fight', aimYaw: Infinity, aimPitch: Infinity, _perception: { hasTarget: true, visible: false, pos: makeMove(0, 0, 8) } };
   botCoverTailFireGuard(brainInf, G, awayActor, it2, 8, 1 / 60);
   assert.equal(it2.fire, true, 'Infinity brain.aimYaw must fall back to finite actor.aimYaw (Math.PI) and exit 40-deg cone');
+});
+
+test('R52-C1: Splatling release-tick in SHOOT does not transition to HIDE, and active wr.streaming in HIDE exits immediately without cancelling stream', () => {
+  const weapon = { id: 's3-spinner-downpour', family: 'splatling', range: 24 };
+  const profile = deriveCombatBallistics(weapon);
+  const G = {
+    PLAYER: { hp: 100, inkMax: 100, fallDeathY: -5 },
+    level: { groundHeight: () => 0, blocks: [{ x: 0, y: 0, z: 3, w: 3, h: 3, d: 1 }], queryBlocks: () => [] },
+    physics: { los: () => true, bodyFits: () => true },
+  };
+  const snap = { hasTarget: true, visible: true, hidden: false, pos: makeMove(0, 0, 12), lastSeenPos: makeMove(0, 0, 12), lastSeenAge: 0, muzzleClear: true, occluderBlock: -1, aimRayClipsWall: false };
+
+  // 1) Release-tick (charging=true, it.fire=false) in SHOOT with stateT >= burstWindow must NOT duck into HIDE
+  const actorRel = makeActor({ slot: 0, team: 0, groundTeam: 1, hp: 100, ink: 20, pos: { x: 0, y: 0, z: 0 }, weapon, weaponRunner: { charging: true, streaming: false, charge: 0.9 } });
+  const brainShoot = { mode: 'fight', _coverState: { state: 'SHOOT', stateT: 1.0, burstWindow: 0.95, hasHide: true, hideX: -1, hideZ: 0, occluderBlock: 0 } };
+  evaluateCoverPeek(brainShoot, G, actorRel, 1 / 60, makeMove(0, 0, 0), { fire: false, squid: false }, snap, profile, false);
+  assert.equal(brainShoot._coverState.state, 'SHOOT', 'Splatling charge-release tick must stay in SHOOT rather than ducking to HIDE');
+
+  // 2) Active wr.streaming already in HIDE exits cleanly to OPEN without setting it.fire=true or it.squid=true
+  const actorStream = makeActor({ slot: 0, team: 0, groundTeam: 1, hp: 100, ink: 20, pos: { x: 0, y: 0, z: 0 }, weapon, weaponRunner: { charging: false, streaming: true, charge: 0 } });
+  const brainHide = { mode: 'fight', _coverState: { state: 'HIDE', stateT: 0.02, hasHide: true, hideX: -1, hideZ: 0, occluderBlock: 0 } };
+  const itStream = { fire: false, squid: false };
+  evaluateCoverPeek(brainHide, G, actorStream, 1 / 60, makeMove(0, 0, 0), itStream, snap, profile, false);
+  assert.equal(brainHide._coverState.state, 'OPEN', 'active streaming Splatling in HIDE must exit to OPEN');
+  assert.equal(itStream.fire, false, 'must not force mid-stream recharge abort');
+  assert.equal(itStream.squid, false, 'must not squid-cancel active stream');
+});
+
+test('R52-D1: botCoverTailFireGuard resets stale _chargeHoldWallT on non-charging Stringer early return', () => {
+  const actor = makeActor({ slot: 0, team: 0, pos: { x: 0, y: 0, z: 0 }, weapon: { id: 's3-stringer-normal', family: 'stringer', range: 16 }, weaponRunner: { charging: false, streaming: false, charge: 0 } });
+  const G = { PLAYER: { hp: 100, inkMax: 100, fallDeathY: -5 }, level: { groundHeight: () => 0, blocks: [], queryBlocks: () => [] }, physics: { segment: (_a, _b, out) => { out.hit = false; return out; } } };
+  const brain = { mode: 'ranked', _chargeHoldWallT: 0.40, _perception: { hasTarget: true, visible: true, pos: makeMove(0, 0, 10) } };
+  botCoverTailFireGuard(brain, G, actor, { fire: true, squid: false }, 10, 1 / 60);
+  assert.equal(brain._chargeHoldWallT, 0, 'non-charging Stringer early return must clear stale _chargeHoldWallT');
 });

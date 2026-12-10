@@ -559,7 +559,11 @@ export function botCoverTailFireGuard(brain, G, actor, it, aimDist, dt = 1 / 60)
   if (!profile) return;
   const isDirectNonLob = !profile.isLobCapable && profile.ballisticKind !== 'lob' && profile.ballisticKind !== 'airburst';
   const isStringerCharge = Boolean(profile.family === 'stringer' && wr?.charging);
-  if (!isDirectNonLob && !isStringerCharge) return;
+  if (!isDirectNonLob && !isStringerCharge) {
+    brain._chargeHoldWallT = 0;
+    brain._splatlingWallClipT = 0;
+    return;
+  }
 
   // Never interfere with foot-paint, Rainmaker carrier charge, refill puddle painting, or pure turf paint
   if (brain._footPaint || brain._rankedCarrier || brain.mode === 'refill' || brain.mode === 'paint') {

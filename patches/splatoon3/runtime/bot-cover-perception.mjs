@@ -359,7 +359,7 @@ export function updatePerceptionSnapshot(brain, G, actor, dt, weapon) {
   // ---- Amortized 1-ray muzzle-to-target segment & aim-ray wall-clip check ----
   const physics = G?.physics;
   if (!actor || actor.alive === false || !snap.pos || !isFiniteVec(actor.pos) || !physics || typeof physics.segment !== 'function') {
-    snap.muzzleClear = visible;
+    snap.muzzleClear = isFiniteVec(actor?.pos) ? visible : false;
     snap.occluderBlock = -1;
     snap.occluderDist = Infinity;
     snap.occluderNormal.set(0, 0, 0);

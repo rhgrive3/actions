@@ -530,7 +530,8 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
     ? _wParam.EnableRecharge
     : (_wId === 's3-spinner-downpour' || _wId === 's3-spinner-serein' || _wSrc === 'WeaponSpinnerDownpour' || _wSrc === 'WeaponSpinnerSerein');
   const isSplatlingRecharge = Boolean(profile?.family === 'splatling' && wr?.streaming && it?.fire && _canSplatlingRecharge);
-  const enteringChargeKeep = Boolean(isCharge && charging && it?.fire && it?.squid && actor.groundTeam === 1);
+  const _canKeepAnytime = Boolean(actor.weapon?.catalogRecord?.parameters?.WeaponKeepChargeParam?.EnableKeepChargeAnytime || _wId === 's3-spinner-serein' || _wSrc === 'WeaponSpinnerSerein');
+  const enteringChargeKeep = Boolean(isCharge && (charging || (isSplatlingRecharge && _canKeepAnytime)) && it?.fire && it?.squid && actor.groundTeam === 1);
   const chargeProtected = (isCharge && charging) || hasStoredCharge || isSplatlingRecharge || isSplatanaCharging || isMagPressed;
   const justReleasedCharge = isCharge && !isMagLoaded && !hasStoredCharge && st.prevCharging && !charging;
   st.prevCharging = charging;
@@ -698,6 +699,9 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
       }
     }
   } else if (st.state === 'HIDE') {
+    if (isStreaming) {
+      resetToOpen(st);
+    } else {
     // If damaged while hiding behind this edge, flip to opposite edge immediately!
     if (lastDmg < 0.25 && st.stateT >= 0.05 && st.damagedEdgeT <= 0) {
       st.damagedEdgeSide = st.edgeSide;
@@ -749,6 +753,7 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
         }
       }
     }
+    }
   } else if (st.state === 'PEEK_OUT') {
     if (muzzleClear && !aimClips) {
       st.state = 'SHOOT';
@@ -794,7 +799,8 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
       resetToOpen(st);
     } else {
     const effectiveBurst = (hpFrac >= 0.78 && lastDmg >= 0.6 && !isCharge) ? Math.max(st.burstWindow, 0.95) : st.burstWindow;
-    const needDuck = !isStreaming && (
+    const releasingSplatlingStream = Boolean(profile?.family === 'splatling' && charging && !it?.fire);
+    const needDuck = !isStreaming && !releasingSplatlingStream && (
       st.stateT >= effectiveBurst ||
       justReleasedCharge ||
       inkFrac < 0.22 ||
