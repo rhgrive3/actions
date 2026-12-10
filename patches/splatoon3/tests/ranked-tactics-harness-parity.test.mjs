@@ -165,3 +165,16 @@ test('ext10 4869992805: comparePairedBootstrap requires both side swaps per bloc
   const cmp = comparePairedBootstrap(baseFull, [mk('b0', 0), mk('b0', 1), mk('b1', 0), mk('b1', 1)], { iterations: 10 });
   assert.equal(cmp.overall.pairedBlocks, 2);
 });
+
+test('ext10 4869992813: ranked-tactics receipts record the effective worker count', async () => {
+  const harnessSrc = fs.readFileSync(HARNESS, 'utf8');
+  assert.ok(harnessSrc.includes('workers: effectiveWorkerCount(opts.workers, tasks.length)'), 'meta.workers must record the effective task-capped count');
+  assert.ok(harnessSrc.includes('requestedWorkers: opts.workers'), 'requested worker count must be recorded separately');
+  assert.ok(/const workerCount = effectiveWorkerCount\(numWorkers, tasks\.length\)/.test(harnessSrc), 'pool cap must come from the same helper');
+
+  const { effectiveWorkerCount } = await import('../../../scripts/benchmarks/ranked-tactics-harness.mjs');
+  assert.equal(effectiveWorkerCount(4, 2), 2, 'two-match merged run with --workers 4 effectively uses 2');
+  assert.equal(effectiveWorkerCount(4, 9), 4);
+  assert.equal(effectiveWorkerCount(1, 3), 1);
+  assert.equal(effectiveWorkerCount(4, 0), 0);
+});

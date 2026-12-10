@@ -29,6 +29,14 @@ export const ALL_STAGES = ['halyard', 'cargo', 'scorch', 'tidewater', 'kelpline'
 // INKWAVE_UPSTREAM_SOURCE. An inherited override would redirect imports
 // away from the --repo checkout while the receipt records --repo's Git
 // identity. Strip fixture overrides (mirror bot-validation-harness).
+// The pool caps workers by task count, so the effective worker count of a
+// run can be below the requested --workers value (e.g. a merge of two
+// two-match runs requested 4 but ran 2 per run). Receipts must record the
+// effective count: --compare treats meta.workers as the timing condition.
+export function effectiveWorkerCount(requestedWorkers, taskCount) {
+  return Math.min(requestedWorkers, taskCount);
+}
+
 export function sanitizedWorkerEnv() {
   const env = { ...process.env };
   delete env.INKWAVE_BUILT_SITE;
@@ -848,7 +856,7 @@ function takeNextStageAwareTask(pending, preferredStageId) {
 async function runWorkerPool(repo, tasks, numWorkers, trace) {
   const pending = [...tasks];
   const results = [];
-  const workerCount = Math.min(numWorkers, tasks.length);
+  const workerCount = effectiveWorkerCount(numWorkers, tasks.length);
 
   await Promise.all(
     Array.from({ length: workerCount }, () => new Promise((resolve, reject) => {
@@ -1135,7 +1143,8 @@ if (!isMainThread) {
       compMode: opts.compMode,
       difficulty: opts.difficulty,
       durationSec: opts.durationSec,
-      workers: opts.workers,
+      workers: effectiveWorkerCount(opts.workers, tasks.length),
+      requestedWorkers: opts.workers,
       trace: opts.trace,
       totalWallSec,
       timestampUtc: new Date().toISOString(),
