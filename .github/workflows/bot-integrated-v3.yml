@@ -1,0 +1,39 @@
+name: Bot integration compatibility (disposable checkout only)
+on:
+  push:
+    branches: [verify/bot-integrated-v3]
+permissions:
+  contents: read
+jobs:
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 66b9ebb31a3949ad62bb5b0f6e348a0bacfc448a
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Apply experimental diffs in runner only
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 66b9ebb31a3949ad62bb5b0f6e348a0bacfc448a
+          git fetch --no-tags origin ff8fadfb38a94ee979b57a02c9887f57a4937550 234118932f281a58e93e5a811ac5a14c452cb9fc
+          git diff --binary 7a502bf9a17aa3f3db3566200d01812b4e440ed3 ff8fadfb38a94ee979b57a02c9887f57a4937550 | git apply --3way --index
+          git diff --binary 7a502bf9a17aa3f3db3566200d01812b4e440ed3 234118932f281a58e93e5a811ac5a14c452cb9fc | git apply --3way --index
+          git diff --cached --check
+          git config user.name "bot-integration-verification"
+          git config user.email "bot-integration-verification@users.noreply.github.com"
+          git commit -m "Disposable integrated verification"
+          git status --porcelain
+          git rev-parse HEAD
+      - name: Test composed runtime and review corrections
+        env:
+          BOT_AUDIT_BASE_SHA: cfd3aebd5eb436e4b8dc03fd277c0c9ca16877ae
+        run: |
+          node --experimental-vm-modules --test scripts/tests/bot-validation-stats-ablation.test.mjs scripts/tests/bot-validation-harness.test.mjs scripts/tests/bot-validation-audit.test.mjs patches/splatoon3/tests/ranked-bots.test.mjs patches/splatoon3/tests/ranked-cover-defense.test.mjs patches/splatoon3/tests/bot-ai-wide-roller-recovery.test.mjs patches/splatoon3/tests/bot-ai-roller.test.mjs patches/splatoon3/tests/bot-ai-anti-cheat.test.mjs
+      - name: Test broad weapon and ranked runtime
+        run: |
+          node --experimental-vm-modules --test patches/splatoon3/tests/bot-ai-*.test.mjs patches/splatoon3/tests/bot-turf-paint.test.mjs patches/splatoon3/tests/ranked-*.test.mjs
