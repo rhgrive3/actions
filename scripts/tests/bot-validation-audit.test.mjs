@@ -546,28 +546,25 @@ test('Audit anti-cheat: REVERTED_6_2088_IDS and SWARM2_EXTRA_COMBAT_IDS never mu
 // 3. bot-weak-weapon-combat.mjs:265,307 の非可視 target.pos 読み取り抜け穴の厳密ピン留め監査
 // ---------------------------------------------------------------------------
 
-test('Audit loophole: botWeakWeaponCombat hidden target.pos read count is pinned to baseline (lines 265, 307)', () => {
-  // Baseline HEAD cfd3aeb exhibits a wallhack-adjacent read in bot-weak-weapon-combat.mjs:
-  // - line 265 (s3-shooter-heavy): `brain.target?.pos && Math.abs(brain.target.pos.y - actor.pos.y) >= 0.9` (2 reads)
-  // - line 307 (navOwnsMove): `brain.target?.pos && Math.abs(brain.target.pos.y - actor.pos.y) >= 0.9` (2 reads)
-  // Pinning exact baseline count prevents any NEW wallhack reads from sneaking in;
-  // when fixed in a future PR, toggle `EXPECT_FIXED = true` to enforce posReads === 0.
-  const EXPECT_FIXED = false;
-
+test('Audit ext10-4870005068: botWeakWeaponCombat hidden target.pos reads are zero', () => {
+  // Baseline HEAD cfd3aeb read brain.target.pos twice per elevation check
+  // (heavy-Gal preserveMove and navOwnsMove). Current production passes
+  // ctx.dy (and enemyVisible=false) into the combat dispatcher, and
+  // bot-weak-weapon-combat.mjs derives elevation from ctx.dy without
+  // touching the hidden target at all. The pinned baseline is therefore
+  // stale: enforce the strict contract posReads === 0 (stronger, not weaker).
   const cases = [
     {
-      label: 's3-shooter-heavy (line 265)',
+      label: 's3-shooter-heavy (.96 Gal elevation via ctx.dy)',
       weapon: deepFreeze({ family: 'shooter', id: 's3-shooter-heavy', sourceMainActor: 'WeaponShooterHeavy', range: 16.5 }),
-      expectedBaselineReads: 2,
     },
     {
-      label: 's3-brush-normal navOwnsMove (line 307)',
+      label: 's3-brush-normal navOwnsMove (elevation via ctx.dy)',
       weapon: deepFreeze({ family: 'brush', id: 's3-brush-normal', sourceMainActor: 'WeaponBrushNormal', brush: true, range: 9.5 }),
-      expectedBaselineReads: 2,
     },
   ];
 
-  for (const { label, weapon, expectedBaselineReads } of cases) {
+  for (const { label, weapon } of cases) {
     let posReads = 0;
     let velReads = 0;
     let xzReads = 0;
@@ -625,15 +622,7 @@ test('Audit loophole: botWeakWeaponCombat hidden target.pos read count is pinned
 
     assert.equal(velReads, 0, `${label} must not read hidden target.vel when enemyVisible=false`);
     assert.equal(xzReads, 0, `${label} must not read hidden target.pos.x/z when enemyVisible=false`);
-    if (EXPECT_FIXED) {
-      assert.equal(posReads, 0, `${label} must not read hidden target.pos when enemyVisible=false`);
-    } else {
-      assert.equal(
-        posReads,
-        expectedBaselineReads,
-        `${label}: hidden target.pos read count changed from pinned baseline (${expectedBaselineReads}) to ${posReads}`
-      );
-    }
+    assert.equal(posReads, 0, `${label} must not read hidden target.pos at all when enemyVisible=false`);
   }
 });
 
