@@ -99,135 +99,121 @@ function keepDistance(c,near,far) {
 // sighting, then follow the brain's own navigation instead of idling.
 const _navPt = {x:0,y:0,z:0,set(x,y,z){this.x=x;this.y=y;this.z=z;return this;}};
 const _fallbackPt = {x:0,y:0,z:0,set(x,y,z){this.x=x;this.y=y;this.z=z;return this;}};
+// --- Ink Vac fallback movement: one small state machine (ext5) ---
+// All Ink Vac roam entries (sighting chase, followNav, fallback) funnel
+// through this machine so boundary cases cannot diverge per entry point.
+// Phases are fields on the per-activation memory (cleared together by
+// resetActivationMemory on activation/death and by the resets below):
+//   RETREAT  _nvRetreatT>0: sustained 0.4s probe-verified reverse movement.
+//   PRESS    fallback forward (dry 1.5m point that safePath rejected, e.g.
+//            a floor seam) while watching displacement from _nvAx/_nvAz;
+//            >=0.5s without >=0.25m progress escalates.
+//   FOLLOW   ordinary navigation (followNav / sighting chase in roam()).
+// Escalation: verified reverse -> RETREAT; unverifiable -> stand still and
+// (dry ground only) drop the brain path once so stuck recovery replans.
+// A wet forward point never presses: verified retreat or stand still.
+// Resets: activation/death, sidestep success, RETREAT expiry/unsafe,
+// recovery from a self-dropped path. Routine replans (new path identity
+// while _nvPathDropped is false) preserve _nvPressT (CR 4862417152: tower
+// ride replans every 0.45s must not erase the 0.5s no-progress window) but
+// abandon an active latch (r6fix Low-1); only a recovery replan (right
+// after our own drop) also resets the press watch (ext3).
+function nvReverseSafe(c,origSafePath,ux,uz,py){
+  _fallbackPt.set(c.actor.pos.x-ux*1.5,py,c.actor.pos.z-uz*1.5);
+  return typeof origSafePath==='function'&&origSafePath(_fallbackPt,1.5)&&!nearWater(c,_fallbackPt);
+}
+function nvClearWatch(m,c){
+  if(!m)return;
+  m._nvPressT=0;m._nvRetreatT=0;m._nvPathDropped=false;
+  if(c?.actor?.pos){m._nvAx=c.actor.pos.x;m._nvAz=c.actor.pos.z;}
+}
+function nvNewPath(m,c){
+  if(!m||!c.brain||c.brain.path===m._nvPathRef)return;
+  const newPath=m._nvPathRef!==undefined&&c.brain.path!=null;
+  const recovery=newPath&&m._nvPathDropped===true;
+  m._nvPathRef=c.brain.path;
+  if(!newPath)return;
+  m._nvPathDropped=false; // re-arm the once-per-path drop
+  const wasRetreating=(m._nvRetreatT||0)>0;
+  m._nvRetreatT=0;        // a fresh route abandons the old latch (r6fix Low-1)
+  // Recovery from our own drop, or abandoning a latch: fresh press watch.
+  // A routine replan mid-press preserves _nvPressT (CR 4862417152).
+  if(recovery||wasRetreating){m._nvPressT=0;m._nvAx=undefined;m._nvAz=undefined;}
+}
 function navFallbackMove(c,scale) {
   if(c.special!=='inkVac')return false;
   if(!navDirection(c,_navPt))return false;
   const dx=_navPt.x-c.actor.pos.x,dz=_navPt.z-c.actor.pos.z,d=Math.hypot(dx,dz);
   if(!(d>1e-6))return false;
-  const s=Math.max(0,Math.min(1,scale));
-  // p4fix F-2 (review p4-pre-m8): prefer a probe-safe sidestep (strafe probes
-  // both flanks of the navigation direction) over walking the unprobed
-  // forward fallback into the direction followNav just rejected.
-  // p4-R1 M-1 (review m5): when every probed direction is unsafe, the old
-  // unconditional forward fallback walked into the rejected direction and
-  // became a drowning/falling path. Terminal behaviour below: a dry forward
-  // point keeps the navigation move (what prevents the inkVac freeze: the
-  // shared tail only runs stuck recovery while wantMove is true); a wet
-  // forward point is never entered -- a probe-verified dry retreat is used
-  // instead, and only a fully trapped bot stands still.
-  // p4fix R-L1 (review m4-on-m8-p4fix): ctx.safePath checks drops/LOS but
-  // not water, so require the sidestep's probe points to be dry as well.
-  // ext G4: the stricter probe is passed explicitly with its own strafe
-  // cache slot; swapping c.safePath let cached verdicts leak across
-  // policies in both directions (wet flank accepted / dry flank poisoned).
-  // If the brain has no _nearWater the previous probe behaviour is kept.
-  const origSafePath=c.safePath;
+  const s=Math.max(0,Math.min(1,scale)),m=c.memory,origSafePath=c.safePath;
+  const ux=dx/d,uz=dz/d,py=c.actor.pos.y,dt=Number.isFinite(c.dt)?c.dt:1/60;
+  // Probe-safe sidestep first (p4fix F-2/R-L1, ext G4 cache separation):
+  // prefer a dry flank over walking the direction followNav rejected.
   const dryProbe=(typeof origSafePath==='function'&&c.brain?._nearWater)
     ?{safePath:(pt,maxDistance)=>origSafePath(pt,maxDistance)&&!nearWater(c,pt),key:'dry'}
     :null;
-  const sidestepped=dryProbe?strafe(c,_navPt,s,dryProbe):strafe(c,_navPt,s);
-  if(sidestepped&&c.memory&&c.actor?.pos){c.memory._nvAx=c.actor.pos.x;c.memory._nvAz=c.actor.pos.z;c.memory._nvPressT=0;c.memory._nvRetreatT=0;c.memory._nvPathDropped=false;}
-  if(!sidestepped){
-    const ux=dx/d,uz=dz/d,py=c.actor.pos.y;
+  if(dryProbe?strafe(c,_navPt,s,dryProbe):strafe(c,_navPt,s)){nvClearWatch(m,c);}
+  else{
+    nvNewPath(m,c);
     _fallbackPt.set(c.actor.pos.x+ux*1.5,py,c.actor.pos.z+uz*1.5);
-    if(!nearWater(c,_fallbackPt)){
-      // Forward ground is dry even though safePath rejected it (floor seam,
-      // wall): keep the navigation move so the shared tail keeps
-      // wantMove=true and stuck recovery stays armed (no freeze).
-      // ext G3: a real wall lands here too and would be pressed for the
-      // whole special with no route change. Watch actual displacement
-      // while pressing: confirmed no-progress (>=0.5s, <0.25m) escalates
-      // to a probe-verified retreat, reopening route choice; only when
-      // the retreat is unverifiable too does the bot stand still.
-      const m=c.memory;
-      // ext3 (HeyDeer 4860854284): the brain's replans assign a brand-new
-      // path array (_pathTo) and reset its own noProg, but this watch is
-      // keyed to the actor, not the path: an unmoved actor's new path
-      // inherited _nvPressT>=0.5 (immediate stop) and the latched
-      // _nvPathDropped suppressed dropping the NEW path, so the bot stood
-      // still forever. Track the path identity: a different non-null path
-      // resets the press watch and the drop latch (still one drop per path).
-      if(m&&c.brain&&c.brain.path!==m._nvPathRef){
-        const newPath=m._nvPathRef!==undefined&&c.brain.path!=null;
-        m._nvPathRef=c.brain.path;
-        if(newPath){m._nvPressT=0;m._nvPathDropped=false;m._nvRetreatT=0;} // r6fix Low-1: a fresh path must not inherit the old path's retreat latch
+    const forwardWet=nearWater(c,_fallbackPt);
+    // RETREAT ticks down every tick, independent of the wet/dry split
+    // (Devin 4866365875: a water-adjacent 1.5m forward point used to freeze
+    // the latch forever). Unsafe reverse abandons the latch and falls
+    // through to re-evaluate this same tick instead of stopping latched.
+    if(m&&(m._nvRetreatT||0)>0){
+      m._nvRetreatT-=dt;
+      if(nvReverseSafe(c,origSafePath,ux,uz,py)){
+        c.move?.set(-ux*s,0,-uz*s);
+        if(m._nvRetreatT<=0)nvClearWatch(m,c);
+        if(!c.enemy&&!c.aimChanged&&typeof c.aimAt==='function')c.aimAt(_navPt,{height:.7});
+        return true;
       }
-      // ext2 (Devin 4858636890): hold the escalated retreat for a sustained
-      // window. Resetting the watch on the retreat tick resumed wall-press
-      // next tick (1 tick back / 0.5s press forever, no route change).
-      let retreatHeld=false;
-      if(m&&c.actor?.pos&&(m._nvRetreatT||0)>0){
-        retreatHeld=true;
-        m._nvRetreatT-=(Number.isFinite(c.dt)?c.dt:1/60);
-        _fallbackPt.set(c.actor.pos.x-ux*1.5,py,c.actor.pos.z-uz*1.5);
-        const backSafe=typeof origSafePath==='function'&&origSafePath(_fallbackPt,1.5)&&!nearWater(c,_fallbackPt);
-        if(backSafe){
-          c.move?.set(-ux*s,0,-uz*s);
-          if(m._nvRetreatT<=0){m._nvRetreatT=0;m._nvAx=c.actor.pos.x;m._nvAz=c.actor.pos.z;m._nvPressT=0;}
-        }else{
-          m._nvRetreatT=0;m._nvAx=c.actor.pos.x;m._nvAz=c.actor.pos.z;m._nvPressT=0;stop(c);
-        }
-      }
-      let escalate=false;
-      if(!retreatHeld&&m&&c.actor?.pos){
-        const px=c.actor.pos.x,pz=c.actor.pos.z;
-        if(m._nvAx===undefined){m._nvAx=px;m._nvAz=pz;m._nvPressT=0;}
-        const adx=px-m._nvAx,adz=pz-m._nvAz;
-        if(adx*adx+adz*adz>0.0625){m._nvAx=px;m._nvAz=pz;m._nvPressT=0;}
-        else{
-          m._nvPressT=(m._nvPressT||0)+(Number.isFinite(c.dt)?c.dt:1/60);
-          escalate=m._nvPressT>=0.5;
-        }
-      }
-      if(!retreatHeld){
-        if(!escalate){
-          if(m)m._nvPathDropped=false;
-          c.move?.set(ux*s,0,uz*s);
-        }else{
-          _fallbackPt.set(c.actor.pos.x-ux*1.5,py,c.actor.pos.z-uz*1.5);
-          const backSafe=typeof origSafePath==='function'&&origSafePath(_fallbackPt,1.5)&&!nearWater(c,_fallbackPt);
-          // Arm the sustained-retreat latch; the watch anchor resets only
-          // when the latch expires (above), not on this tick.
-          if(backSafe){c.move?.set(-ux*s,0,-uz*s);if(m){m._nvRetreatT=0.4;m._nvPathDropped=false;}}
-          else{
-            stop(c);
-            // ext2 (Devin 4858637182): a dry-wall trapped stop zeroes the move
-            // every tick, so the shared tail's trying=false resets noProg and
-            // the normal stuck recovery (skip waypoint / replan at noProg>2.4)
-            // never fires. Hand over to it by invalidating the current path
-            // exactly as the noProg>2.4 branch does (path/goalTimer/repath),
-            // once per trapped episode. Wet stops keep standing still.
-            if(m&&c.brain&&!m._nvPathDropped){
-              m._nvPathDropped=true;
-              c.brain.path=null;c.brain.goalTimer=0;c.brain.repath=0;
-            }
-          }
-        }
-      }
+      m._nvRetreatT=0;m._nvAx=c.actor.pos.x;m._nvAz=c.actor.pos.z;m._nvPressT=0;
+    }
+    if(forwardWet){
+      if(m)m._nvPressT=0;
+      if(nvReverseSafe(c,origSafePath,ux,uz,py))c.move?.set(-ux*s,0,-uz*s);else stop(c);
     }else{
-      if(c.memory)c.memory._nvPressT=0;
-      // Forward was rejected and is wet: do not advance into it. Retreat
-      // only along a direction that passes the same safePath+water probe;
-      // fully surrounded by water is the one case that stands still.
-      _fallbackPt.set(c.actor.pos.x-ux*1.5,py,c.actor.pos.z-uz*1.5);
-      const backSafe=typeof origSafePath==='function'&&origSafePath(_fallbackPt,1.5)&&!nearWater(c,_fallbackPt);
-      if(backSafe)c.move?.set(-ux*s,0,-uz*s);else stop(c);
+      // PRESS: dry forward point keeps the navigation move (the shared
+      // tail only runs stuck recovery while wantMove is true); watch
+      // actual displacement and escalate on confirmed no-progress.
+      let escalate=false;
+      if(m&&c.actor?.pos){
+        if(m._nvAx===undefined){m._nvAx=c.actor.pos.x;m._nvAz=c.actor.pos.z;m._nvPressT=0;}
+        const adx=c.actor.pos.x-m._nvAx,adz=c.actor.pos.z-m._nvAz;
+        if(adx*adx+adz*adz>0.0625){m._nvAx=c.actor.pos.x;m._nvAz=c.actor.pos.z;m._nvPressT=0;}
+        else{m._nvPressT=(m._nvPressT||0)+dt;escalate=m._nvPressT>=0.5;}
+      }
+      if(!escalate){
+        if(m)m._nvPathDropped=false;
+        c.move?.set(ux*s,0,uz*s);
+      }else if(nvReverseSafe(c,origSafePath,ux,uz,py)){
+        c.move?.set(-ux*s,0,-uz*s);
+        if(m){m._nvRetreatT=0.4;m._nvPathDropped=false;}
+      }else{
+        stop(c);
+        // Dry trapped stop: hand over to stuck recovery by invalidating
+        // the path exactly like its noProg branch, once per episode
+        // (ext2 Devin 4858637182). Wet stops keep standing still.
+        if(m&&c.brain&&!m._nvPathDropped){
+          m._nvPathDropped=true;
+          c.brain.path=null;c.brain.goalTimer=0;c.brain.repath=0;
+        }
+      }
     }
   }
-  // Match followNav's look steering so the bot faces its travel direction.
   if(!c.enemy&&!c.aimChanged&&typeof c.aimAt==='function')c.aimAt(_navPt,{height:.7});
   return true;
 }
 function roam(c,scale=1) {
+  // RETREAT outranks every roam entry, sighting chase included (ext4
+  // followNav case; ext5 HeyDeer 4866361820 sighting case): a short probe
+  // passing mid-retreat must not resume forward movement. Visible-enemy
+  // combat positioning (keepDistance) is outside roam and unchanged.
+  if((c.memory?._nvRetreatT||0)>0&&navFallbackMove(c,scale))return true;
   const p=recentSighting(c,2.5);
   if(p&&Math.hypot(p.x-c.actor.pos.x,p.z-c.actor.pos.z)>2&&Math.abs(p.y-c.actor.pos.y)<=3&&c.moveToward?.(p,scale)){aim(c,p,.7);return true;}
-  // ext4 (CodeRabbit 4861472372): an active ext2 retreat latch outranks
-  // ordinary navigation. Retreating can make followNav's short (+0.75m)
-  // probe pass again; without this check followNav would command forward
-  // movement and resume wall-press long before the 0.4s latch expires.
-  // navFallbackMove decrements the latch and re-probes the reverse point
-  // every tick; non-inkVac specials fall through (it returns false).
-  if((c.memory?._nvRetreatT||0)>0&&navFallbackMove(c,scale))return true;
   if(followNav(c,scale))return true;
   if(navFallbackMove(c,scale))return true;
   stop(c);return false;
@@ -692,7 +678,7 @@ export function driveRangedSpecial(c) {
       const keepInhale=(!!enemy&&c.distance<=30&&Math.abs(c.height)<=10)||(!!flicker&&flickerDist<=30&&flickerHeight<=10);
       it.fire=keepInhale;
       if(enemy)keepDistance(c,7,18);
-      else if(flicker){if(!c.moveToward?.(flicker,.65)&&!strafe(c,flicker,.55))roam(c,.7);}
+      else if(flicker){if((m._nvRetreatT||0)>0)roam(c,.7);else if(!c.moveToward?.(flicker,.65)&&!strafe(c,flicker,.55))roam(c,.7);}
       else roam(c,.8);
     }
     return true;
