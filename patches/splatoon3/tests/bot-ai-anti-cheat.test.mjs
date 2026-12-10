@@ -590,9 +590,20 @@ test('Anti-cheat: static source hygiene gate covers bot-special-* and ranked bot
       const isPerceptionBoundaryLine =
         path.basename(file) === 'nav-routes.mjs' &&
           (/targetDirectlySeen/.test(line) || /const tp = brain\.target\.pos/.test(line));
+      // Rainmaker-carrier guard in ranked/bots.mjs: the aim source is
+      // _trackedTarget() (live while seen, lastSeen ghost while hidden);
+      // the guard's brain.target?.alive read is the same HUD-public
+      // life/death fact as the missile gate above (owner spec HT-6/ext8)
+      // and brain.target?.team is that tracked actor's identity. Only
+      // this exact line is exempt, and only for the pos/alive pattern;
+      // no pos/vel/form read is permitted through it.
+      const isRainmakerCarrierAliveGuardLine =
+        path.basename(file) === 'bots.mjs' &&
+        /trackedEnemy && brain\.target\?\.alive && brain\.target\?\.team/.test(line);
       for (const rx of forbiddenPatterns) {
         if (isRecognitionLine && rx === RX.targetPosAlive) continue;
         if (isPerceptionBoundaryLine) continue;
+        if (isRainmakerCarrierAliveGuardLine && rx === RX.targetPosAlive) continue;
         if (isMissileAliveGateLine && rx === RX.bTgtTrueState) continue;
         assert.equal(
           rx.test(line),
