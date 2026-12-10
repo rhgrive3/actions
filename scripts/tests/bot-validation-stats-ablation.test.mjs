@@ -2082,3 +2082,67 @@ test('ext10 4869992776: cell gate evidence requires both flips with finite cells
   assert.equal(complete.cohort.deltaTeamOwnedCells.mean, 0);
   assert.equal(complete.cohort.deltaTeamOwnedCells.ciLow, 0);
 });
+
+function mkExt10Ranked({
+  deltaTurf = 0, deltaCells = 0, formalModes = ['zones', 'tower', 'rainmaker', 'clams'],
+  formalPairs = 16, diagnosticModes = [], metaExtra = {}, sha = 'base-sha-001', stripAlive = false,
+} = {}) {
+  const stages = ['tidewater', 'kelpline', 'halyard', 'cargo', 'scorch'];
+  const out = [];
+  let idx = 0;
+  for (const mode of formalModes) {
+    for (let p = 0; p < formalPairs; p++) {
+      out.push(...makeFlippedPair({
+        blockId: `x10_${mode}_${p}`, mode, stageId: stages[p % 5], seed: 40000 + idx,
+        durationSec: 90,
+        teamOwnedCells: [4000 + deltaCells, 4000 + deltaCells],
+        ranked: { winner: 0, counts: [40, 80], penalties: [0, 0] },
+        team0Bots: [
+          { weaponId: 'shooter', engineStatsTurf: 1000, splats: 2, deaths: 2, aliveTicks: 4800 },
+          { weaponId: 'charger', engineStatsTurf: 500 + deltaTurf, splats: 2, deaths: 2, aliveTicks: 4800 },
+        ],
+        team1Bots: [
+          { weaponId: 'shooter', engineStatsTurf: 1000, splats: 2, deaths: 2, aliveTicks: 4800 },
+          { weaponId: 's3-brush-normal', engineStatsTurf: 600 + deltaTurf, splats: 2, deaths: 2, aliveTicks: 4800 },
+        ],
+      }));
+      idx++;
+    }
+  }
+  for (const mode of diagnosticModes) {
+    for (let p = 0; p < 4; p++) {
+      out.push(makeMatch({
+        taskId: `x10_diag_${mode}_${p}_f0`, blockId: `x10_diag_${mode}_${p}`, mode,
+        stageId: stages[p % 5], seed: 41000 + p, durationSec: 90, flip: 0,
+        team0Bots: [{ weaponId: 'shooter', engineStatsTurf: 1000, splats: 2, deaths: 2, aliveTicks: 4800 }],
+        team1Bots: [{ weaponId: 's3-brush-normal', engineStatsTurf: 600, splats: 2, deaths: 2, aliveTicks: 4800 }],
+      }));
+    }
+  }
+  if (stripAlive) {
+    for (const m of out) for (const a of m.actors) delete a.aliveTicks;
+  }
+  return {
+    schema: 1,
+    meta: { cohort: 'ranked', scheduleVersion: 2, gitSha: sha, gitDirty: false, ...metaExtra },
+    matches: out,
+  };
+}
+
+test('ext10 4869992747: sweep floor counts compared modes with zero formal pairs', () => {
+  const holdoutMeta = { split: 'holdout', seedNamespace: 'holdout-20261210' };
+  const base = mkExt10Ranked({ formalModes: ['zones'], diagnosticModes: ['tower'], metaExtra: holdoutMeta });
+  const cand = mkExt10Ranked({ deltaTurf: 80, deltaCells: 200, formalModes: ['zones'], diagnosticModes: ['tower'], metaExtra: holdoutMeta, sha: 'cand-sha-002' });
+  const validAbba = makeValidAbbaPayload({
+    baseSha: 'base-sha-001', candSha: 'cand-sha-002', deltaCpuAuxPct: 0.5, deltaPct: 0.5,
+    cohort: 'ranked', modes: ['tower', 'zones'],
+  });
+  const validWin = makeValidRevisionWinRateReceipt({
+    baseSha: 'base-sha-001', candSha: 'cand-sha-002', modes: ['zones', 'tower'], pairsPerMode: 16,
+    seedNamespace: 'holdout-direct-test', candWinAt: (_m, _p, flip) => flip === 0,
+  });
+  const report = runCompare(base, cand, { abbaCpu: validAbba, revisionVsRevisionWinRate: validWin, iterations: 200 });
+  assert.equal(report.diagnosticVerdict, 'inconclusive', 'tower compared but 0 formal pairs must block conclusive verdict');
+  assert.ok(String(report.inconclusiveReason).includes('tower=0<16'), `reason must name tower shortfall, got ${report.inconclusiveReason}`);
+  assert.equal(report.admission.passed, false);
+});

@@ -1109,9 +1109,19 @@ export function runCompare(arg1, arg2, arg3 = {}) {
   const cohortBoot = libBoot.cohort;
   const pairedBlockCount = libBoot.pairedBlockCount ?? 0;
   const byMode = libBoot.byMode ?? {};
-  const modeEntries = Object.values(byMode);
-  const multiModeShortfall = modeEntries.length > 1
-    ? modeEntries.some((m) => m.observedPairs < MIN_PAIRS_FOR_CONCLUSIVE)
+  // byMode lists only modes with formal paired blocks. The per-mode floor
+  // applies to every mode the sweep compares: a mode present in either
+  // receipt with only diagnostic rows counts as zero formal pairs.
+  const comparedModes = [...new Set([
+    ...baseReceipt.matches.map((m) => String(m.mode || 'turf')),
+    ...candReceipt.matches.map((m) => String(m.mode || 'turf')),
+  ])].sort();
+  const modePairCounts = comparedModes.map((mode) => ({
+    mode,
+    observedPairs: Number(byMode[mode]?.observedPairs) || 0,
+  }));
+  const multiModeShortfall = modePairCounts.length > 1
+    ? modePairCounts.some((m) => m.observedPairs < MIN_PAIRS_FOR_CONCLUSIVE)
     : false;
   const hasEnoughPairs = pairedBlockCount >= MIN_PAIRS_FOR_CONCLUSIVE && !multiModeShortfall;
   const ciLow = cohortBoot?.deltaTurf?.ciLow ?? null;
@@ -1259,7 +1269,7 @@ export function runCompare(arg1, arg2, arg3 = {}) {
       : (pairedBlockCount === 0 && (libBoot.diagnosticOnlyBlockCount ?? 0) > 0)
       ? 'diagnostic_only_unflipped_blocks'
       : multiModeShortfall
-      ? `insufficient_pairs_by_mode:${modeEntries.filter((m) => m.observedPairs < MIN_PAIRS_FOR_CONCLUSIVE).map((m) => `${m.mode}=${m.observedPairs}<${MIN_PAIRS_FOR_CONCLUSIVE}`).join(',')}`
+      ? `insufficient_pairs_by_mode:${modePairCounts.filter((m) => m.observedPairs < MIN_PAIRS_FOR_CONCLUSIVE).map((m) => `${m.mode}=${m.observedPairs}<${MIN_PAIRS_FOR_CONCLUSIVE}`).join(',')}`
       : !hasEnoughPairs
       ? `insufficient_pairs:${pairedBlockCount}<${MIN_PAIRS_FOR_CONCLUSIVE}`
       : (crossesZero ? 'ci95_crosses_zero' : (libInconclusive ? 'low_statistical_power_mde' : (verdict === 'inconclusive' ? (!holdoutEligible ? 'non_holdout_split' : 'unmeasured_primary_gates') : null))),
