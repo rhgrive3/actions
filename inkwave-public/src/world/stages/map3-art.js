@@ -300,7 +300,7 @@ function lamp(b, x, y, z, inward = 1) {
   b.chamfer('metal', p.accent, x + inward * 1.03, y + 5.72, z, 0.80, 0.15, 0.44, 0.12);
   b.box('glow', p.lamp, x + inward * 1.03, y + 5.63, z, 0.62, 0.035, 0.28);
 }
-function canopy(b, x, y, z, w, d, terminal = false) {
+function canopy(b, x, y, z, w, d, terminal = false, clothColor = b.palette.stone) {
   const p = b.palette, segments = 16;
   const verts = [], normals = [], uvs = [], indices = [];
   for (let i = 0; i <= segments; i++) {
@@ -309,7 +309,7 @@ function canopy(b, x, y, z, w, d, terminal = false) {
     if (i < segments) { const a = i * 2; indices.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
   }
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2)); g.setIndex(indices); g.computeVertexNormals();
-  b.add(terminal ? 'glass' : 'canopy', g, terminal ? p.glass : p.stone); g.dispose();
+  b.add(terminal ? 'glass' : 'canopy', g, terminal ? p.glass : clothColor); g.dispose();
   for (let j = 0; j <= 4; j++) {
     const zz = z - d / 2 + j * d / 4, points = [];
     for (let i = 0; i <= 8; i++) points.push([x + (i / 8 - 0.5) * w, y + Math.sin(i / 8 * Math.PI) * w * 0.16 + 0.03, zz]);
@@ -340,7 +340,7 @@ function tidewaterExterior(b) {
       const x = s * 49, zz = z * s, ground = 1.4;
       b.chamfer('stone', p.stone, x, -0.6, zz, 9, 4, 9, 0.45);
       b.chamfer('wood', p.warm, x, ground + 1.05, zz, 4.4, 2.1, 3.0, 0.24);
-      canopy(b, x, ground + 4.4, zz, 7.2, 5.1);
+      canopy(b, x, ground + 4.4, zz, 7.2, 5.1, false, ['#c75e44', '#ddaa4d', '#37897f', '#e6c788'][i]);
       signBars(b, x, ground + 2.75, zz + 1.6, 3.8, 0.65);
       for (let k = -2; k <= 2; k++) b.box('wood', p.dark, x + k * 0.72, ground + 1.1, zz + 1.52, 0.045, 1.45, 0.06);
       exteriorPlanter(b, x - s * 2.35, ground, zz + 3.2, 2.7, 1.0);
@@ -591,7 +591,7 @@ export function map3ArtAssemblies(layout) {
       a.parts.push({ kind, center, size, min, max, color, ...extra });
     };
     if (family === 'vendor' || family === 'terminal-kiosk') {
-      const fabricColor = /market_screen/.test(o.id) ? '#b6634a' : /civic_screen/.test(o.id) ? '#6d9480' : '#c0a163';
+      const fabricColor = /market_screen/.test(o.id) ? '#c6553a' : /civic_screen/.test(o.id) ? '#37897f' : '#d9a243';
       const rise = Math.min(w * 0.18, 0.85), lift = family === 'vendor' ? 0.85 : 1.15, count = 8, width = w - 0.18, depth = d - 0.16;
       for (let i = 0; i < count; i++) {
         const left = x - width / 2 + i * width / count, right = left + width / count;

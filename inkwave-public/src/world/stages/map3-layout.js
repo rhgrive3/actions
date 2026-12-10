@@ -18,8 +18,8 @@ const WALL_LOOKS = {
   board: () => ({ color: '#56656e', pattern: PATTERN.metalpanel, bevel: .05 }),
   stone: () => ({ color: '#c7c2b8', pattern: PATTERN.brick, bevel: .1 }),
   // v5 Kelpline centre: a steel transfer island and its ramps.
-  island: () => ({ color: '#aebfc9', pattern: PATTERN.nonslip }),
-  ramp: () => ({ color: '#c4cfc9', pattern: PATTERN.rampboard }),
+  island: () => ({ color: '#8cabb3', pattern: PATTERN.nonslip }),
+  ramp: () => ({ color: '#c0ac84', pattern: PATTERN.rampboard }),
 };
 const wallLook = (style, palette) => WALL_LOOKS[style]?.(palette) || {};
 
@@ -43,16 +43,16 @@ function floorStyle(stage, floor) {
   // existing ink-aware texlib layers: no coplanar overlays hide painted turf.
   if (stage.id === 'kelpline') {
     // v3: the departure terrace, rear boarding tiles and the covered street read apart.
-    if (/departure_terrace/.test(floor.id)) return { color: '#d8c9a8', pattern: PATTERN.tiles };
+    if (/departure_terrace|headhouse|rear_concourse/.test(floor.id)) return { color: '#e1c59a', pattern: PATTERN.tiles };
     // v5: the open low plaza around the island is paved, not a service street.
-    if (floor.id === 'central_service') return { color: '#cbbfa4', pattern: PATTERN.pavers };
-    if (/boarding_rear/.test(floor.id)) return { color: '#d5d8cc', pattern: PATTERN.tiles };
+    if (floor.id === 'central_service') return { color: '#d7c6a4', pattern: PATTERN.pavers };
+    if (/boarding_rear/.test(floor.id)) return { color: '#cfdfd7', pattern: PATTERN.tiles };
     if (/terminal_lower_apron|freight_lower_street|freight_low_landing/.test(floor.id)) return { color: '#9eaaa6', pattern: PATTERN.asphalt };
-    if (/cargo/.test(floor.id)) return { color: '#aaada2', pattern: PATTERN.yard };
-    if (/service|recovery_foot/.test(floor.id)) return { color: '#a5b3ad', pattern: PATTERN.asphalt };
+    if (/cargo/.test(floor.id)) return { color: '#aab6aa', pattern: PATTERN.yard };
+    if (/service|recovery_foot/.test(floor.id)) return { color: '#919f9d', pattern: PATTERN.asphalt };
     if (/quay|outer_foot|ferry/.test(floor.id)) return { color: '#d1c9b4', pattern: PATTERN.concrete };
-    if (/gantry|high_neck|outer_top/.test(floor.id)) return { color: '#b4c4bd', pattern: PATTERN.nonslip };
-    if (/boarding|central_/.test(floor.id)) return { color: '#c4d2c6', pattern: PATTERN.concrete };
+    if (/gantry|high_neck|outer_top/.test(floor.id)) return { color: '#92aab0', pattern: PATTERN.nonslip };
+    if (/boarding|central_/.test(floor.id)) return { color: '#b0cac2', pattern: PATTERN.gangdeck };
     return { color: '#dfd4b9', pattern: PATTERN.tiles };
   }
   // v3: the raised court terraces, streets, quays and forecourts each read as
@@ -89,8 +89,15 @@ function rampDefinition(stage, ramp) {
     // `solid` ramps climb onto a raised terrace from its own floor, so their
     // wedge is filled down to that floor and no slit opens under the slope.
     tag: ramp.id, thin: !ramp.solid, thickness, bevel: 0,
-    color: PALETTES[stage.id].floor[Math.round(Math.min(ramp.y0, ramp.y1) / 1.2)],
-    pattern: PATTERN.concrete,
+    color: stage.id === 'tidewater' ? '#dbc7a6' : PALETTES[stage.id].floor[Math.round(Math.min(ramp.y0, ramp.y1) / 1.2)],
+    // Public promenades and market climbs use materials from the spaces
+    // they lead to: warm civic paving, timber hall and metal service decking.
+    // Change the base material, never lay opaque geometry over painted turf.
+    pattern: stage.id !== 'tidewater' ? PATTERN.concrete
+      : /market_west_rise|market_return|basin_dais_ramp/.test(ramp.id) ? PATTERN.rampboard
+      : /low_street_entry|inner_market_descent/.test(ramp.id) ? PATTERN.gangdeck
+      : /arrival_ramp|court_east_terrace_ramp|court_west_terrace_ramp/.test(ramp.id) ? PATTERN.stonestep
+      : PATTERN.concrete,
   });
 }
 
@@ -144,6 +151,10 @@ export function createMap3Layout(stageOrId) {
       color: stage.id === 'tidewater' ? '#dcd5bf' : '#c9d2c9',
       pattern: stage.id === 'tidewater' ? PATTERN.render : PATTERN.concrete,
       ...wallLook(w.style, PALETTES[stage.id] || {}),
+      ...(stage.id === 'tidewater' && /inner_market_party_wall$/.test(w.id)
+        ? { mural: [{ n: [w.id.startsWith('A_') ? -1 : 1, 0, 0], id: 1 }] } : {}),
+      ...(stage.id === 'tidewater' && /arrival_arcade_wall$/.test(w.id)
+        ? { mural: [{ n: [0, 0, w.id.startsWith('A_') ? 1 : -1], id: 2 }] } : {}),
     };
     // Rounded walls are the same mapkit OCT/ARC oriented boxes other stages use.
     if (w.shape) return map3ShapeBlocks(w.shape, w.y0, w.y1, { ...style, bevel: 0 });

@@ -236,6 +236,115 @@ function workingQuay(b, leaf, sign) {
   });
 }
 
+// The island is a transfer station, not an anonymous blue puck. Its bands
+// sit on the four cardinal faces of the real OCT, not on the ramp openings.
+function transferIsland(b, layout) {
+  const island = layout.map3Architecture.walls.find(w => w.style === 'island' && w.shape?.kind === 'octagon');
+  if (!island) return;
+  const { center: [cx, cz], radius } = island.shape;
+  const apothem = radius * Math.cos(Math.PI / 8), half = radius * Math.sin(Math.PI / 8);
+  b.scope(island.id, 'architecture-skin', () => {
+    for (let face = 0; face < 4; face++) {
+      const yaw = face * Math.PI / 2, dx = Math.sin(yaw), dz = Math.cos(yaw);
+      const on = (x, y, d) => [cx + x * dz + (apothem + d) * dx, y, cz - x * dx + (apothem + d) * dz];
+      const cap = island.y1 - 0.28;
+      b.box('metal', '#2e5b66', ...on(0, cap, 0.012), 2 * half - 0.12, 0.42, 0.024, yaw);
+      b.box('metal', '#dbb759', ...on(0, cap + 0.15, 0.029), 2 * half - 0.20, 0.075, 0.009, yaw);
+      // Keep the middle of each face mostly open for ink. A small route plate
+      // right below the rim is consistently visible from both low plazas.
+      b.decal('terminal', on(0, cap - 0.57, 0.022), Math.min(1.46, half), 0.52, [0, yaw, 0]);
+    }
+  });
+}
+
+// Outside the playable quay: a riveted gantry on the real outer apron,
+// with booth, trolley and empty grab frame. It is a skyline landmark, not
+// a climbable prop or a moving shadow/occluder in the neutral routes.
+function freightGantry(b, sign) {
+  const x = sign * 65.3, z = sign * 5.4, ground = 2.5, rail = 17.0;
+  const paint = '#af7450', edge = '#d6a66d', base = '#435961';
+  b.scope(`kelpline-freight-gantry-${sign}`, 'exterior', () => {
+    for (const dz of [-3.2, 3.2]) {
+      for (const t of [0, 1]) {
+        const xx = x + sign * t * 3.45;
+        b.chamfer('stone', CREAM, xx, ground + 0.24, z + dz, 1.43, 0.48, 1.43, 0.12);
+        b.beam('metal', paint, [xx, ground + 0.46, z + dz],
+          [x + sign * (0.35 + t * 2.82), rail - 0.45, z + dz * 0.85], 0.54);
+      }
+      b.box('metal', base, x + sign * 0.28, rail, z + dz * 0.85, 15.1, 0.60, 0.47);
+      b.box('metal', edge, x + sign * 0.28, rail + 0.49, z + dz * 0.85, 15.3, 0.24, 0.26);
+    }
+    for (const offset of [-7.1, -4.3, -1.45, 1.45, 4.3, 7.1]) {
+      b.box('metal', paint, x + offset, rail + 0.20, z, 0.25, 0.30, 5.63);
+      if (offset > -6) b.beam('metal', paint, [x + offset - 2.75, rail + .57, z - 2.72],
+        [x + offset, rail - .02, z - 2.72], .21);
+    }
+    const tx = x - sign * 4.6;
+    b.chamfer('metal', paint, tx, rail - 0.73, z, 1.25, 0.96, 4.4, 0.15);
+    b.chamfer('metal', CREAM, tx - sign * .56, rail - 1.37, z + sign * 1.45, 1.05, 1.16, 1.22, 0.10);
+    b.box('metal', '#62838b', tx - sign * 1.09, rail - 1.24, z + sign * 1.45, .028, .50, .90);
+    for (const dz of [-.68, .68]) b.box('metal', base, tx, rail - 3.5, z + dz, .044, 4.65, .044);
+    b.chamfer('metal', edge, tx, rail - 5.91, z, .54, .25, 2.04, .06);
+  });
+}
+
+// Original harbor shuttle moored past the end of the civilian quay. The
+// angled bow and lower coloured hull read from the arena without duplicating
+// the retail reference vessel or making the surrounding sea look playable.
+function harborShuttle(b, sign) {
+  const x = sign * 52, z = sign * 94, yaw = sign > 0 ? 0 : Math.PI;
+  b.scope(`kelpline-harbor-shuttle-${sign}`, 'exterior', () => {
+    const bow = new THREE.Shape();
+    bow.moveTo(-3.5, -10.5); bow.lineTo(3.5, -10.5);
+    bow.lineTo(3.65, 5.8); bow.lineTo(2.46, 10.6);
+    bow.lineTo(0, 13); bow.lineTo(-2.46, 10.6);
+    bow.lineTo(-3.65, 5.8); bow.closePath();
+    const layer = (color, y, depth, width) => {
+      const hull = new THREE.ExtrudeGeometry(bow, { depth, bevelEnabled: false });
+      hull.rotateX(-Math.PI / 2);
+      b.add('metal', hull, color, [x, y, z], [width, 1, 1], [0, yaw, 0]);
+      hull.dispose();
+    };
+    layer('#314c57', -2.0, 2.95, 0.98);
+    layer('#bd7958', 0.95, .38, 1);
+    layer('#e4d5b9', 1.33, .85, 1);
+    b.chamfer('metal', CREAM, x, 3.26, z - 3.8 * sign, 5.45, 2.15, 9.2, .23);
+    b.chamfer('metal', '#537982', x, 4.51, z - 3.8 * sign, 5.93, .30, 9.73, .28);
+    for (const direction of [-1, 1]) {
+      for (const dz of [-3.2, -1.55, .1, 1.75, 3.4]) b.box('metal', '#597580',
+        x + direction * 2.737, 3.48, z + (dz - 3.8) * sign, .025, .85, 1.15);
+    }
+    const mast = z - 5.5 * sign;
+    b.cylinder('metal', CREAM, x, 5.99, mast, .125, 2.67);
+    b.box('metal', '#415e68', x, 6.77, mast, 2.75, .12, .16);
+    b.box('metal', '#a7684c', x, 7.32, mast, .20, .06, 1.32);
+  });
+}
+
+// Gate numbers and real load-bearing lintels give the two inland levels
+// different landmarks when the skyline is hidden. Print/trim, not extra cover.
+function concourseJoinery(b, layout) {
+  for (const wall of layout.map3Architecture.walls) {
+    if (!/concourse_approach_facade|cargo_warehouse_side|terminal_ground_wall_(front|rear)/.test(wall.id)) continue;
+    const isService = /terminal_ground/.test(wall.id);
+    const freight = /cargo_warehouse/.test(wall.id);
+    const h = wall.y1 - wall.y0;
+    const style = isService ? '#477883' : freight ? '#9c644c' : '#467f81';
+    b.scope(wall.id, 'architecture-skin', () => {
+      for (const side of [1, 3]) {
+        const f = face(wall, side);
+        b.box('metal', style, ...f.at(0, h - 0.41, 0.024), f.width - 0.14, .47, .008, f.yaw);
+        for (const direction of [-1, 1]) {
+          b.box('metal', '#d7b65b', ...f.at(direction * (f.width / 2 - 0.26), h - .40, .031), .11, .34, .006, f.yaw);
+        }
+        const width = Math.min(1.42, f.width * .42);
+        b.decal(freight ? 'cargo' : isService ? 'service' : 'terminal', f.at(0, h - .41, .031),
+          width, .36, [0, f.yaw, 0]);
+      }
+    });
+  }
+}
+
 /** Static, non-colliding detail pass; the root builder owns all merged assets. */
 export function dressKelplineLife(b, layout) {
   if (layout?.map3?.id !== 'kelpline') return;
@@ -243,7 +352,11 @@ export function dressKelplineLife(b, layout) {
   const ring = new THREE.TorusGeometry(0.47, 0.095, 6, 16);
   try {
     (layout.map3Obstacles || layout.map3.obstacles).forEach(o => coverDetails(b, o));
+    transferIsland(b, layout);
+    concourseJoinery(b, layout);
     for (const sign of [-1, 1]) {
+      freightGantry(b, sign);
+      harborShuttle(b, sign);
       terminalFront(b, leaf, sign);
       dockSafety(b, ring, sign);
       workingQuay(b, leaf, sign);

@@ -32,7 +32,7 @@ for (const id of ['tidewater', 'kelpline']) {
     assert.equal(JSON.stringify(layout), snapshot, 'dressing must not change terrain/colliders');
     for (const r of art.group.userData.map3Art.records) {
       if (r.constraint === 'exterior') {
-        assert.ok(r.max[0] < layout.bounds.minX - 0.5 || r.min[0] > layout.bounds.maxX + 0.5, `${r.id}: exterior geometry entered playable bounds`);
+        assert.ok((r.id === 'north-fish-auction-quay' && id === 'tidewater' ? r.min[2] > layout.bounds.maxZ + 14 : r.max[0] < layout.bounds.minX - 0.5 || r.min[0] > layout.bounds.maxX + 0.5), `${r.id}: exterior geometry entered playable bounds`);
       } else if (r.constraint === 'obstacle-skin') {
         const o = layout.map3.obstacles.find(o => o.id === r.id); assert.ok(o, r.id);
         inside(r, [o.rect[0], o.y0, o.rect[2]], [o.rect[1], o.y1, o.rect[3]]);
@@ -89,6 +89,27 @@ for (const id of ['tidewater', 'kelpline']) {
     }
   });
 }
+test('Tidewater: colour-coded approach materials remain inkable; underpass chevrons guide both teams toward mid', () => {
+  const layout = MAP3_LAYOUTS.tidewater, level = new Level(layout, map3ArtColliders(layout));
+  const faces = tag => level.faces.filter(f => level.blocks[f.block].tag === tag);
+  const top = tag => {
+    const f = faces(tag).find(f => f.n.y > .7 && f.n.y < 1);
+    assert.ok(f?.paintable && f.turf, tag + ': dressing must not turn the playable slope into a prop');
+    return f.pattern;
+  };
+  const approaches = ['main_descent', 'market_return', 'low_street_entry'];
+  const shared = approaches.map(id => top('A_' + id));
+  assert.equal(new Set(shared).size, 3, 'promenade, market and lower street should be distinguishable by their base surfaces');
+  assert.deepEqual(approaches.map(id => top('B_' + id)), shared, 'neither team gets different route cues');
+  for (const team of ['A','B']) {
+    const printed = faces(team + '_inner_market_party_wall').filter(f => f.mural >= 0);
+    assert.equal(printed.length, 1);
+    const sign = printed[0], center = sign.origin.clone().addScaledVector(sign.u, sign.su / 2);
+    assert.ok(sign.paintable && sign.wall, 'shot ink must still cover the printed direction');
+    assert.ok(center.z * sign.u.z < 0, 'the printed chevrons must point out toward the basin, not into the dead end');
+  }
+});
+
 test('material textures are shared by live stages and are released once after last dispose', () => {
   const scene = new THREE.Scene(), a = createMap3Art(scene, { layout: MAP3_LAYOUTS.tidewater }), b = createMap3Art(scene, { layout: MAP3_LAYOUTS.kelpline });
   const textures = new Map(a.group.children.filter(m => m.material.map).map(m => [m.material.map.name, m.material.map]));

@@ -6,6 +6,8 @@ let cached;
 async function boot() {
   if (cached) return cached;
   const api = await fixture({ productionComposition: true, fullRuntime: true, extraExports: `
+    export { Physics, Hit } from './src/game/physics.js';
+    export { map3MinimapCeiling } from './inkwave-public/src/world/stages/map3-minimap.js';
     export { Minimap } from './inkwave-public/src/game/minimap.js';
     export { MAP_LAYOUTS } from './inkwave-public/src/world/maps.js';
     export { map3ArtColliders } from './inkwave-public/src/world/stages/map3-art.js';
@@ -103,6 +105,62 @@ for (const [id, x, z, upperY] of [
     t.diagnostic(`real paint turf ${paint.turfArea.toFixed(2)} WU²; separate same-XZ paint cells, two cached rasters, label, jump hysteresis and viewer flip verified`);
   });
 }
+
+test('Kelpline diagonal ramps: the lower projection matches collision and selects the right ink on both teams', async () => {
+  const api = await boot(), { THREE, G } = api, { level, paint, map } = make(api, 'kelpline');
+  const physics = new api.Physics(level), up = new THREE.Vector3(0, 1, 0), down = up.clone().negate();
+  const cast = (x, y, z, dir, ids) => physics.raycast(new THREE.Vector3(x, y, z), dir, 9, new api.Hit(), false, ids);
+  for (const sign of [1, -1]) {
+    const x = sign * 7, z = -x;
+    // Real column at ground & above the slope. Sample both the pitched floor
+    // and sloping underside, not a constant cutoff from a shape's bounds.
+    for (const d of [6, 7, 8, 9]) {
+      const px = sign * d, pz = -px;
+      const bottom = cast(px, .2, pz, up);
+      assert.ok(bottom.hit && level.blocks[bottom.block].tag.endsWith('_island_ramp'));
+      assert.ok(Math.abs(api.map3MinimapCeiling(map, px, pz) - bottom.point.y) < 1e-6);
+    }
+    // Straddle each long edge by just 2 cm to catch inflated footprint masks.
+    for (const side of [-1, 1]) for (const halfWidth of [2.48, 2.52]) {
+      const offset = side * halfWidth / Math.SQRT2, px = x + offset, pz = z + offset;
+      const h = cast(px, .2, pz, up), ceiling = api.map3MinimapCeiling(map, px, pz);
+      assert.equal(h.hit, halfWidth < 2.5);
+      if (h.hit) assert.ok(Math.abs(ceiling - h.point.y) < 1e-6);
+      else assert.equal(ceiling, Infinity);
+    }
+    // These opposite corners are inside this ramp's plan AABB but outside
+    // its rotated width; a rectangular mask would switch layers here.
+    for (const [dx, dz] of [[4, -8], [8, -4]]) {
+      const px = dx * sign, pz = dz * sign;
+      assert.equal(cast(px, .2, pz, up).hit, false);
+      assert.equal(api.map3MinimapCeiling(map, px, pz), Infinity);
+    }
+    const floor = cast(x, 2, z, down), ramp = cast(x, 7, z, down);
+    assert.ok(floor.hit && Math.abs(floor.point.y) < 1e-6);
+    assert.ok(ramp.hit && level.blocks[ramp.block].tag.endsWith('_island_ramp'));
+    for (const [hit, team] of [[floor, 0], [ramp, 1]]) {
+      paint.splat(hit.point.clone().addScaledVector(hit.normal, .03), 1.4, team,
+        { face: hit.face, seed: .4, instant: true });
+    }
+    G.local = { alive: true, pos: ramp.point.clone() };
+    map.update(.2, true);
+    assert.equal(map.map3Layer, 'upper');
+    assert.equal(paint.grid[map.pixCell[pixel(map, x, z)]], 2);
+    G.local.pos.copy(floor.point);
+    map.update(.1, true); assert.equal(map.map3Layer, 'upper');
+    map.update(.1, true); assert.equal(map.map3Layer, 'lower');
+    const i = pixel(map, x, z);
+    assert.equal(map.topBlock[i], floor.block);
+    assert.equal(paint.grid[map.pixCell[i]], 1);
+    G.local.pos.copy(ramp.point); map.update(.2, true);
+    assert.equal(map.map3Layer, 'upper');
+    assert.equal(map.topBlock[i], ramp.block);
+    assert.equal(paint.grid[map.pixCell[i]], 2);
+    G.local.pos.copy(floor.point); map.update(.2, true); assert.equal(map.map3Layer, 'lower');
+    G.local.pos.set(4 * sign, 0, -8 * sign); map.update(.2, true);
+    assert.equal(map.map3Layer, 'upper');
+  }
+});
 
 test('ordinary layouts without MAP3 retain the original highest-floor projection', async () => {
   const api = await boot(), { map, paint } = make(api, 'kelpline', false);
