@@ -1,0 +1,57 @@
+name: Wide Roller v4 guarded disengage
+on:
+  push:
+    branches: [verify/wide-roller-v4]
+permissions:
+  contents: read
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: e907eb31e6f49abb2252d2a46b889286c3168034
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          test "$(git rev-parse HEAD)" = e907eb31e6f49abb2252d2a46b889286c3168034
+          node --experimental-vm-modules --test patches/splatoon3/tests/bot-ai-wide-roller-recovery.test.mjs patches/splatoon3/tests/bot-ai-roller.test.mjs patches/splatoon3/tests/bot-ai-anti-cheat.test.mjs
+  paired:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        seed: [8122301, 9123753]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 7a502bf9a17aa3f3db3566200d01812b4e440ed3
+          path: baseline
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: e907eb31e6f49abb2252d2a46b889286c3168034
+          path: candidate
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Candidate-only replay of the existing paired schedules
+        env:
+          SEED: ${{ matrix.seed }}
+        run: |
+          set -euo pipefail
+          test "$(git -C baseline rev-parse HEAD)" = 7a502bf9a17aa3f3db3566200d01812b4e440ed3
+          test "$(git -C candidate rev-parse HEAD)" = e907eb31e6f49abb2252d2a46b889286c3168034
+          test -z "$(git -C candidate status --porcelain)"
+          mkdir -p evidence
+          node baseline/scripts/benchmarks/bot-ab-schedule.mjs --kind shooter --weapons s3-roller-wide --pairs 8 --seed-base "$SEED" --seconds 90 --out evidence/schedule.json
+          node --experimental-vm-modules baseline/scripts/benchmarks/bot-ab-bench.mjs --repo "$PWD/candidate" --schedule evidence/schedule.json --out evidence/v4.jsonl --workers 2 --label v4
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: wide-v4-${{ matrix.seed }}
+          path: evidence/
