@@ -470,6 +470,22 @@ function wallClimbSuppressed(actor, goal, engine, row, rankedWorld) {
   }
   return false;
 }
+// ext7b (Devin 4867674806): replan to `target` while excluding every edge
+// into `badNode` (the node Ink Vac just dropped its path for at a water
+// edge), using nav.path's existing 1-argument acceptEdge contract -- no
+// upstream nav/bots.js change. Passing acceptEdge bypasses the path
+// memo, so the canonical cached route is untouched. Returns
+// {path, goal} or null when no detour exists.
+function rankedDetourPath(G, actor, target, maxUp, badNode) {
+  const nav = G?.nav;
+  if (!nav?.nodes?.length || typeof nav.nearest !== 'function' || typeof nav.path !== 'function') return null;
+  const s = nav.nearest(actor.pos, 1.2);
+  const g = nav.nearest(target, maxUp);
+  if (s < 0 || g < 0) return null;
+  const maxIter = Math.max(6000, nav.nodes.length * 4);
+  const p = nav.path(s, g, actor.team, maxIter, e => e.to !== badNode);
+  return p ? { path: p, goal: g } : null;
+}
 
 function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower) {
   const a = brain.a, it = a.intent;
@@ -642,7 +658,40 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower) {
     if (!routed && navFlags.routes) {
       routed = selectRankedRoute(brain, target, goal, engine, frame, G, routeOpts);
     }
-    if (routed || brain._pathTo(target, maxUp)) {
+    // ext7b (Devin 4867674806): an Ink Vac drop at a water edge records the
+    // rejected segment on the brain (bot-special-ranged). Replanning the
+    // same fixed goal deterministically returns that segment's node as the
+    // first hop, looping stop -> drop -> replan forever; exclude entering
+    // the rejected node while the actor stays at the drop point so the
+    // detour is chosen. No detour -> treat as plan failure below (stand
+    // still, retry on the normal interval).
+    // (nocover port: grafted onto the routes/climb planning above instead
+    // of the pre-routes `foundTowerApproach || _pathTo` shape.)
+    let badNode = -1;
+    const blockedSeg = brain._nvBlocked;
+    if (blockedSeg && Number.isInteger(blockedSeg.to)) {
+      blockedSeg.ttl = finite(blockedSeg.ttl, 0) - dt;
+      const nearX = a.pos.x - blockedSeg.x, nearZ = a.pos.z - blockedSeg.z;
+      if (blockedSeg.ttl > 0 && nearX * nearX + nearZ * nearZ <= 1) badNode = blockedSeg.to;
+      else brain._nvBlocked = null;
+    }
+    let planned = routed || brain._pathTo(target, maxUp);
+    if (planned && !foundTowerApproach && badNode >= 0 && Array.isArray(brain.path) && brain.path[1] === badNode) {
+      const detour = rankedDetourPath(G, a, target, maxUp, badNode);
+      if (detour) {
+        // Same post-path state _pathTo installs on success (bots.js);
+        // repath is overwritten by the success branch below.
+        brain.path = detour.path;
+        brain.pi = Math.min(1, detour.path.length - 1);
+        brain.goal = detour.goal;
+        brain.bestD = Infinity;
+        brain.noProg = 0;
+      } else {
+        planned = false;
+        brain.path = null;
+      }
+    }
+    if (planned) {
       brain._rankedPathRef = brain.path;
       brain._rankedGoalKey = key;
       brain._rankedGoalAction = action;
