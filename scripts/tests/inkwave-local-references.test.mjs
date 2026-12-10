@@ -29,10 +29,11 @@ function copyClosure(root,published,target=published,seen=new Set()){
 }
 function copied(root){const r=SOURCE_SITE_REFERENCES[0];put(root,r.source,fs.readFileSync(path.join(repo,r.source)));copyClosure(root,'src/config.js','inkwave-public/src/config.js');copyClosure(root,'src/core/buildSlices.js','inkwave-public/src/core/buildSlices.js');copyClosure(root,r.target);assert.equal(checkLocalReferences(root).mapped.length,1);}
 function rejectsOnly(root,reason){assert.throws(()=>checkLocalReferences(root),error=>{for(const line of error.message.split('\n'))assert.match(line,reason);return true;});}
-test('all thirteen exact production source/site mappings retain pinned bytes and classifications',()=>{
- assert.equal(SOURCE_SITE_REFERENCES.length,13);
+test('all fourteen exact production source/site mappings retain pinned bytes and classifications',()=>{
+ // The 14th row (bots.js -> bot-charger-targets.mjs) came with PR #2090; it is appended so row 0 stays the closure-test fixture.
+ assert.equal(SOURCE_SITE_REFERENCES.length,14);
  for(const r of SOURCE_SITE_REFERENCES)assert.equal(verifyMappedReference(repo,r.source,r.ref).target,r.target);
- assert.equal(checkLocalReferences(repo).mapped.length,13);
+ assert.equal(checkLocalReferences(repo).mapped.length,14);
 });
 test('unknown, additional traversal, changed ref and changed owner are not mapped',()=>{
  for(const r of SOURCE_SITE_REFERENCES){

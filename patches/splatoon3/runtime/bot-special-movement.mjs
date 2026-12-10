@@ -105,22 +105,30 @@ export function navDirection(ctx, out) {
 
 /** Sidestep when the straight approach or retreat is blocked (wall, ledge or
  * water behind the bot) instead of standing still. Deterministic side. */
-export function strafe(ctx, point = ctx?.enemy?.pos, scale = 1) {
+export function strafe(ctx, point = ctx?.enemy?.pos, scale = 1, probe = null) {
   const { actor, move, memory } = ctx || {};
-  if (!move?.set || !finitePoint(actor?.pos) || !finitePoint(point) || !Number.isFinite(scale) || typeof ctx.safePath !== 'function') return false;
+  // Optional probe override (e.g. a stricter safePath+water policy): its
+  // results are cached under a separate slot so a policy-specific verdict
+  // can neither reuse nor poison the standard cache (ext G4). The override
+  // is supplied explicitly instead of swapping ctx.safePath, whose identity
+  // the cache does not key on.
+  const probeSafePath = probe?.safePath || ctx?.safePath;
+  const cacheSlot = probe?.key === 'dry' ? 'strafeDry' : 'strafe';
+  if (!move?.set || !finitePoint(actor?.pos) || !finitePoint(point) || !Number.isFinite(scale) || typeof probeSafePath !== 'function') return false;
   const dx = point.x - actor.pos.x, dz = point.z - actor.pos.z, length = Math.hypot(dx, dz);
   if (!Number.isFinite(length) || length < 1e-5) return false;
   const preferred = memory?.strafeSide || ((finite(actor.slot, finite(actor.nid)) & 1) ? -1 : 1);
   const ux = dx / length, uz = dz / length;
   const now = ctx.world?.time ?? ctx.world?.match?.time;
   let mc = moveCache.get(actor);
-  if (mc?.strafe && Number.isFinite(now) && now >= mc.strafe.t && now - mc.strafe.t < 0.08 &&
-      mc.strafe.level === ctx.world?.level && mc.strafe.physics === ctx.world?.physics &&
-      (actor.pos.x - mc.strafe.ax) ** 2 + (actor.pos.z - mc.strafe.az) ** 2 <= 0.0625 &&
-      Math.abs(actor.pos.y - mc.strafe.ay) <= 0.2 && ux * mc.strafe.ux + uz * mc.strafe.uz >= 0.985 &&
-      mc.strafe.pref === preferred) {
-    if (!mc.strafe.ok) { move.set(0, 0, 0); return false; }
-    const side = mc.strafe.side;
+  const cst = mc?.[cacheSlot];
+  if (cst && Number.isFinite(now) && now >= cst.t && now - cst.t < 0.08 &&
+      cst.level === ctx.world?.level && cst.physics === ctx.world?.physics &&
+      (actor.pos.x - cst.ax) ** 2 + (actor.pos.z - cst.az) ** 2 <= 0.0625 &&
+      Math.abs(actor.pos.y - cst.ay) <= 0.2 && ux * cst.ux + uz * cst.uz >= 0.985 &&
+      cst.pref === preferred) {
+    if (!cst.ok) { move.set(0, 0, 0); return false; }
+    const side = cst.side;
     const sx = -uz * side, sz = ux * side;
     if (memory) memory.strafeSide = side;
     const amount = Math.max(0, Math.min(1, scale));
@@ -133,11 +141,11 @@ export function strafe(ctx, point = ctx?.enemy?.pos, scale = 1) {
       const side = i === 0 ? preferred : -preferred;
       const sx = -uz * side, sz = ux * side;
       _probe.x = actor.pos.x + sx * dist; _probe.y = actor.pos.y; _probe.z = actor.pos.z + sz * dist;
-      if (!ctx.safePath(_probe, dist)) continue;
+      if (!probeSafePath(_probe, dist)) continue;
       if (memory) memory.strafeSide = side;
       if (Number.isFinite(now)) {
         if (!mc) { mc = {}; moveCache.set(actor, mc); }
-        const st = mc.strafe || (mc.strafe = {});
+        const st = mc[cacheSlot] || (mc[cacheSlot] = {});
         st.t = now; st.level = ctx.world?.level; st.physics = ctx.world?.physics;
         st.ax = actor.pos.x; st.ay = actor.pos.y; st.az = actor.pos.z;
         st.ux = ux; st.uz = uz; st.pref = preferred; st.side = side; st.ok = true;
@@ -149,7 +157,7 @@ export function strafe(ctx, point = ctx?.enemy?.pos, scale = 1) {
   }
   if (Number.isFinite(now)) {
     if (!mc) { mc = {}; moveCache.set(actor, mc); }
-    const st = mc.strafe || (mc.strafe = {});
+    const st = mc[cacheSlot] || (mc[cacheSlot] = {});
     st.t = now; st.level = ctx.world?.level; st.physics = ctx.world?.physics;
     st.ax = actor.pos.x; st.ay = actor.pos.y; st.az = actor.pos.z;
     st.ux = ux; st.uz = uz; st.pref = preferred; st.side = 0; st.ok = false;

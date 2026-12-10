@@ -152,6 +152,7 @@ export class TowerRule {
     dt = Math.max(0, finite(dt));
     const metrics = this.metrics, previousPathDistance = this.state.pathDistance;
     const platform = this.state.position;
+    const previousX = platform[0], previousY = platform[1], previousZ = platform[2];
     const halfSize = Math.max(0.1, finite(this.stage?.tower?.halfSize, 1.4));
     const riderCounts = this.state.riders;
     riderCounts[0] = 0; riderCounts[1] = 0;
@@ -213,6 +214,10 @@ export class TowerRule {
       this._pathPositionDistance=this.state.pathDistance;this._pathPositionMetrics=metrics;this._pathPosition=this.state.position;
       this._pathPositionX=this.state.position[0];this._pathPositionY=this.state.position[1];this._pathPositionZ=this.state.position[2];
     }
+    const vel = this.observedVelocity || (this.observedVelocity = {x:0,y:0,z:0});
+    vel.x = dt > 0 ? (this.state.position[0]-previousX)/dt : 0;
+    vel.y = dt > 0 ? (this.state.position[1]-previousY)/dt : 0;
+    vel.z = dt > 0 ? (this.state.position[2]-previousZ)/dt : 0;
     this._recoverUnfinishedCheckpoints(dt, movedBy, metrics);
     this._updateCounts(metrics);
     this._awardPassiveSpecial(dt);
@@ -437,6 +442,7 @@ export class TowerRule {
   restore(state) {
     this._countInputsDirty = true; this._countMemo = null;
     this.state = clone(state);
+    this.observedVelocity = {x:0,y:0,z:0};
     this._forcePathPositionRefresh = true;
     return this.state;
   }

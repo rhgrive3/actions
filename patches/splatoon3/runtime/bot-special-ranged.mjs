@@ -7,6 +7,14 @@ import { crabTankMuzzle } from './crab-tank-aim.mjs';
 // INKWAVE bot heuristics, not retail CPU behaviour or new weapon parameters.
 // Only admitted Actor inputs and the existing aim spring are driven here.
 const RANGED = new Set(['trizooka','tentaMissiles','inkjet','booyahBomb','killerWail','inkVac','crabTank','zipcaster']);
+// H-C1 (m7 R3/R4): inkVac users can stand perfectly still for the whole
+// special at floor seams — roam() below zeroes their move whenever followNav's
+// forward probe is rejected (no enemy, inhale/exhale), and the shared tail then
+// suppresses stuck recovery. The mechanism is in this shared inkVac branch, so
+// it is not charger-specific: roller-wide shows the same >=3s stop in trace
+// (m5 r2traceA/CUR, sh:s3-roller-wide:1:a nid 0:2 t=79.0-82.5). For every
+// inkVac weapon (special-gated, not weapon-id-gated), keep the brain's own
+// navigation move instead of stopping. Other specials keep the stop.
 const LIMITS = {trizooka:[8,38,12],tentaMissiles:[8,90,35],inkjet:[9,28,12],booyahBomb:[8,20,9],killerWail:[5,80,30],inkVac:[6,26,10],crabTank:[10,32,10],zipcaster:[7,34,14]};
 const INPUT_KEYS = ['fire','sub','special','squid','jump','booyah'];
 const AIM_OPTS = {height:0,lead:0};
@@ -59,6 +67,13 @@ function safeFloor(c,p,knownFloor) {
   WATER_PROBE.pos=null;
   return !wet;
 }
+function nearWater(c,p) {
+  if(!c.brain?._nearWater||!finitePoint(p))return false;
+  WATER_PROBE.pos=p;
+  const wet=!!c.brain._nearWater(WATER_PROBE,1.5);
+  WATER_PROBE.pos=null;
+  return wet;
+}
 function aim(c,p,height=.7,lead=0) {
   AIM_OPTS.height=height;AIM_OPTS.lead=lead;
   c.aimAt?.(p,AIM_OPTS);
@@ -82,10 +97,145 @@ function keepDistance(c,near,far) {
 }
 // No visible target while a moving special is active: chase the recent
 // sighting, then follow the brain's own navigation instead of idling.
+const _navPt = {x:0,y:0,z:0,set(x,y,z){this.x=x;this.y=y;this.z=z;return this;}};
+const _fallbackPt = {x:0,y:0,z:0,set(x,y,z){this.x=x;this.y=y;this.z=z;return this;}};
+// --- Ink Vac fallback movement: PRESS watch + ordinary navigation ---
+// All Ink Vac roam entries (sighting chase, followNav, fallback) funnel
+// through here so boundary cases cannot diverge per entry point. There is
+// deliberately no reverse/retreat phase (m8-simplify, Devin 4867430654/
+// 4867430767): a sustained reverse derived from the current tick's
+// captured nav kept flipping with enemy re-acquisition and stale routes.
+//   PRESS    fallback forward (dry 1.5m point that safePath rejected, e.g.
+//            a floor seam) while watching displacement from _nvAx/_nvAz;
+//            >=0.5s without >=0.25m progress escalates.
+//   FOLLOW   ordinary navigation (followNav / sighting chase in roam()).
+// Escalation: stand still and drop the brain path once (the same
+// invalidation as the common noProg replan) so stuck recovery replans a
+// different route instead of pressing forever. A wet forward point never
+// presses and never walks: stand still and drop the path the same way.
+// Resets: activation/death, sidestep success, recovery from a self-dropped
+// path. Routine replans (new path identity while _nvPathDropped is false)
+// preserve _nvPressT (CR 4862417152: tower ride replans every 0.45s must
+// not erase the 0.5s no-progress window); only a recovery replan (right
+// after our own drop) also resets the press watch (ext3), as does a new
+// route heading >45deg from the pressed direction (ext6).
+function nvInvalidatePath(m,c){
+  if(!m||!c.brain||m._nvPathDropped)return;
+  m._nvPathDropped=true;
+  // ext7b (Devin 4867674806): ranked replans to a fixed goal are
+  // deterministic, so the path just dropped would be returned again
+  // verbatim and the stop/drop/replan loop never departs. Record the
+  // rejected segment (node ids of the hop being followed) on the brain;
+  // ranked steering excludes entering the rejected node from the next
+  // replan while the actor stays at the drop point. Turf never reads
+  // this field.
+  const bp=c.brain.path,pi=c.brain.pi|0,from=Array.isArray(bp)?bp[pi-1]:undefined,to=Array.isArray(bp)?bp[pi]:undefined;
+  if(Number.isInteger(from)&&Number.isInteger(to)&&from>=0&&to>=0&&from!==to&&c.actor?.pos)
+    c.brain._nvBlocked={from,to,x:c.actor.pos.x,z:c.actor.pos.z,ttl:2.5};
+  c.brain.path=null;c.brain.goalTimer=0;c.brain.repath=0;
+}
+function nvClearWatch(m,c){
+  if(!m)return;
+  m._nvPressT=0;m._nvPathDropped=false;
+  if(c?.actor?.pos){m._nvAx=c.actor.pos.x;m._nvAz=c.actor.pos.z;}
+}
+function nvNewPath(m,c,ux,uz){
+  if(!m||!c.brain)return;
+  // ext6 (Devin 4866919051) + ext8 (CR 4868235938): a >45deg heading
+  // change is a different attempt, not a routine refresh -- inherited
+  // no-progress time must not drop it untried. The turn can happen on
+  // a REPLACED path (ext6) or on the SAME path array when steering
+  // advances a waypoint (ext8: bots.js _steer pi++ flips the captured
+  // heading without replacing brain.path), so test it against the
+  // stored press heading independently of path identity. Path
+  // identity below still governs re-arming the once-per-path drop,
+  // and same-heading routine replans keep _nvPressT (CR 4862417152).
+  const turned=m._nvDirX!==undefined&&(m._nvDirX*ux+m._nvDirZ*uz)<Math.SQRT1_2;
+  if(c.brain.path===m._nvPathRef){
+    if(turned){m._nvPressT=0;m._nvAx=undefined;m._nvAz=undefined;}
+    return;
+  }
+  const newPath=m._nvPathRef!==undefined&&c.brain.path!=null;
+  const recovery=newPath&&m._nvPathDropped===true;
+  m._nvPathRef=c.brain.path;
+  if(!newPath)return;
+  m._nvPathDropped=false; // re-arm the once-per-path drop
+  // Recovery from our own drop or a >45deg turn: fresh press watch. A
+  // same-direction routine replan mid-press preserves _nvPressT
+  // (CR 4862417152).
+  if(recovery||turned){m._nvPressT=0;m._nvAx=undefined;m._nvAz=undefined;}
+}
+function forwardSegmentWet(c,ux,uz){
+  // ext8 (CR 4868235945): _nearWater samples only a ring around the
+  // forward probe -- a small gap between actor and probe (no center /
+  // mid-segment sample) is missed, and the fallback then presses
+  // forward into it. Check support along the segment itself: prefer
+  // brain._dryLine (_wet sampled every 0.45m incl. the endpoint);
+  // fall back to small-ring _nearWater probes at mid-segment and the
+  // endpoint. Supported ground that only fails the stricter safePath
+  // seam checks is unaffected (segment stays dry -> PRESS as before).
+  const brain=c.brain,pos=c.actor?.pos;
+  if(!brain||!pos||!Number.isFinite(ux+uz))return false;
+  if(typeof brain._dryLine==='function'){
+    try{return brain._dryLine(pos.x,pos.y,pos.z,pos.x+ux*1.5,pos.z+uz*1.5)!==true;}
+    catch{/* fall through to the ring probes */}
+  }
+  if(typeof brain._nearWater!=='function')return false;
+  for(const t of [0.75,1.5]){
+    WATER_PROBE.pos=_fallbackPt.set(pos.x+ux*t,pos.y,pos.z+uz*t);
+    const wet=!!brain._nearWater(WATER_PROBE,0.45);
+    WATER_PROBE.pos=null;
+    if(wet)return true;
+  }
+  return false;
+}
+function navFallbackMove(c,scale) {
+  if(c.special!=='inkVac')return false;
+  if(!navDirection(c,_navPt))return false;
+  const dx=_navPt.x-c.actor.pos.x,dz=_navPt.z-c.actor.pos.z,d=Math.hypot(dx,dz);
+  if(!(d>1e-6))return false;
+  const s=Math.max(0,Math.min(1,scale)),m=c.memory,origSafePath=c.safePath;
+  const ux=dx/d,uz=dz/d,py=c.actor.pos.y,dt=Number.isFinite(c.dt)?c.dt:1/60;
+  nvNewPath(m,c,ux,uz);
+  if(m){m._nvDirX=ux;m._nvDirZ=uz;}
+  _fallbackPt.set(c.actor.pos.x+ux*1.5,py,c.actor.pos.z+uz*1.5);
+  const forwardWet=nearWater(c,_fallbackPt)||forwardSegmentWet(c,ux,uz);
+  // Probe-safe sidestep (p4fix F-2/R-L1, ext G4 cache separation):
+  // prefer a dry flank over walking the direction followNav rejected.
+  const dryProbe=(typeof origSafePath==='function'&&c.brain?._nearWater)
+    ?{safePath:(pt,maxDistance)=>origSafePath(pt,maxDistance)&&!nearWater(c,pt),key:'dry'}
+    :null;
+  if(dryProbe?strafe(c,_navPt,s,dryProbe):strafe(c,_navPt,s)){nvClearWatch(m,c);}
+  else
+    if(forwardWet){
+      if(m)m._nvPressT=0;
+      stop(c);nvInvalidatePath(m,c);
+    }else{
+      // PRESS: dry forward point keeps the navigation move (the shared
+      // tail only runs stuck recovery while wantMove is true); watch
+      // actual displacement and escalate on confirmed no-progress.
+      let escalate=false;
+      if(m&&c.actor?.pos){
+        if(m._nvAx===undefined){m._nvAx=c.actor.pos.x;m._nvAz=c.actor.pos.z;m._nvPressT=0;}
+        const adx=c.actor.pos.x-m._nvAx,adz=c.actor.pos.z-m._nvAz;
+        if(adx*adx+adz*adz>0.0625){m._nvAx=c.actor.pos.x;m._nvAz=c.actor.pos.z;m._nvPressT=0;}
+        else{m._nvPressT=(m._nvPressT||0)+dt;escalate=m._nvPressT>=0.5;}
+      }
+      if(!escalate){
+        if(m)m._nvPathDropped=false;
+        c.move?.set(ux*s,0,uz*s);
+      }else{
+        stop(c);nvInvalidatePath(m,c);
+      }
+    }
+  if(!c.enemy&&!c.aimChanged&&typeof c.aimAt==='function')c.aimAt(_navPt,{height:.7});
+  return true;
+}
 function roam(c,scale=1) {
   const p=recentSighting(c,2.5);
   if(p&&Math.hypot(p.x-c.actor.pos.x,p.z-c.actor.pos.z)>2&&Math.abs(p.y-c.actor.pos.y)<=3&&c.moveToward?.(p,scale)){aim(c,p,.7);return true;}
   if(followNav(c,scale))return true;
+  if(navFallbackMove(c,scale))return true;
   stop(c);return false;
 }
 // Crab Tank paints while travelling; aim the stream at the ground ahead.
@@ -140,10 +290,17 @@ function inputsOff(c) {
   const it=c.intent;if(!it)return;
   for(let i=0;i<INPUT_KEYS.length;i++)it[INPUT_KEYS[i]]=false;
 }
-function resetActivationMemory(m) {
+function resetActivationMemory(m, brain) {
   m.rangedLockTime=0;m.rangedLockTarget=null;
   m.rangedCrabRolling=false;m.rangedCrabRollHold=0;
   m.inkVacExhaleLost=0;
+  // r6fix (review p4-R6-m6 M-1): the Ink Vac navFallbackMove watch fields
+  // in this same memory must not leak across an activation boundary or
+  // death -- a leftover press watch must not drop the next activation's
+  // first untried route.
+  m._nvPressT=0;m._nvAx=undefined;m._nvAz=undefined;
+  m._nvPathRef=undefined;m._nvPathDropped=false;m._nvDirX=undefined;m._nvDirZ=undefined;
+  if(brain)brain._nvBlocked=null;
 }
 function ownState(c) {
   if(c.special==='trizooka')return trizookaState(c.actor)||c.state;
@@ -185,7 +342,7 @@ function rememberVisible(c) {
 }
 function recentLockPoint(c, maxAge = .8) {
   const s=rangedSeen.get(c.actor);
-  return s&&s.life===c.actor.netLife&&s.age<=maxAge&&s.target?.alive&&s.target.team!==c.actor.team?s.point:null;
+  return s&&s.life===c.actor.netLife&&s.age<=maxAge&&s.target&&s.target.team!==c.actor.team?s.point:null;
 }
 function bombThreat(c) {
   for(const bomb of c.world?.projectiles?.bombs||[]){
@@ -381,18 +538,18 @@ export function driveRangedSpecial(c) {
   if(!actor?.alive||actor.remote||!finitePoint(actor.pos)||!(c.dt>0)||!Number.isFinite(c.dt)){
     if(!actor?.alive){
       clearRangedSeen(actor,c.memory);
-      if(c.memory)resetActivationMemory(c.memory);
+      if(c.memory)resetActivationMemory(c.memory,c.brain);
     }
     inputsOff(c);return true;
   }
   const m=(c.memory ||= {});
   if(m.rangedLife!==actor.netLife){
     m.rangedLife=actor.netLife;
-    resetActivationMemory(m);
+    resetActivationMemory(m,c.brain);
   }
   if(m.rangedState!==c.state){
     m.rangedState=c.state;
-    resetActivationMemory(m);
+    resetActivationMemory(m,c.brain);
   }
   const valid=c.enemy?.alive&&c.enemy.team!==actor.team&&finitePoint(c.enemy.pos)&&c.visible===true;
   if(!valid)c.enemy=null;
@@ -401,8 +558,8 @@ export function driveRangedSpecial(c) {
   const active=c.state?.id===c.special;
   if(!active){
     if(it)it.special=false;
-    const bTgt=c.special==='tentaMissiles'&&!c.enemy&&c.brain?.seeTimer>0&&c.brain?.target?.alive&&c.brain.target.team!==actor.team&&!c.brain.target.botBossTarget?c.brain.target:null;
-    const missilePos=bTgt?(recentLockPoint(c,2.5)||recentSighting(c,2.5)||(c.brain.hasLastSeen&&finitePoint(c.brain.lastSeenPos)?c.brain.lastSeenPos:(c.brain.seeTimer>0&&finitePoint(bTgt.pos)?bTgt.pos:null))):null;
+    const bTgt=c.special==='tentaMissiles'&&!c.enemy&&c.brain?.seeTimer>0&&c.brain?.target&&c.brain.target.team!==actor.team&&!c.brain.target.botBossTarget?c.brain.target:null;
+    const missilePos=bTgt?(recentLockPoint(c,2.5)||recentSighting(c,2.5)||(c.brain.hasLastSeen&&finitePoint(c.brain.lastSeenPos)?c.brain.lastSeenPos:(c.brain.seeTimer>0&&c.brain._trackedTarget&&finitePoint(c.brain._trackedTarget().pos)?c.brain._trackedTarget().pos:null))):null;
     if((!c.enemy&&!missilePos)||((c.special==='tentaMissiles'||c.special==='killerWail')&&c.enemy?.botBossTarget))return true;
     const [near,far,height]=LIMITS[c.special];
     const dist=c.enemy?c.distance:Math.hypot(missilePos.x-actor.pos.x,missilePos.z-actor.pos.z);
@@ -424,7 +581,12 @@ export function driveRangedSpecial(c) {
     }
     if(c.special==='zipcaster'&&!hookPoint(c))return true;
     aim(c,c.enemy?c.enemy.pos:missilePos,.7);
-    if(aimed(c,.2)&&it)it.special=true;
+    // ext8 (CodeRabbit 4868235953): the remembered target may have died out
+    // of sight (the brain keeps it while seeTimer<=1). Its last seen point is
+    // still used above to prepare aim, but never spend the special on it:
+    // life/death of a remembered target is HUD-public information, so the
+    // alive flag alone may gate activation (no pos/vel/form reads).
+    if(aimed(c,.2)&&it&&(!bTgt||bTgt.alive))it.special=true;
     return true;
   }
   inputsOff(c);
@@ -462,8 +624,8 @@ export function driveRangedSpecial(c) {
   }
   if(c.special==='tentaMissiles'){
     if(s.phase==='launching'){stop(c);m.rangedLockTime=0;m.rangedLockTarget=null;return true;}
-    const bTgt=!enemy&&!(m.rangedSeenAge>1.5)&&c.brain?.seeTimer>0&&c.brain?.target?.alive&&c.brain.target.team!==actor.team&&!c.brain.target.botBossTarget?c.brain.target:null;
-    const p=enemy?.pos||recentLockPoint(c)||(bTgt&&c.brain.hasLastSeen&&finitePoint(c.brain.lastSeenPos)?c.brain.lastSeenPos:(bTgt&&finitePoint(bTgt.pos)?bTgt.pos:null));
+    const bTgt=!enemy&&!(m.rangedSeenAge>1.5)&&c.brain?.seeTimer>0&&c.brain?.target&&c.brain.target.team!==actor.team&&!c.brain.target.botBossTarget?c.brain.target:null;
+    const p=enemy?.pos||recentLockPoint(c)||(bTgt&&c.brain.hasLastSeen&&finitePoint(c.brain.lastSeenPos)?c.brain.lastSeenPos:(bTgt&&c.brain._trackedTarget&&finitePoint(c.brain._trackedTarget().pos)?c.brain._trackedTarget().pos:null));
     const target=enemy||m.rangedSeenTarget||bTgt;
     if(!p||target?.botBossTarget){m.rangedLockTime=0;m.rangedLockTarget=null;roam(c,.85);return true;}
     aim(c,p,.7);

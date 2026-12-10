@@ -83,9 +83,9 @@ test('charger pre-charges on enemy sighting and holds until aim tightens', () =>
   });
   assert.equal(actor.intent.fire, true, 'charger begins pre-charge before aim locks');
 
-  // Fully charged (0.96) but aim is slightly off -> holds briefly
+  // Fully charged (1.0) but aim is slightly off -> holds briefly
   actor.weaponRunner.charging = true;
-  actor.weaponRunner.charge = 0.96;
+  actor.weaponRunner.charge = 1.0;
   botWeakWeaponCombat(brain, {}, actor, 1 / 60, move, {
     family: 'charger', dist: 18, range: 22, dx: 0, dz: 18,
     enemyVisible: true, aimed: true, off: 0.09, inkFrac: 0.8,
@@ -387,4 +387,106 @@ test('Swarm 2: shouldAllowCommonRetreat handles V2 long charger safety valve, W2
   assert.equal(shouldAllowCommonRetreat({ seeTimer: 1.2, target: { pos: { x: 0, y: 0, z: 7.5 } } }, heavyBrush), false);
   const miniBrush = { hp: 40, weapon: { id: 's3-brush-mini' }, weaponRunner: { charging: false }, pos: { x: 0, y: 0, z: 0 } };
   assert.equal(shouldAllowCommonRetreat({ seeTimer: 1.2, target: { pos: { x: 0, y: 0, z: 5.0 } } }, miniBrush), true);
+});
+
+test('Hydra sub guard suppresses a fresh low-ink autobomb but preserves an already aimed sub', () => {
+  for (const aimingSub of [false, true]) {
+    const actor = {
+      team: 0, pos: {x:0,y:0,z:0}, groundTeam: 1, hp: 100,
+      weapon: {kind:'splatling',id:'s3-spinner-hyper',sub:'autobomb',range:20},
+      intent: {fire:false,squid:false,sub:true,special:false},
+      weaponRunner: {cooldown:0,charging:false,streaming:false,charge:0,aimingSub},
+    };
+    const brain = {react:0,strafeS:0.5,seeTimer:1.2,_bombAim:true,target:{pos:{x:0,y:0,z:10}}};
+    botWeakWeaponCombat(brain,{},actor,1/60,makeMove(),{
+      family:'splatling',dist:10,range:20,dx:0,dz:10,dy:0,enemyVisible:true,
+      aimed:true,off:0.01,inkFrac:0.70,idealYaw:0,idealPitch:0,wantYaw:0,wantPitch:0
+    });
+    assert.equal(actor.intent.sub,aimingSub);
+    assert.equal(brain._bombAim,aimingSub);
+  }
+});
+
+test('Hydra suppresses a queued cover bomb before native tail converts it into a sub press', () => {
+  for (const row of [
+    {id:'s3-spinner-hyper', sub:'autobomb', inkFrac:0.70, charging:false, aimingSub:false, suppressed:true},
+    {id:'s3-spinner-hyper', sub:'autobomb', inkFrac:0.85, charging:false, aimingSub:false, suppressed:false},
+    {id:'s3-spinner-hyper', sub:'autobomb', inkFrac:0.95, charging:true, aimingSub:false, suppressed:true},
+    {id:'s3-spinner-hyper', sub:'autobomb', inkFrac:0.70, charging:false, aimingSub:true, suppressed:false},
+    {id:'s3-spinner-hypershort', sub:'curling', inkFrac:0.95, charging:true, aimingSub:false, suppressed:true},
+    {id:'s3-spinner-quick', sub:'autobomb', inkFrac:0.70, charging:false, aimingSub:false, suppressed:false},
+  ]) {
+    const actor = {
+      id:90, alive:true, team:0, pos:{x:0,y:0,z:0}, groundTeam:1, hp:100,
+      weapon:{kind:'splatling',catalogRecord:{family:'splatling'},id:row.id,sub:row.sub,range:20},
+      intent:{fire:false,squid:false,sub:false,special:false},
+      weaponRunner:{cooldown:0,charging:row.charging,streaming:false,charge:row.charging?0.5:0,aimingSub:row.aimingSub},
+    };
+    const brain = {react:0,strafeS:0.5,seeTimer:0,lostTimer:0.4,_bombAim:true,_releaseBomb:false,target:{pos:{x:0,y:0,z:10}}};
+    botWeakWeaponCombat(brain,{},actor,1/60,makeMove(),{
+      family:'splatling',dist:10,range:20,dx:0,dz:10,dy:0,enemyVisible:false,
+      aimed:false,off:0.01,inkFrac:row.inkFrac,idealYaw:0,idealPitch:0,wantYaw:0,wantPitch:0
+    });
+    assert.equal(brain._bombAim,!row.suppressed,JSON.stringify(row));
+    assert.equal(actor.intent.sub,false,'no input press is introduced by suppression');
+    assert.equal(brain._releaseBomb,false);
+  }
+});
+
+// m8 E regression (LACT-450 / s3-stringer-short, #2092 exclusion):
+// Reason: #2092 added a low-HP close-range retreat valve for s3-stringer-short
+//   (hp<35, LOS<10.5m while charging>=0.45). Round-1 policy excludes #2092 LACT
+//   behaviour changes pending proof, restoring A: charged LACT does not abort
+//   into common retreat. Repro: hp=20, charge=0.6, target 8m away, seeTimer=1.2.
+// Expected (A/E): false. Fails on D (true), passes on E.
+test('m8 E regression: LACT-450 charged low-HP close target does not allow common retreat (A behaviour)', () => {
+  const lact = { hp: 20, weapon: { id: 's3-stringer-short' }, weaponRunner: { charging: true, charge: 0.6 }, pos: { x: 0, y: 0, z: 0 } };
+  assert.equal(
+    shouldAllowCommonRetreat({ seeTimer: 1.2, target: { pos: { x: 0, y: 0, z: 8 } } }, lact),
+    false,
+    'LACT-450 (A) holds charged shot at hp=20, dist=8m instead of retreating',
+  );
+});
+
+// m2 Low (p4fix): R-PEN sprinkler suppression must not shorten bombCd.
+// Math.min(bombCd,1.5) let a suppressed duel throw become available sooner
+// than the remaining cooldown; the splatana twin pattern uses Math.max to
+// floor the delay at 1.5s while preserving any longer remaining cooldown.
+test('p4fix m2: R-PEN sprinkler suppression floors bombCd at 1.5 without shortening it', () => {
+  const actor = {
+    team: 0, pos: { x: 0, y: 0, z: 0 }, groundTeam: 1, alive: true,
+    weapon: { id: 's3-charger-pencil', sub: 'sprinkler', range: 26 },
+    intent: { fire: false, squid: false, sub: true, special: false },
+    _prevIntent: { fire: false },
+    weaponRunner: { cooldown: 0, charging: false, charge: 0, catalogState: { rounds: 3, pending: false } },
+  };
+  const brain = { bombCd: 5, _bombAim: true, react: 0 };
+  botWeakWeaponCombat(brain, {}, actor, 1 / 60, makeMove(), {
+    family: 'charger', dist: 10, range: 26, dx: 0, dz: 10,
+    enemyVisible: true, aimed: true, off: 0.01, inkFrac: 0.8,
+    idealYaw: 0, idealPitch: 0, wantYaw: 0, wantPitch: 0,
+  });
+  assert.equal(actor.intent.sub, false, 'sprinkler throw suppressed while rounds loaded');
+  assert.equal(brain._bombAim, false, 'bomb aim cleared by suppression');
+  assert.equal(brain.bombCd, 5, 'suppression must not shorten remaining bombCd');
+});
+
+// m2 review I1 (p4fix2): pin the floor side of the R-PEN bombCd fix —
+// a short remaining cooldown is raised to the 1.5s floor, not left as-is.
+test('p4fix2 I1: R-PEN sprinkler suppression floors short bombCd up to 1.5', () => {
+  const actor = {
+    team: 0, pos: { x: 0, y: 0, z: 0 }, groundTeam: 1, alive: true,
+    weapon: { id: 's3-charger-pencil', sub: 'sprinkler', range: 26 },
+    intent: { fire: false, squid: false, sub: true, special: false },
+    _prevIntent: { fire: false },
+    weaponRunner: { cooldown: 0, charging: false, charge: 0, catalogState: { rounds: 3, pending: false } },
+  };
+  const brain = { bombCd: 0.2, _bombAim: true, react: 0 };
+  botWeakWeaponCombat(brain, {}, actor, 1 / 60, makeMove(), {
+    family: 'charger', dist: 10, range: 26, dx: 0, dz: 10,
+    enemyVisible: true, aimed: true, off: 0.01, inkFrac: 0.8,
+    idealYaw: 0, idealPitch: 0, wantYaw: 0, wantPitch: 0,
+  });
+  assert.equal(actor.intent.sub, false, 'sprinkler throw suppressed while rounds loaded');
+  assert.equal(brain.bombCd, 1.5, 'suppression must floor short remaining bombCd at 1.5');
 });

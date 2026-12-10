@@ -40,7 +40,7 @@ export const BRUSH_ARCHETYPES = Object.freeze({
     // Turf painting (real-engine peak 35.0m² at 0.00..+0.04 rad, 9.7m reach, 7F cadence)
     paintPitch: 0.03,
     paintSweepAmp: 0.80,
-    paintSweepFreq: 2.6,
+    paintSweepFreq: 3.4,
     paintStrafe: 0.32,
     paintBurstSwings: 14,
     paintCadenceJitter: 0,
@@ -76,7 +76,7 @@ export const BRUSH_ARCHETYPES = Object.freeze({
     // Turf painting (real-engine peak 35.0m² / 11.59m reach / ov 1.43 at +0.06 rad, 11F cadence)
     paintPitch: 0.06,
     paintSweepAmp: 0.70,
-    paintSweepFreq: 2.0,
+    paintSweepFreq: 2.8,
     paintStrafe: 0.34,
     paintBurstSwings: 10,
     paintCadenceJitter: 0,
@@ -112,7 +112,7 @@ export const BRUSH_ARCHETYPES = Object.freeze({
     // Turf painting (4.8% / swing, 23F init + 14F chain, 50F = 0.83s lock -> long chain + single deep dive)
     paintPitch: 0.035,
     paintSweepAmp: 0.72,
-    paintSweepFreq: 2.1,
+    paintSweepFreq: 2.9,
     paintStrafe: 0.26,
     paintBurstSwings: 8,
     paintCadenceJitter: 0,
@@ -201,7 +201,11 @@ function resolveBrushPhase(brain, actor) {
   return 0;
 }
 
-function resetBrushTransientState(st) {
+function resetBrushTransientState(st, brain) {
+  // _brushHoldKid lives on the brain (not st) and is only cleared at combat
+  // entry, so a death/life change that bypasses combat would leak the
+  // previous life's kid-form hold into the new life's paint ticks.
+  if (brain) brain._brushHoldKid = false;
   st.paintSwings = 0;
   st.paintRecovering = false;
   st.paintPauseT = 0;
@@ -247,7 +251,7 @@ function ensureBrushState(brain, actor) {
       aimOut: { wantYaw: 0, wantPitch: 0 },
     };
   } else if (life !== null && st.lastLife !== null && st.lastLife !== life) {
-    resetBrushTransientState(st);
+    resetBrushTransientState(st, brain);
     st.lastLife = life;
   } else if (life !== null && st.lastLife === null) {
     st.lastLife = life;
@@ -334,7 +338,7 @@ export function shouldBrushAllowCommonRetreat(brain, actor, hpFrac, inkFrac) {
   if (!brain.target || seeTimer <= 0) return true;
   const tgtPos = seeTimer > 1 + 1e-9
     ? brain.target.pos
-    : (brain.hasLastSeen && brain.lastSeenPos ? brain.lastSeenPos : brain.target.pos);
+    : (brain.hasLastSeen && brain.lastSeenPos ? brain.lastSeenPos : null);
   if (!tgtPos || !actor.pos) return true;
   const dx = tgtPos.x - actor.pos.x;
   const dz = tgtPos.z - actor.pos.z;
@@ -365,13 +369,13 @@ export function applyBrushTurfPaint(brain, G, actor, dt, move, wantMove, baseYaw
   const wr = actor.weaponRunner;
   const st = ensureBrushState(brain, actor);
   if (actor.alive === false || actor.superJumpState) {
-    resetBrushTransientState(st);
+    resetBrushTransientState(st, brain);
     it.fire = false;
     it.squid = false;
     return null;
   }
   if (!specialAllowsMain(actor)) {
-    resetBrushTransientState(st);
+    resetBrushTransientState(st, brain);
     return null;
   }
   if (it.special || it.sub || wr?.aimingSub) {
@@ -442,6 +446,7 @@ export function applyBrushTurfPaint(brain, G, actor, dt, move, wantMove, baseYaw
     st.wantRollTransition = false;
     it.fire = false;
     it.squid = false;
+    if (ctx && !Object.isFrozen(ctx)) ctx.holdKid = true;
     applyBrushPaintStrafe(brain, G, actor, arch, st, cache, ctx, move, wantMove, safeBaseYaw, stepDt, ph1, suppressStrafe);
     return computeBrushSweepAim(st, arch, safeBaseYaw, cache, ctx, stepDt, t, ph1, preserveAim);
   }
@@ -544,7 +549,7 @@ export function applyBrushTurfPaint(brain, G, actor, dt, move, wantMove, baseYaw
       it.fire = false;
       if (!coolerPending) it.squid = true;
       // Slow drift for heavy/mini so they stay on own ink; Octobrush keeps swim mobility in contested mid
-      if (arch.id !== 'normal' && move && typeof move.x === 'number') setMove(move, move.x * 0.20, move.z * 0.20);
+      if (arch.id !== 'normal' && pathRem <= 3.5 && move && typeof move.x === 'number') setMove(move, move.x * 0.20, move.z * 0.20);
       return null;
     } else if (arch.id !== 'normal' && inkFrac >= arch.minPaintInk) {
       // Dry/uninked ground during recovery: 1 downward foot-puddle swing to create own ink for 33%/s squid refill
@@ -584,7 +589,7 @@ export function applyBrushTurfPaint(brain, G, actor, dt, move, wantMove, baseYaw
     it.fire = false;
     if (!coolerPending && onOwnInk) {
       it.squid = true;
-      if (arch.id !== 'normal' && move && typeof move.x === 'number') setMove(move, move.x * 0.20, move.z * 0.20);
+      if (arch.id !== 'normal' && pathRem <= 3.5 && move && typeof move.x === 'number') setMove(move, move.x * 0.20, move.z * 0.20);
     }
     return null;
   }
@@ -669,6 +674,7 @@ export function applyBrushTurfPaint(brain, G, actor, dt, move, wantMove, baseYaw
     st.emergeStuckFrames = 1;
     it.fire = false;
     it.squid = false;
+    if (ctx && !Object.isFrozen(ctx)) ctx.holdKid = true;
     return null;
   }
   st.emergeStuckFrames = 0;
@@ -682,6 +688,7 @@ export function applyBrushTurfPaint(brain, G, actor, dt, move, wantMove, baseYaw
     it.fire = false;
     // Keep kid form during rapid tap cadence and maintain continuous sweep aimOut + coordinated strafe
     it.squid = false;
+    if (ctx && !Object.isFrozen(ctx)) ctx.holdKid = true;
     applyBrushPaintStrafe(brain, G, actor, arch, st, cache, ctx, move, wantMove, safeBaseYaw, stepDt, ph1, suppressStrafe);
     return computeBrushSweepAim(st, arch, safeBaseYaw, cache, ctx, stepDt, t, ph1, preserveAim);
   }
@@ -712,7 +719,7 @@ export function applyBrushTurfPaint(brain, G, actor, dt, move, wantMove, baseYaw
  */
 function computeBrushSweepAim(st, arch, safeBaseYaw, cache, ctx, stepDt, t, ph1, preserveAim) {
   st.sweepPhase += stepDt * (arch.paintSweepFreq || 2.0);
-  const sweepNorm = Math.sin(st.sweepPhase + ph1);
+  const sweepNorm = triWave((st.sweepPhase + ph1) * (1 / (Math.PI * 2)));
   const maxAmp = arch.paintSweepAmp;
   let targetOff;
 
@@ -738,7 +745,7 @@ function computeBrushSweepAim(st, arch, safeBaseYaw, cache, ctx, stepDt, t, ph1,
   } else if (cache?.multiActive) {
     const leftNeed = clampVal(cache.leftNeed || 0, 0, 1);
     const rightNeed = clampVal(cache.rightNeed || 0, 0, 1);
-    const flankDiff = rightNeed - leftNeed;
+    const flankDiff = leftNeed - rightNeed;
     const maxFlank = Math.max(leftNeed, rightNeed);
     let dynAmp = maxAmp;
     let centerBias = 0;
@@ -785,9 +792,13 @@ function applyBrushPaintStrafe(brain, G, actor, arch, st, cache, ctx, move, want
 
   let targetSign = 0;
   if (cache?.multiActive) {
-    const flankDiff = (cache.rightNeed || 0) - (cache.leftNeed || 0);
-    if (Math.abs(flankDiff) > 0.22) {
+    const leftNeed = cache.leftNeed || 0;
+    const rightNeed = cache.rightNeed || 0;
+    const flankDiff = leftNeed - rightNeed;
+    if (Math.abs(flankDiff) > 0.16) {
       targetSign = clampVal(flankDiff * 1.15, -0.85, 0.85);
+    } else if (Math.max(leftNeed, rightNeed) > 0.30) {
+      targetSign = triWave((Number.isFinite(brain?.t) ? brain.t : 0) * 0.45 + ph1) * 0.65;
     }
   }
   st.smoothStrafeSign += (targetSign - st.smoothStrafeSign) * Math.min(1, stepDt * 2.5);
@@ -863,16 +874,17 @@ export function applyBrushCombat(brain, G, actor, dt, move, ctx) {
   const it = actor?.intent;
   const wr = actor?.weaponRunner;
   if (!brain || !it || !wr) return null;
+  brain._brushHoldKid = false;
 
   const st = ensureBrushState(brain, actor);
   if (actor.alive === false || actor.superJumpState) {
-    resetBrushTransientState(st);
+    resetBrushTransientState(st, brain);
     it.fire = false;
     it.squid = false;
     return null;
   }
   if (!specialAllowsMain(actor)) {
-    resetBrushTransientState(st);
+    resetBrushTransientState(st, brain);
     return null;
   }
   if (it.special || it.sub || wr.aimingSub) {

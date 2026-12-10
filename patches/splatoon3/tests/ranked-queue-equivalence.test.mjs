@@ -324,3 +324,68 @@ test('Rainmaker shared constructor floors preserve null and extreme geometry thr
   for(const key of ['countBaselines','checkpointCountFloors','checkpointMinimumCount'])assert.deepEqual(engines[1].rule[key],engines[0].rule[key]);
  }
 });
+
+test('PR #2097 regression: towerApproachPath with spatial cells finds optimal 5th candidate when top 4 require detours and prunes open metric graphs', () => {
+  // Case A: 5 candidates in spatial cells; first 4 have lower heuristic bound but high actual detour cost,
+  // 5th has direct metric path and lowest true total score.
+  const nodes = [
+    { id: 0, x: -5, y: 0.55, z: 0, nb: [] }, // start
+    { id: 1, x: -1.85, y: 0.55, z: 0.0, nb: [] },
+    { id: 2, x: -1.82, y: 0.55, z: 0.35, nb: [] },
+    { id: 3, x: -1.82, y: 0.55, z: -0.35, nb: [] },
+    { id: 4, x: -1.72, y: 0.55, z: 0.68, nb: [] },
+    { id: 5, x: -1.55, y: 0.55, z: -1.0, nb: [] },
+  ];
+  // Top 4 need 25m detour; 5th has direct ~3.6m path
+  nodes[0].nb.push(
+    { to: 1, cost: 25 },
+    { to: 2, cost: 25 },
+    { to: 3, cost: 25 },
+    { to: 4, cost: 25 },
+    { to: 5, cost: Math.hypot(-1.55 - (-5), -1.0 - 0) },
+  );
+  const navDetour = {
+    nodes,
+    validIds: [1, 2, 3, 4, 5],
+    valid: [1, 1, 1, 1, 1, 1],
+    cells: [[1, 2, 3, 4, 5]],
+    step: 10, x0: 0, z0: 0, nx: 1, nz: 1,
+    nearest: () => 0,
+    path: (_s, id) => [0, id],
+  };
+  const brainA = { a: { team: 0, pos: new THREE.Vector3(-5, 0.55, 0) } };
+  assert.equal(
+    planning[1].towerApproachPath(brainA, { x: 0, y: 1, z: 0 }, { stage: { tower: { halfSize: 1.4 } } }, { nav: navDetour }, { blocked: () => false }, 1.5),
+    true,
+  );
+  assert.equal(brainA.goal, 5, 'must not drop optimal 5th candidate behind 4-check cap');
+
+  // Case B: Open metric graph with 20 candidates around tower — branch-and-bound prunes after <= 3 path calls
+  const openNodes = [{ id: 0, x: -6, y: 0.55, z: 0, nb: [] }];
+  const openIds = [];
+  for (let i = 0; i < 20; i++) {
+    const ang = Math.PI + (i - 10) * 0.25;
+    const nx = Math.cos(ang) * 1.85;
+    const nz = Math.sin(ang) * 1.85;
+    const id = i + 1;
+    openNodes.push({ id, x: nx, y: 0.55, z: nz, nb: [] });
+    openNodes[0].nb.push({ to: id, cost: Math.hypot(nx - (-6), nz) });
+    openIds.push(id);
+  }
+  let openCalls = 0;
+  const navOpen = {
+    nodes: openNodes,
+    validIds: openIds,
+    valid: openNodes.map(() => 1),
+    cells: [openIds],
+    step: 10, x0: 0, z0: 0, nx: 1, nz: 1,
+    nearest: () => 0,
+    path: (_s, id) => { openCalls++; return [0, id]; },
+  };
+  const brainB = { a: { team: 0, pos: new THREE.Vector3(-6, 0.55, 0) } };
+  assert.equal(
+    planning[1].towerApproachPath(brainB, { x: 0, y: 1, z: 0 }, { stage: { tower: { halfSize: 1.4 } } }, { nav: navOpen }, { blocked: () => false }, 1.5),
+    true,
+  );
+  assert.ok(openCalls <= 3, `expected metric branch-and-bound to prune open graph (calls=${openCalls})`);
+});

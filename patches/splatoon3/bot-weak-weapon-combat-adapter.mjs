@@ -9,10 +9,16 @@ export function adaptBotWeakWeaponCombat(rel, code, replaceOnce) {
 
   // Allow Brush bots to retreat at low HP like other frontline weapons (only true Rollers stay aggressive),
   // while guarding Target 18 weapons from aborting lethal finishes / ready charges / loaded R-PEN magazines.
+  // G5 (PR2099 external review): the R-PEN loaded-rounds valve (hp < 50, close) and the
+  // hypershort charging valve (hp < 45, close) in shouldAllowCommonRetreat were unreachable
+  // above hpFrac 0.34 because this entry gate short-circuited first. Reflect those two
+  // valves at the entry for those weapons only; the shared hpFrac < 0.34 gate remains for
+  // every other weapon, a.lastDamage < 0.8 still applies to all paths, and
+  // shouldAllowCommonRetreat still makes the final HP/distance decision.
   code = replaceOnce(
     code,
     "hpFrac < 0.34 && family !== 'roller' && a.lastDamage < 0.8",
-    "hpFrac < 0.34 && (family !== 'roller' || brush) && a.lastDamage < 0.8 && shouldAllowCommonRetreat(this, a)",
+    "((hpFrac < 0.34 && (family !== 'roller' || brush)) || (a.weapon?.id === 's3-charger-pencil' && hpFrac < 0.50 && (a.weaponRunner?.catalogState?.rounds || 0) > 0) || (a.weapon?.id === 's3-spinner-hypershort' && hpFrac < 0.45 && a.weaponRunner?.charging && (a.weaponRunner?.charge || 0) >= 0.45)) && a.lastDamage < 0.8 && shouldAllowCommonRetreat(this, a)",
     'bot brush allow retreat'
   );
 
