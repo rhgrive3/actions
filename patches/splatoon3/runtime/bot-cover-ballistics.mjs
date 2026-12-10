@@ -886,6 +886,7 @@ export function evaluateCoverBombTactic(brain, G, actor, snap, it, dt) {
       it.sub = false;
       it.fire = false;
       if (actor.weaponRunner?.s3SubReady?.pending && active.releaseT < 0.25) {
+        it.squid = false;
         return active.pitch;
       }
       brain._coverBomb = null;

@@ -51,6 +51,12 @@ export function adaptBotCoverCombat(rel, code, replaceOnce) {
     '        if (_covAim) { wantYaw = _covAim.wantYaw; wantPitch = _covAim.wantPitch; }\n',
     'bot cover post-combat hook'
   );
+  code = replaceOnce(
+    code,
+    '        if (!it.fire && !a.weaponRunner.charging && !this._brushHoldKid && dist > range * 1.15 && a.groundTeam === 1) it.squid = true;\n',
+    '        if (!it.fire && !it.sub && !this._coverBomb && !a.weaponRunner.charging && !a.weaponRunner.aimingSub && !(a.weaponRunner.catalogState?.rounds > 0) && !this._brushHoldKid && dist > range * 1.15 && a.groundTeam === 1) it.squid = true;\n',
+    'bot cover out-of-range swim guard for cover bomb and loaded rounds'
+  );
 
   // 4. Retreat ink discipline: only hold squid during retreat when standing on own ink
   code = replaceOnce(

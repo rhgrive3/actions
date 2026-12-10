@@ -126,6 +126,7 @@ test('Round 1 regression: adaptBotCoverCombat uses G.match.ranked and closes !ha
     '        _wctx.enemyVisible = enemyVisible;',
     '        const _weakAim = botWeakWeaponCombat(this, G, a, dt, move, _wctx);',
     '        if (_weakAim) { wantYaw = _weakAim.wantYaw; wantPitch = _weakAim.wantPitch; }',
+    '        if (!it.fire && !a.weaponRunner.charging && !this._brushHoldKid && dist > range * 1.15 && a.groundTeam === 1) it.squid = true;',
     '        // retreat: swim away through own ink, keep eyes on the threat\n        it.squid = true;',
     '      }\n    }\n    this._tail(dt, move, wantYaw, wantPitch, aimDist, wantMove);\n  }',
     '  _pickRetreat() {\n    const a = this.a, t = this._trackedTarget();',
@@ -147,6 +148,7 @@ test('Round 1 regression: adaptBotCoverCombat uses G.match.ranked and closes !ha
   const out = adaptBotCoverCombat('src/game/bots.js', fakeCode, replaceOnce);
   assert.ok(out.includes('Boolean(G.match?.ranked)'), 'must use G.match?.ranked (not rankedEngine)');
   assert.ok(!out.includes('rankedEngine'), 'must not reference nonexistent rankedEngine');
+  assert.ok(out.includes('!this._coverBomb') && out.includes('catalogState?.rounds > 0'), 'must guard out-of-range swim for cover-bomb and loaded rounds');
   assert.ok(
     out.includes('const lastSeenFar = this.hasLastSeen && this.lastSeenPos.distanceTo(a.pos) > aw + 6;'),
     '_perceive drop must never read live this.target.pos when !hasLastSeen'

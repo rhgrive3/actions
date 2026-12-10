@@ -1256,6 +1256,7 @@ export function installRankedBots(api = {}) {
       this._rankedGoalKey = null;
       this._rankedThrowCd = 0;
       this._rankedRetreatBlockT = 0;
+      this._rankedRetreatHpThreshold = 0;
       this._rankedRole = undefined;
       this._rankedFocusMode = undefined;
       this._rankedRoleSwitchReason = undefined;
@@ -1319,7 +1320,11 @@ export function installRankedBots(api = {}) {
     const hpMaxPre = G?.PLAYER?.hp || 100;
     const preHpFrac = (Number.isFinite(actor.hp) ? actor.hp : hpMaxPre) / hpMaxPre;
     this._rankedRetreatBlockT = Math.max(0, (this._rankedRetreatBlockT || 0) - dt);
-    const preRetreatHp = retreatHpThreshold(actor);
+    const rawPreRetreatHp = retreatHpThreshold(actor);
+    const preRetreatHp = this.mode === 'retreat'
+      ? Math.max(rawPreRetreatHp, this._rankedRetreatHpThreshold || 0)
+      : rawPreRetreatHp;
+    if (this.mode !== 'retreat') this._rankedRetreatHpThreshold = 0;
     let blockNativeRetreat = false;
     if (this.mode === 'retreat' || preHpFrac < preRetreatHp) {
       const preGoal = preGoalNow;
@@ -1333,6 +1338,7 @@ export function installRankedBots(api = {}) {
         this.mode = this.target ? 'fight' : 'paint';
         this.retreatT = 0;
         this.path = null;
+        this._rankedRetreatHpThreshold = 0;
         if (this._rankedRetreatBlockT <= 0) this._rankedRetreatBlockT = 1.5;
       }
       blockNativeRetreat = preHpFrac < preRetreatHp
@@ -1428,14 +1434,22 @@ export function installRankedBots(api = {}) {
     const hpFrac = (Number.isFinite(actor.hp) ? actor.hp : hpMax) / hpMax;
     const objectiveLocked = goal.action === 'carry' || goal.action === 'ride' || goal.action === 'barrier'
       || (goal.action === 'paint' && hpFrac >= 0.25);
-    const retreatHp = retreatHpThreshold(actor);
+    const rawRetreatHp = retreatHpThreshold(actor);
+    const retreatHp = this.mode === 'retreat'
+      ? Math.max(rawRetreatHp, this._rankedRetreatHpThreshold || 0, preRetreatHp)
+      : rawRetreatHp;
     const retreating = !carrier && !objectiveLocked && !clamThrowReachable && this.mode === 'retreat'
       && (!Number.isFinite(actor.hp) || (hpFrac < retreatHp && (actor.lastDamage ?? 99) < 0.75
         && this.retreatT > 1.5 && Boolean(this.path && this.pi < this.path.length)));
-    if (this.mode === 'retreat' && !retreating) {
+    if (retreating) {
+      this._rankedRetreatHpThreshold = retreatHp;
+    } else if (this.mode === 'retreat') {
       this.mode = this.target ? 'fight' : 'paint';
       this.retreatT = 0;
+      this._rankedRetreatHpThreshold = 0;
       if (this._rankedRetreatBlockT <= 0) this._rankedRetreatBlockT = 1.5;
+    } else {
+      this._rankedRetreatHpThreshold = 0;
     }
     const zonesCombat = engine.mode === 'zones' && (goal.action === 'paint' || goal.action === 'defend');
     const baseDuelMaxDist = Number.isFinite(teamPlan?.duelMaxDist)
