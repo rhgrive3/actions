@@ -1334,9 +1334,19 @@ export function installRankedBots(api = {}) {
     // genuinely visible duels and resume objective steering when they end.
     const enemy = typeof this._trackedTarget === 'function' ? this._trackedTarget() : this.target;
     const enemyHidden = botCoverIsTargetHidden(this) || Boolean(this._perception && !this._perception.visible);
+    // HT-9 (anti-cheat): duel delegation is decided by the tracked target --
+    // the live actor while visible, else the last-sighting ghost -- never by
+    // the hidden enemy's live position. With a perception snapshot, snap.pos
+    // already holds that ghost/live copy; without one, _trackedTarget() does.
+    // The no-tracker fallback (unit mocks only; production brains always
+    // provide _trackedTarget per the bots.js invariant) trusts a live pos
+    // only when the target is not strictly hidden -- target + lastSeen
+    // record + seeTimer <= 1 -- so hidden production targets still read null.
     const enemyPos = this._perception
       ? (this._perception.hasTarget ? this._perception.pos : null)
-      : (enemy?.alive && !enemyHidden ? enemy?.pos : null);
+      : (typeof this._trackedTarget === 'function'
+        ? (enemy?.pos || null)
+        : (enemy?.alive && !enemyHidden ? (enemy?.pos || null) : null));
     const enemyDist = enemyPos ? Math.hypot(enemyPos.x - actor.pos.x, enemyPos.z - actor.pos.z) : Infinity;
     const rankedEscort = engine.mode === 'rainmaker'
       && !carrier
@@ -1365,8 +1375,12 @@ export function installRankedBots(api = {}) {
     const duelMaxDist = Number.isFinite(teamPlan?.duelMaxDist)
       ? teamPlan.duelMaxDist
       : duelParams.duelMaxDist;
+    // enemyDist is tracked-target based (ghost last sighting while hidden),
+    // so delegation keys on the last sighting, not the hidden live position
+    // (HT-9). coverPeek's holdDuelLock remains as the extension path when the
+    // sighting itself has aged out (seeTimer == 0).
     const duel = !retreat && (rankedEscort || towerCombat || clamCombat || zonesCombat) && enemy && this.target?.team !== actor.team
-      && ((!enemyHidden && this.seeTimer > 0 && enemyDist <= duelMaxDist)
+      && ((this.seeTimer > 0 && enemyDist <= duelMaxDist)
         || (duelParams.holdDuelLock && enemyDist <= duelMaxDist));
     if ((refill || retreat || duel) && nativeTail
       && typeof oldTail === 'function') {
