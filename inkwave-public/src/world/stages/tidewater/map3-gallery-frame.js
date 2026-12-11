@@ -68,33 +68,42 @@ export function bridgeTransferFrame(b, f) {
   });
 }
 
+// The low market street is a lane under a 4.2 ceiling. The follow camera
+// (pivot 1.85, boom 4.5; squid 1.3 and 4.1) only reaches that ceiling when it
+// looks at least ~29 degrees down, and the lens clamp can leave it ~0.02 under
+// it. Past the 0.15 near plane its centre ray has then dropped at least
+// ~0.09. Every piece of this frame stays inside that band under the deck, so
+// it cannot cover the reticle's floor target (review 4872105535: beams 0.5
+// deep hid the paint point that the aim ray really hit).
+export const MARKET_COFFER_DEPTH = .09;
+
 export function marketCofferFrame(b, f) {
   const F=frame(f);
   // The outer foundation and inner partition are part of the authored real
-  // arcade. Transverse oak beams bear on them before cantilevering over the
-  // existing low street. A hooked iron knee receives the outer beam end;
-  // no new waist-height column, fake doorway or hidden blocking wall.
+  // arcade. Shallow transverse oak joists bear on them; flat iron haunch
+  // straps, not hanging knees, take the outer beam ends. No waist-height
+  // column, fake doorway or hidden blocking wall.
   b.scope(f.id+':coffer-frame','tidewater-gallery-frame',()=>{
     const partition=6.40; // inside face of the continuous partition on both halves
     for(const u of [1.62,partition-.10,F.w-.30]) {
-      box(b,F,'wood',JOIST,u,-.16,F.d/2,.36,.32,F.d-.38);
-      box(b,F,'wood',END,u,-.327,F.d/2,.40,.048,F.d-.42);
+      box(b,F,'wood',JOIST,u,-.0375,F.d/2,.36,.075,F.d-.38);
+      box(b,F,'wood',END,u,-.08,F.d/2,.40,.01,F.d-.42);
     }
-    const knee=[[0,-.16],[2.64,-.16],[2.64,-.27],[1.99,-.28],[1.49,-.35],
-      [.99,-.47],[.64,-.61],[.34,-.77],[0,-.77]];
+    const strap=[[0,-.012],[2.64,-.012],[2.64,-.03],[1.99,-.034],[1.49,-.044],
+      [.99,-.056],[.64,-.068],[.34,-.078],[0,-.078]];
     for(const v of [1.38,F.d*.5,F.d-2.0]) {
-      box(b,F,'wood',WOOD,F.w/2,-.27,v,F.w-.44,.45,.38);
-      // Dark binding ends and individually stepped tenons read at eye height.
-      box(b,F,'metal',STEEL,F.w-.40,-.30,v,.14,.46,.405);
-      box(b,F,'metal',STEEL,partition+.18,-.32,v,.17,.40,.405);
-      box(b,F,'wood',END,F.w-.205,-.26,v,.034,.38,.30);
-      plate(b,F,'metal',WEB,partition-.035,-.04,v,knee,.21);
-      plate(b,F,'metal',BEARING,partition-.035,-.04,v+.005,
-        [[0,-.68],[.19,-.68],[.19,-.79],[0,-.79]],.29);
+      box(b,F,'wood',WOOD,F.w/2,-.044,v,F.w-.44,.088,.38);
+      // Dark binding ends and stepped tenons still read from the street.
+      box(b,F,'metal',STEEL,F.w-.40,-.0445,v,.14,.089,.405);
+      box(b,F,'metal',STEEL,partition+.18,-.042,v,.17,.084,.405);
+      box(b,F,'wood',END,F.w-.205,-.04,v,.034,.07,.30);
+      plate(b,F,'metal',WEB,partition-.035,0,v,strap,.21);
+      plate(b,F,'metal',BEARING,partition-.035,0,v+.005,
+        [[0,-.062],[.19,-.062],[.19,-.09],[0,-.09]],.29);
     }
     // Three short runs of boards in each bay, not a continuous screen over
-    // the roof. Their steps in depth allow the low camera to see the coffers.
+    // the roof. Their steps in depth let the low camera see the coffers.
     for(const u of [2.65,4.40,7.60,9.47,10.52])
-      box(b,F,'wood',u<6?WOOD:END,u,-.068,F.d/2,.19,.128,F.d-.43);
+      box(b,F,'wood',u<6?WOOD:END,u,-.038,F.d/2,.19,.072,F.d-.43);
   });
 }

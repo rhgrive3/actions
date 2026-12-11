@@ -14,10 +14,10 @@ function load(file) {
   if (cache.has(file)) return cache.get(file);
   const m = new vm.SourceTextModule(fs.readFileSync(file, 'utf8'), { context, identifier: file }); cache.set(file, m); return m;
 }
-const entry = new vm.SourceTextModule(`export * as THREE from 'three'; export {Level} from './src/world/level.js'; export * from './src/world/stages/map3-art.js'; export * from './src/world/stages/map3-layout.js';`, { context, identifier: path.join(publicRoot, 'map3-art-entry.js') });
+const entry = new vm.SourceTextModule(`export * as THREE from 'three'; export {Level} from './src/world/level.js'; export * from './src/world/stages/map3-art.js'; export * from './src/world/stages/map3-layout.js'; export { MARKET_COFFER_DEPTH } from './src/world/stages/tidewater/map3-gallery-frame.js';`, { context, identifier: path.join(publicRoot, 'map3-art-entry.js') });
 await entry.link((specifier, importer) => load(specifier === 'three' ? path.join(publicRoot, 'vendor/three/build/three.module.js') : specifier.startsWith('three/addons/') ? path.join(publicRoot, 'vendor/three/jsm', specifier.slice('three/addons/'.length)) : path.resolve(path.dirname(importer.identifier), specifier).replace('/inkwave-public/patches/', '/patches/')));
 await entry.evaluate();
-const { THREE, Level, MAP3_LAYOUTS, MAP3_ART_SKIN_EPSILON, createMap3Art, map3ArtColliders } = entry.namespace;
+const { THREE, Level, MAP3_LAYOUTS, MAP3_ART_SKIN_EPSILON, MARKET_COFFER_DEPTH, createMap3Art, map3ArtColliders } = entry.namespace;
 const tolerance = MAP3_ART_SKIN_EPSILON + 2e-5;
 function inside(record, min, max) {
   for (let axis = 0; axis < 3; axis++) {
@@ -72,6 +72,11 @@ for (const id of ['tidewater', 'kelpline']) {
         assert.ok(deck, r.id);
         const [x0,x1,z0,z1] = deck.rect;
         inside(r, [x0,deck.bottom-.84,z0], [x1,deck.bottom,z1]);
+        // Review 4872105535: the market coffers hang over a walkway where the
+        // follow camera reaches the ceiling. They stay in the band its centre
+        // ray never enters, so they cannot hide the aim point on the floor.
+        if (key[2] === 'coffer-frame') assert.ok(r.min[1] >= deck.bottom - MARKET_COFFER_DEPTH - tolerance,
+          r.id + ': coffer depth ' + (deck.bottom - r.min[1]).toFixed(3));
         const level = new Level(layout, map3ArtColliders(layout));
         const probe = new THREE.Vector3(), minClear = key[2] === 'transfer-frame' ? 2.9 : 3.35;
         let open = 0;

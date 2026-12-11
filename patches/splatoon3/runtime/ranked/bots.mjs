@@ -503,6 +503,20 @@ function rankedDetourPath(G, actor, target, maxUp, badNode, badFrom) {
   return p ? { path: p, goal: g } : null;
 }
 
+// Tower rider on a contested deck: move towards the far side of the pole.
+// Reads only public state (both teams riding, the Tower's position), never
+// where the other rider stands. Returns false when there is nothing to do.
+export function towerContestSearchMove(a, engine, physics, outMove) {
+  if (!a?.pos || a.specialActive || engine?.mode !== 'tower' || !outMove) return false;
+  const riders = engine.rule?.state?.riders, towerPos = point(engine.rule?.state?.position);
+  if (!Array.isArray(riders) || !(riders[0] > 0 && riders[1] > 0) || !towerPos) return false;
+  _contestFarSide.x = 2 * towerPos.x - a.pos.x;
+  _contestFarSide.y = a.pos.y;
+  _contestFarSide.z = 2 * towerPos.z - a.pos.z;
+  const hs = Math.max(0.8, finite(engine.stage?.tower?.halfSize, 1.4));
+  return computeTowerPoleOrbit(a, towerPos, hs, _contestFarSide, physics, outMove) === true;
+}
+
 function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, teamPlan) {
   const a = brain.a, it = a.intent;
   // ext10 (CR 4870005052): the Ink Vac blocked-segment TTL must advance
@@ -1174,27 +1188,17 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, tea
   // A contested deck is public (the Tower HUD shows it); the other rider's
   // position is not. When nobody is in sight, they can only be behind the
   // pole, so circle towards its far side until the duel path sees them.
-  // "In sight" is the duel path's own test: a last-seen memory alone
-  // (seeTimer <= 1) ends the duel, so it must not block the search either.
+  // steerRanked only runs on ticks the duel path declined, so no separate
+  // sight test here: a remembered rider (seeTimer <= 1) or a visible enemy
+  // beyond duel range must not hold the rider still either.
   // Without this both riders can hold opposite sides forever and the Tower
   // never moves again.
   let contestSearch = false;
-  if (navFlags.reachability && alreadyRiding && engine.mode === 'tower' && !a.specialActive
-    && !(brain.target && brain.target.team !== a.team && finite(brain.seeTimer) > 1 + 1e-9
-      && !(typeof brain._targetHidden === 'function' && brain._targetHidden()))) {
-    const riders = engine.rule?.state?.riders, towerPos = point(engine.rule?.state?.position);
-    if (Array.isArray(riders) && riders[0] > 0 && riders[1] > 0 && towerPos) {
-      _contestFarSide.x = 2 * towerPos.x - a.pos.x;
-      _contestFarSide.y = a.pos.y;
-      _contestFarSide.z = 2 * towerPos.z - a.pos.z;
-      const hs = Math.max(0.8, finite(engine.stage?.tower?.halfSize, 1.4));
-      if (computeTowerPoleOrbit(a, towerPos, hs, _contestFarSide, G?.physics, _navBoardScratch)) {
-        move.set(_navBoardScratch.x, 0, _navBoardScratch.z);
-        brain._needJump = false;
-        it.jump = false;
-        contestSearch = true;
-      }
-    }
+  if (navFlags.reachability && alreadyRiding && towerContestSearchMove(a, engine, G?.physics, _navBoardScratch)) {
+    move.set(_navBoardScratch.x, 0, _navBoardScratch.z);
+    brain._needJump = false;
+    it.jump = false;
+    contestSearch = true;
   }
   if (alreadyRiding && !contestSearch) holdGroundedTowerRider(brain, a);
   const dualiesFiringWait = isDualiesWeapon(a) && finite(a.weaponRunner?.firingT) > 0;
