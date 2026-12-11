@@ -7995,3 +7995,22 @@ AI/ルールへの差分: 到達できる経路が旧6,000探索上限で14件�
   - `holdout` 90s 4v4（`6511a19e9` 時点、各ルール 5 ペア・計 40 試合/アーム）で塗り平均 `622.89 -> 629.62 (+6.74 pt)`、ヤグラ進行 `569 -> 603 (+6.0%)`、エリア塗り `681.77 -> 719.93 (+5.6%)`、壁スタック `wallPinEvents 38 -> 13 (-65.8%)`、過剰塗り `overPaintShots 11937 -> 10496 (-12.1%)` を確認。一方で **全体進行合計は `2558 -> 2328 (-9.0%)` と低下し、エリア進行 `762 -> 577 (-24.3%)`・ホコ進行 `924 -> 869 (-6.0%)`・アサリ進行 `303 -> 279 (-7.9%)` の退行あり**（全体 K/D `0.9368 -> 0.9260`、塗り 95% CI `[-23.42, +37.72]` はサンプル 20 ペアで未決着）。
 - **確認状態**:
   - 上記テスト全件合格（PR #2095 Round 2 レビュー専任修正で未解決 12 スレッド全件を精査・修正し、回帰テスト `R4-21`〜`R4-27` を追加。`npm run check:patches` / `npm run audit:migration` 合格）。**修正後 HEAD での大規模計測（ABBA CPU / 32 ペア/ルール規模の holdout 比較）は未実施**（直近計測は `6511a19e9` 時点）。ブラウザ実対戦・iPad 実機は未確認（詳細は `reports/bot-cover-combat-20261209.md`）。
+
+### 2026-12-11 — PR #2095 ホットパス最適化・武器種別退行解消・独立レビュー修正（`bot/gemini-cover-combat-20261209`, runtime SHA `553dbc97b`）
+
+- **本家参照**: INKWAVE 独自の Bot 意思決定（Splatoon 3 Ver. 11.3.0 準拠ステージ・ブキパラメータ上で動作）。本家実機 AI との一致は主張しない。
+- **実装変更**:
+  - `patches/splatoon3/runtime/bot-cover-perception.mjs`: 同一ティックの銃口位置取得キャッシュ (`actor._coverMuzzleCache`)、LOS 判定の 60Hz→15Hz/30Hz スロットル整合、`resolveWeaponFamily` 統一。
+  - `patches/splatoon3/runtime/bot-cover-ballistics.mjs`: `makeScratchVec3()` に `dot(v)` を実装し `_bombDir` を `Physics.raycast` 契約と整合、`canStringerFullChargeLob` に `actor._strFullLobCache`（約 15Hz）を追加、スピナー（`splatling`）のチャージ／射撃中を `applyAntiJitterDamping` から除外。
+  - `patches/splatoon3/runtime/bot-cover-combat.mjs`: チャージャー／スピナーの初動チャージ開始時の `isChargeSpinStart` 保護（`actor.ink >= 2` ガード付き）、ワイパー（`splatana`）の近〜中距離斬撃を直撃壁クリップ抑制から除外、死コード `_liveClipPass` 削除、`botCoverReset` の残留タイマー／キャッシュ一括初期化。
+  - `patches/splatoon3/runtime/bot-cover-peek.mjs`: ワイパー（`splatana`）をフデ同様に近接武器として `evaluateCoverPeek` 対象外化、スピナー射撃中（`streaming`）の `OPEN`/`SHOOT`/`PEEK_OUT` 強制横出し・射撃抑制を防止、`chargeHoldProtected` に `actor.ink >= 2` ガードと `HIDE -> PEEK_OUT` の `inkFrac >= 0.15` ガードを追加（チャージャー空インク連射を解消）、ナワバリ `turfPeekOnly` 下でのチャージ武器の 2 回目逆側フリップを省略、`resetToOpen(st, true)` で `damagedEdgeSide/T`, `scanCooldown`, `prevCharging` を初期化。
+  - `patches/splatoon3/runtime/bot-cover-terrain.mjs`: スピナーの高台接近時解除（`dist < effectiveRange * 0.55`）およびリップ干渉時の横移動＋`0.30s` 解除、高台解除前の落下先水没／奈落判定ガード（`gy > fallDeathY + 0.35`）、ワイパーの高台固定解除、未使用変数 `wrT` 除去。
+  - `patches/splatoon3/tests/bot-cover-round1-regressions.test.mjs`: `evaluateCoverPeek` 引数順修正＋正対照（シューター `PEEK_OUT` 遷移確認）、ガチルール `SHOOT` 保護・`Physics.raycast` `dir.dot`・空インクチャージャー・水没落下ガード・`botCoverReset` 回帰テストを追加。
+- **再現・検証コマンド**:
+  - `node --experimental-vm-modules --test patches/splatoon3/tests/bot-cover-*.test.mjs`（**89/89 PASS**）
+  - `npm run test:direct-source && npm run check:patches && npm run audit:migration`（全件 PASS、`inkwave-public/` および `patches/splatoon3/upstream-lock.json` の `origin/main` 差分 **0 行**）
+  - 統制 CPU ABBA（`--workers 1`, 4 shooter mirror tasks, 60s, `107ae2542` vs `7a502bf9a`）: `botMs/tick 584.0 -> 628.4µs (+7.59%)`（修正前 `+26.5%` から大幅短縮）、`tickMs/tick 2873.9 -> 2947.3µs (+2.56%)`。
+  - 全 66 ブキ ナワバリ混合 A/B（24 タスク / 192 bot-games, 60s, `553dbc97b` vs `7a502bf9a`）: 全体塗り `1041.3 -> 1048.9 (+0.73%)`、全 11 武器種で有意悪化 (`SIG-`) **0 件**（`slosher +164.1 SIG+`）、`inkEmptyFireTicks 4 -> 5`（修正前 `49` から解消）、`waterDeaths 7 -> 6`。
+  - 全 66 ブキ ガチエリア A/B（24 タスク / 192 bot-games, 60s, `553dbc97b` vs `7a502bf9a`）: 全体塗り `818.7 -> 833.2 (+1.77%)`、全 11 武器種で `SIG-` **0 件**（`charger +154.4 SIG+`, K/D `0.41 -> 1.32`）、`inkEmptyFireTicks 6 -> 3`、`waterDeaths 1 -> 0`。
+  - スピナー 5 ペア A/B（20 タスク, 90s, `107ae2542` vs `7a502bf9a`）: `s3-spinner-hyper` 塗り `-3.00%`（修正前 `-8.65% worse` から `inconclusive` へ改善）、`s3-spinner-hypershort` `-2.46% (inconclusive)`、`shooter +2.71%`（K/D `1.34 -> 1.84`）。
+- **確認状態**: Node 22 ヘッドレス単体・統合テスト・パッチ監査・統制 CPU ABBA・全 66 ブキ ナワバリ／ガチエリア A/B 完了。ブラウザ実走およびガチヤグラ／ホコ／アサリの大規模 32 ペア比較は未実施（詳細は `reports/bot-cover-combat-20261209.md`）。
