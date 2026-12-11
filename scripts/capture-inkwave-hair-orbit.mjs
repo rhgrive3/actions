@@ -9,6 +9,9 @@ import crypto from 'node:crypto';
 import {chromium} from 'playwright';
 const [arg,out]=process.argv.slice(2);
 if(!arg||!out) throw Error('usage: IW_CHROME=chrome node scripts/capture-inkwave-hair-orbit.mjs SITE OUTPUT');
+const tideInk=process.env.IW_TIDE_INK ?? "#abb924";
+if(!/^#[0-9a-f]{6}$/i.test(tideInk)) throw Error("IW_TIDE_INK must be a CSS #RRGGBB color");
+const profileCloseup=process.env.IW_HAIR_PROFILE === "1";
 const root=path.resolve(arg), manifest=JSON.parse(fs.readFileSync(path.join(root,'inkwave-build.json')));
 const hash=b=>crypto.createHash('sha256').update(b).digest('hex');
 if(hash(JSON.stringify(manifest.artifacts))!==manifest.contentHash) throw Error('invalid build manifest');
@@ -49,12 +52,12 @@ try{
   window.lab={THREE,scene,Character,renderer,cam,maskMaterials};
  },size);
  fs.mkdirSync(out,{recursive:true});
- const angles=[0,20,45,90,135,155,180,205,225,270,315,340];
+ const angles=profileCloseup ? [0,20,45,78,90,102,135,180,225,258,270,282,315,340] : [0,20,45,90,135,155,180,205,225,270,315,340];
  for(const [hair,hat,staticPose] of [[0,0,true],[0,0,false],[0,1,false],[2,0,false],[3,0,false]]){
-  await page.evaluate(async({hair,hat,staticPose,motion})=>{
+  await page.evaluate(async({hair,hat,staticPose,motion,tideInk})=>{
    const l=window.lab,{Character,scene}=l;
    if(l.c){scene.remove(l.c.root);l.c.dispose();}
-   const c=l.c=new Character({name:'Tide comparison',sourceMotion:motion==='source',color:hair===0?'#abb924':hair===2?'#e68c31':'#506ee5',style:{hair,hat,skin:1,outfit:0,eyes:1,brows:0}});
+   const c=l.c=new Character({name:'Tide comparison',sourceMotion:motion==='source',color:hair===0?tideInk:hair===2?'#e68c31':'#506ee5',style:{hair,hat,skin:1,outfit:0,eyes:1,brows:0}});
    c.setLod('hero');
    scene.add(c.root);
    await c._sourceMotionLoader; await c.sourceMotion?.ready;
@@ -62,7 +65,7 @@ try{
    if(!staticPose && !!c.sourceMotion?.active!==(motion==='source')) throw Error('motion path '+c.sourceMotion?.status);
    c.tank.group.visible=false;
    if(staticPose&&c.weapon?.pivot)c.weapon.pivot.visible=false;
-  },{hair,hat,staticPose,motion});
+  },{hair,hat,staticPose,motion,tideInk});
   for(const angle of hair===0&&hat===0?angles:[0,90,180]){
    const metrics=await page.evaluate(({angle,size})=>{
     const {c,cam,scene,renderer,THREE}=window.lab;
@@ -100,15 +103,15 @@ try{
  }
  const spin=[];
  for(const lod of ['hero','game','far']){
-  await page.evaluate(async({lod,motion})=>{
+  await page.evaluate(async({lod,motion,tideInk})=>{
    const l=window.lab,{Character,scene,cam}=l;
    scene.remove(l.c.root);l.c.dispose();
-   const c=l.c=new Character({name:'Tide comparison',sourceMotion:motion==='source',color:'#abb924',style:{hair:0,hat:0,skin:1,outfit:0,eyes:1,brows:0}});
+   const c=l.c=new Character({name:'Tide comparison',sourceMotion:motion==='source',color:tideInk,style:{hair:0,hat:0,skin:1,outfit:0,eyes:1,brows:0}});
    c.setLod(lod);scene.add(c.root);
    await c._sourceMotionLoader; await c.sourceMotion?.ready;
    // Keep tank and weapon visible for the motion/occlusion probe.
    cam.position.set(0,1.22,3.5);cam.lookAt(0,1.16,0);
-  },{lod,motion});
+  },{lod,motion,tideInk});
   for(const frame of [0,20,35,45,50,65,85,120]){
    const state=await page.evaluate(({frame,motion})=>{
     const {c,scene,cam,renderer}=window.lab;
@@ -130,6 +133,6 @@ try{
   }
   await page.evaluate(()=>{window.lab.lastFrame=-1;});
  }
- fs.writeFileSync(path.join(out,'capture.json'),JSON.stringify({contentHash:manifest.contentHash,served,errors,motion,report,spin},null,2));
+ fs.writeFileSync(path.join(out,'capture.json'),JSON.stringify({contentHash:manifest.contentHash,served,errors,motion,tideInk,profileCloseup,report,spin},null,2));
  if(errors.length)throw Error(JSON.stringify(errors));
 }finally{await browser?.close();server.close();}

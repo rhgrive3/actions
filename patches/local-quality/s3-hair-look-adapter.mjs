@@ -68,7 +68,7 @@ const EDITS = {
   'src/game/character-mats.js': [
     ['saucers: isolate the moist lip from the underlying hair material',
       '        float iwSuck = 0.0; float iwGear = 0.0; float iwGearCls = 0.0; float iwH = 0.0; float iwTipK = 0.0; float iwAO = 1.0; float iwCup = 0.0;\n',
-      '        float iwSuck = 0.0; float iwGear = 0.0; float iwGearCls = 0.0; float iwH = 0.0; float iwTipK = 0.0; float iwAO = 1.0; float iwCup = 0.0; float iwSaucerLip = 0.0; float iwTideLining = 0.0;\n'],
+      '        float iwSuck = 0.0; float iwGear = 0.0; float iwGearCls = 0.0; float iwH = 0.0; float iwTipK = 0.0; float iwAO = 1.0; float iwCup = 0.0; float iwSaucerLip = 0.0; float iwTideLining = 0.0; float iwTideCoat = 0.0;\n'],
     ['shared: cream and cap rim masks',
       ' + EMBLEM + HAT_GLSL + GUMMY_PARS,\n',
       ' + EMBLEM + HAT_GLSL + GUMMY_PARS + /* glsl */`\n' +
@@ -84,17 +84,15 @@ const EDITS = {
       '          return 1.0 - clamp(tint / inkPeak, 0.0, 1.0);\n' +
       '        }\n' +
       '        float iwTideFleck(vec2 q) {\n' +
-      '          // Original asymmetric mottling in ribbon coordinates, not imported art.\n' +
-      '          // Shorter ellipses compensate for the long slender ribbon projection.\n' +
-      '          // Unequal scales and staggered rows avoid a sequence of identical dots.\n' +
-      '          vec2 a = (q - vec2(0.57, 0.37)) * vec2(44.0, 9.0);\n' +
-      '          vec2 b = (q - vec2(0.64, 0.68)) * vec2(37.0, 8.0);\n' +
-      '          vec2 c = (q - vec2(0.70, 0.29)) * vec2(34.0, 8.5);\n' +
-      '          vec2 d = (q - vec2(0.74, 0.79)) * vec2(44.0, 12.0);\n' +
-      '          vec2 e = (q - vec2(0.80, 0.50)) * vec2(28.0, 7.3);\n' +
-      '          vec2 f = (q - vec2(0.86, 0.76)) * vec2(39.0, 10.0);\n' +
-      '          vec2 g = (q - vec2(0.89, 0.30)) * vec2(38.0, 9.0);\n' +
-      '          vec2 h = (q - vec2(0.94, 0.57)) * vec2(43.0, 11.2);\n' +
+      '          // Staggered, gently sheared marks are authored in ribbon coordinates, not imported art.\n' +
+      '          vec2 a = (q - vec2(0.49, 0.40)) * vec2(45.0, 9.8); a.x += 0.19*a.y;\n' +
+      '          vec2 b = (q - vec2(0.54, 0.67)) * vec2(40.0, 9.5); b.y -= 0.17*b.x;\n' +
+      '          vec2 c = (q - vec2(0.62, 0.24)) * vec2(38.0, 8.8); c.x += 0.13*c.y;\n' +
+      '          vec2 d = (q - vec2(0.65, 0.78)) * vec2(37.0, 11.0); d.y += 0.12*d.x;\n' +
+      '          vec2 e = (q - vec2(0.70, 0.49)) * vec2(34.0, 8.2); e.y -= 0.12*e.x;\n' +
+      '          vec2 f = (q - vec2(0.78, 0.76)) * vec2(32.0, 9.3); f.x -= 0.21*f.y;\n' +
+      '          vec2 g = (q - vec2(0.81, 0.29)) * vec2(36.0, 8.8); g.y += 0.16*g.x;\n' +
+      '          vec2 h = (q - vec2(0.90, 0.52)) * vec2(32.0, 8.0); h.x += 0.16*h.y;\n' +
       '          return min(min(min(dot(a,a), dot(b,b)), min(dot(c,c), dot(d,d))),\n' +
       '                     min(min(dot(e,e), dot(f,f)), min(dot(g,g), dot(h,h))));\n' +
       '        }\n' +
@@ -172,18 +170,25 @@ const EDITS = {
       '            // All vertices of a scalp primitive take this branch. Evaluate derivatives before\n' +
       '            // choosing outer/inner and lower/upper regions, even for helper fragments.\n' +
       '            vec2 tideFootprint = fwidth(tideUV);\n' +
-      '            if (vHair.x > 1.5 && tideU > 0.37 && panelInner < 0.001) {\n' +
-      '              float stain = smoothstep(0.37, 0.76, tideU);\n' +
+      '            if (vHair.x > 1.5 && tideU > 0.40 && panelInner < 0.001) {\n' +
+      '              float stain = smoothstep(0.40, 0.69, tideU);\n' +
+      '              float depth = smoothstep(0.55, 0.84, tideU);\n' +
       '              vec3 contrast = iwTideContrast(tc);\n' +
-      '              vec3 rind = vec3(0.075, 0.065, 0.078) + contrast * 0.055;\n' +
-      '              diffuseColor.rgb = mix(diffuseColor.rgb, rind, stain);\n' +
-      '              if (tideU > 0.50) {\n' +
+      '              vec3 pigment = contrast * contrast;\n' +
+      '              // Keep the team ink through the shaft, then pass through a warm olive/umber\n' +
+      '              // shoulder before the darker distal color. The flecks are dye, not enamel glare.\n' +
+      '              vec3 shoulder = mix(vec3(0.145, 0.105, 0.087), tc * 0.38, 0.32);\n' +
+      '              vec3 rind = vec3(0.073, 0.056, 0.076) + pigment * 0.034;\n' +
+      '              diffuseColor.rgb = mix(diffuseColor.rgb, mix(shoulder, rind, depth), stain);\n' +
+      '              iwTideCoat = tideU;\n' +
+      '              if (tideU > 0.45) {\n' +
       '                float d = iwTideFleck(tideUV);\n' +
-      '                float footprint = max(tideFootprint.x * 36.0, tideFootprint.y * 10.0);\n' +
-      '                float aa = clamp(0.52 * footprint, 0.015, 0.58);\n' +
-      '                float mark = (1.0 - smoothstep(0.86 - aa, 1.0 + aa, d)) * (1.0 - smoothstep(0.55, 1.65, footprint));\n' +
-      '                mark *= smoothstep(0.50, 0.54, tideU) * (1.0 - smoothstep(0.965, 1.0, tideU));\n' +
-      '                diffuseColor.rgb = mix(diffuseColor.rgb, rind * 1.46 + contrast * 0.044, mark * stain * 0.89);\n' +
+      '                float footprint = max(tideFootprint.x * 35.0, tideFootprint.y * 10.0);\n' +
+      '                float aa = clamp(0.45 * footprint, 0.018, 0.56);\n' +
+      '                float mark = (1.0 - smoothstep(0.71 - aa, 1.05 + aa, d)) * (1.0 - smoothstep(0.55, 1.65, footprint));\n' +
+      '                mark *= smoothstep(0.45, 0.53, tideU) * (1.0 - smoothstep(0.965, 1.0, tideU));\n' +
+      '                vec3 dye = vec3(0.132, 0.132, 0.150) + pigment * vec3(0.189, 0.137, 0.205);\n' +
+      '                diffuseColor.rgb = mix(diffuseColor.rgb, dye, mark * mix(0.29, 0.92, smoothstep(0.48, 0.79, tideU)));\n' +
       '              }\n' +
       '            } else if (tideU < -0.38 && panelInner < 0.001) {\n' +
       '              // Short nape locks transition to quiet shadow/violet without distal print.\n' +
@@ -194,7 +199,7 @@ const EDITS = {
       '              float along = vStrand.z, across = vStrand.w;\n' +
       '              // A slim warm meniscus at the long lock edges, not a white liner.\n' +
       '              float turn = smoothstep(0.01, 0.115, min(across, 1.0 - across));\n' +
-      '              vec3 tissue = mix(vec3(0.147, 0.128, 0.155), tc, 0.07) * mix(0.86, 1.0, vHair.z);\n' +
+      '              vec3 tissue = mix(vec3(0.158, 0.143, 0.151), tc, 0.07) * mix(0.86, 1.0, vHair.z);\n' +
       '              if (vHair.x > 1.5) tissue += (1.0 - turn) * vec3(0.065, 0.038, 0.020);\n' +
       '              else tissue *= 0.80;\n' +
       '              iwTideLining = panelInner * mix(0.90, 1.0, turn);\n' +
@@ -210,6 +215,18 @@ const EDITS = {
       '              diffuseColor.rgb = mix(diffuseColor.rgb, mix(tc, vec3(1.0), 0.45), mask * 0.8);\n' +
       '              diffuseColor.rgb = mix(diffuseColor.rgb, core * 0.6, dish * 0.55);\n' +
       '              iwSuck = max(iwSuck, mask);\n',
+      '              if (vHair.x > 1.5) {\n' +
+      '                // One shallow oval saucer on the inner paddle; mesh provides the relief.\n' +
+      '                // The center/radii follow the same ribbon coordinates as the sculpted inset.\n' +
+      '                vec2 insetUV = (vec2(tideU, across) - vec2(0.69, 0.50)) * vec2(8.6957, 3.8462);\n' +
+      '                float insetD = dot(insetUV, insetUV);\n' +
+      '                float detail = 1.0 - smoothstep(0.25, 0.70, max(tideFootprint.x * 8.6957, tideFootprint.y * 3.8462));\n' +
+      '                float basin = (1.0 - smoothstep(0.07, 0.84, insetD)) * detail * panelInner;\n' +
+      '                float ovalLip = smoothstep(0.53, 0.83, insetD) * (1.0 - smoothstep(0.89, 1.15, insetD)) * detail * panelInner;\n' +
+      '                diffuseColor.rgb *= 1.0 - basin * 0.19;\n' +
+      '                diffuseColor.rgb += tissue * (0.085 * ovalLip);\n' +
+      '                iwSaucerLip = ovalLip * 0.14;\n' +
+      '              } else { // Existing smaller nape lining treatment.\n' +
       '              float row = across > 0.5 ? 0.5 : 0.0;\n' +
       '              float longitudinal = fract(along / 0.034 + row) - 0.5;\n' +
       '              float lateral = (abs(across - 0.5) - 0.22) / 0.24;\n' +
@@ -226,7 +243,8 @@ const EDITS = {
       '              diffuseColor.rgb = mix(diffuseColor.rgb, tissue * 0.84, dish * 0.65);\n' +
       '              iwSaucerLip = rim * resolved * 0.40;\n' +
       '              iwH += (0.00048 * rim - 0.00035 * dish) * resolved;\n' +
-      '              iwSuck = max(iwSuck, mask);\n'],
+      '              iwSuck = max(iwSuck, mask);\n' +
+      '              }\n'],
     ['strands: pale inner face',
       '            diffuseColor.rgb = mix(diffuseColor.rgb, mix(base, light, 0.2), 0.22 * smoothstep(-0.3, -0.85, cs) * step(iwCup, 0.5));\n',
       '            diffuseColor.rgb = mix(diffuseColor.rgb, mix(base, light, 0.2), 0.22 * smoothstep(-0.3, -0.85, cs) * step(iwCup, 0.5));\n' +
@@ -267,6 +285,14 @@ const EDITS = {
       '              float lining = iwTideLining * (1.0 - iwHurtM);\n' +
       '              material.clearcoat *= mix(1.0, 0.43, lining);\n' +
       '              material.clearcoatRoughness = mix(material.clearcoatRoughness, min(0.30 + geometryRoughness, 1.0), lining);\n' +
+      '            }\n' +
+      '            if (iwTideCoat > 0.0) {\n' +
+      '              // Moving, level-filtered clearcoat glint; neither the pigment nor emission carry it.\n' +
+      '              float coat = smoothstep(0.40, 0.56, iwTideCoat) * (1.0 - iwHurtM);\n' +
+      '              float wetTip = smoothstep(0.65, 0.83, iwTideCoat);\n' +
+      '              material.clearcoat = mix(material.clearcoat, mix(0.42, 0.75, wetTip) * mix(0.65, 1.0, iwAO), coat);\n' +
+      '              float satin = mix(0.22, 0.142, wetTip);\n' +
+      '              material.clearcoatRoughness = mix(material.clearcoatRoughness, min(satin + geometryRoughness, 1.0), coat);\n' +
       '            }\n' +
       '            // The narrow rolled rim reflects more sharply than the bowl; no paint/emission highlight.\n' +
       '            float cupSpec = iwSaucerLip * (1.0 - iwHurtM);\n' +
@@ -443,9 +469,9 @@ const EDITS = {
       '    };\n' +
       '    // Both near meshes and the far silhouette follow the same spine. Start past\n' +
       '    // the coarsest lined ring, so the sides cannot tear from the cap.\n' +
-      '    const iwTailFlare = u => 0.082*sstep(0.54,0.92,u) + 0.008*sstep(0.84,1,u);\n' +
-      '    const iwTailDrop = u => 0.248*sstep(0.37,1,u);\n' +
-      '    const iwTailSweep = u => -0.032*sstep(0.40,0.67,u) + 0.054*sstep(0.65,0.94,u);\n' +
+      '    const iwTailFlare = u => 0.021*sstep(0.53,0.87,u) - 0.011*sstep(0.68,0.94,u);\n' +
+      '    const iwTailDrop = u => 0.214*sstep(0.37,1,u);\n' +
+      '    const iwTailSweep = u => 0.046*sstep(0.37,0.65,u) + 0.020*sstep(0.57,0.82,u) - 0.008*sstep(0.86,1,u);\n' +
       '    const iwSide = si===2 ? -1 : 1;\n' +
       '    const curvePoint = (u) => {\n' +
       '      const p = new V3(mid.x,lerp(mid.y,botY,iwTailProgress(u) * (1-iwCompact*sstep(0.02,0.54,u))),mid.z);\n' +
@@ -478,7 +504,7 @@ const EDITS = {
       '          return p;\n'],
     ['tide: softly turn the broader sides toward the rear view at the tip',
       '        p.y=lerp(centerShell.y,shell.y,cap)-([0.026,0.034,0.022,0.022,0.034,0.026][si])*Math.sin(theta);\n',
-      '        p.y=lerp(centerShell.y,shell.y,cap)-(iwSideLock ? 0.037 : iwNape ? 0.036 : 0.031)*Math.sin(theta);\n' +
+      '        p.y=lerp(centerShell.y,shell.y,cap)-(iwSideLock ? 0.048 : iwNape ? 0.036 : 0.031)*Math.sin(theta);\n' +
       '        if (iwTurn) {\n' +
       '          const x=p.x-centerShell.x, z=p.z-centerShell.z;\n' +
       '          p.x=centerShell.x+iwCos*x+iwSin*z; p.z=centerShell.z-iwSin*x+iwCos*z;\n' +
@@ -488,10 +514,14 @@ const EDITS = {
       '        const bulge=(iwSideLock ? 0.020+0.024*sstep(0.52,0.83,u) : 0.024)*Math.sin(Math.PI*f)*sstep(0.17,0.58,u)*cap;\n'],
     ['tide: tip curl stays in the free portion, after the joined root',
       '        const inner=p.clone().addScaledVector(radial,-0.018*Math.sin(Math.PI*f)*sstep(0.05,0.35,u)*cap);\n',
+      '        // Create a rounded outer dome without pushing the lining into the arms.\n' +
+      '        // The pressure falls away along the front/back edges of the leaf.\n' +
+      '        const dome = iwSideLock ? 0.040*iwEgg*Math.sqrt(Math.max(0,4*f*(1-f)))*cap : 0;\n' +
       '        if (iwSideLock) {\n' +
       '          p.z += (p.z-centerShell.z)*iwBladeDepth;\n' +
-      '          p.x += iwSide*iwTailFlare(u);\n' +
-      '          p.y -= iwTailDrop(u) + 0.024*sstep(0.75,1,u)*(f-0.5)*iwSide*cap;\n' +
+      '          const lateral = 1-0.19*sstep(0.45,0.76,u);\n' +
+      '          p.x = centerShell.x+(p.x-centerShell.x)*lateral+iwSide*(iwTailFlare(u)+dome-0.012*iwEgg);\n' +
+      '          p.y -= iwTailDrop(u) + 0.018*sstep(0.67,0.94,u)*(f-0.5)*iwSide*cap;\n' +
       '          p.z += iwTailSweep(u);\n' +
       '        } else if (u > splitStart) {\n' +
       '          // Tuck the free ends in under the cap and carry four separate lobes\n' +
@@ -502,8 +532,16 @@ const EDITS = {
       '        }\n' +
       '        const inner=p.clone(), thickness=iwSideLock ? 0.013+0.034*sstep(0.53,0.82,u) : 0.018;\n' +
       '        const depth=-thickness*Math.sin(Math.PI*f)*sstep(0.05,0.35,u)*cap;\n' +
-      '        inner.x += depth*(radial.x*iwCos + radial.z*iwSin);\n' +
-      '        inner.z += depth*(-radial.x*iwSin + radial.z*iwCos);\n'],
+      '        inner.x += depth*(radial.x*iwCos + radial.z*iwSin)-iwSide*dome;\n' +
+      '        inner.z += depth*(-radial.x*iwSin + radial.z*iwCos);\n' +
+      '        if (D.lod !== \'far\' && iwSideLock && iwEgg > 0) {\n' +
+      '          // A shallow oval depression on the inner paddle only. Both the\n' +
+      '          // untouched outer shell and the shared perimeter stay closed.\n' +
+      '          const cupR = Math.hypot((u-0.69)/0.115,(f-0.50)/0.26);\n' +
+      '          const dish=0.017*(1-sstep(0.22,0.95,cupR));\n' +
+      '          const rim=0.0028*sstep(0.65,0.86,cupR)*(1-sstep(0.91,1.12,cupR));\n' +
+      '          inner.x += iwSide*(dish-rim)*iwEgg;\n' +
+      '        }\n'],
     ['tide: retain only the closed outer edges for normal welding',
       '  const roots = capRows[4];\n',
       '  const roots = capRows[4];\n' +
@@ -540,11 +578,14 @@ const EDITS = {
       '      const iwFreeSide=iwCompact ? sstep(splitStart,0.86,u) : 0;\n' +
       '      // Thin upper stalk, wide lower leaf and a narrow point. The pitch in XZ\n' +
       '      // is eased out of the root so all viewpoints see the same section.\n' +
-      '      const iwTurn=iwSideLock ? -iwSide*0.38*sstep(0.42,0.84,u) : 0;\n' +
+      '      const iwTurn=iwSideLock ? -iwSide*0.19*sstep(0.42,0.84,u) : 0;\n' +
       '      const iwCos=iwTurn ? Math.cos(iwTurn) : 1, iwSin=iwTurn ? Math.sin(iwTurn) : 0;\n' +
       '      const iwLeaf=1-0.56*sstep(splitStart,0.50,u)+0.99*sstep(0.52,0.79,u);\n' +
-      '      const iwBladeDepth=iwSideLock ? 0.28*sstep(0.56,0.82,u) : 0;\n' +
-      '      const iwPoint=1-0.45*sstep(0.90,0.998,u);\n' +
+      '      // Widen in depth at the neck and shoulder, not sideways in the front view.\n' +
+      '      const iwDepthShoulder = 0.49*sstep(splitStart,0.54,u)*(1-sstep(0.59,0.85,u));\n' +
+      '      const iwBladeDepth=iwSideLock ? 0.145*sstep(0.53,0.78,u)+iwDepthShoulder : 0;\n' +
+      '      const iwPoint=1-0.55*sstep(0.84,0.997,u);\n' +
+      '      const iwEgg=sstep(0.45,0.72,u)*(1-sstep(0.77,1,u));\n' +
       `      const width=cap*(iwSideLock ? iwLeaf*iwPoint : lerp(1,iwNape ? 0.81 : ${S3_STRANDS.panel},split)*lerp(1,0.36,sstep(0.55,0.94,u)));\n` +
       '      for(let k=0;k<=count;k++) {\n'],
     ['tide: no per-vertex taper calculation',

@@ -101,8 +101,27 @@ test('Tide far mesh retains pre-PR connectivity and skin weights while matching 
         `${lod}: the blade expands from a narrow stem rather than keeping a curtain width`);
       assert.ok(width(nL-1) < 0.69*distal,
         `${lod}: the blade tapers to the round point, not a flat-cut end`);
-      assert.ok(Math.abs(mid(body).x) > Math.abs(mid(upper).x)+0.075,
-        `${lod}: the free blade opens farther out than the root`);
+      // The retail bind silhouette widens mainly in the sagittal plane.
+      // Keep a modest shoulder clearance without fanning both locks out.
+      const lateralSplay = Math.abs(mid(body).x) - Math.abs(mid(upper).x);
+      assert.ok(lateralSplay > 0.022 && lateralSplay < 0.055,
+        `${lod}: clearance should come mostly from the forward sweep, not lateral spread`);
+      assert.ok(mid(body).z > mid(upper).z + 0.022,
+        `${lod}: free side locks clear the arms in front of the upper stalk`);
+
+      const open = Math.round(body*0.81), center = Math.floor(cols/2);
+      const inside = col => p(at(open,col)+1);
+      const quarter = Math.round((cols-1)*0.24);
+      const rimX = 0.5*(inside(quarter).x + inside(cols-1-quarter).x);
+      const bowlX = Math.sign(mid(open).x)*(inside(center).x-rimX);
+      if (lod === 'far') {
+        assert.ok(Math.abs(bowlX) < 0.012, 'coarse LOD does not invent a large creased depression');
+      } else {
+        assert.ok(bowlX > 0.012 && bowlX < 0.028,
+          `${lod}: the central lining recedes behind its two inner lip edges`);
+        assert.ok(mid(open).distanceTo(inside(center)) > 0.035,
+          `${lod}: the recessed lining must not touch the outer dome`);
+      }
       const tip=p(points[idx].tip);
       assert.ok(tip.y < 0.71 && tip.y > 0.63,
         `${lod}: temple lock reaches beyond the waist without hanging below the hands`);
