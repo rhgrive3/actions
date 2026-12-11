@@ -148,14 +148,15 @@ jobs:
           # weapon x seed x side is present for both commits (PR #2110 review): a timed-out shard
           # drops its seeds from both variants, which pairing alone does not reveal.
           flag=""; [ "$NSS" = true ] && flag="--no-sub-special"
+          # The step shell is bash -e; capture the exit code so the summary is still written.
+          rc=0
           node cand/scripts/benchmarks/bot-duel-adhoc-report.mjs --shards shards --base-sha "$BASE" \
-            --cand-sha "$GITHUB_SHA" --weapons "$WEAPONS" --seeds "$SEEDS" $flag --md compare.md
-          rc=$?
+            --cand-sha "$GITHUB_SHA" --weapons "$WEAPONS" --seeds "$SEEDS" $flag --md compare.md || rc=$?
           [ -f compare.md ] || echo "# report script failed (exit $rc), no verdict" > compare.md
           if [ "$DUEL_RESULT" != success ]; then
             # Never show a verdict table next to a failed shard; keep only the missing-match list.
             { echo "# INCOMPLETE: duel shards ended with '$DUEL_RESULT', no verdict"; echo
-              [ "$rc" = 2 ] && cat compare.md; } > compare.tmp
+              if [ "$rc" = 2 ]; then cat compare.md; fi; } > compare.tmp
             mv compare.tmp compare.md
             rc=1
           fi

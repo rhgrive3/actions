@@ -20,6 +20,7 @@ import {
   classifyStringerArchetype,
   computeStringerCombatCharge,
   resolveStringerClusterChargeFrac,
+  stringerCombatReleaseCharge,
   STRINGER_CLUSTER_MAX_DIST,
 } from './bot-ai-stringer.mjs';
 
@@ -122,7 +123,7 @@ export function botLowHpRetreatWorthwhile(brain, actor) {
   // Fighting on only pays when the next hit is ready now; a Bot that still has to
   // build a charge or sit out a long recovery loses the exchange as surely as the
   // escape, and the escape at least may break the sight line.
-  return !botNextHitReady(actor, fam, dist);
+  return !botNextHitReady(actor, fam, dist, brain);
 }
 
 // Readiness of the Bot's own next damaging hit (own weapon state only).
@@ -136,7 +137,7 @@ const READY_CHARGE = Object.freeze({ charger: 0.75, stringer: 0.5, splatling: 0.
 const STRINGER_READY_MAX_CLOSING = 1e3;
 const STRINGER_READY_MIN_NOISE = -1;
 
-export function botNextHitReady(actor, fam, dist = NaN) {
+export function botNextHitReady(actor, fam, dist = NaN, brain = null) {
   const wr = actor?.weaponRunner;
   if (!wr) return false;
   const family = fam || botRawWeaponFamily(actor.weapon, actor.weapon?.behaviorKind || actor.weapon?.kind || 'shooter');
@@ -153,10 +154,11 @@ export function botNextHitReady(actor, fam, dist = NaN) {
     // Unknown distance keeps the generic 0.5. Other stringers keep 0.5 (cluster frac is null).
     // DUEL-20261211-FLUIDV-READY-FAR (PR #2110 review): from 13.5 m out the generic 0.5 sat below the
     // charge the combat code releases at (e.g. ~0.70 at 16 m), so a Bot still drawing counted as ready and
-    // fought on instead of retreating. Outside the cluster band the Wellstring V now needs the lowest
-    // charge applyStringerCombat can release at for that distance: the release charge from
-    // computeStringerCombatCharge with the largest closing-speed cut and the lowest per-shot noise
-    // (STRINGER_READY_MIN_NOISE); enemy motion is not read here (own weapon state + distance only).
+    // fought on instead of retreating. Outside the cluster band the Wellstring V now needs the charge
+    // applyStringerCombat releases at: with the brain, the same inputs it uses (confirmed-sighting
+    // closing/lateral speed and this shot's noise; stringerCombatReleaseCharge); without one, the lowest
+    // release over those inputs (largest closing-speed cut, noise -1). The cluster band (< 13.5 m) keeps
+    // the measured min(0.5, cluster) rule.
     if (!(wr.charging)) return false;
     const charge = wr.charge || 0;
     if (Number.isFinite(dist) && classifyStringerArchetype(actor.weapon) === 'explosion') {
@@ -164,9 +166,11 @@ export function botNextHitReady(actor, fam, dist = NaN) {
         const cluster = resolveStringerClusterChargeFrac(actor.weapon, 'explosion');
         if (cluster !== null) return charge >= Math.min(READY_CHARGE.stringer, cluster);
       } else {
-        const release = computeStringerCombatCharge(
-          actor.weapon, dist, NaN, 'explosion', STRINGER_READY_MAX_CLOSING, 0, STRINGER_READY_MIN_NOISE,
-        );
+        const release = brain
+          ? stringerCombatReleaseCharge(brain, actor, dist, 'explosion')
+          : computeStringerCombatCharge(
+            actor.weapon, dist, NaN, 'explosion', STRINGER_READY_MAX_CLOSING, 0, STRINGER_READY_MIN_NOISE,
+          );
         return charge >= Math.max(READY_CHARGE.stringer, release);
       }
     }

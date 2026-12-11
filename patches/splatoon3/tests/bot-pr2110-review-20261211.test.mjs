@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { applySplatlingCombat } from '../runtime/bot-ai-splatling.mjs';
 import { botNextHitReady } from '../runtime/bot-engagement.mjs';
-import { computeStringerCombatCharge } from '../runtime/bot-ai-stringer.mjs';
+import { applyStringerCombat, computeStringerCombatCharge, stringerCombatReleaseCharge } from '../runtime/bot-ai-stringer.mjs';
 import { compare } from '../../../scripts/benchmarks/bot-duel-compare.mjs';
 
 function makeMove() {
@@ -89,4 +89,49 @@ test('DUEL-20261211-COMPARE-CONDITION: difficulty / targetKills / maxSeconds mis
   assert.throws(() => compare({ results: [r()] }, { results: [r({ targetKills: 3 })] }), /targetKills/);
   assert.throws(() => compare({ results: [r()] }, { results: [r({ maxSeconds: 120 })] }), /maxSeconds/);
   assert.doesNotThrow(() => compare({ results: [r()] }, { results: [r()] }));
+});
+
+// DUEL-20261211-FLUIDV-READY-FAR, second review: with the brain known, readiness at >= 13.5 m uses the
+// exact release charge of applyStringerCombat (same confirmed-sighting enemy motion and shot noise), so
+// a stationary enemy at 15.5 m is not "ready" at 0.55 while the combat code keeps drawing to ~0.57.
+test('DUEL-20261211-FLUIDV-READY-FAR: readiness matches the combat release for the visible target', () => {
+  const w = {
+    id: 's3-stringer-explosion', sourceMainActor: 'WeaponStringerExplosion', range: 23,
+    chargeTime: 80 / 60, firstChargeTime: 40 / 60,
+    catalogRecord: { family: 'stringer', parameters: { spl__WeaponStringerParam: {
+      ChargeParam: { ChargeFrameMinCharge: 12, ChargeFrameMidCharge: 40, ChargeFrameFullCharge: 80 },
+      ShotParam: { ArrowAngleMax: 12, ArrowAngleMid: -4, ArrowAngleMin: -12 } } } },
+  };
+  const mkActor = (charge) => ({
+    id: 93, team: 1, weapon: w, grounded: true, groundTeam: 1, pos: { x: 0, y: 0, z: 0 },
+    intent: { fire: true, squid: false, jump: false, sub: false, special: false },
+    weaponRunner: { charging: true, charge, cooldown: 0 },
+  });
+  const mkBrain = (dist, vel, shotIdx) => ({
+    react: 0, seeTimer: 1.5, _stringerCombatShotIdx: shotIdx,
+    target: { form: 'human', pos: { x: 0, y: 0, z: dist }, vel },
+  });
+  const stationary = mkBrain(15.5, { x: 0, y: 0, z: 0 }, 0);
+  assert.equal(botNextHitReady(mkActor(0.55), 'stringer', 15.5, stationary), false, 'stationary enemy at 15.5 m: 0.55 is not ready');
+  let cases = 0;
+  for (const dist of [13.6, 15.5, 16, 17, 20]) {
+    for (const vel of [{ x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: -4 }, { x: 0, y: 0, z: 2 }, { x: 3, y: 0, z: 0 }]) {
+      for (const shotIdx of [0, 3, 7]) {
+        const release = stringerCombatReleaseCharge(mkBrain(dist, vel, shotIdx), mkActor(0), dist, 'explosion');
+        const need = Math.max(0.5, release);
+        const ctx = { family: 'stringer', dist, range: 23, dx: 0, dz: dist, enemyVisible: true, aimed: true, off: 0.01,
+          inkFrac: 0.8, idealYaw: 0, idealPitch: 0, wantYaw: 0, wantPitch: 0 };
+        const below = mkActor(need - 0.01);
+        assert.equal(botNextHitReady(below, 'stringer', dist, mkBrain(dist, vel, shotIdx)), false, `not ready below release (${dist} m)`);
+        applyStringerCombat(mkBrain(dist, vel, shotIdx), {}, below, 1 / 60, makeMove(), ctx);
+        assert.equal(below.intent.fire, true, `combat keeps drawing below release (${dist} m)`);
+        const at = mkActor(release + 0.002);
+        assert.equal(botNextHitReady(at, 'stringer', dist, mkBrain(dist, vel, shotIdx)), true, `ready at release (${dist} m)`);
+        applyStringerCombat(mkBrain(dist, vel, shotIdx), {}, at, 1 / 60, makeMove(), ctx);
+        assert.equal(at.intent.fire, false, `combat releases at release (${dist} m)`);
+        cases++;
+      }
+    }
+  }
+  assert.equal(cases, 60);
 });

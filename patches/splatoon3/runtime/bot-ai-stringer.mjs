@@ -226,6 +226,35 @@ export function resolveStringerClusterChargeFrac(weapon, archetype = classifyStr
 }
 
 /**
+ * The charge applyStringerCombat section 2 releases a visible target's volley at, from the same inputs:
+ * distance, the confirmed-sighting closing/lateral speed (zero without seeTimer > 1) and this shot's
+ * charge noise. Used by the low-HP readiness gate (bot-engagement.mjs botNextHitReady) so that "ready"
+ * never comes before the combat code would actually release (PR #2110 review).
+ */
+export function stringerCombatReleaseCharge(brain, actor, dist, archetype = classifyStringerArchetype(actor?.weapon)) {
+  const w = actor?.weapon;
+  let closingSpeed = 0;
+  let latSpeed = 0;
+  const t = brain?.target;
+  const losConfirmed = brain?.seeTimer === undefined || brain.seeTimer > 1 + 1e-9;
+  if (losConfirmed && t?.vel && t.pos && actor?.pos) {
+    const dx = t.pos.x - actor.pos.x;
+    const dz = t.pos.z - actor.pos.z;
+    const len = Math.hypot(dx, dz);
+    const nx = len > 1e-4 ? dx / len : 0;
+    const nz = len > 1e-4 ? dz / len : 0;
+    const tvx = t.vel.x;
+    const tvz = t.vel.z;
+    if (Number.isFinite(tvx) && Number.isFinite(tvz)) {
+      closingSpeed = -(tvx * nx + tvz * nz);
+      latSpeed = Math.abs(tvx * nz - tvz * nx);
+    }
+  }
+  const noise = stringerMicroNoise(resolveStringerSeed(brain, actor), brain?._stringerCombatShotIdx || 0, 23);
+  return computeStringerCombatCharge(w, dist, NaN, archetype, closingSpeed, latSpeed, noise);
+}
+
+/**
  * Computes the target combat charge fraction for a Stringer based on its archetype,
  * real catalog ballistics, distance to target, enemy motion (when visible), and subtle
  * human micro-variation.
