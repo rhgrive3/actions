@@ -16,7 +16,7 @@ const stage=option('--stage','robo'),quality=option('--quality','medium');
 const warmup=Number(option('--warmup','60')),frames=Number(option('--frames','30')),runs=Number(option('--runs','3'));
 const setupFrames=Number(option('--setup-frames','450'));
 const syncFrames=process.argv.includes('--sync-frames'),occlusionChecks=process.argv.includes('--occlusion-checks');
-const imagesOnly=process.argv.includes('--images-only'),pageMask=process.argv.includes('--native-ink-page-mask');
+const imagesOnly=process.argv.includes('--images-only'),pageMask=process.argv.includes('--native-ink-page-mask'),profilePasses=process.argv.includes('--profile-passes');
 assert.ok([warmup,frames,runs].every(Number.isSafeInteger)&&warmup>=1&&warmup<=600&&frames>=1&&frames<=300&&runs>=1&&runs<=10);
 assert.ok(Number.isSafeInteger(setupFrames)&&setupFrames>=450&&setupFrames<=1800);
 assert.ok(!['/tmp','/var/tmp','/dev/shm'].some(p=>out===p||out.startsWith(p+'/')));
@@ -135,16 +135,18 @@ try{
       const G=__G,g=G.game,gl=G.renderer.getContext(),times=[],counts=[],trace=[];
       if(g._skipRender||!g.frozen||G.actors.length!==8||g.menus.current||G.match.paused)throw Error('Full-frame replay owners changed');
       const firstStep=nativeRenderFrame,programs=nativeRenderPrograms;
+      let readyPagesMax=0;
       const completionPixel=new Uint8Array(4),complete=()=>gl.readPixels(0,0,1,1,gl.RGBA,gl.UNSIGNED_BYTE,completionPixel);
       complete();const start=performance.now();
       for(let i=0;i<frames;i++){
         nativeRenderSeed(nativeRenderFrame++);const t=performance.now();g._frame(1/60);if(syncFrames)complete();times.push(performance.now()-t);
         counts.push({calls:G.renderer.info.render.calls,triangles:G.renderer.info.render.triangles});
+        readyPagesMax=Math.max(readyPagesMax,g.levelMat.userData.nativePaintDetail?.uniforms.uNativeDetailCount.value??0);
         trace.push(G.actors.map(a=>[a.pos.x,a.pos.y,a.pos.z,a.vel.x,a.vel.y,a.vel.z,a.hp,a.ink,a.alive]));
       }
       const submit=performance.now();complete();const end=performance.now();
       return{firstStep,frames,elapsedMs:end-start,submitMs:submit-start,completionMs:end-submit,fps:frames*1000/(end-start),
-        newPrograms:nativeRenderPrograms-programs,times,counts,trace,
+        newPrograms:nativeRenderPrograms-programs,times,counts,trace,readyPagesMax,
         actors:G.actors.map(a=>({weapon:a.weaponId,pos:a.pos.toArray(),hp:a.hp,ink:a.ink,alive:a.alive})),
         paint:{counts:[...G.paint.counts],grid:Array.from(G.paint.grid),coverage:G.paint.coverage()},
         quality:g.R.q,scale:g.R.dynScale,glError:gl.getError(),state:G.match.state,completionPixel:Array.from(completionPixel),
@@ -158,6 +160,7 @@ try{
     assert.equal(row.glError,0);assert.equal(row.scale,1);assert.equal(row.state,'playing');assert.deepEqual(row.quality,result.setup.quality);
   }
   result.programEvents=await page.evaluate(()=>nativeRenderProgramEvents);
+  if(pageMask)assert.ok(result.windows.some(w=>w.readyPagesMax>0),'candidate must measure active fine ink pages');
   assert.ok(result.windows.every(w=>w.newPrograms===0),'Measured window created cold shaders; increase the common warmup');
   if(syncFrames){
     const sorted=result.windows.flatMap(w=>w.times).sort((a,b)=>a-b),q=p=>sorted[Math.min(sorted.length-1,Math.ceil(p*sorted.length)-1)];
@@ -179,6 +182,45 @@ try{
       const error=gl.getError();if(error)throw Error('Image render GL error '+error);return G.renderer.domElement.toDataURL();
     },{turn,feetOffset,seeOn});
     fs.writeFileSync(path.join(out,label+'.png'),Buffer.from(png.split(',')[1],'base64'));
+  }
+  // Diagnostic only: separately capture actual render submissions and GPU
+  // timestamps when supported. Never insert timer queries into A/B windows.
+  // Scene render submissions include their internal shadow/resolve work.
+  if(profilePasses){
+    result.passProfile=await page.evaluate(async()=>{
+      const G=__G,g=G.game,r=G.renderer,gl=r.getContext(),ext=gl.getExtension('EXT_disjoint_timer_query_webgl2');
+      const render=r.render,rows=[],queries=[];let nested=0,frame=0;
+      const original=nativeRenderCamera;
+      G.camera.quaternion.copy(original.q);G.match.local.pos.y=original.feet;g.levelMat.userData.uniforms.uSeeOn.value=original.see;G.camera.updateMatrixWorld();
+      r.render=function(scene,camera){
+        if(nested)return render.apply(this,arguments);
+        nested++;
+        const target=r.getRenderTarget(),beforeCalls=r.info.render.calls,beforeTriangles=r.info.render.triangles;
+        const kind=scene===G.paint.scene?'coarse-ink':scene===g.levelMat.userData.nativePaintDetail?.scene?'detail-ink':scene===G.scene?'world-scene':(scene?.name||'other-scene');
+        const row={frame,kind,target:target?{width:target.width,height:target.height,samples:target.samples,depth:target.depthBuffer,stencil:target.stencilBuffer}:null,override:!!scene?.overrideMaterial,gpuMs:null};
+        let query=null;
+        if(ext&&!gl.getQuery(ext.TIME_ELAPSED_EXT,gl.CURRENT_QUERY)){query=gl.createQuery();if(query)gl.beginQuery(ext.TIME_ELAPSED_EXT,query);}
+        const start=performance.now();
+        try{return render.apply(this,arguments);}
+        finally{
+          row.cpuSubmitMs=performance.now()-start;row.calls=r.info.render.calls-beforeCalls;row.triangles=r.info.render.triangles-beforeTriangles;
+          if(query){gl.endQuery(ext.TIME_ELAPSED_EXT);queries.push({query,row});}
+          rows.push(row);nested--;
+        }
+      };
+      try{for(frame=0;frame<8;frame++){nativeRenderSeed(nativeRenderFrame++);g._frame(1/60);}}
+      finally{r.render=render;}
+      const pixel=new Uint8Array(4);gl.readPixels(0,0,1,1,gl.RGBA,gl.UNSIGNED_BYTE,pixel);
+      let disjoint=!!(ext&&gl.getParameter(ext.GPU_DISJOINT_EXT));
+      for(let attempt=0;queries.length&&attempt<10&&!disjoint;attempt++){
+        for(let i=queries.length-1;i>=0;i--){const {query,row}=queries[i];if(gl.getQueryParameter(query,gl.QUERY_RESULT_AVAILABLE)){row.gpuMs=gl.getQueryParameter(query,gl.QUERY_RESULT)/1e6;gl.deleteQuery(query);queries.splice(i,1);}}
+        if(queries.length)await new Promise(resolve=>setTimeout(resolve,20));
+        disjoint=!!gl.getParameter(ext.GPU_DISJOINT_EXT);
+      }
+      for(const {query} of queries)gl.deleteQuery(query);
+      if(disjoint)for(const row of rows)row.gpuMs=null;
+      return {frames:8,timerSupported:!!ext,disjoint,gpuSamples:rows.filter(row=>row.gpuMs!==null).length,rows};
+    });
   }
   result.workersAfterImages=page.workers().length;
   assert.equal(result.errors.length,0);result.status='passed';
