@@ -1877,15 +1877,34 @@ function iwBuildWaveNape(B,D) {
               vec3 rind=mix(vec3(0.069,0.047,0.098),tc*0.075,0.12);
               vec3 outside=mix(diffuseColor.rgb,rind,smoothstep(.43,.82,swoopUV.x));
               float inner=smoothstep(0.04,0.86,vHair.y)*smoothstep(.06,.17,swoopUV.x);
-              vec2 k=swoopUV*vec2(15.2,5.4);
-              vec2 a=k-vec2(9.60,1.50),b=k-vec2(10.65,2.90),c=k-vec2(11.30,1.30);
-              vec2 d=k-vec2(12.25,3.45),e=k-vec2(13.10,1.95),f=k-vec2(10.00,4.66);
-              vec2 g=k-vec2(11.53,4.54),h=k-vec2(8.98,3.36);
-              float dp=min(min(dot(a,a),dot(b,b)),min(min(min(dot(c,c),dot(d,d)),min(dot(e,e),dot(f,f))),min(dot(g,g),dot(h,h))));
-              float p=max(swoopFoot.x*15.2,swoopFoot.y*5.4),aa=clamp(.40*p,.023,.5);
-              float spots=(1.0-smoothstep(.26-aa,.47+aa,dp))*(1.0-smoothstep(.6,1.46,p));
-              vec3 fleck=mix(vec3(.153,.123,.190),tc*.20,.17);
-              outside=mix(outside,fleck,spots*smoothstep(.48,.67,swoopUV.x)*.84);
+              if (swoopUV.x > .50 && inner < .36) {
+                // Small, uneven flecks on the outside cross-section, not an embossed cup
+                // or a white reflection. Dorsal UVs follow the closed loft through a turn.
+                vec2 wa=(swoopUV-vec2(.563,.680))*vec2(31.4,13.8); wa.x+=.18*wa.y;
+                vec2 wb=(swoopUV-vec2(.637,.420))*vec2(24.4,10.1); wb.y+=.19*wb.x;
+                vec2 wc=(swoopUV-vec2(.656,.640))*vec2(20.9,7.65); wc.x-=.08*wc.y;
+                vec2 wd=(swoopUV-vec2(.704,.871))*vec2(30.1,12.9);
+                vec2 we=(swoopUV-vec2(.741,.501))*vec2(21.4,10.5); we.y-=.17*we.x;
+                vec2 wf=(swoopUV-vec2(.758,.767))*vec2(20.5,8.95); wf.x-=.19*wf.y;
+                vec2 wg=(swoopUV-vec2(.827,.590))*vec2(25.5,10.2); wg.y+=.16*wg.x;
+                vec2 wh=(swoopUV-vec2(.850,.869))*vec2(29.6,12.2); wh.x+=.17*wh.y;
+                vec2 wi=(swoopUV-vec2(.910,.698))*vec2(23.1,9.75);
+                vec2 wj=(swoopUV-vec2(.925,.440))*vec2(28.3,12.1); wj.y-=.11*wj.x;
+                float waveD=min(min(min(dot(wa,wa),dot(wb,wb)),min(dot(wc,wc),dot(wd,wd))),
+                  min(min(dot(we,we),dot(wf,wf)),min(min(dot(wg,wg),dot(wh,wh)),min(dot(wi,wi),dot(wj,wj)))));
+                float waveFoot=max(swoopFoot.x*24.4,swoopFoot.y*10.6);
+                float waveAA=clamp(.45*waveFoot,.018,.53);
+                float waveFleck=(1.0-smoothstep(.54-waveAA,1.20+waveAA,waveD))*(1.0-smoothstep(.58,1.68,waveFoot));
+                vec3 waveAsh=mix(vec3(.142,.121,.163),tc*.17,.09);
+                vec3 waveLilac=mix(vec3(.186,.153,.212),tc*.19,.10);
+                vec3 fleck=mix(waveAsh,waveLilac,smoothstep(.71,.88,swoopUV.x)*.71+.14);
+                // One broad, softly edged lavender mark is distinct from its quieter neighbors.
+                float primaryFleck=1.0-smoothstep(.22-waveAA,1.07+waveAA,dot(wc,wc));
+                vec3 primaryDye=mix(vec3(.227,.184,.245),tc*.19,.13);
+                fleck=mix(fleck,primaryDye,.67*primaryFleck);
+                float waveOuter=1.0-smoothstep(.04,.36,inner);
+                outside=mix(outside,fleck,.76*waveFleck*waveOuter*smoothstep(.50,.65,swoopUV.x));
+              }
               diffuseColor.rgb=mix(outside,mix(gray,rind,0.39*smoothstep(.72,.96,swoopUV.x)),0.92*inner);
               float back=smoothstep(0.055,0.121,-vBindPos.z)*(1.0-smoothstep(1.055,1.181,vBindPos.y));
               diffuseColor.rgb=mix(diffuseColor.rgb,rind,back*0.83);
