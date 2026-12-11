@@ -35,6 +35,17 @@ HEAD: `git log --oneline -1` で確認すること（この資料を含むコミ
 - ウルトラショットが死亡の 28–51% を占め、メイン同士の判断がノイズに埋もれていた。依頼者の指示で、以後の 1v1 は **相手 黒ZAP（`s3-shooter-quickmiddle`、N-ZAP85）、両サイドともサブ・スペシャル無し** で測る。計測条件のみの変更で、ゲーム本体やブキ性能は変えない。
 - 上表の数値はすべて旧条件（スシ・サブ/スペシャル有り）での値。新条件で基準を取り直し、保留 3 件と採用済みのホクサイを再判定する。
 
+### 0.3a 実装済み（6286b8791）
+- `bot-duel-1v1.mjs --no-sub-special`（両サイドのスペシャルゲージを毎ティック 0、sub/special 入力を破棄。試合 ID に `_nss`）。`--bare-check` PASS。
+- CI ワークフローに `opponent`（既定 `s3-shooter-quickmiddle`）と `no_sub_special`（既定 true）。push の run 48735810729 が新条件で全ブキを比較中（holdout は消費済み 11101–11505 なので回帰確認用）。
+
+### 0.3b 再開後の手順
+1. 新条件（黒ZAP・サブ/スペシャル無し）で、基準 8f1c018 の探索シード 13101–13808 とゲート用の新シード（例 21101–21909、未使用）を測り直す。
+2. 保留ブランチを新条件で判定: muse/m8-explosher 19572dd12（補充離脱の振動修正、テスト e2cca7519）、muse/m7d-explosher 14a0471ac（ゴースト保持のレビュー修正）。muse/m4c-inkvac 9c053eca3 はスペシャル依存なので 4v4 で判定。採用済みのホクサイも新条件で再確認する。
+3. 統合版で bot-* と関連 32 ファイル、canonical 全件（他の負荷を止め、setsid で起動）。
+4. 最終 holdout 17101–17909（1v1、新条件）と 4v4 名前空間 v4 を workflow_dispatch で実行。独立レビュー 2 巡。報告書を最終化。
+- 注意: `pkill -f`/`pgrep -f` のパターンが自分のコマンド行に含まれるとシェルごと落ちる（今回 3 回発生）。kill はスクリプトファイル経由で行う。
+
 ### 0.4 再開手順
 - 証拠（報告・差分・結果 JSON・台帳）は `/mnt/workspace/.dev-state/claude/bwa-20261211/bwa-scratch.tgz` と `bwa-shared.tgz`（試合イベントは容量のため除外）。台帳は `bwa-shared.tgz` の `ledger.md`。
 - Muse ブランチは actions リポジトリのローカル ref（push していない）: muse/m8-explosher、muse/m7d-explosher、muse/m4c-inkvac ほか。
