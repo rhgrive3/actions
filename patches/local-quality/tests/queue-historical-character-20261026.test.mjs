@@ -344,7 +344,7 @@ test('later render owner reverses all 18 exact hunks and rejects missing, repeat
    const restoredCurrent=adoptReviewedCharacterShape(renderOwnerRaw,'raw');
    assert.equal(restoredCurrent,currentRaw,'complete reviewed current shape is preserved');
    assert.equal(candidate(rel,restoredCurrent),candidate(rel,currentRaw),'shape handoff recomposes the complete default production owner');
-   assert.equal(sha(historicalOwnerCandidate(rel,currentRaw)),'48669e974ef7d4301e647d3f1213f64233e85b2328327522f84dc5b7baead4f6','separately reviewed current owner (multi-angle hairstyle silhouettes, joined Crest roll, stepped crown and fuller Wave lock)');
+   assert.equal(sha(historicalOwnerCandidate(rel,currentRaw)),'e4d7ca18a189dff9818b8b9aea53681d530d383ceb0689db86f7ea62d167313b','separately reviewed current owner (multi-angle hairstyle silhouettes, joined Crest roll, stepped crown and fuller Wave lock)');
    for(const changed of [currentRaw+'\n',currentRaw.slice(1)])assert.throws(()=>restoreReviewedCharacterShape(changed,'raw'),/complete raw character shape input epoch/);
   }
   const composed=historicalOwnerCandidate(rel,renderOwnerRaw);

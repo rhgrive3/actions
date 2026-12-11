@@ -1656,7 +1656,11 @@ function iwAdaptPonyKnot(rel,code) {
     const turn=o.ponyBulbCup?[-0.026,0.008,-0.010]:[-0.032,0.010,-0.016];
     for(let i=0;i<P.count;i++) {
       const t=tube.t[i],w=sstep(0.68,0.82,t)*(1-sstep(0.83,0.995,t));
-      if(w>0)P.setXYZ(i,P.getX(i)+turn[0]*w,P.getY(i)+turn[1]*w,P.getZ(i)+turn[2]*w);
+      // The shorter return continues behind the main fold. A shallow depth
+      // offset opens the opposite silhouette without lifting the shared root.
+      const returnDepth=o.ponyBulbCup?0:sstep(0.61,0.965,t);
+      if(w>0||returnDepth>0)P.setXYZ(i,P.getX(i)+turn[0]*w-0.027*returnDepth,
+        P.getY(i)+turn[1]*w,P.getZ(i)+turn[2]*w-0.006*returnDepth);
     }
     tube.geo.computeVertexNormals();
     // The original short lobe fitted its own section normals at the root.

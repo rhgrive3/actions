@@ -447,7 +447,7 @@ test('Pony opposite short and long points leave true air below the common fold',
   // Two neighbouring side views are the held-out production camera witnesses.
   // Deposit all actor-hair faces into the small depth window, so an overlapping
   // blade or its dark pigment cannot fool the genuinely unoccupied raster.
-  for(const [yaw,rowsNeeded,gapNeeded] of [[270,15,9],[277,14,7]]) {
+  for(const [yaw,rowsNeeded,gapNeeded] of [[270,17,14],[277,16,12]]) {
     const r=yaw*Math.PI/180;
     cam.position.set(3.5*Math.sin(r),1.22,3.5*Math.cos(r)); cam.lookAt(0,1.16,0); cam.updateMatrixWorld();
     const screen=world.map(p=>{const q=p.clone().project(cam);return [320+320*q.x,320-320*q.y,q.z];});
