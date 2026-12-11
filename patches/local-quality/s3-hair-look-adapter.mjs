@@ -945,7 +945,7 @@ const EDITS = {
       'O(1.12, 0.70, -0.040), O(1.13, 0.44, -0.013), [0.171, 0.035, 0.061], [0.183, -0.004, 0.059], [0.177, -0.038, 0.065], [0.164, -0.067, 0.071]], r0: 0.030, r1: 0.029, taper: 1.75, tipScale: 0.71, flat: 0.60, twinCheek: true'],
     ['twin: add the distinct return ribbon behind each visible fold',
       'return [tail, { ...tail, pts: mirror(tail.pts) }, cheek, { ...cheek, pts: mirror(cheek.pts) }];\n    })(),\n    ties: [[0.207, -0.063, -0.115, 1], [-0.207, -0.063, -0.115, -1]],\n    noClip: true,\n    underHat: {',
-      'const returnFold = { pts: [[0.130, 0.043, -0.057], [0.171, 0.073, -0.073], [0.227, 0.129, -0.067], [0.257, 0.119, -0.041], [0.269, 0.086, -0.059], [0.258, 0.052, -0.111], [0.224, 0.001, -0.144], [0.211, -0.032, -0.123], [0.219, -0.049, -0.087], [0.233, -0.071, -0.082]], r0: 0.033, r1: 0.025, taper: 1.70, tipScale: 0.91, flat: 0.60, K: 2.2, G: 0.18, suck: false, twinTail: true, curl: 0, noClub: true, twist: -1.41, pinRoot: true, foldedRibbon: true, foldCant: 0.71 };\n      // A smaller offset return appears below the overlap instead of extending either large arm.\n      const lowFold = { pts: [[0.130, 0.067, -0.102], [0.183, 0.084, -0.121], [0.211, 0.079, -0.162], [0.226, 0.053, -0.186], [0.225, 0.017, -0.181], [0.214, -0.030, -0.156], [0.224, -0.071, -0.176], [0.205, -0.090, -0.190]], r0: 0.028, r1: 0.021, taper: 1.4, tipScale: 0.91, flat: 0.66, K: 2.25, G: 0.19, suck: false, twinTail: true, curl: 0, noClub: true, twist: 1.39, pinRoot: true, foldedRibbon: true, tuckedFold: true, foldCant: 0.53 };\n      return [tail, { ...tail, pts: mirror(tail.pts), twist: -1.15, foldCant: 0.57 }, cheek, { ...cheek, pts: mirror(cheek.pts) }, returnFold, { ...returnFold, pts: mirror(returnFold.pts), twist: 1.41, foldCant: -0.71 }, lowFold, { ...lowFold, pts: mirror(lowFold.pts), twist: -1.39, foldCant: -0.53 }];\n    })(),\n    ties: [[0.177, 0.079, -0.090, 1], [-0.177, 0.079, -0.090, -1]],\n    foldedPigtails: true,\n    noClip: true,\n    underHat: {\n      foldedPigtails: false,'],
+      'const returnFold = { pts: [[0.130, 0.043, -0.057], [0.171, 0.073, -0.073], [0.227, 0.129, -0.067], [0.257, 0.119, -0.041], [0.269, 0.086, -0.059], [0.258, 0.052, -0.111], [0.224, 0.001, -0.144], [0.211, -0.032, -0.123], [0.219, -0.049, -0.087], [0.233, -0.071, -0.082]], r0: 0.033, r1: 0.025, taper: 1.70, tipScale: 0.91, flat: 0.60, K: 2.2, G: 0.18, suck: false, twinTail: true, curl: 0, noClub: true, twist: -1.41, pinRoot: true, foldedRibbon: true, foldCant: 0.71 };\n      // A smaller offset return appears below the overlap instead of extending either large arm.\n      const lowFold = { pts: [[0.130, 0.067, -0.102], [0.183, 0.084, -0.121], [0.211, 0.079, -0.162], [0.226, 0.053, -0.186], [0.225, 0.017, -0.181], [0.214, -0.030, -0.156], [0.224, -0.071, -0.176], [0.205, -0.090, -0.190]], r0: 0.028, r1: 0.021, taper: 1.4, tipScale: 0.91, flat: 0.66, K: 2.25, G: 0.19, suck: false, twinTail: true, curl: 0, noClub: true, twist: 1.39, pinRoot: true, foldedRibbon: true, tuckedFold: true, foldCant: 0.53 };\n      // Settle the folds against the head: less outward reach and a little more body,\n      // so the ties read as two gathered bunches rather than handles standing off the crown.\n      const settle = (sd) => ({ ...sd, r0: sd.r0 * 1.14, r1: sd.r1 * 1.18, pts: sd.pts.map((q, i) => i < 1 || typeof q[0] !== "number" ? q : [Math.sign(q[0]) * (0.13 + (Math.abs(q[0]) - 0.13) * 0.82), q[1], q[2]]) });\n      return [tail, { ...tail, pts: mirror(tail.pts), twist: -1.15, foldCant: 0.57 }, cheek, { ...cheek, pts: mirror(cheek.pts) }, returnFold, { ...returnFold, pts: mirror(returnFold.pts), twist: 1.41, foldCant: -0.71 }, lowFold, { ...lowFold, pts: mirror(lowFold.pts), twist: -1.39, foldCant: -0.53 }].map((sd) => sd.foldedRibbon ? settle(sd) : sd);\n    })(),\n    ties: [[0.168, 0.079, -0.090, 1], [-0.168, 0.079, -0.090, -1]],\n    foldedPigtails: true,\n    noClip: true,\n    underHat: {\n      foldedPigtails: false,'],
     ['twin: keep small elastic ties, not floating bobbles, on the high folds',
       'const Rb = sec.r * 0.97 + 0.0065, Ro = sec.r * sec.flat * 1.12 + 0.0065, tube = 0.0075;',
       'const Rb = sec.r * 0.97 + 0.0065, Ro = sec.r * sec.flat * 1.12 + 0.0065, tube = style.foldedPigtails ? 0.0048 : 0.0075;'],
@@ -1408,6 +1408,15 @@ function iwAdaptCrest(rel, code) {
     const sideR=Math.hypot((pz-0.212)/0.016,(-0.657*sideDx+0.754*sideDy)/0.013);
     const sideSeat=(1-sstep(0.007,0.022,Math.abs(-0.754*sideDx-0.657*sideDy)))*sstep(0.168,0.186,pz);
     const sideRelief=(0.0023*sstep(0.47,0.69,sideR)*(1-sstep(0.86,1.14,sideR))-0.0017*(1-sstep(0.20,0.62,sideR)))*sideSeat;
+    // Step the crown into separate rolled bundles: shallow grooves across the
+    // top, curving back at the sides, between the front roll and the rear fold.
+    if(py>0.080&&pz>-0.150&&pz<0.175&&Math.abs(px)<0.125){
+      const phi=Math.atan2(pz,py)+2.4*px*px, rr=Math.hypot(px,py,pz);
+      const gate=sstep(0.080,0.140,py)*(1-sstep(0.080,0.122,Math.abs(px)))*(1-sstep(0.150,0.175,pz));
+      const groove=gauss(phi-0.43,0.055)+gauss(phi-0.06,0.060)+0.85*gauss(phi+0.30,0.060);
+      const crown=0.018*groove*gate;
+      px-=crown*px/rr; py-=crown*py/rr; pz-=crown*pz/rr;
+    }
     // Rear fronds are offset broad folds, not vertically stacked buttons.
     // Each crease is registered in bind-space; taper it before meeting the scalp.
     if(pz<-0.091&&py>-0.112&&py<0.219&&Math.abs(px)<0.125){
@@ -1419,7 +1428,7 @@ function iwAdaptCrest(rel, code) {
       const wb=sstep(-0.075,-0.055,px)*(1-sstep(0.032,0.061,px));
       const wc=sstep(-0.065,-0.046,px)*(1-sstep(0.017,0.047,px));
       const wr=(1-sstep(0.027,0.059,Math.abs(px+0.006)));
-      const strand=0.018*gauss(a,0.012)*wa+0.017*gauss(b,0.012)*wb+0.010*gauss(c,0.012)*wc;
+      const strand=1.35*(0.018*gauss(a,0.011)*wa+0.017*gauss(b,0.011)*wb+0.012*gauss(c,0.011)*wc);
       const lobes=0.005*gauss(a-0.024,0.019)*wa+0.006*gauss(b-0.024,0.020)*wb+0.003*gauss(c-0.024,0.018)*wc;
       const slim=0.009*gauss(py+0.034,0.040)*wr;
       const midSplay=0.014*gauss(px+0.056,0.026)*gauss(py-0.138,0.050);
@@ -1853,12 +1862,12 @@ function iwSwoopLoft(g, col, stride, first, last, n) {
   // the neutral reference and gear-screen orbit. Entries are center x/y/z,
   // half paddle breadth, half section depth and radial sweep angle.
   const stations = [0,.15,.33,.49,.64,.76,.87,.96,1];
-  const xs = [.167,.169,.169,.171,.174,.181,.181,.178,.173];
-  const ys = [1.193,1.143,1.089,1.032,.984,.950,.919,.895,.883];
-  const zs = [.073,.072,.061,.045,.054,.066,.066,.057,.056];
-  const ws = [.065,.051,.035,.029,.046,.056,.044,.020,0];
-  const ds = [.008,.015,.017,.017,.036,.048,.041,.020,0];
-  const ts = [1.28,1.34,1.44,1.53,1.38,1.17,1.05,1.00,1.0];
+  const xs = [.167,.172,.179,.188,.198,.206,.209,.207,.203];
+  const ys = [1.193,1.141,1.083,1.020,.966,.925,.889,.861,.848];
+  const zs = [.073,.066,.046,.022,.010,.006,.004,-.001,-.003];
+  const ws = [.065,.055,.042,.036,.056,.068,.057,.028,0];
+  const ds = [.008,.018,.026,.029,.044,.055,.048,.024,0];
+  const ts = [1.28,1.30,1.30,1.30,1.20,1.08,1.00,.96,.96];
   const slope = (a,b) => a*b > 0 ? 2*a*b/(a+b) : 0;
   const at = (p,u) => {
     const i = Math.min(stations.length-2, stations.findIndex(v=>v>u)-1);
