@@ -134,12 +134,46 @@ test('eyeball ring reuse observes cornea mutation between eyes and preserves acc
 // than discarding historical parity when the compositor adds reviewed changes.
 const characterWeaponBefore="  _animWeapon(dt, s, w) {\n    let near = true;\n    if (this.inWorld && !this.isLocal && G.camera) near = G.camera.position.distanceToSquared(this.root.position) < 15 * 15;\n    // a far-tier kid holds the merged weapon, decimated like the body (a 4–6k-tri gun on a 60 px kid is all waste)\n    const farT = this.lod.tier === T_FAR && this.lod.to < 0;\n    if (farT) near = false;\n    for (let x = w; x; x = x.left) {\n      if (x.farDec === farT) continue;\n      x.farDec = farT;\n      x.bodyFar.geometry = farT ? farGeometry(x.def.body, 700) : x.def.body; x.inkFar.geometry = farT ? farGeometry(x.def.ink, 300) : x.def.ink;\n    }\n";
 const characterWeaponAfter="  // Weapon contact poses also need this frame's representation before anchor\n  // application. Keep the native selection and far geometry preparation here.\n  _weaponPresentationNear(w) {\n    let near = true;\n    if (this.inWorld && !this.isLocal && G.camera) near = G.camera.position.distanceToSquared(this.root.position) < 15 * 15;\n    // a far-tier kid holds the merged weapon, decimated like the body (a 4–6k-tri gun on a 60 px kid is all waste)\n    const farT = this.lod.tier === T_FAR && this.lod.to < 0;\n    if (farT) near = false;\n    for (let x = w; x; x = x.left) {\n      if (x.farDec === farT) continue;\n      x.farDec = farT;\n      x.bodyFar.geometry = farT ? farGeometry(x.def.body, 700) : x.def.body; x.inkFar.geometry = farT ? farGeometry(x.def.ink, 300) : x.def.ink;\n    }\n    return near;\n  }\n\n  _animWeapon(dt, s, w) {\n    const near = this._weaponPresentationNear(w);\n";
+// Twin's oblique cut face is a later optional tube-kernel owner. Reverse
+// only its three exact changes for historical text parity. Runtime cases
+// below still use the full emitted kernel and assert identical default tubes.
+function restoreReviewedTwinTerminal(source) {
+ const roundedLoop =
+  'for (let j = 1; j < tipSteps; j++) { const a = (j / tipSteps) * Math.PI * 0.5; ring(ts[ts.length - 1], Math.cos(a), tipLen * Math.sin(a)); rings++; }';
+ const rounded = '  '+roundedLoop+'\n  pole(ts[ts.length - 1], tipLen);';
+ const cut = [
+  '  if (opts.bluntTip) {',
+  '    ring(ts[ts.length - 1], 0.95, r1 * 0.13, (opts.tipCant ?? 0) * 0.60); rings++;',
+  '    ring(ts[ts.length - 1], 0.78, r1 * 0.21, opts.tipCant ?? 0); rings++;',
+  '    pole(ts[ts.length - 1], r1 * 0.21);',
+  '  } else {',
+  '    '+roundedLoop,
+  '    pole(ts[ts.length - 1], tipLen);',
+  '  }'
+ ].join('\n');
+ const writtenVector = axisShift =>
+  '      pos.push(P.x + O.x * x + B.x * y + T.x * '+axisShift+', P.y + O.y * x + B.y * y + T.y * '+axisShift+', P.z + O.z * x + B.z * y + T.z * '+axisShift+');';
+ const edits = [
+  ['  const ring = (t, scale, shift) => {','  const ring = (t, scale, shift, cant = 0) => {'],
+  [writtenVector('shift'),'      const endOffset = cant ? shift + cant * (0.48 * x + 0.66 * y) : shift;\n'+writtenVector('endOffset')],
+  [rounded,cut],
+ ];
+ let historical=source;
+ for(const [before,after] of [...edits].reverse()) {
+  assert.throws(()=>replaceOnce(historical.replace(after,''),after,before,'missing Twin terminal edit'),/expected exactly one/);
+  assert.throws(()=>replaceOnce(historical+'\n'+after,after,before,'duplicate Twin terminal edit'),/expected exactly one/);
+  historical=replaceOnce(historical,after,before,'reverse Twin terminal edit');
+ }
+ const replay=edits.reduce((text,[before,after])=>replaceOnce(text,before,after,'replay Twin terminal edit'),historical);
+ assert.equal(replay,source,'Twin terminal restores and replays the complete optional kernel owner');
+ return historical;
+}
 test('historical character source retains independently pinned input and both later owner anchors (text only)',()=>{
  assert.equal(sha(oracleBytes),'8a9fb6e48fb8078e73e6a8a0a7156ac97792378390409dba063113abaceddf77','frozen fixture bytes');
  for(const[rel,entry]of Object.entries(oracle.modules)){
   assert.equal(sha(entry.source),entry.sha256,rel);const emitted=historicalOwnerCandidate(rel,raw(rel));parse(emitted,{ecmaVersion:'latest',sourceType:'module'});
   const beforeRender=reverseReviewedRenderQueueOwner(rel==='src/game/character.js'?restorePortraitOwner(emitted):emitted,rel);
-  const next=rel==='src/game/character.js'?reverseReviewedMotionEpoch(beforeRender,'character'):rel==='src/game/character-hair.js'?restoreCurrentHairDetail(beforeRender):beforeRender;
+  const next=rel==='src/game/character.js'?reverseReviewedMotionEpoch(beforeRender,'character'):rel==='src/game/character-hair.js'?restoreCurrentHairDetail(restoreReviewedTwinTerminal(beforeRender)):beforeRender;
   if(rel==='src/game/character-outfit.js'){
    assert.equal(next,raw(rel),'current direct outfit source remains authoritative');assert.equal(adaptHistoricalCharacter20261026(rel,next),next);
   }else{
