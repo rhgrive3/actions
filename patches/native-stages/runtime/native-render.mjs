@@ -138,10 +138,11 @@ export function nativeInkMaterial(paint, murals, texlib){
    // Detail pages are matched by the vertex's static plane group, never by distance.
    shader.vertexShader=shader.vertexShader.replace('#include <common>','#include <common>\nattribute float nativeDetailPlane;\nvarying float vNativeDetailPlane;')
     .replace('#include <project_vertex>','#include <project_vertex>\nvNativeDetailPlane = nativeDetailPlane;');
+   shader.vertexShader=detail.decoratePageMaskVertex?.(shader.vertexShader)||shader.vertexShader;
   }
  };
  mat.defaultAttributeValues={...mat.defaultAttributeValues,color:[1,1,1],lightUv:[-1,-1]};
- mat.customProgramCacheKey=()=> 'native-ink-overlay-v12'+(detail?'-detail':'');return mat;
+ mat.customProgramCacheKey=()=> 'native-ink-overlay-v12'+(detail?'-detail':'')+(detail?.vertexPageMask?'-page-mask':'');return mat;
 }
 
 export function nativeInkGeometry(level,paint){return consumeNativeWork(nativeInkGeometrySteps(level,paint));}
