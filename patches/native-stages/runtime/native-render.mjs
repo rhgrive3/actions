@@ -200,7 +200,7 @@ function* installNativeOcclusion(group,metrics){
  candidates.sort((a,b)=>b.size-a.size);
  const sources=candidates.slice(0,8),occluderMeshes=new Set(sources.map(o=>o.mesh));
  metrics.occluders=sources.reduce((n,o)=>n+o.top.length,0);
- metrics.occluderMeshes=sources.length;metrics.coveredCells=0;metrics.occludedTiles=0;
+ metrics.occluderMeshes=sources.length;metrics.coveredCells=0;metrics.occludedTiles=0;metrics.activeOccludedIndices=0;
  const identity=new THREE.Matrix4(),view=new THREE.Matrix4(),point=new THREE.Vector4(),last=new Float64Array(16);
  let cacheCamera=null,cacheTarget=null,cacheMask=-1,cacheWidth=0,cacheHeight=0,grid=null;
  const project=v=>{point.set(v[0],v[1],v[2],1).applyMatrix4(view);return point.w>0?[point.x/point.w,point.y/point.w,point.z/point.w,point.w]:null;};
@@ -240,7 +240,7 @@ function* installNativeOcclusion(group,metrics){
    if(saved!==null){g.setDrawRange(g.drawRange.start,saved);saved=null;}
    before.call(this,renderer,scene,camera,...args);
    const grid=boxQuery(renderer,scene,camera);
-   if(grid?.hidden(box)){saved=g.drawRange.count;metrics.occludedDraws++;metrics.occludedIndices+=Math.min(saved,g.index?.count||0);g.setDrawRange(g.drawRange.start,0);}
+   if(grid?.hidden(box)){saved=g.drawRange.count;const count=Math.min(saved,g.index?.count||0);metrics.occludedDraws++;metrics.occludedIndices+=count;metrics.activeOccludedIndices+=count;g.setDrawRange(g.drawRange.start,0);}
   };
   mesh.onAfterRender=function(...args){if(saved!==null){g.setDrawRange(g.drawRange.start,saved);saved=null;}return after.apply(this,args);};
  }
@@ -522,6 +522,7 @@ function* nativeDisplayCullingSteps(mesh,tileSize=16,minTriangles=512){
   if(same)for(let i=0;i<16;i++)if(!Object.is(e[i],slot.last[i])){same=false;break;}
   if(same&&slot.occlusionGrid===occlusionGrid)return false;
   slot.occlusionGrid=occlusionGrid;
+  slot.occludedIndices=0;
   slot.last.set(e);slot.valid=true;slot.coordinateSystem=camera.coordinateSystem;slot.reversedDepth=camera.reversedDepth;
   frustum.setFromProjectionMatrix(view,camera.coordinateSystem,camera.reversedDepth);
   const planes=frustum.planes,visible=slot.visible;
@@ -555,6 +556,7 @@ function* nativeDisplayCullingSteps(mesh,tileSize=16,minTriangles=512){
    let excluded=0,indices=0;for(let i=0;i<tileCount;i++)if(visible[i]&&occlusionBoxes){
     if(occlusionGrid.hidden(occlusionBoxes[i])){visible[i]=0;excluded++;indices+=occlusionCounts[i];}
    }
+   slot.occludedIndices=indices;
    const metrics=mesh.userData.nativeOcclusionMetrics;
    if(excluded&&metrics){metrics.occludedTiles+=excluded;metrics.occludedDraws++;metrics.occludedIndices+=indices;}
    changed=visible.some((v,i)=>v!==slot.previousVisible[i]);
@@ -662,6 +664,7 @@ function* nativeDisplayCullingSteps(mesh,tileSize=16,minTriangles=512){
    }
    const activeSlot=slot||primary;
    selectIntoSlot(activeSlot,c,mesh.userData.nativeOcclusionQuery?.(r,s,c)||null);
+   if(activeSlot.occludedIndices&&mesh.userData.nativeOcclusionMetrics)mesh.userData.nativeOcclusionMetrics.activeOccludedIndices+=activeSlot.occludedIndices;
    if(g.index!==activeSlot.index)g.index=activeSlot.index;
    g.setDrawRange(0,activeSlot.drawCount);
   }

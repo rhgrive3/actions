@@ -381,3 +381,30 @@ test('known-empty native binding skips only the explicitly fresh grid scan',asyn
  mesh.bindPaint(paint);assert.equal(scans,1);assert.equal(mesh._paintedCount,mesh.chunks.length);
  mesh.dispose();mesh.material.dispose();
 });
+
+test('sparse 4m painted tile traversal preserves full-scan selection through paint, clear, view and fallback changes',async()=>{
+ const f=await nativeFixture({renderOnly:true}),{THREE}=f,positions=[],faces=[];
+ for(let i=0;i<24;i++){
+  const x=i*5;
+  positions.push(x,0,0,x+1,0,0,x,0,1);
+  faces.push({triangles:[i],origin:new THREE.Vector3(x,0,0),u:new THREE.Vector3(1,0,0),v:new THREE.Vector3(0,0,1),su:1,sv:1,atlas:{pad:8,ppm:18}});
+ }
+ const make=sparseTiles=>{
+  const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));
+  const mesh=new f.NativeInkMesh(g,new THREE.MeshBasicMaterial(),4,{sparseTiles}),paint={paintFaces:faces,grid:new Uint8Array(24),_pushQuad(){},clear(){}};
+  mesh.bindPaint(paint,{knownEmpty:true});mesh.updateMatrixWorld();return {mesh,paint,g};
+ };
+ const a=make(false),b=make(true),camera=new THREE.OrthographicCamera(-70,70,5,-5,.1,100);
+ const aim=x=>{camera.position.set(x,10,12);camera.lookAt(x,0,0);camera.updateMatrixWorld();};
+ const compare=()=>{assert.equal(a.mesh.selectVisible(camera),b.mesh.selectVisible(camera));assert.equal(a.g.drawRange.count,b.g.drawRange.count);assert.deepEqual(Array.from(a.g.index.array.slice(0,a.g.drawRange.count)),Array.from(b.g.index.array.slice(0,b.g.drawRange.count)));};
+ aim(58);compare();
+ for(const i of [7,0,15,7,23]){for(const v of [a,b])v.paint._pushQuad(faces[i],0,1,0,1);compare();}
+ aim(10);compare();aim(100);compare();
+ assert.ok(b.mesh.nativeInkSelectionMetrics.tileChecks<b.mesh.nativeInkSelectionMetrics.fullScanChecks);
+ for(const v of [a,b])v.paint.clear();compare();
+ for(const v of [a,b])v.paint._pushQuad(faces[9],0,1,0,1);compare();
+ // Unknown chart/basis is the existing fail-open path.
+ const unknown={atlas:{pad:8,ppm:18},su:1,sv:1};
+ for(const v of [a,b])v.paint._pushQuad(unknown,0,1,0,1);compare();
+ for(const v of [a,b]){v.mesh.dispose();v.mesh.material.dispose();}
+});

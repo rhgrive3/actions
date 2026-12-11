@@ -25,7 +25,7 @@ async function fixture(customData=null) {
   ]);
   const object = { active: true, material: 'concrete', vo: 0, vc: 3, io: 0, ic: 3, collidable: true };
   const data = { vertices, indices: new Uint32Array([0, 1, 2]), manifest: { materials: {}, objects: [object] } };
-  return { display: module.namespace.nativeDisplay(customData||data, new Map(), 'high'), vertices, nativeTriangleOccludesBox:module.namespace.nativeTriangleOccludesBox,nativeCacheReorder:module.namespace.nativeCacheReorder,nativeCacheMisses:module.namespace.nativeCacheMisses,nativeReuseInkLighting:module.namespace.nativeReuseInkLighting,nativeNormalCones:module.namespace.nativeNormalCones, compactNativeIndices:module.namespace.compactNativeIndices, installNativeDisplayCulling:module.namespace.installNativeDisplayCulling, specializeNativeSourceAmbient:module.namespace.specializeNativeSourceAmbient };
+  return { display: module.namespace.nativeDisplay(customData||data, new Map(), 'high'), vertices, nativeOcclusionGrid:module.namespace.nativeOcclusionGrid,nativeTriangleOccludesBox:module.namespace.nativeTriangleOccludesBox,nativeCacheReorder:module.namespace.nativeCacheReorder,nativeCacheMisses:module.namespace.nativeCacheMisses,nativeReuseInkLighting:module.namespace.nativeReuseInkLighting,nativeNormalCones:module.namespace.nativeNormalCones, compactNativeIndices:module.namespace.compactNativeIndices, installNativeDisplayCulling:module.namespace.installNativeDisplayCulling, specializeNativeSourceAmbient:module.namespace.specializeNativeSourceAmbient };
 }
 
 test('normal cones conservatively certify every incident triangle, including transformed views',async()=>{
@@ -266,4 +266,32 @@ test('lighting reuse retains original computation and refuses unfamiliar layouts
  const out=rewrite(f);
  assert.notEqual(out,f);assert.match(out,/iwFaceT=Tf;iwFaceB=Bf;/);assert.match(out,/vec3 T=iwFaceT;vec3 Bt=iwFaceB;/);
  assert.match(out,/float a=iwInkLuma;/);assert.equal(rewrite('void main() {}'),'void main() {}');
+});
+
+test('screen coverage grid never fills uncovered cells, gaps or nearer geometry',async()=>{
+ const {display,nativeOcclusionGrid:grid}=await fixture();display.dispose();
+ const project=v=>[...v,1],tri=[[-.95,-.95,-.6],[.95,-.95,-.6],[0,.95,-.6]];
+ const a=grid([tri],project,1024,768);
+ assert.ok(a.covered>0);
+ assert.equal(a.hidden([[-.04,-.04,.1],[.04,.04,.2]]),true);
+ assert.equal(a.hidden([[-.04,-.04,-.8],[.04,.04,-.7]]),false);
+ assert.equal(a.hidden([[.8,.8,.1],[.85,.85,.2]]),false);
+ assert.equal(a.hidden([[-1.1,-.05,.1],[-.95,.05,.2]]),false);
+ const b=grid([[[-.99,-.95,-.4],[-.12,-.95,-.4],[-.55,.95,-.4]],[[.12,-.95,-.5],[.99,-.95,-.5],[.55,.95,-.5]]],project,1024,768);
+ assert.equal(b.hidden([[-.58,-.1,.2],[-.52,.1,.3]]),true);
+ assert.equal(b.hidden([[.52,-.1,.2],[.58,.1,.3]]),true);
+ assert.equal(b.hidden([[-.58,-.1,.2],[.58,.1,.3]]),false,'holes between occluders must remain open');
+ assert.equal(grid([tri],v=>[...v,-1],1024,768).covered,0);
+ assert.equal(grid([tri],v=>[v[0],v[1],1.1,1],1024,768).covered,0);
+});
+test('composed guarded halo and normal tangent reuse retain the degenerate-frame fallback',async()=>{
+ const {display,nativeReuseInkLighting:rewrite}=await fixture();display.dispose();
+ const halo='vec3 Tf0 = vFaceTan - vWNorm * dot(vFaceTan, vWNorm); float TfL = dot(Tf0, Tf0);\n        vec3 Tf = TfL > 1e-6 ? Tf0 * inversesqrt(TfL) : normalize(cross(abs(vWNorm.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0), vWNorm));\n        vec3 Bf = cross(vWNorm, Tf);';
+ const normal='vec3 T0 = vFaceTan - vWNorm * dot(vFaceTan, vWNorm); float TL = dot(T0, T0);\n  vec3 T = TL > 1e-6 ? T0 * inversesqrt(TL) : normalize(cross(abs(vWNorm.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0), vWNorm));\n  vec3 Bt = cross(vWNorm, T);';
+ const input='void main() {\ngInkCol = inkCol;\nif(halo>0.0){'+halo+'}\n'+normal+'\nfloat a=dot(gInkCol, LW);\n}';
+ const output=rewrite(input);
+ assert.match(output,/iwTL > 1e-6 \? iwT0 \* inversesqrt\(iwTL\)/);
+ assert.match(output,/vec3 Tf=iwFaceT,Bf=iwFaceB;/);assert.match(output,/vec3 T=iwFaceT;vec3 Bt=iwFaceB;/);
+ assert.equal((output.match(/normalize\(cross\(abs\(vWNorm.y\)/g)||[]).length,1);
+ assert.equal((output.match(/iwInkLuma=dot\(gInkCol,/g)||[]).length,1);
 });

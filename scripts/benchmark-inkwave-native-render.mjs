@@ -228,9 +228,9 @@ try{
   result.nativePerfMetrics=await page.evaluate(()=>({display:__G.game.nativeWorld?.display?.group?.userData?.nativePerfMetrics,inkTileSize:__G.game.levelMesh?.tileSize,inkSelection:__G.game.levelMesh?.nativeInkSelectionMetrics,lighting:__G.game.levelMat?.userData?.nativeLightingApplied,lightingBasis:__G.game.levelMat?.userData?.nativeLightingBasis,lightingLuma:__G.game.levelMat?.userData?.nativeLightingLuma,reflectionRenders:__G.env?._nativeReflectionRenderCount||0,discardCount:__G.env?._nativeReflectionDiscardCount||0}));
   const pm=result.nativePerfAfterTiming||result.nativePerfMetrics,before=result.nativePerfBeforeTiming||{};
   const applied={
-    occlusion:(pm.display?.occludedDraws||0)>(before.display?.occludedDraws||0)||(pm.display?.occludedIndices||0)>0,
+    occlusion:(pm.display?.activeOccludedIndices||0)>(before.display?.activeOccludedIndices||0),
     cache:(pm.display?.reorderedMeshes||0)>0&&pm.display.cacheMissesAfter<pm.display.cacheMissesBefore,
-    'ink-tiles':pm.inkTileSize===4&&pm.inkSelection?.selections>0,
+    'ink-tiles':pm.inkTileSize===4&&pm.inkSelection?.selections>(before.inkSelection?.selections||0),
     lighting:pm.lighting===true,
     framebuffer:pm.discardCount>(before.discardCount||0),
   };
