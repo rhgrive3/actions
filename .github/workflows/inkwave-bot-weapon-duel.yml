@@ -18,9 +18,9 @@ on:
         required: false
         default: '101,202,303,404,505'
       holdout_seeds:
-        description: 1v1 independent holdout seeds (never used while developing; 7101..7505 and 9101..9909 informed earlier decisions)
+        description: 1v1 independent holdout seeds (never used while developing; 7101..7505, 9101..9909, 11101..11505, 15101..15909, 19101..19909, 21101..21909, 23101..23909 informed earlier decisions)
         required: false
-        default: '11101,11202,11303,11404,11505'
+        default: '17101,17202,17303,17404,17505'
       opponent:
         description: 1v1 opponent weapon (owner decision 2026-12-11 - N-ZAP85, whose special is not a damaging one)
         required: false
@@ -50,7 +50,7 @@ concurrency:
   cancel-in-progress: true
 env:
   SEEDS: ${{ github.event.inputs.seeds || '101,202,303,404,505' }}
-  HOLDOUT_SEEDS: ${{ github.event.inputs.holdout_seeds || '11101,11202,11303,11404,11505' }}
+  HOLDOUT_SEEDS: ${{ github.event.inputs.holdout_seeds || '17101,17202,17303,17404,17505' }}
   DUEL_OPPONENT: ${{ github.event.inputs.opponent || 's3-shooter-quickmiddle' }}
   DUEL_NO_SUB_SPECIAL: ${{ github.event.inputs.no_sub_special || 'true' }}
   CATALOG_APPEARANCES: ${{ github.event.inputs.catalog_appearances || '8' }}
@@ -152,9 +152,9 @@ jobs:
           - kind: ranked
             args: --cohort ranked --ranked-pairs 8 --seconds 90
           - kind: turf-holdout
-            args: --cohort catalog --split holdout --holdout-namespace bot-weapon-ai-20261211-v3 --appearances CATALOG --seconds 90
+            args: --cohort catalog --split holdout --holdout-namespace bot-weapon-ai-20261211-v4 --appearances CATALOG --seconds 90
           - kind: ranked-holdout
-            args: --cohort ranked --split holdout --holdout-namespace bot-weapon-ai-20261211-v3 --ranked-pairs 8 --seconds 90
+            args: --cohort ranked --split holdout --holdout-namespace bot-weapon-ai-20261211-v4 --ranked-pairs 8 --seconds 90
     steps:
       - uses: actions/checkout@v4
         with:
