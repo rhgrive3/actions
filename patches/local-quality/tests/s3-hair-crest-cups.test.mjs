@@ -11,7 +11,7 @@ const bytes = attr => Buffer.from(attr.array.buffer, attr.array.byteOffset, attr
 const flatCrest = (rel, raw) => {
   const s = adaptBuildSource(rel, raw);
   if (rel !== GEO) return s;
-  const next = s.replace(/^    lift-=0\.0032.*$/m, '');
+  const next = s.replace(/^    const relief=k\*\(0\.0065.*\+knob;$/m, '    const relief=0;');
   assert.ok(next.length < s.length, 'expected the localized rolled-Crest terminal relief');
   return next;
 };
@@ -33,8 +33,8 @@ test('Crest terminal coil relief changes only the joined outer cap, across all L
       const offset = Math.hypot(ap.getX(i) - bp.getX(i), ap.getY(i) - bp.getY(i), ap.getZ(i) - bp.getZ(i));
       if (offset < 1e-6) continue;
       assert.equal(a.attributes.aHair.getX(i),-1,'terminal belongs to the Crest envelope');
-      assert.ok(ap.getZ(i)>0.16 && Math.abs(ap.getX(i)+0.025)<0.077,'relief confined to the front roll');
-      assert.ok(offset <= 0.00321, 'terminal depth remains shallow');
+      assert.ok(ap.getZ(i)>0.173 && Math.abs(ap.getX(i)-0.010)<0.070,'relief confined to the front roll');
+      assert.ok(offset <= 0.0118, 'terminal depth remains shallow');
       ++relieved;
     }
     assert.ok(relieved, `${lod} resolves the recessed outer roll`);

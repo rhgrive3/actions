@@ -80,7 +80,9 @@ try{
   },{hair,hat,staticPose,motion,ink:singleStyle!==null?styleInk:hair===0?tideInk:hair===2?'#e68c31':'#506ee5'});
   for(const angle of singleStyle!==null||hair===0&&hat===0?angles:[0,90,180]){
    const checkCrest=singleStyle===5&&hat===0&&[0,20,340].includes(angle);
-   const metrics=await page.evaluate(({angle,size,checkCrest})=>{
+   const rearDistance=Math.abs((angle%360+360)%360-180);
+   const checkKnot=singleStyle===6&&hat===0&&rearDistance<=55;
+   const metrics=await page.evaluate(({angle,size,checkCrest,checkKnot})=>{
     const {c,cam,scene,renderer,THREE}=window.lab;
     const a=angle*Math.PI/180, y=1.16,r=3.5;
     cam.position.set(Math.sin(a)*r,y+.06,Math.cos(a)*r);cam.lookAt(0,y,0);renderer.render(scene,cam);
@@ -90,10 +92,10 @@ try{
      bones[k]=[(1+v.x)*size/2,(1-v.y)*size/2];
     }
     const metrics={calls:renderer.info.render.calls,triangles:renderer.info.render.triangles,bones};
-    if(checkCrest){
-     // A projected hole in the rolled forehead can pass finite mesh and shader tests.
-     // Count only fully enclosed clear-color islands above the brows, not legitimate
-     // face/ear negative space outside the Crest forehead volume.
+    if(checkCrest||checkKnot){
+     // Exact clear-color islands inside the hair region are see-through holes.
+     // Do not count legitimate negative space touching the surrounding scene.
+     // Keep the rear nape gate separate from the Crest forehead gate.
      const check=document.createElement('canvas');check.width=check.height=size;
      const ctx=check.getContext('2d',{willReadFrequently:true});ctx.drawImage(renderer.domElement,0,0);
      const data=ctx.getImageData(0,0,size,size).data;
@@ -108,13 +110,14 @@ try{
        if(x<minX)minX=x;if(x>maxX)maxX=x;if(y<minY)minY=y;if(y>maxY)maxY=y;
        if(x>0)add(j-1);if(x<size-1)add(j+1);if(y>0)add(j-size);if(y<size-1)add(j+size);
       }
-      if(minX>=205&&maxX<445&&minY>=215&&maxY<311)largest=Math.max(largest,tail);
+      const region=checkCrest ? [205,445,215,311] : [220,423,336,410];
+      if(minX>=region[0]&&maxX<region[1]&&minY>=region[2]&&maxY<region[3])largest=Math.max(largest,tail);
      }
-     metrics.crestForeheadHolePixels=largest;
-     if(largest>=12)throw Error('Crest forehead opens onto the background: '+largest+'px at '+angle+'°');
+     metrics[checkCrest?'crestForeheadHolePixels':'knotNapeHolePixels']=largest;
+     if(largest>=12)throw Error((checkCrest?'Crest forehead':'Knot nape')+' opens onto the background: '+largest+'px at '+angle+'°');
     }
     return metrics;
-   },{angle,size,checkCrest});
+   },{angle,size,checkCrest,checkKnot});
    const file=`${hair}-${hat}-${staticPose?'bind':'idle'}-${angle}.png`;
    fs.writeFileSync(path.join(out,file),Buffer.from(await page.evaluate(()=>window.lab.renderer.domElement.toDataURL('image/png').split(',')[1]),'base64'));
    if(singleStyle!==null||hair===0&&hat===0){

@@ -239,7 +239,7 @@ test('S3 hair look: the cap fringe retains points; bare Bob uses a single offset
   new vm.SourceTextModule(geo);
   assert.equal(geo.split('function iwTooth(u)').length, 2);
   assert.match(geo, /const S3_TEETH = \{"depth":0\.13,"period":0\.62,"phase":0\.31,"reach":0\.95\};/);
-  assert.match(geo, /const line = spike \? iwSpikeLine : foldedPigtails \|\| crest \|\| swoop && !hat\?\.rim \|\| D && D\.lod === 'far' \? iwLine0 : \(az\) => iwLine0\(az\) - S3_TEETH\.depth \* /);
+  assert.match(geo, /const line = spike \? iwSpikeLine : iwPony \|\| foldedPigtails \|\| crest \|\| swoop && !hat\?\.rim \|\| D && D\.lod === 'far' \? iwLine0 : \(az\) => iwLine0\(az\) - S3_TEETH\.depth \* /);
   assert.match(geo, /return \(iwBobHaircut \|\| D && D\.lod === 'far' \? 0 : -S3_TEETH\.depth \* sstep\(0\.62, 0\.3, a\) \* iwTooth\(/);
   assert.match(geo, /const iwBobHaircut = bob && D\?\.lod !== "far" && !hat\?\.rim;/);
   const sstep = (a,b,v) => { const t = Math.min(1, Math.max(0, (v-a)/(b-a))); return t*t*(3-2*t); };
@@ -299,7 +299,7 @@ test('S3 hair look: Bob lower tint only receives the connected Bob cap and never
     }
   }
   const hair = hairBody(compose(MATS));
-  const dye = hair.slice(hair.indexOf('bool bobDye'), hair.indexOf('// Connected-panel undersides'));
+  const dye = hair.slice(hair.indexOf('bool bobDye'), hair.indexOf('// Joined bare Swoop'));
   assert.match(dye, /if \(bobDye\) \{/);
   assert.match(dye, /fwidth\(spotUV\)/);
   assert.doesNotMatch(dye, /iwH\s*\+=|iwSuck|iwCup/, 'Bob speckles must not become bump or suction geometry');
