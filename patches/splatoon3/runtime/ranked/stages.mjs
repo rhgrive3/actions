@@ -145,10 +145,12 @@ function normalizeStage(level, id, spec, mode) {
 function map3TowerFloorSampler(level, source, playable = source) {
   // Authored support: the frozen floors and ramps the stage still builds, plus
   // walkable rebuilt terrain (the Kelpline centre island and its ramps).
-  const ids = new Set([...playable.floors.filter(f => source.floors.includes(f)), ...source.ramps,
+  const sourceFloorIds = new Set(source.floors.map(f => f.id));
+  const ids = new Set([...playable.floors.filter(f => sourceFloorIds.has(f.id)), ...source.ramps,
     ...(playable.obstacles || []).filter(o => o.walkable)].map(part => part.id));
   const point = level.blocks[0].center.clone(), query = [];
-  const maxGrade = Math.max(0, ...source.ramps.map(r => Math.abs(r.y1 - r.y0) /
+  const sourceRampIds = new Set(source.ramps.map(r => r.id));
+  const maxGrade = Math.max(0, ...playable.ramps.filter(r => sourceRampIds.has(r.id)).map(r => Math.abs(r.y1 - r.y0) /
     (r.axis === 'x' ? r.rect[1] - r.rect[0] : r.rect[3] - r.rect[2])));
   function floorAt(x, z, ceiling) {
     let best = null;
@@ -180,7 +182,7 @@ function map3TowerFloorSampler(level, source, playable = source) {
 
 function normalizeMap3Stage(level, mode) {
   const source = level.layout.map3, playable = level.layout.map3Playable || source, { id } = source;
-  // Objectives follow owner-rebuilt terrain (zones are never overridden).
+  // Objectives follow the height of the owner-rebuilt terrain.
   const rules = playable.rules || source.rules;
   // Preserve the authored storey. Highest-XZ sampling moves lower objectives
   // onto bridges and silently changes the intended attack/defence routes.

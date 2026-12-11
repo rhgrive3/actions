@@ -129,7 +129,7 @@ try {
     const firing = await page.evaluate(id => {
       const G = __G, game = G.game, actor = game.match.local;
       // Kelpline v5: the centre bridge became an island; fire from the boarding deck.
-      const setup = id === 'tidewater' ? [0, .02, -5] : [7, 3.62, -14];
+      const setup = id === 'tidewater' ? [0, -.98, -5] : [7, 3.62, -14];
       actor.pos.set(...setup); actor.vel.set(0,0,0); actor.invuln = 0;
       game.rig.yaw = 0; game.rig.pitch = -.42;
       G.paint.clear(); game.debug.fire(true);
@@ -144,7 +144,7 @@ try {
     await screenshot(id + '-overview', overview);
     const feature = id === 'tidewater' ? { position:[-47,19,-30], look:[-18,3,-6] } : { position:[-43,21,-51], look:[-10,4,-14] };
     await screenshot(id + '-bridge', feature);
-    const lower = id === 'tidewater' ? [-26,.02,-14] : [7,.02,-14]; // Kelpline: covered street under the boarding deck
+    const lower = id === 'tidewater' ? [-26,-.98,-14] : [7,.02,-14]; // Kelpline: covered street under the boarding deck
     await page.evaluate(p => { const G=__G;G.game.match.local.pos.set(...p);G.game.match.local.vel.set(0,0,0);G.game.rig.yaw=0;G.game.rig.pitch=-.1; }, lower);
     await step(45); await page.evaluate(() => __G.game._frame(1/60));
     const layer = await page.evaluate(() => __G.game.minimap.map3Layer);

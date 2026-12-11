@@ -4,6 +4,7 @@
 import { B, R, PATTERN } from '../mapkit.js';
 import { MAP3_STAGES, MAP3_SOURCE, getMap3Stage } from './map3-data.js';
 import { MAP3_MINIMAP } from './map3-minimap.js';
+import { lowerTidewaterBasin } from './tidewater/map3-basin-level.js';
 import { map3FloorFinish } from './map3-floor-finish.js';
 import { getMap3Architecture, map3ShapeBlocks, map3RampSupportBoxes } from './map3-architecture.js';
 export { getMap3Stage };
@@ -172,17 +173,19 @@ function applyMap3Prints(stageId, blocks) {
     const basin = byTag.get('C_basin');
     basin.mural = [{ n: [0,1,0], id: 13 }];
     // Mid-channel sidewalls, not the overhead grate or a playable top. The
-    // two marks live between the quay coping at 0 and real water at -1.6.
+    // two marks live between the quay coping and real water below.
     add(byTag.get('C_west_underpass'), [0,0,-1], 3);
     add(byTag.get('C_east_underpass'), [0,0,1], 3);
   }
 }
 
 export function createMap3Layout(stageOrId) {
-  const stage = typeof stageOrId === 'string' ? getMap3Stage(stageOrId) : stageOrId;
-  if (!stage || !PALETTES[stage.id]) throw new Error('Unknown MAP3 stage');
-  const p = PALETTES[stage.id];
-  const architecture = getMap3Architecture(stage.id);
+  const source = typeof stageOrId === 'string' ? getMap3Stage(stageOrId) : stageOrId;
+  if (!source || !PALETTES[source.id]) throw new Error('Unknown MAP3 stage');
+  const p = PALETTES[source.id];
+  const authored = getMap3Architecture(source.id);
+  const { stage, architecture } = source.id === 'tidewater'
+    ? lowerTidewaterBasin(source, authored) : { stage: source, architecture: authored };
   // The frozen source stays untouched; owner-removed obstacles (the screens
   // directly in front of each spawn) are simply not built or dressed.
   const removed = new Set(architecture.removedObstacles || []);
@@ -261,7 +264,7 @@ export function createMap3Layout(stageOrId) {
     single, half: [],
     // The complete immutable source is available to structural art, rule
     // objectives, navigation diagnostics and browser probes without copying it.
-    map3: stage,
+    map3: source,
     map3Architecture: architecture,
     map3Obstacles: obstacles,
     map3Floors: floors,
@@ -269,7 +272,7 @@ export function createMap3Layout(stageOrId) {
     map3Source: MAP3_SOURCE,
     minimapProjection: MAP3_MINIMAP,
     decor: { lamps: [], palms: [], flags: [] },
-    intro: { from: [22, 17, 12], lookFrom: [0, stage.id === 'kelpline' ? 3.6 : 0, 0], toBack: 3 },
+    intro: { from: [22, 17, 12], lookFrom: [0, stage.id === 'tidewater' ? stage.rules.zones[0].y : 3.6, 0], toBack: 3 },
   };
 }
 

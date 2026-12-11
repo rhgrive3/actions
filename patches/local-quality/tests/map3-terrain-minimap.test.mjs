@@ -63,9 +63,10 @@ for (const [id, x, z, upperY] of [
 ]) {
   test(`${id} at ${x},${z}: real upper/lower ink remains independent and cached map projection follows the actor after hysteresis`, async t => {
     const api = await boot(), { G, THREE } = api, { level, paint, map } = make(api, id);
-    const lower = pointFace(level, x, 0, z), upper = pointFace(level, x, upperY, z);
+    const lowerY = id === 'tidewater' ? -1 : 0;
+    const lower = pointFace(level, x, lowerY, z), upper = pointFace(level, x, upperY, z);
     assert.ok(lower && upper && lower !== upper);
-    paint.splat(new THREE.Vector3(x, .03, z), 1.25, 0, { face: lower.id, seed: .4, instant: true });
+    paint.splat(new THREE.Vector3(x, lowerY + .03, z), 1.25, 0, { face: lower.id, seed: .4, instant: true });
     paint.splat(new THREE.Vector3(x, upperY + .03, z), 1.25, 1, { face: upper.id, seed: .7, instant: true });
     const sample = f => {
       const p = new THREE.Vector3(x, f.origin.y, z).sub(f.origin);
@@ -74,25 +75,25 @@ for (const [id, x, z, upperY] of [
     assert.equal(sample(lower), 1); assert.equal(sample(upper), 2);
     const ix = pixel(map, x, z), upperCells = map.pixCell, upperBase = map.base;
     assert.equal(paint.grid[upperCells[ix]], 2);
-    G.local = { alive: true, pos: new THREE.Vector3(x, 0, z) };
+    G.local = { alive: true, pos: new THREE.Vector3(x, lowerY, z) };
     map.update(.1, true);
     assert.equal(map.map3Layer, 'upper', 'brief crossing does not switch the raster');
     map.update(.1, true);
     assert.equal(map.map3Layer, 'lower');
     assert.equal(paint.grid[map.pixCell[ix]], 1, 'lower ink owns same XZ in the lower map');
-    assert.ok(Math.abs(map.hgt[ix]) < .01);
+    assert.ok(Math.abs(map.hgt[ix] - lowerY) < .01);
     const lowerCells = map.pixCell, lowerBase = map.base;
     assert.notEqual(lowerCells, upperCells); assert.notEqual(lowerBase, upperBase);
     const builds = { count: 0 }, build = map._build;
     map._build = function (...args) { builds.count++; return build.apply(this, args); };
-    G.local.pos.y = 1.5;
+    G.local.pos.y = lowerY + 1.5;
     map.update(.3, true);
     assert.equal(map.map3Layer, 'lower', 'jump beneath ceiling remains in lower projection');
     // Rising onto the actual upper deck uses its independent paint cells.
     G.local.pos.y = upperY; map.update(.2, true);
     assert.equal(map.map3Layer, 'upper'); assert.equal(map.pixCell, upperCells); assert.equal(map.base, upperBase);
     assert.equal(paint.grid[map.pixCell[ix]], 2);
-    G.local.pos.y = 0; map.update(.2, true);
+    G.local.pos.y = lowerY; map.update(.2, true);
     assert.equal(map.map3Layer, 'lower'); assert.equal(map.pixCell, lowerCells); assert.equal(map.base, lowerBase);
     assert.equal(builds.count, 0, 'repeated layer switching reuses both static rasters');
     assert.ok(api.labels.includes('↓ 下層') && api.labels.includes('↑ 上層'));

@@ -35,7 +35,7 @@ for (const id of ['tidewater', 'kelpline']) {
         assert.ok((r.id === 'north-fish-auction-quay' && id === 'tidewater' ? r.min[2] > layout.bounds.maxZ + 14 : r.max[0] < layout.bounds.minX - 0.5 || r.min[0] > layout.bounds.maxX + 0.5), `${r.id}: exterior geometry entered playable bounds`);
       } else if (r.constraint === 'tidewater-underdeck-rig') {
         assert.equal(id,'tidewater');
-        const f=layout.map3.floors.find(f=>r.id===f.id+':power'&&/_market_bridge$/.test(f.id));
+        const f=layout.map3Floors.find(f=>r.id===f.id+':power'&&/_market_bridge$/.test(f.id));
         assert.ok(f,r.id);
         // The wiring follows the physically open central passage between the
         // two wall solids; no wire belongs in a grate, a wall or a head path.
@@ -50,25 +50,25 @@ for (const id of ['tidewater', 'kelpline']) {
         assert.equal(id, 'tidewater');
         assert.match(r.id, /^[AB]_market_channel:fittings$/);
         const sign = r.id.startsWith('A_') ? 1 : -1;
-        inside(r, sign > 0 ? [-21.83,-1.40,-6.43] : [16.30,-1.40,5.96],
-          sign > 0 ? [-16.30,-.055,-5.96] : [21.83,-.055,6.43]);
-        assert.ok(r.max[1] < -.06 && r.min[1] > layout.map3.waterY);
+        inside(r, sign > 0 ? [-21.83,-1.56,-6.43] : [16.30,-1.56,5.96],
+          sign > 0 ? [-16.30,-1.015,-5.96] : [21.83,-1.015,6.43]);
+        assert.ok(r.max[1] < -1.02 && r.min[1] > layout.map3.waterY);
         const level = new Level(layout,map3ArtColliders(layout));
         for (const x of [-21.65,-20,-18.8,-17,-16.4]) {
-          assert.equal(level.groundHeight(sign*x,sign*-5.95,.10),0,'bearing wall is real');
-          assert.ok(level.groundHeight(sign*x,sign*-6.14,.10) < layout.map3.waterY,
+          assert.equal(level.groundHeight(sign*x,sign*-5.95,-.9),-1,'bearing wall is real');
+          assert.ok(level.groundHeight(sign*x,sign*-6.14,-.9) < layout.map3.waterY,
             'wire hangs into the existing open water recess, not across a lane');
         }
       } else if (r.constraint === 'tidewater-grate-frame') {
         assert.equal(id, 'tidewater');
-        const floor = layout.map3.floors.find(f => f.id+':brace' === r.id && f.material === 'grate');
+        const floor = layout.map3Floors.find(f => f.id+':brace' === r.id && f.material === 'grate');
         assert.ok(floor, r.id);
         inside(r, [floor.rect[0],floor.bottom,floor.rect[2]], [floor.rect[1],floor.bottom+.11,floor.rect[3]]);
       } else if (r.constraint === 'tidewater-gallery-frame') {
         assert.equal(id, 'tidewater');
         const key = r.id.match(/^([AB]_market_(?:bridge|hall)):(transfer-frame|coffer-frame)$/);
         assert.ok(key && key[1].endsWith(key[2] === 'transfer-frame' ? 'bridge' : 'hall'), r.id);
-        const deck = layout.map3.floors.find(f => f.id === key[1]);
+        const deck = layout.map3Floors.find(f => f.id === key[1]);
         assert.ok(deck, r.id);
         const [x0,x1,z0,z1] = deck.rect;
         inside(r, [x0,deck.bottom-.84,z0], [x1,deck.bottom,z1]);
@@ -130,10 +130,10 @@ for (const id of ['tidewater', 'kelpline']) {
           assert.ok(r.min[1]-below>=3.12,'flag string crosses playable headroom at '+x+','+dz);
         }
       } else if (r.constraint === 'obstacle-skin') {
-        const o = layout.map3.obstacles.find(o => o.id === r.id); assert.ok(o, r.id);
+        const o = layout.map3Obstacles.find(o => o.id === r.id); assert.ok(o, r.id);
         inside(r, [o.rect[0], o.y0, o.rect[2]], [o.rect[1], o.y1, o.rect[3]]);
       } else if (r.constraint === 'floor-skin') {
-        const f = layout.map3.floors.find(f => f.id === r.id); assert.ok(f, r.id);
+        const f = layout.map3Floors.find(f => f.id === r.id); assert.ok(f, r.id);
         inside(r, [f.rect[0], f.bottom, f.rect[2]], [f.rect[1], f.y, f.rect[3]]);
       } else if (r.constraint === 'architecture-skin') {
         const wall = layout.map3Architecture.walls.find(wall => wall.id === r.id); assert.ok(wall, r.id);
@@ -189,7 +189,7 @@ for (const id of ['tidewater', 'kelpline']) {
     assert.ok(supports.some(c => c.map3ArtKind), 'recognizable cover assemblies need real colliders');
     for (const c of supports) {
       if (c.map3ArtKind) {
-        const owner = layout.map3.obstacles.find(o => o.id === c.map3ArtOwner) || layout.map3.floors.find(f => f.id === c.map3ArtOwner); assert.ok(owner);
+        const owner = layout.map3Obstacles.find(o => o.id === c.map3ArtOwner) || layout.map3Floors.find(f => f.id === c.map3ArtOwner); assert.ok(owner);
         assert.ok(c.min[0] >= owner.rect[0] - tolerance && c.max[0] <= owner.rect[1] + tolerance && c.min[2] >= owner.rect[2] - tolerance && c.max[2] <= owner.rect[3] + tolerance, `${c.map3ArtSupport}: new footprint escaped its owning solid`);
         assert.ok(c.min[1] >= (owner.y1 ?? owner.y) - tolerance, 'new art must sit above its owning solid');
         if (c.obox && c.map3ArtKind === 'terminal-portal') assert.ok(c.min[1] >= 11.6, 'central portal crossmembers must clear deck by at least 8 WU');

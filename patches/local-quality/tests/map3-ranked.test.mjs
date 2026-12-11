@@ -12,13 +12,14 @@ const plain = x => JSON.parse(JSON.stringify(x));
 const worlds = ['tidewater', 'kelpline'].map(id => {
   const layout = f.MAP_LAYOUTS[id], level = new f.Level(layout, f.map3ArtColliders(layout));
   // Rule targets as built: rebuilt terrain (the Kelpline centre island) moves
-  // the tower route, Rainmaker and centre clam; zones are never overridden.
+  // the tower route, Rainmaker and centre clam; Tidewater also lowers its zone.
   return { id, level, physics: new f.Physics(level), source: layout.map3, rules: layout.map3Playable.rules };
 });
 
 test('MAP3 rule targets retain authored storeys and use the opposing home for each attacking team', () => {
   for (const { id, level, source, rules } of worlds) for (const mode of ['zones', 'tower', 'rainmaker', 'clams']) {
-    assert.deepEqual(plain(rules.zones), plain(source.rules.zones), `${id}: zones stay frozen`);
+    const expectedZones = plain(source.rules.zones).map(z => ({ ...z, y: id === 'tidewater' ? -1 : z.y }));
+    assert.deepEqual(plain(rules.zones), expectedZones, `${id}: zones stay on their physical floor`);
     const stage = f.createRankedStage({ level }, mode), engine = new f.RankedEngine(mode, stage);
     assert.equal(engine.mode, mode);
     const sourceGoals = rules.rainmaker.goals;
@@ -39,7 +40,7 @@ test('MAP3 rule targets retain authored storeys and use the opposing home for ea
         `${id}/${mode} exact storey has physical support: ${point}`);
     }
     stage.zones.forEach((zone, i) => {
-      assert.equal(zone.center[1], source.rules.zones[i].y);
+      assert.equal(zone.center[1], expectedZones[i].y);
       assert.equal(zone.heightTolerance, .35, 'another storey cannot score into the zone');
     });
     assert.deepEqual(plain(stage.tower.path[Math.floor(stage.tower.path.length / 2)]), plain(stage.tower.path[stage.tower.centerIndex]));

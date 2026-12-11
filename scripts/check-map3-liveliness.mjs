@@ -32,7 +32,7 @@ fs.mkdirSync(out, { recursive: true });
 // baseline and candidate. Only the normal-play shot uses the actual player rig.
 const VIEWS = viewsFile ? JSON.parse(fs.readFileSync(path.resolve(viewsFile), 'utf8')) : {
   tidewater: [
-    { id:'play', title:'Tidewater Plaza — central play view', hud:true, actor:[0, .02, -5], yaw:0, pitch:-.30 },
+    { id:'play', title:'Tidewater Plaza — central play view', hud:true, actor:[0, -.98, -5], yaw:0, pitch:-.30 },
     { id:'market-stall', title:'Tidewater Plaza — upper market stall', position:[-25, 7.6, -8], look:[-33, 6.4, -14.5] },
     { id:'market-waterfront', title:'Tidewater Plaza — waterfront market', position:[-39, 7.5, -1], look:[-49, 4.3, -11] },
     { id:'bridge-context', title:'Tidewater Plaza — bridge and market context', position:[-47, 19, -30], look:[-18, 3, -6] },

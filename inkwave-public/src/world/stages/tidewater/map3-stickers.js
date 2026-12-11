@@ -200,7 +200,7 @@ const PRINTS = [
 // stages still use their shared strip pixels. Nothing touches the shared rows.
 const PRINT_IDS=[4,5,6,7,8,9,10,11,0,3];
 PRINTS.push([servicePier,[.30,3.35,.58,2.48],112],
-  [canalChalk,[.36,5.35,2.61,1.10],32]);
+  [canalChalk,[.36,1.86,2.50,.38],32]);
 
 export function drawTidewaterStickers(g, region) {
   return PRINTS.map(([draw,place,vh],i)=>{

@@ -44,13 +44,13 @@ test('new collision is real, bounded, paintable and exactly balanced under a hal
     const layout = createMap3Layout(id), stage = MAP3_STAGES[id];
     assert.equal(layout.map3, stage, 'the frozen source remains unchanged');
     // Ranked goals keep the authored contract except where the owner rebuilt the
-    // terrain under them (Kelpline centre): every changed key is a documented
-    // override, zones never change, and the result stays half-turn balanced.
+    // terrain under them, and the result stays half-turn balanced.
     for (const [key, value] of Object.entries(stage.rules)) {
+      if (id === 'tidewater') continue; // Dedicated basin/goal support regression in map3-terrain.
       if (a.ruleOverrides[key]) assert.deepEqual(layout.map3Playable.rules[key], { ...value, ...a.ruleOverrides[key] });
       else assert.equal(layout.map3Playable.rules[key], value, `${id}/${key}: ranked goals retain the original authored contract`);
     }
-    assert.equal(a.ruleOverrides.zones, undefined, 'zones are never overridden');
+    assert.equal(a.ruleOverrides.zones, undefined, 'non-basin stage overrides do not replace zones');
     const half = p => [-p[0] + 0, p[1], -p[2] + 0], rules = layout.map3Playable.rules;
     const key = p => p.join(',');
     assert.deepEqual(rules.tower.path.map(half).reverse(), rules.tower.path, `${id}: tower route is its own half turn`);

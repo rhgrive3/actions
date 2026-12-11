@@ -12,3 +12,16 @@ node scripts/check-map3-liveliness.mjs --views docs/stage-redesign/map3/floor-de
   --site _site --evidence-dir /tmp/map3-floor-views
 ```
 The Kelpline `joint` view looks at the actual A-side hole; the other images document the overall floor finishes. The browser check is not handheld-device FPS or match-balance evidence.
+
+## Lower Tidewater basin
+
+The live centre and connected low streets are 1.0 WU below the frozen blockout.
+High courts, spawns, upper bridges and sea retain their heights; the low tier
+clears the sea by 0.6 WU. Free-standing basin cover and the small dais move
+with their floor, while structural street walls remain attached to upper decks.
+
+The main approach is 18.3% grade, the enclosed return 41.4%, and the east
+approach 44.4%. Extending the east approach 2.35 WU into the existing central
+arm preserves a flush entry from the side shelf at x=±18.6; it adds no land to
+the channel. The paired drops, ranked floor bands, ink projection, fittings
+and baked lighting follow the edited collision geometry.

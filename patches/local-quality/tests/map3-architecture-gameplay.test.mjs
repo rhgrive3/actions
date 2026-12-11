@@ -142,7 +142,7 @@ const WALLS = [
   { stage: 'tidewater', tag: 'east_forecourt_screen', start: [7, 1.2, -40], face: [7, 2.9, -42.6], normal: [0, 0, 1], base: 1.2, top: 4.6 },
   // 2026-12 rounded walls: an ARC segment face (non-axis normal) and the octagon's flat arm face.
   { stage: 'tidewater', tag: 'civic_curve', start: [27.0855, 2.4, -49.1246], face: [29.2432, 3.6, -49.5538], normal: [-0.9808, 0, 0.1951], base: 2.4, top: 4.8 },
-  { stage: 'tidewater', tag: 'basin_round_planter', start: [12.3, 0, -7.5], face: [12.3, .6, -5.3325], normal: [0, 0, -1], base: 0, top: 1.2 },
+  { stage: 'tidewater', tag: 'basin_round_planter', start: [12.3, -1, -7.5], face: [12.3, -.4, -5.3325], normal: [0, 0, -1], base: -1, top: .2 },
   // 2026-12 v3: cover is height difference, so the raised terraces' own faces are
   // inked, squid-climbed and crested like any wall (the Kelpline transfer walls
   // that stood on the flat bridge deck were removed in favour of the terrace).

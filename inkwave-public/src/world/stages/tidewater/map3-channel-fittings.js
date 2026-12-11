@@ -74,17 +74,20 @@ function drapedNet(b, at) {
 
 export function dressChannelFittings(b, layout) {
   for(const s of [1,-1]) {
-    const side=s>0?'A':'B', at=(x,y,z)=>[s*x,y,s*z];
+    const side=s>0?'A':'B';
+    const lip = layout.map3Floors.find(f => f.id === (s > 0 ? 'C_west_underpass' : 'C_east_underpass')).y;
+    const verticalScale = (lip - layout.waterY) / 1.6;
+    const at = (x,y,z) => [s*x, lip + y * verticalScale, s*z];
     b.scope(side+'_market_channel:fittings','tidewater-channel-fittings',()=>{
       // The slot's north masonry face is z=-6 on team A. Clamps on that
       // face carry the rope and the bowed steel grab rail just below the lip.
       for(const x of [-21.67,-18.06])
-        b.box('metal',iron,...at(x,-.215,-6.045),.14,.17,.12);
+        b.box('metal',iron,...at(x,-.215,-6.045),.14,.17 * verticalScale,.12);
       drapedNet(b,at);
       handhold(b,at,[[-17.76,-.54,-5.975],[-17.76,-.43,-6.16],[-17.76,-.235,-6.22],
         [-17.66,-.14,-6.22],[-16.54,-.14,-6.22],[-16.44,-.235,-6.22],
-        [-16.44,-.43,-6.16],[-16.44,-.54,-5.975]],.072);
-      b.box('metal',iron,...at(-17.10,-.37,-6.213),1.32,.066,.062);
+        [-16.44,-.43,-6.16],[-16.44,-.54,-5.975]],.072 * verticalScale);
+      b.box('metal',iron,...at(-17.10,-.37,-6.213),1.32,.066 * verticalScale,.062);
     });
     const grate=(layout.map3Floors || layout.map3.floors).find(f=>f.id===side+'_market_grate');
     if (!grate) continue;
