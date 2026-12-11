@@ -41,9 +41,13 @@ test('Tide only opens gaps where the inner lining exists; closed roots stay pinn
             assert.equal(skinWeight.getX(id), 1);
           }
         }
-        for (const [row, min] of [[5, 0.002], [8, 0.025]]) {
+        // The compact nape stays tighter at the top than the long temple locks.
+        // Evaluate separation down in the free tips, not in the crown transition.
+        assert.ok(dist(rings[left](13, true, 0), rings[right](13, false, 0)) > 0.020,
+          'tips are still clearly separate tentacles');
+        for (let row = 5; row <= 21; row++) {
           const a = rings[left](row, true, 0), b = rings[right](row, false, 0);
-          assert.ok(dist(a, b) > min, 'tips are still clearly separate tentacles');
+          if (dist(a, b) <= 1e-6) continue;
           assert.ok(used.has(rings[left](row, true, 1)) && used.has(rings[right](row, false, 1)),
             'the open section has a rendered underside on both panels');
         }
@@ -52,14 +56,59 @@ test('Tide only opens gaps where the inner lining exists; closed roots stay pinn
   }
 });
 
-test('Tide far mesh retains its complete pre-PR geometry and skinning', async () => {
-  const { G, getHairStyle } = await apiPromise;
+test('Tide far mesh retains pre-PR connectivity and skin weights while matching the new low-cost silhouette', async () => {
+  const { G, THREE, BONE_INDEX, getHairStyle, hairDetail } = await apiPromise;
   G.settings.quality = 'high';
-  const { geo } = getHairStyle({ hair: 0, hat: 0, brows: 0 }, 'far');
-  const { position, normal, skinIndex, skinWeight } = geo.attributes;
-  const hash = createHash('sha256');
-  for (const { array } of [position, normal, skinIndex, skinWeight, geo.index])
-    hash.update(Buffer.from(array.buffer, array.byteOffset, array.byteLength));
-  // Captured against the base with no S3 hair adapter (6f79388), not from the candidate.
-  assert.equal(hash.digest('hex'), '1be17bd622a2c30b4c14f8a81ae521b88c29c9d90deb4756f4895db717095fec');
+  const profiles = {};
+  for (const lod of ['hero', 'game', 'far']) {
+    const { geo } = getHairStyle({ hair: 0, hat: 0, brows: 0 }, lod);
+    const { position, skinIndex, skinWeight } = geo.attributes;
+    const nA=lod==='far'?36:96, body=lod==='far'?5:16, nL=body+(lod==='far'?2:6);
+    if (lod === 'far') {
+      const hash = createHash('sha256');
+      for (const { array } of [skinIndex, skinWeight, geo.index])
+        hash.update(Buffer.from(array.buffer, array.byteOffset, array.byteLength));
+      // Immutable subset of 6f79388's mesh. The final positions/normals are
+      // intentionally different, but not the triangulation, budget or skin weights.
+      assert.equal(hash.digest('hex'), '9e7f0f594be534292e785f69c0cf735d6f54afbca021445ab57257cd1d73cfaf');
+    }
+    let base = nA*(5+hairDetail(lod).cap[1])+1;
+    const sectors = [[0,1],[1,2],[2,3],[6,7],[7,8],[8,9]].map(([a,b]) => [Math.round(a*nA/9),Math.round(b*nA/9)]);
+    const points = sectors.map(([a,b]) => {
+      const cols=b-a+1, first=base;
+      const tip=base+(nL-1)*2*cols;
+      base=tip+1;
+      return {tip, cols, at:(row,col)=>first+(row-1)*2*cols+2*col};
+    });
+    const p=id=>new THREE.Vector3().fromBufferAttribute(position,id);
+    if (lod === 'far') for(const [a,b] of [[0,1],[1,2],[3,4],[4,5],[5,0]]) for(const j of [1,2]){
+      const left=points[a].at(j,points[a].cols-1), right=points[b].at(j,0);
+      assert.ok(p(left).distanceTo(p(right)) < 1e-6,'coarse tier keeps the nape closed above the lined portion');
+      assert.equal(skinIndex.getX(left),BONE_INDEX.head);
+      assert.equal(skinIndex.getX(right),BONE_INDEX.head);
+      assert.equal(skinWeight.getX(left),1);
+      assert.equal(skinWeight.getX(right),1);
+    }
+    const tips=points.map(({tip})=>p(tip).y);
+    const front=Math.max(tips[2],tips[3]), rear=Math.min(tips[0],tips[1],tips[4],tips[5]);
+    assert.ok(rear-front>0.14, `${lod}: four nape tips should be clearly shorter than the temple locks`);
+    for (const idx of [2,3]) {
+      const { cols, at }=points[idx];
+      assert.ok(p(at(body,0)).distanceTo(p(at(body,cols-1)))>0.09,
+        `${lod}: temple lock stays broad near the end despite the rounded taper`);
+    }
+    for (const { cols, at } of points) {
+      let prior=Infinity;
+      for(let j=1;j<nL;j++){
+        const y=p(at(j,Math.floor(cols/2))).y;
+        assert.ok(y <= prior+0.0003,`${lod}: a ribbon must not turn back upward at its nape joint`);
+        prior=y;
+      }
+    }
+    profiles[lod]=tips;
+  }
+  for (const i of [0,1,4,5]) {
+    assert.ok(Math.abs(profiles.hero[i]-profiles.far[i])<0.012,
+      'rear tips stay at the same height at the coarse LOD transition');
+  }
 });

@@ -98,6 +98,18 @@ test('S3 hair look: actual composed meshes supply distinct brows, Tide front lip
   }
 });
 
+test('S3 hair look: only resolved cup lips receive the tighter clearcoat', () => {
+  const hair = hairBody(compose(MATS));
+  assert.match(hair, /float iwSaucerLip = 0\.0;/);
+  // Crest, Tide and printed Twin fade the lip as the footprint gets too wide to resolve.
+  assert.equal((hair.match(/iwSaucerLip = rim \* resolved;/g) || []).length, 3);
+  // Modelled Twin confines the effect to the rim and the existing cup detail level.
+  assert.match(hair, /if \(twinDisc\) iwSaucerLip = cupLod \* smoothstep/);
+  assert.match(hair, /float cupSpec = iwSaucerLip \* \(1\.0 - iwHurtM\);/);
+  assert.match(hair, /clearcoatNormal = normalize\(mix\(clearcoatNormal, normal, 0\.80 \* cupSpec\)\);/);
+  assert.match(hair, /material.clearcoatRoughness = mix\(material.clearcoatRoughness, min\(0\.125 \+ geometryRoughness, 1\.0\), cupSpec\);/);
+});
+
 test('S3 hair look: the hair program key is unchanged and other files pass through', () => {
   const src = compose(MATS);
   assert.ok(src.includes("m.customProgramCacheKey = () => 'iw-hair4'"));
@@ -155,5 +167,6 @@ test('S3 hair look: the nape splits between the bundles and the long curtain han
   assert.match(geo, /\+ S3_NAPE\.depth \* sstep\(S3_NAPE\.from, S3_NAPE\.full, Math\.abs\(az\)\) \* iwNotch\(iwPoleQ, az, iwLine0\(az\)\);/);
   assert.equal(geo.split('function iwNotch(q, az, el)').length, 2);
   assert.match(geo, /const split = D\.lod === 'far' \? 0 : sstep\(splitStart, 0\.50, u\);/);
-  assert.ok(geo.includes('const width=lerp(1,iwFrontPanel ? 0.79 : 0.74,split)*lerp(1,iwFrontPanel ? 0.74 : 0.62,sstep(0.60,0.94,u))*cap;'));
+  assert.match(geo, /const iwSideLock = si === 2 \|\| si === 3;/);
+  assert.match(geo, /const iwFlare=iwSideLock \?/);
 });
