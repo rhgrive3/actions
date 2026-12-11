@@ -1191,6 +1191,203 @@ function iwAdaptPonyKnot(rel,code) {
 // from before that commit, whose single-signature cap has no bob or swoop line
 // to cut. Only that exact older cap passes through; any other shape still has
 // to match every anchor once.
+function iwAdaptSwoop(rel, code) {
+  if (rel === 'src/game/character-geo.js') {
+    code = iwCrestRange(code, '  const iwWaveNape = (az) => {', '  const iwLine0', `  const iwWave = swoop && !hat?.rim;
+  const iwWaveA = 0.89, iwWaveB = 1.68;
+`, 'Wave bare geometry owner');
+    code = once(code,'(hat?.rim ? 0 : iwWaveNape(az)) - 0.22 * Math.exp(-(((az - 0.48) / 0.7) ** 2)) - 1.03 * Math.exp(-(((az - 1.27) / 0.5) ** 2))',
+      '(iwWave ? 0.27 * gauss(Math.PI - Math.abs(az),0.98) - 0.12*gauss(Math.abs(az)-2.02,0.23) : 0) - 0.22 * gauss(az-.48,.70) - lerp(1.03*gauss(az-1.27,.50),0.43*gauss(az-1.27,.54),iwWave?sstep(.84,1.12,az):0)', 'Wave retains the original eyelid fringe before the graft');
+    code = once(code, 'const scal = (az) => crest ? 0.78 :', 'const scal = (az) => crest || iwWave ? 0.78 :', 'Wave smooth cap finish');
+    code = once(code, 'const gd = crest ? 0 :', 'const gd = crest || iwWave ? 0 :', 'Wave smooth cap normals');
+    const waveSurface = code.includes('iwSpikeSeat+lip-basin,new V3()') ? 'return headSurf(az,el,off+nape+iwSwoopClearance+iwSpikeSeat+lip-basin,new V3());' : 'return headSurf(az,el,off+nape+iwSwoopClearance+iwSpikeSeat,new V3());';
+    code = once(code, waveSurface, `const p = ${waveSurface.slice('return '.length).replace('off+nape','off+nape+(iwWave ? 0.010*gauss(az-.80,.25)*gauss(el-.23,.38) : 0)')}
+    if (iwWave) {
+      const fold=0.009*gauss(az-.18,.28)*gauss(el-.76,.20);
+      p.y += 0.52*fold; p.z += fold;
+    }
+    return p;`, 'Wave nape thickness');
+    code = once(code, 'const azs = knotSides ?', 'const azs = iwWave ? densitySamples(nA,-Math.PI,Math.PI,a=>1+1.5*gauss(a-1.26,0.48)+0.50*gauss(Math.PI-Math.abs(a),0.66)).slice(0,-1) : knotSides ?', 'Wave allocate cap samples to the graft and nape');
+    const c0=code.indexOf('function buildCap('),c1=code.indexOf('  const top = headSurf(',c0);
+    if(c0<0 || c1<c0) throw new Error('Swoop crown budget scope');
+    let capScope=code.slice(c0,c1);
+    capScope = once(capScope, '  for (let k = 1; k <= K; k++) {\n    pushRow((az) => {', `  const iwWaveSteps = D.lod === 'far' ? 8 : D.lod === 'game' ? 12 : 18;
+  let iwWaveFirst = -1, iwWaveLast = -1;
+  if(iwWave) {
+    iwWaveFirst=azs.findIndex(az=>az>=iwWaveA);
+    iwWaveLast=azs.findIndex(az=>az>=iwWaveB);
+  }
+  // The previous cap spent rows on sculpted grooves. Reuse that vertex
+  // budget on the two faces of the lock instead of raising per-avatar cost.
+  const padTris = D.lod==='far'?240:D.lod==='game'?560:640;
+  const waveReserve = iwWave ? Math.ceil(((4*iwWaveSteps-10)*(iwWaveLast-iwWaveFirst)+padTris)/(2*nA)) : 0;
+  const capLayers = iwWave ? Math.min(K,Math.max(D.lod==='hero'?15:D.lod==='game'?13:6,K-waveReserve)) : K;
+  for (let k = 1; k <= capLayers; k++) {
+    pushRow((az) => {`, 'Wave reuse smooth crown geometry budget');
+    capScope = once(capScope,'Math.pow(k / K, 1.15)', 'Math.pow(k / capLayers, 1.15)', 'Wave redistribute crown rows');
+    code=code.slice(0,c0)+capScope+code.slice(c1);
+    code = once(code, '  const g = gridGeo(rows, { wrapU: true, poles: hat && hat.rim ? {} : { end: top }, skip: under,', `  const skip = iwWave ? (i,j)=>j<4 && i>=iwWaveFirst && i<iwWaveLast : under;
+  const g = gridGeo(rows, { wrapU: true, poles: hat && hat.rim ? {} : { end: top }, skip,`, 'Wave remove old narrow scalp tip before lofting');
+    code = once(code, '  return { geo: g, col };\n}\n\n// ------------------------------------------------------------------------------------------------\n// Headgear (style.hat).', `  if (iwWave) return iwSwoopLoft(g,col,nc,iwWaveFirst,iwWaveLast,iwWaveSteps);
+  return { geo: g, col };
+}
+
+// Attached Wave-shaped webbed lock. The root uses the actual edge of the
+// scalp grid; its opposite face terminates just under that edge. The ring
+// sections create real thickness, not a translucent/double-sided cap strip.
+function iwSwoopLoft(g, col, stride, first, last, n) {
+  const p0 = g.attributes.position, uv0 = g.attributes.uv;
+  const pos = Array.from(p0.array), uv = Array.from(uv0.array), colors = Array.from(col);
+  const indices = Array.from(g.index.array), wave = new Array(p0.count).fill(0), acrossCount = last-first;
+  colors[(p0.count-1)*3]=1.40;
+  const root = Array.from({length:acrossCount+1},(_,i)=>4*stride+first+i);
+  const base = root.map(i=>new V3().fromBufferAttribute(p0,i));
+  const directions = root.map((i,k)=>base[k].clone().sub(new V3().fromBufferAttribute(p0,i+stride)).normalize());
+  const innerRoot = root.map((i,k)=>k===0||k===acrossCount ? i : append(base[k].clone().add(new V3(-.015,.004,-.004)), k/acrossCount, 0, 0, i));
+  // Original section profile informed by relative widths and tip spacing in
+  // the neutral reference and gear-screen orbit. Entries are center x/y/z,
+  // half paddle breadth, half section depth and radial sweep angle.
+  const stations = [0,.15,.33,.49,.64,.76,.87,.96,1];
+  const xs = [.167,.169,.169,.171,.174,.181,.181,.178,.173];
+  const ys = [1.193,1.143,1.089,1.032,.984,.950,.919,.895,.883];
+  const zs = [.073,.072,.061,.045,.054,.066,.066,.057,.056];
+  const ws = [.065,.051,.035,.029,.046,.056,.044,.020,0];
+  const ds = [.008,.015,.017,.017,.036,.048,.041,.020,0];
+  const ts = [1.28,1.34,1.44,1.53,1.38,1.17,1.05,1.00,1.0];
+  const slope = (a,b) => a*b > 0 ? 2*a*b/(a+b) : 0;
+  const at = (p,u) => {
+    const i = Math.min(stations.length-2, stations.findIndex(v=>v>u)-1);
+    const h = stations[i+1]-stations[i], t=(u-stations[i])/h, d=(p[i+1]-p[i])/h;
+    const m0=i===0?d:slope(d,(p[i]-p[i-1])/(stations[i]-stations[i-1]));
+    const m1=i===stations.length-2?d:slope(d,(p[i+2]-p[i+1])/(stations[i+2]-stations[i+1]));
+    return lerp(p[i],p[i+1],t*t*(3-2*t)) + h*t*(1-t)*(m0*(1-t)-m1*t);
+  };
+  function append(p,f,u,lining,rootIndex) {
+    const i = pos.length/3;
+    pos.push(p.x,p.y,p.z);
+    uv.push(uv0.getX(rootIndex),uv0.getY(rootIndex));
+    colors.push(1.40+.92*f, 1+u, 2);
+    wave.push(lining);
+    return i;
+  }
+  let outside=root, inside=innerRoot;
+  for (let j=1;j<n;j++) {
+    const u=j/n, center=new V3(at(xs,u),at(ys,u),at(zs,u));
+    const w=at(ws,u), d=at(ds,u), az=at(ts,u);
+    const dx=Math.cos(az), dz=-Math.sin(az), nx=-dz, nz=dx;
+    const attach=sstep(0,.29,u), outer=[], inner=[];
+    for (let k=0;k<=acrossCount;k++) {
+      const f=k/acrossCount, theta=Math.PI*(1-f), cross=Math.cos(theta), bulge=Math.sin(theta);
+      const q = new V3(center.x+dx*cross*w, center.y + .012*cross*sstep(.24,.67,u)*(1-sstep(.84,1,u)), center.z+dz*cross*w);
+      const r=base[k].clone().addScaledVector(directions[k],u*.33);
+      const ob=q.clone().add(new V3(nx*d*bulge,0,nz*d*bulge));
+      const ib=q.clone().add(new V3(-nx*d*bulge,0,-nz*d*bulge));
+      outer.push(append(r.clone().lerp(ob,attach),f,u,0,root[k]));
+      inner.push(k===0||k===acrossCount?outer[k]:append(r.clone().addScaledVector(new V3(-.015,.004,-.004),bulge).lerp(ib,attach),f,u,sstep(0,.2,u)*sstep(0,.4,bulge),root[k]));
+    }
+    for(let k=0;k<acrossCount;k++) {
+      indices.push(outside[k+1],outside[k],outer[k],outside[k+1],outer[k],outer[k+1]);
+      indices.push(inside[k],inside[k+1],inner[k],inside[k+1],inner[k+1],inner[k]);
+    }
+    outside=outer; inside=inner;
+  }
+  const end=append(new V3(xs.at(-1),ys.at(-1),zs.at(-1)),.5,1,0,root[Math.floor(acrossCount/2)]);
+  for(let k=0;k<acrossCount;k++) indices.push(outside[k+1],outside[k],end,inside[k],inside[k+1],end);
+  g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
+  g.setAttribute('normal',new THREE.Float32BufferAttribute(new Float32Array(pos.length),3));
+  g.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
+  g.setIndex(indices); g.computeVertexNormals();
+  // gridGeo duplicates its circular UV seam, so average those pairs again.
+  const normal=g.attributes.normal,d=new V3(),e=new V3();
+  for(let i=0;i+stride-1<p0.count;i+=stride) {
+    if(p0.getX(i)!==p0.getX(i+stride-1)) throw new Error('Swoop atlas seam disagrees with cap');
+    d.fromBufferAttribute(normal,i).add(e.fromBufferAttribute(normal,i+stride-1)).normalize();
+    normal.setXYZ(i,d.x,d.y,d.z); normal.setXYZ(i+stride-1,d.x,d.y,d.z);
+  }
+  return { geo:g,col:new Float32Array(colors),wave };
+}
+
+// Short tissue tips under the external mantle, each a closed swept pad
+// whose root starts within the volume of that same cap. All share its draw.
+function iwBuildWaveNape(B,D) {
+  const [seg,radial,capSteps]=D.lod==='far'?[3,6,1]:[D.lod==='game'?4:5,8,2];
+  const pads=[[-.65,.045,.026],[-.23,.057,.029],[.19,.066,.029],[.60,.050,.024],[.92,.041,.024]];
+  for(const [n,drop,r] of pads) {
+    const az=Math.atan2(Math.sin(Math.PI+n),Math.cos(Math.PI+n));
+    const cx=Math.sin(az),cz=Math.cos(az);
+    const root=headSurf(az,-.18,-.037,new V3());
+    const belly=headSurf(az,-.49,-.006,new V3());
+    const end=belly.clone().add(new V3(-cx*.004,-drop,cz*.007));
+    const intermediate=belly.clone().lerp(end,.40).add(new V3(cx*.006,0,cz*.007));
+    const g=sweep([root,belly,intermediate,end],{
+      seg,radial,capSteps, radius:t=>r*(.19+.81*sstep(.24,.59,t))*(1-.77*sstep(.56,1,t)),
+      flat:t=>.67-.13*sstep(.54,1,t), outward:(p,o)=>o.set(cx,0,cz),
+    });
+    B.add(g.geo,{bone:'head',ex:-.08,color:_c.setRGB(1.40,0.45,2),v3:(p,i)=>[0.012,2+g.t[i],1]});
+  }
+}
+
+// ------------------------------------------------------------------------------------------------
+// Headgear (style.hat).`, 'Wave joined closed paddle with original section loft');
+    code = once(code, 'const { geo, col } = style.cap?.bob', 'const { geo, col, wave } = style.cap?.bob', 'Wave metadata ownership');
+    code = once(code, '    if (style.cap?.swoop) {\n      const pos = geo.attributes.position, q = new V3(), dir = new V3();', '    if (style.cap?.swoop && !wave) {\n      const pos = geo.attributes.position, q = new V3(), dir = new V3();', 'Wave hatted legacy warp only');
+    code = once(code, 'const panelWeights = (q) => {', `const panelWeights = (q,i) => {
+      if (wave) {
+        const u=Math.max(0,col[3*i+1]-1);
+        const w=sstep(0,.48,u), a=sstep(.24,.57,u), b=sstep(.55,.90,u), end=sstep(.84,1,u);
+        return [['head',1-w],['hair0_0',w*(1-a)],['hair0_1',w*a*(1-b)],['hair0_2',w*a*b*(1-end)],['hairTip0',w*a*b*end]];
+      }`, 'Wave geometry-matched skin interpolation');
+    code = once(code,'v3:(q,i)=>iwCrest?[-1,0,1]:[0.012,','v3:(q,i)=>iwCrest?[-1,0,1]:[0.012,wave?wave[i]:','Wave mark inward facing tissue only when present');
+    code = once(code,'\n  }\n  // ---- brows: tapered ink strokes','\n    if(wave) iwBuildWaveNape(B,D);\n  }\n  // ---- brows: tapered ink strokes','Wave add closed rear pads in the same actor mesh');
+    return code;
+  }
+  if (rel === 'src/game/character-mats.js') {
+    code = once(code, 'float groove = pow(1.0 - abs(bundles), 4.0) * crown;', 'float groove = pow(1.0 - abs(bundles), 4.0) * crown;\n            bool swoopCap = vGearCol.r > 1.01 && vGearCol.r < 2.40;\n            if (swoopCap) groove *= 0.08;', 'Wave crown is one smooth mantle');
+    code = once(code, '            float iwRim = iwHairFrontRim(vBindPos, vGearCol.g);', `            float iwRim = iwHairFrontRim(vBindPos, vGearCol.g);
+            if(swoopCap) {
+              vec3 p = vBindPos - vec3(0.0,1.214,0.012);
+              float az0=atan(p.x,p.z);
+              // Only the true forehead line rolls over. Do not paint the welded
+              // edge behind the temple as a pale seam on the continuous panel.
+              iwRim*=1.0-smoothstep(.60,.80,az0);
+            }`, 'Wave join optically uninterrupted');
+    const waveNext = [
+      '            if (vHair.y > -0.37 && vHair.y < -0.33)',
+      '            if (vGearCol.r > 2.54 && vGearCol.r < 2.66)',
+      '            // Connected-panel undersides use their own continuous UVs. The',
+    ].find(anchor=>code.includes(anchor));
+    return iwCrestRange(code, '            // Joined bare Swoop sends', waveNext, `            // The side lock has continuous loft coordinates and real inside normals.
+            vec2 swoopUV = vec2(max(0.0,vGearCol.g-1.0),clamp((vGearCol.r-1.40)/0.92,0.0,1.0));
+            vec2 swoopFoot=fwidth(swoopUV);
+            if (swoopCap) {
+              vec3 gray=mix(vec3(0.208,0.190,0.182),tc,0.064);
+              vec3 head=vBindPos-vec3(0.0,1.214,0.012);
+              float ang=atan(head.x,head.z), elev=atan(head.y,length(head.xz));
+              float roll=(1.0-smoothstep(0.53,0.69,abs(ang-.05)))*smoothstep(.43,.56,elev)*(1.0-smoothstep(.62,.76,elev));
+              diffuseColor.rgb=mix(diffuseColor.rgb,gray,0.84*roll);
+              vec3 rind=mix(vec3(0.069,0.047,0.098),tc*0.075,0.12);
+              vec3 outside=mix(diffuseColor.rgb,rind,smoothstep(.43,.82,swoopUV.x));
+              float inner=smoothstep(0.04,0.86,vHair.y)*smoothstep(.06,.17,swoopUV.x);
+              vec2 k=swoopUV*vec2(15.2,5.4);
+              vec2 a=k-vec2(9.60,1.50),b=k-vec2(10.65,2.90),c=k-vec2(11.30,1.30);
+              vec2 d=k-vec2(12.25,3.45),e=k-vec2(13.10,1.95),f=k-vec2(10.00,4.66);
+              vec2 g=k-vec2(11.53,4.54),h=k-vec2(8.98,3.36);
+              float dp=min(min(dot(a,a),dot(b,b)),min(min(min(dot(c,c),dot(d,d)),min(dot(e,e),dot(f,f))),min(dot(g,g),dot(h,h))));
+              float p=max(swoopFoot.x*15.2,swoopFoot.y*5.4),aa=clamp(.40*p,.023,.5);
+              float spots=(1.0-smoothstep(.26-aa,.47+aa,dp))*(1.0-smoothstep(.6,1.46,p));
+              vec3 fleck=mix(vec3(.153,.123,.190),tc*.20,.17);
+              outside=mix(outside,fleck,spots*smoothstep(.48,.67,swoopUV.x)*.84);
+              diffuseColor.rgb=mix(outside,mix(gray,rind,0.39*smoothstep(.72,.96,swoopUV.x)),0.92*inner);
+              float back=smoothstep(0.055,0.121,-vBindPos.z)*(1.0-smoothstep(1.055,1.181,vBindPos.y));
+              diffuseColor.rgb=mix(diffuseColor.rgb,rind,back*0.83);
+              if(vHair.y>=2.0) diffuseColor.rgb=mix(mix(tc,rind,.32),rind,.95*smoothstep(2.08,2.91,vHair.y));
+              iwSwoopCoat=(.45+.46*smoothstep(.55,.76,swoopUV.x))*smoothstep(.09,.25,swoopUV.x)*(1.0-.65*inner);
+            }
+`, 'Wave authentic opaque lining and broad distal tissue');
+  }
+  return code;
+}
+
 const PRE_SHAPE_CAP = 'function buildCap(pole = null, hat = null, D = null) {\n';
 
 export function adaptS3HairLook(rel, code) {
@@ -1220,5 +1417,5 @@ export function adaptS3HairLook(rel, code) {
   if (!edits) return code;
   if (rel === 'src/game/character-geo.js' && code.includes(PRE_SHAPE_CAP) && !code.includes('function buildBobCap(')) return code;
   for (const [label, before, after, count = 1] of edits) code = count === 1 ? once(code, before, after, label) : times(code, before, after, count, label);
-  return iwAdaptPonyKnot(rel, iwAdaptCrest(rel, code));
+  return iwAdaptSwoop(rel, iwAdaptPonyKnot(rel, iwAdaptCrest(rel, code)));
 }

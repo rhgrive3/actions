@@ -1,0 +1,50 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { sourceLoadedActorFixture } from '../../splatoon3/tests/source-loaded-actor-fixture.mjs';
+
+test('Bare Swoop closes its distal cross-section, keeps a waist and a lower paddle at every LOD', async () => {
+  const {getHairStyle} = await sourceLoadedActorFixture({
+    extraExports: "export {getHairStyle} from './src/game/character-geo.js';",
+  });
+  for (const lod of ['hero','game','far']) {
+    const {geo} = getHairStyle({hair:7,hat:0,brows:0},lod);
+    const {position,normal,color,aHair,skinIndex,skinWeight} = geo.attributes;
+    const isSide = i => color.getZ(i)===2 && color.getX(i)>1.01 && color.getX(i)<2.40;
+    const station = i => isSide(i) ? color.getY(i)-1 : -1;
+    let inward=0, outward=0, distal=0;
+    const width = bounds => {
+      const z = [];
+      for (let i=0;i<position.count;i++) if(station(i)>bounds[0] && station(i)<bounds[1]) z.push(position.getZ(i));
+      assert.ok(z.length>4,`refined section sampled ${lod} ${bounds}`);
+      return Math.max(...z)-Math.min(...z);
+    };
+    assert.ok(width([.63,.86]) > 1.35*width([.41,.56]), `distal breadth is not an inverted straight strip: ${lod}`);
+    const edges = new Map();
+    for (let p=0;p<geo.index.count;p+=3) {
+      const tri = [geo.index.getX(p),geo.index.getX(p+1),geo.index.getX(p+2)];
+      for(let k=0;k<3;k++){
+        const from=tri[k],to=tri[(k+1)%3];
+        if(station(from)<.30||station(to)<.30) continue;
+        assert.notEqual(from,to);
+        const key=from<to?`${from}:${to}`:`${to}:${from}`, sum=edges.get(key)??[0,0];
+        sum[0]++; sum[1]+=from<to?1:-1;
+        edges.set(key,sum);
+      }
+    }
+    for(const [count,winding] of edges.values())assert.deepEqual([count,winding],[2,0],`distal side, edge and tip are closed and consistently wound: ${lod}`);
+    for(let i=0;i<position.count;i++) if(station(i)>.45) {
+      distal++;
+      assert.ok([position.getX(i),position.getY(i),position.getZ(i),normal.getX(i),normal.getY(i),normal.getZ(i)].every(Number.isFinite));
+      if(aHair.getY(i)>.75 && normal.getX(i)<-.30) inward++;
+      if(aHair.getY(i)===0 && normal.getX(i)>.30) outward++;
+      const w=[skinWeight.getX(i),skinWeight.getY(i),skinWeight.getZ(i),skinWeight.getW(i)];
+      assert.ok(Math.abs(w.reduce((a,b)=>a+b,0)-1)<1e-5);
+      assert.ok([skinIndex.getX(i),skinIndex.getY(i),skinIndex.getZ(i),skinIndex.getW(i)].every(Number.isInteger));
+    }
+    assert.ok(edges.size>38 && distal>30 && inward>8 && outward>8,`physically useful two-sided section ${lod}`);
+    for(const hat of [1,2,3]){
+      const c=getHairStyle({hair:7,hat,brows:0},lod).geo.attributes.color;
+      assert.ok(!Array.from({length:c.count},(_,i)=>i).some(i=>c.getZ(i)===2&&c.getY(i)>1&&c.getX(i)>1.01&&c.getX(i)<2.40),`hat ${hat} uses legacy cap geometry ${lod}`);
+    }
+  }
+});

@@ -110,8 +110,8 @@ test('S3 hair look: long Tide outer sheen is a physically lit dielectric and cle
 
 test('Swoop read: only the bare joined scalp can carry the distal pigment coordinates', async () => {
   const hair = hairBody(compose(MATS));
-  assert.match(hair, /vGearCol\.r > 1\.01 && vGearCol\.r < 2\.4 && swoopUV\.x > 0\.30/);
-  assert.match(hair, /vec2 swoopFoot = fwidth\(swoopUV\);\s*if/);
+  assert.match(hair, /bool swoopCap = vGearCol\.r > 1\.01 && vGearCol\.r < 2\.40/);
+  assert.match(hair, /vec2 swoopFoot\s*=\s*fwidth\(swoopUV\);\s*if \(swoopCap\)/);
   assert.match(hair, /float finish = iwSwoopCoat \* \(1\.0 - iwHurtM\);/);
   const {getHairStyle} = await sourceLoadedActorFixture({
     sourceOnly:true, extraExports: "export {getHairStyle} from './src/game/character-geo.js';",
@@ -261,9 +261,9 @@ test('S3 hair look: only the exact pre-fdb74165 cap passes through without the f
 
 test('S3 hair look: the cap breaks into rounded tentacle bundles that never sink into the skin', () => {
   const geo = compose(GEO);
-  const grooves = geo.match(/const gd = (?:crest \? 0 : )?0\.016 \* sstep\(50, 90, nA\), dd = new V3\(\);/g);
+  const grooves = geo.match(/const gd = (?:crest \|\| iwWave \? 0 : )?0\.016 \* sstep\(50, 90, nA\), dd = new V3\(\);/g);
   assert.equal(grooves?.length,2,'both cap builders retain the existing depth budget');
-  assert.ok(grooves.some(g=>g.includes('crest ? 0 :')), 'Crest avoids double-sculpting the rolled crown');
+  assert.ok(grooves.some(g=>g.includes('crest || iwWave ? 0 :')), 'Crest and welded Swoop avoid double-sculpting their joined crowns');
   assert.ok(!geo.includes('const gd = 0.00045 * sstep(50, 90, nA)'));
   assert.equal(geo.split('return Math.min(gd * (1 - Math.sqrt(Math.abs(Math.sin(a * 4 + 0.2 * Math.sin(e * 5)))) - 0.45) * ').length, 3);
   assert.equal(geo.split(', capOffset(az, el) - 0.0022);').length, 3);
@@ -299,7 +299,8 @@ test('S3 hair look: Bob lower tint only receives the connected Bob cap and never
     }
   }
   const hair = hairBody(compose(MATS));
-  const dye = hair.slice(hair.indexOf('bool bobDye'), hair.indexOf('// Joined bare Swoop'));
+  const dye = hair.match(/if \(bobDye\) \{\n[\s\S]*?\n {12}\}/)?.[0];
+  assert.ok(dye, 'expected the complete scoped Bob dye block');
   assert.match(dye, /if \(bobDye\) \{/);
   assert.match(dye, /fwidth\(spotUV\)/);
   assert.doesNotMatch(dye, /iwH\s*\+=|iwSuck|iwCup/, 'Bob speckles must not become bump or suction geometry');
