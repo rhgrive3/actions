@@ -37,6 +37,7 @@ on:
   push:
     branches:
       - 'claude/bot-weapon-ai-**'
+      - '!claude/bot-weapon-ai-*-measure'
     paths:
       - 'patches/splatoon3/runtime/bot-*.mjs'
       - 'patches/splatoon3/runtime/ranked/bots.mjs'

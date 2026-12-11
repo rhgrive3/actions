@@ -1,37 +1,17 @@
 name: INKWAVE bot duel ad-hoc A/B
 # On-demand paired 1v1 measurement of a candidate PATCH against a base commit, split by seed
 # over parallel runners (owner request 2026-12-11: run heavy measurements on Actions in parallel).
-# The candidate is passed as a base64 `git diff` (applied on top of base_ref), so candidate
-# branches never need to be pushed. Base and candidate use the candidate's harness script, the
-# same seeds, both team sides and the same condition (default: N-ZAP85 without subs/specials).
+# The candidate is the pushed commit on the measurement branch; .github/bot-duel-request.json names
+# base_ref, weapons, seeds, opponent, no_sub_special and label. Base and candidate use the
+# candidate's harness script, the same seeds, both team sides and the same condition.
 on:
-  workflow_dispatch:
-    inputs:
-      base_ref:
-        description: Base commit/ref (the patch is applied on top of it)
-        required: true
-      patch_b64:
-        description: base64 of `git diff <base_ref>` for the candidate (empty = base vs base identity check)
-        required: false
-        default: ''
-      weapons:
-        description: Comma-separated weapon ids
-        required: true
-      seeds:
-        description: Comma-separated seeds (each runs both sides); split round-robin over the shards
-        required: true
-      opponent:
-        description: Opponent weapon
-        required: false
-        default: 's3-shooter-quickmiddle'
-      no_sub_special:
-        description: "'true' = no subs/specials for either side"
-        required: false
-        default: 'true'
-      label:
-        description: Free-text label for the report
-        required: false
-        default: ''
+  # workflow_dispatch needs the file on the default branch, so runs are requested by pushing a
+  # candidate commit (with .github/bot-duel-request.json) to the dedicated measurement branch.
+  push:
+    branches:
+      - 'claude/bot-weapon-ai-20261211-measure'
+    paths:
+      - '.github/bot-duel-request.json'
 permissions:
   contents: read
 concurrency:
@@ -39,7 +19,37 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  request:
+    runs-on: ubuntu-latest
+    outputs:
+      base: ${{ steps.r.outputs.base }}
+      weapons: ${{ steps.r.outputs.weapons }}
+      seeds: ${{ steps.r.outputs.seeds }}
+      opponent: ${{ steps.r.outputs.opponent }}
+      nss: ${{ steps.r.outputs.nss }}
+      label: ${{ steps.r.outputs.label }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: .github
+      - id: r
+        run: |
+          set -euo pipefail
+          f=.github/bot-duel-request.json
+          for k in base_ref weapons seeds; do test -n "$(jq -r ".$k // empty" $f)"; done
+          {
+            echo "base=$(jq -r .base_ref $f)"
+            echo "weapons=$(jq -r .weapons $f)"
+            echo "seeds=$(jq -r .seeds $f)"
+            echo "opponent=$(jq -r '.opponent // "s3-shooter-quickmiddle"' $f)"
+            echo "nss=$(jq -r 'if .no_sub_special == false then "false" else "true" end' $f)"
+            echo "label=$(jq -r '.label // ""' $f)"
+          } >> "$GITHUB_OUTPUT"
+          cat $f
+
   duel:
+    needs: request
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
@@ -49,8 +59,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.inputs.base_ref }}
+          ref: ${{ needs.request.outputs.base }}
           path: base
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/reports/
+            !/tools/
+      - uses: actions/checkout@v4
+        with:
+          path: cand
           persist-credentials: false
           sparse-checkout-cone-mode: false
           sparse-checkout: |
@@ -60,25 +79,13 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Build candidate (base + patch)
-        env:
-          PATCH_B64: ${{ github.event.inputs.patch_b64 }}
-        run: |
-          set -euo pipefail
-          cp -a base cand
-          if [ -n "$PATCH_B64" ]; then
-            printf '%s' "$PATCH_B64" | base64 -d > cand.patch
-            git -C cand apply --whitespace=nowarn ../cand.patch
-            git -C cand diff --stat | tail -n 3
-          fi
-          echo "base=$(git -C base rev-parse HEAD)"
       - name: 1v1 duels for this shard (base then candidate)
         env:
           SHARD: ${{ matrix.shard }}
-          SEEDS: ${{ github.event.inputs.seeds }}
-          WEAPONS: ${{ github.event.inputs.weapons }}
-          OPP: ${{ github.event.inputs.opponent }}
-          NSS: ${{ github.event.inputs.no_sub_special }}
+          SEEDS: ${{ needs.request.outputs.seeds }}
+          WEAPONS: ${{ needs.request.outputs.weapons }}
+          OPP: ${{ needs.request.outputs.opponent }}
+          NSS: ${{ needs.request.outputs.nss }}
         run: |
           set -euo pipefail
           seeds=$(printf '%s' "$SEEDS" | tr ',' '\n' | awk -v s="$SHARD" 'NF && (NR-1)%10==s' | paste -sd, -)
@@ -97,14 +104,13 @@ jobs:
           retention-days: 14
 
   report:
-    needs: duel
+    needs: [request, duel]
     if: always()
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.inputs.base_ref }}
-          path: base
+          path: cand
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -115,11 +121,10 @@ jobs:
           path: shards
       - name: Merge and compare
         env:
-          PATCH_B64: ${{ github.event.inputs.patch_b64 }}
-          LABEL: ${{ github.event.inputs.label }}
+          LABEL: ${{ needs.request.outputs.label }}
+          BASE: ${{ needs.request.outputs.base }}
         run: |
           set -euo pipefail
-          if [ -n "$PATCH_B64" ]; then printf '%s' "$PATCH_B64" | base64 -d > cand.patch; git -C base apply --whitespace=nowarn ../cand.patch; fi
           node -e '
             const fs = require("fs"), path = require("path");
             for (const v of ["base", "cand"]) {
@@ -132,8 +137,8 @@ jobs:
               fs.writeFileSync(v + ".json", JSON.stringify({ results }));
               console.log(v, results.length, "matches");
             }'
-          node base/scripts/benchmarks/bot-duel-compare.mjs base.json cand.json --md compare.md
-          { echo "## ad-hoc A/B ${LABEL}"; echo; cat compare.md; } >> "$GITHUB_STEP_SUMMARY"
+          node cand/scripts/benchmarks/bot-duel-compare.mjs base.json cand.json --md compare.md
+          { echo "## ad-hoc A/B ${LABEL} (base ${BASE} vs ${GITHUB_SHA})"; echo; cat compare.md; } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
           name: adhoc-report
