@@ -248,7 +248,7 @@ test('S3 hair look: the cap fringe retains points; bare Bob uses a single offset
   assert.match(geo, /const topknotForehead = gathered && !hat\?\.rim;/);
   assert.match(geo, /const knotCloseCap = topknotForehead && D\?\.lod !== "far";/);
   assert.match(geo, /const knotFront = \(az\) => 1-sstep\(0\.49,knotCloseCap \? 1\.66 : 1\.06,Math\.abs\(az\)\);/);
-  assert.match(geo, /const line = topknotForehead \? \(az\) => lerp\(capLine\(az\),hairline\(az\)-0\.047\*gauss\(az,0\.27\),knotFront\(az\)\) : capLine;/);
+  assert.match(geo, /const line = topknotForehead \? \(az\) => lerp\(capLine\(az\),hairline\(az\)-0\.047\*gauss\(az,0\.27\),knotFront\(az\)\) \+ \(knotCloseCap \? 0\.156\*knotTempleFront\(az\) : 0\) : capLine;/);
   assert.match(geo, /return \(iwBobHaircut \|\| D && D\.lod === 'far' \? 0 : -S3_TEETH\.depth \* sstep\(0\.62, 0\.3, a\) \* iwTooth\(/);
   assert.match(geo, /const iwBobHaircut = bob && D\?\.lod !== "far" && !hat\?\.rim;/);
   const sstep = (a,b,v) => { const t = Math.min(1, Math.max(0, (v-a)/(b-a))); return t*t*(3-2*t); };

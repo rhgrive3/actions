@@ -177,3 +177,54 @@ test('Bob rear/cheek outer cuffs gain breadth without inverting faces or reshapi
     assert.ok(compared>500 && shifted>75 && internal>100,'checks all six actual cuff surfaces, not only selected screenshots');
   }
 });
+
+test('Bob posterior lower return widens both cuffs while preserving welded roots and other details', async () => {
+  const extraExports="export {getHairStyle} from './src/game/character-geo.js';";
+  const sourceOnly=true;
+  const [candidate,control] = await Promise.all([
+    sourceLoadedActorFixture({extraExports,sourceOnly}),
+    sourceLoadedActorFixture({extraExports,sourceOnly,transform(rel,raw) {
+      let source=adaptBuildSource(rel,raw);
+      if(rel!==GEO)return source;
+      // Construct the B10 shape by switching off the B11 posterior envelope only.
+      const guard='const rearOuter = Math.abs(az)>1.4 && Math.abs(az)<2.35;';
+      assert.equal(source.split(guard).length,2,'exactly one posterior cuff owner');
+      return source.replace(guard,'const rearOuter = false;');
+    }}),
+  ]);
+  const xyz=(p,i)=>[p.getX(i),p.getY(i),p.getZ(i)];
+  const normal=(p,[a,b,c])=>{
+    const o=xyz(p,a),u=xyz(p,b).map((q,k)=>q-o[k]),v=xyz(p,c).map((q,k)=>q-o[k]);
+    return [u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]];
+  };
+  for(const [hair,hat,lod] of [[3,0,'hero'],[3,0,'game'],[3,0,'far'],[3,1,'hero'],[3,2,'game'],[2,0,'hero'],[4,0,'hero'],[6,0,'game']]){
+    const [a,b]=[candidate,control].map(f=>f.getHairStyle({hair,hat,brows:0},lod).geo);
+    assert.deepEqual(bytes(a.index),bytes(b.index),'old cuff connectivity and triangle budget are exact');
+    assert.deepEqual(bytes(a.attributes.color),bytes(b.attributes.color),'material markers and paint phase are exact');
+    const p=a.attributes.position,q=b.attributes.position,colors=a.attributes.color;
+    if(hair!==3||hat!==0||lod==='far'){
+      assert.deepEqual(bytes(p),bytes(q),'not applied to hats, far or neighboring hairstyles');continue;
+    }
+    const moved=new Set(),minDown=[0,0],peaks=[0,0];
+    for(let i=0;i<p.count;i++){
+      const ap=xyz(p,i),bp=xyz(q,i),delta=ap.map((x,j)=>x-bp[j]),d=Math.hypot(...delta);
+      if(d===0)continue;
+      assert.ok(colors.getX(i)>3.43&&colors.getZ(i)>2.12&&colors.getY(i)<.52,'no welded roots, cap or anterior digits may move');
+      const side=Number(ap[0]>0);minDown[side]=Math.min(minDown[side],delta[1]);peaks[side]=Math.max(peaks[side],d);
+      moved.add(i);
+    }
+    assert.ok(moved.size>90);
+    assert.ok(minDown.every(y=>y>=-.015&&y<-.010),'both posterior endpoints extend by the same bounded amount');
+    assert.ok(peaks.every(d=>d>=.012&&d<=.016),'posterior patch remains confined to the validated envelope');
+    let faces=0;
+    for(let i=0;i<a.index.count;i+=3){
+      const ids=[a.index.getX(i),a.index.getX(i+1),a.index.getX(i+2)];
+      if(!ids.some(j=>moved.has(j)))continue;
+      const n=normal(p,ids),old=normal(q,ids),m=Math.hypot(...n)*Math.hypot(...old);
+      if(m<=1e-16)continue;
+      assert.ok(n.reduce((s,x,j)=>s+x*old[j],0)/m>=.70,'vertices remain between coherent outward faces, with no inversion');
+      faces++;
+    }
+    assert.ok(faces>200,'compare the actual rolled lower surface');
+  }
+});
