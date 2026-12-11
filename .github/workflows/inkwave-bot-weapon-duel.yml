@@ -21,6 +21,14 @@ on:
         description: 1v1 independent holdout seeds (never used while developing; 7101..7505 and 9101..9909 informed earlier decisions)
         required: false
         default: '11101,11202,11303,11404,11505'
+      opponent:
+        description: 1v1 opponent weapon (owner decision 2026-12-11 - N-ZAP85, whose special is not a damaging one)
+        required: false
+        default: 's3-shooter-quickmiddle'
+      no_sub_special:
+        description: 1v1 without subs and specials for both sides ('true'/'false')
+        required: false
+        default: 'true'
       catalog_appearances:
         description: 4v4 Turf appearances per weapon (2,4,8,...)
         required: false
@@ -43,6 +51,8 @@ concurrency:
 env:
   SEEDS: ${{ github.event.inputs.seeds || '101,202,303,404,505' }}
   HOLDOUT_SEEDS: ${{ github.event.inputs.holdout_seeds || '11101,11202,11303,11404,11505' }}
+  DUEL_OPPONENT: ${{ github.event.inputs.opponent || 's3-shooter-quickmiddle' }}
+  DUEL_NO_SUB_SPECIAL: ${{ github.event.inputs.no_sub_special || 'true' }}
   CATALOG_APPEARANCES: ${{ github.event.inputs.catalog_appearances || '8' }}
 jobs:
   resolve:
@@ -120,7 +130,8 @@ jobs:
           mkdir -p "out/$SEEDSET/base" "out/$SEEDSET/cand"
           for v in base cand; do
             node cand/scripts/benchmarks/bot-duel-1v1.mjs --repo "$v" --weapons all --shard "${SHARD}/8" \
-              --seeds "$seeds" --workers 4 --out-json "out/$SEEDSET/$v/duel-${SHARD}.json" | tail -n 20
+              --seeds "$seeds" --opponent "$DUEL_OPPONENT" $([ "$DUEL_NO_SUB_SPECIAL" = true ] && echo --no-sub-special) \
+              --workers 4 --out-json "out/$SEEDSET/$v/duel-${SHARD}.json" | tail -n 20
           done
       - uses: actions/upload-artifact@v4
         with:

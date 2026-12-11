@@ -344,6 +344,18 @@ async function runMatch(task) {
       bots[role].b.update(STEP);
       if (hooks) side[role].cpuMs += performance.now() - t0;
     }
+    if (task.noSubSpecial) {
+      // Measurement condition (owner request 2026-12-11): main-weapon-only duel. Both sides
+      // keep an empty special gauge (specialReady() stays false, so no Bot plans a special)
+      // and any sub press is dropped before the actor reads its intent. Applied identically
+      // to base and candidate; game code and weapon stats are untouched.
+      for (const role of order) {
+        const a = bots[role].a;
+        a.special = 0;
+        a.intent.sub = false;
+        a.intent.special = false;
+      }
+    }
     for (const role of order) bots[role].a.update(STEP);
     G.projectiles.update(STEP);
     G.paint.advanceSimulation(STEP);
@@ -447,7 +459,7 @@ async function runMatch(task) {
     paint = st ? JSON.parse(JSON.stringify(st)) : null;
   } catch { paint = null; }
   const result = {
-    matchId: task.matchId, weapon: task.weapon, opponent: task.opponent, stage: task.stage, seed: task.seed,
+    matchId: task.matchId, weapon: task.weapon, opponent: task.opponent, noSubSpecial: Boolean(task.noSubSpecial), stage: task.stage, seed: task.seed,
     subjectTeam: task.subjectTeam, winner, durationSec: r3((finalTick + 1) * STEP), timedOut: !winner,
     fingerprint, finalState: fp, weaponInfo, side, paint,
     engagements: engagements.map((e) => ({ ...e, firstVictimState: undefined, durSec: r3((e.lastTick - e.startTick) * STEP) })),
@@ -568,6 +580,8 @@ async function main() {
       resume: { type: 'boolean', default: false },
       'sides': { type: 'string', default: '0,1' },
       shard: { type: 'string', default: '' },
+      // Main-weapon-only duel: no sub weapon and no special for either side (see the tick loop).
+      'no-sub-special': { type: 'boolean', default: false },
     },
   });
   const repoRoot = path.resolve(values.repo);
@@ -588,7 +602,9 @@ async function main() {
   const tasks = [];
   for (const weapon of weapons) for (const seed of seeds) for (const subjectTeam of sides) {
     tasks.push({
-      matchId: `${weapon}__s${seed}_t${subjectTeam}`, repoRoot, weapon, opponent: values.opponent, stage: values.stage, seed, subjectTeam,
+      // The condition is part of the id so --resume never mixes conditions in one events dir.
+      matchId: `${weapon}__s${seed}_t${subjectTeam}${values['no-sub-special'] ? '_nss' : ''}`, repoRoot, weapon, opponent: values.opponent, stage: values.stage, seed, subjectTeam,
+      noSubSpecial: values['no-sub-special'],
       targetKills: Number(values['target-kills']), maxSeconds: Number(values['max-seconds']), difficulty: values.difficulty,
       eventsDir: values['events-dir'] ? path.resolve(values['events-dir']) : '', timelineEvery: Number(values['timeline-every']), hooks: true,
     });
