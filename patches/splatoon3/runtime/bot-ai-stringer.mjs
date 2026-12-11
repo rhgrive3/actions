@@ -191,6 +191,37 @@ export function resolveStringerFirstChargeFrac(weapon, archetype = classifyStrin
   return 30 / 72;                                 // 0.417
 }
 
+
+/**
+ * DUEL-20261211-FLUIDV-CLUSTER: zero-spacing ("parallel cluster") charge fraction
+ * for Wellstring V, derived from the pinned catalog ballistics (not the
+ * 1st-ring floor). The catalog runtime (main-weapon-catalog.mjs
+ * stringerArrowDegrees/emitArrow; logic-only probe at 12..80F) interpolates the
+ * per-arrow spacing from ArrowAngleMax at ChargeFrameMinCharge to
+ * ArrowAngleMid at ChargeFrameMidCharge, placing arrows at (i-2)*spacing with a
+ * 0.2m spawn step. For WeaponStringerExplosion (Min/Mid/Full 12/40/80F,
+ * ArrowAngleMax/Mid +12/-4deg) spacing crosses zero at
+ * 12 + (12/(12-(-4)))*(40-12) = 33F -> charge 33/80 = 0.4125, where all five
+ * arrows fly parallel. At the old 0.525 floor (42F) spacing is -4.4deg, i.e.
+ * ~0.97m lateral steps at 10m, so only ~2 arrows intersect a kid-sized target.
+ * Returns null when the catalog angles do not straddle zero (siblings keep
+ * their existing charge curves; the caller then keeps the explosive floor).
+ */
+export function resolveStringerClusterChargeFrac(weapon, archetype = classifyStringerArchetype(weapon)) {
+  if (archetype !== 'explosion') return null;
+  const params = weapon?.catalogRecord?.parameters?.spl__WeaponStringerParam;
+  const cp = params?.ChargeParam;
+  const sp = params?.ShotParam;
+  const fullF = finite(cp?.ChargeFrameFullCharge, finite(weapon?.chargeTime, 0) * 60) || 80;
+  const midF = finite(cp?.ChargeFrameMidCharge, finite(weapon?.firstChargeTime, 0) * 60) || 40;
+  const minF = finite(cp?.ChargeFrameMinCharge, 12);
+  const aMax = finite(sp?.ArrowAngleMax, 12);
+  const aMid = finite(sp?.ArrowAngleMid, -4);
+  if (!(aMax > 0 && aMid < 0 && midF > minF && fullF > midF)) return null;
+  const zeroFrames = minF + (aMax / (aMax - aMid)) * (midF - minF);
+  return clamp(zeroFrames / fullF, 0.20, 0.85);
+}
+
 /**
  * Computes the target combat charge fraction for a Stringer based on its archetype,
  * real catalog ballistics, distance to target, enemy motion (when visible), and subtle
@@ -239,11 +270,28 @@ export function computeStringerCombatCharge(
 
   if (archetype === 'explosion') {
     // Wellstring V:
-    // - Close-mid (<15.8m): 1st-ring explosive convergence (-4 deg, ~15.6m reach)
-    // - Mid-far (15.8..18.0m -> >=18.0m): 2nd-ring wide 5-arrow bombardment (-12 deg, ~23.8m reach)
+    // - Close (<13.5m): DUEL-20261211-FLUIDV-CLUSTER zero-spacing parallel cluster
+    //   (33F, all 5 arrows parallel; see resolveStringerClusterChargeFrac). This
+    //   replaces the 0.525 1st-ring floor as the direct-fire release point: the
+    //   draw is 9F shorter and a centred volley lands 3-5 arrows instead of ~2.
+    //   Explosive-bolt lodge/blast still starts at Mid (40F), so cover-lob fire
+    //   (section 5, unchanged) keeps the explosive floor for hidden targets.
+    // - 13.5..15.8m ramp / Mid-far (>=15.8m): unchanged 1st-ring convergence,
+    //   then 2nd-ring wide 5-arrow bombardment (-12 deg, ~23.8m reach).
     let base;
+    let floor = explosiveFloor;
+    let cluster = false;
     if (dist < 13.5) {
-      base = explosiveFloor;
+      const clusterFrac = resolveStringerClusterChargeFrac(weapon, archetype);
+      if (clusterFrac !== null) {
+        base = clusterFrac;
+        // 2F below the zero crossing (2/80 of the 80F full draw): per-shot noise
+        // may dip toward here, which keeps spacing within ~+-1.3deg of parallel.
+        floor = Math.max(0.15, clusterFrac - 2 / 80);
+        cluster = true;
+      } else {
+        base = explosiveFloor;
+      }
     } else if (dist < 15.8) {
       base = lerp(0.54, 0.60, clamp((dist - 13.5) / 2.3, 0, 1));
     } else if (dist < 18.0) {
@@ -251,14 +299,16 @@ export function computeStringerCombatCharge(
     } else {
       base = 0.96;
     }
-    // If enemy rushes into 1st-ring intercept envelope (< 15.8m), snap to tight 5-arrow 1st-ring cluster
-    if (closingSpeed > 1.4 && dist < 15.8) {
+    // If enemy rushes into 1st-ring intercept envelope (< 15.8m), snap to tight 5-arrow 1st-ring cluster.
+    // Skipped in the cluster band: releasing earlier than the zero crossing widens
+    // the fan again (spacing slope 16deg/28F away from 33F), defeating the cluster.
+    if (!cluster && closingSpeed > 1.4 && dist < 15.8) {
       base -= clamp((closingSpeed - 1.4) * 0.045, 0, 0.14);
     } else if (dist >= 15.8 && (closingSpeed < -1.2 || latSpeed > 2.4)) {
       // Enemy backing off or strafing at range: commit fuller to wide -12 deg 5-arrow bombardment
       base += 0.035;
     }
-    return clamp(base + noise * 0.020, explosiveFloor, 0.99);
+    return clamp(base + noise * 0.020, floor, 0.99);
   }
 
   // Tri-Stringer (normal):
