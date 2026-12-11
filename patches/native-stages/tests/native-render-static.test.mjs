@@ -267,3 +267,22 @@ test('opaque material fingerprint preserves future high profile and channel iden
  assert.notEqual(fp(a),fp({...a,maps:{normal:'different.png',roughness:'r.png'}}));
  assert.notEqual(fp({tint:'#000000'}),fp({tint:'#ffffff'}));
 });
+
+test('optional native display optimization shares compatible opaque materials without crossing spatial cells',async()=>{
+ const row=(x,y,z)=>[x,y,z,0,1,0,0,0];
+ const objects=[],vv=[],ii=[];
+ for(const [i,x,material] of [[0,1,'a'],[1,3,'b'],[2,70,'a'],[3,75,'b']]){
+  objects.push({name:'object'+i,active:true,material,vo:vv.length/8,vc:4,io:ii.length,ic:6,collidable:true});
+  vv.push(...row(x,0,0),...row(x,0,1),...row(x+1,0,0),...row(x,0,0));
+  ii.push(0,1,2,3,1,2);
+ }
+ const data={vertices:new Float32Array(vv),indices:new Uint32Array(ii),manifest:{materials:{a:{tint:'#ffffff'},b:{tint:'#ffffff'}},objects}};
+ const original=await fixture(data),candidate=await fixture(data,{optimization:true});
+ assert.equal(candidate.display.optimizationMetrics.materialAliases,1);
+ assert.equal(candidate.display.group.children.length,2);
+ assert.equal(candidate.display.group.children[0].material,candidate.display.group.children[1].material);
+ assert.equal(candidate.display.optimizationMetrics.verticesRemoved,4);
+ assert.equal(candidate.display.group.children.reduce((n,m)=>n+m.geometry.index.count,0),ii.length);
+ assert.deepEqual(Array.from(data.indices),ii);
+ original.display.dispose();candidate.display.dispose();
+});

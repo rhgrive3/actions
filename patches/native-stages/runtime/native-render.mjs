@@ -223,13 +223,13 @@ function* compactNativeDisplayGeometrySteps(g){
  const p=g.getAttribute('position'),n=g.getAttribute('normal'),uv=g.getAttribute('uv'),cone=g.getAttribute('nativeNormalCone'),index=g.index;
  const inter=p?.data,source=inter?.array,original=index?.array;
  if(!source||!original||inter.stride!==8||n?.data!==inter||uv?.data!==inter||p.offset!==0||n.offset!==3||uv.offset!==6||
-  source.BYTES_PER_ELEMENT!==4||p.count!==source.length/8||Object.keys(g.attributes).some(k=>!['position','normal','uv','nativeNormalCone'].includes(k))||
+  Object.prototype.toString.call(source)!=='[object Float32Array]'||p.normalized||n.normalized||uv.normalized||p.count!==source.length/8||Object.keys(g.attributes).some(k=>!['position','normal','uv','nativeNormalCone'].includes(k))||
   (cone&&(!cone.array||cone.array.BYTES_PER_ELEMENT!==1||!cone.normalized||cone.count!==p.count)))return null;
  const bits=new Uint32Array(source.buffer,source.byteOffset,source.length),remap=new Int32Array(p.count).fill(-1),keys=new Map(),unique=[];
  const next=new Uint32Array(original.length);
  for(let i=0;i<original.length;i++){
   if(i&&i%768===0)yield;
-  const old=original[i];if(old>=p.count)return null;
+  const old=original[i];if(!Number.isSafeInteger(old)||old<0||old>=p.count)return null;
   let mapped=remap[old];
   if(mapped<0){
    const k=old*8,key=bits[k]+','+bits[k+1]+','+bits[k+2]+','+bits[k+3]+','+bits[k+4]+','+bits[k+5]+','+bits[k+6]+','+bits[k+7]+','+(cone?cone.array[old]:255);
@@ -619,7 +619,12 @@ function* nativeDisplaySteps(data,textures,quality,{optimization=false}={}){
  const shadowFrustums=buildThemeShadowFrustums(m.bounds);
  let completed=false;
  try{
- const materialSpecs=new Map(),canonical=new Map(),opaqueKeys=new Map();
+ const materialSpecs=new Map(),canonical=new Map(),opaqueKeys=new Map(),excludedMaterials=new Set();
+ if(optimization)for(const o of m.objects){
+  if(!o.active)continue;
+  const src=m.materials[o.material]||{};
+  if(o.glass||/_Water$/.test(o.material)||src.hasAlpha||src.maps?.opacity||o.inkUnderlayMask||o.dynamic||o.movable||o.animated)excludedMaterials.add(o.material);
+ }
  const metrics={compactedMeshes:0,verticesRemoved:0,bytesSaved:0,materialAliases:0};
  function* compact(g,allowed=true){
   if(!optimization||!allowed)return;
@@ -631,7 +636,7 @@ function* nativeDisplaySteps(data,textures,quality,{optimization=false}={}){
   const src=m.materials[o.material]||{},glass=o.glass||/_Water$/.test(o.material),alpha=src.hasAlpha||!!src.maps?.opacity;
   const addKey=underlay=>{
    const key=underlay?o.material+'\u0000ink-underlay':o.material;
-   if(optimization&&!glass&&!alpha&&!underlay&&!o.inkUnderlayMask&&!o.dynamic&&!o.movable&&!o.animated){
+   if(optimization&&!glass&&!alpha&&!underlay&&!excludedMaterials.has(o.material)){
     const fp=nativeOpaqueMaterialFingerprint(src);
     if(!opaqueKeys.has(fp))opaqueKeys.set(fp,key);
     if(opaqueKeys.get(fp)!==key){if(!canonical.has(key)){canonical.set(key,opaqueKeys.get(fp));metrics.materialAliases++;}return;}
