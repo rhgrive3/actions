@@ -1,6 +1,7 @@
 name: INKWAVE bot weapon duel matrix
 # Paired base-vs-candidate validation of weapon-specific Bot combat AI.
-# - 1v1 vs Splattershot on Inkbox Depot, first to 5 kills, every catalogue weapon,
+# - 1v1 vs N-ZAP85 (default; owner decision 2026-12-11) on Inkbox Depot without subs and specials,
+#   first to 5 kills, every catalogue weapon,
 #   identical seeds and both team sides for base and candidate (independent VM per match).
 # - 4v4 Turf War (catalogue rotation) and Ranked (fixed compositions) via the existing
 #   bot-validation harness, again with identical schedules for base and candidate.

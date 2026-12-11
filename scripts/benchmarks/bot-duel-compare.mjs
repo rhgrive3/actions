@@ -48,6 +48,12 @@ export function compare(base, cand) {
   for (const [id, b] of bMap) {
     const c = cMap.get(id);
     if (!c) continue;
+    // Pairs must share every measurement condition; a mismatch means two different experiments
+    // (e.g. Splattershot with specials vs N-ZAP85 --no-sub-special) and the delta would be meaningless.
+    for (const k of ['weapon', 'opponent', 'stage', 'seed', 'subjectTeam']) {
+      if (b[k] !== c[k]) throw new Error(`condition mismatch for ${id}: ${k} ${b[k]} vs ${c[k]}`);
+    }
+    if (Boolean(b.noSubSpecial) !== Boolean(c.noSubSpecial)) throw new Error(`condition mismatch for ${id}: noSubSpecial`);
     if (!byW.has(b.weapon)) byW.set(b.weapon, []);
     byW.get(b.weapon).push([b, c]);
   }
