@@ -298,3 +298,11 @@ test('native render admission permits only the measured source and iPad high pro
  for(const m of [undefined,{}, {...mobile,ios:false},{...mobile,touch:false},{...mobile,ipad:false}])assert.equal(admit('mako',sha,'high',m),false);
  assert.equal(admit('mako','different','high',mobile),false);
 });
+
+test('narrow index compaction rejects WebGL2 restart sentinel before rewriting attributes',async()=>{
+ const {display,compactNativeDisplayGeometry:compact}=await fixture();display.dispose();
+ const g=new THREE.BufferGeometry(),inter=new THREE.InterleavedBuffer(new Float32Array(65536*8),8);
+ for(const [name,size,offset] of [['position',3,0],['normal',3,3],['uv',2,6]])g.setAttribute(name,new THREE.InterleavedBufferAttribute(inter,size,offset));
+ const index=new THREE.BufferAttribute(new Uint16Array([0,1,65535]),1);g.setIndex(index);
+ assert.equal(compact(g),null);assert.equal(g.index,index);assert.equal(g.attributes.position.data,inter);g.dispose();
+});

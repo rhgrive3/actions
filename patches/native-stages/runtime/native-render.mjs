@@ -238,7 +238,7 @@ function* compactNativeDisplayGeometrySteps(g){
  const coneBytes=cone?.array;let count=0;
  for(let i=0;i<original.length;i++){
   if(i&&i%768===0)yield;
-  const old=original[i];if(old>=p.count)return null;
+  const old=original[i];if(old>=p.count||(narrow&&old===65535)||old===0xffffffff)return null;
   let mapped=remap[old];
   if(mapped<0){
    const k=old*8,normalCone=coneBytes?coneBytes[old]:255;
@@ -257,6 +257,8 @@ function* compactNativeDisplayGeometrySteps(g){
    }
    remap[old]=mapped;
   }
+  // Explicitly guard the reserved WebGL2 primitive-restart index.
+  if(narrow&&mapped>=65535)return null;
   next[i]=mapped;
  }
  if(count>=p.count)return null;
@@ -866,7 +868,7 @@ function* nativeDisplaySteps(data,textures,quality,{optimization=false}={}){
    liveTextures.clear();liveTextures=next;
   }
   next._nativeBorrowed?.clear(); // the new displayed profile now owns all entries
- },dispose(){group.removeFromParent();cullers.forEach(c=>c.dispose());geometries.forEach(g=>g.dispose());materials.forEach(m=>m.dispose());for(const t of new Set(liveTextures.values())){t.image?.close?.();t.dispose();}liveTextures.clear();}};
+ },dispose(retainedTextures=null,keepTextureMap=false){group.removeFromParent();cullers.forEach(c=>c.dispose());geometries.forEach(g=>g.dispose());materials.forEach(m=>m.dispose());for(const t of new Set(liveTextures.values())){if(retainedTextures?.has(t))continue;t.image?.close?.();t.dispose();}if(!keepTextureMap)liveTextures.clear();}};
  }finally{
   if(!completed){group.removeFromParent();cullers.forEach(c=>c.dispose());geometries.forEach(g=>g.dispose());materials.forEach(m=>m.dispose());}
  }
