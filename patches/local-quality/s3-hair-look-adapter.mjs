@@ -68,7 +68,7 @@ const EDITS = {
   'src/game/character-mats.js': [
     ['saucers: isolate the moist lip from the underlying hair material',
       '        float iwSuck = 0.0; float iwGear = 0.0; float iwGearCls = 0.0; float iwH = 0.0; float iwTipK = 0.0; float iwAO = 1.0; float iwCup = 0.0;\n',
-      '        float iwSuck = 0.0; float iwGear = 0.0; float iwGearCls = 0.0; float iwH = 0.0; float iwTipK = 0.0; float iwAO = 1.0; float iwCup = 0.0; float iwSaucerLip = 0.0; float iwTideLining = 0.0; float iwTideCoat = 0.0; float iwTideNapeMatte = 0.0; float iwSwoopCoat = 0.0; float iwBobWet = 0.0;\n'],
+      '        float iwSuck = 0.0; float iwGear = 0.0; float iwGearCls = 0.0; float iwH = 0.0; float iwTipK = 0.0; float iwAO = 1.0; float iwCup = 0.0; float iwSaucerLip = 0.0; float iwTideLining = 0.0; float iwTideCoat = 0.0; float iwTideNapeMatte = 0.0; float iwSwoopCoat = 0.0; float iwBobWet = 0.0; float iwTwinTissue = 0.0;\n'],
     ['shared: cream and cap rim masks',
       ' + EMBLEM + HAT_GLSL + GUMMY_PARS,\n',
       ' + EMBLEM + HAT_GLSL + GUMMY_PARS + /* glsl */`\n' +
@@ -149,19 +149,27 @@ const EDITS = {
       '            float capRim = iwHairFrontRim(vBindPos, vGearCol.g) * (1.0 - smoothstep(-3.9, -3.6, vHair.y));\n' +
       '            float tailInner = iwHairInner(vStrand.w) * smoothstep(-3.35, -3.05, vHair.y) * smoothstep(0.2, 0.42, vStrand.x);\n' +
       '            bool foldedRibbon = vHair.y > -3.46 && vHair.z > 1.04;\n' +
-      '            vec3 foldLining = mix(vec3(0.77, 0.765, 0.725), iwHairCream(tc), 0.12);\n' +
+      '            vec3 foldLining = mix(vec3(0.67, 0.637, 0.605), iwHairCream(tc), 0.10);\n' +
       '            float cheek = (1.0 - smoothstep(-0.9,-0.65,vHair.z)) * smoothstep(-3.42,-3.1,vHair.y);\n' +
       '            float nape = (1.0 - smoothstep(-0.9,-0.65,vHair.z)) * (1.0-smoothstep(-3.9,-3.66,vHair.y));\n' +
       '            nape *= (1.0-smoothstep(-0.14,-0.005,vBindPos.z)) * (1.0-smoothstep(1.25,1.31,vBindPos.y));\n' +
-      '            float curvedInside = max(smoothstep(0.00, 0.48, -vStrand.w), 0.93 * smoothstep(0.22, 0.81, -vSinA * sign(vBindPos.x)));\n' +
-      '            float foldInside = max(curvedInside, 0.81 * smoothstep(0.42,0.78,vHair.z - 1.10)) * smoothstep(0.21, 0.42, vStrand.x);\n' +
-      '            foldInside = max(foldInside,0.62*smoothstep(0.89,0.98,vStrand.x));\n' +
+      '            // Angle and section cosine are signed; the absolute-normal marker is only a ribbon ID.\n' +
+      '            float inwardSection = smoothstep(0.045, 0.55, -vStrand.w);\n' +
+      '            float inwardTurn = smoothstep(0.37, 0.88, -vSinA * sign(vBindPos.x)) * (1.0 - smoothstep(-0.18, 0.38, vStrand.w));\n' +
+      '            float foldInside = max(inwardSection, 0.82 * inwardTurn) * smoothstep(0.21, 0.42, vStrand.x);\n' +
+      '            float cutEdge = 0.52 * smoothstep(0.90,0.99,vStrand.x) * (1.0-smoothstep(0.23,0.65,vStrand.w));\n' +
+      '            foldInside = max(foldInside,cutEdge);\n' +
       '            float foldCrown = (1.0 - smoothstep(-0.75, -0.2, vStrand.x)) * (1.0 - smoothstep(-3.90, -3.57, vHair.y));\n' +
       '            diffuseColor.rgb = mix(diffuseColor.rgb, foldedRibbon ? foldLining : iwHairCream(tc), max(capRim * (1.0 - 0.86 * foldCrown), foldedRibbon ? 0.92 * foldInside : tailInner));\n' +
       '            float foldShadow = foldedRibbon ? smoothstep(0.25,0.53,vStrand.x) * (1.0-smoothstep(0.81,0.98,vStrand.x)) * smoothstep(-0.08,0.59,vStrand.w) : 0.0;\n' +
       '            float edgeStrip = foldedRibbon ? smoothstep(0.61,0.91,abs(vSinA)) * (1.0-smoothstep(0.43,0.90,abs(vStrand.w))) * smoothstep(0.23,0.50,vStrand.x) : 0.0;\n' +
-      '            diffuseColor.rgb = mix(diffuseColor.rgb,foldLining,0.43*edgeStrip);\n' +
-      '            diffuseColor.rgb = mix(diffuseColor.rgb,mix(diffuseColor.rgb*0.65,vec3(0.245,0.215,0.265),0.49),0.82*foldShadow);\n' +
+      '            diffuseColor.rgb = mix(diffuseColor.rgb,foldLining,0.29*edgeStrip);\n' +
+      '            // The exposed distal wall keeps ink on a muted violet rind; cream belongs on the rolled return.\n' +
+      '            float outerDye = foldedRibbon ? smoothstep(0.34,0.74,vStrand.x) * (1.0 - smoothstep(0.28,0.72,foldInside)) : 0.0;\n' +
+      '            vec3 foldDye = mix(tc * 0.47, vec3(0.129,0.096,0.151), 0.54);\n' +
+      '            diffuseColor.rgb = mix(diffuseColor.rgb,foldDye,0.84*outerDye);\n' +
+      '            diffuseColor.rgb = mix(diffuseColor.rgb,mix(diffuseColor.rgb*0.65,vec3(0.245,0.215,0.265),0.49),0.61*foldShadow);\n' +
+      '            iwTwinTissue = foldedRibbon ? smoothstep(0.32,0.56,vStrand.x) * max(0.86*foldInside,0.78*outerDye) : 0.0;\n' +
       '            diffuseColor.rgb = mix(diffuseColor.rgb,diffuseColor.rgb*0.63,nape);\n' +
       '            vec3 sideTip = mix(tc*0.59,vec3(0.28,0.27,0.35),0.72);\n' +
       '            diffuseColor.rgb = mix(diffuseColor.rgb,sideTip,cheek*smoothstep(0.25,0.95,vStrand.x));\n' +
@@ -404,6 +412,26 @@ const EDITS = {
       '              vec3 inkBody = mix(tc,core,0.22);\n' +
       '              if (knotFold) {\n' +
       '                diffuseColor.rgb = mix(inkBody, mix(gel,tc,0.045), innerFold * smoothstep(0.06,0.28,t));\n' +
+      '                // Distal colour marks, not cup rims or bumps. Keep the pale inner return unchanged.\n' +
+      '                float outsideKnot = 1.0 - smoothstep(0.08, 0.40, innerFold);\n' +
+      '                float upperKnot = smoothstep(1.41, 1.48, vBindPos.y);\n' +
+      '                vec2 knotUV = vec2(t, abs(vSinA) + 0.045 * upperKnot + 0.025 * vSinA);\n' +
+      '                vec2 knotFoot = fwidth(knotUV);\n' +
+      '                // Unequal, soft spots ride on the existing two lofts instead of facing a fixed camera.\n' +
+      '                vec2 ka = (knotUV - vec2(0.595,0.57)) * vec2(22.8,6.60); ka.x += 0.20 * ka.y;\n' +
+      '                vec2 kb = (knotUV - vec2(0.678,0.82)) * vec2(18.5,5.80); kb.x -= 0.16 * kb.y;\n' +
+      '                vec2 kc = (knotUV - vec2(0.738,0.59)) * vec2(21.2,6.35); kc.y += 0.12 * kc.x;\n' +
+      '                vec2 kd = (knotUV - vec2(0.782,0.94)) * vec2(24.2,7.10);\n' +
+      '                vec2 ke = (knotUV - vec2(0.848,0.31)) * vec2(20.8,5.50); ke.x -= 0.11 * ke.y;\n' +
+      '                float knotD = min(min(dot(ka,ka),dot(kb,kb)),min(dot(kc,kc),min(dot(kd,kd),dot(ke,ke))));\n' +
+      '                float knotFP = max(knotFoot.x * 21.0, knotFoot.y * 6.0);\n' +
+      '                float knotAA = clamp(0.50 * knotFP,0.025,0.50);\n' +
+      '                float knotFleck = (1.0-smoothstep(0.60-knotAA,1.17+knotAA,knotD)) * (1.0-smoothstep(0.57,1.52,knotFP));\n' +
+      '                float knotDistal = smoothstep(0.51,0.92,t);\n' +
+      '                vec3 knotInk = mix(inkBody * 0.51,vec3(0.124,0.066,0.082),0.33);\n' +
+      '                diffuseColor.rgb = mix(diffuseColor.rgb,knotInk,0.78*knotDistal*outsideKnot);\n' +
+      '                vec3 knotMauve = mix(inkBody * 0.48 + vec3(0.036,0.044,0.071),vec3(0.273,0.138,0.207),0.40);\n' +
+      '                diffuseColor.rgb = mix(diffuseColor.rgb,knotMauve,0.79*knotFleck*outsideKnot*smoothstep(0.53,0.62,t));\n' +
       '              } else {\n' +
       '                // Warm dyed rind and a distinct, pale rolled return. Read the pattern in bind-space so it turns with the tip.\n' +
       '                float rindStart=smoothstep(0.47,0.73,t);\n' +
@@ -504,6 +532,11 @@ const EDITS = {
       '              float finish = iwSwoopCoat * (1.0 - iwHurtM);\n' +
       '              material.clearcoat = mix(material.clearcoat, 0.85 * mix(0.68, 1.0, iwAO), finish);\n' +
       '              material.clearcoatRoughness = mix(material.clearcoatRoughness, min(0.148 + geometryRoughness, 1.0), finish);\n' +
+      '            }\n' +
+      '            if (iwTwinTissue > 0.0) {\n' +
+      '              float satinFold = iwTwinTissue * (1.0 - iwHurtM);\n' +
+      '              material.clearcoat *= mix(1.0, 0.62, satinFold);\n' +
+      '              material.clearcoatRoughness = mix(material.clearcoatRoughness, min(0.26 + geometryRoughness, 1.0), satinFold);\n' +
       '            }\n' +
       '            if (iwBobWet > 0.01) {\n' +
       '              float bobFinish = iwBobWet * (1.0 - iwHurtM);\n' +
