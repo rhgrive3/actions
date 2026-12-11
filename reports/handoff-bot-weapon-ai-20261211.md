@@ -50,10 +50,10 @@ HEAD: `git log --oneline -1` で確認すること（この資料を含むコミ
 | 新規・変更テストが基準で落ちること | 確認済み（splatana 用テストは基準で fail を確認。ただし、その修正は採用せず撤回） | 会話内の実行結果 |
 | 1v1 d124d8f（CI、dev / holdout） | 完了 | run 48690830386、`reports/bot-weapon-duel-20261211/ci-run-48690830386-1v1-*.md` |
 | 1v1 ワイドローラー・ブラスターの悪化 | ローカルで再現（9 シード、未使用 4 シードでも） | `local-replication-9101-9909-roller-blaster.md` |
-| 最終版でのワイドローラー・ブラスターの試合一致 | 基準と完全一致（8 試合のフィンガープリント） | 会話内の比較（9606/9707） |
+| 最終版でのワイドローラー・ブラスターの試合一致 | 基準と完全一致（8 試合のフィンガープリント） | `reports/bot-weapon-duel-20261211/diagnostics/identity-check-roller-blaster-9606-9707.txt` |
 | 4v4 d124d8f | 完了。全系統 inconclusive | `ci-run-48690830386-4v4.md` |
 | 最終版の CI（holdout 11101… / v3） | **push 後に実行される。未確認** | 次の担当者が確認すること |
-| 完全な canonical パッチテスト `node --experimental-vm-modules scripts/check-inkwave-patches.mjs` | **未完了**（途中で停止。386 件は ok、2 件 not ok） | not ok の 2 件（`late-root-20261029`、`boss-storm-cover`）は基準 7a502bf でも同じく失敗（既存の失敗） |
+| 完全な canonical パッチテスト `node --experimental-vm-modules scripts/check-inkwave-patches.mjs` | **未完了**（途中で停止。386 件は ok、2 件 not ok）。途中ログ: `reports/bot-weapon-duel-20261211/diagnostics/full-canonical-patches-INCOMPLETE.log.gz` | not ok の 2 件（`late-root-20261029`、`boss-storm-cover`）は基準 7a502bf でも同じく失敗（既存の失敗） |
 | ブラウザ動作・実機比較 | 未実施 | — |
 
 ## 5. 結果の要点（詳細は報告書）

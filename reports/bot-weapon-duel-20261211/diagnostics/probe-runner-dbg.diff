@@ -1,0 +1,20 @@
+--- /home/user/actions/scripts/benchmarks/bot-duel-1v1.mjs	2026-12-11 00:26:45.271904622 +0000
++++ /tmp/claude-0/s/800873653069/scratchpad/runner/bot-duel-probe.mjs	2026-12-11 01:34:33.734961412 +0000
+@@ -387,7 +387,7 @@
+           const { b } = bots[role];
+           const see = (b.seeTimer || 0) > 1 + 1e-9 ? 2 : (b.seeTimer || 0) > 0 ? 1 : 0;
+           const navRoute = Boolean(b.path && b.pi < b.path.length && b._combatDirectTarget !== b.target) ? 1 : 0;
+-          return [see, navRoute];
++          return [see, navRoute, JSON.stringify({s: b._dbgS || null, w: b._dbgW || null, fire: b.a.intent?.fire ? 1 : 0, chg: b.a.weaponRunner?.charging ? 1 : 0, cd: Math.round((b.a.weaponRunner?.cooldown||0)*100)/100})];
+         })]);
+       }
+     }
+@@ -454,7 +454,7 @@
+   };
+   if (hooks && task.eventsDir) {
+     fs.mkdirSync(task.eventsDir, { recursive: true });
+-    const blob = JSON.stringify({ ...result, volleys, hits, deaths, timelineCols: ['tick', 'dist', 'los', 'xHp', 'xMode', 'xSquid', 'xX', 'xZ', 'xCharge', 'oHp', 'oMode', 'oSquid', 'oX', 'oZ', 'oCharge', 'xSee', 'xNavRoute', 'oSee', 'oNavRoute'], timeline });
++    const blob = JSON.stringify({ ...result, volleys, hits, deaths, timelineCols: ['tick', 'dist', 'los', 'xHp', 'xMode', 'xSquid', 'xX', 'xZ', 'xCharge', 'oHp', 'oMode', 'oSquid', 'oX', 'oZ', 'oCharge', 'xSee', 'xNavRoute', 'xDbg', 'oSee', 'oNavRoute', 'oDbg'], timeline });
+     fs.writeFileSync(path.join(task.eventsDir, `${task.matchId}.json.gz`), zlib.gzipSync(blob));
+   }
+   result.deaths = deaths;
