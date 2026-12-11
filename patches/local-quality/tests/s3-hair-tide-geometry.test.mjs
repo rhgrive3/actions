@@ -94,8 +94,18 @@ test('Tide far mesh retains pre-PR connectivity and skin weights while matching 
     assert.ok(rear-front>0.14, `${lod}: four nape tips should be clearly shorter than the temple locks`);
     for (const idx of [2,3]) {
       const { cols, at }=points[idx];
-      assert.ok(p(at(body,0)).distanceTo(p(at(body,cols-1)))>0.09,
-        `${lod}: temple lock stays broad near the end despite the rounded taper`);
+      const mid = row => p(at(row, Math.floor(cols/2)));
+      const width = row => p(at(row,0)).distanceTo(p(at(row,cols-1)));
+      const upper = Math.round(body*0.625), distal = width(body);
+      assert.ok(distal > 0.09 && distal > 1.7*width(upper),
+        `${lod}: the blade expands from a narrow stem rather than keeping a curtain width`);
+      assert.ok(width(nL-1) < 0.69*distal,
+        `${lod}: the blade tapers to the round point, not a flat-cut end`);
+      assert.ok(Math.abs(mid(body).x) > Math.abs(mid(upper).x)+0.075,
+        `${lod}: the free blade opens farther out than the root`);
+      const tip=p(points[idx].tip);
+      assert.ok(tip.y < 0.71 && tip.y > 0.63,
+        `${lod}: temple lock reaches beyond the waist without hanging below the hands`);
     }
     for (const { cols, at } of points) {
       let prior=Infinity;

@@ -26,7 +26,7 @@ test('S3 hair look: composed materials parse and the adapter is a build-only qua
   assert.ok(BUILD_ONLY_PATCH_MODULES.has('patches/local-quality/s3-hair-look-adapter.mjs'));
 });
 
-test('S3 hair look: cap rim, panel undersides and strand inner faces blend toward an ink-tinted cream', () => {
+test('S3 hair look: cap rim and generic strand inner faces use ink-tinted cream', () => {
   const hair = hairBody(compose(MATS));
   // the pale side is the team ink mixed toward cream, never a fixed white
   assert.match(hair, /vec3 iwHairCream\(vec3 tint\) \{ return mix\(tint, vec3\(1\.000, 0\.965, 0\.920\), 0\.80\); \}/);
@@ -37,13 +37,26 @@ test('S3 hair look: cap rim, panel undersides and strand inner faces blend towar
   assert.match(hair, /float front = smoothstep\(-0\.15, 0\.5, q\.y \/ max\(length\(q\), 1e-4\)\);/);
   assert.match(hair, /return 0\.54 \* \(1\.0 - smoothstep\(0\.02, 0\.16, aboveLip\)\) \* front;/);
   assert.match(hair, /float iwRim = iwHairFrontRim\(vBindPos, vGearCol\.g\);/);
-  // panel undersides take the same pale side
-  assert.match(hair, /if \(panelInner > 0\.0\) \{\n\s*diffuseColor\.rgb = mix\(diffuseColor\.rgb, iwPale \* mix\(0\.86, 1\.0, vHair\.z\), panelInner\);/);
+  assert.match(hair, /vec3 lipTint = vHair\.x > 0\.5 \? mix\(vec3\(0\.30, 0\.27, 0\.29\), tc, 0\.29\) : iwPale;/);
   // strands: only the scalp-facing side, never the dedicated brow tint or the cup faces
   assert.match(hair, /float iwInnerS = iwHairInner\(cs\) \* step\(0\.001, abs\(vTint \+ 0\.25\)\) \* step\(iwCup, 0\.5\);/);
   // the bright ink over the lip replaces the dark blend exactly once
   assert.equal(hair.split('mix(mix(core, tc, 0.7), tc, 0.6 + 0.4 * edge)').length, 2);
   assert.ok(!hair.includes('mix(mix(core, tc, 0.5), tc, 0.45 + 0.55 * edge)'));
+});
+
+test('S3 hair look: Tide keeps contrast pigment outside and matte lining on inside', () => {
+  const hair = hairBody(compose(MATS));
+  const outer = hair.slice(hair.indexOf('float tideU ='), hair.indexOf('if (panelInner > 0.0)'));
+  assert.match(outer, /vHair\.x > 1\.5.*panelInner < 0\.001/);
+  assert.match(outer, /rind.*contrast/);
+  assert.match(outer, /vec2 tideFootprint = fwidth\(tideUV\);\s*if/);
+  assert.match(outer, /diffuseColor\.rgb = mix\(diffuseColor\.rgb, rind/);
+  assert.doesNotMatch(outer, /iwSaucerLip|iwSuck|iwH \+=/);
+  const lining = hair.slice(hair.indexOf('if (panelInner > 0.0)'), hair.indexOf('if (vHair.x < -0.5) {'));
+  assert.match(lining, /diffuseColor\.rgb = mix\(diffuseColor\.rgb, tissue, iwTideLining\)/);
+  assert.doesNotMatch(lining, /iwPale|iwTideFleck/);
+  assert.match(hair, /if \(iwTideLining > 0\.0\) \{\s*float lining = iwTideLining \* \(1\.0 - iwHurtM\);/);
 });
 
 test('S3 hair look: joined Twin cap and tails use their own cream masks', () => {
@@ -63,7 +76,7 @@ test('S3 hair look: actual composed meshes supply distinct brows, Tide front lip
   });
   for (const lod of ['hero', 'game', 'far']) {
     const tide = getHairStyle({ hair: 0, hat: 0, brows: 0 }, lod).geo.attributes;
-    let browCount = 0, lipCount = 0, rearCount = 0, innerCount = 0;
+    let browCount = 0, lipCount = 0, rearCount = 0, innerCount = 0, longOuterLeft = 0, longOuterRight = 0, longInner = 0;
     for (let i = 0; i < tide.position.count; i++) {
       const bone = tide.skinIndex.getX(i);
       if (bone === BONE_INDEX.browL || bone === BONE_INDEX.browR) {
@@ -72,6 +85,19 @@ test('S3 hair look: actual composed meshes supply distinct brows, Tide front lip
         assert.equal(tide.uv.getY(i), 0, `${lod} brow has no sectional UV`);
       }
       if (tide.color.getZ(i) !== 2) continue;
+      // Tide's terminal color coordinate is carried by both sides of the two long panels,
+      // not by the cap or the four nape lobes.
+      if (tide.aHair.getX(i) > 1.5) {
+        assert.ok(tide.aHair.getX(i) >= 2 && tide.aHair.getX(i) <= 3, 'registered across-ribbon coordinate');
+        assert.ok(tide.color.getX(i) > 0 && tide.color.getX(i) <= 1, 'registered along-ribbon coordinate');
+        if (tide.aHair.getY(i) === -1) ++longInner;
+        else if (tide.position.getX(i) < 0) ++longOuterLeft;
+        else ++longOuterRight;
+      } else {
+        assert.equal(tide.aHair.getX(i), 1, 'Tide cap/nape marker is distinct from ordinary hair and Crest');
+        assert.ok(tide.color.getX(i) <= 0, 'scalp/nape do not read as long-side pigment');
+      }
+
       if (tide.aHair.getY(i) === -1) {
         ++innerCount;
         assert.equal(tide.color.getY(i), 1, `${lod} inner panel uses its existing material mask`);
@@ -82,7 +108,7 @@ test('S3 hair look: actual composed meshes supply distinct brows, Tide front lip
       }
       if (tide.color.getY(i) <= 0.02 && tide.position.getZ(i) > 0.09) ++lipCount;
     }
-    assert.ok(browCount && lipCount && rearCount && innerCount, `${lod} all authored mesh regions exercised`);
+    assert.ok(browCount && lipCount && rearCount && innerCount && longOuterLeft && longOuterRight && longInner, `${lod} all authored mesh regions exercised`);
     const twin = getHairStyle({ hair: 2, hat: 0, brows: 2 }, lod).geo.attributes;
     let capCount = 0, innerTailCount = 0, outerTailCount = 0;
     for (let i = 0; i < twin.position.count; i++) {
@@ -101,8 +127,9 @@ test('S3 hair look: actual composed meshes supply distinct brows, Tide front lip
 test('S3 hair look: only resolved cup lips receive the tighter clearcoat', () => {
   const hair = hairBody(compose(MATS));
   assert.match(hair, /float iwSaucerLip = 0\.0;/);
-  // Crest, Tide and printed Twin fade the lip as the footprint gets too wide to resolve.
-  assert.equal((hair.match(/iwSaucerLip = rim \* resolved;/g) || []).length, 3);
+  // Crest and printed Twin retain their rim; Tide keeps its matte underside even near a cup. All fade at distance.
+  assert.equal((hair.match(/iwSaucerLip = rim \* resolved;/g) || []).length, 2);
+  assert.match(hair, /iwSaucerLip = rim \* resolved \* 0\.40;/);
   // Modelled Twin confines the effect to the rim and the existing cup detail level.
   assert.match(hair, /if \(twinDisc\) iwSaucerLip = cupLod \* smoothstep/);
   assert.match(hair, /float cupSpec = iwSaucerLip \* \(1\.0 - iwHurtM\);/);
@@ -168,5 +195,4 @@ test('S3 hair look: the nape splits between the bundles and the long curtain han
   assert.equal(geo.split('function iwNotch(q, az, el)').length, 2);
   assert.match(geo, /const split = D\.lod === 'far' \? 0 : sstep\(splitStart, 0\.50, u\);/);
   assert.match(geo, /const iwSideLock = si === 2 \|\| si === 3;/);
-  assert.match(geo, /const iwFlare=iwSideLock \?/);
 });
