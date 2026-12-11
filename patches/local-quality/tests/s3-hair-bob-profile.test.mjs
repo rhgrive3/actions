@@ -119,3 +119,61 @@ test('Bob stays in front of the raised eyelid and covers the nape cutout', async
     }
   } finally { character.dispose(); }
 });
+
+test('Bob rear/cheek outer cuffs gain breadth without inverting faces or reshaping the hidden inner cuffs', async () => {
+  const extraExports = "export {getHairStyle} from './src/game/character-geo.js';";
+  const edits = [
+    ['Math.min(trim, hairline(a) + 0.088) + 0.068 * sstep(2.95,3.13,a)', 'Math.min(trim, hairline(a) + 0.088)'],
+    ['x:0.161, y:-0.116, z:0.108, radius:0.0432, flatten:0.80', 'x:0.159, y:-0.105, z:0.119, radius:0.038, flatten:0.74'],
+    ['x:0.176, y:-0.110, z:-0.068, radius:0.0405, flatten:0.84', 'x:0.172, y:-0.096, z:-0.071, radius:0.036, flatten:0.79'],
+    ['        const exposedCuff = Math.abs(az) < 2.35;\n', ''],
+    ['exposedCuff ? 0.59 : 0.60', '0.60'],
+    ['exposedCuff ? 0.70 : 0.69,exposedCuff ? 1.066 : 1.049', '0.69,1.049'],
+    ['axis,Math.abs(az)<2.35 ? 0.006 : 0.010', 'axis,0.010'],
+  ];
+  const sourceOnly = true;
+  const [curr, prior] = await Promise.all([
+    sourceLoadedActorFixture({ extraExports, sourceOnly }),
+    sourceLoadedActorFixture({ extraExports, sourceOnly, transform(rel, raw) {
+      let s = adaptBuildSource(rel, raw);
+      if (rel !== GEO) return s;
+      for (const [from,to] of edits) {
+        assert.equal(s.split(from).length,2, 'counterfactual matches exactly one owner hunk');
+        s = s.replace(from,to);
+      }
+      return s;
+    } }),
+  ]);
+  const xyz=(p,i)=>[p.getX(i),p.getY(i),p.getZ(i)];
+  const normal=(p,[i,j,k])=>{
+    const a=xyz(p,i), b=xyz(p,j).map((q,n)=>q-a[n]), c=xyz(p,k).map((q,n)=>q-a[n]);
+    return [b[1]*c[2]-b[2]*c[1],b[2]*c[0]-b[0]*c[2],b[0]*c[1]-b[1]*c[0]];
+  };
+  for (const lod of ['hero','game','far']) {
+    const style={hair:3,hat:0,brows:0};
+    const [a,b] = [curr,prior].map(x=>x.getHairStyle(style,lod).geo);
+    assert.deepEqual(bytes(a.index),bytes(b.index),lod+' topology is unchanged');
+    const {position:p,color:c}=a.attributes, q=b.attributes.position;
+    if (lod==='far') {
+      assert.deepEqual(bytes(p),bytes(q),'far geometry stays exactly as before');
+      continue;
+    }
+    const isCuff=i=>c.getX(i)>3.31 && c.getX(i)<3.69 && c.getZ(i)>=2;
+    let compared=0, shifted=0, internal=0;
+    for(let i=0;i<p.count;i++)if(isCuff(i)) {
+      if (Math.abs(c.getX(i)-3.35)<1e-4) {
+        assert.deepEqual(xyz(p,i),xyz(q,i),'inner cuff shape stays exact at its welded shell');
+        internal++;
+      } else if (Math.hypot(...xyz(p,i).map((x,k)=>x-xyz(q,i)[k]))>0.002) shifted++;
+    }
+    for(let i=0;i<a.index.count;i+=3) {
+      const ids=[a.index.getX(i),a.index.getX(i+1),a.index.getX(i+2)];
+      if(!ids.every(isCuff))continue;
+      const n=normal(p,ids), old=normal(q,ids);
+      if(Math.min(Math.hypot(...n),Math.hypot(...old))<1e-11)continue;
+      assert.ok(n.reduce((v,t,j)=>v+t*old[j],0)>0,lod+' cuff face winding may not flip');
+      compared++;
+    }
+    assert.ok(compared>500 && shifted>75 && internal>100,'checks all six actual cuff surfaces, not only selected screenshots');
+  }
+});
