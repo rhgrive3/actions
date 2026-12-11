@@ -43,3 +43,41 @@ test('Crest terminal coil relief changes only the joined outer cap, across all L
     assert.deepEqual(bytes(h1.attributes.position), bytes(h2.attributes.position), 'hatted Crest uses its existing model');
   }
 });
+
+test('Crest rear folds change only the back of the closed cap and preserve rig and hatted profiles', async () => {
+  const extraExports = "export {getHairStyle} from './src/game/character-geo.js';";
+  const unrepaired = (rel, raw) => {
+    const source = adaptBuildSource(rel, raw);
+    if (rel !== GEO) return source;
+    const relief = '      pz+=rear*(strand+slim-lobes-midSplay);';
+    assert.equal(source.split(relief).length, 2, 'expected exactly one authored rear-only crease field');
+    return source.replace(relief, '');
+  };
+  const current = await sourceLoadedActorFixture({ extraExports, sourceOnly: true });
+  const without = await sourceLoadedActorFixture({ extraExports, sourceOnly: true, transform: unrepaired });
+  for (const lod of ['hero', 'game', 'far']) {
+    const style = { hair: 5, hat: 0, brows: 0 };
+    const a = current.getHairStyle(style, lod).geo, b = without.getHairStyle(style, lod).geo;
+    assert.deepEqual(bytes(a.index), bytes(b.index));
+    for (const key of ['skinIndex', 'skinWeight', 'uv', 'color', 'aHair', 'aTint']) {
+      assert.deepEqual(bytes(a.attributes[key]), bytes(b.attributes[key]), key);
+    }
+    const ap = a.attributes.position, bp = b.attributes.position;
+    let grooves = 0, folds = 0;
+    for (let i = 0; i < ap.count; ++i) {
+      const dz = ap.getZ(i)-bp.getZ(i);
+      if (Math.abs(dz) < 1e-6) continue;
+      assert.equal(a.attributes.aHair.getX(i), -1);
+      assert.equal(ap.getX(i), bp.getX(i));
+      assert.equal(ap.getY(i), bp.getY(i));
+      assert.ok(bp.getZ(i)<-0.079 && Math.abs(bp.getX(i))<0.125, 'front coil and near eyes unchanged');
+      assert.ok(Math.abs(dz)<0.060, 'the field is shallow compared to the constant crown width');
+      if (dz>0) ++grooves; else ++folds;
+    }
+    assert.ok(grooves>0 && folds>0, lod+' contains both valleys and raised folds');
+    const hat = { ...style, hat: 1 };
+    for (const key of ['position', 'normal']) {
+      assert.deepEqual(bytes(current.getHairStyle(hat, lod).geo.attributes[key]), bytes(without.getHairStyle(hat, lod).geo.attributes[key]));
+    }
+  }
+});

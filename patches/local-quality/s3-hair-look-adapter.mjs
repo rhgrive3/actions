@@ -1086,6 +1086,23 @@ function iwAdaptCrest(rel, code) {
     const sideR=Math.hypot((pz-0.212)/0.016,(-0.657*sideDx+0.754*sideDy)/0.013);
     const sideSeat=(1-sstep(0.007,0.022,Math.abs(-0.754*sideDx-0.657*sideDy)))*sstep(0.168,0.186,pz);
     const sideRelief=(0.0023*sstep(0.47,0.69,sideR)*(1-sstep(0.86,1.14,sideR))-0.0017*(1-sstep(0.20,0.62,sideR)))*sideSeat;
+    // Rear fronds are offset broad folds, not vertically stacked buttons.
+    // Each crease is registered in bind-space; taper it before meeting the scalp.
+    if(pz<-0.091&&py>-0.112&&py<0.219&&Math.abs(px)<0.125){
+      const rear=sstep(0.096,0.147,-pz)*sstep(-0.111,-0.096,py)*(1-sstep(0.199,0.218,py));
+      const a=py-(0.097-0.66*px-4.3*px*px);
+      const b=py-(0.021-0.83*px-3.2*px*px);
+      const c=py-(-0.056-1.02*px-2.6*px*px);
+      const wa=sstep(-0.094,-0.067,px)*(1-sstep(0.047,0.081,px));
+      const wb=sstep(-0.075,-0.055,px)*(1-sstep(0.032,0.061,px));
+      const wc=sstep(-0.065,-0.046,px)*(1-sstep(0.017,0.047,px));
+      const wr=(1-sstep(0.027,0.059,Math.abs(px+0.006)));
+      const strand=0.018*gauss(a,0.012)*wa+0.017*gauss(b,0.012)*wb+0.010*gauss(c,0.012)*wc;
+      const lobes=0.005*gauss(a-0.024,0.019)*wa+0.006*gauss(b-0.024,0.020)*wb+0.003*gauss(c-0.024,0.018)*wc;
+      const slim=0.009*gauss(py+0.034,0.040)*wr;
+      const midSplay=0.014*gauss(px+0.056,0.026)*gauss(py-0.138,0.050);
+      pz+=rear*(strand+slim-lobes-midSplay);
+    }
     const ux=(px-0.006)/0.052, uy=(py-0.140-0.03*(pz-0.263))/0.052;
     const coil=Math.hypot(ux,uy), k=sstep(0.198,0.236,pz)*sstep(0.012,0.040,lift);
     const ridge=Math.pow(0.5+0.5*Math.cos(Math.atan2(uy,ux+1e-5)-8.4*coil),4)*sstep(0.10,0.30,coil)*(1-sstep(0.74,1.0,coil));
@@ -1166,6 +1183,18 @@ function iwAdaptCrest(rel, code) {
               float grain=(q.y+0.30*q.z+1.1*q.z*q.z)*510.0;
               diffuseColor.rgb*=1.0-0.10*shaved;
               iwH+=0.00060*shaved*cos(grain)*(1.0-smoothstep(0.8,2.1,fwidth(grain)));
+              // Deepest parts of the three overlapping rear folds are in shade,
+              // painted at the same bind-space phases as the geometry.
+              if(q.z<-0.091&&q.y>-0.112&&q.y<0.219&&abs(q.x)<0.125){
+                float x=q.x, x2=x*x, y=q.y;
+                vec3 ds=abs(y-vec3(0.097-0.66*x-4.3*x2,0.021-0.83*x-3.2*x2,-0.056-1.02*x-2.6*x2));
+                vec3 aw=smoothstep(vec3(-0.094,-0.075,-0.065),vec3(-0.067,-0.055,-0.046),vec3(x))
+                      *(1.0-smoothstep(vec3(0.047,0.032,0.017),vec3(0.081,0.061,0.047),vec3(x)));
+                vec3 cov=(1.0-smoothstep(vec3(0.003),vec3(0.014,0.014,0.013),ds))*aw;
+                float phase=dot(cov,vec3(0.16,0.17,0.13))*smoothstep(0.096,0.147,-q.z)*smoothstep(-0.111,-0.096,y)*(1.0-smoothstep(0.199,0.218,y));
+                diffuseColor.rgb=mix(diffuseColor.rgb,mix(tc,plum,0.40),phase);
+                iwAO*=1.0-0.21*phase;
+              }
               float nape=smoothstep(0.090,0.139,-q.z)*(1.0-smoothstep(-0.106,-0.038,q.y))*(1.0-smoothstep(0.040,0.083,abs(q.x)));
               diffuseColor.rgb=mix(diffuseColor.rgb,mix(plum,tc,0.26),0.70*nape);
             }
