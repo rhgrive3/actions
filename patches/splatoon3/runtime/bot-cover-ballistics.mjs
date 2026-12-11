@@ -11,7 +11,7 @@ const _profileCache = new WeakMap();
 const _solveOut = { speed: 0, pitch: 0 };
 const _p0 = { x: 0, y: 0, z: 0 };
 const _p1 = { x: 0, y: 0, z: 0 };
-const _bombDir = { x: 0, y: 0, z: 0 };
+const _bombDir = makeScratchVec3();
 const _zeroVel = Object.freeze({ x: 0, y: 0, z: 0 });
 function makeScratchVec3() {
   return {
@@ -20,6 +20,7 @@ function makeScratchVec3() {
     copy(v) { this.x = v.x; this.y = v.y; this.z = v.z; return this; },
     addScaledVector(v, s) { this.x += v.x * s; this.y += v.y * s; this.z += v.z * s; return this; },
     multiplyScalar(s) { this.x *= s; this.y *= s; this.z *= s; return this; },
+    dot(v) { return this.x * v.x + this.y * v.y + this.z * v.z; },
   };
 }
 const _velScratch = makeScratchVec3();
@@ -724,26 +725,62 @@ export function canStringerFullChargeLob(G, actor, targetPos, profile, proposedP
   const lp = profile?.lobPhysics;
   if (!lp?.isStringer || !G?.physics || !actor?.pos || !targetPos) return false;
   const ax = actor.pos.x;
+  const ay = actor.pos.y;
   const az = actor.pos.z;
-  const dx = targetPos.x - ax;
-  const dz = targetPos.z - az;
+  const tx = targetPos.x;
+  const ty = targetPos.y;
+  const tz = targetPos.z;
+  const dx = tx - ax;
+  const dz = tz - az;
   const hd = Math.hypot(dx, dz);
   if (hd < 1.0 || hd > profile.effectiveRange * 1.12) return false;
-  const invHd = 1 / hd;
-  const ux = dx * invHd;
-  const uz = dz * invHd;
-  const muzzleY = actor.pos.y + profile.muzzleY;
-  const targetY = targetPos.y + 0.85;
-  if (Number.isFinite(findCatalogLobPitch(G, ax, muzzleY, az, ux, uz, hd, targetY, lp, proposedPitch, lp.spawnSpeedMax))) {
-    return true;
-  }
   const curFrames = (actor.weaponRunner?.charging && Number.isFinite(actor.weaponRunner.charge))
     ? clamp(actor.weaponRunner.charge, 0, 1) * lp.chargeFullF
     : 0;
-  if (lp.spawnSpeedMid !== null && curFrames < lp.chargeMidF) {
-    return Number.isFinite(findCatalogLobPitch(G, ax, muzzleY, az, ux, uz, hd, targetY, lp, proposedPitch, lp.spawnSpeedMid));
+  const belowMid = lp.spawnSpeedMid !== null && curFrames < lp.chargeMidF;
+  const gTime = Number.isFinite(G.time) ? G.time : NaN;
+  const pKey = Number.isFinite(proposedPitch) ? proposedPitch : 0;
+  const cache = actor._strFullLobCache;
+  if (
+    cache &&
+    Number.isFinite(gTime) &&
+    cache.g === G &&
+    cache.lp === lp &&
+    cache.belowMid === belowMid &&
+    gTime >= cache.t &&
+    (gTime - cache.t) < 0.066 &&
+    Math.abs(ax - cache.ax) < 0.35 &&
+    Math.abs(ay - cache.ay) < 0.25 &&
+    Math.abs(az - cache.az) < 0.35 &&
+    Math.abs(tx - cache.tx) < 0.35 &&
+    Math.abs(ty - cache.ty) < 0.35 &&
+    Math.abs(tz - cache.tz) < 0.35 &&
+    Math.abs(pKey - cache.pitch) < 0.05
+  ) {
+    return cache.res;
   }
-  return false;
+  const invHd = 1 / hd;
+  const ux = dx * invHd;
+  const uz = dz * invHd;
+  const muzzleY = ay + profile.muzzleY;
+  const targetY = ty + 0.85;
+  let res = false;
+  if (Number.isFinite(findCatalogLobPitch(G, ax, muzzleY, az, ux, uz, hd, targetY, lp, proposedPitch, lp.spawnSpeedMax))) {
+    res = true;
+  } else if (belowMid) {
+    res = Number.isFinite(findCatalogLobPitch(G, ax, muzzleY, az, ux, uz, hd, targetY, lp, proposedPitch, lp.spawnSpeedMid));
+  }
+  if (Number.isFinite(gTime)) {
+    if (cache) {
+      cache.g = G; cache.lp = lp; cache.t = gTime; cache.belowMid = belowMid;
+      cache.ax = ax; cache.ay = ay; cache.az = az;
+      cache.tx = tx; cache.ty = ty; cache.tz = tz;
+      cache.pitch = pKey; cache.res = res;
+    } else {
+      actor._strFullLobCache = { g: G, lp, t: gTime, belowMid, ax, ay, az, tx, ty, tz, pitch: pKey, res };
+    }
+  }
+  return res;
 }
 
 export function canCatalogLobAtPitch(G, actor, targetPos, profile, pitch, yawOverride) {

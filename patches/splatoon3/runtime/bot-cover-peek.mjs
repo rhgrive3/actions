@@ -64,6 +64,10 @@ function resetToOpen(st, clearLock = true) {
   if (clearLock) {
     st.lockT = 0;
     st.occluderBlock = -1;
+    st.damagedEdgeSide = 0;
+    st.damagedEdgeT = 0;
+    st.scanCooldown = 0;
+    st.prevCharging = false;
   }
   st.holdDuelLock = false;
   st.flankTried = false;
@@ -522,7 +526,8 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
   const canLob = Boolean(snap.canLobOverCover);
   const isLobOrBrawl = Boolean(profile?.isLobCapable || profile?.ballisticKind === 'lob' || profile?.ballisticKind === 'airburst');
   const isCloseMelee = Boolean((profile?.family === 'roller' || profile?.family === 'brush' || profile?.family === 'splatana') && dist <= 7.5);
-  const shotBlocked = !canLob && !isLobOrBrawl && (!muzzleClear || aimClips);
+  const isSplatlingStreaming = Boolean(profile?.family === 'splatling' && streaming);
+  const shotBlocked = !canLob && !isLobOrBrawl && !isCloseMelee && !isSplatlingStreaming && (!muzzleClear || aimClips);
   // Allow lob/blaster weapons to peek out when neither direct muzzle nor lob arc can clear the wall
   const needPeekOut = !canLob && !isCloseMelee && !muzzleClear && !(profile?.family === 'splatling' && streaming);
   const occluderBlock = Number.isInteger(snap.occluderBlock) && snap.occluderBlock >= 0 ? snap.occluderBlock : -1;
@@ -709,7 +714,7 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
       if (it && chargeHoldProtected) {
         // Keep holding charge while stepping out so full charge is never released into wall
         it.fire = true;
-      } else if (it && !canLob && !isLobOrBrawl && !brellaCanopyProtected) {
+      } else if (it && !canLob && !isLobOrBrawl && !brellaCanopyProtected && !isSplatlingStreaming) {
         it.fire = false;
         st.suppressFire = true;
       }

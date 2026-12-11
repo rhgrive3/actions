@@ -83,13 +83,20 @@ export function botCoverReset(brain) {
   brain._terrainLowBiasSide = 0;
   brain._wallHoldT = 0;
   brain._wallMissCd = 0;
-  brain._lastClearTick = -1;
-  brain._liveClipPass = false;
-  if (brain.a) brain.a._coverMuzzleCache = null;
+  brain._chargeHoldWallT = 0;
+  brain._streamWallClipT = 0;
+  brain._lobChargeHoldT = 0;
+  brain._coverTargetRef = null;
+  brain._coverClearanceTick = -1;
+  brain._coverLastX = NaN;
+  brain._coverLastZ = NaN;
+  brain._coverStepDist = 0;
+  if (brain.a) {
+    brain.a._coverMuzzleCache = null;
+    brain.a._strFullLobCache = null;
+  }
   brain._jitterState = null;
   brain._coverShotReservation = null;
-  brain._coverChargeReleaseHoldT = 0;
-  brain._coverTailClipTicks = 0;
 }
 
 function resolveTowerRider(G, actor, brain, explicit) {
@@ -188,7 +195,12 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
 
   // 1b. Exact firing-tick muzzle wall-clip gate for direct-fire weapons (shooter/dualies)
   const isDirectNonLob = Boolean(profile && !profile.isLobCapable && profile.ballisticKind !== 'lob' && profile.ballisticKind !== 'airburst' && !(profile.family === 'splatana' && dist <= 7.5 && snap.visible));
-  const isChargeSpinStart = Boolean(((profile?.family === 'charger' || (profile?.family === 'splatling' && snap.muzzleClear !== false)) && !actor.weaponRunner?.charging && !actor.weaponRunner?.streaming && dist <= effRange * 1.12));
+  const inkMaxC = G?.PLAYER?.inkMax || 100;
+  const inkFracC = (Number.isFinite(actor.ink) ? actor.ink : inkMaxC) / inkMaxC;
+  const isChargeSpinStart = Boolean(
+    inkFracC >= 0.15 &&
+    ((profile?.family === 'charger' || (profile?.family === 'splatling' && snap.muzzleClear !== false)) && !actor.weaponRunner?.charging && !actor.weaponRunner?.streaming && dist <= effRange * 1.12)
+  );
   const isChargingHold = Boolean(
     isChargeSpinStart ||
     actor.weaponRunner?.streaming ||
@@ -202,14 +214,6 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
     if ((!profile.isShortStringer && !snap.visible) || checkLiveMuzzleWallClip(G, actor, brain, actor.weapon, dist, snap, false)) {
       liveClipBlocked = true;
       it.fire = false;
-    } else {
-      let pass = brain._liveClipPass;
-      if (!pass) pass = brain._liveClipPass = { tick: -1, yaw: 0, pitch: 0, dist: 0, isRanked: false };
-      pass.tick = brain._coverTick | 0;
-      pass.yaw = Number.isFinite(brain.aimYaw) ? brain.aimYaw : 0;
-      pass.pitch = Number.isFinite(brain.aimPitch) ? brain.aimPitch : 0;
-      pass.dist = dist;
-      pass.isRanked = Boolean(isRanked);
     }
   }
 
@@ -502,19 +506,6 @@ export function botCoverTailFireGuard(brain, G, actor, it, aimDist, dt = 1 / 60)
   }
   if (!isRankedMode && !snap.visible) {
     it.fire = false;
-    return;
-  }
-  const hasConvergedAimPoint = Boolean(actor.aimPoint && Number.isFinite(actor.aimPoint.x) && Number.isFinite(actor.aimPoint.y) && Number.isFinite(actor.aimPoint.z));
-  const pass = brain._liveClipPass;
-  if (
-    !hasConvergedAimPoint &&
-    pass &&
-    pass.tick === (brain._coverTick | 0) &&
-    pass.isRanked === isRankedMode &&
-    guardDist <= pass.dist + 0.05 &&
-    Math.abs((brain.aimYaw || 0) - pass.yaw) <= 0.03 &&
-    Math.abs((brain.aimPitch || 0) - pass.pitch) <= 0.03
-  ) {
     return;
   }
   if (checkLiveMuzzleWallClip(G, actor, brain, actor.weapon, guardDist, wallClipSnap)) {

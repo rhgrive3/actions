@@ -176,7 +176,6 @@ export function evaluateElevationPosture(brain, G, actor, snap, move, dist, effe
     // Steep-angle ledge-lip unstick: only act when eye sees target but muzzle is clipped.
     if (snap.muzzleClear === false) {
       brain._terrainLipClipT = (brain._terrainLipClipT || 0) + safeDt;
-      const wrT = actor.weaponRunner;
       if (isSplatlingT) {
         if (brain._terrainLipClipT > 0.30) {
           brain._terrainHoldHighGround = false;
@@ -252,7 +251,11 @@ export function evaluateElevationPosture(brain, G, actor, snap, move, dist, effe
           }
         }
         if (!found) {
-          if (isSplatlingT && (dist < effectiveRange * 0.75 || (Number.isFinite(actor.hp) && actor.hp < (actor.hpMax || 100) * 0.75))) {
+          const fallDeathY = Number.isFinite(G?.level?.fallDeathY) ? G.level.fallDeathY : -1.5;
+          const gyNear = G.level.groundHeight(px + ux * near, pz + uz * near, py + 0.5);
+          const gyLook = G.level.groundHeight(px + ux * look, pz + uz * look, py + 0.5);
+          const safeDrop = Number.isFinite(gyNear) && gyNear > fallDeathY + 0.35 && Number.isFinite(gyLook) && gyLook > fallDeathY + 0.35;
+          if (safeDrop && isSplatlingT && (dist < effectiveRange * 0.75 || (Number.isFinite(actor.hp) && actor.hp < (actor.hpMax || 100) * 0.75))) {
             brain._terrainHoldHighGround = false;
             brain._terrainLipClipT = 0;
             brain._terrainAnchorY = NaN;

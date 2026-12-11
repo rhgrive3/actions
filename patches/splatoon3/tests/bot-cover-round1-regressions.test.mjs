@@ -14,7 +14,7 @@ import {
 import { checkLiveMuzzleWallClip } from '../runtime/bot-cover-perception.mjs';
 import { adaptBotCoverCombat } from '../bot-cover-combat-adapter.mjs';
 import { evaluateCoverPeek } from '../runtime/bot-cover-peek.mjs';
-import { botCoverReset } from '../runtime/bot-cover-combat.mjs';
+import { botCoverReset, botCoverPostCombat } from '../runtime/bot-cover-combat.mjs';
 
 function makeMove(x = 0, z = 0) {
   return {
@@ -186,15 +186,41 @@ test('Round 3/4 regression: Splatling high-ground rush/lip release, mid-stream P
   const held2 = evaluateElevationPosture(brainHG, Gflat, hydraActor, snapClip, moveLip, 18, 24.5, 0.25);
   assert.equal(held2, false, 'splatling lip-clip must release high-ground hold after 0.30s');
 
-  // 3. evaluateCoverPeek excludes active splatling streaming from PEEK_OUT and never forces it.fire when !charging
+  // 3. evaluateCoverPeek: positive control enters PEEK_OUT, while streaming splatling & close splatana melee do not
   const Gblk = {
     PLAYER: { hp: 100, inkMax: 100 },
-    physics: { los: () => true },
+    physics: {
+      los: () => true,
+      sphereCast: () => ({ hit: false }),
+      raycast: () => ({ hit: false }),
+    },
     level: {
       groundHeight: () => 0,
-      blocks: [{ solid: true, center: { x: 0, y: 1.5, z: 4 }, half: { x: 1.0, y: 1.5, z: 0.5 } }],
+      fallDeathY: -1.5,
+      blocks: [{
+        solid: true,
+        center: { x: 0, y: 1.5, z: 4 },
+        half: { x: 1.0, y: 1.5, z: 0.5 },
+        axes: [{ x: 1, y: 0, z: 0 }, { x: 0, y: 1, z: 0 }, { x: 0, y: 0, z: 1 }],
+      }],
     },
   };
+  const snapBlk = { hasTarget: true, visible: true, muzzleClear: false, occluderBlock: 0, pos: { x: 0, y: 0, z: 16 } };
+
+  // Positive control: standard shooter MUST enter PEEK_OUT on Gblk (proves Gblk geometry is valid)
+  const brainCtrl = { strafe: 1 };
+  const ctrlActor = {
+    alive: true, grounded: true, hp: 100, ink: 80, groundTeam: 1,
+    pos: { x: 0, y: 0, z: 2.0 },
+    weapon: { id: 's3-shooter-normal', catalogRecord: { family: 'shooter', range: 13 } },
+    weaponRunner: { charging: false, streaming: false, charge: 0 },
+  };
+  const ctrlProfile = deriveCombatBallistics(ctrlActor.weapon);
+  const itCtrl = { fire: true, squid: false };
+  const stCtrl = evaluateCoverPeek(brainCtrl, Gblk, ctrlActor, 1 / 60, makeMove(0, 1), itCtrl, snapBlk, ctrlProfile, { turfPeekOnly: true });
+  assert.equal(stCtrl.state, 'PEEK_OUT', 'positive control: blocked shooter must enter PEEK_OUT');
+
+  // Active splatling streaming: must NOT be hijacked into PEEK_OUT from OPEN or Ranked SHOOT
   const brainPeek = { strafe: 1 };
   const streamActor = {
     alive: true, grounded: true, hp: 100, ink: 80, groundTeam: 1,
@@ -203,12 +229,16 @@ test('Round 3/4 regression: Splatling high-ground rush/lip release, mid-stream P
     weaponRunner: { charging: false, streaming: true, charge: 0 },
   };
   const splatProfile = deriveCombatBallistics(streamActor.weapon);
-  const snapBlk = { hasTarget: true, visible: true, muzzleClear: false, occluderBlock: 0, pos: { x: 0, y: 0, z: 16 } };
   const itStream = { fire: true, squid: false };
-  const stStream = evaluateCoverPeek(brainPeek, Gblk, streamActor, snapBlk, splatProfile, makeMove(0, -1), itStream, 1 / 60, { turfPeekOnly: true });
-  assert.notEqual(stStream.state, 'PEEK_OUT', 'active splatling stream must not be hijacked into PEEK_OUT');
+  const stStream = evaluateCoverPeek(brainPeek, Gblk, streamActor, 1 / 60, makeMove(0, -1), itStream, snapBlk, splatProfile, { turfPeekOnly: true });
+  assert.notEqual(stStream.state, 'PEEK_OUT', 'active splatling stream must not be hijacked into PEEK_OUT from OPEN');
+  stStream.state = 'SHOOT';
+  stStream.stateT = 0.1;
+  evaluateCoverPeek(brainPeek, Gblk, streamActor, 1 / 60, makeMove(0, -1), itStream, snapBlk, splatProfile, { isRanked: true });
+  assert.notEqual(stStream.state, 'PEEK_OUT', 'active splatling stream must not be hijacked into PEEK_OUT from Ranked SHOOT');
+  assert.equal(itStream.fire, true, 'active splatling stream fire must not be suppressed');
 
-  // 4. Splatana close melee (<= 7.5m) is not suppressed into PEEK_OUT
+  // 4. Splatana close melee (<= 7.5m) is not hijacked into PEEK_OUT from OPEN or Ranked SHOOT
   const brainSaber = { strafe: 1 };
   const saberActor = {
     alive: true, grounded: true, hp: 100, ink: 80, groundTeam: 1,
@@ -219,21 +249,96 @@ test('Round 3/4 regression: Splatling high-ground rush/lip release, mid-stream P
   const saberProfile = deriveCombatBallistics(saberActor.weapon);
   const snapCloseSaber = { hasTarget: true, visible: true, muzzleClear: false, occluderBlock: 0, pos: { x: 0, y: 0, z: 7.0 } };
   const itSaber = { fire: true, squid: false };
-  const stSaber = evaluateCoverPeek(brainSaber, Gblk, saberActor, snapCloseSaber, saberProfile, makeMove(0, 1), itSaber, 1 / 60, { turfPeekOnly: true });
-  assert.notEqual(stSaber.state, 'PEEK_OUT', 'close-range splatana melee must not be hijacked into PEEK_OUT');
+  const stSaber = evaluateCoverPeek(brainSaber, Gblk, saberActor, 1 / 60, makeMove(0, 1), itSaber, snapCloseSaber, saberProfile, { turfPeekOnly: true });
+  assert.notEqual(stSaber.state, 'PEEK_OUT', 'close-range splatana melee must not be hijacked into PEEK_OUT from OPEN');
+  stSaber.state = 'SHOOT';
+  stSaber.stateT = 0.1;
+  evaluateCoverPeek(brainSaber, Gblk, saberActor, 1 / 60, makeMove(0, 1), itSaber, snapCloseSaber, saberProfile, { isRanked: true });
+  assert.notEqual(stSaber.state, 'PEEK_OUT', 'close-range splatana melee must not be hijacked into PEEK_OUT from Ranked SHOOT');
 
-  // 5. botCoverReset clears caches & cooldowns cleanly
+  // 5. evaluateCoverBombTactic passes a Vec3 with .dot() to Physics.raycast (real Physics.raycast contract)
+  let dotCalled = false;
+  const Gbomb = {
+    PLAYER: { inkMax: 100 },
+    SUBS: { splatbomb: { ink: 70, kind: 'bomb', speed: 16, gravity: 24 } },
+    physics: {
+      raycast(orig, dir) {
+        assert.equal(typeof dir.dot, 'function', '_bombDir passed to physics.raycast must support .dot()');
+        dotCalled = true;
+        return { hit: false, t: 10 };
+      },
+    },
+  };
+  const bombBrain = { _coverBomb: null, _coverBombFailCd: 0, bombCd: 0 };
+  const bombActor = {
+    alive: true, grounded: true, ink: 90, pos: { x: 0, y: 0, z: 0 }, vel: { x: 0, y: 0, z: 0 },
+    weapon: { id: 's3-shooter-normal', sub: 'splatbomb', catalogRecord: { family: 'shooter', range: 13 } },
+  };
+  const bombSnap = { hasTarget: true, visible: false, hidden: true, muzzleClear: false, occluderBlock: 0, lastSeenAge: 0.4, lastSeenPos: { x: 0, y: 0, z: 10 }, pos: { x: 0, y: 0, z: 10 } };
+  const bombIt = { fire: false, sub: false, squid: false };
+  evaluateCoverBombTactic(bombBrain, Gbomb, bombActor, bombSnap, bombIt, 1 / 60, ctrlProfile);
+  assert.equal(dotCalled, true, 'evaluateCoverBombTactic must call physics.raycast with Vec3 dir');
+
+  // 6. Charger with low ink (< 15%) does NOT bypass direct-fire wall-clip gate via isChargeSpinStart
+  const brainLowInk = {
+    mode: 'fight',
+    aimYaw: 0,
+    aimPitch: 0,
+    _perception: { hasTarget: true, visible: false, muzzleClear: false, pos: { x: 0, y: 0, z: 12 }, lastSeenPos: { x: 0, y: 0, z: 12 }, lastSeenAge: 0.3 },
+  };
+  const chargerLowInk = {
+    alive: true, grounded: true, hp: 100, ink: 5, groundTeam: 1,
+    pos: { x: 0, y: 0, z: 0 },
+    weapon: { id: 's3-charger-pencil', catalogRecord: { family: 'charger', range: 22 } },
+    weaponRunner: { charging: false, streaming: false, charge: 0 },
+  };
+  const itLowInk = { fire: true, sub: false, squid: false };
+  botCoverPostCombat(brainLowInk, Gblk, chargerLowInk, 1 / 60, makeMove(0, 0), itLowInk, 0, 0, 12, 22, false);
+  assert.equal(itLowInk.fire, false, 'low-ink charger must not bypass wall-clip gate to spin-start');
+
+  // 7. Splatling cornered on high ground above lethal water/void drop must clamp move to (0,0,0), never walk into water
+  const brainWater = { strafe: 1 };
+  const waterSplatling = {
+    alive: true, grounded: true, hp: 60, hpMax: 100,
+    pos: { x: 0, y: 3.0, z: 0 },
+    vel: { x: 0, y: 0, z: 0 },
+    weapon: { id: 's3-spinner-hypershort', catalogRecord: { family: 'splatling', range: 16 } },
+    weaponRunner: { charging: false, streaming: false },
+  };
+  const Gwater = {
+    level: {
+      fallDeathY: -1.5,
+      groundHeight: (x, z) => (Math.hypot(x, z) < 0.25 ? 3.0 : -5.0),
+    },
+  };
+  const moveWater = makeMove(0, 1);
+  const snapWater = { hasTarget: true, visible: true, muzzleClear: true, pos: { x: 0, y: 0, z: 10 } };
+  const heldWater = evaluateElevationPosture(brainWater, Gwater, waterSplatling, snapWater, moveWater, 10, 16, 1 / 60);
+  assert.equal(heldWater, true, 'splatling above lethal water drop must stay clamped');
+  assert.equal(moveWater.x, 0);
+  assert.equal(moveWater.z, 0);
+
+  // 8. botCoverReset clears caches & cooldowns cleanly
   const brainReset = {
-    a: { _coverMuzzleCache: { x: 1, y: 2, z: 3 }, intent: {} },
+    a: { _coverMuzzleCache: { x: 1, y: 2, z: 3 }, _strFullLobCache: { res: true }, intent: {} },
     _perception: { visible: true },
     _coverBombFailCd: 0.2,
     _ledgeSafeValid: true,
     _wallMissCd: 0.1,
+    _chargeHoldWallT: 0.3,
+    _streamWallClipT: 0.15,
+    _lobChargeHoldT: 0.2,
+    _coverTargetRef: {},
   };
   botCoverReset(brainReset);
   assert.equal(brainReset._perception, null);
   assert.equal(brainReset._coverBombFailCd, 0);
   assert.equal(brainReset._ledgeSafeValid, false);
   assert.equal(brainReset._wallMissCd, 0);
+  assert.equal(brainReset._chargeHoldWallT, 0);
+  assert.equal(brainReset._streamWallClipT, 0);
+  assert.equal(brainReset._lobChargeHoldT, 0);
+  assert.equal(brainReset._coverTargetRef, null);
   assert.equal(brainReset.a._coverMuzzleCache, null);
+  assert.equal(brainReset.a._strFullLobCache, null);
 });
