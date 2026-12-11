@@ -83,6 +83,13 @@ const EDITS = {
       '          float inkPeak = max(max(tint.r, tint.g), max(tint.b, 0.08));\n' +
       '          return 1.0 - clamp(tint / inkPeak, 0.0, 1.0);\n' +
       '        }\n' +
+      '        float iwTideWarmPigment(vec3 tint) {\n' +
+      '          // Relative channel differences keep the transition continuous across team colors.\n' +
+      '          // Orange in S3 keeps a russet rind and rose-violet flecks. Yellow does not use this lobe.\n' +
+      '          float peak = max(max(tint.r, tint.g), max(tint.b, 0.08));\n' +
+      '          vec2 hue = (tint.rg - tint.gb) / peak;\n' +
+      '          return smoothstep(0.43, 0.83, hue.x) * smoothstep(-0.06, 0.075, hue.y);\n' +
+      '        }\n' +
       '        float iwTideFleck(vec2 q) {\n' +
       '          // Staggered, gently sheared marks are authored in ribbon coordinates, not imported art.\n' +
       '          vec2 a = (q - vec2(0.49, 0.40)) * vec2(45.0, 9.8); a.x += 0.19*a.y;\n' +
@@ -179,6 +186,9 @@ const EDITS = {
       '              // shoulder before the darker distal color. The flecks are dye, not enamel glare.\n' +
       '              vec3 shoulder = mix(vec3(0.145, 0.105, 0.087), tc * 0.38, 0.32);\n' +
       '              vec3 rind = vec3(0.073, 0.056, 0.076) + pigment * 0.034;\n' +
+      '              float warmTint = iwTideWarmPigment(tc);\n' +
+      '              shoulder = mix(shoulder, mix(vec3(0.243, 0.077, 0.063), tc * 0.44, 0.35), warmTint);\n' +
+      '              rind = mix(rind, vec3(0.128, 0.060, 0.077), warmTint);\n' +
       '              diffuseColor.rgb = mix(diffuseColor.rgb, mix(shoulder, rind, depth), stain);\n' +
       '              iwTideCoat = tideU;\n' +
       '              if (tideU > 0.45) {\n' +
@@ -188,6 +198,7 @@ const EDITS = {
       '                float mark = (1.0 - smoothstep(0.71 - aa, 1.05 + aa, d)) * (1.0 - smoothstep(0.55, 1.65, footprint));\n' +
       '                mark *= smoothstep(0.45, 0.53, tideU) * (1.0 - smoothstep(0.965, 1.0, tideU));\n' +
       '                vec3 dye = vec3(0.132, 0.132, 0.150) + pigment * vec3(0.189, 0.137, 0.205);\n' +
+      '                dye = mix(dye, vec3(0.249, 0.147, 0.197), warmTint);\n' +
       '                diffuseColor.rgb = mix(diffuseColor.rgb, dye, mark * mix(0.29, 0.92, smoothstep(0.48, 0.79, tideU)));\n' +
       '              }\n' +
       '            } else if (tideU < -0.38 && panelInner < 0.001) {\n' +
@@ -289,9 +300,11 @@ const EDITS = {
       '            if (iwTideCoat > 0.0) {\n' +
       '              // Moving, level-filtered clearcoat glint; neither the pigment nor emission carry it.\n' +
       '              float coat = smoothstep(0.40, 0.56, iwTideCoat) * (1.0 - iwHurtM);\n' +
-      '              float wetTip = smoothstep(0.65, 0.83, iwTideCoat);\n' +
-      '              material.clearcoat = mix(material.clearcoat, mix(0.42, 0.75, wetTip) * mix(0.65, 1.0, iwAO), coat);\n' +
-      '              float satin = mix(0.22, 0.142, wetTip);\n' +
+      '              float wetTip = smoothstep(0.59, 0.80, iwTideCoat);\n' +
+      '              material.clearcoat = mix(material.clearcoat, mix(0.47, 0.96, wetTip) * mix(0.76, 1.0, iwAO), coat);\n' +
+      '              // A broader dielectric highlight underneath the clearcoat, both driven by actual normals/lights.\n' +
+      '              material.roughness = mix(material.roughness, min(0.37 + geometryRoughness, 1.0), 0.62 * wetTip * coat);\n' +
+      '              float satin = mix(0.205, 0.154, wetTip);\n' +
       '              material.clearcoatRoughness = mix(material.clearcoatRoughness, min(satin + geometryRoughness, 1.0), coat);\n' +
       '            }\n' +
       '            // The narrow rolled rim reflects more sharply than the bowl; no paint/emission highlight.\n' +

@@ -64,6 +64,50 @@ test('S3 hair look: Tide keeps contrast pigment outside and matte lining on insi
   assert.match(hair, /if \(iwTideLining > 0\.0\) \{\s*float lining = iwTideLining \* \(1\.0 - iwHurtM\);/);
 });
 
+test('S3 hair look: orange warm-pigment lobe varies continuously without replacing yellow or cool inks', () => {
+  const hair = hairBody(compose(MATS));
+  const hue = hair.match(/return smoothstep\(([.\d]+), ([.\d]+), hue\.x\) \* smoothstep\(([-.\d]+), ([.\d]+), hue\.y\);/);
+  assert.ok(hue, 'read ordered smooth ramps from the emitted shader');
+  assert.match(hair, /vec2 hue = \(tint\.rg - tint\.gb\) \/ peak;/);
+  const [, x0, x1, y0, y1] = hue.map(Number);
+  const smooth = (lo, hi, x) => {
+    const t = Math.max(0, Math.min(1, (x - lo) / (hi - lo)));
+    return t*t*(3 - 2*t);
+  };
+  const warm = (r, g, b) => {
+    const peak = Math.max(r, g, b, 0.08);
+    return smooth(x0, x1, (r - g) / peak) * smooth(y0, y1, (g - b) / peak);
+  };
+  const css = hex => hex.match(/../g).map(code => {
+    const x = parseInt(code, 16) / 255;
+    return x <= 0.04045 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4);
+  });
+  assert.equal(warm(...css('f35c27')), 1, 'orange reference receives rose-violet flecks');
+  assert.ok(warm(...css('f9892e')) > 0.55, 'neighboring orange is not a hard-coded color');
+  for (const hex of ['f8d14e', 'c9e933', '3e60e5', 'e841a7', '000000', 'ffffff'])
+    assert.equal(warm(...css(hex)), 0, 'preserve prior tint for ' + hex);
+  let last = warm(0.9, 0, 0.03);
+  for (let i = 1; i <= 1000; i++) {
+    const next = warm(0.9, i / 1000, 0.03);
+    assert.ok(Number.isFinite(next) && Math.abs(next - last) < 0.015);
+    last = next;
+  }
+  assert.match(hair, /rind = mix\(rind, vec3\([^\n]+warmTint\);/);
+  assert.match(hair, /dye = mix\(dye, vec3\([^\n]+warmTint\);/);
+});
+
+test('S3 hair look: long Tide outer sheen is a physically lit dielectric and clearcoat', () => {
+  const hair = hairBody(compose(MATS));
+  const start = hair.indexOf('if (iwTideCoat > 0.0)');
+  const end = hair.indexOf('// The narrow rolled rim', start);
+  assert.ok(start > 0 && end > start);
+  const coat = hair.slice(start, end);
+  assert.match(coat, /material\.clearcoat = mix/);
+  assert.match(coat, /material\.roughness = mix/);
+  assert.match(coat, /geometryRoughness/);
+  assert.doesNotMatch(coat, /diffuseColor|Emissive|dot\(/);
+});
+
 test('S3 hair look: joined Twin cap and tails use their own cream masks', () => {
   const hair = hairBody(compose(MATS));
   const start = hair.indexOf('else if (vHair.y < -2.5)');
