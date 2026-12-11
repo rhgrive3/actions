@@ -153,8 +153,6 @@ export const SPLATANA_PROFILES = Object.freeze({
     ambushCloseMin: 5.8, // Just outside tighter lunge band
     ambushCloseMax: 7.4,
     ambushFwdBias: 0.30,
-    raceStepMax: 7.5, // DUEL-20261211-SABER-RACE-STEP: 5.5m SideStep MoveDist + 2.0m residual gap (wave travel at 0.7 u/f ~= 3F)
-    raceHurtWindow: 0.6, // 36F: own-hp drop within this window counts as "being hit now" (charge 20F + bullet 23F is ~43F)
     lowInkChargeFrac: 0.22,  // Heavy 13% charge cost + 50F ink recovery lag
     inkRecoverFrac: 0.24,    // Brief squid-recover on own ink when outside immediate danger
     inkRecoverExitFrac: 0.44,
@@ -283,9 +281,6 @@ function initRuntimeFields(st, actorId) {
   st.swingJitter = nextRandSigned(st);
   st.spacingBreath = nextRandSigned(st) * 0.45;
   st.life = null;
-  st.lastHp = null;
-  st.hurtT = 999;
-  st.hpAtChargeStart = null;
 }
 
 function resetSplatanaTransientState(st) {
@@ -295,8 +290,6 @@ function resetSplatanaTransientState(st) {
   st.chargeHoldT = 0;
   st.wasCharging = false;
   st.lastCharge = 0;
-  st.hurtT = 999;
-  st.hpAtChargeStart = null;
   st.turfPathCharge = false;
   st.turfSwingCount = 0;
   st.smoothYawOff = 0;
@@ -937,44 +930,10 @@ export function applySplatanaCombat(brain, G, actor, dt, move, ctx) {
   }
 
   // --- Determine Tactical Plan ---
-  // DUEL-20261211-SABER-RACE-STEP (heavy only): track own damage only.
-  // heavyUnderFire = own hp dropped since this charge started, or within
-  // raceHurtWindow. This is own state (actor.hp), never enemy live state.
-  let heavyUnderFire = false;
-  if (profile.archetype === 'heavy') {
-    const hpNow = typeof actor.hp === 'number' && Number.isFinite(actor.hp) ? actor.hp : null;
-    if (hpNow !== null) {
-      if (st.lastHp !== null && st.lastHp !== undefined && hpNow < st.lastHp - 1e-6) {
-        st.hurtT = 0;
-      } else if (Number.isFinite(st.hurtT)) {
-        st.hurtT += safeDt;
-      }
-      st.lastHp = hpNow;
-      if (wr.charging && !st.wasCharging) st.hpAtChargeStart = hpNow;
-      if (!wr.charging) st.hpAtChargeStart = null;
-    }
-    heavyUnderFire = Boolean(
-      (st.hurtT <= profile.raceHurtWindow) ||
-      (wr.charging && st.hpAtChargeStart !== null && hpNow !== null && hpNow < st.hpAtChargeStart - 1e-6)
-    );
-  }
-  // Step conversion only inside lunge+residual reach and under the existing
-  // step-safety floors (grounded, dry land, charge ink, hp>=55, off<0.30).
-  const raceStepHere = Boolean(
-    profile.archetype === 'heavy' &&
-    heavyUnderFire &&
-    !canStepHere &&
-    dist > stepExitMax &&
-    dist <= profile.raceStepMax &&
-    actor.grounded && !nearWater && !lowInkForCharge &&
-    typeof actor.hp === 'number' && actor.hp >= 55 &&
-    off < 0.30
-  );
-
   let plan = 'charge_slash';
   if (isCommittedCharge) {
     // Commitment guard: never throw away a 35%+ charge into a weak horizontal slash on distance jitter
-    plan = (canStepHere || raceStepHere) ? 'step_slash' : 'charge_slash';
+    plan = canStepHere ? 'step_slash' : 'charge_slash';
   } else if (st.inkRecovering) {
     plan = 'ink_recover';
   } else if (
@@ -989,12 +948,6 @@ export function applySplatanaCombat(brain, G, actor, dt, move, ctx) {
     plan = 'horiz_spam';
   } else if (canStepHere) {
     // Deliberate forward-step 1-shot lethal vertical/charged slash (180-240 dmg)
-    plan = 'step_slash';
-  } else if (raceStepHere) {
-    // DUEL-20261211-SABER-RACE-STEP: being hit in the open at 6.1-7.5m; a
-    // stationary charge_slash needs wave+followup to kill and loses the race
-    // (base logs: won 5-12m engagements all dealt 120/160, lost dealt 0/40/80).
-    // The step slash kills in 1-shot and lunges during its bullet frame.
     plan = 'step_slash';
   } else if (dist < profile.stepMin) {
     // Point-blank (< stepMin): stationary non-stepped charged slash (17F 180-dmg 1-shot, avoids stepping past enemy)
