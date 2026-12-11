@@ -22,6 +22,7 @@ import { applyRankedNavMovementPaint, clearRankedTransitLatches } from './nav-mo
 import { getWallClimbIndex, findWallClimbCandidate, updateRankedWallClimb, resetRankedWallClimbState } from './nav-wall-climb.mjs';
 import { getNavTopologyCache, consumeAstarBudget, towerApproachPathFast, computeTowerBoardMove, computeTowerPoleOrbit, isDropEdgeProgressSafe, guardWaterEdgeVelocity, isDualiesWeapon, isLedgeJumpSafe } from './nav-reachability.mjs';
 const _navBoardScratch = { x: 0, y: 0, z: 0 };
+const _contestFarSide = { x: 0, y: 0, z: 0 };
 const DEFAULT_NAV_FLAGS = Object.freeze({ routes: true, paint: true, climb: true, reachability: true });
 function navTacticsFlags(G) {
   const ab = G?.match?.opts?.navTacticsAblation;
@@ -1170,7 +1171,29 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, tea
     });
     if (waterBraked) brain._needJump = false;
   }
-  if (alreadyRiding) holdGroundedTowerRider(brain, a);
+  // A contested deck is public (the Tower HUD shows it); the other rider's
+  // position is not. When nobody is in sight, they can only be behind the
+  // pole, so circle towards its far side until the duel path sees them.
+  // Without this both riders can hold opposite sides forever and the Tower
+  // never moves again.
+  let contestSearch = false;
+  if (navFlags.reachability && alreadyRiding && engine.mode === 'tower' && !a.specialActive
+    && !(brain.target && brain.target.team !== a.team && finite(brain.seeTimer) > 0)) {
+    const riders = engine.rule?.state?.riders, towerPos = point(engine.rule?.state?.position);
+    if (Array.isArray(riders) && riders[0] > 0 && riders[1] > 0 && towerPos) {
+      _contestFarSide.x = 2 * towerPos.x - a.pos.x;
+      _contestFarSide.y = a.pos.y;
+      _contestFarSide.z = 2 * towerPos.z - a.pos.z;
+      const hs = Math.max(0.8, finite(engine.stage?.tower?.halfSize, 1.4));
+      if (computeTowerPoleOrbit(a, towerPos, hs, _contestFarSide, G?.physics, _navBoardScratch)) {
+        move.set(_navBoardScratch.x, 0, _navBoardScratch.z);
+        brain._needJump = false;
+        it.jump = false;
+        contestSearch = true;
+      }
+    }
+  }
+  if (alreadyRiding && !contestSearch) holdGroundedTowerRider(brain, a);
   const dualiesFiringWait = isDualiesWeapon(a) && finite(a.weaponRunner?.firingT) > 0;
   const deferDualiesNeedJump = dualiesFiringWait && Boolean(brain._needJump);
   if (deferDualiesNeedJump) {
@@ -1190,7 +1213,7 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, tea
     a.intent.move.set(move.x, 0, move.z);
     if (!a.grounded || !allowWaterJump) a.intent.jump = false;
   }
-  if (alreadyRiding) holdGroundedTowerRider(brain, a);
+  if (alreadyRiding && !contestSearch) holdGroundedTowerRider(brain, a);
   // Preserve the native aim spring: a throw must not leave the hand until its
   // actual smoothed ray is lined up with the rule-owned ballistic target.
   // Otherwise the cooldown starts on a miss even though the bot was turning.
