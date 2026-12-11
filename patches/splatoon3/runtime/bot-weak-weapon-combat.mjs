@@ -6,7 +6,7 @@
 // module grounded in Splatoon 3 mechanics.
 import { botRawWeaponFamily } from './bot-turf-paint.mjs';
 import { specialAllowsMain } from './bot-special-movement.mjs';
-import { applyChargerCombat } from './bot-ai-charger.mjs';
+import { applyChargerCombat, chargerAnchorHoldWanted } from './bot-ai-charger.mjs';
 import { applyBlasterCombat } from './bot-ai-blaster.mjs';
 import { applyRollerCombat } from './bot-ai-roller.mjs';
 import { applyStringerCombat } from './bot-ai-stringer.mjs';
@@ -16,6 +16,7 @@ import { applySplatlingCombat } from './bot-ai-splatling.mjs';
 import { applyBrellaCombat } from './bot-ai-brella.mjs';
 import { applySlosherCombat } from './bot-ai-slosher.mjs';
 import { bigBubblerDomes, bigBubblerRemoteDomes } from './kit-big-bubbler.mjs';
+import { botEvadeSpecialThreat } from './bot-engagement.mjs';
 
 export const TARGET_18_COMBAT_IDS = Object.freeze(new Set([
   's3-charger-longscope',
@@ -317,7 +318,10 @@ export function botWeakWeaponCombat(brain, G, actor, dt, move, ctx) {
     (rawFamily === 'charger' || rawFamily === 'splatling' || rawFamily === 'stringer' ||
      w?.id === 's3-slosher-washtub' || w?.id === 's3-shooter-heavy');
   const allowElevationOverride = Math.abs(dyVal) < 0.9 || canHoldHighGround;
-  const managedInCombat = isManagedCombat && allowElevationOverride && ctx.enemyVisible && ctx.dist <= effNavRange * 1.05;
+  // Anchor chargers watching a lane (target just broke LOS) own their movement so
+  // navigation does not walk them toward the last seen spot (see bot-ai-charger.mjs).
+  const managedInCombat = (isManagedCombat && allowElevationOverride && ctx.enemyVisible && ctx.dist <= effNavRange * 1.05) ||
+    (rawFamily === 'charger' && chargerAnchorHoldWanted(brain, actor, ctx));
 
   // The navigation owner has already checked floor, clearance and LOS.
   // Keep navigation's route in `move` when off-direct or elevated (always when enemy dy >= 0.9),
@@ -332,6 +336,11 @@ export function botWeakWeaponCombat(brain, G, actor, dt, move, ctx) {
   if (navOwnsMove && move) {
     _scratchMove.x = move.x; _scratchMove.y = move.y; _scratchMove.z = move.z;
     dispatchMove = _scratchMove;
+  }
+  // A visible enemy Trizooka outranks every weapon's own plan (see bot-engagement.mjs).
+  if (botEvadeSpecialThreat(brain, G, actor, dt, move, ctx, rawFamily)) {
+    clampMoveInsideAlliedBubbler(actor, move, ctx);
+    return null;
   }
   let res = null;
   switch (rawFamily) {

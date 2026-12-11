@@ -1,0 +1,224 @@
+name: INKWAVE bot weapon duel matrix
+# Paired base-vs-candidate validation of weapon-specific Bot combat AI.
+# - 1v1 vs Splattershot on Inkbox Depot, first to 5 kills, every catalogue weapon,
+#   identical seeds and both team sides for base and candidate (independent VM per match).
+# - 4v4 Turf War (catalogue rotation) and Ranked (fixed compositions) via the existing
+#   bot-validation harness, again with identical schedules for base and candidate.
+# Base defaults to the merge base of the candidate with main, so only the branch's own
+# changes are measured.
+on:
+  workflow_dispatch:
+    inputs:
+      base_ref:
+        description: Base commit/ref (default = merge base with main)
+        required: false
+        default: ''
+      seeds:
+        description: 1v1 seeds (comma separated); each seed runs both team sides
+        required: false
+        default: '101,202,303,404,505'
+      catalog_appearances:
+        description: 4v4 Turf appearances per weapon (2,4,8,...)
+        required: false
+        default: '4'
+  push:
+    branches:
+      - 'claude/bot-weapon-ai-**'
+    paths:
+      - 'patches/splatoon3/runtime/bot-*.mjs'
+      - 'patches/splatoon3/runtime/ranked/bots.mjs'
+      - 'patches/splatoon3/bot-*-adapter.mjs'
+      - 'inkwave-public/src/game/bots.js'
+      - 'scripts/benchmarks/bot-duel-*.mjs'
+      - '.github/workflows/inkwave-bot-weapon-duel.yml'
+permissions:
+  contents: read
+concurrency:
+  group: bot-weapon-duel-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  SEEDS: ${{ github.event.inputs.seeds || '101,202,303,404,505' }}
+  CATALOG_APPEARANCES: ${{ github.event.inputs.catalog_appearances || '4' }}
+jobs:
+  resolve:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      base: ${{ steps.base.outputs.sha }}
+      cand: ${{ steps.base.outputs.cand }}
+    steps:
+      - id: base
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_BASE: ${{ github.event.inputs.base_ref }}
+          REPO: ${{ github.repository }}
+          CAND: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if [ -n "${INPUT_BASE}" ]; then
+            base=$(gh api "repos/${REPO}/commits/${INPUT_BASE}" --jq .sha)
+          else
+            base=$(gh api "repos/${REPO}/compare/main...${CAND}" --jq .merge_base_commit.sha)
+          fi
+          test -n "$base"
+          echo "sha=$base" >> "$GITHUB_OUTPUT"
+          echo "cand=$CAND" >> "$GITHUB_OUTPUT"
+          echo "base=$base cand=$CAND"
+
+  duel:
+    needs: resolve
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.resolve.outputs.cand }}
+          path: cand
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/reports/
+            !/tools/
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.resolve.outputs.base }}
+          path: base
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/reports/
+            !/tools/
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify exact commits
+        env:
+          BASE: ${{ needs.resolve.outputs.base }}
+          CAND: ${{ needs.resolve.outputs.cand }}
+        run: |
+          test "$(git -C base rev-parse HEAD)" = "$BASE"
+          test "$(git -C cand rev-parse HEAD)" = "$CAND"
+      - name: 1v1 duels (base then candidate, same schedule)
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          set -euo pipefail
+          mkdir -p out/base out/cand
+          for v in base cand; do
+            node cand/scripts/benchmarks/bot-duel-1v1.mjs --repo "$v" --weapons all --shard "${SHARD}/8" \
+              --seeds "$SEEDS" --workers 4 --out-json "out/$v/duel-${SHARD}.json" | tail -n 20
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: duel-${{ matrix.shard }}
+          path: out
+          retention-days: 14
+
+  fourvfour:
+    needs: resolve
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - kind: turf
+            args: --cohort catalog --appearances CATALOG --seconds 90
+          - kind: ranked
+            args: --cohort ranked --ranked-pairs 4 --seconds 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.resolve.outputs.cand }}
+          path: cand
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/reports/
+            !/tools/
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.resolve.outputs.base }}
+          path: base
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/reports/
+            !/tools/
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: 4v4 ${{ matrix.kind }} (base then candidate, same schedule)
+        env:
+          ARGS: ${{ matrix.args }}
+          KIND: ${{ matrix.kind }}
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          args="${ARGS/CATALOG/$CATALOG_APPEARANCES}"
+          for v in base cand; do
+            node cand/scripts/benchmarks/bot-validation-harness.mjs --repo "$v" $args --workers 4 \
+              --out-json "out/${KIND}-$v.json" --out-csv "out/${KIND}-$v.csv" | tail -n 30
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fourvfour-${{ matrix.kind }}
+          path: out
+          retention-days: 14
+
+  report:
+    needs: [resolve, duel, fourvfour]
+    if: always() && needs.resolve.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.resolve.outputs.cand }}
+          path: cand
+          persist-credentials: false
+          sparse-checkout: |
+            scripts
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/download-artifact@v4
+        with:
+          path: art
+      - name: Compare
+        run: |
+          set -euo pipefail
+          mkdir -p merged/base merged/cand
+          find art -path '*/base/duel-*.json' -exec cp {} merged/base/ \;
+          find art -path '*/cand/duel-*.json' -exec cp {} merged/cand/ \;
+          node cand/scripts/benchmarks/bot-duel-compare.mjs --base-glob-dir merged/base --cand-glob-dir merged/cand \
+            --md duel-compare.md --json duel-compare.json
+          : > fourvfour.md
+          for k in turf ranked; do
+            b=$(find art -name "${k}-base.json" | head -n1); c=$(find art -name "${k}-cand.json" | head -n1)
+            if [ -n "$b" ] && [ -n "$c" ]; then
+              node cand/scripts/benchmarks/bot-validation-ablation.mjs --mode compare --base "$b" --cand "$c" \
+                --out-md "fourvfour-${k}.md" --out-json "fourvfour-${k}.json"
+              { echo "## 4v4 ${k}"; cat "fourvfour-${k}.md"; echo; } >> fourvfour.md
+            else
+              echo "## 4v4 ${k}: missing receipts (job failed or skipped)" >> fourvfour.md
+            fi
+          done
+          { cat duel-compare.md; echo; cat fourvfour.md; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: comparison
+          path: |
+            duel-compare.md
+            duel-compare.json
+            fourvfour*.md
+            fourvfour*.json
+          retention-days: 30
