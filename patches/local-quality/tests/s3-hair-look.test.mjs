@@ -93,7 +93,11 @@ test('S3 hair look: orange warm-pigment lobe varies continuously without replaci
     last = next;
   }
   assert.match(hair, /rind = mix\(rind, vec3\([^\n]+warmTint\);/);
-  assert.match(hair, /dye = mix\(dye, vec3\([^\n]+warmTint\);/);
+  const flecks = hair.match(/dye = mix\(dye \+ ([\d.]+)\*pigment\*smoothstep\(([\d.]+),([\d.]+),tideU\), (vec3\([^\n]*?\)), warmTint\);/);
+  assert.ok(flecks, 'only the cold arm receives the extra late tip dye; the warm arm retains its own pigment');
+  const [boost, start, full] = flecks.slice(1, 4).map(Number);
+  assert.ok(boost > 0 && boost <= 0.04 && start >= 0.82 && full > start && full <= 1, 'only a subtle, distal boost');
+  assert.equal(flecks[4], 'vec3(0.249, 0.147, 0.197)', 'authored warm fleck pigment stays separate');
 });
 
 test('S3 hair look: long Tide outer sheen is a physically lit dielectric and clearcoat', () => {

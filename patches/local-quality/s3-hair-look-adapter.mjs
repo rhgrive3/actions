@@ -68,7 +68,7 @@ const EDITS = {
   'src/game/character-mats.js': [
     ['saucers: isolate the moist lip from the underlying hair material',
       '        float iwSuck = 0.0; float iwGear = 0.0; float iwGearCls = 0.0; float iwH = 0.0; float iwTipK = 0.0; float iwAO = 1.0; float iwCup = 0.0;\n',
-      '        float iwSuck = 0.0; float iwGear = 0.0; float iwGearCls = 0.0; float iwH = 0.0; float iwTipK = 0.0; float iwAO = 1.0; float iwCup = 0.0; float iwSaucerLip = 0.0; float iwTideLining = 0.0; float iwTideCoat = 0.0; float iwSwoopCoat = 0.0; float iwBobWet = 0.0;\n'],
+      '        float iwSuck = 0.0; float iwGear = 0.0; float iwGearCls = 0.0; float iwH = 0.0; float iwTipK = 0.0; float iwAO = 1.0; float iwCup = 0.0; float iwSaucerLip = 0.0; float iwTideLining = 0.0; float iwTideCoat = 0.0; float iwTideNapeMatte = 0.0; float iwSwoopCoat = 0.0; float iwBobWet = 0.0;\n'],
     ['shared: cream and cap rim masks',
       ' + EMBLEM + HAT_GLSL + GUMMY_PARS,\n',
       ' + EMBLEM + HAT_GLSL + GUMMY_PARS + /* glsl */`\n' +
@@ -91,17 +91,23 @@ const EDITS = {
       '          return smoothstep(0.43, 0.83, hue.x) * smoothstep(-0.06, 0.075, hue.y);\n' +
       '        }\n' +
       '        float iwTideFleck(vec2 q) {\n' +
-      '          // Staggered, gently sheared marks are authored in ribbon coordinates, not imported art.\n' +
-      '          vec2 a = (q - vec2(0.49, 0.40)) * vec2(45.0, 9.8); a.x += 0.19*a.y;\n' +
-      '          vec2 b = (q - vec2(0.54, 0.67)) * vec2(40.0, 9.5); b.y -= 0.17*b.x;\n' +
-      '          vec2 c = (q - vec2(0.62, 0.24)) * vec2(38.0, 8.8); c.x += 0.13*c.y;\n' +
-      '          vec2 d = (q - vec2(0.65, 0.78)) * vec2(37.0, 11.0); d.y += 0.12*d.x;\n' +
-      '          vec2 e = (q - vec2(0.70, 0.49)) * vec2(34.0, 8.2); e.y -= 0.12*e.x;\n' +
-      '          vec2 f = (q - vec2(0.78, 0.76)) * vec2(32.0, 9.3); f.x -= 0.21*f.y;\n' +
-      '          vec2 g = (q - vec2(0.81, 0.29)) * vec2(36.0, 8.8); g.y += 0.16*g.x;\n' +
-      '          vec2 h = (q - vec2(0.90, 0.52)) * vec2(32.0, 8.0); h.x += 0.16*h.y;\n' +
-      '          return min(min(min(dot(a,a), dot(b,b)), min(dot(c,c), dot(d,d))),\n' +
-      '                     min(min(dot(e,e), dot(f,f)), min(dot(g,g), dot(h,h))));\n' +
+      '          // Broad lower-plate clusters, not a repeated strip of large ovals.\n' +
+      '          // Original ellipses in continuous ribbon coordinates, with mixed sizes.\n' +
+      '          vec2 a = (q - vec2(0.490,0.425)) * vec2(51.0,13.4); a.x += 0.14*a.y;\n' +
+      '          vec2 b = (q - vec2(0.555,0.650)) * vec2(47.0,14.3); b.y -= 0.26*b.x;\n' +
+      '          vec2 c = (q - vec2(0.614,0.278)) * vec2(44.0,11.5); c.x += 0.10*c.y;\n' +
+      '          vec2 d = (q - vec2(0.659,0.767)) * vec2(53.0,16.5); d.y += 0.18*d.x;\n' +
+      '          vec2 e = (q - vec2(0.690,0.468)) * vec2(39.0,12.4); e.y -= 0.16*e.x;\n' +
+      '          vec2 f = (q - vec2(0.755,0.690)) * vec2(37.5,10.6); f.x -= 0.17*f.y;\n' +
+      '          vec2 g = (q - vec2(0.790,0.287)) * vec2(44.0,12.0); g.y += 0.24*g.x;\n' +
+      '          vec2 h = (q - vec2(0.826,0.496)) * vec2(37.0,10.5); h.x += 0.19*h.y;\n' +
+      '          vec2 i = (q - vec2(0.874,0.768)) * vec2(49.0,14.8); i.y -= 0.21*i.x;\n' +
+      '          vec2 j = (q - vec2(0.908,0.322)) * vec2(41.0,11.0); j.y += 0.12*j.x;\n' +
+      '          vec2 k = (q - vec2(0.928,0.570)) * vec2(29.5,8.0); k.x += 0.17*k.y;\n' +
+      '          float high = min(min(dot(a,a),dot(b,b)), min(dot(c,c),dot(d,d)));\n' +
+      '          float mid = min(min(dot(e,e),dot(f,f)), min(dot(g,g),dot(h,h)));\n' +
+      '          float tip = min(dot(i,i),min(dot(j,j),dot(k,k)));\n' +
+      '          return min(high,min(mid,tip));\n' +
       '        }\n' +
       '        `,\n'],
     ['spike: lining blend shared between dye and roughness',
@@ -309,18 +315,23 @@ const EDITS = {
       '              iwTideCoat = tideU;\n' +
       '              if (tideU > 0.45) {\n' +
       '                float d = iwTideFleck(tideUV);\n' +
-      '                float footprint = max(tideFootprint.x * 35.0, tideFootprint.y * 10.0);\n' +
+      '                float footprint = max(tideFootprint.x * 43.0, tideFootprint.y * 12.5);\n' +
       '                float aa = clamp(0.45 * footprint, 0.018, 0.56);\n' +
-      '                float mark = (1.0 - smoothstep(0.71 - aa, 1.05 + aa, d)) * (1.0 - smoothstep(0.55, 1.65, footprint));\n' +
+      '                float mark = (1.0 - smoothstep(0.55 - aa, 1.20 + aa, d)) * (1.0 - smoothstep(0.55, 1.65, footprint));\n' +
       '                mark *= smoothstep(0.45, 0.53, tideU) * (1.0 - smoothstep(0.965, 1.0, tideU));\n' +
       '                vec3 dye = vec3(0.132, 0.132, 0.150) + pigment * vec3(0.189, 0.137, 0.205);\n' +
-      '                dye = mix(dye, vec3(0.249, 0.147, 0.197), warmTint);\n' +
+      '                dye = mix(dye + 0.034*pigment*smoothstep(0.84,0.94,tideU), vec3(0.249, 0.147, 0.197), warmTint);\n' +
       '                diffuseColor.rgb = mix(diffuseColor.rgb, dye, mark * mix(0.29, 0.92, smoothstep(0.48, 0.79, tideU)));\n' +
       '              }\n' +
-      '            } else if (tideU < -0.38 && panelInner < 0.001) {\n' +
-      '              // Short nape locks transition to quiet shadow/violet without distal print.\n' +
-      '              vec3 napeTint = vec3(0.094, 0.086, 0.104) + iwTideContrast(tc) * 0.023;\n' +
-      '              diffuseColor.rgb = mix(diffuseColor.rgb, napeTint, 0.89 * smoothstep(0.38, 0.91, -tideU));\n' +
+      '            } else if (vHair.x > 0.99 && vHair.x < 1.01 && tideU < -0.065 && panelInner < 0.001) {\n' +
+      '              // Nape root and upper free section stay visible behind the lower scalp.\n' +
+      '              float napeDepth = smoothstep(0.34,0.85,-tideU);\n' +
+      '              float warmNape = iwTideWarmPigment(tc);\n' +
+      '              float flatNape = smoothstep(0.065,0.49,-tideU);\n' +
+      '              iwTideNapeMatte = flatNape * (1.0-warmNape);\n' +
+      '              vec3 napeTint = mix(vec3(0.115,0.089,0.087),vec3(0.066,0.059,0.137),napeDepth) + iwTideContrast(tc) * 0.018;\n' +
+      '              napeTint = mix(napeTint,vec3(0.094,0.086,0.104)+iwTideContrast(tc)*0.023,warmNape);\n' +
+      '              diffuseColor.rgb = mix(diffuseColor.rgb, napeTint, mix(0.96*flatNape,0.89*smoothstep(0.38,0.91,-tideU),warmNape));\n' +
       '            }\n' +
       '            if (panelInner > 0.0) {\n' +
       '              float along = vStrand.z, across = vStrand.w;\n' +
@@ -328,7 +339,7 @@ const EDITS = {
       '              float turn = smoothstep(0.01, 0.115, min(across, 1.0 - across));\n' +
       '              vec3 tissue = mix(vec3(0.158, 0.143, 0.151), tc, 0.07) * mix(0.86, 1.0, vHair.z);\n' +
       '              if (vHair.x > 1.5) tissue += (1.0 - turn) * vec3(0.065, 0.038, 0.020);\n' +
-      '              else tissue *= 0.80;\n' +
+      '              else tissue = mix(tissue*0.80,vec3(0.061,0.053,0.128),0.72*smoothstep(0.24,0.78,-tideU)*(1.0-iwTideWarmPigment(tc)));\n' +
       '              iwTideLining = panelInner * mix(0.90, 1.0, turn);\n' +
       '              diffuseColor.rgb = mix(diffuseColor.rgb, tissue, iwTideLining);\n'],
     ['tide: rounded inset suction cups, not flat spots',
@@ -448,6 +459,11 @@ const EDITS = {
       '              float lining = iwTideLining * (1.0 - iwHurtM);\n' +
       '              material.clearcoat *= mix(1.0, 0.43, lining);\n' +
       '              material.clearcoatRoughness = mix(material.clearcoatRoughness, min(0.30 + geometryRoughness, 1.0), lining);\n' +
+      '            }\n' +
+      '            if (iwTideNapeMatte > 0.0) {\n' +
+      '              float finish = iwTideNapeMatte * (1.0 - iwHurtM);\n' +
+      '              material.clearcoat *= mix(1.0,0.49,finish);\n' +
+      '              material.clearcoatRoughness = mix(material.clearcoatRoughness,min(0.29+geometryRoughness,1.0),finish);\n' +
       '            }\n' +
       '            if (iwTideCoat > 0.0) {\n' +
       '              // Moving, level-filtered clearcoat glint; neither the pigment nor emission carry it.\n' +
@@ -1003,14 +1019,16 @@ const EDITS = {
       '        }\n'],
     ['tide: wider front locks turn inward at the softly slanted tip',
       '        const bulge=0.027*Math.sin(Math.PI*f)*sstep(0.17,0.58,u)*cap;\n',
-      '        const bulge=(iwSideLock ? 0.020+0.024*sstep(0.52,0.83,u) : 0.024)*Math.sin(Math.PI*f)*sstep(0.17,0.58,u)*cap;\n'],
+      '        const bulge=(iwSideLock ? 0.020+0.024*sstep(0.52,0.83,u) : (0.024-(iwSculptNear ? 0.006*sstep(0.40,0.76,u) : 0)))*Math.sin(Math.PI*f)*sstep(0.17,0.58,u)*cap;\n'],
     ['tide: tip curl stays in the free portion, after the joined root',
       '        const inner=p.clone().addScaledVector(radial,-0.018*Math.sin(Math.PI*f)*sstep(0.05,0.35,u)*cap);\n',
       '        // Create a rounded outer dome without pushing the lining into the arms.\n' +
       '        // The pressure falls away along the front/back edges of the leaf.\n' +
       '        const dome = iwSideLock ? 0.040*iwEgg*Math.sqrt(Math.max(0,4*f*(1-f)))*cap : 0;\n' +
       '        if (iwSideLock) {\n' +
-      '          p.z += (p.z-centerShell.z)*iwBladeDepth;\n' +
+      '          // Shift the widest profile down the same lock rather than inflating its tip.\n' +
+      '          const profileFit = iwSculptNear ? -0.12*gauss(u-0.695,0.087)+0.025*gauss(u-0.826,0.052) : 0;\n' +
+      '          p.z += (p.z-centerShell.z)*(iwBladeDepth+profileFit);\n' +
       '          const lateral = 1-0.19*sstep(0.45,0.76,u);\n' +
       '          p.x = centerShell.x+(p.x-centerShell.x)*lateral+iwSide*(iwTailFlare(u)+dome-0.012*iwEgg);\n' +
       '          p.y -= iwTailDrop(u) + 0.018*sstep(0.67,0.94,u)*(f-0.5)*iwSide*cap;\n' +
@@ -1020,6 +1038,17 @@ const EDITS = {
       '          // down toward the neck. Do not move any of the shared root rings.\n' +
       '          const free = sstep(splitStart,0.93,u);\n' +
       '          p.y -= (iwNape ? 0.045 : 0.034)*free;\n' +
+      '          if (!hat?.rim) {\n' +
+      '            // Shape the free nape independently of its welded scalp edge.\n' +
+      '            const inset = sstep(0.24,0.69,u);\n' +
+      '            // Map the original drop monotonically; adding a u-based lift\n' +
+      '            // can reverse winding between the middle rings.\n' +
+      '            const drop = Math.max(0,mid.y-(iwNape ? 0.024 : 0.052)-p.y);\n' +
+      '            p.y += (iwNape ? 0.42 : 0.49)*drop*drop/(0.012+drop);\n' +
+      '            const endEase = sstep(0.80,0.998,u)**2;\n' +
+      '            p.x *= 1-(iwNape ? 0.26 : 0.34)*inset+(iwNape ? 0.23 : 0.10)*endEase;\n' +
+      '            p.z += (iwNape ? 0.021 : 0.014)*inset*(1-0.84*endEase);\n' +
+      '          }\n' +
       '          p.addScaledVector(radial,-0.020*free);\n' +
       '        }\n' +
       '        const inner=p.clone(), thickness=iwSideLock ? 0.013+0.034*sstep(0.53,0.82,u) : 0.018;\n' +
@@ -1078,7 +1107,7 @@ const EDITS = {
       '      const iwBladeDepth=iwSideLock ? 0.145*sstep(0.53,0.78,u)+iwDepthShoulder : 0;\n' +
       '      const iwPoint=1-0.55*sstep(0.84,0.997,u);\n' +
       '      const iwEgg=sstep(0.45,0.72,u)*(1-sstep(0.77,1,u));\n' +
-      `      const width=cap*(iwSideLock ? iwLeaf*iwPoint : lerp(1,iwNape ? 0.81 : ${S3_STRANDS.panel},split)*lerp(1,0.36,sstep(0.55,0.94,u)));\n` +
+      `      const width=cap*(iwSideLock ? iwLeaf*iwPoint : lerp(1,iwNape ? 0.81 : ${S3_STRANDS.panel},split)*lerp(1,0.36,sstep(0.55,0.94,u))*(1-(iwSculptNear ? (iwNape ? 0.105 : 0.135)*sstep(0.42,0.78,u) : 0)));\n` +
       '      for(let k=0;k<=count;k++) {\n'],
     ['tide: no per-vertex taper calculation',
       '        const part=sstep(0.60,0.94,u);\n        const width=lerp(1,0.62,part)*cap;\n', ''],
