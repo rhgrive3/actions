@@ -55,9 +55,9 @@ function isEnabled(name, flags = trackBFlags()) {
   return Boolean(flags[name]);
 }
 
-export function botCoverResetSteerState(brain) {
+export function botCoverResetSteerState(brain, preserveCooldowns = true) {
   if (!brain) return;
-  resetCoverPeekState(brain);
+  resetCoverPeekState(brain, preserveCooldowns);
   brain._terrainHoldHighGround = false;
   brain._terrainLipClipT = 0;
   brain._terrainAnchorY = NaN;
@@ -68,7 +68,7 @@ export function botCoverResetSteerState(brain) {
 
 export function botCoverReset(brain) {
   if (!brain) return;
-  botCoverResetSteerState(brain);
+  botCoverResetSteerState(brain, false);
   brain._perception = null;
   brain._coverTick = 0;
   brain._coverPerceiveSeq = 0;
@@ -93,7 +93,10 @@ export function botCoverReset(brain) {
   brain._coverStepDist = 0;
   if (brain.a) {
     brain.a._coverMuzzleCache = null;
+    brain.a._coverMuzzleCache0 = null;
+    brain.a._coverMuzzleCache1 = null;
     brain.a._strFullLobCache = null;
+    brain.a._catLobAtPitchCache = null;
   }
   brain._jitterState = null;
   brain._coverShotReservation = null;
@@ -198,7 +201,7 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
   const hasInkSpinStart = !Number.isFinite(actor.ink) || actor.ink >= 2;
   const isChargeSpinStart = Boolean(
     hasInkSpinStart &&
-    ((profile?.family === 'charger' || (profile?.family === 'splatling' && snap.muzzleClear !== false)) && !actor.weaponRunner?.charging && !actor.weaponRunner?.streaming && dist <= effRange * 1.12)
+    ((profile?.family === 'charger' || profile?.family === 'splatling') && !actor.weaponRunner?.charging && !actor.weaponRunner?.streaming && dist <= effRange * 1.12)
   );
   const isChargingHold = Boolean(
     isChargeSpinStart ||
@@ -453,8 +456,8 @@ export function botCoverTailFireGuard(brain, G, actor, it, aimDist, dt = 1 / 60)
   // hold charge briefly while peeking out. For Splatling streaming into a wall, cancel safely.
   if (isCharge) {
     if (wr?.streaming) {
-      // Pass null for snap so only physical vertical walls / ledge lips (not transient !snap.visible floor hits) cancel a paid stream.
-      const hardWallClip = checkLiveMuzzleWallClip(G, actor, brain, actor.weapon, Math.min(guardDist, 2.85), null);
+      // Pass null for snap and verticalWallOnly=true so only true vertical walls (not floor/lip grazes) cancel a paid stream.
+      const hardWallClip = checkLiveMuzzleWallClip(G, actor, brain, actor.weapon, Math.min(guardDist, 2.85), null, true, true);
       if (hardWallClip) {
         brain._streamWallClipT = (brain._streamWallClipT || 0) + stepDt;
         if (brain._streamWallClipT >= 0.20) {

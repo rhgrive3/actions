@@ -58,7 +58,7 @@ function ensureCoverState(brain) {
   return st;
 }
 
-function resetToOpen(st, clearLock = true) {
+function resetToOpen(st, clearLock = true, preserveCooldowns = false) {
   st.state = 'OPEN';
   st.stateT = 0;
   if (clearLock) {
@@ -66,7 +66,7 @@ function resetToOpen(st, clearLock = true) {
     st.occluderBlock = -1;
     st.damagedEdgeSide = 0;
     st.damagedEdgeT = 0;
-    st.scanCooldown = 0;
+    if (!preserveCooldowns) st.scanCooldown = 0;
     st.prevCharging = false;
   }
   st.holdDuelLock = false;
@@ -76,14 +76,16 @@ function resetToOpen(st, clearLock = true) {
   st.suppressFire = false;
   st.forceSquid = false;
   st.justTransitioned = false;
-  st.failCd = 0;
-  st.failBlock = -1;
+  if (!preserveCooldowns) {
+    st.failCd = 0;
+    st.failBlock = -1;
+  }
   return st;
 }
 
-export function resetCoverPeekState(brain) {
+export function resetCoverPeekState(brain, preserveCooldowns = false) {
   if (brain?._coverState) {
-    resetToOpen(brain._coverState, true);
+    resetToOpen(brain._coverState, true, preserveCooldowns);
   }
 }
 
@@ -141,13 +143,13 @@ export function scoreCoverSpot(G, actor, threatPos, px, py, pz, isHide, edgeDama
   let gy = py;
   if (level && typeof level.groundHeight === 'function') {
     gy = level.groundHeight(px, pz, py + 0.6);
-    if (!Number.isFinite(gy) || gy === -Infinity || gy < fdy || Math.abs(gy - py) > maxDy) {
+    if (!Number.isFinite(gy) || gy === -Infinity || gy < fdy + 0.35 || Math.abs(gy - py) > maxDy) {
       return -Infinity;
     }
     const mx = (actor.pos.x + px) * 0.5;
     const mz = (actor.pos.z + pz) * 0.5;
     const my = level.groundHeight(mx, mz, Math.max(py, gy) + 0.6);
-    if (!Number.isFinite(my) || my === -Infinity || my < fdy || Math.abs(my - py) > maxDy + 0.35) {
+    if (!Number.isFinite(my) || my === -Infinity || my < fdy + 0.35 || Math.abs(my - py) > maxDy + 0.35) {
       return -Infinity;
     }
   }
@@ -212,8 +214,11 @@ export function scoreCoverSpot(G, actor, threatPos, px, py, pz, isHide, edgeDama
     const al = Math.hypot(adx, adz);
     if (al > 0.2) {
       const outY = level.groundHeight(px + (adx / al) * 0.9, pz + (adz / al) * 0.9, gy + 0.6);
-      const outSafe = Number.isFinite(outY) && outY !== -Infinity && outY >= fdy;
-      if (!outSafe) score -= 2.0;
+      const outSafe = Number.isFinite(outY) && outY !== -Infinity && outY >= fdy + 0.35;
+      if (!outSafe) {
+        if (!isHide) return -Infinity;
+        score -= 2.0;
+      }
     }
   }
 
@@ -503,8 +508,16 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
   const hasLoadedRounds = (wr?.catalogState?.rounds || 0) > 0;
   const chargeVal = Number.isFinite(wr?.charge) ? wr.charge : 0;
   const hasUsableInk = !Number.isFinite(actor.ink) || actor.ink >= 2;
-  const chargeHoldProtected = Boolean(hasUsableInk && charging && (isCharge || Boolean(profile?.isChargeWeapon) || profile?.family === 'stringer'));
-  const chargeProtected = chargeHoldProtected || streaming || hasLoadedRounds;
+  const effRange = Number.isFinite(profile?.effectiveRange) ? profile.effectiveRange : 14;
+  const dist = Math.hypot(threatPos.x - actor.pos.x, threatPos.z - actor.pos.z);
+  const splatlingSpinStartProtected = Boolean(
+    hasUsableInk && profile?.family === 'splatling' && !charging && !streaming && it?.fire && dist <= effRange * 1.12
+  );
+  const splatlingIntentionalRelease = Boolean(
+    profile?.family === 'splatling' && charging && !it?.fire && chargeVal >= 0.30
+  );
+  const chargeHoldProtected = Boolean(hasUsableInk && charging && !splatlingIntentionalRelease && (isCharge || Boolean(profile?.isChargeWeapon) || profile?.family === 'stringer'));
+  const chargeProtected = chargeHoldProtected || splatlingSpinStartProtected || streaming || hasLoadedRounds;
   const brellaCanopyProtected = Boolean(opts?.brellaCanopyOpen);
   const justReleasedCharge = isCharge
     && profile?.family !== 'splatling'
@@ -520,7 +533,6 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
   const hpFrac = (Number.isFinite(actor.hp) ? actor.hp : hpMax) / hpMax;
   const inkFrac = (Number.isFinite(actor.ink) ? actor.ink : inkMax) / inkMax;
   const lastDmg = Number.isFinite(actor.lastDamage) ? actor.lastDamage : 99;
-  const dist = Math.hypot(threatPos.x - actor.pos.x, threatPos.z - actor.pos.z);
 
   const muzzleClear = snap.muzzleClear !== false;
   const aimClips = Boolean(snap.aimRayClipsWall);
@@ -530,7 +542,8 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
   const isSplatlingStreaming = Boolean(profile?.family === 'splatling' && streaming);
   const shotBlocked = !canLob && !isLobOrBrawl && !isCloseMelee && !isSplatlingStreaming && (!muzzleClear || aimClips);
   // Allow lob/blaster weapons to peek out when neither direct muzzle nor lob arc can clear the wall
-  const needPeekOut = !canLob && !isCloseMelee && !muzzleClear && !(profile?.family === 'splatling' && streaming);
+  const splatlingCloseKite = Boolean(profile?.family === 'splatling' && dist < effRange * 0.55);
+  const needPeekOut = !canLob && !isCloseMelee && !muzzleClear && !(profile?.family === 'splatling' && streaming) && !splatlingCloseKite;
   const occluderBlock = Number.isInteger(snap.occluderBlock) && snap.occluderBlock >= 0 ? snap.occluderBlock : -1;
   if (occluderBlock >= 0) {
     if (st.occluderBlock !== occluderBlock) { st.hasPeek = false; st.hasHide = false; }
@@ -711,11 +724,11 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
         resetToOpen(st, false);
       }
     } else {
-      if (st.hasPeek) steerToward(move, actor, st.peekX, st.peekZ, 0.18);
+      if (st.hasPeek && !splatlingCloseKite) steerToward(move, actor, st.peekX, st.peekZ, 0.18);
       if (it && chargeHoldProtected) {
         // Keep holding charge while stepping out so full charge is never released into wall
         it.fire = true;
-      } else if (it && !canLob && !isLobOrBrawl && !brellaCanopyProtected && !isSplatlingStreaming) {
+      } else if (it && !canLob && !isLobOrBrawl && !brellaCanopyProtected && !isSplatlingStreaming && !splatlingSpinStartProtected && !splatlingIntentionalRelease) {
         it.fire = false;
         st.suppressFire = true;
       }

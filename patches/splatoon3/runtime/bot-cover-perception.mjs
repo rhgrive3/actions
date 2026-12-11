@@ -150,7 +150,8 @@ export function getActorMuzzlePos(actor, aimYaw, weapon, out, handOverride, G) {
     const wReadyNow = typeof ch.aimReady === 'function' ? ch.aimReady() : 1;
     const gTimeNow = Number.isFinite(G?.time) ? G.time : -1;
     const argYawNow = Number.isFinite(aimYaw) ? aimYaw : NaN;
-    const mc = actor._coverMuzzleCache;
+    const mcKey = hand === 1 ? '_coverMuzzleCache1' : '_coverMuzzleCache0';
+    const mc = actor[mcKey];
     if (
       mc &&
       mc.t === gTimeNow && mc.wr === wReadyNow &&
@@ -206,26 +207,26 @@ export function getActorMuzzlePos(actor, aimYaw, weapon, out, handOverride, G) {
           dst.y = _chestTmp.y;
           dst.z = _chestTmp.z + Math.cos(yFallback) * 0.3;
         }
-        if (actor._coverMuzzleCache) {
-          const c = actor._coverMuzzleCache;
+        if (actor[mcKey]) {
+          const c = actor[mcKey];
           c.t = gTimeNow; c.wr = wReadyNow; c.argY = argYawNow;
           c.px = actor.pos.x; c.py = actor.pos.y; c.pz = actor.pos.z;
           c.ap = apNow; c.ay = ayNow; c.form = actor.form; c.hand = hand; c.ch = ch; c.g = G;
           c.x = dst.x; c.y = dst.y; c.z = dst.z;
         } else {
-          actor._coverMuzzleCache = { t: gTimeNow, wr: wReadyNow, argY: argYawNow, px: actor.pos.x, py: actor.pos.y, pz: actor.pos.z, ap: apNow, ay: ayNow, form: actor.form, hand, ch, g: G, x: dst.x, y: dst.y, z: dst.z };
+          actor[mcKey] = { t: gTimeNow, wr: wReadyNow, argY: argYawNow, px: actor.pos.x, py: actor.pos.y, pz: actor.pos.z, ap: apNow, ay: ayNow, form: actor.form, hand, ch, g: G, x: dst.x, y: dst.y, z: dst.z };
         }
         return dst;
       }
       dst.x = tmp.x; dst.y = tmp.y; dst.z = tmp.z;
-      if (actor._coverMuzzleCache) {
-        const c = actor._coverMuzzleCache;
+      if (actor[mcKey]) {
+        const c = actor[mcKey];
         c.t = gTimeNow; c.wr = wReadyNow; c.argY = argYawNow;
         c.px = actor.pos.x; c.py = actor.pos.y; c.pz = actor.pos.z;
         c.ap = apNow; c.ay = ayNow; c.form = actor.form; c.hand = hand; c.ch = ch; c.g = G;
         c.x = dst.x; c.y = dst.y; c.z = dst.z;
       } else {
-        actor._coverMuzzleCache = { t: gTimeNow, wr: wReadyNow, argY: argYawNow, px: actor.pos.x, py: actor.pos.y, pz: actor.pos.z, ap: apNow, ay: ayNow, form: actor.form, hand, ch, g: G, x: dst.x, y: dst.y, z: dst.z };
+        actor[mcKey] = { t: gTimeNow, wr: wReadyNow, argY: argYawNow, px: actor.pos.x, py: actor.pos.y, pz: actor.pos.z, ap: apNow, ay: ayNow, form: actor.form, hand, ch, g: G, x: dst.x, y: dst.y, z: dst.z };
       }
       return dst;
     }
@@ -418,7 +419,7 @@ export function updatePerceptionSnapshot(brain, G, actor, dt, weapon) {
   const dz = snap.pos.z - actor.pos.z;
   const flatDist = Math.hypot(dx, dz);
 
-  if (flatDist > effRange * 1.35) {
+  if (family === 'brush' || family === 'splatana' || flatDist > effRange * 1.35) {
     snap.muzzleClear = true;
     snap.occluderBlock = -1;
     snap.occluderDist = Infinity;
@@ -645,7 +646,7 @@ const _liveHit = {
  * Runs ONLY when a direct-fire bot actually intends to shoot (it.fire === true),
  * preventing both noLos wall-shooting and corner-clipping with ~0.004 ms/tick total cost.
  */
-export function checkLiveMuzzleWallClip(G, actor, brain, weapon, distToTarget, snap, useAimPoint = true) {
+export function checkLiveMuzzleWallClip(G, actor, brain, weapon, distToTarget, snap, useAimPoint = true, verticalWallOnly = false) {
   const physics = G?.physics;
   if (!physics || typeof physics.segment !== 'function' || !actor?.pos) return false;
   const w = weapon || actor.weapon;
@@ -701,7 +702,7 @@ export function checkLiveMuzzleWallClip(G, actor, brain, weapon, distToTarget, s
   const ny = isFiniteVec(res.normal) ? Math.abs(res.normal.y) : 0;
   const floorRefY = isFiniteVec(snap?.pos) ? Math.min(actor.pos.y, snap.pos.y) : actor.pos.y;
   const earlyLedgeLip = res.dist < checkDist - 0.5 && isFiniteVec(res.point) && res.point.y > floorRefY + 0.15;
-  const blocked = ny < WALL_NORMAL_Y_MAX || earlyLedgeLip || Boolean(snap && !snap.visible);
+  const blocked = verticalWallOnly ? (ny < WALL_NORMAL_Y_MAX) : (ny < WALL_NORMAL_Y_MAX || earlyLedgeLip || Boolean(snap && !snap.visible));
   if (blocked && snap) {
     if (ny < WALL_NORMAL_Y_MAX) snap.aimRayClipsWall = true;
     if (Number.isInteger(res.block) && res.block >= 0) {

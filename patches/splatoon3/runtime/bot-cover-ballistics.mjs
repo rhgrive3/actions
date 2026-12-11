@@ -435,6 +435,9 @@ function resolveCatalogLobSpeed(lp, actor) {
   return b + (c - b) * t;
 }
 
+const _lobWpDist = new Float64Array(20);
+const _lobWpY = new Float64Array(20);
+
 function testCatalogLob(G, ax, muzzleY, az, ux, uz, hd, targetY, lp, pitch, speedOverride) {
   const DT = 1 / 60;
   const shotPitch = pitch + lp.spawnRotXRad;
@@ -446,65 +449,14 @@ function testCatalogLob(G, ax, muzzleY, az, ux, uz, hd, targetY, lp, pitch, spee
   const liftScale = lp.scaleLiftByXZ ? Math.abs(cp) : 1;
   let vy = sp * spd0 + spd0 * lp.addSpeedYRate * liftScale;
 
-  // Pure-math reach pre-check (0 raycasts): reject pitches that cannot reach (hd, targetY) before casting.
-  {
-    let pVh = vh;
-    let pVy = vy;
-    let pDist = lp.forwardZ;
-    let pY = muzzleY;
-    let pPhase = 0;
-    let reaches = false;
-    const yFloor = Math.min(muzzleY, targetY) - 2.2;
-    for (let step = 1; step <= 72; step++) {
-      if (step > lp.straightFrames) {
-        if (pPhase === 0) {
-          if (lp.straightEndCap !== null) {
-            const spd = Math.hypot(pVh, pVy);
-            if (spd > lp.straightEndCap && spd > 1e-6) {
-              const s = lp.straightEndCap / spd;
-              pVh *= s;
-              pVy *= s;
-            }
-          }
-          pPhase = 1;
-        }
-        const free = pPhase === 2;
-        const drag = free ? lp.freeDrag : lp.brakeDrag;
-        const gravTick = free ? lp.freeGravPerTick : lp.brakeGravPerTick;
-        pVh *= (1 - drag);
-        pVy = pVy * (1 - drag) - gravTick;
-        if (!free && (
-          (lp.brakeToFreeFrame !== null && (step - lp.straightFrames) >= lp.brakeToFreeFrame) ||
-          (Math.abs(pVh) <= lp.brakeToFreeVelXZ && pVy <= lp.brakeToFreeVelY)
-        )) {
-          pPhase = 2;
-        }
-      }
-      const prevDist = pDist;
-      const prevY = pY;
-      pDist += pVh * DT;
-      pY += pVy * DT;
-      if (pDist >= hd) {
-        const span = pDist - prevDist;
-        const frac = span > 1e-6 ? clamp((hd - prevDist) / span, 0, 1) : 1;
-        const endY = prevY + (pY - prevY) * frac;
-        reaches = endY >= targetY - 1.25 && endY <= targetY + 1.85;
-        break;
-      }
-      if (pY < yFloor) break;
-    }
-    if (!reaches) return false;
-  }
-
+  // Single-pass pure-math integration + 4-step waypoint capture (0 raycasts until reachability confirmed).
   let dist = lp.forwardZ;
   let y = muzzleY;
   let phase = 0;
-
-  let segX = ax + ux * dist;
-  let segY = y;
-  let segZ = az + uz * dist;
-  let segSteps = 0;
-
+  let reaches = false;
+  let endY = y;
+  let nWp = 0;
+  const yFloor = Math.min(muzzleY, targetY) - 2.2;
   for (let step = 1; step <= 72; step++) {
     if (step > lp.straightFrames) {
       if (phase === 0) {
@@ -530,36 +482,42 @@ function testCatalogLob(G, ax, muzzleY, az, ux, uz, hd, targetY, lp, pitch, spee
         phase = 2;
       }
     }
-
     const prevDist = dist;
     const prevY = y;
     dist += vh * DT;
     y += vy * DT;
-    segSteps++;
-
     if (dist >= hd) {
       const span = dist - prevDist;
       const frac = span > 1e-6 ? clamp((hd - prevDist) / span, 0, 1) : 1;
-      const endY = prevY + (y - prevY) * frac;
-      if (endY < targetY - 1.25 || endY > targetY + 1.85) return false;
-      _p0.x = segX; _p0.y = segY; _p0.z = segZ;
-      _p1.x = ax + ux * hd; _p1.y = endY; _p1.z = az + uz * hd;
-      return isSegmentClear(G, _p0, _p1);
+      endY = prevY + (y - prevY) * frac;
+      reaches = endY >= targetY - 1.25 && endY <= targetY + 1.85;
+      break;
     }
-
-    if (y < Math.min(muzzleY, targetY) - 2.2) return false;
-
-    if (segSteps >= 4) {
-      const nx = ax + ux * dist;
-      const nz = az + uz * dist;
-      _p0.x = segX; _p0.y = segY; _p0.z = segZ;
-      _p1.x = nx; _p1.y = y; _p1.z = nz;
-      if (!isSegmentClear(G, _p0, _p1)) return false;
-      segX = nx; segY = y; segZ = nz;
-      segSteps = 0;
+    if (y < yFloor) break;
+    if ((step & 3) === 0) {
+      _lobWpDist[nWp] = dist;
+      _lobWpY[nWp] = y;
+      nWp++;
     }
   }
-  return false;
+  if (!reaches) return false;
+
+  let segX = ax + ux * lp.forwardZ;
+  let segY = muzzleY;
+  let segZ = az + uz * lp.forwardZ;
+  for (let i = 0; i < nWp; i++) {
+    const wpD = _lobWpDist[i];
+    const wpY = _lobWpY[i];
+    const nx = ax + ux * wpD;
+    const nz = az + uz * wpD;
+    _p0.x = segX; _p0.y = segY; _p0.z = segZ;
+    _p1.x = nx; _p1.y = wpY; _p1.z = nz;
+    if (!isSegmentClear(G, _p0, _p1)) return false;
+    segX = nx; segY = wpY; segZ = nz;
+  }
+  _p0.x = segX; _p0.y = segY; _p0.z = segZ;
+  _p1.x = ax + ux * hd; _p1.y = endY; _p1.z = az + uz * hd;
+  return isSegmentClear(G, _p0, _p1);
 }
 
 function findCatalogLobPitch(G, ax, muzzleY, az, ux, uz, hd, targetY, lp, proposedPitch, speed) {
@@ -610,7 +568,12 @@ export function evaluateLobClearance(G, actor, targetPos, profile, snap, nowTick
   }
 
   const catalogSpeed = profile.lobPhysics ? resolveCatalogLobSpeed(profile.lobPhysics, actor) : 0;
-  const speedKey = Math.round(catalogSpeed);
+  const isFullCharge = Boolean(
+    profile.lobPhysics &&
+    profile.lobPhysics.chargeFullF > 0 &&
+    ((actor?.weaponRunner?.charge ?? 0) * profile.lobPhysics.chargeFullF) >= profile.lobPhysics.chargeFullF - 0.001
+  );
+  const speedKey = isFullCharge ? (10000 + Math.round(catalogSpeed)) : Math.round(catalogSpeed * 0.25);
 
   // 15Hz stagger cache (every 4 ticks staggered by actor.slot & 3), invalidated on speed stage change
   const tickValid = Number.isFinite(nowTick);
@@ -787,11 +750,33 @@ export function canCatalogLobAtPitch(G, actor, targetPos, profile, pitch, yawOve
   const lp = profile?.lobPhysics;
   if (!lp || !G?.physics || !actor?.pos || !targetPos || !Number.isFinite(pitch)) return false;
   const ax = actor.pos.x;
+  const ay = actor.pos.y;
   const az = actor.pos.z;
-  const dx = targetPos.x - ax;
-  const dz = targetPos.z - az;
+  const tx = targetPos.x;
+  const ty = targetPos.y;
+  const tz = targetPos.z;
+  const dx = tx - ax;
+  const dz = tz - az;
   const hd = Math.hypot(dx, dz);
   if (hd < 1.0 || hd > profile.effectiveRange * 1.12) return false;
+  const speed = resolveCatalogLobSpeed(lp, actor);
+  const gTime = Number.isFinite(G.time) ? G.time : NaN;
+  const yKey = Number.isFinite(yawOverride) ? yawOverride : NaN;
+  const capFull = Boolean(lp.chargeFullF > 0 && ((actor?.weaponRunner?.charge ?? 0) * lp.chargeFullF) >= lp.chargeFullF - 0.001);
+  const spdKey = capFull ? (10000 + Math.round(speed)) : Math.round(speed * 0.25);
+  if (Number.isFinite(gTime)) {
+    const c = actor._catLobAtPitchCache;
+    if (
+      c && c.g === G && c.lp === lp && c.spdKey === spdKey &&
+      gTime >= c.t && (gTime - c.t) < 0.066 &&
+      Math.abs(ax - c.ax) < 0.25 && Math.abs(ay - c.ay) < 0.25 && Math.abs(az - c.az) < 0.25 &&
+      Math.abs(tx - c.tx) < 0.30 && Math.abs(ty - c.ty) < 0.30 && Math.abs(tz - c.tz) < 0.30 &&
+      Math.abs(pitch - c.pitch) < 0.03 &&
+      ((Number.isNaN(yKey) && Number.isNaN(c.yKey)) || Math.abs(yKey - c.yKey) < 0.03)
+    ) {
+      return c.res;
+    }
+  }
   let ux;
   let uz;
   if (Number.isFinite(yawOverride)) {
@@ -802,8 +787,18 @@ export function canCatalogLobAtPitch(G, actor, targetPos, profile, pitch, yawOve
     ux = dx * invHd;
     uz = dz * invHd;
   }
-  const speed = resolveCatalogLobSpeed(lp, actor);
-  return testCatalogLob(G, ax, actor.pos.y + profile.muzzleY, az, ux, uz, hd, targetPos.y + 0.85, lp, pitch, speed);
+  const res = testCatalogLob(G, ax, ay + profile.muzzleY, az, ux, uz, hd, ty + 0.85, lp, pitch, speed);
+  if (Number.isFinite(gTime)) {
+    const c = actor._catLobAtPitchCache;
+    if (c) {
+      c.g = G; c.lp = lp; c.t = gTime; c.spdKey = spdKey;
+      c.ax = ax; c.ay = ay; c.az = az; c.tx = tx; c.ty = ty; c.tz = tz;
+      c.pitch = pitch; c.yKey = yKey; c.res = res;
+    } else {
+      actor._catLobAtPitchCache = { g: G, lp, t: gTime, spdKey, ax, ay, az, tx, ty, tz, pitch, yKey, res };
+    }
+  }
+  return res;
 }
 
 export function cancelCoverBombSubReady(actor) {
@@ -841,6 +836,10 @@ export function cancelCoverBombHold(brain, actor, it, forceCancelRelease = false
   if (it) it.sub = false;
   return true;
 }
+
+const _bombWpX = new Float64Array(48);
+const _bombWpY = new Float64Array(48);
+const _bombWpZ = new Float64Array(48);
 
 function validateCoverBombArc(G, actor, yaw, pitch, targetX, targetY, targetZ) {
   if (!G?.physics || !actor?.pos || !Number.isFinite(yaw) || !Number.isFinite(pitch)) return false;
@@ -902,39 +901,11 @@ function validateCoverBombArc(G, actor, yaw, pitch, targetX, targetY, targetZ) {
 
   if (airResist > 0) {
     const keep = 1 - airResist;
-    // Pure-math landing pre-check (0 raycasts): reject pitches that miss target by > 3.2m.
-    {
-      let pvx = vx, pvy = vy, pvz = vz;
-      let ppx = ox, ppy = oy, ppz = oz;
-      let landsNear = false;
-      for (let f = 1; f <= 180; f++) {
-        pvx *= keep;
-        pvz *= keep;
-        pvy -= g * COVER_BOMB_STEP_DT;
-        if (dragY) pvy *= keep;
-        const nx = ppx + pvx * COVER_BOMB_STEP_DT;
-        const ny = ppy + pvy * COVER_BOMB_STEP_DT;
-        const nz = ppz + pvz * COVER_BOMB_STEP_DT;
-        if (pvy < 0 && ppy < landingCenterY) break;
-        if (pvy < 0 && ppy >= landingCenterY && ny <= landingCenterY) {
-          const denom = ppy - ny;
-          const frac = denom > 1e-6 ? clamp((ppy - landingCenterY) / denom, 0, 1) : 1;
-          const lx = ppx + (nx - ppx) * frac;
-          const lz = ppz + (nz - ppz) * frac;
-          const tLand = (f - 1 + frac) * COVER_BOMB_STEP_DT;
-          landsNear = tLand > 0.1 && tLand < 3.0 && Math.hypot(lx - targetX, lz - targetZ) <= 3.2;
-          break;
-        }
-        ppx = nx; ppy = ny; ppz = nz;
-      }
-      if (!landsNear) return false;
-    }
-    let px = ox;
-    let py = oy;
-    let pz = oz;
-    let segX = ox;
-    let segY = oy - bombRadius;
-    let segZ = oz;
+    // Single-pass S3 drag integration + 4-frame waypoint capture (0 raycasts until landing verified).
+    let px = ox, py = oy, pz = oz;
+    let landsNear = false;
+    let landX = 0, landZ = 0;
+    let nWp = 0;
     for (let f = 1; f <= 180; f++) {
       vx *= keep;
       vz *= keep;
@@ -943,28 +914,40 @@ function validateCoverBombArc(G, actor, yaw, pitch, targetX, targetY, targetZ) {
       const nx = px + vx * COVER_BOMB_STEP_DT;
       const ny = py + vy * COVER_BOMB_STEP_DT;
       const nz = pz + vz * COVER_BOMB_STEP_DT;
-      if (vy < 0 && py < landingCenterY) return false;
+      if (vy < 0 && py < landingCenterY) break;
       if (vy < 0 && py >= landingCenterY && ny <= landingCenterY) {
         const denom = py - ny;
         const frac = denom > 1e-6 ? clamp((py - landingCenterY) / denom, 0, 1) : 1;
-        const lx = px + (nx - px) * frac;
-        const lz = pz + (nz - pz) * frac;
+        landX = px + (nx - px) * frac;
+        landZ = pz + (nz - pz) * frac;
         const tLand = (f - 1 + frac) * COVER_BOMB_STEP_DT;
-        if (!(tLand > 0.1 && tLand < 3.0)) return false;
-        if (Math.hypot(lx - targetX, lz - targetZ) > 3.2) return false;
-        _p0.x = segX; _p0.y = segY; _p0.z = segZ;
-        _p1.x = lx; _p1.y = landingCenterY - bombRadius; _p1.z = lz;
-        return isBombSegmentClear(G, _p0, _p1);
+        landsNear = tLand > 0.1 && tLand < 3.0 && Math.hypot(landX - targetX, landZ - targetZ) <= 3.2;
+        break;
       }
       if ((f & 3) === 0) {
-        _p0.x = segX; _p0.y = segY; _p0.z = segZ;
-        _p1.x = nx; _p1.y = ny - bombRadius; _p1.z = nz;
-        if (!isBombSegmentClear(G, _p0, _p1)) return false;
-        segX = nx; segY = ny - bombRadius; segZ = nz;
+        _bombWpX[nWp] = nx;
+        _bombWpY[nWp] = ny - bombRadius;
+        _bombWpZ[nWp] = nz;
+        nWp++;
       }
       px = nx; py = ny; pz = nz;
     }
-    return false;
+    if (!landsNear) return false;
+    let segX = ox;
+    let segY = oy - bombRadius;
+    let segZ = oz;
+    for (let i = 0; i < nWp; i++) {
+      const wx = _bombWpX[i];
+      const wy = _bombWpY[i];
+      const wz = _bombWpZ[i];
+      _p0.x = segX; _p0.y = segY; _p0.z = segZ;
+      _p1.x = wx; _p1.y = wy; _p1.z = wz;
+      if (!isBombSegmentClear(G, _p0, _p1)) return false;
+      segX = wx; segY = wy; segZ = wz;
+    }
+    _p0.x = segX; _p0.y = segY; _p0.z = segZ;
+    _p1.x = landX; _p1.y = landingCenterY - bombRadius; _p1.z = landZ;
+    return isBombSegmentClear(G, _p0, _p1);
   }
 
   const rad = vy * vy + 2 * g * (oy - landingCenterY);
@@ -1075,6 +1058,8 @@ export function evaluateCoverBombTactic(brain, G, actor, snap, it, dt, preProfil
   if (NON_COVER_BOMB_SUBS.has(subId)) return null;
 
   const cbProfile = preProfile || deriveCombatBallistics(actor.weapon);
+  if (cbProfile?.family === 'splatana') return null;
+  if (cbProfile?.family === 'splatling' && actor.weapon?.id === 's3-spinner-hyper') return null;
   if (cbProfile?.family === 'brush') {
     if (!G?.match?.ranked || brain._brushHoldKid) return null;
   }
@@ -1142,7 +1127,7 @@ export function evaluateCoverBombTactic(brain, G, actor, snap, it, dt, preProfil
 export function applyAntiJitterDamping(brain, dt, move, snap, actor, wallAdjusted = false) {
   if (!brain || !move || !snap?.hasTarget || !(dt > 0)) return false;
   const weaponFam = resolveWeaponFamily(actor?.weapon);
-  if (weaponFam === 'brush' || (weaponFam === 'splatling' && (actor?.weaponRunner?.streaming || actor?.weaponRunner?.charging))) return false;
+  if (weaponFam === 'brush' || weaponFam === 'splatana' || (weaponFam === 'splatling' && (actor?.weaponRunner?.streaming || actor?.weaponRunner?.charging))) return false;
 
   let st = brain._jitterState;
   if (!st) {
