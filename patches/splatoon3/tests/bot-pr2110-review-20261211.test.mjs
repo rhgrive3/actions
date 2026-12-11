@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { applySplatlingCombat } from '../runtime/bot-ai-splatling.mjs';
 import { botNextHitReady } from '../runtime/bot-engagement.mjs';
+import { computeStringerCombatCharge } from '../runtime/bot-ai-stringer.mjs';
 import { compare } from '../../../scripts/benchmarks/bot-duel-compare.mjs';
 
 function makeMove() {
@@ -54,7 +55,24 @@ test('DUEL-20261211-FLUIDV-READY: Wellstring V readiness follows its cluster rel
   assert.equal(botNextHitReady(at(wellstring, 0.35), 'stringer', 10), false, 'not ready below the cluster draw');
   // Second review finding: at 16 m (e.g. vs a charger) the combat code draws past 0.54, so 0.43 is not ready.
   assert.equal(botNextHitReady(at(wellstring, 0.43), 'stringer', 16), false, 'not ready at 0.43 outside the cluster band');
+  // Third review finding (DUEL-20261211-FLUIDV-READY-FAR): at 16 m the combat code keeps drawing to
+  // ~0.70 (computeStringerCombatCharge), so 0.6 is not ready; the lowest release there is 0.6836.
+  assert.equal(botNextHitReady(at(wellstring, 0.6), 'stringer', 16), false, 'not ready at 0.6 at 16 m');
+  assert.equal(botNextHitReady(at(wellstring, 0.69), 'stringer', 16), true, 'ready past the 16 m release');
+  assert.equal(botNextHitReady(at(wellstring, 0.9), 'stringer', 20), false, 'not ready below the full draw at 20 m');
+  assert.equal(botNextHitReady(at(wellstring, 0.95), 'stringer', 20), true, 'ready at the 20 m release');
+  assert.equal(botNextHitReady(at(wellstring, 0.5), 'stringer', 14), false, 'below the explosive floor at 14 m');
+  assert.equal(botNextHitReady(at(wellstring, 0.53), 'stringer', 14), true, 'past the explosive floor at 14 m');
+  // The readiness bar never exceeds the lowest charge the combat code could release at.
+  for (const d of [13.5, 14.5, 15.8, 16, 17, 18, 22]) {
+    let lowest = Infinity;
+    for (let c = -6; c <= 6; c += 0.5) for (let n = -1; n <= 1; n += 0.25) {
+      lowest = Math.min(lowest, computeStringerCombatCharge(wellstring, d, 23, 'explosion', c, 0, n));
+    }
+    assert.equal(botNextHitReady(at(wellstring, lowest), 'stringer', d), true, `ready at the lowest release (${d} m)`);
+  }
   assert.equal(botNextHitReady(at(wellstring, 0.43), 'stringer'), false, 'unknown distance keeps the generic 0.5');
+  assert.equal(botNextHitReady(at(wellstring, 0.6), 'stringer'), true, 'unknown distance: ready at 0.5+');
   assert.equal(botNextHitReady(at(tri, 0.43), 'stringer', 10), false, 'Tri-Stringer keeps the 0.5 rule');
   assert.equal(botNextHitReady(at(tri, 0.5), 'stringer', 10), true, 'Tri-Stringer ready at 0.5');
 });

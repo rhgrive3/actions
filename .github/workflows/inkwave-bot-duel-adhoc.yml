@@ -34,12 +34,20 @@ jobs:
           persist-credentials: false
           sparse-checkout: .github
       - id: r
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           f=.github/bot-duel-request.json
           for k in base_ref weapons seeds; do test -n "$(jq -r ".$k // empty" $f)"; done
+          # Resolve base_ref to one commit here (PR #2110 review): a branch name checked out by each
+          # shard would resolve separately, and a branch that moves mid-run would mix base commits.
+          ref=$(jq -r .base_ref $f)
+          sha=$(gh api "repos/${{ github.repository }}/commits/$ref" --jq .sha)
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "cannot resolve base_ref $ref"; exit 1; }
+          echo "base_ref $ref -> $sha"
           {
-            echo "base=$(jq -r .base_ref $f)"
+            echo "base=$sha"
             echo "weapons=$(jq -r .weapons $f)"
             echo "seeds=$(jq -r .seeds $f)"
             echo "opponent=$(jq -r '.opponent // "s3-shooter-quickmiddle"' $f)"
@@ -79,6 +87,13 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: Check the checked-out commits
+        env:
+          BASE: ${{ needs.request.outputs.base }}
+        run: |
+          set -euo pipefail
+          test "$(git -C base rev-parse HEAD)" = "$BASE"
+          test "$(git -C cand rev-parse HEAD)" = "$GITHUB_SHA"
       - name: 1v1 duels for this shard (base then candidate)
         env:
           SHARD: ${{ matrix.shard }}
@@ -119,27 +134,35 @@ jobs:
         with:
           pattern: adhoc-*
           path: shards
-      - name: Merge and compare
+      - name: Merge, check coverage and compare
         env:
           LABEL: ${{ needs.request.outputs.label }}
           BASE: ${{ needs.request.outputs.base }}
+          SEEDS: ${{ needs.request.outputs.seeds }}
+          WEAPONS: ${{ needs.request.outputs.weapons }}
+          NSS: ${{ needs.request.outputs.nss }}
+          DUEL_RESULT: ${{ needs.duel.result }}
         run: |
-          set -euo pipefail
-          node -e '
-            const fs = require("fs"), path = require("path");
-            for (const v of ["base", "cand"]) {
-              const results = [];
-              for (const d of fs.readdirSync("shards")) {
-                const f = path.join("shards", d, v);
-                if (!fs.existsSync(f)) continue;
-                for (const j of fs.readdirSync(f)) results.push(...JSON.parse(fs.readFileSync(path.join(f, j), "utf8")).results);
-              }
-              fs.writeFileSync(v + ".json", JSON.stringify({ results }));
-              console.log(v, results.length, "matches");
-            }'
-          node cand/scripts/benchmarks/bot-duel-compare.mjs base.json cand.json --md compare.md
+          set -uo pipefail
+          # The verdict table is published only when every shard succeeded and every requested
+          # weapon x seed x side is present for both commits (PR #2110 review): a timed-out shard
+          # drops its seeds from both variants, which pairing alone does not reveal.
+          flag=""; [ "$NSS" = true ] && flag="--no-sub-special"
+          node cand/scripts/benchmarks/bot-duel-adhoc-report.mjs --shards shards --base-sha "$BASE" \
+            --cand-sha "$GITHUB_SHA" --weapons "$WEAPONS" --seeds "$SEEDS" $flag --md compare.md
+          rc=$?
+          [ -f compare.md ] || echo "# report script failed (exit $rc), no verdict" > compare.md
+          if [ "$DUEL_RESULT" != success ]; then
+            # Never show a verdict table next to a failed shard; keep only the missing-match list.
+            { echo "# INCOMPLETE: duel shards ended with '$DUEL_RESULT', no verdict"; echo
+              [ "$rc" = 2 ] && cat compare.md; } > compare.tmp
+            mv compare.tmp compare.md
+            rc=1
+          fi
           { echo "## ad-hoc A/B ${LABEL} (base ${BASE} vs ${GITHUB_SHA})"; echo; cat compare.md; } >> "$GITHUB_STEP_SUMMARY"
+          exit $rc
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: adhoc-report
           path: |
