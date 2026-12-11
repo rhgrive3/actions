@@ -118,16 +118,19 @@ const EDITS = {
       '          } else if (vHair.y < -4.5) {\n' +
       '            float quiff = smoothstep(-5.65, -5.15, vHair.y);\n' +
       '            float t = vStrand.x;\n' +
-      '            float pigment = quiff * smoothstep(0.44, 0.84, t);\n' +
+      '            float swept = 1.0-step(0.035,abs(vHair.y+4.875));\n' +
+      '            float pigment = quiff * smoothstep(mix(0.44,0.68,swept), mix(0.84,0.98,swept), t);\n' +
       '            vec3 frontInk = mix(tc, core, 0.16);\n' +
       '            float browH = (vBindPos.y - 1.214)/0.352;\n' +
       '            float browRoll = (1.0-quiff) * smoothstep(0.073,0.154,vBindPos.z) * (1.0-smoothstep(0.055,0.132,abs(vBindPos.x))) * smoothstep(0.274,0.355,browH) * (1.0-smoothstep(0.423,0.525,browH));\n' +
-      '            frontInk *= 1.0 + 0.18*browRoll; // Local diffuse only; no emission, roof or rear tint change.\n' +
+      '            frontInk *= 1.0 + 0.18*browRoll + 0.16*swept*(1.0-smoothstep(-0.61,-0.16,vStrand.w))*(1.0-smoothstep(0.42,0.75,t)); // Local diffuse only; no emission, roof or rear tint change.\n' +
       '            vec3 dusk = mix(tc * 0.40, vec3(0.145, 0.108, 0.173), 0.61);\n' +
       '            float under = 1.0-smoothstep(-0.16,0.61,vStrand.w);\n' +
       '            float rolledSide = smoothstep(0.45,0.78,t) * (1.0-smoothstep(0.48,1.06,vStrand.w));\n' +
       '            float sideBlade = smoothstep(0.35,0.60,t) * (1.0-smoothstep(0.38,0.76,vStrand.w)) * step(0.66,vStrand.y);\n' +
       '            iwSpikeLining = quiff * max(0.88*sideBlade, max(under * smoothstep(0.20,0.51,t), 0.93*rolledSide + 0.33*smoothstep(0.54,0.84,t)*(1.0-rolledSide)));\n' +
+      '            float sweptRim = 0.69*smoothstep(0.62,0.97,t)*(1.0-smoothstep(-0.56,-0.11,vStrand.w));\n' +
+      '            iwSpikeLining = mix(iwSpikeLining, sweptRim, swept);\n' +
       '            vec3 lining = mix(vec3(0.247,0.226,0.166), vec3(0.31,0.279,0.210), smoothstep(0.65,0.97,t));\n' +
       '            lining = mix(lining, vec3(0.173,0.158,0.204), 0.61*sideBlade);\n' +
       '            diffuseColor.rgb = mix(mix(frontInk, dusk, pigment), mix(lining*(1.0-0.17*pow(max(0.0,-vStrand.w),2.0)), tc, 0.028), iwSpikeLining);\n' +
@@ -501,6 +504,14 @@ const EDITS = {
     ['gloss: broader, gentler clearcoat',
       'else { material.clearcoat = mix(1.0, 0.55, iwSuck * (1.0 - step(0.5, iwCup))) * mix(0.35, 1.0, iwAO); material.clearcoatRoughness = min((iwCup > 0.5 ? 0.09 : 0.06) + geometryRoughness, 1.0); }',
       'else { material.clearcoat = 0.6 * mix(1.0, 0.55, iwSuck * (1.0 - step(0.5, iwCup))) * mix(0.35, 1.0, iwAO); material.clearcoatRoughness = min((iwCup > 0.5 ? 0.2 : 0.18) + geometryRoughness, 1.0);\n' +
+      '            if (vHair.y > -4.91 && vHair.y < -4.84) {\n' +
+      '              // Clear lacquer only on the swept outer membrane. Real light travels along the surface;\n' +
+      '              // inner tissue and pigment remain independent, so spots do not move with reflections.\n' +
+      '              float shell = (1.0 - smoothstep(0.12, 0.58, iwSpikeLining)) * (1.0 - iwHurtM);\n' +
+      '              material.clearcoat = mix(material.clearcoat, 0.90 * mix(0.74, 1.0, iwAO), shell);\n' +
+      '              material.roughness = mix(material.roughness, min(0.38 + geometryRoughness, 1.0), shell * 0.72);\n' +
+      '              material.clearcoatRoughness = mix(material.clearcoatRoughness, min(0.151 + geometryRoughness, 1.0), shell);\n' +
+      '            }\n' +
       '            if (iwSpikeLining > 0.0) {\n' +
       '              float lining = iwSpikeLining * (1.0-iwHurtM);\n' +
       '              material.clearcoat *= mix(1.0,0.015,lining);\n' +
@@ -695,23 +706,36 @@ const EDITS = {
       "    for (let i = 0; i < TP.count; i++) { positions.push(TP.getX(i), TP.getY(i), TP.getZ(i)); uvs.push(tube.t[i] * S.len, tube.cs[i]); meta.push({cap:false,si,t:tube.t[i],cs:tube.cs[i],sn:tube.sn[i],th:tube.thick[i]}); }\n",
       "    for (let i = 0; i < TP.count; i++) {\n" +
       "      const t=tube.t[i], c=tube.cs[i];\n" +
-      "      let x=TP.getX(i), y=TP.getY(i);\n" +
+      "      let x=TP.getX(i), y=TP.getY(i), z=TP.getZ(i);\n" +
       "      if (spike && si===1) {\n" +
       "        // The rear blade broadens near the shoulder, then thins into a falling edge.\n" +
       "        // Use true depth so two rings with different tilt still agree on that envelope.\n" +
       "        const depth=(HEAD_C.z-TP.getZ(i))/0.352;\n" +
-      "        const roof=0.030*gauss(depth-0.611,0.103)-0.042*sstep(0.705,0.949,depth);\n" +
-      "        const base=-0.025*sstep(0.30,0.46,depth)-0.012*sstep(0.76,0.94,depth);\n" +
+      "        const roof=0.030*gauss(depth-0.611,0.103)-(D.lod==='far'?0.042:0.014)*sstep(0.705,0.949,depth);\n" +
+      "        const base=-(D.lod==='far'?0.025:0.022)*sstep(0.30,0.46,depth)-(D.lod==='far'?0.012:-0.006)*sstep(0.76,0.94,depth);\n" +
       "        y+=lerp(base,roof,sstep(-0.65,0.60,c))*sstep(0.23,0.43,depth);\n" +
+      "        if(D.lod!=='far') {\n" +
+      "          // Slice one tilted V instead of presenting a rounded gray cylinder to the rear camera.\n" +
+      "          const fold=sstep(0.43,0.68,depth)*(1-0.52*sstep(0.86,0.99,depth));\n" +
+      "          const wing=sstep(0.019,0.058,Math.abs(x-HEAD_C.x));\n" +
+      "          y+=fold*(0.023*wing-0.009*(1-wing))*(1-0.45*sstep(0.18,0.92,c));\n" +
+      "          z+=fold*(0.025*wing-0.001*(1-wing));\n" +
+      "        }\n" +
       "      } else if (spike) {\n" +
       "        // Side blades narrow inward and turn down; the space below a straight tube is part of this panel.\n" +
       "        const depth=(HEAD_C.z-TP.getZ(i))/0.352;\n" +
       "        const fall=0.024*sstep(0.32,0.51,depth)+0.024*sstep(0.60,0.70,depth);\n" +
       "        const underspan=0.031*sstep(0.32,0.50,depth)*(1-sstep(0.60,0.74,depth));\n" +
-      "        y-=Math.min(0.0105,0.20*fall+0.26*underspan*(1-sstep(-0.49,0.31,c)));\n" +
-      "        x-=Math.sign(x-HEAD_C.x)*0.003*sstep(0.37,0.67,depth);\n" +
+      "        if (D.lod==='far') {\n" +
+      "          y-=Math.min(0.0105,0.20*fall+0.26*underspan*(1-sstep(-0.49,0.31,c)));\n" +
+      "          x-=Math.sign(x-HEAD_C.x)*0.003*sstep(0.37,0.67,depth);\n" +
+      "        } else {\n" +
+      "          const rise=-Math.sign(x-HEAD_C.x)*tube.sn[i];\n" +
+      "          y+=0.010*rise*sstep(0.35,0.62,depth)*(0.7+0.3*c);\n" +
+      "          y+=0.010*sstep(0.72,0.99,t)*(1-sstep(-0.48,0.49,c)); // Lift only the residual hooked underside.\n" +
+      "        }\n" +
       "      }\n" +
-      "      positions.push(x,y,TP.getZ(i)); uvs.push(t*S.len,c); meta.push({cap:false,si,t,cs:c,sn:tube.sn[i],th:tube.thick[i]});\n" +
+      "      positions.push(x,y,z); uvs.push(t*S.len,c); meta.push({cap:false,si,t,cs:c,sn:tube.sn[i],th:tube.thick[i]});\n" +
       "    }\n"],
     ["spike: preserve the cap normal along the central shoulder",
       "  const holes = [], vec = new V3();\n",
@@ -743,21 +767,68 @@ const EDITS = {
       "  } else if (styleIdx === 2 && D.lod !== 'far') {\n" +
       "    buildTwinJoinedCap(B, style, D, specs, hat, hatCtx);",
       "  } else if (spike || styleIdx === 2 && D.lod !== 'far') {\n" +
-      "    buildTwinJoinedCap(B, style, D, specs, hat, hatCtx, spike);\n" +
+      "    const shaped = spike && lod !== 'far' ? specs.map((old, si) => {\n" +
+      "      const {sd} = old;\n" +
+      "      // Mesh loft only. Shared bind pivots, spring metadata and all distant geometry\n" +
+      "      // come from the unchanged specs below, even when switching LOD in a turn.\n" +
+      "      const sign = si===0 ? -1 : 1;\n" +
+      "      // The separate lower leaves fan up and out under the longer forehead folds.\n" +
+      "      const pts = sd.spikeCenter\n" +
+      "        ? [[0,0.132,-0.067],[0,0.170,-0.103],[0,0.184,-0.145],[0,0.153,-0.207],[0.002,0.166,-0.265],[0.004,0.169,-0.322]]\n" +
+      "        : [[0.090,0.098,-0.062],[0.106,0.138,-0.103],[0.118,0.146,-0.145],[0.135,0.150,-0.192],[0.150,0.154,-0.245]]\n" +
+      "          .map(([x,y,z],i)=>[sign*x,y+(sign>0?0.004*i/4:0),z-(sign>0?0.005*i/4:0)]);\n" +
+      "      return strandSpec({...sd,pts,r1:sd.spikeCenter?0.018:0.016,tipScale:sd.spikeCenter?0.28:0.33},si,capCenter);\n" +
+      "    }) : specs;\n" +
+      "    buildTwinJoinedCap(B, style, D, shaped, hat, hatCtx, spike);\n" +
       "    if (spike && lod !== 'far') {\n" +
-      "      // The scalp stays closed below all three pouches. Each rigid oval has\n" +
-      "      // its own closed rounded underside and is sunk into the scalp at its root.\n" +
-      "      // Reuse the same head bone, vertex material and batched hair draw.\n" +
-      "      const w=0.352, rings=lod==='hero' ? [14,10] : [10,6];\n" +
+      "      // Each raised fold is one upswept leaf, from the round forehead through the\n" +
+      "      // shoulder to the thin back edge. Sections are authored in crown widths.\n" +
+      "      // The closed scalp remains behind them; they overlap it without a new draw.\n" +
+      "      const w=0.352, [radial,count]=lod==='hero' ? [14,9] : [10,5];\n" +
+      "      const main=[\n" +
+      "        [0.475,0,0.429,0,0],[0.441,0,0.478,0.133,0.124],\n" +
+      "        [0.360,0,0.532,0.212,0.208],[0.236,0,0.552,0.238,0.218],\n" +
+      "        [0.091,0,0.553,0.221,0.210],[-0.050,0,0.572,0.188,0.184],\n" +
+      "        [-0.201,0,0.602,0.153,0.133],[-0.325,0,0.628,0.105,0.053],\n" +
+      "        [-0.422,0,0.681,0,0],\n" +
+      "      ];\n" +
+      "      const wing=[\n" +
+      "        [0.373,0.351,0.416,0,0],[0.342,0.320,0.432,0.112,0.093],\n" +
+      "        [0.282,0.320,0.478,0.172,0.140],[0.180,0.306,0.510,0.209,0.147],\n" +
+      "        [0.067,0.295,0.518,0.204,0.125],[-0.055,0.282,0.531,0.181,0.096],\n" +
+      "        [-0.172,0.259,0.553,0.154,0.071],[-0.289,0.232,0.585,0.098,0.035],\n" +
+      "        [-0.404,0.202,0.638,0,0],\n" +
+      "      ];\n" +
+      "      const stations=[0,0.105,0.203,0.322,0.46,0.62,0.754,0.884,1];\n" +
       "      for (const side of [-1,1,0]) {\n" +
-      "        const main=side===0;\n" +
-      "        const g=superEllipsoid((main?0.253:0.219)*w,(main?0.282:0.228)*w,(main?0.310:0.272)*w,0.92,0.94,...rings,q=>{\n" +
-      "          const x=q.x, y=q.y, z=q.z;\n" +
-      "          q.x=x+side*0.311*w; q.y=y+(main?0.519:0.416)*w+side*x*0.24;\n" +
-      "          q.z=(z<0?0.34*z:z)+(main?0.159:0.108)*w-(main?0.42:0.76)*Math.max(0,y)-0.19*Math.min(0,y)-side*0.12*x;\n" +
+      "        const rail=side===0?main:wing, col=rail[0].map((_,i)=>rail.map(q=>q[i]));\n" +
+      "        const seat=(u,i)=>interpTable(stations,col[i],u);\n" +
+      "        const point=(x,y,z)=>new V3(HEAD_C.x+x*w,HEAD_C.y+y*w,HEAD_C.z+z*w);\n" +
+      "        const kick=u=>(side===0?0.064:0.111)*sstep(0.47,0.96,u);\n" +
+      "        const foreWing=u=>side===0?0:sstep(0.025,0.145,u)*(1-sstep(0.38,0.61,u));\n" +
+      "        const center=u=>point(side*(seat(u,1)+0.019*foreWing(u)),seat(u,2)+kick(u)-0.042*foreWing(u),seat(u,0));\n" +
+      "        const vAt=j=>j<0?0:j>=count?1:(j+0.62)/(count+0.24);\n" +
+      "        const rows=Array.from({length:count},(_,j)=>{\n" +
+      "          const u=vAt(j), [z,x,y,rx,ry]=col.map((_,i)=>seat(u,i));\n" +
+      "          const thin=sstep(0.41,0.89,u), bank=side*lerp(0.19,0.40,thin);\n" +
+      "          return Array.from({length:radial},(_,i)=>{\n" +
+      "            const a=i*TAU/radial, c=Math.cos(a), s=Math.sin(a);\n" +
+      "            const belly=Math.max(0,-c), seatBlend=sstep(0.016,0.16,u)*(1-sstep(0.51,0.74,u));\n" +
+      "            const breadth=foreWing(u);\n" +
+      "            const dx=s*(rx+0.026*breadth)*(1-0.065*belly*seatBlend), dy=c*ry*(1-0.28*thin*s*s);\n" +
+      "            const seatDrop=Math.min(0.052,Math.max(0,y+dy-0.305))*Math.pow(belly,1.1)*seatBlend;\n" +
+      "            return point(side*(x+0.019*breadth)+dx,y+dy+bank*dx+kick(u)-seatDrop-0.042*breadth,z-side*0.12*dx*thin);\n" +
+      "          });\n" +
       "        });\n" +
-      "        g.translate(HEAD_C.x,HEAD_C.y,HEAD_C.z);\n" +
-      "        B.add(g,{bone:'head',ex:-0.08,v3:[0.012,-6,1],color:()=>_c.setRGB(0,1,2)});\n" +
+      "        const g=gridGeo(rows,{wrapU:true,poles:{start:center(0),end:center(1)},\n" +
+      "          outward:(p,o)=>{const z=(p.z-HEAD_C.z)/w; let a=0,b=1;\n" +
+      "            for(let i=0;i<8;i++){const u=(a+b)*0.5;if(seat(u,0)>z)a=u;else b=u;}\n" +
+      "            o.copy(center((a+b)*0.5));},\n" +
+      "          uv:(i,j)=>[vAt(j),Math.cos(i*TAU/radial)],poleUv:{start:[0,1],end:[1,0]},\n" +
+      "        });\n" +
+      "        const uv=g.attributes.uv;\n" +
+      "        B.add(g,{bone:'head',ex:-0.08,v3:[0.012,-4.875,1],uv:true,\n" +
+      "          color:(q,i)=>_c.setRGB(sstep(0.26,0.996,uv.getX(i)),side===0?0:1,(Math.sin((i%(radial+1))*TAU/radial)+1)*0.5)});\n" +
       "      }\n" +
       "    }"],
     ["spike: joint rig shares the mesh already generated by the crown",
@@ -834,8 +905,8 @@ const EDITS = {
       '    const tube = tentacleTube(S, { radial, rings, tipSteps: D.tipSteps, t0: start, capStart: false });',
       '    const tube = tentacleTube(S, { radial, rings, tipSteps: D.tipSteps, t0: start, capStart: false, bluntTip: !!style.foldedPigtails, tipCant: specs[si].sd.foldCant, tipLen: spike ? 0.66 : undefined });'],
     ['twin: use the actual hat variant for welded roots and smooth crown',
-      'buildTwinJoinedCap(B, style, D, specs, hat, hatCtx, spike);',
-      'buildTwinJoinedCap(B, vs, D, specs, hat, hatCtx, spike);'],
+      'buildTwinJoinedCap(B, style, D, shaped, hat, hatCtx, spike);',
+      'buildTwinJoinedCap(B, vs, D, shaped, hat, hatCtx, spike);'],
     ['twin: do not cut generic teeth into the small folded style',
       'function buildCap(pole = null, hat = null, D = null, spike = false, swoop = false, gathered = false, knotSides = false, crest = false) {',
       'function buildCap(pole = null, hat = null, D = null, spike = false, swoop = false, gathered = false, knotSides = false, crest = false, foldedPigtails = false) {'],

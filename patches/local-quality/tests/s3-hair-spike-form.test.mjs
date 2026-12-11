@@ -9,7 +9,7 @@ const fixture = sourceLoadedActorFixture({
 
 // Collapse only coincident UV seam/pole copies, then independently check each
 // component is a closed valid mesh whose underside seats into the real cap.
-function verifyPouches(p, pouches, cap, trianglesPer, lod) {
+function verifySweptFolds(p, pouches, cap, trianglesPer, lod) {
   const point=i=>[p.getX(i),p.getY(i),p.getZ(i)];
   const weld=xyz=>xyz.map(v=>Math.round(v*1e6)).join(',');
   const indexed=pouches.map(tri=>tri.map(point));
@@ -48,6 +48,24 @@ function verifyPouches(p, pouches, cap, trianglesPer, lod) {
   });
   for(const tris of components.values()){
     assert.equal(tris.length,trianglesPer,`${lod}: no unbounded tessellation of decorative parts`);
+    const points=tris.flat();
+    const front=points.reduce((a,b)=>b[2]>a[2]?b:a), end=points.reduce((a,b)=>b[2]<a[2]?b:a);
+    const reach=front[2]-end[2];
+    assert.ok(reach>0.242 && reach<0.33,`${lod}: the full forehead-to-crown fold extends backward`);
+    assert.ok(end[1]>front[1]+0.054,`${lod}: the connected front fold ends up-swept, not drooping or level`);
+    const faceOn=z=>{
+      const hits=[];
+      for(const tri of tris)for(let i=0;i<3;i++){
+        const a=tri[i],b=tri[(i+1)%3];
+        if((a[2]-z)*(b[2]-z)>=0)continue;
+        const f=(z-a[2])/(b[2]-a[2]);
+        hits.push([a[0]+f*(b[0]-a[0]),a[1]+f*(b[1]-a[1])]);
+      }
+      assert.ok(hits.length>5,`${lod}: geometry is continuous through every measured section`);
+      return [0,1].map(i=>Math.max(...hits.map(q=>q[i]))-Math.min(...hits.map(q=>q[i])));
+    };
+    const shoulder=faceOn(front[2]-reach*0.43), blade=faceOn(front[2]-reach*0.90);
+    assert.ok(blade[0]<0.8*shoulder[0] && blade[1]<0.55*shoulder[1],`${lod}: rear edge actually tapers in both axes`);
     const xy=[0,1].map(i=>[Math.min(...tris.flatMap(t=>t.map(v=>v[i]))),Math.max(...tris.flatMap(t=>t.map(v=>v[i])))]);
     let anchored=0;
     for(const u of [0.32,0.50,0.68])for(const v of [0.32,0.50,0.68]){
@@ -63,16 +81,22 @@ test('Spike has three connected front ridges and three separately hinged rear we
   const { G, getHairStyle, HEAD_C } = await fixture;
   G.settings.quality = 'high';
   const endBounds = [];
+  const farRig=getHairStyle({hair:1,hat:0,brows:0},'far');
+  const chainDigest=({rest,meta})=>JSON.stringify({
+    rest:Object.entries(rest).map(([k,v])=>[k,v.toArray()]),
+    meta:meta.map(({dir,len,K,G})=>[dir.toArray(),len,K,G]),
+  });
   for (const [lod, budget, pouchPer] of [['hero', 9000, 252], ['game', 6300, 100], ['far', 2650, 0]]) {
     const { geo, rest, meta } = getHairStyle({hair: 1, hat: 0, brows: 0}, lod);
     const { position: p, aHair, color } = geo.attributes;
     assert.equal(meta.length, 3, 'there are no duplicate under-crown spring chains');
+    assert.equal(chainDigest({rest,meta}),chainDigest(farRig),
+      `${lod}: near loft must not retarget shared hair bind pivots or spring metadata`);
     const indices = geo.index.array;
-    // All three rigid supplements use the same hair draw and special material
-    // marker and a fixed (0,1,2) color payload over each entire component.
-    const isPayload = i => aHair.getY(i) === -6 && color.getX(i) === 0 && color.getY(i) === 1 && color.getZ(i) === 2;
+    // All three swept folds use the same batch with a distinct material tag.
+    const isPayload = i => aHair.getY(i) === -4.875;
     const isQuiff = i => aHair.getY(i) === -5;
-    const isScalpTag = i => isQuiff(i) || (aHair.getY(i) === -6 && color.getZ(i) === 2);
+    const isScalpTag = i => isPayload(i) || isQuiff(i) || (aHair.getY(i) === -6 && color.getZ(i) === 2);
     const parts=new Map(), scalpTris=[];
     const parent=Uint32Array.from({length:p.count},(_,i)=>i);
     const root=i=>{while(parent[i]!==i){parent[i]=parent[parent[i]];i=parent[i];}return i;};
@@ -98,7 +122,7 @@ test('Spike has three connected front ridges and three separately hinged rear we
     const isScalp=i=>isScalpTag(i)&&!pouchVerts.has(i);
     assert.equal(pouches.length, 3*pouchPer, `${lod}: three bounded closed supplements, none at far LOD`);
     assert.ok(indices.length/3-pouches.length <= budget, `${lod}: original cap/tentacle triangle budget`);
-    if (pouches.length) verifyPouches(p, pouches, cap, pouchPer, lod);
+    if (pouches.length) verifySweptFolds(p, pouches, cap, pouchPer, lod);
     const referenced = [...new Set(indices)];
     const used = referenced.filter(isQuiff);
     const front = referenced.filter(i => isScalp(i) && !isQuiff(i) && p.getZ(i) > HEAD_C.z + 0.037);
@@ -127,7 +151,16 @@ test('Spike has three connected front ridges and three separately hinged rear we
       tips.push(tip);
     }
     for (const i of [0, 2]) {
-      assert.ok(tips[i].y < tips[1].y - 0.024, 'the side wedges drop away under the middle one');
+      if(lod==='far')assert.ok(tips[i].y<tips[1].y-0.024,'far LOD keeps its original low branch');
+      else {
+        const origin=rest[`hair${i}_0`], side=i===0?-1:1;
+        const edge=used.filter(j=>color.getY(j)>0.5 && color.getX(j)>0.93 && side*(p.getX(j)-HEAD_C.x)>0);
+        assert.ok(edge.length>8,`${lod}: the distinct distal section stays present`);
+        const average=xs=>xs.reduce((a,b)=>a+b,0)/xs.length;
+        assert.ok(average(edge.map(j=>p.getY(j)))>origin.y+0.048
+          && average(edge.map(j=>side*(p.getX(j)-HEAD_C.x)))>Math.abs(origin.x-HEAD_C.x)+0.047,
+          'actual mesh leaves fan up and out without changing the shared bind pivots');
+      }
       assert.ok(tips[i].z > tips[1].z + 0.041, 'the outer wings do not reach as far back as the middle leaf');
     }
 
