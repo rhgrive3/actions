@@ -51,6 +51,27 @@ const PALE = S3_HAIR.pale.toFixed(2);
 
 const EDITS = {
   'src/game/character-mats.js': [
+    ['shared: cream and cap rim masks',
+      ' + EMBLEM + HAT_GLSL + GUMMY_PARS,\n',
+      ' + EMBLEM + HAT_GLSL + GUMMY_PARS + /* glsl */`\n' +
+      `        vec3 iwHairCream(vec3 tint) { return mix(tint, ${CREAM}, ${PALE}); }\n` +
+      '        float iwHairFrontRim(vec3 p, float aboveLip) {\n' +
+      '          vec2 q = p.xz - vec2(0.0, 0.012);\n' +
+      '          float front = smoothstep(-0.15, 0.5, q.y / max(length(q), 1e-4));\n' +
+      '          return 0.54 * (1.0 - smoothstep(0.02, 0.16, aboveLip)) * front;\n' +
+      '        }\n' +
+      '        float iwHairInner(float cs) { return 1.0 - smoothstep(-0.32, 0.12, cs); }\n' +
+      '        `,\n'],
+    ['twin: cream on the joined cap and tails without a sharp join',
+      '            diffuseColor.rgb = mix(tc, core, 0.4);\n            iwGumOn = 1.0; iwGumThin = 0.12; iwGumTrans = tsat;\n',
+      '            diffuseColor.rgb = mix(tc, core, 0.4);\n' +
+      '            // aHair.y interpolates from the cap marker (-4) to the tube marker (-3).\n' +
+      '            // The joined cap stores height above the lip in color.g; the tube stores its section cosine in uv.y.\n' +
+      '            // Enable each mask only where it has meaning, then fade in the tube colour beyond the join.\n' +
+      '            float capRim = iwHairFrontRim(vBindPos, vGearCol.g) * (1.0 - smoothstep(-3.9, -3.6, vHair.y));\n' +
+      '            float tailInner = iwHairInner(vStrand.w) * smoothstep(-3.35, -3.05, vHair.y) * smoothstep(0.2, 0.42, vStrand.x);\n' +
+      '            diffuseColor.rgb = mix(diffuseColor.rgb, iwHairCream(tc), max(capRim, tailInner));\n' +
+      '            iwGumOn = 1.0; iwGumThin = 0.12; iwGumTrans = tsat;\n'],
     ['cap: brighter ink over the dark lip',
       '            diffuseColor.rgb = mix(mix(core, tc, 0.5), tc, 0.45 + 0.55 * edge);\n',
       '            diffuseColor.rgb = mix(mix(core, tc, 0.7), tc, 0.6 + 0.4 * edge);\n'],
@@ -58,12 +79,8 @@ const EDITS = {
       '            diffuseColor.rgb *= mix(0.8, 1.0, vHair.z);\n            // Connected-panel undersides use their own continuous UVs. The\n',
       '            diffuseColor.rgb *= mix(0.8, 1.0, vHair.z);\n' +
       '            // S3 read: a clean pale rim where the cap rolls over the hairline (ink-tinted cream, not white)\n' +
-      `            vec3 iwPale = mix(tc, ${CREAM}, ${PALE});\n` +
-      '            // only toward the face: around the sides and nape the cap meets the scalp flush, and a pale line there reads\n' +
-      '            // as a seam rather than a fringe turning under\n' +
-      '            vec2 iwHq = vBindPos.xz - vec2(0.0, 0.012);\n' +
-      '            float iwFront = smoothstep(-0.15, 0.5, iwHq.y / max(length(iwHq), 1e-4));\n' +
-      '            float iwRim = (1.0 - smoothstep(0.02, 0.2, vGearCol.g)) * iwFront;\n' +
+      '            vec3 iwPale = iwHairCream(tc);\n' +
+      '            float iwRim = iwHairFrontRim(vBindPos, vGearCol.g);\n' +
       '            diffuseColor.rgb = mix(diffuseColor.rgb, iwPale * mix(0.86, 1.0, vHair.z), iwRim);\n' +
       '            // Connected-panel undersides use their own continuous UVs. The\n'],
     ['cap: pale panel undersides',
@@ -74,8 +91,9 @@ const EDITS = {
       '            diffuseColor.rgb = mix(diffuseColor.rgb, mix(base, light, 0.2), 0.22 * smoothstep(-0.3, -0.85, cs) * step(iwCup, 0.5));\n' +
       '            // S3 read: ink outside, pale ink-tinted cream on the inner (scalp-facing) face; the change sits at the\n' +
       '            // ribbon edges, so every lock is outlined by a light band. Brows (dark tint) keep their colour.\n' +
-      '            float iwInnerS = (1.0 - smoothstep(-0.32, 0.12, cs)) * step(-0.5, vTint);\n' +
-      `            vec3 iwPaleS = mix(base, ${CREAM}, ${PALE});\n` +
+      '            // The eyebrow stroke has the dedicated authored tint -0.25 and no section UV.\n' +
+      '            float iwInnerS = iwHairInner(cs) * step(0.001, abs(vTint + 0.25)) * step(iwCup, 0.5);\n' +
+      '            vec3 iwPaleS = iwHairCream(base);\n' +
       '            diffuseColor.rgb = mix(diffuseColor.rgb, iwPaleS * mix(0.86, 1.0, smoothstep(0.0, 0.3, t)), iwInnerS);\n'],
     ['cap: shaded bundle creases',
       '            iwAO *= (1.0 - 0.1 * groove) * vHair.z;\n',
@@ -88,6 +106,18 @@ const EDITS = {
       'else { material.clearcoat = 0.6 * mix(1.0, 0.55, iwSuck * (1.0 - step(0.5, iwCup))) * mix(0.35, 1.0, iwAO); material.clearcoatRoughness = min((iwCup > 0.5 ? 0.2 : 0.18) + geometryRoughness, 1.0); }'],
   ],
   'src/game/character-geo.js': [
+    ['tide: carry the front lip mask in cap color.g',
+      '  const vertex = (p, az, el, si = -1, u = 0, inner = false, across = 0, raised = false) => {\n',
+      '  const vertex = (p, az, el, si = -1, u = 0, inner = false, across = 0, raised = false, lip = 1) => {\n'],
+    ['tide: keep the mask on the rolled front edge only',
+      '    vMeta.push({si,u,inner,across,fringe:f}); return vMeta.length-1;\n',
+      '    vMeta.push({si,u,inner,across,fringe:f,lip}); return vMeta.length-1;\n'],
+    ['tide: mark the visible front roll, not the nape or the hanging panels',
+      "      row.push(vertex(headSurf(az,el,off,new V3()),az,el,-1,0,false,0,kind!=='in')); els.push(el);\n",
+      "      row.push(vertex(headSurf(az,el,off,new V3()),az,el,-1,0,false,0,kind!=='in',1-sstep(-0.15,0.25,Math.cos(az)))); els.push(el);\n"],
+    ['tide: supply cap lip mask to the existing hair shader',
+      '  B.add(g,{ex:-0.08,uv:true,color:_c.setRGB(0,1,2),v3:(p,i)=>[0.012,vMeta[i].inner?-1:0,1],weights:(p,i)=>weights(vMeta[i])});\n',
+      '  B.add(g,{ex:-0.08,uv:true,color:(p,i)=>_c.setRGB(0,vMeta[i].lip,2),v3:(p,i)=>[0.012,vMeta[i].inner?-1:0,1],weights:(p,i)=>weights(vMeta[i])});\n'],
     ['cap: pointed fringe edge',
       '  const line = swoop ? (az) => hairline(az) - 0.22 * Math.exp(-(((az + 0.48) / 0.7) ** 2)) - 0.97 * Math.exp(-(((az + 1.27) / 0.5) ** 2)) : hairline;\n',
       '  const iwLine0 = swoop ? (az) => hairline(az) - 0.22 * Math.exp(-(((az + 0.48) / 0.7) ** 2)) - 0.97 * Math.exp(-(((az + 1.27) / 0.5) ** 2)) : hairline;\n' +
@@ -96,6 +126,12 @@ const EDITS = {
       '  // round the sides and back the bundles end in rounded tips with notches cut up between them, on the same creases\n' +
       '  const iwPoleQ = new THREE.Quaternion().setFromUnitVectors(new V3(...(pole || [0, 1, 0])).normalize(), new V3(0, 1, 0));\n' +
       '  const line = D && D.lod === \'far\' ? iwLine0 : (az) => iwLine0(az) - S3_TEETH.depth * sstep(S3_TEETH.reach, S3_TEETH.reach - 0.35, Math.abs(az)) * iwTooth((az + S3_TEETH.phase) / S3_TEETH.period) + S3_NAPE.depth * sstep(S3_NAPE.from, S3_NAPE.full, Math.abs(az)) * iwNotch(iwPoleQ, az, iwLine0(az));\n'],
+    ['swoop: keep the side fringe clear of the eyelid',
+      '    return headSurf(az,el,off+nape,new V3());\n',
+      // Apply after the groove and lip profile. Clear the raised eyelid in the
+      // swept panel rather than lifting the entire scalp or removing any faces.
+      '    const iwSwoopClearance = swoop && D?.lod !== "far" ? 0.0032 * sstep(-1.55,-1.11,az) * (1-sstep(-0.64,-0.38,az)) * (1-sstep(0.48,0.83,el)) : 0;\n' +
+      '    return headSurf(az,el,off+nape+iwSwoopClearance,new V3());\n'],
     ['bob: pointed fringe edge',
       '  const line = bob ? (az) => { const a = Math.abs(az); return lerp(0.52 + 0.045 * Math.exp(-(((az + 0.18) / 0.13) ** 2)),',
       '  const line = bob ? (az) => { const a = Math.abs(az); return (D && D.lod === \'far\' ? 0 : -S3_TEETH.depth * sstep(0.62, 0.3, a) * iwTooth((az + S3_TEETH.phase) / S3_TEETH.period)) + lerp(0.52 + 0.045 * Math.exp(-(((az + 0.18) / 0.13) ** 2)),'],
@@ -115,10 +151,19 @@ const EDITS = {
       '    return gd * Math.pow(1 - Math.abs(Math.sin(a * 4 + 0.2 * Math.sin(e * 5))), 4) * sstep(1.45, 0.9, e) * sstep(line(az) + 0.03, line(az) + 0.14, el);\n',
       // rounded tubes: the bundle crowns rise above the plain cap and the creases sink toward (never into) the skin
       `    return Math.min(gd * (1 - Math.sqrt(Math.abs(Math.sin(a * 4 + 0.2 * Math.sin(e * 5)))) - ${S3_BUNDLES.rise}) * sstep(1.45, 0.9, e) * sstep(line(az) - 0.02, line(az) + 0.1, el), capOffset(az, el) - ${S3_BUNDLES.skin});\n`, 2],
-    ['tide: separate hanging tentacles',
-      '        const width=lerp(1,0.62,part)*cap;\n',
-      '        // S3 read: below the root each hanging panel narrows inside its sector, so the curtain parts into tentacles\n' +
-      `        const width=lerp(1,${S3_STRANDS.panel},sstep(0.02,0.4,u))*lerp(1,0.62,part)*cap;\n`],
+    ['tide: keep the crown joined up to the first lined ring',
+      "  const innerStart = D.lod === 'far' ? 2 : 4;\n",
+      "  const innerStart = D.lod === 'far' ? 2 : 4;\n" +
+      "  const splitStart = 0.88 * innerStart / bodySteps; // root stays closed until both sides of each panel are rendered\n"],
+    ['tide: taper each ring once',
+      '      const out=[], ins=[]; let tip = -1;\n      for(let k=0;k<=count;k++) {\n',
+      '      const out=[], ins=[]; let tip = -1;\n' +
+      '      // The distant mesh has too few rings to resolve an earlier split without a visible open seam.\n' +
+      '      const split = D.lod === \'far\' ? 0 : sstep(splitStart, 0.50, u);\n' +
+      `      const width=lerp(1,${S3_STRANDS.panel},split)*lerp(1,0.62,sstep(0.60,0.94,u))*cap;\n` +
+      '      for(let k=0;k<=count;k++) {\n'],
+    ['tide: no per-vertex taper calculation',
+      '        const part=sstep(0.60,0.94,u);\n        const width=lerp(1,0.62,part)*cap;\n', ''],
   ],
 };
 

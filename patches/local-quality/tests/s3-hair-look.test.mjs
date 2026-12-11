@@ -7,6 +7,7 @@ import { adaptReliability } from '../../reliability/adapter.mjs';
 import { adaptQualitySource, qualityIdentity } from '../adapter.mjs';
 import { adaptS3HairLook } from '../s3-hair-look-adapter.mjs';
 import { readSource } from '../../reliability/tests/hud-fixture.mjs';
+import { sourceLoadedActorFixture } from '../../splatoon3/tests/source-loaded-actor-fixture.mjs';
 import { BUILD_ONLY_PATCH_MODULES } from '../../../scripts/lib/inkwave-build-only-modules.mjs';
 
 const MATS = 'src/game/character-mats.js';
@@ -28,19 +29,72 @@ test('S3 hair look: composed materials parse and the adapter is a build-only qua
 test('S3 hair look: cap rim, panel undersides and strand inner faces blend toward an ink-tinted cream', () => {
   const hair = hairBody(compose(MATS));
   // the pale side is the team ink mixed toward cream, never a fixed white
-  assert.match(hair, /vec3 iwPale = mix\(tc, vec3\(1\.000, 0\.965, 0\.920\), 0\.80\);/);
-  assert.match(hair, /vec3 iwPaleS = mix\(base, vec3\(1\.000, 0\.965, 0\.920\), 0\.80\);/);
+  assert.match(hair, /vec3 iwHairCream\(vec3 tint\) \{ return mix\(tint, vec3\(1\.000, 0\.965, 0\.920\), 0\.80\); \}/);
+  assert.match(hair, /vec3 iwPale = iwHairCream\(tc\);/);
+  assert.match(hair, /vec3 iwPaleS = iwHairCream\(base\);/);
   assert.doesNotMatch(hair, /diffuseColor\.rgb = vec3\(1\.0\)/);
   // a rim only along the hairline rows of the cap, and only on the side toward the face (no seam around the nape)
-  assert.match(hair, /float iwFront = smoothstep\(-0\.15, 0\.5, iwHq\.y \/ max\(length\(iwHq\), 1e-4\)\);/);
-  assert.match(hair, /float iwRim = \(1\.0 - smoothstep\(0\.02, 0\.2, vGearCol\.g\)\) \* iwFront;/);
+  assert.match(hair, /float front = smoothstep\(-0\.15, 0\.5, q\.y \/ max\(length\(q\), 1e-4\)\);/);
+  assert.match(hair, /return 0\.54 \* \(1\.0 - smoothstep\(0\.02, 0\.16, aboveLip\)\) \* front;/);
+  assert.match(hair, /float iwRim = iwHairFrontRim\(vBindPos, vGearCol\.g\);/);
   // panel undersides take the same pale side
   assert.match(hair, /if \(panelInner > 0\.0\) \{\n\s*diffuseColor\.rgb = mix\(diffuseColor\.rgb, iwPale \* mix\(0\.86, 1\.0, vHair\.z\), panelInner\);/);
-  // strands: only the scalp-facing side, and never the brows (vTint < -0.5)
-  assert.match(hair, /float iwInnerS = \(1\.0 - smoothstep\(-0\.32, 0\.12, cs\)\) \* step\(-0\.5, vTint\);/);
+  // strands: only the scalp-facing side, never the dedicated brow tint or the cup faces
+  assert.match(hair, /float iwInnerS = iwHairInner\(cs\) \* step\(0\.001, abs\(vTint \+ 0\.25\)\) \* step\(iwCup, 0\.5\);/);
   // the bright ink over the lip replaces the dark blend exactly once
   assert.equal(hair.split('mix(mix(core, tc, 0.7), tc, 0.6 + 0.4 * edge)').length, 2);
   assert.ok(!hair.includes('mix(mix(core, tc, 0.5), tc, 0.45 + 0.55 * edge)'));
+});
+
+test('S3 hair look: joined Twin cap and tails use their own cream masks', () => {
+  const hair = hairBody(compose(MATS));
+  const start = hair.indexOf('else if (vHair.y < -2.5)');
+  const end = hair.indexOf('else if (vGearCol.b >= 1.5)', start);
+  assert.ok(start >= 0 && end > start);
+  const twin = hair.slice(start, end);
+  assert.match(twin, /float capRim = iwHairFrontRim\(vBindPos, vGearCol.g\) \* \(1.0 - smoothstep\(-3.9, -3.6, vHair.y\)\);/);
+  assert.match(twin, /float tailInner = iwHairInner\(vStrand.w\) \* smoothstep\(-3.35, -3.05, vHair.y\) \* smoothstep\(0.2, 0.42, vStrand.x\);/);
+  assert.match(twin, /mix\(diffuseColor.rgb, iwHairCream\(tc\), max\(capRim, tailInner\)\)/);
+});
+
+test('S3 hair look: actual composed meshes supply distinct brows, Tide front lips, and Twin sections', async () => {
+  const { getHairStyle, BONE_INDEX } = await sourceLoadedActorFixture({
+    extraExports: "export {getHairStyle, BONE_INDEX} from './src/game/character-geo.js';",
+  });
+  for (const lod of ['hero', 'game', 'far']) {
+    const tide = getHairStyle({ hair: 0, hat: 0, brows: 0 }, lod).geo.attributes;
+    let browCount = 0, lipCount = 0, rearCount = 0, innerCount = 0;
+    for (let i = 0; i < tide.position.count; i++) {
+      const bone = tide.skinIndex.getX(i);
+      if (bone === BONE_INDEX.browL || bone === BONE_INDEX.browR) {
+        ++browCount;
+        assert.equal(tide.aTint.getX(i), -0.25, `${lod} brow material discriminator`);
+        assert.equal(tide.uv.getY(i), 0, `${lod} brow has no sectional UV`);
+      }
+      if (tide.color.getZ(i) !== 2) continue;
+      if (tide.aHair.getY(i) === -1) {
+        ++innerCount;
+        assert.equal(tide.color.getY(i), 1, `${lod} inner panel uses its existing material mask`);
+      }
+      if (tide.position.getZ(i) < -0.08) {
+        ++rearCount;
+        assert.equal(tide.color.getY(i), 1, `${lod} nape must not get a fringe stripe`);
+      }
+      if (tide.color.getY(i) <= 0.02 && tide.position.getZ(i) > 0.09) ++lipCount;
+    }
+    assert.ok(browCount && lipCount && rearCount && innerCount, `${lod} all authored mesh regions exercised`);
+    const twin = getHairStyle({ hair: 2, hat: 0, brows: 2 }, lod).geo.attributes;
+    let capCount = 0, innerTailCount = 0, outerTailCount = 0;
+    for (let i = 0; i < twin.position.count; i++) {
+      const marker = twin.aHair.getY(i);
+      if (marker === -4) ++capCount;
+      if (marker !== -3 || twin.color.getX(i) < 0.42) continue;
+      if (twin.uv.getY(i) < -0.32) ++innerTailCount;
+      if (twin.uv.getY(i) > 0.12) ++outerTailCount;
+    }
+    if (lod === 'far') assert.equal(capCount + innerTailCount + outerTailCount, 0, 'far retains non-joined fallback');
+    else assert.ok(capCount && innerTailCount && outerTailCount, `${lod} joined cap and both sides of its tails exercised`);
+  }
 });
 
 test('S3 hair look: the hair program key is unchanged and other files pass through', () => {
@@ -99,5 +153,6 @@ test('S3 hair look: the nape splits between the bundles and the long curtain han
   assert.match(geo, /const S3_NAPE = \{"depth":0\.32,"from":1\.2,"full":2,"sharp":1\.2\};/);
   assert.match(geo, /\+ S3_NAPE\.depth \* sstep\(S3_NAPE\.from, S3_NAPE\.full, Math\.abs\(az\)\) \* iwNotch\(iwPoleQ, az, iwLine0\(az\)\);/);
   assert.equal(geo.split('function iwNotch(q, az, el)').length, 2);
-  assert.ok(geo.includes('const width=lerp(1,0.74,sstep(0.02,0.4,u))*lerp(1,0.62,part)*cap;'));
+  assert.match(geo, /const split = D\.lod === 'far' \? 0 : sstep\(splitStart, 0\.50, u\);/);
+  assert.ok(geo.includes('const width=lerp(1,0.74,split)*lerp(1,0.62,sstep(0.60,0.94,u))*cap;'));
 });
