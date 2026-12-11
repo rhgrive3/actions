@@ -16,7 +16,7 @@
 // reference Splattershot (range 12.9) hits 63-72% of its volleys inside 5 m,
 // 30% at 7-9 m, 12% at 9-12 m and 5% at 12-16 m, i.e. reliable inside ~0.72 x range.
 import { botRawWeaponFamily } from './bot-turf-paint.mjs';
-import { resolveStringerClusterChargeFrac } from './bot-ai-stringer.mjs';
+import { resolveStringerClusterChargeFrac, STRINGER_CLUSTER_MAX_DIST } from './bot-ai-stringer.mjs';
 
 const REACH_FACTOR = Object.freeze({
   shooter: 0.72,
@@ -117,7 +117,7 @@ export function botLowHpRetreatWorthwhile(brain, actor) {
   // Fighting on only pays when the next hit is ready now; a Bot that still has to
   // build a charge or sit out a long recovery loses the exchange as surely as the
   // escape, and the escape at least may break the sight line.
-  return !botNextHitReady(actor, fam);
+  return !botNextHitReady(actor, fam, dist);
 }
 
 // Readiness of the Bot's own next damaging hit (own weapon state only).
@@ -127,7 +127,7 @@ export function botLowHpRetreatWorthwhile(brain, actor) {
 const READY_COOLDOWN_SEC = 0.25;
 const READY_CHARGE = Object.freeze({ charger: 0.75, stringer: 0.5, splatling: 0.6 });
 
-export function botNextHitReady(actor, fam) {
+export function botNextHitReady(actor, fam, dist = NaN) {
   const wr = actor?.weaponRunner;
   if (!wr) return false;
   const family = fam || botRawWeaponFamily(actor.weapon, actor.weapon?.behaviorKind || actor.weapon?.kind || 'shooter');
@@ -137,11 +137,12 @@ export function botNextHitReady(actor, fam) {
   }
   if (family === 'stringer') {
     // DUEL-20261211-FLUIDV-READY (PR #2110 review): the Wellstring V releases its direct volley at the
-    // parallel-cluster draw (0.4125, bot-ai-stringer.mjs resolveStringerClusterChargeFrac) whenever the
-    // target is closer than 13.5 m, which covers every distance where this gate applies (inside the
-    // remembered enemy reach). Requiring the generic 0.5 made a Bot at 0.43 retreat instead of firing
-    // the volley its own combat code would release. Other stringers keep 0.5 (cluster frac is null).
-    const cluster = resolveStringerClusterChargeFrac(actor.weapon);
+    // parallel-cluster draw (0.4125, bot-ai-stringer.mjs resolveStringerClusterChargeFrac) only when the
+    // target is closer than STRINGER_CLUSTER_MAX_DIST (13.5 m); farther away (e.g. a charger's 27 m reach)
+    // its combat code keeps drawing to >= 0.54, so the generic 0.5 stays. Requiring 0.5 inside the cluster
+    // band made a Bot at 0.43 retreat instead of firing the volley its own combat code would release.
+    // Unknown distance keeps the generic 0.5. Other stringers keep 0.5 (cluster frac is null).
+    const cluster = Number.isFinite(dist) && dist < STRINGER_CLUSTER_MAX_DIST ? resolveStringerClusterChargeFrac(actor.weapon) : null;
     const need = cluster !== null ? Math.min(READY_CHARGE.stringer, cluster) : READY_CHARGE.stringer;
     return Boolean(wr.charging) && (wr.charge || 0) >= need;
   }

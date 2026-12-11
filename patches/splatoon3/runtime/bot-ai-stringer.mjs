@@ -207,6 +207,9 @@ export function resolveStringerFirstChargeFrac(weapon, archetype = classifyStrin
  * Returns null when the catalog angles do not straddle zero (siblings keep
  * their existing charge curves; the caller then keeps the explosive floor).
  */
+/** Wellstring V direct-volley cluster band (computeStringerCombatCharge uses the cluster draw below it). */
+export const STRINGER_CLUSTER_MAX_DIST = 13.5;
+
 export function resolveStringerClusterChargeFrac(weapon, archetype = classifyStringerArchetype(weapon)) {
   if (archetype !== 'explosion') return null;
   const params = weapon?.catalogRecord?.parameters?.spl__WeaponStringerParam;
@@ -281,7 +284,7 @@ export function computeStringerCombatCharge(
     let base;
     let floor = explosiveFloor;
     let cluster = false;
-    if (dist < 13.5) {
+    if (dist < STRINGER_CLUSTER_MAX_DIST) {
       const clusterFrac = resolveStringerClusterChargeFrac(weapon, archetype);
       if (clusterFrac !== null) {
         base = clusterFrac;

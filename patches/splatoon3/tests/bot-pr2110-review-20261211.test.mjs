@@ -50,10 +50,13 @@ test('DUEL-20261211-FLUIDV-READY: Wellstring V readiness follows its cluster rel
   };
   const tri = { id: 's3-stringer-normal', sourceMainActor: 'WeaponStringerNormal', range: 25, catalogRecord: { family: 'stringer' } };
   const at = (weapon, charge) => ({ weapon, weaponRunner: { charging: true, charge } });
-  assert.equal(botNextHitReady(at(wellstring, 0.43), 'stringer'), true, 'Wellstring V ready at 0.43');
-  assert.equal(botNextHitReady(at(wellstring, 0.35), 'stringer'), false, 'not ready below the cluster draw');
-  assert.equal(botNextHitReady(at(tri, 0.43), 'stringer'), false, 'Tri-Stringer keeps the 0.5 rule');
-  assert.equal(botNextHitReady(at(tri, 0.5), 'stringer'), true, 'Tri-Stringer ready at 0.5');
+  assert.equal(botNextHitReady(at(wellstring, 0.43), 'stringer', 10), true, 'Wellstring V ready at 0.43 inside 13.5 m');
+  assert.equal(botNextHitReady(at(wellstring, 0.35), 'stringer', 10), false, 'not ready below the cluster draw');
+  // Second review finding: at 16 m (e.g. vs a charger) the combat code draws past 0.54, so 0.43 is not ready.
+  assert.equal(botNextHitReady(at(wellstring, 0.43), 'stringer', 16), false, 'not ready at 0.43 outside the cluster band');
+  assert.equal(botNextHitReady(at(wellstring, 0.43), 'stringer'), false, 'unknown distance keeps the generic 0.5');
+  assert.equal(botNextHitReady(at(tri, 0.43), 'stringer', 10), false, 'Tri-Stringer keeps the 0.5 rule');
+  assert.equal(botNextHitReady(at(tri, 0.5), 'stringer', 10), true, 'Tri-Stringer ready at 0.5');
 });
 
 // DUEL-20261211-COMPARE-CONDITION (extension): difficulty, kill target and time limit also define the
