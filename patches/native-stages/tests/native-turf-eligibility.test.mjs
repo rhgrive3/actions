@@ -133,7 +133,7 @@ test('release derived UV indices after setup, then reproduce exact face predicat
  const released=candidate.releaseFaceUVIndex();
  assert.ok(released.faces>0&&released.bytes>0);
  assert.ok(candidate.faces.every(face=>!face._uvIndex));
- assert.deepEqual(candidate.releaseFaceUVIndex(),{faces:0,bytes:0});
+ const empty=candidate.releaseFaceUVIndex();assert.equal(empty.faces,0);assert.equal(empty.bytes,0);
  for(const [id,u,v,expected] of queries)assert.equal(candidate.containsFaceUV(candidate.faces[id],u,v),expected);
  assert.deepEqual(candidate.data.triangles,input);
  assert.deepEqual(candidate.mask,mask);

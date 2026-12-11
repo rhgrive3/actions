@@ -100,7 +100,7 @@ jobs:
           export CHROMIUM_PATH="$(node --input-type=module -e "import {chromium} from 'playwright'; console.log(chromium.executablePath())")"
           for variant in reference candidate; do
             flags=()
-            if [[ "$variant" == candidate ]]; then flags+=(--native-render-opt); fi
+            if [[ "$variant" == candidate ]]; then flags+=(--native-render-opt); else flags+=(--native-render-baseline); fi
             node scripts/benchmark-inkwave-native-render.mjs --site work/site --stage "$STAGE" --quality high --device ipad --setup-frames 925 --active-preroll 60 --warmup 30 --frames 10 --runs 3 --sync-frames --occlusion-checks --out "work/evidence/$variant" "${flags[@]}"
           done
       - name: Enforce existing image and semantic limits and no frame throughput regression
