@@ -502,6 +502,25 @@ const EDITS = {
       '                vec3 patchPony=sculptedPony ? mix(slate,mix(vec3(0.313,0.223,0.178),leathery,0.24),0.88*tipWarm) : slate;\n' +
       '                diffuseColor.rgb=mix(diffuseColor.rgb,patchPony,0.78*freckle*rootFade*exterior);\n' +
       '                diffuseColor.rgb=mix(diffuseColor.rgb,pigment,0.94*ringMark*rootFade*exterior);\n' +
+      '                // Match the pale membrane where the actual short fold turns inward.\n' +
+      '                // The phase follows the bind-space section, not the viewing direction.\n' +
+      '                if (innerSpur) {\n' +
+      '                  vec2 innerAxis=normalize(mix(vec2(-0.292,-0.956),vec2(-0.743,-0.669),smoothstep(0.52,0.72,t)));\n' +
+      '                  float creamFace=smoothstep(0.84,0.98,dot(side,innerAxis))*smoothstep(0.62,0.96,innerFold);\n' +
+      '                  float membrane=smoothstep(0.44,0.56,t)*(1.0-smoothstep(0.77,0.88,t))*creamFace;\n' +
+      '                  vec3 paleMembrane=mix(vec3(0.431,0.405,0.363),iwHairCream(inkBody),0.14);\n' +
+      '                  diffuseColor.rgb=mix(diffuseColor.rgb,paleMembrane,0.46*membrane);\n' +
+      '                }\n' +
+      '                if (sculptedPony && !innerSpur) {\n' +
+      '                  // Small flattened mottles on the posterior body, distinct from the raised dish.\n' +
+      '                  float a0=iwPonyCell(t,side,0.594,vec2(-0.438,-0.899),vec3(29.5,27.0,-0.70));\n' +
+      '                  float a1=iwPonyCell(t,side,0.690,vec2(-0.927,-0.375),vec3(30.5,32.0,0.61));\n' +
+      '                  float cellDistance=min(a0,a1), px=fwidth(cellDistance);\n' +
+      '                  float soften=clamp(0.59*px,0.022,0.34);\n' +
+      '                  float lay=(1.0-smoothstep(0.48-soften,1.26+soften,cellDistance))*(1.0-smoothstep(0.55,1.50,px));\n' +
+      '                  vec3 dapple=mix(leathery,vec3(0.297,0.214,0.173),0.64);\n' +
+      '                  diffuseColor.rgb=mix(diffuseColor.rgb,dapple,0.48*lay*exterior);\n' +
+      '                }\n' +
       `                if (abs(vHair.y + 2.265625) < 0.00390625) {
                   // One upper outer plate observed in the retail 230–290 degree turn.
                   float v=(t-${PONY_BULB_CUP.t})/${PONY_BULB_CUP.along};
