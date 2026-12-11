@@ -1684,7 +1684,8 @@ function buildHair(styleIdx, hatIdx = 0, browIdx = 0, lod = 'hero') {`, 'Knot cl
     code = once(code,
       '  const nA = crest ? (D.lod',
       '  const topknotForehead = gathered && !hat?.rim;\n' +
-      '  const knotFront = (az) => 1-sstep(0.49,1.06,Math.abs(az));\n' +
+      '  const knotCloseCap = topknotForehead && D?.lod !== "far";\n' +
+      '  const knotFront = (az) => 1-sstep(0.49,knotCloseCap ? 1.66 : 1.06,Math.abs(az));\n' +
       '  const line = topknotForehead ? (az) => lerp(capLine(az),hairline(az)-0.047*gauss(az,0.27),knotFront(az)) : capLine;\n' +
       '  const nA = crest ? (D.lod','Topknot nearly horizontal forehead with central dip');
     code = once(code,
@@ -1706,18 +1707,52 @@ function buildHair(styleIdx, hatIdx = 0, browIdx = 0, lod = 'hero') {`, 'Knot cl
     const knotCapStart=code.indexOf('function buildCap('), knotCapStop=code.indexOf('  const surface=(az,el,off)',knotCapStart);
     const knotCap = once(code.slice(knotCapStart,knotCapStop),
       'return Math.min(gd * (1 - Math.sqrt',
-      'return Math.min(gd * (topknotForehead ? 1-0.77*knotFront(az) : 1) * (1 - Math.sqrt',
+      'return Math.min(gd * (knotCloseCap ? lerp(0.10,0.66,sstep(1.24,2.75,Math.abs(az))) : topknotForehead ? 1-0.77*knotFront(az) : 1) * (1 - Math.sqrt',
       'Topknot front cap less scalloped without touching rear');
     code = code.slice(0,knotCapStart)+knotCap+code.slice(knotCapStop);
+    const knotSurfaceStart = knotCapStart + knotCap.length;
+    const knotSurfaceEnd = code.indexOf("  const iwWaveSteps",knotSurfaceStart);
+    const knotSurface = once(code.slice(knotSurfaceStart,knotSurfaceEnd), 'const k = scal(az);\n      const h = line(az) +', 'const k = knotCloseCap ? lerp(0.78,scal(az),sstep(1.04,2.19,Math.abs(az))) : scal(az);\n      const h = line(az) +', 'Topknot hairline has no generic variation over brow and temple');
+    code = code.slice(0,knotSurfaceStart)+knotSurface+code.slice(knotSurfaceEnd);
+    code = once(code, "p.y-=(hat?.rim ? 0.085 : 0.031)*k;\n        p.x+=Math.sign(az)*(hat?.rim ? 0.030 : 0.015)*k;",
+      "p.y-=(hat?.rim ? 0.085 : knotCloseCap ? 0.017 : 0.031)*k;\n        p.x+=Math.sign(az)*(hat?.rim ? 0.030 : knotCloseCap ? 0.007 : 0.015)*k;",
+      'Topknot less bulbous low temple edge without changing its rig');
+    code = once(code, '    if (hatCtx) tuckUnderHat(tube.geo, hatCtx);\n    addTube(B, tube,', `    if (hatCtx) tuckUnderHat(tube.geo, hatCtx);
+    if (sd.tiedFinish === 2 && !hatCtx && D.lod !== "far") {
+      // Keep the tied proximal roots and the old shared rig; curve the
+      // two late distal surfaces back into a compact, rising petal fan.
+      const p = tube.geo.attributes.position;
+      for (let i=0;i<p.count;i++) {
+        const z=p.getZ(i)-HEAD_C.z, reach=sstep(-0.109,-0.408,z), rise=sstep(-0.146,-0.402,z);
+        p.setY(i,p.getY(i)+(sd.knotLower?0.006:0.051)*rise);
+        p.setZ(i,p.getZ(i)+(sd.knotLower?0.026:0.036)*reach);
+      }
+      // Hollow the middle of the real matte face rather than drawing a ring.
+      // The narrow ends and the patterned exterior use the original section.
+      const normals=tube.geo.attributes.normal, q=new V3(), n=new V3();
+      for (let i=0;i<p.count;i++) {
+        const u=(tube.t[i]-(sd.knotLower?0.66:0.61))/(sd.knotLower?0.23:0.18);
+        const d=Math.sqrt(u*u+7.2*(1+tube.cs[i]));
+        if(d>=1)continue;
+        const center=1-sstep(0.13,0.72,d);
+        const lip=sstep(0.43,0.70,d)*(1-sstep(0.79,1.0,d));
+        q.fromBufferAttribute(p,i); n.fromBufferAttribute(normals,i);
+        q.addScaledVector(n,(sd.knotLower?0.0020:0.0010)*lip-(sd.knotLower?0.0065:0.0035)*center);
+        p.setXYZ(i,q.x,q.y,q.z);
+      }
+      tube.geo.computeVertexNormals();
+    }
+    addTube(B, tube,`, 'Topknot compact original folded leaf ends with a shallow inset underside');
+
     code = once(code,'return headSurf(az,el,off+nape+iwSwoopClearance,new V3());',`const ponyCup = iwPony ? Math.hypot((Math.abs(az)-1.73)/0.229,(el-0.63)/0.183) : 2.0;
     const lip = (iwPony ? 0.0022 : 0) * (sstep(0.45,0.68,ponyCup)-sstep(0.88,1.13,ponyCup));
     const basin = (iwPony ? 0.0025 : 0) * (1-sstep(0.18,0.68,ponyCup));
     return headSurf(az,el,off+nape+iwSwoopClearance+lip-basin,new V3());`,'shallow circular tissue at Pony crown');
     code = once(code,"  if (swoop && !hat?.rim) for (let j = 0; j < rows.length; j++)", "  if (iwPony) for (let i=0;i<col.length;i+=3) col[i] = 2.60;\n  if (swoop && !hat?.rim) for (let j = 0; j < rows.length; j++)",'Pony crown marker');
-    code = once(code,'const band=torus(0.048,0.0045,8,40); band.rotateX(Math.PI/2); band.scale(1,1,0.95); band.translate(HEAD_C.x,HEAD_C.y+0.194,HEAD_C.z-0.026);','const band=torus(0.040,0.0050,8,40); band.rotateX(Math.PI*0.34); band.scale(1,1,0.95); band.translate(HEAD_C.x,HEAD_C.y+0.185,HEAD_C.z-0.073);','Knot tie follows gathered root');
+    code = once(code,'const band=torus(0.048,0.0045,8,40); band.rotateX(Math.PI/2); band.scale(1,1,0.95); band.translate(HEAD_C.x,HEAD_C.y+0.194,HEAD_C.z-0.026);','const band=torus(lo?0.040:0.043,lo?0.0050:0.0074,8,40); band.rotateX(Math.PI*0.34); band.scale(1,1,0.95); band.translate(HEAD_C.x,HEAD_C.y+(lo?0.185:0.188),HEAD_C.z-(lo?0.073:0.076));','Knot tie follows gathered root');
     code = once(code,"B.add(band,{ex:GEAR.fabric,color:_c.setRGB(0.4,0.27,0.12),bone:'head'});", `B.add(band,{ex:GEAR.fabric,color:_c.setRGB(0.43,0.68,0.055),bone:'head'});
-    const wrap=torus(0.038,0.0046,8,32); wrap.rotateX(Math.PI*0.35); wrap.scale(1,1,0.96);
-    wrap.translate(HEAD_C.x,HEAD_C.y+0.194,HEAD_C.z-0.080);
+    const wrap=torus(lo?0.038:0.042,lo?0.0046:0.0068,8,32); wrap.rotateX(Math.PI*0.35); wrap.scale(1,1,0.96);
+    wrap.translate(HEAD_C.x,HEAD_C.y+(lo?0.194:0.198),HEAD_C.z-(lo?0.080:0.083));
     B.add(wrap,{ex:GEAR.fabric,color:_c.setRGB(0.56,0.72,0.073),bone:'head'});`, 'Knot contrasting doubled tie');
     code = once(code,'hatCtx ? 0.009 : 0.0135, 13, hatCtx ? 0.0018 : 0.0032','hatCtx ? 0.009 : 0.0075, 13, hatCtx ? 0.0018 : 0.0014','Pony modest gathering cuff');
     code = once(code,"B.add(g, { ex: GEAR.fabric, color: gcol(-2, 1.0), bone: hb(0, 0) });\n      // a small team-ink bead", "B.add(g, { ex: GEAR.fabric, color: hatCtx ? gcol(-2, 1.0) : _c.setRGB(0.04,0.055,0.11), bone: hb(0, 0) });\n      if (!hatCtx) return;\n      // a small team-ink bead", 'Pony keep cuff dark and remove exposed placeholder bead');

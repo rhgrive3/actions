@@ -117,7 +117,37 @@ test('Knot keeps an anchored cap with recessed closed nape toes, and widens the 
       }
       assert.ok(width(.18)<.35&&width(.58)>.39&&width(.58)<.60&&width(.97)<.26,lod+' proximal taper, broad mid-leaf and rounded cut profile');
     }
-    assert.ok(rears[0]>.55&&rears[1]>rears[0]+.035&&rears[1]<.75,lod+' lower swept leaf reaches farther rearward without overstretch');
+    if(lod==='far'){
+      assert.ok(rears[0]>.55&&rears[1]>rears[0]+.035&&rears[1]<.75,'the original far leaf footprint is retained');
+    }else{
+      // S3 f89/f93 behind-cap reach / side head depth is .467/.443 for the
+      // upper leaf and .566/.525 lower. The neutral model below normalizes
+      // by frontal crown width instead. Hold an independently measured
+      // narrower range around the fit, not an exact screen-space threshold.
+      assert.ok(rears[0]>.49&&rears[0]<.58&&rears[1]>.56&&rears[1]<.68,
+        lod+' both leaves stay within the compact fit, not long flat strips');
+      assert.ok(rears[1]-rears[0]>.045&&rears[1]-rears[0]<.13,
+        lod+' the lower tip still extends farther, without erasing the offset');
+    }
+    if(lod==='hero'){
+      // At a lower-leaf cross section with a full bowl, the real inward
+      // center must sit above both rims. A shader ring cannot satisfy this.
+      const {uv,color}=geo.attributes, ring=new Map();
+      for(let i=0;i<position.count;i++){
+        const t=color.getX(i),c=uv.getY(i);
+        if(aHair.getY(i)!==-2.375||position.getY(i)>HEAD_C.y+.2||
+            Math.abs(t-.66)>.030||c>-.940)continue;
+        const r=ring.get(t)||[Infinity,[]];
+        if(c<-.99)r[0]=Math.min(r[0],position.getY(i));
+        else r[1].push(position.getY(i));
+        ring.set(t,r);
+      }
+      const candidates=[...ring.entries()].filter(([,r])=>Number.isFinite(r[0])&&r[1].length>=2)
+        .sort(([a],[b])=>Math.abs(a-.66)-Math.abs(b-.66));
+      assert.ok(candidates.length>0,'lower blade has an actual sample through its central dish');
+      const [,r]=candidates[0];
+      assert.ok(r[0]>Math.max(...r[1])+.0012,'paired lips surround a recessed cup, not a convex tube or painted mark');
+    }
     const covered=getHairStyle({hair:6,brows:0,hat:1},lod).geo.attributes.aHair;
     for(let i=0;i<covered.count;i++)assert.ok(Math.abs(covered.getX(i)-.013)>1e-6||Math.abs(covered.getY(i)+.35)>1e-6,'the brim does not inherit bare nape toes');
   }
