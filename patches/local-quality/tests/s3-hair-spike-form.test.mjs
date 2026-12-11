@@ -7,19 +7,98 @@ const fixture = sourceLoadedActorFixture({
   extraExports: "export {getHairStyle, HEAD_C} from './src/game/character-geo.js';",
 });
 
+// Collapse only coincident UV seam/pole copies, then independently check each
+// component is a closed valid mesh whose underside seats into the real cap.
+function verifyPouches(p, pouches, cap, trianglesPer, lod) {
+  const point=i=>[p.getX(i),p.getY(i),p.getZ(i)];
+  const weld=xyz=>xyz.map(v=>Math.round(v*1e6)).join(',');
+  const indexed=pouches.map(tri=>tri.map(point));
+  const parents=new Map(), keys=indexed.map(tri=>tri.map(weld));
+  const root=v=>{while(parents.get(v)!==v)v=parents.get(v);return v;};
+  const edges=new Map();
+  for(let i=0;i<keys.length;i++){
+    const [a,b,c]=keys[i];
+    assert.equal(new Set([a,b,c]).size,3,`${lod}: no collapsed vertex edge`);
+    const [A,B,C]=indexed[i],u=B.map((v,j)=>v-A[j]),v=C.map((v,j)=>v-A[j]);
+    const area2=Math.hypot(u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]);
+    assert.ok(area2>1e-8,`${lod}: all pouch faces have finite area`);
+    for(const k of [a,b,c]) if(!parents.has(k))parents.set(k,k);
+    for(const [x,y] of [[a,b],[b,c],[c,a]]) {
+      parents.set(root(y),root(x));
+      const key=[x,y].sort().join('/');
+      edges.set(key,(edges.get(key)||0)+1);
+    }
+  }
+  for(const n of edges.values())assert.equal(n,2,`${lod}: every pouch edge closed`);
+  const components=new Map();
+  for(let i=0;i<keys.length;i++){
+    const k=root(keys[i][0]);
+    if(!components.has(k))components.set(k,[]);
+    components.get(k).push(indexed[i]);
+  }
+  assert.equal(components.size,3,`${lod}: three separately sculpted pouches`);
+  const cap3=cap.map(tri=>tri.map(point));
+  const depth=(tris,x,y)=>tris.flatMap(([a,b,c])=>{
+    const d=(b[1]-c[1])*(a[0]-c[0])+(c[0]-b[0])*(a[1]-c[1]);
+    if(Math.abs(d)<1e-12)return [];
+    const u=((b[1]-c[1])*(x-c[0])+(c[0]-b[0])*(y-c[1]))/d;
+    const v=((c[1]-a[1])*(x-c[0])+(a[0]-c[0])*(y-c[1]))/d;
+    const w=1-u-v;
+    return Math.min(u,v,w)>=-1e-8?[u*a[2]+v*b[2]+w*c[2]]:[];
+  });
+  for(const tris of components.values()){
+    assert.equal(tris.length,trianglesPer,`${lod}: no unbounded tessellation of decorative parts`);
+    const xy=[0,1].map(i=>[Math.min(...tris.flatMap(t=>t.map(v=>v[i]))),Math.max(...tris.flatMap(t=>t.map(v=>v[i])))]);
+    let anchored=0;
+    for(const u of [0.32,0.50,0.68])for(const v of [0.32,0.50,0.68]){
+      const x=xy[0][0]+u*(xy[0][1]-xy[0][0]), y=xy[1][0]+v*(xy[1][1]-xy[1][0]);
+      const wall=Math.max(...depth(cap3,x,y)), pouch=depth(tris,x,y);
+      if(Math.min(...pouch)+0.001<wall && wall+0.001<Math.max(...pouch))anchored++;
+    }
+    assert.ok(anchored>=2,`${lod}: scalp actually intersects the pouch at ${anchored}/9 inner rays, not a floating shell`);
+  }
+}
+
 test('Spike has three connected front ridges and three separately hinged rear wedges at every LOD', async () => {
   const { G, getHairStyle, HEAD_C } = await fixture;
   G.settings.quality = 'high';
   const endBounds = [];
-  for (const [lod, budget] of [['hero', 9000], ['game', 6300], ['far', 2650]]) {
+  for (const [lod, budget, pouchPer] of [['hero', 9000, 252], ['game', 6300, 100], ['far', 2650, 0]]) {
     const { geo, rest, meta } = getHairStyle({hair: 1, hat: 0, brows: 0}, lod);
     const { position: p, aHair, color } = geo.attributes;
     assert.equal(meta.length, 3, 'there are no duplicate under-crown spring chains');
-    assert.ok(geo.index.count / 3 <= budget, `${lod}: triangle budget`);
-
-    const isQuiff = i => aHair.getY(i) === -5;
-    const isScalp = i => isQuiff(i) || (aHair.getY(i) === -6 && color.getZ(i) === 2);
     const indices = geo.index.array;
+    // All three rigid supplements use the same hair draw and special material
+    // marker and a fixed (0,1,2) color payload over each entire component.
+    const isPayload = i => aHair.getY(i) === -6 && color.getX(i) === 0 && color.getY(i) === 1 && color.getZ(i) === 2;
+    const isQuiff = i => aHair.getY(i) === -5;
+    const isScalpTag = i => isQuiff(i) || (aHair.getY(i) === -6 && color.getZ(i) === 2);
+    const parts=new Map(), scalpTris=[];
+    const parent=Uint32Array.from({length:p.count},(_,i)=>i);
+    const root=i=>{while(parent[i]!==i){parent[i]=parent[parent[i]];i=parent[i];}return i;};
+    for (let j=0;j<indices.length;j+=3) {
+      const tri = [indices[j],indices[j+1],indices[j+2]];
+      if(!tri.every(isScalpTag))continue;
+      for(const b of tri.slice(1))parent[root(b)]=root(tri[0]);
+      scalpTris.push(tri);
+    }
+    for(const tri of scalpTris){
+      const k=root(tri[0]);
+      if(!parts.has(k))parts.set(k,[]);
+      parts.get(k).push(tri);
+    }
+    // Classify complete indexed components, not individual triangles: parts
+    // of the continuous cap can legitimately also have the same color.
+    const pouches=[], cap=[];
+    for(const part of parts.values()){
+      if(part.every(tri=>tri.every(isPayload))&&part.some(tri=>tri.some(i=>p.getZ(i)>HEAD_C.z+0.05)))pouches.push(...part);
+      else cap.push(...part.filter(tri=>!tri.some(isQuiff)));
+    }
+    const pouchVerts=new Set(pouches.flat());
+    const isScalp=i=>isScalpTag(i)&&!pouchVerts.has(i);
+    assert.equal(pouches.length, 3*pouchPer, `${lod}: three bounded closed supplements, none at far LOD`);
+    assert.ok(indices.length/3-pouches.length <= budget, `${lod}: original cap/tentacle triangle budget`);
+    if (pouches.length) verifyPouches(p, pouches, cap, pouchPer, lod);
     const referenced = [...new Set(indices)];
     const used = referenced.filter(isQuiff);
     const front = referenced.filter(i => isScalp(i) && !isQuiff(i) && p.getZ(i) > HEAD_C.z + 0.037);

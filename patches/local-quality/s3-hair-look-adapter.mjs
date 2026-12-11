@@ -120,11 +120,16 @@ const EDITS = {
       '            float t = vStrand.x;\n' +
       '            float pigment = quiff * smoothstep(0.44, 0.84, t);\n' +
       '            vec3 frontInk = mix(tc, core, 0.16);\n' +
+      '            float browH = (vBindPos.y - 1.214)/0.352;\n' +
+      '            float browRoll = (1.0-quiff) * smoothstep(0.073,0.154,vBindPos.z) * (1.0-smoothstep(0.055,0.132,abs(vBindPos.x))) * smoothstep(0.274,0.355,browH) * (1.0-smoothstep(0.423,0.525,browH));\n' +
+      '            frontInk *= 1.0 + 0.18*browRoll; // Local diffuse only; no emission, roof or rear tint change.\n' +
       '            vec3 dusk = mix(tc * 0.40, vec3(0.145, 0.108, 0.173), 0.61);\n' +
       '            float under = 1.0-smoothstep(-0.16,0.61,vStrand.w);\n' +
       '            float rolledSide = smoothstep(0.45,0.78,t) * (1.0-smoothstep(0.48,1.06,vStrand.w));\n' +
-      '            iwSpikeLining = quiff * max(under * smoothstep(0.20,0.51,t), 0.93*rolledSide + 0.33*smoothstep(0.54,0.84,t)*(1.0-rolledSide));\n' +
+      '            float sideBlade = smoothstep(0.35,0.60,t) * (1.0-smoothstep(0.38,0.76,vStrand.w)) * step(0.66,vStrand.y);\n' +
+      '            iwSpikeLining = quiff * max(0.88*sideBlade, max(under * smoothstep(0.20,0.51,t), 0.93*rolledSide + 0.33*smoothstep(0.54,0.84,t)*(1.0-rolledSide)));\n' +
       '            vec3 lining = mix(vec3(0.247,0.226,0.166), vec3(0.31,0.279,0.210), smoothstep(0.65,0.97,t));\n' +
+      '            lining = mix(lining, vec3(0.173,0.158,0.204), 0.61*sideBlade);\n' +
       '            diffuseColor.rgb = mix(mix(frontInk, dusk, pigment), mix(lining*(1.0-0.17*pow(max(0.0,-vStrand.w),2.0)), tc, 0.028), iwSpikeLining);\n' +
       '            float p0 = length(vec2((t - 0.72) / 0.061, (vSinA + 0.28) / 0.21));\n' +
       '            float p1 = length(vec2((t - 0.82) / 0.052, (vSinA - 0.30) / 0.23));\n' +
@@ -561,18 +566,30 @@ const EDITS = {
       "    const m=Math.max(rollCenter,left,right), l=Math.min(rollCenter,left,right);\n" +
       "    const next=rollCenter+left+right-m-l, fillet=Math.max(0,1-(m-next)/0.038);\n" +
       "    const roll=m+0.012*fillet*fillet;\n" +
-      "    return q.addScaledVector(d, roll*seat*fade);\n" +
+      "    const freeFront=D?.lod!=='far' ? sstep(0.20,0.63,z) : 0;\n" +
+      "    q.addScaledVector(d, roll*seat*fade*(1-0.88*freeFront));\n" +
+      "    // Round the center forelock toward the face without advancing the short temple edges.\n" +
+      "    const xx=(q.x-HEAD_C.x)/0.352, hh=(q.y-HEAD_C.y)/0.352, zz=q.z-HEAD_C.z;\n" +
+      "    const front=sstep(0.01,0.073,zz);\n" +
+      "    const rounding=0.041*gauss(hh-0.50,0.29)*sstep(0.29,0.39,hh)*gauss(xx,0.34)*sstep(0.43,0.25,Math.abs(xx));\n" +
+      "    const valley=0.0150*gauss(Math.abs(xx)-0.222,0.059)*gauss(hh-0.498,0.137)*sstep(0.35,0.48,hh);\n" +
+      "    // The new forehead roundness must vanish smoothly where the rolled lip meets skin.\n" +
+      "    const fringe=sstep(0.012,0.48,seat)*(0.87+0.13*sstep(0.40,0.51,hh));\n" +
+      "    const ovoid=gauss(xx,0.20)*gauss(hh-0.533,0.117)*sstep(0.40,0.50,hh);\n" +
+      "    q.z+=(rounding-valley+0.008*ovoid)*front*fringe*(1-freeFront);\n" +
+      "    q.y-=0.006*ovoid*front*fringe*(1-freeFront);\n" +
+      "    return q;\n" +
       "  };\n" +
       ""],
     ["spike: only the old textured caps get crown grooves",
-      "    return q.addScaledVector(d, roll*seat*fade);\n  };\n" +
+      "    return q;\n  };\n" +
       "  // sculpted bundle grooves (the same field the shader bumps, about the style's groove pole), modelled where the grid\n" +
       "  // resolves them: rounded tentacle bundles break the crown's silhouette instead of a painted-on smooth shell\n" +
       "  const qp = new THREE.Quaternion().setFromUnitVectors(new V3(...(pole || [0, 1, 0])).normalize(), new V3(0, 1, 0));\n" +
       "  const gd = 0.00045 * sstep(50, 90, nA), dd = new V3();\n" +
       "  const groove = (az, el) => {\n" +
       "    if (gd <= 0) return 0;",
-      "    return q.addScaledVector(d, roll*seat*fade);\n  };\n" +
+      "    return q;\n  };\n" +
       "  // sculpted bundle grooves (the same field the shader bumps, about the style's groove pole), modelled where the grid\n" +
       "  // resolves them: rounded tentacle bundles break the crown's silhouette instead of a painted-on smooth shell\n" +
       "  const qp = new THREE.Quaternion().setFromUnitVectors(new V3(...(pole || [0, 1, 0])).normalize(), new V3(0, 1, 0));\n" +
@@ -625,7 +642,7 @@ const EDITS = {
       "    for (let i = 0; i < TP.count; i++) { positions.push(TP.getX(i), TP.getY(i), TP.getZ(i)); uvs.push(tube.t[i] * S.len, tube.cs[i]); meta.push({cap:false,si,t:tube.t[i],cs:tube.cs[i],sn:tube.sn[i],th:tube.thick[i]}); }\n",
       "    for (let i = 0; i < TP.count; i++) {\n" +
       "      const t=tube.t[i], c=tube.cs[i];\n" +
-      "      let y=TP.getY(i);\n" +
+      "      let x=TP.getX(i), y=TP.getY(i);\n" +
       "      if (spike && si===1) {\n" +
       "        // The rear blade broadens near the shoulder, then thins into a falling edge.\n" +
       "        // Use true depth so two rings with different tilt still agree on that envelope.\n" +
@@ -633,8 +650,15 @@ const EDITS = {
       "        const roof=0.030*gauss(depth-0.611,0.103)-0.042*sstep(0.705,0.949,depth);\n" +
       "        const base=-0.025*sstep(0.30,0.46,depth)-0.012*sstep(0.76,0.94,depth);\n" +
       "        y+=lerp(base,roof,sstep(-0.65,0.60,c))*sstep(0.23,0.43,depth);\n" +
+      "      } else if (spike) {\n" +
+      "        // Side blades narrow inward and turn down; the space below a straight tube is part of this panel.\n" +
+      "        const depth=(HEAD_C.z-TP.getZ(i))/0.352;\n" +
+      "        const fall=0.024*sstep(0.32,0.51,depth)+0.024*sstep(0.60,0.70,depth);\n" +
+      "        const underspan=0.031*sstep(0.32,0.50,depth)*(1-sstep(0.60,0.74,depth));\n" +
+      "        y-=Math.min(0.0105,0.20*fall+0.26*underspan*(1-sstep(-0.49,0.31,c)));\n" +
+      "        x-=Math.sign(x-HEAD_C.x)*0.003*sstep(0.37,0.67,depth);\n" +
       "      }\n" +
-      "      positions.push(TP.getX(i),y,TP.getZ(i)); uvs.push(t*S.len,c); meta.push({cap:false,si,t,cs:c,sn:tube.sn[i],th:tube.thick[i]});\n" +
+      "      positions.push(x,y,TP.getZ(i)); uvs.push(t*S.len,c); meta.push({cap:false,si,t,cs:c,sn:tube.sn[i],th:tube.thick[i]});\n" +
       "    }\n"],
     ["spike: preserve the cap normal along the central shoulder",
       "  const holes = [], vec = new V3();\n",
@@ -657,7 +681,7 @@ const EDITS = {
       "        }\n"],
     ["spike: distinct material tags without introducing another draw",
       "  B.add(g,{ ex:(p,i)=>meta[i].cap?-0.08:0, uv:true, color:(p,i)=>{const m=meta[i];return m.cap?_c.setRGB(...m.c):_c.setRGB(m.t,m.si < 2 ? (D.cups ? 0.5 : 1) : 0,m.sn*0.5+0.5);}, v3:(p,i)=>{const m=meta[i];return m.cap?[0.012,-4,1]:[m.th,-3,1];}, weights:(p,i)=>weights(meta[i]) });",
-      "  B.add(g,{ ex:(p,i)=>meta[i].cap?-0.08:0, uv:true, color:(p,i)=>{const m=meta[i];return m.cap?_c.setRGB(...m.c):_c.setRGB(m.t,!spike && m.si < 2 ? (D.cups ? 0.5 : 1) : 0,m.sn*0.5+0.5);}, v3:(p,i)=>{const m=meta[i];return m.cap?[0.012,spike?-6:-4,1]:[m.th,spike?-5:-3,1];}, weights:(p,i)=>weights(meta[i]) });"],
+      "  B.add(g,{ ex:(p,i)=>meta[i].cap?-0.08:0, uv:true, color:(p,i)=>{const m=meta[i];return m.cap?_c.setRGB(...m.c):_c.setRGB(m.t,spike ? (m.si === 1 ? 0 : 1) : m.si < 2 ? (D.cups ? 0.5 : 1) : 0,m.sn*0.5+0.5);}, v3:(p,i)=>{const m=meta[i];return m.cap?[0.012,spike?-6:-4,1]:[m.th,spike?-5:-3,1];}, weights:(p,i)=>weights(meta[i]) });"],
     ["spike: the joined scalp replaces just the uncapped variant",
       "  const D = styleIdx === 1 && !hat.rim && lod !== 'far' ? { ...baseD, cap: [Math.max(96, baseD.cap[0]), Math.max(22, baseD.cap[1])] } : baseD;",
       "  const spike = styleIdx === 1 && !hat.rim;\n" +
@@ -666,7 +690,23 @@ const EDITS = {
       "  } else if (styleIdx === 2 && D.lod !== 'far') {\n" +
       "    buildTwinJoinedCap(B, style, D, specs, hat, hatCtx);",
       "  } else if (spike || styleIdx === 2 && D.lod !== 'far') {\n" +
-      "    buildTwinJoinedCap(B, style, D, specs, hat, hatCtx, spike);"],
+      "    buildTwinJoinedCap(B, style, D, specs, hat, hatCtx, spike);\n" +
+      "    if (spike && lod !== 'far') {\n" +
+      "      // The scalp stays closed below all three pouches. Each rigid oval has\n" +
+      "      // its own closed rounded underside and is sunk into the scalp at its root.\n" +
+      "      // Reuse the same head bone, vertex material and batched hair draw.\n" +
+      "      const w=0.352, rings=lod==='hero' ? [14,10] : [10,6];\n" +
+      "      for (const side of [-1,1,0]) {\n" +
+      "        const main=side===0;\n" +
+      "        const g=superEllipsoid((main?0.253:0.219)*w,(main?0.282:0.228)*w,(main?0.310:0.272)*w,0.92,0.94,...rings,q=>{\n" +
+      "          const x=q.x, y=q.y, z=q.z;\n" +
+      "          q.x=x+side*0.311*w; q.y=y+(main?0.519:0.416)*w+side*x*0.24;\n" +
+      "          q.z=(z<0?0.34*z:z)+(main?0.159:0.108)*w-(main?0.42:0.76)*Math.max(0,y)-0.19*Math.min(0,y)-side*0.12*x;\n" +
+      "        });\n" +
+      "        g.translate(HEAD_C.x,HEAD_C.y,HEAD_C.z);\n" +
+      "        B.add(g,{bone:'head',ex:-0.08,v3:[0.012,-6,1],color:()=>_c.setRGB(0,1,2)});\n" +
+      "      }\n" +
+      "    }"],
     ["spike: joint rig shares the mesh already generated by the crown",
       "(joinedTwin && si < 2) || (styleIdx === 0 && !hat.rim), joinedTwin && si >= 2);",
       "spike || (joinedTwin && si < 2) || (styleIdx === 0 && !hat.rim), joinedTwin && si >= 2);"],
@@ -768,8 +808,8 @@ const EDITS = {
       'v3: (q, i) => o.unified ? [hA[i], -3, 1] :',
       'v3: (q, i) => o.unified ? [hA[i], -3, o.foldedRibbon ? 1.1 + Math.abs(N.getX(i)) : o.twinCheek ? -1 : 1] :'],
     ['twin: do not stamp cup circles onto a folded ribbon surface',
-      '!spike && m.si < 2 ? (D.cups ? 0.5 : 1) : 0,m.sn*0.5+0.5',
-      '!spike && specs[m.si].sd.suck ? (D.cups ? 0.5 : 1) : 0,m.sn*0.5+0.5'],
+      'spike ? (m.si === 1 ? 0 : 1) : m.si < 2 ? (D.cups ? 0.5 : 1) : 0,m.sn*0.5+0.5',
+      'spike ? (m.si === 1 ? 0 : 1) : specs[m.si].sd.suck ? (D.cups ? 0.5 : 1) : 0,m.sn*0.5+0.5'],
     ['twin: match the hanging shape below hats',
       '[0.212, -0.140, -0.125], [0.220, -0.200, -0.115], [0.218, -0.265, -0.100], [0.210, -0.325, -0.082], [0.206, -0.355, -0.074]], r0: 0.045, r1: 0.042, taper: 1.35, tipScale: 0.90, flat: 0.72',
       '[0.221, -0.140, -0.125], [0.237, -0.199, -0.111], [0.235, -0.249, -0.087], [0.212, -0.299, -0.063], [0.181, -0.329, -0.057]], r0: 0.045, r1: 0.032, taper: 1.10, tipScale: 0.82, flat: 0.72'],
@@ -789,7 +829,7 @@ const EDITS = {
       '    const lip = sstep(0.47,0.73,t), under=sstep(-0.25,-0.73,c);\n' +
       '    // The exposed tongue is a flat lower plaque with a narrow rolled edge, not a circular end cap.\n' +
       '    const face=-0.72+0.12*Math.pow(Math.abs(s),5);\n' +
-      '    const width = 0.13 + (sd.spikeCenter ? 0.32*sstep(0.49,0.72,t)*(1-0.76*sstep(0.82,1,t)) : 0);\n' +
+      '    const width = 0.13 + (sd.spikeCenter ? 0.32*sstep(0.49,0.72,t)*(1-0.76*sstep(0.82,1,t)) : 0.11*sstep(0.46,0.69,t)*(1-sstep(0.84,1,t)));\n' +
       '    const depth = 1 + (sd.spikeCenter ? 0.45*sstep(0.52,0.73,t)*(1-0.54*sstep(0.91,1,t)) : 0);\n' +
       '    return [lerp(c,face,under*lip)*depth, s*(1+width*lip*(1-0.54*sstep(0.83,1,t)))];\n' +
       '  } : sd.foldedRibbon || sd.twinCheek\n' +
@@ -862,7 +902,7 @@ const EDITS = {
       '  // (the far detail level has too few columns to carry the teeth and keeps the plain line)\n' +
       '  // round the sides and back the bundles end in rounded tips with notches cut up between them, on the same creases\n' +
       '  const iwPoleQ = new THREE.Quaternion().setFromUnitVectors(new V3(...(pole || [0, 1, 0])).normalize(), new V3(0, 1, 0));\n' +
-      '  const iwSpikeLine = az => hairline(az) + 0.086*sstep(1.10,0.70,Math.abs(az)) + 0.125*sstep(1.42,2.65,Math.abs(az));\n' +
+      '  const iwSpikeLine = az => hairline(az) + 0.048*sstep(1.10,0.70,Math.abs(az)) + 0.125*sstep(1.42,2.65,Math.abs(az));\n' +
       '  const line = spike ? iwSpikeLine : foldedPigtails || crest || swoop && !hat?.rim || D && D.lod === \'far\' ? iwLine0 : (az) => iwLine0(az) - S3_TEETH.depth * sstep(S3_TEETH.reach, S3_TEETH.reach - 0.35, Math.abs(az)) * iwTooth((az + S3_TEETH.phase) / S3_TEETH.period) + S3_NAPE.depth * sstep(S3_NAPE.from, S3_NAPE.full, Math.abs(az)) * iwNotch(iwPoleQ, az, iwLine0(az));\n'],
     ['twin: shallow contour grooves on the unbroken folded crown',
       'surface(az, el, capOffset(az, el) - groove(az, el))',
