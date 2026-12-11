@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        stage: [eeltail, bluefin, robo, mako]
+        stage: [mako] # only the admitted release scope; rejected results retained in the report
     env:
       GIT_LFS_SKIP_SMUDGE: '1'
       LIBGL_ALWAYS_SOFTWARE: '1'

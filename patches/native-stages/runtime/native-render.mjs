@@ -277,6 +277,14 @@ function* compactNativeDisplayGeometrySteps(g){
  return {before,after,verticesBefore:p.count,verticesAfter:count};
 }
 
+// Admission is evidence-bound. The other stages retain the original renderer
+// until their own strict A/B replays pass; a new source revision also falls back.
+export function nativeRenderOptimizationAdmitted(stage,sourceSha256,settingsQuality,mobile,query=''){
+ return new URLSearchParams(query).get('nativeRenderOpt')!=='0'&&
+  stage==='mako'&&sourceSha256==='27f6ed7271c652d7a2f6306ed7ebd9ea46076affd9edecb30d5a607ba4a520ad'&&
+  settingsQuality==='high'&&mobile?.ios===true&&mobile?.ipad===true&&mobile?.touch===true;
+}
+
 // Include every quality profile's actual texture identity and channel
 // policy. No sharing across transparent, cutout or underlay sort groups.
 export function nativeOpaqueMaterialFingerprint(src){

@@ -25,7 +25,7 @@ async function fixture(customData=null,options={}) {
   ]);
   const object = { active: true, material: 'concrete', vo: 0, vc: 3, io: 0, ic: 3, collidable: true };
   const data = { vertices, indices: new Uint32Array([0, 1, 2]), manifest: { materials: {}, objects: [object] } };
-  return { display: module.namespace.nativeDisplay(customData||data, new Map(), 'high',options), vertices, compactNativeDisplayGeometry:module.namespace.compactNativeDisplayGeometry,nativeOpaqueMaterialFingerprint:module.namespace.nativeOpaqueMaterialFingerprint,nativeNormalCones:module.namespace.nativeNormalCones, compactNativeIndices:module.namespace.compactNativeIndices, installNativeDisplayCulling:module.namespace.installNativeDisplayCulling, specializeNativeSourceAmbient:module.namespace.specializeNativeSourceAmbient };
+  return { display: module.namespace.nativeDisplay(customData||data, new Map(), 'high',options), vertices, nativeRenderOptimizationAdmitted:module.namespace.nativeRenderOptimizationAdmitted,compactNativeDisplayGeometry:module.namespace.compactNativeDisplayGeometry,nativeOpaqueMaterialFingerprint:module.namespace.nativeOpaqueMaterialFingerprint,nativeNormalCones:module.namespace.nativeNormalCones, compactNativeIndices:module.namespace.compactNativeIndices, installNativeDisplayCulling:module.namespace.installNativeDisplayCulling, specializeNativeSourceAmbient:module.namespace.specializeNativeSourceAmbient };
 }
 
 test('normal cones conservatively certify every incident triangle, including transformed views',async()=>{
@@ -285,4 +285,16 @@ test('optional native display optimization shares compatible opaque materials wi
  assert.equal(candidate.display.group.children.reduce((n,m)=>n+m.geometry.index.count,0),ii.length);
  assert.deepEqual(Array.from(data.indices),ii);
  original.display.dispose();candidate.display.dispose();
+});
+
+test('native render admission permits only the measured source and iPad high profile',async()=>{
+ const {display,nativeRenderOptimizationAdmitted:admit}=await fixture();display.dispose();
+ const sha='27f6ed7271c652d7a2f6306ed7ebd9ea46076affd9edecb30d5a607ba4a520ad',mobile={ios:true,ipad:true,touch:true};
+ assert.equal(admit('mako',sha,'high',mobile),true);
+ assert.equal(admit('mako',sha,'high',mobile,'?nativeRenderOpt=0'),false);
+ for(const stage of ['eeltail','bluefin','robo','undertow','wahoo','airport','hammerhead','humpback','museum','barnacle','sturgeon','urchin','inkblot','mincemeat','manta','hagglefish','flounder','scorch','umami','crableg','shipshape','brinewater'])
+  assert.equal(admit(stage,sha,'high',mobile,'?nativeRenderOpt=1'),false,stage);
+ for(const q of ['low','medium','ultra',undefined])assert.equal(admit('mako',sha,q,mobile),false);
+ for(const m of [undefined,{}, {...mobile,ios:false},{...mobile,touch:false},{...mobile,ipad:false}])assert.equal(admit('mako',sha,'high',m),false);
+ assert.equal(admit('mako','different','high',mobile),false);
 });

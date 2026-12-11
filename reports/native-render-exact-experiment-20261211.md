@@ -9,3 +9,15 @@ Base: 7a502bf9a17aa3f3db3566200d01812b4e440ed3. Independent reconstruction of th
 - Current code has not yet demonstrated the Gemini reported numbers or real-device performance. Four paired production replays and existing native tests are required before considering enabling it. The original R1 AABB and AO hook elision are intentionally not included; they require separate evidence. The four stages are representative, not a claim of all-23 runtime validation.
 
 Follow-up: use a bounded numeric hash table rather than per-vertex string allocation, verify UV cache rebuild predicates, and apply a stricter per-view 0.02% changed-pixel / 17-level maximum RGB gate in addition to the existing thresholds. These are tolerance gates, not a claim of exact rendered pixels.
+
+## Final comparison, exact head 25dd998b8610a934c1a6a04a3bcf21484fc76b54
+Run: https://github.com/rhgrive3/actions/actions/runs/48782479160
+
+| Stage | Whole-frame throughput | Max changed pixels in one view | Maximum channel delta | Verdict |
+| --- | ---: | ---: | ---: | --- |
+| mako | +0.709% | 0 | 0 | PASS |
+| eeltail | +6.603% | 56 | 35 | REJECT |
+| bluefin | -0.571% | 248 | 18 | REJECT |
+| robo | -0.340% | 429 | 24 | REJECT |
+
+Mako: 76 compacted meshes, 93,515 fewer vertices, 3,329,721 fewer display buffer bytes; 42 material aliases; 10,374 released face UV indices (848,016 bytes). Three matched active-play windows and seven bit-identical PNG views; actor/paint digests match. This is SwiftShader with an iPad High settings profile (effective balanced textures), not physical iPad measurement. All existing active native/fast/resource workflows passed on that head. All other stages retain the original renderer; no tolerance changes, no claim of all-stage completion. Source hash and device/profile admission are tested separately. The release A/B matrix now covers the single admitted stage; rejected results above remain part of the record.
