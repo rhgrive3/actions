@@ -129,6 +129,13 @@ test('low-HP retreat is taken only when the escape can work (a ready Bot inside 
   assert.equal(shouldAllowCommonRetreat(brain, mk(STRINGER, 30, READY, 5)), true, 'no ink to fight back');
   // Reference families keep the original retreat.
   assert.equal(botLowHpRetreatWorthwhile({ target: enemyAt(7), seeTimer: 1.2 }, mk(SHOOTER, 15)), true);
+  // DUEL-20261211-RETREAT-ROLLER-BLASTER: rollers and blasters measured worse fighting on
+  // (bot-engagement.mjs RETREAT_UNCHANGED_FAMILIES); d124d8f returned false for both here.
+  const WIDE = { id: 's3-roller-wide', kind: 'roller', family: 'roller', catalogRecord: { family: 'roller' }, range: 6.0 };
+  const RAPID_PRO = { id: 's3-blaster-precision', kind: 'blaster', family: 'blaster', catalogRecord: { family: 'blaster' }, range: 13 };
+  const nearBrain = { target: enemyAt(4), seeTimer: 1.2 };
+  assert.equal(botLowHpRetreatWorthwhile(nearBrain, mk(WIDE, 15, { cooldown: 0 })), true, 'roller keeps the original retreat');
+  assert.equal(botLowHpRetreatWorthwhile(nearBrain, mk(RAPID_PRO, 15, { cooldown: 0 })), true, 'blaster keeps the original retreat');
   // A hidden target is never read.
   const { proxy, reads } = watchedTarget(SHOOTER);
   assert.equal(botLowHpRetreatWorthwhile({ target: proxy, seeTimer: 0.8 }, mk(STRINGER, 15)), true);

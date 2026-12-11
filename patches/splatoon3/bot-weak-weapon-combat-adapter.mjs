@@ -22,8 +22,9 @@ export function adaptBotWeakWeaponCombat(rel, code, replaceOnce) {
     'bot brush allow retreat'
   );
   // The critical-HP (< 20%) retreat used to bypass every check. It now also requires a
-  // feasible escape (enemy not confirmed in sight, outside its remembered reach, or no
-  // ink to fight back); shooter/dualies keep the original behaviour.
+  // feasible or necessary escape (enemy not confirmed in sight, outside its remembered
+  // reach, no ink to fight back, or the Bot's next hit not ready yet); shooter/dualies
+  // keep the original behaviour.
   // Evidence: bot-engagement.mjs botLowHpRetreatWorthwhile; regression
   // patches/splatoon3/tests/bot-weak-weapon-engagement.test.mjs.
   code = replaceOnce(

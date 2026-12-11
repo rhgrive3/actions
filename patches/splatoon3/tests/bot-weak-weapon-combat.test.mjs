@@ -273,9 +273,7 @@ test('shouldAllowCommonRetreat guards Target-18 lethal/charged states and leaves
   const nova = { weapon: { id: 's3-blaster-short' }, weaponRunner: { charging: false }, pos: { x: 0, y: 0, z: 0 } };
   assert.equal(shouldAllowCommonRetreat({ seeTimer: 1.2, target: { pos: { x: 0, y: 0, z: 6 } } }, nova), false, 'Luna Blaster inside 1-shot range holds ground');
   const novaLow = { hp: 35, weapon: { id: 's3-blaster-short' }, weaponRunner: { charging: false }, pos: { x: 0, y: 0, z: 0 } };
-  assert.equal(shouldAllowCommonRetreat({ seeTimer: 1.2, target: { pos: { x: 0, y: 0, z: 10.6 } } }, novaLow), true, 'Luna Blaster < 48 HP allows retreat');
-  assert.equal(shouldAllowCommonRetreat({ seeTimer: 1.2, target: { pos: { x: 0, y: 0, z: 6 } } }, novaLow), false, 'Luna Blaster with a ready shot inside the enemy reach fights on');
-  assert.equal(shouldAllowCommonRetreat({ seeTimer: 1.2, target: { pos: { x: 0, y: 0, z: 6 } } }, { ...novaLow, weaponRunner: { charging: false, cooldown: 0.5 } }), true, 'Luna Blaster still recovering retreats');
+  assert.equal(shouldAllowCommonRetreat({ seeTimer: 1.2, target: { pos: { x: 0, y: 0, z: 6 } } }, novaLow), true, 'Luna Blaster < 48 HP allows retreat');
   const heavyLow = { hp: 40, weapon: { id: 's3-shooter-heavy' }, weaponRunner: { charging: false }, pos: { x: 0, y: 0, z: 0 } };
   assert.equal(shouldAllowCommonRetreat({ seeTimer: 1.2, target: { pos: { x: 0, y: 0, z: 8 } } }, heavyLow), true, '.96 Gal < 55 HP allows retreat');
   const wiperLow = { hp: 30, weapon: { id: 's3-saber-lite' }, weaponRunner: { charging: false }, pos: { x: 0, y: 0, z: 0 } };

@@ -84,7 +84,14 @@ export function botThreatReach(brain) {
 // visible enemy weapon (never a hidden enemy's live state).
 const ESCAPE_REACH_MARGIN = 0.5;
 const ESCAPE_MIN_INK = 0.08;
-const RETREAT_UNCHANGED_FAMILIES = new Set(['shooter', 'dualies']);
+// Families kept on the original retreat. Shooter/dualies are the reference. Roller and
+// blaster were measured worse when fighting on (regression ID DUEL-20261211-RETREAT-ROLLER-
+// BLASTER, d124d8f vs 7a502bf, 1v1 depot vs Splattershot, seeds 9101..9909 x both sides):
+// Wide Roller 0.675 -> 0.449 K/D [-0.398, -0.069], Rapid Blaster Pro 0.702 -> 0.588
+// [-0.214, -0.036]; seeds 9606..9909 alone (never used before) 0.51 -> 0.33 and 0.86 -> 0.77.
+// Their damage arrives after a swing windup or a slow shot, so a short cooldown does not
+// mean the next hit lands before the enemy's last shot.
+const RETREAT_UNCHANGED_FAMILIES = new Set(['shooter', 'dualies', 'roller', 'blaster']);
 
 /** False when turning to retreat would only hand the visible enemy free hits. */
 export function botLowHpRetreatWorthwhile(brain, actor) {

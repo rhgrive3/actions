@@ -69,7 +69,8 @@ const STRONG_FAMILIES = new Set(['shooter', 'dualies']);
 export function shouldAllowCommonRetreat(brain, actor) {
   if (!brain || !actor) return true;
   // Escape feasibility first (bot-engagement.mjs): inside the visible enemy's reach a
-  // retreat only hands over free hits, so every non-shooter/dualies Bot fights on.
+  // retreat only hands over free hits, so a non-shooter/dualies Bot whose next hit is
+  // ready (botNextHitReady) fights on.
   if (!botLowHpRetreatWorthwhile(brain, actor)) return false;
   const wId = actor.weapon?.id;
   if (!TARGET_18_COMBAT_IDS.has(wId) && !SWARM2_EXTRA_COMBAT_IDS.has(wId) && wId !== 'charger_scope') return true;
