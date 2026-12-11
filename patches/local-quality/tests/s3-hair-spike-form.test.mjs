@@ -7,7 +7,7 @@ const fixture = sourceLoadedActorFixture({
   extraExports: "export {getHairStyle, HEAD_C} from './src/game/character-geo.js';",
 });
 
-test('Spike keeps three grafted, swept-back quiffs and a short scalp at every LOD', async () => {
+test('Spike has three connected front ridges and three separately hinged rear wedges at every LOD', async () => {
   const { G, getHairStyle, HEAD_C } = await fixture;
   G.settings.quality = 'high';
   const endBounds = [];
@@ -20,18 +20,36 @@ test('Spike keeps three grafted, swept-back quiffs and a short scalp at every LO
     const isQuiff = i => aHair.getY(i) === -5;
     const isScalp = i => isQuiff(i) || (aHair.getY(i) === -6 && color.getZ(i) === 2);
     const indices = geo.index.array;
-    const used = [...new Set(indices)].filter(isQuiff);
-    assert.ok(used.length > 190, `${lod}: all the lobe tubes are emitted`);
-    const peak = Math.max(...used.map(i => p.getY(i)));
+    const referenced = [...new Set(indices)];
+    const used = referenced.filter(isQuiff);
+    const front = referenced.filter(i => isScalp(i) && !isQuiff(i) && p.getZ(i) > HEAD_C.z + 0.037);
+    assert.ok(used.length > 190, `${lod}: all the rear wedges are emitted`);
+    const peak = Math.max(...front.map(i => p.getY(i)));
+    const scalp = referenced.filter(i => isScalp(i) && !isQuiff(i));
+    const high = scalp.reduce((a,i) => p.getY(i)>p.getY(a)?i:a,scalp[0]);
+    assert.ok(p.getZ(high) < HEAD_C.z - 0.074 && p.getZ(high) > HEAD_C.z - 0.15,
+      'the swept crown apex is behind the head center, not above the forehead');
+
     const back = Math.min(...used.map(i => p.getZ(i)));
     const spread = Math.max(...used.map(i => p.getX(i))) - Math.min(...used.map(i => p.getX(i)));
-    assert.ok(peak > HEAD_C.y + 0.26 && peak < HEAD_C.y + 0.31, 'raise the crown, not a flat helmet');
-    assert.ok(back < HEAD_C.z - 0.245 && spread > 0.25 && spread < 0.31, 'the last lobe overhangs a short scalp');
+    assert.ok(peak > HEAD_C.y + 0.226 && peak < HEAD_C.y + 0.31, 'the raised front is part of the connected scalp');
+    for (const sign of [-1, 1]) {
+      const top = Math.max(...front.filter(i=>sign*(p.getX(i)-HEAD_C.x)>0.085).map(i=>p.getY(i)));
+      assert.ok(top > HEAD_C.y + 0.177 && top < peak - 0.010, 'the front side lobes sit below the middle one');
+    }
+    assert.ok(Math.max(...used.map(i => p.getZ(i))) < HEAD_C.z - 0.029, 'hinged wedges must not reach the forehead');
+    assert.ok(back < HEAD_C.z - 0.245 && spread > 0.24 && spread < 0.37, 'three back leaves overhang a short scalp');
     endBounds.push({ peak, back });
+    const tips = [];
     for (let si = 0; si < 3; si++) {
       const origin = rest[`hair${si}_0`], tip = rest[`hairTip${si}`];
-      assert.ok(origin.z - tip.z > 0.25, 'each rigidly rooted chain sweeps backward');
-      assert.ok(tip.y > HEAD_C.y + 0.16, 'these ends belong to the crown, not the nape');
+      assert.ok(origin.z < HEAD_C.z - 0.040 && origin.z - tip.z > 0.11, 'each hinge starts on the back half and sweeps toward the nape');
+      assert.ok(tip.y > HEAD_C.y + 0.076, 'even the low outer wedges stay above the ears');
+      tips.push(tip);
+    }
+    for (const i of [0, 2]) {
+      assert.ok(tips[i].y < tips[1].y - 0.024, 'the side wedges drop away under the middle one');
+      assert.ok(tips[i].z > tips[1].z + 0.041, 'the outer wings do not reach as far back as the middle leaf');
     }
 
     // Collapse only double-written UV seam coordinates. Every exposed lobe edge
