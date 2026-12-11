@@ -11,7 +11,8 @@ const known = Object.freeze({
   'cargo.png': '56de109b4c842372020605b718ef84bfbcb605fff2509ab8caf26fd3c1c0b874',
   // Rebaked after joining the two boarding-floor seams; verified with Pillow.
   'kelpline.png': '9ed378b948601997a9924b0dbe1dfc8c878701a6a424203062b7d24575941678',
-  'tidewater.png': 'bc781f717db6f5871cdb5e71f290813d008242e4ced574806135b2090e40dd8f',
+  // Rebaked for the lowered basin; source and built pixels verified independently with Pillow.
+  'tidewater.png': '2859bdaf03fcc2010181e2dbc140a8ff895b57692bd8f820e0b3dd68f06b7330',
   'halyard.png': '5452532be3a23c4dd0383f2ad3ff54cf1554cc348c5cf378ca5633433ecb11ef',
 });
 
