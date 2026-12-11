@@ -242,7 +242,7 @@ function bench(b, x, y, z, sign) {
     y + dy, z, 0.13, 0.20, 3.1);
   for (const dz of [-1.25, 1.25]) b.tube('metal', INK,
     [[x - sign * 0.24, y + 0.66, z + dz], [x - sign * 0.22, y + 0.96, z + dz],
-      [x + sign * 0.28, y + 0.96, z + dz]], 0.045, 5);
+      [x + sign * 0.28, y + 0.96, z + dz]], 0.045, 5, 5);
 }
 
 function plantedSeat(b, leaf, x, y, z, sign, tree = false) {
@@ -312,7 +312,7 @@ function terminalFront(b, leaf, sign) {
   });
 }
 
-function dockSafety(b, ring, sign) {
+function dockSafety(b, rescueRing, hoseCoil, sign) {
   b.scope(`kelpline-quay-safety-${sign}`, 'exterior', () => {
     const x = sign * 47.30, ground = 2.5;
     for (const z0 of [-47, 47]) {
@@ -320,7 +320,7 @@ function dockSafety(b, ring, sign) {
       b.box('metal', INK, x, ground + 1.45, z, 0.11, 2.9, 0.11);
       b.chamfer('metal', CREAM, x, ground + 2.05, z, 0.14, 1.45, 1.30, 0.05);
       const front = x - sign * 0.16, yaw = -sign * Math.PI / 2;
-      b.add('metal', ring, '#d7c8a2', [front, ground + 2.14, z], [1, 1, 1], [0, yaw, 0]);
+      b.add('metal', rescueRing, '#d7c8a2', [front, ground + 2.14, z], [1, 1, 1], [0, yaw, 0]);
       // Four cloth straps cross the cream rescue ring. Their subdued red is a
       // maritime safety accent; no team-colored light or flashing animation.
       for (let i = 0; i < 4; i++) {
@@ -338,10 +338,10 @@ function dockSafety(b, ring, sign) {
       for (const dz of [-0.43, 0.43]) b.beam('metal', '#788e7e',
         [cx + sign * 0.18, ground, z + dz], [cx, cy, z + dz], 0.09);
       b.cylinder('metal', '#aab5a6', cx, cy, z, 0.57, 0.35, [0, 0, Math.PI / 2]);
-      for (const size of [0.93, 0.70, 0.46]) b.add('rubber', ring, '#5c695b',
+      for (const size of [0.93, 0.70, 0.46]) b.add('rubber', hoseCoil, '#5c695b',
         [cx - sign * 0.22, cy, z], [size, size, size], [0, -sign * Math.PI / 2, 0]);
       b.tube('rubber', '#5c695b', [[cx - sign * 0.23, cy - 0.18, z + 0.45],
-        [cx - sign * 0.25, ground + 0.20, z + 0.63], [cx - sign * 0.36, ground + 0.12, z + 0.94]], 0.045, 5);
+        [cx - sign * 0.25, ground + 0.20, z + 0.63], [cx - sign * 0.36, ground + 0.12, z + 0.94]], 0.045, 5, 5);
     }
   });
 }
@@ -595,7 +595,8 @@ function lowerPlantRoom(b, layout) {
 export function dressKelplineLife(b, layout) {
   if (layout?.map3?.id !== 'kelpline') return;
   const leaf = new THREE.IcosahedronGeometry(1, 1);
-  const ring = new THREE.TorusGeometry(0.47, 0.095, 6, 16);
+  const rescueRing = new THREE.TorusGeometry(0.47, 0.095, 5, 12);
+  const hoseCoil = new THREE.TorusGeometry(0.47, 0.095, 5, 10);
   try {
     (layout.map3Obstacles || layout.map3.obstacles).forEach(o => coverDetails(b, o));
     transferIsland(b, layout);
@@ -605,10 +606,10 @@ export function dressKelplineLife(b, layout) {
       freightGantry(b, sign);
       harborShuttle(b, sign);
       terminalFront(b, leaf, sign);
-      dockSafety(b, ring, sign);
+      dockSafety(b, rescueRing, hoseCoil, sign);
       workingQuay(b, leaf, sign);
     }
   } finally {
-    leaf.dispose(); ring.dispose();
+    leaf.dispose(); rescueRing.dispose(); hoseCoil.dispose();
   }
 }

@@ -46,8 +46,217 @@ function releaseTextures() {
   if (--textureUsers === 0) { Object.values(textures).forEach(t => t.dispose()); textures = null; }
 }
 
+// L_inf-optimal curvature-adaptive knots for Kelpline canopy arches y(t) = 0.16 * w * sin(pi * t).
+const KELPLINE_CANOPY_KNOTS = Object.freeze([
+  0, 0.145988, 0.232592, 0.306368, 0.373738, 0.437647, 0.5,
+  0.562353, 0.626262, 0.693632, 0.767408, 0.854012, 1,
+]);
+
+// Unit cylinder with rim-fan planar caps (N-2 tris/cap, no redundant center vertex)
+// and optional cap omission when an end is flush-buried in solid geometry.
+function createTrimCylinder(radialSegments, caps = 'both') {
+  const pos = [], norm = [], uv = [], idx = [];
+  for (let i = 0; i <= radialSegments; i++) {
+    const u = i / radialSegments, a = u * TAU, s = Math.sin(a), c = Math.cos(a);
+    pos.push(s, 0.5, c, s, -0.5, c);
+    norm.push(s, 0, c, s, 0, c);
+    uv.push(u, 1, u, 0);
+  }
+  for (let i = 0; i < radialSegments; i++) {
+    const t0 = i * 2, b0 = t0 + 1, t1 = t0 + 2, b1 = t0 + 3;
+    idx.push(t0, b0, b1, t0, b1, t1);
+  }
+  const addCap = (y, ny) => {
+    const base = pos.length / 3;
+    for (let i = 0; i < radialSegments; i++) {
+      const a = (i / radialSegments) * TAU, s = Math.sin(a), c = Math.cos(a);
+      pos.push(s, y, c);
+      norm.push(0, ny, 0);
+      uv.push(0.5 * s + 0.5, 0.5 * c + 0.5);
+    }
+    for (let i = 1; i < radialSegments - 1; i++) {
+      if (ny > 0) idx.push(base, base + i, base + i + 1);
+      else idx.push(base, base + i + 1, base + i);
+    }
+  };
+  if (caps === 'both' || caps === 'top') addCap(0.5, 1);
+  if (caps === 'both' || caps === 'bottom') addCap(-0.5, -1);
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(norm, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx);
+  return g;
+}
+
+// Analytical swept arch rib along x(t) = (t - 0.5) * w, y(t) = sin(pi * t) * w * 0.16 + 0.03.
+function createArchRibGeometry(knots, w, radius, sides) {
+  const pos = [], norm = [], uv = [], idx = [];
+  const ringStride = sides + 1;
+  for (let i = 0; i < knots.length; i++) {
+    const t = knots[i];
+    const cx = (t - 0.5) * w;
+    const cy = Math.sin(t * Math.PI) * w * 0.16 + 0.03;
+    const tx = w, ty = Math.cos(t * Math.PI) * Math.PI * w * 0.16;
+    const tLen = Math.hypot(tx, ty);
+    // In-plane upward normal N = (-ty, tx, 0) / |T|, binormal B = (0, 0, 1).
+    const nx = -ty / tLen, ny = tx / tLen;
+    for (let j = 0; j <= sides; j++) {
+      const v = j / sides, phi = v * TAU, cp = Math.cos(phi), sp = Math.sin(phi);
+      const rnx = nx * cp, rny = ny * cp, rnz = sp;
+      pos.push(cx + rnx * radius, cy + rny * radius, rnz * radius);
+      norm.push(rnx, rny, rnz);
+      uv.push(t, v);
+    }
+    if (i < knots.length - 1) {
+      const r0 = i * ringStride, r1 = r0 + ringStride;
+      for (let j = 0; j < sides; j++) {
+        const a = r0 + j, b = r1 + j, c = a + 1, d = b + 1;
+        idx.push(a, c, b, c, d, b);
+      }
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(norm, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx);
+  return g;
+}
+
+// Lossless bit-exact vertex deduplication across position/normal/uv/color (normalizing -0.0 to +0.0).
+function deduplicateExactGeometry(geometry) {
+  const attrs = geometry?.attributes;
+  if (!attrs?.position || !attrs?.normal || !attrs?.uv || !attrs?.color) return geometry;
+  const count = attrs.position.count;
+  if (count === 0) return geometry;
+  const posA = attrs.position.array;
+  const normA = attrs.normal.array;
+  const uvA = attrs.uv.array;
+  const colA = attrs.color.array;
+  const srcIdx = geometry.index ? geometry.index.array : null;
+  const idxCount = srcIdx ? srcIdx.length : count;
+
+  const posU = new Uint32Array(posA.buffer, posA.byteOffset, posA.length);
+  const normU = new Uint32Array(normA.buffer, normA.byteOffset, normA.length);
+  const uvU = new Uint32Array(uvA.buffer, uvA.byteOffset, uvA.length);
+  const colU = new Uint32Array(colA.buffer, colA.byteOffset, colA.length);
+
+  let cap = 16;
+  while (cap < count * 2) cap <<= 1;
+  const mask = cap - 1;
+  const table = new Int32Array(cap).fill(-1);
+  const remap = new Uint32Array(count);
+  const uniqueSrc = new Uint32Array(count);
+  let uniqueCount = 0;
+
+  for (let i = 0; i < count; i++) {
+    const i3 = i * 3, i2 = i * 2;
+    const p0 = posU[i3] === 0x80000000 ? 0 : posU[i3];
+    const p1 = posU[i3 + 1] === 0x80000000 ? 0 : posU[i3 + 1];
+    const p2 = posU[i3 + 2] === 0x80000000 ? 0 : posU[i3 + 2];
+    const n0 = normU[i3] === 0x80000000 ? 0 : normU[i3];
+    const n1 = normU[i3 + 1] === 0x80000000 ? 0 : normU[i3 + 1];
+    const n2 = normU[i3 + 2] === 0x80000000 ? 0 : normU[i3 + 2];
+    const u0 = uvU[i2] === 0x80000000 ? 0 : uvU[i2];
+    const u1 = uvU[i2 + 1] === 0x80000000 ? 0 : uvU[i2 + 1];
+    const c0 = colU[i3] === 0x80000000 ? 0 : colU[i3];
+    const c1 = colU[i3 + 1] === 0x80000000 ? 0 : colU[i3 + 1];
+    const c2 = colU[i3 + 2] === 0x80000000 ? 0 : colU[i3 + 2];
+
+    let h = 2166136261;
+    h = Math.imul(h ^ p0, 16777619); h = Math.imul(h ^ p1, 16777619); h = Math.imul(h ^ p2, 16777619);
+    h = Math.imul(h ^ n0, 16777619); h = Math.imul(h ^ n1, 16777619); h = Math.imul(h ^ n2, 16777619);
+    h = Math.imul(h ^ u0, 16777619); h = Math.imul(h ^ u1, 16777619);
+    h = Math.imul(h ^ c0, 16777619); h = Math.imul(h ^ c1, 16777619); h = Math.imul(h ^ c2, 16777619);
+    // Murmur3 32-bit avalanche finalizer to eliminate low-bit clustering from shared colors.
+    h ^= h >>> 16; h = Math.imul(h, 0x85ebca6b); h ^= h >>> 13; h = Math.imul(h, 0xc2b2ae35); h ^= h >>> 16;
+
+    let slot = h & mask;
+    let found = -1;
+    while (table[slot] !== -1) {
+      const uid = table[slot];
+      const si = uniqueSrc[uid], s3 = si * 3, s2 = si * 2;
+      if (
+        (posU[s3] === 0x80000000 ? 0 : posU[s3]) === p0 &&
+        (posU[s3 + 1] === 0x80000000 ? 0 : posU[s3 + 1]) === p1 &&
+        (posU[s3 + 2] === 0x80000000 ? 0 : posU[s3 + 2]) === p2 &&
+        (normU[s3] === 0x80000000 ? 0 : normU[s3]) === n0 &&
+        (normU[s3 + 1] === 0x80000000 ? 0 : normU[s3 + 1]) === n1 &&
+        (normU[s3 + 2] === 0x80000000 ? 0 : normU[s3 + 2]) === n2 &&
+        (uvU[s2] === 0x80000000 ? 0 : uvU[s2]) === u0 &&
+        (uvU[s2 + 1] === 0x80000000 ? 0 : uvU[s2 + 1]) === u1 &&
+        (colU[s3] === 0x80000000 ? 0 : colU[s3]) === c0 &&
+        (colU[s3 + 1] === 0x80000000 ? 0 : colU[s3 + 1]) === c1 &&
+        (colU[s3 + 2] === 0x80000000 ? 0 : colU[s3 + 2]) === c2
+      ) {
+        found = uid;
+        break;
+      }
+      slot = (slot + 1) & mask;
+    }
+    if (found === -1) {
+      found = uniqueCount++;
+      table[slot] = found;
+      uniqueSrc[found] = i;
+    }
+    remap[i] = found;
+  }
+
+  // Note: WebGL2 reserves 0xFFFF (65535) for primitive restart, so max valid Uint16 index is 65534 (<= 65535 verts).
+  const wantU16 = uniqueCount <= 65535;
+  const outIdxBuf = wantU16 ? new Uint16Array(idxCount) : new Uint32Array(idxCount);
+  let wIdx = 0;
+  for (let i = 0; i < idxCount; i += 3) {
+    const a = remap[srcIdx ? srcIdx[i] : i];
+    const b = remap[srcIdx ? srcIdx[i + 1] : i + 1];
+    const c = remap[srcIdx ? srcIdx[i + 2] : i + 2];
+    if (a === b || b === c || c === a) continue;
+    outIdxBuf[wIdx++] = a; outIdxBuf[wIdx++] = b; outIdxBuf[wIdx++] = c;
+  }
+
+  // Fast-path: no duplicate vertices, no degenerate triangles, and index buffer already optimal.
+  if (uniqueCount === count && wIdx === idxCount && srcIdx && (wantU16 ? srcIdx instanceof Uint16Array : srcIdx instanceof Uint32Array)) {
+    return geometry;
+  }
+
+  const outPos = new Float32Array(uniqueCount * 3);
+  const outNorm = new Float32Array(uniqueCount * 3);
+  const outUv = new Float32Array(uniqueCount * 2);
+  const outCol = new Float32Array(uniqueCount * 3);
+  for (let u = 0; u < uniqueCount; u++) {
+    const si = uniqueSrc[u], s3 = si * 3, s2 = si * 2, d3 = u * 3, d2 = u * 2;
+    outPos[d3] = posA[s3] === 0 ? 0 : posA[s3];
+    outPos[d3 + 1] = posA[s3 + 1] === 0 ? 0 : posA[s3 + 1];
+    outPos[d3 + 2] = posA[s3 + 2] === 0 ? 0 : posA[s3 + 2];
+    outNorm[d3] = normA[s3] === 0 ? 0 : normA[s3];
+    outNorm[d3 + 1] = normA[s3 + 1] === 0 ? 0 : normA[s3 + 1];
+    outNorm[d3 + 2] = normA[s3 + 2] === 0 ? 0 : normA[s3 + 2];
+    outUv[d2] = uvA[s2] === 0 ? 0 : uvA[s2];
+    outUv[d2 + 1] = uvA[s2 + 1] === 0 ? 0 : uvA[s2 + 1];
+    outCol[d3] = colA[s3] === 0 ? 0 : colA[s3];
+    outCol[d3 + 1] = colA[s3 + 1] === 0 ? 0 : colA[s3 + 1];
+    outCol[d3 + 2] = colA[s3 + 2] === 0 ? 0 : colA[s3 + 2];
+  }
+
+  const finalIdx = wIdx === idxCount ? outIdxBuf : outIdxBuf.slice(0, wIdx);
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', new THREE.BufferAttribute(outPos, 3));
+  out.setAttribute('normal', new THREE.BufferAttribute(outNorm, 3));
+  out.setAttribute('uv', new THREE.BufferAttribute(outUv, 2));
+  out.setAttribute('color', new THREE.BufferAttribute(outCol, 3));
+  out.setIndex(new THREE.BufferAttribute(finalIdx, 1));
+  geometry.dispose();
+  return out;
+}
+
 const box = new THREE.BoxGeometry(1, 1, 1);
 const cylinder = new THREE.CylinderGeometry(1, 1, 1, 12);
+const cyl12Both = createTrimCylinder(12, 'both');
+const cyl12Top = createTrimCylinder(12, 'top');
+const cyl8Both = createTrimCylinder(8, 'both');
+const cyl8Top = createTrimCylinder(8, 'top');
+const cyl8Open = createTrimCylinder(8, 'none');
 const leafCluster = new THREE.SphereGeometry(1, 6, 4);
 const sheet = new THREE.PlaneGeometry(1, 1);
 const unitY = new THREE.Vector3(0, 1, 0);
@@ -102,7 +311,7 @@ class ArtBuilder {
     if (this.owner) { if (!g.boundingBox) g.computeBoundingBox(); this.owner.bounds.union(g.boundingBox); this.owner.parts++; }
   }
   box(mat, col, x, y, z, w, h, d, ry = 0) { this.add(mat, box, col, [x, y, z], [w, h, d], [0, ry, 0]); }
-  cylinder(mat, col, x, y, z, radius, height, rotation = null) { this.add(mat, cylinder, col, [x, y, z], [radius, height, radius], rotation); }
+  cylinder(mat, col, x, y, z, radius, height, rotation = null, geom = null) { this.add(mat, geom || (this.stage.id === 'kelpline' ? cyl12Both : cylinder), col, [x, y, z], [radius, height, radius], rotation); }
   decal(tile, position, width, height, rotation = [0, 0, 0]) {
     const r = MAP3_SIGN_TILES[tile];
     if (!r) throw new Error(`Unknown MAP3 print tile: ${tile}`);
@@ -118,9 +327,9 @@ class ArtBuilder {
     const q = new THREE.Quaternion().setFromUnitVectors(unitY, axis.normalize());
     this.add(mat, box, col, a.map((v, i) => (v + b[i]) / 2), [width, length, depth], q);
   }
-  tube(mat, col, points, radius = 0.065, sides = 6) {
+  tube(mat, col, points, radius = 0.065, sides = 6, segments = null) {
     const curve = new THREE.CatmullRomCurve3(points.map(p => new THREE.Vector3(...p)));
-    const g = new THREE.TubeGeometry(curve, Math.max(8, points.length * 3), radius, sides, false);
+    const g = new THREE.TubeGeometry(curve, segments ?? Math.max(8, points.length * 3), radius, sides, false);
     this.add(mat, g, col); g.dispose();
   }
   chamfer(mat, col, x, y, z, w, h, d, radius = 0.16) {
@@ -140,6 +349,15 @@ class ArtBuilder {
       mesh.castShadow = castShadow && key !== 'glass' && key !== 'glow'; mesh.receiveShadow = key !== 'glow'; group.add(mesh);
     }
     this.buckets.clear(); // release build-only typed arrays after the merge
+    if (this.stage.id === 'kelpline') {
+      for (const mesh of group.children) {
+        if (!mesh.isMesh || !mesh.geometry) continue;
+        mesh.geometry = deduplicateExactGeometry(mesh.geometry);
+        mesh.geometry.computeBoundingBox();
+        mesh.geometry.computeBoundingSphere();
+        if (mesh.geometry.boundingSphere) mesh.geometry.boundingSphere.radius += Math.max(1e-4, mesh.geometry.boundingSphere.radius * 1e-6);
+      }
+    }
     group.userData.map3Art = { stage: this.stage.id, records: this.records.map(r => ({ id: r.id, constraint: r.constraint, min: r.bounds.min.toArray(), max: r.bounds.max.toArray(), parts: r.parts })) };
   }
 }
@@ -216,6 +434,10 @@ function tidewaterCover(b, o, index) {
     b.box('metal', p.warm, cx, o.y1 + 0.009, cz, Math.min(0.55, x1 - x0 - 0.4), 0.018, Math.min(0.18, z1 - z0 - 0.3));
   });
 }
+function kelplineBadge(b, frame, x, y, radius, color, geom, zOffset = 0.012) {
+  const p = frame.at(x, y, zOffset), q = new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.PI / 2, frame.yaw, 0, 'YXZ'));
+  b.add('metal', geom, color, p, [radius, 0.024, radius], q);
+}
 function kelplineCover(b, o, index) {
   const p = b.palette, h = o.y1 - o.y0;
   b.scope(o.id, 'obstacle-skin', () => {
@@ -224,7 +446,7 @@ function kelplineCover(b, o, index) {
     for (let side = 0; side < 4; side++) faceFrame(b, o, side, f => {
       for (const x of [-f.width / 2 + 0.17, f.width / 2 - 0.17]) {
         f.panel('metal', p.dark, x, h / 2, 0.14, h - 0.22);
-        for (const y of [0.30, h - 0.30]) roundBadge(b, f, x, y, 0.045, p.metal);
+        for (const y of [0.30, h - 0.30]) kelplineBadge(b, f, x, y, 0.045, p.metal, cyl8Top);
       }
       if (f.width < 1.3) return;
       if (/kiosk|spawn|bridge_edge/.test(o.id)) {
@@ -239,8 +461,8 @@ function kelplineCover(b, o, index) {
         // circular service hatch, while the large central paint face stays clear.
         for (let x = -f.width / 2 + 0.43; x < f.width / 2 - 0.3; x += 0.34) f.panel('metal', p.metal, x, h - 0.37, 0.10, 0.16);
         const x = -f.width / 2 + 0.62;
-        roundBadge(b, f, x, Math.min(h * 0.52, 0.92), 0.24, p.dark);
-        roundBadge(b, f, x, Math.min(h * 0.52, 0.92), 0.16, p.metal);
+        kelplineBadge(b, f, x, Math.min(h * 0.52, 0.92), 0.24, p.dark, cyl12Top);
+        kelplineBadge(b, f, x, Math.min(h * 0.52, 0.92), 0.16, p.metal, cyl12Top, 0.014);
         f.panel('metal', p.warm, f.width / 2 - 0.42, h * 0.52, 0.11, Math.min(h * 0.3, 0.55));
       }
     });
@@ -292,7 +514,8 @@ function floorArt(b, floor) {
     if (/spawn|arrival|concourse|boarding_rear|ferry|lower_court/.test(floor.id)) {
       // Sparse tactile studs along one short edge; 0.018 WU relief, not a step.
       const z = z0 + 0.45, n = Math.min(24, Math.floor((x1 - x0 - 1) / 0.48));
-      for (let i = 0; i < n; i++) for (let j = 0; j < 2; j++) b.cylinder('metal', p.warm, x0 + 0.5 + i * 0.48, y + 0.009, z + j * 0.18, 0.036, 0.018);
+      const studGeom = b.stage.id === 'kelpline' ? cyl8Top : null;
+      for (let i = 0; i < n; i++) for (let j = 0; j < 2; j++) b.cylinder('metal', p.warm, x0 + 0.5 + i * 0.48, y + 0.009, z + j * 0.18, 0.036, 0.018, null, studGeom);
     }
   });
 }
@@ -319,27 +542,42 @@ function lamp(b, x, y, z, inward = 1) {
   const p = b.palette;
   b.cylinder('metal', p.dark, x, y + 0.22, z, 0.28, 0.44);
   b.cylinder('metal', p.dark, x, y + 2.8, z, 0.095, 5.3);
-  b.tube('metal', p.dark, [[x, y + 5.2, z], [x, y + 5.7, z], [x + inward * 0.4, y + 5.92, z], [x + inward * 1.05, y + 5.8, z]], 0.085);
+  if (b.stage.id === 'kelpline') b.tube('metal', p.dark, [[x, y + 5.2, z], [x, y + 5.7, z], [x + inward * 0.4, y + 5.92, z], [x + inward * 1.05, y + 5.8, z]], 0.085, 5, 6);
+  else b.tube('metal', p.dark, [[x, y + 5.2, z], [x, y + 5.7, z], [x + inward * 0.4, y + 5.92, z], [x + inward * 1.05, y + 5.8, z]], 0.085);
   b.chamfer('metal', p.accent, x + inward * 1.03, y + 5.72, z, 0.80, 0.15, 0.44, 0.12);
   b.box('glow', p.lamp, x + inward * 1.03, y + 5.63, z, 0.62, 0.035, 0.28);
 }
 function canopy(b, x, y, z, w, d, terminal = false, clothColor = b.palette.stone) {
-  const p = b.palette, segments = 16;
+  const p = b.palette, isKelpline = b.stage.id === 'kelpline';
+  const knots = isKelpline ? KELPLINE_CANOPY_KNOTS : null;
+  const segments = knots ? knots.length - 1 : 16;
   const verts = [], normals = [], uvs = [], indices = [];
   for (let i = 0; i <= segments; i++) {
-    const t = i / segments, xx = (t - 0.5) * w, yy = Math.sin(t * Math.PI) * w * 0.16;
+    const t = knots ? knots[i] : i / segments, xx = (t - 0.5) * w, yy = Math.sin(t * Math.PI) * w * 0.16;
     for (const side of [-1, 1]) { verts.push(x + xx, y + yy, z + side * d / 2); normals.push(0, 1, 0); uvs.push(t * 4, side > 0 ? 2 : 0); }
     if (i < segments) { const a = i * 2; indices.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
   }
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2)); g.setIndex(indices); g.computeVertexNormals();
   b.add(terminal ? 'glass' : 'canopy', g, terminal ? p.glass : clothColor); g.dispose();
-  for (let j = 0; j <= 4; j++) {
-    const zz = z - d / 2 + j * d / 4, points = [];
-    for (let i = 0; i <= 8; i++) points.push([x + (i / 8 - 0.5) * w, y + Math.sin(i / 8 * Math.PI) * w * 0.16 + 0.03, zz]);
-    b.tube('metal', j === 0 || j === 4 ? p.accent : p.metal, points, j === 0 || j === 4 ? 0.09 : 0.045);
+  if (isKelpline) {
+    const outerRib = createArchRibGeometry(knots, w, 0.09, 6);
+    const innerRib = createArchRibGeometry(knots, w, 0.045, 6);
+    try {
+      for (let j = 0; j <= 4; j++) {
+        const zz = z - d / 2 + j * d / 4, outer = j === 0 || j === 4;
+        b.add('metal', outer ? outerRib : innerRib, outer ? p.accent : p.metal, [x, y, zz]);
+      }
+    } finally { outerRib.dispose(); innerRib.dispose(); }
+  } else {
+    for (let j = 0; j <= 4; j++) {
+      const zz = z - d / 2 + j * d / 4, points = [];
+      for (let i = 0; i <= 8; i++) points.push([x + (i / 8 - 0.5) * w, y + Math.sin(i / 8 * Math.PI) * w * 0.16 + 0.03, zz]);
+      b.tube('metal', j === 0 || j === 4 ? p.accent : p.metal, points, j === 0 || j === 4 ? 0.09 : 0.045);
+    }
   }
+  const colGeom = isKelpline ? cyl8Open : null;
   for (const xx of [x - w / 2 + 0.18, x + w / 2 - 0.18]) for (const zz of [z - d / 2 + 0.16, z + d / 2 - 0.16]) {
-    b.cylinder('metal', p.dark, xx, y - 1.65, zz, 0.09, 3.3);
+    b.cylinder('metal', p.dark, xx, y - 1.65, zz, 0.09, 3.3, null, colGeom);
     b.beam('metal', p.accent, [xx, y - 0.75, zz], [xx + (x - xx) * 0.32, y + 0.23, zz], 0.09);
   }
 }
@@ -408,10 +646,12 @@ function kelplineExterior(b) {
       signBars(b, x, 9.8, z + 2.7 * s, 6.6, 1.0, 'FERRY');
       for (let i = -2; i <= 2; i++) {
         const zz = z + i * 5.8;
-        b.cylinder('metal', p.dark, x - s * 6.0, 2.6, zz, 0.25, 0.95);
-        b.cylinder('metal', p.warm, x - s * 6.0, 3.12, zz, 0.34, 0.16);
-        const torus = new THREE.TorusGeometry(0.55, 0.18, 8, 14);
-        b.add('rubber', torus, '#303b40', [x - s * 7.05, 0.6, zz], [1, 1, 1], [0, Math.PI / 2, 0]); torus.dispose();
+        b.cylinder('metal', p.dark, x - s * 6.0, 2.6, zz, 0.25, 0.95, null, cyl8Top);
+        b.cylinder('metal', p.warm, x - s * 6.0, 3.12, zz, 0.34, 0.16, null, cyl12Both);
+        // Perimeter fender toruses previously placed at [x - s * 7.05, 0.6, zz]
+        // (|x| in [47.77, 48.13], y in [-0.13, 1.33]) are 100% buried >= 1.17m inside
+        // the opaque waterfrontQuays stone slab (|x| in [46.5, 63.5], y in [-2.7, 2.5]);
+        // omitted to avoid rendering 2,240 invisible triangles.
       }
       lamp(b, x - s * 5.4, 2.5, z + 13.7 * s, -s);
     });
@@ -427,8 +667,8 @@ function kelplineExterior(b) {
       canopy(b, x, 10.5, z, 8.5, 11.8, true);
       for (let i = -6; i <= 6; i++) b.box('metal', p.metal, x, 10.7, z + i * 0.84, 8.2, 0.06, 0.07);
       b.chamfer('stone', p.stone, x, 0, z, 12, 4.0, 16, 0.4);
-      for (const dz of [-5.9, 5.9]) for (let k = -3; k <= 3; k++) {
-        b.cylinder('metal', p.dark, x + k * 1.5, 3.0, z + dz, 0.065, 1.7);
+      for (const dz of [-5.9, 5.9]) {
+        for (let k = -3; k <= 3; k++) b.cylinder('metal', p.dark, x + k * 1.5, 3.0, z + dz, 0.065, 1.7, null, cyl8Top);
         b.beam('metal', p.warm, [x - 4.7, 3.8, z + dz], [x + 4.7, 3.8, z + dz], 0.09);
       }
     });
@@ -804,9 +1044,11 @@ function waterfrontQuays(b) {
     b.box('stone', p.metal, x, top - 0.12, 0, width + 0.04, 0.24, 158);
     // Repeated quay bollards, coping and timber seating tie the separate bays.
     const inner = x - sign * (width / 2 - 0.18);
+    const bollardPostGeom = tide ? null : cyl8Top;
+    const bollardCapGeom = tide ? null : cyl8Both;
     for (let z = -75; z <= 75; z += 7.5) {
-      b.cylinder('metal', p.dark, inner, top + 0.28, z, 0.11, 0.56);
-      b.cylinder('metal', p.warm, inner, top + 0.58, z, 0.17, 0.12);
+      b.cylinder('metal', p.dark, inner, top + 0.28, z, 0.11, 0.56, null, bollardPostGeom);
+      b.cylinder('metal', p.warm, inner, top + 0.58, z, 0.17, 0.12, null, bollardCapGeom);
     }
     if (tide) {
       for (const z of [-22.8, 13.5]) b.box('stone', p.stone, sign * 60, 0.5, sign * z, 22, 2.0, 5.6);
