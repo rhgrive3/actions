@@ -637,7 +637,7 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
         st.stateT = 0;
         st.flankTried = false;
         steerToward(move, actor, st.peekX, st.peekZ, 0.20);
-        if (it && isCharge) it.fire = true;
+        if (it && (isCharge || chargeHoldProtected)) it.fire = true;
       } else {
         resetToOpen(st);
       }

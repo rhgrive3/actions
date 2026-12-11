@@ -60,8 +60,6 @@ const SUB_DEFAULT_COSTS = Object.freeze({
 });
 
 const COVER_BOMB_CANDIDATE_PITCHES = Object.freeze([0.25, 0.48, 0.72, 0.92]);
-const S3_BOMB_FLY_AIR_RESIST = 0.05866;
-const S3_BOMB_GRAVITY = 57.6;
 const COVER_BOMB_STEP_DT = 1 / 60;
 const MIN_FLIP_DWELL_SEC = 0.70;
 const SHARP_REVERSAL_COS = -0.3420201433256687; // cos(110 deg)
