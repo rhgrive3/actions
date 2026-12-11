@@ -187,6 +187,14 @@ function dedupCompactGeometry(geometry) {
     finalVertCount = compactCount;
   }
 
+  // If all source vertices are referenced and unique, retain the original
+  // attribute arrays and index order. Only narrow the index if useful.
+  if (finalVertCount === vertCount && outIdxCount === srcIdx.length) {
+    if (vertCount <= 65535 && srcIdx instanceof Uint32Array) {
+      geometry.setIndex(new THREE.BufferAttribute(new Uint16Array(srcIdx), 1));
+    }
+    return geometry;
+  }
   const newPos = new Float32Array(finalVertCount * 3);
   const newNorm = new Float32Array(finalVertCount * 3);
   const newUv = new Float32Array(finalVertCount * 2);
@@ -214,7 +222,7 @@ function dedupCompactGeometry(geometry) {
 }
 
 
-// Tidewater-only curvature + chord-error adaptive tube builder.
+// MAP3 curvature + chord-error adaptive tube builder.
 // Preserves endpoints, endpoint tangents, parallel-transport (Bishop) twist-free
 // frames, arc-length UVs, outward winding, and cross-section radial sides.
 function pointToSegmentDistSq(p, a, b) {
@@ -252,7 +260,6 @@ function buildAdaptiveTubeGeometry(curve, radius, sides, {
   // the entire centerline (with a small floating point safety margin).
   if (curve.closed || !Array.isArray(curve.points) || curve.points.length < 2) return null;
   const pieces = curve.points.length - 1;
-  const q1 = new THREE.Vector3(), q3 = new THREE.Vector3();
   let rejected = false;
   function chordBoundSq(u0, u1, a, b) {
     const t0 = curve.getUtoTmapping(u0), t1 = curve.getUtoTmapping(u1);
@@ -275,17 +282,13 @@ function buildAdaptiveTubeGeometry(curve, radius, sides, {
   }
 
   function subdivide(u0, u1, p0, p1, t0, t1, depth) {
+    if (rejected) return;
     const uMid = 0.5 * (u0 + u1);
     const pMid = curve.getPointAt(uMid);
     const tMid = curve.getTangentAt(uMid);
-    curve.getPointAt(0.75 * u0 + 0.25 * u1, q1);
-    curve.getPointAt(0.25 * u0 + 0.75 * u1, q3);
-    const errSq = Math.max(
-      chordBoundSq(u0, u1, p0, p1),
-      pointToSegmentDistSq(pMid, p0, p1),
-      pointToSegmentDistSq(q1, p0, p1),
-      pointToSegmentDistSq(q3, p0, p1),
-    );
+    // The cubic control hull already bounds every point, including the
+    // previous quarter/midpoint distance samples. No duplicate checks.
+    const errSq = chordBoundSq(u0, u1, p0, p1);
     const validTan = t0.lengthSq() > 1e-12 && t1.lengthSq() > 1e-12 && tMid.lengthSq() > 1e-12;
     let ang = 0;
     if (validTan) {
@@ -301,13 +304,14 @@ function buildAdaptiveTubeGeometry(curve, radius, sides, {
       subdivide(u0, uMid, p0, pMid, t0, tMid, depth + 1);
       subdivide(uMid, u1, pMid, p1, tMid, t1, depth + 1);
     } else {
+      if (us.length >= legacySegments) { rejected = true; return; }
       us.push(u1);
       pts.push(p1);
       tans.push(t1);
     }
   }
 
-  for (let i = 0; i < minSegments; i++) {
+  for (let i = 0; i < minSegments && !rejected; i++) {
     const u0 = i / minSegments, u1 = (i + 1) / minSegments;
     const p0 = i === 0 ? pts[0] : curve.getPointAt(u0);
     const t0 = i === 0 ? tans[0] : curve.getTangentAt(u0);
@@ -400,27 +404,35 @@ function buildAdaptiveTubeGeometry(curve, radius, sides, {
 // Re-triangulate the original cylinder's planar caps without changing the
 // original rim positions, normals, UVs, silhouette or number of allocations.
 // The source's center vertices become unreferenced and are compacted later.
-function compactCylinderCaps(g) {
+function compactCylinderCaps(g, cachedIndex = null) {
   const groups = g.groups, src = g.index.array;
   if (groups.length !== 3 || groups[0].materialIndex !== 0 ||
       groups[1].materialIndex !== 1 || groups[2].materialIndex !== 2) return;
   const n = groups[1].count / 3;
   if (!Number.isInteger(n) || n < 3 || groups[2].count !== n*3) return;
-  const out = Array.from(src.subarray(groups[0].start, groups[0].start + groups[0].count));
-  const sideCount = out.length;
-  for (const group of groups.slice(1)) {
-    const top = group.materialIndex === 1;
-    const rim = Array.from({length:n}, (_,j) => src[group.start + j*3 + (top ? 0 : 1)]);
-    for (let j=1;j<n-1;j++) {
-      if (top) out.push(rim[0],rim[j],rim[j+1]);
-      else out.push(rim[0],rim[j+1],rim[j]);
+  const sideCount = groups[0].count;
+  if (!cachedIndex) {
+    const out = Array.from(src.subarray(groups[0].start, groups[0].start + sideCount));
+    for (const group of groups.slice(1)) {
+      const top = group.materialIndex === 1;
+      const rim = Array.from({length:n}, (_,j) => src[group.start + j*3 + (top ? 0 : 1)]);
+      for (let j=1;j<n-1;j++) {
+        if (top) out.push(rim[0],rim[j],rim[j+1]);
+        else out.push(rim[0],rim[j+1],rim[j]);
+      }
     }
+    cachedIndex = new src.constructor(out);
   }
-  g.setIndex(out); g.clearGroups();
+  // The shared immutable indices are only read by mergeGeometries.
+  g.setIndex(new THREE.BufferAttribute(cachedIndex,1)); g.clearGroups();
   g.addGroup(0,sideCount,0);
   g.addGroup(sideCount,(n-2)*3,1);
   g.addGroup(sideCount+(n-2)*3,(n-2)*3,2);
+  return cachedIndex;
 }
+
+// All calls below use the same immutable unit cylinder source.
+let compactCylinderIndex = null;
 
 class ArtBuilder {
   constructor(stage, quality = 'high', optimizeMeshes = true) { this.optimizeMeshes = optimizeMeshes; this.stage = stage; this.palette = MAP3_ART_PALETTES[stage.id]; this.quality = quality; this.buckets = new Map(); this.records = []; this.owner = null; }
@@ -429,10 +441,13 @@ class ArtBuilder {
     run(); if (this.owner.parts > 0) this.records.push(this.owner); this.owner = old;
   }
   add(material, geometry, color, position = [0, 0, 0], size = [1, 1, 1], rotation = null, omitRender = false) {
+    // A geometry clone consumes one UUID. Preserve its PRNG side effect
+    // without allocating/copying discarded vertex and index buffers.
+    if (this.optimizeMeshes && omitRender) { THREE.MathUtils.generateUUID(); return; }
     const g = geometry.clone();
-    // Preserve the baseline UUID/Math.random consumption even for omitted parts.
-    if (this.optimizeMeshes && omitRender) { g.dispose(); return; }
-    if (this.optimizeMeshes && this.stage.id === 'kelpline' && geometry === cylinder) compactCylinderCaps(g);
+    if (this.optimizeMeshes && this.stage.id === 'kelpline' && geometry === cylinder) {
+      compactCylinderIndex = compactCylinderCaps(g,compactCylinderIndex);
+    }
     quaternion.identity(); if (rotation?.isQuaternion) quaternion.copy(rotation); else if (rotation) quaternion.setFromEuler(new THREE.Euler(...rotation));
     matrix.compose(vector.fromArray(position), quaternion, scale.fromArray(size)); g.applyMatrix4(matrix);
     if (this.quality === 'low' && this.owner?.constraint === 'exterior') {
