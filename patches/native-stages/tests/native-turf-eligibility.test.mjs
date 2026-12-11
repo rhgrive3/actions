@@ -119,3 +119,23 @@ test('whole-object source boxes never reach a block query', async () => {
   const wall = level.data.triangleFace.findIndex(face => face < 0);
   if (wall >= 0) assert.equal(level.blocks[level.blockForTriangle(wall)].nativeObject, level.triangleWorld.objectIds[wall]);
 });
+
+test('release derived UV indices after setup, then reproduce exact face predicates and paint judge', async () => {
+ const f=await api();
+ const geometry=[{name:'Fld_Floor',floor:[0,16,0,8,0]},{name:'Fld_Copy',floor:[4,12,0,8,0]},{name:'Fld_Slab',floor:[2,4,1,4,.02]}];
+ const baseline=new f.NativeLevel(source(geometry)),candidate=new f.NativeLevel(source(geometry),{optimization:true});
+ assert.deepEqual(candidate.turfIgnore,baseline.turfIgnore);
+ assert.deepEqual(candidate.data.manifest.objects.map(o=>o.inkUnderlayMask),baseline.data.manifest.objects.map(o=>o.inkUnderlayMask));
+ const input=candidate.data.triangles.slice(),mask=candidate.mask.slice();
+ const queries=[];
+ for(const face of baseline.faces)for(let u=-.125;u<=face.su+.125;u+=.125)for(let v=-.125;v<=face.sv+.125;v+=.25)
+  queries.push([face.id,u,v,baseline.containsFaceUV(face,u,v)]);
+ const released=candidate.releaseFaceUVIndex();
+ assert.ok(released.faces>0&&released.bytes>0);
+ assert.ok(candidate.faces.every(face=>!face._uvIndex));
+ assert.deepEqual(candidate.releaseFaceUVIndex(),{faces:0,bytes:0});
+ for(const [id,u,v,expected] of queries)assert.equal(candidate.containsFaceUV(candidate.faces[id],u,v),expected);
+ assert.deepEqual(candidate.data.triangles,input);
+ assert.deepEqual(candidate.mask,mask);
+ assert.deepEqual(candidate.turfIgnore,baseline.turfIgnore);
+});

@@ -90,7 +90,7 @@ jobs:
           npx playwright install --with-deps chromium
           python3 -m pip install numpy pillow
       - name: Test native geometry and unchanged physics contracts
-        run: node --experimental-vm-modules --test patches/native-stages/tests/native-render-static.test.mjs
+        run: node --experimental-vm-modules --test patches/native-stages/tests/native-render-static.test.mjs patches/native-stages/tests/native-turf-eligibility.test.mjs
       - name: Build once for exact same-source comparison
         run: node scripts/build-inkwave.mjs inkwave-public work/site
       - name: Measure both complete render paths
@@ -104,7 +104,7 @@ jobs:
             node scripts/benchmark-inkwave-native-render.mjs --site work/site --stage "$STAGE" --quality high --device ipad --setup-frames 925 --active-preroll 60 --warmup 30 --frames 10 --runs 3 --sync-frames --occlusion-checks --out "work/evidence/$variant" "${flags[@]}"
           done
       - name: Enforce existing image and semantic limits and no frame throughput regression
-        run: python3 scripts/compare-inkwave-native-render.py work/evidence/reference work/evidence/candidate --min-speedup 1.0 --out work/evidence/comparison.json
+        run: python3 scripts/compare-inkwave-native-render.py work/evidence/reference work/evidence/candidate --min-speedup 1.0 --max-changed-fraction 0.0002 --max-channel-delta 17 --out work/evidence/comparison.json
       - name: Report available measurements
         if: always()
         run: |

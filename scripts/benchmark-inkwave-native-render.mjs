@@ -72,7 +72,7 @@ try{
     window.nativeRenderSeed=step=>{seed=(24680+Math.imul(step,2654435761))>>>0;};
     Math.random=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296;};
   },{quality,device});
-  await page.goto('http://127.0.0.1:'+server.address().port+'/?map='+encodeURIComponent(stage)+(optimization?'&nativeRenderOpt=1':''),{waitUntil:'domcontentloaded'});
+  await page.goto('http://127.0.0.1:'+server.address().port+'/?map='+encodeURIComponent(stage)+(optimization?'':'&nativeRenderOpt=0'),{waitUntil:'domcontentloaded'});
   await page.waitForFunction(()=>window.__G?.game?.menus&&__G.mode!=='boot'||document.querySelector('#boot-error')?.textContent);
   result.setup=await page.evaluate(async ({stage,setupFrames})=>{
     const G=__G,g=G.game;g.debug.freeze();g._skipRender=true;g.menus.wipe.cancel();

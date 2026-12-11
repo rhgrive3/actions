@@ -225,27 +225,47 @@ function* compactNativeDisplayGeometrySteps(g){
  if(!source||!original||inter.stride!==8||n?.data!==inter||uv?.data!==inter||p.offset!==0||n.offset!==3||uv.offset!==6||
   Object.prototype.toString.call(source)!=='[object Float32Array]'||p.normalized||n.normalized||uv.normalized||p.count!==source.length/8||Object.keys(g.attributes).some(k=>!['position','normal','uv','nativeNormalCone'].includes(k))||
   (cone&&(!cone.array||cone.array.BYTES_PER_ELEMENT!==1||!cone.normalized||cone.count!==p.count)))return null;
- const bits=new Uint32Array(source.buffer,source.byteOffset,source.length),remap=new Int32Array(p.count).fill(-1),keys=new Map(),unique=[];
- const next=new Uint32Array(original.length);
+ // A bounded open-addressed numeric table avoids one allocated string and
+ // Map entry per vertex (a major transient heap cost on mobile). Store the
+ // first encountered compact index + 1; collisions always compare all nine
+ // fields, including the signed-zero bits and the authored cone byte.
+ const maxUnique=Math.min(p.count,original.length);
+ if(maxUnique<1||maxUnique>1048576||!['[object Uint16Array]','[object Uint32Array]'].includes(Object.prototype.toString.call(original)))return null;
+ let capacity=2;while(capacity<maxUnique*2)capacity*=2;
+ const bits=new Uint32Array(source.buffer,source.byteOffset,source.length),remap=new Int32Array(p.count).fill(-1);
+ const table=new Uint32Array(capacity),unique=new Uint32Array(maxUnique),mask=capacity-1;
+ const narrow=original.BYTES_PER_ELEMENT===2,next=narrow?new Uint16Array(original.length):new Uint32Array(original.length);
+ const coneBytes=cone?.array;let count=0;
  for(let i=0;i<original.length;i++){
   if(i&&i%768===0)yield;
-  const old=original[i];if(!Number.isSafeInteger(old)||old<0||old>=p.count)return null;
+  const old=original[i];if(old>=p.count)return null;
   let mapped=remap[old];
   if(mapped<0){
-   const k=old*8,key=bits[k]+','+bits[k+1]+','+bits[k+2]+','+bits[k+3]+','+bits[k+4]+','+bits[k+5]+','+bits[k+6]+','+bits[k+7]+','+(cone?cone.array[old]:255);
-   mapped=keys.get(key);
-   if(mapped===undefined){mapped=unique.length;keys.set(key,mapped);unique.push(old);}
+   const k=old*8,normalCone=coneBytes?coneBytes[old]:255;
+   let h=0x811c9dc5;
+   for(let j=0;j<8;j++)h=Math.imul(h^bits[k+j],16777619);
+   h=Math.imul(h^normalCone,16777619);h^=h>>>16;h=Math.imul(h,0x85ebca6b);h^=h>>>13;h=Math.imul(h,0xc2b2ae35);h^=h>>>16;
+   let slot=h&mask,probes=0;
+   for(;;){
+    const entry=table[slot];
+    if(!entry){mapped=count;unique[count++]=old;table[slot]=mapped+1;break;}
+    const prior=unique[entry-1],a=prior*8;
+    if((!coneBytes||coneBytes[prior]===normalCone)&&bits[a]===bits[k]&&bits[a+1]===bits[k+1]&&bits[a+2]===bits[k+2]&&bits[a+3]===bits[k+3]&&bits[a+4]===bits[k+4]&&bits[a+5]===bits[k+5]&&bits[a+6]===bits[k+6]&&bits[a+7]===bits[k+7]){mapped=entry-1;break;}
+    // An unusual collision cluster falls back to the untouched source.
+    if(++probes>=64)return null;
+    slot=(slot+1)&mask;
+   }
    remap[old]=mapped;
   }
   next[i]=mapped;
  }
- if(unique.length>=p.count)return null;
- const packed=compactNativeIndices(next);
+ if(count>=p.count)return null;
+ const packed=narrow?next:compactNativeIndices(next);
  const before=source.byteLength+original.byteLength+(cone?.array.byteLength||0);
- const after=unique.length*(32+(cone?1:0))+packed.byteLength;
+ const after=count*(32+(cone?1:0))+packed.byteLength;
  if(after>=before)return null;
- const out=new Float32Array(unique.length*8),outBits=new Uint32Array(out.buffer),nextCone=cone?new Uint8Array(unique.length):null;
- for(let i=0;i<unique.length;i++){if(i&&i%768===0)yield;const old=unique[i];outBits.set(bits.subarray(old*8,old*8+8),i*8);if(nextCone)nextCone[i]=cone.array[old];}
+ const out=new Float32Array(count*8),outBits=new Uint32Array(out.buffer),nextCone=cone?new Uint8Array(count):null;
+ for(let i=0;i<count;i++){if(i&&i%768===0)yield;const old=unique[i];outBits.set(bits.subarray(old*8,old*8+8),i*8);if(nextCone)nextCone[i]=cone.array[old];}
  const nextInter=new THREE.InterleavedBuffer(out,8);nextInter.onUpload(releaseArray);
  g.setAttribute('position',new THREE.InterleavedBufferAttribute(nextInter,3,0));
  g.setAttribute('normal',new THREE.InterleavedBufferAttribute(nextInter,3,3));
@@ -254,7 +274,7 @@ function* compactNativeDisplayGeometrySteps(g){
  g.setIndex(new THREE.BufferAttribute(packed,1));
  // Existing bounds were computed from the full authored stream and remain
  // conservative; do not change culling or shadow eligibility by compaction.
- return {before,after,verticesBefore:p.count,verticesAfter:unique.length};
+ return {before,after,verticesBefore:p.count,verticesAfter:count};
 }
 
 // Include every quality profile's actual texture identity and channel

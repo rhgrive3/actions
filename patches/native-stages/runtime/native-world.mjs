@@ -139,7 +139,9 @@ export function buildNativeWorld(game,map,current){
   // Constrained stages must not clone large derived arrays through IndexedDB during activation.
   const data=await nativeLoad.loadNativeData(map.id,signal,{constrained:!!game.mobile?.touch});if(!current())return;
   status.update('textures');
-  const optimization=typeof globalThis.location?.search==='string'&&new URLSearchParams(globalThis.location.search).get('nativeRenderOpt')==='1';
+  // The candidate's ordinary browser URL exercises the proposed production
+  // default. Explicit 0 is reserved for matched baseline validation.
+  const optimization=typeof globalThis.location?.search==='string'&&new URLSearchParams(globalThis.location.search).get('nativeRenderOpt')!=='0';
   const level=NativeLevel.create?await NativeLevel.create(data,{signal,current,optimization}):new NativeLevel(data,{optimization});
   if(signal.aborted||!current())throw new DOMException('Aborted','AbortError');
   const physics=new NativePhysics(level);
