@@ -92,8 +92,9 @@ test('S3 hair look: actual composed meshes supply distinct brows, Tide front lip
       if (twin.uv.getY(i) < -0.32) ++innerTailCount;
       if (twin.uv.getY(i) > 0.12) ++outerTailCount;
     }
-    if (lod === 'far') assert.equal(capCount + innerTailCount + outerTailCount, 0, 'far retains non-joined fallback');
-    else assert.ok(capCount && innerTailCount && outerTailCount, `${lod} joined cap and both sides of its tails exercised`);
+    assert.ok(innerTailCount && outerTailCount, `${lod} both sides of the tail use the same color owner`);
+    if (lod === 'far') assert.equal(capCount, 0, 'far retains its non-joined scalp geometry');
+    else assert.ok(capCount, `${lod} scalp stays joined`);
   }
 });
 
@@ -154,5 +155,5 @@ test('S3 hair look: the nape splits between the bundles and the long curtain han
   assert.match(geo, /\+ S3_NAPE\.depth \* sstep\(S3_NAPE\.from, S3_NAPE\.full, Math\.abs\(az\)\) \* iwNotch\(iwPoleQ, az, iwLine0\(az\)\);/);
   assert.equal(geo.split('function iwNotch(q, az, el)').length, 2);
   assert.match(geo, /const split = D\.lod === 'far' \? 0 : sstep\(splitStart, 0\.50, u\);/);
-  assert.ok(geo.includes('const width=lerp(1,0.74,split)*lerp(1,0.62,sstep(0.60,0.94,u))*cap;'));
+  assert.ok(geo.includes('const width=lerp(1,iwFrontPanel ? 0.79 : 0.74,split)*lerp(1,iwFrontPanel ? 0.74 : 0.62,sstep(0.60,0.94,u))*cap;'));
 });

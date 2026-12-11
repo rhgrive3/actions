@@ -17,7 +17,7 @@ test('Tide only opens gaps where the inner lining exists; closed roots stay pinn
     G.settings.quality = quality;
     for (const lod of ['hero', 'game']) {
       const { geo } = getHairStyle({ hair: 0, hat: 0, brows: 0 }, lod);
-      const { position, skinIndex, skinWeight } = geo.attributes;
+      const { position, normal, skinIndex, skinWeight } = geo.attributes;
       const used = new Set(geo.index.array);
       // No hat: crown rows + top pole, then 21 dual-surface rings and one tip per panel.
       let base = 96 * (5 + hairDetail(lod).cap[1]) + 1;
@@ -34,6 +34,8 @@ test('Tide only opens gaps where the inner lining exists; closed roots stay pinn
           const a = rings[left](row, true, 0), b = rings[right](row, false, 0);
           assert.ok(used.has(a) && used.has(b), `${quality}/${lod}: seam endpoints are rendered`);
           assert.ok(dist(a, b) < 1e-6, `${quality}/${lod}: crown gap at panel ${left} row ${row}`);
+          assert.deepEqual([normal.getX(a), normal.getY(a), normal.getZ(a)],
+            [normal.getX(b), normal.getY(b), normal.getZ(b)], 'closed root is smooth across panel boundaries');
           for (const id of [a, b]) {
             assert.equal(skinIndex.getX(id), BONE_INDEX.head, 'root pinned on both sides of each seam');
             assert.equal(skinWeight.getX(id), 1);
