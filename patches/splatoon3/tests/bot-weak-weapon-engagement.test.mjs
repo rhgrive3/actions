@@ -136,8 +136,8 @@ test('low-HP retreat is taken only when the escape can work (a ready Bot inside 
   const nearBrain = { target: enemyAt(4), seeTimer: 1.2 };
   assert.equal(botLowHpRetreatWorthwhile(nearBrain, mk(WIDE, 15, { cooldown: 0 })), true, 'roller keeps the original retreat');
   assert.equal(botLowHpRetreatWorthwhile(nearBrain, mk(RAPID_PRO, 15, { cooldown: 0 })), true, 'blaster keeps the original retreat');
-  // DUEL-20261211-RETREAT-BRELLA: bots.js keeps aiming and firing in 'retreat' (bots.js:157), so a brella
-  // retreat is a canopy-forward backpedal, not an escape. Fighting on measured worse for the Splat Brella
+  // DUEL-20261211-RETREAT-BRELLA: in 'retreat' bots.js swims away through own ink while keeping the aim
+  // on the threat (bots.js:251-252). Fighting on measured worse for the Splat Brella
   // (7a502bf vs 39823b0c3, N-ZAP85 without subs/specials, seeds 101..808 + 21101..21909 both sides:
   // 1.198 -> 1.042 [-0.317, +0.003]; CI 48735810729 dev -0.283 [-0.491, -0.077]). 39823b0c3 returned false here.
   const SPLAT_BRELLA = { id: 's3-shelter-normal', kind: 'brella', family: 'brella', catalogRecord: { family: 'brella' }, range: 10 };
