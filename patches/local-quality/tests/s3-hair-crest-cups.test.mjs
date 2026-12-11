@@ -11,18 +11,12 @@ const bytes = attr => Buffer.from(attr.array.buffer, attr.array.byteOffset, attr
 const flatCrest = (rel, raw) => {
   const s = adaptBuildSource(rel, raw);
   if (rel !== GEO) return s;
-  const changes = [
-    [/        const depth=0\.00025.*\n/, '        const depth=0;\n'],
-    [/      const depth=0\.00035.*\n/, '      const depth=0;\n'],
-  ];
-  return changes.reduce((text, [pattern, replacement]) => {
-    const next = text.replace(pattern, replacement);
-    assert.notEqual(next, text, `expected composed crest relief ${pattern}`);
-    return next;
-  }, s);
+  const next = s.replace(/^    lift-=0\.0032.*$/m, '');
+  assert.ok(next.length < s.length, 'expected the localized rolled-Crest terminal relief');
+  return next;
 };
 
-test('Crest cup relief is shallow and localized to the cap and outer flap without adding geometry', async () => {
+test('Crest terminal coil relief changes only the joined outer cap, across all LODs', async () => {
   const extraExports = "export {getHairStyle} from './src/game/character-geo.js';";
   const rendered = await sourceLoadedActorFixture({ extraExports, sourceOnly: true });
   const flat = await sourceLoadedActorFixture({ extraExports, transform: flatCrest, sourceOnly: true });
@@ -33,18 +27,17 @@ test('Crest cup relief is shallow and localized to the cap and outer flap withou
     for (const name of ['skinIndex', 'skinWeight', 'uv', 'color', 'aHair', 'aTint']) {
       assert.deepEqual(bytes(a.attributes[name]), bytes(b.attributes[name]), name);
     }
-    let cap = 0, flap = 0;
+    let relieved = 0;
     const ap = a.attributes.position, bp = b.attributes.position;
     for (let i = 0; i < ap.count; i++) {
       const offset = Math.hypot(ap.getX(i) - bp.getX(i), ap.getY(i) - bp.getY(i), ap.getZ(i) - bp.getZ(i));
       if (offset < 1e-6) continue;
-      const u = a.attributes.aHair.getY(i);
-      assert.ok(u >= 0, 'never stamp the back of the flap');
-      assert.ok(offset <= 0.00121, 'dish height stays within the shallow relief budget');
-      if (u === 0) ++cap;
-      else { assert.ok(u > 0.33 && u < 0.77, 'cup support stays away from the root and tip'); ++flap; }
+      assert.equal(a.attributes.aHair.getX(i),-1,'terminal belongs to the Crest envelope');
+      assert.ok(ap.getZ(i)>0.16 && Math.abs(ap.getX(i)+0.025)<0.077,'relief confined to the front roll');
+      assert.ok(offset <= 0.00321, 'terminal depth remains shallow');
+      ++relieved;
     }
-    assert.ok(cap && flap, `${lod} resolves both kinds of shallow relief`);
+    assert.ok(relieved, `${lod} resolves the recessed outer roll`);
     const hatted = { ...style, hat: 1 };
     const [h1,h2] = [rendered,flat].map(f => f.getHairStyle(hatted,lod).geo);
     assert.deepEqual(bytes(h1.attributes.position), bytes(h2.attributes.position), 'hatted Crest uses its existing model');

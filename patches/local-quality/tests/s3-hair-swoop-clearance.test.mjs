@@ -22,7 +22,10 @@ test('Swoop front lock covers the eyelid at the positions that showed dark pinho
       for (let i = 0; i < 5; i++) character.update(1/60, { grounded: true, ink: 1, form: 'kid', weapon: 'shooter' });
       character.root.updateMatrixWorld(true);
       character.skeleton.update();
-      for (const [x, y] of [[194, 385], [190, 388], [185, 396], [196, 379]]) {
+      // Wave wears the side lock on the opposite side from the old Swoop.
+      // Mirror each original temple ray exactly; keep the same height and camera.
+      for (const [oldX, y] of [[194, 385], [190, 388], [185, 396], [196, 379]]) {
+        const x=640-oldX;
         ray.setFromCamera(new THREE.Vector2(2*x/640-1, 1-2*y/640), camera);
         const hits = ray.intersectObject(character.root, true).filter(({ object }) => object.visible && object.parent.visible);
         assert.ok(hits.length > 1 && hits[0].object.name === 'kid:hair:'+lod, `${lod} ray at ${x},${y} must hit the exterior hair first, got ${hits[0]?.object.name}`);

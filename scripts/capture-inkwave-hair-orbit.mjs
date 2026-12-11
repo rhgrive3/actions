@@ -12,6 +12,18 @@ if(!arg||!out) throw Error('usage: IW_CHROME=chrome node scripts/capture-inkwave
 const tideInk=process.env.IW_TIDE_INK ?? "#abb924";
 if(!/^#[0-9a-f]{6}$/i.test(tideInk)) throw Error("IW_TIDE_INK must be a CSS #RRGGBB color");
 const profileCloseup=process.env.IW_HAIR_PROFILE === "1";
+const styleArg=process.env.IW_HAIR_STYLE;
+if(styleArg!==undefined&&!/^[0-7]$/.test(styleArg)) throw Error("IW_HAIR_STYLE must be 0–7");
+const singleStyle=styleArg===undefined ? null : Number(styleArg);
+const styleInk=process.env.IW_HAIR_INK ?? tideInk;
+if(!/^#[0-9a-f]{6}$/i.test(styleInk)) throw Error("IW_HAIR_INK must be a CSS #RRGGBB color");
+const light=process.env.IW_HAIR_LIGHT??"standard";
+const keys={standard:[2.5,4,3],side:[-4,1.2,2.1],opposite:[-4,2.4,-1.8]};
+if(!Object.hasOwn(keys,light)) throw Error("IW_HAIR_LIGHT must be standard, side or opposite");
+const capHat=process.env.IW_HAIR_HAT??"0";
+if(!/^[0-3]$/.test(capHat)) throw Error("IW_HAIR_HAT must be 0–3");
+const variants=singleStyle===null ? [[0,0,true],[0,0,false],[0,1,false],[2,0,false],[3,0,false]]
+ : [[singleStyle,Number(capHat),true],[singleStyle,Number(capHat),false]];
 const root=path.resolve(arg), manifest=JSON.parse(fs.readFileSync(path.join(root,'inkwave-build.json')));
 const hash=b=>crypto.createHash('sha256').update(b).digest('hex');
 if(hash(JSON.stringify(manifest.artifacts))!==manifest.contentHash) throw Error('invalid build manifest');
@@ -35,13 +47,13 @@ try{
  const page=await browser.newPage({viewport:{width:size,height:size}});
  page.on('pageerror',e=>errors.push(e.message));page.on('console',m=>{if(m.type()==='error')errors.push(m.text());});
  await page.goto('http://127.0.0.1:'+server.address().port);
- await page.evaluate(async(size)=>{
+ await page.evaluate(async({size,keyPosition})=>{
   const THREE=await import('three');
   const {install}=await import('/patches/splatoon3/runtime/install.mjs');
   const profile=await fetch('/patches/splatoon3/profile.json').then(r=>r.json());
   const {Character}=install(profile);
   const scene=new THREE.Scene();
-  const key=new THREE.DirectionalLight(0xffffff,2.2);key.position.set(2.5,4,3);scene.add(key,new THREE.HemisphereLight(0xecf2ff,0x667180,1.9));
+  const key=new THREE.DirectionalLight(0xffffff,2.2);key.position.set(...keyPosition);scene.add(key,new THREE.HemisphereLight(0xecf2ff,0x667180,1.9));
   const fill=new THREE.DirectionalLight(0xffffff,1.0);fill.position.set(-1,3,-3);scene.add(fill);
   const renderer=new THREE.WebGLRenderer({antialias:true,preserveDrawingBuffer:true});renderer.setSize(size,size);renderer.setClearColor(0x252a34);document.body.append(renderer.domElement);
   const cam=new THREE.PerspectiveCamera(27,1,.01,30);
@@ -50,14 +62,14 @@ try{
    other:new THREE.MeshBasicMaterial({color:0x0})
   };
   window.lab={THREE,scene,Character,renderer,cam,maskMaterials};
- },size);
+ },{size,keyPosition:keys[light]});
  fs.mkdirSync(out,{recursive:true});
  const angles=profileCloseup ? [0,20,45,78,90,102,135,180,225,258,270,282,315,340] : [0,20,45,90,135,155,180,205,225,270,315,340];
- for(const [hair,hat,staticPose] of [[0,0,true],[0,0,false],[0,1,false],[2,0,false],[3,0,false]]){
-  await page.evaluate(async({hair,hat,staticPose,motion,tideInk})=>{
+ for(const [hair,hat,staticPose] of variants){
+  await page.evaluate(async({hair,hat,staticPose,motion,ink})=>{
    const l=window.lab,{Character,scene}=l;
    if(l.c){scene.remove(l.c.root);l.c.dispose();}
-   const c=l.c=new Character({name:'Tide comparison',sourceMotion:motion==='source',color:hair===0?tideInk:hair===2?'#e68c31':'#506ee5',style:{hair,hat,skin:1,outfit:0,eyes:1,brows:0}});
+   const c=l.c=new Character({name:'Tide comparison',sourceMotion:motion==='source',color:ink,style:{hair,hat,skin:1,outfit:0,eyes:1,brows:0}});
    c.setLod('hero');
    scene.add(c.root);
    await c._sourceMotionLoader; await c.sourceMotion?.ready;
@@ -65,9 +77,10 @@ try{
    if(!staticPose && !!c.sourceMotion?.active!==(motion==='source')) throw Error('motion path '+c.sourceMotion?.status);
    c.tank.group.visible=false;
    if(staticPose&&c.weapon?.pivot)c.weapon.pivot.visible=false;
-  },{hair,hat,staticPose,motion,tideInk});
-  for(const angle of hair===0&&hat===0?angles:[0,90,180]){
-   const metrics=await page.evaluate(({angle,size})=>{
+  },{hair,hat,staticPose,motion,ink:singleStyle!==null?styleInk:hair===0?tideInk:hair===2?'#e68c31':'#506ee5'});
+  for(const angle of singleStyle!==null||hair===0&&hat===0?angles:[0,90,180]){
+   const checkCrest=singleStyle===5&&hat===0&&[0,20,340].includes(angle);
+   const metrics=await page.evaluate(({angle,size,checkCrest})=>{
     const {c,cam,scene,renderer,THREE}=window.lab;
     const a=angle*Math.PI/180, y=1.16,r=3.5;
     cam.position.set(Math.sin(a)*r,y+.06,Math.cos(a)*r);cam.lookAt(0,y,0);renderer.render(scene,cam);
@@ -76,11 +89,35 @@ try{
      const v=b.getWorldPosition(new THREE.Vector3()).project(cam);
      bones[k]=[(1+v.x)*size/2,(1-v.y)*size/2];
     }
-    return {calls:renderer.info.render.calls,triangles:renderer.info.render.triangles,bones};
-   },{angle,size});
+    const metrics={calls:renderer.info.render.calls,triangles:renderer.info.render.triangles,bones};
+    if(checkCrest){
+     // A projected hole in the rolled forehead can pass finite mesh and shader tests.
+     // Count only fully enclosed clear-color islands above the brows, not legitimate
+     // face/ear negative space outside the Crest forehead volume.
+     const check=document.createElement('canvas');check.width=check.height=size;
+     const ctx=check.getContext('2d',{willReadFrequently:true});ctx.drawImage(renderer.domElement,0,0);
+     const data=ctx.getImageData(0,0,size,size).data;
+     const seen=new Uint8Array(size*size), queue=new Int32Array(size*size);
+     let largest=0;
+     const clear=i=>data[4*i]===37&&data[4*i+1]===42&&data[4*i+2]===52&&data[4*i+3]===255;
+     for(let i=0;i<seen.length;i++)if(!seen[i]&&clear(i)){
+      let head=0,tail=1,minX=size,minY=size,maxX=0,maxY=0;queue[0]=i;seen[i]=1;
+      const add=j=>{if(!seen[j]&&clear(j)){seen[j]=1;queue[tail++]=j;}};
+      while(head<tail){
+       const j=queue[head++],x=j%size,y=(j/size)|0;
+       if(x<minX)minX=x;if(x>maxX)maxX=x;if(y<minY)minY=y;if(y>maxY)maxY=y;
+       if(x>0)add(j-1);if(x<size-1)add(j+1);if(y>0)add(j-size);if(y<size-1)add(j+size);
+      }
+      if(minX>=205&&maxX<445&&minY>=215&&maxY<311)largest=Math.max(largest,tail);
+     }
+     metrics.crestForeheadHolePixels=largest;
+     if(largest>=12)throw Error('Crest forehead opens onto the background: '+largest+'px at '+angle+'°');
+    }
+    return metrics;
+   },{angle,size,checkCrest});
    const file=`${hair}-${hat}-${staticPose?'bind':'idle'}-${angle}.png`;
    fs.writeFileSync(path.join(out,file),Buffer.from(await page.evaluate(()=>window.lab.renderer.domElement.toDataURL('image/png').split(',')[1]),'base64'));
-   if(hair===0&&hat===0){
+   if(singleStyle!==null||hair===0&&hat===0){
     const data=await page.evaluate(()=>{
      const {c,scene,cam,renderer,maskMaterials,THREE}=window.lab;
      const meshes=[];
@@ -103,15 +140,15 @@ try{
  }
  const spin=[];
  for(const lod of ['hero','game','far']){
-  await page.evaluate(async({lod,motion,tideInk})=>{
+  await page.evaluate(async({lod,motion,ink,hair,hat})=>{
    const l=window.lab,{Character,scene,cam}=l;
    scene.remove(l.c.root);l.c.dispose();
-   const c=l.c=new Character({name:'Tide comparison',sourceMotion:motion==='source',color:tideInk,style:{hair:0,hat:0,skin:1,outfit:0,eyes:1,brows:0}});
+   const c=l.c=new Character({name:'Tide comparison',sourceMotion:motion==='source',color:ink,style:{hair,hat,skin:1,outfit:0,eyes:1,brows:0}});
    c.setLod(lod);scene.add(c.root);
    await c._sourceMotionLoader; await c.sourceMotion?.ready;
    // Keep tank and weapon visible for the motion/occlusion probe.
    cam.position.set(0,1.22,3.5);cam.lookAt(0,1.16,0);
-  },{lod,motion,tideInk});
+  },{lod,motion,ink:singleStyle===null?tideInk:styleInk,hair:singleStyle??0,hat:singleStyle===null?0:Number(capHat)});
   for(const frame of [0,20,35,45,50,65,85,120]){
    const state=await page.evaluate(({frame,motion})=>{
     const {c,scene,cam,renderer}=window.lab;
@@ -133,6 +170,6 @@ try{
   }
   await page.evaluate(()=>{window.lab.lastFrame=-1;});
  }
- fs.writeFileSync(path.join(out,'capture.json'),JSON.stringify({contentHash:manifest.contentHash,served,errors,motion,tideInk,profileCloseup,report,spin},null,2));
+ fs.writeFileSync(path.join(out,'capture.json'),JSON.stringify({contentHash:manifest.contentHash,served,errors,motion,tideInk,styleInk,singleStyle,light,profileCloseup,report,spin},null,2));
  if(errors.length)throw Error(JSON.stringify(errors));
 }finally{await browser?.close();server.close();}

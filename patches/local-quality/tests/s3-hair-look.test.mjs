@@ -108,6 +108,30 @@ test('S3 hair look: long Tide outer sheen is a physically lit dielectric and cle
   assert.doesNotMatch(coat, /diffuseColor|Emissive|dot\(/);
 });
 
+test('Swoop read: only the bare joined scalp can carry the distal pigment coordinates', async () => {
+  const hair = hairBody(compose(MATS));
+  assert.match(hair, /vGearCol\.r > 1\.01 && vGearCol\.r < 2\.4 && swoopUV\.x > 0\.30/);
+  assert.match(hair, /vec2 swoopFoot = fwidth\(swoopUV\);\s*if/);
+  assert.match(hair, /float finish = iwSwoopCoat \* \(1\.0 - iwHurtM\);/);
+  const {getHairStyle} = await sourceLoadedActorFixture({
+    sourceOnly:true, extraExports: "export {getHairStyle} from './src/game/character-geo.js';",
+  });
+  for (const lod of ['hero','game','far']) {
+    let tagged = 0, lower = 0;
+    for (let style = 0; style < 8; style++) for (const hat of [0,1]) {
+      const {position,color} = getHairStyle({hair:style,hat,brows:0},lod).geo.attributes;
+      for (let i=0;i<position.count;i++) {
+        if (color.getZ(i)!==2 || color.getX(i)<=1.01 || color.getX(i)>=2.4) continue;
+        assert.equal(style,7,'no other cap carries the Swoop tag');
+        assert.equal(hat,0,'hats retain their original hair contract');
+        assert.ok(color.getX(i)>=1.3999 && color.getX(i)<=2.3201);
+        tagged++; if (position.getY(i)<1.105) lower++;
+      }
+    }
+    assert.ok(tagged>0 && lower>0 && lower<tagged, 'only the lower joined lock gains visible pigment: '+lod);
+  }
+});
+
 test('S3 hair look: joined Twin cap and tails use their own cream masks', () => {
   const hair = hairBody(compose(MATS));
   const start = hair.indexOf('else if (vHair.y < -2.5)');
@@ -116,7 +140,10 @@ test('S3 hair look: joined Twin cap and tails use their own cream masks', () => 
   const twin = hair.slice(start, end);
   assert.match(twin, /float capRim = iwHairFrontRim\(vBindPos, vGearCol.g\) \* \(1.0 - smoothstep\(-3.9, -3.6, vHair.y\)\);/);
   assert.match(twin, /float tailInner = iwHairInner\(vStrand.w\) \* smoothstep\(-3.35, -3.05, vHair.y\) \* smoothstep\(0.2, 0.42, vStrand.x\);/);
-  assert.match(twin, /mix\(diffuseColor.rgb, iwHairCream\(tc\), max\(capRim, tailInner\)\)/);
+  assert.match(twin, /bool foldedRibbon = vHair\.y > -3\.46 && vHair\.z > 1\.04/);
+  assert.match(twin, /foldedRibbon \? foldLining : iwHairCream\(tc\)/);
+  assert.match(twin, /foldedRibbon \? 0\.92 \* foldInside : tailInner/);
+  assert.match(twin, /capRim \* \(1\.0 - 0\.86 \* foldCrown\)/);
 });
 
 test('S3 hair look: actual composed meshes supply distinct brows, Tide front lips, and Twin sections', async () => {
@@ -207,13 +234,18 @@ test('S3 hair look: the gloss is softer and broader, not a hard plastic coat', (
   assert.ok(hair.includes('(iwCup > 0.5 ? 0.2 : 0.18) + geometryRoughness'));
 });
 
-test('S3 hair look: the cap and bob fringe edges are cut into points, except at the far detail level', () => {
+test('S3 hair look: the cap fringe retains points; bare Bob uses a single offset step', () => {
   const geo = compose(GEO);
   new vm.SourceTextModule(geo);
   assert.equal(geo.split('function iwTooth(u)').length, 2);
   assert.match(geo, /const S3_TEETH = \{"depth":0\.13,"period":0\.62,"phase":0\.31,"reach":0\.95\};/);
-  assert.match(geo, /const line = D && D\.lod === 'far' \? iwLine0 : \(az\) => iwLine0\(az\) - S3_TEETH\.depth \* /);
-  assert.match(geo, /return \(D && D\.lod === 'far' \? 0 : -S3_TEETH\.depth \* sstep\(0\.62, 0\.3, a\) \* iwTooth\(/);
+  assert.match(geo, /const line = spike \? iwSpikeLine : foldedPigtails \|\| crest \|\| swoop && !hat\?\.rim \|\| D && D\.lod === 'far' \? iwLine0 : \(az\) => iwLine0\(az\) - S3_TEETH\.depth \* /);
+  assert.match(geo, /return \(iwBobHaircut \|\| D && D\.lod === 'far' \? 0 : -S3_TEETH\.depth \* sstep\(0\.62, 0\.3, a\) \* iwTooth\(/);
+  assert.match(geo, /const iwBobHaircut = bob && D\?\.lod !== "far" && !hat\?\.rim;/);
+  const sstep = (a,b,v) => { const t = Math.min(1, Math.max(0, (v-a)/(b-a))); return t*t*(3-2*t); };
+  const bangs = new Function('sstep', geo.match(/const iwBobBangs = [^;]+;/)[0] + '\nreturn iwBobBangs;')(sstep);
+  assert.ok(bangs(-0.21) - bangs(0.21) > 0.1, 'the notch is an offset step, not a centered V');
+  assert.ok(Math.abs(bangs(0.0) - bangs(0.37)) < 0.02, 'the long side keeps a broad blunt edge');
   // the tooth profile is a unit triangle wave: 0 at the notches, 1 at the points
   const iwTooth = new Function(geo.match(/function iwTooth\(u\) \{[^\n]*\}/)[0] + '\nreturn iwTooth;')();
   for (const [u, v] of [[0, 0], [0.25, 0.5], [0.5, 1], [0.75, 0.5], [1, 0], [-0.5, 1]]) assert.ok(Math.abs(iwTooth(u) - v) < 1e-12, String(u));
@@ -229,7 +261,9 @@ test('S3 hair look: only the exact pre-fdb74165 cap passes through without the f
 
 test('S3 hair look: the cap breaks into rounded tentacle bundles that never sink into the skin', () => {
   const geo = compose(GEO);
-  assert.equal(geo.split('const gd = 0.016 * sstep(50, 90, nA), dd = new V3();').length, 3);
+  const grooves = geo.match(/const gd = (?:crest \? 0 : )?0\.016 \* sstep\(50, 90, nA\), dd = new V3\(\);/g);
+  assert.equal(grooves?.length,2,'both cap builders retain the existing depth budget');
+  assert.ok(grooves.some(g=>g.includes('crest ? 0 :')), 'Crest avoids double-sculpting the rolled crown');
   assert.ok(!geo.includes('const gd = 0.00045 * sstep(50, 90, nA)'));
   assert.equal(geo.split('return Math.min(gd * (1 - Math.sqrt(Math.abs(Math.sin(a * 4 + 0.2 * Math.sin(e * 5)))) - 0.45) * ').length, 3);
   assert.equal(geo.split(', capOffset(az, el) - 0.0022);').length, 3);
@@ -244,4 +278,30 @@ test('S3 hair look: the nape splits between the bundles and the long curtain han
   assert.equal(geo.split('function iwNotch(q, az, el)').length, 2);
   assert.match(geo, /const split = D\.lod === 'far' \? 0 : sstep\(splitStart, 0\.50, u\);/);
   assert.match(geo, /const iwSideLock = si === 2 \|\| si === 3;/);
+});
+
+
+test('S3 hair look: Bob lower tint only receives the connected Bob cap and never the brows', async () => {
+  const { getHairStyle, BONE_INDEX } = await sourceLoadedActorFixture({
+    extraExports: "export {getHairStyle, BONE_INDEX} from './src/game/character-geo.js';",
+  });
+  for (const lod of ['hero', 'game', 'far']) {
+    for (const hair of [0, 1, 2, 3, 4, 5]) {
+      const { color, skinIndex, position } = getHairStyle({ hair, hat: 0, brows: 0 }, lod).geo.attributes;
+      let bob = 0, brows = 0;
+      for (let i = 0; i < position.count; i++) {
+        const marker = color.getX(i) === 3 && color.getZ(i) === 2;
+        const brow = [BONE_INDEX.browL, BONE_INDEX.browR].includes(skinIndex.getX(i));
+        if (brow) { ++brows; assert.ok(!marker, 'brows must keep their existing response'); }
+        if (marker) { ++bob; assert.equal(hair, 3, 'a non-Bob mesh must not receive this material') }
+      }
+      if (hair === 3) assert.ok(bob > 100 && brows > 0, `${lod}: both connected hair and ordinary brows`);
+    }
+  }
+  const hair = hairBody(compose(MATS));
+  const dye = hair.slice(hair.indexOf('bool bobDye'), hair.indexOf('// Connected-panel undersides'));
+  assert.match(dye, /if \(bobDye\) \{/);
+  assert.match(dye, /fwidth\(spotUV\)/);
+  assert.doesNotMatch(dye, /iwH\s*\+=|iwSuck|iwCup/, 'Bob speckles must not become bump or suction geometry');
+  assert.match(hair, /float bobFinish = iwBobWet \* \(1\.0 - iwHurtM\)/);
 });

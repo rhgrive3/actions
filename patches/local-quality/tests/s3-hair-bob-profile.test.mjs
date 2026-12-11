@@ -40,7 +40,7 @@ test('Bob side and rear are resculpted without changing the fringe, hats or far 
   }
 });
 
-test('Bob keeps the cheek lock in front of the raised eyelid in the oblique view', async () => {
+test('Bob stays in front of the raised eyelid and covers the nape cutout', async () => {
   let seed = 0x51a7c0de;
   const random = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
   const { THREE, Character } = await sourceLoadedActorFixture({ random });
@@ -62,6 +62,16 @@ test('Bob keeps the cheek lock in front of the raised eyelid in the oblique view
       ray.setFromCamera(new THREE.Vector2(2*x/640-1,1-2*y/640),camera);
       const hits=ray.intersectObject(character.root,true).filter(({object})=>object.visible&&object.parent.visible);
       assert.equal(hits[0]?.object.name, 'kid:hair:hero', `visible hair at ${x},${y}`);
+    }
+    // The skin mesh drops nape quads under the hairline for all hair styles. A
+    // raised valley with no lower return exposes the clipped scalp in rear view.
+    for (const x of [-0.016, -0.008, 0, 0.008, 0.016]) {
+      for (const y of [0.999, 1.008, 1.017, 1.026, 1.035, 1.044]) {
+        ray.set(new THREE.Vector3(x, y, -1), new THREE.Vector3(0, 0, 1));
+        const [hit] = ray.intersectObject(character.root, true).filter(({object}) =>
+          object.visible && object.parent.visible && /^kid:(hair|skin):hero$/.test(object.name));
+        assert.ok(hit && hit.point.z < -0.08, `closed nape at ${x},${y}`);
+      }
     }
   } finally { character.dispose(); }
 });
