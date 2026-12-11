@@ -13,6 +13,8 @@ import {
 } from '../runtime/bot-cover-ballistics.mjs';
 import { checkLiveMuzzleWallClip } from '../runtime/bot-cover-perception.mjs';
 import { adaptBotCoverCombat } from '../bot-cover-combat-adapter.mjs';
+import { evaluateCoverPeek } from '../runtime/bot-cover-peek.mjs';
+import { botCoverReset } from '../runtime/bot-cover-combat.mjs';
 
 function makeMove(x = 0, z = 0) {
   return {
@@ -120,6 +122,7 @@ test('Round 1 regression: checkLiveMuzzleWallClip catches early horizontal ledge
 
 test('Round 1 regression: adaptBotCoverCombat uses G.match.ranked and closes !hasLastSeen _perceive drop leak', () => {
   const fakeCode = [
+    '    this.retreatT = 0; this._firing = false;',
     '      this._perceive();',
     '    if (this.target && this.seeTimer > 1 + 1e-9) { this.lastSeenPos.copy(this.target.pos); this.hasLastSeen = true; this._lastSeenForm = this.target.form; }',
     '    else if (!this.target) this.hasLastSeen = false;',
@@ -146,6 +149,7 @@ test('Round 1 regression: adaptBotCoverCombat uses G.match.ranked and closes !ha
     return src.slice(0, idx) + to + src.slice(idx + from.length);
   };
   const out = adaptBotCoverCombat('src/game/bots.js', fakeCode, replaceOnce);
+  assert.ok(out.includes('botCoverReset(this)'), 'must wire botCoverReset in BotBrain.prototype.reset()');
   assert.ok(out.includes('Boolean(G.match?.ranked)'), 'must use G.match?.ranked (not rankedEngine)');
   assert.ok(!out.includes('rankedEngine'), 'must not reference nonexistent rankedEngine');
   assert.ok(out.includes('!this._coverBomb') && out.includes('catalogState?.rounds > 0'), 'must guard out-of-range swim for cover-bomb and loaded rounds');
@@ -153,4 +157,83 @@ test('Round 1 regression: adaptBotCoverCombat uses G.match.ranked and closes !ha
     out.includes('const lastSeenFar = this.hasLastSeen && this.lastSeenPos.distanceTo(a.pos) > aw + 6;'),
     '_perceive drop must never read live this.target.pos when !hasLastSeen'
   );
+});
+
+
+test('Round 3/4 regression: Splatling high-ground rush/lip release, mid-stream PEEK_OUT guard, Splatana CQC melee, and botCoverReset hygiene', () => {
+  // 1. Splatling (catalog family='splatling') releases high-ground hold when rushed (dist < 0.55 * effRange)
+  const brainHG = { strafe: 1 };
+  const hydraActor = {
+    alive: true,
+    grounded: true,
+    hp: 100,
+    hpMax: 100,
+    pos: { x: 0, y: 3.0, z: 0 },
+    vel: { x: 0, y: 0, z: 0 },
+    weapon: { id: 's3-spinner-hyper', catalogRecord: { family: 'splatling', range: 24.5 } },
+    weaponRunner: { charging: false, streaming: true },
+  };
+  const snapClose = { hasTarget: true, visible: true, muzzleClear: true, pos: { x: 0, y: 0, z: 10 } };
+  const Gflat = { level: { groundHeight: () => 3.0 } };
+  assert.equal(evaluateElevationPosture(brainHG, Gflat, hydraActor, snapClose, makeMove(0, -1), 10, 24.5, 1 / 60), false, 'rushed splatling must release high ground');
+
+  // 2. Splatling lip-clip releases after 0.30s instead of 1.25s and kites laterally rather than stepping forward
+  const snapClip = { hasTarget: true, visible: true, muzzleClear: false, pos: { x: 0, y: 0, z: 18 } };
+  const moveLip = makeMove(0, 0);
+  const held1 = evaluateElevationPosture(brainHG, Gflat, hydraActor, snapClip, moveLip, 18, 24.5, 0.10);
+  assert.equal(held1, true);
+  assert.ok(Math.abs(moveLip.x) > 0.5 && Math.abs(moveLip.z) < 0.1, 'splatling lip unstick must strafe laterally, not step forward');
+  const held2 = evaluateElevationPosture(brainHG, Gflat, hydraActor, snapClip, moveLip, 18, 24.5, 0.25);
+  assert.equal(held2, false, 'splatling lip-clip must release high-ground hold after 0.30s');
+
+  // 3. evaluateCoverPeek excludes active splatling streaming from PEEK_OUT and never forces it.fire when !charging
+  const Gblk = {
+    PLAYER: { hp: 100, inkMax: 100 },
+    physics: { los: () => true },
+    level: {
+      groundHeight: () => 0,
+      blocks: [{ solid: true, center: { x: 0, y: 1.5, z: 4 }, half: { x: 1.0, y: 1.5, z: 0.5 } }],
+    },
+  };
+  const brainPeek = { strafe: 1 };
+  const streamActor = {
+    alive: true, grounded: true, hp: 100, ink: 80, groundTeam: 1,
+    pos: { x: 0, y: 0, z: 2.0 },
+    weapon: { id: 's3-spinner-hyper', catalogRecord: { family: 'splatling', range: 24.5 } },
+    weaponRunner: { charging: false, streaming: true, charge: 0 },
+  };
+  const splatProfile = deriveCombatBallistics(streamActor.weapon);
+  const snapBlk = { hasTarget: true, visible: true, muzzleClear: false, occluderBlock: 0, pos: { x: 0, y: 0, z: 16 } };
+  const itStream = { fire: true, squid: false };
+  const stStream = evaluateCoverPeek(brainPeek, Gblk, streamActor, snapBlk, splatProfile, makeMove(0, -1), itStream, 1 / 60, { turfPeekOnly: true });
+  assert.notEqual(stStream.state, 'PEEK_OUT', 'active splatling stream must not be hijacked into PEEK_OUT');
+
+  // 4. Splatana close melee (<= 7.5m) is not suppressed into PEEK_OUT
+  const brainSaber = { strafe: 1 };
+  const saberActor = {
+    alive: true, grounded: true, hp: 100, ink: 80, groundTeam: 1,
+    pos: { x: 0, y: 0, z: 2.0 },
+    weapon: { id: 's3-saber-lite', catalogRecord: { family: 'splatana', range: 11 } },
+    weaponRunner: { charging: false, streaming: false, charge: 0 },
+  };
+  const saberProfile = deriveCombatBallistics(saberActor.weapon);
+  const snapCloseSaber = { hasTarget: true, visible: true, muzzleClear: false, occluderBlock: 0, pos: { x: 0, y: 0, z: 7.0 } };
+  const itSaber = { fire: true, squid: false };
+  const stSaber = evaluateCoverPeek(brainSaber, Gblk, saberActor, snapCloseSaber, saberProfile, makeMove(0, 1), itSaber, 1 / 60, { turfPeekOnly: true });
+  assert.notEqual(stSaber.state, 'PEEK_OUT', 'close-range splatana melee must not be hijacked into PEEK_OUT');
+
+  // 5. botCoverReset clears caches & cooldowns cleanly
+  const brainReset = {
+    a: { _coverMuzzleCache: { x: 1, y: 2, z: 3 }, intent: {} },
+    _perception: { visible: true },
+    _coverBombFailCd: 0.2,
+    _ledgeSafeValid: true,
+    _wallMissCd: 0.1,
+  };
+  botCoverReset(brainReset);
+  assert.equal(brainReset._perception, null);
+  assert.equal(brainReset._coverBombFailCd, 0);
+  assert.equal(brainReset._ledgeSafeValid, false);
+  assert.equal(brainReset._wallMissCd, 0);
+  assert.equal(brainReset.a._coverMuzzleCache, null);
 });

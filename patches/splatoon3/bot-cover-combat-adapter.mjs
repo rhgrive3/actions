@@ -2,11 +2,19 @@
 // into src/game/bots.js with minimal surgical hooks. Applied after adaptBotWeakWeaponCombat.
 
 const IMPORT =
-  "import { botCoverUpdatePerception, botCoverTrackedTarget, botCoverSelectRetreat, botCoverPostCombat, botCoverPreTailClearance, botCoverTailFireGuard } from '../../patches/splatoon3/runtime/bot-cover-combat.mjs';\n";
+  "import { botCoverReset, botCoverUpdatePerception, botCoverTrackedTarget, botCoverSelectRetreat, botCoverPostCombat, botCoverPreTailClearance, botCoverTailFireGuard } from '../../patches/splatoon3/runtime/bot-cover-combat.mjs';\n";
 
 export function adaptBotCoverCombat(rel, code, replaceOnce) {
   if (rel !== 'src/game/bots.js') return code;
   if (code.includes(IMPORT)) throw new Error('INKWAVE bot cover combat: repeated bots.js transform');
+
+  // 0. Reset cover combat state cleanly on BotBrain.prototype.reset()
+  code = replaceOnce(
+    code,
+    '    this.retreatT = 0; this._firing = false;',
+    '    this.retreatT = 0; this._firing = false; botCoverReset(this);',
+    'bot cover reset hook'
+  );
 
   // 1a. Track real BotBrain.prototype._perceive() executions so inter-perceive ticks never read hidden target.pos/vel/form,
   // while preserving legacy unit tests that stub b._perceive = () => {} and drive seeTimer directly.

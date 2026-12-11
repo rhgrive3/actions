@@ -5,6 +5,8 @@
 // hardcoding, zero per-tick heap allocations, and strictly zero reads of live
 // hidden brain.target.pos (always consumes Role 1's perception snapshot).
 
+import { resolveWeaponFamily } from './bot-cover-perception.mjs';
+
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
 
 function makeVec3() {
@@ -143,14 +145,16 @@ export function evaluateElevationPosture(brain, G, actor, snap, move, dist, effe
     rankedAction === 'paint' || rankedAction === 'ride' || rankedAction === 'carry' || rankedAction === 'collect' || rankedAction === 'barrier' || rankedAction === 'throw'
   ));
   const minHoldRange = isRankedObjPush ? 15.0 : TERRAIN_COMBAT.highGroundMinRange;
-  const weaponFamT = actor?.weapon?.family || actor?.weapon?.behaviorKind || actor?.weapon?.kind;
+  const weaponFamT = resolveWeaponFamily(actor?.weapon);
+  const isSplatlingT = weaponFamT === 'splatling' || weaponFamT === 'spinner';
   const canHoldHighGround =
     weaponFamT !== 'brush' &&
     visible &&
     !((brain._terrainHoldReleaseCd || 0) > 0) &&
     dy >= TERRAIN_COMBAT.highGroundMinDy &&
     effectiveRange >= minHoldRange &&
-    dist <= effectiveRange * TERRAIN_COMBAT.highGroundMaxRangeMult;
+    dist <= effectiveRange * TERRAIN_COMBAT.highGroundMaxRangeMult &&
+    (!isSplatlingT || dist >= effectiveRange * 0.55);
 
   if (canHoldHighGround) {
     if (!brain._terrainHoldHighGround || !Number.isFinite(brain._terrainAnchorY)) {
@@ -172,7 +176,19 @@ export function evaluateElevationPosture(brain, G, actor, snap, move, dist, effe
     // Steep-angle ledge-lip unstick: only act when eye sees target but muzzle is clipped.
     if (snap.muzzleClear === false) {
       brain._terrainLipClipT = (brain._terrainLipClipT || 0) + safeDt;
-      if (brain._terrainLipClipT <= TERRAIN_COMBAT.lipStrafeDelay) {
+      const wrT = actor.weaponRunner;
+      if (isSplatlingT) {
+        if (brain._terrainLipClipT > 0.30) {
+          brain._terrainHoldHighGround = false;
+          brain._terrainLipClipT = 0;
+          brain._terrainAnchorY = NaN;
+          brain._terrainHoldReleaseCd = TERRAIN_COMBAT.lipReleaseCooldown;
+          return false;
+        }
+        // Splatlings kite laterally rather than stepping forward into the ledge while charging/streaming.
+        const side = brain.strafe === -1 ? -1 : 1;
+        move.set(-nz * side * 0.75, 0, nx * side * 0.75);
+      } else if (brain._terrainLipClipT <= TERRAIN_COMBAT.lipStrafeDelay) {
         // Gentle forward micro-step toward lip; clamped by drop guard below.
         move.set(nx * 0.45, 0, nz * 0.45);
       } else if (brain._terrainLipClipT <= TERRAIN_COMBAT.lipReleaseDelay) {
@@ -204,8 +220,17 @@ export function evaluateElevationPosture(brain, G, actor, snap, move, dist, effe
       const near = TERRAIN_COMBAT.ledgeNearProbe;
       const anchorY = brain._terrainAnchorY;
 
-      if (isLedgeDrop(G, px + ux * near, pz + uz * near, py, anchorY) ||
-          isLedgeDrop(G, px + ux * look, pz + uz * look, py, anchorY)) {
+      const canSkipLedgeProbe =
+        brain._ledgeSafeValid === true &&
+        brain._ledgeSafeAnchorY === anchorY &&
+        Math.abs(look - (brain._ledgeSafeLook || 0)) < 0.08 &&
+        Math.abs(px - (brain._ledgeSafeX || 0)) < 0.14 &&
+        Math.abs(pz - (brain._ledgeSafeZ || 0)) < 0.14 &&
+        Math.abs(py - (brain._ledgeSafeY || 0)) < 0.12 &&
+        (ux * (brain._ledgeSafeUx || 0) + uz * (brain._ledgeSafeUz || 0)) > 0.92;
+      if (!canSkipLedgeProbe && (isLedgeDrop(G, px + ux * near, pz + uz * near, py, anchorY) ||
+          isLedgeDrop(G, px + ux * look, pz + uz * look, py, anchorY))) {
+        brain._ledgeSafeValid = false;
         const prefSign = brain.strafe === -1 ? -1 : 1;
         let found = false;
         for (let i = 0; i < 4; i++) {
@@ -227,6 +252,13 @@ export function evaluateElevationPosture(brain, G, actor, snap, move, dist, effe
           }
         }
         if (!found) {
+          if (isSplatlingT && (dist < effectiveRange * 0.75 || (Number.isFinite(actor.hp) && actor.hp < (actor.hpMax || 100) * 0.75))) {
+            brain._terrainHoldHighGround = false;
+            brain._terrainLipClipT = 0;
+            brain._terrainAnchorY = NaN;
+            brain._terrainHoldReleaseCd = TERRAIN_COMBAT.lipReleaseCooldown;
+            return false;
+          }
           if (!((brain._terrainStrafeFlipCd || 0) > 0) && (!brain._jitterState || brain._jitterState.dwellT >= 0.70)) {
             brain.strafe = -prefSign;
             brain.strafeT = 0.9;
@@ -234,6 +266,15 @@ export function evaluateElevationPosture(brain, G, actor, snap, move, dist, effe
           }
           move.set(0, 0, 0);
         }
+      } else if (!canSkipLedgeProbe) {
+        brain._ledgeSafeValid = true;
+        brain._ledgeSafeAnchorY = anchorY;
+        brain._ledgeSafeLook = look;
+        brain._ledgeSafeX = px;
+        brain._ledgeSafeY = py;
+        brain._ledgeSafeZ = pz;
+        brain._ledgeSafeUx = ux;
+        brain._ledgeSafeUz = uz;
       }
     }
     return true;
@@ -243,6 +284,7 @@ export function evaluateElevationPosture(brain, G, actor, snap, move, dist, effe
   brain._terrainHoldHighGround = false;
   brain._terrainLipClipT = 0;
   brain._terrainAnchorY = NaN;
+  brain._ledgeSafeValid = false;
 
   // 2. Low-ground disadvantage: laterally bias combat steering toward nearby cover.
   const hpMax = Number.isFinite(actor.hpMax) && actor.hpMax > 0 ? actor.hpMax : 100;
@@ -374,27 +416,28 @@ export function selectTacticalRetreatGoal(brain, G, actor, snap, outPos) {
       }
 
       const away = threatPos ? Math.hypot(cx - threatPos.x, cz - threatPos.z) - threatBaseDist : 0;
+      const baseScore =
+        own * ownWeight -
+        enemy * 12 +
+        clamp(away, -2, 10) * 1.0 +
+        (gy - ay > 0.4 ? 2.0 : 0) -
+        r * 0.08;
+      // Exact branch-and-bound pruning: max possible LOS bonus is 7 + 3.5 = 10.5.
+      if (canLos && baseScore + 10.5 <= bestScore) continue;
       const endHidden = canLos
         ? (!G.physics.los(
             _vA.set(cx, gy + 1.0, cz),
             _vB.set(threatPos.x, threatPos.y + 1.0, threatPos.z)
           ) ? 1 : 0)
         : 0;
-      const midHidden = canLos
+      const midHidden = (canLos && baseScore + endHidden * 7 + 3.5 > bestScore)
         ? (!G.physics.los(
             _vA.set(mx, my + 1.0, mz),
             _vB.set(threatPos.x, threatPos.y + 1.0, threatPos.z)
           ) ? 1 : 0)
         : 0;
 
-      const score =
-        endHidden * 7 +
-        midHidden * 3.5 +
-        own * ownWeight -
-        enemy * 12 +
-        clamp(away, -2, 10) * 1.0 +
-        (gy - ay > 0.4 ? 2.0 : 0) -
-        r * 0.08;
+      const score = baseScore + endHidden * 7 + midHidden * 3.5;
 
       if (score > bestScore) {
         bestScore = score;
@@ -435,6 +478,7 @@ export function clampCombatMoveClearance(brain, G, actor, move, it, stepDist, dt
   if (isTowerRider === true || !brain || !actor?.pos || !move || !actor.grounded) return false;
   const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 0;
   if ((brain._wallHoldT || 0) > 0) brain._wallHoldT = Math.max(0, brain._wallHoldT - safeDt);
+  if ((brain._wallMissCd || 0) > 0) brain._wallMissCd = Math.max(0, brain._wallMissCd - safeDt);
   const flipNotDecayedThisTick = !Number.isFinite(brain._coverTick) || brain._terrainFlipDecayTick !== (brain._coverTick | 0);
   if (flipNotDecayedThisTick && (brain._terrainStrafeFlipCd || 0) > 0) {
     if (Number.isFinite(brain._coverTick)) brain._terrainFlipDecayTick = brain._coverTick | 0;
@@ -445,7 +489,8 @@ export function clampCombatMoveClearance(brain, G, actor, move, it, stepDist, dt
   if (mlSq < 0.01) return false;
 
   // Event-driven CPU gate: 0 raycasts during normal unobstructed movement.
-  const stallThresh = (it?.fire || actor.groundTeam === 2 || actor.weaponRunner?.charging) ? 0.014 : TERRAIN_COMBAT.wallStallStep;
+  const isSlowCombatMove = Boolean(it?.fire || actor.groundTeam === 2 || actor.weaponRunner?.charging || actor.weaponRunner?.streaming);
+  const stallThresh = isSlowCombatMove ? 0.008 : TERRAIN_COMBAT.wallStallStep;
   const stalled = Number.isFinite(stepDist) && stepDist < stallThresh;
   if (!stalled && !((brain._wallHoldT || 0) > 0)) return false;
   if (typeof G?.physics?.raycast !== 'function') return false;
@@ -456,6 +501,10 @@ export function clampCombatMoveClearance(brain, G, actor, move, it, stepDist, dt
   const px = actor.pos.x;
   const py = actor.pos.y;
   const pz = actor.pos.z;
+  if ((brain._wallMissCd || 0) > 0 && !((brain._wallHoldT || 0) > 0)) {
+    const dirDot = ux * (brain._wallMissUx || 0) + uz * (brain._wallMissUz || 0);
+    if (dirDot > 0.75 && Math.abs(px - (brain._wallMissX || 0)) < 0.25 && Math.abs(pz - (brain._wallMissZ || 0)) < 0.25) return false;
+  }
   const reach = TERRAIN_COMBAT.wallClearReach;
 
   const knee = G.physics.raycast(
@@ -563,8 +612,14 @@ export function clampCombatMoveClearance(brain, G, actor, move, it, stepDist, dt
       }
     }
     brain._wallHoldT = TERRAIN_COMBAT.wallHoldSeconds;
+    brain._wallMissCd = 0;
     return true;
   }
 
+  brain._wallMissCd = 0.12;
+  brain._wallMissUx = ux;
+  brain._wallMissUz = uz;
+  brain._wallMissX = px;
+  brain._wallMissZ = pz;
   return false;
 }

@@ -5,11 +5,13 @@
 // Never modifies weapon parameters, game physics, or bot-ai-*.mjs.
 
 import { specialAllowsSub } from './bot-special-movement.mjs';
+import { resolveWeaponFamily } from './bot-cover-perception.mjs';
 
 const _profileCache = new WeakMap();
 const _solveOut = { speed: 0, pitch: 0 };
 const _p0 = { x: 0, y: 0, z: 0 };
 const _p1 = { x: 0, y: 0, z: 0 };
+const _bombDir = { x: 0, y: 0, z: 0 };
 const _zeroVel = Object.freeze({ x: 0, y: 0, z: 0 });
 function makeScratchVec3() {
   return {
@@ -116,6 +118,16 @@ function isSegmentClear(G, a, b) {
 function isBombSegmentClear(G, a, b) {
   const phys = G?.physics;
   if (!phys) return true;
+  if (typeof phys.raycast === 'function') {
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const dz = b.z - a.z;
+    const len = Math.hypot(dx, dy, dz);
+    if (len <= 1e-6) return true;
+    _bombDir.x = dx / len; _bombDir.y = dy / len; _bombDir.z = dz / len;
+    _bombHit.reset();
+    return !phys.raycast(a, _bombDir, len, _bombHit, false, null, true)?.hit;
+  }
   if (typeof phys.segment === 'function') {
     _bombHit.reset();
     return !phys.segment(a, b, _bombHit, false)?.hit;
@@ -432,6 +444,56 @@ function testCatalogLob(G, ax, muzzleY, az, ux, uz, hd, targetY, lp, pitch, spee
   if (vh < 1.0) return false;
   const liftScale = lp.scaleLiftByXZ ? Math.abs(cp) : 1;
   let vy = sp * spd0 + spd0 * lp.addSpeedYRate * liftScale;
+
+  // Pure-math reach pre-check (0 raycasts): reject pitches that cannot reach (hd, targetY) before casting.
+  {
+    let pVh = vh;
+    let pVy = vy;
+    let pDist = lp.forwardZ;
+    let pY = muzzleY;
+    let pPhase = 0;
+    let reaches = false;
+    const yFloor = Math.min(muzzleY, targetY) - 2.2;
+    for (let step = 1; step <= 72; step++) {
+      if (step > lp.straightFrames) {
+        if (pPhase === 0) {
+          if (lp.straightEndCap !== null) {
+            const spd = Math.hypot(pVh, pVy);
+            if (spd > lp.straightEndCap && spd > 1e-6) {
+              const s = lp.straightEndCap / spd;
+              pVh *= s;
+              pVy *= s;
+            }
+          }
+          pPhase = 1;
+        }
+        const free = pPhase === 2;
+        const drag = free ? lp.freeDrag : lp.brakeDrag;
+        const gravTick = free ? lp.freeGravPerTick : lp.brakeGravPerTick;
+        pVh *= (1 - drag);
+        pVy = pVy * (1 - drag) - gravTick;
+        if (!free && (
+          (lp.brakeToFreeFrame !== null && (step - lp.straightFrames) >= lp.brakeToFreeFrame) ||
+          (Math.abs(pVh) <= lp.brakeToFreeVelXZ && pVy <= lp.brakeToFreeVelY)
+        )) {
+          pPhase = 2;
+        }
+      }
+      const prevDist = pDist;
+      const prevY = pY;
+      pDist += pVh * DT;
+      pY += pVy * DT;
+      if (pDist >= hd) {
+        const span = pDist - prevDist;
+        const frac = span > 1e-6 ? clamp((hd - prevDist) / span, 0, 1) : 1;
+        const endY = prevY + (pY - prevY) * frac;
+        reaches = endY >= targetY - 1.25 && endY <= targetY + 1.85;
+        break;
+      }
+      if (pY < yFloor) break;
+    }
+    if (!reaches) return false;
+  }
 
   let dist = lp.forwardZ;
   let y = muzzleY;
@@ -803,6 +865,33 @@ function validateCoverBombArc(G, actor, yaw, pitch, targetX, targetY, targetZ) {
 
   if (airResist > 0) {
     const keep = 1 - airResist;
+    // Pure-math landing pre-check (0 raycasts): reject pitches that miss target by > 3.2m.
+    {
+      let pvx = vx, pvy = vy, pvz = vz;
+      let ppx = ox, ppy = oy, ppz = oz;
+      let landsNear = false;
+      for (let f = 1; f <= 180; f++) {
+        pvx *= keep;
+        pvz *= keep;
+        pvy -= g * COVER_BOMB_STEP_DT;
+        if (dragY) pvy *= keep;
+        const nx = ppx + pvx * COVER_BOMB_STEP_DT;
+        const ny = ppy + pvy * COVER_BOMB_STEP_DT;
+        const nz = ppz + pvz * COVER_BOMB_STEP_DT;
+        if (pvy < 0 && ppy < landingCenterY) break;
+        if (pvy < 0 && ppy >= landingCenterY && ny <= landingCenterY) {
+          const denom = ppy - ny;
+          const frac = denom > 1e-6 ? clamp((ppy - landingCenterY) / denom, 0, 1) : 1;
+          const lx = ppx + (nx - ppx) * frac;
+          const lz = ppz + (nz - ppz) * frac;
+          const tLand = (f - 1 + frac) * COVER_BOMB_STEP_DT;
+          landsNear = tLand > 0.1 && tLand < 3.0 && Math.hypot(lx - targetX, lz - targetZ) <= 3.2;
+          break;
+        }
+        ppx = nx; ppy = ny; ppz = nz;
+      }
+      if (!landsNear) return false;
+    }
     let px = ox;
     let py = oy;
     let pz = oz;
@@ -866,9 +955,12 @@ function validateCoverBombArc(G, actor, yaw, pitch, targetX, targetY, targetZ) {
   return true;
 }
 
-export function evaluateCoverBombTactic(brain, G, actor, snap, it, dt) {
+export function evaluateCoverBombTactic(brain, G, actor, snap, it, dt, preProfile = null) {
   if (!brain || !actor?.pos || !snap || !it) return null;
   const stepDt = Number.isFinite(dt) && dt > 0 ? dt : (1 / 60);
+  if ((brain._coverBombFailCd || 0) > 0) {
+    brain._coverBombFailCd = Math.max(0, brain._coverBombFailCd - stepDt);
+  }
 
   // Continue an in-flight cover bomb hold/release until actual aim spring converges and throw completes.
   const active = brain._coverBomb;
@@ -935,6 +1027,7 @@ export function evaluateCoverBombTactic(brain, G, actor, snap, it, dt) {
   if (!snap.hidden || !snap.lastSeenPos) return null;
   if (!(snap.lastSeenAge >= 0.15 && snap.lastSeenAge <= 1.25)) return null;
   if ((brain.bombCd || 0) > 0) return null;
+  if ((brain._coverBombFailCd || 0) > 0 && brain._coverBombFailTarget === brain.target) return null;
 
   const wr = actor.weaponRunner;
   if (wr && (wr.rolling || wr.streaming || wr.aimingSub || wr.catalogState?.pending || (wr.catalogState?.canopy?.open && !wr.catalogState.canopy.launched))) {
@@ -944,7 +1037,7 @@ export function evaluateCoverBombTactic(brain, G, actor, snap, it, dt) {
   const subId = actor.weapon?.sub || 'bomb';
   if (NON_COVER_BOMB_SUBS.has(subId)) return null;
 
-  const cbProfile = deriveCombatBallistics(actor.weapon);
+  const cbProfile = preProfile || deriveCombatBallistics(actor.weapon);
   if (cbProfile?.family === 'brush') {
     if (!G?.match?.ranked || brain._brushHoldKid) return null;
   }
@@ -999,6 +1092,8 @@ export function evaluateCoverBombTactic(brain, G, actor, snap, it, dt) {
     }
   }
 
+  brain._coverBombFailCd = 0.25;
+  brain._coverBombFailTarget = brain.target || null;
   return null;
 }
 
@@ -1009,8 +1104,8 @@ export function evaluateCoverBombTactic(brain, G, actor, snap, it, dt) {
  */
 export function applyAntiJitterDamping(brain, dt, move, snap, actor, wallAdjusted = false) {
   if (!brain || !move || !snap?.hasTarget || !(dt > 0)) return false;
-  const weaponFam = actor?.weapon?.family || actor?.weapon?.behaviorKind || actor?.weapon?.kind;
-  if (weaponFam === 'brush') return false;
+  const weaponFam = resolveWeaponFamily(actor?.weapon);
+  if (weaponFam === 'brush' || (weaponFam === 'splatling' && (actor?.weaponRunner?.streaming || actor?.weaponRunner?.charging))) return false;
 
   let st = brain._jitterState;
   if (!st) {

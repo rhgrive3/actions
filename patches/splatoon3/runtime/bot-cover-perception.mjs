@@ -42,25 +42,38 @@ const _hit = {
   v: 0,
 };
 
-function resolveRawFamily(weapon) {
+const _familyCache = new WeakMap();
+
+export function resolveWeaponFamily(weapon) {
   if (!weapon) return 'shooter';
+  if (typeof weapon === 'object') {
+    const cached = _familyCache.get(weapon);
+    if (cached !== undefined) return cached;
+  }
+  let fam;
   const catFam = weapon.catalogRecord?.family || weapon.family;
-  if (catFam) return catFam;
-  if (weapon.brush) return 'brush';
-  const src = weapon.sourceMainActor || '';
-  const id = weapon.id || '';
-  if (src.includes('Charger') || id.includes('charger')) return 'charger';
-  if (src.includes('Roller') || id.includes('roller')) return 'roller';
-  if (src.includes('Brush') || id.includes('brush')) return 'brush';
-  if (src.includes('Stringer') || id.includes('stringer')) return 'stringer';
-  if (src.includes('Saber') || src.includes('Splatana') || id.includes('saber') || id.includes('splatana')) return 'splatana';
-  if (src.includes('Spinner') || src.includes('Splatling') || id.includes('spinner') || id.includes('splatling')) return 'splatling';
-  if (src.includes('Shelter') || src.includes('Brella') || id.includes('shelter') || id.includes('brella')) return 'brella';
-  if (src.includes('Slosher') || id.includes('slosher')) return 'slosher';
-  if (src.includes('Blaster') || id.includes('blaster')) return 'blaster';
-  if (weapon.kind === 'dualies' || id.includes('dualies') || src.includes('Maneuver')) return 'dualies';
-  return weapon.behaviorKind || weapon.kind || 'shooter';
+  if (catFam) fam = catFam;
+  else if (weapon.brush) fam = 'brush';
+  else {
+    const src = weapon.sourceMainActor || '';
+    const id = weapon.id || '';
+    if (src.includes('Charger') || id.includes('charger')) fam = 'charger';
+    else if (src.includes('Roller') || id.includes('roller')) fam = 'roller';
+    else if (src.includes('Brush') || id.includes('brush')) fam = 'brush';
+    else if (src.includes('Stringer') || id.includes('stringer')) fam = 'stringer';
+    else if (src.includes('Saber') || src.includes('Splatana') || id.includes('saber') || id.includes('splatana')) fam = 'splatana';
+    else if (src.includes('Spinner') || src.includes('Splatling') || id.includes('spinner') || id.includes('splatling')) fam = 'splatling';
+    else if (src.includes('Shelter') || src.includes('Brella') || id.includes('shelter') || id.includes('brella')) fam = 'brella';
+    else if (src.includes('Slosher') || id.includes('slosher')) fam = 'slosher';
+    else if (src.includes('Blaster') || id.includes('blaster')) fam = 'blaster';
+    else if (weapon.kind === 'dualies' || id.includes('dualies') || src.includes('Maneuver')) fam = 'dualies';
+    else fam = weapon.behaviorKind || weapon.kind || 'shooter';
+  }
+  if (typeof weapon === 'object') _familyCache.set(weapon, fam);
+  return fam;
 }
+
+const resolveRawFamily = resolveWeaponFamily;
 
 function resolveEffRange(weapon, family) {
   if (!weapon) return 12;
@@ -132,6 +145,24 @@ export function getActorMuzzlePos(actor, aimYaw, weapon, out, handOverride, G) {
 
   const ch = actor.character;
   if (ch) {
+    const apNow = Number.isFinite(actor.aimPitch) ? actor.aimPitch : 0;
+    const ayNow = Number.isFinite(actor.aimYaw) ? actor.aimYaw : (actor.yaw || 0);
+    const wReadyNow = typeof ch.aimReady === 'function' ? ch.aimReady() : 1;
+    const gTimeNow = Number.isFinite(G?.time) ? G.time : -1;
+    const argYawNow = Number.isFinite(aimYaw) ? aimYaw : NaN;
+    const mc = actor._coverMuzzleCache;
+    if (
+      mc &&
+      mc.t === gTimeNow && mc.wr === wReadyNow &&
+      mc.px === actor.pos.x && mc.py === actor.pos.y && mc.pz === actor.pos.z &&
+      mc.ap === apNow && mc.ay === ayNow &&
+      (mc.argY === argYawNow || (Number.isNaN(mc.argY) && Number.isNaN(argYawNow))) &&
+      mc.form === actor.form && mc.hand === hand &&
+      mc.ch === ch && mc.g === G
+    ) {
+      dst.x = mc.x; dst.y = mc.y; dst.z = mc.z;
+      return dst;
+    }
     const tmp = typeof actor.pos.clone === 'function'
       ? (actor._coverMuzzleScratch || (actor._coverMuzzleScratch = actor.pos.clone()))
       : dst;
@@ -145,7 +176,7 @@ export function getActorMuzzlePos(actor, aimYaw, weapon, out, handOverride, G) {
     }
     if (got) {
       // Mirror weapons.js:719-722: aimReady lerp + chest-to-muzzle LOS wall-poke fallback
-      const wReady = typeof ch.aimReady === 'function' ? ch.aimReady() : 1;
+      const wReady = wReadyNow;
       if (wReady < 0.98 && typeof ch.getAimMuzzle === 'function') {
         const aimScratch = typeof actor.pos.clone === 'function'
           ? (actor._coverAimMuzzleScratch || (actor._coverAimMuzzleScratch = actor.pos.clone()))
@@ -175,9 +206,27 @@ export function getActorMuzzlePos(actor, aimYaw, weapon, out, handOverride, G) {
           dst.y = _chestTmp.y;
           dst.z = _chestTmp.z + Math.cos(yFallback) * 0.3;
         }
+        if (actor._coverMuzzleCache) {
+          const c = actor._coverMuzzleCache;
+          c.t = gTimeNow; c.wr = wReadyNow; c.argY = argYawNow;
+          c.px = actor.pos.x; c.py = actor.pos.y; c.pz = actor.pos.z;
+          c.ap = apNow; c.ay = ayNow; c.form = actor.form; c.hand = hand; c.ch = ch; c.g = G;
+          c.x = dst.x; c.y = dst.y; c.z = dst.z;
+        } else {
+          actor._coverMuzzleCache = { t: gTimeNow, wr: wReadyNow, argY: argYawNow, px: actor.pos.x, py: actor.pos.y, pz: actor.pos.z, ap: apNow, ay: ayNow, form: actor.form, hand, ch, g: G, x: dst.x, y: dst.y, z: dst.z };
+        }
         return dst;
       }
       dst.x = tmp.x; dst.y = tmp.y; dst.z = tmp.z;
+      if (actor._coverMuzzleCache) {
+        const c = actor._coverMuzzleCache;
+        c.t = gTimeNow; c.wr = wReadyNow; c.argY = argYawNow;
+        c.px = actor.pos.x; c.py = actor.pos.y; c.pz = actor.pos.z;
+        c.ap = apNow; c.ay = ayNow; c.form = actor.form; c.hand = hand; c.ch = ch; c.g = G;
+        c.x = dst.x; c.y = dst.y; c.z = dst.z;
+      } else {
+        actor._coverMuzzleCache = { t: gTimeNow, wr: wReadyNow, argY: argYawNow, px: actor.pos.x, py: actor.pos.y, pz: actor.pos.z, ap: apNow, ay: ayNow, form: actor.form, hand, ch, g: G, x: dst.x, y: dst.y, z: dst.z };
+      }
       return dst;
     }
   }
@@ -378,6 +427,11 @@ export function updatePerceptionSnapshot(brain, G, actor, dt, weapon) {
     return snap;
   }
 
+  if (brain.mode === 'refill' || brain.mode === 'retreat') {
+    snap._forceProbe = true;
+    return snap;
+  }
+
   const slot = (actor.slot ?? 0) | 0;
   const isPeekingOut = brain._coverState?.state === 'PEEK_OUT';
   const shouldProbe = snap._forceProbe || (
@@ -473,7 +527,7 @@ export function updatePerceptionSnapshot(brain, G, actor, dt, weapon) {
             res.dist <= clipMax &&
             Math.abs(snap.occluderNormal.y) < WALL_NORMAL_Y_MAX
           );
-        } else {
+        } else if (isPeekingOut || (family !== 'slosher' && family !== 'blaster' && family !== 'roller' && family !== 'brush' && (family !== 'stringer' || actor?.weapon?.id === 's3-stringer-short'))) {
           // Aim ray diverges from target ray: probe short 3.5m segment along actual aimDir
           _aimEnd.set(_muzzle.x + ax * clipMax, _muzzle.y + ay * clipMax, _muzzle.z + az * clipMax);
           _hit.hit = false;

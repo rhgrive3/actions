@@ -48,6 +48,10 @@ function ensureCoverState(brain) {
       prevCharging: false,
       burstWindow: 0.95,
       lastBlockHit: -1,
+      failCd: 0,
+      failBlock: -1,
+      failX: 0,
+      failZ: 0,
     };
     brain._coverState = st;
   }
@@ -68,6 +72,8 @@ function resetToOpen(st, clearLock = true) {
   st.suppressFire = false;
   st.forceSquid = false;
   st.justTransitioned = false;
+  st.failCd = 0;
+  st.failBlock = -1;
   return st;
 }
 
@@ -269,39 +275,36 @@ export function computeOccluderPeekEdges(G, actor, threatPos, blockId, outLeft, 
   const frontAlong = D > 0.6 ? D * 0.65 : backAlong;
   const hideInset = Math.max(0, E - 0.55);
 
-  const fillSide = (out, side, clearance) => {
-    if (!out) return;
-    // side = +1 -> right-shoulder (+R), side = -1 -> left-shoulder (-R)
-    const lat = side * (E + clearance);
-    let px = cx + rx * lat + tx * backAlong;
-    let pz = cz + rz * lat + tz * backAlong;
-    // For deep blocks (e.g. fuel-hut), if standing behind the near face still clips the far corner,
-    // advance along the flank toward the front corner so muzzle clears without overshooting outward.
-    if (frontAlong !== backAlong && physics && typeof physics.los === 'function') {
-      _probeA.x = px + rx * MUZZLE_RIGHT_OFFSET + tx * 0.28;
-      _probeA.y = ay + MUZZLE_HEIGHT;
-      _probeA.z = pz + rz * MUZZLE_RIGHT_OFFSET + tz * 0.28;
-      _probeB.x = threatPos.x;
-      _probeB.y = threatPos.y + TARGET_CHEST_HEIGHT;
-      _probeB.z = threatPos.z;
-      if (!physics.los(_probeA, _probeB)) {
-        px = cx + rx * lat + tx * frontAlong;
-        pz = cz + rz * lat + tz * frontAlong;
-      }
-    }
-    out.x = px;
-    out.y = ay;
-    out.z = pz;
-    out.hideX = cx + rx * (side * hideInset) + tx * backAlong;
-    out.hideY = ay;
-    out.hideZ = cz + rz * (side * hideInset) + tz * backAlong;
-    out.side = side;
-    out.valid = true;
-  };
-
-  fillSide(outRight, 1, RIGHT_SHOULDER_CLEARANCE);
-  fillSide(outLeft, -1, LEFT_SHOULDER_CLEARANCE);
+  fillPeekSide(outRight, 1, RIGHT_SHOULDER_CLEARANCE, cx, cz, rx, rz, tx, tz, E, backAlong, frontAlong, hideInset, ay, physics, threatPos);
+  fillPeekSide(outLeft, -1, LEFT_SHOULDER_CLEARANCE, cx, cz, rx, rz, tx, tz, E, backAlong, frontAlong, hideInset, ay, physics, threatPos);
   return true;
+}
+
+function fillPeekSide(out, side, clearance, cx, cz, rx, rz, tx, tz, E, backAlong, frontAlong, hideInset, ay, physics, threatPos) {
+  if (!out) return;
+  const lat = side * (E + clearance);
+  let px = cx + rx * lat + tx * backAlong;
+  let pz = cz + rz * lat + tz * backAlong;
+  if (frontAlong !== backAlong && physics && typeof physics.los === 'function') {
+    _probeA.x = px + rx * MUZZLE_RIGHT_OFFSET + tx * 0.28;
+    _probeA.y = ay + MUZZLE_HEIGHT;
+    _probeA.z = pz + rz * MUZZLE_RIGHT_OFFSET + tz * 0.28;
+    _probeB.x = threatPos.x;
+    _probeB.y = threatPos.y + TARGET_CHEST_HEIGHT;
+    _probeB.z = threatPos.z;
+    if (!physics.los(_probeA, _probeB)) {
+      px = cx + rx * lat + tx * frontAlong;
+      pz = cz + rz * lat + tz * frontAlong;
+    }
+  }
+  out.x = px;
+  out.y = ay;
+  out.z = pz;
+  out.hideX = cx + rx * (side * hideInset) + tx * backAlong;
+  out.hideY = ay;
+  out.hideZ = cz + rz * (side * hideInset) + tz * backAlong;
+  out.side = side;
+  out.valid = true;
 }
 
 /**
@@ -370,9 +373,23 @@ function findNearbyCoverSpot(st, G, actor, threatPos, opts) {
 }
 
 function selectPeekEdge(st, G, actor, threatPos, blockId, preferredSide, opts) {
+  if (st.failCd > 0 && st.failBlock === blockId && st.failSide === (preferredSide || 0)) {
+    const fdx = actor.pos.x - st.failX;
+    const fdz = actor.pos.z - st.failZ;
+    const tdx = (threatPos?.x || 0) - (st.failTx || 0);
+    const tdz = (threatPos?.z || 0) - (st.failTz || 0);
+    if (fdx * fdx + fdz * fdz < 0.5625 && tdx * tdx + tdz * tdz < 2.25) {
+      st.hasPeek = false;
+      st.hasHide = false;
+      return false;
+    }
+  }
   if (!computeOccluderPeekEdges(G, actor, threatPos, blockId, _leftEdge, _rightEdge)) {
     st.hasPeek = false;
     st.hasHide = false;
+    st.failCd = 0.20; st.failBlock = blockId; st.failSide = preferredSide || 0;
+    st.failX = actor.pos.x; st.failZ = actor.pos.z;
+    st.failTx = threatPos?.x || 0; st.failTz = threatPos?.z || 0;
     return false;
   }
   const leftDmg = st.damagedEdgeSide === -1 && st.damagedEdgeT > 0;
@@ -393,7 +410,9 @@ function selectPeekEdge(st, G, actor, threatPos, blockId, preferredSide, opts) {
   if (preferredSide === -1 && scL > -Infinity) scL += 0.85;
   if (preferredSide === 1 && scR > -Infinity) scR += 0.85;
 
+  if (scR === -Infinity && scL === -Infinity) { st.failCd = 0.20; st.failBlock = blockId; st.failSide = preferredSide || 0; st.failX = actor.pos.x; st.failZ = actor.pos.z; st.failTx = threatPos?.x || 0; st.failTz = threatPos?.z || 0; }
   if (scR === -Infinity && scL === -Infinity) { st.hasPeek = false; st.hasHide = false; return false; }
+  st.failCd = 0;
   let chosenHideX, chosenHideZ;
   if (scR >= scL) {
     st.edgeSide = 1;
@@ -405,6 +424,10 @@ function selectPeekEdge(st, G, actor, threatPos, blockId, preferredSide, opts) {
     chosenHideX = _leftEdge.hideX; chosenHideZ = _leftEdge.hideZ;
   }
   st.hasPeek = true;
+  if (opts?.turfPeekOnly) {
+    st.hasHide = false;
+    return true;
+  }
   const hideScore = scoreCoverSpot(G, actor, threatPos, chosenHideX, actor.pos.y, chosenHideZ, true, false, _candOut, opts);
   if (hideScore > -Infinity) {
     st.hideX = _candOut.x; st.hideY = _candOut.y; st.hideZ = _candOut.z;
@@ -454,6 +477,7 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
   const step = Number.isFinite(dt) && dt > 0 ? dt : (1 / 60);
   st.scanTick = (st.scanTick + 1) | 0;
   st.scanCooldown = Math.max(0, st.scanCooldown - step);
+  if (st.failCd > 0) st.failCd = Math.max(0, st.failCd - step);
   st.damagedEdgeT = Math.max(0, st.damagedEdgeT - step);
   if (st.damagedEdgeT <= 0) st.damagedEdgeSide = 0;
   const prevState = st.state;
@@ -474,7 +498,7 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
   const streaming = Boolean(wr?.streaming);
   const hasLoadedRounds = (wr?.catalogState?.rounds || 0) > 0;
   const chargeVal = Number.isFinite(wr?.charge) ? wr.charge : 0;
-  const chargeHoldProtected = charging && (isCharge || Boolean(profile?.isChargeWeapon) || profile?.family === 'stringer' || profile?.family === 'splatana');
+  const chargeHoldProtected = Boolean(charging && (isCharge || Boolean(profile?.isChargeWeapon) || profile?.family === 'stringer' || profile?.family === 'splatana'));
   const chargeProtected = chargeHoldProtected || streaming || hasLoadedRounds;
   const brellaCanopyProtected = Boolean(opts?.brellaCanopyOpen);
   const justReleasedCharge = isCharge
@@ -497,10 +521,10 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
   const aimClips = Boolean(snap.aimRayClipsWall);
   const canLob = Boolean(snap.canLobOverCover);
   const isLobOrBrawl = Boolean(profile?.isLobCapable || profile?.ballisticKind === 'lob' || profile?.ballisticKind === 'airburst');
-  const isCloseMelee = Boolean((profile?.family === 'roller' || profile?.family === 'brush') && dist <= 7.5);
+  const isCloseMelee = Boolean((profile?.family === 'roller' || profile?.family === 'brush' || profile?.family === 'splatana') && dist <= 7.5);
   const shotBlocked = !canLob && !isLobOrBrawl && (!muzzleClear || aimClips);
   // Allow lob/blaster weapons to peek out when neither direct muzzle nor lob arc can clear the wall
-  const needPeekOut = !canLob && !isCloseMelee && !muzzleClear;
+  const needPeekOut = !canLob && !isCloseMelee && !muzzleClear && !(profile?.family === 'splatling' && streaming);
   const occluderBlock = Number.isInteger(snap.occluderBlock) && snap.occluderBlock >= 0 ? snap.occluderBlock : -1;
   if (occluderBlock >= 0) {
     if (st.occluderBlock !== occluderBlock) { st.hasPeek = false; st.hasHide = false; }
