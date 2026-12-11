@@ -73,6 +73,311 @@ function gradePropColor(color) {
   return '#' + [k(0), k(8), k(4)].map(v => Math.round(Math.max(0, Math.min(1, v)) * 255).toString(16).padStart(2, '0')).join('');
 }
 
+// Tidewater-only lossless exact-match vertex deduplication, unreferenced-vertex
+// compaction, degenerate-triangle removal, and Uint16 index downgrade.
+function dedupCompactGeometry(geometry) {
+  const attrKeys = Object.keys(geometry.attributes);
+  if (attrKeys.length !== 4) return geometry;
+  const posAttr = geometry.attributes.position;
+  const normAttr = geometry.attributes.normal;
+  const uvAttr = geometry.attributes.uv;
+  const colAttr = geometry.attributes.color;
+  const indexAttr = geometry.index;
+  if (!posAttr || !normAttr || !uvAttr || !colAttr || !indexAttr) return geometry;
+  if (
+    posAttr.itemSize !== 3 || normAttr.itemSize !== 3 || uvAttr.itemSize !== 2 || colAttr.itemSize !== 3 ||
+    posAttr.isInterleavedBufferAttribute || normAttr.isInterleavedBufferAttribute ||
+    uvAttr.isInterleavedBufferAttribute || colAttr.isInterleavedBufferAttribute ||
+    !(posAttr.array instanceof Float32Array) || !(normAttr.array instanceof Float32Array) ||
+    !(uvAttr.array instanceof Float32Array) || !(colAttr.array instanceof Float32Array)
+  ) return geometry;
+
+  const vertCount = posAttr.count;
+  const srcIdx = indexAttr.array;
+  const triCount = (srcIdx.length / 3) | 0;
+  if (vertCount === 0 || triCount === 0) return geometry;
+
+  const posF = posAttr.array, normF = normAttr.array, uvF = uvAttr.array, colF = colAttr.array;
+  const posU = new Uint32Array(posF.buffer, posF.byteOffset, posF.length);
+  const normU = new Uint32Array(normF.buffer, normF.byteOffset, normF.length);
+  const uvU = new Uint32Array(uvF.buffer, uvF.byteOffset, uvF.length);
+  const colU = new Uint32Array(colF.buffer, colF.byteOffset, colF.length);
+
+  let tableSize = 16;
+  while (tableSize < vertCount * 2) tableSize <<= 1;
+  const tableMask = tableSize - 1;
+  const buckets = new Int32Array(tableSize).fill(-1);
+  const next = new Int32Array(vertCount);
+  const uniqueSrc = new Int32Array(vertCount);
+  const remap = new Int32Array(vertCount).fill(-1);
+  let uniqueCount = 0;
+
+  const normBit = b => (b === 0x80000000 ? 0 : b);
+
+  const getOrInsert = v => {
+    const existing = remap[v];
+    if (existing !== -1) return existing;
+
+    const p3 = v * 3, u2 = v * 2;
+    const p0 = normBit(posU[p3]), p1 = normBit(posU[p3 + 1]), p2 = normBit(posU[p3 + 2]);
+    const n0 = normBit(normU[p3]), n1 = normBit(normU[p3 + 1]), n2 = normBit(normU[p3 + 2]);
+    const t0 = normBit(uvU[u2]), t1 = normBit(uvU[u2 + 1]);
+    const c0 = normBit(colU[p3]), c1 = normBit(colU[p3 + 1]), c2 = normBit(colU[p3 + 2]);
+
+    let h = 2166136261;
+    h = Math.imul(h ^ p0, 16777619); h = Math.imul(h ^ p1, 16777619); h = Math.imul(h ^ p2, 16777619);
+    h = Math.imul(h ^ n0, 16777619); h = Math.imul(h ^ n1, 16777619); h = Math.imul(h ^ n2, 16777619);
+    h = Math.imul(h ^ t0, 16777619); h = Math.imul(h ^ t1, 16777619);
+    h = Math.imul(h ^ c0, 16777619); h = Math.imul(h ^ c1, 16777619); h = Math.imul(h ^ c2, 16777619);
+    const slot = (h >>> 0) & tableMask;
+
+    for (let u = buckets[slot]; u !== -1; u = next[u]) {
+      const ov = uniqueSrc[u], op3 = ov * 3, ou2 = ov * 2;
+      if (
+        normBit(posU[op3]) === p0 && normBit(posU[op3 + 1]) === p1 && normBit(posU[op3 + 2]) === p2 &&
+        normBit(normU[op3]) === n0 && normBit(normU[op3 + 1]) === n1 && normBit(normU[op3 + 2]) === n2 &&
+        normBit(uvU[ou2]) === t0 && normBit(uvU[ou2 + 1]) === t1 &&
+        normBit(colU[op3]) === c0 && normBit(colU[op3 + 1]) === c1 && normBit(colU[op3 + 2]) === c2
+      ) {
+        remap[v] = u;
+        return u;
+      }
+    }
+
+    const u = uniqueCount++;
+    uniqueSrc[u] = v;
+    remap[v] = u;
+    next[u] = buckets[slot];
+    buckets[slot] = u;
+    return u;
+  };
+
+  const outIndices = new Uint32Array(triCount * 3);
+  let outIdxCount = 0;
+  for (let t = 0; t < triCount; t++) {
+    const base = t * 3;
+    const i0 = getOrInsert(srcIdx[base]);
+    const i1 = getOrInsert(srcIdx[base + 1]);
+    const i2 = getOrInsert(srcIdx[base + 2]);
+    if (i0 === i1 || i1 === i2 || i2 === i0) continue;
+    outIndices[outIdxCount++] = i0;
+    outIndices[outIdxCount++] = i1;
+    outIndices[outIdxCount++] = i2;
+  }
+
+  let finalSrc = uniqueSrc;
+  let finalVertCount = uniqueCount;
+  if (outIdxCount < triCount * 3) {
+    const compactMap = new Int32Array(uniqueCount).fill(-1);
+    const compactSrc = new Int32Array(uniqueCount);
+    let compactCount = 0;
+    for (let i = 0; i < outIdxCount; i++) {
+      const u = outIndices[i];
+      let nu = compactMap[u];
+      if (nu === -1) {
+        nu = compactCount++;
+        compactMap[u] = nu;
+        compactSrc[nu] = uniqueSrc[u];
+      }
+      outIndices[i] = nu;
+    }
+    finalSrc = compactSrc;
+    finalVertCount = compactCount;
+  }
+
+  const newPos = new Float32Array(finalVertCount * 3);
+  const newNorm = new Float32Array(finalVertCount * 3);
+  const newUv = new Float32Array(finalVertCount * 2);
+  const newCol = new Float32Array(finalVertCount * 3);
+  for (let u = 0; u < finalVertCount; u++) {
+    const ov = finalSrc[u], op3 = ov * 3, ou2 = ov * 2, np3 = u * 3, nu2 = u * 2;
+    newPos[np3] = posF[op3]; newPos[np3 + 1] = posF[op3 + 1]; newPos[np3 + 2] = posF[op3 + 2];
+    newNorm[np3] = normF[op3]; newNorm[np3 + 1] = normF[op3 + 1]; newNorm[np3 + 2] = normF[op3 + 2];
+    newUv[nu2] = uvF[ou2]; newUv[nu2 + 1] = uvF[ou2 + 1];
+    newCol[np3] = colF[op3]; newCol[np3 + 1] = colF[op3 + 1]; newCol[np3 + 2] = colF[op3 + 2];
+  }
+
+  const finalIndex = finalVertCount <= 65535
+    ? new Uint16Array(outIndices.subarray(0, outIdxCount))
+    : outIdxCount === outIndices.length ? outIndices : outIndices.slice(0, outIdxCount);
+
+  const prevSphereRadius = geometry.boundingSphere ? geometry.boundingSphere.radius : null;
+  geometry.setAttribute('position', new THREE.BufferAttribute(newPos, 3));
+  geometry.setAttribute('normal', new THREE.BufferAttribute(newNorm, 3));
+  geometry.setAttribute('uv', new THREE.BufferAttribute(newUv, 2));
+  geometry.setAttribute('color', new THREE.BufferAttribute(newCol, 3));
+  geometry.setIndex(new THREE.BufferAttribute(finalIndex, 1));
+  if (finalVertCount !== vertCount || outIdxCount !== triCount * 3) {
+    if (finalVertCount > 0) {
+      geometry.computeBoundingBox();
+      geometry.computeBoundingSphere();
+      if (
+        prevSphereRadius !== null &&
+        geometry.boundingSphere &&
+        prevSphereRadius > geometry.boundingSphere.radius &&
+        prevSphereRadius - geometry.boundingSphere.radius <= Math.max(1e-3, geometry.boundingSphere.radius * 1e-5)
+      ) {
+        geometry.boundingSphere.radius += Math.max(1e-4, geometry.boundingSphere.radius * 1e-6);
+      }
+    } else {
+      geometry.boundingBox = new THREE.Box3();
+      geometry.boundingSphere = new THREE.Sphere();
+    }
+  }
+  return geometry;
+}
+
+
+// Tidewater-only curvature + chord-error adaptive tube builder.
+// Preserves endpoints, endpoint tangents, parallel-transport (Bishop) twist-free
+// frames, arc-length UVs, outward winding, and cross-section radial sides.
+function pointToSegmentDistSq(p, a, b) {
+  const abx = b.x - a.x, aby = b.y - a.y, abz = b.z - a.z;
+  const lenSq = abx * abx + aby * aby + abz * abz;
+  const apx = p.x - a.x, apy = p.y - a.y, apz = p.z - a.z;
+  if (lenSq < 1e-14) return apx * apx + apy * apy + apz * apz;
+  let s = (apx * abx + apy * aby + apz * abz) / lenSq;
+  if (s < 0) s = 0; else if (s > 1) s = 1;
+  const dx = apx - s * abx, dy = apy - s * aby, dz = apz - s * abz;
+  return dx * dx + dy * dy + dz * dz;
+}
+
+function buildAdaptiveTubeGeometry(curve, radius, sides, {
+  maxError = 0.010,
+  maxAngle = 15 * Math.PI / 180,
+  minSegments = 4,
+  maxDepth = 6,
+} = {}) {
+  if (!(radius > 0) || !Number.isFinite(radius)) return null;
+  sides = Math.max(3, Math.floor(sides));
+  minSegments = Math.max(1, Math.floor(minSegments));
+  const totalLength = curve.getLength();
+  if (!(totalLength > 1e-6) || !Number.isFinite(totalLength)) return null;
+
+  const maxErrorSq = maxError * maxError;
+  const us = [0];
+  const pts = [curve.getPointAt(0)];
+  const tans = [curve.getTangentAt(0)];
+  if (tans[0].lengthSq() < 1e-12) return null;
+  const q1 = new THREE.Vector3(), q3 = new THREE.Vector3();
+
+  function subdivide(u0, u1, p0, p1, t0, t1, depth) {
+    const uMid = 0.5 * (u0 + u1);
+    const pMid = curve.getPointAt(uMid);
+    const tMid = curve.getTangentAt(uMid);
+    curve.getPointAt(0.75 * u0 + 0.25 * u1, q1);
+    curve.getPointAt(0.25 * u0 + 0.75 * u1, q3);
+    const errSq = Math.max(
+      pointToSegmentDistSq(pMid, p0, p1),
+      pointToSegmentDistSq(q1, p0, p1),
+      pointToSegmentDistSq(q3, p0, p1),
+    );
+    const validTan = t0.lengthSq() > 1e-12 && t1.lengthSq() > 1e-12 && tMid.lengthSq() > 1e-12;
+    let ang = 0;
+    if (validTan) {
+      const dot01 = Math.max(-1, Math.min(1, t0.dot(t1)));
+      const dot0m = Math.max(-1, Math.min(1, t0.dot(tMid)));
+      const dotm1 = Math.max(-1, Math.min(1, tMid.dot(t1)));
+      ang = Math.max(Math.acos(dot01), Math.acos(dot0m) + Math.acos(dotm1));
+    }
+    if (depth < maxDepth && (errSq > maxErrorSq || ang > maxAngle)) {
+      subdivide(u0, uMid, p0, pMid, t0, tMid, depth + 1);
+      subdivide(uMid, u1, pMid, p1, tMid, t1, depth + 1);
+    } else {
+      us.push(u1);
+      pts.push(p1);
+      tans.push(t1);
+    }
+  }
+
+  for (let i = 0; i < minSegments; i++) {
+    const u0 = i / minSegments, u1 = (i + 1) / minSegments;
+    const p0 = i === 0 ? pts[0] : curve.getPointAt(u0);
+    const t0 = i === 0 ? tans[0] : curve.getTangentAt(u0);
+    subdivide(u0, u1, p0, curve.getPointAt(u1), t0, curve.getTangentAt(u1), 0);
+  }
+
+  const segs = us.length - 1;
+  const normals = new Array(segs + 1);
+  const binormals = new Array(segs + 1);
+  const axis = new THREE.Vector3();
+  const vec = new THREE.Vector3();
+  const rotMat = new THREE.Matrix4();
+
+  // Parallel-transport (Bishop) frame matching THREE.Curve.computeFrenetFrames
+  const t0 = tans[0];
+  let minComp = Number.MAX_VALUE;
+  const tx = Math.abs(t0.x), ty = Math.abs(t0.y), tz = Math.abs(t0.z);
+  if (tx <= minComp) { minComp = tx; axis.set(1, 0, 0); }
+  if (ty <= minComp) { minComp = ty; axis.set(0, 1, 0); }
+  if (tz <= minComp) { axis.set(0, 0, 1); }
+  vec.crossVectors(t0, axis).normalize();
+  normals[0] = new THREE.Vector3().crossVectors(t0, vec);
+  binormals[0] = new THREE.Vector3().crossVectors(t0, normals[0]);
+
+  for (let i = 1; i <= segs; i++) {
+    const nPrev = normals[i - 1];
+    const nCur = nPrev.clone();
+    vec.crossVectors(tans[i - 1], tans[i]);
+    if (vec.length() > Number.EPSILON) {
+      vec.normalize();
+      const theta = Math.acos(Math.max(-1, Math.min(1, tans[i - 1].dot(tans[i]))));
+      nCur.applyMatrix4(rotMat.makeRotationAxis(vec, theta));
+    }
+    normals[i] = nCur;
+    binormals[i] = new THREE.Vector3().crossVectors(tans[i], nCur);
+  }
+
+  const ringStride = sides + 1;
+  const vertCount = (segs + 1) * ringStride;
+  const positions = new Float32Array(vertCount * 3);
+  const vertNormals = new Float32Array(vertCount * 3);
+  const uvs = new Float32Array(vertCount * 2);
+  const indices = new Uint32Array(segs * sides * 6);
+
+  let pOff = 0, uOff = 0;
+  for (let k = 0; k <= segs; k++) {
+    const P = pts[k], N = normals[k], B = binormals[k], u = us[k];
+    for (let j = 0; j <= sides; j++) {
+      const vFrac = j / sides;
+      const v = vFrac * TAU;
+      const sin = Math.sin(v), cos = -Math.cos(v);
+      let nx = cos * N.x + sin * B.x;
+      let ny = cos * N.y + sin * B.y;
+      let nz = cos * N.z + sin * B.z;
+      const nLen = Math.hypot(nx, ny, nz) || 1;
+      nx /= nLen; ny /= nLen; nz /= nLen;
+      vertNormals[pOff] = nx; vertNormals[pOff + 1] = ny; vertNormals[pOff + 2] = nz;
+      positions[pOff] = P.x + radius * nx;
+      positions[pOff + 1] = P.y + radius * ny;
+      positions[pOff + 2] = P.z + radius * nz;
+      pOff += 3;
+      uvs[uOff] = u; uvs[uOff + 1] = vFrac;
+      uOff += 2;
+    }
+  }
+
+  let iOff = 0;
+  for (let k = 1; k <= segs; k++) {
+    for (let j = 1; j <= sides; j++) {
+      const a = ringStride * (k - 1) + (j - 1);
+      const b = ringStride * k + (j - 1);
+      const c = ringStride * k + j;
+      const d = ringStride * (k - 1) + j;
+      indices[iOff++] = a; indices[iOff++] = b; indices[iOff++] = d;
+      indices[iOff++] = b; indices[iOff++] = c; indices[iOff++] = d;
+    }
+  }
+
+  const g = new THREE.BufferGeometry();
+  g.type = 'TubeGeometry';
+  g.setIndex(new THREE.BufferAttribute(indices, 1));
+  g.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  g.setAttribute('normal', new THREE.BufferAttribute(vertNormals, 3));
+  g.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  return g;
+}
+
 class ArtBuilder {
   constructor(stage, quality = 'high') { this.stage = stage; this.palette = MAP3_ART_PALETTES[stage.id]; this.quality = quality; this.buckets = new Map(); this.records = []; this.owner = null; }
   scope(id, constraint, run) {
@@ -119,8 +424,12 @@ class ArtBuilder {
     this.add(mat, box, col, a.map((v, i) => (v + b[i]) / 2), [width, length, depth], q);
   }
   tube(mat, col, points, radius = 0.065, sides = 6) {
+    if (!Array.isArray(points) || points.length < 2 || !(radius > 0) || !(sides >= 3)) return;
     const curve = new THREE.CatmullRomCurve3(points.map(p => new THREE.Vector3(...p)));
-    const g = new THREE.TubeGeometry(curve, Math.max(8, points.length * 3), radius, sides, false);
+    const g = this.stage.id === 'tidewater'
+      ? buildAdaptiveTubeGeometry(curve, radius, sides)
+      : new THREE.TubeGeometry(curve, Math.max(8, points.length * 3), radius, sides, false);
+    if (!g) return;
     this.add(mat, g, col); g.dispose();
   }
   chamfer(mat, col, x, y, z, w, h, d, radius = 0.16) {
@@ -138,6 +447,11 @@ class ArtBuilder {
       const mesh = new THREE.Mesh(geometry, materials[key]); mesh.name = `map3:${this.stage.id}:${key}`;
       mesh.geometry.computeBoundingSphere(); mesh.frustumCulled = true;
       mesh.castShadow = castShadow && key !== 'glass' && key !== 'glow'; mesh.receiveShadow = key !== 'glow'; group.add(mesh);
+    }
+    if (this.stage.id === 'tidewater') {
+      for (const child of group.children) {
+        if (child.isMesh && child.geometry) dedupCompactGeometry(child.geometry);
+      }
     }
     this.buckets.clear(); // release build-only typed arrays after the merge
     group.userData.map3Art = { stage: this.stage.id, records: this.records.map(r => ({ id: r.id, constraint: r.constraint, min: r.bounds.min.toArray(), max: r.bounds.max.toArray(), parts: r.parts })) };
@@ -309,9 +623,8 @@ function exteriorPlanter(b, x, y, z, w = 3.0, d = 1.4) {
     const cx = x + (i % 3 - 1) * w * 0.26, cz = z + (Math.floor(i / 3) - 1) * d * 0.22;
     for (let k = 0; k < 4; k++) {
       const angle = k * TAU / 4 + i * 1.7, length = 0.65 + (i % 3) * 0.17;
-      const leaf = new THREE.SphereGeometry(1, 6, 4);
       const end = [cx + Math.sin(angle) * length * 0.3, y + 1.45 + length * 0.32, cz + Math.cos(angle) * length * 0.3];
-      b.add('foliage', leaf, k % 2 ? p.leaf : '#8e9d70', end, [0.17, length * 0.58, 0.09], [Math.cos(angle) * 0.65, angle, Math.sin(angle) * 0.65]); leaf.dispose();
+      b.add('foliage', leafCluster, k % 2 ? p.leaf : '#8e9d70', end, [0.17, length * 0.58, 0.09], [Math.cos(angle) * 0.65, angle, Math.sin(angle) * 0.65]);
     }
   }
 }

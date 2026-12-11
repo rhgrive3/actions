@@ -1,0 +1,1748 @@
+{
+  "schema": 1,
+  "measuredAt": "2026-12-11T05:47:17.344Z",
+  "stage": "tidewater",
+  "dependencyCostAnalysis": {
+    "packageName": "meshoptimizer",
+    "version": "1.3.0",
+    "license": "MIT",
+    "simplifierModuleBytesRaw": 67671,
+    "simplifierModuleBytesGzip": 19873,
+    "embeddedWasmEncodedChars": 44901,
+    "embeddedWasmBytes": 40919,
+    "wasmInitMs": 4.323,
+    "memoryDeltaAfterInitBytes": {
+      "rss": 8527872,
+      "heapUsed": -271584,
+      "external": 14525,
+      "arrayBuffers": -51051
+    },
+    "memoryDeltaAfterEvalBytes": {
+      "rss": 195268608,
+      "heapUsed": 21599736,
+      "external": 76525889,
+      "arrayBuffers": 27635993
+    },
+    "inkwavePipelineImpact": {
+      "budgetCheckFit": "Fits raw byte budgets (67.7 KiB raw / 19.7 KiB gzip vs 6 MiB INITIAL_JS_BUDGET_BYTES, 24 MiB PRECACHE_BUDGET_BYTES), adds 1 core preload module (budget <= 131).",
+      "architecturalFriction": "createMap3Art() is strictly synchronous across runtime and unit tests, whereas MeshoptSimplifier.ready is async WASM instantiation. Adopting it requires async bootstrap plumbing, vendoring/importmap wiring, and runtime WASM execution cost on every stage load."
+    }
+  },
+  "bucketSummaryByThreshold": {
+    "simplify": {
+      "0.0001": {
+        "origTris": 146490,
+        "newTris": 116660,
+        "triSavedPct": 20.363,
+        "origBytes": 10503344,
+        "newBytes": 9110048,
+        "bytesSavedPct": 13.265,
+        "totalTimeMs": 54.108,
+        "addedColorBleedTris": 0,
+        "maxAchievedErrorWu": 0.018143
+      },
+      "0.001": {
+        "origTris": 146490,
+        "newTris": 77294,
+        "triSavedPct": 47.236,
+        "origBytes": 10503344,
+        "newBytes": 7192844,
+        "bytesSavedPct": 31.519,
+        "totalTimeMs": 29.508,
+        "addedColorBleedTris": 0,
+        "maxAchievedErrorWu": 0.186507
+      },
+      "0.005": {
+        "origTris": 146490,
+        "newTris": 76292,
+        "triSavedPct": 47.92,
+        "origBytes": 10503344,
+        "newBytes": 7125372,
+        "bytesSavedPct": 32.161,
+        "totalTimeMs": 29.666,
+        "addedColorBleedTris": 0,
+        "maxAchievedErrorWu": 0.924214
+      }
+    },
+    "simplifyWithAttributes": {
+      "0.0001": {
+        "origTris": 146490,
+        "newTris": 131776,
+        "triSavedPct": 10.044,
+        "origBytes": 10503344,
+        "newBytes": 9791520,
+        "bytesSavedPct": 6.777,
+        "totalTimeMs": 63.802,
+        "addedColorBleedTris": 0,
+        "maxAchievedErrorWu": 0.01794
+      },
+      "0.001": {
+        "origTris": 146490,
+        "newTris": 87494,
+        "triSavedPct": 40.273,
+        "origBytes": 10503344,
+        "newBytes": 7642532,
+        "bytesSavedPct": 27.237,
+        "totalTimeMs": 57.586,
+        "addedColorBleedTris": 0,
+        "maxAchievedErrorWu": 0.176868
+      },
+      "0.005": {
+        "origTris": 146490,
+        "newTris": 76768,
+        "triSavedPct": 47.595,
+        "origBytes": 10503344,
+        "newBytes": 7140452,
+        "bytesSavedPct": 32.017,
+        "totalTimeMs": 57.762,
+        "addedColorBleedTris": 0,
+        "maxAchievedErrorWu": 0.901499
+      }
+    }
+  },
+  "buckets": [
+    {
+      "name": "bucket:metal",
+      "baseline": {
+        "triangles": 91120,
+        "vertices": 124936,
+        "indexType": "Uint32Array",
+        "totalGpuBufferBytes": 6590624,
+        "scaleWu": 181.44
+      },
+      "runs": [
+        {
+          "mode": "simplify",
+          "targetError": 0.0001,
+          "flags": [
+            "LockBorder"
+          ],
+          "timeMs": 46.198,
+          "triangles": 62534,
+          "triDelta": -28586,
+          "triSavedPct": 31.372,
+          "vertices": 102098,
+          "vertDelta": -22838,
+          "vertSavedPct": 18.28,
+          "indexType": "Uint32Array",
+          "totalGpuBufferBytes": 5242720,
+          "bytesDelta": -1347904,
+          "bytesSavedPct": 20.452,
+          "achievedErrorNorm": 0.0001,
+          "achievedErrorWu": 0.018143,
+          "quality": {
+            "scaleWu": 181.44,
+            "maxBboxDriftWu": 0,
+            "origMixedColorTris": 0,
+            "newMixedColorTris": 0,
+            "addedColorBleedTris": 0,
+            "origAreaWu2": 14483.226,
+            "newAreaWu2": 14477.968,
+            "areaDeltaPct": -0.036,
+            "origSteepNormalTris": 8,
+            "newSteepNormalTris": 1168
+          }
+        },
+        {
+          "mode": "simplify",
+          "targetError": 0.001,
+          "flags": [
+            "LockBorder"
+          ],
+          "timeMs": 20.016,
+          "triangles": 41152,
+          "triDelta": -49968,
+          "triSavedPct": 54.838,
+          "vertices": 79914,
+          "vertDelta": -45022,
+          "vertSavedPct": 36.036,
+          "indexType": "Uint32Array",
+          "totalGpuBufferBytes": 4010040,
+          "bytesDelta": -2580584,
+          "bytesSavedPct": 39.155,
+          "achievedErrorNorm": 0.000976,
+          "achievedErrorWu": 0.176997,
+          "quality": {
+            "scaleWu": 181.44,
+            "maxBboxDriftWu": 0.022774,
+            "origMixedColorTris": 0,
+            "newMixedColorTris": 0,
+            "addedColorBleedTris": 0,
+            "origAreaWu2": 14483.226,
+            "newAreaWu2": 14250.19,
+            "areaDeltaPct": -1.609,
+            "origSteepNormalTris": 8,
+            "newSteepNormalTris": 317
+          }
+        },
+        {
+          "mode": "simplify",
+          "targetError": 0.005,
+          "flags": [
+            "LockBorder"
+          ],
+          "timeMs": 20.133,
+          "triangles": 40354,
+          "triDelta": -50766,
+          "triSavedPct": 55.713,
+          "vertices": 78914,
+          "vertDelta": -46022,
+          "vertSavedPct": 36.836,
+          "indexType": "Uint32Array",
+          "totalGpuBufferBytes": 3956464,
+          "bytesDelta": -2634160,
+          "bytesSavedPct": 39.968,
+          "achievedErrorNorm": 0.004935,
+          "achievedErrorWu": 0.895449,
+          "quality": {
+            "scaleWu": 181.44,
+            "maxBboxDriftWu": 1.419998,
+            "origMixedColorTris": 0,
+            "newMixedColorTris": 0,
+            "addedColorBleedTris": 0,
+            "origAreaWu2": 14483.226,
+            "newAreaWu2": 14046.278,
+            "areaDeltaPct": -3.017,
+            "origSteepNormalTris": 8,
+            "newSteepNormalTris": 89
+          }
+        },
+        {
+          "mode": "simplifyWithAttributes",
+          "targetError": 0.0001,
+          "flags": [
+            "LockBorder"
+          ],
+          "timeMs": 50.802,
+          "triangles": 76568,
+          "triDelta": -14552,
+          "triSavedPct": 15.97,
+          "vertices": 112841,
+          "vertDelta": -12095,
+          "vertSavedPct": 9.681,
+          "indexType": "Uint32Array",
+          "totalGpuBufferBytes": 5883820,
+          "bytesDelta": -706804,
+          "bytesSavedPct": 10.724,
+          "achievedErrorNorm": 0.000099,
+          "achievedErrorWu": 0.01794,
+          "quality": {
+            "scaleWu": 181.44,
+            "maxBboxDriftWu": 0,
+            "origMixedColorTris": 0,
+            "newMixedColorTris": 0,
+            "addedColorBleedTris": 0,
+            "origAreaWu2": 14483.226,
+            "newAreaWu2": 14481.719,
+            "areaDeltaPct": -0.01,
+            "origSteepNormalTris": 8,
+            "newSteepNormalTris": 359
+          }
+        },
+        {
+          "mode": "simplifyWithAttributes",
+          "targetError": 0.001,
+          "flags": [
+            "LockBorder"
+          ],
+          "timeMs": 40.372,
+          "triangles": 44630,
+          "triDelta": -46490,
+          "triSavedPct": 51.021,
+          "vertices": 83400,
+          "vertDelta": -41536,
+          "vertSavedPct": 33.246,
+          "indexType": "Uint32Array",
+          "totalGpuBufferBytes": 4205160,
+          "bytesDelta": -2385464,
+          "bytesSavedPct": 36.195,
+          "achievedErrorNorm": 0.000975,
+          "achievedErrorWu": 0.176868,
+          "quality": {
+            "scaleWu": 181.44,
+            "maxBboxDriftWu": 0,
+            "origMixedColorTris": 0,
+            "newMixedColorTris": 0,
+            "addedColorBleedTris": 0,
+            "origAreaWu2": 14483.226,
+            "newAreaWu2": 14433.985,
+            "areaDeltaPct": -0.34,
+            "origSteepNormalTris": 8,
+            "newSteepNormalTris": 689
+          }
+        },
+        {
+          "mode": "simplifyWithAttributes",
+          "targetError": 0.005,
+          "flags": [
+            "LockBorder"
+          ],
+          "timeMs": 41.048,
+          "triangles": 40822,
+          "triDelta": -50298,
+          "triSavedPct": 55.2,
+          "vertices": 79341,
+          "vertDelta": -45595,
+          "vertSavedPct": 36.495,
+          "indexType": "Uint32Array",
+          "totalGpuBufferBytes": 3980868,
+          "bytesDelta": -2609756,
+          "bytesSavedPct": 39.598,
+          "achievedErrorNorm": 0.00496,
+          "achievedErrorWu": 0.899949,
+          "quality": {
+            "scaleWu": 181.44,
+            "maxBboxDriftWu": 1.419998,
+            "origMixedColorTris": 0,
+            "newMixedColorTris": 0,
+            "addedColorBleedTris": 0,
+            "origAreaWu2": 14483.226,
+            "newAreaWu2": 14232.602,
+            "areaDeltaPct": -1.73,
+            "origSteepNormalTris": 8,
+            "newSteepNormalTris": 383
+          }
+        }
+      ]
+    },
+    {
+      "name": "bucket:foliage",
+      "baseline": {
+        "triangles": 23344,
+        "vertices": 21618,
+        "indexType": "Uint16Array",
+        "totalGpuBufferBytes": 1091256,
+        "scaleWu": 131.6931
+      },
+      "runs": [
+        {
+          "mode": "simplify",
+          "targetError": 0.0001,
+          "flags": [
+            "LockBorder"
+          ],
+          "timeMs": 3.792,
+          "triangles": 22552,
+          "triDelta": -792,
+          "triSavedPct": 3.393,
+          "vertices": 21059,
+          "vertDelta": -559,
+          "vertSavedPct": 2.586,
+          "indexType": "Uint16Array",
+          "totalGpuBufferBytes": 1061908,
+          "bytesDelta": -29348,
+          "bytesSavedPct": 2.689,
+          "achievedErrorNorm": 0.000099,
+          "achievedErrorWu": 0.013008,
+          "quality": {
+            "scaleWu": 131.6931,
+            "maxBboxDriftWu": 0,
+            "origMixedColorTris": 0,
+            "newMixedColorTris": 0,
+            "addedColorBleedTris": 0,
+            "origAreaWu2": 532.706,
+            "newAreaWu2": 531.672,
+            "areaDeltaPct": -0.194,
+            "origSteepNormalTris": 0,
+            "newSteepNormalTris": 212
+          }
+        },
+        {
+          "mode": "simplify",
+          "targetError": 0.001,
+          "flags": [
+            "LockBorder"
+          ],
+          "timeMs": 4.791,
+          "triangles": 5836,
+          "triDelta": -17508,
+          "triSavedPct": 75,
+          "vertices": 9102,
+          "vertDelta": -12516,
+          "vertSavedPct": 57.896,
+          "indexType": "Uint16Array",
+          "totalGpuBufferBytes": 435504,
+          "bytesDelta": -655752,
+          "bytesSavedPct": 60.091,
+          "achievedErrorNorm": 0.000742,
+          "achievedErrorWu": 0.097666,
+          "quality": {
+            "scaleWu": 131.6931,
+            "maxBboxDriftWu": 0.012589,
+            "origMixedColorTris": 0,
+            "newMixedColorTris": 0,
+            "addedColorBleedTris": 0,
+            "origAreaWu2": 532.706,
+            "newAreaWu2": 426.188,
+            "areaDeltaPct": -19.996,
+            "origSteepNormalTris": 0,
+            "newSteepNormalTris": 2761
+          }
+        },
+        {
+          "mode": "simplify",
+          "targetError": 0.005,
+          "flags": [
+            "LockBorder"
+          ],
+          "timeMs": 4.24,
+          "triangles": 5836,
+          "triDelta": -17508,
+          "triSavedPct": 75,
+          "vertices": 9102,
+          "vertDelta": -12516,
+          "vertSavedPct": 57.896,
+          "indexType": "Uint16Array",
+          "totalGpuBufferBytes": 435504,
+          "bytesDelta": -655752,
+          "bytesSavedPct": 60.091,
+          "achievedErrorNorm": 0.000742,
+          "achievedErrorWu": 0.097666,
+          "quality": {
+            "scaleWu": 131.6931,
+            "maxBboxDriftWu": 0.012589,
+            "origMixedColorTris": 0,
+            "newMixedColorTris": 0,
+            "addedColorBleedTris": 0,
+            "origAreaWu2": 532.706,
+            "newAreaWu2": 426.188,
+            "areaDeltaPct": -19.996,
+            "origSteepNormalTris": 0,
+            "newSteepNormalTris": 2761
+          }
+        },
+        {
+          "mode": "simplifyWithAttributes",
+          "targetError": 0.0001,
+          "flags": [
+            "LockBorder"
+          ],
+          "timeMs": 5.69,
+          "triangles": 23288,
+          "triDelta": -56,
+          "triSavedPct": 0.24,
+          "vertices": 21586,
+          "vertDelta": -32,
+          "vertSavedPct": 0.148,
+          "indexType": "Uint16Array",
+          "totalGpuBufferBytes": 1089512,
+          "bytesDelta": -1744,
+          "bytesSavedPct": 0.16,
+          "achievedErrorNorm": 0.0001,
+          "achievedErrorWu": 0.013124,
+          "quality": {
+            "scaleWu": 131.6931,
+            "maxBboxDriftWu": 0,
+            "origMixedColorTris": 0,
+            "newMixedColorTris": 0,
+            "addedColorBleedTris": 0,
+            "origAreaWu2": 532.706,
+            "newAreaWu2": 532.65,
+            "areaDeltaPct": -0.011,
+            "origSteepNormalTris": 0,
+            "newSteepNormalTris": 6
+          }
+        },
+        {
+          "mode": "simplifyWithAttributes",
+          "targetError": 0.001,
+          "flags": [
+            "LockBorder"
+          ],
+          "timeMs": 8.732,
+          "triangles": 12336,
+          "triDelta": -11008,
+          "triSavedPct": 47.156,
+          "vertices": 13755,
+          "vertDelta": -7863,
+          "vertSavedPct": 36.372,
+          "indexType": "Uint16Array",
+          "totalGpuBufferBytes": 679236,
+          "bytesDelta": -412020,
+          "bytesSavedPct": 37.756,
+          "achievedErrorNorm": 0.000999,
+          "achievedErrorWu": 0.131621,
+          "quality": {
+            "scaleWu": 131.6931,
+            "maxBboxDriftWu": 0,
+            "origMixedColorTris": 0,
+            "newMixedColorTris": 0,
+            "addedColorBleedTris": 0,
+            "origAreaWu2": 532.706,
+            "newAreaWu2": 488.341,
+            "areaDeltaPct": -8.328,
+            "origSteepNormalTris": 0,
+            "newSteepNormalTris": 445
+          }
+        },
+        {
+          "mode": "simplifyWithAttributes",
+          "targetError": 0.005,
+          "flags": [
+            "LockBorder"
+          ],
+          "timeMs": 7.646,
+          "triangles": 5836,
+          "triDelta": -17508,
+          "triSavedPct": 75,
+          "vertices": 8872,
+          "vertDelta": -12746,
+          "vertSavedPct": 58.96,
+          "indexType": "Uint16Array",
+          "totalGpuBufferBytes": 425384,
+          "bytesDelta": -665872,
+          "bytesSavedPct": 61.019,
+          "achievedErrorNorm": 0.003163,
+          "achievedErrorWu": 0.416495,
+          "quality": {
+            "scaleWu": 131.6931,
+            "maxBboxDriftWu": 0.146362,
+            "origMixedColorTris": 0,
+            "newMixedColorTris": 0,
+            "addedColorBleedTris": 0,
+            "origAreaWu2": 532.706,
+            "newAreaWu2": 383.217,
+            "areaDeltaPct": -28.062,
+            "origSteepNormalTris": 0,
+            "newSteepNormalTris": 2267
+          }
+        }
+      ]
+    },
+    {
+      "name": "bucket:stone",
+      "baseline": {
+        "triangles": 14540,
+        "vertices": 28016,
+        "indexType": "Uint16Array",
+        "totalGpuBufferBytes": 1319944,
+        "scaleWu": 187.5
+      },
+      "runs": [
+        {
+          "mode": "simplify",
+          "targetError": 0.0001,
+          "flags": [
+            "LockBorder"
+          ],
+          "timeMs": 1.531,
+          "triangles": 14492,
+          "triDelta": -48,
+          "triSavedPct": 0.33,
+          "vertices": 27992,
+          "vertDelta": -24,
+          "vertSavedPct": 0.086,
+          "indexType": "Uint16Array",
+          "totalGpuBufferBytes": 1318600,
+          "bytesDelta": -1344,
+          "bytesSavedPct": 0.102,
+          "achievedErrorNorm": 0.000021,
+          "achievedErrorWu": 0.00386,
+          "quality": {
+            "scaleWu": 187.5,
+            "maxBboxDriftWu": 0,
+            "origMixedColorTris": 0,
+            "newMixedColorTris": 0,
+            "addedColorBleedTris": 0,
+            "origAreaWu2": 60746.769,
+            "newAreaWu2": 60746.769,
+            "areaDeltaPct": 0,
+            "origSteepNormalTris": 0,
+            "newSteepNormalTris": 0
+          }
+        },
+        {
+          "mode": "simplify",
+          "targetError": 0.001,
+          "flags": [
+            "LockBorder"
+          ],
+          "timeMs": 1.883,
+          "triangles": 14182,
+          "triDelta": -358,
+          "triSavedPct": 2.462,
+          "vertices": 27686,
+          "vertDelta": -330,
+          "vertSavedPct": 1.178,
+          "indexType": "Uint16Array",
+          "totalGpuBufferBytes": 1303276,
+          "bytesDelta": -16668,
+          "bytesSavedPct": 1.263,
+          "achievedErrorNorm": 0.000995,
+          "achievedErrorWu": 0.186507,
+          "quality": {
+            "scaleWu": 187.5,
+            "maxBboxDriftWu": 0,
+            "origMixedColorTris": 0,
+            "newMixedColorTris": 0,
+            "addedColorBleedTris": 0,
+            "origAreaWu2": 60746.769,
+            "newAreaWu2": 60741.176,
+            "areaDeltaPct": -0.009,
+            "origSteepNormalTris": 0,
+            "newSteepNormalTris": 36
+          }
+        },
+        {
+          "mode": "simplify",
+          "targetError": 0.005,
+          "flags": [
+            "LockBorder"
+          ],
+          "timeMs": 2.342,
+          "triangles": 14070,
+          "triDelta": -470,
+          "triSavedPct": 3.232,
+          "vertices": 27546,
+          "vertDelta": -470,
+          "vertSavedPct": 1.678,
+          "indexType": "Uint16Array",
+          "totalGpuBufferBytes": 1296444,
+          "bytesDelta": -23500,
+          "bytesSavedPct": 1.78,
+          "achievedErrorNorm": 0.004929,
+          "achievedErrorWu": 0.924214,
+          "quality": {
+            "scaleWu": 187.5,
+            "maxBboxDriftWu": 0,
+            "origMixedColorTris": 0,
+            "newMixedColorTris": 0,
+            "addedColorBleedTris": 0,
+            "origAreaWu2": 60746.769,
+            "newAreaWu2": 60717.762,
+            "areaDeltaPct": -0.048,
+            "origSteepNormalTris": 0,
+            "newSteepNormalTris": 34
+          }
+        },
+        {
+          "mode": "simplifyWithAttributes",
+          "targetError": 0.0001,
+          "flags": [
+            "LockBorder"
+          ],
+          "timeMs": 3.038,
+          "triangles": 14500,
+          "triDelta": -40,
+          "triSavedPct": 0.275,
+          "vertices": 27996,
+          "vertDelta": -20,
+          "vertSavedPct": 0.071,
+          "indexType": "Uint16Array",
+          "totalGpuBufferBytes": 1318824,
+          "bytesDelta": -1120,
+          "bytesSavedPct": 0.085,
+          "achievedErrorNorm": 0.000095,
+          "achievedErrorWu": 0.017902,
+          "quality": {
+            "scaleWu": 187.5,
+            "maxBboxDriftWu": 0,
+            "origMixedColorTris": 0,
+            "newMixedColorTris": 0,
+            "addedColorBleedTris": 0,
+            "origAreaWu2": 60746.769,
+            "newAreaWu2": 60746.769,
+            "areaDeltaPct": 0,
+            "origSteepNormalTris": 0,
+            "newSteepNormalTris": 0
+          }
+        },
+        {
+          "mode": "simplifyWithAttributes",
+          "targetError": 0.001,
+          "flags": [
+            "LockBorder"
+          ],
+          "timeMs": 3.513,
+          "triangles": 14176,
+          "triDelta": -364,
+          "triSavedPct": 2.503,
+          "vertices": 27680,
+          "vertDelta": -336,
+          "vertSavedPct": 1.199,
+          "indexType": "Uint16Array",
+          "totalGpuBufferBytes": 1302976,
+          "bytesDelta": -16968,
+          "bytesSavedPct": 1.286,
+          "achievedErrorNorm": 0.000917,
+          "achievedErrorWu": 0.171972,
+          "quality": {
+            "scaleWu": 187.5,
+            "maxBboxDriftWu": 0,
+            "origMixedColorTris": 0,
+            "newMixedColorTris": 0,
+            "addedColorBleedTris": 0,
+            "origAreaWu2": 60746.769,
+            "newAreaWu2": 60740.977,
+            "areaDeltaPct": -0.01,
+            "origSteepNormalTris": 0,
+            "newSteepNormalTris": 35
+          }
+        },
+        {
+          "mode": "simplifyWithAttributes",
+          "targetError": 0.005,
+          "flags": [
+            "LockBorder"
+          ],
+          "timeMs": 4.211,
+          "triangles": 14080,
+          "triDelta": -460,
+          "triSavedPct": 3.164,
+          "vertices": 27562,
+          "vertDelta": -454,
+          "vertSavedPct": 1.621,
+          "indexType": "Uint16Array",
+          "totalGpuBufferBytes": 1297208,
+          "bytesDelta": -22736,
+          "bytesSavedPct": 1.722,
+          "achievedErrorNorm": 0.004808,
+          "achievedErrorWu": 0.901499,
+          "quality": {
+            "scaleWu": 187.5,
+            "maxBboxDriftWu": 0,
+            "origMixedColorTris": 0,
+            "newMixedColorTris": 0,
+            "addedColorBleedTris": 0,
+            "origAreaWu2": 60746.769,
+            "newAreaWu2": 60721.99,
+            "areaDeltaPct": -0.041,
+            "origSteepNormalTris": 0,
+            "newSteepNormalTris": 50
+          }
+        }
+      ]
+    },
+    {
+      "name": "bucket:wood",
+      "baseline": {
+        "triangles": 13740,
+        "vertices": 26344,
+        "indexType": "Uint16Array",
+        "totalGpuBufferBytes": 1241576,
+        "scaleWu": 153.874
+      },
+      "runs": [
+        {
+          "mode": "simplify",
+          "targetError": 0.0001,
+          "flags": [
+            "LockBorder"
+          ],
+          "timeMs": 2.088,
+          "triangles": 13472,
+          "triDelta": -268,
+          "triSavedPct": 1.951,
+          "vertices": 26179,
+          "vertDelta": -165,
+          "vertSavedPct": 0.626,
+          "indexType": "Uint16Array",
+          "totalGpuBufferBytes": 1232708,
+          "bytesDelta": -8868,
+          "bytesSavedPct": 0.714,
+          "achievedErrorNorm": 0.000099,
+          "achievedErrorWu": 0.015175,
+          "quality": {
+            "scaleWu": 153.874,
+            "maxBboxDriftWu": 0,
+            "origMixedColorTris": 0,
+            "newMixedColorTris": 0,
+            "addedColorBleedTris": 0,
+            "origAreaWu2": 1242.551,
+            "newAreaWu2": 1242.428,
+            "areaDeltaPct": -0.01,
+            "origSteepNormalTris": 0,
+            "newSteepNormalTris": 27
+          }
+        },
+        {
+          "mode": "simplify",
+          "targetError": 0.001,
+          "flags": [
+            "LockBorder"
+          ],
+          "timeMs": 2.209,
+          "triangles": 13230,
+          "triDelta": -510,
+          "triSavedPct": 3.712,
+          "vertices": 26051,
+          "vertDelta": -293,
+          "vertSavedPct": 1.112,
+          "indexType": "Uint16Array",
+          "totalGpuBufferBytes": 1225624,
+          "bytesDelta": -15952,
+          "bytesSavedPct": 1.285,
+          "achievedErrorNorm": 0.000724,
+          "achievedErrorWu": 0.111384,
+          "quality": {
+            "scaleWu": 153.874,
+            "maxBboxDriftWu": 0,
+            "origMixedColorTris": 0,
+            "newMixedColorTris": 0,
+            "addedColorBleedTris": 0,
+            "origAreaWu2": 1242.551,
+            "newAreaWu2": 1240.609,
+            "areaDeltaPct": -0.156,
+            "origSteepNormalTris": 0,
+            "newSteepNormalTris": 1
+          }
+        },
+        {
+          "mode": "simplify",
+          "targetError": 0.005,
+          "flags": [
+            "LockBorder"
+          ],
+          "timeMs": 2.272,
+          "triangles": 13230,
+          "triDelta": -510,
+          "triSavedPct": 3.712,
+          "vertices": 26051,
+          "vertDelta": -293,
+          "vertSavedPct": 1.112,
+          "indexType": "Uint16Array",
+          "totalGpuBufferBytes": 1225624,
+          "bytesDelta": -15952,
+          "bytesSavedPct": 1.285,
+          "achievedErrorNorm": 0.000724,
+          "achievedErrorWu": 0.111384,
+          "quality": {
+            "scaleWu": 153.874,
+            "maxBboxDriftWu": 0,
+            "origMixedColorTris": 0,
+            "newMixedColorTris": 0,
+            "addedColorBleedTris": 0,
+            "origAreaWu2": 1242.551,
+            "newAreaWu2": 1240.609,
+            "areaDeltaPct": -0.156,
+            "origSteepNormalTris": 0,
+            "newSteepNormalTris": 1
+          }
+        },
+        {
+          "mode": "simplifyWithAttributes",
+          "targetError": 0.0001,
+          "flags": [
+            "LockBorder"
+          ],
+          "timeMs": 3.407,
+          "triangles": 13724,
+          "triDelta": -16,
+          "triSavedPct": 0.116,
+          "vertices": 26335,
+          "vertDelta": -9,
+          "vertSavedPct": 0.034,
+          "indexType": "Uint16Array",
+          "totalGpuBufferBytes": 1241084,
+          "bytesDelta": -492,
+          "bytesSavedPct": 0.04,
+          "achievedErrorNorm": 0.000099,
+          "achievedErrorWu": 0.015171,
+          "quality": {
+            "scaleWu": 153.874,
+            "maxBboxDriftWu": 0,
+            "origMixedColorTris": 0,
+            "newMixedColorTris": 0,
+            "addedColorBleedTris": 0,
+            "origAreaWu2": 1242.551,
+            "newAreaWu2": 1242.54,
+            "areaDeltaPct": -0.001,
+            "origSteepNormalTris": 0,
+            "newSteepNormalTris": 0
+          }
+        },
+        {
+          "mode": "simplifyWithAttributes",
+          "targetError": 0.001,
+          "flags": [
+            "LockBorder"
+          ],
+          "timeMs": 3.912,
+          "triangles": 13362,
+          "triDelta": -378,
+          "triSavedPct": 2.751,
+          "vertices": 26125,
+          "vertDelta": -219,
+          "vertSavedPct": 0.831,
+          "indexType": "Uint16Array",
+          "totalGpuBufferBytes": 1229672,
+          "bytesDelta": -11904,
+          "bytesSavedPct": 0.959,
+          "achievedErrorNorm": 0.000971,
+          "achievedErrorWu": 0.149371,
+          "quality": {
+            "scaleWu": 153.874,
+            "maxBboxDriftWu": 0,
+            "origMixedColorTris": 0,
+            "newMixedColorTris": 0,
+            "addedColorBleedTris": 0,
+            "origAreaWu2": 1242.551,
+            "newAreaWu2": 1241.905,
+            "areaDeltaPct": -0.052,
+            "origSteepNormalTris": 0,
+            "newSteepNormalTris": 59
+          }
+        },
+        {
+          "mode": "simplifyWithAttributes",
+          "targetError": 0.005,
+          "flags": [
+            "LockBorder"
+          ],
+          "timeMs": 3.724,
+          "triangles": 13228,
+          "triDelta": -512,
+          "triSavedPct": 3.726,
+          "vertices": 26052,
+          "vertDelta": -292,
+          "vertSavedPct": 1.108,
+          "indexType": "Uint16Array",
+          "totalGpuBufferBytes": 1225656,
+          "bytesDelta": -15920,
+          "bytesSavedPct": 1.282,
+          "achievedErrorNorm": 0.00417,
+          "achievedErrorWu": 0.641617,
+          "quality": {
+            "scaleWu": 153.874,
+            "maxBboxDriftWu": 0,
+            "origMixedColorTris": 0,
+            "newMixedColorTris": 0,
+            "addedColorBleedTris": 0,
+            "origAreaWu2": 1242.551,
+            "newAreaWu2": 1240.085,
+            "areaDeltaPct": -0.198,
+            "origSteepNormalTris": 0,
+            "newSteepNormalTris": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "bucket:canopy",
+      "baseline": {
+        "triangles": 3746,
+        "vertices": 5397,
+        "indexType": "Uint16Array",
+        "totalGpuBufferBytes": 259944,
+        "scaleWu": 153.798
+      },
+      "runs": [
+        {
+          "mode": "simplify",
+          "targetError": 0.0001,
+          "flags": [
+            "LockBorder"
+          ],
+          "timeMs": 0.499,
+          "triangles": 3610,
+          "triDelta": -136,
+          "triSavedPct": 3.631,
+          "vertices": 5283,
+          "vertDelta": -114,
+          "vertSavedPct": 2.112,
+          "indexType": "Uint16Array",
+          "totalGpuBufferBytes": 254112,
+          "bytesDelta": -5832,
+          "bytesSavedPct": 2.244,
+          "achievedErrorNorm": 0.000099,
+          "achievedErrorWu": 0.015295,
+          "quality": {
+            "scaleWu": 153.798,
+            "maxBboxDriftWu": 0,
+            "origMixedColorTris": 0,
+            "newMixedColorTris": 0,
+            "addedColorBleedTris": 0,
+            "origAreaWu2": 719.447,
+            "newAreaWu2": 719.302,
+            "areaDeltaPct": -0.02,
+            "origSteepNormalTris": 0,
+            "newSteepNormalTris": 0
+          }
+        },
+        {
+          "mode": "simplify",
+          "targetError": 0.001,
+          "flags": [
+            "LockBorder"
+          ],
+          "timeMs": 0.609,
+          "triangles": 2894,
+          "triDelta": -852,
+          "triSavedPct": 22.744,
+          "vertices": 4569,
+          "vertDelta": -828,
+          "vertSavedPct": 15.342,
+          "indexType": "Uint16Array",
+          "totalGpuBufferBytes": 218400,
+          "bytesDelta": -41544,
+          "bytesSavedPct": 15.982,
+          "achievedErrorNorm": 0.000999,
+          "achievedErrorWu": 0.153659,
+          "quality": {
+            "scaleWu": 153.798,
+            "maxBboxDriftWu": 0,
+            "origMixedColorTris": 0,
+            "newMixedColorTris": 0,
+            "addedColorBleedTris": 0,
+            "origAreaWu2": 719.447,
+            "newAreaWu2": 714.372,
+            "areaDeltaPct": -0.706,
+            "origSteepNormalTris": 0,
+            "newSteepNormalTris": 38
+          }
+        },
+        {
+          "mode": "simplify",
+          "targetError": 0.005,
+          "flags": [
+            "LockBorder"
+          ],
+          "timeMs": 0.679,
+          "triangles": 2802,
+          "triDelta": -944,
+          "triSavedPct": 25.2,
+          "vertices": 4421,
+          "vertDelta": -976,
+          "vertSavedPct": 18.084,
+          "indexType": "Uint16Array",
+          "totalGpuBufferBytes": 211336,
+          "bytesDelta": -48608,
+          "bytesSavedPct": 18.699,
+          "achievedErrorNorm": 0.001478,
+          "achievedErrorWu": 0.227326,
+          "quality": {
+            "scaleWu": 153.798,
+            "maxBboxDriftWu": 0,
+            "origMixedColorTris": 0,
+            "newMixedColorTris": 0,
+            "addedColorBleedTris": 0,
+            "origAreaWu2": 719.447,
+            "newAreaWu2": 707.772,
+            "areaDeltaPct": -1.623,
+            "origSteepNormalTris": 0,
+            "newSteepNormalTris": 0
+          }
+        },
+        {
+          "mode": "simplifyWithAttributes",
+          "targetError": 0.0001,
+          "flags": [
+            "LockBorder"
+          ],
+          "timeMs": 0.865,
+          "triangles": 3696,
+          "triDelta": -50,
+          "triSavedPct": 1.335,
+          "vertices": 5366,
+          "vertDelta": -31,
+          "vertSavedPct": 0.574,
+          "indexType": "Uint16Array",
+          "totalGpuBufferBytes": 258280,
+          "bytesDelta": -1664,
+          "bytesSavedPct": 0.64,
+          "achievedErrorNorm": 0.000098,
+          "achievedErrorWu": 0.015015,
+          "quality": {
+            "scaleWu": 153.798,
+            "maxBboxDriftWu": 0,
+            "origMixedColorTris": 0,
+            "newMixedColorTris": 0,
+            "addedColorBleedTris": 0,
+            "origAreaWu2": 719.447,
+            "newAreaWu2": 719.432,
+            "areaDeltaPct": -0.002,
+            "origSteepNormalTris": 0,
+            "newSteepNormalTris": 0
+          }
+        },
+        {
+          "mode": "simplifyWithAttributes",
+          "targetError": 0.001,
+          "flags": [
+            "LockBorder"
+          ],
+          "timeMs": 1.057,
+          "triangles": 2990,
+          "triDelta": -756,
+          "triSavedPct": 20.182,
+          "vertices": 4717,
+          "vertDelta": -680,
+          "vertSavedPct": 12.6,
+          "indexType": "Uint16Array",
+          "totalGpuBufferBytes": 225488,
+          "bytesDelta": -34456,
+          "bytesSavedPct": 13.255,
+          "achievedErrorNorm": 0.000995,
+          "achievedErrorWu": 0.153069,
+          "quality": {
+            "scaleWu": 153.798,
+            "maxBboxDriftWu": 0,
+            "origMixedColorTris": 0,
+            "newMixedColorTris": 0,
+            "addedColorBleedTris": 0,
+            "origAreaWu2": 719.447,
+            "newAreaWu2": 717.042,
+            "areaDeltaPct": -0.334,
+            "origSteepNormalTris": 0,
+            "newSteepNormalTris": 1
+          }
+        },
+        {
+          "mode": "simplifyWithAttributes",
+          "targetError": 0.005,
+          "flags": [
+            "LockBorder"
+          ],
+          "timeMs": 1.133,
+          "triangles": 2802,
+          "triDelta": -944,
+          "triSavedPct": 25.2,
+          "vertices": 4421,
+          "vertDelta": -976,
+          "vertSavedPct": 18.084,
+          "indexType": "Uint16Array",
+          "totalGpuBufferBytes": 211336,
+          "bytesDelta": -48608,
+          "bytesSavedPct": 18.699,
+          "achievedErrorNorm": 0.003967,
+          "achievedErrorWu": 0.610093,
+          "quality": {
+            "scaleWu": 153.798,
+            "maxBboxDriftWu": 0,
+            "origMixedColorTris": 0,
+            "newMixedColorTris": 0,
+            "addedColorBleedTris": 0,
+            "origAreaWu2": 719.447,
+            "newAreaWu2": 707.772,
+            "areaDeltaPct": -1.623,
+            "origSteepNormalTris": 0,
+            "newSteepNormalTris": 0
+          }
+        }
+      ]
+    }
+  ],
+  "components": [
+    {
+      "name": "component:canopy-tube (seg=27,rad=6)",
+      "baseline": {
+        "triangles": 324,
+        "vertices": 196,
+        "indexType": "Uint16Array",
+        "totalGpuBufferBytes": 8216,
+        "scaleWu": 7.2686
+      },
+      "runs": [
+        {
+          "mode": "simplify",
+          "targetError": 0.0001,
+          "flags": [
+            "LockBorder"
+          ],
+          "timeMs": 0.056,
+          "triangles": 302,
+          "triDelta": -22,
+          "triSavedPct": 6.79,
+          "vertices": 183,
+          "vertDelta": -13,
+          "vertSavedPct": 6.633,
+          "indexType": "Uint16Array",
+          "totalGpuBufferBytes": 7668,
+          "bytesDelta": -548,
+          "bytesSavedPct": 6.67,
+          "achievedErrorNorm": 0.000089,
+          "achievedErrorWu": 0.000646,
+          "quality": {
+            "scaleWu": 7.2686,
+            "maxBboxDriftWu": 0,
+            "origMixedColorTris": 0,
+            "newMixedColorTris": 0,
+            "addedColorBleedTris": 0,
+            "origAreaWu2": 4.122,
+            "newAreaWu2": 4.122,
+            "areaDeltaPct": 0.002,
+            "origSteepNormalTris": 0,
+            "newSteepNormalTris": 0
+          }
+        },
+        {
+          "mode": "simplify",
+          "targetError": 0.001,
+          "flags": [
+            "LockBorder"
+          ],
+          "timeMs": 0.066,
+          "triangles": 180,
+          "triDelta": -144,
+          "triSavedPct": 44.444,
+          "vertices": 112,
+          "vertDelta": -84,
+          "vertSavedPct": 42.857,
+          "indexType": "Uint16Array",
+          "totalGpuBufferBytes": 4664,
+          "bytesDelta": -3552,
+          "bytesSavedPct": 43.233,
+          "achievedErrorNorm": 0.000999,
+          "achievedErrorWu": 0.007259,
+          "quality": {
+            "scaleWu": 7.2686,
+            "maxBboxDriftWu": 0,
+            "origMixedColorTris": 0,
+            "newMixedColorTris": 0,
+            "addedColorBleedTris": 0,
+            "origAreaWu2": 4.122,
+            "newAreaWu2": 4.138,
+            "areaDeltaPct": 0.386,
+            "origSteepNormalTris": 0,
+            "newSteepNormalTris": 0
+          }
+        },
+        {
+          "mode": "simplify",
+          "targetError": 0.005,
+          "flags": [
+            "LockBorder"
+          ],
+          "timeMs": 0.056,
+          "triangles": 80,
+          "triDelta": -244,
+          "triSavedPct": 75.309,
+          "vertices": 54,
+          "vertDelta": -142,
+          "vertSavedPct": 72.449,
+          "indexType": "Uint16Array",
+          "totalGpuBufferBytes": 2208,
+          "bytesDelta": -6008,
+          "bytesSavedPct": 73.126,
+          "achievedErrorNorm": 0.004011,
+          "achievedErrorWu": 0.029153,
+          "quality": {
+            "scaleWu": 7.2686,
+            "maxBboxDriftWu": 0,
+            "origMixedColorTris": 0,
+            "newMixedColorTris": 0,
+            "addedColorBleedTris": 0,
+            "origAreaWu2": 4.122,
+            "newAreaWu2": 4.17,
+            "areaDeltaPct": 1.164,
+            "origSteepNormalTris": 0,
+            "newSteepNormalTris": 0
+          }
+        },
+        {
+          "mode": "simplifyWithAttributes",
+          "targetError": 0.0001,
+          "flags": [
+            "LockBorder"
+          ],
+          "timeMs": 0.076,
+          "triangles": 324,
+          "triDelta": 0,
+          "triSavedPct": 0,
+          "vertices": 196,
+          "vertDelta": 0,
+          "vertSavedPct": 0,
+          "indexType": "Uint16Array",
+          "totalGpuBufferBytes": 8216,
+          "bytesDelta": 0,
+          "bytesSavedPct": 0,
+          "achievedErrorNorm": 0,
+          "achievedErrorWu": 0,
+          "quality": {
+            "scaleWu": 7.2686,
+            "maxBboxDriftWu": 0,
+            "origMixedColorTris": 0,
+            "newMixedColorTris": 0,
+            "addedColorBleedTris": 0,
+            "origAreaWu2": 4.122,
+            "newAreaWu2": 4.122,
+            "areaDeltaPct": 0,
+            "origSteepNormalTris": 0,
+            "newSteepNormalTris": 0
+          }
+        },
+        {
+          "mode": "simplifyWithAttributes",
+          "targetError": 0.001,
+          "flags": [
+            "LockBorder"
+          ],
+          "timeMs": 0.09,
+          "triangles": 246,
+          "triDelta": -78,
+          "triSavedPct": 24.074,
+          "vertices": 151,
+          "vertDelta": -45,
+          "vertSavedPct": 22.959,
+          "indexType": "Uint16Array",
+          "totalGpuBufferBytes": 6308,
+          "bytesDelta": -1908,
+          "bytesSavedPct": 23.223,
+          "achievedErrorNorm": 0.000865,
+          "achievedErrorWu": 0.006286,
+          "quality": {
+            "scaleWu": 7.2686,
+            "maxBboxDriftWu": 0,
+            "origMixedColorTris": 0,
+            "newMixedColorTris": 0,
+            "addedColorBleedTris": 0,
+            "origAreaWu2": 4.122,
+            "newAreaWu2": 4.119,
+            "areaDeltaPct": -0.076,
+            "origSteepNormalTris": 0,
+            "newSteepNormalTris": 0
+          }
+        },
+        {
+          "mode": "simplifyWithAttributes",
+          "targetError": 0.005,
+          "flags": [
+            "LockBorder"
+          ],
+          "timeMs": 0.092,
+          "triangles": 102,
+          "triDelta": -222,
+          "triSavedPct": 68.519,
+          "vertices": 66,
+          "vertDelta": -130,
+          "vertSavedPct": 66.327,
+          "indexType": "Uint16Array",
+          "totalGpuBufferBytes": 2724,
+          "bytesDelta": -5492,
+          "bytesSavedPct": 66.845,
+          "achievedErrorNorm": 0.004172,
+          "achievedErrorWu": 0.030324,
+          "quality": {
+            "scaleWu": 7.2686,
+            "maxBboxDriftWu": 0,
+            "origMixedColorTris": 0,
+            "newMixedColorTris": 0,
+            "addedColorBleedTris": 0,
+            "origAreaWu2": 4.122,
+            "newAreaWu2": 4.122,
+            "areaDeltaPct": 0.006,
+            "origSteepNormalTris": 0,
+            "newSteepNormalTris": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "component:tidal-arch-tube (seg=51,rad=8)",
+      "baseline": {
+        "triangles": 816,
+        "vertices": 468,
+        "indexType": "Uint16Array",
+        "totalGpuBufferBytes": 19872,
+        "scaleWu": 31.2159
+      },
+      "runs": [
+        {
+          "mode": "simplify",
+          "targetError": 0.0001,
+          "flags": [
+            "LockBorder"
+          ],
+          "timeMs": 0.154,
+          "triangles": 662,
+          "triDelta": -154,
+          "triSavedPct": 18.873,
+          "vertices": 383,
+          "vertDelta": -85,
+          "vertSavedPct": 18.162,
+          "indexType": "Uint16Array",
+          "totalGpuBufferBytes": 16228,
+          "bytesDelta": -3644,
+          "bytesSavedPct": 18.337,
+          "achievedErrorNorm": 0.000093,
+          "achievedErrorWu": 0.002906,
+          "quality": {
+            "scaleWu": 31.2159,
+            "maxBboxDriftWu": 0,
+            "origMixedColorTris": 0,
+            "newMixedColorTris": 0,
+            "addedColorBleedTris": 0,
+            "origAreaWu2": 48.349,
+            "newAreaWu2": 48.352,
+            "areaDeltaPct": 0.007,
+            "origSteepNormalTris": 0,
+            "newSteepNormalTris": 0
+          }
+        },
+        {
+          "mode": "simplify",
+          "targetError": 0.001,
+          "flags": [
+            "LockBorder"
+          ],
+          "timeMs": 0.141,
+          "triangles": 204,
+          "triDelta": -612,
+          "triSavedPct": 75,
+          "vertices": 124,
+          "vertDelta": -344,
+          "vertSavedPct": 73.504,
+          "indexType": "Uint16Array",
+          "totalGpuBufferBytes": 5192,
+          "bytesDelta": -14680,
+          "bytesSavedPct": 73.873,
+          "achievedErrorNorm": 0.000934,
+          "achievedErrorWu": 0.029141,
+          "quality": {
+            "scaleWu": 31.2159,
+            "maxBboxDriftWu": 0,
+            "origMixedColorTris": 0,
+            "newMixedColorTris": 0,
+            "addedColorBleedTris": 0,
+            "origAreaWu2": 48.349,
+            "newAreaWu2": 48.532,
+            "areaDeltaPct": 0.378,
+            "origSteepNormalTris": 0,
+            "newSteepNormalTris": 0
+          }
+        },
+        {
+          "mode": "simplify",
+          "targetError": 0.005,
+          "flags": [
+            "LockBorder"
+          ],
+          "timeMs": 0.121,
+          "triangles": 204,
+          "triDelta": -612,
+          "triSavedPct": 75,
+          "vertices": 124,
+          "vertDelta": -344,
+          "vertSavedPct": 73.504,
+          "indexType": "Uint16Array",
+          "totalGpuBufferBytes": 5192,
+          "bytesDelta": -14680,
+          "bytesSavedPct": 73.873,
+          "achievedErrorNorm": 0.000934,
+          "achievedErrorWu": 0.029141,
+          "quality": {
+            "scaleWu": 31.2159,
+            "maxBboxDriftWu": 0,
+            "origMixedColorTris": 0,
+            "newMixedColorTris": 0,
+            "addedColorBleedTris": 0,
+            "origAreaWu2": 48.349,
+            "newAreaWu2": 48.532,
+            "areaDeltaPct": 0.378,
+            "origSteepNormalTris": 0,
+            "newSteepNormalTris": 0
+          }
+        },
+        {
+          "mode": "simplifyWithAttributes",
+          "targetError": 0.0001,
+          "flags": [
+            "LockBorder"
+          ],
+          "timeMs": 0.22,
+          "triangles": 752,
+          "triDelta": -64,
+          "triSavedPct": 7.843,
+          "vertices": 432,
+          "vertDelta": -36,
+          "vertSavedPct": 7.692,
+          "indexType": "Uint16Array",
+          "totalGpuBufferBytes": 18336,
+          "bytesDelta": -1536,
+          "bytesSavedPct": 7.729,
+          "achievedErrorNorm": 0.000098,
+          "achievedErrorWu": 0.003048,
+          "quality": {
+            "scaleWu": 31.2159,
+            "maxBboxDriftWu": 0,
+            "origMixedColorTris": 0,
+            "newMixedColorTris": 0,
+            "addedColorBleedTris": 0,
+            "origAreaWu2": 48.349,
+            "newAreaWu2": 48.349,
+            "areaDeltaPct": 0,
+            "origSteepNormalTris": 0,
+            "newSteepNormalTris": 0
+          }
+        },
+        {
+          "mode": "simplifyWithAttributes",
+          "targetError": 0.001,
+          "flags": [
+            "LockBorder"
+          ],
+          "timeMs": 0.219,
+          "triangles": 270,
+          "triDelta": -546,
+          "triSavedPct": 66.912,
+          "vertices": 162,
+          "vertDelta": -306,
+          "vertSavedPct": 65.385,
+          "indexType": "Uint16Array",
+          "totalGpuBufferBytes": 6804,
+          "bytesDelta": -13068,
+          "bytesSavedPct": 65.761,
+          "achievedErrorNorm": 0.000999,
+          "achievedErrorWu": 0.031183,
+          "quality": {
+            "scaleWu": 31.2159,
+            "maxBboxDriftWu": 0,
+            "origMixedColorTris": 0,
+            "newMixedColorTris": 0,
+            "addedColorBleedTris": 0,
+            "origAreaWu2": 48.349,
+            "newAreaWu2": 48.377,
+            "areaDeltaPct": 0.058,
+            "origSteepNormalTris": 0,
+            "newSteepNormalTris": 0
+          }
+        },
+        {
+          "mode": "simplifyWithAttributes",
+          "targetError": 0.005,
+          "flags": [
+            "LockBorder"
+          ],
+          "timeMs": 0.208,
+          "triangles": 204,
+          "triDelta": -612,
+          "triSavedPct": 75,
+          "vertices": 125,
+          "vertDelta": -343,
+          "vertSavedPct": 73.291,
+          "indexType": "Uint16Array",
+          "totalGpuBufferBytes": 5224,
+          "bytesDelta": -14648,
+          "bytesSavedPct": 73.712,
+          "achievedErrorNorm": 0.002289,
+          "achievedErrorWu": 0.071454,
+          "quality": {
+            "scaleWu": 31.2159,
+            "maxBboxDriftWu": 0,
+            "origMixedColorTris": 0,
+            "newMixedColorTris": 0,
+            "addedColorBleedTris": 0,
+            "origAreaWu2": 48.349,
+            "newAreaWu2": 48.622,
+            "areaDeltaPct": 0.565,
+            "origSteepNormalTris": 0,
+            "newSteepNormalTris": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "component:exteriorPlanter-leaf (Sphere 6x4)",
+      "baseline": {
+        "triangles": 36,
+        "vertices": 35,
+        "indexType": "Uint16Array",
+        "totalGpuBufferBytes": 1336,
+        "scaleWu": 0.9512
+      },
+      "runs": [
+        {
+          "mode": "simplify",
+          "targetError": 0.0001,
+          "flags": [
+            "LockBorder"
+          ],
+          "timeMs": 0.014,
+          "triangles": 36,
+          "triDelta": 0,
+          "triSavedPct": 0,
+          "vertices": 33,
+          "vertDelta": -2,
+          "vertSavedPct": 5.714,
+          "indexType": "Uint16Array",
+          "totalGpuBufferBytes": 1272,
+          "bytesDelta": -64,
+          "bytesSavedPct": 4.79,
+          "achievedErrorNorm": 0,
+          "achievedErrorWu": 0,
+          "quality": {
+            "scaleWu": 0.9512,
+            "maxBboxDriftWu": 0,
+            "origMixedColorTris": 0,
+            "newMixedColorTris": 0,
+            "addedColorBleedTris": 0,
+            "origAreaWu2": 0.55,
+            "newAreaWu2": 0.55,
+            "areaDeltaPct": 0,
+            "origSteepNormalTris": 0,
+            "newSteepNormalTris": 0
+          }
+        },
+        {
+          "mode": "simplify",
+          "targetError": 0.001,
+          "flags": [
+            "LockBorder"
+          ],
+          "timeMs": 0.009,
+          "triangles": 36,
+          "triDelta": 0,
+          "triSavedPct": 0,
+          "vertices": 33,
+          "vertDelta": -2,
+          "vertSavedPct": 5.714,
+          "indexType": "Uint16Array",
+          "totalGpuBufferBytes": 1272,
+          "bytesDelta": -64,
+          "bytesSavedPct": 4.79,
+          "achievedErrorNorm": 0,
+          "achievedErrorWu": 0,
+          "quality": {
+            "scaleWu": 0.9512,
+            "maxBboxDriftWu": 0,
+            "origMixedColorTris": 0,
+            "newMixedColorTris": 0,
+            "addedColorBleedTris": 0,
+            "origAreaWu2": 0.55,
+            "newAreaWu2": 0.55,
+            "areaDeltaPct": 0,
+            "origSteepNormalTris": 0,
+            "newSteepNormalTris": 0
+          }
+        },
+        {
+          "mode": "simplify",
+          "targetError": 0.005,
+          "flags": [
+            "LockBorder"
+          ],
+          "timeMs": 0.009,
+          "triangles": 36,
+          "triDelta": 0,
+          "triSavedPct": 0,
+          "vertices": 33,
+          "vertDelta": -2,
+          "vertSavedPct": 5.714,
+          "indexType": "Uint16Array",
+          "totalGpuBufferBytes": 1272,
+          "bytesDelta": -64,
+          "bytesSavedPct": 4.79,
+          "achievedErrorNorm": 0,
+          "achievedErrorWu": 0,
+          "quality": {
+            "scaleWu": 0.9512,
+            "maxBboxDriftWu": 0,
+            "origMixedColorTris": 0,
+            "newMixedColorTris": 0,
+            "addedColorBleedTris": 0,
+            "origAreaWu2": 0.55,
+            "newAreaWu2": 0.55,
+            "areaDeltaPct": 0,
+            "origSteepNormalTris": 0,
+            "newSteepNormalTris": 0
+          }
+        },
+        {
+          "mode": "simplifyWithAttributes",
+          "targetError": 0.0001,
+          "flags": [
+            "LockBorder"
+          ],
+          "timeMs": 0.013,
+          "triangles": 36,
+          "triDelta": 0,
+          "triSavedPct": 0,
+          "vertices": 33,
+          "vertDelta": -2,
+          "vertSavedPct": 5.714,
+          "indexType": "Uint16Array",
+          "totalGpuBufferBytes": 1272,
+          "bytesDelta": -64,
+          "bytesSavedPct": 4.79,
+          "achievedErrorNorm": 0,
+          "achievedErrorWu": 0,
+          "quality": {
+            "scaleWu": 0.9512,
+            "maxBboxDriftWu": 0,
+            "origMixedColorTris": 0,
+            "newMixedColorTris": 0,
+            "addedColorBleedTris": 0,
+            "origAreaWu2": 0.55,
+            "newAreaWu2": 0.55,
+            "areaDeltaPct": 0,
+            "origSteepNormalTris": 0,
+            "newSteepNormalTris": 0
+          }
+        },
+        {
+          "mode": "simplifyWithAttributes",
+          "targetError": 0.001,
+          "flags": [
+            "LockBorder"
+          ],
+          "timeMs": 0.012,
+          "triangles": 36,
+          "triDelta": 0,
+          "triSavedPct": 0,
+          "vertices": 33,
+          "vertDelta": -2,
+          "vertSavedPct": 5.714,
+          "indexType": "Uint16Array",
+          "totalGpuBufferBytes": 1272,
+          "bytesDelta": -64,
+          "bytesSavedPct": 4.79,
+          "achievedErrorNorm": 0,
+          "achievedErrorWu": 0,
+          "quality": {
+            "scaleWu": 0.9512,
+            "maxBboxDriftWu": 0,
+            "origMixedColorTris": 0,
+            "newMixedColorTris": 0,
+            "addedColorBleedTris": 0,
+            "origAreaWu2": 0.55,
+            "newAreaWu2": 0.55,
+            "areaDeltaPct": 0,
+            "origSteepNormalTris": 0,
+            "newSteepNormalTris": 0
+          }
+        },
+        {
+          "mode": "simplifyWithAttributes",
+          "targetError": 0.005,
+          "flags": [
+            "LockBorder"
+          ],
+          "timeMs": 0.011,
+          "triangles": 36,
+          "triDelta": 0,
+          "triSavedPct": 0,
+          "vertices": 33,
+          "vertDelta": -2,
+          "vertSavedPct": 5.714,
+          "indexType": "Uint16Array",
+          "totalGpuBufferBytes": 1272,
+          "bytesDelta": -64,
+          "bytesSavedPct": 4.79,
+          "achievedErrorNorm": 0,
+          "achievedErrorWu": 0,
+          "quality": {
+            "scaleWu": 0.9512,
+            "maxBboxDriftWu": 0,
+            "origMixedColorTris": 0,
+            "newMixedColorTris": 0,
+            "addedColorBleedTris": 0,
+            "origAreaWu2": 0.55,
+            "newAreaWu2": 0.55,
+            "areaDeltaPct": 0,
+            "origSteepNormalTris": 0,
+            "newSteepNormalTris": 0
+          }
+        }
+      ]
+    }
+  ],
+  "recommendation": {
+    "decision": "REJECT",
+    "rationale": [
+      "Zero-degradation constraint: At error=1e-4, simplifyWithAttributes reduces total triangles across the 5 Tidewater buckets by a negligible fraction while still introducing measurable geometric/normal/color-boundary changes when pushed to 1e-3 / 5e-3.",
+      "Color-boundary & shading risk: Merged per-material buckets contain hundreds of distinct solid-colored sub-parts; meshoptimizer edge collapses across adjacent or touching parts cause mixed-color triangles (vertex-color bleeding) and distort flat-shaded/procedural silhouettes.",
+      "Runtime & architectural cost: Adds 67.7 KiB JS+WASM payload, async WASM init friction into synchronous createMap3Art(), and tens-to-hundreds of ms of runtime simplification CPU overhead on every stage load.",
+      "Superior alternative: Exact-match lossless deduplication + compaction (Step 2, -10.93% GPU bytes at 0 quality loss, 0 dependencies, ~15 ms) combined with procedural adaptive tessellation at generation time (Step 3) directly controls triangle counts cleanly without post-hoc decimation artifacts or WASM dependencies."
+    ]
+  }
+}

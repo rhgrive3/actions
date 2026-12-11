@@ -1,0 +1,4523 @@
+{
+  "schema": 1,
+  "label": "baseline",
+  "stage": "tidewater",
+  "measuredAt": "2026-12-11T07:01:56.336Z",
+  "nodeVersion": "v22.23.5",
+  "git": {
+    "headSha": "b538f536b287720a0e18b9db7d606c2f8edc2ec5",
+    "branch": "exp/tidewater-mesh-opt-pr2101",
+    "dirtyTracked": "inkwave-public/src/world/stages/map3-art.js | 319 +++++++++++++++++++++++++++-\n 1 file changed, 316 insertions(+), 3 deletions(-)"
+  },
+  "staticGeometry": {
+    "level": {
+      "bevelConfig": {
+        "SEG": 2,
+        "NC": 3
+      },
+      "blockCount": 409,
+      "faceCount": 803,
+      "artColliderCount": 212,
+      "drawCalls": 2,
+      "totals": {
+        "triangles": 5876,
+        "vertices": 9064,
+        "indexBytes": 35256,
+        "attributeBytes": 824824,
+        "totalGpuBufferBytes": 860080
+      },
+      "meshes": [
+        {
+          "name": "level:terrain",
+          "materialKey": "level-solid",
+          "triangles": 5864,
+          "vertices": 9040,
+          "indexCount": 17592,
+          "indexType": "Uint16Array",
+          "indexBytes": 35184,
+          "attributeBytes": 822640,
+          "vertexStrideBytes": 91,
+          "totalGpuBufferBytes": 857824,
+          "attributes": {
+            "color": {
+              "itemSize": 3,
+              "arrayType": "Float32Array",
+              "count": 9040,
+              "bytes": 108480
+            },
+            "faceData": {
+              "itemSize": 4,
+              "arrayType": "Float32Array",
+              "count": 9040,
+              "bytes": 144640
+            },
+            "faceFlags": {
+              "itemSize": 3,
+              "arrayType": "Int8Array",
+              "count": 9040,
+              "bytes": 27120
+            },
+            "faceTan": {
+              "itemSize": 3,
+              "arrayType": "Float32Array",
+              "count": 9040,
+              "bytes": 108480
+            },
+            "faceUv": {
+              "itemSize": 2,
+              "arrayType": "Float32Array",
+              "count": 9040,
+              "bytes": 72320
+            },
+            "lightUv": {
+              "itemSize": 2,
+              "arrayType": "Float32Array",
+              "count": 9040,
+              "bytes": 72320
+            },
+            "normal": {
+              "itemSize": 3,
+              "arrayType": "Float32Array",
+              "count": 9040,
+              "bytes": 108480
+            },
+            "paintUv": {
+              "itemSize": 2,
+              "arrayType": "Float32Array",
+              "count": 9040,
+              "bytes": 72320
+            },
+            "position": {
+              "itemSize": 3,
+              "arrayType": "Float32Array",
+              "count": 9040,
+              "bytes": 108480
+            }
+          },
+          "boundingSphere": {
+            "center": [
+              0,
+              1.9,
+              0
+            ],
+            "radius": 78.0436
+          },
+          "boundingBox": {
+            "min": [
+              -38,
+              -4,
+              -72
+            ],
+            "max": [
+              38,
+              7.8,
+              72
+            ]
+          },
+          "vertexDeduplication": {
+            "totalVertices": 9040,
+            "uniqueVertices": 8178,
+            "duplicateVertices": 862,
+            "duplicateRate": 0.095354,
+            "duplicatePct": 9.535,
+            "unreferencedVertices": 0
+          },
+          "degenerateTriangles": {
+            "duplicateIndexTriangles": 0,
+            "zeroAreaTriangles": 0,
+            "tinyAreaTrianglesLt1e8": 0
+          },
+          "indexingByteAnalysis": {
+            "actualGpuBytes": 857824,
+            "nonIndexedTheoreticalBytes": 1600872,
+            "dedupedIndexedTheoreticalBytes": 779382,
+            "dedupIndexElementBytes": 2,
+            "actualVsNonIndexedSavedBytes": 743048,
+            "actualVsNonIndexedSavedPct": 46.415,
+            "dedupVsActualSavedBytes": 78442,
+            "dedupVsActualSavedPct": 9.144,
+            "dedupVsNonIndexedSavedBytes": 821490,
+            "dedupVsNonIndexedSavedPct": 51.315
+          }
+        },
+        {
+          "name": "level:grate",
+          "materialKey": "level-grate",
+          "triangles": 12,
+          "vertices": 24,
+          "indexCount": 36,
+          "indexType": "Uint16Array",
+          "indexBytes": 72,
+          "attributeBytes": 2184,
+          "vertexStrideBytes": 91,
+          "totalGpuBufferBytes": 2256,
+          "attributes": {
+            "color": {
+              "itemSize": 3,
+              "arrayType": "Float32Array",
+              "count": 24,
+              "bytes": 288
+            },
+            "faceData": {
+              "itemSize": 4,
+              "arrayType": "Float32Array",
+              "count": 24,
+              "bytes": 384
+            },
+            "faceFlags": {
+              "itemSize": 3,
+              "arrayType": "Int8Array",
+              "count": 24,
+              "bytes": 72
+            },
+            "faceTan": {
+              "itemSize": 3,
+              "arrayType": "Float32Array",
+              "count": 24,
+              "bytes": 288
+            },
+            "faceUv": {
+              "itemSize": 2,
+              "arrayType": "Float32Array",
+              "count": 24,
+              "bytes": 192
+            },
+            "lightUv": {
+              "itemSize": 2,
+              "arrayType": "Float32Array",
+              "count": 24,
+              "bytes": 192
+            },
+            "normal": {
+              "itemSize": 3,
+              "arrayType": "Float32Array",
+              "count": 24,
+              "bytes": 288
+            },
+            "paintUv": {
+              "itemSize": 2,
+              "arrayType": "Float32Array",
+              "count": 24,
+              "bytes": 192
+            },
+            "position": {
+              "itemSize": 3,
+              "arrayType": "Float32Array",
+              "count": 24,
+              "bytes": 288
+            }
+          },
+          "boundingSphere": {
+            "center": [
+              0,
+              4.5,
+              0
+            ],
+            "radius": 30.5956
+          },
+          "boundingBox": {
+            "min": [
+              -30,
+              4.2,
+              -6
+            ],
+            "max": [
+              30,
+              4.8,
+              6
+            ]
+          },
+          "vertexDeduplication": {
+            "totalVertices": 24,
+            "uniqueVertices": 24,
+            "duplicateVertices": 0,
+            "duplicateRate": 0,
+            "duplicatePct": 0,
+            "unreferencedVertices": 0
+          },
+          "degenerateTriangles": {
+            "duplicateIndexTriangles": 0,
+            "zeroAreaTriangles": 0,
+            "tinyAreaTrianglesLt1e8": 0
+          },
+          "indexingByteAnalysis": {
+            "actualGpuBytes": 2256,
+            "nonIndexedTheoreticalBytes": 3276,
+            "dedupedIndexedTheoreticalBytes": 2256,
+            "dedupIndexElementBytes": 2,
+            "actualVsNonIndexedSavedBytes": 1020,
+            "actualVsNonIndexedSavedPct": 31.136,
+            "dedupVsActualSavedBytes": 0,
+            "dedupVsActualSavedPct": 0,
+            "dedupVsNonIndexedSavedBytes": 1020,
+            "dedupVsNonIndexedSavedPct": 31.136
+          }
+        }
+      ],
+      "buildTiming": {
+        "runs": 10,
+        "minMs": 43.428,
+        "p50Ms": 47.4,
+        "p95Ms": 76.602,
+        "maxMs": 94.451,
+        "meanMs": 51.907
+      },
+      "parityHashes": {
+        "layoutSha256": "41517d04076efa6cd7c7f889739aad3b1869ea720b85995fd09b6b3fdd23875e",
+        "artCollidersSha256": "356e8ff3e9c20d1be0729c1f3beeecee4a9d6040f567d5bd8883361b62ebdcef",
+        "levelBlocksSha256": "10433a796ea0a235fc25eb02ffa7f5247d36cf5327981e6fc8ca24c1fe272285",
+        "levelFacesSha256": "ea3e52e26e44b85ceb157670eb0d1f5eb056f15fa7a5ceff42c3633dd4c3bf2e",
+        "groundHeightGridSha256": "b070fc11211f363fb40497637f80bd207d1847b388966087b2144caaf8354320",
+        "groundHeightSampleCount": 3139
+      }
+    },
+    "map3Art": {
+      "high": {
+        "quality": "high",
+        "reportedStats": {
+          "draws": 7,
+          "triangles": 137540,
+          "parts": 7354
+        },
+        "buildTiming": {
+          "runs": 25,
+          "minMs": 1423.925,
+          "p50Ms": 1528.635,
+          "p95Ms": 1614.027,
+          "maxMs": 1626.92,
+          "meanMs": 1536.365
+        },
+        "totals": {
+          "drawCalls": 7,
+          "triangles": 137540,
+          "vertices": 201417,
+          "indexCount": 412620,
+          "indexBytes": 1318104,
+          "attributeBytes": 8862348,
+          "totalGpuBufferBytes": 10180452,
+          "uniqueVertices": 201417,
+          "duplicateVertices": 0,
+          "unreferencedVertices": 0,
+          "duplicateIndexTriangles": 0,
+          "zeroAreaTriangles": 0,
+          "tinyAreaTrianglesLt1e8": 0,
+          "nonIndexedTheoreticalBytes": 18155280,
+          "dedupedIndexedTheoreticalBytes": 10180452,
+          "duplicateRate": 0,
+          "duplicatePct": 0,
+          "actualVsNonIndexedSavedBytes": 7974828,
+          "actualVsNonIndexedSavedPct": 43.926,
+          "dedupVsActualSavedBytes": 0,
+          "dedupVsActualSavedPct": 0,
+          "dedupVsNonIndexedSavedBytes": 7974828,
+          "dedupVsNonIndexedSavedPct": 43.926
+        },
+        "meshes": [
+          {
+            "name": "map3:tidewater:metal",
+            "materialKey": "metal",
+            "materialType": "MeshStandardMaterial",
+            "side": "FrontSide",
+            "transparent": false,
+            "depthWrite": true,
+            "castShadow": true,
+            "receiveShadow": true,
+            "triangles": 82144,
+            "vertices": 119726,
+            "indexCount": 246432,
+            "indexType": "Uint32Array",
+            "indexBytes": 985728,
+            "attributeBytes": 5267944,
+            "vertexStrideBytes": 44,
+            "totalGpuBufferBytes": 6253672,
+            "attributes": {
+              "color": {
+                "itemSize": 3,
+                "arrayType": "Float32Array",
+                "count": 119726,
+                "bytes": 1436712
+              },
+              "normal": {
+                "itemSize": 3,
+                "arrayType": "Float32Array",
+                "count": 119726,
+                "bytes": 1436712
+              },
+              "position": {
+                "itemSize": 3,
+                "arrayType": "Float32Array",
+                "count": 119726,
+                "bytes": 1436712
+              },
+              "uv": {
+                "itemSize": 2,
+                "arrayType": "Float32Array",
+                "count": 119726,
+                "bytes": 957808
+              }
+            },
+            "boundingSphere": {
+              "center": [
+                0,
+                7.71,
+                15.55
+              ],
+              "radius": 119.3131
+            },
+            "boundingBox": {
+              "min": [
+                -79.25,
+                -1.58,
+                -75.17
+              ],
+              "max": [
+                79.25,
+                17,
+                106.27
+              ]
+            },
+            "vertexDeduplication": {
+              "totalVertices": 119726,
+              "uniqueVertices": 119726,
+              "duplicateVertices": 0,
+              "duplicateRate": 0,
+              "duplicatePct": 0,
+              "unreferencedVertices": 0
+            },
+            "degenerateTriangles": {
+              "duplicateIndexTriangles": 0,
+              "zeroAreaTriangles": 0,
+              "tinyAreaTrianglesLt1e8": 0
+            },
+            "indexingByteAnalysis": {
+              "actualGpuBytes": 6253672,
+              "nonIndexedTheoreticalBytes": 10843008,
+              "dedupedIndexedTheoreticalBytes": 6253672,
+              "dedupIndexElementBytes": 4,
+              "actualVsNonIndexedSavedBytes": 4589336,
+              "actualVsNonIndexedSavedPct": 42.325,
+              "dedupVsActualSavedBytes": 0,
+              "dedupVsActualSavedPct": 0,
+              "dedupVsNonIndexedSavedBytes": 4589336,
+              "dedupVsNonIndexedSavedPct": 42.325
+            }
+          },
+          {
+            "name": "map3:tidewater:stone",
+            "materialKey": "stone",
+            "materialType": "MeshStandardMaterial",
+            "side": "FrontSide",
+            "transparent": false,
+            "depthWrite": true,
+            "castShadow": true,
+            "receiveShadow": true,
+            "triangles": 14540,
+            "vertices": 28016,
+            "indexCount": 43620,
+            "indexType": "Uint16Array",
+            "indexBytes": 87240,
+            "attributeBytes": 1232704,
+            "vertexStrideBytes": 44,
+            "totalGpuBufferBytes": 1319944,
+            "attributes": {
+              "color": {
+                "itemSize": 3,
+                "arrayType": "Float32Array",
+                "count": 28016,
+                "bytes": 336192
+              },
+              "normal": {
+                "itemSize": 3,
+                "arrayType": "Float32Array",
+                "count": 28016,
+                "bytes": 336192
+              },
+              "position": {
+                "itemSize": 3,
+                "arrayType": "Float32Array",
+                "count": 28016,
+                "bytes": 336192
+              },
+              "uv": {
+                "itemSize": 2,
+                "arrayType": "Float32Array",
+                "count": 28016,
+                "bytes": 224128
+              }
+            },
+            "boundingSphere": {
+              "center": [
+                0,
+                5.075,
+                14.75
+              ],
+              "radius": 124.7637
+            },
+            "boundingBox": {
+              "min": [
+                -82,
+                -4.65,
+                -79
+              ],
+              "max": [
+                82,
+                14.8,
+                108.5
+              ]
+            },
+            "vertexDeduplication": {
+              "totalVertices": 28016,
+              "uniqueVertices": 28016,
+              "duplicateVertices": 0,
+              "duplicateRate": 0,
+              "duplicatePct": 0,
+              "unreferencedVertices": 0
+            },
+            "degenerateTriangles": {
+              "duplicateIndexTriangles": 0,
+              "zeroAreaTriangles": 0,
+              "tinyAreaTrianglesLt1e8": 0
+            },
+            "indexingByteAnalysis": {
+              "actualGpuBytes": 1319944,
+              "nonIndexedTheoreticalBytes": 1919280,
+              "dedupedIndexedTheoreticalBytes": 1319944,
+              "dedupIndexElementBytes": 2,
+              "actualVsNonIndexedSavedBytes": 599336,
+              "actualVsNonIndexedSavedPct": 31.227,
+              "dedupVsActualSavedBytes": 0,
+              "dedupVsActualSavedPct": 0,
+              "dedupVsNonIndexedSavedBytes": 599336,
+              "dedupVsNonIndexedSavedPct": 31.227
+            }
+          },
+          {
+            "name": "map3:tidewater:canopy",
+            "materialKey": "canopy",
+            "materialType": "MeshStandardMaterial",
+            "side": "DoubleSide",
+            "transparent": false,
+            "depthWrite": true,
+            "castShadow": true,
+            "receiveShadow": true,
+            "triangles": 3746,
+            "vertices": 5397,
+            "indexCount": 11238,
+            "indexType": "Uint16Array",
+            "indexBytes": 22476,
+            "attributeBytes": 237468,
+            "vertexStrideBytes": 44,
+            "totalGpuBufferBytes": 259944,
+            "attributes": {
+              "color": {
+                "itemSize": 3,
+                "arrayType": "Float32Array",
+                "count": 5397,
+                "bytes": 64764
+              },
+              "normal": {
+                "itemSize": 3,
+                "arrayType": "Float32Array",
+                "count": 5397,
+                "bytes": 64764
+              },
+              "position": {
+                "itemSize": 3,
+                "arrayType": "Float32Array",
+                "count": 5397,
+                "bytes": 64764
+              },
+              "uv": {
+                "itemSize": 2,
+                "arrayType": "Float32Array",
+                "count": 5397,
+                "bytes": 43176
+              }
+            },
+            "boundingSphere": {
+              "center": [
+                0,
+                8.0945,
+                16.871
+              ],
+              "radius": 89.5367
+            },
+            "boundingBox": {
+              "min": [
+                -52.6,
+                -0.621,
+                -60.028
+              ],
+              "max": [
+                52.6,
+                16.81,
+                93.77
+              ]
+            },
+            "vertexDeduplication": {
+              "totalVertices": 5397,
+              "uniqueVertices": 5397,
+              "duplicateVertices": 0,
+              "duplicateRate": 0,
+              "duplicatePct": 0,
+              "unreferencedVertices": 0
+            },
+            "degenerateTriangles": {
+              "duplicateIndexTriangles": 0,
+              "zeroAreaTriangles": 0,
+              "tinyAreaTrianglesLt1e8": 0
+            },
+            "indexingByteAnalysis": {
+              "actualGpuBytes": 259944,
+              "nonIndexedTheoreticalBytes": 494472,
+              "dedupedIndexedTheoreticalBytes": 259944,
+              "dedupIndexElementBytes": 2,
+              "actualVsNonIndexedSavedBytes": 234528,
+              "actualVsNonIndexedSavedPct": 47.43,
+              "dedupVsActualSavedBytes": 0,
+              "dedupVsActualSavedPct": 0,
+              "dedupVsNonIndexedSavedBytes": 234528,
+              "dedupVsNonIndexedSavedPct": 47.43
+            }
+          },
+          {
+            "name": "map3:tidewater:wood",
+            "materialKey": "wood",
+            "materialType": "MeshStandardMaterial",
+            "side": "FrontSide",
+            "transparent": false,
+            "depthWrite": true,
+            "castShadow": true,
+            "receiveShadow": true,
+            "triangles": 13548,
+            "vertices": 26224,
+            "indexCount": 40644,
+            "indexType": "Uint16Array",
+            "indexBytes": 81288,
+            "attributeBytes": 1153856,
+            "vertexStrideBytes": 44,
+            "totalGpuBufferBytes": 1235144,
+            "attributes": {
+              "color": {
+                "itemSize": 3,
+                "arrayType": "Float32Array",
+                "count": 26224,
+                "bytes": 314688
+              },
+              "normal": {
+                "itemSize": 3,
+                "arrayType": "Float32Array",
+                "count": 26224,
+                "bytes": 314688
+              },
+              "position": {
+                "itemSize": 3,
+                "arrayType": "Float32Array",
+                "count": 26224,
+                "bytes": 314688
+              },
+              "uv": {
+                "itemSize": 2,
+                "arrayType": "Float32Array",
+                "count": 26224,
+                "bytes": 209792
+              }
+            },
+            "boundingSphere": {
+              "center": [
+                0.0328,
+                4.4625,
+                16.903
+              ],
+              "radius": 87.7573
+            },
+            "boundingBox": {
+              "min": [
+                -52.9276,
+                0.005,
+                -60.034
+              ],
+              "max": [
+                52.9931,
+                8.92,
+                93.84
+              ]
+            },
+            "vertexDeduplication": {
+              "totalVertices": 26224,
+              "uniqueVertices": 26224,
+              "duplicateVertices": 0,
+              "duplicateRate": 0,
+              "duplicatePct": 0,
+              "unreferencedVertices": 0
+            },
+            "degenerateTriangles": {
+              "duplicateIndexTriangles": 0,
+              "zeroAreaTriangles": 0,
+              "tinyAreaTrianglesLt1e8": 0
+            },
+            "indexingByteAnalysis": {
+              "actualGpuBytes": 1235144,
+              "nonIndexedTheoreticalBytes": 1788336,
+              "dedupedIndexedTheoreticalBytes": 1235144,
+              "dedupIndexElementBytes": 2,
+              "actualVsNonIndexedSavedBytes": 553192,
+              "actualVsNonIndexedSavedPct": 30.933,
+              "dedupVsActualSavedBytes": 0,
+              "dedupVsActualSavedPct": 0,
+              "dedupVsNonIndexedSavedBytes": 553192,
+              "dedupVsNonIndexedSavedPct": 30.933
+            }
+          },
+          {
+            "name": "map3:tidewater:foliage",
+            "materialKey": "foliage",
+            "materialType": "MeshStandardMaterial",
+            "side": "FrontSide",
+            "transparent": false,
+            "depthWrite": true,
+            "castShadow": true,
+            "receiveShadow": true,
+            "triangles": 23344,
+            "vertices": 21618,
+            "indexCount": 70032,
+            "indexType": "Uint16Array",
+            "indexBytes": 140064,
+            "attributeBytes": 951192,
+            "vertexStrideBytes": 44,
+            "totalGpuBufferBytes": 1091256,
+            "attributes": {
+              "color": {
+                "itemSize": 3,
+                "arrayType": "Float32Array",
+                "count": 21618,
+                "bytes": 259416
+              },
+              "normal": {
+                "itemSize": 3,
+                "arrayType": "Float32Array",
+                "count": 21618,
+                "bytes": 259416
+              },
+              "position": {
+                "itemSize": 3,
+                "arrayType": "Float32Array",
+                "count": 21618,
+                "bytes": 259416
+              },
+              "uv": {
+                "itemSize": 2,
+                "arrayType": "Float32Array",
+                "count": 21618,
+                "bytes": 172944
+              }
+            },
+            "boundingSphere": {
+              "center": [
+                0.0632,
+                5.0025,
+                -3.8632
+              ],
+              "radius": 90.3239
+            },
+            "boundingBox": {
+              "min": [
+                -65.7833,
+                1.72,
+                -66.1064
+              ],
+              "max": [
+                65.9098,
+                8.2851,
+                58.38
+              ]
+            },
+            "vertexDeduplication": {
+              "totalVertices": 21618,
+              "uniqueVertices": 21618,
+              "duplicateVertices": 0,
+              "duplicateRate": 0,
+              "duplicatePct": 0,
+              "unreferencedVertices": 0
+            },
+            "degenerateTriangles": {
+              "duplicateIndexTriangles": 0,
+              "zeroAreaTriangles": 0,
+              "tinyAreaTrianglesLt1e8": 0
+            },
+            "indexingByteAnalysis": {
+              "actualGpuBytes": 1091256,
+              "nonIndexedTheoreticalBytes": 3081408,
+              "dedupedIndexedTheoreticalBytes": 1091256,
+              "dedupIndexElementBytes": 2,
+              "actualVsNonIndexedSavedBytes": 1990152,
+              "actualVsNonIndexedSavedPct": 64.586,
+              "dedupVsActualSavedBytes": 0,
+              "dedupVsActualSavedPct": 0,
+              "dedupVsNonIndexedSavedBytes": 1990152,
+              "dedupVsNonIndexedSavedPct": 64.586
+            }
+          },
+          {
+            "name": "map3:tidewater:signage",
+            "materialKey": "signage",
+            "materialType": "MeshStandardMaterial",
+            "side": "FrontSide",
+            "transparent": false,
+            "depthWrite": true,
+            "castShadow": true,
+            "receiveShadow": true,
+            "triangles": 122,
+            "vertices": 244,
+            "indexCount": 366,
+            "indexType": "Uint16Array",
+            "indexBytes": 732,
+            "attributeBytes": 10736,
+            "vertexStrideBytes": 44,
+            "totalGpuBufferBytes": 11468,
+            "attributes": {
+              "color": {
+                "itemSize": 3,
+                "arrayType": "Float32Array",
+                "count": 244,
+                "bytes": 2928
+              },
+              "normal": {
+                "itemSize": 3,
+                "arrayType": "Float32Array",
+                "count": 244,
+                "bytes": 2928
+              },
+              "position": {
+                "itemSize": 3,
+                "arrayType": "Float32Array",
+                "count": 244,
+                "bytes": 2928
+              },
+              "uv": {
+                "itemSize": 2,
+                "arrayType": "Float32Array",
+                "count": 244,
+                "bytes": 1952
+              }
+            },
+            "boundingSphere": {
+              "center": [
+                0,
+                4.4737,
+                14.807
+              ],
+              "radius": 83.9534
+            },
+            "boundingBox": {
+              "min": [
+                -46.713,
+                0.0825,
+                -63.826
+              ],
+              "max": [
+                46.713,
+                8.865,
+                93.44
+              ]
+            },
+            "vertexDeduplication": {
+              "totalVertices": 244,
+              "uniqueVertices": 244,
+              "duplicateVertices": 0,
+              "duplicateRate": 0,
+              "duplicatePct": 0,
+              "unreferencedVertices": 0
+            },
+            "degenerateTriangles": {
+              "duplicateIndexTriangles": 0,
+              "zeroAreaTriangles": 0,
+              "tinyAreaTrianglesLt1e8": 0
+            },
+            "indexingByteAnalysis": {
+              "actualGpuBytes": 11468,
+              "nonIndexedTheoreticalBytes": 16104,
+              "dedupedIndexedTheoreticalBytes": 11468,
+              "dedupIndexElementBytes": 2,
+              "actualVsNonIndexedSavedBytes": 4636,
+              "actualVsNonIndexedSavedPct": 28.788,
+              "dedupVsActualSavedBytes": 0,
+              "dedupVsActualSavedPct": 0,
+              "dedupVsNonIndexedSavedBytes": 4636,
+              "dedupVsNonIndexedSavedPct": 28.788
+            }
+          },
+          {
+            "name": "map3:tidewater:glow",
+            "materialKey": "glow",
+            "materialType": "MeshBasicMaterial",
+            "side": "FrontSide",
+            "transparent": false,
+            "depthWrite": true,
+            "castShadow": false,
+            "receiveShadow": false,
+            "triangles": 96,
+            "vertices": 192,
+            "indexCount": 288,
+            "indexType": "Uint16Array",
+            "indexBytes": 576,
+            "attributeBytes": 8448,
+            "vertexStrideBytes": 44,
+            "totalGpuBufferBytes": 9024,
+            "attributes": {
+              "color": {
+                "itemSize": 3,
+                "arrayType": "Float32Array",
+                "count": 192,
+                "bytes": 2304
+              },
+              "normal": {
+                "itemSize": 3,
+                "arrayType": "Float32Array",
+                "count": 192,
+                "bytes": 2304
+              },
+              "position": {
+                "itemSize": 3,
+                "arrayType": "Float32Array",
+                "count": 192,
+                "bytes": 2304
+              },
+              "uv": {
+                "itemSize": 2,
+                "arrayType": "Float32Array",
+                "count": 192,
+                "bytes": 1536
+              }
+            },
+            "boundingSphere": {
+              "center": [
+                0,
+                7.03,
+                -3.1
+              ],
+              "radius": 73.5706
+            },
+            "boundingBox": {
+              "min": [
+                -50.88,
+                7.0125,
+                -56.24
+              ],
+              "max": [
+                50.88,
+                7.0475,
+                50.04
+              ]
+            },
+            "vertexDeduplication": {
+              "totalVertices": 192,
+              "uniqueVertices": 192,
+              "duplicateVertices": 0,
+              "duplicateRate": 0,
+              "duplicatePct": 0,
+              "unreferencedVertices": 0
+            },
+            "degenerateTriangles": {
+              "duplicateIndexTriangles": 0,
+              "zeroAreaTriangles": 0,
+              "tinyAreaTrianglesLt1e8": 0
+            },
+            "indexingByteAnalysis": {
+              "actualGpuBytes": 9024,
+              "nonIndexedTheoreticalBytes": 12672,
+              "dedupedIndexedTheoreticalBytes": 9024,
+              "dedupIndexElementBytes": 2,
+              "actualVsNonIndexedSavedBytes": 3648,
+              "actualVsNonIndexedSavedPct": 28.788,
+              "dedupVsActualSavedBytes": 0,
+              "dedupVsActualSavedPct": 0,
+              "dedupVsNonIndexedSavedBytes": 3648,
+              "dedupVsNonIndexedSavedPct": 28.788
+            }
+          }
+        ],
+        "attribution": {
+          "verifiedExactMatch": false,
+          "postMergeDedupRemovedTriangles": 0,
+          "postMergeDedupRemovedVertices": 29359,
+          "totalCalls": 7354,
+          "culledLowQualityCalls": 0,
+          "culledLowQualityTriangles": 0,
+          "byPrimitive": [
+            {
+              "key": "box",
+              "calls": 4281,
+              "triangles": 51372,
+              "vertices": 102744,
+              "sharePct": 37.351
+            },
+            {
+              "key": "direct-add",
+              "calls": 1347,
+              "triangles": 33822,
+              "vertices": 44430,
+              "sharePct": 24.591
+            },
+            {
+              "key": "cylinder",
+              "calls": 603,
+              "triangles": 28944,
+              "vertices": 45828,
+              "sharePct": 21.044
+            },
+            {
+              "key": "beam",
+              "calls": 871,
+              "triangles": 10452,
+              "vertices": 20904,
+              "sharePct": 7.599
+            },
+            {
+              "key": "tube",
+              "calls": 62,
+              "triangles": 9216,
+              "vertices": 5790,
+              "sharePct": 6.701
+            },
+            {
+              "key": "chamfer",
+              "calls": 129,
+              "triangles": 3612,
+              "vertices": 10836,
+              "sharePct": 2.626
+            },
+            {
+              "key": "decal",
+              "calls": 61,
+              "triangles": 122,
+              "vertices": 244,
+              "sharePct": 0.089
+            }
+          ],
+          "byGeometryType": [
+            {
+              "key": "BoxGeometry",
+              "calls": 5204,
+              "triangles": 62448,
+              "vertices": 124896,
+              "sharePct": 45.404
+            },
+            {
+              "key": "CylinderGeometry",
+              "calls": 739,
+              "triangles": 35472,
+              "vertices": 56164,
+              "sharePct": 25.79
+            },
+            {
+              "key": "SphereGeometry",
+              "calls": 590,
+              "triangles": 21240,
+              "vertices": 20650,
+              "sharePct": 15.443
+            },
+            {
+              "key": "TubeGeometry",
+              "calls": 62,
+              "triangles": 9216,
+              "vertices": 5790,
+              "sharePct": 6.701
+            },
+            {
+              "key": "ExtrudeGeometry",
+              "calls": 145,
+              "triangles": 4788,
+              "vertices": 14364,
+              "sharePct": 3.481
+            },
+            {
+              "key": "BufferGeometry",
+              "calls": 533,
+              "triangles": 2654,
+              "vertices": 3868,
+              "sharePct": 1.93
+            },
+            {
+              "key": "IcosahedronGeometry",
+              "calls": 20,
+              "triangles": 1600,
+              "vertices": 4800,
+              "sharePct": 1.163
+            },
+            {
+              "key": "PlaneGeometry",
+              "calls": 61,
+              "triangles": 122,
+              "vertices": 244,
+              "sharePct": 0.089
+            }
+          ],
+          "byConstraint": [
+            {
+              "key": "exterior",
+              "calls": 2231,
+              "triangles": 57750,
+              "vertices": 85010,
+              "sharePct": 41.988
+            },
+            {
+              "key": "floor-skin",
+              "calls": 1446,
+              "triangles": 27438,
+              "vertices": 49118,
+              "sharePct": 19.949
+            },
+            {
+              "key": "obstacle-skin",
+              "calls": 1798,
+              "triangles": 24072,
+              "vertices": 44864,
+              "sharePct": 17.502
+            },
+            {
+              "key": "assembly-part",
+              "calls": 594,
+              "triangles": 12396,
+              "vertices": 19514,
+              "sharePct": 9.013
+            },
+            {
+              "key": "architecture-skin",
+              "calls": 828,
+              "triangles": 9132,
+              "vertices": 17888,
+              "sharePct": 6.64
+            },
+            {
+              "key": "tidewater-gallery-frame",
+              "calls": 114,
+              "triangles": 2352,
+              "vertices": 5880,
+              "sharePct": 1.71
+            },
+            {
+              "key": "tidewater-underdeck-rig",
+              "calls": 136,
+              "triangles": 2064,
+              "vertices": 3888,
+              "sharePct": 1.501
+            },
+            {
+              "key": "support",
+              "calls": 120,
+              "triangles": 1504,
+              "vertices": 3120,
+              "sharePct": 1.094
+            },
+            {
+              "key": "tidewater-channel-fittings",
+              "calls": 12,
+              "triangles": 432,
+              "vertices": 704,
+              "sharePct": 0.314
+            },
+            {
+              "key": "tidewater-high-rig",
+              "calls": 69,
+              "triangles": 328,
+              "vertices": 646,
+              "sharePct": 0.238
+            },
+            {
+              "key": "tidewater-grate-frame",
+              "calls": 6,
+              "triangles": 72,
+              "vertices": 144,
+              "sharePct": 0.052
+            }
+          ],
+          "byComponentCaller": [
+            {
+              "key": "floorArt (map3-art.js)",
+              "calls": 1370,
+              "triangles": 26808,
+              "vertices": 47856,
+              "sharePct": 19.491
+            },
+            {
+              "key": "tidewaterCover (map3-art.js)",
+              "calls": 1080,
+              "triangles": 17856,
+              "vertices": 32992,
+              "sharePct": 12.982
+            },
+            {
+              "key": "exteriorPlanter (map3-art.js)",
+              "calls": 434,
+              "triangles": 15288,
+              "vertices": 17248,
+              "sharePct": 11.115
+            },
+            {
+              "key": "assemblyArt (map3-art.js)",
+              "calls": 704,
+              "triangles": 13776,
+              "vertices": 22274,
+              "sharePct": 10.016
+            },
+            {
+              "key": "waterfrontQuays (map3-art.js)",
+              "calls": 778,
+              "triangles": 12744,
+              "vertices": 24480,
+              "sharePct": 9.266
+            },
+            {
+              "key": "displayTray (map3-tidewater-life.js)",
+              "calls": 306,
+              "triangles": 7992,
+              "vertices": 11880,
+              "sharePct": 5.811
+            },
+            {
+              "key": "canopy (map3-art.js)",
+              "calls": 112,
+              "triangles": 7936,
+              "vertices": 7112,
+              "sharePct": 5.77
+            },
+            {
+              "key": "builtSpaceArt (map3-art.js)",
+              "calls": 456,
+              "triangles": 5232,
+              "vertices": 10464,
+              "sharePct": 3.804
+            },
+            {
+              "key": "tidewaterExterior (map3-art.js)",
+              "calls": 134,
+              "triangles": 3576,
+              "vertices": 5412,
+              "sharePct": 2.6
+            },
+            {
+              "key": "marketTree (map3-tidewater-life.js)",
+              "calls": 56,
+              "triangles": 2464,
+              "vertices": 6288,
+              "sharePct": 1.791
+            },
+            {
+              "key": "coverSkin (map3-art.js)",
+              "calls": 204,
+              "triangles": 2448,
+              "vertices": 4896,
+              "sharePct": 1.78
+            },
+            {
+              "key": "lamp (map3-art.js)",
+              "calls": 40,
+              "triangles": 2240,
+              "vertices": 2808,
+              "sharePct": 1.629
+            },
+            {
+              "key": "coverShop (map3-tidewater-life.js)",
+              "calls": 258,
+              "triangles": 2160,
+              "vertices": 4116,
+              "sharePct": 1.57
+            },
+            {
+              "key": "publicFountain (map3-tidewater-life.js)",
+              "calls": 152,
+              "triangles": 1836,
+              "vertices": 3600,
+              "sharePct": 1.335
+            },
+            {
+              "key": "bridgeTransferFrame (tidewater/map3-gallery-frame.js)",
+              "calls": 56,
+              "triangles": 1536,
+              "vertices": 3984,
+              "sharePct": 1.117
+            },
+            {
+              "key": "marketPavilion (map3-tidewater-life.js)",
+              "calls": 50,
+              "triangles": 1536,
+              "vertices": 2224,
+              "sharePct": 1.117
+            },
+            {
+              "key": "supportArt (map3-art.js)",
+              "calls": 120,
+              "triangles": 1504,
+              "vertices": 3120,
+              "sharePct": 1.094
+            },
+            {
+              "key": "arcadeClerestory (map3-tidewater-life.js)",
+              "calls": 112,
+              "triangles": 1302,
+              "vertices": 2226,
+              "sharePct": 0.947
+            },
+            {
+              "key": "sag (map3-tidewater-rigging.js)",
+              "calls": 108,
+              "triangles": 1296,
+              "vertices": 2592,
+              "sharePct": 0.942
+            },
+            {
+              "key": "fishHall (map3-tidewater-life.js)",
+              "calls": 78,
+              "triangles": 1078,
+              "vertices": 2088,
+              "sharePct": 0.784
+            },
+            {
+              "key": "galleryCables (map3-tidewater-rigging.js)",
+              "calls": 40,
+              "triangles": 912,
+              "vertices": 1584,
+              "sharePct": 0.663
+            },
+            {
+              "key": "signBars (map3-art.js)",
+              "calls": 64,
+              "triangles": 896,
+              "vertices": 2016,
+              "sharePct": 0.651
+            },
+            {
+              "key": "marketCofferFrame (tidewater/map3-gallery-frame.js)",
+              "calls": 58,
+              "triangles": 816,
+              "vertices": 1896,
+              "sharePct": 0.593
+            },
+            {
+              "key": "tideDial (map3-tidewater-life.js)",
+              "calls": 41,
+              "triangles": 668,
+              "vertices": 1312,
+              "sharePct": 0.486
+            },
+            {
+              "key": "bridgeSoffit (map3-tidewater-life.js)",
+              "calls": 48,
+              "triangles": 576,
+              "vertices": 1152,
+              "sharePct": 0.419
+            },
+            {
+              "key": "marketBunting (map3-tidewater-life.js)",
+              "calls": 26,
+              "triangles": 508,
+              "vertices": 574,
+              "sharePct": 0.369
+            },
+            {
+              "key": "quayBench (map3-tidewater-life.js)",
+              "calls": 36,
+              "triangles": 432,
+              "vertices": 864,
+              "sharePct": 0.314
+            },
+            {
+              "key": "hangingFender (map3-tidewater-rigging.js)",
+              "calls": 20,
+              "triangles": 288,
+              "vertices": 328,
+              "sharePct": 0.209
+            },
+            {
+              "key": "marketJunctionPrint (map3-tidewater-life.js)",
+              "calls": 36,
+              "triangles": 258,
+              "vertices": 490,
+              "sharePct": 0.188
+            },
+            {
+              "key": "drapedNet (tidewater/map3-channel-fittings.js)",
+              "calls": 4,
+              "triangles": 248,
+              "vertices": 496,
+              "sharePct": 0.18
+            },
+            {
+              "key": "signBoard (map3-tidewater-life.js)",
+              "calls": 32,
+              "triangles": 224,
+              "vertices": 448,
+              "sharePct": 0.163
+            },
+            {
+              "key": "marketString (map3-tidewater-rigging.js)",
+              "calls": 57,
+              "triangles": 184,
+              "vertices": 358,
+              "sharePct": 0.134
+            },
+            {
+              "key": "dressChannelFittings (tidewater/map3-channel-fittings.js)",
+              "calls": 12,
+              "triangles": 144,
+              "vertices": 288,
+              "sharePct": 0.105
+            },
+            {
+              "key": "warningRail (map3-tidewater-rigging.js)",
+              "calls": 60,
+              "triangles": 120,
+              "vertices": 240,
+              "sharePct": 0.087
+            },
+            {
+              "key": "clothFlag (map3-tidewater-life.js)",
+              "calls": 40,
+              "triangles": 120,
+              "vertices": 160,
+              "sharePct": 0.087
+            },
+            {
+              "key": "handhold (tidewater/map3-channel-fittings.js)",
+              "calls": 2,
+              "triangles": 112,
+              "vertices": 64,
+              "sharePct": 0.081
+            },
+            {
+              "key": "galleryPlate (map3-tidewater-rigging.js)",
+              "calls": 40,
+              "triangles": 76,
+              "vertices": 156,
+              "sharePct": 0.055
+            },
+            {
+              "key": "fenderPanel (map3-tidewater-rigging.js)",
+              "calls": 38,
+              "triangles": 70,
+              "vertices": 146,
+              "sharePct": 0.051
+            },
+            {
+              "key": "washstandChandlery (map3-tidewater-rigging.js)",
+              "calls": 32,
+              "triangles": 64,
+              "vertices": 128,
+              "sharePct": 0.047
+            },
+            {
+              "key": "bakeryFront (map3-tidewater-rigging.js)",
+              "calls": 22,
+              "triangles": 60,
+              "vertices": 104,
+              "sharePct": 0.044
+            },
+            {
+              "key": "civicNotices (map3-tidewater-life.js)",
+              "calls": 6,
+              "triangles": 52,
+              "vertices": 104,
+              "sharePct": 0.038
+            },
+            {
+              "key": "dressTidewaterLife (map3-tidewater-life.js)",
+              "calls": 4,
+              "triangles": 48,
+              "vertices": 96,
+              "sharePct": 0.035
+            },
+            {
+              "key": "galleryWalls (map3-tidewater-rigging.js)",
+              "calls": 20,
+              "triangles": 40,
+              "vertices": 80,
+              "sharePct": 0.029
+            },
+            {
+              "key": "landingNotice (map3-tidewater-rigging.js)",
+              "calls": 8,
+              "triangles": 16,
+              "vertices": 32,
+              "sharePct": 0.012
+            }
+          ],
+          "byImmediateCaller": [
+            {
+              "key": "floorArt (map3-art.js)",
+              "calls": 1370,
+              "triangles": 26808,
+              "vertices": 47856,
+              "sharePct": 19.491
+            },
+            {
+              "key": "panel (map3-art.js)",
+              "calls": 1688,
+              "triangles": 20256,
+              "vertices": 40512,
+              "sharePct": 14.727
+            },
+            {
+              "key": "exteriorPlanter (map3-art.js)",
+              "calls": 434,
+              "triangles": 15288,
+              "vertices": 17248,
+              "sharePct": 11.115
+            },
+            {
+              "key": "waterfrontQuays (map3-art.js)",
+              "calls": 778,
+              "triangles": 12744,
+              "vertices": 24480,
+              "sharePct": 9.266
+            },
+            {
+              "key": "assemblyArt (map3-art.js)",
+              "calls": 564,
+              "triangles": 12096,
+              "vertices": 18914,
+              "sharePct": 8.795
+            },
+            {
+              "key": "displayTray (map3-tidewater-life.js)",
+              "calls": 306,
+              "triangles": 7992,
+              "vertices": 11880,
+              "sharePct": 5.811
+            },
+            {
+              "key": "canopy (map3-art.js)",
+              "calls": 112,
+              "triangles": 7936,
+              "vertices": 7112,
+              "sharePct": 5.77
+            },
+            {
+              "key": "roundBadge (map3-art.js)",
+              "calls": 136,
+              "triangles": 6528,
+              "vertices": 10336,
+              "sharePct": 4.746
+            },
+            {
+              "key": "tidewaterExterior (map3-art.js)",
+              "calls": 134,
+              "triangles": 3576,
+              "vertices": 5412,
+              "sharePct": 2.6
+            },
+            {
+              "key": "marketTree (map3-tidewater-life.js)",
+              "calls": 56,
+              "triangles": 2464,
+              "vertices": 6288,
+              "sharePct": 1.791
+            },
+            {
+              "key": "lamp (map3-art.js)",
+              "calls": 40,
+              "triangles": 2240,
+              "vertices": 2808,
+              "sharePct": 1.629
+            },
+            {
+              "key": "plate (map3-tidewater-life.js)",
+              "calls": 146,
+              "triangles": 1752,
+              "vertices": 3504,
+              "sharePct": 1.274
+            },
+            {
+              "key": "marketPavilion (map3-tidewater-life.js)",
+              "calls": 50,
+              "triangles": 1536,
+              "vertices": 2224,
+              "sharePct": 1.117
+            },
+            {
+              "key": "supportArt (map3-art.js)",
+              "calls": 120,
+              "triangles": 1504,
+              "vertices": 3120,
+              "sharePct": 1.094
+            },
+            {
+              "key": "sag (map3-tidewater-rigging.js)",
+              "calls": 108,
+              "triangles": 1296,
+              "vertices": 2592,
+              "sharePct": 0.942
+            },
+            {
+              "key": "plate (tidewater/map3-gallery-frame.js)",
+              "calls": 16,
+              "triangles": 1176,
+              "vertices": 3528,
+              "sharePct": 0.855
+            },
+            {
+              "key": "box (tidewater/map3-gallery-frame.js)",
+              "calls": 98,
+              "triangles": 1176,
+              "vertices": 2352,
+              "sharePct": 0.855
+            },
+            {
+              "key": "fishHall (map3-tidewater-life.js)",
+              "calls": 78,
+              "triangles": 1078,
+              "vertices": 2088,
+              "sharePct": 0.784
+            },
+            {
+              "key": "slat (map3-tidewater-life.js)",
+              "calls": 84,
+              "triangles": 1008,
+              "vertices": 2016,
+              "sharePct": 0.733
+            },
+            {
+              "key": "wallMotif (map3-tidewater-life.js)",
+              "calls": 152,
+              "triangles": 984,
+              "vertices": 1288,
+              "sharePct": 0.715
+            },
+            {
+              "key": "galleryCables (map3-tidewater-rigging.js)",
+              "calls": 40,
+              "triangles": 912,
+              "vertices": 1584,
+              "sharePct": 0.663
+            },
+            {
+              "key": "signBars (map3-art.js)",
+              "calls": 64,
+              "triangles": 896,
+              "vertices": 2016,
+              "sharePct": 0.651
+            },
+            {
+              "key": "sheet (map3-tidewater-rigging.js)",
+              "calls": 291,
+              "triangles": 846,
+              "vertices": 1428,
+              "sharePct": 0.615
+            },
+            {
+              "key": "stick (map3-tidewater-life.js)",
+              "calls": 70,
+              "triangles": 840,
+              "vertices": 1680,
+              "sharePct": 0.611
+            },
+            {
+              "key": "coverShop (map3-tidewater-life.js)",
+              "calls": 78,
+              "triangles": 756,
+              "vertices": 1512,
+              "sharePct": 0.55
+            },
+            {
+              "key": "tideDial (map3-tidewater-life.js)",
+              "calls": 41,
+              "triangles": 668,
+              "vertices": 1312,
+              "sharePct": 0.486
+            },
+            {
+              "key": "bridgeSoffit (map3-tidewater-life.js)",
+              "calls": 48,
+              "triangles": 576,
+              "vertices": 1152,
+              "sharePct": 0.419
+            },
+            {
+              "key": "marketBunting (map3-tidewater-life.js)",
+              "calls": 26,
+              "triangles": 508,
+              "vertices": 574,
+              "sharePct": 0.369
+            },
+            {
+              "key": "quayBench (map3-tidewater-life.js)",
+              "calls": 36,
+              "triangles": 432,
+              "vertices": 864,
+              "sharePct": 0.314
+            },
+            {
+              "key": "indexed (tidewater/map3-channel-fittings.js)",
+              "calls": 6,
+              "triangles": 360,
+              "vertices": 560,
+              "sharePct": 0.262
+            },
+            {
+              "key": "faceFrame (map3-art.js)",
+              "calls": 40,
+              "triangles": 240,
+              "vertices": 480,
+              "sharePct": 0.174
+            },
+            {
+              "key": "signBoard (map3-tidewater-life.js)",
+              "calls": 32,
+              "triangles": 224,
+              "vertices": 448,
+              "sharePct": 0.163
+            },
+            {
+              "key": "tidewaterCover (map3-art.js)",
+              "calls": 16,
+              "triangles": 192,
+              "vertices": 384,
+              "sharePct": 0.14
+            },
+            {
+              "key": "marketJunctionPrint (map3-tidewater-life.js)",
+              "calls": 16,
+              "triangles": 192,
+              "vertices": 384,
+              "sharePct": 0.14
+            },
+            {
+              "key": "dressChannelFittings (tidewater/map3-channel-fittings.js)",
+              "calls": 12,
+              "triangles": 144,
+              "vertices": 288,
+              "sharePct": 0.105
+            },
+            {
+              "key": "clothFlag (map3-tidewater-life.js)",
+              "calls": 40,
+              "triangles": 120,
+              "vertices": 160,
+              "sharePct": 0.087
+            },
+            {
+              "key": "marketString (map3-tidewater-rigging.js)",
+              "calls": 6,
+              "triangles": 72,
+              "vertices": 144,
+              "sharePct": 0.052
+            },
+            {
+              "key": "civicNotices (map3-tidewater-life.js)",
+              "calls": 6,
+              "triangles": 52,
+              "vertices": 104,
+              "sharePct": 0.038
+            },
+            {
+              "key": "dressTidewaterLife (map3-tidewater-life.js)",
+              "calls": 4,
+              "triangles": 48,
+              "vertices": 96,
+              "sharePct": 0.035
+            },
+            {
+              "key": "strip (map3-tidewater-life.js)",
+              "calls": 12,
+              "triangles": 24,
+              "vertices": 48,
+              "sharePct": 0.017
+            }
+          ],
+          "topOwners": [
+            {
+              "key": "waterfront-quay--1",
+              "calls": 482,
+              "triangles": 9648,
+              "vertices": 15936,
+              "sharePct": 7.015
+            },
+            {
+              "key": "waterfront-quay-1",
+              "calls": 482,
+              "triangles": 9648,
+              "vertices": 15936,
+              "sharePct": 7.015
+            },
+            {
+              "key": "A_arrival",
+              "calls": 98,
+              "triangles": 2904,
+              "vertices": 4848,
+              "sharePct": 2.111
+            },
+            {
+              "key": "B_arrival",
+              "calls": 98,
+              "triangles": 2904,
+              "vertices": 4848,
+              "sharePct": 2.111
+            },
+            {
+              "key": "A_lower_court",
+              "calls": 90,
+              "triangles": 2808,
+              "vertices": 4656,
+              "sharePct": 2.042
+            },
+            {
+              "key": "B_lower_court",
+              "calls": 90,
+              "triangles": 2808,
+              "vertices": 4656,
+              "sharePct": 2.042
+            },
+            {
+              "key": "market-life--1-2",
+              "calls": 90,
+              "triangles": 2795,
+              "vertices": 5139,
+              "sharePct": 2.032
+            },
+            {
+              "key": "market-life-1-2",
+              "calls": 90,
+              "triangles": 2795,
+              "vertices": 5139,
+              "sharePct": 2.032
+            },
+            {
+              "key": "A_spawn",
+              "calls": 80,
+              "triangles": 2688,
+              "vertices": 4416,
+              "sharePct": 1.954
+            },
+            {
+              "key": "B_spawn",
+              "calls": 80,
+              "triangles": 2688,
+              "vertices": 4416,
+              "sharePct": 1.954
+            },
+            {
+              "key": "market-pavilion--1-0",
+              "calls": 65,
+              "triangles": 2592,
+              "vertices": 3012,
+              "sharePct": 1.885
+            },
+            {
+              "key": "market-pavilion--1-1",
+              "calls": 65,
+              "triangles": 2592,
+              "vertices": 3012,
+              "sharePct": 1.885
+            },
+            {
+              "key": "market-pavilion--1-2",
+              "calls": 65,
+              "triangles": 2592,
+              "vertices": 3012,
+              "sharePct": 1.885
+            },
+            {
+              "key": "market-pavilion--1-3",
+              "calls": 65,
+              "triangles": 2592,
+              "vertices": 3012,
+              "sharePct": 1.885
+            },
+            {
+              "key": "market-pavilion-1-0",
+              "calls": 65,
+              "triangles": 2592,
+              "vertices": 3012,
+              "sharePct": 1.885
+            },
+            {
+              "key": "market-pavilion-1-1",
+              "calls": 65,
+              "triangles": 2592,
+              "vertices": 3012,
+              "sharePct": 1.885
+            },
+            {
+              "key": "market-pavilion-1-2",
+              "calls": 65,
+              "triangles": 2592,
+              "vertices": 3012,
+              "sharePct": 1.885
+            },
+            {
+              "key": "market-pavilion-1-3",
+              "calls": 65,
+              "triangles": 2592,
+              "vertices": 3012,
+              "sharePct": 1.885
+            },
+            {
+              "key": "A_civic_screen",
+              "calls": 141,
+              "triangles": 2320,
+              "vertices": 4192,
+              "sharePct": 1.687
+            },
+            {
+              "key": "B_civic_screen",
+              "calls": 141,
+              "triangles": 2320,
+              "vertices": 4192,
+              "sharePct": 1.687
+            },
+            {
+              "key": "A_market_screen",
+              "calls": 136,
+              "triangles": 2008,
+              "vertices": 3590,
+              "sharePct": 1.46
+            },
+            {
+              "key": "B_market_screen",
+              "calls": 136,
+              "triangles": 2008,
+              "vertices": 3590,
+              "sharePct": 1.46
+            },
+            {
+              "key": "A_mid_screen",
+              "calls": 213,
+              "triangles": 1896,
+              "vertices": 3622,
+              "sharePct": 1.379
+            },
+            {
+              "key": "B_mid_screen",
+              "calls": 213,
+              "triangles": 1896,
+              "vertices": 3622,
+              "sharePct": 1.379
+            },
+            {
+              "key": "A_east_screen",
+              "calls": 97,
+              "triangles": 1884,
+              "vertices": 3368,
+              "sharePct": 1.37
+            },
+            {
+              "key": "B_east_screen",
+              "calls": 97,
+              "triangles": 1884,
+              "vertices": 3368,
+              "sharePct": 1.37
+            },
+            {
+              "key": "market-life--1-0",
+              "calls": 72,
+              "triangles": 1715,
+              "vertices": 3033,
+              "sharePct": 1.247
+            },
+            {
+              "key": "market-life-1-0",
+              "calls": 72,
+              "triangles": 1715,
+              "vertices": 3033,
+              "sharePct": 1.247
+            },
+            {
+              "key": "tidal-arch--1",
+              "calls": 39,
+              "triangles": 1324,
+              "vertices": 1554,
+              "sharePct": 0.963
+            },
+            {
+              "key": "tidal-arch-1",
+              "calls": 39,
+              "triangles": 1324,
+              "vertices": 1554,
+              "sharePct": 0.963
+            },
+            {
+              "key": "A_arrival_screen",
+              "calls": 101,
+              "triangles": 1252,
+              "vertices": 2388,
+              "sharePct": 0.91
+            },
+            {
+              "key": "B_arrival_screen",
+              "calls": 101,
+              "triangles": 1252,
+              "vertices": 2388,
+              "sharePct": 0.91
+            },
+            {
+              "key": "A_terrace_screen",
+              "calls": 89,
+              "triangles": 1212,
+              "vertices": 2344,
+              "sharePct": 0.881
+            },
+            {
+              "key": "B_terrace_screen",
+              "calls": 89,
+              "triangles": 1212,
+              "vertices": 2344,
+              "sharePct": 0.881
+            },
+            {
+              "key": "market-life--1-1",
+              "calls": 67,
+              "triangles": 1207,
+              "vertices": 1677,
+              "sharePct": 0.878
+            }
+          ],
+          "totalOwnerCount": 327,
+          "hotspotVerification": {
+            "canopy": {
+              "total": {
+                "calls": 112,
+                "triangles": 7936,
+                "vertices": 7112,
+                "sharePct": 5.77
+              },
+              "tubes": {
+                "calls": 40,
+                "triangles": 5760,
+                "vertices": 3640,
+                "sharePct": 4.188,
+                "theoreticalTriangles": 12960,
+                "formula": "9 pts * 3 = 27 tubularSegs * 6 radialSegs * 2 tris/quad * 5 tubes/canopy * 8 canopies = 12,960",
+                "matchesTheory": false
+              },
+              "cloth": {
+                "calls": 8,
+                "triangles": 256,
+                "vertices": 272,
+                "sharePct": 0.186
+              },
+              "posts": {
+                "calls": 32,
+                "triangles": 1536,
+                "vertices": 2432,
+                "sharePct": 1.117
+              },
+              "beams": {
+                "calls": 32,
+                "triangles": 384,
+                "vertices": 768,
+                "sharePct": 0.279
+              }
+            },
+            "tidalArch": {
+              "total": {
+                "calls": 78,
+                "triangles": 2648,
+                "vertices": 3108,
+                "sharePct": 1.925
+              },
+              "tubes": {
+                "calls": 4,
+                "triangles": 1664,
+                "vertices": 972,
+                "sharePct": 1.21,
+                "theoreticalTriangles": 3264,
+                "formula": "17 pts * 3 = 51 tubularSegs * 8 radialSegs * 2 tris/quad * 2 arches/side * 2 sides = 3,264",
+                "matchesTheory": false
+              },
+              "beams": {
+                "calls": 68,
+                "triangles": 816,
+                "vertices": 1632,
+                "sharePct": 0.593
+              },
+              "chamfers": {
+                "calls": 6,
+                "triangles": 168,
+                "vertices": 504,
+                "sharePct": 0.122
+              }
+            },
+            "sag": {
+              "total": {
+                "calls": 108,
+                "triangles": 1296,
+                "vertices": 2592,
+                "sharePct": 0.942
+              },
+              "marketString": {
+                "calls": 12,
+                "triangles": 144,
+                "vertices": 288,
+                "sharePct": 0.105
+              },
+              "galleryCables": {
+                "calls": 96,
+                "triangles": 1152,
+                "vertices": 2304,
+                "sharePct": 0.838
+              }
+            },
+            "drapedNet": {
+              "calls": 4,
+              "triangles": 248,
+              "vertices": 496,
+              "sharePct": 0.18
+            },
+            "handhold": {
+              "calls": 2,
+              "triangles": 112,
+              "vertices": 64,
+              "sharePct": 0.081
+            },
+            "bridgeTransferFrame": {
+              "calls": 56,
+              "triangles": 1536,
+              "vertices": 3984,
+              "sharePct": 1.117
+            },
+            "marketCofferFrame": {
+              "calls": 58,
+              "triangles": 816,
+              "vertices": 1896,
+              "sharePct": 0.593
+            },
+            "exteriorPlanter": {
+              "calls": 434,
+              "triangles": 15288,
+              "vertices": 17248,
+              "sharePct": 11.115
+            },
+            "lamp": {
+              "calls": 40,
+              "triangles": 2240,
+              "vertices": 2808,
+              "sharePct": 1.629
+            }
+          }
+        }
+      },
+      "low": {
+        "quality": "low",
+        "reportedStats": {
+          "draws": 7,
+          "triangles": 126020,
+          "parts": 6934
+        },
+        "buildTiming": {
+          "runs": 25,
+          "minMs": 1439.937,
+          "p50Ms": 1471.526,
+          "p95Ms": 1562.759,
+          "maxMs": 1580.046,
+          "meanMs": 1486.204
+        },
+        "totals": {
+          "drawCalls": 7,
+          "triangles": 126020,
+          "vertices": 187919,
+          "indexCount": 378060,
+          "indexBytes": 1210392,
+          "attributeBytes": 8268436,
+          "totalGpuBufferBytes": 9478828,
+          "uniqueVertices": 187919,
+          "duplicateVertices": 0,
+          "unreferencedVertices": 0,
+          "duplicateIndexTriangles": 0,
+          "zeroAreaTriangles": 0,
+          "tinyAreaTrianglesLt1e8": 0,
+          "nonIndexedTheoreticalBytes": 16634640,
+          "dedupedIndexedTheoreticalBytes": 9478828,
+          "duplicateRate": 0,
+          "duplicatePct": 0,
+          "actualVsNonIndexedSavedBytes": 7155812,
+          "actualVsNonIndexedSavedPct": 43.018,
+          "dedupVsActualSavedBytes": 0,
+          "dedupVsActualSavedPct": 0,
+          "dedupVsNonIndexedSavedBytes": 7155812,
+          "dedupVsNonIndexedSavedPct": 43.018
+        },
+        "meshes": [
+          {
+            "name": "map3:tidewater:metal",
+            "materialKey": "metal",
+            "materialType": "MeshStandardMaterial",
+            "side": "FrontSide",
+            "transparent": false,
+            "depthWrite": true,
+            "castShadow": true,
+            "receiveShadow": true,
+            "triangles": 75712,
+            "vertices": 111878,
+            "indexCount": 227136,
+            "indexType": "Uint32Array",
+            "indexBytes": 908544,
+            "attributeBytes": 4922632,
+            "vertexStrideBytes": 44,
+            "totalGpuBufferBytes": 5831176,
+            "attributes": {
+              "color": {
+                "itemSize": 3,
+                "arrayType": "Float32Array",
+                "count": 111878,
+                "bytes": 1342536
+              },
+              "normal": {
+                "itemSize": 3,
+                "arrayType": "Float32Array",
+                "count": 111878,
+                "bytes": 1342536
+              },
+              "position": {
+                "itemSize": 3,
+                "arrayType": "Float32Array",
+                "count": 111878,
+                "bytes": 1342536
+              },
+              "uv": {
+                "itemSize": 2,
+                "arrayType": "Float32Array",
+                "count": 111878,
+                "bytes": 895024
+              }
+            },
+            "boundingSphere": {
+              "center": [
+                0,
+                7.71,
+                15.58
+              ],
+              "radius": 119.3356
+            },
+            "boundingBox": {
+              "min": [
+                -79.25,
+                -1.58,
+                -75.11
+              ],
+              "max": [
+                79.25,
+                17,
+                106.27
+              ]
+            },
+            "vertexDeduplication": {
+              "totalVertices": 111878,
+              "uniqueVertices": 111878,
+              "duplicateVertices": 0,
+              "duplicateRate": 0,
+              "duplicatePct": 0,
+              "unreferencedVertices": 0
+            },
+            "degenerateTriangles": {
+              "duplicateIndexTriangles": 0,
+              "zeroAreaTriangles": 0,
+              "tinyAreaTrianglesLt1e8": 0
+            },
+            "indexingByteAnalysis": {
+              "actualGpuBytes": 5831176,
+              "nonIndexedTheoreticalBytes": 9993984,
+              "dedupedIndexedTheoreticalBytes": 5831176,
+              "dedupIndexElementBytes": 4,
+              "actualVsNonIndexedSavedBytes": 4162808,
+              "actualVsNonIndexedSavedPct": 41.653,
+              "dedupVsActualSavedBytes": 0,
+              "dedupVsActualSavedPct": 0,
+              "dedupVsNonIndexedSavedBytes": 4162808,
+              "dedupVsNonIndexedSavedPct": 41.653
+            }
+          },
+          {
+            "name": "map3:tidewater:stone",
+            "materialKey": "stone",
+            "materialType": "MeshStandardMaterial",
+            "side": "FrontSide",
+            "transparent": false,
+            "depthWrite": true,
+            "castShadow": true,
+            "receiveShadow": true,
+            "triangles": 14324,
+            "vertices": 27584,
+            "indexCount": 42972,
+            "indexType": "Uint16Array",
+            "indexBytes": 85944,
+            "attributeBytes": 1213696,
+            "vertexStrideBytes": 44,
+            "totalGpuBufferBytes": 1299640,
+            "attributes": {
+              "color": {
+                "itemSize": 3,
+                "arrayType": "Float32Array",
+                "count": 27584,
+                "bytes": 331008
+              },
+              "normal": {
+                "itemSize": 3,
+                "arrayType": "Float32Array",
+                "count": 27584,
+                "bytes": 331008
+              },
+              "position": {
+                "itemSize": 3,
+                "arrayType": "Float32Array",
+                "count": 27584,
+                "bytes": 331008
+              },
+              "uv": {
+                "itemSize": 2,
+                "arrayType": "Float32Array",
+                "count": 27584,
+                "bytes": 220672
+              }
+            },
+            "boundingSphere": {
+              "center": [
+                0,
+                5.075,
+                14.75
+              ],
+              "radius": 124.7637
+            },
+            "boundingBox": {
+              "min": [
+                -82,
+                -4.65,
+                -79
+              ],
+              "max": [
+                82,
+                14.8,
+                108.5
+              ]
+            },
+            "vertexDeduplication": {
+              "totalVertices": 27584,
+              "uniqueVertices": 27584,
+              "duplicateVertices": 0,
+              "duplicateRate": 0,
+              "duplicatePct": 0,
+              "unreferencedVertices": 0
+            },
+            "degenerateTriangles": {
+              "duplicateIndexTriangles": 0,
+              "zeroAreaTriangles": 0,
+              "tinyAreaTrianglesLt1e8": 0
+            },
+            "indexingByteAnalysis": {
+              "actualGpuBytes": 1299640,
+              "nonIndexedTheoreticalBytes": 1890768,
+              "dedupedIndexedTheoreticalBytes": 1299640,
+              "dedupIndexElementBytes": 2,
+              "actualVsNonIndexedSavedBytes": 591128,
+              "actualVsNonIndexedSavedPct": 31.264,
+              "dedupVsActualSavedBytes": 0,
+              "dedupVsActualSavedPct": 0,
+              "dedupVsNonIndexedSavedBytes": 591128,
+              "dedupVsNonIndexedSavedPct": 31.264
+            }
+          },
+          {
+            "name": "map3:tidewater:canopy",
+            "materialKey": "canopy",
+            "materialType": "MeshStandardMaterial",
+            "side": "DoubleSide",
+            "transparent": false,
+            "depthWrite": true,
+            "castShadow": true,
+            "receiveShadow": true,
+            "triangles": 3626,
+            "vertices": 5237,
+            "indexCount": 10878,
+            "indexType": "Uint16Array",
+            "indexBytes": 21756,
+            "attributeBytes": 230428,
+            "vertexStrideBytes": 44,
+            "totalGpuBufferBytes": 252184,
+            "attributes": {
+              "color": {
+                "itemSize": 3,
+                "arrayType": "Float32Array",
+                "count": 5237,
+                "bytes": 62844
+              },
+              "normal": {
+                "itemSize": 3,
+                "arrayType": "Float32Array",
+                "count": 5237,
+                "bytes": 62844
+              },
+              "position": {
+                "itemSize": 3,
+                "arrayType": "Float32Array",
+                "count": 5237,
+                "bytes": 62844
+              },
+              "uv": {
+                "itemSize": 2,
+                "arrayType": "Float32Array",
+                "count": 5237,
+                "bytes": 41896
+              }
+            },
+            "boundingSphere": {
+              "center": [
+                0,
+                8.0945,
+                16.871
+              ],
+              "radius": 89.5367
+            },
+            "boundingBox": {
+              "min": [
+                -52.6,
+                -0.621,
+                -60.028
+              ],
+              "max": [
+                52.6,
+                16.81,
+                93.77
+              ]
+            },
+            "vertexDeduplication": {
+              "totalVertices": 5237,
+              "uniqueVertices": 5237,
+              "duplicateVertices": 0,
+              "duplicateRate": 0,
+              "duplicatePct": 0,
+              "unreferencedVertices": 0
+            },
+            "degenerateTriangles": {
+              "duplicateIndexTriangles": 0,
+              "zeroAreaTriangles": 0,
+              "tinyAreaTrianglesLt1e8": 0
+            },
+            "indexingByteAnalysis": {
+              "actualGpuBytes": 252184,
+              "nonIndexedTheoreticalBytes": 478632,
+              "dedupedIndexedTheoreticalBytes": 252184,
+              "dedupIndexElementBytes": 2,
+              "actualVsNonIndexedSavedBytes": 226448,
+              "actualVsNonIndexedSavedPct": 47.312,
+              "dedupVsActualSavedBytes": 0,
+              "dedupVsActualSavedPct": 0,
+              "dedupVsNonIndexedSavedBytes": 226448,
+              "dedupVsNonIndexedSavedPct": 47.312
+            }
+          },
+          {
+            "name": "map3:tidewater:wood",
+            "materialKey": "wood",
+            "materialType": "MeshStandardMaterial",
+            "side": "FrontSide",
+            "transparent": false,
+            "depthWrite": true,
+            "castShadow": true,
+            "receiveShadow": true,
+            "triangles": 12900,
+            "vertices": 24928,
+            "indexCount": 38700,
+            "indexType": "Uint16Array",
+            "indexBytes": 77400,
+            "attributeBytes": 1096832,
+            "vertexStrideBytes": 44,
+            "totalGpuBufferBytes": 1174232,
+            "attributes": {
+              "color": {
+                "itemSize": 3,
+                "arrayType": "Float32Array",
+                "count": 24928,
+                "bytes": 299136
+              },
+              "normal": {
+                "itemSize": 3,
+                "arrayType": "Float32Array",
+                "count": 24928,
+                "bytes": 299136
+              },
+              "position": {
+                "itemSize": 3,
+                "arrayType": "Float32Array",
+                "count": 24928,
+                "bytes": 299136
+              },
+              "uv": {
+                "itemSize": 2,
+                "arrayType": "Float32Array",
+                "count": 24928,
+                "bytes": 199424
+              }
+            },
+            "boundingSphere": {
+              "center": [
+                0.0328,
+                4.4625,
+                16.903
+              ],
+              "radius": 87.7573
+            },
+            "boundingBox": {
+              "min": [
+                -52.9276,
+                0.005,
+                -60.034
+              ],
+              "max": [
+                52.9931,
+                8.92,
+                93.84
+              ]
+            },
+            "vertexDeduplication": {
+              "totalVertices": 24928,
+              "uniqueVertices": 24928,
+              "duplicateVertices": 0,
+              "duplicateRate": 0,
+              "duplicatePct": 0,
+              "unreferencedVertices": 0
+            },
+            "degenerateTriangles": {
+              "duplicateIndexTriangles": 0,
+              "zeroAreaTriangles": 0,
+              "tinyAreaTrianglesLt1e8": 0
+            },
+            "indexingByteAnalysis": {
+              "actualGpuBytes": 1174232,
+              "nonIndexedTheoreticalBytes": 1702800,
+              "dedupedIndexedTheoreticalBytes": 1174232,
+              "dedupIndexElementBytes": 2,
+              "actualVsNonIndexedSavedBytes": 528568,
+              "actualVsNonIndexedSavedPct": 31.041,
+              "dedupVsActualSavedBytes": 0,
+              "dedupVsActualSavedPct": 0,
+              "dedupVsNonIndexedSavedBytes": 528568,
+              "dedupVsNonIndexedSavedPct": 31.041
+            }
+          },
+          {
+            "name": "map3:tidewater:foliage",
+            "materialKey": "foliage",
+            "materialType": "MeshStandardMaterial",
+            "side": "FrontSide",
+            "transparent": false,
+            "depthWrite": true,
+            "castShadow": true,
+            "receiveShadow": true,
+            "triangles": 19240,
+            "vertices": 17856,
+            "indexCount": 57720,
+            "indexType": "Uint16Array",
+            "indexBytes": 115440,
+            "attributeBytes": 785664,
+            "vertexStrideBytes": 44,
+            "totalGpuBufferBytes": 901104,
+            "attributes": {
+              "color": {
+                "itemSize": 3,
+                "arrayType": "Float32Array",
+                "count": 17856,
+                "bytes": 214272
+              },
+              "normal": {
+                "itemSize": 3,
+                "arrayType": "Float32Array",
+                "count": 17856,
+                "bytes": 214272
+              },
+              "position": {
+                "itemSize": 3,
+                "arrayType": "Float32Array",
+                "count": 17856,
+                "bytes": 214272
+              },
+              "uv": {
+                "itemSize": 2,
+                "arrayType": "Float32Array",
+                "count": 17856,
+                "bytes": 142848
+              }
+            },
+            "boundingSphere": {
+              "center": [
+                0.0683,
+                5.0025,
+                -3.8632
+              ],
+              "radius": 90.3275
+            },
+            "boundingBox": {
+              "min": [
+                -65.7733,
+                1.72,
+                -66.1064
+              ],
+              "max": [
+                65.9098,
+                8.2851,
+                58.38
+              ]
+            },
+            "vertexDeduplication": {
+              "totalVertices": 17856,
+              "uniqueVertices": 17856,
+              "duplicateVertices": 0,
+              "duplicateRate": 0,
+              "duplicatePct": 0,
+              "unreferencedVertices": 0
+            },
+            "degenerateTriangles": {
+              "duplicateIndexTriangles": 0,
+              "zeroAreaTriangles": 0,
+              "tinyAreaTrianglesLt1e8": 0
+            },
+            "indexingByteAnalysis": {
+              "actualGpuBytes": 901104,
+              "nonIndexedTheoreticalBytes": 2539680,
+              "dedupedIndexedTheoreticalBytes": 901104,
+              "dedupIndexElementBytes": 2,
+              "actualVsNonIndexedSavedBytes": 1638576,
+              "actualVsNonIndexedSavedPct": 64.519,
+              "dedupVsActualSavedBytes": 0,
+              "dedupVsActualSavedPct": 0,
+              "dedupVsNonIndexedSavedBytes": 1638576,
+              "dedupVsNonIndexedSavedPct": 64.519
+            }
+          },
+          {
+            "name": "map3:tidewater:signage",
+            "materialKey": "signage",
+            "materialType": "MeshStandardMaterial",
+            "side": "FrontSide",
+            "transparent": false,
+            "depthWrite": true,
+            "castShadow": true,
+            "receiveShadow": true,
+            "triangles": 122,
+            "vertices": 244,
+            "indexCount": 366,
+            "indexType": "Uint16Array",
+            "indexBytes": 732,
+            "attributeBytes": 10736,
+            "vertexStrideBytes": 44,
+            "totalGpuBufferBytes": 11468,
+            "attributes": {
+              "color": {
+                "itemSize": 3,
+                "arrayType": "Float32Array",
+                "count": 244,
+                "bytes": 2928
+              },
+              "normal": {
+                "itemSize": 3,
+                "arrayType": "Float32Array",
+                "count": 244,
+                "bytes": 2928
+              },
+              "position": {
+                "itemSize": 3,
+                "arrayType": "Float32Array",
+                "count": 244,
+                "bytes": 2928
+              },
+              "uv": {
+                "itemSize": 2,
+                "arrayType": "Float32Array",
+                "count": 244,
+                "bytes": 1952
+              }
+            },
+            "boundingSphere": {
+              "center": [
+                0,
+                4.4737,
+                14.807
+              ],
+              "radius": 83.9534
+            },
+            "boundingBox": {
+              "min": [
+                -46.713,
+                0.0825,
+                -63.826
+              ],
+              "max": [
+                46.713,
+                8.865,
+                93.44
+              ]
+            },
+            "vertexDeduplication": {
+              "totalVertices": 244,
+              "uniqueVertices": 244,
+              "duplicateVertices": 0,
+              "duplicateRate": 0,
+              "duplicatePct": 0,
+              "unreferencedVertices": 0
+            },
+            "degenerateTriangles": {
+              "duplicateIndexTriangles": 0,
+              "zeroAreaTriangles": 0,
+              "tinyAreaTrianglesLt1e8": 0
+            },
+            "indexingByteAnalysis": {
+              "actualGpuBytes": 11468,
+              "nonIndexedTheoreticalBytes": 16104,
+              "dedupedIndexedTheoreticalBytes": 11468,
+              "dedupIndexElementBytes": 2,
+              "actualVsNonIndexedSavedBytes": 4636,
+              "actualVsNonIndexedSavedPct": 28.788,
+              "dedupVsActualSavedBytes": 0,
+              "dedupVsActualSavedPct": 0,
+              "dedupVsNonIndexedSavedBytes": 4636,
+              "dedupVsNonIndexedSavedPct": 28.788
+            }
+          },
+          {
+            "name": "map3:tidewater:glow",
+            "materialKey": "glow",
+            "materialType": "MeshBasicMaterial",
+            "side": "FrontSide",
+            "transparent": false,
+            "depthWrite": true,
+            "castShadow": false,
+            "receiveShadow": false,
+            "triangles": 96,
+            "vertices": 192,
+            "indexCount": 288,
+            "indexType": "Uint16Array",
+            "indexBytes": 576,
+            "attributeBytes": 8448,
+            "vertexStrideBytes": 44,
+            "totalGpuBufferBytes": 9024,
+            "attributes": {
+              "color": {
+                "itemSize": 3,
+                "arrayType": "Float32Array",
+                "count": 192,
+                "bytes": 2304
+              },
+              "normal": {
+                "itemSize": 3,
+                "arrayType": "Float32Array",
+                "count": 192,
+                "bytes": 2304
+              },
+              "position": {
+                "itemSize": 3,
+                "arrayType": "Float32Array",
+                "count": 192,
+                "bytes": 2304
+              },
+              "uv": {
+                "itemSize": 2,
+                "arrayType": "Float32Array",
+                "count": 192,
+                "bytes": 1536
+              }
+            },
+            "boundingSphere": {
+              "center": [
+                0,
+                7.03,
+                -3.1
+              ],
+              "radius": 73.5706
+            },
+            "boundingBox": {
+              "min": [
+                -50.88,
+                7.0125,
+                -56.24
+              ],
+              "max": [
+                50.88,
+                7.0475,
+                50.04
+              ]
+            },
+            "vertexDeduplication": {
+              "totalVertices": 192,
+              "uniqueVertices": 192,
+              "duplicateVertices": 0,
+              "duplicateRate": 0,
+              "duplicatePct": 0,
+              "unreferencedVertices": 0
+            },
+            "degenerateTriangles": {
+              "duplicateIndexTriangles": 0,
+              "zeroAreaTriangles": 0,
+              "tinyAreaTrianglesLt1e8": 0
+            },
+            "indexingByteAnalysis": {
+              "actualGpuBytes": 9024,
+              "nonIndexedTheoreticalBytes": 12672,
+              "dedupedIndexedTheoreticalBytes": 9024,
+              "dedupIndexElementBytes": 2,
+              "actualVsNonIndexedSavedBytes": 3648,
+              "actualVsNonIndexedSavedPct": 28.788,
+              "dedupVsActualSavedBytes": 0,
+              "dedupVsActualSavedPct": 0,
+              "dedupVsNonIndexedSavedBytes": 3648,
+              "dedupVsNonIndexedSavedPct": 28.788
+            }
+          }
+        ],
+        "attribution": {
+          "verifiedExactMatch": false,
+          "postMergeDedupRemovedTriangles": 0,
+          "postMergeDedupRemovedVertices": 26395,
+          "totalCalls": 6934,
+          "culledLowQualityCalls": 420,
+          "culledLowQualityTriangles": 11520,
+          "byPrimitive": [
+            {
+              "key": "box",
+              "calls": 4169,
+              "triangles": 50028,
+              "vertices": 100056,
+              "sharePct": 39.698
+            },
+            {
+              "key": "direct-add",
+              "calls": 1193,
+              "triangles": 29598,
+              "vertices": 40280,
+              "sharePct": 23.487
+            },
+            {
+              "key": "cylinder",
+              "calls": 489,
+              "triangles": 23472,
+              "vertices": 37164,
+              "sharePct": 18.626
+            },
+            {
+              "key": "beam",
+              "calls": 831,
+              "triangles": 9972,
+              "vertices": 19944,
+              "sharePct": 7.913
+            },
+            {
+              "key": "tube",
+              "calls": 62,
+              "triangles": 9216,
+              "vertices": 5790,
+              "sharePct": 7.313
+            },
+            {
+              "key": "chamfer",
+              "calls": 129,
+              "triangles": 3612,
+              "vertices": 10836,
+              "sharePct": 2.866
+            },
+            {
+              "key": "decal",
+              "calls": 61,
+              "triangles": 122,
+              "vertices": 244,
+              "sharePct": 0.097
+            }
+          ],
+          "byGeometryType": [
+            {
+              "key": "BoxGeometry",
+              "calls": 5052,
+              "triangles": 60624,
+              "vertices": 121248,
+              "sharePct": 48.107
+            },
+            {
+              "key": "CylinderGeometry",
+              "calls": 625,
+              "triangles": 30000,
+              "vertices": 47500,
+              "sharePct": 23.806
+            },
+            {
+              "key": "SphereGeometry",
+              "calls": 476,
+              "triangles": 17136,
+              "vertices": 16660,
+              "sharePct": 13.598
+            },
+            {
+              "key": "TubeGeometry",
+              "calls": 62,
+              "triangles": 9216,
+              "vertices": 5790,
+              "sharePct": 7.313
+            },
+            {
+              "key": "ExtrudeGeometry",
+              "calls": 145,
+              "triangles": 4788,
+              "vertices": 14364,
+              "sharePct": 3.799
+            },
+            {
+              "key": "BufferGeometry",
+              "calls": 493,
+              "triangles": 2534,
+              "vertices": 3708,
+              "sharePct": 2.011
+            },
+            {
+              "key": "IcosahedronGeometry",
+              "calls": 20,
+              "triangles": 1600,
+              "vertices": 4800,
+              "sharePct": 1.27
+            },
+            {
+              "key": "PlaneGeometry",
+              "calls": 61,
+              "triangles": 122,
+              "vertices": 244,
+              "sharePct": 0.097
+            }
+          ],
+          "byConstraint": [
+            {
+              "key": "exterior",
+              "calls": 1811,
+              "triangles": 46230,
+              "vertices": 68548,
+              "sharePct": 36.685
+            },
+            {
+              "key": "floor-skin",
+              "calls": 1446,
+              "triangles": 27438,
+              "vertices": 49118,
+              "sharePct": 21.773
+            },
+            {
+              "key": "obstacle-skin",
+              "calls": 1798,
+              "triangles": 24072,
+              "vertices": 44864,
+              "sharePct": 19.102
+            },
+            {
+              "key": "assembly-part",
+              "calls": 594,
+              "triangles": 12396,
+              "vertices": 19514,
+              "sharePct": 9.837
+            },
+            {
+              "key": "architecture-skin",
+              "calls": 828,
+              "triangles": 9132,
+              "vertices": 17888,
+              "sharePct": 7.246
+            },
+            {
+              "key": "tidewater-gallery-frame",
+              "calls": 114,
+              "triangles": 2352,
+              "vertices": 5880,
+              "sharePct": 1.866
+            },
+            {
+              "key": "tidewater-underdeck-rig",
+              "calls": 136,
+              "triangles": 2064,
+              "vertices": 3888,
+              "sharePct": 1.638
+            },
+            {
+              "key": "support",
+              "calls": 120,
+              "triangles": 1504,
+              "vertices": 3120,
+              "sharePct": 1.193
+            },
+            {
+              "key": "tidewater-channel-fittings",
+              "calls": 12,
+              "triangles": 432,
+              "vertices": 704,
+              "sharePct": 0.343
+            },
+            {
+              "key": "tidewater-high-rig",
+              "calls": 69,
+              "triangles": 328,
+              "vertices": 646,
+              "sharePct": 0.26
+            },
+            {
+              "key": "tidewater-grate-frame",
+              "calls": 6,
+              "triangles": 72,
+              "vertices": 144,
+              "sharePct": 0.057
+            }
+          ],
+          "byComponentCaller": [
+            {
+              "key": "floorArt (map3-art.js)",
+              "calls": 1370,
+              "triangles": 26808,
+              "vertices": 47856,
+              "sharePct": 21.273
+            },
+            {
+              "key": "tidewaterCover (map3-art.js)",
+              "calls": 1080,
+              "triangles": 17856,
+              "vertices": 32992,
+              "sharePct": 14.169
+            },
+            {
+              "key": "assemblyArt (map3-art.js)",
+              "calls": 704,
+              "triangles": 13776,
+              "vertices": 22274,
+              "sharePct": 10.932
+            },
+            {
+              "key": "exteriorPlanter (map3-art.js)",
+              "calls": 392,
+              "triangles": 13776,
+              "vertices": 15778,
+              "sharePct": 10.932
+            },
+            {
+              "key": "waterfrontQuays (map3-art.js)",
+              "calls": 736,
+              "triangles": 10728,
+              "vertices": 21288,
+              "sharePct": 8.513
+            },
+            {
+              "key": "canopy (map3-art.js)",
+              "calls": 112,
+              "triangles": 7936,
+              "vertices": 7112,
+              "sharePct": 6.297
+            },
+            {
+              "key": "builtSpaceArt (map3-art.js)",
+              "calls": 456,
+              "triangles": 5232,
+              "vertices": 10464,
+              "sharePct": 4.152
+            },
+            {
+              "key": "tidewaterExterior (map3-art.js)",
+              "calls": 134,
+              "triangles": 3576,
+              "vertices": 5412,
+              "sharePct": 2.838
+            },
+            {
+              "key": "marketTree (map3-tidewater-life.js)",
+              "calls": 56,
+              "triangles": 2464,
+              "vertices": 6288,
+              "sharePct": 1.955
+            },
+            {
+              "key": "coverSkin (map3-art.js)",
+              "calls": 204,
+              "triangles": 2448,
+              "vertices": 4896,
+              "sharePct": 1.943
+            },
+            {
+              "key": "lamp (map3-art.js)",
+              "calls": 40,
+              "triangles": 2240,
+              "vertices": 2808,
+              "sharePct": 1.777
+            },
+            {
+              "key": "coverShop (map3-tidewater-life.js)",
+              "calls": 258,
+              "triangles": 2160,
+              "vertices": 4116,
+              "sharePct": 1.714
+            },
+            {
+              "key": "publicFountain (map3-tidewater-life.js)",
+              "calls": 152,
+              "triangles": 1836,
+              "vertices": 3600,
+              "sharePct": 1.457
+            },
+            {
+              "key": "bridgeTransferFrame (tidewater/map3-gallery-frame.js)",
+              "calls": 56,
+              "triangles": 1536,
+              "vertices": 3984,
+              "sharePct": 1.219
+            },
+            {
+              "key": "marketPavilion (map3-tidewater-life.js)",
+              "calls": 50,
+              "triangles": 1536,
+              "vertices": 2224,
+              "sharePct": 1.219
+            },
+            {
+              "key": "supportArt (map3-art.js)",
+              "calls": 120,
+              "triangles": 1504,
+              "vertices": 3120,
+              "sharePct": 1.193
+            },
+            {
+              "key": "arcadeClerestory (map3-tidewater-life.js)",
+              "calls": 112,
+              "triangles": 1302,
+              "vertices": 2226,
+              "sharePct": 1.033
+            },
+            {
+              "key": "sag (map3-tidewater-rigging.js)",
+              "calls": 108,
+              "triangles": 1296,
+              "vertices": 2592,
+              "sharePct": 1.028
+            },
+            {
+              "key": "displayTray (map3-tidewater-life.js)",
+              "calls": 90,
+              "triangles": 1080,
+              "vertices": 2160,
+              "sharePct": 0.857
+            },
+            {
+              "key": "fishHall (map3-tidewater-life.js)",
+              "calls": 78,
+              "triangles": 1078,
+              "vertices": 2088,
+              "sharePct": 0.855
+            },
+            {
+              "key": "galleryCables (map3-tidewater-rigging.js)",
+              "calls": 40,
+              "triangles": 912,
+              "vertices": 1584,
+              "sharePct": 0.724
+            },
+            {
+              "key": "marketCofferFrame (tidewater/map3-gallery-frame.js)",
+              "calls": 58,
+              "triangles": 816,
+              "vertices": 1896,
+              "sharePct": 0.648
+            },
+            {
+              "key": "bridgeSoffit (map3-tidewater-life.js)",
+              "calls": 48,
+              "triangles": 576,
+              "vertices": 1152,
+              "sharePct": 0.457
+            },
+            {
+              "key": "marketBunting (map3-tidewater-life.js)",
+              "calls": 26,
+              "triangles": 508,
+              "vertices": 574,
+              "sharePct": 0.403
+            },
+            {
+              "key": "quayBench (map3-tidewater-life.js)",
+              "calls": 36,
+              "triangles": 432,
+              "vertices": 864,
+              "sharePct": 0.343
+            },
+            {
+              "key": "tideDial (map3-tidewater-life.js)",
+              "calls": 17,
+              "triangles": 380,
+              "vertices": 736,
+              "sharePct": 0.302
+            },
+            {
+              "key": "hangingFender (map3-tidewater-rigging.js)",
+              "calls": 20,
+              "triangles": 288,
+              "vertices": 328,
+              "sharePct": 0.229
+            },
+            {
+              "key": "marketJunctionPrint (map3-tidewater-life.js)",
+              "calls": 36,
+              "triangles": 258,
+              "vertices": 490,
+              "sharePct": 0.205
+            },
+            {
+              "key": "drapedNet (tidewater/map3-channel-fittings.js)",
+              "calls": 4,
+              "triangles": 248,
+              "vertices": 496,
+              "sharePct": 0.197
+            },
+            {
+              "key": "signBars (map3-art.js)",
+              "calls": 8,
+              "triangles": 224,
+              "vertices": 672,
+              "sharePct": 0.178
+            },
+            {
+              "key": "signBoard (map3-tidewater-life.js)",
+              "calls": 32,
+              "triangles": 224,
+              "vertices": 448,
+              "sharePct": 0.178
+            },
+            {
+              "key": "marketString (map3-tidewater-rigging.js)",
+              "calls": 57,
+              "triangles": 184,
+              "vertices": 358,
+              "sharePct": 0.146
+            },
+            {
+              "key": "dressChannelFittings (tidewater/map3-channel-fittings.js)",
+              "calls": 12,
+              "triangles": 144,
+              "vertices": 288,
+              "sharePct": 0.114
+            },
+            {
+              "key": "warningRail (map3-tidewater-rigging.js)",
+              "calls": 60,
+              "triangles": 120,
+              "vertices": 240,
+              "sharePct": 0.095
+            },
+            {
+              "key": "handhold (tidewater/map3-channel-fittings.js)",
+              "calls": 2,
+              "triangles": 112,
+              "vertices": 64,
+              "sharePct": 0.089
+            },
+            {
+              "key": "galleryPlate (map3-tidewater-rigging.js)",
+              "calls": 40,
+              "triangles": 76,
+              "vertices": 156,
+              "sharePct": 0.06
+            },
+            {
+              "key": "fenderPanel (map3-tidewater-rigging.js)",
+              "calls": 38,
+              "triangles": 70,
+              "vertices": 146,
+              "sharePct": 0.056
+            },
+            {
+              "key": "washstandChandlery (map3-tidewater-rigging.js)",
+              "calls": 32,
+              "triangles": 64,
+              "vertices": 128,
+              "sharePct": 0.051
+            },
+            {
+              "key": "bakeryFront (map3-tidewater-rigging.js)",
+              "calls": 22,
+              "triangles": 60,
+              "vertices": 104,
+              "sharePct": 0.048
+            },
+            {
+              "key": "civicNotices (map3-tidewater-life.js)",
+              "calls": 6,
+              "triangles": 52,
+              "vertices": 104,
+              "sharePct": 0.041
+            },
+            {
+              "key": "dressTidewaterLife (map3-tidewater-life.js)",
+              "calls": 4,
+              "triangles": 48,
+              "vertices": 96,
+              "sharePct": 0.038
+            },
+            {
+              "key": "galleryWalls (map3-tidewater-rigging.js)",
+              "calls": 20,
+              "triangles": 40,
+              "vertices": 80,
+              "sharePct": 0.032
+            },
+            {
+              "key": "landingNotice (map3-tidewater-rigging.js)",
+              "calls": 8,
+              "triangles": 16,
+              "vertices": 32,
+              "sharePct": 0.013
+            }
+          ],
+          "byImmediateCaller": [
+            {
+              "key": "floorArt (map3-art.js)",
+              "calls": 1370,
+              "triangles": 26808,
+              "vertices": 47856,
+              "sharePct": 21.273
+            },
+            {
+              "key": "panel (map3-art.js)",
+              "calls": 1688,
+              "triangles": 20256,
+              "vertices": 40512,
+              "sharePct": 16.074
+            },
+            {
+              "key": "exteriorPlanter (map3-art.js)",
+              "calls": 392,
+              "triangles": 13776,
+              "vertices": 15778,
+              "sharePct": 10.932
+            },
+            {
+              "key": "assemblyArt (map3-art.js)",
+              "calls": 564,
+              "triangles": 12096,
+              "vertices": 18914,
+              "sharePct": 9.598
+            },
+            {
+              "key": "waterfrontQuays (map3-art.js)",
+              "calls": 736,
+              "triangles": 10728,
+              "vertices": 21288,
+              "sharePct": 8.513
+            },
+            {
+              "key": "canopy (map3-art.js)",
+              "calls": 112,
+              "triangles": 7936,
+              "vertices": 7112,
+              "sharePct": 6.297
+            },
+            {
+              "key": "roundBadge (map3-art.js)",
+              "calls": 136,
+              "triangles": 6528,
+              "vertices": 10336,
+              "sharePct": 5.18
+            },
+            {
+              "key": "tidewaterExterior (map3-art.js)",
+              "calls": 134,
+              "triangles": 3576,
+              "vertices": 5412,
+              "sharePct": 2.838
+            },
+            {
+              "key": "marketTree (map3-tidewater-life.js)",
+              "calls": 56,
+              "triangles": 2464,
+              "vertices": 6288,
+              "sharePct": 1.955
+            },
+            {
+              "key": "lamp (map3-art.js)",
+              "calls": 40,
+              "triangles": 2240,
+              "vertices": 2808,
+              "sharePct": 1.777
+            },
+            {
+              "key": "plate (map3-tidewater-life.js)",
+              "calls": 146,
+              "triangles": 1752,
+              "vertices": 3504,
+              "sharePct": 1.39
+            },
+            {
+              "key": "marketPavilion (map3-tidewater-life.js)",
+              "calls": 50,
+              "triangles": 1536,
+              "vertices": 2224,
+              "sharePct": 1.219
+            },
+            {
+              "key": "supportArt (map3-art.js)",
+              "calls": 120,
+              "triangles": 1504,
+              "vertices": 3120,
+              "sharePct": 1.193
+            },
+            {
+              "key": "sag (map3-tidewater-rigging.js)",
+              "calls": 108,
+              "triangles": 1296,
+              "vertices": 2592,
+              "sharePct": 1.028
+            },
+            {
+              "key": "plate (tidewater/map3-gallery-frame.js)",
+              "calls": 16,
+              "triangles": 1176,
+              "vertices": 3528,
+              "sharePct": 0.933
+            },
+            {
+              "key": "box (tidewater/map3-gallery-frame.js)",
+              "calls": 98,
+              "triangles": 1176,
+              "vertices": 2352,
+              "sharePct": 0.933
+            },
+            {
+              "key": "displayTray (map3-tidewater-life.js)",
+              "calls": 90,
+              "triangles": 1080,
+              "vertices": 2160,
+              "sharePct": 0.857
+            },
+            {
+              "key": "fishHall (map3-tidewater-life.js)",
+              "calls": 78,
+              "triangles": 1078,
+              "vertices": 2088,
+              "sharePct": 0.855
+            },
+            {
+              "key": "slat (map3-tidewater-life.js)",
+              "calls": 84,
+              "triangles": 1008,
+              "vertices": 2016,
+              "sharePct": 0.8
+            },
+            {
+              "key": "wallMotif (map3-tidewater-life.js)",
+              "calls": 152,
+              "triangles": 984,
+              "vertices": 1288,
+              "sharePct": 0.781
+            },
+            {
+              "key": "galleryCables (map3-tidewater-rigging.js)",
+              "calls": 40,
+              "triangles": 912,
+              "vertices": 1584,
+              "sharePct": 0.724
+            },
+            {
+              "key": "sheet (map3-tidewater-rigging.js)",
+              "calls": 291,
+              "triangles": 846,
+              "vertices": 1428,
+              "sharePct": 0.671
+            },
+            {
+              "key": "stick (map3-tidewater-life.js)",
+              "calls": 70,
+              "triangles": 840,
+              "vertices": 1680,
+              "sharePct": 0.667
+            },
+            {
+              "key": "coverShop (map3-tidewater-life.js)",
+              "calls": 78,
+              "triangles": 756,
+              "vertices": 1512,
+              "sharePct": 0.6
+            },
+            {
+              "key": "bridgeSoffit (map3-tidewater-life.js)",
+              "calls": 48,
+              "triangles": 576,
+              "vertices": 1152,
+              "sharePct": 0.457
+            },
+            {
+              "key": "marketBunting (map3-tidewater-life.js)",
+              "calls": 26,
+              "triangles": 508,
+              "vertices": 574,
+              "sharePct": 0.403
+            },
+            {
+              "key": "quayBench (map3-tidewater-life.js)",
+              "calls": 36,
+              "triangles": 432,
+              "vertices": 864,
+              "sharePct": 0.343
+            },
+            {
+              "key": "tideDial (map3-tidewater-life.js)",
+              "calls": 17,
+              "triangles": 380,
+              "vertices": 736,
+              "sharePct": 0.302
+            },
+            {
+              "key": "indexed (tidewater/map3-channel-fittings.js)",
+              "calls": 6,
+              "triangles": 360,
+              "vertices": 560,
+              "sharePct": 0.286
+            },
+            {
+              "key": "faceFrame (map3-art.js)",
+              "calls": 40,
+              "triangles": 240,
+              "vertices": 480,
+              "sharePct": 0.19
+            },
+            {
+              "key": "signBars (map3-art.js)",
+              "calls": 8,
+              "triangles": 224,
+              "vertices": 672,
+              "sharePct": 0.178
+            },
+            {
+              "key": "signBoard (map3-tidewater-life.js)",
+              "calls": 32,
+              "triangles": 224,
+              "vertices": 448,
+              "sharePct": 0.178
+            },
+            {
+              "key": "tidewaterCover (map3-art.js)",
+              "calls": 16,
+              "triangles": 192,
+              "vertices": 384,
+              "sharePct": 0.152
+            },
+            {
+              "key": "marketJunctionPrint (map3-tidewater-life.js)",
+              "calls": 16,
+              "triangles": 192,
+              "vertices": 384,
+              "sharePct": 0.152
+            },
+            {
+              "key": "dressChannelFittings (tidewater/map3-channel-fittings.js)",
+              "calls": 12,
+              "triangles": 144,
+              "vertices": 288,
+              "sharePct": 0.114
+            },
+            {
+              "key": "marketString (map3-tidewater-rigging.js)",
+              "calls": 6,
+              "triangles": 72,
+              "vertices": 144,
+              "sharePct": 0.057
+            },
+            {
+              "key": "civicNotices (map3-tidewater-life.js)",
+              "calls": 6,
+              "triangles": 52,
+              "vertices": 104,
+              "sharePct": 0.041
+            },
+            {
+              "key": "dressTidewaterLife (map3-tidewater-life.js)",
+              "calls": 4,
+              "triangles": 48,
+              "vertices": 96,
+              "sharePct": 0.038
+            },
+            {
+              "key": "strip (map3-tidewater-life.js)",
+              "calls": 12,
+              "triangles": 24,
+              "vertices": 48,
+              "sharePct": 0.019
+            }
+          ],
+          "topOwners": [
+            {
+              "key": "waterfront-quay--1",
+              "calls": 452,
+              "triangles": 8316,
+              "vertices": 14025,
+              "sharePct": 6.599
+            },
+            {
+              "key": "waterfront-quay-1",
+              "calls": 452,
+              "triangles": 8316,
+              "vertices": 14025,
+              "sharePct": 6.599
+            },
+            {
+              "key": "A_arrival",
+              "calls": 98,
+              "triangles": 2904,
+              "vertices": 4848,
+              "sharePct": 2.304
+            },
+            {
+              "key": "B_arrival",
+              "calls": 98,
+              "triangles": 2904,
+              "vertices": 4848,
+              "sharePct": 2.304
+            },
+            {
+              "key": "A_lower_court",
+              "calls": 90,
+              "triangles": 2808,
+              "vertices": 4656,
+              "sharePct": 2.228
+            },
+            {
+              "key": "B_lower_court",
+              "calls": 90,
+              "triangles": 2808,
+              "vertices": 4656,
+              "sharePct": 2.228
+            },
+            {
+              "key": "A_spawn",
+              "calls": 80,
+              "triangles": 2688,
+              "vertices": 4416,
+              "sharePct": 2.133
+            },
+            {
+              "key": "B_spawn",
+              "calls": 80,
+              "triangles": 2688,
+              "vertices": 4416,
+              "sharePct": 2.133
+            },
+            {
+              "key": "market-pavilion--1-0",
+              "calls": 55,
+              "triangles": 2400,
+              "vertices": 2739,
+              "sharePct": 1.904
+            },
+            {
+              "key": "market-pavilion--1-1",
+              "calls": 55,
+              "triangles": 2400,
+              "vertices": 2739,
+              "sharePct": 1.904
+            },
+            {
+              "key": "market-pavilion--1-2",
+              "calls": 55,
+              "triangles": 2400,
+              "vertices": 2739,
+              "sharePct": 1.904
+            },
+            {
+              "key": "market-pavilion--1-3",
+              "calls": 55,
+              "triangles": 2400,
+              "vertices": 2739,
+              "sharePct": 1.904
+            },
+            {
+              "key": "market-pavilion-1-0",
+              "calls": 55,
+              "triangles": 2400,
+              "vertices": 2739,
+              "sharePct": 1.904
+            },
+            {
+              "key": "market-pavilion-1-1",
+              "calls": 55,
+              "triangles": 2400,
+              "vertices": 2739,
+              "sharePct": 1.904
+            },
+            {
+              "key": "market-pavilion-1-2",
+              "calls": 55,
+              "triangles": 2400,
+              "vertices": 2739,
+              "sharePct": 1.904
+            },
+            {
+              "key": "market-pavilion-1-3",
+              "calls": 55,
+              "triangles": 2400,
+              "vertices": 2739,
+              "sharePct": 1.904
+            },
+            {
+              "key": "A_civic_screen",
+              "calls": 141,
+              "triangles": 2320,
+              "vertices": 4192,
+              "sharePct": 1.841
+            },
+            {
+              "key": "B_civic_screen",
+              "calls": 141,
+              "triangles": 2320,
+              "vertices": 4192,
+              "sharePct": 1.841
+            },
+            {
+              "key": "A_market_screen",
+              "calls": 136,
+              "triangles": 2008,
+              "vertices": 3590,
+              "sharePct": 1.593
+            },
+            {
+              "key": "B_market_screen",
+              "calls": 136,
+              "triangles": 2008,
+              "vertices": 3590,
+              "sharePct": 1.593
+            },
+            {
+              "key": "A_mid_screen",
+              "calls": 213,
+              "triangles": 1896,
+              "vertices": 3622,
+              "sharePct": 1.505
+            },
+            {
+              "key": "B_mid_screen",
+              "calls": 213,
+              "triangles": 1896,
+              "vertices": 3622,
+              "sharePct": 1.505
+            },
+            {
+              "key": "A_east_screen",
+              "calls": 97,
+              "triangles": 1884,
+              "vertices": 3368,
+              "sharePct": 1.495
+            },
+            {
+              "key": "B_east_screen",
+              "calls": 97,
+              "triangles": 1884,
+              "vertices": 3368,
+              "sharePct": 1.495
+            },
+            {
+              "key": "tidal-arch--1",
+              "calls": 39,
+              "triangles": 1324,
+              "vertices": 1554,
+              "sharePct": 1.051
+            },
+            {
+              "key": "tidal-arch-1",
+              "calls": 39,
+              "triangles": 1324,
+              "vertices": 1554,
+              "sharePct": 1.051
+            },
+            {
+              "key": "A_arrival_screen",
+              "calls": 101,
+              "triangles": 1252,
+              "vertices": 2388,
+              "sharePct": 0.993
+            },
+            {
+              "key": "B_arrival_screen",
+              "calls": 101,
+              "triangles": 1252,
+              "vertices": 2388,
+              "sharePct": 0.993
+            },
+            {
+              "key": "A_terrace_screen",
+              "calls": 89,
+              "triangles": 1212,
+              "vertices": 2344,
+              "sharePct": 0.962
+            },
+            {
+              "key": "B_terrace_screen",
+              "calls": 89,
+              "triangles": 1212,
+              "vertices": 2344,
+              "sharePct": 0.962
+            },
+            {
+              "key": "A_market_bridge",
+              "calls": 100,
+              "triangles": 1200,
+              "vertices": 2400,
+              "sharePct": 0.952
+            },
+            {
+              "key": "B_market_bridge",
+              "calls": 100,
+              "triangles": 1200,
+              "vertices": 2400,
+              "sharePct": 0.952
+            },
+            {
+              "key": "north-fish-auction-quay",
+              "calls": 78,
+              "triangles": 1078,
+              "vertices": 2088,
+              "sharePct": 0.855
+            },
+            {
+              "key": "A_market_bridge:power",
+              "calls": 68,
+              "triangles": 1032,
+              "vertices": 1944,
+              "sharePct": 0.819
+            },
+            {
+              "key": "B_market_bridge:power",
+              "calls": 68,
+              "triangles": 1032,
+              "vertices": 1944,
+              "sharePct": 0.819
+            }
+          ],
+          "totalOwnerCount": 327,
+          "hotspotVerification": {
+            "canopy": {
+              "total": {
+                "calls": 112,
+                "triangles": 7936,
+                "vertices": 7112,
+                "sharePct": 6.297
+              },
+              "tubes": {
+                "calls": 40,
+                "triangles": 5760,
+                "vertices": 3640,
+                "sharePct": 4.571,
+                "theoreticalTriangles": 12960,
+                "formula": "9 pts * 3 = 27 tubularSegs * 6 radialSegs * 2 tris/quad * 5 tubes/canopy * 8 canopies = 12,960",
+                "matchesTheory": false
+              },
+              "cloth": {
+                "calls": 8,
+                "triangles": 256,
+                "vertices": 272,
+                "sharePct": 0.203
+              },
+              "posts": {
+                "calls": 32,
+                "triangles": 1536,
+                "vertices": 2432,
+                "sharePct": 1.219
+              },
+              "beams": {
+                "calls": 32,
+                "triangles": 384,
+                "vertices": 768,
+                "sharePct": 0.305
+              }
+            },
+            "tidalArch": {
+              "total": {
+                "calls": 78,
+                "triangles": 2648,
+                "vertices": 3108,
+                "sharePct": 2.101
+              },
+              "tubes": {
+                "calls": 4,
+                "triangles": 1664,
+                "vertices": 972,
+                "sharePct": 1.32,
+                "theoreticalTriangles": 3264,
+                "formula": "17 pts * 3 = 51 tubularSegs * 8 radialSegs * 2 tris/quad * 2 arches/side * 2 sides = 3,264",
+                "matchesTheory": false
+              },
+              "beams": {
+                "calls": 68,
+                "triangles": 816,
+                "vertices": 1632,
+                "sharePct": 0.648
+              },
+              "chamfers": {
+                "calls": 6,
+                "triangles": 168,
+                "vertices": 504,
+                "sharePct": 0.133
+              }
+            },
+            "sag": {
+              "total": {
+                "calls": 108,
+                "triangles": 1296,
+                "vertices": 2592,
+                "sharePct": 1.028
+              },
+              "marketString": {
+                "calls": 12,
+                "triangles": 144,
+                "vertices": 288,
+                "sharePct": 0.114
+              },
+              "galleryCables": {
+                "calls": 96,
+                "triangles": 1152,
+                "vertices": 2304,
+                "sharePct": 0.914
+              }
+            },
+            "drapedNet": {
+              "calls": 4,
+              "triangles": 248,
+              "vertices": 496,
+              "sharePct": 0.197
+            },
+            "handhold": {
+              "calls": 2,
+              "triangles": 112,
+              "vertices": 64,
+              "sharePct": 0.089
+            },
+            "bridgeTransferFrame": {
+              "calls": 56,
+              "triangles": 1536,
+              "vertices": 3984,
+              "sharePct": 1.219
+            },
+            "marketCofferFrame": {
+              "calls": 58,
+              "triangles": 816,
+              "vertices": 1896,
+              "sharePct": 0.648
+            },
+            "exteriorPlanter": {
+              "calls": 392,
+              "triangles": 13776,
+              "vertices": 15778,
+              "sharePct": 10.932
+            },
+            "lamp": {
+              "calls": 40,
+              "triangles": 2240,
+              "vertices": 2808,
+              "sharePct": 1.777
+            }
+          }
+        }
+      }
+    }
+  },
+  "browser": {
+    "status": "passed",
+    "buildRevision": "339b9bc92a927ec334ef636dec3b6b920bf169afbfa7dc0f47413a8e6af2d53e",
+    "contentHash": "d1eefeb40d24058543f54a7dc0d54a42f8a3600c0c318d182c6ce9c2dd20c936",
+    "viewport": {
+      "width": 1440,
+      "height": 900,
+      "deviceScaleFactor": 1
+    },
+    "seed": 1985,
+    "executablePath": "/usr/bin/chromium",
+    "rendererInfo": {
+      "webglVersion": "WebGL 2.0 (OpenGL ES 3.0 Chromium)",
+      "vendor": "WebKit",
+      "renderer": "WebKit WebGL",
+      "unmaskedVendor": "Google Inc. (Google)",
+      "unmaskedRenderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+      "isSwiftShader": true,
+      "gpuTimerQueryWebGL2Available": true,
+      "gpuTimerQueryWebGL1Available": false,
+      "qualitySetting": "high",
+      "pixelRatio": 1,
+      "drawingBufferWidth": 1440,
+      "drawingBufferHeight": 900,
+      "honestCaveat": "SwiftShaderソフトウェアレンダラ計測であり実機GPUではない。フレーム時間およびGPU時間は実機GPU性能を代表しない。"
+    },
+    "errors": [],
+    "warnings": [
+      "THREE.WebGLRenderer: KHR_parallel_shader_compile extension not supported."
+    ],
+    "badResponses": [],
+    "captures": [
+      {
+        "id": "close-canopy-market",
+        "title": "Close-up: waterfront market pavilion & canopy",
+        "file": "/tmp/tidewater-bench/baseline/close-canopy-market.png",
+        "bytes": 1015321,
+        "sha256": "6695fa2c511cbb87a32f9296aa7a9fe271fe966152f23ba931676accb5f535a9",
+        "camera": {
+          "position": [
+            -39,
+            7.5,
+            -1
+          ],
+          "look": [
+            -49,
+            4.3,
+            -11
+          ]
+        },
+        "time": "day",
+        "shadows": true,
+        "paint": false,
+        "renderStats": {
+          "calls": 57,
+          "triangles": 314285,
+          "geometries": 308,
+          "textures": 63,
+          "programs": 203,
+          "paintCounts": [
+            0,
+            0
+          ],
+          "artStats": {
+            "draws": 15,
+            "triangles": 146708,
+            "parts": 7354
+          }
+        },
+        "frameBenchmark": {
+          "framesMeasured": 8,
+          "cpuRenderMs": {
+            "runs": 8,
+            "minMs": 3.4,
+            "p50Ms": 5.05,
+            "p95Ms": 9.655,
+            "maxMs": 11.3,
+            "meanMs": 5.7
+          },
+          "rafIntervalMs": {
+            "runs": 8,
+            "minMs": 27.7,
+            "p50Ms": 2377.6,
+            "p95Ms": 2463.6,
+            "maxMs": 2485.3,
+            "meanMs": 1924.525
+          },
+          "drawCalls": {
+            "runs": 8,
+            "minMs": 57,
+            "p50Ms": 57,
+            "p95Ms": 57,
+            "maxMs": 57,
+            "meanMs": 57
+          },
+          "triangles": {
+            "runs": 8,
+            "minMs": 314285,
+            "p50Ms": 314285,
+            "p95Ms": 314285,
+            "maxMs": 314285,
+            "meanMs": 314285
+          },
+          "memory": {
+            "geometries": 308,
+            "textures": 63,
+            "programs": 203,
+            "jsHeap": {
+              "usedJSHeapSize": 221905785,
+              "totalJSHeapSize": 232480945,
+              "jsHeapSizeLimit": 4267704320
+            }
+          },
+          "gpuTimeMs": null,
+          "gpuTimeStatus": "unmeasured (SwiftShader software renderer)"
+        }
+      },
+      {
+        "id": "close-tidal-arch",
+        "title": "Close-up: exterior tidal-arch bridge",
+        "file": "/tmp/tidewater-bench/baseline/close-tidal-arch.png",
+        "bytes": 1139715,
+        "sha256": "30b97594d78fa0973b585226610cf60efb9571193f67b29133564f844d010a27",
+        "camera": {
+          "position": [
+            -44,
+            10.5,
+            -16
+          ],
+          "look": [
+            -58,
+            4.5,
+            5
+          ]
+        },
+        "time": "day",
+        "shadows": true,
+        "paint": false,
+        "renderStats": {
+          "calls": 59,
+          "triangles": 360389,
+          "geometries": 308,
+          "textures": 63,
+          "programs": 203,
+          "paintCounts": [
+            0,
+            0
+          ],
+          "artStats": {
+            "draws": 15,
+            "triangles": 146708,
+            "parts": 7354
+          }
+        },
+        "frameBenchmark": {
+          "framesMeasured": 8,
+          "cpuRenderMs": {
+            "runs": 8,
+            "minMs": 3.6,
+            "p50Ms": 5.65,
+            "p95Ms": 7.285,
+            "maxMs": 7.6,
+            "meanMs": 5.637
+          },
+          "rafIntervalMs": {
+            "runs": 8,
+            "minMs": 10.1,
+            "p50Ms": 2476.45,
+            "p95Ms": 2500.07,
+            "maxMs": 2507,
+            "meanMs": 2173.038
+          },
+          "drawCalls": {
+            "runs": 8,
+            "minMs": 59,
+            "p50Ms": 59,
+            "p95Ms": 59,
+            "maxMs": 59,
+            "meanMs": 59
+          },
+          "triangles": {
+            "runs": 8,
+            "minMs": 360389,
+            "p50Ms": 360389,
+            "p95Ms": 360389,
+            "maxMs": 360389,
+            "meanMs": 360389
+          },
+          "memory": {
+            "geometries": 308,
+            "textures": 63,
+            "programs": 203,
+            "jsHeap": {
+              "usedJSHeapSize": 222843483,
+              "totalJSHeapSize": 232583431,
+              "jsHeapSizeLimit": 4267704320
+            }
+          },
+          "gpuTimeMs": null,
+          "gpuTimeStatus": "unmeasured (SwiftShader software renderer)"
+        }
+      },
+      {
+        "id": "close-market-stall",
+        "title": "Close-up: upper market stall & props",
+        "file": "/tmp/tidewater-bench/baseline/close-market-stall.png",
+        "bytes": 1319958,
+        "sha256": "01cbdbe354b634b5518344a9e6ef65b205d159cdb8619d4fe35dfcdfa8387290",
+        "camera": {
+          "position": [
+            -25,
+            7.6,
+            -8
+          ],
+          "look": [
+            -33,
+            6.4,
+            -14.5
+          ]
+        },
+        "time": "day",
+        "shadows": true,
+        "paint": false,
+        "renderStats": {
+          "calls": 61,
+          "triangles": 348541,
+          "geometries": 308,
+          "textures": 63,
+          "programs": 203,
+          "paintCounts": [
+            0,
+            0
+          ],
+          "artStats": {
+            "draws": 15,
+            "triangles": 146708,
+            "parts": 7354
+          }
+        },
+        "frameBenchmark": null
+      },
+      {
+        "id": "far-overview",
+        "title": "Far overview: full Tidewater Plaza",
+        "file": "/tmp/tidewater-bench/baseline/far-overview.png",
+        "bytes": 1248519,
+        "sha256": "5c4122f5699780ed57ee013efe65ce24eeaaec159c70b44c08476f88c3db8390",
+        "camera": {
+          "position": [
+            83,
+            85,
+            -103
+          ],
+          "look": [
+            0,
+            1,
+            0
+          ]
+        },
+        "time": "day",
+        "shadows": true,
+        "paint": false,
+        "renderStats": {
+          "calls": 299,
+          "triangles": 992517,
+          "geometries": 328,
+          "textures": 63,
+          "programs": 203,
+          "paintCounts": [
+            0,
+            0
+          ],
+          "artStats": {
+            "draws": 15,
+            "triangles": 146708,
+            "parts": 7354
+          }
+        },
+        "frameBenchmark": {
+          "framesMeasured": 8,
+          "cpuRenderMs": {
+            "runs": 8,
+            "minMs": 5.1,
+            "p50Ms": 8.2,
+            "p95Ms": 12.41,
+            "maxMs": 12.9,
+            "meanMs": 8.588
+          },
+          "rafIntervalMs": {
+            "runs": 8,
+            "minMs": 3973.4,
+            "p50Ms": 4024.6,
+            "p95Ms": 5324.615,
+            "maxMs": 5899,
+            "meanMs": 4299.95
+          },
+          "drawCalls": {
+            "runs": 8,
+            "minMs": 299,
+            "p50Ms": 299,
+            "p95Ms": 299,
+            "maxMs": 299,
+            "meanMs": 299
+          },
+          "triangles": {
+            "runs": 8,
+            "minMs": 992517,
+            "p50Ms": 992517,
+            "p95Ms": 992517,
+            "maxMs": 992517,
+            "meanMs": 992517
+          },
+          "memory": {
+            "geometries": 328,
+            "textures": 63,
+            "programs": 203,
+            "jsHeap": {
+              "usedJSHeapSize": 223150750,
+              "totalJSHeapSize": 232596702,
+              "jsHeapSizeLimit": 4267704320
+            }
+          },
+          "gpuTimeMs": null,
+          "gpuTimeStatus": "unmeasured (SwiftShader software renderer)"
+        }
+      },
+      {
+        "id": "teamA-view",
+        "title": "Team A side looking toward mid",
+        "file": "/tmp/tidewater-bench/baseline/teamA-view.png",
+        "bytes": 1224989,
+        "sha256": "a806a977a94f9a0416c6ca2c3c72f778c9b83d2669599b40b99bceb036e24650",
+        "camera": {
+          "position": [
+            0,
+            8.5,
+            -52
+          ],
+          "look": [
+            0,
+            2,
+            -5
+          ]
+        },
+        "time": "day",
+        "shadows": true,
+        "paint": false,
+        "renderStats": {
+          "calls": 172,
+          "triangles": 524441,
+          "geometries": 328,
+          "textures": 63,
+          "programs": 203,
+          "paintCounts": [
+            0,
+            0
+          ],
+          "artStats": {
+            "draws": 15,
+            "triangles": 146708,
+            "parts": 7354
+          }
+        },
+        "frameBenchmark": {
+          "framesMeasured": 8,
+          "cpuRenderMs": {
+            "runs": 8,
+            "minMs": 4.9,
+            "p50Ms": 6.5,
+            "p95Ms": 7.99,
+            "maxMs": 8.2,
+            "meanMs": 6.462
+          },
+          "rafIntervalMs": {
+            "runs": 8,
+            "minMs": 10.2,
+            "p50Ms": 6131.25,
+            "p95Ms": 10365.255,
+            "maxMs": 12384.3,
+            "meanMs": 6193.513
+          },
+          "drawCalls": {
+            "runs": 8,
+            "minMs": 172,
+            "p50Ms": 172,
+            "p95Ms": 172,
+            "maxMs": 172,
+            "meanMs": 172
+          },
+          "triangles": {
+            "runs": 8,
+            "minMs": 524441,
+            "p50Ms": 524441,
+            "p95Ms": 524441,
+            "maxMs": 524441,
+            "meanMs": 524441
+          },
+          "memory": {
+            "geometries": 328,
+            "textures": 63,
+            "programs": 203,
+            "jsHeap": {
+              "usedJSHeapSize": 223096778,
+              "totalJSHeapSize": 232346846,
+              "jsHeapSizeLimit": 4267704320
+            }
+          },
+          "gpuTimeMs": null,
+          "gpuTimeStatus": "unmeasured (SwiftShader software renderer)"
+        }
+      },
+      {
+        "id": "teamB-view",
+        "title": "Team B side looking toward mid",
+        "file": "/tmp/tidewater-bench/baseline/teamB-view.png",
+        "bytes": 1149810,
+        "sha256": "2e873c0efd8d0cc4b0e8a26d21c96385ab4fe5ac17b9e7db5fc4c616b15427a8",
+        "camera": {
+          "position": [
+            0,
+            8.5,
+            52
+          ],
+          "look": [
+            0,
+            2,
+            5
+          ]
+        },
+        "time": "day",
+        "shadows": true,
+        "paint": false,
+        "renderStats": {
+          "calls": 197,
+          "triangles": 922577,
+          "geometries": 330,
+          "textures": 63,
+          "programs": 204,
+          "paintCounts": [
+            0,
+            0
+          ],
+          "artStats": {
+            "draws": 15,
+            "triangles": 146708,
+            "parts": 7354
+          }
+        },
+        "frameBenchmark": null
+      },
+      {
+        "id": "bridge-context-unpainted",
+        "title": "Bridge & market context (day, shadows ON, no paint)",
+        "file": "/tmp/tidewater-bench/baseline/bridge-context-unpainted.png",
+        "bytes": 1616687,
+        "sha256": "fe8d25bf89b41400fb90522519296fdcdc563855c8cf796f796f72bf3ebd7257",
+        "camera": {
+          "position": [
+            -47,
+            19,
+            -30
+          ],
+          "look": [
+            -18,
+            3,
+            -6
+          ]
+        },
+        "time": "day",
+        "shadows": true,
+        "paint": false,
+        "renderStats": {
+          "calls": 174,
+          "triangles": 535433,
+          "geometries": 331,
+          "textures": 63,
+          "programs": 204,
+          "paintCounts": [
+            0,
+            0
+          ],
+          "artStats": {
+            "draws": 15,
+            "triangles": 146708,
+            "parts": 7354
+          }
+        },
+        "frameBenchmark": null
+      },
+      {
+        "id": "bridge-context-shadows-off",
+        "title": "Bridge & market context (day, shadows OFF, no paint)",
+        "file": "/tmp/tidewater-bench/baseline/bridge-context-shadows-off.png",
+        "bytes": 1616687,
+        "sha256": "fe8d25bf89b41400fb90522519296fdcdc563855c8cf796f796f72bf3ebd7257",
+        "camera": {
+          "position": [
+            -47,
+            19,
+            -30
+          ],
+          "look": [
+            -18,
+            3,
+            -6
+          ]
+        },
+        "time": "day",
+        "shadows": false,
+        "paint": false,
+        "renderStats": {
+          "calls": 174,
+          "triangles": 535433,
+          "geometries": 331,
+          "textures": 63,
+          "programs": 208,
+          "paintCounts": [
+            0,
+            0
+          ],
+          "artStats": {
+            "draws": 15,
+            "triangles": 146708,
+            "parts": 7354
+          }
+        },
+        "frameBenchmark": null
+      },
+      {
+        "id": "bridge-context-painted",
+        "title": "Bridge & market context (day, shadows ON, painted)",
+        "file": "/tmp/tidewater-bench/baseline/bridge-context-painted.png",
+        "bytes": 1617050,
+        "sha256": "7113a635fad6287951d16ee1a9a244d50b438e50875cbe162fd107026c49a394",
+        "camera": {
+          "position": [
+            -47,
+            19,
+            -30
+          ],
+          "look": [
+            -18,
+            3,
+            -6
+          ]
+        },
+        "time": "day",
+        "shadows": true,
+        "paint": true,
+        "renderStats": {
+          "calls": 154,
+          "triangles": 708231,
+          "geometries": 333,
+          "textures": 63,
+          "programs": 209,
+          "paintCounts": [
+            507,
+            0
+          ],
+          "artStats": {
+            "draws": 15,
+            "triangles": 146708,
+            "parts": 7354
+          }
+        },
+        "frameBenchmark": null
+      },
+      {
+        "id": "bridge-context-dusk",
+        "title": "Bridge & market context (dusk, shadows ON, no paint)",
+        "file": "/tmp/tidewater-bench/baseline/bridge-context-dusk.png",
+        "bytes": 1531492,
+        "sha256": "eca92d56db8163f136b42732053ff47d82b10b660425254ef53881d504424503",
+        "camera": {
+          "position": [
+            -47,
+            19,
+            -30
+          ],
+          "look": [
+            -18,
+            3,
+            -6
+          ]
+        },
+        "time": "dusk",
+        "shadows": true,
+        "paint": false,
+        "renderStats": {
+          "calls": 180,
+          "triangles": 532297,
+          "geometries": 358,
+          "textures": 63,
+          "programs": 212,
+          "paintCounts": [
+            0,
+            0
+          ],
+          "artStats": {
+            "draws": 15,
+            "triangles": 146708,
+            "parts": 7354
+          }
+        },
+        "frameBenchmark": null
+      }
+    ]
+  },
+  "unmeasuredItems": [
+    "実機GPUフレーム時間・実機GPUシェーダ/ラスタライズ負荷（Chromium SwiftShaderソフトウェアWebGLでの計測のため）",
+    "GPU時間クエリ（EXT_disjoint_timer_query_webgl2 未計測 / SwiftShader環境）"
+  ]
+}

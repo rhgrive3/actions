@@ -1,0 +1,1210 @@
+{
+  "schema": 1,
+  "measuredAt": "2026-12-11T06:03:11.949Z",
+  "kelplineBitExactParity": {
+    "high": {
+      "exactMatch": true,
+      "bucketCount": 8,
+      "buckets": {
+        "map3:kelpline:metal": {
+          "triangles": 102412,
+          "vertices": 176662,
+          "indexType": "Uint32Array",
+          "indexSha256": "6f7abe6182b5379006b2752d3a15f0b6eb4c66bf12e4e0c6d8d1dfcc16a4aa2b",
+          "positionSha256": "f65834f609133834da1116839bfa67a360aab9a961318f0082caaa4d2d386ccd",
+          "normalSha256": "2a32fdbff96d5bb009d74d18d39a4f6ea6dd5b760b376bf263f92901a57a89b6",
+          "uvSha256": "f6cc5d00885587d933a842830cd282e938bc5502b162a943279eeacd38844ff7",
+          "colorSha256": "b32c387065aced78c186c012174b6fed6336561beae34c24af4adfe432d26807"
+        },
+        "map3:kelpline:stone": {
+          "triangles": 12264,
+          "vertices": 25368,
+          "indexType": "Uint16Array",
+          "indexSha256": "69cc554193c67935074c022eca37a1eb3b88029d4b23a230ba668d29a97f4f9f",
+          "positionSha256": "549da31bf61f1962016ead3a5beb5da5a4ba35cb622e4018dd4a752114159e8f",
+          "normalSha256": "7a5bb41eed515d032d06dd6ac25454ee1d72f318cca04341474e1d9c5bb96137",
+          "uvSha256": "44cea82375b14e9782db7ce05052d9f8f87457b5f0fd5ad3904a000e58b5d185",
+          "colorSha256": "6cda6980cfd2e0c51895d55be8e4a1137d83184b7a6ac115d00baa72c18a3d34"
+        },
+        "map3:kelpline:glass": {
+          "triangles": 512,
+          "vertices": 904,
+          "indexType": "Uint16Array",
+          "indexSha256": "bdb28b370af7378dc093d96ee95eec7cb12b979a73c568e9a72625c157992680",
+          "positionSha256": "fa6e2e8152581c41c61899df635aad76f729eabb24a32dd39d6878b06af0f026",
+          "normalSha256": "5ed368c9feaf6eb7fa619e598363dcaa292e6631d3b1eb0dddd27afaf3682762",
+          "uvSha256": "7e70e0eb8b46916d75917ccf4805bc8efd948b0732f5503f93291ab769a831ef",
+          "colorSha256": "bfa4c3c1724d987ce539d42e3416a06c835fee46705dbebcc73503ba92889f71"
+        },
+        "map3:kelpline:wood": {
+          "triangles": 4240,
+          "vertices": 8728,
+          "indexType": "Uint16Array",
+          "indexSha256": "75d1aee448193b0832206bad99ef2cf9b2e2f43fa56ddb8e463aa13041c6ca27",
+          "positionSha256": "35a67925a1d423312b32f36cb4ca0791dce2ed70531d6e426a731b111dc67fe6",
+          "normalSha256": "2621e26ce3043bae259563e53074d132f16bdff3f284b36dfd7c11efb2ff9aaa",
+          "uvSha256": "c60b749092b1f42273055046532ea67d49848021abdfb507e1f0e2d1cd0c190e",
+          "colorSha256": "1164cfc3536ed2def1380b27cabc0be7c0d9270f4d04189ea56d952d83e11a4f"
+        },
+        "map3:kelpline:signage": {
+          "triangles": 180,
+          "vertices": 360,
+          "indexType": "Uint16Array",
+          "indexSha256": "f4ef731a1162b12a39302081936517563e248806f3f7b3570ab23fc9301669e2",
+          "positionSha256": "d0468daec343e7d7d4f482de7749285ab089db6d6fe68fb9134c4b15ab388445",
+          "normalSha256": "5706292bf7389ed444c60dc07f27f2f73382b3abed720cb2b57e1a9d20eaa3b9",
+          "uvSha256": "829adcf1f730b32e9e52626095c2d3ceaae38e63b2af64c05b01d5a54d0a0f79",
+          "colorSha256": "1884db8cb5ab869014122042b6c280823cdbc50c15347d0f33cc6c6cbc6ffe01"
+        },
+        "map3:kelpline:rubber": {
+          "triangles": 6080,
+          "vertices": 5194,
+          "indexType": "Uint16Array",
+          "indexSha256": "553046fdf8fbb21ca4d36547dd84cab3752286660f9d9752d9f19a89173a0928",
+          "positionSha256": "65d2f67e260dbcf67c91e9f0a2c24adc28a9b14e705b1d88a03192a7973ae987",
+          "normalSha256": "1d796f0133d179cfbdfc3e569858d8a458aaf866afd0a20b5c1fc2acf7382dc4",
+          "uvSha256": "2e018496c2c57991655b32477e28e4bef41b1ba4385e7198b251650bb5e20716",
+          "colorSha256": "8a2259253326b0c1f139fa2a549e55fb7d0594fde77e127ef0d6473fbe33cde8"
+        },
+        "map3:kelpline:glow": {
+          "triangles": 696,
+          "vertices": 1392,
+          "indexType": "Uint16Array",
+          "indexSha256": "365d51a969592fa823cbcda6049210d781eb14c958fe54fdb0a56ba3296eb374",
+          "positionSha256": "22c6e7336667f6f9811f247bf9a04bec0a12631fe761c3dae8aad60f22751f45",
+          "normalSha256": "dd35231317abbe8f7aabb33765798ac05885a05497977f36a760ad2f78852c21",
+          "uvSha256": "4f309608737040c0f8d61740b21800a8fe7acd5343bbf16fa412b15d99ad2296",
+          "colorSha256": "95e08c4a2d78b2dc9c60d700cd7c71c13bf781a982beef1ab87a4e99d5b14fc8"
+        },
+        "map3:kelpline:foliage": {
+          "triangles": 4480,
+          "vertices": 13440,
+          "indexType": "Uint16Array",
+          "indexSha256": "9938274494dfe8570dfc01b5533251598a28bdb31dbe7bea0e7e9aa0c6aaaea1",
+          "positionSha256": "3aafe5ef287529f0136b59cfe8029dec460d038cf6504d898e4671d82a27b6a7",
+          "normalSha256": "4ba2b781bc21a6155d4e3c3e273ae804125e378a7dd3a0b98d1a77511c7ae241",
+          "uvSha256": "04db6bff10a94ddedfa0afca1b10b51d409326ad6b733ef5decbf9dcd65cf998",
+          "colorSha256": "164611201062d7074c14a80750a320174fc276d938c79b9d3ac1f31de6022d5f"
+        }
+      }
+    },
+    "low": {
+      "exactMatch": true,
+      "bucketCount": 8,
+      "buckets": {
+        "map3:kelpline:metal": {
+          "triangles": 100132,
+          "vertices": 172942,
+          "indexType": "Uint32Array",
+          "indexSha256": "2fa6456b427f5858e37b53c4a3367773c9161566561a28a59efd4d20f1622c1d",
+          "positionSha256": "3ec65dd5b4db814337956a2b26627539b69ef2db34ce58adecb2b36c73c9ea25",
+          "normalSha256": "32547ac5a12034816b91d898f1ba36d50e2b08669b73f09726b719fbe072f92a",
+          "uvSha256": "a4d2b094311d71e02b991a8fce41c6831839216f759b36962a363da5a2abcf6a",
+          "colorSha256": "e23388c96fc8f309ee4be1ad9c9f298c99a3d9e5201d4751ec5fe8050d9e96ad"
+        },
+        "map3:kelpline:stone": {
+          "triangles": 12264,
+          "vertices": 25368,
+          "indexType": "Uint16Array",
+          "indexSha256": "69cc554193c67935074c022eca37a1eb3b88029d4b23a230ba668d29a97f4f9f",
+          "positionSha256": "549da31bf61f1962016ead3a5beb5da5a4ba35cb622e4018dd4a752114159e8f",
+          "normalSha256": "7a5bb41eed515d032d06dd6ac25454ee1d72f318cca04341474e1d9c5bb96137",
+          "uvSha256": "44cea82375b14e9782db7ce05052d9f8f87457b5f0fd5ad3904a000e58b5d185",
+          "colorSha256": "6cda6980cfd2e0c51895d55be8e4a1137d83184b7a6ac115d00baa72c18a3d34"
+        },
+        "map3:kelpline:glass": {
+          "triangles": 512,
+          "vertices": 904,
+          "indexType": "Uint16Array",
+          "indexSha256": "bdb28b370af7378dc093d96ee95eec7cb12b979a73c568e9a72625c157992680",
+          "positionSha256": "fa6e2e8152581c41c61899df635aad76f729eabb24a32dd39d6878b06af0f026",
+          "normalSha256": "5ed368c9feaf6eb7fa619e598363dcaa292e6631d3b1eb0dddd27afaf3682762",
+          "uvSha256": "7e70e0eb8b46916d75917ccf4805bc8efd948b0732f5503f93291ab769a831ef",
+          "colorSha256": "bfa4c3c1724d987ce539d42e3416a06c835fee46705dbebcc73503ba92889f71"
+        },
+        "map3:kelpline:wood": {
+          "triangles": 4240,
+          "vertices": 8728,
+          "indexType": "Uint16Array",
+          "indexSha256": "75d1aee448193b0832206bad99ef2cf9b2e2f43fa56ddb8e463aa13041c6ca27",
+          "positionSha256": "35a67925a1d423312b32f36cb4ca0791dce2ed70531d6e426a731b111dc67fe6",
+          "normalSha256": "2621e26ce3043bae259563e53074d132f16bdff3f284b36dfd7c11efb2ff9aaa",
+          "uvSha256": "c60b749092b1f42273055046532ea67d49848021abdfb507e1f0e2d1cd0c190e",
+          "colorSha256": "1164cfc3536ed2def1380b27cabc0be7c0d9270f4d04189ea56d952d83e11a4f"
+        },
+        "map3:kelpline:signage": {
+          "triangles": 180,
+          "vertices": 360,
+          "indexType": "Uint16Array",
+          "indexSha256": "f4ef731a1162b12a39302081936517563e248806f3f7b3570ab23fc9301669e2",
+          "positionSha256": "d0468daec343e7d7d4f482de7749285ab089db6d6fe68fb9134c4b15ab388445",
+          "normalSha256": "5706292bf7389ed444c60dc07f27f2f73382b3abed720cb2b57e1a9d20eaa3b9",
+          "uvSha256": "829adcf1f730b32e9e52626095c2d3ceaae38e63b2af64c05b01d5a54d0a0f79",
+          "colorSha256": "1884db8cb5ab869014122042b6c280823cdbc50c15347d0f33cc6c6cbc6ffe01"
+        },
+        "map3:kelpline:rubber": {
+          "triangles": 4928,
+          "vertices": 4030,
+          "indexType": "Uint16Array",
+          "indexSha256": "967f569a53448edacd6003206685bd03f43ce276a7b1c39ec56e889e678e357a",
+          "positionSha256": "87cb3da7fb3edc609e1bbae301be4ca7ca1ae4ed1393a3cd59e8aa1929f9ce0f",
+          "normalSha256": "28e5ea4dded8751ba138bda323d3be7da3f1698146128b66fd53e2e1781a60f7",
+          "uvSha256": "c6ffe9a5d1eed5d5560113abe8245a32b3c05f27248ad481f6afc200b7244e02",
+          "colorSha256": "9baf4f8ecb2bdee97cce50f6a82e67a00fd1a35ebf6afd4fa673404a7417ad2d"
+        },
+        "map3:kelpline:glow": {
+          "triangles": 696,
+          "vertices": 1392,
+          "indexType": "Uint16Array",
+          "indexSha256": "365d51a969592fa823cbcda6049210d781eb14c958fe54fdb0a56ba3296eb374",
+          "positionSha256": "22c6e7336667f6f9811f247bf9a04bec0a12631fe761c3dae8aad60f22751f45",
+          "normalSha256": "dd35231317abbe8f7aabb33765798ac05885a05497977f36a760ad2f78852c21",
+          "uvSha256": "4f309608737040c0f8d61740b21800a8fe7acd5343bbf16fa412b15d99ad2296",
+          "colorSha256": "95e08c4a2d78b2dc9c60d700cd7c71c13bf781a982beef1ab87a4e99d5b14fc8"
+        },
+        "map3:kelpline:foliage": {
+          "triangles": 4480,
+          "vertices": 13440,
+          "indexType": "Uint16Array",
+          "indexSha256": "9938274494dfe8570dfc01b5533251598a28bdb31dbe7bea0e7e9aa0c6aaaea1",
+          "positionSha256": "3aafe5ef287529f0136b59cfe8029dec460d038cf6504d898e4671d82a27b6a7",
+          "normalSha256": "4ba2b781bc21a6155d4e3c3e273ae804125e378a7dd3a0b98d1a77511c7ae241",
+          "uvSha256": "04db6bff10a94ddedfa0afca1b10b51d409326ad6b733ef5decbf9dcd65cf998",
+          "colorSha256": "164611201062d7074c14a80750a320174fc276d938c79b9d3ac1f31de6022d5f"
+        }
+      }
+    }
+  },
+  "step3AdaptiveTubes": {
+    "algorithm": "buildAdaptiveTubeGeometry (recursive arc-length bisection + parallel-transport Bishop frames, Tidewater-only)",
+    "parameters": {
+      "maxErrorWu": 0.01,
+      "maxAngleDeg": 15,
+      "minSegments": 4,
+      "maxDepth": 6
+    },
+    "totals": {
+      "fixedTriangles": 18384,
+      "adaptiveTriangles": 9216,
+      "savedTriangles": 9168,
+      "savedTrianglesPct": 49.87,
+      "fixedVertices": 11120,
+      "adaptiveVertices": 5790,
+      "savedVertices": 5330
+    },
+    "families": [
+      {
+        "name": "canopy-outer",
+        "caller": "canopy (map3-art.js)",
+        "material": "metal",
+        "instances": 16,
+        "controlPoints": 9,
+        "arcLengthWu": 7.635,
+        "radiusWu": 0.09,
+        "radialSides": 6,
+        "fixed": {
+          "segments": 27,
+          "triangles": 5184,
+          "vertices": 3136,
+          "maxChordErrWu": 0.002352,
+          "maxSegAngleDeg": 3.78,
+          "maxSurfaceBoundWu": 0.002401
+        },
+        "adaptive": {
+          "segments": 12,
+          "triangles": 2304,
+          "vertices": 1456,
+          "maxChordErrWu": 0.009786,
+          "maxSegAngleDeg": 5.995,
+          "maxSurfaceBoundWu": 0.009909
+        },
+        "savedTriangles": 2880,
+        "savedTrianglesPct": 55.56,
+        "endpointsExact": true
+      },
+      {
+        "name": "canopy-inner",
+        "caller": "canopy (map3-art.js)",
+        "material": "metal",
+        "instances": 24,
+        "controlPoints": 9,
+        "arcLengthWu": 7.635,
+        "radiusWu": 0.045,
+        "radialSides": 6,
+        "fixed": {
+          "segments": 27,
+          "triangles": 7776,
+          "vertices": 4704,
+          "maxChordErrWu": 0.002352,
+          "maxSegAngleDeg": 3.78,
+          "maxSurfaceBoundWu": 0.002377
+        },
+        "adaptive": {
+          "segments": 12,
+          "triangles": 3456,
+          "vertices": 2184,
+          "maxChordErrWu": 0.009786,
+          "maxSegAngleDeg": 5.995,
+          "maxSurfaceBoundWu": 0.009848
+        },
+        "savedTriangles": 4320,
+        "savedTrianglesPct": 55.56,
+        "endpointsExact": true
+      },
+      {
+        "name": "tidal-arch",
+        "caller": "tidewaterExterior (map3-art.js)",
+        "material": "metal",
+        "instances": 4,
+        "controlPoints": 17,
+        "arcLengthWu": 32.903,
+        "radiusWu": 0.24,
+        "radialSides": 8,
+        "fixed": {
+          "segments": 51,
+          "triangles": 3264,
+          "vertices": 1872,
+          "maxChordErrWu": 0.002724,
+          "maxSegAngleDeg": 1.93,
+          "maxSurfaceBoundWu": 0.002758
+        },
+        "adaptive": {
+          "segments": 26,
+          "triangles": 1664,
+          "vertices": 972,
+          "maxChordErrWu": 0.008618,
+          "maxSegAngleDeg": 3.026,
+          "maxSurfaceBoundWu": 0.008702
+        },
+        "savedTriangles": 1600,
+        "savedTrianglesPct": 49.02,
+        "endpointsExact": true
+      },
+      {
+        "name": "lamp",
+        "caller": "lamp (map3-art.js)",
+        "material": "metal",
+        "instances": 8,
+        "controlPoints": 4,
+        "arcLengthWu": 1.641,
+        "radiusWu": 0.085,
+        "radialSides": 6,
+        "fixed": {
+          "segments": 12,
+          "triangles": 1152,
+          "vertices": 728,
+          "maxChordErrWu": 0.010449,
+          "maxSegAngleDeg": 32.237,
+          "maxSurfaceBoundWu": 0.01379
+        },
+        "adaptive": {
+          "segments": 12,
+          "triangles": 1152,
+          "vertices": 728,
+          "maxChordErrWu": 0.006507,
+          "maxSegAngleDeg": 14.793,
+          "maxSurfaceBoundWu": 0.007215
+        },
+        "savedTriangles": 0,
+        "savedTrianglesPct": 0,
+        "endpointsExact": true
+      },
+      {
+        "name": "marketBunting",
+        "caller": "marketBunting (map3-tidewater-life.js)",
+        "material": "metal",
+        "instances": 2,
+        "controlPoints": 9,
+        "arcLengthWu": 19.588,
+        "radiusWu": 0.038,
+        "radialSides": 4,
+        "fixed": {
+          "segments": 27,
+          "triangles": 432,
+          "vertices": 280,
+          "maxChordErrWu": 0.002853,
+          "maxSegAngleDeg": 1.775,
+          "maxSurfaceBoundWu": 0.002857
+        },
+        "adaptive": {
+          "segments": 16,
+          "triangles": 256,
+          "vertices": 170,
+          "maxChordErrWu": 0.007068,
+          "maxSegAngleDeg": 2.623,
+          "maxSurfaceBoundWu": 0.007078
+        },
+        "savedTriangles": 176,
+        "savedTrianglesPct": 40.74,
+        "endpointsExact": true
+      },
+      {
+        "name": "marketPavilion-cable",
+        "caller": "marketPavilion (map3-tidewater-life.js)",
+        "material": "wood",
+        "instances": 8,
+        "controlPoints": 3,
+        "arcLengthWu": 4.792,
+        "radiusWu": 0.018,
+        "radialSides": 4,
+        "fixed": {
+          "segments": 9,
+          "triangles": 576,
+          "vertices": 400,
+          "maxChordErrWu": 0.006138,
+          "maxSegAngleDeg": 5.126,
+          "maxSurfaceBoundWu": 0.006156
+        },
+        "adaptive": {
+          "segments": 6,
+          "triangles": 384,
+          "vertices": 280,
+          "maxChordErrWu": 0.006665,
+          "maxSegAngleDeg": 5.093,
+          "maxSurfaceBoundWu": 0.006683
+        },
+        "savedTriangles": 192,
+        "savedTrianglesPct": 33.33,
+        "endpointsExact": true
+      }
+    ],
+    "secondaryAudit": [
+      {
+        "target": "canopy cloth sheet (map3-art.js:455)",
+        "currentBudget": "256 tris (8 canopies × 16 segs)",
+        "decision": "rejected",
+        "reason": "Already tiny (0.17% of scene); reducing segments risks visual faceting against canopy ribs."
+      },
+      {
+        "target": "sag box beams (map3-tidewater-rigging.js:86)",
+        "currentBudget": "1,296 tris (108 beams)",
+        "decision": "rejected",
+        "reason": "Explicitly prohibited by constraints and already low-poly."
+      },
+      {
+        "target": "drapedNet (tidewater/map3-channel-fittings.js:42)",
+        "currentBudget": "248 tris",
+        "decision": "rejected",
+        "reason": "Explicitly prohibited by constraints and already low-poly."
+      },
+      {
+        "target": "handhold (tidewater/map3-channel-fittings.js:19)",
+        "currentBudget": "112 tris (4-sided, 8 pts × 2)",
+        "decision": "rejected",
+        "reason": "Already minimal 4-sided path."
+      },
+      {
+        "target": "publicFountain disc (map3-tidewater-life.js:121)",
+        "currentBudget": "84 tris (16-gon × 6)",
+        "decision": "rejected",
+        "reason": "Already tiny; close-range arena detail."
+      },
+      {
+        "target": "arcadeClerestory arch (map3-tidewater-life.js:155)",
+        "currentBudget": "1,302 tris total (~600 tris arches)",
+        "decision": "rejected",
+        "reason": "Close-range arena wall silhouette; small budget."
+      },
+      {
+        "target": "hangingFender ring (map3-tidewater-rigging.js:24)",
+        "currentBudget": "288 tris",
+        "decision": "rejected",
+        "reason": "Already tiny; close-range arena detail."
+      },
+      {
+        "target": "bridgeAssemblies arch-rod (map3-art.js:980)",
+        "currentBudget": "collider-coupled (12 segs)",
+        "decision": "rejected",
+        "reason": "Shared with map3ArtColliders; modifying would alter collision geometry (prohibited)."
+      },
+      {
+        "target": "shared cylinder (map3-art.js:50, 12-gon)",
+        "currentBudget": "35,472 tris (739 calls)",
+        "decision": "rejected",
+        "reason": "Used on large radius cylinders (water tank r=3.2, tideDial r=2.28); reducing radial sides degrades silhouette."
+      },
+      {
+        "target": "leafCluster / sphere / crown (Sphere 6x4, Ico detail=1)",
+        "currentBudget": "22,840 tris",
+        "decision": "rejected",
+        "reason": "Already minimal radial/latitudinal subdivision (6x4 sphere, detail=1 icosahedron); further reduction destroys silhouette."
+      }
+    ]
+  },
+  "step4SpatialBatchAndLod": {
+    "spatialBatchEvaluation": [
+      {
+        "strategy": "unsplit (baseline 7 draws)",
+        "totalMap3Draws": 7,
+        "withinDrawBudget": true,
+        "metalDrawCalls": 1,
+        "metalTotals": {
+          "triangles": 82144,
+          "vertices": 119726,
+          "indexBytes": 985728,
+          "attributeBytes": 5267944,
+          "totalGpuBufferBytes": 6253672,
+          "allUint16": false
+        },
+        "subMeshes": [
+          {
+            "tag": "all",
+            "partCount": 3855,
+            "vertices": 119726,
+            "triangles": 82144,
+            "indexType": "Uint32Array",
+            "indexBytes": 985728,
+            "attributeBytes": 5267944,
+            "totalGpuBufferBytes": 6253672,
+            "boundingSphere": {
+              "center": [
+                0,
+                7.71,
+                15.55
+              ],
+              "radius": 119.313
+            },
+            "boundingBox": {
+              "min": [
+                -79.25,
+                -1.58,
+                -75.17
+              ],
+              "max": [
+                79.25,
+                17,
+                106.27
+              ]
+            }
+          }
+        ],
+        "cullingSummary": {
+          "cameraCount": 10,
+          "meanVisibleMetalDraws": 1,
+          "meanVisibleMetalTris": 82144,
+          "meanCulledMetalTris": 0,
+          "meanCulledPct": 0,
+          "camerasWithAnyCulling": 0
+        },
+        "perCamera": [
+          {
+            "camera": "team-a-spawn-to-mid",
+            "visibleMetalDraws": 1,
+            "visibleMetalTris": 82144,
+            "culledMetalTris": 0,
+            "culledPct": 0,
+            "visibleTags": [
+              "all"
+            ]
+          },
+          {
+            "camera": "team-b-spawn-to-mid",
+            "visibleMetalDraws": 1,
+            "visibleMetalTris": 82144,
+            "culledMetalTris": 0,
+            "culledPct": 0,
+            "visibleTags": [
+              "all"
+            ]
+          },
+          {
+            "camera": "mid-looking-north",
+            "visibleMetalDraws": 1,
+            "visibleMetalTris": 82144,
+            "culledMetalTris": 0,
+            "culledPct": 0,
+            "visibleTags": [
+              "all"
+            ]
+          },
+          {
+            "camera": "mid-looking-south",
+            "visibleMetalDraws": 1,
+            "visibleMetalTris": 82144,
+            "culledMetalTris": 0,
+            "culledPct": 0,
+            "visibleTags": [
+              "all"
+            ]
+          },
+          {
+            "camera": "mid-looking-east",
+            "visibleMetalDraws": 1,
+            "visibleMetalTris": 82144,
+            "culledMetalTris": 0,
+            "culledPct": 0,
+            "visibleTags": [
+              "all"
+            ]
+          },
+          {
+            "camera": "mid-looking-west",
+            "visibleMetalDraws": 1,
+            "visibleMetalTris": 82144,
+            "culledMetalTris": 0,
+            "culledPct": 0,
+            "visibleTags": [
+              "all"
+            ]
+          },
+          {
+            "camera": "near-alley-a-north",
+            "visibleMetalDraws": 1,
+            "visibleMetalTris": 82144,
+            "culledMetalTris": 0,
+            "culledPct": 0,
+            "visibleTags": [
+              "all"
+            ]
+          },
+          {
+            "camera": "near-alley-b-south",
+            "visibleMetalDraws": 1,
+            "visibleMetalTris": 82144,
+            "culledMetalTris": 0,
+            "culledPct": 0,
+            "visibleTags": [
+              "all"
+            ]
+          },
+          {
+            "camera": "near-spawn-wall-away",
+            "visibleMetalDraws": 1,
+            "visibleMetalTris": 82144,
+            "culledMetalTris": 0,
+            "culledPct": 0,
+            "visibleTags": [
+              "all"
+            ]
+          },
+          {
+            "camera": "overhead-overview",
+            "visibleMetalDraws": 1,
+            "visibleMetalTris": 82144,
+            "culledMetalTris": 0,
+            "culledPct": 0,
+            "visibleTags": [
+              "all"
+            ]
+          }
+        ]
+      },
+      {
+        "strategy": "arena-vs-exterior (8 draws)",
+        "totalMap3Draws": 8,
+        "withinDrawBudget": true,
+        "metalDrawCalls": 2,
+        "metalTotals": {
+          "triangles": 82144,
+          "vertices": 119726,
+          "indexBytes": 798144,
+          "attributeBytes": 5267944,
+          "totalGpuBufferBytes": 6066088,
+          "allUint16": false
+        },
+        "subMeshes": [
+          {
+            "tag": "arena",
+            "partCount": 2634,
+            "vertices": 79156,
+            "triangles": 50880,
+            "indexType": "Uint32Array",
+            "indexBytes": 610560,
+            "attributeBytes": 3482864,
+            "totalGpuBufferBytes": 4093424,
+            "boundingSphere": {
+              "center": [
+                0,
+                3.942,
+                0
+              ],
+              "radius": 77.834
+            },
+            "boundingBox": {
+              "min": [
+                -38.023,
+                -1.52,
+                -72.023
+              ],
+              "max": [
+                38.023,
+                9.405,
+                72.023
+              ]
+            }
+          },
+          {
+            "tag": "exterior",
+            "partCount": 1221,
+            "vertices": 40570,
+            "triangles": 31264,
+            "indexType": "Uint16Array",
+            "indexBytes": 187584,
+            "attributeBytes": 1785080,
+            "totalGpuBufferBytes": 1972664,
+            "boundingSphere": {
+              "center": [
+                0,
+                7.71,
+                15.55
+              ],
+              "radius": 119.313
+            },
+            "boundingBox": {
+              "min": [
+                -79.25,
+                -1.58,
+                -75.17
+              ],
+              "max": [
+                79.25,
+                17,
+                106.27
+              ]
+            }
+          }
+        ],
+        "cullingSummary": {
+          "cameraCount": 10,
+          "meanVisibleMetalDraws": 2,
+          "meanVisibleMetalTris": 82144,
+          "meanCulledMetalTris": 0,
+          "meanCulledPct": 0,
+          "camerasWithAnyCulling": 0
+        },
+        "perCamera": [
+          {
+            "camera": "team-a-spawn-to-mid",
+            "visibleMetalDraws": 2,
+            "visibleMetalTris": 82144,
+            "culledMetalTris": 0,
+            "culledPct": 0,
+            "visibleTags": [
+              "arena",
+              "exterior"
+            ]
+          },
+          {
+            "camera": "team-b-spawn-to-mid",
+            "visibleMetalDraws": 2,
+            "visibleMetalTris": 82144,
+            "culledMetalTris": 0,
+            "culledPct": 0,
+            "visibleTags": [
+              "arena",
+              "exterior"
+            ]
+          },
+          {
+            "camera": "mid-looking-north",
+            "visibleMetalDraws": 2,
+            "visibleMetalTris": 82144,
+            "culledMetalTris": 0,
+            "culledPct": 0,
+            "visibleTags": [
+              "arena",
+              "exterior"
+            ]
+          },
+          {
+            "camera": "mid-looking-south",
+            "visibleMetalDraws": 2,
+            "visibleMetalTris": 82144,
+            "culledMetalTris": 0,
+            "culledPct": 0,
+            "visibleTags": [
+              "arena",
+              "exterior"
+            ]
+          },
+          {
+            "camera": "mid-looking-east",
+            "visibleMetalDraws": 2,
+            "visibleMetalTris": 82144,
+            "culledMetalTris": 0,
+            "culledPct": 0,
+            "visibleTags": [
+              "arena",
+              "exterior"
+            ]
+          },
+          {
+            "camera": "mid-looking-west",
+            "visibleMetalDraws": 2,
+            "visibleMetalTris": 82144,
+            "culledMetalTris": 0,
+            "culledPct": 0,
+            "visibleTags": [
+              "arena",
+              "exterior"
+            ]
+          },
+          {
+            "camera": "near-alley-a-north",
+            "visibleMetalDraws": 2,
+            "visibleMetalTris": 82144,
+            "culledMetalTris": 0,
+            "culledPct": 0,
+            "visibleTags": [
+              "arena",
+              "exterior"
+            ]
+          },
+          {
+            "camera": "near-alley-b-south",
+            "visibleMetalDraws": 2,
+            "visibleMetalTris": 82144,
+            "culledMetalTris": 0,
+            "culledPct": 0,
+            "visibleTags": [
+              "arena",
+              "exterior"
+            ]
+          },
+          {
+            "camera": "near-spawn-wall-away",
+            "visibleMetalDraws": 2,
+            "visibleMetalTris": 82144,
+            "culledMetalTris": 0,
+            "culledPct": 0,
+            "visibleTags": [
+              "arena",
+              "exterior"
+            ]
+          },
+          {
+            "camera": "overhead-overview",
+            "visibleMetalDraws": 2,
+            "visibleMetalTris": 82144,
+            "culledMetalTris": 0,
+            "culledPct": 0,
+            "visibleTags": [
+              "arena",
+              "exterior"
+            ]
+          }
+        ]
+      },
+      {
+        "strategy": "north-vs-south Z-split (8 draws)",
+        "totalMap3Draws": 8,
+        "withinDrawBudget": true,
+        "metalDrawCalls": 2,
+        "metalTotals": {
+          "triangles": 82144,
+          "vertices": 119726,
+          "indexBytes": 492864,
+          "attributeBytes": 5267944,
+          "totalGpuBufferBytes": 5760808,
+          "allUint16": true
+        },
+        "subMeshes": [
+          {
+            "tag": "north_negZ",
+            "partCount": 1921,
+            "vertices": 59645,
+            "triangles": 40892,
+            "indexType": "Uint16Array",
+            "indexBytes": 245352,
+            "attributeBytes": 2624380,
+            "totalGpuBufferBytes": 2869732,
+            "boundingSphere": {
+              "center": [
+                0,
+                7.74,
+                -32.281
+              ],
+              "radius": 89.41
+            },
+            "boundingBox": {
+              "min": [
+                -79.25,
+                -1.52,
+                -75.17
+              ],
+              "max": [
+                79.25,
+                17,
+                10.608
+              ]
+            }
+          },
+          {
+            "tag": "south_posZ",
+            "partCount": 1934,
+            "vertices": 60081,
+            "triangles": 41252,
+            "indexType": "Uint16Array",
+            "indexBytes": 247512,
+            "attributeBytes": 2643564,
+            "totalGpuBufferBytes": 2891076,
+            "boundingSphere": {
+              "center": [
+                0,
+                6.77,
+                47.831
+              ],
+              "radius": 92.686
+            },
+            "boundingBox": {
+              "min": [
+                -79.25,
+                -1.58,
+                -10.608
+              ],
+              "max": [
+                79.25,
+                15.12,
+                106.27
+              ]
+            }
+          }
+        ],
+        "cullingSummary": {
+          "cameraCount": 10,
+          "meanVisibleMetalDraws": 2,
+          "meanVisibleMetalTris": 82144,
+          "meanCulledMetalTris": 0,
+          "meanCulledPct": 0,
+          "camerasWithAnyCulling": 0
+        },
+        "perCamera": [
+          {
+            "camera": "team-a-spawn-to-mid",
+            "visibleMetalDraws": 2,
+            "visibleMetalTris": 82144,
+            "culledMetalTris": 0,
+            "culledPct": 0,
+            "visibleTags": [
+              "north_negZ",
+              "south_posZ"
+            ]
+          },
+          {
+            "camera": "team-b-spawn-to-mid",
+            "visibleMetalDraws": 2,
+            "visibleMetalTris": 82144,
+            "culledMetalTris": 0,
+            "culledPct": 0,
+            "visibleTags": [
+              "north_negZ",
+              "south_posZ"
+            ]
+          },
+          {
+            "camera": "mid-looking-north",
+            "visibleMetalDraws": 2,
+            "visibleMetalTris": 82144,
+            "culledMetalTris": 0,
+            "culledPct": 0,
+            "visibleTags": [
+              "north_negZ",
+              "south_posZ"
+            ]
+          },
+          {
+            "camera": "mid-looking-south",
+            "visibleMetalDraws": 2,
+            "visibleMetalTris": 82144,
+            "culledMetalTris": 0,
+            "culledPct": 0,
+            "visibleTags": [
+              "north_negZ",
+              "south_posZ"
+            ]
+          },
+          {
+            "camera": "mid-looking-east",
+            "visibleMetalDraws": 2,
+            "visibleMetalTris": 82144,
+            "culledMetalTris": 0,
+            "culledPct": 0,
+            "visibleTags": [
+              "north_negZ",
+              "south_posZ"
+            ]
+          },
+          {
+            "camera": "mid-looking-west",
+            "visibleMetalDraws": 2,
+            "visibleMetalTris": 82144,
+            "culledMetalTris": 0,
+            "culledPct": 0,
+            "visibleTags": [
+              "north_negZ",
+              "south_posZ"
+            ]
+          },
+          {
+            "camera": "near-alley-a-north",
+            "visibleMetalDraws": 2,
+            "visibleMetalTris": 82144,
+            "culledMetalTris": 0,
+            "culledPct": 0,
+            "visibleTags": [
+              "north_negZ",
+              "south_posZ"
+            ]
+          },
+          {
+            "camera": "near-alley-b-south",
+            "visibleMetalDraws": 2,
+            "visibleMetalTris": 82144,
+            "culledMetalTris": 0,
+            "culledPct": 0,
+            "visibleTags": [
+              "north_negZ",
+              "south_posZ"
+            ]
+          },
+          {
+            "camera": "near-spawn-wall-away",
+            "visibleMetalDraws": 2,
+            "visibleMetalTris": 82144,
+            "culledMetalTris": 0,
+            "culledPct": 0,
+            "visibleTags": [
+              "north_negZ",
+              "south_posZ"
+            ]
+          },
+          {
+            "camera": "overhead-overview",
+            "visibleMetalDraws": 2,
+            "visibleMetalTris": 82144,
+            "culledMetalTris": 0,
+            "culledPct": 0,
+            "visibleTags": [
+              "north_negZ",
+              "south_posZ"
+            ]
+          }
+        ]
+      },
+      {
+        "strategy": "west-vs-east X-split (8 draws)",
+        "totalMap3Draws": 8,
+        "withinDrawBudget": true,
+        "metalDrawCalls": 2,
+        "metalTotals": {
+          "triangles": 82144,
+          "vertices": 119726,
+          "indexBytes": 492864,
+          "attributeBytes": 5267944,
+          "totalGpuBufferBytes": 5760808,
+          "allUint16": true
+        },
+        "subMeshes": [
+          {
+            "tag": "east_posX",
+            "partCount": 1827,
+            "vertices": 54201,
+            "triangles": 35680,
+            "indexType": "Uint16Array",
+            "indexBytes": 214080,
+            "attributeBytes": 2384844,
+            "totalGpuBufferBytes": 2598924,
+            "boundingSphere": {
+              "center": [
+                30.655,
+                7.71,
+                15.55
+              ],
+              "radius": 101.625
+            },
+            "boundingBox": {
+              "min": [
+                -17.94,
+                -1.58,
+                -75.17
+              ],
+              "max": [
+                79.25,
+                17,
+                106.27
+              ]
+            }
+          },
+          {
+            "tag": "west_negX",
+            "partCount": 2028,
+            "vertices": 65525,
+            "triangles": 46464,
+            "indexType": "Uint16Array",
+            "indexBytes": 278784,
+            "attributeBytes": 2883100,
+            "totalGpuBufferBytes": 3161884,
+            "boundingSphere": {
+              "center": [
+                -34.655,
+                6.77,
+                15.55
+              ],
+              "radius": 99.814
+            },
+            "boundingBox": {
+              "min": [
+                -79.25,
+                -1.58,
+                -75.17
+              ],
+              "max": [
+                9.94,
+                15.12,
+                106.27
+              ]
+            }
+          }
+        ],
+        "cullingSummary": {
+          "cameraCount": 10,
+          "meanVisibleMetalDraws": 2,
+          "meanVisibleMetalTris": 82144,
+          "meanCulledMetalTris": 0,
+          "meanCulledPct": 0,
+          "camerasWithAnyCulling": 0
+        },
+        "perCamera": [
+          {
+            "camera": "team-a-spawn-to-mid",
+            "visibleMetalDraws": 2,
+            "visibleMetalTris": 82144,
+            "culledMetalTris": 0,
+            "culledPct": 0,
+            "visibleTags": [
+              "east_posX",
+              "west_negX"
+            ]
+          },
+          {
+            "camera": "team-b-spawn-to-mid",
+            "visibleMetalDraws": 2,
+            "visibleMetalTris": 82144,
+            "culledMetalTris": 0,
+            "culledPct": 0,
+            "visibleTags": [
+              "east_posX",
+              "west_negX"
+            ]
+          },
+          {
+            "camera": "mid-looking-north",
+            "visibleMetalDraws": 2,
+            "visibleMetalTris": 82144,
+            "culledMetalTris": 0,
+            "culledPct": 0,
+            "visibleTags": [
+              "east_posX",
+              "west_negX"
+            ]
+          },
+          {
+            "camera": "mid-looking-south",
+            "visibleMetalDraws": 2,
+            "visibleMetalTris": 82144,
+            "culledMetalTris": 0,
+            "culledPct": 0,
+            "visibleTags": [
+              "east_posX",
+              "west_negX"
+            ]
+          },
+          {
+            "camera": "mid-looking-east",
+            "visibleMetalDraws": 2,
+            "visibleMetalTris": 82144,
+            "culledMetalTris": 0,
+            "culledPct": 0,
+            "visibleTags": [
+              "east_posX",
+              "west_negX"
+            ]
+          },
+          {
+            "camera": "mid-looking-west",
+            "visibleMetalDraws": 2,
+            "visibleMetalTris": 82144,
+            "culledMetalTris": 0,
+            "culledPct": 0,
+            "visibleTags": [
+              "east_posX",
+              "west_negX"
+            ]
+          },
+          {
+            "camera": "near-alley-a-north",
+            "visibleMetalDraws": 2,
+            "visibleMetalTris": 82144,
+            "culledMetalTris": 0,
+            "culledPct": 0,
+            "visibleTags": [
+              "east_posX",
+              "west_negX"
+            ]
+          },
+          {
+            "camera": "near-alley-b-south",
+            "visibleMetalDraws": 2,
+            "visibleMetalTris": 82144,
+            "culledMetalTris": 0,
+            "culledPct": 0,
+            "visibleTags": [
+              "east_posX",
+              "west_negX"
+            ]
+          },
+          {
+            "camera": "near-spawn-wall-away",
+            "visibleMetalDraws": 2,
+            "visibleMetalTris": 82144,
+            "culledMetalTris": 0,
+            "culledPct": 0,
+            "visibleTags": [
+              "east_posX",
+              "west_negX"
+            ]
+          },
+          {
+            "camera": "overhead-overview",
+            "visibleMetalDraws": 2,
+            "visibleMetalTris": 82144,
+            "culledMetalTris": 0,
+            "culledPct": 0,
+            "visibleTags": [
+              "east_posX",
+              "west_negX"
+            ]
+          }
+        ]
+      }
+    ],
+    "spatialBatchDecision": {
+      "decision": "rejected",
+      "reason": [
+        "arena-vs-exterior (8 draws): arena retains 79,156 unique vertices (> 65,535, still Uint32Array), exterior boundingSphere stays radius 119.313 WU enclosing the entire arena, and frustum culling is 0.0% across all 10 gameplay/overview cameras while unconditionally adding +1 draw call (+2 including shadow pass).",
+        "north-vs-south Z-split and west-vs-east X-split (8 draws): both downgrade metal indices from Uint32Array to Uint16Array (-492,864 bytes), but wide waterfront X/Z extents inflate each half boundingSphere radius to 89.4–101.6 WU, causing both spheres to overlap the playable arena and yielding 0.0% frustum culling across all 10 tested cameras while unconditionally adding +1 draw call (+2 including shadow pass).",
+        "Production build note: patches/local-quality/touch-menu-context-stability-adapter.mjs already applies 4-quadrant (q0..q3) spatial partitioning to metal/foliage and N/S partitioning to stone/wood at build time for the composed bundle; adding a 2-way split inside raw map3-art.js gives zero frustum culling benefit under the draws <= 8 ceiling."
+      ]
+    },
+    "distantLodEvaluation": {
+      "decision": "rejected_dynamic_lod_keep_static_low_quality_culling",
+      "existingStaticLod": {
+        "mechanism": "ArtBuilder.add() build-time exterior micro-detail culling (quality === \"low\" && constraint === \"exterior\" && maxAABBExtent < 0.55 WU)",
+        "highTriangles": 137540,
+        "lowTriangles": 126020,
+        "trimmedTriangles": 11520,
+        "drawsHigh": 7,
+        "drawsLow": 7
+      },
+      "dynamicLodAssessment": {
+        "compatibleWithDrawBudgetLeq8": false,
+        "zeroVisualDegradationProven": false,
+        "reasons": [
+          "map3-art.js merges all parts per material into 7 static BufferGeometry meshes (budget <= 8) with zero per-frame JS traversal.",
+          "Dynamic distance-based THREE.LOD switching for exterior structures (pavilions, tidal arches, tide dial, fish hall) requires splitting static batches into per-structure/per-zone LOD groups, violating draws <= 8.",
+          "Switching silhouettes across open arena sightlines (15–130 WU) introduces visual pop-in and cannot be proven visually identical under the zero-degradation constraint."
+        ]
+      }
+    }
+  }
+}

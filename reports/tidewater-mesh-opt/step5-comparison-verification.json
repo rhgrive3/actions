@@ -1,0 +1,1168 @@
+{
+  "schema": 1,
+  "step": "step5-comparative-verification",
+  "measuredAt": "2026-12-11T06:50:24.681Z",
+  "nodeVersion": "v22.23.5",
+  "baselineSha": "b538f536b287720a0e18b9db7d606c2f8edc2ec5",
+  "branch": "exp/tidewater-mesh-opt-pr2101",
+  "patchConflictFixed": {
+    "found": true,
+    "error": "INKWAVE quality patch conflict (perf: spatially partition heavy map3-art buckets for behind-camera frustum culling): expected exactly one connection",
+    "cause": "patches/local-quality/touch-menu-context-stability-adapter.mjs の replaceOnce が ArtBuilder.finish() 内の for (const [key, parts] of this.buckets) ループ完全一致を要求していた。",
+    "fix": "inkwave-public/src/world/stages/map3-art.js の finish() で既存ループを無改変に戻し、ループ直後に Tidewater 専用の dedupCompactGeometry(child.geometry) を適用する形に配置変更。これにより本番ビルドの空間分割サブメッシュにも重複頂点除去・Uint16縮小が自動適用され、npm run check:patches / npm run build が全合格。"
+  },
+  "staticGeometryComparison": {
+    "high": {
+      "drawCalls": {
+        "baseline": 7,
+        "candidate": 7,
+        "delta": 0
+      },
+      "triangles": {
+        "baseline": 146708,
+        "candidate": 137540,
+        "delta": -9168,
+        "deltaPct": -6.249
+      },
+      "vertices": {
+        "baseline": 236106,
+        "candidate": 201417,
+        "delta": -34689,
+        "deltaPct": -14.692
+      },
+      "duplicateVertices": {
+        "baseline": 28179,
+        "candidate": 0
+      },
+      "unreferencedVertices": {
+        "baseline": 1180,
+        "candidate": 0
+      },
+      "degenerateTriangles": {
+        "baseline": {
+          "duplicateIndex": 0,
+          "zeroArea": 0
+        },
+        "candidate": {
+          "duplicateIndex": 0,
+          "zeroArea": 0
+        }
+      },
+      "totalGpuBufferBytes": {
+        "baseline": 11815632,
+        "candidate": 10180452,
+        "delta": -1635180,
+        "deltaPct": -13.839
+      },
+      "buildTimingMs": {
+        "baseline": {
+          "p50": 1711.041,
+          "p95": 2456.561,
+          "mean": 1872.767
+        },
+        "candidate": {
+          "p50": 1195.062,
+          "p95": 1250.197,
+          "mean": 1201.569
+        }
+      }
+    },
+    "low": {
+      "drawCalls": {
+        "baseline": 7,
+        "candidate": 7,
+        "delta": 0
+      },
+      "triangles": {
+        "baseline": 135188,
+        "candidate": 126020,
+        "delta": -9168,
+        "deltaPct": -6.782
+      },
+      "vertices": {
+        "baseline": 219644,
+        "candidate": 187919,
+        "delta": -31725,
+        "deltaPct": -14.444
+      },
+      "duplicateVertices": {
+        "baseline": 25443,
+        "candidate": 0
+      },
+      "unreferencedVertices": {
+        "baseline": 952,
+        "candidate": 0
+      },
+      "degenerateTriangles": {
+        "baseline": {
+          "duplicateIndex": 0,
+          "zeroArea": 0
+        },
+        "candidate": {
+          "duplicateIndex": 0,
+          "zeroArea": 0
+        }
+      },
+      "totalGpuBufferBytes": {
+        "baseline": 10983592,
+        "candidate": 9478828,
+        "delta": -1504764,
+        "deltaPct": -13.7
+      },
+      "buildTimingMs": {
+        "baseline": {
+          "p50": 1311.136,
+          "p95": 1685.061,
+          "mean": 1363.576
+        },
+        "candidate": {
+          "p50": 1163.354,
+          "p95": 1205.667,
+          "mean": 1162.11
+        }
+      }
+    }
+  },
+  "parityHashes": {
+    "allMatch": true,
+    "hashes": {
+      "layoutSha256": {
+        "baseline": "41517d04076efa6cd7c7f889739aad3b1869ea720b85995fd09b6b3fdd23875e",
+        "candidate": "41517d04076efa6cd7c7f889739aad3b1869ea720b85995fd09b6b3fdd23875e",
+        "match": true
+      },
+      "artCollidersSha256": {
+        "baseline": "356e8ff3e9c20d1be0729c1f3beeecee4a9d6040f567d5bd8883361b62ebdcef",
+        "candidate": "356e8ff3e9c20d1be0729c1f3beeecee4a9d6040f567d5bd8883361b62ebdcef",
+        "match": true
+      },
+      "levelBlocksSha256": {
+        "baseline": "10433a796ea0a235fc25eb02ffa7f5247d36cf5327981e6fc8ca24c1fe272285",
+        "candidate": "10433a796ea0a235fc25eb02ffa7f5247d36cf5327981e6fc8ca24c1fe272285",
+        "match": true
+      },
+      "levelFacesSha256": {
+        "baseline": "ea3e52e26e44b85ceb157670eb0d1f5eb056f15fa7a5ceff42c3633dd4c3bf2e",
+        "candidate": "ea3e52e26e44b85ceb157670eb0d1f5eb056f15fa7a5ceff42c3633dd4c3bf2e",
+        "match": true
+      },
+      "groundHeightGridSha256": {
+        "baseline": "b070fc11211f363fb40497637f80bd207d1847b388966087b2144caaf8354320",
+        "candidate": "b070fc11211f363fb40497637f80bd207d1847b388966087b2144caaf8354320",
+        "match": true
+      },
+      "groundHeightSampleCount": {
+        "baseline": 3139,
+        "candidate": 3139,
+        "match": true
+      }
+    }
+  },
+  "browserComparison": {
+    "rendererCaveat": "Chromium ソフトウェアレンダラ (ANGLE Vulkan 1.3.0 / SwiftShader Device Subzero) による計測であり、実機GPUではない。CPU render時間・rAF間隔・GPU時間は実機GPU性能を代表しない。",
+    "conditions": {
+      "viewport": {
+        "width": 1440,
+        "height": 900,
+        "deviceScaleFactor": 1
+      },
+      "seed": 1985,
+      "quality": "high",
+      "baselineBuildRevision": "339b9bc92a927ec334ef636dec3b6b920bf169afbfa7dc0f47413a8e6af2d53e",
+      "candidateBuildRevision": "52c5f494f5f7223b4652a00a6d4a3e600cf69473a3ced9eca8ba90fa5e0b863a",
+      "candidateSiteErrors": 0,
+      "candidateSiteWarnings": 1,
+      "candidateSiteBadResponses": 0,
+      "artStatsInProductionBuild": {
+        "baseline": {
+          "draws": 15,
+          "triangles": 146708,
+          "parts": 7354
+        },
+        "candidate": {
+          "draws": 15,
+          "triangles": 137540,
+          "parts": 7354
+        }
+      }
+    },
+    "views": [
+      {
+        "id": "close-canopy-market",
+        "title": "Close-up: waterfront market pavilion & canopy",
+        "time": "day",
+        "shadows": true,
+        "paint": false,
+        "drawCalls": {
+          "baseline": 57,
+          "candidate": 57,
+          "delta": 0
+        },
+        "sceneTriangles": {
+          "baseline": 314285,
+          "candidate": 304807,
+          "delta": -9478
+        },
+        "geometries": {
+          "baseline": 315,
+          "candidate": 312,
+          "delta": -3
+        },
+        "textures": {
+          "baseline": 60,
+          "candidate": 60,
+          "delta": 0
+        },
+        "programs": {
+          "baseline": 204,
+          "candidate": 204
+        },
+        "paintCounts": {
+          "baseline": [
+            0,
+            0
+          ],
+          "candidate": [
+            0,
+            0
+          ]
+        },
+        "frameBenchmark": {
+          "framesMeasured": 8,
+          "cpuRenderMs": {
+            "baseline": {
+              "p50": 5.75,
+              "p95": 8.055
+            },
+            "candidate": {
+              "p50": 4.25,
+              "p95": 6.88
+            }
+          },
+          "rafIntervalMs": {
+            "baseline": {
+              "p50": 2302.45,
+              "p95": 5839.3
+            },
+            "candidate": {
+              "p50": 2337,
+              "p95": 4362
+            }
+          },
+          "jsHeapUsedBytes": {
+            "baseline": 221431655,
+            "candidate": 219672701,
+            "deltaBytes": -1758954
+          },
+          "gpuTimeMs": null,
+          "gpuTimeStatus": "unmeasured (SwiftShader software renderer)"
+        }
+      },
+      {
+        "id": "close-tidal-arch",
+        "title": "Close-up: exterior tidal-arch bridge",
+        "time": "day",
+        "shadows": true,
+        "paint": false,
+        "drawCalls": {
+          "baseline": 59,
+          "candidate": 59,
+          "delta": 0
+        },
+        "sceneTriangles": {
+          "baseline": 360389,
+          "candidate": 347311,
+          "delta": -13078
+        },
+        "geometries": {
+          "baseline": 315,
+          "candidate": 312,
+          "delta": -3
+        },
+        "textures": {
+          "baseline": 60,
+          "candidate": 60,
+          "delta": 0
+        },
+        "programs": {
+          "baseline": 204,
+          "candidate": 204
+        },
+        "paintCounts": {
+          "baseline": [
+            0,
+            0
+          ],
+          "candidate": [
+            0,
+            0
+          ]
+        },
+        "frameBenchmark": {
+          "framesMeasured": 8,
+          "cpuRenderMs": {
+            "baseline": {
+              "p50": 5.15,
+              "p95": 6.355
+            },
+            "candidate": {
+              "p50": 3.35,
+              "p95": 6.52
+            }
+          },
+          "rafIntervalMs": {
+            "baseline": {
+              "p50": 5181.1,
+              "p95": 5523.22
+            },
+            "candidate": {
+              "p50": 2419.6,
+              "p95": 4152.4
+            }
+          },
+          "jsHeapUsedBytes": {
+            "baseline": 221536273,
+            "candidate": 219848695,
+            "deltaBytes": -1687578
+          },
+          "gpuTimeMs": null,
+          "gpuTimeStatus": "unmeasured (SwiftShader software renderer)"
+        }
+      },
+      {
+        "id": "close-market-stall",
+        "title": "Close-up: upper market stall & props",
+        "time": "day",
+        "shadows": true,
+        "paint": false,
+        "drawCalls": {
+          "baseline": 61,
+          "candidate": 61,
+          "delta": 0
+        },
+        "sceneTriangles": {
+          "baseline": 348541,
+          "candidate": 333687,
+          "delta": -14854
+        },
+        "geometries": {
+          "baseline": 315,
+          "candidate": 312,
+          "delta": -3
+        },
+        "textures": {
+          "baseline": 60,
+          "candidate": 60,
+          "delta": 0
+        },
+        "programs": {
+          "baseline": 204,
+          "candidate": 204
+        },
+        "paintCounts": {
+          "baseline": [
+            0,
+            0
+          ],
+          "candidate": [
+            0,
+            0
+          ]
+        }
+      },
+      {
+        "id": "far-overview",
+        "title": "Far overview: full Tidewater Plaza",
+        "time": "day",
+        "shadows": true,
+        "paint": false,
+        "drawCalls": {
+          "baseline": 299,
+          "candidate": 299,
+          "delta": 0
+        },
+        "sceneTriangles": {
+          "baseline": 992517,
+          "candidate": 974063,
+          "delta": -18454
+        },
+        "geometries": {
+          "baseline": 335,
+          "candidate": 332,
+          "delta": -3
+        },
+        "textures": {
+          "baseline": 60,
+          "candidate": 60,
+          "delta": 0
+        },
+        "programs": {
+          "baseline": 204,
+          "candidate": 204
+        },
+        "paintCounts": {
+          "baseline": [
+            0,
+            0
+          ],
+          "candidate": [
+            0,
+            0
+          ]
+        },
+        "frameBenchmark": {
+          "framesMeasured": 8,
+          "cpuRenderMs": {
+            "baseline": {
+              "p50": 14.55,
+              "p95": 20.415
+            },
+            "candidate": {
+              "p50": 6.05,
+              "p95": 11.26
+            }
+          },
+          "rafIntervalMs": {
+            "baseline": {
+              "p50": 9672.7,
+              "p95": 14096.22
+            },
+            "candidate": {
+              "p50": 3955.95,
+              "p95": 4078.99
+            }
+          },
+          "jsHeapUsedBytes": {
+            "baseline": 222038337,
+            "candidate": 220839770,
+            "deltaBytes": -1198567
+          },
+          "gpuTimeMs": null,
+          "gpuTimeStatus": "unmeasured (SwiftShader software renderer)"
+        }
+      },
+      {
+        "id": "teamA-view",
+        "title": "Team A side looking toward mid",
+        "time": "day",
+        "shadows": true,
+        "paint": false,
+        "drawCalls": {
+          "baseline": 172,
+          "candidate": 172,
+          "delta": 0
+        },
+        "sceneTriangles": {
+          "baseline": 524441,
+          "candidate": 505987,
+          "delta": -18454
+        },
+        "geometries": {
+          "baseline": 335,
+          "candidate": 332,
+          "delta": -3
+        },
+        "textures": {
+          "baseline": 60,
+          "candidate": 60,
+          "delta": 0
+        },
+        "programs": {
+          "baseline": 204,
+          "candidate": 204
+        },
+        "paintCounts": {
+          "baseline": [
+            0,
+            0
+          ],
+          "candidate": [
+            0,
+            0
+          ]
+        },
+        "frameBenchmark": {
+          "framesMeasured": 8,
+          "cpuRenderMs": {
+            "baseline": {
+              "p50": 4.85,
+              "p95": 8.55
+            },
+            "candidate": {
+              "p50": 4.65,
+              "p95": 5.66
+            }
+          },
+          "rafIntervalMs": {
+            "baseline": {
+              "p50": 5886,
+              "p95": 11629.865
+            },
+            "candidate": {
+              "p50": 6006.45,
+              "p95": 6107.565
+            }
+          },
+          "jsHeapUsedBytes": {
+            "baseline": 222119929,
+            "candidate": 221106874,
+            "deltaBytes": -1013055
+          },
+          "gpuTimeMs": null,
+          "gpuTimeStatus": "unmeasured (SwiftShader software renderer)"
+        }
+      },
+      {
+        "id": "teamB-view",
+        "title": "Team B side looking toward mid",
+        "time": "day",
+        "shadows": true,
+        "paint": false,
+        "drawCalls": {
+          "baseline": 197,
+          "candidate": 197,
+          "delta": 0
+        },
+        "sceneTriangles": {
+          "baseline": 922577,
+          "candidate": 904123,
+          "delta": -18454
+        },
+        "geometries": {
+          "baseline": 337,
+          "candidate": 334,
+          "delta": -3
+        },
+        "textures": {
+          "baseline": 60,
+          "candidate": 60,
+          "delta": 0
+        },
+        "programs": {
+          "baseline": 205,
+          "candidate": 205
+        },
+        "paintCounts": {
+          "baseline": [
+            0,
+            0
+          ],
+          "candidate": [
+            0,
+            0
+          ]
+        }
+      },
+      {
+        "id": "bridge-context-unpainted",
+        "title": "Bridge & market context (day, shadows ON, no paint)",
+        "time": "day",
+        "shadows": true,
+        "paint": false,
+        "drawCalls": {
+          "baseline": 174,
+          "candidate": 174,
+          "delta": 0
+        },
+        "sceneTriangles": {
+          "baseline": 535433,
+          "candidate": 516979,
+          "delta": -18454
+        },
+        "geometries": {
+          "baseline": 338,
+          "candidate": 335,
+          "delta": -3
+        },
+        "textures": {
+          "baseline": 60,
+          "candidate": 60,
+          "delta": 0
+        },
+        "programs": {
+          "baseline": 205,
+          "candidate": 205
+        },
+        "paintCounts": {
+          "baseline": [
+            0,
+            0
+          ],
+          "candidate": [
+            0,
+            0
+          ]
+        }
+      },
+      {
+        "id": "bridge-context-shadows-off",
+        "title": "Bridge & market context (day, shadows OFF, no paint)",
+        "time": "day",
+        "shadows": false,
+        "paint": false,
+        "drawCalls": {
+          "baseline": 174,
+          "candidate": 174,
+          "delta": 0
+        },
+        "sceneTriangles": {
+          "baseline": 535433,
+          "candidate": 516979,
+          "delta": -18454
+        },
+        "geometries": {
+          "baseline": 338,
+          "candidate": 335,
+          "delta": -3
+        },
+        "textures": {
+          "baseline": 60,
+          "candidate": 60,
+          "delta": 0
+        },
+        "programs": {
+          "baseline": 209,
+          "candidate": 209
+        },
+        "paintCounts": {
+          "baseline": [
+            0,
+            0
+          ],
+          "candidate": [
+            0,
+            0
+          ]
+        }
+      },
+      {
+        "id": "bridge-context-painted",
+        "title": "Bridge & market context (day, shadows ON, painted)",
+        "time": "day",
+        "shadows": true,
+        "paint": true,
+        "drawCalls": {
+          "baseline": 154,
+          "candidate": 154,
+          "delta": 0
+        },
+        "sceneTriangles": {
+          "baseline": 708231,
+          "candidate": 689835,
+          "delta": -18396
+        },
+        "geometries": {
+          "baseline": 340,
+          "candidate": 337,
+          "delta": -3
+        },
+        "textures": {
+          "baseline": 60,
+          "candidate": 60,
+          "delta": 0
+        },
+        "programs": {
+          "baseline": 210,
+          "candidate": 210
+        },
+        "paintCounts": {
+          "baseline": [
+            507,
+            0
+          ],
+          "candidate": [
+            501,
+            0
+          ]
+        }
+      },
+      {
+        "id": "bridge-context-dusk",
+        "title": "Bridge & market context (dusk, shadows ON, no paint)",
+        "time": "dusk",
+        "shadows": true,
+        "paint": false,
+        "drawCalls": {
+          "baseline": 180,
+          "candidate": 178,
+          "delta": -2
+        },
+        "sceneTriangles": {
+          "baseline": 532369,
+          "candidate": 514601,
+          "delta": -17768
+        },
+        "geometries": {
+          "baseline": 365,
+          "candidate": 356,
+          "delta": -9
+        },
+        "textures": {
+          "baseline": 60,
+          "candidate": 60,
+          "delta": 0
+        },
+        "programs": {
+          "baseline": 213,
+          "candidate": 212
+        },
+        "paintCounts": {
+          "baseline": [
+            0,
+            0
+          ],
+          "candidate": [
+            0,
+            0
+          ]
+        }
+      }
+    ]
+  },
+  "losslessPngComparison": {
+    "views": [
+      {
+        "view": "close-canopy-market.png",
+        "width": 1440,
+        "height": 900,
+        "mae": 0.082204,
+        "rmse": 1.529418,
+        "maxChannelDiff": 145,
+        "diffPixelsGt0Pct": 1.70478,
+        "diffPixelsGt2Pct": 0.62469,
+        "diffPixelsGt8Pct": 0.34151,
+        "psnrDb": 44.44,
+        "diffPixelsGt0Count": 22094,
+        "diffPixelsGt8Count": 4426,
+        "bboxGt0": [
+          0,
+          272,
+          1439,
+          728
+        ],
+        "bboxGt8": [
+          0,
+          276,
+          1439,
+          727
+        ]
+      },
+      {
+        "view": "close-tidal-arch.png",
+        "width": 1440,
+        "height": 900,
+        "mae": 0.125472,
+        "rmse": 1.398852,
+        "maxChannelDiff": 130,
+        "diffPixelsGt0Pct": 3.72847,
+        "diffPixelsGt2Pct": 1.48719,
+        "diffPixelsGt8Pct": 0.51867,
+        "psnrDb": 45.215,
+        "diffPixelsGt0Count": 48321,
+        "diffPixelsGt8Count": 6722,
+        "bboxGt0": [
+          96,
+          304,
+          1370,
+          854
+        ],
+        "bboxGt8": [
+          220,
+          307,
+          1370,
+          854
+        ]
+      },
+      {
+        "view": "close-market-stall.png",
+        "width": 1440,
+        "height": 900,
+        "mae": 0.013113,
+        "rmse": 0.477818,
+        "maxChannelDiff": 102,
+        "diffPixelsGt0Pct": 0.50463,
+        "diffPixelsGt2Pct": 0.13326,
+        "diffPixelsGt8Pct": 0.05224,
+        "psnrDb": 54.546,
+        "diffPixelsGt0Count": 6540,
+        "diffPixelsGt8Count": 677,
+        "bboxGt0": [
+          0,
+          353,
+          1008,
+          524
+        ],
+        "bboxGt8": [
+          0,
+          363,
+          1003,
+          523
+        ]
+      },
+      {
+        "view": "far-overview.png",
+        "width": 1440,
+        "height": 900,
+        "mae": 0.025686,
+        "rmse": 1.015984,
+        "maxChannelDiff": 185,
+        "diffPixelsGt0Pct": 0.52708,
+        "diffPixelsGt2Pct": 0.15779,
+        "diffPixelsGt8Pct": 0.09244,
+        "psnrDb": 47.993,
+        "diffPixelsGt0Count": 6831,
+        "diffPixelsGt8Count": 1198,
+        "bboxGt0": [
+          369,
+          282,
+          1074,
+          799
+        ],
+        "bboxGt8": [
+          380,
+          288,
+          1074,
+          762
+        ]
+      },
+      {
+        "view": "teamA-view.png",
+        "width": 1440,
+        "height": 900,
+        "mae": 0.011011,
+        "rmse": 0.595326,
+        "maxChannelDiff": 151,
+        "diffPixelsGt0Pct": 0.23279,
+        "diffPixelsGt2Pct": 0.07577,
+        "diffPixelsGt8Pct": 0.04213,
+        "psnrDb": 52.636,
+        "diffPixelsGt0Count": 3017,
+        "diffPixelsGt8Count": 546,
+        "bboxGt0": [
+          0,
+          313,
+          1248,
+          417
+        ],
+        "bboxGt8": [
+          0,
+          313,
+          1241,
+          415
+        ]
+      },
+      {
+        "view": "teamB-view.png",
+        "width": 1440,
+        "height": 900,
+        "mae": 0.008437,
+        "rmse": 0.435907,
+        "maxChannelDiff": 137,
+        "diffPixelsGt0Pct": 0.20347,
+        "diffPixelsGt2Pct": 0.06636,
+        "diffPixelsGt8Pct": 0.03696,
+        "psnrDb": 55.343,
+        "diffPixelsGt0Count": 2637,
+        "diffPixelsGt8Count": 479,
+        "bboxGt0": [
+          0,
+          272,
+          1243,
+          417
+        ],
+        "bboxGt8": [
+          0,
+          272,
+          1241,
+          413
+        ]
+      },
+      {
+        "view": "bridge-context-unpainted.png",
+        "width": 1440,
+        "height": 900,
+        "mae": 0.022385,
+        "rmse": 0.859314,
+        "maxChannelDiff": 199,
+        "diffPixelsGt0Pct": 0.61381,
+        "diffPixelsGt2Pct": 0.17654,
+        "diffPixelsGt8Pct": 0.0794,
+        "psnrDb": 49.448,
+        "diffPixelsGt0Count": 7955,
+        "diffPixelsGt8Count": 1029,
+        "bboxGt0": [
+          0,
+          178,
+          1439,
+          854
+        ],
+        "bboxGt8": [
+          5,
+          178,
+          1439,
+          854
+        ]
+      },
+      {
+        "view": "bridge-context-shadows-off.png",
+        "width": 1440,
+        "height": 900,
+        "mae": 0.022385,
+        "rmse": 0.859314,
+        "maxChannelDiff": 199,
+        "diffPixelsGt0Pct": 0.61381,
+        "diffPixelsGt2Pct": 0.17654,
+        "diffPixelsGt8Pct": 0.0794,
+        "psnrDb": 49.448,
+        "diffPixelsGt0Count": 7955,
+        "diffPixelsGt8Count": 1029,
+        "bboxGt0": [
+          0,
+          178,
+          1439,
+          854
+        ],
+        "bboxGt8": [
+          5,
+          178,
+          1439,
+          854
+        ]
+      },
+      {
+        "view": "bridge-context-painted.png",
+        "width": 1440,
+        "height": 900,
+        "mae": 0.096132,
+        "rmse": 2.262778,
+        "maxChannelDiff": 237,
+        "diffPixelsGt0Pct": 0.95764,
+        "diffPixelsGt2Pct": 0.48418,
+        "diffPixelsGt8Pct": 0.26651,
+        "psnrDb": 41.038,
+        "diffPixelsGt0Count": 12411,
+        "diffPixelsGt8Count": 3454,
+        "bboxGt0": [
+          0,
+          201,
+          1439,
+          854
+        ],
+        "bboxGt8": [
+          5,
+          206,
+          1439,
+          854
+        ]
+      },
+      {
+        "view": "bridge-context-dusk.png",
+        "width": 1440,
+        "height": 900,
+        "mae": 0.019332,
+        "rmse": 0.754439,
+        "maxChannelDiff": 178,
+        "diffPixelsGt0Pct": 0.5966,
+        "diffPixelsGt2Pct": 0.19012,
+        "diffPixelsGt8Pct": 0.07855,
+        "psnrDb": 50.578,
+        "diffPixelsGt0Count": 7732,
+        "diffPixelsGt8Count": 1018,
+        "bboxGt0": [
+          0,
+          176,
+          1439,
+          854
+        ],
+        "bboxGt8": [
+          0,
+          176,
+          1438,
+          852
+        ]
+      }
+    ],
+    "edgeDiagnosis": {
+      "close-canopy-market.png": {
+        "diffGt8Pixels": 4426,
+        "bboxGt8": [
+          0,
+          276,
+          1439,
+          727
+        ],
+        "onOrNearBaselineContrastEdgePct": 97.2,
+        "horizontalRunP50Px": 1,
+        "verticalRunP50Px": 1,
+        "cause": "適応チューブ軸分割（canopy-outer/inner・cable）の1px未満シルエット/法線補間差およびエッジ境界。異常なズレ・破綻なし。"
+      },
+      "close-tidal-arch.png": {
+        "diffGt8Pixels": 6722,
+        "bboxGt8": [
+          220,
+          307,
+          1370,
+          854
+        ],
+        "onOrNearBaselineContrastEdgePct": 98.19,
+        "horizontalRunP50Px": 2,
+        "verticalRunP50Px": 1,
+        "cause": "適応チューブ軸分割（tidal-arch）のアーチ輪郭・陰影補間エッジ差（98.19%がベースラインエッジ2px以内）。異常なズレ・破綻なし。"
+      },
+      "bridge-context-painted.png": {
+        "diffGt8Pixels": 3454,
+        "bboxGt8": [
+          5,
+          206,
+          1439,
+          854
+        ],
+        "onOrNearBaselineContrastEdgePct": 73.22,
+        "paintCountsBaseline": [
+          507,
+          0
+        ],
+        "paintCountsCandidate": [
+          501,
+          0
+        ],
+        "cause": "exteriorPlanter の SphereGeometry 共有化等で初期化時の Three.js UUID 生成回数（Math.random消費回数）が変化し、固定seed=1985での射撃スプレッドが6セル分変動（[507,0]→[501,0]）したことが主因。unpainted同視点は MAE=0.02238 / PSNR=49.448dB。"
+      }
+    }
+  },
+  "officialBrowserScripts": {
+    "scripts/check-inkwave-map3-browser.mjs": {
+      "status": "BLOCKED_BY_SANDBOX_POLICY",
+      "command": "node scripts/check-inkwave-map3-browser.mjs --site /dev/shm/tidewater-pr2101/_site --evidence-dir /tmp/tidewater-bench/browser-evidence",
+      "error": "page.goto: net::ERR_BLOCKED_BY_ADMINISTRATOR at http://127.0.0.1:<port>/?map=tidewater&debug=1",
+      "note": "スクリプト本体は http://127.0.0.1:<port> へ直接遷移する設計であり、当コンテナの Chromium 管理者ポリシーで 127.0.0.1 がブロックされるため完走不可（未改変で検証）。"
+    },
+    "scripts/check-map3-liveliness.mjs": {
+      "status": "BLOCKED_BY_SANDBOX_POLICY",
+      "command": "node scripts/check-map3-liveliness.mjs --site /dev/shm/tidewater-pr2101/_site --evidence-dir /tmp/tidewater-bench/liveliness-evidence --label candidate",
+      "error": "page.goto: net::ERR_BLOCKED_BY_ADMINISTRATOR at http://127.0.0.1:<port>/?map=tidewater&debug=1",
+      "note": "同様に http://127.0.0.1:<port> 直アクセスがコンテナの Chromium ポリシーによりブロックされるため完走不可（未改変で検証）。"
+    }
+  },
+  "testsAndGates": [
+    {
+      "name": "map3-art-geometry.test.mjs",
+      "cmd": "node --experimental-vm-modules --test patches/local-quality/tests/map3-art-geometry.test.mjs",
+      "status": "PASS",
+      "exitCode": 0,
+      "durationMs": 6913
+    },
+    {
+      "name": "paint-mips-and-map3-art-opt.test.mjs",
+      "cmd": "node --experimental-vm-modules --test patches/local-quality/tests/paint-mips-and-map3-art-opt.test.mjs",
+      "status": "PASS",
+      "exitCode": 0,
+      "durationMs": 8568
+    },
+    {
+      "name": "map3-architecture-gameplay.test.mjs",
+      "cmd": "node --experimental-vm-modules --test patches/local-quality/tests/map3-architecture-gameplay.test.mjs",
+      "status": "PASS",
+      "exitCode": 0,
+      "durationMs": 17979
+    },
+    {
+      "name": "map3-architecture-structure.test.mjs",
+      "cmd": "node --experimental-vm-modules --test patches/local-quality/tests/map3-architecture-structure.test.mjs",
+      "status": "PASS",
+      "exitCode": 0,
+      "durationMs": 260
+    },
+    {
+      "name": "map3-terrain.test.mjs",
+      "cmd": "node --experimental-vm-modules --test patches/local-quality/tests/map3-terrain.test.mjs",
+      "status": "PASS",
+      "exitCode": 0,
+      "durationMs": 13020
+    },
+    {
+      "name": "map3-ranked.test.mjs",
+      "cmd": "node --experimental-vm-modules --test patches/local-quality/tests/map3-ranked.test.mjs",
+      "status": "PASS",
+      "exitCode": 0,
+      "durationMs": 2574
+    },
+    {
+      "name": "stage-route-layout.test.mjs",
+      "cmd": "node --experimental-vm-modules --test patches/local-quality/tests/stage-route-layout.test.mjs",
+      "status": "FAIL",
+      "exitCode": 1,
+      "durationMs": 936,
+      "note": "既知ベースライン失敗と完全一致: 'tidewater: incorrect support near -25,0,-12 got -24.5,-1,-11.5'"
+    },
+    {
+      "name": "map3-terrain-minimap.test.mjs",
+      "cmd": "node --experimental-vm-modules --test patches/local-quality/tests/map3-terrain-minimap.test.mjs",
+      "status": "PASS",
+      "exitCode": 0,
+      "durationMs": 12264
+    },
+    {
+      "name": "map3-floor-finish.test.mjs",
+      "cmd": "node --experimental-vm-modules --test patches/local-quality/tests/map3-floor-finish.test.mjs",
+      "status": "PASS",
+      "exitCode": 0,
+      "durationMs": 1176
+    },
+    {
+      "name": "map3-stickers.test.mjs",
+      "cmd": "node --experimental-vm-modules --test patches/local-quality/tests/map3-stickers.test.mjs",
+      "status": "PASS",
+      "exitCode": 0,
+      "durationMs": 1158
+    },
+    {
+      "name": "inkwave-direct-source-ownership.test.mjs",
+      "cmd": "node --test scripts/tests/inkwave-direct-source-ownership.test.mjs",
+      "status": "PASS",
+      "exitCode": 0,
+      "durationMs": 892
+    },
+    {
+      "name": "inkwave-lossless-lightmap.test.mjs",
+      "cmd": "node --test scripts/tests/inkwave-lossless-lightmap.test.mjs",
+      "status": "PASS",
+      "exitCode": 0,
+      "durationMs": 1425
+    },
+    {
+      "name": "npm run check:patches",
+      "cmd": "npm run check:patches",
+      "status": "PASS",
+      "exitCode": 0,
+      "durationMs": 269
+    },
+    {
+      "name": "npm run audit:migration",
+      "cmd": "npm run audit:migration",
+      "status": "PASS",
+      "exitCode": 0,
+      "durationMs": 967
+    },
+    {
+      "name": "npm run check:budget",
+      "cmd": "npm run check:budget",
+      "status": "PASS",
+      "exitCode": 0,
+      "durationMs": 1178
+    },
+    {
+      "name": "tidewater-mesh-opt.test.mjs (新規回帰テスト)",
+      "cmd": "node --experimental-vm-modules --test scripts/tests/tidewater-mesh-opt.test.mjs",
+      "status": "PASS",
+      "exitCode": 0,
+      "testsPassed": 4,
+      "testsTotal": 4
+    }
+  ],
+  "unmeasuredItems": [
+    "実機GPU（デスクトップ/モバイルGPU）でのフレーム時間・シェーダ実行時間・ラスタライズ負荷（SwiftShader ソフトウェアレンダラ計測のため）",
+    "WebGL2 GPUタイマークエリ（EXT_disjoint_timer_query_webgl2 未計測 / SwiftShader環境）",
+    "scripts/check-inkwave-map3-browser.mjs および scripts/check-map3-liveliness.mjs の完走（コンテナ内 Chromium の 127.0.0.1 URLBlocklist ポリシーによる ERR_BLOCKED_BY_ADMINISTRATOR のため）"
+  ]
+}
