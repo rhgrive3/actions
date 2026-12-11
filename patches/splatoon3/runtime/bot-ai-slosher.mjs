@@ -32,8 +32,25 @@
 
 import { botRawWeaponFamily } from './bot-turf-paint.mjs';
 import { specialAllowsMain } from './bot-special-movement.mjs';
+import { botNoteThreat, botThreatReach } from './bot-engagement.mjs';
 
 const EPS = 1e-6;
+
+// DUEL-20261211-N12-EXPLOSHER-LANE (washtub only): submerged re-space along a
+// probed rear own-ink lane. Margin = enemy kid closing speed (PLAYER.runSpeed
+// 6.0, config.js) x worst trigger lag (perception think max 0.25s, bots.js,
+// + 16F windup transform lock; measured lock remainder max 0.267s over base
+// probe2 samples 2026-12-11, postShotLock unset on the catalog weapon).
+// Exit gain = (swimSpeed 11.8 - runSpeed 6.0) x one 55F lob cycle: the swim
+// replaces exactly one cycle of suppressed fire at best (upper bound; swim
+// accel makes realized gain smaller - reported from candidate events).
+const LANE_MARGIN_M = 6.0 * (0.25 + 16 / 60);
+const LANE_EXIT_GAIN_M = (11.8 - 6.0) * (55 / 60);
+const LANE_TIMEOUT_S = 110 / 60; // two 55F lob cycles, then emerge wherever we are
+const LANE_OFF_LANE_ABORT_S = 0.5; // >0.5s swimming off own ink aborts (enemy-ink 20dps => ~10hp)
+const LANE_PROBE_CD_S = 0.25; // one probe per perception cadence at most
+const LANE_CLOSING_M = 1.0; // >1m closed per 0.5s window = sustained >2m/s closing
+const LANE_CLOSING_WINDOW_S = 0.5;
 
 export const SLOSHER_ARCHETYPES = Object.freeze({
   tri: Object.freeze({
@@ -276,6 +293,18 @@ function getSlosherState(brain, actor) {
       secondWaveT: 0,
       combatRefillLatch: false,
       disengageT: 0,
+      laneActive: false,
+      laneT: 0,
+      laneExitDist: 0,
+      laneTarget: null,
+      laneEpisodeTarget: null,
+      laneUsed: false,
+      laneHistT: null,
+      laneHistDist: 0,
+      laneHistPrevDist: 0,
+      laneOffT: 0,
+      laneProbeCd: 0,
+      _laneStats: { own: 0, enemy: 0, empty: 0, n: 0 },
       life: null,
       _aimOut: { wantYaw: 0, wantPitch: 0 },
     };
@@ -294,6 +323,14 @@ function getSlosherState(brain, actor) {
       // never enter this block, so their A behaviour is unchanged.
       st.disengageT = 0;
       st.combatRefillLatch = false;
+      st.laneActive = false;
+      st.laneT = 0;
+      st.laneUsed = false;
+      st.laneTarget = null;
+      st.laneEpisodeTarget = null;
+      st.laneHistT = null;
+      st.laneOffT = 0;
+      st.laneProbeCd = 0;
       st.prevCombatCd = 0;
       st.coverShots = 0;
       st.lastCoverTarget = null;
@@ -351,75 +388,6 @@ export function resolveSlosherArchetype(weapon) {
   if (id.includes('washtub') || id.includes('explosher')) return SLOSHER_ARCHETYPES.explosher;
   if (id.includes('double') || id.includes('dread') || id.includes('moprin')) return SLOSHER_ARCHETYPES.dread;
   return SLOSHER_ARCHETYPES.bucket;
-}
-
-
-// DUEL-20261211-EXPLOSHER-LEAD: real Explosher lob flight time (spawn -> horizontal
-// distance along the fitted pitch of computeSlosherCombatPitch), replacing the
-// shared straight-line flight term dist/(projSpeed*0.88) for WeaponSlosherWashtub.
-// Derived from the catalog MoveParam as stepped by advance() in
-// main-weapon-catalog.mjs: SpawnSpeedGround=1.4105 (x60 m/s) with
-// AddSpawnSpeedYRateByXZ=0.10 lift on the horizontal component, GoStraight 8F,
-// Brake 1F (AirResist 0.10, Gravity 0.04), then Free (AirResist 0.12, Gravity 0.05).
-// Logic-only probe firing real lobs in the source fixture and an analytic replica
-// of advance() agree frame-exact (landing distance and time-to-distance).
-// The straight-line term underestimates flight time by 0.03 s at 12 m, 0.06 s at
-// 16 m and 0.23 s at 20.7 m; measured from spawn (where aim is committed during
-// windup tracking) the old windup+flight lead over-leads lateral movers, and the
-// over-lead shrinks with range as the real arc time grows. Knots: dist m -> tof s
-// (probe-anchored; [10]=0.1207 and [20.7]=0.4257 are fixture-probe t_at_dist values).
-// Lead used below is tof + 2/aimOmega: production aimYaw is a critically-damped
-// spring toward wantYaw (bots.js _tail, om=diff.aimOmega, normal=13), whose
-// steady-state ramp delay is 2/om, so at spawn aimYaw tracks wantYaw from
-// 2/om seconds ago; adding it back makes the spawn-time aim point the intercept
-// point pos + vel*tof for a constant-velocity target. Bench note: the adoption
-// benches hardcoded 2/13 (harness runs normal diff, aimOmega=13) and predate the
-// [10]/[20.7] knot corrections (<=0.014 s).
-const EXPLOSHER_TOF_KNOTS = Object.freeze([
-  [0, 0], [0.5, 0.0061], [1, 0.0123], [2, 0.0252], [3, 0.0378], [4, 0.05],
-  [5, 0.0622], [6, 0.0737], [7, 0.0833], [8, 0.0972], [9, 0.109], [10, 0.1207],
-  [11, 0.1325], [12, 0.1455], [13, 0.1597], [14, 0.1754], [15, 0.1932],
-  [16, 0.2136], [17, 0.2376], [18, 0.2667], [19, 0.3048], [20, 0.36], [20.7, 0.4257], [21, 0.4333],
-]);
-
-export function computeExplosherFlightTime(dist) {
-  const d = Number.isFinite(dist) && dist > 0 ? dist : 0;
-  const knots = EXPLOSHER_TOF_KNOTS;
-  const last = knots[knots.length - 1];
-  const prev = knots[knots.length - 2];
-  if (d >= last[0]) {
-    // Extrapolate with the last segment slope instead of clamping flat: tof is
-    // steepest near max range (0.36 s @20 m -> 0.4333 s @21 m), and the fire
-    // gate reach extends to ~1.05x range (21.7 m for Washtub).
-    const slope = (last[1] - prev[1]) / (last[0] - prev[0]);
-    return last[1] + slope * (d - last[0]);
-  }
-  for (let i = 1; i < knots.length; i++) {
-    if (d <= knots[i][0]) {
-      const [d0, t0] = knots[i - 1];
-      const [d1, t1] = knots[i];
-      return t0 + (t1 - t0) * ((d - d0) / (d1 - d0));
-    }
-  }
-  return 0;
-}
-
-/**
- * Explosher-only lead correction: re-aims wantYaw from the shared bots.js lead
- * (windup + dist/(projSpeed*0.88)) to tof_real + aim-spring ramp delay 2/aimOmega
- * (aimOmega = brain.diff.aimOmega, fallback 13 as in bots.js _tail), preserving the exact
- * human aim-error offset (wantYaw - oldLeadYaw). (vx, vz) is the visible tracked
- * target's velocity; callers must only pass it for a confirmed-visible target.
- */
-export function computeExplosherLeadYaw({ dx, dz, dist, vx, vz, projSpeed, windup, wantYaw, aimOmega }) {
-  const safeDist = Number.isFinite(dist) && dist >= 0 ? dist : 0;
-  const oldLead = (Number.isFinite(windup) && windup > 0 ? windup : 0.13)
-    + safeDist / ((Number.isFinite(projSpeed) && projSpeed > 0 ? projSpeed : 15) * 0.88);
-  const omega = Number.isFinite(aimOmega) && aimOmega > 0 ? aimOmega : 13;
-  const newLead = computeExplosherFlightTime(safeDist) + 2 / omega;
-  const oldAim = Math.atan2(dx + vx * oldLead, dz + vz * oldLead);
-  const newAim = Math.atan2(dx + vx * newLead, dz + vz * newLead);
-  return wantYaw + angleDiff(newAim, oldAim);
 }
 
 /**
@@ -519,6 +487,7 @@ export function applySlosherCombat(brain, G, actor, dt, move, ctx) {
     st.combatRefillLatch = false;
     st.secondWaveT = 0;
     st.disengageT = 0;
+    st.laneActive = false;
     return null;
   }
   const arch = resolveSlosherArchetype(w);
@@ -559,29 +528,6 @@ export function applySlosherCombat(brain, G, actor, dt, move, ctx) {
   const safeWantPitch = finite(ctx.wantPitch, 0);
   const enemyVisible = ctx.enemyVisible === true;
   const aimed = ctx.aimed === true;
-
-  // DUEL-20261211-EXPLOSHER-LEAD: Explosher-only lead yaw from the real lob flight
-  // time. Velocity is read only from the tracked target on a confirmed-visible
-  // tick (seeTimer > 1, the same fair-play gate as lastSeenPos recording); the
-  // tracked ghost zeroes velocity while hidden, and non-target sloshers never
-  // enter this branch, so their wantYaw stays byte-identical.
-  let leadYaw = safeWantYaw;
-  if (
-    arch.key === 'explosher' &&
-    enemyVisible &&
-    Number.isFinite(brain.seeTimer) && brain.seeTimer > 1 + 1e-9 &&
-    typeof brain._trackedTarget === 'function'
-  ) {
-    const trackedVel = brain._trackedTarget()?.vel;
-    if (Number.isFinite(trackedVel?.x) && Number.isFinite(trackedVel?.z)) {
-      leadYaw = computeExplosherLeadYaw({
-        dx: safeDx, dz: safeDz, dist: safeDist,
-        vx: trackedVel.x, vz: trackedVel.z,
-        projSpeed: w?.projSpeed, windup: w?.windup, wantYaw: safeWantYaw,
-        aimOmega: brain.diff?.aimOmega,
-      });
-    }
-  }
 
   const rawRange = Number.isFinite(ctx.range) && ctx.range > 0
     ? ctx.range
@@ -631,6 +577,103 @@ export function applySlosherCombat(brain, G, actor, dt, move, ctx) {
   if (enemyVisible || st.lastCoverTarget !== brain.target) {
     st.coverShots = 0;
     st.lastCoverTarget = brain.target || null;
+  }
+
+  // 0L. Explosher submerged lane re-space (DUEL-20261211-N12-EXPLOSHER-LANE):
+  // entry only on a confirmed tick (seeTimer>1) with noted threat reach,
+  // closing (or already inside reach), own ink underfoot AND probed behind
+  // (2m & 4m, own>0.6 mirroring _pickRefill). The probe certifies the entry
+  // segment only, not the whole swim path; guards + off-lane abort + timeout
+  // are the path protection. One entry per continuous target episode.
+  if (arch.key === 'explosher') {
+    const lane = brain._explosherLane || (brain._explosherLane = {
+      entries: 0, ticks: 0, probePass: 0, probeFail: 0, finishSuppress: 0, exits: 0,
+    });
+    const laneTargetNow = brain.target || null;
+    if (st.laneEpisodeTarget !== laneTargetNow) {
+      st.laneEpisodeTarget = laneTargetNow;
+      st.laneUsed = false;
+      if (st.laneTarget !== laneTargetNow) st.laneActive = false;
+    }
+    const laneTNow = finite(brain.t, 0);
+    if (st.laneHistT === null) {
+      st.laneHistT = laneTNow;
+      st.laneHistDist = safeDist;
+      st.laneHistPrevDist = safeDist;
+    } else if (laneTNow - st.laneHistT >= LANE_CLOSING_WINDOW_S) {
+      st.laneHistPrevDist = st.laneHistDist;
+      st.laneHistDist = safeDist;
+      st.laneHistT = laneTNow;
+    }
+    const laneClosing = (st.laneHistPrevDist - safeDist) > LANE_CLOSING_M;
+    st.laneProbeCd = Math.max(0, st.laneProbeCd - safeDt);
+    const laneDy = Number.isFinite(ctx.dy)
+      ? ctx.dy
+      : (enemyVisible && actor?.pos && Number.isFinite(typeof brain._trackedTarget === 'function' ? brain._trackedTarget()?.pos?.y : brain.target?.pos?.y) ? (typeof brain._trackedTarget === 'function' ? brain._trackedTarget()?.pos?.y : brain.target?.pos?.y) - actor.pos.y : 0);
+    const laneGuardsOk = laneDy > -0.9 && ctx?.preserveMove !== true
+      && !isNearWaterSafe(brain, actor, 1.8) && (brain.noProg || 0) < 0.25;
+    if (st.laneActive) {
+      st.laneT += safeDt;
+      if (!laneTargetNow || st.laneTarget !== laneTargetNow || !laneGuardsOk) {
+        st.laneActive = false;
+      } else if (!onOwnInk) {
+        st.laneOffT += safeDt;
+        if (st.laneOffT > LANE_OFF_LANE_ABORT_S) st.laneActive = false;
+      } else {
+        st.laneOffT = 0;
+      }
+      if (st.laneActive && (safeDist >= st.laneExitDist || st.laneT >= LANE_TIMEOUT_S)) {
+        st.laneActive = false;
+      }
+      if (!st.laneActive) lane.exits++;
+    }
+    if (!st.laneActive && !st.laneUsed && laneTargetNow && (brain.seeTimer || 0) > 1 + 1e-9) {
+      botNoteThreat(brain);
+      const noted = brain._threatTarget === laneTargetNow
+        && laneTargetNow.weapon && Number.isFinite(laneTargetNow.weapon.range);
+      if (noted && laneGuardsOk && onOwnInk && enemyVisible) {
+        const reach = botThreatReach(brain);
+        const trigger = Math.min(sweetMin, reach + LANE_MARGIN_M);
+        if (safeDist < trigger && (laneClosing || safeDist < reach)) {
+          const finishing = Number.isFinite(laneTargetNow.hp) && laneTargetNow.hp <= 90
+            && cooldown <= EPS && aimed && safeInk >= minShotInk;
+          if (finishing) {
+            lane.finishSuppress++;
+          } else if (st.laneProbeCd <= 0) {
+            let probePass = false;
+            const paint = G?.paint;
+            if (paint && typeof paint.regionStats === 'function' && actor.pos && safeDist > 0.01) {
+              probePass = true;
+              for (const pd of [2, 4]) {
+                paint.regionStats(actor.pos.x - nx * pd, actor.pos.y, actor.pos.z - nz * pd, 1.2, actor.team, st._laneStats);
+                if (!st._laneStats.n || !(st._laneStats.own > 0.6)) { probePass = false; break; }
+              }
+            }
+            if (probePass) {
+              lane.probePass++;
+              lane.entries++;
+              st.laneActive = true;
+              st.laneT = 0;
+              st.laneOffT = 0;
+              st.laneTarget = laneTargetNow;
+              st.laneUsed = true;
+              st.laneExitDist = clampVal(safeDist + LANE_EXIT_GAIN_M, sweetMin, sweetPref);
+            } else {
+              lane.probeFail++;
+              st.laneProbeCd = LANE_PROBE_CD_S;
+            }
+          }
+        }
+      }
+    }
+    if (st.laneActive) {
+      lane.ticks++;
+      setMoveXZ(move, -nx, -nz);
+      it.fire = false;
+      it.squid = true;
+      it.jump = false;
+      return null;
+    }
   }
 
   // 0. Explosher emergency rear squid disengage latch under close low-HP threat
@@ -749,7 +792,7 @@ export function applySlosherCombat(brain, G, actor, dt, move, ctx) {
       : NaN;
     let sloshAimed;
     if (arch.key === 'explosher' && Number.isFinite(brain.aimYaw) && Number.isFinite(brain.aimPitch)) {
-      const yawErr = Math.abs(angleDiff(brain.aimYaw, leadYaw));
+      const yawErr = Math.abs(angleDiff(brain.aimYaw, safeWantYaw));
       const pitchErrAim = Math.abs(brain.aimPitch - explosherPitch);
       sloshAimed = aimed || (safeDist < reach && Math.hypot(yawErr, pitchErrAim) < arch.sloshAimOffTol);
     } else {
@@ -843,7 +886,7 @@ export function applySlosherCombat(brain, G, actor, dt, move, ctx) {
   }
 
   if (pitchAdjusted) {
-    st._aimOut.wantYaw = leadYaw;
+    st._aimOut.wantYaw = safeWantYaw;
     st._aimOut.wantPitch = outPitch;
     return st._aimOut;
   }
