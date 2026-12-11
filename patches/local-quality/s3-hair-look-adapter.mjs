@@ -1759,10 +1759,18 @@ function buildHair(styleIdx, hatIdx = 0, browIdx = 0, lod = 'hero') {`, 'Knot cl
     return headSurf(az,el,off+nape+iwSwoopClearance+lip-basin,new V3());`,'shallow circular tissue at Pony crown');
     code = once(code,"  if (swoop && !hat?.rim) for (let j = 0; j < rows.length; j++)", "  if (iwPony) for (let i=0;i<col.length;i+=3) col[i] = 2.60;\n  if (swoop && !hat?.rim) for (let j = 0; j < rows.length; j++)",'Pony crown marker');
     code = once(code,'const band=torus(0.048,0.0045,8,40); band.rotateX(Math.PI/2); band.scale(1,1,0.95); band.translate(HEAD_C.x,HEAD_C.y+0.194,HEAD_C.z-0.026);','const band=torus(lo?0.040:0.043,lo?0.0050:0.0074,8,40); band.rotateX(Math.PI*0.34); band.scale(1,1,0.95); band.translate(HEAD_C.x,HEAD_C.y+(lo?0.185:0.188),HEAD_C.z-(lo?0.073:0.076));','Knot tie follows gathered root');
-    code = once(code,"B.add(band,{ex:GEAR.fabric,color:_c.setRGB(0.4,0.27,0.12),bone:'head'});", `B.add(band,{ex:GEAR.fabric,color:_c.setRGB(0.43,0.68,0.055),bone:'head'});
+    code = once(code,"B.add(band,{ex:GEAR.fabric,color:_c.setRGB(0.4,0.27,0.12),bone:'head'});", `const knotDye = (p, upper) => {
+      const x=p.x-HEAD_C.x, z=p.z-HEAD_C.z;
+      const a=Math.atan2(z+(upper?0.083:0.076),x);
+      const cell=0.5+0.5*Math.sin(3*a+0.42*Math.sin(8*a+(upper?0.7:1.8))+(upper?1.3:-0.5));
+      const gold=sstep(0.36,0.78,cell);
+      // Irregular yellow cloth patches wrap both green bands without decals.
+      return _c.setRGB(lerp(upper?0.49:0.37,0.82,gold),lerp(upper?0.73:0.66,0.64,gold),lerp(0.055,0.026,gold));
+    };
+    B.add(band,{ex:GEAR.fabric,color:lo?_c.setRGB(0.43,0.68,0.055):p=>knotDye(p,false),bone:'head'});
     const wrap=torus(lo?0.038:0.042,lo?0.0046:0.0068,8,32); wrap.rotateX(Math.PI*0.35); wrap.scale(1,1,0.96);
     wrap.translate(HEAD_C.x,HEAD_C.y+(lo?0.194:0.198),HEAD_C.z-(lo?0.080:0.083));
-    B.add(wrap,{ex:GEAR.fabric,color:_c.setRGB(0.56,0.72,0.073),bone:'head'});`, 'Knot contrasting doubled tie');
+    B.add(wrap,{ex:GEAR.fabric,color:lo?_c.setRGB(0.56,0.72,0.073):p=>knotDye(p,true),bone:'head'});`, 'Knot contrasting doubled tie');
     code = once(code,'hatCtx ? 0.009 : 0.0135, 13, hatCtx ? 0.0018 : 0.0032','hatCtx ? 0.009 : 0.0075, 13, hatCtx ? 0.0018 : 0.0014','Pony modest gathering cuff');
     code = once(code,"B.add(g, { ex: GEAR.fabric, color: gcol(-2, 1.0), bone: hb(0, 0) });\n      // a small team-ink bead", "B.add(g, { ex: GEAR.fabric, color: hatCtx ? gcol(-2, 1.0) : _c.setRGB(0.04,0.055,0.11), bone: hb(0, 0) });\n      if (!hatCtx) return;\n      // a small team-ink bead", 'Pony keep cuff dark and remove exposed placeholder bead');
     return code;
