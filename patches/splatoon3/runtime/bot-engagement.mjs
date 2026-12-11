@@ -75,10 +75,11 @@ export function botThreatReach(brain) {
 // sides, main 7a502bf, 17 weak weapons): of the HP<34 moments in sight and inside the
 // Splattershot's reach, 680/775 ended in the Bot's death within 3 s and the Bot traded
 // first in only 49; with the retreat disabled (same seeds) 631/714 died and 79 traded
-// first. Escape is the better choice only when the enemy cannot keep landing hits:
-// it is not confirmed in sight, or the Bot is already outside its remembered reach,
-// or the Bot has no ink to fight back. Inside that reach, fleeing only hands over
-// free shots, so the Bot keeps fighting. Shooter/dualies (reference behaviour) are
+// first. Escape is the better choice when the enemy cannot keep landing hits (it is
+// not confirmed in sight, or the Bot is already outside its remembered reach) or when
+// the Bot cannot answer right away (no ink, or its next hit still needs a charge /
+// recovery). Inside that reach with a ready hit, fleeing only hands over free shots,
+// so the Bot keeps fighting. Shooter/dualies (reference behaviour) are
 // not affected. Uses only own state, the confirmed sighting and the remembered,
 // visible enemy weapon (never a hidden enemy's live state).
 const ESCAPE_REACH_MARGIN = 0.5;
@@ -98,5 +99,28 @@ export function botLowHpRetreatWorthwhile(brain, actor) {
   const inkMax = Number.isFinite(actor.inkMax) && actor.inkMax > 0 ? actor.inkMax : 100;
   const inkFrac = Number.isFinite(actor.ink) ? actor.ink / inkMax : 1;
   if (inkFrac < ESCAPE_MIN_INK) return true;
-  return false;
+  // Fighting on only pays when the next hit is ready now; a Bot that still has to
+  // build a charge or sit out a long recovery loses the exchange as surely as the
+  // escape, and the escape at least may break the sight line.
+  return !botNextHitReady(actor, fam);
+}
+
+// Readiness of the Bot's own next damaging hit (own weapon state only).
+// CI matrix (3485d86 vs 7a502bf): with fight-on regardless of readiness, weapons that
+// must first charge regressed (Wellstring V -0.17 dev; Hydra -0.42 and Rapid Blaster
+// Pro -0.38 on holdout seeds) while instant-hit families gained.
+const READY_COOLDOWN_SEC = 0.25;
+const READY_CHARGE = Object.freeze({ charger: 0.75, stringer: 0.5, splatling: 0.6 });
+
+export function botNextHitReady(actor, fam) {
+  const wr = actor?.weaponRunner;
+  if (!wr) return false;
+  const family = fam || botRawWeaponFamily(actor.weapon, actor.weapon?.behaviorKind || actor.weapon?.kind || 'shooter');
+  if (family === 'charger') {
+    if ((wr.catalogState?.rounds || 0) > 0 || wr.s3Stored || wr.catalogState?.stored) return true;
+    return Boolean(wr.charging) && (wr.charge || 0) >= READY_CHARGE.charger;
+  }
+  if (family === 'stringer') return Boolean(wr.charging) && (wr.charge || 0) >= READY_CHARGE.stringer;
+  if (family === 'splatling') return Boolean(wr.streaming) || (Boolean(wr.charging) && (wr.charge || 0) >= READY_CHARGE.splatling);
+  return (wr.cooldown || 0) <= READY_COOLDOWN_SEC;
 }

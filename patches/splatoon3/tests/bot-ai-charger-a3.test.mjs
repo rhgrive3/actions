@@ -267,8 +267,9 @@ test('A3-4: R-PEN suppresses mid-duel sprinkler with loaded rounds/charging, all
     pos: { x: 0, y: 0, z: 0 },
   };
   // 2026-12-11 contract change (bot-engagement.mjs botLowHpRetreatWorthwhile): inside the
-  // visible enemy's reach (default 9.5 m + 0.5 m margin when its weapon is unknown) every
-  // non-shooter/dualies Bot fights on; the per-weapon valves below apply where escape works.
+  // visible enemy's reach (default 9.5 m + 0.5 m margin when its weapon is unknown) a
+  // non-shooter/dualies Bot with its next hit ready (loaded rounds, charge >= 0.75 for
+  // chargers, cooldown <= 0.25 s) fights on; the per-weapon valves apply where escape works.
   assert.equal(
     shouldAllowCommonRetreat({ seeTimer: 1.2, target: { pos: { x: 0, y: 0, z: 11 } } }, lowPencil),
     true,
@@ -277,7 +278,7 @@ test('A3-4: R-PEN suppresses mid-duel sprinkler with loaded rounds/charging, all
   assert.equal(
     shouldAllowCommonRetreat({ seeTimer: 1.2, target: { pos: { x: 0, y: 0, z: 8 } } }, lowPencil),
     false,
-    'R-PEN inside the enemy reach keeps firing its loaded rounds'
+    'R-PEN inside the enemy reach fires its loaded rounds'
   );
 
   // A falling edge fires an already-paid loaded round, not a free cancel.
@@ -357,7 +358,7 @@ test('A3-7: s3-charger-quick, s3-charger-keeper, and Bamboozler combat closeChar
       pos: { x: 0, y: 0, z: 0 },
     };
     assert.equal(shouldAllowCommonRetreat({ seeTimer: 1.5, target: { pos: { x: 0, y: 0, z: 12 } } }, actor), true);
-    // Shared escape-feasibility gate (2026-12-11): inside the enemy reach the Bot fights on.
+    // Shared escape-feasibility gate (2026-12-11): a ready 0.8 charge inside the enemy reach is fired.
     assert.equal(shouldAllowCommonRetreat({ seeTimer: 1.5, target: { pos: { x: 0, y: 0, z: 8 } } }, actor), false);
   }
 });

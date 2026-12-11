@@ -103,30 +103,57 @@ test('lane watch ends with the sighting window, low ink, or a non-anchor charger
   assert.equal(chargerAnchorHoldWanted(brain, quick, ctxAt(12)), false, 'Squiffer keeps its skirmish AI');
 });
 
-test('low-HP retreat is taken only when the escape can work (inside the visible enemy reach the Bot fights on)', async () => {
+test('low-HP retreat is taken only when the escape can work (a ready Bot inside the visible enemy reach fights on)', async () => {
   const { shouldAllowCommonRetreat } = await import('../runtime/bot-weak-weapon-combat.mjs');
   const { botLowHpRetreatWorthwhile } = await import('../runtime/bot-engagement.mjs');
   const STRINGER = { id: 's3-stringer-normal', kind: 'stringer', family: 'stringer', catalogRecord: { family: 'stringer' }, range: 22 };
-  const mk = (weapon, hp, ink = 60) => ({ alive: true, hp, ink, pos: { x: 0, y: 0, z: 0 }, weapon, weaponRunner: { charging: false, charge: 0 } });
+  const READY = { charging: true, charge: 0.6 };
+  const UNREADY = { charging: false, charge: 0 };
+  const mk = (weapon, hp, runner = READY, ink = 60) => ({ alive: true, hp, ink, pos: { x: 0, y: 0, z: 0 }, weapon, weaponRunner: { ...runner } });
   const enemyAt = (z) => ({ weapon: SHOOTER, pos: { x: 0, y: 0, z }, alive: true });
-  // 7 m from a visible Splattershot (reach 9.3 m): turning away only hands over free hits.
+  // 7 m from a visible Splattershot (reach 9.3 m) with a drawn bow: turning away only
+  // hands over free hits, so the Bot releases instead.
   let brain = { target: enemyAt(7), seeTimer: 1.2 };
   assert.equal(botLowHpRetreatWorthwhile(brain, mk(STRINGER, 30)), false);
   assert.equal(shouldAllowCommonRetreat(brain, mk(STRINGER, 30)), false, 'main 7a502bf returned true here');
   assert.equal(botLowHpRetreatWorthwhile(brain, mk(STRINGER, 15)), false, 'critical HP path too');
+  // Controls: no hit ready (it would need a fresh draw under fire) -> retreat stays allowed.
+  assert.equal(shouldAllowCommonRetreat(brain, mk(STRINGER, 30, UNREADY)), true, 'bow not drawn');
+  assert.equal(shouldAllowCommonRetreat(brain, mk(STRINGER, 30, { charging: true, charge: 0.3 })), true, 'draw too short');
   // Controls: escape is feasible -> retreat stays allowed.
   brain = { target: enemyAt(14), seeTimer: 1.2 };
   assert.equal(shouldAllowCommonRetreat(brain, mk(STRINGER, 30)), true, 'outside the enemy reach');
   brain = { target: enemyAt(7), seeTimer: 0.8, _threatTarget: null };
   assert.equal(shouldAllowCommonRetreat(brain, mk(STRINGER, 30)), true, 'enemy not confirmed in sight');
   brain = { target: enemyAt(7), seeTimer: 1.2 };
-  assert.equal(shouldAllowCommonRetreat(brain, mk(STRINGER, 30, 5)), true, 'no ink to fight back');
+  assert.equal(shouldAllowCommonRetreat(brain, mk(STRINGER, 30, READY, 5)), true, 'no ink to fight back');
   // Reference families keep the original retreat.
   assert.equal(botLowHpRetreatWorthwhile({ target: enemyAt(7), seeTimer: 1.2 }, mk(SHOOTER, 15)), true);
   // A hidden target is never read.
   const { proxy, reads } = watchedTarget(SHOOTER);
   assert.equal(botLowHpRetreatWorthwhile({ target: proxy, seeTimer: 0.8 }, mk(STRINGER, 15)), true);
   assert.deepEqual(reads.filter((k) => k !== 'weapon' && k !== 'alive'), []);
+});
+
+test('next-hit readiness follows each weapon\'s own firing model', async () => {
+  const { botNextHitReady } = await import('../runtime/bot-engagement.mjs');
+  const a = (runner) => ({ weaponRunner: runner });
+  // Chargers: a loaded R-PEN round, a stored charge, or >= 75% charge.
+  assert.equal(botNextHitReady(a({ charging: false, charge: 0, catalogState: { rounds: 2 } }), 'charger'), true);
+  assert.equal(botNextHitReady(a({ charging: true, charge: 0.8 }), 'charger'), true);
+  assert.equal(botNextHitReady(a({ charging: true, charge: 0.5 }), 'charger'), false);
+  assert.equal(botNextHitReady(a({ charging: false, charge: 0, catalogState: { stored: true } }), 'charger'), true);
+  // Stringer: drawn at least half.
+  assert.equal(botNextHitReady(a({ charging: true, charge: 0.5 }), 'stringer'), true);
+  assert.equal(botNextHitReady(a({ charging: false, charge: 0 }), 'stringer'), false);
+  // Splatling: already firing, or >= 60% charge.
+  assert.equal(botNextHitReady(a({ streaming: true }), 'splatling'), true);
+  assert.equal(botNextHitReady(a({ charging: true, charge: 0.4 }), 'splatling'), false);
+  // Swing / shot weapons: next action within 0.25 s.
+  assert.equal(botNextHitReady(a({ cooldown: 0.1 }), 'brush'), true);
+  assert.equal(botNextHitReady(a({ cooldown: 0.5 }), 'blaster'), false);
+  assert.equal(botNextHitReady(a({}), 'slosher'), true, 'no cooldown pending');
+  assert.equal(botNextHitReady({}, 'slosher'), false, 'no runner: unknown, never assumed ready');
 });
 
 test('bots.js critical-HP retreat no longer bypasses the escape check (composed source)', async () => {
