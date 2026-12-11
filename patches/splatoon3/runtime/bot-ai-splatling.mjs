@@ -1098,6 +1098,16 @@ export function applySplatlingCombat(brain, G, actor, dt, move, ctx) {
         it.fire = true;
         it.squid = false;
         if (brain) brain._splatlingHold = 0;
+        // DUEL-20261211-SPLATLING-HOP (PR #2110 review): the runner only reports `charging` from the
+        // next tick, so the press tick would still allow the under-fire hop and start the charge
+        // airborne. Apply the same suppression on the press tick for the same archetypes.
+        if (arch.key === 'hyper' || arch.key === 'downpour' || arch.key === 'hypershort') {
+          if (brain) {
+            brain.dodgeCd = Math.max(brain.dodgeCd || 0, 0.25);
+            brain._splatlingHopSuppressed = true;
+          }
+          it.jump = false;
+        }
       } else if (dist < range * arch.retreatRangeRatio && onOwnInk) {
         // Brief post-stream squid dip to restore range advantage when rushed
         if (move && typeof move.set === 'function') {

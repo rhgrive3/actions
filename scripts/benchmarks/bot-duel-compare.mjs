@@ -54,6 +54,11 @@ export function compare(base, cand) {
       if (b[k] !== c[k]) throw new Error(`condition mismatch for ${id}: ${k} ${b[k]} vs ${c[k]}`);
     }
     if (Boolean(b.noSubSpecial) !== Boolean(c.noSubSpecial)) throw new Error(`condition mismatch for ${id}: noSubSpecial`);
+    // Difficulty, kill target and time limit change K/D on their own. Results recorded before these
+    // fields existed carry none of them; a pair where only one side records a value is refused.
+    for (const k of ['difficulty', 'targetKills', 'maxSeconds']) {
+      if (b[k] !== c[k]) throw new Error(`condition mismatch for ${id}: ${k} ${b[k]} vs ${c[k]}`);
+    }
     if (!byW.has(b.weapon)) byW.set(b.weapon, []);
     byW.get(b.weapon).push([b, c]);
   }

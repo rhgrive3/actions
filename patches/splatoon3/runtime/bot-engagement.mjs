@@ -16,6 +16,7 @@
 // reference Splattershot (range 12.9) hits 63-72% of its volleys inside 5 m,
 // 30% at 7-9 m, 12% at 9-12 m and 5% at 12-16 m, i.e. reliable inside ~0.72 x range.
 import { botRawWeaponFamily } from './bot-turf-paint.mjs';
+import { resolveStringerClusterChargeFrac } from './bot-ai-stringer.mjs';
 
 const REACH_FACTOR = Object.freeze({
   shooter: 0.72,
@@ -134,7 +135,16 @@ export function botNextHitReady(actor, fam) {
     if ((wr.catalogState?.rounds || 0) > 0 || wr.s3Stored || wr.catalogState?.stored) return true;
     return Boolean(wr.charging) && (wr.charge || 0) >= READY_CHARGE.charger;
   }
-  if (family === 'stringer') return Boolean(wr.charging) && (wr.charge || 0) >= READY_CHARGE.stringer;
+  if (family === 'stringer') {
+    // DUEL-20261211-FLUIDV-READY (PR #2110 review): the Wellstring V releases its direct volley at the
+    // parallel-cluster draw (0.4125, bot-ai-stringer.mjs resolveStringerClusterChargeFrac) whenever the
+    // target is closer than 13.5 m, which covers every distance where this gate applies (inside the
+    // remembered enemy reach). Requiring the generic 0.5 made a Bot at 0.43 retreat instead of firing
+    // the volley its own combat code would release. Other stringers keep 0.5 (cluster frac is null).
+    const cluster = resolveStringerClusterChargeFrac(actor.weapon);
+    const need = cluster !== null ? Math.min(READY_CHARGE.stringer, cluster) : READY_CHARGE.stringer;
+    return Boolean(wr.charging) && (wr.charge || 0) >= need;
+  }
   if (family === 'splatling') return Boolean(wr.streaming) || (Boolean(wr.charging) && (wr.charge || 0) >= READY_CHARGE.splatling);
   return (wr.cooldown || 0) <= READY_COOLDOWN_SEC;
 }

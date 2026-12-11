@@ -1,0 +1,71 @@
+// PR #2110 external review findings (2026-12-11), each pinned with the failing input.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { applySplatlingCombat } from '../runtime/bot-ai-splatling.mjs';
+import { botNextHitReady } from '../runtime/bot-engagement.mjs';
+import { compare } from '../../../scripts/benchmarks/bot-duel-compare.mjs';
+
+function makeMove() {
+  return { x: 0, y: 0, z: 1, set(nx, ny, nz) { this.x = nx; this.y = ny; this.z = nz; return this; },
+    multiplyScalar(s) { this.x *= s; this.y *= s; this.z *= s; return this; } };
+}
+function splatlingActor(weapon) {
+  return {
+    id: 7, groundTeam: 1, hp: 70, lastDamage: 0.1, alive: true, weapon,
+    weaponRunner: { charging: false, streaming: false, charge: 0, cooldown: 0, burstFrac: 0 },
+    intent: { fire: false, squid: false, jump: true, sub: false, special: false },
+  };
+}
+const CTX = (range) => ({ dist: 10, range, dx: 0, dz: 10, enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.8 });
+
+// DUEL-20261211-SPLATLING-HOP press tick: the runner reports `charging` only from the next tick, so on
+// the press tick (charging=false, cooldown 0, react 0, jump preset by the under-fire dodge) the hop
+// stayed and the charge started airborne. Expected: no hop on the press tick for the same archetypes.
+test('DUEL-20261211-SPLATLING-HOP: no dodge-hop on the tick that starts the charge', () => {
+  for (const weapon of [
+    { id: 's3-spinner-hyper', sourceMainActor: 'WeaponSpinnerHyper', range: 22 },
+    { id: 's3-spinner-hypershort', sourceMainActor: 'WeaponSpinnerHyperShort', range: 17 },
+  ]) {
+    const a = splatlingActor(weapon);
+    const brain = { react: 0, strafeS: 0.5, t: 2.0, dodgeCd: 0 };
+    applySplatlingCombat(brain, {}, a, 1 / 60, makeMove(), CTX(weapon.range));
+    assert.equal(a.intent.fire, true, `${weapon.id} presses to start the charge`);
+    assert.equal(a.intent.jump, false, `${weapon.id} does not hop on the press tick`);
+    assert.ok(brain.dodgeCd >= 0.25, `${weapon.id} floors dodgeCd on the press tick`);
+  }
+  // Control: the standard splatling (excluded by measurement) keeps the upstream hop.
+  const std = splatlingActor({ id: 'splatling', sourceMainActor: 'WeaponSpinnerStandard', range: 18 });
+  applySplatlingCombat({ react: 0, strafeS: 0.5, t: 2.0, dodgeCd: 0 }, {}, std, 1 / 60, makeMove(), CTX(18));
+  assert.equal(std.intent.jump, true, 'standard splatling keeps the hop');
+});
+
+// DUEL-20261211-FLUIDV-READY: Wellstring V at charge 0.43 (past its 0.4125 cluster release) was
+// "not ready" for the low-HP gate (generic 0.5), so the Bot retreated instead of firing.
+test('DUEL-20261211-FLUIDV-READY: Wellstring V readiness follows its cluster release', () => {
+  const wellstring = {
+    id: 's3-stringer-explosion', sourceMainActor: 'WeaponStringerExplosion', range: 23,
+    catalogRecord: { family: 'stringer', parameters: { spl__WeaponStringerParam: {
+      ChargeParam: { ChargeFrameMinCharge: 12, ChargeFrameMidCharge: 40, ChargeFrameFullCharge: 80 },
+      ShotParam: { ArrowAngleMax: 12, ArrowAngleMid: -4, ArrowAngleMin: -12 } } } },
+  };
+  const tri = { id: 's3-stringer-normal', sourceMainActor: 'WeaponStringerNormal', range: 25, catalogRecord: { family: 'stringer' } };
+  const at = (weapon, charge) => ({ weapon, weaponRunner: { charging: true, charge } });
+  assert.equal(botNextHitReady(at(wellstring, 0.43), 'stringer'), true, 'Wellstring V ready at 0.43');
+  assert.equal(botNextHitReady(at(wellstring, 0.35), 'stringer'), false, 'not ready below the cluster draw');
+  assert.equal(botNextHitReady(at(tri, 0.43), 'stringer'), false, 'Tri-Stringer keeps the 0.5 rule');
+  assert.equal(botNextHitReady(at(tri, 0.5), 'stringer'), true, 'Tri-Stringer ready at 0.5');
+});
+
+// DUEL-20261211-COMPARE-CONDITION (extension): difficulty, kill target and time limit also define the
+// experiment; a pair differing in any of them is refused.
+test('DUEL-20261211-COMPARE-CONDITION: difficulty / targetKills / maxSeconds mismatches are refused', () => {
+  const r = (over = {}) => ({
+    matchId: 'w__s1_t0', weapon: 'w', opponent: 'o', noSubSpecial: true, stage: 'depot', seed: 1, subjectTeam: 0,
+    difficulty: 'normal', targetKills: 5, maxSeconds: 300, winner: 'O', durationSec: 60,
+    side: { X: { kills: 1, deaths: 5, combatVolleyHits: 1, combatVolleys: 2, cpuMs: 1 } }, ...over,
+  });
+  assert.throws(() => compare({ results: [r()] }, { results: [r({ difficulty: 'hard' })] }), /difficulty/);
+  assert.throws(() => compare({ results: [r()] }, { results: [r({ targetKills: 3 })] }), /targetKills/);
+  assert.throws(() => compare({ results: [r()] }, { results: [r({ maxSeconds: 120 })] }), /maxSeconds/);
+  assert.doesNotThrow(() => compare({ results: [r()] }, { results: [r()] }));
+});

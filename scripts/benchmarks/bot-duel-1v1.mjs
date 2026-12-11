@@ -460,6 +460,8 @@ async function runMatch(task) {
   } catch { paint = null; }
   const result = {
     matchId: task.matchId, weapon: task.weapon, opponent: task.opponent, noSubSpecial: Boolean(task.noSubSpecial), stage: task.stage, seed: task.seed,
+    // Full measurement condition, checked by --resume and bot-duel-compare (review finding, PR #2110).
+    difficulty: task.difficulty, targetKills: task.targetKills, maxSeconds: task.maxSeconds, repoSha: task.repoSha ?? null,
     subjectTeam: task.subjectTeam, winner, durationSec: r3((finalTick + 1) * STEP), timedOut: !winner,
     fingerprint, finalState: fp, weaponInfo, side, paint,
     engagements: engagements.map((e) => ({ ...e, firstVictimState: undefined, durSec: r3((e.lastTick - e.startTick) * STEP) })),
@@ -599,30 +601,38 @@ async function main() {
   }
   const seeds = values.seeds.split(',').map((s) => Number(s.trim())).filter((n) => Number.isSafeInteger(n));
   const sides = values.sides.split(',').map(Number);
+  const sha = spawnSync('git', ['-C', repoRoot, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim();
   const tasks = [];
   for (const weapon of weapons) for (const seed of seeds) for (const subjectTeam of sides) {
     tasks.push({
       // The condition is part of the id so --resume never mixes conditions in one events dir.
       matchId: `${weapon}__s${seed}_t${subjectTeam}${values['no-sub-special'] ? '_nss' : ''}`, repoRoot, weapon, opponent: values.opponent, stage: values.stage, seed, subjectTeam,
       noSubSpecial: values['no-sub-special'],
+      repoSha: sha,
       targetKills: Number(values['target-kills']), maxSeconds: Number(values['max-seconds']), difficulty: values.difficulty,
       eventsDir: values['events-dir'] ? path.resolve(values['events-dir']) : '', timelineEvery: Number(values['timeline-every']), hooks: true,
     });
   }
-  const sha = spawnSync('git', ['-C', repoRoot, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim();
   console.log(`[duel] repo=${repoRoot} sha=${sha} matches=${tasks.length} workers=${values.workers}`);
   const t0 = Date.now();
   const reused = new Map();
+  let rejected = 0;
   if (values.resume && values['events-dir']) {
     for (const t of tasks) {
       const f = path.join(t.eventsDir, `${t.matchId}.json.gz`);
       if (!fs.existsSync(f)) continue;
       try {
         const { volleys, hits, timeline, timelineCols, ...rest } = JSON.parse(zlib.gunzipSync(fs.readFileSync(f)));
-        reused.set(t.matchId, { ...rest, wallMs: 0 });
+        // Reuse only a match recorded by the same commit under the same condition; anything else
+        // (another checkout, opponent, stage, difficulty, kill target, time limit) is replayed.
+        const same = rest.repoSha === t.repoSha && rest.opponent === t.opponent && rest.stage === t.stage &&
+          rest.difficulty === t.difficulty && rest.targetKills === t.targetKills && rest.maxSeconds === t.maxSeconds &&
+          Boolean(rest.noSubSpecial) === Boolean(t.noSubSpecial);
+        if (same) reused.set(t.matchId, { ...rest, wallMs: 0 });
+        else rejected++;
       } catch { /* truncated file from a killed run: replay it */ }
     }
-    console.log(`[duel] resume: reusing ${reused.size}/${tasks.length} matches`);
+    console.log(`[duel] resume: reusing ${reused.size}/${tasks.length} matches (${rejected} saved matches from another commit/condition replayed)`);
   }
   const fresh = await runPool(tasks.filter((t) => !reused.has(t.matchId)), Number(values.workers));
   const freshById = new Map(fresh.map((r) => [r.matchId, r]));
