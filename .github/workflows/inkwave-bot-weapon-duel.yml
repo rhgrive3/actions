@@ -14,13 +14,17 @@ on:
         required: false
         default: ''
       seeds:
-        description: 1v1 seeds (comma separated); each seed runs both team sides
+        description: 1v1 development seeds (comma separated); each seed runs both team sides
         required: false
         default: '101,202,303,404,505'
+      holdout_seeds:
+        description: 1v1 independent holdout seeds (never used while developing)
+        required: false
+        default: '7101,7202,7303,7404,7505'
       catalog_appearances:
         description: 4v4 Turf appearances per weapon (2,4,8,...)
         required: false
-        default: '4'
+        default: '8'
   push:
     branches:
       - 'claude/bot-weapon-ai-**'
@@ -38,7 +42,8 @@ concurrency:
   cancel-in-progress: true
 env:
   SEEDS: ${{ github.event.inputs.seeds || '101,202,303,404,505' }}
-  CATALOG_APPEARANCES: ${{ github.event.inputs.catalog_appearances || '4' }}
+  HOLDOUT_SEEDS: ${{ github.event.inputs.holdout_seeds || '7101,7202,7303,7404,7505' }}
+  CATALOG_APPEARANCES: ${{ github.event.inputs.catalog_appearances || '8' }}
 jobs:
   resolve:
     runs-on: ubuntu-latest
@@ -73,6 +78,7 @@ jobs:
       fail-fast: false
       matrix:
         shard: [0, 1, 2, 3, 4, 5, 6, 7]
+        seedset: [dev, holdout]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -107,16 +113,18 @@ jobs:
       - name: 1v1 duels (base then candidate, same schedule)
         env:
           SHARD: ${{ matrix.shard }}
+          SEEDSET: ${{ matrix.seedset }}
         run: |
           set -euo pipefail
-          mkdir -p out/base out/cand
+          seeds="$SEEDS"; [ "$SEEDSET" = holdout ] && seeds="$HOLDOUT_SEEDS"
+          mkdir -p "out/$SEEDSET/base" "out/$SEEDSET/cand"
           for v in base cand; do
             node cand/scripts/benchmarks/bot-duel-1v1.mjs --repo "$v" --weapons all --shard "${SHARD}/8" \
-              --seeds "$SEEDS" --workers 4 --out-json "out/$v/duel-${SHARD}.json" | tail -n 20
+              --seeds "$seeds" --workers 4 --out-json "out/$SEEDSET/$v/duel-${SHARD}.json" | tail -n 20
           done
       - uses: actions/upload-artifact@v4
         with:
-          name: duel-${{ matrix.shard }}
+          name: duel-${{ matrix.seedset }}-${{ matrix.shard }}
           path: out
           retention-days: 14
 
@@ -131,7 +139,11 @@ jobs:
           - kind: turf
             args: --cohort catalog --appearances CATALOG --seconds 90
           - kind: ranked
-            args: --cohort ranked --ranked-pairs 4 --seconds 90
+            args: --cohort ranked --ranked-pairs 8 --seconds 90
+          - kind: turf-holdout
+            args: --cohort catalog --split holdout --appearances CATALOG --seconds 90
+          - kind: ranked-holdout
+            args: --cohort ranked --split holdout --ranked-pairs 8 --seconds 90
     steps:
       - uses: actions/checkout@v4
         with:
@@ -196,13 +208,17 @@ jobs:
       - name: Compare
         run: |
           set -euo pipefail
-          mkdir -p merged/base merged/cand
-          find art -path '*/base/duel-*.json' -exec cp {} merged/base/ \;
-          find art -path '*/cand/duel-*.json' -exec cp {} merged/cand/ \;
-          node cand/scripts/benchmarks/bot-duel-compare.mjs --base-glob-dir merged/base --cand-glob-dir merged/cand \
-            --md duel-compare.md --json duel-compare.json
+          : > duel-compare.md
+          for set in dev holdout; do
+            mkdir -p "merged/$set/base" "merged/$set/cand"
+            find art -path "*/$set/base/duel-*.json" -exec cp {} "merged/$set/base/" \;
+            find art -path "*/$set/cand/duel-*.json" -exec cp {} "merged/$set/cand/" \;
+            node cand/scripts/benchmarks/bot-duel-compare.mjs --base-glob-dir "merged/$set/base" --cand-glob-dir "merged/$set/cand" \
+              --md "duel-compare-$set.md" --json "duel-compare-$set.json"
+            { echo "## 1v1 seeds: $set"; cat "duel-compare-$set.md"; echo; } >> duel-compare.md
+          done
           : > fourvfour.md
-          for k in turf ranked; do
+          for k in turf ranked turf-holdout ranked-holdout; do
             b=$(find art -name "${k}-base.json" | head -n1); c=$(find art -name "${k}-cand.json" | head -n1)
             if [ -n "$b" ] && [ -n "$c" ]; then
               node cand/scripts/benchmarks/bot-validation-ablation.mjs --mode compare --base "$b" --cand "$c" \
@@ -217,8 +233,8 @@ jobs:
         with:
           name: comparison
           path: |
-            duel-compare.md
-            duel-compare.json
+            duel-compare*.md
+            duel-compare*.json
             fourvfour*.md
             fourvfour*.json
           retention-days: 30

@@ -16,7 +16,7 @@ import { applySplatlingCombat } from './bot-ai-splatling.mjs';
 import { applyBrellaCombat } from './bot-ai-brella.mjs';
 import { applySlosherCombat } from './bot-ai-slosher.mjs';
 import { bigBubblerDomes, bigBubblerRemoteDomes } from './kit-big-bubbler.mjs';
-import { botEvadeSpecialThreat, botLowHpRetreatWorthwhile } from './bot-engagement.mjs';
+import { botLowHpRetreatWorthwhile } from './bot-engagement.mjs';
 
 export const TARGET_18_COMBAT_IDS = Object.freeze(new Set([
   's3-charger-longscope',
@@ -339,11 +339,6 @@ export function botWeakWeaponCombat(brain, G, actor, dt, move, ctx) {
   if (navOwnsMove && move) {
     _scratchMove.x = move.x; _scratchMove.y = move.y; _scratchMove.z = move.z;
     dispatchMove = _scratchMove;
-  }
-  // A visible enemy Trizooka outranks every weapon's own plan (see bot-engagement.mjs).
-  if (botEvadeSpecialThreat(brain, G, actor, dt, move, ctx, rawFamily)) {
-    clampMoveInsideAlliedBubbler(actor, move, ctx);
-    return null;
   }
   let res = null;
   switch (rawFamily) {

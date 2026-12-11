@@ -151,14 +151,6 @@ export const ROLLER_ARCHETYPES = Object.freeze({
     horizMaxDist: 7.2,
     vertMinDist: 3.2, // Vertical flick is the only 1-shot (1.6-line) and strong 2-shot (3.9-line, 50F)
     vertMaxDist: 15.5,
-    // Ground-target vertical flicks are taken only up to here. Duel baseline (depot,
-    // 16 matches vs Splattershot, seeds 101-808 x both sides, main 7a502bf, projectile-
-    // exact volley attribution): in-sight vertical flicks hit 76% / 65 dmg per flick
-    // inside 7 m, 60% / 51 at 7-9 m, 52% / 31 at 9-12 m and 5% / 2.5 beyond 12 m, while
-    // engagements opened at 9-12 m were won 5 / lost 21 (the flick's far band deals
-    // 40-90, so a kill there needs two flicks 50F apart while the Splattershot closes).
-    // Beyond this the Bot closes in (squid on own ink) instead.
-    vertEngageMaxDist: 9.0,
     preferredCombatDist: 7.5,
     keepDistMin: 4.0,
     elevVertDy: 0.70,
@@ -1141,7 +1133,7 @@ export function applyRollerCombat(brain, G, actor, dt, move, ctx = {}) {
     } else if (arch.preferVerticalCombat) {
       // Big Swig: vertical flick is the only 1-shot and main mid-range 2-shot tool;
       // use wide horizontal flick at point-blank (< 3.2m) or when enemy strafes wide.
-      if (inVertZone && dist <= (arch.vertEngageMaxDist ?? arch.vertMaxDist) && vertAimOk && canVertFlick) {
+      if (inVertZone && vertAimOk && canVertFlick) {
         wantAttack = true;
         wantVertical = true;
       } else if (inHorizMax && horizAimOk && canHorizFlick) {

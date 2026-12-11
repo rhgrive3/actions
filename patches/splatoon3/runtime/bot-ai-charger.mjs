@@ -1687,16 +1687,18 @@ function writeAimOut(brain, idealYaw, idealPitch, wantYaw, wantPitch, blend) {
   return out;
 }
 
-// Anchor chargers (2026-12-11, weak-weapon combat follow-up). Only a FULL charge
-// is lethal for these weapons: catalog DamageParam caps every partial charge at
-// ValueMaxCharge = 80 (R-PEN: two 68-damage rounds), while a full charge deals
-// 160-180. The 1v1 duel baseline (scripts/benchmarks/bot-duel-1v1.mjs, depot,
-// seeds 101/202/303 x both sides, main 7a502bf) showed the opponent striking first
-// in 27-28 of 30 deaths for each of these weapons: they met the enemy uncharged at
-// 5-13 m (median 1.0-1.6 s from contact to their first shot, vs 0.1-0.3 s for the
-// Splattershot), walked toward the enemy's last seen spot, and traded partial-charge
-// taps inside the shooter's reach. A player with these weapons instead watches the
-// lane with a charge ready, and breaks off a fight it cannot open with a full charge.
+// Anchor chargers (2026-12-11, weak-weapon combat follow-up): lane watch.
+// When the target breaks line of sight, bots.js walks to its last seen spot (path to
+// lastSeenPos) and the charger meets the enemy at the corner uncharged: in the 1v1
+// duel baseline (scripts/benchmarks/bot-duel-1v1.mjs, depot, main 7a502bf) these
+// weapons took a median 1.0-1.6 s from contact to their first shot (Splattershot
+// 0.1-0.3 s) and the opponent struck first in 27-28 of 30 deaths each. A charger
+// player instead keeps a charge on the lane and lets the enemy come into the line.
+// Component ablation (8 seeds x both sides, every other change kept): removing this
+// lane watch cost Splat Charger -0.17 and Splatterscope -0.13 K/D. The other anchor
+// ideas tried with it (forced full charges, reach-based break-off, scope-rush and
+// reaction-dive gating) did not help or hurt and were dropped; see
+// reports/inkwave-bot-weapon-duel-20261211.md.
 export const ANCHOR_CHARGER_IDS = Object.freeze(new Set([
   'charger',
   'charger_scope',
@@ -1709,14 +1711,6 @@ export const ANCHOR_CHARGER_IDS = Object.freeze(new Set([
 const ANCHOR_HOLD_MAX_LOST = 2.4;
 // Enough ink to finish a full charge (E-liter full charge costs 25%).
 const ANCHOR_HOLD_MIN_INK = 0.3;
-// Expected time the enemy needs to land a kill once it is inside its reach
-// (Splattershot: reaction + 3 x 36 damage at 6F cadence, see bot-engagement.mjs).
-const ANCHOR_ENEMY_TTK_SEC = 0.45;
-
-function anchorFullChargeSec(w) {
-  const t = Number(w?.chargeTime);
-  return Number.isFinite(t) && t > 0 ? t : 1.0;
-}
 
 /**
  * Lane watch: the target broke line of sight a moment ago. Hold (or build) a full
@@ -2016,12 +2010,11 @@ export function applyChargerCombat(brain, G, actor, dt, move, ctx) {
 
   const clearLos = enemyVisible && (brain.seeTimer === undefined || brain.seeTimer > 1 + 1e-9);
   const anchor = ANCHOR_CHARGER_IDS.has(w?.id);
-  const threatReach = anchor ? botNoteThreat(brain) : 0;
+  // Remember the visible enemy weapon's reach for the lane watch (botThreatReach).
+  if (anchor) botNoteThreat(brain);
   if (anchor && !clearLos && chargerAnchorHoldWanted(brain, actor, ctx)) {
-    brain._anchorDisengageT = 0;
     return applyChargerAnchorHold(brain, actor, safeDt, move, ctx, tuning);
   }
-  if (anchor && (brain._anchorDisengageT || 0) > 0) brain._anchorDisengageT = Math.max(0, brain._anchorDisengageT - safeDt);
 
   // 2. Active engagement inside threat range
   if (clearLos && inThreatRange && inkFrac > 0.06) {
@@ -2033,10 +2026,6 @@ export function applyChargerCombat(brain, G, actor, dt, move, ctx) {
     // changes aim hold timing, never the magazine's charge requirement.
     if (isPencil) {
       targetCharge = 1;
-      if (dist < tuning.closeDist) maxHold = tuning.maxHoldClose;
-    } else if (anchor && dist >= tuning.panicDist) {
-      // Partial charges top out at 80 damage: only a full charge opens a fight.
-      targetCharge = tuning.fullCharge;
       if (dist < tuning.closeDist) maxHold = tuning.maxHoldClose;
     } else if (dist < tuning.panicDist) {
       targetCharge = tuning.panicCharge;
@@ -2091,45 +2080,11 @@ export function applyChargerCombat(brain, G, actor, dt, move, ctx) {
       return null;
     }
 
-    // Anchor break-off: inside the remembered enemy weapon's reach without a full
-    // charge that can land before the enemy's expected kill time. Swim out of sight
-    // on own ink (the lane watch above takes over once LOS breaks), else back off
-    // while charging. Point-blank (< panicDist) keeps the existing panic shots.
-    if (anchor && dist >= tuning.panicDist) {
-      const remaining = (wr.charging ? Math.max(0, 1 - chargeVal) : 1) * anchorFullChargeSec(w);
-      const outmatched = dist < threatReach && remaining > ANCHOR_ENEMY_TTK_SEC;
-      if (outmatched) brain._anchorDisengageT = 0.5;
-      if (outmatched || ((brain._anchorDisengageT || 0) > 0 && dist < threatReach + 1.0 && remaining > ANCHOR_ENEMY_TTK_SEC)) {
-        const preserveNavBreak = ctx.preserveMove ||
-          (Array.isArray(brain.path) && brain.pi < brain.path.length && brain._combatDirectTarget !== brain.target);
-        const nearWaterBreak = typeof brain._nearWater === 'function' && brain._nearWater(actor, 2.0);
-        const swim = onOwnInk && !(canKeep && hasStoredCharge);
-        brain._weakChargeHold = 0;
-        if (swim) {
-          it.fire = false;
-          it.squid = true;
-          actor._s3BotFormIntentBypass = true;
-        } else {
-          it.squid = false;
-          it.fire = (wr.cooldown || 0) <= 1e-6 && inkFrac > 0.2;
-        }
-        if (move && typeof move.set === 'function' && !preserveNavBreak && !nearWaterBreak) {
-          const side = brain.strafeS || 0.5;
-          const mvx = -nx * 0.86 - nz * side * 0.5;
-          const mvz = -nz * 0.86 + nx * side * 0.5;
-          const ml = Math.hypot(mvx, mvz);
-          if (ml > 1e-4) move.set(mvx / ml, 0, mvz / ml);
-        }
-        return swim ? null : writeAimOut(brain, idealYaw, idealPitch, wantYaw, wantPitch, tuning.aimBlend);
-      }
-    }
-
     if (!wr.charging) {
       // Scoped close-rush emergency disengage BEFORE committing a new charge (never aborts >= 0.55 charge)
       // Trigger proactively when rushed inside close danger zone (or low HP within mid range)
       const scopeDangerDist = archetype === 'longScope' ? 15.5 : 13.0;
-      // Anchor chargers use the reach-based break-off above instead of this HP rule.
-      const scopeProactiveRush = !anchor && isV2Long && dist < scopeDangerDist && Number.isFinite(actor.hp) && actor.hp < 85;
+      const scopeProactiveRush = isV2Long && dist < scopeDangerDist && Number.isFinite(actor.hp) && actor.hp < 85;
       if (
         (archetype === 'standardScope' || archetype === 'longScope') &&
         onOwnInk &&
@@ -2152,10 +2107,8 @@ export function applyChargerCombat(brain, G, actor, dt, move, ctx) {
         it.fire = true;
         it.squid = false;
         brain._weakChargeHold = 0;
-      } else if (dist < range * tuning.retreatRangeRatio && onOwnInk && !it.fire && (!anchor || (wr.cooldown || 0) > 1e-6)) {
-        // Post-shot cooldown while rushed: quick squid swim backwards to restore range advantage.
-        // Anchor chargers do not dive during the reaction window: the dive delayed the first
-        // charge by a squid->kid transition (duel baseline: 0.5 s squid at 11.9 m with LOS).
+      } else if (dist < range * tuning.retreatRangeRatio && onOwnInk && !it.fire) {
+        // Post-shot cooldown while rushed: quick squid swim backwards to restore range advantage
         if (move && typeof move.set === 'function') {
           const side = brain.strafeS || 0.5;
           const mvx = -nx * 0.85 - nz * side * 0.45;

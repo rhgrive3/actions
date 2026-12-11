@@ -1394,28 +1394,7 @@ test('V2 Long-vision pre-charge (28.5-35m), scoped proactive disengage, and char
   assert.ok(approach.z > 0, 'charged scope retains approach outside actual reach');
   assert.equal(lsActor.intent.fire, true, 'holds rather than shooting outside range');
 
-  // 2. Scoped close-rush disengage. 2026-12-11: the HP<85-within-13m rule was replaced for
-  // anchor chargers by a reach-based break-off (bot-ai-charger.mjs ANCHOR_CHARGER_IDS): the
-  // remembered Splattershot reach is 12.9 x 0.72 = 9.29 m, so at 11.5 m the scope now opens
-  // with a charge (the shooter hits 5-12% of its volleys there) and only breaks off inside
-  // the reach. Both halves are asserted.
-  const shooterTarget = { weapon: { id: 'shooter', kind: 'shooter', family: 'shooter', range: 12.9 } };
-  const outsideActor = {
-    id: 203,
-    alive: true,
-    hp: 75,
-    groundTeam: 1,
-    weapon: { sourceMainActor: 'WeaponChargerNormalScope', id: 's3-charger-normalscope', scoped: true, rangeMax: 26.04 },
-    weaponRunner: { charging: false, charge: 0, cooldown: 0 },
-    intent: { fire: false, squid: false },
-  };
-  applyChargerCombat({ target: shooterTarget, seeTimer: 2, react: 0, strafeS: 0.5 }, {}, outsideActor, 1 / 60, makeMove(), {
-    family: 'charger', dist: 11.5, range: 23.4, dx: 0, dz: 11.5,
-    enemyVisible: true, aimed: true, off: 0.01, inkFrac: 0.8,
-    idealYaw: 0, idealPitch: 0, wantYaw: 0, wantPitch: 0,
-  });
-  assert.equal(outsideActor.intent.fire, true, 'opens with a charge outside the remembered shooter reach');
-  assert.equal(outsideActor.intent.squid, false);
+  // 2. Scoped proactive close-rush disengage when uncharged & rushed inside 13m at hp < 85
   const nsActor = {
     id: 204,
     alive: true,
@@ -1426,12 +1405,12 @@ test('V2 Long-vision pre-charge (28.5-35m), scoped proactive disengage, and char
     intent: { fire: false, squid: false },
   };
   const nsMove = makeMove();
-  applyChargerCombat({ target: shooterTarget, seeTimer: 2, react: 0, strafeS: 0.5 }, {}, nsActor, 1 / 60, nsMove, {
-    family: 'charger', dist: 8.0, range: 23.4, dx: 0, dz: 8.0,
+  applyChargerCombat({ seeTimer: 2, react: 0, strafeS: 0.5 }, {}, nsActor, 1 / 60, nsMove, {
+    family: 'charger', dist: 11.5, range: 23.4, dx: 0, dz: 11.5,
     enemyVisible: true, aimed: true, off: 0.01, inkFrac: 0.8,
     idealYaw: 0, idealPitch: 0, wantYaw: 0, wantPitch: 0,
   });
-  assert.equal(nsActor.intent.fire, false, 'does not commit slow scoped charge inside the shooter reach');
+  assert.equal(nsActor.intent.fire, false, 'does not commit slow scoped charge when rushed inside 13m');
   assert.equal(nsActor.intent.squid, true, 'disengages in squid form to restore range advantage');
   assert.ok(nsMove.z < 0, 'retreats away from rushing opponent');
 

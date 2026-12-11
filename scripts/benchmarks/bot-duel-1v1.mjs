@@ -380,6 +380,14 @@ async function runMatch(task) {
         timeline.push([tick, r3(d), curLos ? 1 : 0, ...roles.flatMap((role) => {
           const { a, b } = bots[role];
           return [a.alive ? r3(a.hp) : -1, b.mode, a.form === 'squid' ? 1 : 0, r3(a.pos.x), r3(a.pos.z), r3(a.weaponRunner?.charge || 0)];
+        }), ...roles.flatMap((role) => {
+          // Brain-side perception and route state (diagnostics only): 2 = LOS confirmed this
+          // perception tick, 1 = remembered (seeTimer > 0), 0 = none; navRoute = an off-direct
+          // path is active (navigation owns movement unless the weapon AI manages combat).
+          const { b } = bots[role];
+          const see = (b.seeTimer || 0) > 1 + 1e-9 ? 2 : (b.seeTimer || 0) > 0 ? 1 : 0;
+          const navRoute = Boolean(b.path && b.pi < b.path.length && b._combatDirectTarget !== b.target) ? 1 : 0;
+          return [see, navRoute];
         })]);
       }
     }
@@ -446,7 +454,7 @@ async function runMatch(task) {
   };
   if (hooks && task.eventsDir) {
     fs.mkdirSync(task.eventsDir, { recursive: true });
-    const blob = JSON.stringify({ ...result, volleys, hits, deaths, timelineCols: ['tick', 'dist', 'los', 'xHp', 'xMode', 'xSquid', 'xX', 'xZ', 'xCharge', 'oHp', 'oMode', 'oSquid', 'oX', 'oZ', 'oCharge'], timeline });
+    const blob = JSON.stringify({ ...result, volleys, hits, deaths, timelineCols: ['tick', 'dist', 'los', 'xHp', 'xMode', 'xSquid', 'xX', 'xZ', 'xCharge', 'oHp', 'oMode', 'oSquid', 'oX', 'oZ', 'oCharge', 'xSee', 'xNavRoute', 'oSee', 'oNavRoute'], timeline });
     fs.writeFileSync(path.join(task.eventsDir, `${task.matchId}.json.gz`), zlib.gzipSync(blob));
   }
   result.deaths = deaths;
