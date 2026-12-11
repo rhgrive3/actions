@@ -215,6 +215,55 @@ function* objectBoundingSphereSteps(g,bounds,prepared){
 
 function releaseArray(){this.array=null;}
 
+// GPU-only exact compaction. Collision/chart arrays and exporter object IDs
+// are never modified. Include the existing normalized cone byte in the key:
+// recomputing cones after welding would change vertex-frequency IBL.
+export function compactNativeDisplayGeometry(g){return consumeNativeWork(compactNativeDisplayGeometrySteps(g));}
+function* compactNativeDisplayGeometrySteps(g){
+ const p=g.getAttribute('position'),n=g.getAttribute('normal'),uv=g.getAttribute('uv'),cone=g.getAttribute('nativeNormalCone'),index=g.index;
+ const inter=p?.data,source=inter?.array,original=index?.array;
+ if(!source||!original||inter.stride!==8||n?.data!==inter||uv?.data!==inter||p.offset!==0||n.offset!==3||uv.offset!==6||
+  source.BYTES_PER_ELEMENT!==4||p.count!==source.length/8||Object.keys(g.attributes).some(k=>!['position','normal','uv','nativeNormalCone'].includes(k))||
+  (cone&&(!cone.array||cone.array.BYTES_PER_ELEMENT!==1||!cone.normalized||cone.count!==p.count)))return null;
+ const bits=new Uint32Array(source.buffer,source.byteOffset,source.length),remap=new Int32Array(p.count).fill(-1),keys=new Map(),unique=[];
+ const next=new Uint32Array(original.length);
+ for(let i=0;i<original.length;i++){
+  if(i&&i%768===0)yield;
+  const old=original[i];if(old>=p.count)return null;
+  let mapped=remap[old];
+  if(mapped<0){
+   const k=old*8,key=bits[k]+','+bits[k+1]+','+bits[k+2]+','+bits[k+3]+','+bits[k+4]+','+bits[k+5]+','+bits[k+6]+','+bits[k+7]+','+(cone?cone.array[old]:255);
+   mapped=keys.get(key);
+   if(mapped===undefined){mapped=unique.length;keys.set(key,mapped);unique.push(old);}
+   remap[old]=mapped;
+  }
+  next[i]=mapped;
+ }
+ if(unique.length>=p.count)return null;
+ const packed=compactNativeIndices(next);
+ const before=source.byteLength+original.byteLength+(cone?.array.byteLength||0);
+ const after=unique.length*(32+(cone?1:0))+packed.byteLength;
+ if(after>=before)return null;
+ const out=new Float32Array(unique.length*8),outBits=new Uint32Array(out.buffer),nextCone=cone?new Uint8Array(unique.length):null;
+ for(let i=0;i<unique.length;i++){if(i&&i%768===0)yield;const old=unique[i];outBits.set(bits.subarray(old*8,old*8+8),i*8);if(nextCone)nextCone[i]=cone.array[old];}
+ const nextInter=new THREE.InterleavedBuffer(out,8);nextInter.onUpload(releaseArray);
+ g.setAttribute('position',new THREE.InterleavedBufferAttribute(nextInter,3,0));
+ g.setAttribute('normal',new THREE.InterleavedBufferAttribute(nextInter,3,3));
+ g.setAttribute('uv',new THREE.InterleavedBufferAttribute(nextInter,2,6));
+ if(nextCone){const a=new THREE.BufferAttribute(nextCone,1,true);a.onUpload(releaseArray);g.setAttribute('nativeNormalCone',a);}
+ g.setIndex(new THREE.BufferAttribute(packed,1));
+ // Existing bounds were computed from the full authored stream and remain
+ // conservative; do not change culling or shadow eligibility by compaction.
+ return {before,after,verticesBefore:p.count,verticesAfter:unique.length};
+}
+
+// Include every quality profile's actual texture identity and channel
+// policy. No sharing across transparent, cutout or underlay sort groups.
+export function nativeOpaqueMaterialFingerprint(src){
+ return JSON.stringify([src.albedo||null,src.albedo?null:(src.tint||'#c3c3b8'),src.maps?.opacity||null,
+  src.maps?.normal||null,src.maps?.roughness||null,src.maps?.emissive||null,src.channels?.opacity||'g',src.channels?.roughness||'g']);
+}
+
 /** Cull whole source triangles inside large, baked opaque objects. One mesh
  * still submits one draw in the original index order. No positions, normals,
  * UVs, materials or collision data change. Tile bounds include every corner
@@ -562,20 +611,31 @@ function splitUnderlayIndices(ib,mask){
  for(let t=0;t<mask.length;t++){const k=t*3;if(mask[t]){low[b++]=ib[k];low[b++]=ib[k+1];low[b++]=ib[k+2];}else{main[a++]=ib[k];main[a++]=ib[k+1];main[a++]=ib[k+2];}}
  return main.length?[{ib:main,underlay:false},{ib:low,underlay:true}]:[{ib:low,underlay:true}];
 }
-export function nativeDisplay(data,textures,quality){return consumeNativeWork(nativeDisplaySteps(data,textures,quality));}
-nativeDisplay.create=(data,textures,quality,options)=>consumeNativeWorkAsync(nativeDisplaySteps(data,textures,quality),options);
-function* nativeDisplaySteps(data,textures,quality){
+export function nativeDisplay(data,textures,quality,options={}){return consumeNativeWork(nativeDisplaySteps(data,textures,quality,options));}
+nativeDisplay.create=(data,textures,quality,options)=>consumeNativeWorkAsync(nativeDisplaySteps(data,textures,quality,options),options);
+function* nativeDisplaySteps(data,textures,quality,{optimization=false}={}){
  let liveTextures=textures;
  const {manifest:m,vertices,indices}=data,group=new THREE.Group(),geometries=[],materials=[],cullers=[],cache=new Map();group.name='native-source-display';
  const shadowFrustums=buildThemeShadowFrustums(m.bounds);
  let completed=false;
  try{
- const materialSpecs=new Map();
+ const materialSpecs=new Map(),canonical=new Map(),opaqueKeys=new Map();
+ const metrics={compactedMeshes:0,verticesRemoved:0,bytesSaved:0,materialAliases:0};
+ function* compact(g,allowed=true){
+  if(!optimization||!allowed)return;
+  const result=yield* compactNativeDisplayGeometrySteps(g);
+  if(result){metrics.compactedMeshes++;metrics.verticesRemoved+=result.verticesBefore-result.verticesAfter;metrics.bytesSaved+=result.before-result.after;}
+ }
  for(const o of m.objects){
   if(!o.active)continue;
   const src=m.materials[o.material]||{},glass=o.glass||/_Water$/.test(o.material),alpha=src.hasAlpha||!!src.maps?.opacity;
   const addKey=underlay=>{
    const key=underlay?o.material+'\u0000ink-underlay':o.material;
+   if(optimization&&!glass&&!alpha&&!underlay&&!o.inkUnderlayMask&&!o.dynamic&&!o.movable&&!o.animated){
+    const fp=nativeOpaqueMaterialFingerprint(src);
+    if(!opaqueKeys.has(fp))opaqueKeys.set(fp,key);
+    if(opaqueKeys.get(fp)!==key){if(!canonical.has(key)){canonical.set(key,opaqueKeys.get(fp));metrics.materialAliases++;}return;}
+   }
    if(!materialSpecs.has(key))materialSpecs.set(key,{key,source:o.material,src,glass,alpha,underlay,sig:nativeMaterialProgramSignature(src,{glass,alpha,underlay})});
   };
   if(o.inkUnderlayMask){
@@ -610,6 +670,7 @@ function* nativeDisplaySteps(data,textures,quality){
   cache.set(key,{mat,channels,syncChannelProgram,source});materials.push(mat);
  }
 
+ const materialKey=key=>canonical.get(key)||key;
  const slots=[],activeBatches=new Map(),tmpBox=new THREE.Box3(),tmpCenter=new THREE.Vector3(),tmpPt=new THREE.Vector3();
  for(const o of m.objects){
   if(!o.active)continue;const src=m.materials[o.material]||{},glass=o.glass||/_Water$/.test(o.material),alpha=src.hasAlpha||!!src.maps?.opacity;
@@ -633,10 +694,11 @@ function* nativeDisplaySteps(data,textures,quality){
    const subTexelCaster=Number.isFinite(objSphere.radius)&&objSphere.radius<0.025;
    const castShadow=o.collidable&&!subTexelCaster;
    const receiveShadow=!(o.background&&isOutsideAllShadowFrustums(shadowFrustums,objBox,objSphere));
-   const batchKey=`${o.material}\u0000${castShadow?1:0}\u0000${receiveShadow?1:0}\u0000${alpha?1:0}`;
+   const cell=optimization?`${Math.floor(objSphere.center.x/32)},${Math.floor(objSphere.center.y/32)},${Math.floor(objSphere.center.z/32)}`:'';
+   const batchKey=`${materialKey(o.material)}\u0000${castShadow?1:0}\u0000${receiveShadow?1:0}\u0000${alpha?1:0}${optimization?'\u0000'+cell:''}`;
    let batch=activeBatches.get(batchKey);
    if(!batch||batch.vc+o.vc>=65535){
-    batch={materialKey:o.material,castShadow,receiveShadow,alpha,vc:0,ic:0,items:[]};
+    batch={materialKey:materialKey(o.material),castShadow,receiveShadow,alpha,vc:0,ic:0,items:[]};
     activeBatches.set(batchKey,batch);
     slots.push({type:'batch',batch});
    }
@@ -654,7 +716,7 @@ function* nativeDisplaySteps(data,textures,quality){
   inter.onUpload(releaseArray);
   for(const {ib,underlay} of parts){
   const key=underlay?o.material+'\u0000ink-underlay':o.material;
-  const mat=cache.get(key).mat;
+  const mat=cache.get(materialKey(key)).mat;
   const g=new THREE.BufferGeometry();
   geometries.push(g);
   const cones=yield* nativeNormalConeSteps(vb,ib);if(cones){g.setAttribute('nativeNormalCone',cones);cones.onUpload(releaseArray);}
@@ -674,14 +736,17 @@ function* nativeDisplaySteps(data,textures,quality){
   // After the opaque stage it hugs, before the transparent ink overlay.
   if(underlay)mesh.renderOrder=1;
   mesh.receiveShadow=glass?false:(o.background?!isOutsideAllShadowFrustums(shadowFrustums,g.boundingBox,sphere):true);
-  const culler=!glass&&!alpha?yield* nativeDisplayCullingSteps(mesh):null;
+  yield* compact(g,!underMask);
+  const culler=!glass&&(!alpha||(optimization&&!underMask&&!o.dynamic&&!o.movable&&!o.animated))?yield* nativeDisplayCullingSteps(mesh):null;
   if(culler)cullers.push(culler);else g.index.onUpload(releaseArray);
   if(glass||alpha){
     // GTAO normal/depth override would turn transparent materials opaque.
     // Always restore the exact source draw range for colour rendering.
     const drawStart=g.drawRange.start,drawCount=g.drawRange.count;
-    mesh.onBeforeRender=(_renderer,scene)=>{
-      if(scene?.overrideMaterial)g.setDrawRange(0,0);
+    const select=mesh.onBeforeRender;
+    mesh.onBeforeRender=function(_renderer,scene,...args){
+      if(culler){select.call(this,_renderer,scene,...args);if(scene?.overrideMaterial)g.setDrawRange(0,0);}
+      else if(scene?.overrideMaterial)g.setDrawRange(0,0);
       else if(g.drawRange.start!==drawStart||g.drawRange.count!==drawCount)g.setDrawRange(drawStart,drawCount);
     };
   }
@@ -710,6 +775,7 @@ function* nativeDisplaySteps(data,textures,quality){
    mesh.name=o.name;
    mesh.castShadow=batch.castShadow;
    mesh.receiveShadow=batch.receiveShadow;
+   yield* compact(g);
    const culler=yield* nativeDisplayCullingSteps(mesh);
    if(culler)cullers.push(culler);else g.index.onUpload(releaseArray);
    mesh.userData.nativeObject=o;
@@ -738,6 +804,7 @@ function* nativeDisplaySteps(data,textures,quality){
    mesh.name=batch.items[0].o.name;
    mesh.castShadow=batch.castShadow;
    mesh.receiveShadow=batch.receiveShadow;
+   yield* compact(g);
    const culler=yield* nativeDisplayCullingSteps(mesh);
    if(culler)cullers.push(culler);else g.index.onUpload(releaseArray);
    mesh.userData.nativeObject=batch.items[0].o;
@@ -747,7 +814,7 @@ function* nativeDisplaySteps(data,textures,quality){
   }
  }
  completed=true;
- return {group,currentTextures(){return liveTextures;},updateTextures(next,quality){
+ return {group,optimizationMetrics:optimization?metrics:null,currentTextures(){return liveTextures;},updateTextures(next,quality){
   for(const [name,{mat,channels,syncChannelProgram,source}] of cache){const src=m.materials[source??name]||{},map=next.get(src.albedo)||null,alpha=next.get(src.maps?.opacity)||null,
    normal=quality==='high'?(next.get(src.maps?.normal)||null):null,rough=quality==='high'?(next.get(src.maps?.roughness)||null):null,emissive=quality==='high'?(next.get(src.maps?.emissive)||null):null;
    const changed=mat.map!==map||mat.alphaMap!==alpha||mat.normalMap!==normal||mat.roughnessMap!==rough||mat.emissiveMap!==emissive;

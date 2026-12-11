@@ -16,7 +16,7 @@ const stage=option('--stage','robo'),quality=option('--quality','medium');
 const warmup=Number(option('--warmup','60')),frames=Number(option('--frames','30')),runs=Number(option('--runs','3'));
 const setupFrames=Number(option('--setup-frames','450'));
 const syncFrames=process.argv.includes('--sync-frames'),occlusionChecks=process.argv.includes('--occlusion-checks');
-const imagesOnly=process.argv.includes('--images-only');
+const imagesOnly=process.argv.includes('--images-only'),optimization=process.argv.includes('--native-render-opt');
 assert.ok([warmup,frames,runs].every(Number.isSafeInteger)&&warmup>=1&&warmup<=600&&frames>=1&&frames<=300&&runs>=1&&runs<=10);
 assert.ok(Number.isSafeInteger(setupFrames)&&setupFrames>=450&&setupFrames<=1800);
 assert.ok(!['/tmp','/var/tmp','/dev/shm'].some(p=>out===p||out.startsWith(p+'/')));
@@ -46,7 +46,7 @@ const server=http.createServer((req,res)=>{
 });
 await new Promise(r=>server.listen(0,'127.0.0.1',r));
 const result={schema:1,status:'running',stage,quality,setupFrames,warmup,frames,runs,contentHash:build.contentHash,
-  syncFrames,occlusionChecks,imagesOnly,activePreroll,
+  syncFrames,occlusionChecks,imagesOnly,activePreroll,optimization,
   sourceInputHash:hash(JSON.stringify(build.files)),revision:build.build.revision,
   environment:{cpu:os.cpus()[0]?.model,node:process.version,viewport:[viewport.width,viewport.height],browser:browserName,device,renderer:browserName==='chromium'?'SwiftShader':'WebKit GL'},windows:[],errors:[],
   measurement:'Fixed 60 Hz production simulation plus all ordinary render passes; wall time includes GPU completion. Not a physical-device or presentation-latency measurement.'};
@@ -72,7 +72,7 @@ try{
     window.nativeRenderSeed=step=>{seed=(24680+Math.imul(step,2654435761))>>>0;};
     Math.random=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296;};
   },{quality,device});
-  await page.goto('http://127.0.0.1:'+server.address().port+'/?map='+encodeURIComponent(stage),{waitUntil:'domcontentloaded'});
+  await page.goto('http://127.0.0.1:'+server.address().port+'/?map='+encodeURIComponent(stage)+(optimization?'&nativeRenderOpt=1':''),{waitUntil:'domcontentloaded'});
   await page.waitForFunction(()=>window.__G?.game?.menus&&__G.mode!=='boot'||document.querySelector('#boot-error')?.textContent);
   result.setup=await page.evaluate(async ({stage,setupFrames})=>{
     const G=__G,g=G.game;g.debug.freeze();g._skipRender=true;g.menus.wipe.cancel();
@@ -100,11 +100,12 @@ try{
     g.debug.key('KeyW',true);g.debug.fire(true);
     return{native:G.level.native,actors:G.actors.length,bots:G.actors.filter(a=>a.bot).length,state:G.match.state,
       device:g.mobile,paused:G.match.paused,menu:g.menus.current||null,framebuffer:[gl.drawingBufferWidth,gl.drawingBufferHeight],coreDepth:!!g.levelMesh._coreDepth,
-      textureQuality:g.nativeWorld.metrics.quality,textureLimit:g.nativeWorld.metrics.textureLimit,textureCount:g.nativeWorld.metrics.textureCount,
+      nativeRenderOptimization:g.nativeWorld.metrics.nativeRenderOptimization||null,textureQuality:g.nativeWorld.metrics.quality,textureLimit:g.nativeWorld.metrics.textureLimit,textureCount:g.nativeWorld.metrics.textureCount,
       idleTextureWorkersReleased:!!g.nativeWorld.display.currentTextures()._idleWorkersReleased,
       quality:g.R.q,atlas:G.paint.size,sourceSha256:G.level.manifest.sourceSha256,
       renderer:ext?gl.getParameter(ext.UNMASKED_RENDERER_WEBGL):gl.getParameter(gl.RENDERER)};
   },{stage,setupFrames});
+  if(optimization)assert.ok(result.setup.nativeRenderOptimization?.compactedMeshes>0,'optimized route must compact real geometry');
   assert.equal(result.setup.native,true);assert.equal(result.setup.actors,8);assert.equal(result.setup.bots,7);assert.equal(result.setup.state,'playing');save();
   assert.ok(!result.setup.paused&&!result.setup.menu,'Replay must run an unobstructed active match');
   if(device==='ipad')assert.ok(result.setup.device.touch&&result.setup.device.ios&&result.setup.device.ipad,'iPad profile was not selected');

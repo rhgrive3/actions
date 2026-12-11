@@ -26,12 +26,13 @@ const UNDERLAY_GAP = 0.015;
 const UNDERLAY_PARALLEL = 0.9;
 
 /** Generator: sets `o.inkUnderlayMask` (Uint8Array per display triangle, or null). */
-function* classifyInkUnderlays(level, data) {
+function* classifyInkUnderlays(level, data, reuseHit=false) {
   const world = level?.triangleWorld, m = data?.manifest, V = data?.vertices, I = data?.indices, face = data?.triangleFace;
   if (!world || !m?.objects || !V || !I || !face || typeof world.ray !== 'function') return 0;
   // No source triangle means nothing to hug, and an empty BVH has no traversable root.
   if (!(world.triangleCount > 0) || !face.some(f => f >= 0)) return 0;
   const normals = world.normals, O = new THREE.Vector3(), D = new THREE.Vector3();
+  const rayOut=reuseHit?{point:new THREE.Vector3(),normal:new THREE.Vector3()}:null;
   let marked = 0, work = 0;
   for (const o of m.objects) {
     if (o.inkUnderlayMask !== undefined) { if (o.inkUnderlayMask) marked++; continue; }
@@ -53,7 +54,7 @@ function* classifyInkUnderlays(level, data) {
       for (const s of [1, -1]) {
         D.set(-nx * s, -ny * s, -nz * s);
         O.set(cx - D.x * 0.002, cy - D.y * 0.002, cz - D.z * 0.002);
-        const hit = world.ray(O, D, UNDERLAY_GAP + 0.002);
+        const hit = rayOut?world.ray(O,D,UNDERLAY_GAP+0.002,undefined,rayOut):world.ray(O, D, UNDERLAY_GAP + 0.002);
         if (!hit || face[hit.triangle] < 0) continue;
         const i = hit.triangle * 3;
         if (-(normals[i] * D.x + normals[i + 1] * D.y + normals[i + 2] * D.z) > UNDERLAY_PARALLEL) { mask[t] = 1; count++; break; }
@@ -140,15 +141,16 @@ function* classifyTurfCells(level){
 /** Compatibility with the original Level's face/grid and dynamic box contracts.
  * Static collision remains exact triangles; chart rectangles are NEVER colliders. */
 export class NativeLevel extends Level {
- constructor(data,{deferBuild=false}={}) {
+ constructor(data,{deferBuild=false,optimization=false}={}) {
   const m=data.manifest;
   assertSourceTerrainObjects(m);
   super({id:m.id,bounds:m.bounds,spawnPads:m.spawnPads,spawnBarrier:m.spawnBarrier,single:[],half:[],skipInitialSpatialHash:true});
+  this._nativeOptimization=optimization;
   if(!deferBuild)for(const _ of this._initialize(data)){}
  }
- static async create(data,{signal,current=()=>true,budgetMilliseconds=4,yieldTask=()=>new Promise(resolve=>setTimeout(resolve,0))}={}) {
+ static async create(data,{signal,current=()=>true,optimization=false,budgetMilliseconds=4,yieldTask=()=>new Promise(resolve=>setTimeout(resolve,0))}={}) {
   const check=()=>{if(signal?.aborted||!current())throw Object.assign(new Error('Aborted'),{name:'AbortError'});};
-  check();const level=new this(data,{deferBuild:true}),steps=level._initialize(data);
+  check();const level=new this(data,{deferBuild:true,optimization}),steps=level._initialize(data);
   let deadline=performance.now()+budgetMilliseconds;
   try{for(let step=steps.next();!step.done;step=steps.next()){
    check();if(performance.now()>=deadline){await yieldTask();check();deadline=performance.now()+budgetMilliseconds;}
@@ -191,7 +193,7 @@ export class NativeLevel extends Level {
   this.staticBlockCount=this.blocks.length;
   yield;
   // Display-only covers lying on paintable surfaces are drawn under the ink overlay.
-  yield* classifyInkUnderlays(this,data);
+  yield* classifyInkUnderlays(this,data,this._nativeOptimization);
   this._buildHash();
   yield;
   // Turf War judge eligibility depends only on static source geometry.
@@ -234,6 +236,13 @@ export class NativeLevel extends Level {
   if(yMax<yMin)return false;
   this._supportOptions.minHitY=minimumY;
   return !!this.triangleWorld.ray(this._probe.set(x,yMax+.001,z),DOWN,yMax-yMin+1,this._supportOptions);
+ }
+ // These indices are pure derived data. Any later gameplay query rebuilds
+ // the identical cache lazily; release only after all stage setup consumers.
+ releaseFaceUVIndex(){
+  let faces=0,bytes=0;
+  for(const f of this.faces){const idx=f._uvIndex;if(!idx)continue;faces++;bytes+=idx.uv.byteLength+(idx.grid?.offsets.byteLength||0)+(idx.grid?.items.byteLength||0);delete f._uvIndex;}
+  return {faces,bytes};
  }
  _ensureFaceUVIndex(face,verts){
   const tris=face.triangles,n=tris.length;

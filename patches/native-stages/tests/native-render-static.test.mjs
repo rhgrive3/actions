@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import * as THREE from '../../../inkwave-public/vendor/three/build/three.module.js';
 
-async function fixture(customData=null) {
+async function fixture(customData=null,options={}) {
   const context = vm.createContext({ console });
   const make = values => new vm.SyntheticModule(Object.keys(values), function () {
     for (const [key, value] of Object.entries(values)) this.setExport(key, value);
@@ -25,7 +25,7 @@ async function fixture(customData=null) {
   ]);
   const object = { active: true, material: 'concrete', vo: 0, vc: 3, io: 0, ic: 3, collidable: true };
   const data = { vertices, indices: new Uint32Array([0, 1, 2]), manifest: { materials: {}, objects: [object] } };
-  return { display: module.namespace.nativeDisplay(customData||data, new Map(), 'high'), vertices, nativeNormalCones:module.namespace.nativeNormalCones, compactNativeIndices:module.namespace.compactNativeIndices, installNativeDisplayCulling:module.namespace.installNativeDisplayCulling, specializeNativeSourceAmbient:module.namespace.specializeNativeSourceAmbient };
+  return { display: module.namespace.nativeDisplay(customData||data, new Map(), 'high',options), vertices, compactNativeDisplayGeometry:module.namespace.compactNativeDisplayGeometry,nativeOpaqueMaterialFingerprint:module.namespace.nativeOpaqueMaterialFingerprint,nativeNormalCones:module.namespace.nativeNormalCones, compactNativeIndices:module.namespace.compactNativeIndices, installNativeDisplayCulling:module.namespace.installNativeDisplayCulling, specializeNativeSourceAmbient:module.namespace.specializeNativeSourceAmbient };
 }
 
 test('normal cones conservatively certify every incident triangle, including transformed views',async()=>{
@@ -238,4 +238,32 @@ test('native display handles alternating colour/reflection/shadow cameras and pr
  g.index.clearUpdateRanges();g.index.onUploadCallback();assert.ok(g.index.array,'dynamic selections retain CPU storage');
  culler.dispose();assert.equal(mesh.onBeforeRender,beforeRender);assert.equal(mesh.onBeforeShadow,beforeShadow);
  g.dispose();mesh.material.dispose();
+});
+
+test('exact display compaction preserves bitwise corner attributes, cone values and winding',async()=>{
+ const {display,compactNativeDisplayGeometry:compact}=await fixture();display.dispose();
+ const row=[0,0,0,0,1,0,0,0],b=[1,0,0,0,1,0,1,0],c=[0,0,1,0,1,0,0,1];
+ const v=new Float32Array([...row,...b,...c,...row,...b,...c,...row,...row,...row]);
+ v[7*8]=-0;
+ const idx=new Uint32Array([0,2,1,3,5,4,6,7,8]),cone=new Uint8Array([10,20,30,10,20,30,11,10,10]);
+ const g=new THREE.BufferGeometry(),inter=new THREE.InterleavedBuffer(v,8);
+ for(const [name,size,offset] of [['position',3,0],['normal',3,3],['uv',2,6]])g.setAttribute(name,new THREE.InterleavedBufferAttribute(inter,size,offset));
+ g.setAttribute('nativeNormalCone',new THREE.BufferAttribute(cone,1,true));g.setIndex(new THREE.BufferAttribute(idx,1));
+ g.computeBoundingSphere();const originalSphere=g.boundingSphere.clone();
+ const proof=compact(g);assert.ok(proof&&proof.after<proof.before);
+ const bits=new Uint32Array(v.buffer),after=new Uint32Array(g.attributes.position.data.array.buffer),ni=g.index.array;
+ for(let k=0;k<idx.length;k++){
+  assert.deepEqual(Array.from(after.subarray(ni[k]*8,ni[k]*8+8)),Array.from(bits.subarray(idx[k]*8,idx[k]*8+8)));
+  assert.equal(g.attributes.nativeNormalCone.array[ni[k]],cone[idx[k]]);
+ }
+ assert.ok(g.boundingSphere.equals(originalSphere));
+ assert.equal(ni[0],ni[3]);assert.notEqual(ni[0],ni[6]);assert.notEqual(ni[0],ni[7]);g.dispose();
+});
+test('opaque material fingerprint preserves future high profile and channel identity',async()=>{
+ const {display,nativeOpaqueMaterialFingerprint:fp}=await fixture();display.dispose();
+ const a={albedo:'a.png',maps:{normal:'n.png',roughness:'r.png'},channels:{roughness:'r'}};
+ assert.equal(fp(a),fp({...a,maps:{roughness:'r.png',normal:'n.png'}}));
+ assert.notEqual(fp(a),fp({...a,channels:{roughness:'g'}}));
+ assert.notEqual(fp(a),fp({...a,maps:{normal:'different.png',roughness:'r.png'}}));
+ assert.notEqual(fp({tint:'#000000'}),fp({tint:'#ffffff'}));
 });

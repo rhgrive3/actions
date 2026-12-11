@@ -139,7 +139,8 @@ export function buildNativeWorld(game,map,current){
   // Constrained stages must not clone large derived arrays through IndexedDB during activation.
   const data=await nativeLoad.loadNativeData(map.id,signal,{constrained:!!game.mobile?.touch});if(!current())return;
   status.update('textures');
-  const level=NativeLevel.create?await NativeLevel.create(data,{signal,current}):new NativeLevel(data);
+  const optimization=typeof globalThis.location?.search==='string'&&new URLSearchParams(globalThis.location.search).get('nativeRenderOpt')==='1';
+  const level=NativeLevel.create?await NativeLevel.create(data,{signal,current,optimization}):new NativeLevel(data,{optimization});
   if(signal.aborted||!current())throw new DOMException('Aborted','AbortError');
   const physics=new NativePhysics(level);
   // A previous context loss on a native stage lowers this load's budget.
@@ -173,7 +174,7 @@ export function buildNativeWorld(game,map,current){
   const textures=await nativeLoad.loadNativeTextures(map.id,data,G.renderer,quality,signal,textureCaps);
   pendingTextures=textures;
   try{
-   display=nativeDisplay.create?await nativeDisplay.create(data,textures,quality,{signal,current}):nativeDisplay(data,textures,quality);
+   display=nativeDisplay.create?await nativeDisplay.create(data,textures,quality,{signal,current,optimization}):nativeDisplay(data,textures,quality,{optimization});
    pendingTextures=null;
   }finally{
    safely(()=>textures._releaseWorkers?.(),'texture workers');
@@ -228,9 +229,10 @@ export function buildNativeWorld(game,map,current){
   minimap=new Minimap(level,paint,Math.min(3,512/Math.max(level.bounds.maxX-level.bounds.minX,level.bounds.maxZ-level.bounds.minZ)),{deferActivation:true});
   if(G.settings?.minimap!==false)await minimap.prepareNative?.({signal,current});
   if(signal.aborted||!current())throw new DOMException('Aborted','AbortError');
+  const releasedUV=optimization?level.releaseFaceUVIndex():null;
   const wake=new SwimWake();
   const gpuBudget=nativeRenderCaps({mobile:!!game.mobile?.touch,tier:gpuTier});
-  const nextWorld={display,level,gpuTier,textureProfile:{data,quality,caps:textureCaps},disposed:false,metrics:{gpuTier,gpuBudget,loadMilliseconds:performance.now()-start,navMilliseconds:performance.now()-navStart,navBuild:nav.nativeBuildMetrics,shaderWarmMilliseconds,stageShaderWarmMilliseconds,vertices:data.manifest.geometry.vertices,triangles:data.manifest.geometry.triangles,faces:level.faces.length,gridBytes:paint.grid.byteLength,atlas:paint.size,ppm:paint.ppm,textureCount:textures.size,textureLimit,quality,version1130Verified:false},
+  const nextWorld={display,level,gpuTier,textureProfile:{data,quality,caps:textureCaps},disposed:false,metrics:{...(optimization?{nativeRenderOptimization:{...display.optimizationMetrics,releasedUV}}:{}),gpuTier,gpuBudget,loadMilliseconds:performance.now()-start,navMilliseconds:performance.now()-navStart,navBuild:nav.nativeBuildMetrics,shaderWarmMilliseconds,stageShaderWarmMilliseconds,vertices:data.manifest.geometry.vertices,triangles:data.manifest.geometry.triangles,faces:level.faces.length,gridBytes:paint.grid.byteLength,atlas:paint.size,ppm:paint.ppm,textureCount:textures.size,textureLimit,quality,version1130Verified:false},
    dispose(){
     if(this.disposed)return;
     this.disposed=true;this.textureProfile=null;
