@@ -91,7 +91,12 @@ const ESCAPE_MIN_INK = 0.08;
 // [-0.214, -0.036]; seeds 9606..9909 alone (never used before) 0.51 -> 0.33 and 0.86 -> 0.77.
 // Their damage arrives after a swing windup or a slow shot, so a short cooldown does not
 // mean the next hit lands before the enemy's last shot.
-const RETREAT_UNCHANGED_FAMILIES = new Set(['shooter', 'dualies', 'roller', 'blaster']);
+// Brellas (regression ID DUEL-20261211-RETREAT-BRELLA): bots.js keeps aiming and firing while in
+// 'retreat' (bots.js:157), so a brella's retreat is a canopy-forward backpedal that still trades, not
+// an escape. Fighting on measured worse for the Splat Brella (7a502bf vs 39823b0c3, N-ZAP85 without
+// subs/specials, seeds 101..808 + 21101..21909 both sides: 1.198 -> 1.042 [-0.317, +0.003], deaths in
+// fight mode 5 -> 48; CI 48735810729 dev -0.283 [-0.491, -0.077], holdout -0.16).
+const RETREAT_UNCHANGED_FAMILIES = new Set(['shooter', 'dualies', 'roller', 'blaster', 'brella']);
 
 /** False when turning to retreat would only hand the visible enemy free hits. */
 export function botLowHpRetreatWorthwhile(brain, actor) {
