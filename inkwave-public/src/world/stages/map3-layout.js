@@ -18,8 +18,9 @@ const WALL_LOOKS = {
   parapet: () => ({ color: '#d9d1bd', pattern: PATTERN.render, bevel: .06 }),
   board: () => ({ color: '#56656e', pattern: PATTERN.metalpanel, bevel: .05 }),
   stone: () => ({ color: '#c7c2b8', pattern: PATTERN.brick, bevel: .1 }),
-  // v5 Kelpline centre: a steel transfer island and its ramps.
-  island: () => ({ color: '#a9aba6', pattern: PATTERN.nonslip, ...map3FloorFinish('freight') }),
+  // v5 Kelpline centre: the transfer island and its ramps. Plain poured
+  // concrete; the perforated deck-plate print read as speckle at range.
+  island: () => ({ color: '#b3b0a8', pattern: PATTERN.concrete, ...map3FloorFinish('freight') }),
   ramp: () => ({ color: '#c0ac84', pattern: PATTERN.rampboard, ...map3FloorFinish('boarding') }),
 };
 const wallLook = (style, palette) => WALL_LOOKS[style]?.(palette) || {};
@@ -60,11 +61,11 @@ function floorStyle(stage, floor) {
     if (/_departure_terrace$/.test(floor.id)) {
       // Riveted transfer plinth: the original sea-freight stencil is printed
       // on the outward wall IN the level material, so ink covers the lettering.
-      const look = top('#a9aaa4', PATTERN.nonslip, 'freight');
+      const look = top('#b9b4aa', PATTERN.concrete, 'freight');
       return { ...look, mural: [...look.mural, { n: [0, 0, 1], id: 3 }, { n: [0, 0, -1], id: 3 }] };
     }
     if (/headhouse|rear_concourse/.test(floor.id)) return top('#e1c59a', PATTERN.tiles);
-    if (floor.id === 'central_service') return top('#b1aca2', PATTERN.nonslip, 'freight');
+    if (floor.id === 'central_service') return top('#bdb8ad', PATTERN.concrete, 'freight');
     if (/_boarding_(main|west|joint|rear|east_shoulder)$/.test(floor.id))
       // Warm light concrete, not bare aluminium: under the cool sky fill the
       // untinted gangway plank read lavender across the two largest decks.
@@ -75,8 +76,8 @@ function floorStyle(stage, floor) {
     if (/service|recovery_foot/.test(floor.id)) return top('#b0aba1', PATTERN.asphalt);
     if (/freight_quay_landing|ferry$/.test(floor.id)) return top('#c6c1ae', PATTERN.pavers, 'freight');
     if (/quay|outer_foot/.test(floor.id)) return top('#c6c1ae', PATTERN.concrete);
-    if (/_high_gantry$/.test(floor.id)) return top('#aeaba4', PATTERN.nonslip, 'boarding');
-    if (/high_neck|outer_top/.test(floor.id)) return top('#b0b1ab', PATTERN.nonslip);
+    if (/_high_gantry$/.test(floor.id)) return top('#b6b3ab', PATTERN.concrete, 'boarding');
+    if (/high_neck|outer_top/.test(floor.id)) return top('#c0bcb2', PATTERN.concrete);
     return top('#dfd4b9', PATTERN.tiles);
   }
   // The centre and arrival are civic squares; the timber boards belong on
@@ -95,7 +96,7 @@ function floorStyle(stage, floor) {
   if (/market_rear/.test(floor.id)) return surface('#d2b097', PATTERN.brick);
   if (/east_forecourt/.test(floor.id)) return surface('#e2bf98', PATTERN.pavers);
   if (/court_cross|east_turn|court_arm_shelf/.test(floor.id)) return surface('#c3c4b8', PATTERN.concrete);
-  if (/east_terrace/.test(floor.id)) return surface('#d3dccf', PATTERN.nonslip);
+  if (/east_terrace/.test(floor.id)) return surface('#d3d6cc', PATTERN.concrete);
   if (/market_ground_arcade|low_|underpass|central_arm/.test(floor.id)) return surface('#b0b8ad', PATTERN.concrete);
   if (/civic|belvedere/.test(floor.id)) return surface('#dfdcc7', PATTERN.tiles);
   if (/west_terrace/.test(floor.id)) return surface('#cfb293', PATTERN.pavers);
@@ -106,9 +107,9 @@ function floorStyle(stage, floor) {
 // share one world-space bay grid, not three independent edge outlines.
 function kelplineRampStyle(id) {
   if (/cargo|freight|ferry_to_center/.test(id))
-    return { color: '#b6b7a4', pattern: PATTERN.gangdeck, ...map3FloorFinish('freight') };
+    return { color: '#b9b5ab', pattern: PATTERN.concrete, ...map3FloorFinish('freight') };
   if (/main_descent|gantry_to_boarding|boarding_recovery|concourse_loop_descent|departure_terrace_ramp/.test(id))
-    return { color: '#c8c7bc', pattern: PATTERN.gangdeck, ...map3FloorFinish('boarding') };
+    return { color: '#cbc6b9', pattern: PATTERN.concrete, ...map3FloorFinish('boarding') };
   return { color: '#c8c6ac', pattern: PATTERN.concrete, ...map3FloorFinish('continuous') };
 }
 
