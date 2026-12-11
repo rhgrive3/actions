@@ -178,6 +178,22 @@ test('REGRESSION off-lane abort: swimming onto enemy ink for >0.5s clears the la
   assert.equal(actor.intent.fire, true, 'latch aborted off-lane, base resumes');
 });
 
+test('REGRESSION noProg continuation: latch sustains while brain.noProg>=0.25 mid-episode (nav-progress timer must not truncate a rearward swim)', () => {
+  const actor = makeActor('WeaponSlosherWashtub', 's3-slosher-washtub', 20.7);
+  const brain = makeBrain(nzapTarget());
+  const move = makeMove();
+  const G = makeG(1);
+  tick(brain, actor, G, move, makeCtx(8)); // arm (entry guard: noProg=0)
+  assert.equal(actor.intent.squid, true, 'armed');
+  brain.noProg = 0.5; // swimming away from nav goal accumulates noProg in production
+  for (let i = 0; i < 10; i++) {
+    tick(brain, actor, G, move, makeCtx(8));
+    assert.equal(actor.intent.squid, true, `tick ${i}: still lane-swimming despite noProg`);
+    assert.equal(actor.intent.fire, false, `tick ${i}: no lob while latched`);
+  }
+  assert.equal(brain._explosherLane?.entries, 1, 'single episode, no re-arm');
+});
+
 test('control finishing exception: confirmed enemy hp<=90, lob ready+aimed -> no latch, lob fires', () => {
   const actor = makeActor('WeaponSlosherWashtub', 's3-slosher-washtub', 20.7);
   const brain = makeBrain(nzapTarget(80));

@@ -610,11 +610,20 @@ export function applySlosherCombat(brain, G, actor, dt, move, ctx) {
     const laneDy = Number.isFinite(ctx.dy)
       ? ctx.dy
       : (enemyVisible && actor?.pos && Number.isFinite(typeof brain._trackedTarget === 'function' ? brain._trackedTarget()?.pos?.y : brain.target?.pos?.y) ? (typeof brain._trackedTarget === 'function' ? brain._trackedTarget()?.pos?.y : brain.target?.pos?.y) - actor.pos.y : 0);
+    // Entry guard includes the wall-stuck term (do not START a swim while
+    // already stuck). Continuation guard excludes noProg: it is a nav-goal
+    // progress timer, and a rearward lane swim deliberately moves away from
+    // the nav goal, so noProg would truncate every episode at 15-34 ticks
+    // (measured episodes2/3, 8/8 exits at noProg=0.267). A wall/corner during
+    // continuation is bounded by the 110F timeout + off-lane abort +
+    // nearWater guard instead (<=1.83s, never indefinite).
     const laneGuardsOk = laneDy > -0.9 && ctx?.preserveMove !== true
       && !isNearWaterSafe(brain, actor, 1.8) && (brain.noProg || 0) < 0.25;
+    const laneContGuardsOk = laneDy > -0.9 && ctx?.preserveMove !== true
+      && !isNearWaterSafe(brain, actor, 1.8);
     if (st.laneActive) {
       st.laneT += safeDt;
-      if (!laneTargetNow || st.laneTarget !== laneTargetNow || !laneGuardsOk) {
+      if (!laneTargetNow || st.laneTarget !== laneTargetNow || !laneContGuardsOk) {
         st.laneActive = false;
       } else if (!onOwnInk) {
         st.laneOffT += safeDt;
