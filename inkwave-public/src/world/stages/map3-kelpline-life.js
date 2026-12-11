@@ -30,8 +30,10 @@ function label(b, f, tile, x, y, width, height) {
 export function drawKelplinePortalMember(b, part) {
   const [x, y, z] = part.center;
   const [w, h, d] = part.size;
-  const blue = '#235869', web = '#387583', shoe = '#253e4b';
-  const yellow = '#d8a535', light = '#e8e6cd';
+  // Vermilion and charcoal two-tone: the landmark reads from anywhere on
+  // the map and never blends into the neutral, inkable concrete around it.
+  const blue = '#d9512c', web = '#2e3236', shoe = '#25292c';
+  const yellow = '#f2b632', light = '#f4f1e6';
   if (part.kind === 'post') {
     const bottom = y-h/2, r = w/2;
     // Duplex steel channel instead of a featureless mast. Flanges reach the

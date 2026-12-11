@@ -103,7 +103,7 @@ export function marketString(b,bridges) {
       return tip;
     });
     const [a,c]=anchors,at=sag(b,a,c,.43,.054,IRON,12);
-    const palette=['#eee1be','#d6aa50','#6fa89a','#cc795f','#b4c2ac'];
+    const palette=['#f6c12a','#26b8d4','#e8457f','#93cf32','#f5f1e4','#8a5ad6'];
     // These sewn maritime marks are built from simple original shapes. Cloth
     // folds its lower hem and gets shorter near the end anchors on the arches.
     const n=17;
@@ -119,7 +119,7 @@ export function marketString(b,bridges) {
       // Pigment is on both sides of the cloth, not a camera-facing sprite.
       for(const side of [-1,1]){
         const q=mark.map(([u,v])=>{const w=flap(u,v);w[2]+=.014*side;return w;});
-        sheet(b,'canopy',i%5===2?'#e3d5a5':'#55766e',q,q.length===3?[0,1,2]:[0,1,2,0,2,3]);
+        sheet(b,'canopy',i%6===4?'#27323a':'#fbf8ee',q,q.length===3?[0,1,2]:[0,1,2,0,2,3]);
       }
     }
   });

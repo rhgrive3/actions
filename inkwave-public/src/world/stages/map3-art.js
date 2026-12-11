@@ -13,8 +13,8 @@ import { G } from '../../core/ctx.js';
 const TAU = Math.PI * 2;
 export const MAP3_ART_SKIN_EPSILON = 0.035;
 export const MAP3_ART_PALETTES = Object.freeze({
-  tidewater: Object.freeze({ stone: '#e7dfcd', dark: '#435b5b', accent: '#6c9b92', warm: '#b77f59', metal: '#bdc6bb', glass: '#a6c2bd', leaf: '#698457', lamp: '#fff0c8' }),
-  kelpline: Object.freeze({ stone: '#d9ddd3', dark: '#344e5c', accent: '#5e8586', warm: '#c6a057', metal: '#a9b6b9', glass: '#93afb6', leaf: '#718a68', lamp: '#dce9da' }),
+  tidewater: Object.freeze({ stone: '#e7dfcd', dark: '#435b5b', accent: '#6c9b92', warm: '#b77f59', metal: '#bdc6bb', glass: '#a6c2bd', leaf: '#698457', lamp: '#fff0c8', trim: '#f2a81d' }),
+  kelpline: Object.freeze({ stone: '#d9ddd3', dark: '#344e5c', accent: '#5e8586', warm: '#c6a057', metal: '#a9b6b9', glass: '#93afb6', leaf: '#718a68', lamp: '#dce9da', trim: '#f5c22b' }),
 });
 
 // Reused per live scene, released when the last MAP3 art owner is disposed.
@@ -52,6 +52,26 @@ const leafCluster = new THREE.SphereGeometry(1, 6, 4);
 const unitY = new THREE.Vector3(0, 1, 0);
 const matrix = new THREE.Matrix4(), quaternion = new THREE.Quaternion(), vector = new THREE.Vector3(), scale = new THREE.Vector3();
 
+// In-map props read as saturated, non-inkable accents against the neutral
+// inkable floors and walls (reference-notes: turf stages keep the paintable
+// surfaces quiet and put the colour in the dressing). Only hue-bearing props
+// are lifted; greys, near-blacks and near-whites stay as authored, and wood,
+// foliage, glass and printed signage keep their natural colour.
+const PROP_GRADE_MATERIALS = new Set(['metal', 'canopy', 'rubber', 'glow']);
+function gradePropColor(color) {
+  if (typeof color !== 'string' || !/^#[0-9a-f]{6}$/i.test(color)) return color;
+  const n = parseInt(color.slice(1), 16), r = (n >> 16 & 255) / 255, g = (n >> 8 & 255) / 255, b = (n & 255) / 255;
+  const max = Math.max(r, g, b), min = Math.min(r, g, b), l = (max + min) / 2, d = max - min;
+  if (d === 0) return color;
+  const s = d / (1 - Math.abs(2 * l - 1));
+  if (s < 0.16 || l < 0.12 || l > 0.93) return color;
+  let h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  h = (h * 60 + 360) % 360;
+  const s2 = Math.min(0.88, s * 1.75 + 0.12), l2 = l + (0.52 - l) * 0.25;
+  const k = x => { const a = s2 * Math.min(l2, 1 - l2), t = (x + h / 30) % 12; return l2 - a * Math.max(-1, Math.min(t - 3, 9 - t, 1)); };
+  return '#' + [k(0), k(8), k(4)].map(v => Math.round(Math.max(0, Math.min(1, v)) * 255).toString(16).padStart(2, '0')).join('');
+}
+
 class ArtBuilder {
   constructor(stage, quality = 'high') { this.stage = stage; this.palette = MAP3_ART_PALETTES[stage.id]; this.quality = quality; this.buckets = new Map(); this.records = []; this.owner = null; }
   scope(id, constraint, run) {
@@ -71,7 +91,7 @@ class ArtBuilder {
       }
     }
     if (!g.index) { const indices = []; for (let i = 0; i < g.attributes.position.count; i++) indices.push(i); g.setIndex(indices); }
-    const c = new THREE.Color(color), colors = new Float32Array(g.attributes.position.count * 3);
+    const c = new THREE.Color(this.owner?.constraint !== 'exterior' && PROP_GRADE_MATERIALS.has(material) ? gradePropColor(color) : color), colors = new Float32Array(g.attributes.position.count * 3);
     for (let i = 0; i < colors.length; i += 3) { colors[i] = c.r; colors[i + 1] = c.g; colors[i + 2] = c.b; }
     g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     if (!g.attributes.uv) g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(g.attributes.position.count * 2), 2));
@@ -242,7 +262,9 @@ function floorArt(b, floor) {
     for (const f of faces) {
       const length = Math.hypot(f.b[0] - f.a[0], f.b[1] - f.a[1]), cx = (f.a[0] + f.b[0]) / 2, cz = (f.a[1] + f.b[1]) / 2;
       const point = (t, h) => [f.a[0] + (f.b[0] - f.a[0]) * t, h, f.a[1] + (f.b[1] - f.a[1]) * t];
-      b.box('metal', raised ? p.dark : p.metal, cx, y - 0.1, cz, length, 0.13, 0.022, f.yaw);
+      // Non-inkable safety trim on every ledge lip: it stays readable over
+      // either team's ink, so drops and climbs are legible at a glance.
+      b.box('metal', p.trim, cx, y - 0.085, cz, length, 0.16, 0.022, f.yaw);
       if (raised) {
         b.box('metal', p.dark, cx, bottom + 0.10, cz, length, 0.13, 0.022, f.yaw);
         const n = Math.ceil(length / (b.stage.id === 'tidewater' ? 1.5 : 1.9));
