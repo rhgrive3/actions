@@ -7,7 +7,7 @@ import { SwimWake } from '../../../src/fx/swimWake.js';
 import * as nativeLoad from './native-load.mjs';
 import { NativeLevel } from './native-level.mjs';
 import { NativePhysics } from './native-physics.mjs';
-import { nativeDisplay,nativeInkGeometry,nativeInkMaterial,nativeRenderOptimizationAdmitted } from './native-render.mjs';
+import { nativeDisplay,nativeInkGeometry,nativeInkMaterial } from './native-render.mjs';
 import { NativeInkMesh } from './native-ink-chunks.mjs';
 import { nativeStageTextureCaps } from './native-texture-budget.mjs';
 import { nativeGpuTier,nativeRenderCaps,nativeTextureProfile,nativeCompressedTextureSupport,applyNativeGpuBudget,watchNativeContextLoss } from './native-gpu-budget.mjs';
@@ -141,7 +141,9 @@ export function buildNativeWorld(game,map,current){
   status.update('textures');
   // Only the source/profile that passed the strict comparison is admitted.
   // All rejected and unmeasured stages keep the exact original path.
-  const optimization=nativeRenderOptimizationAdmitted(map.id,data.manifest.sourceSha256,game.settings.quality,game.mobile,globalThis.location?.search||'');
+  const search=globalThis.location?.search;
+  const disabled=typeof search==='string'&&new URLSearchParams(search).get('nativeRenderOpt')==='0';
+  const optimization=!!nativeDisplay.optimizationAdmitted?.(map.id,data.manifest.sourceSha256,game.settings.quality,game.mobile,disabled);
   const level=NativeLevel.create?await NativeLevel.create(data,{signal,current,optimization}):new NativeLevel(data,{optimization});
   if(signal.aborted||!current())throw new DOMException('Aborted','AbortError');
   const physics=new NativePhysics(level);

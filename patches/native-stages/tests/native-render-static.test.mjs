@@ -291,9 +291,9 @@ test('native render admission permits only the measured source and iPad high pro
  const {display,nativeRenderOptimizationAdmitted:admit}=await fixture();display.dispose();
  const sha='27f6ed7271c652d7a2f6306ed7ebd9ea46076affd9edecb30d5a607ba4a520ad',mobile={ios:true,ipad:true,touch:true};
  assert.equal(admit('mako',sha,'high',mobile),true);
- assert.equal(admit('mako',sha,'high',mobile,'?nativeRenderOpt=0'),false);
+ assert.equal(admit('mako',sha,'high',mobile,true),false);
  for(const stage of ['eeltail','bluefin','robo','undertow','wahoo','airport','hammerhead','humpback','museum','barnacle','sturgeon','urchin','inkblot','mincemeat','manta','hagglefish','flounder','scorch','umami','crableg','shipshape','brinewater'])
-  assert.equal(admit(stage,sha,'high',mobile,'?nativeRenderOpt=1'),false,stage);
+  assert.equal(admit(stage,sha,'high',mobile,false),false,stage);
  for(const q of ['low','medium','ultra',undefined])assert.equal(admit('mako',sha,q,mobile),false);
  for(const m of [undefined,{}, {...mobile,ios:false},{...mobile,touch:false},{...mobile,ipad:false}])assert.equal(admit('mako',sha,'high',m),false);
  assert.equal(admit('mako','different','high',mobile),false);

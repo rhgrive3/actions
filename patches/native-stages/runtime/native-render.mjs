@@ -279,8 +279,8 @@ function* compactNativeDisplayGeometrySteps(g){
 
 // Admission is evidence-bound. The other stages retain the original renderer
 // until their own strict A/B replays pass; a new source revision also falls back.
-export function nativeRenderOptimizationAdmitted(stage,sourceSha256,settingsQuality,mobile,query=''){
- return new URLSearchParams(query).get('nativeRenderOpt')!=='0'&&
+export function nativeRenderOptimizationAdmitted(stage,sourceSha256,settingsQuality,mobile,disabled=false){
+ return !disabled&&
   stage==='mako'&&sourceSha256==='27f6ed7271c652d7a2f6306ed7ebd9ea46076affd9edecb30d5a607ba4a520ad'&&
   settingsQuality==='high'&&mobile?.ios===true&&mobile?.ipad===true&&mobile?.touch===true;
 }
@@ -640,6 +640,7 @@ function splitUnderlayIndices(ib,mask){
  return main.length?[{ib:main,underlay:false},{ib:low,underlay:true}]:[{ib:low,underlay:true}];
 }
 export function nativeDisplay(data,textures,quality,options={}){return consumeNativeWork(nativeDisplaySteps(data,textures,quality,options));}
+nativeDisplay.optimizationAdmitted=nativeRenderOptimizationAdmitted;
 nativeDisplay.create=(data,textures,quality,options)=>consumeNativeWorkAsync(nativeDisplaySteps(data,textures,quality,options),options);
 function* nativeDisplaySteps(data,textures,quality,{optimization=false}={}){
  let liveTextures=textures;
