@@ -25,7 +25,7 @@ async function fixture(customData=null) {
   ]);
   const object = { active: true, material: 'concrete', vo: 0, vc: 3, io: 0, ic: 3, collidable: true };
   const data = { vertices, indices: new Uint32Array([0, 1, 2]), manifest: { materials: {}, objects: [object] } };
-  return { display: module.namespace.nativeDisplay(customData||data, new Map(), 'high'), vertices, nativeNormalCones:module.namespace.nativeNormalCones, compactNativeIndices:module.namespace.compactNativeIndices, installNativeDisplayCulling:module.namespace.installNativeDisplayCulling, specializeNativeSourceAmbient:module.namespace.specializeNativeSourceAmbient };
+  return { display: module.namespace.nativeDisplay(customData||data, new Map(), 'high'), vertices, nativeTriangleOccludesBox:module.namespace.nativeTriangleOccludesBox,nativeCacheReorder:module.namespace.nativeCacheReorder,nativeCacheMisses:module.namespace.nativeCacheMisses,nativeReuseInkLighting:module.namespace.nativeReuseInkLighting,nativeNormalCones:module.namespace.nativeNormalCones, compactNativeIndices:module.namespace.compactNativeIndices, installNativeDisplayCulling:module.namespace.installNativeDisplayCulling, specializeNativeSourceAmbient:module.namespace.specializeNativeSourceAmbient };
 }
 
 test('normal cones conservatively certify every incident triangle, including transformed views',async()=>{
@@ -238,4 +238,32 @@ test('native display handles alternating colour/reflection/shadow cameras and pr
  g.index.clearUpdateRanges();g.index.onUploadCallback();assert.ok(g.index.array,'dynamic selections retain CPU storage');
  culler.dispose();assert.equal(mesh.onBeforeRender,beforeRender);assert.equal(mesh.onBeforeShadow,beforeShadow);
  g.dispose();mesh.material.dispose();
+});
+
+test('occlusion certificates require full box containment, depth separation and finite positive clip W',async()=>{
+ const {display,nativeTriangleOccludesBox:occludes}=await fixture();display.dispose();
+ const tri=[[-.9,-.9,-.5],[.9,-.9,-.5],[0,.9,-.5]],box=[[-.05,-.05,.2],[.05,.05,.3]],project=v=>[...v,1];
+ assert.equal(occludes(tri,box,project,1024,768),true);
+ assert.equal(occludes([tri[0],tri[2],tri[1]],box,project,1024,768),true);
+ assert.equal(occludes(tri,[[.8,.8,.2],[.9,.9,.3]],project,1024,768),false);
+ assert.equal(occludes(tri,[[-.05,-.05,-.6],[.05,.05,-.4]],project,1024,768),false);
+ assert.equal(occludes(tri,box,v=>[...v,-1],1024,768),false);
+ assert.equal(occludes([tri[0],tri[0],tri[2]],box,project,1024,768),false);
+ assert.equal(occludes(tri,box,v=>[v[0],v[1],NaN,1],1024,768),false);
+});
+test('cache ordering preserves exact oriented triangles and only accepts modeled improvement',async()=>{
+ const {display,nativeCacheReorder:reorder,nativeCacheMisses:misses}=await fixture();display.dispose();
+ const rows=[];for(let r=0;r<8;r++)for(let j=0;j<12;j++)rows.push(j*3,j*3+1,j*3+2);
+ const index=Uint32Array.from(rows),original=index.slice(),result=reorder(index);
+ assert.ok(result);assert.deepEqual(index,original);assert.ok(misses(result.index,16)<misses(index,16));assert.ok(misses(result.index,32)<=misses(index,32));
+ const triangles=a=>Array.from({length:a.length/3},(_,i)=>Array.from(a.slice(i*3,i*3+3)).join(',')).sort();
+ assert.deepEqual(triangles(result.index),triangles(index));
+ assert.equal(reorder(new Uint32Array([0,1,2])),null);
+});
+test('lighting reuse retains original computation and refuses unfamiliar layouts',async()=>{
+ const {display,nativeReuseInkLighting:rewrite}=await fixture();display.dispose();
+ const f='void main() {\nvec3 Tf = normalize(vFaceTan - vWNorm * dot(vFaceTan, vWNorm)), Bf = cross(vWNorm, Tf);\ngInkCol = inkCol;\nvec3 T = normalize(vFaceTan - vWNorm * dot(vFaceTan, vWNorm));\n  vec3 Bt = cross(vWNorm, T);\nfloat a=dot(gInkCol, LW);\n}';
+ const out=rewrite(f);
+ assert.notEqual(out,f);assert.match(out,/iwFaceT=Tf;iwFaceB=Bf;/);assert.match(out,/vec3 T=iwFaceT;vec3 Bt=iwFaceB;/);
+ assert.match(out,/float a=iwInkLuma;/);assert.equal(rewrite('void main() {}'),'void main() {}');
 });

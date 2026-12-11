@@ -14,6 +14,8 @@ parser.add_argument('reference', type=Path)
 parser.add_argument('candidate', type=Path)
 parser.add_argument('--out', type=Path, required=True)
 parser.add_argument('--min-speedup', type=float, default=1.3)
+parser.add_argument('--max-changed-fraction', type=float, default=None, help='Optional stricter per-view fraction of changed pixels')
+parser.add_argument('--max-channel-delta', type=int, default=None, help='Optional stricter maximum per-channel difference')
 parser.add_argument('--images-only', action='store_true', help='Validate RGB/alpha and final replay state without claiming FPS')
 args = parser.parse_args()
 
@@ -82,6 +84,10 @@ for name in views:
                    'meanRgbDelta': mean, 'p99RgbDelta': p99, 'maxDelta': int(delta.max()),
                    'changedPixels': int(np.any(delta != 0, axis=2).sum()), 'maxAlphaDelta': alpha,
                    'sha256': [hashlib.sha256(f.read_bytes()).hexdigest() for f in files]})
+    if args.max_changed_fraction is not None and images[-1]['changedPixels'] / (a.shape[0] * a.shape[1]) > args.max_changed_fraction:
+        errors.append(f'{name}: changed pixel fraction exceeds {args.max_changed_fraction}')
+    if args.max_channel_delta is not None and images[-1]['maxDelta'] > args.max_channel_delta:
+        errors.append(f'{name}: max channel difference exceeds {args.max_channel_delta}')
     # Existing material-native image budget, in 8-bit output channel levels.
     if mean > 1.25 or p99 > 3 or alpha:
         errors.append(f'{name}: image difference exceeds mean<=1.25/p99<=3/alpha=0')

@@ -223,7 +223,13 @@ try{
       return {frames:8,timerSupported:!!ext,disjoint,gpuSamples:rows.filter(row=>row.gpuMs!==null).length,rows};
     });
   }
-  result.nativePerfMetrics=await page.evaluate(()=>({display:__G.game.nativeWorld?.display?.group?.userData?.nativePerfMetrics,inkTileSize:__G.game.levelMesh?.tileSize,lighting:__G.game.levelMat?.userData?.nativeLightingReuse,discardCount:__G.game.R?.composer?.nativeDiscardCount||0}));
+  result.nativePerfMetrics=await page.evaluate(()=>({display:__G.game.nativeWorld?.display?.group?.userData?.nativePerfMetrics,inkTileSize:__G.game.levelMesh?.tileSize,lighting:__G.game.levelMat?.userData?.nativeLightingApplied,discardCount:__G.game.R?.composer?.nativeDiscardCount||0}));
+  const pm=result.nativePerfMetrics;
+  if(perfExperiment==='occlusion')assert.ok(pm.display?.occludedDraws>0,'occlusion candidate never excluded geometry');
+  if(perfExperiment==='cache')assert.ok(pm.display?.reorderedMeshes>0&&pm.display.cacheMissesAfter<pm.display.cacheMissesBefore,'cache candidate never improved the modeled index order');
+  if(perfExperiment==='ink-tiles')assert.equal(pm.inkTileSize,8,'finer partition must remain active');
+  if(perfExperiment==='lighting')assert.equal(pm.lighting,true,'shader rewrite must have been applied');
+  if(perfExperiment==='framebuffer')assert.ok(pm.discardCount>0,'no eligible depth/stencil discard occurred');
   result.workersAfterImages=page.workers().length;
   assert.equal(result.errors.length,0);result.status='passed';
 }catch(error){result.status='failed';result.error=error.stack;process.exitCode=1;}

@@ -247,7 +247,7 @@ export function nativeInkMaterial(paint, murals, texlib){
    .replace(/\bvFaceData\.x\b/g,'0.0').replace(/\bvFaceData\.y\b/g,'1.0')
    .replace(/\bvFaceFlags\.y\b/g,'0.0').replace(/\bvFaceFlags\.z\b/g,'(-1.0)');
   shader.fragmentShader=specializeNativeInkSurface(shader.fragmentShader);
-  if(reuseLighting)shader.fragmentShader=nativeReuseInkLighting(shader.fragmentShader);
+  if(reuseLighting){const original=shader.fragmentShader;shader.fragmentShader=nativeReuseInkLighting(original);mat.userData.nativeLightingApplied=shader.fragmentShader!==original;}
   // Ink shading uses dFdx/fwidth. Discarding at the start of a non-uniform
   // fragment quad makes those derivatives undefined at the ink edge. Evaluate
   // shading first, then suppress unpainted fragments before writing colour.
