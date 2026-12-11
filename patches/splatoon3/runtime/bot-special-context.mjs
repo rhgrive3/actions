@@ -96,8 +96,15 @@ let _safeOrigin = null, _safeDown = null, _safeProbe = null, _safeSegHit = null;
 export function completeBotSpecialContext(ctx, target, options = {}) {
   const { actor, state, world, brain, move, special } = ctx;
 
-  let enemy = target?.alive && target.team !== actor.team && finitePoint(target.pos) ? target : bossEnemy(actor, target, brain, world);
-  const recognized = enemy?.botBossTarget ? true : brain && brain.target === target && brain.seeTimer > 0;
+  // Recognition is the brain's own confirmed sighting (seeTimer > 1: the latest perception tick saw
+  // the target, as for lastSeenPos), checked before any read of the live position. seeTimer in (0, 1]
+  // is only the memory after perception lost the target (submerged squid, out of awareness, behind
+  // cover); the LOS ray below is not perception and must not revive a hidden target (anti-cheat;
+  // trace audit blindTargetPosReadTicks).
+  const confirmed = !!brain && brain.target === target && brain.seeTimer > 1 + 1e-9;
+  let enemy = confirmed && target?.alive && target.team !== actor.team && finitePoint(target.pos)
+    ? target : bossEnemy(actor, target, brain, world);
+  const recognized = enemy?.botBossTarget ? true : confirmed;
   const eye = _eye;
   eye.x = actor.pos.x; eye.y = actor.pos.y + 1.1; eye.z = actor.pos.z;
   const losEye = _losEye;

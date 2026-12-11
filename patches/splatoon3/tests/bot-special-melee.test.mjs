@@ -17,7 +17,7 @@ async function setup(id, distance = 10, { floorEnd = 40, wall = false } = {}) {
   a.isBot = true; a.pos.set(0, 0, 0); a.invuln = 0; a.grounded = true;
   a.weapon = { ...a.weapon, special: id, specialCost: 100 }; a.special = a.specialCost();
   e.team = 1; e.pos.set(0, 0, distance); e.invuln = 0; e.hp = 1000;
-  const brain = { target: e, seeTimer: 1, aimYaw: 0, aimPitch: Math.atan2(-.4, distance) };
+  const brain = { target: e, seeTimer: 1.2, aimYaw: 0, aimPitch: Math.atan2(-.4, distance) };
   const events = []; f.on('all:special', event => events.push(event));
   function step(dt = 1 / 60) {
     const ctx = f.createBotSpecialContext(a, a.intent, dt, brain.target, { brain, world: f.G, move: a.intent.move });
