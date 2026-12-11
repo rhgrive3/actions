@@ -1742,7 +1742,7 @@ function iwAdaptPonyKnot(rel,code) {
 function buildHair(styleIdx, hatIdx = 0, browIdx = 0, lod = 'hero') {`, 'Knot closed nape continuations');
     code = once(code,'  addGear(B, vs, strandInfo, hatCtx, D);',
       '  if (styleIdx === 6 && !hat.rim) iwKnotOuterNape(B, vs, D);\n  addGear(B, vs, strandInfo, hatCtx, D);', 'bare Knot nape only');
-    code = once(code,'v3:(q,i)=>iwCrest?[-1,0,1]:[0.012,0,styleIdx===6?1:', 'v3:(q,i)=>iwCrest?[-1,0,1]:[0.012,styleIdx===6&&!hat.rim?-0.35:0,styleIdx===6?1:', 'Topknot nape pigment marker');
+    code = once(code,'v3:(q,i)=>iwCrest?[-1,0,1]:[0.012,0,styleIdx===6?1:', 'v3:(q,i)=>iwCrest?[-1,0,1]:[0.012,styleIdx===6&&!hat.rim?(D.lod==="far"?-0.35:-0.35546875):0,styleIdx===6?1:', 'Topknot nape pigment marker');
     code = once(code,'crest = false, foldedPigtails = false) {','crest = false, foldedPigtails = false, iwPony = false) {','Pony cap owner');
     code = once(code,'styleIdx === 5 && !hat.rim, !!vs.foldedPigtails);','styleIdx === 5 && !hat.rim, !!vs.foldedPigtails, styleIdx === 4 && !hat.rim);','Pony cap call');
     code = once(code,'const iwLine0 = foldedPigtails ?',`const iwLine0 = iwPony ? (az) => {
@@ -1761,7 +1761,8 @@ function buildHair(styleIdx, hatIdx = 0, browIdx = 0, lod = 'hero') {`, 'Knot cl
       '  const topknotForehead = gathered && !hat?.rim;\n' +
       '  const knotCloseCap = topknotForehead && D?.lod !== "far";\n' +
       '  const knotFront = (az) => 1-sstep(0.49,knotCloseCap ? 1.66 : 1.06,Math.abs(az));\n' +
-      '  const line = topknotForehead ? (az) => lerp(capLine(az),hairline(az)-0.047*gauss(az,0.27),knotFront(az)) : capLine;\n' +
+      '  const knotTempleFront = (az) => { const a=Math.abs(az); return sstep(0.56,0.79,a)*gauss(a-0.92,0.29)*(1-sstep(1.105,1.235,a)); };\n' +
+      '  const line = topknotForehead ? (az) => lerp(capLine(az),hairline(az)-0.047*gauss(az,0.27),knotFront(az)) + (knotCloseCap ? 0.156*knotTempleFront(az) : 0) : capLine;\n' +
       '  const nA = crest ? (D.lod','Topknot nearly horizontal forehead with central dip');
     code = once(code,
       '  const specs = vs.strands.filter((sd) => !hat.rim || !sd.noHat).map((sd, si) => strandSpec(hatLocks(sd), si, capCenter));',
@@ -1788,9 +1789,20 @@ function buildHair(styleIdx, hatIdx = 0, browIdx = 0, lod = 'hero') {`, 'Knot cl
     const knotSurfaceStart = knotCapStart + knotCap.length;
     const knotSurfaceEnd = code.indexOf("  const iwWaveSteps",knotSurfaceStart);
     const knotSurface = once(code.slice(knotSurfaceStart,knotSurfaceEnd), 'const k = scal(az);\n      const h = line(az) +', 'const k = knotCloseCap ? lerp(0.78,scal(az),sstep(1.04,2.19,Math.abs(az))) : scal(az);\n      const h = line(az) +', 'Topknot hairline has no generic variation over brow and temple');
-    code = code.slice(0,knotSurfaceStart)+knotSurface+code.slice(knotSurfaceEnd);
+    const knotTrimmedSurface = once(knotSurface,'const p=surface(az,el,off);',
+      "const localOff = knotCloseCap && kind!=='in' && kind!=='lip0' ? off-0.0056*knotTempleFront(az) : off;\n      const p=surface(az,el,localOff);",
+      'Topknot remove the anterior rounded outer rim while keeping its scalp seat');
+    code = code.slice(0,knotSurfaceStart)+knotTrimmedSurface+code.slice(knotSurfaceEnd);
     code = once(code, "p.y-=(hat?.rim ? 0.085 : 0.031)*k;\n        p.x+=Math.sign(az)*(hat?.rim ? 0.030 : 0.015)*k;",
-      "p.y-=(hat?.rim ? 0.085 : knotCloseCap ? 0.017 : 0.031)*k;\n        p.x+=Math.sign(az)*(hat?.rim ? 0.030 : knotCloseCap ? 0.007 : 0.015)*k;",
+      `// Bare Topknot terminates in a single slim lip in front of the ear.
+        // Keep the cap fan, its UV/weights and the covered/remote rim intact.
+        const a=Math.abs(az), d=Math.abs(a-1.275);
+        // The seated end narrows continuously instead of ending in a block.
+        // Those same rings merge into the cap above, with no second mesh.
+        const narrowEar=(1-sstep(lerp(.070,.022,t),lerp(.122,.075,t),d))*sstep(1.13,1.22,a);
+        const temple=(0.06*sideFall(az)+0.94*narrowEar)*t;
+        p.y-=knotCloseCap ? 0.029*temple : (hat?.rim ? 0.085 : 0.031)*k;
+        p.x+=Math.sign(az)*(knotCloseCap ? 0.0038*temple : (hat?.rim ? 0.030 : 0.015)*k);`,
       'Topknot less bulbous low temple edge without changing its rig');
     code = once(code, '    if (hatCtx) tuckUnderHat(tube.geo, hatCtx);\n    addTube(B, tube,', `    if (hatCtx) tuckUnderHat(tube.geo, hatCtx);
     if (sd.tiedFinish === 2 && !hatCtx && D.lod !== "far") {
@@ -1852,6 +1864,13 @@ function buildHair(styleIdx, hatIdx = 0, browIdx = 0, lod = 'hero') {`, 'Knot cl
   if (rel === 'src/game/character-mats.js') {
     code = once(code, '            vec3 lipTint = vHair.x > 0.5 ?',
       '            if (vHair.y > -0.37 && vHair.y < -0.33) iwRim *= 1.0-0.82*smoothstep(0.045,0.119,vBindPos.z);\n' +
+      '            if (abs(vHair.y + 0.35546875) < 0.001) {\n' +
+      '              // Ink continues down the same narrow temple wall. Keep the cream\n' +
+      '              // return elsewhere instead of a disconnected gray side stripe.\n' +
+      '              float a=abs(az);\n' +
+      '              float dyedTemple=smoothstep(0.51,0.78,a)*(1.0-smoothstep(1.42,1.65,a));\n' +
+      '              iwRim *= 1.0-0.89*dyedTemple;\n' +
+      '            }\n' +
       '            vec3 lipTint = vHair.x > 0.5 ?', 'Topknot frontal edge remains ink colored');
     code = once(code,
       'iwGumTrans = mix(tsat, mix(tsat, vec3(1.0), 0.15), iwTipK);',

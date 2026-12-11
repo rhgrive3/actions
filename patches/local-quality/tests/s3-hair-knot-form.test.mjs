@@ -60,7 +60,7 @@ test('Knot keeps an anchored cap with recessed closed nape toes, and widens the 
     const {geo}=getHairStyle({hair:6,brows:0,hat:0},lod);
     const {aHair,position,skinIndex,skinWeight}=geo.attributes;
     const isToe=i=>Math.abs(aHair.getX(i)-.013)<1e-6&&Math.abs(aHair.getY(i)+.35)<1e-6;
-    const cap=triangles(geo,i=>Math.abs(aHair.getX(i)-.012)<1e-6&&Math.abs(aHair.getY(i)+.35)<1e-6);
+    const cap=triangles(geo,i=>Math.abs(aHair.getX(i)-.012)<1e-6&&Math.abs(aHair.getY(i)+(lod==="far"?.35:.35546875))<1e-6);
     const face=triangles(buildFaceSkin(lod).geo);
     const [capLeft,capRight]=extrema(cap,p=>p[0]), W=capRight-capLeft;
     const rear=extrema(cap,p=>p[2])[0];
