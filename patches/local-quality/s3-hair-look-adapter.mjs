@@ -1028,8 +1028,8 @@ function iwAdaptCrest(rel, code) {
     [0.003,-0.061,-0.119,0.044,0.047,0.041],
     [-0.014,-0.006,-0.148,0.041,0.050,0.036],
     [0.021,0.055,-0.149,0.051,0.063,0.052],
-    [-0.007,0.117,-0.130,0.055,0.060,0.066],
-    [0.020,0.179,-0.077,0.097,0.091,0.073],
+    [-0.014,0.129,-0.122,0.086,0.061,0.063],
+    [0.019,0.184,-0.067,0.096,0.092,0.064],
     [-0.004,0.215,-0.025,0.120,0.099,0.077],
     [0.008,0.210,0.045,0.119,0.099,0.083],
     [-0.007,0.112,0.134,0.103,0.102,0.106],
@@ -1103,7 +1103,29 @@ function iwAdaptCrest(rel, code) {
       const midSplay=0.014*gauss(px+0.056,0.026)*gauss(py-0.138,0.050);
       pz+=rear*(strand+slim-lobes-midSplay);
     }
-    const ux=(px-0.006)/0.052, uy=(py-0.140-0.03*(pz-0.263))/0.052;
+    // Separate the three nape hems by lifting the necks between them, while
+    // retaining a single, joined scalp and leaving the sides above them alone.
+    if(py<-0.079&&pz<-0.068&&Math.abs(px)<0.099){
+      const endX=Math.abs(px);
+      const napeGate=sstep(0.070,0.110,-pz)*(1-sstep(0.081,0.098,endX));
+      const low=sstep(0.094,0.138,-py)*napeGate;
+      const side=sstep(0.024,0.051,endX);
+      const gap=gauss(px+0.028,0.009)+gauss(px-0.028,0.009);
+      px+=Math.sign(px)*0.011*low*side;
+      const oldY=py;
+      py+=napeGate*(0.014*sstep(0.098,0.143,-oldY)+0.025*sstep(0.096,0.126,-oldY)*gap)
+          -0.015*low*side*gauss(endX-0.052,0.023);
+      pz+=napeGate*(0.025*gauss(oldY+0.122,0.030)*side
+                  -0.021*sstep(0.081,0.094,-oldY)*gauss(oldY+0.111,0.033)*(1-sstep(0.015,0.037,endX)));
+    }
+    // Restore the rounded upper hood without moving the lower cup or collar.
+    const hood=sstep(0.183,0.229,py)*sstep(0.145,0.212,pz)*(1-sstep(0.092,0.126,Math.abs(px)));
+    px+=hood*(0.010+0.015*sstep(0.015,0.090,px));
+    py+=0.014*hood;
+    pz+=0.023*hood*gauss(py-0.255,0.058);
+    const rollFace=(1-sstep(0.026,0.057,Math.abs(px-0.006)))*gauss(py-0.142,0.041)*sstep(0.213,0.246,pz);
+    pz-=rollFace*(0.003+0.19*(px-0.006));
+    const ux=(px-0.006)/0.048, uy=(py-0.140-0.03*(pz-0.263))/0.058;
     const coil=Math.hypot(ux,uy), k=sstep(0.198,0.236,pz)*sstep(0.012,0.040,lift);
     const ridge=Math.pow(0.5+0.5*Math.cos(Math.atan2(uy,ux+1e-5)-8.4*coil),4)*sstep(0.10,0.30,coil)*(1-sstep(0.74,1.0,coil));
     const lip=sstep(0.53,0.75,coil)*(1-sstep(0.88,1.11,coil));
@@ -1134,7 +1156,7 @@ function iwAdaptCrest(rel, code) {
     code = iwCrestRange(code, '            if (vHair.x < -0.5) {\n', '            iwGumOn = 1.0; iwGumThin', `            if (vHair.x < -0.5) {
               // One muted terminal roll, not pale disks down the forehead.
               vec3 q = vBindPos - vec3(0.0,1.214,0.012);
-              vec2 iwCurl = vec2(q.x-0.006,q.y-0.140-0.03*(q.z-0.263))/vec2(0.052,0.052);
+              vec2 iwCurl = vec2(q.x-0.006,q.y-0.140-0.03*(q.z-0.263))/vec2(0.048,0.058);
               float d = length(iwCurl);
               float resolved = 1.0 - smoothstep(0.28,0.85,fwidth(d));
               float tip = smoothstep(0.198,0.236,q.z);
@@ -1152,8 +1174,18 @@ function iwAdaptCrest(rel, code) {
               float wrap=max(leftWrap,rightWrap*0.96);
               vec3 rind=mix(vec3(0.093,0.059,0.116),tc,0.13);
               diffuseColor.rgb=mix(diffuseColor.rgb,rind,0.91*wrap);
-              diffuseColor.rgb=mix(diffuseColor.rgb,plum,0.94*disk);
-              diffuseColor.rgb=mix(diffuseColor.rgb,gleam, (0.36*rim+0.61*fold*disk)*resolved);
+              float hoodD=length(vec2((q.x+0.008)/0.076,(q.y-0.122)/0.053));
+              float lipBelly=(1.0-smoothstep(0.66,1.14,hoodD))*smoothstep(0.201,0.234,q.z);
+              vec3 umber=mix(vec3(0.090,0.060,0.048),tc,0.13);
+              diffuseColor.rgb=mix(diffuseColor.rgb,umber,0.88*lipBelly);
+              float coreD=(1.0-smoothstep(0.25,0.74,d))*tip;
+              vec3 rimMud=mix(vec3(0.137,0.111,0.089),plum,0.19);
+              diffuseColor.rgb=mix(diffuseColor.rgb,rimMud,0.80*disk);
+              diffuseColor.rgb=mix(diffuseColor.rgb,plum,0.75*coreD);
+              float rolledEdge=smoothstep(0.53,0.66,d)*(1.0-smoothstep(0.91,1.13,d))*tip*resolved;
+              vec3 edgeAsh=mix(vec3(0.205,0.174,0.132),vec3(0.151,0.126,0.102),smoothstep(0.72,1.03,d));
+              diffuseColor.rgb=mix(diffuseColor.rgb,edgeAsh,0.80*rolledEdge);
+              diffuseColor.rgb=mix(diffuseColor.rgb,gleam,0.55*fold*disk*resolved);
               float sx=q.x+0.084, sy=q.y-0.108;
               vec2 sideUV=vec2((q.z-0.212)/0.016,(-0.657*sx+0.754*sy)/0.013);
               float sideR=length(sideUV);
@@ -1164,7 +1196,7 @@ function iwAdaptCrest(rel, code) {
               vec3 sideTissue=mix(vec3(0.43,0.39,0.41),tc,0.06);
               diffuseColor.rgb=mix(diffuseColor.rgb,sideTissue*(0.72+0.28*smoothstep(0.14,0.70,sideR)),0.78*sideCup);
               diffuseColor.rgb=mix(diffuseColor.rgb,mix(sideTissue,vec3(0.24,0.20,0.29),0.53),0.66*sideRim);
-              iwSaucerLip = rim * resolved;
+              iwSaucerLip = 0.23 * rim * resolved;
               iwSaucerLip=max(iwSaucerLip,0.40*sideRim);
               iwH+=0.00046*sideRim-0.00042*sideCup;
               iwH += (0.0007*fold-0.00045)*disk*resolved;
@@ -1195,8 +1227,16 @@ function iwAdaptCrest(rel, code) {
                 diffuseColor.rgb=mix(diffuseColor.rgb,mix(tc,plum,0.40),phase);
                 iwAO*=1.0-0.21*phase;
               }
+              // The three different matte hems keep their own muted warm tones
+              // instead of inheriting the ink tint of the tied scalp above.
               float nape=smoothstep(0.090,0.139,-q.z)*(1.0-smoothstep(-0.106,-0.038,q.y))*(1.0-smoothstep(0.040,0.083,abs(q.x)));
               diffuseColor.rgb=mix(diffuseColor.rgb,mix(plum,tc,0.26),0.70*nape);
+              float midPad=1.0-smoothstep(0.012,0.030,abs(q.x+0.001));
+              float sidePad=1.0-smoothstep(0.013,0.027,abs(abs(q.x)-0.054));
+              float pad=max(midPad,sidePad)*smoothstep(0.088,0.111,-q.z)*smoothstep(0.081,0.121,-q.y);
+              vec3 ash=mix(vec3(0.095,0.060,0.057),vec3(0.173,0.137,0.135),smoothstep(0.099,0.131,-q.y));
+              ash=mix(ash,vec3(0.230,0.199,0.186),0.43*midPad);
+              diffuseColor.rgb=mix(diffuseColor.rgb,ash,0.96*pad);
             }
 `, 'terminal coil pigment');
     return once(code, 'if (vHair.x < -0.5) iwRim *= smoothstep(0.038, 0.066, abs(vBindPos.x));', 'if (vHair.x < -0.5) iwRim *= 0.33;', 'no bright Crest scalp ring');

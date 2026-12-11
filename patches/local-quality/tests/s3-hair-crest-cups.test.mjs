@@ -44,16 +44,31 @@ test('Crest terminal coil relief changes only the joined outer cap, across all L
   }
 });
 
+const skipNapeShape = source => {
+  const comment = '    // Separate the three nape hems by lifting the necks between them, while';
+  const i = source.indexOf(comment);
+  assert.ok(i >= 0 && source.indexOf(comment, i + comment.length) === -1, 'expected one joined nape patch');
+  const last = '\n    }\n';
+  const j = source.indexOf(last, i);
+  assert.ok(j > i, 'rear hems have a complete closing boundary');
+  assert.ok(source.slice(i,j).includes('const napeGate='), 'strip only the bounded nape field');
+  return source.slice(0, i) + source.slice(j + last.length);
+};
+const withoutNapeShape = (rel, raw) => {
+  const source = adaptBuildSource(rel, raw);
+  return rel === GEO ? skipNapeShape(source) : source;
+};
+
 test('Crest rear folds change only the back of the closed cap and preserve rig and hatted profiles', async () => {
   const extraExports = "export {getHairStyle} from './src/game/character-geo.js';";
   const unrepaired = (rel, raw) => {
-    const source = adaptBuildSource(rel, raw);
+    const source = withoutNapeShape(rel, raw);
     if (rel !== GEO) return source;
     const relief = '      pz+=rear*(strand+slim-lobes-midSplay);';
     assert.equal(source.split(relief).length, 2, 'expected exactly one authored rear-only crease field');
     return source.replace(relief, '');
   };
-  const current = await sourceLoadedActorFixture({ extraExports, sourceOnly: true });
+  const current = await sourceLoadedActorFixture({ extraExports, sourceOnly: true, transform: withoutNapeShape });
   const without = await sourceLoadedActorFixture({ extraExports, sourceOnly: true, transform: unrepaired });
   for (const lod of ['hero', 'game', 'far']) {
     const style = { hair: 5, hat: 0, brows: 0 };
@@ -79,5 +94,30 @@ test('Crest rear folds change only the back of the closed cap and preserve rig a
     for (const key of ['position', 'normal']) {
       assert.deepEqual(bytes(current.getHairStyle(hat, lod).geo.attributes[key]), bytes(without.getHairStyle(hat, lod).geo.attributes[key]));
     }
+  }
+});
+
+test('Crest three terminal hems stay low and rearward without moving the front or changing topology', async () => {
+  const extraExports = "export {getHairStyle} from './src/game/character-geo.js';";
+  const current = await sourceLoadedActorFixture({ extraExports, sourceOnly: true });
+  const without = await sourceLoadedActorFixture({ extraExports, sourceOnly: true, transform: withoutNapeShape });
+  for (const lod of ['hero', 'game', 'far']) {
+    const style = { hair: 5, hat: 0, brows: 2 };
+    const a = current.getHairStyle(style, lod).geo, b = without.getHairStyle(style, lod).geo;
+    assert.deepEqual(bytes(a.index), bytes(b.index));
+    for (const key of ['skinIndex', 'skinWeight', 'uv', 'color', 'aHair', 'aTint']) {
+      assert.deepEqual(bytes(a.attributes[key]), bytes(b.attributes[key]), key);
+    }
+    const ap = a.attributes.position, bp = b.attributes.position;
+    const reached = new Set();
+    for (let i = 0; i < ap.count; ++i) {
+      const offset = Math.hypot(ap.getX(i)-bp.getX(i), ap.getY(i)-bp.getY(i), ap.getZ(i)-bp.getZ(i));
+      if (offset < 1e-6) continue;
+      assert.equal(a.attributes.aHair.getX(i), -1);
+      assert.ok(bp.getY(i)<1.135 && bp.getZ(i)<-0.056 && Math.abs(bp.getX(i))<0.099);
+      assert.ok(offset<0.046, 'nape stays within a small shell-local range');
+      reached.add(bp.getX(i)<-.030 ? -1 : bp.getX(i)>.030 ? 1 : 0);
+    }
+    assert.equal(reached.size, 3, lod+' resolves the middle and both lateral hems');
   }
 });

@@ -204,7 +204,8 @@ test('S3 hair look: only resolved cup lips receive the tighter clearcoat', () =>
   const hair = hairBody(compose(MATS));
   assert.match(hair, /float iwSaucerLip = 0\.0;/);
   // Crest and printed Twin retain their rim; Tide keeps its matte underside even near a cup. All fade at distance.
-  assert.equal((hair.match(/iwSaucerLip = rim \* resolved;/g) || []).length, 2);
+  assert.equal((hair.match(/iwSaucerLip = rim \* resolved;/g) || []).length, 1, 'printed Twin retains its original rim');
+  assert.equal((hair.match(/iwSaucerLip = 0\.23 \* rim \* resolved;/g) || []).length, 1, 'only the main Crest terminal rim uses the subdued clearcoat');
   assert.match(hair, /iwSaucerLip = rim \* resolved \* 0\.40;/);
   // Modelled Twin confines the effect to the rim and the existing cup detail level.
   assert.match(hair, /if \(twinDisc\) iwSaucerLip = cupLod \* smoothstep/);
