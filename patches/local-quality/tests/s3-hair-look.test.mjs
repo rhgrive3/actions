@@ -319,6 +319,48 @@ test('S3 hair look: Bob lower tint only receives the connected Bob cap and never
   assert.match(hair, /float bobFinish = iwBobWet \* \(1\.0 - iwHurtM\)/);
 });
 
+test('Bob rear plated return has an exclusive paired mesh marker and stays out of forward hair and gear', async () => {
+  const hair = hairBody(compose(MATS));
+  assert.equal(hair.match(/float iwBobPlatedReturn = 0\.0;/g)?.length, 1, 'all other material starts unchanged');
+  const dyeBlock = hair.match(/if \(bobDye\) \{\n[\s\S]*?\n {12}\}/)?.[0];
+  assert.ok(dyeBlock, 'Bob-only material block');
+  const guard = dyeBlock.match(/bool rearBobCuff = vGearCol\.b > ([\d.]+) && vGearCol\.r > ([\d.]+);/);
+  assert.ok(guard, 'phase and cuff distinction are both required');
+  assert.match(dyeBlock,/if \(rearBobCuff\) \{\s*float phase = mix\(rearCuffUV\.x,0\.5-rearCuffUV\.x,step\(0\.0,vBindPos\.x\)\)/);
+  assert.equal(dyeBlock.match(/iwBobPlatedReturn = smoothstep\(/g)?.length, 1, 'one derived scope-local write');
+  assert.match(dyeBlock,/if \(rearBobCuff\) \{\s*\/\/[^\n]+\s*vec3 warmStone/);
+  assert.match(hair,/if \(iwBobPlatedReturn > 0\.0\) \{\s*float m = iwBobPlatedReturn \* \(1\.0 - iwHurtM\);/);
+  assert.doesNotMatch(dyeBlock, /cameraPosition|vViewPosition|iwH\s*[+-]?=|iwSuck|iwCup|[Ee]missive/, 'ink and satin remain attached to tissue, not the camera, relief, or glowing effects');
+
+  const { getHairStyle, BONE_INDEX } = await sourceLoadedActorFixture({
+    extraExports: "export {getHairStyle, BONE_INDEX} from './src/game/character-geo.js';",
+  });
+  const [, blueFloor, redFloor] = guard.map(Number);
+  for (const lod of ['hero', 'game', 'far']) {
+    for (const hat of [0, 1, 2]) {
+      for (let style=0; style<8; style++) {
+        const { color, position, skinIndex } = getHairStyle({hair: style, hat, brows: 0},lod).geo.attributes;
+        const enabled = style===3 && hat===0 && lod!=='far';
+        const sides = [0,0];
+        let rejectedCuff = 0;
+        for (let i=0; i<position.count; i++) {
+          const brow = [BONE_INDEX.browL, BONE_INDEX.browR].includes(skinIndex.getX(i));
+          const red=color.getX(i), blue=color.getZ(i);
+          const selected = red > redFloor && blue > blueFloor;
+          if (enabled && !brow && red > redFloor && blue===2) ++rejectedCuff;
+          if (!selected) continue;
+          assert.ok(enabled && !brow, 'rear marker must not leak outside un-hatted near Bob');
+          sides[position.getX(i)>=0 ? 1 : 0]++;
+        }
+        if (enabled) {
+          assert.ok(sides.every(n=>n>50), 'both rear cuffs are selected');
+          assert.ok(rejectedCuff>50, 'tagged forward tissue still rejects the rear phase');
+        }
+      }
+    }
+  }
+});
+
 test('Pony tail pigment follows the entire rounded section without changing its coating or Knot', () => {
   const hair = hairBody(compose(MATS));
   const first = hair.indexOf('if (vHair.y < -2.12) {');

@@ -69,7 +69,7 @@ const EDITS = {
   'src/game/character-mats.js': [
     ['saucers: isolate the moist lip from the underlying hair material',
       '        float iwSuck = 0.0; float iwGear = 0.0; float iwGearCls = 0.0; float iwH = 0.0; float iwTipK = 0.0; float iwAO = 1.0; float iwCup = 0.0;\n',
-      '        float iwSuck = 0.0; float iwGear = 0.0; float iwGearCls = 0.0; float iwH = 0.0; float iwTipK = 0.0; float iwAO = 1.0; float iwCup = 0.0; float iwSaucerLip = 0.0; float iwTideLining = 0.0; float iwTideCoat = 0.0; float iwTideNapeMatte = 0.0; float iwPonyWell = 0.0; float iwSwoopCoat = 0.0; float iwBobWet = 0.0; float iwTwinTissue = 0.0;\n'],
+      '        float iwSuck = 0.0; float iwGear = 0.0; float iwGearCls = 0.0; float iwH = 0.0; float iwTipK = 0.0; float iwAO = 1.0; float iwCup = 0.0; float iwSaucerLip = 0.0; float iwTideLining = 0.0; float iwTideCoat = 0.0; float iwTideNapeMatte = 0.0; float iwPonyWell = 0.0; float iwSwoopCoat = 0.0; float iwBobWet = 0.0; float iwBobPlatedReturn = 0.0; float iwTwinTissue = 0.0;\n'],
     ['shared: cream and cap rim masks',
       ' + EMBLEM + HAT_GLSL + GUMMY_PARS,\n',
       ' + EMBLEM + HAT_GLSL + GUMMY_PARS + /* glsl */`\n' +
@@ -278,22 +278,42 @@ const EDITS = {
       '                  float aa = clamp(fw*0.60, 0.018, 0.56);\n' +
       '                  mark = (1.0-smoothstep(0.75-aa, 1.0+aa, dp)) * (1.0-smoothstep(0.42,1.48,fw));\n' +
       '                }\n' +
-      '                // Separate rear print: preserve the tuned forward cluster exactly.\n' +
+      '                // Physically separate the patterned violet face from the gray terminal plate.\n' +
+      '                // The side-paired rear coordinate follows the molded cuff around its own ring.\n' +
       '                bool rearBobCuff = vGearCol.b > 2.12 && vGearCol.r > 3.43;\n' +
+      '                float rearPlumStrength = 0.0;\n' +
       '                if (rearBobCuff) {\n' +
-      '                  vec2 a = (rearCuffUV - vec2(0.16,0.54)) * vec2(14.0,12.2); a.x += 0.16*a.y;\n' +
-      '                  vec2 b = (rearCuffUV - vec2(0.33,0.55)) * vec2(13.1,12.0);\n' +
-      '                  vec2 c = (rearCuffUV - vec2(0.23,0.70)) * vec2(13.1,11.2);\n' +
-      '                  vec2 d = (rearCuffUV - vec2(0.39,0.73)) * vec2(15.2,12.4);\n' +
-      '                  vec2 e = (rearCuffUV - vec2(0.28,0.85)) * vec2(16.1,13.3);\n' +
+      '                  float phase = mix(rearCuffUV.x,0.5-rearCuffUV.x,step(0.0,vBindPos.x));\n' +
+      '                  phase = fract(phase+0.5)-0.5;\n' +
+      '                  float stem = rearCuffUV.y;\n' +
+      '                  float rearward = 1.0-smoothstep(0.115,0.230,abs(phase-0.073));\n' +
+      '                  float pointProfile = max(0.0,1.0-abs(phase-0.137)/0.185);\n' +
+      '                  float edge = mix(0.90,0.47+0.255*pointProfile,rearward);\n' +
+      '                  iwBobPlatedReturn = smoothstep(edge-0.042,edge+0.061,stem);\n' +
+      '                  rearPlumStrength = smoothstep(0.19,0.49,stem)*(1.0-iwBobPlatedReturn);\n' +
+      '                  vec3 plumPlate = mix(vec3(0.112,0.067,0.113),vec3(0.073,0.050,0.099),smoothstep(0.39,0.73,stem));\n' +
+      '                  diffuseColor.rgb = mix(diffuseColor.rgb,plumPlate,rearPlumStrength*0.80);\n' +
+      '                  vec2 p = vec2(phase,stem);\n' +
+      '                  vec2 a = (p-vec2(0.075,0.35))*vec2(26.0,13.2); a.x += 0.21*a.y;\n' +
+      '                  vec2 b = (p-vec2(0.170,0.445))*vec2(24.0,12.8); b.y += 0.19*b.x;\n' +
+      '                  vec2 c = (p-vec2(0.064,0.51))*vec2(29.5,15.7);\n' +
+      '                  vec2 d = (p-vec2(0.23,0.34))*vec2(29.5,14.6);\n' +
+      '                  vec2 e = (p-vec2(0.174,0.57))*vec2(31.2,17.1);\n' +
       '                  float dp = min(min(dot(a,a),dot(b,b)),min(dot(c,c),min(dot(d,d),dot(e,e))));\n' +
-      '                  float fw = max(rearFootprint.x,rearFootprint.y)*14.0;\n' +
-      '                  float aa = clamp(fw*0.50,0.018,0.46);\n' +
-      '                  mark = (1.0-smoothstep(0.44-aa,1.0+aa,dp)) * (1.0-smoothstep(0.50,1.55,fw));\n' +
+      '                  float fw = max(rearFootprint.x*24.0,rearFootprint.y*15.0);\n' +
+      '                  float aa = clamp(fw*0.42,0.025,0.46);\n' +
+      '                  mark = (1.0-smoothstep(0.34-aa,1.04+aa,dp))*(1.0-smoothstep(0.58,1.60,fw));\n' +
+      '                  mark *= (1.0-smoothstep(0.13,0.70,iwBobPlatedReturn)) * smoothstep(0.22,0.40,stem);\n' +
       '                }\n' +
-      '                vec3 fleck = mix(gel, rearBobCuff ? vec3(0.205,0.177,0.260)+tc*0.055 : vec3(0.258,0.205,0.287)+tc*0.07, 0.74);\n' +
-      '                diffuseColor.rgb = mix(diffuseColor.rgb, fleck, mark * smoothstep(0.23,0.75,depth) * (innerBobCuff ? 0.20 : rearBobCuff ? 0.82 : 0.78));\n' +
+      '                vec3 fleck = mix(gel, rearBobCuff ? vec3(0.221,0.206,0.312)+tc*0.035 : vec3(0.258,0.205,0.287)+tc*0.07, 0.74);\n' +
+      '                diffuseColor.rgb = mix(diffuseColor.rgb, fleck, mark * (rearBobCuff ? 0.88*rearPlumStrength : smoothstep(0.23,0.75,depth) * (innerBobCuff ? 0.20 : 0.78)));\n' +
       '                diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(0.34, 0.316, 0.301), tc, 0.09), 0.78 * underside);\n' +
+      '                if (rearBobCuff) {\n' +
+      '                  // Region only, not a second mesh or a view-dependent color.\n' +
+      '                  vec3 warmStone = mix(vec3(0.194,0.188,0.173),tc,0.025);\n' +
+      '                  float polish = mix(0.86,1.02,smoothstep(0.46,0.93,rearCuffUV.y));\n' +
+      '                  diffuseColor.rgb = mix(diffuseColor.rgb, warmStone*polish, 0.92*iwBobPlatedReturn);\n' +
+      '                }\n' +
       '              }\n' +
       '            }\n' +
       '            // Joined bare Swoop sends a dedicated lower-lock pigment coordinate.\n' +
@@ -624,6 +644,11 @@ const EDITS = {
       '              bool backBobFinish = vGearCol.b > 2.12 || (vGearCol.r > 3.25 && vGearCol.r < 3.41);\n' +
       '              material.clearcoat = mix(material.clearcoat, (backBobFinish ? 0.50 : 0.64) * mix(0.6,1.0,iwAO), bobFinish);\n' +
       '              material.clearcoatRoughness = mix(material.clearcoatRoughness, min((backBobFinish ? 0.268 : 0.22) + geometryRoughness, 1.0), bobFinish);\n' +
+      '            }\n' +
+      '            if (iwBobPlatedReturn > 0.0) {\n' +
+      '              float m = iwBobPlatedReturn * (1.0 - iwHurtM);\n' +
+      '              material.clearcoat *= mix(1.0,0.40,m);\n' +
+      '              material.clearcoatRoughness = mix(material.clearcoatRoughness,min(0.34+geometryRoughness,1.0),m);\n' +
       '            }\n' +
       '            if (vHair.y < -2.30 && vHair.y > -2.47) {\n' +
       '              float matteReturn = clamp(-vStrand.y,0.0,1.0) * (1.0 - iwHurtM);\n' +
