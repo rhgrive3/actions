@@ -24,12 +24,17 @@ test('Bob has six closed terminal parts joined along the scalp arc, while hats a
     const style = { hair: 3, hat, brows: 0 };
     const [a,b] = [next,prior].map(x => x.getHairStyle(style,lod).geo);
     const {position:p, normal:n, color:c} = a.attributes;
-    const isCuff = i => c.getX(i) > 3.30 && c.getX(i) < 3.7 && c.getZ(i) === 2;
+    const isCuff = i => c.getX(i) > 3.30 && c.getX(i) < 3.7 && c.getZ(i) >= 2 && c.getZ(i) < 2.65;
     if (hat || lod === 'far') {
       assert.deepEqual(bytes(p),bytes(b.attributes.position),'hat/low silhouette stays unchanged');
       assert.deepEqual(bytes(a.index),bytes(b.index),'hat/low triangles stay unchanged');
       continue;
     }
+    const inkUV = Array.from({ length:p.count }, (_,i) => i).filter(i => isCuff(i) && c.getZ(i) > 2);
+    assert.ok(inkUV.length > 70 && Math.max(...inkUV.map(i => c.getZ(i))) > 2.60,
+      'rear cuff has a material-only circumferential phase, including both UV seam vertices');
+    assert.ok(inkUV.every(i => p.getZ(i) < 0.04 && c.getX(i) > 3.43),
+      'the extant brow, cheek coating and inner nape do not reserve new material coordinates');
     const key = i => [p.getX(i),p.getY(i),p.getZ(i)].map(v=>v.toFixed(6)).join('/');
     const shell = new Map();
     const neighbors = new Map();
