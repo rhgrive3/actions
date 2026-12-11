@@ -405,7 +405,7 @@ test('Pony opposite short and long points leave true air below the common fold',
   // Two neighbouring side views are the held-out production camera witnesses.
   // Deposit all actor-hair faces into the small depth window, so an overlapping
   // blade or its dark pigment cannot fool the genuinely unoccupied raster.
-  for(const [yaw,rowsNeeded,gapNeeded] of [[270,9,9],[277,7,7]]) {
+  for(const [yaw,rowsNeeded,gapNeeded] of [[270,15,9],[277,14,7]]) {
     const r=yaw*Math.PI/180;
     cam.position.set(3.5*Math.sin(r),1.22,3.5*Math.cos(r)); cam.lookAt(0,1.16,0); cam.updateMatrixWorld();
     const screen=world.map(p=>{const q=p.clone().project(cam);return [320+320*q.x,320-320*q.y,q.z];});
@@ -437,5 +437,43 @@ test('Pony opposite short and long points leave true air below the common fold',
     }
     assert.ok(rows>=rowsNeeded&&largest>=gapNeeded,
       `the physically separate tips remain legible at ${yaw}° (actual ${rows} rows / ${largest}px air)`);
+  }
+});
+
+test('Pony distal recurve preserves both closed oriented tube surfaces at hero and game detail', async () => {
+  const {getHairStyle}=await sourceLoadedActorFixture({extraExports:"export {getHairStyle} from './src/game/character-geo.js';"});
+  for(const lod of ['hero','game'])for(const tag of [-2.265625,-2.1953125]){
+    const mesh=getHairStyle({hair:4,hat:0,brows:0},lod).geo,{position,aHair,normal}=mesh.attributes;
+    const welded=new Map(),edges=new Map(),a=mesh.index.array, xyz=i=>[position.getX(i),position.getY(i),position.getZ(i)];
+    function weld(i) {
+      const k=xyz(i).map(x=>Math.round(x*1e6)).join('/');
+      if(!welded.has(k))welded.set(k,welded.size);
+      return welded.get(k);
+    }
+    let count=0;
+    for(let j=0;j<a.length;j+=3){
+      const triangle=[a[j],a[j+1],a[j+2]];
+      if(!triangle.every(i=>aHair.getY(i)===tag))continue;
+      const vertices=triangle.map(weld);
+      assert.equal(new Set(vertices).size,3,'no newly collapsed cap/ring face');
+      const [p,q,r]=triangle.map(xyz),x=q.map((v,j)=>v-p[j]),y=r.map((v,j)=>v-p[j]);
+      const n=[x[1]*y[2]-x[2]*y[1],x[2]*y[0]-x[0]*y[2],x[0]*y[1]-x[1]*y[0]],area=Math.hypot(...n);
+      assert.ok(area>1e-11,'finite nonzero triangle area');
+      for(let k=0;k<3;k++){
+        const u=vertices[k],v=vertices[(k+1)%3],e=u<v?u+'/'+v:v+'/'+u,o=edges.get(e)??[0,0];
+        o[0]++;o[1]+=u<v?1:-1;edges.set(e,o);
+        // The short tube has no legacy overturned cap normals. Check all of
+        // it, including the coarse game tessellation where a steep sweep failed.
+        if(tag===-2.1953125){
+          const i=triangle[k];
+          const dot=normal.getX(i)*n[0]+normal.getY(i)*n[1]+normal.getZ(i)*n[2];
+          assert.ok(dot>.25*area,'short-lobe rendered normals point outward');
+        }
+      }
+      count++;
+    }
+    assert.ok(count>1000);
+    assert.ok([...edges.values()].every(([faces,winding])=>faces===2&&winding===0),
+      'both welded seams and poles remain watertight with opposite half-edges');
   }
 });

@@ -1602,9 +1602,24 @@ function iwAdaptPonyKnot(rel,code) {
       bead.addScaledVector(radial,0.0038*lip-0.0031*bowl);
       P.setXYZ(i,bead.x,bead.y,bead.z);
     }
-    tube.geo.computeVertexNormals();
   }
-`, 'closed Pony bulb dish relief');
+  if (o.ponySculpt) {
+    // Recurve the late branch above the endpoint. Working on the generated
+    // section positions leaves the gathered rig and cup station untouched.
+    const previousNormals=o.ponyBulbCup?null:N.array.slice();
+    const turn=o.ponyBulbCup?[-0.026,0.008,-0.010]:[-0.032,0.010,-0.016];
+    for(let i=0;i<P.count;i++) {
+      const t=tube.t[i],w=sstep(0.68,0.82,t)*(1-sstep(0.83,0.995,t));
+      if(w>0)P.setXYZ(i,P.getX(i)+turn[0]*w,P.getY(i)+turn[1]*w,P.getZ(i)+turn[2]*w);
+    }
+    tube.geo.computeVertexNormals();
+    // The original short lobe fitted its own section normals at the root.
+    // Preserve those bytes where this late sweep did not touch the normal fan.
+    if(previousNormals)for(let i=0;i<N.count;i++)if(tube.t[i]<=0.64) {
+      N.setXYZ(i,previousNormals[3*i],previousNormals[3*i+1],previousNormals[3*i+2]);
+    }
+  }
+`, 'closed Pony bulb dish relief and distal downward sweep');
     code = once(code, 'const tA = tube.t, cA = tube.cs, sA = tube.sn, hA = tube.thick;\n', `const tA = tube.t, cA = tube.cs, sA = tube.sn, hA = tube.thick;
   const knotVentral = i => sstep(-0.38,0.22,-N.getY(i)+0.12*N.getZ(i));
   const ponyReturn = i => sstep(-0.08,0.55,N.getZ(i)+0.39*N.getX(i)+0.21*N.getY(i));
