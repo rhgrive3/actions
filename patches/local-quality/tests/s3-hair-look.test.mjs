@@ -30,8 +30,9 @@ test('S3 hair look: cap rim, panel undersides and strand inner faces blend towar
   assert.match(hair, /vec3 iwPale = mix\(tc, vec3\(1\.000, 0\.965, 0\.920\), 0\.80\);/);
   assert.match(hair, /vec3 iwPaleS = mix\(base, vec3\(1\.000, 0\.965, 0\.920\), 0\.80\);/);
   assert.doesNotMatch(hair, /diffuseColor\.rgb = vec3\(1\.0\)/);
-  // a rim only along the hairline rows of the cap
-  assert.match(hair, /float iwRim = 1\.0 - smoothstep\(0\.02, 0\.2, vGearCol\.g\);/);
+  // a rim only along the hairline rows of the cap, and only on the side toward the face (no seam around the nape)
+  assert.match(hair, /float iwFront = smoothstep\(-0\.15, 0\.5, iwHq\.y \/ max\(length\(iwHq\), 1e-4\)\);/);
+  assert.match(hair, /float iwRim = \(1\.0 - smoothstep\(0\.02, 0\.2, vGearCol\.g\)\) \* iwFront;/);
   // panel undersides take the same pale side
   assert.match(hair, /if \(panelInner > 0\.0\) \{\n\s*diffuseColor\.rgb = mix\(diffuseColor\.rgb, iwPale \* mix\(0\.86, 1\.0, vHair\.z\), panelInner\);/);
   // strands: only the scalp-facing side, and never the brows (vTint < -0.5)

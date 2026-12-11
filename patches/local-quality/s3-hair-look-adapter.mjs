@@ -4,7 +4,8 @@
 // 2026-12-11). Observed, not measured from game data:
 //  * every tentacle is two-tone: the ink colour on the outer face, a pale cream on the inner (scalp-facing) face, so
 //    each lock and the fringe are outlined by a light band where the ribbon turns under;
-//  * the cap ends in a crisp pale rim along the hairline instead of darkening into it;
+//  * the fringe ends in a crisp pale rim where it turns under, instead of darkening into it (only toward the face;
+//    around the sides and nape a pale line on a flush hairline reads as a seam);
 //  * the ink colour itself reads bright and clean; the dark, dense interior only shows deep in the crevices.
 // INKWAVE keeps its own version of the idea: the pale side is a cream tinted by the team ink (never plain white), and
 // the shapes, cups and translucency are the existing INKWAVE hair. Geometry, bones, hit volumes and the material's
@@ -34,7 +35,11 @@ const EDITS = {
       '            diffuseColor.rgb *= mix(0.8, 1.0, vHair.z);\n' +
       '            // S3 read: a clean pale rim where the cap rolls over the hairline (ink-tinted cream, not white)\n' +
       `            vec3 iwPale = mix(tc, ${CREAM}, ${PALE});\n` +
-      '            float iwRim = 1.0 - smoothstep(0.02, 0.2, vGearCol.g);\n' +
+      '            // only toward the face: around the sides and nape the cap meets the scalp flush, and a pale line there reads\n' +
+      '            // as a seam rather than a fringe turning under\n' +
+      '            vec2 iwHq = vBindPos.xz - vec2(0.0, 0.012);\n' +
+      '            float iwFront = smoothstep(-0.15, 0.5, iwHq.y / max(length(iwHq), 1e-4));\n' +
+      '            float iwRim = (1.0 - smoothstep(0.02, 0.2, vGearCol.g)) * iwFront;\n' +
       '            diffuseColor.rgb = mix(diffuseColor.rgb, iwPale * mix(0.86, 1.0, vHair.z), iwRim);\n' +
       '            // Connected-panel undersides use their own continuous UVs. The\n'],
     ['cap: pale panel undersides',
