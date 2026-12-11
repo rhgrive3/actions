@@ -317,3 +317,22 @@ test('S3 hair look: Bob lower tint only receives the connected Bob cap and never
   assert.doesNotMatch(dye, /iwH\s*\+=|iwSuck|iwCup/, 'Bob speckles must not become bump or suction geometry');
   assert.match(hair, /float bobFinish = iwBobWet \* \(1\.0 - iwHurtM\)/);
 });
+
+test('Pony tail pigment follows the entire rounded section without changing its coating or Knot', () => {
+  const hair = hairBody(compose(MATS));
+  const first = hair.indexOf('if (vHair.y < -2.12) {');
+  const end = hair.indexOf('float iwRipple', first);
+  assert.ok(first >= 0 && end > first);
+  const tied = hair.slice(first, end);
+  const branch = tied.indexOf('} else {');
+  assert.ok(branch >= 0);
+  assert.match(tied.slice(0, branch), /bool knotFold = vHair.y < -2\.30;[\s\S]*?if \(knotFold\)/);
+  assert.doesNotMatch(tied.slice(0, branch), /ringMark|freckle|ringPigment/);
+  const pony = tied.slice(branch);
+  assert.match(pony, /normalize\(vec2\(cs,vSinA\)/, 'both angular axes follow the same tube, including the seam');
+  assert.match(pony, /smallLobe \? mat2\(/, 'a different motif phase on the shorter lobe avoids visible stamping');
+  assert.match(pony, /float fwr = fwidth\(ring\), fwf = fwidth\(fleck\);/);
+  assert.match(pony, /ringMark[^\n]+smoothstep\(0\.32,1\.14,fwr\)/, 'unresolved subpixel rings fade with distance');
+  assert.match(pony, /vec3 pigment=mix\(ringPigment,centerPigment,ringCenter/);
+  assert.doesNotMatch(pony, /iwH\s*[+\-]?=|iwAO\s*\*=|clearcoat|roughness|Emissive/i, 'pigment is not bump, ambient shade, reflected enamel, or a painted light source');
+});

@@ -411,16 +411,36 @@ const EDITS = {
       '                float pale=0.94*innerFold*smoothstep(0.51,0.80,t);\n' +
       '                vec3 foldColor=mix(leathery,vec3(0.53,0.47,0.39),pale);\n' +
       '                diffuseColor.rgb=mix(inkBody,foldColor,rindStart);\n' +
-      '                vec2 uv=vec2(t,vSinA);\n' +
-      '                vec2 f=vec2((uv.x-0.64)/0.095,(uv.y+0.47)/0.33);\n' +
-      '                vec2 a=vec2((uv.x-0.74)/0.092,(uv.y-0.29)/0.39);\n' +
-      '                vec2 b=vec2((uv.x-0.83)/0.073,(uv.y+0.27)/0.36);\n' +
-      '                vec2 c=vec2((uv.x-0.92)/0.066,(uv.y-0.40)/0.34);\n' +
-      '                float dots=min(min(dot(f,f),dot(a,a)),min(dot(b,b),dot(c,c)));\n' +
-      '                float aa=clamp(fwidth(dots),0.04,0.5);\n' +
-      '                float marks=(1.0-smoothstep(0.64-aa,1.19+aa,dots))*smoothstep(0.48,0.66,t)*(1.0-0.94*pale);\n' +
-      '                vec3 pigment=mix(vec3(0.15,0.077,0.111),vec3(0.43,0.233,0.271),smoothstep(0.55,0.91,t));\n' +
-      '                diffuseColor.rgb=mix(diffuseColor.rgb,pigment,0.81*marks);\n' +
+      '                // Irregular circular pigment cells on the wide outer bulb, with a few larger soft rings below.\n' +
+      '                // Cosine + sine preserve both profile sides and the seam as the actual rig turns.\n' +
+      '                vec2 side=normalize(vec2(cs,vSinA)+vec2(1.0e-5,0.0));\n' +
+      '                bool smallLobe = vHair.y > -2.21;\n' +
+      '                vec2 phase = smallLobe ? mat2(0.276,0.961,-0.961,0.276)*side : side;\n' +
+      '                float u = t + (smallLobe ? 0.045 : 0.0);\n' +
+      '                float ring0 = ((u-0.53)/0.078)*((u-0.53)/0.078) + 6.4*(1.0-dot(phase,vec2(0.326,-0.946)));\n' +
+      '                float ring1 = ((u-0.56)/0.090)*((u-0.56)/0.090) + 5.2*(1.0-dot(phase,vec2(-0.642,0.766)));\n' +
+      '                float ring2 = ((u-0.64)/0.073)*((u-0.64)/0.073) + 6.9*(1.0-dot(phase,vec2(-0.602,-0.799)));\n' +
+      '                float ring3 = ((u-0.75)/0.060)*((u-0.75)/0.060) + 10.8*(1.0-dot(phase,vec2(-0.983,0.184)));\n' +
+      '                float fleck0 = ((u-0.34)/0.059)*((u-0.34)/0.059) + 24.0*(1.0-dot(phase,vec2(-0.126,-0.992)));\n' +
+      '                float fleck1 = ((u-0.41)/0.048)*((u-0.41)/0.048) + 28.0*(1.0-dot(phase,vec2(-0.258,0.966)));\n' +
+      '                float fleck2 = ((u-0.31)/0.043)*((u-0.31)/0.043) + 33.0*(1.0-dot(phase,vec2(-0.857,0.515)));\n' +
+      '                float fleck3 = ((u-0.45)/0.057)*((u-0.45)/0.057) + 26.0*(1.0-dot(phase,vec2(-0.978,-0.209)));\n' +
+      '                float ring = min(min(ring0,ring1),min(ring2,ring3));\n' +
+      '                float fleck = min(min(fleck0,fleck1),min(fleck2,fleck3));\n' +
+      '                float fwr = fwidth(ring), fwf = fwidth(fleck);\n' +
+      '                float aa = clamp(0.65*fwr,0.025,0.32), af=clamp(0.60*fwf,0.025,0.34);\n' +
+      '                float ringMark = (1.0-smoothstep(0.77-aa,1.22+aa,ring))*(1.0-smoothstep(0.32,1.14,fwr));\n' +
+      '                float ringCenter = 1.0-smoothstep(0.20-aa,0.48+aa,ring);\n' +
+      '                float freckle = (1.0-smoothstep(0.55-af,1.18+af,fleck))*(1.0-smoothstep(0.30,1.10,fwf));\n' +
+      '                float exterior = 1.0 - 0.85*innerFold*smoothstep(0.54,0.93,t);\n' +
+      '                float rootFade = smoothstep(0.20,0.37,t);\n' +
+      '                float tipWarm = smoothstep(0.38,0.67,t);\n' +
+      '                vec3 slate=mix(inkBody*0.57,vec3(0.12,0.113,0.182),0.61);\n' +
+      '                vec3 ringPigment=mix(slate,vec3(0.365,0.263,0.232),tipWarm);\n' +
+      '                vec3 centerPigment=mix(slate*0.57,vec3(0.094,0.055,0.066),tipWarm);\n' +
+      '                vec3 pigment=mix(ringPigment,centerPigment,ringCenter*0.95);\n' +
+      '                diffuseColor.rgb=mix(diffuseColor.rgb,slate,0.78*freckle*rootFade*exterior);\n' +
+      '                diffuseColor.rgb=mix(diffuseColor.rgb,pigment,0.94*ringMark*rootFade*exterior);\n' +
       '              }\n' +
       '            }\n'],
     ['crest: shallow cream-filled saucers on the same face as the mesh relief',
