@@ -133,7 +133,7 @@ export function nativeTriangleOccludesBox(triangle,box,project,width,height){
 }
 function nativeStaticOpaque(mesh){
  const mat=mesh.material,objects=mesh.userData.nativeBatchedObjects||[mesh.userData.nativeObject];
- return !!mat&&mat.side===THREE.DoubleSide&&mat.depthFunc===THREE.LessEqualDepth&&!mat.polygonOffset&&!mat.clippingPlanes?.length&&mat.opacity===1&&mat.depthWrite&&mat.depthTest&&!mat.transparent&&!mat.alphaTest&&!mat.alphaMap&&!mesh.userData.nativeInkUnderlay&&
+ return !!mat&&mat.visible===true&&mat.side===THREE.DoubleSide&&mat.depthFunc===THREE.LessEqualDepth&&!mat.polygonOffset&&!mat.clippingPlanes?.length&&mat.opacity===1&&mat.depthWrite&&mat.depthTest&&!mat.transparent&&!mat.alphaTest&&!mat.alphaMap&&!mesh.userData.nativeInkUnderlay&&
   objects.every(o=>o&&!o.dynamic&&!o.movable&&!o.animated&&!o.inkUnderlayMask);
 }
 // Conservative software coverage: a cell is covered only if every corner
@@ -145,14 +145,43 @@ export function nativeOcclusionGrid(triangles,project,width,height,cols=64,rows=
  const depth=new Float64Array(cols*rows).fill(Infinity),mx=4/width,my=4/height;
  const valid=p=>p&&p.every(Number.isFinite)&&p[3]>0&&p[2]>-1&&p[2]<1;
  const cellX=x=>Math.floor((x+1)*cols*.5),cellY=y=>Math.floor((y+1)*rows*.5);
+ const polys=[],edgeMap=new Map();
+ // Shared, exact authored edges can certify the union of two triangles.
+ // This closes the diagonal seam of a convex wall without filling a gap
+ // between distinct triangles or synthesizing any geometry.
  for(const tri of triangles){
   const p=tri.map(project);if(!p.every(valid))continue;
+  const keys=tri.map(v=>v.join(','));
+  if(new Set(keys).size!==3)continue;
+  polys.push(p);
+  for(let i=0;i<3;i++){
+   const j=(i+1)%3,k=(i+2)%3,key=JSON.stringify([keys[i],keys[j]].sort());
+   const entry={a:keys[i],pa:p[i],pb:p[j],pc:p[k]};
+   const list=edgeMap.get(key);if(list)list.push(entry);else edgeMap.set(key,[entry]);
+  }
+ }
+ let mergedQuads=0;
+ for(const list of edgeMap.values()){
+  if(list.length!==2)continue;
+  const [a,b]=list,ba=b.a===a.a?b.pa:b.pb,bb=b.a===a.a?b.pb:b.pa;
+  if(!a.pa.every((v,i)=>v===ba[i])||!a.pb.every((v,i)=>v===bb[i]))continue;
+  const poly=[a.pa,a.pc,a.pb,b.pc];
+  let sign=0,convex=true;
+  for(let i=0;i<4;i++){
+   const x=poly[i],y=poly[(i+1)%4],z=poly[(i+2)%4],turn=(y[0]-x[0])*(z[1]-y[1])-(y[1]-x[1])*(z[0]-y[0]);
+   if(!Number.isFinite(turn)||Math.abs(turn)<1e-6||(sign&&Math.sign(turn)!==sign)){convex=false;break;}sign=Math.sign(turn);
+  }
+  if(convex){polys.push(poly);mergedQuads++;}
+ }
+ const farthest=p=>Math.max(...p.map(v=>v[2]));
+ polys.sort((a,b)=>farthest(a)-farthest(b));
+ for(const p of polys){
   const a=p[0],b=p[1],c=p[2],area=(b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0]);
   if(!Number.isFinite(area)||Math.abs(area)<1e-6)continue;
-  const sign=Math.sign(area),far=Math.max(a[2],b[2],c[2])+0.0001;
-  const loX=Math.max(0,cellX(Math.min(a[0],b[0],c[0]))),hiX=Math.min(cols-1,cellX(Math.max(a[0],b[0],c[0])));
-  const loY=Math.max(0,cellY(Math.min(a[1],b[1],c[1]))),hiY=Math.min(rows-1,cellY(Math.max(a[1],b[1],c[1])));
-  const edges=p.map((v,i)=>{const w=p[(i+1)%3],dx=w[0]-v[0],dy=w[1]-v[1];return [v[0],v[1],dx,dy,Math.abs(dx)*my+Math.abs(dy)*mx+1e-9];});
+  const sign=Math.sign(area),far=farthest(p)+0.0001;
+  const loX=Math.max(0,cellX(Math.min(...p.map(v=>v[0])))),hiX=Math.min(cols-1,cellX(Math.max(...p.map(v=>v[0]))));
+  const loY=Math.max(0,cellY(Math.min(...p.map(v=>v[1])))),hiY=Math.min(rows-1,cellY(Math.max(...p.map(v=>v[1]))));
+  const edges=p.map((v,i)=>{const w=p[(i+1)%p.length],dx=w[0]-v[0],dy=w[1]-v[1];return [v[0],v[1],dx,dy,Math.abs(dx)*my+Math.abs(dy)*mx+1e-9];});
   for(let y=loY;y<=hiY;y++)for(let x=loX;x<=hiX;x++){
    const k=y*cols+x;if(depth[k]<=far)continue;
    const x0=2*x/cols-1,x1=2*(x+1)/cols-1,y0=2*y/rows-1,y1=2*(y+1)/rows-1;
@@ -164,7 +193,7 @@ export function nativeOcclusionGrid(triangles,project,width,height,cols=64,rows=
    if(covered)depth[k]=far;
   }
  }
- return {covered:depth.reduce((n,d)=>n+(Number.isFinite(d)?1:0),0),hidden(box){
+ return {mergedQuads,covered:depth.reduce((n,d)=>n+(Number.isFinite(d)?1:0),0),hidden(box){
   let x0=Infinity,y0=Infinity,z0=Infinity,x1=-Infinity,y1=-Infinity;
   for(let i=0;i<8;i++){
    const p=project([box[i&1?1:0][0],box[i&2?1:0][1],box[i&4?1:0][2]]);
@@ -193,14 +222,16 @@ function* installNativeOcclusion(group,metrics){
    const a=idx[i],b=idx[i+1],c=idx[i+2],ax=p.getX(a),ay=p.getY(a),az=p.getZ(a),bx=p.getX(b),by=p.getY(b),bz=p.getZ(b),cx=p.getX(c),cy=p.getY(c),cz=p.getZ(c);
    const ux=bx-ax,uy=by-ay,uz=bz-az,vx=cx-ax,vy=cy-ay,vz=cz-az,size=(uy*vz-uz*vy)**2+(uz*vx-ux*vz)**2+(ux*vy-uy*vx)**2;
    if(!(size>4)||!Number.isFinite(size)||(top.length===24&&size<=top[23].size))continue;
-   top.push({size,tri:[[ax,ay,az],[bx,by,bz],[cx,cy,cz]]});top.sort((a,b)=>b.size-a.size);if(top.length>24)top.pop();
+   top.push({size,triangle:i/3,tri:[[ax,ay,az],[bx,by,bz],[cx,cy,cz]]});top.sort((a,b)=>b.size-a.size);if(top.length>24)top.pop();
   }
   if(top.length)candidates.push({mesh,top,size:top[0].size});
  }
  candidates.sort((a,b)=>b.size-a.size);
  const sources=candidates.slice(0,8),occluderMeshes=new Set(sources.map(o=>o.mesh));
  metrics.occluders=sources.reduce((n,o)=>n+o.top.length,0);
- metrics.occluderMeshes=sources.length;metrics.coveredCells=0;metrics.occludedTiles=0;metrics.activeOccludedIndices=0;
+ metrics.occluderMeshes=sources.length;metrics.coveredCells=0;metrics.mergedOccluderQuads=0;metrics.occludedTiles=0;metrics.activeOccludedIndices=0;
+ for(const {mesh,top} of sources){const tileOf=mesh.userData.nativeOcclusionTileOf;if(tileOf){const protectedTiles=new Set(top.map(t=>tileOf[t.triangle]));mesh.userData.nativeOcclusionProtected=protectedTiles;}}
+ for(const mesh of group.children)delete mesh.userData.nativeOcclusionTileOf;
  const identity=new THREE.Matrix4(),view=new THREE.Matrix4(),point=new THREE.Vector4(),last=new Float64Array(16);
  let cacheCamera=null,cacheTarget=null,cacheMask=-1,cacheWidth=0,cacheHeight=0,grid=null;
  const project=v=>{point.set(v[0],v[1],v[2],1).applyMatrix4(view);return point.w>0?[point.x/point.w,point.y/point.w,point.z/point.w,point.w]:null;};
@@ -221,12 +252,12 @@ function* installNativeOcclusion(group,metrics){
    // Bind this grid's projection permanently: later reflection/scene camera
    // changes must not alter a cached visibility certificate.
    const matrix=view.clone(),p=new THREE.Vector4(),fixed=v=>{p.set(v[0],v[1],v[2],1).applyMatrix4(matrix);return p.w>0?[p.x/p.w,p.y/p.w,p.z/p.w,p.w]:null;};
-   grid=nativeOcclusionGrid(triangles,fixed,target.width,target.height);metrics.coveredCells=Math.max(metrics.coveredCells,grid.covered);
+   grid=nativeOcclusionGrid(triangles,fixed,target.width,target.height);metrics.coveredCells=Math.max(metrics.coveredCells,grid.covered);metrics.mergedOccluderQuads=Math.max(metrics.mergedOccluderQuads,grid.mergedQuads);
   }
   return grid?.covered?grid:null;
  };
  for(const mesh of group.children){
-  if(occluderMeshes.has(mesh)||!nativeStaticOpaque(mesh)||!mesh.geometry.boundingSphere)continue;
+  if((occluderMeshes.has(mesh)&&!mesh.userData.nativeTileCuller)||!nativeStaticOpaque(mesh)||!mesh.geometry.boundingSphere)continue;
   const g=mesh.geometry,s=g.boundingSphere,c=s.center,r=s.radius;
   if(!Number.isFinite(r))continue;
   const box=g.boundingBox?[g.boundingBox.min.toArray(),g.boundingBox.max.toArray()]:[[c.x-r,c.y-r,c.z-r],[c.x+r,c.y+r,c.z+r]];
@@ -428,8 +459,8 @@ function releaseArray(){this.array=null;}
  * still submits one draw in the original index order. No positions, normals,
  * UVs, materials or collision data change. Tile bounds include every corner
  * of boundary-crossing triangles, rather than just their centroid. */
-export function installNativeDisplayCulling(mesh,tileSize=16,minTriangles=512){return consumeNativeWork(nativeDisplayCullingSteps(mesh,tileSize,minTriangles));}
-function* nativeDisplayCullingSteps(mesh,tileSize=16,minTriangles=512){
+export function installNativeDisplayCulling(mesh,tileSize=16,minTriangles=512,occlusion=false){return consumeNativeWork(nativeDisplayCullingSteps(mesh,tileSize,minTriangles,occlusion));}
+function* nativeDisplayCullingSteps(mesh,tileSize=16,minTriangles=512,occlusion=false){
  const g=mesh.geometry,p=g.getAttribute('position'),source=g.index?.array;
  if(!source||source.length<minTriangles*3||!Number.isFinite(tileSize)||tileSize<=0)return null;
  // A triangle contributes at most one tile. Its count bounds the final 16-bit representation.
@@ -462,7 +493,7 @@ function* nativeDisplayCullingSteps(mesh,tileSize=16,minTriangles=512){
  // Small/local objects already have the renderer's per-object culling.
  if(tiles.length<2)return null;
  const tileCount=tiles.length,tileSpheres=new Float64Array(tileCount*4),overallBox=new THREE.Box3(),tmpSphere=new THREE.Sphere();
- const occlusionBoxes=nativePerfExperiment('occlusion')?tiles.map(({box:b})=>[[b.min.x,b.min.y,b.min.z],[b.max.x,b.max.y,b.max.z]]):null;
+ const occlusionBoxes=occlusion?tiles.map(({box:b})=>[[b.min.x,b.min.y,b.min.z],[b.max.x,b.max.y,b.max.z]]):null;
  const occlusionCounts=occlusionBoxes?new Uint32Array(tileCount):null;
  if(occlusionCounts)for(const id of ids)occlusionCounts[id]+=3;
  for(let i=0;i<tileCount;i++){
@@ -482,6 +513,7 @@ function* nativeDisplayCullingSteps(mesh,tileSize=16,minTriangles=512){
  }
  overallR+=Math.max(1,overallR)*1e-6;
  const tileOf=ids.BYTES_PER_ELEMENT===2||tileCount>65536?ids:new Uint16Array(ids);
+ if(occlusion)mesh.userData.nativeOcclusionTileOf=tileOf;
  // Source exporters usually keep neighbouring triangles together. Store
  // their tile runs once so a camera switch can copy contiguous source spans
  // instead of comparing and assigning every index individually. Highly
@@ -554,7 +586,7 @@ function* nativeDisplayCullingSteps(mesh,tileSize=16,minTriangles=512){
   }
   if(occlusionGrid){
    let excluded=0,indices=0;for(let i=0;i<tileCount;i++)if(visible[i]&&occlusionBoxes){
-    if(occlusionGrid.hidden(occlusionBoxes[i])){visible[i]=0;excluded++;indices+=occlusionCounts[i];}
+    if(!mesh.userData.nativeOcclusionProtected?.has(i)&&occlusionGrid.hidden(occlusionBoxes[i])){visible[i]=0;excluded++;indices+=occlusionCounts[i];}
    }
    slot.occludedIndices=indices;
    const metrics=mesh.userData.nativeOcclusionMetrics;
@@ -902,7 +934,7 @@ function* nativeDisplaySteps(data,textures,quality){
   if(underlay)mesh.renderOrder=1;
   mesh.receiveShadow=glass?false:(o.background?!isOutsideAllShadowFrustums(shadowFrustums,g.boundingBox,sphere):true);
   yield* optimizeIndex(g,!glass&&!alpha&&!underMask&&!o.dynamic&&!o.movable&&!o.animated);
-  const culler=!glass&&!alpha?yield* nativeDisplayCullingSteps(mesh):null;
+  const culler=!glass&&!alpha?yield* nativeDisplayCullingSteps(mesh,16,512,occlusion):null;
   mesh.userData.nativeTileCuller=!!culler;
   if(culler)cullers.push(culler);else g.index.onUpload(releaseArray);
   if(glass||alpha){
@@ -940,7 +972,7 @@ function* nativeDisplaySteps(data,textures,quality){
    mesh.castShadow=batch.castShadow;
    mesh.receiveShadow=batch.receiveShadow;
    yield* optimizeIndex(g,true);
-   const culler=yield* nativeDisplayCullingSteps(mesh);
+   const culler=yield* nativeDisplayCullingSteps(mesh,16,512,occlusion);
    mesh.userData.nativeTileCuller=!!culler;
    if(culler)cullers.push(culler);else g.index.onUpload(releaseArray);
    mesh.userData.nativeObject=o;
@@ -970,7 +1002,7 @@ function* nativeDisplaySteps(data,textures,quality){
    mesh.castShadow=batch.castShadow;
    mesh.receiveShadow=batch.receiveShadow;
    yield* optimizeIndex(g,true);
-   const culler=yield* nativeDisplayCullingSteps(mesh);
+   const culler=yield* nativeDisplayCullingSteps(mesh,16,512,occlusion);
    mesh.userData.nativeTileCuller=!!culler;
    if(culler)cullers.push(culler);else g.index.onUpload(releaseArray);
    mesh.userData.nativeObject=batch.items[0].o;

@@ -295,3 +295,14 @@ test('composed guarded halo and normal tangent reuse retain the degenerate-frame
  assert.equal((output.match(/normalize\(cross\(abs\(vWNorm.y\)/g)||[]).length,1);
  assert.equal((output.match(/iwInkLuma=dot\(gInkCol,/g)||[]).length,1);
 });
+
+test('exact shared-edge convex walls certify cells across the diagonal but not disconnected walls',async()=>{
+ const {display,nativeOcclusionGrid:grid}=await fixture();display.dispose();
+ const a=[-.9,-.9,-.4],b=[.9,-.9,-.4],c=[.9,.9,-.4],d=[-.9,.9,-.4],project=v=>[...v,1],box=[[-.3,-.3,.1],[.3,.3,.2]];
+ const whole=grid([[a,b,c],[a,c,d]],project,1024,768);
+ assert.equal(whole.mergedQuads,1);assert.equal(whole.hidden(box),true);
+ const gap=grid([[a,b,c],[[a[0]-.01,a[1],a[2]],[c[0],c[1]+.01,c[2]],d]],project,1024,768);
+ assert.equal(gap.mergedQuads,0);assert.equal(gap.hidden(box),false);
+ const sameSide=grid([[a,b,c],[a,c,[.5,-.5,-.4]]],project,1024,768);
+ assert.equal(sameSide.mergedQuads,0);
+});
