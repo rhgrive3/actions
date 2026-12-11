@@ -255,13 +255,19 @@ test('navOwnsMove yields movement control to Target-18 weapons on high ground wi
 });
 
 test('shouldAllowCommonRetreat guards Target-18 lethal/charged states and leaves 48 non-target weapons untouched', () => {
+  // 2026-12-11 contract change (bot-engagement.mjs botLowHpRetreatWorthwhile): inside the
+  // visible enemy's reach (default 9.5 m + 0.5 m margin when its weapon is unknown) a
+  // non-shooter/dualies Bot with its next hit ready (loaded rounds, charge >= 0.75 for
+  // chargers, cooldown <= 0.25 s) fights on; the per-weapon valves apply where escape works.
   const nonTarget = { weapon: { id: 's3-charger-quick' }, weaponRunner: { charging: true, charge: 0.9 }, pos: { x: 0, y: 0, z: 0 } };
-  assert.equal(shouldAllowCommonRetreat({ seeTimer: 1.2, target: { pos: { x: 0, y: 0, z: 5 } } }, nonTarget), true);
+  assert.equal(shouldAllowCommonRetreat({ seeTimer: 1.2, target: { pos: { x: 0, y: 0, z: 12 } } }, nonTarget), true);
+  assert.equal(shouldAllowCommonRetreat({ seeTimer: 1.2, target: { pos: { x: 0, y: 0, z: 5 } } }, nonTarget), false, 'shared gate: ready charge inside the enemy reach');
 
   const pencil = { weapon: { id: 's3-charger-pencil' }, weaponRunner: { catalogState: { rounds: 3 } }, pos: { x: 0, y: 0, z: 0 } };
   assert.equal(shouldAllowCommonRetreat({ seeTimer: 1.2 }, pencil), false, 'R-PEN with loaded rounds must not abort into retreat');
   const pencilLowClose = { hp: 25, weapon: { id: 's3-charger-pencil' }, weaponRunner: { catalogState: { rounds: 3 } }, pos: { x: 0, y: 0, z: 0 } };
-  assert.equal(shouldAllowCommonRetreat({ seeTimer: 1.2, target: { pos: { x: 0, y: 0, z: 8 } } }, pencilLowClose), true, 'R-PEN < 35 HP in close pinch allows retreat');
+  assert.equal(shouldAllowCommonRetreat({ seeTimer: 1.2, target: { pos: { x: 0, y: 0, z: 11 } } }, pencilLowClose), true, 'R-PEN < 35 HP in close pinch allows retreat');
+  assert.equal(shouldAllowCommonRetreat({ seeTimer: 1.2, target: { pos: { x: 0, y: 0, z: 8 } } }, pencilLowClose), false, 'R-PEN inside the enemy reach fires its rounds');
   assert.equal(shouldAllowCommonRetreat({ seeTimer: 1.2, target: { pos: { x: 0, y: 0, z: 18 } } }, pencilLowClose), false, 'R-PEN < 35 HP at safe range keeps firing loaded rounds');
 
   const nova = { weapon: { id: 's3-blaster-short' }, weaponRunner: { charging: false }, pos: { x: 0, y: 0, z: 0 } };
@@ -271,9 +277,11 @@ test('shouldAllowCommonRetreat guards Target-18 lethal/charged states and leaves
   const heavyLow = { hp: 40, weapon: { id: 's3-shooter-heavy' }, weaponRunner: { charging: false }, pos: { x: 0, y: 0, z: 0 } };
   assert.equal(shouldAllowCommonRetreat({ seeTimer: 1.2, target: { pos: { x: 0, y: 0, z: 8 } } }, heavyLow), true, '.96 Gal < 55 HP allows retreat');
   const wiperLow = { hp: 30, weapon: { id: 's3-saber-lite' }, weaponRunner: { charging: false }, pos: { x: 0, y: 0, z: 0 } };
-  assert.equal(shouldAllowCommonRetreat({ seeTimer: 1.2, target: { pos: { x: 0, y: 0, z: 4 } } }, wiperLow), true, 'Wiper < 35 HP allows retreat');
+  assert.equal(shouldAllowCommonRetreat({ seeTimer: 1.2, target: { pos: { x: 0, y: 0, z: 10.6 } } }, wiperLow), true, 'Wiper < 35 HP allows retreat');
+  assert.equal(shouldAllowCommonRetreat({ seeTimer: 1.2, target: { pos: { x: 0, y: 0, z: 4 } } }, wiperLow), false, 'Wiper inside the enemy reach fights on');
   const brushLow = { hp: 30, weapon: { id: 's3-brush-normal' }, weaponRunner: { charging: false }, pos: { x: 0, y: 0, z: 0 } };
-  assert.equal(shouldAllowCommonRetreat({ seeTimer: 1.2, target: { pos: { x: 0, y: 0, z: 4 } } }, brushLow), true, 'Brush < 35 HP allows retreat');
+  assert.equal(shouldAllowCommonRetreat({ seeTimer: 1.2, target: { pos: { x: 0, y: 0, z: 10.6 } } }, brushLow), true, 'Brush < 35 HP allows retreat');
+  assert.equal(shouldAllowCommonRetreat({ seeTimer: 1.2, target: { pos: { x: 0, y: 0, z: 4 } } }, brushLow), false, 'Brush inside the enemy reach fights on');
 });
 
 test('stabilizeBotForm consumes _s3BotFormIntentBypass once and enforces minimum cooldown', () => {
@@ -380,13 +388,19 @@ test('Swarm 2: shouldAllowCommonRetreat handles V2 long charger safety valve, W2
   const decav = { hp: 40, weapon: { id: 's3-saber-heavy' }, weaponRunner: { charging: false }, pos: { x: 0, y: 0, z: 0 } };
   assert.equal(shouldAllowCommonRetreat({ _splatanaAI: { comboFollowupT: 0.4 }, seeTimer: 1.2 }, decav), false);
   const tri = { hp: 32, weapon: { id: 's3-slosher-diffusion' }, weaponRunner: { charging: false }, pos: { x: 0, y: 0, z: 0 } };
-  assert.equal(shouldAllowCommonRetreat({ seeTimer: 1.2, target: { pos: { x: 0, y: 0, z: 7 } } }, tri), true);
+  // 2026-12-11 contract change (bot-engagement.mjs botLowHpRetreatWorthwhile): inside the
+  // visible enemy's reach (default 9.5 m + 0.5 m margin when its weapon is unknown) a
+  // non-shooter/dualies Bot with its next hit ready (loaded rounds, charge >= 0.75 for
+  // chargers, cooldown <= 0.25 s) fights on; the per-weapon valves apply where escape works.
+  assert.equal(shouldAllowCommonRetreat({ seeTimer: 1.2, target: { pos: { x: 0, y: 0, z: 10.6 } } }, tri), true);
+  assert.equal(shouldAllowCommonRetreat({ seeTimer: 1.2, target: { pos: { x: 0, y: 0, z: 7 } } }, tri), false);
 
   // W2 Brush individual kill distances
   const heavyBrush = { hp: 40, weapon: { id: 's3-brush-heavy' }, weaponRunner: { charging: false }, pos: { x: 0, y: 0, z: 0 } };
   assert.equal(shouldAllowCommonRetreat({ seeTimer: 1.2, target: { pos: { x: 0, y: 0, z: 7.5 } } }, heavyBrush), false);
   const miniBrush = { hp: 40, weapon: { id: 's3-brush-mini' }, weaponRunner: { charging: false }, pos: { x: 0, y: 0, z: 0 } };
-  assert.equal(shouldAllowCommonRetreat({ seeTimer: 1.2, target: { pos: { x: 0, y: 0, z: 5.0 } } }, miniBrush), true);
+  assert.equal(shouldAllowCommonRetreat({ seeTimer: 1.2, target: { pos: { x: 0, y: 0, z: 10.6 } } }, miniBrush), true);
+  assert.equal(shouldAllowCommonRetreat({ seeTimer: 1.2, target: { pos: { x: 0, y: 0, z: 5.0 } } }, miniBrush), false);
 });
 
 test('Hydra sub guard suppresses a fresh low-ink autobomb but preserves an already aimed sub', () => {
