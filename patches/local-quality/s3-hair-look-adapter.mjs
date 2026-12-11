@@ -133,11 +133,22 @@ const EDITS = {
       '            float capRim = iwHairFrontRim(vBindPos, vGearCol.g) * (1.0 - smoothstep(-3.9, -3.6, vHair.y));\n' +
       '            float tailInner = iwHairInner(vStrand.w) * smoothstep(-3.35, -3.05, vHair.y) * smoothstep(0.2, 0.42, vStrand.x);\n' +
       '            bool foldedRibbon = vHair.y > -3.46 && vHair.z > 1.04;\n' +
-      '            vec3 foldLining = mix(vec3(0.64, 0.61, 0.67), iwHairCream(tc), 0.32);\n' +
+      '            vec3 foldLining = mix(vec3(0.77, 0.765, 0.725), iwHairCream(tc), 0.12);\n' +
+      '            float cheek = (1.0 - smoothstep(-0.9,-0.65,vHair.z)) * smoothstep(-3.42,-3.1,vHair.y);\n' +
+      '            float nape = (1.0 - smoothstep(-0.9,-0.65,vHair.z)) * (1.0-smoothstep(-3.9,-3.66,vHair.y));\n' +
+      '            nape *= (1.0-smoothstep(-0.14,-0.005,vBindPos.z)) * (1.0-smoothstep(1.25,1.31,vBindPos.y));\n' +
       '            float curvedInside = max(smoothstep(0.00, 0.48, -vStrand.w), 0.93 * smoothstep(0.22, 0.81, -vSinA * sign(vBindPos.x)));\n' +
-      '            float foldInside = max(curvedInside, 0.86 * smoothstep(0.48, 0.90, vHair.z - 1.10)) * smoothstep(0.21, 0.42, vStrand.x);\n' +
+      '            float foldInside = max(curvedInside, 0.81 * smoothstep(0.42,0.78,vHair.z - 1.10)) * smoothstep(0.21, 0.42, vStrand.x);\n' +
+      '            foldInside = max(foldInside,0.62*smoothstep(0.89,0.98,vStrand.x));\n' +
       '            float foldCrown = (1.0 - smoothstep(-0.75, -0.2, vStrand.x)) * (1.0 - smoothstep(-3.90, -3.57, vHair.y));\n' +
       '            diffuseColor.rgb = mix(diffuseColor.rgb, foldedRibbon ? foldLining : iwHairCream(tc), max(capRim * (1.0 - 0.86 * foldCrown), foldedRibbon ? 0.92 * foldInside : tailInner));\n' +
+      '            float foldShadow = foldedRibbon ? smoothstep(0.25,0.53,vStrand.x) * (1.0-smoothstep(0.81,0.98,vStrand.x)) * smoothstep(-0.08,0.59,vStrand.w) : 0.0;\n' +
+      '            float edgeStrip = foldedRibbon ? smoothstep(0.61,0.91,abs(vSinA)) * (1.0-smoothstep(0.43,0.90,abs(vStrand.w))) * smoothstep(0.23,0.50,vStrand.x) : 0.0;\n' +
+      '            diffuseColor.rgb = mix(diffuseColor.rgb,foldLining,0.43*edgeStrip);\n' +
+      '            diffuseColor.rgb = mix(diffuseColor.rgb,mix(diffuseColor.rgb*0.65,vec3(0.245,0.215,0.265),0.49),0.82*foldShadow);\n' +
+      '            diffuseColor.rgb = mix(diffuseColor.rgb,diffuseColor.rgb*0.63,nape);\n' +
+      '            vec3 sideTip = mix(tc*0.59,vec3(0.28,0.27,0.35),0.72);\n' +
+      '            diffuseColor.rgb = mix(diffuseColor.rgb,sideTip,cheek*smoothstep(0.25,0.95,vStrand.x));\n' +
       '            iwGumOn = 1.0; iwGumThin = 0.12; iwGumTrans = tsat;\n'],
     ['twin: render the same four shallow discs at low detail',
       '            if (vHair.y > -3.5 && vStrand.y > 0.75 && vStrand.x > 0.58 && vStrand.w < -0.15) {\n' +
@@ -593,13 +604,16 @@ const EDITS = {
       "        const center = az - 1.27, lower = sstep(-0.05, -0.62, el);\n        const lw = lower * gauss(center, 0.55);\n        q.x += 0.016 * lw;\n        if (!hat.rim) {\n          const lobe = sstep(0.12, 0.79, lw), terminal = sstep(0.42, 0.86, lw);\n          const arc = Math.sin(4.0 * Math.PI * lw) * lobe;\n          // Preserve the graft at the temple, and rotate the hanging breadth\n          // toward the viewer rather than leaving a straight edge-on sheet.\n          q.y -= 0.147 * terminal;\n          q.x += 0.033 * lobe + 0.010 * arc + 0.062 * center * lobe;\n          q.z += 0.024 * lobe - 0.018 * terminal - 0.018 * center * terminal;\n        }\n        pos.setXYZ(i, q.x, q.y, q.z);"],
     ['twin: shape a high ribbon fold rather than a hanging tail',
       'O(1.95, 0.35, -0.045), [0.161, 0.010, -0.098], [0.202, -0.047, -0.112], [0.218, -0.105, -0.121], [0.226, -0.180, -0.119], [0.226, -0.250, -0.105], [0.219, -0.310, -0.090], [0.210, -0.355, -0.077]], r0: 0.046, r1: 0.043, taper: 1.35, tipScale: 0.90, flat: 0.72, K: 0.9, G: 1.0, suck: true',
-      'O(1.96, 0.46, -0.026), [0.145, 0.050, -0.070], [0.176, 0.079, -0.090], [0.211, 0.119, -0.112], [0.251, 0.115, -0.142], [0.268, 0.085, -0.168], [0.250, 0.045, -0.192], [0.219, 0.025, -0.195], [0.201, -0.014, -0.191], [0.217, -0.055, -0.206]], r0: 0.035, r1: 0.022, taper: 0.92, tipScale: 0.88, flat: 0.37, K: 2.2, G: 0.22, suck: false'],
+      'O(1.96, 0.46, -0.026), [0.145, 0.050, -0.070], [0.176, 0.079, -0.090], [0.212, 0.113, -0.103], [0.241, 0.124, -0.146], [0.273, 0.110, -0.173], [0.281, 0.076, -0.187], [0.248, 0.027, -0.165], [0.227, -0.015, -0.141], [0.229, -0.053, -0.140], [0.248, -0.079, -0.168]], r0: 0.037, r1: 0.024, taper: 1.60, tipScale: 0.92, flat: 0.58, K: 2.2, G: 0.22, suck: false'],
     ['twin: drive shortened loops off their own contour frame',
       'G: 0.22, suck: false, cupFrom: 0.58, curl: 0, noClub: true, twist: 0, pinRoot: true };',
-      'G: 0.22, suck: false, cupFrom: 0.58, twinTail: true, curl: 0, noClub: true, twist: 0.52, pinRoot: true, foldedRibbon: true };'],
+      'G: 0.22, suck: false, cupFrom: 0.58, twinTail: true, curl: 0, noClub: true, twist: 1.15, pinRoot: true, foldedRibbon: true, foldCant: -0.57 };'],
+    ['twin: flatten the bare cheek panel into a blunt angled edge',
+      'O(1.12, 0.70, -0.040), O(1.16, 0.42, -0.018), [0.164, 0.024, 0.050], [0.169, -0.035, 0.058], [0.164, -0.081, 0.067]], r0: 0.031, r1: 0.023, taper: 1.2, tipScale: 0.9, flat: 0.60',
+      'O(1.12, 0.70, -0.040), O(1.13, 0.44, -0.013), [0.171, 0.035, 0.061], [0.183, -0.004, 0.059], [0.177, -0.038, 0.065], [0.164, -0.067, 0.071]], r0: 0.030, r1: 0.029, taper: 1.75, tipScale: 0.71, flat: 0.60, twinCheek: true'],
     ['twin: add the distinct return ribbon behind each visible fold',
       'return [tail, { ...tail, pts: mirror(tail.pts) }, cheek, { ...cheek, pts: mirror(cheek.pts) }];\n    })(),\n    ties: [[0.207, -0.063, -0.115, 1], [-0.207, -0.063, -0.115, -1]],\n    noClip: true,\n    underHat: {',
-      'const returnFold = { pts: [[0.130, 0.043, -0.057], [0.171, 0.073, -0.073], [0.220, 0.119, -0.091], [0.243, 0.105, -0.127], [0.233, 0.060, -0.152], [0.207, 0.031, -0.129], [0.218, 0.004, -0.100], [0.220, -0.042, -0.086]], r0: 0.028, r1: 0.019, taper: 0.95, tipScale: 0.87, flat: 0.31, K: 2.2, G: 0.18, suck: false, twinTail: true, curl: 0, noClub: true, twist: -0.70, pinRoot: true, foldedRibbon: true };\n      return [tail, { ...tail, pts: mirror(tail.pts), twist: -0.52 }, cheek, { ...cheek, pts: mirror(cheek.pts) }, returnFold, { ...returnFold, pts: mirror(returnFold.pts), twist: 0.70 }];\n    })(),\n    ties: [[0.177, 0.079, -0.090, 1], [-0.177, 0.079, -0.090, -1]],\n    foldedPigtails: true,\n    noClip: true,\n    underHat: {\n      foldedPigtails: false,'],
+      'const returnFold = { pts: [[0.130, 0.043, -0.057], [0.171, 0.073, -0.073], [0.227, 0.129, -0.067], [0.257, 0.119, -0.041], [0.269, 0.086, -0.059], [0.258, 0.052, -0.111], [0.224, 0.001, -0.144], [0.211, -0.032, -0.123], [0.219, -0.049, -0.087], [0.233, -0.071, -0.082]], r0: 0.033, r1: 0.025, taper: 1.70, tipScale: 0.91, flat: 0.60, K: 2.2, G: 0.18, suck: false, twinTail: true, curl: 0, noClub: true, twist: -1.41, pinRoot: true, foldedRibbon: true, foldCant: 0.71 };\n      // A smaller offset return appears below the overlap instead of extending either large arm.\n      const lowFold = { pts: [[0.130, 0.067, -0.102], [0.183, 0.084, -0.121], [0.211, 0.079, -0.162], [0.226, 0.053, -0.186], [0.225, 0.017, -0.181], [0.214, -0.030, -0.156], [0.224, -0.071, -0.176], [0.205, -0.090, -0.190]], r0: 0.028, r1: 0.021, taper: 1.4, tipScale: 0.91, flat: 0.66, K: 2.25, G: 0.19, suck: false, twinTail: true, curl: 0, noClub: true, twist: 1.39, pinRoot: true, foldedRibbon: true, tuckedFold: true, foldCant: 0.53 };\n      return [tail, { ...tail, pts: mirror(tail.pts), twist: -1.15, foldCant: 0.57 }, cheek, { ...cheek, pts: mirror(cheek.pts) }, returnFold, { ...returnFold, pts: mirror(returnFold.pts), twist: 1.41, foldCant: -0.71 }, lowFold, { ...lowFold, pts: mirror(lowFold.pts), twist: -1.39, foldCant: -0.53 }];\n    })(),\n    ties: [[0.177, 0.079, -0.090, 1], [-0.177, 0.079, -0.090, -1]],\n    foldedPigtails: true,\n    noClip: true,\n    underHat: {\n      foldedPigtails: false,'],
     ['twin: keep small elastic ties, not floating bobbles, on the high folds',
       'const Rb = sec.r * 0.97 + 0.0065, Ro = sec.r * sec.flat * 1.12 + 0.0065, tube = 0.0075;',
       'const Rb = sec.r * 0.97 + 0.0065, Ro = sec.r * sec.flat * 1.12 + 0.0065, tube = style.foldedPigtails ? 0.0048 : 0.0075;'],
@@ -609,6 +623,9 @@ const EDITS = {
     ['twin: root joins the crown before the visible ribbon returns',
       'const S = specs[si].surf, start = spike ? 0.10 : hatCtx ? Math.max(0.32, (hatCtx.cut[si]?.tExit || 0) + 0.02) : 0.32;',
       'const S = specs[si].surf, rootJoin = style.foldedPigtails ? 0.24 : 0.32, start = spike ? 0.10 : hatCtx ? Math.max(rootJoin, (hatCtx.cut[si]?.tExit || 0) + 0.02) : rootJoin;'],
+    ['twin: bevel the cut face without a pointed tube end',
+      '    const tube = tentacleTube(S, { radial, rings, tipSteps: D.tipSteps, t0: start, capStart: false });',
+      '    const tube = tentacleTube(S, { radial, rings, tipSteps: D.tipSteps, t0: start, capStart: false, bluntTip: !!style.foldedPigtails, tipCant: specs[si].sd.foldCant });'],
     ['twin: use the actual hat variant for welded roots and smooth crown',
       'buildTwinJoinedCap(B, style, D, specs, hat, hatCtx, spike);',
       'buildTwinJoinedCap(B, vs, D, specs, hat, hatCtx, spike);'],
@@ -626,16 +643,16 @@ const EDITS = {
       'm.cap?_c.setRGB(style.foldedPigtails ? -1 : m.c[0],m.c[1],m.c[2]):_c.setRGB'],
     ['twin: control joins and ring count for the short folded loops',
       " : Math.max(8, Math.round(D.ringsPerM * S.len * (1 - start)));",
-      " : Math.max(8, Math.round(D.ringsPerM * S.len * (1 - start) * (style.foldedPigtails ? 0.78 : 1)));"] ,
+      " : Math.max(8, Math.round(D.ringsPerM * S.len * (1 - start) * (style.foldedPigtails ? 0.69 : 1)));"] ,
     ['twin: short secondary folds do not increase the runtime triangle budget',
       'rings: Math.max(8, Math.round(D.ringsPerM * len * (1 - t0))), radial: D.radial, tipSteps: D.tipSteps, t0',
-      'rings: Math.max(8, Math.round(D.ringsPerM * len * (1 - t0) * (sd.foldedRibbon ? 0.76 : 1))), radial: sd.foldedRibbon ? Math.max(8, Math.round(D.radial * 0.75)) : D.radial, tipSteps: D.tipSteps, t0'],
+      'rings: Math.max(8, Math.round(D.ringsPerM * len * (1 - t0) * (sd.tuckedFold ? 0.57 : sd.foldedRibbon ? 0.73 : 1))), radial: sd.foldedRibbon ? Math.max(8, Math.round(D.radial * (sd.tuckedFold ? 0.64 : 0.75))) : D.radial, tipSteps: D.tipSteps, t0, bluntTip: !!(sd.foldedRibbon || sd.twinCheek), tipCant: sd.foldCant'],
     ['twin: mark the two welded folded ribbons, not the protected cheek strands',
       'return m.cap?[0.012,spike?-6:-4,1]:[m.th,spike?-5:-3,1];',
-      'return m.cap?[0.012,spike?-6:-4,1]:[m.th,spike?-5:-3,style.foldedPigtails ? 1.1 + Math.abs(g.attributes.normal.getX(i)) : 1];'],
+      'return m.cap?[0.012,spike?-6:-4,style.foldedPigtails ? -1 : 1]:[m.th,spike?-5:-3,style.foldedPigtails ? 1.1 + Math.abs(g.attributes.normal.getX(i)) : 1];'],
     ['twin: mark independent folds without touching old cheek and brim materials',
       'v3: (q, i) => o.unified ? [hA[i], -3, 1] :',
-      'v3: (q, i) => o.unified ? [hA[i], -3, o.foldedRibbon ? 1.1 + Math.abs(N.getX(i)) : 1] :'],
+      'v3: (q, i) => o.unified ? [hA[i], -3, o.foldedRibbon ? 1.1 + Math.abs(N.getX(i)) : o.twinCheek ? -1 : 1] :'],
     ['twin: do not stamp cup circles onto a folded ribbon surface',
       '!spike && m.si < 2 ? (D.cups ? 0.5 : 1) : 0,m.sn*0.5+0.5',
       '!spike && specs[m.si].sd.suck ? (D.cups ? 0.5 : 1) : 0,m.sn*0.5+0.5'],
@@ -648,7 +665,15 @@ const EDITS = {
     ['twin: give the side-on tail some mass without puffing up the tie or tip',
       '  const flat = (t) => lerp(sd.flat * 0.62, Math.min(0.78, sd.flat + 0.24), sstep(0.5, 0.92, t));\n',
       '  const flat0 = (t) => lerp(sd.flat * 0.62, Math.min(0.78, sd.flat + 0.24), sstep(0.5, 0.92, t));\n' +
-      '  const flat = sd.twinTail ? (t) => flat0(t) + 0.105 * sstep(0.32, 0.54, t) * (1 - sstep(0.83, 1.0, t)) : flat0;\n'],
+      '  const flat = sd.foldedRibbon ? (t) => 0.55 + 0.11 * sstep(0.08, 0.42, t) - 0.19 * gauss(t - 0.37, 0.19) - 0.14 * gauss(t - 0.64, 0.22) - 0.17 * sstep(0.74, 1.0, t) : sd.twinTail ? (t) => flat0(t) + 0.105 * sstep(0.32, 0.54, t) * (1 - sstep(0.83, 1.0, t)) : flat0;\n'],
+    ['twin: retained width on lower faces, narrow flag turn at the crest',
+      '  const radius = (t) => rk * profile(t);',
+      '  const radius = (t) => rk * profile(t) * (sd.foldedRibbon ? 1 - 0.16*gauss(t-0.34,0.16) + 0.15*gauss(t-0.72,0.16) : sd.twinCheek ? 1 + 0.14*gauss(t-0.74,0.16) : 1);'],
+    ['twin: use a beveled ribbon cross-section only on the new bare locks',
+      '  const section = fin\n',
+      '  const section = sd.foldedRibbon || sd.twinCheek\n' +
+      '    ? (c, s) => [c * (1 + 0.34 * s * s), s * (1 + 0.24 * c * c)]\n' +
+      '    : fin\n'],
     ['twin: blend the root into the actual centreline tangent',
       '        const end = next.sub(target).multiplyScalar(3);\n',
       '        const end = next.sub(target).normalize().multiplyScalar(delta.length() * 0.65);\n'],
@@ -665,7 +690,7 @@ const EDITS = {
       `      size: (t) => sd.twinTail ? iwTwinCupRadius : Math.max(0.0018, 0.2 * sp.radius(t)), height: sd.twinTail ? 0.11 : 0.22, gap: sd.twinTail ? ${TWIN_CUPS.step} * S.len / (2.7 * iwTwinCupRadius) : D.cups.gap, radial: D.cups.radial, prof: D.cups.prof,\n`],
     ['twin: use the same cap-to-tail response for the far tail surface',
       'addTube(B, tube, { tm: (t) => t, len, suck, weights, occ, self: sp.occId, softEdge, unified });',
-      'addTube(B, tube, { tm: (t) => t, len, suck, weights, occ, self: sp.occId, softEdge, unified: unified || !!sd.twinTail, tiedFinish: sd.tiedFinish || 0, foldedRibbon: !!sd.foldedRibbon });'],
+      'addTube(B, tube, { tm: (t) => t, len, suck, weights, occ, self: sp.occId, softEdge, unified: unified || !!sd.twinTail || !!sd.twinCheek, tiedFinish: sd.tiedFinish || 0, foldedRibbon: !!sd.foldedRibbon, twinCheek: !!sd.twinCheek });'],
     ['twin: mark the geometric discs without affecting other hair or squid cups',
       '        color: (q, i) => _c.setRGB(cups.t[i], suck, 0.5),\n',
       '        color: (q, i) => _c.setRGB(cups.t[i], suck, sd.twinTail ? 0 : 0.5),\n'],
@@ -711,7 +736,7 @@ const EDITS = {
       '    const a = Math.atan2(Math.sin(az - Math.PI), Math.cos(az - Math.PI));\n' +
       '    return 0.12 * gauss(a + 0.54,0.13) + 0.17 * gauss(a + 0.19,0.12) + 0.15 * gauss(a - 0.15,0.13) + 0.11 * gauss(a - 0.48,0.13);\n' +
       '  };\n' +
-      '  const iwLine0 = foldedPigtails ? (az) => hairline(az) + 0.10 * (1-sstep(0.35,1.1,Math.abs(az))) + 0.20 * sstep(1.7,2.8,Math.abs(az)) : swoop ? (az) => hairline(az) - (hat?.rim ? 0 : iwWaveNape(az)) - 0.22 * Math.exp(-(((az - 0.48) / 0.7) ** 2)) - 1.03 * Math.exp(-(((az - 1.27) / 0.5) ** 2)) : crest ? (az) => hairline(az) - 0.20 * gauss(az + 0.11, 0.34) - 0.115 * gauss(Math.PI-Math.abs(az),0.30) - 0.23 * gauss(Math.abs(az)-2.02,0.30) : hairline;\n' +
+      '  const iwLine0 = foldedPigtails ? (az) => hairline(az) + 0.035 * (1-sstep(0.35,1.1,Math.abs(az))) + 0.11 * sstep(1.7,2.8,Math.abs(az)) : swoop ? (az) => hairline(az) - (hat?.rim ? 0 : iwWaveNape(az)) - 0.22 * Math.exp(-(((az - 0.48) / 0.7) ** 2)) - 1.03 * Math.exp(-(((az - 1.27) / 0.5) ** 2)) : crest ? (az) => hairline(az) - 0.20 * gauss(az + 0.11, 0.34) - 0.115 * gauss(Math.PI-Math.abs(az),0.30) - 0.23 * gauss(Math.abs(az)-2.02,0.30) : hairline;\n' +
       '  // S3 read: the fringe edge over the forehead is cut into points with V notches between them, not one smooth arc\n' +
       '  // (the far detail level has too few columns to carry the teeth and keeps the plain line)\n' +
       '  // round the sides and back the bundles end in rounded tips with notches cut up between them, on the same creases\n' +
@@ -1169,6 +1194,28 @@ function iwAdaptPonyKnot(rel,code) {
 const PRE_SHAPE_CAP = 'function buildCap(pole = null, hat = null, D = null) {\n';
 
 export function adaptS3HairLook(rel, code) {
+  if (rel === 'src/game/character-hair.js') {
+    const bevel = once(code,
+      '  const ring = (t, scale, shift) => {',
+      '  const ring = (t, scale, shift, cant = 0) => {',
+      'twin: revised terminal plane');
+    const tapered = once(bevel,
+      '      pos.push(P.x + O.x * x + B.x * y + T.x * shift, P.y + O.y * x + B.y * y + T.y * shift, P.z + O.z * x + B.z * y + T.z * shift);',
+      '      const endOffset = cant ? shift + cant * (0.48 * x + 0.66 * y) : shift;\n' +
+      '      pos.push(P.x + O.x * x + B.x * y + T.x * endOffset, P.y + O.y * x + B.y * y + T.y * endOffset, P.z + O.z * x + B.z * y + T.z * endOffset);',
+      'twin: offset a cut plane, not the strand centerline');
+    return once(tapered,
+    '  for (let j = 1; j < tipSteps; j++) { const a = (j / tipSteps) * Math.PI * 0.5; ring(ts[ts.length - 1], Math.cos(a), tipLen * Math.sin(a)); rings++; }\n  pole(ts[ts.length - 1], tipLen);',
+    '  if (opts.bluntTip) {\n' +
+    '    ring(ts[ts.length - 1], 0.95, r1 * 0.13, (opts.tipCant ?? 0) * 0.60); rings++;\n' +
+    '    ring(ts[ts.length - 1], 0.78, r1 * 0.21, opts.tipCant ?? 0); rings++;\n' +
+    '    pole(ts[ts.length - 1], r1 * 0.21);\n' +
+    '  } else {\n' +
+    '    for (let j = 1; j < tipSteps; j++) { const a = (j / tipSteps) * Math.PI * 0.5; ring(ts[ts.length - 1], Math.cos(a), tipLen * Math.sin(a)); rings++; }\n' +
+    '    pole(ts[ts.length - 1], tipLen);\n' +
+    '  }',
+    'twin: compact bevel, oblique terminal face');
+  }
   const edits = EDITS[rel];
   if (!edits) return code;
   if (rel === 'src/game/character-geo.js' && code.includes(PRE_SHAPE_CAP) && !code.includes('function buildBobCap(')) return code;
