@@ -9,7 +9,7 @@ test('experimental integrated ink preserves source streams, chart seams and fall
  export {NativeLevel} from './patches/native-stages/runtime/native-level.mjs';
  export {nativeInkGeometry,nativeInkMaterial,nativeDisplay,specializeNativeInkSurface} from './patches/native-stages/runtime/native-render.mjs';
  export {NativeInkMesh} from './patches/native-stages/runtime/native-ink-chunks.mjs';
- export {planIntegratedInkSteps,createIntegratedMaterial,attachIntegratedAttributes,refreshIntegratedAtlas} from './patches/native-stages/runtime/native-integrated-ink.mjs';
+ export {planIntegratedInkSteps,createIntegratedMaterial,attachIntegratedAttributes,refreshIntegratedAtlas,makeIntegratedActivation} from './patches/native-stages/runtime/native-integrated-ink.mjs';
  export {consumeNativeWork} from './patches/native-stages/runtime/native-work.mjs';
  `});
  const {THREE}=f,lines=[];let n=0;
@@ -53,17 +53,20 @@ test('experimental integrated ink preserves source streams, chart seams and fall
  const after=f.nativeInkGeometry(level,paint);
  assert.equal((before.attributes.position.count-after.attributes.position.count)/3,plan.metrics.paintTriangles);
  const inkMat=f.nativeInkMaterial(paint,null,null);
- const config={...plan,hasDetail:!!inkMat.userData.nativePaintDetail,createMaterial:p=>f.createIntegratedMaterial(plan,inkMat,null,p),attachAttributes:f.attachIntegratedAttributes,refreshAtlas:()=>f.refreshIntegratedAtlas(plan)};
+ const config={...plan,hasDetail:!!inkMat.userData.nativePaintDetail,createMaterial:p=>f.createIntegratedMaterial(plan,inkMat,null,p),attachAttributes:f.attachIntegratedAttributes,refreshAtlas:()=>f.refreshIntegratedAtlas(plan),makeActivation:()=>f.makeIntegratedActivation(plan)};
  const display=f.nativeDisplay(data,new Map(),'balanced',config);
  const fused=display.group.children.filter(m=>m.userData.nativeIntegratedInk);
  assert.equal(fused.length,plan.objects.size);
- for(const m of fused){
+ for(const m of fused)assert.ok(!m.material.isMeshPhysicalMaterial);
+ paint.nativeIntegratedActivation=display.activation;
+ display.activation.withAll(()=>{for(const m of fused){
   const shader={vertexShader:THREE.ShaderLib.physical.vertexShader,fragmentShader:THREE.ShaderLib.physical.fragmentShader,uniforms:{}};
   m.material.onBeforeCompile(shader);
   assert.ok(shader.vertexShader.includes('nativeInkAllowed'));
   assert.ok(shader.fragmentShader.includes('iwOriginalInk'));
   assert.ok(shader.fragmentShader.includes('iwSourceBase'));
- }
+ }});
+ for(const m of fused)assert.ok(!m.material.isMeshPhysicalMaterial);
  paint.size=2048;for(const face of faces)face.atlas.x+=11;
  data.vertices=null;data.indices=null;display.refreshIntegratedInk();
  for(const r of plan.objects.values())for(let i=0;i<r.cornerMap.length;i++){
@@ -76,7 +79,11 @@ test('experimental integrated ink preserves source streams, chart seams and fall
  let pushes=0;Object.assign(paint,{grid:new Uint8Array(10),_pushQuad(){pushes++;},clear(){}});
  mesh.bindPaint(paint,{knownEmpty:true});paint._pushQuad([...plan.faces][0],0,1,0,1);
  assert.equal(pushes,1);assert.equal(mesh._paintedCount,0);
+ assert.equal(plan.metrics.activeObjects,1);
+ assert.equal(fused.filter(m=>m.material.isMeshPhysicalMaterial).length,1);
  paint._pushQuad(faces.find(face=>!plan.faces.has(face)),0,1,0,1);
  assert.equal(pushes,2);assert.ok(mesh._paintedCount>0);
+ paint.clear();assert.equal(plan.metrics.activeObjects,0);
+ for(const m of fused)assert.ok(!m.material.isMeshPhysicalMaterial);
  mesh.dispose();display.dispose();inkMat.dispose();before.dispose();paint.texture.dispose();
 });

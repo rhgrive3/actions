@@ -204,6 +204,8 @@ export class NativeInkMesh extends THREE.Mesh {
     if (!paint || typeof paint._pushQuad !== 'function' || typeof paint.clear !== 'function')
       throw new TypeError('Native ink paint binding requires a paint system');
     const mesh = this, push = paint._pushQuad, clear = paint.clear;
+    const activation=paint.nativeIntegratedActivation;
+    if(knownEmpty)activation?.clear();else activation?.all();
     this._painted = new Uint8Array(this.chunks.length);
     this._paintedCount = 0;
     this._bindFaces(paint);
@@ -231,11 +233,22 @@ export class NativeInkMesh extends THREE.Mesh {
     };
     const integratedFaces=this.geometry.userData?.nativeIntegratedFaces;
     const wrappedPush=integratedFaces?.size?function(f){
-      return integratedFaces.has(f)?push.apply(this,arguments):pushAndMark.apply(this,arguments);
+      if(integratedFaces.has(f)){
+        const result=push.apply(this,arguments);
+        const a=f.atlas;
+        if(a){
+          const pad=(a.pad-0.5)/a.ppm;
+          if(Math.max(-pad,arguments[1])<Math.min(f.su+pad,arguments[2])&&
+             Math.max(-pad,arguments[3])<Math.min(f.sv+pad,arguments[4]))activation?.activate(f);
+        }
+        return result;
+      }
+      if(!mesh._faceIndex?.has(f))activation?.all();
+      return pushAndMark.apply(this,arguments);
     }:pushAndMark;
     const wrappedClear = function() {
       const result = clear.apply(this, arguments);
-      mesh.clearPainted();
+      mesh.clearPainted();activation?.clear();
       return result;
     };
     paint._pushQuad = wrappedPush;

@@ -118,7 +118,7 @@ export function* planIntegratedInkSteps(level,paint){
   }
   if(maxPlane<65536)attrs.nativeDetailPlane=new Uint16Array(attrs.nativeDetailPlane);
   for(const a of Object.values(attrs))for(const x of a)if(!Number.isFinite(x))return null;
-  const actualBytes=vertices.byteLength+index.byteLength+Object.values(attrs).reduce((s,a)=>s+a.byteLength,0);
+  const actualBytes=vertices.byteLength+index.byteLength+n+Object.values(attrs).reduce((s,a)=>s+a.byteLength,0);
   if(actualBytes>=baseline)continue;
   for(const id of faceCounts.keys())fusedFaces.add(byId.get(id));
   plans.set(o,{vertices,index,attrs,cornerMap,geometry:null});
@@ -136,6 +136,37 @@ export function attachIntegratedAttributes(g,record){
  // the authoritative collision corner ID is enough to reproject on resize.
  for(const name of Object.keys(ITEMS))if(name!=='paintUv')g.attributes[name].onUpload(function(){this.array=null;});
  record.attrs=null;record.vertices=null;record.index=null;
+}
+// Event-driven material activation: bare objects use the original source
+// shader, including its vertex-frequency ambient lighting. No frame scan.
+// Unknown paint state is conservative; an atlas reset returns to bare state.
+export function makeIntegratedActivation(plan){
+ const records=[...plan.objects.values()],byFace=new Map();
+ for(const face of plan.faces){
+  const record=plan.objects.get(plan.level.data.manifest.objects[face.object]);
+  if(!record?.mesh||!record.baseMaterial||!record.inkMaterial)throw Error('Integrated activation mapping');
+  byFace.set(face,record);
+ }
+ const active=new Set();
+ const set=(record,on)=>{
+  if(on===active.has(record))return;
+  if(on)active.add(record);else active.delete(record);
+  record.mesh.material=on?record.inkMaterial:record.baseMaterial;
+  plan.metrics.activeObjects=active.size;
+ };
+ plan.metrics.activeObjects=0;
+ return {
+  activate(face){const record=byFace.get(face);if(record)set(record,true);else this.all();},
+  all(){for(const record of records)set(record,true);},
+  clear(){for(const record of active)set(record,false);},
+  // compileAsync snapshots materials synchronously in Three r186. Restore
+  // actual assignments before yielding, including when compile throws.
+  withAll(fn){
+   const previous=records.map(record=>record.mesh.material);
+   try{for(const record of records)record.mesh.material=record.inkMaterial;return fn();}
+   finally{for(let i=0;i<records.length;i++)records[i].mesh.material=previous[i];}
+  }
+ };
 }
 export function refreshIntegratedAtlas(plan){
  const {paint,level}=plan,T=level.data.triangles,faceIds=level.data.triangleFace;

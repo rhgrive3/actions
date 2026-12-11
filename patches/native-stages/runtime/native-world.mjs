@@ -194,12 +194,14 @@ export function buildNativeWorld(game,map,current){
      hasDetail:!!inkMat.userData.nativePaintDetail,
      createMaterial:props=>mod.createIntegratedMaterial(plan,inkMat,game.texlib,props),
      attachAttributes:mod.attachIntegratedAttributes,
-     refreshAtlas:()=>mod.refreshIntegratedAtlas(plan)
+     refreshAtlas:()=>mod.refreshIntegratedAtlas(plan),
+     makeActivation:()=>mod.makeIntegratedActivation(plan)
     });
    }
   }
   try{
    display=nativeDisplay.create?await nativeDisplay.create(data,textures,quality,integrated?{signal,current,integrated}:{signal,current}):nativeDisplay(data,textures,quality,integrated);
+   if(display.activation)paint.nativeIntegratedActivation=display.activation;
    pendingTextures=null;
   }finally{
    safely(()=>textures._releaseWorkers?.(),'texture workers');
@@ -229,7 +231,9 @@ export function buildNativeWorld(game,map,current){
   // available) instead of synchronously on the first battle frames. Any
   // render target selects the composer's key: linear output, no tone map.
   const stageWarmStart=performance.now();let stageWarmed;
-  try { r.setRenderTarget(paint.rt);stageWarmed=Promise.all([r.compileAsync(display.group,G.camera,G.scene),r.compileAsync(inkMesh,G.camera,G.scene)]); }
+  try { r.setRenderTarget(paint.rt);const warm=[r.compileAsync(display.group,G.camera,G.scene),r.compileAsync(inkMesh,G.camera,G.scene)];
+   if(display.activation)warm.push(display.activation.withAll(()=>r.compileAsync(display.group,G.camera,G.scene)));
+   stageWarmed=Promise.all(warm); }
   finally { r.setRenderTarget(previousTarget); }
   await stageWarmed;
   if(signal.aborted||!current())throw new DOMException('Aborted','AbortError');

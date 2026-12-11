@@ -577,15 +577,15 @@ function* nativeDisplaySteps(data,textures,quality,integrated=null){
   if(!o.active)continue;
   const src=m.materials[o.material]||{},glass=o.glass||/_Water$/.test(o.material),alpha=src.hasAlpha||!!src.maps?.opacity;
   const fused=!!integrated?.objects.has(o);
-  const addKey=underlay=>{
-   const key=underlay?o.material+'\u0000ink-underlay':fused?o.material+'\u0000integrated-ink':o.material;
-   if(!materialSpecs.has(key))materialSpecs.set(key,{key,source:o.material,src,glass,alpha,underlay,fused,sig:nativeMaterialProgramSignature(src,{glass,alpha,underlay})+(fused?'|integrated':'')});
+  const addKey=(underlay,integratedMaterial=false)=>{
+   const key=underlay?o.material+'\u0000ink-underlay':integratedMaterial?o.material+'\u0000integrated-ink':o.material;
+   if(!materialSpecs.has(key))materialSpecs.set(key,{key,source:o.material,src,glass,alpha,underlay,fused:integratedMaterial,sig:nativeMaterialProgramSignature(src,{glass,alpha,underlay})+(integratedMaterial?'|integrated':'')});
   };
   if(o.inkUnderlayMask){
    let hasMain=false,hasUnder=false;
    for(let t=0;t<o.inkUnderlayMask.length;t++){if(o.inkUnderlayMask[t])hasUnder=true;else hasMain=true;if(hasMain&&hasUnder)break;}
    if(hasMain)addKey(false);if(hasUnder)addKey(true);
-  }else addKey(false);
+  }else {addKey(false);if(fused)addKey(false,true);}
  }
  const sortedMaterialSpecs=[...materialSpecs.values()].sort((a,b)=>a.sig<b.sig?-1:a.sig>b.sig?1:a.key<b.key?-1:a.key>b.key?1:0);
  for(const {key,source,src,glass,alpha,underlay,fused} of sortedMaterialSpecs){
@@ -664,7 +664,20 @@ function* nativeDisplaySteps(data,textures,quality,integrated=null){
   const mat=cache.get(key).mat;
   const g=new THREE.BufferGeometry();
   geometries.push(g);
-  const cones=fused?null:(yield* nativeNormalConeSteps(vb,ib));if(cones){g.setAttribute('nativeNormalCone',cones);cones.onUpload(releaseArray);}
+  let cones;
+  if(fused){
+   // Preserve the original source normal cones, including triangles across
+   // paint chart seams. The remapped stream must not narrow those cones.
+   const sourceV=new Float32Array(vertices.buffer,vertices.byteOffset+o.vo*32,o.vc*8);
+   const sourceI=new Uint32Array(indices.buffer,indices.byteOffset+o.io*4,o.ic);
+   const original=yield* nativeNormalConeSteps(sourceV,sourceI);
+   if(original){
+    const mapped=new Uint8Array(vb.length/8);
+    for(let k=0;k<sourceI.length;k++){mapped[ib[k]]=original.array[sourceI[k]];if(k&&k%1024===0)yield;}
+    cones=new THREE.BufferAttribute(mapped,1,true);
+   }
+  }else cones=yield* nativeNormalConeSteps(vb,ib);
+  if(cones){g.setAttribute('nativeNormalCone',cones);cones.onUpload(releaseArray);}
   g.setAttribute('position',new THREE.InterleavedBufferAttribute(inter,3,0));g.setAttribute('normal',new THREE.InterleavedBufferAttribute(inter,3,3));g.setAttribute('uv',new THREE.InterleavedBufferAttribute(inter,2,6));g.setIndex(new THREE.BufferAttribute(fused?ib:compactNativeIndices(ib),1));
    if(fused)integrated.attachAttributes(g,fused);yield* objectBoundingSphereSteps(g,m.sourceMode==='browser-direct'?o.bounds:null,m.sourceMode==='browser-direct'?o.boundingSphere:null);
   const mesh=new THREE.Mesh(g,mat);
@@ -693,7 +706,12 @@ function* nativeDisplaySteps(data,textures,quality,integrated=null){
       else if(g.drawRange.start!==drawStart||g.drawRange.count!==drawCount)g.setDrawRange(drawStart,drawCount);
     };
   }
-  mesh.userData.nativeObject=o;if(fused)mesh.userData.nativeIntegratedInk=true;if(underlay)mesh.userData.nativeInkUnderlay=true;slots.push({type:'mesh',mesh});yield;
+  mesh.userData.nativeObject=o;
+  if(fused){
+   mesh.userData.nativeIntegratedInk=true;
+   fused.mesh=mesh;fused.inkMaterial=mat;fused.baseMaterial=cache.get(o.material).mat;
+   mesh.material=fused.baseMaterial;
+  }if(underlay)mesh.userData.nativeInkUnderlay=true;slots.push({type:'mesh',mesh});yield;
   }
  }
 
@@ -754,8 +772,9 @@ function* nativeDisplaySteps(data,textures,quality,integrated=null){
    yield;
   }
  }
+ const activation=integrated?integrated.makeActivation():null;
  completed=true;
- return {group,currentTextures(){return liveTextures;},refreshIntegratedInk:integrated?()=>integrated.refreshAtlas():undefined,updateTextures(next,quality){
+ return {group,activation,currentTextures(){return liveTextures;},refreshIntegratedInk:integrated?()=>integrated.refreshAtlas():undefined,updateTextures(next,quality){
   for(const [name,{mat,channels,syncChannelProgram,source}] of cache){const src=m.materials[source??name]||{},map=next.get(src.albedo)||null,alpha=next.get(src.maps?.opacity)||null,
    normal=quality==='high'?(next.get(src.maps?.normal)||null):null,rough=quality==='high'?(next.get(src.maps?.roughness)||null):null,emissive=quality==='high'?(next.get(src.maps?.emissive)||null):null;
    const changed=mat.map!==map||mat.alphaMap!==alpha||mat.normalMap!==normal||mat.roughnessMap!==rough||mat.emissiveMap!==emissive;
