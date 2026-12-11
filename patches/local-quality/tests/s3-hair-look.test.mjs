@@ -329,7 +329,7 @@ test('Pony tail pigment follows the entire rounded section without changing its 
   assert.match(tied.slice(0, branch), /bool knotFold = vHair.y < -2\.30;[\s\S]*?if \(knotFold\)/);
   assert.doesNotMatch(tied.slice(0, branch), /ringMark|freckle|ringPigment/);
   // Stop at a separately owned physical cup: pigment itself must not change lighting.
-  const relief = tied.indexOf('if (abs(vHair.y + 2.203125) < 0.00390625)');
+  const relief = tied.indexOf('if (abs(vHair.y + 2.265625) < 0.00390625)');
   assert.ok(relief > branch);
   const pony = tied.slice(branch, relief);
   assert.match(pony, /normalize\(vec2\(cs,vSinA\)/, 'both angular axes follow the same tube, including the seam');
@@ -342,8 +342,9 @@ test('Pony tail pigment follows the entire rounded section without changing its 
 
 test('Pony uses one signed physical well in the visible outer-fold sector and no extra draw', () => {
   const geo=compose(GEO), hair=hairBody(compose(MATS));
-  assert.match(geo,/ponyBulbCup: sd.tiedFinish === 3 && !hatCtx && D.lod !== "far"/);
-  assert.match(geo,/o\.ponyBulbCup \? -2\.203125 : -2\.1875/);
+  assert.match(geo,/const ponySculpt = styleIdx === 4 && !hat.rim && lod !== 'far'/);
+  assert.match(geo,/ponyBulbCup: sd.ponySculpt === 1/);
+  assert.match(geo,/o\.ponyBulbCup \? -2\.265625 : -2\.25/);
   const a=geo.indexOf('if (o.ponyBulbCup)');
   const b=geo.indexOf('tube.geo.computeVertexNormals();',a);
   assert.ok(a>=0 && b>a);
@@ -352,7 +353,34 @@ test('Pony uses one signed physical well in the visible outer-fold sector and no
   assert.match(seat,/0\.0038\*lip-0\.0031\*bowl/);
   assert.match(seat,/P\.setXYZ/);
   assert.doesNotMatch(seat,/B\.add|addGroup|geometry.*index/);
-  assert.match(hair,/if \(abs\(vHair\.y \+ 2\.203125\) < 0\.00390625\)/);
+  assert.match(hair,/if \(abs\(vHair\.y \+ 2\.265625\) < 0\.00390625\)/);
   assert.match(hair,/iwPonyWell=max\(iwPonyWell,cap\*outer\*0\.72\)/);
   assert.match(hair,/clearcoat \*= mix\(1\.0,0\.49,iwPonyWell\)/);
+});
+
+test('Pony near lobes take different directed return paths while the distant and hatted variants retain the original rig', async () => {
+  const {getHairStyle}=await sourceLoadedActorFixture({extraExports:"export {getHairStyle} from './src/game/character-geo.js';"});
+  const sample=(g,marker,from,to) => {
+    const {aHair,position,color}=g.attributes;
+    const values=[];
+    for(let i=0;i<aHair.count;i++) if(aHair.getY(i)===marker && color.getX(i)>=from && color.getX(i)<=to) {
+      values.push([position.getX(i),position.getY(i),position.getZ(i)]);
+    }
+    return values;
+  };
+  const mean=(a,k)=>a.reduce((n,p)=>n+p[k],0)/a.length;
+  for (const [lod,hairBudget] of [['hero',16336],['game',7696]]) {
+    const g=getHairStyle({hair:4,hat:0,brows:0},lod).geo;
+    assert.ok(g.index.count/3<=hairBudget,'the closed lobes stay in the previous mesh budget');
+    const bulbBody=sample(g,-2.265625,.32,.51),bulbBeforeTip=sample(g,-2.265625,.76,.84);
+    const bulb=sample(g,-2.265625,.96,1),spur=sample(g,-2.1953125,.94,1);
+    assert.ok(bulb.length>=8&&spur.length>=8&&bulbBody.length>=36,'separate existing skinned tube sections, not painted outlines');
+    assert.ok(mean(bulb,2)<mean(bulbBeforeTip,2)-.012,'the longer branch turns rearward before the tip');
+    assert.ok(mean(spur,2)<mean(bulb,2)-.022,'the shorter tip separates sideways in real profile');
+    assert.ok(mean(spur,1)>mean(bulb,1)+.010,'two different tip heights');
+  }
+  for (const [lod,hat] of [['far',0],['hero',1],['game',2]]) {
+    const g=getHairStyle({hair:4,hat,brows:0},lod).geo;
+    assert.equal(sample(g,-2.265625,0,1).length+sample(g,-2.1953125,0,1).length,0,'detail scope cannot leak into far/hat branches');
+  }
 });
