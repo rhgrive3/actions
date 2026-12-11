@@ -124,7 +124,7 @@ export function buildNativeWorld(game,map,current){
   if(prev)await prev.catch(()=>{});
   if(signal.aborted||!current())return;
   const start=performance.now();
-  let display,paint,inkGeometry,inkMat,inkMesh,pendingTextures,pendingNavigation,minimap;
+  let display,paint,inkGeometry,inkMat,inkMesh,pendingTextures,pendingNavigation,minimap,integrated;
   let snapshot=null,published=false,committed=false;
   const safely=(fn,label)=>{try{fn();}catch(e){console.warn('[native] cleanup',label,e);}};
   const status=sourceLoadingStatus(map.name);
@@ -172,20 +172,40 @@ export function buildNativeWorld(game,map,current){
   game.showcase?.retireHiddenStudio?.(0);
   const textures=await nativeLoad.loadNativeTextures(map.id,data,G.renderer,quality,signal,textureCaps);
   pendingTextures=textures;
+  const initPaint=()=>{
+   const paintAtlasSize=Math.min(G.renderer.capabilities.maxTextureSize,(game.mobile?.touch||gpuTier>0||['low','medium'].includes(game.settings.quality))?2048:4096);
+   // Use the same contour sampling budget as ordinary stages. The packer may
+   // reduce density to fit all charts; atlas dimensions/GPU safety caps stay fixed.
+   paint=new PaintSystem(G.renderer,level,{atlasSize:paintAtlasSize,maxDensity:paintAtlasSize>=4096?30:18,cell:.25});
+   // Compact charts use a 2-texel guard. Avoid sampling other charts through
+   // distant mip levels; source material maps retain their normal mip chains.
+   paint.texture.generateMipmaps=false;paint.texture.minFilter=THREE.LinearFilter;
+  };
+  // A/B-only path, never enabled by ordinary quality presets or saved state.
+  // Keep the default stage load order unchanged.
+  if(typeof globalThis.location?.search==='string'&&new URLSearchParams(globalThis.location.search).get('nativeIntegratedInk')==='1'){
+   initPaint();
+   inkMat=nativeInkMaterial(paint,null,game.texlib);
+   const mod=await import('./native-integrated-ink.mjs');
+   const plan=await mod.planIntegratedInk(level,paint,{signal,current});
+   if(plan?.objects.size){
+    level.nativeIntegratedFaces=plan.faces;
+    integrated=Object.assign(plan,{
+     hasDetail:!!inkMat.userData.nativePaintDetail,
+     createMaterial:props=>mod.createIntegratedMaterial(plan,inkMat,game.texlib,props),
+     attachAttributes:mod.attachIntegratedAttributes,
+     refreshAtlas:()=>mod.refreshIntegratedAtlas(plan)
+    });
+   }
+  }
   try{
-   display=nativeDisplay.create?await nativeDisplay.create(data,textures,quality,{signal,current}):nativeDisplay(data,textures,quality);
+   display=nativeDisplay.create?await nativeDisplay.create(data,textures,quality,integrated?{signal,current,integrated}:{signal,current}):nativeDisplay(data,textures,quality,integrated);
    pendingTextures=null;
   }finally{
    safely(()=>textures._releaseWorkers?.(),'texture workers');
   }
   if(!current())throw new DOMException('Aborted','AbortError');
-  const paintAtlasSize=Math.min(G.renderer.capabilities.maxTextureSize,(game.mobile?.touch||gpuTier>0||['low','medium'].includes(game.settings.quality))?2048:4096);
-  // Use the same contour sampling budget as ordinary stages. The packer may
-  // reduce density to fit all charts; atlas dimensions/GPU safety caps stay fixed.
-  paint=new PaintSystem(G.renderer,level,{atlasSize:paintAtlasSize,maxDensity:paintAtlasSize>=4096?30:18,cell:.25});
-  // Compact charts use a 2-texel guard. Avoid sampling other charts through
-  // distant mip levels; source material maps retain their normal mip chains.
-  paint.texture.generateMipmaps=false;paint.texture.minFilter=THREE.LinearFilter;
+  if(!paint)initPaint();
   // Compile the offscreen paint/drying shaders during loading, in their actual
   // render-target colour space. Do not hold renderer state across the await.
   const warmStart=performance.now(),r=G.renderer,previousTarget=r.getRenderTarget(),dryVisible=paint.dryMesh.visible;
@@ -201,7 +221,7 @@ export function buildNativeWorld(game,map,current){
   if(signal.aborted||!current())throw new DOMException('Aborted','AbortError');
   let shaderWarmMilliseconds=performance.now()-warmStart;
   level.nativePaint=paint;
-  inkGeometry=nativeInkGeometry.create?await nativeInkGeometry.create(level,paint,{signal,current}):nativeInkGeometry(level,paint);inkMat=nativeInkMaterial(paint,null,game.texlib);
+  inkGeometry=nativeInkGeometry.create?await nativeInkGeometry.create(level,paint,{signal,current}):nativeInkGeometry(level,paint);inkMat ||= nativeInkMaterial(paint,null,game.texlib);
   inkMesh=NativeInkMesh.create?await NativeInkMesh.create(inkGeometry,inkMat,16,{willBindPaint:true},{signal,current}):new NativeInkMesh(inkGeometry,inkMat,16,{willBindPaint:true});
   inkMesh.bindPaint(paint,{knownEmpty:true});
   if(signal.aborted||!current())throw new DOMException('Aborted','AbortError');
@@ -230,7 +250,7 @@ export function buildNativeWorld(game,map,current){
   if(signal.aborted||!current())throw new DOMException('Aborted','AbortError');
   const wake=new SwimWake();
   const gpuBudget=nativeRenderCaps({mobile:!!game.mobile?.touch,tier:gpuTier});
-  const nextWorld={display,level,gpuTier,textureProfile:{data,quality,caps:textureCaps},disposed:false,metrics:{gpuTier,gpuBudget,loadMilliseconds:performance.now()-start,navMilliseconds:performance.now()-navStart,navBuild:nav.nativeBuildMetrics,shaderWarmMilliseconds,stageShaderWarmMilliseconds,vertices:data.manifest.geometry.vertices,triangles:data.manifest.geometry.triangles,faces:level.faces.length,gridBytes:paint.grid.byteLength,atlas:paint.size,ppm:paint.ppm,textureCount:textures.size,textureLimit,quality,version1130Verified:false},
+  const nextWorld={display,level,gpuTier,textureProfile:{data,quality,caps:textureCaps},disposed:false,metrics:{...(integrated?{integratedInk:integrated.metrics}:{}),gpuTier,gpuBudget,loadMilliseconds:performance.now()-start,navMilliseconds:performance.now()-navStart,navBuild:nav.nativeBuildMetrics,shaderWarmMilliseconds,stageShaderWarmMilliseconds,vertices:data.manifest.geometry.vertices,triangles:data.manifest.geometry.triangles,faces:level.faces.length,gridBytes:paint.grid.byteLength,atlas:paint.size,ppm:paint.ppm,textureCount:textures.size,textureLimit,quality,version1130Verified:false},
    dispose(){
     if(this.disposed)return;
     this.disposed=true;this.textureProfile=null;

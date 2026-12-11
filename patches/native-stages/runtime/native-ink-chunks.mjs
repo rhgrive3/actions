@@ -215,7 +215,7 @@ export class NativeInkMesh extends THREE.Mesh {
     }
     this._lastViewValid = false;
     this._visible.fill(255);
-    const wrappedPush = function(f, u0, u1, v0, v1) {
+    const pushAndMark = function(f, u0, u1, v0, v1) {
       const result = push.apply(this, arguments);
       const a = f?.atlas;
       if (a) {
@@ -229,6 +229,10 @@ export class NativeInkMesh extends THREE.Mesh {
       }
       return result;
     };
+    const integratedFaces=this.geometry.userData?.nativeIntegratedFaces;
+    const wrappedPush=integratedFaces?.size?function(f){
+      return integratedFaces.has(f)?push.apply(this,arguments):pushAndMark.apply(this,arguments);
+    }:pushAndMark;
     const wrappedClear = function() {
       const result = clear.apply(this, arguments);
       mesh.clearPainted();
@@ -379,8 +383,9 @@ export class NativeInkMesh extends THREE.Mesh {
     this._faceIndex = this._faceStart = this._facePainted = this._paintedFaceWords = this._faceSingleTile = null;
     this._faceDirty = true;
     const triangles = this._triangleTile.length, index = new Map(), starts = [0];
+    const integratedFaces=this.geometry.userData?.nativeIntegratedFaces;
     for (const f of paint.paintFaces || []) {
-      if (!f?.atlas || !f.triangles) continue;
+      if (!f?.atlas || !f.triangles || integratedFaces?.has(f)) continue;
       if (index.has(f)) return;
       index.set(f, starts.length - 1);
       starts.push(starts[starts.length - 1] + f.triangles.length);
