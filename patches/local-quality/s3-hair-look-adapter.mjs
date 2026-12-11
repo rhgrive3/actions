@@ -450,7 +450,9 @@ const EDITS = {
       '              vec3 gel = vec3(0.58,0.52,0.44);\n' +
       '              vec3 inkBody = mix(tc,core,0.22);\n' +
       '              if (knotFold) {\n' +
-      '                diffuseColor.rgb = mix(inkBody, mix(gel,tc,0.045), innerFold * smoothstep(0.06,0.28,t));\n' +
+      '                bool knotCloseTissue = abs(vHair.y + 2.40625) < 0.002;\n' +
+      '                vec3 knotCream = knotCloseTissue ? vec3(0.825,0.709,0.534) : gel;\n' +
+      '                diffuseColor.rgb = mix(inkBody, mix(knotCream,tc,0.045), innerFold * smoothstep(0.06,0.28,t));\n' +
       '                // Distal colour marks, not cup rims or bumps. Keep the pale inner return unchanged.\n' +
       '                float outsideKnot = 1.0 - smoothstep(0.08, 0.40, innerFold);\n' +
       '                float upperKnot = smoothstep(1.41, 1.48, vBindPos.y);\n' +
@@ -950,7 +952,7 @@ const EDITS = {
       "  for (let j = 0; j < rows.length; j++) for (let i = 0; i < nc; i++) { const k = j * nc + i; col[k * 3] = knotSides && j < 5 ? sideFall(meta[j][i % nA][0]) * [1,0.82,0.54,0.22,0][j] : 0; col[k * 3 + 1] = meta[j][i % nA][2]; col[k * 3 + 2] = 2.0; }\n  // The cap uses color.r in [0,1] for the Knot sides and Tide progress.\n  // Bare Swoop tags its complete cap grid to avoid a color discontinuity across the low rows.\n  if (swoop && !hat?.rim) for (let j = 0; j < rows.length; j++) for (let i = 0; i < nc; i++) {\n    const k = j * nc + i, [az] = meta[j][i % nA], a = Math.abs(az);\n    col[k * 3] = 1.40 + 0.92 * clamp((a - 0.74)/1.13,0,1);\n  }\n"],
     ["folded tails: distinguish the tied finish from ordinary strand lining",
       "    v3: (q, i) => o.unified ? [hA[i], -3, 1] : [hA[i], o.softEdge ? -2 : 0, ao[i]],\n",
-      "    v3: (q, i) => o.unified ? [hA[i], -3, 1] : [hA[i], o.tiedFinish ? (o.tiedFinish === 2 ? -2.375 : o.tiedFinish === 3 ? (o.ponySculpt ? -2.1953125 : -2.1875) : o.ponyBulbCup ? -2.265625 : -2.25) : o.softEdge ? -2 : 0, ao[i]],\n"],
+      "    v3: (q, i) => o.unified ? [hA[i], -3, 1] : [hA[i], o.tiedFinish ? (o.tiedFinish === 2 ? (o.knotSurfaceNear ? -2.40625 : -2.375) : o.tiedFinish === 3 ? (o.ponySculpt ? -2.1953125 : -2.1875) : o.ponyBulbCup ? -2.265625 : -2.25) : o.softEdge ? -2 : 0, ao[i]],\n"],
     ["swoop: keep the skinning centered on the longer panel",
       "const w = sstep(0.12, -0.62, el) * Math.exp(-(((az + 1.27) / 0.5) ** 4));",
       "const w = sstep(0.12, -0.62, el) * Math.exp(-(((az - 1.27) / 0.53) ** 4));"],
@@ -1073,7 +1075,7 @@ const EDITS = {
       `      size: (t) => sd.twinTail ? iwTwinCupRadius : Math.max(0.0018, 0.2 * sp.radius(t)), height: sd.twinTail ? 0.11 : 0.22, gap: sd.twinTail ? ${TWIN_CUPS.step} * S.len / (2.7 * iwTwinCupRadius) : D.cups.gap, radial: D.cups.radial, prof: D.cups.prof,\n`],
     ['twin: use the same cap-to-tail response for the far tail surface',
       'addTube(B, tube, { tm: (t) => t, len, suck, weights, occ, self: sp.occId, softEdge, unified });',
-      'addTube(B, tube, { tm: (t) => t, len, suck, weights, occ, self: sp.occId, softEdge, unified: unified || !!sd.twinTail || !!sd.twinCheek, tiedFinish: sd.tiedFinish || 0, ponyBulbCup: sd.ponySculpt === 1, ponySculpt: !!sd.ponySculpt, foldedRibbon: !!sd.foldedRibbon, twinCheek: !!sd.twinCheek });'],
+      'addTube(B, tube, { tm: (t) => t, len, suck, weights, occ, self: sp.occId, softEdge, unified: unified || !!sd.twinTail || !!sd.twinCheek, tiedFinish: sd.tiedFinish || 0, knotSurfaceNear: sd.tiedFinish === 2 && !hatCtx && D.lod !== "far", ponyBulbCup: sd.ponySculpt === 1, ponySculpt: !!sd.ponySculpt, foldedRibbon: !!sd.foldedRibbon, twinCheek: !!sd.twinCheek });'],
     ['twin: mark the geometric discs without affecting other hair or squid cups',
       '        color: (q, i) => _c.setRGB(cups.t[i], suck, 0.5),\n',
       '        color: (q, i) => _c.setRGB(cups.t[i], suck, sd.twinTail ? 0 : 0.5),\n'],
@@ -1665,7 +1667,12 @@ function iwAdaptPonyKnot(rel,code) {
   }
 `, 'closed Pony bulb dish relief and distal downward sweep');
     code = once(code, 'const tA = tube.t, cA = tube.cs, sA = tube.sn, hA = tube.thick;\n', `const tA = tube.t, cA = tube.cs, sA = tube.sn, hA = tube.thick;
-  const knotVentral = i => sstep(-0.38,0.22,-N.getY(i)+0.12*N.getZ(i));
+  const knotVentral = i => {
+    const t=-N.getY(i)+0.12*N.getZ(i), base=sstep(-0.38,0.22,t);
+    if(!o.knotSurfaceNear)return base;
+    const returnFace=sstep(-0.19,-0.68,cA[i])*sstep(-0.42,0.15,t);
+    return Math.max(base,0.92*returnFace);
+  };
   const ponyReturn = i => sstep(-0.08,0.55,N.getZ(i)+0.39*N.getX(i)+0.21*N.getY(i));
 `, 'Knot return from bind-pose surface');
     code = once(code, 'color: (q, i) => _c.setRGB(o.tm(tA[i]), o.suck, sA[i] * 0.5 + 0.5),', 'color: (q, i) => _c.setRGB(o.tm(tA[i]), o.tiedFinish === 2 ? -knotVentral(i) : o.tiedFinish === true ? -ponyReturn(i) : o.ponySculpt ? -sstep(-0.12,0.54,N.getX(i)+0.10*N.getY(i)) : o.suck, sA[i] * 0.5 + 0.5),', 'Knot scoped ventral mask');
@@ -1794,18 +1801,26 @@ function buildHair(styleIdx, hatIdx = 0, browIdx = 0, lod = 'hero') {`, 'Knot cl
         const z=p.getZ(i)-HEAD_C.z, reach=sstep(-0.109,-0.408,z), rise=sstep(-0.146,-0.402,z);
         p.setY(i,p.getY(i)+(sd.knotLower?0.006:0.051)*rise);
         p.setZ(i,p.getZ(i)+(sd.knotLower?0.026:0.036)*reach);
+        const t=tube.t[i], sole=sstep(-0.16,-0.74,tube.cs[i]);
+        const broad=sstep(0.35,0.61,t)*(1-sstep(0.71,0.94,t));
+        // Show the rounded lower floor at side angles, keeping the ink roof
+        // and free terminal cut in place. Neither lobe is raised toward the
+        // slot or enlarged radially around the scalp.
+        p.setY(i,p.getY(i)-(sd.knotLower?0.022:0.005)*sole*broad);
       }
       // Hollow the middle of the real matte face rather than drawing a ring.
       // The narrow ends and the patterned exterior use the original section.
       const normals=tube.geo.attributes.normal, q=new V3(), n=new V3();
       for (let i=0;i<p.count;i++) {
-        const u=(tube.t[i]-(sd.knotLower?0.66:0.61))/(sd.knotLower?0.23:0.18);
-        const d=Math.sqrt(u*u+7.2*(1+tube.cs[i]));
+        const u=(tube.t[i]-(sd.knotLower?0.65:0.63))/(sd.knotLower?0.25:0.22);
+        const d=Math.sqrt(u*u+(sd.knotLower?3.75:4.30)*(1+tube.cs[i]));
         if(d>=1)continue;
-        const center=1-sstep(0.13,0.72,d);
-        const lip=sstep(0.43,0.70,d)*(1-sstep(0.79,1.0,d));
+        // Both leaf soles have a single shallow, broad dish. Open it
+        // sideways on the face, not into the dorsal ink film or outer hem.
+        const center=1-sstep(0.11,0.70,d);
+        const lip=sstep(0.55,0.75,d)*(1-sstep(0.86,1.0,d));
         q.fromBufferAttribute(p,i); n.fromBufferAttribute(normals,i);
-        q.addScaledVector(n,(sd.knotLower?0.0020:0.0010)*lip-(sd.knotLower?0.0065:0.0035)*center);
+        q.addScaledVector(n,(sd.knotLower?0.0013:0.0011)*lip-(sd.knotLower?0.0113:0.0105)*center);
         p.setXYZ(i,q.x,q.y,q.z);
       }
       tube.geo.computeVertexNormals();

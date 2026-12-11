@@ -18,11 +18,12 @@ test('S3 orbit variants keep their owned folds, scalp marker and long side acros
         const sum=skinWeight.getX(i)+skinWeight.getY(i)+skinWeight.getZ(i)+skinWeight.getW(i);
         assert.ok(Math.abs(sum-1)<2e-6, `normalized weights for ${hair} / ${hat} / ${lod}`);
         const mark=aHair.getY(i);
-        if ([-2.25,-2.1875,-2.265625,-2.1953125,-2.375].includes(mark)) {
-          assert.equal(hair,mark === -2.375 ? 6 : 4,'fold pigment cannot leak to other styles');
+        const knotFinish=mark===-2.375||mark===-2.40625;
+        if (knotFinish||[-2.25,-2.1875,-2.265625,-2.1953125].includes(mark)) {
+          assert.equal(hair,knotFinish ? 6 : 4,'fold pigment cannot leak to other styles');
           assert.equal(hat,0,'covered profiles retain their original material');
           finish.add(mark);
-          if (mark === -2.375) {
+          if (knotFinish) {
             assert.ok(color.getY(i)>=-1 && color.getY(i)<=0,'Knot mask cannot activate printed suckers');
             if (color.getY(i)<-.70) ++ventral;
             if (color.getY(i)>-.18) ++dorsal;
@@ -43,7 +44,7 @@ test('S3 orbit variants keep their owned folds, scalp marker and long side acros
           if (hair===7 && hat===0) assert.ok(position.getX(i)>0, 'long Wave analogue on the character left');
         }
       }
-      const expectedFinish = hat !== 0 ? [] : hair === 6 ? [-2.375] : hair !== 4 ? []
+      const expectedFinish = hat !== 0 ? [] : hair === 6 ? (lod === 'far' ? [-2.375] : [-2.40625]) : hair !== 4 ? []
         : lod === 'far' ? [-2.25,-2.1875] : [-2.265625,-2.1953125];
       assert.deepEqual([...finish].sort((a,b)=>a-b),expectedFinish,
         `main and spur masks must be distinct and LOD-owned for ${hair}/${hat}/${lod}`);

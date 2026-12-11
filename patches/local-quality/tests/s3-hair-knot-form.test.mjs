@@ -101,7 +101,7 @@ test('Knot keeps an anchored cap with recessed closed nape toes, and widens the 
     const rears=[];
     for(const j of [0,3]){
       const owned=new Set([BONE_INDEX['hair'+j+'_0'],BONE_INDEX['hair'+j+'_1'],BONE_INDEX['hair'+j+'_2'],BONE_INDEX['hairTip'+j]]);
-      const leaf=triangles(geo,i=>aHair.getY(i)===-2.375&&
+      const leaf=triangles(geo,i=>aHair.getY(i)===(lod==='far'?-2.375:-2.40625)&&
         [skinIndex.getX(i),skinIndex.getY(i),skinIndex.getZ(i),skinIndex.getW(i)].some((s,k)=>owned.has(s)&&skinWeight.array[4*i+k]>.01));
       const [tip,base]=extrema(leaf,p=>p[2]);rears.push((rear-tip)/W);
       const section=u=>crossSection(leaf,base+(tip-base)*u);
@@ -135,7 +135,7 @@ test('Knot keeps an anchored cap with recessed closed nape toes, and widens the 
       const {uv,color}=geo.attributes, ring=new Map();
       for(let i=0;i<position.count;i++){
         const t=color.getX(i),c=uv.getY(i);
-        if(aHair.getY(i)!==-2.375||position.getY(i)>HEAD_C.y+.2||
+        if(aHair.getY(i)!==-2.40625||position.getY(i)>HEAD_C.y+.2||
             Math.abs(t-.66)>.030||c>-.940)continue;
         const r=ring.get(t)||[Infinity,[]];
         if(c<-.99)r[0]=Math.min(r[0],position.getY(i));

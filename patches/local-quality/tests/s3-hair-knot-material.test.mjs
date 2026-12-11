@@ -11,6 +11,8 @@ test('Knot flecks are dyed onto the visible outer leaves, not onto the ventral t
   assert.ok(start>0&&end>start);
   const branch=s.slice(start,end);
   assert.match(branch,/outsideKnot = 1\.0 - smoothstep\(0\.08, 0\.40, innerFold\)/);
+  assert.match(branch,/knotCloseTissue = abs\(vHair.y \+ 2\.40625\)/);
+  assert.match(branch,/knotCream,tc,0\.045\), innerFold \* smoothstep/);
   assert.match(branch,/fwidth\(knotUV\)/);
   assert.match(branch,/knotMauve,\s*[.\d]+\*knotFleck\*outsideKnot\*smoothstep/);
   assert.doesNotMatch(branch,/\biwH\s*\+=|\biwSaucerLip\s*=|\biwSuck\s*=|emissive/i);
