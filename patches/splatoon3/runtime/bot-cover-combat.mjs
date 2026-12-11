@@ -194,11 +194,10 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
   }
 
   // 1b. Exact firing-tick muzzle wall-clip gate for direct-fire weapons (shooter/dualies)
-  const isDirectNonLob = Boolean(profile && !profile.isLobCapable && profile.ballisticKind !== 'lob' && profile.ballisticKind !== 'airburst' && !(profile.family === 'splatana' && dist <= 7.5 && snap.visible));
-  const inkMaxC = G?.PLAYER?.inkMax || 100;
-  const inkFracC = (Number.isFinite(actor.ink) ? actor.ink : inkMaxC) / inkMaxC;
+  const isDirectNonLob = Boolean(profile && !profile.isLobCapable && profile.ballisticKind !== 'lob' && profile.ballisticKind !== 'airburst' && profile.family !== 'splatana');
+  const hasInkSpinStart = !Number.isFinite(actor.ink) || actor.ink >= 2;
   const isChargeSpinStart = Boolean(
-    inkFracC >= 0.15 &&
+    hasInkSpinStart &&
     ((profile?.family === 'charger' || (profile?.family === 'splatling' && snap.muzzleClear !== false)) && !actor.weaponRunner?.charging && !actor.weaponRunner?.streaming && dist <= effRange * 1.12)
   );
   const isChargingHold = Boolean(
@@ -496,7 +495,7 @@ export function botCoverTailFireGuard(brain, G, actor, it, aimDist, dt = 1 / 60)
 
   // Non-charge direct-fire (shooter / dualies): exact 1-ray check along final (aimYaw, aimPitch)
   if (!it.fire) return;
-  if (profile.family === 'splatana' && (wr?.charging || (dist <= 7.5 && snap.visible))) return;
+  if (profile.family === 'splatana') return;
   if (profile.family === 'stringer' && wr?.charging) return;
   if (profile.isShortStringer) {
     if (checkLiveMuzzleWallClip(G, actor, brain, actor.weapon, guardDist, wallClipSnap)) {

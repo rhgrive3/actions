@@ -287,7 +287,7 @@ test('Round 3/4 regression: Splatling high-ground rush/lip release, mid-stream P
     _perception: { hasTarget: true, visible: false, muzzleClear: false, pos: { x: 0, y: 0, z: 12 }, lastSeenPos: { x: 0, y: 0, z: 12 }, lastSeenAge: 0.3 },
   };
   const chargerLowInk = {
-    alive: true, grounded: true, hp: 100, ink: 5, groundTeam: 1,
+    alive: true, grounded: true, hp: 100, ink: 0.5, groundTeam: 1,
     pos: { x: 0, y: 0, z: 0 },
     weapon: { id: 's3-charger-pencil', catalogRecord: { family: 'charger', range: 22 } },
     weaponRunner: { charging: false, streaming: false, charge: 0 },

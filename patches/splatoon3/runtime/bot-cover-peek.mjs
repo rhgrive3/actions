@@ -491,7 +491,7 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
   st.forceSquid = false;
   st.justTransitioned = false;
 
-  if (profile?.family === 'brush') {
+  if (profile?.family === 'brush' || profile?.family === 'splatana') {
     resetToOpen(st);
     return st;
   }
@@ -502,7 +502,8 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
   const streaming = Boolean(wr?.streaming);
   const hasLoadedRounds = (wr?.catalogState?.rounds || 0) > 0;
   const chargeVal = Number.isFinite(wr?.charge) ? wr.charge : 0;
-  const chargeHoldProtected = Boolean(charging && (isCharge || Boolean(profile?.isChargeWeapon) || profile?.family === 'stringer' || profile?.family === 'splatana'));
+  const hasUsableInk = !Number.isFinite(actor.ink) || actor.ink >= 2;
+  const chargeHoldProtected = Boolean(hasUsableInk && charging && (isCharge || Boolean(profile?.isChargeWeapon) || profile?.family === 'stringer' || profile?.family === 'splatana'));
   const chargeProtected = chargeHoldProtected || streaming || hasLoadedRounds;
   const brellaCanopyProtected = Boolean(opts?.brellaCanopyOpen);
   const justReleasedCharge = isCharge
@@ -666,7 +667,7 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
         st.stateT = 0;
         st.flankTried = false;
         steerToward(move, actor, st.peekX, st.peekZ, 0.20);
-        if (it && (isCharge || chargeHoldProtected)) it.fire = true;
+        if (it && hasUsableInk && ((isCharge && inkFrac >= 0.15) || chargeHoldProtected)) it.fire = true;
       } else {
         resetToOpen(st);
       }
@@ -693,7 +694,7 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
       st.stateT = 0;
       if (st.hasPeek) steerToward(move, actor, st.peekX, st.peekZ, 0.35);
     } else if (st.stateT >= peekTimeout) {
-      if (!isRanked && !st.flankTried && st.occluderBlock >= 0 && lastSeenAge < 0.55) {
+      if (!isRanked && !(turfPeekOnly && isCharge) && !st.flankTried && st.occluderBlock >= 0 && lastSeenAge < 0.55) {
         // Flip to opposite edge once before releasing back to nav
         st.flankTried = true;
         st.damagedEdgeSide = st.edgeSide;

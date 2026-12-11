@@ -149,6 +149,7 @@ export function evaluateElevationPosture(brain, G, actor, snap, move, dist, effe
   const isSplatlingT = weaponFamT === 'splatling' || weaponFamT === 'spinner';
   const canHoldHighGround =
     weaponFamT !== 'brush' &&
+    weaponFamT !== 'splatana' &&
     visible &&
     !((brain._terrainHoldReleaseCd || 0) > 0) &&
     dy >= TERRAIN_COMBAT.highGroundMinDy &&
