@@ -828,7 +828,11 @@ export function applyStringerCombat(brain, G, actor, dt, move, ctx = EMPTY_CTX) 
       } else {
         const holdT = finite(brain?._stringerHoldT, 0) + stepDt;
         if (brain) brain._stringerHoldT = holdT;
-        if (aimed || off <= releaseTol || holdT >= maxHoldT) {
+        // DUEL-20261211-FLUIDV-REACT: Wellstring V never releases a held draw inside the
+        // reaction window; the release uses the same react <= 0.12 gate as the charge start
+        // above (a release before the modelled reaction delay would shorten reaction time).
+        const reactPending = archetype === 'explosion' && (brain?.react || 0) > 0.12;
+        if (!reactPending && (aimed || off <= releaseTol || holdT >= maxHoldT)) {
           it.fire = false;
           if (brain) {
             brain._stringerHoldT = 0;

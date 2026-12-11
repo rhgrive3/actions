@@ -145,6 +145,32 @@ test('DUEL-20261211-FLUIDV-CLUSTER: combat releases at cluster charge when aimed
   assert.equal(early.intent.fire, true, 'holds draw below cluster charge');
 });
 
+// DUEL-20261211-FLUIDV-REACT: a held draw must not be released inside the Bot's reaction window.
+// Final-review repro (20e537dfe): charge 0.43, aimed, brain.react 0.30 -> intent.fire false (released
+// before the modelled reaction delay elapsed). Charge start was already gated at react <= 0.12; the
+// release now uses the same gate. Measured with the gate (N-ZAP85, no subs/specials, both sides):
+// vs 8f1c018 +0.31 [0.169, 0.47] (13101..13808), +0.15 (101..808); vs the ungated cluster build +0.044.
+test('DUEL-20261211-FLUIDV-REACT: no release of a held draw during the reaction window', () => {
+  const w = makeWellstringWeapon(true);
+  const mkActor = (charge) => ({
+    id: 92, weapon: w, grounded: true, groundTeam: 1,
+    intent: { fire: true, squid: false, jump: false },
+    weaponRunner: { charging: true, charge, cooldown: 0 },
+  });
+  const ctx = {
+    family: 'stringer', dist: 11.0, range: 23, dx: 0, dz: 11.0,
+    enemyVisible: true, aimed: true, off: 0.01, inkFrac: 0.8,
+    idealYaw: 0, idealPitch: 0, wantYaw: 0, wantPitch: 0,
+  };
+  const reacting = mkActor(0.43);
+  applyStringerCombat({ react: 0.30, seeTimer: 1.2, target: { form: 'human' } }, {}, reacting, 1 / 60, makeMove(), ctx);
+  assert.equal(reacting.intent.fire, true, 'keeps holding the draw while react > 0.12');
+  // Control: once the reaction delay has elapsed the same draw is released.
+  const ready = mkActor(0.43);
+  applyStringerCombat({ react: 0.10, seeTimer: 1.2, target: { form: 'human' } }, {}, ready, 1 / 60, makeMove(), ctx);
+  assert.equal(ready.intent.fire, false, 'releases at the same react threshold that gates the charge start');
+});
+
 test('DUEL-20261211-FLUIDV-CLUSTER: hidden-target ghost handling never reads live enemy state (Proxy)', () => {
   const w = makeWellstringWeapon(true);
   // Proxy target: any read of live pos/vel/form-like hidden state throws.
