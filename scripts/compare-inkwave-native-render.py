@@ -22,6 +22,8 @@ args = parser.parse_args()
 before = json.loads((args.reference / 'result.json').read_text())
 after = json.loads((args.candidate / 'result.json').read_text())
 errors = []
+if after.get('perfExperiment') and not (after.get('nativePerfActivation') or {}).get('applied'):
+    errors.append('requested optimization did not activate: '+after['perfExperiment'])
 for label, result in [('reference', before), ('candidate', after)]:
     if result['status'] != 'passed':
         errors.append(f'{label}: replay did not pass')
@@ -105,6 +107,8 @@ report = {'schema': 1, 'status': 'failed' if errors else 'passed', 'errors': err
           'environment': before['environment'], 'stage': before['stage'], 'quality': before['quality'],
           'referenceFps': reference_fps, 'candidateFps': candidate_fps, 'speedup': speedup,
           'fpsImprovementPercent': None if speedup is None else (speedup - 1) * 100, 'pairs': pairs, 'images': images,
+          'experiment':after.get('perfExperiment'), 'activation':after.get('nativePerfActivation'),
+          'referencePerfMetrics':before.get('nativePerfAfterTiming'), 'candidatePerfMetrics':after.get('nativePerfAfterTiming'),
           'referenceCompletedFrameMs':before.get('completedFrameMs'),
           'candidateCompletedFrameMs':after.get('completedFrameMs'),
           'limits': [before['measurement'], 'This is one matched replay with three timed windows, not a physical GPU or whole-device benchmark.']}

@@ -96,7 +96,7 @@ export function adaptResourceSource(rel, code, replace) {
       '      reflectionScale: Math.min(base.reflectionScale, 0.2),\n      reflectionInterval: 2,\n      reflectionActors: false,\n      paintAtlas: Math.min(base.paintAtlas, 2048),', 'touch reflection budget');
   }
   if (rel === 'src/world/environment.js') {
-    patch("import { PLAYER } from '../config.js';", "import { PLAYER, effectiveQuality } from '../config.js';\nimport { reflectionDue } from '../../patches/local-quality/resource-budget.mjs';", 'effective reflection import');
+    patch("import { PLAYER } from '../config.js';", "import { PLAYER, effectiveQuality } from '../config.js';\nimport { reflectionDue, discardNativeReflectionDepth } from '../../patches/local-quality/resource-budget.mjs';", 'effective reflection import');
     patch("    const q = G.settings?.quality || 'high';\n    const scale = !this.reflections || q === 'low' ? 0 : (q === 'medium' ? 0.28 : q === 'ultra' ? 0.5 : 0.4) * (this.reflScale ?? 1);",
       '    const q = G.level?.native && G.game?.R?.q || effectiveQuality(G.settings, G.game?.mobile);\n    const scale = this.reflections ? q.reflectionScale * (this.reflScale ?? 1) : 0;', 'authoritative reflection quality including native render limits');
     patch('    if (!this._marina || this._reflBusy || scene.overrideMaterial || this._reflFrame === this._frameId) return;',
@@ -105,6 +105,11 @@ export function adaptResourceSource(rel, code, replace) {
     patch(size, '', 'move size decision before cadence');
     patch('    if (!this._reflRT) {', size + '\n    if (!reflectionDue(this, q, w, h, scale)) return;\n    if (!this._reflRT) {', 'reflection cadence');
     patch("    if (q !== 'ultra') {", '    if (!q.reflectionActors) {', 'effective actor reflection');
+    patch('      renderer.render(scene, rc);', `      renderer.render(scene, rc);
+      if(G.level?.native&&typeof location!=='undefined'&&/[?&]nativePerfExperiment=framebuffer(?:&|$)/.test(location.search)){
+        this._nativeReflectionRenderCount=(this._nativeReflectionRenderCount||0)+1;
+        if(discardNativeReflectionDepth(renderer,rt,U.uReflTex.value))this._nativeReflectionDiscardCount=(this._nativeReflectionDiscardCount||0)+1;
+      }`, 'last-use reflection depth discard experiment');
     patch('    U.uReflOn.value = 1;', '    this._reflPolicy = this._reflPendingPolicy; this._reflRenderedFrame = this._frameId;\n    U.uReflOn.value = 1;', 'commit successful reflection');
   }
   if (rel === 'src/core/shadowcache.js') {

@@ -98,7 +98,7 @@ export class NativeInkMesh extends THREE.Mesh {
     const chunks=await consumeNativeWorkAsync(partitionNativeInkSteps(geometry,tileSize,triangleTile,true),work);
     return new NativeInkMesh(geometry,material,tileSize,{...options,preparedPartition:{geometry,triangleTile,chunks}});
   }
-  constructor(geometry, material, tileSize = 16, {willBindPaint=false,preparedPartition=null} = {}) {
+  constructor(geometry, material, tileSize = 16, {willBindPaint=false,preparedPartition=null,sparseTiles=false} = {}) {
     super(geometry, material);
     this.name = 'native-game-ink';
     this.tileSize = tileSize;
@@ -108,6 +108,8 @@ export class NativeInkMesh extends THREE.Mesh {
     this._faceCulling = true;
     this._ready = true;
     this._deferRunTables=willBindPaint;
+    this._sparseTiles=sparseTiles;
+    this.nativeInkSelectionMetrics=sparseTiles?{tileChecks:0,fullScanChecks:0,selections:0}:null;
     this._preparedPartition=preparedPartition;
     this.geometry = geometry;
     this.onBeforeRender = (_renderer, scene, camera) => {
@@ -206,15 +208,17 @@ export class NativeInkMesh extends THREE.Mesh {
     const mesh = this, push = paint._pushQuad, clear = paint.clear;
     this._painted = new Uint8Array(this.chunks.length);
     this._paintedCount = 0;
+    this._paintedTileIds=this._sparseTiles?[]:null;
     this._bindFaces(paint);
     // Binding an already painted atlas must not hide previously stored ink.
     if (!knownEmpty && paint.grid?.some?.(value => value !== 0)) {
       this._painted.fill(1);
       this._paintedCount = this._painted.length;
+      this._paintedTileIds=null;
       this._facePainted?.fill(1);this._paintedFaceWords?.fill(0xffffffff);
     }
     this._lastViewValid = false;
-    this._visible.fill(255);
+    this._visible.fill(this._paintedTileIds?0:255);
     const wrappedPush = function(f, u0, u1, v0, v1) {
       const result = push.apply(this, arguments);
       const a = f?.atlas;
@@ -284,10 +288,11 @@ export class NativeInkMesh extends THREE.Mesh {
     if (!this._painted) return;
     this._painted.fill(0);
     this._paintedCount = 0;
+    this._paintedTileIds=this._sparseTiles?[]:null;
     this._facePainted?.fill(0);this._paintedFaceWords?.fill(0);
     this._faceDirty = true;
     this._lastViewValid = false;
-    this._visible.fill(255);
+    this._visible.fill(this._paintedTileIds?0:255);
   }
 
   _markPaintBounds(face, u0, u1, v0, v1) {
@@ -299,6 +304,7 @@ export class NativeInkMesh extends THREE.Mesh {
     if (!o || !u || !v) {
       this._painted.fill(1);
       this._paintedCount = this._painted.length;
+      this._paintedTileIds=null;
       this._lastViewValid = false;
       return;
     }
@@ -311,6 +317,7 @@ export class NativeInkMesh extends THREE.Mesh {
     if (!(Number.isFinite(loX)&&Number.isFinite(hiX)&&Number.isFinite(loY)&&Number.isFinite(hiY)&&Number.isFinite(loZ)&&Number.isFinite(hiZ))) {
       this._painted.fill(1);
       this._paintedCount = this._painted.length;
+      this._paintedTileIds=null;
       this._lastViewValid = false;
       return;
     }
@@ -327,7 +334,9 @@ export class NativeInkMesh extends THREE.Mesh {
       intersectsSource = true;
       if (this._painted[i]) continue;
       this._painted[i] = 1;
+      this._paintedTileIds?.push(i);
       this._paintedCount++;
+      if(this._paintedCount===this._painted.length)this._paintedTileIds=null;
       changed = true;
     }
     // If exporter paint/geometry coordinates ever diverge, favour visible
@@ -335,6 +344,7 @@ export class NativeInkMesh extends THREE.Mesh {
     if (!intersectsSource && this.chunks.length) {
       this._painted.fill(1);
       this._paintedCount = this._painted.length;
+      this._paintedTileIds=null;
       changed = true;
     }
     if (changed) this._lastViewValid = false;
@@ -432,6 +442,7 @@ export class NativeInkMesh extends THREE.Mesh {
     // A face-list entry retains its face, chunks and their shared attributes.
     // Keep this cache within one paint binding/geometry lifetime.
     this._faceChunkLists=null;
+    this._paintedTileIds=null;
     this._faceIndex = this._faceStart = this._facePainted = this._paintedFaceWords = this._faceSingleTile = null;
     const binding = this._paintBinding;
     if (!binding) return;
@@ -475,7 +486,10 @@ export class NativeInkMesh extends THREE.Mesh {
     );
 
     let changed = false, visibleCount = 0;
-    for (let tile = 0; tile < this.chunks.length; tile++) {
+    const sparse=this._paintedTileIds,scanCount=sparse?sparse.length:this.chunks.length;
+    if(this.nativeInkSelectionMetrics){this.nativeInkSelectionMetrics.tileChecks+=scanCount;this.nativeInkSelectionMetrics.fullScanChecks+=this.chunks.length;this.nativeInkSelectionMetrics.selections++;}
+    for (let slot = 0; slot < scanCount; slot++) {
+      const tile=sparse?sparse[slot]:slot;
       const visible = (this._painted === null || this._painted[tile]) &&
         this._frustum.intersectsSphere(this.chunks[tile].boundingSphere) ? 1 : 0;
       if (visible !== this._visible[tile]) changed = true;

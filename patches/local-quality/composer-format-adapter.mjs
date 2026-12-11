@@ -285,19 +285,6 @@ function installNonMsaaBloomComposite(THREE, pass) {
   return pass;
 }
 
-// Discard only the scene renderbuffer's depth/stencil after its final use.
-// No MSAA resolves, depth textures, masking, unknown passes, or second
-// scene-target writer. Never invalidate color or the default framebuffer.
-export function discardNativeSceneDepth(renderer,target){
- if(!target||target.samples!==0||!target.depthBuffer||target.depthTexture||target.isWebGLCubeRenderTarget||target.isWebGLArrayRenderTarget||target.isWebGL3DRenderTarget||renderer.getRenderTarget()!==target)return false;
- const gl=renderer.getContext?.();
- if(!gl||gl.isContextLost?.()||typeof gl.invalidateFramebuffer!=='function')return false;
- const framebuffer=renderer.properties?.get?.(target)?.__webglFramebuffer;
- if(!framebuffer||Array.isArray(framebuffer)||gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING)!==framebuffer)return false;
- gl.invalidateFramebuffer(gl.DRAW_FRAMEBUFFER,target.stencilBuffer?[gl.DEPTH_ATTACHMENT,gl.STENCIL_ATTACHMENT]:[gl.DEPTH_ATTACHMENT]);
- return true;
-}
-
 export function configureComposerColorTargets(THREE, composer, selection) {
   // The first target receives fullscreen colour passes only. Multisampling
   // that target adds storage and resolves without antialiasing any geometry;
@@ -422,26 +409,7 @@ export function configureComposerColorTargets(THREE, composer, selection) {
   composer.render = function (...args) {
     this.writeBuffer = this.renderTarget1;
     this.readBuffer = this.renderTarget2;
-    const query=typeof globalThis.location?.search==='string'?new URLSearchParams(globalThis.location.search).get('nativePerfExperiment'):null;
-    const passes=this.passes?.filter(p=>p.enabled!==false)||[],first=passes[0],r=this.renderer;
-    const knownShader=p=>typeof ShaderPass!=='undefined'&&p?.constructor===ShaderPass&&p.render===ShaderPass.prototype.render;
-    const knownOutput=p=>typeof OutputPass!=='undefined'&&p?.constructor===OutputPass&&p.render===OutputPass.prototype.render;
-    // Only a three-pass scene -> color-only buffer -> screen chain has a
-    // proven last depth use. Other pipeline configurations stay untouched.
-    if(query!=='framebuffer'||!nativeInkStencil||!this.renderToScreen||sceneSamples||passes.length!==3||
-       typeof RenderPass==='undefined'||first?.constructor!==RenderPass||first.render!==RenderPass.prototype.render||
-       !first.clear||!r?.autoClearDepth||!r?.autoClearStencil||!knownShader(passes[1])||!passes[1].needsSwap||
-       !(knownShader(passes[2])||knownOutput(passes[2]))||this.renderTarget1.depthBuffer||this.renderTarget1.stencilBuffer)
-      return render.apply(this,args);
-    const draw=first.render,prior=Object.hasOwn(first,'render');
-    first.render=function(...passArgs){
-      const result=draw.apply(this,passArgs);
-      if(!this.renderToScreen&&discardNativeSceneDepth(r,composer.renderTarget2))
-        composer.nativeDiscardCount=(composer.nativeDiscardCount||0)+1;
-      return result;
-    };
-    try{return render.apply(this,args);}
-    finally{if(prior)first.render=draw;else delete first.render;}
+    return render.apply(this, args);
   };
   return composer;
 }
@@ -479,7 +447,7 @@ const RENDER_GRADE_GUARD =
   '    if (gr && gr !== this._gradeSrc && this.grade) {';
 
 const HELPER_ANCHOR = 'const BLOOM = [0.28, 0.45, 2.4];';
-const HELPER_SOURCE = `${composerGradeKeepsPackedTargetNonnegative.toString()}\n\n${selectComposerTargetFormat.toString()}\n\n${installNonMsaaBloomComposite.toString()}\n\n${discardNativeSceneDepth.toString()}\n\n${configureComposerColorTargets.toString()}\n\n${updateComposerTargetPrecision.toString()}\n\n`;
+const HELPER_SOURCE = `${composerGradeKeepsPackedTargetNonnegative.toString()}\n\n${selectComposerTargetFormat.toString()}\n\n${installNonMsaaBloomComposite.toString()}\n\n${configureComposerColorTargets.toString()}\n\n${updateComposerTargetPrecision.toString()}\n\n`;
 
 const DIRECT_TARGET =
   '    const composerColorTarget = selectComposerTargetFormat(THREE, r, {\n' +
