@@ -885,6 +885,23 @@ export function applySplatlingCombat(brain, G, actor, dt, move, ctx) {
     if (brain) brain.dodgeCd = Math.max(brain.dodgeCd || 0, 0.25);
     it.jump = false;
   }
+  // DUEL-20261211-EXAM-HOP: Heavy Edit must not dodge-hop while charging.
+  // Catalog 11.3.0 (s3-spinner-hypershort): InkEmptyChargeTimes=3, and the catalog
+  // runner charges airborne at 1/3 grounded rate. Upstream bots.js hops on
+  // lastDamage<0.25 (the under-fire window) after this hook position, so floor
+  // dodgeCd (refreshed every tick) and clear jump, mirroring the quick branch
+  // above. Failing input: charging at 10m/17m, charge 0.30, jump preset true,
+  // dodgeCd 0 -> base kept the hop and charge crawled at 1/3 rate under fire;
+  // expected jump=false, dodgeCd>=0.25, fire decision unchanged. Regression test:
+  // bot-examiner-charge-hop-20261211.test.mjs. Own state only (wr.charging).
+  // Scoped to charging: a streaming hop does not slow the timer-based stream
+  // cadence, and the charging+streaming variant measured direction-negative
+  // vs s3-shooter-long on 101..808 (-0.118, see reports/inkwave-bot-weapon-duel-20261211.md), so streaming
+  // keeps the upstream hop for dodging.
+  if (arch.key === 'hypershort' && wr.charging) {
+    if (brain) brain.dodgeCd = Math.max(brain.dodgeCd || 0, 0.25);
+    it.jump = false;
+  }
 
   if (brain && (brain._splatlingRechargeCd || 0) > 0) {
     brain._splatlingRechargeCd = Math.max(0, brain._splatlingRechargeCd - safeDt);
