@@ -154,3 +154,36 @@ export function botEvadeSpecialThreat(brain, G, actor, dt, move, ctx, rawFamily)
   if (it.squid) actor._s3BotFormIntentBypass = true;
   return true;
 }
+
+// ---------------------------------------------------------------------------
+// Low-HP retreat: only when the escape can work.
+// bots.js enters 'retreat' at hpFrac < 0.34 (or < 0.2 unconditionally) and turns the
+// Bot's back on the target for 2.2-3.6 s. 1v1 duel baseline (depot, 8 seeds x both
+// sides, main 7a502bf, 17 weak weapons): of the HP<34 moments in sight and inside the
+// Splattershot's reach, 680/775 ended in the Bot's death within 3 s and the Bot traded
+// first in only 49; with the retreat disabled (same seeds) 631/714 died and 79 traded
+// first. Escape is the better choice only when the enemy cannot keep landing hits:
+// it is not confirmed in sight, or the Bot is already outside its remembered reach,
+// or the Bot has no ink to fight back. Inside that reach, fleeing only hands over
+// free shots, so the Bot keeps fighting. Shooter/dualies (reference behaviour) are
+// not affected. Uses only own state, the confirmed sighting and the remembered,
+// visible enemy weapon (never a hidden enemy's live state).
+const ESCAPE_REACH_MARGIN = 0.5;
+const ESCAPE_MIN_INK = 0.08;
+const RETREAT_UNCHANGED_FAMILIES = new Set(['shooter', 'dualies']);
+
+/** False when turning to retreat would only hand the visible enemy free hits. */
+export function botLowHpRetreatWorthwhile(brain, actor) {
+  if (!brain || !actor) return true;
+  const fam = botRawWeaponFamily(actor.weapon, actor.weapon?.behaviorKind || actor.weapon?.kind || 'shooter');
+  if (RETREAT_UNCHANGED_FAMILIES.has(fam)) return true;
+  const t = brain.target;
+  if (!t || !((brain.seeTimer || 0) > 1 + 1e-9) || !t.pos || !actor.pos) return true;
+  const reach = botNoteThreat(brain);
+  const dist = Math.hypot(t.pos.x - actor.pos.x, t.pos.z - actor.pos.z);
+  if (!(dist <= reach + ESCAPE_REACH_MARGIN)) return true;
+  const inkMax = Number.isFinite(actor.inkMax) && actor.inkMax > 0 ? actor.inkMax : 100;
+  const inkFrac = Number.isFinite(actor.ink) ? actor.ink / inkMax : 1;
+  if (inkFrac < ESCAPE_MIN_INK) return true;
+  return false;
+}

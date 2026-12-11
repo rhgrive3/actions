@@ -16,7 +16,7 @@ import { applySplatlingCombat } from './bot-ai-splatling.mjs';
 import { applyBrellaCombat } from './bot-ai-brella.mjs';
 import { applySlosherCombat } from './bot-ai-slosher.mjs';
 import { bigBubblerDomes, bigBubblerRemoteDomes } from './kit-big-bubbler.mjs';
-import { botEvadeSpecialThreat } from './bot-engagement.mjs';
+import { botEvadeSpecialThreat, botLowHpRetreatWorthwhile } from './bot-engagement.mjs';
 
 export const TARGET_18_COMBAT_IDS = Object.freeze(new Set([
   's3-charger-longscope',
@@ -68,6 +68,9 @@ const STRONG_FAMILIES = new Set(['shooter', 'dualies']);
  */
 export function shouldAllowCommonRetreat(brain, actor) {
   if (!brain || !actor) return true;
+  // Escape feasibility first (bot-engagement.mjs): inside the visible enemy's reach a
+  // retreat only hands over free hits, so every non-shooter/dualies Bot fights on.
+  if (!botLowHpRetreatWorthwhile(brain, actor)) return false;
   const wId = actor.weapon?.id;
   if (!TARGET_18_COMBAT_IDS.has(wId) && !SWARM2_EXTRA_COMBAT_IDS.has(wId) && wId !== 'charger_scope') return true;
 

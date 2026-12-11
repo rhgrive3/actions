@@ -247,7 +247,10 @@ test('A2-3: s3-charger-long scans lower unpainted plaza from high ground (py - g
 });
 
 test('A2-4: s3-charger-long and charger_scope allow emergency common retreat at hp < 35, charge = 0.5, dist < 11.5', () => {
-  const brain = { seeTimer: 2, target: { pos: { x: 0, y: 0, z: 9.0 } } };
+  // 2026-12-11 contract change (bot-engagement.mjs botLowHpRetreatWorthwhile): inside the
+  // visible enemy's reach (default 9.5 m + 0.5 m margin when its weapon is unknown) every
+  // non-shooter/dualies Bot fights on; the per-weapon valves below apply where escape works.
+  const brain = { seeTimer: 2, target: { pos: { x: 0, y: 0, z: 10.6 } } };
   const longActor = {
     hp: 30,
     pos: { x: 0, y: 0, z: 0 },
@@ -263,6 +266,9 @@ test('A2-4: s3-charger-long and charger_scope allow emergency common retreat at 
     weaponRunner: { charging: true, charge: 0.5 },
   };
   assert.equal(shouldAllowCommonRetreat(brain, legacyScope), true, 'charger_scope must allow close critical-HP retreat');
+  const inReach = { seeTimer: 2, target: { pos: { x: 0, y: 0, z: 9.0 } } };
+  assert.equal(shouldAllowCommonRetreat(inReach, longActor), false, 'inside the enemy reach the escape only hands over free hits');
+  assert.equal(shouldAllowCommonRetreat(inReach, legacyScope), false);
 });
 
 test('A2-5: s3-charger-long keeps lateral micro-step between charges at 18m and salvages lost-LOS partial charge > 0.35s', () => {
@@ -355,11 +361,16 @@ test('A2-6: s3-charger-quick and s3-charger-keeper remain strictly untouched (no
     assert.equal(brain._chargerTargetLen || 0, 0, `${id} must remain isolated in scanChargerBestCorridor`);
 
     // Non-target quick/keeper are not in TARGET_18/SWARM2 -> shouldAllowCommonRetreat always returns true
+    // No weapon-specific valve; only the shared escape-feasibility gate applies.
     const retreatOk = shouldAllowCommonRetreat(
-      { seeTimer: 2, target: { pos: { x: 0, y: 0, z: 8 } } },
+      { seeTimer: 2, target: { pos: { x: 0, y: 0, z: 12 } } },
       { hp: 80, pos: { x: 0, y: 0, z: 0 }, weapon: { id }, weaponRunner: { charging: true, charge: 0.6 } }
     );
     assert.equal(retreatOk, true, `${id} must remain untouched by shouldAllowCommonRetreat`);
+    assert.equal(shouldAllowCommonRetreat(
+      { seeTimer: 2, target: { pos: { x: 0, y: 0, z: 8 } } },
+      { hp: 80, pos: { x: 0, y: 0, z: 0 }, weapon: { id }, weaponRunner: { charging: true, charge: 0.6 } }
+    ), false, `${id}: shared escape-feasibility gate inside the enemy reach`);
   }
 });
 

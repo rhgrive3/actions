@@ -218,3 +218,40 @@ test('special evasion controls: no special, point blank, or a held lethal charge
   const wail = { weapon: SHOOTER, specialActive: { id: 'killerWail' } };
   assert.equal(botEvadeSpecialThreat({ target: wail, seeTimer: 1.2 }, G, charger(), 1 / 60, makeMove(), ctxAt(12), 'charger'), false);
 });
+
+test('low-HP retreat is taken only when the escape can work (inside the visible enemy reach the Bot fights on)', async () => {
+  const { shouldAllowCommonRetreat } = await import('../runtime/bot-weak-weapon-combat.mjs');
+  const { botLowHpRetreatWorthwhile } = await import('../runtime/bot-engagement.mjs');
+  const STRINGER = { id: 's3-stringer-normal', kind: 'stringer', family: 'stringer', catalogRecord: { family: 'stringer' }, range: 22 };
+  const mk = (weapon, hp, ink = 60) => ({ alive: true, hp, ink, pos: { x: 0, y: 0, z: 0 }, weapon, weaponRunner: { charging: false, charge: 0 } });
+  const enemyAt = (z) => ({ weapon: SHOOTER, pos: { x: 0, y: 0, z }, alive: true });
+  // 7 m from a visible Splattershot (reach 9.3 m): turning away only hands over free hits.
+  let brain = { target: enemyAt(7), seeTimer: 1.2 };
+  assert.equal(botLowHpRetreatWorthwhile(brain, mk(STRINGER, 30)), false);
+  assert.equal(shouldAllowCommonRetreat(brain, mk(STRINGER, 30)), false, 'main 7a502bf returned true here');
+  assert.equal(botLowHpRetreatWorthwhile(brain, mk(STRINGER, 15)), false, 'critical HP path too');
+  // Controls: escape is feasible -> retreat stays allowed.
+  brain = { target: enemyAt(14), seeTimer: 1.2 };
+  assert.equal(shouldAllowCommonRetreat(brain, mk(STRINGER, 30)), true, 'outside the enemy reach');
+  brain = { target: enemyAt(7), seeTimer: 0.8, _threatTarget: null };
+  assert.equal(shouldAllowCommonRetreat(brain, mk(STRINGER, 30)), true, 'enemy not confirmed in sight');
+  brain = { target: enemyAt(7), seeTimer: 1.2 };
+  assert.equal(shouldAllowCommonRetreat(brain, mk(STRINGER, 30, 5)), true, 'no ink to fight back');
+  // Reference families keep the original retreat.
+  assert.equal(botLowHpRetreatWorthwhile({ target: enemyAt(7), seeTimer: 1.2 }, mk(SHOOTER, 15)), true);
+  // A hidden target is never read.
+  const { proxy, reads } = watchedTarget(SHOOTER);
+  assert.equal(botLowHpRetreatWorthwhile({ target: proxy, seeTimer: 0.8 }, mk(STRINGER, 15)), true);
+  assert.deepEqual(reads.filter((k) => k !== 'weapon' && k !== 'alive'), []);
+});
+
+test('bots.js critical-HP retreat no longer bypasses the escape check (composed source)', async () => {
+  const fs = await import('node:fs');
+  const { fileURLToPath } = await import('node:url');
+  const { adaptBuildSource } = await import('../../../scripts/inkwave-source-composition.mjs');
+  const src = fs.readFileSync(fileURLToPath(new URL('../../../inkwave-public/src/game/bots.js', import.meta.url)), 'utf8');
+  const composed = adaptBuildSource('src/game/bots.js', src);
+  const out = typeof composed === 'string' ? composed : composed.code;
+  assert.match(out, /\|\| \(hpFrac < 0\.2 && botLowHpRetreatWorthwhile\(this, a\)\)\) && Math\.random\(\)/);
+  assert.doesNotMatch(out, /\|\| hpFrac < 0\.2\) && Math\.random\(\)/);
+});
