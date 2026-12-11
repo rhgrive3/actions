@@ -118,22 +118,24 @@
   - **⑦ 既修正 5 件の再検証＋エッジケース補強 (`R4-17`〜`R4-20`, `R4-27`)**: 回避ジャンプ維持（`R4-20`）、ヤグラ同点順序（`R4-19`）、`_terrainStrafeFlipCd` 二重減算防止（`R4-17`＋`steerRanked` 内 `_terrainFlipDecayTick` 退避復元 `R4-27`）、金網ボム判定（`R4-18`）、`preGoalNow` 整合（`botGoal() === null` 時の残留 `_rankedAction`/`_rankedObjectiveCarry` クリア `R4-27`）を全件再現確認。
 - **未実施事項の明記**: 本修正後 HEAD での大規模 ABBA CPU / holdout（32 ペア/ルール）再計測は未実施。`6511a19e9` 時点の 5 ペア/ルール holdout で確認されたエリア（`-24.3%`）・ホコ（`-6.0%`）・アサリ（`-7.9%`）の進行度退行は引き続き要追跡課題として残る。
 
-## 8. 2026-12-11 スワーム改善・独立レビュー対応ログ（Rounds 1–7, runtime SHA `553dbc97b`）
+## 8. 2026-12-11 スワーム改善・独立レビュー対応ログ（Rounds 1–8, runtime SHA `dfbf733d5`）
 
-### 8.1 解消した退行・不具合
-1. **CPU オーバーヘッド削減**: `bot-cover-perception.mjs` の同一ティック銃口キャッシュ (`_coverMuzzleCache`)、`bot-cover-ballistics.mjs` の `canStringerFullChargeLob` 15Hz キャッシュ (`_strFullLobCache`)、死コード `_liveClipPass` 削除により、統制 CPU ABBA（`--workers 1`）で `botMs/tick` オーバーヘッドを `+26.5%` → **`+7.59%`**（`tickMs/tick +2.56%`）まで削減。
+### 8.1 解消した欠陥・改善点および残存課題
+1. **CPU オーバーヘッド削減**: `bot-cover-perception.mjs` の同一ティック銃口キャッシュ (`_coverMuzzleCache`)、`bot-cover-ballistics.mjs` の `canStringerFullChargeLob` 15Hz キャッシュ (`_strFullLobCache`)、死コード `_liveClipPass` 削除により、統制 CPU ABBA（`--workers 1`, `shooter` ミラー）で `botMs/tick` オーバーヘッドを R3 ABBA `+8.89%` → **`+7.59%`**（`tickMs/tick +2.56%`）まで削減。*残存課題*: 非シューター武器種の対シューター相対 CPU では `stringer` が `+18.53%`（ナワバリ）／`+17.69%`（ガチエリア）増加している。
 2. **Blocker 修正 (`_bombDir.dot`)**: `makeScratchVec3()` に `dot(v)` を追加し、`evaluateCoverBombTactic` の `Physics.raycast` 呼び出し契約（`dir.dot(ax)`）を満たすよう修正（単体テスト検証済み）。
-3. **スピナー（`splatling`）退行改善**: `resolveWeaponFamily` 名称不一致バグ修正、射撃中（`streaming`）の `OPEN`/`SHOOT`/`PEEK_OUT` 強制横出し・射撃抑制の排除、チャージ／射撃中の `applyAntiJitterDamping` 除外、高台接近時解除およびリップ干渉 `0.30s` 横移動解除＋水没落下ガード（`gy > fallDeathY + 0.35`）を実装。
-4. **チャージャー空インク連射・ナワバリ退行改善**: `isChargeSpinStart` および `chargeHoldProtected` に `actor.ink >= 2` ガードを追加、`HIDE -> PEEK_OUT` の発射維持を `inkFrac >= 0.15` で保護し、ナワバリ `turfPeekOnly` の 2 回目逆側フリップを省略。全 66 ブキ ナワバリ混合の `inkEmptyFireTicks` を `49` → **`5`**（ベースライン `4` と同等）、チャージャー塗りを `-108.7 SIG-` → **`-58.9 ns`** に回復。
-5. **ワイパー（`splatana`）退行解消**: 近〜中距離の広範囲斬撃武器としてフデ同様に `evaluateCoverPeek`・直撃壁クリップ抑制・高台固定から除外し、ナワバリ混合の `splatana` を `-135.4 SIG-` → **`-118.8 ns`**（`SIG-` 解消）に改善。
-6. **状態リセット＆テスト健全性**: `botCoverReset` の残留フィールド全初期化、`resetToOpen(st, true)` の `damagedEdgeSide/T`, `scanCooldown`, `prevCharging` 初期化、`bot-cover-round1-regressions.test.mjs` の引数順修正・正対照テスト追加・回帰テスト拡充（計 **89/89 PASS**）。
+3. **スピナー（`splatling`）退行緩和**: `resolveWeaponFamily` 名称不一致バグ修正、射撃中（`streaming`）の `OPEN`/`SHOOT`/`PEEK_OUT` 強制横出し・射撃抑制の排除、チャージ／射撃中の `applyAntiJitterDamping` 除外、高台接近時解除およびリップ干渉 `0.30s` 横移動解除＋水没落下ガード（`gy > fallDeathY + 0.35`）を実装。`s3-spinner-hyper` の R1 `-8.50% worse` は `-5.55% ns` に、`s3-spinner-hypershort` の塗りは `-0.37% ns` に緩和された。*残存課題*: K/D（`hyper 0.94 -> 0.71`, `hypershort 0.57 -> 0.45`）・勝利数（`hypershort` bot 勝利 `12 -> 4`）・水没（`hypershort 0 -> 4`）は依然として低下が残る。
+4. **チャージャー空インク連射解消・ナワバリ退行緩和**: `isChargeSpinStart`、`chargeHoldProtected`、`HIDE` 中の射撃維持（`OPEN -> HIDE` / `HIDE` 継続 / `HIDE -> PEEK_OUT`）に `actor.ink >= 2` ガードを追加し、ナワバリ `turfPeekOnly` の 2 回目逆側フリップを省略。全 66 ブキ ナワバリ混合の `inkEmptyFireTicks` を `49` → **`5`**（ベースライン `4` と同等）、チャージャー塗りを `-108.7 SIG-` → **`-58.9 ns`** に回復。
+5. **ワイパー（`splatana`）の近接除外**: フデ同様に `evaluateCoverPeek`・直撃壁クリップ抑制・高台固定（`canHoldHighGround` 含む）から除外し、ナワバリ混合の有意悪化 (`-135.4 SIG-`) を `-118.8 ns` に緩和。*残存課題*: ナワバリ（`-12.58% ns`, K/D `0.76 -> 0.39`）およびガチエリア（`-10.38% ns`, K/D `0.83 -> 0.41`）ともに塗り・K/D 低下は未解消であり、引き続き要追跡。
+6. **状態リセット＆テスト健全性**: `botCoverReset` の残留フィールド全初期化、`resetToOpen(st, true)` の `damagedEdgeSide/T`, `scanCooldown`, `prevCharging` 初期化、`bot-cover-round1-regressions.test.mjs` の引数順修正・正対照テスト追加・`HIDE` 空インク／水没ガード回帰テスト拡充（計 **89/89 PASS**、`test:direct-source` **23/23 PASS**）。
 
-### 8.2 検証ベンチマーク結果（vs `origin/main` `7a502bf9a`）
-| スイート | 対象 SHA | 主要指標 (`base -> cand`) | 判定・備考 |
+### 8.2 検証ベンチマーク結果（vs `origin/main` `7a502bf9a`, 全件 `taskId` 整列集計）
+| スイート | 対象 SHA | 主要指標 (`base -> cand`) | 判定・残存課題の明記 |
 |---|---|---|---|
-| 統制 CPU ABBA (4 shooter mirror, 60s, `--workers 1`) | `107ae2542` | `botMs/tick 584.0 -> 628.4µs (+7.59%)`, `tickMs/tick 2873.9 -> 2947.3µs (+2.56%)` | 初期 `+26.5%` から大幅改善 |
-| スピナー 5 ペア (20 tasks, 90s) | `107ae2542` | `s3-spinner-hyper` 塗り `-3.00%` (`inconclusive`), `s3-spinner-hypershort` `-2.46%` (`inconclusive`), `shooter +2.71%` (K/D `1.34->1.84`) | `worse` 0 件（初期 `-8.65% worse` 解消） |
-| 全 66 ブキ ナワバリ混合 (24 tasks / 192 bot-games, 60s) | `553dbc97b` | 全体塗り `1041.3 -> 1048.9 (+0.73%)`, `inkEmptyFireTicks 4 -> 5`, `waterDeaths 7 -> 6`, `slosher +164.1 SIG+` | 全 11 武器種 `SIG-` **0 件** |
-| 全 66 ブキ ガチエリア (24 tasks / 192 bot-games, 60s) | `553dbc97b` | 全体塗り `818.7 -> 833.2 (+1.77%)`, `inkEmptyFireTicks 6 -> 3`, `waterDeaths 1 -> 0`, `charger +154.4 SIG+` (K/D `0.41->1.32`) | 全 11 武器種 `SIG-` **0 件** |
+| 統制 CPU ABBA (4 shooter mirror, 60s, `--workers 1`) | `107ae2542` | `botMs/tick 584.04 -> 628.37µs (+7.59%)`, `tickMs/tick 2873.85 -> 2947.28µs (+2.56%)` | R3 ABBA (`+8.89%`) から短縮。`107ae2542..dfbf733d5` は `shooter` 経路非変更。非シューター相対 CPU は別記 |
+| スピナー 5 ペア (20 tasks, 90s Turf) | `dfbf733d5` | `hyper` 塗り `1449.46 -> 1369.01 (-5.55% ns)`, K/D `0.94 -> 0.71`, botWins `16 -> 12`, `waterDeaths 1 -> 2`; `hypershort` 塗り `1309.83 -> 1305.03 (-0.37% ns)`, K/D `0.57 -> 0.45`, botWins `12 -> 4`, `waterDeaths 0 -> 4`; `shooter` 塗り `+1.18%`, K/D `1.34 -> 1.74`, botWins `52 -> 64`, `waterDeaths 9 -> 3` | R1 `hyper -8.50% worse` 解消。一方 `hypershort` 勝利・水没・両スピナー K/D 低下が残存 |
+| 全 66 ブキ ナワバリ混合 (24 tasks / 192 bot-games, 60s) | `553dbc97b` | 全体塗り `1041.29 -> 1048.86 (+0.73% ns)`, K/D `0.984 -> 0.984`, `inkEmptyFireTicks 4 -> 5`, `waterDeaths 7 -> 6`, `slosher +164.1 SIG+` | 全 11 武器種 `SIG-` **0 件**。残存: `splatana -118.8 (-12.58% ns, K/D 0.76 -> 0.39)`, `stringer` 相対 CPU `+18.53%` |
+| 全 66 ブキ ガチエリア (24 tasks / 192 bot-games, 60s) | `dfbf733d5` | 全体塗り `818.71 -> 833.21 (+1.77% ns)`, エリア進行 `sum(100-counts) 1136 -> 1092 (-3.87%, mean/game 47.33 -> 45.50, CI [-10.21, +6.83] ns)`, `inkEmptyFireTicks 6 -> 3`, `waterDeaths 1 -> 0`, `charger +154.4 SIG+` (K/D `0.41 -> 1.32`) | 全 11 武器種 `SIG-` **0 件**。残存: エリア進行 `-3.87% ns`、K/D 低下（`shooter 1.55 -> 0.95`, `brella 0.93 -> 0.55`, `roller 1.31 -> 0.76`, `splatana 0.83 -> 0.41`）、`stringer` 相対 CPU `+17.69%` |
 
-*注記*: `107ae2542` と `553dbc97b` の差分は `splatana` 除外・チャージャー空インクガード・ナワバリ `turfPeekOnly` チャージャー2回目フリップ省略のみであり、`shooter` / `splatling` の実行パスには影響しない。
+*計測条件の注記*:
+- `553dbc97b..dfbf733d5` の実行差分はガチルール専用 `HIDE` 状態の空インクガードと未参照 `profile.canHoldHighGround` 整合のみであり、ナワバリ混合 (`turfPeekOnly=true`) の実行パスには影響しない。
+- スピナー 5 ペア・全 66 ブキの base JSONL は `--workers 2`、cand JSONL は `--workers 4` で取得したため、絶対 `cpuMs` の直接比較は統制 CPU ABBA（`--workers 1`）のみを根拠とし、66 ブキでは同一実行内の対 `shooter` 相対 CPU 比率のみを比較している。
