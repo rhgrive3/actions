@@ -1,0 +1,124 @@
+name: Native exact render optimization A/B
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+    paths:
+      - 'patches/native-stages/**'
+      - 'scripts/benchmark-inkwave-native-render.mjs'
+      - '.github/workflows/native-render-exact-ab.yml'
+permissions:
+  contents: read
+concurrency:
+  group: native-render-exact-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  replay:
+    if: github.head_ref == 'perf/native-render-exact-20261211' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      matrix:
+        stage: [eeltail, bluefin, robo, mako]
+    env:
+      GIT_LFS_SKIP_SMUDGE: '1'
+      LIBGL_ALWAYS_SOFTWARE: '1'
+      SOURCE_SHA: ${{ github.event.pull_request.head.sha }}
+      STAGE: ${{ matrix.stage }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/*/
+            /inkwave-public/
+            /patches/
+            /scripts/
+            /tests/
+            /native-prebuilt/${{ matrix.stage }}/
+            /native-prebuilt/packs/
+      - name: Verify exact head and load selected LFS payloads
+        timeout-minutes: 12
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          python3 - <<'PY'
+          import hashlib, json, os, subprocess
+          from pathlib import Path
+          root=Path('native-prebuilt')
+          stage=root/os.environ['STAGE']
+          env=os.environ.copy()
+          env.pop('GIT_LFS_SKIP_SMUDGE',None)
+          env['GIT_LFS_SKIP_DOWNLOAD_ERRORS']='0'
+          def load(p):
+              with p.open('rb') as f: header=f.read(128)
+              if not header.startswith(b'version https://git-lfs.github.com/spec/v1\n'): return
+              pointer=p.read_bytes()
+              lines=pointer.decode('ascii').splitlines()
+              expected=next(l[11:] for l in lines if l.startswith('oid sha256:'))
+              size=int(next(l[5:] for l in lines if l.startswith('size ')))
+              tmp=p.with_name(p.name+'.verified-download')
+              try:
+                  with tmp.open('wb') as f:
+                      subprocess.run(['git','lfs','smudge',str(p)],input=pointer,stdout=f,env=env,check=True)
+                  with tmp.open('rb') as f: digest=hashlib.file_digest(f,'sha256').hexdigest()
+                  if tmp.stat().st_size!=size or digest!=expected: raise RuntimeError('LFS verification failed: '+str(p))
+                  tmp.replace(p)
+              finally: tmp.unlink(missing_ok=True)
+          for p in sorted(stage.rglob('*')):
+              if p.is_file(): load(p)
+          record=json.loads((stage/'stage.json').read_text())
+          for entry in record['manifest'].get('prebuiltTexturePacks',[]):
+              p=root/entry['file']
+              if not p.resolve().is_relative_to((root/'packs').resolve()): raise RuntimeError('Unexpected pack path')
+              load(p)
+          PY
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.19.0'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install pinned dependencies
+        run: |
+          npm install --no-save --no-package-lock --no-audit --no-fund esbuild@0.28.2 playwright@1.62.1 ws@8.22.0
+          npx playwright install --with-deps chromium
+          python3 -m pip install numpy pillow
+      - name: Test native geometry and unchanged physics contracts
+        run: node --experimental-vm-modules --test patches/native-stages/tests/native-render-static.test.mjs
+      - name: Build once for exact same-source comparison
+        run: node scripts/build-inkwave.mjs inkwave-public work/site
+      - name: Measure both complete render paths
+        shell: bash
+        run: |
+          set -euo pipefail
+          export CHROMIUM_PATH="$(node --input-type=module -e "import {chromium} from 'playwright'; console.log(chromium.executablePath())")"
+          for variant in reference candidate; do
+            flags=()
+            if [[ "$variant" == candidate ]]; then flags+=(--native-render-opt); fi
+            node scripts/benchmark-inkwave-native-render.mjs --site work/site --stage "$STAGE" --quality high --device ipad --setup-frames 925 --active-preroll 60 --warmup 30 --frames 10 --runs 3 --sync-frames --occlusion-checks --out "work/evidence/$variant" "${flags[@]}"
+          done
+      - name: Enforce existing image and semantic limits and no frame throughput regression
+        run: python3 scripts/compare-inkwave-native-render.py work/evidence/reference work/evidence/candidate --min-speedup 1.0 --out work/evidence/comparison.json
+      - name: Report available measurements
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          for p in sorted(Path('work/evidence').rglob('*.json')):
+              if p.name in ('comparison.json','result.json'):
+                  print('NATIVE_EXACT_AB '+json.dumps({'path':str(p),'data':json.loads(p.read_text())},separators=(',',':')))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-render-exact-${{ matrix.stage }}-${{ github.run_id }}
+          path: work/evidence/
+          if-no-files-found: warn
+          retention-days: 7
