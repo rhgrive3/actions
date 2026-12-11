@@ -615,7 +615,7 @@ const EDITS = {
       "      // Compact two-lobe fold: the mass rises just past the tie and bends back down,\n      // not three separate stems standing away from the head.\n      const main = { pts: [[0, 0.10, -0.075], [0, 0.165, -0.104], [-0.018, 0.215, -0.146], [-0.029, 0.238, -0.202], [-0.022, 0.220, -0.261], [-0.038, 0.161, -0.303], [-0.036, 0.091, -0.312], [-0.031, 0.002, -0.308], [-0.063, -0.052, -0.287]], r0: 0.043, r1: 0.057, taper: 2.13, tipScale: 0.66, flat: 0.88, K: 1.75, G: 0.55, suck: false, curl: 0, noClub: true, twist: 0, tiedFinish: true };\n      const back = { pts: [[0, 0.10, -0.075], [0, 0.165, -0.104], [0.031, 0.193, -0.143], [0.052, 0.213, -0.174], [0.051, 0.181, -0.215], [0.046, 0.122, -0.245], [0.041, 0.072, -0.268], [0.044, 0.013, -0.266]], r0: 0.034, r1: 0.041, taper: 1.89, tipScale: 0.62, flat: 0.76, K: 1.70, G: 0.50, suck: false, curl: 0, noClub: true, twist: 0, tiedFinish: 3 };\n      const lock = { pts: [IN(1.08, 0.85), S(1.17, 0.40, -0.009), S(1.24, 0.08, -0.008), [0.173, -0.018, 0.048], [0.169, -0.046, 0.057]], r0: 0.032, r1: 0.016, flat: 0.45, K: 1.8, G: 0.7, suck: false, curl: 0.08, twist: 0, noClub: true };\n      return [main, back, lock, { ...lock, pts: mirror(lock.pts) }];\n"],
     ["knot: fold two lobes back from the joined cap neck",
       "      const bun = { pts: [[0, 0.16, -0.035], [0, 0.195, -0.035], [0, 0.24, -0.035], [0, 0.275, -0.035]], r0: 0.04, r1: 0.04, flat: 1, K: 3, G: 0.12, suck: false, curl: 0, noClub: true, bunEmbedded: true };\n",
-      "      // The band hides the shared takeoff; the two flattened ends fold apart\n      // toward the rear rather than rising as a spherical bun.\n      const bun = { pts: [[-0.008, 0.149, -0.047], [-0.012, 0.188, -0.081], [-0.014, 0.240, -0.122], [-0.015, 0.273, -0.174], [-0.014, 0.269, -0.223], [-0.012, 0.247, -0.278], [-0.011, 0.218, -0.334]], r0: 0.034, r1: 0.069, taper: 1.55, tipScale: 0.84, flat: 0.45, K: 2.4, G: 0.42, suck: false, curl: 0, noClub: true, twist: .12, tiedFinish: 2 };\n      const fold = { ...bun, pts: [[0.009, 0.148, -0.046], [0.011, 0.177, -0.082], [0.009, 0.181, -0.134], [0.008, 0.169, -0.188], [0.009, 0.147, -0.245], [0.009, 0.105, -0.301], [0.008, 0.063, -0.353]], r0: .032, r1: .074, flat: .45, twist: -.04 };\n"],
+      "      // The band hides the shared takeoff; the two flattened ends fold apart\n      // toward the rear rather than rising as a spherical bun.\n      const bun = { pts: [[-0.008, 0.149, -0.047], [-0.012, 0.188, -0.081], [-0.014, 0.240, -0.122], [-0.015, 0.273, -0.174], [-0.014, 0.269, -0.223], [-0.012, 0.247, -0.293], [-0.011, 0.218, -0.368]], r0: 0.034, r1: 0.069, taper: 1.55, tipScale: 0.84, flat: 0.45, K: 2.4, G: 0.42, suck: false, curl: 0, noClub: true, twist: .12, tiedFinish: 2 };\n      const fold = { ...bun, pts: [[0.009, 0.148, -0.046], [0.011, 0.177, -0.082], [0.009, 0.181, -0.134], [0.008, 0.169, -0.188], [0.009, 0.147, -0.245], [0.009, 0.125, -0.305], [0.008, 0.100, -0.354], [0.008, 0.093, -0.383]], r0: .032, r1: .074, flat: .45, twist: -.04, knotLower: true };\n"],
     ["knot: preserve side-rig slots and add second fold after them",
       "      return [bun, side, { ...side, pts: mirror(side.pts) }];",
       "      return [bun, side, { ...side, pts: mirror(side.pts) }, fold];"],
@@ -1262,10 +1262,58 @@ function iwAdaptPonyKnot(rel,code) {
       return bulb*lerp(1,0.24,sstep(0.43,0.99,t));
     }
     if (sd.tiedFinish === 2) {
-      const span = lerp(sd.r0, sd.r1, sstep(0.005,0.185,t));
-      return span * lerp(1,0.74,sstep(0.67,1.0,t));
+      const span = lerp(sd.r0, sd.r1, sstep(0.03,0.43,t));
+      const mid = sd.knotLower ? 0.014*gauss(t-0.60,0.23) + 0.010*gauss(t-0.79,0.18) : 0.020*gauss(t-0.63,0.23);
+      return (span + mid) * lerp(1,sd.knotLower ? 0.67 : 0.64,sstep(sd.knotLower ? 0.71 : 0.72,1.0,t));
     }
     let r = lerp(sd.r0, sd.r1 * 0.92,`, 'Topknot broad leaves start near the tie');
+    code = once(code,
+      '  const outward = fin ? (P, o) => o.set(1, 0, 0) : (P, o) => o.copy(P).sub(capCenter).normalize();',
+      '  const tiedFlat = sd.tiedFinish === 2 ? (t) => 0.38 + 0.26*sstep(0.17,0.55,t) - 0.06*sstep(0.83,1,t) + (sd.knotLower ? 0.08*gauss(t-0.82,0.14) : 0) : flat;\n' +
+      '  const outward = fin ? (P, o) => o.set(1, 0, 0) : (P, o) => o.copy(P).sub(capCenter).normalize();',
+      'Topknot leaf depth follows broadened middle');
+    code = once(code,
+      '  const surf = new TentacleSurface(pts, { radius, flat, twist, section, outward, transport: !fin });',
+      '  const surf = new TentacleSurface(pts, { radius, flat: tiedFlat, twist, section, outward, transport: !fin });',
+      'Topknot scoped leaf section');
+    code = once(code,"function buildHair(styleIdx, hatIdx = 0, browIdx = 0, lod = 'hero') {",
+`function iwKnotOuterNape(B, style, D) {
+  // Two shallow continuations of the nape. The base cap mesh and its skin
+  // cover stay untouched; the upper rings start underneath its surface.
+  const radial = D.lod === 'hero' ? 16 : D.lod === 'game' ? 12 : 8;
+  const profile = [
+    // center |x|, y from HEAD_C, z from HEAD_C, width half, depth half
+    [0.086, -0.047, -0.135, 0.011, 0.0041],
+    [0.086, -0.056, -0.132, 0.017, 0.0050],
+    [0.087, -0.067, -0.140, 0.021, 0.0062],
+    [0.087, -0.079, -0.134, 0.021, 0.0077],
+    [0.087, -0.091, -0.124, 0.018, 0.0080],
+    [0.085, -0.103, -0.116, 0.013, 0.0069],
+    [0.082, -0.110, -0.111, 0.007, 0.0043],
+  ];
+  const poleQuat = new THREE.Quaternion().setFromUnitVectors(new V3(...(style.cap?.pole || [0,1,0])).normalize(),new V3(0,1,0));
+  const dir = new V3();
+  const uvAt = (p) => {
+    dir.subVectors(p,HEAD_C).normalize().applyQuaternion(poleQuat);
+    const d=Math.max(1e-5,1+dir.y);return [dir.x/d,dir.z/d];
+  };
+  for (const sx of [-1,1]) {
+    const rows = (D.lod === 'far' ? profile.filter((_,j)=>j%2===0) : profile).map(([x,y,z,w,d]) =>
+      Array.from({length:radial},(_,i)=>{
+        const a=i/radial*TAU, dx=w*Math.cos(a);
+        return new V3(HEAD_C.x+sx*(x+dx),HEAD_C.y+y,HEAD_C.z+z+0.42*dx+d*Math.sin(a));
+      }));
+    const root = HEAD_C.clone().add(new V3(sx*0.086,-0.043,-0.134));
+    const toe = HEAD_C.clone().add(new V3(sx*0.081,-0.113,-0.109));
+    const inside = HEAD_C.clone().add(new V3(sx*0.087,-0.081,-0.131));
+    const g = gridGeo(rows,{wrapU:true,poles:{start:root,end:toe},outward:inside,
+      uv:(i,j)=>uvAt(rows[j][i%radial]),poleUv:{start:uvAt(root),end:uvAt(toe)}});
+    B.add(g,{ex:-0.08,uv:true,bone:'head',color:_c.setRGB(0,0,2),v3:[0.013,-0.35,1]});
+  }
+}
+function buildHair(styleIdx, hatIdx = 0, browIdx = 0, lod = 'hero') {`, 'Knot closed nape continuations');
+    code = once(code,'  addGear(B, vs, strandInfo, hatCtx, D);',
+      '  if (styleIdx === 6 && !hat.rim) iwKnotOuterNape(B, vs, D);\n  addGear(B, vs, strandInfo, hatCtx, D);', 'bare Knot nape only');
     code = once(code,'v3:(q,i)=>iwCrest?[-1,0,1]:[0.012,0,styleIdx===6?1:', 'v3:(q,i)=>iwCrest?[-1,0,1]:[0.012,styleIdx===6&&!hat.rim?-0.35:0,styleIdx===6?1:', 'Topknot nape pigment marker');
     code = once(code,'crest = false, foldedPigtails = false) {','crest = false, foldedPigtails = false, iwPony = false) {','Pony cap owner');
     code = once(code,'styleIdx === 5 && !hat.rim, !!vs.foldedPigtails);','styleIdx === 5 && !hat.rim, !!vs.foldedPigtails, styleIdx === 4 && !hat.rim);','Pony cap call');
@@ -1275,6 +1323,23 @@ function iwAdaptPonyKnot(rel,code) {
     return hairline(az) + 0.04*gauss(az,0.8) - tips;
   } : foldedPigtails ?`,'smooth gathered Pony hairline and short nape lobes');
     code = once(code,'spike ? iwSpikeLine : foldedPigtails || crest ||', 'spike ? iwSpikeLine : iwPony || foldedPigtails || crest ||','Pony omits generic teeth');
+    // Keep the existing rear/side bound responsible for nape sealing. Blend only
+    // on the measured frontal window; the native rim has one low, shallow dip.
+    code = once(code,
+      '  const line = spike ? iwSpikeLine : iwPony ||',
+      '  const capLine = spike ? iwSpikeLine : iwPony ||','isolated Topknot front contour');
+    code = once(code,
+      '  const nA = crest ? (D.lod',
+      '  const topknotForehead = gathered && !hat?.rim;\n' +
+      '  const knotFront = (az) => 1-sstep(0.49,1.06,Math.abs(az));\n' +
+      '  const line = topknotForehead ? (az) => lerp(capLine(az),hairline(az)-0.047*gauss(az,0.27),knotFront(az)) : capLine;\n' +
+      '  const nA = crest ? (D.lod','Topknot nearly horizontal forehead with central dip');
+    const knotCapStart=code.indexOf('function buildCap('), knotCapStop=code.indexOf('  const surface=(az,el,off)',knotCapStart);
+    const knotCap = once(code.slice(knotCapStart,knotCapStop),
+      'return Math.min(gd * (1 - Math.sqrt',
+      'return Math.min(gd * (topknotForehead ? 1-0.77*knotFront(az) : 1) * (1 - Math.sqrt',
+      'Topknot front cap less scalloped without touching rear');
+    code = code.slice(0,knotCapStart)+knotCap+code.slice(knotCapStop);
     code = once(code,'return headSurf(az,el,off+nape+iwSwoopClearance+iwSpikeSeat,new V3());',`const ponyCup = iwPony ? Math.hypot((Math.abs(az)-1.73)/0.155,(el-0.63)/0.125) : 2.0;
     const lip = 0.0009 * (sstep(0.42,0.69,ponyCup)-sstep(0.88,1.12,ponyCup));
     const basin = 0.0014 * (1-sstep(0.31,0.78,ponyCup));
@@ -1290,6 +1355,9 @@ function iwAdaptPonyKnot(rel,code) {
     return code;
   }
   if (rel === 'src/game/character-mats.js') {
+    code = once(code, '            vec3 lipTint = vHair.x > 0.5 ?',
+      '            if (vHair.y > -0.37 && vHair.y < -0.33) iwRim *= 1.0-0.82*smoothstep(0.045,0.119,vBindPos.z);\n' +
+      '            vec3 lipTint = vHair.x > 0.5 ?', 'Topknot frontal edge remains ink colored');
     code = once(code,
       'iwGumTrans = mix(tsat, mix(tsat, vec3(1.0), 0.15), iwTipK);',
       'iwGumTrans = mix(tsat, mix(tsat, vec3(1.0), 0.15), iwTipK);\n            if (vHair.y < -2.30 && vHair.y > -2.47) { float tissue = clamp(-on,0.0,1.0) * smoothstep(0.06,0.28,t); iwGumThin *= 1.0 - 0.81*tissue; iwGumTrans = mix(iwGumTrans,vec3(0.70,0.61,0.50),tissue); }\n            if (vHair.y < -2.12 && vHair.y > -2.30) { float rind=smoothstep(0.48,0.80,t); iwGumThin *= 1.0-0.75*rind; iwGumTrans=mix(iwGumTrans,vec3(0.44,0.29,0.23),0.9*rind); }','the ventral face is matte uncoloured tissue, not inked translucent gel');

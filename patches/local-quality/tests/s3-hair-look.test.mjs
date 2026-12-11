@@ -240,7 +240,10 @@ test('S3 hair look: the cap fringe retains points; bare Bob uses a single offset
   new vm.SourceTextModule(geo);
   assert.equal(geo.split('function iwTooth(u)').length, 2);
   assert.match(geo, /const S3_TEETH = \{"depth":0\.13,"period":0\.62,"phase":0\.31,"reach":0\.95\};/);
-  assert.match(geo, /const line = spike \? iwSpikeLine : iwPony \|\| foldedPigtails \|\| crest \|\| swoop && !hat\?\.rim \|\| D && D\.lod === 'far' \? iwLine0 : \(az\) => iwLine0\(az\) - S3_TEETH\.depth \* /);
+  assert.match(geo, /const capLine = spike \? iwSpikeLine : iwPony \|\| foldedPigtails \|\| crest \|\| swoop && !hat\?\.rim \|\| D && D\.lod === 'far' \? iwLine0 : \(az\) => iwLine0\(az\) - S3_TEETH\.depth \* /);
+  assert.match(geo, /const topknotForehead = gathered && !hat\?\.rim;/);
+  assert.match(geo, /const knotFront = \(az\) => 1-sstep\(0\.49,1\.06,Math\.abs\(az\)\);/);
+  assert.match(geo, /const line = topknotForehead \? \(az\) => lerp\(capLine\(az\),hairline\(az\)-0\.047\*gauss\(az,0\.27\),knotFront\(az\)\) : capLine;/);
   assert.match(geo, /return \(iwBobHaircut \|\| D && D\.lod === 'far' \? 0 : -S3_TEETH\.depth \* sstep\(0\.62, 0\.3, a\) \* iwTooth\(/);
   assert.match(geo, /const iwBobHaircut = bob && D\?\.lod !== "far" && !hat\?\.rim;/);
   const sstep = (a,b,v) => { const t = Math.min(1, Math.max(0, (v-a)/(b-a))); return t*t*(3-2*t); };
@@ -266,7 +269,10 @@ test('S3 hair look: the cap breaks into rounded tentacle bundles that never sink
   assert.equal(grooves?.length,2,'both cap builders retain the existing depth budget');
   assert.ok(grooves.some(g=>g.includes('crest || iwWave ? 0 :')), 'Crest and welded Swoop avoid double-sculpting their joined crowns');
   assert.ok(!geo.includes('const gd = 0.00045 * sstep(50, 90, nA)'));
-  assert.equal(geo.split('return Math.min(gd * (1 - Math.sqrt(Math.abs(Math.sin(a * 4 + 0.2 * Math.sin(e * 5)))) - 0.45) * ').length, 3);
+  const capWave = '(1 - Math.sqrt(Math.abs(Math.sin(a * 4 + 0.2 * Math.sin(e * 5)))) - 0.45) * ';
+  assert.equal(geo.split('return Math.min(gd * '+capWave).length, 2, 'Bob keeps the existing cap groove');
+  assert.equal(geo.split('return Math.min(gd * (topknotForehead ? 1-0.77*knotFront(az) : 1) * '+capWave).length, 2,
+    'generic groove is attenuated only within the front bare Knot window');
   assert.equal(geo.split(', capOffset(az, el) - 0.0022);').length, 3);
   const mats = hairBody(compose(MATS));
   assert.ok(mats.includes('iwAO *= (1.0 - 0.32 * groove)'));
