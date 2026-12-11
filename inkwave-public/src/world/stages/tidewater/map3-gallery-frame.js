@@ -68,7 +68,9 @@ export function bridgeTransferFrame(b, f) {
   });
 }
 
-// The low market street is a lane under a 4.2 ceiling. The follow camera
+// The low market street was a lane under a 4.2 ceiling; lowering the basin
+// (map3-basin-level.js) raised that to 5.2, so the bound below only gets
+// looser. For the 4.2 case: the follow camera
 // (pivot 1.85, boom 4.5; squid 1.3 and 4.1) only reaches that ceiling when it
 // looks at least ~29 degrees down, and the lens clamp can leave it ~0.02 under
 // it. Past the 0.15 near plane its centre ray has then dropped at least
