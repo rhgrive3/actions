@@ -201,7 +201,7 @@ const EDITS = {
       '            if (vHair.x < -0.5) iwRim *= smoothstep(0.038, 0.066, abs(vBindPos.x));\n' +
       '            // Tide has a warm gray return at the bangs, not the silver lip of the other caps.\n' +
       '            vec3 lipTint = vHair.x > 0.5 ? mix(vec3(0.30, 0.27, 0.29), tc, 0.29) : iwPale;\n' +
-      '            bool bobDye = vGearCol.r > 2.9 && vGearCol.r < 3.1;\n' +
+      '            bool bobDye = vGearCol.r > 2.9 && vGearCol.r < 3.8;\n' +
       '            if (bobDye) lipTint = mix(vec3(0.234, 0.185, 0.259), tc, 0.19);\n' +
       '            diffuseColor.rgb = mix(diffuseColor.rgb, lipTint * mix(0.86, 1.0, vHair.z), iwRim);\n' +
       '            if (bobDye) {\n' +
@@ -209,15 +209,23 @@ const EDITS = {
       '              // not dotted highlights and not protruding Octoling cup geometry.\n' +
       '              vec2 spotUV = vec2(abs(az), el);\n' +
       '              vec2 spotPixel = fwidth(spotUV);\n' +
+      '              vec2 cuffUV = vec2((spotUV.x - 0.64) * 1.68, 1.0 - vGearCol.g);\n' +
+      '              vec2 cuffFootprint = fwidth(cuffUV);\n' +
       '              float cheek = smoothstep(0.59, 0.86, spotUV.x) * (1.0 - smoothstep(1.42, 1.72, spotUV.x));\n' +
       '              float rear = smoothstep(1.67, 2.19, spotUV.x);\n' +
-      '              float depth = max(cheek * (1.0 - smoothstep(-0.31, 0.29, el)), rear * (1.0 - smoothstep(-0.49, 0.16, el)));\n' +
+      '              bool innerBobCuff = vGearCol.r > 3.25 && vGearCol.r < 3.41;\n' +
+      '              float depth = vGearCol.r > 3.25 ? (1.0 - smoothstep(0.15, 0.77, vGearCol.g)) : max(cheek * (1.0 - smoothstep(-0.31, 0.29, el)), rear * (1.0 - smoothstep(-0.49, 0.16, el))) * 0.24;\n' +
+      '              // A short axial path alone makes the visible upper nape face an\n' +
+      '              // opaque purple bead; anchor the warmer crown transition in bind height.\n' +
+      '              if (innerBobCuff) depth = min(depth, 1.0 - smoothstep(1.121, 1.143, vBindPos.y));\n' +
       '              if (depth > 0.018) {\n' +
       '                vec3 oppose = iwTideContrast(tc);\n' +
       '                vec3 shoulder = mix(vec3(0.171, 0.118, 0.188), tc * 0.54, 0.34);\n' +
       '                vec3 gel = vec3(0.118, 0.080, 0.170) + oppose * vec3(0.025, 0.015, 0.050);\n' +
+      '                if (innerBobCuff) gel = mix(gel, vec3(0.134, 0.119, 0.107), 0.54);\n' +
       '                diffuseColor.rgb = mix(diffuseColor.rgb, mix(shoulder, gel, smoothstep(0.32, 0.85, depth)), depth * 0.97);\n' +
-      '                iwBobWet = depth;\n' +
+      '                float underside = smoothstep(3.537, 3.665, vGearCol.r) * smoothstep(0.36, 0.92, depth);\n' +
+      '                iwBobWet = depth * (1.0 - 0.78 * underside);\n' +
       '                vec2 a = (spotUV - vec2(0.81, -0.33)) * vec2(10.5, 9.8); a.y += 0.18 * a.x;\n' +
       '                vec2 b = (spotUV - vec2(1.05, -0.49)) * vec2(9.0, 8.8); b.x += 0.15 * b.y;\n' +
       '                vec2 c = (spotUV - vec2(0.85, -0.66)) * vec2(10.5, 9.2);\n' +
@@ -228,8 +236,21 @@ const EDITS = {
       '                float markDistance = min(min(min(dot(a,a), dot(b,b)), min(dot(c,c), dot(d,d))), min(min(dot(e,e), dot(f,f)), dot(g,g)));\n' +
       '                float pixel = max(spotPixel.x, spotPixel.y) * 12.0;\n' +
       '                float mark = (1.0 - smoothstep(0.65 - min(pixel, 0.5), 1.0 + min(pixel, 0.5), markDistance)) * (1.0 - smoothstep(0.45, 1.40, pixel));\n' +
+      '                if (vGearCol.r > 3.43 && spotUV.x < 1.44) {\n' +
+      '                  // A small staggered cluster on each rounded cheek cuff, not one large spot.\n' +
+      '                  vec2 a = (cuffUV - vec2(0.34, 0.60)) * vec2(13.8, 14.2); a.x += 0.15*a.y;\n' +
+      '                  vec2 b = (cuffUV - vec2(0.55, 0.65)) * vec2(13.6, 15.7);\n' +
+      '                  vec2 c = (cuffUV - vec2(0.43, 0.77)) * vec2(15.9, 14.5); c.y += 0.16*c.x;\n' +
+      '                  vec2 d = (cuffUV - vec2(0.65, 0.81)) * vec2(14.4, 13.5);\n' +
+      '                  vec2 e = (cuffUV - vec2(0.51, 0.91)) * vec2(17.0, 17.5);\n' +
+      '                  float dp = min(min(dot(a,a),dot(b,b)),min(dot(c,c),min(dot(d,d),dot(e,e))));\n' +
+      '                  float fw = max(cuffFootprint.x,cuffFootprint.y)*16.0;\n' +
+      '                  float aa = clamp(fw*0.60, 0.018, 0.56);\n' +
+      '                  mark = (1.0-smoothstep(0.75-aa, 1.0+aa, dp)) * (1.0-smoothstep(0.42,1.48,fw));\n' +
+      '                }\n' +
       '                vec3 fleck = mix(gel, vec3(0.258, 0.205, 0.287) + tc * 0.07, 0.74);\n' +
       '                diffuseColor.rgb = mix(diffuseColor.rgb, fleck, mark * smoothstep(0.23, 0.75, depth) * 0.78);\n' +
+      '                diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(0.34, 0.316, 0.301), tc, 0.09), 0.78 * underside);\n' +
       '              }\n' +
       '            }\n' +
       '            // Joined bare Swoop sends a dedicated lower-lock pigment coordinate.\n' +
@@ -449,6 +470,9 @@ const EDITS = {
       '          }'],
   ],
   'src/game/character-geo.js': [
+    ['bob: join loft attributes',
+      "import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';\n",
+      "import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';\n"],
     ["spike: three swept quiffs instead of five bumps in the cap",
       "    // Crown lobes are part of one cap mesh and use three gently weighted spring bones.\n" +
       "    strands: [],",
@@ -762,8 +786,14 @@ const EDITS = {
       '  const line = bob ? (az) => { const a = Math.abs(az); return lerp(0.52 + 0.045 * Math.exp(-(((az + 0.18) / 0.13) ** 2)),',
       '  const iwBobHaircut = bob && D?.lod !== "far" && !hat?.rim;\n' +
       '  // Bare Bob has a low blunt fringe with one offset step instead of a centered V.\n' +
-      '  const iwBobBangs = (az) => 0.474 - 0.026 * az + 0.138 * sstep(-0.37, -0.21, az) * (1 - sstep(-0.21, -0.13, az)) + 0.028 * sstep(0.37, 0.52, az);\n' +
-      '  const line = bob ? (az) => { const a = Math.abs(az); return (iwBobHaircut || D && D.lod === \'far\' ? 0 : -S3_TEETH.depth * sstep(0.62, 0.3, a) * iwTooth((az + S3_TEETH.phase) / S3_TEETH.period)) + lerp(iwBobHaircut ? iwBobBangs(az) : 0.52 + 0.045 * Math.exp(-(((az + 0.18) / 0.13) ** 2)),'],
+      '  const iwBobBangs = (az) => 0.460 - 0.020 * az + 0.138 * sstep(-0.37, -0.21, az) * (1 - sstep(-0.21, -0.13, az)) + 0.028 * sstep(0.37, 0.52, az);\n' +
+      '  // Three cap-to-tip sectors per side, hand built from aggregate turntable proportions.\n' +
+      '  // The coverage curve caps the deepest rear split below the common clipped skin.\n' +
+      '  const iwBobHem = (a) => {\n' +
+      '    const trim = 0.04 + 0.24 * gauss(a - 1.58, 0.23);\n' +
+      '    return Math.min(trim, hairline(a) + 0.088);\n' +
+      '  };\n' +
+      '  const line = bob ? (az) => { const a = Math.abs(az); if (iwBobHaircut) return lerp(iwBobBangs(az), iwBobHem(a), sstep(0.58, 0.83, a)); return (iwBobHaircut || D && D.lod === \'far\' ? 0 : -S3_TEETH.depth * sstep(0.62, 0.3, a) * iwTooth((az + S3_TEETH.phase) / S3_TEETH.period)) + lerp(iwBobHaircut ? iwBobBangs(az) : 0.52 + 0.045 * Math.exp(-(((az + 0.18) / 0.13) ** 2)),'],
     ['bob: sculpt the profile without touching the front or crown',
       '  const bobRows = [], bobMeta = [];\n',
       '  const iwBobProfile = bob && D?.lod !== "far" && !hat?.rim;\n' +
@@ -771,41 +801,38 @@ const EDITS = {
     ['bob: shape temples and rear lobes at the existing hem',
       '    const a0 = Math.abs(az);\n    const hang = bob ? sstep(0.55, 0.85, a0) * sstep(-0.08, -0.25, el) : 0;\n',
       '    const a0 = Math.abs(az);\n' +
-      '    if (iwBobProfile) {\n' +
-      '      // Keep the two cheek locks, but open the gap beside the ear and\n' +
-      '      // stagger the lower back edge instead of ending it in a broad skirt.\n' +
-      '      const lower = sstep(0.24, -0.46, el);\n' +
-      '      el += lower * (0.37 * gauss(a0 - 1.58, 0.24) + 0.088 * gauss(a0 - Math.PI, 0.29));\n' +
-      '    }\n' +
       '    const hang = bob ? sstep(0.55, 0.85, a0) * sstep(-0.08, -0.25, el) : 0;\n'],
     ['bob: round the side locks and draw the back volume towards the neck',
       '      p.x += Math.sin(az) * (rear + side - valley); p.z += Math.cos(az) * (rear + side - valley);\n',
       '      p.x += Math.sin(az) * (rear + side - valley); p.z += Math.cos(az) * (rear + side - valley);\n' +
       '      if (iwBobProfile) {\n' +
-      '        const lowerBand = sstep(0.32, -0.42, el);\n' +
-      '        const cheek = gauss(a - 1.02, 0.38);\n' +
-      '        p.x += Math.sign(az) * lowerBand * (0.013 * cheek - 0.016 * gauss(a - 2.18, 0.45));\n' +
-      '        p.z += lowerBand * (0.008 * cheek + 0.011 * gauss(a - 2.50, 0.40));\n' +
-      '        const templeClearance = 0.0051 * gauss(a - 0.81, 0.19) * gauss(el + 0.03, 0.24);\n' +
-      '        p.x += Math.sin(az) * templeClearance; p.z += Math.cos(az) * templeClearance;\n' +
-      '        // The cheek mass rolls toward the face over its lower third instead of flaring like a paddle.\n' +
-      '        const cheekTip = sstep(0.62, 0.87, a) * (1 - sstep(1.16, 1.52, a)) * sstep(-0.28, -0.80, el);\n' +
-      '        const sx = Math.sign(az);\n' +
-      '        p.x -= sx * 0.027 * cheekTip; p.z -= 0.022 * cheekTip; p.y += 0.032 * cheekTip;\n' +
-      '        // Roll the two rear clubs out of their shared root. Pull the broad shoulder and\n' +
-      '        // central junction inward instead of lifting the whole seam off the trimmed scalp.\n' +
-      '        const rearRoll = sstep(-0.12, -0.72, el), club = gauss(a - 2.75, 0.24), part = gauss(a - Math.PI, 0.21);\n' +
-      '        const rearShoulder = gauss(a - 2.28, 0.27); const roundEnd = 1 - 0.42 * sstep(-0.64, -0.87, el);\n' +
-      '        p.x -= sx * (0.021 * rearShoulder + 0.007 * club) * rearRoll;\n' +
-      '        p.z += (0.015 * part + 0.014 * rearShoulder - 0.033 * club * roundEnd) * rearRoll;\n' +
-      '        p.y += (0.025 * rearShoulder - 0.028 * club) * rearRoll;\n' +
+      '        const temple = 0.0066 * gauss(a - 0.79, 0.20) * gauss(el + 0.03, 0.28);\n' +
+      '        p.x += Math.sin(az) * temple; p.z += Math.cos(az) * temple;\n' +
       '      }\n'],
+    ['bob: avoid broad back panel under the six smaller terminals',
+      '      p.x += Math.sin(az) * (rear + side - valley); p.z += Math.cos(az) * (rear + side - valley);\n' +
+      '      if (iwBobProfile) {',
+      '      const rearBody = iwBobProfile ? 0.34 * rear + 0.62 * (side - valley) : rear + side - valley;\n' +
+      '      p.x += Math.sin(az) * rearBody; p.z += Math.cos(az) * rearBody;\n' +
+      '      if (iwBobProfile) {'],
+    ["bob: retain a largely smooth crown region 1",
+      "      const off = kind === 'in' ? -0.0048 : kind === 'lip0' ? -0.0006 : kind === 'lip1' ? T * 0.5 * lip : kind === 'lip2' ? T * 0.88 * lip : T * (0.9 + 0.1 * k) - groove(az, el);\n      const edge = !bob ?",
+      "      const off = kind === 'in' ? -0.0048 : kind === 'lip0' ? -0.0006 : kind === 'lip1' ? T * 0.5 * lip : kind === 'lip2' ? T * 0.88 * lip : T * (0.9 + 0.1 * k) - groove(az, el) * (iwBobHaircut ? 0.29 : 1);\n      const edge = !bob ?"],
+    ["bob: retain a largely smooth crown region 2",
+      "      return [point(az, el, capOffset(az, el) - groove(az, el)), el, clamp((el - h) / 0.25, 0, 1)];\n    });\n  }\n  const top = headSurf(0, Math.PI / 2, capOffset(0, Math.PI / 2), new V3());\n  // under a dome hat the cap is never seen:",
+      "      return [point(az, el, capOffset(az, el) - groove(az, el) * (iwBobHaircut ? 0.29 : 1)), el, clamp((el - h) / 0.25, 0, 1)];\n    });\n  }\n  const top = headSurf(0, Math.PI / 2, capOffset(0, Math.PI / 2), new V3());\n  // under a dome hat the cap is never seen:"],
     ['bob: tag just the connected Bob cap and its tips',
       '  for (let j = 0; j < bobRows.length; j++) for (let i = 0; i < nc; i++) { const k = j * nc + i; col[k * 3] = 0; col[k * 3 + 1] = bobMeta[j][i % nA][2]; col[k * 3 + 2] = 2.0; }\n' +
       '  if (!under) { const last = g.attributes.position.count - 1; col[last * 3 + 1] = 1; col[last * 3 + 2] = 2.0; }\n',
       '  const bobDyeMarker = bob ? 3 : 0;\n' +
       '  for (let j = 0; j < bobRows.length; j++) for (let i = 0; i < nc; i++) { const k = j * nc + i; col[k * 3] = bobDyeMarker; col[k * 3 + 1] = bobMeta[j][i % nA][2]; col[k * 3 + 2] = 2.0; }\n' +
       '  if (!under) { const last = g.attributes.position.count - 1; col[last * 3] = bobDyeMarker; col[last * 3 + 1] = 1; col[last * 3 + 2] = 2.0; }\n'],
+    ['bob: preserve the shell and replace only sector hem quads',
+      "  const g = gridGeo(bobRows, { wrapU: true, poles: under ? {} : { end: top }, skip: under, outward: HEAD_C, uv: (i, j) => [bobMeta[j][i % nA][0], bobMeta[j][i % nA][1]], poleUv: { end: [0, Math.PI / 2] } });\n",
+      "  const iwBobSectors = [];\n  if(iwBobHaircut) {\n    const sides = [\n      { center:1.00, half:0.38, x:0.159, y:-0.105, z:0.119, radius:0.038, flatten:0.74 },\n      { center:1.99, half:0.29, x:0.172, y:-0.096, z:-0.071, radius:0.036, flatten:0.79 },\n      { center:2.67, half:0.28, x:0.080, y:-0.081, z:-0.180, radius:0.034, flatten:0.72 },\n    ];\n    for (const side of [-1,1]) for (const shape of sides) {\n      const az=shape.center*side;\n      const li=Math.ceil((az-shape.half+Math.PI)*nA/TAU);\n      const hi=Math.floor((az+shape.half+Math.PI)*nA/TAU);\n      if (hi-li>=4) iwBobSectors.push({...shape, lo:li, hi, az, side});\n    }\n  }\n  const skipBob = iwBobHaircut ? (i,j) => j < 4 && iwBobSectors.some(r => i >= r.lo && i < r.hi) : under;\n  const g = gridGeo(bobRows, { wrapU: true, poles: under ? {} : { end: top }, skip: skipBob, outward: HEAD_C, uv: (i, j) => [bobMeta[j][i % nA][0], bobMeta[j][i % nA][1]], poleUv: { end: [0, Math.PI / 2] } });\n"],
+    ['bob: round six closed terminal cuffs on shared cap roots',
+      "  if (!under) { const last = g.attributes.position.count - 1; col[last * 3] = bobDyeMarker; col[last * 3 + 1] = 1; col[last * 3 + 2] = 2.0; }\n  return { geo: g, col };\n}\n",
+      "  if (!under) { const last = g.attributes.position.count - 1; col[last * 3] = bobDyeMarker; col[last * 3 + 1] = 1; col[last * 3 + 2] = 2.0; }\n  if (iwBobHaircut) {\n    // Each cuff reuses a sector of the cap's true outer boundary. The return\n    // arc turns inside the scalp hull, allowing a continuous rounded underside.\n    const all = [g], cols = [col], vv = new V3(), nn = new V3(), bs = new V3();\n    const levels = D?.lod === \"hero\" ? [0.10,0.27,0.47,0.67,0.82,0.93,1.00] : [0.12,0.34,0.58,0.79,0.94,1.00];\n    for (const ring of iwBobSectors) {\n      const { lo, hi, az, side, x, z, y, radius, flatten } = ring;\n      const radial = new V3(Math.sin(az),0,Math.cos(az));\n      const tangent = new V3(Math.cos(az),0,-Math.sin(az));\n      const root = bobRows[4].slice(lo,hi+1), steps = root.length - 1;\n      const first = root[0], last = root[steps];\n      const center = first.clone().lerp(last,0.5).addScaledVector(radial,-0.019);\n      const dest = new V3(HEAD_C.x + side*x, HEAD_C.y+y, HEAD_C.z+z);\n      const axis = dest.clone().sub(center).normalize();\n      const cross = tangent.clone().addScaledVector(axis,-tangent.dot(axis)).normalize();\n      const out = new V3().crossVectors(axis,cross).normalize(); if(out.dot(radial)<0) out.negate();\n      const origin = root.slice();\n      for(let j=1;j<steps;j++) {\n        const t = j/steps;\n        origin.push(last.clone().lerp(first,t).addScaledVector(radial,-0.046*Math.sin(Math.PI*t)));\n      }\n      const rows = [origin];\n      for(const u of levels) {\n        const c = center.clone().lerp(dest,u);\n        const r = radius * ((0.76 + 0.29*sstep(0.0,0.60,u)) * Math.sqrt(Math.max(0.06,1-sstep(0.69,1.049,u)**2)));\n        const line = [];\n        const blend = sstep(0.08,0.59,u);\n        for(let j=0;j<origin.length;j++){\n          const a=-Math.PI/2 + j/origin.length * TAU;\n          const target = c.clone().addScaledVector(out,Math.cos(a)*r*flatten).addScaledVector(cross,Math.sin(a)*r);\n          vv.copy(origin[j]).addScaledVector(bs.copy(dest).sub(center),u);\n          if (j<=steps && u<0.60) {\n            // The first visible ring follows the cap tangent as it leaves the root.\n            bs.copy(origin[j]).sub(bobRows[5][lo+j]).normalize();\n            const span = Math.max(0.020,center.y-dest.y);\n            nn.copy(origin[j]).addScaledVector(bs,u*span/Math.max(Math.abs(bs.y),0.54));\n            vv.lerp(nn, 1-sstep(0.08,0.60,u));\n          }\n          line.push(vv.lerp(target,blend).clone());\n        }\n        rows.push(line);\n      }\n      const end = dest.clone().addScaledVector(axis,0.010);\n      const skin = gridGeo(rows, {\n        wrapU: true, poles: { end },\n        outward: (p,o) => o.copy(center).lerp(dest,clamp((p.y-center.y)/(dest.y-center.y),0,1)),\n      });\n      const P = skin.attributes.position, UV = skin.attributes.uv, N = skin.attributes.normal;\n      const normal = g.attributes.normal, lay = new Float32Array(P.count*3), stride = origin.length+1;\n      for (let j = 0; j < P.count; j++) {\n        vv.fromBufferAttribute(P,j).sub(HEAD_C).normalize().applyQuaternion(qp);\n        const d = Math.max(0.04,1+vv.y);\n        UV.setXY(j,vv.x/d,vv.z/d);\n        const row = Math.floor(j/stride);\n        const turn = Math.max(0,-Math.cos(-Math.PI/2 + (j % stride)/origin.length * TAU));\n        lay[j*3] = Math.abs(az)>2.35 ? 3.35 : 3.5 + (Math.abs(az)<1.4 ? 0.18*turn : 0); lay[j*3+1] = 1 - (row === 0 ? 0 : levels[row-1] ?? 1); lay[j*3+2] = 2;\n      }\n      // Coincident outer boundary vertices share normals with the shell.\n      for(let j=0;j<=steps;j++) {\n        const k = 4*(nA+1) + lo+j;\n        vv.fromBufferAttribute(normal,k).multiplyScalar(0.64).addScaledVector(nn.fromBufferAttribute(N,j),0.36).normalize();\n        normal.setXYZ(k,vv.x,vv.y,vv.z);\n        col[k*3+1] = 1;\n        N.setXYZ(j,vv.x,vv.y,vv.z);\n        if(j===0) N.setXYZ(origin.length,vv.x,vv.y,vv.z);\n      }\n      all.push(skin); cols.push(lay);\n    }\n    const merge = mergeGeometries(all);\n    const color = new Float32Array(merge.attributes.position.count * 3);\n    let offset = 0; for (const a of cols) { color.set(a, offset); offset += a.length; }\n    for (const geom of all) geom.dispose();\n    return { geo: merge, col: color };\n  }\n  return { geo: g, col };\n}\n"],
     ['cap: tooth profile helper',
       'function buildBobCap(pole = null, hat = null, D = null, bob = true) {\n',
       `const S3_TEETH = ${JSON.stringify(S3_TEETH)};\n` +

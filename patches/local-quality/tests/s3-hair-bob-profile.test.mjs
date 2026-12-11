@@ -6,44 +6,83 @@ import { sourceLoadedActorFixture } from '../../splatoon3/tests/source-loaded-ac
 const GEO = 'src/game/character-geo.js';
 const bytes = ({array}) => Buffer.from(array.buffer, array.byteOffset, array.byteLength);
 
-test('Bob side and rear are resculpted without changing the fringe, hats or far mesh', async () => {
+test('Bob has six closed terminal parts joined along the scalp arc, while hats and far remain unchanged', async () => {
   const extraExports = "export {getHairStyle} from './src/game/character-geo.js';";
-  const next = await sourceLoadedActorFixture({ extraExports, sourceOnly: true });
+  const next = await sourceLoadedActorFixture({ extraExports, sourceOnly: true, transform: adaptBuildSource });
   const prior = await sourceLoadedActorFixture({
     extraExports, sourceOnly: true,
     transform(rel, raw) {
       const s = adaptBuildSource(rel, raw);
       if (rel !== GEO) return s;
-      const old = s.replace(/const iwBobProfile = bob[^;]+;/, 'const iwBobProfile = false;');
-      assert.notEqual(old, s, 'the counterfactual restores the preceding Bob case');
+      const old = s.replace(/const iwBobHaircut = bob[^;]+;/, 'const iwBobHaircut = false;')
+        .replace(/const iwBobProfile = bob[^;]+;/, 'const iwBobProfile = false;');
+      assert.notEqual(old, s, 'counterfactual disables bare near-geometry only');
       return old;
     },
   });
   for (const [hat, lod] of [[0,'hero'],[0,'game'],[0,'far'],[1,'hero'],[1,'game']]) {
     const style = { hair: 3, hat, brows: 0 };
     const [a,b] = [next,prior].map(x => x.getHairStyle(style,lod).geo);
-    assert.deepEqual(bytes(a.index),bytes(b.index),'same indexed surface');
-    const ap = a.attributes.position, bp = b.attributes.position;
+    const {position:p, normal:n, color:c} = a.attributes;
+    const isCuff = i => c.getX(i) > 3.30 && c.getX(i) < 3.7 && c.getZ(i) === 2;
     if (hat || lod === 'far') {
-      assert.deepEqual(bytes(ap),bytes(bp),'hat/low silhouette stays unchanged');
+      assert.deepEqual(bytes(p),bytes(b.attributes.position),'hat/low silhouette stays unchanged');
+      assert.deepEqual(bytes(a.index),bytes(b.index),'hat/low triangles stay unchanged');
       continue;
     }
-    let side = 0, rear = 0, front = 0;
-    for (let i=0;i<ap.count;i++) {
-      const dz = ap.getZ(i)-bp.getZ(i), dx = ap.getX(i)-bp.getX(i);
-      if (bp.getZ(i) > 0.12 && Math.abs(bp.getX(i)) < 0.055) front = Math.max(front, Math.hypot(dx, dz, ap.getY(i)-bp.getY(i)));
-      if (bp.getZ(i) < -0.09) rear = Math.max(rear, dz);
-      if (bp.getZ(i) > 0.035 && Math.abs(bp.getX(i)) > 0.145) side = Math.max(side, Math.abs(ap.getX(i))-Math.abs(bp.getX(i)));
+    const key = i => [p.getX(i),p.getY(i),p.getZ(i)].map(v=>v.toFixed(6)).join('/');
+    const shell = new Map();
+    const neighbors = new Map();
+    for (let i = 0; i < p.count; i++) {
+      if (isCuff(i)) neighbors.set(i,[]);
+      else if (c.getX(i) === 3 && c.getZ(i) === 2) shell.set(key(i),i);
     }
-    assert.ok(front < 0.0001, 'forehead remains fixed');
-    assert.ok(rear >= 0.005 && side >= 0.005, 'back retracts while the cheek section gains width');
+    for (let i = 0; i < a.index.count; i+=3) {
+      const tri=[a.index.getX(i),a.index.getX(i+1),a.index.getX(i+2)];
+      if (!tri.every(isCuff)) continue;
+      for (let j=0;j<3;j++) for(let k=j+1;k<3;k++) {
+        neighbors.get(tri[j]).push(tri[k]); neighbors.get(tri[k]).push(tri[j]);
+      }
+    }
+    const seen = new Set(), terms = [];
+    for (const i of neighbors.keys()) {
+      if (seen.has(i)) continue;
+      const q=[i]; seen.add(i);
+      for(let j=0;j<q.length;j++) for(const nb of neighbors.get(q[j])) {
+        if(!seen.has(nb)) { seen.add(nb); q.push(nb); }
+      }
+      let seam=0;
+      for(const k of q){
+        if(c.getY(k)!==1) continue;
+        const m=shell.get(key(k));
+        if(m===undefined) continue;
+        assert.ok(Math.hypot(n.getX(k)-n.getX(m),n.getY(k)-n.getY(m),n.getZ(k)-n.getZ(m)) < 1e-5,
+          'surface continuity through the matched cap normal');
+        seam++;
+      }
+      assert.ok(seam>=4, 'a cuff reuses the visible cap arc, rather than floating near it');
+      const low = q.reduce((a,b)=>p.getY(a)<p.getY(b)?a:b);
+      terms.push([p.getX(low),p.getY(low),p.getZ(low)]);
+    }
+    assert.equal(terms.length,6, 'one cheek, outer rear and inner rear tip on each side');
+    for(const side of [-1,1]){
+      const [inner,outer,cheek]=terms.filter(t=>t[0]*side>0).sort((a,b)=>a[2]-b[2]);
+      assert.ok(Math.abs(inner[0])<0.11 && Math.abs(outer[0])>0.14 && Math.abs(cheek[0])>0.13);
+      assert.ok(outer[2]-inner[2]>0.09 && cheek[2]-outer[2]>0.13);
+      // Neutral archival tips have almost level bottoms; only the cheek
+      // consistently extends lower. Perspective changes which of the rear
+      // tips looks lower, so don’t assert their ordering from one crop.
+      const ends=[inner[1],outer[1],cheek[1]];
+      assert.ok(Math.max(...ends)-Math.min(...ends)<0.034, `comparable lengths ${ends}`);
+      assert.ok(cheek[1]<=Math.min(inner[1],outer[1])+0.008, `longer cheek ${ends}`);
+    }
   }
 });
 
 test('Bob stays in front of the raised eyelid and covers the nape cutout', async () => {
   let seed = 0x51a7c0de;
   const random = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
-  const { THREE, Character } = await sourceLoadedActorFixture({ random });
+  const { THREE, Character } = await sourceLoadedActorFixture({ random, transform: adaptBuildSource });
   const camera = new THREE.PerspectiveCamera(36, 1, 0.01, 100);
   camera.position.set(1.15, 1.28, 1.5);
   camera.lookAt(0, 1.10, 0);
