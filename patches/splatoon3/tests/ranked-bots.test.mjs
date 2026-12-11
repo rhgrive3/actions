@@ -1,0 +1,958 @@
+import test from 'node:test';
+import { readFileSync } from 'node:fs';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { installRankedBots } from '../runtime/ranked/bots.mjs';
+import { createRankedStage } from '../runtime/ranked/stages.mjs';
+import { getMap3Stage } from '../../../inkwave-public/src/world/stages/map3-data.js';
+
+class Vec3 {
+  constructor(x = 0, y = 0, z = 0) { this.set(x, y, z); }
+  set(x = 0, y = 0, z = 0) { this.x = x; this.y = y; this.z = z; return this; }
+  copy(v) { return this.set(v.x, v.y, v.z); }
+  lengthSq() { return this.x * this.x + this.y * this.y + this.z * this.z; }
+  length() { return Math.sqrt(this.lengthSq()); }
+  multiplyScalar(s) { this.x *= s; this.y *= s; this.z *= s; return this; }
+}
+
+// ext10-4870005056: HT-8/HT-9 must exercise the production hidden-target
+// gate, not a stubbed _trackedTarget. Extract the real _targetHidden /
+// _trackedTarget methods from inkwave-public/src/game/bots.js (same
+// extraction pattern as bot-ai-hidden-truth.test.mjs) and compose them
+// onto the fake brain, so removing the sighting gate in production code
+// fails these fixtures.
+function extractBotsMethod(src, name) {
+  const start = src.indexOf(`  ${name}(`);
+  assert.ok(start >= 0, `${name} must exist in bots.js`);
+  const braceStart = src.indexOf('{', start);
+  let depth = 0;
+  for (let i = braceStart; i < src.length; i++) {
+    if (src[i] === '{') depth++;
+    else if (src[i] === '}' && --depth === 0) return src.slice(start, i + 1);
+  }
+  assert.fail(`${name} body must be extractable`);
+}
+let _prodHiddenMethods = null;
+function installProductionHiddenGate(brain) {
+  if (!_prodHiddenMethods) {
+    const botsSrc = fs.readFileSync(
+      path.join(path.dirname(fileURLToPath(import.meta.url)), '../../../inkwave-public/src/game/bots.js'),
+      'utf8',
+    );
+    const methods = ['_targetHidden', '_trackedTarget'].map((n) => extractBotsMethod(botsSrc, n)).join(',\n');
+    _prodHiddenMethods = new Function('THREE', `return ({${methods}});`)({ Vector3: Vec3 });
+  }
+  brain._targetHidden = _prodHiddenMethods._targetHidden;
+  brain._trackedTarget = _prodHiddenMethods._trackedTarget;
+}
+
+class FakeBotBrain {
+  constructor(actor) {
+    this.a = actor;
+    this.path = null; this.pi = 0; this.repath = 0; this.jumpCd = 0;
+    this.mvYaw = actor.yaw; this.mvMag = 0; this.noProg = 0;
+    this.pathCalls = []; this.tailCalls = [];
+    this.routeWorks = true;
+  }
+  update(dt) {
+    this.a.intent.fire = false;
+    this.a.intent.sub = true; // ranked actions must suppress native bomb throws
+    if (this.nativeInput) Object.assign(this.a.intent, this.nativeInput);
+    if (this.nativeMode) this.mode = this.nativeMode;
+    this._footPaint = !!this.nativeFootPaint;
+    this._tail(dt, this._steer(dt), 0, 0, 6, false);
+    return 'native-update';
+  }
+  _pathTo(target, maxUp) {
+    this.pathCalls.push({ target: { x: target.x, y: target.y, z: target.z }, maxUp });
+    if (!this.routeWorks) { this.path = null; this.repath = 1; return false; }
+    this.path = [0]; this.pi = 0; this.repath = 1; return true;
+  }
+  _steer() { return new Vec3(0, 0, 0); }
+  _tail(dt, move, yaw, pitch, aimDist, wantMove) {
+    this.tailCalls.push({ dt, move: { x: move.x, y: move.y, z: move.z }, yaw, pitch, aimDist, wantMove });
+    this.a.intent.move.copy(move);
+  }
+}
+
+for (const hz of [30, 60, 120]) test(`Tower duels keep native fire/release and rider position at ${hz} Hz`, () => {
+  for (const fire of [true, false]) {
+    const { actor, brain, engine } = setup('tower', 'ride', [0, 1, 0], { pos: new Vec3(0, 1, 0) });
+    engine.rule.state = { position: [0, 1, 0] };
+    brain.nativeMode = 'fight';
+    brain.nativeInput = { fire, jump: true };
+    brain.target = { team: 1, alive: true, pos: new Vec3(0, 1, 5) };
+    brain.seeTimer = 1;
+    brain.mvMag = 1;
+    brain._needJump = true;
+    brain.update(1 / hz);
+    assert.equal(actor.intent.fire, fire, 'charge release must survive the ranked wrapper');
+    assert.equal(brain.mode, 'fight');
+    assert.equal(actor.intent.jump, false);
+    assert.equal(brain.mvMag, 0);
+    assert.deepEqual(actor.intent.move, new Vec3());
+    assert.equal(brain.pathCalls.length, 0, 'the objective must not replace a visible duel');
+  }
+});
+
+test('ranked refill preserves the native swim cycle, then resumes objective input', () => {
+  const { actor, brain } = setup('tower', 'ride');
+  brain.nativeMode = 'refill';
+  brain.nativeInput = { fire: false, squid: true };
+  brain.update(1 / 60);
+  assert.equal(actor.intent.squid, true);
+  assert.equal(actor.intent.fire, false);
+  assert.equal(brain.pathCalls.length, 0);
+  brain.nativeMode = 'paint';
+  brain.update(1 / 60);
+  assert.equal(brain.pathCalls.length, 1);
+});
+
+function setup(mode, action, pos = [4, 0, 0], actorOptions = {}, nav = null) {
+  const initialPos = actorOptions.pos instanceof Vec3 ? actorOptions.pos : new Vec3(...(actorOptions.pos || [0, 0, 0]));
+  const actor = {
+    team: 0, slot: 1, nid: null, alive: true, grounded: true, remote: false,
+    superJumpState: false, form: 'human', groundTeam: 0, ink: 100, yaw: 0,
+    pos: initialPos, aimPoint: new Vec3(),
+    weapon: { weight: 'middle', kind: 'shooter' }, weaponRunner: { charging: false },
+    intent: { move: new Vec3(), fire: false, sub: false, jump: false, squid: false, special: false, throw: false },
+    ...actorOptions,
+  };
+  const goal = { pos, action };
+  const seen = [];
+  const engine = {
+    mode,
+    frame: { actors: [{ id: '0:1', team: 0, pos: [actor.pos.x, actor.pos.y, actor.pos.z], alive: true, grounded: true, remote: false, weight: 'middle' }], inputs: {} },
+    stage: { tower: { halfSize: 1.4 } },
+    rule: { botGoal(frameActor, frame) { seen.push({ actor: frameActor, frame }); return goal; } },
+  };
+  const match = { ranked: engine, playing: () => true };
+  class LocalBotBrain extends FakeBotBrain {}
+  installRankedBots({ G: { match, nav }, BotBrain: LocalBotBrain });
+  return { actor, brain: new LocalBotBrain(actor), engine, goal, seen, match };
+}
+
+test('ranked bots path to rule-owned paint goals and keep the normal aim/movement tail', () => {
+  const { actor, brain, goal, seen } = setup('zones', 'paint', [5, 0, 0]);
+  assert.equal(brain.update(1 / 60), 'native-update');
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0].actor.id, '0:1');
+  assert.deepEqual(brain.pathCalls[0].target, { x: 5, y: 0, z: 0 });
+  assert.equal(brain.tailCalls.length, 1);
+  assert.equal(brain.mode, 'ranked');
+  assert.equal(actor.intent.fire, true);
+  assert.equal(actor.intent.sub, false);
+  assert.ok(brain.tailCalls[0].yaw > 0);
+  assert.equal(brain.tailCalls[0].wantMove, false);
+  assert.equal(goal.action, 'paint');
+});
+
+test('ranked bot keeps a world-space aim point near the origin', () => {
+  const { brain, goal } = setup('zones', 'paint', [1, 0, 0]);
+  goal.aim = { x: 0, y: 0, z: 1 };
+
+  brain.update(1 / 60);
+
+  assert.ok(brain.tailCalls[0].aimDist < 2,
+    'a world point one unit from the actor must not become a sixteen-unit direction ray');
+  assert.equal(brain.tailCalls[0].yaw, 0);
+});
+
+test('Tower Control bots jump onto the moving deck, then hold position while riding', () => {
+  const { actor, brain, engine } = setup('tower', 'ride', [1, 1, 0], { pos: new Vec3(0, 0, 0) });
+  brain.update(1 / 60);
+  assert.equal(brain.pathCalls[0].maxUp, 4.2);
+  assert.equal(actor.intent.jump, true);
+  assert.equal(brain.tailCalls.length, 1);
+
+  actor.pos.set(0.9, 0.8, 0);
+  engine.frame.actors[0].pos = [actor.pos.x, actor.pos.y, actor.pos.z];
+  actor.intent.jump = false;
+  brain.update(1 / 60);
+  assert.equal(actor.intent.jump, false);
+  assert.deepEqual(actor.intent.move, new Vec3(0, 0, 0));
+});
+
+test('Rainmaker bots paint the shield, carry and charge toward the goal', () => {
+  const shield = setup('rainmaker', 'barrier', [0, 0, -4]);
+  shield.brain.update(1 / 60);
+  assert.equal(shield.actor.intent.fire, true);
+  assert.equal(shield.actor.intent.sub, false);
+
+  const carrier = setup('rainmaker', 'carry', [8, 0, 0], { groundTeam: 1 });
+  carrier.brain.update(1 / 60);
+  assert.equal(carrier.actor.intent.fire, true);
+  assert.equal(carrier.actor.intent.squid, true);
+  assert.equal(carrier.brain.mode, 'ranked');
+});
+
+test('Rainmaker shield aim extends range while preserving the native smoothed angles', () => {
+  const { actor, brain } = setup('rainmaker', 'barrier', [0, 0, -9]);
+  const smoothedYaw = 0.37, smoothedPitch = -0.21;
+  brain._tail = function (dt, move, yaw, pitch, aimDist, wantMove) {
+    this.tailCalls.push({ dt, move: { x: move.x, y: move.y, z: move.z }, yaw, pitch, aimDist, wantMove });
+    actor.aimYaw = smoothedYaw;
+    actor.aimPitch = smoothedPitch;
+    actor.intent.move.copy(move);
+  };
+
+  brain.update(1 / 60);
+
+  const distance = brain.tailCalls[0].aimDist;
+  const cp = Math.cos(smoothedPitch);
+  const expected = new Vec3(
+    actor.pos.x + Math.sin(smoothedYaw) * cp * distance,
+    actor.pos.y + 1.1 + Math.sin(smoothedPitch) * distance,
+    actor.pos.z + Math.cos(smoothedYaw) * cp * distance,
+  );
+  assert.ok(distance > 6, 'the shield is beyond BotBrain tail’s generic six-unit ray');
+  assert.deepEqual(actor.aimPoint, expected, 'the extended aim point follows the tail’s smoothed yaw and pitch');
+  assert.ok(Math.abs(Math.hypot(actor.aimPoint.x - actor.pos.x,
+    actor.aimPoint.y - actor.pos.y - 1.1, actor.aimPoint.z - actor.pos.z) - distance) < 1e-9,
+  'the projected smoothed ray retains the actual shield distance');
+});
+
+test('Rainmaker carrier releases the full charge, then starts the next charge cycle', () => {
+  const carrier = setup('rainmaker', 'carry', [8, 0, 0]);
+  carrier.engine.rule.state = { carrier: '0:1', charge: { seconds: 1 } };
+  carrier.brain.update(1 / 60);
+  assert.equal(carrier.actor.intent.fire, false, 'the charged input edge releases the dedicated Rainmaker shot');
+
+  carrier.engine.rule.state.charge.seconds = 0;
+  carrier.brain.update(1 / 60);
+  assert.equal(carrier.actor.intent.fire, true, 'the bot starts charging again after the release frame');
+});
+
+test('Clam bots collect and throw on a dedicated edge without triggering bombs', () => {
+  const pickup = setup('clams', 'collect', [4, 0, 0]);
+  pickup.brain.update(1 / 60);
+  assert.equal(pickup.actor.intent.fire, true, 'a collector off its own ink paints the walk');
+  assert.equal(pickup.actor.intent.sub, false);
+  assert.ok(pickup.brain.pathCalls.length > 0);
+
+  const thrower = setup('clams', 'throw', [4, 0, 0]);
+  thrower.brain.update(1 / 60);
+  assert.equal(thrower.actor.intent.throw, true);
+  assert.equal(thrower.actor.intent.sub, false);
+  assert.ok(thrower.brain.tailCalls[0].pitch < 0, 'the bot compensates for the throw loft when aiming at the basket');
+  thrower.actor.intent.throw = false;
+  thrower.brain.update(1 / 60);
+  assert.equal(thrower.actor.intent.throw, false);
+  thrower.brain.update(1);
+  assert.equal(thrower.actor.intent.throw, true);
+  assert.equal(thrower.actor.intent.sub, false);
+});
+
+test('Clam bots hold the power throw until the native aim spring reaches the target', () => {
+  const { actor, brain } = setup('clams', 'throw', [4, 0, 0]);
+  brain.aimYaw = 1.3;
+  brain.aimPitch = 0.3;
+  brain.update(1 / 60);
+  assert.equal(actor.intent.throw, false, 'turning must not release a misaligned clam');
+  assert.equal(brain._rankedThrowCd, 0, 'no cooldown before a real throw');
+  brain.aimYaw = brain.tailCalls.at(-1).yaw;
+  brain.aimPitch = brain.tailCalls.at(-1).pitch;
+  brain.update(1 / 60);
+  assert.equal(actor.intent.throw, true, 'aligned real aim can throw');
+  assert.equal(brain._rankedThrowCd, 0.9);
+});
+
+test('Clam carrier keeps moving toward the basket until a throw can reach it', () => {
+  const thrower = setup('clams', 'throw', [20, 0, 0]);
+  thrower.brain.update(1 / 60);
+  assert.equal(thrower.actor.intent.throw, false);
+  assert.ok(thrower.brain.pathCalls.length > 0);
+});
+
+test('Clam collectors paint the walk off their own ink, keep the far own-ink swim, and stop firing when empty', () => {
+  const walk = setup('clams', 'collect', [4, 0, 0]);
+  walk.brain.update(1 / 60);
+  assert.equal(walk.actor.intent.fire, true);
+  assert.equal(walk.actor.intent.squid, false);
+
+  const swim = setup('clams', 'collect', [8, 0, 0], { groundTeam: 1 });
+  swim.brain.update(1 / 60);
+  assert.equal(swim.actor.intent.fire, false, 'a far swim on its own ink keeps the squid route');
+  assert.equal(swim.actor.intent.squid, true);
+
+  const arrival = setup('clams', 'collect', [2, 0, 0], { groundTeam: 1 });
+  arrival.brain.update(1 / 60);
+  assert.equal(arrival.actor.intent.fire, true, 'the last three metres on own ink are walked and fired');
+  assert.equal(arrival.actor.intent.squid, false);
+
+  const empty = setup('clams', 'collect', [4, 0, 0], { ink: 2 });
+  empty.brain.update(1 / 60);
+  assert.equal(empty.actor.intent.fire, false, 'no ink means no collection fire');
+});
+
+test('Clam collectors, carriers and defenders fight a visible enemy within sixteen metres through the native tail', () => {
+  for (const action of ['collect', 'carry', 'defend']) {
+    const { actor, brain } = setup('clams', action, [6, 0, 0]);
+    brain.nativeMode = 'fight';
+    brain.nativeInput = { fire: true };
+    brain.target = { team: 1, alive: true, pos: new Vec3(0, 0, 8) };
+    brain.seeTimer = 1;
+    brain.update(1 / 60);
+    assert.equal(actor.intent.fire, true, `${action} keeps the native fire from the visible duel`);
+    assert.equal(brain.mode, 'fight', `${action} hands control to the native combat tail`);
+    assert.equal(brain.pathCalls.length, 0, `${action} must not replace a visible duel with objective steering`);
+
+    brain.target = { team: 1, alive: true, pos: new Vec3(0, 0, 20) };
+    brain.update(1 / 60);
+    assert.equal(brain.mode, 'ranked', `${action} resumes objective steering beyond sixteen metres`);
+  }
+});
+
+test('a clam throw keeps its rule-owned aim and release with a visible enemy nearby', () => {
+  const { actor, brain } = setup('clams', 'throw', [4, 0, 0]);
+  brain.nativeMode = 'fight';
+  brain.target = { team: 1, alive: true, pos: new Vec3(0, 0, 8) };
+  brain.seeTimer = 1;
+  brain.update(1 / 60);
+  assert.equal(brain.mode, 'ranked', 'a scoring throw is not hijacked into a duel');
+  assert.ok(brain.pathCalls.length > 0);
+  assert.equal(actor.intent.throw, true);
+});
+
+test('a bot uses a clear short route when a ranked objective has no static nav node', () => {
+  const { actor, brain } = setup('tower', 'ride', [2, 1, 0]);
+  brain.routeWorks = false;
+  brain.update(1 / 60);
+  assert.deepEqual(actor.intent.move, new Vec3(1, 0, 0));
+  assert.equal(actor.intent.jump, true);
+});
+
+test('Clam carriers heading for a distant basket duel a visible enemy instead of walking past it', () => {
+  for (const [action, pos, duel] of [['throw', [40, 0, 0], true], ['collect', [6, 0, 0], true], ['throw', [3, 0, 0], false]]) {
+    const { actor, brain } = setup('clams', action, pos);
+    brain.nativeMode = 'fight';
+    brain.nativeInput = { fire: true };
+    brain.target = { team: 1, alive: true, pos: new Vec3(0, 0, 6) };
+    brain.seeTimer = 1;
+    brain.update(1 / 60);
+    if (duel) {
+      assert.equal(brain.mode, 'fight', action + ' keeps the native duel');
+      assert.equal(actor.intent.fire, true);
+      assert.equal(brain.pathCalls.length, 0, 'the objective does not replace the duel');
+    } else assert.equal(brain.mode, 'ranked', 'a throw already in reach keeps the objective');
+  }
+});
+
+test('ranked steering keeps the native enemy-ink foot paint instead of walking through enemy ink', () => {
+  for (const [mode, action] of [['clams', 'throw'], ['clams', 'collect'], ['zones', 'paint'], ['tower', 'ride']]) {
+    const { actor, brain } = setup(mode, action, [40, 0, 0], { groundTeam: 2 });
+    brain.nativeFootPaint = true;
+    brain.nativeInput = { fire: true };
+    brain.update(1 / 60);
+    assert.equal(actor.intent.fire, true, mode + '/' + action + ' fires at the enemy ink underfoot');
+    assert.equal(actor.intent.squid, false);
+    assert.equal(brain.tailCalls.at(-1).pitch, -0.42, 'aimed down at the floor');
+  }
+  // Without the native decision (e.g. a visible enemy or no ink), objective steering is unchanged.
+  const { actor, brain } = setup('clams', 'throw', [40, 0, 0], { groundTeam: 2 });
+  brain.nativeInput = { fire: true };
+  brain.update(1 / 60);
+  assert.equal(actor.intent.fire, false);
+});
+
+test('ranked objective fire releases charge weapons at their full-charge point', () => {
+  for (const kind of ['splatling', 'charger', 'stringer', 'splatana']) {
+    const { actor, brain } = setup('zones', 'paint', [5, 0, 0], { weapon: { weight: 'middle', kind }, weaponRunner: { charging: true, charge: 0.4 } });
+    brain.chargeRelease = 0.96;
+    brain.update(1 / 60);
+    assert.equal(actor.intent.fire, true, kind + ' keeps charging below the release point');
+    actor.weaponRunner.charge = 0.97;
+    brain.update(1 / 60);
+    assert.equal(actor.intent.fire, false, kind + ' releases at full charge');
+    actor.weaponRunner = { charging: false, charge: 0, streaming: kind === 'splatling' };
+    brain.update(1 / 60);
+    assert.equal(actor.intent.fire, kind !== 'splatling', 'a Splatling waits for its stream before the next spin-up');
+  }
+  const shooter = setup('zones', 'paint', [5, 0, 0], { weaponRunner: { charging: true, charge: 1 } });
+  shooter.brain.update(1 / 60);
+  assert.equal(shooter.actor.intent.fire, true, 'hold-to-fire weapons keep the held objective fire');
+});
+
+test('Phase 4 Layer 4 (Role 8): ranked zones resets refill on death (RK-3) and protects pitch/patrol with G.paint (RK-1/RK-2)', () => {
+  // 1. RK-3: death clears stale refill/retreat mode immediately
+  const { actor, brain } = setup('zones', 'paint', [0.4, 0, 8.2], {
+    pos: [0.4, 0, 8.2],
+    weapon: { weight: 'middle', kind: 'shooter', range: 12 },
+  });
+  actor.alive = false;
+  brain.mode = 'refill';
+  brain.refillUntil = 0.9;
+  brain.retreatT = 2.0;
+  brain.update(1 / 60);
+  assert.equal(brain.mode, 'paint', 'death must clear refill mode so respawn timer is never counted as refill');
+  assert.equal(brain.refillUntil, 0);
+  assert.equal(brain.retreatT, 0);
+
+  // 2. RK-1 & RK-2: with G.paint present, standing near zone goal.pos keeps level paint pitch (not -1.10) & patrols
+  const paintActor = {
+    team: 0, slot: 0, nid: 1, alive: true, grounded: true, remote: false,
+    superJumpState: false, form: 'kid', groundTeam: 1, ink: 100, yaw: 0,
+    pos: new Vec3(0.4, 0, 8.2), vel: new Vec3(), aimPoint: new Vec3(),
+    weapon: { weight: 'middle', kind: 'shooter', range: 12 },
+    weaponRunner: { charging: false, cooldown: 0 },
+    intent: { move: new Vec3(), fire: false, sub: false, jump: false, squid: false, special: false, throw: false },
+  };
+  let capturedPitch = NaN;
+  let capturedMove = null;
+  class ZoneBrain {
+    constructor(a) { this.a = a; this.mode = 'paint'; this.t = 1.0; this.path = null; this.pi = 0; this.repath = 0; this.jumpCd = 0; this.sweep = 0; }
+    update() { this._tail(1 / 60, new Vec3(), 0, -0.1, 6, false); }
+    _steer() { return new Vec3(); }
+    _pathTo() { return false; }
+    _wet() { return false; }
+    _tail(dt, move, yaw, pitch) { capturedPitch = pitch; capturedMove = move; }
+  }
+  const zoneG = {
+    match: {
+      mode: 'zones', playing: () => true,
+      ranked: {
+        mode: 'zones',
+        frame: { actors: [{ id: '1', team: 0, slot: 0, pos: [0.4, 0, 8.2], alive: true, grounded: true, remote: false }], inputs: {} },
+        rule: { botGoal: () => ({ pos: [0, 0, 8], action: 'paint' }) },
+      },
+    },
+    paint: {
+      regionStats(x, _y, z, _r, _t, out) {
+        const o = out || {};
+        const unpainted = x > 1 && z > 9;
+        o.own = unpainted ? 0.05 : 0.95; o.enemy = 0; o.empty = unpainted ? 0.95 : 0.05; o.n = 16;
+        return o;
+      },
+    },
+  };
+  installRankedBots({ G: zoneG, BotBrain: ZoneBrain, PLAYER: { jumpVel: 8.4, gravity: 25 } });
+  const zb = new ZoneBrain(paintActor);
+  zb.update(1 / 60);
+  assert.ok(Number.isFinite(capturedPitch) && capturedPitch > -0.35, `zones paint pitch must not look straight down into floor (got ${capturedPitch})`);
+  assert.equal(zb._turfPaintPitchReady, true);
+  assert.equal(zb._turfPaintNeedPaint, true);
+  assert.ok(capturedMove && Math.hypot(capturedMove.x, capturedMove.z) > 0.5, 'zone patrol must produce active move toward unpainted quadrant');
+});
+
+test('Tower boarding uses actual live collider rather than nearby floor or escort goal', () => {
+  const board = setup('tower', 'ride', [1, 0.28, 0]);
+  board.engine.rule.state = { position: [1, 0.28, 0] };
+  board.match.rankedWorld = { towerBlockId: 9 };
+  board.actor.ground = { hit: true, block: 8 };
+  board.brain.update(1 / 60);
+  assert.equal(board.actor.intent.jump, true, 'nearby floor is not the deck');
+  const escort = setup('tower', 'defend', [0.5, 0, 0]);
+  escort.engine.rule.state = { position: [8, 1, 0] };
+  escort.match.rankedWorld = { towerBlockId: 9 };
+  escort.actor.ground = { hit: true, block: 8 };
+  escort.brain._steer = () => new Vec3(1, 0, 0);
+  escort.brain.update(1 / 60);
+  assert.deepEqual(escort.actor.intent.move, new Vec3(1, 0, 0), 'escort goal must not freeze navigation');
+});
+test('actual grounded Tower riders suppress late native jump requests without changing fire', () => {
+  for (const duel of [false, true]) {
+    const { actor, brain, engine, match } = setup('tower', 'defend', [1, 1, 0], { pos: new Vec3(1, 1, 0) });
+    engine.rule.state = { position: [1, 1, 0] };
+    match.rankedWorld = { towerBlockId: 9 };
+    actor.ground = { hit: true, block: 9 };
+    brain.nativeMode = 'fight';
+    brain.nativeInput = { fire: true, jump: true };
+    if (duel) {
+      brain.target = { team: 1, alive: true, pos: new Vec3(1, 1, 5) };
+      brain.seeTimer = 1;
+    }
+    const tail = brain._tail;
+    brain._tail = function (...args) {
+      tail.apply(this, args);
+      actor.intent.jump = true;
+      this._needJump = true;
+    };
+    brain.update(1 / 60);
+    assert.equal(actor.intent.jump, false);
+    assert.equal(brain._needJump, false);
+    assert.equal(actor.intent.fire, true);
+    assert.deepEqual(actor.intent.move, new Vec3());
+  }
+});
+
+// HT-8 (m3-r8 H-1): rainmaker carrier aim must come from the last sighting
+// while the target is hidden (seeTimer in (0,1]), never from its live
+// position/velocity behind cover. Moving only the true position must not
+// change the aim.
+test('HT-8: rainmaker carrier aim uses last sighting while target hidden', () => {
+  const { brain, engine } = setup('rainmaker', 'carry', [8, 0, 0]);
+  engine.rule.state = { carrier: '0:1', charge: { seconds: 0 } };
+  brain.target = { team: 1, alive: true, form: 'squid', smoothY: 0, pos: new Vec3(40, 0, 0), vel: new Vec3(10, 0, 0) };
+  brain.seeTimer = 0.5;
+  // Recorded sighting: production gate (_targetHidden) requires hasLastSeen;
+  // the ghost comes from lastSeenPos via the real _trackedTarget().
+  brain.hasLastSeen = true;
+  brain.lastSeenPos = new Vec3(0, 0, 5);
+  brain._lastSeenForm = 'kid';
+  installProductionHiddenGate(brain);
+  brain.update(1 / 60);
+  const tail = brain.tailCalls[brain.tailCalls.length - 1];
+  assert.ok(Math.abs(tail.yaw) < 0.01, `carrier must aim at last sighting (yaw~0), got ${tail.yaw}`);
+  assert.ok(tail.aimDist < 10, `carrier aimDist must use last-sighting distance (~5m), got ${tail.aimDist}`);
+});
+
+// HT-9 (m3-r8 H-1): the ranked escort/duel delegation must be decided by the
+// last sighting distance while hidden, not by the live enemy position.
+// Flipping only the true position must not change the decision.
+test('HT-9: ranked duel delegation ignores hidden live enemy position', () => {
+  const duelPathCalls = (livePos, ghostPos) => {
+    const { brain, engine } = setup('tower', 'ride', [4, 0, 0], { pos: new Vec3(0, 1, 0) });
+    engine.rule.state = { position: [4, 0, 0] };
+    brain.target = { team: 1, alive: true, pos: livePos };
+    brain.seeTimer = 0.5;
+    brain.hasLastSeen = true;
+    brain.lastSeenPos = ghostPos;
+    brain._lastSeenForm = 'kid';
+    installProductionHiddenGate(brain);
+    brain.update(1 / 60);
+    return brain.pathCalls.length;
+  };
+  // The live position must never change the decision (anti-cheat core).
+  const nearLive = duelPathCalls(new Vec3(0, 1, 5), new Vec3(0, 1, 40));
+  const farLive = duelPathCalls(new Vec3(0, 1, 40), new Vec3(0, 1, 40));
+  assert.equal(nearLive, farLive, 'flipping only the hidden live position must not change the decision');
+  assert.ok(nearLive >= 1, 'last sighting far: live near position must not trigger duel delegation');
+  // ext10 (CodeRabbit 4871355110, fix 46cf5c0): a strictly hidden target is
+  // never treated as a visible duel outside Clam Blitz, so a near last
+  // sighting keeps the objective route instead of delegating to the duel.
+  // Before that fix this case delegated (pathCalls 0); either way the live
+  // position is not read, which the equality above pins.
+  const nearGhost = duelPathCalls(new Vec3(0, 1, 40), new Vec3(0, 1, 5));
+  assert.equal(nearGhost, duelPathCalls(new Vec3(0, 1, 5), new Vec3(0, 1, 5)),
+    'near last sighting: decision independent of the hidden live position');
+  assert.ok(nearGhost >= 1, 'strictly hidden near sighting keeps the objective route (no duel takeover)');
+});
+
+test('PR #2097 regression: anchor suppressAdvanceDuel preserves native retreat movement when mode === retreat', () => {
+  const actor = {
+    team: 0, slot: 0, nid: 1, alive: true, grounded: true, remote: false, isBot: true,
+    superJumpState: false, form: 'human', groundTeam: 0, ink: 100, yaw: 0,
+    pos: new Vec3(0, 0, -10), vel: new Vec3(), aimPoint: new Vec3(),
+    weapon: { weight: 'middle', kind: 'charger', rangeMax: 26 }, weaponRunner: { charging: false },
+    intent: { move: new Vec3(), fire: false, sub: false, jump: false, squid: false, special: false, throw: false },
+  };
+  const ally = { ...actor, nid: 2, slot: 1, pos: new Vec3(2, 0, -10), weapon: { weight: 'middle', kind: 'shooter', range: 12 }, intent: { move: new Vec3() } };
+  const ally2 = { ...actor, nid: 3, slot: 2, pos: new Vec3(-2, 0, -10), weapon: { weight: 'light', kind: 'dualies', range: 9.5 }, intent: { move: new Vec3() } };
+  const ally3 = { ...actor, nid: 4, slot: 3, pos: new Vec3(4, 0, -10), weapon: { weight: 'light', kind: 'roller', range: 6 }, intent: { move: new Vec3() } };
+  const enemy = { ...actor, team: 1, nid: 11, slot: 0, pos: new Vec3(0, 0, -2), weapon: { weight: 'middle', kind: 'shooter', range: 12 }, intent: { move: new Vec3() } };
+  const nav = {
+    nodes: [
+      { id: 0, x: 0, y: 0, z: -10, nb: [{ to: 1, cost: 10 }] },
+      { id: 1, x: 0, y: 0, z: 0, nb: [{ to: 0, cost: 10 }] },
+    ],
+    validIds: [0, 1],
+    nearest: () => 0,
+    path: () => [0, 1],
+  };
+  const engine = {
+    mode: 'zones', elapsed: 0, time: 300, revision: 1,
+    stage: { zones: [{ center: [0, 0, 0], size: [8, 8] }] },
+    frame: {
+      actors: [
+        { id: '1', team: 0, slot: 0, pos: [0, 0, -10], alive: true, grounded: true, remote: false, weight: 'middle' },
+        { id: '2', team: 0, slot: 1, pos: [2, 0, -10], alive: true, grounded: true, remote: false, weight: 'middle' },
+        { id: '3', team: 0, slot: 2, pos: [-2, 0, -10], alive: true, grounded: true, remote: false, weight: 'light' },
+        { id: '4', team: 0, slot: 3, pos: [4, 0, -10], alive: true, grounded: true, remote: false, weight: 'light' },
+        { id: '11', team: 1, slot: 0, pos: [0, 0, -2], alive: true, grounded: true, remote: false, weight: 'middle' },
+      ],
+      inputs: {},
+    },
+    rule: { state: { controllingTeam: 0, zones: [{ team: 0 }] }, botGoal: () => ({ pos: [0, 0, 0], action: 'defend' }) },
+  };
+  const match = { ranked: engine, playing: () => true };
+  const G = { match, actors: [actor, ally, ally2, ally3, enemy], nav, time: 1 };
+  class LocalBotBrain extends FakeBotBrain {}
+  installRankedBots({ G, BotBrain: LocalBotBrain });
+  const brain = new LocalBotBrain(actor);
+  brain._steer = () => new Vec3(0, 0, -1);
+  brain.target = enemy;
+  brain.seeTimer = 1;
+  // Control: in 'fight' mode, anchor suppressAdvanceDuel zeroes forward/strafe move
+  brain.nativeMode = 'fight';
+  brain.update(1 / 60);
+  assert.equal(brain.mode, 'fight');
+  assert.equal(actor.intent.move.lengthSq(), 0, 'anchor fight duel should suppress movement');
+  // In 'retreat' mode, anchor suppressAdvanceDuel must preserve native retreat movement
+  brain.nativeMode = 'retreat';
+  brain.update(1 / 60);
+  assert.equal(brain.mode, 'retreat');
+  assert.ok(actor.intent.move.lengthSq() > 0.5, 'native retreat movement must not be zeroed by suppressAdvanceDuel');
+});
+
+test('PR #2097 regression: solo bot preserves rule-owned Clams pass goal without team-tactics revalidation override', () => {
+  const { actor, brain, engine } = setup('clams', 'throw', [0, 1.2, 6], { pos: new Vec3(0, 0, 0) });
+  engine.rule.state = {
+    baskets: [{ barrierOpen: false, goal: [0, 0, 18] }, { barrierOpen: false, goal: [0, 0, -18] }],
+    inventories: { '0:1': { team: 0, small: 2, power: false } },
+  };
+  engine.rule.botGoal = () => ({ pos: [0, 1.2, 6], action: 'throw', pass: true, targetId: '2' });
+  brain.yaw = 0;
+  brain.pitch = 0;
+  brain.update(1 / 60);
+  // Solo bot (teamPlan === null) must not run team-tactics revalidateClamPassGoal (which would cancel pass when targetId is absent from G.actors).
+  assert.equal(actor.intent.throw, true, 'solo bot rule-owned pass throw must execute without team-tactics revalidation override');
+});
+
+test('PR #2097 regression: steerRanked clamps Zones regionStats probes and leash inside actual zone bounds', () => {
+  const actor = {
+    team: 0, slot: 1, nid: null, alive: true, grounded: true, remote: false,
+    superJumpState: false, form: 'human', groundTeam: 0, ink: 100, yaw: 0,
+    pos: new Vec3(1.5, 0, -13.5), aimPoint: new Vec3(),
+    weapon: { weight: 'middle', kind: 'shooter' }, weaponRunner: { charging: false },
+    intent: { move: new Vec3(), fire: false, sub: false, jump: false, squid: false, special: false, throw: false },
+  };
+  const probed = [];
+  const engine = {
+    mode: 'zones',
+    frame: { actors: [{ id: '0:1', team: 0, pos: [1.5, 0, -13.5], alive: true, grounded: true, remote: false, weight: 'middle' }], inputs: {} },
+    stage: { zones: [{ center: [0, 0, -15], size: [6, 6] }] },
+    rule: {
+      botGoal: () => ({
+        pos: [1.5, 0, -13.5],
+        action: 'paint',
+        zoneCenter: [0, 0, -15],
+        zoneSize: [6, 6],
+      }),
+    },
+  };
+  const match = { ranked: engine, playing: () => true };
+  const G = {
+    match,
+    paint: {
+      sample: () => 0,
+      regionStats(x, _y, z, r, _team, out) {
+        probed.push({ x, z, r });
+        out.own = 0.2; out.enemy = 0.3; out.empty = 0.5; out.n = 10;
+        return out;
+      },
+    },
+  };
+  class LocalBotBrain extends FakeBotBrain {}
+  installRankedBots({ G, BotBrain: LocalBotBrain });
+  const brain = new LocalBotBrain(actor);
+  brain.t = 1;
+  brain.update(1 / 60);
+  assert.ok(probed.length >= 4);
+  for (let i = 0; i < 4; i++) {
+    assert.ok(probed[i].x >= -3 && probed[i].x <= 3, `probe x=${probed[i].x} must stay inside zone [-3, 3]`);
+    assert.ok(probed[i].z >= -18 && probed[i].z <= -12, `probe z=${probed[i].z} must stay inside zone [-18, -12]`);
+  }
+});
+
+test('PR #2097 regression: Zones resolveZoneScanBounds handles all 5 real stages (goal zoneSize & stage.zones fallback) with rectangular bounds', () => {
+  const stageIds = ['halyard', 'cargo', 'scorch', 'tidewater', 'kelpline'];
+  const map3Ids = new Set(['tidewater', 'kelpline']);
+  for (const id of stageIds) {
+    const layout = map3Ids.has(id) ? { id, map3: getMap3Stage(id) } : { id };
+    const stage = createRankedStage({ level: { layout, groundHeight: () => 0, blocks: [{ center: { clone: () => ({}) } }] } }, 'zones');
+    assert.ok(Array.isArray(stage.zones) && stage.zones.length >= 1, `${id} should have zones`);
+    for (const zone of stage.zones) {
+      assert.equal(zone.size.length, 2, `${id} zone.size must be 2-element [width, depth]`);
+      const [cx, cy, cz] = zone.center;
+      const [width, depth] = zone.size;
+      const halfX = width / 2;
+      const halfZ = depth / 2;
+      for (const withGoalMeta of [true, false]) {
+        const probed = [];
+        const actor = {
+          team: 0, slot: 1, nid: null, alive: true, grounded: true, remote: false,
+          superJumpState: false, form: 'human', groundTeam: 0, ink: 100, yaw: 0,
+          pos: new Vec3(cx + 0.4, cy, cz + 0.4), aimPoint: new Vec3(),
+          weapon: { weight: 'middle', kind: 'shooter' }, weaponRunner: { charging: false },
+          intent: { move: new Vec3(), fire: false, sub: false, jump: false, squid: false, special: false, throw: false },
+        };
+        const engine = {
+          mode: 'zones',
+          stage,
+          frame: { actors: [{ id: '0:1', team: 0, pos: [cx + 0.4, cy, cz + 0.4], alive: true, grounded: true, remote: false, weight: 'middle' }], inputs: {} },
+          rule: {
+            botGoal: () => withGoalMeta
+              ? { pos: [cx, cy, cz], action: 'paint', zoneCenter: zone.center, zoneSize: zone.size }
+              : { pos: [cx, cy, cz], action: 'paint' },
+          },
+        };
+        const match = { ranked: engine, playing: () => true };
+        const G = {
+          match,
+          paint: {
+            sample: () => 0,
+            regionStats(x, _y, z, r, _team, out) {
+              probed.push({ x, z, r });
+              // Ring 0 probes (first 4) report already painted so Ring 1 (next 4) is exercised too.
+              const isRing0 = probed.length <= 4;
+              out.own = isRing0 ? 0.95 : 0.1;
+              out.enemy = isRing0 ? 0.0 : 0.5;
+              out.empty = isRing0 ? 0.05 : 0.4;
+              out.n = 10;
+              return out;
+            },
+          },
+        };
+        class LocalBotBrain extends FakeBotBrain {}
+        installRankedBots({ G, BotBrain: LocalBotBrain });
+        const brain = new LocalBotBrain(actor);
+        brain.t = 1;
+        brain.update(1 / 60);
+        assert.ok(probed.length >= 8, `${id} (meta=${withGoalMeta}) should probe Ring 0 + Ring 1`);
+        const zoneProbes = probed.slice(0, 8);
+        for (const pt of zoneProbes) {
+          assert.ok(pt.x >= cx - halfX - 1e-6 && pt.x <= cx + halfX + 1e-6, `${id} probe x=${pt.x} out of [${cx - halfX}, ${cx + halfX}]`);
+          assert.ok(pt.z >= cz - halfZ - 1e-6 && pt.z <= cz + halfZ + 1e-6, `${id} probe z=${pt.z} out of [${cz - halfZ}, ${cz + halfZ}]`);
+        }
+        // For non-square zones (scorch [6, 7], kelpline [6, 8]), verify Z span exceeds X span on Ring 1 probes
+        // (proving size[1] is used rather than size[2] fallback 3.5).
+        if (Math.abs(halfZ - halfX) >= 0.4) {
+          const maxDx = Math.max(...zoneProbes.map(pt => Math.abs(pt.x - cx)));
+          const maxDz = Math.max(...zoneProbes.map(pt => Math.abs(pt.z - cz)));
+          assert.ok(maxDz > maxDx + 0.1, `${id} non-square [${width},${depth}] should probe deeper along Z (${maxDz.toFixed(2)}) than X (${maxDx.toFixed(2)})`);
+        }
+        // Verify rectangular leash overrides outward (+Z) cached zone vector when outside the +Z edge
+        actor.pos.set(cx, cy, cz + halfZ + 1.5);
+        engine.frame.actors[0].pos = [cx, cy, cz + halfZ + 1.5];
+        brain._rankedZoneMoveX = 0;
+        brain._rankedZoneMoveZ = 1;
+        brain.t = 1.1; // within 0.25s scan cache so +Z vector would persist if leash did not fire
+        brain.update(1 / 60);
+        assert.ok(actor.intent.move.z < -0.5, `${id} (meta=${withGoalMeta}) actor outside +Z edge must override +Z vector and leash back toward zone center (got z=${actor.intent.move.z})`);
+      }
+    }
+  }
+});
+
+test('PR #2097 regression: rankedUpdate clears stale role telemetry on living-actor early returns', () => {
+  const { actor, brain, match, engine } = setup('zones', 'paint', [0, 0, 0], { pos: new Vec3(0, 0, -4) });
+  // Seed role telemetry as if team tactics previously ran
+  brain._rankedRole = 'OBJECTIVE_PRIMARY';
+  brain._rankedFocusMode = 'zone_paint';
+  brain._rankedRoleSwitchReason = 'initial';
+
+  // 1. match.playing() === false
+  match.playing = () => false;
+  brain.update(1 / 60);
+  assert.equal(brain._rankedRole, undefined);
+  assert.equal(brain._rankedFocusMode, undefined);
+  assert.equal(brain._rankedRoleSwitchReason, undefined);
+
+  // 2. Non-ranked mode
+  match.playing = () => true;
+  brain._rankedRole = 'ANCHOR_DEFEND';
+  brain._rankedFocusMode = 'hold';
+  brain._rankedRoleSwitchReason = 'anchor';
+  engine.mode = 'turf';
+  brain.update(1 / 60);
+  assert.equal(brain._rankedRole, undefined);
+  assert.equal(brain._rankedFocusMode, undefined);
+  assert.equal(brain._rankedRoleSwitchReason, undefined);
+
+  // 3. Super-jumping actor
+  engine.mode = 'zones';
+  brain._rankedRole = 'FLANK_INTERCEPT';
+  brain._rankedFocusMode = 'flank';
+  brain._rankedRoleSwitchReason = 'flank';
+  actor.superJumpState = true;
+  brain.update(1 / 60);
+  assert.equal(brain._rankedRole, undefined);
+  assert.equal(brain._rankedFocusMode, undefined);
+  assert.equal(brain._rankedRoleSwitchReason, undefined);
+});
+
+// ext10 (CodeRabbit 4871355058): a mutable custom nav graph must not reuse a
+// stale nonNegative cache entry after an edge cost changes in place. Only
+// published official NavGraphs (grid cells/step present) may use the cache.
+test('ext10 5058: getNavCostProps rescans mutable custom graphs but caches published ones', () => {
+  const src = readFileSync(new URL('../runtime/ranked/bots.mjs', import.meta.url), 'utf8');
+  const start = src.indexOf('const _navCostPropsCache');
+  const end = src.indexOf('const _rankedZoneBoundsScratch');
+  assert.ok(start >= 0 && end > start, 'cost-props segment must be locatable');
+  const getNavCostProps = new Function(src.slice(start, end) + '\nreturn getNavCostProps;')();
+  const mkNodes = () => Array.from({ length: 64 }, (_, i) => ({ x: i, y: 0, z: 0, nb: [{ to: (i + 1) % 64, cost: 1 }] }));
+  const custom = { nodes: mkNodes() };
+  assert.equal(getNavCostProps(custom).nonNegative, true);
+  custom.nodes[0].nb[0].cost = -20;
+  assert.equal(getNavCostProps(custom).nonNegative, false, 'mutated edge cost must be re-read, not served from cache');
+  const published = { nodes: mkNodes(), cells: [[]], step: 1, x0: 0, z0: 0, nx: 1, nz: 1 };
+  const first = getNavCostProps(published);
+  assert.equal(getNavCostProps(published), first, 'published immutable graph keeps the cached fast path');
+});
+
+// ext10 (4869779096 + 4869992721): throw reachability must be judged on the
+// FINAL goal (after team-tactics resolution) with the steering frame. A
+// reachable final-goal throw must not lose its tick to the native refill
+// replay, even when the native update left the brain in refill mode.
+test('ext10 2721: reachable final-goal clam throw beats native refill replay', () => {
+  const { actor, brain } = setup('clams', 'throw', [4, 0, 0]);
+  brain.nativeMode = 'refill';
+  brain.update(1 / 60);
+  assert.equal(brain.mode, 'ranked', 'objective steering owns a reachable throw tick');
+  assert.equal(actor.intent.throw, true, 'the reachable throw is emitted, not suppressed by refill');
+});
+
+// ext10 (4871355097): wallClimbSuppressed must use the same frame-aware pass
+// reachability as the throw gate/emission. An obstructed pass (lob chord
+// blocked) must not suppress a wall climb for a throw that will never fire;
+// a clear reachable pass still suppresses climbing.
+test('ext10 5097: obstructed pass does not suppress wall climb', () => {
+  const src = readFileSync(new URL('../runtime/ranked/bots.mjs', import.meta.url), 'utf8');
+  const start = src.indexOf('const _rankedAheadScratch');
+  const end = src.indexOf('// ext7b');
+  assert.ok(start >= 0 && end > start, 'planning segment must be locatable');
+  const { wallClimbSuppressed } = new Function('firstThreeFinite', 'OWNED_RANKED_BLOCKED',
+    src.slice(start, end) + '\nreturn { wallClimbSuppressed };')((...a) => a.find(Number.isFinite), true);
+  const actor = { pos: { x: 0, y: 0, z: 0 }, team: 0, slot: 1 };
+  const engine = { mode: 'clams', rule: { state: { inventories: { '0:1': { power: false } } } } };
+  const goal = { action: 'throw', pass: true, pos: { x: 4, y: 0, z: 0 } };
+  assert.equal(wallClimbSuppressed(actor, goal, engine, null, null, { blocked: () => true }), false,
+    'obstructed pass arc must not cancel a climb');
+  assert.equal(wallClimbSuppressed(actor, goal, engine, null, null, { blocked: () => false }), true,
+    'clear reachable pass still takes priority over climbing');
+});
+
+// ext10 (4871355110, anti-cheat related): a remembered sighting (seeTimer<=1
+// with a last-seen record, i.e. strictly hidden per the perception snapshot)
+// must not seize the tick as a visible duel via the _trackedTarget() ghost.
+// Objective steering resumes; brains without a last-seen record (mocks/HT-9
+// shape) are not strictly hidden and keep duel delegation.
+test('ext10 5110: remembered sighting does not take over as a visible duel', () => {
+  const { brain } = setup('zones', 'paint', [5, 0, 0]);
+  brain.target = { team: 1, alive: true, pos: new Vec3(0, 0, 5) };
+  brain.seeTimer = 0.6;
+  brain.hasLastSeen = true;
+  brain.lastSeenPos = new Vec3(0, 0, 5);
+  brain.mode = 'fight';
+  brain.update(1 / 60);
+  assert.ok(brain.pathCalls.length > 0, 'objective steering must resume for a remembered sighting');
+  assert.equal(brain.mode, 'ranked');
+
+  const seen = setup('zones', 'paint', [5, 0, 0]);
+  seen.brain.target = { team: 1, alive: true, pos: new Vec3(0, 0, 5) };
+  seen.brain.seeTimer = 1.2;
+  seen.brain.hasLastSeen = true;
+  seen.brain.lastSeenPos = new Vec3(0, 0, 5);
+  seen.brain.update(1 / 60);
+  assert.equal(seen.brain.pathCalls.length, 0, 'a current sighting still delegates the duel');
+});
+
+// ext10 (4871355069): with reachability disabled, a finished one-node Tower
+// approach path must still respect the retry timer instead of rerunning
+// towerApproachPath on every update. A changed Tower target searches now.
+test('ext10 5069: finished tower path keeps retry gate without reachability', () => {
+  const { brain, engine, match } = setup('tower', 'ride', [1, 1, 0], { pos: new Vec3(0, 0, 0) });
+  match.opts = { navTacticsAblation: { reachability: false } };
+  brain.update(1 / 60);
+  const callsAfterInstall = brain.pathCalls.length;
+  assert.ok(callsAfterInstall > 0, 'first approach search installs a path');
+  brain.pi = brain.path.length; // one-node path finished on the same tick
+  brain.update(1 / 60);
+  assert.equal(brain.pathCalls.length, callsAfterInstall, 'unchanged finished path must not research immediately');
+  engine.rule.botGoal = () => ({ pos: [3, 1, 0], action: 'ride' });
+  brain.update(1 / 60);
+  assert.ok(brain.pathCalls.length > callsAfterInstall, 'changed tower target searches immediately');
+});
+
+// ext10 (4871355079): when Rainmaker barrier/carry steering installs a plain
+// shortest path via _pathTo, stale alternate-route metadata from a previous
+// defender route must be cleared (1.2 s repath interval + harness counting).
+test('ext10 5079: shortest-path install clears stale _rankedAltRoute', () => {
+  const { brain } = setup('rainmaker', 'carry', [8, 0, 0]);
+  brain._rankedAltRoute = true;
+  brain.update(1 / 60);
+  assert.equal(brain._rankedAltRoute, false, 'shortest install commits shortest-route metadata');
+  assert.equal(brain.repath, 0.7, 'repath uses the shortest-route interval, not the 1.2 s alternate interval');
+});
+
+// ext10 (4871355086): a same-goal route refresh that keeps the active
+// waypoint must preserve noProg/bestD so the native 1.5 s waypoint-skip and
+// 2.4 s stuck-replan thresholds stay reachable; a different waypoint resets.
+test('ext10 5086: same-waypoint refresh preserves stall progress', () => {
+  const { brain } = setup('zones', 'paint', [5, 0, 0]);
+  let nextPath = [0, 1];
+  brain._pathTo = function () {
+    this.path = nextPath; this.pi = 1; this.bestD = Infinity; this.noProg = 0;
+    this.pathCalls.push({ target: null, maxUp: 0 });
+    return true;
+  };
+  brain.update(1 / 60);
+  brain.noProg = 1.8; brain.bestD = 3.5; brain.repath = 0;
+  nextPath = [0, 1];
+  brain.update(1 / 60);
+  assert.equal(brain.noProg, 1.8, 'same goal + same waypoint keeps noProg');
+  assert.equal(brain.bestD, 3.5, 'same goal + same waypoint keeps bestD');
+  brain.repath = 0;
+  nextPath = [0, 2];
+  brain.update(1 / 60);
+  assert.equal(brain.noProg, 0, 'a different waypoint resets noProg');
+  assert.equal(brain.bestD, Infinity, 'a different waypoint resets bestD');
+});
+
+// ext10 (4869992711): when the urgent barrier search finds no firing
+// position and none of the 8 retreat candidates is reachable, the failure
+// is throttled (retry after a short deadline or start-node change) instead
+// of rescanning the graph and retrying every A* on the next tick.
+test('ext10 2711: failed urgent barrier search is throttled', () => {
+  let pathCalls = 0;
+  const nodes = Array.from({ length: 12 }, (_, i) => {
+    const t = (i / 12) * Math.PI * 2;
+    return { id: i, x: Math.cos(t) * 10, y: 0, z: Math.sin(t) * 10, nb: [] };
+  });
+  const nav = {
+    nodes, validIds: nodes.map((n) => n.id),
+    nearest: () => 0,
+    path: () => { pathCalls++; return null; },
+  };
+  const { brain, engine } = setup('rainmaker', 'barrier', [0, 0, 0], { pos: new Vec3(0, 0, 0), vel: { x: 0, y: 0, z: 0 } }, nav);
+  engine.rule.state = { barrier: { team: 1, health: 100 } };
+  brain.update(1 / 60);
+  const afterFirst = pathCalls;
+  assert.ok(afterFirst > 0, 'first tick really searches');
+  brain.update(1 / 60);
+  assert.equal(pathCalls, afterFirst, 'failed search must not repeat on the next tick');
+  for (let i = 0; i < 40; i++) brain.update(1 / 60);
+  assert.ok(pathCalls > afterFirst, 'search retries after the throttle deadline');
+});
+
+// ext10 5110 follow-up: clam combat keeps the remembered-sighting duel grace.
+// Kelpline Clam Blitz regressed when the hidden gate applied to clamCombat
+// (carrier never launches the Power Clam through brief occlusions); zones
+// objective steering is the case the reviewer actually flagged.
+test('ext10 5110b: clam combat keeps ghost-duel grace while hidden', () => {
+  const { brain } = setup('clams', 'collect', [5, 0, 0]);
+  brain.target = { team: 1, alive: true, pos: new Vec3(0, 0, 5) };
+  brain.seeTimer = 0.6;
+  brain.hasLastSeen = true;
+  brain.lastSeenPos = new Vec3(0, 0, 5);
+  brain.mode = 'fight';
+  brain.update(1 / 60);
+  assert.equal(brain.pathCalls.length, 0, 'clam duel delegation survives a brief occlusion');
+});
+
+test('ext10-4869779114: resolved teamPlan is forwarded through steerRanked into routeOpts', () => {
+  // nav-routes selectRankedRoute() reads only opts.teamPlan (role/focusMode);
+  // ranked-bots must forward the plan resolved by resolveRankedTeamGoal()
+  // through steerRanked() into routeOpts. The behavioral effect of a
+  // forwarded focusMode plan (urgency 0.90 -> shortest route) is pinned by
+  // ranked-nav-routes.test.mjs test 2; this contract pins the wiring.
+  const src = fs.readFileSync(
+    path.join(path.dirname(fileURLToPath(import.meta.url)), '../runtime/ranked/bots.mjs'),
+    'utf8',
+  );
+  const steerStart = src.indexOf('function steerRanked(');
+  assert.ok(steerStart >= 0, 'steerRanked must exist');
+  const steerHeader = src.slice(steerStart, src.indexOf(') {', steerStart));
+  assert.match(steerHeader, /teamPlan/, 'steerRanked must accept the resolved teamPlan');
+
+  const routeOptsStart = src.indexOf('const routeOpts', steerStart);
+  assert.ok(routeOptsStart >= 0, 'routeOpts must exist inside steerRanked');
+  const routeOptsBlock = src.slice(routeOptsStart, src.indexOf('} : null;', routeOptsStart));
+  assert.match(routeOptsBlock, /teamPlan:\s*teamPlan\s*\|\|\s*null/,
+    'routeOpts must carry teamPlan (null keeps the count-based fallback)');
+
+  assert.match(src, /steerRanked\(this, dt, goal, engine, frame, G, api\.PLAYER, api\.nativeTower, teamPlan\)/,
+    'the ranked wrapper must pass its resolved teamPlan to steerRanked');
+});

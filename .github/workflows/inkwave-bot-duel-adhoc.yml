@@ -1,0 +1,149 @@
+name: INKWAVE bot duel ad-hoc A/B
+# On-demand paired 1v1 measurement of a candidate PATCH against a base commit, split by seed
+# over parallel runners (owner request 2026-12-11: run heavy measurements on Actions in parallel).
+# The candidate is the pushed commit on the measurement branch; .github/bot-duel-request.json names
+# base_ref, weapons, seeds, opponent, no_sub_special and label. Base and candidate use the
+# candidate's harness script, the same seeds, both team sides and the same condition.
+on:
+  # workflow_dispatch needs the file on the default branch, so runs are requested by pushing a
+  # candidate commit (with .github/bot-duel-request.json) to the dedicated measurement branch.
+  push:
+    branches:
+      - 'claude/bot-weapon-ai-20261211-measure'
+    paths:
+      - '.github/bot-duel-request.json'
+permissions:
+  contents: read
+concurrency:
+  group: bot-duel-adhoc-${{ github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  request:
+    runs-on: ubuntu-latest
+    outputs:
+      base: ${{ steps.r.outputs.base }}
+      weapons: ${{ steps.r.outputs.weapons }}
+      seeds: ${{ steps.r.outputs.seeds }}
+      opponent: ${{ steps.r.outputs.opponent }}
+      nss: ${{ steps.r.outputs.nss }}
+      label: ${{ steps.r.outputs.label }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: .github
+      - id: r
+        run: |
+          set -euo pipefail
+          f=.github/bot-duel-request.json
+          for k in base_ref weapons seeds; do test -n "$(jq -r ".$k // empty" $f)"; done
+          {
+            echo "base=$(jq -r .base_ref $f)"
+            echo "weapons=$(jq -r .weapons $f)"
+            echo "seeds=$(jq -r .seeds $f)"
+            echo "opponent=$(jq -r '.opponent // "s3-shooter-quickmiddle"' $f)"
+            echo "nss=$(jq -r 'if .no_sub_special == false then "false" else "true" end' $f)"
+            echo "label=$(jq -r '.label // ""' $f)"
+          } >> "$GITHUB_OUTPUT"
+          cat $f
+
+  duel:
+    needs: request
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.request.outputs.base }}
+          path: base
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/reports/
+            !/tools/
+      - uses: actions/checkout@v4
+        with:
+          path: cand
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/reports/
+            !/tools/
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: 1v1 duels for this shard (base then candidate)
+        env:
+          SHARD: ${{ matrix.shard }}
+          SEEDS: ${{ needs.request.outputs.seeds }}
+          WEAPONS: ${{ needs.request.outputs.weapons }}
+          OPP: ${{ needs.request.outputs.opponent }}
+          NSS: ${{ needs.request.outputs.nss }}
+        run: |
+          set -euo pipefail
+          seeds=$(printf '%s' "$SEEDS" | tr ',' '\n' | awk -v s="$SHARD" 'NF && (NR-1)%10==s' | paste -sd, -)
+          mkdir -p out/base out/cand
+          if [ -z "$seeds" ]; then echo "no seeds for shard $SHARD"; exit 0; fi
+          flag=""; [ "$NSS" = true ] && flag="--no-sub-special"
+          for v in base cand; do
+            node cand/scripts/benchmarks/bot-duel-1v1.mjs --repo "$v" --weapons "$WEAPONS" --seeds "$seeds" \
+              --opponent "$OPP" $flag --workers 4 --out-json "out/$v/duel-${SHARD}.json" | tail -n 12
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: adhoc-${{ matrix.shard }}
+          path: out
+          if-no-files-found: ignore
+          retention-days: 14
+
+  report:
+    needs: [request, duel]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: cand
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: adhoc-*
+          path: shards
+      - name: Merge and compare
+        env:
+          LABEL: ${{ needs.request.outputs.label }}
+          BASE: ${{ needs.request.outputs.base }}
+        run: |
+          set -euo pipefail
+          node -e '
+            const fs = require("fs"), path = require("path");
+            for (const v of ["base", "cand"]) {
+              const results = [];
+              for (const d of fs.readdirSync("shards")) {
+                const f = path.join("shards", d, v);
+                if (!fs.existsSync(f)) continue;
+                for (const j of fs.readdirSync(f)) results.push(...JSON.parse(fs.readFileSync(path.join(f, j), "utf8")).results);
+              }
+              fs.writeFileSync(v + ".json", JSON.stringify({ results }));
+              console.log(v, results.length, "matches");
+            }'
+          node cand/scripts/benchmarks/bot-duel-compare.mjs base.json cand.json --md compare.md
+          { echo "## ad-hoc A/B ${LABEL} (base ${BASE} vs ${GITHUB_SHA})"; echo; cat compare.md; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: adhoc-report
+          path: |
+            base.json
+            cand.json
+            compare.md
+          retention-days: 14

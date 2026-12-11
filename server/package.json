@@ -1,0 +1,15 @@
+{
+  "name": "inkwave-relay",
+  "version": "1.0.0",
+  "description": "Cloudflare Workers relay server for INKWAVE multiplayer",
+  "main": "src/index.js",
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "test": "node --test tests/*.test.mjs",
+    "deploy": "wrangler deploy"
+  },
+  "devDependencies": {
+    "wrangler": "^4.128.0"
+  }
+}

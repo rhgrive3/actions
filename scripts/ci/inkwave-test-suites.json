@@ -1,0 +1,440 @@
+{
+  "direct-source": {
+    "steps": [
+      {
+        "program": "node",
+        "args": [
+          "--test",
+          "scripts/tests/inkwave-direct-source-ownership.test.mjs",
+          "scripts/tests/inkwave-pages-source-identity.test.mjs",
+          "scripts/tests/inkwave-lossless-lightmap.test.mjs",
+          "scripts/tests/inkwave-native-prebuilt-textures.test.mjs"
+        ]
+      }
+    ]
+  },
+  "relay": {
+    "steps": [
+      {
+        "program": "node",
+        "args": [
+          "--experimental-vm-modules",
+          "--test",
+          "server/tests/*.test.mjs"
+        ]
+      }
+    ]
+  },
+  "account": {
+    "steps": [
+      {
+        "program": "node",
+        "args": [
+          "--test",
+          "account/tests/*.test.mjs"
+        ]
+      }
+    ]
+  },
+  "quality": {
+    "steps": [
+      {
+        "program": "node",
+        "args": [
+          "--experimental-vm-modules",
+          "--experimental-global-webcrypto",
+          "--test",
+          "scripts/tests/inkwave-character-visual-stability.test.mjs",
+          "scripts/tests/inkwave-fx-shader-stability.test.mjs",
+          "patches/local-quality/tests/menu-card-layout.test.mjs",
+          "patches/local-quality/tests/title-demo-budget.test.mjs",
+          "patches/local-quality/tests/title-presentation.test.mjs",
+          "patches/local-quality/tests/ui-feedback-20261104.test.mjs",
+          "patches/splatoon3/tests/splatana-wave-presentation.test.mjs",
+          "patches/local-quality/tests/reviewed-wave67-fx-stability-compatibility.test.mjs",
+          "patches/splatoon3/tests/special-vfx-cylinder-seam.test.mjs",
+          "scripts/tests/inkwave-boss-processing.test.mjs",
+          "patches/native-stages/tests/native-zero-headroom.test.mjs",
+          "patches/native-stages/tests/audit-native-stages-p0-p1.test.mjs",
+          "patches/local-quality/tests/nav-heuristic.test.mjs",
+          "patches/local-quality/tests/pose-rotation.test.mjs",
+          "patches/local-quality/tests/motion-fk-hotpath.test.mjs",
+          "patches/local-quality/tests/normal-play-fk-hitch-regression.test.mjs",
+          "patches/local-quality/tests/hidden-form-matrix-budget.test.mjs",
+          "patches/local-quality/tests/squid-rapid-idle-regression.test.mjs",
+          "patches/local-quality/tests/prop-atlas.test.mjs",
+          "patches/local-quality/tests/prop-retention.test.mjs",
+          "patches/splatoon3/tests/charger-load-disposal.test.mjs",
+          "patches/loading-cache/tests/worker-navigation-deadline.test.mjs",
+          "patches/loading-cache/tests/worker-navigation-stream-review.test.mjs",
+          "patches/local-quality/tests/perf-cpu-hud-audit.test.mjs",
+          "patches/native-stages/tests/perf-native-gpu-audit.test.mjs",
+          "patches/splatoon3/tests/perf-splatoon3-gpu-audit.test.mjs",
+          "patches/splatoon3/tests/perf-bots-net-range-audit.test.mjs",
+          "patches/local-quality/tests/perf-mip-and-grade-fusion.test.mjs",
+          "patches/splatoon3/tests/special-weapon-motion-and-dynamo.test.mjs",
+          "patches/splatoon3/tests/roller-slope-and-charger-fixes.test.mjs"
+        ]
+      },
+      {
+        "program": "node",
+        "args": [
+          "patches/local-quality/tests/performance-v2-ao.test.mjs"
+        ]
+      },
+      {
+        "program": "node",
+        "args": [
+          "patches/local-quality/tests/performance-v2-geometry.test.mjs"
+        ]
+      },
+      {
+        "program": "node",
+        "args": [
+          "patches/local-quality/tests/performance-v2-topology.test.mjs"
+        ]
+      },
+      {
+        "program": "node",
+        "args": [
+          "--experimental-vm-modules",
+          "--test",
+          "patches/local-quality/tests/queue-ui-audio-20261031.test.mjs"
+        ]
+      },
+      {
+        "program": "node",
+        "args": [
+          "--experimental-vm-modules",
+          "--test",
+          "patches/local-quality/tests/queue-visual-world-20261031.test.mjs"
+        ]
+      },
+      {
+        "program": "node",
+        "args": [
+          "--experimental-vm-modules",
+          "--test",
+          "patches/local-quality/tests/queue-visual-world-20261031.character.test.mjs"
+        ]
+      },
+      {
+        "program": "node",
+        "args": [
+          "--experimental-vm-modules",
+          "--test",
+          "patches/local-quality/tests/queue-visual-world-20261031.startup.test.mjs"
+        ]
+      },
+      {
+        "program": "node",
+        "args": [
+          "--experimental-vm-modules",
+          "--test",
+          "patches/splatoon3/tests/queue-weapons-20261031.test.mjs"
+        ]
+      },
+      {
+        "program": "node",
+        "args": [
+          "--experimental-vm-modules",
+          "--test",
+          "patches/splatoon3/tests/queue-weapons-20261031-rejections.test.mjs"
+        ]
+      },
+      {
+        "program": "node",
+        "args": [
+          "--experimental-vm-modules",
+          "--test",
+          "patches/native-stages/tests/queue-native-20261031.test.mjs"
+        ]
+      },
+      {
+        "program": "node",
+        "args": [
+          "--experimental-vm-modules",
+          "--test",
+          "patches/local-quality/tests/queue-visual-world-20261031.residual.test.mjs"
+        ]
+      },
+      {
+        "program": "node",
+        "args": [
+          "--experimental-vm-modules",
+          "--test",
+          "patches/local-quality/tests/queue-marina-hull-band-20261031.test.mjs"
+        ]
+      },
+      {
+        "program": "node",
+        "args": [
+          "--experimental-vm-modules",
+          "--test",
+          "patches/local-quality/tests/queue-marina-grid-20261031.test.mjs"
+        ]
+      },
+      {
+        "program": "node",
+        "args": [
+          "--test",
+          "patches/local-quality/tests/queue-swim-film-20261031.test.mjs"
+        ]
+      },
+      {
+        "program": "node",
+        "args": [
+          "--experimental-vm-modules",
+          "--test",
+          "patches/reliability/tests/queue-boss-fixed-copy-20261031.test.mjs"
+        ]
+      },
+      {
+        "program": "node",
+        "args": [
+          "--experimental-vm-modules",
+          "--test",
+          "patches/splatoon3/tests/bot-turf-paint.test.mjs",
+          "scripts/tests/bot-4v4-paint-bench.test.mjs",
+          "scripts/tests/bot-ab-bench.test.mjs",
+          "patches/local-quality/tests/bot-weapon-territory.test.mjs",
+          "patches/splatoon3/tests/bot-splatling-charge.test.mjs",
+          "patches/splatoon3/tests/bot-special-support.test.mjs",
+          "patches/splatoon3/tests/bot-special-ai-fixes.test.mjs"
+        ]
+      }
+    ]
+  },
+  "queue-recovery": {
+    "steps": [
+      {
+        "program": "node",
+        "args": [
+          "--test",
+          "patches/local-quality/tests/queue-30-lifecycle.test.mjs",
+          "patches/local-quality/tests/queue-30-audio.test.mjs",
+          "patches/local-quality/tests/queue-30-ribbons.test.mjs",
+          "patches/local-quality/tests/special-vfx-zero-drag-parity.test.mjs",
+          "patches/local-quality/tests/lobby-reflection-lifecycle.test.mjs"
+        ]
+      },
+      {
+        "program": "node",
+        "args": [
+          "--experimental-vm-modules",
+          "--test",
+          "scripts/tests/inkwave-fx-drop-color-upload.test.mjs"
+        ]
+      }
+    ]
+  },
+  "memory": {
+    "steps": [
+      {
+        "program": "node",
+        "args": [
+          "--experimental-vm-modules",
+          "--experimental-global-webcrypto",
+          "--max-old-space-size=768",
+          "--test",
+          "--test-concurrency=1",
+          "patches/local-quality/tests/hidden-showcase-retirement.test.mjs",
+          "patches/local-quality/tests/portrait-target-lifetime.test.mjs",
+          "patches/local-quality/tests/portrait-work.test.mjs",
+          "patches/local-quality/tests/portrait-live-match-deferral.test.mjs",
+          "patches/local-quality/tests/gtao-budget.test.mjs",
+          "patches/local-quality/tests/resource-budget.test.mjs",
+          "patches/local-quality/tests/music-dispose-resources.test.mjs",
+          "patches/local-quality/tests/music-lazy-fx.test.mjs",
+          "patches/local-quality/tests/idle-resources.test.mjs",
+          "patches/local-quality/tests/pause-gpu.test.mjs",
+          "patches/local-quality/tests/gpu-transition-lifecycle.test.mjs",
+          "patches/local-quality/tests/ios-paused-menu-gpu-guard.test.mjs",
+          "patches/local-quality/tests/static-menu-art.test.mjs",
+          "patches/local-quality/tests/composer-target-adapter.test.mjs",
+          "scripts/tests/inkwave-static-menu-gpu-budget.test.mjs",
+          "patches/local-quality/tests/perf-gpu-pipeline-audit.test.mjs"
+        ]
+      }
+    ]
+  },
+  "backup": {
+    "steps": [
+      {
+        "program": "python3",
+        "args": [
+          "-m",
+          "unittest",
+          "discover",
+          "-s",
+          "tools/backup/tests",
+          "-p",
+          "test_*.py",
+          "-v"
+        ]
+      }
+    ]
+  },
+  "verifier": {
+    "steps": [
+      {
+        "program": "node",
+        "args": [
+          "--test",
+          "scripts/tests/inkwave-build-input-coverage.test.mjs",
+          "scripts/tests/inkwave-source-coverage.test.mjs",
+          "scripts/tests/inkwave-explosher-absolute-geometries.test.mjs",
+          "scripts/tests/inkwave-quality-shallow-history.test.mjs",
+          "scripts/tests/inkwave-optimization-workflows.test.mjs",
+          "scripts/tests/inkwave-test-shards.test.mjs",
+          "scripts/tests/inkwave-accepted-default-probe.test.mjs",
+          "scripts/tests/inkwave-motion-gates.test.mjs",
+          "scripts/tests/inkwave-integration-workflow.test.mjs",
+          "scripts/tests/inkwave-runtime-evidence.test.mjs",
+          "scripts/tests/inkwave-queued-workflow-policy.test.mjs",
+          "scripts/tests/inkwave-ci-queue-relief.test.mjs",
+          "scripts/tests/inkwave-added-ci-contracts.test.mjs",
+          "scripts/tests/inkwave-queue-ci-20261029.test.mjs",
+          "scripts/tests/inkwave-headgear-shared-build.test.mjs",
+          "scripts/tests/inkwave-circleci-browser-lane.test.mjs",
+          "scripts/tests/inkwave-sandbox-runner-route.test.mjs",
+          "scripts/tests/inkwave-wiper-capture-isolation.test.mjs",
+          "scripts/tests/inkwave-ci-source-admission.test.mjs",
+          "scripts/tests/inkwave-main9fe-paint-admission.test.mjs",
+          "scripts/tests/inkwave-maine1f-paint-admission.test.mjs",
+          "scripts/tests/inkwave-pad-map-evidence.test.mjs",
+          "scripts/tests/inkwave-range-pause-readiness.test.mjs",
+          "scripts/tests/inkwave-range-profile-receipt.test.mjs",
+          "scripts/tests/inkwave-range-menu-entry.test.mjs",
+          "scripts/tests/inkwave-range-trusted-entry.test.mjs",
+          "scripts/tests/inkwave-responsive-fixture.test.mjs",
+          "scripts/tests/inkwave-responsive-diagnostics.test.mjs",
+          "scripts/tests/inkwave-ballpoint-evidence.test.mjs",
+          "scripts/tests/inkwave-streamed-music-diagnostics.test.mjs",
+          "scripts/tests/inkwave-active-media-diagnostics.test.mjs",
+          "scripts/tests/inkwave-context-raf-diagnostics.test.mjs",
+          "scripts/tests/inkwave-static-menu-gpu-budget.test.mjs",
+          "scripts/tests/inkwave-selected-prop-pack-contracts.test.mjs",
+          "scripts/tests/inkwave-roller-blob-worker-binding.test.mjs",
+          "scripts/tests/inkwave-exact-checkout-head.test.mjs",
+          "scripts/tests/inkwave-responsive-progress-summary.test.mjs",
+          "scripts/tests/inkwave-responsive-session-retry.test.mjs",
+          "scripts/tests/inkwave-frozen-hud-capture.test.mjs",
+          "scripts/tests/inkwave-ui-visual-probe-errors.test.mjs"
+        ]
+      }
+    ]
+  },
+  "acceptance": {
+    "steps": [
+      {
+        "program": "node",
+        "args": [
+          "--max-old-space-size=384",
+          "--test",
+          "--test-concurrency=1",
+          "scripts/tests/run-inkwave-turf-finish-isolated.test.mjs",
+          "scripts/tests/run-inkwave-turf-finish-supervision.test.mjs",
+          "scripts/tests/inkwave-paint-snapshot-storage.test.mjs",
+          "scripts/tests/inkwave-wiper-current-binding.test.mjs",
+          "scripts/tests/inkwave-exact-head-workflow-routes.test.mjs",
+          "scripts/tests/inkwave-queue1801-source-pairs.test.mjs",
+          "scripts/tests/inkwave-23pr-paint-source-pair.test.mjs",
+          "scripts/tests/inkwave-29pr-paint-source-pair.test.mjs",
+          "scripts/tests/inkwave-31pr-paint-source-pair.test.mjs",
+          "scripts/tests/inkwave-main26a4-production-epoch.test.mjs",
+          "scripts/tests/run-inkwave-turf-finish-selection.test.mjs"
+        ]
+      },
+      {
+        "program": "node",
+        "args": [
+          "--max-old-space-size=128",
+          "--test",
+          "--test-concurrency=1",
+          "scripts/tests/continuous-browser-video.test.mjs"
+        ]
+      }
+    ]
+  },
+  "runner-contracts": {
+    "steps": [
+      {
+        "program": "node",
+        "args": [
+          "--test",
+          "scripts/tests/inkwave-test-suites.test.mjs",
+          "scripts/tests/inkwave-queue-ci-20261031.test.mjs",
+          "scripts/tests/inkwave-evidence-packaging.test.mjs",
+          "scripts/tests/ranked-roller-audio.test.mjs",
+          "scripts/tests/ranked-trace-policy.test.mjs",
+          "scripts/tests/ranked-capture-freeze.test.mjs",
+          "scripts/tests/inkwave-wiper-falsy-failure.test.mjs",
+          "scripts/tests/inkwave-quality-account-scope.test.mjs",
+          "scripts/tests/cxx-openttd-projection.test.mjs",
+          "scripts/tests/inkwave-native-combat-window.test.mjs",
+          "scripts/tests/inkwave-input-listener-audit.test.mjs",
+          "scripts/tests/inkwave-cpu-profile.test.mjs",
+          "scripts/tests/inkwave-network-source-coverage.test.mjs",
+          "scripts/tests/inkwave-runtime-evidence.test.mjs",
+          "scripts/tests/inkwave-validate-install-evidence-20261029.test.mjs",
+          "scripts/tests/inkwave-menu-focus-source-identity.test.mjs",
+          "scripts/tests/inkwave-public-capture-cache-policy.test.mjs"
+        ]
+      },
+      {
+        "program": "node",
+        "args": [
+          "--experimental-vm-modules",
+          "--test",
+          "patches/splatoon3/tests/menu-layout-cache-1915.test.mjs",
+          "scripts/tests/inkwave-minimap-transient-clock.test.mjs",
+          "scripts/tests/inkwave-minimap-source-epochs.test.mjs",
+          "scripts/tests/inkwave-hud-spicon-fixture.test.mjs",
+          "scripts/tests/inkwave-menu-focus-epoch-behavior.test.mjs"
+        ]
+      }
+    ]
+  },
+  "source-network": {
+    "steps": [
+      {
+        "program": "node",
+        "args": [
+          "--experimental-vm-modules",
+          "--test",
+          "--test-concurrency=2",
+          "patches/network-replication/tests/*.test.mjs"
+        ]
+      }
+    ]
+  },
+  "source-quality": {
+    "steps": [
+      {
+        "program": "node",
+        "args": [
+          "--experimental-vm-modules",
+          "--test",
+          "--test-concurrency=2",
+          "patches/local-quality/tests/*.test.mjs",
+          "scripts/tests/inkwave-idle-resources-gates.test.mjs"
+        ]
+      }
+    ]
+  },
+  "source-browser": {
+    "steps": [
+      {
+        "program": "node",
+        "args": [
+          "--experimental-vm-modules",
+          "--test",
+          "--test-concurrency=1",
+          "patches/local-quality/tests/paint-mipmaps.test.mjs",
+          "patches/local-quality/tests/settings-hud-queue.test.mjs"
+        ]
+      }
+    ]
+  }
+}

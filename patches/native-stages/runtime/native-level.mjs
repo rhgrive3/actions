@@ -1,0 +1,465 @@
+import * as THREE from 'three';
+import { Level } from '../../../src/world/level.js';
+import { nativeInkGeometry } from './native-render.mjs';
+import { TriangleWorld } from './triangle-world.mjs';
+import { assertSourceTerrainObjects } from './source-terrain-contract.mjs';
+import { nativeDetailPlanes } from './native-paint-detail.mjs';
+import { PLAYER } from '../../../src/config.js';
+const DOWN = new THREE.Vector3(0,-1,0);
+// Source face tints are immutable; dynamic object colors retain separate owners.
+const SOURCE_NEUTRAL_COLOR = Object.freeze(new THREE.Color('#bfc3c6'));
+
+// Display-only source decals that hug a paintable surface (tape, graffiti and
+// painted marks laid a few millimetres over a floor or wall) were drawn as
+// ordinary opaque meshes. The ink overlay lies on the collision surface just
+// behind them, so painted, swimmable floor looked bare wherever such a cover
+// lay over it. In Splatoon 3 ink covers floor markings.
+//
+// A display-only object (not collidable, not background, not glass) is split
+// per triangle: a triangle lying within UNDERLAY_GAP in front of a paintable
+// source triangle facing the same way is drawn after the opaque stage without
+// writing depth. Nothing can lie between it and the surface it hugs, so the
+// ink overlay draws over it; the object's other triangles are unchanged.
+// Decal offsets measured on Scorch Gorge: tape and graffiti sit within ~15 mm
+// of their surface; cloth and light covers stand 15-60 mm off and stay opaque.
+const UNDERLAY_GAP = 0.015;
+const UNDERLAY_PARALLEL = 0.9;
+
+/** Generator: sets `o.inkUnderlayMask` (Uint8Array per display triangle, or null). */
+function* classifyInkUnderlays(level, data) {
+  const world = level?.triangleWorld, m = data?.manifest, V = data?.vertices, I = data?.indices, face = data?.triangleFace;
+  if (!world || !m?.objects || !V || !I || !face || typeof world.ray !== 'function') return 0;
+  // No source triangle means nothing to hug, and an empty BVH has no traversable root.
+  if (!(world.triangleCount > 0) || !face.some(f => f >= 0)) return 0;
+  const normals = world.normals, O = new THREE.Vector3(), D = new THREE.Vector3();
+  let marked = 0, work = 0;
+  for (const o of m.objects) {
+    if (o.inkUnderlayMask !== undefined) { if (o.inkUnderlayMask) marked++; continue; }
+    o.inkUnderlayMask = null;
+    if (!o.active || o.collidable || o.background || o.glass || /_Water$/.test(o.material || '')) continue;
+    const mask = new Uint8Array(Math.floor(o.ic / 3));
+    let count = 0;
+    for (let t = 0; t < mask.length; t++) {
+      if (++work % 512 === 0) yield;
+      const k = o.io + t * 3, a = (o.vo + I[k]) * 8, b = (o.vo + I[k + 1]) * 8, c = (o.vo + I[k + 2]) * 8;
+      const ux = V[b] - V[a], uy = V[b + 1] - V[a + 1], uz = V[b + 2] - V[a + 2];
+      const vx = V[c] - V[a], vy = V[c + 1] - V[a + 1], vz = V[c + 2] - V[a + 2];
+      let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+      const length = Math.hypot(nx, ny, nz);
+      if (!(length > 1e-12)) continue;
+      nx /= length; ny /= length; nz /= length;
+      const cx = (V[a] + V[b] + V[c]) / 3, cy = (V[a + 1] + V[b + 1] + V[c + 1]) / 3, cz = (V[a + 2] + V[b + 2] + V[c + 2]) / 3;
+      // Display triangles are double sided: look behind either face.
+      for (const s of [1, -1]) {
+        D.set(-nx * s, -ny * s, -nz * s);
+        O.set(cx - D.x * 0.002, cy - D.y * 0.002, cz - D.z * 0.002);
+        const hit = world.ray(O, D, UNDERLAY_GAP + 0.002);
+        if (!hit || face[hit.triangle] < 0) continue;
+        const i = hit.triangle * 3;
+        if (-(normals[i] * D.x + normals[i + 1] * D.y + normals[i + 2] * D.z) > UNDERLAY_PARALLEL) { mask[t] = 1; count++; break; }
+      }
+    }
+    if (count) { o.inkUnderlayMask = mask; marked++; }
+  }
+  return marked;
+}
+
+// Turf War judge eligibility for source floor cells. Splatoon 3 counts the
+// floor a player can actually ink; the source chart mask marks every 0.25 m
+// cell that any chart triangle merely grazes, on every upward source face.
+// Measured on Hagglefish (8 players, ~20 s): 249,161 eligible cells (~15,600
+// m2) put ~780 m2 of real ink at 2.8 % per team. A cell is kept out of the
+// judge (it still takes, shows and swims ink) when:
+//  - its centre lies outside the chart's own triangles: the paint grid owns
+//    cells by centre, so a grazed boundary cell counted a full cell of area
+//    that the paint could rarely reach, and neighbouring charts both kept it;
+//  - an earlier coplanar floor chart already contains its centre (kitbashed
+//    objects stack the same floor several times);
+//  - the surface is covered within TURF_COVER by a surface facing the same way
+//    (a slab laid over the floor), or the cell lies inside a closed source
+//    solid (its up and horizontal rays all leave through back faces);
+//  - its centre lies outside the arena bounds or at/below the fall-death height.
+const TURF_COVER = 0.08, TURF_INSIDE_REACH = 24, TURF_PROBE = 0.06;
+const TURF_RAY = Object.freeze({});
+const TURF_SIDES = [[1,0,0],[-1,0,0],[0,0,1],[0,0,-1]];
+function* classifyTurfCells(level){
+ const world=level.triangleWorld,mask=level.mask,faces=level.faces;
+ const ignore=new Uint8Array(mask?.length||0);level.turfIgnore=ignore;
+ if(!world||!mask||!faces?.length||!(world.triangleCount>0)||typeof world.ray!=='function')return 0;
+ const B=level.bounds,fallY=Number.isFinite(PLAYER?.fallDeathY)?PLAYER.fallDeathY:-Infinity,normals=world.normals;
+ const P=new THREE.Vector3(),O=new THREE.Vector3(),D=new THREE.Vector3(),hit={point:new THREE.Vector3(),normal:new THREE.Vector3()};
+ const backFace=(origin,dir,far)=>{
+  const h=world.ray(origin,dir,far,TURF_RAY,hit);if(!h)return -1;
+  const t=hit.triangle*3;return normals[t]*dir.x+normals[t+1]*dir.y+normals[t+2]*dir.z>0?hit.distance:-1;
+ };
+ // Coplanar floor charts, bucketed by 4 m column, for the duplicate test.
+ const planes=nativeDetailPlanes(level),columns=new Map(),column=(x,z)=>Math.floor(x/4)+','+Math.floor(z/4);
+ if(planes)for(const f of faces){
+  if(!f.turf)continue;const plane=planes.get(f);if(!plane)continue;
+  const [lo,hi]=f.bounds;
+  for(let x=Math.floor(lo[0]/4);x<=Math.floor(hi[0]/4);x++)for(let z=Math.floor(lo[2]/4);z<=Math.floor(hi[2]/4);z++){
+   const key=x+','+z;let list=columns.get(key);if(!list)columns.set(key,list=[]);list.push(f);
+  }
+ }
+ let excluded=0,work=0;
+ for(const f of faces){
+  if(!f.turf)continue;
+  const plane=planes?.get(f),end=f.grid+f.nu*f.nv;
+  for(let k=f.grid;k<end;k++){
+   if(!mask[k])continue;
+   if(++work%256===0)yield;
+   const local=k-f.grid,i=local%f.nu,j=(local-i)/f.nu,u=(i+.5)*f.cu,v=(j+.5)*f.cv;
+   P.copy(f.origin).addScaledVector(f.u,u).addScaledVector(f.v,v);
+   let out=!(P.x>=B.minX&&P.x<=B.maxX&&P.z>=B.minZ&&P.z<=B.maxZ)||P.y<=fallY||!level.containsFaceUV(f,u,v);
+   if(!out&&plane){
+    const list=columns.get(column(P.x,P.z));
+    if(list)for(const g of list){
+     if(g.id>=f.id)break;
+     if(planes.get(g)!==plane)continue;
+     const [lo,hi]=g.bounds;
+     if(P.x<lo[0]-.01||P.x>hi[0]+.01||P.z<lo[2]-.01||P.z>hi[2]+.01||P.y<lo[1]-.01||P.y>hi[1]+.01)continue;
+     if(level.containsOnFace(g,P,.002)){out=true;break;}
+    }
+   }
+   if(!out){
+    O.copy(P).addScaledVector(f.n,.002);
+    const up=backFace(O,f.n,TURF_INSIDE_REACH);
+    if(up>=0&&up<=TURF_COVER)out=true;
+    else if(up>=0){
+     O.copy(P).addScaledVector(f.n,TURF_PROBE);let inside=true;
+     for(const s of TURF_SIDES){if(backFace(O,D.fromArray(s),TURF_INSIDE_REACH)<0){inside=false;break;}}
+     out=inside;
+    }
+   }
+   if(out){ignore[k]=1;excluded++;}
+  }
+ }
+ return excluded;
+}
+
+/** Compatibility with the original Level's face/grid and dynamic box contracts.
+ * Static collision remains exact triangles; chart rectangles are NEVER colliders. */
+export class NativeLevel extends Level {
+ constructor(data,{deferBuild=false}={}) {
+  const m=data.manifest;
+  assertSourceTerrainObjects(m);
+  super({id:m.id,bounds:m.bounds,spawnPads:m.spawnPads,spawnBarrier:m.spawnBarrier,single:[],half:[],skipInitialSpatialHash:true});
+  if(!deferBuild)for(const _ of this._initialize(data)){}
+ }
+ static async create(data,{signal,current=()=>true,budgetMilliseconds=4,yieldTask=()=>new Promise(resolve=>setTimeout(resolve,0))}={}) {
+  const check=()=>{if(signal?.aborted||!current())throw Object.assign(new Error('Aborted'),{name:'AbortError'});};
+  check();const level=new this(data,{deferBuild:true}),steps=level._initialize(data);
+  let deadline=performance.now()+budgetMilliseconds;
+  try{for(let step=steps.next();!step.done;step=steps.next()){
+   check();if(performance.now()>=deadline){await yieldTask();check();deadline=performance.now()+budgetMilliseconds;}
+  }check();return level;}finally{steps.return();}
+ }
+ *_initialize(data) {
+  const m=data.manifest;
+  this.native=true;this.manifest=m;this.data=data;this.layout.nativeSource=true;
+  this.homeSuperJumpPoints=this.spawnPads.map(p=>p.clone());
+  this.triangleWorld=new TriangleWorld(data);this.hasRails=false;
+  this.mask=data.mask;
+  this.faces=[];
+  for(let id=0;id<m.faces.length;id++){const s=m.faces[id];this.faces.push({...s,id,block:id,
+   n:new THREE.Vector3(...s.n),u:new THREE.Vector3(...s.u),v:new THREE.Vector3(...s.v),origin:new THREE.Vector3(...s.origin),
+   wall:Math.abs(s.n[1])<.3,turf:s.n[1]>.7,ceiling:s.n[1]<-.5,paintable:true,
+   color:SOURCE_NEUTRAL_COLOR,pattern:0,groundedBottom:false,mural:-1,atlas:null,
+  });if((id&127)===127)yield; }
+  this.blocks=[];
+  for(const f of this.faces){this.blocks.push({
+   id:f.id,nativeFace:f.id,center:f.origin.clone().addScaledVector(f.u,f.su*.5).addScaledVector(f.v,f.sv*.5),
+   half:new THREE.Vector3(f.su*.5,0,f.sv*.5),axes:[f.u,f.n,f.v],
+   aabbMin:new THREE.Vector3(...f.bounds[0]),aabbMax:new THREE.Vector3(...f.bounds[1]),
+   solid:true,paint:true,grate:false,roof:false,rail:false,perch:false,noNav:false,hidden:false,aligned:false,
+   color:f.color,faces:[f.id,-1,-1,-1,-1,-1],
+  });if((f.id&127)===127)yield; }
+  this.objectBlock=new Int32Array(m.objects.length).fill(-1);
+  for(let i=0;i<m.objects.length;i++){
+   if((i&127)===127)yield;
+   const o=m.objects[i];if(!o.collidable)continue;
+   const id=this.blocks.length;this.objectBlock[i]=id;
+   const lo=o.bounds[0],hi=o.bounds[1];
+   this.blocks.push({id,nativeObject:i,center:new THREE.Vector3((lo[0]+hi[0])*.5,(lo[1]+hi[1])*.5,(lo[2]+hi[2])*.5),
+    half:new THREE.Vector3((hi[0]-lo[0])*.5,(hi[1]-lo[1])*.5,(hi[2]-lo[2])*.5),
+    axes:[new THREE.Vector3(1,0,0),new THREE.Vector3(0,1,0),new THREE.Vector3(0,0,1)],
+    aabbMin:new THREE.Vector3(...o.bounds[0]),aabbMax:new THREE.Vector3(...o.bounds[1]),
+    solid:true,paint:false,grate:o.grate,roof:false,rail:false,perch:false,noNav:true,hidden:true,aligned:true,
+    color:new THREE.Color('#8d9699'),faces:[-1,-1,-1,-1,-1,-1],
+   });
+  }
+  this.staticBlockCount=this.blocks.length;
+  yield;
+  // Display-only covers lying on paintable surfaces are drawn under the ink overlay.
+  yield* classifyInkUnderlays(this,data);
+  this._buildHash();
+  yield;
+  // Turf War judge eligibility depends only on static source geometry.
+  yield* classifyTurfCells(this);
+  yield;
+  this._probe=new THREE.Vector3();
+  this._groundHit={point:new THREE.Vector3(),normal:new THREE.Vector3()};
+  this._groundOptions={minNormalY:.68};this._supportOptions={minNormalY:.68,anyHit:true,minHitY:-Infinity};
+ }
+ // Whole-object source boxes exist only so blockForTriangle() can name a
+ // block for an uncharted collision triangle. One Fld_* terrain object spans
+ // tens of metres, so its box encloses open floor and air; any legacy block
+ // query (muzzle guards, OBB sweeps, rail/nav probes) read it as a solid wall
+ // standing in the middle of a plaza. Keep them out of the spatial hash: exact
+ // source triangles own static collision, and a query never meets the box.
+ _buildHash(){
+  const blocks=this.blocks;
+  if(!blocks.some(b=>b?.nativeObject!==undefined))return super._buildHash();
+  this.blocks=blocks.filter(b=>b?.nativeObject===undefined);
+  try{super._buildHash();}finally{this.blocks=blocks;}
+  this.blockStamp=new Uint32Array(blocks.length);
+ }
+ invalidateMinimapSupport(){this.minimapSupportRevision=(this.minimapSupportRevision||0)+1;}
+ groundHeight(x,z,yMax=50){
+  if(!this.triangleWorld?.nodes||this.triangleWorld.nodes.length<8)return -Infinity;
+  const yMin=this.triangleWorld.nodes[1]-1;
+  if(yMax<yMin)return -Infinity;
+  const hit=this.triangleWorld.ray(this._probe.set(x,yMax+.001,z),DOWN,yMax-yMin+1,this._groundOptions,this._groundHit);
+  return hit?hit.point.y:-Infinity;
+ }
+ // Bot water guards need only one walkable support above the fall limit.
+ // Keep groundHeight's exact origin/reach and triangle acceptance; ordinary
+ // ground/spawn/controller callers continue to receive the nearest height.
+ hasGroundAbove(x,z,yMax,minimumY){
+  if(this.groundHeight!==NATIVE_GROUND_HEIGHT){
+   const y=this.groundHeight(x,z,yMax);return y!==-Infinity&&!(y<minimumY);
+  }
+  if(!this.triangleWorld?.nodes||this.triangleWorld.nodes.length<8)return false;
+  const yMin=this.triangleWorld.nodes[1]-1;
+  if(yMax<yMin)return false;
+  this._supportOptions.minHitY=minimumY;
+  return !!this.triangleWorld.ray(this._probe.set(x,yMax+.001,z),DOWN,yMax-yMin+1,this._supportOptions);
+ }
+ _ensureFaceUVIndex(face,verts){
+  const tris=face.triangles,n=tris.length;
+  let idx=face._uvIndex;
+  if(idx&&idx.verts===verts&&idx.len===n)return idx;
+  const uv=new Float64Array(n*6);
+  const ox=face.origin.x,oy=face.origin.y,oz=face.origin.z;
+  const ux=face.u.x,uy=face.u.y,uz=face.u.z,vx=face.v.x,vy=face.v.y,vz=face.v.z;
+  for(let i=0;i<n;i++){
+   const o=tris[i]*9,k=i*6;
+   const dx0=verts[o]-ox,dy0=verts[o+1]-oy,dz0=verts[o+2]-oz;
+   const dx1=verts[o+3]-ox,dy1=verts[o+4]-oy,dz1=verts[o+5]-oz;
+   const dx2=verts[o+6]-ox,dy2=verts[o+7]-oy,dz2=verts[o+8]-oz;
+   uv[k]=dx0*ux+dy0*uy+dz0*uz;uv[k+1]=dx0*vx+dy0*vy+dz0*vz;
+   uv[k+2]=dx1*ux+dy1*uy+dz1*uz;uv[k+3]=dx1*vx+dy1*vy+dz1*vz;
+   uv[k+4]=dx2*ux+dy2*uy+dz2*uz;uv[k+5]=dx2*vx+dy2*vy+dz2*vz;
+  }
+  let grid=null;
+  if(n>16&&face.su>0&&face.sv>0){
+   const cellSize=Math.max(.5,Math.sqrt((face.su*face.sv)/Math.max(1,n*.5)));
+   const gw=Math.max(1,Math.min(128,Math.ceil(face.su/cellSize)));
+   const gh=Math.max(1,Math.min(128,Math.ceil(face.sv/cellSize)));
+   const invCu=gw/face.su,invCv=gh/face.sv,pad=1e-3;
+   const counts=new Uint32Array(gw*gh);
+   for(let i=0;i<n;i++){
+    const k=i*6,u0=uv[k],v0=uv[k+1],u1=uv[k+2],v1=uv[k+3],u2=uv[k+4],v2=uv[k+5];
+    const minU=u0<u1?(u0<u2?u0:u2):(u1<u2?u1:u2),maxU=u0>u1?(u0>u2?u0:u2):(u1>u2?u1:u2);
+    const minV=v0<v1?(v0<v2?v0:v2):(v1<v2?v1:v2),maxV=v0>v1?(v0>v2?v0:v2):(v1>v2?v1:v2);
+    const gx0=Math.max(0,Math.min(gw-1,Math.floor((minU-pad)*invCu)));
+    const gx1=Math.max(0,Math.min(gw-1,Math.floor((maxU+pad)*invCu)));
+    const gy0=Math.max(0,Math.min(gh-1,Math.floor((minV-pad)*invCv)));
+    const gy1=Math.max(0,Math.min(gh-1,Math.floor((maxV+pad)*invCv)));
+    for(let gy=gy0;gy<=gy1;gy++){const row=gy*gw;for(let gx=gx0;gx<=gx1;gx++)counts[row+gx]++;}
+   }
+   const offsets=new Uint32Array(gw*gh+1);
+   for(let c=0;c<counts.length;c++)offsets[c+1]=offsets[c]+counts[c];
+   const items=new Uint32Array(offsets[counts.length]);
+   counts.fill(0);
+   for(let i=0;i<n;i++){
+    const k=i*6,u0=uv[k],v0=uv[k+1],u1=uv[k+2],v1=uv[k+3],u2=uv[k+4],v2=uv[k+5];
+    const minU=u0<u1?(u0<u2?u0:u2):(u1<u2?u1:u2),maxU=u0>u1?(u0>u2?u0:u2):(u1>u2?u1:u2);
+    const minV=v0<v1?(v0<v2?v0:v2):(v1<v2?v1:v2),maxV=v0>v1?(v0>v2?v0:v2):(v1>v2?v1:v2);
+    const gx0=Math.max(0,Math.min(gw-1,Math.floor((minU-pad)*invCu)));
+    const gx1=Math.max(0,Math.min(gw-1,Math.floor((maxU+pad)*invCu)));
+    const gy0=Math.max(0,Math.min(gh-1,Math.floor((minV-pad)*invCv)));
+    const gy1=Math.max(0,Math.min(gh-1,Math.floor((maxV+pad)*invCv)));
+    for(let gy=gy0;gy<=gy1;gy++){const row=gy*gw;for(let gx=gx0;gx<=gx1;gx++){const c=row+gx;items[offsets[c]+counts[c]++]=i;}}
+   }
+   grid={gw,gh,invCu,invCv,offsets,items};
+  }
+  return face._uvIndex={verts,len:n,uv,grid};
+ }
+ containsOnFace(face,p,tolerance=.002){
+  const rx=p.x-face.origin.x,ry=p.y-face.origin.y,rz=p.z-face.origin.z;
+  const a=rx*face.u.x+ry*face.u.y+rz*face.u.z,b=rx*face.v.x+ry*face.v.y+rz*face.v.z;
+  if(a< -tolerance||b< -tolerance||a>face.su+tolerance||b>face.sv+tolerance)return false;
+  // Project to the chart 2D UV plane, invariant to paintCharts plane-distance quantization.
+  const verts=this.triangleWorld.triangles,tris=face.triangles;
+  if(!tris||!tris.length)return false;
+  const idx=this._ensureFaceUVIndex?this._ensureFaceUVIndex(face,verts):null;
+  const uv=idx?.uv,grid=idx?.grid;
+  let list=null,start=0,end=tris.length;
+  if(grid){
+   const gx=Math.max(0,Math.min(grid.gw-1,Math.floor(a*grid.invCu)));
+   const gy=Math.max(0,Math.min(grid.gh-1,Math.floor(b*grid.invCv)));
+   const cell=gy*grid.gw+gx;
+   start=grid.offsets[cell];end=grid.offsets[cell+1];list=grid.items;
+  }
+  const ox=face.origin.x,oy=face.origin.y,oz=face.origin.z;
+  const ux=face.u.x,uy=face.u.y,uz=face.u.z,vx=face.v.x,vy=face.v.y,vz=face.v.z;
+  for(let i=start;i<end;i++){
+   let u0,v0,u1,v1,u2,v2;
+   if(uv){
+    const k=(list?list[i]:i)*6;
+    u0=uv[k];v0=uv[k+1];u1=uv[k+2];v1=uv[k+3];u2=uv[k+4];v2=uv[k+5];
+   }else{
+    const o=tris[i]*9;
+    const dx0=verts[o]-ox,dy0=verts[o+1]-oy,dz0=verts[o+2]-oz;
+    const dx1=verts[o+3]-ox,dy1=verts[o+4]-oy,dz1=verts[o+5]-oz;
+    const dx2=verts[o+6]-ox,dy2=verts[o+7]-oy,dz2=verts[o+8]-oz;
+    u0=dx0*ux+dy0*uy+dz0*uz;v0=dx0*vx+dy0*vy+dz0*vz;
+    u1=dx1*ux+dy1*uy+dz1*uz;v1=dx1*vx+dy1*vy+dz1*vz;
+    u2=dx2*ux+dy2*uy+dz2*uz;v2=dx2*vx+dy2*vy+dz2*vz;
+   }
+   if((u0>a&&u1>a&&u2>a)||(u0<a&&u1<a&&u2<a)||(v0>b&&v1>b&&v2>b)||(v0<b&&v1<b&&v2<b))continue;
+   const ax=u2-u0,ay=v2-v0,bx=u1-u0,by=v1-v0,cx=a-u0,cy=b-v0;
+   const dot00=ax*ax+ay*ay,dot01=ax*bx+ay*by,dot02=ax*cx+ay*cy,
+    dot11=bx*bx+by*by,dot12=bx*cx+by*cy,denom=dot00*dot11-dot01*dot01;
+   if(denom===0)continue;
+   const inv=1/denom,u=(dot11*dot02-dot01*dot12)*inv,v=(dot00*dot12-dot01*dot02)*inv;
+   // Match Three's actual containsPoint expression, including rounding at
+   // shared edges: testing u+v<=1 is mathematically equivalent but not exact.
+   const first=1-u-v;
+   if(first>=0&&v>=0&&first+v<=1)return true;
+  }
+  return false;
+ }
+ containsFaceUV(face,u,v){
+  // Ranked vehicles keep the existing rectangular dynamic-box contract.
+  // Only original static source faces carry a source-triangle polygon.
+  if(face.block>=this.staticBlockCount)return !(u<0||v<0||u>face.su||v>face.sv);
+  if(u< -1e-6||v< -1e-6||u>face.su+1e-6||v>face.sv+1e-6)return false;
+  const verts=this.triangleWorld?.triangles,tris=face.triangles;
+  if(!verts||!tris||!tris.length)return false;
+  const idx=this._ensureFaceUVIndex(face,verts),uv=idx.uv,grid=idx.grid;
+  let list=null,start=0,end=tris.length;
+  if(grid){
+   const gx=Math.max(0,Math.min(grid.gw-1,Math.floor(u*grid.invCu)));
+   const gy=Math.max(0,Math.min(grid.gh-1,Math.floor(v*grid.invCv)));
+   const cell=gy*grid.gw+gx;
+   start=grid.offsets[cell];end=grid.offsets[cell+1];list=grid.items;
+  }
+  const eps=1e-6;
+  for(let i=start;i<end;i++){
+   const k=(list?list[i]:i)*6;
+   const u0=uv[k],v0=uv[k+1],u1=uv[k+2],v1=uv[k+3],u2=uv[k+4],v2=uv[k+5];
+   const e0u=u1-u0,e0v=v1-v0,e1u=u2-u0,e1v=v2-v0;
+   const det=e0u*e1v-e0v*e1u;
+   if(Math.abs(det)<1e-14)continue;
+   const du=u-u0,dv=v-v0,inv=1/det;
+   const bu=(du*e1v-dv*e1u)*inv,bv=(e0u*dv-e0v*du)*inv;
+   if(bu>=-eps&&bv>=-eps&&bu+bv<=1+eps)return true;
+  }
+  return false;
+ }
+ pointInBlock(b,p,pad=0){return b.nativeFace!==undefined?this.containsOnFace(this.faces[b.nativeFace],p,pad):super.pointInBlock(b,p,pad);}
+ pointInside(p,pad=0,exclude=-1){
+  for(let i=this.staticBlockCount;i<this.blocks.length;i++){
+   const b=this.blocks[i];if(b.id!==exclude&&b.solid&&super.pointInBlock(b,p,pad))return true;
+  }
+  return false;
+ }
+ /** queryBlocks() followed by the caller's own first y rejection, in the same
+  * order. The xz hash stacks every level of a source stage in one 4 m column
+  * (#1671: ~1100 splat and ~500 region candidates per query on Scorch). The
+  * level keeps one typed copy of immutable y values per static block, so rejected
+  * ids are skipped before any block object is read. The test is the caller's
+  * exact expression on the same doubles: mode 0 is splat's AABB y test, mode 1
+  * regionStats' face-origin test. Kept ids keep their first-cell order and
+  * stamp. Rejected ids are not stamped; every query takes a new stamp, so no
+  * later query can observe that. Dynamic blocks always pass to the caller. */
+ queryBlocksBand(minX,minZ,maxX,maxZ,out,y,reach,mode){
+  out.length=0;
+  if(this._bandHash!==this.hash){this._bandHash=this.hash;this._bandLo=this._bandHi=this._bandOrigin=null;}
+  if(mode===0&&!this._bandLo||mode!==0&&!this._bandOrigin)this._buildBandValues(mode);
+  const st=this._nextQueryStamp(),stamps=this.blockStamp,limit=this.staticBlockCount;
+  const lo=this._bandLo,hi=this._bandHi,origin=this._bandOrigin;
+  const x0=this._hxi(minX),x1=this._hxi(maxX),z0=this._hzi(minZ),z1=this._hzi(maxZ);
+  for(let z=z0;z<=z1;z++)for(let x=x0;x<=x1;x++){
+   const cell=this.hash[z*this.hw+x];
+   for(let i=0;i<cell.length;i++){
+    const id=cell[i];
+    if(id<limit&&(mode===0?(y<lo[id]-reach||y>hi[id]+reach):Math.abs(origin[id]-y)>reach))continue;
+    if(stamps[id]!==st){stamps[id]=st;out.push(id);}
+   }
+  }
+  return out;
+ }
+ _buildBandValues(mode){
+  // Immutable heights are owned once per static block, even when an object
+  // overlaps many hash cells. Dynamic blocks retain the caller's live test.
+  const n=this.staticBlockCount;
+  if(mode===0){
+   const lo=this._bandLo=new Float64Array(n),hi=this._bandHi=new Float64Array(n);
+   for(let id=0;id<n;id++){const b=this.blocks[id];if(!b){lo[id]=-Infinity;hi[id]=Infinity;}else{lo[id]=b.aabbMin.y;hi[id]=b.aabbMax.y;}}
+  }else{
+   const origin=this._bandOrigin=new Float64Array(n);
+   for(let id=0;id<n;id++){
+    const b=this.blocks[id];if(!b){origin[id]=NaN;continue;}
+    const f=b.faces,single=b.nativeFace!==undefined&&f[0]===b.nativeFace&&f[1]<0&&f[2]<0&&f[3]<0&&f[4]<0&&f[5]<0;
+    origin[id]=single?this.faces[b.nativeFace].origin.y:f.every(face=>face<0)?Infinity:NaN;
+   }
+  }
+ }
+ queryDynamicBlocks(minX,minZ,maxX,maxZ,out){
+  out.length=0;
+  for(let i=this.staticBlockCount;i<this.blocks.length;i++){
+   const b=this.blocks[i];if(b.aabbMin.x<=maxX&&b.aabbMax.x>=minX&&b.aabbMin.z<=maxZ&&b.aabbMax.z>=minZ)out.push(i);
+  }
+  return out;
+ }
+ buildGeometry(){if(!this.nativePaint)throw Error("Native paint is not initialized");return nativeInkGeometry(this,this.nativePaint);}
+ blockForTriangle(id){const f=this.data.triangleFace[id];return f>=0?f:this.objectBlock[this.triangleWorld.objectIds[id]];}
+}
+
+// Preserve fallback for later instance, subclass or prototype ground overrides.
+const NATIVE_GROUND_HEIGHT=NativeLevel.prototype.groundHeight;
+
+export function initNativeGrid(paint){
+ const lvl=paint.level;paint.grid=new Uint8Array(lvl.mask.length);
+ paint.dead=new Uint8Array(lvl.mask.length);
+ for(let k=0;k<lvl.mask.length;k++)paint.dead[k]=lvl.mask[k]?0:1;
+ // Cells that take ink but stay out of the Turf War judge (classifyTurfCells).
+ if(lvl.turfIgnore?.length===lvl.mask.length)paint.turfIgnore=lvl.turfIgnore;else if('turfIgnore' in paint)paint.turfIgnore=null;
+ paint.counts=[0,0];paint.turfTotal=0;paint.turfArea=0;
+ for(const f of paint.paintFaces){
+  f.nativeEmpty=true;const end=f.grid+f.nu*f.nv;
+  for(let k=f.grid;k<end;k++)if(!paint.dead[k]){
+   f.nativeEmpty=false;
+   if(f.turf){if(!paint.turfIgnore?.[k]){paint.turfTotal++;paint.turfArea+=f.cu*f.cv;}}
+   else break;
+  }
+ }
+}
+
+export function layoutNativePaint(paint,maxDensity){
+ paint.pad=2;paint.paintFaces=paint.level.faces.filter(f=>f.paintable);
+ const rects=paint.paintFaces.map((f,index)=>({f,index,w:0,h:0,x:0,y:0})),S=paint.size,pad=paint.pad;
+ // A higher requested density must not select a worse fallback on crowded
+ // stages merely because its .8-step ladder has a different phase. Retain
+ // every formerly available 8/4 ppm candidate inside the same atlas budget.
+ const densities=[];
+ for(const start of maxDensity>8?[maxDensity,8,4]:[maxDensity])
+  for(let ppm=start;ppm>.05;ppm*=.8)densities.push(ppm);
+ if(maxDensity>8)densities.sort((a,b)=>b-a);
+ for(const ppm of densities){
+  let area=0,valid=Number.isSafeInteger(S)&&S>0;
+  for(const r of rects){r.w=Math.ceil(r.f.su*ppm)+pad*2;r.h=Math.ceil(r.f.sv*ppm)+pad*2;area+=r.w*r.h;if(!Number.isSafeInteger(r.w)||!Number.isSafeInteger(r.h)||r.w<0||r.h<0||!Number.isSafeInteger(area))valid=false;}
+  if(!valid){if(paint._tryPack(paint.paintFaces,ppm,S)){paint.ppm=ppm;return;}continue;}
+  if(area>S*S)continue;
+  rects.sort((a,b)=>b.h-a.h||a.index-b.index);
+  let x=0,y=0,rowH=0,fits=true;
+  for(const r of rects){if(r.w>S){fits=false;break;}if(x+r.w>S){x=0;y+=rowH;rowH=0;}if(y+r.h>S){fits=false;break;}r.x=x;r.y=y;x+=r.w;rowH=Math.max(rowH,r.h);}
+  if(!fits)continue;
+  for(const r of rects)r.f.atlas={x:r.x,y:r.y,w:r.w,h:r.h,ppm,pad};
+  paint.usedHeight=y+rowH;paint.ppm=ppm;return;
+ }
+ throw Error('Native ink atlas capacity exceeded');
+}
