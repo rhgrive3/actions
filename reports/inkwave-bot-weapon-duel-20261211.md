@@ -109,6 +109,18 @@
 - 証拠: `reports/bot-weapon-duel-20261211/ci-run-48771876944-1v1.md`、`-4v4.md`。
 - 以降のコミットは報告書とコメントのみで、判断ロジックは b2fe794 と同一。
 
+### 0.8 canonical パッチテスト（全件）
+
+- `scripts/check-inkwave-patches.mjs` を 20e537dfe で完走した（`INKWAVE_TEST_CONCURRENCY=4`、setsid）。
+  - 結果: 15947 件中 pass 15899、fail 15、skip 33。
+  - 失敗した 9 ファイル: late-root-20261029、boss-storm-cover、flow-borrowed-shell-owner、flow-swim-surface、kraken-jump-spin、late-combat-parity-20261029、special-director-hotpaths、super-chump-launch-direction、zipcaster-trail-lifecycle。
+  - 9 ファイルとも、失敗の原因は `esbuild` パッケージが見つからないことだった（ワークツリーに `node_modules` が無い）。コードの問題ではない。
+- `npm ci --ignore-scripts` で依存パッケージを入れてから再実行すると、9 ファイル 89 件は基準 7a502bf・最終版ともすべて PASS した。
+  - **新規の失敗は 0 件。**
+  - 第 1 セッションで「基準でも失敗する既存の失敗」と記録した late-root-20261029 と boss-storm-cover も、同じ環境要因だった（訂正）。
+- canonical の後に入れた変更（フルイドV の反応ゲート、比較スクリプトのガード、コメント）について、先頭で `bot-*.test.mjs` と Bot モジュールを参照する 32 ファイルを実行した: 895 件中 pass 890、fail 0、skip 5。
+- 再現手順: ワークツリーで `npm ci --ignore-scripts` を実行してから、`INKWAVE_TEST_SCRATCH=<NAS 上のディレクトリ> INKWAVE_TEST_LOG_DIR=<NAS 上のディレクトリ> INKWAVE_TEST_CONCURRENCY=4 node --experimental-vm-modules scripts/check-inkwave-patches.mjs` を実行する。ログディレクトリは `/tmp` を拒否される。
+
 ## 1. 測定条件と範囲
 
 - 種別: **ロジックのみのヘッドレス測定**。ブラウザでの動作も実機（Switch 版スプラトゥーン3）との比較もしていない。Bot の判断は本家に対応する仕様がない INKWAVE 独自機能である。参照バージョンは `check:patches` が示す 11.3.0。
