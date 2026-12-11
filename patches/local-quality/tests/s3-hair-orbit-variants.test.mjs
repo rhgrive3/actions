@@ -10,17 +10,19 @@ test('S3 orbit variants keep their owned folds, scalp marker and long side acros
     for (const hair of [4,5,6,7]) for (const hat of [0,1,3]) {
       const {geo} = getHairStyle({hair,hat,brows:0}, lod);
       const {position, normal, aHair, color, aTint, skinIndex, skinWeight} = geo.attributes;
-      let finish = 0, crest = 0, swoop = 0, low = 0, ponyCuff = 0, knotNape = 0, ventral = 0, dorsal = 0;
+      const finish = new Set();
+      let crest = 0, swoop = 0, low = 0, ponyCuff = 0, knotNape = 0, ventral = 0, dorsal = 0;
       for (let i=0; i<position.count; ++i) {
         assert.ok(Number.isFinite(position.getX(i)+position.getY(i)+position.getZ(i)));
         assert.ok(Number.isFinite(normal.getX(i)+normal.getY(i)+normal.getZ(i)));
         const sum=skinWeight.getX(i)+skinWeight.getY(i)+skinWeight.getZ(i)+skinWeight.getW(i);
         assert.ok(Math.abs(sum-1)<2e-6, `normalized weights for ${hair} / ${hat} / ${lod}`);
-        if ([-2.25,-2.1875,-2.375].includes(aHair.getY(i))) {
-          assert.equal(hair,aHair.getY(i) === -2.375 ? 6 : 4,'fold pigment cannot leak to other styles');
+        const mark=aHair.getY(i);
+        if ([-2.25,-2.1875,-2.265625,-2.1953125,-2.375].includes(mark)) {
+          assert.equal(hair,mark === -2.375 ? 6 : 4,'fold pigment cannot leak to other styles');
           assert.equal(hat,0,'covered profiles retain their original material');
-          ++finish;
-          if (aHair.getY(i) === -2.375) {
+          finish.add(mark);
+          if (mark === -2.375) {
             assert.ok(color.getY(i)>=-1 && color.getY(i)<=0,'Knot mask cannot activate printed suckers');
             if (color.getY(i)<-.70) ++ventral;
             if (color.getY(i)>-.18) ++dorsal;
@@ -41,7 +43,10 @@ test('S3 orbit variants keep their owned folds, scalp marker and long side acros
           if (hair===7 && hat===0) assert.ok(position.getX(i)>0, 'long Wave analogue on the character left');
         }
       }
-      assert.equal(finish>0,hat===0&&(hair===4||hair===6));
+      const expectedFinish = hat !== 0 ? [] : hair === 6 ? [-2.375] : hair !== 4 ? []
+        : lod === 'far' ? [-2.25,-2.1875] : [-2.265625,-2.1953125];
+      assert.deepEqual([...finish].sort((a,b)=>a-b),expectedFinish,
+        `main and spur masks must be distinct and LOD-owned for ${hair}/${hat}/${lod}`);
       assert.equal(crest>0,hat===0&&hair===5);
       assert.equal(swoop>0,hat===0&&hair===7);
       assert.equal(ponyCuff>0,hat===0&&hair===4);
