@@ -204,7 +204,7 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
     isChargeSpinStart ||
     actor.weaponRunner?.streaming ||
     (actor.weaponRunner?.catalogState?.rounds || 0) > 0 ||
-    ((profile?.isChargeWeapon || profile?.family === 'splatana' || profile?.family === 'stringer') && actor.weaponRunner?.charging)
+    ((profile?.isChargeWeapon || profile?.family === 'stringer') && actor.weaponRunner?.charging)
   );
   let liveClipChecked = false;
   let liveClipBlocked = false;

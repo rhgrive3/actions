@@ -503,7 +503,7 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
   const hasLoadedRounds = (wr?.catalogState?.rounds || 0) > 0;
   const chargeVal = Number.isFinite(wr?.charge) ? wr.charge : 0;
   const hasUsableInk = !Number.isFinite(actor.ink) || actor.ink >= 2;
-  const chargeHoldProtected = Boolean(hasUsableInk && charging && (isCharge || Boolean(profile?.isChargeWeapon) || profile?.family === 'stringer' || profile?.family === 'splatana'));
+  const chargeHoldProtected = Boolean(hasUsableInk && charging && (isCharge || Boolean(profile?.isChargeWeapon) || profile?.family === 'stringer'));
   const chargeProtected = chargeHoldProtected || streaming || hasLoadedRounds;
   const brellaCanopyProtected = Boolean(opts?.brellaCanopyOpen);
   const justReleasedCharge = isCharge
@@ -526,7 +526,7 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
   const aimClips = Boolean(snap.aimRayClipsWall);
   const canLob = Boolean(snap.canLobOverCover);
   const isLobOrBrawl = Boolean(profile?.isLobCapable || profile?.ballisticKind === 'lob' || profile?.ballisticKind === 'airburst');
-  const isCloseMelee = Boolean((profile?.family === 'roller' || profile?.family === 'brush' || profile?.family === 'splatana') && dist <= 7.5);
+  const isCloseMelee = Boolean(profile?.family === 'roller' && dist <= 7.5);
   const isSplatlingStreaming = Boolean(profile?.family === 'splatling' && streaming);
   const shotBlocked = !canLob && !isLobOrBrawl && !isCloseMelee && !isSplatlingStreaming && (!muzzleClear || aimClips);
   // Allow lob/blaster weapons to peek out when neither direct muzzle nor lob arc can clear the wall
@@ -577,7 +577,7 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
         st.flankTried = false;
         steerToward(move, actor, st.hideX, st.hideZ, 0.22);
         if (it) {
-          if ((isCharge && hpFrac >= 0.55 && (charging || inkFrac >= 0.25)) || (chargeHoldProtected && actor.groundTeam !== 1)) {
+          if ((hasUsableInk && isCharge && hpFrac >= 0.55 && (charging || inkFrac >= 0.25)) || (chargeHoldProtected && actor.groundTeam !== 1)) {
             it.fire = true;
             it.squid = false;
           } else {
@@ -674,7 +674,7 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
     } else {
       if (st.hasHide) steerToward(move, actor, st.hideX, st.hideZ, 0.32);
       if (it) {
-        if ((isCharge && hpFrac >= 0.55 && (charging || inkFrac >= 0.25)) || (chargeHoldProtected && actor.groundTeam !== 1)) {
+        if ((hasUsableInk && isCharge && hpFrac >= 0.55 && (charging || inkFrac >= 0.25)) || (chargeHoldProtected && actor.groundTeam !== 1)) {
           // Charge-weapon safety: hold pre-charge behind cover until peeking out (refill in squid if low ink)
           it.fire = true;
           it.squid = false;

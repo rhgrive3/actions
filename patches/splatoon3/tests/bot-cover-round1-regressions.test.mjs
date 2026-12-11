@@ -279,22 +279,40 @@ test('Round 3/4 regression: Splatling high-ground rush/lip release, mid-stream P
   evaluateCoverBombTactic(bombBrain, Gbomb, bombActor, bombSnap, bombIt, 1 / 60, ctrlProfile);
   assert.equal(dotCalled, true, 'evaluateCoverBombTactic must call physics.raycast with Vec3 dir');
 
-  // 6. Charger with low ink (< 15%) does NOT bypass direct-fire wall-clip gate via isChargeSpinStart
-  const brainLowInk = {
-    mode: 'fight',
-    aimYaw: 0,
-    aimPitch: 0,
-    _perception: { hasTarget: true, visible: false, muzzleClear: false, pos: { x: 0, y: 0, z: 12 }, lastSeenPos: { x: 0, y: 0, z: 12 }, lastSeenAge: 0.3 },
+  // 6. Charger with empty ink (< 2) does NOT bypass direct-fire wall-clip gate via isChargeSpinStart (with positive control)
+  const makeChargerInkTest = (ink) => {
+    const b = {
+      mode: 'fight',
+      aimYaw: 0,
+      aimPitch: 0,
+      _perception: { hasTarget: true, visible: false, muzzleClear: true, pos: { x: 0, y: 0, z: 12 }, lastSeenPos: { x: 0, y: 0, z: 12 }, lastSeenAge: 0.3 },
+    };
+    const a = {
+      alive: true, grounded: true, hp: 100, ink, groundTeam: 1,
+      pos: { x: 0, y: 0, z: 0 },
+      weapon: { id: 's3-charger-pencil', catalogRecord: { family: 'charger', range: 22 } },
+      weaponRunner: { charging: false, streaming: false, charge: 0 },
+    };
+    const itC = { fire: true, sub: false, squid: false };
+    botCoverPostCombat(b, Gblk, a, 1 / 60, makeMove(0, 0), itC, 0, 0, 12, 22, false);
+    return itC;
   };
-  const chargerLowInk = {
+  assert.equal(makeChargerInkTest(50).fire, true, 'positive control: charger with usable ink (>= 2) may start spin-up');
+  assert.equal(makeChargerInkTest(0.5).fire, false, 'empty-ink charger (< 2) must not bypass wall-clip gate to spin-start');
+
+  // 6b. Charger in HIDE with empty ink (< 2) and charging=true must drop to squid to refill, never force it.fire=true
+  const brainHideEmpty = { strafe: 1, _coverState: { state: 'HIDE', stateT: 0.1, lockT: 0, occluderBlock: 0, edgeSide: 1, hasHide: true, hideX: 0, hideY: 0, hideZ: 2, hasPeek: false, peekX: 0, peekY: 0, peekZ: 0, flankTried: false, damagedEdgeSide: 0, damagedEdgeT: 0, scanCooldown: 0, scanTick: 0, suppressFire: false, forceSquid: false, justTransitioned: false, prevCharging: true, burstWindow: 0.95, lastBlockHit: -1, failCd: 0, failBlock: -1, failX: 0, failZ: 0 } };
+  const actorHideEmpty = {
     alive: true, grounded: true, hp: 100, ink: 0.5, groundTeam: 1,
-    pos: { x: 0, y: 0, z: 0 },
+    pos: { x: 0, y: 0, z: 2.0 },
     weapon: { id: 's3-charger-pencil', catalogRecord: { family: 'charger', range: 22 } },
-    weaponRunner: { charging: false, streaming: false, charge: 0 },
+    weaponRunner: { charging: true, streaming: false, charge: 0.5 },
   };
-  const itLowInk = { fire: true, sub: false, squid: false };
-  botCoverPostCombat(brainLowInk, Gblk, chargerLowInk, 1 / 60, makeMove(0, 0), itLowInk, 0, 0, 12, 22, false);
-  assert.equal(itLowInk.fire, false, 'low-ink charger must not bypass wall-clip gate to spin-start');
+  const chargerProf = deriveCombatBallistics(actorHideEmpty.weapon);
+  const itHideEmpty = { fire: true, squid: false };
+  evaluateCoverPeek(brainHideEmpty, Gblk, actorHideEmpty, 1 / 60, makeMove(0, 0), itHideEmpty, snapBlk, chargerProf, { isRanked: true });
+  assert.equal(itHideEmpty.fire, false, 'empty-ink charger in HIDE must not force it.fire=true');
+  assert.equal(itHideEmpty.squid, true, 'empty-ink charger in HIDE on own ink must drop to squid to refill');
 
   // 7. Splatling cornered on high ground above lethal water/void drop must clamp move to (0,0,0), never walk into water
   const brainWater = { strafe: 1 };

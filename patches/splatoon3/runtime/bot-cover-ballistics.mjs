@@ -309,7 +309,7 @@ export function deriveCombatBallistics(weapon) {
     grav,
     blastRadius,
     muzzleY,
-    canHoldHighGround: effectiveRange >= 11.0 && family !== 'brush',
+    canHoldHighGround: effectiveRange >= 11.0 && family !== 'brush' && family !== 'splatana',
     lobPhysics: (() => {
       if (family === 'slosher') {
         const u0 = p?.UnitGroupParam?.Unit?.[0];
