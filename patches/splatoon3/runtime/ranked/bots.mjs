@@ -1174,11 +1174,14 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, tea
   // A contested deck is public (the Tower HUD shows it); the other rider's
   // position is not. When nobody is in sight, they can only be behind the
   // pole, so circle towards its far side until the duel path sees them.
+  // "In sight" is the duel path's own test: a last-seen memory alone
+  // (seeTimer <= 1) ends the duel, so it must not block the search either.
   // Without this both riders can hold opposite sides forever and the Tower
   // never moves again.
   let contestSearch = false;
   if (navFlags.reachability && alreadyRiding && engine.mode === 'tower' && !a.specialActive
-    && !(brain.target && brain.target.team !== a.team && finite(brain.seeTimer) > 0)) {
+    && !(brain.target && brain.target.team !== a.team && finite(brain.seeTimer) > 1 + 1e-9
+      && !(typeof brain._targetHidden === 'function' && brain._targetHidden()))) {
     const riders = engine.rule?.state?.riders, towerPos = point(engine.rule?.state?.position);
     if (Array.isArray(riders) && riders[0] > 0 && riders[1] > 0 && towerPos) {
       _contestFarSide.x = 2 * towerPos.x - a.pos.x;
