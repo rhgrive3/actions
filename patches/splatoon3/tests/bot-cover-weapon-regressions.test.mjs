@@ -474,17 +474,47 @@ test('PR review regressions: low-HP off-ink charge hold in HIDE, LACT active cha
   );
   assert.equal(itLactPeek.fire, true, 'LACT-450 active charge in PEEK_OUT must not be force-released into wall');
 
-  // 3. Devin #2: Splatling sustained wall-clip on unpainted floor (groundTeam=0) triggers squid-cancel
+  // 2b. LACT-450 & fast-charge Bamboozler active charge off own ink in HIDE must be held (not released into wall)
+  const lactOffInk = { ...lact, groundTeam: 0, hp: 50 };
+  const lactHideBrain = {
+    mode: 'fight',
+    _coverState: { state: 'HIDE', stateT: 0.1, lockT: 0, prevCharging: true, hasPeek: true, peekX: 1.5, peekZ: 0, hasHide: true, hideX: -1.5, hideZ: 0, occluderBlock: 0, edgeSide: 1, damagedEdgeT: 0 },
+  };
+  const itLactHide = { fire: true, squid: false, sub: false, jump: false };
+  evaluateCoverPeek(
+    lactHideBrain, wallG, lactOffInk, 1 / 60, makeVec(0, 0, 1), itLactHide,
+    { hasTarget: true, visible: false, hidden: true, muzzleClear: false, occluderBlock: 0, pos: makeVec(0, 0, 10), lastSeenPos: makeVec(0, 0, 10), lastSeenAge: 0.1 },
+    lactProfile, { isRanked: true },
+  );
+  assert.equal(itLactHide.fire, true, 'LACT-450 active charge in HIDE off own ink must be held instead of firing into wall');
+
+  const bambooOffInk = {
+    alive: true, grounded: true, groundTeam: 0, hp: 50, ink: 80, pos: makeVec(0, 0, 0),
+    weapon: { id: 's3-charger-light', family: 'charger', range: 17, chargeTime: 0.333 },
+    weaponRunner: { charging: true, streaming: false, charge: 0.5 },
+  };
+  const itBambooOpen = { fire: true, squid: false, sub: false, jump: false };
+  evaluateCoverPeek(
+    { mode: 'fight', _coverState: { state: 'OPEN', stateT: 0, lockT: 0, prevCharging: true, hasPeek: false, hasHide: false, occluderBlock: 0, edgeSide: 1, damagedEdgeT: 0 } },
+    wallG, bambooOffInk, 1 / 60, makeVec(0, 0, 1), itBambooOpen,
+    { hasTarget: true, visible: false, hidden: true, muzzleClear: false, occluderBlock: 0, pos: makeVec(0, 0, 10), lastSeenPos: makeVec(0, 0, 10), lastSeenAge: 0.1 },
+    deriveCombatBallistics(bambooOffInk.weapon), { isRanked: true },
+  );
+  assert.equal(itBambooOpen.fire, true, 'Bamboozler active charge in OPEN must not be force-released into wall');
+
+  // 3. R3-5: Splatling sustained wall-clip on unpainted floor (groundTeam=0) cuts fire without dry-land squid flop
   const neutralHydra = {
     alive: true, grounded: true, groundTeam: 0, hp: 100, ink: 70, pos: makeVec(0, 0, 0),
     weapon: { id: 's3-spinner-hyper', family: 'splatling', range: 22, chargeTime: 2.0 },
     weaponRunner: { charging: false, streaming: true, charge: 0 },
   };
   const hydraBrain = { mode: 'fight', aimYaw: 0, aimPitch: 0, _perception: { hasTarget: true, visible: false, pos: makeVec(0, 0, 10) } };
-  const itHydra = { fire: false, squid: false };
+  const itHydra = { fire: true, squid: false };
   for (let i = 0; i < 13; i++) {
     botCoverTailFireGuard(hydraBrain, wallG, neutralHydra, itHydra, 10, 1 / 60);
   }
+  assert.ok(hydraBrain._streamWallClipT >= 0.20, 'sustained wall-clip timer must reach >= 0.20s');
+  assert.equal(itHydra.fire, false, 'sustained wall-clip must clear it.fire');
   assert.equal(itHydra.squid, false, 'sustained Splatling wall-clip on unpainted floor must avoid dry-land squid flop (R3-5)');
 
   // 4. Devin #3: sustained backpedal (~1.0s) preserves dwellT so switching to forward pursuit happens immediately
