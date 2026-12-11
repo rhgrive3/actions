@@ -83,3 +83,21 @@ test('S3 hair look: only the exact pre-fdb74165 cap passes through without the f
   const raw = readSource(GEO);
   assert.throws(() => adaptS3HairLook(GEO, raw.replace('function buildBobCap(pole = null, hat = null, D = null, bob = true) {\n', '')), /S3 hair look conflict/);
 });
+
+test('S3 hair look: the cap breaks into rounded tentacle bundles that never sink into the skin', () => {
+  const geo = compose(GEO);
+  assert.equal(geo.split('const gd = 0.016 * sstep(50, 90, nA), dd = new V3();').length, 3);
+  assert.ok(!geo.includes('const gd = 0.00045 * sstep(50, 90, nA)'));
+  assert.equal(geo.split('return Math.min(gd * (1 - Math.sqrt(Math.abs(Math.sin(a * 4 + 0.2 * Math.sin(e * 5)))) - 0.45) * ').length, 3);
+  assert.equal(geo.split(', capOffset(az, el) - 0.0022);').length, 3);
+  const mats = hairBody(compose(MATS));
+  assert.ok(mats.includes('iwAO *= (1.0 - 0.32 * groove)'));
+});
+
+test('S3 hair look: the nape splits between the bundles and the long curtain hangs as separate tentacles', () => {
+  const geo = compose(GEO);
+  assert.match(geo, /const S3_NAPE = \{"depth":0\.32,"from":1\.2,"full":2,"sharp":1\.2\};/);
+  assert.match(geo, /\+ S3_NAPE\.depth \* sstep\(S3_NAPE\.from, S3_NAPE\.full, Math\.abs\(az\)\) \* iwNotch\(iwPoleQ, az, iwLine0\(az\)\);/);
+  assert.equal(geo.split('function iwNotch(q, az, el)').length, 2);
+  assert.ok(geo.includes('const width=lerp(1,0.74,sstep(0.02,0.4,u))*lerp(1,0.62,part)*cap;'));
+});
