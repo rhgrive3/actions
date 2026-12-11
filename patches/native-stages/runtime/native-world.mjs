@@ -202,7 +202,10 @@ export function buildNativeWorld(game,map,current){
   let shaderWarmMilliseconds=performance.now()-warmStart;
   level.nativePaint=paint;
   inkGeometry=nativeInkGeometry.create?await nativeInkGeometry.create(level,paint,{signal,current}):nativeInkGeometry(level,paint);inkMat=nativeInkMaterial(paint,null,game.texlib);
-  inkMesh=NativeInkMesh.create?await NativeInkMesh.create(inkGeometry,inkMat,16,{willBindPaint:true},{signal,current}):new NativeInkMesh(inkGeometry,inkMat,16,{willBindPaint:true});
+  // Same source triangles, bounds and paint marks: only partition granularity changes.
+  const perfQuery=typeof globalThis.location?.search==='string'?new URLSearchParams(globalThis.location.search).get('nativePerfExperiment'):null;
+  const inkTileSize=perfQuery==='ink-tiles'?8:16;
+  inkMesh=NativeInkMesh.create?await NativeInkMesh.create(inkGeometry,inkMat,inkTileSize,{willBindPaint:true},{signal,current}):new NativeInkMesh(inkGeometry,inkMat,inkTileSize,{willBindPaint:true});
   inkMesh.bindPaint(paint,{knownEmpty:true});
   if(signal.aborted||!current())throw new DOMException('Aborted','AbortError');
   // Link the stage's display/ink programs now (parallel compile where

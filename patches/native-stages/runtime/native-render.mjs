@@ -104,8 +104,134 @@ export function specializeNativeInkSurface(fragment){
   .replace(gradient,'  vec2 gx = gNativeBaseDx, gy = gNativeBaseDy;');
 }
 
+// Experimental paths remain off unless explicitly selected for paired replay.
+function nativePerfExperiment(name){
+ const search=globalThis.location?.search;
+ return typeof search==='string'&&new URLSearchParams(search).get('nativePerfExperiment')===name;
+}
+
+// A conservative same-camera single-triangle occlusion certificate.
+// All eight corners of the target box must project strictly inside an
+// unclipped opaque triangle, and even its farthest depth must be nearer
+// than the target's nearest depth. No temporal query or guessed visibility.
+export function nativeTriangleOccludesBox(triangle,box,project,width,height){
+ if(!(width>0&&height>0))return false;
+ const p=triangle.map(v=>project(v));
+ if(p.some(v=>!v||!v.every(Number.isFinite)||v[3]<=0||Math.abs(v[2])>=1))return false;
+ const area=(p[1][0]-p[0][0])*(p[2][1]-p[0][1])-(p[1][1]-p[0][1])*(p[2][0]-p[0][0]);
+ if(!Number.isFinite(area)||Math.abs(area)<1e-6)return false;
+ const sign=Math.sign(area),far=Math.max(...p.map(v=>v[2])),margin=4/Math.min(width,height);
+ for(let i=0;i<8;i++){
+  const q=project([box[i&1?1:0][0],box[i&2?1:0][1],box[i&4?1:0][2]]);
+  if(!q||!q.every(Number.isFinite)||q[3]<=0||Math.abs(q[2])>=1||q[2]<=far+0.0001)return false;
+  for(let e=0;e<3;e++){
+   const a=p[e],b=p[(e+1)%3],dx=b[0]-a[0],dy=b[1]-a[1];
+   if(sign*(dx*(q[1]-a[1])-dy*(q[0]-a[0]))<=margin*Math.hypot(dx,dy))return false;
+  }
+ }
+ return true;
+}
+function nativeStaticOpaque(mesh){
+ const mat=mesh.material,objects=mesh.userData.nativeBatchedObjects||[mesh.userData.nativeObject];
+ return !!mat&&mat.side===THREE.DoubleSide&&mat.depthFunc===THREE.LessEqualDepth&&!mat.polygonOffset&&!mat.clippingPlanes?.length&&mat.opacity===1&&mat.depthWrite&&mat.depthTest&&!mat.transparent&&!mat.alphaTest&&!mat.alphaMap&&!mesh.userData.nativeInkUnderlay&&
+  objects.every(o=>o&&!o.dynamic&&!o.movable&&!o.animated&&!o.inkUnderlayMask);
+}
+function installNativeOcclusion(group,metrics){
+ // Bound retained data and work. The source is still CPU-resident here.
+ // Rank by real triangle area; never synthesize proxy walls or fill holes.
+ const top=[],limit=48;
+ for(const mesh of group.children){
+  if(!nativeStaticOpaque(mesh)||mesh.geometry.index?.count<3)continue;
+  const g=mesh.geometry,p=g.getAttribute('position'),idx=g.index.array;
+  if(!p?.array||!idx)continue;
+  // Culling may have replaced the index with a scratch buffer. Use only
+  // unculled source objects as occluders, whose full range is immutable.
+  if(mesh.userData.nativeOcclusionSource!==true)continue;
+  for(let i=0;i<idx.length;i+=3){
+   const tri=[idx[i],idx[i+1],idx[i+2]].map(j=>[p.getX(j),p.getY(j),p.getZ(j)]);
+   const a=tri[0],b=tri[1],c=tri[2],ux=b[0]-a[0],uy=b[1]-a[1],uz=b[2]-a[2],vx=c[0]-a[0],vy=c[1]-a[1],vz=c[2]-a[2];
+   const size=(uy*vz-uz*vy)**2+(uz*vx-ux*vz)**2+(ux*vy-uy*vx)**2;
+   if(!(size>16)||!Number.isFinite(size)||(top.length===limit&&size<=top[limit-1].size))continue;
+   top.push({mesh,tri,size});top.sort((a,b)=>b.size-a.size);if(top.length>limit)top.pop();
+  }
+ }
+ metrics.occluders=top.length;
+ const occluderMeshes=new Set(top.map(o=>o.mesh));
+ const identity=new THREE.Matrix4(),view=new THREE.Matrix4(),point=new THREE.Vector4(),last=new Float64Array(16);
+ let cameraKey=null,targetKey=null,visible=[];
+ const project=v=>{point.set(v[0],v[1],v[2],1).applyMatrix4(view);return point.w>0?[point.x/point.w,point.y/point.w,point.z/point.w,point.w]:null;};
+ for(const mesh of group.children){
+  if(occluderMeshes.has(mesh)||!nativeStaticOpaque(mesh)||!mesh.geometry.boundingSphere)continue;
+  const g=mesh.geometry,s=g.boundingSphere,c=s.center,r=s.radius;
+  if(!Number.isFinite(r))continue;
+  const box=[[c.x-r,c.y-r,c.z-r],[c.x+r,c.y+r,c.z+r]];
+  const before=mesh.onBeforeRender,after=mesh.onAfterRender;
+  let saved=null;
+  mesh.onBeforeRender=function(renderer,scene,camera,...args){
+   before.call(this,renderer,scene,camera,...args);
+   // Exclude auxiliary shadow, override, offscreen and unusual transforms.
+   const target=renderer?.getRenderTarget?.();
+   if(!target?.stencilBuffer||target.scissorTest||renderer.clippingPlanes?.length||scene?.overrideMaterial||camera?.reversedDepth||camera?.coordinateSystem!==THREE.WebGLCoordinateSystem||
+      !group.matrixWorld.equals(identity)||!mesh.matrixWorld.equals(identity)||!nativeStaticOpaque(mesh)||!group.visible||group.parent!==scene)return;
+   view.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
+   let same=cameraKey===camera&&targetKey===target;
+   if(same)for(let i=0;i<16;i++)if(last[i]!==view.elements[i]){same=false;break;}
+   if(!same){
+    cameraKey=camera;targetKey=target;last.set(view.elements);
+    visible=top.filter(o=>o.mesh.visible&&o.mesh.layers.test(camera.layers)&&o.mesh.matrixWorld.equals(identity)&&nativeStaticOpaque(o.mesh));
+   }
+   for(const o of visible){
+    if(o.mesh===mesh||!o.mesh.visible||!nativeStaticOpaque(o.mesh)||!o.mesh.layers.test(camera.layers)||!o.mesh.matrixWorld.equals(identity))continue;
+    if(nativeTriangleOccludesBox(o.tri,box,project,target.width,target.height)){
+     saved=g.drawRange.count;metrics.occludedDraws++;metrics.occludedIndices+=Math.min(saved,g.index?.count||0);g.setDrawRange(g.drawRange.start,0);break;
+    }
+   }
+  };
+  mesh.onAfterRender=function(...args){if(saved!==null){g.setDrawRange(g.drawRange.start,saved);saved=null;}return after.apply(this,args);};
+ }
+}
+
+// Bounded index-cache experiment: reorder triangles only inside short
+// opaque-source blocks and only when both simulated LRU caches improve.
+// Exact triangle winding and multiplicity are retained; coplanar draw-order
+// effects remain an explicit image-gate risk, so this is never default.
+export function nativeCacheMisses(index,size){
+ const cache=[];let misses=0;
+ for(const v of index){const at=cache.indexOf(v);if(at<0){misses++;if(cache.length===size)cache.pop();}else cache.splice(at,1);cache.unshift(v);}
+ return misses;
+}
+export function nativeCacheReorder(index){
+ if(index.length<288||index.length%3||!ArrayBuffer.isView(index))return null;
+ const output=new index.constructor(index.length),block=288;
+ for(let i=0;i<index.length;i+=block){
+  const rows=[];
+  for(let j=i;j<Math.min(i+block,index.length);j+=3)rows.push(j);
+  rows.sort((a,b)=>Math.min(index[a],index[a+1],index[a+2])-Math.min(index[b],index[b+1],index[b+2])||a-b);
+  let n=i;for(const j of rows){output[n++]=index[j];output[n++]=index[j+1];output[n++]=index[j+2];}
+ }
+ const before16=nativeCacheMisses(index,16),after16=nativeCacheMisses(output,16),before32=nativeCacheMisses(index,32),after32=nativeCacheMisses(output,32);
+ if(after16>=before16*.95||after32>before32)return null;
+ return {index:output,before16,after16,before32,after32};
+}
+
+export function nativeReuseInkLighting(fragment){
+ const declarations='vec3 iwFaceT=vec3(0.0),iwFaceB=vec3(0.0); float iwInkLuma=0.0;';
+ const anchor='vec3 Tf = normalize(vFaceTan - vWNorm * dot(vFaceTan, vWNorm)), Bf = cross(vWNorm, Tf);';
+ const tangent='vec3 T = normalize(vFaceTan - vWNorm * dot(vFaceTan, vWNorm));\n  vec3 Bt = cross(vWNorm, T);';
+ const color='gInkCol = inkCol;';
+ if(!fragment.includes(anchor)||!fragment.includes(tangent)||!fragment.includes(color)||!fragment.includes('void main() {'))return fragment;
+ // Preserve the original evaluation, not an interpolated approximation.
+ // Native overlay face-data y is specialized to exactly 1.0.
+ return fragment.replace('void main() {',declarations+'\nvoid main() {')
+  .replace(anchor,anchor+' iwFaceT=Tf;iwFaceB=Bf;')
+  .replace(tangent,'vec3 T=iwFaceT;vec3 Bt=iwFaceB;')
+  .replaceAll('dot(gInkCol, LW)','iwInkLuma')
+  .replace(color,color+' iwInkLuma=dot(gInkCol,vec3(0.2126,0.7152,0.0722));');
+}
+
 export function nativeInkMaterial(paint, murals, texlib){
  const detail=enableNativePaintDetail(paint);
+ const reuseLighting=nativePerfExperiment('lighting');
  const mat=createLevelMaterial(paint.texture,paint.size,murals,{paint,texlib,nativeInkOverlay:true});
  if(detail)mat.userData.nativePaintDetail=detail;
  mat.transparent=true;mat.depthWrite=false;mat.alphaToCoverage=false;mat.polygonOffset=true;mat.polygonOffsetFactor=-2;mat.polygonOffsetUnits=-2;
@@ -121,6 +247,7 @@ export function nativeInkMaterial(paint, murals, texlib){
    .replace(/\bvFaceData\.x\b/g,'0.0').replace(/\bvFaceData\.y\b/g,'1.0')
    .replace(/\bvFaceFlags\.y\b/g,'0.0').replace(/\bvFaceFlags\.z\b/g,'(-1.0)');
   shader.fragmentShader=specializeNativeInkSurface(shader.fragmentShader);
+  if(reuseLighting)shader.fragmentShader=nativeReuseInkLighting(shader.fragmentShader);
   // Ink shading uses dFdx/fwidth. Discarding at the start of a non-uniform
   // fragment quad makes those derivatives undefined at the ink edge. Evaluate
   // shading first, then suppress unpainted fragments before writing colour.
@@ -141,7 +268,8 @@ export function nativeInkMaterial(paint, murals, texlib){
   }
  };
  mat.defaultAttributeValues={...mat.defaultAttributeValues,color:[1,1,1],lightUv:[-1,-1]};
- mat.customProgramCacheKey=()=> 'native-ink-overlay-v12'+(detail?'-detail':'');return mat;
+ mat.userData.nativeLightingReuse=reuseLighting;
+ mat.customProgramCacheKey=()=> 'native-ink-overlay-v12'+(detail?'-detail':'')+(reuseLighting?'-reuse-lighting':'');return mat;
 }
 
 export function nativeInkGeometry(level,paint){return consumeNativeWork(nativeInkGeometrySteps(level,paint));}
@@ -568,6 +696,9 @@ function* nativeDisplaySteps(data,textures,quality){
  let liveTextures=textures;
  const {manifest:m,vertices,indices}=data,group=new THREE.Group(),geometries=[],materials=[],cullers=[],cache=new Map();group.name='native-source-display';
  const shadowFrustums=buildThemeShadowFrustums(m.bounds);
+ const occlusion=nativePerfExperiment('occlusion'),cacheOrder=nativePerfExperiment('cache');
+ const metrics=group.userData.nativePerfMetrics={occlusion,cacheOrder,occluders:0,occludedDraws:0,occludedIndices:0,reorderedMeshes:0,cacheMissesBefore:0,cacheMissesAfter:0};
+ const optimizeIndex=(g,allowed)=>{if(!cacheOrder||!allowed)return;const result=nativeCacheReorder(g.index.array);if(result){g.setIndex(new THREE.BufferAttribute(result.index,1));metrics.reorderedMeshes++;metrics.cacheMissesBefore+=result.before16;metrics.cacheMissesAfter+=result.after16;}};
  let completed=false;
  try{
  const materialSpecs=new Map();
@@ -674,7 +805,9 @@ function* nativeDisplaySteps(data,textures,quality){
   // After the opaque stage it hugs, before the transparent ink overlay.
   if(underlay)mesh.renderOrder=1;
   mesh.receiveShadow=glass?false:(o.background?!isOutsideAllShadowFrustums(shadowFrustums,g.boundingBox,sphere):true);
+  optimizeIndex(g,!glass&&!alpha&&!underMask&&!o.dynamic&&!o.movable&&!o.animated);
   const culler=!glass&&!alpha?yield* nativeDisplayCullingSteps(mesh):null;
+  mesh.userData.nativeOcclusionSource=!culler;
   if(culler)cullers.push(culler);else g.index.onUpload(releaseArray);
   if(glass||alpha){
     // GTAO normal/depth override would turn transparent materials opaque.
@@ -710,7 +843,9 @@ function* nativeDisplaySteps(data,textures,quality){
    mesh.name=o.name;
    mesh.castShadow=batch.castShadow;
    mesh.receiveShadow=batch.receiveShadow;
+   optimizeIndex(g,true);
    const culler=yield* nativeDisplayCullingSteps(mesh);
+   mesh.userData.nativeOcclusionSource=!culler;
    if(culler)cullers.push(culler);else g.index.onUpload(releaseArray);
    mesh.userData.nativeObject=o;
    group.add(mesh);
@@ -738,7 +873,9 @@ function* nativeDisplaySteps(data,textures,quality){
    mesh.name=batch.items[0].o.name;
    mesh.castShadow=batch.castShadow;
    mesh.receiveShadow=batch.receiveShadow;
+   optimizeIndex(g,true);
    const culler=yield* nativeDisplayCullingSteps(mesh);
+   mesh.userData.nativeOcclusionSource=!culler;
    if(culler)cullers.push(culler);else g.index.onUpload(releaseArray);
    mesh.userData.nativeObject=batch.items[0].o;
    mesh.userData.nativeBatchedObjects=batch.items.map(item=>item.o);
@@ -746,6 +883,7 @@ function* nativeDisplaySteps(data,textures,quality){
    yield;
   }
  }
+ if(occlusion)installNativeOcclusion(group,metrics);
  completed=true;
  return {group,currentTextures(){return liveTextures;},updateTextures(next,quality){
   for(const [name,{mat,channels,syncChannelProgram,source}] of cache){const src=m.materials[source??name]||{},map=next.get(src.albedo)||null,alpha=next.get(src.maps?.opacity)||null,
