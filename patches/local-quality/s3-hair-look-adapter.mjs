@@ -472,13 +472,13 @@ const EDITS = {
       '                vec2 phase = smallLobe ? mat2(0.276,0.961,-0.961,0.276)*side : side;\n' +
       '                float u = t + (smallLobe ? 0.045 : 0.0);\n' +
       '                float ring0 = sculptedPony ? iwPonyCell(u,phase,0.620,vec2(0.259,-0.966),vec3(18.6,13.3,0.89)) : ((u-0.53)/0.078)*((u-0.53)/0.078) + 6.4*(1.0-dot(phase,vec2(0.326,-0.946)));\n' +
-      '                float ring1 = sculptedPony ? iwPonyCell(u,phase,0.618,vec2(-0.788,-0.616),vec3(19.4,15.2,-0.54)) : ((u-0.56)/0.090)*((u-0.56)/0.090) + 5.2*(1.0-dot(phase,vec2(-0.642,0.766)));\n' +
+      '                float ring1 = sculptedPony ? iwPonyCell(u,phase,0.635,vec2(-0.656,-0.755),vec3(24.8,23.5,-0.52)) : ((u-0.56)/0.090)*((u-0.56)/0.090) + 5.2*(1.0-dot(phase,vec2(-0.642,0.766)));\n' +
       '                float ring2 = sculptedPony ? iwPonyCell(u,phase,0.735,vec2(0.469,-0.883),vec3(15.9,9.10,-0.82)) : ((u-0.64)/0.073)*((u-0.64)/0.073) + 6.9*(1.0-dot(phase,vec2(-0.602,-0.799)));\n' +
       '                float ring3 = sculptedPony ? iwPonyCell(u,phase,0.703,vec2(-0.694,0.719),vec3(18.2,12.1,0.66)) : ((u-0.75)/0.060)*((u-0.75)/0.060) + 10.8*(1.0-dot(phase,vec2(-0.983,0.184)));\n' +
-      '                float fleck0 = sculptedPony ? iwPonyCell(u,phase,0.554,vec2(-0.829,0.559),vec3(21.2,22.5,-0.48)) : ((u-0.34)/0.059)*((u-0.34)/0.059) + 24.0*(1.0-dot(phase,vec2(-0.126,-0.992)));\n' +
+      '                float fleck0 = sculptedPony ? iwPonyCell(u,phase,0.592,vec2(-0.391,-0.921),vec3(28.5,41.2,-0.74)) : ((u-0.34)/0.059)*((u-0.34)/0.059) + 24.0*(1.0-dot(phase,vec2(-0.126,-0.992)));\n' +
       '                float fleck1 = sculptedPony ? iwPonyCell(u,phase,0.62,vec2(-0.418,0.908),vec3(18.1,22.0,0.71)) : ((u-0.41)/0.048)*((u-0.41)/0.048) + 28.0*(1.0-dot(phase,vec2(-0.258,0.966)));\n' +
-      '                float fleck2 = sculptedPony ? iwPonyCell(u,phase,0.674,vec2(-0.995,0.105),vec3(18.2,14.5,0.75)) : ((u-0.31)/0.043)*((u-0.31)/0.043) + 33.0*(1.0-dot(phase,vec2(-0.857,0.515)));\n' +
-      '                float fleck3 = sculptedPony ? iwPonyCell(u,phase,0.672,vec2(-0.819,-0.574),vec3(17.5,15.4,-0.58)) : ((u-0.45)/0.057)*((u-0.45)/0.057) + 26.0*(1.0-dot(phase,vec2(-0.978,-0.209)));\n' +
+      '                float fleck2 = sculptedPony ? iwPonyCell(u,phase,0.679,vec2(-0.961,-0.276),vec3(25.0,31.0,0.53)) : ((u-0.31)/0.043)*((u-0.31)/0.043) + 33.0*(1.0-dot(phase,vec2(-0.857,0.515)));\n' +
+      '                float fleck3 = sculptedPony ? iwPonyCell(u,phase,0.707,vec2(-0.259,-0.966),vec3(23.6,37.0,0.78)) : ((u-0.45)/0.057)*((u-0.45)/0.057) + 26.0*(1.0-dot(phase,vec2(-0.978,-0.209)));\n' +
       '                float ring = min(min(ring0,ring1),min(ring2,ring3));\n' +
       '                float fleck = min(min(fleck0,fleck1),min(fleck2,fleck3));\n' +
       '                float fwr = fwidth(ring), fwf = fwidth(fleck);\n' +
@@ -499,7 +499,7 @@ const EDITS = {
       '                  pigment=mix(diffuseColor.rgb*0.85,pigment,0.42+0.16*cellTurn);\n' +
       '                  ringMark*=mix(0.66,0.81,cellTurn)*mix(1.0,0.53,smoothstep(0.75,0.94,t));\n' +
       '                }\n' +
-      '                vec3 patchPony=sculptedPony ? mix(slate,mix(vec3(0.286,0.201,0.154),leathery,0.26),0.85*tipWarm) : slate;\n' +
+      '                vec3 patchPony=sculptedPony ? mix(slate,mix(vec3(0.313,0.223,0.178),leathery,0.24),0.88*tipWarm) : slate;\n' +
       '                diffuseColor.rgb=mix(diffuseColor.rgb,patchPony,0.78*freckle*rootFade*exterior);\n' +
       '                diffuseColor.rgb=mix(diffuseColor.rgb,pigment,0.94*ringMark*rootFade*exterior);\n' +
       `                if (abs(vHair.y + 2.265625) < 0.00390625) {
@@ -1699,7 +1699,7 @@ function buildHair(styleIdx, hatIdx = 0, browIdx = 0, lod = 'hero') {`, 'Knot cl
         [-0.030,0.221,-0.235],[-0.039,0.193,-0.268],[-0.047,0.151,-0.279],[-0.047,0.107,-0.275],[-0.055,0.068,-0.307]]};
     if (sd.tiedFinish === 3) return {...sd, ponySculpt:2, r1:0.037, taper:2.32, tipScale:0.38,
       pts:[[0,0.100,-0.075],[0,0.165,-0.104],[0.019,0.207,-0.143],[0.030,0.220,-0.182],
-        [0.029,0.200,-0.225],[0.042,0.165,-0.251],[0.056,0.119,-0.284],[0.067,0.080,-0.338]]};
+        [0.029,0.200,-0.225],[0.027,0.165,-0.257],[0.008,0.119,-0.298],[-0.010,0.080,-0.351]]};
     return sd;
   };
   const specs = vs.strands.filter((sd) => !hat.rim || !sd.noHat).map((sd, si) => strandSpec(ponySculpt ? ponyFold(sd) : hatLocks(sd), si, capCenter));`, 'Pony sculpt only on visible hero and game tail sections');

@@ -384,3 +384,57 @@ test('Pony near lobes take different directed return paths while the distant and
     assert.equal(sample(g,-2.265625,0,1).length+sample(g,-2.1953125,0,1).length,0,'detail scope cannot leak into far/hat branches');
   }
 });
+
+test('Pony opposite short and long points leave true air below the common fold', async () => {
+  const {Character,THREE}=await sourceLoadedActorFixture({sourceOnly:true});
+  const character=new Character({name:'Pony side regression',sourceMotion:true,color:'#2b2cdf',
+    style:{hair:4,hat:0,skin:1,outfit:0,eyes:1,brows:0}});
+  character.setLod('hero');
+  await character._sourceMotionLoader;
+  await character.sourceMotion?.ready;
+  assert.equal(character.sourceMotion.status,'ready','use actual source idle rig');
+  for(let i=0;i<20;i++)character.update(1/60,{localMove:{x:0,z:0},grounded:true});
+  character.root.updateMatrixWorld(true);
+  const mesh=character.meshes.hair;
+  mesh.skeleton.update();
+  const {position,aHair}=mesh.geometry.attributes, indices=mesh.geometry.index.array;
+  const world=Array.from({length:position.count},(_,i)=>mesh.applyBoneTransform(i,
+    new THREE.Vector3().fromBufferAttribute(position,i)).applyMatrix4(mesh.matrixWorld));
+  const cam=new THREE.PerspectiveCamera(27,1,.01,30);
+  // Two neighbouring side views are the held-out production camera witnesses.
+  // Deposit all actor-hair faces into the small depth window, so an overlapping
+  // blade or its dark pigment cannot fool the genuinely unoccupied raster.
+  for(const [yaw,rowsNeeded,gapNeeded] of [[270,9,9],[277,7,7]]) {
+    const r=yaw*Math.PI/180;
+    cam.position.set(3.5*Math.sin(r),1.22,3.5*Math.cos(r)); cam.lookAt(0,1.16,0); cam.updateMatrixWorld();
+    const screen=world.map(p=>{const q=p.clone().project(cam);return [320+320*q.x,320-320*q.y,q.z];});
+    const left=168,right=214,top=295,bottom=319,width=right-left+1;
+    const tags=new Uint8Array(width*(bottom-top+1)), depth=new Float32Array(tags.length).fill(Infinity);
+    for(let j=0;j<indices.length;j+=3){
+      const [a,b,c]=[screen[indices[j]],screen[indices[j+1]],screen[indices[j+2]]];
+      const y0=Math.max(top,Math.ceil(Math.min(a[1],b[1],c[1]))),y1=Math.min(bottom,Math.floor(Math.max(a[1],b[1],c[1])));
+      const x0=Math.max(left,Math.ceil(Math.min(a[0],b[0],c[0]))),x1=Math.min(right,Math.floor(Math.max(a[0],b[0],c[0])));
+      if(y1<y0||x1<x0)continue;
+      const det=(b[1]-c[1])*(a[0]-c[0])+(c[0]-b[0])*(a[1]-c[1]);
+      if(Math.abs(det)<1e-9)continue;
+      const marker=aHair.getY(indices[j]), id=marker===-2.265625?1:marker===-2.1953125?2:3;
+      for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++){
+        const u=((b[1]-c[1])*(x-c[0])+(c[0]-b[0])*(y-c[1]))/det;
+        const v=((c[1]-a[1])*(x-c[0])+(a[0]-c[0])*(y-c[1]))/det,w=1-u-v;
+        if(Math.min(u,v,w)<-1e-6)continue;
+        const z=a[2]*u+b[2]*v+c[2]*w,k=(x-left)+(y-top)*width;
+        if(z<depth[k]){depth[k]=z;tags[k]=id;}
+      }
+    }
+    let rows=0,largest=0;
+    for(let y=top;y<=bottom;y++){
+      const row=tags.subarray((y-top)*width,(y-top+1)*width);
+      const a=row.lastIndexOf(2),b=row.indexOf(1);
+      if(a<0||b-a<2||row.reduce((s,t)=>s+(t===2),0)<3||row.reduce((s,t)=>s+(t===1),0)<3)continue;
+      if(row.subarray(a+1,b).some(id=>id))continue;
+      rows++;largest=Math.max(largest,b-a-1);
+    }
+    assert.ok(rows>=rowsNeeded&&largest>=gapNeeded,
+      `the physically separate tips remain legible at ${yaw}° (actual ${rows} rows / ${largest}px air)`);
+  }
+});
