@@ -121,3 +121,40 @@ test('Crest three terminal hems stay low and rearward without moving the front o
     assert.equal(reached.size, 3, lod+' resolves the middle and both lateral hems');
   }
 });
+
+test('Crest only rounds the front projection; caps, shadowed nape and far remain intact', async () => {
+  const start='    // Round back the projecting lower snout, without moving the coil center';
+  const stop='    const ux=(px-0.006)/0.048';
+  const extraExports="export {getHairStyle, HEAD_C} from './src/game/character-geo.js';";
+  const previous=(rel,raw)=>{
+    const s=adaptBuildSource(rel,raw);
+    if(rel!==GEO)return s;
+    const a=s.indexOf(start),b=s.indexOf(stop,a);
+    assert.ok(a>=0&&b>a&&s.indexOf(start,a+1)<0,'expected one measurable tip contour adjustment');
+    return s.slice(0,a)+s.slice(b);
+  };
+  const after=await sourceLoadedActorFixture({extraExports,sourceOnly:true});
+  const before=await sourceLoadedActorFixture({extraExports,sourceOnly:true,transform:previous});
+  for(const lod of ['hero','game','far'])for(const hat of [0,1]){
+    const name=`${lod}/hat${hat}`;
+    const a=after.getHairStyle({hair:5,hat,brows:0},lod).geo,b=before.getHairStyle({hair:5,hat,brows:0},lod).geo;
+    assert.deepEqual(bytes(a.index),bytes(b.index),name);
+    for(const key of ['skinIndex','skinWeight','uv','color','aHair','aTint'])assert.deepEqual(bytes(a.attributes[key]),bytes(b.attributes[key]),name+' '+key);
+    const ap=a.attributes.position,bp=b.attributes.position;
+    if(lod==='far'||hat){
+      for(const key of ['position','normal'])assert.deepEqual(bytes(a.attributes[key]),bytes(b.attributes[key]),name+' '+key);
+      continue;
+    }
+    let maxPre=-Infinity,maxNow=-Infinity,moved=0;
+    for(let i=0;i<ap.count;i++){
+      if(a.attributes.aHair.getX(i)!==-1)continue;
+      maxPre=Math.max(maxPre,bp.getZ(i));maxNow=Math.max(maxNow,ap.getZ(i));
+      const dz=ap.getZ(i)-bp.getZ(i),dx=ap.getX(i)-bp.getX(i),dy=ap.getY(i)-bp.getY(i);
+      if(Math.hypot(dx,dy,dz)<1e-6)continue;
+      assert.ok(bp.getZ(i)>0.215 && bp.getY(i)>after.HEAD_C.y+0.062&&Math.abs(bp.getX(i))<0.128,name+' confines the field to the forward roll');
+      assert.ok(Math.abs(dz)<0.026 && Math.abs(dx)<0.002&&Math.abs(dy)<0.002,name+' no unbounded movement or cup relocation');
+      moved++;
+    }
+    assert.ok(moved>35 && maxPre-maxNow>0.017 && maxPre-maxNow<0.027,name+' shortens the physical foremost contour');
+  }
+});

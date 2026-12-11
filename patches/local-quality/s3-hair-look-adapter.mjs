@@ -1431,6 +1431,13 @@ function iwAdaptCrest(rel, code) {
     pz+=0.023*hood*gauss(py-0.255,0.058);
     const rollFace=(1-sstep(0.026,0.057,Math.abs(px-0.006)))*gauss(py-0.142,0.041)*sstep(0.213,0.246,pz);
     pz-=rollFace*(0.003+0.19*(px-0.006));
+    // Round back the projecting lower snout, without moving the coil center
+    // or the outer cup registrations in X/Y. The shell stays a continuous cap.
+    if (D?.lod !== 'far') {
+      const nose=sstep(0.215,0.281,pz)*gauss(py-0.148,0.047)*(1-sstep(0.071,0.120,Math.abs(px-0.005)));
+      const shoulder=sstep(0.210,0.246,pz)*gauss(py-0.196,0.021)*(1-sstep(0.051,0.096,Math.abs(px-0.005)));
+      pz+=0.005*shoulder-0.024*nose;
+    }
     const ux=(px-0.006)/0.048, uy=(py-0.140-0.03*(pz-0.263))/0.058;
     const coil=Math.hypot(ux,uy), k=sstep(0.198,0.236,pz)*sstep(0.012,0.040,lift);
     const ridge=Math.pow(0.5+0.5*Math.cos(Math.atan2(uy,ux+1e-5)-8.4*coil),4)*sstep(0.10,0.30,coil)*(1-sstep(0.74,1.0,coil));
