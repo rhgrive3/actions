@@ -56,6 +56,7 @@ const PALE = S3_HAIR.pale.toFixed(2);
 // Crest saucers are registered in bind-pose coordinates: x across the
 // forehead, elevation on the cap, and u along the outside of the folded lock.
 // One authoring table drives the shallow mesh relief and the colour mask.
+const PONY_BULB_CUP = { t: 0.440, along: 0.052, c: -0.985, s: -0.174, angular: 7.2 };
 const CREST_CAP_CUP = [-0.032, 1.02, 0.020, 0.122];
 const CREST_OUTER_CUPS = [[0.015, 0.47, 0.015, 0.103], [-0.009, 0.68, 0.015, 0.073]];
 function crestCupDistance([x, y, rx, ry], px, py, glsl = false) {
@@ -68,7 +69,7 @@ const EDITS = {
   'src/game/character-mats.js': [
     ['saucers: isolate the moist lip from the underlying hair material',
       '        float iwSuck = 0.0; float iwGear = 0.0; float iwGearCls = 0.0; float iwH = 0.0; float iwTipK = 0.0; float iwAO = 1.0; float iwCup = 0.0;\n',
-      '        float iwSuck = 0.0; float iwGear = 0.0; float iwGearCls = 0.0; float iwH = 0.0; float iwTipK = 0.0; float iwAO = 1.0; float iwCup = 0.0; float iwSaucerLip = 0.0; float iwTideLining = 0.0; float iwTideCoat = 0.0; float iwTideNapeMatte = 0.0; float iwSwoopCoat = 0.0; float iwBobWet = 0.0; float iwTwinTissue = 0.0;\n'],
+      '        float iwSuck = 0.0; float iwGear = 0.0; float iwGearCls = 0.0; float iwH = 0.0; float iwTipK = 0.0; float iwAO = 1.0; float iwCup = 0.0; float iwSaucerLip = 0.0; float iwTideLining = 0.0; float iwTideCoat = 0.0; float iwTideNapeMatte = 0.0; float iwPonyWell = 0.0; float iwSwoopCoat = 0.0; float iwBobWet = 0.0; float iwTwinTissue = 0.0;\n'],
     ['shared: cream and cap rim masks',
       ' + EMBLEM + HAT_GLSL + GUMMY_PARS,\n',
       ' + EMBLEM + HAT_GLSL + GUMMY_PARS + /* glsl */`\n' +
@@ -472,6 +473,22 @@ const EDITS = {
       '                vec3 pigment=mix(ringPigment,centerPigment,ringCenter*0.95);\n' +
       '                diffuseColor.rgb=mix(diffuseColor.rgb,slate,0.78*freckle*rootFade*exterior);\n' +
       '                diffuseColor.rgb=mix(diffuseColor.rgb,pigment,0.94*ringMark*rootFade*exterior);\n' +
+      `                if (abs(vHair.y + 2.203125) < 0.00390625) {
+                  // One upper outer plate observed in the retail 230–290 degree turn.
+                  float v=(t-${PONY_BULB_CUP.t})/${PONY_BULB_CUP.along};
+                  float facing=dot(side,vec2(${PONY_BULB_CUP.c},${PONY_BULB_CUP.s}));
+                  float d=sqrt(max(0.0,v*v+${PONY_BULB_CUP.angular}*(1.0-facing)));
+                  float res=1.0-smoothstep(0.26,0.91,fwidth(d));
+                  float outer=(1.0-smoothstep(0.86,1.12,d))*res;
+                  float cap=1.0-smoothstep(0.23,0.57,d);
+                  float rim=smoothstep(0.49,0.70,d)*(1.0-smoothstep(0.82,1.05,d));
+                  vec3 gel=mix(vec3(0.45,0.424,0.377),tc,0.08);
+                  vec3 seat=mix(vec3(0.175,0.154,0.137),gel,cap*0.77+rim*0.72);
+                  diffuseColor.rgb=mix(diffuseColor.rgb,seat,0.96*outer);
+                  iwH+=(0.00038*rim-0.00021*cap)*outer;
+                  iwPonyWell=max(iwPonyWell,cap*outer*0.72);
+                }
+` +
       '              }\n' +
       '            }\n'],
     ['crest: shallow cream-filled saucers on the same face as the mesh relief',
@@ -523,6 +540,11 @@ const EDITS = {
       '              float lining = iwTideLining * (1.0 - iwHurtM);\n' +
       '              material.clearcoat *= mix(1.0, 0.43, lining);\n' +
       '              material.clearcoatRoughness = mix(material.clearcoatRoughness, min(0.30 + geometryRoughness, 1.0), lining);\n' +
+      '            }\n' +
+      '            if (iwPonyWell > 0.0) {\n' +
+      '              // Satin interior retains real lighting but does not read as a hard white sticker.\n' +
+      '              material.clearcoat *= mix(1.0,0.49,iwPonyWell);\n' +
+      '              material.clearcoatRoughness = mix(material.clearcoatRoughness,min(0.36+geometryRoughness,1.0),iwPonyWell);\n' +
       '            }\n' +
       '            if (iwTideNapeMatte > 0.0) {\n' +
       '              float finish = iwTideNapeMatte * (1.0 - iwHurtM);\n' +
@@ -852,7 +874,7 @@ const EDITS = {
       "  for (let j = 0; j < rows.length; j++) for (let i = 0; i < nc; i++) { const k = j * nc + i; col[k * 3] = knotSides && j < 5 ? sideFall(meta[j][i % nA][0]) * [1,0.82,0.54,0.22,0][j] : 0; col[k * 3 + 1] = meta[j][i % nA][2]; col[k * 3 + 2] = 2.0; }\n  // The cap uses color.r in [0,1] for the Knot sides and Tide progress.\n  // Bare Swoop tags its complete cap grid to avoid a color discontinuity across the low rows.\n  if (swoop && !hat?.rim) for (let j = 0; j < rows.length; j++) for (let i = 0; i < nc; i++) {\n    const k = j * nc + i, [az] = meta[j][i % nA], a = Math.abs(az);\n    col[k * 3] = 1.40 + 0.92 * clamp((a - 0.74)/1.13,0,1);\n  }\n"],
     ["folded tails: distinguish the tied finish from ordinary strand lining",
       "    v3: (q, i) => o.unified ? [hA[i], -3, 1] : [hA[i], o.softEdge ? -2 : 0, ao[i]],\n",
-      "    v3: (q, i) => o.unified ? [hA[i], -3, 1] : [hA[i], o.tiedFinish ? (o.tiedFinish === 2 ? -2.375 : o.tiedFinish === 3 ? -2.1875 : -2.25) : o.softEdge ? -2 : 0, ao[i]],\n"],
+      "    v3: (q, i) => o.unified ? [hA[i], -3, 1] : [hA[i], o.tiedFinish ? (o.tiedFinish === 2 ? -2.375 : o.tiedFinish === 3 ? (o.ponyBulbCup ? -2.203125 : -2.1875) : -2.25) : o.softEdge ? -2 : 0, ao[i]],\n"],
     ["swoop: keep the skinning centered on the longer panel",
       "const w = sstep(0.12, -0.62, el) * Math.exp(-(((az + 1.27) / 0.5) ** 4));",
       "const w = sstep(0.12, -0.62, el) * Math.exp(-(((az - 1.27) / 0.53) ** 4));"],
@@ -975,7 +997,7 @@ const EDITS = {
       `      size: (t) => sd.twinTail ? iwTwinCupRadius : Math.max(0.0018, 0.2 * sp.radius(t)), height: sd.twinTail ? 0.11 : 0.22, gap: sd.twinTail ? ${TWIN_CUPS.step} * S.len / (2.7 * iwTwinCupRadius) : D.cups.gap, radial: D.cups.radial, prof: D.cups.prof,\n`],
     ['twin: use the same cap-to-tail response for the far tail surface',
       'addTube(B, tube, { tm: (t) => t, len, suck, weights, occ, self: sp.occId, softEdge, unified });',
-      'addTube(B, tube, { tm: (t) => t, len, suck, weights, occ, self: sp.occId, softEdge, unified: unified || !!sd.twinTail || !!sd.twinCheek, tiedFinish: sd.tiedFinish || 0, foldedRibbon: !!sd.foldedRibbon, twinCheek: !!sd.twinCheek });'],
+      'addTube(B, tube, { tm: (t) => t, len, suck, weights, occ, self: sp.occId, softEdge, unified: unified || !!sd.twinTail || !!sd.twinCheek, tiedFinish: sd.tiedFinish || 0, ponyBulbCup: sd.tiedFinish === 3 && !hatCtx && D.lod !== "far", foldedRibbon: !!sd.foldedRibbon, twinCheek: !!sd.twinCheek });'],
     ['twin: mark the geometric discs without affecting other hair or squid cups',
       '        color: (q, i) => _c.setRGB(cups.t[i], suck, 0.5),\n',
       '        color: (q, i) => _c.setRGB(cups.t[i], suck, sd.twinTail ? 0 : 0.5),\n'],
@@ -1517,6 +1539,24 @@ function iwAdaptPonyKnot(rel,code) {
     // cosA follows the independent curve frame, not the dorsal/ventral face.
     // Negative sucker values are unused by normal strands: store the Knot's
     // stable bind-space ventral mask there. No new vertex stream is required.
+    code = once(code, '  const N = tube.geo.attributes.normal, P = tube.geo.attributes.position;\n', `  const N = tube.geo.attributes.normal, P = tube.geo.attributes.position;
+  if (o.ponyBulbCup) {
+    // A shallow signed relief on the closed tube; no overlapping disc or extra draw.
+    const bead = new V3(), radial = new V3();
+    for (let i=0;i<P.count;i++) {
+      const u=(tube.t[i]-${PONY_BULB_CUP.t})/${PONY_BULB_CUP.along};
+      const angle=tube.cs[i]*${PONY_BULB_CUP.c}+tube.sn[i]*${PONY_BULB_CUP.s};
+      const d=Math.sqrt(Math.max(0,u*u+${PONY_BULB_CUP.angular}*(1-angle)));
+      if (d>=1.13) continue;
+      const lip=sstep(0.45,0.68,d)*(1-sstep(0.88,1.13,d));
+      const bowl=1-sstep(0.16,0.62,d);
+      bead.fromBufferAttribute(P,i); radial.fromBufferAttribute(N,i);
+      bead.addScaledVector(radial,0.0038*lip-0.0031*bowl);
+      P.setXYZ(i,bead.x,bead.y,bead.z);
+    }
+    tube.geo.computeVertexNormals();
+  }
+`, 'closed Pony bulb dish relief');
     code = once(code, 'const tA = tube.t, cA = tube.cs, sA = tube.sn, hA = tube.thick;\n', `const tA = tube.t, cA = tube.cs, sA = tube.sn, hA = tube.thick;
   const knotVentral = i => sstep(-0.38,0.22,-N.getY(i)+0.12*N.getZ(i));
   const ponyReturn = i => sstep(-0.08,0.55,N.getZ(i)+0.39*N.getX(i)+0.21*N.getY(i));
@@ -1608,9 +1648,9 @@ function buildHair(styleIdx, hatIdx = 0, browIdx = 0, lod = 'hero') {`, 'Knot cl
       'return Math.min(gd * (topknotForehead ? 1-0.77*knotFront(az) : 1) * (1 - Math.sqrt',
       'Topknot front cap less scalloped without touching rear');
     code = code.slice(0,knotCapStart)+knotCap+code.slice(knotCapStop);
-    code = once(code,'return headSurf(az,el,off+nape+iwSwoopClearance,new V3());',`const ponyCup = iwPony ? Math.hypot((Math.abs(az)-1.73)/0.155,(el-0.63)/0.125) : 2.0;
-    const lip = 0.0009 * (sstep(0.42,0.69,ponyCup)-sstep(0.88,1.12,ponyCup));
-    const basin = 0.0014 * (1-sstep(0.31,0.78,ponyCup));
+    code = once(code,'return headSurf(az,el,off+nape+iwSwoopClearance,new V3());',`const ponyCup = iwPony ? Math.hypot((Math.abs(az)-1.73)/0.229,(el-0.63)/0.183) : 2.0;
+    const lip = (iwPony ? 0.0022 : 0) * (sstep(0.45,0.68,ponyCup)-sstep(0.88,1.13,ponyCup));
+    const basin = (iwPony ? 0.0025 : 0) * (1-sstep(0.18,0.68,ponyCup));
     return headSurf(az,el,off+nape+iwSwoopClearance+lip-basin,new V3());`,'shallow circular tissue at Pony crown');
     code = once(code,"  if (swoop && !hat?.rim) for (let j = 0; j < rows.length; j++)", "  if (iwPony) for (let i=0;i<col.length;i+=3) col[i] = 2.60;\n  if (swoop && !hat?.rim) for (let j = 0; j < rows.length; j++)",'Pony crown marker');
     code = once(code,'const band=torus(0.048,0.0045,8,40); band.rotateX(Math.PI/2); band.scale(1,1,0.95); band.translate(HEAD_C.x,HEAD_C.y+0.194,HEAD_C.z-0.026);','const band=torus(0.040,0.0050,8,40); band.rotateX(Math.PI*0.34); band.scale(1,1,0.95); band.translate(HEAD_C.x,HEAD_C.y+0.185,HEAD_C.z-0.073);','Knot tie follows gathered root');
@@ -1638,14 +1678,16 @@ function buildHair(styleIdx, hatIdx = 0, browIdx = 0, lod = 'hero') {`, 'Knot cl
             if (vGearCol.r > 2.54 && vGearCol.r < 2.66) {
               vec3 head = vBindPos - vec3(0.0,1.214,0.012);
               float rawAz=abs(atan(head.x,head.z)), rawEl=atan(head.y,length(head.xz));
-              float radius = length(vec2((rawAz-1.73)/0.155,(rawEl-0.63)/0.125));
+              float radius = length(vec2((rawAz-1.73)/0.229,(rawEl-0.63)/0.183));
               float fade = 1.0 - smoothstep(0.24,0.81,fwidth(radius));
               float bowl = (1.0-smoothstep(0.36,0.87,radius))*fade;
               float lip = (smoothstep(0.39,0.69,radius)-smoothstep(0.88,1.13,radius))*fade;
-              diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(0.40,0.358,0.30),tc,0.16), 0.68*bowl+0.24*lip);
-              diffuseColor.rgb = mix(diffuseColor.rgb,vec3(0.52,0.47,0.40),lip*0.29);
-              iwH += 0.00065 * lip - 0.0004*bowl;
-              iwSaucerLip = max(iwSaucerLip, lip*0.31);
+              vec3 gel=mix(vec3(0.47,0.449,0.405),tc,0.09);
+              diffuseColor.rgb=mix(diffuseColor.rgb, mix(vec3(0.196,0.177,0.156),gel,0.67*bowl+0.65*lip), 0.78*max(bowl,lip));
+              diffuseColor.rgb=mix(diffuseColor.rgb,vec3(0.51,0.475,0.407),lip*0.27);
+              iwH += 0.00056 * lip - 0.00028*bowl;
+              iwPonyWell=max(iwPonyWell,0.56*bowl);
+              iwSaucerLip = max(iwSaucerLip, lip*0.34);
             }
             // Connected-panel undersides use their own continuous UVs. The
 `,'Pony tissue shade independent of ink and other caps');

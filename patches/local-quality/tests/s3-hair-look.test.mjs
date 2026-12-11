@@ -328,11 +328,31 @@ test('Pony tail pigment follows the entire rounded section without changing its 
   assert.ok(branch >= 0);
   assert.match(tied.slice(0, branch), /bool knotFold = vHair.y < -2\.30;[\s\S]*?if \(knotFold\)/);
   assert.doesNotMatch(tied.slice(0, branch), /ringMark|freckle|ringPigment/);
-  const pony = tied.slice(branch);
+  // Stop at a separately owned physical cup: pigment itself must not change lighting.
+  const relief = tied.indexOf('if (abs(vHair.y + 2.203125) < 0.00390625)');
+  assert.ok(relief > branch);
+  const pony = tied.slice(branch, relief);
   assert.match(pony, /normalize\(vec2\(cs,vSinA\)/, 'both angular axes follow the same tube, including the seam');
   assert.match(pony, /smallLobe \? mat2\(/, 'a different motif phase on the shorter lobe avoids visible stamping');
   assert.match(pony, /float fwr = fwidth\(ring\), fwf = fwidth\(fleck\);/);
   assert.match(pony, /ringMark[^\n]+smoothstep\(0\.32,1\.14,fwr\)/, 'unresolved subpixel rings fade with distance');
   assert.match(pony, /vec3 pigment=mix\(ringPigment,centerPigment,ringCenter/);
   assert.doesNotMatch(pony, /iwH\s*[+\-]?=|iwAO\s*\*=|clearcoat|roughness|Emissive/i, 'pigment is not bump, ambient shade, reflected enamel, or a painted light source');
+});
+
+test('Pony uses one signed physical well in the visible outer-fold sector and no extra draw', () => {
+  const geo=compose(GEO), hair=hairBody(compose(MATS));
+  assert.match(geo,/ponyBulbCup: sd.tiedFinish === 3 && !hatCtx && D.lod !== "far"/);
+  assert.match(geo,/o\.ponyBulbCup \? -2\.203125 : -2\.1875/);
+  const a=geo.indexOf('if (o.ponyBulbCup)');
+  const b=geo.indexOf('tube.geo.computeVertexNormals();',a);
+  assert.ok(a>=0 && b>a);
+  const seat=geo.slice(a,b);
+  assert.match(seat,/tube\.cs\[i\].*tube\.sn\[i\]/);
+  assert.match(seat,/0\.0038\*lip-0\.0031\*bowl/);
+  assert.match(seat,/P\.setXYZ/);
+  assert.doesNotMatch(seat,/B\.add|addGroup|geometry.*index/);
+  assert.match(hair,/if \(abs\(vHair\.y \+ 2\.203125\) < 0\.00390625\)/);
+  assert.match(hair,/iwPonyWell=max\(iwPonyWell,cap\*outer\*0\.72\)/);
+  assert.match(hair,/clearcoat \*= mix\(1\.0,0\.49,iwPonyWell\)/);
 });
