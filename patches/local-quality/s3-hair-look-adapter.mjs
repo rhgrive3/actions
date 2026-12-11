@@ -773,6 +773,8 @@ const EDITS = {
       "          y+=0.010*sstep(0.72,0.99,t)*(1-sstep(-0.48,0.49,c)); // Lift only the residual hooked underside.\n" +
       "        }\n" +
       "      }\n" +
+      "      // Refine only the late rear pitch. Keep the proven sagittal reach and shared bind pose.\n" +
+      "      if (spike && D.lod !== 'far') y += si === 1 ? 0.034*sstep(0.59,0.99,t) : 0.037*sstep(0.52,0.95,t);\n" +
       "      positions.push(x,y,z); uvs.push(t*S.len,c); meta.push({cap:false,si,t,cs:c,sn:tube.sn[i],th:tube.thick[i]});\n" +
       "    }\n"],
     ["spike: preserve the cap normal along the central shoulder",

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { sourceLoadedActorFixture } from '../../splatoon3/tests/source-loaded-actor-fixture.mjs';
+import { adaptBuildSource } from '../../../scripts/inkwave-source-composition.mjs';
 
 const fixture = sourceLoadedActorFixture({
   sourceOnly: true,
@@ -200,5 +201,49 @@ test('Spike keeps the old hat-compatible low locks, not the new un-hatted crown'
     assert.ok(meta.length <= 3, 'hats do not get six overlapping moving strands');
     const { aHair } = geo.attributes;
     for (let i = 0; i < aHair.count; i++) assert.ok(aHair.getY(i) > -4.5, 'grafted quiffs cannot poke out through hats');
+  }
+});
+
+test('Spike late rear pitch raises only the free profile, with exact prior reach and skeleton', async () => {
+  const extraExports="export {getHairStyle,getRestPositions,getBoneInverses} from './src/game/character-geo.js';";
+  const original=(rel,raw)=>{
+    const s=adaptBuildSource(rel,raw);
+    if(rel!=='src/game/character-geo.js')return s;
+    const lift="      if (spike && D.lod !== 'far') y += si === 1 ? 0.034*sstep(0.59,0.99,t) : 0.037*sstep(0.52,0.95,t);\n";
+    assert.equal(s.split(lift).length,2);
+    return s.replace(lift,'');
+  };
+  const [a,b]=[await sourceLoadedActorFixture({sourceOnly:true,extraExports,transform:original}),await sourceLoadedActorFixture({sourceOnly:true,extraExports})];
+  const bytes=v=>Buffer.from(v.array.buffer,v.array.byteOffset,v.array.byteLength);
+  const rest=v=>JSON.stringify(Object.entries(v).map(([k,p])=>[k,p.toArray()]));
+  for(const style of [{hair:1,hat:0},{hair:1,hat:1},{hair:0,hat:0},{hair:2,hat:0}]){
+    assert.equal(rest(a.getRestPositions(style)),rest(b.getRestPositions(style)));
+    assert.equal(JSON.stringify(a.getBoneInverses(style)),JSON.stringify(b.getBoneInverses(style)));
+    for(const lod of ['hero','game','far']){
+      const A=a.getHairStyle(style,lod),B=b.getHairStyle(style,lod),p=A.geo.attributes.position,q=B.geo.attributes.position;
+      assert.equal(JSON.stringify(A.meta),JSON.stringify(B.meta),'exact spring direction and length');
+      assert.deepEqual(bytes(A.geo.index),bytes(B.geo.index));
+      assert.deepEqual(bytes(A.geo.attributes.uv),bytes(B.geo.attributes.uv));
+      const changed=style.hair===1&&!style.hat&&lod!=='far';
+      if(!changed){
+        for(const k of Object.keys(A.geo.attributes))assert.deepEqual(bytes(A.geo.attributes[k]),bytes(B.geo.attributes[k]),k);
+        continue;
+      }
+      let vertices=0,peak=0;
+      const lobes=new Set();
+      for(let i=0;i<p.count;i++){
+        assert.equal(p.getX(i),q.getX(i));
+        assert.equal(p.getZ(i),q.getZ(i));
+        const y=q.getY(i)-p.getY(i);
+        if(Math.abs(y)<1e-7)continue;
+        assert.equal(B.geo.attributes.aHair.getY(i),-5,'only the posterior ribbon marker');
+        assert.ok(B.geo.attributes.color.getX(i)>0.52,'fixed roots and shoulder are unaffected');
+        assert.ok(y>0&&y<0.0371,'bounded local terminal rise');
+        lobes.add(B.geo.attributes.color.getY(i)===0?0:(p.getX(i)<0?-1:1));
+        peak=Math.max(peak,y);vertices++;
+      }
+      assert.ok(vertices>40&&peak>0.030);
+      assert.equal(lobes.size,3);
+    }
   }
 });
