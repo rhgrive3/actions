@@ -10,6 +10,7 @@ import { readSource } from '../../reliability/tests/hud-fixture.mjs';
 import { BUILD_ONLY_PATCH_MODULES } from '../../../scripts/lib/inkwave-build-only-modules.mjs';
 
 const MATS = 'src/game/character-mats.js';
+const GEO = 'src/game/character-geo.js';
 const compose = (rel, input = readSource(rel)) => adaptQualitySource(rel, adaptReliability(rel, adaptTouchLayout(rel, adaptSource(rel, input))));
 const hairBody = (src) => {
   const at = src.indexOf('export function makeHairMaterial');
@@ -46,11 +47,39 @@ test('S3 hair look: the hair program key is unchanged and other files pass throu
   const src = compose(MATS);
   assert.ok(src.includes("m.customProgramCacheKey = () => 'iw-hair4'"));
   const other = 'export const x = 1;\n';
-  assert.equal(adaptS3HairLook('src/game/character-geo.js', other), other);
+  assert.equal(adaptS3HairLook('src/game/character-face.js', other), other);
 });
 
 test('S3 hair look: a missing or doubled anchor fails the build closed', () => {
   const raw = readSource(MATS);
   assert.throws(() => adaptS3HairLook(MATS, raw.replace('mix(mix(core, tc, 0.5), tc, 0.45 + 0.55 * edge)', 'core')), /S3 hair look conflict/);
   assert.throws(() => adaptS3HairLook(MATS, 'x'), /S3 hair look conflict/);
+});
+
+test('S3 hair look: the gloss is softer and broader, not a hard plastic coat', () => {
+  const hair = hairBody(compose(MATS));
+  assert.ok(hair.includes('roughness: 0.44, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.05, sheen: 1, sheenRoughness: 0.4'));
+  assert.ok(!hair.includes('roughness: 0.34, metalness: 0, clearcoat: 1,'));
+  assert.match(hair, /material\.clearcoat = 0\.6 \* mix\(1\.0, 0\.55, /);
+  assert.ok(hair.includes('(iwCup > 0.5 ? 0.2 : 0.18) + geometryRoughness'));
+});
+
+test('S3 hair look: the cap and bob fringe edges are cut into points, except at the far detail level', () => {
+  const geo = compose(GEO);
+  new vm.SourceTextModule(geo);
+  assert.equal(geo.split('function iwTooth(u)').length, 2);
+  assert.match(geo, /const S3_TEETH = \{"depth":0\.13,"period":0\.62,"phase":0\.31,"reach":0\.95\};/);
+  assert.match(geo, /const line = D && D\.lod === 'far' \? iwLine0 : \(az\) => iwLine0\(az\) - S3_TEETH\.depth \* /);
+  assert.match(geo, /return \(D && D\.lod === 'far' \? 0 : -S3_TEETH\.depth \* sstep\(0\.62, 0\.3, a\) \* iwTooth\(/);
+  // the tooth profile is a unit triangle wave: 0 at the notches, 1 at the points
+  const iwTooth = new Function(geo.match(/function iwTooth\(u\) \{[^\n]*\}/)[0] + '\nreturn iwTooth;')();
+  for (const [u, v] of [[0, 0], [0.25, 0.5], [0.5, 1], [0.75, 0.5], [1, 0], [-0.5, 1]]) assert.ok(Math.abs(iwTooth(u) - v) < 1e-12, String(u));
+});
+
+test('S3 hair look: only the exact pre-fdb74165 cap passes through without the fringe points', () => {
+  const prior = 'function buildCap(pole = null, hat = null, D = null) {\n  return 1;\n}\n';
+  assert.equal(adaptS3HairLook(GEO, prior), prior);
+  assert.throws(() => adaptS3HairLook(GEO, 'function buildCap(pole = null, hat = null, D = null, spike = false) {\n'), /S3 hair look conflict/);
+  const raw = readSource(GEO);
+  assert.throws(() => adaptS3HairLook(GEO, raw.replace('function buildBobCap(pole = null, hat = null, D = null, bob = true) {\n', '')), /S3 hair look conflict/);
 });
