@@ -353,6 +353,75 @@ export function resolveSlosherArchetype(weapon) {
   return SLOSHER_ARCHETYPES.bucket;
 }
 
+
+// DUEL-20261211-EXPLOSHER-LEAD: real Explosher lob flight time (spawn -> horizontal
+// distance along the fitted pitch of computeSlosherCombatPitch), replacing the
+// shared straight-line flight term dist/(projSpeed*0.88) for WeaponSlosherWashtub.
+// Derived from the catalog MoveParam as stepped by advance() in
+// main-weapon-catalog.mjs: SpawnSpeedGround=1.4105 (x60 m/s) with
+// AddSpawnSpeedYRateByXZ=0.10 lift on the horizontal component, GoStraight 8F,
+// Brake 1F (AirResist 0.10, Gravity 0.04), then Free (AirResist 0.12, Gravity 0.05).
+// Logic-only probe firing real lobs in the source fixture and an analytic replica
+// of advance() agree frame-exact (landing distance and time-to-distance).
+// The straight-line term underestimates flight time by 0.03 s at 12 m, 0.06 s at
+// 16 m and 0.23 s at 20.7 m; measured from spawn (where aim is committed during
+// windup tracking) the old windup+flight lead over-leads lateral movers, and the
+// over-lead shrinks with range as the real arc time grows. Knots: dist m -> tof s
+// (probe-anchored; [10]=0.1207 and [20.7]=0.4257 are fixture-probe t_at_dist values).
+// Lead used below is tof + 2/aimOmega: production aimYaw is a critically-damped
+// spring toward wantYaw (bots.js _tail, om=diff.aimOmega, normal=13), whose
+// steady-state ramp delay is 2/om, so at spawn aimYaw tracks wantYaw from
+// 2/om seconds ago; adding it back makes the spawn-time aim point the intercept
+// point pos + vel*tof for a constant-velocity target. Bench note: the adoption
+// benches hardcoded 2/13 (harness runs normal diff, aimOmega=13) and predate the
+// [10]/[20.7] knot corrections (<=0.014 s).
+const EXPLOSHER_TOF_KNOTS = Object.freeze([
+  [0, 0], [0.5, 0.0061], [1, 0.0123], [2, 0.0252], [3, 0.0378], [4, 0.05],
+  [5, 0.0622], [6, 0.0737], [7, 0.0833], [8, 0.0972], [9, 0.109], [10, 0.1207],
+  [11, 0.1325], [12, 0.1455], [13, 0.1597], [14, 0.1754], [15, 0.1932],
+  [16, 0.2136], [17, 0.2376], [18, 0.2667], [19, 0.3048], [20, 0.36], [20.7, 0.4257], [21, 0.4333],
+]);
+
+export function computeExplosherFlightTime(dist) {
+  const d = Number.isFinite(dist) && dist > 0 ? dist : 0;
+  const knots = EXPLOSHER_TOF_KNOTS;
+  const last = knots[knots.length - 1];
+  const prev = knots[knots.length - 2];
+  if (d >= last[0]) {
+    // Extrapolate with the last segment slope instead of clamping flat: tof is
+    // steepest near max range (0.36 s @20 m -> 0.4333 s @21 m), and the fire
+    // gate reach extends to ~1.05x range (21.7 m for Washtub).
+    const slope = (last[1] - prev[1]) / (last[0] - prev[0]);
+    return last[1] + slope * (d - last[0]);
+  }
+  for (let i = 1; i < knots.length; i++) {
+    if (d <= knots[i][0]) {
+      const [d0, t0] = knots[i - 1];
+      const [d1, t1] = knots[i];
+      return t0 + (t1 - t0) * ((d - d0) / (d1 - d0));
+    }
+  }
+  return 0;
+}
+
+/**
+ * Explosher-only lead correction: re-aims wantYaw from the shared bots.js lead
+ * (windup + dist/(projSpeed*0.88)) to tof_real + aim-spring ramp delay 2/aimOmega
+ * (aimOmega = brain.diff.aimOmega, fallback 13 as in bots.js _tail), preserving the exact
+ * human aim-error offset (wantYaw - oldLeadYaw). (vx, vz) is the visible tracked
+ * target's velocity; callers must only pass it for a confirmed-visible target.
+ */
+export function computeExplosherLeadYaw({ dx, dz, dist, vx, vz, projSpeed, windup, wantYaw, aimOmega }) {
+  const safeDist = Number.isFinite(dist) && dist >= 0 ? dist : 0;
+  const oldLead = (Number.isFinite(windup) && windup > 0 ? windup : 0.13)
+    + safeDist / ((Number.isFinite(projSpeed) && projSpeed > 0 ? projSpeed : 15) * 0.88);
+  const omega = Number.isFinite(aimOmega) && aimOmega > 0 ? aimOmega : 13;
+  const newLead = computeExplosherFlightTime(safeDist) + 2 / omega;
+  const oldAim = Math.atan2(dx + vx * oldLead, dz + vz * oldLead);
+  const newAim = Math.atan2(dx + vx * newLead, dz + vz * newLead);
+  return wantYaw + angleDiff(newAim, oldAim);
+}
+
 /**
  * Pure O(1) ballistic arc & over-cover pitch solver for Sloshers.
  * Preserves human pitch error (wantPitch - idealPitch) while centering on the true
@@ -490,6 +559,29 @@ export function applySlosherCombat(brain, G, actor, dt, move, ctx) {
   const safeWantPitch = finite(ctx.wantPitch, 0);
   const enemyVisible = ctx.enemyVisible === true;
   const aimed = ctx.aimed === true;
+
+  // DUEL-20261211-EXPLOSHER-LEAD: Explosher-only lead yaw from the real lob flight
+  // time. Velocity is read only from the tracked target on a confirmed-visible
+  // tick (seeTimer > 1, the same fair-play gate as lastSeenPos recording); the
+  // tracked ghost zeroes velocity while hidden, and non-target sloshers never
+  // enter this branch, so their wantYaw stays byte-identical.
+  let leadYaw = safeWantYaw;
+  if (
+    arch.key === 'explosher' &&
+    enemyVisible &&
+    Number.isFinite(brain.seeTimer) && brain.seeTimer > 1 + 1e-9 &&
+    typeof brain._trackedTarget === 'function'
+  ) {
+    const trackedVel = brain._trackedTarget()?.vel;
+    if (Number.isFinite(trackedVel?.x) && Number.isFinite(trackedVel?.z)) {
+      leadYaw = computeExplosherLeadYaw({
+        dx: safeDx, dz: safeDz, dist: safeDist,
+        vx: trackedVel.x, vz: trackedVel.z,
+        projSpeed: w?.projSpeed, windup: w?.windup, wantYaw: safeWantYaw,
+        aimOmega: brain.diff?.aimOmega,
+      });
+    }
+  }
 
   const rawRange = Number.isFinite(ctx.range) && ctx.range > 0
     ? ctx.range
@@ -657,7 +749,7 @@ export function applySlosherCombat(brain, G, actor, dt, move, ctx) {
       : NaN;
     let sloshAimed;
     if (arch.key === 'explosher' && Number.isFinite(brain.aimYaw) && Number.isFinite(brain.aimPitch)) {
-      const yawErr = Math.abs(angleDiff(brain.aimYaw, safeWantYaw));
+      const yawErr = Math.abs(angleDiff(brain.aimYaw, leadYaw));
       const pitchErrAim = Math.abs(brain.aimPitch - explosherPitch);
       sloshAimed = aimed || (safeDist < reach && Math.hypot(yawErr, pitchErrAim) < arch.sloshAimOffTol);
     } else {
@@ -751,7 +843,7 @@ export function applySlosherCombat(brain, G, actor, dt, move, ctx) {
   }
 
   if (pitchAdjusted) {
-    st._aimOut.wantYaw = safeWantYaw;
+    st._aimOut.wantYaw = leadYaw;
     st._aimOut.wantPitch = outPitch;
     return st._aimOut;
   }
