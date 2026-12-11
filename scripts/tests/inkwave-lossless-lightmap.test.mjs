@@ -12,7 +12,7 @@ const known = Object.freeze({
   // Rebaked after joining the two boarding-floor seams; verified with Pillow.
   'kelpline.png': '9ed378b948601997a9924b0dbe1dfc8c878701a6a424203062b7d24575941678',
   // Rebaked for the lowered basin; source and built pixels verified independently with Pillow.
-  'tidewater.png': '2859bdaf03fcc2010181e2dbc140a8ff895b57692bd8f820e0b3dd68f06b7330',
+  'tidewater.png': '27330d2e7399a3989057e0ea668e44c84aa3939456e9c2c7208e5aab079738de',
   'halyard.png': '5452532be3a23c4dd0383f2ad3ff54cf1554cc348c5cf378ca5633433ecb11ef',
 });
 

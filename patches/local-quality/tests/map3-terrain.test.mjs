@@ -116,7 +116,7 @@ test('ordinary public stages preserve the frozen MAP3 reference and contain no l
   assert.equal(MAP_LAYOUTS.cargo.map3, undefined);
 });
 
-test('real Level ramp OBBs retain exact tops and nominal vertical thickness including the low toe', async () => {
+test('real Level ramp OBBs retain exact tops, specified underfill and the low toe', async () => {
   const { MAP_LAYOUTS, levels, Physics, Hit, THREE } = await world();
   const down = new THREE.Vector3(0, -1, 0), up = new THREE.Vector3(0, 1, 0);
   for (const id of ['tidewater', 'kelpline']) {
@@ -125,7 +125,9 @@ test('real Level ramp OBBs retain exact tops and nominal vertical thickness incl
     for (const ramp of stage.ramps.filter(r => MAP_LAYOUTS[id].map3.ramps.some(source => source.id === r.id))) {
       const b = level.blocks.find(b => b.tag === ramp.id), [x0, x1, z0, z1] = ramp.rect;
       assert.ok(b.axes[1].y >= .68, ramp.id);
-      assert.ok(Math.abs(2 * b.half.y / b.axes[1].y - ramp.thickness) < 1e-9, ramp.id + ' vertical thickness');
+      const verticalThickness = ramp.solid ? Math.max(ramp.thickness,
+        Math.abs(ramp.y1 - ramp.y0) + .35 / b.axes[1].y) : ramp.thickness;
+      assert.ok(Math.abs(2 * b.half.y / b.axes[1].y - verticalThickness) < 1e-9, ramp.id + ' vertical thickness');
       for (const t of [.02, .25, .5, .75, .98]) {
         const x = ramp.axis === 'x' ? x0 + (x1 - x0) * t : (x0 + x1) / 2;
         const z = ramp.axis === 'z' ? z0 + (z1 - z0) * t : (z0 + z1) / 2;
@@ -134,8 +136,8 @@ test('real Level ramp OBBs retain exact tops and nominal vertical thickness incl
         assert.ok(top.hit && Math.abs(top.point.y - y) < 1e-8, ramp.id + ' actual upper face');
         // Close to a tilted end cap the underside need not cover the same XZ.
         if (t === .5) {
-          const bottom = physics.raycast(new THREE.Vector3(x, y - 1, z), up, 1, new Hit(), false, [b.id]);
-          assert.ok(bottom.hit && Math.abs(bottom.point.y - (y - ramp.thickness)) < 1e-8, ramp.id + ' actual lower face');
+          const bottom = physics.raycast(new THREE.Vector3(x, y - verticalThickness - .4, z), up, 1, new Hit(), false, [b.id]);
+          assert.ok(bottom.hit && Math.abs(bottom.point.y - (y - verticalThickness)) < 1e-8, ramp.id + ' actual lower face');
         }
       }
       const run = ramp.axis === 'x' ? x1 - x0 : z1 - z0;
@@ -394,5 +396,30 @@ test('Tidewater basin sits 1 WU lower with water, high decks and mirrored walk-u
     const i = r.axis === 'x' ? 0 : 2;
     const grade = Math.abs(r.y1 - r.y0) / (r.rect[i + 1] - r.rect[i]);
     assert.ok(grade <= .45, `${r.id}: ${grade}`);
+  }
+});
+
+test('Tidewater east approach doubles only the straight cover and closes under-road water, not the canal', async () => {
+  const { levels, MAP_LAYOUTS, Physics, Hit, THREE } = await world();
+  const { tidewater: level } = levels, { map3Playable: live, map3Architecture: arch } = MAP_LAYOUTS.tidewater;
+  const physics = new Physics(level);
+  for (const sign of [1, -1]) {
+    const prefix = sign === 1 ? 'A_' : 'B_';
+    const straight = arch.walls.find(w => w.id === prefix + 'arm_shelf_parapet');
+    assert.equal(straight.y0, 1.2); assert.equal(straight.y1, 3.6);
+    const round = arch.walls.find(w => w.id === prefix + 'court_edge_screen');
+    assert.equal(round.y0, 1.2); assert.equal(round.y1, 2.4);
+    const shot = physics.raycast(new THREE.Vector3(13*sign, 3, -20*sign),
+      new THREE.Vector3(0, 0, sign), 4, new Hit());
+    assert.equal(level.blocks[shot.block]?.tag, straight.id, 'real upper half blocks line of sight');
+    for (const [x, z, part] of [[7,-19,'central_descent'], [16,-18.8,'court_arm_shelf'],
+      [22,-19,'east_turn_shelf'], [21,-14,'belvedere_descent']]) {
+      const block = level.blocks.find(b => b.tag === prefix + part);
+      assert.ok(level.pointInBlock(block, new THREE.Vector3(x*sign, live.waterY, z*sign)),
+        part + ' must be filled through the waterline, not just visually masked');
+    }
+    assert.equal(level.groundHeight(-19*sign,-6.14*sign,-.9), -Infinity, 'real market canal remains open');
+    const bridge = live.ramps.find(r => r.id === prefix + 'market_return');
+    assert.ok(!bridge.solid, 'leave the waterfront return open underneath');
   }
 });

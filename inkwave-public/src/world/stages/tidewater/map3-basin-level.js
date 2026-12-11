@@ -1,6 +1,8 @@
 // Runtime revision of the original MAP3 design: lower the connected Tidewater
 // basin tier, leaving its frozen survey, high routes, spawns and water intact.
 const BASIN_Y = -1;
+const BANK_SHELVES = new Set(['east_turn_shelf', 'court_arm_shelf']);
+const BANK_RAMPS = new Set(['central_descent', 'inner_market_descent', 'belvedere_descent']);
 const pairedId = id => id.replace(/^[AB]_/, '');
 const lowerPoint = p => p[1] === 0 ? [p[0], BASIN_Y, p[2]] : p;
 const lowY = y => y === 0 ? BASIN_Y : y;
@@ -14,7 +16,11 @@ const freeze = o => {
 };
 
 function floor(f) {
-  if (pairedId(f.id) === 'basin_dais')
+  const id = pairedId(f.id);
+  // These are banks, not cantilevered bridges. Keep their old walkable
+  // footprints, but carry the retaining faces below the waterline.
+  if (BANK_SHELVES.has(id)) return { ...f, bottom: -4 };
+  if (id === 'basin_dais')
     return { ...f, y: moveDown(f.y), bottom: moveDown(f.bottom) };
   if (f.y !== 0) return f;
   // Keep full-depth retaining sides; preserve the thickness of thin infill.
@@ -32,12 +38,18 @@ function ramp(r) {
     // At x=±18.6 it now meets the shelf at Y=1.2 without a step.
     rect = r.id.startsWith('A_') ? [13.65, ...rect.slice(1)] : [rect[0], -13.65, ...rect.slice(2)];
   }
-  return { ...r, rect, y0: lowY(r.y0), y1: lowY(r.y1),
+  const y0 = lowY(r.y0), y1 = lowY(r.y1);
+  return { ...r, rect, y0, y1,
+    // The interior approaches sit on solid ground. Deliberately leave the
+    // waterfront market return and the overhead market bridges as spans.
+    ...(BANK_RAMPS.has(id) ? { solid: true, thickness: Math.abs(y1 - y0) + .75 } : {}),
     ...(id === 'market_return' ? { role: 'second high-market access, 41.4 percent grade' } : {}) };
 }
 
 const moveCover = new Set(['mid_screen', 'basin_round_planter', 'basin_lane_screen', 'basin_dais_step']);
 function obstacle(o) {
+  if (pairedId(o.id) === 'arm_shelf_parapet')
+    return { ...o, y1: +(o.y0 + 2 * (o.y1 - o.y0)).toFixed(6) };
   // Free-standing cover keeps its height above the local floor; structural
   // pillars extend downward without detaching from the elevated market.
   if (moveCover.has(pairedId(o.id))) return { ...o, y0: moveDown(o.y0), y1: moveDown(o.y1) };

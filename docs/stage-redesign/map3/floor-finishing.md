@@ -25,3 +25,9 @@ approach 44.4%. Extending the east approach 2.35 WU into the existing central
 arm preserves a flush entry from the side shelf at x=±18.6; it adds no land to
 the channel. The paired drops, ranked floor bands, ink projection, fittings
 and baked lighting follow the edited collision geometry.
+
+The straight east-entry parapet now rises 2.4 WU above its shelf (previously
+1.2), giving an actual sightline break; the curved parapet and all route tops
+stay at their previous heights. The solid banks under the adjoining interior
+ramps and shelves descend below the waterline so water no longer shows through
+their elevated sides. The market canal and waterfront return remain open.
