@@ -357,23 +357,28 @@ const EDITS = {
       '            diffuseColor.rgb = mix(diffuseColor.rgb, iwPaleS * mix(0.86, 1.0, smoothstep(0.0, 0.3, t)), iwInnerS);\n' +
       '            if (vHair.y < -2.12) { // geometric marker, exclusive to bare Pony/Knot lobes\n' +
       '              bool knotFold = vHair.y < -2.30;\n' +
-      '              float tail = smoothstep(0.39,0.89,t);\n' +
       '              float innerFold = clamp(-on,0.0,1.0);\n' +
-      '              vec3 gel = knotFold ? vec3(0.58,0.52,0.44) : vec3(0.30,0.236,0.184);\n' +
+      '              vec3 gel = vec3(0.58,0.52,0.44);\n' +
       '              vec3 inkBody = mix(tc,core,0.22);\n' +
       '              if (knotFold) {\n' +
       '                diffuseColor.rgb = mix(inkBody, mix(gel,tc,0.045), innerFold * smoothstep(0.06,0.28,t));\n' +
       '              } else {\n' +
-      '                vec3 leathery = mix(vec3(0.175,0.111,0.092), tc, 0.06);\n' +
-      '                vec3 foldColor = mix(leathery, vec3(0.53,0.47,0.39),0.93*innerFold*smoothstep(0.50,0.81,t));\n' +
-      '                diffuseColor.rgb = mix(inkBody, foldColor, tail * mix(0.84,0.98,innerFold));\n' +
-      '                vec2 p0=vec2((t-0.72)/0.092,(vSinA-0.32)/0.30);\n' +
-      '                vec2 p1=vec2((t-0.85)/0.078,(vSinA+0.28)/0.31);\n' +
-      '                vec2 p2=vec2((t-0.94)/0.052,(vSinA-0.06)/0.29);\n' +
-      '                float dots = min(dot(p0,p0),min(dot(p1,p1),dot(p2,p2)));\n' +
-      '                float aa=clamp(fwidth(dots),0.04,0.43);\n' +
-      '                float mark=(1.0-smoothstep(0.53-aa,1.34+aa,dots))*tail*(1.0-0.58*innerFold);\n' +
-      '                diffuseColor.rgb=mix(diffuseColor.rgb,mix(foldColor,vec3(0.23,0.132,0.195),0.70),0.89*mark);\n' +
+      '                // Warm dyed rind and a distinct, pale rolled return. Read the pattern in bind-space so it turns with the tip.\n' +
+      '                float rindStart=smoothstep(0.47,0.73,t);\n' +
+      '                vec3 leathery=mix(vec3(0.214,0.132,0.089),tc,0.04);\n' +
+      '                float pale=0.94*innerFold*smoothstep(0.51,0.80,t);\n' +
+      '                vec3 foldColor=mix(leathery,vec3(0.53,0.47,0.39),pale);\n' +
+      '                diffuseColor.rgb=mix(inkBody,foldColor,rindStart);\n' +
+      '                vec2 uv=vec2(t,vSinA);\n' +
+      '                vec2 f=vec2((uv.x-0.64)/0.095,(uv.y+0.47)/0.33);\n' +
+      '                vec2 a=vec2((uv.x-0.74)/0.092,(uv.y-0.29)/0.39);\n' +
+      '                vec2 b=vec2((uv.x-0.83)/0.073,(uv.y+0.27)/0.36);\n' +
+      '                vec2 c=vec2((uv.x-0.92)/0.066,(uv.y-0.40)/0.34);\n' +
+      '                float dots=min(min(dot(f,f),dot(a,a)),min(dot(b,b),dot(c,c)));\n' +
+      '                float aa=clamp(fwidth(dots),0.04,0.5);\n' +
+      '                float marks=(1.0-smoothstep(0.64-aa,1.19+aa,dots))*smoothstep(0.48,0.66,t)*(1.0-0.94*pale);\n' +
+      '                vec3 pigment=mix(vec3(0.15,0.077,0.111),vec3(0.43,0.233,0.271),smoothstep(0.55,0.91,t));\n' +
+      '                diffuseColor.rgb=mix(diffuseColor.rgb,pigment,0.81*marks);\n' +
       '              }\n' +
       '            }\n'],
     ['crest: shallow cream-filled saucers on the same face as the mesh relief',
@@ -1028,7 +1033,7 @@ function iwAdaptCrest(rel, code) {
     }
     const collar = sstep(0.018,0.160,el-line(az));
     let lift=(r-base)*(1-sstep(0.22,0.66,dz)*(1-collar));
-    const px=x+dx*lift;
+    let px=x+dx*lift;
     let py=y+dy*lift, pz=z+dz*lift;
     // Bend the outer roll over its stationary collar, without lifting the hairline.
     const laid=sstep(0.175,0.249,pz)*(1-sstep(0.074,0.132,Math.abs(px)));
@@ -1045,6 +1050,15 @@ function iwAdaptCrest(rel, code) {
     const lowerDz=(py-0.141)/0.060;
     const lowerEnd=0.191+0.091*Math.sqrt(Math.max(0,1-lowerDz*lowerDz));
     pz += innerRoll*Math.min(lowerTurn,Math.max(0,lowerEnd-pz));
+    // The outer rolling shoulder supports the lateral cup in a separate plane.
+    // No change to the scalp collar, central spiral or C6 rear.
+    const heelR=Math.hypot((px+0.067)/0.035,(py-0.123)/0.033,(pz-0.212)/0.043);
+    const heel=0.023*(1-sstep(0.32,1.12,heelR))*sstep(0.176,0.203,pz);
+    px-=0.754*heel; py-=0.657*heel;
+    const sideDx=px+0.084, sideDy=py-0.108;
+    const sideR=Math.hypot((pz-0.212)/0.016,(-0.657*sideDx+0.754*sideDy)/0.013);
+    const sideSeat=(1-sstep(0.007,0.022,Math.abs(-0.754*sideDx-0.657*sideDy)))*sstep(0.168,0.186,pz);
+    const sideRelief=(0.0023*sstep(0.47,0.69,sideR)*(1-sstep(0.86,1.14,sideR))-0.0017*(1-sstep(0.20,0.62,sideR)))*sideSeat;
     const ux=(px-0.006)/0.052, uy=(py-0.140-0.03*(pz-0.263))/0.052;
     const coil=Math.hypot(ux,uy), k=sstep(0.198,0.236,pz)*sstep(0.012,0.040,lift);
     const ridge=Math.pow(0.5+0.5*Math.cos(Math.atan2(uy,ux+1e-5)-8.4*coil),4)*sstep(0.10,0.30,coil)*(1-sstep(0.74,1.0,coil));
@@ -1053,7 +1067,7 @@ function iwAdaptCrest(rel, code) {
     const cup=Math.hypot((px-0.033)/0.020,(0.883*(py-0.267)-0.469*(pz-0.235))/0.023);
     const knob=(0.0042*sstep(0.45,0.69,cup)*(1-sstep(0.85,1.12,cup))-0.0011*(1-sstep(0.23,0.66,cup)))*sstep(0.160,0.205,pz);
     const relief=k*(0.0065*lip + 0.0053*ridge - 0.0064*basin)+knob;
-    p.set(HEAD_C.x+px+dx*relief,HEAD_C.y+py+dy*relief,HEAD_C.z+pz+dz*relief);
+    p.set(HEAD_C.x+px+dx*relief-0.754*sideRelief,HEAD_C.y+py+dy*relief-0.657*sideRelief,HEAD_C.z+pz+dz*relief);
   };
   const rows = [], meta = [];
   const pushRow = (fn) => { const r = [], m = []; for (const az of azs) {const [p,el,g]=fn(az); if(crest) crestProfile(p,az,el); r.push(p);m.push([az,el,g]);} rows.push(r);meta.push(m); };
@@ -1085,9 +1099,30 @@ function iwAdaptCrest(rel, code) {
               float fold=pow(0.5+0.5*cos(atan(iwCurl.y,iwCurl.x+1e-5)-8.4*d),4.0)*smoothstep(0.10,0.30,d)*(1.0-smoothstep(0.74,1.0,d));
               vec3 plum=mix(vec3(0.135,0.077,0.206),tc,0.035);
               vec3 gleam=mix(vec3(0.43,0.26,0.56),tc,0.07);
+              // The dark treatment follows the rounded flanks of the rolled end;
+              // do not stretch the planar spiral into side terrain.
+              vec2 leftBed=vec2((q.z-0.240)/0.046,(q.y-0.134)/0.045);
+              vec2 rightBed=vec2((q.z-0.241)/0.044,(q.y-0.142)/0.043);
+              float leftWrap=(1.0-smoothstep(0.65,1.13,length(leftBed)))*smoothstep(0.021,0.060,-q.x);
+              float rightWrap=(1.0-smoothstep(0.66,1.14,length(rightBed)))*smoothstep(0.016,0.051,q.x);
+              float wrap=max(leftWrap,rightWrap*0.96);
+              vec3 rind=mix(vec3(0.093,0.059,0.116),tc,0.13);
+              diffuseColor.rgb=mix(diffuseColor.rgb,rind,0.91*wrap);
               diffuseColor.rgb=mix(diffuseColor.rgb,plum,0.94*disk);
               diffuseColor.rgb=mix(diffuseColor.rgb,gleam, (0.36*rim+0.61*fold*disk)*resolved);
+              float sx=q.x+0.084, sy=q.y-0.108;
+              vec2 sideUV=vec2((q.z-0.212)/0.016,(-0.657*sx+0.754*sy)/0.013);
+              float sideR=length(sideUV);
+              float sideSeat=(1.0-smoothstep(0.007,0.022,abs(-0.754*sx-0.657*sy)))*smoothstep(0.168,0.186,q.z);
+              float sideKeep=sideSeat*(1.0-smoothstep(0.34,0.86,fwidth(sideR)));
+              float sideRim=smoothstep(0.47,0.69,sideR)*(1.0-smoothstep(0.86,1.14,sideR))*sideKeep;
+              float sideCup=(1.0-smoothstep(0.27,0.88,sideR))*sideKeep;
+              vec3 sideTissue=mix(vec3(0.43,0.39,0.41),tc,0.06);
+              diffuseColor.rgb=mix(diffuseColor.rgb,sideTissue*(0.72+0.28*smoothstep(0.14,0.70,sideR)),0.78*sideCup);
+              diffuseColor.rgb=mix(diffuseColor.rgb,mix(sideTissue,vec3(0.24,0.20,0.29),0.53),0.66*sideRim);
               iwSaucerLip = rim * resolved;
+              iwSaucerLip=max(iwSaucerLip,0.40*sideRim);
+              iwH+=0.00046*sideRim-0.00042*sideCup;
               iwH += (0.0007*fold-0.00045)*disk*resolved;
               iwAO *= 1.0-0.12*disk;
               vec2 cupUV=vec2(q.x-0.033,0.883*(q.y-0.267)-0.469*(q.z-0.235))/vec2(0.020,0.023);
@@ -1161,7 +1196,7 @@ function iwAdaptPonyKnot(rel,code) {
   if (rel === 'src/game/character-mats.js') {
     code = once(code,
       'iwGumTrans = mix(tsat, mix(tsat, vec3(1.0), 0.15), iwTipK);',
-      'iwGumTrans = mix(tsat, mix(tsat, vec3(1.0), 0.15), iwTipK);\n            if (vHair.y < -2.30 && vHair.y > -2.47) { float tissue = clamp(-on,0.0,1.0) * smoothstep(0.06,0.28,t); iwGumThin *= 1.0 - 0.81*tissue; iwGumTrans = mix(iwGumTrans,vec3(0.70,0.61,0.50),tissue); }','the ventral face is matte uncoloured tissue, not inked translucent gel');
+      'iwGumTrans = mix(tsat, mix(tsat, vec3(1.0), 0.15), iwTipK);\n            if (vHair.y < -2.30 && vHair.y > -2.47) { float tissue = clamp(-on,0.0,1.0) * smoothstep(0.06,0.28,t); iwGumThin *= 1.0 - 0.81*tissue; iwGumTrans = mix(iwGumTrans,vec3(0.70,0.61,0.50),tissue); }\n            if (vHair.y < -2.12 && vHair.y > -2.30) { float rind=smoothstep(0.48,0.80,t); iwGumThin *= 1.0-0.75*rind; iwGumTrans=mix(iwGumTrans,vec3(0.44,0.29,0.23),0.9*rind); }','the ventral face is matte uncoloured tissue, not inked translucent gel');
     return once(code,'            // Connected-panel undersides use their own continuous UVs. The\n',`            if (vHair.y > -0.37 && vHair.y < -0.33) {
               vec3 head = vBindPos - vec3(0.0,1.214,0.012);
               float rear = smoothstep(0.075,0.136,-head.z) * (1.0-smoothstep(-0.082,-0.025,head.y));
