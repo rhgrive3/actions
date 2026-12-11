@@ -13,8 +13,8 @@ import { G } from '../../core/ctx.js';
 const TAU = Math.PI * 2;
 export const MAP3_ART_SKIN_EPSILON = 0.035;
 export const MAP3_ART_PALETTES = Object.freeze({
-  tidewater: Object.freeze({ stone: '#e7dfcd', dark: '#435b5b', accent: '#6c9b92', warm: '#b77f59', metal: '#bdc6bb', glass: '#a6c2bd', leaf: '#698457', lamp: '#fff0c8' }),
-  kelpline: Object.freeze({ stone: '#d9ddd3', dark: '#344e5c', accent: '#5e8586', warm: '#c6a057', metal: '#a9b6b9', glass: '#93afb6', leaf: '#718a68', lamp: '#dce9da' }),
+  tidewater: Object.freeze({ stone: '#e7dfcd', dark: '#435b5b', accent: '#6c9b92', warm: '#b77f59', metal: '#bdc6bb', glass: '#a6c2bd', leaf: '#698457', lamp: '#fff0c8', trim: '#f2a81d' }),
+  kelpline: Object.freeze({ stone: '#d9ddd3', dark: '#344e5c', accent: '#5e8586', warm: '#c6a057', metal: '#a9b6b9', glass: '#93afb6', leaf: '#718a68', lamp: '#dce9da', trim: '#f5c22b' }),
 });
 
 // Reused per live scene, released when the last MAP3 art owner is disposed.
@@ -49,8 +49,29 @@ function releaseTextures() {
 const box = new THREE.BoxGeometry(1, 1, 1);
 const cylinder = new THREE.CylinderGeometry(1, 1, 1, 12);
 const leafCluster = new THREE.SphereGeometry(1, 6, 4);
+const sheet = new THREE.PlaneGeometry(1, 1);
 const unitY = new THREE.Vector3(0, 1, 0);
 const matrix = new THREE.Matrix4(), quaternion = new THREE.Quaternion(), vector = new THREE.Vector3(), scale = new THREE.Vector3();
+
+// In-map props read as saturated, non-inkable accents against the neutral
+// inkable floors and walls (reference-notes: turf stages keep the paintable
+// surfaces quiet and put the colour in the dressing). Only hue-bearing props
+// are lifted; greys, near-blacks and near-whites stay as authored, and wood,
+// foliage, glass and printed signage keep their natural colour.
+const PROP_GRADE_MATERIALS = new Set(['metal', 'canopy', 'rubber', 'glow']);
+function gradePropColor(color) {
+  if (typeof color !== 'string' || !/^#[0-9a-f]{6}$/i.test(color)) return color;
+  const n = parseInt(color.slice(1), 16), r = (n >> 16 & 255) / 255, g = (n >> 8 & 255) / 255, b = (n & 255) / 255;
+  const max = Math.max(r, g, b), min = Math.min(r, g, b), l = (max + min) / 2, d = max - min;
+  if (d === 0) return color;
+  const s = d / (1 - Math.abs(2 * l - 1));
+  if (s < 0.16 || l < 0.12 || l > 0.93) return color;
+  let h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  h = (h * 60 + 360) % 360;
+  const s2 = Math.min(0.88, s * 1.75 + 0.12), l2 = l + (0.52 - l) * 0.25;
+  const k = x => { const a = s2 * Math.min(l2, 1 - l2), t = (x + h / 30) % 12; return l2 - a * Math.max(-1, Math.min(t - 3, 9 - t, 1)); };
+  return '#' + [k(0), k(8), k(4)].map(v => Math.round(Math.max(0, Math.min(1, v)) * 255).toString(16).padStart(2, '0')).join('');
+}
 
 class ArtBuilder {
   constructor(stage, quality = 'high') { this.stage = stage; this.palette = MAP3_ART_PALETTES[stage.id]; this.quality = quality; this.buckets = new Map(); this.records = []; this.owner = null; }
@@ -71,7 +92,7 @@ class ArtBuilder {
       }
     }
     if (!g.index) { const indices = []; for (let i = 0; i < g.attributes.position.count; i++) indices.push(i); g.setIndex(indices); }
-    const c = new THREE.Color(color), colors = new Float32Array(g.attributes.position.count * 3);
+    const c = new THREE.Color(this.owner?.constraint !== 'exterior' && PROP_GRADE_MATERIALS.has(material) ? gradePropColor(color) : color), colors = new Float32Array(g.attributes.position.count * 3);
     for (let i = 0; i < colors.length; i += 3) { colors[i] = c.r; colors[i + 1] = c.g; colors[i + 2] = c.b; }
     g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     if (!g.attributes.uv) g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(g.attributes.position.count * 2), 2));
@@ -242,7 +263,9 @@ function floorArt(b, floor) {
     for (const f of faces) {
       const length = Math.hypot(f.b[0] - f.a[0], f.b[1] - f.a[1]), cx = (f.a[0] + f.b[0]) / 2, cz = (f.a[1] + f.b[1]) / 2;
       const point = (t, h) => [f.a[0] + (f.b[0] - f.a[0]) * t, h, f.a[1] + (f.b[1] - f.a[1]) * t];
-      b.box('metal', raised ? p.dark : p.metal, cx, y - 0.1, cz, length, 0.13, 0.022, f.yaw);
+      // Non-inkable safety trim on every ledge lip: it stays readable over
+      // either team's ink, so drops and climbs are legible at a glance.
+      b.box('metal', p.trim, cx, y - 0.085, cz, length, 0.16, 0.022, f.yaw);
       if (raised) {
         b.box('metal', p.dark, cx, bottom + 0.10, cz, length, 0.13, 0.022, f.yaw);
         const n = Math.ceil(length / (b.stage.id === 'tidewater' ? 1.5 : 1.9));
@@ -487,6 +510,67 @@ function coverSkin(b, wall, tide) {
   });
 }
 
+// Flat strip on a face, from (ax, ay) to (bx, by) in face metres, lying `z`
+// proud of the wall. Two triangles; the face stays the collision plane.
+function faceStrip(b, f, mat, color, ax, ay, bx, by, width, z = 0.016) {
+  const length = Math.hypot(bx - ax, by - ay);
+  if (length < 1e-3) return;
+  const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, f.yaw, Math.atan2(by - ay, bx - ax), 'YXZ'));
+  b.add(mat, sheet, color, f.at((ax + bx) / 2, (ay + by) / 2, z), [length, width, 1], q);
+}
+// Clip the line x + k*y = c (k = +-1) to a rectangle; returns its two ends.
+function clipDiagonal(k, c, x0, x1, y0, y1) {
+  const pts = [];
+  for (const y of [y0, y1]) { const x = c - k * y; if (x >= x0 - 1e-6 && x <= x1 + 1e-6) pts.push([x, y]); }
+  for (const x of [x0, x1]) { const y = (c - x) / k; if (y > y0 + 1e-6 && y < y1 - 1e-6) pts.push([x, y]); }
+  return pts.length >= 2 ? [pts[0], pts[pts.length - 1]] : null;
+}
+const SPRAY = ['#f0419a', '#2fc6e0', '#9bd63a', '#8f5cf0', '#ffb21f'];
+// Kelpline's working-pier street dressing on real facade faces: a framed
+// chain-link screen, a run of yellow/black barrier tape and loose spray
+// squiggles (original strokes, no lettering). All of it is flush skin.
+function pierDressing(b, wall, f, h, side, seed) {
+  const p = b.palette;
+  // Chain-link screen in the middle third of the face, clear of the end
+  // shutters and the upper print.
+  const sw = Math.min(3.2, f.width * 0.34), sh = Math.min(1.5, h * 0.4);
+  const cx = (seed % 2 ? 1 : -1) * Math.min(f.width * 0.16, 1.4), x0 = cx - sw / 2, x1 = cx + sw / 2, y0 = 0.34, y1 = y0 + sh;
+  for (const [ax, ay, bx, by] of [[x0, y0, x1, y0], [x0, y1, x1, y1], [x0, y0, x0, y1], [x1, y0, x1, y1]])
+    faceStrip(b, f, 'metal', '#4a5257', ax, ay, bx, by, 0.06, 0.02);
+  for (let k = -1; k <= 1; k += 2) {
+    const lo = k > 0 ? x0 + y0 : x0 - y1, hi = k > 0 ? x1 + y1 : x1 - y0;
+    for (let c = lo + 0.11; c < hi; c += 0.17) {
+      const seg = clipDiagonal(k, c, x0, x1, y0, y1);
+      if (seg) faceStrip(b, f, 'metal', '#9aa3a6', seg[0][0], seg[0][1], seg[1][0], seg[1][1], 0.014, 0.014);
+    }
+  }
+  // Barrier tape: sags across the screen and wraps toward the near end.
+  const ta = [x0 - 0.5, y1 - 0.25], tb = [x1 + 0.7, y0 + 0.9];
+  const n = Math.max(6, Math.round(Math.hypot(tb[0] - ta[0], tb[1] - ta[1]) / 0.32));
+  for (let i = 0; i < n; i++) {
+    const u0 = i / n, u1 = (i + 1) / n, sag = u => -0.22 * Math.sin(u * Math.PI);
+    faceStrip(b, f, 'metal', i % 2 ? '#22262a' : '#f7c51e',
+      ta[0] + (tb[0] - ta[0]) * u0, ta[1] + (tb[1] - ta[1]) * u0 + sag(u0),
+      ta[0] + (tb[0] - ta[0]) * u1, ta[1] + (tb[1] - ta[1]) * u1 + sag(u1), 0.11, 0.024);
+  }
+  // Spray squiggles low on the far side of the screen.
+  const gx = -Math.sign(cx || 1) * Math.min(0.95, f.width * 0.13);
+  for (let t = 0; t < 2; t++) {
+    const color = SPRAY[(seed + side + t * 2) % SPRAY.length], base = 0.55 + t * 0.5, x = gx + (t - 0.5) * 0.5;
+    let prev = null;
+    for (let i = 0; i <= 10; i++) {
+      const u = i / 10, pt = [x - 0.4 + u * 0.8, base + 0.22 * Math.sin(u * 9 + seed + t) + 0.1 * Math.cos(u * 23 + t)];
+      if (prev) {
+        faceStrip(b, f, 'metal', '#f4f1e6', prev[0], prev[1], pt[0], pt[1], 0.17, 0.010 + t * 0.006);
+        faceStrip(b, f, 'metal', color, prev[0], prev[1], pt[0], pt[1], 0.10, 0.013 + t * 0.006);
+      }
+      prev = pt;
+    }
+    faceStrip(b, f, 'metal', '#f4f1e6', x - 0.45, base - 0.28, x + 0.38, base - 0.2, 0.03, 0.02);
+  }
+  void p;
+}
+
 // Narrow architectural joinery belongs to the same real walls as collision and
 // ink. The large faces stay uncovered: these are street facades, not more props
 // on top of empty platforms. Existing material buckets/print atlas are reused.
@@ -509,6 +593,7 @@ function builtSpaceArt(b, layout) {
       const longSides = wall.rect[1] - wall.rect[0] >= wall.rect[3] - wall.rect[2] ? [0, 2] : [1, 3];
       for (const side of longSides) faceFrame(b, wall, side, f => {
         if (f.width < 1.2 || h < 1.8) return;
+        if (!tide && f.width >= 5.5 && h >= 2.8) pierDressing(b, wall, f, h, side, wall.id.length);
         // A few full-height piers establish a building's bays. Their flush
         // projection stays inside MAP3_ART_SKIN_EPSILON and cannot snag actors.
         for (let x = -f.width / 2 + .16; x <= f.width / 2 - .15; x += Math.max(3.8, (f.width - .32) / Math.ceil(f.width / 5))) {
