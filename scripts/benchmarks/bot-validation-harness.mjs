@@ -219,6 +219,103 @@ function sourceIdentity(repo) {
   };
 }
 
+// Workers must not read from the caller's mutable checkout. A clean input
+// is materialized at its pinned commit; a dirty input remains diagnostic-only
+// and is copied byte-for-byte, including untracked non-ignored files.
+// A skip-smudge worktree holds LFS pointers. Fill in only the requested native
+// stages and the texture packs they list, from the local LFS store (no network).
+const LFS_POINTER = 'version https://git-lfs';
+function materializeNativeStages(checkout, ids) {
+  const lfsCheckout = (paths) => {
+    if (!paths.length) return;
+    const result = spawnSync('git', ['-C', checkout, 'lfs', 'checkout', '--', ...paths], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+    if (result.status !== 0) throw new Error('Cannot fill native stages from the local LFS store: ' + (result.stderr || result.error || 'git lfs checkout failed'));
+  };
+  lfsCheckout(ids.map((id) => `native-prebuilt/${id}`));
+  const packs = new Set();
+  for (const id of ids) {
+    const file = path.join(checkout, 'native-prebuilt', id, 'stage.json');
+    if (!fs.existsSync(file)) continue;
+    const text = fs.readFileSync(file, 'utf8');
+    if (text.startsWith(LFS_POINTER)) continue;
+    for (const pack of JSON.parse(text).manifest?.prebuiltTexturePacks || []) packs.add(`native-prebuilt/${pack.file}`);
+  }
+  lfsCheckout([...packs].sort());
+}
+
+export function createSourceSnapshot(repo, { nativeStages = [] } = {}) {
+  repo = fs.realpathSync(repo);
+  const identity = sourceIdentity(repo);
+  if (!identity.gitSha || identity.gitDirty === null) {
+    throw new Error('Benchmark source must be a readable Git checkout: ' + repo);
+  }
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'inkwave-bench-source-'));
+  const checkout = path.join(temp, 'source');
+  let worktree = false;
+  const git = (args, encoding = 'utf8', env = process.env) => {
+    const result = spawnSync('git', ['-C', repo, ...args], { encoding, env, maxBuffer: 64 * 1024 * 1024 });
+    if (result.status !== 0) throw new Error('Cannot snapshot benchmark source: ' + (result.stderr?.toString() || result.error || args.join(' ')));
+    return result.stdout;
+  };
+  const cleanup = () => {
+    if (worktree) {
+      const result = spawnSync('git', ['-C', repo, 'worktree', 'remove', '--force', checkout], { encoding: 'utf8' });
+      if (result.status !== 0) throw new Error('Cannot remove benchmark snapshot: ' + checkout + ': ' + result.stderr);
+    }
+    fs.rmSync(temp, { recursive: true, force: true });
+  };
+  try {
+    if (identity.gitDirty === false) {
+      // Headless fixture only needs tracked source, not native-prebuilt LFS payloads.
+      git(['worktree', 'add', '--detach', '--quiet', checkout, identity.gitSha], 'utf8',
+        { ...process.env, GIT_LFS_SKIP_SMUDGE: '1' });
+      worktree = true;
+      if (nativeStages.length) materializeNativeStages(checkout, nativeStages);
+      const pinned = sourceIdentity(checkout);
+      assert.equal(pinned.gitSha, identity.gitSha);
+      assert.equal(pinned.gitDirty, false, 'pinned source checkout is not clean');
+      // Do not let gitlinks or symbolic links refer to mutable external data.
+      const index = git(['ls-tree', '-r', identity.gitSha]);
+      if (/^(?:120000|160000) /m.test(index)) throw new Error('Benchmark snapshots require self-contained tracked files (no symlinks or gitlinks)');
+    } else {
+      fs.mkdirSync(checkout);
+      const files = [...new Set(git(['ls-files', '-z', '--cached', '--others', '--exclude-standard']).split('\0').filter(Boolean))].sort();
+      const hash = createHash('sha256');
+      for (const file of files) {
+        const src = path.resolve(repo, file);
+        const dst = path.resolve(checkout, file);
+        if (!src.startsWith(repo + path.sep) || !dst.startsWith(checkout + path.sep)) throw new Error('Invalid snapshot file: ' + file);
+        let stat;
+        try { stat = fs.lstatSync(src); } catch (err) {
+          if (err.code === 'ENOENT') continue; // tracked deletion
+          throw err;
+        }
+        if (!stat.isFile() || fs.realpathSync(src) !== src) throw new Error('Unsupported snapshot file: ' + file);
+        const bytes = fs.readFileSync(src);
+        fs.mkdirSync(path.dirname(dst), { recursive: true });
+        fs.writeFileSync(dst, bytes);
+        hash.update(JSON.stringify([file, bytes.length]));
+        hash.update(bytes);
+      }
+      identity.snapshotSha256 = hash.digest('hex');
+    }
+    return { repo: checkout, identity, cleanup };
+  } catch (err) {
+    let cleanupErrors = [];
+    try { cleanup(); } catch (cleanupError) { cleanupErrors = [cleanupError]; }
+    throwBenchmarkFailures(true, err, cleanupErrors);
+  }
+}
+
+// Keep the primary failure and every cleanup error visible to callers.
+export function throwBenchmarkFailures(primaryFailed, primaryError, cleanupErrors) {
+  const errors = primaryFailed ? [primaryError, ...cleanupErrors] : cleanupErrors;
+  if (errors.length === 1) throw errors[0];
+  if (errors.length > 1) throw new AggregateError(errors,
+    primaryFailed ? 'Benchmark failed and cleanup also failed' : 'Benchmark cleanup failed',
+    primaryFailed ? { cause: primaryError } : undefined);
+}
+
 function makeHeadlessRenderer(THREE) {
   const state = { target: null, viewport: [0, 0, 1024, 1024], scissor: [0, 0, 1024, 1024], scissorTest: false };
   return {
@@ -966,7 +1063,7 @@ async function runDynamicWorkerPool(repo, tasks, numWorkers, trace, { warmupStag
   const workerCount = Math.min(numWorkers, tasks.length);
   const uniqueStages = warmupStages ? [...new Set(tasks.map((t) => t.stageId ?? t.stage))] : [];
 
-  await Promise.all(
+  const outcomes = await Promise.allSettled(
     Array.from({ length: workerCount }, () => new Promise((resolve, reject) => {
       const w = new Worker(__filename, {
         workerData: { repo, trace, warmupStages: uniqueStages },
@@ -996,6 +1093,8 @@ async function runDynamicWorkerPool(repo, tasks, numWorkers, trace, { warmupStag
     })),
   );
 
+  const failedWorker = outcomes.find((outcome) => outcome.status === 'rejected');
+  if (failedWorker) throw failedWorker.reason;
   assert.deepEqual(
     results.map((x) => x.taskId ?? x.id).sort(),
     tasks.map((x) => x.taskId ?? x.id).sort(),
@@ -1005,7 +1104,7 @@ async function runDynamicWorkerPool(repo, tasks, numWorkers, trace, { warmupStag
   return results;
 }
 
-async function runAbbaCpu(opts, tasks) {
+async function runAbbaCpu(opts, tasks, snapshots) {
   // Always run ABBA with workers=1 and trace=false, isolating each leg in a fresh worker
   // so fixture/V8 caches never cross-contaminate repoA vs repoB.
   const order = [];
@@ -1020,14 +1119,15 @@ async function runAbbaCpu(opts, tasks) {
 
   const legResults = [];
   for (const entry of order) {
-    const matches = await runDynamicWorkerPool(entry.repo, tasks, 1, false, { warmupStages: true });
+    const snapshot = snapshots.get(path.resolve(entry.repo));
+    const matches = await runDynamicWorkerPool(snapshot.repo, tasks, 1, false, { warmupStages: true });
     const wallMsPerTick = matches.map((m) => m.msPerTick);
     const cpuAuxMsPerTick = matches.map((m) => m.cpuAuxMsPerTick);
     legResults.push({
       leg: entry.leg,
       side: entry.side,
       repo: entry.repo,
-      ...sourceIdentity(entry.repo),
+      ...snapshot.identity,
       totalMatches: matches.length,
       excludedColdStageMatches: 0,
       coldFallbackUsed: false,
@@ -1084,10 +1184,10 @@ async function runAbbaCpu(opts, tasks) {
   }
 
   return {
-    protocol: 'ABBA (workers=1, trace=false, explicit stageCache warmup per leg, zero modes dropped)',
+    protocol: 'ABBA (workers=1, trace=false, fresh VM and explicit stage warmup per match, zero modes dropped)',
     abbaRounds: opts.abbaRounds,
-    repoA: { path: opts.repoA, ...sourceIdentity(opts.repoA), wallMsPerTick: summaryA, cpuAuxMsPerTick: cpuAuxA, ticksWeightedWallMsPerTick: weightedWallA, ticksWeightedCpuAuxMsPerTick: weightedCpuA },
-    repoB: { path: opts.repoB, ...sourceIdentity(opts.repoB), wallMsPerTick: summaryB, cpuAuxMsPerTick: cpuAuxB, ticksWeightedWallMsPerTick: weightedWallB, ticksWeightedCpuAuxMsPerTick: weightedCpuB },
+    repoA: { path: opts.repoA, ...snapshots.get(path.resolve(opts.repoA)).identity, wallMsPerTick: summaryA, cpuAuxMsPerTick: cpuAuxA, ticksWeightedWallMsPerTick: weightedWallA, ticksWeightedCpuAuxMsPerTick: weightedCpuA },
+    repoB: { path: opts.repoB, ...snapshots.get(path.resolve(opts.repoB)).identity, wallMsPerTick: summaryB, cpuAuxMsPerTick: cpuAuxB, ticksWeightedWallMsPerTick: weightedWallB, ticksWeightedCpuAuxMsPerTick: weightedCpuB },
     deltaMsPerTick: round4(weightedWallB - weightedWallA),
     deltaPct: weightedWallA > 0 ? round2(((weightedWallB - weightedWallA) / weightedWallA) * 100) : null,
     deltaCpuAuxMsPerTick: round4(weightedCpuB - weightedCpuA),
@@ -1119,9 +1219,10 @@ function computeHarnessBundleSha256() {
 function buildMeta(opts, totalWallSec, seedNamespace = null, extra = {}) {
   return {
     command: process.argv.join(' '),
-    ...sourceIdentity(opts.repo),
+    ...extra.sourceIdentity,
     harnessSha256: createHash('sha256').update(fs.readFileSync(__filename)).digest('hex'),
     harnessBundleSha256: computeHarnessBundleSha256(),
+    freshEnginePerMatch: true,
     nodeVersion: process.version,
     platform: `${process.platform}-${process.arch}`,
     cpuCount: os.cpus().length,
@@ -1149,11 +1250,36 @@ function buildMeta(opts, totalWallSec, seedNamespace = null, extra = {}) {
 }
 
 export async function runBench(opts) {
+  const snapshots = new Map();
+  let result, primaryError, primaryFailed = false;
+  try {
+    const repos = opts.mode === 'abba-cpu' ? [opts.repo, opts.repoA, opts.repoB] : [opts.repo];
+    const nativeStages = (opts.stages || []).filter((s) => String(s).startsWith(NATIVE_STAGE_PREFIX))
+      .map((s) => s.slice(NATIVE_STAGE_PREFIX.length));
+    for (const repo of repos) {
+      const key = path.resolve(repo);
+      if (!snapshots.has(key)) snapshots.set(key, createSourceSnapshot(key, { nativeStages }));
+    }
+    result = await runPinnedBench(opts, snapshots);
+  } catch (err) {
+    primaryFailed = true;
+    primaryError = err;
+  }
+  const cleanupErrors = [];
+  for (const snapshot of snapshots.values()) {
+    try { snapshot.cleanup(); } catch (err) { cleanupErrors.push(err); }
+  }
+  throwBenchmarkFailures(primaryFailed, primaryError, cleanupErrors);
+  return result;
+}
+
+async function runPinnedBench(opts, snapshots) {
   const tAll = performance.now();
+  const snapshot = snapshots.get(path.resolve(opts.repo));
   const cohortsMod = await import('./lib/bot-validation-cohorts.mjs');
   const statsMod = await import('./lib/bot-validation-stats.mjs');
 
-  const weapons = await readWeaponCatalog(opts.repo);
+  const weapons = await readWeaponCatalog(snapshot.repo);
   let tasks;
   let targetWeaponIds = null;
   let excludedNativeRules = [];
@@ -1184,7 +1310,7 @@ export async function runBench(opts) {
       pairsPerMode: opts.rankedPairs,
       holdoutNamespace: opts.holdoutNamespace,
     }).map((t) => (t.mode === 'zones' && opts.zonesSeconds != null ? { ...t, durationSec: opts.zonesSeconds } : t));
-    const filtered = excludeUnsupportedNativeRules(tasks, await loadNativeRuleStatus(opts.repo), { explicitModes: !!opts.modes });
+    const filtered = excludeUnsupportedNativeRules(tasks, await loadNativeRuleStatus(snapshot.repo), { explicitModes: !!opts.modes });
     tasks = filtered.tasks;
     excludedNativeRules = filtered.excluded;
     for (const e of excludedNativeRules) process.stderr.write(`[native] ${e.stage}: ${e.mode} is unsupported (${e.status}); skipped\n`);
@@ -1208,6 +1334,7 @@ export async function runBench(opts) {
   tasks = tasks.map((t) => ({ ...t, taskId: t.taskId ?? t.id, stageId: t.stageId ?? t.stage }));
 
   const scheduleMeta = {
+    sourceIdentity: snapshot.identity,
     scheduleVersion: opts.cohort === 'ranked' ? cohortsMod.RANKED_SCHEDULE_VERSION : 1,
     excludedNativeRules,
     coverage: typeof cohortsMod.summarizeScheduleCoverage === 'function'
@@ -1217,7 +1344,7 @@ export async function runBench(opts) {
 
   let payload;
   if (opts.mode === 'abba-cpu') {
-    const abba = await runAbbaCpu(opts, tasks);
+    const abba = await runAbbaCpu(opts, tasks, snapshots);
     const totalWallSec = round2((performance.now() - tAll) / 1000);
     payload = {
       schema: 1,
@@ -1225,7 +1352,7 @@ export async function runBench(opts) {
       abba,
     };
   } else {
-    const matches = await runDynamicWorkerPool(opts.repo, tasks, opts.workers, opts.trace);
+    const matches = await runDynamicWorkerPool(snapshot.repo, tasks, opts.workers, opts.trace);
     const totalWallSec = round2((performance.now() - tAll) / 1000);
     const stats = typeof statsMod.aggregateRunMetrics === 'function'
       ? statsMod.aggregateRunMetrics(matches, { targetWeaponIds })
@@ -1251,17 +1378,20 @@ export async function runBench(opts) {
 
 if (!isMainThread) {
   const { repo, trace, warmupStages = [] } = workerData;
-  const { f, stageCache } = await bootEngine(repo);
-  for (const sid of warmupStages) {
-    getOrBuildStage(f, stageCache, sid);
-  }
+  // A worker is a scheduler slot, not a persistent game. Module/engine state
+  // can survive even a different stage's first match (reproduced on identical
+  // main 7a502bf9 with identical Rainmaker seeds). Recreate the VM per task
+  // so results cannot depend on the previous task or dynamic worker order.
   const runner = trace ? runMatchTraced : runMatchCore;
   parentPort.postMessage({ type: 'ready' });
   parentPort.on('message', async (msg) => {
     if (msg?.type === 'done') {
       process.exit(0);
     } else if (msg?.type === 'task') {
+      const { f, stageCache } = await bootEngine(repo);
+      if (warmupStages.length) getOrBuildStage(f, stageCache, msg.task.stageId ?? msg.task.stage);
       const result = await runner(f, stageCache, msg.task);
+      result.freshEnginePerMatch = true;
       parentPort.postMessage({ type: 'result', result });
     }
   });

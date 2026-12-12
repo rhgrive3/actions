@@ -183,7 +183,9 @@ test('real native PaintSystem and Level: quality switch resizes GPU atlas while 
   const changed = updatePaintQuality(game, 2048, ctx, THREE);
   assert.equal(changed, true);
   assert.equal(paint.size, 2048);
-  assert.ok(paint.ppm <= 18 && paint.ppm > 10, `New packed ppm should be <= 18, got ${paint.ppm}`);
+  // Tidewater's 2048 atlas packed at 10.148 ppm (90.4% shelf use) until the
+  // 2026-12 terrain infill/round walls; it now packs one 0.92 step lower, 9.336.
+  assert.ok(paint.ppm <= 18 && paint.ppm > 9, `New packed ppm should be in (9, 18], got ${paint.ppm}`);
 
   // Authoritative CPU paint state object identity and values MUST be preserved!
   assert.equal(paint.grid, initialGridRef, 'paint.grid CPU buffer identity must be preserved');

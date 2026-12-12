@@ -1,6 +1,7 @@
+import { adaptIntegratedBotSource } from '../../splatoon3/bot-integration-2099-adapter.mjs';
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';import vm from 'node:vm';
 import * as THREE from '../../../inkwave-public/vendor/three/build/three.module.js';
-const source=fs.readFileSync(new URL('../../../inkwave-public/src/game/bots.js',import.meta.url),'utf8');
+const source=adaptIntegratedBotSource('src/game/bots.js',fs.readFileSync(new URL('../../../inkwave-public/src/game/bots.js',import.meta.url),'utf8'));
 const a=source.indexOf('  _pickRetreat() {'),b=source.indexOf('\n  _range()',a);const current=source.slice(a,b).trim().replace(/^_pickRetreat\(/,'function(');
 const before=current.replace('      const base = st.own * 6 + away * 0.8 - r * 0.15;\n      if (base + (t ? 4 : 0) <= bs) continue;\n      const score = base +','      const score = st.own * 6 + away * 0.8 - r * 0.15 +');assert.notEqual(current,before);
 function run(code,seed,withTarget){let state=seed>>>0,draws=0,calls=0;const rand=()=>{draws++;state=(Math.imul(state,1664525)+1013904223)>>>0;return state/2**32;};

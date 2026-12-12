@@ -161,7 +161,8 @@ test('Kelpline: the new overpass grate cannot be inked and a real shot passes th
 });
 
 for (const scenario of [
-  { stage: 'tidewater', faceX: -4, z: 0, base: 0, top: 2.4, tag: 'mid_screen' },
+  // The basin revision lowers mid_screen with the basin floor (Y -1 to 1.4).
+  { stage: 'tidewater', faceX: -4, z: 0, base: -1, top: 1.4, tag: 'mid_screen' },
   { stage: 'kelpline', faceX: 12, z: -38, base: 2.4, top: 3.6, tag: 'boarding_rear' },
 ]) test(`${scenario.stage}: squid climbs an inked new wall onto the platform`, async () => {
   const { f, kit } = await world(scenario.stage), { G } = f;

@@ -24,6 +24,10 @@ export const UUID_COMPARISON = Object.freeze({
   adapter: 'eb6916b9ebd838e12324c8bb8298b602604b2517f3d7563868943ecf3bda797c',
   core: '9edde002b066a9a05676a6127f67735b62baf399bdea529f2f7e31657da769e6',
   module: '9052042d676cb0fdc1ddfefe193053f34b7ac0513a616fdac4535d49987812ea',
+  // Production composition of the historical Three module: the UUID adapter
+  // plus the native-only shadow-color discard reviewed in #2116. Any other
+  // composer change to Three changes this hash and needs a fresh review.
+  composedModule: 'bf3fc0245c2545ee9de69e95f65950eea0461e43d8429bb5f97912a8112858f3',
   raw: '6e3595cd58d4704e8fc823e6c9f6b85a955dd56e5448561444d04176e283cf45',
   isolated: 'fd6aba4bb49e5544f860931c8379242980552c3bc6e453a850d356bf4db99760',
   relativePath: 'vendor/three/build/three.module.js',
@@ -85,9 +89,11 @@ export async function prepareUuidComparison({ sourceRoot, siteRoot, outDir }) {
     const rel = 'vendor/three/build/' + name, code = read(path.join(SRC, rel));
     assert.equal(hashBytes(code), expected, 'Historical source bytes changed: ' + rel);
     assert.equal(manifest.files['upstream/' + rel], expected);
-    // Reject a broad composer change: the whole transformation must equal the
-    // existing UUID-only adapter, not any other Three/renderer adjustment.
-    assert.equal(adaptBuildSource(rel, code), adaptUuidRandom(rel, code, once), 'Only the reviewed UUID source adapter may change Three');
+    // Reject an unreviewed composer change: three.core.js must see only the UUID
+    // adapter, and three.module.js only the reviewed composition pinned above.
+    const composed = adaptBuildSource(rel, code);
+    if (name === 'three.core.js') assert.equal(composed, adaptUuidRandom(rel, code, once), 'Only the reviewed UUID source adapter may change Three');
+    else assert.equal(hashBytes(composed), P.composedModule, 'Only the reviewed source adapters may change Three');
     inputs[rel] = expected;
   }
   const adapterBytes = fs.readFileSync(fileURLToPath(new URL('../../patches/splatoon3/uuid-random-adapter.mjs', import.meta.url)));
@@ -112,7 +118,9 @@ export async function prepareUuidComparison({ sourceRoot, siteRoot, outDir }) {
             assert(Object.hasOwn(inputs, rel), 'Unexpected Three dependency: ' + rel);
             const input = read(args.path);
             assert.equal(hashBytes(input), inputs[rel]);
-            const contents = isolated ? adaptBuildSource(rel, input) : input;
+            // The controlled variable is the UUID isolation alone; the native-only
+            // shadow discard is not part of this historical roller comparison.
+            const contents = isolated ? adaptUuidRandom(rel, input, once) : input;
             if (isolated) loads.push({ path: rel, inputSha256: hashBytes(input), outputSha256: hashBytes(contents) });
             return { loader: 'js', contents };
           });

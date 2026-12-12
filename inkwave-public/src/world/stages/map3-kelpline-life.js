@@ -24,6 +24,147 @@ function label(b, f, tile, x, y, width, height) {
   b.decal(tile, f.at(x, y), width, height, [0, f.yaw, 0]);
 }
 
+// The real, uninkable transfer portal is the midcourt landmark. Build into
+// the EXACT authored box/cylinder envelope. The stowed carriage sits astride
+// the existing rail; no empty span gets an invisible hanging load collider.
+export function drawKelplinePortalMember(b, part) {
+  const [x, y, z] = part.center;
+  const [w, h, d] = part.size;
+  // Vermilion and charcoal two-tone: the landmark reads from anywhere on
+  // the map and never blends into the neutral, inkable concrete around it.
+  const blue = '#d9512c', web = '#2e3236', shoe = '#25292c';
+  const yellow = '#f2b632', light = '#f4f1e6';
+  if (part.kind === 'post') {
+    const bottom = y-h/2, r = w/2;
+    // Duplex steel channel instead of a featureless mast. Flanges reach the
+    // actual post edges; no change to gameplay's already square post bounds.
+    b.box('metal', web, x, y, z, w*.38, h, d*.81);
+    for (const s of [-1,1]) b.box('metal', blue, x, y, z+s*d*.405, w, h, d*.19);
+    for (const [dy, height, color] of [[.6,1.19,shoe],[1.32,.18,yellow],[3.0,.16,'#abb5a5'],[h-.32,.57,blue]]) {
+      b.box('metal', color, x, bottom+dy, z, w+.018, height, d+.018);
+    }
+    // Not an extra ladder: a factory stencil on the heel, visible from the
+    // service lane but below eye height. Same clearance on either approach.
+    for (const s of [-1,1]) for (const yy of [.38,.70,.99])
+      b.box('metal', yellow,x,bottom+yy,z+s*(r+.014),w*.74,.082,.008);
+    return;
+  }
+  const [section,,length] = part.obb.size;
+  // Small lateral ties are recessed I-sections, not another display sign.
+  const longX = Math.abs(part.a0[0]-part.a1[0]) > Math.abs(part.a0[2]-part.a1[2]);
+  const member = (col,yy,a,hh,ww) => b.box('metal',col,x,yy,z,longX?a:ww,hh,longX?ww:a);
+  member(web,y,length,section*.72,section*.55);
+  for (const s of [-1,1]) member(s>0?blue:shoe,y+s*section*.425,length,section*.15,section);
+  if (!longX) return;
+  const sign = Math.sign(z);
+  // Front local X is viewer-right, including the reverse side. Web infills
+  // leave the split flange visible. Keep signage, bolts and bogie 35 mm from
+  // the existing envelope. All geometry batches into pre-existing materials.
+  const zz = z+sign*(section*.5-.029), yaw = sign>0?0:Math.PI;
+  const plate = (xx,yy,ww,hh,depth,col) => b.box('metal',col,x+sign*xx,y+yy,
+    zz+sign*depth,ww,hh,.014);
+  plate(0,0,length-.14,section*.66,0,blue);
+  for (const xx of [-8.45,-3.2,3.1,8.45]) {
+    plate(xx,0,.23,section*.91,.010,web);
+    for (const yy of [-.12,.12]) plate(xx,yy,.057,.049,.022,light);
+  }
+  // Legibility at approach distance comes from the three broad cream slashes
+  // and opposite counterweight, not a field of tiny warning decals.
+  for (let k=0;k<3;k++) {
+    const cx=x+sign*(-7.3+k*.53);
+    b.beam('metal',light,[cx-sign*.13,y-.15,zz+sign*.02],[cx+sign*.13,y+.15,zz+sign*.02],.16,.012);
+  }
+  b.decal('terminalHeader',[x+sign*5.7,y,zz+sign*.023],.30*HEADER_ASPECT,.30,[0,yaw,0]);
+  const car = 0; // The transverse trolley has a bogie on both rails at the same X.
+  plate(car,0,1.65,section*.95,.028,yellow);
+  for (const dd of [-.54,.54]) {
+    // Bogie hubs are horizontal wheel faces inside the rail, not misleading
+    // suspended hooks. The solid plate behind gives a clear yellow silhouette.
+    b.cylinder('rubber',shoe,x+sign*(car+dd),y,zz+sign*.043,.132,.014,[Math.PI/2,0,0]);
+    b.cylinder('metal','#c7bc97',x+sign*(car+dd),y,zz+sign*.052,.060,.007,[Math.PI/2,0,0]);
+  }
+  for (const dx of [-.17,.0,.17]) plate(car+dx,-.015,.062,.20,.042,shoe);
+
+  // The two +/−Z rails are one mechanism. Generate its spanning elements once,
+  // from the real positive-Z rail: no per-frame assembly or duplicate mesh.
+  if (sign > 0) transferHoist(b, x, y, length / 2, z);
+}
+
+// A rail-mounted overhead hoist, not a roof or an extra gameplay platform.
+// The crown is open between girders. All load paths terminate at the four
+// existing column heads; nothing dangles into the departure island.
+function transferHoist(b, cx, railY, halfSpan, halfGauge) {
+  const web='#447e81', flange='#2d5965', dark='#2b4951', seat='#809693';
+  const yellow='#dfa633', face='#f0c15c', motor='#5c7375';
+  const point=(x,dy,z)=>[cx+x,railY+dy,z];
+  const strut=(color,a,c,w,h=w)=>b.beam('metal',color,point(...a),point(...c),w,h);
+  const block=(color,x,dy,z,w,h,d)=>b.box('metal',color,...point(x,dy,z),w,h,d);
+  const end=halfSpan, g=halfGauge;
+  b.scope('transfer-hoist:bridge','kelpline-overhead-rig',()=>{
+    // A shallow haunch at each bent carries the load from the overhead runway
+    // into the existing upright. The web is open, with daylight behind it.
+    for(const side of [-1,1]) {
+      const z=side*g;
+      for(const dir of [-1,1]) {
+        block(seat,dir*end,-.13,z,.32,.50,.39);
+        strut(flange,[dir*end,-1.42,z],[dir*(end-1.55),-.10,z],.23,.20);
+      }
+      // Pitched end panels and an open Warren web distinguish the girder
+      // from the long solid lintel. Blue chords carry across each node.
+      const X=[-end,-end*.75,-end*.25,end*.25,end*.75,end];
+      const H=[.22,1.76,2.35,2.35,1.76,.22];
+      for(let j=0;j<X.length-1;j++) {
+        strut(flange,[X[j],H[j],z],[X[j+1],H[j+1],z],.25,.31);
+        if(j===0 || j===X.length-2) continue;
+        const mid=(X[j]+X[j+1])/2;
+        strut(web,[X[j],H[j]-.03,z],[mid,.10,z],.19,.19);
+        strut(web,[mid,.10,z],[X[j+1],H[j+1]-.03,z],.19,.19);
+      }
+      for(const j of [1,2,3,4]) {
+        block(seat,X[j],H[j]-.05,z,.37,.29,.36);
+      }
+    }
+    // Tie the side trusses into a genuine space frame. Leave the central
+    // trolley bay unroofed; one diagonal in each outer bay prevents racking.
+    for(const [fraction,dy] of [[-.75,1.76],[-.25,2.35],[.25,2.35],[.75,1.76]])
+      strut(web,[end*fraction,dy,-g],[end*fraction,dy,g],.19,.22);
+    for(const dir of [-1,1])
+      strut(seat,[dir*end*.75,1.74,-dir*g],[dir*end*.25,2.33,dir*g],.12);
+  });
+  b.scope('transfer-hoist:cradle','kelpline-overhead-rig',()=>{
+    // Transverse end carriages and wheel axles join the two real rails.
+    // The drum is stowed. A line or hook down to the island would falsely
+    // suggest that it intercepts the player's shots.
+    for(const dir of [-1,1]) {
+      const xx=dir*.78;
+      block(yellow,xx,-.01,0,.26,.35,2*g);
+      block(face,xx,.14,0,.32,.11,2*g-.15);
+      for(const side of [-1,1]) {
+        strut(yellow,[xx,-.03,side*(g-.12)],[xx,-.75,side*.88],.14,.17);
+        block(dark,xx,-.74,side*.84,.25,.22,.20);
+      }
+      block(flange,xx,-.72,0,.22,.16,1.82);
+    }
+    // Actual coaxial flanges & cable layers, with a separate capped drive
+    // casing on one end. The ridged cylinder is readable from below.
+    const axle=[0,0,Math.PI/2], dy=-.68;
+    function drum(color,x,r,w) {
+      b.cylinder('metal',color,...point(x,dy,0),r,w,axle);
+    }
+    drum(dark,0,.14,2.33);
+    drum(motor,0,.41,1.24);
+    for(const xx of [-.58,-.38,-.18,.02,.22,.42,.58]) drum(seat,xx,.44,.072);
+    for(const xx of [-.70,.70]) drum(yellow,xx,.60,.125);
+    drum(dark,1.0,.33,.32);
+    drum(yellow,1.24,.31,.25);
+    for(const xx of [1.15,1.31]) drum(face,xx,.34,.055);
+    // The dark, slotted cradle is raised against the drum, not floating.
+    for(const dir of [-1,1])
+      strut(flange,[dir*.78,-.73,.55],[dir*.53,-1.27,.12],.13,.10);
+    block(yellow,0,-1.24,.12,1.18,.17,.30);
+  });
+}
+
 function coverDetails(b, o) {
   const team = o.id.startsWith('B_') ? -1 : 1, front = team > 0 ? 0 : 2;
   const h = o.y1 - o.y0, kiosk = /kiosk/.test(o.id), cargo = /cargo|stack/.test(o.id);
@@ -236,14 +377,233 @@ function workingQuay(b, leaf, sign) {
   });
 }
 
+// Shallow equipment cassettes use the same actual face frame as the rail and
+// paintable wall. Small cast shadows come from the rim and individual blades;
+// the rest of the playable face is deliberately not covered with a decal.
+function airIntake(b, at, yaw, x, y, w, h) {
+  const box = (color, xx, yy, width, height, depth) =>
+    b.box('metal', color, ...at(xx, yy, depth), width, height, .008, yaw);
+  box('#839a94', x, y, w, h, .007);
+  box('#33494c', x, y - .012, w - .10, h - .10, .015);
+  // Broken blades and the dark centre mullion read as a two-bay sea-air
+  // intake; the deep horizontal shadows remain legible from the lower plaza.
+  for (let k = 0; k < 4; k++) {
+    const yy = y - h * .32 + h * .20 * k, span = (w - .25) / 2;
+    for (const side of [-1, 1]) box(k === 3 ? '#abc0ac' : '#82978c',
+      x + side * (span / 2 + .035), yy, span, .052, .026);
+  }
+}
+
+// A pressed-rubber quay fender with clipped corners. Even head-on its edge
+// taper and worn ribs describe the load path, instead of a painted black bar.
+// The face-normal extent never exceeds the 35 mm structural-skin allowance.
+function rubberFender(b, at, yaw, x, y) {
+  const shape = new THREE.Shape(), w = .50, h = 1.51;
+  shape.moveTo(-w/2 + .09, -h/2); shape.lineTo(w/2 - .09, -h/2);
+  shape.lineTo(w/2, -h/2 + .14); shape.lineTo(w/2, h/2 - .14);
+  shape.lineTo(w/2 - .09, h/2); shape.lineTo(-w/2 + .09, h/2);
+  shape.lineTo(-w/2, h/2 - .14); shape.lineTo(-w/2, -h/2 + .14); shape.closePath();
+  const shoe = new THREE.ShapeGeometry(shape);
+  try {
+    b.add('metal', shoe, '#9b9988', at(x, y, .010), [1.22, 1.12, 1], [0, yaw, 0]);
+    b.add('rubber', shoe, '#32484b', at(x, y, .018), [1, 1, 1], [0, yaw, 0]);
+  } finally { shoe.dispose(); }
+  for (const dy of [-.42, -.14, .14, .42]) b.box('rubber', '#657374',
+    ...at(x, y + dy, .026), .41, .084, .011, yaw);
+}
+
+// The island is a transfer station, not an anonymous blue puck. Its bands
+// sit on the four cardinal faces of the real OCT, not on the ramp openings.
+function transferIsland(b, layout) {
+  const island = layout.map3Architecture.walls.find(w => w.style === 'island' && w.shape?.kind === 'octagon');
+  if (!island) return;
+  const { center: [cx, cz], radius } = island.shape;
+  const apothem = radius * Math.cos(Math.PI / 8), half = radius * Math.sin(Math.PI / 8);
+  b.scope(island.id, 'architecture-skin', () => {
+    for (let face = 0; face < 4; face++) {
+      const yaw = face * Math.PI / 2, dx = Math.sin(yaw), dz = Math.cos(yaw);
+      const on = (x, y, d) => [cx + x * dz + (apothem + d) * dx, y, cz - x * dx + (apothem + d) * dz];
+      const cap = island.y1 - 0.28;
+      b.box('metal', '#2e5b66', ...on(0, cap, 0.012), 2 * half - 0.12, 0.42, 0.024, yaw);
+      b.box('metal', '#dbb759', ...on(0, cap + 0.15, 0.029), 2 * half - 0.20, 0.075, 0.009, yaw);
+      // Keep the middle of each face mostly open for ink. A small route plate
+      // right below the rim is consistently visible from both low plazas.
+      // The two plant faces carry their large pier code directly below ink.
+      if (face % 2 === 0) b.decal('terminal', on(0, cap - 0.57, 0.022), Math.min(1.46, half), 0.52, [0, yaw, 0]);
+      // The boarding-facing ends take two impact shoes. The cross-terminal
+      // faces instead house the tide circulation plant. Grey-green housings,
+      // worn rubber and one warm gauge panel read differently at player scale.
+      if (face % 2 === 0) {
+        for (const dir of [-1, 1]) rubberFender(b, on, yaw, dir * (half - .68), 1.32);
+        b.box('metal', '#bd9e65', ...on(0, 2.22, .011), .45, 1.67, .012, yaw);
+        for (let k = 0; k < 6; k++) {
+          const width = k % 2 ? .17 : .31;
+          b.box('metal', '#334e54', ...on((width - .35) / 2, 1.57 + k * .255, .024),
+            width, .062, .010, yaw);
+        }
+      } else {
+        airIntake(b, on, yaw, -.59, 2.17, 2.23, .78);
+        // Corrosion-resistant access panel: outline and latch only. The
+        // centre is the real wall, so fresh ink can cross it unobscured.
+        const x = 1.22, y = 1.80;
+        for (const dir of [-1, 1]) {
+          b.box('metal', '#697e7d', ...on(x + dir * .48, y, .012), .055, 1.27, .012, yaw);
+          b.box('metal', '#697e7d', ...on(x, y + dir * .62, .012), .97, .052, .012, yaw);
+        }
+        b.box('metal', '#cb9e62', ...on(x + .28, y, .024), .12, .18, .010, yaw);
+      }
+    }
+  });
+}
+
+// Outside the playable quay: a riveted gantry on the real outer apron,
+// with booth, trolley and empty grab frame. It is a skyline landmark, not
+// a climbable prop or a moving shadow/occluder in the neutral routes.
+function freightGantry(b, sign) {
+  const x = sign * 65.3, z = sign * 5.4, ground = 2.5, rail = 17.0;
+  const paint = '#af7450', edge = '#d6a66d', base = '#435961';
+  b.scope(`kelpline-freight-gantry-${sign}`, 'exterior', () => {
+    for (const dz of [-3.2, 3.2]) {
+      for (const t of [0, 1]) {
+        const xx = x + sign * t * 3.45;
+        b.chamfer('stone', CREAM, xx, ground + 0.24, z + dz, 1.43, 0.48, 1.43, 0.12);
+        b.beam('metal', paint, [xx, ground + 0.46, z + dz],
+          [x + sign * (0.35 + t * 2.82), rail - 0.45, z + dz * 0.85], 0.54);
+      }
+      b.box('metal', base, x + sign * 0.28, rail, z + dz * 0.85, 15.1, 0.60, 0.47);
+      b.box('metal', edge, x + sign * 0.28, rail + 0.49, z + dz * 0.85, 15.3, 0.24, 0.26);
+    }
+    for (const offset of [-7.1, -4.3, -1.45, 1.45, 4.3, 7.1]) {
+      b.box('metal', paint, x + offset, rail + 0.20, z, 0.25, 0.30, 5.63);
+      if (offset > -6) b.beam('metal', paint, [x + offset - 2.75, rail + .57, z - 2.72],
+        [x + offset, rail - .02, z - 2.72], .21);
+    }
+    const tx = x - sign * 4.6;
+    b.chamfer('metal', paint, tx, rail - 0.73, z, 1.25, 0.96, 4.4, 0.15);
+    b.chamfer('metal', CREAM, tx - sign * .56, rail - 1.37, z + sign * 1.45, 1.05, 1.16, 1.22, 0.10);
+    b.box('metal', '#62838b', tx - sign * 1.09, rail - 1.24, z + sign * 1.45, .028, .50, .90);
+    for (const dz of [-.68, .68]) b.box('metal', base, tx, rail - 3.5, z + dz, .044, 4.65, .044);
+    b.chamfer('metal', edge, tx, rail - 5.91, z, .54, .25, 2.04, .06);
+  });
+}
+
+// Original harbor shuttle moored past the end of the civilian quay. The
+// angled bow and lower coloured hull read from the arena without duplicating
+// the retail reference vessel or making the surrounding sea look playable.
+function harborShuttle(b, sign) {
+  const x = sign * 52, z = sign * 94, yaw = sign > 0 ? 0 : Math.PI;
+  b.scope(`kelpline-harbor-shuttle-${sign}`, 'exterior', () => {
+    const bow = new THREE.Shape();
+    bow.moveTo(-3.5, -10.5); bow.lineTo(3.5, -10.5);
+    bow.lineTo(3.65, 5.8); bow.lineTo(2.46, 10.6);
+    bow.lineTo(0, 13); bow.lineTo(-2.46, 10.6);
+    bow.lineTo(-3.65, 5.8); bow.closePath();
+    const layer = (color, y, depth, width) => {
+      const hull = new THREE.ExtrudeGeometry(bow, { depth, bevelEnabled: false });
+      hull.rotateX(-Math.PI / 2);
+      b.add('metal', hull, color, [x, y, z], [width, 1, 1], [0, yaw, 0]);
+      hull.dispose();
+    };
+    layer('#314c57', -2.0, 2.95, 0.98);
+    layer('#bd7958', 0.95, .38, 1);
+    layer('#e4d5b9', 1.33, .85, 1);
+    b.chamfer('metal', CREAM, x, 3.26, z - 3.8 * sign, 5.45, 2.15, 9.2, .23);
+    b.chamfer('metal', '#537982', x, 4.51, z - 3.8 * sign, 5.93, .30, 9.73, .28);
+    for (const direction of [-1, 1]) {
+      for (const dz of [-3.2, -1.55, .1, 1.75, 3.4]) b.box('metal', '#597580',
+        x + direction * 2.737, 3.48, z + (dz - 3.8) * sign, .025, .85, 1.15);
+    }
+    const mast = z - 5.5 * sign;
+    b.cylinder('metal', CREAM, x, 5.99, mast, .125, 2.67);
+    b.box('metal', '#415e68', x, 6.77, mast, 2.75, .12, .16);
+    b.box('metal', '#a7684c', x, 7.32, mast, .20, .06, 1.32);
+  });
+}
+
+// Gate numbers and real load-bearing lintels give the two inland levels
+// different landmarks when the skyline is hidden. Print/trim, not extra cover.
+function concourseJoinery(b, layout) {
+  for (const wall of layout.map3Architecture.walls) {
+    if (!/concourse_approach_facade|cargo_warehouse_side|terminal_ground_wall_(front|rear)/.test(wall.id)) continue;
+    const isService = /terminal_ground/.test(wall.id);
+    const freight = /cargo_warehouse/.test(wall.id);
+    const h = wall.y1 - wall.y0;
+    const style = isService ? '#477883' : freight ? '#9c644c' : '#467f81';
+    b.scope(wall.id, 'architecture-skin', () => {
+      for (const side of [1, 3]) {
+        const f = face(wall, side);
+        b.box('metal', style, ...f.at(0, h - 0.41, 0.024), f.width - 0.14, .47, .008, f.yaw);
+        for (const direction of [-1, 1]) {
+          b.box('metal', '#d7b65b', ...f.at(direction * (f.width / 2 - 0.26), h - .40, .031), .11, .34, .006, f.yaw);
+        }
+        const width = Math.min(1.42, f.width * .42);
+        b.decal(freight ? 'cargo' : isService ? 'service' : 'terminal', f.at(0, h - .41, .031),
+          width, .36, [0, f.yaw, 0]);
+      }
+    });
+  }
+}
+
+// The passenger deck shades the service passage. Closed access plates and
+// low fixtures live on its actual walls/soffit, not in the play volume.
+function lowerPlantRoom(b, layout) {
+  for (const wall of layout.map3Architecture.walls) {
+    if (!/terminal_ground_wall_(front|rear)$/.test(wall.id)) continue;
+    const sign = wall.id.startsWith('A_') ? 1 : -1;
+    const f = face(wall, sign > 0 ? 3 : 1), { at, yaw } = f;
+    b.scope(wall.id, 'architecture-skin', () => {
+      if (wall.id.endsWith('_rear')) {
+        airIntake(b, at, yaw, .06, 1.46, 1.86, .64);
+        // Exposed coupling leads; small bands anchor the pair to the same
+        // cabinet rather than implying a conduit through the open doorway.
+        for (const dy of [-.09, .09]) b.box('metal', '#a27a5f',
+          ...at(1.57, .62 + dy, .012), 2.24, .068, .017, yaw);
+        for (const x of [.68, 1.71, 2.49]) b.box('metal', '#687e7a',
+          ...at(x, .62, .025), .076, .31, .010, yaw);
+      } else {
+        // Watertight inspection hatch: raised weld perimeter, dog levers
+        // and a narrow observation slit. No false opening or unpaintable door.
+        const x = -.28, y = 1.22, w = 1.22, h = 1.51;
+        for (const d of [-1, 1]) {
+          b.box('metal', '#628181', ...at(x + d*w/2, y, .012), .058, h, .013, yaw);
+          b.box('metal', '#628181', ...at(x, y + d*h/2, .012), w, .058, .013, yaw);
+          b.box('metal', '#a78361', ...at(x + .47, y + d*.31, .022), .20, .058, .012, yaw);
+        }
+        b.box('metal', '#495e63', ...at(x, y+.40, .010), .65, .15, .016, yaw);
+        b.box('metal', '#9eafa3', ...at(x, y+.43, .023), .52, .039, .009, yaw);
+      }
+    });
+  }
+  for (const deck of layout.map3.floors.filter(f => /_boarding_main$/.test(f.id))) {
+    const sign = deck.id.startsWith('A_') ? 1 : -1;
+    b.scope(deck.id, 'floor-skin', () => {
+      // Parallel marine strip lamps pick out the central exit as well as the
+      // darker interior bay. Reuse the existing glow bucket without adding
+      // point lights or any per-frame work.
+      for (const [x,z] of [[6.8,-12.1], [6.8,-20.2], [-5.8,-12.1], [-5.8,-20.2]]) {
+        const wx = sign*x, wz = sign*z, y = deck.bottom;
+        b.box('metal', '#43575b', wx, y-.010, wz, 2.54, .012, .33);
+        b.box('glow', '#e7d7ab', wx, y-.023, wz, 2.24, .008, .14);
+        for (const dx of [-.94,0,.94]) b.box('metal', '#526c6c',
+          wx+dx, y-.031, wz, .050, .006, .21);
+      }
+    });
+  }
+}
+
 /** Static, non-colliding detail pass; the root builder owns all merged assets. */
 export function dressKelplineLife(b, layout) {
   if (layout?.map3?.id !== 'kelpline') return;
   const leaf = new THREE.IcosahedronGeometry(1, 1);
   const ring = new THREE.TorusGeometry(0.47, 0.095, 6, 16);
   try {
-    layout.map3.obstacles.forEach(o => coverDetails(b, o));
+    (layout.map3Obstacles || layout.map3.obstacles).forEach(o => coverDetails(b, o));
+    transferIsland(b, layout);
+    concourseJoinery(b, layout);
+    lowerPlantRoom(b, layout);
     for (const sign of [-1, 1]) {
+      freightGantry(b, sign);
+      harborShuttle(b, sign);
       terminalFront(b, leaf, sign);
       dockSafety(b, ring, sign);
       workingQuay(b, leaf, sign);

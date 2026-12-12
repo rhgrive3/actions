@@ -1,3 +1,4 @@
+import { adaptIntegratedBotSource } from '../../splatoon3/bot-integration-2099-adapter.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
@@ -28,7 +29,7 @@ if (!vm.SourceTextModule) {
   // bots.js imports the shared charger target set since PR #2090; link the real values.
   '../../patches/splatoon3/runtime/bot-charger-targets.mjs':synthetic({TARGET_CHARGER_7_IDS})
  };
- const src=fs.readFileSync(new URL('../../../inkwave-public/src/game/bots.js',import.meta.url),'utf8');
+ const src=adaptIntegratedBotSource('src/game/bots.js',fs.readFileSync(new URL('../../../inkwave-public/src/game/bots.js',import.meta.url),'utf8'));
  const mod=new vm.SourceTextModule(src,{context});
  await mod.link(path=>{assert(imports[path],path);return imports[path];});await mod.evaluate();
  const BotBrain=mod.namespace.BotBrain;
