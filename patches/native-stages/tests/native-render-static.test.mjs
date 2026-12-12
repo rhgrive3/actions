@@ -327,3 +327,13 @@ test('cache sharing preserves full vertex records and exact primitive order',asy
  assert.equal(share(original,vertices,new Uint8Array([1,2,3,4,5,6])),null);
  const invalid=vertices.slice();invalid[0]=NaN;assert.equal(share(original,invalid,cones),null);
 });
+
+test('coverage rejection skips remaining corner projection without weakening depth or raster margins',async()=>{
+ const {display,nativeOcclusionGrid:grid}=await fixture();display.dispose();
+ let calls=0;const project=v=>{calls++;return [...v,1];};
+ const g=grid([[[-.95,-.95,-.6],[.95,-.95,-.6],[0,.95,-.6]]],project,1024,768);
+ calls=0;assert.equal(g.hidden([[.8,.8,.1],[.85,.85,.2]]),false);assert.equal(calls,1);
+ calls=0;assert.equal(g.hidden([[-.04,-.04,-.8],[.04,.04,-.7]]),false);assert.equal(calls,1);
+ calls=0;assert.equal(g.hidden([[-.04,-.04,.1],[.04,.04,.2]]),true);assert.equal(calls,8);
+ assert.equal(g.hidden([[-.04,-.04,.1],[1,.04,.2]]),false);
+});
