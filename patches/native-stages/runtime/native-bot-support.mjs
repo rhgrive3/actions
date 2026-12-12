@@ -6,11 +6,32 @@ function hasJumpEdgeTo(node,toId){
  for(let i=0;i<nb.length;i++){const e=nb[i];if(e.to===toId)return e.type==='jump';}
  return false;
 }
+// A grid node whose eight neighbours are all plain walk edges lies inside an
+// open floor: every cell around it is supported at walking height, so a bend
+// there cannot carry the body off a lane, curb or ledge.
+function openFloorNode(node){
+ const nb=node?.nb;if(!nb||nb.length<8)return false;
+ for(let i=0;i<nb.length;i++){const e=nb[i];if(e.type!=='walk'||e.climb||e.drop)return false;}
+ return true;
+}
 function cautiousSourceTurnUncached(from,to,next){
  if(hasJumpEdgeTo(from,to.id)||next&&hasJumpEdgeTo(to,next.id))return true;
  if(!next)return true;
  const ax=to.x-from.x,az=to.z-from.z,bx=next.x-to.x,bz=next.z-to.z;
- return ax*bx+az*bz<.85*Math.hypot(ax,az)*Math.hypot(bx,bz);
+ if(ax*bx+az*bz>=.85*Math.hypot(ax,az)*Math.hypot(bx,bz))return false;
+ // The 1 m route grid bends 45 degrees at every diagonal step. Planting in
+ // human form at each bend of an open floor made bots crawl corner to corner;
+ // narrow supports (any missing or non-walk neighbour) keep the careful turn.
+ return !(openFloorNode(from)&&openFloorNode(to)&&openFloorNode(next));
+}
+// The bot's current waypoint is an interior bend of an open-floor run: the
+// previous, current and next route nodes all have eight plain walk neighbours.
+function openFloorBend(brain,G,node){
+ if(!brain||brain.target)return false;
+ const N=G.nav,path=brain.path,pi=brain.pi;
+ if(!N||!path||N.nodes[path[pi]]!==node)return false;
+ const from=N.nodes[path[Math.max(0,pi-1)]],next=N.nodes[path[pi+1]];
+ return !!next&&openFloorNode(from)&&openFloorNode(node)&&openFloorNode(next);
 }
 // The answer depends only on the current path segment's nodes, so it is kept
 // until the path, index or any node position/edge list changes.
@@ -20,20 +41,43 @@ function cautiousSourceTurn(brain,G){
  if(!from||!to)return false;
  const m=brain._nativeCautiousTurn;
  if(m&&m.path===path&&m.pi===pi&&m.from===from&&m.to===to&&m.next===next&&m.fx===from.x&&m.fz===from.z&&m.tx===to.x&&m.tz===to.z&&
-    m.nx===next?.x&&m.nz===next?.z&&m.fnb===from.nb&&m.fn===from.nb?.length&&m.tnb===to.nb&&m.tn===to.nb?.length)return m.val;
+    m.nx===next?.x&&m.nz===next?.z&&m.fnb===from.nb&&m.fn===from.nb?.length&&m.tnb===to.nb&&m.tn===to.nb?.length&&m.nnb===next?.nb&&m.nn===next?.nb?.length)return m.val;
  const val=cautiousSourceTurnUncached(from,to,next);
- brain._nativeCautiousTurn={path,pi,from,to,next,fx:from.x,fz:from.z,tx:to.x,tz:to.z,nx:next?.x,nz:next?.z,fnb:from.nb,fn:from.nb?.length,tnb:to.nb,tn:to.nb?.length,val};
+ brain._nativeCautiousTurn={path,pi,from,to,next,fx:from.x,fz:from.z,tx:to.x,tz:to.z,nx:next?.x,nz:next?.z,fnb:from.nb,fn:from.nb?.length,tnb:to.nb,tn:to.nb?.length,nnb:next?.nb,nn:next?.nb?.length,val};
  return val;
 }
 /** Native source routes require the actual support before a bot turns toward
  * its next waypoint. Legacy stage followers keep their original policy. */
 export function nativeSourceWaypointReached(G,actor,node){
  if(!G.level?.native)return !G.level?.manifest?.sourceNavigation?.highDrops;
+ // Inside an open floor the caller's ordinary arrival radius is safe: every
+ // cell around the bend is walkable, and requiring .18 m there made a bot
+ // steering through the bend overshoot and double back to touch the node.
+ if(actor.grounded&&openFloorBend(actor.bot,G,node))return true;
  const dx=node.x-actor.pos.x,dz=node.z-actor.pos.z;
  // Cheap reject well outside .18 m; Math.hypot keeps the exact boundary.
  if(!actor.grounded||dx*dx+dz*dz>.0325||Math.hypot(dx,dz)>.18)return false;
  if(actor.bot&&!actor.bot.target&&cautiousSourceTurn(actor.bot,G)&&Math.hypot(actor.vel.x,actor.vel.z)>.65)return false;
  return nativeSourceFootSupported(G,actor,node);
+}
+
+/** A swimming bot can run past an open-floor waypoint outside the arrival
+ * radius, and a fresh route can start at a node it is already past. When the
+ * waypoint and the one after it both lie inside an open floor and the bot is
+ * already nearer the next one than the waypoint is, the waypoint is consumed
+ * instead of steering back to touch it. Narrow supports, jump/climb/drop
+ * edges, the route end and fights keep the ordinary arrival rule. */
+export function nativeOpenFloorPassed(G,actor,node){
+ const brain=actor.bot;
+ if(!G.level?.native||!actor.grounded||!brain||brain.target)return false;
+ const N=G.nav,path=brain.path,pi=brain.pi;
+ if(!N||!path||N.nodes[path[pi]]!==node)return false;
+ const next=N.nodes[path[pi+1]];
+ if(!next||!openFloorNode(node)||!openFloorNode(next))return false;
+ if(Math.abs(actor.pos.y-node.y)>.5)return false;
+ const px=actor.pos.x,pz=actor.pos.z;
+ if(Math.hypot(node.x-px,node.z-pz)>1.5)return false;
+ return Math.hypot(next.x-px,next.z-pz)<Math.hypot(next.x-node.x,next.z-node.z)-.05;
 }
 
 /** Physical source support, independent of a follower's distance/turn policy.
@@ -60,7 +104,13 @@ export function nativeSourceTravelInput(brain,G){
  const n=G.nav?.nodes[brain.path?.[brain.pi]];if(!n)return;
  const dx=n.x-a.pos.x,dz=n.z-a.pos.z,d=Math.hypot(dx,dz),speed=Math.hypot(a.vel.x,a.vel.z);
  const turning=speed>.5&&d>.01&&(a.vel.x*dx+a.vel.z*dz)<.95*speed*d;
- if(!turning&&!cautiousSourceTurn(brain,G))return;
+ if(!cautiousSourceTurn(brain,G)){
+  if(!turning)return;
+  // Heading change toward the next waypoint of an open-floor segment: steer
+  // through it (the Actor's own turn rate applies) instead of planting.
+  const from=G.nav.nodes[brain.path[Math.max(0,brain.pi-1)]];
+  if(openFloorNode(from)&&openFloorNode(n))return;
+ }
  a.intent.squid=false;
  const mag=Math.min(.35,Math.max(.03,(d-.09)*.65));
  if(d>1e-6)a.intent.move.set(dx/d*mag,0,dz/d*mag);else a.intent.move.set(0,0,0);
