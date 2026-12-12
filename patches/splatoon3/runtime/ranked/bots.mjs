@@ -1280,7 +1280,6 @@ export function installRankedBots(api = {}) {
       this._rankedBlockNativeRetreat = false;
       this._duelMuzzleGraceT = 0;
       this._rankedDuelDwellT = 0;
-      this._rankedDuelReenterCdT = 0;
       this._rankedNoGoalGraceT = 0;
       this._rankedDuelTargetRef = null;
       this._rankedRole = undefined;
@@ -1348,7 +1347,6 @@ export function installRankedBots(api = {}) {
     const hpMaxPre = G?.PLAYER?.hp || 100;
     const preHpFrac = (Number.isFinite(actor.hp) ? actor.hp : hpMaxPre) / hpMaxPre;
     this._rankedRetreatBlockT = Math.max(0, (this._rankedRetreatBlockT || 0) - dt);
-    this._rankedDuelReenterCdT = Math.max(0, (this._rankedDuelReenterCdT || 0) - dt);
     const rawPreRetreatHp = retreatHpThreshold(actor);
     const preRetreatHp = this.mode === 'retreat'
       ? Math.max(rawPreRetreatHp, this._rankedRetreatHpThreshold || 0)
@@ -1531,41 +1529,26 @@ export function installRankedBots(api = {}) {
     const prevDuelDwell = (allowDuelHysteresis || allowCompactExitHysteresis) ? Math.max(0, (this._rankedDuelDwellT || 0) - dt) : 0;
     const wasDueling = (allowDuelHysteresis || allowCompactExitHysteresis) && prevModeBeforeUpdate === 'fight' && prevDuelDwell > 0;
     const duelExitMaxDist = wasDueling
-      ? (duelParams.duelMaxDist + (allowDuelHysteresis ? 2.0 : 1.5))
+      ? (duelParams.duelMaxDist + (allowDuelHysteresis ? 2.0 : 1.75))
       : duelParams.duelMaxDist;
     const briefHiddenOk = wasDueling && (
       (allowDuelHysteresis && this.seeTimer > 0.70)
-      || (allowCompactExitHysteresis && this.seeTimer > 0.95)
+      || (allowCompactExitHysteresis && this.seeTimer > 0.80)
     );
     const ghostDuelBlocked = enemyHidden && !clamCombat && !towerContested && !briefHiddenOk;
     const retreatAllowsDuel = !retreatRejected || keepCharging;
-    const duelReenterBlocked = prevModeBeforeUpdate !== 'fight'
-      && (this._rankedDuelReenterCdT || 0) > 0
-      && enemyDist > 7.5
-      && (actor.lastDamage ?? 99) >= 0.25
-      && !towerContested
-      && !duelParams.holdDuelLock;
-    const duel = this.mode !== 'retreat' && retreatAllowsDuel && !duelReenterBlocked
-      && (rankedEscort || towerCombat || clamCombat || zonesCombat)
+    const duel = this.mode !== 'retreat' && retreatAllowsDuel && (rankedEscort || towerCombat || clamCombat || zonesCombat)
       && enemy?.pos && this.target?.team !== actor.team
       && ((!ghostDuelBlocked && this.seeTimer > 0 && enemyDist <= duelExitMaxDist)
         || (duelParams.holdDuelLock && enemyDist <= duelExitMaxDist));
-    if (duel && !refill && !retreating) {
-      this._rankedDuelReenterCdT = 0;
-      if (allowDuelHysteresis || allowCompactExitHysteresis) {
-        if (!enemyHidden && this.seeTimer > 0 && enemyDist <= duelParams.duelMaxDist) {
-          this._rankedDuelDwellT = allowDuelHysteresis ? 0.40 : 0.15;
-        } else {
-          this._rankedDuelDwellT = prevDuelDwell;
-        }
+    if (duel && (allowDuelHysteresis || allowCompactExitHysteresis) && !refill && !retreating) {
+      if (!enemyHidden && this.seeTimer > 0 && enemyDist <= duelParams.duelMaxDist) {
+        this._rankedDuelDwellT = allowDuelHysteresis ? 0.40 : 0.30;
       } else {
-        this._rankedDuelDwellT = 0;
+        this._rankedDuelDwellT = prevDuelDwell;
       }
     } else {
       this._rankedDuelDwellT = 0;
-      if (prevModeBeforeUpdate === 'fight' && !refill && !retreating) {
-        this._rankedDuelReenterCdT = 0.35;
-      }
     }
     if ((refill || retreating || duel) && nativeTail
       && typeof oldTail === 'function') {

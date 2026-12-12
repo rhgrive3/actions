@@ -472,11 +472,8 @@ export function botCoverRankedDuelParams(brain, baseDist, action, actor, dist, d
 
 export function botCoverTailFireGuard(brain, G, actor, it, aimDist, dt = 1 / 60) {
   if (!brain || !G || !actor || !it) return;
-  // Fast early exits before flags/ballistics/trig
-  if (brain._footPaint || brain._rankedCarrier || brain._rankedAction === 'barrier' || (brain._rankedAction === 'paint' && brain.mode === 'ranked') || brain.mode === 'refill' || brain.mode === 'paint') return;
   const wrFast = actor.weaponRunner;
-  if (!it.fire && !wrFast?.charging && !wrFast?.streaming) return;
-  if (it.fire && !wrFast?.charging && !wrFast?.streaming
+  if (!brain._rankedCarrier && it.fire && !wrFast?.charging && !wrFast?.streaming
       && !((wrFast?.catalogState?.rounds || 0) > 0)
       && !(wrFast?.catalogState?.canopy?.open && !wrFast.catalogState.canopy.launched)
       && Number.isFinite(actor.ink)) {
@@ -487,6 +484,9 @@ export function botCoverTailFireGuard(brain, G, actor, it, aimDist, dt = 1 / 60)
       return;
     }
   }
+  // Fast early exits before flags/ballistics/trig
+  if (brain._footPaint || brain._rankedCarrier || brain._rankedAction === 'barrier' || (brain._rankedAction === 'paint' && brain.mode === 'ranked') || brain.mode === 'refill' || brain.mode === 'paint') return;
+  if (!it.fire && !wrFast?.charging && !wrFast?.streaming) return;
   const snap = brain._perception;
   if (!snap || !snap.hasTarget || !snap.pos) return;
   const flags = trackBFlags();

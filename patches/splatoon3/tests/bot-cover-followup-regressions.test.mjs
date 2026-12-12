@@ -1002,12 +1002,12 @@ test('Follow-up 19: ranked/bots.mjs modeThrash fixes (compact briefHiddenOk, tar
   bRide.update(1 / 60);
   assert.equal(bRide.mode, 'fight', 'compact exit hysteresis briefHiddenOk keeps fight across 1-tick hidden flicker when seeTimer > 0.95');
 
-  // Negative control at seeTimer = 0.80 (strictly between 0.70 and 0.95): proves compact 0.95 threshold (not 0.70) is exercised
+  // Negative control at seeTimer = 0.75 (strictly between 0.70 and 0.80): proves compact 0.80 threshold (not 0.70) is exercised
   bRide.mode = 'fight';
-  bRide._rankedDuelDwellT = 0.15;
-  bRide.seeTimer = 0.80;
+  bRide._rankedDuelDwellT = 0.30;
+  bRide.seeTimer = 0.75;
   bRide.update(1 / 60);
-  assert.equal(bRide.mode, 'ranked', 'compact briefHiddenOk must exit to ranked when seeTimer = 0.80 <= 0.95');
+  assert.equal(bRide.mode, 'ranked', 'compact briefHiddenOk must exit to ranked when seeTimer = 0.75 <= 0.80');
 
   // 19b. Target switch to a hidden new enemy with high seeTimer=1.2 must NOT inherit prior target's dwell / briefHiddenOk
   const hSw = makeH({ mode: 'zones', goal: { pos: [0, 0, 8], action: 'defend' }, nativeMode: 'fight', hidden: true });
@@ -1068,16 +1068,7 @@ test('Follow-up 19: ranked/bots.mjs modeThrash fixes (compact briefHiddenOk, tar
   assert.equal(hTeam.getObservedBlockRetreat(), false, 'teamPlan _rankedAction=paint below 25% HP must unlock native retreat');
 });
 
-test('Follow-up 20: ranked->fight re-entry cooldown, !goal active-target grace, and non-charge tailFireGuard ink floor', () => {
-  const makeVec = (x = 0, y = 0, z = 0) => ({
-    x, y, z,
-    set(nx, ny, nz) { this.x = nx; this.y = ny; this.z = nz; return this; },
-    copy(v) { this.x = v.x; this.y = v.y; this.z = v.z; return this; },
-    clone() { return makeVec(this.x, this.y, this.z); },
-    distanceTo(v) { return Math.hypot(this.x - v.x, this.y - v.y, this.z - v.z); },
-    lengthSq() { return this.x * this.x + this.y * this.y + this.z * this.z; },
-  });
-
+test('Follow-up 20: !goal active-target grace, compact 0.30s dwell hysteresis, and universal non-charge tailFireGuard ink floor', () => {
   const makeH = ({ mode = 'zones', goal = { pos: [0, 0, 8], action: 'defend' }, nativeMode = 'fight', hidden = false } = {}) => {
     class FakeBotBrain {
       constructor(a) {
@@ -1128,13 +1119,11 @@ test('Follow-up 20: ranked->fight re-entry cooldown, !goal active-target grace, 
     return { FakeBotBrain };
   };
 
-  // 20a. Fight -> ranked exit arms 0.35s _rankedDuelReenterCdT, blocking immediate mid-range bounce (>7.5m, no damage)
-  const hRe = makeH({ mode: 'zones', goal: { pos: [0, 0, 8], action: 'defend' }, nativeMode: 'fight', hidden: false });
   const enemyFar = { alive: true, team: 1, pos: makeVec(0, 0, 20), vel: makeVec(0, 0, 0), form: 'kid' };
   const enemyMid = { alive: true, team: 1, pos: makeVec(0, 0, 10), vel: makeVec(0, 0, 0), form: 'kid' };
-  const enemyClose = { alive: true, team: 1, pos: makeVec(0, 0, 6), vel: makeVec(0, 0, 0), form: 'kid' };
+  const enemyCompact = { alive: true, team: 1, pos: makeVec(0, 0, 6), vel: makeVec(0, 0, 0), form: 'kid' };
   const mkActor = (overrides = {}) => ({
-    alive: true, team: 0, grounded: true, hp: 100, hpMax: 100, ink: 80, lastDamage: 5.0,
+    alive: true, team: 0, slot: 1, grounded: true, hp: 100, hpMax: 100, ink: 80, lastDamage: 5.0,
     pos: makeVec(0, 0, 0), vel: makeVec(0, 0, 0), aimYaw: 0, aimPitch: 0, aimPoint: makeVec(0, 0, 10),
     weapon: { id: 'shooter', kind: 'shooter' },
     weaponRunner: {},
@@ -1142,41 +1131,15 @@ test('Follow-up 20: ranked->fight re-entry cooldown, !goal active-target grace, 
     ...overrides,
   });
 
-  const bRe = new hRe.FakeBotBrain(mkActor());
-  bRe.mode = 'fight';
-  bRe.target = enemyFar;
-  bRe._perception = { hasTarget: true, visible: true, pos: enemyFar.pos };
-  bRe.update(1 / 60);
-  assert.equal(bRe.mode, 'ranked', 'out-of-range enemy exits fight -> ranked');
-  assert.ok(bRe._rankedDuelReenterCdT > 0.30, 'exiting fight -> ranked arms ~0.35s re-entry cooldown');
-
-  // Next tick: enemy steps inside duelMaxDist (10m > 7.5m), no recent damage -> blocked by re-entry cooldown
-  bRe.target = enemyMid;
-  bRe._perception = { hasTarget: true, visible: true, pos: enemyMid.pos };
-  bRe.update(1 / 60);
-  assert.equal(bRe.mode, 'ranked', 're-entry cooldown blocks rapid ranked -> fight bounce at 10m without damage');
-
-  // Negative control 1: close-range threat (6m <= 7.5m) bypasses re-entry cooldown immediately
-  bRe.target = enemyClose;
-  bRe._perception = { hasTarget: true, visible: true, pos: enemyClose.pos };
-  bRe.update(1 / 60);
-  assert.equal(bRe.mode, 'fight', 'close-range threat <= 7.5m bypasses re-entry cooldown');
-
-  // Negative control 2: recent damage (< 0.25s) bypasses re-entry cooldown at mid-range
-  bRe.mode = 'ranked';
-  bRe._rankedDuelReenterCdT = 0.30;
-  bRe.a.lastDamage = 0.10;
-  bRe.target = enemyMid;
-  bRe._perception = { hasTarget: true, visible: true, pos: enemyMid.pos };
-  bRe.update(1 / 60);
-  assert.equal(bRe.mode, 'fight', 'recent damage < 0.25s bypasses re-entry cooldown');
-
-  // Negative control 3: once cooldown expires, mid-range enemy re-enters fight normally
-  bRe.mode = 'ranked';
-  bRe.a.lastDamage = 5.0;
-  bRe._rankedDuelReenterCdT = 0.01;
-  bRe.update(1 / 60);
-  assert.equal(bRe.mode, 'fight', 'expired re-entry cooldown allows normal ranked -> fight entry');
+  // 20a. allowCompactExitHysteresis arms 0.30s dwell on visible in-range duel (e.g. Rainmaker barrier)
+  const hComp = makeH({ mode: 'rainmaker', goal: { pos: [0, 0, 8], action: 'barrier' }, nativeMode: 'fight', hidden: false });
+  const bComp = new hComp.FakeBotBrain(mkActor());
+  bComp.mode = 'fight';
+  bComp.target = enemyCompact;
+  bComp._perception = { hasTarget: true, visible: true, pos: enemyCompact.pos };
+  bComp.update(1 / 60);
+  assert.equal(bComp.mode, 'fight');
+  assert.equal(bComp._rankedDuelDwellT, 0.30, 'compact exit hysteresis arms 0.30s duel dwell');
 
   // 20b. !goal grace guard holds ranked when active target is out of range (>12m) or hidden, up to 0.40s
   const hNg = makeH({ mode: 'clams', goal: null, nativeMode: 'fight', hidden: false });
@@ -1200,7 +1163,7 @@ test('Follow-up 20: ranked->fight re-entry cooldown, !goal active-target grace, 
   bNg.update(1 / 60);
   assert.equal(bNg.mode, 'fight', 'close visible enemy <= 12m enters fight even on !goal tick');
 
-  // 20c. botCoverTailFireGuard enforces non-charge ink floor across all families (including lob-capable slosher/roller)
+  // 20c. botCoverTailFireGuard enforces non-charge ink floor across all families and modes (including _footPaint / ranked paint / barrier)
   const gInk = { PLAYER: { inkMax: 100 }, physics: { segment: () => ({ hit: false }) } };
   const sloshWep = { id: 'slosher', kind: 'slosher', inkPerShot: 8 };
   const rollerWep = { id: 'roller', kind: 'roller', flickInk: 9 };
@@ -1210,16 +1173,21 @@ test('Follow-up 20: ranked->fight re-entry cooldown, !goal active-target grace, 
   botCoverTailFireGuard(brainInk, gInk, { alive: true, ink: 7.5, pos: { x: 0, y: 0, z: 0 }, weapon: sloshWep, weaponRunner: {} }, itSloshLow, 8, 1 / 60);
   assert.equal(itSloshLow.fire, false, 'slosher below single-shot ink floor (7.5 < 8.0) must not dry-fire');
 
-  const itRollLow = { fire: true, squid: false };
-  botCoverTailFireGuard(brainInk, gInk, { alive: true, ink: 8.5, pos: { x: 0, y: 0, z: 0 }, weapon: rollerWep, weaponRunner: {} }, itRollLow, 8, 1 / 60);
-  assert.equal(itRollLow.fire, false, 'roller below single-shot ink floor (8.5 < 9.0) must not dry-fire');
+  const itRollFoot = { fire: true, squid: false };
+  botCoverTailFireGuard({ mode: 'ranked', _footPaint: true, _rankedAction: 'paint' }, gInk, { alive: true, ink: 8.5, pos: { x: 0, y: 0, z: 0 }, weapon: rollerWep, weaponRunner: {} }, itRollFoot, 8, 1 / 60);
+  assert.equal(itRollFoot.fire, false, 'roller below single-shot ink floor during _footPaint/ranked paint must not dry-fire');
 
-  // Negative control 1: slosher with enough ink (>= 8.0) keeps firing
+  // Negative control 1: Rainmaker carrier is exempt from main-weapon ink floor
+  const itRmCarrier = { fire: true, squid: false };
+  botCoverTailFireGuard({ mode: 'ranked', _rankedCarrier: true }, gInk, { alive: true, ink: 0, pos: { x: 0, y: 0, z: 0 }, weapon: sloshWep, weaponRunner: {} }, itRmCarrier, 8, 1 / 60);
+  assert.equal(itRmCarrier.fire, true, 'Rainmaker carrier cannon must not be blocked by main ink floor');
+
+  // Negative control 2: slosher with enough ink (>= 8.0) keeps firing
   const itSloshOk = { fire: true, squid: false };
   botCoverTailFireGuard(brainInk, gInk, { alive: true, ink: 8.5, pos: { x: 0, y: 0, z: 0 }, weapon: sloshWep, weaponRunner: {} }, itSloshOk, 8, 1 / 60);
   assert.equal(itSloshOk.fire, true, 'slosher at or above ink floor keeps firing');
 
-  // Negative control 2: Snipewriter with loaded rounds (> 0) keeps firing even at low ink
+  // Negative control 3: Snipewriter with loaded rounds (> 0) keeps firing even at low ink
   const itPencil = { fire: true, squid: false };
   botCoverTailFireGuard(brainInk, gInk, {
     alive: true, ink: 2.0, pos: { x: 0, y: 0, z: 0 },
@@ -1228,7 +1196,7 @@ test('Follow-up 20: ranked->fight re-entry cooldown, !goal active-target grace, 
   }, itPencil, 8, 1 / 60);
   assert.equal(itPencil.fire, true, 'loaded Snipewriter rounds cost 0 ink and must not be suppressed');
 
-  // Negative control 3: open unlaunched Brella canopy keeps fire=true at low ink
+  // Negative control 4: open unlaunched Brella canopy keeps fire=true at low ink
   const itBrella = { fire: true, squid: false };
   botCoverTailFireGuard(brainInk, gInk, {
     alive: true, ink: 2.0, pos: { x: 0, y: 0, z: 0 },
