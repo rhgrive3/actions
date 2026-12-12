@@ -2,6 +2,8 @@
 
 Baseline main 7a502bf. This branch is independent of #2111 and #2112. The ordinary browser URL retains the original renderer. Select a single candidate using nativePerfExperiment. No production admission pending evidence.
 
+The following bullets describe the original Round 1 proposal, superseded by the later round-specific results and implementation notes below; the integrated branch excludes fine ink tiling entirely.
+
 - occlusion: conservative projected single opaque source triangle vs entire target bounding sphere's enclosing box, strict depth separation and two-pixel edge margin; excludes occluder meshes from targets, skips auxiliary/nonstandard render paths. May reject all candidates or cost more CPU; not a general Hi-Z implementation.
 - ink-tiles: change only 16m to 8m partition, preserving complete original triangles/order, current face and paint-bound selection; not geometric clipping. Compare exact images; finer partition may increase CPU and may need larger filter guards.
 - lighting: reuse existing per-pixel face basis and pigment luminance instead of evaluating them again. No lower-precision lighting or texture changes.

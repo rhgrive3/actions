@@ -4,9 +4,11 @@ on:
     branches: [main]
     types: [opened, synchronize, reopened]
     paths:
-      - 'patches/native-stages/**'
-      - 'patches/local-quality/**'
-      - 'scripts/benchmark-inkwave-native-render.mjs'
+      - 'patches/**'
+      - 'inkwave-public/**'
+      - 'native-prebuilt/**'
+      - 'scripts/**'
+      - 'tests/**'
       - '.github/workflows/native-integrated-render-ab.yml'
 permissions:
   contents: read

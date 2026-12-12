@@ -107,7 +107,7 @@ export function adaptResourceSource(rel, code, replace) {
     patch('    if (!this._reflRT) {', size + '\n    if (!reflectionDue(this, q, w, h, scale)) return;\n    if (!this._reflRT) {', 'reflection cadence');
     patch("    if (q !== 'ultra') {", '    if (!q.reflectionActors) {', 'effective actor reflection');
     patch('      renderer.render(scene, rc);', `      renderer.render(scene, rc);
-      if(G.level?.native&&typeof location!=='undefined'&&/[?&]nativePerfExperiment=framebuffer(?:&|$)/.test(location.search)){
+      if(G.level?.native&&typeof location!=='undefined'&&new URLSearchParams(location.search).get('nativePerfExperiment')?.split(',').includes('framebuffer')===true){
         this._nativeReflectionRenderCount=(this._nativeReflectionRenderCount||0)+1;
         if(discardNativeReflectionDepth(renderer,rt,U.uReflTex.value))this._nativeReflectionDiscardCount=(this._nativeReflectionDiscardCount||0)+1;
       }`, 'last-use reflection depth discard experiment');

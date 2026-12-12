@@ -37,7 +37,8 @@ const selected=integrated?profiles[profile].features:perfExperiment?[perfExperim
 const compact=integrated&&profiles[profile].compact;
 const pageMask=process.argv.includes('--native-ink-page-mask')||(integrated&&profiles[profile].page);
 assert.ok(!compact||stage==='mako','only source-bound Mako compaction is admitted');
-assert.ok(['','occlusion','ink-tiles','lighting','cache','framebuffer'].includes(perfExperiment));
+assert.ok(['','occlusion','lighting','cache','framebuffer'].includes(perfExperiment));
+assert.ok(!imagesOnly||(!integrated&&!perfExperiment&&!pageMask),'Optimization admission requires timed active-play evidence; image-only is not supported for experimental profiles');
 assert.ok([warmup,frames,runs].every(Number.isSafeInteger)&&warmup>=1&&warmup<=600&&frames>=1&&frames<=300&&runs>=1&&runs<=10);
 assert.ok(Number.isSafeInteger(setupFrames)&&setupFrames>=450&&setupFrames<=1800);
 assert.ok(!['/tmp','/var/tmp','/dev/shm'].some(p=>out===p||out.startsWith(p+'/')));
@@ -207,6 +208,55 @@ try{
     },{turn,feetOffset,seeOn});
     fs.writeFileSync(path.join(out,label+'.png'),Buffer.from(png.split(',')[1],'base64'));
   }
+  // Exercise the actual detail decorator on an independent WebGL2 context
+  // after timed windows and frozen screenshots. Force a mismatched flat
+  // plane to cover the conservative fragment fallback, not just GLSL text.
+  if(pageMask){
+    result.pageMaskShaderProbe=await page.evaluate(()=>{
+      const detail=__G.game.levelMat.userData.nativePaintDetail;
+      const canvas=document.createElement('canvas');canvas.width=canvas.height=8;
+      const gl=canvas.getContext('webgl2',{antialias:false,alpha:true,preserveDrawingBuffer:true});
+      if(!gl)throw Error('page mask probe requires WebGL2');
+      const saved=detail.vertexPageMask;
+      const head='#version 300 es\nprecision highp float;\nprecision highp int;\n';
+      const vert='uniform float flatPlane,smoothPlane; varying float vNativeDetailPlane; varying vec2 vPaintUv; varying vec3 vWPos,vWNorm; void main(){vec2 p=vec2(float((gl_VertexID<<1)&2),float(gl_VertexID&2));vNativeDetailPlane=smoothPlane;vPaintUv=p*0.25;vWPos=vec3(p*4.0,0.0);vWNorm=vec3(0.0,0.0,1.0);gl_Position=vec4(p*2.0-1.0,0.0,1.0);}';
+      const prefix='uniform sampler2D uPaint; varying vec2 vPaintUv; varying vec3 vWPos; varying vec3 vWNorm; ';
+      const tail='void main(){iwPrepareNativePaint();if(iwPaintSample(iwPaintUv).a<0.015)discard;gl_FragColor=vec4(0.0);}';
+      const output='void main(){iwPrepareNativePaint();gl_FragColor=vec4(iwDetailActive?1.0:0.0,iwPaintUv.x,iwPaintDx.x*10.0,iwPaintDy.y*10.0);}';
+      function shader(type,source){
+        const s=gl.createShader(type);gl.shaderSource(s,source);gl.compileShader(s);
+        if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(s));return s;
+      }
+      const cases=[[1,1,true],[1,2,true],[3,3,false],[0,2,true],[2,0,false]];
+      function render(mask){
+        detail.vertexPageMask=mask;
+        const vs=shader(gl.VERTEX_SHADER,head+'#define varying out\n'+detail.decoratePageMaskVertex(vert,true).replace('iwSetPageMask(nativeDetailPlane);','iwSetPageMask(flatPlane);'));
+        const generated=detail.decorate(prefix,true);if(!generated.includes(tail))throw Error('page probe shader anchor missing');
+        const fs=shader(gl.FRAGMENT_SHADER,head+'#define varying in\n#define texture2D texture\nout vec4 outColor;\n#define gl_FragColor outColor\n'+generated.replace(tail,output));
+        const program=gl.createProgram();gl.attachShader(program,vs);gl.attachShader(program,fs);gl.linkProgram(program);
+        if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program));
+        gl.useProgram(program);gl.viewport(0,0,8,8);
+        const loc=n=>gl.getUniformLocation(program,n);
+        const pages=new Float32Array(64),u=new Float32Array(64),v=new Float32Array(64);
+        for(let i=0;i<3;i++){pages[4*i+3]=i===1?2:1;u[4*i]=1;u[4*i+3]=i===0?16:0;v[4*i+1]=1;}
+        gl.uniform4fv(loc('uNativeDetailPages[0]'),pages);gl.uniform4fv(loc('uNativeDetailU[0]'),u);gl.uniform4fv(loc('uNativeDetailV[0]'),v);
+        gl.uniform1i(loc('uNativeDetailCount'),3);gl.uniform1f(loc('uNativeBaseSize'),1024);gl.uniform1f(loc('uNativeBasePpm'),3);
+        const results=cases.map(([flat,smooth,active])=>{
+          gl.uniform1f(loc('flatPlane'),flat);gl.uniform1f(loc('smoothPlane'),smooth);gl.drawArrays(gl.TRIANGLES,0,3);
+          const bytes=new Uint8Array(8*8*4);gl.readPixels(0,0,8,8,gl.RGBA,gl.UNSIGNED_BYTE,bytes);
+          if(gl.getError()!==gl.NO_ERROR)throw Error('page mask probe GL error');
+          if(bytes[0]!== (active?255:0)||bytes[2]===0||bytes[3]===0)throw Error('page mask probe inactive/wrong derivatives');
+          return Array.from(bytes);
+        });
+        gl.deleteProgram(program);gl.deleteShader(vs);gl.deleteShader(fs);return results;
+      }
+      try{
+        const reference=render(false),candidate=render(true);
+        if(JSON.stringify(reference)!==JSON.stringify(candidate))throw Error('page mask hit/fallback/derivative readback differs');
+        return {cases:cases.length,pixels:cases.length*64,status:'passed'};
+      }finally{detail.vertexPageMask=saved;gl.getExtension('WEBGL_lose_context')?.loseContext();}
+    });
+  }
   // Diagnostic only: separately capture actual render submissions and GPU
   // timestamps when supported. Never insert timer queries into A/B windows.
   // Scene render submissions include their internal shadow/resolve work.
@@ -251,9 +301,8 @@ try{
   const applied={
     occlusion:(pm.display?.activeOccludedIndices||0)>(before.display?.activeOccludedIndices||0),
     cache:(pm.display?.sharedVertexMeshes||0)>0&&pm.display.cacheMissesAfter<pm.display.cacheMissesBefore,
-    'ink-tiles':pm.inkTileSize===4&&pm.inkSelection?.selections>(before.inkSelection?.selections||0),
     lighting:pm.lighting===true,
-    framebuffer:pm.discardCount>(before.discardCount||0)||pm.shadowColorDiscards>(before.shadowColorDiscards||0),
+    framebuffer:((pm.discardCount||0)>(before.discardCount||0)||(pm.shadowColorDiscards||0)>(before.shadowColorDiscards||0))&&((pm.reflectionRenders||0)===(before.reflectionRenders||0)||(pm.discardCount||0)>(before.discardCount||0)),
   };
   // Complete images and performance evidence even for a no-op. The
   // comparator still rejects inactive candidates rather than masking them.
