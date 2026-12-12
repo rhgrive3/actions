@@ -1503,8 +1503,7 @@ export function installRankedBots(api = {}) {
       && engine.rule.state.riders[0] > 0
       && engine.rule.state.riders[1] > 0
       && groundedTowerRider(actor, rowForGoal, engine, match.rankedWorld);
-    if (this.target && this._rankedDuelTargetRef && this._rankedDuelTargetRef !== this.target
-      && (enemyHidden || enemyDist > duelParams.duelMaxDist)) {
+    if (this.target && this._rankedDuelTargetRef && this._rankedDuelTargetRef !== this.target) {
       this._rankedDuelDwellT = 0;
     }
     if (this.target) this._rankedDuelTargetRef = this.target;

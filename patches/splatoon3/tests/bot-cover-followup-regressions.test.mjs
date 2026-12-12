@@ -981,11 +981,12 @@ test('Follow-up 19: ranked/bots.mjs modeThrash fixes (compact briefHiddenOk, vis
     return { FakeBotBrain, getObservedBlockRetreat: () => observedBlockRetreat };
   };
 
-  // 19a. allowCompactExitHysteresis allows briefHiddenOk when seeTimer > 0.95 (e.g. Tower ride 1-tick flicker)
-  const hFlicker = makeH({ mode: 'zones', goal: { pos: [0, 0, 8], action: 'defend' }, nativeMode: 'fight', hidden: true });
+  // 19a. allowCompactExitHysteresis (allowDuelHysteresis=false, !clamCombat) allows briefHiddenOk when seeTimer > 0.95
+  // Rainmaker barrier sets allowDuelHysteresis=false and allowCompactExitHysteresis=true (duelMaxDist > 0).
+  const hFlicker = makeH({ mode: 'rainmaker', goal: { pos: [0, 0, 8], action: 'barrier' }, nativeMode: 'fight', hidden: true });
   const enemyClose = { alive: true, team: 1, pos: makeVec(0, 0, 6), vel: makeVec(0, 0, 0), form: 'kid' };
   const actorRide = {
-    alive: true, team: 0, grounded: true, hp: 100, hpMax: 100, ink: 80,
+    alive: true, team: 0, slot: 1, grounded: true, hp: 100, hpMax: 100, ink: 80,
     pos: makeVec(0, 0, 0), vel: makeVec(0, 0, 0), aimYaw: 0, aimPitch: 0, aimPoint: makeVec(0, 0, 6),
     weapon: { id: 'shooter', kind: 'shooter' },
     weaponRunner: {},
@@ -1001,14 +1002,14 @@ test('Follow-up 19: ranked/bots.mjs modeThrash fixes (compact briefHiddenOk, vis
   bRide.update(1 / 60);
   assert.equal(bRide.mode, 'fight', 'compact exit hysteresis briefHiddenOk keeps fight across 1-tick hidden flicker when seeTimer > 0.95');
 
-  // Negative control: stale hidden target (seeTimer = 0.80 <= 0.95) exits compact duel to ranked
+  // Negative control at seeTimer = 0.80 (strictly between 0.70 and 0.95): proves compact 0.95 threshold (not 0.70) is exercised
   bRide.mode = 'fight';
   bRide._rankedDuelDwellT = 0.15;
-  bRide.seeTimer = 0.65;
+  bRide.seeTimer = 0.80;
   bRide.update(1 / 60);
-  assert.equal(bRide.mode, 'ranked', 'briefHiddenOk must not keep stale hidden target once seeTimer drops below threshold');
+  assert.equal(bRide.mode, 'ranked', 'compact briefHiddenOk must exit to ranked when seeTimer = 0.80 <= 0.95');
 
-  // 19b. Target switch to a visible enemy inside duelMaxDist preserves positive _rankedDuelDwellT
+  // 19b. Target switch to an unseen (seeTimer=0) new enemy unconditionally clears stale _rankedDuelDwellT
   const hVis = makeH({ mode: 'zones', goal: { pos: [0, 0, 8], action: 'defend' }, nativeMode: 'fight', hidden: false });
   const enemy1 = { alive: true, team: 1, pos: makeVec(0, 0, 8), vel: makeVec(0, 0, 0), form: 'kid' };
   const enemy2 = { alive: true, team: 1, pos: makeVec(0, 0, 9), vel: makeVec(0, 0, 0), form: 'kid' };
@@ -1017,9 +1018,10 @@ test('Follow-up 19: ranked/bots.mjs modeThrash fixes (compact briefHiddenOk, vis
   bVis.target = enemy2;
   bVis._rankedDuelTargetRef = enemy1;
   bVis._rankedDuelDwellT = 0.30;
+  bVis.seeTimer = 0;
   bVis.update(1 / 60);
-  assert.equal(bVis.mode, 'fight');
-  assert.ok(bVis._rankedDuelDwellT >= 0.30, 'switching to visible in-range target preserves/refreshes duel dwell without bounce');
+  assert.equal(bVis.mode, 'ranked', 'switching to an unseen new target must clear stale dwell and exit to ranked');
+  assert.equal(bVis._rankedDuelDwellT, 0, 'unseen target switch must reset _rankedDuelDwellT to 0');
 
   // 19c. blockNativeRetreat honors previous tick teamPlan _rankedAction='carry' lock even when preGoal is 'collect' (and allows legitimate retreat when unlocked)
   const hRet = makeH({ mode: 'clams', goal: { pos: [0, 0, 8], action: 'collect' }, nativeMode: 'fight', hidden: false });
@@ -1057,4 +1059,10 @@ test('Follow-up 19: ranked/bots.mjs modeThrash fixes (compact briefHiddenOk, vis
   bBack._rankedAction = 'paint';
   bBack.update(1 / 60);
   assert.equal(hTeam.getObservedBlockRetreat(), true, 'teamPlan _rankedAction=paint at 26% HP must set _rankedBlockNativeRetreat=true');
+
+  // Negative control: prevRankedAction='paint' at 20% HP (< 0.25) unlocks and allows native retreat
+  actorBack.hp = 20;
+  bBack._rankedAction = 'paint';
+  bBack.update(1 / 60);
+  assert.equal(hTeam.getObservedBlockRetreat(), false, 'teamPlan _rankedAction=paint below 25% HP must unlock native retreat');
 });
