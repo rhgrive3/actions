@@ -18,7 +18,7 @@ import path from 'node:path';
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { performance } from 'node:perf_hooks';
-import { readNativePrebuiltStage } from './lib/native-prebuilt-stage.mjs';
+import { readNativePrebuiltStage, nativePrebuiltAdmission } from './lib/native-prebuilt-stage.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
@@ -342,12 +342,20 @@ function getOrBuildNativeStage(f, stageCache, stageId) {
   if (!cached) {
     stageCold = true;
     const t0 = performance.now();
-    const data = readNativePrebuiltStage(f.repoRoot || process.cwd(), stageId.slice(NATIVE_STAGE_PREFIX.length));
+    const repo = f.repoRoot || process.cwd(), id = stageId.slice(NATIVE_STAGE_PREFIX.length);
+    const data = readNativePrebuiltStage(repo, id);
+    // A stale record (older converter) still measures, but the live game converts
+    // the source in the browser instead, so say so once per stage and worker.
+    const admission = nativePrebuiltAdmission(repo, id);
+    if (admission !== 'admitted') {
+      process.stderr.write(`[native] ${id}: prebuilt record is ${admission} for the current converter; `
+        + 'the game converts this stage in the browser, so measured geometry may differ\n');
+    }
     const level = new f.NativeLevel(data);
     const physics = new f.NativePhysics(level);
     const nav = new f.NavGraph(level, physics);
     stageBuildMs = performance.now() - t0;
-    cached = { level, physics, nav };
+    cached = { level, physics, nav, prebuiltAdmission: admission };
     stageCache.set(stageId, cached);
   }
   return { ...cached, stageCold, stageBuildMs };
@@ -405,6 +413,10 @@ function setupMatchContext(f, level, physics, nav, task, paintInstance) {
   let rankedEffects = null;
   const isRanked = ['zones', 'tower', 'rainmaker', 'clams'].includes(task.mode);
   if (isRanked) {
+    // Native stages read the rule from G.match (the game assigns it before building
+    // the stage): give it this task's mode so an unsupported Tower is refused
+    // instead of inheriting the previous match's mode.
+    if (level.native) G.match = { mode: task.mode };
     const stage = f.createRankedStage(G, task.mode);
     ranked = new f.RankedEngine(task.mode, stage);
     const match = {

@@ -165,7 +165,7 @@ dev と holdout の両方で悪化と判定されたのは、ケルビン525（`
 ```sh
 # 動きの監査（main と候補で同じスケジュール）
 node scripts/benchmarks/bot-validation-harness.mjs --cohort catalog --appearances 8 \
-  --seconds 90 --workers 2 --trace --out-json <out.json>
+  --seconds 90 --workers 2 --trace --out-json ./out.json
 # actors[].trace.motion を summarizeMotionAudit() で集計する
 
 # 回帰テスト

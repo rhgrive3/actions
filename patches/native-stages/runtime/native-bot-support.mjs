@@ -6,15 +6,24 @@ function hasJumpEdgeTo(node,toId){
  for(let i=0;i<nb.length;i++){const e=nb[i];if(e.to===toId)return e.type==='jump';}
  return false;
 }
-// A grid node whose eight neighbours are all plain walk edges lies inside an
-// open floor: every cell around it is supported at walking height, so a bend
-// there cannot carry the body off a lane, curb or ledge.
-function openFloorNode(node){
- const nb=node?.nb;if(!nb||nb.length<8)return false;
- for(let i=0;i<nb.length;i++){const e=nb[i];if(e.type!=='walk'||e.climb||e.drop)return false;}
- return true;
+// A grid node whose eight surrounding cells are all reached by plain walk
+// edges lies inside an open floor: every cell around it is supported at
+// walking height, so a bend there cannot carry the body off a lane, curb or
+// ledge. Directions are counted per cell (layered floors can link two nodes in
+// one neighbouring cell), and any non-walk edge disqualifies the node.
+const ALL_EIGHT=0b111101111;
+function openFloorNode(node,nodes){
+ const nb=node?.nb;if(!nb||nb.length<8||!nodes)return false;
+ let mask=0;
+ for(let i=0;i<nb.length;i++){
+  const e=nb[i];if(e.type!=='walk'||e.climb||e.drop)return false;
+  const t=nodes[e.to];if(!t)return false;
+  const dx=t.ix-node.ix,dz=t.iz-node.iz;
+  if(dx>=-1&&dx<=1&&dz>=-1&&dz<=1&&(dx||dz))mask|=1<<((dz+1)*3+dx+1);
+ }
+ return mask===ALL_EIGHT;
 }
-function cautiousSourceTurnUncached(from,to,next){
+function cautiousSourceTurnUncached(from,to,next,nodes){
  if(hasJumpEdgeTo(from,to.id)||next&&hasJumpEdgeTo(to,next.id))return true;
  if(!next)return true;
  const ax=to.x-from.x,az=to.z-from.z,bx=next.x-to.x,bz=next.z-to.z;
@@ -22,7 +31,7 @@ function cautiousSourceTurnUncached(from,to,next){
  // The 1 m route grid bends 45 degrees at every diagonal step. Planting in
  // human form at each bend of an open floor made bots crawl corner to corner;
  // narrow supports (any missing or non-walk neighbour) keep the careful turn.
- return !(openFloorNode(from)&&openFloorNode(to)&&openFloorNode(next));
+ return !(openFloorNode(from,nodes)&&openFloorNode(to,nodes)&&openFloorNode(next,nodes));
 }
 // The bot's current waypoint is an interior bend of an open-floor run: the
 // previous, current and next route nodes all have eight plain walk neighbours.
@@ -31,7 +40,7 @@ function openFloorBend(brain,G,node){
  const N=G.nav,path=brain.path,pi=brain.pi;
  if(!N||!path||N.nodes[path[pi]]!==node)return false;
  const from=N.nodes[path[Math.max(0,pi-1)]],next=N.nodes[path[pi+1]];
- return !!next&&openFloorNode(from)&&openFloorNode(node)&&openFloorNode(next);
+ return !!next&&openFloorNode(from,N.nodes)&&openFloorNode(node,N.nodes)&&openFloorNode(next,N.nodes);
 }
 // The answer depends only on the current path segment's nodes, so it is kept
 // until the path, index or any node position/edge list changes.
@@ -42,7 +51,7 @@ function cautiousSourceTurn(brain,G){
  const m=brain._nativeCautiousTurn;
  if(m&&m.path===path&&m.pi===pi&&m.from===from&&m.to===to&&m.next===next&&m.fx===from.x&&m.fz===from.z&&m.tx===to.x&&m.tz===to.z&&
     m.nx===next?.x&&m.nz===next?.z&&m.fnb===from.nb&&m.fn===from.nb?.length&&m.tnb===to.nb&&m.tn===to.nb?.length&&m.nnb===next?.nb&&m.nn===next?.nb?.length)return m.val;
- const val=cautiousSourceTurnUncached(from,to,next);
+ const val=cautiousSourceTurnUncached(from,to,next,N.nodes);
  brain._nativeCautiousTurn={path,pi,from,to,next,fx:from.x,fz:from.z,tx:to.x,tz:to.z,nx:next?.x,nz:next?.z,fnb:from.nb,fn:from.nb?.length,tnb:to.nb,tn:to.nb?.length,nnb:next?.nb,nn:next?.nb?.length,val};
  return val;
 }
@@ -72,7 +81,7 @@ export function nativeOpenFloorPassed(G,actor,node,brain=actor.bot){
  const N=G.nav,path=brain.path,pi=brain.pi;
  if(!N||!path||N.nodes[path[pi]]!==node)return false;
  const next=N.nodes[path[pi+1]];
- if(!next||!openFloorNode(node)||!openFloorNode(next))return false;
+ if(!next||!openFloorNode(node,N.nodes)||!openFloorNode(next,N.nodes))return false;
  if(Math.abs(actor.pos.y-node.y)>.5)return false;
  const px=actor.pos.x,pz=actor.pos.z;
  if(Math.hypot(node.x-px,node.z-pz)>1.5)return false;
@@ -114,7 +123,7 @@ export function nativeSourceTravelInput(brain,G){
   // Heading change toward the next waypoint of an open-floor segment: steer
   // through it (the Actor's own turn rate applies) instead of planting.
   const from=G.nav.nodes[brain.path[Math.max(0,brain.pi-1)]];
-  if(openFloorNode(from)&&openFloorNode(n))return;
+  if(openFloorNode(from,G.nav.nodes)&&openFloorNode(n,G.nav.nodes))return;
  }
  a.intent.squid=false;
  const mag=Math.min(.35,Math.max(.03,(d-.09)*.65));

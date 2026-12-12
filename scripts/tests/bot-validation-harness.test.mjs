@@ -337,6 +337,10 @@ test('ranked schedules accept original-source stages named native:<id> and still
     const bad = buildRankedSchedule({ split: 'dev', durationSec: 90, modes: ['zones'], stages: [stage], pairsPerMode: 1 });
     assert.throws(() => verifyScheduleIntegrity(bad), /unknown stage/, stage);
   }
+  // A non-string that stringifies to a native id is still an unknown stage.
+  const odd = buildRankedSchedule({ split: 'dev', durationSec: 90, modes: ['zones'], stages: ['native:manta'], pairsPerMode: 1 });
+  for (const t of odd) t.stage = { toString: () => 'native:manta' };
+  assert.throws(() => verifyScheduleIntegrity(odd), /unknown stage/);
 });
 
 test('native prebuilt loader refuses LFS pointers and missing stages with the pull command', async () => {
@@ -374,4 +378,45 @@ test('native ranked match starts on the spawn deck (not on a roof found by a top
   `;
   const r = spawnSync(process.execPath, ['--experimental-vm-modules', '--input-type=module', '-e', script], { cwd: process.cwd(), encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr || r.stdout);
+});
+
+// Needs `git lfs pull --include="native-prebuilt/hagglefish/*"`; skipped on checkouts without it.
+const hagglefishPrebuilt = (await import('../benchmarks/lib/native-prebuilt-stage.mjs')).nativePrebuiltAvailable(process.cwd(), 'hagglefish');
+test('a native stage without a supported Tower refuses its first Tower match (no leftover G.match mode)', { skip: !hagglefishPrebuilt && 'native-prebuilt/hagglefish not pulled' }, async () => {
+  const { spawnSync } = await import('node:child_process');
+  const script = `
+    import assert from 'node:assert/strict';
+    import { bootEngine, runMatchTraced } from './scripts/benchmarks/bot-validation-harness.mjs';
+    const { f, stageCache } = await bootEngine(process.cwd());
+    const base = { blockId: 'native_hagglefish', stage: 'native:hagglefish', stageId: 'native:hagglefish', seed: 515151, flip: 0, durationSec: 1 / 60,
+      team0: ['shooter', 'charger', 's3-roller-wide', 's3-brush-normal'],
+      team1: ['shooter', 's3-charger-long', 's3-slosher-washtub', 's3-stringer-short'] };
+    f.G.match = null;
+    await assert.rejects(runMatchTraced(f, stageCache, { ...base, id: 't1', mode: 'tower' }), (e) => e.code === 'NATIVE_TOWER_SOURCE_CLEARANCE_UNSUPPORTED');
+    const ok = await runMatchTraced(f, stageCache, { ...base, id: 'z1', mode: 'zones' });
+    assert.equal(ok.ticksRun, 1);
+  `;
+  const r = spawnSync(process.execPath, ['--experimental-vm-modules', '--input-type=module', '-e', script], { cwd: process.cwd(), encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr || r.stdout);
+});
+
+test('native prebuilt admission matches the game: an older converter record is stale, an absent stage missing', async () => {
+  const { nativePrebuiltAdmission } = await import('../benchmarks/lib/native-prebuilt-stage.mjs');
+  const { nativeStageCatalog, nativeBrowserStageIntegrity } = await import('../lib/inkwave-native-stages.mjs');
+  const { PREBUILT_SCHEMA } = await import('../../patches/native-stages/runtime/prebuilt-format.mjs');
+  const stage = nativeStageCatalog().stages.find((s) => s.id === 'manta');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'native-admission-'));
+  try {
+    fs.mkdirSync(path.join(root, 'native-prebuilt', 'manta'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'native-prebuilt', 'manta', 'stage.json'), JSON.stringify({
+      schema: PREBUILT_SCHEMA, id: 'manta', sourceSha256: stage.sourceSha256,
+      stageIntegritySha256: nativeBrowserStageIntegrity(stage), converter: { sha256: '0'.repeat(64) },
+      manifest: {}, arrays: {},
+    }));
+    assert.equal(nativePrebuiltAdmission(root, 'manta'), 'stale');
+    assert.equal(nativePrebuiltAdmission(root, 'museum'), 'missing');
+    assert.equal(nativePrebuiltAdmission(root, 'atlantis'), 'unknown');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });

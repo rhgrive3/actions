@@ -7,6 +7,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { PREBUILT_SCHEMA, unpackFaces } from '../../../patches/native-stages/runtime/prebuilt-format.mjs';
+import { admitPrebuiltStages } from '../../lib/inkwave-native-prebuilt.mjs';
+import { nativeStageCatalog, nativeBrowserStageIntegrity } from '../../lib/inkwave-native-stages.mjs';
 
 const TYPES = { Float32Array, Float64Array, Uint32Array, Int32Array, Uint8Array };
 const FACE_ARRAYS = ['faceF64', 'faceI32', 'faceTriangleOffsets', 'faceTriangles'];
@@ -18,6 +20,19 @@ export function nativePrebuiltAvailable(repoRoot, id) {
   const fd = fs.openSync(file, 'r');
   try { fs.readSync(fd, head, 0, 40, 0); } finally { fs.closeSync(fd); }
   return !head.toString().startsWith('version https://git-lfs');
+}
+
+/**
+ * The game's own admission (scripts/lib/inkwave-native-prebuilt.mjs): 'admitted'
+ * when the record was produced by the current converter for the current stage
+ * definition. A 'stale' record still loads here, but the live game ignores it
+ * and converts the source in the browser, so its geometry may differ.
+ */
+export function nativePrebuiltAdmission(repoRoot, id) {
+  const stage = nativeStageCatalog().stages.find((s) => s.id === id);
+  if (!stage) return 'unknown';
+  const r = admitPrebuiltStages([{ ...stage, integritySha256: nativeBrowserStageIntegrity(stage) }], path.join(repoRoot, 'native-prebuilt'));
+  return r.admitted[id] ? 'admitted' : r.stale.includes(id) ? 'stale' : 'missing';
 }
 
 export function readNativePrebuiltStage(repoRoot, id) {

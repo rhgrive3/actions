@@ -416,7 +416,7 @@ export function verifyScheduleIntegrity(tasks) {
       throw new Error(`Task ${t.id} has invalid non-positive seed: ${t.seed}`);
     }
     // "native:<id>" names an original-source stage loaded from native-prebuilt/.
-    if (!FALLBACK_LAYOUTS.includes(t.stage) && !/^native:[a-z0-9]+$/.test(String(t.stage))) {
+    if (!FALLBACK_LAYOUTS.includes(t.stage) && (typeof t.stage !== 'string' || !/^native:[a-z0-9]+$/.test(t.stage))) {
       throw new Error(`Task ${t.id} has unknown stage: ${t.stage}`);
     }
     if (t.flip !== 0 && t.flip !== 1) {

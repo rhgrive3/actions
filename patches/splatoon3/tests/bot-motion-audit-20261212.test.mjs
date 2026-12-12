@@ -12,11 +12,14 @@ function actor() {
   };
 }
 
+// The Actor grants a squid request unless the callback sets a.refuseSquid (a
+// weapon-busy refusal); the audit reads the realized a.form.
 function drive(seconds, update) {
   const a = actor(), b = { mode: 'paint', aimYaw: 0 };
   const audit = createBotMotionAudit({ actors: [a], brains: [b], stepSec: STEP });
   for (let tick = 0; tick < seconds * 60; tick++) {
     update(a, b, tick * STEP);
+    a.form = a.intent.squid && !a.refuseSquid ? 'squid' : 'kid';
     a.pos.x += a.vel.x * STEP; a.pos.z += a.vel.z * STEP;
     audit.afterTick(tick);
   }
@@ -64,6 +67,22 @@ test('a two-tick dive between shots is a squid flicker with its context', () => 
 });
 
 test('dead or super-jumping actors are not audited', () => {
-  const row = drive(1, (a, _b, t) => { a.alive = t > 0.5; a.vel.z = 4; });
-  assert.ok(row.controllableTicks < 31);
+  const dead = drive(1, (a, _b, t) => { a.alive = t > 0.5 - 1e-9; a.vel.z = 4; });
+  assert.equal(dead.controllableTicks, 30);
+  const jumping = drive(1, (a, _b, t) => { a.superJumpState = t < 0.25 - 1e-9 ? { phase: 'flight' } : null; a.vel.z = 4; });
+  assert.equal(jumping.controllableTicks, 45);
+});
+
+test('a squid request the weapon refuses is audited as the kid form it stays in', () => {
+  const row = drive(2, (a) => { a.intent.squid = true; a.refuseSquid = true; a.vel.z = 4; });
+  assert.equal(row.squidToggles, 0);
+  assert.equal(row.squidFlickers, 0);
+  assert.equal(row.swimTicks, 0);
+  assert.ok(row.walkOwnInkTicks > 100, `walk on own ink ${row.walkOwnInkTicks}`);
+});
+
+test('an excluded stretch clears the heading history: walking the other way after it is no reversal', () => {
+  // North for 1 s, dead for 1 s, then south: no reversal was ever made while controllable.
+  const row = drive(3, (a, _b, t) => { a.alive = !(t >= 1 && t < 2); a.vel.z = t < 1.5 ? 4 : -4; });
+  assert.equal(row.reversals, 0);
 });

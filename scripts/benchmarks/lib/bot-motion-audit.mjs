@@ -90,9 +90,13 @@ export function createBotMotionAudit({ actors = [], brains = [], stepSec = 1 / 6
       && !((a.invuln || 0) > 0 && !a.grounded);
   }
 
+  // An excluded stretch (death, super jump, special, climb) breaks every rolling
+  // window: headings, positions and jump/dodge cooldown history start over.
   function reset(st) {
-    st.prevX = NaN; st.prevYaw = NaN; st.idleStreak = 0; st.posN = 0; st.pathSum = 0; st.revTimes.length = 0;
+    st.prevX = NaN; st.prevYaw = NaN; st.idleStreak = 0; st.posN = 0; st.posI = 0; st.pathSum = 0; st.revTimes.length = 0;
+    st.lastReverseT = -Infinity; st.headOk.fill(0); st.headI = 0;
     st.squid = null; st.prevGrounded = true; st.jumpStartY = NaN; st.prevHeading = NaN; st.prevHeadRate = 0; st.airSince = NaN;
+    st.prevJumpCd = NaN; st.prevDodgeCd = NaN; st.cdSetT = -Infinity; st.cdSrc = '';
   }
 
   function pathBand(b) {
@@ -117,8 +121,12 @@ export function createBotMotionAudit({ actors = [], brains = [], stepSec = 1 / 6
       const fight = b?.mode === 'fight' && !!b?.target && (b.seeTimer || 0) > 1 + 1e-9;
       const vx = a.vel?.x || 0, vz = a.vel?.z || 0;
       const speed = Math.hypot(vx, vz);
-      const firing = !!it.fire || !!wr?.charging || !!wr?.streaming;
-      const squid = !!it.squid;
+      // A roller/brush flick or a slosher swing is a firing action too.
+      const firing = !!it.fire || !!wr?.charging || !!wr?.streaming
+        || (Number.isFinite(wr?.flick) && wr.flick >= 0) || (Number.isFinite(wr?.slosh) && wr.slosh >= 0);
+      // The realized form after Actor.update: a squid request refused while the
+      // weapon is busy leaves the actor visibly in kid form.
+      const squid = a.form === 'squid';
 
       // Heading reversals; three inside ditherWindowSec is dithering.
       const k = st.headI;

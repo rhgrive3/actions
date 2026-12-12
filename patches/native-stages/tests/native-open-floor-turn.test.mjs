@@ -37,6 +37,9 @@ test('a bend next to a missing or non-walk neighbour still plants in human form'
  for(const [label,mutate] of [
   ['missing neighbour (lane edge)',nodes=>{nodes[id(2,2)].nb=nodes[id(2,2)].nb.filter(e=>e.to!==id(2,3));}],
   ['jump neighbour (curb)',nodes=>{nodes[id(3,2)].nb.find(e=>e.to===id(4,2)).type='jump';}],
+  // Eight walk edges, but two land in the same cell (a layered floor) and the
+  // (2,3) direction has none: edge count alone would call this open floor.
+  ['eight edges, one direction missing',nodes=>{const n=nodes[id(2,2)];n.nb=n.nb.filter(e=>e.to!==id(2,3));n.nb.push({to:id(1,3),cost:Math.SQRT2,type:'walk'});}],
  ]){
   const {f,a,b,restore}=await setup(grid(mutate),[id(1,1),id(2,2),id(3,2)],1);
   try{

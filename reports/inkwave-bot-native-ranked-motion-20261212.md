@@ -46,13 +46,13 @@ Bot の移動判断は INKWAVE 独自の機能であり、本家に対応する�
 
 ### 2.3 修正（`patches/native-stages/runtime/native-bot-support.mjs`）
 
-**広い床の定義:** 8 方向すべてが通常の歩行辺のノードを「広い床」とする。ジャンプ、壁登り、飛び降りの辺を含むノードは除く。
+**広い床の定義:** 周りの 8 マスすべてに通常の歩行辺でつながるノードを「広い床」とする。方向はマス単位で数える（同じマスに 2 本の辺があっても 1 方向）。ジャンプ、壁登り、飛び降りの辺を含むノードは除く。
 
-経路上の前・今・次のノードがすべて広い床のときだけ、次の 3 点を変えた。
+次の 3 点を変えた。1 と 2 は経路上の前・今・次のノードがすべて広い床のとき、3 は今・次のノードが広い床のときに働く。
 
 1. **曲がり角で止まらない:** 45° の曲がり角でも立ち止まらず、イカの姿と入力をそのまま保つ。旋回の速さは Actor 自身の旋回の物理に任せる。
 2. **到着半径を通常に戻す:** 到着半径を 0.18 m から通常の 0.6 m に戻す（`nativeSourceWaypointReached`）。
-3. **通り過ぎた経由点は戻らない:** イカの速度で 0.6 m の外を通り過ぎた経由点や、経路を引き直した直後に背後にある経由点は消化済みにする。条件は、Bot がその経由点よりも次の経由点に近いこと（`nativeOpenFloorPassed`）。
+3. **通り過ぎた経由点は戻らない:** イカの速度で 0.6 m の外を通り過ぎた経由点や、経路を引き直した直後に背後にある経由点は消化済みにする。条件は、Bot から次の経由点までの距離が、今の経由点から次の経由点までの距離より 0.05 m 以上短いこと（`nativeOpenFloorPassed`。毎フレームの `nativeSourceTravelInput` で判定する）。
    - 同じ高さ（±0.5 m）で、経由点から 1.5 m 以内の場合に限る。
 
 次の場面では、これまでの慎重な動作を変えていない。
@@ -119,7 +119,7 @@ git lfs pull --include="native-prebuilt/*/*"
 # ネイティブのガチ 72 試合（監査付き）
 node scripts/benchmarks/bot-validation-harness.mjs --cohort ranked --ranked-pairs 9 \
   --stages native:scorch,native:inkblot,native:mako,native:brinewater,native:museum,native:sturgeon,native:undertow,native:eeltail,native:manta \
-  --seconds 90 --workers 4 --trace --out-json <out.json>
+  --seconds 90 --workers 4 --trace --out-json ./out.json
 # actors[].trace.motion を summarizeMotionAudit() で集計する
 
 # 回帰テスト
@@ -135,5 +135,12 @@ node --experimental-vm-modules --test patches/native-stages/tests/native-open-fl
 - ネイティブのテスト一式:
   - 変換データの環境に由来する既存の失敗が残っている（main でも同じく失敗する）。
   - このブランチだけで失敗するテストはない。
+- 測定の前提と制約:
+  - 地形は事前変換データ（`native-prebuilt/`）を使った。
+    - このチェックアウトでは 23 ステージすべての記録が、現行の変換器（`source-convert.mjs`、`source-worker.mjs`）と一致しない（ゲーム自身の判定で stale）。
+    - 実際のゲームはこれらの記録を使わず、ブラウザで元データから変換し直す。そのため、測った地形とプレイヤーが遊ぶ地形がわずかに違う可能性があり、差は未確認。
+    - ハーネスはこの場合、ステージごとに警告を出す。
+  - この報告の監査値は、イカ⇄ヒトの判定を Bot の要求（`intent.squid`）で数えていた時点のもの。
+    - レビュー後、実際の姿（`a.form`）で数えるように直した。武器の硬直でイカになれなかったフレームがヒトとして数えられるため、以後の値は直接は比べられない。
 - ブラウザでの動作: 未確認。
 - 本家実機との比較: 対象外（INKWAVE 独自の Bot 判断のため）。
