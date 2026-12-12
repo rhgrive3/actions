@@ -179,6 +179,7 @@ export const BUILD_ONLY_PATCH_MODULES = new Set([
   'patches/local-quality/s3-face-look-adapter.mjs',
   'patches/local-quality/s3-hair-look-adapter.mjs',
   'patches/local-quality/bob-temple-rim-adapter.mjs',
+  'patches/local-quality/knot-ventral-seat-adapter.mjs',
   'patches/local-quality/headgear-adapter.mjs',
   'patches/reliability/touch-gyro-owner-adapter.mjs',
   'patches/reliability/input-ownership-adapter.mjs',
