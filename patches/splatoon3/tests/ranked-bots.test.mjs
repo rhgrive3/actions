@@ -1,3 +1,4 @@
+import { adaptIntegratedBotSource } from '../bot-integration-2099-adapter.mjs';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
@@ -37,10 +38,10 @@ function extractBotsMethod(src, name) {
 let _prodHiddenMethods = null;
 function installProductionHiddenGate(brain) {
   if (!_prodHiddenMethods) {
-    const botsSrc = fs.readFileSync(
+    const botsSrc = adaptIntegratedBotSource('src/game/bots.js', fs.readFileSync(
       path.join(path.dirname(fileURLToPath(import.meta.url)), '../../../inkwave-public/src/game/bots.js'),
       'utf8',
-    );
+    ));
     const methods = ['_targetHidden', '_trackedTarget'].map((n) => extractBotsMethod(botsSrc, n)).join(',\n');
     _prodHiddenMethods = new Function('THREE', `return ({${methods}});`)({ Vector3: Vec3 });
   }
@@ -110,7 +111,7 @@ test('ranked refill preserves the native swim cycle, then resumes objective inpu
   assert.equal(brain.pathCalls.length, 1);
 });
 
-function setup(mode, action, pos = [4, 0, 0], actorOptions = {}, nav = null) {
+function setup(mode, action, pos = [4, 0, 0], actorOptions = {}, nav = null, gameOptions = {}) {
   const initialPos = actorOptions.pos instanceof Vec3 ? actorOptions.pos : new Vec3(...(actorOptions.pos || [0, 0, 0]));
   const actor = {
     team: 0, slot: 1, nid: null, alive: true, grounded: true, remote: false,
@@ -130,8 +131,9 @@ function setup(mode, action, pos = [4, 0, 0], actorOptions = {}, nav = null) {
   };
   const match = { ranked: engine, playing: () => true };
   class LocalBotBrain extends FakeBotBrain {}
-  installRankedBots({ G: { match, nav }, BotBrain: LocalBotBrain });
-  return { actor, brain: new LocalBotBrain(actor), engine, goal, seen, match };
+  const G = { match, nav, ...gameOptions };
+  installRankedBots({ G, BotBrain: LocalBotBrain });
+  return { actor, brain: new LocalBotBrain(actor), engine, goal, seen, match, G };
 }
 
 test('ranked bots path to rule-owned paint goals and keep the normal aim/movement tail', () => {
@@ -955,4 +957,84 @@ test('ext10-4869779114: resolved teamPlan is forwarded through steerRanked into 
 
   assert.match(src, /steerRanked\(this, dt, goal, engine, frame, G, api\.PLAYER, api\.nativeTower, teamPlan\)/,
     'the ranked wrapper must pass its resolved teamPlan to steerRanked');
+});
+
+test('2102: native refill replay expires a rejected Ink Vac segment', () => {
+  const { brain } = setup('zones', 'paint');
+  brain.nativeMode = 'refill';
+  brain._nvBlocked = { ttl: 2.5, to: 1, from: 0, x: 0, z: 0 };
+  for (let i = 0; i < 60; i++) brain.update(1 / 60);
+  assert.ok(brain._nvBlocked && brain._nvBlocked.ttl > 1.4);
+  for (let i = 0; i < 100; i++) brain.update(1 / 60);
+  assert.equal(brain._nvBlocked, null);
+  assert.equal(brain.pathCalls.length, 0);
+});
+
+test('2102: native refill continues during a reachable clam throw cooldown', () => {
+  const { actor, brain } = setup('clams', 'throw', [4, 0, 0]);
+  brain.nativeMode = 'refill';
+  brain.nativeInput = { fire: false, squid: true, throw: false };
+  brain._rankedThrowCd = 0.25;
+  brain.update(1 / 60);
+  assert.equal(brain.mode, 'refill');
+  assert.equal(actor.intent.throw, false);
+  assert.equal(actor.intent.squid, true);
+  assert.ok(brain._rankedThrowCd < 0.25);
+  for (let i = 0; i < 20 && !actor.intent.throw; i++) brain.update(1 / 60);
+  assert.equal(actor.intent.throw, true);
+  assert.equal(brain.mode, 'ranked');
+});
+
+test('2102: a plain route replaces stale climb and hold metadata without dropping the new path', () => {
+  const { brain } = setup('rainmaker', 'carry', [8, 0, 0]);
+  brain._rankedAltRoute = true;
+  brain._rankedRouteKind = 'climb';
+  brain._rankedRouteHoldUntil = 10;
+  brain._rankedRouteGoalPos = { x: 1, y: 3, z: 0 };
+  brain._rankedClimbLeg = { upperIndex: 1 };
+  brain._rankedWallClimb = { phase: 'APPROACH_STANCE' };
+  brain.update(1 / 60);
+  assert.deepEqual(brain.path, [0]);
+  assert.equal(brain._rankedClimbLeg, null);
+  assert.equal(brain._rankedWallClimb, null);
+  assert.equal(brain._rankedRouteHoldUntil, 0);
+  assert.equal(brain._rankedRouteGoalPos, null);
+});
+
+test('2102: an advanced native waypoint never inherits the previous waypoint stall timer', () => {
+  const { brain } = setup('zones', 'paint', [5, 0, 0]);
+  let nextPath = [0, 1, 2];
+  brain._pathTo = function () {
+    this.path = nextPath; this.pi = 1; this.bestD = Infinity; this.noProg = 0; return true;
+  };
+  brain.update(1 / 60);
+  brain.noProg = 1.8; brain.bestD = 3.5; brain.repath = 0;
+  // Only the speculative native steering advances to waypoint 2.
+  let first = true;
+  brain._steer = function () {
+    if (first) { first = false; this.pi = 2; this.noProg = 0; this.bestD = Infinity; }
+    return new Vec3();
+  };
+  nextPath = [0, 2];
+  brain.update(1 / 60);
+  assert.equal(brain.path[brain.pi], 2);
+  assert.equal(brain.noProg, 0);
+  assert.equal(brain.bestD, Infinity);
+});
+
+test('2102: a budget-denied urgent retreat resumes at the fifth candidate', () => {
+  const nodes = Array.from({ length: 8 }, (_, i) => ({ id: i, x: 11 + i, y: 0, z: 0, nb: [] }));
+  const calls = [];
+  const nav = { nodes, validIds: nodes.map(n => n.id), nearest: () => 0,
+    path(_start, end) { calls.push(end); return end === 4 ? [0, 4] : null; } };
+  const { brain, engine, G } = setup('rainmaker', 'barrier', [0, 0, 0],
+    { pos: new Vec3(0, 0, 0), vel: { x: 0, y: 0, z: 0 } }, nav, { time: 0 });
+  engine.rule.state = { barrier: { team: 1, health: 100 } };
+  brain.update(1 / 60);
+  assert.deepEqual(calls.slice(0, 4), [0, 1, 2, 3]);
+  assert.equal(brain._rankedBarrierRetreat, null);
+  G.time += 1 / 60;
+  brain.update(1 / 60);
+  assert.equal(brain._rankedBarrierRetreat?.x, 15);
+  assert.equal(brain._rankedBarrierRetreatSearch, null);
 });

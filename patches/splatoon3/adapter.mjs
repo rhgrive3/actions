@@ -1,3 +1,4 @@
+import { adaptIntegratedBotSource } from './bot-integration-2099-adapter.mjs';
 import { adaptBubblerMap } from './bubbler-map-adapter.mjs';
 import { adaptRollerMaxPaint } from './roller-max-paint-adapter.mjs';
 import { adaptHostTeams } from './lobby-host-team-adapter.mjs';
@@ -68,6 +69,7 @@ export function checkCompatibility(src, patchRoot = PATCH_ROOT) {
 }
 
 export function adaptSource(rel, code) {
+  code = adaptIntegratedBotSource(rel, code);
   code = adaptWeaponCatalog(rel, code);
   code = adaptWeaponLodMaterialPacking(rel, code);
   code = adaptBodyProportion(rel, code, replaceOnce);
