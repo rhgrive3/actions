@@ -17,6 +17,8 @@ const SWIM_SPEED = 11.8;
 // guardWaterEdgeVelocity brakes (surfaces and reverses) at 2.2 m/s; a swim with water
 // ahead is held below it whatever the weapon weight or gear.
 const WATER_AHEAD_SWIM_CAP = 2.1;
+// Farther than this from an objective handoff the approach is ordinary travel.
+const OBJECTIVE_HANDOFF_SWIM_MIN = 6;
 // Near water the bot used to surface and walk at walkFrac input (0.35 with water
 // ahead, 1 during the latch). It now swims at that same speed: returns the swim input
 // scale, and records the walking input on the brain so guardWaterEdgeVelocity can
@@ -359,9 +361,10 @@ export function applyRankedNavMovementPaint(brain, dt, move, target, goal, engin
   const waterSlowActive = waterAhead || nowT < finite(brain._rkNavWaterSlowUntil, 0);
 
   // Plain travel (painting, defending) stays submerged near water at the old surfaced
-  // walking speed. Objective handoffs (tower boarding, clam pickup/throw/carry, barrier
+  // walking speed. Within OBJECTIVE_HANDOFF_SWIM_MIN of an objective handoff (tower boarding, clam pickup/throw/carry, barrier
   // shots) keep surfacing there: their native follow-ups expect the kid form.
-  const swimNearWater = !(action === 'ride' || action === 'collect' || action === 'throw' || action === 'carry' || action === 'barrier');
+  const objectiveHandoff = action === 'ride' || action === 'collect' || action === 'throw' || action === 'carry' || action === 'barrier';
+  const swimNearWater = !objectiveHandoff || horizontal > OBJECTIVE_HANDOFF_SWIM_MIN;
 
   // 3. SAFE_REFILL: low ink on own ink -> submerge safely and recover (strict fire/squid exclusion).
   const isClamTempoAction = engine?.mode === 'clams' && (action === 'collect' || action === 'throw' || action === 'carry');

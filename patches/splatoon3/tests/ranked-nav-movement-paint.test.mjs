@@ -698,17 +698,31 @@ test('Water ahead while refilling: stays submerged (refill needs the swim) and s
   assert.ok(Math.abs(Math.hypot(move.x, move.z) * 11.8 - 2.1) < 1e-9);
 });
 
-test('Water ahead on an objective handoff (tower ride, clam collect/carry/throw): still surfaces and walks at 0.35 input', () => {
-  for (const [action, mode] of [['ride', 'tower'], ['collect', 'clams'], ['carry', 'clams'], ['throw', 'clams']]) {
+test('Water ahead next to an objective handoff (tower ride, clam collect/carry, barrier): still surfaces and walks at 0.35 input', () => {
+  for (const [action, mode] of [['ride', 'tower'], ['collect', 'clams'], ['carry', 'clams'], ['barrier', 'rainmaker']]) {
     const f = makeFixture({ groundTeam: 1, fwdOwn: 0.85, initSquid: true, weaponRunner: { moveSpeed: () => 6 } });
     f.brain._wet = (x, z) => z > 1.5;
     const move = makeMove(0, 1);
-    const r = applyRankedNavMovementPaint(f.brain, 1 / 60, move, { x: 0, y: 0, z: 30 }, { pos: [0, 0, 30], action }, { mode }, {}, f.G, {
-      action, horizontal: 30, weaponRange: 12,
+    const r = applyRankedNavMovementPaint(f.brain, 1 / 60, move, { x: 0, y: 0, z: 5 }, { pos: [0, 0, 5], action }, { mode }, {}, f.G, {
+      action, horizontal: 5, weaponRange: 12,
     });
     assert.equal(r.handled, true, action);
     assert.equal(f.actor.intent.squid, false, action);
     assert.ok(Math.abs(Math.hypot(move.x, move.z) - 0.35) < 1e-9, action);
+  }
+});
+
+test('Water ahead on the way to a distant objective handoff: swims like ordinary travel', () => {
+  for (const [action, mode] of [['ride', 'tower'], ['collect', 'clams'], ['carry', 'clams'], ['throw', 'clams'], ['barrier', 'rainmaker']]) {
+    const f = makeFixture({ groundTeam: 1, fwdOwn: 0.85, initSquid: true, weaponRunner: { moveSpeed: () => 6 } });
+    f.brain._wet = (x, z) => z > 1.5;
+    const move = makeMove(0, 1);
+    const r = applyRankedNavMovementPaint(f.brain, 1 / 60, move, { x: 0, y: 0, z: 30 }, { pos: [0, 0, 30], action }, { mode }, {}, f.G, {
+      action, horizontal: 30, weaponRange: 12, swimTopSpeed: 11.52,
+    });
+    assert.equal(r.handled, true, action);
+    assert.equal(f.actor.intent.squid, true, action);
+    assert.ok(Math.abs(Math.hypot(move.x, move.z) * 11.52 - 2.1) < 1e-9, action);
   }
 });
 
