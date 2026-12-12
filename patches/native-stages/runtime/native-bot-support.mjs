@@ -67,8 +67,7 @@ export function nativeSourceWaypointReached(G,actor,node){
  * already nearer the next one than the waypoint is, the waypoint is consumed
  * instead of steering back to touch it. Narrow supports, jump/climb/drop
  * edges, the route end and fights keep the ordinary arrival rule. */
-export function nativeOpenFloorPassed(G,actor,node){
- const brain=actor.bot;
+export function nativeOpenFloorPassed(G,actor,node,brain=actor.bot){
  if(!G.level?.native||!actor.grounded||!brain||brain.target)return false;
  const N=G.nav,path=brain.path,pi=brain.pi;
  if(!N||!path||N.nodes[path[pi]]!==node)return false;
@@ -101,7 +100,13 @@ export function nativeSourceFootSupported(G,actor,node){
  * corner. The Actor retains its acceleration, braking and heading physics. */
 export function nativeSourceTravelInput(brain,G){
  const a=brain.a;if(!G.level?.native||brain.target||a.climbing)return;
- const n=G.nav?.nodes[brain.path?.[brain.pi]];if(!n)return;
+ let n=G.nav?.nodes[brain.path?.[brain.pi]];if(!n)return;
+ // Consume an open-floor waypoint the bot already ran past (see
+ // nativeOpenFloorPassed); the follower steers at the next one from the next tick.
+ if(nativeOpenFloorPassed(G,a,n,brain)){
+  brain.pi++;brain.bestD=Infinity;brain.noProg=0;
+  n=G.nav.nodes[brain.path[brain.pi]];if(!n)return;
+ }
  const dx=n.x-a.pos.x,dz=n.z-a.pos.z,d=Math.hypot(dx,dz),speed=Math.hypot(a.vel.x,a.vel.z);
  const turning=speed>.5&&d>.01&&(a.vel.x*dx+a.vel.z*dz)<.95*speed*d;
  if(!cautiousSourceTurn(brain,G)){

@@ -113,6 +113,28 @@ test('an open-floor waypoint the bot already ran past is consumed; narrow suppor
  assert.equal(await passed(grid(nodes=>{nodes[id(2,2)].nb=nodes[id(2,2)].nb.filter(e=>e.to!==id(2,3));}),path,{x:2.8,z:2.1}),false,'lane edge');
 });
 
+test('travel input consumes an open-floor waypoint the bot ran past, and only that one',async()=>{
+ const path=[id(0,2),id(1,2),id(2,2),id(3,2)];
+ {
+  const {f,a,b,restore}=await setup(grid(),path,1);
+  try{
+   a.grounded=true;a.pos.set(1.8,0,2.1);a.vel.set(5,0,0);a.intent.move.set(1,0,0);a.intent.squid=true;b.noProg=1;
+   f.nativeSourceTravelInput(b,f.G);
+   assert.equal(b.pi,2,'ran past (1,2): advance to (2,2)');
+   assert.equal(b.noProg,0);
+   assert.equal(a.intent.squid,true);
+  }finally{restore();}
+ }
+ {
+  const {f,a,b,restore}=await setup(grid(),path,1);
+  try{
+   a.grounded=true;a.pos.set(0.6,0,2.1);a.vel.set(5,0,0);a.intent.move.set(1,0,0);a.intent.squid=true;
+   f.nativeSourceTravelInput(b,f.G);
+   assert.equal(b.pi,1,'still short of (1,2): keep it');
+  }finally{restore();}
+ }
+});
+
 test('a straight open-floor run stays untouched (unchanged policy)',async()=>{
  const {f,a,b,restore}=await setup(grid(),[id(1,2),id(2,2),id(3,2)],1);
  try{
