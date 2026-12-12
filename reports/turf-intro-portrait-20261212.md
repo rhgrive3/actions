@@ -31,3 +31,13 @@
 - 独立再検: 4種の装備 × 208フレームで、キャラの足・手・装備・色・IK状態が自陣カット後に残らないことを確認。実ブラウザの拡大比較でも、イカの目、チームごとの出現順、低い構え、明滅除去を確認した。
 
 本家で見られた逆さスポナーの下で止まるポーズは未再現。しぶきはゲーム独自の形で、水膜や細部の完全一致は認定しない。実試合のWebSocketとiPad実機の検証は別。
+
+### Rear reveal and launch handoff
+
+Nintendo's public 60 fps clip cuts to the stage at f399 before the squad enters the frame. At f416 four pod centers occupy about 36% of the image width and 13% of its height, with roughly 11.5% / 13.0% / 11.5% horizontal gaps and only three visible teammate labels/models. The camera passes the pods during READY. At f456 the aiming view is clear. This is a measurement of the projection in one reference clip, not of Nintendo's world coordinates at GO.
+
+During INKWAVE's spawn reveal only, the rendered pods and teammate models temporarily occupy a shallow row. The local model recedes as the camera approaches; the camera passes above the row and rejoins the existing aim pose at f456. The world-space actor roots and landing markers never move to the display row. Presentation state is released before ordinary gameplay owns the frame. The f578 GO authority and the launch/landing paths are unchanged.
+
+Teammate labels follow the same centered crop as the battle view and leave with their models rather than accumulating as edge arrows during the intro. Ordinary arrows remain active once GO begins. Pod rollback restores the exact Euler state as well as the position/scale/visibility; resetting only yaw after quaternion-to-Euler conversion introduced a team-1 facing reversal in the first iteration.
+
+Independent projection checks across 180 roster / team / axis / aspect combinations included solo and incomplete squads, all local roster positions, and a 12-unit height difference. At f416 the full four-pod group spans approximately 38.2% of the viewport width and 12.3% of its height, with at least 11.1% horizontal center separation. No physics relocation or restore error was found in these checks. Browser comparisons use real emitted product frames, while the expanded roster and aspect checks are source-driven. No physical console or live multiplayer parity is claimed.

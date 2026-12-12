@@ -7,7 +7,11 @@ function once(code, before, after, label) {
 }
 export function adaptTurfIntroCamera(rel, code) {
   if (rel === 'src/main.js') {
-    code = "import { beginTurfIntro } from '../patches/splatoon3/runtime/turf-intro-camera.mjs';\n" + code;
+    code = "import { beginTurfIntro, turfIntroMarkerVisible } from '../patches/splatoon3/runtime/turf-intro-camera.mjs';\n" + code;
+    const projection = '      v.project(cam);\n      const behind = v.z > 1;';
+    code = once(code, projection,
+      projection + "\n      if (m.state === 'intro' && !turfIntroMarkerVisible(this.rig, m, v, W, H)) continue;",
+      'rear dolly marker clipping');
     const start = code.indexOf('  _intro() {'), end = code.indexOf('\n  pause() {', start);
     if (start < 0 || end < 0 || code.indexOf('  _intro() {', start + 1) >= 0)
       throw new Error('Turf intro camera conflict (Game intro method)');

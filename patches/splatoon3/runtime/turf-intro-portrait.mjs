@@ -134,7 +134,7 @@ function snapshot(ch, pod) {
     for (const l of [ch.limbs.legL,ch.limbs.legR]) nodes.push(l.up,l.lo,l.end);
   }
   const flash=ch.u?.uFlash?.value;
-  return { ch, flash:flash?.isColor ? flash.clone() : null, pose: {}, nodes: nodes.map(o=>({o, pos:o.position.clone(), rot:o.quaternion.clone(),
+  return { ch, podEuler:pod.rotation.clone(), flash:flash?.isColor ? flash.clone() : null, pose: {}, nodes: nodes.map(o=>({o, pos:o.position.clone(), rot:o.quaternion.clone(),
     scale:o.scale.clone(), visible:o.visible})), active:false, fx:null };
 }
 function restore(r) {
@@ -142,11 +142,15 @@ function restore(r) {
   for (const s of r.nodes) {
     s.o.position.copy(s.pos); s.o.quaternion.copy(s.rot); s.o.scale.copy(s.scale); s.o.visible=s.visible;
   }
+  // Pod sync writes only yaw. Preserve the exact Euler representation too:
+  // π about Y may otherwise come back as [π, 0, π] after quaternion.copy.
+  r.nodes[0].o.rotation.copy(r.podEuler);
   if (r.flash) r.ch.u.uFlash.value.copy(r.flash);
   if (r.fx) r.fx.visible=false;
   r.active=false;
 }
 function remember(r) {
+  r.podEuler.copy(r.nodes[0].o.rotation);
   for (const s of r.nodes) {
     s.pos.copy(s.o.position); s.rot.copy(s.o.quaternion); s.scale.copy(s.o.scale); s.visible=s.o.visible;
   }
@@ -161,7 +165,7 @@ export function bindIntroLifetime(G, match) {
 
 export function installIntroRoster(G, THREE, records, make, teamMat, drop) {
   const tmp = new THREE.Object3D(), offset = new THREE.Vector3(), q = new THREE.Quaternion();
-  let geo = null, activeMatch = null;
+  let geo = null, activeMatch = null, rear = false;
   // Move the pelvis, not the whole model. Reuse native two-bone IK with the
   // existing ankles as targets so the low guard keeps both feet on the deck.
   const pole=new THREE.Vector3();
@@ -195,9 +199,17 @@ export function installIntroRoster(G, THREE, records, make, teamMat, drop) {
   }
   function show(match, shot, camera, center) {
     if (!shot && activeMatch !== match) return;
-    if (activeMatch && (activeMatch !== match || !shot || shot.name === 'spawn')) clear();
-    if (!shot || shot.name === 'spawn' || match.mode !== 'turf' || match.bossMode || match.opts?.range) return;
+    // Keep only the display row on the way through. By the end of the
+    // dolly both the real and display pods are behind the camera.
+    const spawn = shot?.name === 'spawn';
+    const reveal = spawn && camera && center && match.state === 'intro' &&
+      shot.progress > 1e-8 && shot.progress < 1 && match.local?.alive &&
+      match.local.s3?.squidSpawn?.initial && match.local.s3.squidSpawn.phase === 'aim';
+    const eligible = shot && (!spawn || reveal) && match.mode === 'turf' && !match.bossMode && !match.opts?.range;
+    if (activeMatch && (activeMatch !== match || !eligible || rear !== spawn)) clear();
+    if (!eligible) return;
     activeMatch=match;
+    rear=spawn;
     // A disconnect, death or replacement need not be accompanied by another
     // Actor.update. Release the old model before any eligibility early-out.
     for (const [actor,rec] of records) {
@@ -212,17 +224,40 @@ export function installIntroRoster(G, THREE, records, make, teamMat, drop) {
     const count = bits => (bits&1)+((bits>>1)&1)+((bits>>2)&1)+((bits>>3)&1);
     const width = count(occupied);
     const away = shot.name === 'opponent';
-    const heading = Math.atan2(camera.position.x-center.x,camera.position.z-center.z);
+    // In the rear shot camera is the horizontal, pad-to-pad view axis.
+    const heading = spawn ? Math.atan2(camera.x, camera.z) : Math.atan2(camera.position.x-center.x,camera.position.z-center.z);
     const c = Math.cos(heading), s = Math.sin(heading);
     for (const actor of match.actors) {
       const ch=actor?.character, state=actor?.s3?.squidSpawn;
       if (!ch?.model || !ch.root || !ch.kid || !ch.squidRoot || !ch.squid?.pivot || !ch.bones?.spine || !ch.bones?.chest || !ch.bones?.head ||
           !state?.initial || state.phase !== 'aim' || actor.alive===false ||
           !Number.isInteger(actor.slot) || actor.slot<0 || actor.slot>3) continue;
+      if (spawn && actor.team !== shot.team) continue;
       const rec=records.get(actor) || make(actor), pod=rec.pod;
       rec.owner=match;
       const r=rec.portrait ||= snapshot(ch,pod);
       remember(r);
+      if (spawn) {
+        // The local pod shares the view axis. Actors, landing markers and
+        // physics retain their authored positions, including on rotated maps.
+        const self = match.local, localRank = Math.floor(width / 2);
+        const others = occupied & ~(1 << self.slot);
+        const rank = count(others & ((1 << actor.slot) - 1));
+        const column = actor === self ? 0 : rank - localRank + (rank >= localRank ? 1 : 0);
+        const x = 1.16 * column, z = column === -2 ? .18 : column === -1 ? -.47 : column === 1 ? .37 : 0;
+        pod.position.set(center.x - c*x + s*z, center.y, center.z + s*x + c*z);
+        pod.rotation.set(0,heading,0);
+        pod.visible = ch.root.visible && ch.model.visible;
+        offset.subVectors(pod.position,ch.root.position);
+        ch.model.position.add(offset.applyQuaternion(q.copy(ch.root.quaternion).invert()));
+        ch.model.quaternion.premultiply(q.multiply(pod.quaternion));
+        if (actor === self) {
+          const scale = 1 - ease(.10,.18,shot.progress);
+          ch.model.scale.multiplyScalar(Math.max(.001,scale));
+          if (!scale) ch.model.visible=false;
+        }
+        continue;
+      }
       const p=samplePortrait(match.stateT*60+1e-8,actor.slot,away,actor.weapon?.behaviorKind || ch.weaponKind,r.pose);
       if (width<4) {
         const rank=count(occupied & ((1<<actor.slot)-1));

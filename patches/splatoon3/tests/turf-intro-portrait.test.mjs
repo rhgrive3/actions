@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from '../../../inkwave-public/vendor/three/build/three.module.js';
 import { installSquidSpawnPresentation } from '../runtime/squid-spawn-presentation.mjs';
-import { beginTurfIntro, updateTurfIntroCamera } from '../runtime/turf-intro-camera.mjs';
+import { beginTurfIntro, turfIntroMarkerVisible, updateTurfIntroCamera } from '../runtime/turf-intro-camera.mjs';
 import { samplePortrait } from '../runtime/turf-intro-portrait.mjs';
 import { sourceLoadedActorFixture } from './source-loaded-actor-fixture.mjs';
 
@@ -161,3 +161,98 @@ test('real loaded Character: attached hand/weapon, unit orientation, native form
   f.reset();
 });
 
+
+test('rear dolly stages the existing pods, clears the sightline, and restores simulation owners before aim', () => {
+  for (const team of [0,1]) for (const rotation of [0, Math.PI/2, -1.1]) for (const slots of [[0,1,2,3],[1,2,3],[0,2],[3]]) {
+    const {actors,rig,match,G,frame,root,net}=setup();
+    const axis = new THREE.Vector3(0,1,0);
+    for (const pad of G.level.spawnPads) pad.applyAxisAngle(axis,rotation);
+    const own=actors.filter(a=>a.team===team && slots.includes(a.slot));
+    match.local=G.local=own.at(-1);
+    rig._turfIntro.team=team;
+    actors.splice(0,actors.length,...actors.filter(a=>a.team!==team || slots.includes(a.slot)));
+    const pods=own.map(a=>root.children[2*(team*4+a.slot)]);
+    for (const a of actors) {
+      a.isLocal=a===match.local;
+      const angle=a.slot*Math.PI*.5+.6;
+      a.pos.copy(G.level.spawnPads[a.team]).add(new THREE.Vector3(Math.cos(angle)*1.1,4.5,Math.sin(angle)*1.1));
+      a.character.root.position.copy(a.pos);
+      a.character.root.rotation.y=a.team*Math.PI; // physical spawn axes need not follow a rotated stage
+    }
+    // An actual owner tick before the cut updates the existing pod positions.
+    for (const a of actors) a.update(1/60);
+    const saved=own.map(a=>state(a.character));
+    const held=own.map(a=>a.pos.clone());
+    frame(398);frame(399);
+    for (const [i,a] of own.entries()) assert.deepEqual(state(a.character), saved[i]);
+    frame(416);
+    const count=root.children.length;
+    const heading=G.level.spawnPads[1-team].clone().sub(G.level.spawnPads[team]).normalize();
+    const facesStage=o=>new THREE.Vector3(0,0,1).applyQuaternion(o.getWorldQuaternion(new THREE.Quaternion())).dot(heading)>.99999;
+    assert.ok(pods.every(facesStage));
+    assert.ok(own.every(a=>facesStage(a.character.model)));
+    const seats=pods.map(p=>p.position.clone().add(new THREE.Vector3(0,-.35,0)).project(rig.camera)).sort((a,b)=>a.x-b.x);
+    assert.ok(seats.every(p=>Math.abs(p.x)<.9 && p.y<-.3 && p.y>-.95 && Math.abs(p.z)<1));
+    for (let j=1;j<seats.length;++j) assert.ok(seats[j].x-seats[j-1].x>.19,'lateral row, not stacked columns');
+    assert.ok(Math.max(...seats.map(s=>s.y))-Math.min(...seats.map(s=>s.y))<.29);
+    assert.equal(own.filter(a=>a.character.model.visible).length,own.length-1);
+    assert.equal(match.local.character.model.visible,false);
+    for (const [j,a] of own.entries()) {
+      const model=a.character.model;
+      assert.ok(model.getWorldPosition(new THREE.Vector3()).distanceTo(pods[j].position)<1e-8);
+      const pose=state(a.character); frame(416);assert.deepEqual(state(a.character),pose);
+      net.applyRemote(a,1/60);assert.deepEqual(state(a.character),saved[j]);
+      frame(416);assert.deepEqual(state(a.character),pose);
+      assert.ok(a.pos.equals(held[j]) && a.character.root.position.equals(held[j]));
+    }
+    for(const n of [435,436,445,455])frame(n);
+    frame(456);assert.equal(root.children.length,count);
+    for(const [i,a] of own.entries()){
+      assert.ok(pods[i].position.equals(held[i]) && a.pos.equals(held[i]));
+      assert.deepEqual(state(a.character),saved[i]);
+    }
+    const eye=G.level.spawnPads[1-team].clone().sub(G.level.spawnPads[team]).normalize().multiplyScalar(2.5).add(match.local.pos);
+    eye.y+=2.2;assert.ok(eye.distanceTo(rig.camera.position)<1e-9);
+  }
+});
+
+test('second-team pod yaw survives local/remote updates, repeated draws, settle and first launch', () => {
+  const {actors,rig,match,G,frame,root,net}=setup();
+  const own=actors.filter(a=>a.team===1), pods=own.map(a=>root.children[2*(4+a.slot)]);
+  match.local=G.local=own[1]; rig._turfIntro.team=1;
+  for(const a of actors) a.isLocal=a===match.local;
+  function check() {
+    for(const pod of pods) {
+      assert.equal(pod.rotation.x,0);
+      assert.equal(pod.rotation.z,0);
+      assert.ok(new THREE.Vector3(0,0,1).applyQuaternion(pod.quaternion).z<-.99999);
+    }
+  }
+  for(const n of [398,399,400,416,455,456,457,577,578,581]) {
+    if(n===578){
+      match.state='playing';
+      for (const a of own) a.s3.squidSpawn.phase='flight';
+    }
+    for(const a of own) {
+      if(a.isLocal) a.update(1/60);
+      else net.applyRemote(a,1/60);
+    }
+    check();
+    frame(n);check();frame(n);check();
+  }
+});
+
+test('rear name tags clip to the visible battle frame only until the first playing frame', () => {
+  const {rig,match,frame}=setup();
+  const show=(x,y,z=0,w=1280,h=720)=>turfIntroMarkerVisible(rig,match,{x,y,z},w,h);
+  frame(398);assert.ok(show(0,-2));
+  for (const n of [399,416,456,577]) {
+    frame(n);
+    assert.ok(show(0,0) && show(.76,.76));
+    assert.ok(!show(0,-2) && !show(0,0,-2) && !show(0,0,1.01));
+    assert.ok(!show(0,.8,0,1024,768) && show(0,.68,0,1024,768));
+    assert.ok(!show(.9,0,0,1900,720) && show(.64,0,0,1900,720));
+    assert.ok(turfIntroMarkerVisible(rig,{...match},{x:-2,y:0,z:0},1280,720));
+  }
+  match.state='playing';assert.ok(show(0,-2));
+});
