@@ -67,9 +67,12 @@ function crestCupDistance([x, y, rx, ry], px, py, glsl = false) {
 
 const EDITS = {
   'src/game/character-mats.js': [
+    ['swoop: the fringe lining faces down into the shell',
+      "      fNormal: 'normal = iwBumpN(normal, iwH, -vViewPosition);',\n      fEmissive: 'totalEmissiveRadiance += uFlash + (1.0 - iwGear)",
+      "      fNormal: 'normal = iwBumpN(normal, iwH, -vViewPosition); if (iwSwoopUnder > 0.0) normal = normalize(normal - 0.35 * iwSwoopUnder * normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz));',\n      fEmissive: 'totalEmissiveRadiance += uFlash + (1.0 - iwGear)"],
     ['saucers: isolate the moist lip from the underlying hair material',
       '        float iwSuck = 0.0; float iwGear = 0.0; float iwGearCls = 0.0; float iwH = 0.0; float iwTipK = 0.0; float iwAO = 1.0; float iwCup = 0.0;\n',
-      '        float iwSuck = 0.0; float iwGear = 0.0; float iwGearCls = 0.0; float iwH = 0.0; float iwTipK = 0.0; float iwAO = 1.0; float iwCup = 0.0; float iwSaucerLip = 0.0; float iwTideLining = 0.0; float iwTideCoat = 0.0; float iwTideNapeMatte = 0.0; float iwPonyWell = 0.0; float iwSwoopCoat = 0.0; float iwBobWet = 0.0; float iwBobPlatedReturn = 0.0; float iwTwinTissue = 0.0;\n'],
+      '        float iwSuck = 0.0; float iwGear = 0.0; float iwGearCls = 0.0; float iwH = 0.0; float iwTipK = 0.0; float iwAO = 1.0; float iwCup = 0.0; float iwSaucerLip = 0.0; float iwTideLining = 0.0; float iwTideCoat = 0.0; float iwTideNapeMatte = 0.0; float iwPonyWell = 0.0; float iwSwoopCoat = 0.0; float iwBobWet = 0.0; float iwBobPlatedReturn = 0.0; float iwTwinTissue = 0.0; float iwSwoopUnder = 0.0;\n'],
     ['shared: cream and cap rim masks',
       ' + EMBLEM + HAT_GLSL + GUMMY_PARS,\n',
       ' + EMBLEM + HAT_GLSL + GUMMY_PARS + /* glsl */`\n' +
@@ -675,6 +678,11 @@ const EDITS = {
       '              float m = iwBobPlatedReturn * (1.0 - iwHurtM);\n' +
       '              material.clearcoat *= mix(1.0,0.40,m);\n' +
       '              material.clearcoatRoughness = mix(material.clearcoatRoughness,min(0.34+geometryRoughness,1.0),m);\n' +
+      '            }\n' +
+      '            if (iwSwoopUnder > 0.0) {\n' +
+      '              float lining = iwSwoopUnder * (1.0 - iwHurtM);\n' +
+      '              material.clearcoat *= mix(1.0,0.12,lining);\n' +
+      '              material.roughness = mix(material.roughness,0.78,lining);\n' +
       '            }\n' +
       '            if (vHair.y < -2.30 && vHair.y > -2.47) {\n' +
       '              float matteReturn = clamp(-vStrand.y,0.0,1.0) * (1.0 - iwHurtM);\n' +
@@ -2042,13 +2050,20 @@ function iwAdaptSwoop(rel, code) {
   if (rel === 'src/game/character-geo.js') {
     code = iwCrestRange(code, '  const iwWaveNape = (az) => {', '  const iwLine0', `  const iwWave = swoop && !hat?.rim;
   const iwWaveA = 0.89, iwWaveB = 1.68;
+  // The fringe is a lifted shell: its teal front edge stands off the brow and
+  // the grey lining slopes back from that edge down to the hairline.
+  const iwWaveShell = (az, el) => {
+    const top = 0.78 - 0.26 * sstep(0.50, 1.20, Math.abs(az)) - 0.16 * sstep(0.30, 0.85, az), m = sstep(-0.92, -0.86, az) * (1 - sstep(0.86, 0.93, az));
+    const t = el < top ? sstep(top - 0.30, top, el) ** 2 : Math.exp(-(((el - top) / 0.34) ** 2));
+    return 0.018 * m * t;
+  };
 `, 'Wave bare geometry owner');
     code = once(code,'(hat?.rim ? 0 : iwWaveNape(az)) - 0.22 * Math.exp(-(((az - 0.48) / 0.7) ** 2)) - 1.03 * Math.exp(-(((az - 1.27) / 0.5) ** 2))',
       '(iwWave ? 0.12 * gauss(Math.PI - Math.abs(az),0.98) - 0.12*gauss(Math.abs(az)-2.02,0.23) : 0) - (iwWave ? 0.11 : 0.22) * gauss(az-.48,.70) - lerp(1.03*gauss(az-1.27,.50),0.43*gauss(az-1.27,.54),iwWave?sstep(.84,1.12,az):0)', 'Wave retains the original eyelid fringe before the graft');
     code = once(code, 'const scal = (az) => crest ? 0.78 :', 'const scal = (az) => crest || iwWave ? 0.78 :', 'Wave smooth cap finish');
     code = once(code, 'const gd = crest ? 0 :', 'const gd = crest || iwWave ? 0 :', 'Wave smooth cap normals');
     const waveSurface = code.includes('iwSwoopClearance+lip-basin,new V3()') ? 'return headSurf(az,el,off+nape+iwSwoopClearance+lip-basin,new V3());' : 'return headSurf(az,el,off+nape+iwSwoopClearance,new V3());';
-    code = once(code, waveSurface, `const p = ${waveSurface.slice('return '.length).replace('off+nape','off+nape+(iwWave ? 0.010*gauss(az-.80,.25)*gauss(el-.23,.38) : 0)')}
+    code = once(code, waveSurface, `const p = ${waveSurface.slice('return '.length).replace('off+nape','off+nape+(iwWave ? 0.010*gauss(az-.80,.25)*gauss(el-.23,.38)+iwWaveShell(az,el) : 0)')}
     if (iwWave) {
       const fold=0.009*gauss(az-.18,.28)*gauss(el-.76,.20);
       p.y += 0.52*fold; p.z += fold;
@@ -2212,10 +2227,17 @@ function iwBuildWaveNape(B,D) {
               float ang=atan(head.x,head.z), elev=atan(head.y,length(head.xz));
               // The silver underside follows the hairline arch: a thin line at the far
               // temple that widens across the brow toward the side that sweeps down.
-              float topEl=0.84-0.32*smoothstep(0.50,1.20,abs(ang));
-              float roll=(1.0-smoothstep(topEl-0.09,topEl,elev))*smoothstep(-1.05,-0.80,ang)*(1.0-smoothstep(1.05,1.30,ang))*(1.0-smoothstep(1.02,1.10,vGearCol.g));
-              roll*=mix(1.0,smoothstep(0.36,0.48,elev+0.18*smoothstep(-0.95,-0.25,ang)),1.0-smoothstep(-0.45,-0.05,ang));
-              diffuseColor.rgb=mix(diffuseColor.rgb,gray,0.84*roll);
+              float topEl=0.78-0.26*smoothstep(0.50,1.20,abs(ang))-0.16*smoothstep(0.30,0.85,ang);
+              float roll=(1.0-smoothstep(topEl-0.018,topEl,elev))*smoothstep(-0.92,-0.86,ang)*(1.0-smoothstep(0.86,0.93,ang))*(1.0-smoothstep(1.02,1.10,vGearCol.g));
+              roll*=1.0-smoothstep(-0.02,0.0,vGearCol.g-mix(0.0,0.90,smoothstep(-0.90,-0.15,ang)));
+              diffuseColor.rgb=mix(diffuseColor.rgb,vec3(0.600,0.520,0.420),0.92*roll);
+              // The grey is the inside of the shell where the fringe lifts off the brow:
+              // matte, and shaded deepest just under the teal lip.
+              float under=roll*smoothstep(topEl-0.24,topEl-0.02,elev);
+              diffuseColor.rgb*=mix(1.0,0.82,roll*smoothstep(topEl-0.05,topEl-0.012,elev))*mix(1.0,0.80,roll*smoothstep(0.30,0.80,ang));
+              iwAO*=mix(1.0,0.80,under);
+              iwBobPlatedReturn=max(iwBobPlatedReturn,roll);
+              iwSwoopUnder=roll;
               // The short-side lock in front of the ear ends in a violet tip.
               float sideLock=smoothstep(-2.75,-2.50,ang)*(1.0-smoothstep(-1.02,-0.86,ang))*(1.0-smoothstep(1.02,1.10,vGearCol.g));
               diffuseColor.rgb=mix(diffuseColor.rgb,mix(vec3(0.38,0.30,0.58),vec3(0.62,0.56,0.78),smoothstep(-0.090,-0.140,head.y)),0.90*sideLock*smoothstep(-0.020,-0.080,head.y));
