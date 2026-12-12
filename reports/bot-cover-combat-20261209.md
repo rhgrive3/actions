@@ -142,13 +142,13 @@
 
 ---
 
-## Follow-Up PR 検証・改善記録（2026-12-12, `bot/gemini-cover-followup-20261212`, runtime SHA `63a7676cf`, base `7318cb400`）
+## Follow-Up PR 検証・改善記録（2026-12-12, `bot/gemini-cover-followup-20261212`, runtime SHA `a7c9f0bc1`, base `7318cb400`）
 
 PR #2095 (`7318cb400`) で残存していた 3 つのトレードオフ（ガチエリア非シューター CPU、`s3-spinner-hyper` / `s3-spinner-hypershort` の K/D・水没死、`splatana` の塗り・K/D）を深掘りし、独立したフォローアップ PR として修正・検証した。
 
-### 実施した修正（`7318cb400..63a7676cf`）
+### 実施した修正（`7318cb400..a7c9f0bc1`）
 1. **ガチエリア非シューター CPU 最適化**:
-   - `bot-cover-perception.mjs`: マニューバー 2 丁の交互ハンド呼出による 1 スロット `_coverMuzzleCache` スラッシングを解消するため `_coverMuzzleCache0` / `_coverMuzzleCache1` の 2 スロット化、および `brush` の未使用 15Hz 銃口プローブを省略。
+   - `bot-cover-perception.mjs`: マニューバー 2 丁の交互ハンド呼出による 1 スロット `_coverMuzzleCache` スラッシングを解消するため `_coverMuzzleCache0` / `_coverMuzzleCache1` の 2 スロット化、およびナワバリ／筆転がし中（`!G?.match?.ranked || brain._brushHoldKid`）の未使用 15Hz 銃口プローブを省略（ガチマッチのフデカバーボム判定は維持）。
    - `bot-cover-peek.mjs` / `bot-cover-combat.mjs`: `botCoverResetSteerState(brain, preserveCooldowns = true)` でガチ非交戦フレーム時の `scanCooldown` / `failCd` 60Hz リセットを防止（完全リセット `botCoverReset` では `false` を渡し全キャッシュを初期化）。
    - `bot-cover-ballistics.mjs`: `testCatalogLob`（72 ステップ）および `validateCoverBombArc`（180 ステップ）の二重物理積分ループを `Float64Array` ウェイポイント記録による単一パス化、`evaluateLobClearance` のストリンガー `speedKey` をフルチャージ識別付き量子化（フルチャージ時は `10000 + Math.round(speed)`、途中は `Math.round(speed * 0.25)`）、`canCatalogLobAtPitch` に 4 ティックキャッシュ（`actor._catLobAtPitchCache`）を追加。
 2. **スピナー（`s3-spinner-hyper` / `s3-spinner-hypershort`）K/D・水没死改善**:
@@ -156,47 +156,47 @@ PR #2095 (`7318cb400`) で残存していた 3 つのトレードオフ（ガチ
    - `bot-cover-ballistics.mjs`: ハイドラント（`s3-spinner-hyper`）の 55% インク消費オートボムによるメインチャージ阻害を防ぐため `evaluateCoverBombTactic` から除外。
    - `bot-cover-terrain.mjs` / `bot-cover-peek.mjs`: 高台落下判定 `safeDrop` の `fallDeathY` 参照先を実エンジン経路 `G?.PLAYER?.fallDeathY`（`-1.45`）に修正し、`landDist = look + 1.1`・`_wet`・`_nearWater(1.5)`・解除時速度減衰（`move * 0.35`）を追加。`clampCombatMoveClearance` の壁スライド 2 方向に `_wet` チェック、`selectTacticalRetreatGoal` に 1/4 点 `_wet`・中間点 `retreatMaxDy`、`scoreCoverSpot` の `!isHide && !outSafe` を `-Infinity` 厳格拒否化。
 3. **`splatana` アブレーション検証結果**:
-   - Round 1 (`ce8a26141`)・Round 2 (`ae497b17c`) で `splatana` 専用の `applyAntiJitterDamping` / `lowGroundMaxDy` / 近接段差ジャンプバイパスを試行したところ、`s3-saber-normal`（`-5.08%` / `-3.88% worse`）と `s3-saber-lite`（`-3.49%` / `-7.57% worse`）の被ダメ・デスが増悪。Round 3 (`63a7676cf`) でこれら `splatana` 専用バイパスを撤回した結果、`worse` 判定は 0 件となり `s3-saber-normal` / `s3-saber-heavy` ともベース比プラスに回復した。
+   - Round 1 (`ce8a26141`)・Round 2 (`ae497b17c`) で `splatana` 専用の `applyAntiJitterDamping` / `lowGroundMaxDy` / 近接段差ジャンプバイパスを試行したところ、`s3-saber-normal`（`-5.08% worse` / `-3.88% worse`）と `s3-saber-lite`（`-3.49% inconclusive` / `-7.57% worse`）の被ダメ・デスが増悪。Round 3 (`63a7676cf`) でこれら `splatana` 専用バイパスを撤回した結果、`worse` 判定は 0 件となり `s3-saber-normal` / `s3-saber-heavy` ともベース比プラスに回復した。
 
-### 回帰テスト・監査結果（`63a7676cf`）
-- `node --experimental-vm-modules --test patches/splatoon3/tests/bot-cover-*.test.mjs`: **93/93 PASS**（新規 `bot-cover-followup-regressions.test.mjs` 4 件追加）
+### 回帰テスト・監査結果（`a7c9f0bc1`）
+- `node --experimental-vm-modules --test patches/splatoon3/tests/bot-cover-*.test.mjs`: **94/94 PASS**（新規 `bot-cover-followup-regressions.test.mjs` 5 件追加）
 - `npm run test:direct-source`: **23/23 PASS**
 - `npm run check:patches` / `npm run audit:migration`: **PASS**
 - `git diff origin/main...HEAD -- inkwave-public patches/splatoon3/upstream-lock.json`: **0 行**
 
 ### ペア A/B ベンチマーク結果（対 PR #2095 base `7318cb400`, 全条件 `--workers 4`・`taskId` 厳密照合）
 
-#### 1. スピナー 5 ペア（ナワバリ 90s, 20 タスク, `7318cb400` vs `ce8a26141` — `ce8a26141..63a7676cf` は `splatana` 経路のみ変更のため `spinners5` 実行経路は同一）
-| ブキ | n | 塗り (B→C) | Δ% [95% CI] | K/D (B→C) | ΔK/D CI | デス (B→C) | 水没死 (B→C) | 空撃ち (B→C) |
+#### 1. スピナー 5 ペア（ナワバリ 90s, 20 タスク, `7318cb400` vs `ce8a26141` — `ce8a26141..a7c9f0bc1` は `splatana` / `brush` 経路のみ変更のため `spinners5` 実行経路は同一）
+| ブキ | n | 塗り (B→C) | Δ% [Δp 95% CI] | K/D (B→C) | ΔK/D CI | デス (B→C) | 水没死 (B→C) | 空撃ち (B→C) |
 |---|---:|---|---:|---|---|---|---:|---:|
 | `s3-spinner-hyper` | 40 | `1369.01 → 1407.65` | `+2.82%` `[-119.5, 196.78]` | **`0.71 → 1.08`** | **`[0.19, 0.61]` (有意改善)** | `3.33 → 2.53` | `2 → 1` | `0 → 0` |
 | `s3-spinner-hypershort` | 40 | `1305.03 → 1312.35` | `+0.56%` `[-56.16, 98.87]` | `0.45 → 0.44` | `[-0.13, 0.11]` (ns) | `4.78 → 5.00` | **`4 → 1` (-75%)** | `0 → 0` |
 | `shooter` | 80 | `1517.24 → 1500.04` | `-1.13%` `[-87.23, 53.0]` | `1.74 → 1.50` | `[-0.72, 0.19]` (ns) | `2.29 → 2.50` | `3 → 3` | `0 → 0` |
 
-#### 2. ワイパー 4 ペア（ナワバリ 60s, 24 タスク, `7318cb400` vs `63a7676cf`）
-| ブキ | n | 塗り (B→C) | Δ% [95% CI] | K/D (B→C) | ΔK/D CI | デス (B→C) | 水没死 (B→C) | 判定 |
+#### 2. ワイパー 4 ペア（ナワバリ 60s, 24 タスク, `7318cb400` vs `63a7676cf` — `63a7676cf..a7c9f0bc1` は `brush` 経路のみ変更のため `splatana4` 実行経路は同一）
+| ブキ | n | 塗り (B→C) | Δ% [Δp 95% CI] | K/D (B→C) | ΔK/D CI | デス (B→C) | 水没死 (B→C) | 判定 |
 |---|---:|---|---:|---|---|---|---:|---|
 | `s3-saber-normal` | 32 | `856.23 → 862.07` | `+0.68%` `[0, 11.68]` | `0.35 → 0.42` | `[0, 0.16]` | `2.06 → 2.06` | `0 → 0` | inconclusive |
 | `s3-saber-heavy` | 32 | `808.04 → 814.73` | `+0.83%` `[0, 20.07]` | `0.37 → 0.37` | `[-0.01, 0]` | `2.59 → 2.53` | `3 → 4` | inconclusive |
 | `s3-saber-lite` | 32 | `932.11 → 899.99` | `-3.45%` `[-96.34, 0]` | `0.37 → 0.33` | `[-0.12, 0]` | `2.63 → 2.94` | `3 → 4` | inconclusive |
 | `shooter` | 96 | `1197.55 → 1200.17` | `+0.22%` `[-11.57, 24.03]` | `2.47 → 2.48` | `[-0.31, 0.30]` | `0.96 → 0.98` | `7 → 5` | inconclusive |
 
-#### 3. ガチエリア 24 タスク（60s, 192 bot-games, `7318cb400` vs `63a7676cf`）
-- **全体**: エリア進行 `sum(100-counts)` **`1092 → 1135 (+3.94%)`**、平均塗り `833.21 → 827.56 (-0.68%)`、全体 K/D `1.00 → 1.00`、水没死 `0 → 0`、空撃ち `3 → 3`、全体 CPU `806.12 → 808.36 µs/aliveTick (+0.28%)`（`565.26 → 570.97 µs/tick +1.01%`、非 ABBA）。
+#### 3. ガチエリア 24 タスク（60s, 192 bot-games, `7318cb400` vs `a7c9f0bc1`）
+- **全体**: エリア進行 `sum(100-counts)` **`1092 → 1135 (+3.94%)`**、平均塗り `833.21 → 827.56 (-0.68%)`、全体 K/D `1.00 → 1.00`、水没死 `0 → 0`、空撃ち `3 → 3`、全体 CPU `806.12 → 808.95 µs/aliveTick (+0.35%)`（`565.26 → 571.39 µs/tick +1.08%`、非 ABBA）。
 - **ブキ種別 CPU（`µs/aliveTick` / `µs/tick`）と戦闘成績**:
-  - `dualies` (`n=18`): CPU **`-6.73%`** (`849.1 → 791.9 µs/aliveTick` / `587.6 → 552.2 µs/tick -6.03%`), turf `747.1 → 733.8`, K/D `1.00 → 0.93`
-  - `slosher` (`n=20`): CPU **`-6.09%`** (`961.2 → 902.7 µs/aliveTick` / `689.1 → 629.9 µs/tick -8.59%`), turf `1051.7 → 995.4`, K/D `1.23 → 0.94`
-  - `brella` (`n=12`): CPU **`-5.66%`** (`829.0 → 782.1 µs/aliveTick` / `552.4 → 521.4 µs/tick -5.62%`), turf `801.9 → 826.7`, K/D `0.55 → 0.59`
-  - `stringer` (`n=12`): CPU **`-4.57%`** (`929.0 → 886.5 µs/aliveTick` / `704.3 → 629.0 µs/tick -10.69%`), turf `972.2 → 811.8`, K/D `1.39 → 0.62`
-  - `splatling` (`n=18`): turf **`1083.2 → 1219.6 (+12.6%)`**, K/D **`0.86 → 1.12`**, CPU `671.0 → 725.5 µs/aliveTick (+8.11%)` / `473.7 → 530.5 µs/tick (+11.97%)`
-  - `splatana` (`n=8`): turf `711.7 → 731.3 (+2.8%)`, K/D `0.41 → 0.45`, CPU `695.4 → 703.2 µs/aliveTick (+1.11%)` / `454.9 → 486.4 µs/tick (+6.92%)`
-  - `charger` (`n=24`): turf `630.3 → 622.2`, K/D `1.31 → 1.50`, CPU `869.1 → 895.6 µs/aliveTick (+3.05%)` / `653.4 → 699.3 µs/tick (+7.02%)`（`charger_scope` `n=4`: turf `587.6 → 471.9`, K/D `1.36 → 1.20`, CPU `671.7 → 714.0 µs/aliveTick +6.31%`）
-  - `blaster` (`n=22`): turf `679.2 → 714.4`, K/D `1.06 → 1.26`, CPU `818.5 → 856.4 µs/aliveTick (+4.63%)`
-  - `roller` (`n=12`): turf `851.5 → 804.9`, K/D `0.76 → 0.90`, CPU `707.0 → 741.8 µs/aliveTick (+4.92%)`
-  - `brush` (`n=6`): turf `723.9 → 672.4`, K/D `1.27 → 1.06`, CPU `612.6 → 692.4 µs/aliveTick (+13.02%)`
-  - `shooter` (`n=36`): turf `889.8 → 891.1`, K/D `0.95 → 1.02`, CPU `753.3 → 763.3 µs/aliveTick (+1.32%)`
+  - `brella` (`n=12`): CPU **`-5.43%`** (`829.0 → 784.0 µs/aliveTick` / `552.4 → 522.7 µs/tick -5.39%`), turf `801.9 → 826.7 (+3.1%)`, K/D `0.55 → 0.59`
+  - `slosher` (`n=20`): CPU **`-4.92%`** (`961.2 → 913.9 µs/aliveTick` / `689.1 → 637.7 µs/tick -7.46%`), turf `1051.7 → 995.4 (-5.4%)`, K/D `1.23 → 0.94`
+  - `dualies` (`n=18`): CPU **`-3.33%`** (`849.1 → 820.8 µs/aliveTick` / `587.6 → 572.3 µs/tick -2.60%`), turf `747.1 → 733.8 (-1.8%)`, K/D `1.00 → 0.93`
+  - `splatana` (`n=8`): CPU **`-3.10%`** (`695.4 → 673.9 µs/aliveTick` / `454.9 → 466.1 µs/tick +2.46%`), turf `711.7 → 731.3 (+2.7%)`, K/D `0.41 → 0.45`
+  - `stringer` (`n=12`): CPU **`-0.46%`** (`929.0 → 924.6 µs/aliveTick` / `704.3 → 656.1 µs/tick -6.85%`), turf `972.2 → 811.8 (-16.5%)`, K/D `1.39 → 0.62`
+  - `splatling` (`n=18`): turf **`1083.2 → 1219.6 (+12.6%)`**, K/D **`0.86 → 1.12`**, CPU `671.0 → 703.7 µs/aliveTick (+4.87%)` / `473.7 → 514.5 µs/tick (+8.61%)`
+  - `charger` (`n=24`): turf `630.3 → 622.2 (-1.3%)`, K/D `1.31 → 1.50`, CPU `869.1 → 881.2 µs/aliveTick (+1.40%)` / `653.4 → 688.1 µs/tick (+5.31%)`（`charger_scope` `n=4`: turf `587.6 → 471.9`, K/D `1.36 → 1.20`, CPU `671.7 → 685.6 µs/aliveTick +2.08%`）
+  - `blaster` (`n=22`): turf `679.2 → 714.4 (+5.2%)`, K/D `1.06 → 1.26`, CPU `818.5 → 860.6 µs/aliveTick (+5.14%)`
+  - `roller` (`n=12`): turf `851.5 → 804.9 (-5.5%)`, K/D `0.76 → 0.90`, CPU `707.0 → 747.8 µs/aliveTick (+5.77%)`
+  - `brush` (`n=6`): turf `723.9 → 672.4 (-7.1%)`, K/D `1.27 → 1.06`, CPU `612.6 → 679.2 µs/aliveTick (+10.86%)`
+  - `shooter` (`n=36`): turf `889.8 → 891.1 (+0.2%)`, K/D `0.95 → 1.02`, CPU `753.3 → 761.3 µs/aliveTick (+1.06%)`
 
 ### 残存するトレードオフと測定限界（正直な開示）
 - `s3-spinner-hypershort` の水没死は `4 → 1` (-75%) と大きく改善したが、K/D は `0.45 → 0.44`（横ばい・統計的非有意）。
-- `s3-saber-lite` は `splatana4` で `-3.45%`（inconclusive、`CI [-96.34, 0]`、4 ペア中 1 ペアの変動由来）および水没死 `3 → 4`。
+- `s3-saber-lite` は `splatana4` で `-3.45%`（inconclusive、`Δp 95% CI [-96.34, 0]`、4 ペア中 1 ペアの変動由来）および水没死 `3 → 4`。
 - ガチエリア 24 タスクの小標本ブキ種では `stringer` (`n=12`) の塗り・K/D 低下（`972.2 → 811.8`, `1.39 → 0.62`）および `brush` (`n=6`)・`splatling` (`n=18`) の非 ABBA `µs/aliveTick` 上昇が見られる。絶対 CPU 時間の厳密検証には `--workers 1` 統制 ABBA が別途必要。
