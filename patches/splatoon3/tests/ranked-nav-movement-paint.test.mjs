@@ -868,3 +868,37 @@ test('Surfaced by the water-edge guard: walks near water for a moment instead of
   });
   assert.equal(f.actor.intent.squid, true);
 });
+
+test('A swimming bot surfaces before a dry band even when the far probe is already past it', () => {
+  for (const hz of [30, 60, 120, 144]) {
+    const { actor, brain, G, setEntryPaintState } = makeFixture({ groundTeam: 1, fwdOwn: 0.9 });
+    const move = makeMove(0, 1);
+    const goal = { pos: [0, 0, 20], action: 'ride' };
+    const ctx = { action: 'ride', horizontal: 20, weaponRange: 12 };
+    applyRankedNavMovementPaint(brain, 1 / hz, move, { x: 0, y: 0, z: 20 }, goal, { mode: 'tower' }, {}, G, ctx);
+    assert.equal(actor.intent.squid, true);
+    actor.form = 'squid';
+    actor._s3BotForm = { squid: true, t: 1 };
+    // Far probe sees own ink beyond the band; the band is just ahead.
+    // Past the 0.4 s swim hold window that follows the dive.
+    setEntryPaintState(0.1, 0);
+    actor.pos.z = 0.5;
+    brain.t += 0.5;
+    applyRankedNavMovementPaint(brain, 1 / hz, move, { x: 0, y: 0, z: 20 }, goal, { mode: 'tower' }, {}, G, ctx);
+    assert.equal(actor.intent.squid, false, `${hz} Hz`);
+    assert.equal(brain._rkNavPrevState, 'paint', `${hz} Hz`);
+  }
+});
+
+test('Refilling bot surfaced by the water-edge guard walks at 0.35 input with water ahead', () => {
+  const f = makeFixture({ groundTeam: 1, fwdOwn: 0.85, ink: 10, weaponRunner: { moveSpeed: () => 6 } });
+  f.brain._wet = (x, z) => z > 1.5;
+  f.brain._rkNavWaterSurfaceUntil = 1.0 + WATER_GUARD_SURFACE_SEC;
+  const move = makeMove(0, 1);
+  applyRankedNavMovementPaint(f.brain, 1 / 60, move, { x: 0, y: 0, z: 20 }, { pos: [0, 0, 20], action: 'paint' }, { mode: 'zones' }, {}, f.G, {
+    action: 'paint', horizontal: 20, weaponRange: 12,
+  });
+  assert.equal(f.actor.intent.squid, false);
+  assert.equal(f.actor.intent.fire, false);
+  assert.ok(Math.abs(Math.hypot(move.x, move.z) - 0.35) < 1e-9, `move ${Math.hypot(move.x, move.z)}`);
+});

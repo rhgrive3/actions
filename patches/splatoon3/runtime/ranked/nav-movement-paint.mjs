@@ -414,6 +414,9 @@ export function applyRankedNavMovementPaint(brain, dt, move, target, goal, engin
     it.squid = swimNearWater || !waterSlowActive;
     if (swimNearWater && waterSlowActive) {
       applyWaterSwimScale(brain, a, move, waterAhead ? 0.35 : 1, ctx.swimTopSpeed, nowT, waterAhead ? WATER_AHEAD_SWIM_CAP : Infinity);
+    } else if (waterAhead) {
+      // Surfaced (objective handoff, or just surfaced by the water-edge guard): walk slowly, as in the swim branch.
+      move.set?.(move.x * 0.35, 0, move.z * 0.35);
     }
     const enemyStopThresh = action === 'collect' ? 0.35 : 0.15;
     if (cache.fwdN > 0 && (cache.fwdEnemy >= enemyStopThresh || (!isClamTempoAction && cache.fwdOwn < 0.45) || (isClamTempoAction && cache.fwdOwn < 0.45 && inkFrac <= 0.04))) {
@@ -438,12 +441,14 @@ export function applyRankedNavMovementPaint(brain, dt, move, target, goal, engin
   // Diving from the surface onto a scrap of own ink: paint the gap ahead instead.
   // Already swimming: keep swimming up to the edge of own ink, and surface there,
   // not as soon as the far probe first sees dry or enemy ink.
+  // While swimming on own ink the ground just ahead decides alone: the far probe
+  // can already be past a dry band that the bot has yet to reach.
   const swimming = a.form === 'squid' && brain._rkNavPrevState === 'swim';
-  if (!needTransitPaint && onOwnInk && !swimming && a.form !== 'squid'
+  if (onOwnInk && swimming) {
+    needTransitPaint = !ownInkJustAhead(brain, a, G, moveYaw);
+  } else if (!needTransitPaint && onOwnInk && a.form !== 'squid'
     && inkFrac > 0.08 && !ownInkJustAhead(brain, a, G, moveYaw)) {
     needTransitPaint = true;
-  } else if (needTransitPaint && onOwnInk && swimming && ownInkJustAhead(brain, a, G, moveYaw)) {
-    needTransitPaint = false;
   }
 
   const minPaintInk = onEnemyInk ? 0.03 : 0.08;
