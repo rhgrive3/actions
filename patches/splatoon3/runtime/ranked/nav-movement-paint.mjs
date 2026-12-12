@@ -60,12 +60,13 @@ export const SWIM_ENTRY_PROBE_RADIUS = 0.6;
 export const SWIM_ENTRY_MIN_OWN = 0.6;
 const _entryScratch = { own: 0, enemy: 0, empty: 1, n: 0 };
 const ENTRY_PROBE_MOVE_SQ = 0.3 * 0.3;
-// Cached like the forward probe: re-sampled after 0.3 m, a turn, PROBE_TIME_INTERVAL
-// or a change of the ground underfoot.
+// Returns 'own', 'dry' (dry or enemy ink) or 'none' (no turf cells). Cached like the
+// forward probe, but re-sampled after 0.3 m (the forward probe: 1.2 m), a turn,
+// PROBE_TIME_INTERVAL or a change of the ground underfoot.
 export function ownInkJustAhead(brain, actor, G, moveYaw) {
   const paint = G?.paint;
-  if (!paint || typeof paint.regionStats !== 'function' || !actor?.pos) return true;
-  const c = brain._rkNavEntryProbe || (brain._rkNavEntryProbe = { paint: null, team: -1, x: NaN, z: NaN, yaw: NaN, t: -9, g: -1, ok: true });
+  if (!paint || typeof paint.regionStats !== 'function' || !actor?.pos) return 'own';
+  const c = brain._rkNavEntryProbe || (brain._rkNavEntryProbe = { paint: null, team: -1, x: NaN, z: NaN, yaw: NaN, t: -9, g: -1, ok: 'own' });
   const nowT = Number.isFinite(brain.t) ? brain.t : (Number.isFinite(G?.time) ? G.time : 0);
   const dx = actor.pos.x - c.x, dz = actor.pos.z - c.z;
   const fresh = c.paint === paint && c.team === actor.team && c.g === actor.groundTeam
@@ -78,8 +79,9 @@ export function ownInkJustAhead(brain, actor, G, moveYaw) {
   const st = paint.regionStats(nx, ny, nz, SWIM_ENTRY_PROBE_RADIUS, actor.team, _entryScratch) || _entryScratch;
   c.paint = paint; c.team = actor.team; c.g = actor.groundTeam;
   c.x = actor.pos.x; c.z = actor.pos.z; c.yaw = moveYaw; c.t = nowT;
-  // No turf cells there (a ledge, a grate, a gap): nothing to say against diving.
-  c.ok = !(finite(st.n, 0) > 0) || (finite(st.own, 0) >= SWIM_ENTRY_MIN_OWN && finite(st.enemy, 0) < 0.08);
+  // 'none': no turf cells there (water, a grate, uninkable floor), nothing to swim in.
+  c.ok = !(finite(st.n, 0) > 0) ? 'none'
+    : (finite(st.own, 0) >= SWIM_ENTRY_MIN_OWN && finite(st.enemy, 0) < 0.08) ? 'own' : 'dry';
   return c.ok;
 }
 
@@ -443,12 +445,18 @@ export function applyRankedNavMovementPaint(brain, dt, move, target, goal, engin
   // not as soon as the far probe first sees dry or enemy ink.
   // While swimming on own ink the ground just ahead decides alone: the far probe
   // can already be past a dry band that the bot has yet to reach.
+  // Nothing to swim in just ahead (water, a grate, uninkable floor): a surfaced bot
+  // does not dive there, and a swimming bot leaves it to the far probe.
   const swimming = a.form === 'squid' && brain._rkNavPrevState === 'swim';
+  let blockSwimEntry = false;
   if (onOwnInk && swimming) {
-    needTransitPaint = !ownInkJustAhead(brain, a, G, moveYaw);
-  } else if (!needTransitPaint && onOwnInk && a.form !== 'squid'
-    && inkFrac > 0.08 && !ownInkJustAhead(brain, a, G, moveYaw)) {
-    needTransitPaint = true;
+    const near = ownInkJustAhead(brain, a, G, moveYaw);
+    if (near !== 'none') needTransitPaint = near === 'dry';
+  } else if (!needTransitPaint && onOwnInk && a.form !== 'squid') {
+    const near = ownInkJustAhead(brain, a, G, moveYaw);
+    if (near === 'none') blockSwimEntry = true;
+    else if (near === 'dry' && inkFrac > 0.08) needTransitPaint = true;
+    else if (near === 'dry') blockSwimEntry = true;
   }
 
   const minPaintInk = onEnemyInk ? 0.03 : 0.08;
@@ -499,7 +507,7 @@ export function applyRankedNavMovementPaint(brain, dt, move, target, goal, engin
 
   // 5. TRANSIT_SWIM: own ink underfoot & ahead (or airborne from swim), no active charge -> swim cleanly.
   if ((onOwnInk || (airborne && !airborneOverWater && brain._rkNavPrevState === 'swim'))
-    && !needTransitPaint && !holdingCharge && !brain._coolerPickupPending && !climbCdActive) {
+    && !needTransitPaint && !blockSwimEntry && !holdingCharge && !brain._coolerPickupPending && !climbCdActive) {
     it.fire = false;
     // Water ahead: keep swimming at the speed the surfaced bot used to walk there
     // (0.35 input) instead of walking on own ink; during the 0.5 s latch after the
@@ -516,6 +524,16 @@ export function applyRankedNavMovementPaint(brain, dt, move, target, goal, engin
       brain._rkNavStateHoldUntil = Math.max(finite(brain._rkNavStateHoldUntil, 0), nowT + 0.40);
     }
     brain._rkNavPrevState = 'swim';
+    return { handled: true, wantYaw: moveYaw, wantPitch: -0.05 };
+  }
+
+  // 5b. Own ink underfoot but nothing to swim in just ahead (see blockSwimEntry):
+  // walk across, slowly with water ahead, as the surfaced swim branch does.
+  if (blockSwimEntry && !needTransitPaint && !holdingCharge) {
+    it.fire = false;
+    it.squid = false;
+    if (waterAhead) move.set?.(move.x * 0.35, 0, move.z * 0.35);
+    brain._rkNavPrevState = 'walk';
     return { handled: true, wantYaw: moveYaw, wantPitch: -0.05 };
   }
 

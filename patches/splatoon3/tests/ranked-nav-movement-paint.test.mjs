@@ -457,7 +457,7 @@ test('Forward probe cache throttles regionStats calls and clearRankedTransitLatc
   }
   assert.equal(getProbeCalls(), 1);
   // The swim-entry probe is throttled the same way.
-  assert.ok(getEntryProbeCalls() <= 1, `entry probe calls ${getEntryProbeCalls()}`);
+  assert.equal(getEntryProbeCalls(), 1);
 
   // Moving > 1.2m triggers resample
   actor.pos.z = 1.5;
@@ -901,4 +901,36 @@ test('Refilling bot surfaced by the water-edge guard walks at 0.35 input with wa
   assert.equal(f.actor.intent.squid, false);
   assert.equal(f.actor.intent.fire, false);
   assert.ok(Math.abs(Math.hypot(move.x, move.z) - 0.35) < 1e-9, `move ${Math.hypot(move.x, move.z)}`);
+});
+
+test('No turf just ahead (water, grate, uninkable floor): a surfaced bot walks across instead of diving', () => {
+  for (const hz of [30, 60, 120, 144]) {
+    const { actor, brain, G, setEntryPaintState } = makeFixture({ groundTeam: 1, fwdOwn: 0.9 });
+    setEntryPaintState(0, 0, 0);
+    const move = makeMove(0, 1);
+    const goal = { pos: [0, 0, 20], action: 'ride' };
+    const ctx = { action: 'ride', horizontal: 20, weaponRange: 12 };
+    for (let i = 0; i < 4; i++) {
+      brain.t = 1 + i / hz;
+      const r = applyRankedNavMovementPaint(brain, 1 / hz, move, { x: 0, y: 0, z: 20 }, goal, { mode: 'tower' }, {}, G, ctx);
+      assert.equal(r.handled, true, `${hz} Hz`);
+      assert.equal(actor.intent.squid, false, `${hz} Hz tick ${i}`);
+      assert.equal(actor.intent.fire, false, `${hz} Hz tick ${i}`);
+    }
+  }
+});
+
+test('No turf just ahead while swimming: the far probe still decides', () => {
+  const { actor, brain, G, setEntryPaintState } = makeFixture({ groundTeam: 1, fwdOwn: 0.9 });
+  const move = makeMove(0, 1);
+  const goal = { pos: [0, 0, 20], action: 'ride' };
+  const ctx = { action: 'ride', horizontal: 20, weaponRange: 12 };
+  applyRankedNavMovementPaint(brain, 1 / 60, move, { x: 0, y: 0, z: 20 }, goal, { mode: 'tower' }, {}, G, ctx);
+  actor.form = 'squid';
+  actor._s3BotForm = { squid: true, t: 1 };
+  setEntryPaintState(0, 0, 0);
+  actor.pos.z = 0.5;
+  brain.t += 0.5;
+  applyRankedNavMovementPaint(brain, 1 / 60, move, { x: 0, y: 0, z: 20 }, goal, { mode: 'tower' }, {}, G, ctx);
+  assert.equal(actor.intent.squid, true);
 });
