@@ -39,6 +39,42 @@ function publishIndexRange(attribute, dirty, count) {
  attribute.needsUpdate=true;
 }
 
+// Exact broad phase for the fine tile experiment. Index actual triangle
+// bounds, not centroid cells: boundary-crossing triangles must not disappear.
+// Invalid bounds retain the original full scan rather than dropping candidates.
+function buildInkChunkBoundsTree(chunks) {
+ const entries=[];
+ for(let i=0;i<chunks.length;i++){
+  const b=chunks[i].boundingBox;
+  const bounds=[b.min.x,b.min.y,b.min.z,b.max.x,b.max.y,b.max.z];
+  if(!bounds.every(Number.isFinite)||bounds.slice(0,3).some((v,k)=>v>bounds[k+3]))return null;
+  entries.push({i,bounds});
+ }
+ const build=items=>{
+  const bounds=[Infinity,Infinity,Infinity,-Infinity,-Infinity,-Infinity];
+  for(const {bounds:b} of items)for(let k=0;k<3;k++){
+   bounds[k]=Math.min(bounds[k],b[k]);bounds[k+3]=Math.max(bounds[k+3],b[k+3]);
+  }
+  if(items.length<=8)return {bounds,items};
+  let axis=0;for(let k=1;k<3;k++)if(bounds[k+3]-bounds[k]>bounds[axis+3]-bounds[axis])axis=k;
+  items.sort((a,b)=>(a.bounds[axis]*.5+a.bounds[axis+3]*.5)-(b.bounds[axis]*.5+b.bounds[axis+3]*.5)||a.i-b.i);
+  const mid=items.length>>>1;
+  return {bounds,left:build(items.slice(0,mid)),right:build(items.slice(mid))};
+ };
+ return entries.length?build(entries):null;
+}
+function queryInkChunkBoundsTree(tree,loX,loY,loZ,hiX,hiY,hiZ) {
+ const intersects=b=>!(loX>b[3]||hiX<b[0]||loY>b[4]||hiY<b[1]||loZ>b[5]||hiZ<b[2]);
+ const list=[],stack=[tree];
+ while(stack.length){
+  const node=stack.pop();if(!intersects(node.bounds))continue;
+  if(node.items){for(const entry of node.items)if(intersects(entry.bounds))list.push(entry.i);}
+  else stack.push(node.right,node.left);
+ }
+ // Preserve the exact original traversal order, including fallback semantics.
+ return list.sort((a,b)=>a-b);
+}
+
 /** Rendering partition only: each original triangle appears once, with shared
  * source attributes and no clipped, simplified or regenerated positions. A
  * triangle crossing a tile boundary stays whole; its actual bounds control
@@ -98,7 +134,7 @@ export class NativeInkMesh extends THREE.Mesh {
     const chunks=await consumeNativeWorkAsync(partitionNativeInkSteps(geometry,tileSize,triangleTile,true),work);
     return new NativeInkMesh(geometry,material,tileSize,{...options,preparedPartition:{geometry,triangleTile,chunks}});
   }
-  constructor(geometry, material, tileSize = 16, {willBindPaint=false,preparedPartition=null} = {}) {
+  constructor(geometry, material, tileSize = 16, {willBindPaint=false,preparedPartition=null,sparseTiles=false} = {}) {
     super(geometry, material);
     this.name = 'native-game-ink';
     this.tileSize = tileSize;
@@ -108,6 +144,8 @@ export class NativeInkMesh extends THREE.Mesh {
     this._faceCulling = true;
     this._ready = true;
     this._deferRunTables=willBindPaint;
+    this._sparseTiles=sparseTiles;
+    this.nativeInkSelectionMetrics=sparseTiles?{tileChecks:0,fullScanChecks:0,selections:0}:null;
     this._preparedPartition=preparedPartition;
     this.geometry = geometry;
     this.onBeforeRender = (_renderer, scene, camera) => {
@@ -166,6 +204,7 @@ export class NativeInkMesh extends THREE.Mesh {
     this._disposeChunks();
     this._geometry = next;
     this.chunks = chunks;
+    this._chunkBoundsTree=null;
     this._visible = new Uint8Array(chunks.length).fill(255);
     // Tile IDs have a smaller domain than vertex offsets. Keep the public
     // partition output Uint32, then narrow only after the actual tile count.
@@ -206,15 +245,17 @@ export class NativeInkMesh extends THREE.Mesh {
     const mesh = this, push = paint._pushQuad, clear = paint.clear;
     this._painted = new Uint8Array(this.chunks.length);
     this._paintedCount = 0;
+    this._paintedTileIds=this._sparseTiles?[]:null;
     this._bindFaces(paint);
     // Binding an already painted atlas must not hide previously stored ink.
     if (!knownEmpty && paint.grid?.some?.(value => value !== 0)) {
       this._painted.fill(1);
       this._paintedCount = this._painted.length;
+      this._paintedTileIds=null;
       this._facePainted?.fill(1);this._paintedFaceWords?.fill(0xffffffff);
     }
     this._lastViewValid = false;
-    this._visible.fill(255);
+    this._visible.fill(this._paintedTileIds?0:255);
     const wrappedPush = function(f, u0, u1, v0, v1) {
       const result = push.apply(this, arguments);
       const a = f?.atlas;
@@ -261,6 +302,7 @@ export class NativeInkMesh extends THREE.Mesh {
     if(detail){
       Object.assign(uniforms,detail.uniforms);
       material.vertexShader='attribute vec2 paintUv; attribute float nativeDetailPlane; varying vec2 vPaintUv; varying float vNativeDetailPlane; varying vec3 vWPos; varying vec3 vWNorm; void main(){vPaintUv=paintUv;vNativeDetailPlane=nativeDetailPlane;vWPos=(modelMatrix*vec4(position,1.0)).xyz;vWNorm=normalize(mat3(modelMatrix)*normal);gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}';
+      material.vertexShader=detail.decoratePageMaskVertex?.(material.vertexShader,true)||material.vertexShader;
       material.fragmentShader=detail.decorate('uniform sampler2D uPaint; varying vec2 vPaintUv; varying vec3 vWPos; varying vec3 vWNorm; ',true);
     }
     Object.defineProperty(material,'visible',{configurable:true,get(){return !!renderer.getRenderTarget?.()?.stencilBuffer;}});
@@ -284,10 +326,11 @@ export class NativeInkMesh extends THREE.Mesh {
     if (!this._painted) return;
     this._painted.fill(0);
     this._paintedCount = 0;
+    this._paintedTileIds=this._sparseTiles?[]:null;
     this._facePainted?.fill(0);this._paintedFaceWords?.fill(0);
     this._faceDirty = true;
     this._lastViewValid = false;
-    this._visible.fill(255);
+    this._visible.fill(this._paintedTileIds?0:255);
   }
 
   _markPaintBounds(face, u0, u1, v0, v1) {
@@ -299,6 +342,7 @@ export class NativeInkMesh extends THREE.Mesh {
     if (!o || !u || !v) {
       this._painted.fill(1);
       this._paintedCount = this._painted.length;
+      this._paintedTileIds=null;
       this._lastViewValid = false;
       return;
     }
@@ -311,6 +355,7 @@ export class NativeInkMesh extends THREE.Mesh {
     if (!(Number.isFinite(loX)&&Number.isFinite(hiX)&&Number.isFinite(loY)&&Number.isFinite(hiY)&&Number.isFinite(loZ)&&Number.isFinite(hiZ))) {
       this._painted.fill(1);
       this._paintedCount = this._painted.length;
+      this._paintedTileIds=null;
       this._lastViewValid = false;
       return;
     }
@@ -327,7 +372,9 @@ export class NativeInkMesh extends THREE.Mesh {
       intersectsSource = true;
       if (this._painted[i]) continue;
       this._painted[i] = 1;
+      this._paintedTileIds?.push(i);
       this._paintedCount++;
+      if(this._paintedCount===this._painted.length)this._paintedTileIds=null;
       changed = true;
     }
     // If exporter paint/geometry coordinates ever diverge, favour visible
@@ -335,6 +382,7 @@ export class NativeInkMesh extends THREE.Mesh {
     if (!intersectsSource && this.chunks.length) {
       this._painted.fill(1);
       this._paintedCount = this._painted.length;
+      this._paintedTileIds=null;
       changed = true;
     }
     if (changed) this._lastViewValid = false;
@@ -361,11 +409,21 @@ export class NativeInkMesh extends THREE.Mesh {
     const lists = this._faceChunkLists || (this._faceChunkLists = new Map());
     const e = lists.get(face);
     if (e && e.chunks === this.chunks && e.loX === loX && e.hiX === hiX && e.loY === loY && e.hiY === hiY && e.loZ === loZ && e.hiZ === hiZ) return e.list;
-    const list = [];
-    for (let i = 0; i < this.chunks.length; i++) {
-      const b = this.chunks[i].boundingBox;
-      if (loX > b.max.x || hiX < b.min.x || loY > b.max.y || hiY < b.min.y || loZ > b.max.z || hiZ < b.min.z) continue;
-      list.push(i);
+    // Only the experimental fine partition uses the broad phase; keep the
+    // normal URL's path unchanged. Cache lifetime follows geometry identity.
+    let list=null;
+    if(this._sparseTiles&&this.chunks.length>=32){
+      let cache=this._chunkBoundsTree;
+      if(cache?.chunks!==this.chunks)cache=this._chunkBoundsTree={chunks:this.chunks,tree:buildInkChunkBoundsTree(this.chunks)};
+      if(cache.tree)list=queryInkChunkBoundsTree(cache.tree,loX,loY,loZ,hiX,hiY,hiZ);
+    }
+    if(list===null){
+      list=[];
+      for (let i = 0; i < this.chunks.length; i++) {
+        const b = this.chunks[i].boundingBox;
+        if (loX > b.max.x || hiX < b.min.x || loY > b.max.y || hiY < b.min.y || loZ > b.max.z || hiZ < b.min.z) continue;
+        list.push(i);
+      }
     }
     lists.set(face, { chunks: this.chunks, loX, hiX, loY, hiY, loZ, hiZ, list });
     return list;
@@ -432,6 +490,7 @@ export class NativeInkMesh extends THREE.Mesh {
     // A face-list entry retains its face, chunks and their shared attributes.
     // Keep this cache within one paint binding/geometry lifetime.
     this._faceChunkLists=null;
+    this._paintedTileIds=null;
     this._faceIndex = this._faceStart = this._facePainted = this._paintedFaceWords = this._faceSingleTile = null;
     const binding = this._paintBinding;
     if (!binding) return;
@@ -475,7 +534,10 @@ export class NativeInkMesh extends THREE.Mesh {
     );
 
     let changed = false, visibleCount = 0;
-    for (let tile = 0; tile < this.chunks.length; tile++) {
+    const sparse=this._paintedTileIds,scanCount=sparse?sparse.length:this.chunks.length;
+    if(this.nativeInkSelectionMetrics){this.nativeInkSelectionMetrics.tileChecks+=scanCount;this.nativeInkSelectionMetrics.fullScanChecks+=this.chunks.length;this.nativeInkSelectionMetrics.selections++;}
+    for (let slot = 0; slot < scanCount; slot++) {
+      const tile=sparse?sparse[slot]:slot;
       const visible = (this._painted === null || this._painted[tile]) &&
         this._frustum.intersectsSphere(this.chunks[tile].boundingSphere) ? 1 : 0;
       if (visible !== this._visible[tile]) changed = true;
@@ -612,6 +674,7 @@ export class NativeInkMesh extends THREE.Mesh {
     this._geometry = null;
     this._triangleTile = this._runTiles = this._runStarts = this._runEnds = null;
     this._drawIndex = this._visible = this._painted = null;
+    this._chunkBoundsTree=null;
     this._indexDirty = null;
     this._paintedCount = 0;
   }

@@ -269,6 +269,8 @@ export class NativePaintDetail {
       uNativeBaseSize: { value: paint.size }, uNativeBasePpm: { value: paint.ppm },
     };
     this.enabled = true;
+    const search=globalThis.location?.search;
+    this.vertexPageMask=typeof search==='string'&&new URLSearchParams(search).get('nativeInkPageMask')==='1';
     this.emit = paint._emitGrowth;
     const detail = this, release = paint._releaseSplatGrowth, clear = paint.clear, dispose = paint.dispose, flush = paint.flush;
     paint._emitGrowth = function(g, tn, dT, dripOnly, bodyOnly = false) {
@@ -721,8 +723,21 @@ export class NativePaintDetail {
     this.paint.nativeDetail=null;
   }
 
+  // The plane ID is constant on every emitted chart triangle. Compute the
+  // ready-page candidates per vertex, and retain the original fragment
+  // predicate when the interpolation is unexpectedly not in that ID's range.
+  // Do not move position-based page selection or any derivative instruction.
+  decoratePageMaskVertex(vertex,stencil=false){
+    if(!this.vertexPageMask)return vertex;
+    if(stencil)return PAGE_MASK_VERTEX+'\n'+vertex.replace('void main(){','void main(){iwSetPageMask(nativeDetailPlane);');
+    return vertex.replace('#include <common>','#include <common>\n'+PAGE_MASK_VERTEX)
+      .replace('vNativeDetailPlane = nativeDetailPlane;','vNativeDetailPlane = nativeDetailPlane;\niwSetPageMask(nativeDetailPlane);');
+  }
   decorate(fragment, stencil=false) {
-    if(stencil)return '#define IW_NATIVE_DETAIL_STENCIL\n'+fragment+NATIVE_DETAIL_GLSL+'\nvoid main(){iwPrepareNativePaint();if(iwPaintSample(iwPaintUv).a<0.015)discard;gl_FragColor=vec4(0.0);}';
+    const detailGLSL=this.vertexPageMask?NATIVE_DETAIL_GLSL.replace('varying float vNativeDetailPlane;','varying float vNativeDetailPlane;\nflat varying highp uint vNativePageMask;\nflat varying highp float vNativeMaskPlane;')
+      .replace('if(vNativeDetailPlane>=0.25&&uNativeDetailCount>0){','bool maskSafe=abs(vNativeDetailPlane-vNativeMaskPlane)<0.25&&vNativeMaskPlane>=0.5;\n if(vNativeDetailPlane>=0.25&&uNativeDetailCount>0&&(!maskSafe||vNativePageMask!=0u)){')
+      .replace('   vec4 page=uNativeDetailPages[i],u=uNativeDetailU[i],v=uNativeDetailV[i];\n   if(page.w<0.5||abs(page.w-vNativeDetailPlane)>0.25)continue;','   if(maskSafe){if((vNativePageMask & (1u<<uint(i)))==0u)continue;}\n   else {vec4 page=uNativeDetailPages[i];if(page.w<0.5||abs(page.w-vNativeDetailPlane)>0.25)continue;}\n   vec4 u=uNativeDetailU[i],v=uNativeDetailV[i];'):NATIVE_DETAIL_GLSL;
+    if(stencil)return '#define IW_NATIVE_DETAIL_STENCIL\n'+fragment+detailGLSL+'\nvoid main(){iwPrepareNativePaint();if(iwPaintSample(iwPaintUv).a<0.015)discard;gl_FragColor=vec4(0.0);}';
     fragment=fragment.replace(/\bvPaintUv\b/g,'iwPaintUv').replace('varying vec2 iwPaintUv;','varying vec2 vPaintUv;')
       .replace(/\buAtlasSize\b/g,'iwPaintSize').replace('uniform float iwPaintSize;','uniform float uAtlasSize;')
       .replace(/\buTexel\b/g,'iwPaintTexel').replace('uniform float iwPaintTexel;','uniform float uTexel;')
@@ -751,10 +766,26 @@ export class NativePaintDetail {
       )
       .replace('vec3 team = mix(uTeamA, uTeamB, tm);','if (iwDetailActive) gInkD = iwPlaneToFace * gInkD;\n    vec3 team = mix(uTeamA, uTeamB, tm);')
       .replace('vec2 outN = -gradA / max(length(gradA), 1e-4);','vec2 outN = -(iwDetailActive ? (iwPlaneToFace * gradA) : gradA) / max(length(gradA), 1e-4);');
-    fragment=fragment.replace('uniform float uInkClock;',NATIVE_DETAIL_GLSL+'\nuniform float uInkClock;');
+    fragment=fragment.replace('uniform float uInkClock;',detailGLSL+'\nuniform float uInkClock;');
     return fragment.replace('void main() {','void main() {\n iwPrepareNativePaint();');
   }
 }
+
+const PAGE_MASK_VERTEX=`
+uniform vec4 uNativeDetailPages[16];
+uniform int uNativeDetailCount;
+flat varying highp uint vNativePageMask;
+flat varying highp float vNativeMaskPlane;
+void iwSetPageMask(float plane){
+ vNativeMaskPlane=plane;vNativePageMask=0u;
+ if(plane<0.5)return;
+ for(int i=0;i<16;i++){
+  if(i>=uNativeDetailCount)break;
+  float id=uNativeDetailPages[i].w;
+  if(id>=0.5&&abs(id-plane)<=0.25)vNativePageMask|=(1u<<uint(i));
+ }
+}
+`;
 
 const NATIVE_DETAIL_GLSL=`
 uniform sampler2D uNativeDetailPaint;

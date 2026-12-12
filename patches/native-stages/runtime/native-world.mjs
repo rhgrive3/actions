@@ -139,7 +139,13 @@ export function buildNativeWorld(game,map,current){
   // Constrained stages must not clone large derived arrays through IndexedDB during activation.
   const data=await nativeLoad.loadNativeData(map.id,signal,{constrained:!!game.mobile?.touch});if(!current())return;
   status.update('textures');
-  const level=NativeLevel.create?await NativeLevel.create(data,{signal,current}):new NativeLevel(data);
+  // Only the source/profile that passed the strict comparison is admitted.
+  // All rejected and unmeasured stages keep the exact original path.
+  const search=globalThis.location?.search;
+  const disabled=typeof search!=='string'||new URLSearchParams(search).get('nativeRenderOpt')!=='1';
+  const admitDisplay=(settingsQuality,mobile)=>!!nativeDisplay.optimizationAdmitted?.(map.id,data.manifest.sourceSha256,settingsQuality,mobile,disabled);
+  const optimization=admitDisplay(game.settings.quality,game.mobile);
+  const level=NativeLevel.create?await NativeLevel.create(data,{signal,current,optimization}):new NativeLevel(data,{optimization});
   if(signal.aborted||!current())throw new DOMException('Aborted','AbortError');
   const physics=new NativePhysics(level);
   // A previous context loss on a native stage lowers this load's budget.
@@ -173,7 +179,7 @@ export function buildNativeWorld(game,map,current){
   const textures=await nativeLoad.loadNativeTextures(map.id,data,G.renderer,quality,signal,textureCaps);
   pendingTextures=textures;
   try{
-   display=nativeDisplay.create?await nativeDisplay.create(data,textures,quality,{signal,current}):nativeDisplay(data,textures,quality);
+   display=nativeDisplay.create?await nativeDisplay.create(data,textures,quality,{signal,current,optimization}):nativeDisplay(data,textures,quality,{optimization});
    pendingTextures=null;
   }finally{
    safely(()=>textures._releaseWorkers?.(),'texture workers');
@@ -202,7 +208,10 @@ export function buildNativeWorld(game,map,current){
   let shaderWarmMilliseconds=performance.now()-warmStart;
   level.nativePaint=paint;
   inkGeometry=nativeInkGeometry.create?await nativeInkGeometry.create(level,paint,{signal,current}):nativeInkGeometry(level,paint);inkMat=nativeInkMaterial(paint,null,game.texlib);
-  inkMesh=NativeInkMesh.create?await NativeInkMesh.create(inkGeometry,inkMat,16,{willBindPaint:true},{signal,current}):new NativeInkMesh(inkGeometry,inkMat,16,{willBindPaint:true});
+  // Same source triangles, bounds and paint marks: only partition granularity changes.
+  const perfQuery=typeof globalThis.location?.search==='string'?new URLSearchParams(globalThis.location.search).get('nativePerfExperiment'):null;
+  const inkTileSize=perfQuery==='ink-tiles'?4:16;
+  inkMesh=NativeInkMesh.create?await NativeInkMesh.create(inkGeometry,inkMat,inkTileSize,{willBindPaint:true,sparseTiles:perfQuery==='ink-tiles'},{signal,current}):new NativeInkMesh(inkGeometry,inkMat,inkTileSize,{willBindPaint:true,sparseTiles:perfQuery==='ink-tiles'});
   inkMesh.bindPaint(paint,{knownEmpty:true});
   if(signal.aborted||!current())throw new DOMException('Aborted','AbortError');
   // Link the stage's display/ink programs now (parallel compile where
@@ -228,15 +237,48 @@ export function buildNativeWorld(game,map,current){
   minimap=new Minimap(level,paint,Math.min(3,512/Math.max(level.bounds.maxX-level.bounds.minX,level.bounds.maxZ-level.bounds.minZ)),{deferActivation:true});
   if(G.settings?.minimap!==false)await minimap.prepareNative?.({signal,current});
   if(signal.aborted||!current())throw new DOMException('Aborted','AbortError');
+  const releasedUV=optimization?level.releaseFaceUVIndex():null;
   const wake=new SwimWake();
   const gpuBudget=nativeRenderCaps({mobile:!!game.mobile?.touch,tier:gpuTier});
-  const nextWorld={display,level,gpuTier,textureProfile:{data,quality,caps:textureCaps},disposed:false,metrics:{gpuTier,gpuBudget,loadMilliseconds:performance.now()-start,navMilliseconds:performance.now()-navStart,navBuild:nav.nativeBuildMetrics,shaderWarmMilliseconds,stageShaderWarmMilliseconds,vertices:data.manifest.geometry.vertices,triangles:data.manifest.geometry.triangles,faces:level.faces.length,gridBytes:paint.grid.byteLength,atlas:paint.size,ppm:paint.ppm,textureCount:textures.size,textureLimit,quality,version1130Verified:false},
+  const nextWorld={display,level,gpuTier,textureProfile:{data,quality,caps:textureCaps,optimization},displayOptimization:optimization,admitDisplay,disposed:false,metrics:{...(optimization?{nativeRenderOptimization:{...display.optimizationMetrics,releasedUV}}:{}),gpuTier,gpuBudget,loadMilliseconds:performance.now()-start,navMilliseconds:performance.now()-navStart,navBuild:nav.nativeBuildMetrics,shaderWarmMilliseconds,stageShaderWarmMilliseconds,vertices:data.manifest.geometry.vertices,triangles:data.manifest.geometry.triangles,faces:level.faces.length,gridBytes:paint.grid.byteLength,atlas:paint.size,ppm:paint.ppm,textureCount:textures.size,textureLimit,quality,version1130Verified:false},
+   async prepareDisplay(nextTextures,nextQuality,nextOptimization,work){
+    // Re-read authenticated display inputs; never keep the large source
+    // vertex buffers permanently alive merely for a possible quality switch.
+    const fresh=await nativeLoad.loadNativeData(map.id,work.signal,{constrained:!!game.mobile?.touch});
+    if(work.signal.aborted||!work.current())throw new DOMException('Aborted','AbortError');
+    const a=data.manifest,b=fresh.manifest;
+    if(a.id!==b.id||a.sourceSha256!==b.sourceSha256||a.geometry.vertices!==b.geometry.vertices||a.geometry.triangles!==b.geometry.triangles||
+       a.objects.length!==b.objects.length||!a.objects.every((o,i)=>['name','material','vo','vc','io','ic','active'].every(k=>Object.is(o[k],b.objects[i][k]))))
+      throw Error('Native display source identity changed during quality update');
+    // The live manifest owns the classified underlays and inferred channels.
+    const input={manifest:a,vertices:fresh.vertices,indices:fresh.indices};
+    if(fresh!==data)for(const k of Object.keys(fresh))fresh[k]=null;
+    return nativeDisplay.create?await nativeDisplay.create(input,nextTextures,nextQuality,{...work,optimization:nextOptimization}):nativeDisplay(input,nextTextures,nextQuality,{optimization:nextOptimization});
+   },
+   replaceDisplay(candidate,nextOptimization){
+    const old=this.display,oldGroup=old.group,scene=G.scene,retained=new Set(candidate.currentTextures().values());
+    try{
+     scene.add(candidate.group);scene.remove(oldGroup);
+     game.decor.group=candidate.group;this.display=candidate;
+     game._shadowRoots();
+    }catch(error){
+     scene.remove(candidate.group);scene.add(oldGroup);
+     game.decor.group=oldGroup;this.display=old;
+     safely(()=>game._shadowRoots(),'quality rollback shadow roots');
+     throw error;
+    }
+    this.displayOptimization=nextOptimization;
+    if(nextOptimization)this.metrics.nativeRenderOptimization={...candidate.optimizationMetrics,releasedUV:null};
+    else delete this.metrics.nativeRenderOptimization;
+    candidate.currentTextures()._nativeBorrowed?.clear();
+    safely(()=>old.dispose(retained),'retired quality display');
+   },
    dispose(){
     if(this.disposed)return;
     this.disposed=true;this.textureProfile=null;
     safely(()=>this.qualityOperation?.controller.abort(),'quality cancellation');
     safely(()=>G.scene?.remove?.(inkMesh),'ink detach');
-    safely(()=>display.dispose(),'display');safely(()=>inkMesh.dispose(),'ink');
+    safely(()=>this.display.dispose(),'display');safely(()=>inkMesh.dispose(),'ink');
     safely(()=>inkMat.dispose(),'material');
     safely(()=>textures._releaseWorkers?.(),'idle texture workers');
    }};
