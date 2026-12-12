@@ -35,6 +35,7 @@ function makeVec(x = 0, y = 0, z = 0) {
     x, y, z,
     set(nx, ny, nz) { this.x = nx; this.y = ny; this.z = nz; return this; },
     clone() { return makeVec(this.x, this.y, this.z); },
+    lengthSq() { return this.x * this.x + this.y * this.y + this.z * this.z; },
   };
 }
 
@@ -981,7 +982,7 @@ test('Follow-up 19: ranked/bots.mjs modeThrash fixes (compact briefHiddenOk, tar
     return { FakeBotBrain, getObservedBlockRetreat: () => observedBlockRetreat };
   };
 
-  // 19a. allowCompactExitHysteresis (allowDuelHysteresis=false, !clamCombat) allows briefHiddenOk when seeTimer > 0.95
+  // 19a. allowCompactExitHysteresis (allowDuelHysteresis=false, !clamCombat) allows briefHiddenOk when seeTimer > 0.80
   // Rainmaker barrier sets allowDuelHysteresis=false and allowCompactExitHysteresis=true (duelMaxDist > 0).
   const hFlicker = makeH({ mode: 'rainmaker', goal: { pos: [0, 0, 8], action: 'barrier' }, nativeMode: 'fight', hidden: true });
   const enemyClose = { alive: true, team: 1, pos: makeVec(0, 0, 6), vel: makeVec(0, 0, 0), form: 'kid' };
@@ -997,10 +998,10 @@ test('Follow-up 19: ranked/bots.mjs modeThrash fixes (compact briefHiddenOk, tar
   bRide.target = enemyClose;
   bRide._perception = { hasTarget: true, visible: false, pos: enemyClose.pos };
   bRide._rankedDuelTargetRef = enemyClose;
-  bRide._rankedDuelDwellT = 0.15;
-  bRide.seeTimer = 1.2;
+  bRide._rankedDuelDwellT = 0.30;
+  bRide.seeTimer = 0.85;
   bRide.update(1 / 60);
-  assert.equal(bRide.mode, 'fight', 'compact exit hysteresis briefHiddenOk keeps fight across 1-tick hidden flicker when seeTimer > 0.95');
+  assert.equal(bRide.mode, 'fight', 'compact exit hysteresis briefHiddenOk keeps fight across brief hidden flicker when seeTimer = 0.85 > 0.80');
 
   // Negative control at seeTimer = 0.75 (strictly between 0.70 and 0.80): proves compact 0.80 threshold (not 0.70) is exercised
   bRide.mode = 'fight';
@@ -1131,7 +1132,7 @@ test('Follow-up 20: !goal active-target grace, compact 0.30s dwell hysteresis, a
     ...overrides,
   });
 
-  // 20a. allowCompactExitHysteresis arms 0.30s dwell on visible in-range duel (e.g. Rainmaker barrier)
+  // 20a. allowCompactExitHysteresis arms 0.30s dwell and applies 1.75m compact exit margin (baseDuelMaxDist=16 -> exit=17.75)
   const hComp = makeH({ mode: 'rainmaker', goal: { pos: [0, 0, 8], action: 'barrier' }, nativeMode: 'fight', hidden: false });
   const bComp = new hComp.FakeBotBrain(mkActor());
   bComp.mode = 'fight';
@@ -1140,6 +1141,14 @@ test('Follow-up 20: !goal active-target grace, compact 0.30s dwell hysteresis, a
   bComp.update(1 / 60);
   assert.equal(bComp.mode, 'fight');
   assert.equal(bComp._rankedDuelDwellT, 0.30, 'compact exit hysteresis arms 0.30s duel dwell');
+  // At 17.5m (between 16m duelMaxDist and 17.75m compact exit), active dwell keeps fight
+  enemyCompact.pos.z = 17.5;
+  bComp.update(1 / 60);
+  assert.equal(bComp.mode, 'fight', 'compact 1.75m exit margin holds fight at 17.5m <= 17.75m');
+  // At 18.0m (> 17.75m compact exit), bot exits cleanly back to ranked
+  enemyCompact.pos.z = 18.0;
+  bComp.update(1 / 60);
+  assert.equal(bComp.mode, 'ranked', 'compact 1.75m exit margin exits to ranked at 18.0m > 17.75m');
 
   // 20b. !goal grace guard holds ranked when active target is out of range (>12m) or hidden, up to 0.40s
   const hNg = makeH({ mode: 'clams', goal: null, nativeMode: 'fight', hidden: false });
@@ -1154,6 +1163,15 @@ test('Follow-up 20: !goal active-target grace, compact 0.30s dwell hysteresis, a
   bNg._rankedNoGoalGraceT = 0.38;
   bNg.update(0.05);
   assert.equal(bNg.mode, 'fight', '!goal grace expires after 0.40s');
+
+  // Hidden close target (<= 12m, visible=false) also triggers !goal grace (ngHidden branch)
+  const hNgHid = makeH({ mode: 'clams', goal: null, nativeMode: 'fight', hidden: true });
+  const bNgHid = new hNgHid.FakeBotBrain(mkActor());
+  bNgHid.mode = 'ranked';
+  bNgHid.target = enemyMid; // 10m <= 12m, but hidden
+  bNgHid._perception = { hasTarget: true, visible: false, pos: enemyMid.pos };
+  bNgHid.update(0.10);
+  assert.equal(bNgHid.mode, 'ranked', '!goal grace holds ranked when active target is hidden (ngHidden)');
 
   // Negative control: close visible enemy (<= 12m) is not held in ranked during !goal
   bNg.mode = 'ranked';
@@ -1204,4 +1222,40 @@ test('Follow-up 20: !goal active-target grace, compact 0.30s dwell hysteresis, a
     weaponRunner: { catalogState: { canopy: { open: true, launched: false } } },
   }, itBrella, 8, 1 / 60);
   assert.equal(itBrella.fire, true, 'open unlaunched Brella canopy must not be dropped by ink-floor guard');
+
+  // Negative control 5: active Roller/Brush rolling continues down to 0.5 ink, suppresses at <= 0.5
+  const itRollActive = { fire: true, squid: false };
+  botCoverTailFireGuard({ mode: 'ranked', _rankedAction: 'paint' }, gInk, {
+    alive: true, ink: 3.0, pos: { x: 0, y: 0, z: 0 },
+    weapon: rollerWep, weaponRunner: { rolling: true },
+  }, itRollActive, 8, 1 / 60);
+  assert.equal(itRollActive.fire, true, 'actively rolling roller with 3.0 > 0.5 ink must not be prematurely cancelled');
+  const itRollEmpty = { fire: true, squid: false };
+  botCoverTailFireGuard({ mode: 'ranked', _rankedAction: 'paint' }, gInk, {
+    alive: true, ink: 0.4, pos: { x: 0, y: 0, z: 0 },
+    weapon: rollerWep, weaponRunner: { rolling: true },
+  }, itRollEmpty, 8, 1 / 60);
+  assert.equal(itRollEmpty.fire, false, 'actively rolling roller at <= 0.5 ink must stop to avoid dry-fire');
+
+  // Negative control 6: active special (!specialAllowsMain, e.g. Crab Tank / Ink Vac) and Zipcaster preserve it.fire at 0 normal ink
+  const itSpecial = { fire: true, squid: false };
+  botCoverTailFireGuard(brainInk, gInk, {
+    alive: true, ink: 0, pos: { x: 0, y: 0, z: 0 },
+    weapon: sloshWep, weaponRunner: {}, specialActive: { id: 'crabTank' },
+  }, itSpecial, 8, 1 / 60);
+  assert.equal(itSpecial.fire, true, 'active special (!specialAllowsMain) must not have it.fire clobbered by main ink floor');
+  const itZip = { fire: true, squid: false };
+  botCoverTailFireGuard(brainInk, gInk, {
+    alive: true, ink: 0, pos: { x: 0, y: 0, z: 0 },
+    weapon: sloshWep, weaponRunner: {}, specialActive: { id: 'zipcaster', phase: 'ready' },
+  }, itZip, 8, 1 / 60);
+  assert.equal(itZip.fire, true, 'Zipcaster ready phase uses special inkFuel, not normal actor.ink');
+
+  // Edge cases: missing actor.weapon uses safe fallback (3.5%), non-finite actor.ink is safely skipped
+  const itNoWep = { fire: true, squid: false };
+  botCoverTailFireGuard(brainInk, gInk, { alive: true, ink: 2.0, pos: { x: 0, y: 0, z: 0 }, weaponRunner: {} }, itNoWep, 8, 1 / 60);
+  assert.equal(itNoWep.fire, false, 'missing actor.weapon safely falls back to default 3.5% ink floor');
+  const itNanInk = { fire: true, squid: false };
+  botCoverTailFireGuard(brainInk, gInk, { alive: true, ink: NaN, pos: { x: 0, y: 0, z: 0 }, weapon: sloshWep, weaponRunner: {} }, itNanInk, 8, 1 / 60);
+  assert.equal(itNanInk.fire, true, 'non-finite actor.ink is safely skipped');
 });

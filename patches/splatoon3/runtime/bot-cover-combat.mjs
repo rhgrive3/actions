@@ -4,6 +4,7 @@
 // Zero per-tick heap allocations; zero live hidden-target reads; zero edits to inkwave-public/.
 
 import { botRefillPuddleMinInkFrac } from './bot-turf-paint.mjs';
+import { specialAllowsMain } from './bot-special-movement.mjs';
 import {
   isTargetStrictlyHidden,
   updatePerceptionSnapshot,
@@ -472,16 +473,25 @@ export function botCoverRankedDuelParams(brain, baseDist, action, actor, dist, d
 
 export function botCoverTailFireGuard(brain, G, actor, it, aimDist, dt = 1 / 60) {
   if (!brain || !G || !actor || !it) return;
+  if (!specialAllowsMain(actor)) return;
   const wrFast = actor.weaponRunner;
-  if (!brain._rankedCarrier && it.fire && !wrFast?.charging && !wrFast?.streaming
+  if (!brain._rankedCarrier && it.fire && actor.specialActive?.id !== 'zipcaster'
+      && !wrFast?.charging && !wrFast?.streaming
       && !((wrFast?.catalogState?.rounds || 0) > 0)
       && !(wrFast?.catalogState?.canopy?.open && !wrFast.catalogState.canopy.launched)
       && Number.isFinite(actor.ink)) {
-    const inkMaxFast = G?.PLAYER?.inkMax || 100;
-    const minShotInkFast = botRefillPuddleMinInkFrac(actor.weapon);
-    if ((actor.ink / inkMaxFast) < minShotInkFast) {
-      it.fire = false;
-      return;
+    if (wrFast?.rolling) {
+      if (actor.ink <= 0.5) {
+        it.fire = false;
+        return;
+      }
+    } else {
+      const inkMaxFast = G?.PLAYER?.inkMax || 100;
+      const minShotInkFast = botRefillPuddleMinInkFrac(actor.weapon);
+      if ((actor.ink / inkMaxFast) < minShotInkFast) {
+        it.fire = false;
+        return;
+      }
     }
   }
   // Fast early exits before flags/ballistics/trig
