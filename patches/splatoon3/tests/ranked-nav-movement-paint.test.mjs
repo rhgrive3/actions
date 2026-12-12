@@ -931,8 +931,25 @@ test('No turf just ahead while swimming: the far probe still decides', () => {
   setEntryPaintState(0, 0, 0);
   actor.pos.z = 0.5;
   brain.t += 0.5;
-  applyRankedNavMovementPaint(brain, 1 / 60, move, { x: 0, y: 0, z: 20 }, goal, { mode: 'tower' }, {}, G, ctx);
+  actor.intent.squid = false;
+  const r = applyRankedNavMovementPaint(brain, 1 / 60, move, { x: 0, y: 0, z: 20 }, goal, { mode: 'tower' }, {}, G, ctx);
+  assert.equal(r.handled, true);
   assert.equal(actor.intent.squid, true);
+});
+
+test('Walking across no-turf ground with water ahead drops the jump input and slows to 0.35', () => {
+  const f = makeFixture({ groundTeam: 1, fwdOwn: 0.85, weaponRunner: { moveSpeed: () => 6 } });
+  f.setEntryPaintState(0, 0, 0);
+  f.brain._wet = (x, z) => z > 1.5;
+  f.actor.intent.jump = true;
+  const move = makeMove(0, 1);
+  const r = applyRankedNavMovementPaint(f.brain, 1 / 60, move, { x: 0, y: 0, z: 22 }, { pos: [0, 0, 22], action: 'paint' }, { mode: 'zones' }, {}, f.G, {
+    action: 'paint', horizontal: 22, weaponRange: 12,
+  });
+  assert.equal(r.handled, true);
+  assert.equal(f.actor.intent.squid, false);
+  assert.equal(f.actor.intent.jump, false);
+  assert.ok(Math.abs(Math.hypot(move.x, move.z) - 0.35) < 1e-9);
 });
 
 test('Dry ground just ahead surfaces a swimming bot inside the 0.4 s swim hold once the dive hold is over', () => {

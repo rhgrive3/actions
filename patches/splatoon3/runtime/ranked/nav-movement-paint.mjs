@@ -533,7 +533,10 @@ export function applyRankedNavMovementPaint(brain, dt, move, target, goal, engin
   if (blockSwimEntry && !needTransitPaint && !holdingCharge) {
     it.fire = false;
     it.squid = false;
-    if (waterAhead) move.set?.(move.x * 0.35, 0, move.z * 0.35);
+    if (waterAhead) {
+      it.jump = false;
+      move.set?.(move.x * 0.35, 0, move.z * 0.35);
+    }
     brain._rkNavPrevState = 'walk';
     return { handled: true, wantYaw: moveYaw, wantPitch: -0.05 };
   }
