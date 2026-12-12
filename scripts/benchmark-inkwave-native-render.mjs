@@ -229,7 +229,7 @@ try{
   const pm=result.nativePerfAfterTiming||result.nativePerfMetrics,before=result.nativePerfBeforeTiming||{};
   const applied={
     occlusion:(pm.display?.activeOccludedIndices||0)>(before.display?.activeOccludedIndices||0),
-    cache:(pm.display?.reorderedMeshes||0)>0&&pm.display.cacheMissesAfter<pm.display.cacheMissesBefore,
+    cache:(pm.display?.sharedVertexMeshes||0)>0&&pm.display.cacheMissesAfter<pm.display.cacheMissesBefore,
     'ink-tiles':pm.inkTileSize===4&&pm.inkSelection?.selections>(before.inkSelection?.selections||0),
     lighting:pm.lighting===true,
     framebuffer:pm.discardCount>(before.discardCount||0),
