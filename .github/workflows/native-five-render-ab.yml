@@ -7,6 +7,8 @@ on:
       - 'patches/native-stages/**'
       - 'patches/local-quality/**'
       - 'scripts/benchmark-inkwave-native-render.mjs'
+      - 'scripts/compare-inkwave-native-render.py'
+      - 'scripts/test-compare-inkwave-native-render.py'
       - '.github/workflows/native-five-render-ab.yml'
 permissions:
   contents: read
@@ -19,7 +21,7 @@ jobs:
     # Keep the A/B runtime on the supported Noble image; ubuntu-latest moved
     # to 26.04 where the unrelated Microsoft apt feed failed with HTTP 403.
     runs-on: ubuntu-24.04
-    timeout-minutes: 55
+    timeout-minutes: 110
     strategy:
       fail-fast: false
       matrix:
@@ -103,18 +105,22 @@ jobs:
         run: node --experimental-vm-modules --test patches/native-stages/tests/native-render-static.test.mjs patches/native-stages/tests/ink-chunks.test.mjs patches/local-quality/tests/native-framebuffer-discard.test.mjs
       - name: Build once for exact same-source comparison
         run: node scripts/build-inkwave.mjs inkwave-public work/site
-      - name: Measure both complete render paths
+      - name: Test counterbalanced comparator with deterministic fixtures
+        run: python3 scripts/test-compare-inkwave-native-render.py
+      - name: Measure both complete render paths in AB then BA order
         shell: bash
         run: |
           set -euo pipefail
           export CHROMIUM_PATH="$(node --input-type=module -e "import {chromium} from 'playwright'; console.log(chromium.executablePath())")"
-          for variant in reference candidate; do
+          # Fixed ABBA order, with independent fresh browser instances; no
+          # selective rerun or dropping the slow direction.
+          for variant in reference candidate candidate-reverse reference-reverse; do
             flags=()
-            if [[ "$variant" == candidate ]]; then flags+=(--native-perf-experiment "$EXPERIMENT"); fi
+            if [[ "$variant" == candidate* ]]; then flags+=(--native-perf-experiment "$EXPERIMENT"); fi
             node scripts/benchmark-inkwave-native-render.mjs --site work/site --stage "$STAGE" --quality high --device ipad --setup-frames 925 --active-preroll 60 --warmup 30 --frames 10 --runs 3 --sync-frames --occlusion-checks --profile-passes --out "work/evidence/$variant" "${flags[@]}"
           done
       - name: Enforce existing image and semantic limits and no frame throughput regression
-        run: python3 scripts/compare-inkwave-native-render.py work/evidence/reference work/evidence/candidate --min-speedup 1.0 --max-changed-fraction 0 --max-channel-delta 0 --out work/evidence/comparison.json
+        run: python3 scripts/compare-inkwave-native-render.py work/evidence/reference work/evidence/candidate --reverse-reference work/evidence/reference-reverse --reverse-candidate work/evidence/candidate-reverse --min-speedup 1.0 --max-changed-fraction 0 --max-channel-delta 0 --out work/evidence/comparison.json
       - name: Report available measurements
         if: always()
         run: |
