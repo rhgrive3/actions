@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { getActorMuzzlePos } from '../runtime/bot-cover-perception.mjs';
+import { getActorMuzzlePos, updatePerceptionSnapshot } from '../runtime/bot-cover-perception.mjs';
 import { evaluateCoverPeek, scoreCoverSpot } from '../runtime/bot-cover-peek.mjs';
 import { applyAntiJitterDamping, evaluateCoverBombTactic, deriveCombatBallistics } from '../runtime/bot-cover-ballistics.mjs';
 import { clampCombatMoveClearance } from '../runtime/bot-cover-terrain.mjs';
@@ -150,4 +150,71 @@ test('Follow-up 4: Splatling spin-up protected behind cover and wall-slide / pee
   };
   const peekScore = scoreCoverSpot(GpeekWater, { pos: makeVec(0, 0, 0), team: 0 }, makeVec(0, 0, 10), 1.0, 0, 0, false);
   assert.equal(peekScore, -Infinity, 'peek spot within 0.9m of water drop must be hard-rejected');
+});
+
+test('Follow-up 5: Brush skips 15Hz muzzle probe in Turf but preserves Ranked cover-bomb occlusion probe', () => {
+  const brushWeapon = { id: 's3-brush-normal', sub: 'suction', range: 9, catalogRecord: { family: 'brush', range: 9 } };
+  const makeFixture = (ranked, holdKid = false) => {
+    let segCalls = 0;
+    const G = {
+      time: 10,
+      match: { ranked },
+      physics: {
+        los: () => false,
+        raycast: () => ({ hit: false }),
+        segment: () => {
+          segCalls++;
+          return { hit: true, dist: 2.0, block: 7, normal: { x: 0, y: 0, z: -1 }, point: { x: 0, y: 0.9, z: 2 } };
+        },
+      },
+    };
+    const actor = {
+      slot: 0,
+      pos: makeVec(0, 0, 0),
+      vel: makeVec(0, 0, 0),
+      grounded: true,
+      alive: true,
+      form: 'kid',
+      ink: 100,
+      aimYaw: 0,
+      aimPitch: 0,
+      weapon: brushWeapon,
+      weaponRunner: {},
+    };
+    const brain = {
+      t: 10,
+      seeTimer: 0,
+      hasLastSeen: true,
+      lastSeenPos: makeVec(0, 0, 8),
+      lastSeenT: 9.65,
+      lostTimer: 0.35,
+      bombCd: 0,
+      _brushHoldKid: holdKid,
+      _coverTick: 0,
+      target: { pos: makeVec(0, 0, 8), alive: true },
+    };
+    return { G, actor, brain, getSegCalls: () => segCalls };
+  };
+
+  // Turf Brush: skips muzzle probe (0 segment calls)
+  const turf = makeFixture(false, false);
+  const turfSnap = updatePerceptionSnapshot(turf.brain, turf.G, turf.actor, 1 / 60, brushWeapon);
+  assert.equal(turf.getSegCalls(), 0, 'Turf brush must skip unused 15Hz muzzle probe');
+  assert.equal(turfSnap.muzzleClear, true);
+
+  // Ranked Brush (not rolling): runs muzzle probe -> detects occluderBlock=7 -> triggers cover-bomb
+  const ranked = makeFixture(true, false);
+  const rankedSnap = updatePerceptionSnapshot(ranked.brain, ranked.G, ranked.actor, 0.35, brushWeapon);
+  assert.ok(ranked.getSegCalls() > 0, 'Ranked brush must run muzzle probe for cover-bomb eligibility');
+  assert.equal(rankedSnap.muzzleClear, false);
+  assert.equal(rankedSnap.occluderBlock, 7);
+
+  // Positive control: evaluateCoverBombTactic fires when arc is clear above cover
+  const Gbomb = {
+    time: 10,
+    match: { ranked: true },
+    physics: { los: () => true, raycast: () => ({ hit: false }), segment: () => ({ hit: false }) },
+  };
+  const bombPitch = evaluateCoverBombTactic(ranked.brain, Gbomb, ranked.actor, rankedSnap, { sub: false }, 1 / 60);
+  assert.ok(Number.isFinite(bombPitch), 'Ranked brush behind cover must still trigger cover-bomb');
 });

@@ -419,7 +419,7 @@ export function updatePerceptionSnapshot(brain, G, actor, dt, weapon) {
   const dz = snap.pos.z - actor.pos.z;
   const flatDist = Math.hypot(dx, dz);
 
-  if (family === 'brush' || flatDist > effRange * 1.35) {
+  if ((family === 'brush' && (!G?.match?.ranked || brain._brushHoldKid)) || flatDist > effRange * 1.35) {
     snap.muzzleClear = true;
     snap.occluderBlock = -1;
     snap.occluderDist = Infinity;
