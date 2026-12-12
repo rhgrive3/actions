@@ -8064,3 +8064,27 @@ node scripts/benchmarks/bot-duel-1v1.mjs --repo <checkout> --weapons <ids> \
   - ロジックのみの測定: 1v1、4v4 の検証ハーネス、単体回帰テスト。
   - ブラウザでの動作: 未確認。
   - 本家実機との比較: 対象外（INKWAVE 独自の Bot 判断のため）。
+
+### 2026-12-12 — Bot の塗り行動中の経路追従（先読み点の周回）
+
+- 本家の参照条件: なし。
+  - Bot の移動判断は本家に対応する仕様がない INKWAVE 独自の機能である。
+  - プレイヤーの歩行・泳ぎの物理は変更していない。
+- 変更前 → 変更後:
+  - 変更前: 塗り行動中の Bot が、経路のノードを通路の外から回り込んで追い越すと、経路の先読み点の周りを回り続けることがあった。
+  - 変更後: 先読み範囲内のノードに到着したら、それより手前のノードを消化済みにして先へ進む。
+- 実装箇所:
+  - `patches/splatoon3/runtime/bot-turf-paint.mjs`（`botAdvancePathAndTrackProgress`）
+  - 監査: `scripts/benchmarks/lib/bot-motion-audit.mjs`
+- 再現操作:
+  - `node scripts/benchmarks/bot-validation-harness.mjs --cohort catalog --appearances 8 --trace --out-json <out>` を実行し、`actors[].trace.motion` を見る。
+- プレイへの影響（ナワバリ 72 試合）:
+  - 進行方向の反転: 17.4 → 12.3 /分。
+  - 行ったり来たり: 3.6 → 1.6%。
+  - その場での周回: 1.8 → 1.2%。
+  - 塗りポイント: +2.6%。
+  - 詳細は `reports/inkwave-bot-natural-motion-20261212.md`。
+- 確認状態:
+  - ロジックのみの測定: 4v4 の検証ハーネス、CI の 4v4・1v1、単体テストを実施した。
+  - ブラウザでの動作: 未確認。
+  - 本家実機との比較: 対象外（INKWAVE 独自の Bot 判断のため）。

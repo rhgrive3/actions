@@ -82,6 +82,7 @@ export function createBotMotionAudit({ actors = [], brains = [], stepSec = 1 / 6
     prevYaw: NaN, prevX: NaN, prevZ: NaN,
     prevHeading: NaN, prevHeadRate: 0,
     airSince: NaN, airCtx: '', lastGroundTeam: 0,
+    prevJumpCd: NaN, prevDodgeCd: NaN, cdSetT: -Infinity, cdSrc: '',
   }));
 
   function controllable(a) {
@@ -170,6 +171,16 @@ export function createBotMotionAudit({ actors = [], brains = [], stepSec = 1 / 6
         st.squid = squid; st.squidSince = now;
       }
 
+      // Which brain timer was just re-armed: names the source of a jump on this tick.
+      const jcd = b?.jumpCd, dcd = b?.dodgeCd;
+      if (Number.isFinite(jcd) && Number.isFinite(st.prevJumpCd) && jcd > st.prevJumpCd + 1e-6) {
+        st.cdSetT = now;
+        st.cdSrc = Math.abs(jcd - 0.6) < 0.02 ? 'edge' : Math.abs(jcd - 1.0) < 0.02 ? 'unstick' : `cd${jcd.toFixed(1)}`;
+      } else if (Number.isFinite(dcd) && Number.isFinite(st.prevDodgeCd) && dcd > st.prevDodgeCd + 1e-6) {
+        st.cdSetT = now; st.cdSrc = 'dodge';
+      }
+      st.prevJumpCd = jcd; st.prevDodgeCd = dcd;
+
       // Jumps, and out-of-fight jumps that land at the take-off height with no wall to clear.
       if (st.prevGrounded && !a.grounded && (a.vel?.y || 0) > 1) {
         c.jumps++;
@@ -177,6 +188,7 @@ export function createBotMotionAudit({ actors = [], brains = [], stepSec = 1 / 6
         st.jumpFlatCandidate = !fight && !a.contacts?.wall;
         st.jumpWhy = [(b?.noProg || 0) > 0.7 ? 'stuck' : '', (a.lastDamage ?? 9) < 0.3 ? 'hit' : '', firing ? 'fire' : '', squid ? 'squid' : '']
           .filter(Boolean).join('+') || 'other';
+        st.jumpWhy += `,${now - st.cdSetT <= 2 * stepSec + 1e-9 ? st.cdSrc : 'ext'}`;
       } else if (!st.prevGrounded && a.grounded && Number.isFinite(st.jumpStartY)) {
         if (st.jumpFlatCandidate && Math.abs(a.pos.y - st.jumpStartY) < T.flatJumpDy) {
           c.flatJumps++; m.flatJumps++;
