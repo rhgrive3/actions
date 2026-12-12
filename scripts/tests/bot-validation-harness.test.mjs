@@ -397,6 +397,41 @@ test('clean benchmark snapshot skips network-dependent LFS smudging', () => {
   }
 });
 
+test('clean benchmark snapshot fills requested native stages and their packs from the local LFS store', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(),'inkwave-lfs-native-'));
+  let snapshot, plain;
+  const git = (...args) => {
+    const result = spawnSync('git',['-C',tmp,...args],{encoding:'utf8'});
+    assert.equal(result.status,0,result.stderr);
+  };
+  try {
+    git('init','-q'); git('config','user.email','test@example.invalid'); git('config','user.name','fixture');
+    git('lfs','install','--local');
+    fs.writeFileSync(path.join(tmp,'.gitattributes'),'native-prebuilt/** filter=lfs diff=lfs merge=lfs -text\n');
+    const write = (rel, text) => { fs.mkdirSync(path.dirname(path.join(tmp,rel)),{recursive:true}); fs.writeFileSync(path.join(tmp,rel),text); };
+    const stage = JSON.stringify({ id: 'demo', manifest: { prebuiltTexturePacks: [{ file: 'packs/used.bin' }] } });
+    write('native-prebuilt/demo/stage.json', stage);
+    write('native-prebuilt/demo/chunk.bin', 'chunk');
+    write('native-prebuilt/other/stage.json', '{"id":"other"}');
+    write('native-prebuilt/packs/used.bin', 'used pack');
+    write('native-prebuilt/packs/unused.bin', 'unused pack');
+    git('add','.'); git('commit','-qm','fixture');
+    snapshot = createSourceSnapshot(tmp, { nativeStages: ['demo'] });
+    const read = (root, rel) => fs.readFileSync(path.join(root, rel), 'utf8');
+    assert.equal(read(snapshot.repo,'native-prebuilt/demo/stage.json'), stage);
+    assert.equal(read(snapshot.repo,'native-prebuilt/demo/chunk.bin'), 'chunk');
+    assert.equal(read(snapshot.repo,'native-prebuilt/packs/used.bin'), 'used pack');
+    // Stages and packs that were not requested stay pointers.
+    assert.match(read(snapshot.repo,'native-prebuilt/other/stage.json'), /^version https:\/\/git-lfs/);
+    assert.match(read(snapshot.repo,'native-prebuilt/packs/unused.bin'), /^version https:\/\/git-lfs/);
+    assert.equal(snapshot.identity.gitDirty,false);
+    plain = createSourceSnapshot(tmp);
+    assert.match(read(plain.repo,'native-prebuilt/demo/stage.json'), /^version https:\/\/git-lfs/);
+  } finally {
+    try { snapshot?.cleanup(); plain?.cleanup(); } finally { fs.rmSync(tmp,{recursive:true,force:true}); }
+  }
+});
+
 test('benchmark failures preserve primary error and all cleanup failures',()=>{
   const primary=new Error('worker failed'), cleanup=new Error('cleanup failed'), cleanup2=new Error('second cleanup failed');
   assert.throws(()=>throwBenchmarkFailures(true,primary,[]),e=>e===primary);

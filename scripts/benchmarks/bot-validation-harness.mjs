@@ -222,7 +222,27 @@ function sourceIdentity(repo) {
 // Workers must not read from the caller's mutable checkout. A clean input
 // is materialized at its pinned commit; a dirty input remains diagnostic-only
 // and is copied byte-for-byte, including untracked non-ignored files.
-export function createSourceSnapshot(repo) {
+// A skip-smudge worktree holds LFS pointers. Fill in only the requested native
+// stages and the texture packs they list, from the local LFS store (no network).
+const LFS_POINTER = 'version https://git-lfs';
+function materializeNativeStages(checkout, ids) {
+  const lfsCheckout = (paths) => {
+    if (!paths.length) return;
+    spawnSync('git', ['-C', checkout, 'lfs', 'checkout', '--', ...paths], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  };
+  lfsCheckout(ids.map((id) => `native-prebuilt/${id}`));
+  const packs = new Set();
+  for (const id of ids) {
+    const file = path.join(checkout, 'native-prebuilt', id, 'stage.json');
+    if (!fs.existsSync(file)) continue;
+    const text = fs.readFileSync(file, 'utf8');
+    if (text.startsWith(LFS_POINTER)) continue;
+    for (const pack of JSON.parse(text).manifest?.prebuiltTexturePacks || []) packs.add(`native-prebuilt/${pack.file}`);
+  }
+  lfsCheckout([...packs].sort());
+}
+
+export function createSourceSnapshot(repo, { nativeStages = [] } = {}) {
   repo = fs.realpathSync(repo);
   const identity = sourceIdentity(repo);
   if (!identity.gitSha || identity.gitDirty === null) {
@@ -249,6 +269,7 @@ export function createSourceSnapshot(repo) {
       git(['worktree', 'add', '--detach', '--quiet', checkout, identity.gitSha], 'utf8',
         { ...process.env, GIT_LFS_SKIP_SMUDGE: '1' });
       worktree = true;
+      if (nativeStages.length) materializeNativeStages(checkout, nativeStages);
       const pinned = sourceIdentity(checkout);
       assert.equal(pinned.gitSha, identity.gitSha);
       assert.equal(pinned.gitDirty, false, 'pinned source checkout is not clean');
@@ -1232,9 +1253,11 @@ export async function runBench(opts) {
   let result, primaryError, primaryFailed = false;
   try {
     const repos = opts.mode === 'abba-cpu' ? [opts.repo, opts.repoA, opts.repoB] : [opts.repo];
+    const nativeStages = (opts.stages || []).filter((s) => String(s).startsWith(NATIVE_STAGE_PREFIX))
+      .map((s) => s.slice(NATIVE_STAGE_PREFIX.length));
     for (const repo of repos) {
       const key = path.resolve(repo);
-      if (!snapshots.has(key)) snapshots.set(key, createSourceSnapshot(key));
+      if (!snapshots.has(key)) snapshots.set(key, createSourceSnapshot(key, { nativeStages }));
     }
     result = await runPinnedBench(opts, snapshots);
   } catch (err) {
