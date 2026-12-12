@@ -128,18 +128,22 @@ const EDITS = {
       '            float quiff = smoothstep(-5.65, -5.15, vHair.y); float closeBlade = step(1.25,vHair.z) * (1.0-step(0.01,abs(vHair.y+5.0)));\n' +
       '            float t = vStrand.x;\n' +
       '            float swept = 1.0-step(0.035,abs(vHair.y+4.875));\n' +
-      '            float pigment = mix(quiff * smoothstep(mix(0.44,0.68,swept), mix(0.84,0.98,swept), t),smoothstep(mix(0.70,0.345,step(0.5,vStrand.y)),mix(0.88,0.707,step(0.5,vStrand.y)),t),closeBlade);\n' +
+      '            float pigment = mix(quiff * smoothstep(mix(0.44,0.68,swept), mix(0.84,0.98,swept), t),smoothstep(mix(0.70,0.481,step(0.5,vStrand.y)),mix(0.88,0.720,step(0.5,vStrand.y)),t),closeBlade);\n' +
       '            vec3 frontInk = mix(tc, core, 0.16);\n' +
       '            float browH = (vBindPos.y - 1.214)/0.352;\n' +
       '            float browRoll = (1.0-quiff) * smoothstep(0.073,0.154,vBindPos.z) * (1.0-smoothstep(0.055,0.132,abs(vBindPos.x))) * smoothstep(0.274,0.355,browH) * (1.0-smoothstep(0.423,0.525,browH));\n' +
       '            frontInk *= 1.0 + 0.18*browRoll + 0.16*swept*(1.0-smoothstep(-0.61,-0.16,vStrand.w))*(1.0-smoothstep(0.42,0.75,t)); // Local diffuse only; no emission, roof or rear tint change.\n' +
+      '            if (closeBlade>0.5) {\n' +
+      '              float caughtShade = (1.0-step(0.5,vStrand.y))*smoothstep(0.40,0.50,t)*(1.0-smoothstep(0.57,0.75,t))*smoothstep(1.379,1.415,vBindPos.y)*(1.0-smoothstep(-0.75,-0.12,vStrand.w));\n' +
+      '              frontInk *= 1.0-0.75*caughtShade;\n' +
+      '            }\n' +
       '            vec3 dusk = mix(tc * 0.40, mix(vec3(0.145,0.108,0.173),vec3(0.146,0.066,0.112),closeBlade), mix(0.61,0.76,closeBlade));\n' +
       '            float under = 1.0-smoothstep(-0.16,0.61,vStrand.w);\n' +
       '            float rolledSide = smoothstep(0.45,0.78,t) * (1.0-smoothstep(0.48,1.06,vStrand.w));\n' +
       '            float sideBlade = smoothstep(0.35,0.60,t) * (1.0-smoothstep(0.38,0.76,vStrand.w)) * step(0.66,vStrand.y);\n' +
       '            iwSpikeLining = quiff * max(0.88*sideBlade, max(under * smoothstep(0.20,0.51,t), 0.93*rolledSide + 0.33*smoothstep(0.54,0.84,t)*(1.0-rolledSide)));\n' +
       '            float sweptRim = 0.69*smoothstep(0.62,0.97,t)*(1.0-smoothstep(-0.56,-0.11,vStrand.w));\n' +
-      '            iwSpikeLining = mix(iwSpikeLining, sweptRim, swept); if (closeBlade>0.5) iwSpikeLining = mix(smoothstep(0.560,0.642,t - 0.049*smoothstep(0.005,0.055,abs(vBindPos.x)))*(1.0-smoothstep(-0.14,0.20,vStrand.w)),smoothstep(0.646,0.742,t)*(1.0-smoothstep(1.446,1.466,vBindPos.y+0.66*abs(vBindPos.x)+0.013*vStrand.w+0.009*vSinA*sign(vBindPos.x))),step(0.5,vStrand.y) );\n' +
+      '            iwSpikeLining = mix(iwSpikeLining, sweptRim, swept); if (closeBlade>0.5) iwSpikeLining = mix(smoothstep(0.607,0.720,t - 0.115*smoothstep(0.005,0.055,abs(vBindPos.x)))*(1.0-smoothstep(-0.14,0.20,vStrand.w)),smoothstep(0.641,0.747,t)*(1.0-smoothstep(1.438,1.455,vBindPos.y+0.66*abs(vBindPos.x)+0.013*vStrand.w+0.009*vSinA*sign(vBindPos.x))),step(0.5,vStrand.y) );\n' +
       '            vec3 lining = mix(mix(vec3(0.247,0.226,0.166),vec3(0.54,0.51,0.44),closeBlade), mix(vec3(0.31,0.279,0.210),vec3(0.67,0.64,0.55),closeBlade), smoothstep(0.65,0.97,t));\n' +
       '            lining = mix(lining, mix(vec3(0.173,0.158,0.204),vec3(0.325,0.297,0.264),closeBlade), mix(0.61,0.11,closeBlade)*sideBlade);\n' +
       '            diffuseColor.rgb = mix(mix(frontInk, dusk, pigment), mix(lining*(1.0-0.17*pow(max(0.0,-vStrand.w),2.0)), tc, 0.028), iwSpikeLining);\n' +
@@ -999,7 +1003,10 @@ const EDITS = {
       "          const inner=(1-sstep(-0.8,0.55,out*sn))*(1-sstep(-0.15,0.53,c));\n" +
       "          x-=out*0.041*rim*inner;\n" +
       "          y-=0.029*rim*inner;\n" +
-      "\n" +
+      "          // Open the space between the low rims while keeping their shared root ring still.\n" +
+      "          const rimBase=y+0.037*sstep(0.52,0.95,t);\n" +
+      "          const cleave=sstep(0.65,0.82,t)*(1-sstep(1.353,1.418,rimBase));\n" +
+      "          x+=out*0.77*cleave*Math.max(0,0.146-Math.abs(x));\n" +
       "        }\n" +
       "        // Carry the scalp's curvature across just the shoulder of the graft.\n" +
       "        const weight=sstep(0.08,0.113,t)*(si===1 ? 1-sstep(1.399,1.454,y) : 1-sstep(0.48,0.68,t));\n" +
