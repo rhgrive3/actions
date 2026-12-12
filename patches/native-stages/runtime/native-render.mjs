@@ -146,6 +146,10 @@ export function nativeOcclusionGrid(triangles,project,width,height,cols=64,rows=
  const valid=p=>p&&p.every(Number.isFinite)&&p[3]>0&&p[2]>-1&&p[2]<1;
  const cellX=x=>Math.floor((x+1)*cols*.5),cellY=y=>Math.floor((y+1)*rows*.5);
  const polys=[],edgeMap=new Map();
+ // Cell boundaries are camera-independent. Compute once per grid rather
+ // than dividing four times per candidate cell of every occluder.
+ const xEdges=Float64Array.from({length:cols+1},(_,i)=>2*i/cols-1);
+ const yEdges=Float64Array.from({length:rows+1},(_,i)=>2*i/rows-1);
  // Shared, exact authored edges can certify the union of two triangles.
  // This closes the diagonal seam of a convex wall without filling a gap
  // between distinct triangles or synthesizing any geometry.
@@ -184,7 +188,7 @@ export function nativeOcclusionGrid(triangles,project,width,height,cols=64,rows=
   const edges=p.map((v,i)=>{const w=p[(i+1)%p.length],dx=w[0]-v[0],dy=w[1]-v[1];return [v[0],v[1],dx,dy,Math.abs(dx)*my+Math.abs(dy)*mx+1e-9];});
   for(let y=loY;y<=hiY;y++)for(let x=loX;x<=hiX;x++){
    const k=y*cols+x;if(depth[k]<=far)continue;
-   const x0=2*x/cols-1,x1=2*(x+1)/cols-1,y0=2*y/rows-1,y1=2*(y+1)/rows-1;
+   const x0=xEdges[x],x1=xEdges[x+1],y0=yEdges[y],y1=yEdges[y+1];
    let covered=true;
    for(const [ax,ay,dx,dy,margin] of edges){
     const sx=sign*(-dy)>=0?x0:x1,sy=sign*dx>=0?y0:y1;
@@ -197,7 +201,12 @@ export function nativeOcclusionGrid(triangles,project,width,height,cols=64,rows=
   let x0=Infinity,y0=Infinity,z0=Infinity,x1=-Infinity,y1=-Infinity;
   for(let i=0;i<8;i++){
    const p=project([box[i&1?1:0][0],box[i&2?1:0][1],box[i&4?1:0][2]]);
-   if(!valid(p))return false;
+   if(!valid(p)||p[0]<-1||p[0]>1||p[1]<-1||p[1]>1)return false;
+   // Every projected corner belongs to the final conservative rectangle.
+   // An uncovered or too-near corner cell disproves the certificate before
+   // projecting the remaining corners. Clamp exact positive viewport edges.
+   const cx=Math.min(cols-1,Math.max(0,cellX(p[0]))),cy=Math.min(rows-1,Math.max(0,cellY(p[1])));
+   if(!(depth[cy*cols+cx]<p[2]))return false;
    x0=Math.min(x0,p[0]);x1=Math.max(x1,p[0]);y0=Math.min(y0,p[1]);y1=Math.max(y1,p[1]);z0=Math.min(z0,p[2]);
   }
   // Include the target raster margin, and do not claim offscreen boxes.
