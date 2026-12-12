@@ -75,6 +75,74 @@ function queryInkChunkBoundsTree(tree,loX,loY,loZ,hiX,hiY,hiZ) {
  return list.sort((a,b)=>a-b);
 }
 
+// Spatial hierarchy of the actual sphere centers and radii. Use exact
+// interval bounds on the original plane-distance expression: the extrema
+// are chosen componentwise, with the same multiplication/addition order.
+// A whole node is rejected only if every sphere fails the same plane,
+// and accepted only if every sphere passes every remaining plane.
+function buildInkSphereTree(spheres) {
+ if(spheres.length<128||!spheres.every(Number.isFinite))return null;
+ const order=Array.from({length:spheres.length/4},(_,i)=>i);
+ const build=(start,end)=>{
+  const b=[Infinity,Infinity,Infinity,-Infinity,-Infinity,-Infinity];
+  let minR=Infinity,maxR=-Infinity;
+  for(let k=start;k<end;k++){
+   const j=order[k]*4;
+   for(let axis=0;axis<3;axis++){b[axis]=Math.min(b[axis],spheres[j+axis]);b[axis+3]=Math.max(b[axis+3],spheres[j+axis]);}
+   minR=Math.min(minR,spheres[j+3]);maxR=Math.max(maxR,spheres[j+3]);
+  }
+  const node={start,end,b,minR,maxR,left:null,right:null};
+  if(end-start>16){
+   let axis=0;for(let a=1;a<3;a++)if(b[a+3]-b[a]>b[axis+3]-b[axis])axis=a;
+   const sorted=order.slice(start,end).sort((a,b)=>spheres[a*4+axis]-spheres[b*4+axis]||a-b);
+   for(let k=0;k<sorted.length;k++)order[start+k]=sorted[k];
+   const mid=(start+end)>>>1;node.left=build(start,mid);node.right=build(mid,end);
+  }
+  return node;
+ };
+ const root=build(0,order.length);
+ return {root,order:Uint32Array.from(order)};
+}
+function scanInkSphereTree(tree,spheres,planes,painted,visible,metrics){
+ let count=0,changed=false,bulk=0;
+ const {order,root}=tree;
+ const store=(tile,on)=>{if(on!==visible[tile])changed=true;visible[tile]=on;count+=on;};
+ const visit=(node,mask)=>{
+  const b=node.b;
+  for(let k=0;k<6;k++)if(mask&(1<<k)){
+   const p=planes[k],n=p.normal;
+   const lo=n.x*b[n.x>=0?0:3]+n.y*b[n.y>=0?1:4]+n.z*b[n.z>=0?2:5]+p.constant;
+   const hi=n.x*b[n.x>=0?3:0]+n.y*b[n.y>=0?4:1]+n.z*b[n.z>=0?5:2]+p.constant;
+   // Non-finite arithmetic cannot certify a node. Descend to the original
+   // individual comparison, which is also the fallback for a NaN plane.
+   if(Number.isFinite(hi)&&hi<-node.maxR){
+    bulk+=node.end-node.start;
+    for(let i=node.start;i<node.end;i++)store(order[i],0);
+    return;
+   }
+   if(Number.isFinite(lo)&&lo>=-node.minR)mask&=~(1<<k);
+  }
+  if(mask===0){
+   bulk+=node.end-node.start;
+   for(let i=node.start;i<node.end;i++){const tile=order[i];store(tile,painted===null||painted[tile]?1:0);}
+   return;
+  }
+  if(node.left){visit(node.left,mask);visit(node.right,mask);return;}
+  for(let i=node.start;i<node.end;i++){
+   const tile=order[i],j=tile*4;
+   let on=painted===null||painted[tile]?1:0;
+   if(on)for(let k=0;k<6;k++)if(mask&(1<<k)){
+    const p=planes[k],n=p.normal;
+    if(n.x*spheres[j]+n.y*spheres[j+1]+n.z*spheres[j+2]+p.constant<-spheres[j+3]){on=0;break;}
+   }
+   store(tile,on);
+  }
+ };
+ visit(root,63);
+ if(metrics)metrics.sphereTreeBulkTiles=(metrics.sphereTreeBulkTiles||0)+bulk;
+ return {changed,count};
+}
+
 /** Rendering partition only: each original triangle appears once, with shared
  * source attributes and no clipped, simplified or regenerated positions. A
  * triangle crossing a tile boundary stays whole; its actual bounds control
@@ -212,6 +280,7 @@ export class NativeInkMesh extends THREE.Mesh {
       const {center,radius}=chunks[i].boundingSphere,j=i*4;
       this._tileSpheres[j]=center.x;this._tileSpheres[j+1]=center.y;this._tileSpheres[j+2]=center.z;this._tileSpheres[j+3]=radius;
     }
+    this._sphereTree=this._tileSpheres?buildInkSphereTree(this._tileSpheres):null;
     this._visible = new Uint8Array(chunks.length).fill(255);
     // Tile IDs have a smaller domain than vertex offsets. Keep the public
     // partition output Uint32, then narrow only after the actual tile count.
@@ -542,7 +611,10 @@ export class NativeInkMesh extends THREE.Mesh {
     let changed = false, visibleCount = 0;
     const sparse=this._paintedTileIds,scanCount=sparse?sparse.length:this.chunks.length;
     if(this.nativeInkSelectionMetrics){this.nativeInkSelectionMetrics.tileChecks+=scanCount;this.nativeInkSelectionMetrics.fullScanChecks+=this.chunks.length;this.nativeInkSelectionMetrics.selections++;}
-    if(this._tileSpheres){
+    if(this._sphereTree&&sparse===null){
+      const result=scanInkSphereTree(this._sphereTree,this._tileSpheres,this._frustum.planes,this._painted,this._visible,this.nativeInkSelectionMetrics);
+      changed=result.changed;visibleCount=result.count;
+    }else if(this._tileSpheres){
       const spheres=this._tileSpheres,planes=this._frustum.planes,painted=this._painted,visibility=this._visible;
       for(let slot=0;slot<scanCount;slot++){
         const tile=sparse?sparse[slot]:slot,j=tile*4;
@@ -710,7 +782,7 @@ export class NativeInkMesh extends THREE.Mesh {
     this._geometry?.dispose();
     this._geometry = null;
     this._triangleTile = this._runTiles = this._runStarts = this._runEnds = null;
-    this._drawIndex = this._visible = this._painted = this._tileSpheres = null;
+    this._drawIndex = this._visible = this._painted = this._tileSpheres = this._sphereTree = null;
     this._chunkBoundsTree=null;
     this._indexDirty = null;
     this._paintedCount = 0;
