@@ -62,24 +62,26 @@ export async function applyNativeQuality(game,settings,mobile,deps){
    maxTextureSize:G.renderer.capabilities.maxTextureSize
   })});
  world.metrics.atlas=G.paint.size;world.metrics.ppm=G.paint.ppm;
+ const optimization=world.admitDisplay?.(settings.quality,mobile)??false;
+ const matches=profile=>sameTextureProfile(profile,data,quality,caps)&&!!profile.optimization===optimization;
  const previous=world.qualityOperation;
  // Coalesce the same request without invalidating the current publisher.
- if(previous&&!previous.controller.signal.aborted&&sameTextureProfile(previous.profile,data,quality,caps))return previous.promise;
+ if(previous&&!previous.controller.signal.aborted&&matches(previous.profile))return previous.promise;
  const token=world.qualityToken={};
  previous?.controller.abort();
  // A return to the currently displayed profile also cancels pending work.
  // Paint/shadow/effect changes above must still be applied on High <-> Ultra.
- if(!world.disposed&&sameTextureProfile(world.textureProfile,data,quality,caps)){
+ if(!world.disposed&&matches(world.textureProfile)){
   if(previous)await previous.promise;
   return;
  }
  const controller=new AbortController(),parent=game._nativeAbort?.signal;
  const abort=()=>controller.abort();
  if(parent?.aborted)abort();else parent?.addEventListener('abort',abort,{once:true});
- const operation={controller,profile:{data,quality,caps},promise:null};
+ const operation={controller,profile:{data,quality,caps,optimization},promise:null};
  world.qualityOperation=operation;
  operation.promise=Promise.resolve().then(async()=>{
-  let textures,releaseWorkers=null;
+  let textures,candidate,releaseWorkers=null;
   try{
    // Decoding itself is not cancellable. Wait for the aborted generation to
    // release its bitmap before starting another full texture pipeline.
@@ -88,7 +90,13 @@ export async function applyNativeQuality(game,settings,mobile,deps){
    textures=await loadNativeTextures(world.level.layout.id,data,G.renderer,quality,controller.signal,caps,world.display.currentTextures?.());
    releaseWorkers=textures?._releaseWorkers||null;
    if(controller.signal.aborted||game.nativeWorld!==world||world.qualityToken!==token||world.disposed)return;
-   world.display.updateTextures(textures,quality);
+   if(world.prepareDisplay&&world.displayOptimization!==optimization){
+    const current=()=>!controller.signal.aborted&&game.nativeWorld===world&&world.qualityToken===token&&!world.disposed;
+    candidate=await world.prepareDisplay(textures,quality,optimization,{signal:controller.signal,current});
+    if(!current())return;
+    world.replaceDisplay(candidate,optimization);
+    candidate=null;
+   }else world.display.updateTextures(textures,quality);
    world.textureProfile=operation.profile;
    world.metrics.quality=quality;world.metrics.textureCount=textures.size;world.metrics.textureLimit=caps.maxDimension;
    delete world.metrics.qualityError;
@@ -100,6 +108,7 @@ export async function applyNativeQuality(game,settings,mobile,deps){
     console.warn('[native] retained previous texture maps after quality update failure: '+error.message);
    }
   }finally{
+   if(candidate){try{candidate.dispose(new Set(textures?.values()||[]),true);}catch(error){console.warn('[native] cancelled quality display cleanup',error);}}
    disposeTextures(textures);
    try{releaseWorkers?.();}catch(e){console.warn('[native] quality texture workers cleanup',e);}
    parent?.removeEventListener('abort',abort);
