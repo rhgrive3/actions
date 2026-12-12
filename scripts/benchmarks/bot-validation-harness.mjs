@@ -1309,7 +1309,7 @@ async function runPinnedBench(opts, snapshots) {
       pairsPerMode: opts.rankedPairs,
       holdoutNamespace: opts.holdoutNamespace,
     }).map((t) => (t.mode === 'zones' && opts.zonesSeconds != null ? { ...t, durationSec: opts.zonesSeconds } : t));
-    const filtered = excludeUnsupportedNativeRules(tasks, await loadNativeRuleStatus(opts.repo), { explicitModes: !!opts.modes });
+    const filtered = excludeUnsupportedNativeRules(tasks, await loadNativeRuleStatus(snapshot.repo), { explicitModes: !!opts.modes });
     tasks = filtered.tasks;
     excludedNativeRules = filtered.excluded;
     for (const e of excludedNativeRules) process.stderr.write(`[native] ${e.stage}: ${e.mode} is unsupported (${e.status}); skipped\n`);
