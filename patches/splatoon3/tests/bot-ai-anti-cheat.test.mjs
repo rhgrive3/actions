@@ -333,6 +333,8 @@ test('Anti-cheat: static source hygiene gate forbids weapon stat & brain.diff as
     /\b(?:w|weapon|actor\.weapon|catalogRecord)\.(?:damage|range|rangeMax|fireRate|inkCost|chargeTime|projectileSpeed|shotSpeed|blastRadius|splashRadius|paintRadius|moveSpeed)\s*=(?!=)/,
     /\bbrain\.diff\.\w+\s*=(?!=)/,
     /\baimError\s*=(?!=)/,
+    /(?:\b(?:wr|weaponRunner)\.(?:s3SubReady|s3SubFromSquid|aimingSub|charge|charging|streaming|cooldown|s3ReleaseHold|s3Turret|hand|catalogState)(?:\.\w+)*\s*(?:[+\-*/%&|^]?=(?!=)|\+\+|--)|Object\.assign\s*\(\s*(?:wr|weaponRunner)\b|\bdelete\s+(?:wr|weaponRunner)\.)/,
+    /\b(?:target|bTgt|enemy|trackedEnemy|trackedTarget|tgt)\?*\.(?:hp|ink|weaponRunner)\b/,
   ];
 
   for (const file of files) {
@@ -498,6 +500,8 @@ test('Anti-cheat: static source hygiene gate extends to bot-*-adapter.mjs and te
     /\bG\.physics\.los\s*=(?!=)/,
     /swimming\s*&&\s*false\b/,
     /anim\.form\s*===?\s*['"]swim['"]\s*&&\s*false\b/,
+    /(?:\b(?:wr|weaponRunner)\.(?:s3SubReady|s3SubFromSquid|aimingSub|charge|charging|streaming|cooldown|s3ReleaseHold|s3Turret|hand|catalogState)(?:\.\w+)*\s*(?:[+\-*/%&|^]?=(?!=)|\+\+|--)|Object\.assign\s*\(\s*(?:wr|weaponRunner)\b|\bdelete\s+(?:wr|weaponRunner)\.)/,
+    /\b(?:target|bTgt|enemy|trackedEnemy|trackedTarget|tgt)\?*\.(?:hp|ink|weaponRunner)\b/,
   ];
 
   for (const file of [...adapterFiles, telemetryFile]) {
@@ -566,8 +570,8 @@ test('Anti-cheat: static source hygiene gate covers bot-special-* and ranked bot
     targetPosAlive: /\btarget\?*\.(?:pos|alive)\b/,
     targetVelForm: /\btarget\?*\.(?:vel|form)\b/,
     bTgtTrueState: /\bbTgt\?*\.(?:pos|vel|form|alive)\b/,
-    wrInternalMutate: /\b(?:wr|weaponRunner)\.(?:s3SubReady|s3SubFromSquid|aimingSub|charge|charging|streaming)\s*(?:[+\-*/%&|^]?=)(?!=)/,
-    targetPrivateState: /\b(?:target|bTgt)\?*\.(?:hp|ink|weaponRunner)\b/,
+    wrInternalMutate: /(?:\b(?:wr|weaponRunner)\.(?:s3SubReady|s3SubFromSquid|aimingSub|charge|charging|streaming|cooldown|s3ReleaseHold|s3Turret|hand|catalogState)(?:\.\w+)*\s*(?:[+\-*/%&|^]?=(?!=)|\+\+|--)|Object\.assign\s*\(\s*(?:wr|weaponRunner)\b|\bdelete\s+(?:wr|weaponRunner)\.)/,
+    targetPrivateState: /\b(?:target|bTgt|enemy|trackedEnemy|trackedTarget|tgt)\?*\.(?:hp|ink|weaponRunner)\b/,
   };
   const forbiddenPatterns = Object.values(RX);
 

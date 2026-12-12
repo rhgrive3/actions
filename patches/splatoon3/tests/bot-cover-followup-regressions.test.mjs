@@ -278,7 +278,7 @@ test('Follow-up 6: Ranked objective lock and duel/terrain exemptions across mode
   const rankedSrc = fs.readFileSync(path.resolve('patches/splatoon3/runtime/ranked/bots.mjs'), 'utf8');
   assert.match(rankedSrc, /if \(!alreadyRiding && !rainmakerCarrier && action !== 'barrier' && action !== 'throw' && \(brain\.noProg \|\| 0\) > 0\.25\)/, 'Rainmaker carrier, barrier, and throw must bypass botCoverPreTailClearance');
   assert.match(rankedSrc, /const retreatRejected = !retreating && this\.mode === 'retreat';/, 'retreatRejected must prevent double mode flip');
-  assert.match(rankedSrc, /const retreatAllowsDuel = !retreatRejected \|\| Boolean\(actor\.weaponRunner\?\.charging\);/, 'retreatRejected must block non-charging duel while letting active charge finish');
+  assert.match(rankedSrc, /const retreatAllowsDuel = !retreatRejected \|\| keepCharging;/, 'retreatRejected must block non-charging duel while letting active fast-release charge finish');
   assert.match(rankedSrc, /const duel = this\.mode !== 'retreat' && retreatAllowsDuel &&/, 'must preserve R4-11 duel anchor and gate duel on retreatAllowsDuel');
 });
 

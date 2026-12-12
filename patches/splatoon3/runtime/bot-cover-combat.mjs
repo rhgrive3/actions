@@ -125,6 +125,9 @@ export function botCoverReset(brain) {
   brain._rankedObjectiveCarry = false;
   brain._rankedBlockNativeRetreat = false;
   brain._duelMuzzleGraceT = 0;
+  brain._rankedDuelDwellT = 0;
+  brain._rankedNoGoalGraceT = 0;
+  brain._rankedDuelTargetRef = null;
 }
 
 function resolveTowerRider(G, actor, brain, explicit) {
@@ -147,6 +150,7 @@ export function botCoverUpdatePerception(brain, G, actor, dt) {
     cancelCoverBombHold(brain, actor, actor?.intent);
     brain._terrainHoldHighGround = false;
     brain._duelMuzzleGraceT = 0;
+    brain._rankedDuelDwellT = 0;
     brain._coverTargetRef = brain.target;
   }
   if (!isEnabled('perception')) return null;

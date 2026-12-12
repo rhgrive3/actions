@@ -339,7 +339,7 @@ test('Round 3/4 regression: Splatling high-ground rush/lip release, mid-stream P
 
   // 8. botCoverReset clears caches & cooldowns cleanly
   const brainReset = {
-    a: { _coverMuzzleCache: { x: 1, y: 2, z: 3 }, _strFullLobCache: { res: true }, intent: {} },
+    a: { _coverMuzzleCache0: { x: 1, y: 2, z: 3 }, _coverMuzzleCache1: { x: 4, y: 5, z: 6 }, _strFullLobCache: { res: true }, intent: {} },
     _perception: { visible: true },
     _coverBombFailCd: 0.2,
     _ledgeSafeValid: true,
@@ -348,6 +348,9 @@ test('Round 3/4 regression: Splatling high-ground rush/lip release, mid-stream P
     _streamWallClipT: 0.15,
     _lobChargeHoldT: 0.2,
     _coverTargetRef: {},
+    _rankedDuelDwellT: 0.6,
+    _rankedNoGoalGraceT: 0.4,
+    _rankedDuelTargetRef: {},
   };
   botCoverReset(brainReset);
   assert.equal(brainReset._perception, null);
@@ -358,6 +361,9 @@ test('Round 3/4 regression: Splatling high-ground rush/lip release, mid-stream P
   assert.equal(brainReset._streamWallClipT, 0);
   assert.equal(brainReset._lobChargeHoldT, 0);
   assert.equal(brainReset._coverTargetRef, null);
+  assert.equal(brainReset._rankedDuelDwellT, 0);
+  assert.equal(brainReset._rankedNoGoalGraceT, 0);
+  assert.equal(brainReset._rankedDuelTargetRef, null);
   assert.equal(brainReset.a._coverMuzzleCache0, null);
   assert.equal(brainReset.a._coverMuzzleCache1, null);
   assert.equal(brainReset.a._strFullLobCache, null);

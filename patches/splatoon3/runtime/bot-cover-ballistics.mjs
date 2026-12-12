@@ -1238,6 +1238,11 @@ export function applyAntiJitterDamping(brain, dt, move, snap, actor, wallAdjuste
  * sets anchorHoldOnly = true beyond baseDist so snipers hold position instead of chasing.
  */
 export function computeRankedDuelMaxDist(baseDist, profile, snap, action, distArg) {
+  if (Number.isFinite(baseDist) && baseDist <= 0) {
+    _duelOut.maxDist = 0;
+    _duelOut.anchorHoldOnly = false;
+    return _duelOut;
+  }
   const safeBase = Number.isFinite(baseDist) && baseDist > 0 ? baseDist : 12;
   if (
     !profile || (profile.family !== 'charger' && profile.family !== 'splatling') ||
@@ -1248,7 +1253,8 @@ export function computeRankedDuelMaxDist(baseDist, profile, snap, action, distAr
     action === 'throw' ||
     action === 'barrier' ||
     action === 'ride' ||
-    action === 'collect'
+    action === 'collect' ||
+    (action === 'paint' && safeBase <= 8)
   ) {
     _duelOut.maxDist = safeBase;
     _duelOut.anchorHoldOnly = false;

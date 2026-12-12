@@ -1018,7 +1018,10 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, tea
       } else {
         brain._rankedSafePrevFire = false;
       }
-    } else if (isLayer2 && inkFrac > Math.max(0.02, (() => { const c = Math.max(finite(a.weapon?.inkCost, 0), finite(a.weapon?.catalogRecord?.parameters?.WeaponParam?.InkConsume, 0) * 100); return c > 0 ? Math.min(0.25, (c / 100) + 0.01) : 0; })())) {
+    } else if (isLayer2 && inkFrac <= weaponMinSafeInkFrac(a.weapon)) {
+      it.fire = false;
+      brain._rankedSafePrevFire = false;
+    } else if (isLayer2) {
       const rawFam = botRawWeaponFamily(a.weapon, a.weapon?.behaviorKind || a.weapon?.kind || 'shooter');
       const paintProfile = botWeaponPaintProfile(a.weapon, rawFam);
       // Advance sweep phase in Ranked Layer 2 so aim never freezes on a single ray (RK-2)
@@ -1234,6 +1237,14 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, tea
   return true;
 }
 
+function weaponMinSafeInkFrac(weapon) {
+  const c = Math.max(
+    finite(weapon?.inkCost, 0),
+    finite(weapon?.catalogRecord?.parameters?.WeaponParam?.InkConsume, 0) * 100
+  );
+  return Math.max(0.02, c > 0 ? Math.min(0.25, (c / 100) + 0.01) : 0);
+}
+
 function horizontalDistance(a, b) {
   if (!a || !b) return Infinity;
   return Math.hypot(a.x - b.x, a.z - b.z);
@@ -1243,8 +1254,7 @@ function retreatHpThreshold(actor) {
   const wr = actor?.weaponRunner;
   if ((wr?.catalogState?.rounds || 0) > 0) return 0.50;
   const fam = actor?.weapon?.catalogRecord?.family || actor?.weapon?.kind;
-  const wRange = Number.isFinite(actor?.weapon?.catalogRecord?.range) ? actor.weapon.catalogRecord.range : (Number.isFinite(actor?.weapon?.range) ? actor.weapon.range : 16);
-  if ((fam === 'splatling' || fam === 'spinner') && wRange <= 18 && wr?.charging && (wr?.charge || 0) >= 0.45) return 0.45;
+  if ((fam === 'splatling' || fam === 'spinner') && wr?.charging && (wr?.charge || 0) >= 0.45) return 0.45;
   return 0.34;
 }
 
@@ -1274,6 +1284,7 @@ export function installRankedBots(api = {}) {
       this._duelMuzzleGraceT = 0;
       this._rankedDuelDwellT = 0;
       this._rankedNoGoalGraceT = 0;
+      this._rankedDuelTargetRef = null;
       this._rankedRole = undefined;
       this._rankedFocusMode = undefined;
       this._rankedRoleSwitchReason = undefined;
@@ -1299,7 +1310,7 @@ export function installRankedBots(api = {}) {
       const nativeGoal=engine.rule?.botGoal?.(frameActor(actor,boardingFrame),boardingFrame);
       const boardingGoal=resolveRankedTeamGoal(this,nativeGoal,engine,boardingFrame,G)?.goal || nativeGoal;
       if(!specialAllowsMain(actor) || boardingGoal?.action!=='ride')this._nativeTowerBoarding=null;
-      else if(api.nativeTower?.update?.(this,G,engine,dt))return;
+      else if(api.nativeTower?.update?.(this,G,engine,dt)){this._rankedDuelDwellT=0;return;}
     }
     const savedLastStepX = this._lastStepX;
     const savedLastStepZ = this._lastStepZ;
@@ -1381,7 +1392,7 @@ export function installRankedBots(api = {}) {
 
     // A screened native wall/drop transition owns ordinary inputs until actual
     // touchdown. Objective steering resumes after that physical transition.
-    if (G.level?.native && this._nativeTraversalHandled) return result;
+    if (G.level?.native && this._nativeTraversalHandled) { this._rankedDuelDwellT = 0; return result; }
     const _rkFlags = navTacticsFlags(G);
     const frame = engine.frame || { actors: [], inputs: {} };
     let rowForGoal;
@@ -1398,7 +1409,8 @@ export function installRankedBots(api = {}) {
       goal = revalidateClamPassGoal(actor, goal, baseGoal, engine, G);
     }
     if (!goal) {
-      if (prevModeBeforeUpdate === 'ranked' && !this.target) {
+      this._rankedDuelDwellT = 0;
+      if (prevModeBeforeUpdate === 'ranked' && !this.target && this.mode === 'paint') {
         const ng = (this._rankedNoGoalGraceT || 0) + dt;
         this._rankedNoGoalGraceT = ng;
         if (ng <= 0.40) this.mode = 'ranked';
@@ -1461,10 +1473,12 @@ export function installRankedBots(api = {}) {
       && (!Number.isFinite(actor.hp) || (hpFrac < retreatHp && (actor.lastDamage ?? 99) < 0.8
         && this.retreatT > 1.5 && Boolean(this.path && this.pi < this.path.length)));
     const retreatRejected = !retreating && this.mode === 'retreat';
+    const wrRet = actor.weaponRunner;
+    const famRet = actor.weapon?.catalogRecord?.family || actor.weapon?.kind;
+    const keepCharging = Boolean(retreatRejected && wrRet?.charging && (famRet === 'charger' || (wrRet.charge || 0) >= 0.85));
     if (retreating) {
       this._rankedRetreatHpThreshold = retreatHp;
     } else if (retreatRejected) {
-      const keepCharging = Boolean(actor.weaponRunner?.charging);
       this.mode = keepCharging ? 'fight' : 'ranked';
       this.retreatT = 0;
       if (!keepCharging) {
@@ -1480,23 +1494,32 @@ export function installRankedBots(api = {}) {
     const baseDuelMaxDist = Number.isFinite(teamPlan?.duelMaxDist)
       ? teamPlan.duelMaxDist
       : (zonesCombat ? 12 : 16);
-    const duelParams = botCoverRankedDuelParams(this, baseDuelMaxDist, goal?.action, actor, enemyDist, dt);
+    const duelActionForParams = (goal?.action === 'paint' && (engine.mode === 'rainmaker' || engine.mode === 'clams')) ? 'carry' : goal?.action;
+    const duelParams = botCoverRankedDuelParams(this, baseDuelMaxDist, duelActionForParams, actor, enemyDist, dt);
     const towerContested = towerCombat
       && Array.isArray(engine.rule?.state?.riders)
       && engine.rule.state.riders[0] > 0
       && engine.rule.state.riders[1] > 0
       && groundedTowerRider(actor, rowForGoal, engine, match.rankedWorld);
-    const prevDuelDwell = Math.max(0, (this._rankedDuelDwellT || 0) - dt);
-    const wasDueling = prevModeBeforeUpdate === 'fight' && prevDuelDwell > 0;
+    if (this._rankedDuelTargetRef !== this.target) {
+      this._rankedDuelDwellT = 0;
+      this._rankedDuelTargetRef = this.target;
+    }
+    const allowDuelHysteresis = duelParams.duelMaxDist > 8
+      && goal?.action !== 'carry' && goal?.action !== 'throw'
+      && goal?.action !== 'barrier' && goal?.action !== 'collect'
+      && !(goal?.action === 'paint' && (engine.mode === 'rainmaker' || engine.mode === 'clams'));
+    const prevDuelDwell = allowDuelHysteresis ? Math.max(0, (this._rankedDuelDwellT || 0) - dt) : 0;
+    const wasDueling = allowDuelHysteresis && prevModeBeforeUpdate === 'fight' && prevDuelDwell > 0;
     const duelExitMaxDist = wasDueling ? (duelParams.duelMaxDist + 2.0) : duelParams.duelMaxDist;
     const briefHiddenOk = wasDueling && this.seeTimer > 0.70;
     const ghostDuelBlocked = enemyHidden && !clamCombat && !towerContested && !briefHiddenOk;
-    const retreatAllowsDuel = !retreatRejected || Boolean(actor.weaponRunner?.charging);
+    const retreatAllowsDuel = !retreatRejected || keepCharging;
     const duel = this.mode !== 'retreat' && retreatAllowsDuel && (rankedEscort || towerCombat || clamCombat || zonesCombat)
       && enemy?.pos && this.target?.team !== actor.team
       && ((!ghostDuelBlocked && this.seeTimer > 0 && enemyDist <= duelExitMaxDist)
         || (duelParams.holdDuelLock && enemyDist <= duelExitMaxDist));
-    if (duel && !refill && !retreating) {
+    if (duel && allowDuelHysteresis && !refill && !retreating) {
       if (!enemyHidden && this.seeTimer > 0 && enemyDist <= duelParams.duelMaxDist) {
         this._rankedDuelDwellT = 0.40;
       } else {
@@ -1553,7 +1576,11 @@ export function installRankedBots(api = {}) {
         });
         if (duelWaterBraked) this._needJump = false;
       }
-      if (!riding && duel && duelParams.anchorHoldOnly && engine.mode !== 'rainmaker' && !(engine.mode === 'clams' && (goal?.action === 'carry' || goal?.action === 'throw')) && !refill && !retreating) {
+      if (keepCharging && duel && !refill && !retreating && actor.intent) {
+        actor.intent.fire = true;
+        actor.intent.squid = false;
+      }
+      if (!riding && duel && duelParams.anchorHoldOnly && engine.mode !== 'rainmaker' && !(engine.mode === 'clams' && (goal?.action === 'carry' || goal?.action === 'throw' || goal?.action === 'paint')) && !refill && !retreating) {
         nativeTail[1].set(0, 0, 0);
         nativeTail[5] = false;
         this.mvMag = 0;

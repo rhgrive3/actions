@@ -797,7 +797,7 @@ export function driveRangedSpecial(c) {
       return true;
     }
     m.rangedCrabRolling=false;m.rangedCrabRollHold=0;
-    const cannon=c.distance<=9&&Math.abs(c.height)<=3&&enemy.hp<=50&&(s.t||0)>=(s.nextCannon||0);
+    const cannon=c.distance<=9&&Math.abs(c.height)<=3&&(s.t||0)>=(s.nextCannon||0);
     if(cannon&&aimCrabCannon(c))it.sub=aimed(c,.12)&&!s.held?.sub;
     keepDistance(c,16,26);
     const firing=s.fireStart!==null;
