@@ -51,13 +51,9 @@ const PROBE_RADIUS = 1.0;
 const finite = (n, fallback = 0) => (Number.isFinite(n) ? n : fallback);
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
 
-// Surfaced next to water: walk at the 0.35 input and drop the pending nav-edge hop.
-// The base brain turns brain._needJump into a jump after this transit; at this
-// speed that hop falls short of the ledge and lands back on the same floor (the
-// fast swimmer it replaces had the hop cleared by the water-edge velocity guard).
-function walkSlowlyByWater(brain, it, move) {
+// Surfaced next to water: walk at the 0.35 input without jumping.
+function walkSlowlyByWater(it, move) {
   it.jump = false;
-  brain._needJump = false;
   move.set?.(move.x * 0.35, 0, move.z * 0.35);
 }
 
@@ -413,7 +409,11 @@ export function applyRankedNavMovementPaint(brain, dt, move, target, goal, engin
   const objectiveHandoff = action === 'ride' || action === 'collect' || action === 'throw' || action === 'carry' || action === 'barrier';
   // Surfaced by the water-edge velocity guard (nav-reachability.mjs) moments ago:
   // walk near water as before, rather than diving and being surfaced again.
-  const guardSurfaced = nowT < finite(brain._rkNavWaterSurfaceUntil, 0);
+  // Not while a nav jump edge has queued a hop (brain._needJump, turned into a jump
+  // by the base brain after this transit): at the 0.35 walking input the hop falls
+  // short of the ledge and lands back on the same floor, and dropping it leaves the
+  // bot pushing into the ledge. Such a bot moves on as before the latch.
+  const guardSurfaced = !brain._needJump && nowT < finite(brain._rkNavWaterSurfaceUntil, 0);
   const swimNearWater = (!objectiveHandoff || horizontal > OBJECTIVE_HANDOFF_SWIM_MIN) && !guardSurfaced;
 
   // 3. SAFE_REFILL: low ink on own ink -> submerge safely and recover (strict fire/squid exclusion).
@@ -428,7 +428,7 @@ export function applyRankedNavMovementPaint(brain, dt, move, target, goal, engin
       applyWaterSwimScale(brain, a, move, waterAhead ? 0.35 : 1, ctx.swimTopSpeed, nowT, waterAhead ? WATER_AHEAD_SWIM_CAP : Infinity);
     } else if (waterAhead) {
       // Surfaced (objective handoff, or just surfaced by the water-edge guard): walk slowly, as in the swim branch.
-      walkSlowlyByWater(brain, it, move);
+      walkSlowlyByWater(it, move);
     }
     const enemyStopThresh = action === 'collect' ? 0.35 : 0.15;
     if (cache.fwdN > 0 && (cache.fwdEnemy >= enemyStopThresh || (!isClamTempoAction && cache.fwdOwn < 0.45) || (isClamTempoAction && cache.fwdOwn < 0.45 && inkFrac <= 0.04))) {
@@ -527,7 +527,7 @@ export function applyRankedNavMovementPaint(brain, dt, move, target, goal, engin
     if (waterAhead) {
       it.jump = false;
       if (swimNearWater) applyWaterSwimScale(brain, a, move, 0.35, ctx.swimTopSpeed, nowT, WATER_AHEAD_SWIM_CAP);
-      else walkSlowlyByWater(brain, it, move);
+      else walkSlowlyByWater(it, move);
     } else if (swimNearWater && waterSlowActive) {
       applyWaterSwimScale(brain, a, move, 1, ctx.swimTopSpeed, nowT, Infinity);
     }
@@ -543,7 +543,8 @@ export function applyRankedNavMovementPaint(brain, dt, move, target, goal, engin
   if (blockSwimEntry && !needTransitPaint && !holdingCharge) {
     it.fire = false;
     it.squid = false;
-    if (waterAhead) walkSlowlyByWater(brain, it, move);
+    // A queued ledge hop keeps the walking speed (see guardSurfaced).
+    if (waterAhead && !brain._needJump) walkSlowlyByWater(it, move);
     brain._rkNavPrevState = 'walk';
     return { handled: true, wantYaw: moveYaw, wantPitch: -0.05 };
   }

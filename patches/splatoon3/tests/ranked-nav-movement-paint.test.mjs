@@ -854,8 +854,6 @@ test('Surfaced by the water-edge guard: walks near water for a moment instead of
   f.brain._wet = (x, z) => z > 1.5;
   // guardWaterEdgeVelocity surfaced the bot at t = 1.0.
   f.brain._rkNavWaterSurfaceUntil = 1.0 + WATER_GUARD_SURFACE_SEC;
-  // A nav jump edge queued a hop; at the 0.35 input it would fall short of the ledge.
-  f.brain._needJump = true;
   f.actor.intent.jump = true;
   const move = makeMove(0, 1);
   applyRankedNavMovementPaint(f.brain, 1 / 60, move, { x: 0, y: 0, z: 22 }, { pos: [0, 0, 22], action: 'paint' }, { mode: 'zones' }, {}, f.G, {
@@ -863,7 +861,6 @@ test('Surfaced by the water-edge guard: walks near water for a moment instead of
   });
   assert.equal(f.actor.intent.squid, false);
   assert.equal(f.actor.intent.jump, false);
-  assert.equal(f.brain._needJump, false, 'the queued hop is dropped');
   assert.ok(Math.abs(Math.hypot(move.x, move.z) - 0.35) < 1e-9, 'walks at the old 0.35 input');
   // Once the latch has run out the bot swims near water again.
   f.brain.t = 1.0 + WATER_GUARD_SURFACE_SEC + 0.01; f.G.time = f.brain.t;
@@ -899,14 +896,12 @@ test('Refilling bot surfaced by the water-edge guard walks at 0.35 input with wa
   const f = makeFixture({ groundTeam: 1, fwdOwn: 0.85, ink: 10, weaponRunner: { moveSpeed: () => 6 } });
   f.brain._wet = (x, z) => z > 1.5;
   f.brain._rkNavWaterSurfaceUntil = 1.0 + WATER_GUARD_SURFACE_SEC;
-  f.brain._needJump = true;
   const move = makeMove(0, 1);
   applyRankedNavMovementPaint(f.brain, 1 / 60, move, { x: 0, y: 0, z: 20 }, { pos: [0, 0, 20], action: 'paint' }, { mode: 'zones' }, {}, f.G, {
     action: 'paint', horizontal: 20, weaponRange: 12,
   });
   assert.equal(f.actor.intent.squid, false);
   assert.equal(f.actor.intent.fire, false);
-  assert.equal(f.brain._needJump, false);
   assert.ok(Math.abs(Math.hypot(move.x, move.z) - 0.35) < 1e-9, `move ${Math.hypot(move.x, move.z)}`);
 });
 
@@ -944,12 +939,11 @@ test('No turf just ahead while swimming: the far probe still decides', () => {
   assert.equal(actor.intent.squid, true);
 });
 
-test('Walking across no-turf ground with water ahead drops the jump input and the queued hop, and slows to 0.35', () => {
+test('Walking across no-turf ground with water ahead drops the jump input and slows to 0.35', () => {
   const f = makeFixture({ groundTeam: 1, fwdOwn: 0.85, weaponRunner: { moveSpeed: () => 6 } });
   f.setEntryPaintState(0, 0, 0);
   f.brain._wet = (x, z) => z > 1.5;
   f.actor.intent.jump = true;
-  f.brain._needJump = true;
   const move = makeMove(0, 1);
   const r = applyRankedNavMovementPaint(f.brain, 1 / 60, move, { x: 0, y: 0, z: 22 }, { pos: [0, 0, 22], action: 'paint' }, { mode: 'zones' }, {}, f.G, {
     action: 'paint', horizontal: 22, weaponRange: 12,
@@ -957,8 +951,39 @@ test('Walking across no-turf ground with water ahead drops the jump input and th
   assert.equal(r.handled, true);
   assert.equal(f.actor.intent.squid, false);
   assert.equal(f.actor.intent.jump, false);
-  assert.equal(f.brain._needJump, false);
   assert.ok(Math.abs(Math.hypot(move.x, move.z) - 0.35) < 1e-9);
+});
+
+test('A queued ledge hop by water keeps the walking speed and the hop instead of the surfaced 0.35 walk', () => {
+  // A nav jump edge queued a hop (brain._needJump); the base brain jumps after this
+  // transit. At the 0.35 input the hop falls short of the ledge.
+  for (const hz of [30, 60, 120, 144]) {
+    // No turf just ahead, water ahead: walks on at the full input.
+    const w = makeFixture({ groundTeam: 1, fwdOwn: 0.85, weaponRunner: { moveSpeed: () => 6 } });
+    w.setEntryPaintState(0, 0, 0);
+    w.brain._wet = (x, z) => z > 1.5;
+    w.brain._needJump = true;
+    const mw = makeMove(0, 1);
+    const rw = applyRankedNavMovementPaint(w.brain, 1 / hz, mw, { x: 0, y: 0, z: 22 }, { pos: [0, 0, 22], action: 'paint' }, { mode: 'zones' }, {}, w.G, {
+      action: 'paint', horizontal: 22, weaponRange: 12,
+    });
+    assert.equal(rw.handled, true, `${hz} Hz`);
+    assert.equal(w.actor.intent.squid, false, `${hz} Hz`);
+    assert.equal(w.brain._needJump, true, `${hz} Hz: hop kept`);
+    assert.ok(Math.abs(Math.hypot(mw.x, mw.z) - 1) < 1e-9, `${hz} Hz: full input`);
+
+    // Surfaced by the water-edge guard moments ago: the latch does not hold the bot at 0.35.
+    const g = makeFixture({ groundTeam: 1, fwdOwn: 0.85, initSquid: true, weaponRunner: { moveSpeed: () => 6 } });
+    g.brain._wet = (x, z) => z > 1.5;
+    g.brain._rkNavWaterSurfaceUntil = 1.0 + WATER_GUARD_SURFACE_SEC;
+    g.brain._needJump = true;
+    const mg = makeMove(0, 1);
+    applyRankedNavMovementPaint(g.brain, 1 / hz, mg, { x: 0, y: 0, z: 22 }, { pos: [0, 0, 22], action: 'paint' }, { mode: 'zones' }, {}, g.G, {
+      action: 'paint', horizontal: 22, weaponRange: 12,
+    });
+    assert.equal(g.actor.intent.squid, true, `${hz} Hz: moves on as before the latch`);
+    assert.equal(g.brain._needJump, true, `${hz} Hz: hop kept`);
+  }
 });
 
 test('Dry ground just ahead surfaces a swimming bot inside the 0.4 s swim hold once the dive hold is over', () => {
