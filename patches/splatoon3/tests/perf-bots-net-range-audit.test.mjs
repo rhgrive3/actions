@@ -39,7 +39,9 @@ const replaceOnce = (code, from, to, label) => {
 
 test('CPU-4: bot-weak-weapon-combat-adapter reuses this._weakCombatCtx scratch and rejects double apply', () => {
   const src = [
-    "if (hpFrac < 0.34 && family !== 'roller' && a.lastDamage < 0.8) {}",
+    // Mirrors bots.js:119 including the critical-HP (< 0.2) clause, which the adapter now also
+    // rewrites (anchor 'bot critical retreat escape feasibility', DUEL-20261211 low-HP retreat).
+    "if (((hpFrac < 0.34 && family !== 'roller' && a.lastDamage < 0.8) || hpFrac < 0.2) && Math.random() < 1) {}",
     "        if (!it.fire && !a.weaponRunner.charging) wantPitch += botCoverBomb(this, a, dist, a.ink, selectedSubCost(a, SUB), dt);",
     "        // retreat: swim away through own ink, keep eyes on the threat",
     "        it.squid = true;",
@@ -50,6 +52,8 @@ test('CPU-4: bot-weak-weapon-combat-adapter reuses this._weakCombatCtx scratch a
   assert.match(out, /this\._weakCombatCtx/);
   assert.match(out, /botWeakWeaponCombat\(this, G, a, dt, move, _wctx\)/);
   assert.match(out, /if \(brush\) applyInkbrushRetreatRoll\(this, a, inkFrac, wantMove\);/);
+  // The critical-HP path is gated by the escape check (bot-engagement.mjs botLowHpRetreatWorthwhile).
+  assert.match(out, /\|\| \(hpFrac < 0\.2 && botLowHpRetreatWorthwhile\(this, a\)\)\) && Math\.random\(\)/);
   assert.throws(() => adaptBotWeakWeaponCombat('src/game/bots.js', src.replace('        it.squid = true;\n', ''), replaceOnce), /missing anchor: bot inkbrush retreat mobility/);
   assert.throws(() => adaptBotWeakWeaponCombat('src/game/bots.js', out, replaceOnce), /repeated bots\.js transform/);
 });
@@ -58,7 +62,8 @@ test('G5: retreat entry gate reflects R-PEN hp<50 / hypershort hp<45 valves (PR2
   // Review repro: hp=40 with loaded R-PEN rounds (helper returns true) must reach the
   // retreat decision instead of being short-circuited by the shared hpFrac < 0.34 gate.
   const src = [
-    "const RETREAT_OK = hpFrac < 0.34 && family !== 'roller' && a.lastDamage < 0.8;",
+    // Same shape as bots.js:119 (see CPU-4). `Math.random() < 2` keeps the gate deterministic.
+    "const RETREAT_OK = ((hpFrac < 0.34 && family !== 'roller' && a.lastDamage < 0.8) || hpFrac < 0.2) && Math.random() < 2;",
     "        if (!it.fire && !a.weaponRunner.charging) wantPitch += botCoverBomb(this, a, dist, a.ink, selectedSubCost(a, SUB), dt);",
     "        // retreat: swim away through own ink, keep eyes on the threat",
     "        it.squid = true;",

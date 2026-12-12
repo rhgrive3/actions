@@ -28,7 +28,7 @@ export function adaptBotCoverCombat(rel, code, replaceOnce) {
     code,
     '    if (this.target && this.seeTimer > 1 + 1e-9) { this.lastSeenPos.copy(this.target.pos); this.hasLastSeen = true; this._lastSeenForm = this.target.form; }\n',
     '    if (this.target && this.seeTimer > 1 + 1e-9) {\n' +
-    '      if (!Number.isInteger(this._coverPerceiveSeq) || this._coverPerceiveSeq !== this._coverLastSyncedPerceiveSeq || this._coverLastSyncedTarget !== this.target) {\n' +
+    '      if (!(Number.isInteger(this._coverPerceiveSeq) && this._coverPerceiveSeq > 0) || this._coverPerceiveSeq !== this._coverLastSyncedPerceiveSeq || this._coverLastSyncedTarget !== this.target) {\n' +
     '        this.lastSeenPos.copy(this.target.pos); this.hasLastSeen = true; this._lastSeenForm = this.target.form;\n' +
     '        this._coverLastSyncedPerceiveSeq = this._coverPerceiveSeq; this._coverLastSyncedTarget = this.target;\n' +
     '      }\n' +
@@ -96,14 +96,6 @@ export function adaptBotCoverCombat(rel, code, replaceOnce) {
     "    g.pos.copy(this.lastSeenPos); g.vel.set(0, 0, 0); g.form = this._lastSeenForm === 'squid' ? 'human' : (this._lastSeenForm || 'kid');\n    return g;\n",
     '    return botCoverTrackedTarget(this, g);\n',
     'bot cover tracked target zero-leak'
-  );
-
-  // 9. _steer teammate separation: add o.team !== a.team check (eliminates 52% of blind pos leaks!)
-  code = replaceOnce(
-    code,
-    '      if (o === a || !o.alive || Math.abs(o.pos.y - a.pos.y) > 1.2) continue;\n',
-    '      if (o === a || !o.alive || o.team !== a.team || Math.abs(o.pos.y - a.pos.y) > 1.2) continue;\n',
-    'bot cover steer teammate-only separation'
   );
 
   // 10. _tail special driver: mask hidden target to prevent blind live vel/pos/form leaks in specials

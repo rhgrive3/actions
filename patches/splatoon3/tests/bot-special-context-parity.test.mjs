@@ -33,7 +33,7 @@ function smallWorld(runtime) {
     weaponId: 'shooter', aimYaw: .2, aimPitch: -.1, aimPoint: vector(0, 1.1, 9), netLife: 1, specialReady: () => false };
   const enemy = { alive: true, team: 1, pos: vector(0, 0, 12), vel: vector(.1, 0, 0), form: 'kid' };
   const intent = { move: vector(.3, 0, .8), fire: true, sub: false, jump: false, squid: false, special: true };
-  const brain = { target: enemy, seeTimer: 1, aimYaw: .2, aimPitch: -.1 };
+  const brain = { target: enemy, seeTimer: 1.2, aimYaw: .2, aimPitch: -.1 };
   const world = { physics: { los() { runtime.work.los++; return true; } } };
   return { actor, enemy, intent, brain, world, options: { world, brain, move: intent.move, wantYaw: .4, wantPitch: -.2, aimDistance: 6 } };
 }
@@ -51,7 +51,7 @@ test('public constructor and default driver retain complete context across lifec
       f.actor.weapon.special = special;
       f.actor.alive = state !== 'dead';
       f.actor.specialActive = ['active', 'hidden'].includes(state) ? { id: special } : null;
-      f.brain.seeTimer = state === 'hidden' ? 0 : 1;
+      f.brain.seeTimer = state === 'hidden' ? 0 : 1.2;
       if (state === 'new-life') f.actor.netLife++;
       if (state === 'new-weapon') f.actor.weapon = { ...f.actor.weapon };
       f.intent.special = true;
@@ -160,7 +160,7 @@ function setup(f, special, ready, active) {
   a._s3AllSpecialState = active ? { id: special, phase: 'ready', t: 1, duration: 10,
     direction: new f.THREE.Vector3(0, 0, 1), held: {}, charge: 1, beams: 3 } : null;
   const brain = new f.BotBrain(a); a.bot = brain;
-  Object.assign(brain, { target: enemy, seeTimer: 1, mode: 'fight', aimYaw: 0, aimPitch: -.03, path: null });
+  Object.assign(brain, { target: enemy, seeTimer: 1.2, mode: 'fight', aimYaw: 0, aimPitch: -.03, path: null });
   f.G.level = { blocks: [], native: false, groundHeight: () => 0, spawnPads: [new f.THREE.Vector3(-20, 0, -20), new f.THREE.Vector3(20, 0, 20)] };
   f.G.nav = { nodes: [{ x: 0, y: 0, z: 10 }] }; brain.goal = 0;
   f.G.match = { mode: 'turf', playing: () => true, canRespawn: () => false };
@@ -187,7 +187,7 @@ test('actual 19-special policies and the composed ordinary BotBrain tail match t
       for (const [f, s] of [[before, x], [after, y]]) {
         f.G.time += 1 / hz;
         s.enemy.pos.x = tick * .05;
-        s.brain.seeTimer = tick === 4 ? 0 : 1;
+        s.brain.seeTimer = tick === 4 ? 0 : 1.2;
         s.a.intent.fire = tick % 3 !== 0; s.a.intent.sub = tick % 4 === 0;
         s.a.intent.jump = tick === 2; s.a.intent.squid = tick === 3; s.a.intent.special = true;
         s.a.intent.move.set(.2, 0, .7);

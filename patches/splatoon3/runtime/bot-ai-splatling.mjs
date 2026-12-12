@@ -307,6 +307,20 @@ function resetSplatlingLifeState(brain) {
   brain._splatlingDownpourLong = false;
   brain._splatlingWasStreaming = false;
   brain._splatlingBurstWindow = 0;
+  // DUEL-20261211-SPLATLING-HOP (review finding): bots.js returns early while dead,
+  // before its per-tick dodgeCd decrement, so a hop-suppression floor (<=0.25s,
+  // set in applySplatlingCombat below) would otherwise freeze across death and
+  // decay over the first <=0.25s of the next life. This reset runs from
+  // syncSplatlingLifeState at the top of the combat/turf hooks on the respawn
+  // tick, before the upstream hop check, so clear our own floor residual here.
+  // Guarded to <=0.25: an upstream dodgeCd (bots.js sets 2..4.5s on a hop,
+  // constructor 1..3s) must survive a life change untouched.
+  if (brain._splatlingHopSuppressed) {
+    if (Number.isFinite(brain.dodgeCd) && brain.dodgeCd > 0 && brain.dodgeCd <= 0.25) {
+      brain.dodgeCd = 0;
+    }
+    brain._splatlingHopSuppressed = false;
+  }
 }
 
 function getSplatlingPathStrafeScale(brain, G, actor, weapon, ctx) {
@@ -885,6 +899,36 @@ export function applySplatlingCombat(brain, G, actor, dt, move, ctx) {
     if (brain) brain.dodgeCd = Math.max(brain.dodgeCd || 0, 0.25);
     it.jump = false;
   }
+  // DUEL-20261211-EXAM-HOP / DUEL-20261211-SPLATLING-HOP: splatlings must not
+  // dodge-hop while charging. Catalog 11.3.0 charge frames / InkEmptyChargeTimes
+  // (airborne charge rate = 1/times in the catalog runner, default 3):
+  //   hyper 120F/150F x3 (1/3, full-charge 40dmg), downpour 1F/100F x6 (1/6),
+  //   hypershort 60F/120F x3 (1/3, full-charge 3F fire rate).
+  // Standard (48F/72F x3) and serein (38F/76F x5) share the airborne penalty but
+  // measured negative under the same rule (standard: all three sets; serein:
+  // 101..808 NZAP set), so they are not suppressed -- see reports/inkwave-bot-weapon-duel-20261211.md.
+  // Upstream bots.js hops on lastDamage<0.25 (the under-fire window) after this
+  // hook position, so floor dodgeCd (refreshed every tick) and clear jump,
+  // mirroring the quick branch above. Failing input: charging at 10m, charge
+  // 0.30, jump preset true, dodgeCd 0 -> base kept the hop and charge crawled
+  // at the airborne rate under fire; expected jump=false, dodgeCd>=0.25, fire
+  // decision unchanged. Regression tests: bot-examiner-charge-hop-20261211.test.mjs
+  // (hypershort) and bot-splatling-charge-hop-20261211.test.mjs (the rest).
+  // Own state only (arch.key from own weapon, wr.charging).
+  // Scoped to charging: a streaming hop does not slow the timer-based stream
+  // cadence, and the charging+streaming variant measured direction-negative
+  // vs s3-shooter-long on 101..808 (-0.118, see reports/inkwave-bot-weapon-duel-20261211.md), so streaming
+  // keeps the upstream hop for dodging.
+  if (
+    wr.charging &&
+    (arch.key === 'hyper' || arch.key === 'downpour' || arch.key === 'hypershort')
+  ) {
+    if (brain) {
+      brain.dodgeCd = Math.max(brain.dodgeCd || 0, 0.25);
+      brain._splatlingHopSuppressed = true;
+    }
+    it.jump = false;
+  }
 
   if (brain && (brain._splatlingRechargeCd || 0) > 0) {
     brain._splatlingRechargeCd = Math.max(0, brain._splatlingRechargeCd - safeDt);
@@ -1054,6 +1098,16 @@ export function applySplatlingCombat(brain, G, actor, dt, move, ctx) {
         it.fire = true;
         it.squid = false;
         if (brain) brain._splatlingHold = 0;
+        // DUEL-20261211-SPLATLING-HOP (PR #2110 review): the runner only reports `charging` from the
+        // next tick, so the press tick would still allow the under-fire hop and start the charge
+        // airborne. Apply the same suppression on the press tick for the same archetypes.
+        if (arch.key === 'hyper' || arch.key === 'downpour' || arch.key === 'hypershort') {
+          if (brain) {
+            brain.dodgeCd = Math.max(brain.dodgeCd || 0, 0.25);
+            brain._splatlingHopSuppressed = true;
+          }
+          it.jump = false;
+        }
       } else if (dist < range * arch.retreatRangeRatio && onOwnInk) {
         // Brief post-stream squid dip to restore range advantage when rushed
         if (move && typeof move.set === 'function') {
