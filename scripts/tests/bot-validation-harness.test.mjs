@@ -397,7 +397,8 @@ test('clean benchmark snapshot skips network-dependent LFS smudging', () => {
   }
 });
 
-test('clean benchmark snapshot fills requested native stages and their packs from the local LFS store', () => {
+test('clean benchmark snapshot fills requested native stages and their packs from the local LFS store', (t) => {
+  if (spawnSync('git', ['lfs', 'version'], { stdio: 'ignore' }).status !== 0) { t.skip('git-lfs is not installed'); return; }
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(),'inkwave-lfs-native-'));
   let snapshot, plain;
   const git = (...args) => {

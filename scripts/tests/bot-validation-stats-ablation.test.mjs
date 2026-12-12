@@ -2238,7 +2238,7 @@ test('2102: null or absent CPU samples cannot pass the ABBA gate', () => {
   const metaExtra = { split: 'holdout', seedNamespace: 'holdout-20261210' };
   const base = mkExt10Ranked({ metaExtra });
   const cand = mkExt10Ranked({ metaExtra, sha: 'cand-sha-002', deltaTurf: 80, deltaCells: 200 });
-  for (const missing of [null, undefined, '0']) {
+  for (const missing of [null, undefined, '0', 0, -1]) {
     const receipt = makeValidAbbaPayload({
       baseSha: 'base-sha-001', candSha: 'cand-sha-002', deltaCpuAuxPct: 0.5, deltaPct: 0.5, cohort: 'ranked',
     });
