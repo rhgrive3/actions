@@ -447,3 +447,31 @@ test('fine tile packed spheres and mixed chart runs preserve the full-scan draw 
  }
  for(const v of [a,b]){v.mesh.dispose();v.mesh.material.dispose();}
 });
+
+test('dense fine-tile hierarchy matches individual sphere checks and source-order indices',async()=>{
+ const f=await nativeFixture({renderOnly:true}),{THREE}=f,positions=[];
+ for(let x=-10;x<=10;x++)for(let z=-10;z<=10;z++){
+  const a=x*5,b=z*5,y=((x+z)%5)*.25;
+  positions.push(a,y,b,a+2,y,b,a,y,b+1);
+ }
+ const make=sparseTiles=>{
+  const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));
+  const mesh=new f.NativeInkMesh(g,new THREE.MeshBasicMaterial(),4,{sparseTiles});
+  const paint={paintFaces:[],grid:new Uint8Array([1]),_pushQuad(){},clear(){}};
+  mesh.bindPaint(paint);mesh.updateMatrixWorld();return {mesh,g};
+ };
+ const a=make(false),b=make(true);
+ assert.ok(b.mesh._sphereTree);assert.equal(b.mesh._paintedTileIds,null);
+ const perspective=new THREE.PerspectiveCamera(55,1,.1,300),ortho=new THREE.OrthographicCamera(-20,20,20,-20,.1,300);
+ for(let i=0;i<80;i++){
+  const camera=i%2?perspective:ortho;
+  camera.position.set(Math.sin(i*.3)*70,12+i%7,Math.cos(i*.3)*70);
+  camera.lookAt((i%9-4)*6,0,(i%11-5)*5);camera.updateMatrixWorld();
+  assert.equal(a.mesh.selectVisible(camera),b.mesh.selectVisible(camera));
+  assert.deepEqual(a.mesh._visible,b.mesh._visible);
+  assert.equal(a.g.drawRange.count,b.g.drawRange.count);
+  assert.deepEqual(Array.from(a.g.index.array.slice(0,a.g.drawRange.count)),Array.from(b.g.index.array.slice(0,b.g.drawRange.count)));
+ }
+ assert.ok(b.mesh.nativeInkSelectionMetrics.sphereTreeBulkTiles>0);
+ for(const v of [a,b]){v.mesh.dispose();v.mesh.material.dispose();}
+});
