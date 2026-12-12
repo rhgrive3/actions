@@ -11,3 +11,22 @@ All 28 views exactly equal and actor/paint parity passed. Eeltail +2.8362%, Robo
 Confirm Eeltail/Robo using reversed candidate/reference measurement order. For Mako and Bluefin, separately compare page-only, page+framebuffer, page+cache+framebuffer, plus page+compaction (Mako) or page+lighting+framebuffer (Bluefin). The failed original combinations remain recorded. This deliberately does not treat a no-op or slower variant as passing: all jobs have the same exact image, state, activation and throughput gate. Use successful profiles to choose a final release configuration, not as evidence that every feature can coexist. Different runners and order remain noise sources; confirm the chosen profile on an independent replay before admission. The previous 6–10% estimate is not established by the integrated result.
 
 Earlier October optimization changelog was checked against current main: motion diagnostic pools, targeted FK, dirty ring transfer, native batched ground/boolean LOS, streamed asset verification, paint tuple reuse, HUD marker culling and retained paint ancillary array storage are already present in main in some form; do not apply the old 61-file patch wholesale or double-count these effects. Exact historical patch bytes and Gemini R1/P1 raw source were not recovered from the available Library results. Their remaining differences are not certified or imported.
+
+## Second integrated replay and WebKit (48946080738, 48946512557)
+
+All 98/98 views across both runs were identical; deterministic state checks passed. Chromium 9/10; WebKit 2/4. Exact full-frame change by profile:
+
+| Stage | Profile | Chromium | WebKit |
+|---|---|---:|---:|
+| Eeltail | original | +1.5056% | -12.4225% |
+| Robo | original | +3.4476% | +25.9028% |
+| Mako | page-compact | +4.5222% | not tested |
+| Mako | page-frame | -0.5703% | not tested |
+| Mako | page-cache-frame | +1.0548% | not tested |
+| Mako | page-only | +1.4964% | -9.6637% |
+| Bluefin | page-light-frame | +2.9944% | not tested |
+| Bluefin | page-frame | +2.6637% | not tested |
+| Bluefin | page-cache-frame | +2.3412% | not tested |
+| Bluefin | page-only | +2.5396% | +19.0702% |
+
+Robo original and Bluefin page-only are the only cross-engine passing profiles so far. Both now require two same-runner pairs with opposite order, each retaining the strict original gate; no average hides a losing pair. Eeltail alternatives remove the costly combination; Mako tests isolate compaction and remove page mask where appropriate. Each alternative runs on both engines. Unvalidated profiles and stages remain on original behavior by default. WebKit here is Linux software GL, not actual iPad GPU. The large positive/negative percentages must not be presented as physical-device gains. No production admission or merge while these checks are unresolved.

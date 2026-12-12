@@ -25,6 +25,10 @@ const profiles={
  'page-light-frame':{page:true,compact:false,features:['lighting','framebuffer']},
  'page-compact':{page:true,compact:true,features:[]},
  'page-only':{page:true,compact:false,features:[]},
+ 'compact-only':{page:false,compact:true,features:[]},
+ 'cache-only':{page:false,compact:false,features:['cache']},
+ 'cache-frame':{page:false,compact:false,features:['cache','framebuffer']},
+ 'page-cache':{page:true,compact:false,features:['cache']},
 };
 assert.ok(Object.hasOwn(profiles,profile),'unknown integrated profile');
 assert.ok(integrated||profile==='original','profile requires integrated mode');

@@ -19,21 +19,27 @@ jobs:
     # Keep the A/B runtime on the supported Noble image; ubuntu-latest moved
     # to 26.04 where the unrelated Microsoft apt feed failed with HTTP 403.
     runs-on: ubuntu-24.04
-    timeout-minutes: 55
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
         include:
-          - {stage: eeltail, profile: original, order: reverse}
-          - {stage: robo, profile: original, order: reverse}
-          - {stage: mako, profile: page-frame, order: reverse}
-          - {stage: mako, profile: page-cache-frame, order: forward}
-          - {stage: mako, profile: page-compact, order: reverse}
-          - {stage: mako, profile: page-only, order: forward}
-          - {stage: bluefin, profile: page-frame, order: reverse}
-          - {stage: bluefin, profile: page-cache-frame, order: forward}
-          - {stage: bluefin, profile: page-light-frame, order: reverse}
-          - {stage: bluefin, profile: page-only, order: forward}
+          - {stage: robo, profile: original, browser: chromium, repeat: 2, order: forward}
+          - {stage: bluefin, profile: page-only, browser: chromium, repeat: 2, order: forward}
+          - {stage: eeltail, profile: page-only, browser: chromium, repeat: 1, order: forward}
+          - {stage: eeltail, profile: cache-only, browser: chromium, repeat: 1, order: forward}
+          - {stage: eeltail, profile: page-cache, browser: chromium, repeat: 1, order: forward}
+          - {stage: mako, profile: compact-only, browser: chromium, repeat: 1, order: forward}
+          - {stage: mako, profile: page-compact, browser: chromium, repeat: 1, order: forward}
+          - {stage: mako, profile: cache-frame, browser: chromium, repeat: 1, order: forward}
+          - {stage: robo, profile: original, browser: webkit, repeat: 2, order: reverse}
+          - {stage: bluefin, profile: page-only, browser: webkit, repeat: 2, order: reverse}
+          - {stage: eeltail, profile: page-only, browser: webkit, repeat: 1, order: reverse}
+          - {stage: eeltail, profile: cache-only, browser: webkit, repeat: 1, order: reverse}
+          - {stage: eeltail, profile: page-cache, browser: webkit, repeat: 1, order: reverse}
+          - {stage: mako, profile: compact-only, browser: webkit, repeat: 1, order: reverse}
+          - {stage: mako, profile: page-compact, browser: webkit, repeat: 1, order: reverse}
+          - {stage: mako, profile: cache-frame, browser: webkit, repeat: 1, order: reverse}
     env:
       GIT_LFS_SKIP_SMUDGE: '1'
       LIBGL_ALWAYS_SOFTWARE: '1'
@@ -41,6 +47,8 @@ jobs:
       STAGE: ${{ matrix.stage }}
       PROFILE: ${{ matrix.profile }}
       ORDER: ${{ matrix.order }}
+      BROWSER: ${{ matrix.browser }}
+      REPEAT: ${{ matrix.repeat }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -104,7 +112,7 @@ jobs:
           npm install --no-save --no-package-lock --no-audit --no-fund esbuild@0.28.2 playwright@1.62.1 ws@8.22.0
           # Retry transient package/CDN failures, never continue after a failed install.
           for attempt in 1 2 3; do
-            if npx playwright install --with-deps chromium; then break; fi
+            if npx playwright install --with-deps "$BROWSER"; then break; fi
             if [ "$attempt" = 3 ]; then exit 1; fi
             sleep "$((attempt * 5))"
           done
@@ -117,16 +125,28 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          export CHROMIUM_PATH="$(node --input-type=module -e "import {chromium} from 'playwright'; console.log(chromium.executablePath())")"
-          variants=(reference candidate)
-          if [[ "$ORDER" == reverse ]]; then variants=(candidate reference); fi
-          for variant in "${variants[@]}"; do
-            flags=()
-            if [[ "$variant" == candidate ]]; then flags+=(--native-integrated --integrated-profile "$PROFILE"); fi
-            node scripts/benchmark-inkwave-native-render.mjs --site work/site --stage "$STAGE" --quality high --device ipad --setup-frames 925 --active-preroll 60 --warmup 30 --frames 10 --runs 3 --sync-frames --occlusion-checks --profile-passes --out "work/evidence/$variant" "${flags[@]}"
+          if [[ "$BROWSER" == chromium ]]; then
+            export CHROMIUM_PATH="$(node --input-type=module -e "import {chromium} from 'playwright'; console.log(chromium.executablePath())")"
+          fi
+          for ((pair=1; pair<=REPEAT; pair++)); do
+            variants=(reference candidate)
+            if [[ "$ORDER" == reverse && "$pair" == 1 || "$ORDER" == forward && "$pair" == 2 ]]; then variants=(candidate reference); fi
+            for variant in "${variants[@]}"; do
+              flags=()
+              if [[ "$variant" == candidate ]]; then flags+=(--native-integrated --integrated-profile "$PROFILE"); fi
+              node scripts/benchmark-inkwave-native-render.mjs --site work/site --stage "$STAGE" --quality high --device ipad --browser "$BROWSER" --setup-frames 925 --active-preroll 60 --warmup 30 --frames 10 --runs 3 --sync-frames --occlusion-checks --profile-passes --out "work/evidence/pair-$pair/$variant" "${flags[@]}"
+            done
           done
       - name: Enforce existing image and semantic limits and no frame throughput regression
-        run: python3 scripts/compare-inkwave-native-render.py work/evidence/reference work/evidence/candidate --min-speedup 1.0 --max-changed-fraction 0 --max-channel-delta 0 --out work/evidence/comparison.json
+        shell: bash
+        run: |
+          set -euo pipefail
+          failed=0
+          for ((pair=1; pair<=REPEAT; pair++)); do
+            root="work/evidence/pair-$pair"
+            python3 scripts/compare-inkwave-native-render.py "$root/reference" "$root/candidate" --min-speedup 1.0 --max-changed-fraction 0 --max-channel-delta 0 --out "$root/comparison.json" || failed=1
+          done
+          exit "$failed"
       - name: Report available measurements
         if: always()
         run: |
@@ -140,7 +160,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: native-integrated-render-${{ matrix.stage }}-${{ matrix.profile }}-${{ github.run_id }}
+          name: native-integrated-render-${{ matrix.stage }}-${{ matrix.profile }}-${{ matrix.browser }}-${{ github.run_id }}
           path: work/evidence/
           if-no-files-found: warn
           retention-days: 7
