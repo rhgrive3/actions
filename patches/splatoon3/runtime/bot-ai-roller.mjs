@@ -387,6 +387,38 @@ function computeNaturalSwimGap(arch, pState, onOwnInk, inkFrac, timeLeft) {
  * - Big Swig: wide roll turfing with gentle organic weave and early stop on already-painted sectors.
  * - Preserves WeaponRollerCompact rollHold = 0.15 and _rollerRollTime / _rollerSwimGap state contracts.
  */
+// Wide Roller's job in Turf War is territorial coverage rather than chasing
+// a stale sighting across the map. A distant, confirmed-lost target can be
+// retained in perception memory while the bot resumes painting. Never consult
+// target.pos/vel/form/alive; those may be hidden or otherwise inaccessible.
+export function shouldWideRollerResumePaint(brain, G, actor) {
+  if (actor?.weapon?.id !== 's3-roller-wide' || G?.match?.mode !== 'turf' || G.match.ranked
+    || G.boss || !actor.alive || !actor.grounded || actor.climbing || actor.superJumpState
+    || actor.specialActive || actor.groundTeam !== 1 || !(actor.hp >= 70)
+    || !(actor.lastDamage >= 0.8) || !(actor.ink >= 25) || (brain?._s3Alert || 0) > 0
+    || !brain?.target || !brain.hasLastSeen || !(brain.lostTimer >= 0.4)
+    || !Number.isFinite(brain.seeTimer) || brain.seeTimer > 1 + 1e-9
+    || typeof brain._targetHidden !== 'function' || !brain._targetHidden()) return false;
+  const p = brain.lastSeenPos, a = actor.pos;
+  if (!p || !a || ![p.x,p.y,p.z,a.x,a.y,a.z].every(Number.isFinite)) return false;
+  return Math.hypot(p.x - a.x, p.z - a.z) > 9;
+}
+
+// Called at the native mode-selection boundary. Keep the original target
+// and sighting so a subsequent confirmed sighting can immediately fight.
+export function selectWideRollerPaintMode(brain, G, actor) {
+  if (actor?.weapon?.id !== 's3-roller-wide') return false;
+  const resume = shouldWideRollerResumePaint(brain, G, actor);
+  if (resume && brain.mode !== 'paint') {
+    brain.path = null;
+    brain.goalTimer = 0;
+    brain.repath = 0;
+  }
+  if (!resume && brain._widePaintDisengaged && brain.target) brain.repath = 0;
+  brain._widePaintDisengaged = resume;
+  return resume;
+}
+
 export function applyRollerTurfPaint(brain, G, actor, dt, move, wantMove, baseYaw, inkFrac, ctx = {}) {
   const it = actor?.intent;
   if (!brain || !it) return null;
@@ -439,7 +471,8 @@ export function applyRollerTurfPaint(brain, G, actor, dt, move, wantMove, baseYa
   const isRankedMode = Boolean(ctx?.rankedMode);
   const preserveAim = Boolean(ctx?.preserveAim);
   const suppressStrafe = Boolean(ctx?.suppressStrafe);
-  const enemyThreat = Boolean(brain.target || (brain._s3Alert || 0) > 0);
+  const distantLostWide = arch.id === 'wide' && brain._widePaintDisengaged === true && shouldWideRollerResumePaint(brain, G, actor);
+  const enemyThreat = Boolean((brain.target && !distantLostWide) || (brain._s3Alert || 0) > 0);
   const wideFrontlineFlick =
     arch.id === 'wide' &&
     (onEnemyInk || (cache?.multiActive && cache.effEnemy >= 0.20) || isRankedMode);

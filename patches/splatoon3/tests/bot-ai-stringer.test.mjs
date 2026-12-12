@@ -257,7 +257,11 @@ test('LACT-450 leverages no-air-deceleration to jump-charge earlier than Tri-Str
 test('Wellstring V uses tight 1st-ring 5-arrow intercept (< 13.5m) and grounded long-range horizontal bombardment (>= 17.5m)', () => {
   const w = makeWellstringWeapon();
   const midClose = computeStringerCombatCharge(w, 11.0, 23, 'explosion');
-  assert.ok(midClose >= 0.50 && midClose <= 0.58, `expected tight 1st-ring explosive cluster, got ${midClose}`);
+  // DUEL-20261211-FLUIDV-CLUSTER: close band changed from the 0.525 1st-ring floor to
+  // the zero-spacing cluster charge 33/80=0.4125 (all 5 arrows parallel; see
+  // resolveStringerClusterChargeFrac). Paired replacement for the old 0.50-0.58
+  // assertion, which encoded the wide-fan floor that landed only ~2 arrows/volley.
+  assert.ok(midClose >= 0.39 && midClose <= 0.445, `expected parallel-cluster charge at 11m, got ${midClose}`);
 
   const far = computeStringerCombatCharge(w, 19.0, 23, 'explosion');
   assert.ok(far >= 0.94, `expected full-charge 5-arrow barrage at 19m, got ${far}`);
@@ -798,9 +802,10 @@ test('W4 Wellstring V: point-blank uncharged burst (<5.5m), extended 1st-ring ba
   const w = makeWellstringWeapon();
   w.projSpeed = 210;
 
-  // Close range (< 13.5m) uses tight 1st-ring 5-arrow explosive convergence (~0.525)
+  // Close range (< 13.5m) uses the DUEL-20261211-FLUIDV-CLUSTER parallel cluster
+  // (~0.4125 zero-spacing charge), replacing the old ~0.525 explosive floor band.
   const pb = computeStringerCombatCharge(w, 4.0, 23, 'explosion');
-  assert.ok(pb >= 0.50 && pb <= 0.58, `expected 1st-ring explosive cluster at close range, got ${pb}`);
+  assert.ok(pb >= 0.39 && pb <= 0.445, `expected parallel-cluster charge at close range, got ${pb}`);
 
   // 14.8m stays in tight 1st-ring explosive convergence (0.54..0.60)
   const mid = computeStringerCombatCharge(w, 14.8, 23, 'explosion');

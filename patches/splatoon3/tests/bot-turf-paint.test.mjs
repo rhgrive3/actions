@@ -1649,3 +1649,25 @@ test('p4fix R-L2: loaded charger holds kid on the pre-climb tick, cleared once c
   botApplyTurfPaintMechanics(brain, { match: { mode: 'turf', time: 100 } }, actor, 1 / 60, move, true, 0, 0.7);
   assert.equal(brain._turfHoldKid, false, 'once climbing (already squid-form) the stale hold is dropped');
 });
+
+test('arriving at the capped look-ahead node consumes the nodes before it instead of circling it', () => {
+  // The bot cut a corner: path[pi] is 6 m behind and outside the 1.6 m segment corridor,
+  // while it stands on the look-ahead target path[ti]. Without consuming up to ti the
+  // look-ahead stayed capped at ti and the bot orbited that node (paint-mode trace, 2026-12-12).
+  const nodes = [
+    { x: 0, y: 0, z: 0 }, { x: 6, y: 0, z: 0 }, { x: 6, y: 0, z: 1.5 }, { x: 6, y: 0, z: 3 },
+    { x: 6, y: 0, z: 4.5 }, { x: 6, y: 0, z: 6 }, { x: 6, y: 0, z: 7.5 },
+  ];
+  const navG = { nav: { nodes }, level: { faces: [1, 2, 3, 4, 5], bounds: { minX: -30, maxX: 30, minZ: -30, maxZ: 30 } } };
+  for (const fire of [false, true]) {
+    const actor = { pos: { x: 5.6, y: 0, z: 4.7 }, grounded: true, groundTeam: 1, intent: { fire } };
+    const brain = { mode: 'paint', path: [0, 1, 2, 3, 4, 5, 6], pi: 0, noProg: 0.3, bestD: 6, _lastStepX: 5.5, _lastStepZ: 4.6 };
+    botAdvancePathAndTrackProgress(brain, navG, actor, 1 / 60, { x: 0, z: 1 }, 4, 6.0);
+    assert.equal(brain.pi, 4, `fire=${fire}: the reached look-ahead node becomes the current waypoint`);
+  }
+  // A look-ahead node on another floor is not "reached" from below it.
+  const upper = nodes.map((n, i) => (i === 4 ? { ...n, y: 2.5 } : n));
+  const brain = { mode: 'paint', path: [0, 1, 2, 3, 4, 5, 6], pi: 0, noProg: 0, bestD: 6 };
+  botAdvancePathAndTrackProgress(brain, { ...navG, nav: { nodes: upper } }, { pos: { x: 6, y: 0, z: 4.5 }, grounded: true, intent: {} }, 1 / 60, { x: 0, z: 1 }, 4, 6.0);
+  assert.equal(brain.pi, 0);
+});

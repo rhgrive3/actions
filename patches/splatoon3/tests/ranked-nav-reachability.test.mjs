@@ -508,3 +508,25 @@ test('ext10-4869779102: finite low floor below fallDeathY is supported ground, n
   assert.equal(guardWaterEdgeVelocity(seaActor, mkMove(), seaLevel, -1.45), true,
     'floorless sea must still trigger water-edge braking');
 });
+
+test('guardWaterEdgeVelocity restores the walking input when it surfaces a slow near-water swim without replacing the move', () => {
+  // Water from z > 1.4: the 1.2 + 0.15 * speed look (1.485 m) sees it, the 1.3 m check does not,
+  // so the guard only surfaces the bot and keeps its move.
+  const level = { groundHeight: (x, z) => (z > 1.4 ? -Infinity : 0) };
+  const mk = (x, z) => ({ x, y: 0, z, set(nx, ny, nz) { this.x = nx; this.y = ny; this.z = nz; } });
+  const actor = () => ({ grounded: true, form: 'squid', pos: { x: 0, y: 0, z: 0 }, vel: { x: 0, y: 0, z: 1.9 }, intent: { squid: true, jump: false } });
+
+  // Swim input scaled this tick from a 0.35 walking input: back to 0.35 on surfacing.
+  const brain = { _rkNavWaterSwimRescale: { t: 4, r: 0.35 / 0.175 } };
+  const a1 = actor(), m1 = mk(0, 0.175);
+  assert.equal(guardWaterEdgeVelocity(a1, m1, level, -1.5, { brain, nowT: 4 }), false);
+  assert.equal(a1.intent.squid, false);
+  assert.ok(Math.abs(m1.z - 0.35) < 1e-12, `walking input ${m1.z}`);
+  assert.equal(brain._rkNavWaterSwimRescale, null);
+
+  // A record from an earlier tick is not applied.
+  const old = { _rkNavWaterSwimRescale: { t: 3.9, r: 2 } };
+  const m2 = mk(0, 0.175);
+  guardWaterEdgeVelocity(actor(), m2, level, -1.5, { brain: old, nowT: 4 });
+  assert.equal(m2.z, 0.175);
+});

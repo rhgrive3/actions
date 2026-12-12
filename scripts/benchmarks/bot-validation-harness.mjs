@@ -18,6 +18,7 @@ import path from 'node:path';
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { performance } from 'node:perf_hooks';
+import { readNativePrebuiltStage, nativePrebuiltAdmission, loadNativeAdmission, loadNativeRuleStatus } from './lib/native-prebuilt-stage.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
@@ -356,6 +357,7 @@ export async function bootEngine(repoRoot) {
       export { stabilizeBotForm } from './patches/splatoon3/runtime/bot-form-stability.mjs';
       export { beginActorMotionTick } from './patches/splatoon3/runtime/actor-motion.mjs';
       export { softPushActor } from './patches/splatoon3/runtime/movement-physics.mjs';
+      export { NativeLevel, NativePhysics } from './patches/native-stages/runtime/engine.mjs';
     `,
   });
   f.context.structuredClone = structuredClone;
@@ -380,10 +382,40 @@ export async function bootEngine(repoRoot) {
 
   seenActorsByFixture.set(f, new WeakSet());
   headlessPaintByFixture.set(f, HeadlessPaint);
+  f.repoRoot = repoRoot;
+  f.nativeAdmission = await loadNativeAdmission(repoRoot);
   return { f, HeadlessPaint, stageCache: new Map() };
 }
 
+// Original-source stages from native-prebuilt/ (Git LFS) are named "native:<id>".
+export const NATIVE_STAGE_PREFIX = 'native:';
+
+/**
+ * Drops ranked (native stage, mode) pairs the stage configuration marks
+ * unsupported (hagglefish has no Tower), whole side-swapped blocks at a time, so
+ * a default four-rule schedule does not abort on a refused match. A mode the
+ * caller asked for explicitly is an input error instead.
+ */
+export function excludeUnsupportedNativeRules(tasks, ruleStatus, { explicitModes = false } = {}) {
+  const excluded = [];
+  if (typeof ruleStatus !== 'function') return { tasks, excluded };
+  const seen = new Set();
+  const kept = tasks.filter((t) => {
+    if (typeof t.stage !== 'string' || !t.stage.startsWith(NATIVE_STAGE_PREFIX)) return true;
+    const status = ruleStatus(t.stage.slice(NATIVE_STAGE_PREFIX.length), t.mode);
+    if (status?.supported !== false) return true;
+    const key = `${t.stage}/${t.mode}`;
+    if (!seen.has(key)) { seen.add(key); excluded.push({ stage: t.stage, mode: t.mode, status: status.status || null }); }
+    return false;
+  });
+  if (excluded.length && explicitModes) {
+    throw new Error(`unsupported native rule: ${excluded.map((e) => `${e.stage} ${e.mode} (${e.status})`).join(', ')}`);
+  }
+  return { tasks: kept, excluded };
+}
+
 function getOrBuildStage(f, stageCache, stageId) {
+  if (String(stageId).startsWith(NATIVE_STAGE_PREFIX)) return getOrBuildNativeStage(f, stageCache, stageId);
   const layout = f.MAP_LAYOUTS[stageId];
   assert.ok(layout, `unknown stageId: ${stageId}`);
   let cached = stageCache.get(stageId);
@@ -401,6 +433,38 @@ function getOrBuildStage(f, stageCache, stageId) {
     stageCache.set(stageId, cached);
   }
   return { ...cached, stageCold, stageBuildMs };
+}
+
+function getOrBuildNativeStage(f, stageCache, stageId) {
+  let cached = stageCache.get(stageId);
+  let stageCold = false;
+  let stageBuildMs = 0;
+  if (!cached) {
+    stageCold = true;
+    const t0 = performance.now();
+    const repo = f.repoRoot || process.cwd(), id = stageId.slice(NATIVE_STAGE_PREFIX.length);
+    const data = readNativePrebuiltStage(repo, id);
+    // A stale record (older converter) still measures, but the live game converts
+    // the source in the browser instead, so say so once per stage and worker.
+    const admission = nativePrebuiltAdmission(repo, id, f.nativeAdmission ?? null);
+    if (admission !== 'admitted') {
+      process.stderr.write(`[native] ${id}: prebuilt record is ${admission} for the current converter; `
+        + 'the game converts this stage in the browser, so measured geometry may differ\n');
+    }
+    const level = new f.NativeLevel(data);
+    const physics = new f.NativePhysics(level);
+    const nav = new f.NavGraph(level, physics);
+    stageBuildMs = performance.now() - t0;
+    cached = { level, physics, nav, prebuiltAdmission: admission };
+    stageCache.set(stageId, cached);
+  }
+  return { ...cached, stageCold, stageBuildMs };
+}
+
+// Native stages use the game's low-quality native paint layout (native-world.mjs:
+// 2048 atlas, density 18, 0.25 m cells); built-in stages keep the bench layout.
+function headlessPaintOptions(level) {
+  return level?.native ? { atlasSize: 2048, maxDensity: 18, cell: 0.25 } : { atlasSize: 1024, cell: 0.5 };
 }
 
 function getHeadlessPaintClass(f) {
@@ -449,6 +513,10 @@ function setupMatchContext(f, level, physics, nav, task, paintInstance) {
   let rankedEffects = null;
   const isRanked = ['zones', 'tower', 'rainmaker', 'clams'].includes(task.mode);
   if (isRanked) {
+    // Native stages read the rule from G.match (the game assigns it before building
+    // the stage): give it this task's mode so an unsupported Tower is refused
+    // instead of inheriting the previous match's mode.
+    if (level.native) G.match = { mode: task.mode };
     const stage = f.createRankedStage(G, task.mode);
     ranked = new f.RankedEngine(task.mode, stage);
     const match = {
@@ -540,7 +608,9 @@ function setupMatchContext(f, level, physics, nav, task, paintInstance) {
       const pz = pad.z ?? pad[2];
       const sx = px + Math.cos(ang) * 1.2;
       const sz = pz + Math.sin(ang) * 1.2;
-      const sy = level.groundHeight?.(sx, sz);
+      // Match start places actors at the deck height (match.js). On original-source
+      // stages a top-down ground probe can land on a roof above the deck instead.
+      const sy = level.native ? NaN : level.groundHeight?.(sx, sz);
       a.spawnAt(new THREE.Vector3(sx, Number.isFinite(sy) ? sy : py, sz), team === 0 ? 0 : Math.PI);
       a.invuln = 0;
       a.kidT = 5;
@@ -651,7 +721,7 @@ export function runMatchCore(f, stageCache, task) {
   const taskId = task.taskId ?? task.id;
   const HeadlessPaint = getHeadlessPaintClass(f);
   const { level, physics, nav, stageCold, stageBuildMs } = getOrBuildStage(f, stageCache, stageId);
-  const paint = new HeadlessPaint(makeHeadlessRenderer(THREE), level, { atlasSize: 1024, cell: 0.5 });
+  const paint = new HeadlessPaint(makeHeadlessRenderer(THREE), level, headlessPaintOptions(level));
   const { bots, lineups, ranked, rankedWorld, rankedEffects, checkRoster } = setupMatchContext(
     f, level, physics, nav, task, paint,
   );
@@ -783,13 +853,14 @@ export function runMatchCore(f, stageCache, task) {
 // Opt-in traced simulation loop (isolated from runMatchCore).
 export async function runMatchTraced(f, stageCache, task) {
   const { createTracingPaintClass, createBotMatchTracer } = await import('./lib/bot-trace.mjs');
+  const { createBotMotionAudit } = await import('./lib/bot-motion-audit.mjs');
   const { G, THREE } = f;
   const stageId = task.stageId ?? task.stage;
   const taskId = task.taskId ?? task.id;
   const HeadlessPaint = getHeadlessPaintClass(f);
   const TracingPaint = createTracingPaintClass(HeadlessPaint);
   const { level, physics, nav, stageCold, stageBuildMs } = getOrBuildStage(f, stageCache, stageId);
-  const paint = new TracingPaint(makeHeadlessRenderer(THREE), level, { atlasSize: 1024, cell: 0.5 });
+  const paint = new TracingPaint(makeHeadlessRenderer(THREE), level, headlessPaintOptions(level));
   const { bots, lineups, ranked, rankedWorld, rankedEffects, checkRoster } = setupMatchContext(
     f, level, physics, nav, task, paint,
   );
@@ -801,6 +872,7 @@ export async function runMatchTraced(f, stageCache, task) {
     durationSec: task.durationSec,
     stepSec: STEP,
   });
+  const motionAudit = createBotMotionAudit({ actors: bots.map((x) => x.a), brains: bots.map((x) => x.b), stepSec: STEP });
   if (typeof paint.setTracer === 'function') paint.setTracer(tracer);
   const detachTracer = typeof tracer.attach === 'function' ? tracer.attach() : null;
 
@@ -858,6 +930,7 @@ export async function runMatchTraced(f, stageCache, task) {
       }
 
       if (typeof tracer.afterTick === 'function') tracer.afterTick(tick, curSec);
+      motionAudit.afterTick(tick);
 
       if (ticksRun === MIDPOINT_TICKS_45S) {
         snapshot45s = {
@@ -885,7 +958,10 @@ export async function runMatchTraced(f, stageCache, task) {
     rankedEffects?.dispose?.();
     traceSummary = typeof tracer.finalize === 'function' ? tracer.finalize() : null;
   }
-  const traceActors = traceSummary?.actors ?? null;
+  const motionRows = motionAudit.finalize();
+  const traceActors = traceSummary?.actors
+    ? traceSummary.actors.map((row, i) => ({ ...row, motion: motionRows[i] }))
+    : null;
   const teamOwnedCells = [0, 1].map((t) => Number(G.paint.counts?.[t] ?? 0));
   const actorRows = buildBotResults(bots, aliveTicks, ticksRun, traceActors);
   const msPerTick = round4(ticksRun > 0 ? simWallMs / ticksRun : 0);
@@ -1106,6 +1182,8 @@ function computeHarnessBundleSha256() {
     path.join(path.dirname(__filename), 'lib/bot-validation-cohorts.mjs'),
     path.join(path.dirname(__filename), 'lib/bot-validation-stats.mjs'),
     path.join(path.dirname(__filename), 'lib/bot-trace.mjs'),
+    path.join(path.dirname(__filename), 'lib/bot-motion-audit.mjs'),
+    path.join(path.dirname(__filename), 'lib/native-prebuilt-stage.mjs'),
   ];
   for (const file of files) {
     if (fs.existsSync(file)) {
@@ -1130,6 +1208,7 @@ function buildMeta(opts, totalWallSec, seedNamespace = null, extra = {}) {
     mode: opts.mode,
     cohort: opts.cohort,
     scheduleVersion: extra.scheduleVersion ?? null,
+    excludedNativeRules: extra.excludedNativeRules ?? [],
     split: opts.split,
     seedNamespace,
     appearances: opts.cohort === 'ranked' ? null : opts.appearances,
@@ -1179,6 +1258,7 @@ async function runPinnedBench(opts, snapshots) {
   const weapons = await readWeaponCatalog(snapshot.repo);
   let tasks;
   let targetWeaponIds = null;
+  let excludedNativeRules = [];
   const seedNamespace = cohortsMod.resolveNamespace(opts.split, opts.holdoutNamespace);
   if (opts.cohort === 'weak17') {
     tasks = cohortsMod.buildWeak17PairedSchedule({
@@ -1206,6 +1286,10 @@ async function runPinnedBench(opts, snapshots) {
       pairsPerMode: opts.rankedPairs,
       holdoutNamespace: opts.holdoutNamespace,
     }).map((t) => (t.mode === 'zones' && opts.zonesSeconds != null ? { ...t, durationSec: opts.zonesSeconds } : t));
+    const filtered = excludeUnsupportedNativeRules(tasks, await loadNativeRuleStatus(opts.repo), { explicitModes: !!opts.modes });
+    tasks = filtered.tasks;
+    excludedNativeRules = filtered.excluded;
+    for (const e of excludedNativeRules) process.stderr.write(`[native] ${e.stage}: ${e.mode} is unsupported (${e.status}); skipped\n`);
   } else {
     throw new Error(`Unsupported cohort: ${opts.cohort}`);
   }
@@ -1228,6 +1312,7 @@ async function runPinnedBench(opts, snapshots) {
   const scheduleMeta = {
     sourceIdentity: snapshot.identity,
     scheduleVersion: opts.cohort === 'ranked' ? cohortsMod.RANKED_SCHEDULE_VERSION : 1,
+    excludedNativeRules,
     coverage: typeof cohortsMod.summarizeScheduleCoverage === 'function'
       ? cohortsMod.summarizeScheduleCoverage(tasks)
       : null,

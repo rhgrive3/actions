@@ -43,3 +43,31 @@ export function reflectionDue(env, policy, width, height, scale) {
   env._reflPendingPolicy = key;
   return true;
 }
+
+// The composer already discards its last-use depth/stencil in grade-output-
+// fusion. Only the independent water reflection depth is targeted here.
+export function discardNativeReflectionDepth(renderer,target,reflectionTexture){
+  if(!target||target.texture!==reflectionTexture||target.samples!==0||!target.depthBuffer||target.stencilBuffer||target.depthTexture||target.isWebGLCubeRenderTarget||target.isWebGLArrayRenderTarget||target.isWebGL3DRenderTarget||renderer.getRenderTarget()!==target)return false;
+  const gl=renderer.getContext?.();
+  if(!gl||gl.isContextLost?.()||typeof gl.invalidateFramebuffer!=='function')return false;
+  const framebuffer=renderer.properties?.get?.(target)?.__webglFramebuffer;
+  if(!framebuffer||Array.isArray(framebuffer)||gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING)!==framebuffer)return false;
+  gl.invalidateFramebuffer(gl.DRAW_FRAMEBUFFER,[gl.DEPTH_ATTACHMENT]);
+  return true;
+}
+
+// The pinned Three WebGLLights implementation samples depthTexture for PCF
+// (RG color is reserved for VSM). Never discard the sampled depth, never
+// touch cube/multisample targets, and reject an unexpected GL binding.
+export function discardNativeShadowColor(renderer,target,eligible){
+ if(!eligible||!target||!target.depthBuffer||!target.depthTexture?.isDepthTexture||
+    target.depthTexture.compareFunction==null||target.stencilBuffer||target.samples!==0||
+    target.isWebGLCubeRenderTarget||target.isWebGLArrayRenderTarget||target.isWebGL3DRenderTarget||
+    target.texture?.generateMipmaps!==false||renderer.getRenderTarget()!==target)return false;
+ const gl=renderer.getContext?.();
+ if(!gl||gl.isContextLost?.()||typeof gl.invalidateFramebuffer!=='function')return false;
+ const fbo=renderer.properties?.get?.(target)?.__webglFramebuffer;
+ if(!fbo||Array.isArray(fbo)||gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING)!==fbo)return false;
+ gl.invalidateFramebuffer(gl.DRAW_FRAMEBUFFER,[gl.COLOR_ATTACHMENT0]);
+ return true;
+}

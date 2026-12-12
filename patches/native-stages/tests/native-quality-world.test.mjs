@@ -8,16 +8,18 @@ import {fileURLToPath} from 'node:url';
 if(!vm.SourceTextModule){
  test('native quality/world lifecycle subprocess',()=>{const env={...process.env};delete env.NODE_TEST_CONTEXT;execFileSync(process.execPath,['--experimental-vm-modules','--test',fileURLToPath(import.meta.url)],{env,stdio:'pipe'});});
 }else{
-async function fixture({touch=true,initialQuality='high',maxTextureSize=4096}={}){
+async function fixture({touch=true,initialQuality='high',maxTextureSize=4096,admission=false}={}){
  const metrics={loads:0,displayDisposes:0,inkDisposes:0,materialDisposes:0,oldPaintDisposes:0};
- const data={manifest:{geometry:{vertices:3,triangles:1},materials:{}},id:'test'};
+ const data={manifest:{id:'test',sourceSha256:'fixture',geometry:{vertices:3,triangles:1},materials:{},objects:[]},id:'test'};
  const caps={maxDimension:1024,perRole:{normal:512}};
  const G={teamColors:[],scene:{add(){},remove(){}},renderer:{capabilities:{maxTextureSize},getRenderTarget(){return null},setRenderTarget(){},compileAsync(){return Promise.resolve()}}};
  const game={settings:{quality:initialQuality},mobile:{touch},_shadowRoots(){},_setPalette(){},_pickPalette(){},_footprint(){return {}},nativeWorld:null};
  class Paint {constructor(_renderer,_level,options){metrics.paintOptions=options;this.texture={};this.dryMesh={visible:false};this.grid=new Uint8Array(4);this.size=options.atlasSize;this.ppm=options.maxDensity;}dispose(){metrics.oldPaintDisposes++;}}
- class Level {constructor(d){this.data=d;this.layout={id:'test'};this.bounds={minX:0,maxX:20,minZ:0,maxZ:20};this.faces=[];}}
+ class Level {constructor(d){this.data=d;this.layout={id:'test'};this.bounds={minX:0,maxX:20,minZ:0,maxZ:20};this.faces=[];}releaseFaceUVIndex(){return {faces:0,bytes:0};}}
  class Mesh {bindPaint(){return this}dispose(){metrics.inkDisposes++;}}
- const loader={async loadNativeData(){return data},async loadNativeTextures(){metrics.loads++;return new Map()}};
+ const loader={async loadNativeData(){metrics.sourceLoads=(metrics.sourceLoads||0)+1;return metrics.sourceLoads===1?data:{...data,manifest:{...data.manifest,objects:[]},vertices:new Float32Array(24),indices:new Uint32Array([0,1,2])}},async loadNativeTextures(){metrics.loads++;return new Map()}};
+ const display=(d,textures,q,options={})=>({group:{},optimizationMetrics:options.optimization?{compactedMeshes:1}:null,currentTextures(){return textures},dispose(retained,keep){metrics.displayDisposes++;for(const v of textures.values())if(!retained?.has(v)){v.image?.close?.();v.dispose?.();}if(!keep)textures.clear()},updateTextures(){}});
+ if(admission)display.optimizationAdmitted=(_id,_sha,q)=>q==='high';
  const context=vm.createContext({console,AbortController,DOMException,performance,requestAnimationFrame:fn=>fn()});
  const make=values=>new vm.SyntheticModule(Object.keys(values),function(){for(const [k,v]of Object.entries(values))this.setExport(k,v)},{context});
  const links={
@@ -33,7 +35,7 @@ async function fixture({touch=true,initialQuality='high',maxTextureSize=4096}={}
   './native-texture-budget.mjs':make({nativeStageTextureCaps:()=>caps}),
   './native-gpu-budget.mjs':make({...nativeGpuBudget}),
   './source-menu.mjs':make({sourceLoadingStatus:()=>({update(){},close(){}}),showNativeWorldRecovery(){}}),
-  './native-render.mjs':make({nativeDisplay(){return {group:{},dispose(){metrics.displayDisposes++},updateTextures(){}}},nativeInkGeometry(){return{}},nativeInkMaterial(){return{dispose(){metrics.materialDisposes++}}}})
+  './native-render.mjs':make({nativeDisplay:display,nativeInkGeometry(){return{}},nativeInkMaterial(){return{dispose(){metrics.materialDisposes++}}}})
  };
  const load=async file=>{const m=new vm.SourceTextModule(fs.readFileSync(new URL('../runtime/'+file,import.meta.url),'utf8'),{context});await m.link(s=>{assert(links[s],s);return links[s]});await m.evaluate();return m.namespace;};
  const world=await load('native-world.mjs'),quality=await load('native-quality.mjs');
@@ -72,6 +74,37 @@ test('world disposal attempts every sibling even when display cleanup fails',asy
  w.dispose();assert.equal(w.disposed,true);assert.equal(w.textureProfile,null);
  assert.equal(f.metrics.displayDisposes,1);assert.equal(f.metrics.inkDisposes,1);assert.equal(f.metrics.materialDisposes,1);
  w.dispose();assert.equal(f.metrics.displayDisposes,1);
+});
+
+test('quality admission transitions replace display only; paint, collision and nav survive',async()=>{
+ const f=await fixture({admission:true});
+ const w=f.game.nativeWorld,owners=[f.G.level,f.G.physics,f.G.paint,f.G.nav,f.game.levelMesh,f.game.minimap];
+ const old=w.display,oldGroup=f.game.decor.group;
+ assert.equal(w.displayOptimization,true);
+ await f.quality.applyNativeQuality(f.game,{quality:'ultra'},f.game.mobile,f.deps);
+ assert.equal(w.displayOptimization,false);assert.notEqual(w.display,old);assert.notEqual(f.game.decor.group,oldGroup);
+ assert.equal(w.metrics.nativeRenderOptimization,undefined);assert.equal(f.metrics.sourceLoads,2);assert.equal(f.metrics.displayDisposes,1);
+ const baseline=w.display;
+ await f.quality.applyNativeQuality(f.game,{quality:'high'},f.game.mobile,f.deps);
+ assert.equal(w.displayOptimization,true);assert.notEqual(w.display,baseline);assert.equal(f.metrics.sourceLoads,3);assert.equal(f.metrics.displayDisposes,2);
+ assert.deepEqual([f.G.level,f.G.physics,f.G.paint,f.G.nav,f.game.levelMesh,f.game.minimap],owners);
+ f.world.releaseNativeWorld(f.game);assert.equal(f.metrics.displayDisposes,3);
+});
+test('cancelled rebuild cannot replace live geometry; new textures release once',async()=>{
+ const f=await fixture({admission:true}),w=f.game.nativeWorld,old=w.display;
+ let finish,entered;
+ const gate=new Promise(resolve=>entered=resolve),original=w.prepareDisplay,counters={close:0,dispose:0};
+ const borrowed={image:{close(){throw Error('borrowed image released');}},dispose(){throw Error('borrowed texture released');}};
+ old.currentTextures().set('old',borrowed);
+ f.loader.loadNativeTextures=async()=>{const map=new Map([['old',borrowed],['new',{image:{close(){counters.close++}},dispose(){counters.dispose++}}]]);map._nativeBorrowed=new Set([borrowed]);return map;};
+ w.prepareDisplay=async(...args)=>{const candidate=await original.apply(w,args);entered();await new Promise(resolve=>finish=resolve);return candidate;};
+ const first=f.quality.applyNativeQuality(f.game,{quality:'low'},f.game.mobile,f.deps);
+ await gate;
+ const second=f.quality.applyNativeQuality(f.game,{quality:'high'},f.game.mobile,f.deps);
+ finish();await Promise.all([first,second]);
+ assert.equal(w.display,old);assert.equal(w.displayOptimization,true);assert.equal(f.metrics.displayDisposes,1);
+ assert.deepEqual(counters,{close:1,dispose:1});assert.equal(old.currentTextures().get('old'),borrowed);
+ old.currentTextures().clear();f.world.releaseNativeWorld(f.game);assert.equal(f.metrics.displayDisposes,2);
 });
 
 }
