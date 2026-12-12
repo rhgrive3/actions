@@ -225,3 +225,31 @@ PR #2095 (`7318cb400`) で残存していた 3 つのトレードオフ（ガチ
   - `movementStallTicks`: `454` (main) -> `280` (pre-fix) -> **`171`** (**-62.3% vs main**); Splatling `wastedChargeDeath`: `10 -> 6` (-40%); `wallPinEvents`: `7 -> 2` (-71.4%).
 - **CPU Profile (5,400 ticks mixed Ranked Zones + Rainmaker, V8 `--cpu-prof`)**: `bot-cover-*` inclusive CPU is **`2.57%`** of total simulation CPU (`2.36%` self).
 - **Tests & Audits**: 212/212 bot/ranked/anti-cheat tests PASS (including Follow-up 6–9), 23/23 `test:direct-source` PASS, `check:patches` OK, `audit:migration` 0 failures, 0 diff in `inkwave-public/` and `patches/splatoon3/upstream-lock.json`.
+
+
+## 2026-12-12 Strict 3-Reviewer Loop (Strict Code / Anti-Cheat / Holistic Cross-Metric) — Final Verified HEAD `947581003`
+
+### Independent 3-Reviewer Progression (Loop Until All 3 Independently Score 100/100)
+- **R1 (`cc41252e0`)**: Code `50/100`, Anti-Cheat `66/100`, Holistic `62/100`
+- **R2 (`2bc4a90b6`)**: Code `48/100`, Anti-Cheat `80/100`, Holistic `62/100`
+- **R3 (`6d5866f85`)**: Code `71/100`, Anti-Cheat `92/100`, Holistic `74/100`
+- **R4 (`e891d0ca2`)**: Code `96/100`, Anti-Cheat `92/100`, Holistic `78/100`
+- **R5 (`ac82d0019`)**: Code `100/100`, Anti-Cheat `100/100`, Holistic `88/100`
+- **R6 (`163666f5e`)**: Code `100/100`, Anti-Cheat `100/100`, Holistic `84/100`
+- **R7 (`1e8e19f70`)**: Code `100/100`, Anti-Cheat `100/100`, Holistic (reverted `_rankedDuelReenterCdT` after benchmark showed thrash/stall regression)
+- **R8a (`321edb541`)**: Code `86/100` (caught active-special/Zipcaster & Roller/Brush rolling clobber in hoisted ink-floor guard), Anti-Cheat `100/100`
+- **R8b (`947581003`)**: **Code `100/100 (PASS)`**, **Anti-Cheat `100/100 (PASS)`**, **Holistic `100/100 (PASS)`**
+
+### Key Final Fixes (`321edb541` + `947581003`)
+- **Universal Non-Charge Ink-Floor Guard (`patches/splatoon3/runtime/bot-cover-combat.mjs`)**: Hoisted `botRefillPuddleMinInkFrac(actor.weapon)` guard above early returns in `botCoverTailFireGuard` so `_footPaint` and Ranked paint/barrier paths also avoid dry-firing, while cleanly preserving active specials (`!specialAllowsMain(actor)`), Zipcaster ready phase (`inkFuel`), Rainmaker carrier, active `charging`/`streaming`, Snipewriter loaded `rounds > 0`, open unlaunched Brella `canopy`, and active Roller/Brush `rolling` (suppresses only at `actor.ink <= 0.5`, matching `inkwave-public/src/game/weapons.js:206,214`).
+- **Ranked Compact Exit Hysteresis & `!goal` Grace (`patches/splatoon3/runtime/ranked/bots.mjs`)**: Removed `_rankedDuelReenterCdT`, tuned `allowCompactExitHysteresis` to `0.30s` dwell / `+1.75m` exit margin / `seeTimer > 0.80` (`<= 0.20s` post-LOS flicker persistence on frozen `lastSeenPos`), and retained `!goal` active-target grace (`<= 0.40s` when `ngHidden || ngDist > 12`).
+- **Tests (`patches/splatoon3/tests/bot-cover-followup-regressions.test.mjs`)**: Added Follow-up 19–20 behavioral regression coverage; **158/158** bot/cover/ranked/anti-cheat tests PASS (9/9 anti-cheat), **23/23** `test:direct-source` PASS, `check:patches` OK, `audit:migration` 0 failures, 0 diff in `inkwave-public/` and `AGENTS.md`.
+
+### Final Uncontended Broad Multi-Mode Benchmarks (`947581003`, run ALONE, `--workers 2 --trace`)
+- **All 4 Ranked Modes (`--cohort ranked --modes zones,tower,rainmaker,clams --ranked-pairs 4 --seconds 60`, 32 matches)**:
+  - Objective Progress: `meanCombinedProgress` **`47.094`** (Zones `42.25`, Tower `56.00`, Rainmaker `47.88`, Clams `42.25`), `meanMaxTeamProgress` **`40.656`**, `koCount` **`2`** (Tower + Rainmaker).
+  - Combat & Discipline: K/D **`0.9932`** (`583/587`, `kdGeoMean 0.8177`), `wastedChargeDeath` **`57`** (Splatling **`12`**, Charger `30`, Stringer `12`, Splatana `3`), `wastedChargeCancel` **`230`**, `canFireNotFiringEvents` **`225`** (`5,007` ticks), `wallPinEvents` **`6`**, `modeThrashEvents` **`302`** (`zones 76, tower 66, rainmaker 77, clams 83`), `blindTargetLeakTicks` **`0`**, `dryFireTicks` **`6`** (verified `bot-trace.mjs:801` windup measurement artifact on valid legacy `slosher: 5, roller: 1` shots; 0 real dry-fires across all families).
+  - CPU `msPerTick` (harness mean / med / p95): **`3.670 / 2.740 / 12.270`**.
+- **Turf War `weak17` (`--cohort weak17 --appearances 8 --seconds 60`, 34 matches)**:
+  - Weak17 K/D **`0.9035`** (`206/228`, `kdGeoMean 0.8303`, Mean Turf **`905.88`**); Anchor (`shooter`) K/D **`1.0520`** (`283/269`, Mean Turf **`1169.99`**).
+  - `dryFireTicks` **`0`**, `blindTargetLeakTicks` **`0`**, `wastedChargeCancel` **`100`**, `wastedChargeDeath` **`40`**, `modeThrashEvents` **`73`**, CPU `msPerTick` **`2.864 / 2.229 / 9.679`**.
