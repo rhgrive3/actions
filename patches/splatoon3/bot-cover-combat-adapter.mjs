@@ -21,7 +21,7 @@ export function adaptBotCoverCombat(rel, code, replaceOnce) {
   code = replaceOnce(
     code,
     '    this.react -= 0.2;\n  }\n',
-    '    this._coverPerceiveSeq = ((this._coverPerceiveSeq | 0) + 1) | 0;\n    this.react -= 0.2;\n  }\n',
+    '    this._coverPerceiveSeq = ((this._coverPerceiveSeq | 0) + 1) | 0; this._coverPerceivedThisTick = true;\n    this.react -= 0.2;\n  }\n',
     'bot cover perceive sequence counter'
   );
   code = replaceOnce(
@@ -30,7 +30,7 @@ export function adaptBotCoverCombat(rel, code, replaceOnce) {
     '    if (this.target && this.seeTimer > 1 + 1e-9) {\n' +
     '      if (!(Number.isInteger(this._coverPerceiveSeq) && this._coverPerceiveSeq > 0) || this._coverPerceiveSeq !== this._coverLastSyncedPerceiveSeq) {\n' +
     '        this.lastSeenPos.copy(this.target.pos); this.hasLastSeen = true; this._lastSeenForm = this.target.form;\n' +
-    '        this._coverLastSyncedPerceiveSeq = this._coverPerceiveSeq; this._coverLastSyncedTarget = this.target;\n' +
+    '        this._coverLastSyncedPerceiveSeq = this._coverPerceiveSeq;\n' +
     '      }\n' +
     '    }\n',
     'bot cover perceive-gated lastSeenPos sync'
@@ -40,7 +40,7 @@ export function adaptBotCoverCombat(rel, code, replaceOnce) {
   code = replaceOnce(
     code,
     '    else if (!this.target) this.hasLastSeen = false;\n',
-    '    else if (!this.target) { this.hasLastSeen = false; this._coverLastSyncedTarget = null; }\n' +
+    '    else if (!this.target) { this.hasLastSeen = false; }\n' +
     '    botCoverUpdatePerception(this, G, a, dt);\n',
     'bot cover perception update'
   );
@@ -86,7 +86,7 @@ export function adaptBotCoverCombat(rel, code, replaceOnce) {
   code = replaceOnce(
     code,
     '      }\n    }\n    this._tail(dt, move, wantYaw, wantPitch, aimDist, wantMove);\n  }\n',
-    '      }\n    }\n    botCoverPreTailClearance(this, G, a, dt, move, it);\n    this._tail(dt, move, wantYaw, wantPitch, aimDist, wantMove);\n  }\n',
+    '      }\n    }\n    botCoverPreTailClearance(this, G, a, dt, move, it);\n    this._tail(dt, move, wantYaw, wantPitch, aimDist, wantMove);\n    this._coverPerceivedThisTick = false;\n  }\n',
     'bot cover pre-tail clearance'
   );
 

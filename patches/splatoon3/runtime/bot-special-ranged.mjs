@@ -631,10 +631,15 @@ export function driveRangedSpecial(c) {
     aim(c,p,.7);
     if(enemy)keepDistance(c,14,30);
     else roam(c,.7);
-    LOCK_API.Projectiles=c.world?.projectiles?.constructor;
-    const preview=tentaMissilesLockPreview(LOCK_API,actor);
-    LOCK_API.Projectiles=null;
-    const lockTarget=target?(preview?.targets?.includes(target)?target:(preview?.targets?.[0]||null)):null;
+    let lockTarget=null;
+    if(enemy){
+      LOCK_API.Projectiles=c.world?.projectiles?.constructor;
+      const preview=tentaMissilesLockPreview(LOCK_API,actor);
+      LOCK_API.Projectiles=null;
+      lockTarget=preview?.targets?.includes(target)?target:(preview?.targets?.[0]||null);
+    }else{
+      lockTarget=target;
+    }
     const locked=aimed(c,.13)&&!!lockTarget;
     if(m.rangedLockTarget!==lockTarget){m.rangedLockTarget=lockTarget;m.rangedLockTime=0;}
     m.rangedLockTime=locked?(m.rangedLockTime||0)+c.dt:0;

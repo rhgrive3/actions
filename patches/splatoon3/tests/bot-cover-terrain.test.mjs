@@ -135,28 +135,33 @@ test('high-ground hold respects effectiveRange >= 11.0 gate and steep-angle lip 
   assert.equal(shortHeld, false);
   assert.equal(bot.bot._terrainHoldHighGround, false);
 
-  // Mid-range weapon (12.9m < 17.0m) clipped by ledge lip: holds & micro-steps <= 0.60s, strafes 0.60..0.85s, releases > 0.85s.
+  // Mid-range weapon (12.9m < 17.0m) clipped by ledge lip: holds & micro-steps <= 0.40s, strafes 0.40..0.60s, releases > 0.60s.
   const clippedSnap = { ...snap, muzzleClear: false };
   let held = true;
-  for (let i = 0; i < 40; i++) { // 0.67s
+  for (let i = 0; i < 30; i++) { // 0.50s
     move.set(0, 0, 0);
     held = evaluateElevationPosture(bot.bot, G, bot, clippedSnap, move, dist, 12.9, 1 / 60);
   }
-  assert.equal(held, true, 'still holds during 0.60..0.85s lateral lip strafe');
-  for (let i = 0; i < 20; i++) { // +0.33s -> 1.0s > 0.85s
+  assert.equal(held, true, 'still holds during 0.40..0.60s lateral lip strafe');
+  for (let i = 0; i < 15; i++) { // +0.25s -> 0.75s > 0.60s
     move.set(0, 0, 0);
     held = evaluateElevationPosture(bot.bot, G, bot, clippedSnap, move, dist, 12.9, 1 / 60);
   }
-  assert.equal(held, false, 'non-anchor releases high-ground hold after 0.85s persistent muzzle clip');
+  assert.equal(held, false, 'non-anchor releases high-ground hold after 0.60s persistent muzzle clip');
   assert.equal(bot.bot._terrainHoldHighGround, false);
 
-  // Long-range anchor (>= 17.0m) keeps holding even after 0.85s clip.
+  // Long-range anchor (>= 17.0m) keeps holding past 0.60s non-anchor cutoff, then releases after 0.90s permanent-clip failsafe.
   bot.bot._terrainHoldReleaseCd = 0;
-  for (let i = 0; i < 65; i++) {
+  for (let i = 0; i < 45; i++) { // 0.75s (> 0.60s, < 0.90s)
     move.set(0, 0, 0);
     held = evaluateElevationPosture(bot.bot, G, bot, clippedSnap, move, dist, 24.0, 1 / 60);
   }
-  assert.equal(held, true, 'long-range anchor keeps high-ground hold');
+  assert.equal(held, true, 'long-range anchor keeps high-ground hold past 0.60s non-anchor cutoff');
+  for (let i = 0; i < 15; i++) { // +0.25s -> 1.00s > 0.90s
+    move.set(0, 0, 0);
+    held = evaluateElevationPosture(bot.bot, G, bot, clippedSnap, move, dist, 24.0, 1 / 60);
+  }
+  assert.equal(held, false, 'long-range anchor releases after 0.90s permanent lip clip failsafe');
   bot.character.dispose?.();
 });
 

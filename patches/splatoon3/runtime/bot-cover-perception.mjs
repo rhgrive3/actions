@@ -647,8 +647,8 @@ export function buildTrackedGhost(brain, out) {
     return ghost;
   }
 
-  const fallbackPerceivedNow = !(Number.isInteger(brain._coverPerceiveSeq) && brain._coverPerceiveSeq > 0)
-    || brain._coverPerceiveSeq === brain._coverLastSyncedPerceiveSeq;
+  const hasPerceiveSeq = Number.isInteger(brain._coverPerceiveSeq) && brain._coverPerceiveSeq > 0;
+  const fallbackPerceivedNow = !hasPerceiveSeq || brain._coverPerceivedThisTick === true;
   if (target && (brain.seeTimer ?? 0) > 1 + EPS && fallbackPerceivedNow && isFiniteVec(target.pos)) {
     ghost.pos.x = target.pos.x;
     ghost.pos.y = target.pos.y;

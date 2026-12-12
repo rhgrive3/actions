@@ -130,6 +130,7 @@ test('Round 1 regression: adaptBotCoverCombat uses G.match.ranked and closes !ha
     '        const _weakAim = botWeakWeaponCombat(this, G, a, dt, move, _wctx);',
     '        if (_weakAim) { wantYaw = _weakAim.wantYaw; wantPitch = _weakAim.wantPitch; }',
     '        if (!it.fire && !a.weaponRunner.charging && !this._brushHoldKid && dist > range * 1.15 && a.groundTeam === 1) it.squid = true;',
+    '        } else if (this.target && this.seeTimer > 0 && (a.hp < 34)) {',
     '        // retreat: swim away through own ink, keep eyes on the threat\n        it.squid = true;',
     '      }\n    }\n    this._tail(dt, move, wantYaw, wantPitch, aimDist, wantMove);\n  }',
     '  _pickRetreat() {\n    const a = this.a, t = this._trackedTarget();',
@@ -357,6 +358,7 @@ test('Round 3/4 regression: Splatling high-ground rush/lip release, mid-stream P
   assert.equal(brainReset._streamWallClipT, 0);
   assert.equal(brainReset._lobChargeHoldT, 0);
   assert.equal(brainReset._coverTargetRef, null);
-  assert.equal(brainReset.a._coverMuzzleCache, null);
+  assert.equal(brainReset.a._coverMuzzleCache0, null);
+  assert.equal(brainReset.a._coverMuzzleCache1, null);
   assert.equal(brainReset.a._strFullLobCache, null);
 });

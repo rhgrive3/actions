@@ -47,7 +47,6 @@ function ensureCoverState(brain) {
       justTransitioned: false,
       prevCharging: false,
       burstWindow: 0.95,
-      lastBlockHit: -1,
       failCd: 0,
       failBlock: -1,
       failX: 0,
@@ -583,7 +582,8 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
         st.flankTried = false;
         steerToward(move, actor, st.hideX, st.hideZ, 0.22);
         if (it) {
-          const unsafeHideHold = isCharge && (hpFrac < 0.55 || lastDmg < 0.35 || splatlingCloseKite);
+          const canSquidCancel = actor.groundTeam === 1 && !actor.ground?.grate && !opts?.isTowerRider;
+          const unsafeHideHold = isCharge && (lastDmg < 0.35 || splatlingCloseKite || (hpFrac < 0.55 && (canSquidCancel || profile?.family === 'splatling' || !chargeHoldProtected)));
           if (!unsafeHideHold && ((hasUsableInk && isCharge && hpFrac >= 0.55 && (charging || inkFrac >= 0.25)) || (chargeHoldProtected && actor.groundTeam !== 1))) {
             it.fire = true;
             it.squid = false;
@@ -690,7 +690,8 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
     } else {
       if (st.hasHide) steerToward(move, actor, st.hideX, st.hideZ, 0.32);
       if (it) {
-        const unsafeHideHold = isCharge && (hpFrac < 0.55 || lastDmg < 0.35 || splatlingCloseKite);
+        const canSquidCancel = actor.groundTeam === 1 && !actor.ground?.grate && !opts?.isTowerRider;
+        const unsafeHideHold = isCharge && (lastDmg < 0.35 || splatlingCloseKite || (hpFrac < 0.55 && (canSquidCancel || profile?.family === 'splatling' || !chargeHoldProtected)));
         if (!unsafeHideHold && ((hasUsableInk && isCharge && hpFrac >= 0.55 && (charging || inkFrac >= 0.25)) || (chargeHoldProtected && actor.groundTeam !== 1))) {
           // Charge-weapon safety: hold pre-charge behind cover until peeking out (refill in squid if low ink)
           it.fire = true;

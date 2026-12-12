@@ -566,6 +566,8 @@ test('Anti-cheat: static source hygiene gate covers bot-special-* and ranked bot
     targetPosAlive: /\btarget\?*\.(?:pos|alive)\b/,
     targetVelForm: /\btarget\?*\.(?:vel|form)\b/,
     bTgtTrueState: /\bbTgt\?*\.(?:pos|vel|form|alive)\b/,
+    wrInternalMutate: /\b(?:wr|weaponRunner)\.(?:s3SubReady|s3SubFromSquid|aimingSub|charge|charging|streaming)\s*(?:[+\-*/%&|^]?=)(?!=)/,
+    targetPrivateState: /\b(?:target|bTgt)\?*\.(?:hp|ink|weaponRunner)\b/,
   };
   const forbiddenPatterns = Object.values(RX);
 

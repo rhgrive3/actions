@@ -244,16 +244,19 @@ test('Follow-up 6: Ranked objective lock and duel/terrain exemptions across mode
   const profile = deriveCombatBallistics(chargerWeapon);
   const clearSnap = { hasTarget: true, visible: true, muzzleClear: true, pos: makeVec(0, 0, 18), lastSeenPos: makeVec(0, 0, 18), lastSeenAge: 0 };
 
-  // 6a. computeRankedDuelMaxDist must not extend duel distance / freeze movement during paint, ride, collect, carry, throw, or barrier
-  for (const act of ['paint', 'ride', 'collect', 'carry', 'throw', 'barrier']) {
+  // 6a. computeRankedDuelMaxDist must not extend duel distance / freeze movement during ride, collect, carry, throw, or barrier
+  for (const act of ['ride', 'collect', 'carry', 'throw', 'barrier']) {
     const res = computeRankedDuelMaxDist(10, profile, clearSnap, act, 18);
     assert.equal(res.maxDist, 10, `${act} action must keep base duel radius`);
     assert.equal(res.anchorHoldOnly, false, `${act} must not freeze movement with anchorHoldOnly`);
   }
 
-  // Positive control: 'defend' still extends duel range for long-range charger
-  const defendDuel = computeRankedDuelMaxDist(10, profile, clearSnap, 'defend', 18);
-  assert.ok(defendDuel.maxDist > 10, 'defend action must still extend charger duel radius');
+  // Positive controls: 'defend' and 'paint' extend duel range with anchorHoldOnly for long-range charger
+  for (const act of ['defend', 'paint']) {
+    const res = computeRankedDuelMaxDist(10, profile, clearSnap, act, 18);
+    assert.ok(res.maxDist > 10, `${act} action must extend charger duel radius`);
+    assert.equal(res.anchorHoldOnly, true, `${act} action beyond baseDist must set anchorHoldOnly`);
+  }
 
   // 6b. botCoverRankedDuelParams must release holdDuelLock during objective actions and keep it for defend
   const lockBrain = {
@@ -275,7 +278,8 @@ test('Follow-up 6: Ranked objective lock and duel/terrain exemptions across mode
   const rankedSrc = fs.readFileSync(path.resolve('patches/splatoon3/runtime/ranked/bots.mjs'), 'utf8');
   assert.match(rankedSrc, /if \(!alreadyRiding && !rainmakerCarrier && action !== 'barrier' && action !== 'throw' && \(brain\.noProg \|\| 0\) > 0\.25\)/, 'Rainmaker carrier, barrier, and throw must bypass botCoverPreTailClearance');
   assert.match(rankedSrc, /const retreatRejected = !retreating && this\.mode === 'retreat';/, 'retreatRejected must prevent double mode flip');
-  assert.match(rankedSrc, /const duel = this\.mode !== 'retreat' && !retreatRejected &&/, 'must preserve R4-11 duel anchor and block duel on retreatRejected');
+  assert.match(rankedSrc, /const retreatAllowsDuel = !retreatRejected \|\| Boolean\(actor\.weaponRunner\?\.charging\);/, 'retreatRejected must block non-charging duel while letting active charge finish');
+  assert.match(rankedSrc, /const duel = this\.mode !== 'retreat' && retreatAllowsDuel &&/, 'must preserve R4-11 duel anchor and gate duel on retreatAllowsDuel');
 });
 
 test('Follow-up 7: Ranked Splatling HIDE damaged/rushed release, maxHold cap, and tail-guard release', () => {
@@ -566,7 +570,8 @@ test('Follow-up 13: botCoverResetSteerState detects dirty OPEN fields and buildT
     target,
     seeTimer: 1.2,
     _coverPerceiveSeq: 10,
-    _coverLastSyncedPerceiveSeq: 9, // mismatch: inter-perceive tick
+    _coverLastSyncedPerceiveSeq: 10,
+    _coverPerceivedThisTick: false, // real inter-perceive tick (seq matches last sync, not perceived this tick)
     _perception: { hasTarget: false, _hasSeenPos: false },
   };
   const ghost = buildTrackedGhost(brain);
@@ -574,7 +579,7 @@ test('Follow-up 13: botCoverResetSteerState detects dirty OPEN fields and buildT
   assert.equal(ghost.pos.x, 0);
 });
 
-test('Follow-up 14: botCoverRankedDuelParams 0.35s _duelMuzzleGraceT hysteresis and Ranked Zones paint tailFireGuard exemption', () => {
+test('Follow-up 14: botCoverRankedDuelParams 0.15s _duelMuzzleGraceT hysteresis and Ranked Zones paint tailFireGuard exemption', () => {
   const weapon = { id: 's3-charger-normal', catalogRecord: { family: 'charger', range: 24, matchmakingRange: 24 } };
   const actor = { alive: true, grounded: true, hp: 100, hpMax: 100, ink: 80, pos: makeVec(0, 0, 0), weapon, weaponRunner: {} };
   const brain = {
@@ -585,15 +590,15 @@ test('Follow-up 14: botCoverRankedDuelParams 0.35s _duelMuzzleGraceT hysteresis 
   };
   const p1 = botCoverRankedDuelParams(brain, 14, 'fight', actor, 20, 1 / 60);
   assert.ok(p1.duelMaxDist > 14, 'clear muzzle must extend charger ranked duel range');
-  assert.ok(brain._duelMuzzleGraceT > 0.3, 'clear muzzle must refresh _duelMuzzleGraceT');
+  assert.ok(brain._duelMuzzleGraceT >= 0.14 && brain._duelMuzzleGraceT <= 0.16, 'clear muzzle must refresh _duelMuzzleGraceT to 0.15s');
 
-  // Next tick: brief muzzleClear flicker to false stays extended during 0.35s grace
+  // Next tick: brief muzzleClear flicker to false stays extended during 0.15s grace
   brain._perception.muzzleClear = false;
-  const p2 = botCoverRankedDuelParams(brain, 14, 'fight', actor, 20, 0.10);
-  assert.ok(p2.duelMaxDist > 14, 'brief muzzle occlusion must preserve duel extension within 0.35s hysteresis grace');
+  const p2 = botCoverRankedDuelParams(brain, 14, 'fight', actor, 20, 0.08);
+  assert.ok(p2.duelMaxDist > 14, 'brief muzzle occlusion must preserve duel extension within 0.15s hysteresis grace');
 
-  // After grace expires (> 0.35s total), duelMaxDist reverts to baseDist
-  const p3 = botCoverRankedDuelParams(brain, 14, 'fight', actor, 20, 0.30);
+  // After grace expires (> 0.15s total), duelMaxDist reverts to baseDist
+  const p3 = botCoverRankedDuelParams(brain, 14, 'fight', actor, 20, 0.10);
   assert.equal(p3.duelMaxDist, 14, 'duelMaxDist must revert to baseDist once hysteresis grace expires');
 
   // botCoverTailFireGuard must exempt Ranked Zones paint action from blocking fire

@@ -283,7 +283,7 @@ export function evaluateElevationPosture(brain, G, actor, snap, move, dist, effe
             Number.isFinite(gyNear) && gyNear > fallDeathY + 0.5 &&
             Number.isFinite(gyLook) && gyLook > fallDeathY + 0.5 &&
             Number.isFinite(gyLand) && gyLand > fallDeathY + 0.5;
-          const isPerchDropFamily = isSplatlingT || weaponFamT === 'charger' || weaponFamT === 'stringer';
+          const isPerchDropFamily = isSplatlingT || weaponFamT === 'stringer' || (weaponFamT === 'charger' && !actor.weaponRunner?.charging);
           const dropDistFrac = isSplatlingT ? 0.75 : 0.65;
           const dropHpFrac = isSplatlingT ? 0.75 : 0.60;
           if (safeDrop && isPerchDropFamily && (dist < effectiveRange * dropDistFrac || (Number.isFinite(actor.hp) && actor.hp < (actor.hpMax || 100) * dropHpFrac))) {
@@ -486,14 +486,6 @@ export function selectTacticalRetreatGoal(brain, G, actor, snap, outPos) {
       }
     }
   }
-
-  // Always record a local lateral tangent escape fallback for when A* returns null.
-  const escapeSign = brain.strafe === -1 ? -1 : 1;
-  const tLen = Math.hypot(threatDx, threatDz) || 1;
-  const escX = (-threatDz / tLen) * escapeSign;
-  const escZ = (threatDx / tLen) * escapeSign;
-  brain._terrainRetreatEscapeX = escX;
-  brain._terrainRetreatEscapeZ = escZ;
 
   if (found) {
     if (outPos) {

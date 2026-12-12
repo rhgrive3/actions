@@ -1018,7 +1018,7 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, tea
       } else {
         brain._rankedSafePrevFire = false;
       }
-    } else if (isLayer2 && inkFrac > 0.02) {
+    } else if (isLayer2 && inkFrac > Math.max(0.02, (() => { const c = Math.max(finite(a.weapon?.inkCost, 0), finite(a.weapon?.catalogRecord?.parameters?.WeaponParam?.InkConsume, 0) * 100); return c > 0 ? Math.min(0.25, (c / 100) + 0.01) : 0; })())) {
       const rawFam = botRawWeaponFamily(a.weapon, a.weapon?.behaviorKind || a.weapon?.kind || 'shooter');
       const paintProfile = botWeaponPaintProfile(a.weapon, rawFam);
       // Advance sweep phase in Ranked Layer 2 so aim never freezes on a single ray (RK-2)
@@ -1243,7 +1243,8 @@ function retreatHpThreshold(actor) {
   const wr = actor?.weaponRunner;
   if ((wr?.catalogState?.rounds || 0) > 0) return 0.50;
   const fam = actor?.weapon?.catalogRecord?.family || actor?.weapon?.kind;
-  if ((fam === 'splatling' || fam === 'spinner') && wr?.charging && (wr?.charge || 0) >= 0.45) return 0.45;
+  const wRange = Number.isFinite(actor?.weapon?.catalogRecord?.range) ? actor.weapon.catalogRecord.range : (Number.isFinite(actor?.weapon?.range) ? actor.weapon.range : 16);
+  if ((fam === 'splatling' || fam === 'spinner') && wRange <= 18 && wr?.charging && (wr?.charge || 0) >= 0.45) return 0.45;
   return 0.34;
 }
 
@@ -1271,6 +1272,8 @@ export function installRankedBots(api = {}) {
       this._rankedObjectiveCarry = false;
       this._rankedBlockNativeRetreat = false;
       this._duelMuzzleGraceT = 0;
+      this._rankedDuelDwellT = 0;
+      this._rankedNoGoalGraceT = 0;
       this._rankedRole = undefined;
       this._rankedFocusMode = undefined;
       this._rankedRoleSwitchReason = undefined;
@@ -1395,6 +1398,13 @@ export function installRankedBots(api = {}) {
       goal = revalidateClamPassGoal(actor, goal, baseGoal, engine, G);
     }
     if (!goal) {
+      if (prevModeBeforeUpdate === 'ranked' && !this.target) {
+        const ng = (this._rankedNoGoalGraceT || 0) + dt;
+        this._rankedNoGoalGraceT = ng;
+        if (ng <= 0.40) this.mode = 'ranked';
+      } else {
+        this._rankedNoGoalGraceT = 0;
+      }
       if (nativeTail && typeof oldTail === 'function') {
         const wb = _rkFlags.reachability && G?.level && nativeTail[1]
           && guardWaterEdgeVelocity(actor, nativeTail[1], G.level, finite(api.PLAYER?.fallDeathY, -1.5), { brain: this, nowT: Number.isFinite(this.t) ? this.t : finite(G?.time, 0) });
@@ -1404,6 +1414,7 @@ export function installRankedBots(api = {}) {
       }
       return result;
     }
+    this._rankedNoGoalGraceT = 0;
     // Ranked objective steering used to replace the native combat tail every
     // frame. That made nearby opponents invisible to the final action even
     // after BotBrain had acquired them, so every Rainmaker escort could keep
@@ -1453,10 +1464,13 @@ export function installRankedBots(api = {}) {
     if (retreating) {
       this._rankedRetreatHpThreshold = retreatHp;
     } else if (retreatRejected) {
-      this.mode = 'ranked';
+      const keepCharging = Boolean(actor.weaponRunner?.charging);
+      this.mode = keepCharging ? 'fight' : 'ranked';
       this.retreatT = 0;
-      this.path = null;
-      this.pi = 0;
+      if (!keepCharging) {
+        this.path = null;
+        this.pi = 0;
+      }
       this._rankedRetreatHpThreshold = 0;
       if (this._rankedRetreatBlockT <= 0) this._rankedRetreatBlockT = 1.5;
     } else {
@@ -1472,11 +1486,25 @@ export function installRankedBots(api = {}) {
       && engine.rule.state.riders[0] > 0
       && engine.rule.state.riders[1] > 0
       && groundedTowerRider(actor, rowForGoal, engine, match.rankedWorld);
-    const ghostDuelBlocked = enemyHidden && !clamCombat && !towerContested;
-    const duel = this.mode !== 'retreat' && !retreatRejected && (rankedEscort || towerCombat || clamCombat || zonesCombat)
+    const prevDuelDwell = Math.max(0, (this._rankedDuelDwellT || 0) - dt);
+    const wasDueling = prevModeBeforeUpdate === 'fight' && prevDuelDwell > 0;
+    const duelExitMaxDist = wasDueling ? (duelParams.duelMaxDist + 2.0) : duelParams.duelMaxDist;
+    const briefHiddenOk = wasDueling && this.seeTimer > 0.70;
+    const ghostDuelBlocked = enemyHidden && !clamCombat && !towerContested && !briefHiddenOk;
+    const retreatAllowsDuel = !retreatRejected || Boolean(actor.weaponRunner?.charging);
+    const duel = this.mode !== 'retreat' && retreatAllowsDuel && (rankedEscort || towerCombat || clamCombat || zonesCombat)
       && enemy?.pos && this.target?.team !== actor.team
-      && ((!ghostDuelBlocked && this.seeTimer > 0 && enemyDist <= duelParams.duelMaxDist)
-        || (duelParams.holdDuelLock && enemyDist <= duelParams.duelMaxDist));
+      && ((!ghostDuelBlocked && this.seeTimer > 0 && enemyDist <= duelExitMaxDist)
+        || (duelParams.holdDuelLock && enemyDist <= duelExitMaxDist));
+    if (duel && !refill && !retreating) {
+      if (!enemyHidden && this.seeTimer > 0 && enemyDist <= duelParams.duelMaxDist) {
+        this._rankedDuelDwellT = 0.40;
+      } else {
+        this._rankedDuelDwellT = prevDuelDwell;
+      }
+    } else {
+      this._rankedDuelDwellT = 0;
+    }
     if ((refill || retreating || duel) && nativeTail
       && typeof oldTail === 'function') {
       const row = rowForGoal;

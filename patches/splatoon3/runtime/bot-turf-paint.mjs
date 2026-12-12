@@ -569,7 +569,12 @@ export function botTrySprinklerTurfThrow(brain, G, actor, inkFrac, cache) {
 export function botSafeRankedFire(brain, actor, dt, inkFrac) {
   if (!actor || !actor.intent) return;
   const it = actor.intent;
-  if (!Number.isFinite(inkFrac) || inkFrac <= 0.02) {
+  const wShotCost = Math.max(
+    Number.isFinite(actor.weapon?.inkCost) ? actor.weapon.inkCost : 0,
+    Number.isFinite(actor.weapon?.catalogRecord?.parameters?.WeaponParam?.InkConsume) ? actor.weapon.catalogRecord.parameters.WeaponParam.InkConsume * 100 : 0
+  );
+  const minSafeInkFrac = Math.max(0.02, wShotCost > 0 ? Math.min(0.25, (wShotCost / 100) + 0.01) : 0);
+  if (!Number.isFinite(inkFrac) || inkFrac <= minSafeInkFrac) {
     it.fire = false;
     return;
   }

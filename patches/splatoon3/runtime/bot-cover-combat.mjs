@@ -44,6 +44,7 @@ const _duelOut = {
   anchorHoldOnly: false,
   holdDuelLock: false,
 };
+const _duelSnap = { visible: false, muzzleClear: true, dist: 0 };
 
 function trackBFlags() {
   const f = globalThis.__INKWAVE_TRACKB_FLAGS;
@@ -92,7 +93,7 @@ export function botCoverReset(brain) {
   brain._coverTick = 0;
   brain._coverPerceiveSeq = 0;
   brain._coverLastSyncedPerceiveSeq = -1;
-  brain._coverLastSyncedTarget = null;
+  brain._coverPerceivedThisTick = false;
   brain._coverBombFailCd = 0;
   brain._coverBombFailTarget = null;
   brain._terrainHoldReleaseCd = 0;
@@ -111,7 +112,6 @@ export function botCoverReset(brain) {
   brain._coverLastZ = NaN;
   brain._coverStepDist = 0;
   if (brain.a) {
-    brain.a._coverMuzzleCache = null;
     brain.a._coverMuzzleCache0 = null;
     brain.a._coverMuzzleCache1 = null;
     brain.a._strFullLobCache = null;
@@ -146,6 +146,7 @@ export function botCoverUpdatePerception(brain, G, actor, dt) {
     resetCoverPeekState(brain);
     cancelCoverBombHold(brain, actor, actor?.intent);
     brain._terrainHoldHighGround = false;
+    brain._duelMuzzleGraceT = 0;
     brain._coverTargetRef = brain.target;
   }
   if (!isEnabled('perception')) return null;
@@ -431,7 +432,7 @@ export function botCoverRankedDuelParams(brain, baseDist, action, actor, dist, d
   const stepDt = Number.isFinite(dt) && dt > 0 ? dt : (1 / 60);
   const snap = brain._perception;
   if (snap && snap.visible && (snap.muzzleClear === true || snap.canLobOverCover)) {
-    brain._duelMuzzleGraceT = 0.35;
+    brain._duelMuzzleGraceT = 0.15;
   } else if ((brain._duelMuzzleGraceT || 0) > 0) {
     brain._duelMuzzleGraceT = Math.max(0, brain._duelMuzzleGraceT - stepDt);
   }
@@ -443,7 +444,13 @@ export function botCoverRankedDuelParams(brain, baseDist, action, actor, dist, d
   const flags = trackBFlags();
   if (effectiveMuzzleClear && isEnabled('ballistics', flags)) {
     const profile = deriveCombatBallistics(actor.weapon);
-    const duelSnap = snap.muzzleClear === true ? snap : { ...snap, muzzleClear: true };
+    let duelSnap = snap;
+    if (snap.muzzleClear !== true) {
+      _duelSnap.visible = Boolean(snap.visible);
+      _duelSnap.muzzleClear = true;
+      _duelSnap.dist = snap.dist;
+      duelSnap = _duelSnap;
+    }
     const res = computeRankedDuelMaxDist(baseDist, profile, duelSnap, action, dist);
     if (res) {
       _duelOut.duelMaxDist = res.maxDist ?? baseDist;

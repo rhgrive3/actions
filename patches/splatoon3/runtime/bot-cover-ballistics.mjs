@@ -1247,7 +1247,6 @@ export function computeRankedDuelMaxDist(baseDist, profile, snap, action, distAr
     action === 'carry' ||
     action === 'throw' ||
     action === 'barrier' ||
-    action === 'paint' ||
     action === 'ride' ||
     action === 'collect'
   ) {
