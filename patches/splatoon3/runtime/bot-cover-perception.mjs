@@ -156,10 +156,12 @@ export function getActorMuzzlePos(actor, aimYaw, weapon, out, handOverride, G) {
       mc &&
       mc.t === gTimeNow && mc.wr === wReadyNow &&
       mc.px === actor.pos.x && mc.py === actor.pos.y && mc.pz === actor.pos.z &&
-      mc.ap === apNow && mc.ay === ayNow &&
-      (mc.argY === argYawNow || (Number.isNaN(mc.argY) && Number.isNaN(argYawNow))) &&
       mc.form === actor.form && mc.hand === hand &&
-      mc.ch === ch && mc.g === G
+      mc.ch === ch && mc.g === G &&
+      ((wReadyNow >= 0.98 && !mc.wallPoked) || (
+        mc.ap === apNow && mc.ay === ayNow &&
+        (mc.argY === argYawNow || (Number.isNaN(mc.argY) && Number.isNaN(argYawNow)))
+      ))
     ) {
       dst.x = mc.x; dst.y = mc.y; dst.z = mc.z;
       return dst;
@@ -195,7 +197,27 @@ export function getActorMuzzlePos(actor, aimYaw, weapon, out, handOverride, G) {
       const cdy = tmp.y - _chestTmp.y;
       const cdz = tmp.z - _chestTmp.z;
       const distSq = cdx * cdx + cdy * cdy + cdz * cdz;
-      if (typeof G?.physics?.los === 'function' && (distSq > 2.5 || !G.physics.los(_chestTmp, tmp))) {
+      let losBlocked = false;
+      if (typeof G?.physics?.los === 'function') {
+        if (distSq > 2.5) {
+          losBlocked = true;
+        } else if (
+          mc && mc.g === G && mc.losOk !== undefined && mc.form === actor.form &&
+          Math.abs(mc.lpx - _chestTmp.x) < 1e-2 && Math.abs(mc.lpy - _chestTmp.y) < 1e-2 && Math.abs(mc.lpz - _chestTmp.z) < 1e-2 &&
+          Math.abs(mc.ltx - tmp.x) < 1e-2 && Math.abs(mc.lty - tmp.y) < 1e-2 && Math.abs(mc.ltz - tmp.z) < 1e-2
+        ) {
+          losBlocked = !mc.losOk;
+        } else {
+          const losOk = Boolean(G.physics.los(_chestTmp, tmp));
+          losBlocked = !losOk;
+          if (mc) {
+            mc.losOk = losOk;
+            mc.lpx = _chestTmp.x; mc.lpy = _chestTmp.y; mc.lpz = _chestTmp.z;
+            mc.ltx = tmp.x; mc.lty = tmp.y; mc.ltz = tmp.z;
+          }
+        }
+      }
+      if (losBlocked) {
         const ad = actor.aimDir;
         if (isFiniteVec(ad)) {
           dst.x = _chestTmp.x + ad.x * 0.3;
@@ -209,24 +231,24 @@ export function getActorMuzzlePos(actor, aimYaw, weapon, out, handOverride, G) {
         }
         if (actor[mcKey]) {
           const c = actor[mcKey];
-          c.t = gTimeNow; c.wr = wReadyNow; c.argY = argYawNow;
+          c.t = gTimeNow; c.wr = wReadyNow; c.argY = argYawNow; c.wallPoked = true;
           c.px = actor.pos.x; c.py = actor.pos.y; c.pz = actor.pos.z;
           c.ap = apNow; c.ay = ayNow; c.form = actor.form; c.hand = hand; c.ch = ch; c.g = G;
           c.x = dst.x; c.y = dst.y; c.z = dst.z;
         } else {
-          actor[mcKey] = { t: gTimeNow, wr: wReadyNow, argY: argYawNow, px: actor.pos.x, py: actor.pos.y, pz: actor.pos.z, ap: apNow, ay: ayNow, form: actor.form, hand, ch, g: G, x: dst.x, y: dst.y, z: dst.z };
+          actor[mcKey] = { t: gTimeNow, wr: wReadyNow, argY: argYawNow, wallPoked: true, losOk: false, lpx: _chestTmp.x, lpy: _chestTmp.y, lpz: _chestTmp.z, ltx: tmp.x, lty: tmp.y, ltz: tmp.z, px: actor.pos.x, py: actor.pos.y, pz: actor.pos.z, ap: apNow, ay: ayNow, form: actor.form, hand, ch, g: G, x: dst.x, y: dst.y, z: dst.z };
         }
         return dst;
       }
       dst.x = tmp.x; dst.y = tmp.y; dst.z = tmp.z;
       if (actor[mcKey]) {
         const c = actor[mcKey];
-        c.t = gTimeNow; c.wr = wReadyNow; c.argY = argYawNow;
+        c.t = gTimeNow; c.wr = wReadyNow; c.argY = argYawNow; c.wallPoked = false;
         c.px = actor.pos.x; c.py = actor.pos.y; c.pz = actor.pos.z;
         c.ap = apNow; c.ay = ayNow; c.form = actor.form; c.hand = hand; c.ch = ch; c.g = G;
         c.x = dst.x; c.y = dst.y; c.z = dst.z;
       } else {
-        actor[mcKey] = { t: gTimeNow, wr: wReadyNow, argY: argYawNow, px: actor.pos.x, py: actor.pos.y, pz: actor.pos.z, ap: apNow, ay: ayNow, form: actor.form, hand, ch, g: G, x: dst.x, y: dst.y, z: dst.z };
+        actor[mcKey] = { t: gTimeNow, wr: wReadyNow, argY: argYawNow, wallPoked: false, losOk: true, lpx: _chestTmp.x, lpy: _chestTmp.y, lpz: _chestTmp.z, ltx: tmp.x, lty: tmp.y, ltz: tmp.z, px: actor.pos.x, py: actor.pos.y, pz: actor.pos.z, ap: apNow, ay: ayNow, form: actor.form, hand, ch, g: G, x: dst.x, y: dst.y, z: dst.z };
       }
       return dst;
     }
@@ -287,6 +309,12 @@ export function updatePerceptionSnapshot(brain, G, actor, dt, weapon) {
   snap._tick = (snap._tick + 1) | 0;
 
   const target = brain.target || null;
+  if (!target && !snap.hasTarget && snap._lastTarget === null) {
+    snap.hidden = false;
+    snap.visible = false;
+    snap.canLobOverCover = false;
+    return snap;
+  }
   const targetChanged = target !== snap._lastTarget;
   if (targetChanged) {
     snap._lastTarget = target;
@@ -528,7 +556,7 @@ export function updatePerceptionSnapshot(brain, G, actor, dt, weapon) {
             res.dist <= clipMax &&
             Math.abs(snap.occluderNormal.y) < WALL_NORMAL_Y_MAX
           );
-        } else if (isPeekingOut || (family !== 'slosher' && family !== 'blaster' && family !== 'roller' && family !== 'brush' && (family !== 'stringer' || actor?.weapon?.id === 's3-stringer-short'))) {
+        } else if (!hitWall && brain.mode !== 'ranked' && brain.mode !== 'paint' && family !== 'splatana' && (isPeekingOut || (family !== 'slosher' && family !== 'blaster' && family !== 'roller' && family !== 'brush' && (family !== 'stringer' || actor?.weapon?.id === 's3-stringer-short')))) {
           // Aim ray diverges from target ray: probe short 3.5m segment along actual aimDir
           _aimEnd.set(_muzzle.x + ax * clipMax, _muzzle.y + ay * clipMax, _muzzle.z + az * clipMax);
           _hit.hit = false;
@@ -684,6 +712,28 @@ export function checkLiveMuzzleWallClip(G, actor, brain, weapon, distToTarget, s
       dirZ = az * inv;
     }
   }
+  const gTimeNow = Number.isFinite(G?.time) ? G.time : NaN;
+  const snapVisKey = snap ? (snap.visible ? 1 : 0) : -1;
+  const lc = actor._liveClipCache;
+  if (
+    lc && Number.isFinite(gTimeNow) && lc.t === gTimeNow && lc.g === G &&
+    lc.vo === verticalWallOnly && lc.sv === snapVisKey &&
+    ((lc.ox - _liveMuzzle.x) * (lc.ox - _liveMuzzle.x) + (lc.oy - _liveMuzzle.y) * (lc.oy - _liveMuzzle.y) + (lc.oz - _liveMuzzle.z) * (lc.oz - _liveMuzzle.z)) < 1e-4 &&
+    (lc.dx * dirX + lc.dy * dirY + lc.dz * dirZ) >= 0.9995
+  ) {
+    if (!lc.blocked && checkDist <= lc.cd + 0.05) return false;
+    if (lc.blocked && lc.hitDist < checkDist - 0.05) {
+      if (snap) {
+        if (lc.ny < WALL_NORMAL_Y_MAX) snap.aimRayClipsWall = true;
+        if (lc.block >= 0) {
+          snap.occluderBlock = lc.block;
+          snap.occluderDist = lc.hitDist;
+        }
+      }
+      return true;
+    }
+  }
+
   _liveEnd.set(
     _liveMuzzle.x + dirX * checkDist,
     _liveMuzzle.y + dirY * checkDist,
@@ -697,17 +747,39 @@ export function checkLiveMuzzleWallClip(G, actor, brain, weapon, distToTarget, s
   _liveHit.point.set(0, 0, 0);
 
   const res = physics.segment(_liveMuzzle, _liveEnd, _liveHit, true) || _liveHit;
-  if (!res.hit || !Number.isFinite(res.dist) || res.dist >= checkDist - 0.05) return false;
-
-  const ny = isFiniteVec(res.normal) ? Math.abs(res.normal.y) : 0;
-  const floorRefY = isFiniteVec(snap?.pos) ? Math.min(actor.pos.y, snap.pos.y) : actor.pos.y;
-  const earlyLedgeLip = res.dist < checkDist - 0.5 && isFiniteVec(res.point) && res.point.y > floorRefY + 0.15;
-  const blocked = verticalWallOnly ? (ny < WALL_NORMAL_Y_MAX) : (ny < WALL_NORMAL_Y_MAX || earlyLedgeLip || Boolean(snap && !snap.visible));
-  if (blocked && snap) {
-    if (ny < WALL_NORMAL_Y_MAX) snap.aimRayClipsWall = true;
-    if (Number.isInteger(res.block) && res.block >= 0) {
-      snap.occluderBlock = res.block;
-      snap.occluderDist = res.dist;
+  const hitValid = Boolean(res.hit && Number.isFinite(res.dist) && res.dist < checkDist - 0.05);
+  let blocked = false;
+  let ny = 0;
+  let hitBlock = -1;
+  let hitDist = Infinity;
+  if (hitValid) {
+    ny = isFiniteVec(res.normal) ? Math.abs(res.normal.y) : 0;
+    const floorRefY = isFiniteVec(snap?.pos) ? Math.min(actor.pos.y, snap.pos.y) : actor.pos.y;
+    const earlyLedgeLip = res.dist < checkDist - 0.5 && isFiniteVec(res.point) && res.point.y > floorRefY + 0.15;
+    blocked = verticalWallOnly ? (ny < WALL_NORMAL_Y_MAX) : (ny < WALL_NORMAL_Y_MAX || earlyLedgeLip || Boolean(snap && !snap.visible));
+    hitDist = res.dist;
+    if (Number.isInteger(res.block) && res.block >= 0) hitBlock = res.block;
+    if (blocked && snap) {
+      if (ny < WALL_NORMAL_Y_MAX) snap.aimRayClipsWall = true;
+      if (hitBlock >= 0) {
+        snap.occluderBlock = hitBlock;
+        snap.occluderDist = hitDist;
+      }
+    }
+  }
+  if (Number.isFinite(gTimeNow)) {
+    if (lc) {
+      lc.t = gTimeNow; lc.g = G; lc.vo = verticalWallOnly; lc.sv = snapVisKey;
+      lc.ox = _liveMuzzle.x; lc.oy = _liveMuzzle.y; lc.oz = _liveMuzzle.z;
+      lc.dx = dirX; lc.dy = dirY; lc.dz = dirZ;
+      lc.cd = checkDist; lc.blocked = blocked; lc.hitDist = hitDist; lc.ny = ny; lc.block = hitBlock;
+    } else {
+      actor._liveClipCache = {
+        t: gTimeNow, g: G, vo: verticalWallOnly, sv: snapVisKey,
+        ox: _liveMuzzle.x, oy: _liveMuzzle.y, oz: _liveMuzzle.z,
+        dx: dirX, dy: dirY, dz: dirZ,
+        cd: checkDist, blocked, hitDist, ny, block: hitBlock,
+      };
     }
   }
   return blocked;

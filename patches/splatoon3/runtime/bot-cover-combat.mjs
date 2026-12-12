@@ -57,6 +57,20 @@ function isEnabled(name, flags = trackBFlags()) {
 
 export function botCoverResetSteerState(brain, preserveCooldowns = true) {
   if (!brain) return;
+  if (preserveCooldowns) {
+    const st = brain._coverState;
+    if (
+      (!st || (st.state === 'OPEN' && !st.hasHide && !st.hasPeek && !st.holdDuelLock && st.lockT === 0 && st.occluderBlock === -1)) &&
+      !brain._terrainHoldHighGround &&
+      !brain._terrainLipClipT &&
+      !brain._ledgeSafeValid &&
+      !brain._coverBomb &&
+      !brain._lobAimWaitT &&
+      Number.isNaN(brain._terrainAnchorY)
+    ) {
+      return;
+    }
+  }
   resetCoverPeekState(brain, preserveCooldowns);
   brain._terrainHoldHighGround = false;
   brain._terrainLipClipT = 0;
@@ -97,6 +111,7 @@ export function botCoverReset(brain) {
     brain.a._coverMuzzleCache1 = null;
     brain.a._strFullLobCache = null;
     brain.a._catLobAtPitchCache = null;
+    brain.a._liveClipCache = null;
   }
   brain._jitterState = null;
   brain._coverShotReservation = null;
@@ -104,6 +119,7 @@ export function botCoverReset(brain) {
 
 function resolveTowerRider(G, actor, brain, explicit) {
   if (explicit === true || actor?._rankedOnTower || brain?._rankedTowerRider) return true;
+  if (G?.match?.mode !== 'tower' && !G?.match?.rankedWorld) return false;
   const towerBlockId = G?.match?.rankedWorld?.towerBlockId;
   return Boolean(Number.isInteger(towerBlockId) && actor?.ground?.hit === true && actor.ground.block === towerBlockId);
 }
@@ -244,7 +260,7 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
 
   // 4. Elevation posture & high-ground anchorY ledge-drop clamp (Role 4)
   if (enTerrain) {
-    evaluateElevationPosture(brain, G, actor, snap, move, dist, effRange, dt, isTowerRider, Boolean(isRanked), brain._rankedAction || null);
+    evaluateElevationPosture(brain, G, actor, snap, move, dist, effRange, dt, isTowerRider, Boolean(isRanked), brain._rankedAction || null, profile?.family);
   } else {
     brain._terrainHoldHighGround = false;
   }
@@ -364,8 +380,12 @@ export function botCoverPreTailClearance(brain, G, actor, dt, move, it, explicit
   if (brain._coverBomb && brain._coverBomb.phase !== 'release' && !it.sub) {
     cancelCoverBombHold(brain, actor, it);
   }
+  const mode = brain.mode;
+  if (mode === 'paint' || mode === 'refill') return;
+  const flags = trackBFlags();
   const isTowerRider = resolveTowerRider(G, actor, brain, explicitTowerRider);
-  if (isEnabled('terrain') && brain.mode !== 'paint' && brain.mode !== 'refill') {
+  let wallAdjusted = false;
+  if (isEnabled('terrain', flags)) {
     const tick = brain._coverTick | 0;
     let stepDist = brain._coverStepDist;
     if (brain._coverClearanceTick !== tick) {
@@ -379,12 +399,14 @@ export function botCoverPreTailClearance(brain, G, actor, dt, move, it, explicit
       brain._coverStepDist = stepDist;
       brain._coverClearanceTick = tick;
     }
-    var wallAdjusted = clampCombatMoveClearance(brain, G, actor, move, it, stepDist, dt, isTowerRider);
+    wallAdjusted = clampCombatMoveClearance(brain, G, actor, move, it, stepDist, dt, isTowerRider);
   }
   // Final anti-jitter strafe damper right before _tail(); preserves active wall/corner escapes & dodge rolls.
-  const isPathFollowing = Boolean(brain.path && brain.pi < brain.path.length && brain._combatDirectTarget !== brain.target);
-  if (isEnabled('ballistics') && !isTowerRider && !isPathFollowing && brain.mode === 'fight' && brain._perception?.hasTarget && !it.jump && !actor.weaponRunner?.rolling) {
-    applyAntiJitterDamping(brain, dt, move, brain._perception, actor, Boolean(wallAdjusted || brain._terrainHoldHighGround));
+  if (mode === 'fight' && !isTowerRider && brain._perception?.hasTarget && !it.jump && !actor.weaponRunner?.rolling) {
+    const isPathFollowing = Boolean(brain.path && brain.pi < brain.path.length && brain._combatDirectTarget !== brain.target);
+    if (!isPathFollowing && isEnabled('ballistics', flags)) {
+      applyAntiJitterDamping(brain, dt, move, brain._perception, actor, Boolean(wallAdjusted || brain._terrainHoldHighGround));
+    }
   }
 }
 
@@ -394,7 +416,14 @@ export function botCoverRankedDuelParams(brain, baseDist, action, actor, dist) {
   _duelOut.holdDuelLock = false;
   if (!brain || !actor) return _duelOut;
   const snap = brain._perception;
-  if (isEnabled('ballistics') && snap && snap.visible && (snap.muzzleClear !== false || snap.canLobOverCover)) {
+  const needBallistics = Boolean(snap && snap.visible && (snap.muzzleClear !== false || snap.canLobOverCover));
+  const needHoldLock = Boolean(brain._coverState?.holdDuelLock);
+  if (!needBallistics && !needHoldLock) {
+    brain._rankedAnchorHoldOnly = false;
+    return _duelOut;
+  }
+  const flags = trackBFlags();
+  if (needBallistics && isEnabled('ballistics', flags)) {
     const profile = deriveCombatBallistics(actor.weapon);
     const res = computeRankedDuelMaxDist(baseDist, profile, snap, action, dist);
     if (res) {
@@ -402,8 +431,8 @@ export function botCoverRankedDuelParams(brain, baseDist, action, actor, dist) {
       _duelOut.anchorHoldOnly = Boolean(res.anchorHoldOnly);
     }
   }
-  if (isEnabled('coverPeek') && brain._coverState?.holdDuelLock) {
-    if (action !== 'carry' && action !== 'ride' && action !== 'throw' && action !== 'barrier' && action !== 'paint' && action !== 'collect') {
+  if (needHoldLock && isEnabled('coverPeek', flags)) {
+    if (action !== 'carry' && action !== 'ride' && action !== 'throw' && action !== 'barrier' && action !== 'paint' && action !== 'collect' && action !== 'pickup') {
       _duelOut.holdDuelLock = true;
     }
   }
@@ -478,7 +507,7 @@ export function botCoverTailFireGuard(brain, G, actor, it, aimDist, dt = 1 / 60)
     const holdCap = isSplatling ? 0.15 : (!isRankedMode && profile.family === 'charger' ? 0.25 : 0.45);
     const allowHoldOverride = inkFracG > 0.08
       && !((actor.hp ?? 100) < 50 && dist < 12)
-      && !(isSplatling && (dist < profile.effectiveRange * 0.65 || ((wr?.charge ?? 0) >= 0.98 && snap.visible)))
+      && !(isSplatling && (dist < profile.effectiveRange * 0.65 || (actor.hp ?? 100) < 70 || (actor.lastDamage ?? 99) < 0.45 || ((wr?.charge ?? 0) >= 0.98 && snap.visible)))
       && !(!snap.visible && (brain.lostTimer || 0) > 0.38);
     if (allowHoldOverride && !it.fire && wr?.charging && (wr.charge ?? 0) >= 0.45 && (brain._chargeHoldWallT ?? 0) < holdCap) {
       if ((!isRankedMode && !snap.visible && (brain.lostTimer || 0) >= 0.15) || checkLiveMuzzleWallClip(G, actor, brain, actor.weapon, guardDist, wallClipSnap)) {

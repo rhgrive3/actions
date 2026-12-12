@@ -1254,7 +1254,9 @@ export function computeRankedDuelMaxDist(baseDist, profile, snap, action, distAr
     snap.muzzleClear !== true ||
     action === 'carry' ||
     action === 'throw' ||
-    action === 'barrier'
+    action === 'barrier' ||
+    action === 'pickup' ||
+    action === 'collect'
   ) {
     _duelOut.maxDist = safeBase;
     _duelOut.anchorHoldOnly = false;

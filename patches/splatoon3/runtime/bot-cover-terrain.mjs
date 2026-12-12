@@ -106,7 +106,7 @@ function isLedgeDrop(G, x, z, py, anchorY) {
  *
  * @returns {boolean} true while high-ground hold posture is active.
  */
-export function evaluateElevationPosture(brain, G, actor, snap, move, dist, effectiveRange, dt, isTowerRider = false, isRanked = false, rankedAction = null) {
+export function evaluateElevationPosture(brain, G, actor, snap, move, dist, effectiveRange, dt, isTowerRider = false, isRanked = false, rankedAction = null, familyOverride = null) {
   if (!brain || !actor?.pos || !move) return false;
   if (isTowerRider === true || actor.alive === false || snap?.hasTarget === false) {
     brain._terrainHoldHighGround = false;
@@ -141,11 +141,18 @@ export function evaluateElevationPosture(brain, G, actor, snap, move, dist, effe
 
   // 1. High-ground hold (physics reach gate: effectiveRange >= 11.0 in Turf/defense;
   // in Ranked active objective actions, reserve high-ground clamping for long-range anchors >= 15.0m)
+  if (dy < TERRAIN_COMBAT.highGroundMinDy && dy > -TERRAIN_COMBAT.lowGroundMaxDy && !brain._terrainHoldHighGround) {
+    brain._terrainLipClipT = 0;
+    brain._terrainAnchorY = NaN;
+    brain._ledgeSafeValid = false;
+    return false;
+  }
+
   const isRankedObjPush = Boolean(isRanked && (
-    rankedAction === 'paint' || rankedAction === 'ride' || rankedAction === 'carry' || rankedAction === 'collect' || rankedAction === 'barrier' || rankedAction === 'throw'
+    rankedAction === 'paint' || rankedAction === 'ride' || rankedAction === 'carry' || rankedAction === 'collect' || rankedAction === 'barrier' || rankedAction === 'throw' || rankedAction === 'pickup'
   ));
   const minHoldRange = isRankedObjPush ? 15.0 : TERRAIN_COMBAT.highGroundMinRange;
-  const weaponFamT = resolveWeaponFamily(actor?.weapon);
+  const weaponFamT = familyOverride || resolveWeaponFamily(actor?.weapon);
   const isSplatlingT = weaponFamT === 'splatling' || weaponFamT === 'spinner';
   const canHoldHighGround =
     weaponFamT !== 'brush' &&

@@ -552,14 +552,7 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
 
   const isRanked = Boolean(opts?.isRanked);
   const turfPeekOnly = Boolean(opts?.turfPeekOnly);
-  const minHold = 0.25;
-  const baseMaxHold = isRanked ? 0.55 : 0.85;
-  const maxHold = (profile?.family === 'splatling' && Number.isFinite(profile?.chargeDurationSec) && profile.chargeDurationSec > baseMaxHold)
-    ? Math.min(2.6, profile.chargeDurationSec * 0.95)
-    : baseMaxHold;
-  const peekTimeout = 0.45;
   const lastSeenAge = Number.isFinite(snap.lastSeenAge) ? snap.lastSeenAge : 0;
-  st.burstWindow = burstWindowForProfile(profile, actor);
 
   // ---------------- State Transitions & Actions ----------------
   if (st.state === 'OPEN') {
@@ -666,7 +659,16 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
       }
     }
 
-    const readyThresh = profile?.family === 'splatling' ? 0.92 : 0.72;
+    const minHold = 0.25;
+    const baseMaxHold = isRanked ? 0.55 : 0.85;
+    const maxHold = (profile?.family === 'splatling' && Number.isFinite(profile?.chargeDurationSec) && profile.chargeDurationSec > baseMaxHold)
+      ? Math.max(baseMaxHold, isRanked ? Math.min(1.15, profile.chargeDurationSec * 0.65) : Math.min(2.6, profile.chargeDurationSec * 0.95))
+      : baseMaxHold;
+    const readyThresh = profile?.family === 'splatling'
+      ? 0.92
+      : (profile?.family === 'stringer'
+        ? (actor?.weapon?.id === 's3-stringer-explosion' ? 0.42 : 0.50)
+        : 0.72);
     const chargeReadyToPeek = isCharge && charging && chargeVal >= readyThresh;
     const recovered = (hpFrac >= 0.60 || st.stateT >= Math.min(maxHold, 0.32)) && inkFrac >= 0.28;
     const exitHide = st.stateT >= maxHold || chargeReadyToPeek || (st.stateT >= minHold && recovered && (!isCharge || chargeVal >= readyThresh));
@@ -687,7 +689,8 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
     } else {
       if (st.hasHide) steerToward(move, actor, st.hideX, st.hideZ, 0.32);
       if (it) {
-        if ((hasUsableInk && isCharge && hpFrac >= 0.55 && (charging || inkFrac >= 0.25)) || (chargeHoldProtected && actor.groundTeam !== 1)) {
+        const splatlingUnsafeHideHold = profile?.family === 'splatling' && (hpFrac < 0.55 || lastDmg < 0.35 || splatlingCloseKite);
+        if (!splatlingUnsafeHideHold && ((hasUsableInk && isCharge && hpFrac >= 0.55 && (charging || inkFrac >= 0.25)) || (chargeHoldProtected && actor.groundTeam !== 1))) {
           // Charge-weapon safety: hold pre-charge behind cover until peeking out (refill in squid if low ink)
           it.fire = true;
           it.squid = false;
@@ -706,7 +709,7 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
       st.state = 'SHOOT';
       st.stateT = 0;
       if (st.hasPeek) steerToward(move, actor, st.peekX, st.peekZ, 0.35);
-    } else if (st.stateT >= peekTimeout) {
+    } else if (st.stateT >= 0.45) {
       if (!isRanked && !(turfPeekOnly && isCharge) && !st.flankTried && st.occluderBlock >= 0 && lastSeenAge < 0.55) {
         // Flip to opposite edge once before releasing back to nav
         st.flankTried = true;
@@ -734,6 +737,7 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
       }
     }
   } else if (st.state === 'SHOOT') {
+    st.burstWindow = burstWindowForProfile(profile, actor);
     const driftedFromPeek = isRanked && !isCharge && (
       (st.hasPeek && Math.hypot(st.peekX - actor.pos.x, st.peekZ - actor.pos.z) > 4.5) ||
       (st.hasHide && Math.hypot(st.hideX - actor.pos.x, st.hideZ - actor.pos.z) > 5.5)
