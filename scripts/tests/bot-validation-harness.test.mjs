@@ -433,6 +433,31 @@ test('a default ranked schedule drops unsupported native rules by whole blocks; 
   assert.equal(excludeUnsupportedNativeRules(tasks.filter((t) => t.stage === 'native:scorch'), nativeStageRuleStatus, { explicitModes: true }).tasks.length, 4);
 });
 
+test('the checkout\'s rule status covers stages defined in definitions/*.json (mincemeat, humpback)', async () => {
+  const { excludeUnsupportedNativeRules } = await import('../benchmarks/bot-validation-harness.mjs');
+  const { loadNativeRuleStatus } = await import('../benchmarks/lib/native-prebuilt-stage.mjs');
+  const ruleStatus = await loadNativeRuleStatus(process.cwd());
+  const tasks = ['native:mincemeat', 'native:humpback'].flatMap((stage) => [0, 1].map((flip) => ({ id: `${stage}_${flip}`, blockId: stage, stage, mode: 'tower', flip })));
+  const r = excludeUnsupportedNativeRules(tasks, ruleStatus);
+  assert.deepEqual(r.excluded.map((e) => e.stage), ['native:mincemeat', 'native:humpback']);
+  assert.equal(r.tasks.length, 0);
+  assert.throws(() => excludeUnsupportedNativeRules(tasks, ruleStatus, { explicitModes: true }), /native:mincemeat tower/);
+});
+
+test('a checkout whose native modules fail to load is an error, not a skipped check', async () => {
+  const { loadNativeAdmission, loadNativeRuleStatus } = await import('../benchmarks/lib/native-prebuilt-stage.mjs');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'broken-native-'));
+  try {
+    assert.equal(await loadNativeRuleStatus(root), null);
+    fs.mkdirSync(path.join(root, 'scripts/lib'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'scripts/lib/inkwave-native-prebuilt.mjs'), 'export const x = ;');
+    fs.writeFileSync(path.join(root, 'scripts/lib/inkwave-native-stages.mjs'), 'export {};');
+    await assert.rejects(loadNativeAdmission(root), SyntaxError);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('native prebuilt admission uses the checkout under test, not the running harness', async () => {
   const { nativePrebuiltAdmission, loadNativeAdmission } = await import('../benchmarks/lib/native-prebuilt-stage.mjs');
   const calls = [];

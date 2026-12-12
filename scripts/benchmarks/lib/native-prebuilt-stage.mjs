@@ -25,35 +25,44 @@ export function nativePrebuiltAvailable(repoRoot, id) {
 
 const RUNNING_ADMISSION = { admitPrebuiltStages, nativeStageCatalog, nativeBrowserStageIntegrity };
 
+// Imports a module of the checkout under test; null only when that file is absent,
+// so a broken checkout fails loudly instead of skipping the check.
+async function importFromCheckout(repoRoot, rel) {
+  const file = path.join(repoRoot, rel);
+  if (!fs.existsSync(file)) return null;
+  return import(pathToFileURL(file).href);
+}
+
 /**
  * The admission code of the checkout under test (--repo): its stage definitions,
  * converter identity and native-prebuilt/ belong together. null when that
  * checkout has no such modules.
  */
 export async function loadNativeAdmission(repoRoot) {
-  try {
-    const [prebuilt, stages] = await Promise.all([
-      import(pathToFileURL(path.join(repoRoot, 'scripts/lib/inkwave-native-prebuilt.mjs')).href),
-      import(pathToFileURL(path.join(repoRoot, 'scripts/lib/inkwave-native-stages.mjs')).href),
-    ]);
-    return {
-      admitPrebuiltStages: prebuilt.admitPrebuiltStages,
-      nativeStageCatalog: stages.nativeStageCatalog,
-      nativeBrowserStageIntegrity: stages.nativeBrowserStageIntegrity,
-    };
-  } catch {
-    return null;
-  }
+  const [prebuilt, stages] = await Promise.all([
+    importFromCheckout(repoRoot, 'scripts/lib/inkwave-native-prebuilt.mjs'),
+    importFromCheckout(repoRoot, 'scripts/lib/inkwave-native-stages.mjs'),
+  ]);
+  if (!prebuilt || !stages) return null;
+  return {
+    admitPrebuiltStages: prebuilt.admitPrebuiltStages,
+    nativeStageCatalog: stages.nativeStageCatalog,
+    nativeBrowserStageIntegrity: stages.nativeBrowserStageIntegrity,
+  };
 }
 
-/** The checkout under test's own rule availability (static stage configuration). */
+/**
+ * The checkout under test's rule availability over its whole stage catalog
+ * (definitions/*.json included, e.g. mincemeat and humpback have no Tower).
+ */
 export async function loadNativeRuleStatus(repoRoot) {
-  try {
-    const m = await import(pathToFileURL(path.join(repoRoot, 'patches/native-stages/runtime/rule-availability.mjs')).href);
-    return m.nativeStageRuleStatus;
-  } catch {
-    return null;
-  }
+  const [rules, stages] = await Promise.all([
+    importFromCheckout(repoRoot, 'patches/native-stages/runtime/rule-availability.mjs'),
+    importFromCheckout(repoRoot, 'scripts/lib/inkwave-native-stages.mjs'),
+  ]);
+  if (!rules) return null;
+  const catalog = stages ? stages.nativeStageCatalog().stages : undefined;
+  return (id, mode) => rules.nativeStageRuleStatus(id, mode, catalog);
 }
 
 /**
