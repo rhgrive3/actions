@@ -409,7 +409,11 @@ export function applyRankedNavMovementPaint(brain, dt, move, target, goal, engin
   // At the 0.35 walking input the hop falls short of the ledge and lands back on
   // the same floor, and dropping it leaves the bot pushing into the ledge. Such a
   // bot moves on as before the latch.
-  const hopPending = Boolean(it.jump || brain._needJump);
+  // A jump steerRanked asked for itself (ledge-stall recovery, tower boarding) is
+  // also kept, with the move input that reaches the ledge, by the refill and swim
+  // branches below; the water-edge velocity guard still checks it afterwards.
+  const presetHop = Boolean(it.jump);
+  const hopPending = presetHop || Boolean(brain._needJump);
   const guardSurfaced = !hopPending && nowT < finite(brain._rkNavWaterSurfaceUntil, 0);
   const swimNearWater = (!objectiveHandoff || horizontal > OBJECTIVE_HANDOFF_SWIM_MIN) && !guardSurfaced;
 
@@ -421,7 +425,9 @@ export function applyRankedNavMovementPaint(brain, dt, move, target, goal, engin
     it.fire = false;
     // Refilling needs the swim; near water the bot slows down instead of surfacing.
     it.squid = swimNearWater || !waterSlowActive;
-    if (swimNearWater && waterSlowActive) {
+    if (presetHop) {
+      // Keep the hop and its move input (see presetHop).
+    } else if (swimNearWater && waterSlowActive) {
       applyWaterSwimScale(brain, a, move, waterAhead ? 0.35 : 1, ctx.swimTopSpeed, nowT, waterAhead ? WATER_AHEAD_SWIM_CAP : Infinity);
     } else if (waterAhead && !hopPending) {
       // Surfaced (objective handoff, or just surfaced by the water-edge guard): walk slowly, as in the swim branch.
@@ -521,7 +527,9 @@ export function applyRankedNavMovementPaint(brain, dt, move, target, goal, engin
     // (0.35 input) instead of walking on own ink; during the 0.5 s latch after the
     // water leaves the probes, at the full walking speed.
     it.squid = swimNearWater || !waterSlowActive;
-    if (waterAhead) {
+    if (presetHop) {
+      // Keep the hop and its move input (see presetHop).
+    } else if (waterAhead) {
       it.jump = false;
       if (swimNearWater) applyWaterSwimScale(brain, a, move, 0.35, ctx.swimTopSpeed, nowT, WATER_AHEAD_SWIM_CAP);
       else move.set?.(move.x * 0.35, 0, move.z * 0.35);

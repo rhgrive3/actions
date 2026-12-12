@@ -1007,8 +1007,33 @@ test('A jump steerRanked already asked for (ledge-stall recovery) by water is ke
       action: 'paint', horizontal: 20, weaponRange: 12,
     });
     assert.equal(r.actor.intent.jump, true, `${hz} Hz refill: jump kept`);
-    assert.notEqual(Math.abs(Math.hypot(mr.x, mr.z) - 0.35) < 1e-9, true, `${hz} Hz refill: not held at the surfaced 0.35 walk`);
+    assert.ok(Math.abs(Math.hypot(mr.x, mr.z) - 1) < 1e-9, `${hz} Hz refill: full input, not the slowed swim`);
+
+    // Ordinary travel: own ink underfoot and just ahead, ink to spare, water ahead.
+    const t = makeFixture({ groundTeam: 1, fwdOwn: 0.85, initSquid: true, weaponRunner: { moveSpeed: () => 6 } });
+    t.brain._wet = (x, z) => z > 1.5;
+    t.actor.intent.jump = true;
+    const mt = makeMove(0, 1);
+    const rt = applyRankedNavMovementPaint(t.brain, 1 / hz, mt, { x: 0, y: 0, z: 22 }, { pos: [0, 0, 22], action: 'paint' }, { mode: 'zones' }, {}, t.G, {
+      action: 'paint', horizontal: 22, weaponRange: 12,
+    });
+    assert.equal(rt.handled, true, `${hz} Hz swim`);
+    assert.equal(t.brain._rkNavPrevState, 'swim', `${hz} Hz swim branch`);
+    assert.equal(t.actor.intent.jump, true, `${hz} Hz swim: jump kept`);
+    assert.ok(Math.abs(Math.hypot(mt.x, mt.z) - 1) < 1e-9, `${hz} Hz swim: full input`);
   }
+});
+
+test('Without a jump on its way, the swim branch still drops the jump input and slows near water', () => {
+  const t = makeFixture({ groundTeam: 1, fwdOwn: 0.85, initSquid: true, weaponRunner: { moveSpeed: () => 6 } });
+  t.brain._wet = (x, z) => z > 1.5;
+  const mt = makeMove(0, 1);
+  applyRankedNavMovementPaint(t.brain, 1 / 60, mt, { x: 0, y: 0, z: 22 }, { pos: [0, 0, 22], action: 'paint' }, { mode: 'zones' }, {}, t.G, {
+    action: 'paint', horizontal: 22, weaponRange: 12,
+  });
+  assert.equal(t.brain._rkNavPrevState, 'swim');
+  assert.equal(t.actor.intent.jump, false);
+  assert.ok(Math.hypot(mt.x, mt.z) < 1 - 1e-6, `slowed: ${Math.hypot(mt.x, mt.z)}`);
 });
 
 test('Dry ground just ahead surfaces a swimming bot inside the 0.4 s swim hold once the dive hold is over', () => {
