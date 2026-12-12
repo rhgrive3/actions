@@ -74,10 +74,10 @@ const EDITS = {
   'src/game/character-mats.js': [
     ['swoop: the fringe lining faces down into the shell',
       "      fNormal: 'normal = iwBumpN(normal, iwH, -vViewPosition);',\n      fEmissive: 'totalEmissiveRadiance += uFlash + (1.0 - iwGear)",
-      "      fNormal: 'normal = iwBumpN(normal, iwH, -vViewPosition); if (iwSwoopUnder > 0.0) normal = normalize(normal - 0.10 * iwSwoopUnder * normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz));',\n      fEmissive: 'totalEmissiveRadiance += uFlash + (1.0 - iwGear)"],
+      "      fNormal: 'normal = iwBumpN(normal, iwH, -vViewPosition); if (iwSwoopUnder > 0.0) normal = normalize(normal - 0.10 * iwSwoopUnder * normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz)); if (dot(iwSwoopSmoothN, iwSwoopSmoothN) > 0.0) normal = normalize(mix(normal, normalize((viewMatrix * vec4(iwSwoopSmoothN, 0.0)).xyz), min(length(iwSwoopSmoothN), 1.0))); if (dot(iwSwoopTilt, iwSwoopTilt) > 0.0) normal = normalize(normal + (viewMatrix * vec4(iwSwoopTilt, 0.0)).xyz);',\n      fEmissive: 'totalEmissiveRadiance += uFlash + (1.0 - iwGear)"],
     ['saucers: isolate the moist lip from the underlying hair material',
       '        float iwSuck = 0.0; float iwGear = 0.0; float iwGearCls = 0.0; float iwH = 0.0; float iwTipK = 0.0; float iwAO = 1.0; float iwCup = 0.0;\n',
-      '        float iwSuck = 0.0; float iwGear = 0.0; float iwGearCls = 0.0; float iwH = 0.0; float iwTipK = 0.0; float iwAO = 1.0; float iwCup = 0.0; float iwSaucerLip = 0.0; float iwTideLining = 0.0; float iwTideCoat = 0.0; float iwTideNapeMatte = 0.0; float iwPonyWell = 0.0; float iwSwoopCoat = 0.0; float iwBobWet = 0.0; float iwBobPlatedReturn = 0.0; float iwTwinTissue = 0.0; float iwSwoopUnder = 0.0;\n'],
+      '        float iwSuck = 0.0; float iwGear = 0.0; float iwGearCls = 0.0; float iwH = 0.0; float iwTipK = 0.0; float iwAO = 1.0; float iwCup = 0.0; float iwSaucerLip = 0.0; float iwTideLining = 0.0; float iwTideCoat = 0.0; float iwTideNapeMatte = 0.0; float iwPonyWell = 0.0; float iwSwoopCoat = 0.0; float iwBobWet = 0.0; float iwBobPlatedReturn = 0.0; float iwTwinTissue = 0.0; float iwSwoopUnder = 0.0; float iwSwoopEdge = 0.0; float iwSwoopEdgeOn = 0.0; vec3 iwSwoopTilt = vec3(0.0); vec3 iwSwoopSmoothN = vec3(0.0); vec3 iwSwoopEdgeDir = vec3(0.0);\n'],
     ['shared: cream and cap rim masks',
       ' + EMBLEM + HAT_GLSL + GUMMY_PARS,\n',
       ' + EMBLEM + HAT_GLSL + GUMMY_PARS + /* glsl */`\n' +
@@ -2384,7 +2384,7 @@ function iwAdaptSwoop(rel, code) {
   // The fringe is a lifted shell: its teal front edge stands off the brow and
   // the grey lining slopes back from that edge down to the hairline.
   const iwWaveShell = (az, el) => {
-    const top = 0.81 - 0.26 * sstep(0.50, 1.20, Math.abs(az)) - 0.16 * sstep(0.30, 0.85, az), m = sstep(-0.92, -0.40, az) * (1 - sstep(0.86, 0.96, az));
+    const top = 0.81 - 0.26 * sstep(0.50, 1.20, Math.abs(az)) - 0.40 * sstep(0.30, 0.85, az), m = sstep(-0.92, -0.40, az) * (1 - sstep(0.86, 0.96, az));
     const h = line(az), u = clamp((el - h) / Math.max(top - h, 0.08), 0, 1);
     const t = el < top ? u ** 1.6 : Math.exp(-(((el - top) / 0.40) ** 2));
     return 0.046 * m * t;
@@ -2452,7 +2452,7 @@ function iwSwoopLoft(g, col, stride, first, last, n) {
   // the neutral reference and gear-screen orbit. Entries are center x/y/z,
   // half paddle breadth, half section depth and radial sweep angle.
   const stations = [0,.15,.33,.49,.64,.76,.87,.96,1];
-  const xs = [.167,.169,.171,.171,.169,.166,.162,.159,.157];
+  const xs = [.167,.155,.160,.166,.169,.166,.162,.159,.157];
   const ys = [1.193,1.127,1.055,.983,.913,.863,.822,.798,.789];
   const zs = [.073,.042,.014,.010,.020,.034,.048,.058,.062];
   const ws = [.076,.062,.048,.040,.058,.088,.074,.042,0];
@@ -2573,21 +2573,68 @@ function iwBuildWaveNape(B,D) {
             vec2 swoopUV = vec2(max(0.0,vGearCol.g-1.0),clamp((vGearCol.r-1.40)/0.92,0.0,1.0));
             vec2 swoopFoot=fwidth(swoopUV);
             if (swoopCap) {
-              vec3 gray=mix(vec3(0.47,0.465,0.49),tc,0.06);
+              vec3 gray=mix(vec3(0.85,0.71,0.54),tc,0.04);
               vec3 head=vBindPos-vec3(0.0,1.214,0.012);
               float ang=atan(head.x,head.z), elev=atan(head.y,length(head.xz));
               // The silver underside follows the hairline arch: a thin line at the far
               // temple that widens across the brow toward the side that sweeps down.
-              float topEl=0.797-0.26*smoothstep(0.50,1.20,abs(ang))-0.22*smoothstep(0.30,0.85,ang);
+              float topEl=0.797-0.26*smoothstep(0.50,1.20,abs(ang))-0.40*smoothstep(0.30,0.85,ang);
               float roll=(1.0-smoothstep(topEl-0.004,topEl+0.014,elev))*smoothstep(-0.80,-0.72,ang)*(1.0-smoothstep(0.86,0.93,ang))*(1.0-smoothstep(1.02,1.10,vGearCol.g));
               roll*=1.0-smoothstep(-0.02,0.0,vGearCol.g-mix(0.0,0.90,smoothstep(-0.90,-0.15,ang)));
-              diffuseColor.rgb=mix(diffuseColor.rgb,vec3(0.980,0.820,0.620),0.96*roll);
+              // The lining edge is where the teal outside turns over into the inside, so
+              // it is a hard fold, not a gradient: a signed distance into the lining (m).
+              float iwWpp=max(max(length(dFdx(vBindPos)),length(dFdy(vBindPos))),1e-5);
+              // The teal rolls over the crest and a little way underneath before the fold.
+              float hr=length(head);
+              float aT=abs(ang), sa=sign(ang);
+              float t1=clamp((aT-0.50)/0.70,0.0,1.0), t2=clamp((ang-0.30)/0.55,0.0,1.0);
+              float kT=(-0.26*6.0*t1*(1.0-t1)/0.70*sa-0.40*6.0*t2*(1.0-t2)/0.55)/max(cos(elev),0.2);
+              float dT=(topEl-0.016-elev)*hr/sqrt(1.0+kT*kT);
+              float dL=(ang+0.88)*length(head.xz);
+              float dA=(mix(0.0,0.90,smoothstep(-0.90,-0.15,ang))+0.16*smoothstep(0.55,0.75,ang)-vGearCol.g-0.01)*hr;
+              // Toward the lock's root the lining keeps a steady strip above the hairline,
+              // so it runs on into the lock's own lining instead of pinching out.
+              float dS=(mix(0.075,0.110,smoothstep(0.88,1.04,ang))-vGearCol.g)*hr-0.05*(1.0-smoothstep(0.70,0.88,ang));
+              float dTa=dT-0.03*smoothstep(0.84,1.00,ang), dTh=clamp(0.5+0.5*(dTa-dS)/0.030,0.0,1.0);
+              float dTS0=mix(dS,dTa,dTh)+0.030*dTh*(1.0-dTh);
+              // In front of the ear the lining ends in a rounded corner, not a straight cut.
+              // Below the cheekbone the fringe lining runs on into the side lock's, so
+              // there it ends on the same line as the lock's lining instead of its own.
+              float lockW=(1.0-smoothstep(-0.25,0.30,elev))*smoothstep(0.60,0.80,ang);
+              float capCut=0.166+0.016*smoothstep(1.193,1.02,vBindPos.y)-0.024*smoothstep(0.98,0.84,vBindPos.y)-0.018-0.008*smoothstep(0.98,1.08,vBindPos.y)+0.020*smoothstep(1.02,1.19,vBindPos.y)-0.010*smoothstep(1.04,1.11,vBindPos.y);
+              // Beside the eye the lining is only a sliver along the face; its face-side edge
+              // runs on diagonally into the cheek's outline instead of ending in a step.
+              float capFace=vBindPos.x-0.120-0.027*smoothstep(1.09,1.04,vBindPos.y), capOut=capCut-vBindPos.x;
+              float capHf=clamp(0.5+0.5*(capFace-capOut)/0.006,0.0,1.0), capSide=mix(capFace,capOut,capHf)-0.006*capHf*(1.0-capHf);
+              dA=mix(dA,0.2,lockW);
+              float dE=mix((mix(0.86,1.04,smoothstep(-0.05,0.30,elev))-ang)*length(head.xz),capSide,lockW), dEh=clamp(0.5+0.5*(dE-dTS0)/0.020,0.0,1.0);
+              float dTS=mix(dE,dTS0,dEh)-0.020*dEh*(1.0-dEh);
+              // Rounded union of the limits, so the lining's shading has no creases where one gives way to another.
+              float dAh=clamp(0.5+0.5*(dA-dTS)/0.020,0.0,1.0), dTA=mix(dA,dTS,dAh)-0.020*dAh*(1.0-dAh);
+              float dLh=clamp(0.5+0.5*(dL-dTA)/0.010,0.0,1.0);
+              float dIn=mix(dL,dTA,dLh)-0.010*dLh*(1.0-dLh);
+              // World direction in which dIn grows, for analytic edge normals.
+              vec3 gEl=vec3(-sin(elev)*sin(ang),cos(elev),-sin(elev)*cos(ang));
+              vec3 gAz=vec3(cos(ang),0.0,-sin(ang));
+              vec3 dTSdir=normalize(mix(normalize(mix(-gAz,vec3(mix(1.0,-1.0,capHf),0.0,0.0),lockW)),mix(-gEl,normalize(kT*gAz-gEl),dTh),dEh));
+              iwSwoopEdgeDir=normalize(mix(gAz,mix(-gEl,dTSdir,dAh),dLh));
+              float capOn=(1.0-smoothstep(1.22,1.26,ang))*(1.0-smoothstep(1.02,1.10,vGearCol.g))*smoothstep(-1.02,-0.94,ang);
+              roll=smoothstep(-0.6*iwWpp,0.6*iwWpp,dIn)*capOn;
+              iwSwoopEdge=dIn>0.0?dIn:-length(vec3(min(dTS,0.0),min(dL,0.0),min(dA,0.0))); iwSwoopEdgeOn=capOn*smoothstep(-0.93,-0.86,ang);
+              diffuseColor.rgb=mix(diffuseColor.rgb,vec3(0.870,0.730,0.555),0.96*roll);
+              // Deeper under the shell the lining falls into shade, measured from the smooth top line
+              // so the shade runs as one gradient instead of following the coarse mesh.
+              diffuseColor.rgb*=mix(1.0,mix(1.0,0.68,smoothstep(0.007,0.028,min(dTa,dL))),roll);
+              // The lining is shaded as one smooth sheet, not by the shell's uneven facets.
+              iwSwoopSmoothN=roll*normalize(normalize(vec3(head.x,0.0,head.z))+vec3(0.0,-0.35,0.0));
               // The grey is the inside of the shell where the fringe lifts off the brow:
               // matte, and shaded deepest just under the teal lip.
               float under=roll*smoothstep(topEl-0.24,topEl-0.02,elev);
               diffuseColor.rgb*=mix(1.0,0.90,roll*smoothstep(topEl-0.04,topEl-0.012,elev))*mix(1.0,0.72,roll*smoothstep(0.20,0.70,ang));
+              // The lining is the shell's smooth inside: none of the outside's per-bundle
+              // creases or vertex shade, which showed through as vertical stripes.
+              iwAO=mix(iwAO,1.0,roll); iwH*=1.0-roll;
               iwAO*=mix(1.0,0.92,under);
-              diffuseColor.rgb*=mix(1.0,0.90,roll*smoothstep(topEl-0.12,topEl-0.02,elev));
               iwBobPlatedReturn=max(iwBobPlatedReturn,roll);
               iwSwoopUnder=roll;
               // The short-side lock in front of the ear ends in a violet tip.
@@ -2625,18 +2672,62 @@ function iwBuildWaveNape(B,D) {
                 outside=mix(outside,fleck,.46*waveFleck*waveOuter*smoothstep(.50,.65,swoopUV.x));
               }
               float tailZc=mix(0.058,0.010,smoothstep(0.78,0.98,vBindPos.y))+smoothstep(1.02,1.193,vBindPos.y)*0.063;
-              float tailFace=smoothstep(-0.030,-0.006,vBindPos.z-tailZc);
               diffuseColor.rgb=mix(outside,mix(gray,rind,0.39*smoothstep(.72,.96,swoopUV.x)),0.92*inner);
               // Only the front half of the lining shows silver; the back stays teal.
               float tailCx=0.166+0.016*smoothstep(1.193,1.02,vBindPos.y)-0.024*smoothstep(0.98,0.84,vBindPos.y);
-              float tailOut=smoothstep(tailCx-0.010,tailCx+0.002,vBindPos.x);
-              // From behind, the upper tail is teal all round; silver starts lower.
-              float tailSilver=(1.0-tailOut)*mix(smoothstep(.20,.32,swoopUV.x),1.0,tailFace);
-              diffuseColor.rgb=mix(diffuseColor.rgb,outside,(1.0-tailSilver)*step(0.0,vBindPos.x)*smoothstep(.04,.14,swoopUV.x));
+              float tailCut=tailCx-0.018-0.008*smoothstep(0.98,1.08,vBindPos.y)+0.020*smoothstep(1.02,1.19,vBindPos.y)-0.010*smoothstep(1.04,1.11,vBindPos.y)-0.060*smoothstep(0.45,0.82,swoopUV.x);
+              // The lining is only the front of the lock's face side: where the tube turns
+              // back past its face-side edge the teal closes over it again, so from a
+              // three-quarter view the grey is bounded by a teal lip on both sides.
+              float tailEx=tailCut-vBindPos.x, tailEz=vBindPos.z-tailZc-0.016;
+              float tailHz=clamp(0.5+0.5*(tailEz-tailEx)/0.012,0.0,1.0);
+              float tailE=mix(tailEz,tailEx,tailHz)-0.012*tailHz*(1.0-tailHz);
+              float tailSilver=smoothstep(-0.6*iwWpp,0.6*iwWpp,tailE);
+              // The lining narrows to a point and sinks into the violet tip; the teal
+              // rim only bounds its outer side.
+              float tipIn=1.0-smoothstep(.74,.84,swoopUV.x);
+              diffuseColor.rgb=mix(diffuseColor.rgb,outside,(1.0-tailSilver*tipIn)*step(0.0,vBindPos.x)*smoothstep(.04,.14,swoopUV.x));
               // The face-side half of the lock stays silver down to the spotted bulb,
               // continuing the band from the brow; only the outer rim is teal.
-              float tailFront=tailSilver*smoothstep(.04,.14,swoopUV.x)*(1.0-smoothstep(.56,.70,swoopUV.x))*step(0.0,vBindPos.x);
-              diffuseColor.rgb=mix(diffuseColor.rgb,gray,0.86*tailFront);
+              float tailTopW=max(fwidth(swoopUV.x),1e-4);
+              float tailFront=tailSilver*smoothstep(.004-tailTopW,.004+tailTopW,swoopUV.x)*tipIn*step(0.0,vBindPos.x);
+              diffuseColor.rgb=mix(diffuseColor.rgb,mix(gray,outside,0.55*smoothstep(.50,.80,swoopUV.x)),0.86*tailFront);
+              // The side lock's lining is folded the same way along its outer rim.
+              float tailEdgeOn=step(0.0,vBindPos.x)*smoothstep(.00,.06,swoopUV.x)*(1.0-smoothstep(.74,.84,swoopUV.x));
+              if (tailEdgeOn>iwSwoopEdgeOn) { iwSwoopEdge=tailE; iwSwoopEdgeOn=tailEdgeOn; iwSwoopEdgeDir=normalize(mix(vec3(0.0,0.0,1.0),vec3(-1.0,0.0,0.0),tailHz)); }
+              if (iwSwoopEdgeOn>0.0) {
+                float e=iwSwoopEdge;
+                // Rounded teal bead just outside the fold, then the lining drops away under it.
+                // Height profile across the fold: a rounded bead outside, a drop inside.
+                // Its slope bends the normal analytically (no screen-space bump steps).
+                float lockK=smoothstep(-0.35,-0.75,iwSwoopEdgeDir.x);
+                float bw=mix(0.0040,0.0058,lockK), sw=mix(0.0060,0.0085,lockK), ts=clamp(e/sw,0.0,1.0);
+                float slope=(e<0.0&&e>-2.0*bw?-2.0*0.0028*(e+bw)/(bw*bw):0.0)-0.0026*6.0*ts*(1.0-ts)/sw;
+                iwSwoopTilt-=iwSwoopEdgeOn*clamp(slope,-1.6,1.6)*iwSwoopEdgeDir;
+                // Widths never drop under a few pixels, so where the fold is seen steeply
+                // the lip and crease still show instead of collapsing to a hairline.
+                float ePx=clamp(fwidth(e),iwWpp,4.0*iwWpp);
+                float inside=smoothstep(-0.6*ePx,0.6*ePx,e);
+                // Deep crease in the lining tucked under the bead; a lit crest on the bead.
+                // The lining sits in the fold's shade: a dark contact line, a lit sheen just under the lip,
+                // then deeper shadow the further it runs in under the shell.
+                float lineShade=mix(0.42,1.0,smoothstep(0.0,max(0.0030,2.5*ePx),e))*mix(1.0,mix(0.62,1.0,smoothstep(0.004,0.030,e)),lockK);
+                diffuseColor.rgb*=mix(1.0,lineShade,inside*iwSwoopEdgeOn);
+                // The bead is shaded as a rolled tube: lit on its outer shoulder with a narrow
+                // gloss line, turning dark as it curls under toward the fold.
+                float lipW=max(2.0*bw*mix(1.0,1.25,mix(smoothstep(0.40,0.60,abs(ang)),1.0,lockK)),5.0*ePx);
+                float lipU=clamp(-e/lipW,0.0,1.0);
+                float lipOn=(1.0-inside)*(1.0-smoothstep(0.85,1.0,lipU))*iwSwoopEdgeOn;
+                diffuseColor.rgb*=mix(1.0,mix(0.58,1.12,smoothstep(0.05,0.55,lipU)),lipOn);
+                float lipGloss=exp(-pow((lipU-0.60)/0.11,2.0));
+                diffuseColor.rgb+=vec3(0.30,0.36,0.34)*lipGloss*lipOn;
+                // Near the fold the shell is one smooth rolled tube: no surface ripple there.
+                float foldNear=iwSwoopEdgeOn*(1.0-smoothstep(0.012,0.040,abs(e)));
+                iwH*=1.0-foldNear;
+                if (inside<0.5) iwSwoopSmoothN=0.55*(1.0-lockK)*foldNear*normalize(vec3(head.x,head.y-0.02,head.z));
+                // The lining faces back under the fold: inward for the lock, down for the fringe.
+                iwSwoopTilt+=inside*iwSwoopEdgeOn*(vBindPos.x>0.0&&vGearCol.g>1.0?vec3(-0.40,0.0,-0.10):vec3(0.0,-0.10,0.0));
+              }
               // The lower tail settles into a smoky grey-violet toward the tip.
               if (vBindPos.x > 0.0) diffuseColor.rgb*=mix(vec3(1.0),vec3(0.74,0.70,0.70),smoothstep(.34,.80,swoopUV.x));
               // Two suckers wrap round toward the face side of the bulb.
@@ -2652,6 +2743,11 @@ function iwBuildWaveNape(B,D) {
               diffuseColor.rgb=mix(diffuseColor.rgb,rind,back*0.18);
               if(vHair.y>=2.0) diffuseColor.rgb=mix(diffuseColor.rgb,mix(vec3(0.300,0.240,0.500),tc*0.30,0.06),.88*smoothstep(2.52,2.95,vHair.y));
               iwSwoopCoat=(.62+.38*smoothstep(.55,.76,swoopUV.x))*smoothstep(.04,.16,swoopUV.x)*(1.0-.55*inner);
+              iwSwoopUnder=max(iwSwoopUnder,tailFront);
+              // The lock's lining is matte and shaded as one rounded sheet, not by its facets.
+              iwSwoopCoat*=1.0-0.9*tailFront;
+              iwAO=mix(iwAO,1.0,tailFront); iwH*=1.0-tailFront;
+              if (tailFront>0.0) iwSwoopSmoothN=tailFront*normalize(vec3(vBindPos.x-tailCx-0.010,0.0,vBindPos.z-tailZc));
               if(vHair.y>=2.0) iwSwoopCoat=.80;
             }
 `, 'Wave authentic opaque lining and broad distal tissue');
