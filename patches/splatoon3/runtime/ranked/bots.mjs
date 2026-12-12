@@ -1270,6 +1270,8 @@ export function installRankedBots(api = {}) {
       this._rankedRole = undefined;
       this._rankedFocusMode = undefined;
       this._rankedRoleSwitchReason = undefined;
+      // Death, super jump or a paused match: do not carry stall time across.
+      ledgeStallTime(this, null);
       if (!actor?.alive) {
         this.mode = 'paint';
         this.refillUntil = 0;
