@@ -1,3 +1,4 @@
+import { presentIntroRoster, bindIntroLifetime } from './turf-intro-portrait.mjs';
 import { battleVerticalFov, BATTLE_HUMANOID_VERTICAL_FOV } from './battle-framing.mjs';
 import { beginIntroPresentation, advanceIntroPresentation } from './intro-presentation.mjs';
 
@@ -27,6 +28,7 @@ export function beginTurfIntro(game, G, THREE) {
   rig._turfIntro = { game, match, flow: game._matchFlow, team, shown: false, ready: false,
     shot: {}, axis: {}, own: {}, actors: [],
     center: new THREE.Vector3(), look: new THREE.Vector3(), start: new THREE.Vector3(), finish: new THREE.Vector3() };
+  bindIntroLifetime(G, match);
   beginIntroPresentation(game, match, [[TURF_INTRO_FRAMES.spawn / 60, 'show'], [TURF_INTRO_FRAMES.ready / 60, 'ready']]);
   rig._s3AimFrame = null;
   rig.mode = 'turfIntro'; rig.path = null;
@@ -74,12 +76,16 @@ export function updateTurfIntroCamera(rig, G, THREE, recordAimPose) {
     if (game.hud?._turfIntroLineup?.match === match) {
       game.hud._turfIntroLineup.el.remove(); game.hud._turfIntroLineup = null;
     }
+    presentIntroRoster(G, match, null);
     rig._turfIntro = null;
     if (game.match === match && match.state === 'playing' && local?.alive && rig.mode === 'follow') rig._startBlend(0.35);
     return false;
   }
   // Map controls retain the ordinary CameraRig/diorama owner during spawn aim.
-  if (openingAim && (r.mapUsed || rig.mapOpen || rig.mapK > 1e-4)) { r.mapUsed = true; return false; }
+  if (openingAim && (r.mapUsed || rig.mapOpen || rig.mapK > 1e-4)) {
+    presentIntroRoster(G, match, null);
+    r.mapUsed = true; return false;
+  }
   advanceIntroPresentation(game);
   // The cinematic is sampled from Match.stateT, never integrated with render dt.
   // Pausing, repeated frames and 30/60/120-Hz rendering therefore share one pose.
@@ -116,8 +122,10 @@ export function updateTurfIntroCamera(rig, G, THREE, recordAimPose) {
     cam.position.set(r.center.x + axis.x * distance + rightX * (distance * 0.24 + pan),
       r.center.y + 0.55, r.center.z + axis.z * distance + rightZ * (distance * 0.24 + pan));
     cam.lookAt(r.look); publish(rig, 35, false);
+    presentIntroRoster(G, match, shot, cam, r.center);
     actors.length = 0;
   } else {
+    presentIntroRoster(G, match, shot);
     const p = local?.pos || G.level.spawnPads[team], own = forward(G.level, team, r.own), e = smooth(shot.progress);
     // Move in front of the whole pod group, as in the reference's POV reveal;
     // leaving the lens behind the local pod keeps heads across the aim view.
