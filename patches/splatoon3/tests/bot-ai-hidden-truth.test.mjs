@@ -1,3 +1,4 @@
+import { adaptIntegratedBotSource } from '../bot-integration-2099-adapter.mjs';
 // m3-r6 (F1): while a target is hidden (_targetHidden()), the bot brain must
 // never read the enemy's LIVE state (pos/vel/form). Decisions may use
 // only legal information: lastSeenPos (last sighting spot), the frozen
@@ -20,8 +21,8 @@ import { DIFFICULTY } from '../../../inkwave-public/src/config.js';
 import { shouldBrushAllowCommonRetreat } from '../runtime/bot-ai-brush.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const botsSrc = fs.readFileSync(
-  path.resolve(__dirname, '../../../inkwave-public/src/game/bots.js'), 'utf8');
+const botsSrc = adaptIntegratedBotSource('src/game/bots.js', fs.readFileSync(
+  path.resolve(__dirname, '../../../inkwave-public/src/game/bots.js'), 'utf8'));
 
 function extractMethod(name) {
   const start = botsSrc.indexOf(`  ${name}(`);

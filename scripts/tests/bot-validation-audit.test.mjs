@@ -743,5 +743,27 @@ test('Audit upstream-lock: inkwave-public/ has zero direct modifications on this
   const diffOut = execFileSync('git', ['-C', targetRepo, 'diff', '--name-only', diffRange, '--', 'inkwave-public/'], {
     encoding: 'utf8',
   }).trim();
-  assert.equal(diffOut, '', `Committed edits to upstream-locked inkwave-public/ are forbidden: ${diffOut}`);
+  // Only the exact #2099 restoration is allowed: this removes a direct
+  // upstream edit rather than allowing one. Keep the original comparison
+  // range and reject every unrelated changed path or unexpected blob.
+  const restoredPath = 'inkwave-public/src/game/bots.js';
+  const pristineBlob = '4bf64a7eafca48936743ab6f8e3b0dbcb6afb70e';
+  const integratedBlob = '9f8639652a20fd910dde4ec7b0b2c80e8cfe0338';
+  const blobAt = (revision, file) => execFileSync('git', ['-C', targetRepo, 'rev-parse', revision + ':' + file], { encoding: 'utf8' }).trim();
+  assert.equal(blobAt('HEAD', restoredPath), pristineBlob, 'BotBrain must remain the pristine pre-#2099 upstream blob');
+  const changed = diffOut ? diffOut.split(/\r?\n/) : [];
+  const forbidden = changed.filter(file => file !== restoredPath || blobAt(diffRange.split('..')[0], restoredPath) !== integratedBlob);
+  assert.deepEqual(forbidden, [], 'Committed edits to upstream-locked inkwave-public/ are forbidden: ' + forbidden.join(', '));
+});
+
+test('2102: migrated BotBrain patch reproduces the integrated raw source byte-for-byte', async () => {
+  const { createHash } = await import('node:crypto');
+  const { adaptIntegratedBotSource } = await import('../../patches/splatoon3/bot-integration-2099-adapter.mjs');
+  const raw = fs.readFileSync(path.join(ROOT, 'inkwave-public/src/game/bots.js'), 'utf8');
+  const blobSha = text => {
+    const bytes = Buffer.from(text, 'utf8');
+    return createHash('sha1').update('blob ' + bytes.length + '\0').update(bytes).digest('hex');
+  };
+  assert.equal(blobSha(raw), '4bf64a7eafca48936743ab6f8e3b0dbcb6afb70e');
+  assert.equal(blobSha(adaptIntegratedBotSource('src/game/bots.js', raw)), '9f8639652a20fd910dde4ec7b0b2c80e8cfe0338');
 });

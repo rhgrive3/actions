@@ -1,3 +1,4 @@
+import { adaptIntegratedBotSource } from '../bot-integration-2099-adapter.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -17,7 +18,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const BOTS_JS_PATH = path.resolve(__dirname, '../../../inkwave-public/src/game/bots.js');
 
 async function loadBotBrain() {
-  const src = fs.readFileSync(BOTS_JS_PATH, 'utf8');
+  const src = adaptIntegratedBotSource('src/game/bots.js', fs.readFileSync(BOTS_JS_PATH, 'utf8'));
   const ctx = vm.createContext({ Math, Number, Set, Map, Array, Object, Boolean, Infinity, NaN, isFinite });
   const mod = new vm.SourceTextModule(src, { context: ctx, identifier: BOTS_JS_PATH });
   const makeSynth = (exportsObj) => {

@@ -256,6 +256,7 @@ function validateAndExtractAbbaCpu(abbaCpu, { baseReceipt, candReceipt, baseRaw 
   if (cpuAuxDeltaPct === null) audit.errors.push('missing_deltaCpuAuxPct');
   if (meta.mode !== 'abba-cpu') audit.errors.push(`invalid_mode:${meta.mode ?? 'missing'}`);
   if (meta.workers !== 1) audit.errors.push(`invalid_workers:${meta.workers ?? 'missing'}`);
+  if (meta.freshEnginePerMatch !== true) audit.errors.push('missing_match_isolation');
   if (meta.trace !== false) audit.errors.push(`invalid_trace:${meta.trace ?? 'missing'}`);
   if (meta.smoke !== false) audit.errors.push(`invalid_smoke:${meta.smoke ?? 'missing'}`);
   if (!Number.isSafeInteger(abba.abbaRounds) || abba.abbaRounds < 1) {
@@ -325,8 +326,8 @@ function validateAndExtractAbbaCpu(abbaCpu, { baseReceipt, candReceipt, baseRaw 
       }
       for (const m of legMatches) {
         const ticks = Number(m?.ticksRun);
-        const cpu = Number(m?.cpuAuxMsPerTick);
-        if (!(ticks > 0) || !Number.isFinite(cpu)) { rawOk = false; break; }
+        const cpu = m?.cpuAuxMsPerTick;
+        if (m?.freshEnginePerMatch !== true || !(ticks > 0) || !Number.isFinite(cpu)) { rawOk = false; break; }
         weighted[side].w += cpu * ticks;
         weighted[side].t += ticks;
       }
@@ -995,6 +996,13 @@ export function runCompare(arg1, arg2, arg3 = {}) {
   // can share the SHA of clean runs collected after the edit is reverted.
   // Admission evidence requires verified clean source on BOTH sweeps; dirty
   // sweeps stay available for diagnostics only.
+  // Pre-isolation receipts can contain history-dependent results even with
+  // clean SHA and matching seeds. Keep them diagnostic-only; a missing or
+  // mixed isolation receipt never proves an improvement.
+  const isolated = raw => raw?.meta?.freshEnginePerMatch === true
+    && Array.isArray(raw.matches) && raw.matches.length > 0
+    && raw.matches.every(m => m?.freshEnginePerMatch === true);
+  const matchIsolationVerified = isolated(baseRaw) && isolated(candRaw);
   const holdoutEligible = baseSplit === 'holdout'
     && candSplit === 'holdout'
     && baseRaw?.meta?.gitDirty === false
@@ -1227,6 +1235,7 @@ export function runCompare(arg1, arg2, arg3 = {}) {
   const unmeasuredGates = [];
   const deferredGates = [];
   if (!holdoutEligible) unmeasuredGates.push('holdoutSplit');
+  if (!matchIsolationVerified) unmeasuredGates.push('matchIsolation');
   if (gateCandAgg.summary.kdSumRatio - gateBaseAgg.summary.kdSumRatio < gates.kdSumRatioMinDelta) failedGates.push('kdSumRatio');
   if (Number.isFinite(gateBaseAgg.summary.aliveRate) && Number.isFinite(gateCandAgg.summary.aliveRate)) {
     if (gateCandAgg.summary.aliveRate - gateBaseAgg.summary.aliveRate < gates.survivalRateMinDelta) failedGates.push('survivalRate');
@@ -1308,6 +1317,7 @@ export function runCompare(arg1, arg2, arg3 = {}) {
       baseSeedNamespace,
       candSeedNamespace,
       holdoutEligible,
+      matchIsolationVerified,
     },
     abbaAudit,
     revisionWinRateAudit,

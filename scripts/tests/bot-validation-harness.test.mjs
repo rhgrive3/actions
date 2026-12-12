@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 import {
   CHARGER_7_IDS,
   NONCHARGER_10_IDS,
@@ -15,7 +16,7 @@ import {
   buildRankedSchedule,
   verifyScheduleIntegrity,
 } from '../benchmarks/lib/bot-validation-cohorts.mjs';
-import { runBench, applyActorSoftPush } from '../benchmarks/bot-validation-harness.mjs';
+import { runBench, applyActorSoftPush, createSourceSnapshot, throwBenchmarkFailures } from '../benchmarks/bot-validation-harness.mjs';
 import { runCompare } from '../benchmarks/bot-validation-ablation.mjs';
 
 test('WEAK_17_2088 cohort has 7 chargers + 10 non-chargers = 17 unique IDs and disjoint dev/holdout seeds', () => {
@@ -170,7 +171,7 @@ test('PR#2096 Thread 6: buildRankedSchedule balanced rotation covers all 4 comps
   assert.equal(new Set(gcdKeys).size, 16);
 });
 
-test('PR#2096 Thread 17: parallel execution is bit-exact across same-mode same-stage worker reuse (workers=1 vs 2)', async () => {
+test('PR#2096 Thread 17: parallel execution is bit-exact across isolated same-stage matches (workers=1 vs 2)', async () => {
   const { runBench } = await import('../benchmarks/bot-validation-harness.mjs');
   fs.mkdirSync('/tmp/inkwave-c', { recursive: true });
   const tmpDir = fs.mkdtempSync('/tmp/inkwave-c/reuse-det-');
@@ -193,6 +194,13 @@ test('PR#2096 Thread 17: parallel execution is bit-exact across same-mode same-s
 
     assert.equal(r1.matches.length, 2);
     assert.equal(r2.matches.length, 2);
+    // Before the fresh-VM fix a single worker's second match reused its
+    // predecessor's cached stage; this assertion fails on the old harness.
+    for (const run of [r1,r2]) {
+      assert.equal(run.meta.freshEnginePerMatch,true);
+      assert.ok(run.matches.every(m=>m.freshEnginePerMatch===true && m.stageCold===true),
+        'every sweep task must boot a new VM and stage');
+    }
     assert.ok(r1.matches.every((m) => m.mode === 'zones' && m.stage === 'tidewater'));
     assert.deepEqual(r1.matches.map((m) => m.flip).sort(), [0, 1]);
     assert.equal(r1.meta.scheduleVersion, 2);
@@ -221,7 +229,7 @@ test('PR#2096 Thread 17: parallel execution is bit-exact across same-mode same-s
         totalTicks: a.totalTicks,
       })),
     }));
-    assert.deepEqual(stripTiming(r1.matches), stripTiming(r2.matches), '1-worker same-mode same-stage reuse must match 2 isolated workers');
+    assert.deepEqual(stripTiming(r1.matches), stripTiming(r2.matches), '1-worker isolated matches must match 2 isolated workers');
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
@@ -327,6 +335,75 @@ test('ext10 4869992760: applyActorSoftPush separates coincident actors (producti
   calls.length = 0;
   push([mk(0, 0, 0, { remote: true }), mk(0, 0, 0, { remote: true })]);
   assert.equal(calls.length, 0, 'both-remote pair still skipped');
+});
+
+test('2102: clean and dirty source snapshots are isolated from caller edits', () => {
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'inkwave-snapshot-test-'));
+  const git = (...args) => {
+    const result = spawnSync('git', ['-C', repo, ...args], { encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout.trim();
+  };
+  let clean, dirty;
+  try {
+    git('init', '-q');
+    const file = path.join(repo, 'game.mjs');
+    fs.writeFileSync(file, 'export const speed = 1;\n');
+    git('add', 'game.mjs');
+    git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'fixture');
+    const sha = git('rev-parse', 'HEAD');
+    clean = createSourceSnapshot(repo);
+    assert.equal(clean.identity.gitSha, sha);
+    assert.equal(clean.identity.gitDirty, false);
+    fs.writeFileSync(file, 'export const speed = 2;\n');
+    fs.writeFileSync(path.join(repo, 'new.mjs'), 'export const extra = true;\n');
+    dirty = createSourceSnapshot(repo);
+    assert.equal(dirty.identity.gitDirty, true);
+    assert.match(dirty.identity.snapshotSha256, /^[0-9a-f]{64}$/);
+    fs.writeFileSync(file, 'export const speed = 1;\n');
+    fs.unlinkSync(path.join(repo, 'new.mjs'));
+    assert.equal(fs.readFileSync(path.join(clean.repo, 'game.mjs'), 'utf8'), 'export const speed = 1;\n');
+    assert.equal(fs.readFileSync(path.join(dirty.repo, 'game.mjs'), 'utf8'), 'export const speed = 2;\n');
+    assert.ok(fs.existsSync(path.join(dirty.repo, 'new.mjs')));
+  } finally {
+    if (clean) clean.cleanup();
+    if (dirty) dirty.cleanup();
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+  assert.ok(!fs.existsSync(clean.repo));
+  assert.ok(!fs.existsSync(dirty.repo));
+});
+
+test('clean benchmark snapshot skips network-dependent LFS smudging', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(),'inkwave-lfs-snapshot-'));
+  let snapshot;
+  const git = (...args) => {
+    const result = spawnSync('git',['-C',tmp,...args],{encoding:'utf8'});
+    assert.equal(result.status,0,result.stderr);
+  };
+  try {
+    git('init','-q'); git('config','user.email','test@example.invalid'); git('config','user.name','fixture');
+    fs.writeFileSync(path.join(tmp,'.gitattributes'),'asset.bin filter=lfs\n');
+    fs.writeFileSync(path.join(tmp,'asset.bin'),'pointer-data\n');
+    git('config','filter.lfs.clean','cat');
+    git('config','filter.lfs.smudge','test "$GIT_LFS_SKIP_SMUDGE" = 1 && cat');
+    git('config','filter.lfs.required','true');
+    git('add','.'); git('commit','-qm','fixture');
+    snapshot=createSourceSnapshot(tmp);
+    assert.equal(fs.readFileSync(path.join(snapshot.repo,'asset.bin'),'utf8'),'pointer-data\n');
+    assert.equal(snapshot.identity.gitDirty,false);
+  } finally {
+    try { snapshot?.cleanup(); } finally { fs.rmSync(tmp,{recursive:true,force:true}); }
+  }
+});
+
+test('benchmark failures preserve primary error and all cleanup failures',()=>{
+  const primary=new Error('worker failed'), cleanup=new Error('cleanup failed'), cleanup2=new Error('second cleanup failed');
+  assert.throws(()=>throwBenchmarkFailures(true,primary,[]),e=>e===primary);
+  assert.throws(()=>throwBenchmarkFailures(false,undefined,[cleanup]),e=>e===cleanup);
+  assert.throws(()=>throwBenchmarkFailures(true,primary,[cleanup,cleanup2]),e=>e instanceof AggregateError
+    && e.cause===primary && e.errors.length===3 && e.errors[0]===primary && e.errors[1]===cleanup && e.errors[2]===cleanup2);
+  assert.doesNotThrow(()=>throwBenchmarkFailures(false,undefined,[]));
 });
 
 test('ranked schedules accept original-source stages named native:<id> and still reject unknown stages', () => {

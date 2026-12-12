@@ -1,3 +1,4 @@
+import { adaptIntegratedBotSource } from '../bot-integration-2099-adapter.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -64,10 +65,10 @@ function makeHighGroundGame({ perchY = 4.0, plazaY = 0.0 } = {}) {
 }
 
 test('A2-1: s3-charger-longscope does not walk forward toward enemy while charging at 25m (dot <= 0) and tightened _wAw / 2-pre', () => {
-  const botsSrc = fs.readFileSync(
+  const botsSrc = adaptIntegratedBotSource('src/game/bots.js', fs.readFileSync(
     path.resolve(process.cwd(), 'inkwave-public/src/game/bots.js'),
     'utf8'
-  );
+  ));
   assert.match(
     botsSrc,
     /_wid === 's3-charger-longscope'\)\s*_wAw = 32\.5\b/,

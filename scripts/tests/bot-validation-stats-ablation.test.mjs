@@ -40,6 +40,7 @@ function makeMatch({
   ];
   return {
     id: taskId,
+    freshEnginePerMatch: true,
     blockId: blockId ?? taskId,
     mode,
     stage: stageId,
@@ -57,7 +58,7 @@ function makeMatch({
 function makeSyntheticReceipt(label, matches, metaExtra = {}) {
   return {
     schema: 1,
-    meta: { cohort: label, gitSha: `sha-${label}`, gitDirty: false, ...metaExtra },
+    meta: { freshEnginePerMatch: true, cohort: label, gitSha: `sha-${label}`, gitDirty: false, ...metaExtra },
     matches,
   };
 }
@@ -231,6 +232,7 @@ function makeValidAbbaPayload({
     // Producer-faithful raw matches: tick-weighted delta equals deltaCpuAuxPct.
     matches: Array.from({ length: modes.length * 2 }, (_, j) => ({
       id: `leg${i + 1}_m${j}`,
+      freshEnginePerMatch: true,
       mode: modes[j % modes.length],
       ticksRun: 100,
       cpuAuxMsPerTick: side === 'A' ? 1 : 1 + deltaCpuAuxPct / 100,
@@ -245,6 +247,7 @@ function makeValidAbbaPayload({
     schema: 1,
     meta: {
       mode: 'abba-cpu',
+      freshEnginePerMatch: true,
       cohort,
       split: 'dev',
       modes,
@@ -892,7 +895,7 @@ test('PR#2096 Threads 1/12/21: unmeasured mandatory gates block adoption until v
     }
     return {
       schema: 1,
-      meta: { cohort: 'ranked', scheduleVersion: 2, gitDirty: false, gitSha: deltaTurf === 0 ? 'base-sha-001' : 'cand-sha-002', ...metaExtra },
+      meta: { freshEnginePerMatch: true, cohort: 'ranked', scheduleVersion: 2, gitDirty: false, gitSha: deltaTurf === 0 ? 'base-sha-001' : 'cand-sha-002', ...metaExtra },
       matches: out,
     };
   };
@@ -1000,7 +1003,7 @@ test('PR#2096 Threads 4/5: ABBA gate uses deltaCpuAuxPct exclusively and rejects
   const modes = ['zones', 'tower'];
   const mkPair = (sha, bonus) => ({
     schema: 1,
-    meta: { cohort: 'ranked', scheduleVersion: 2, split: 'holdout', seedNamespace: 'holdout-20261210', gitSha: sha, gitDirty: false },
+    meta: { freshEnginePerMatch: true, cohort: 'ranked', scheduleVersion: 2, split: 'holdout', seedNamespace: 'holdout-20261210', gitSha: sha, gitDirty: false },
     matches: modes.flatMap((mode, mi) => makeFlippedPair({
       blockId: `a_${mode}_0`,
       mode,
@@ -1201,7 +1204,7 @@ test('PR#2096 CLI: supports --abba-cpu, --iterations, --mode multi-ablation --ma
   try {
     const mk = (sha, bonus) => ({
       schema: 1,
-      meta: { cohort: 'ranked', scheduleVersion: 2, split: 'holdout', seedNamespace: 'holdout-20261210', gitSha: sha, gitDirty: false },
+      meta: { freshEnginePerMatch: true, cohort: 'ranked', scheduleVersion: 2, split: 'holdout', seedNamespace: 'holdout-20261210', gitSha: sha, gitDirty: false },
       matches: makeFlippedPair({
         blockId: 'c_0', mode: 'zones', stageId: 'tidewater', seed: 77,
         team0Bots: [{ weaponId: 'shooter', engineStatsTurf: 1000 }],
@@ -1293,7 +1296,7 @@ test('PR#2096 Devin follow-up: weak17 runMultiAblation with targetWeaponIds=null
       }
     }
     return {
-      meta: {
+      meta: { freshEnginePerMatch: true,
         cohort: 'weak17',
         split: 'holdout',
         seedNamespace: 'holdout-weak17-test',
@@ -1354,7 +1357,7 @@ test('PR#2096 raw head-to-head gate: recomputes win rate from raw flipped receip
     }
     return {
       schema: 1,
-      meta: {
+      meta: { freshEnginePerMatch: true,
         cohort: 'ranked',
         scheduleVersion: 2,
         split: 'holdout',
@@ -1606,7 +1609,7 @@ test('PR#2096 CLI --revision-win-rate & multi-ablation manifest accept valid raw
       }
       return {
         schema: 1,
-        meta: { cohort: 'ranked', scheduleVersion: 2, split: 'holdout', seedNamespace: 'holdout-cli-self', gitSha: sha, gitDirty: false },
+        meta: { freshEnginePerMatch: true, cohort: 'ranked', scheduleVersion: 2, split: 'holdout', seedNamespace: 'holdout-cli-self', gitSha: sha, gitDirty: false },
         matches: out,
       };
     };
@@ -1814,12 +1817,12 @@ test('PR#2096 HeyDeer follow-up: diagnostic-only singles excluded from admission
   });
   const baseRec = {
     schema: 1,
-    meta: { cohort: 'ranked', scheduleVersion: 2, split: 'holdout', seedNamespace: 'holdout-hd-1', gitSha: 'base-hd', gitDirty: false, harnessBundleSha256: 'bundle-v2-aaa' },
+    meta: { freshEnginePerMatch: true, cohort: 'ranked', scheduleVersion: 2, split: 'holdout', seedNamespace: 'holdout-hd-1', gitSha: 'base-hd', gitDirty: false, harnessBundleSha256: 'bundle-v2-aaa' },
     matches: [...baseMatches, poisonBase],
   };
   const candRec = {
     schema: 1,
-    meta: { cohort: 'ranked', scheduleVersion: 2, split: 'holdout', seedNamespace: 'holdout-hd-1', gitSha: 'cand-hd', gitDirty: false, harnessBundleSha256: 'bundle-v2-aaa' },
+    meta: { freshEnginePerMatch: true, cohort: 'ranked', scheduleVersion: 2, split: 'holdout', seedNamespace: 'holdout-hd-1', gitSha: 'cand-hd', gitDirty: false, harnessBundleSha256: 'bundle-v2-aaa' },
     matches: [...candMatches, poisonCand],
   };
   const validZonesAbba = makeValidAbbaPayload({
@@ -1957,7 +1960,7 @@ test('PR#2096 HeyDeer follow-up: diagnostic-only singles excluded from admission
         ],
       }));
     }
-    return { schema: 1, meta: { cohort: 'weak17', split: 'dev', seedNamespace: 'dev' }, matches: ms };
+    return { schema: 1, meta: { freshEnginePerMatch: true, cohort: 'weak17', split: 'dev', seedNamespace: 'dev' }, matches: ms };
   };
   const ablW17 = runAblation(mkWeak17(0, true), mkWeak17(50, true), mkWeak17(50, true), mkWeak17(100, false), { iterations: 50 });
   assert.ok(!ablW17.perWeaponInteraction.some((r) => r.weaponId === 'shooter'), 'shooter must not leak into weak17 2x2 ablation');
@@ -1967,7 +1970,7 @@ test('PR#2096 HeyDeer follow-up: diagnostic-only singles excluded from admission
   // 6. iterations=1 must NEVER mark negative interference statistically significant
   const mkArm = (delta) => ({
     schema: 1,
-    meta: { cohort: 'ranked', scheduleVersion: 2, split: 'dev', seedNamespace: 'dev' },
+    meta: { freshEnginePerMatch: true, cohort: 'ranked', scheduleVersion: 2, split: 'dev', seedNamespace: 'dev' },
     matches: [0, 1, 2, 3].flatMap((p) => makeFlippedPair({
       blockId: `iter1_${p}`,
       mode: 'zones',
@@ -2134,7 +2137,7 @@ function mkExt10Ranked({
   }
   return {
     schema: 1,
-    meta: { cohort: 'ranked', scheduleVersion: 2, gitSha: sha, gitDirty: false, ...metaExtra },
+    meta: { freshEnginePerMatch: true, cohort: 'ranked', scheduleVersion: 2, gitSha: sha, gitDirty: false, ...metaExtra },
     matches: out,
   };
 }
@@ -2229,4 +2232,53 @@ test('ext10 4869992734: ABBA admission recomputes the CPU delta from raw leg mat
   assert.equal(bareReport.abbaAudit.valid, false);
   assert.ok(bareReport.abbaAudit.errors.includes('missing_raw_leg_match_evidence'));
   assert.ok(bareReport.admission.unmeasuredGates.includes('independentAbbaCpu'));
+});
+
+test('2102: null or absent CPU samples cannot pass the ABBA gate', () => {
+  const metaExtra = { split: 'holdout', seedNamespace: 'holdout-20261210' };
+  const base = mkExt10Ranked({ metaExtra });
+  const cand = mkExt10Ranked({ metaExtra, sha: 'cand-sha-002', deltaTurf: 80, deltaCells: 200 });
+  for (const missing of [null, undefined, '0']) {
+    const receipt = makeValidAbbaPayload({
+      baseSha: 'base-sha-001', candSha: 'cand-sha-002', deltaCpuAuxPct: 0.5, deltaPct: 0.5, cohort: 'ranked',
+    });
+    for (const leg of receipt.abba.legs) {
+      if (leg.side === 'B') for (const m of leg.matches) m.cpuAuxMsPerTick = missing;
+    }
+    const report = runCompare(base, cand, { abbaCpu: receipt, iterations: 50 });
+    assert.equal(report.abbaAudit.valid, false);
+    assert.equal(report.abbaAudit.recomputedCpuAuxDeltaPct, null);
+    assert.ok(report.admission.unmeasuredGates.includes('independentAbbaCpu'));
+  }
+});
+
+test('2102: a single missing targeted survival sample makes the gate unmeasured', () => {
+  const metaExtra = { split: 'holdout', seedNamespace: 'holdout-20261210' };
+  const base = mkExt10Ranked({ metaExtra });
+  const cand = mkExt10Ranked({ metaExtra, sha: 'cand-sha-002', deltaTurf: 80, deltaCells: 200 });
+  const complete = runCompare(base, cand, { iterations: 50 });
+  assert.ok(!complete.admission.unmeasuredGates.includes('survivalRate'), 'complete normalized receipts must measure survival');
+  const targeted = cand.matches[0].actors.find(a => a.weaponId === 'charger');
+  assert.ok(targeted, 'fixture must contain a targeted weapon');
+  delete targeted.aliveTicks;
+  delete targeted.aliveSec;
+  const report = runCompare(base, cand, { iterations: 50 });
+  assert.ok(report.admission.unmeasuredGates.includes('survivalRate'));
+  assert.equal(report.admission.passed, false);
+});
+
+test('historical or partially isolated receipts cannot authorize admission',()=>{
+  const metaExtra = { split: 'holdout', seedNamespace: 'holdout-20261210' };
+  const base = mkExt10Ranked({ metaExtra });
+  const cand = mkExt10Ranked({ metaExtra, sha:'cand-sha-002', deltaTurf:80, deltaCells:200 });
+  const cpu = makeValidAbbaPayload({baseSha:'base-sha-001',candSha:'cand-sha-002'});
+  assert.ok(!runCompare(base,cand,{abbaCpu:cpu,iterations:50}).admission.unmeasuredGates.includes('matchIsolation'));
+  delete cand.meta.freshEnginePerMatch;
+  assert.ok(runCompare(base,cand,{abbaCpu:cpu,iterations:50}).admission.unmeasuredGates.includes('matchIsolation'));
+  cand.meta.freshEnginePerMatch=true;
+  delete cand.matches[0].freshEnginePerMatch;
+  assert.ok(runCompare(base,cand,{abbaCpu:cpu,iterations:50}).admission.unmeasuredGates.includes('matchIsolation'));
+  cand.matches[0].freshEnginePerMatch=true;
+  delete cpu.abba.legs[0].matches[0].freshEnginePerMatch;
+  assert.ok(runCompare(base,cand,{abbaCpu:cpu,iterations:50}).admission.unmeasuredGates.includes('independentAbbaCpu'));
 });

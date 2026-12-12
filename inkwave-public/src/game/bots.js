@@ -25,8 +25,6 @@ const botBehaviorKind = (weapon) => {
   return family; // Do not fold Stringer/Splatana into Charger: both release on Fire-up.
 };
 
-import { TARGET_CHARGER_7_IDS } from '../../patches/splatoon3/runtime/bot-charger-targets.mjs';
-
 const botReadyPress = a => a.weaponRunner.cooldown <= 1e-6 && !a.weaponRunner.catalogState?.pending && !a._prevIntent?.fire;
 
 export class BotBrain {
@@ -38,10 +36,9 @@ export class BotBrain {
   setDifficulty(d) { this.diff = DIFFICULTY[d] || DIFFICULTY.normal; }
   reset() {
     this.path = null; this.pi = 0; this.goal = -1; this.repath = 0; this.goalTimer = 0;
-    this._chargerDropGroundY = NaN;
     this.target = null; this.seeTimer = 0; this.react = 0; this.lostTimer = 0;
     // Where the current target was when the latest perception tick saw it (see _trackedTarget).
-    this.lastSeenPos = this.lastSeenPos ? this.lastSeenPos.set(0, 0, 0) : new THREE.Vector3(); this.hasLastSeen = false; this._lastSeenForm = 'kid';
+    this.lastSeenPos = this.lastSeenPos ? this.lastSeenPos.set(0, 0, 0) : new THREE.Vector3(); this.hasLastSeen = false;
     this.stuck = 0; this.lastPos = new THREE.Vector3(); this.jumpCd = 0; this.bestD = Infinity; this.noProg = 0;
     this.mode = 'paint';
     this.sweep = Math.random() * 10;
@@ -96,11 +93,11 @@ export class BotBrain {
       this._perceive();
     }
     const tgt = this.target;
-    if (tgt && !tgt.alive && !this._targetHidden()) { this.target = null; }
+    if (tgt && !tgt.alive) { this.target = null; }
     // seeTimer is a 1.2 s memory of a sighting, but only a value above 1 means the latest perception tick had a line
     // of sight. Remember where the enemy was then; once it breaks cover the Bot works from that spot, not from the
     // enemy's live position behind the wall (no see-through aim, strafing or pursuit).
-    if (this.target && this.seeTimer > 1 + 1e-9) { this.lastSeenPos.copy(this.target.pos); this.hasLastSeen = true; this._lastSeenForm = this.target.form; }
+    if (this.target && this.seeTimer > 1 + 1e-9) { this.lastSeenPos.copy(this.target.pos); this.hasLastSeen = true; }
     else if (!this.target) this.hasLastSeen = false;
 
     // ---------------- mode selection (retreat = break line of sight and heal in own ink when losing a duel)
@@ -344,15 +341,7 @@ export class BotBrain {
       const cp = Math.cos(this.aimPitch);
       const d = fighting && this.target ? aimDist : this.mode === 'refill' ? 1.6 : 6;
       a.aimPoint.set(a.pos.x + Math.sin(this.aimYaw) * cp * d, a.pos.y + 1.1 + Math.sin(this.aimPitch) * d, a.pos.z + Math.cos(this.aimYaw) * cp * d);
-      if (!fighting) {
-        const gy = a.pos.y;
-        const dropY = this._chargerDropGroundY;
-        const minY = (this.mode === 'paint' && !this._footPaint && TARGET_CHARGER_7_IDS.has(w?.id) && Number.isFinite(dropY) && dropY < gy - 0.5)
-          ? Math.max(gy - 2.4, dropY)
-          : gy;
-        if (a.aimPoint.y < minY) a.aimPoint.y = minY;
-        if (Number.isFinite(dropY)) this._chargerDropGroundY = NaN;
-      }
+      if (!fighting) { const gy = a.pos.y; if (a.aimPoint.y < gy) a.aimPoint.y = gy; }
     }
 
     // ---------------- smooth the move command: heading slews (no twitch at waypoint switches / strafe flips)
@@ -382,7 +371,7 @@ export class BotBrain {
 
   // Low on health mid-duel: head for own ink away from the threat (swim = heal + hard to spot), then come back.
   _pickRetreat() {
-    const a = this.a, t = this._trackedTarget();
+    const a = this.a, t = this.target;
     let bestP = null, bs = -Infinity, threatBaseDistance;
     let threatDistanceReady = false;
     for (let i = 0; i < 16; i++) {
@@ -409,27 +398,13 @@ export class BotBrain {
   }
 
   // The target is out of sight (not seen by the latest perception tick) and a sighting position is on record.
-  // INVARIANT (m3-r7 F4): in soldier mode a non-null target ALWAYS has a sighting on
-  // record. _perceive() is the only soldier-mode place that assigns a target, and
-  // update() copies target.pos into
-  // lastSeenPos (hasLastSeen = true) on the same tick whenever seeTimer > 1, which is
-  // guaranteed right after acquisition (seeTimer = 1.2). Any new code that assigns
-  // this.target must uphold this, or _trackedTarget() silently returns the live actor
-  // for an unseen enemy and every "legal" ghost read becomes a live-state leak.
-  // Exception: _bossTick (Boss Battle mode) assigns this.target = T (boss
-  // crab/shape) and aims via T directly inside that method, never through the
-  // _trackedTarget() ghost; the invariant above covers the soldier path only.
-  // Production BotBrain ALWAYS provides _trackedTarget() and a numeric seeTimer, so the
-  // `typeof brain._trackedTarget === 'function'` / `seeTimer === undefined` fallbacks in
-  // weapon adapters (roller/slosher/weak-combat/stringer/ranked) exist only for
-  // unit-test mock brains and are unreachable in production (m3-r8 H-4).
   _targetHidden() { return !!this.target && this.hasLastSeen && this.seeTimer <= 1 + 1e-9; }
   // The target as the Bot knows it: the live actor while it is in sight, else a stand-in at the last seen spot.
   _trackedTarget() {
     const t = this.target;
     if (!t || !this._targetHidden()) return t;
     const g = this._lastSeenGhost || (this._lastSeenGhost = { pos: new THREE.Vector3(), vel: new THREE.Vector3(), smoothY: 0, form: 'human', grounded: true });
-    g.pos.copy(this.lastSeenPos); g.vel.set(0, 0, 0); g.form = this._lastSeenForm === 'squid' ? 'human' : (this._lastSeenForm || 'kid');
+    g.pos.copy(this.lastSeenPos); g.vel.set(0, 0, 0); g.form = t.form === 'squid' ? 'human' : t.form;
     return g;
   }
 
@@ -442,8 +417,7 @@ export class BotBrain {
     const _wid = a.weapon?.id;
     if (_wid && baseAw > 0 && baseAw < Infinity) {
       let _wAw = 0;
-      if (_wid === 's3-charger-longscope') _wAw = 32.5;
-      else if (_wid === 's3-charger-long') _wAw = 30.4;
+      if (_wid === 's3-charger-longscope') _wAw = 35;
       else if (_wid === 's3-charger-normalscope') _wAw = 30.5;
       else if (_wid === 's3-charger-pencil') _wAw = 29.5;
       else if (_wid === 'charger' || _wid === 's3-spinner-hyper') _wAw = 28.5;
@@ -481,8 +455,7 @@ export class BotBrain {
       this.seeTimer -= 0.2;
       if (this.target) {
         this.lostTimer += 0.2;
-        const lastSeenFar = this.hasLastSeen && this.lastSeenPos.distanceTo(a.pos) > aw + 6;
-        if (this.lostTimer > 2.5 || lastSeenFar) this.target = null;
+        if (this.lostTimer > 2.5 || this.target.pos.distanceTo(a.pos) > aw + 6) this.target = null;
       }
     }
     this.react -= 0.2;
