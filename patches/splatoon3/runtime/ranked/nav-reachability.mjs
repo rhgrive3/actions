@@ -989,6 +989,13 @@ export function guardWaterEdgeVelocity(actor, move, level, fallDeathY = -1.5, op
         move.set(0, 0, 0);
         return true;
       }
+      // Surfaced with the move kept: a move scaled for a slow swim near water
+      // (applyRankedNavMovementPaint, this tick) goes back to its walking scale.
+      const rescale = brain?._rkNavWaterSwimRescale;
+      if (rescale && rescale.t === nowT && Number.isFinite(rescale.r) && rescale.r > 0) {
+        move.set(move.x * rescale.r, 0, move.z * rescale.r);
+        brain._rkNavWaterSwimRescale = null;
+      }
       return false;
     }
   }
