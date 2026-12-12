@@ -57,6 +57,18 @@ const profile = `      // Treat each return in head space. Thin the dorsal shoul
           const cap = sstep(0.255, 0.345, r) * (1 - sstep(0.34, 0.378, r));
           q.y += cap * (0.020 * cs + 0.007);
         }
+        // Continue the underside beyond the cup rather than leaving a
+        // scallop between the cup and the free tip. Mirror this softening
+        // on the upper return, without extending either end.
+        const depth = -q.z;
+        if (lower) {
+          const sole = sstep(0.801, 0.904, t) * (1 - sstep(0.307, 0.364, depth)) * sstep(0.02, 0.9, -cs);
+          const back = sstep(0.262, 0.342, depth) * (1 - sstep(0.344, 0.391, depth)) * sstep(0.01, 0.9, cs);
+          q.y -= 0.014 * sole + 0.010 * back;
+        } else {
+          q.y += 0.009 * sstep(0.244, 0.318, depth) * (1 - sstep(0.317, 0.36, depth)) * sstep(0, 0.94, -cs);
+          q.x += (centerX - q.x) * 0.028 * sstep(0.13, 0.185, depth) * (1 - sstep(0.190, 0.267, depth));
+        }
         q.add(HEAD_C);
         p.setXYZ(i, q.x, q.y, q.z);
       }
