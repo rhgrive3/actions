@@ -333,6 +333,21 @@ export function botAdvancePathAndTrackProgress(brain, G, actor, dt, out, ti, hd)
     const rArrive = isStrafing ? 1.25 : 0.75;
     const rArrive2 = rArrive * rArrive;
     const maxAdv = Math.min(path.length - 1, Math.max(brain.pi, Number.isFinite(ti) ? ti : brain.pi));
+    // Arriving at a look-ahead node consumes every node before it. The look-ahead
+    // proved a straight walkable line to path[ti]; a bot that cut past path[pi]
+    // outside the corridor below otherwise reached the capped look-ahead node,
+    // could not see past it and circled it (about 1% of paint time).
+    for (let k = maxAdv; k > brain.pi; k--) {
+      const nk = nav.nodes[path[k]];
+      if (!nk) continue;
+      const dxK = nk.x - actor.pos.x, dzK = nk.z - actor.pos.z, dyK = nk.y - actor.pos.y;
+      if (dxK * dxK + dzK * dzK <= rArrive2 && dyK < 0.9 && dyK > -1.8) {
+        brain.pi = k;
+        brain.bestD = Infinity;
+        brain.noProg = 0;
+        break;
+      }
+    }
     while (brain.pi < maxAdv) {
       const cur = nav.nodes[path[brain.pi]];
       const nxt = nav.nodes[path[brain.pi + 1]];

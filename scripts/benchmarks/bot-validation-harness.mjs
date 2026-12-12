@@ -708,6 +708,7 @@ export function runMatchCore(f, stageCache, task) {
 // Opt-in traced simulation loop (isolated from runMatchCore).
 export async function runMatchTraced(f, stageCache, task) {
   const { createTracingPaintClass, createBotMatchTracer } = await import('./lib/bot-trace.mjs');
+  const { createBotMotionAudit } = await import('./lib/bot-motion-audit.mjs');
   const { G, THREE } = f;
   const stageId = task.stageId ?? task.stage;
   const taskId = task.taskId ?? task.id;
@@ -726,6 +727,7 @@ export async function runMatchTraced(f, stageCache, task) {
     durationSec: task.durationSec,
     stepSec: STEP,
   });
+  const motionAudit = createBotMotionAudit({ actors: bots.map((x) => x.a), brains: bots.map((x) => x.b), stepSec: STEP });
   if (typeof paint.setTracer === 'function') paint.setTracer(tracer);
   const detachTracer = typeof tracer.attach === 'function' ? tracer.attach() : null;
 
@@ -783,6 +785,7 @@ export async function runMatchTraced(f, stageCache, task) {
       }
 
       if (typeof tracer.afterTick === 'function') tracer.afterTick(tick, curSec);
+      motionAudit.afterTick(tick);
 
       if (ticksRun === MIDPOINT_TICKS_45S) {
         snapshot45s = {
@@ -810,7 +813,10 @@ export async function runMatchTraced(f, stageCache, task) {
     rankedEffects?.dispose?.();
     traceSummary = typeof tracer.finalize === 'function' ? tracer.finalize() : null;
   }
-  const traceActors = traceSummary?.actors ?? null;
+  const motionRows = motionAudit.finalize();
+  const traceActors = traceSummary?.actors
+    ? traceSummary.actors.map((row, i) => ({ ...row, motion: motionRows[i] }))
+    : null;
   const teamOwnedCells = [0, 1].map((t) => Number(G.paint.counts?.[t] ?? 0));
   const actorRows = buildBotResults(bots, aliveTicks, ticksRun, traceActors);
   const msPerTick = round4(ticksRun > 0 ? simWallMs / ticksRun : 0);
