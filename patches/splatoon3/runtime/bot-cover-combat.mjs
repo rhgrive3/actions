@@ -476,6 +476,17 @@ export function botCoverTailFireGuard(brain, G, actor, it, aimDist, dt = 1 / 60)
   if (brain._footPaint || brain._rankedCarrier || brain._rankedAction === 'barrier' || (brain._rankedAction === 'paint' && brain.mode === 'ranked') || brain.mode === 'refill' || brain.mode === 'paint') return;
   const wrFast = actor.weaponRunner;
   if (!it.fire && !wrFast?.charging && !wrFast?.streaming) return;
+  if (it.fire && !wrFast?.charging && !wrFast?.streaming
+      && !((wrFast?.catalogState?.rounds || 0) > 0)
+      && !(wrFast?.catalogState?.canopy?.open && !wrFast.catalogState.canopy.launched)
+      && Number.isFinite(actor.ink)) {
+    const inkMaxFast = G?.PLAYER?.inkMax || 100;
+    const minShotInkFast = botRefillPuddleMinInkFrac(actor.weapon);
+    if ((actor.ink / inkMaxFast) < minShotInkFast) {
+      it.fire = false;
+      return;
+    }
+  }
   const snap = brain._perception;
   if (!snap || !snap.hasTarget || !snap.pos) return;
   const flags = trackBFlags();

@@ -1280,6 +1280,7 @@ export function installRankedBots(api = {}) {
       this._rankedBlockNativeRetreat = false;
       this._duelMuzzleGraceT = 0;
       this._rankedDuelDwellT = 0;
+      this._rankedDuelReenterCdT = 0;
       this._rankedNoGoalGraceT = 0;
       this._rankedDuelTargetRef = null;
       this._rankedRole = undefined;
@@ -1347,6 +1348,7 @@ export function installRankedBots(api = {}) {
     const hpMaxPre = G?.PLAYER?.hp || 100;
     const preHpFrac = (Number.isFinite(actor.hp) ? actor.hp : hpMaxPre) / hpMaxPre;
     this._rankedRetreatBlockT = Math.max(0, (this._rankedRetreatBlockT || 0) - dt);
+    this._rankedDuelReenterCdT = Math.max(0, (this._rankedDuelReenterCdT || 0) - dt);
     const rawPreRetreatHp = retreatHpThreshold(actor);
     const preRetreatHp = this.mode === 'retreat'
       ? Math.max(rawPreRetreatHp, this._rankedRetreatHpThreshold || 0)
@@ -1412,7 +1414,21 @@ export function installRankedBots(api = {}) {
     }
     if (!goal) {
       this._rankedDuelDwellT = 0;
-      if (prevModeBeforeUpdate === 'ranked' && !this.target && this.mode === 'paint') {
+      let noGoalHoldRanked = false;
+      if (prevModeBeforeUpdate === 'ranked') {
+        if (!this.target && this.mode === 'paint') {
+          noGoalHoldRanked = true;
+        } else if (this.target && this.mode === 'fight') {
+          const ngEnemy = typeof this._trackedTarget === 'function' ? this._trackedTarget() : this.target;
+          const ngHidden = botCoverIsTargetHidden(this) || Boolean(this._perception && !this._perception.visible);
+          const ngPos = this._perception
+            ? (this._perception.hasTarget ? this._perception.pos : null)
+            : (ngHidden ? null : (ngEnemy?.pos || null));
+          const ngDist = ngPos ? Math.hypot(ngPos.x - actor.pos.x, ngPos.z - actor.pos.z) : Infinity;
+          if (ngHidden || ngDist > 12) noGoalHoldRanked = true;
+        }
+      }
+      if (noGoalHoldRanked) {
         const ng = (this._rankedNoGoalGraceT || 0) + dt;
         this._rankedNoGoalGraceT = ng;
         if (ng <= 0.40) this.mode = 'ranked';
@@ -1523,18 +1539,33 @@ export function installRankedBots(api = {}) {
     );
     const ghostDuelBlocked = enemyHidden && !clamCombat && !towerContested && !briefHiddenOk;
     const retreatAllowsDuel = !retreatRejected || keepCharging;
-    const duel = this.mode !== 'retreat' && retreatAllowsDuel && (rankedEscort || towerCombat || clamCombat || zonesCombat)
+    const duelReenterBlocked = prevModeBeforeUpdate !== 'fight'
+      && (this._rankedDuelReenterCdT || 0) > 0
+      && enemyDist > 7.5
+      && (actor.lastDamage ?? 99) >= 0.25
+      && !towerContested
+      && !duelParams.holdDuelLock;
+    const duel = this.mode !== 'retreat' && retreatAllowsDuel && !duelReenterBlocked
+      && (rankedEscort || towerCombat || clamCombat || zonesCombat)
       && enemy?.pos && this.target?.team !== actor.team
       && ((!ghostDuelBlocked && this.seeTimer > 0 && enemyDist <= duelExitMaxDist)
         || (duelParams.holdDuelLock && enemyDist <= duelExitMaxDist));
-    if (duel && (allowDuelHysteresis || allowCompactExitHysteresis) && !refill && !retreating) {
-      if (!enemyHidden && this.seeTimer > 0 && enemyDist <= duelParams.duelMaxDist) {
-        this._rankedDuelDwellT = allowDuelHysteresis ? 0.40 : 0.15;
+    if (duel && !refill && !retreating) {
+      this._rankedDuelReenterCdT = 0;
+      if (allowDuelHysteresis || allowCompactExitHysteresis) {
+        if (!enemyHidden && this.seeTimer > 0 && enemyDist <= duelParams.duelMaxDist) {
+          this._rankedDuelDwellT = allowDuelHysteresis ? 0.40 : 0.15;
+        } else {
+          this._rankedDuelDwellT = prevDuelDwell;
+        }
       } else {
-        this._rankedDuelDwellT = prevDuelDwell;
+        this._rankedDuelDwellT = 0;
       }
     } else {
       this._rankedDuelDwellT = 0;
+      if (prevModeBeforeUpdate === 'fight' && !refill && !retreating) {
+        this._rankedDuelReenterCdT = 0.35;
+      }
     }
     if ((refill || retreating || duel) && nativeTail
       && typeof oldTail === 'function') {
