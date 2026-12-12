@@ -200,3 +200,28 @@ PR #2095 (`7318cb400`) で残存していた 3 つのトレードオフ（ガチ
 - `s3-spinner-hypershort` の水没死は `4 → 1` (-75%) と大きく改善したが、K/D は `0.45 → 0.44`（横ばい・統計的非有意）。
 - `s3-saber-lite` は `splatana4` で `-3.45%`（inconclusive、`Δp 95% CI [-96.34, 0]`、4 ペア中 1 ペアの変動由来）および水没死 `3 → 4`。
 - ガチエリア 24 タスクの小標本ブキ種では `stringer` (`n=12`) の塗り・K/D 低下（`972.2 → 811.8`, `1.39 → 0.62`）および `brush` (`n=6`)・`splatling` (`n=18`) の非 ABBA `µs/aliveTick` 上昇が見られる。絶対 CPU 時間の厳密検証には `--workers 1` 統制 ABBA が別途必要。
+
+
+## 2026-12-12 Follow-up Round: Open-PR Compatibility Audit, Rainmaker Recovery, Charge Safety & Hotpath CPU (`64f9abfc0` + `4531e5a5c`)
+
+### Open-PR Integration Guardrails (15 Other Open PRs Audited)
+- **Competing (mutually exclusive with #2095)**: `#2100` (sibling branch), `#2104` (narrow ranked-only cover alternative).
+- **Complementary PRs**: `#2103` (Draft, upstream `bots.js` restore + `ranked/bots.mjs` `clamThrowReady`/`savedDropUnsafe`/`_nvBlocked`), `#2101` (Tidewater Plaza v2), `#2105` (Wide Roller paint recovery), `#2108` (hair art), `#2119` (bot motion look-ahead), plus 8 zero-overlap PRs (`#2106`, `#2109`, `#2111`–`#2113`, `#2116`–`#2118`).
+- Preserved all integration anchors: 0 edits to `inkwave-public/src/game/bots.js`, `const refill = ...` / `clamThrowReachable` / `_rankedThrowCd` / `savedDropUnsafe` / `_nvBlocked` untouched, and `bots.js` anchors for `#2105` untouched.
+
+### Runtime Fixes
+- **Rainmaker Progress & Stall Recovery**: Exempted `rainmakerCarrier` and `action === 'barrier'` from `botCoverPreTailClearance` in `steerRanked`; exempted `brain._rankedAction === 'barrier'` from `botCoverTailFireGuard`; disabled `anchorHoldOnly` stationary freeze in `engine.mode === 'rainmaker'` so backline escorts advance with the push; excluded `pickup`/`collect` from ranked duel range extension/lock and prevented `retreat -> fight -> ranked` double mode flip.
+- **Splatling / Stringer Charge Safety**: Capped Ranked Splatling `HIDE` `maxHold` (`<= 1.15s`), released Splatling `HIDE` hold and `botCoverTailFireGuard` forced-hold when damaged (`hp < 55%/70%`) or under recent fire (`lastDamage < 0.35s/0.45s`), and aligned Stringer `HIDE` `readyThresh` (`0.42` Wellstring, `0.50` other Stringers) with `#2110`.
+- **Hotpath CPU**: Added O(1) clean fast-path in `botCoverResetSteerState`, empty-target fast-exit in `updatePerceptionSnapshot`, flat-ground fast-exit in `evaluateElevationPosture`, `seg2_aimClip` gating in `ranked`/`paint`/`splatana`, chest-to-muzzle LOS memo in `getActorMuzzlePos`, and same-tick ray memo (`_liveClipCache`) in `checkLiveMuzzleWallClip`.
+
+### Post-Fix Verification (`origin/main` `373079b5f` vs Pre-Fix `b187a2d0d` vs Post-Fix `4531e5a5c`)
+- **Rainmaker (6 pairs / 12 matches, 60s, `--workers 2 --trace`)**:
+  - Mean Total Progress: `35.25` (main) -> `26.25` (pre-fix, -25.5%) -> **`33.58`** (+27.9% recovery, -4.7% vs main)
+  - Mean Max Team Progress: `26.83` (main) -> `23.75` (pre-fix, -11.5%) -> **`29.33`** (+23.5% recovery, **+9.3% above main**)
+  - Splatling `wastedChargeDeath`: `3` (main) -> `7` (pre-fix) -> **`2`** (better than main; total `wastedChargeDeath` `26 -> 18`, -30.8%)
+  - `dryFireTicks`: `13` (main) -> `36` (pre-fix) -> **`19`** (-47.2%); `movementStallTicks`: `8,718 -> 7,560` (-13.3%); `ledgeStallEvents`: `126 -> 111` (-11.9%); `wallPinEvents`: `1`.
+- **Clam Blitz (6 pairs / 12 matches, 60s, `--workers 2 --trace`, `64f9abfc0`)**:
+  - Mean Total Progress: `36.58` (main) -> `46.00` (pre-fix) -> **`44.17`** (**+20.7% above main**)
+  - `movementStallTicks`: `454` (main) -> `280` (pre-fix) -> **`171`** (**-62.3% vs main**); Splatling `wastedChargeDeath`: `10 -> 6` (-40%); `wallPinEvents`: `7 -> 2` (-71.4%).
+- **CPU Profile (5,400 ticks mixed Ranked Zones + Rainmaker, V8 `--cpu-prof`)**: `bot-cover-*` inclusive CPU is **`2.57%`** of total simulation CPU (`2.36%` self).
+- **Tests & Audits**: 212/212 bot/ranked/anti-cheat tests PASS (including Follow-up 6–9), 23/23 `test:direct-source` PASS, `check:patches` OK, `audit:migration` 0 failures, 0 diff in `inkwave-public/` and `patches/splatoon3/upstream-lock.json`.
