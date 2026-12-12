@@ -286,6 +286,39 @@ export function nativeCacheMisses(index,size){
  for(const v of index){const at=cache.indexOf(v);if(at<0){misses++;if(cache.length===size)cache.pop();}else cache.splice(at,1);cache.unshift(v);}
  return misses;
 }
+// Preserve the primitive sequence exactly. Identical complete vertex
+// records may share a vertex invocation, but different normals, UVs,
+// normal-cone certificates or even signed zero must never be merged.
+export function nativeCacheShareVertices(index,vertices,cones=null){
+ return consumeNativeWork(nativeCacheShareVertexSteps(index,vertices,cones));
+}
+function* nativeCacheShareVertexSteps(index,vertices,cones=null){
+ if(!ArrayBuffer.isView(index)||Object.prototype.toString.call(vertices)!=='[object Float32Array]'||vertices.length%8||index.length%3||index.length<3)return null;
+ const count=vertices.length/8;
+ if(cones!==null&&(Object.prototype.toString.call(cones)!=='[object Uint8Array]'||cones.length!==count))return null;
+ const words=new Uint32Array(vertices.buffer,vertices.byteOffset,vertices.length);
+ const mapped=new Uint32Array(count),keys=new Map(),output=new index.constructor(index.length);
+ let changed=0;
+ for(let i=0;i<index.length;i++){
+  if(i&&i%1536===0)yield;
+  const v=index[i];if(!Number.isInteger(v)||v<0||v>=count)return null;
+  let id=mapped[v];
+  if(id===0){
+   const off=v*8;
+   for(let k=0;k<8;k++)if(!Number.isFinite(vertices[off+k]))return null;
+   let key='';
+   for(let k=0;k<8;k++)key+=words[off+k].toString(16)+',';
+   if(cones!==null)key+=cones[v];
+   const existing=keys.get(key);id=existing??(v+1);if(existing===undefined)keys.set(key,id);
+   mapped[v]=id;
+  }
+  output[i]=id-1;if(output[i]!==v)changed++;
+ }
+ if(!changed)return null;
+ const before16=nativeCacheMisses(index,16),before32=nativeCacheMisses(index,32),after16=nativeCacheMisses(output,16),after32=nativeCacheMisses(output,32);
+ if(after16>=before16||after32>before32)return null;
+ return {index:output,before16,before32,after16,after32,changed};
+}
 export function nativeCacheReorder(index){return consumeNativeWork(nativeCacheReorderSteps(index));}
 function* nativeCacheReorderSteps(index){
  if(index.length<288||index.length%3||!ArrayBuffer.isView(index))return null;
@@ -826,7 +859,18 @@ function* nativeDisplaySteps(data,textures,quality){
  const shadowFrustums=buildThemeShadowFrustums(m.bounds);
  const occlusion=nativePerfExperiment('occlusion'),cacheOrder=nativePerfExperiment('cache');
  const metrics=group.userData.nativePerfMetrics={occlusion,cacheOrder,occluders:0,occludedDraws:0,occludedIndices:0,reorderedMeshes:0,cacheMissesBefore:0,cacheMissesAfter:0};
- const optimizeIndex=function*(g,allowed){if(!cacheOrder||!allowed)return;metrics.cacheExaminedMeshes=(metrics.cacheExaminedMeshes||0)+1;const result=yield* nativeCacheReorderSteps(g.index.array);if(result){g.setIndex(new THREE.BufferAttribute(result.index,1));metrics.reorderedMeshes++;metrics.cacheMissesBefore+=result.before16;metrics.cacheMissesAfter+=result.after16;}};
+ const optimizeIndex=function*(g,allowed){
+  if(!cacheOrder||!allowed)return;
+  metrics.cacheExaminedMeshes=(metrics.cacheExaminedMeshes||0)+1;
+  const a=g.attributes,p=a.position,n=a.normal,u=a.uv,c=a.nativeNormalCone;
+  if(Object.keys(a).some(k=>!['position','normal','uv','nativeNormalCone'].includes(k))||
+     !p?.isInterleavedBufferAttribute||n?.data!==p.data||u?.data!==p.data||
+     p.data.stride!==8||p.offset!==0||n.offset!==3||u.offset!==6||
+     p.itemSize!==3||n.itemSize!==3||u.itemSize!==2||p.normalized||n.normalized||u.normalized||
+     (c&&(c.itemSize!==1||!c.normalized)))return;
+  const result=yield* nativeCacheShareVertexSteps(g.index.array,p.data.array,c?.array??null);
+  if(result){g.setIndex(new THREE.BufferAttribute(result.index,1));metrics.sharedVertexMeshes=(metrics.sharedVertexMeshes||0)+1;metrics.sharedVertexIndices=(metrics.sharedVertexIndices||0)+result.changed;metrics.cacheMissesBefore+=result.before16;metrics.cacheMissesAfter+=result.after16;}
+ };
  let completed=false;
  try{
  const materialSpecs=new Map();
