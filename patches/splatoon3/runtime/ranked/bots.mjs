@@ -1341,6 +1341,7 @@ export function installRankedBots(api = {}) {
     const preRowNow = frameActor(actor, preFrameNow);
     const preGoalNow = engine.rule?.botGoal?.(preRowNow, preFrameNow);
     const prevModeBeforeUpdate = this.mode;
+    const prevRankedAction = this._rankedAction;
     this._rankedAction = preGoalNow?.action || null;
     this._rankedObjectiveCarry = carrier || preGoalNow?.action === 'carry' || preGoalNow?.action === 'ride' || preGoalNow?.action === 'barrier';
     const hpMaxPre = G?.PLAYER?.hp || 100;
@@ -1355,8 +1356,12 @@ export function installRankedBots(api = {}) {
     const retreatGateHp = Math.max(preRetreatHp, 0.34);
     if (this.mode === 'retreat' || preHpFrac < retreatGateHp) {
       const preGoal = preGoalNow;
-      const preObjLocked = Boolean(preGoal && (preGoal.action === 'carry' || preGoal.action === 'ride'
-        || preGoal.action === 'barrier' || (preGoal.action === 'paint' && preHpFrac >= 0.25)));
+      const preObjLocked = Boolean(
+        (preGoal && (preGoal.action === 'carry' || preGoal.action === 'ride'
+          || preGoal.action === 'barrier' || (preGoal.action === 'paint' && preHpFrac >= 0.25)))
+        || (prevRankedAction === 'carry' || prevRankedAction === 'ride'
+          || prevRankedAction === 'barrier' || (prevRankedAction === 'paint' && preHpFrac >= 0.25))
+      );
       const preCanRetreat = !carrier && !preObjLocked
         && (!Number.isFinite(actor.hp) || (preHpFrac < preRetreatHp
           && (actor.lastDamage ?? 99) < 0.8 && this.retreatT > 1.5
@@ -1369,7 +1374,7 @@ export function installRankedBots(api = {}) {
         if (this._rankedRetreatBlockT <= 0) this._rankedRetreatBlockT = 1.5;
       }
       blockNativeRetreat = preHpFrac < retreatGateHp
-        && (carrier || preObjLocked || this._rankedRetreatBlockT > 0 || (actor.lastDamage ?? 99) >= 0.8);
+        && (carrier || preObjLocked || preHpFrac >= preRetreatHp || this._rankedRetreatBlockT > 0 || (actor.lastDamage ?? 99) >= 0.8);
     }
     this._rankedBlockNativeRetreat = blockNativeRetreat;
     let nativeTail = null;
@@ -1498,7 +1503,8 @@ export function installRankedBots(api = {}) {
       && engine.rule.state.riders[0] > 0
       && engine.rule.state.riders[1] > 0
       && groundedTowerRider(actor, rowForGoal, engine, match.rankedWorld);
-    if (this.target && this._rankedDuelTargetRef && this._rankedDuelTargetRef !== this.target) {
+    if (this.target && this._rankedDuelTargetRef && this._rankedDuelTargetRef !== this.target
+      && (enemyHidden || enemyDist > duelParams.duelMaxDist)) {
       this._rankedDuelDwellT = 0;
     }
     if (this.target) this._rankedDuelTargetRef = this.target;
@@ -1512,7 +1518,10 @@ export function installRankedBots(api = {}) {
     const duelExitMaxDist = wasDueling
       ? (duelParams.duelMaxDist + (allowDuelHysteresis ? 2.0 : 1.5))
       : duelParams.duelMaxDist;
-    const briefHiddenOk = allowDuelHysteresis && wasDueling && this.seeTimer > 0.70;
+    const briefHiddenOk = wasDueling && (
+      (allowDuelHysteresis && this.seeTimer > 0.70)
+      || (allowCompactExitHysteresis && this.seeTimer > 0.95)
+    );
     const ghostDuelBlocked = enemyHidden && !clamCombat && !towerContested && !briefHiddenOk;
     const retreatAllowsDuel = !retreatRejected || keepCharging;
     const duel = this.mode !== 'retreat' && retreatAllowsDuel && (rankedEscort || towerCombat || clamCombat || zonesCombat)

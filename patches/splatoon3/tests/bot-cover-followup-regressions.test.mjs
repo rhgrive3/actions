@@ -931,3 +931,130 @@ test('Follow-up 18: ranked/bots.mjs behavioral invariants (keepCharging release 
   assert.equal(b3.mode, 'ranked', 'switching to a different target resets _rankedDuelDwellT and exits duel to ranked');
   assert.equal(b3._rankedDuelDwellT, 0, '_rankedDuelDwellT is zeroed after target switch exit');
 });
+
+test('Follow-up 19: ranked/bots.mjs modeThrash fixes (compact briefHiddenOk, visible target-switch dwell, blockNativeRetreat threshold & teamPlan lock)', () => {
+  const makeH = ({ mode = 'tower', goal = null, nativeMode = 'fight', hidden = false, onNativeUpdate = null } = {}) => {
+    let observedBlockRetreat = null;
+    class FakeBotBrain {
+      constructor(actor) {
+        this.a = actor;
+        this.mode = 'ranked';
+        this.seeTimer = 1.2;
+        this.target = null;
+        this.retreatT = 0;
+        this.path = null;
+        this.pi = 0;
+        this.chargeRelease = 0.92;
+        this.diff = { aimErr: 0.05 };
+      }
+      _trackedTarget() { return this.target; }
+      _targetHidden() { return hidden; }
+      _steer() {
+        const v = makeVec(0, 0, 1);
+        v.lengthSq = function () { return this.x * this.x + this.y * this.y + this.z * this.z; };
+        return v;
+      }
+      update(dt) {
+        observedBlockRetreat = this._rankedBlockNativeRetreat;
+        if (onNativeUpdate) onNativeUpdate(this);
+        this.mode = nativeMode;
+        this._tail(dt, makeVec(0, 0, 1), 0, 0, 0, false);
+      }
+      _tail() {}
+    }
+    const rankedState = {
+      active: true,
+      mode,
+      stage: { id: 'test' },
+      rule: { state: {}, botGoal: () => goal },
+    };
+    const G = {
+      time: 20,
+      PLAYER: { hp: 100, inkMax: 100, fallDeathY: -5 },
+      match: { state: 'playing', ranked: rankedState },
+      level: { groundHeight: () => 0 },
+      physics: { los: () => true, segment: () => ({ hit: false }) },
+      paint: { teamAt: () => 1 },
+      nav: { nearest: () => 0, nodes: [{ x: 0, y: 0, z: 8 }], path: () => [{ x: 0, y: 0, z: 8 }] },
+    };
+    installRankedBots({ BotBrain: FakeBotBrain, G, PLAYER: G.PLAYER });
+    return { FakeBotBrain, getObservedBlockRetreat: () => observedBlockRetreat };
+  };
+
+  // 19a. allowCompactExitHysteresis allows briefHiddenOk when seeTimer > 0.95 (e.g. Tower ride 1-tick flicker)
+  const hFlicker = makeH({ mode: 'zones', goal: { pos: [0, 0, 8], action: 'defend' }, nativeMode: 'fight', hidden: true });
+  const enemyClose = { alive: true, team: 1, pos: makeVec(0, 0, 6), vel: makeVec(0, 0, 0), form: 'kid' };
+  const actorRide = {
+    alive: true, team: 0, grounded: true, hp: 100, hpMax: 100, ink: 80,
+    pos: makeVec(0, 0, 0), vel: makeVec(0, 0, 0), aimYaw: 0, aimPitch: 0, aimPoint: makeVec(0, 0, 6),
+    weapon: { id: 'shooter', kind: 'shooter' },
+    weaponRunner: {},
+    intent: { move: makeVec(0, 0, 0), fire: true, squid: false, sub: false, jump: false },
+  };
+  const bRide = new hFlicker.FakeBotBrain(actorRide);
+  bRide.mode = 'fight';
+  bRide.target = enemyClose;
+  bRide._perception = { hasTarget: true, visible: false, pos: enemyClose.pos };
+  bRide._rankedDuelTargetRef = enemyClose;
+  bRide._rankedDuelDwellT = 0.15;
+  bRide.seeTimer = 1.2;
+  bRide.update(1 / 60);
+  assert.equal(bRide.mode, 'fight', 'compact exit hysteresis briefHiddenOk keeps fight across 1-tick hidden flicker when seeTimer > 0.95');
+
+  // Negative control: stale hidden target (seeTimer = 0.80 <= 0.95) exits compact duel to ranked
+  bRide.mode = 'fight';
+  bRide._rankedDuelDwellT = 0.15;
+  bRide.seeTimer = 0.65;
+  bRide.update(1 / 60);
+  assert.equal(bRide.mode, 'ranked', 'briefHiddenOk must not keep stale hidden target once seeTimer drops below threshold');
+
+  // 19b. Target switch to a visible enemy inside duelMaxDist preserves positive _rankedDuelDwellT
+  const hVis = makeH({ mode: 'zones', goal: { pos: [0, 0, 8], action: 'defend' }, nativeMode: 'fight', hidden: false });
+  const enemy1 = { alive: true, team: 1, pos: makeVec(0, 0, 8), vel: makeVec(0, 0, 0), form: 'kid' };
+  const enemy2 = { alive: true, team: 1, pos: makeVec(0, 0, 9), vel: makeVec(0, 0, 0), form: 'kid' };
+  const bVis = new hVis.FakeBotBrain({ ...actorRide, intent: { move: makeVec(0, 0, 0), fire: true, squid: false, sub: false, jump: false } });
+  bVis.mode = 'fight';
+  bVis.target = enemy2;
+  bVis._rankedDuelTargetRef = enemy1;
+  bVis._rankedDuelDwellT = 0.30;
+  bVis.update(1 / 60);
+  assert.equal(bVis.mode, 'fight');
+  assert.ok(bVis._rankedDuelDwellT >= 0.30, 'switching to visible in-range target preserves/refreshes duel dwell without bounce');
+
+  // 19c. blockNativeRetreat honors previous tick teamPlan _rankedAction='carry' lock even when preGoal is 'collect' (and allows legitimate retreat when unlocked)
+  const hRet = makeH({ mode: 'clams', goal: { pos: [0, 0, 8], action: 'collect' }, nativeMode: 'fight', hidden: false });
+  const actorFront = {
+    alive: true, team: 0, grounded: true, hp: 30, hpMax: 100, ink: 80, lastDamage: 0.1,
+    pos: makeVec(0, 0, 0), vel: makeVec(0, 0, 0), aimYaw: 0, aimPitch: 0, aimPoint: makeVec(0, 0, 8),
+    weapon: { id: 'shooter', kind: 'shooter' },
+    weaponRunner: {},
+    intent: { move: makeVec(0, 0, 0), fire: true, squid: false, sub: false, jump: false },
+  };
+  const bFront = new hRet.FakeBotBrain(actorFront);
+  bFront.mode = 'fight';
+  bFront.target = enemy1;
+  bFront._rankedAction = 'carry';
+  bFront.update(1 / 60);
+  assert.equal(hRet.getObservedBlockRetreat(), true, 'teamPlan _rankedAction=carry at 30% HP must set _rankedBlockNativeRetreat=true');
+
+  // Negative control: unlocked collect at 30% HP with recent damage does NOT block native retreat
+  bFront._rankedAction = 'collect';
+  bFront.update(1 / 60);
+  assert.equal(hRet.getObservedBlockRetreat(), false, 'unlocked collect at 30% HP with recent damage allows native retreat');
+
+  // 19d. blockNativeRetreat honors previous tick teamPlan _rankedAction='paint' lock even when preGoal is 'defend'
+  const hTeam = makeH({ mode: 'tower', goal: { pos: [0, 0, 8], action: 'defend' }, nativeMode: 'fight', hidden: false });
+  const actorBack = {
+    alive: true, team: 0, grounded: true, hp: 26, hpMax: 100, ink: 80, lastDamage: 0.1,
+    pos: makeVec(0, 0, 0), vel: makeVec(0, 0, 0), aimYaw: 0, aimPitch: 0, aimPoint: makeVec(0, 0, 8),
+    weapon: { id: 's3-charger-normal', catalogRecord: { family: 'charger', range: 22 } },
+    weaponRunner: {},
+    intent: { move: makeVec(0, 0, 0), fire: true, squid: false, sub: false, jump: false },
+  };
+  const bBack = new hTeam.FakeBotBrain(actorBack);
+  bBack.mode = 'fight';
+  bBack.target = enemy1;
+  bBack._rankedAction = 'paint';
+  bBack.update(1 / 60);
+  assert.equal(hTeam.getObservedBlockRetreat(), true, 'teamPlan _rankedAction=paint at 26% HP must set _rankedBlockNativeRetreat=true');
+});
