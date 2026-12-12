@@ -583,7 +583,22 @@ const EDITS = {
       '                  bodyRing=mix(bodyRing,vec3(0.394,0.288,0.255),bodyWarm*bodyIsMain*(1.0-smoothstep(-0.25,0.0,side.y)));\n' +
       '                  vec3 bodyCore=mix(mix(inkBody*0.47,vec3(0.110,0.083,0.101),0.57),vec3(0.124,0.083,0.078),bodyWarm);\n' +
       '                  float bodyGain=mix(0.56,0.78,bodyIsMain)*(1.0-smoothstep(-0.25,0.0,side.y));\n' +
-      '                  diffuseColor.rgb=mix(diffuseColor.rgb,mix(bodyRing,bodyCore,bodyCenter),bodyGain*bodyInk);\n' +
+      '                  diffuseColor.rgb=mix(diffuseColor.rgb,mix(bodyRing,bodyCore,bodyCenter),bodyGain*bodyInk*(1.0-smoothstep(0.280,0.298,-vBindPos.z)));\n' +
+      '                  // The fold compresses the section UV on the outer and back faces.\n' +
+      '                  // Project the large markings on the bind surface, so each keeps its\n' +
+      '                  // radius around the bend and follows the skinned turn.\n' +
+      '                  vec3 back=(vBindPos-vec3(-0.012,1.421,-0.298))*vec3(34.0,32.5,31.0);\n' +
+      '                  vec3 flank=(vBindPos-vec3(-0.072,1.447,-0.234))*vec3(45.0,47.0,44.0);\n' +
+      '                  vec3 lower=(vBindPos-vec3(-0.065,1.366,-0.254))*vec3(57.0,64.0,62.0);\n' +
+      '                  vec3 crown=(vBindPos-vec3(-0.083,1.490,-0.196))*vec3(78.0,86.0,76.0);\n' +
+      '                  float backD=dot(back,back), flankD=dot(flank,flank);\n' +
+      '                  float patchD=min(min(backD,flankD),min(dot(lower,lower),dot(crown,crown)));\n' +
+      '                  float pixel=fwidth(patchD), edge=clamp(pixel*0.57,0.035,0.3);\n' +
+      '                  float fill=(1.0-smoothstep(0.68-edge,1.21+edge,patchD))*(1.0-smoothstep(0.58,1.5,pixel));\n' +
+      '                  float center=1.0-smoothstep(0.12-edge,0.34+edge,patchD);\n' +
+      '                  vec3 spotRing=mix(mix(inkBody,vec3(0.16,0.13,0.23),0.72),vec3(0.398,0.275,0.217),smoothstep(0.52,0.65,t));\n' +
+      '                  vec3 spotHeart=mix(inkBody*0.50,vec3(0.146,0.094,0.078),smoothstep(0.48,0.63,t));\n' +
+      '                  diffuseColor.rgb=mix(diffuseColor.rgb,mix(spotRing,spotHeart,center),fill*mix(0.40,0.71,step(backD,patchD)));\n' +
       '                }\n' +
       `                if (abs(vHair.y + 2.265625) < 0.00390625) {
                   // One upper outer plate observed in the retail 230–290 degree turn.
@@ -1862,9 +1877,19 @@ function iwAdaptPonyKnot(rel,code) {
       const z=-d+curl+shift;
       // Narrow the terminal section without moving or flattening its pole.
       const point=short ? .35*sstep(1.306,1.29,y)*(-.308+.25*(y-1.29)-z) : .82*sstep(1.300,1.274,y)*(-.264+.11*(y-1.275)-z);
-      P.setXYZ(i,x+w*(short ? -b:a),y+rise,z+sstep(.85,.94,t)*point);
-      if (!short) {
-        const ventral=ponyReturn(i), face=sstep(-.03,.71,N.getX(i)+.18*N.getZ(i));
+      // Both tips lean inward together below the seam. A shared spatial
+      // shear (not independent section translations) keeps their overlap.
+      const across=x+w*(short ? -b:a), back=z+sstep(.85,.94,t)*point;
+      const gather=.024*sstep(1.363,1.298,y+.58*across)*sstep(.181,.218,-back)
+        *(1-.26*sstep(1.334,1.28,y));
+      const taper=short ? 0 : .78*sstep(1.308,1.274,y)*sstep(.87,.93,t);
+      P.setXYZ(i,lerp(across+gather,-.032,taper),y+rise,back);
+      // The inside strip turns towards the cheek; in the rear view it is
+      // mostly hidden by the warm exterior. Do not key pigment to the camera.
+      if (short) {
+        returnMask[i]*=1-.88*sstep(.03,.58,-N.getZ(i));
+      } else {
+        const ventral=ponyReturn(i), face=sstep(.04,.71,N.getX(i)+.49*N.getZ(i));
         returnAO[i]=ventral;
         returnMask[i]=-lerp(ventral,face,sstep(.53,.69,t));
       }

@@ -457,7 +457,7 @@ test('Pony opposite points separate below the fold and share one rear projection
     const tipOwner=i=>aHair.getY(i)===-2.265625?1:aHair.getY(i)===-2.1953125?2:0;
     const tips=projected.map((_,i)=>i).filter(i=>tipOwner(i)&&color.getX(i)>.70);
     const left=rear?310:168,right=rear?370:214;
-    const top=295,bottom=rear?314:319,width=right-left+1;
+    const top=295,bottom=rear?320:319,width=right-left+1;
     const assess=(screen,progress=color)=>{
       // In the rear view the tips should overlap in projection, not be fused.
       const footprints=rear?new Uint8Array(width*(bottom-top+1)):null;
@@ -483,9 +483,14 @@ test('Pony opposite points separate below the fold and share one rear projection
         }
       }
       if(rear){
-        let shared=0;
-        for(let i=0;i<footprints.length;i+=width)if(footprints.subarray(i,i+width).includes(3))shared++;
-        return {rows:shared,largest:0};
+        let shared=0,base=0,end=0;
+        for(let y=top;y<=bottom;y++){
+          const i=(y-top)*width,row=footprints.subarray(i,i+width);
+          if(y<=314&&row.includes(3))shared++;
+          if(y>=296&&y<=300)base+=row.reduce((n,q)=>n+(q!==0),0);
+          if(y>=316)end+=row.reduce((n,q)=>n+(q!==0),0);
+        }
+        return {rows:shared,largest:0,base,end};
       }
       let rows=0,largest=0;
       for(let y=top;y<=bottom;y++){
@@ -497,11 +502,16 @@ test('Pony opposite points separate below the fold and share one rear projection
       }
       return {rows,largest};
     };
-    const {rows,largest}=assess(projected);
+    const {rows,largest,base,end}=assess(projected);
     assert.ok(rows>=rowsNeeded&&largest>=gapNeeded,
       `distal projection at ${yaw}° (${rows} rows / ${largest}px)`);
     assert.equal(assess(projected,{getX:()=>.55}).rows,0,'hidden root fragments never count as tips');
     if(rear){
+      // Compare equal bands of the last visible section. A valid overlap must
+      // actually narrow towards the pole, rather than terminate in a round bead.
+      assert.ok(end>0&&end<base*.55,'the lower rear contour must taper');
+      const blunt=projected.map(([x,y,z],i)=>[x,tipOwner(i)?Math.min(y,314):y,z]);
+      assert.equal(assess(blunt).end,0,'a cut-off taper is not a point');
       const split=projected.map(([x,y,z],i)=>[x+(tipOwner(i)===2?12:0),y,z]);
       assert.ok(assess(split).rows<rowsNeeded,'a divided rear silhouette must fail');
     }else{
