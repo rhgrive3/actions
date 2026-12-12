@@ -298,10 +298,8 @@ function* installNativeOcclusion(group,metrics){
  }
 }
 
-// Bounded index-cache experiment: reorder triangles only inside short
-// opaque-source blocks and only when both simulated LRU caches improve.
-// Exact triangle winding and multiplicity are retained; coplanar draw-order
-// effects remain an explicit image-gate risk, so this is never default.
+// Shared LRU model for the active exact vertex-sharing experiment and the
+// retired triangle-reordering diagnostic below.
 export function nativeCacheMisses(index,size){
  const cache=[];let misses=0;
  for(const v of index){const at=cache.indexOf(v);if(at<0){misses++;if(cache.length===size)cache.pop();}else cache.splice(at,1);cache.unshift(v);}
@@ -340,6 +338,8 @@ function* nativeCacheShareVertexSteps(index,vertices,cones=null){
  if(after16>=before16||after32>before32)return null;
  return {index:output,before16,before32,after16,after32,changed};
 }
+// Historical Round 2 diagnostic only: primitive reordering changed pixels
+// and is deliberately not selected by nativePerfExperiment=cache.
 export function nativeCacheReorder(index){return consumeNativeWork(nativeCacheReorderSteps(index));}
 function* nativeCacheReorderSteps(index){
  if(index.length<288||index.length%3||!ArrayBuffer.isView(index))return null;
@@ -878,10 +878,10 @@ function* nativeDisplaySteps(data,textures,quality){
  let liveTextures=textures;
  const {manifest:m,vertices,indices}=data,group=new THREE.Group(),geometries=[],materials=[],cullers=[],cache=new Map();group.name='native-source-display';
  const shadowFrustums=buildThemeShadowFrustums(m.bounds);
- const occlusion=nativePerfExperiment('occlusion'),cacheOrder=nativePerfExperiment('cache');
- const metrics=group.userData.nativePerfMetrics={occlusion,cacheOrder,occluders:0,occludedDraws:0,occludedIndices:0,reorderedMeshes:0,cacheMissesBefore:0,cacheMissesAfter:0};
+ const occlusion=nativePerfExperiment('occlusion'),cacheSharing=nativePerfExperiment('cache');
+ const metrics=group.userData.nativePerfMetrics={occlusion,cacheSharing,occluders:0,occludedDraws:0,occludedIndices:0,reorderedMeshes:0,cacheMissesBefore:0,cacheMissesAfter:0};
  const optimizeIndex=function*(g,allowed){
-  if(!cacheOrder||!allowed)return;
+  if(!cacheSharing||!allowed)return;
   metrics.cacheExaminedMeshes=(metrics.cacheExaminedMeshes||0)+1;
   const a=g.attributes,p=a.position,n=a.normal,u=a.uv,c=a.nativeNormalCone;
   if(Object.keys(a).some(k=>!['position','normal','uv','nativeNormalCone'].includes(k))||
