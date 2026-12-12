@@ -3,14 +3,16 @@
 const atPoint = '          line.push(vv.clone());\n        }\n        rows.push(line);\n      }\n      const end = dest.clone().addScaledVector(axis,Math.abs(az)<2.35 ? 0.006 : 0.010);';
 const roll = `          if (Math.abs(az)<1.4 && (u===1 || (u>0.82 && D.lod==="hero"))) {
             const phase = side>0 ? j/origin.length : (1.5-j/origin.length)%1;
-            const turn = Math.exp(-((Math.sin(Math.PI*(phase-0.776))/0.475)**2));
             if (D.lod==="game") {
               // Keep the whole coarse transition ring fixed: on airborne poses
               // that ring shares the cheek contact envelope. Turn only its end.
-              vv.x -= side*(0.0025 + 0.0177*turn);
+              // Broader falloff follows the full-resolution belly instead of a pointed hook.
+              const turn = Math.exp(-((Math.sin(Math.PI*(phase-0.77))/0.642)**2));
+              vv.x -= side*(0.0025 + 0.0179*turn);
               vv.y -= 0.012 + 0.0038*turn;
-              vv.z -= 0.001 + 0.0064*turn;
+              vv.z -= 0.001 + 0.0081*turn;
             } else {
+              const turn = Math.exp(-((Math.sin(Math.PI*(phase-0.776))/0.475)**2));
               const terminal = sstep(0.82,1.0,u);
               const roll = sstep(0.82,0.99,u);
               const outer = sstep(0.3,0.95,Math.cos(TAU*(phase-0.19)));
@@ -27,7 +29,7 @@ const underside='                float underside = smoothstep(3.537, 3.665, vGea
 export function adaptBobUpperCuff(rel,code,once) {
   if(rel==='src/game/character-geo.js') {
     code=once(code,atPoint,roll+atPoint,'Bob ventral roll');
-    return once(code,tip,tip+'\n      if (Math.abs(az)<1.4) {end.y-=0.015;end.x-=side*(D.lod==="game"?0.022:0.012);end.z+=D.lod==="game"?-0.011:0.004;}','Bob terminal');
+    return once(code,tip,tip+'\n      if (Math.abs(az)<1.4) {end.y-=0.015;end.x-=side*0.012;end.z+=D.lod==="game"?0.0025:0.004;}','Bob terminal');
   }
   if(rel==='src/game/character-mats.js') {
     code=once(code,underside,underside+'\n                if (vGearCol.b<2.10 && vGearCol.r>3.47) {\n                  float inner = 1.0-smoothstep(0.136,0.160,abs(vBindPos.x));\n                  float roll = max(smoothstep(3.5,3.538,vGearCol.r),inner);\n                  underside = max(underside,(1.0-smoothstep(1.100,1.141,vBindPos.y))*roll);\n                }','Bob ventral lining');
