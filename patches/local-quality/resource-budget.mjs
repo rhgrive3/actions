@@ -56,18 +56,36 @@ export function discardNativeReflectionDepth(renderer,target,reflectionTexture){
   return true;
 }
 
-// The pinned Three WebGLLights implementation samples depthTexture for PCF
-// (RG color is reserved for VSM). Never discard the sampled depth, never
-// touch cube/multisample targets, and reject an unexpected GL binding.
-export function discardNativeShadowColor(renderer,target,eligible){
- if(!eligible||!target||!target.depthBuffer||!target.depthTexture?.isDepthTexture||
+// PCF reads the depth texture, not the color texture. Omit the unused
+// color attachment from drawBuffers instead of writing it and invalidating
+// it afterward. Three's own framebuffer/drawBuffers cache owns the state.
+export function beginNativeShadowColorOmission(renderer,target,eligible){
+ if(!eligible||!target?.isWebGLRenderTarget||!target.depthBuffer||!target.depthTexture?.isDepthTexture||
     target.depthTexture.compareFunction==null||target.stencilBuffer||target.samples!==0||
     target.isWebGLCubeRenderTarget||target.isWebGLArrayRenderTarget||target.isWebGL3DRenderTarget||
-    target.texture?.generateMipmaps!==false||renderer.getRenderTarget()!==target)return false;
- const gl=renderer.getContext?.();
- if(!gl||gl.isContextLost?.()||typeof gl.invalidateFramebuffer!=='function')return false;
- const fbo=renderer.properties?.get?.(target)?.__webglFramebuffer;
- if(!fbo||Array.isArray(fbo)||gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING)!==fbo)return false;
- gl.invalidateFramebuffer(gl.DRAW_FRAMEBUFFER,[gl.COLOR_ATTACHMENT0]);
+    target.textures?.length!==1||target.textures[0]!==target.texture||target.texture?.generateMipmaps!==false||
+    target.texture.isData3DTexture||target.texture.isDataArrayTexture||target.texture.isCompressedArrayTexture)return null;
+ const props=renderer.properties?.get?.(target);
+ if(!props||props.__useDefaultFramebuffer!==undefined||props.__hasExternalTextures)return null;
+ const token={previous:target._iwNativeShadowColorOmissionActive};
+ target._iwNativeShadowColorOmission=true;
+ target._iwNativeShadowColorOmissionActive=true;
+ return token;
+}
+export function configureNativeShadowDrawBuffers(target,buffers,none){
+ if(target?._iwNativeShadowColorOmissionActive!==true)return null;
+ if(buffers.length===1&&buffers[0]===none)return false;
+ buffers[0]=none;buffers.length=1;
  return true;
+}
+export function finishNativeShadowColorOmission(renderer,target,token,completed){
+ if(!token)return;
+ if(token.previous===undefined)delete target._iwNativeShadowColorOmissionActive;
+ else target._iwNativeShadowColorOmissionActive=token.previous;
+ // On success WebGLShadowMap restores the original render target. If the
+ // shadow framebuffer remains bound after an exception, restore its normal
+ // drawBuffers through the same state owner before propagating the error.
+ if(!completed&&renderer.getRenderTarget()===target&&!renderer.getContext?.()?.isContextLost?.()){
+  renderer.setRenderTarget(target,renderer.getActiveCubeFace(),renderer.getActiveMipmapLevel());
+ }
 }
