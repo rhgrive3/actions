@@ -8134,7 +8134,7 @@ node scripts/benchmarks/bot-duel-1v1.mjs --repo <checkout> --weapons <ids> \
     - `guardWaterEdgeVelocity` が低速で浮上だけを指示した場合は、泳ぎ用に縮めた入力を歩行用の入力（0.35 または 1）に戻す。
   - 目標の受け渡し（ヤグラ乗り、アサリの回収・投げ・運搬、バリア射撃）では、目標から 6 m 以内に限り従来どおり水辺で浮上する。後続の処理がヒトの姿を前提にしているため。
     - 6 m より遠い間は、ふつうの移動と同じく潜ったまま進む（2026-12-12 追記、`OBJECTIVE_HANDOFF_SWIM_MIN`）。
-    - 追記前は距離によらず浮上していた。その分が、残っていた自インク上のヒト歩行の大半だった（ラッチ中 3%）。
+    - 追記前は距離によらず浮上していた。軽量測定では、自インク上のヒト歩行が 13.8% から 10.5% に下がった（約 3.3 ポイント）。残りの大半は別の原因である。
 - 実装箇所:
   - `patches/splatoon3/runtime/ranked/nav-movement-paint.mjs`（`applyWaterSwimScale`、`swimNearWater`）
   - `patches/splatoon3/runtime/ranked/nav-reachability.mjs`（`guardWaterEdgeVelocity` の入力の戻し）
