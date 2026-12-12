@@ -51,6 +51,16 @@ const PROBE_RADIUS = 1.0;
 const finite = (n, fallback = 0) => (Number.isFinite(n) ? n : fallback);
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
 
+// Surfaced next to water: walk at the 0.35 input and drop the pending nav-edge hop.
+// The base brain turns brain._needJump into a jump after this transit; at this
+// speed that hop falls short of the ledge and lands back on the same floor (the
+// fast swimmer it replaces had the hop cleared by the water-edge velocity guard).
+function walkSlowlyByWater(brain, it, move) {
+  it.jump = false;
+  brain._needJump = false;
+  move.set?.(move.x * 0.35, 0, move.z * 0.35);
+}
+
 // A surfaced bot dives only if own ink also covers the ground just ahead. The
 // forward probe looks 3.2-5.2 m out, so a scrap of own ink underfoot with a dry
 // gap before the inked area ahead made the bot dive for a tick or two and
@@ -418,7 +428,7 @@ export function applyRankedNavMovementPaint(brain, dt, move, target, goal, engin
       applyWaterSwimScale(brain, a, move, waterAhead ? 0.35 : 1, ctx.swimTopSpeed, nowT, waterAhead ? WATER_AHEAD_SWIM_CAP : Infinity);
     } else if (waterAhead) {
       // Surfaced (objective handoff, or just surfaced by the water-edge guard): walk slowly, as in the swim branch.
-      move.set?.(move.x * 0.35, 0, move.z * 0.35);
+      walkSlowlyByWater(brain, it, move);
     }
     const enemyStopThresh = action === 'collect' ? 0.35 : 0.15;
     if (cache.fwdN > 0 && (cache.fwdEnemy >= enemyStopThresh || (!isClamTempoAction && cache.fwdOwn < 0.45) || (isClamTempoAction && cache.fwdOwn < 0.45 && inkFrac <= 0.04))) {
@@ -517,7 +527,7 @@ export function applyRankedNavMovementPaint(brain, dt, move, target, goal, engin
     if (waterAhead) {
       it.jump = false;
       if (swimNearWater) applyWaterSwimScale(brain, a, move, 0.35, ctx.swimTopSpeed, nowT, WATER_AHEAD_SWIM_CAP);
-      else move.set?.(move.x * 0.35, 0, move.z * 0.35);
+      else walkSlowlyByWater(brain, it, move);
     } else if (swimNearWater && waterSlowActive) {
       applyWaterSwimScale(brain, a, move, 1, ctx.swimTopSpeed, nowT, Infinity);
     }
@@ -533,10 +543,7 @@ export function applyRankedNavMovementPaint(brain, dt, move, target, goal, engin
   if (blockSwimEntry && !needTransitPaint && !holdingCharge) {
     it.fire = false;
     it.squid = false;
-    if (waterAhead) {
-      it.jump = false;
-      move.set?.(move.x * 0.35, 0, move.z * 0.35);
-    }
+    if (waterAhead) walkSlowlyByWater(brain, it, move);
     brain._rkNavPrevState = 'walk';
     return { handled: true, wantYaw: moveYaw, wantPitch: -0.05 };
   }
