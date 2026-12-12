@@ -2,6 +2,7 @@
 // Pure runtime module (no THREE, DOM, or node:* dependencies).
 // Uses only legal weapon-family controls and never mutates weapon parameters or brain.diff.
 import { specialAllowsMain } from '../bot-special-movement.mjs';
+import { BOT_FORM_HOLD } from '../bot-form-stability.mjs';
 import {
   botApplyTurfPaintMechanics,
   botRawWeaponFamily,
@@ -49,6 +50,38 @@ const PROBE_RADIUS = 1.0;
 
 const finite = (n, fallback = 0) => (Number.isFinite(n) ? n : fallback);
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
+
+// A surfaced bot dives only if own ink also covers the ground just ahead. The
+// forward probe looks 3.2-5.2 m out, so a scrap of own ink underfoot with a dry
+// gap before the inked area ahead made the bot dive for a tick or two and
+// surface again to paint the gap (squid/human flicker, 2026-12-12).
+export const SWIM_ENTRY_PROBE_DIST = 1.2;
+export const SWIM_ENTRY_PROBE_RADIUS = 0.6;
+export const SWIM_ENTRY_MIN_OWN = 0.6;
+const _entryScratch = { own: 0, enemy: 0, empty: 1, n: 0 };
+const ENTRY_PROBE_MOVE_SQ = 0.3 * 0.3;
+// Cached like the forward probe: re-sampled after 0.3 m, a turn, PROBE_TIME_INTERVAL
+// or a change of the ground underfoot.
+export function ownInkJustAhead(brain, actor, G, moveYaw) {
+  const paint = G?.paint;
+  if (!paint || typeof paint.regionStats !== 'function' || !actor?.pos) return true;
+  const c = brain._rkNavEntryProbe || (brain._rkNavEntryProbe = { paint: null, team: -1, x: NaN, z: NaN, yaw: NaN, t: -9, g: -1, ok: true });
+  const nowT = Number.isFinite(brain.t) ? brain.t : (Number.isFinite(G?.time) ? G.time : 0);
+  const dx = actor.pos.x - c.x, dz = actor.pos.z - c.z;
+  const fresh = c.paint === paint && c.team === actor.team && c.g === actor.groundTeam
+    && dx * dx + dz * dz <= ENTRY_PROBE_MOVE_SQ && Math.abs(angleDiff(c.yaw, moveYaw)) <= PROBE_YAW_DIFF
+    && nowT >= c.t && nowT - c.t < PROBE_TIME_INTERVAL;
+  if (fresh) return c.ok;
+  const nx = actor.pos.x + Math.sin(moveYaw) * SWIM_ENTRY_PROBE_DIST;
+  const nz = actor.pos.z + Math.cos(moveYaw) * SWIM_ENTRY_PROBE_DIST;
+  const ny = botResolveProbeGroundY(G, nx, nz, actor.pos.y);
+  const st = paint.regionStats(nx, ny, nz, SWIM_ENTRY_PROBE_RADIUS, actor.team, _entryScratch) || _entryScratch;
+  c.paint = paint; c.team = actor.team; c.g = actor.groundTeam;
+  c.x = actor.pos.x; c.z = actor.pos.z; c.yaw = moveYaw; c.t = nowT;
+  // No turf cells there (a ledge, a grate, a gap): nothing to say against diving.
+  c.ok = !(finite(st.n, 0) > 0) || (finite(st.own, 0) >= SWIM_ENTRY_MIN_OWN && finite(st.enemy, 0) < 0.08);
+  return c.ok;
+}
 
 function angleDiff(a, b) {
   let d = b - a;
@@ -231,6 +264,7 @@ export function clearRankedTransitLatches(brain) {
   brain._rkNavBypassUntil = 0;
   brain._rkNavPaintStartT = 0;
   brain._rkNavWaterSlowUntil = 0;
+  if (brain._rkNavEntryProbe) brain._rkNavEntryProbe.paint = null;
   if (brain._rkNavCache) {
     brain._rkNavCache.paint = null;
     brain._rkNavCache.team = -1;
@@ -397,6 +431,16 @@ export function applyRankedNavMovementPaint(brain, dt, move, target, goal, engin
   const enterPaint = offOwnGround || (cache.fwdN > 0 && ((airborne ? false : cache.fwdOwn < 0.18) || cache.fwdEnemy >= (airborne ? 0.25 : 0.18)));
   const stayPaint = Boolean(brain._rkNavPaintLatch) && (offOwnGround || (cache.fwdN > 0 && ((airborne ? false : cache.fwdOwn < 0.58) || cache.fwdEnemy >= (airborne ? 0.25 : 0.08))));
   let needTransitPaint = alreadyOwnCorridor ? false : (enterPaint || stayPaint);
+  // Diving from the surface onto a scrap of own ink: paint the gap ahead instead.
+  // Already swimming: keep swimming up to the edge of own ink, and surface there,
+  // not as soon as the far probe first sees dry or enemy ink.
+  const swimming = a.form === 'squid' && brain._rkNavPrevState === 'swim';
+  if (!needTransitPaint && onOwnInk && !swimming && a.form !== 'squid'
+    && inkFrac > 0.08 && !ownInkJustAhead(brain, a, G, moveYaw)) {
+    needTransitPaint = true;
+  } else if (needTransitPaint && onOwnInk && swimming && ownInkJustAhead(brain, a, G, moveYaw)) {
+    needTransitPaint = false;
+  }
 
   const minPaintInk = onEnemyInk ? 0.03 : 0.08;
   const inHoldWindow = nowT < finite(brain._rkNavStateHoldUntil, 0);
@@ -431,6 +475,18 @@ export function applyRankedNavMovementPaint(brain, dt, move, target, goal, engin
     }
   }
   const dualiesJumpSuppress = rawFamily === 'dualies' && (it.jump || brain._needJump || nearJumpEdge);
+
+  // A dive that has just started is finished before the bot surfaces to paint
+  // (the form hold of bot-form-stability.mjs, which a fire intent bypasses), so
+  // a travel decision flipping back within a few ticks does not pop it out.
+  // Not on enemy ink, near water, while charging or after an accidental climb.
+  const formAge = finite(a._s3BotForm?.t, Infinity);
+  if (swimming && formAge < BOT_FORM_HOLD && (needTransitPaint || !onOwnInk) && !airborne
+    && !onEnemyInk && !holdingCharge && !waterSlowActive && !climbCdActive && !brain._coolerPickupPending) {
+    it.fire = false;
+    it.squid = true;
+    return { handled: true, wantYaw: moveYaw, wantPitch: -0.05 };
+  }
 
   // 5. TRANSIT_SWIM: own ink underfoot & ahead (or airborne from swim), no active charge -> swim cleanly.
   if ((onOwnInk || (airborne && !airborneOverWater && brain._rkNavPrevState === 'swim'))

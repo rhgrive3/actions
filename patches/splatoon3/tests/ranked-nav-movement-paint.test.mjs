@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   applyRankedNavMovementPaint,
   clearRankedTransitLatches,
+  SWIM_ENTRY_PROBE_RADIUS,
 } from '../runtime/ranked/nav-movement-paint.mjs';
 import { stabilizeBotForm } from '../runtime/bot-form-stability.mjs';
 
@@ -82,18 +83,23 @@ function makeFixture(overrides = {}) {
     diff: deepFreeze({ awareness: 21, reaction: 0.25, aimError: 0.08, fireDiscipline: 0.7 }),
     _rankedWallClimbActive: overrides.wallClimbActive ?? false,
   };
+  // Forward probe (radius 1 m) and swim-entry probe (SWIM_ENTRY_PROBE_RADIUS) are counted apart.
   let probeCalls = 0;
+  let entryProbeCalls = 0;
+  let entryPaintState = null;
   let paintState = { own: overrides.fwdOwn ?? 0, enemy: overrides.fwdEnemy ?? 0, empty: 1 - (overrides.fwdOwn ?? 0) - (overrides.fwdEnemy ?? 0), n: 12 };
   const G = {
     time: 1.0,
     paint: {
       regionStats(x, y, z, r, team, out) {
-        probeCalls++;
+        const entry = r === SWIM_ENTRY_PROBE_RADIUS;
+        if (entry) entryProbeCalls++; else probeCalls++;
+        const st = entry && entryPaintState ? entryPaintState : paintState;
         const res = out || {};
-        res.own = paintState.own;
-        res.enemy = paintState.enemy;
-        res.empty = Math.max(0, 1 - paintState.own - paintState.enemy);
-        res.n = paintState.n;
+        res.own = st.own;
+        res.enemy = st.enemy;
+        res.empty = Math.max(0, 1 - st.own - st.enemy);
+        res.n = st.n;
         return res;
       },
     },
@@ -104,8 +110,13 @@ function makeFixture(overrides = {}) {
     brain,
     G,
     getProbeCalls: () => probeCalls,
+    getEntryProbeCalls: () => entryProbeCalls,
     setPaintState(own, enemy = 0, n = 12) {
       paintState = { own, enemy, empty: Math.max(0, 1 - own - enemy), n };
+    },
+    // Ground just ahead (swim-entry probe); null follows setPaintState.
+    setEntryPaintState(own, enemy = 0, n = 12) {
+      entryPaintState = { own, enemy, empty: Math.max(0, 1 - own - enemy), n };
     },
   };
 }
@@ -433,7 +444,7 @@ test('Weapon-family legal controls & zero mutation of frozen weapon/diff across 
 });
 
 test('Forward probe cache throttles regionStats calls and clearRankedTransitLatches resets cleanly', () => {
-  const { actor, brain, G, getProbeCalls } = makeFixture({ groundTeam: 1, fwdOwn: 0.9 });
+  const { actor, brain, G, getProbeCalls, getEntryProbeCalls } = makeFixture({ groundTeam: 1, fwdOwn: 0.9 });
   const move = makeMove(0, 1);
   const ctx = { action: 'ride', horizontal: 20, weaponRange: 12 };
   const goal = { pos: [0, 0, 20], action: 'ride' };
@@ -444,6 +455,8 @@ test('Forward probe cache throttles regionStats calls and clearRankedTransitLatc
     applyRankedNavMovementPaint(brain, 1 / 60, move, { x: 0, y: 0, z: 20 }, goal, { mode: 'tower' }, {}, G, ctx);
   }
   assert.equal(getProbeCalls(), 1);
+  // The swim-entry probe is throttled the same way.
+  assert.ok(getEntryProbeCalls() <= 1, `entry probe calls ${getEntryProbeCalls()}`);
 
   // Moving > 1.2m triggers resample
   actor.pos.z = 1.5;
@@ -744,4 +757,93 @@ test('Water ahead with a light weapon and a faster swim: swim speed uses the act
   assert.ok(Math.abs(k * 12.096 - 2.1) < 1e-9, `swim speed ${k * 12.096}`);
   // The walking input the guard restores on surfacing is the old 0.35.
   assert.ok(Math.abs(k * f.brain._rkNavWaterSwimRescale.r - 0.35) < 1e-12);
+});
+
+// Squid/human flicker (2026-12-12): the far probe alone decided the dive, so a
+// scrap of own ink underfoot with a dry gap just ahead made bots dive for a
+// tick or two, and a swimming bot surfaced as soon as the far probe saw enemy ink.
+test('A surfaced bot does not dive onto own ink when the ground just ahead is dry', () => {
+  for (const hz of [30, 60, 120, 144]) {
+    const { actor, brain, G, setEntryPaintState } = makeFixture({ groundTeam: 1, fwdOwn: 0.9 });
+    setEntryPaintState(0.1, 0);
+    const move = makeMove(0, 1);
+    const goal = { pos: [0, 0, 20], action: 'ride' };
+    const ctx = { action: 'ride', horizontal: 20, weaponRange: 12 };
+    for (let i = 0; i < 6; i++) {
+      brain.t = 1 + i / hz;
+      applyRankedNavMovementPaint(brain, 1 / hz, move, { x: 0, y: 0, z: 20 }, goal, { mode: 'tower' }, {}, G, ctx);
+      assert.equal(actor.intent.squid, false, `${hz} Hz tick ${i}`);
+    }
+    assert.equal(brain._rkNavPrevState, 'paint', `${hz} Hz`);
+    // Own ink just ahead as well: it dives.
+    setEntryPaintState(0.9, 0);
+    actor.pos.z += 0.5;
+    brain.t += 0.2;
+    clearRankedTransitLatches(brain);
+    applyRankedNavMovementPaint(brain, 1 / hz, move, { x: 0, y: 0, z: 20 }, goal, { mode: 'tower' }, {}, G, ctx);
+    assert.equal(actor.intent.squid, true, `${hz} Hz after the gap is inked`);
+  }
+});
+
+test('A swimming bot keeps swimming to the edge of own ink when the far probe sees enemy ink', () => {
+  const { actor, brain, G, setPaintState, setEntryPaintState } = makeFixture({ groundTeam: 1, fwdOwn: 0.9 });
+  const move = makeMove(0, 1);
+  const goal = { pos: [0, 0, 20], action: 'ride' };
+  const ctx = { action: 'ride', horizontal: 20, weaponRange: 12 };
+  applyRankedNavMovementPaint(brain, 1 / 60, move, { x: 0, y: 0, z: 20 }, goal, { mode: 'tower' }, {}, G, ctx);
+  assert.equal(actor.intent.squid, true);
+  actor.form = 'squid';
+  actor._s3BotForm = { squid: true, t: 1 };
+  setPaintState(0.3, 0.5);
+  setEntryPaintState(0.9, 0);
+  for (let i = 1; i <= 6; i++) {
+    brain.t = 1 + i * 0.05;
+    actor.pos.z = i * 0.2;
+    applyRankedNavMovementPaint(brain, 1 / 60, move, { x: 0, y: 0, z: 20 }, goal, { mode: 'tower' }, {}, G, ctx);
+    assert.equal(actor.intent.squid, true, `tick ${i}`);
+    assert.equal(actor.intent.fire, false, `tick ${i}`);
+  }
+  // The edge is right ahead: surface and paint.
+  setEntryPaintState(0.1, 0.5);
+  actor.pos.z += 0.5;
+  brain.t += 0.2;
+  applyRankedNavMovementPaint(brain, 1 / 60, move, { x: 0, y: 0, z: 20 }, goal, { mode: 'tower' }, {}, G, ctx);
+  assert.equal(actor.intent.squid, false);
+});
+
+test('A dive that has just started is finished before surfacing to paint dry ground', () => {
+  for (const hz of [30, 60, 120, 144]) {
+    const { actor, brain, G } = makeFixture({ groundTeam: 1, fwdOwn: 0.9 });
+    const move = makeMove(0, 1);
+    const goal = { pos: [0, 0, 20], action: 'ride' };
+    const ctx = { action: 'ride', horizontal: 20, weaponRange: 12 };
+    applyRankedNavMovementPaint(brain, 1 / hz, move, { x: 0, y: 0, z: 20 }, goal, { mode: 'tower' }, {}, G, ctx);
+    assert.equal(actor.intent.squid, true);
+    actor.form = 'squid';
+    actor._s3BotForm = { squid: true, t: 0 };
+    actor.groundTeam = 0;
+    let surfacedAt = NaN;
+    for (let i = 1; i <= Math.ceil(0.6 * hz); i++) {
+      brain.t = 1 + i / hz;
+      actor._s3BotForm.t = i / hz;
+      applyRankedNavMovementPaint(brain, 1 / hz, move, { x: 0, y: 0, z: 20 }, goal, { mode: 'tower' }, {}, G, ctx);
+      if (!actor.intent.squid) { surfacedAt = i / hz; break; }
+      assert.equal(actor.intent.fire, false, `${hz} Hz tick ${i}`);
+    }
+    assert.ok(surfacedAt >= 0.3 - 1e-9 && surfacedAt < 0.3 + 2 / hz, `${hz} Hz surfaced at ${surfacedAt}`);
+  }
+});
+
+test('A just-started dive still surfaces at once on enemy ink', () => {
+  const { actor, brain, G } = makeFixture({ groundTeam: 1, fwdOwn: 0.9 });
+  const move = makeMove(0, 1);
+  const goal = { pos: [0, 0, 20], action: 'ride' };
+  const ctx = { action: 'ride', horizontal: 20, weaponRange: 12 };
+  applyRankedNavMovementPaint(brain, 1 / 60, move, { x: 0, y: 0, z: 20 }, goal, { mode: 'tower' }, {}, G, ctx);
+  actor.form = 'squid';
+  actor._s3BotForm = { squid: true, t: 0.05 };
+  actor.groundTeam = 2;
+  brain.t += 1 / 60;
+  applyRankedNavMovementPaint(brain, 1 / 60, move, { x: 0, y: 0, z: 20 }, goal, { mode: 'tower' }, {}, G, ctx);
+  assert.equal(actor.intent.squid, false);
 });
