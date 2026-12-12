@@ -131,7 +131,7 @@ try{
     await page.evaluate(()=>{nativeRenderSeed(nativeRenderFrame++);__G.game._frame(1/60);const gl=__G.renderer.getContext();gl.readPixels(0,0,1,1,gl.RGBA,gl.UNSIGNED_BYTE,new Uint8Array(4));});
     if(i%10===9){result.completedWarmup=i+1;save();console.log('warmup '+(i+1));}
   }
-  result.nativePerfBeforeTiming=await page.evaluate(()=>({display:__G.game.nativeWorld?.display?.group?.userData?.nativePerfMetrics,inkTileSize:__G.game.levelMesh?.tileSize,inkSelection:__G.game.levelMesh?.nativeInkSelectionMetrics,lighting:__G.game.levelMat?.userData?.nativeLightingApplied,lightingBasis:__G.game.levelMat?.userData?.nativeLightingBasis,lightingLuma:__G.game.levelMat?.userData?.nativeLightingLuma,reflectionRenders:__G.env?._nativeReflectionRenderCount||0,discardCount:__G.env?._nativeReflectionDiscardCount||0}));
+  result.nativePerfBeforeTiming=await page.evaluate(()=>({display:__G.game.nativeWorld?.display?.group?.userData?.nativePerfMetrics,inkTileSize:__G.game.levelMesh?.tileSize,inkSelection:__G.game.levelMesh?.nativeInkSelectionMetrics,lighting:__G.game.levelMat?.userData?.nativeLightingApplied,lightingBasis:__G.game.levelMat?.userData?.nativeLightingBasis,lightingLuma:__G.game.levelMat?.userData?.nativeLightingLuma,reflectionRenders:__G.env?._nativeReflectionRenderCount||0,discardCount:__G.env?._nativeReflectionDiscardCount||0,shadowColorDiscards:__G.renderer?._nativeShadowColorDiscards||0}));
   for(let run=0;run<runs;run++){
     const row=await page.evaluate(({frames,syncFrames})=>{
       const G=__G,g=G.game,gl=G.renderer.getContext(),times=[],counts=[],trace=[];
@@ -161,7 +161,7 @@ try{
     result.windows.push({run,...row});save();console.log('window '+JSON.stringify({run,fps:row.fps,newPrograms:row.newPrograms,trace:row.traceSha256,grid:row.paint.gridSha256}));
     assert.equal(row.glError,0);assert.equal(row.scale,1);assert.equal(row.state,'playing');assert.deepEqual(row.quality,result.setup.quality);
   }
-  result.nativePerfAfterTiming=await page.evaluate(()=>({display:__G.game.nativeWorld?.display?.group?.userData?.nativePerfMetrics,inkTileSize:__G.game.levelMesh?.tileSize,inkSelection:__G.game.levelMesh?.nativeInkSelectionMetrics,lighting:__G.game.levelMat?.userData?.nativeLightingApplied,lightingBasis:__G.game.levelMat?.userData?.nativeLightingBasis,lightingLuma:__G.game.levelMat?.userData?.nativeLightingLuma,reflectionRenders:__G.env?._nativeReflectionRenderCount||0,discardCount:__G.env?._nativeReflectionDiscardCount||0}));
+  result.nativePerfAfterTiming=await page.evaluate(()=>({display:__G.game.nativeWorld?.display?.group?.userData?.nativePerfMetrics,inkTileSize:__G.game.levelMesh?.tileSize,inkSelection:__G.game.levelMesh?.nativeInkSelectionMetrics,lighting:__G.game.levelMat?.userData?.nativeLightingApplied,lightingBasis:__G.game.levelMat?.userData?.nativeLightingBasis,lightingLuma:__G.game.levelMat?.userData?.nativeLightingLuma,reflectionRenders:__G.env?._nativeReflectionRenderCount||0,discardCount:__G.env?._nativeReflectionDiscardCount||0,shadowColorDiscards:__G.renderer?._nativeShadowColorDiscards||0}));
   result.programEvents=await page.evaluate(()=>nativeRenderProgramEvents);
   if(pageMask)assert.ok(result.windows.some(w=>w.readyPagesMax>0),'candidate must measure active fine ink pages');
   assert.ok(result.windows.every(w=>w.newPrograms===0),'Measured window created cold shaders; increase the common warmup');
@@ -225,14 +225,14 @@ try{
       return {frames:8,timerSupported:!!ext,disjoint,gpuSamples:rows.filter(row=>row.gpuMs!==null).length,rows};
     });
   }
-  result.nativePerfMetrics=await page.evaluate(()=>({display:__G.game.nativeWorld?.display?.group?.userData?.nativePerfMetrics,inkTileSize:__G.game.levelMesh?.tileSize,inkSelection:__G.game.levelMesh?.nativeInkSelectionMetrics,lighting:__G.game.levelMat?.userData?.nativeLightingApplied,lightingBasis:__G.game.levelMat?.userData?.nativeLightingBasis,lightingLuma:__G.game.levelMat?.userData?.nativeLightingLuma,reflectionRenders:__G.env?._nativeReflectionRenderCount||0,discardCount:__G.env?._nativeReflectionDiscardCount||0}));
+  result.nativePerfMetrics=await page.evaluate(()=>({display:__G.game.nativeWorld?.display?.group?.userData?.nativePerfMetrics,inkTileSize:__G.game.levelMesh?.tileSize,inkSelection:__G.game.levelMesh?.nativeInkSelectionMetrics,lighting:__G.game.levelMat?.userData?.nativeLightingApplied,lightingBasis:__G.game.levelMat?.userData?.nativeLightingBasis,lightingLuma:__G.game.levelMat?.userData?.nativeLightingLuma,reflectionRenders:__G.env?._nativeReflectionRenderCount||0,discardCount:__G.env?._nativeReflectionDiscardCount||0,shadowColorDiscards:__G.renderer?._nativeShadowColorDiscards||0}));
   const pm=result.nativePerfAfterTiming||result.nativePerfMetrics,before=result.nativePerfBeforeTiming||{};
   const applied={
     occlusion:(pm.display?.activeOccludedIndices||0)>(before.display?.activeOccludedIndices||0),
     cache:(pm.display?.sharedVertexMeshes||0)>0&&pm.display.cacheMissesAfter<pm.display.cacheMissesBefore,
     'ink-tiles':pm.inkTileSize===4&&pm.inkSelection?.selections>(before.inkSelection?.selections||0),
     lighting:pm.lighting===true,
-    framebuffer:pm.discardCount>(before.discardCount||0),
+    framebuffer:pm.discardCount>(before.discardCount||0)||pm.shadowColorDiscards>(before.shadowColorDiscards||0),
   };
   // Complete images and performance evidence even for a no-op. The
   // comparator still rejects inactive candidates rather than masking them.

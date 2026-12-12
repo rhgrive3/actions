@@ -55,3 +55,19 @@ export function discardNativeReflectionDepth(renderer,target,reflectionTexture){
   gl.invalidateFramebuffer(gl.DRAW_FRAMEBUFFER,[gl.DEPTH_ATTACHMENT]);
   return true;
 }
+
+// The pinned Three WebGLLights implementation samples depthTexture for PCF
+// (RG color is reserved for VSM). Never discard the sampled depth, never
+// touch cube/multisample targets, and reject an unexpected GL binding.
+export function discardNativeShadowColor(renderer,target,eligible){
+ if(!eligible||!target||!target.depthBuffer||!target.depthTexture?.isDepthTexture||
+    target.depthTexture.compareFunction==null||target.stencilBuffer||target.samples!==0||
+    target.isWebGLCubeRenderTarget||target.isWebGLArrayRenderTarget||target.isWebGL3DRenderTarget||
+    target.texture?.generateMipmaps!==false||renderer.getRenderTarget()!==target)return false;
+ const gl=renderer.getContext?.();
+ if(!gl||gl.isContextLost?.()||typeof gl.invalidateFramebuffer!=='function')return false;
+ const fbo=renderer.properties?.get?.(target)?.__webglFramebuffer;
+ if(!fbo||Array.isArray(fbo)||gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING)!==fbo)return false;
+ gl.invalidateFramebuffer(gl.DRAW_FRAMEBUFFER,[gl.COLOR_ATTACHMENT0]);
+ return true;
+}

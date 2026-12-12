@@ -1,3 +1,4 @@
+import { discardNativeShadowColor } from './resource-budget.mjs';
 // Source connections stay strict and compose after the existing gameplay layers.
 export function adaptResourceSource(rel, code, replace) {
   const patch = (before, after, label) => { code = replace(code, before, after, 'resource: ' + label); };
@@ -112,6 +113,15 @@ export function adaptResourceSource(rel, code, replace) {
       }`, 'last-use reflection depth discard experiment');
     patch('    U.uReflOn.value = 1;', '    this._reflPolicy = this._reflPendingPolicy; this._reflRenderedFrame = this._frameId;\n    U.uReflOn.value = 1;', 'commit successful reflection');
   }
+  if (rel === 'vendor/three/build/three.module.js') {
+    // At the true last use, before Three switches to another framebuffer.
+    // The native ShadowCache transaction alone authorizes this experiment.
+    patch('function WebGLShadowMap( renderer, objects, capabilities ) {',
+      discardNativeShadowColor.toString() + '\n\nfunction WebGLShadowMap( renderer, objects, capabilities ) {', 'shadow color discard helper');
+    patch('\t\t\t// do blur pass for VSM',
+      '\t\t\tif ( renderer._iwNativeShadowColorDiscard === true && lights.length === 1 && light.isDirectionalLight === true && this.type === PCFShadowMap && shadow.map.texture.format === RGBAFormat && discardNativeShadowColor( renderer, shadow.map, true ) ) {\n\t\t\t\trenderer._nativeShadowColorDiscards = ( renderer._nativeShadowColorDiscards || 0 ) + 1;\n\t\t\t}\n\n\t\t\t// do blur pass for VSM',
+      'last use of unused PCF shadow color');
+  }
   if (rel === 'src/core/shadowcache.js') {
     code = "import { beginShadowVisibilityPass, shadowVisibleForPass } from '../../patches/local-quality/shadow-visibility-pass.mjs';\n" + code;
     patch('  _checkMoved() {\n    let moved = false;', '  _checkMoved() {\n    const visibility = beginShadowVisibilityPass(this);\n    let moved = false;', 'pass-scoped ancestor visibility epoch');
@@ -135,6 +145,25 @@ export function adaptResourceSource(rel, code, replace) {
         }`;
     patch(casterTransaction, casterTransaction, 'validate authored first-pass caster restoration');
     code += '\ninstallDepthOnlyShadowCache(ShadowCache);\n';
+    code += `
+// Scope the authorization to the real native game's ShadowCache call,
+// including its static rebuild. Restore it even on an exceptional render.
+{
+ const renderNativeShadow = ShadowCache.prototype._render;
+ ShadowCache.prototype._render = function(sm, lights, scene, camera) {
+   if(!G.level?.native || scene!==G.scene || sm.type!==THREE.PCFShadowMap ||
+      new URLSearchParams(globalThis.location?.search || '').get('nativePerfExperiment')!=='framebuffer')
+     return renderNativeShadow.call(this,sm,lights,scene,camera);
+   const renderer=this.renderer,previous=renderer._iwNativeShadowColorDiscard;
+   renderer._iwNativeShadowColorDiscard=true;
+   try { return renderNativeShadow.call(this,sm,lights,scene,camera); }
+   finally {
+     if(previous===undefined)delete renderer._iwNativeShadowColorDiscard;
+     else renderer._iwNativeShadowColorDiscard=previous;
+   }
+ };
+}
+`;
   }
   return code;
 }
