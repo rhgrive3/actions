@@ -78,7 +78,7 @@ test('actual native shader keeps mural reads unreachable with a null deferred te
  const material=[new THREE.Texture(),null].map(m=>f.nativeInkMaterial(paint,m));
  const shaders=material.map(m=>{const shader={uniforms:{},vertexShader:shaderTemplates.physical.vertexShader,fragmentShader:shaderTemplates.physical.fragmentShader};m.onBeforeCompile(shader);return shader;});
  assert.equal(shaders[0].vertexShader,shaders[1].vertexShader);assert.equal(shaders[0].fragmentShader,shaders[1].fragmentShader);assert.deepEqual(material[0].defines,material[1].defines);
- assert.match(shaders[1].fragmentShader,/if \(\(-1\.0\) > -0\.5\)/);assert.equal(shaders[1].uniforms.uMural.value,null);
- const legacy=composed('src/world/levelMaterial.js');assert.match(legacy,/if \(vFaceFlags\.z > -0\.5\)/);assert.match(source,/await this\._prepareLegacyMurals\(layoutId, worldCurrent\)/);
+ assert.match(shaders[1].fragmentShader,/if \(\(\(-1\.0\) > -0\.5 && \(-1\.0\) < 11\.5\) \|\| marketFloorPrint\)/);assert.match(shaders[1].fragmentShader,/bool marketFloorPrint = abs\(\(-1\.0\) - 13\.0\) < 0\.5/);assert.equal(shaders[1].uniforms.uMural.value,null);
+ const legacy=composed('src/world/levelMaterial.js');assert.match(legacy,/if \(\(vFaceFlags\.z > -0\.5 && vFaceFlags\.z < 11\.5\) \|\| marketFloorPrint\)/);assert.match(source,/await this\._prepareLegacyMurals\(layoutId, worldCurrent\)/);
  material.forEach(m=>m.dispose());paint.texture.dispose();
 });

@@ -20,7 +20,7 @@ async function run(f,{hz,pitch,wall}){
   G.level=new f.Level(f.MAP_LAYOUTS.tidewater,f.map3ArtColliders(f.MAP_LAYOUTS.tidewater));G.physics=new f.Physics(G.level);
   G.match={playing:()=>true,canRespawn:()=>false,state:'playing',opts:{range:true}};
   const a=await f.make(),ch=a.character;a.setWeapon('s3-slosher-washtub');ch.onEvent=null;
-  a.pos.set(wall?-5:0,0,wall?-1.72:0);assert.equal(f.G.level.groundHeight(a.pos.x,a.pos.z,.1),0,'authored source actor starts on the actual MAP3 lower floor');a.aimYaw=a.yaw=0;a.aimPitch=pitch*Math.PI/180;
+  const basin=f.MAP_LAYOUTS.tidewater.map3Playable.floors.find(floor=>floor.id==='C_basin');a.pos.set(wall?-5:0,basin.y,wall?-1.72:0);assert.equal(f.G.level.groundHeight(a.pos.x,a.pos.z,basin.y+.1),basin.y,'authored source actor starts on the actual MAP3 lower floor');a.aimYaw=a.yaw=0;a.aimPitch=pitch*Math.PI/180;
   a.aimPoint.copy(a.pos).add(new THREE.Vector3(0,1.05,80));
   const rows=[],paint=[],fx=[],created=[],contacts=[],ps=G.projectiles,acquire=ps._new,step=ps._step;
   G.paint={sample:()=>0,splat:(at,radius,team,options)=>{paint.push({at:Array.from(at.toArray()),radius,team,owner:options?.claimOwner===a});return 0;}};
