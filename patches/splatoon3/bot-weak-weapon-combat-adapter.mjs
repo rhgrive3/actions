@@ -46,6 +46,19 @@ export function adaptBotWeakWeaponCombat(rel, code, replaceOnce) {
     'bot weak-weapon combat hook'
   );
 
+  // Wide Roller: replace only the native fight/paint selection. Keep
+  // refill, retreat, target acquisition and the aim-error model untouched.
+  code = replaceOnce(code,
+    "    if (this.mode !== 'refill' && this.mode !== 'retreat') this.mode = this.target ? 'fight' : 'paint';",
+    "    if (this.mode !== 'refill' && this.mode !== 'retreat') { const _wideResumePaint = selectWideRollerPaintMode(this, G, a); this.mode = this.target && !_wideResumePaint ? 'fight' : 'paint'; } else this._widePaintDisengaged = false;",
+    'wide roller legal stale sighting paint recovery'
+  );
+  code = replaceOnce(code,
+    '    this._chargerDropGroundY = NaN;\n',
+    '    this._chargerDropGroundY = NaN; this._widePaintDisengaged = false;\n',
+    'wide roller paint recovery reset'
+  );
+
   // Keep the existing retreat route and timing; only change Inkbrush locomotion.
   code = replaceOnce(
     code,
@@ -62,5 +75,5 @@ export function adaptBotWeakWeaponCombat(rel, code, replaceOnce) {
     'bot charger/splatling paint sweep cadence'
   );
 
-  return IMPORT + code;
+  return "import { selectWideRollerPaintMode } from '../../patches/splatoon3/runtime/bot-ai-roller.mjs';\n" + IMPORT + code;
 }
