@@ -35,3 +35,9 @@ Round 2: nine passes, eleven failures. Occlusion passed Eeltail (+5.074%), Mako 
 - No new claimed framebuffer win: a separate eligible render target must be identified and proven safe before this can be admitted. Do not manufacture a reflection pass or change a native stage's appearance simply to activate the counter.
 
 No production admission pending new replay results; the default path remains unchanged.
+
+## Round 4: exact occlusion fast rejection
+
+Round 3 replay 48910369016: 10/20 passed, all 140 compared views pixel-identical. Occlusion -0.566% mean (1/4 passed), fine ink +0.641% (3/4), lighting +0.104% (3/4), vertex sharing +1.253% (3/4), framebuffer 0/4 activated. The pass profile confirms native arena ink targets have no depth/stencil and the main world pass already has depth/stencil last-use invalidation; the sampled water reflection hook never executed. Do not add synthetic water or duplicate main-pass invalidation. No framebuffer win is established.
+
+Optimize occlusion rejection without broadening the certificate: each projected box corner must be contained in the final margin-expanded rectangle, so its cell must have a depth strictly less than that corner's depth. Reject immediately if not, or if the corner is outside the viewport. Keep the full eight-corner bounds and rectangle test for survivors. Precompute identical cell boundary values once per grid. Add focused regressions for early rejection and accepted certificates. This is an experimental candidate, not a measured FPS claim; exact image and throughput gates remain unchanged.
