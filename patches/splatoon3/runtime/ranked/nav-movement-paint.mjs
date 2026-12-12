@@ -449,9 +449,10 @@ export function applyRankedNavMovementPaint(brain, dt, move, target, goal, engin
   // does not dive there, and a swimming bot leaves it to the far probe.
   const swimming = a.form === 'squid' && brain._rkNavPrevState === 'swim';
   let blockSwimEntry = false;
+  let dryJustAhead = false;
   if (onOwnInk && swimming) {
     const near = ownInkJustAhead(brain, a, G, moveYaw);
-    if (near !== 'none') needTransitPaint = near === 'dry';
+    if (near !== 'none') needTransitPaint = dryJustAhead = near === 'dry';
   } else if (!needTransitPaint && onOwnInk && a.form !== 'squid') {
     const near = ownInkJustAhead(brain, a, G, moveYaw);
     if (near === 'none') blockSwimEntry = true;
@@ -465,7 +466,7 @@ export function applyRankedNavMovementPaint(brain, dt, move, target, goal, engin
   if (inHoldWindow) {
     if (brain._rkNavPrevState === 'paint' && (!alreadyOwnCorridor || paintElapsed < 0.28) && !airborne && inkFrac > minPaintInk) {
       needTransitPaint = true;
-    } else if (brain._rkNavPrevState === 'swim' && (onOwnInk || airborne) && !onEnemyInk && !(cache.fwdN > 0 && cache.fwdEnemy >= 0.25)) {
+    } else if (brain._rkNavPrevState === 'swim' && (onOwnInk || airborne) && !onEnemyInk && !dryJustAhead && !(cache.fwdN > 0 && cache.fwdEnemy >= 0.25)) {
       needTransitPaint = false;
     }
   }

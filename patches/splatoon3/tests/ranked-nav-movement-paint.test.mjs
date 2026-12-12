@@ -934,3 +934,21 @@ test('No turf just ahead while swimming: the far probe still decides', () => {
   applyRankedNavMovementPaint(brain, 1 / 60, move, { x: 0, y: 0, z: 20 }, goal, { mode: 'tower' }, {}, G, ctx);
   assert.equal(actor.intent.squid, true);
 });
+
+test('Dry ground just ahead surfaces a swimming bot inside the 0.4 s swim hold once the dive hold is over', () => {
+  for (const hz of [30, 60, 120, 144]) {
+    const { actor, brain, G, setEntryPaintState } = makeFixture({ groundTeam: 1, fwdOwn: 0.9 });
+    const move = makeMove(0, 1);
+    const goal = { pos: [0, 0, 20], action: 'ride' };
+    const ctx = { action: 'ride', horizontal: 20, weaponRange: 12 };
+    applyRankedNavMovementPaint(brain, 1 / hz, move, { x: 0, y: 0, z: 20 }, goal, { mode: 'tower' }, {}, G, ctx);
+    actor.form = 'squid';
+    // 0.35 s after the dive: past BOT_FORM_HOLD, inside the 0.4 s swim hold.
+    actor._s3BotForm = { squid: true, t: 0.35 };
+    setEntryPaintState(0.1, 0);
+    actor.pos.z = 0.5;
+    brain.t += 0.35;
+    applyRankedNavMovementPaint(brain, 1 / hz, move, { x: 0, y: 0, z: 20 }, goal, { mode: 'tower' }, {}, G, ctx);
+    assert.equal(actor.intent.squid, false, `${hz} Hz`);
+  }
+});
