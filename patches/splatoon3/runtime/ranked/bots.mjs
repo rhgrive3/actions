@@ -25,8 +25,22 @@ import { getWallClimbIndex, findWallClimbCandidate, updateRankedWallClimb, reset
 import { getNavTopologyCache, consumeAstarBudget, towerApproachPathFast, computeTowerBoardMove, computeTowerPoleOrbit, isDropEdgeProgressSafe, guardWaterEdgeVelocity, isDualiesWeapon, isLedgeJumpSafe } from './nav-reachability.mjs';
 const _navBoardScratch = { x: 0, y: 0, z: 0 };
 const DEFAULT_NAV_FLAGS = Object.freeze({ routes: true, paint: true, climb: true, reachability: true });
-// A ranked ledge hop needs this long without waypoint progress (BotBrain.noProg).
+// A ranked ledge hop needs this long without getting closer to the current
+// waypoint. BotBrain.noProg is not used: below about 1.44 m/s at 60 Hz it
+// counts a slow but steady approach as no progress.
 const LEDGE_HOP_STALL_SEC = 0.3;
+const LEDGE_PROGRESS_EPS = 0.03;
+// Seconds since the horizontal distance to `node` last shrank by LEDGE_PROGRESS_EPS.
+export function ledgeStallTime(brain, node, pos, dt) {
+  if (!node) { brain._ledgeNode = null; brain._ledgeStallT = 0; return 0; }
+  const hd = Math.hypot(node.x - pos.x, node.z - pos.z);
+  if (brain._ledgeNode !== node || !(hd >= brain._ledgeBest - LEDGE_PROGRESS_EPS)) {
+    brain._ledgeNode = node; brain._ledgeBest = hd; brain._ledgeStallT = 0;
+  } else {
+    brain._ledgeStallT = finite(brain._ledgeStallT, 0) + Math.max(0, finite(dt, 0));
+  }
+  return brain._ledgeStallT;
+}
 function navTacticsFlags(G) {
   const ab = G?.match?.opts?.navTacticsAblation;
   if (!ab) return DEFAULT_NAV_FLAGS;
@@ -921,8 +935,9 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, tea
     const node = G.nav?.nodes?.[brain.path?.[brain.pi]];
     // Slow alone is not stalled: turning or starting also drops below 1.2 m/s
     // and the native stepUp then walks the lip. Hop only after progress stops.
+    const stalled = ledgeStallTime(brain, node, a.pos, dt) > LEDGE_HOP_STALL_SEC;
     if (node && a.grounded && specialAllowsMain(a) && brain.jumpCd <= 0
-      && Math.hypot(a.vel.x, a.vel.z) < 1.2 && finite(brain.noProg, 0) > LEDGE_HOP_STALL_SEC
+      && Math.hypot(a.vel.x, a.vel.z) < 1.2 && stalled
       && Math.hypot(node.x - a.pos.x, node.z - a.pos.z) < 1.65
       && node.y - a.pos.y > 0.28
       && node.y - a.pos.y <= maxHopDy) {
