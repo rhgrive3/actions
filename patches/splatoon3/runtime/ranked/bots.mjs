@@ -1122,7 +1122,7 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, tea
       const sweepYaw = action === 'paint'
         ? baseYaw + Math.sin(brain.sweep || 0) * Math.min(0.55, paintProfile?.sweepAmp ?? 0.45)
         : wantYaw;
-      const stab = botStabilizeTurfAim(brain, G, a, rawFam, baseYaw, sweepYaw, wantPitch);
+      const stab = botStabilizeTurfAim(brain, G, a, rawFam, baseYaw, sweepYaw, wantPitch, dt);
       if (stab) {
         if (Number.isFinite(stab.yaw)) wantYaw = stab.yaw;
         if (Number.isFinite(stab.pitch)) wantPitch = stab.pitch;

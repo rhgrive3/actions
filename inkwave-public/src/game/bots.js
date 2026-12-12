@@ -154,7 +154,16 @@ export class BotBrain {
     const enemyVisible = this.target && this.seeTimer > 0;
     let fightDist = 0, idealYaw = 0, idealPitch = 0, aimDist = 6;
 
-    if ((this.mode === 'fight' || this.mode === 'retreat') && this.target) {
+    // Keep pursuing the last sighting, but after two missed perception ticks
+    // use the ordinary paint controls along the route. Preserve committed shots,
+    // charger lane holds, bomb releases and the ranked objective controller.
+    const runner = a.weaponRunner;
+    const paintRoute = this.mode === 'fight' && wantMove && !G.match.ranked &&
+      this._targetHidden() && this.lostTimer >= 0.4 && family !== 'charger' &&
+      !runner.charging && !runner.streaming && !runner.rolling && !runner.aimingSub &&
+      !runner.s3ReleaseHold && !runner.catalogState?.pending && !runner.catalogState?.canopyOpen &&
+      !this._bombAim && !this._releaseBomb && !a.specialActive && !a.climbing;
+    if (!paintRoute && (this.mode === 'fight' || this.mode === 'retreat') && this.target) {
       const t = this._trackedTarget();
       const dx = t.pos.x - a.pos.x, dz = t.pos.z - a.pos.z;
       const dist = Math.hypot(dx, dz);
@@ -182,6 +191,13 @@ export class BotBrain {
       wantYaw = idealYaw + e * (0.75 * botAimWander(this.t * 1.7 + this.ph1) + 2.4 * acq * this.acqSignY);
       wantPitch = idealPitch + e * 0.6 * (0.75 * botAimWander(this.t * 2.1 + this.ph2) + 1.6 * acq * this.acqSignP);
       if (this.mode === 'fight') {
+        // The yaw spring lags a constant turn by about 2 / omega seconds.
+        // Anticipate relative lateral motion, leaving the actual firing cone,
+        // projectile lead and difficulty-specific turn cap unchanged.
+        if (this.seeTimer > 1 + 1e-9 && dist > 1 && dist <= range * 1.1 && !this._bombAim && !a.specialActive) {
+          const angularRate = (dz * (t.vel.x - a.vel.x) - dx * (t.vel.z - a.vel.z)) / (dist * dist);
+          wantYaw += clamp(angularRate * 1.7 / (this.diff.aimOmega ?? 13), -0.22, 0.22);
+        }
         // movement in combat: keep preferred distance + eased strafing (+ swim in to close distance)
         const pref = family === 'charger' ? range * 0.8 : family === 'roller' ? 0.5 : range * 0.7;
         if (this.strafeT <= 0) { this.strafeT = 0.6 + Math.random() * 1.2; this.strafe = Math.random() < 0.5 ? -1 : 1; this.strafeAmp = 0.5 + Math.random() * 0.5; }
@@ -251,7 +267,7 @@ export class BotBrain {
         // retreat: swim away through own ink, keep eyes on the threat
         it.squid = true;
       }
-    } else if (this.mode === 'paint') {
+    } else if (this.mode === 'paint' || paintRoute) {
       // paint the ground ahead with a sweeping aim
       this.sweep += dt * (family === 'charger' ? 0.8 : 2.1);
       const sweepAmt = family === 'roller' ? 0 : 0.55;

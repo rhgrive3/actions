@@ -1,0 +1,87 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { fixture } from './source-fixture.mjs';
+import { botScorePaintCandidate, botStabilizeTurfAim } from '../runtime/bot-turf-paint.mjs';
+
+test('a nearby contested patch beats a distant matching patch even within the preferred band', () => {
+  const actor = { team: 0, weapon: { kind: 'shooter', range: 12 } };
+  const G = { level: { faces: Array(10) }, match: { mode: 'turf', time: 90 } };
+  const score = (d, enemy) => botScorePaintCandidate({}, G, actor, { x: d, y: 0, z: 0 },
+    d, .5, { n: 20, enemy, own: 0, empty: 1 - enemy }, 10);
+  assert.ok(score(9, .7) > score(18, .7));
+  assert.ok(score(18, .7) > score(9, 0));
+});
+
+test('paint sweep covers the same angle per second at 30, 60 and 120 Hz', () => {
+  const actor = { weapon: { kind: 'shooter', range: 12 } };
+  const angles = [30, 60, 120].map(hz => {
+    const brain = { _turfMultiCache: { multiActive: true, shapeActiveCount: 5,
+      flankBias: 0, nearOwn: 0, sectorNeed: [1, 1, 1, 1, 1] } };
+    for (let i = 0; i < hz / 5; i++)
+      botStabilizeTurfAim(brain, {}, actor, 'shooter', 0, 0, 0, 1 / hz);
+    return brain._shapeYawOff;
+  });
+  assert.ok(angles[0] > .1 && Math.max(...angles) - Math.min(...angles) < 1e-6, angles.join(', '));
+});
+
+async function setup() {
+  const f = await fixture({ fullRuntime: true, productionComposition: true, realProjectiles: true,
+    extraExports: "export { BotBrain } from './inkwave-public/src/game/bots.js';" });
+  const a = f.make('shooter'), e = f.make('shooter');
+  e.team = 1;
+  f.G.actors = [a, e];
+  f.G.paint.regionStats = (x, y, z, r, team, out) => Object.assign(out, { own: 0, enemy: .6, empty: .4, n: 20 });
+  a.pos.set(0, 0, 0);
+  a.isBot = true;
+  a.groundTeam = 1;
+  a.ink = 100;
+  a.lastDamage = 99;
+  e.pos.set(0, 0, 7);
+  const b = a.bot = new f.BotBrain(a, 'normal');
+  b.target = e;
+  b.react = 0;
+  b.seeTimer = 1.2;
+  b.aimYaw = 0;
+  b.bombCd = 10;
+  b._perceive = () => {};
+  b._steer = () => new f.THREE.Vector3(1, 0, 0);
+  b._pathTo = () => false;
+  return { a, b, e };
+}
+
+test('after losing sight, paint the route without aiming at the ghost or reading its live motion', async () => {
+  const { a, b, e } = await setup();
+  b.update(1 / 60);
+  b.seeTimer = .6;
+  b.lostTimer = .6;
+  b.target = new Proxy(e, { get(t, k) {
+    if (k === 'pos' || k === 'vel') assert.fail('hidden ' + k);
+    return t[k];
+  } });
+  let painted = false;
+  for (let i = 0; i < 45; i++) {
+    b.update(1 / 60);
+    if (a.intent.fire && b.aimYaw > .9) painted = true;
+  }
+  assert.ok(painted);
+  assert.equal(b.lastSeenPos.z, 7);
+  b.target = e;
+  b.seeTimer = 1.2;
+  for (let i = 0; i < 40; i++) b.update(1 / 60);
+  assert.ok(Math.abs(b.aimYaw) < .2);
+});
+
+test('visible lateral tracking counters self-strafe without bypassing reaction or the aim spring', async () => {
+  const { a, b } = await setup();
+  b.react = .5;
+  b.ph1 = b.ph2 = 0;
+  b.t = 0;
+  a.vel.x = -5;
+  for (const hz of [30, 60, 120]) {
+    b.aimYaw = b.aimYawV = 0;
+    b.update(1 / hz);
+    assert.equal(a.intent.fire, false);
+    assert.ok(b.aimYawV > 10 / hz && b.aimYawV <= b.diff.aimTurn);
+    assert.ok(b.aimYaw < .1);
+  }
+});

@@ -46,7 +46,7 @@ export function adaptBotTurfPaint(rel, code, replaceOnce) {
     "      const aheadStats = this._observePaintRegion('turf', _midX, _midY, _midZ, _midP.rMid);\n" +
     "      const _rawNeedPaint = aheadStats.n === 0 || aheadStats.own < 0.75;\n" +
     "      const _needPaint = botEvaluateTurfPaint(this, G, a, move, wantMove, _basePaintYaw, aheadStats, inkFrac);\n" +
-    "      const _turfAim = botStabilizeTurfAim(this, G, a, family, _basePaintYaw, wantYaw, wantPitch);\n" +
+    "      const _turfAim = botStabilizeTurfAim(this, G, a, family, _basePaintYaw, wantYaw, wantPitch, dt);\n" +
     "      wantYaw = _turfAim.yaw; wantPitch = _turfAim.pitch;\n" +
     "      const _pitchReady = botTurfPitchReady(this, a, _rawFam, wantPitch);\n" +
     "      this._turfPaintNeedPaint = _needPaint; this._turfPaintPitchReady = _pitchReady;\n" +
@@ -171,7 +171,10 @@ export function adaptBotTurfPaint(rel, code, replaceOnce) {
     code,
     '    const om = fighting ? (this.diff.aimOmega ?? 13) : 8;\n' +
     '    const maxRate = fighting ? (this.diff.aimTurn ?? 10) : 6;',
-    '    const _highResp = fighting || a.lastDamage < 0.35 || this._footPaint || (this._wallEscapeT || 0) > 0;\n' +
+    // Use the existing responsive spring during moving paint bursts. A slow
+    // spring filters out the sweep and stacks successive shots on one line.
+    "    const _sweeping = (this.mode === 'paint' || this.mode === 'ranked') && wantMove && it.fire && this._turfPaintNeedPaint;\n" +
+    '    const _highResp = fighting || _sweeping || a.lastDamage < 0.35 || this._footPaint || (this._wallEscapeT || 0) > 0;\n' +
     '    const om = fighting ? (this.diff.aimOmega ?? 13) : _highResp ? 11.5 : 7.5;\n' +
     '    const maxRate = fighting ? (this.diff.aimTurn ?? 10) : _highResp ? 9.0 : 5.2;',
     'bot turf 2-mode aim spring'

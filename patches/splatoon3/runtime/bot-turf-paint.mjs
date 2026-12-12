@@ -1136,7 +1136,7 @@ export function botEvaluateTurfPaint(brain, G, actor, move, wantMove, baseYaw, a
  * - Adds vertical pitch micro-nod ("視点を縦に振ると綺麗に塗れます" - MatchGuyのスプラ塾) when multi-sampling on sparse-droplet weapons.
  * - Smoothly biases yaw sweep toward unpainted flanks and damps sweep jitter during weapon post-shot lock.
  */
-export function botStabilizeTurfAim(brain, G, actor, family, baseYaw, currentWantYaw, currentWantPitch) {
+export function botStabilizeTurfAim(brain, G, actor, family, baseYaw, currentWantYaw, currentWantPitch, dt = 1 / 60) {
   if (brain?._disableTurfPaintPatch || actor?._disableTurfPaintPatch) {
     const out = brain._turfAimOut || (brain._turfAimOut = { yaw: 0, pitch: 0 });
     out.yaw = currentWantYaw;
@@ -1214,8 +1214,10 @@ export function botStabilizeTurfAim(brain, G, actor, family, baseYaw, currentWan
   if (cache?.multiActive && Number.isFinite(baseYaw)) {
     const sweepAmp = profile.sweepAmp;
     const wr = actor.weaponRunner;
+    const stepSec = Number.isFinite(dt) ? clampVal(dt, 0, 0.1) : 1 / 60;
+    const blend = 1 - Math.pow(0.75, stepSec * 60);
     const prevBias = brain._smoothFlankBias || 0;
-    const smoothBias = prevBias + (cache.flankBias - prevBias) * 0.25;
+    const smoothBias = prevBias + (cache.flankBias - prevBias) * blend;
     brain._smoothFlankBias = smoothBias;
 
     if (rawFamily === 'splatana') {
@@ -1252,13 +1254,13 @@ export function botStabilizeTurfAim(brain, G, actor, family, baseYaw, currentWan
       let off = Number.isFinite(brain._shapeYawOff) ? brain._shapeYawOff : 0;
       let dir = brain._shapeSweepDir === -1 ? -1 : 1;
       if (leftLim === rightLim) {
-        off += (leftLim - off) * 0.25;
+        off += (leftLim - off) * blend;
       } else {
         // Modulate angular scan speed by local unpainted need (faster across painted gaps, slower over dense unpainted)
         const sn = cache.sectorNeed;
         const normPos = effAmp > 1e-4 ? clampVal((off / effAmp) * 2 + 2, 0, 4) : 2;
         const localNeed = sn ? sn[Math.round(normPos)] : 0.5;
-        const baseStep = (Number.isFinite(profile.sweepRate) ? profile.sweepRate : 1.85) * (1 / 60);
+        const baseStep = (Number.isFinite(profile.sweepRate) ? profile.sweepRate : 1.85) * stepSec;
         const step = baseStep * (1.35 - 0.65 * clampVal(localNeed, 0, 1)) * (lockDamp < 1 ? 0.5 : 1.0);
         off += dir * step;
         if (off >= rightLim) { off = rightLim; dir = -1; }
@@ -1964,6 +1966,9 @@ export function botScorePaintCandidate(brain, G, actor, node, dist, progress, st
   const isTurfMode = (G?.match?.mode || G?.mode || 'turf') === 'turf';
 
   if (isTurfMode) {
+    // Prefer a reachable strip of opposing ink over crossing an entire
+    // plaza to reach a similarly dense patch. Reuse the existing local scan.
+    score += enemyFrac * 8 * clampVal((24 - dist) / 16, 0, 1);
     let teamLead = 0;
     const pObj = G?.paint;
     const ownTeamIdx = actor.team === 1 ? 1 : 0;
