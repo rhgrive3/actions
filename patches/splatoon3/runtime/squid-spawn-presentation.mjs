@@ -1,3 +1,5 @@
+import { installIntroRoster } from './turf-intro-portrait.mjs';
+
 // Squid Spawn presentation (Turf War): the floating spawner each player waits
 // on, the squid-shaped landing arrow and the launch prompt. Presentation only:
 // the aim target, launch, flight, armor and network state stay owned by
@@ -203,12 +205,17 @@ export function installSquidSpawnPresentation({ Actor, NetMatch, THREE, G, LANG,
     const marker = new THREE.Group(); marker.name = 's3SquidSpawnMarker';
     const rim = new THREE.Mesh(marks.rim, rimMat), fill = new THREE.Mesh(marks.fill, markerMat(actor.team));
     rim.renderOrder = 2; fill.renderOrder = 3; marker.add(rim, fill);
+    // The portrait can allocate these before the first native Actor.update.
+    // Keep a safe resting pose even if the cut is skipped. Only sync owns aim.
+    marker.visible = false;
+    pod.position.copy(actor.pos); pod.rotation.y = actor.team === 0 ? 0 : Math.PI;
     const rec = { pod, marker, launchedAt: -1, phase: null };
     ensureRoot()?.add(pod, marker);
     records.set(actor, rec);
     return rec;
   };
-  const drop = (actor, rec) => { rec.pod.removeFromParent(); rec.marker.removeFromParent(); records.delete(actor); };
+  const drop = (actor, rec) => { portraits.release(rec); rec.pod.removeFromParent(); rec.marker.removeFromParent(); records.delete(actor); };
+  const portraits = installIntroRoster(G, THREE, records, make, teamMat, drop);
   const showPrompt = text => {
     const doc = globalThis.document;
     if (!doc?.body) return;
@@ -284,6 +291,7 @@ export function installSquidSpawnPresentation({ Actor, NetMatch, THREE, G, LANG,
   };
   const update = A.update;
   A.update = function (dt) {
+    portraits.rewind(this);
     const result = update.call(this, dt);
     try { sync(this, dt); } catch (error) { console.warn('[INKWAVE squid spawn presentation]', error); }
     return result;
@@ -292,6 +300,7 @@ export function installSquidSpawnPresentation({ Actor, NetMatch, THREE, G, LANG,
   // Draw their spawners too, without running local physics or launch clocks.
   const applyRemote = NetMatch?.prototype.applyRemote;
   if (applyRemote) NetMatch.prototype.applyRemote = function (actor, dt) {
+    portraits.rewind(actor);
     const result = applyRemote.call(this, actor, dt);
     try { sync(actor, dt); } catch (error) { console.warn('[INKWAVE squid spawn presentation]', error); }
     return result;
