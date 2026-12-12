@@ -516,7 +516,7 @@ const EDITS = {
       '                if (sculptedPony) {\n' +
       '                  vec3 ash=vec3(0.46,0.438,0.382);\n' +
       '                  if (innerSpur) rindStart=max(rindStart,innerFold*(1.0-smoothstep(0.53,0.63,t))); iwPonyWell=max(iwPonyWell,0.24*rindStart);\n' +
-      '                  foldColor=innerSpur ? mix(leathery,mix(ash,vec3(0.80,0.735,0.645),1.0-smoothstep(0.54,0.63,t)),innerFold*(1.0-smoothstep(0.72,0.87,t))) : mix(leathery,ash,innerFold*smoothstep(0.36,0.58,t));\n' +
+      '                  foldColor=innerSpur ? mix(leathery,mix(ash,vec3(0.94,0.886,0.767),1.0-smoothstep(0.55,0.645,t)),innerFold*(1.0-smoothstep(0.72,0.87,t))) : mix(leathery,ash,innerFold*smoothstep(0.36,0.58,t));\n' +
       '                }\n' +
       '                diffuseColor.rgb=mix(inkBody,foldColor,rindStart);\n' +
       '                // Irregular circular pigment cells on the wide outer bulb, with a few larger soft rings below.\n' +
@@ -2021,8 +2021,8 @@ function iwAdaptPonyKnot(rel,code) {
       // mostly hidden by the warm exterior. Do not key pigment to the camera.
       if (short) {
         const edge=.32*sstep(.06,.62,N.getZ(i)-.42*N.getX(i));
-        const seat=sstep(.43,.64,-N.getY(i))*sstep(-.17,.18,N.getX(i));
-        returnMask[i]=-Math.max(edge,seat*sstep(.285,.339,t)*(1-sstep(.526,.644,t)));
+        const seat=sstep(.55,.758,-N.getY(i))*sstep(-.19,.16,N.getX(i));
+        returnMask[i]=-Math.max(edge,seat*sstep(.313,.366,t)*(1-sstep(.552,.65,t)));
       } else {
         const ventral=ponyReturn(i), face=sstep(-.08,.62,N.getX(i)+.38*N.getZ(i));
         returnAO[i]=ventral;
@@ -2032,7 +2032,7 @@ function iwAdaptPonyKnot(rel,code) {
   }
 `, 'Knot return from bind-pose surface');
     code = once(code, 'color: (q, i) => _c.setRGB(o.tm(tA[i]), o.suck, sA[i] * 0.5 + 0.5),', 'color: (q, i) => _c.setRGB(o.tm(tA[i]), o.tiedFinish === 2 ? -knotVentral(i) : returnMask ? returnMask[i] : o.tiedFinish === true ? -ponyReturn(i) : o.suck, sA[i] * 0.5 + 0.5),', 'Knot scoped ventral mask');
-    code = once(code, 'o.softEdge ? -2 : 0, ao[i]],', 'o.softEdge ? -2 : 0, o.tiedFinish === 2 ? lerp(ao[i],Math.max(ao[i],0.78),knotVentral(i)) : o.tiedFinish === true ? lerp(ao[i],Math.max(ao[i],0.85),returnAO ? returnAO[i] : ponyReturn(i)) : o.ponySculpt ? lerp(ao[i],Math.max(ao[i],0.84),-returnMask[i]) : ao[i]],', 'Knot underside retains contact shade at root');
+    code = once(code, 'o.softEdge ? -2 : 0, ao[i]],', 'o.softEdge ? -2 : 0, o.tiedFinish === 2 ? lerp(ao[i],Math.max(ao[i],0.78),knotVentral(i)) : o.tiedFinish === true ? lerp(ao[i],Math.max(ao[i],0.85),returnAO ? returnAO[i] : ponyReturn(i)) : o.ponySculpt ? lerp(ao[i],Math.max(ao[i],0.96),-returnMask[i]) : ao[i]],', 'Knot underside retains contact shade at root');
 
     code = once(code,'  const profile = (t) => {\n    let r = lerp(sd.r0, sd.r1 * 0.92,', `  const profile = (t) => {
     if (sd.ponySculpt) {
@@ -2249,9 +2249,9 @@ function buildHair(styleIdx, hatIdx = 0, browIdx = 0, lod = 'hero') {`, 'Knot cl
       // The un-hatted near fold gathers above the scalp. Seat its original
       // cuff on the common stalk, before the short lobe leaves the fold.
       const elastic=ruffledRing(.047,.011,13,.0014,10,44);
-      elastic.scale(1,1,.044/.047);
+      elastic.scale(1,.016/.011,.044/.047);
       elastic.rotateX(-.69);
-      elastic.translate(-.002,1.416,-.137);
+      elastic.translate(-.002,1.416-.005*Math.cos(.69),-.137+.005*Math.sin(.69));
       B.add(elastic,{ex:GEAR.fabric,color:_c.setRGB(.04,.055,.11),bone:hb(0,0)});
       return;
     }`, 'Seat bare Pony cuff on the gathered stalk');

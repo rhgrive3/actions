@@ -614,3 +614,47 @@ test('Pony distal recurve preserves both closed oriented tube surfaces at hero a
       'both welded seams and poles remain watertight with opposite half-edges');
   }
 });
+
+test('Pony elastic meets the gathered cap all the way around, not a long bare stem', async () => {
+  const {getHairStyle,THREE}=await sourceLoadedActorFixture({extraExports:"export {getHairStyle} from './src/game/character-geo.js';"});
+  for(const lod of ['hero','game']) {
+    const {attributes:{position,color,aTint},index}=getHairStyle({hair:4,hat:0,brows:0},lod).geo;
+    const cuff=[], cap=[], center=new THREE.Vector3(),point=i=>new THREE.Vector3().fromBufferAttribute(position,i);
+    // Fabric and scalp are separate surfaces. Exclude the shoulder that
+    // emerges through the band: its distance to the band is always zero.
+    for(let i=0;i<position.count;i++)if(aTint.getX(i)===-4 && position.getY(i)>1.3) {
+      const p=point(i); cuff.push(p); center.add(p);
+    }
+    assert.ok(cuff.length);
+    center.multiplyScalar(1/cuff.length);
+    for(let i=0;i<index.count;i+=3){
+      const a=index.getX(i), b=index.getX(i+1), c=index.getX(i+2);
+      if([a,b,c].every(j=>Math.abs(color.getX(j)-2.6)<1e-4))
+        cap.push(new THREE.Triangle(point(a),point(b),point(c)));
+    }
+    assert.ok(cap.length);
+    // Infer the elastic's tilt from its section rather than assuming
+    // world Y. A good fit in one profile can hide a long opposite gap.
+    let yy=0,yz=0,zz=0;
+    for(const p of cuff){
+      const y=p.y-center.y,z=p.z-center.z;
+      yy+=y*y;yz+=y*z;zz+=z*z;
+    }
+    const angle=.5*Math.atan2(-2*yz,zz-yy),axis=new THREE.Vector3(0,Math.cos(angle),Math.sin(angle));
+    const fits=offset=>{
+      const gaps=Array(8).fill(Infinity),nearest=new THREE.Vector3();
+      for(const p of cuff){
+        const tangent=axis.y*(p.z-center.z)-axis.z*(p.y-center.y);
+        const sector=Math.floor((Math.atan2(tangent,p.x-center.x)+Math.PI)*4/Math.PI)%8;
+        const moved=p.clone().addScaledVector(axis,offset);
+        for(const tri of cap){
+          tri.closestPointToPoint(moved,nearest);
+          gaps[sector]=Math.min(gaps[sector],moved.distanceToSquared(nearest));
+        }
+      }
+      return gaps.every(gap=>gap<=.010**2);
+    };
+    assert.ok(fits(0),'all eight sectors sit within .010 of the cap at '+lod);
+    assert.ok(!fits(.035),'lifting the elastic must expose a detectable stem');
+  }
+});
