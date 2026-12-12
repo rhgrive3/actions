@@ -1798,8 +1798,28 @@ function iwAdaptPonyKnot(rel,code) {
     return Math.max(base,0.92*returnFace);
   };
   const ponyReturn = i => sstep(-0.08,0.55,N.getZ(i)+0.39*N.getX(i)+0.21*N.getY(i));
+  // Slide the free end of the silver return under the outer taper, not the
+  // shared shoulder. A shear across the unmodified Y/Z section leaves the
+  // separation in profile and the original colour chart intact.
+  let returnMask = null;
+  if (o.ponySculpt && !o.ponyBulbCup) {
+    returnMask = new Float32Array(P.count);
+    const before = N.array.slice();
+    for (let i=0;i<P.count;i++) {
+      returnMask[i] = -sstep(-0.12,0.54,N.getX(i)+0.10*N.getY(i));
+      const depth = -P.getZ(i);
+      if (depth < .277) continue;
+      const slide = .016*sstep(.286,.326,depth)*sstep(1.357,1.325,P.getY(i));
+      P.setX(i,P.getX(i)-slide);
+    }
+    tube.geo.computeVertexNormals();
+    // Do not re-bake the authored normals above the adjacent one-ring.
+    for (let i=0;i<P.count;i++) if (-P.getZ(i)<.277) {
+      N.setXYZ(i,before[3*i],before[3*i+1],before[3*i+2]);
+    }
+  }
 `, 'Knot return from bind-pose surface');
-    code = once(code, 'color: (q, i) => _c.setRGB(o.tm(tA[i]), o.suck, sA[i] * 0.5 + 0.5),', 'color: (q, i) => _c.setRGB(o.tm(tA[i]), o.tiedFinish === 2 ? -knotVentral(i) : o.tiedFinish === true ? -ponyReturn(i) : o.ponySculpt ? -sstep(-0.12,0.54,N.getX(i)+0.10*N.getY(i)) : o.suck, sA[i] * 0.5 + 0.5),', 'Knot scoped ventral mask');
+    code = once(code, 'color: (q, i) => _c.setRGB(o.tm(tA[i]), o.suck, sA[i] * 0.5 + 0.5),', 'color: (q, i) => _c.setRGB(o.tm(tA[i]), o.tiedFinish === 2 ? -knotVentral(i) : o.tiedFinish === true ? -ponyReturn(i) : returnMask ? returnMask[i] : o.suck, sA[i] * 0.5 + 0.5),', 'Knot scoped ventral mask');
     code = once(code, 'o.softEdge ? -2 : 0, ao[i]],', 'o.softEdge ? -2 : 0, o.tiedFinish === 2 ? lerp(ao[i],Math.max(ao[i],0.78),knotVentral(i)) : o.tiedFinish === true ? lerp(ao[i],Math.max(ao[i],0.85),ponyReturn(i)) : ao[i]],', 'Knot underside retains contact shade at root');
 
     code = once(code,'  const profile = (t) => {\n    let r = lerp(sd.r0, sd.r1 * 0.92,', `  const profile = (t) => {
