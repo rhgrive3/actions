@@ -18,6 +18,7 @@ import path from 'node:path';
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { performance } from 'node:perf_hooks';
+import { readNativePrebuiltStage } from './lib/native-prebuilt-stage.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
@@ -281,6 +282,7 @@ export async function bootEngine(repoRoot) {
       export { stabilizeBotForm } from './patches/splatoon3/runtime/bot-form-stability.mjs';
       export { beginActorMotionTick } from './patches/splatoon3/runtime/actor-motion.mjs';
       export { softPushActor } from './patches/splatoon3/runtime/movement-physics.mjs';
+      export { NativeLevel, NativePhysics } from './patches/native-stages/runtime/engine.mjs';
     `,
   });
   f.context.structuredClone = structuredClone;
@@ -305,10 +307,15 @@ export async function bootEngine(repoRoot) {
 
   seenActorsByFixture.set(f, new WeakSet());
   headlessPaintByFixture.set(f, HeadlessPaint);
+  f.repoRoot = repoRoot;
   return { f, HeadlessPaint, stageCache: new Map() };
 }
 
+// Original-source stages from native-prebuilt/ (Git LFS) are named "native:<id>".
+export const NATIVE_STAGE_PREFIX = 'native:';
+
 function getOrBuildStage(f, stageCache, stageId) {
+  if (String(stageId).startsWith(NATIVE_STAGE_PREFIX)) return getOrBuildNativeStage(f, stageCache, stageId);
   const layout = f.MAP_LAYOUTS[stageId];
   assert.ok(layout, `unknown stageId: ${stageId}`);
   let cached = stageCache.get(stageId);
@@ -326,6 +333,30 @@ function getOrBuildStage(f, stageCache, stageId) {
     stageCache.set(stageId, cached);
   }
   return { ...cached, stageCold, stageBuildMs };
+}
+
+function getOrBuildNativeStage(f, stageCache, stageId) {
+  let cached = stageCache.get(stageId);
+  let stageCold = false;
+  let stageBuildMs = 0;
+  if (!cached) {
+    stageCold = true;
+    const t0 = performance.now();
+    const data = readNativePrebuiltStage(f.repoRoot || process.cwd(), stageId.slice(NATIVE_STAGE_PREFIX.length));
+    const level = new f.NativeLevel(data);
+    const physics = new f.NativePhysics(level);
+    const nav = new f.NavGraph(level, physics);
+    stageBuildMs = performance.now() - t0;
+    cached = { level, physics, nav };
+    stageCache.set(stageId, cached);
+  }
+  return { ...cached, stageCold, stageBuildMs };
+}
+
+// Native stages use the game's low-quality native paint layout (native-world.mjs:
+// 2048 atlas, density 18, 0.25 m cells); built-in stages keep the bench layout.
+function headlessPaintOptions(level) {
+  return level?.native ? { atlasSize: 2048, maxDensity: 18, cell: 0.25 } : { atlasSize: 1024, cell: 0.5 };
 }
 
 function getHeadlessPaintClass(f) {
@@ -465,7 +496,9 @@ function setupMatchContext(f, level, physics, nav, task, paintInstance) {
       const pz = pad.z ?? pad[2];
       const sx = px + Math.cos(ang) * 1.2;
       const sz = pz + Math.sin(ang) * 1.2;
-      const sy = level.groundHeight?.(sx, sz);
+      // Match start places actors at the deck height (match.js). On original-source
+      // stages a top-down ground probe can land on a roof above the deck instead.
+      const sy = level.native ? NaN : level.groundHeight?.(sx, sz);
       a.spawnAt(new THREE.Vector3(sx, Number.isFinite(sy) ? sy : py, sz), team === 0 ? 0 : Math.PI);
       a.invuln = 0;
       a.kidT = 5;
@@ -576,7 +609,7 @@ export function runMatchCore(f, stageCache, task) {
   const taskId = task.taskId ?? task.id;
   const HeadlessPaint = getHeadlessPaintClass(f);
   const { level, physics, nav, stageCold, stageBuildMs } = getOrBuildStage(f, stageCache, stageId);
-  const paint = new HeadlessPaint(makeHeadlessRenderer(THREE), level, { atlasSize: 1024, cell: 0.5 });
+  const paint = new HeadlessPaint(makeHeadlessRenderer(THREE), level, headlessPaintOptions(level));
   const { bots, lineups, ranked, rankedWorld, rankedEffects, checkRoster } = setupMatchContext(
     f, level, physics, nav, task, paint,
   );
@@ -715,7 +748,7 @@ export async function runMatchTraced(f, stageCache, task) {
   const HeadlessPaint = getHeadlessPaintClass(f);
   const TracingPaint = createTracingPaintClass(HeadlessPaint);
   const { level, physics, nav, stageCold, stageBuildMs } = getOrBuildStage(f, stageCache, stageId);
-  const paint = new TracingPaint(makeHeadlessRenderer(THREE), level, { atlasSize: 1024, cell: 0.5 });
+  const paint = new TracingPaint(makeHeadlessRenderer(THREE), level, headlessPaintOptions(level));
   const { bots, lineups, ranked, rankedWorld, rankedEffects, checkRoster } = setupMatchContext(
     f, level, physics, nav, task, paint,
   );
@@ -1034,6 +1067,8 @@ function computeHarnessBundleSha256() {
     path.join(path.dirname(__filename), 'lib/bot-validation-cohorts.mjs'),
     path.join(path.dirname(__filename), 'lib/bot-validation-stats.mjs'),
     path.join(path.dirname(__filename), 'lib/bot-trace.mjs'),
+    path.join(path.dirname(__filename), 'lib/bot-motion-audit.mjs'),
+    path.join(path.dirname(__filename), 'lib/native-prebuilt-stage.mjs'),
   ];
   for (const file of files) {
     if (fs.existsSync(file)) {

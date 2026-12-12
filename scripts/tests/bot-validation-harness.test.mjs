@@ -328,3 +328,50 @@ test('ext10 4869992760: applyActorSoftPush separates coincident actors (producti
   push([mk(0, 0, 0, { remote: true }), mk(0, 0, 0, { remote: true })]);
   assert.equal(calls.length, 0, 'both-remote pair still skipped');
 });
+
+test('ranked schedules accept original-source stages named native:<id> and still reject unknown stages', () => {
+  const tasks = buildRankedSchedule({ split: 'dev', durationSec: 90, modes: ['zones'], stages: ['native:manta', 'tidewater'], pairsPerMode: 2 });
+  verifyScheduleIntegrity(tasks);
+  assert.ok(tasks.some((t) => t.stage === 'native:manta'));
+  for (const stage of ['atlantis', 'native:', 'native:../manta', 'native:Manta']) {
+    const bad = buildRankedSchedule({ split: 'dev', durationSec: 90, modes: ['zones'], stages: [stage], pairsPerMode: 1 });
+    assert.throws(() => verifyScheduleIntegrity(bad), /unknown stage/, stage);
+  }
+});
+
+test('native prebuilt loader refuses LFS pointers and missing stages with the pull command', async () => {
+  const { readNativePrebuiltStage, nativePrebuiltAvailable } = await import('../benchmarks/lib/native-prebuilt-stage.mjs');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'native-prebuilt-'));
+  try {
+    fs.mkdirSync(path.join(root, 'native-prebuilt', 'manta'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'native-prebuilt', 'manta', 'stage.json'),
+      'version https://git-lfs.github.com/spec/v1\noid sha256:00\nsize 1\n');
+    assert.equal(nativePrebuiltAvailable(root, 'manta'), false);
+    assert.throws(() => readNativePrebuiltStage(root, 'manta'), /git lfs pull --include="native-prebuilt\/manta\/\*"/);
+    assert.throws(() => readNativePrebuiltStage(root, 'museum'), /missing or an LFS pointer/);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// Needs `git lfs pull --include="native-prebuilt/museum/*"`; skipped on checkouts without it.
+const museumPrebuilt = (await import('../benchmarks/lib/native-prebuilt-stage.mjs')).nativePrebuiltAvailable(process.cwd(), 'museum');
+test('native ranked match starts on the spawn deck (not on a roof found by a top-down ground probe)', { skip: !museumPrebuilt && 'native-prebuilt/museum not pulled' }, async () => {
+  const { spawnSync } = await import('node:child_process');
+  const script = `
+    import assert from 'node:assert/strict';
+    import { bootEngine, runMatchTraced } from './scripts/benchmarks/bot-validation-harness.mjs';
+    const { f, stageCache } = await bootEngine(process.cwd());
+    const task = { id: 'native_museum', blockId: 'native_museum', mode: 'zones', stage: 'native:museum', stageId: 'native:museum',
+      seed: 515151, flip: 0, durationSec: 1 / 60,
+      team0: ['shooter', 'charger', 's3-roller-wide', 's3-brush-normal'],
+      team1: ['shooter', 's3-charger-long', 's3-slosher-washtub', 's3-stringer-short'] };
+    const res = await runMatchTraced(f, stageCache, task);
+    assert.equal(res.ticksRun, 1);
+    const pads = f.G.level.spawnPads;
+    for (const a of f.G.actors) assert.ok(Math.abs(a.pos.y - pads[a.team].y) < 0.6, a.nid + ' y ' + a.pos.y + ' vs deck ' + pads[a.team].y);
+    assert.ok(res.actors[0].trace.motion, 'motion audit rows');
+  `;
+  const r = spawnSync(process.execPath, ['--experimental-vm-modules', '--input-type=module', '-e', script], { cwd: process.cwd(), encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr || r.stdout);
+});
