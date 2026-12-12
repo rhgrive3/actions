@@ -196,14 +196,15 @@ export function nativeOcclusionGrid(triangles,project,width,height,cols=64,rows=
   const sign=Math.sign(area),far=rawFar+0.0001;
   const loX=Math.max(0,cellX(Math.min(...p.map(v=>v[0])))),hiX=Math.min(cols-1,cellX(Math.max(...p.map(v=>v[0]))));
   const loY=Math.max(0,cellY(Math.min(...p.map(v=>v[1])))),hiY=Math.min(rows-1,cellY(Math.max(...p.map(v=>v[1]))));
-  const edges=p.map((v,i)=>{const w=p[(i+1)%p.length],dx=w[0]-v[0],dy=w[1]-v[1];return [v[0],v[1],dx,dy,Math.abs(dx)*my+Math.abs(dy)*mx+1e-9];});
+  const edges=p.map((v,i)=>{const w=p[(i+1)%p.length],dx=w[0]-v[0],dy=w[1]-v[1];return [v[0],v[1],dx,dy,Math.abs(dx)*my+Math.abs(dy)*mx+1e-9,sign*(-dy)>=0?0:1,sign*dx>=0?0:1];});
   for(let y=loY;y<=hiY;y++)for(let x=loX;x<=hiX;x++){
    const k=y*cols+x;if(depth[k]<=far)continue;
-   const x0=xEdges[x],x1=xEdges[x+1],y0=yEdges[y],y1=yEdges[y+1];
    let covered=true;
-   for(const [ax,ay,dx,dy,margin] of edges){
-    const sx=sign*(-dy)>=0?x0:x1,sy=sign*dx>=0?y0:y1;
-    if(sign*(dx*(sy-ay)-dy*(sx-ax))<=margin){covered=false;break;}
+   for(let edge=0;edge<edges.length;edge++){
+    const e=edges[edge],sx=xEdges[x+e[5]],sy=yEdges[y+e[6]];
+    // The chosen corner depends only on the edge, not on the grid cell.
+    // Keep the original arithmetic and margin comparison exactly.
+    if(sign*(e[2]*(sy-e[1])-e[3]*(sx-e[0]))<=e[4]){covered=false;break;}
    }
    if(covered)depth[k]=far;
   }
