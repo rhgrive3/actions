@@ -16,7 +16,9 @@ concurrency:
 jobs:
   replay:
     if: github.head_ref == 'perf/native-five-render-20261211' && github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ubuntu-latest
+    # Keep the A/B runtime on the supported Noble image; ubuntu-latest moved
+    # to 26.04 where the unrelated Microsoft apt feed failed with HTTP 403.
+    runs-on: ubuntu-24.04
     timeout-minutes: 55
     strategy:
       fail-fast: false
@@ -90,7 +92,12 @@ jobs:
       - name: Install pinned dependencies
         run: |
           npm install --no-save --no-package-lock --no-audit --no-fund esbuild@0.28.2 playwright@1.62.1 ws@8.22.0
-          npx playwright install --with-deps chromium
+          # Retry transient package/CDN failures, never continue after a failed install.
+          for attempt in 1 2 3; do
+            if npx playwright install --with-deps chromium; then break; fi
+            if [ "$attempt" = 3 ]; then exit 1; fi
+            sleep "$((attempt * 5))"
+          done
           python3 -m pip install numpy pillow
       - name: Test native geometry and unchanged physics contracts
         run: node --experimental-vm-modules --test patches/native-stages/tests/native-render-static.test.mjs patches/native-stages/tests/ink-chunks.test.mjs patches/local-quality/tests/native-framebuffer-discard.test.mjs
