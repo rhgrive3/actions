@@ -1,56 +1,62 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ledgeStallTime } from '../runtime/ranked/bots.mjs';
+import { ledgeStalled } from '../runtime/ranked/bots.mjs';
 
-// A slow but steady approach must not count as a stall at any update rate;
-// standing still at the lip must, after about the same time at any rate.
+// The ledge hop fires only when the distance to the current waypoint has not
+// changed by 3 cm, net, over the last 0.3 s. Every case runs at several update
+// rates so the decision does not depend on the frame interval.
 const node = { x: 0, y: 0.33, z: 0 };
-function approach(hz, speed, seconds) {
-  const brain = {}, dt = 1 / hz, pos = { x: 0, y: 0, z: -1.4 };
-  let peak = 0;
-  for (let i = 0; i < Math.round(seconds * hz); i++) {
-    pos.z = Math.min(0, pos.z + speed * dt);
-    peak = Math.max(peak, ledgeStallTime(brain, node, pos, dt));
+const RATES = [30, 60, 120, 144];
+function run(hz, seconds, zAt, brain = {}) {
+  const dt = 1 / hz, pos = { x: 0, y: 0, z: zAt(0) };
+  let first = NaN, any = false;
+  for (let i = 1; i <= Math.round(seconds * hz); i++) {
+    pos.z = zAt(i * dt);
+    if (ledgeStalled(brain, node, pos, dt)) { any = true; if (!Number.isFinite(first)) first = i * dt; }
   }
-  return peak;
+  return { first, any, brain };
 }
 
 test('slow approach toward a ledge node never reads as stalled', () => {
-  for (const hz of [30, 60, 120, 144]) for (const speed of [0.4, 0.9, 1.15]) {
-    assert.ok(approach(hz, speed, 1.2) < 0.3, `${hz} Hz at ${speed} m/s`);
+  for (const hz of RATES) for (const speed of [0.4, 0.9, 1.15]) {
+    assert.equal(run(hz, 1.2, t => Math.min(-0.05, -1.4 + speed * t)).any, false, `${hz} Hz at ${speed} m/s`);
   }
 });
 
-test('standing at the lip crosses 0.3 s at the same time for any update rate', () => {
-  for (const hz of [30, 60, 120, 144]) {
-    const brain = {}, dt = 1 / hz, pos = { x: 0, y: 0, z: -0.5 };
-    let t = 0, crossed = NaN;
-    for (let i = 0; i < hz; i++) { t += dt; if (ledgeStallTime(brain, node, pos, dt) > 0.3 && !Number.isFinite(crossed)) crossed = t; }
-    assert.ok(crossed > 0.3 && crossed < 0.3 + 2 / hz + 1e-9, `${hz} Hz crossed at ${crossed}`);
+test('standing at the lip reads as stalled once a full window has passed', () => {
+  for (const hz of RATES) {
+    const { first } = run(hz, 1, () => -0.5);
+    assert.ok(first >= 0.3 - 1e-9 && first < 0.3 + 2 / hz + 1e-9, `${hz} Hz first stalled at ${first}`);
   }
 });
 
-test('a new waypoint or renewed progress resets the stall time', () => {
-  const brain = {}, pos = { x: 0, y: 0, z: -0.5 };
-  for (let i = 0; i < 30; i++) ledgeStallTime(brain, node, pos, 1 / 60);
-  assert.ok(brain._ledgeStallT > 0.4);
-  assert.equal(ledgeStallTime(brain, { x: 1, y: 0.33, z: 0 }, pos, 1 / 60), 0);
-  for (let i = 0; i < 30; i++) ledgeStallTime(brain, node, pos, 1 / 60);
-  pos.z = -0.4;
-  assert.equal(ledgeStallTime(brain, node, pos, 1 / 60), 0);
-  assert.equal(ledgeStallTime(brain, null, pos, 1 / 60), 0);
+test('a bot wedged at the lip and jittering by more than 3 cm still reads as stalled', () => {
+  for (const hz of RATES) for (const amp of [0.04, 0.08]) {
+    const { first } = run(hz, 1.5, t => -0.5 + amp * Math.sin(2 * Math.PI * 3.1 * t));
+    assert.ok(first < 1.0, `${hz} Hz amplitude ${amp} first stalled at ${first}`);
+  }
+});
+
+test('backing off slowly is not a stall', () => {
+  for (const hz of RATES) for (const speed of [0.15, 0.5]) {
+    assert.equal(run(hz, 1.2, t => -0.5 - speed * t).any, false, `${hz} Hz backing at ${speed} m/s`);
+  }
 });
 
 test('a bot pushed back from the waypoint is not stalled while it walks back in', () => {
-  for (const hz of [30, 60, 120, 144]) {
-    const brain = {}, dt = 1 / hz, pos = { x: 0, y: 0, z: -1.4 };
-    while (pos.z < -0.6) { pos.z = Math.min(-0.6, pos.z + 0.9 * dt); ledgeStallTime(brain, node, pos, dt); }
-    pos.z = -0.95; // contact push-back on the same waypoint
-    let peak = ledgeStallTime(brain, node, pos, dt);
-    for (let i = 0; i < hz; i++) { pos.z = Math.min(0, pos.z + 0.9 * dt); peak = Math.max(peak, ledgeStallTime(brain, node, pos, dt)); }
-    assert.ok(peak < 0.3, `${hz} Hz peak ${peak}`);
-    // Standing still afterwards still reads as stalled.
-    let t = 0; for (let i = 0; i < hz; i++) t = ledgeStallTime(brain, node, pos, dt);
-    assert.ok(t > 0.3, `${hz} Hz still ${t}`);
+  for (const hz of RATES) {
+    // 0.9 m/s to 0.60 m, pushed to 0.95 m at 1 s, then 0.9 m/s again.
+    const z = t => t < 0.8889 ? -1.4 + 0.9 * t : t < 1 ? -0.6 : Math.min(-0.05, -0.95 + 0.9 * (t - 1));
+    assert.equal(run(hz, 1.9, z).any, false, `${hz} Hz`);
   }
+});
+
+test('a new waypoint, death or pause clears the window', () => {
+  const brain = {}, pos = { x: 0, y: 0, z: -0.5 };
+  for (let i = 0; i < 30; i++) ledgeStalled(brain, node, pos, 1 / 60);
+  assert.equal(ledgeStalled(brain, node, pos, 1 / 60), true);
+  assert.equal(ledgeStalled(brain, { x: 1, y: 0.33, z: 0 }, pos, 1 / 60), false);
+  for (let i = 0; i < 30; i++) ledgeStalled(brain, node, pos, 1 / 60);
+  assert.equal(ledgeStalled(brain, null, pos, 1 / 60), false);
+  assert.equal(ledgeStalled(brain, node, pos, 1 / 60), false);
 });
