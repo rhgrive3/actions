@@ -1,0 +1,167 @@
+{
+  "views": [
+    {
+      "view": "s3_front_oblique",
+      "align_landmarks": [
+        "eye_left",
+        "eye_right"
+      ],
+      "landmark_pick_error_px": 3,
+      "limitations": [
+        "Splatoon 3 frame 9 (t=0.300 s), relaxed front-oblique, compared to production yaw 20° with fixed camera and same depth ID-mask method before/after. Non-hair alignment does not remove the source game's pose/lens/anatomy differences. Second product lock excluded because of weapon occlusion; material quality needs independent visual review."
+      ],
+      "frames": [
+        {
+          "image": "../.tmp-hair-optical/refs/009-front-oblique-rest.png",
+          "label": "ref",
+          "source": "https://everyday-star.com/game/spla3lookschange/#toc3",
+          "landmarks": {
+            "eye_left": [155, 67],
+            "eye_right": [232, 66],
+            "ear_side": [292, 83],
+            "chin": [192, 116]
+          },
+          "masks": {
+            "left": {
+              "any_rgb": [
+                {
+                  "light": [35, 178],
+                  "r-g": [-15, 49],
+                  "g-b": [-100, 110]
+                },
+                {
+                  "g-b": [43, null],
+                  "r-g": [-18, 49],
+                  "light": [null, 225]
+                }
+              ],
+              "include": [
+                [
+                  [134, 83],
+                  [154, 86],
+                  [165, 142],
+                  [171, 189],
+                  [171, 229],
+                  [163, 245],
+                  [143, 241],
+                  [137, 230],
+                  [116, 219],
+                  [123, 157]
+                ]
+              ],
+              "largest": true,
+              "minimum_area": 20,
+              "seeds": [
+                [145, 190]
+              ]
+            },
+            "right": {
+              "any_rgb": [
+                {
+                  "light": [35, 178],
+                  "r-g": [-15, 49],
+                  "g-b": [-100, 110]
+                },
+                {
+                  "g-b": [43, null],
+                  "r-g": [-18, 49],
+                  "light": [null, 225]
+                }
+              ],
+              "include": [
+                [
+                  [232, 54],
+                  [257, 54],
+                  [270, 122],
+                  [282, 154],
+                  [305, 210],
+                  [303, 250],
+                  [267, 252],
+                  [244, 240],
+                  [240, 187],
+                  [246, 150]
+                ]
+              ],
+              "largest": true,
+              "minimum_area": 20,
+              "seeds": [
+                [271, 212]
+              ]
+            }
+          },
+          "crop": [64, 40, 464, 422]
+        },
+        {
+          "image": "../.tmp-hair-optical/before/0-0-idle-20.png",
+          "crop": [120, 205, 520, 640],
+          "label": "before",
+          "source": "11e5e70; actual ID mask same camera/pose as V3",
+          "landmarks": {
+            "eye_left": [120, 131],
+            "eye_right": [240, 132],
+            "ear_side": [315, 123],
+            "chin": [171, 181]
+          },
+          "masks": {
+            "right": {
+              "mask_image": "../.tmp-hair-optical/before/0-0-idle-20.mask.png",
+              "mask_crop": [120, 205, 520, 640],
+              "include": [
+                [
+                  [238, 99],
+                  [289, 98],
+                  [318, 211],
+                  [353, 298],
+                  [362, 398],
+                  [327, 415],
+                  [260, 408],
+                  [256, 360],
+                  [257, 270],
+                  [261, 201],
+                  [248, 154]
+                ]
+              ],
+              "minimum_area": 20,
+              "largest": true
+            }
+          }
+        },
+        {
+          "image": "../.tmp-hair-optical/after/0-0-idle-20.png",
+          "crop": [120, 205, 520, 640],
+          "label": "after",
+          "source": "Updated independent production model",
+          "landmarks": {
+            "eye_left": [120, 131],
+            "eye_right": [240, 132],
+            "ear_side": [315, 123],
+            "chin": [171, 181]
+          },
+          "masks": {
+            "right": {
+              "mask_image": "../.tmp-hair-optical/after/0-0-idle-20.mask.png",
+              "mask_crop": [120, 205, 520, 640],
+              "include": [
+                [
+                  [238, 99],
+                  [289, 98],
+                  [318, 211],
+                  [353, 298],
+                  [362, 398],
+                  [327, 415],
+                  [260, 408],
+                  [256, 360],
+                  [257, 270],
+                  [261, 201],
+                  [248, 154]
+                ]
+              ],
+              "minimum_area": 20,
+              "largest": true
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,3 +1,7 @@
+import { createHash } from 'node:crypto';
+import { adaptBobTempleRim } from '../patches/local-quality/bob-temple-rim-adapter.mjs';
+import { adaptBobUpperCuff } from '../patches/local-quality/bob-upper-cuff-adapter.mjs';
+import { adaptKnotVentralSeat } from '../patches/local-quality/knot-ventral-seat-adapter.mjs';
 import { adaptBlasterReticle } from '../patches/splatoon3/blaster-reticle-adapter.mjs';
 import { adaptMatchRecordings } from '../patches/splatoon3/match-recordings-adapter.mjs';
 import { adaptOwnerSfxRecordings } from '../patches/splatoon3/owner-sfx-recordings-adapter.mjs';
@@ -119,6 +123,14 @@ function adaptRollerBandParity(rel, code) {
 
 // Keep the tested source path identical to the production build's adapters.
 export function adaptBuildSource(rel, code, options = {}) {
+  // The sealed text-only character test projects the pre-Bob/Knot raw shape.
+  // It predates those owners, so their anchors do not exist in this input.
+  // The normal publisher does not request this historical projection.
+  const frozenShape = options.reviewedPreBobKnotGeo === true;
+  if (frozenShape && (rel !== 'src/game/character-geo.js' ||
+      createHash('sha256').update(code).digest('hex') !== '1e8b8874385b3a429ceb10e043c0234f60615a7de0c08cfcab4a58d460994179')) {
+    throw new Error('Historical character projection requires the exact reviewed raw shape');
+  }
   // Source lives under inkwave-public/, whereas compiled modules share the
   // versioned site's root with patches/. Keep direct Node imports working and
   // remap exactly this import in published output.
@@ -245,6 +257,11 @@ export function adaptBuildSource(rel, code, options = {}) {
   if (options.auditFixes20261122 !== false) code = adaptAuditFixes20261122(rel, code, replaceOnce);
   if (options.nonWasmWaste !== false) code = adaptNonWasmWaste(rel, code, replaceOnce);
   if (options.touchMenuContextStability !== false) code = adaptTouchMenuContextStability(rel, code, replaceOnce);
+  code = adaptBobTempleRim(rel, code, replaceOnce);
+  if (!frozenShape) {
+    code = adaptBobUpperCuff(rel, code, replaceOnce);
+    code = adaptKnotVentralSeat(rel, code, replaceOnce);
+  }
   return code;
 }
 

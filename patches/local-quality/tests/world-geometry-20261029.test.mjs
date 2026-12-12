@@ -5,6 +5,7 @@ import {adaptBuildSource} from '../../../scripts/inkwave-source-composition.mjs'
 import {sourceLoadedActorFixture} from '../../splatoon3/tests/source-loaded-actor-fixture.mjs';
 import {adoptReviewedHairDetail} from './reviewed-hair-detail.mjs';
 import {adoptReviewedCharacterShape,restoreReviewedCharacterShape} from './reviewed-character-shape.mjs';
+import {adaptS3HairLook} from '../s3-hair-look-adapter.mjs';
 const hash=source=>createHash('sha256').update(source).digest('hex');
 const frozenBytes=fs.readFileSync(new URL('./fixtures/queue-world-geometry-before-20261029.json',import.meta.url));
 assert.equal(hash(frozenBytes),'b0a9d75d934d5e56d90f4e3d81252fbb64c2980dbf5e49bb35d245ca1f33b061','immutable complete pre-world-geometry fixture');
@@ -29,7 +30,9 @@ function adoptReviewedSquidVariantCache(source){
 }
 const shapedCharacterGeo=adoptReviewedCharacterShape(frozen['src/game/character-geo.js']);
 const baseline={...frozen,
- 'src/game/character-geo.js':adoptReviewedSquidVariantCache(shapedCharacterGeo),
+ // The S3 hair look deliberately cuts points into the cap's fringe edge. Give
+ // the frozen kernels that same reviewed shape edit, as with fdb74165 above.
+ 'src/game/character-geo.js':adaptS3HairLook('src/game/character-geo.js',adoptReviewedSquidVariantCache(shapedCharacterGeo)),
  'src/game/character-hair.js':adoptReviewedHairDetail(frozen['src/game/character-hair.js']),
 };
 const extraExports="export {getHairStyle,getKidShared,HAIR_STYLE_NAMES,HAT_KINDS} from './src/game/character-geo.js'; export {TentacleSurface} from './src/game/character-hair.js';";

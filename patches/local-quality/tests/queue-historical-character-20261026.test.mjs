@@ -35,10 +35,10 @@ const baseline=(rel,source)=>{
 const candidate=(rel,source)=>adaptBuildSource(rel,source);
 // Only the frozen textual boundary uses the preceding composition. Runtime
 // geometry and pose cases below still compare the complete default pipeline.
-function historicalOwnerCandidate(rel,source){
- const prior=adaptBuildSource(rel,source,{queueVisualWorld20261031:false,queueUiAudio20261031:false,queueWeapons20261031:false,dualiesStanceSpread:false,reviewedHotpaths20261107:false,auditFixes20261122:false,nonWasmWaste:false});
+function historicalOwnerCandidate(rel,source,reviewedPreBobKnotGeo=false){
+ const prior=adaptBuildSource(rel,source,{queueVisualWorld20261031:false,queueUiAudio20261031:false,queueWeapons20261031:false,dualiesStanceSpread:false,reviewedHotpaths20261107:false,auditFixes20261122:false,nonWasmWaste:false,reviewedPreBobKnotGeo});
  const replay=adaptReviewedHotpaths20261107(rel,adaptDualiesStanceSpread(rel,adaptQueueWeapons20261031(rel,adaptQueueUiAudio20261031(rel,adaptQueueVisualWorld20261031(rel,prior))),replaceOnce),replaceOnce);
- assert.equal(adaptNonWasmWaste(rel,adaptAuditFixes20261122(rel,replay,replaceOnce),replaceOnce),candidate(rel,source),rel+' complete later queue replay retains the default production composition');
+ assert.equal(adaptNonWasmWaste(rel,adaptAuditFixes20261122(rel,replay,replaceOnce),replaceOnce),adaptBuildSource(rel,source,{reviewedPreBobKnotGeo}),rel+' complete later queue replay retains composition for the selected source epoch');
  return prior;
 }
 const pair=rel=>[baseline(rel,raw(rel)),candidate(rel,raw(rel))];
@@ -134,12 +134,46 @@ test('eyeball ring reuse observes cornea mutation between eyes and preserves acc
 // than discarding historical parity when the compositor adds reviewed changes.
 const characterWeaponBefore="  _animWeapon(dt, s, w) {\n    let near = true;\n    if (this.inWorld && !this.isLocal && G.camera) near = G.camera.position.distanceToSquared(this.root.position) < 15 * 15;\n    // a far-tier kid holds the merged weapon, decimated like the body (a 4–6k-tri gun on a 60 px kid is all waste)\n    const farT = this.lod.tier === T_FAR && this.lod.to < 0;\n    if (farT) near = false;\n    for (let x = w; x; x = x.left) {\n      if (x.farDec === farT) continue;\n      x.farDec = farT;\n      x.bodyFar.geometry = farT ? farGeometry(x.def.body, 700) : x.def.body; x.inkFar.geometry = farT ? farGeometry(x.def.ink, 300) : x.def.ink;\n    }\n";
 const characterWeaponAfter="  // Weapon contact poses also need this frame's representation before anchor\n  // application. Keep the native selection and far geometry preparation here.\n  _weaponPresentationNear(w) {\n    let near = true;\n    if (this.inWorld && !this.isLocal && G.camera) near = G.camera.position.distanceToSquared(this.root.position) < 15 * 15;\n    // a far-tier kid holds the merged weapon, decimated like the body (a 4–6k-tri gun on a 60 px kid is all waste)\n    const farT = this.lod.tier === T_FAR && this.lod.to < 0;\n    if (farT) near = false;\n    for (let x = w; x; x = x.left) {\n      if (x.farDec === farT) continue;\n      x.farDec = farT;\n      x.bodyFar.geometry = farT ? farGeometry(x.def.body, 700) : x.def.body; x.inkFar.geometry = farT ? farGeometry(x.def.ink, 300) : x.def.ink;\n    }\n    return near;\n  }\n\n  _animWeapon(dt, s, w) {\n    const near = this._weaponPresentationNear(w);\n";
+// Twin's oblique cut face is a later optional tube-kernel owner. Reverse
+// only its three exact changes for historical text parity. Runtime cases
+// below still use the full emitted kernel and assert identical default tubes.
+function restoreReviewedTwinTerminal(source) {
+ const roundedLoop =
+  'for (let j = 1; j < tipSteps; j++) { const a = (j / tipSteps) * Math.PI * 0.5; ring(ts[ts.length - 1], Math.cos(a), tipLen * Math.sin(a)); rings++; }';
+ const rounded = '  '+roundedLoop+'\n  pole(ts[ts.length - 1], tipLen);';
+ const cut = [
+  '  if (opts.bluntTip) {',
+  '    ring(ts[ts.length - 1], 0.95, r1 * 0.13, (opts.tipCant ?? 0) * 0.60); rings++;',
+  '    ring(ts[ts.length - 1], 0.78, r1 * 0.21, opts.tipCant ?? 0); rings++;',
+  '    pole(ts[ts.length - 1], r1 * 0.21);',
+  '  } else {',
+  '    '+roundedLoop,
+  '    pole(ts[ts.length - 1], tipLen);',
+  '  }'
+ ].join('\n');
+ const writtenVector = axisShift =>
+  '      pos.push(P.x + O.x * x + B.x * y + T.x * '+axisShift+', P.y + O.y * x + B.y * y + T.y * '+axisShift+', P.z + O.z * x + B.z * y + T.z * '+axisShift+');';
+ const edits = [
+  ['  const ring = (t, scale, shift) => {','  const ring = (t, scale, shift, cant = 0) => {'],
+  [writtenVector('shift'),'      const endOffset = cant ? shift + cant * (0.48 * x + 0.66 * y) : shift;\n'+writtenVector('endOffset')],
+  [rounded,cut],
+ ];
+ let historical=source;
+ for(const [before,after] of [...edits].reverse()) {
+  assert.throws(()=>replaceOnce(historical.replace(after,''),after,before,'missing Twin terminal edit'),/expected exactly one/);
+  assert.throws(()=>replaceOnce(historical+'\n'+after,after,before,'duplicate Twin terminal edit'),/expected exactly one/);
+  historical=replaceOnce(historical,after,before,'reverse Twin terminal edit');
+ }
+ const replay=edits.reduce((text,[before,after])=>replaceOnce(text,before,after,'replay Twin terminal edit'),historical);
+ assert.equal(replay,source,'Twin terminal restores and replays the complete optional kernel owner');
+ return historical;
+}
 test('historical character source retains independently pinned input and both later owner anchors (text only)',()=>{
  assert.equal(sha(oracleBytes),'8a9fb6e48fb8078e73e6a8a0a7156ac97792378390409dba063113abaceddf77','frozen fixture bytes');
  for(const[rel,entry]of Object.entries(oracle.modules)){
   assert.equal(sha(entry.source),entry.sha256,rel);const emitted=historicalOwnerCandidate(rel,raw(rel));parse(emitted,{ecmaVersion:'latest',sourceType:'module'});
   const beforeRender=reverseReviewedRenderQueueOwner(rel==='src/game/character.js'?restorePortraitOwner(emitted):emitted,rel);
-  const next=rel==='src/game/character.js'?reverseReviewedMotionEpoch(beforeRender,'character'):rel==='src/game/character-hair.js'?restoreCurrentHairDetail(beforeRender):beforeRender;
+  const next=rel==='src/game/character.js'?reverseReviewedMotionEpoch(beforeRender,'character'):rel==='src/game/character-hair.js'?restoreCurrentHairDetail(restoreReviewedTwinTerminal(beforeRender)):beforeRender;
   if(rel==='src/game/character-outfit.js'){
    assert.equal(next,raw(rel),'current direct outfit source remains authoritative');assert.equal(adaptHistoricalCharacter20261026(rel,next),next);
   }else{
@@ -310,10 +344,16 @@ test('later render owner reverses all 18 exact hunks and rejects missing, repeat
    const restoredCurrent=adoptReviewedCharacterShape(renderOwnerRaw,'raw');
    assert.equal(restoredCurrent,currentRaw,'complete reviewed current shape is preserved');
    assert.equal(candidate(rel,restoredCurrent),candidate(rel,currentRaw),'shape handoff recomposes the complete default production owner');
-   assert.equal(sha(historicalOwnerCandidate(rel,currentRaw)),'d08fef1125204550b50023ab19cac07125b744d3d0dfd36f20b5c7f82185d611','separately reviewed current shape and render successor');
+   assert.equal(sha(historicalOwnerCandidate(rel,currentRaw)),'1cebdf2b1ae3ccccda9aae794c567c3ada8f4c7b3b71761e23ab99d1e214461c','separately reviewed current owner (multi-angle hairstyle silhouettes, joined Crest roll, stepped crown and fuller Wave lock)');
    for(const changed of [currentRaw+'\n',currentRaw.slice(1)])assert.throws(()=>restoreReviewedCharacterShape(changed,'raw'),/complete raw character shape input epoch/);
   }
-  const composed=historicalOwnerCandidate(rel,renderOwnerRaw);
+  const frozenShape=rel==='src/game/character-geo.js';
+  if(frozenShape) {
+   for(const changed of [currentRaw,renderOwnerRaw+'\n',renderOwnerRaw.slice(1)])
+    assert.throws(()=>adaptBuildSource(rel,changed,{reviewedPreBobKnotGeo:true}),/exact reviewed raw shape/);
+   assert.throws(()=>adaptBuildSource('src/game/character-mats.js',renderOwnerRaw,{reviewedPreBobKnotGeo:true}),/exact reviewed raw shape/);
+  }
+  const composed=historicalOwnerCandidate(rel,renderOwnerRaw,frozenShape);
   const current=rel==='src/game/motion/source-controller.js'?restoreReviewedFirefightBudgetSourceController(composed):
    rel==='src/game/character.js'?restorePortraitOwner(composed):composed;
   if(rel==='src/game/character.js') {
