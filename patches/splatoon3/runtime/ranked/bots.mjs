@@ -26,6 +26,31 @@ import { getNavTopologyCache, consumeAstarBudget, towerApproachPathFast, compute
 const _navBoardScratch = { x: 0, y: 0, z: 0 };
 const _contestFarSide = { x: 0, y: 0, z: 0 };
 const DEFAULT_NAV_FLAGS = Object.freeze({ routes: true, paint: true, climb: true, reachability: true });
+// A ranked ledge hop needs the horizontal distance to the current waypoint to
+// have changed by less than LEDGE_PROGRESS_EPS over the last LEDGE_HOP_STALL_SEC
+// (net, either way). A bot wedged at a lip, still or jittering, reads as stalled;
+// one approaching, re-approaching after a push-back, or backing off does not.
+// BotBrain.noProg is not used: below about 1.44 m/s at 60 Hz it counts a slow
+// but steady approach as no progress.
+const LEDGE_HOP_STALL_SEC = 0.3;
+const LEDGE_PROGRESS_EPS = 0.03;
+export function ledgeStalled(brain, node, pos, dt) {
+  if (!node) { brain._ledgeNode = null; brain._ledgeHist = null; return false; }
+  const hd = Math.hypot(node.x - pos.x, node.z - pos.z);
+  if (brain._ledgeNode !== node || !Array.isArray(brain._ledgeHist)) {
+    brain._ledgeNode = node; brain._ledgeHist = []; brain._ledgeClock = 0;
+  }
+  const h = brain._ledgeHist;
+  const step = Math.max(0, finite(dt, 0));
+  // A hitch as long as the window says nothing about what happened inside it.
+  if (step >= LEDGE_HOP_STALL_SEC) h.length = 0;
+  const now = brain._ledgeClock = finite(brain._ledgeClock, 0) + step;
+  h.push(now, hd);
+  // Keep the newest sample at least one window old as the reference.
+  while (h.length >= 4 && h[2] <= now - LEDGE_HOP_STALL_SEC) h.splice(0, 2);
+  if (now - h[0] < LEDGE_HOP_STALL_SEC) return false;
+  return Math.abs(h[1] - hd) < LEDGE_PROGRESS_EPS;
+}
 function navTacticsFlags(G) {
   const ab = G?.match?.opts?.navTacticsAblation;
   if (!ab) return DEFAULT_NAV_FLAGS;
@@ -941,8 +966,11 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, tea
   let dualiesLedgeFireSuppress = false;
   if (!alreadyRiding && !(engine.mode === 'rainmaker' && action === 'carry')) {
     const node = G.nav?.nodes?.[brain.path?.[brain.pi]];
+    // Slow alone is not stalled: turning or starting also drops below 1.2 m/s
+    // and the native stepUp then walks the lip. Hop only after progress stops.
+    const stalled = ledgeStalled(brain, node, a.pos, dt);
     if (node && a.grounded && specialAllowsMain(a) && brain.jumpCd <= 0
-      && Math.hypot(a.vel.x, a.vel.z) < 1.2
+      && Math.hypot(a.vel.x, a.vel.z) < 1.2 && stalled
       && Math.hypot(node.x - a.pos.x, node.z - a.pos.z) < 1.65
       && node.y - a.pos.y > 0.28
       && node.y - a.pos.y <= maxHopDy) {
@@ -1287,6 +1315,8 @@ export function installRankedBots(api = {}) {
       this._rankedRole = undefined;
       this._rankedFocusMode = undefined;
       this._rankedRoleSwitchReason = undefined;
+      // Death, super jump or a paused match: do not carry stall time across.
+      ledgeStalled(this, null);
       if (!actor?.alive) {
         this.mode = 'paint';
         this.refillUntil = 0;
