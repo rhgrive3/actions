@@ -9,7 +9,12 @@ import {chromium} from 'playwright';
 import {sandboxBrowserOptions} from './lib/inkwave-sandbox-browser.mjs';
 const option=(key,fallback)=>{const i=process.argv.indexOf(key);return i<0?fallback:process.argv[i+1];};
 const site=path.resolve(option('--site','_site')),out=path.resolve(option('--evidence-dir','.browser-evidence/turf-intro'));
-const map=option('--map','tidewater'),frames=[0,100,208,209,300,398,399,420,436,456,500,577,578,610,650,720];
+const map=option('--map','tidewater');
+const frameList=option('--frames','0,100,208,209,300,398,399,420,436,456,500,577,578,610,650,720');
+if(!/^(0|[1-9]\d*)(,(0|[1-9]\d*))*$/.test(frameList))throw Error('Expected comma-separated frame numbers for --frames');
+const frames=frameList.split(',').map(Number);
+if(frames.some((frame,i)=>!Number.isSafeInteger(frame)||frame>3600||(i>0&&frame<=frames[i-1])))
+ throw Error('Frames must be strictly increasing and within the first 3600 ticks');
 if(['/tmp','/var/tmp','/dev/shm'].some(p=>out===p||out.startsWith(p+'/')))throw Error('Use persistent evidence storage');
 fs.mkdirSync(out,{recursive:true});
 const manifest=JSON.parse(fs.readFileSync(path.join(site,'inkwave-build.json'),'utf8'));

@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import * as THREE from '../../../inkwave-public/vendor/three/build/three.module.js';
 
-async function fixture(customData=null) {
+async function fixture(customData=null,options={}) {
   const context = vm.createContext({ console });
   const make = values => new vm.SyntheticModule(Object.keys(values), function () {
     for (const [key, value] of Object.entries(values)) this.setExport(key, value);
@@ -25,7 +25,7 @@ async function fixture(customData=null) {
   ]);
   const object = { active: true, material: 'concrete', vo: 0, vc: 3, io: 0, ic: 3, collidable: true };
   const data = { vertices, indices: new Uint32Array([0, 1, 2]), manifest: { materials: {}, objects: [object] } };
-  return { display: module.namespace.nativeDisplay(customData||data, new Map(), 'high'), vertices, nativeNormalCones:module.namespace.nativeNormalCones, compactNativeIndices:module.namespace.compactNativeIndices, installNativeDisplayCulling:module.namespace.installNativeDisplayCulling, specializeNativeSourceAmbient:module.namespace.specializeNativeSourceAmbient };
+  return { display: module.namespace.nativeDisplay(customData||data, new Map(), 'high',options), vertices, nativeRenderOptimizationAdmitted:module.namespace.nativeRenderOptimizationAdmitted,compactNativeDisplayGeometry:module.namespace.compactNativeDisplayGeometry,nativeOpaqueMaterialFingerprint:module.namespace.nativeOpaqueMaterialFingerprint, nativeOcclusionGrid:module.namespace.nativeOcclusionGrid,prepareNativeOcclusionTopology:module.namespace.prepareNativeOcclusionTopology,nativeTriangleOccludesBox:module.namespace.nativeTriangleOccludesBox,nativeCacheReorder:module.namespace.nativeCacheReorder,nativeCacheShareVertices:module.namespace.nativeCacheShareVertices,nativeCacheMisses:module.namespace.nativeCacheMisses,nativeReuseInkLighting:module.namespace.nativeReuseInkLighting,nativeNormalCones:module.namespace.nativeNormalCones, compactNativeIndices:module.namespace.compactNativeIndices, installNativeDisplayCulling:module.namespace.installNativeDisplayCulling, specializeNativeSourceAmbient:module.namespace.specializeNativeSourceAmbient };
 }
 
 test('normal cones conservatively certify every incident triangle, including transformed views',async()=>{
@@ -238,4 +238,190 @@ test('native display handles alternating colour/reflection/shadow cameras and pr
  g.index.clearUpdateRanges();g.index.onUploadCallback();assert.ok(g.index.array,'dynamic selections retain CPU storage');
  culler.dispose();assert.equal(mesh.onBeforeRender,beforeRender);assert.equal(mesh.onBeforeShadow,beforeShadow);
  g.dispose();mesh.material.dispose();
+});
+
+test('occlusion certificates require full box containment, depth separation and finite positive clip W',async()=>{
+ const {display,nativeTriangleOccludesBox:occludes}=await fixture();display.dispose();
+ const tri=[[-.9,-.9,-.5],[.9,-.9,-.5],[0,.9,-.5]],box=[[-.05,-.05,.2],[.05,.05,.3]],project=v=>[...v,1];
+ assert.equal(occludes(tri,box,project,1024,768),true);
+ assert.equal(occludes([tri[0],tri[2],tri[1]],box,project,1024,768),true);
+ assert.equal(occludes(tri,[[.8,.8,.2],[.9,.9,.3]],project,1024,768),false);
+ assert.equal(occludes(tri,[[-.05,-.05,-.6],[.05,.05,-.4]],project,1024,768),false);
+ assert.equal(occludes(tri,box,v=>[...v,-1],1024,768),false);
+ assert.equal(occludes([tri[0],tri[0],tri[2]],box,project,1024,768),false);
+ assert.equal(occludes(tri,box,v=>[v[0],v[1],NaN,1],1024,768),false);
+});
+test('cache ordering preserves exact oriented triangles and only accepts modeled improvement',async()=>{
+ const {display,nativeCacheReorder:reorder,nativeCacheMisses:misses}=await fixture();display.dispose();
+ const rows=[];for(let r=0;r<8;r++)for(let j=0;j<12;j++)rows.push(j*3,j*3+1,j*3+2);
+ const index=Uint32Array.from(rows),original=index.slice(),result=reorder(index);
+ assert.ok(result);assert.deepEqual(index,original);assert.ok(misses(result.index,16)<misses(index,16));assert.ok(misses(result.index,32)<=misses(index,32));
+ const triangles=a=>Array.from({length:a.length/3},(_,i)=>Array.from(a.slice(i*3,i*3+3)).join(',')).sort();
+ assert.deepEqual(triangles(result.index),triangles(index));
+ assert.equal(reorder(new Uint32Array([0,1,2])),null);
+});
+test('lighting reuse retains original computation and refuses unfamiliar layouts',async()=>{
+ const {display,nativeReuseInkLighting:rewrite}=await fixture();display.dispose();
+ const f='void main() {\nvec3 Tf = normalize(vFaceTan - vWNorm * dot(vFaceTan, vWNorm)), Bf = cross(vWNorm, Tf);\ngInkCol = inkCol;\nvec3 T = normalize(vFaceTan - vWNorm * dot(vFaceTan, vWNorm));\n  vec3 Bt = cross(vWNorm, T);\nfloat a=dot(gInkCol, LW);\n}';
+ const out=rewrite(f);
+ assert.notEqual(out,f);assert.match(out,/iwFaceT=Tf;iwFaceB=Bf;/);assert.match(out,/vec3 T=iwFaceT;vec3 Bt=iwFaceB;/);
+ assert.match(out,/float a=iwInkLuma;/);assert.equal(rewrite('void main() {}'),'void main() {}');
+});
+
+test('screen coverage grid never fills uncovered cells, gaps or nearer geometry',async()=>{
+ const {display,nativeOcclusionGrid:grid}=await fixture();display.dispose();
+ const project=v=>[...v,1],tri=[[-.95,-.95,-.6],[.95,-.95,-.6],[0,.95,-.6]];
+ const a=grid([tri],project,1024,768);
+ assert.ok(a.covered>0);
+ assert.equal(a.hidden([[-.04,-.04,.1],[.04,.04,.2]]),true);
+ assert.equal(a.hidden([[-.04,-.04,-.8],[.04,.04,-.7]]),false);
+ assert.equal(a.hidden([[.8,.8,.1],[.85,.85,.2]]),false);
+ assert.equal(a.hidden([[-1.1,-.05,.1],[-.95,.05,.2]]),false);
+ const b=grid([[[-.99,-.95,-.4],[-.12,-.95,-.4],[-.55,.95,-.4]],[[.12,-.95,-.5],[.99,-.95,-.5],[.55,.95,-.5]]],project,1024,768);
+ assert.equal(b.hidden([[-.58,-.1,.2],[-.52,.1,.3]]),true);
+ assert.equal(b.hidden([[.52,-.1,.2],[.58,.1,.3]]),true);
+ assert.equal(b.hidden([[-.58,-.1,.2],[.58,.1,.3]]),false,'holes between occluders must remain open');
+ assert.equal(grid([tri],v=>[...v,-1],1024,768).covered,0);
+ assert.equal(grid([tri],v=>[v[0],v[1],1.1,1],1024,768).covered,0);
+});
+test('composed guarded halo and normal tangent reuse retain the degenerate-frame fallback',async()=>{
+ const {display,nativeReuseInkLighting:rewrite}=await fixture();display.dispose();
+ const halo='vec3 Tf0 = vFaceTan - vWNorm * dot(vFaceTan, vWNorm); float TfL = dot(Tf0, Tf0);\n        vec3 Tf = TfL > 1e-6 ? Tf0 * inversesqrt(TfL) : normalize(cross(abs(vWNorm.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0), vWNorm));\n        vec3 Bf = cross(vWNorm, Tf);';
+ const normal='vec3 T0 = vFaceTan - vWNorm * dot(vFaceTan, vWNorm); float TL = dot(T0, T0);\n  vec3 T = TL > 1e-6 ? T0 * inversesqrt(TL) : normalize(cross(abs(vWNorm.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0), vWNorm));\n  vec3 Bt = cross(vWNorm, T);';
+ const input='void main() {\ngInkCol = inkCol;\nif(halo>0.0){'+halo+'}\n'+normal+'\nfloat a=dot(gInkCol, LW);\n}';
+ const output=rewrite(input);
+ assert.match(output,/iwTL > 1e-6 \? iwT0 \* inversesqrt\(iwTL\)/);
+ assert.match(output,/vec3 Tf=iwFaceT,Bf=iwFaceB;/);assert.match(output,/vec3 T=iwFaceT;vec3 Bt=iwFaceB;/);
+ assert.equal((output.match(/normalize\(cross\(abs\(vWNorm.y\)/g)||[]).length,1);
+ assert.equal((output.match(/iwInkLuma=dot\(gInkCol,/g)||[]).length,1);
+});
+
+test('exact shared-edge convex walls certify cells across the diagonal but not disconnected walls',async()=>{
+ const {display,nativeOcclusionGrid:grid}=await fixture();display.dispose();
+ const a=[-.9,-.9,-.4],b=[.9,-.9,-.4],c=[.9,.9,-.4],d=[-.9,.9,-.4],project=v=>[...v,1],box=[[-.3,-.3,.1],[.3,.3,.2]];
+ const whole=grid([[a,b,c],[a,c,d]],project,1024,768);
+ assert.equal(whole.mergedQuads,1);assert.equal(whole.hidden(box),true);
+ const gap=grid([[a,b,c],[[a[0]-.01,a[1],a[2]],[c[0],c[1]+.01,c[2]],d]],project,1024,768);
+ assert.equal(gap.mergedQuads,0);assert.equal(gap.hidden(box),false);
+ const sameSide=grid([[a,b,c],[a,c,[.5,-.5,-.4]]],project,1024,768);
+ assert.equal(sameSide.mergedQuads,0);
+});
+
+test('cache sharing preserves full vertex records and exact primitive order',async()=>{
+ const {display,nativeCacheShareVertices:share}=await fixture();display.dispose();
+ const base=[1,2,3,0,1,0,0,0],other=[2,2,3,0,1,0,1,0],third=[1,2,4,0,1,0,0,1];
+ const vertices=new Float32Array([...base,...other,...third,...base,...other,...third]);
+ const original=new Uint32Array([0,1,2,3,4,5]),cones=new Uint8Array([1,2,3,1,2,3]);
+ const result=share(original,vertices,cones);
+ assert.ok(result);assert.deepEqual(Array.from(result.index),[0,1,2,0,1,2]);
+ assert.deepEqual(Array.from(original),[0,1,2,3,4,5]);
+ for(let i=0;i<original.length;i++){
+  const before=original[i],after=result.index[i];
+  assert.deepEqual(vertices.slice(before*8,before*8+8),vertices.slice(after*8,after*8+8));
+  assert.equal(cones[before],cones[after]);
+ }
+ const distinct=vertices.slice();distinct[3*8+6]=-0;
+ const signed=share(original,distinct,cones);assert.ok(signed);assert.equal(signed.index[3],3);
+ const differentCone=cones.slice();differentCone[4]=99;
+ const separate=share(original,vertices,differentCone);assert.ok(separate);assert.equal(separate.index[4],4);
+ assert.equal(share(original,vertices,new Uint8Array([1,2,3,4,5,6])),null);
+ const invalid=vertices.slice();invalid[0]=NaN;assert.equal(share(original,invalid,cones),null);
+});
+
+test('coverage rejection skips remaining corner projection without weakening depth or raster margins',async()=>{
+ const {display,nativeOcclusionGrid:grid}=await fixture();display.dispose();
+ let calls=0;const project=v=>{calls++;return [...v,1];};
+ const g=grid([[[-.95,-.95,-.6],[.95,-.95,-.6],[0,.95,-.6]]],project,1024,768);
+ calls=0;assert.equal(g.hidden([[.8,.8,.1],[.85,.85,.2]]),false);assert.equal(calls,1);
+ calls=0;assert.equal(g.hidden([[-.04,-.04,-.8],[.04,.04,-.7]]),false);assert.equal(calls,1);
+ calls=0;assert.equal(g.hidden([[-.04,-.04,.1],[.04,.04,.2]]),true);assert.equal(calls,8);
+ assert.equal(g.hidden([[-.04,-.04,.1],[1,.04,.2]]),false);
+});
+
+test('prepared authored edge topology handles changing clip validity without stale occlusion',async()=>{
+ const {display,nativeOcclusionGrid:grid,prepareNativeOcclusionTopology:prepare}=await fixture();display.dispose();
+ const a=[-.9,-.9,-.4],b=[.9,-.9,-.4],c=[.9,.9,-.4],d=[-.9,.9,-.4],e=[0,.8,-.2];
+ const triangles=[[a,b,c],[a,c,d],[a,c,e]],topology=prepare(triangles);
+ const middle=[[-.2,-.2,.2],[.2,.2,.4]];
+ for(const project of [v=>[...v,1],v=>v===e?[...v,-1]:[...v,1],v=>v===d?[...v,-1]:[...v,1]]){
+  const cached=grid(null,project,1024,768,64,48,topology);
+  const fresh=grid(triangles.filter(tri=>tri.every(v=>project(v)[3]>0)),project,1024,768);
+  assert.equal(cached.mergedQuads,fresh.mergedQuads);assert.equal(cached.covered,fresh.covered);
+  for(let y=-.8;y<.8;y+=.1)for(let x=-.8;x<.8;x+=.1){
+   const box=[[x,y,.1],[x+.03,y+.03,.2]];
+   assert.equal(cached.hidden(box),fresh.hidden(box));
+  }
+ }
+ const clipped=v=>v===e?[...v,-1]:[...v,1];
+ const wall=grid(null,clipped,1024,768,64,48,topology);
+ assert.equal(wall.mergedQuads,1);assert.equal(wall.hidden(middle),true);
+ assert.equal(grid(null,v=>[...v,1],1024,768,64,48,topology).mergedQuads,0);
+});
+
+
+test('exact display compaction preserves bitwise corner attributes, cone values and winding',async()=>{
+ const {display,compactNativeDisplayGeometry:compact}=await fixture();display.dispose();
+ const row=[0,0,0,0,1,0,0,0],b=[1,0,0,0,1,0,1,0],c=[0,0,1,0,1,0,0,1];
+ const v=new Float32Array([...row,...b,...c,...row,...b,...c,...row,...row,...row]);
+ v[7*8]=-0;
+ const idx=new Uint32Array([0,2,1,3,5,4,6,7,8]),cone=new Uint8Array([10,20,30,10,20,30,11,10,10]);
+ const g=new THREE.BufferGeometry(),inter=new THREE.InterleavedBuffer(v,8);
+ for(const [name,size,offset] of [['position',3,0],['normal',3,3],['uv',2,6]])g.setAttribute(name,new THREE.InterleavedBufferAttribute(inter,size,offset));
+ g.setAttribute('nativeNormalCone',new THREE.BufferAttribute(cone,1,true));g.setIndex(new THREE.BufferAttribute(idx,1));
+ g.computeBoundingSphere();const originalSphere=g.boundingSphere.clone();
+ const proof=compact(g);assert.ok(proof&&proof.after<proof.before);
+ const bits=new Uint32Array(v.buffer),after=new Uint32Array(g.attributes.position.data.array.buffer),ni=g.index.array;
+ for(let k=0;k<idx.length;k++){
+  assert.deepEqual(Array.from(after.subarray(ni[k]*8,ni[k]*8+8)),Array.from(bits.subarray(idx[k]*8,idx[k]*8+8)));
+  assert.equal(g.attributes.nativeNormalCone.array[ni[k]],cone[idx[k]]);
+ }
+ assert.ok(g.boundingSphere.equals(originalSphere));
+ assert.equal(ni[0],ni[3]);assert.notEqual(ni[0],ni[6]);assert.notEqual(ni[0],ni[7]);g.dispose();
+});
+test('opaque material fingerprint preserves future high profile and channel identity',async()=>{
+ const {display,nativeOpaqueMaterialFingerprint:fp}=await fixture();display.dispose();
+ const a={albedo:'a.png',maps:{normal:'n.png',roughness:'r.png'},channels:{roughness:'r'}};
+ assert.equal(fp(a),fp({...a,maps:{roughness:'r.png',normal:'n.png'}}));
+ assert.notEqual(fp(a),fp({...a,channels:{roughness:'g'}}));
+ assert.notEqual(fp(a),fp({...a,maps:{normal:'different.png',roughness:'r.png'}}));
+ assert.notEqual(fp({tint:'#000000'}),fp({tint:'#ffffff'}));
+});
+
+test('optional native display optimization shares compatible opaque materials without crossing spatial cells',async()=>{
+ const row=(x,y,z)=>[x,y,z,0,1,0,0,0];
+ const objects=[],vv=[],ii=[];
+ for(const [i,x,material] of [[0,1,'a'],[1,3,'b'],[2,70,'a'],[3,75,'b']]){
+  objects.push({name:'object'+i,active:true,material,vo:vv.length/8,vc:4,io:ii.length,ic:6,collidable:true});
+  vv.push(...row(x,0,0),...row(x,0,1),...row(x+1,0,0),...row(x,0,0));
+  ii.push(0,1,2,3,1,2);
+ }
+ const data={vertices:new Float32Array(vv),indices:new Uint32Array(ii),manifest:{materials:{a:{tint:'#ffffff'},b:{tint:'#ffffff'}},objects}};
+ const original=await fixture(data),candidate=await fixture(data,{optimization:true});
+ assert.equal(candidate.display.optimizationMetrics.materialAliases,1);
+ assert.equal(candidate.display.group.children.length,2);
+ assert.equal(candidate.display.group.children[0].material,candidate.display.group.children[1].material);
+ assert.equal(candidate.display.optimizationMetrics.verticesRemoved,4);
+ assert.equal(candidate.display.group.children.reduce((n,m)=>n+m.geometry.index.count,0),ii.length);
+ assert.deepEqual(Array.from(data.indices),ii);
+ original.display.dispose();candidate.display.dispose();
+});
+
+test('native render admission permits only the measured source and iPad high profile',async()=>{
+ const {display,nativeRenderOptimizationAdmitted:admit}=await fixture();display.dispose();
+ const sha='27f6ed7271c652d7a2f6306ed7ebd9ea46076affd9edecb30d5a607ba4a520ad',mobile={ios:true,ipad:true,touch:true};
+ assert.equal(admit('mako',sha,'high',mobile),true);
+ assert.equal(admit('mako',sha,'high',mobile,true),false);
+ for(const stage of ['eeltail','bluefin','robo','undertow','wahoo','airport','hammerhead','humpback','museum','barnacle','sturgeon','urchin','inkblot','mincemeat','manta','hagglefish','flounder','scorch','umami','crableg','shipshape','brinewater'])
+  assert.equal(admit(stage,sha,'high',mobile,false),false,stage);
+ for(const q of ['low','medium','ultra',undefined])assert.equal(admit('mako',sha,q,mobile),false);
+ for(const m of [undefined,{}, {...mobile,ios:false},{...mobile,touch:false},{...mobile,ipad:false}])assert.equal(admit('mako',sha,'high',m),false);
+ assert.equal(admit('mako','different','high',mobile),false);
+});
+
+test('narrow index compaction rejects WebGL2 restart sentinel before rewriting attributes',async()=>{
+ const {display,compactNativeDisplayGeometry:compact}=await fixture();display.dispose();
+ const g=new THREE.BufferGeometry(),inter=new THREE.InterleavedBuffer(new Float32Array(65536*8),8);
+ for(const [name,size,offset] of [['position',3,0],['normal',3,3],['uv',2,6]])g.setAttribute(name,new THREE.InterleavedBufferAttribute(inter,size,offset));
+ const index=new THREE.BufferAttribute(new Uint16Array([0,1,65535]),1);g.setIndex(index);
+ assert.equal(compact(g),null);assert.equal(g.index,index);assert.equal(g.attributes.position.data,inter);g.dispose();
 });

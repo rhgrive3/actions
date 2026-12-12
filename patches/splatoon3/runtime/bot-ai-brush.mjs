@@ -321,9 +321,30 @@ export function resolveBrushArchetype(weapon) {
 
 /**
  * Returns the effective combat reach for a Brush weapon, breaking the legacy roller=6m cap.
+ * DUEL-20261211-BRUSH-EFFREACH (scoped to Octobrush only): for the normal
+ * (Octobrush) archetype this returns the pre-existing archetype maxReach (8.6m,
+ * blame 33531def6b "1.9-line effective") as a Bot DECISION threshold for starting
+ * combat flicks, instead of the legacy Math.max(arch.maxReach, weapon.range*1.04)
+ * (=10.92m at the catalog range 10.5). This is not catalog physics: brush
+ * weapon.range derives from MainEffectiveRangeUpParam.BaseDistance, swing
+ * packets fly range=Infinity, and catalog damage falls off smoothly well past
+ * 8.6m (normal 40dmg@3.3m -> 20dmg@14.3m in SwingUnitGroupParam), so a landed
+ * 9-10m flick still deals ~30dmg. The threshold is supported only by measured
+ * Bot hit rates in logic-only duels (base 8f1c018, seeds 13101..13808, harness
+ * combat volleys): Octobrush 8-9m 11/24=46% (11.8 dmg/volley), 9-10m 10/30=33%
+ * (9.9), 10-11m 7/33=21% (4.8), 9-12m band 20/81=25% (6.0 dmg/volley) vs 7-8m
+ * 17/27=63% (21.6). On an independent set (101..808, reviewer re-parse) the
+ * 9-10m bin instead hit 59% in base, so the threshold is a probability/exposure
+ * trade-off whose net duel effect for Octobrush was measured positive
+ * (+0.171 K/D on 13101..13808, +0.201 on 101..808; reports/inkwave-bot-weapon-duel-20261211.md), not a reach
+ * limit. Inkbrush had no consistent net effect (+0.048 / -0.143 on those sets)
+ * and Painbrush's legacy formula already equals its cap (max(11.4, 10.5*1.04)
+ * =11.4), so mini/heavy keep the legacy formula byte-for-byte in decisions.
+ * Regression test: patches/splatoon3/tests/bot-brush-20261211.test.mjs.
  */
 export function resolveBrushCombatRange(weapon) {
   const arch = resolveBrushArchetype(weapon);
+  if (arch.id === 'normal') return arch.maxReach;
   const wr = Number.isFinite(weapon?.range) && weapon.range > 0 ? weapon.range : arch.maxReach;
   return Math.max(arch.maxReach, wr * 1.04);
 }
@@ -952,11 +973,14 @@ export function applyBrushCombat(brain, G, actor, dt, move, ctx) {
     st.combatPauseT = Math.max(0, st.combatPauseT - stepDt);
   }
 
-  // Effective reach respects live weapon.range without ever mutating weapon stats
-  const weaponRange = Number.isFinite(actor.weapon?.range) && actor.weapon.range > 0
-    ? actor.weapon.range
-    : arch.maxReach;
-  const maxReach = Math.max(arch.maxReach, weaponRange * 1.04);
+  // Single source of truth for sections 2/3/3b/5/6/8 below
+  // (DUEL-20261211-BRUSH-EFFREACH: wired through
+  // resolveBrushCombatRange instead of duplicating arch.maxReach inline;
+  // Octobrush-only threshold, mini/heavy legacy — see that function's comment
+  // for the honest hit-rate justification). Navigation is untouched: the
+  // dispatcher still derives its managed window from weapon.range directly.
+  // Decision only; weapon stats untouched.
+  const maxReach = resolveBrushCombatRange(actor.weapon);
 
   // O(1) human zigzag lateral sign & amplitude modulation
   const baseSide =
@@ -1214,7 +1238,15 @@ export function applyBrushCombat(brain, G, actor, dt, move, ctx) {
   if (onOwnInk && (dist > maxReach || inkFrac < arch.minCombatInk + 0.06)) {
     it.squid = true;
   } else if (onEnemyInk && inkFrac > 0.14 && (dist > maxReach || !aimOk) && cooldown <= EPS && !prevFire) {
-    // Stuck on enemy ink while closing in or re-acquiring aim: fresh-edge foot-clearing flick
+    // Stuck on enemy ink while closing in or re-acquiring aim: fresh-edge foot-clearing flick.
+    // DUEL-20261211-BRUSH-EFFREACH: this section-8 paint flick is deliberately
+    // NOT gated by the combat-flick threshold above (section 7) for any archetype —
+    // on enemy ink the brush cannot swim, so flicking forward paints its own footing
+    // to move/swim on; it is not a damaging attack attempt. Suppressing it beyond
+    // 8.6m for Octobrush only (Variant B, tested and rejected) changed exploration
+    // K/D by -0.014 vs this behaviour (hit% 66.6->62.7, 9-12m band damage 483->92
+    // on seeds 13101..13808; reports/inkwave-bot-weapon-duel-20261211.md), so the paint flick stays. Claims about
+    // the 8.6m threshold therefore say "combat flick" (section 7), never "no flick".
     it.fire = true;
     it.squid = false;
   }

@@ -67,7 +67,10 @@ export function adaptBotNavigation(rel, code, once) {
 
   _pickPaintGoal() {`, 'qualify skipped waypoint');
   patch('      if (o === a || !o.alive) continue;\n      const dx = a.pos.x - o.pos.x',
-    '      if (o === a || !o.alive || Math.abs(o.pos.y - a.pos.y) > 1.2) continue;\n      const dx = a.pos.x - o.pos.x', 'separate only nearby floors');
+    // Teammates only, as the source comment says: the loop also read every enemy's live position,
+    // hidden ones included (anti-cheat trace audit blindTargetPosReadTicks, 2026-12-11), and an enemy
+    // within 1.4 m pushed the Bot sideways.
+    '      if (o === a || !o.alive || o.team !== a.team || Math.abs(o.pos.y - a.pos.y) > 1.2) continue;\n      const dx = a.pos.x - o.pos.x', 'separate only from teammates on nearby floors');
   // Run after the jump owner and edge guard, so dry wall admission can use
   // ordinary human jumps and never manufactures painted ownership.
   patch('    if (this._needJump && this.jumpCd <= 0 && a.grounded) { it.jump = true; this.jumpCd = 0.6; this._needJump = false; }',
