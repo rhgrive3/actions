@@ -239,7 +239,7 @@ test('S3 hair look: the gloss is softer and broader, not a hard plastic coat', (
   assert.ok(hair.includes('(iwCup > 0.5 ? 0.2 : 0.18) + geometryRoughness'));
 });
 
-test('S3 hair look: the cap fringe retains points; bare Bob uses a single offset step', () => {
+test('S3 hair look: the cap fringe retains points; bare Bob retains its offset step and two shallow shoulders', () => {
   const geo = compose(GEO);
   new vm.SourceTextModule(geo);
   assert.equal(geo.split('function iwTooth(u)').length, 2);
@@ -252,9 +252,22 @@ test('S3 hair look: the cap fringe retains points; bare Bob uses a single offset
   assert.match(geo, /return \(iwBobHaircut \|\| D && D\.lod === 'far' \? 0 : -S3_TEETH\.depth \* sstep\(0\.62, 0\.3, a\) \* iwTooth\(/);
   assert.match(geo, /const iwBobHaircut = bob && D\?\.lod !== "far" && !hat\?\.rim;/);
   const sstep = (a,b,v) => { const t = Math.min(1, Math.max(0, (v-a)/(b-a))); return t*t*(3-2*t); };
-  const bangs = new Function('sstep', geo.match(/const iwBobBangs = [^;]+;/)[0] + '\nreturn iwBobBangs;')(sstep);
+  assert.match(geo, /const iwBobFront = iwBobHaircut && \(!hat \|\| hat === HAT_KINDS\[0\]\);/);
+  const makeBangs = new Function('sstep', 'iwBobFront', geo.match(/const iwBobBangs = [^;]+;/)[0] + '\nreturn iwBobBangs;');
+  const bangs = makeBangs(sstep, true);
+  const accessoryBangs = makeBangs(sstep, false);
+  const priorBangs = az => 0.460 - 0.020 * az + 0.138 * sstep(-0.37, -0.21, az) * (1 - sstep(-0.21, -0.13, az)) + 0.028 * sstep(0.37, 0.52, az);
+  for (let i = -100; i <= 100; i++) assert.equal(accessoryBangs(i / 100), priorBangs(i / 100), 'accessories retain R28 fringe shape');
   assert.ok(bangs(-0.21) - bangs(0.21) > 0.1, 'the notch is an offset step, not a centered V');
   assert.ok(Math.abs(bangs(0.0) - bangs(0.37)) < 0.02, 'the long side keeps a broad blunt edge');
+  for (const n of [80, 112]) {
+    // Probe actual game and hero meridians, not just a continuous peak between vertices.
+    const tip = Math.round(0.48 * n / (2 * Math.PI)) * (2 * Math.PI / n);
+    const shoulder = x => bangs(x) - (0.460 - 0.020 * x + 0.028 * sstep(0.37, 0.52, x));
+    assert.ok(shoulder(-tip) > 0.07 && shoulder(-tip) < 0.10, 'left shoulder below the main part');
+    assert.ok(shoulder(tip) > 0.025 && shoulder(tip) < 0.05, 'right shoulder is shallower');
+    for (const x of [-0.549, -0.39, 0.39, 0.549]) assert.ok(Math.abs(shoulder(x)) < 1e-6);
+  }
   // the tooth profile is a unit triangle wave: 0 at the notches, 1 at the points
   const iwTooth = new Function(geo.match(/function iwTooth\(u\) \{[^\n]*\}/)[0] + '\nreturn iwTooth;')();
   for (const [u, v] of [[0, 0], [0.25, 0.5], [0.5, 1], [0.75, 0.5], [1, 0], [-0.5, 1]]) assert.ok(Math.abs(iwTooth(u) - v) < 1e-12, String(u));
@@ -300,17 +313,27 @@ test('S3 hair look: Bob lower tint only receives the connected Bob cap and never
   for (const lod of ['hero', 'game', 'far']) {
     for (const hair of [0, 1, 2, 3, 4, 5]) {
       const { color, skinIndex, position } = getHairStyle({ hair, hat: 0, brows: 0 }, lod).geo.attributes;
-      let bob = 0, brows = 0;
+      let bob = 0, brows = 0, film = 0;
       for (let i = 0; i < position.count; i++) {
-        const marker = color.getX(i) === 3 && color.getZ(i) === 2;
+        const filmTag = color.getX(i) === 3 && color.getZ(i) === Math.fround(2.07);
+        if (filmTag) ++film;
+        const marker = color.getX(i) === 3 && (color.getZ(i) === 2 || filmTag);
         const brow = [BONE_INDEX.browL, BONE_INDEX.browR].includes(skinIndex.getX(i));
         if (brow) { ++brows; assert.ok(!marker, 'brows must keep their existing response'); }
         if (marker) { ++bob; assert.equal(hair, 3, 'a non-Bob mesh must not receive this material') }
       }
+      assert.equal(film > 0, hair === 3 && lod !== "far", "fringe coat must stay on bare close Bob");
       if (hair === 3) assert.ok(bob > 100 && brows > 0, `${lod}: both connected hair and ordinary brows`);
     }
   }
+  for (const lod of ['hero', 'game']) for (const hat of [1, 2, 3, 8, 10]) {
+    const { color } = getHairStyle({ hair: 3, hat, brows: 0 }, lod).geo.attributes;
+    for (let i = 0; i < color.count; ++i) {
+      assert.ok(color.getX(i) !== 3 || color.getZ(i) !== Math.fround(2.07), 'headgear retains the old coat');
+    }
+  }
   const hair = hairBody(compose(MATS));
+  assert.match(hair, /float capFilm = smoothstep\(2.001,2.069,vGearCol.b\) \* \(1.0 - iwHurtM\)/);
   const dye = hair.match(/if \(bobDye\) \{\n[\s\S]*?\n {12}\}/)?.[0];
   assert.ok(dye, 'expected the complete scoped Bob dye block');
   assert.match(dye, /if \(bobDye\) \{/);

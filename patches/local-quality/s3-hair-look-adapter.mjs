@@ -703,6 +703,14 @@ const EDITS = {
       '              material.clearcoat *= mix(1.0, 0.62, satinFold);\n' +
       '              material.clearcoatRoughness = mix(material.clearcoatRoughness, min(0.26 + geometryRoughness, 1.0), satinFold);\n' +
       '            }\n' +
+      '            // Bare frontal shell only. The paint and the established cuff finish are untouched.\n' +
+      '            if (vGearCol.r > 2.99 && vGearCol.r < 3.01 && vGearCol.b > 2.001 && vGearCol.b < 2.10) {\n' +
+      '              float capFilm = smoothstep(2.001,2.069,vGearCol.b) * (1.0 - iwHurtM);\n' +
+      '              float rolled = 1.0 - smoothstep(0.06,0.46,vGearCol.g);\n' +
+      '              material.roughness = mix(material.roughness, min(0.52 + geometryRoughness,1.0), capFilm * rolled);\n' +
+      '              material.clearcoat = mix(material.clearcoat, mix(0.90,0.22,rolled) * mix(0.64,1.0,iwAO),capFilm);\n' +
+      '              material.clearcoatRoughness = mix(material.clearcoatRoughness,min(mix(0.16,0.38,rolled)+geometryRoughness,1.0),capFilm);\n' +
+      '            }\n' +
       '            if (iwBobWet > 0.01) {\n' +
       '              float bobFinish = iwBobWet * (1.0 - iwHurtM);\n' +
       '              bool backBobFinish = vGearCol.b > 2.12 || (vGearCol.r > 3.25 && vGearCol.r < 3.41);\n' +
@@ -1282,8 +1290,9 @@ const EDITS = {
     ['bob: pointed fringe edge',
       '  const line = bob ? (az) => { const a = Math.abs(az); return lerp(0.52 + 0.045 * Math.exp(-(((az + 0.18) / 0.13) ** 2)),',
       '  const iwBobHaircut = bob && D?.lod !== "far" && !hat?.rim;\n' +
-      '  // Bare Bob has a low blunt fringe with one offset step instead of a centered V.\n' +
-      '  const iwBobBangs = (az) => 0.460 - 0.020 * az + 0.138 * sstep(-0.37, -0.21, az) * (1 - sstep(-0.21, -0.13, az)) + 0.028 * sstep(0.37, 0.52, az);\n' +
+      '  const iwBobFront = iwBobHaircut && (!hat || hat === HAT_KINDS[0]);\n' +
+      '  // One offset part and short temple shoulders; stop before the game cuff seam and its adjacent column.\n' +
+      '  const iwBobBangs = (az) => 0.460 - 0.020 * az + 0.138 * sstep(-0.37, -0.21, az) * (1 - sstep(-0.21, -0.13, az)) + 0.028 * sstep(0.37, 0.52, az) + (iwBobFront ? (az < 0 ? 0.089 : 0.040) * sstep(0.416, 0.47, Math.abs(az)) * (1 - sstep(0.506, 0.548, Math.abs(az))) : 0);\n' +
       '  // Three cap-to-tip sectors per side, hand built from aggregate turntable proportions.\n' +
       '  // The coverage curve caps the deepest rear split below the common clipped skin.\n' +
       '  const iwBobHem = (a) => {\n' +
@@ -1322,7 +1331,7 @@ const EDITS = {
       '  for (let j = 0; j < bobRows.length; j++) for (let i = 0; i < nc; i++) { const k = j * nc + i; col[k * 3] = 0; col[k * 3 + 1] = bobMeta[j][i % nA][2]; col[k * 3 + 2] = 2.0; }\n' +
       '  if (!under) { const last = g.attributes.position.count - 1; col[last * 3 + 1] = 1; col[last * 3 + 2] = 2.0; }\n',
       '  const bobDyeMarker = bob ? 3 : 0;\n' +
-      '  for (let j = 0; j < bobRows.length; j++) for (let i = 0; i < nc; i++) { const k = j * nc + i; col[k * 3] = bobDyeMarker; col[k * 3 + 1] = bobMeta[j][i % nA][2]; col[k * 3 + 2] = 2.0; }\n' +
+      '  for (let j = 0; j < bobRows.length; j++) for (let i = 0; i < nc; i++) { const k = j * nc + i; col[k * 3] = bobDyeMarker; col[k * 3 + 1] = bobMeta[j][i % nA][2]; col[k * 3 + 2] = iwBobFront && Math.abs(bobMeta[j][i % nA][0]) < 0.61 ? 2.07 : 2.0; }\n' +
       '  if (!under) { const last = g.attributes.position.count - 1; col[last * 3] = bobDyeMarker; col[last * 3 + 1] = 1; col[last * 3 + 2] = 2.0; }\n'],
     ['bob: preserve the shell and replace only sector hem quads',
       "  const g = gridGeo(bobRows, { wrapU: true, poles: under ? {} : { end: top }, skip: under, outward: HEAD_C, uv: (i, j) => [bobMeta[j][i % nA][0], bobMeta[j][i % nA][1]], poleUv: { end: [0, Math.PI / 2] } });\n",

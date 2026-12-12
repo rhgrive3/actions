@@ -35,10 +35,10 @@ const baseline=(rel,source)=>{
 const candidate=(rel,source)=>adaptBuildSource(rel,source);
 // Only the frozen textual boundary uses the preceding composition. Runtime
 // geometry and pose cases below still compare the complete default pipeline.
-function historicalOwnerCandidate(rel,source){
- const prior=adaptBuildSource(rel,source,{queueVisualWorld20261031:false,queueUiAudio20261031:false,queueWeapons20261031:false,dualiesStanceSpread:false,reviewedHotpaths20261107:false,auditFixes20261122:false,nonWasmWaste:false});
+function historicalOwnerCandidate(rel,source,reviewedPreBobKnotGeo=false){
+ const prior=adaptBuildSource(rel,source,{queueVisualWorld20261031:false,queueUiAudio20261031:false,queueWeapons20261031:false,dualiesStanceSpread:false,reviewedHotpaths20261107:false,auditFixes20261122:false,nonWasmWaste:false,reviewedPreBobKnotGeo});
  const replay=adaptReviewedHotpaths20261107(rel,adaptDualiesStanceSpread(rel,adaptQueueWeapons20261031(rel,adaptQueueUiAudio20261031(rel,adaptQueueVisualWorld20261031(rel,prior))),replaceOnce),replaceOnce);
- assert.equal(adaptNonWasmWaste(rel,adaptAuditFixes20261122(rel,replay,replaceOnce),replaceOnce),candidate(rel,source),rel+' complete later queue replay retains the default production composition');
+ assert.equal(adaptNonWasmWaste(rel,adaptAuditFixes20261122(rel,replay,replaceOnce),replaceOnce),adaptBuildSource(rel,source,{reviewedPreBobKnotGeo}),rel+' complete later queue replay retains composition for the selected source epoch');
  return prior;
 }
 const pair=rel=>[baseline(rel,raw(rel)),candidate(rel,raw(rel))];
@@ -344,10 +344,16 @@ test('later render owner reverses all 18 exact hunks and rejects missing, repeat
    const restoredCurrent=adoptReviewedCharacterShape(renderOwnerRaw,'raw');
    assert.equal(restoredCurrent,currentRaw,'complete reviewed current shape is preserved');
    assert.equal(candidate(rel,restoredCurrent),candidate(rel,currentRaw),'shape handoff recomposes the complete default production owner');
-   assert.equal(sha(historicalOwnerCandidate(rel,currentRaw)),'be03c4413bf8554394c1c561c3f8de1a04934c8ac99f36985bfa1a272bb0653f','separately reviewed current owner (multi-angle hairstyle silhouettes, joined Crest roll, stepped crown and fuller Wave lock)');
+   assert.equal(sha(historicalOwnerCandidate(rel,currentRaw)),'370199dec6547eea3c9aa321cc9bc8084b9a2ab0f623936e20f3cce1cb580800','separately reviewed current owner (multi-angle hairstyle silhouettes, joined Crest roll, stepped crown and fuller Wave lock)');
    for(const changed of [currentRaw+'\n',currentRaw.slice(1)])assert.throws(()=>restoreReviewedCharacterShape(changed,'raw'),/complete raw character shape input epoch/);
   }
-  const composed=historicalOwnerCandidate(rel,renderOwnerRaw);
+  const frozenShape=rel==='src/game/character-geo.js';
+  if(frozenShape) {
+   for(const changed of [currentRaw,renderOwnerRaw+'\n',renderOwnerRaw.slice(1)])
+    assert.throws(()=>adaptBuildSource(rel,changed,{reviewedPreBobKnotGeo:true}),/exact reviewed raw shape/);
+   assert.throws(()=>adaptBuildSource('src/game/character-mats.js',renderOwnerRaw,{reviewedPreBobKnotGeo:true}),/exact reviewed raw shape/);
+  }
+  const composed=historicalOwnerCandidate(rel,renderOwnerRaw,frozenShape);
   const current=rel==='src/game/motion/source-controller.js'?restoreReviewedFirefightBudgetSourceController(composed):
    rel==='src/game/character.js'?restorePortraitOwner(composed):composed;
   if(rel==='src/game/character.js') {
