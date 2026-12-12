@@ -40,8 +40,11 @@ export function ledgeStalled(brain, node, pos, dt) {
   if (brain._ledgeNode !== node || !Array.isArray(brain._ledgeHist)) {
     brain._ledgeNode = node; brain._ledgeHist = []; brain._ledgeClock = 0;
   }
-  const now = brain._ledgeClock = finite(brain._ledgeClock, 0) + Math.max(0, finite(dt, 0));
   const h = brain._ledgeHist;
+  const step = Math.max(0, finite(dt, 0));
+  // A hitch as long as the window says nothing about what happened inside it.
+  if (step >= LEDGE_HOP_STALL_SEC) h.length = 0;
+  const now = brain._ledgeClock = finite(brain._ledgeClock, 0) + step;
   h.push(now, hd);
   // Keep the newest sample at least one window old as the reference.
   while (h.length >= 4 && h[2] <= now - LEDGE_HOP_STALL_SEC) h.splice(0, 2);

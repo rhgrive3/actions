@@ -47,8 +47,20 @@ test('a bot pushed back from the waypoint is not stalled while it walks back in'
   for (const hz of RATES) {
     // 0.9 m/s to 0.60 m, pushed to 0.95 m at 1 s, then 0.9 m/s again.
     const z = t => t < 0.8889 ? -1.4 + 0.9 * t : t < 1 ? -0.6 : Math.min(-0.05, -0.95 + 0.9 * (t - 1));
-    assert.equal(run(hz, 1.9, z).any, false, `${hz} Hz`);
+    const walk = run(hz, 1.9, z);
+    assert.equal(walk.any, false, `${hz} Hz`);
+    // Standing at the lip afterwards is still a stall.
+    assert.ok(run(hz, 0.6, () => -0.05, walk.brain).any, `${hz} Hz standing still after push-back`);
   }
+});
+
+test('a single update as long as the window does not count as a stall', () => {
+  const brain = {}, pos = { x: 0, y: 0, z: -0.5 };
+  ledgeStalled(brain, node, pos, 1 / 60);
+  assert.equal(ledgeStalled(brain, node, pos, 0.4), false);
+  for (let i = 0; i < 17; i++) assert.equal(ledgeStalled(brain, node, pos, 1 / 60), false);
+  for (let i = 0; i < 2; i++) ledgeStalled(brain, node, pos, 1 / 60);
+  assert.equal(ledgeStalled(brain, node, pos, 1 / 60), true);
 });
 
 test('a new waypoint, death or pause clears the window', () => {
