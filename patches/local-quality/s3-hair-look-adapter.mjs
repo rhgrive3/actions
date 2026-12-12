@@ -120,31 +120,31 @@ const EDITS = {
     ['spike: all three front crowns stay ink-colored; only the swept tail turns muted',
       '          } else if (vHair.y < -2.5) {\n',
       '          } else if (vHair.y < -4.5) {\n' +
-      '            float quiff = smoothstep(-5.65, -5.15, vHair.y);\n' +
+      '            float quiff = smoothstep(-5.65, -5.15, vHair.y); float closeBlade = step(1.25,vHair.z) * (1.0-step(0.01,abs(vHair.y+5.0)));\n' +
       '            float t = vStrand.x;\n' +
       '            float swept = 1.0-step(0.035,abs(vHair.y+4.875));\n' +
-      '            float pigment = quiff * smoothstep(mix(0.44,0.68,swept), mix(0.84,0.98,swept), t);\n' +
+      '            float pigment = mix(quiff * smoothstep(mix(0.44,0.68,swept), mix(0.84,0.98,swept), t),smoothstep(mix(0.70,0.49,step(0.5,vStrand.y)),mix(0.88,0.66,step(0.5,vStrand.y)),t),closeBlade);\n' +
       '            vec3 frontInk = mix(tc, core, 0.16);\n' +
       '            float browH = (vBindPos.y - 1.214)/0.352;\n' +
       '            float browRoll = (1.0-quiff) * smoothstep(0.073,0.154,vBindPos.z) * (1.0-smoothstep(0.055,0.132,abs(vBindPos.x))) * smoothstep(0.274,0.355,browH) * (1.0-smoothstep(0.423,0.525,browH));\n' +
       '            frontInk *= 1.0 + 0.18*browRoll + 0.16*swept*(1.0-smoothstep(-0.61,-0.16,vStrand.w))*(1.0-smoothstep(0.42,0.75,t)); // Local diffuse only; no emission, roof or rear tint change.\n' +
-      '            vec3 dusk = mix(tc * 0.40, vec3(0.145, 0.108, 0.173), 0.61);\n' +
+      '            vec3 dusk = mix(tc * 0.40, mix(vec3(0.145,0.108,0.173),vec3(0.146,0.066,0.112),closeBlade), mix(0.61,0.76,closeBlade));\n' +
       '            float under = 1.0-smoothstep(-0.16,0.61,vStrand.w);\n' +
       '            float rolledSide = smoothstep(0.45,0.78,t) * (1.0-smoothstep(0.48,1.06,vStrand.w));\n' +
       '            float sideBlade = smoothstep(0.35,0.60,t) * (1.0-smoothstep(0.38,0.76,vStrand.w)) * step(0.66,vStrand.y);\n' +
       '            iwSpikeLining = quiff * max(0.88*sideBlade, max(under * smoothstep(0.20,0.51,t), 0.93*rolledSide + 0.33*smoothstep(0.54,0.84,t)*(1.0-rolledSide)));\n' +
       '            float sweptRim = 0.69*smoothstep(0.62,0.97,t)*(1.0-smoothstep(-0.56,-0.11,vStrand.w));\n' +
-      '            iwSpikeLining = mix(iwSpikeLining, sweptRim, swept);\n' +
-      '            vec3 lining = mix(vec3(0.247,0.226,0.166), vec3(0.31,0.279,0.210), smoothstep(0.65,0.97,t));\n' +
-      '            lining = mix(lining, vec3(0.173,0.158,0.204), 0.61*sideBlade);\n' +
+      '            iwSpikeLining = mix(iwSpikeLining, sweptRim, swept); if (closeBlade>0.5) iwSpikeLining = mix(smoothstep(0.63,0.69,t - 0.063*smoothstep(0.005,0.05,abs(vBindPos.x)))*(1.0-smoothstep(-0.14,0.20,vStrand.w)),smoothstep(0.56,0.67,t)*(1.0-smoothstep(-0.91,-0.66,vStrand.w+0.45*vSinA*sign(vBindPos.x))),step(0.5,vStrand.y) );\n' +
+      '            vec3 lining = mix(mix(vec3(0.247,0.226,0.166),vec3(1.12,1.08,0.97),closeBlade), mix(vec3(0.31,0.279,0.210),vec3(1.30,1.24,1.08),closeBlade), smoothstep(0.65,0.97,t));\n' +
+      '            lining = mix(lining, mix(vec3(0.173,0.158,0.204),vec3(0.325,0.297,0.264),closeBlade), mix(0.61,0.11,closeBlade)*sideBlade);\n' +
       '            diffuseColor.rgb = mix(mix(frontInk, dusk, pigment), mix(lining*(1.0-0.17*pow(max(0.0,-vStrand.w),2.0)), tc, 0.028), iwSpikeLining);\n' +
       '            float p0 = length(vec2((t - 0.72) / 0.061, (vSinA + 0.28) / 0.21));\n' +
       '            float p1 = length(vec2((t - 0.82) / 0.052, (vSinA - 0.30) / 0.23));\n' +
       '            float p2 = length(vec2((t - 0.91) / 0.042, (vSinA + 0.13) / 0.17));\n' +
       '            float dotSDF = min(p0, min(p1,p2));\n' +
       '            float aa = clamp(fwidth(dotSDF), 0.02, 0.45);\n' +
-      '            float spot = pigment * (1.0-iwSpikeLining) * (1.0-smoothstep(0.85-aa,1.05+aa,dotSDF));\n' +
-      '            diffuseColor.rgb = mix(diffuseColor.rgb, mix(dusk, vec3(0.145, 0.140, 0.235), 0.72), 0.65*spot);\n' +
+      '            float spot = mix(pigment, quiff * smoothstep(0.56,0.69,t), closeBlade) * (1.0-iwSpikeLining) * (1.0-smoothstep(0.85-aa,1.05+aa,dotSDF));\n' +
+      '            diffuseColor.rgb = mix(diffuseColor.rgb, mix(dusk, mix(vec3(0.145,0.140,0.235),vec3(0.35,0.112,0.19),closeBlade), mix(0.72,0.88,closeBlade)), mix(0.65,0.88,closeBlade)*spot);\n' +
       '            iwGumOn = 1.0; iwGumThin = mix(0.11, 0.20, pigment); iwGumTrans = tsat;\n' +
       '          } else if (vHair.y < -2.5) {\n'],
     ['twin: cream on the joined cap and tails without a sharp join',
@@ -895,10 +895,60 @@ const EDITS = {
       "          y+=0.010*sstep(0.72,0.99,t)*(1-sstep(-0.48,0.49,c)); // Lift only the residual hooked underside.\n" +
       "        }\n" +
       "      }\n" +
+      "      if (spike && hat===HAT_KINDS[0] && D.lod!=='far') {\n" +
+      "        const blend=sstep(0.54,0.71,t), sn=tube.sn[i];\n" +
+      "        const tipAngle=Math.max(0, Math.floor(i/radial)+1-tube.rings.length)*Math.PI/(2*D.tipSteps);\n" +
+      "        const disk=Math.cos(tipAngle), reach=Math.sin(tipAngle);\n" +
+      "        if (si===1) {\n" +
+      "          const d=-z, roof=sstep(1.349,1.424,y);\n" +
+      "          const extent=sstep(0.158,0.216-0.035*roof,d);\n" +
+      "          const tip=sstep(0.239,0.315,d), width=sstep(0.018,0.062,Math.abs(x));\n" +
+      "          const rise=0.132-0.021*tip-0.006*width;\n" +
+      "          const arch=1.31+rise+(y-1.31)*(0.39-0.07*tip);\n" +
+      "          const flare=sstep(0.36,0.475,t)*sstep(0.055,0.79,c);\n" +
+      "          const span=0.051+0.242*t+0.018*sstep(0.72,1,t)+0.003*reach;\n" +
+      "          z=lerp(z,-span,flare*(1-sstep(0.50,0.69,t)));\n" +
+      "\n" +
+      "          y=lerp(y,arch,Math.max(extent,flare*(1-sstep(0.56,0.67,t))));\n" +
+      "          const riseFold=sstep(0.155,0.205,d)*(1-sstep(0.209,0.284,d));\n" +
+      "          const baseFade=1-sstep(1.369,1.455,y);\n" +
+      "          x*=1+(0.42-0.96*baseFade)*riseFold;\n" +
+      "          z+=0.014*baseFade*riseFold;\n" +
+      "          const mantle=sstep(0.029,0.048,Math.abs(x))*(1-sstep(0.053,0.073,Math.abs(x)))*sstep(0.355,0.423,t)*(1-sstep(0.433,0.556,t));\n" +
+      "          z+=0.029*mantle*sstep(1.413,1.455,y);\n" +
+      "          y+=0.013*mantle*sstep(1.425,1.463,y);\n" +
+      "        } else {\n" +
+      "          const out=Math.sign(x);\n" +
+      "          const stroke=sstep(0.42,1,t), r=(0.077+0.923*(1-sstep(0.73,1,t)))*disk;\n" +
+      "          const xx=0.102+0.039*stroke+(out*sn*0.036+c*0.009)*r;\n" +
+      "          const yy=1.464-0.100*stroke+(c*0.044-out*sn*0.014)*r;\n" +
+      "          const back=0.058+0.179*t+0.009*stroke+0.004*reach;\n" +
+      "          y=lerp(y,yy,blend);\n" +
+      "          x=lerp(x,out*xx,blend);\n" +
+      "          z=lerp(z,-back+(out*sn*0.008+c*0.004)*r,blend);\n" +
+      "          const side=sstep(0.082,0.105,Math.abs(x))*sstep(0.337,0.525,t)*(1-sstep(0.54,0.69,t));\n" +
+      "          y+=0.056*sstep(1.362,1.4,y)*side;\n" +
+      "        }\n" +
+      "        // Carry the scalp's curvature across just the shoulder of the graft.\n" +
+      "        const weight=sstep(0.08,0.113,t)*(si===1 ? 1-sstep(1.399,1.454,y) : 1-sstep(0.48,0.68,t));\n" +
+      "        if (weight>0) iwSpikeJoinNormals.push([tubeBase+i,new V3(x,y-1.214,z).normalize(),weight]);\n" +
+      "      }\n" +
       "      // Refine only the late rear pitch. Keep the proven sagittal reach and shared bind pose.\n" +
       "      if (spike && D.lod !== 'far') y += si === 1 ? 0.034*sstep(0.59,0.99,t) : 0.037*sstep(0.52,0.95,t);\n" +
       "      positions.push(x,y,z); uvs.push(t*S.len,c); meta.push({cap:false,si,t,cs:c,sn:tube.sn[i],th:tube.thick[i]});\n" +
       "    }\n"],
+    ["spike: support the rear sweep on the natural scalp contour",
+      "  const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));g.setAttribute('uv',new THREE.Float32BufferAttribute(uvs,2));g.setIndex(idx);g.computeVertexNormals();",
+      "  if (spike && hat===HAT_KINDS[0] && D.lod!=='far') {\n" +
+      "    for (let i=0;i<meta.length;i++) {\n" +
+      "      if (!meta[i].cap || meta[i].t>0.021) continue;\n" +
+      "      const k=i*3,x=positions[k],y=positions[k+1],z=positions[k+2];\n" +
+      "      if (z>=-0.010 || y<1.220 || y>1.425) continue;\n" +
+      "      const weight=sstep(0.01,0.034,-z)*sstep(1.22,1.285,y)*(1-sstep(1.366,1.425,y));\n" +
+      "      iwSpikeJoinNormals.push([i,new V3(x,y-1.214,z).normalize(),weight]);\n" +
+      "    }\n" +
+      "  }\n" +
+      "  const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));g.setAttribute('uv',new THREE.Float32BufferAttribute(uvs,2));g.setIndex(idx);g.computeVertexNormals();"],
     ["spike: preserve the cap normal along the central shoulder",
       "  const holes = [], vec = new V3();\n",
       "  const holes = [], vec = new V3(), iwSpikeJoinNormals = [];\n"],
@@ -1114,7 +1164,7 @@ const EDITS = {
       'self: lk.occId, tint: lk.L.tint ?? 0, unified: !!sd.foldedRibbon, foldedRibbon: !!sd.foldedRibbon, ribbonLock: !!sd.foldedRibbon });'],
     ['twin: mark the two welded folded ribbons, not the protected cheek strands',
       'return m.cap?[0.012,spike?-6:-4,1]:[m.th,spike?-5:-3,1];',
-      'return m.cap?[0.012,spike?-6:-4,style.foldedPigtails ? -1 : 1]:[m.th,spike?-5:-3,style.foldedPigtails ? 1.1 + Math.abs(g.attributes.normal.getX(i)) : 1];'],
+      'return m.cap?[0.012,spike?-6:-4,style.foldedPigtails ? -1 : 1]:[m.th,spike?-5:-3,style.foldedPigtails ? 1.1 + Math.abs(g.attributes.normal.getX(i)) : spike && hat===HAT_KINDS[0] && D.lod!=="far" && m.t>0.18 ? 1.5 : 1];'],
     ['twin: mark independent folds without touching old cheek and brim materials',
       'v3: (q, i) => o.unified ? [hA[i], -3, 1] :',
       'v3: (q, i) => o.unified ? [hA[i], -3, o.foldedRibbon ? (o.ribbonLock ? 2.25 : 1.1) + Math.abs(N.getX(i)) : o.twinCheek ? -1 : 1] :'],

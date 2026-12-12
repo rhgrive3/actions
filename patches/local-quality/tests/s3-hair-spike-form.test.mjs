@@ -326,3 +326,87 @@ test('Slick keeps one high crown across the front and back and a taller middle r
     }
   }
 });
+
+test('Slick lifts the back plate without folding either lower wedge back through its own tip', async () => {
+  const {getHairStyle,G,HEAD_C,THREE}=await fixture;
+  G.settings.quality='high';
+  for(const lod of ['hero','game']){
+    const {geo}=getHairStyle({hair:1,hat:0,brows:0},lod);
+    const {position:p,aHair:tag,color}=geo.attributes, index=geo.index.array;
+    // Geometry only: don't let changing the underside colour stand in for moving the plate.
+    const centre=i=>tag.getY(i)===-5 && color.getY(i)===0;
+    const section=depth=>{
+      const z=HEAD_C.z-depth, cuts=[];
+      for(let j=0;j<index.length;j+=3){
+        const tri=[index[j],index[j+1],index[j+2]];
+        if(!tri.every(centre))continue;
+        for(let k=0;k<3;k++){
+          const a=tri[k],b=tri[(k+1)%3];
+          if((p.getZ(a)>z)===(p.getZ(b)>z))continue;
+          const t=(z-p.getZ(a))/(p.getZ(b)-p.getZ(a));
+          cuts.push(p.getY(a)+t*(p.getY(b)-p.getY(a)));
+        }
+      }
+      assert.ok(cuts.length>8,lod+' has real width at depth '+depth);
+      return [Math.min(...cuts),Math.max(...cuts)];
+    };
+    const [base,crest]=section(0.25),[tipLow,tipHigh]=section(0.297);
+    assert.ok(base>HEAD_C.y+0.206 && crest<HEAD_C.y+0.320,lod+' holds the middle wedge high above the nape');
+    assert.ok(crest-base>0.022 && crest-base<0.075,lod+' has a folded, not cylindrical, section');
+    assert.ok(tipHigh>tipLow+0.005 && tipHigh-tipLow<(crest-base)*0.8,lod+' tapers to a still-solid tip');
+    // A tall return can still leave sky visible through the shoulder. Use the
+    // real indexed shell, and merge continuous projected intervals through
+    // the hinge. Test both directions, not just the side with the key light.
+    for(const side of [-1,1]){
+      const cam=new THREE.PerspectiveCamera(27,1,0.01,30);
+      cam.position.set(3.5*side,1.22,0);cam.lookAt(0,1.16,0);cam.updateMatrixWorld(true);
+      const points=Array.from({length:p.count},(_,i)=>{
+        const v=new THREE.Vector3().fromBufferAttribute(p,i).project(cam);
+        return [side*v.x,v.y];
+      });
+      for(let k=0;k<=18;k++){
+        const y=0.334+0.003*k, intervals=[];
+        for(let j=0;j<index.length;j+=3){
+          const hits=[];
+          for(let s=0;s<3;s++){
+            const [x0,y0]=points[index[j+s]],[x1,y1]=points[index[j+(s+1)%3]];
+            if((y0>y)!==(y1>y))hits.push(x0+(x1-x0)*(y-y0)/(y1-y0));
+          }
+          if(hits.length===2)intervals.push([Math.min(...hits),Math.max(...hits)]);
+        }
+        let right=0.125;
+        for(const [lo,hi] of intervals.sort((a,b)=>a[0]-b[0])){
+          if(lo>right+1e-6)break;
+          right=Math.max(right,hi);
+        }
+        assert.ok(right>=0.235,lod+' continuous side shoulder at '+side+', '+y);
+      }
+    }
+    // Guard the ordering of the last two ring stations independently.
+    // The old outer surfaces doubled back before ending, even in bind.
+    for(const sign of [-1,1]){
+      const verts=Array.from({length:p.count},(_,i)=>i).filter(i=>tag.getY(i)===-5 &&
+        color.getY(i)>0.5 && sign*(p.getX(i)-HEAD_C.x)>0 && color.getX(i)>=0.90);
+      const endpoint=verts.reduce((a,b)=>p.getZ(a)<p.getZ(b)?a:b);
+      assert.ok(color.getX(endpoint)>0.999,lod+' tip is the furthest point');
+      const levels=[...new Set(verts.map(i=>color.getX(i)))].sort((a,b)=>a-b);
+      assert.ok(levels.length>=2,lod+' has a separately modelled distal span');
+      const last=verts.filter(i=>color.getX(i)===1), before=verts.filter(i=>color.getX(i)===levels.at(-2));
+      assert.ok(Math.max(...last.map(i=>p.getZ(i)))<Math.min(...before.map(i=>p.getZ(i))),
+        lod+' last ring stays entirely beyond the previous one');
+    }
+  }
+});
+
+test('Slick rear blade material is limited to bare near LODs, excluding no-rim accessories', async () => {
+  const { getHairStyle } = await fixture;
+  for (const hat of [0, 1, 8, 10]) for (const lod of ['hero', 'game', 'far']) {
+    const { geo } = getHairStyle({ hair: 1, hat, brows: 0 }, lod);
+    const { aHair } = geo.attributes;
+    let tagged = 0;
+    for (let i = 0; i < aHair.count; i++) {
+      if (aHair.getY(i) === -5 && aHair.getZ(i) > 1.25) tagged++;
+    }
+    assert.equal(tagged > 0, hat === 0 && lod !== 'far', `${hat}/${lod}`);
+  }
+});
