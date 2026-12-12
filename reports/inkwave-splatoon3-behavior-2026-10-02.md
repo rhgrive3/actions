@@ -8088,3 +8088,35 @@ node scripts/benchmarks/bot-duel-1v1.mjs --repo <checkout> --weapons <ids> \
   - ロジックのみの測定: 4v4 の検証ハーネス、CI の 4v4・1v1、単体テストを実施した。
   - ブラウザでの動作: 未確認。
   - 本家実機との比較: 対象外（INKWAVE 独自の Bot 判断のため）。
+
+### 2026-12-12 — ネイティブステージのガチマッチでの Bot の経路追従（格子の曲がり角）
+
+- 本家の参照条件: なし。
+  - Bot の移動判断は本家に対応する仕様がない INKWAVE 独自の機能である。
+  - プレイヤーの歩行・泳ぎの物理は変更していない。
+- 変更前 → 変更後:
+  - 変更前: ネイティブステージの 1 m 格子の経路が 45° 曲がるたびに、Bot がヒトの姿に戻って立ち止まり、半径 0.18 m で経由点に触れてから曲がっていた。
+  - 変更後: 前・今・次のノードがすべて広い床（8 方向すべてが通常の歩行辺）なら、次のように動く。
+    - イカの姿と入力を保ったまま曲がる。
+    - 到着半径は通常の 0.6 m。
+    - 通り過ぎた経由点には戻らない。
+  - 変更しない場面: 通路の端、段差・ジャンプの手前、経路の終点、交戦中では、従来の慎重な動作のまま。
+- 実装箇所:
+  - `patches/native-stages/runtime/native-bot-support.mjs`（`nativeSourceTravelInput`、`nativeSourceWaypointReached`、`nativeOpenFloorPassed`）
+  - `patches/native-stages/adapter.mjs`
+  - 測定: `scripts/benchmarks/bot-validation-harness.mjs` の `native:<id>`
+- 再現操作:
+  - `node scripts/benchmarks/bot-validation-harness.mjs --cohort ranked --stages native:<id>,... --trace --out-json <out>` を実行し、`actors[].trace.motion` を見る。
+- プレイへの影響（ネイティブのガチ 72 試合）:
+  - 自インク上のヒト歩行: 18.2 → 16.3%。
+  - イカ⇄ヒトの切り替え: 66.2 → 57.5 /分。
+  - 進行方向の反転・行ったり来たり・周回: 有意な変化なし。
+  - 詳細は `reports/inkwave-bot-native-ranked-motion-20261212.md`。
+- 確認状態:
+  - ロジックのみの測定: ヘッドレスの 4v4 と単体テストを実施した。
+  - ブラウザでの動作: 未確認。
+  - 本家実機との比較: 対象外（INKWAVE 独自の Bot 判断のため）。
+- 未解決:
+  - ガチ共通の水辺でのヒト歩行。
+  - マンタでの壁への押し付けと待機。
+  - スコーチでの行ったり来たり。
