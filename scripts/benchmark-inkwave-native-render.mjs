@@ -16,7 +16,8 @@ const stage=option('--stage','robo'),quality=option('--quality','medium');
 const warmup=Number(option('--warmup','60')),frames=Number(option('--frames','30')),runs=Number(option('--runs','3'));
 const setupFrames=Number(option('--setup-frames','450'));
 const syncFrames=process.argv.includes('--sync-frames'),occlusionChecks=process.argv.includes('--occlusion-checks');
-const imagesOnly=process.argv.includes('--images-only'),pageMask=process.argv.includes('--native-ink-page-mask'),profilePasses=process.argv.includes('--profile-passes'),perfExperiment=option('--native-perf-experiment','');
+assert.ok(!process.argv.includes('--native-ink-page-mask'),'Native ink page-mask experiment is not implemented; use the supported native-perf-experiment paths');
+const imagesOnly=process.argv.includes('--images-only'),profilePasses=process.argv.includes('--profile-passes'),perfExperiment=option('--native-perf-experiment','');
 assert.ok(['','occlusion','ink-tiles','lighting','cache','framebuffer'].includes(perfExperiment));
 assert.ok([warmup,frames,runs].every(Number.isSafeInteger)&&warmup>=1&&warmup<=600&&frames>=1&&frames<=300&&runs>=1&&runs<=10);
 assert.ok(Number.isSafeInteger(setupFrames)&&setupFrames>=450&&setupFrames<=1800);
@@ -47,7 +48,7 @@ const server=http.createServer((req,res)=>{
 });
 await new Promise(r=>server.listen(0,'127.0.0.1',r));
 const result={schema:1,status:'running',stage,quality,setupFrames,warmup,frames,runs,contentHash:build.contentHash,
-  syncFrames,occlusionChecks,imagesOnly,activePreroll,pageMask,perfExperiment,
+  syncFrames,occlusionChecks,imagesOnly,activePreroll,perfExperiment,
   sourceInputHash:hash(JSON.stringify(build.files)),revision:build.build.revision,
   environment:{cpu:os.cpus()[0]?.model,node:process.version,viewport:[viewport.width,viewport.height],browser:browserName,device,renderer:browserName==='chromium'?'SwiftShader':'WebKit GL'},windows:[],errors:[],
   measurement:'Fixed 60 Hz production simulation plus all ordinary render passes; wall time includes GPU completion. Not a physical-device or presentation-latency measurement.'};
@@ -73,7 +74,7 @@ try{
     window.nativeRenderSeed=step=>{seed=(24680+Math.imul(step,2654435761))>>>0;};
     Math.random=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296;};
   },{quality,device});
-  await page.goto('http://127.0.0.1:'+server.address().port+'/?map='+encodeURIComponent(stage)+(pageMask?'&nativeInkPageMask=1':'')+(perfExperiment?'&nativePerfExperiment='+perfExperiment:''),{waitUntil:'domcontentloaded'});
+  await page.goto('http://127.0.0.1:'+server.address().port+'/?map='+encodeURIComponent(stage)+(perfExperiment?'&nativePerfExperiment='+perfExperiment:''),{waitUntil:'domcontentloaded'});
   await page.waitForFunction(()=>window.__G?.game?.menus&&__G.mode!=='boot'||document.querySelector('#boot-error')?.textContent);
   result.setup=await page.evaluate(async ({stage,setupFrames})=>{
     const G=__G,g=G.game;g.debug.freeze();g._skipRender=true;g.menus.wipe.cancel();
@@ -101,12 +102,11 @@ try{
     g.debug.key('KeyW',true);g.debug.fire(true);
     return{native:G.level.native,actors:G.actors.length,bots:G.actors.filter(a=>a.bot).length,state:G.match.state,
       device:g.mobile,paused:G.match.paused,menu:g.menus.current||null,framebuffer:[gl.drawingBufferWidth,gl.drawingBufferHeight],coreDepth:!!g.levelMesh._coreDepth,
-      nativeInkPageMask:!!g.levelMat.userData.nativePaintDetail?.vertexPageMask,nativeDetailReadyPages:g.levelMat.userData.nativePaintDetail?.uniforms.uNativeDetailCount.value??0,textureQuality:g.nativeWorld.metrics.quality,textureLimit:g.nativeWorld.metrics.textureLimit,textureCount:g.nativeWorld.metrics.textureCount,
+      nativeDetailReadyPages:g.levelMat.userData.nativePaintDetail?.uniforms.uNativeDetailCount.value??0,textureQuality:g.nativeWorld.metrics.quality,textureLimit:g.nativeWorld.metrics.textureLimit,textureCount:g.nativeWorld.metrics.textureCount,
       idleTextureWorkersReleased:!!g.nativeWorld.display.currentTextures()._idleWorkersReleased,
       quality:g.R.q,atlas:G.paint.size,sourceSha256:G.level.manifest.sourceSha256,
       renderer:ext?gl.getParameter(ext.UNMASKED_RENDERER_WEBGL):gl.getParameter(gl.RENDERER)};
   },{stage,setupFrames});
-  assert.equal(result.setup.nativeInkPageMask,pageMask,'requested native ink shader must be selected');
   assert.equal(result.setup.native,true);assert.equal(result.setup.actors,8);assert.equal(result.setup.bots,7);assert.equal(result.setup.state,'playing');save();
   assert.ok(!result.setup.paused&&!result.setup.menu,'Replay must run an unobstructed active match');
   if(device==='ipad')assert.ok(result.setup.device.touch&&result.setup.device.ios&&result.setup.device.ipad,'iPad profile was not selected');
@@ -163,7 +163,6 @@ try{
   }
   result.nativePerfAfterTiming=await page.evaluate(()=>({display:__G.game.nativeWorld?.display?.group?.userData?.nativePerfMetrics,inkTileSize:__G.game.levelMesh?.tileSize,inkSelection:__G.game.levelMesh?.nativeInkSelectionMetrics,lighting:__G.game.levelMat?.userData?.nativeLightingApplied,lightingBasis:__G.game.levelMat?.userData?.nativeLightingBasis,lightingLuma:__G.game.levelMat?.userData?.nativeLightingLuma,reflectionRenders:__G.env?._nativeReflectionRenderCount||0,discardCount:__G.env?._nativeReflectionDiscardCount||0,shadowColorOmissions:__G.renderer?._nativeShadowColorOmissions||0}));
   result.programEvents=await page.evaluate(()=>nativeRenderProgramEvents);
-  if(pageMask)assert.ok(result.windows.some(w=>w.readyPagesMax>0),'candidate must measure active fine ink pages');
   assert.ok(result.windows.every(w=>w.newPrograms===0),'Measured window created cold shaders; increase the common warmup');
   if(syncFrames){
     const sorted=result.windows.flatMap(w=>w.times).sort((a,b)=>a-b),q=p=>sorted[Math.min(sorted.length-1,Math.ceil(p*sorted.length)-1)];
