@@ -2573,6 +2573,7 @@ function iwBuildWaveNape(B,D) {
             vec2 swoopUV = vec2(max(0.0,vGearCol.g-1.0),clamp((vGearCol.r-1.40)/0.92,0.0,1.0));
             vec2 swoopFoot=fwidth(swoopUV);
             if (swoopCap) {
+              // gray is the lining albedo: warm and pale, it reads as the reference's pale silver under the lining's dim matte light.
               vec3 gray=mix(vec3(0.85,0.71,0.54),tc,0.04);
               vec3 head=vBindPos-vec3(0.0,1.214,0.012);
               float ang=atan(head.x,head.z), elev=atan(head.y,length(head.xz));
@@ -2601,10 +2602,10 @@ function iwBuildWaveNape(B,D) {
               // Below the cheekbone the fringe lining runs on into the side lock's, so
               // there it ends on the same line as the lock's lining instead of its own.
               float lockW=(1.0-smoothstep(-0.25,0.30,elev))*smoothstep(0.60,0.80,ang);
-              float capCut=0.166+0.016*smoothstep(1.193,1.02,vBindPos.y)-0.024*smoothstep(0.98,0.84,vBindPos.y)-0.018-0.008*smoothstep(0.98,1.08,vBindPos.y)+0.020*smoothstep(1.02,1.19,vBindPos.y)-0.010*smoothstep(1.04,1.11,vBindPos.y);
+              float capCut=0.166+0.016*(1.0-smoothstep(1.02,1.193,vBindPos.y))-0.024*(1.0-smoothstep(0.84,0.98,vBindPos.y))-0.018-0.008*smoothstep(0.98,1.08,vBindPos.y)+0.020*smoothstep(1.02,1.19,vBindPos.y)-0.010*smoothstep(1.04,1.11,vBindPos.y);
               // Beside the eye the lining is only a sliver along the face; its face-side edge
               // runs on diagonally into the cheek's outline instead of ending in a step.
-              float capFace=vBindPos.x-0.120-0.027*smoothstep(1.09,1.04,vBindPos.y), capOut=capCut-vBindPos.x;
+              float capFace=vBindPos.x-0.120-0.027*(1.0-smoothstep(1.04,1.09,vBindPos.y)), capOut=capCut-vBindPos.x;
               float capHf=clamp(0.5+0.5*(capFace-capOut)/0.006,0.0,1.0), capSide=mix(capFace,capOut,capHf)-0.006*capHf*(1.0-capHf);
               dA=mix(dA,0.2,lockW);
               float dE=mix((mix(0.86,1.04,smoothstep(-0.05,0.30,elev))-ang)*length(head.xz),capSide,lockW), dEh=clamp(0.5+0.5*(dE-dTS0)/0.020,0.0,1.0);
@@ -2639,7 +2640,7 @@ function iwBuildWaveNape(B,D) {
               iwSwoopUnder=roll;
               // The short-side lock in front of the ear ends in a violet tip.
               float sideLock=smoothstep(-2.75,-2.50,ang)*(1.0-smoothstep(-1.02,-0.86,ang))*(1.0-smoothstep(1.02,1.10,vGearCol.g));
-              diffuseColor.rgb=mix(diffuseColor.rgb,mix(vec3(0.38,0.30,0.58),vec3(0.62,0.56,0.78),smoothstep(-0.090,-0.140,head.y)),0.90*sideLock*smoothstep(-0.020,-0.080,head.y));
+              diffuseColor.rgb=mix(diffuseColor.rgb,mix(vec3(0.38,0.30,0.58),vec3(0.62,0.56,0.78),(1.0-smoothstep(-0.140,-0.090,head.y))),0.90*sideLock*(1.0-smoothstep(-0.080,-0.020,head.y)));
               vec3 rind=mix(vec3(0.150,0.112,0.228),tc*0.25,0.12);
               vec3 outside=mix(diffuseColor.rgb,rind,smoothstep(.40,.62,swoopUV.x));
               float inner=smoothstep(0.04,0.86,vHair.y)*smoothstep(.06,.17,swoopUV.x);
@@ -2674,7 +2675,7 @@ function iwBuildWaveNape(B,D) {
               float tailZc=mix(0.058,0.010,smoothstep(0.78,0.98,vBindPos.y))+smoothstep(1.02,1.193,vBindPos.y)*0.063;
               diffuseColor.rgb=mix(outside,mix(gray,rind,0.39*smoothstep(.72,.96,swoopUV.x)),0.92*inner);
               // Only the front half of the lining shows silver; the back stays teal.
-              float tailCx=0.166+0.016*smoothstep(1.193,1.02,vBindPos.y)-0.024*smoothstep(0.98,0.84,vBindPos.y);
+              float tailCx=0.166+0.016*(1.0-smoothstep(1.02,1.193,vBindPos.y))-0.024*(1.0-smoothstep(0.84,0.98,vBindPos.y));
               float tailCut=tailCx-0.018-0.008*smoothstep(0.98,1.08,vBindPos.y)+0.020*smoothstep(1.02,1.19,vBindPos.y)-0.010*smoothstep(1.04,1.11,vBindPos.y)-0.060*smoothstep(0.45,0.82,swoopUV.x);
               // The lining is only the front of the lock's face side: where the tube turns
               // back past its face-side edge the teal closes over it again, so from a
@@ -2689,7 +2690,7 @@ function iwBuildWaveNape(B,D) {
               diffuseColor.rgb=mix(diffuseColor.rgb,outside,(1.0-tailSilver*tipIn)*step(0.0,vBindPos.x)*smoothstep(.04,.14,swoopUV.x));
               // The face-side half of the lock stays silver down to the spotted bulb,
               // continuing the band from the brow; only the outer rim is teal.
-              float tailTopW=max(fwidth(swoopUV.x),1e-4);
+              float tailTopW=max(swoopFoot.x,1e-4);
               float tailFront=tailSilver*smoothstep(.004-tailTopW,.004+tailTopW,swoopUV.x)*tipIn*step(0.0,vBindPos.x);
               diffuseColor.rgb=mix(diffuseColor.rgb,mix(gray,outside,0.55*smoothstep(.50,.80,swoopUV.x)),0.86*tailFront);
               // The side lock's lining is folded the same way along its outer rim.
@@ -2700,7 +2701,7 @@ function iwBuildWaveNape(B,D) {
                 // Rounded teal bead just outside the fold, then the lining drops away under it.
                 // Height profile across the fold: a rounded bead outside, a drop inside.
                 // Its slope bends the normal analytically (no screen-space bump steps).
-                float lockK=smoothstep(-0.35,-0.75,iwSwoopEdgeDir.x);
+                float lockK=(1.0-smoothstep(-0.75,-0.35,iwSwoopEdgeDir.x));
                 float bw=mix(0.0040,0.0058,lockK), sw=mix(0.0060,0.0085,lockK), ts=clamp(e/sw,0.0,1.0);
                 float slope=(e<0.0&&e>-2.0*bw?-2.0*0.0028*(e+bw)/(bw*bw):0.0)-0.0026*6.0*ts*(1.0-ts)/sw;
                 iwSwoopTilt-=iwSwoopEdgeOn*clamp(slope,-1.6,1.6)*iwSwoopEdgeDir;
