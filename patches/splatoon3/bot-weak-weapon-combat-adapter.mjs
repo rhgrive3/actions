@@ -1,7 +1,7 @@
 // Weak-weapon Bot combat AI adapter (2026-11-25).
 // Applied after adaptBotTurfPaint on src/game/bots.js; leaves strong families
 // (shooter, dualies, slosher) completely untouched except isolated Target 18 overrides.
-const IMPORT = "import { botWeakWeaponCombat, shouldAllowCommonRetreat } from '../../patches/splatoon3/runtime/bot-weak-weapon-combat.mjs';\nimport { applyInkbrushRetreatRoll } from '../../patches/splatoon3/runtime/bot-ai-brush.mjs';\n";
+const IMPORT = "import { botWeakWeaponCombat, shouldAllowCommonRetreat } from '../../patches/splatoon3/runtime/bot-weak-weapon-combat.mjs';\nimport { botLowHpRetreatWorthwhile } from '../../patches/splatoon3/runtime/bot-engagement.mjs';\nimport { applyInkbrushRetreatRoll } from '../../patches/splatoon3/runtime/bot-ai-brush.mjs';\n";
 
 export function adaptBotWeakWeaponCombat(rel, code, replaceOnce) {
   if (rel !== 'src/game/bots.js') return code;
@@ -20,6 +20,18 @@ export function adaptBotWeakWeaponCombat(rel, code, replaceOnce) {
     "hpFrac < 0.34 && family !== 'roller' && a.lastDamage < 0.8",
     "((hpFrac < 0.34 && (family !== 'roller' || brush)) || (a.weapon?.id === 's3-charger-pencil' && hpFrac < 0.50 && (a.weaponRunner?.catalogState?.rounds || 0) > 0) || (a.weapon?.id === 's3-spinner-hypershort' && hpFrac < 0.45 && a.weaponRunner?.charging && (a.weaponRunner?.charge || 0) >= 0.45)) && a.lastDamage < 0.8 && shouldAllowCommonRetreat(this, a)",
     'bot brush allow retreat'
+  );
+  // The critical-HP (< 20%) retreat used to bypass every check. It now also requires a
+  // feasible or necessary escape (enemy not confirmed in sight, outside its remembered
+  // reach, no ink to fight back, or the Bot's next hit not ready yet); shooter/dualies
+  // keep the original behaviour.
+  // Evidence: bot-engagement.mjs botLowHpRetreatWorthwhile; regression
+  // patches/splatoon3/tests/bot-weak-weapon-engagement.test.mjs.
+  code = replaceOnce(
+    code,
+    "&& shouldAllowCommonRetreat(this, a)) || hpFrac < 0.2) && Math.random()",
+    "&& shouldAllowCommonRetreat(this, a)) || (hpFrac < 0.2 && botLowHpRetreatWorthwhile(this, a))) && Math.random()",
+    'bot critical retreat escape feasibility'
   );
 
   // Wire weak-weapon combat hook right after the fight-mode fire & cover-bomb block
