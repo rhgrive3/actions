@@ -831,6 +831,8 @@ export function isLedgeJumpSafe(actor, move, node, level, fallDeathY = -1.5) {
   return true;
 }
 
+// How long the ranked transit keeps a bot surfaced after this guard surfaced it.
+export const WATER_GUARD_SURFACE_SEC = 0.6;
 export function guardWaterEdgeVelocity(actor, move, level, fallDeathY = -1.5, opts = null) {
   if (!actor?.pos || !move || typeof move.set !== 'function') return false;
   if (!level || typeof level.groundHeight !== 'function') return false;
@@ -850,6 +852,9 @@ export function guardWaterEdgeVelocity(actor, move, level, fallDeathY = -1.5, op
   const syncWaterSlow = () => {
     if (brain) {
       brain._rkNavWaterSlowUntil = Math.max(finite(brain._rkNavWaterSlowUntil, 0), nowT + 0.55);
+      // This guard has just surfaced the bot: the transit walks near water for a
+      // moment instead of diving again on the next tick (squid/human flicker).
+      brain._rkNavWaterSurfaceUntil = Math.max(finite(brain._rkNavWaterSurfaceUntil, 0), nowT + WATER_GUARD_SURFACE_SEC);
     }
   };
 

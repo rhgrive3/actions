@@ -264,6 +264,7 @@ export function clearRankedTransitLatches(brain) {
   brain._rkNavBypassUntil = 0;
   brain._rkNavPaintStartT = 0;
   brain._rkNavWaterSlowUntil = 0;
+  brain._rkNavWaterSurfaceUntil = 0;
   if (brain._rkNavEntryProbe) brain._rkNavEntryProbe.paint = null;
   if (brain._rkNavCache) {
     brain._rkNavCache.paint = null;
@@ -398,7 +399,10 @@ export function applyRankedNavMovementPaint(brain, dt, move, target, goal, engin
   // walking speed. Within OBJECTIVE_HANDOFF_SWIM_MIN of an objective handoff (tower boarding, clam pickup/throw/carry, barrier
   // shots) keep surfacing there: their native follow-ups expect the kid form.
   const objectiveHandoff = action === 'ride' || action === 'collect' || action === 'throw' || action === 'carry' || action === 'barrier';
-  const swimNearWater = !objectiveHandoff || horizontal > OBJECTIVE_HANDOFF_SWIM_MIN;
+  // Surfaced by the water-edge velocity guard (nav-reachability.mjs) moments ago:
+  // walk near water as before, rather than diving and being surfaced again.
+  const guardSurfaced = nowT < finite(brain._rkNavWaterSurfaceUntil, 0);
+  const swimNearWater = (!objectiveHandoff || horizontal > OBJECTIVE_HANDOFF_SWIM_MIN) && !guardSurfaced;
 
   // 3. SAFE_REFILL: low ink on own ink -> submerge safely and recover (strict fire/squid exclusion).
   const isClamTempoAction = engine?.mode === 'clams' && (action === 'collect' || action === 'throw' || action === 'carry');

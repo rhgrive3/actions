@@ -6,6 +6,7 @@ import {
   SWIM_ENTRY_PROBE_RADIUS,
 } from '../runtime/ranked/nav-movement-paint.mjs';
 import { stabilizeBotForm } from '../runtime/bot-form-stability.mjs';
+import { WATER_GUARD_SURFACE_SEC } from '../runtime/ranked/nav-reachability.mjs';
 
 function deepFreeze(obj) {
   if (!obj || typeof obj !== 'object') return obj;
@@ -846,4 +847,24 @@ test('A just-started dive still surfaces at once on enemy ink', () => {
   brain.t += 1 / 60;
   applyRankedNavMovementPaint(brain, 1 / 60, move, { x: 0, y: 0, z: 20 }, goal, { mode: 'tower' }, {}, G, ctx);
   assert.equal(actor.intent.squid, false);
+});
+
+test('Surfaced by the water-edge guard: walks near water for a moment instead of diving again', () => {
+  const f = makeFixture({ groundTeam: 1, fwdOwn: 0.85, initSquid: true, weaponRunner: { moveSpeed: () => 6 } });
+  f.brain._wet = (x, z) => z > 1.5;
+  // guardWaterEdgeVelocity surfaced the bot at t = 1.0.
+  f.brain._rkNavWaterSurfaceUntil = 1.0 + WATER_GUARD_SURFACE_SEC;
+  const move = makeMove(0, 1);
+  applyRankedNavMovementPaint(f.brain, 1 / 60, move, { x: 0, y: 0, z: 22 }, { pos: [0, 0, 22], action: 'paint' }, { mode: 'zones' }, {}, f.G, {
+    action: 'paint', horizontal: 22, weaponRange: 12,
+  });
+  assert.equal(f.actor.intent.squid, false);
+  assert.ok(Math.abs(Math.hypot(move.x, move.z) - 0.35) < 1e-9, 'walks at the old 0.35 input');
+  // Once the latch has run out the bot swims near water again.
+  f.brain.t = 1.0 + WATER_GUARD_SURFACE_SEC + 0.01; f.G.time = f.brain.t;
+  const move2 = makeMove(0, 1);
+  applyRankedNavMovementPaint(f.brain, 1 / 60, move2, { x: 0, y: 0, z: 22 }, { pos: [0, 0, 22], action: 'paint' }, { mode: 'zones' }, {}, f.G, {
+    action: 'paint', horizontal: 22, weaponRange: 12,
+  });
+  assert.equal(f.actor.intent.squid, true);
 });
