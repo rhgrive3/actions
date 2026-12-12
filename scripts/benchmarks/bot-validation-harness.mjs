@@ -228,7 +228,8 @@ const LFS_POINTER = 'version https://git-lfs';
 function materializeNativeStages(checkout, ids) {
   const lfsCheckout = (paths) => {
     if (!paths.length) return;
-    spawnSync('git', ['-C', checkout, 'lfs', 'checkout', '--', ...paths], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+    const result = spawnSync('git', ['-C', checkout, 'lfs', 'checkout', '--', ...paths], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+    if (result.status !== 0) throw new Error('Cannot fill native stages from the local LFS store: ' + (result.stderr || result.error || 'git lfs checkout failed'));
   };
   lfsCheckout(ids.map((id) => `native-prebuilt/${id}`));
   const packs = new Set();

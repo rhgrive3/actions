@@ -1280,6 +1280,7 @@ test('PR#2096 Devin follow-up: weak17 runMultiAblation with targetWeaponIds=null
         }));
         matches.push({
           id: `w17_b${b}_f${flip}`,
+          freshEnginePerMatch: true,
           blockId: `w17_b${b}`,
           mode: 'turf',
           stage: 'tidewater',
