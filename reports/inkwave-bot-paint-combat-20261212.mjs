@@ -16,6 +16,7 @@ const round = x => +x.toFixed(5);
 // stay within mode. In 1v1 every weapon shares the same five seeds, so a
 // draw retains the entire catalogue for that seed.
 function summarize(blocks, metrics) {
+  assert.ok(blocks.length, 'empty schedule');
   const groups = [...Map.groupBy(blocks, x => x.mode).values()];
   const result = { blocks: blocks.length };
   for (const [name, metric] of Object.entries(metrics)) {
@@ -30,12 +31,39 @@ function summarize(blocks, metrics) {
   return result;
 }
 
+// Treat both matches as a single observation even if the same family
+// occurs in multiple slots. Keep the observed slots as the denominator.
+function byFamily(blocks) {
+  const families = new Map();
+  for (const {mode, data} of blocks) {
+    const sides = data.map(side => Map.groupBy(side.actors, x => x.family));
+    for (const family of sides[0].keys()) {
+      if (!families.has(family)) families.set(family, []);
+      const totals = sides.map(side => {
+        const actors = side.get(family);
+        return {
+          slots: actors.length,
+          paint: sum(actors, x => x.engineStatsTurf),
+          kills: sum(actors, x => x.splats),
+        };
+      });
+      families.get(family).push({mode, data: totals});
+    }
+  }
+  const perSlot = key => (xs, i) =>
+    sum(xs, x => x.data[i][key]) / sum(xs, x => x.data[i].slots);
+  return Object.fromEntries(Array.from(families, ([family, xs]) => [family, {
+    slots: sum(xs, x => x.data[0].slots),
+    ...summarize(xs, {paint: perSlot('paint'), kills: perSlot('kills')}),
+  }]));
+}
+
 function four(files) {
   const [a,b] = files.map(read);
   for (const key of ['harnessBundleSha256','nodeVersion','cohort','seedNamespace','durationSec','rankedPairsPerMode','appearances'])
     assert.deepEqual(a.meta[key], b.meta[key], key);
   const signature = m => [m.id, m.blockId, m.mode, m.stage, m.seed, m.flip, m.durationSec,
-    m.actors.map(x => [x.team, x.slot, x.weaponId])];
+    m.actors.map(x => [x.team, x.slot, x.weaponId, x.family])];
   const index = new Map(b.matches.map(m => [m.id,m]));
   assert.equal(index.size, b.matches.length);
   const grouped = Map.groupBy(a.matches, m => m.blockId);
@@ -54,7 +82,7 @@ function four(files) {
     const data = [pair, after].map(matches => {
       const actors = matches.flatMap(m => m.actors);
       assert.equal(actors.length,16);
-      return { paint: mean(actors,x=>x.engineStatsTurf), kills: mean(actors,x=>x.splats),
+      return { actors, paint: mean(actors,x=>x.engineStatsTurf), kills: mean(actors,x=>x.splats),
         deaths: mean(actors,x=>x.deaths), seconds: mean(matches,x=>x.ticksRun/60),
         owned: mean(matches,x=>x.teamOwnedCells[0]+x.teamOwnedCells[1]) };
     });
@@ -66,6 +94,7 @@ function four(files) {
   const metrics = { paint:metric('paint'), kills:metric('kills'), deaths:metric('deaths'), seconds:metric('seconds'),
     paint90:per90('paint'), kills90:per90('kills'), owned:metric('owned') };
   const out = { shas:[a,b].map(r=>r.meta.gitSha), schedule:a.meta.seedNamespace, overall:summarize(blocks,metrics) };
+  out.byFamily = byFamily(blocks);
   if (a.meta.cohort==='ranked') for(const [mode,g] of Map.groupBy(blocks,x=>x.mode)) out[mode]=summarize(g, metrics);
   return out;
 }
