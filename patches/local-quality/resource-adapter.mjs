@@ -1,3 +1,4 @@
+import { discardNativeShadowColor } from './resource-budget.mjs';
 // Source connections stay strict and compose after the existing gameplay layers.
 export function adaptResourceSource(rel, code, replace) {
   const patch = (before, after, label) => { code = replace(code, before, after, 'resource: ' + label); };
@@ -96,7 +97,7 @@ export function adaptResourceSource(rel, code, replace) {
       '      reflectionScale: Math.min(base.reflectionScale, 0.2),\n      reflectionInterval: 2,\n      reflectionActors: false,\n      paintAtlas: Math.min(base.paintAtlas, 2048),', 'touch reflection budget');
   }
   if (rel === 'src/world/environment.js') {
-    patch("import { PLAYER } from '../config.js';", "import { PLAYER, effectiveQuality } from '../config.js';\nimport { reflectionDue } from '../../patches/local-quality/resource-budget.mjs';", 'effective reflection import');
+    patch("import { PLAYER } from '../config.js';", "import { PLAYER, effectiveQuality } from '../config.js';\nimport { reflectionDue, discardNativeReflectionDepth } from '../../patches/local-quality/resource-budget.mjs';", 'effective reflection import');
     patch("    const q = G.settings?.quality || 'high';\n    const scale = !this.reflections || q === 'low' ? 0 : (q === 'medium' ? 0.28 : q === 'ultra' ? 0.5 : 0.4) * (this.reflScale ?? 1);",
       '    const q = G.level?.native && G.game?.R?.q || effectiveQuality(G.settings, G.game?.mobile);\n    const scale = this.reflections ? q.reflectionScale * (this.reflScale ?? 1) : 0;', 'authoritative reflection quality including native render limits');
     patch('    if (!this._marina || this._reflBusy || scene.overrideMaterial || this._reflFrame === this._frameId) return;',
@@ -105,7 +106,21 @@ export function adaptResourceSource(rel, code, replace) {
     patch(size, '', 'move size decision before cadence');
     patch('    if (!this._reflRT) {', size + '\n    if (!reflectionDue(this, q, w, h, scale)) return;\n    if (!this._reflRT) {', 'reflection cadence');
     patch("    if (q !== 'ultra') {", '    if (!q.reflectionActors) {', 'effective actor reflection');
+    patch('      renderer.render(scene, rc);', `      renderer.render(scene, rc);
+      if(G.level?.native&&typeof location!=='undefined'&&new URLSearchParams(location.search).get('nativePerfExperiment')?.split(',').includes('framebuffer')===true){
+        this._nativeReflectionRenderCount=(this._nativeReflectionRenderCount||0)+1;
+        if(discardNativeReflectionDepth(renderer,rt,U.uReflTex.value))this._nativeReflectionDiscardCount=(this._nativeReflectionDiscardCount||0)+1;
+      }`, 'last-use reflection depth discard experiment');
     patch('    U.uReflOn.value = 1;', '    this._reflPolicy = this._reflPendingPolicy; this._reflRenderedFrame = this._frameId;\n    U.uReflOn.value = 1;', 'commit successful reflection');
+  }
+  if (rel === 'vendor/three/build/three.module.js') {
+    // At the true last use, before Three switches to another framebuffer.
+    // The native ShadowCache transaction alone authorizes this experiment.
+    patch('function WebGLShadowMap( renderer, objects, capabilities ) {',
+      discardNativeShadowColor.toString() + '\n\nfunction WebGLShadowMap( renderer, objects, capabilities ) {', 'shadow color discard helper');
+    patch('\t\t\t// do blur pass for VSM',
+      '\t\t\tif ( renderer._iwNativeShadowColorDiscard === true && lights.length === 1 && light.isDirectionalLight === true && this.type === PCFShadowMap && shadow.map.texture.format === RGBAFormat && discardNativeShadowColor( renderer, shadow.map, true ) ) {\n\t\t\t\trenderer._nativeShadowColorDiscards = ( renderer._nativeShadowColorDiscards || 0 ) + 1;\n\t\t\t}\n\n\t\t\t// do blur pass for VSM',
+      'last use of unused PCF shadow color');
   }
   if (rel === 'src/core/shadowcache.js') {
     code = "import { beginShadowVisibilityPass, shadowVisibleForPass } from '../../patches/local-quality/shadow-visibility-pass.mjs';\n" + code;
@@ -130,6 +145,25 @@ export function adaptResourceSource(rel, code, replace) {
         }`;
     patch(casterTransaction, casterTransaction, 'validate authored first-pass caster restoration');
     code += '\ninstallDepthOnlyShadowCache(ShadowCache);\n';
+    code += `
+// Scope the authorization to the real native game's ShadowCache call,
+// including its static rebuild. Restore it even on an exceptional render.
+{
+ const renderNativeShadow = ShadowCache.prototype._render;
+ ShadowCache.prototype._render = function(sm, lights, scene, camera) {
+   if(!G.level?.native || scene!==G.scene || sm.type!==THREE.PCFShadowMap ||
+      new URLSearchParams(globalThis.location?.search || '').get('nativePerfExperiment')?.split(',').includes('framebuffer')!==true)
+     return renderNativeShadow.call(this,sm,lights,scene,camera);
+   const renderer=this.renderer,previous=renderer._iwNativeShadowColorDiscard;
+   renderer._iwNativeShadowColorDiscard=true;
+   try { return renderNativeShadow.call(this,sm,lights,scene,camera); }
+   finally {
+     if(previous===undefined)delete renderer._iwNativeShadowColorDiscard;
+     else renderer._iwNativeShadowColorDiscard=previous;
+   }
+ };
+}
+`;
   }
   return code;
 }

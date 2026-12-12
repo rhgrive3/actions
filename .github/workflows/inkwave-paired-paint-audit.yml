@@ -1,0 +1,129 @@
+name: INKWAVE paired single-shot paint audit
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths:
+      - '.github/workflows/inkwave-paired-paint-audit.yml'
+      - 'scripts/measure-inkwave-reported-paint-points.mjs'
+      - 'patches/splatoon3/runtime/main-weapon-catalog.mjs'
+      - 'patches/splatoon3/runtime/shooter-impact-paint.mjs'
+permissions:
+  contents: read
+concurrency:
+  group: paired-paint-audit-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  measure:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'audit/catalog-shooter-paint-depth-20261211'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      max-parallel: 10
+      matrix:
+        side: [base, candidate]
+        weapon: [shooter, s3-shooter-first, s3-shooter-precision, charger, s3-charger-long]
+    env:
+      INKWAVE_PAINT_SEEDS: '4'
+      INKWAVE_PAINT_SHOTS_PER_SEED: '25'
+      INKWAVE_PAINT_IDS: ${{ matrix.weapon }}
+      INKWAVE_MEASURE_SOURCE_SHA: ${{ matrix.side == 'base' && github.event.pull_request.base.sha || github.event.pull_request.head.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: harness
+          sparse-checkout: scripts/measure-inkwave-reported-paint-points.mjs
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.INKWAVE_MEASURE_SOURCE_SHA }}
+          path: source
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/*/
+            /.github/
+            /inkwave-public/
+            /patches/
+            /scripts/
+            /server/
+            /tests/
+            /tools/
+            !/tools/inkwave-modeler/
+            /reports/
+            !/reports/*
+            /reports/ink-volume/
+            !/reports/ink-volume/*
+            /reports/ink-volume/source/
+            /docs/
+            *.js
+            *.mjs
+            *.cjs
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Run matched production-composed measurement
+        working-directory: source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$INKWAVE_MEASURE_SOURCE_SHA"
+          cp ../harness/scripts/measure-inkwave-reported-paint-points.mjs scripts/
+          mkdir -p ../evidence
+          if [ "${{ matrix.side }}" = candidate ] && [ "$INKWAVE_PAINT_IDS" = shooter ]; then
+            node --experimental-vm-modules --test patches/splatoon3/tests/catalog-shooter-floor-depth.test.mjs
+          fi
+          node --max-old-space-size=4096 --experimental-vm-modules scripts/measure-inkwave-reported-paint-points.mjs "../evidence/${{ matrix.side }}-${{ matrix.weapon }}.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: paint-${{ matrix.side }}-${{ matrix.weapon }}
+          path: evidence/*.json
+          if-no-files-found: error
+  compare:
+    needs: measure
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: paint-*
+          path: evidence
+          merge-multiple: true
+      - name: Compare actual gains with public reference
+        shell: bash
+        run: |
+          python3 - <<'PY' | tee comparison.md
+          import json, pathlib, math
+          refs={('shooter',False):4,('s3-shooter-first',False):4.5,('s3-shooter-precision',False):4.1,('charger',False):6.8,('charger',True):23,('s3-charger-long',False):6.6,('s3-charger-long',True):32}
+          groups={}
+          for file in pathlib.Path('evidence').glob('*.json'):
+              side=file.name.split('-',1)[0]
+              obj=json.loads(file.read_text())
+              for row in obj['groups']:
+                  key=(row['id'],row['full'])
+                  assert row['samples']==100, (file,key,row['samples'])
+                  assert all(math.isfinite(row[k]) and row[k]>0 for k in ('meanArea','meanGaugeGain'))
+                  assert (side,key) not in groups
+                  groups[side,key]=row
+          assert len(groups)==14
+          print('| Weapon | Retail p | Base area | Candidate area | Base SP | Candidate SP | SP delta | Candidate / retail |')
+          print('|---|---:|---:|---:|---:|---:|---:|---:|')
+          for key,retail in refs.items():
+              a,b=groups['base',key],groups['candidate',key]
+              x,y=a['meanGaugeGain'],b['meanGaugeGain']
+              print(f'| {key[0]} {"full" if key[1] else "normal/min"} | {retail:.2f} | {a["meanArea"]:.3f} | {b["meanArea"]:.3f} | {x:.3f} | {y:.3f} | {(y/x-1)*100:+.2f}% | {y/retail:.3f}x |')
+              if key[0] in ('shooter','charger','s3-charger-long'):
+                  assert abs(a['meanArea']-b['meanArea'])<1e-7 and abs(x-y)<1e-7, ('unchanged control mismatch',key)
+          print()
+          print('Retail values are historical public measurements; muzzle/conditions are not matched to retail. No retail parity claim.')
+          PY
+          cat comparison.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: paint-paired-comparison
+          path: comparison.md
+          if-no-files-found: error

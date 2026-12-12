@@ -18,6 +18,7 @@ import {
   botWeaponPaintProfile,
 } from '../bot-turf-paint.mjs';
 import { selectRankedRoute, resetRankedRouteState } from './nav-routes.mjs';
+import { applyRankedCoverDefense } from './cover-defense.mjs';
 import { applyRankedNavMovementPaint, clearRankedTransitLatches } from './nav-movement-paint.mjs';
 import { swimSpeedMultiplier } from '../swim-stealth.mjs';
 import { getWallClimbIndex, findWallClimbCandidate, updateRankedWallClimb, resetRankedWallClimbState } from './nav-wall-climb.mjs';
@@ -1417,6 +1418,11 @@ export function installRankedBots(api = {}) {
         // Anchor roles hold high ground instead of walking down into short range.
         nativeTail[1].set(0, 0, 0);
         nativeTail[5] = false;
+      }
+      if (duel && !refill && !riding) {
+        applyRankedCoverDefense(this, G, engine, goal, nativeTail, {
+          riding, refill, carrier, anchor: Boolean(teamPlan?.suppressAdvanceDuel),
+        });
       }
       let duelWaterBraked = false;
       if (_rkFlags.reachability && !riding && G?.level && nativeTail[1]) {
