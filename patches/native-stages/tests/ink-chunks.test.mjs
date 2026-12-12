@@ -415,3 +415,35 @@ test('sparse 4m painted tile traversal preserves full-scan selection through pai
  for(const v of [a,b])v.paint._pushQuad(unknown,0,1,0,1);compare();
  for(const v of [a,b]){v.mesh.dispose();v.mesh.material.dispose();}
 });
+
+test('fine tile packed spheres and mixed chart runs preserve the full-scan draw and indices',async()=>{
+ const f=await nativeFixture({renderOnly:true}),{THREE}=f,positions=[],faces=[];
+ for(let face=0;face<20;face++){
+  const x=face*8,triangles=[];
+  for(let k=0;k<12;k++){
+   const tx=x+[0,0,5,5,0,5][k%6],z=(k>>>1)*.15;
+   triangles.push(positions.length/9);positions.push(tx,0,z,tx+1,0,z,tx,0,z+.1);
+  }
+  faces.push({triangles,origin:new THREE.Vector3(x,0,0),u:new THREE.Vector3(1,0,0),v:new THREE.Vector3(0,0,1),su:7,sv:2,atlas:{pad:8,ppm:18}});
+ }
+ const make=sparseTiles=>{
+  const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));
+  const mesh=new f.NativeInkMesh(g,new THREE.MeshBasicMaterial(),4,{sparseTiles});
+  const paint={paintFaces:faces,grid:new Uint8Array(20),_pushQuad(){},clear(){}};
+  mesh.bindPaint(paint,{knownEmpty:true});mesh.updateMatrixWorld();return {mesh,paint,g};
+ };
+ const a=make(false),b=make(true),camera=new THREE.PerspectiveCamera(60,1,.1,200);
+ const compare=()=>{
+  assert.equal(b.mesh.selectVisible(camera),a.mesh.selectVisible(camera));
+  assert.deepEqual(Array.from(b.mesh._visible),Array.from(a.mesh._visible,v=>v===255?0:v));
+  assert.equal(b.g.drawRange.count,a.g.drawRange.count);
+  assert.deepEqual(Array.from(b.g.index.array.slice(0,b.g.drawRange.count)),Array.from(a.g.index.array.slice(0,a.g.drawRange.count)));
+ };
+ for(let i=0;i<60;i++){
+  camera.position.set((i*17)%160,10,12);camera.lookAt((i*17)%160,0,0);camera.updateMatrixWorld();
+  if(i===30)for(const v of [a,b])v.paint.clear();
+  for(const v of [a,b])v.paint._pushQuad(faces[(i*7)%20],0,7,0,2);
+  compare();
+ }
+ for(const v of [a,b]){v.mesh.dispose();v.mesh.material.dispose();}
+});
