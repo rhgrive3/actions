@@ -1,3 +1,13 @@
 # Integrated native renderer candidate (2026-12-12)
 
 Base main 373079b5fbea76fcb3f0f7157e88c7c0140f9ad7. Combines the proven candidates from #2111, #2112 and #2113 in an opt-in same-build A/B. Default path unchanged. Mako only: source-bound iPad High geometry compaction, material grouping and derived UV release; do not also share vertex records on compacted geometry. Other three stages: vertex sharing; all four: ink page mask and PCF color discard. Occlusion: Eeltail and Robo; lighting: Bluefin and Robo. Mako occlusion and lighting have inconsistent evidence and are not enabled here. Fine ink partitions are excluded. All stages must show real activation, deterministic actor/paint equality, seven exact pixel views and no throughput loss. No claim of production readiness until the new combined replay. No physical GPU measurements. Earlier unverified Gemini R1/P1 raw changes are not silently included.
+
+## First integrated replay (48935294038)
+
+All 28 views exactly equal and actor/paint parity passed. Eeltail +2.8362%, Robo +3.2101% passed. Mako -0.1405% and Bluefin -3.9537% failed the strict throughput gate. All requested features activated. Do not claim additive performance or production admission. Five ordinary active workflows passed. No unresolved review threads at inspection.
+
+## Ablation and confirmation
+
+Confirm Eeltail/Robo using reversed candidate/reference measurement order. For Mako and Bluefin, separately compare page-only, page+framebuffer, page+cache+framebuffer, plus page+compaction (Mako) or page+lighting+framebuffer (Bluefin). The failed original combinations remain recorded. This deliberately does not treat a no-op or slower variant as passing: all jobs have the same exact image, state, activation and throughput gate. Use successful profiles to choose a final release configuration, not as evidence that every feature can coexist. Different runners and order remain noise sources; confirm the chosen profile on an independent replay before admission. The previous 6–10% estimate is not established by the integrated result.
+
+Earlier October optimization changelog was checked against current main: motion diagnostic pools, targeted FK, dirty ring transfer, native batched ground/boolean LOS, streamed asset verification, paint tuple reuse, HUD marker culling and retained paint ancillary array storage are already present in main in some form; do not apply the old 61-file patch wholesale or double-count these effects. Exact historical patch bytes and Gemini R1/P1 raw source were not recovered from the available Library results. Their remaining differences are not certified or imported.

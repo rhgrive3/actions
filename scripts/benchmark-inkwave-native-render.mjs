@@ -16,9 +16,23 @@ const stage=option('--stage','robo'),quality=option('--quality','medium');
 const warmup=Number(option('--warmup','60')),frames=Number(option('--frames','30')),runs=Number(option('--runs','3'));
 const setupFrames=Number(option('--setup-frames','450'));
 const syncFrames=process.argv.includes('--sync-frames'),occlusionChecks=process.argv.includes('--occlusion-checks');
-const imagesOnly=process.argv.includes('--images-only'),pageMask=process.argv.includes('--native-ink-page-mask')||process.argv.includes('--native-integrated'),profilePasses=process.argv.includes('--profile-passes'),perfExperiment=option('--native-perf-experiment',''),integrated=process.argv.includes('--native-integrated');
-const selected=integrated?['framebuffer',...(stage==='mako'?[]:['cache']),...(['eeltail','robo'].includes(stage)?['occlusion']:[]),...(['bluefin','robo'].includes(stage)?['lighting']:[])]:perfExperiment?[perfExperiment]:[];
-const compact=integrated&&stage==='mako';
+const imagesOnly=process.argv.includes('--images-only'),profilePasses=process.argv.includes('--profile-passes'),perfExperiment=option('--native-perf-experiment',''),integrated=process.argv.includes('--native-integrated');
+const profile=option('--integrated-profile','original');
+const profiles={
+ original:{page:true,compact:stage==='mako',features:['framebuffer',...(stage==='mako'?[]:['cache']),...(['eeltail','robo'].includes(stage)?['occlusion']:[]),...(['bluefin','robo'].includes(stage)?['lighting']:[])]},
+ 'page-frame':{page:true,compact:false,features:['framebuffer']},
+ 'page-cache-frame':{page:true,compact:false,features:['cache','framebuffer']},
+ 'page-light-frame':{page:true,compact:false,features:['lighting','framebuffer']},
+ 'page-compact':{page:true,compact:true,features:[]},
+ 'page-only':{page:true,compact:false,features:[]},
+};
+assert.ok(Object.hasOwn(profiles,profile),'unknown integrated profile');
+assert.ok(integrated||profile==='original','profile requires integrated mode');
+assert.ok(!integrated||!perfExperiment,'do not mix experiment and integration flags');
+const selected=integrated?profiles[profile].features:perfExperiment?[perfExperiment]:[];
+const compact=integrated&&profiles[profile].compact;
+const pageMask=process.argv.includes('--native-ink-page-mask')||(integrated&&profiles[profile].page);
+assert.ok(!compact||stage==='mako','only source-bound Mako compaction is admitted');
 assert.ok(['','occlusion','ink-tiles','lighting','cache','framebuffer'].includes(perfExperiment));
 assert.ok([warmup,frames,runs].every(Number.isSafeInteger)&&warmup>=1&&warmup<=600&&frames>=1&&frames<=300&&runs>=1&&runs<=10);
 assert.ok(Number.isSafeInteger(setupFrames)&&setupFrames>=450&&setupFrames<=1800);
@@ -49,7 +63,7 @@ const server=http.createServer((req,res)=>{
 });
 await new Promise(r=>server.listen(0,'127.0.0.1',r));
 const result={schema:1,status:'running',stage,quality,setupFrames,warmup,frames,runs,contentHash:build.contentHash,
-  syncFrames,occlusionChecks,imagesOnly,activePreroll,pageMask,perfExperiment:integrated?'integrated':perfExperiment,selected,compact,
+  syncFrames,occlusionChecks,imagesOnly,activePreroll,pageMask,perfExperiment:integrated?'integrated':perfExperiment,selected,compact,integratedProfile:integrated?profile:null,
   sourceInputHash:hash(JSON.stringify(build.files)),revision:build.build.revision,
   environment:{cpu:os.cpus()[0]?.model,node:process.version,viewport:[viewport.width,viewport.height],browser:browserName,device,renderer:browserName==='chromium'?'SwiftShader':'WebKit GL'},windows:[],errors:[],
   measurement:'Fixed 60 Hz production simulation plus all ordinary render passes; wall time includes GPU completion. Not a physical-device or presentation-latency measurement.'};
@@ -239,7 +253,7 @@ try{
   };
   // Complete images and performance evidence even for a no-op. The
   // comparator still rejects inactive candidates rather than masking them.
-  result.nativePerfActivation=integrated?{experiment:'integrated',applied:selected.every(k=>applied[k]===true),selected,details:applied}:perfExperiment?{experiment:perfExperiment,applied:applied[perfExperiment]===true}:null;
+  result.nativePerfActivation=integrated?{experiment:'integrated',applied:selected.every(k=>applied[k]===true)&&(!pageMask||result.setup.nativeInkPageMask===true&&result.windows.some(w=>w.readyPagesMax>0))&&(!compact||result.setup.nativeRenderOptimization?.compactedMeshes>0),selected,profile,pageMask,compact,details:applied}:perfExperiment?{experiment:perfExperiment,applied:applied[perfExperiment]===true}:null;
   result.workersAfterImages=page.workers().length;
   assert.equal(result.errors.length,0);result.status='passed';
 }catch(error){result.status='failed';result.error=error.stack;process.exitCode=1;}

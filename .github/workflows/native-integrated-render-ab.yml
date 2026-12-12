@@ -23,12 +23,24 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        stage: [eeltail, bluefin, robo, mako]
+        include:
+          - {stage: eeltail, profile: original, order: reverse}
+          - {stage: robo, profile: original, order: reverse}
+          - {stage: mako, profile: page-frame, order: reverse}
+          - {stage: mako, profile: page-cache-frame, order: forward}
+          - {stage: mako, profile: page-compact, order: reverse}
+          - {stage: mako, profile: page-only, order: forward}
+          - {stage: bluefin, profile: page-frame, order: reverse}
+          - {stage: bluefin, profile: page-cache-frame, order: forward}
+          - {stage: bluefin, profile: page-light-frame, order: reverse}
+          - {stage: bluefin, profile: page-only, order: forward}
     env:
       GIT_LFS_SKIP_SMUDGE: '1'
       LIBGL_ALWAYS_SOFTWARE: '1'
       SOURCE_SHA: ${{ github.event.pull_request.head.sha }}
       STAGE: ${{ matrix.stage }}
+      PROFILE: ${{ matrix.profile }}
+      ORDER: ${{ matrix.order }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -106,9 +118,11 @@ jobs:
         run: |
           set -euo pipefail
           export CHROMIUM_PATH="$(node --input-type=module -e "import {chromium} from 'playwright'; console.log(chromium.executablePath())")"
-          for variant in reference candidate; do
+          variants=(reference candidate)
+          if [[ "$ORDER" == reverse ]]; then variants=(candidate reference); fi
+          for variant in "${variants[@]}"; do
             flags=()
-            if [[ "$variant" == candidate ]]; then flags+=(--native-integrated); fi
+            if [[ "$variant" == candidate ]]; then flags+=(--native-integrated --integrated-profile "$PROFILE"); fi
             node scripts/benchmark-inkwave-native-render.mjs --site work/site --stage "$STAGE" --quality high --device ipad --setup-frames 925 --active-preroll 60 --warmup 30 --frames 10 --runs 3 --sync-frames --occlusion-checks --profile-passes --out "work/evidence/$variant" "${flags[@]}"
           done
       - name: Enforce existing image and semantic limits and no frame throughput regression
@@ -126,7 +140,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: native-integrated-render-${{ matrix.stage }}-${{ github.run_id }}
+          name: native-integrated-render-${{ matrix.stage }}-${{ matrix.profile }}-${{ github.run_id }}
           path: work/evidence/
           if-no-files-found: warn
           retention-days: 7
