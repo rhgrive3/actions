@@ -99,3 +99,26 @@ test('close visible opponents keep the reticle up on enemy ink until the shot is
     assert.equal(a.intent.fire, true);
   }
 });
+
+test('close a range disadvantage on a clear lane but keep distance from a shorter opponent', async () => {
+  const { a, b, e } = await setup();
+  const range = b._range();
+  e.pos.z = range * .73;
+  b._combatDirectTarget = e;
+  b._steer = () => e.pos.clone().normalize();
+  b.strafeT = 5;
+  b.strafeAmp = 0;
+  b.strafeS = 0;
+  b.repath = 5;
+  const advance = () => {
+    b.mvMag = 0;
+    b.update(1 / 60);
+    return a.intent.move.z;
+  };
+  assert.ok(advance() > .1);
+  a.ink = 18;
+  assert.equal(advance(), 0);
+  a.ink = 100;
+  e.weapon = { ...e.weapon, range: range * .6 };
+  assert.equal(advance(), 0);
+});

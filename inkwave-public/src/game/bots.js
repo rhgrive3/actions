@@ -207,8 +207,15 @@ export class BotBrain {
         this.strafeS += (this.strafe * this.strafeAmp - this.strafeS) * (1 - Math.exp(-5 * dt));
         const nx = dx / Math.max(dist, 0.01), nz = dz / Math.max(dist, 0.01);
         let mvx = 0, mvz = 0;
-        if (dist > pref + 1.2 && wantMove) { mvx = move.x; mvz = move.z; }
-        else if (dist < pref - 1.5 && family !== 'roller') { mvx = -nx; mvz = -nz; }
+        // At the outer edge of a shooter's range, strafing alone leaves
+        // both sides landing few hits. Close only if we cannot outrange
+        // the visible opponent and can afford to sustain the engagement.
+        const press = (family === 'shooter' || family === 'dualies') &&
+          this.seeTimer > 1 + 1e-9 && hpFrac >= 0.5 && inkFrac > 0.25 &&
+          (t.weapon?.rangeMax ?? t.weapon?.range) >= range * 0.9;
+        const spacing = press ? range * 0.46 : pref;
+        if (dist > spacing + 1.2 && wantMove) { mvx = move.x; mvz = move.z; }
+        else if (dist < spacing - 1.5 && family !== 'roller') { mvx = -nx; mvz = -nz; }
         if (family !== 'charger' || !a.weaponRunner.charging) { mvx += -nz * this.strafeS * 0.9; mvz += nx * this.strafeS * 0.9; }
         if (family === 'roller' && dist < 7) { mvx = nx; mvz = nz; }
         const l = Math.hypot(mvx, mvz);
