@@ -205,6 +205,13 @@ export class NativeInkMesh extends THREE.Mesh {
     this._geometry = next;
     this.chunks = chunks;
     this._chunkBoundsTree=null;
+    // Experimental fine tiles are numerous and static for this geometry.
+    // Store the exact JS doubles, not rounded Float32 bounds.
+    this._tileSpheres=this._sparseTiles?new Float64Array(chunks.length*4):null;
+    if(this._tileSpheres)for(let i=0;i<chunks.length;i++){
+      const {center,radius}=chunks[i].boundingSphere,j=i*4;
+      this._tileSpheres[j]=center.x;this._tileSpheres[j+1]=center.y;this._tileSpheres[j+2]=center.z;this._tileSpheres[j+3]=radius;
+    }
     this._visible = new Uint8Array(chunks.length).fill(255);
     // Tile IDs have a smaller domain than vertex offsets. Keep the public
     // partition output Uint32, then narrow only after the actual tile count.
@@ -535,7 +542,25 @@ export class NativeInkMesh extends THREE.Mesh {
     let changed = false, visibleCount = 0;
     const sparse=this._paintedTileIds,scanCount=sparse?sparse.length:this.chunks.length;
     if(this.nativeInkSelectionMetrics){this.nativeInkSelectionMetrics.tileChecks+=scanCount;this.nativeInkSelectionMetrics.fullScanChecks+=this.chunks.length;this.nativeInkSelectionMetrics.selections++;}
-    for (let slot = 0; slot < scanCount; slot++) {
+    if(this._tileSpheres){
+      const spheres=this._tileSpheres,planes=this._frustum.planes,painted=this._painted,visibility=this._visible;
+      for(let slot=0;slot<scanCount;slot++){
+        const tile=sparse?sparse[slot]:slot,j=tile*4;
+        let on=0;
+        if(painted===null||painted[tile]){
+          const x=spheres[j],y=spheres[j+1],z=spheres[j+2],negR=-spheres[j+3];
+          on=1;
+          // Same plane order, multiply/add order and strict comparison as
+          // THREE.Frustum.intersectsSphere / Plane.distanceToPoint.
+          for(let k=0;k<6;k++){
+            const p=planes[k],n=p.normal;
+            if(n.x*x+n.y*y+n.z*z+p.constant<negR){on=0;break;}
+          }
+        }
+        if(on!==visibility[tile])changed=true;
+        visibility[tile]=on;visibleCount+=on;
+      }
+    }else for (let slot = 0; slot < scanCount; slot++) {
       const tile=sparse?sparse[slot]:slot;
       const visible = (this._painted === null || this._painted[tile]) &&
         this._frustum.intersectsSphere(this.chunks[tile].boundingSphere) ? 1 : 0;
@@ -585,6 +610,19 @@ export class NativeInkMesh extends THREE.Mesh {
               dirty.end=count+changedEnd-start;
             }
             count+=end-start;
+          }
+          continue;
+        }
+        if(this._sparseTiles){
+          // Coalesce visible consecutive triangles even across tile boundaries.
+          // The existing identity diff writer preserves source/blend order and
+          // pending uploads; it skips unchanged spans on camera or paint changes.
+          const end=starts[face+1];
+          for(let tri=starts[face];tri<end;){
+            if(!visible[tileOf[tri]]){tri++;continue;}
+            const first=tri++;
+            while(tri<end&&visible[tileOf[tri]])tri++;
+            count=writeIdentityDiff(index,count,first*3,tri*3,dirty);
           }
           continue;
         }
@@ -672,7 +710,7 @@ export class NativeInkMesh extends THREE.Mesh {
     this._geometry?.dispose();
     this._geometry = null;
     this._triangleTile = this._runTiles = this._runStarts = this._runEnds = null;
-    this._drawIndex = this._visible = this._painted = null;
+    this._drawIndex = this._visible = this._painted = this._tileSpheres = null;
     this._chunkBoundsTree=null;
     this._indexDirty = null;
     this._paintedCount = 0;
