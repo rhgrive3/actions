@@ -6,6 +6,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { pathToFileURL } from 'node:url';
 import { PREBUILT_SCHEMA, unpackFaces } from '../../../patches/native-stages/runtime/prebuilt-format.mjs';
 import { admitPrebuiltStages } from '../../lib/inkwave-native-prebuilt.mjs';
 import { nativeStageCatalog, nativeBrowserStageIntegrity } from '../../lib/inkwave-native-stages.mjs';
@@ -22,16 +23,50 @@ export function nativePrebuiltAvailable(repoRoot, id) {
   return !head.toString().startsWith('version https://git-lfs');
 }
 
+const RUNNING_ADMISSION = { admitPrebuiltStages, nativeStageCatalog, nativeBrowserStageIntegrity };
+
+/**
+ * The admission code of the checkout under test (--repo): its stage definitions,
+ * converter identity and native-prebuilt/ belong together. null when that
+ * checkout has no such modules.
+ */
+export async function loadNativeAdmission(repoRoot) {
+  try {
+    const [prebuilt, stages] = await Promise.all([
+      import(pathToFileURL(path.join(repoRoot, 'scripts/lib/inkwave-native-prebuilt.mjs')).href),
+      import(pathToFileURL(path.join(repoRoot, 'scripts/lib/inkwave-native-stages.mjs')).href),
+    ]);
+    return {
+      admitPrebuiltStages: prebuilt.admitPrebuiltStages,
+      nativeStageCatalog: stages.nativeStageCatalog,
+      nativeBrowserStageIntegrity: stages.nativeBrowserStageIntegrity,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** The checkout under test's own rule availability (static stage configuration). */
+export async function loadNativeRuleStatus(repoRoot) {
+  try {
+    const m = await import(pathToFileURL(path.join(repoRoot, 'patches/native-stages/runtime/rule-availability.mjs')).href);
+    return m.nativeStageRuleStatus;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * The game's own admission (scripts/lib/inkwave-native-prebuilt.mjs): 'admitted'
  * when the record was produced by the current converter for the current stage
  * definition. A 'stale' record still loads here, but the live game ignores it
  * and converts the source in the browser, so its geometry may differ.
  */
-export function nativePrebuiltAdmission(repoRoot, id) {
-  const stage = nativeStageCatalog().stages.find((s) => s.id === id);
+export function nativePrebuiltAdmission(repoRoot, id, admission = RUNNING_ADMISSION) {
+  if (!admission) return 'unknown';
+  const stage = admission.nativeStageCatalog().stages.find((s) => s.id === id);
   if (!stage) return 'unknown';
-  const r = admitPrebuiltStages([{ ...stage, integritySha256: nativeBrowserStageIntegrity(stage) }], path.join(repoRoot, 'native-prebuilt'));
+  const r = admission.admitPrebuiltStages([{ ...stage, integritySha256: admission.nativeBrowserStageIntegrity(stage) }], path.join(repoRoot, 'native-prebuilt'));
   return r.admitted[id] ? 'admitted' : r.stale.includes(id) ? 'stale' : 'missing';
 }
 

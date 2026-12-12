@@ -420,3 +420,31 @@ test('native prebuilt admission matches the game: an older converter record is s
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('a default ranked schedule drops unsupported native rules by whole blocks; an explicit mode is refused', async () => {
+  const { excludeUnsupportedNativeRules } = await import('../benchmarks/bot-validation-harness.mjs');
+  const { nativeStageRuleStatus } = await import('../../patches/native-stages/runtime/rule-availability.mjs');
+  const task = (stage, mode, flip) => ({ id: `${stage}_${mode}_${flip}`, blockId: `${stage}_${mode}`, stage, mode, flip });
+  const tasks = ['native:hagglefish', 'native:scorch'].flatMap((stage) => ['zones', 'tower'].flatMap((mode) => [task(stage, mode, 0), task(stage, mode, 1)]));
+  const r = excludeUnsupportedNativeRules(tasks, nativeStageRuleStatus);
+  assert.deepEqual(r.excluded, [{ stage: 'native:hagglefish', mode: 'tower', status: 'source-route-unverified' }]);
+  assert.deepEqual(r.tasks.map((t) => t.id), tasks.filter((t) => !(t.stage === 'native:hagglefish' && t.mode === 'tower')).map((t) => t.id));
+  assert.throws(() => excludeUnsupportedNativeRules(tasks, nativeStageRuleStatus, { explicitModes: true }), /native:hagglefish tower/);
+  assert.equal(excludeUnsupportedNativeRules(tasks.filter((t) => t.stage === 'native:scorch'), nativeStageRuleStatus, { explicitModes: true }).tasks.length, 4);
+});
+
+test('native prebuilt admission uses the checkout under test, not the running harness', async () => {
+  const { nativePrebuiltAdmission, loadNativeAdmission } = await import('../benchmarks/lib/native-prebuilt-stage.mjs');
+  const calls = [];
+  const fake = {
+    nativeStageCatalog: () => ({ stages: [{ id: 'manta' }] }),
+    nativeBrowserStageIntegrity: () => 'x',
+    admitPrebuiltStages: (stages, root) => { calls.push(root); return { admitted: { manta: {} }, stale: [] }; },
+  };
+  assert.equal(nativePrebuiltAdmission('/other', 'manta', fake), 'admitted');
+  assert.deepEqual(calls, [path.join('/other', 'native-prebuilt')]);
+  assert.equal(nativePrebuiltAdmission('/other', 'manta', null), 'unknown');
+  assert.equal(await loadNativeAdmission(fs.mkdtempSync(path.join(os.tmpdir(), 'no-native-'))), null);
+  const own = await loadNativeAdmission(process.cwd());
+  assert.equal(typeof own.admitPrebuiltStages, 'function');
+});

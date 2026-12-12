@@ -18,7 +18,7 @@ import path from 'node:path';
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { performance } from 'node:perf_hooks';
-import { readNativePrebuiltStage, nativePrebuiltAdmission } from './lib/native-prebuilt-stage.mjs';
+import { readNativePrebuiltStage, nativePrebuiltAdmission, loadNativeAdmission, loadNativeRuleStatus } from './lib/native-prebuilt-stage.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
@@ -308,11 +308,36 @@ export async function bootEngine(repoRoot) {
   seenActorsByFixture.set(f, new WeakSet());
   headlessPaintByFixture.set(f, HeadlessPaint);
   f.repoRoot = repoRoot;
+  f.nativeAdmission = await loadNativeAdmission(repoRoot);
   return { f, HeadlessPaint, stageCache: new Map() };
 }
 
 // Original-source stages from native-prebuilt/ (Git LFS) are named "native:<id>".
 export const NATIVE_STAGE_PREFIX = 'native:';
+
+/**
+ * Drops ranked (native stage, mode) pairs the stage configuration marks
+ * unsupported (hagglefish has no Tower), whole side-swapped blocks at a time, so
+ * a default four-rule schedule does not abort on a refused match. A mode the
+ * caller asked for explicitly is an input error instead.
+ */
+export function excludeUnsupportedNativeRules(tasks, ruleStatus, { explicitModes = false } = {}) {
+  const excluded = [];
+  if (typeof ruleStatus !== 'function') return { tasks, excluded };
+  const seen = new Set();
+  const kept = tasks.filter((t) => {
+    if (typeof t.stage !== 'string' || !t.stage.startsWith(NATIVE_STAGE_PREFIX)) return true;
+    const status = ruleStatus(t.stage.slice(NATIVE_STAGE_PREFIX.length), t.mode);
+    if (status?.supported !== false) return true;
+    const key = `${t.stage}/${t.mode}`;
+    if (!seen.has(key)) { seen.add(key); excluded.push({ stage: t.stage, mode: t.mode, status: status.status || null }); }
+    return false;
+  });
+  if (excluded.length && explicitModes) {
+    throw new Error(`unsupported native rule: ${excluded.map((e) => `${e.stage} ${e.mode} (${e.status})`).join(', ')}`);
+  }
+  return { tasks: kept, excluded };
+}
 
 function getOrBuildStage(f, stageCache, stageId) {
   if (String(stageId).startsWith(NATIVE_STAGE_PREFIX)) return getOrBuildNativeStage(f, stageCache, stageId);
@@ -346,7 +371,7 @@ function getOrBuildNativeStage(f, stageCache, stageId) {
     const data = readNativePrebuiltStage(repo, id);
     // A stale record (older converter) still measures, but the live game converts
     // the source in the browser instead, so say so once per stage and worker.
-    const admission = nativePrebuiltAdmission(repo, id);
+    const admission = nativePrebuiltAdmission(repo, id, f.nativeAdmission ?? null);
     if (admission !== 'admitted') {
       process.stderr.write(`[native] ${id}: prebuilt record is ${admission} for the current converter; `
         + 'the game converts this stage in the browser, so measured geometry may differ\n');
@@ -1104,6 +1129,7 @@ function buildMeta(opts, totalWallSec, seedNamespace = null, extra = {}) {
     mode: opts.mode,
     cohort: opts.cohort,
     scheduleVersion: extra.scheduleVersion ?? null,
+    excludedNativeRules: extra.excludedNativeRules ?? [],
     split: opts.split,
     seedNamespace,
     appearances: opts.cohort === 'ranked' ? null : opts.appearances,
@@ -1130,6 +1156,7 @@ export async function runBench(opts) {
   const weapons = await readWeaponCatalog(opts.repo);
   let tasks;
   let targetWeaponIds = null;
+  let excludedNativeRules = [];
   const seedNamespace = cohortsMod.resolveNamespace(opts.split, opts.holdoutNamespace);
   if (opts.cohort === 'weak17') {
     tasks = cohortsMod.buildWeak17PairedSchedule({
@@ -1157,6 +1184,10 @@ export async function runBench(opts) {
       pairsPerMode: opts.rankedPairs,
       holdoutNamespace: opts.holdoutNamespace,
     }).map((t) => (t.mode === 'zones' && opts.zonesSeconds != null ? { ...t, durationSec: opts.zonesSeconds } : t));
+    const filtered = excludeUnsupportedNativeRules(tasks, await loadNativeRuleStatus(opts.repo), { explicitModes: !!opts.modes });
+    tasks = filtered.tasks;
+    excludedNativeRules = filtered.excluded;
+    for (const e of excludedNativeRules) process.stderr.write(`[native] ${e.stage}: ${e.mode} is unsupported (${e.status}); skipped\n`);
   } else {
     throw new Error(`Unsupported cohort: ${opts.cohort}`);
   }
@@ -1178,6 +1209,7 @@ export async function runBench(opts) {
 
   const scheduleMeta = {
     scheduleVersion: opts.cohort === 'ranked' ? cohortsMod.RANKED_SCHEDULE_VERSION : 1,
+    excludedNativeRules,
     coverage: typeof cohortsMod.summarizeScheduleCoverage === 'function'
       ? cohortsMod.summarizeScheduleCoverage(tasks)
       : null,
