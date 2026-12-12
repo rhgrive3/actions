@@ -40,3 +40,17 @@ test('a new waypoint or renewed progress resets the stall time', () => {
   assert.equal(ledgeStallTime(brain, node, pos, 1 / 60), 0);
   assert.equal(ledgeStallTime(brain, null, pos, 1 / 60), 0);
 });
+
+test('a bot pushed back from the waypoint is not stalled while it walks back in', () => {
+  for (const hz of [30, 60, 120, 144]) {
+    const brain = {}, dt = 1 / hz, pos = { x: 0, y: 0, z: -1.4 };
+    while (pos.z < -0.6) { pos.z = Math.min(-0.6, pos.z + 0.9 * dt); ledgeStallTime(brain, node, pos, dt); }
+    pos.z = -0.95; // contact push-back on the same waypoint
+    let peak = ledgeStallTime(brain, node, pos, dt);
+    for (let i = 0; i < hz; i++) { pos.z = Math.min(0, pos.z + 0.9 * dt); peak = Math.max(peak, ledgeStallTime(brain, node, pos, dt)); }
+    assert.ok(peak < 0.3, `${hz} Hz peak ${peak}`);
+    // Standing still afterwards still reads as stalled.
+    let t = 0; for (let i = 0; i < hz; i++) t = ledgeStallTime(brain, node, pos, dt);
+    assert.ok(t > 0.3, `${hz} Hz still ${t}`);
+  }
+});

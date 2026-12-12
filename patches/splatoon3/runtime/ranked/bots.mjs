@@ -31,13 +31,17 @@ const DEFAULT_NAV_FLAGS = Object.freeze({ routes: true, paint: true, climb: true
 // counts a slow but steady approach as no progress.
 const LEDGE_HOP_STALL_SEC = 0.3;
 const LEDGE_PROGRESS_EPS = 0.03;
-// Seconds since the horizontal distance to `node` last shrank by LEDGE_PROGRESS_EPS.
+// Seconds since the horizontal distance to `node` last shrank by LEDGE_PROGRESS_EPS
+// from its latest reference (the closest point since the last retreat).
 export function ledgeStallTime(brain, node, pos, dt) {
   if (!node) { brain._ledgeNode = null; brain._ledgeStallT = 0; return 0; }
   const hd = Math.hypot(node.x - pos.x, node.z - pos.z);
   if (brain._ledgeNode !== node || !(hd >= brain._ledgeBest - LEDGE_PROGRESS_EPS)) {
     brain._ledgeNode = node; brain._ledgeBest = hd; brain._ledgeStallT = 0;
   } else {
+    // Pushed back or backing off: measure the next approach from here, not
+    // from the closest point reached before.
+    if (hd > brain._ledgeBest) brain._ledgeBest = hd;
     brain._ledgeStallT = finite(brain._ledgeStallT, 0) + Math.max(0, finite(dt, 0));
   }
   return brain._ledgeStallT;
