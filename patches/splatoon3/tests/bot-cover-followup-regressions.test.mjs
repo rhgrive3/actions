@@ -273,7 +273,7 @@ test('Follow-up 6: Rainmaker pickup/carrier objective lock and duel/terrain exem
 
   // 6d. ranked/bots.mjs source invariants: carrier clearance bypass, pickup lock, no retreat->fight->ranked double flip
   const rankedSrc = fs.readFileSync(path.resolve('patches/splatoon3/runtime/ranked/bots.mjs'), 'utf8');
-  assert.match(rankedSrc, /if \(!alreadyRiding && !rainmakerCarrier && \(brain\.noProg \|\| 0\) > 0\.25\)/, 'Rainmaker carrier must bypass botCoverPreTailClearance');
+  assert.match(rankedSrc, /if \(!alreadyRiding && !rainmakerCarrier && action !== 'barrier' && \(brain\.noProg \|\| 0\) > 0\.25\)/, 'Rainmaker carrier and barrier break must bypass botCoverPreTailClearance');
   assert.match(rankedSrc, /goal\.action === 'pickup'/, 'pickup must be included in ranked objective lock');
   assert.match(rankedSrc, /const retreatRejected = !retreating && this\.mode === 'retreat';/, 'retreatRejected must prevent double mode flip');
   assert.match(rankedSrc, /const duel = this\.mode !== 'retreat' &&/, 'must preserve R4-11 duel anchor verbatim');

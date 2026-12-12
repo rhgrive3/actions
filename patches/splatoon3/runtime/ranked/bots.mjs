@@ -1164,7 +1164,7 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, tea
   brain.mode = 'ranked';
   brain._bombAim = false;
   brain._releaseBomb = false;
-  if (!alreadyRiding && !rainmakerCarrier && (brain.noProg || 0) > 0.25) {
+  if (!alreadyRiding && !rainmakerCarrier && action !== 'barrier' && (brain.noProg || 0) > 0.25) {
     botCoverPreTailClearance(brain, G, a, dt, move, it, alreadyRiding);
   } else {
     if (Number.isFinite(brain._wallHoldT) && brain._wallHoldT > 0) brain._wallHoldT = Math.max(0, brain._wallHoldT - dt);
@@ -1516,7 +1516,7 @@ export function installRankedBots(api = {}) {
         });
         if (duelWaterBraked) this._needJump = false;
       }
-      if (!riding && duel && duelParams.anchorHoldOnly && !refill && !retreating) {
+      if (!riding && duel && duelParams.anchorHoldOnly && engine.mode !== 'rainmaker' && !refill && !retreating) {
         nativeTail[1].set(0, 0, 0);
         nativeTail[5] = false;
         this.mvMag = 0;
