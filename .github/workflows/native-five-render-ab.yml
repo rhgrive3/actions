@@ -4,8 +4,12 @@ on:
     branches: [main]
     types: [opened, synchronize, reopened]
     paths:
-      - 'patches/native-stages/**'
-      - 'patches/local-quality/**'
+      - 'patches/**'
+      - 'native-prebuilt/**'
+      - 'inkwave-public/**'
+      - 'scripts/build-inkwave.mjs'
+      - 'tests/**'
+      - 'tools/**'
       - 'scripts/benchmark-inkwave-native-render.mjs'
       - 'scripts/compare-inkwave-native-render.py'
       - 'scripts/test-compare-inkwave-native-render.py'
