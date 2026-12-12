@@ -19,6 +19,7 @@ import {
 } from '../bot-turf-paint.mjs';
 import { selectRankedRoute, resetRankedRouteState } from './nav-routes.mjs';
 import { applyRankedNavMovementPaint, clearRankedTransitLatches } from './nav-movement-paint.mjs';
+import { swimSpeedMultiplier } from '../swim-stealth.mjs';
 import { getWallClimbIndex, findWallClimbCandidate, updateRankedWallClimb, resetRankedWallClimbState } from './nav-wall-climb.mjs';
 import { getNavTopologyCache, consumeAstarBudget, towerApproachPathFast, computeTowerBoardMove, computeTowerPoleOrbit, isDropEdgeProgressSafe, guardWaterEdgeVelocity, isDualiesWeapon, isLedgeJumpSafe } from './nav-reachability.mjs';
 const _navBoardScratch = { x: 0, y: 0, z: 0 };
@@ -502,6 +503,13 @@ function rankedDetourPath(G, actor, target, maxUp, badNode, badFrom) {
   return p ? { path: p, goal: g } : null;
 }
 
+// The actor's effective top swim speed, as Actor._horizontal applies it (gear.mjs).
+function rankedSwimTopSpeed(a, PLAYER) {
+  let mul = 1;
+  try { mul = finite(swimSpeedMultiplier(a), 1); } catch { mul = 1; }
+  return finite(PLAYER?.swimSpeed, 11.8) * mul;
+}
+
 function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, teamPlan) {
   const a = brain.a, it = a.intent;
   // ext10 (CR 4870005052): the Ink Vac blocked-segment TTL must advance
@@ -978,6 +986,7 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, tea
     const transit = applyRankedNavMovementPaint(brain, dt, move, target, goal, engine, frame, G, {
       action, horizontal, dy, wantYaw, wantPitch, alreadyRiding, rainmakerCarrier, clamThrow,
       towerHalfSize: halfSizeForTransit, barrierLosClear: barrierClear, weaponRange: wRangeTransit,
+      swimTopSpeed: rankedSwimTopSpeed(a, PLAYER),
     });
     if (transit?.handled) {
       rankedTransitHandled = true;
