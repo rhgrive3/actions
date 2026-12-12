@@ -194,9 +194,12 @@ export class BotBrain {
         // The yaw spring lags a constant turn by about 2 / omega seconds.
         // Anticipate relative lateral motion, leaving the actual firing cone,
         // projectile lead and difficulty-specific turn cap unchanged.
-        // Lob, charge and melee controllers have their own release timing.
-        const directFire = family === 'shooter' || family === 'dualies' || family === 'blaster';
-        if (directFire && this.seeTimer > 1 + 1e-9 && dist > 1 && dist <= range * 1.1 &&
+        // Rapid fire already follows the target between shots. Use this
+        // correction only on acquisition there, but keep it through charge
+        // and release for the slower direct-fire families.
+        const trackTurn = family === 'charger' || family === 'splatling' || family === 'blaster' ||
+          ((family === 'shooter' || family === 'dualies') && this.react > 0);
+        if (trackTurn && this.seeTimer > 1 + 1e-9 && dist > 1 && dist <= range * 1.1 &&
             !this._bombAim && !this._releaseBomb && !a.specialActive) {
           const angularRate = (dz * (t.vel.x - a.vel.x) - dx * (t.vel.z - a.vel.z)) / (dist * dist);
           wantYaw += clamp(angularRate * 1.7 / (this.diff.aimOmega ?? 13), -0.22, 0.22);

@@ -89,11 +89,16 @@ test('visible lateral tracking counters self-strafe without bypassing reaction o
 test('close visible opponents keep the reticle up on enemy ink until the shot is lined up', () => {
   for (const family of ['shooter', 'dualies']) {
     const a = { groundTeam: 2, weapon: { kind: family, range: 12 }, intent: {}, weaponRunner: { cooldown: 0 } };
-    const brain = { target: {}, seeTimer: 1.2 };
+    const brain = { target: {}, seeTimer: 1.2, acqT: .1 };
     const step = () => botApplyTurfCombatPaint(brain, { match: { time: 55 } }, a,
       1 / 60, { x: 0, z: 1 }, true, 0, .05, 8, 12, .8);
     assert.equal(step(), .05);
     assert.ok(!a.intent.fire);
+    brain.acqT = .5;
+    assert.equal(step(), -.32);
+    assert.equal(a.intent.fire, true);
+    a.intent.fire = false;
+    brain.acqT = .1;
     brain.seeTimer = 1;
     assert.equal(step(), -.32);
     assert.equal(a.intent.fire, true);
@@ -121,4 +126,24 @@ test('close a range disadvantage on a clear lane but keep distance from a shorte
   a.ink = 100;
   e.weapon = { ...e.weapon, range: range * .6 };
   assert.equal(advance(), 0);
+});
+
+test('after reaction, chargers and splatlings still compensate for self-strafe while shooters use ordinary lead', async () => {
+  const { a, b, e } = await setup();
+  b.ph1 = b.ph2 = 0;
+  b.bombCd = 20;
+  const turn = (weapon, vx) => {
+    a.weapon = weapon;
+    a.vel.x = vx;
+    b.aimYaw = b.aimYawV = b.t = 0;
+    b.react = 0;
+    b.acqT = 5;
+    b.update(1 / 60);
+    return b.aimYawV;
+  };
+  for (const weapon of [{ kind: 'charger', rangeMax: 15 }, { kind: 'splatling', range: 15 }, a.weapon]) {
+    const delta = turn(weapon, -5) - turn(weapon, 0);
+    if (weapon.kind === 'shooter') assert.ok(Math.abs(delta) < 1e-6, delta);
+    else assert.ok(delta > .15, weapon.kind + ' ' + delta);
+  }
 });
