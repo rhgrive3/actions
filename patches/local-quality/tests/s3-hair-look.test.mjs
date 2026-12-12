@@ -395,7 +395,7 @@ test('Pony tail pigment follows the entire rounded section without changing its 
   assert.match(tied.slice(0, branch), /bool knotFold = vHair.y < -2\.30;[\s\S]*?if \(knotFold\)/);
   assert.doesNotMatch(tied.slice(0, branch), /ringMark|freckle|ringPigment/);
   // Stop at a separately owned physical cup: pigment itself must not change lighting.
-  const relief = tied.indexOf('if (abs(vHair.y + 2.265625) < 0.00390625)');
+  const relief = tied.indexOf('if (abs(vHair.y + 2.1953125) < 0.00390625)');
   assert.ok(relief > branch);
   const pony = tied.slice(branch, relief);
   assert.match(pony, /normalize\(vec2\(cs,vSinA\)/, 'both angular axes follow the same tube, including the seam');
@@ -409,8 +409,8 @@ test('Pony tail pigment follows the entire rounded section without changing its 
 test('Pony uses one signed physical well in the visible outer-fold sector and no extra draw', () => {
   const geo=compose(GEO), hair=hairBody(compose(MATS));
   assert.match(geo,/const ponySculpt = styleIdx === 4 && !hat.rim && lod !== 'far'/);
-  assert.match(geo,/ponyBulbCup: sd.ponySculpt === 1/);
-  assert.match(geo,/o\.ponyBulbCup \? -2\.265625 : -2\.25/);
+  assert.match(geo,/ponyBulbCup: sd.ponySculpt === 2/);
+  assert.match(geo,/o\.ponySculpt \? -2\.1953125 : -2\.1875/);
   const a=geo.indexOf('if (o.ponyBulbCup)');
   const b=geo.indexOf('tube.geo.computeVertexNormals();',a);
   assert.ok(a>=0 && b>a);
@@ -419,7 +419,7 @@ test('Pony uses one signed physical well in the visible outer-fold sector and no
   assert.match(seat,/0\.0038\*lip-0\.0031\*bowl/);
   assert.match(seat,/P\.setXYZ/);
   assert.doesNotMatch(seat,/B\.add|addGroup|geometry.*index/);
-  assert.match(hair,/if \(abs\(vHair\.y \+ 2\.265625\) < 0\.00390625\)/);
+  assert.match(hair,/if \(abs\(vHair\.y \+ 2\.1953125\) < 0\.00390625\)/);
   assert.match(hair,/iwPonyWell=max\(iwPonyWell,cap\*outer\*0\.72\)/);
   assert.match(hair,/clearcoat \*= mix\(1\.0,0\.49,iwPonyWell\)/);
 });
@@ -441,6 +441,12 @@ test('Pony near lobes take different directed return paths while the distant and
     const bulbBody=sample(g,-2.265625,.32,.51),bulbBeforeTip=sample(g,-2.265625,.76,.84);
     const bulb=sample(g,-2.265625,.96,1),spur=sample(g,-2.1953125,.94,1);
     assert.ok(bulb.length>=8&&spur.length>=8&&bulbBody.length>=36,'separate existing skinned tube sections, not painted outlines');
+    // The two exposed vaults separate above one elastic; the shorter,
+    // pale-cupped one is visibly higher, not an undersized buried return.
+    const outer=sample(g,-2.1953125,.39,.55),inner=sample(g,-2.265625,.39,.55);
+    const crown=points=>Math.max(...points.map(p=>p[1]));
+    assert.ok(mean(outer,0)-mean(inner,0)>.055,'both crests fan out at the crown');
+    assert.ok(crown(outer)>crown(inner)+.009,'outer crest sits above the long lobe');
     assert.ok(mean(bulb,2)<mean(bulbBeforeTip,2)-.012,'the longer branch turns rearward before the tip');
     assert.ok(mean(spur,2)<mean(bulb,2)-.022,'the shorter tip separates sideways in real profile');
     assert.ok(mean(spur,1)>mean(bulb,1)+.010,'two different tip heights');
@@ -467,6 +473,26 @@ test('Pony opposite points separate below the fold and share one rear projection
   const world=Array.from({length:position.count},(_,i)=>mesh.applyBoneTransform(i,
     new THREE.Vector3().fromBufferAttribute(position,i)).applyMatrix4(mesh.matrixWorld));
   const cam=new THREE.PerspectiveCamera(27,1,.01,30);
+  // Scan all triangles, not just the lobes, so the opening cannot be
+  // satisfied by painting the inside edge dark or filling it with scalp.
+  cam.position.set(3.5,1.22,0);cam.lookAt(0,1.16,0);cam.updateMatrixWorld();
+  const profile=world.map(p=>{const q=p.clone().project(cam);return [320+320*q.x,320-320*q.y];});
+  let openRows=0;
+  for (let y=258;y<=267;y++) {
+    const hits=[];
+    let blocked=false;
+    for(let j=0;j<indices.length;j+=3){
+      const at=hits.length;
+      for(let k=0;k<3;k++){
+        const a=profile[indices[j+k]],b=profile[indices[j+(k+1)%3]];
+        if((a[1]>y)!==(b[1]>y))hits.push(a[0]+(y-a[1])*(b[0]-a[0])/(b[1]-a[1]));
+      }
+      if(hits.length===at+2&&(hits[at]<414)!==(hits[at+1]<414))blocked=true;
+    }
+    const left=Math.max(...hits.filter(x=>x<414)), right=Math.min(...hits.filter(x=>x>=414));
+    if(!blocked&&left>380&&right<455&&Math.min(433,right)-Math.max(405,left)>=14) openRows++;
+  }
+  assert.ok(openRows>=8,'the side arch must have real open space between its two edges');
   // Two neighbouring side views are the held-out production camera witnesses.
   // Deposit all actor-hair faces into the small depth window, so an overlapping
   // blade or its dark pigment cannot fool the genuinely unoccupied raster.
@@ -574,12 +600,11 @@ test('Pony distal recurve preserves both closed oriented tube surfaces at hero a
       for(let k=0;k<3;k++){
         const u=vertices[k],v=vertices[(k+1)%3],e=u<v?u+'/'+v:v+'/'+u,o=edges.get(e)??[0,0];
         o[0]++;o[1]+=u<v?1:-1;edges.set(e,o);
-        // The short tube has no legacy overturned cap normals. Check all of
-        // it, including the coarse game tessellation where a steep sweep failed.
-        if(tag===-2.1953125){
+        // Both tubes remain outward; the short-lobe floor is unchanged.
+        {
           const i=triangle[k];
           const dot=normal.getX(i)*n[0]+normal.getY(i)*n[1]+normal.getZ(i)*n[2];
-          assert.ok(dot>.25*area,'short-lobe rendered normals point outward');
+          assert.ok(dot>(tag===-2.1953125 ? .25 : 0)*area,'lobe normals point outward');
         }
       }
       count++;

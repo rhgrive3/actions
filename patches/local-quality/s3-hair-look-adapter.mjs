@@ -509,14 +509,14 @@ const EDITS = {
       '                // Warm dyed rind and a distinct, pale rolled return. Read the pattern in bind-space so it turns with the tip.\n' +
       '                bool sculptedPony = abs(vHair.y + 2.265625) < 0.00390625 || abs(vHair.y + 2.1953125) < 0.00390625;\n' +
       '                bool innerSpur = abs(vHair.y + 2.1953125) < 0.00390625;\n' +
-      '                float rindStart=sculptedPony ? smoothstep(innerSpur ? 0.48 : 0.43,innerSpur ? 0.73 : 0.77,t) : smoothstep(0.47,0.73,t);\n' +
+      '                float rindStart=sculptedPony ? smoothstep(innerSpur ? 0.43 : 0.39,innerSpur ? 0.69 : 0.70,t) : smoothstep(0.47,0.73,t);\n' +
       '                vec3 leathery=mix(vec3(0.214,0.132,0.089),tc,0.04);\n' +
       '                float pale=0.94*innerFold*smoothstep(0.51,0.80,t);\n' +
       '                vec3 foldColor=mix(leathery,vec3(0.53,0.47,0.39),pale);\n' +
       '                if (sculptedPony) {\n' +
       '                  vec3 ash=vec3(0.46,0.438,0.382);\n' +
-      '                  iwPonyWell=max(iwPonyWell,0.24*rindStart);\n' +
-      '                  foldColor=innerSpur ? mix(leathery,ash,innerFold*(1.0-smoothstep(0.72,0.87,t))) : mix(leathery,ash,innerFold*smoothstep(0.55,0.72,t));\n' +
+      '                  if (innerSpur) rindStart=max(rindStart,innerFold*(1.0-smoothstep(0.53,0.63,t))); iwPonyWell=max(iwPonyWell,0.24*rindStart);\n' +
+      '                  foldColor=innerSpur ? mix(leathery,mix(ash,vec3(0.80,0.735,0.645),1.0-smoothstep(0.54,0.63,t)),innerFold*(1.0-smoothstep(0.72,0.87,t))) : mix(leathery,ash,innerFold*smoothstep(0.36,0.58,t));\n' +
       '                }\n' +
       '                diffuseColor.rgb=mix(inkBody,foldColor,rindStart);\n' +
       '                // Irregular circular pigment cells on the wide outer bulb, with a few larger soft rings below.\n' +
@@ -565,7 +565,7 @@ const EDITS = {
       '                  vec3 paleMembrane=mix(vec3(0.431,0.405,0.363),iwHairCream(inkBody),0.14);\n' +
       '                  diffuseColor.rgb=mix(diffuseColor.rgb,paleMembrane,0.20*membrane);\n' +
       '                }\n' +
-      '                if (sculptedPony && !innerSpur) {\n' +
+      '                if (sculptedPony) {\n' +
       '                  // Small flattened mottles on the posterior body, distinct from the raised dish.\n' +
       '                  float a0=iwPonyCell(t,side,0.594,vec2(-0.438,-0.899),vec3(29.5,27.0,-0.70));\n' +
       '                  float a1=iwPonyCell(t,side,0.690,vec2(-0.927,-0.375),vec3(30.5,32.0,0.61));\n' +
@@ -592,20 +592,22 @@ const EDITS = {
       '                  // The fold compresses the section UV on the outer and back faces.\n' +
       '                  // Project the large markings on the bind surface, so each keeps its\n' +
       '                  // radius around the bend and follows the skinned turn.\n' +
-      '                  vec3 back=(vBindPos-vec3(-0.012,1.421,-0.298))*vec3(34.0,32.5,31.0);\n' +
-      '                  vec3 flank=(vBindPos-vec3(-0.072,1.447,-0.234))*vec3(45.0,47.0,44.0);\n' +
-      '                  vec3 lower=(vBindPos-vec3(-0.065,1.366,-0.254))*vec3(57.0,64.0,62.0);\n' +
-      '                  vec3 crown=(vBindPos-vec3(-0.083,1.490,-0.196))*vec3(78.0,86.0,76.0);\n' +
+      '                  vec3 back=(vBindPos-vec3(0.011,1.434,-0.331))*vec3(34.0,32.5,31.0);\n' +
+      '                  vec3 flank=(vBindPos-vec3(-0.095,1.468,-0.247))*vec3(35.0,34.0,35.0);\n' +
+      '                  vec3 lower=(vBindPos-vec3(-0.055,1.417,-0.298))*vec3(42.0,42.0,43.0);\n' +
+      '                  vec3 crown=(vBindPos-vec3(0.070,1.464,-0.268))*vec3(37.0,37.0,36.0);\n' +
       '                  float backD=dot(back,back), flankD=dot(flank,flank);\n' +
-      '                  float patchD=min(min(backD,flankD),min(dot(lower,lower),dot(crown,crown)));\n' +
+      '                  vec3 speck=(vBindPos-vec3(-0.076,1.516,-0.216))*vec3(72.0,68.0,72.0);\n' +
+      '                  vec3 fleckBack=(vBindPos-vec3(-0.044,1.473,-0.316))*vec3(54.0,54.0,53.0);\n' +
+      '                  float patchD=innerSpur ? min(backD,dot(crown,crown)) : min(min(flankD,dot(lower,lower)),min(dot(speck,speck),dot(fleckBack,fleckBack)));\n' +
       '                  float pixel=fwidth(patchD), edge=clamp(pixel*0.57,0.035,0.3);\n' +
       '                  float fill=(1.0-smoothstep(0.68-edge,1.21+edge,patchD))*(1.0-smoothstep(0.58,1.5,pixel));\n' +
       '                  float center=1.0-smoothstep(0.12-edge,0.34+edge,patchD);\n' +
-      '                  vec3 spotRing=mix(mix(inkBody,vec3(0.16,0.13,0.23),0.72),vec3(0.398,0.275,0.217),smoothstep(0.52,0.65,t));\n' +
-      '                  vec3 spotHeart=mix(inkBody*0.50,vec3(0.146,0.094,0.078),smoothstep(0.48,0.63,t));\n' +
-      '                  diffuseColor.rgb=mix(diffuseColor.rgb,mix(spotRing,spotHeart,center),fill*mix(0.40,0.71,step(backD,patchD)));\n' +
+      '                  vec3 spotRing=mix(mix(inkBody,vec3(0.17,0.14,0.26),0.68),vec3(0.443,0.324,0.247),smoothstep(0.36,0.54,t));\n' +
+      '                  vec3 spotHeart=mix(inkBody*0.50,vec3(0.118,0.069,0.063),smoothstep(0.39,0.55,t));\n' +
+      '                  diffuseColor.rgb=mix(diffuseColor.rgb,mix(spotRing,spotHeart,center),fill*(innerSpur ? mix(0.40,0.57,step(backD,patchD)) : mix(mix(0.095,0.157,step(dot(fleckBack,fleckBack),patchD)),mix(0.27,0.22,step(dot(lower,lower),patchD)),step(min(flankD,dot(lower,lower)),patchD)))*exterior);\n' +
       '                }\n' +
-      `                if (abs(vHair.y + 2.265625) < 0.00390625) {
+      `                if (abs(vHair.y + 2.1953125) < 0.00390625) {
                   // One upper outer plate observed in the retail 230–290 degree turn.
                   float v=(t-${PONY_BULB_CUP.t})/${PONY_BULB_CUP.along};
                   float facing=dot(side,vec2(${PONY_BULB_CUP.c},${PONY_BULB_CUP.s}));
@@ -1096,7 +1098,7 @@ const EDITS = {
       "  for (let j = 0; j < rows.length; j++) for (let i = 0; i < nc; i++) { const k = j * nc + i; col[k * 3] = knotSides && j < 5 ? sideFall(meta[j][i % nA][0]) * [1,0.82,0.54,0.22,0][j] : 0; col[k * 3 + 1] = meta[j][i % nA][2]; col[k * 3 + 2] = 2.0; }\n  // The cap uses color.r in [0,1] for the Knot sides and Tide progress.\n  // Bare Swoop tags its complete cap grid to avoid a color discontinuity across the low rows.\n  if (swoop && !hat?.rim) for (let j = 0; j < rows.length; j++) for (let i = 0; i < nc; i++) {\n    const k = j * nc + i, [az] = meta[j][i % nA], a = Math.abs(az);\n    col[k * 3] = 1.40 + 0.92 * clamp((a - 0.74)/1.13,0,1);\n  }\n"],
     ["folded tails: distinguish the tied finish from ordinary strand lining",
       "    v3: (q, i) => o.unified ? [hA[i], -3, 1] : [hA[i], o.softEdge ? -2 : 0, ao[i]],\n",
-      "    v3: (q, i) => o.unified ? [hA[i], -3, 1] : [hA[i], o.tiedFinish ? (o.tiedFinish === 2 ? (o.knotSurfaceNear ? -2.40625 : -2.375) : o.tiedFinish === 3 ? (o.ponySculpt ? -2.1953125 : -2.1875) : o.ponyBulbCup ? -2.265625 : -2.25) : o.softEdge ? -2 : 0, ao[i]],\n"],
+      "    v3: (q, i) => o.unified ? [hA[i], -3, 1] : [hA[i], o.tiedFinish ? (o.tiedFinish === 2 ? (o.knotSurfaceNear ? -2.40625 : -2.375) : o.tiedFinish === 3 ? (o.ponySculpt ? -2.1953125 : -2.1875) : o.ponySculpt ? -2.265625 : -2.25) : o.softEdge ? -2 : 0, ao[i]],\n"],
     ["swoop: keep the skinning centered on the longer panel",
       "const w = sstep(0.12, -0.62, el) * Math.exp(-(((az + 1.27) / 0.5) ** 4));",
       "const w = sstep(0.12, -0.62, el) * Math.exp(-(((az - 1.27) / 0.53) ** 4));"],
@@ -1225,7 +1227,7 @@ const EDITS = {
       `      size: (t) => sd.twinTail ? iwTwinCupRadius : Math.max(0.0018, 0.2 * sp.radius(t)), height: sd.twinTail ? 0.11 : 0.22, gap: sd.twinTail ? ${TWIN_CUPS.step} * S.len / (2.7 * iwTwinCupRadius) : D.cups.gap, radial: D.cups.radial, prof: D.cups.prof,\n`],
     ['twin: use the same cap-to-tail response for the far tail surface',
       'addTube(B, tube, { tm: (t) => t, len, suck, weights, occ, self: sp.occId, softEdge, unified });',
-      'addTube(B, tube, { tm: (t) => t, len, suck, weights, occ, self: sp.occId, softEdge, unified: unified || !!sd.twinTail || !!sd.twinCheek, tiedFinish: sd.tiedFinish || 0, knotSurfaceNear: sd.tiedFinish === 2 && !hatCtx && D.lod !== "far", ponyBulbCup: sd.ponySculpt === 1, ponySculpt: !!sd.ponySculpt, foldedRibbon: !!sd.foldedRibbon, twinCheek: !!sd.twinCheek });'],
+      'addTube(B, tube, { tm: (t) => t, len, suck, weights, occ, self: sp.occId, softEdge, unified: unified || !!sd.twinTail || !!sd.twinCheek, tiedFinish: sd.tiedFinish || 0, knotSurfaceNear: sd.tiedFinish === 2 && !hatCtx && D.lod !== "far", ponyBulbCup: sd.ponySculpt === 2, ponySculpt: !!sd.ponySculpt, foldedRibbon: !!sd.foldedRibbon, twinCheek: !!sd.twinCheek });'],
     ['twin: mark the geometric discs without affecting other hair or squid cups',
       '        color: (q, i) => _c.setRGB(cups.t[i], suck, 0.5),\n',
       '        color: (q, i) => _c.setRGB(cups.t[i], suck, sd.twinTail ? 0 : 0.5),\n'],
@@ -1852,31 +1854,16 @@ function iwAdaptPonyKnot(rel,code) {
     // Negative sucker values are unused by normal strands: store the Knot's
     // stable bind-space ventral mask there. No new vertex stream is required.
     code = once(code, '  const N = tube.geo.attributes.normal, P = tube.geo.attributes.position;\n', `  const N = tube.geo.attributes.normal, P = tube.geo.attributes.position;
-  if (o.ponyBulbCup) {
-    // A shallow signed relief on the closed tube; no overlapping disc or extra draw.
-    const bead = new V3(), radial = new V3();
-    for (let i=0;i<P.count;i++) {
-      const u=(tube.t[i]-${PONY_BULB_CUP.t})/${PONY_BULB_CUP.along};
-      const angle=tube.cs[i]*${PONY_BULB_CUP.c}+tube.sn[i]*${PONY_BULB_CUP.s};
-      const d=Math.sqrt(Math.max(0,u*u+${PONY_BULB_CUP.angular}*(1-angle)));
-      if (d>=1.13) continue;
-      const lip=sstep(0.45,0.68,d)*(1-sstep(0.88,1.13,d));
-      const bowl=1-sstep(0.16,0.62,d);
-      bead.fromBufferAttribute(P,i); radial.fromBufferAttribute(N,i);
-      bead.addScaledVector(radial,0.0038*lip-0.0031*bowl);
-      P.setXYZ(i,bead.x,bead.y,bead.z);
-    }
-  }
   if (o.ponySculpt) {
     // Recurve the late branch above the endpoint. Working on the generated
     // section positions leaves the gathered rig and cup station untouched.
-    const previousNormals=o.ponyBulbCup?null:N.array.slice();
-    const turn=o.ponyBulbCup?[-0.026,0.008,-0.010]:[-0.032,0.010,-0.016];
+    const previousNormals=o.tiedFinish!==3?null:N.array.slice();
+    const turn=o.tiedFinish!==3?[-0.026,0.008,-0.010]:[-0.032,0.010,-0.016];
     for(let i=0;i<P.count;i++) {
       const t=tube.t[i],w=sstep(0.68,0.82,t)*(1-sstep(0.83,0.995,t));
       // The shorter return continues behind the main fold. A shallow depth
       // offset opens the opposite silhouette without lifting the shared root.
-      const returnDepth=o.ponyBulbCup?0:sstep(0.61,0.965,t);
+      const returnDepth=o.tiedFinish!==3?0:sstep(0.61,0.965,t);
       if(w>0||returnDepth>0)P.setXYZ(i,P.getX(i)+turn[0]*w-0.027*returnDepth,
         P.getY(i)+turn[1]*w,P.getZ(i)+turn[2]*w-0.006*returnDepth);
     }
@@ -1900,7 +1887,7 @@ function iwAdaptPonyKnot(rel,code) {
   // shared shoulder. A shear across the unmodified Y/Z section leaves the
   // separation in profile and the original colour chart intact.
   let returnMask = null;
-  if (o.ponySculpt && !o.ponyBulbCup) {
+  if (o.ponySculpt && o.tiedFinish===3) {
     returnMask = new Float32Array(P.count);
     const before = N.array.slice();
     for (let i=0;i<P.count;i++) {
@@ -1921,7 +1908,7 @@ function iwAdaptPonyKnot(rel,code) {
   // not the short, rearward point. Neither branch changes its joint weights.
   let returnAO=null;
   if (o.ponySculpt) {
-    const short=!o.ponyBulbCup;
+    const short=o.tiedFinish===3;
     if (!short) {
       returnAO=new Float32Array(P.count);
       returnMask=new Float32Array(P.count);
@@ -1948,21 +1935,104 @@ function iwAdaptPonyKnot(rel,code) {
         *(1-.26*sstep(1.334,1.28,y));
       const taper=short ? 0 : .78*sstep(1.308,1.274,y)*sstep(.87,.93,t);
       P.setXYZ(i,lerp(across+gather,-.032,taper),y+rise,back);
+    }
+    // Two lanes leave one tight elastic. Each row is an evenly spaced
+    // station from t=.20 to 1: X, height, depth, lateral and turning radius.
+    // Keeping the arch cross section perpendicular to the turn leaves air
+    // between the cuff and the falling tips, rather than a painted slit.
+    const arch=short ? [
+      [0,1.398,.118,.027,.025],
+      [.006,1.444,.165,.030,.027],
+      [.032,1.483,.199,.052,.048],
+      [.034,1.488,.248,.055,.046],
+      [.025,1.462,.289,.036,.027],
+      [.004,1.413,.300,.031,.022],
+      [-.024,1.36,.304,.016,.017],
+      [-.033,1.322,.296,.012,.014],
+      [-.033,1.293,.300,.002,.002]
+    ] : [
+      [0,1.398,.118,.047,.046],
+      [-.011,1.447,.167,.048,.045],
+      [-.034,1.467,.203,.058,.046],
+      [-.035,1.474,.253,.062,.048],
+      [-.032,1.45,.270,.042,.029],
+      [-.043,1.401,.258,.043,.022],
+      [-.041,1.354,.249,.022,.018],
+      [-.036,1.319,.255,.009,.011],
+      [-.032,1.282,.256,.001,.002]
+    ];
+    let last=-1, cx,cy,depth,width,height,cosB,sinB,cosR,sinR;
+    function station(t){
+      const k=t*10-2,j=Math.floor(k),f=k-j;
+      const a=arch[Math.max(0,j-1)],b=arch[j],c=arch[j+1],d=arch[Math.min(8,j+2)];
+      function component(i) {
+        const u=(c[i]-a[i])*.5,v=a[i]-2.5*b[i]+2*c[i]-.5*d[i],w=1.5*(b[i]-c[i])+.5*(d[i]-a[i]);
+        return b[i]+f*(u+f*(v+f*w));
+      }
+      cx=component(0); cy=component(1); depth=component(2); width=component(3); height=component(4);
+      // The inner rail eases through a tighter turn without rolling
+      // its underside back through itself near the hanging end.
+      const bend=short ? 1.06-2.57*sstep(.285,.732,t) : .91-2.52*sstep(.265,.673,t);
+      cosB=Math.cos(bend);sinB=Math.sin(bend);
+      const roll=(short ? 1:-1)*Math.PI*.5*sstep(.46,.805,t);
+      cosR=Math.cos(roll);sinR=Math.sin(roll);last=t;
+    }
+    for(let i=0;i<P.count;i++){
+      const t=tA[i];
+      if(t<=.20)continue;
+      const sweep=.014*sstep(.43,.698,t);
+      if(t>=(short ? .91:.975)) { P.setZ(i,P.getZ(i)-sweep); continue; }
+      if(last!==t)station(t);
+      const weight=sstep(.20,.256,t)*(1-sstep(short ? .758:.808,short ? .91:.975,t));
+      const across=cA[i]*sinR+sA[i]*cosR,inward=cA[i]*cosR-sA[i]*sinR;
+      // The parting rolls from lateral at the two crests to fore/aft
+      // below the turn. This lets their rear silhouettes converge without
+      // either skinned tube passing through its neighbour after separation.
+      const outer=height+.017*sstep(.272,.402,t)*(1-sstep(.488,.704,t))*sstep(-.15,.85,-inward);
+      const x=cx-width*across, y=cy-outer*inward*cosB, z=-depth-outer*inward*sinB;
+      const turn=(1-sstep(1.38,1.493,y))*sstep(.181,.26,-z);
+      const a=-.18+1.72*turn, nx=Math.cos(a), nz=-Math.sin(a);
+      const sign=short ? 1:-1, gap=sign*(nx*(x-.011+.028*turn)+nz*(z+.274));
+      const weightAtPart=sstep(.28,.373,t)*(1-sstep(.75,.87,t));
+      const cheek=sign*.5*(.002-gap+Math.hypot(.004-gap,.009))*weightAtPart;
+      P.setXYZ(i,lerp(P.getX(i),x+nx*cheek,weight),
+        lerp(P.getY(i),y,weight),lerp(P.getZ(i),z+nz*cheek,weight)-sweep);
+    }
+    tube.geo.computeVertexNormals();
+    if (o.ponyBulbCup) {
+      // A shallow signed relief on the closed tube; no overlapping disc or extra draw.
+      const bead = new V3(), radial = new V3();
+      for (let i=0;i<P.count;i++) {
+        const u=(tube.t[i]-${PONY_BULB_CUP.t})/${PONY_BULB_CUP.along};
+        const angle=tube.cs[i]*${PONY_BULB_CUP.c}+tube.sn[i]*${PONY_BULB_CUP.s};
+        const d=Math.sqrt(Math.max(0,u*u+${PONY_BULB_CUP.angular}*(1-angle)));
+        if (d>=1.13) continue;
+        const lip=sstep(0.45,0.68,d)*(1-sstep(0.88,1.13,d));
+        const bowl=1-sstep(0.16,0.62,d);
+        bead.fromBufferAttribute(P,i); radial.fromBufferAttribute(N,i);
+        bead.addScaledVector(radial,0.0038*lip-0.0031*bowl);
+        P.setXYZ(i,bead.x,bead.y,bead.z);
+      }
+    }
+    if (o.ponyBulbCup) tube.geo.computeVertexNormals();
+    for(let i=0;i<P.count;i++){
+      const t=tA[i];
       // The inside strip turns towards the cheek; in the rear view it is
       // mostly hidden by the warm exterior. Do not key pigment to the camera.
       if (short) {
-        returnMask[i]*=1-.88*sstep(.03,.58,-N.getZ(i));
+        const edge=.32*sstep(.06,.62,N.getZ(i)-.42*N.getX(i));
+        const seat=sstep(.43,.64,-N.getY(i))*sstep(-.17,.18,N.getX(i));
+        returnMask[i]=-Math.max(edge,seat*sstep(.285,.339,t)*(1-sstep(.526,.644,t)));
       } else {
-        const ventral=ponyReturn(i), face=sstep(.04,.71,N.getX(i)+.49*N.getZ(i));
+        const ventral=ponyReturn(i), face=sstep(-.08,.62,N.getX(i)+.38*N.getZ(i));
         returnAO[i]=ventral;
-        returnMask[i]=-lerp(ventral,face,sstep(.53,.69,t));
+        returnMask[i]=-lerp(ventral,face,sstep(.39,.59,t));
       }
     }
-    tube.geo.computeVertexNormals();
   }
 `, 'Knot return from bind-pose surface');
     code = once(code, 'color: (q, i) => _c.setRGB(o.tm(tA[i]), o.suck, sA[i] * 0.5 + 0.5),', 'color: (q, i) => _c.setRGB(o.tm(tA[i]), o.tiedFinish === 2 ? -knotVentral(i) : returnMask ? returnMask[i] : o.tiedFinish === true ? -ponyReturn(i) : o.suck, sA[i] * 0.5 + 0.5),', 'Knot scoped ventral mask');
-    code = once(code, 'o.softEdge ? -2 : 0, ao[i]],', 'o.softEdge ? -2 : 0, o.tiedFinish === 2 ? lerp(ao[i],Math.max(ao[i],0.78),knotVentral(i)) : o.tiedFinish === true ? lerp(ao[i],Math.max(ao[i],0.85),returnAO ? returnAO[i] : ponyReturn(i)) : ao[i]],', 'Knot underside retains contact shade at root');
+    code = once(code, 'o.softEdge ? -2 : 0, ao[i]],', 'o.softEdge ? -2 : 0, o.tiedFinish === 2 ? lerp(ao[i],Math.max(ao[i],0.78),knotVentral(i)) : o.tiedFinish === true ? lerp(ao[i],Math.max(ao[i],0.85),returnAO ? returnAO[i] : ponyReturn(i)) : o.ponySculpt ? lerp(ao[i],Math.max(ao[i],0.84),-returnMask[i]) : ao[i]],', 'Knot underside retains contact shade at root');
 
     code = once(code,'  const profile = (t) => {\n    let r = lerp(sd.r0, sd.r1 * 0.92,', `  const profile = (t) => {
     if (sd.ponySculpt) {
@@ -2085,8 +2155,8 @@ function buildHair(styleIdx, hatIdx = 0, browIdx = 0, lod = 'hero') {`, 'Knot cl
       '  const specs = vs.strands.filter((sd) => !hat.rim || !sd.noHat).map((sd, si) => strandSpec(hatLocks(sd), si, capCenter));',
       `  const ponySculpt = styleIdx === 4 && !hat.rim && lod !== 'far';
   const ponyFold = (sd) => {
-    // The long outer lobe carries the upper volume and curves back toward the head.
-    // The thinner inner lobe stays tucked into the bulb before pointing out across it.
+    // The long fold turns toward the face; the shorter one falls behind it.
+    // Preserve the gathered centres and both skinned ends through the split.
     // Shared first two control points preserve the original elastic and embedded root.
     if (sd.tiedFinish === true) return {...sd, ponySculpt:1, r1:0.082, taper:2.22, tipScale:0.54,
       pts:[[0,0.100,-0.075],[0,0.165,-0.104],[-0.006,0.211,-0.146],[-0.016,0.230,-0.192],
@@ -2174,6 +2244,17 @@ function buildHair(styleIdx, hatIdx = 0, browIdx = 0, lod = 'hero') {`, 'Knot cl
     const wrap=torus(lo?0.038:0.042,lo?0.0046:0.0068,8,32); wrap.rotateX(Math.PI*0.35); wrap.scale(1,1,0.96);
     wrap.translate(HEAD_C.x,HEAD_C.y+(lo?0.194:0.198),HEAD_C.z-(lo?0.080:0.083));
     B.add(wrap,{ex:GEAR.fabric,color:lo?_c.setRGB(0.56,0.72,0.073):p=>knotDye(p,true),bone:'head'});`, 'Knot contrasting doubled tie');
+    code = once(code,'    const at = style.tie && new V3(...style.tie.at).add(HEAD_C);',`    const at = style.tie && new V3(...style.tie.at).add(HEAD_C);
+    if (!hatCtx && !lo && info && at) {
+      // The un-hatted near fold gathers above the scalp. Seat its original
+      // cuff on the common stalk, before the short lobe leaves the fold.
+      const elastic=ruffledRing(.047,.011,13,.0014,10,44);
+      elastic.scale(1,1,.044/.047);
+      elastic.rotateX(-.69);
+      elastic.translate(-.002,1.416,-.137);
+      B.add(elastic,{ex:GEAR.fabric,color:_c.setRGB(.04,.055,.11),bone:hb(0,0)});
+      return;
+    }`, 'Seat bare Pony cuff on the gathered stalk');
     code = once(code,'hatCtx ? 0.009 : 0.0135, 13, hatCtx ? 0.0018 : 0.0032','hatCtx ? 0.009 : 0.0075, 13, hatCtx ? 0.0018 : 0.0014','Pony modest gathering cuff');
     code = once(code,"B.add(g, { ex: GEAR.fabric, color: gcol(-2, 1.0), bone: hb(0, 0) });\n      // a small team-ink bead", "B.add(g, { ex: GEAR.fabric, color: hatCtx ? gcol(-2, 1.0) : _c.setRGB(0.04,0.055,0.11), bone: hb(0, 0) });\n      if (!hatCtx) return;\n      // a small team-ink bead", 'Pony keep cuff dark and remove exposed placeholder bead');
     return code;
@@ -2245,6 +2326,16 @@ function iwAdaptSwoop(rel, code) {
     if (iwWave) {
       const fold=0.009*gauss(az-.18,.28)*gauss(el-.76,.20);
       p.y += 0.52*fold; p.z += fold;
+    }
+    if (iwPony && D && D.lod!=='far' && p.z<-.009 && p.y>1.29) {
+      // Gather the posterior hair surface towards the elastic. The forward
+      // silhouette and skull are not part of this local hair-only lift.
+      const up=p.y-1.378, back=p.z+.095;
+      const radius=Math.hypot(p.x,.61*up+.79*back);
+      const draw=.038*sstep(-.07,-.036,.79*up-.61*back)*(1-sstep(.03,.109,radius))
+        *sstep(.009,.059,-p.z)*sstep(1.29,1.345,p.y);
+      p.y+=.79*draw;
+      p.z-=.61*draw;
     }
     return spike ? iwSpikeFrontRoll(p,az,el) : p;`, 'Wave nape thickness');
     code = once(code, 'const azs = knotSides ?', 'const azs = iwWave ? densitySamples(nA,-Math.PI,Math.PI,a=>1+1.5*gauss(a-1.26,0.48)+0.50*gauss(Math.PI-Math.abs(a),0.66)).slice(0,-1) : knotSides ?', 'Wave allocate cap samples to the graft and nape');
