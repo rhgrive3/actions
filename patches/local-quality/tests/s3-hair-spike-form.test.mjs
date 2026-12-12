@@ -5,7 +5,7 @@ import { adaptBuildSource } from '../../../scripts/inkwave-source-composition.mj
 
 const fixture = sourceLoadedActorFixture({
   sourceOnly: true,
-  extraExports: "export {getHairStyle, HEAD_C} from './src/game/character-geo.js';",
+  extraExports: "export {getHairStyle, getKidShared, HEAD_C} from './src/game/character-geo.js';",
 });
 
 // Collapse only coincident UV seam/pole copies, then independently check each
@@ -244,6 +244,85 @@ test('Spike late rear pitch raises only the free profile, with exact prior reach
       }
       assert.ok(vertices>40&&peak>0.030);
       assert.equal(lobes.size,3);
+    }
+  }
+});
+
+test('Slick keeps one high crown across the front and back and a taller middle roll', async () => {
+  const { G, getHairStyle, getKidShared, HEAD_C, THREE } = await fixture;
+  G.settings.quality = 'high';
+  for (const lod of ['hero','game']) {
+    const skin = getKidShared(lod).skin.getAttribute('position');
+    // Use the face, never the edited hair, to register the camera and scale.
+    const ears = [-1,1].map(side => {
+      const tip = new THREE.Vector3(0,0,0);
+      for (let i=0;i<skin.count;i++) {
+        if (skin.getY(i)>HEAD_C.y-0.10 && side*skin.getX(i)>side*tip.x) tip.fromBufferAttribute(skin,i);
+      }
+      return tip;
+    });
+    const { geo } = getHairStyle({hair:1,hat:0,brows:0},lod);
+    const index=geo.index.array, p=geo.getAttribute('position');
+    // Three 16-sided cuffs join the upper cap to the rigged leaves. A clipped
+    // or flipped connector may be invisible in both silhouette projections.
+    const tag=geo.getAttribute('aHair'), across=new Set();
+    let connectors=0;
+    for(let j=0;j<index.length;j+=3){
+      const tri=[index[j],index[j+1],index[j+2]];
+      if(!tri.some(i=>tag.getY(i)===-6) || !tri.some(i=>tag.getY(i)===-5)) continue;
+      connectors++;
+      for(let k=0;k<3;k++){
+        const a=tri[k], b=tri[(k+1)%3];
+        if(tag.getY(a)===tag.getY(b)) continue;
+        const key=a+':'+b;
+        assert.ok(!across.has(key), lod+' repeats a directed cuff edge');
+        across.add(key);
+      }
+    }
+    assert.equal(connectors,3*16*2,lod+' keeps all mixed connector triangles');
+    assert.equal(across.size,2*connectors);
+    for(const e of across) assert.ok(across.has(e.split(':').reverse().join(':')),lod+' closes both sides of each cuff edge');
+    for (const sign of [1,-1]) {
+      const cam=new THREE.PerspectiveCamera(27,1,0.01,30);
+      cam.position.set(0,1.22,sign*3.5); cam.lookAt(0,1.16,0); cam.updateMatrixWorld(true);
+      const [l,r]=ears.map(v=>v.clone().project(cam));
+      const span=Math.abs(l.x-r.x), axis=(l.x+r.x)/2, base=(l.y+r.y)/2;
+      assert.ok(span>0.5 && span<0.7, 'two face anchors in view');
+      const verts=Array.from({length:p.count},(_,i)=>{
+        const q=new THREE.Vector3().fromBufferAttribute(p,i).project(cam);
+        return [(q.x-axis)/span,(q.y-base)/span];
+      });
+      // Intersect the complete indexed mesh with a horizontal scan line.
+      // Merge in continuous space: no bounding-box or pixel-rounding gaps.
+      const middleWidth=h=>{
+        const intervals=[];
+        for(let j=0;j<index.length;j+=3){
+          const cuts=[];
+          for(let k=0;k<3;k++){
+            const [x,y]=verts[index[j+k]], [u,v]=verts[index[j+(k+1)%3]];
+            if ((y>h)!==(v>h)) cuts.push(x+(h-y)*(u-x)/(v-y));
+          }
+          if(cuts.length===2) intervals.push([Math.min(...cuts),Math.max(...cuts)]);
+        }
+        let lo=Infinity, hi=-Infinity;
+        for(const [a,b] of intervals.sort((a,b)=>a[0]-b[0])){
+          if(a>hi+1e-6){
+            if (lo<=0 && hi>=0) break;
+            lo=a;
+          }
+          hi=Math.max(hi,b);
+        }
+        return lo<=0 && hi>=0 ? hi-lo : 0;
+      };
+      for(const h of [0.47,0.49,0.50,0.51]){
+        const width=middleWidth(h);
+        assert.ok(width>0.48 && width<0.77, `${lod} ${sign} crown width ${width} at ${h} ear spans`);
+      }
+      if(sign>0){
+        const peak=Math.max(...verts.map(v=>v[1])), roll=middleWidth(0.60);
+        assert.ok(peak>0.625 && peak<0.69, `${lod} forehead peak ${peak}`);
+        assert.ok(roll>0.17 && roll<0.37, `${lod} central relief ${roll}`);
+      }
     }
   }
 });

@@ -953,7 +953,26 @@ const EDITS = {
       "        const point=(x,y,z)=>new V3(HEAD_C.x+x*w,HEAD_C.y+y*w,HEAD_C.z+z*w);\n" +
       "        const kick=u=>(side===0?0.064:0.111)*sstep(0.47,0.96,u);\n" +
       "        const foreWing=u=>side===0?0:sstep(0.025,0.145,u)*(1-sstep(0.38,0.61,u));\n" +
-      "        const center=u=>point(side*(seat(u,1)+0.019*foreWing(u)),seat(u,2)+kick(u)-0.042*foreWing(u),seat(u,0));\n" +
+      "        // The crown curls up from the front seat, then flares back over the hinge.\n" +
+      "        // Sample one shared section field for the pole, rings, winding and LODs.\n" +
+      "        const raised=side\n" +
+      "          ? [0,0.021,0.043,0.058,0.058,0.061,0.047,0.020,0.002]\n" +
+      "          : [0,0.025,0.046,0.061,0.065,0.059,0.049,0.035,0.019];\n" +
+      "        const sweep=[0,-0.010,-0.013,-0.019,-0.016,-0.011,0.004,0.041,0.061];\n" +
+      "        const roll=(q,u,c)=>{\n" +
+      "          const end=sstep(side ? 0.69 : 0.90,1,u);\n" +
+      "          const arch=lerp(side ? 0.5+0.5*c : (0.5+0.5*c)*sstep(-0.8,-0.1,c),1,end);\n" +
+      "          q.y+=interpTable(stations,raised,u)*arch;\n" +
+      "          q.x+=side ? side*interpTable(stations,sweep,u)*arch : q.x*0.25*arch;\n" +
+      "          if(side){\n" +
+      "            const zone=sstep(0.15,0.36,u)*(1-sstep(0.67,0.85,u));\n" +
+      "            q.y-=zone*side*(q.x-side*0.095)*0.12*arch;\n" +
+      "            q.x-=zone*side*0.008*(1-c*c);\n" +
+      "          }\n" +
+      "          if (side) q.z-=0.032*sstep(0.48,1,u);\n" +
+      "          return q;\n" +
+      "        };\n" +
+      "        const center=u=>roll(point(side*(seat(u,1)+0.019*foreWing(u)),seat(u,2)+kick(u)-0.042*foreWing(u),seat(u,0)),u,0);\n" +
       "        const vAt=j=>j<0?0:j>=count?1:(j+0.62)/(count+0.24);\n" +
       "        const rows=Array.from({length:count},(_,j)=>{\n" +
       "          const u=vAt(j), [z,x,y,rx,ry]=col.map((_,i)=>seat(u,i));\n" +
@@ -964,7 +983,7 @@ const EDITS = {
       "            const breadth=foreWing(u);\n" +
       "            const dx=s*(rx+0.026*breadth)*(1-0.065*belly*seatBlend), dy=c*ry*(1-0.28*thin*s*s);\n" +
       "            const seatDrop=Math.min(0.052,Math.max(0,y+dy-0.305))*Math.pow(belly,1.1)*seatBlend;\n" +
-      "            return point(side*(x+0.019*breadth)+dx,y+dy+bank*dx+kick(u)-seatDrop-0.042*breadth,z-side*0.12*dx*thin);\n" +
+      "            return roll(point(side*(x+0.019*breadth)+dx,y+dy+bank*dx+kick(u)-seatDrop-0.042*breadth,z-side*0.12*dx*thin),u,c);\n" +
       "          });\n" +
       "        });\n" +
       "        const g=gridGeo(rows,{wrapU:true,poles:{start:center(0),end:center(1)},\n" +
