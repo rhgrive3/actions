@@ -1,4 +1,4 @@
-import { discardNativeShadowColor } from './resource-budget.mjs';
+import { beginNativeShadowColorOmission, configureNativeShadowDrawBuffers, finishNativeShadowColorOmission } from './resource-budget.mjs';
 // Source connections stay strict and compose after the existing gameplay layers.
 export function adaptResourceSource(rel, code, replace) {
   const patch = (before, after, label) => { code = replace(code, before, after, 'resource: ' + label); };
@@ -114,13 +114,25 @@ export function adaptResourceSource(rel, code, replace) {
     patch('    U.uReflOn.value = 1;', '    this._reflPolicy = this._reflPendingPolicy; this._reflRenderedFrame = this._frameId;\n    U.uReflOn.value = 1;', 'commit successful reflection');
   }
   if (rel === 'vendor/three/build/three.module.js') {
-    // At the true last use, before Three switches to another framebuffer.
-    // The native ShadowCache transaction alone authorizes this experiment.
+    // Use Three's own cached draw-buffer state. The unused PCF color
+    // attachment is not a draw destination; retain sampled depth.
     patch('function WebGLShadowMap( renderer, objects, capabilities ) {',
-      discardNativeShadowColor.toString() + '\n\nfunction WebGLShadowMap( renderer, objects, capabilities ) {', 'shadow color discard helper');
+      [beginNativeShadowColorOmission,configureNativeShadowDrawBuffers,finishNativeShadowColorOmission].map(fn=>fn.toString()).join('\n\n') + '\n\nfunction WebGLShadowMap( renderer, objects, capabilities ) {', 'shadow color omission helpers');
+    patch('\t\t\tfor ( let face = 0; face < faceCount; face ++ ) {',
+      '\t\t\tconst nativeColorToken = beginNativeShadowColorOmission( renderer, shadow.map, renderer._iwNativeShadowColorDiscard === true && lights.length === 1 && light.isDirectionalLight === true && this.type === PCFShadowMap && shadow.map.texture.format === RGBAFormat );\n\t\t\tlet nativeColorCompleted = false;\n\t\t\ttry {\n\t\t\tfor ( let face = 0; face < faceCount; face ++ ) {',
+      'scope unused PCF color omission to the shadow draw');
+    patch('\t\t\t\t\t\trenderer.setRenderTarget( shadow.map );\n\t\t\t\t\t\trenderer.clear();',
+      '\t\t\t\t\t\trenderer.setRenderTarget( shadow.map );\n\t\t\t\t\t\tif ( nativeColorToken ) {\n\t\t\t\t\t\t\trenderer.clear( false, true, true );\n\t\t\t\t\t\t\trenderer._nativeShadowColorOmissions = ( renderer._nativeShadowColorOmissions || 0 ) + 1;\n\t\t\t\t\t\t} else {\n\t\t\t\t\t\t\trenderer.clear();\n\t\t\t\t\t\t}',
+      'skip unused color clear while keeping depth and stencil behavior');
     patch('\t\t\t// do blur pass for VSM',
-      '\t\t\tif ( renderer._iwNativeShadowColorDiscard === true && lights.length === 1 && light.isDirectionalLight === true && this.type === PCFShadowMap && shadow.map.texture.format === RGBAFormat && discardNativeShadowColor( renderer, shadow.map, true ) ) {\n\t\t\t\trenderer._nativeShadowColorDiscards = ( renderer._nativeShadowColorDiscards || 0 ) + 1;\n\t\t\t}\n\n\t\t\t// do blur pass for VSM',
-      'last use of unused PCF shadow color');
+      '\t\t\t\tnativeColorCompleted = true;\n\t\t\t} finally {\n\t\t\t\tfinishNativeShadowColorOmission( renderer, shadow.map, nativeColorToken, nativeColorCompleted );\n\t\t\t}\n\n\t\t\t// do blur pass for VSM',
+      'close scoped shadow color omission');
+    patch('\t\t\tconst textures = renderTarget.textures;\n\n\t\t\tif ( drawBuffers.length !== textures.length || drawBuffers[ 0 ] !== gl.COLOR_ATTACHMENT0 ) {',
+      '\t\t\tconst textures = renderTarget.textures;\n\t\t\tconst nativeColorUpdate = configureNativeShadowDrawBuffers( renderTarget, drawBuffers, gl.NONE );\n\t\t\tif ( nativeColorUpdate !== null ) {\n\t\t\t\tneedsUpdate = nativeColorUpdate;\n\t\t\t} else if ( drawBuffers.length !== textures.length || drawBuffers[ 0 ] !== gl.COLOR_ATTACHMENT0 ) {',
+      'cache NONE draw buffer only for the authorized shadow framebuffer');
+    patch('\t\t\tif ( framebufferBound ) {\n\n\t\t\t\tstate.drawBuffers( renderTarget, framebuffer );',
+      '\t\t\tif ( framebufferBound || renderTarget?._iwNativeShadowColorOmission === true ) {\n\n\t\t\t\tstate.drawBuffers( renderTarget, framebuffer );',
+      'restore ordinary color attachment on later non-shadow binding');
   }
   if (rel === 'src/core/shadowcache.js') {
     code = "import { beginShadowVisibilityPass, shadowVisibleForPass } from '../../patches/local-quality/shadow-visibility-pass.mjs';\n" + code;
