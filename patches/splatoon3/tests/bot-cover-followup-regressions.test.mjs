@@ -28,6 +28,7 @@ import {
 } from '../runtime/bot-cover-combat.mjs';
 import { botSafeRankedFire } from '../runtime/bot-turf-paint.mjs';
 import { installRankedBots } from '../runtime/ranked/bots.mjs';
+import { applyRankedNavMovementPaint } from '../runtime/ranked/nav-movement-paint.mjs';
 
 function makeVec(x = 0, y = 0, z = 0) {
   return {
@@ -768,6 +769,31 @@ test('Follow-up 17: botSafeRankedFire uses botRefillPuddleMinInkFrac so legacy s
   slosherActor.intent.fire = false;
   botSafeRankedFire({}, slosherActor, 1 / 60, 0.50);
   assert.equal(slosherActor.intent.fire, true, 'positive control: legacy slosher fires with 50% ink');
+
+  // applyRankedNavMovementPaint must also respect refTh.shotCost on enemy ink (legacy roller flickInk=9)
+  const navRollerActor = {
+    alive: true, team: 0, grounded: true, groundTeam: 2, ink: 8,
+    pos: makeVec(0, 0, 0), vel: makeVec(0, 0, 1),
+    weapon: { id: 'roller', kind: 'roller', flickInk: 9, range: 10 },
+    weaponRunner: { cooldown: 0 },
+    intent: { move: makeVec(0, 0, 1), fire: true, squid: false, sub: false, jump: false },
+  };
+  const navG = { time: 10, paint: { teamAt: () => 2 } };
+  const navBrainLow = { a: navRollerActor, t: 10 };
+  const navResLow = applyRankedNavMovementPaint(
+    navBrainLow, 1 / 60, makeVec(0, 0, 1), { x: 0, y: 0, z: 12 }, { action: 'paint' },
+    { mode: 'zones' }, {}, navG, { action: 'paint', horizontal: 12, dy: 0, wantYaw: 0, wantPitch: 0, weaponRange: 10 }
+  );
+  assert.equal(navResLow?.handled, false, 'transit paint must skip TRANSIT_PAINT for legacy roller on enemy ink at 8% (< 9% + 1%)');
+
+  navRollerActor.ink = 25;
+  const navBrainOk = { a: navRollerActor, t: 10 };
+  const navResOk = applyRankedNavMovementPaint(
+    navBrainOk, 1 / 60, makeVec(0, 0, 1), { x: 0, y: 0, z: 12 }, { action: 'paint' },
+    { mode: 'zones' }, {}, navG, { action: 'paint', horizontal: 12, dy: 0, wantYaw: 0, wantPitch: 0, weaponRange: 10 }
+  );
+  assert.equal(navResOk?.handled, true);
+  assert.equal(navRollerActor.intent.fire, true, 'positive control: transit paint fires legacy roller on enemy ink at 25% ink');
 });
 
 test('Follow-up 18: ranked/bots.mjs behavioral invariants (keepCharging release cap, compact exit hysteresis, target-switch reset, !goal mode preservation)', () => {

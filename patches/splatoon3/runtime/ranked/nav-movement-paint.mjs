@@ -395,11 +395,7 @@ export function applyRankedNavMovementPaint(brain, dt, move, target, goal, engin
   const stayPaint = Boolean(brain._rkNavPaintLatch) && (offOwnGround || (cache.fwdN > 0 && ((airborne ? false : cache.fwdOwn < 0.58) || cache.fwdEnemy >= (airborne ? 0.25 : 0.08))));
   let needTransitPaint = alreadyOwnCorridor ? false : (enterPaint || stayPaint);
 
-  const rawShotInkCost = Math.max(
-    finite(a.weapon?.inkCost, 0),
-    finite(a.weapon?.catalogRecord?.parameters?.WeaponParam?.InkConsume, 0) * 100
-  );
-  const minShotInkFrac = rawShotInkCost > 0 ? Math.min(0.25, (rawShotInkCost / 100) + 0.01) : 0;
+  const minShotInkFrac = Math.min(0.25, Math.max(0.02, finite(refTh?.shotCost, 0.03) + 0.01));
   const minPaintInk = Math.max(onEnemyInk ? 0.03 : 0.08, minShotInkFrac);
   const inHoldWindow = nowT < finite(brain._rkNavStateHoldUntil, 0);
   const paintElapsed = nowT - finite(brain._rkNavPaintStartT, 0);
