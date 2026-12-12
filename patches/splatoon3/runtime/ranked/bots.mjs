@@ -25,6 +25,8 @@ import { getWallClimbIndex, findWallClimbCandidate, updateRankedWallClimb, reset
 import { getNavTopologyCache, consumeAstarBudget, towerApproachPathFast, computeTowerBoardMove, computeTowerPoleOrbit, isDropEdgeProgressSafe, guardWaterEdgeVelocity, isDualiesWeapon, isLedgeJumpSafe } from './nav-reachability.mjs';
 const _navBoardScratch = { x: 0, y: 0, z: 0 };
 const DEFAULT_NAV_FLAGS = Object.freeze({ routes: true, paint: true, climb: true, reachability: true });
+// A ranked ledge hop needs this long without waypoint progress (BotBrain.noProg).
+const LEDGE_HOP_STALL_SEC = 0.3;
 function navTacticsFlags(G) {
   const ab = G?.match?.opts?.navTacticsAblation;
   if (!ab) return DEFAULT_NAV_FLAGS;
@@ -917,8 +919,10 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, tea
   let dualiesLedgeFireSuppress = false;
   if (!alreadyRiding && !(engine.mode === 'rainmaker' && action === 'carry')) {
     const node = G.nav?.nodes?.[brain.path?.[brain.pi]];
+    // Slow alone is not stalled: turning or starting also drops below 1.2 m/s
+    // and the native stepUp then walks the lip. Hop only after progress stops.
     if (node && a.grounded && specialAllowsMain(a) && brain.jumpCd <= 0
-      && Math.hypot(a.vel.x, a.vel.z) < 1.2
+      && Math.hypot(a.vel.x, a.vel.z) < 1.2 && finite(brain.noProg, 0) > LEDGE_HOP_STALL_SEC
       && Math.hypot(node.x - a.pos.x, node.z - a.pos.z) < 1.65
       && node.y - a.pos.y > 0.28
       && node.y - a.pos.y <= maxHopDy) {
