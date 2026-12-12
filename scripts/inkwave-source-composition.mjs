@@ -1,4 +1,5 @@
 import { adaptBobTempleRim } from '../patches/local-quality/bob-temple-rim-adapter.mjs';
+import { adaptBobUpperCuff } from '../patches/local-quality/bob-upper-cuff-adapter.mjs';
 import { adaptKnotVentralSeat } from '../patches/local-quality/knot-ventral-seat-adapter.mjs';
 import { adaptBlasterReticle } from '../patches/splatoon3/blaster-reticle-adapter.mjs';
 import { adaptMatchRecordings } from '../patches/splatoon3/match-recordings-adapter.mjs';
@@ -248,6 +249,7 @@ export function adaptBuildSource(rel, code, options = {}) {
   if (options.nonWasmWaste !== false) code = adaptNonWasmWaste(rel, code, replaceOnce);
   if (options.touchMenuContextStability !== false) code = adaptTouchMenuContextStability(rel, code, replaceOnce);
   code = adaptBobTempleRim(rel, code, replaceOnce);
+  code = adaptBobUpperCuff(rel, code, replaceOnce);
   code = adaptKnotVentralSeat(rel, code, replaceOnce);
   return code;
 }

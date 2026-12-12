@@ -504,14 +504,14 @@ const EDITS = {
       '                // Warm dyed rind and a distinct, pale rolled return. Read the pattern in bind-space so it turns with the tip.\n' +
       '                bool sculptedPony = abs(vHair.y + 2.265625) < 0.00390625 || abs(vHair.y + 2.1953125) < 0.00390625;\n' +
       '                bool innerSpur = abs(vHair.y + 2.1953125) < 0.00390625;\n' +
-      '                float rindStart=sculptedPony ? smoothstep(innerSpur ? 0.59 : 0.43,innerSpur ? 0.87 : 0.77,t) : smoothstep(0.47,0.73,t);\n' +
+      '                float rindStart=sculptedPony ? smoothstep(innerSpur ? 0.48 : 0.43,innerSpur ? 0.73 : 0.77,t) : smoothstep(0.47,0.73,t);\n' +
       '                vec3 leathery=mix(vec3(0.214,0.132,0.089),tc,0.04);\n' +
       '                float pale=0.94*innerFold*smoothstep(0.51,0.80,t);\n' +
       '                vec3 foldColor=mix(leathery,vec3(0.53,0.47,0.39),pale);\n' +
       '                if (sculptedPony) {\n' +
-      '                  vec3 ash=vec3(0.31,0.30,0.275);\n' +
+      '                  vec3 ash=vec3(0.46,0.438,0.382);\n' +
       '                  iwPonyWell=max(iwPonyWell,0.24*rindStart);\n' +
-      '                  foldColor=innerSpur ? mix(leathery,vec3(0.46,0.438,0.382),innerFold) : mix(leathery,ash,0.43*innerFold*smoothstep(0.73,0.98,t));\n' +
+      '                  foldColor=innerSpur ? mix(leathery,ash,innerFold*(1.0-smoothstep(0.72,0.87,t))) : mix(leathery,ash,innerFold*smoothstep(0.55,0.72,t));\n' +
       '                }\n' +
       '                diffuseColor.rgb=mix(inkBody,foldColor,rindStart);\n' +
       '                // Irregular circular pigment cells on the wide outer bulb, with a few larger soft rings below.\n' +
@@ -558,7 +558,7 @@ const EDITS = {
       '                  float creamFace=smoothstep(0.84,0.98,dot(side,innerAxis))*smoothstep(0.62,0.96,innerFold);\n' +
       '                  float membrane=smoothstep(0.44,0.56,t)*(1.0-smoothstep(0.77,0.88,t))*creamFace;\n' +
       '                  vec3 paleMembrane=mix(vec3(0.431,0.405,0.363),iwHairCream(inkBody),0.14);\n' +
-      '                  diffuseColor.rgb=mix(diffuseColor.rgb,paleMembrane,0.46*membrane);\n' +
+      '                  diffuseColor.rgb=mix(diffuseColor.rgb,paleMembrane,0.20*membrane);\n' +
       '                }\n' +
       '                if (sculptedPony && !innerSpur) {\n' +
       '                  // Small flattened mottles on the posterior body, distinct from the raised dish.\n' +
@@ -1837,9 +1837,43 @@ function iwAdaptPonyKnot(rel,code) {
       N.setXYZ(i,before[3*i],before[3*i+1],before[3*i+2]);
     }
   }
+  // Preserve the contact shading from the original section, independently of
+  // where the pale membrane runs. The pale end belongs on the inner long face,
+  // not the short, rearward point. Neither branch changes its joint weights.
+  let returnAO=null;
+  if (o.ponySculpt) {
+    const short=!o.ponyBulbCup;
+    if (!short) {
+      returnAO=new Float32Array(P.count);
+      returnMask=new Float32Array(P.count);
+    }
+    for (let i=0;i<P.count;i++) {
+      const x=P.getX(i),y=P.getY(i),d=-P.getZ(i),t=tA[i];
+      // Only the free lower edge may yaw inward. Leave the owner seam in place.
+      const w=sstep(1.329,1.359,y)*(1-sstep(1.373,1.395,y))*sstep(.7,.76,t);
+      const a=.005*sstep(.224,.254,d)*(1-sstep(.266,.288,d))*sstep(-.08,-.042,x);
+      const b=.0115*sstep(.2708,.298,d)*(1-sstep(.311,.340,d));
+      // Lift the open crown without moving the cuff or the root.
+      const rise=.030*sstep(1.424,1.518,y-.6*x)*sstep(1.407,1.45,y)*sstep(.20,.29,t);
+      // Unroll the two points in depth; retain a slight return on the longer one.
+      const finish=Math.max((t-.85)/.15,0);
+      const curl=short ? .021*sstep(.704,.912,t)+.018*finish*finish + .36*sstep(.78,.863,t)*(1-sstep(.91,.99,t))*(.322-.70*(y-1.322)-d) : .029*sstep(.206,.26,d)*sstep(.017,.052,-x);
+      const shift=short ? 0:sstep(.789,.88,t)*(.019+1.58*(t-.898)*(t-.898)-curl);
+      const z=-d+curl+shift;
+      // Narrow the terminal section without moving or flattening its pole.
+      const point=short ? .35*sstep(1.306,1.29,y)*(-.308+.25*(y-1.29)-z) : .82*sstep(1.300,1.274,y)*(-.264+.11*(y-1.275)-z);
+      P.setXYZ(i,x+w*(short ? -b:a),y+rise,z+sstep(.85,.94,t)*point);
+      if (!short) {
+        const ventral=ponyReturn(i), face=sstep(-.03,.71,N.getX(i)+.18*N.getZ(i));
+        returnAO[i]=ventral;
+        returnMask[i]=-lerp(ventral,face,sstep(.53,.69,t));
+      }
+    }
+    tube.geo.computeVertexNormals();
+  }
 `, 'Knot return from bind-pose surface');
-    code = once(code, 'color: (q, i) => _c.setRGB(o.tm(tA[i]), o.suck, sA[i] * 0.5 + 0.5),', 'color: (q, i) => _c.setRGB(o.tm(tA[i]), o.tiedFinish === 2 ? -knotVentral(i) : o.tiedFinish === true ? -ponyReturn(i) : returnMask ? returnMask[i] : o.suck, sA[i] * 0.5 + 0.5),', 'Knot scoped ventral mask');
-    code = once(code, 'o.softEdge ? -2 : 0, ao[i]],', 'o.softEdge ? -2 : 0, o.tiedFinish === 2 ? lerp(ao[i],Math.max(ao[i],0.78),knotVentral(i)) : o.tiedFinish === true ? lerp(ao[i],Math.max(ao[i],0.85),ponyReturn(i)) : ao[i]],', 'Knot underside retains contact shade at root');
+    code = once(code, 'color: (q, i) => _c.setRGB(o.tm(tA[i]), o.suck, sA[i] * 0.5 + 0.5),', 'color: (q, i) => _c.setRGB(o.tm(tA[i]), o.tiedFinish === 2 ? -knotVentral(i) : returnMask ? returnMask[i] : o.tiedFinish === true ? -ponyReturn(i) : o.suck, sA[i] * 0.5 + 0.5),', 'Knot scoped ventral mask');
+    code = once(code, 'o.softEdge ? -2 : 0, ao[i]],', 'o.softEdge ? -2 : 0, o.tiedFinish === 2 ? lerp(ao[i],Math.max(ao[i],0.78),knotVentral(i)) : o.tiedFinish === true ? lerp(ao[i],Math.max(ao[i],0.85),returnAO ? returnAO[i] : ponyReturn(i)) : ao[i]],', 'Knot underside retains contact shade at root');
 
     code = once(code,'  const profile = (t) => {\n    let r = lerp(sd.r0, sd.r1 * 0.92,', `  const profile = (t) => {
     if (sd.ponySculpt) {

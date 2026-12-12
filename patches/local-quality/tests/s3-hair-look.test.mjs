@@ -428,7 +428,7 @@ test('Pony near lobes take different directed return paths while the distant and
   }
 });
 
-test('Pony opposite short and long points leave true air below the common fold', async () => {
+test('Pony opposite points separate below the fold and share one rear projection', async () => {
   const {Character,THREE}=await sourceLoadedActorFixture({sourceOnly:true});
   const character=new Character({name:'Pony side regression',sourceMotion:true,color:'#2b2cdf',
     style:{hair:4,hat:0,skin:1,outfit:0,eyes:1,brows:0}});
@@ -440,45 +440,82 @@ test('Pony opposite short and long points leave true air below the common fold',
   character.root.updateMatrixWorld(true);
   const mesh=character.meshes.hair;
   mesh.skeleton.update();
-  const {position,aHair}=mesh.geometry.attributes, indices=mesh.geometry.index.array;
+  const {position,aHair,color}=mesh.geometry.attributes, indices=mesh.geometry.index.array;
   const world=Array.from({length:position.count},(_,i)=>mesh.applyBoneTransform(i,
     new THREE.Vector3().fromBufferAttribute(position,i)).applyMatrix4(mesh.matrixWorld));
   const cam=new THREE.PerspectiveCamera(27,1,.01,30);
   // Two neighbouring side views are the held-out production camera witnesses.
   // Deposit all actor-hair faces into the small depth window, so an overlapping
   // blade or its dark pigment cannot fool the genuinely unoccupied raster.
-  for(const [yaw,rowsNeeded,gapNeeded] of [[270,17,14],[277,16,12]]) {
+  for(const [yaw,rowsNeeded,gapNeeded] of [[270,17,14],[277,16,12],[180,18,0]]) {
     const r=yaw*Math.PI/180;
     cam.position.set(3.5*Math.sin(r),1.22,3.5*Math.cos(r)); cam.lookAt(0,1.16,0); cam.updateMatrixWorld();
-    const screen=world.map(p=>{const q=p.clone().project(cam);return [320+320*q.x,320-320*q.y,q.z];});
-    const left=168,right=214,top=295,bottom=319,width=right-left+1;
-    const tags=new Uint8Array(width*(bottom-top+1)), depth=new Float32Array(tags.length).fill(Infinity);
-    for(let j=0;j<indices.length;j+=3){
-      const [a,b,c]=[screen[indices[j]],screen[indices[j+1]],screen[indices[j+2]]];
-      const y0=Math.max(top,Math.ceil(Math.min(a[1],b[1],c[1]))),y1=Math.min(bottom,Math.floor(Math.max(a[1],b[1],c[1])));
-      const x0=Math.max(left,Math.ceil(Math.min(a[0],b[0],c[0]))),x1=Math.min(right,Math.floor(Math.max(a[0],b[0],c[0])));
-      if(y1<y0||x1<x0)continue;
-      const det=(b[1]-c[1])*(a[0]-c[0])+(c[0]-b[0])*(a[1]-c[1]);
-      if(Math.abs(det)<1e-9)continue;
-      const marker=aHair.getY(indices[j]), id=marker===-2.265625?1:marker===-2.1953125?2:3;
-      for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++){
-        const u=((b[1]-c[1])*(x-c[0])+(c[0]-b[0])*(y-c[1]))/det;
-        const v=((c[1]-a[1])*(x-c[0])+(a[0]-c[0])*(y-c[1]))/det,w=1-u-v;
-        if(Math.min(u,v,w)<-1e-6)continue;
-        const z=a[2]*u+b[2]*v+c[2]*w,k=(x-left)+(y-top)*width;
-        if(z<depth[k]){depth[k]=z;tags[k]=id;}
+    const projected=world.map(p=>{const q=p.clone().project(cam);return [320+320*q.x,320-320*q.y,q.z];});
+    const rear=yaw===180;
+    // Keep the calibrated side windows and air thresholds; in back, require
+    // two distinct owners under a single taper rather than a fused surface.
+    const tipOwner=i=>aHair.getY(i)===-2.265625?1:aHair.getY(i)===-2.1953125?2:0;
+    const tips=projected.map((_,i)=>i).filter(i=>tipOwner(i)&&color.getX(i)>.70);
+    const left=rear?310:168,right=rear?370:214;
+    const top=295,bottom=rear?314:319,width=right-left+1;
+    const assess=(screen,progress=color)=>{
+      // In the rear view the tips should overlap in projection, not be fused.
+      const footprints=rear?new Uint8Array(width*(bottom-top+1)):null;
+      const tags=new Uint8Array(width*(bottom-top+1)), depth=new Float32Array(tags.length).fill(Infinity);
+      for(let j=0;j<indices.length;j+=3){
+        const [a,b,c]=[screen[indices[j]],screen[indices[j+1]],screen[indices[j+2]]];
+        const y0=Math.max(top,Math.ceil(Math.min(a[1],b[1],c[1]))),y1=Math.min(bottom,Math.floor(Math.max(a[1],b[1],c[1])));
+        const x0=Math.max(left,Math.ceil(Math.min(a[0],b[0],c[0]))),x1=Math.min(right,Math.floor(Math.max(a[0],b[0],c[0])));
+        if(y1<y0||x1<x0)continue;
+        const det=(b[1]-c[1])*(a[0]-c[0])+(c[0]-b[0])*(a[1]-c[1]);
+        if(Math.abs(det)<1e-9)continue;
+        const owner=tipOwner(indices[j]);
+        const t0=progress.getX(indices[j]),t1=progress.getX(indices[j+1]),t2=progress.getX(indices[j+2]);
+        for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++){
+          const u=((b[1]-c[1])*(x-c[0])+(c[0]-b[0])*(y-c[1]))/det;
+          const v=((c[1]-a[1])*(x-c[0])+(a[0]-c[0])*(y-c[1]))/det,w=1-u-v;
+          if(Math.min(u,v,w)<-1e-6)continue;
+          const z=a[2]*u+b[2]*v+c[2]*w,k=(x-left)+(y-top)*width;
+          // Hidden roots must not pose as a point or supply a false overlap.
+          const id=owner&&(u*t0+v*t1+w*t2)>.70?owner:3;
+          if(rear&&id!==3)footprints[k]|=id;
+          if(z<depth[k]){depth[k]=z;tags[k]=id;}
+        }
       }
-    }
-    let rows=0,largest=0;
-    for(let y=top;y<=bottom;y++){
-      const row=tags.subarray((y-top)*width,(y-top+1)*width);
-      const a=row.lastIndexOf(2),b=row.indexOf(1);
-      if(a<0||b-a<2||row.reduce((s,t)=>s+(t===2),0)<3||row.reduce((s,t)=>s+(t===1),0)<3)continue;
-      if(row.subarray(a+1,b).some(id=>id))continue;
-      rows++;largest=Math.max(largest,b-a-1);
-    }
+      if(rear){
+        let shared=0;
+        for(let i=0;i<footprints.length;i+=width)if(footprints.subarray(i,i+width).includes(3))shared++;
+        return {rows:shared,largest:0};
+      }
+      let rows=0,largest=0;
+      for(let y=top;y<=bottom;y++){
+        const row=tags.subarray((y-top)*width,(y-top+1)*width);
+        const a=row.lastIndexOf(2),b=row.indexOf(1);
+        if(a<0||b-a<2||row.reduce((s,t)=>s+(t===2),0)<3||row.reduce((s,t)=>s+(t===1),0)<3)continue;
+        if(row.subarray(a+1,b).some(id=>id))continue;
+        rows++;largest=Math.max(largest,b-a-1);
+      }
+      return {rows,largest};
+    };
+    const {rows,largest}=assess(projected);
     assert.ok(rows>=rowsNeeded&&largest>=gapNeeded,
-      `the physically separate tips remain legible at ${yaw}° (actual ${rows} rows / ${largest}px air)`);
+      `distal projection at ${yaw}° (${rows} rows / ${largest}px)`);
+    assert.equal(assess(projected,{getX:()=>.55}).rows,0,'hidden root fragments never count as tips');
+    if(rear){
+      const split=projected.map(([x,y,z],i)=>[x+(tipOwner(i)===2?12:0),y,z]);
+      assert.ok(assess(split).rows<rowsNeeded,'a divided rear silhouette must fail');
+    }else{
+      // Mutation: put both point centrelines together without hiding either by
+      // colour. Their fused silhouette must not pass the open-air check.
+      const center=owner=>{
+        const points=tips.filter(i=>tipOwner(i)===owner&&color.getX(i)>.94);
+        return points.reduce((sum,i)=>sum+projected[i][0],0)/points.length;
+      };
+      const dx=center(1)-center(2);
+      const fused=projected.map(([x,y,z],i)=>[x+(tipOwner(i)===2?dx:0),y,z]);
+      const bad=assess(fused);
+      assert.ok(bad.rows<rowsNeeded||bad.largest<gapNeeded,'fused tips must fail');
+    }
   }
 });
 
