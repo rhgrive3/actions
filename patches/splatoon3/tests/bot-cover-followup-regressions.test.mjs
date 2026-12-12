@@ -4,8 +4,8 @@ import assert from 'node:assert/strict';
 import { getActorMuzzlePos } from '../runtime/bot-cover-perception.mjs';
 import { evaluateCoverPeek, scoreCoverSpot } from '../runtime/bot-cover-peek.mjs';
 import { applyAntiJitterDamping, evaluateCoverBombTactic, deriveCombatBallistics } from '../runtime/bot-cover-ballistics.mjs';
-import { evaluateElevationPosture, clampCombatMoveClearance } from '../runtime/bot-cover-terrain.mjs';
-import { botCoverPostCombat, botCoverResetSteerState, botCoverReset } from '../runtime/bot-cover-combat.mjs';
+import { clampCombatMoveClearance } from '../runtime/bot-cover-terrain.mjs';
+import { botCoverResetSteerState, botCoverReset } from '../runtime/bot-cover-combat.mjs';
 
 function makeVec(x = 0, y = 0, z = 0) {
   return {
@@ -75,10 +75,10 @@ test('Follow-up 2: botCoverResetSteerState preserves peek cooldowns while botCov
   assert.equal(brain._coverState.failCd, 0, 'full botCoverReset must clear failCd');
 });
 
-test('Follow-up 3: Splatana exempted from anti-jitter, cover-bomb, low-ground bias, and melee lip-jump', () => {
+test('Follow-up 3: Hydra cover-bomb exemption preserves main charge ink while shooter/splatana retain cover tactics', () => {
   const snap = { hasTarget: true, visible: true, muzzleClear: false, occluderBlock: 1, pos: makeVec(0, 3, 10), lastSeenPos: makeVec(0, 3, 10), lastSeenAge: 0.35 };
 
-  // 3a. Anti-jitter: splatana bypassed, shooter damped (positive control)
+  // 3a. Anti-jitter: shooter and splatana retain anti-jitter stability; charging splatling bypasses it
   const makeAJ = (weapon, wr = {}, targetDist = 10) => {
     const brain = { _jitterState: { hasPrev: true, dirX: 1, dirZ: 0, latSign: 1, dwellT: 0.15 } };
     const move = makeVec(-1, 0, 0);
@@ -87,50 +87,21 @@ test('Follow-up 3: Splatana exempted from anti-jitter, cover-bomb, low-ground bi
     return applyAntiJitterDamping(brain, 1 / 60, move, s, actor, false);
   };
   assert.equal(makeAJ({ id: 's3-shooter-normal', catalogRecord: { family: 'shooter' } }), true, 'positive control: shooter is damped');
-  assert.equal(makeAJ({ id: 's3-saber-normal', catalogRecord: { family: 'splatana' } }, { charging: true }, 10), false, 'charging splatana bypasses anti-jitter');
-  assert.equal(makeAJ({ id: 's3-saber-normal', catalogRecord: { family: 'splatana' } }, {}, 5.0), false, 'step-slash band splatana (<=6.5m) bypasses anti-jitter');
-  assert.equal(makeAJ({ id: 's3-saber-normal', catalogRecord: { family: 'splatana' } }, {}, 10), true, 'mid-range non-charging splatana keeps anti-jitter stability');
+  assert.equal(makeAJ({ id: 's3-saber-normal', catalogRecord: { family: 'splatana' } }, {}, 5.0), true, 'splatana retains anti-jitter stability');
+  assert.equal(makeAJ({ id: 's3-spinner-hyper', catalogRecord: { family: 'splatling' } }, { charging: true }, 14), false, 'charging splatling bypasses anti-jitter');
 
-  // 3b. Cover-bomb: splatana and Hydra return null
+  // 3b. Cover-bomb: Hydra returns null; shooter throws cover-bomb (positive control)
   const Gbomb = {
     time: 5,
     physics: { raycast: () => ({ hit: false }), segment: () => ({ hit: false }), los: () => true },
     match: { ranked: true },
   };
-  const splatanaActor = { pos: makeVec(0, 0, 0), grounded: true, alive: true, ink: 100, weapon: { id: 's3-saber-heavy', sub: 'suction', catalogRecord: { family: 'splatana' } }, weaponRunner: {} };
   const hydraActor = { pos: makeVec(0, 0, 0), grounded: true, alive: true, ink: 100, weapon: { id: 's3-spinner-hyper', sub: 'autobomb', catalogRecord: { family: 'splatling' } }, weaponRunner: {} };
   const shooterActor = { pos: makeVec(0, 0, 0), grounded: true, alive: true, ink: 100, weapon: { id: 's3-shooter-normal', sub: 'suction', catalogRecord: { family: 'shooter' } }, weaponRunner: {} };
   const flatSnap = { hasTarget: true, hidden: true, visible: false, muzzleClear: false, occluderBlock: 1, pos: makeVec(0, 0, 10), lastSeenPos: makeVec(0, 0, 10), lastSeenAge: 0.35 };
 
-  assert.equal(evaluateCoverBombTactic({ bombCd: 0, lostTimer: 0.35 }, Gbomb, splatanaActor, flatSnap, { sub: false }, 1 / 60), null, 'splatana skips cover-bomb');
   assert.equal(evaluateCoverBombTactic({ bombCd: 0, lostTimer: 0.35 }, Gbomb, hydraActor, flatSnap, { sub: false }, 1 / 60), null, 'Hydra skips cover-bomb');
   assert.ok(Number.isFinite(evaluateCoverBombTactic({ bombCd: 0, lostTimer: 0.35 }, Gbomb, shooterActor, flatSnap, { sub: false }, 1 / 60)), 'positive control: shooter throws cover-bomb');
-
-  // 3c. Low-ground lateral bias: charging/close splatana does not deflect step_slash move
-  const Gterrain = {
-    time: 10,
-    level: { groundHeight: () => 0 },
-    physics: { los: () => false },
-  };
-  const moveSplatana = makeVec(0, 0, 1);
-  const chargingSplatana = { ...splatanaActor, weaponRunner: { charging: true } };
-  evaluateElevationPosture({ t: 10 }, Gterrain, chargingSplatana, snap, moveSplatana, 5.5, 15, 1 / 60);
-  assert.equal(moveSplatana.x, 0, 'close/charging splatana low-ground move must not be deflected laterally');
-
-  // 3d. Melee lip-jump suppression
-  const Gwall = {
-    level: { groundHeight: () => 0 },
-    physics: {
-      raycast(orig) {
-        if (orig.y < 0.5) return { hit: true, dist: 0.3, normal: { x: 0, y: 0, z: -1 } };
-        return { hit: false };
-      },
-    },
-  };
-  const itMelee = { fire: false, jump: false, squid: false };
-  const meleeActor = { pos: makeVec(0, 0, 0), grounded: true, weaponRunner: { charging: false, catalogState: { melee: true } } };
-  clampCombatMoveClearance({ mode: 'fight', jumpCd: 0 }, Gwall, meleeActor, makeVec(0, 0, 1), itMelee, 0.002, 1 / 60);
-  assert.equal(itMelee.jump, false, 'active melee frame must not trigger lip-jump');
 });
 
 test('Follow-up 4: Splatling spin-up protected behind cover and wall-slide / peek-spot reject water', () => {

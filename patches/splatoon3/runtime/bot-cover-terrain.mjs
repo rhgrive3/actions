@@ -313,7 +313,7 @@ export function evaluateElevationPosture(brain, G, actor, snap, move, dist, effe
   // 2. Low-ground disadvantage: laterally bias combat steering toward nearby cover.
   const hpMax = Number.isFinite(actor.hpMax) && actor.hpMax > 0 ? actor.hpMax : 100;
   const hpFrac = Number.isFinite(actor.hp) ? actor.hp / hpMax : 1;
-  if (weaponFamT !== 'brush' && !(weaponFamT === 'splatana' && (dist <= 6.5 || actor.weaponRunner?.charging)) && visible && dy <= TERRAIN_COMBAT.lowGroundMaxDy && (dist > effectiveRange * 0.65 || hpFrac < 0.65)) {
+  if (weaponFamT !== 'brush' && visible && dy <= TERRAIN_COMBAT.lowGroundMaxDy && (dist > effectiveRange * 0.65 || hpFrac < 0.65)) {
     const threatPos = isFinitePos(snap?.lastSeenPos) ? snap.lastSeenPos : targetPos;
     const dx = threatPos.x - px;
     const dz = threatPos.z - pz;
@@ -516,7 +516,7 @@ export function clampCombatMoveClearance(brain, G, actor, move, it, stepDist, dt
   if (mlSq < 0.01) return false;
 
   // Event-driven CPU gate: 0 raycasts during normal unobstructed movement.
-  const isSlowCombatMove = Boolean(it?.fire || actor.groundTeam === 2 || actor.weaponRunner?.charging || actor.weaponRunner?.streaming || actor.weaponRunner?.catalogState?.melee || actor.weaponRunner?.catalogState?.pending);
+  const isSlowCombatMove = Boolean(it?.fire || actor.groundTeam === 2 || actor.weaponRunner?.charging || actor.weaponRunner?.streaming);
   const stallThresh = isSlowCombatMove ? 0.008 : TERRAIN_COMBAT.wallStallStep;
   const stalled = Number.isFinite(stepDist) && stepDist < stallThresh;
   if (!stalled && !((brain._wallHoldT || 0) > 0)) return false;
@@ -557,7 +557,7 @@ export function clampCombatMoveClearance(brain, G, actor, move, it, stepDist, dt
       : py;
     const safeAhead = Number.isFinite(aheadGy) && aheadGy >= py - TERRAIN_COMBAT.ledgeDropTolerance;
     const safeWater = typeof brain._nearWater !== 'function' || !brain._nearWater(actor, 1.2);
-    if (it && safeAhead && safeWater && (brain.jumpCd || 0) <= 0 && !actor.weaponRunner?.charging && !actor.weaponRunner?.catalogState?.melee && brain.mode !== 'paint') {
+    if (it && safeAhead && safeWater && (brain.jumpCd || 0) <= 0 && !actor.weaponRunner?.charging && brain.mode !== 'paint') {
       it.squid = false;
       it.jump = true;
       brain.jumpCd = 0.65;
