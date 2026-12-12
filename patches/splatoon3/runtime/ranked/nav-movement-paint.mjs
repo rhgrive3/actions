@@ -11,14 +11,22 @@ import {
 } from '../bot-turf-paint.mjs';
 
 const UNHANDLED = Object.freeze({ handled: false });
-// Squid swim top speed (inkwave-public/src/config.js PLAYER.swimSpeed).
+// Fallback squid swim top speed when the caller does not pass the actor's effective
+// one (ctx.swimTopSpeed: PLAYER.swimSpeed x weight/gear/flow multiplier).
 const SWIM_SPEED = 11.8;
-// Input scale that swims at walkFrac of the actor's own walking speed. Near water the
-// bot used to surface and walk at 0.35 input; swimming at that same speed keeps it
-// under guardWaterEdgeVelocity's 2.2 m/s brake while staying submerged.
-function waterSwimScale(a, walkFrac) {
+// guardWaterEdgeVelocity brakes (surfaces and reverses) at 2.2 m/s; a swim with water
+// ahead is held below it whatever the weapon weight or gear.
+const WATER_AHEAD_SWIM_CAP = 2.1;
+// Near water the bot used to surface and walk at walkFrac input (0.35 with water
+// ahead, 1 during the latch). It now swims at that same speed: returns the swim input
+// scale, and records the walking input on the brain so guardWaterEdgeVelocity can
+// restore it when it surfaces the bot without replacing the move.
+function applyWaterSwimScale(brain, a, move, walkFrac, swimTop, nowT, cap) {
   const walk = finite(a.weaponRunner?.moveSpeed?.(), 6);
-  return clamp(walkFrac * walk / SWIM_SPEED, 0.05, walkFrac);
+  const top = finite(swimTop, SWIM_SPEED) > 0.5 ? finite(swimTop, SWIM_SPEED) : SWIM_SPEED;
+  const k = clamp(Math.min(walkFrac * walk, cap) / top, 0.05, walkFrac);
+  move.set?.(move.x * k, 0, move.z * k);
+  brain._rkNavWaterSwimRescale = { t: nowT, r: walkFrac / k };
 }
 const _probeScratch = { own: 0, enemy: 0, empty: 1, n: 0 };
 const _transitPaintOpts = {
@@ -363,7 +371,9 @@ export function applyRankedNavMovementPaint(brain, dt, move, target, goal, engin
     it.fire = false;
     // Refilling needs the swim; near water the bot slows down instead of surfacing.
     it.squid = swimNearWater || !waterSlowActive;
-    if (swimNearWater && waterSlowActive) { const k = waterSwimScale(a, waterAhead ? 0.35 : 1); move.set?.(move.x * k, 0, move.z * k); }
+    if (swimNearWater && waterSlowActive) {
+      applyWaterSwimScale(brain, a, move, waterAhead ? 0.35 : 1, ctx.swimTopSpeed, nowT, waterAhead ? WATER_AHEAD_SWIM_CAP : Infinity);
+    }
     const enemyStopThresh = action === 'collect' ? 0.35 : 0.15;
     if (cache.fwdN > 0 && (cache.fwdEnemy >= enemyStopThresh || (!isClamTempoAction && cache.fwdOwn < 0.45) || (isClamTempoAction && cache.fwdOwn < 0.45 && inkFrac <= 0.04))) {
       move.set?.(0, 0, 0);
@@ -429,11 +439,10 @@ export function applyRankedNavMovementPaint(brain, dt, move, target, goal, engin
     it.squid = swimNearWater || !waterSlowActive;
     if (waterAhead) {
       it.jump = false;
-      const k = swimNearWater ? waterSwimScale(a, 0.35) : 0.35;
-      move.set?.(move.x * k, 0, move.z * k);
+      if (swimNearWater) applyWaterSwimScale(brain, a, move, 0.35, ctx.swimTopSpeed, nowT, WATER_AHEAD_SWIM_CAP);
+      else move.set?.(move.x * 0.35, 0, move.z * 0.35);
     } else if (swimNearWater && waterSlowActive) {
-      const k = waterSwimScale(a, 1);
-      move.set?.(move.x * k, 0, move.z * k);
+      applyWaterSwimScale(brain, a, move, 1, ctx.swimTopSpeed, nowT, Infinity);
     }
     if (brain._rkNavPrevState !== 'swim' || a.form !== 'squid') {
       brain._rkNavStateHoldUntil = Math.max(finite(brain._rkNavStateHoldUntil, 0), nowT + 0.40);

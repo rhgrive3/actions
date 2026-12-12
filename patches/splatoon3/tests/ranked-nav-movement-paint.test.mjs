@@ -698,8 +698,8 @@ test('Water ahead while refilling: stays submerged (refill needs the swim) and s
   assert.ok(Math.abs(Math.hypot(move.x, move.z) * 11.8 - 2.1) < 1e-9);
 });
 
-test('Water ahead on an objective handoff (tower ride, clam carry): still surfaces and walks at 0.35 input', () => {
-  for (const [action, mode] of [['ride', 'tower'], ['carry', 'clams'], ['throw', 'clams']]) {
+test('Water ahead on an objective handoff (tower ride, clam collect/carry/throw): still surfaces and walks at 0.35 input', () => {
+  for (const [action, mode] of [['ride', 'tower'], ['collect', 'clams'], ['carry', 'clams'], ['throw', 'clams']]) {
     const f = makeFixture({ groundTeam: 1, fwdOwn: 0.85, initSquid: true, weaponRunner: { moveSpeed: () => 6 } });
     f.brain._wet = (x, z) => z > 1.5;
     const move = makeMove(0, 1);
@@ -710,4 +710,19 @@ test('Water ahead on an objective handoff (tower ride, clam carry): still surfac
     assert.equal(f.actor.intent.squid, false, action);
     assert.ok(Math.abs(Math.hypot(move.x, move.z) - 0.35) < 1e-9, action);
   }
+});
+
+test('Water ahead with a light weapon and a faster swim: swim speed uses the actor\'s own top speed and stays under 2.2 m/s', () => {
+  // Light weapon: walk 6.24 m/s (0.35 x = 2.184), swim 12.096 m/s. Capped at 2.1 m/s.
+  const f = makeFixture({ groundTeam: 1, fwdOwn: 0.85, initSquid: true, weaponRunner: { moveSpeed: () => 6.24 } });
+  f.brain._wet = (x, z) => z > 1.5;
+  const move = makeMove(0, 1);
+  applyRankedNavMovementPaint(f.brain, 1 / 60, move, { x: 0, y: 0, z: 22 }, { pos: [0, 0, 22], action: 'paint' }, { mode: 'zones' }, {}, f.G, {
+    action: 'paint', horizontal: 22, weaponRange: 12, swimTopSpeed: 12.096,
+  });
+  assert.equal(f.actor.intent.squid, true);
+  const k = Math.hypot(move.x, move.z);
+  assert.ok(Math.abs(k * 12.096 - 2.1) < 1e-9, `swim speed ${k * 12.096}`);
+  // The walking input the guard restores on surfacing is the old 0.35.
+  assert.ok(Math.abs(k * f.brain._rkNavWaterSwimRescale.r - 0.35) < 1e-12);
 });

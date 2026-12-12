@@ -8129,16 +8129,22 @@ node scripts/benchmarks/bot-duel-1v1.mjs --repo <checkout> --weapons <ids> \
 - 変更前 → 変更後:
   - 変更前: 進む先 1.6–2.6 m に水があると、自インクの上でもヒトの姿に戻り、入力 0.35 で歩いていた（その後 0.5 s は全入力で歩く）。
   - 変更後: 塗り・守りの移動中とインク回復中は、潜ったまま進む。速度はヒトで歩いていたときと同じ（武器の歩行速度 × 0.35、ラッチ中は × 1）。
-  - 泳ぎを 2.2 m/s 未満に保つので、`guardWaterEdgeVelocity` の急ブレーキ（浮上・逆入力）は従来どおりの条件でしか働かない。
+    - 入力は、その Bot の実際の最高泳ぎ速度（`PLAYER.swimSpeed` × 重量・ギア・フロー倍率）で換算する。
+    - 水が前方にある間は 2.1 m/s を上限にする。`guardWaterEdgeVelocity` の急ブレーキ（2.2 m/s 以上で浮上・逆入力）は従来どおりの条件でしか働かない。
+    - `guardWaterEdgeVelocity` が低速で浮上だけを指示した場合は、泳ぎ用に縮めた入力を歩行用の入力（0.35 または 1）に戻す。
   - 変更しない行動: ヤグラ乗り、アサリの回収・投げ・運搬、バリア射撃。従来どおり水辺で浮上する。後続の処理がヒトの姿を前提にしているため。
-- 実装箇所: `patches/splatoon3/runtime/ranked/nav-movement-paint.mjs`（`waterSwimScale`、`swimNearWater`）
+- 実装箇所:
+  - `patches/splatoon3/runtime/ranked/nav-movement-paint.mjs`（`applyWaterSwimScale`、`swimNearWater`）
+  - `patches/splatoon3/runtime/ranked/nav-reachability.mjs`（`guardWaterEdgeVelocity` の入力の戻し）
+  - `patches/splatoon3/runtime/ranked/bots.mjs`（最高泳ぎ速度の受け渡し）
 - 再現操作: 水のあるステージ（Tidewater、Kelpline、ネイティブのスタージョン・マコ）でガチを回し、`actors[].trace.motion` の `walkOwnInkTicks` と水没死を見る。
-- プレイへの影響（軽量測定: 4 ステージ × 4 ルール × 2 試合、45 秒）:
-  - 自インク上のヒト歩行: 16.6 → 12.4%。
+- プレイへの影響（軽量測定: 4 ステージ × 4 ルール × 2 試合、45 秒。姿は実際の `a.form` で集計）:
+  - 自インク上のヒト歩行: 17.3 → 13.8%。
   - 水没死: 0 → 0。
-  - 行ったり来たり: 1.34 → 1.14%。
-  - 周回: 0.68 → 0.55%。
-  - イカ⇄ヒトの切り替え: 75 → 77 /分。
+  - 行ったり来たり: 1.44 → 1.20%。
+  - 周回: 0.68 → 0.59%。
+  - 立ち止まり: 2.61 → 1.84%。
+  - イカ⇄ヒトの切り替え: 73.8 → 79.3 /分（泳ぐ時間の増加 23.5 → 25.5% による）。
 - 確認状態:
   - ロジックのみの測定: 軽量測定と単体テストを実施した。
   - ブラウザでの動作: 未確認。
