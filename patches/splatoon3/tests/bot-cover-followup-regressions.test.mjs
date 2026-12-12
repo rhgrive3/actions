@@ -932,7 +932,7 @@ test('Follow-up 18: ranked/bots.mjs behavioral invariants (keepCharging release 
   assert.equal(b3._rankedDuelDwellT, 0, '_rankedDuelDwellT is zeroed after target switch exit');
 });
 
-test('Follow-up 19: ranked/bots.mjs modeThrash fixes (compact briefHiddenOk, visible target-switch dwell, blockNativeRetreat threshold & teamPlan lock)', () => {
+test('Follow-up 19: ranked/bots.mjs modeThrash fixes (compact briefHiddenOk, target-switch dwell reset, blockNativeRetreat threshold & teamPlan lock)', () => {
   const makeH = ({ mode = 'tower', goal = null, nativeMode = 'fight', hidden = false, onNativeUpdate = null } = {}) => {
     let observedBlockRetreat = null;
     class FakeBotBrain {
@@ -1009,19 +1009,20 @@ test('Follow-up 19: ranked/bots.mjs modeThrash fixes (compact briefHiddenOk, vis
   bRide.update(1 / 60);
   assert.equal(bRide.mode, 'ranked', 'compact briefHiddenOk must exit to ranked when seeTimer = 0.80 <= 0.95');
 
-  // 19b. Target switch to an unseen (seeTimer=0) new enemy unconditionally clears stale _rankedDuelDwellT
-  const hVis = makeH({ mode: 'zones', goal: { pos: [0, 0, 8], action: 'defend' }, nativeMode: 'fight', hidden: false });
+  // 19b. Target switch to a hidden new enemy with high seeTimer=1.2 must NOT inherit prior target's dwell / briefHiddenOk
+  const hSw = makeH({ mode: 'zones', goal: { pos: [0, 0, 8], action: 'defend' }, nativeMode: 'fight', hidden: true });
   const enemy1 = { alive: true, team: 1, pos: makeVec(0, 0, 8), vel: makeVec(0, 0, 0), form: 'kid' };
   const enemy2 = { alive: true, team: 1, pos: makeVec(0, 0, 9), vel: makeVec(0, 0, 0), form: 'kid' };
-  const bVis = new hVis.FakeBotBrain({ ...actorRide, intent: { move: makeVec(0, 0, 0), fire: true, squid: false, sub: false, jump: false } });
-  bVis.mode = 'fight';
-  bVis.target = enemy2;
-  bVis._rankedDuelTargetRef = enemy1;
-  bVis._rankedDuelDwellT = 0.30;
-  bVis.seeTimer = 0;
-  bVis.update(1 / 60);
-  assert.equal(bVis.mode, 'ranked', 'switching to an unseen new target must clear stale dwell and exit to ranked');
-  assert.equal(bVis._rankedDuelDwellT, 0, 'unseen target switch must reset _rankedDuelDwellT to 0');
+  const bSw = new hSw.FakeBotBrain({ ...actorRide, intent: { move: makeVec(0, 0, 0), fire: true, squid: false, sub: false, jump: false } });
+  bSw.mode = 'fight';
+  bSw.target = enemy2;
+  bSw._perception = { hasTarget: true, visible: false, pos: enemy2.pos };
+  bSw._rankedDuelTargetRef = enemy1;
+  bSw._rankedDuelDwellT = 0.30;
+  bSw.seeTimer = 1.2;
+  bSw.update(1 / 60);
+  assert.equal(bSw.mode, 'ranked', 'switching to a hidden new target must clear stale dwell instead of inheriting briefHiddenOk');
+  assert.equal(bSw._rankedDuelDwellT, 0, 'target switch must reset _rankedDuelDwellT to 0');
 
   // 19c. blockNativeRetreat honors previous tick teamPlan _rankedAction='carry' lock even when preGoal is 'collect' (and allows legitimate retreat when unlocked)
   const hRet = makeH({ mode: 'clams', goal: { pos: [0, 0, 8], action: 'collect' }, nativeMode: 'fight', hidden: false });
