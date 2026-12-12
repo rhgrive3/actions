@@ -128,7 +128,8 @@ try {
     // Native player control and camera in a documented supported location.
     const firing = await page.evaluate(id => {
       const G = __G, game = G.game, actor = game.match.local;
-      const setup = id === 'tidewater' ? [0, .02, -5] : [7, 3.62, -7];
+      // Kelpline v5: the centre bridge became an island; fire from the boarding deck.
+      const setup = id === 'tidewater' ? [0, -.98, -5] : [7, 3.62, -14];
       actor.pos.set(...setup); actor.vel.set(0,0,0); actor.invuln = 0;
       game.rig.yaw = 0; game.rig.pitch = -.42;
       G.paint.clear(); game.debug.fire(true);
@@ -143,13 +144,32 @@ try {
     await screenshot(id + '-overview', overview);
     const feature = id === 'tidewater' ? { position:[-47,19,-30], look:[-18,3,-6] } : { position:[-43,21,-51], look:[-10,4,-14] };
     await screenshot(id + '-bridge', feature);
-    const lower = id === 'tidewater' ? [-26,.02,-14] : [7,.02,-8];
+    const lower = id === 'tidewater' ? [-26,-.98,-14] : [7,.02,-14]; // Kelpline: covered street under the boarding deck
     await page.evaluate(p => { const G=__G;G.game.match.local.pos.set(...p);G.game.match.local.vel.set(0,0,0);G.game.rig.yaw=0;G.game.rig.pitch=-.1; }, lower);
     await step(45); await page.evaluate(() => __G.game._frame(1/60));
     const layer = await page.evaluate(() => __G.game.minimap.map3Layer);
     assert.equal(layer, 'lower', id + ' actual actor under bridge chooses lower minimap');
     await screenshot(id + '-underpass', null, true);
-    result.stages.push({ ...state, firing, underpassSetupTeleport:lower, minimapLayer:layer }); save();
+    const diagonalUnderpasses = [];
+    if (id === 'kelpline') {
+      // Same real gameplay collider as the sloped ramp, on both sides.
+      // These points are below the diagonal slabs, not the boarding decks
+      // exercised by the ordinary underpass above.
+      for (const sign of [1, -1]) {
+        const setup = [7 * sign, .02, -7 * sign];
+        await page.evaluate(p => {
+          const game = __G.game;
+          game.match.local.pos.set(...p); game.match.local.vel.set(0,0,0);
+        }, setup);
+        await step(30); await page.evaluate(() => __G.game._frame(1/60));
+        const state = await page.evaluate(() => ({ layer:__G.game.minimap.map3Layer,
+          actor:__G.game.match.local.pos.toArray(), grounded:__G.game.match.local.grounded }));
+        assert.equal(state.layer, 'lower', 'the diagonal ramp needs the lower minimap');
+        assert.equal(state.grounded, true, 'the lower path is grounded');
+        diagonalUnderpasses.push({ setup, ...state });
+      }
+    }
+    result.stages.push({ ...state, firing, underpassSetupTeleport:lower, minimapLayer:layer, diagonalUnderpasses }); save();
     for (const mode of ['zones','tower','rainmaker','clams']) {
       await start(id, mode);
       const proof = await page.evaluate(() => {

@@ -34,7 +34,7 @@ test('#1431 actual Quad source-volume back/rod connect to posed birth and detach
   for(const wall of [false,true])for(const hz of [30,60,120]){
    f.reset();f.G.time=0;f.G.level=new f.Level(f.MAP_LAYOUTS.tidewater,f.map3ArtColliders(f.MAP_LAYOUTS.tidewater));f.G.physics=new f.Physics(f.G.level);
    f.G.match={playing:()=>true,canRespawn:()=>false,state:'playing',opts:{range:true}};
-   const a=await f.make();a.setWeapon('s3-maneuver-stepper');a.nid=7;a.pos.set(wall?-5:0,0,wall?-1.72:0);assert.equal(f.G.level.groundHeight(a.pos.x,a.pos.z,.1),0,'authored source actor starts on the actual MAP3 lower floor');a.aimYaw=a.yaw=0;a.aimPitch=0;
+   const a=await f.make();a.setWeapon('s3-maneuver-stepper');a.nid=7;const basin=f.MAP_LAYOUTS.tidewater.map3Playable.floors.find(floor=>floor.id==='C_basin');a.pos.set(wall?-5:0,basin.y,wall?-1.72:0);assert.equal(f.G.level.groundHeight(a.pos.x,a.pos.z,basin.y+.1),basin.y,'authored source actor starts on the actual MAP3 lower floor');a.aimYaw=a.yaw=0;a.aimPitch=0;
    a.aimPoint.copy(a.pos).add(new f.THREE.Vector3(0,1.05,80));a.character.onEvent=null;
    f.G.netm=new f.NetMatch({myId:7},{});
    const paint=[],fx=[];f.G.paint={sample:()=>0,splat:(at,radius,team,o)=>{paint.push({at:Array.from(at.toArray()),radius,team,owner:o?.claimOwner?.nid});return 0;}};

@@ -1,0 +1,12 @@
+{
+  "tidewater": [
+    { "id": "game", "title": "Tidewater — central washstands", "hud": true, "actor": [0,0.02,-5], "yaw": 0, "pitch": -0.30 },
+    { "id": "cover", "title": "Tidewater — market cover and approaches", "position": [8,4.5,-12], "look": [-1,1,1] },
+    { "id": "passage", "title": "Tidewater — low market lane", "position": [-23,2.25,-11], "look": [-13,1.7,-0.9] }
+  ],
+  "kelpline": [
+    { "id": "game", "title": "Kelpline — transfer island from the boarding deck", "hud": true, "actor": [7,3.62,-14], "yaw": 0, "pitch": -0.30 },
+    { "id": "cover", "title": "Kelpline — island structure and ramp", "position": [12,7.1,-17], "look": [0,4,0] },
+    { "id": "passage", "title": "Kelpline — service passage from below the deck", "position": [7.3,1.9,-16], "look": [4,1.8,-6] }
+  ]
+}

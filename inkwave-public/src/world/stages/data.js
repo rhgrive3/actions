@@ -3,12 +3,19 @@
 export const STAGES = {};
 const pending = new Map();
 export function registerStageData(id, descriptor) { STAGES[id] = descriptor; }
+const stageLoaders = new Map([
+  ['cargo', () => import('./cargo/data.js').then(m => m.STAGE)],
+  ['range', () => import('./range-data.js').then(m => m.STAGE)],
+  ['tidewater', () => import('./tidewater/map3-stickers.js').then(m => ({drawMurals:m.drawTidewaterStickers, compactMuralAtlas:true}))],
+  ['kelpline', () => import('./kelpline/map3-stickers.js').then(m => ({drawMurals:m.drawKelplineStickers, compactMuralAtlas:true}))],
+]);
 export async function prepareStageData(id) {
-  if (STAGES[id] || (id !== 'cargo' && id !== 'range')) return;
+  const load = stageLoaders.get(id);
+  if (STAGES[id] || !load) return;
   let request = pending.get(id);
   if (!request) {
-    request = (id === 'cargo' ? import('./cargo/data.js') : import('./range-data.js'))
-      .then(module => { registerStageData(id, module.STAGE); })
+    request = load()
+      .then(descriptor => { registerStageData(id, descriptor); })
       .finally(() => pending.delete(id));
     pending.set(id, request);
   }

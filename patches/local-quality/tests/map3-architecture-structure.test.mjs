@@ -30,7 +30,9 @@ test('added ground replaces internal water, keeps real channels, and contains no
       }
       // New ramps have their own clear footprints. A lower floor is not laid
       // underneath a short ramp merely to make the coverage number look larger.
-      for (const ramp of architecture.ramps) assert.equal(overlap(floor.rect, ramp.rect), 0,
+      // A `solid` ramp is a filled wedge climbing onto a raised terrace: the
+      // floor under it is the ground it stands on, not added coverage.
+      for (const ramp of architecture.ramps.filter(r => !r.solid)) assert.equal(overlap(floor.rect, ramp.rect), 0,
         `${id}/${floor.id}/${ramp.id}: hidden duplicate floor beneath new ramp`);
     }
     t.diagnostic(`${id}: projected land ${oldArea} -> ${oldArea + addedArea} WU²; internal-water footprint ${oldWater} -> ${oldWater - addedArea} WU² (not scoring/turf area).`);
@@ -41,7 +43,21 @@ test('new collision is real, bounded, paintable and exactly balanced under a hal
   for (const [id, a] of Object.entries(MAP3_ARCHITECTURE)) {
     const layout = createMap3Layout(id), stage = MAP3_STAGES[id];
     assert.equal(layout.map3, stage, 'the frozen source remains unchanged');
-    assert.equal(layout.map3Playable.rules, stage.rules, 'ranked goals retain the original authored contract');
+    // Ranked goals keep the authored contract except where the owner rebuilt the
+    // terrain under them, and the result stays half-turn balanced.
+    for (const [key, value] of Object.entries(stage.rules)) {
+      if (id === 'tidewater') continue; // Dedicated basin/goal support regression in map3-terrain.
+      if (a.ruleOverrides[key]) assert.deepEqual(layout.map3Playable.rules[key], { ...value, ...a.ruleOverrides[key] });
+      else assert.equal(layout.map3Playable.rules[key], value, `${id}/${key}: ranked goals retain the original authored contract`);
+    }
+    assert.equal(a.ruleOverrides.zones, undefined, 'non-basin stage overrides do not replace zones');
+    const half = p => [-p[0] + 0, p[1], -p[2] + 0], rules = layout.map3Playable.rules;
+    const key = p => p.join(',');
+    assert.deepEqual(rules.tower.path.map(half).reverse(), rules.tower.path, `${id}: tower route is its own half turn`);
+    assert.deepEqual(half(rules.rainmaker.center), rules.rainmaker.center);
+    assert.deepEqual(new Set(rules.clams.pickupPoints.map(half).map(key)), new Set(rules.clams.pickupPoints.map(key)));
+    // Unpaired centre walls stand on the half-turn centre and are their own rotation.
+    for (const w of a.walls.filter(w => !/^[AB]_/.test(w.id))) assert.deepEqual(w.rect, [-w.rect[1], -w.rect[0], -w.rect[3], -w.rect[2]].map(n => n + 0));
     for (const group of ['floors', 'ramps', 'walls']) for (const record of a[group].filter(r => r.id.startsWith('A_'))) {
       const other = a[group].find(r => r.id === record.id.replace(/^A_/, 'B_'));
       assert.ok(other, `${id}/${record.id}: mirrored counterpart`);

@@ -244,7 +244,7 @@ test('map3-art: frustumCulled, boundingSphere, draws <= 8, and low-quality exter
           assert.ok(Number.isFinite(r.min[a]) && Number.isFinite(r.max[a]), `${id} ${label} record ${r.id} must have finite bounds`);
         }
         if (r.constraint === 'exterior') {
-          assert.ok(r.max[0] < layout.bounds.minX - 0.5 || r.min[0] > layout.bounds.maxX + 0.5,
+          assert.ok((r.id === 'north-fish-auction-quay' && id === 'tidewater' ? r.min[2] > layout.bounds.maxZ + 14 : r.max[0] < layout.bounds.minX - 0.5 || r.min[0] > layout.bounds.maxX + 0.5),
             `${id} ${label} exterior record ${r.id} must stay beyond arena bounds`);
         }
       }

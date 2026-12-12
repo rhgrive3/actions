@@ -564,8 +564,8 @@ export function adaptAuditFixes20261122(rel, code, replaceOnce) {
     );
     code = replaceOnce(
       code,
-      '    int mi = int(vFaceFlags.z + 0.5);\n    vec4 mA = uMurA[mi], mB = uMurB[mi];',
-      '    int mi = clamp(int(vFaceFlags.z + 0.5), 0, 11);\n    vec4 mA = uMurA[mi], mB = uMurB[mi];',
+      '    int mi = marketFloorPrint ? 11 : int(vFaceFlags.z + 0.5);\n    vec4 mA = uMurA[mi], mB = uMurB[mi];',
+      '    int mi = marketFloorPrint ? 11 : clamp(int(vFaceFlags.z + 0.5), 0, 11);\n    vec4 mA = uMurA[mi], mB = uMurB[mi];',
       'levelMaterial clamp uMurA index',
     );
     code = replaceOnce(

@@ -204,7 +204,10 @@ test('moving tower paint face fits every map atlas and follows a Physics support
 test('tower world installs a live moving collider and carries only riders inside its deck volume', () => {
   const { level, physics, stage } = makeMap('tidewater');
   const renderer = paintRenderer(f.THREE);
-  const paint = new f.PaintSystem(renderer, level, { atlasSize: 1024, cell: 0.25 });
+  // The smallest production paint atlas (config.js low/medium: 2048, main.js
+  // density 18). The 1024 fixture is not a shipped size, and the 2026-12
+  // Tidewater terraces filled its last free rows.
+  const paint = new f.PaintSystem(renderer, level, { atlasSize: 2048, maxDensity: 18, cell: 0.25 });
   f.G.paint = paint;
   const actor = {
     nid: 'rider-1', team: 0, slot: 0, alive: true, grounded: true,

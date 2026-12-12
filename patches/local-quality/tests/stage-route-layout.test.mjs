@@ -16,8 +16,11 @@ test('expanded stages retain symmetric traversable flank and centre approaches',
   // spawn pads. MAP3 probes select the real lower street and recovery ramp
   // before the upper approach, so a nearby node on another storey cannot pass.
   for (const [stage, width, points, spawn, flank] of [
-    ['tidewater', 84, [[-25,0,-12],[-19,0,-21],[-16,4.8,-3]], [0,4.8,-68], [-32,2.4,-34]],
-    ['kelpline', 88, [[-26,0,-26],[-38.5,0,-16],[-6,3.6,-4]], [0,6,-68], [-41,1.2,-38]],
+    // Tidewater's basin tier sits at Y -1 since the basin revision (map3-basin-level.js).
+    ['tidewater', 84, [[-25,-1,-12],[-19,-1,-21],[-16,4.8,-3]], [0,4.8,-68], [-32,2.4,-34]],
+    // Kelpline v5: the centre bridge became an island; the high-flank approach
+    // now ends at the boarding-deck edge above the central plaza.
+    ['kelpline', 88, [[-26,0,-26],[-38.5,0,-16],[-6,3.6,-11]], [0,6,-68], [-41,1.2,-38]],
   ]) {
     const kit = new f.PropKit(null, {headless:true});
     const art = f.map3ArtColliders(f.MAP_LAYOUTS[stage]);

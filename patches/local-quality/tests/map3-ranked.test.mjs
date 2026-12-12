@@ -11,16 +11,20 @@ const f = await fixture({ fullRuntime: true, productionComposition: true, extraE
 const plain = x => JSON.parse(JSON.stringify(x));
 const worlds = ['tidewater', 'kelpline'].map(id => {
   const layout = f.MAP_LAYOUTS[id], level = new f.Level(layout, f.map3ArtColliders(layout));
-  return { id, level, physics: new f.Physics(level), source: layout.map3 };
+  // Rule targets as built: rebuilt terrain (the Kelpline centre island) moves
+  // the tower route, Rainmaker and centre clam; Tidewater also lowers its zone.
+  return { id, level, physics: new f.Physics(level), source: layout.map3, rules: layout.map3Playable.rules };
 });
 
 test('MAP3 rule targets retain authored storeys and use the opposing home for each attacking team', () => {
-  for (const { id, level, source } of worlds) for (const mode of ['zones', 'tower', 'rainmaker', 'clams']) {
+  for (const { id, level, source, rules } of worlds) for (const mode of ['zones', 'tower', 'rainmaker', 'clams']) {
+    const expectedZones = plain(source.rules.zones).map(z => ({ ...z, y: id === 'tidewater' ? -1 : z.y }));
+    assert.deepEqual(plain(rules.zones), expectedZones, `${id}: zones stay on their physical floor`);
     const stage = f.createRankedStage({ level }, mode), engine = new f.RankedEngine(mode, stage);
     assert.equal(engine.mode, mode);
-    const sourceGoals = source.rules.rainmaker.goals;
+    const sourceGoals = rules.rainmaker.goals;
     assert.deepEqual(plain(stage.rainmaker.goals), plain([sourceGoals[1], sourceGoals[0]]));
-    assert.deepEqual(plain(stage.clams.goals), plain(source.rules.clams.baskets.slice().reverse()));
+    assert.deepEqual(plain(stage.clams.goals), plain(rules.clams.baskets.slice().reverse()));
     for (const team of [0, 1]) {
       const goal = stage.rainmaker.goals[team], home = source.spawns[team].point;
       assert.ok(goal[2] * home[2] < 0, `${id} team ${team} attacks across center`);
@@ -36,14 +40,14 @@ test('MAP3 rule targets retain authored storeys and use the opposing home for ea
         `${id}/${mode} exact storey has physical support: ${point}`);
     }
     stage.zones.forEach((zone, i) => {
-      assert.equal(zone.center[1], source.rules.zones[i].y);
+      assert.equal(zone.center[1], expectedZones[i].y);
       assert.equal(zone.heightTolerance, .35, 'another storey cannot score into the zone');
     });
     assert.deepEqual(plain(stage.tower.path[Math.floor(stage.tower.path.length / 2)]), plain(stage.tower.path[stage.tower.centerIndex]));
     assert.ok(Math.abs(stage.tower.path[stage.tower.centerIndex][0]) < 1e-8);
     assert.ok(Math.abs(stage.tower.path[stage.tower.centerIndex][2]) < 1e-8);
     const maximum = Math.max(...stage.tower.path.map(p => p[1]));
-    assert.ok(maximum <= Math.max(...source.rules.tower.path.map(p => p[1])) + .400001,
+    assert.ok(maximum <= Math.max(...rules.tower.path.map(p => p[1])) + .400001,
       `${id} tower must stay on its authored route under overhead art; got y=${maximum}`);
   }
 });

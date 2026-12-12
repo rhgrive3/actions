@@ -4,10 +4,34 @@
 const FIELDS = ['hgt', 'topBlock', 'nrm', 'pixCell', 'pixFx', 'pixFy', 'pixSx', 'pixSy', 'owner', 'base', 'bctx'];
 const inside = (rect, x, z) => x >= rect[0] && x <= rect[1] && z >= rect[2] && z <= rect[3];
 
-function upperSurfaces(stage) {
+// Intersect a vertical column with the emitted walkable slab, not the plan
+// AABB. Using the actual Level axes includes its tilted end faces and extended
+// low toe without rebuilding OCTRAMP geometry in the HUD.
+function slabSurface(b) {
+  const { center, aabbMin, aabbMax } = b, half = [b.half.x, b.half.y, b.half.z];
+  return { rect: [aabbMin.x, aabbMax.x, aabbMin.z, aabbMax.z], bottom(x, z) {
+    const dx = x - center.x, dz = z - center.z;
+    let lo = -Infinity, hi = Infinity;
+    for (let k = 0; k < 3; k++) {
+      const a = b.axes[k], h = half[k], offset = dx * a.x + dz * a.z;
+      if (Math.abs(a.y) < 1e-9) { if (Math.abs(offset) > h) return Infinity; continue; }
+      const p = (-h - offset) / a.y, q = (h - offset) / a.y;
+      lo = Math.max(lo, Math.min(p, q)); hi = Math.min(hi, Math.max(p, q));
+      if (lo > hi) return Infinity;
+    }
+    return center.y + lo;
+  } };
+}
+
+function upperSurfaces(stage, level) {
+  const slopedWalls = new Set(stage.obstacles.filter(w => w.walkable && w.shape?.kind === 'octramp').map(w => w.id));
   return [
+    ...level.blocks.filter(b => b.solid && slopedWalls.has(b.tag)).map(slabSurface),
     ...stage.floors.filter(f => f.bottom > 0).map(f => ({ rect: f.rect, bottom: () => f.bottom, top: () => f.y })),
-    ...stage.ramps.map(r => {
+    // A `solid` ramp's wedge is filled down to the floor it climbs from
+    // (map3-layout emits it with thin: false), so any floor under its plan is
+    // buried, not a walkable underpass. Only thin ramps can roof a lower floor.
+    ...stage.ramps.filter(r => !r.solid).map(r => {
       const axis = r.axis === 'x' ? 0 : 2, run = r.rect[axis + 1] - r.rect[axis];
       const top = (x, z) => r.y0 + (r.y1 - r.y0) * ((axis === 0 ? x : z) - r.rect[axis]) / run;
       return { rect: r.rect, bottom: (x, z) => top(x, z) - r.thickness, top };
@@ -22,7 +46,7 @@ function layers(map) {
   // projection as well, including directly beneath the existing bridges.
   const stage = map.level.layout.map3Playable || map.level.layout.map3;
   return map._map3Layers || (map._map3Layers = { stage,
-    surfaces: upperSurfaces(stage), cache: new Map(), flip: map.flip });
+    surfaces: upperSurfaces(stage, map.level), cache: new Map(), flip: map.flip });
 }
 
 function lowerFloor(stage, x, z, ceiling) {
@@ -71,7 +95,7 @@ export function prepareMap3Projection(map) {
       const x = map._worldX(px + .5), z = map._worldZ(py + .5);
       if (!inside(rect, x, z)) continue;
       const ceiling = surface.bottom(x, z);
-      if (floor.y > ceiling - 1.6) continue;
+      if (ceiling === Infinity || floor.y > ceiling - 1.6) continue;
       const i = py * map.w + px;
       caps[i] = Math.min(caps[i], ceiling - .01);
     }

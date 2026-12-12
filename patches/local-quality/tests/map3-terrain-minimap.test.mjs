@@ -6,6 +6,8 @@ let cached;
 async function boot() {
   if (cached) return cached;
   const api = await fixture({ productionComposition: true, fullRuntime: true, extraExports: `
+    export { Physics, Hit } from './src/game/physics.js';
+    export { map3MinimapCeiling } from './inkwave-public/src/world/stages/map3-minimap.js';
     export { Minimap } from './inkwave-public/src/game/minimap.js';
     export { MAP_LAYOUTS } from './inkwave-public/src/world/maps.js';
     export { map3ArtColliders } from './inkwave-public/src/world/stages/map3-art.js';
@@ -52,16 +54,19 @@ function pointFace(level, x, y, z) {
 }
 
 for (const [id, x, z, upperY] of [
-  ['tidewater', -19, -3, 4.8], ['kelpline', 7, 0, 3.6],
+  // Kelpline v5: the centre bridge was rebuilt as an island, so the frozen
+  // boarding deck over the frozen service street is the same-XZ case.
+  ['tidewater', -19, -3, 4.8], ['kelpline', -8, -14, 3.6],
   // These two lower floors did not exist in the frozen blockout. Reverting the
   // map3Playable projection would hide their ink and mislabel the real actor.
   ['tidewater', -32, -10, 4.8], ['kelpline', 6, -16, 3.6],
 ]) {
   test(`${id} at ${x},${z}: real upper/lower ink remains independent and cached map projection follows the actor after hysteresis`, async t => {
     const api = await boot(), { G, THREE } = api, { level, paint, map } = make(api, id);
-    const lower = pointFace(level, x, 0, z), upper = pointFace(level, x, upperY, z);
+    const lowerY = id === 'tidewater' ? -1 : 0;
+    const lower = pointFace(level, x, lowerY, z), upper = pointFace(level, x, upperY, z);
     assert.ok(lower && upper && lower !== upper);
-    paint.splat(new THREE.Vector3(x, .03, z), 1.25, 0, { face: lower.id, seed: .4, instant: true });
+    paint.splat(new THREE.Vector3(x, lowerY + .03, z), 1.25, 0, { face: lower.id, seed: .4, instant: true });
     paint.splat(new THREE.Vector3(x, upperY + .03, z), 1.25, 1, { face: upper.id, seed: .7, instant: true });
     const sample = f => {
       const p = new THREE.Vector3(x, f.origin.y, z).sub(f.origin);
@@ -70,25 +75,25 @@ for (const [id, x, z, upperY] of [
     assert.equal(sample(lower), 1); assert.equal(sample(upper), 2);
     const ix = pixel(map, x, z), upperCells = map.pixCell, upperBase = map.base;
     assert.equal(paint.grid[upperCells[ix]], 2);
-    G.local = { alive: true, pos: new THREE.Vector3(x, 0, z) };
+    G.local = { alive: true, pos: new THREE.Vector3(x, lowerY, z) };
     map.update(.1, true);
     assert.equal(map.map3Layer, 'upper', 'brief crossing does not switch the raster');
     map.update(.1, true);
     assert.equal(map.map3Layer, 'lower');
     assert.equal(paint.grid[map.pixCell[ix]], 1, 'lower ink owns same XZ in the lower map');
-    assert.ok(Math.abs(map.hgt[ix]) < .01);
+    assert.ok(Math.abs(map.hgt[ix] - lowerY) < .01);
     const lowerCells = map.pixCell, lowerBase = map.base;
     assert.notEqual(lowerCells, upperCells); assert.notEqual(lowerBase, upperBase);
     const builds = { count: 0 }, build = map._build;
     map._build = function (...args) { builds.count++; return build.apply(this, args); };
-    G.local.pos.y = 1.5;
+    G.local.pos.y = lowerY + 1.5;
     map.update(.3, true);
     assert.equal(map.map3Layer, 'lower', 'jump beneath ceiling remains in lower projection');
     // Rising onto the actual upper deck uses its independent paint cells.
     G.local.pos.y = upperY; map.update(.2, true);
     assert.equal(map.map3Layer, 'upper'); assert.equal(map.pixCell, upperCells); assert.equal(map.base, upperBase);
     assert.equal(paint.grid[map.pixCell[ix]], 2);
-    G.local.pos.y = 0; map.update(.2, true);
+    G.local.pos.y = lowerY; map.update(.2, true);
     assert.equal(map.map3Layer, 'lower'); assert.equal(map.pixCell, lowerCells); assert.equal(map.base, lowerBase);
     assert.equal(builds.count, 0, 'repeated layer switching reuses both static rasters');
     assert.ok(api.labels.includes('↓ 下層') && api.labels.includes('↑ 上層'));
@@ -102,12 +107,95 @@ for (const [id, x, z, upperY] of [
   });
 }
 
+test('Kelpline diagonal ramps: the lower projection matches collision and selects the right ink on both teams', async () => {
+  const api = await boot(), { THREE, G } = api, { level, paint, map } = make(api, 'kelpline');
+  const physics = new api.Physics(level), up = new THREE.Vector3(0, 1, 0), down = up.clone().negate();
+  const cast = (x, y, z, dir, ids) => physics.raycast(new THREE.Vector3(x, y, z), dir, 9, new api.Hit(), false, ids);
+  for (const sign of [1, -1]) {
+    const x = sign * 7, z = -x;
+    // Real column at ground & above the slope. Sample both the pitched floor
+    // and sloping underside, not a constant cutoff from a shape's bounds.
+    for (const d of [6, 7, 8, 9]) {
+      const px = sign * d, pz = -px;
+      const bottom = cast(px, .2, pz, up);
+      assert.ok(bottom.hit && level.blocks[bottom.block].tag.endsWith('_island_ramp'));
+      assert.ok(Math.abs(api.map3MinimapCeiling(map, px, pz) - bottom.point.y) < 1e-6);
+    }
+    // Straddle each long edge by just 2 cm to catch inflated footprint masks.
+    for (const side of [-1, 1]) for (const halfWidth of [2.48, 2.52]) {
+      const offset = side * halfWidth / Math.SQRT2, px = x + offset, pz = z + offset;
+      const h = cast(px, .2, pz, up), ceiling = api.map3MinimapCeiling(map, px, pz);
+      assert.equal(h.hit, halfWidth < 2.5);
+      if (h.hit) assert.ok(Math.abs(ceiling - h.point.y) < 1e-6);
+      else assert.equal(ceiling, Infinity);
+    }
+    // These opposite corners are inside this ramp's plan AABB but outside
+    // its rotated width; a rectangular mask would switch layers here.
+    for (const [dx, dz] of [[4, -8], [8, -4]]) {
+      const px = dx * sign, pz = dz * sign;
+      assert.equal(cast(px, .2, pz, up).hit, false);
+      assert.equal(api.map3MinimapCeiling(map, px, pz), Infinity);
+    }
+    const floor = cast(x, 2, z, down), ramp = cast(x, 7, z, down);
+    assert.ok(floor.hit && Math.abs(floor.point.y) < 1e-6);
+    assert.ok(ramp.hit && level.blocks[ramp.block].tag.endsWith('_island_ramp'));
+    for (const [hit, team] of [[floor, 0], [ramp, 1]]) {
+      paint.splat(hit.point.clone().addScaledVector(hit.normal, .03), 1.4, team,
+        { face: hit.face, seed: .4, instant: true });
+    }
+    G.local = { alive: true, pos: ramp.point.clone() };
+    map.update(.2, true);
+    assert.equal(map.map3Layer, 'upper');
+    assert.equal(paint.grid[map.pixCell[pixel(map, x, z)]], 2);
+    G.local.pos.copy(floor.point);
+    map.update(.1, true); assert.equal(map.map3Layer, 'upper');
+    map.update(.1, true); assert.equal(map.map3Layer, 'lower');
+    const i = pixel(map, x, z);
+    assert.equal(map.topBlock[i], floor.block);
+    assert.equal(paint.grid[map.pixCell[i]], 1);
+    G.local.pos.copy(ramp.point); map.update(.2, true);
+    assert.equal(map.map3Layer, 'upper');
+    assert.equal(map.topBlock[i], ramp.block);
+    assert.equal(paint.grid[map.pixCell[i]], 2);
+    G.local.pos.copy(floor.point); map.update(.2, true); assert.equal(map.map3Layer, 'lower');
+    G.local.pos.set(4 * sign, 0, -8 * sign); map.update(.2, true);
+    assert.equal(map.map3Layer, 'upper');
+  }
+});
+
 test('ordinary layouts without MAP3 retain the original highest-floor projection', async () => {
   const api = await boot(), { map, paint } = make(api, 'kelpline', false);
   const before = map.pixCell;
-  api.G.local = { alive: true, pos: new api.THREE.Vector3(7, 0, 0) };
+  api.G.local = { alive: true, pos: new api.THREE.Vector3(-8, 0, -14) };
   for (let i = 0; i < 30; i++) map.update(1 / 60);
   assert.equal(map.map3Layer, undefined); assert.equal(map._map3Layers, undefined);
-  assert.equal(map.pixCell, before); assert.ok(Math.abs(map.hgt[pixel(map, 7, 0)] - 3.6) < 1e-6);
+  assert.equal(map.pixCell, before); assert.ok(Math.abs(map.hgt[pixel(map, -8, -14)] - 3.6) < 1e-6);
   assert.ok(paint.turfArea > 0);
+});
+
+test('solid terrace ramps never cut the minimap down to the floor buried inside their wedge', async () => {
+  const api = await boot(), { THREE } = api;
+  for (const id of ['tidewater', 'kelpline']) {
+    const { level, map } = make(api, id), stage = level.layout.map3Playable || level.layout.map3;
+    const physics = new api.Physics(level), down = new THREE.Vector3(0, -1, 0);
+    const solid = stage.ramps.filter(r => r.solid);
+    if (id === 'tidewater') assert.ok(solid.some(r => /court_east_terrace_ramp$/.test(r.id)) && solid.length >= 4);
+    for (const r of solid) {
+      const axis = r.axis === 'x' ? 0 : 2, side = axis === 0 ? 2 : 0;
+      const mid = (r.rect[side] + r.rect[side + 1]) / 2;
+      for (const t of [.25, .5, .75]) {
+        const along = r.rect[axis] + (r.rect[axis + 1] - r.rect[axis]) * t;
+        const [x, z] = axis === 0 ? [along, mid] : [mid, along];
+        // The walkable top is the ramp itself; nothing open lies beneath it.
+        const hit = physics.raycast(new THREE.Vector3(x, Math.max(r.y0, r.y1) + 2, z), down, 9, new api.Hit(), false);
+        assert.ok(hit.hit && level.blocks[hit.block].tag === r.id, `${r.id} top at ${x},${z}`);
+        // A real bridge may still pass overhead, but the cut must never fall
+        // below the ramp's own walkable top (the old top - thickness slab rule).
+        const top = r.y0 + (r.y1 - r.y0) * t;
+        assert.ok(api.map3MinimapCeiling(map, x, z) >= top - 1e-6, `${r.id} at ${x},${z}`);
+      }
+    }
+  }
+  // Heydeer's reported column on the east court terrace ramp.
+  assert.equal(api.map3MinimapCeiling(make(api, 'tidewater').map, 9.5, -33), Infinity);
 });

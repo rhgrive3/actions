@@ -1,0 +1,104 @@
+{
+  "tidewater": [
+    {
+      "id": "court",
+      "title": "Tidewater \u2014 basin paving at player height",
+      "position": [
+        2,
+        3.8,
+        -13
+      ],
+      "look": [
+        -1,
+        0.15,
+        1
+      ]
+    },
+    {
+      "id": "market-joint",
+      "title": "Tidewater \u2014 hall and bridge decking",
+      "position": [
+        -30,
+        7.8,
+        -8.6
+      ],
+      "look": [
+        -17,
+        4.78,
+        -2.4
+      ]
+    },
+    {
+      "id": "landing",
+      "title": "Tidewater \u2014 lower-court approach",
+      "position": [
+        -9,
+        5.2,
+        -37
+      ],
+      "look": [
+        -7,
+        1.4,
+        -24
+      ]
+    }
+  ],
+  "kelpline": [
+    {
+      "id": "boarding",
+      "title": "Kelpline \u2014 boarding level and ramp landing",
+      "position": [
+        10,
+        7.8,
+        -17
+      ],
+      "look": [
+        4,
+        4.1,
+        -5
+      ]
+    },
+    {
+      "id": "freight",
+      "title": "Kelpline \u2014 freight lane and recovery side",
+      "position": [
+        22,
+        6.4,
+        -27
+      ],
+      "look": [
+        25,
+        1.06,
+        -15
+      ]
+    },
+    {
+      "id": "service",
+      "title": "Kelpline \u2014 low service floor",
+      "position": [
+        5.8,
+        2.0,
+        -15.8
+      ],
+      "look": [
+        4,
+        0.05,
+        -6
+      ]
+    },
+    {
+      "id": "joint",
+      "title": "Kelpline \u2014 seam at the boarding landing",
+      "position": [
+        -17,
+        7.3,
+        -30.6
+      ],
+      "look": [
+        -17,
+        3.4,
+        -33.3
+      ]
+    }
+  ]
+}
