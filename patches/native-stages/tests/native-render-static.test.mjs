@@ -25,7 +25,7 @@ async function fixture(customData=null) {
   ]);
   const object = { active: true, material: 'concrete', vo: 0, vc: 3, io: 0, ic: 3, collidable: true };
   const data = { vertices, indices: new Uint32Array([0, 1, 2]), manifest: { materials: {}, objects: [object] } };
-  return { display: module.namespace.nativeDisplay(customData||data, new Map(), 'high'), vertices, nativeOcclusionGrid:module.namespace.nativeOcclusionGrid,nativeTriangleOccludesBox:module.namespace.nativeTriangleOccludesBox,nativeCacheReorder:module.namespace.nativeCacheReorder,nativeCacheMisses:module.namespace.nativeCacheMisses,nativeReuseInkLighting:module.namespace.nativeReuseInkLighting,nativeNormalCones:module.namespace.nativeNormalCones, compactNativeIndices:module.namespace.compactNativeIndices, installNativeDisplayCulling:module.namespace.installNativeDisplayCulling, specializeNativeSourceAmbient:module.namespace.specializeNativeSourceAmbient };
+  return { display: module.namespace.nativeDisplay(customData||data, new Map(), 'high'), vertices, nativeOcclusionGrid:module.namespace.nativeOcclusionGrid,nativeTriangleOccludesBox:module.namespace.nativeTriangleOccludesBox,nativeCacheReorder:module.namespace.nativeCacheReorder,nativeCacheShareVertices:module.namespace.nativeCacheShareVertices,nativeCacheMisses:module.namespace.nativeCacheMisses,nativeReuseInkLighting:module.namespace.nativeReuseInkLighting,nativeNormalCones:module.namespace.nativeNormalCones, compactNativeIndices:module.namespace.compactNativeIndices, installNativeDisplayCulling:module.namespace.installNativeDisplayCulling, specializeNativeSourceAmbient:module.namespace.specializeNativeSourceAmbient };
 }
 
 test('normal cones conservatively certify every incident triangle, including transformed views',async()=>{
@@ -305,4 +305,25 @@ test('exact shared-edge convex walls certify cells across the diagonal but not d
  assert.equal(gap.mergedQuads,0);assert.equal(gap.hidden(box),false);
  const sameSide=grid([[a,b,c],[a,c,[.5,-.5,-.4]]],project,1024,768);
  assert.equal(sameSide.mergedQuads,0);
+});
+
+test('cache sharing preserves full vertex records and exact primitive order',async()=>{
+ const {display,nativeCacheShareVertices:share}=await fixture();display.dispose();
+ const base=[1,2,3,0,1,0,0,0],other=[2,2,3,0,1,0,1,0],third=[1,2,4,0,1,0,0,1];
+ const vertices=new Float32Array([...base,...other,...third,...base,...other,...third]);
+ const original=new Uint32Array([0,1,2,3,4,5]),cones=new Uint8Array([1,2,3,1,2,3]);
+ const result=share(original,vertices,cones);
+ assert.ok(result);assert.deepEqual(Array.from(result.index),[0,1,2,0,1,2]);
+ assert.deepEqual(Array.from(original),[0,1,2,3,4,5]);
+ for(let i=0;i<original.length;i++){
+  const before=original[i],after=result.index[i];
+  assert.deepEqual(vertices.slice(before*8,before*8+8),vertices.slice(after*8,after*8+8));
+  assert.equal(cones[before],cones[after]);
+ }
+ const distinct=vertices.slice();distinct[3*8+6]=-0;
+ const signed=share(original,distinct,cones);assert.ok(signed);assert.equal(signed.index[3],3);
+ const differentCone=cones.slice();differentCone[4]=99;
+ const separate=share(original,vertices,differentCone);assert.ok(separate);assert.equal(separate.index[4],4);
+ assert.equal(share(original,vertices,new Uint8Array([1,2,3,4,5,6])),null);
+ const invalid=vertices.slice();invalid[0]=NaN;assert.equal(share(original,invalid,cones),null);
 });
