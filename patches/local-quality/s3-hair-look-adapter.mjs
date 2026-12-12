@@ -569,6 +569,21 @@ const EDITS = {
       '                  float lay=(1.0-smoothstep(0.48-soften,1.26+soften,cellDistance))*(1.0-smoothstep(0.55,1.50,px));\n' +
       '                  vec3 dapple=mix(leathery,vec3(0.297,0.214,0.173),0.64);\n' +
       '                  diffuseColor.rgb=mix(diffuseColor.rgb,dapple,0.48*lay*exterior);\n' +
+      '                  // Outer posterior body: two irregular soft pigment cells below the separate physical cup.\n' +
+      '                  float mainCell=iwPonyCell(t,side,0.658,vec2(0.469,-0.883),vec3(11.8,14.0,-0.44));\n' +
+      '                  float companionCell=iwPonyCell(t,side,0.515,vec2(0.309,-0.951),vec3(19.5,26.5,0.30));\n' +
+      '                  float bodyCell=min(mainCell,companionCell);\n' +
+      '                  float bodyPx=fwidth(bodyCell);\n' +
+      '                  float bodyAA=clamp(0.58*bodyPx,0.018,0.32);\n' +
+      '                  float bodyInk=(1.0-smoothstep(0.79-bodyAA,1.14+bodyAA,bodyCell))*(1.0-smoothstep(0.45,1.40,bodyPx))*exterior;\n' +
+      '                  float bodyCenter=1.0-smoothstep(0.12-bodyAA,0.34+bodyAA,bodyCell);\n' +
+      '                  float bodyWarm=smoothstep(0.51,0.62,t);\n' +
+      '                  float bodyIsMain=step(mainCell,companionCell);\n' +
+      '                  vec3 bodyRing=mix(mix(inkBody*0.62,vec3(0.235,0.196,0.204),0.72),vec3(0.284,0.203,0.182),bodyWarm);\n' +
+      '                  bodyRing=mix(bodyRing,vec3(0.394,0.288,0.255),bodyWarm*bodyIsMain*(1.0-smoothstep(-0.25,0.0,side.y)));\n' +
+      '                  vec3 bodyCore=mix(mix(inkBody*0.47,vec3(0.110,0.083,0.101),0.57),vec3(0.124,0.083,0.078),bodyWarm);\n' +
+      '                  float bodyGain=mix(0.56,0.78,bodyIsMain)*(1.0-smoothstep(-0.25,0.0,side.y));\n' +
+      '                  diffuseColor.rgb=mix(diffuseColor.rgb,mix(bodyRing,bodyCore,bodyCenter),bodyGain*bodyInk);\n' +
       '                }\n' +
       `                if (abs(vHair.y + 2.265625) < 0.00390625) {
                   // One upper outer plate observed in the retail 230–290 degree turn.
