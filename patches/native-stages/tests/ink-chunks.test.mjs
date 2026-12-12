@@ -336,7 +336,7 @@ test('#1671 face chunk lists mark exactly the chunks of a full scan, including m
   // Same state machine twice: the subject uses face lists, the control scans every chunk.
   const make=list=>({chunks,_painted:new Uint8Array(chunks.length),_paintedCount:0,_lastViewValid:true,
    _faceChunks:list?proto._faceChunks:()=>null,_markPaintBounds:proto._markPaintBounds});
-  const subject=make(true),control=make(false);
+  const subject=make(true),control=make(false),indexed=make(true);indexed._sparseTiles=true;
   const faces=Array.from({length:30},()=>{const u=unit(),v=new THREE.Vector3().crossVectors(u,unit()).normalize();
    return {atlas:{pad:1+Math.floor(random()*3),ppm:[2,4,32][Math.floor(random()*3)]},su:.2+random()*12,sv:.2+random()*12,
     origin:new THREE.Vector3((random()-.5)*120,(random()-.5)*20,(random()-.5)*120),u,v};});
@@ -347,12 +347,19 @@ test('#1671 face chunk lists mark exactly the chunks of a full scan, including m
    const u0=(random()-.2)*face.su*1.4,u1=u0+random()*face.su,v0=(random()-.2)*face.sv*1.4,v1=v0+random()*face.sv;
    const minU=Math.max(-pad,u0),maxU=Math.min(face.su+pad,u1),minV=Math.max(-pad,v0),maxV=Math.min(face.sv+pad,v1);
    if(!(minU<maxU&&minV<maxV))continue;
-   subject._lastViewValid=control._lastViewValid=true;
+   subject._lastViewValid=control._lastViewValid=indexed._lastViewValid=true;
+   // Compare actual ordered query results as well as eventual painted state:
+   // fail-open saturation must not hide a broad-phase false negative.
+   assert.deepEqual(Array.from(indexed._faceChunks(face)),Array.from(subject._faceChunks(face)));
+   indexed._markPaintBounds(face,minU,maxU,minV,maxV);
    subject._markPaintBounds(face,minU,maxU,minV,maxV);control._markPaintBounds(face,minU,maxU,minV,maxV);
+   assert.deepEqual(indexed._painted,control._painted);
+   assert.equal(indexed._paintedCount,control._paintedCount);
+   assert.equal(indexed._lastViewValid,control._lastViewValid);
    assert.deepEqual(subject._painted,control._painted);
    assert.equal(subject._paintedCount,control._paintedCount);
    assert.equal(subject._lastViewValid,control._lastViewValid);
-   if(control._paintedCount===chunks.length){subject._painted.fill(0);control._painted.fill(0);subject._paintedCount=control._paintedCount=0;}
+   if(control._paintedCount===chunks.length){subject._painted.fill(0);control._painted.fill(0);indexed._painted.fill(0);subject._paintedCount=control._paintedCount=indexed._paintedCount=0;}
   }
  }
 });
