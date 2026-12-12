@@ -283,7 +283,8 @@ export function evaluateElevationPosture(brain, G, actor, snap, move, dist, effe
             Number.isFinite(gyNear) && gyNear > fallDeathY + 0.5 &&
             Number.isFinite(gyLook) && gyLook > fallDeathY + 0.5 &&
             Number.isFinite(gyLand) && gyLand > fallDeathY + 0.5;
-          const isPerchDropFamily = (isSplatlingT || weaponFamT === 'stringer' || weaponFamT === 'charger') && !actor.weaponRunner?.charging;
+          const emergencyLowHp = Number.isFinite(actor.hp) && actor.hp < (actor.hpMax || 100) * 0.45;
+          const isPerchDropFamily = (isSplatlingT || weaponFamT === 'stringer' || weaponFamT === 'charger') && (!actor.weaponRunner?.charging || emergencyLowHp);
           const dropDistFrac = isSplatlingT ? 0.75 : 0.65;
           const dropHpFrac = isSplatlingT ? 0.75 : 0.60;
           if (safeDrop && isPerchDropFamily && (dist < effectiveRange * dropDistFrac || (Number.isFinite(actor.hp) && actor.hp < (actor.hpMax || 100) * dropHpFrac))) {

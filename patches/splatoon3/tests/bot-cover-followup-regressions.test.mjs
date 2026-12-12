@@ -26,6 +26,8 @@ import {
   botCoverRankedDuelParams,
   botCoverTailFireGuard,
 } from '../runtime/bot-cover-combat.mjs';
+import { botSafeRankedFire } from '../runtime/bot-turf-paint.mjs';
+import { installRankedBots } from '../runtime/ranked/bots.mjs';
 
 function makeVec(x = 0, y = 0, z = 0) {
   return {
@@ -667,4 +669,239 @@ test('Follow-up 15: Charger HIDE damaged unsafeHideHold drops charge + botCoverT
   const guardIt = { fire: false, squid: false, sub: false };
   botCoverTailFireGuard(guardBrain, Gclip, damagedCharger, guardIt, 14, 1 / 60);
   assert.equal(guardIt.fire, false, 'damaged Charger must not force-hold charge in botCoverTailFireGuard');
+});
+
+test('Follow-up 16: computeRankedDuelMaxDist baseDist<=0 & paint<=8 boundaries + evaluateElevationPosture symmetric charging & emergency low-HP drop', () => {
+  const chargerWeapon = { id: 's3-charger-normal', catalogRecord: { family: 'charger', range: 24 } };
+  const chargerProfile = deriveCombatBallistics(chargerWeapon);
+  const clearSnap = { hasTarget: true, visible: true, muzzleClear: true, pos: makeVec(0, 0, 14), lastSeenPos: makeVec(0, 0, 14), lastSeenAge: 0 };
+
+  // 16a. baseDist <= 0 must return { maxDist: 0, anchorHoldOnly: false } (never inflate to 12m)
+  const zeroRes = computeRankedDuelMaxDist(0, chargerProfile, clearSnap, 'defend', 5);
+  assert.equal(zeroRes.maxDist, 0, 'baseDist === 0 must not inflate duel range');
+  assert.equal(zeroRes.anchorHoldOnly, false);
+  const negRes = computeRankedDuelMaxDist(-2, chargerProfile, clearSnap, 'defend', 5);
+  assert.equal(negRes.maxDist, 0, 'negative baseDist must clamp to 0');
+
+  // 16b. action === 'paint' && safeBase <= 8 (Zones focus-mode painter) must not extend to long-range duel
+  const paintFocusRes = computeRankedDuelMaxDist(8, chargerProfile, clearSnap, 'paint', 14);
+  assert.equal(paintFocusRes.maxDist, 8, 'focus-mode paint (baseDist <= 8) must stay capped at safeBase');
+  assert.equal(paintFocusRes.anchorHoldOnly, false);
+
+  // Positive control: baseDist = 12, action = 'paint' still extends for visible muzzle-clear charger
+  const paintNormalRes = computeRankedDuelMaxDist(12, chargerProfile, clearSnap, 'paint', 14);
+  assert.ok(paintNormalRes.maxDist > 12, 'positive control: baseDist=12 paint extends for charger');
+  assert.equal(paintNormalRes.anchorHoldOnly, true);
+
+  // 16c. evaluateElevationPosture symmetric !charging guard for splatling & stringer + emergency low-HP drop
+  const Gledge = {
+    PLAYER: { hp: 100, fallDeathY: -5 },
+    level: {
+      groundHeight: (x, z) => ((Math.abs(x) <= 0.2 && Math.abs(z) <= 0.2) ? 3.0 : 0.5),
+    },
+    physics: { los: () => true },
+  };
+  const splatlingWeapon = { id: 's3-spinner-normal', catalogRecord: { family: 'splatling', range: 20 } };
+  const stringerWeapon = { id: 's3-stringer-normal', catalogRecord: { family: 'stringer', range: 20 } };
+
+  // Healthy rushed splatling while charging stays clamped on perch
+  const spCharging = {
+    pos: makeVec(0, 3.0, 0), grounded: true, alive: true, hp: 70, hpMax: 100,
+    weapon: splatlingWeapon, weaponRunner: { charging: true, charge: 0.5 },
+  };
+  const spMove1 = makeVec(0, 0, 1);
+  const spHeld1 = evaluateElevationPosture({ _terrainAnchorY: 3.0 }, Gledge, spCharging, clearSnap, spMove1, 12, 20, 1 / 60, false, false, null, 'splatling');
+  assert.equal(spHeld1, true, 'healthy charging splatling stays clamped on perch');
+  assert.equal(spMove1.z, 0);
+
+  // Healthy rushed stringer while charging stays clamped on perch
+  const stCharging = {
+    pos: makeVec(0, 3.0, 0), grounded: true, alive: true, hp: 55, hpMax: 100,
+    weapon: stringerWeapon, weaponRunner: { charging: true, charge: 0.5 },
+  };
+  const stMove1 = makeVec(0, 0, 1);
+  const stHeld1 = evaluateElevationPosture({ _terrainAnchorY: 3.0 }, Gledge, stCharging, clearSnap, stMove1, 12, 20, 1 / 60, false, false, null, 'stringer');
+  assert.equal(stHeld1, true, 'healthy charging stringer stays clamped on perch');
+  assert.equal(stMove1.z, 0);
+
+  // Non-charging rushed splatling & stringer drop voluntarily
+  const spFree = { ...spCharging, weaponRunner: { charging: false, charge: 0 } };
+  assert.equal(
+    evaluateElevationPosture({ _terrainAnchorY: 3.0 }, Gledge, spFree, clearSnap, makeVec(0, 0, 1), 12, 20, 1 / 60, false, false, null, 'splatling'),
+    false,
+    'non-charging rushed splatling drops voluntarily off safe perch'
+  );
+  const stFree = { ...stCharging, weaponRunner: { charging: false, charge: 0 } };
+  assert.equal(
+    evaluateElevationPosture({ _terrainAnchorY: 3.0 }, Gledge, stFree, clearSnap, makeVec(0, 0, 1), 12, 20, 1 / 60, false, false, null, 'stringer'),
+    false,
+    'non-charging rushed stringer drops voluntarily off safe perch'
+  );
+
+  // Emergency low-HP (< 45%) charging splatling drops off safe perch instead of dying mid-charge
+  const spCritical = { ...spCharging, hp: 35, hpMax: 100 };
+  assert.equal(
+    evaluateElevationPosture({ _terrainAnchorY: 3.0 }, Gledge, spCritical, clearSnap, makeVec(0, 0, 1), 12, 20, 1 / 60, false, false, null, 'splatling'),
+    false,
+    'emergency low-HP (<45%) charging splatling must drop off safe perch instead of dying pinned'
+  );
+});
+
+test('Follow-up 17: botSafeRankedFire uses botRefillPuddleMinInkFrac so legacy slosher/roller stop firing before dry-fire', () => {
+  const slosherActor = {
+    weapon: { id: 'slosher', kind: 'slosher', inkPerShot: 7 },
+    weaponRunner: { cooldown: 0 },
+    intent: { fire: true, squid: false },
+  };
+  botSafeRankedFire({}, slosherActor, 1 / 60, 0.05);
+  assert.equal(slosherActor.intent.fire, false, 'legacy slosher at 5% ink (< 7% shot + 1% margin) must not dry-fire');
+
+  const rollerActor = {
+    weapon: { id: 'roller', kind: 'roller', flickInk: 9 },
+    weaponRunner: { cooldown: 0 },
+    intent: { fire: true, squid: false },
+  };
+  botSafeRankedFire({}, rollerActor, 1 / 60, 0.06);
+  assert.equal(rollerActor.intent.fire, false, 'legacy roller at 6% ink (< 9% flick + 1% margin) must not dry-fire');
+
+  // Positive control: plenty of ink allows firing
+  slosherActor.intent.fire = false;
+  botSafeRankedFire({}, slosherActor, 1 / 60, 0.50);
+  assert.equal(slosherActor.intent.fire, true, 'positive control: legacy slosher fires with 50% ink');
+});
+
+test('Follow-up 18: ranked/bots.mjs behavioral invariants (keepCharging release cap, compact exit hysteresis, target-switch reset, !goal mode preservation)', () => {
+  const makeRankedHarness = ({ mode = 'zones', goal = null, nativeMode = 'ranked', nativeFire = false, nativeSquid = false } = {}) => {
+    let tailCalls = 0;
+    let lastIntentAtTail = null;
+    class FakeBotBrain {
+      constructor(actor) {
+        this.a = actor;
+        this.mode = 'ranked';
+        this.seeTimer = 1.5;
+        this.target = null;
+        this.retreatT = 0;
+        this.path = null;
+        this.pi = 0;
+        this.chargeRelease = 0.92;
+        this.diff = { aimErr: 0.05 };
+      }
+      _trackedTarget() { return this.target; }
+      _targetHidden() { return false; }
+      _steer() { const v = makeVec(0, 0, 1); v.lengthSq = function () { return this.x * this.x + this.y * this.y + this.z * this.z; }; return v; }
+      update(dt) {
+        this.mode = nativeMode;
+        this.a.intent.fire = nativeFire;
+        this.a.intent.squid = nativeSquid;
+        this._tail(dt, makeVec(0, 0, 1), 0, 0, 0, false);
+      }
+      _tail() {
+        tailCalls++;
+        lastIntentAtTail = { fire: this.a.intent.fire, squid: this.a.intent.squid };
+      }
+    }
+    const rankedState = {
+      active: true,
+      mode,
+      stage: { id: 'test' },
+      rule: { state: {}, botGoal: () => goal },
+    };
+    const G = {
+      time: 20,
+      PLAYER: { hp: 100, inkMax: 100, fallDeathY: -5 },
+      match: { state: 'playing', ranked: rankedState },
+      level: { groundHeight: () => 0 },
+      physics: { los: () => true, segment: () => ({ hit: false }) },
+      paint: { teamAt: () => 1 },
+      nav: { nearest: () => 0, nodes: [{ x: 0, y: 0, z: 8 }], path: () => [{ x: 0, y: 0, z: 8 }] },
+    };
+    installRankedBots({ BotBrain: FakeBotBrain, G, PLAYER: G.PLAYER });
+    return {
+      FakeBotBrain,
+      G,
+      rankedState,
+      getTailCalls: () => tailCalls,
+      getLastIntentAtTail: () => lastIntentAtTail,
+    };
+  };
+
+  // 18a. retreatRejected && keepCharging: charger at 0.55 restores fire=true & squid=false; ready charge (0.95 >= 0.92) does NOT force fire=true; charger at 0.20 rejects back to 'ranked'
+  const h1 = makeRankedHarness({
+    mode: 'zones',
+    goal: { pos: [0, 0, 10], action: 'defend' },
+    nativeMode: 'retreat',
+    nativeFire: false,
+    nativeSquid: true,
+  });
+  const enemy1 = { alive: true, team: 1, pos: makeVec(0, 0, 10), vel: makeVec(0, 0, 0), form: 'kid' };
+  const actorCharger = {
+    alive: true, team: 0, grounded: true, hp: 40, hpMax: 100, ink: 80, lastDamage: 0.1,
+    pos: makeVec(0, 0, 0), vel: makeVec(0, 0, 0), aimYaw: 0, aimPitch: 0, aimPoint: makeVec(0, 0, 10),
+    weapon: { id: 's3-charger-normal', catalogRecord: { family: 'charger', range: 22 } },
+    weaponRunner: { charging: true, charge: 0.55 },
+    intent: { move: makeVec(0, 0, 0), fire: false, squid: true, sub: false, jump: false },
+  };
+  const b1 = new h1.FakeBotBrain(actorCharger);
+  b1.target = enemy1;
+  b1.update(1 / 60);
+  assert.equal(b1.mode, 'fight', 'charger at 0.55 charge must keep fight mode on retreatRejected');
+  assert.equal(h1.getLastIntentAtTail().fire, true, 'keepCharging must restore fire=true while charge < chargeRelease');
+  assert.equal(h1.getLastIntentAtTail().squid, false, 'keepCharging must clear squid=false');
+
+  // Ready full charge (>= chargeRelease 0.92) must NOT force fire=true (allows immediate release)
+  actorCharger.weaponRunner.charge = 0.95;
+  b1.update(1 / 60);
+  assert.equal(h1.getLastIntentAtTail().fire, false, 'keepCharging must not force fire=true once charge >= chargeRelease');
+  assert.equal(h1.getLastIntentAtTail().squid, false);
+
+  // Early charger charge (0.20 < 0.45) rejects back to 'ranked'
+  actorCharger.weaponRunner.charge = 0.20;
+  b1.update(1 / 60);
+  assert.equal(b1.mode, 'ranked', 'early charger charge (< 0.45) must reject back to ranked instead of holding');
+
+  // 18b. !goal grace must preserve 'refill' and 'retreat' instead of forcing 'ranked'
+  const h2 = makeRankedHarness({ mode: 'zones', goal: null, nativeMode: 'refill' });
+  const actorRefill = {
+    alive: true, team: 0, grounded: true, hp: 100, hpMax: 100, ink: 10,
+    pos: makeVec(0, 0, 0), vel: makeVec(0, 0, 0), aimYaw: 0, aimPitch: 0, aimPoint: makeVec(0, 0, 5),
+    weapon: { id: 'shooter', kind: 'shooter' },
+    weaponRunner: {},
+    intent: { move: makeVec(0, 0, 0), fire: false, squid: true, sub: false, jump: false },
+  };
+  const b2 = new h2.FakeBotBrain(actorRefill);
+  b2._rankedNoGoalGraceT = 0.25;
+  b2.update(1 / 60);
+  assert.equal(b2.mode, 'refill', '!goal grace must not overwrite refill mode with ranked');
+
+  // 18c. _rankedDuelDwellT resets on switch to a different non-null target & compact exit hysteresis works on collect
+  const h3 = makeRankedHarness({
+    mode: 'clams',
+    goal: { pos: [0, 0, 8], action: 'collect' },
+    nativeMode: 'fight',
+  });
+  const enemyA = { alive: true, team: 1, pos: makeVec(0, 0, 17.0), vel: makeVec(0, 0, 0), form: 'kid' };
+  const enemyB = { alive: true, team: 1, pos: makeVec(0, 0, 17.0), vel: makeVec(0, 0, 0), form: 'kid' };
+  const actorClam = {
+    alive: true, team: 0, grounded: true, hp: 100, hpMax: 100, ink: 80,
+    pos: makeVec(0, 0, 0), vel: makeVec(0, 0, 0), aimYaw: 0, aimPitch: 0, aimPoint: makeVec(0, 0, 17),
+    weapon: { id: 'shooter', kind: 'shooter' },
+    weaponRunner: {},
+    intent: { move: makeVec(0, 0, 0), fire: true, squid: false, sub: false, jump: false },
+  };
+  const b3 = new h3.FakeBotBrain(actorClam);
+  b3.mode = 'fight';
+  b3.target = enemyA;
+  b3._rankedDuelTargetRef = enemyA;
+  b3._rankedDuelDwellT = 0.15;
+  // At 17.0m (base 16m + compact exit 1.5m = 17.5m), same target stays in duel via compact exit hysteresis
+  b3.update(1 / 60);
+  assert.equal(b3.mode, 'fight', 'compact exit hysteresis (+1.5m) retains fight mode for same target at 17.0m');
+  assert.ok(b3._rankedDuelDwellT > 0, 'compact exit hysteresis decays positive dwell timer while still dueling');
+  // Switching to a different target enemyB at 17.0m resets _rankedDuelDwellT and exits duel to ranked
+  b3.mode = 'fight';
+  b3.target = enemyB;
+  b3._rankedDuelDwellT = 0.15;
+  b3.update(1 / 60);
+  assert.equal(b3.mode, 'ranked', 'switching to a different target resets _rankedDuelDwellT and exits duel to ranked');
+  assert.equal(b3._rankedDuelDwellT, 0, '_rankedDuelDwellT is zeroed after target switch exit');
 });

@@ -3,6 +3,7 @@
 // Role 3 (weapon ballistics/lob/cover-bomb/anti-jitter), and Role 4 (high-ground/retreat/wall-clearance).
 // Zero per-tick heap allocations; zero live hidden-target reads; zero edits to inkwave-public/.
 
+import { botRefillPuddleMinInkFrac } from './bot-turf-paint.mjs';
 import {
   isTargetStrictlyHidden,
   updatePerceptionSnapshot,
@@ -302,7 +303,7 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
       (brain._lobChargeHoldT ?? 0) < fullChargeHoldCap &&
       canStringerFullChargeLob(G, actor, snap.pos, profile, outPitch)
     );
-    const minLobInk = Math.max(8, Number.isFinite(actor.weapon?.inkCost) ? actor.weapon.inkCost : 0);
+    const minLobInk = Math.max(8, botRefillPuddleMinInkFrac(actor.weapon, profile.family) * (G?.PLAYER?.inkMax || 100));
     const lobLowInk = Number.isFinite(actor.ink) && actor.ink < minLobInk;
     const lobDanger = (actor.hp ?? 100) < 45 && (actor.lastDamage ?? 99) < 0.35;
     if (wr?.charging && !lobLowInk && !lobDanger && ((brain._lobChargeHoldT ?? 0) < 0.45 || stringerRamping)) {
@@ -534,7 +535,7 @@ export function botCoverTailFireGuard(brain, G, actor, it, aimDist, dt = 1 / 60)
     const inkFracG = (Number.isFinite(actor.ink) ? actor.ink : inkMaxG) / inkMaxG;
     const isSplatling = profile.family === 'splatling';
     const isCharger = profile.family === 'charger';
-    const minShotInkFrac = Math.max(0.08, (Number.isFinite(actor.weapon?.inkCost) ? actor.weapon.inkCost : 0) / inkMaxG);
+    const minShotInkFrac = Math.max(0.08, botRefillPuddleMinInkFrac(actor.weapon, profile.family));
     const holdCap = isSplatling ? 0.15 : (isCharger ? 0.20 : 0.35);
     const allowHoldOverride = inkFracG > minShotInkFrac
       && !((actor.hp ?? 100) < 50 && dist < 12)

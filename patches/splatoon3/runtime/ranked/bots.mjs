@@ -17,6 +17,7 @@ import {
   botResolveProbeGroundY,
   botRawWeaponFamily,
   botWeaponPaintProfile,
+  botRefillPuddleMinInkFrac,
 } from '../bot-turf-paint.mjs';
 import { selectRankedRoute, resetRankedRouteState } from './nav-routes.mjs';
 import { applyRankedNavMovementPaint, clearRankedTransitLatches } from './nav-movement-paint.mjs';
@@ -1238,11 +1239,7 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, tea
 }
 
 function weaponMinSafeInkFrac(weapon) {
-  const c = Math.max(
-    finite(weapon?.inkCost, 0),
-    finite(weapon?.catalogRecord?.parameters?.WeaponParam?.InkConsume, 0) * 100
-  );
-  return Math.max(0.02, c > 0 ? Math.min(0.25, (c / 100) + 0.01) : 0);
+  return Math.min(0.25, Math.max(0.02, botRefillPuddleMinInkFrac(weapon) + 0.01));
 }
 
 function horizontalDistance(a, b) {
@@ -1475,7 +1472,7 @@ export function installRankedBots(api = {}) {
     const retreatRejected = !retreating && this.mode === 'retreat';
     const wrRet = actor.weaponRunner;
     const famRet = actor.weapon?.catalogRecord?.family || actor.weapon?.kind;
-    const keepCharging = Boolean(retreatRejected && wrRet?.charging && (famRet === 'charger' || (wrRet.charge || 0) >= 0.85));
+    const keepCharging = Boolean(retreatRejected && wrRet?.charging && ((famRet === 'charger' && (wrRet.charge || 0) >= 0.45) || (wrRet.charge || 0) >= 0.85));
     if (retreating) {
       this._rankedRetreatHpThreshold = retreatHp;
     } else if (retreatRejected) {
@@ -1501,27 +1498,30 @@ export function installRankedBots(api = {}) {
       && engine.rule.state.riders[0] > 0
       && engine.rule.state.riders[1] > 0
       && groundedTowerRider(actor, rowForGoal, engine, match.rankedWorld);
-    if (this._rankedDuelTargetRef !== this.target) {
+    if (this.target && this._rankedDuelTargetRef && this._rankedDuelTargetRef !== this.target) {
       this._rankedDuelDwellT = 0;
-      this._rankedDuelTargetRef = this.target;
     }
+    if (this.target) this._rankedDuelTargetRef = this.target;
     const allowDuelHysteresis = duelParams.duelMaxDist > 8
       && goal?.action !== 'carry' && goal?.action !== 'throw'
       && goal?.action !== 'barrier' && goal?.action !== 'collect'
       && !(goal?.action === 'paint' && (engine.mode === 'rainmaker' || engine.mode === 'clams'));
-    const prevDuelDwell = allowDuelHysteresis ? Math.max(0, (this._rankedDuelDwellT || 0) - dt) : 0;
-    const wasDueling = allowDuelHysteresis && prevModeBeforeUpdate === 'fight' && prevDuelDwell > 0;
-    const duelExitMaxDist = wasDueling ? (duelParams.duelMaxDist + 2.0) : duelParams.duelMaxDist;
-    const briefHiddenOk = wasDueling && this.seeTimer > 0.70;
+    const allowCompactExitHysteresis = !allowDuelHysteresis && duelParams.duelMaxDist > 0 && goal?.action !== 'throw';
+    const prevDuelDwell = (allowDuelHysteresis || allowCompactExitHysteresis) ? Math.max(0, (this._rankedDuelDwellT || 0) - dt) : 0;
+    const wasDueling = (allowDuelHysteresis || allowCompactExitHysteresis) && prevModeBeforeUpdate === 'fight' && prevDuelDwell > 0;
+    const duelExitMaxDist = wasDueling
+      ? (duelParams.duelMaxDist + (allowDuelHysteresis ? 2.0 : 1.5))
+      : duelParams.duelMaxDist;
+    const briefHiddenOk = allowDuelHysteresis && wasDueling && this.seeTimer > 0.70;
     const ghostDuelBlocked = enemyHidden && !clamCombat && !towerContested && !briefHiddenOk;
     const retreatAllowsDuel = !retreatRejected || keepCharging;
     const duel = this.mode !== 'retreat' && retreatAllowsDuel && (rankedEscort || towerCombat || clamCombat || zonesCombat)
       && enemy?.pos && this.target?.team !== actor.team
       && ((!ghostDuelBlocked && this.seeTimer > 0 && enemyDist <= duelExitMaxDist)
         || (duelParams.holdDuelLock && enemyDist <= duelExitMaxDist));
-    if (duel && allowDuelHysteresis && !refill && !retreating) {
+    if (duel && (allowDuelHysteresis || allowCompactExitHysteresis) && !refill && !retreating) {
       if (!enemyHidden && this.seeTimer > 0 && enemyDist <= duelParams.duelMaxDist) {
-        this._rankedDuelDwellT = 0.40;
+        this._rankedDuelDwellT = allowDuelHysteresis ? 0.40 : 0.15;
       } else {
         this._rankedDuelDwellT = prevDuelDwell;
       }
@@ -1577,7 +1577,8 @@ export function installRankedBots(api = {}) {
         if (duelWaterBraked) this._needJump = false;
       }
       if (keepCharging && duel && !refill && !retreating && actor.intent) {
-        actor.intent.fire = true;
+        const releaseAt = Number.isFinite(this.chargeRelease) ? this.chargeRelease : 0.92;
+        if ((wrRet?.charge || 0) < releaseAt) actor.intent.fire = true;
         actor.intent.squid = false;
       }
       if (!riding && duel && duelParams.anchorHoldOnly && engine.mode !== 'rainmaker' && !(engine.mode === 'clams' && (goal?.action === 'carry' || goal?.action === 'throw' || goal?.action === 'paint')) && !refill && !retreating) {

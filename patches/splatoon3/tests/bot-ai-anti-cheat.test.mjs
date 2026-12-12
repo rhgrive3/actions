@@ -324,7 +324,7 @@ test('Anti-cheat: target-18 weapons never read hidden target.vel or target.pos w
 
 test('Anti-cheat: static source hygiene gate forbids weapon stat & brain.diff assignments in all AI modules', () => {
   const files = fs.readdirSync(RUNTIME_DIR)
-    .filter((f) => /^bot-(ai-.*|weak-weapon-combat|turf-paint)\.mjs$/.test(f))
+    .filter((f) => /^bot-(ai-.*|weak-weapon-combat|turf-paint|engagement|combat-quality|form-stability|charger-targets)\.mjs$/.test(f))
     .map((f) => path.join(RUNTIME_DIR, f));
 
   assert.ok(files.length >= 10, `Expected >= 10 AI runtime files, found ${files.length}`);
@@ -333,8 +333,8 @@ test('Anti-cheat: static source hygiene gate forbids weapon stat & brain.diff as
     /\b(?:w|weapon|actor\.weapon|catalogRecord)\.(?:damage|range|rangeMax|fireRate|inkCost|chargeTime|projectileSpeed|shotSpeed|blastRadius|splashRadius|paintRadius|moveSpeed)\s*=(?!=)/,
     /\bbrain\.diff\.\w+\s*=(?!=)/,
     /\baimError\s*=(?!=)/,
-    /(?:\b(?:wr|weaponRunner)\.(?:s3SubReady|s3SubFromSquid|aimingSub|charge|charging|streaming|cooldown|s3ReleaseHold|s3Turret|hand|catalogState)(?:\.\w+)*\s*(?:[+\-*/%&|^]?=(?!=)|\+\+|--)|Object\.assign\s*\(\s*(?:wr|weaponRunner)\b|\bdelete\s+(?:wr|weaponRunner)\.)/,
-    /\b(?:target|bTgt|enemy|trackedEnemy|trackedTarget|tgt)\?*\.(?:hp|ink|weaponRunner)\b/,
+    /(?:(?:\+\+|--)\s*\b(?:wr\w*|weaponRunner)\.(?:s3SubReady|s3SubFromSquid|aimingSub|charge|charging|streaming|cooldown|s3ReleaseHold|s3Turret|hand|catalogState)(?:\.\w+)*|\b(?:wr\w*|weaponRunner)\.(?:s3SubReady|s3SubFromSquid|aimingSub|charge|charging|streaming|cooldown|s3ReleaseHold|s3Turret|hand|catalogState)(?:\.\w+)*\s*(?:(?:[+\-*/%&|^]|&&|\|\||\?\?|\*\*|<<|>>>?)?=(?!=)|\+\+|--)|Object\.assign\s*\(\s*(?:wr\w*|weaponRunner)\b|\bdelete\s+(?:wr\w*|weaponRunner)\??\.)/,
+    /\b(?:target|bTgt|enemy|trackedEnemy|trackedTarget|tgt)\?*\.(?:hp|hpMax|ink|inkMax|specialCharge|specialReady|special|weaponRunner)\b/,
   ];
 
   for (const file of files) {
@@ -500,8 +500,8 @@ test('Anti-cheat: static source hygiene gate extends to bot-*-adapter.mjs and te
     /\bG\.physics\.los\s*=(?!=)/,
     /swimming\s*&&\s*false\b/,
     /anim\.form\s*===?\s*['"]swim['"]\s*&&\s*false\b/,
-    /(?:\b(?:wr|weaponRunner)\.(?:s3SubReady|s3SubFromSquid|aimingSub|charge|charging|streaming|cooldown|s3ReleaseHold|s3Turret|hand|catalogState)(?:\.\w+)*\s*(?:[+\-*/%&|^]?=(?!=)|\+\+|--)|Object\.assign\s*\(\s*(?:wr|weaponRunner)\b|\bdelete\s+(?:wr|weaponRunner)\.)/,
-    /\b(?:target|bTgt|enemy|trackedEnemy|trackedTarget|tgt)\?*\.(?:hp|ink|weaponRunner)\b/,
+    /(?:(?:\+\+|--)\s*\b(?:wr\w*|weaponRunner)\.(?:s3SubReady|s3SubFromSquid|aimingSub|charge|charging|streaming|cooldown|s3ReleaseHold|s3Turret|hand|catalogState)(?:\.\w+)*|\b(?:wr\w*|weaponRunner)\.(?:s3SubReady|s3SubFromSquid|aimingSub|charge|charging|streaming|cooldown|s3ReleaseHold|s3Turret|hand|catalogState)(?:\.\w+)*\s*(?:(?:[+\-*/%&|^]|&&|\|\||\?\?|\*\*|<<|>>>?)?=(?!=)|\+\+|--)|Object\.assign\s*\(\s*(?:wr\w*|weaponRunner)\b|\bdelete\s+(?:wr\w*|weaponRunner)\??\.)/,
+    /\b(?:target|bTgt|enemy|trackedEnemy|trackedTarget|tgt)\?*\.(?:hp|hpMax|ink|inkMax|specialCharge|specialReady|special|weaponRunner)\b/,
   ];
 
   for (const file of [...adapterFiles, telemetryFile]) {
@@ -570,8 +570,8 @@ test('Anti-cheat: static source hygiene gate covers bot-special-* and ranked bot
     targetPosAlive: /\btarget\?*\.(?:pos|alive)\b/,
     targetVelForm: /\btarget\?*\.(?:vel|form)\b/,
     bTgtTrueState: /\bbTgt\?*\.(?:pos|vel|form|alive)\b/,
-    wrInternalMutate: /(?:\b(?:wr|weaponRunner)\.(?:s3SubReady|s3SubFromSquid|aimingSub|charge|charging|streaming|cooldown|s3ReleaseHold|s3Turret|hand|catalogState)(?:\.\w+)*\s*(?:[+\-*/%&|^]?=(?!=)|\+\+|--)|Object\.assign\s*\(\s*(?:wr|weaponRunner)\b|\bdelete\s+(?:wr|weaponRunner)\.)/,
-    targetPrivateState: /\b(?:target|bTgt|enemy|trackedEnemy|trackedTarget|tgt)\?*\.(?:hp|ink|weaponRunner)\b/,
+    wrInternalMutate: /(?:(?:\+\+|--)\s*\b(?:wr\w*|weaponRunner)\.(?:s3SubReady|s3SubFromSquid|aimingSub|charge|charging|streaming|cooldown|s3ReleaseHold|s3Turret|hand|catalogState)(?:\.\w+)*|\b(?:wr\w*|weaponRunner)\.(?:s3SubReady|s3SubFromSquid|aimingSub|charge|charging|streaming|cooldown|s3ReleaseHold|s3Turret|hand|catalogState)(?:\.\w+)*\s*(?:(?:[+\-*/%&|^]|&&|\|\||\?\?|\*\*|<<|>>>?)?=(?!=)|\+\+|--)|Object\.assign\s*\(\s*(?:wr\w*|weaponRunner)\b|\bdelete\s+(?:wr\w*|weaponRunner)\??\.)/,
+    targetPrivateState: /\b(?:target|bTgt|enemy|trackedEnemy|trackedTarget|tgt)\?*\.(?:hp|hpMax|ink|inkMax|specialCharge|specialReady|special|weaponRunner)\b/,
   };
   const forbiddenPatterns = Object.values(RX);
 
@@ -633,7 +633,7 @@ test('Anti-cheat: static source hygiene gate covers bot-special-* and ranked bot
         );
       for (const rx of forbiddenPatterns) {
         if (isRecognitionLine && rx === RX.targetPosAlive) continue;
-        if (isPerceptionBoundaryLine) continue;
+        if (isPerceptionBoundaryLine && rx === RX.targetPosAlive) continue;
         if (isRainmakerCarrierAliveGuardLine && rx === RX.targetPosAlive) continue;
         if (isMissileAliveGateLine && rx === RX.bTgtTrueState) continue;
         if (isCoverPerceptionAliveLine && rx === RX.targetPosAlive) continue;
