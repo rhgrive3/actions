@@ -75,8 +75,8 @@ export const TERRAIN_COMBAT = Object.freeze({
   ledgeNearProbe: 0.36,
   ledgeBaseLook: 0.42,
   ledgeVelLook: 0.16,
-  lipStrafeDelay: 0.60,
-  lipReleaseDelay: 0.85,
+  lipStrafeDelay: 0.40,
+  lipReleaseDelay: 0.60,
   lipReleaseCooldown: 1.2,
   lipAnchorRangeCap: 17.0,
   lowGroundMaxDy: -0.85,
@@ -141,15 +141,16 @@ export function evaluateElevationPosture(brain, G, actor, snap, move, dist, effe
 
   // 1. High-ground hold (physics reach gate: effectiveRange >= 11.0 in Turf/defense;
   // in Ranked active objective actions, reserve high-ground clamping for long-range anchors >= 15.0m)
-  if (dy < TERRAIN_COMBAT.highGroundMinDy && dy > -TERRAIN_COMBAT.lowGroundMaxDy && !brain._terrainHoldHighGround) {
+  if (dy < TERRAIN_COMBAT.highGroundMinDy && dy > TERRAIN_COMBAT.lowGroundMaxDy && !brain._terrainHoldHighGround) {
     brain._terrainLipClipT = 0;
     brain._terrainAnchorY = NaN;
     brain._ledgeSafeValid = false;
+    brain._terrainLowBiasSide = 0;
     return false;
   }
 
   const isRankedObjPush = Boolean(isRanked && (
-    rankedAction === 'paint' || rankedAction === 'ride' || rankedAction === 'carry' || rankedAction === 'collect' || rankedAction === 'barrier' || rankedAction === 'throw' || rankedAction === 'pickup'
+    rankedAction === 'paint' || rankedAction === 'ride' || rankedAction === 'carry' || rankedAction === 'collect' || rankedAction === 'barrier' || rankedAction === 'throw'
   ));
   const minHoldRange = isRankedObjPush ? 15.0 : TERRAIN_COMBAT.highGroundMinRange;
   const weaponFamT = familyOverride || resolveWeaponFamily(actor?.weapon);
@@ -202,7 +203,7 @@ export function evaluateElevationPosture(brain, G, actor, snap, move, dist, effe
         // Strafe laterally along the ledge tangent to widen the downward sightline.
         const side = brain.strafe === -1 ? -1 : 1;
         move.set(-nz * side * 0.75, 0, nx * side * 0.75);
-      } else if (effectiveRange < TERRAIN_COMBAT.lipAnchorRangeCap || brain._terrainLipClipT > 1.25) {
+      } else if (effectiveRange < TERRAIN_COMBAT.lipAnchorRangeCap || brain._terrainLipClipT > 0.90) {
         // Still clipped past delay: release high-ground hold briefly so bot repositions instead of permanent lip crab-walk.
         brain._terrainHoldHighGround = false;
         brain._terrainLipClipT = 0;
@@ -282,7 +283,10 @@ export function evaluateElevationPosture(brain, G, actor, snap, move, dist, effe
             Number.isFinite(gyNear) && gyNear > fallDeathY + 0.5 &&
             Number.isFinite(gyLook) && gyLook > fallDeathY + 0.5 &&
             Number.isFinite(gyLand) && gyLand > fallDeathY + 0.5;
-          if (safeDrop && isSplatlingT && (dist < effectiveRange * 0.75 || (Number.isFinite(actor.hp) && actor.hp < (actor.hpMax || 100) * 0.75))) {
+          const isPerchDropFamily = isSplatlingT || weaponFamT === 'charger' || weaponFamT === 'stringer';
+          const dropDistFrac = isSplatlingT ? 0.75 : 0.65;
+          const dropHpFrac = isSplatlingT ? 0.75 : 0.60;
+          if (safeDrop && isPerchDropFamily && (dist < effectiveRange * dropDistFrac || (Number.isFinite(actor.hp) && actor.hp < (actor.hpMax || 100) * dropHpFrac))) {
             brain._terrainHoldHighGround = false;
             brain._terrainLipClipT = 0;
             brain._terrainAnchorY = NaN;

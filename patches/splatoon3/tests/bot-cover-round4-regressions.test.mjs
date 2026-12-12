@@ -422,7 +422,7 @@ test('R4-13: ranked/bots.mjs avoids 30Hz suppressed-retreat oscillation, avoids 
     if (this.mode === 'retreat') {
       this.retreatT -= dt;
       if (this.retreatT <= 0) this.mode = 'paint';
-    } else if (this.target && this.seeTimer > 0 && (this.a.hp / 100) < 0.34 && this.diff.fireDiscipline > 0) {
+    } else if (!this._rankedBlockNativeRetreat && this.target && this.seeTimer > 0 && (this.a.hp / 100) < 0.34 && this.diff.fireDiscipline > 0) {
       this.mode = 'retreat';
       this.retreatT = 2.5;
       this.path = [makeVec(0, 1, -2)];
@@ -441,6 +441,7 @@ test('R4-13: ranked/bots.mjs avoids 30Hz suppressed-retreat oscillation, avoids 
     for (let i = 0; i < 60; i++) brain.update(1 / 60);
     assert.equal(retreatEntries, 0, 'objectiveLocked Tower rider must not enter native retreat');
     assert.equal(fireTrueTicks, 60, 'objectiveLocked Tower rider must keep firing in duel across all 60 ticks');
+    assert.equal(brain.diff.fireDiscipline, 0.95, 'rankedUpdate must never mutate brain.diff');
   } finally {
     uninstall();
   }
@@ -1114,13 +1115,12 @@ test('R4-28: aborting cover bomb hold explicitly cancels sub-ready state so airb
   };
   const it = { fire: false, sub: true, special: false, squid: false };
 
-  // Leaving ground while holding cover bomb must call cancelPendingInput() before clearing it.sub
+  // Leaving ground while holding cover bomb must clear _coverBomb & it.sub via legal intent only (zero engine-state mutation)
   actor.grounded = false;
   botCoverPostCombat(brain, gWall, actor, 1 / 60, makeVec(), it, 0, 0, 10, 12, false);
-  assert.equal(cancelCalls, 1, 'airborne abort must call weaponRunner.cancelPendingInput()');
-  assert.equal(actor.weaponRunner.s3SubReady, null);
-  assert.equal(actor.weaponRunner.aimingSub, false);
+  assert.equal(cancelCalls, 0, 'airborne abort must not call weaponRunner.cancelPendingInput()');
   assert.equal(it.sub, false);
+  assert.equal(it.squid, false, 'airborne abort must not force squid in mid-air');
   assert.equal(brain._coverBomb, null);
   assert.equal(brain.bombCd, 0);
 });
@@ -1572,12 +1572,13 @@ test('R4-34: uncommitted cover-bomb holds cancel s3SubReady on ranked reset, tar
     return { actor, brain, intent, getCancelCalls: () => cancelCalls };
   };
 
-  // 1. Ranked objective handoff (botCoverResetSteerState) cancels uncommitted 'aim' hold
+  // 1. Ranked objective handoff (botCoverResetSteerState) cancels uncommitted 'aim' hold via legal intent only
   const s1 = makeState('aim', false);
   botCoverResetSteerState(s1.brain);
-  assert.equal(s1.getCancelCalls(), 1, 'botCoverResetSteerState must cancel s3SubReady on uncommitted aim hold');
+  assert.equal(s1.getCancelCalls(), 0, 'botCoverResetSteerState must not call cancelPendingInput()');
   assert.equal(s1.brain._coverBomb, null);
-  assert.equal(s1.actor.weaponRunner.s3SubReady, null);
+  assert.equal(s1.intent.sub, false);
+  assert.equal(s1.intent.squid, true, 'grounded solid-floor cancel must use legal human squid intent');
 
   // 2. Confirmed 'release' throw with pending=true must NOT be cancelled by same-tick botCoverPreTailClearance
   const s2 = makeState('release', true);
@@ -1586,26 +1587,29 @@ test('R4-34: uncommitted cover-bomb holds cancel s3SubReady on ranked reset, tar
   assert.equal(s2.getCancelCalls(), 0, 'confirmed release throw must not be cancelled during normal duel tick');
   assert.equal(s2.actor.weaponRunner.s3SubReady.pending, true);
 
-  // 3. Target loss in botCoverUpdatePerception cancels uncommitted 'aim' hold
+  // 3. Target loss in botCoverUpdatePerception cancels uncommitted 'aim' hold via legal intent only
   const s3 = makeState('aim', false);
   s3.brain._perception = null;
   s3.brain.target = null;
   botCoverUpdatePerception(s3.brain, { physics: { segment: (_a, _b, out) => { out.hit = false; return out; } } }, s3.actor, 1 / 60);
-  assert.equal(s3.getCancelCalls(), 1, 'target loss must cancel uncommitted cover bomb hold');
+  assert.equal(s3.getCancelCalls(), 0, 'target loss must not call cancelPendingInput()');
   assert.equal(s3.brain._coverBomb, null);
+  assert.equal(s3.intent.sub, false);
+  assert.equal(s3.intent.squid, true);
 
-  // 4. _footPaint clobbering it.sub = false before _tail cancels uncommitted 'aim' hold in botCoverPreTailClearance
+  // 4. _footPaint clobbering it.sub = false before _tail clears uncommitted 'aim' hold in botCoverPreTailClearance
   const s4 = makeState('aim', false);
   s4.intent.sub = false;
   botCoverPreTailClearance(s4.brain, { physics: {} }, s4.actor, 1 / 60, makeVec(), s4.intent);
-  assert.equal(s4.getCancelCalls(), 1, 'botCoverPreTailClearance must cancel uncommitted cover bomb when it.sub was cleared');
+  assert.equal(s4.getCancelCalls(), 0, 'botCoverPreTailClearance must not call cancelPendingInput()');
   assert.equal(s4.brain._coverBomb, null);
+  assert.equal(s4.intent.sub, false);
 
-  // 5. Real 'aim'-phase abort on climbing/special in evaluateCoverBombTactic cancels s3SubReady
+  // 5. Real 'aim'-phase abort on climbing/special in evaluateCoverBombTactic clears _coverBomb without engine mutation
   const s5 = makeState('aim', false);
   s5.actor.climbing = true;
   evaluateCoverBombTactic(s5.brain, { physics: {} }, s5.actor, s5.brain._perception, s5.intent, 1 / 60);
-  assert.equal(s5.getCancelCalls(), 1, 'climbing abort during phase=aim must cancel s3SubReady');
+  assert.equal(s5.getCancelCalls(), 0, 'climbing abort must not call cancelPendingInput()');
   assert.equal(s5.brain._coverBomb, null);
   assert.equal(s5.intent.sub, false);
 });
@@ -1655,11 +1659,13 @@ test('R4-35: cover bomb re-validates live release position, velocity, and throwV
   cA.brain.aimYaw = cA.brain._coverBomb.yaw;
   cA.brain.aimPitch = cA.brain._coverBomb.pitch;
   evaluateCoverBombTactic(cA.brain, gWall, cA.actor, cA.brain._perception, cA.it, 1 / 60);
-  assert.equal(cA.getCancelCalls(), 1, 'moved-behind-wall release must cancel s3SubReady');
+  assert.equal(cA.getCancelCalls(), 0, 'moved-behind-wall abort must use legal intent only, never cancelPendingInput()');
+  assert.equal(cA.it.sub, false);
+  assert.equal(cA.it.squid, true);
   assert.equal(cA.brain._coverBomb, null);
   assert.equal(cA.brain.bombCd, 0, 'aborted release must not consume bombCd');
 
-  // Case B: High lateral velocity at release -> landing shifts >3.2m off target -> abort & refund bombCd
+  // Case B: High lateral velocity at release -> landing shifts >3.2m off target -> abort via legal intent
   const cB = makeBombCase();
   const pB = evaluateCoverBombTactic(cB.brain, gWall, cB.actor, cB.brain._perception, cB.it, 1 / 60);
   assert.ok(Number.isFinite(pB) && cB.brain._coverBomb?.phase === 'aim');
@@ -1669,7 +1675,9 @@ test('R4-35: cover bomb re-validates live release position, velocity, and throwV
   cB.brain.aimYaw = cB.brain._coverBomb.yaw;
   cB.brain.aimPitch = cB.brain._coverBomb.pitch;
   evaluateCoverBombTactic(cB.brain, gWall, cB.actor, cB.brain._perception, cB.it, 1 / 60);
-  assert.equal(cB.getCancelCalls(), 1, 'velocity-shifted off-target release must cancel s3SubReady');
+  assert.equal(cB.getCancelCalls(), 0, 'velocity-shifted abort must use legal intent only, never cancelPendingInput()');
+  assert.equal(cB.it.sub, false);
+  assert.equal(cB.it.squid, true);
   assert.equal(cB.brain._coverBomb, null);
   assert.equal(cB.brain.bombCd, 0);
 });
@@ -1957,10 +1965,9 @@ test('R4-40: botCoverResetSteerState cancels uncommitted release-phase cover bom
   };
 
   botCoverResetSteerState(brain);
-  assert.equal(cancelCalls, 1, 'ranked handoff must cancel s3SubReady even during release phase before steerRanked overwrites aim');
-  assert.equal(actor.weaponRunner.s3SubReady, null);
-  assert.equal(brain._coverBomb, null);
-  assert.equal(brain.bombCd, 0, 'unfired release-phase abort must refund bombCd');
+  assert.equal(cancelCalls, 0, 'ranked handoff must never call weaponRunner.cancelPendingInput() or abort committed release');
+  assert.equal(brain._coverBomb, null, 'non-pending release wrapper is cleared cleanly');
+  assert.equal(brain.bombCd, 5.5, 'committed release must not refund bombCd');
 });
 
 test('R4-41: S3 cover bomb applies per-sub speed/3-axis drag (fizzy/torpedo) and modifiers.subPower gear scaling', () => {

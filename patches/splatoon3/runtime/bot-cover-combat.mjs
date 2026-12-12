@@ -60,7 +60,12 @@ export function botCoverResetSteerState(brain, preserveCooldowns = true) {
   if (preserveCooldowns) {
     const st = brain._coverState;
     if (
-      (!st || (st.state === 'OPEN' && !st.hasHide && !st.hasPeek && !st.holdDuelLock && st.lockT === 0 && st.occluderBlock === -1)) &&
+      (!st || (
+        st.state === 'OPEN' && !st.hasHide && !st.hasPeek && !st.holdDuelLock &&
+        st.lockT === 0 && st.occluderBlock === -1 && st.stateT === 0 &&
+        !st.prevCharging && st.damagedEdgeSide === 0 && st.damagedEdgeT === 0 &&
+        !st.flankTried && !st.suppressFire && !st.forceSquid && !st.justTransitioned
+      )) &&
       !brain._terrainHoldHighGround &&
       !brain._terrainLipClipT &&
       !brain._ledgeSafeValid &&
@@ -76,7 +81,7 @@ export function botCoverResetSteerState(brain, preserveCooldowns = true) {
   brain._terrainLipClipT = 0;
   brain._terrainAnchorY = NaN;
   brain._ledgeSafeValid = false;
-  cancelCoverBombHold(brain, brain.a, brain.a?.intent, true);
+  cancelCoverBombHold(brain, brain.a, brain.a?.intent);
   brain._lobAimWaitT = 0;
 }
 
@@ -115,6 +120,11 @@ export function botCoverReset(brain) {
   }
   brain._jitterState = null;
   brain._coverShotReservation = null;
+  brain._rankedAction = null;
+  brain._rankedCarrier = false;
+  brain._rankedObjectiveCarry = false;
+  brain._rankedBlockNativeRetreat = false;
+  brain._duelMuzzleGraceT = 0;
 }
 
 function resolveTowerRider(G, actor, brain, explicit) {
@@ -197,7 +207,7 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
         aimModified = true;
       }
       const curPitch = Number.isFinite(brain.aimPitch) ? brain.aimPitch : (Number.isFinite(actor.aimPitch) ? actor.aimPitch : outPitch);
-      if (Math.abs(curPitch - lobRes.lobPitch) > 0.06 && (brain._lobAimWaitT ?? 0) < 0.25) {
+      if (Math.abs(curPitch - lobRes.lobPitch) > 0.06 && (brain._lobAimWaitT ?? 0) < 0.16) {
         brain._lobAimWaitT = (brain._lobAimWaitT || 0) + stepDtCombat;
         if (actor.weaponRunner?.charging) it.fire = true;
         else it.fire = false;
@@ -287,7 +297,10 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
       (brain._lobChargeHoldT ?? 0) < fullChargeHoldCap &&
       canStringerFullChargeLob(G, actor, snap.pos, profile, outPitch)
     );
-    if (wr?.charging && ((brain._lobChargeHoldT ?? 0) < 0.45 || stringerRamping)) {
+    const minLobInk = Math.max(8, Number.isFinite(actor.weapon?.inkCost) ? actor.weapon.inkCost : 0);
+    const lobLowInk = Number.isFinite(actor.ink) && actor.ink < minLobInk;
+    const lobDanger = (actor.hp ?? 100) < 45 && (actor.lastDamage ?? 99) < 0.35;
+    if (wr?.charging && !lobLowInk && !lobDanger && ((brain._lobChargeHoldT ?? 0) < 0.45 || stringerRamping)) {
       it.fire = true;
       brain._lobChargeHoldT = (brain._lobChargeHoldT || 0) + stepDt;
     } else if (wr?.charging) {
@@ -410,40 +423,45 @@ export function botCoverPreTailClearance(brain, G, actor, dt, move, it, explicit
   }
 }
 
-export function botCoverRankedDuelParams(brain, baseDist, action, actor, dist) {
+export function botCoverRankedDuelParams(brain, baseDist, action, actor, dist, dt = 1 / 60) {
   _duelOut.duelMaxDist = baseDist;
   _duelOut.anchorHoldOnly = false;
   _duelOut.holdDuelLock = false;
   if (!brain || !actor) return _duelOut;
+  const stepDt = Number.isFinite(dt) && dt > 0 ? dt : (1 / 60);
   const snap = brain._perception;
-  const needBallistics = Boolean(snap && snap.visible && (snap.muzzleClear !== false || snap.canLobOverCover));
+  if (snap && snap.visible && (snap.muzzleClear === true || snap.canLobOverCover)) {
+    brain._duelMuzzleGraceT = 0.35;
+  } else if ((brain._duelMuzzleGraceT || 0) > 0) {
+    brain._duelMuzzleGraceT = Math.max(0, brain._duelMuzzleGraceT - stepDt);
+  }
+  const effectiveMuzzleClear = Boolean(snap && snap.visible && (snap.muzzleClear !== false || snap.canLobOverCover || (brain._duelMuzzleGraceT || 0) > 0));
   const needHoldLock = Boolean(brain._coverState?.holdDuelLock);
-  if (!needBallistics && !needHoldLock) {
-    brain._rankedAnchorHoldOnly = false;
+  if (!effectiveMuzzleClear && !needHoldLock) {
     return _duelOut;
   }
   const flags = trackBFlags();
-  if (needBallistics && isEnabled('ballistics', flags)) {
+  if (effectiveMuzzleClear && isEnabled('ballistics', flags)) {
     const profile = deriveCombatBallistics(actor.weapon);
-    const res = computeRankedDuelMaxDist(baseDist, profile, snap, action, dist);
+    const duelSnap = snap.muzzleClear === true ? snap : { ...snap, muzzleClear: true };
+    const res = computeRankedDuelMaxDist(baseDist, profile, duelSnap, action, dist);
     if (res) {
       _duelOut.duelMaxDist = res.maxDist ?? baseDist;
       _duelOut.anchorHoldOnly = Boolean(res.anchorHoldOnly);
     }
   }
   if (needHoldLock && isEnabled('coverPeek', flags)) {
-    if (action !== 'carry' && action !== 'ride' && action !== 'throw' && action !== 'barrier' && action !== 'paint' && action !== 'collect' && action !== 'pickup') {
+    if (action !== 'carry' && action !== 'ride' && action !== 'throw' && action !== 'barrier' && action !== 'paint' && action !== 'collect') {
       _duelOut.holdDuelLock = true;
     }
   }
-  brain._rankedAnchorHoldOnly = _duelOut.anchorHoldOnly;
   return _duelOut;
 }
 
 export function botCoverTailFireGuard(brain, G, actor, it, aimDist, dt = 1 / 60) {
   if (!brain || !G || !actor || !it) return;
   // Fast early exits before flags/ballistics/trig
-  if (brain._footPaint || brain._rankedCarrier || brain._rankedAction === 'barrier' || brain.mode === 'refill' || brain.mode === 'paint') return;
+  if (brain._footPaint || brain._rankedCarrier || brain._rankedAction === 'barrier' || (brain._rankedAction === 'paint' && brain.mode === 'ranked') || brain.mode === 'refill' || brain.mode === 'paint') return;
   const wrFast = actor.weaponRunner;
   if (!it.fire && !wrFast?.charging && !wrFast?.streaming) return;
   const snap = brain._perception;
@@ -504,9 +522,12 @@ export function botCoverTailFireGuard(brain, G, actor, it, aimDist, dt = 1 / 60)
     const inkMaxG = G?.PLAYER?.inkMax || 100;
     const inkFracG = (Number.isFinite(actor.ink) ? actor.ink : inkMaxG) / inkMaxG;
     const isSplatling = profile.family === 'splatling';
-    const holdCap = isSplatling ? 0.15 : (!isRankedMode && profile.family === 'charger' ? 0.25 : 0.45);
-    const allowHoldOverride = inkFracG > 0.08
+    const isCharger = profile.family === 'charger';
+    const minShotInkFrac = Math.max(0.08, (Number.isFinite(actor.weapon?.inkCost) ? actor.weapon.inkCost : 0) / inkMaxG);
+    const holdCap = isSplatling ? 0.15 : (isCharger ? 0.20 : 0.35);
+    const allowHoldOverride = inkFracG > minShotInkFrac
       && !((actor.hp ?? 100) < 50 && dist < 12)
+      && !(isCharger && ((actor.hp ?? 100) < 60 || (actor.lastDamage ?? 99) < 0.35))
       && !(isSplatling && (dist < profile.effectiveRange * 0.65 || (actor.hp ?? 100) < 70 || (actor.lastDamage ?? 99) < 0.45 || ((wr?.charge ?? 0) >= 0.98 && snap.visible)))
       && !(!snap.visible && (brain.lostTimer || 0) > 0.38);
     if (allowHoldOverride && !it.fire && wr?.charging && (wr.charge ?? 0) >= 0.45 && (brain._chargeHoldWallT ?? 0) < holdCap) {

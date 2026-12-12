@@ -583,7 +583,8 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
         st.flankTried = false;
         steerToward(move, actor, st.hideX, st.hideZ, 0.22);
         if (it) {
-          if ((hasUsableInk && isCharge && hpFrac >= 0.55 && (charging || inkFrac >= 0.25)) || (chargeHoldProtected && actor.groundTeam !== 1)) {
+          const unsafeHideHold = isCharge && (hpFrac < 0.55 || lastDmg < 0.35 || splatlingCloseKite);
+          if (!unsafeHideHold && ((hasUsableInk && isCharge && hpFrac >= 0.55 && (charging || inkFrac >= 0.25)) || (chargeHoldProtected && actor.groundTeam !== 1))) {
             it.fire = true;
             it.squid = false;
           } else {
@@ -667,7 +668,7 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
     const readyThresh = profile?.family === 'splatling'
       ? 0.92
       : (profile?.family === 'stringer'
-        ? (actor?.weapon?.id === 's3-stringer-explosion' ? 0.42 : 0.50)
+        ? ((profile?.chargeDurationSec || 0) >= 1.3 ? 0.42 : 0.50)
         : 0.72);
     const chargeReadyToPeek = isCharge && charging && chargeVal >= readyThresh;
     const recovered = (hpFrac >= 0.60 || st.stateT >= Math.min(maxHold, 0.32)) && inkFrac >= 0.28;
@@ -689,8 +690,8 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
     } else {
       if (st.hasHide) steerToward(move, actor, st.hideX, st.hideZ, 0.32);
       if (it) {
-        const splatlingUnsafeHideHold = profile?.family === 'splatling' && (hpFrac < 0.55 || lastDmg < 0.35 || splatlingCloseKite);
-        if (!splatlingUnsafeHideHold && ((hasUsableInk && isCharge && hpFrac >= 0.55 && (charging || inkFrac >= 0.25)) || (chargeHoldProtected && actor.groundTeam !== 1))) {
+        const unsafeHideHold = isCharge && (hpFrac < 0.55 || lastDmg < 0.35 || splatlingCloseKite);
+        if (!unsafeHideHold && ((hasUsableInk && isCharge && hpFrac >= 0.55 && (charging || inkFrac >= 0.25)) || (chargeHoldProtected && actor.groundTeam !== 1))) {
           // Charge-weapon safety: hold pre-charge behind cover until peeking out (refill in squid if low ink)
           it.fire = true;
           it.squid = false;
@@ -728,7 +729,7 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
       }
     } else {
       if (st.hasPeek && !splatlingCloseKite) steerToward(move, actor, st.peekX, st.peekZ, 0.18);
-      if (it && chargeHoldProtected) {
+      if (it && chargeHoldProtected && !(hpFrac < 0.45 && lastDmg < 0.35)) {
         // Keep holding charge while stepping out so full charge is never released into wall
         it.fire = true;
       } else if (it && !canLob && !isLobOrBrawl && !brellaCanopyProtected && !isSplatlingStreaming && !splatlingSpinStartProtected && !splatlingIntentionalRelease) {

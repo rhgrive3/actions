@@ -212,8 +212,7 @@ export function deriveCombatBallistics(weapon) {
   // 4. Ballistic classification (physics-driven)
   const isShortStringer = family === 'stringer' && (
     weapon.sourceMainActor === 'WeaponStringerShort' ||
-    cr?.sourceActor === 'WeaponStringerShort' ||
-    weapon.id === 's3-stringer-short'
+    cr?.sourceActor === 'WeaponStringerShort'
   );
   let ballisticKind = 'direct';
   if (family === 'charger') {
@@ -801,39 +800,35 @@ export function canCatalogLobAtPitch(G, actor, targetPos, profile, pitch, yawOve
   return res;
 }
 
-export function cancelCoverBombSubReady(actor) {
-  const wr = actor?.weaponRunner;
-  if (!wr) return;
-  if (typeof wr.cancelPendingInput === 'function') {
-    wr.cancelPendingInput();
-  } else {
-    wr.s3SubReady = null;
-    wr.s3SubFromSquid = false;
-    wr.aimingSub = false;
+function applyLegalSubCancelIntent(actor, it) {
+  if (!it) return;
+  it.sub = false;
+  // Legal human sub-hold cancel: tap squid when grounded on solid non-enemy floor.
+  if (
+    actor &&
+    actor.alive !== false &&
+    actor.grounded !== false &&
+    actor.groundTeam !== 2 &&
+    !actor.ground?.grate &&
+    !actor.climbing &&
+    !actor.superJumpState &&
+    !it.special
+  ) {
+    it.squid = true;
   }
 }
 
-export function cancelCoverBombHold(brain, actor, it, forceCancelRelease = false) {
+export function cancelCoverBombHold(brain, actor, it) {
   const active = brain?._coverBomb;
   if (!active) return false;
   const targetActor = actor || brain.a;
-  // Normally preserve an intentionally committed throw finishing its 1F useStartup,
-  // unless caller (e.g. ranked objective steering handoff) is about to overwrite aim.
+  // Never abort or refund an already-committed release throw; let the engine finish it cleanly.
   if (active.phase === 'release') {
-    if (!forceCancelRelease) {
-      if (!targetActor?.weaponRunner?.s3SubReady?.pending) brain._coverBomb = null;
-      return false;
-    }
-    const hadUnfiredSub = Boolean(targetActor?.weaponRunner?.s3SubReady);
-    cancelCoverBombSubReady(targetActor);
-    if (hadUnfiredSub && (brain.bombCd || 0) > 0) brain.bombCd = 0;
-    brain._coverBomb = null;
-    if (it) it.sub = false;
-    return true;
+    if (!targetActor?.weaponRunner?.s3SubReady?.pending) brain._coverBomb = null;
+    return false;
   }
-  cancelCoverBombSubReady(targetActor);
   brain._coverBomb = null;
-  if (it) it.sub = false;
+  applyLegalSubCancelIntent(targetActor, it);
   return true;
 }
 
@@ -986,7 +981,6 @@ export function evaluateCoverBombTactic(brain, G, actor, snap, it, dt, preProfil
   const active = brain._coverBomb;
   if (active) {
     if (actor.alive === false || actor.superJumpState || actor.climbing || it.special || !specialAllowsSub(actor)) {
-      if (active.phase !== 'release') cancelCoverBombSubReady(actor);
       brain._coverBomb = null;
       it.sub = false;
       return null;
@@ -1004,9 +998,8 @@ export function evaluateCoverBombTactic(brain, G, actor, snap, it, dt, preProfil
     }
     active.holdT += stepDt;
     if (actor.grounded === false || active.holdT > 0.45) {
-      cancelCoverBombSubReady(actor);
       brain._coverBomb = null;
-      it.sub = false;
+      applyLegalSubCancelIntent(actor, it);
       return null;
     }
     const curYaw = Number.isFinite(brain.aimYaw) ? brain.aimYaw : (Number.isFinite(actor.aimYaw) ? actor.aimYaw : active.yaw);
@@ -1022,9 +1015,8 @@ export function evaluateCoverBombTactic(brain, G, actor, snap, it, dt, preProfil
         Number.isFinite(active.targetZ) &&
         !validateCoverBombArc(G, actor, curYaw, curPitch, active.targetX, active.targetY, active.targetZ)
       ) {
-        cancelCoverBombSubReady(actor);
         brain._coverBomb = null;
-        it.sub = false;
+        applyLegalSubCancelIntent(actor, it);
         return null;
       }
       it.sub = false;
@@ -1058,7 +1050,7 @@ export function evaluateCoverBombTactic(brain, G, actor, snap, it, dt, preProfil
   if (NON_COVER_BOMB_SUBS.has(subId)) return null;
 
   const cbProfile = preProfile || deriveCombatBallistics(actor.weapon);
-  if (cbProfile?.family === 'splatling' && actor.weapon?.id === 's3-spinner-hyper') return null;
+  if (cbProfile?.family === 'splatling' && cbProfile.chargeDurationSec >= 2.2) return null;
   if (cbProfile?.family === 'brush') {
     if (!G?.match?.ranked || brain._brushHoldKid) return null;
   }
@@ -1255,7 +1247,8 @@ export function computeRankedDuelMaxDist(baseDist, profile, snap, action, distAr
     action === 'carry' ||
     action === 'throw' ||
     action === 'barrier' ||
-    action === 'pickup' ||
+    action === 'paint' ||
+    action === 'ride' ||
     action === 'collect'
   ) {
     _duelOut.maxDist = safeBase;

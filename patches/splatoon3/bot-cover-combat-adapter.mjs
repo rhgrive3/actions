@@ -28,7 +28,7 @@ export function adaptBotCoverCombat(rel, code, replaceOnce) {
     code,
     '    if (this.target && this.seeTimer > 1 + 1e-9) { this.lastSeenPos.copy(this.target.pos); this.hasLastSeen = true; this._lastSeenForm = this.target.form; }\n',
     '    if (this.target && this.seeTimer > 1 + 1e-9) {\n' +
-    '      if (!(Number.isInteger(this._coverPerceiveSeq) && this._coverPerceiveSeq > 0) || this._coverPerceiveSeq !== this._coverLastSyncedPerceiveSeq || this._coverLastSyncedTarget !== this.target) {\n' +
+    '      if (!(Number.isInteger(this._coverPerceiveSeq) && this._coverPerceiveSeq > 0) || this._coverPerceiveSeq !== this._coverLastSyncedPerceiveSeq) {\n' +
     '        this.lastSeenPos.copy(this.target.pos); this.hasLastSeen = true; this._lastSeenForm = this.target.form;\n' +
     '        this._coverLastSyncedPerceiveSeq = this._coverPerceiveSeq; this._coverLastSyncedTarget = this.target;\n' +
     '      }\n' +
@@ -64,6 +64,14 @@ export function adaptBotCoverCombat(rel, code, replaceOnce) {
     '        if (!it.fire && !a.weaponRunner.charging && !this._brushHoldKid && dist > range * 1.15 && a.groundTeam === 1) it.squid = true;\n',
     '        if (!it.fire && !it.sub && !this._coverBomb && !a.weaponRunner.charging && !a.weaponRunner.aimingSub && !(a.weaponRunner.catalogState?.rounds > 0) && !this._brushHoldKid && dist > range * 1.15 && a.groundTeam === 1) it.squid = true;\n',
     'bot cover out-of-range swim guard for cover bomb and loaded rounds'
+  );
+
+  // 3b. Allow Ranked mode to suppress native retreat cleanly without mutating this.diff
+  code = replaceOnce(
+    code,
+    '    } else if (this.target && this.seeTimer > 0 && (',
+    '    } else if (!this._rankedBlockNativeRetreat && this.target && this.seeTimer > 0 && (',
+    'bot cover ranked native retreat block'
   );
 
   // 4. Retreat ink discipline: only hold squid during retreat when standing on own ink

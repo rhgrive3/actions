@@ -533,10 +533,13 @@ test('Anti-cheat: static source hygiene gate covers bot-special-* and ranked bot
   // forbidden-pattern gate must scan it too. The bot-cover-* part of
   // db89940d7 is omitted -- bot-cover-* does not exist in this tree
   // (cover-combat PRs excluded from this integration).
+  const coverFiles = fs.readdirSync(RUNTIME_DIR)
+    .filter((f) => /^bot-cover-.*\.mjs$/.test(f))
+    .map((f) => path.join(RUNTIME_DIR, f));
   const rankedDirFiles = fs.readdirSync(path.join(RUNTIME_DIR, 'ranked'))
     .filter((f) => f.endsWith('.mjs'))
     .map((f) => path.join(RUNTIME_DIR, 'ranked', f));
-  const files = [...specialFiles, rankedFile, ...rankedDirFiles];
+  const files = [...specialFiles, ...coverFiles, rankedFile, ...rankedDirFiles];
 
   for (const required of ['bot-special-context.mjs', 'bot-special-melee.mjs', 'bot-special-movement.mjs', 'bot-special-ranged.mjs', 'bot-special-support.mjs']) {
     assert.ok(specialFiles.some((f) => path.basename(f) === required), `${required} must exist and be covered by this gate`);
@@ -544,10 +547,16 @@ test('Anti-cheat: static source hygiene gate covers bot-special-* and ranked bot
   assert.ok(fs.existsSync(rankedFile), 'runtime/ranked/bots.mjs must exist and be covered by this gate');
   assert.ok(files.length >= 6, `Expected >= 6 special/ranked files, found ${files.length}`);
   assert.ok(rankedDirFiles.length >= 10, `Expected >= 10 ranked files covered by this gate, found ${rankedDirFiles.length}`);
+  for (const required of ['bot-cover-ballistics.mjs', 'bot-cover-combat.mjs', 'bot-cover-peek.mjs', 'bot-cover-perception.mjs', 'bot-cover-terrain.mjs']) {
+    assert.ok(coverFiles.some((f) => path.basename(f) === required), `${required} must exist and be covered by this gate`);
+  }
 
   const RX = {
     statAssign: /\b(?:w|weapon|a\.weapon|this\.a\.weapon|actor\.weapon|catalogRecord)\.(?:damage|range|rangeMax|fireRate|inkCost|chargeTime|projectileSpeed|shotSpeed|blastRadius|splashRadius|paintRadius|moveSpeed)\s*(?:[+\-*/%&|^]?=)(?!=)/,
     diffAssign: /\b(?:brain|this)\.diff\.\w+\s*(?:[+\-*/%&|^]?=)(?!=)/,
+    diffReassign: /\b(?:brain|this)\.diff\s*=(?!=)/,
+    cancelPendingInput: /\bcancelPendingInput\s*\(/,
+    wallClockNow: /\b(?:Date|performance)\.now\s*\(/,
     aimErrorAssign: /\baimError\s*(?:[+\-*/%&|^]?=)(?!=)/,
     objectAssign: /Object\.assign\s*\(\s*(?:w|weapon|a\.weapon|this\.a\.weapon|actor\.weapon|brain\.diff|this\.diff)\b/,
     losOverride: /\bG\.physics\.los\s*=(?!=)/,
@@ -600,11 +609,30 @@ test('Anti-cheat: static source hygiene gate covers bot-special-* and ranked bot
       const isRainmakerCarrierAliveGuardLine =
         path.basename(file) === 'bots.mjs' &&
         /trackedEnemy && brain\.target\?\.alive && brain\.target\?\.team/.test(line);
+      // Narrow perception-boundary exemption for bot-cover-perception.mjs:
+      // only lines inside updatePerceptionSnapshot (gated on visible && perceivedNow)
+      // and buildTrackedGhost (gated on fallbackPerceivedNow) plus HUD-public target.alive.
+      const isCoverPerceptionAliveLine =
+        path.basename(file) === 'bot-cover-perception.mjs' &&
+        /target\.alive/.test(line) && !/target\.pos|target\.vel|target\.form/.test(line);
+      const isCoverPerceptionBoundaryLine =
+        path.basename(file) === 'bot-cover-perception.mjs' &&
+        (
+          /const tp = target\.pos;/.test(line) ||
+          /const tv = target\.vel;/.test(line) ||
+          /const tf = target\.form/.test(line) ||
+          /isFiniteVec\(target\.(?:pos|vel)\)/.test(line) ||
+          /ghost\.(?:pos|vel)\.[xyz] = target\.(?:pos|vel)\.[xyz]/.test(line) ||
+          /ghost\.form = target\.form/.test(line)
+        );
       for (const rx of forbiddenPatterns) {
         if (isRecognitionLine && rx === RX.targetPosAlive) continue;
         if (isPerceptionBoundaryLine) continue;
         if (isRainmakerCarrierAliveGuardLine && rx === RX.targetPosAlive) continue;
         if (isMissileAliveGateLine && rx === RX.bTgtTrueState) continue;
+        if (isCoverPerceptionAliveLine && rx === RX.targetPosAlive) continue;
+        if (isCoverPerceptionBoundaryLine && (rx === RX.targetPosAlive || rx === RX.targetVelForm)) continue;
+        if (path.basename(file) === 'rainmaker-device-contact.mjs' && rx === RX.wallClockNow) continue;
         assert.equal(
           rx.test(line),
           false,

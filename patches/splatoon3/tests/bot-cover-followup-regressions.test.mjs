@@ -7,6 +7,7 @@ import {
   getActorMuzzlePos,
   updatePerceptionSnapshot,
   checkLiveMuzzleWallClip,
+  buildTrackedGhost,
 } from '../runtime/bot-cover-perception.mjs';
 import { evaluateCoverPeek, scoreCoverSpot } from '../runtime/bot-cover-peek.mjs';
 import {
@@ -115,7 +116,7 @@ test('Follow-up 3: Hydra cover-bomb exemption preserves main charge ink while sh
     physics: { raycast: () => ({ hit: false }), segment: () => ({ hit: false }), los: () => true },
     match: { ranked: true },
   };
-  const hydraActor = { pos: makeVec(0, 0, 0), grounded: true, alive: true, ink: 100, weapon: { id: 's3-spinner-hyper', sub: 'autobomb', catalogRecord: { family: 'splatling' } }, weaponRunner: {} };
+  const hydraActor = { pos: makeVec(0, 0, 0), grounded: true, alive: true, ink: 100, weapon: { id: 's3-spinner-hyper', sub: 'autobomb', catalogRecord: { family: 'splatling', parameters: { WeaponParam: { ChargeFrameFullCharge: 150 } } } }, weaponRunner: {} };
   const shooterActor = { pos: makeVec(0, 0, 0), grounded: true, alive: true, ink: 100, weapon: { id: 's3-shooter-normal', sub: 'suction', catalogRecord: { family: 'shooter' } }, weaponRunner: {} };
   const flatSnap = { hasTarget: true, hidden: true, visible: false, muzzleClear: false, occluderBlock: 1, pos: makeVec(0, 0, 10), lastSeenPos: makeVec(0, 0, 10), lastSeenAge: 0.35 };
 
@@ -238,45 +239,43 @@ test('Follow-up 5: Brush skips 15Hz muzzle probe in Turf but preserves Ranked co
   assert.ok(Number.isFinite(bombPitch), 'Ranked brush behind cover must still trigger cover-bomb');
 });
 
-test('Follow-up 6: Rainmaker pickup/carrier objective lock and duel/terrain exemptions', () => {
+test('Follow-up 6: Ranked objective lock and duel/terrain exemptions across modes', () => {
   const chargerWeapon = { id: 's3-charger-normal', catalogRecord: { family: 'charger', range: 22 } };
   const profile = deriveCombatBallistics(chargerWeapon);
   const clearSnap = { hasTarget: true, visible: true, muzzleClear: true, pos: makeVec(0, 0, 18), lastSeenPos: makeVec(0, 0, 18), lastSeenAge: 0 };
 
-  // 6a. computeRankedDuelMaxDist must not extend duel distance during Rainmaker pickup or Clam collect
-  const pickupDuel = computeRankedDuelMaxDist(10, profile, clearSnap, 'pickup', 18);
-  assert.equal(pickupDuel.maxDist, 10, 'pickup action must keep base duel radius');
-  assert.equal(pickupDuel.anchorHoldOnly, false);
-
-  const collectDuel = computeRankedDuelMaxDist(10, profile, clearSnap, 'collect', 18);
-  assert.equal(collectDuel.maxDist, 10, 'collect action must keep base duel radius');
+  // 6a. computeRankedDuelMaxDist must not extend duel distance / freeze movement during paint, ride, collect, carry, throw, or barrier
+  for (const act of ['paint', 'ride', 'collect', 'carry', 'throw', 'barrier']) {
+    const res = computeRankedDuelMaxDist(10, profile, clearSnap, act, 18);
+    assert.equal(res.maxDist, 10, `${act} action must keep base duel radius`);
+    assert.equal(res.anchorHoldOnly, false, `${act} must not freeze movement with anchorHoldOnly`);
+  }
 
   // Positive control: 'defend' still extends duel range for long-range charger
   const defendDuel = computeRankedDuelMaxDist(10, profile, clearSnap, 'defend', 18);
   assert.ok(defendDuel.maxDist > 10, 'defend action must still extend charger duel radius');
 
-  // 6b. botCoverRankedDuelParams must not hold duel lock during pickup
+  // 6b. botCoverRankedDuelParams must release holdDuelLock during objective actions and keep it for defend
   const lockBrain = {
     _perception: clearSnap,
     _coverState: { holdDuelLock: true },
   };
   const lockActor = { weapon: chargerWeapon };
-  assert.equal(botCoverRankedDuelParams(lockBrain, 10, 'pickup', lockActor, 14).holdDuelLock, false, 'pickup must release holdDuelLock');
+  assert.equal(botCoverRankedDuelParams(lockBrain, 10, 'collect', lockActor, 14).holdDuelLock, false, 'collect must release holdDuelLock');
   assert.equal(botCoverRankedDuelParams(lockBrain, 10, 'defend', lockActor, 14).holdDuelLock, true, 'positive control: defend keeps holdDuelLock');
 
-  // 6c. evaluateElevationPosture treats 'pickup' as objective push (15m anchor floor, not 11m shooter)
+  // 6c. evaluateElevationPosture treats active objective push ('paint', 'carry', 'collect') as 15m anchor floor
   const shooterActor = { pos: makeVec(0, 3, 0), grounded: true, alive: true, weapon: { id: 's3-shooter-normal', catalogRecord: { family: 'shooter', range: 12 } } };
   const Gterrain = { level: { groundHeight: () => 3 }, physics: { los: () => true } };
-  const movePickup = makeVec(0, 0, 1);
-  const heldPickup = evaluateElevationPosture({}, Gterrain, shooterActor, clearSnap, movePickup, 11, 12, 1 / 60, false, true, 'pickup', 'shooter');
-  assert.equal(heldPickup, false, 'mid-range shooter on Rainmaker pickup must not be clamped to high ground');
+  const moveObj = makeVec(0, 0, 1);
+  const heldObj = evaluateElevationPosture({}, Gterrain, shooterActor, clearSnap, moveObj, 11, 12, 1 / 60, false, true, 'carry', 'shooter');
+  assert.equal(heldObj, false, 'mid-range shooter on objective push must not be clamped to high ground');
 
-  // 6d. ranked/bots.mjs source invariants: carrier clearance bypass, pickup lock, no retreat->fight->ranked double flip
+  // 6d. ranked/bots.mjs source invariants: carrier/barrier/throw clearance bypass, no diff mutation, retreatRejected guard
   const rankedSrc = fs.readFileSync(path.resolve('patches/splatoon3/runtime/ranked/bots.mjs'), 'utf8');
-  assert.match(rankedSrc, /if \(!alreadyRiding && !rainmakerCarrier && action !== 'barrier' && \(brain\.noProg \|\| 0\) > 0\.25\)/, 'Rainmaker carrier and barrier break must bypass botCoverPreTailClearance');
-  assert.match(rankedSrc, /goal\.action === 'pickup'/, 'pickup must be included in ranked objective lock');
+  assert.match(rankedSrc, /if \(!alreadyRiding && !rainmakerCarrier && action !== 'barrier' && action !== 'throw' && \(brain\.noProg \|\| 0\) > 0\.25\)/, 'Rainmaker carrier, barrier, and throw must bypass botCoverPreTailClearance');
   assert.match(rankedSrc, /const retreatRejected = !retreating && this\.mode === 'retreat';/, 'retreatRejected must prevent double mode flip');
-  assert.match(rankedSrc, /const duel = this\.mode !== 'retreat' &&/, 'must preserve R4-11 duel anchor verbatim');
+  assert.match(rankedSrc, /const duel = this\.mode !== 'retreat' && !retreatRejected &&/, 'must preserve R4-11 duel anchor and block duel on retreatRejected');
 });
 
 test('Follow-up 7: Ranked Splatling HIDE damaged/rushed release, maxHold cap, and tail-guard release', () => {
@@ -363,8 +362,8 @@ test('Follow-up 8: Stringer HIDE readyThresh aligns with #2110 (0.42 Wellstring,
   };
   const snap = { hasTarget: true, visible: true, muzzleClear: false, occluderBlock: 4, pos: makeVec(0, 0, 14), lastSeenPos: makeVec(0, 0, 14), lastSeenAge: 0 };
 
-  const runHide = (weaponId, charge) => {
-    const weapon = { id: weaponId, catalogRecord: { family: 'stringer', range: 19 } };
+  const runHide = (weaponId, charge, chargeFrames = 72) => {
+    const weapon = { id: weaponId, catalogRecord: { family: 'stringer', range: 19, parameters: { spl__WeaponStringerParam: { ChargeFrameFullCharge: chargeFrames } } } };
     const profile = deriveCombatBallistics(weapon);
     const brain = {
       _coverState: {
@@ -389,8 +388,8 @@ test('Follow-up 8: Stringer HIDE readyThresh aligns with #2110 (0.42 Wellstring,
     return brain._coverState.state;
   };
 
-  assert.equal(runHide('s3-stringer-explosion', 0.43), 'PEEK_OUT', 'Wellstring must exit HIDE at >= 0.42 charge');
-  assert.equal(runHide('s3-stringer-explosion', 0.38), 'HIDE', 'Wellstring below 0.42 stays in HIDE');
+  assert.equal(runHide('s3-stringer-explosion', 0.43, 80), 'PEEK_OUT', 'Wellstring must exit HIDE at >= 0.42 charge');
+  assert.equal(runHide('s3-stringer-explosion', 0.38, 80), 'HIDE', 'Wellstring below 0.42 stays in HIDE');
   assert.equal(runHide('s3-stringer-normal', 0.51), 'PEEK_OUT', 'Tri-Stringer must exit HIDE at >= 0.50 charge');
   assert.equal(runHide('s3-stringer-normal', 0.45), 'HIDE', 'Tri-Stringer below 0.50 stays in HIDE');
 });
@@ -441,4 +440,226 @@ test('Follow-up 9: O(1) clean botCoverResetSteerState fast-path and checkLiveMuz
 
   botCoverReset(brain);
   assert.equal(actor._liveClipCache, null, 'botCoverReset must clear _liveClipCache');
+});
+
+test('Follow-up 10: evaluateElevationPosture flat-ground fast-exit resets stale _terrainLowBiasSide', () => {
+  const G = {
+    time: 10,
+    PLAYER: { hp: 100, fallDeathY: -1.45 },
+    level: { groundHeight: () => 0 },
+    physics: { los: () => true },
+  };
+  const weapon = { id: 's3-shooter-normal', catalogRecord: { family: 'shooter', range: 12 } };
+  const actor = { alive: true, grounded: true, hp: 100, hpMax: 100, pos: makeVec(0, 0, 0), vel: makeVec(0, 0, 0), weapon };
+  const brain = { _terrainLowBiasSide: 1, _terrainHoldHighGround: false };
+  const snap = { hasTarget: true, visible: true, muzzleClear: true, pos: makeVec(0, 0, 8), lastSeenPos: makeVec(0, 0, 8), lastSeenAge: 0 };
+  const res = evaluateElevationPosture(brain, G, actor, snap, makeVec(0, 0, 1), 8, 12, 1 / 60, false, false, null);
+  assert.equal(res, false, 'flat ground (dy=0) must fast-exit');
+  assert.equal(brain._terrainLowBiasSide, 0, 'flat-ground fast-exit must clear stale _terrainLowBiasSide');
+});
+
+test('Follow-up 11: _liveClipCache separates useAimPoint, rejects +0.05 slack, and avoids earlyLedgeLip false-positive', () => {
+  let segCalls = 0;
+  const G = {
+    time: 50.5,
+    physics: {
+      los: () => true,
+      segment() {
+        segCalls++;
+        return { hit: true, dist: 1.5, block: 3, normal: { x: 0, y: 1, z: 0 }, point: { x: 0, y: 0.9, z: 1.5 } };
+      },
+    },
+  };
+  const weapon = { id: 's3-shooter-normal', catalogRecord: { family: 'shooter', range: 12 } };
+  const actor = {
+    pos: makeVec(0, 0, 0), form: 'kid', aimYaw: 0, aimPitch: 0,
+    aimDir: makeVec(0, 0, 1), aimPoint: makeVec(0, 1.1, 8), weapon,
+  };
+  const brain = { a: actor };
+  const snap = { visible: true, pos: makeVec(0, 0, 10), aimRayClipsWall: false, occluderBlock: -1, occluderDist: Infinity };
+
+  // 11a. checkDist=8 hits ledge at dist 1.5 (1.5 < 8 - 0.5 => earlyLedgeLip=true)
+  assert.equal(checkLiveMuzzleWallClip(G, actor, brain, weapon, 8, snap, false), true);
+  assert.equal(segCalls, 1);
+
+  // 11b. Shorter checkDist=2.0 (1.5 is NOT < 2.0 - 0.5) must miss cache and return false
+  assert.equal(checkLiveMuzzleWallClip(G, actor, brain, weapon, 2.0, snap, false), false);
+  assert.equal(segCalls, 2, 'shorter checkDist where cached hit dist is not earlyLedgeLip must re-raycast');
+
+  // 11c. Switching useAimPoint=true must miss cache
+  assert.equal(checkLiveMuzzleWallClip(G, actor, brain, weapon, 8, snap, true), true);
+  assert.equal(segCalls, 3, 'different useAimPoint must miss _liveClipCache');
+});
+
+test('Follow-up 12: getActorMuzzlePos handles missing G.time (NaN) and invalidates mc.losOk across ticks', () => {
+  let losCalls = 0;
+  let losResult = true;
+  const G = {
+    time: 10.0,
+    physics: {
+      los() { losCalls++; return losResult; },
+    },
+  };
+  const actor = {
+    pos: makeVec(0, 0, 0), form: 'kid', aimYaw: 0, aimPitch: 0,
+    weapon: { id: 's3-shooter-normal', catalogRecord: { family: 'shooter' } },
+    character: {
+      getMuzzle(out) { out.set(0, 1.0, 0.8); return out; },
+    },
+  };
+  const m1 = getActorMuzzlePos(actor, 0, actor.weapon, makeVec(), 0, G);
+  assert.equal(losCalls, 1);
+  assert.ok(Math.abs(m1.z - 0.8) < 1e-3);
+
+  // Advance G.time and flip LOS to false: mc.losOk must invalidate and re-check
+  G.time = 10.016;
+  losResult = false;
+  const m2 = getActorMuzzlePos(actor, 0, actor.weapon, makeVec(), 0, G);
+  assert.equal(losCalls, 2, 'advancing G.time must invalidate cached mc.losOk');
+  assert.ok(m2.z < 0.7, 'blocked chest-to-muzzle LOS must fall back toward chest');
+
+  // Missing G.time (undefined -> NaN) must not freeze cache forever
+  const GnoTime = { physics: { los: () => true } };
+  const actorNoTime = {
+    pos: makeVec(0, 0, 0), form: 'kid', aimYaw: 0, aimPitch: 0,
+    weapon: { id: 's3-shooter-normal', catalogRecord: { family: 'shooter' } },
+    character: {
+      getMuzzle(out) { out.set(actorNoTime.pos.x, 1.0, 0.8); return out; },
+    },
+  };
+  const r1 = getActorMuzzlePos(actorNoTime, 0, actorNoTime.weapon, makeVec(), 0, GnoTime);
+  assert.equal(r1.x, 0);
+  actorNoTime.pos.x = 3;
+  const r2 = getActorMuzzlePos(actorNoTime, 0, actorNoTime.weapon, makeVec(), 0, GnoTime);
+  assert.equal(r2.x, 3, 'missing G.time must not freeze muzzle cache');
+});
+
+test('Follow-up 13: botCoverResetSteerState detects dirty OPEN fields and buildTrackedGhost gates fallback reads on _coverPerceiveSeq', () => {
+  const dirtyBrain = {
+    a: { intent: {} },
+    _coverState: {
+      state: 'OPEN', hasHide: false, hasPeek: false, holdDuelLock: false, lockT: 0, occluderBlock: -1,
+      scanCooldown: 0.2, stateT: 0.5, prevCharging: true, damagedEdgeSide: 1, damagedEdgeT: 0.8,
+      flankTried: true, suppressFire: true, forceSquid: true, justTransitioned: true,
+    },
+  };
+  botCoverResetSteerState(dirtyBrain, true);
+  assert.equal(dirtyBrain._coverState.stateT, 0);
+  assert.equal(dirtyBrain._coverState.prevCharging, false);
+  assert.equal(dirtyBrain._coverState.damagedEdgeSide, 0);
+  assert.equal(dirtyBrain._coverState.damagedEdgeT, 0);
+  assert.equal(dirtyBrain._coverState.flankTried, false);
+  assert.equal(dirtyBrain._coverState.suppressFire, false);
+  assert.equal(dirtyBrain._coverState.forceSquid, false);
+  assert.equal(dirtyBrain._coverState.justTransitioned, false);
+  assert.equal(dirtyBrain._coverState.scanCooldown, 0.2, 'cooldown must still be preserved');
+
+  // buildTrackedGhost must NOT read target.pos on inter-perceive tick
+  let posReads = 0;
+  const target = {
+    alive: true,
+    get pos() { posReads++; return makeVec(5, 0, 5); },
+    vel: makeVec(0, 0, 0),
+    form: 'kid',
+  };
+  const brain = {
+    target,
+    seeTimer: 1.2,
+    _coverPerceiveSeq: 10,
+    _coverLastSyncedPerceiveSeq: 9, // mismatch: inter-perceive tick
+    _perception: { hasTarget: false, _hasSeenPos: false },
+  };
+  const ghost = buildTrackedGhost(brain);
+  assert.equal(posReads, 0, 'inter-perceive buildTrackedGhost must never read live target.pos');
+  assert.equal(ghost.pos.x, 0);
+});
+
+test('Follow-up 14: botCoverRankedDuelParams 0.35s _duelMuzzleGraceT hysteresis and Ranked Zones paint tailFireGuard exemption', () => {
+  const weapon = { id: 's3-charger-normal', catalogRecord: { family: 'charger', range: 24, matchmakingRange: 24 } };
+  const actor = { alive: true, grounded: true, hp: 100, hpMax: 100, ink: 80, pos: makeVec(0, 0, 0), weapon, weaponRunner: {} };
+  const brain = {
+    a: actor,
+    mode: 'ranked',
+    _rankedAction: 'fight',
+    _perception: { hasTarget: true, visible: true, muzzleClear: true, pos: makeVec(0, 0, 20) },
+  };
+  const p1 = botCoverRankedDuelParams(brain, 14, 'fight', actor, 20, 1 / 60);
+  assert.ok(p1.duelMaxDist > 14, 'clear muzzle must extend charger ranked duel range');
+  assert.ok(brain._duelMuzzleGraceT > 0.3, 'clear muzzle must refresh _duelMuzzleGraceT');
+
+  // Next tick: brief muzzleClear flicker to false stays extended during 0.35s grace
+  brain._perception.muzzleClear = false;
+  const p2 = botCoverRankedDuelParams(brain, 14, 'fight', actor, 20, 0.10);
+  assert.ok(p2.duelMaxDist > 14, 'brief muzzle occlusion must preserve duel extension within 0.35s hysteresis grace');
+
+  // After grace expires (> 0.35s total), duelMaxDist reverts to baseDist
+  const p3 = botCoverRankedDuelParams(brain, 14, 'fight', actor, 20, 0.30);
+  assert.equal(p3.duelMaxDist, 14, 'duelMaxDist must revert to baseDist once hysteresis grace expires');
+
+  // botCoverTailFireGuard must exempt Ranked Zones paint action from blocking fire
+  const G = {
+    time: 12,
+    physics: {
+      los: () => true,
+      segment: () => ({ hit: true, dist: 1.0, block: 2, normal: { x: 0, y: 0, z: -1 }, point: { x: 0, y: 0.9, z: 1.0 } }),
+    },
+    match: { ranked: { mode: 'zones' } },
+  };
+  const shooterActor = { alive: true, grounded: true, hp: 100, hpMax: 100, ink: 80, pos: makeVec(0, 0, 0), aimDir: makeVec(0, 0, 1), weapon: { id: 's3-shooter-normal', catalogRecord: { family: 'shooter', range: 12 } }, weaponRunner: {} };
+  const paintBrain = {
+    a: shooterActor,
+    mode: 'ranked',
+    _rankedAction: 'paint',
+    _perception: { hasTarget: true, visible: true, muzzleClear: false, occluderBlock: 2, pos: makeVec(0, 0, 8) },
+  };
+  const paintIt = { fire: true, squid: false, sub: false };
+  botCoverTailFireGuard(paintBrain, G, shooterActor, paintIt, 8, 1 / 60);
+  assert.equal(paintIt.fire, true, 'Ranked Zones paint action must not be blocked by tail fire guard');
+});
+
+test('Follow-up 15: Charger HIDE damaged unsafeHideHold drops charge + botCoverTailFireGuard unified 0.20s holdCap', () => {
+  const G = {
+    time: 30,
+    PLAYER: { hp: 100, inkMax: 100, fallDeathY: -1.45 },
+    match: { ranked: true },
+    level: { groundHeight: () => 0 },
+    physics: { los: () => false },
+  };
+  const chargerWeapon = { id: 's3-charger-normal', catalogRecord: { family: 'charger', range: 24 } };
+  const profile = deriveCombatBallistics(chargerWeapon);
+  const snap = { hasTarget: true, visible: true, muzzleClear: false, occluderBlock: 4, pos: makeVec(0, 0, 14), lastSeenPos: makeVec(0, 0, 14), lastSeenAge: 0 };
+
+  // Damaged charger in HIDE must release charge (it.fire = false, suppressFire = true) instead of holding until death
+  const brainHide = {
+    _coverState: {
+      state: 'HIDE', stateT: 0.1, hasHide: true, hideX: 0, hideZ: 0,
+      hasPeek: true, peekX: 2, peekZ: 0, occluderBlock: 4,
+    },
+  };
+  const damagedCharger = {
+    alive: true, grounded: true, hp: 40, hpMax: 100, ink: 80, lastDamage: 0.1,
+    pos: makeVec(0, 0, 0), vel: makeVec(0, 0, 0), aimDir: makeVec(0, 0, 1),
+    weapon: chargerWeapon, weaponRunner: { charging: true, streaming: false, charge: 0.6 },
+  };
+  const hideIt = { fire: true, squid: false, sub: false };
+  evaluateCoverPeek(brainHide, G, damagedCharger, 1 / 60, makeVec(0, 0, 1), hideIt, snap, profile, { isRanked: true });
+  assert.equal(hideIt.fire, false, 'damaged Charger in HIDE must drop charge instead of dying holding charge');
+  assert.equal(brainHide._coverState.suppressFire, true);
+
+  // Damaged charger in botCoverTailFireGuard must not force-hold charge (it.fire stays false)
+  const Gclip = {
+    time: 31,
+    PLAYER: { hp: 100, inkMax: 100 },
+    physics: {
+      los: () => true,
+      segment: () => ({ hit: true, dist: 1.0, block: 4, normal: { x: 0, y: 0, z: -1 }, point: { x: 0, y: 0.9, z: 1.0 } }),
+    },
+  };
+  const guardBrain = {
+    a: damagedCharger, mode: 'fight', _chargeHoldWallT: 0,
+    _perception: { hasTarget: true, visible: true, muzzleClear: false, occluderBlock: 4, pos: makeVec(0, 0, 14) },
+  };
+  const guardIt = { fire: false, squid: false, sub: false };
+  botCoverTailFireGuard(guardBrain, Gclip, damagedCharger, guardIt, 14, 1 / 60);
+  assert.equal(guardIt.fire, false, 'damaged Charger must not force-hold charge in botCoverTailFireGuard');
 });
