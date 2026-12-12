@@ -8103,7 +8103,6 @@ node scripts/benchmarks/bot-duel-1v1.mjs --repo <checkout> --weapons <ids> \
   - 変更しない場面: 通路の端、段差・ジャンプの手前、経路の終点、交戦中では、従来の慎重な動作のまま。
 - 実装箇所:
   - `patches/native-stages/runtime/native-bot-support.mjs`（`nativeSourceTravelInput`、`nativeSourceWaypointReached`、`nativeOpenFloorPassed`）
-  - `patches/native-stages/adapter.mjs`
   - 測定: `scripts/benchmarks/bot-validation-harness.mjs` の `native:<id>`
 - 再現操作:
   - `node scripts/benchmarks/bot-validation-harness.mjs --cohort ranked --stages native:<id>,... --trace --out-json <out>` を実行し、`actors[].trace.motion` を見る。
@@ -8120,3 +8119,29 @@ node scripts/benchmarks/bot-duel-1v1.mjs --repo <checkout> --weapons <ids> \
   - ガチ共通の水辺でのヒト歩行。
   - マンタでの壁への押し付けと待機。
   - スコーチでの行ったり来たり。
+
+### 2026-12-12 — ガチマッチの Bot の水辺での泳ぎ
+
+- 本家の参照条件: なし。
+  - Bot の移動判断は本家に対応する仕様がない INKWAVE 独自の機能である。
+  - プレイヤーの歩行・泳ぎの物理は変更していない。
+- 変更前 → 変更後:
+  - 変更前: 進む先 1.6–2.6 m に水があると、自インクの上でもヒトの姿に戻り、入力 0.35 で歩いていた（その後 0.5 s は全入力で歩く）。
+  - 変更後: 塗り・守りの移動中とインク回復中は、潜ったまま進む。速度はヒトで歩いていたときと同じ（武器の歩行速度 × 0.35、ラッチ中は × 1）。
+  - 泳ぎを 2.2 m/s 未満に保つので、`guardWaterEdgeVelocity` の急ブレーキ（浮上・逆入力）は従来どおりの条件でしか働かない。
+  - 変更しない行動: ヤグラ乗り、アサリの回収・投げ・運搬、バリア射撃。従来どおり水辺で浮上する。後続の処理がヒトの姿を前提にしているため。
+- 実装箇所: `patches/splatoon3/runtime/ranked/nav-movement-paint.mjs`（`waterSwimScale`、`swimNearWater`）
+- 再現操作: 水のあるステージ（Tidewater、Kelpline、ネイティブのスタージョン・マコ）でガチを回し、`actors[].trace.motion` の `walkOwnInkTicks` と水没死を見る。
+- プレイへの影響（軽量測定: 4 ステージ × 4 ルール × 2 試合、45 秒）:
+  - 自インク上のヒト歩行: 16.6 → 12.4%。
+  - 水没死: 0 → 0。
+  - 行ったり来たり: 1.34 → 1.14%。
+  - 周回: 0.68 → 0.55%。
+  - イカ⇄ヒトの切り替え: 75 → 77 /分。
+- 確認状態:
+  - ロジックのみの測定: 軽量測定と単体テストを実施した。
+  - ブラウザでの動作: 未確認。
+  - 本家実機との比較: 対象外（INKWAVE 独自の Bot 判断のため）。
+- 試して採用しなかった案: すべての行動で潜ったまま進む案。
+  - ネイティブのヤグラに乗る統合テストと、コンブトラックのアサリ投げの統合テストが失敗した。
+  - 自インク歩行は 9.2% まで下がっていた。

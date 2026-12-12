@@ -649,3 +649,65 @@ test('PR2098-regression (#4, #16): dualies jump-edge guard reads real NavGraph e
     assert.equal(f.actor.intent.fire, false, `${weapon.id}: must suppress transit fire on real NavGraph jump edge`);
   }
 });
+
+test('Water ahead on own ink: keeps swimming at the old surfaced walking speed instead of walking on own ink', () => {
+  // Swim branch: water 1.6 m ahead. The bot used to surface and walk at 0.35 input
+  // (0.35 x 6 m/s = 2.1 m/s); it now stays submerged with the input scaled so the
+  // swim (11.8 m/s at full input) runs at that same 2.1 m/s.
+  const f = makeFixture({ groundTeam: 1, fwdOwn: 0.85, initSquid: true, weaponRunner: { moveSpeed: () => 6 } });
+  f.brain._wet = (x, z) => z > 1.5;
+  const move = makeMove(0, 1);
+  const r = applyRankedNavMovementPaint(f.brain, 1 / 60, move, { x: 0, y: 0, z: 22 }, { pos: [0, 0, 22], action: 'paint' }, { mode: 'zones' }, {}, f.G, {
+    action: 'paint', horizontal: 22, weaponRange: 12,
+  });
+  assert.equal(r.handled, true);
+  assert.equal(f.actor.intent.squid, true, 'stays submerged near water');
+  assert.equal(f.actor.intent.jump, false);
+  assert.ok(Math.abs(Math.hypot(move.x, move.z) * 11.8 - 2.1) < 1e-9, 'swim speed matches the old 0.35 walk');
+  assert.ok(Math.hypot(move.x, move.z) * 11.8 < 2.2, 'stays under guardWaterEdgeVelocity\'s 2.2 m/s brake');
+
+  // Latch after the water leaves the probes: swim held to the full walking speed.
+  f.brain._wet = () => false;
+  f.brain.t = 1.2; f.G.time = 1.2;
+  const move2 = makeMove(0, 1);
+  applyRankedNavMovementPaint(f.brain, 1 / 60, move2, { x: 0, y: 0, z: 22 }, { pos: [0, 0, 22], action: 'paint' }, { mode: 'zones' }, {}, f.G, {
+    action: 'paint', horizontal: 22, weaponRange: 12,
+  });
+  assert.equal(f.actor.intent.squid, true);
+  assert.ok(Math.abs(Math.hypot(move2.x, move2.z) - 6 / 11.8) < 1e-9);
+
+  // Latch expired: full swim input again.
+  f.brain.t = 2.0; f.G.time = 2.0;
+  const move3 = makeMove(0, 1);
+  applyRankedNavMovementPaint(f.brain, 1 / 60, move3, { x: 0, y: 0, z: 22 }, { pos: [0, 0, 22], action: 'paint' }, { mode: 'zones' }, {}, f.G, {
+    action: 'paint', horizontal: 22, weaponRange: 12,
+  });
+  assert.equal(Math.hypot(move3.x, move3.z), 1);
+});
+
+test('Water ahead while refilling: stays submerged (refill needs the swim) and slows to the old walking speed', () => {
+  const f = makeFixture({ groundTeam: 1, fwdOwn: 0.85, ink: 10, weaponRunner: { moveSpeed: () => 6 } });
+  f.brain._wet = (x, z) => z > 1.5;
+  const move = makeMove(0, 1);
+  const r = applyRankedNavMovementPaint(f.brain, 1 / 60, move, { x: 0, y: 0, z: 20 }, { pos: [0, 0, 20], action: 'paint' }, { mode: 'zones' }, {}, f.G, {
+    action: 'paint', horizontal: 20, weaponRange: 12,
+  });
+  assert.equal(r.handled, true);
+  assert.equal(f.actor.intent.squid, true);
+  assert.equal(f.actor.intent.fire, false);
+  assert.ok(Math.abs(Math.hypot(move.x, move.z) * 11.8 - 2.1) < 1e-9);
+});
+
+test('Water ahead on an objective handoff (tower ride, clam carry): still surfaces and walks at 0.35 input', () => {
+  for (const [action, mode] of [['ride', 'tower'], ['carry', 'clams'], ['throw', 'clams']]) {
+    const f = makeFixture({ groundTeam: 1, fwdOwn: 0.85, initSquid: true, weaponRunner: { moveSpeed: () => 6 } });
+    f.brain._wet = (x, z) => z > 1.5;
+    const move = makeMove(0, 1);
+    const r = applyRankedNavMovementPaint(f.brain, 1 / 60, move, { x: 0, y: 0, z: 30 }, { pos: [0, 0, 30], action }, { mode }, {}, f.G, {
+      action, horizontal: 30, weaponRange: 12,
+    });
+    assert.equal(r.handled, true, action);
+    assert.equal(f.actor.intent.squid, false, action);
+    assert.ok(Math.abs(Math.hypot(move.x, move.z) - 0.35) < 1e-9, action);
+  }
+});
