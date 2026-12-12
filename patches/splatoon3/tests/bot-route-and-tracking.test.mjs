@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fixture } from './source-fixture.mjs';
-import { botScorePaintCandidate, botStabilizeTurfAim } from '../runtime/bot-turf-paint.mjs';
+import { botApplyTurfCombatPaint, botScorePaintCandidate, botStabilizeTurfAim } from '../runtime/bot-turf-paint.mjs';
 
 test('a nearby contested patch beats a distant matching patch even within the preferred band', () => {
   const actor = { team: 0, weapon: { kind: 'shooter', range: 12 } };
@@ -83,5 +83,19 @@ test('visible lateral tracking counters self-strafe without bypassing reaction o
     assert.equal(a.intent.fire, false);
     assert.ok(b.aimYawV > 10 / hz && b.aimYawV <= b.diff.aimTurn);
     assert.ok(b.aimYaw < .1);
+  }
+});
+
+test('close visible opponents keep the reticle up on enemy ink until the shot is lined up', () => {
+  for (const family of ['shooter', 'dualies']) {
+    const a = { groundTeam: 2, weapon: { kind: family, range: 12 }, intent: {}, weaponRunner: { cooldown: 0 } };
+    const brain = { target: {}, seeTimer: 1.2 };
+    const step = () => botApplyTurfCombatPaint(brain, { match: { time: 55 } }, a,
+      1 / 60, { x: 0, z: 1 }, true, 0, .05, 8, 12, .8);
+    assert.equal(step(), .05);
+    assert.ok(!a.intent.fire);
+    brain.seeTimer = 1;
+    assert.equal(step(), -.32);
+    assert.equal(a.intent.fire, true);
   }
 });

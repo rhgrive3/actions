@@ -173,7 +173,7 @@ export function adaptBotTurfPaint(rel, code, replaceOnce) {
     '    const maxRate = fighting ? (this.diff.aimTurn ?? 10) : 6;',
     // Use the existing responsive spring during moving paint bursts. A slow
     // spring filters out the sweep and stacks successive shots on one line.
-    "    const _sweeping = (this.mode === 'paint' || this.mode === 'ranked') && wantMove && it.fire && this._turfPaintNeedPaint;\n" +
+    "    const _sweeping = family !== 'splatling' && (this.mode === 'paint' || this.mode === 'ranked') && wantMove && it.fire && this._turfPaintNeedPaint;\n" +
     '    const _highResp = fighting || _sweeping || a.lastDamage < 0.35 || this._footPaint || (this._wallEscapeT || 0) > 0;\n' +
     '    const om = fighting ? (this.diff.aimOmega ?? 13) : _highResp ? 11.5 : 7.5;\n' +
     '    const maxRate = fighting ? (this.diff.aimTurn ?? 10) : _highResp ? 9.0 : 5.2;',

@@ -156,10 +156,10 @@ export class BotBrain {
 
     // Keep pursuing the last sighting, but after two missed perception ticks
     // use the ordinary paint controls along the route. Preserve committed shots,
-    // charger lane holds, bomb releases and the ranked objective controller.
+    // charger and splatling lane holds, bomb releases and the ranked objective controller.
     const runner = a.weaponRunner;
     const paintRoute = this.mode === 'fight' && wantMove && !G.match.ranked &&
-      this._targetHidden() && this.lostTimer >= 0.4 && family !== 'charger' &&
+      this._targetHidden() && this.lostTimer >= 0.4 && family !== 'charger' && family !== 'splatling' &&
       !runner.charging && !runner.streaming && !runner.rolling && !runner.aimingSub &&
       !runner.s3ReleaseHold && !runner.catalogState?.pending && !runner.catalogState?.canopyOpen &&
       !this._bombAim && !this._releaseBomb && !a.specialActive && !a.climbing;
@@ -194,7 +194,10 @@ export class BotBrain {
         // The yaw spring lags a constant turn by about 2 / omega seconds.
         // Anticipate relative lateral motion, leaving the actual firing cone,
         // projectile lead and difficulty-specific turn cap unchanged.
-        if (this.seeTimer > 1 + 1e-9 && dist > 1 && dist <= range * 1.1 && !this._bombAim && !a.specialActive) {
+        // Lob, charge and melee controllers have their own release timing.
+        const directFire = family === 'shooter' || family === 'dualies' || family === 'blaster';
+        if (directFire && this.seeTimer > 1 + 1e-9 && dist > 1 && dist <= range * 1.1 &&
+            !this._bombAim && !this._releaseBomb && !a.specialActive) {
           const angularRate = (dz * (t.vel.x - a.vel.x) - dx * (t.vel.z - a.vel.z)) / (dist * dist);
           wantYaw += clamp(angularRate * 1.7 / (this.diff.aimOmega ?? 13), -0.22, 0.22);
         }

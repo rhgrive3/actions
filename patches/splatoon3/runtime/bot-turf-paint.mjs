@@ -1705,8 +1705,11 @@ export function botApplyTurfCombatPaint(brain, G, actor, dt, move, wantMove, wan
   }
 
   // 4. Enemy ink underfoot clearing ("足元塗り"): stuck on enemy ink during fight
-  const _isT18LosSkip = activeLosDuel && (rawFamily === 'blaster' || rawFamily === 'brush' || rawFamily === 'roller' || TARGET_18_TURF_IDS.has(actor.weapon?.id));
-  if (!it.fire && actor.groundTeam === 2 && !_isT18LosSkip && inkFrac > 0.14 && specialAllowsMain(actor) && !actor.specialReady?.() && !wr?.charging && (wr?.cooldown || 0) <= 1e-6) {
+  // A downward tap during acquisition can strand a shooter below the
+  // firing cone. Keep tracking while the last sighting is fresh and in range.
+  const trackInRange = (rawFamily === 'shooter' || rawFamily === 'dualies') && dist <= range;
+  const preserveDuelAim = activeLosDuel && (trackInRange || rawFamily === 'blaster' || rawFamily === 'brush' || rawFamily === 'roller' || TARGET_18_TURF_IDS.has(actor.weapon?.id));
+  if (!it.fire && actor.groundTeam === 2 && !preserveDuelAim && inkFrac > 0.14 && specialAllowsMain(actor) && !actor.specialReady?.() && !wr?.charging && (wr?.cooldown || 0) <= 1e-6) {
     let canClear = false;
     if (rawFamily === 'splatana') {
       if (!actor._prevIntent?.fire && !wr?.catalogState?.pending && !wr?.catalogState?.melee) {
@@ -1968,7 +1971,8 @@ export function botScorePaintCandidate(brain, G, actor, node, dist, progress, st
   if (isTurfMode) {
     // Prefer a reachable strip of opposing ink over crossing an entire
     // plaza to reach a similarly dense patch. Reuse the existing local scan.
-    score += enemyFrac * 8 * clampVal((24 - dist) / 16, 0, 1);
+    // Splatlings need a long lane for their spin-up and sustained stream.
+    if (rawFamily !== 'splatling') score += enemyFrac * 8 * clampVal((24 - dist) / 16, 0, 1);
     let teamLead = 0;
     const pObj = G?.paint;
     const ownTeamIdx = actor.team === 1 ? 1 : 0;
