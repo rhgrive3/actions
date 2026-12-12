@@ -25,7 +25,7 @@ async function fixture(customData=null) {
   ]);
   const object = { active: true, material: 'concrete', vo: 0, vc: 3, io: 0, ic: 3, collidable: true };
   const data = { vertices, indices: new Uint32Array([0, 1, 2]), manifest: { materials: {}, objects: [object] } };
-  return { display: module.namespace.nativeDisplay(customData||data, new Map(), 'high'), vertices, nativeOcclusionGrid:module.namespace.nativeOcclusionGrid,nativeTriangleOccludesBox:module.namespace.nativeTriangleOccludesBox,nativeCacheReorder:module.namespace.nativeCacheReorder,nativeCacheShareVertices:module.namespace.nativeCacheShareVertices,nativeCacheMisses:module.namespace.nativeCacheMisses,nativeReuseInkLighting:module.namespace.nativeReuseInkLighting,nativeNormalCones:module.namespace.nativeNormalCones, compactNativeIndices:module.namespace.compactNativeIndices, installNativeDisplayCulling:module.namespace.installNativeDisplayCulling, specializeNativeSourceAmbient:module.namespace.specializeNativeSourceAmbient };
+  return { display: module.namespace.nativeDisplay(customData||data, new Map(), 'high'), vertices, nativeOcclusionGrid:module.namespace.nativeOcclusionGrid,prepareNativeOcclusionTopology:module.namespace.prepareNativeOcclusionTopology,nativeTriangleOccludesBox:module.namespace.nativeTriangleOccludesBox,nativeCacheReorder:module.namespace.nativeCacheReorder,nativeCacheShareVertices:module.namespace.nativeCacheShareVertices,nativeCacheMisses:module.namespace.nativeCacheMisses,nativeReuseInkLighting:module.namespace.nativeReuseInkLighting,nativeNormalCones:module.namespace.nativeNormalCones, compactNativeIndices:module.namespace.compactNativeIndices, installNativeDisplayCulling:module.namespace.installNativeDisplayCulling, specializeNativeSourceAmbient:module.namespace.specializeNativeSourceAmbient };
 }
 
 test('normal cones conservatively certify every incident triangle, including transformed views',async()=>{
@@ -336,4 +336,24 @@ test('coverage rejection skips remaining corner projection without weakening dep
  calls=0;assert.equal(g.hidden([[-.04,-.04,-.8],[.04,.04,-.7]]),false);assert.equal(calls,1);
  calls=0;assert.equal(g.hidden([[-.04,-.04,.1],[.04,.04,.2]]),true);assert.equal(calls,8);
  assert.equal(g.hidden([[-.04,-.04,.1],[1,.04,.2]]),false);
+});
+
+test('prepared authored edge topology handles changing clip validity without stale occlusion',async()=>{
+ const {display,nativeOcclusionGrid:grid,prepareNativeOcclusionTopology:prepare}=await fixture();display.dispose();
+ const a=[-.9,-.9,-.4],b=[.9,-.9,-.4],c=[.9,.9,-.4],d=[-.9,.9,-.4],e=[0,.8,-.2];
+ const triangles=[[a,b,c],[a,c,d],[a,c,e]],topology=prepare(triangles);
+ const middle=[[-.2,-.2,.2],[.2,.2,.4]];
+ for(const project of [v=>[...v,1],v=>v===e?[...v,-1]:[...v,1],v=>v===d?[...v,-1]:[...v,1]]){
+  const cached=grid(null,project,1024,768,64,48,topology);
+  const fresh=grid(triangles.filter(tri=>tri.every(v=>project(v)[3]>0)),project,1024,768);
+  assert.equal(cached.mergedQuads,fresh.mergedQuads);assert.equal(cached.covered,fresh.covered);
+  for(let y=-.8;y<.8;y+=.1)for(let x=-.8;x<.8;x+=.1){
+   const box=[[x,y,.1],[x+.03,y+.03,.2]];
+   assert.equal(cached.hidden(box),fresh.hidden(box));
+  }
+ }
+ const clipped=v=>v===e?[...v,-1]:[...v,1];
+ const wall=grid(null,clipped,1024,768,64,48,topology);
+ assert.equal(wall.mergedQuads,1);assert.equal(wall.hidden(middle),true);
+ assert.equal(grid(null,v=>[...v,1],1024,768,64,48,topology).mergedQuads,0);
 });

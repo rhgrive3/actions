@@ -140,34 +140,45 @@ function nativeStaticOpaque(mesh){
 // (plus a raster margin) is inside a real opaque triangle. Multiple triangles
 // may certify different cells. The stored depth is the farthest vertex, not
 // an optimistic interpolated value. Holes and near-plane crossings fail open.
-export function nativeOcclusionGrid(triangles,project,width,height,cols=64,rows=48){
+// Authored edge connectivity is camera independent. Prepare it only when
+// the set of eligible static occluders changes, not on every camera movement.
+export function prepareNativeOcclusionTopology(triangles){
+ const records=[],edgeMap=new Map();
+ for(const tri of triangles){
+  const keys=tri.map(v=>v.join(','));
+  if(new Set(keys).size!==3)continue;
+  const index=records.length;records.push(tri);
+  for(let i=0;i<3;i++){
+   const j=(i+1)%3,k=(i+2)%3,key=JSON.stringify([keys[i],keys[j]].sort());
+   const entry={index,i,j,k,a:keys[i]};
+   const list=edgeMap.get(key);if(list)list.push(entry);else edgeMap.set(key,[entry]);
+  }
+ }
+ return {records,edgeGroups:[...edgeMap.values()].filter(list=>list.length>=2)};
+}
+export function nativeOcclusionGrid(triangles,project,width,height,cols=64,rows=48,prepared=null){
  if(!Number.isFinite(width)||!Number.isFinite(height)||width<=0||height<=0||!Number.isInteger(cols)||!Number.isInteger(rows)||cols<=0||rows<=0||cols*rows>65536)throw new RangeError('Invalid occlusion grid');
  const depth=new Float64Array(cols*rows).fill(Infinity),mx=4/width,my=4/height;
  const valid=p=>p&&p.every(Number.isFinite)&&p[3]>0&&p[2]>-1&&p[2]<1;
  const cellX=x=>Math.floor((x+1)*cols*.5),cellY=y=>Math.floor((y+1)*rows*.5);
- const polys=[],edgeMap=new Map();
- // Cell boundaries are camera-independent. Compute once per grid rather
- // than dividing four times per candidate cell of every occluder.
+ const topology=prepared??prepareNativeOcclusionTopology(triangles),polys=[],projected=topology.records.map(tri=>{
+  const p=tri.map(project);if(!p.every(valid))return null;
+  polys.push(p);return p;
+ });
  const xEdges=Float64Array.from({length:cols+1},(_,i)=>2*i/cols-1);
  const yEdges=Float64Array.from({length:rows+1},(_,i)=>2*i/rows-1);
- // Shared, exact authored edges can certify the union of two triangles.
- // This closes the diagonal seam of a convex wall without filling a gap
- // between distinct triangles or synthesizing any geometry.
- for(const tri of triangles){
-  const p=tri.map(project);if(!p.every(valid))continue;
-  const keys=tri.map(v=>v.join(','));
-  if(new Set(keys).size!==3)continue;
-  polys.push(p);
-  for(let i=0;i<3;i++){
-   const j=(i+1)%3,k=(i+2)%3,key=JSON.stringify([keys[i],keys[j]].sort());
-   const entry={a:keys[i],pa:p[i],pb:p[j],pc:p[k]};
-   const list=edgeMap.get(key);if(list)list.push(entry);else edgeMap.set(key,[entry]);
-  }
- }
  let mergedQuads=0;
- for(const list of edgeMap.values()){
-  if(list.length!==2)continue;
-  const [a,b]=list,ba=b.a===a.a?b.pa:b.pb,bb=b.a===a.a?b.pb:b.pa;
+ // A near-plane rejection can change edge multiplicity. Count only the
+ // currently valid projected triangles exactly as the original grid did.
+ for(const list of topology.edgeGroups){
+  let first=null,second=null,multiple=false;
+  for(const edge of list){
+   if(!projected[edge.index])continue;
+   if(!first)first=edge;else if(!second)second=edge;else{multiple=true;break;}
+  }
+  if(!first||!second||multiple)continue;
+  const resolve=e=>{const p=projected[e.index];return {a:e.a,pa:p[e.i],pb:p[e.j],pc:p[e.k]};};
+  const a=resolve(first),b=resolve(second),ba=b.a===a.a?b.pa:b.pb,bb=b.a===a.a?b.pb:b.pa;
   if(!a.pa.every((v,i)=>v===ba[i])||!a.pb.every((v,i)=>v===bb[i]))continue;
   const poly=[a.pa,a.pc,a.pb,b.pc];
   let sign=0,convex=true;
@@ -178,11 +189,11 @@ export function nativeOcclusionGrid(triangles,project,width,height,cols=64,rows=
   if(convex){polys.push(poly);mergedQuads++;}
  }
  const farthest=p=>Math.max(...p.map(v=>v[2]));
- polys.sort((a,b)=>farthest(a)-farthest(b));
- for(const p of polys){
+ const ordered=polys.map(p=>({p,far:farthest(p)})).sort((a,b)=>a.far-b.far);
+ for(const {p,far:rawFar} of ordered){
   const a=p[0],b=p[1],c=p[2],area=(b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0]);
   if(!Number.isFinite(area)||Math.abs(area)<1e-6)continue;
-  const sign=Math.sign(area),far=farthest(p)+0.0001;
+  const sign=Math.sign(area),far=rawFar+0.0001;
   const loX=Math.max(0,cellX(Math.min(...p.map(v=>v[0])))),hiX=Math.min(cols-1,cellX(Math.max(...p.map(v=>v[0]))));
   const loY=Math.max(0,cellY(Math.min(...p.map(v=>v[1])))),hiY=Math.min(rows-1,cellY(Math.max(...p.map(v=>v[1]))));
   const edges=p.map((v,i)=>{const w=p[(i+1)%p.length],dx=w[0]-v[0],dy=w[1]-v[1];return [v[0],v[1],dx,dy,Math.abs(dx)*my+Math.abs(dy)*mx+1e-9];});
@@ -242,7 +253,7 @@ function* installNativeOcclusion(group,metrics){
  for(const {mesh,top} of sources){const tileOf=mesh.userData.nativeOcclusionTileOf;if(tileOf){const protectedTiles=new Set(top.map(t=>tileOf[t.triangle]));mesh.userData.nativeOcclusionProtected=protectedTiles;}}
  for(const mesh of group.children)delete mesh.userData.nativeOcclusionTileOf;
  const identity=new THREE.Matrix4(),view=new THREE.Matrix4(),point=new THREE.Vector4(),last=new Float64Array(16);
- let cacheCamera=null,cacheTarget=null,cacheMask=-1,cacheWidth=0,cacheHeight=0,grid=null;
+ let cacheCamera=null,cacheTarget=null,cacheMask=-1,cacheWidth=0,cacheHeight=0,grid=null,topology=null,topologyMask=-1;
  const project=v=>{point.set(v[0],v[1],v[2],1).applyMatrix4(view);return point.w>0?[point.x/point.w,point.y/point.w,point.z/point.w,point.w]:null;};
  const query=(renderer,scene,camera)=>{
   const target=renderer?.getRenderTarget?.(),vp=target?.viewport;
@@ -257,11 +268,11 @@ function* installNativeOcclusion(group,metrics){
   if(same)for(let i=0;i<16;i++)if(!Object.is(last[i],view.elements[i])){same=false;break;}
   if(!same){
    cacheCamera=camera;cacheTarget=target;cacheMask=mask;cacheWidth=target.width;cacheHeight=target.height;last.set(view.elements);
-   const triangles=[];for(let i=0;i<sources.length;i++)if(mask&(1<<i))for(const t of sources[i].top)triangles.push(t.tri);
+   if(topologyMask!==mask){const triangles=[];for(let i=0;i<sources.length;i++)if(mask&(1<<i))for(const t of sources[i].top)triangles.push(t.tri);topology=prepareNativeOcclusionTopology(triangles);topologyMask=mask;}
    // Bind this grid's projection permanently: later reflection/scene camera
    // changes must not alter a cached visibility certificate.
    const matrix=view.clone(),p=new THREE.Vector4(),fixed=v=>{p.set(v[0],v[1],v[2],1).applyMatrix4(matrix);return p.w>0?[p.x/p.w,p.y/p.w,p.z/p.w,p.w]:null;};
-   grid=nativeOcclusionGrid(triangles,fixed,target.width,target.height);metrics.coveredCells=Math.max(metrics.coveredCells,grid.covered);metrics.mergedOccluderQuads=Math.max(metrics.mergedOccluderQuads,grid.mergedQuads);
+   grid=nativeOcclusionGrid(null,fixed,target.width,target.height,64,48,topology);metrics.coveredCells=Math.max(metrics.coveredCells,grid.covered);metrics.mergedOccluderQuads=Math.max(metrics.mergedOccluderQuads,grid.mergedQuads);
   }
   return grid?.covered?grid:null;
  };
