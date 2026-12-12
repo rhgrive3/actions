@@ -2044,7 +2044,7 @@ function iwAdaptSwoop(rel, code) {
   const iwWaveA = 0.89, iwWaveB = 1.68;
 `, 'Wave bare geometry owner');
     code = once(code,'(hat?.rim ? 0 : iwWaveNape(az)) - 0.22 * Math.exp(-(((az - 0.48) / 0.7) ** 2)) - 1.03 * Math.exp(-(((az - 1.27) / 0.5) ** 2))',
-      '(iwWave ? 0.12 * gauss(Math.PI - Math.abs(az),0.98) - 0.12*gauss(Math.abs(az)-2.02,0.23) : 0) - 0.22 * gauss(az-.48,.70) - lerp(1.03*gauss(az-1.27,.50),0.43*gauss(az-1.27,.54),iwWave?sstep(.84,1.12,az):0)', 'Wave retains the original eyelid fringe before the graft');
+      '(iwWave ? 0.12 * gauss(Math.PI - Math.abs(az),0.98) - 0.12*gauss(Math.abs(az)-2.02,0.23) : 0) - (iwWave ? 0.11 : 0.22) * gauss(az-.48,.70) - lerp(1.03*gauss(az-1.27,.50),0.43*gauss(az-1.27,.54),iwWave?sstep(.84,1.12,az):0)', 'Wave retains the original eyelid fringe before the graft');
     code = once(code, 'const scal = (az) => crest ? 0.78 :', 'const scal = (az) => crest || iwWave ? 0.78 :', 'Wave smooth cap finish');
     code = once(code, 'const gd = crest ? 0 :', 'const gd = crest || iwWave ? 0 :', 'Wave smooth cap normals');
     const waveSurface = code.includes('iwSwoopClearance+lip-basin,new V3()') ? 'return headSurf(az,el,off+nape+iwSwoopClearance+lip-basin,new V3());' : 'return headSurf(az,el,off+nape+iwSwoopClearance,new V3());';
@@ -2095,11 +2095,11 @@ function iwSwoopLoft(g, col, stride, first, last, n) {
   // the neutral reference and gear-screen orbit. Entries are center x/y/z,
   // half paddle breadth, half section depth and radial sweep angle.
   const stations = [0,.15,.33,.49,.64,.76,.87,.96,1];
-  const xs = [.167,.180,.196,.214,.232,.244,.250,.250,.247];
-  const ys = [1.193,1.118,1.036,.954,.874,.818,.772,.744,.734];
-  const zs = [.073,.050,.025,.011,.001,-.012,-.019,-.021,-.022];
-  const ws = [.088,.086,.076,.062,.074,.102,.088,.050,0];
-  const ds = [.024,.046,.054,.054,.062,.075,.067,.040,0];
+  const xs = [.167,.169,.171,.171,.169,.166,.162,.159,.157];
+  const ys = [1.193,1.127,1.055,.983,.913,.863,.822,.798,.789];
+  const zs = [.073,.042,.014,.010,.020,.034,.048,.058,.062];
+  const ws = [.076,.062,.048,.040,.058,.088,.074,.042,0];
+  const ds = [.021,.040,.046,.044,.044,.048,.042,.026,0];
   const ts = [1.28,1.25,1.20,1.15,1.10,1.05,1.00,.96,.96];
   const slope = (a,b) => a*b > 0 ? 2*a*b/(a+b) : 0;
   const at = (p,u) => {
@@ -2212,14 +2212,15 @@ function iwBuildWaveNape(B,D) {
               float ang=atan(head.x,head.z), elev=atan(head.y,length(head.xz));
               // The silver underside follows the hairline arch: a thin line at the far
               // temple that widens across the brow toward the side that sweeps down.
-              float topEl=mix(0.58,0.82,smoothstep(-0.75,0.85,ang));
-              float roll=(1.0-smoothstep(topEl-0.09,topEl,elev))*smoothstep(-1.25,-0.95,ang)*(1.0-smoothstep(1.30,1.55,ang))*(1.0-smoothstep(1.02,1.10,vGearCol.g));
+              float topEl=0.84-0.32*smoothstep(0.50,1.20,abs(ang));
+              float roll=(1.0-smoothstep(topEl-0.09,topEl,elev))*smoothstep(-1.05,-0.80,ang)*(1.0-smoothstep(1.05,1.30,ang))*(1.0-smoothstep(1.02,1.10,vGearCol.g));
+              roll*=mix(1.0,smoothstep(0.36,0.48,elev+0.18*smoothstep(-0.95,-0.25,ang)),1.0-smoothstep(-0.45,-0.05,ang));
               diffuseColor.rgb=mix(diffuseColor.rgb,gray,0.84*roll);
               // The short-side lock in front of the ear ends in a violet tip.
               float sideLock=smoothstep(-2.75,-2.50,ang)*(1.0-smoothstep(-1.02,-0.86,ang))*(1.0-smoothstep(1.02,1.10,vGearCol.g));
               diffuseColor.rgb=mix(diffuseColor.rgb,mix(vec3(0.38,0.30,0.58),vec3(0.62,0.56,0.78),smoothstep(-0.090,-0.140,head.y)),0.90*sideLock*smoothstep(-0.020,-0.080,head.y));
               vec3 rind=mix(vec3(0.150,0.112,0.228),tc*0.25,0.12);
-              vec3 outside=mix(diffuseColor.rgb,rind,smoothstep(.43,.82,swoopUV.x));
+              vec3 outside=mix(diffuseColor.rgb,rind,smoothstep(.40,.62,swoopUV.x));
               float inner=smoothstep(0.04,0.86,vHair.y)*smoothstep(.06,.17,swoopUV.x);
               if (swoopUV.x > .50 && inner < .36) {
                 // Small, uneven flecks on the outside cross-section, not an embossed cup
@@ -2238,7 +2239,7 @@ function iwBuildWaveNape(B,D) {
                   min(min(dot(we,we),dot(wf,wf)),min(min(dot(wg,wg),dot(wh,wh)),min(dot(wi,wi),dot(wj,wj)))));
                 float waveFoot=max(swoopFoot.x*24.4,swoopFoot.y*10.6);
                 float waveAA=clamp(.45*waveFoot,.018,.53);
-                float waveFleck=(1.0-smoothstep(.54-waveAA,1.20+waveAA,waveD))*(1.0-smoothstep(.58,1.68,waveFoot));
+                float waveFleck=(1.0-smoothstep(.34-waveAA,.86+waveAA,waveD))*(1.0-smoothstep(.58,1.68,waveFoot));
                 vec3 waveAsh=mix(vec3(.395,.340,.545),tc*.30,.08);
                 vec3 waveLilac=mix(vec3(.455,.390,.615),tc*.30,.08);
                 vec3 fleck=mix(waveAsh,waveLilac,smoothstep(.71,.88,swoopUV.x)*.71+.14);
@@ -2247,14 +2248,32 @@ function iwBuildWaveNape(B,D) {
                 vec3 primaryDye=mix(vec3(.505,.435,.660),tc*.30,.08);
                 fleck=mix(fleck,primaryDye,.67*primaryFleck);
                 float waveOuter=1.0-smoothstep(.04,.36,inner);
-                outside=mix(outside,fleck,.90*waveFleck*waveOuter*smoothstep(.50,.65,swoopUV.x));
+                outside=mix(outside,fleck,.46*waveFleck*waveOuter*smoothstep(.50,.65,swoopUV.x));
               }
+              float tailZc=mix(0.058,0.010,smoothstep(0.78,0.98,vBindPos.y))+smoothstep(1.02,1.193,vBindPos.y)*0.063;
+              float tailFace=smoothstep(-0.030,-0.006,vBindPos.z-tailZc);
               diffuseColor.rgb=mix(outside,mix(gray,rind,0.39*smoothstep(.72,.96,swoopUV.x)),0.92*inner);
+              // Only the front half of the lining shows silver; the back stays teal.
+              float tailCx=0.166+0.016*smoothstep(1.193,1.02,vBindPos.y)-0.024*smoothstep(0.98,0.84,vBindPos.y);
+              float tailOut=smoothstep(tailCx-0.010,tailCx+0.002,vBindPos.x);
+              // From behind, the upper tail is teal all round; silver starts lower.
+              float tailSilver=(1.0-tailOut)*mix(smoothstep(.20,.32,swoopUV.x),1.0,tailFace);
+              diffuseColor.rgb=mix(diffuseColor.rgb,outside,(1.0-tailSilver)*step(0.0,vBindPos.x)*smoothstep(.04,.14,swoopUV.x));
               // The face-side half of the lock stays silver down to the spotted bulb,
               // continuing the band from the brow; only the outer rim is teal.
-              float tailZc=-0.022+clamp((vBindPos.y-0.734)/0.459,0.0,1.0)*0.095;
-              float tailFront=smoothstep(-0.006,0.016,vBindPos.z-tailZc)*smoothstep(.04,.14,swoopUV.x)*(1.0-smoothstep(.62,.80,swoopUV.x))*step(0.0,vBindPos.x);
-              diffuseColor.rgb=mix(diffuseColor.rgb,gray,0.82*tailFront);
+              float tailFront=tailSilver*smoothstep(.04,.14,swoopUV.x)*(1.0-smoothstep(.56,.70,swoopUV.x))*step(0.0,vBindPos.x);
+              diffuseColor.rgb=mix(diffuseColor.rgb,gray,0.86*tailFront);
+              // The lower tail settles into a smoky grey-violet toward the tip.
+              if (vBindPos.x > 0.0) diffuseColor.rgb*=mix(vec3(1.0),vec3(0.74,0.70,0.70),smoothstep(.34,.80,swoopUV.x));
+              // Two suckers wrap round toward the face side of the bulb.
+              if (swoopUV.x > .55) {
+                vec2 fa=(swoopUV-vec2(.705,.345))*vec2(24.0,10.0);
+                vec2 fc=(swoopUV-vec2(.845,.335))*vec2(23.0,9.5);
+                float faceD=min(dot(fa,fa),dot(fc,fc));
+                float faceAA=clamp(.45*max(swoopFoot.x*24.0,swoopFoot.y*10.0),.018,.53);
+                float faceSpot=1.0-smoothstep(.54-faceAA,1.20+faceAA,faceD);
+                diffuseColor.rgb=mix(diffuseColor.rgb,mix(vec3(.505,.445,.655),tc*.30,.08),.44*faceSpot);
+              }
               float back=smoothstep(0.055,0.121,-vBindPos.z)*(1.0-smoothstep(1.055,1.181,vBindPos.y));
               diffuseColor.rgb=mix(diffuseColor.rgb,rind,back*0.18);
               if(vHair.y>=2.0) diffuseColor.rgb=mix(diffuseColor.rgb,mix(vec3(0.300,0.240,0.500),tc*0.30,0.06),.88*smoothstep(2.52,2.95,vHair.y));
