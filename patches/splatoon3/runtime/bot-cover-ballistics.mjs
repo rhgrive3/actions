@@ -1058,7 +1058,7 @@ export function evaluateCoverBombTactic(brain, G, actor, snap, it, dt, preProfil
   if (NON_COVER_BOMB_SUBS.has(subId)) return null;
 
   const cbProfile = preProfile || deriveCombatBallistics(actor.weapon);
-  if (cbProfile?.family === 'splatana') return null;
+  if (cbProfile?.family === 'splatana' && actor.weapon?.id === 's3-saber-heavy') return null;
   if (cbProfile?.family === 'splatling' && actor.weapon?.id === 's3-spinner-hyper') return null;
   if (cbProfile?.family === 'brush') {
     if (!G?.match?.ranked || brain._brushHoldKid) return null;
@@ -1127,7 +1127,7 @@ export function evaluateCoverBombTactic(brain, G, actor, snap, it, dt, preProfil
 export function applyAntiJitterDamping(brain, dt, move, snap, actor, wallAdjusted = false) {
   if (!brain || !move || !snap?.hasTarget || !(dt > 0)) return false;
   const weaponFam = resolveWeaponFamily(actor?.weapon);
-  if (weaponFam === 'brush' || weaponFam === 'splatana' || (weaponFam === 'splatling' && (actor?.weaponRunner?.streaming || actor?.weaponRunner?.charging))) return false;
+  if (weaponFam === 'brush' || (weaponFam === 'splatana' && (actor?.weaponRunner?.charging || (snap?.pos && actor?.pos && Math.hypot(snap.pos.x - actor.pos.x, snap.pos.z - actor.pos.z) <= 6.5))) || (weaponFam === 'splatling' && (actor?.weaponRunner?.streaming || actor?.weaponRunner?.charging))) return false;
 
   let st = brain._jitterState;
   if (!st) {

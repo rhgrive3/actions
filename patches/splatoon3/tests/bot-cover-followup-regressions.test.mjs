@@ -79,14 +79,17 @@ test('Follow-up 3: Splatana exempted from anti-jitter, cover-bomb, low-ground bi
   const snap = { hasTarget: true, visible: true, muzzleClear: false, occluderBlock: 1, pos: makeVec(0, 3, 10), lastSeenPos: makeVec(0, 3, 10), lastSeenAge: 0.35 };
 
   // 3a. Anti-jitter: splatana bypassed, shooter damped (positive control)
-  const makeAJ = (weapon) => {
+  const makeAJ = (weapon, wr = {}, targetDist = 10) => {
     const brain = { _jitterState: { hasPrev: true, dirX: 1, dirZ: 0, latSign: 1, dwellT: 0.15 } };
     const move = makeVec(-1, 0, 0);
-    const actor = { pos: makeVec(0, 0, 0), weapon, weaponRunner: {} };
-    return applyAntiJitterDamping(brain, 1 / 60, move, snap, actor, false);
+    const actor = { pos: makeVec(0, 0, 0), weapon, weaponRunner: wr };
+    const s = { ...snap, pos: makeVec(0, 3, targetDist) };
+    return applyAntiJitterDamping(brain, 1 / 60, move, s, actor, false);
   };
   assert.equal(makeAJ({ id: 's3-shooter-normal', catalogRecord: { family: 'shooter' } }), true, 'positive control: shooter is damped');
-  assert.equal(makeAJ({ id: 's3-saber-normal', catalogRecord: { family: 'splatana' } }), false, 'splatana bypasses anti-jitter');
+  assert.equal(makeAJ({ id: 's3-saber-normal', catalogRecord: { family: 'splatana' } }, { charging: true }, 10), false, 'charging splatana bypasses anti-jitter');
+  assert.equal(makeAJ({ id: 's3-saber-normal', catalogRecord: { family: 'splatana' } }, {}, 5.0), false, 'step-slash band splatana (<=6.5m) bypasses anti-jitter');
+  assert.equal(makeAJ({ id: 's3-saber-normal', catalogRecord: { family: 'splatana' } }, {}, 10), true, 'mid-range non-charging splatana keeps anti-jitter stability');
 
   // 3b. Cover-bomb: splatana and Hydra return null
   const Gbomb = {
@@ -103,15 +106,16 @@ test('Follow-up 3: Splatana exempted from anti-jitter, cover-bomb, low-ground bi
   assert.equal(evaluateCoverBombTactic({ bombCd: 0, lostTimer: 0.35 }, Gbomb, hydraActor, flatSnap, { sub: false }, 1 / 60), null, 'Hydra skips cover-bomb');
   assert.ok(Number.isFinite(evaluateCoverBombTactic({ bombCd: 0, lostTimer: 0.35 }, Gbomb, shooterActor, flatSnap, { sub: false }, 1 / 60)), 'positive control: shooter throws cover-bomb');
 
-  // 3c. Low-ground lateral bias: splatana does not deflect move
+  // 3c. Low-ground lateral bias: charging/close splatana does not deflect step_slash move
   const Gterrain = {
     time: 10,
     level: { groundHeight: () => 0 },
     physics: { los: () => false },
   };
   const moveSplatana = makeVec(0, 0, 1);
-  evaluateElevationPosture({ t: 10 }, Gterrain, splatanaActor, snap, moveSplatana, 10, 15, 1 / 60);
-  assert.equal(moveSplatana.x, 0, 'splatana low-ground move must not be deflected laterally');
+  const chargingSplatana = { ...splatanaActor, weaponRunner: { charging: true } };
+  evaluateElevationPosture({ t: 10 }, Gterrain, chargingSplatana, snap, moveSplatana, 5.5, 15, 1 / 60);
+  assert.equal(moveSplatana.x, 0, 'close/charging splatana low-ground move must not be deflected laterally');
 
   // 3d. Melee lip-jump suppression
   const Gwall = {
