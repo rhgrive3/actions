@@ -328,7 +328,7 @@ export function updatePerceptionSnapshot(brain, G, actor, dt, weapon) {
   }
 
   if (visible) {
-    const hasPerceiveSeq = Number.isInteger(brain._coverPerceiveSeq);
+    const hasPerceiveSeq = Number.isInteger(brain._coverPerceiveSeq) && brain._coverPerceiveSeq > 0;
     const perceivedNow = !hasPerceiveSeq || (brain._coverPerceiveSeq !== snap._lastPerceiveSeq);
     if (perceivedNow) {
       if (hasPerceiveSeq) snap._lastPerceiveSeq = brain._coverPerceiveSeq;
