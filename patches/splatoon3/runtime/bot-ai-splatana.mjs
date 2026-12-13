@@ -1092,8 +1092,20 @@ export function applySplatanaCombat(brain, G, actor, dt, move, ctx) {
       const kiteT = clamp((profile.kiteChargeDist - dist) / 4.0, 0, 1);
       fwd = Math.min(fwd, profile.kiteBackBias * (0.45 + 0.55 * kiteT));
     } else if (profile.archetype === 'lite' && dist > profile.preferHorizCloseDist && dist <= profile.agileCloseDist && inkFrac >= 0.25) {
-      // Wiper agile closing-in ("軽快な詰め") into high-DPS horizontal skirmish band
-      fwd = Math.max(fwd, profile.agileFwdBias);
+      // The base Wiper needs time for a third ranged hit. Keep strafing
+      // during charge/follow-up instead of feeding the opponent a forward
+      // push. Favor a quick entry when we have friendly ink to fall back into.
+      if (actor.weapon.id !== 's3-saber-lite') {
+        fwd = Math.max(fwd, profile.agileFwdBias);
+      } else {
+        const underFire = actor.lastDamage < 0.5;
+        if (actor.grounded && !nearWater && actor.groundTeam === 1 &&
+            !wr.charging && !cs?.pending && !cs?.melee && plan !== 'combo_followup' && !underFire) {
+          fwd = Math.max(fwd, profile.agileFwdBias);
+        } else if (wr.charging || plan === 'combo_followup' || underFire) {
+          fwd = Math.min(fwd, 0);
+        }
+      }
     } else if (
       profile.archetype === 'heavy' &&
       dist >= profile.ambushCloseMin &&

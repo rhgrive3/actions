@@ -813,3 +813,43 @@ test('m5-leak: #2092 turf falling-edge holdKid block is heavy-only (no leak to l
   const heavyCtx = runChargingReleaseTick('s3-saber-heavy', 'WeaponSaberHeavy');
   assert.equal(heavyCtx.holdKid, true, 'heavy splatana keeps #2092 falling-edge holdKid');
 });
+
+test('Drive Wiper strafes through charge and follow-up instead of pushing into return fire', () => {
+  for (const dt of [1 / 30, 1 / 60, 1 / 120]) {
+    const run = ({ dist = 10, id = 's3-saber-lite', groundTeam = 1, charging = false,
+      lastDamage = 1, combo = false } = {}) => {
+      const actor = makeSplatanaActor(id, 'WeaponSaberLite', { groundTeam, lastDamage });
+      Object.assign(actor.weaponRunner, { charging, charge: charging ? 0.6 : 0 });
+      const brain = { t: 1, react: 0, bombCd: 10, seeTimer: 1.2 };
+      if (combo) {
+        applySplatanaCombat(brain, {}, actor, dt, makeMove(), makeCombatCtx({ dist, dz: dist, range: 13 }));
+        Object.assign(brain._splatanaAI, { plan: 'charge_slash', comboFollowupT: 0.6,
+          comboSlashesLeft: 2, chargeHoldT: 0, wasCharging: false, lastCharge: 0 });
+      }
+      const move = makeMove();
+      applySplatanaCombat(brain, {}, actor, dt, move, makeCombatCtx({ dist, dz: dist, range: 13 }));
+      return { actor, move, plan: brain._splatanaAI.plan };
+    };
+
+    const charging = run({ charging: true });
+    assert.equal(charging.plan, 'charge_slash');
+    assert.equal(charging.actor.intent.fire, true, 'protect the underway charge');
+    assert.ok(charging.move.z <= 0, 'do not advance toward the threat during charge');
+    assert.ok(Math.abs(charging.move.x) > 0.05, 'still dodge laterally');
+
+    const follow = run({ combo: true });
+    assert.equal(follow.plan, 'combo_followup');
+    assert.equal(follow.actor.intent.fire, true);
+    assert.ok(follow.move.z <= 0, 'follow-up need not turn into an automatic push');
+
+    const hit = run({ lastDamage: 0.2, groundTeam: 2 });
+    assert.ok(hit.move.z <= 0, 'do not force a push when already taking damage');
+    assert.equal(hit.actor.intent.fire, true, 'keep the attack instead of forcing retreat');
+
+    assert.ok(run({ dist: 9 }).move.z >= 0.4, 'safe friendly-ink entry unchanged');
+    assert.ok(run({ id: 's3-saber-lite-02', charging: true }).move.z > 0,
+      'other kits keep their authored movement');
+    assert.ok(run({ dist: 4, charging: true }).move.z > 0.95,
+      'a deliberate lethal step at close range is unchanged');
+  }
+});
