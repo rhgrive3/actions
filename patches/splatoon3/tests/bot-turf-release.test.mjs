@@ -8,7 +8,8 @@ import { adaptBuildSource } from '../../../scripts/inkwave-source-composition.mj
 const f = await fixture({
   fullRuntime: true, productionComposition: true, adaptRuntime: adaptBuildSource,
   realProjectiles: true, vmMathRandom: () => 0.5,
-  extraExports: "export { BotBrain } from './inkwave-public/src/game/bots.js';",
+  extraExports: `export { BotBrain } from './inkwave-public/src/game/bots.js';
+    export { botApplyTurfCombatPaint } from './patches/splatoon3/runtime/bot-turf-paint.mjs';`,
 });
 const { G } = f;
 G.match.mode = 'turf';
@@ -133,3 +134,23 @@ for (const hz of [30, 60, 120]) {
     }
   });
 }
+
+test('combat travel clears an obsolete pickup request as the actor changes floors', () => {
+  G.projectiles.clear();
+  const {a, b} = lane('roller', 60);
+  const stand = {team: a.team, pos: a.pos.clone(), expires: 10, taken: new Set()};
+  G.projectiles._s3SupportCoolers.push(stand);
+  function approach(reachable) {
+    a.intent.squid = true;
+    f.botApplyTurfCombatPaint(b, G, a, 1 / 60, new f.THREE.Vector3(0, 0, 1), true, 0, 0, 15, 10, .8);
+    assert.equal(b._coolerPickupPending, reachable);
+    assert.equal(a.intent.squid, !reachable);
+  }
+  approach(true);
+  a.pos.y = stand.pos.y + 4;
+  approach(false);
+  a.pos.y = stand.pos.y;
+  approach(true);
+  stand.taken.add(a);
+  approach(false);
+});

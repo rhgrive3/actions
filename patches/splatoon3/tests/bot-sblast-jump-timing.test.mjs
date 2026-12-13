@@ -15,16 +15,32 @@ test('S-BLAST waits for the trigger on a close turn and actually emits the short
     if (p.wid === id) shot = p.catalog.descriptor.key;
     return push.call(this, p);
   };
-  function firstShot(hz, distance, yaw) {
+  function firstShot(hz, distance, yaw, wall = false, navFrame = -1) {
     const dt = 1 / hz;
     G.time = 0;
     G.actors.length = 0;
     G.projectiles.clear();
     G.paint = new G.paint.constructor(null, G.level, { atlasSize: 1024, maxDensity: 12, cell: .5 });
-    const a = f.make(CANONICAL_KITS[id].special, 0, [0, 0, 0], id);
-    const enemy = f.make('trizooka', 1, [0, 0, distance]);
+    // The right edge of the fixture wall is x=3 at z=29.
+    const x = wall ? 3.01 : 0, z = wall ? 27.4 : 0;
+    const a = f.make(CANONICAL_KITS[id].special, 0, [x, 0, z], id);
+    const enemy = f.make('trizooka', 1, [x, 0, z + distance]);
     a.special = enemy.special = 0;
     const b = f.brain(a, enemy);
+    if (wall) {
+      b.think = 0; // actual perception while crossing the edge
+      a.vel.x = -6;
+    }
+    if (navFrame >= 0) {
+      const tail = b._tail;
+      b._tail = function (...args) {
+        if (Math.round(G.time * hz) === navFrame) {
+          this._needJump = true;
+          this.jumpCd = 0;
+        }
+        return tail.apply(this, args);
+      };
+    }
     b.mode = 'fight';
     b.strafeS = .6;
     b.ph1 = .4;
@@ -34,18 +50,23 @@ test('S-BLAST waits for the trigger on a close turn and actually emits the short
     f.aim(a, b, enemy.pos);
     a.aimYaw = b.aimYaw = yaw;
     stabilizeBotForm(a, dt, false, G);
-    let jump = -1, fire = -1;
+    let jump = -1, fire = -1, blocked = false;
     shot = null;
     for (let frame = 0; frame < hz && !shot; ++frame) {
       G.time = frame * dt;
       b.update(dt);
       stabilizeBotForm(a, dt, !!b._nativeTraversalHandled, G);
+      if (wall && !a.intent.fire && fire < 0 && b._perception?.muzzleClear === false) {
+        blocked = true;
+        assert.equal(b._blasterAiState?.combatJumpCd || 0, 0, 'no cooldown on a veto');
+      }
       if (a.intent.jump && jump < 0) jump = frame;
       if (a.intent.fire && fire < 0) fire = frame;
       a.update(dt);
       G.projectiles.update(dt);
       G.paint.advanceSimulation(dt);
     }
+    if (wall) assert.ok(blocked, 'test requires an actual wall veto');
     return { shot, jump, fire };
   }
 
@@ -58,7 +79,13 @@ test('S-BLAST waits for the trigger on a close turn and actually emits the short
     const far = firstShot(hz, 14, 2.5);
     assert.equal(far.shot, 'normal');
     assert.equal(far.jump, -1);
+    const wall = firstShot(hz, 5, -.2, true);
+    assert.equal(wall.shot, 'blaster-jump', JSON.stringify({ hz, wall }));
+    assert.equal(wall.jump, wall.fire, 'spend the jump only after clearing the wall');
   }
+  const nav = firstShot(60, 5, -.2, true, 9);
+  assert.equal(nav.jump, 9, 'a navigation jump is independent of a shot veto');
+  assert.ok(nav.fire > nav.jump);
 });
 
 test('S-BLAST does not spend its jump on unaimed fire inherited from another layer', async () => {

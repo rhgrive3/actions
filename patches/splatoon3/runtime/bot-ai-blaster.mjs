@@ -867,6 +867,17 @@ export function applyBlasterTurfPaint(brain, G, actor, dt, move, wantMove, baseY
   return null;
 }
 
+// A cover-aware caller owns the final fire decision, so it also owns the
+// paired jump. Standalone combat has no later veto and applies it directly.
+function requestSblastJump(ctx, it, st, cd) {
+  if (ctx.deferSblastJump) {
+    ctx.sblastJumpCd = cd;
+  } else {
+    it.jump = true;
+    st.combatJumpCd = cd;
+  }
+}
+
 /**
  * Applies Splatoon 3 authentic Blaster combat AI:
  * 1. Sub-archetype airburst sweet-spot spacing & breathing feel (Luna/Hot/Long/Clash/Rapid/Pro/S-BLAST).
@@ -1050,8 +1061,7 @@ export function applyBlasterCombat(brain, G, actor, dt, move, ctx) {
       // Use this branch's own trigger, not fire inherited from another layer.
       if (isSblastCloseMode && actor.grounded && st.combatJumpCd <= 0 &&
           cooldown <= 0.08 && !isNearWaterSafe(brain, actor, 1.6)) {
-        it.jump = true;
-        st.combatJumpCd = 0.68 + 0.18 * (0.5 + 0.5 * breathWave);
+        requestSblastJump(ctx, it, st, 0.68 + 0.18 * (0.5 + 0.5 * breathWave));
       }
     } else if (!canEngage || safeDist >= blastReach) {
       it.fire = false;
@@ -1118,8 +1128,7 @@ export function applyBlasterCombat(brain, G, actor, dt, move, ctx) {
           st.combatJumpCd <= 0 &&
           !isNearWaterSafe(brain, actor, 1.6)
         ) {
-          it.jump = true;
-          st.combatJumpCd = 0.75;
+          requestSblastJump(ctx, it, st, 0.75);
         }
         // Keep cover-blast shells airborne so they detonate past the obstacle corner
         if (safeWantPitch < -0.04 && safeIdealPitch > -0.22) {

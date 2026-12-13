@@ -1,3 +1,4 @@
+import { botFireReach } from './bot-combat-quality.mjs';
 import { applyChargerTurfPaint } from './bot-ai-charger.mjs';
 import { applyBlasterTurfPaint } from './bot-ai-blaster.mjs';
 import { applyRollerTurfPaint, rollerOwnExit } from './bot-ai-roller.mjs';
@@ -1691,6 +1692,14 @@ export function botApplyTurfCombatPaint(brain, G, actor, dt, move, wantMove, wan
 
   // 2. Final 6.5s buzzer-beater weapon release & tap-slashing in fight mode
   const activeLosDuel = Boolean(brain.target && (brain.seeTimer || 0) > 1 + 1e-9 && dist <= Math.max(range * 1.25, 14));
+  // Holding the Squeezer switches to the short-range paint stream.
+  // Only gate an existing aimed combat request: release between normal
+  // shots outside that stream's range. The runner ticks cooldown first.
+  if (srcActor === 'WeaponShooterFlash' && activeLosDuel && it.fire && !it.special && !it.squid &&
+      dist <= range && dist > botFireReach(rawFamily, resolveEffectivePaintRange(actor.weapon, rawFamily), actor.weapon)) {
+    if (wr?.catalogState?.pressed || wr?.cooldown > dt + 1e-6) it.fire = false;
+    return basePitch;
+  }
   if (tLeft <= 6.5 && !activeLosDuel && specialAllowsMain(actor) && inkFrac > 0.14) {
     if (rawFamily === 'charger' || srcActor === 'WeaponChargerLong') {
       if (wr?.charging && wr.charge >= 0.45) {
