@@ -8446,3 +8446,10 @@ Inkipedia の画像を取得し、目で見た。マップ表示は斜め俯瞰�
 - 既存の薄い坂 `A_central_descent`（タイドウォーター）の下の空間から、水面がわずかに見える場所がある（既存の構造で、今回は未対応）。
 - ケルプラインのデッキ下の z=-12 の直線（38WU）は残っている。
 - 浅くした市場ホール下の梁（0.09）の見た目は、本番ビルドの画面では未確認。
+
+
+### 2026-12-14 Bot committed-shot protection (candidate)
+
+- Reference: Splatoon 3 11.3.0 catalog and existing Wellstring V / charger release protection; no change to player weapon parameters, charge timing, perception, aim or reaction. Bot decisions have no direct retail equivalent.
+- INKWAVE: `bot-ai-stringer.mjs` extends the existing release-tick kid hold to deliberate funded pitch-ready paint releases of Tri-Stringer and LACT-450, leaving transit aborts and low-ink/pitch failsafes unchanged. `bot-turf-paint.mjs` preserves the charger controller's existing kid request during `s3ReleaseHold` for all charger archetypes, including Squiffer and Goo Tuber.
+- Reproduction: a paint shot is ready while paintPause is positive and the remaining own-ink path is long; or a charger enters release-hold while no further paint is needed. The outer transit rule must not overwrite the committed release. Regression assertions in `bot-turf-paint.test.mjs` cover release and no-hold controls. Logic/CI and same-seed match verification pending; browser and retail hardware comparison not performed.
