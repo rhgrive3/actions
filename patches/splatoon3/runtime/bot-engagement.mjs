@@ -161,6 +161,7 @@ export function botNextHitReady(actor, fam, dist = NaN, brain = null) {
     // the measured min(0.5, cluster) rule.
     if (!(wr.charging)) return false;
     const charge = wr.charge || 0;
+    if (brain?._triCombatExperiment === 'charge' && actor.weapon?.id === 's3-stringer-normal' && dist >= 17.5) return charge >= stringerCombatReleaseCharge(brain, actor, dist, 'normal');
     if (Number.isFinite(dist) && classifyStringerArchetype(actor.weapon) === 'explosion') {
       if (dist < STRINGER_CLUSTER_MAX_DIST) {
         const cluster = resolveStringerClusterChargeFrac(actor.weapon, 'explosion');
