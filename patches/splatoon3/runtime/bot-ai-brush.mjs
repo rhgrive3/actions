@@ -572,8 +572,12 @@ export function applyBrushTurfPaint(brain, G, actor, dt, move, wantMove, baseYaw
       // Slow drift for heavy/mini so they stay on own ink; Octobrush keeps swim mobility in contested mid
       if (arch.id !== 'normal' && pathRem <= 3.5 && move && typeof move.x === 'number') setMove(move, move.x * 0.20, move.z * 0.20);
       return null;
-    } else if (arch.id !== 'normal' && inkFrac >= arch.minPaintInk) {
-      // Dry/uninked ground during recovery: 1 downward foot-puddle swing to create own ink for 33%/s squid refill
+    } else if (inkFrac >= arch.minPaintInk) {
+      // Sliding off the refill lane used to clear the Octobrush recovery
+      // latch. Below the entry threshold that caused a no-action loop:
+      // re-enter recovery on dry ground, immediately abandon it, repeat.
+      // Clear footing with a fresh swing. Octobrush keeps its route aim;
+      // the other two brushes keep their existing downward pitch.
       if (actor.form === 'squid') {
         actor._s3BotFormIntentBypass = true;
         it.fire = false;
@@ -583,7 +587,7 @@ export function applyBrushTurfPaint(brain, G, actor, dt, move, wantMove, baseYaw
       if (!prevFire && cooldown <= EPS) {
         it.fire = true;
         it.squid = false;
-        if (preserveAim) return null;
+        if (preserveAim || arch.id === 'normal') return null;
         const out = st.aimOut;
         out.wantYaw = safeBaseYaw;
         out.wantPitch = -0.35;
