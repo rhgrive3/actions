@@ -2882,17 +2882,7 @@ function iwBuildWaveNape(B,D) {
                 iwGumOn*=1.0-rimRow;
                 
                 iwSwoopCoat*=1.0-0.8*cutFace*(1.0-templeK);
-                // The reference catches one short, thin white glint where the band turns under at the
-                // lining's tip; it is a rim light on the edge, so it fades where the edge faces the viewer.
-                float glintG=smoothstep(0.0,0.04,vGearCol.g)*(1.0-smoothstep(0.30,0.55,vGearCol.g));
-                iwSwoopGlint=max(iwSwoopGlint,0.0*cutTemple*glintG*smoothstep(0.58,0.63,elev)*(1.0-smoothstep(0.68,0.74,elev)));
-                // Below the grey's tip that pale edge runs on down the band's inner edge toward the eye
-                // as a thin light-grey strip, the same tone as the lining it continues.
-                float paleStrip=max(rimLow,(1.0-smoothstep(-0.90,-0.78,ang))*glintG)*(1.0-smoothstep(0.03,0.08,vGearCol.g))*smoothstep(0.44,0.56,elev)*(1.0-smoothstep(0.66,0.72,elev));
-                paleStrip=0.0;
-                iwSwoopCoat*=1.0-0.6*paleStrip;
-                iwSwoopGlint=max(iwSwoopGlint,0.45*paleStrip);
-                diffuseColor.rgb=mix(diffuseColor.rgb,mix(tc,vec3(0.92,0.96,0.94),0.15),0.8*lipIn*(1.0-paleStrip)*(1.0-templeK));
+                diffuseColor.rgb=mix(diffuseColor.rgb,mix(tc,vec3(0.92,0.96,0.94),0.15),0.8*lipIn*(1.0-templeK));
                 iwSwoopSmoothN=mix(iwSwoopSmoothN,0.97*normalize(head),templeK); iwSwoopTilt*=1.0-templeK;
                 diffuseColor.rgb=mix(diffuseColor.rgb,tc*1.15,cutK*(1.0-lipKeep)); iwSwoopSmoothN=mix(iwSwoopSmoothN,0.9*normalize(vec3(head.x,0.8*head.y,head.z)),cutK*(1.0-lipKeep)); iwSwoopTilt*=1.0-cutK*(1.0-lipKeep); iwH*=1.0-cutK; iwSwoopUnder*=1.0-cutK; iwSwoopSmoothN=mix(iwSwoopSmoothN,0.97*normalize(head),stripK); iwSwoopTilt*=1.0-stripK; iwSwoopUnder=max(iwSwoopUnder,stripK); iwSwoopCoat*=1.0-stripK; iwSwoopEdgeOn*=1.0-stripK; iwSwoopGlint*=1.0-stripK;
               }
