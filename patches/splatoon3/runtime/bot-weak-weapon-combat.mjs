@@ -9,7 +9,7 @@ import { specialAllowsMain } from './bot-special-movement.mjs';
 import { applyChargerCombat, chargerAnchorHoldWanted } from './bot-ai-charger.mjs';
 import { applyBlasterCombat } from './bot-ai-blaster.mjs';
 import { applyRollerCombat } from './bot-ai-roller.mjs';
-import { applyStringerCombat, triStringerDirectLane } from './bot-ai-stringer.mjs';
+import { applyStringerCombat, triStringerDirectLane, triStringerLaneWatchWanted } from './bot-ai-stringer.mjs';
 import { applySplatanaCombat } from './bot-ai-splatana.mjs';
 import { applyBrushCombat } from './bot-ai-brush.mjs';
 import { applySplatlingCombat } from './bot-ai-splatling.mjs';
@@ -326,6 +326,7 @@ export function botWeakWeaponCombat(brain, G, actor, dt, move, ctx) {
   // navigation does not walk them toward the last seen spot (see bot-ai-charger.mjs).
   const managedInCombat = (isManagedCombat && allowElevationOverride && ctx.enemyVisible && ctx.dist <= effNavRange * 1.05) ||
     (ctx.enemyVisible && triStringerDirectLane(brain, actor, ctx.dist) && ctx.dist < 24) ||
+    (allowElevationOverride && triStringerLaneWatchWanted(brain, actor, ctx)) ||
     (rawFamily === 'charger' && chargerAnchorHoldWanted(brain, actor, ctx));
 
   // The navigation owner has already checked floor, clearance and LOS.
