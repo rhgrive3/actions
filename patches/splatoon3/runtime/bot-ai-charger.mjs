@@ -2016,8 +2016,19 @@ export function applyChargerCombat(brain, G, actor, dt, move, ctx) {
     return applyChargerAnchorHold(brain, actor, safeDt, move, ctx, tuning);
   }
 
+  // The catalog pays for a divided charge while it builds, not when it
+  // fires. A low remaining balance is not an empty magazine: include the
+  // already-paid cost before deciding to abort at the common 6% floor.
+  // Retain the emergency release while rushed or just hit; completing
+  // the magazine is worthwhile only if there is time to use it.
+  const canFinishPencil = isPencil && wr.charging && inkFrac <= 0.06 &&
+    dist > Math.max(tuning.closeDist, botThreatReach(brain)) && (actor.lastDamage ?? Infinity) >= 0.25 &&
+    Number.isFinite(w.inkFull) &&
+    (wr.catalogState?.paid || 0) + actor.ink + 1e-6 >=
+      w.inkFull * (actor.s3?.modifiers?.inkSaverMain ?? 1) / (w.inkTankScale || 1);
+
   // 2. Active engagement inside threat range
-  if (clearLos && inThreatRange && inkFrac > 0.06) {
+  if (clearLos && inThreatRange && (inkFrac > 0.06 || canFinishPencil)) {
     // Select authentic Splatoon 3 target charge by weapon archetype & distance band
     let targetCharge = tuning.fullCharge;
     let maxHold = tuning.maxHoldFar;
