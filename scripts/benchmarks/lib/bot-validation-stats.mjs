@@ -387,11 +387,14 @@ export function aggregateRunMetrics(matches, { fixedShooterByStage = null, targe
   let cohortAliveSum = 0;
   let cohortTickSum = 0;
   let cohortHasAlive = false;
+  let cohortMissingAlive = false;
   for (const r of cohortAllRecs) {
     if (Number.isFinite(r.aliveTicks) && Number.isFinite(r.totalTicks) && r.totalTicks > 0) {
       cohortAliveSum += r.aliveTicks;
       cohortTickSum += r.totalTicks;
       cohortHasAlive = true;
+    } else {
+      cohortMissingAlive = true;
     }
   }
 
@@ -426,7 +429,7 @@ export function aggregateRunMetrics(matches, { fixedShooterByStage = null, targe
     winRate: null,
     withinRunTeamWinRate: observedMean(cohortAllRecs.map(r => r.winScore)),
     unresolvedRankedMatches: list.filter(m => m.mode && m.mode !== 'turf' && ![0,1].includes(m.ranked?.winner)).length,
-    aliveRate: cohortHasAlive && cohortTickSum > 0 ? cohortAliveSum / cohortTickSum : null,
+    aliveRate: cohortHasAlive && !cohortMissingAlive && cohortTickSum > 0 ? cohortAliveSum / cohortTickSum : null,
     cpuTickMsMean: tickMeans.length > 0 ? mean(tickMeans) : null,
     cpuTickMsMedian: tickMedians.length > 0 ? median(tickMedians) : null,
     cpuTickMsP95: tickP95s.length > 0 ? quantile([...tickP95s].sort((a, b) => a - b), 0.95) : null,

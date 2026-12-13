@@ -1,0 +1,11 @@
+{
+  "tidewater": [
+    { "id": "span", "title": "Tidewater — approach to the market bridge", "position": [-26, 2.15, -12.2], "look": [-22, 2.35, -3.6] },
+    { "id": "joinery", "title": "Tidewater — under the bridge, looking toward the end bearing", "position": [-26.5, 1.75, -10.5], "look": [-16.1, 3.55, -3.8] },
+    { "id": "hall", "title": "Tidewater — market hall roof", "position": [-32.2, 1.65, -17.5], "look": [-32.2, 3.5, -9.05] }
+  ],
+  "kelpline": [
+    { "id": "span", "title": "Kelpline — cargo crane seen from the boarding deck", "position": [12, 7.1, -17], "look": [0, 10.5, 0] },
+    { "id": "joinery", "title": "Kelpline — under the cargo crane", "position": [5, 4.7, -9], "look": [0, 12.7, 0] }
+  ]
+}

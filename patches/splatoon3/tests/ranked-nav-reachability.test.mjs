@@ -301,6 +301,7 @@ test('guardWaterEdgeVelocity recovers airborne cliff drift, syncs _rkNavWaterSlo
   assert.equal(airActor.intent.squid, false);
   assert.ok(move.z > 0, 'airborne recovery must steer back toward dry land (+Z)');
   assert.ok(brain._rkNavWaterSlowUntil >= 5.5, 'must extend _rkNavWaterSlowUntil to avoid re-submerge chatter');
+  assert.ok(brain._rkNavWaterSurfaceUntil >= 5.6 - 1e-9, 'keeps the transit surfaced so it does not dive straight back in');
 
   const jumpActor = {
     pos: { x: 0, y: 0, z: -8.0 },

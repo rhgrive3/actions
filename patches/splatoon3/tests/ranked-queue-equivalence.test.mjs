@@ -1,3 +1,4 @@
+import { adaptIntegratedBotSource } from '../bot-integration-2099-adapter.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -165,7 +166,7 @@ test('actual Boss perception retains targets, reaction/RNG and current geometry 
  const r=random(1501);
  for(let scene=0;scene<300;scene++) {
   const rays=[0,0],Gs=[0,1].map(i=>({physics:{los(_a,b){rays[i]++;return Math.sin(b.x*2+b.z*3)>.1;}}}));
-  const brains=[old('inkwave-public/src/game/bots.js'),current('inkwave-public/src/game/bots.js')].map((src,i)=>new (loadBrain(src,Gs[i],scene+1))(actor()));
+  const brains=[old('inkwave-public/src/game/bots.js'),adaptIntegratedBotSource('src/game/bots.js', current('inkwave-public/src/game/bots.js'))].map((src,i)=>new (loadBrain(src,Gs[i],scene+1))(actor()));
   const crabs=new Map(Array.from({length:scene%8},(_,i)=>[i,{id:'crab'+i,x:r()*20-10,y:0,z:r()*20-10,dead:r()<.2}]));
   const shapes=Array.from({length:scene%13},(_,i)=>({id:'shape'+i,active:r()>.2,weak:i%3===0,socket:i===0?'belly':'eye',r:.6,pos:new THREE.Vector3(r()*20-10,r()*5,r()*20-10)}));
   const boss={crabs,visible:scene%7!==0,dead:scene%19===0,model:{hitShapes:shapes}};

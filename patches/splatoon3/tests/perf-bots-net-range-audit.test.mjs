@@ -46,6 +46,9 @@ test('CPU-4: bot-weak-weapon-combat-adapter reuses this._weakCombatCtx scratch a
     "        // retreat: swim away through own ink, keep eyes on the threat",
     "        it.squid = true;",
     "      this.sweep += dt * (family === 'charger' ? 0.8 : 2.1);",
+    // Wide Roller paint recovery anchors (bot-weak-weapon-combat-adapter.mjs, #2105).
+    "    if (this.mode !== 'refill' && this.mode !== 'retreat') this.mode = this.target ? 'fight' : 'paint';",
+    "    this._chargerDropGroundY = NaN;",
     "",
   ].join('\n');
   const out = adaptBotWeakWeaponCombat('src/game/bots.js', src, replaceOnce);
@@ -68,6 +71,9 @@ test('G5: retreat entry gate reflects R-PEN hp<50 / hypershort hp<45 valves (PR2
     "        // retreat: swim away through own ink, keep eyes on the threat",
     "        it.squid = true;",
     "      this.sweep += dt * (family === 'charger' ? 0.8 : 2.1);",
+    // Wide Roller paint recovery anchors (bot-weak-weapon-combat-adapter.mjs, #2105).
+    "    if (this.mode !== 'refill' && this.mode !== 'retreat') this.mode = this.target ? 'fight' : 'paint';",
+    "    this._chargerDropGroundY = NaN;",
     "",
   ].join('\n');
   const out = adaptBotWeakWeaponCombat('src/game/bots.js', src, replaceOnce);

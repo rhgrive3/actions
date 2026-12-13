@@ -19,6 +19,8 @@ const out = path.resolve(value('--evidence-dir', 'docs/stage-redesign/map3/livel
 const label = value('--label', 'candidate');
 const onlyView = value('--only-view', null);
 const viewsFile = value('--views', null);
+const checkChannelPrints = process.argv.includes('--check-channel-prints');
+const checkStickerAtlas = checkChannelPrints || process.argv.includes('--check-sticker-atlas');
 const sha256 = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 const manifestBytes = fs.readFileSync(path.join(site, 'inkwave-build.json'));
 const manifest = JSON.parse(manifestBytes);
@@ -30,7 +32,7 @@ fs.mkdirSync(out, { recursive: true });
 // baseline and candidate. Only the normal-play shot uses the actual player rig.
 const VIEWS = viewsFile ? JSON.parse(fs.readFileSync(path.resolve(viewsFile), 'utf8')) : {
   tidewater: [
-    { id:'play', title:'Tidewater Plaza — central play view', hud:true, actor:[0, .02, -5], yaw:0, pitch:-.30 },
+    { id:'play', title:'Tidewater Plaza — central play view', hud:true, actor:[0, -.98, -5], yaw:0, pitch:-.30 },
     { id:'market-stall', title:'Tidewater Plaza — upper market stall', position:[-25, 7.6, -8], look:[-33, 6.4, -14.5] },
     { id:'market-waterfront', title:'Tidewater Plaza — waterfront market', position:[-39, 7.5, -1], look:[-49, 4.3, -11] },
     { id:'bridge-context', title:'Tidewater Plaza — bridge and market context', position:[-47, 19, -30], look:[-18, 3, -6] },
@@ -206,17 +208,40 @@ try {
       await step(60);
     }
     assert.ok(!opening.phase && opening.grounded && opening.supported, `${stage}: native opening must land before art capture`);
-    const state = await page.evaluate(() => {
+    const state = await page.evaluate(checkStickerAtlas => {
       const G = __G, game = G.game, art = game.decor.stageArt;
       const waterEdges = game.fxHooks?.edges || [], waterY = G.level.layout.map3.waterY;
-      return { stage:G.level.layout.id, state:game.match.state, mode:game.match.mode,
+      let decalAtlas = null;
+      if (checkStickerAtlas) {
+        const mural = game.murals, canvas = mural.image, rows = mural.userData.murals;
+        const pixels = rows.map(({rect:[u,w,v,h], place}, i) => {
+          const sx = Math.round(u*canvas.width), sy = Math.round((1-v-h)*canvas.height);
+          const data = canvas.getContext('2d').getImageData(sx, sy,
+            Math.round(w*canvas.width), Math.round(h*canvas.height)).data;
+          let filled = 0;
+          for (let k=3;k<data.length;k+=4) if (data[k]>=32) filled++;
+          return { id:i, filled, faceFitted:place[1]>0 };
+        });
+        decalAtlas = {width:canvas.width, height:canvas.height, pixels};
+      }
+      return { ...(decalAtlas ? {decalAtlas} : {}), stage:G.level.layout.id, state:game.match.state, mode:game.match.mode,
         art:art?.stats, artRecords:art?.group.userData.map3Art.records.length,
         levelBlocks:G.level.blocks.length, paintCells:G.paint.grid.length, turfArea:G.paint.turfArea,
         builtSpace:!!G.level.layout.map3Playable,
         seaSprayCandidates:waterEdges.length,
         coveredSeaSprayCandidates:waterEdges.filter(e => G.level.groundHeight(e.x, e.z) > waterY ||
           G.level.groundHeight(e.x + e.nx * .55, e.z + e.nz * .55) > waterY).length };
-    });
+    }, checkStickerAtlas);
+    if (checkStickerAtlas) {
+      assert.equal(state.decalAtlas.width, 2048);
+      assert.equal(state.decalAtlas.height, 1280);
+      assert.deepEqual(state.decalAtlas.pixels.filter(r=>r.id>=4).map(r=>r.id),stage==='tidewater'?[4,5,6,7,8,9,10,11]:[4,5,6,7,8,9]);
+      if (checkChannelPrints) {
+        const channel = state.decalAtlas.pixels.filter(r => (r.id===0 || r.id===3) && r.faceFitted).map(r=>r.id);
+        assert.deepEqual(channel, stage==='tidewater'?[0,3]:[], 'only Tidewater remaps the two unused strips');
+      }
+      for (const r of state.decalAtlas.pixels) assert.ok(r.filled>500,`${stage}: blank or nearly blank atlas slot ${r.id}`);
+    }
     assert.equal(state.stage, stage); assert.equal(state.state, 'playing'); assert.ok(state.art);
     if (state.builtSpace) {
       assert.ok(state.seaSprayCandidates > 0, 'Open-water ambient spray remains active');

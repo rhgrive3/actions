@@ -18,7 +18,10 @@ test('news-owned templates retain exact source clip strings through expansion, c
 });
 test('offscreen ally marker arithmetic preserves exact edge, rear and nonfinite coordinates',()=>{
  const fragment=s=>s.slice(s.indexOf('      const behind = v.z > 1;',s.indexOf('  _updateHud(dt)')),s.indexOf('      const mk = markers[markerN]'));
- const compile=s=>new Function('v','W','H',fragment(s)+'return {x,y,onScreen,angle};'),a=compile(raw('src/main.js')),b=compile(composed('src/main.js')),R=rng(17);
+ // The Turf War intro gate (#2117) skips the marker with `continue`; it is outside this arithmetic.
+ const introGate="      if (m.state === 'intro' && !turfIntroMarkerVisible(this.rig, m, v, W, H)) continue;\n";
+ assert.equal(fragment(composed('src/main.js')).split(introGate).length,2);
+ const compile=s=>new Function('v','W','H',fragment(s).replace(introGate,'')+'return {x,y,onScreen,angle};'),a=compile(raw('src/main.js')),b=compile(composed('src/main.js')),R=rng(17);
  for(let i=0;i<10000;i++){const v={x:(R()-.5)*8,y:(R()-.5)*8,z:i%2?2:0},W=[320,768,1024,1920][i%4],H=[568,1024,768,1080][i%4];assert.deepEqual(b(v,W,H),a(v,W,H));}for(const x of [NaN,Infinity,-Infinity,-0,0])for(const y of [NaN,Infinity,-Infinity,-0,0])assert.deepEqual(b({x,y,z:2},80,80),a({x,y,z:2},80,80));
 });
 test('crosshair cache invalidates numerator and denominator independently without changing signed zero or nonfinite results',()=>{

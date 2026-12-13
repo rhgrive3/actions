@@ -53,6 +53,18 @@ G.match.timeLeft = 60;
 
 const validNodes = G.nav.validIds.map(id => G.nav.nodes[id]);
 
+// Tidewater spots are pinned by position, not by nav node index: stage edits
+// (e.g. #2101) renumber the nav graph without moving these spots.
+function nodeAt(x, z, y) {
+  let best = null;
+  for (const n of validNodes) {
+    if (Math.abs(n.x - x) > 0.01 || Math.abs(n.z - z) > 0.01) continue;
+    if (!best || Math.abs(n.y - y) < Math.abs(best.y - y)) best = n;
+  }
+  assert.ok(best && Math.abs(best.y - y) < 0.05, `tidewater nav node at (${x}, ${y}, ${z})`);
+  return best;
+}
+
 function makeActor(team, weapon, pos) {
   const a = f.make(weapon);
   a.team = team;
@@ -73,10 +85,10 @@ function makeActor(team, weapon, pos) {
 }
 
 test('tidewater high-ground perch: holds perch for 240 ticks with 0 drop-offs, including sloped lip anchorY clamp', () => {
-  // 1. Mid-field perch (#1987 y=5.6 vs #1426 y=2.4, dy=3.2m) & sloped lip (#1661 y=3.3 vs #1938 y=1.2, dy=2.1m)
+  // 1. Mid-field perch (y=5.6 vs y=2.4, dy=3.2m) & sloped lip (y=3.3 vs y=1.65, dy=1.65m; 1.2 before #2101 raised the low side)
   const cases = [
-    { hi: G.nav.nodes[1987], lo: G.nav.nodes[1426], label: 'mid-field perch' },
-    { hi: G.nav.nodes[1661], lo: G.nav.nodes[1938], label: 'sloped lip perch' },
+    { hi: nodeAt(-33.5, -39.5, 5.6), lo: nodeAt(-35.5, -47.5, 2.4), label: 'mid-field perch' },
+    { hi: nodeAt(-8.5, -44.5, 3.3), lo: nodeAt(-10.5, -40.5, 1.65), label: 'sloped lip perch' },
   ];
 
   for (const c of cases) {
@@ -117,8 +129,8 @@ test('tidewater high-ground perch: holds perch for 240 ticks with 0 drop-offs, i
 });
 
 test('high-ground hold respects effectiveRange >= 11.0 gate and steep-angle lip unstick timing', () => {
-  const hi = G.nav.nodes[1987];
-  const lo = G.nav.nodes[1426];
+  const hi = nodeAt(-33.5, -39.5, 5.6);
+  const lo = nodeAt(-35.5, -47.5, 2.4);
   const bot = makeActor(0, 'shooter', hi);
   bot.bot.target = makeThrowingTarget();
   const move = new THREE.Vector3(0, 0, -1);
@@ -192,28 +204,26 @@ test('low-ground LOS evasion biases combat steering laterally toward cover using
 });
 
 test('selectTacticalRetreatGoal: 0 live brain.target.pos reads, 0 wrong-Y endpoints, selects real los===false cover on tidewater', () => {
-  // Find a real tidewater position in enemy LOS with real hard cover within 3.5..7.5m
-  let setup = null;
-  for (const n of validNodes) {
-    if (n.zone >= 0 || n.y > 0.5) continue;
-    for (const e of validNodes) {
-      if (e.zone >= 0) continue;
-      const d = Math.hypot(n.x - e.x, n.z - e.z);
-      if (d < 7 || d > 11 || Math.abs(n.y - e.y) > 0.5) continue;
-      if (!G.physics.los(new THREE.Vector3(n.x, n.y + 1.0, n.z), new THREE.Vector3(e.x, e.y + 1.0, e.z))) continue;
-      const tx = (e.x - n.x) / d, tz = (e.z - n.z) / d;
-      const hasCover = validNodes.some(c => {
-        const cd = Math.hypot(c.x - n.x, c.z - n.z);
-        if (cd < 3.0 || cd > 7.2 || Math.abs(c.y - n.y) > 0.45) return false;
-        const dot = ((c.x - n.x) / cd) * tx + ((c.z - n.z) / cd) * tz;
-        return dot <= 0.5 &&
-          !G.physics.los(new THREE.Vector3(c.x, c.y + 1.0, c.z), new THREE.Vector3(e.x, e.y + 1.0, e.z));
-      });
-      if (hasCover) { setup = { n, e }; break; }
-    }
-    if (setup) break;
+  // A real tidewater position in enemy LOS with real hard cover within 3..7.2m,
+  // pinned by position: the first such pair a scan finds moves with stage edits
+  // (#2101). The retreat search is a sampled heuristic and does not find cover
+  // from every such pair (about 2 in 3 on both the old and the current Tidewater).
+  const setup = { n: nodeAt(-23.5, -28.5, -1), e: nodeAt(-16.5, -21.5, -1) };
+  {
+    const { n, e } = setup;
+    const d = Math.hypot(n.x - e.x, n.z - e.z);
+    assert.ok(d >= 7 && d <= 11 && Math.abs(n.y - e.y) <= 0.5, 'setup spacing');
+    assert.ok(G.physics.los(new THREE.Vector3(n.x, n.y + 1.0, n.z), new THREE.Vector3(e.x, e.y + 1.0, e.z)), 'setup is in enemy LOS');
+    const tx = (e.x - n.x) / d, tz = (e.z - n.z) / d;
+    const hasCover = validNodes.some(c => {
+      const cd = Math.hypot(c.x - n.x, c.z - n.z);
+      if (cd < 3.0 || cd > 7.2 || Math.abs(c.y - n.y) > 0.45) return false;
+      const dot = ((c.x - n.x) / cd) * tx + ((c.z - n.z) / cd) * tz;
+      return dot <= 0.5 &&
+        !G.physics.los(new THREE.Vector3(c.x, c.y + 1.0, c.z), new THREE.Vector3(e.x, e.y + 1.0, e.z));
+    });
+    assert.ok(hasCover, 'found real tidewater cover geometry');
   }
-  assert.ok(setup, 'found real tidewater cover geometry');
 
   const bot = makeActor(0, 'shooter', setup.n);
   bot.bot.target = makeThrowingTarget(); // guarantees 0 live target.pos reads

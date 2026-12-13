@@ -48,19 +48,45 @@ test('mural atlas and world branding use directly editable source without rebuil
   assert.equal(adaptBuildSource('src/world/murals.js', murals), murals);
   assert.match(murals, /const W = 2048, RH = 256, ROWS = 4, FULL_H = 2048/);
   assert.match(murals, /const stageMural = \(id\) => STAGES\[id\]\?\.drawMurals/);
-  assert.match(murals, /let H = stageId === 'halyard' \|\| stageMural\(stageId\) \? FULL_H : RH \* ROWS/);
-  // Execute the authored initialization prefix: selected lazy descriptors must be
-  // ready before atlas sizing, including the Halyard and shared-only cases.
-  const prefix = murals.match(/export async function createMuralTexture\(stageId = 'tidewater'\) \{\n([\s\S]*?)\n  const fontLoad = await waitForFontBudget/)[1];
-  let prepared = null;
-  const initialize = new Function('prepareStageData', 'stageMural', 'FULL_H', 'RH', 'ROWS',
-    `return async function(stageId) { ${prefix}; return H; }`)(
-    async id => { await Promise.resolve(); prepared = id; },
-    id => { assert.equal(prepared, id, 'descriptor preparation precedes lookup'); return ['cargo', 'range'].includes(id) ? () => {} : null; },
-    2048, 256, 4);
-  for (const [id, expected] of [['tidewater', 1024], ['kelpline', 1024], ['halyard', 2048], ['cargo', 2048], ['range', 2048]]) {
-    prepared = null;
-    assert.equal(await initialize(id), expected, id + ' atlas height');
+  // Exercise the real initialization and setStage code, with a lightweight
+  // Canvas/Texture double. Browser QA separately checks actual raster data.
+  const descriptors = {};
+  const containers = new Set(['cargo', 'range', 'tidewater', 'kelpline']);
+  const prepare = async id => {
+    await Promise.resolve();
+    if (containers.has(id)) descriptors[id] = {
+      compactMuralAtlas: id === 'tidewater' || id === 'kelpline',
+      drawMurals: (_g, r) => {
+        assert.equal(r.h, descriptors[id].compactMuralAtlas ? 240 : 1008);
+        return id === 'tidewater' ? [0,3].map((id,i)=>({
+          id, x:1680+i*160, y:r.y, w:155, h:220, place:[.4,3,.4,2],
+        })) : [];
+      },
+    };
+  };
+  class Texture {
+    constructor(image) { this.image = image; this.userData = {}; this.disposals = 0; }
+    dispose() { this.disposals++; }
+  }
+  const g = new Proxy({}, {get:()=>()=>({})});
+  const document = {fonts:Object.assign([], {load:async()=>[]}), createElement:()=>({getContext:()=>g})};
+  const authoredBody = murals.replace(/^import .*;$/gm,'').replace(/^export /gm,'');
+  const initialize = new Function('THREE','STAGES','prepareStageData','waitForFontBudget','document',
+    authoredBody + '\nreturn createMuralTexture;')({CanvasTexture:Texture}, descriptors, prepare, async()=>({settled:true}), document);
+  for (const [id, height] of [['tidewater',1280],['kelpline',1280],['halyard',2048],['cargo',2048],['range',2048],['shared',1024]]) {
+    const texture = await initialize(id);
+    assert.equal(texture.image.height,height,id + ' atlas height');
+    assert.equal(texture.disposals,0);
+  }
+  const texture = await initialize('tidewater');
+  for (const id of [0,3]) assert.ok(texture.userData.murals[id].place[1] > 0, 'channel prints are face-fitted');
+  texture.userData.setStage('kelpline');
+  for (const id of [0,3]) assert.ok(texture.userData.murals[id].place[1] < 0, 'leaving Tidewater restores the shared strips');
+  assert.equal(texture.disposals,0,'switch between compact stages retains the GPU dimensions');
+  for (const [i,[id,height]] of [['cargo',2048],['shared',1024],['tidewater',1280]].entries()) {
+    texture.userData.setStage(id);
+    assert.equal(texture.image.height,height);
+    assert.equal(texture.disposals,i+1,'resize invalidates old GPU allocation');
   }
   assert.match(murals, /tex\.dispose\(\)/);
   assert.match(murals, /strokeText\('ZEVANT', ox \+ 300, 186\)/);

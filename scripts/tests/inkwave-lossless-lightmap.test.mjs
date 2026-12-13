@@ -9,8 +9,10 @@ const crc32 = zlib.crc32 || fallbackCrc32;
 
 const known = Object.freeze({
   'cargo.png': '56de109b4c842372020605b718ef84bfbcb605fff2509ab8caf26fd3c1c0b874',
-  'kelpline.png': 'cba5b77bb0d6466a5e07d79ab4d17841e0caa7ec2e2d3c7cac603cba36869ec9',
-  'tidewater.png': 'f83ea843d477b03706e978e42771a5f33d9e1000f6d566402e26be62030780d9',
+  // Rebaked after joining the two boarding-floor seams; verified with Pillow.
+  'kelpline.png': '9ed378b948601997a9924b0dbe1dfc8c878701a6a424203062b7d24575941678',
+  // Rebaked for the lowered basin; source and built pixels verified independently with Pillow.
+  'tidewater.png': '27330d2e7399a3989057e0ea668e44c84aa3939456e9c2c7208e5aab079738de',
   'halyard.png': '5452532be3a23c4dd0383f2ad3ff54cf1554cc348c5cf378ca5633433ecb11ef',
 });
 

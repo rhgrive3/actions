@@ -14,10 +14,10 @@ function load(file) {
   if (cache.has(file)) return cache.get(file);
   const m = new vm.SourceTextModule(fs.readFileSync(file, 'utf8'), { context, identifier: file }); cache.set(file, m); return m;
 }
-const entry = new vm.SourceTextModule(`export * as THREE from 'three'; export {Level} from './src/world/level.js'; export * from './src/world/stages/map3-art.js'; export * from './src/world/stages/map3-layout.js';`, { context, identifier: path.join(publicRoot, 'map3-art-entry.js') });
+const entry = new vm.SourceTextModule(`export * as THREE from 'three'; export {Level} from './src/world/level.js'; export * from './src/world/stages/map3-art.js'; export * from './src/world/stages/map3-layout.js'; export { MARKET_COFFER_DEPTH } from './src/world/stages/tidewater/map3-gallery-frame.js';`, { context, identifier: path.join(publicRoot, 'map3-art-entry.js') });
 await entry.link((specifier, importer) => load(specifier === 'three' ? path.join(publicRoot, 'vendor/three/build/three.module.js') : specifier.startsWith('three/addons/') ? path.join(publicRoot, 'vendor/three/jsm', specifier.slice('three/addons/'.length)) : path.resolve(path.dirname(importer.identifier), specifier).replace('/inkwave-public/patches/', '/patches/')));
 await entry.evaluate();
-const { THREE, Level, MAP3_LAYOUTS, MAP3_ART_SKIN_EPSILON, createMap3Art, map3ArtColliders } = entry.namespace;
+const { THREE, Level, MAP3_LAYOUTS, MAP3_ART_SKIN_EPSILON, MARKET_COFFER_DEPTH, createMap3Art, map3ArtColliders } = entry.namespace;
 const tolerance = MAP3_ART_SKIN_EPSILON + 2e-5;
 function inside(record, min, max) {
   for (let axis = 0; axis < 3; axis++) {
@@ -32,12 +32,108 @@ for (const id of ['tidewater', 'kelpline']) {
     assert.equal(JSON.stringify(layout), snapshot, 'dressing must not change terrain/colliders');
     for (const r of art.group.userData.map3Art.records) {
       if (r.constraint === 'exterior') {
-        assert.ok(r.max[0] < layout.bounds.minX - 0.5 || r.min[0] > layout.bounds.maxX + 0.5, `${r.id}: exterior geometry entered playable bounds`);
+        assert.ok((r.id === 'north-fish-auction-quay' && id === 'tidewater' ? r.min[2] > layout.bounds.maxZ + 14 : r.max[0] < layout.bounds.minX - 0.5 || r.min[0] > layout.bounds.maxX + 0.5), `${r.id}: exterior geometry entered playable bounds`);
+      } else if (r.constraint === 'tidewater-underdeck-rig') {
+        assert.equal(id,'tidewater');
+        const f=layout.map3Floors.find(f=>r.id===f.id+':power'&&/_market_bridge$/.test(f.id));
+        assert.ok(f,r.id);
+        // The wiring follows the physically open central passage between the
+        // two wall solids; no wire belongs in a grate, a wall or a head path.
+        const sign=f.id.startsWith('A_')?1:-1, z0=sign>0?-4.09:1.91, z1=sign>0?-1.91:4.09;
+        inside(r,[f.rect[0],f.bottom-.84,z0],[f.rect[1],f.bottom,z1]);
+        const level=new Level(layout,map3ArtColliders(layout));
+        for(let x=r.min[0];x<=r.max[0];x+=.20)for(const z of [r.min[2],(r.min[2]+r.max[2])*.5,r.max[2]]){
+          const below=level.groundHeight(x,z,f.bottom-.08);
+          assert.ok(Number.isFinite(below)&&r.min[1]-below>=3.37,'real underdeck floor headroom: '+r.id);
+        }
+      } else if (r.constraint === 'tidewater-channel-fittings') {
+        assert.equal(id, 'tidewater');
+        assert.match(r.id, /^[AB]_market_channel:fittings$/);
+        const sign = r.id.startsWith('A_') ? 1 : -1;
+        inside(r, sign > 0 ? [-21.83,-1.56,-6.43] : [16.30,-1.56,5.96],
+          sign > 0 ? [-16.30,-1.015,-5.96] : [21.83,-1.015,6.43]);
+        assert.ok(r.max[1] < -1.02 && r.min[1] > layout.map3.waterY);
+        const level = new Level(layout,map3ArtColliders(layout));
+        for (const x of [-21.65,-20,-18.8,-17,-16.4]) {
+          assert.equal(level.groundHeight(sign*x,sign*-5.95,-.9),-1,'bearing wall is real');
+          assert.ok(level.groundHeight(sign*x,sign*-6.14,-.9) < layout.map3.waterY,
+            'wire hangs into the existing open water recess, not across a lane');
+        }
+      } else if (r.constraint === 'tidewater-grate-frame') {
+        assert.equal(id, 'tidewater');
+        const floor = layout.map3Floors.find(f => f.id+':brace' === r.id && f.material === 'grate');
+        assert.ok(floor, r.id);
+        inside(r, [floor.rect[0],floor.bottom,floor.rect[2]], [floor.rect[1],floor.bottom+.11,floor.rect[3]]);
+      } else if (r.constraint === 'tidewater-gallery-frame') {
+        assert.equal(id, 'tidewater');
+        const key = r.id.match(/^([AB]_market_(?:bridge|hall)):(transfer-frame|coffer-frame)$/);
+        assert.ok(key && key[1].endsWith(key[2] === 'transfer-frame' ? 'bridge' : 'hall'), r.id);
+        const deck = layout.map3Floors.find(f => f.id === key[1]);
+        assert.ok(deck, r.id);
+        const [x0,x1,z0,z1] = deck.rect;
+        inside(r, [x0,deck.bottom-.84,z0], [x1,deck.bottom,z1]);
+        // Review 4872105535: the market coffers hang over a walkway where the
+        // follow camera reaches the ceiling. They stay in the band its centre
+        // ray never enters, so they cannot hide the aim point on the floor.
+        if (key[2] === 'coffer-frame') assert.ok(r.min[1] >= deck.bottom - MARKET_COFFER_DEPTH - tolerance,
+          r.id + ': coffer depth ' + (deck.bottom - r.min[1]).toFixed(3));
+        const level = new Level(layout, map3ArtColliders(layout));
+        const probe = new THREE.Vector3(), minClear = key[2] === 'transfer-frame' ? 2.9 : 3.35;
+        let open = 0;
+        // The AABB spans both the true bearing piers and the open passage.
+        // Skip masonry already sealed before the art pass, not raised ground.
+        for (let x=r.min[0]; x<=r.max[0]; x+=.20) for (let z=r.min[2]; z<=r.max[2]; z+=.20) {
+          if (level.pointInside(probe.set(x,deck.bottom-.04,z))) continue;
+          const ground = level.groundHeight(x,z,deck.bottom-.04);
+          assert.ok(Number.isFinite(ground) && r.min[1]-ground >= minClear, r.id + ': headroom at ' + x + ',' + z);
+          open++;
+        }
+        assert.ok(open > 100, r.id + ': check the real open underside');
+      } else if (r.constraint === 'kelpline-overhead-rig') {
+        assert.equal(id, 'kelpline');
+        const envelopes = {
+          'transfer-hoist:bridge': [[-9.17, 11.40, -1.72], [9.17, 15.80, 1.72]],
+          'transfer-hoist:cradle': [[-2.16, 11.38, -1.74], [2.16, 14.18, 1.74]],
+        };
+        assert.ok(envelopes[r.id], r.id);
+        inside(r, ...envelopes[r.id]);
+        const supports = map3ArtColliders(layout), level = new Level(layout, supports);
+        // Inspect the top playable floor under the full overhead footprint,
+        // rather than trusting assumed floor heights or only the center lane.
+        for (let x = r.min[0]; x <= r.max[0] + .12; x += .12) {
+          for (let z = r.min[2]; z <= r.max[2] + .12; z += .12) {
+            const ground = level.groundHeight(Math.min(x, r.max[0]), Math.min(z, r.max[2]), 11.3);
+            assert.ok(Number.isFinite(ground) && r.min[1] - ground >= 6.4, r.id + ': ground clearance at ' + x + ',' + z);
+          }
+        }
+        if (r.id === 'transfer-hoist:bridge') {
+          for (const x of [-9,9]) for (const z of [-1.5,1.5]) {
+            const seat = [x,13,z];
+            assert.ok(supports.some(s => seat.every((v,i) => s.min[i]-.01 <= v && v <= s.max[i]+.01)), 'real crane support at ' + seat);
+            assert.ok(seat.every((v,i) => r.min[i] <= v && v <= r.max[i]), 'bridge reaches support at ' + seat);
+          }
+        }
+      } else if (r.constraint === 'tidewater-high-rig') {
+        assert.equal(id,'tidewater'); assert.equal(r.id,'market-festoon');
+        inside(r,[-16.15,6.52,-1.20],[16.15,7.98,1.20]);
+        // The string meets the two existing 180-degree-opposed arch crowns.
+        const solids=map3ArtColliders(layout), level=new Level(layout,solids);
+        for(const sign of [-1,1]){
+          const crown=[sign*16,7.8,sign*.30];
+          assert.ok(solids.some(c=>c.map3ArtKind==='market-bridge' && crown.every((v,i)=>c.min[i]-.01<=v&&v<=c.max[i]+.01)));
+          assert.ok(r.min[0]<=crown[0]&&r.max[0]>=crown[0]&&r.max[1]>=crown[1]);
+        }
+        // Entire width of the folded flags, at each point on the actual chord,
+        // not a basin-centre-only sample. Outriggers move cloth off high decks.
+        for(let x=-15.5;x<=15.5;x+=.11)for(const dz of [-.10,0,.35]){
+          const below=level.groundHeight(x,-x*.93/16+dz,6.50);
+          assert.ok(r.min[1]-below>=3.12,'flag string crosses playable headroom at '+x+','+dz);
+        }
       } else if (r.constraint === 'obstacle-skin') {
-        const o = layout.map3.obstacles.find(o => o.id === r.id); assert.ok(o, r.id);
+        const o = layout.map3Obstacles.find(o => o.id === r.id); assert.ok(o, r.id);
         inside(r, [o.rect[0], o.y0, o.rect[2]], [o.rect[1], o.y1, o.rect[3]]);
       } else if (r.constraint === 'floor-skin') {
-        const f = layout.map3.floors.find(f => f.id === r.id); assert.ok(f, r.id);
+        const f = layout.map3Floors.find(f => f.id === r.id); assert.ok(f, r.id);
         inside(r, [f.rect[0], f.bottom, f.rect[2]], [f.rect[1], f.y, f.rect[3]]);
       } else if (r.constraint === 'architecture-skin') {
         const wall = layout.map3Architecture.walls.find(wall => wall.id === r.id); assert.ok(wall, r.id);
@@ -46,10 +142,41 @@ for (const id of ['tidewater', 'kelpline']) {
         const c = map3ArtColliders(layout).find(c => c.map3ArtSupport === r.id); assert.ok(c, r.id); inside(r, c.min, c.max);
       }
     }
+    if (id==='tidewater') {
+      const recs=art.group.userData.map3Art.records;
+      assert.deepEqual(Array.from(recs.filter(r=>r.constraint==='tidewater-high-rig'),r=>r.id),['market-festoon']);
+      assert.deepEqual(Array.from(recs.filter(r=>r.constraint==='tidewater-underdeck-rig'),r=>r.id).sort(),
+        ['A_market_bridge:power','B_market_bridge:power']);
+      assert.deepEqual(Array.from(recs.filter(r=>r.constraint==='tidewater-channel-fittings'),r=>r.id).sort(),
+        ['A_market_channel:fittings','B_market_channel:fittings']);
+      assert.deepEqual(Array.from(recs.filter(r=>r.constraint==='tidewater-grate-frame'),r=>r.id).sort(),
+        ['A_market_grate:brace','B_market_grate:brace']);
+      const galleries = recs.filter(r => r.constraint === 'tidewater-gallery-frame');
+      assert.deepEqual(Array.from(galleries,r=>r.id).sort(),
+        ['A_market_bridge:transfer-frame','A_market_hall:coffer-frame','B_market_bridge:transfer-frame','B_market_hall:coffer-frame']);
+      for (const record of galleries) {
+        assert.ok(record.parts >= 24, record.id + ': joined construction, not a decal');
+        if (!record.id.startsWith('A_')) continue;
+        const opposite = galleries.find(r => r.id === 'B_' + record.id.slice(2));
+        assert.equal(opposite.parts, record.parts);
+        for (const axis of [0, 2]) {
+          assert.ok(Math.abs(opposite.min[axis] + record.max[axis]) < 1e-4);
+          assert.ok(Math.abs(opposite.max[axis] + record.min[axis]) < 1e-4);
+        }
+        assert.ok(Math.abs(opposite.min[1]-record.min[1]) < 1e-4);
+        assert.ok(Math.abs(opposite.max[1]-record.max[1]) < 1e-4);
+      }
+    } else {
+      const overhead = art.group.userData.map3Art.records.filter(r => r.constraint === 'kelpline-overhead-rig');
+      assert.deepEqual(Array.from(overhead, r => r.id).sort(), ['transfer-hoist:bridge', 'transfer-hoist:cradle']);
+      for (const r of overhead) assert.ok(r.parts >= 20, r.id + ': joined volumes, not a single plate');
+    }
     assert.ok(art.stats.draws <= 8, `material batching budget: ${art.stats.draws}`);
     assert.ok(art.stats.triangles < 150000, `triangle budget: ${art.stats.triangles}`);
     const dressed = new Set(art.group.userData.map3Art.records.filter(r => r.constraint === 'obstacle-skin').map(r => r.id));
-    assert.equal(dressed.size, layout.map3.obstacles.length, 'every gameplay cover must receive its authored skin');
+    // Owner-removed source obstacles (spawn-front screens) are not built, so they get no skin.
+    assert.equal(dressed.size, layout.map3Obstacles.length, 'every gameplay cover must receive its authored skin');
+    for (const id of layout.map3Architecture.removedObstacles) assert.ok(!dressed.has(id), `${id}: removed cover must not be dressed`);
     for (const mesh of art.group.children) {
       assert.ok(mesh.geometry.boundingSphere.radius > 0);
       for (const key of ['position', 'normal', 'uv', 'color']) for (const value of mesh.geometry.attributes[key].array) assert.ok(Number.isFinite(value), `${mesh.name}: finite ${key}`);
@@ -62,7 +189,7 @@ for (const id of ['tidewater', 'kelpline']) {
     assert.ok(supports.some(c => c.map3ArtKind), 'recognizable cover assemblies need real colliders');
     for (const c of supports) {
       if (c.map3ArtKind) {
-        const owner = layout.map3.obstacles.find(o => o.id === c.map3ArtOwner) || layout.map3.floors.find(f => f.id === c.map3ArtOwner); assert.ok(owner);
+        const owner = layout.map3Obstacles.find(o => o.id === c.map3ArtOwner) || layout.map3Floors.find(f => f.id === c.map3ArtOwner); assert.ok(owner);
         assert.ok(c.min[0] >= owner.rect[0] - tolerance && c.max[0] <= owner.rect[1] + tolerance && c.min[2] >= owner.rect[2] - tolerance && c.max[2] <= owner.rect[3] + tolerance, `${c.map3ArtSupport}: new footprint escaped its owning solid`);
         assert.ok(c.min[1] >= (owner.y1 ?? owner.y) - tolerance, 'new art must sit above its owning solid');
         if (c.obox && c.map3ArtKind === 'terminal-portal') assert.ok(c.min[1] >= 11.6, 'central portal crossmembers must clear deck by at least 8 WU');
@@ -75,7 +202,7 @@ for (const id of ['tidewater', 'kelpline']) {
         const overlapsXZ = c.min[0] < ramp.rect[1] && c.max[0] > ramp.rect[0] && c.min[2] < ramp.rect[3] && c.max[2] > ramp.rect[2];
         assert.ok(!overlapsXZ || Math.min(ramp.y0, ramp.y1) >= c.max[1] - 1e-8, `${c.map3ArtSupport} obstructs ramp ${ramp.id}`);
       }
-      for (const route of layout.map3.routes) for (let i = 1; i < route.points.length; i++) {
+      for (const route of layout.map3Playable.routes) for (let i = 1; i < route.points.length; i++) {
         const a = route.points[i - 1], end = route.points[i];
         const count = Math.max(1, Math.ceil(Math.hypot(...end.map((v, k) => v - a[k])) / 0.25));
         for (let j = 0; j <= count; j++) {
@@ -87,6 +214,42 @@ for (const id of ['tidewater', 'kelpline']) {
     }
   });
 }
+test('Tidewater: colour-coded approach materials remain inkable; underpass chevrons guide both teams toward mid', () => {
+  const layout = MAP3_LAYOUTS.tidewater, level = new Level(layout, map3ArtColliders(layout));
+  const faces = tag => level.faces.filter(f => level.blocks[f.block].tag === tag);
+  const top = tag => {
+    const f = faces(tag).find(f => f.n.y > .7 && f.n.y < 1);
+    assert.ok(f?.paintable && f.turf, tag + ': dressing must not turn the playable slope into a prop');
+    return f.pattern;
+  };
+  const approaches = ['main_descent', 'market_return', 'low_street_entry'];
+  const shared = approaches.map(id => top('A_' + id));
+  assert.equal(new Set(shared).size, 3, 'promenade, market and lower street should be distinguishable by their base surfaces');
+  assert.deepEqual(approaches.map(id => top('B_' + id)), shared, 'neither team gets different route cues');
+  for (const team of ['A','B']) {
+    const printed = faces(team + '_inner_market_party_wall').filter(f => f.mural >= 0);
+    assert.equal(printed.length, 1);
+    const sign = printed[0], center = sign.origin.clone().addScaledVector(sign.u, sign.su / 2);
+    assert.ok(sign.paintable && sign.wall, 'shot ink must still cover the printed direction');
+    assert.ok(center.z * sign.u.z < 0, 'the printed chevrons must point out toward the basin, not into the dead end');
+  }
+});
+
+test('Tidewater market washstands use real inkable terrain faces, not substitute colliders', () => {
+  const layout = MAP3_LAYOUTS.tidewater, level = new Level(layout, map3ArtColliders(layout));
+  for (const side of ['A', 'B']) {
+    const id = side + '_mid_screen';
+    const source = layout.map3Obstacles.find(o => o.id === id);
+    const definition = layout.single.find(o => o.tag === id);
+    assert.deepEqual(Array.from(definition.min), [source.rect[0], source.y0, source.rect[2]]);
+    assert.deepEqual(Array.from(definition.max), [source.rect[1], source.y1, source.rect[3]]);
+    assert.notEqual(definition.pattern, layout.single.find(o => o.tag === side + '_civic_screen').pattern);
+    const index = level.blocks.findIndex(b => b.tag === id);
+    assert.equal(level.blocks.filter(b => b.tag === id).length, 1);
+    assert.equal(level.faces.filter(f => f.block === index && f.wall && f.paintable).length, 4);
+  }
+});
+
 test('material textures are shared by live stages and are released once after last dispose', () => {
   const scene = new THREE.Scene(), a = createMap3Art(scene, { layout: MAP3_LAYOUTS.tidewater }), b = createMap3Art(scene, { layout: MAP3_LAYOUTS.kelpline });
   const textures = new Map(a.group.children.filter(m => m.material.map).map(m => [m.material.map.name, m.material.map]));

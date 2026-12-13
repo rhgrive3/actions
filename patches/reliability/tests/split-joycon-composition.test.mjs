@@ -84,7 +84,7 @@ async function boot() {
     if (spec === '../../patches/splatoon3/runtime/turf-intro-camera.mjs') {
       return fileModule(playerContext, playerDepsCache, path.join(ROOT, 'patches/splatoon3/runtime/turf-intro-camera.mjs'));
     }
-    if (['./battle-framing.mjs', './intro-presentation.mjs'].includes(spec) && from.identifier === path.join(ROOT, 'patches/splatoon3/runtime/turf-intro-camera.mjs')) {
+    if (['./battle-framing.mjs', './intro-presentation.mjs', './turf-intro-portrait.mjs'].includes(spec) && from.identifier === path.join(ROOT, 'patches/splatoon3/runtime/turf-intro-camera.mjs')) {
       return fileModule(playerContext, playerDepsCache, path.resolve(path.dirname(from.identifier), spec));
     }
     if (spec === '../../patches/splatoon3/runtime/weapons-fidelity.mjs') {

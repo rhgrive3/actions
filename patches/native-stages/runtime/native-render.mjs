@@ -104,8 +104,299 @@ export function specializeNativeInkSurface(fragment){
   .replace(gradient,'  vec2 gx = gNativeBaseDx, gy = gNativeBaseDy;');
 }
 
+// Experimental paths remain off unless explicitly selected for paired replay.
+function nativePerfExperiment(name){
+ const search=globalThis.location?.search;
+ return typeof search==='string'&&new URLSearchParams(search).get('nativePerfExperiment')?.split(',').includes(name)===true;
+}
+
+// A conservative same-camera single-triangle occlusion certificate.
+// All eight corners of the target box must project strictly inside an
+// unclipped opaque triangle, and even its farthest depth must be nearer
+// than the target's nearest depth. No temporal query or guessed visibility.
+export function nativeTriangleOccludesBox(triangle,box,project,width,height){
+ if(!(width>0&&height>0))return false;
+ const p=triangle.map(v=>project(v));
+ if(p.some(v=>!v||!v.every(Number.isFinite)||v[3]<=0||Math.abs(v[2])>=1))return false;
+ const area=(p[1][0]-p[0][0])*(p[2][1]-p[0][1])-(p[1][1]-p[0][1])*(p[2][0]-p[0][0]);
+ if(!Number.isFinite(area)||Math.abs(area)<1e-6)return false;
+ const sign=Math.sign(area),far=Math.max(...p.map(v=>v[2])),margin=4/Math.min(width,height);
+ for(let i=0;i<8;i++){
+  const q=project([box[i&1?1:0][0],box[i&2?1:0][1],box[i&4?1:0][2]]);
+  if(!q||!q.every(Number.isFinite)||q[3]<=0||Math.abs(q[2])>=1||q[2]<=far+0.0001)return false;
+  for(let e=0;e<3;e++){
+   const a=p[e],b=p[(e+1)%3],dx=b[0]-a[0],dy=b[1]-a[1];
+   if(sign*(dx*(q[1]-a[1])-dy*(q[0]-a[0]))<=margin*Math.hypot(dx,dy))return false;
+  }
+ }
+ return true;
+}
+function nativeStaticOpaque(mesh){
+ const mat=mesh.material,objects=mesh.userData.nativeBatchedObjects||[mesh.userData.nativeObject];
+ return !!mat&&mat.visible===true&&mat.side===THREE.DoubleSide&&mat.depthFunc===THREE.LessEqualDepth&&!mat.polygonOffset&&!mat.clippingPlanes?.length&&mat.opacity===1&&mat.depthWrite&&mat.depthTest&&!mat.transparent&&!mat.alphaTest&&!mat.alphaMap&&!mesh.userData.nativeInkUnderlay&&
+  objects.every(o=>o&&!o.dynamic&&!o.movable&&!o.animated&&!o.inkUnderlayMask);
+}
+// Conservative software coverage: a cell is covered only if every corner
+// (plus a raster margin) is inside a real opaque triangle. Multiple triangles
+// may certify different cells. The stored depth is the farthest vertex, not
+// an optimistic interpolated value. Holes and near-plane crossings fail open.
+// Authored edge connectivity is camera independent. Prepare it only when
+// the set of eligible static occluders changes, not on every camera movement.
+export function prepareNativeOcclusionTopology(triangles){
+ const records=[],edgeMap=new Map();
+ for(const tri of triangles){
+  const keys=tri.map(v=>v.join(','));
+  if(new Set(keys).size!==3)continue;
+  const index=records.length;records.push(tri);
+  for(let i=0;i<3;i++){
+   const j=(i+1)%3,k=(i+2)%3,key=JSON.stringify([keys[i],keys[j]].sort());
+   const entry={index,i,j,k,a:keys[i]};
+   const list=edgeMap.get(key);if(list)list.push(entry);else edgeMap.set(key,[entry]);
+  }
+ }
+ return {records,edgeGroups:[...edgeMap.values()].filter(list=>list.length>=2)};
+}
+export function nativeOcclusionGrid(triangles,project,width,height,cols=64,rows=48,prepared=null){
+ if(!Number.isFinite(width)||!Number.isFinite(height)||width<=0||height<=0||!Number.isInteger(cols)||!Number.isInteger(rows)||cols<=0||rows<=0||cols*rows>65536)throw new RangeError('Invalid occlusion grid');
+ const depth=new Float64Array(cols*rows).fill(Infinity),mx=4/width,my=4/height;
+ const valid=p=>p&&p.every(Number.isFinite)&&p[3]>0&&p[2]>-1&&p[2]<1;
+ const cellX=x=>Math.floor((x+1)*cols*.5),cellY=y=>Math.floor((y+1)*rows*.5);
+ const topology=prepared??prepareNativeOcclusionTopology(triangles),polys=[],projected=topology.records.map(tri=>{
+  const p=tri.map(project);if(!p.every(valid))return null;
+  polys.push(p);return p;
+ });
+ const xEdges=Float64Array.from({length:cols+1},(_,i)=>2*i/cols-1);
+ const yEdges=Float64Array.from({length:rows+1},(_,i)=>2*i/rows-1);
+ let mergedQuads=0;
+ // A near-plane rejection can change edge multiplicity. Count only the
+ // currently valid projected triangles exactly as the original grid did.
+ for(const list of topology.edgeGroups){
+  let first=null,second=null,multiple=false;
+  for(const edge of list){
+   if(!projected[edge.index])continue;
+   if(!first)first=edge;else if(!second)second=edge;else{multiple=true;break;}
+  }
+  if(!first||!second||multiple)continue;
+  const resolve=e=>{const p=projected[e.index];return {a:e.a,pa:p[e.i],pb:p[e.j],pc:p[e.k]};};
+  const a=resolve(first),b=resolve(second),ba=b.a===a.a?b.pa:b.pb,bb=b.a===a.a?b.pb:b.pa;
+  if(!a.pa.every((v,i)=>v===ba[i])||!a.pb.every((v,i)=>v===bb[i]))continue;
+  const poly=[a.pa,a.pc,a.pb,b.pc];
+  let sign=0,convex=true;
+  for(let i=0;i<4;i++){
+   const x=poly[i],y=poly[(i+1)%4],z=poly[(i+2)%4],turn=(y[0]-x[0])*(z[1]-y[1])-(y[1]-x[1])*(z[0]-y[0]);
+   if(!Number.isFinite(turn)||Math.abs(turn)<1e-6||(sign&&Math.sign(turn)!==sign)){convex=false;break;}sign=Math.sign(turn);
+  }
+  if(convex){polys.push(poly);mergedQuads++;}
+ }
+ const farthest=p=>Math.max(...p.map(v=>v[2]));
+ const ordered=polys.map(p=>({p,far:farthest(p)})).sort((a,b)=>a.far-b.far);
+ for(const {p,far:rawFar} of ordered){
+  const a=p[0],b=p[1],c=p[2],area=(b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0]);
+  if(!Number.isFinite(area)||Math.abs(area)<1e-6)continue;
+  const sign=Math.sign(area),far=rawFar+0.0001;
+  const loX=Math.max(0,cellX(Math.min(...p.map(v=>v[0])))),hiX=Math.min(cols-1,cellX(Math.max(...p.map(v=>v[0]))));
+  const loY=Math.max(0,cellY(Math.min(...p.map(v=>v[1])))),hiY=Math.min(rows-1,cellY(Math.max(...p.map(v=>v[1]))));
+  const edges=p.map((v,i)=>{const w=p[(i+1)%p.length],dx=w[0]-v[0],dy=w[1]-v[1];return [v[0],v[1],dx,dy,Math.abs(dx)*my+Math.abs(dy)*mx+1e-9];});
+  for(let y=loY;y<=hiY;y++)for(let x=loX;x<=hiX;x++){
+   const k=y*cols+x;if(depth[k]<=far)continue;
+   const x0=xEdges[x],x1=xEdges[x+1],y0=yEdges[y],y1=yEdges[y+1];
+   let covered=true;
+   for(const [ax,ay,dx,dy,margin] of edges){
+    const sx=sign*(-dy)>=0?x0:x1,sy=sign*dx>=0?y0:y1;
+    if(sign*(dx*(sy-ay)-dy*(sx-ax))<=margin){covered=false;break;}
+   }
+   if(covered)depth[k]=far;
+  }
+ }
+ return {mergedQuads,covered:depth.reduce((n,d)=>n+(Number.isFinite(d)?1:0),0),hidden(box){
+  let x0=Infinity,y0=Infinity,z0=Infinity,x1=-Infinity,y1=-Infinity;
+  for(let i=0;i<8;i++){
+   const p=project([box[i&1?1:0][0],box[i&2?1:0][1],box[i&4?1:0][2]]);
+   if(!valid(p)||p[0]<-1||p[0]>1||p[1]<-1||p[1]>1)return false;
+   // Every projected corner belongs to the final conservative rectangle.
+   // An uncovered or too-near corner cell disproves the certificate before
+   // projecting the remaining corners. Clamp exact positive viewport edges.
+   const cx=Math.min(cols-1,Math.max(0,cellX(p[0]))),cy=Math.min(rows-1,Math.max(0,cellY(p[1])));
+   if(!(depth[cy*cols+cx]<p[2]))return false;
+   x0=Math.min(x0,p[0]);x1=Math.max(x1,p[0]);y0=Math.min(y0,p[1]);y1=Math.max(y1,p[1]);z0=Math.min(z0,p[2]);
+  }
+  // Include the target raster margin, and do not claim offscreen boxes.
+  if(x0<-1||x1>1||y0<-1||y1>1)return false;
+  const a=Math.max(0,cellX(x0-mx)),b=Math.min(cols-1,cellX(x1+mx)),c=Math.max(0,cellY(y0-my)),d=Math.min(rows-1,cellY(y1+my));
+  if(a>b||c>d)return false;
+  for(let y=c;y<=d;y++)for(let x=a;x<=b;x++)if(!(depth[y*cols+x]<z0))return false;
+  return true;
+ }};
+}
+function* installNativeOcclusion(group,metrics){
+ // All source indices are still intact before the first draw. Retain only
+ // the largest source triangles from at most eight static meshes; those
+ // meshes remain ordinary frustum-culled occluders, never occlusion targets.
+ const candidates=[];
+ for(const mesh of group.children){
+  if(!nativeStaticOpaque(mesh)||mesh.geometry.index?.count<3)continue;
+  const g=mesh.geometry,p=g.getAttribute('position'),idx=g.index.array,top=[];
+  if(!p?.array||!idx)continue;
+  for(let i=0;i<idx.length;i+=3){
+   if(i&&i%768===0)yield;
+   const a=idx[i],b=idx[i+1],c=idx[i+2],ax=p.getX(a),ay=p.getY(a),az=p.getZ(a),bx=p.getX(b),by=p.getY(b),bz=p.getZ(b),cx=p.getX(c),cy=p.getY(c),cz=p.getZ(c);
+   const ux=bx-ax,uy=by-ay,uz=bz-az,vx=cx-ax,vy=cy-ay,vz=cz-az,size=(uy*vz-uz*vy)**2+(uz*vx-ux*vz)**2+(ux*vy-uy*vx)**2;
+   if(!(size>4)||!Number.isFinite(size)||(top.length===24&&size<=top[23].size))continue;
+   top.push({size,triangle:i/3,tri:[[ax,ay,az],[bx,by,bz],[cx,cy,cz]]});top.sort((a,b)=>b.size-a.size);if(top.length>24)top.pop();
+  }
+  if(top.length)candidates.push({mesh,top,size:top[0].size});
+ }
+ candidates.sort((a,b)=>b.size-a.size);
+ const sources=candidates.slice(0,8),occluderMeshes=new Set(sources.map(o=>o.mesh));
+ metrics.occluders=sources.reduce((n,o)=>n+o.top.length,0);
+ metrics.occluderMeshes=sources.length;metrics.coveredCells=0;metrics.mergedOccluderQuads=0;metrics.occludedTiles=0;metrics.activeOccludedIndices=0;
+ for(const {mesh,top} of sources){const tileOf=mesh.userData.nativeOcclusionTileOf;if(tileOf){const protectedTiles=new Set(top.map(t=>tileOf[t.triangle]));mesh.userData.nativeOcclusionProtected=protectedTiles;}}
+ for(const mesh of group.children)delete mesh.userData.nativeOcclusionTileOf;
+ const identity=new THREE.Matrix4(),view=new THREE.Matrix4(),point=new THREE.Vector4(),last=new Float64Array(16);
+ let cacheCamera=null,cacheTarget=null,cacheMask=-1,cacheWidth=0,cacheHeight=0,grid=null,topology=null,topologyMask=-1;
+ const project=v=>{point.set(v[0],v[1],v[2],1).applyMatrix4(view);return point.w>0?[point.x/point.w,point.y/point.w,point.z/point.w,point.w]:null;};
+ const query=(renderer,scene,camera)=>{
+  const target=renderer?.getRenderTarget?.(),vp=target?.viewport;
+  if(!target?.stencilBuffer||target.scissorTest||renderer.clippingPlanes?.length||renderer.xr?.isPresenting||
+     scene?.overrideMaterial||camera?.reversedDepth||camera?.coordinateSystem!==THREE.WebGLCoordinateSystem||
+     !group.matrixWorld.equals(identity)||!group.visible||group.parent!==scene||
+     (vp&&(vp.x!==0||vp.y!==0||vp.z!==target.width||vp.w!==target.height)))return null;
+  let mask=0;for(let i=0;i<sources.length;i++){const o=sources[i].mesh;if(o.visible&&o.layers.test(camera.layers)&&o.matrixWorld.equals(identity)&&nativeStaticOpaque(o))mask|=1<<i;}
+  if(!mask)return null;
+  view.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
+  let same=cacheCamera===camera&&cacheTarget===target&&cacheMask===mask&&cacheWidth===target.width&&cacheHeight===target.height;
+  if(same)for(let i=0;i<16;i++)if(!Object.is(last[i],view.elements[i])){same=false;break;}
+  if(!same){
+   cacheCamera=camera;cacheTarget=target;cacheMask=mask;cacheWidth=target.width;cacheHeight=target.height;last.set(view.elements);
+   if(topologyMask!==mask){const triangles=[];for(let i=0;i<sources.length;i++)if(mask&(1<<i))for(const t of sources[i].top)triangles.push(t.tri);topology=prepareNativeOcclusionTopology(triangles);topologyMask=mask;}
+   // Bind this grid's projection permanently: later reflection/scene camera
+   // changes must not alter a cached visibility certificate.
+   const matrix=view.clone(),p=new THREE.Vector4(),fixed=v=>{p.set(v[0],v[1],v[2],1).applyMatrix4(matrix);return p.w>0?[p.x/p.w,p.y/p.w,p.z/p.w,p.w]:null;};
+   grid=nativeOcclusionGrid(null,fixed,target.width,target.height,64,48,topology);metrics.coveredCells=Math.max(metrics.coveredCells,grid.covered);metrics.mergedOccluderQuads=Math.max(metrics.mergedOccluderQuads,grid.mergedQuads);
+  }
+  return grid?.covered?grid:null;
+ };
+ for(const mesh of group.children){
+  if((occluderMeshes.has(mesh)&&!mesh.userData.nativeTileCuller)||!nativeStaticOpaque(mesh)||!mesh.geometry.boundingSphere)continue;
+  const g=mesh.geometry,s=g.boundingSphere,c=s.center,r=s.radius;
+  if(!Number.isFinite(r))continue;
+  const box=g.boundingBox?[g.boundingBox.min.toArray(),g.boundingBox.max.toArray()]:[[c.x-r,c.y-r,c.z-r],[c.x+r,c.y+r,c.z+r]];
+  const boxQuery=(renderer,scene,camera)=>mesh.matrixWorld.equals(identity)&&nativeStaticOpaque(mesh)?query(renderer,scene,camera):null;
+  if(mesh.userData.nativeTileCuller){
+   mesh.userData.nativeOcclusionQuery=boxQuery;mesh.userData.nativeOcclusionMetrics=metrics;continue;
+  }
+  const before=mesh.onBeforeRender,after=mesh.onAfterRender;
+  let saved=null;
+  mesh.onBeforeRender=function(renderer,scene,camera,...args){
+   if(saved!==null){g.setDrawRange(g.drawRange.start,saved);saved=null;}
+   before.call(this,renderer,scene,camera,...args);
+   const grid=boxQuery(renderer,scene,camera);
+   if(grid?.hidden(box)){saved=g.drawRange.count;const count=Math.min(saved,g.index?.count||0);metrics.occludedDraws++;metrics.occludedIndices+=count;metrics.activeOccludedIndices+=count;g.setDrawRange(g.drawRange.start,0);}
+  };
+  mesh.onAfterRender=function(...args){if(saved!==null){g.setDrawRange(g.drawRange.start,saved);saved=null;}return after.apply(this,args);};
+ }
+}
+
+// Bounded index-cache experiment: reorder triangles only inside short
+// opaque-source blocks and only when both simulated LRU caches improve.
+// Exact triangle winding and multiplicity are retained; coplanar draw-order
+// effects remain an explicit image-gate risk, so this is never default.
+export function nativeCacheMisses(index,size){
+ const cache=[];let misses=0;
+ for(const v of index){const at=cache.indexOf(v);if(at<0){misses++;if(cache.length===size)cache.pop();}else cache.splice(at,1);cache.unshift(v);}
+ return misses;
+}
+// Preserve the primitive sequence exactly. Identical complete vertex
+// records may share a vertex invocation, but different normals, UVs,
+// normal-cone certificates or even signed zero must never be merged.
+export function nativeCacheShareVertices(index,vertices,cones=null){
+ return consumeNativeWork(nativeCacheShareVertexSteps(index,vertices,cones));
+}
+function* nativeCacheShareVertexSteps(index,vertices,cones=null){
+ if(!ArrayBuffer.isView(index)||Object.prototype.toString.call(vertices)!=='[object Float32Array]'||vertices.length%8||index.length%3||index.length<3)return null;
+ const count=vertices.length/8;
+ if(cones!==null&&(Object.prototype.toString.call(cones)!=='[object Uint8Array]'||cones.length!==count))return null;
+ const words=new Uint32Array(vertices.buffer,vertices.byteOffset,vertices.length);
+ const mapped=new Uint32Array(count),keys=new Map(),output=new index.constructor(index.length);
+ let changed=0;
+ for(let i=0;i<index.length;i++){
+  if(i&&i%1536===0)yield;
+  const v=index[i];if(!Number.isInteger(v)||v<0||v>=count)return null;
+  let id=mapped[v];
+  if(id===0){
+   const off=v*8;
+   for(let k=0;k<8;k++)if(!Number.isFinite(vertices[off+k]))return null;
+   let key='';
+   for(let k=0;k<8;k++)key+=words[off+k].toString(16)+',';
+   if(cones!==null)key+=cones[v];
+   const existing=keys.get(key);id=existing??(v+1);if(existing===undefined)keys.set(key,id);
+   mapped[v]=id;
+  }
+  output[i]=id-1;if(output[i]!==v)changed++;
+ }
+ if(!changed)return null;
+ const before16=nativeCacheMisses(index,16),before32=nativeCacheMisses(index,32),after16=nativeCacheMisses(output,16),after32=nativeCacheMisses(output,32);
+ if(after16>=before16||after32>before32)return null;
+ return {index:output,before16,before32,after16,after32,changed};
+}
+export function nativeCacheReorder(index){return consumeNativeWork(nativeCacheReorderSteps(index));}
+function* nativeCacheReorderSteps(index){
+ if(index.length<288||index.length%3||!ArrayBuffer.isView(index))return null;
+ const before16=nativeCacheMisses(index,16),before32=nativeCacheMisses(index,32);
+ let best=null;
+ // Greedy adjacency traversal; bounded block and candidate fan-out keep
+ // load-time work finite. Preserve every oriented triangle and duplicate.
+ for(const blockTriangles of [128,512]){
+  const output=new index.constructor(index.length);
+  for(let off=0;off<index.length;off+=blockTriangles*3){
+   if(off)yield;
+   const n=Math.min(blockTriangles,(index.length-off)/3),adj=new Map(),done=new Uint8Array(n),seen=new Uint32Array(n),cache=[];
+   for(let t=0;t<n;t++)for(let k=0;k<3;k++){const v=index[off+t*3+k];let a=adj.get(v);if(!a)adj.set(v,a=[]);a.push(t);}
+   let first=0;
+   for(let w=0;w<n;w++){
+    while(done[first])first++;
+    let pick=first,score=-1;const epoch=w+1;
+    for(const v of cache){const list=adj.get(v);let remaining=64;for(let i=0;i<list.length&&remaining;i++){
+     const t=list[i];if(done[t]||seen[t]===epoch)continue;seen[t]=epoch;remaining--;
+     let s=0;for(let k=0;k<3;k++){const at=cache.indexOf(index[off+t*3+k]);if(at>=0)s+=32-at;}
+     if(s>score||(s===score&&t<pick)){score=s;pick=t;}
+    }}
+    done[pick]=1;
+    for(let k=0;k<3;k++){const v=index[off+pick*3+k];output[off+w*3+k]=v;const at=cache.indexOf(v);if(at>=0)cache.splice(at,1);cache.unshift(v);if(cache.length>16)cache.pop();}
+   }
+  }
+  const after16=nativeCacheMisses(output,16),after32=nativeCacheMisses(output,32);
+  if(after16>=before16||after32>before32)continue;
+  if(!best||after16+after32<best.after16+best.after32)best={index:output,before16,after16,before32,after32};
+ }
+ return best;
+}
+
+export function nativeReuseInkLighting(fragment){
+ const unique=a=>fragment.split(a).length===2;
+ const main='void main() {',color='gInkCol = inkCol;';
+ const plainHalo='vec3 Tf = normalize(vFaceTan - vWNorm * dot(vFaceTan, vWNorm)), Bf = cross(vWNorm, Tf);';
+ const plainNormal='vec3 T = normalize(vFaceTan - vWNorm * dot(vFaceTan, vWNorm));\n  vec3 Bt = cross(vWNorm, T);';
+ const guardedHalo='vec3 Tf0 = vFaceTan - vWNorm * dot(vFaceTan, vWNorm); float TfL = dot(Tf0, Tf0);\n        vec3 Tf = TfL > 1e-6 ? Tf0 * inversesqrt(TfL) : normalize(cross(abs(vWNorm.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0), vWNorm));\n        vec3 Bf = cross(vWNorm, Tf);';
+ const guardedNormal='vec3 T0 = vFaceTan - vWNorm * dot(vFaceTan, vWNorm); float TL = dot(T0, T0);\n  vec3 T = TL > 1e-6 ? T0 * inversesqrt(TL) : normalize(cross(abs(vWNorm.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0), vWNorm));\n  vec3 Bt = cross(vWNorm, T);';
+ if(!unique(main)||!unique(color))return fragment;
+ const declarations='vec3 iwFaceT=vec3(0.0),iwFaceB=vec3(0.0); float iwInkLuma=0.0;';
+ let out=fragment;
+ if(unique(guardedHalo)&&unique(guardedNormal)&&fragment.indexOf(color)<fragment.indexOf(guardedHalo)){
+  // Production adapters use a lazy, guarded halo tangent and an identical
+  // guarded normal tangent. Compute the latter exactly once before both uses.
+  const common=guardedNormal.replaceAll(/\bT0\b/g,'iwT0').replaceAll(/\bTL\b/g,'iwTL').replace('vec3 T =','iwFaceT =').replace('vec3 Bt = cross(vWNorm, T);','iwFaceB = cross(vWNorm, iwFaceT);');
+  out=out.replace(color,color+'\n'+common).replace(guardedHalo,'vec3 Tf=iwFaceT,Bf=iwFaceB;').replace(guardedNormal,'vec3 T=iwFaceT;vec3 Bt=iwFaceB;');
+ }else if(unique(plainHalo)&&unique(plainNormal)&&fragment.indexOf(plainHalo)<fragment.indexOf(color)){
+  out=out.replace(plainHalo,plainHalo+' iwFaceT=Tf;iwFaceB=Bf;').replace(plainNormal,'vec3 T=iwFaceT;vec3 Bt=iwFaceB;');
+ }
+ if(out.includes('dot(gInkCol, LW)'))out=out.replaceAll('dot(gInkCol, LW)','iwInkLuma').replace(color,color+' iwInkLuma=dot(gInkCol,vec3(0.2126,0.7152,0.0722));');
+ return out===fragment?fragment:out.replace(main,declarations+'\n'+main);
+}
+
 export function nativeInkMaterial(paint, murals, texlib){
  const detail=enableNativePaintDetail(paint);
+ const reuseLighting=nativePerfExperiment('lighting');
  const mat=createLevelMaterial(paint.texture,paint.size,murals,{paint,texlib,nativeInkOverlay:true});
  if(detail)mat.userData.nativePaintDetail=detail;
  mat.transparent=true;mat.depthWrite=false;mat.alphaToCoverage=false;mat.polygonOffset=true;mat.polygonOffsetFactor=-2;mat.polygonOffsetUnits=-2;
@@ -121,6 +412,7 @@ export function nativeInkMaterial(paint, murals, texlib){
    .replace(/\bvFaceData\.x\b/g,'0.0').replace(/\bvFaceData\.y\b/g,'1.0')
    .replace(/\bvFaceFlags\.y\b/g,'0.0').replace(/\bvFaceFlags\.z\b/g,'(-1.0)');
   shader.fragmentShader=specializeNativeInkSurface(shader.fragmentShader);
+  if(reuseLighting){const original=shader.fragmentShader;shader.fragmentShader=nativeReuseInkLighting(original);mat.userData.nativeLightingApplied=shader.fragmentShader!==original;mat.userData.nativeLightingBasis=shader.fragmentShader.includes('vec3 T=iwFaceT;vec3 Bt=iwFaceB;');mat.userData.nativeLightingLuma=shader.fragmentShader.includes('iwInkLuma=dot(gInkCol,');}
   // Ink shading uses dFdx/fwidth. Discarding at the start of a non-uniform
   // fragment quad makes those derivatives undefined at the ink edge. Evaluate
   // shading first, then suppress unpainted fragments before writing colour.
@@ -138,10 +430,12 @@ export function nativeInkMaterial(paint, murals, texlib){
    // Detail pages are matched by the vertex's static plane group, never by distance.
    shader.vertexShader=shader.vertexShader.replace('#include <common>','#include <common>\nattribute float nativeDetailPlane;\nvarying float vNativeDetailPlane;')
     .replace('#include <project_vertex>','#include <project_vertex>\nvNativeDetailPlane = nativeDetailPlane;');
+   shader.vertexShader=detail.decoratePageMaskVertex?.(shader.vertexShader)||shader.vertexShader;
   }
  };
  mat.defaultAttributeValues={...mat.defaultAttributeValues,color:[1,1,1],lightUv:[-1,-1]};
- mat.customProgramCacheKey=()=> 'native-ink-overlay-v12'+(detail?'-detail':'');return mat;
+ mat.userData.nativeLightingReuse=reuseLighting;
+ mat.customProgramCacheKey=()=> 'native-ink-overlay-v12'+(detail?'-detail':'')+(reuseLighting?'-reuse-lighting':'')+(detail?.vertexPageMask?'-page-mask':'');return mat;
 }
 
 export function nativeInkGeometry(level,paint){return consumeNativeWork(nativeInkGeometrySteps(level,paint));}
@@ -215,12 +509,91 @@ function* objectBoundingSphereSteps(g,bounds,prepared){
 
 function releaseArray(){this.array=null;}
 
+// GPU-only exact compaction. Collision/chart arrays and exporter object IDs
+// are never modified. Include the existing normalized cone byte in the key:
+// recomputing cones after welding would change vertex-frequency IBL.
+export function compactNativeDisplayGeometry(g){return consumeNativeWork(compactNativeDisplayGeometrySteps(g));}
+function* compactNativeDisplayGeometrySteps(g){
+ const p=g.getAttribute('position'),n=g.getAttribute('normal'),uv=g.getAttribute('uv'),cone=g.getAttribute('nativeNormalCone'),index=g.index;
+ const inter=p?.data,source=inter?.array,original=index?.array;
+ if(!source||!original||inter.stride!==8||n?.data!==inter||uv?.data!==inter||p.offset!==0||n.offset!==3||uv.offset!==6||
+  Object.prototype.toString.call(source)!=='[object Float32Array]'||p.normalized||n.normalized||uv.normalized||p.count!==source.length/8||Object.keys(g.attributes).some(k=>!['position','normal','uv','nativeNormalCone'].includes(k))||
+  (cone&&(!cone.array||cone.array.BYTES_PER_ELEMENT!==1||!cone.normalized||cone.count!==p.count)))return null;
+ // A bounded open-addressed numeric table avoids one allocated string and
+ // Map entry per vertex (a major transient heap cost on mobile). Store the
+ // first encountered compact index + 1; collisions always compare all nine
+ // fields, including the signed-zero bits and the authored cone byte.
+ const maxUnique=Math.min(p.count,original.length);
+ if(maxUnique<1||maxUnique>1048576||!['[object Uint16Array]','[object Uint32Array]'].includes(Object.prototype.toString.call(original)))return null;
+ let capacity=2;while(capacity<maxUnique*2)capacity*=2;
+ const bits=new Uint32Array(source.buffer,source.byteOffset,source.length),remap=new Int32Array(p.count).fill(-1);
+ const table=new Uint32Array(capacity),unique=new Uint32Array(maxUnique),mask=capacity-1;
+ const narrow=original.BYTES_PER_ELEMENT===2,next=narrow?new Uint16Array(original.length):new Uint32Array(original.length);
+ const coneBytes=cone?.array;let count=0;
+ for(let i=0;i<original.length;i++){
+  if(i&&i%768===0)yield;
+  const old=original[i];if(old>=p.count||(narrow&&old===65535)||old===0xffffffff)return null;
+  let mapped=remap[old];
+  if(mapped<0){
+   const k=old*8,normalCone=coneBytes?coneBytes[old]:255;
+   let h=0x811c9dc5;
+   for(let j=0;j<8;j++)h=Math.imul(h^bits[k+j],16777619);
+   h=Math.imul(h^normalCone,16777619);h^=h>>>16;h=Math.imul(h,0x85ebca6b);h^=h>>>13;h=Math.imul(h,0xc2b2ae35);h^=h>>>16;
+   let slot=h&mask,probes=0;
+   for(;;){
+    const entry=table[slot];
+    if(!entry){mapped=count;unique[count++]=old;table[slot]=mapped+1;break;}
+    const prior=unique[entry-1],a=prior*8;
+    if((!coneBytes||coneBytes[prior]===normalCone)&&bits[a]===bits[k]&&bits[a+1]===bits[k+1]&&bits[a+2]===bits[k+2]&&bits[a+3]===bits[k+3]&&bits[a+4]===bits[k+4]&&bits[a+5]===bits[k+5]&&bits[a+6]===bits[k+6]&&bits[a+7]===bits[k+7]){mapped=entry-1;break;}
+    // An unusual collision cluster falls back to the untouched source.
+    if(++probes>=64)return null;
+    slot=(slot+1)&mask;
+   }
+   remap[old]=mapped;
+  }
+  // Explicitly guard the reserved WebGL2 primitive-restart index.
+  if(narrow&&mapped>=65535)return null;
+  next[i]=mapped;
+ }
+ if(count>=p.count)return null;
+ const packed=narrow?next:compactNativeIndices(next);
+ const before=source.byteLength+original.byteLength+(cone?.array.byteLength||0);
+ const after=count*(32+(cone?1:0))+packed.byteLength;
+ if(after>=before)return null;
+ const out=new Float32Array(count*8),outBits=new Uint32Array(out.buffer),nextCone=cone?new Uint8Array(count):null;
+ for(let i=0;i<count;i++){if(i&&i%768===0)yield;const old=unique[i];outBits.set(bits.subarray(old*8,old*8+8),i*8);if(nextCone)nextCone[i]=cone.array[old];}
+ const nextInter=new THREE.InterleavedBuffer(out,8);nextInter.onUpload(releaseArray);
+ g.setAttribute('position',new THREE.InterleavedBufferAttribute(nextInter,3,0));
+ g.setAttribute('normal',new THREE.InterleavedBufferAttribute(nextInter,3,3));
+ g.setAttribute('uv',new THREE.InterleavedBufferAttribute(nextInter,2,6));
+ if(nextCone){const a=new THREE.BufferAttribute(nextCone,1,true);a.onUpload(releaseArray);g.setAttribute('nativeNormalCone',a);}
+ g.setIndex(new THREE.BufferAttribute(packed,1));
+ // Existing bounds were computed from the full authored stream and remain
+ // conservative; do not change culling or shadow eligibility by compaction.
+ return {before,after,verticesBefore:p.count,verticesAfter:count};
+}
+
+// Admission is evidence-bound. The other stages retain the original renderer
+// until their own strict A/B replays pass; a new source revision also falls back.
+export function nativeRenderOptimizationAdmitted(stage,sourceSha256,settingsQuality,mobile,disabled=false){
+ return !disabled&&
+  stage==='mako'&&sourceSha256==='27f6ed7271c652d7a2f6306ed7ebd9ea46076affd9edecb30d5a607ba4a520ad'&&
+  settingsQuality==='high'&&mobile?.ios===true&&mobile?.ipad===true&&mobile?.touch===true;
+}
+
+// Include every quality profile's actual texture identity and channel
+// policy. No sharing across transparent, cutout or underlay sort groups.
+export function nativeOpaqueMaterialFingerprint(src){
+ return JSON.stringify([src.albedo||null,src.albedo?null:(src.tint||'#c3c3b8'),src.maps?.opacity||null,
+  src.maps?.normal||null,src.maps?.roughness||null,src.maps?.emissive||null,src.channels?.opacity||'g',src.channels?.roughness||'g']);
+}
+
 /** Cull whole source triangles inside large, baked opaque objects. One mesh
  * still submits one draw in the original index order. No positions, normals,
  * UVs, materials or collision data change. Tile bounds include every corner
  * of boundary-crossing triangles, rather than just their centroid. */
-export function installNativeDisplayCulling(mesh,tileSize=16,minTriangles=512){return consumeNativeWork(nativeDisplayCullingSteps(mesh,tileSize,minTriangles));}
-function* nativeDisplayCullingSteps(mesh,tileSize=16,minTriangles=512){
+export function installNativeDisplayCulling(mesh,tileSize=16,minTriangles=512,occlusion=false){return consumeNativeWork(nativeDisplayCullingSteps(mesh,tileSize,minTriangles,occlusion));}
+function* nativeDisplayCullingSteps(mesh,tileSize=16,minTriangles=512,occlusion=false){
  const g=mesh.geometry,p=g.getAttribute('position'),source=g.index?.array;
  if(!source||source.length<minTriangles*3||!Number.isFinite(tileSize)||tileSize<=0)return null;
  // A triangle contributes at most one tile. Its count bounds the final 16-bit representation.
@@ -253,6 +626,9 @@ function* nativeDisplayCullingSteps(mesh,tileSize=16,minTriangles=512){
  // Small/local objects already have the renderer's per-object culling.
  if(tiles.length<2)return null;
  const tileCount=tiles.length,tileSpheres=new Float64Array(tileCount*4),overallBox=new THREE.Box3(),tmpSphere=new THREE.Sphere();
+ const occlusionBoxes=occlusion?tiles.map(({box:b})=>[[b.min.x,b.min.y,b.min.z],[b.max.x,b.max.y,b.max.z]]):null;
+ const occlusionCounts=occlusionBoxes?new Uint32Array(tileCount):null;
+ if(occlusionCounts)for(const id of ids)occlusionCounts[id]+=3;
  for(let i=0;i<tileCount;i++){
   const box=tiles[i].box;
   box.getBoundingSphere(tmpSphere);
@@ -270,6 +646,7 @@ function* nativeDisplayCullingSteps(mesh,tileSize=16,minTriangles=512){
  }
  overallR+=Math.max(1,overallR)*1e-6;
  const tileOf=ids.BYTES_PER_ELEMENT===2||tileCount>65536?ids:new Uint16Array(ids);
+ if(occlusion)mesh.userData.nativeOcclusionTileOf=tileOf;
  // Source exporters usually keep neighbouring triangles together. Store
  // their tile runs once so a camera switch can copy contiguous source spans
  // instead of comparing and assigning every index individually. Highly
@@ -302,13 +679,15 @@ function* nativeDisplayCullingSteps(mesh,tileSize=16,minTriangles=512){
  const view=new THREE.Matrix4(),frustum=new THREE.Frustum();
  const activePlaneNx=new Float64Array(6),activePlaneNy=new Float64Array(6),activePlaneNz=new Float64Array(6),activePlaneC=new Float64Array(6);
  let disposed=false;
- const selectIntoSlot=(slot,camera)=>{
+ const selectIntoSlot=(slot,camera,occlusionGrid=null)=>{
   if(disposed)return false;
   view.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse).multiply(mesh.matrixWorld);
   const e=view.elements;
   let same=slot.valid&&slot.coordinateSystem===camera.coordinateSystem&&slot.reversedDepth===camera.reversedDepth;
   if(same)for(let i=0;i<16;i++)if(!Object.is(e[i],slot.last[i])){same=false;break;}
-  if(same)return false;
+  if(same&&slot.occlusionGrid===occlusionGrid)return false;
+  slot.occlusionGrid=occlusionGrid;
+  slot.occludedIndices=0;
   slot.last.set(e);slot.valid=true;slot.coordinateSystem=camera.coordinateSystem;slot.reversedDepth=camera.reversedDepth;
   frustum.setFromProjectionMatrix(view,camera.coordinateSystem,camera.reversedDepth);
   const planes=frustum.planes,visible=slot.visible;
@@ -337,6 +716,15 @@ function* nativeDisplayCullingSteps(mesh,tileSize=16,minTriangles=512){
     if(on!==visible[i])changed=true;
     visible[i]=on;
    }
+  }
+  if(occlusionGrid){
+   let excluded=0,indices=0;for(let i=0;i<tileCount;i++)if(visible[i]&&occlusionBoxes){
+    if(!mesh.userData.nativeOcclusionProtected?.has(i)&&occlusionGrid.hidden(occlusionBoxes[i])){visible[i]=0;excluded++;indices+=occlusionCounts[i];}
+   }
+   slot.occludedIndices=indices;
+   const metrics=mesh.userData.nativeOcclusionMetrics;
+   if(excluded&&metrics){metrics.occludedTiles+=excluded;metrics.occludedDraws++;metrics.occludedIndices+=indices;}
+   changed=visible.some((v,i)=>v!==slot.previousVisible[i]);
   }
   if(!changed)return false;
   const target=slot.index.array,previousVisible=slot.previousVisible;
@@ -440,7 +828,8 @@ function* nativeDisplayCullingSteps(mesh,tileSize=16,minTriangles=512){
     }
    }
    const activeSlot=slot||primary;
-   selectIntoSlot(activeSlot,c);
+   selectIntoSlot(activeSlot,c,mesh.userData.nativeOcclusionQuery?.(r,s,c)||null);
+   if(activeSlot.occludedIndices&&mesh.userData.nativeOcclusionMetrics)mesh.userData.nativeOcclusionMetrics.activeOccludedIndices+=activeSlot.occludedIndices;
    if(g.index!==activeSlot.index)g.index=activeSlot.index;
    g.setDrawRange(0,activeSlot.drawCount);
   }
@@ -562,20 +951,51 @@ function splitUnderlayIndices(ib,mask){
  for(let t=0;t<mask.length;t++){const k=t*3;if(mask[t]){low[b++]=ib[k];low[b++]=ib[k+1];low[b++]=ib[k+2];}else{main[a++]=ib[k];main[a++]=ib[k+1];main[a++]=ib[k+2];}}
  return main.length?[{ib:main,underlay:false},{ib:low,underlay:true}]:[{ib:low,underlay:true}];
 }
-export function nativeDisplay(data,textures,quality){return consumeNativeWork(nativeDisplaySteps(data,textures,quality));}
-nativeDisplay.create=(data,textures,quality,options)=>consumeNativeWorkAsync(nativeDisplaySteps(data,textures,quality),options);
-function* nativeDisplaySteps(data,textures,quality){
+export function nativeDisplay(data,textures,quality,options={}){return consumeNativeWork(nativeDisplaySteps(data,textures,quality,options));}
+nativeDisplay.optimizationAdmitted=nativeRenderOptimizationAdmitted;
+nativeDisplay.create=(data,textures,quality,options)=>consumeNativeWorkAsync(nativeDisplaySteps(data,textures,quality,options),options);
+function* nativeDisplaySteps(data,textures,quality,{optimization=false}={}){
  let liveTextures=textures;
  const {manifest:m,vertices,indices}=data,group=new THREE.Group(),geometries=[],materials=[],cullers=[],cache=new Map();group.name='native-source-display';
  const shadowFrustums=buildThemeShadowFrustums(m.bounds);
+ const occlusion=nativePerfExperiment('occlusion'),cacheOrder=nativePerfExperiment('cache');
+ const metrics=group.userData.nativePerfMetrics={occlusion,cacheOrder,occluders:0,occludedDraws:0,occludedIndices:0,reorderedMeshes:0,cacheMissesBefore:0,cacheMissesAfter:0};
+ const optimizeIndex=function*(g,allowed){
+  if(!cacheOrder||!allowed)return;
+  metrics.cacheExaminedMeshes=(metrics.cacheExaminedMeshes||0)+1;
+  const a=g.attributes,p=a.position,n=a.normal,u=a.uv,c=a.nativeNormalCone;
+  if(Object.keys(a).some(k=>!['position','normal','uv','nativeNormalCone'].includes(k))||
+     !p?.isInterleavedBufferAttribute||n?.data!==p.data||u?.data!==p.data||
+     p.data.stride!==8||p.offset!==0||n.offset!==3||u.offset!==6||
+     p.itemSize!==3||n.itemSize!==3||u.itemSize!==2||p.normalized||n.normalized||u.normalized||
+     (c&&(c.itemSize!==1||!c.normalized)))return;
+  const result=yield* nativeCacheShareVertexSteps(g.index.array,p.data.array,c?.array??null);
+  if(result){g.setIndex(new THREE.BufferAttribute(result.index,1));metrics.sharedVertexMeshes=(metrics.sharedVertexMeshes||0)+1;metrics.sharedVertexIndices=(metrics.sharedVertexIndices||0)+result.changed;metrics.cacheMissesBefore+=result.before16;metrics.cacheMissesAfter+=result.after16;}
+ };
  let completed=false;
  try{
- const materialSpecs=new Map();
+ const materialSpecs=new Map(),canonical=new Map(),opaqueKeys=new Map(),excludedMaterials=new Set();
+ if(optimization)for(const o of m.objects){
+  if(!o.active)continue;
+  const src=m.materials[o.material]||{};
+  if(o.glass||/_Water$/.test(o.material)||src.hasAlpha||src.maps?.opacity||o.inkUnderlayMask||o.dynamic||o.movable||o.animated)excludedMaterials.add(o.material);
+ }
+ const optimizationMetrics={compactedMeshes:0,verticesRemoved:0,bytesSaved:0,materialAliases:0};
+ function* compact(g,allowed=true){
+  if(!optimization||!allowed)return;
+  const result=yield* compactNativeDisplayGeometrySteps(g);
+  if(result){optimizationMetrics.compactedMeshes++;optimizationMetrics.verticesRemoved+=result.verticesBefore-result.verticesAfter;optimizationMetrics.bytesSaved+=result.before-result.after;}
+ }
  for(const o of m.objects){
   if(!o.active)continue;
   const src=m.materials[o.material]||{},glass=o.glass||/_Water$/.test(o.material),alpha=src.hasAlpha||!!src.maps?.opacity;
   const addKey=underlay=>{
    const key=underlay?o.material+'\u0000ink-underlay':o.material;
+   if(optimization&&!glass&&!alpha&&!underlay&&!excludedMaterials.has(o.material)){
+    const fp=nativeOpaqueMaterialFingerprint(src);
+    if(!opaqueKeys.has(fp))opaqueKeys.set(fp,key);
+    if(opaqueKeys.get(fp)!==key){if(!canonical.has(key)){canonical.set(key,opaqueKeys.get(fp));optimizationMetrics.materialAliases++;}return;}
+   }
    if(!materialSpecs.has(key))materialSpecs.set(key,{key,source:o.material,src,glass,alpha,underlay,sig:nativeMaterialProgramSignature(src,{glass,alpha,underlay})});
   };
   if(o.inkUnderlayMask){
@@ -610,6 +1030,7 @@ function* nativeDisplaySteps(data,textures,quality){
   cache.set(key,{mat,channels,syncChannelProgram,source});materials.push(mat);
  }
 
+ const materialKey=key=>canonical.get(key)||key;
  const slots=[],activeBatches=new Map(),tmpBox=new THREE.Box3(),tmpCenter=new THREE.Vector3(),tmpPt=new THREE.Vector3();
  for(const o of m.objects){
   if(!o.active)continue;const src=m.materials[o.material]||{},glass=o.glass||/_Water$/.test(o.material),alpha=src.hasAlpha||!!src.maps?.opacity;
@@ -633,10 +1054,11 @@ function* nativeDisplaySteps(data,textures,quality){
    const subTexelCaster=Number.isFinite(objSphere.radius)&&objSphere.radius<0.025;
    const castShadow=o.collidable&&!subTexelCaster;
    const receiveShadow=!(o.background&&isOutsideAllShadowFrustums(shadowFrustums,objBox,objSphere));
-   const batchKey=`${o.material}\u0000${castShadow?1:0}\u0000${receiveShadow?1:0}\u0000${alpha?1:0}`;
+   const cell=optimization?`${Math.floor(objSphere.center.x/32)},${Math.floor(objSphere.center.y/32)},${Math.floor(objSphere.center.z/32)}`:'';
+   const batchKey=`${materialKey(o.material)}\u0000${castShadow?1:0}\u0000${receiveShadow?1:0}\u0000${alpha?1:0}${optimization?'\u0000'+cell:''}`;
    let batch=activeBatches.get(batchKey);
    if(!batch||batch.vc+o.vc>=65535){
-    batch={materialKey:o.material,castShadow,receiveShadow,alpha,vc:0,ic:0,items:[]};
+    batch={materialKey:materialKey(o.material),castShadow,receiveShadow,alpha,vc:0,ic:0,items:[]};
     activeBatches.set(batchKey,batch);
     slots.push({type:'batch',batch});
    }
@@ -654,7 +1076,7 @@ function* nativeDisplaySteps(data,textures,quality){
   inter.onUpload(releaseArray);
   for(const {ib,underlay} of parts){
   const key=underlay?o.material+'\u0000ink-underlay':o.material;
-  const mat=cache.get(key).mat;
+  const mat=cache.get(materialKey(key)).mat;
   const g=new THREE.BufferGeometry();
   geometries.push(g);
   const cones=yield* nativeNormalConeSteps(vb,ib);if(cones){g.setAttribute('nativeNormalCone',cones);cones.onUpload(releaseArray);}
@@ -674,14 +1096,19 @@ function* nativeDisplaySteps(data,textures,quality){
   // After the opaque stage it hugs, before the transparent ink overlay.
   if(underlay)mesh.renderOrder=1;
   mesh.receiveShadow=glass?false:(o.background?!isOutsideAllShadowFrustums(shadowFrustums,g.boundingBox,sphere):true);
-  const culler=!glass&&!alpha?yield* nativeDisplayCullingSteps(mesh):null;
+  if(optimization)yield* compact(g,!underMask);
+  else yield* optimizeIndex(g,!glass&&!alpha&&!underMask&&!o.dynamic&&!o.movable&&!o.animated);
+  const culler=!glass&&(!alpha||(optimization&&!underMask&&!o.dynamic&&!o.movable&&!o.animated))?yield* nativeDisplayCullingSteps(mesh,16,512,occlusion&&!alpha):null;
+  mesh.userData.nativeTileCuller=!!culler;
   if(culler)cullers.push(culler);else g.index.onUpload(releaseArray);
   if(glass||alpha){
     // GTAO normal/depth override would turn transparent materials opaque.
     // Always restore the exact source draw range for colour rendering.
     const drawStart=g.drawRange.start,drawCount=g.drawRange.count;
-    mesh.onBeforeRender=(_renderer,scene)=>{
-      if(scene?.overrideMaterial)g.setDrawRange(0,0);
+    const select=mesh.onBeforeRender;
+    mesh.onBeforeRender=function(_renderer,scene,...args){
+      if(culler){select.call(this,_renderer,scene,...args);if(scene?.overrideMaterial)g.setDrawRange(0,0);}
+      else if(scene?.overrideMaterial)g.setDrawRange(0,0);
       else if(g.drawRange.start!==drawStart||g.drawRange.count!==drawCount)g.setDrawRange(drawStart,drawCount);
     };
   }
@@ -710,7 +1137,9 @@ function* nativeDisplaySteps(data,textures,quality){
    mesh.name=o.name;
    mesh.castShadow=batch.castShadow;
    mesh.receiveShadow=batch.receiveShadow;
-   const culler=yield* nativeDisplayCullingSteps(mesh);
+   if(optimization)yield* compact(g);else yield* optimizeIndex(g,true);
+   const culler=yield* nativeDisplayCullingSteps(mesh,16,512,occlusion);
+   mesh.userData.nativeTileCuller=!!culler;
    if(culler)cullers.push(culler);else g.index.onUpload(releaseArray);
    mesh.userData.nativeObject=o;
    group.add(mesh);
@@ -738,7 +1167,9 @@ function* nativeDisplaySteps(data,textures,quality){
    mesh.name=batch.items[0].o.name;
    mesh.castShadow=batch.castShadow;
    mesh.receiveShadow=batch.receiveShadow;
-   const culler=yield* nativeDisplayCullingSteps(mesh);
+   if(optimization)yield* compact(g);else yield* optimizeIndex(g,true);
+   const culler=yield* nativeDisplayCullingSteps(mesh,16,512,occlusion);
+   mesh.userData.nativeTileCuller=!!culler;
    if(culler)cullers.push(culler);else g.index.onUpload(releaseArray);
    mesh.userData.nativeObject=batch.items[0].o;
    mesh.userData.nativeBatchedObjects=batch.items.map(item=>item.o);
@@ -746,8 +1177,9 @@ function* nativeDisplaySteps(data,textures,quality){
    yield;
   }
  }
+ if(occlusion)yield* installNativeOcclusion(group,metrics);
  completed=true;
- return {group,currentTextures(){return liveTextures;},updateTextures(next,quality){
+ return {group,optimizationMetrics:optimization?optimizationMetrics:null,currentTextures(){return liveTextures;},updateTextures(next,quality){
   for(const [name,{mat,channels,syncChannelProgram,source}] of cache){const src=m.materials[source??name]||{},map=next.get(src.albedo)||null,alpha=next.get(src.maps?.opacity)||null,
    normal=quality==='high'?(next.get(src.maps?.normal)||null):null,rough=quality==='high'?(next.get(src.maps?.roughness)||null):null,emissive=quality==='high'?(next.get(src.maps?.emissive)||null):null;
    const changed=mat.map!==map||mat.alphaMap!==alpha||mat.normalMap!==normal||mat.roughnessMap!==rough||mat.emissiveMap!==emissive;
@@ -765,7 +1197,7 @@ function* nativeDisplaySteps(data,textures,quality){
    liveTextures.clear();liveTextures=next;
   }
   next._nativeBorrowed?.clear(); // the new displayed profile now owns all entries
- },dispose(){group.removeFromParent();cullers.forEach(c=>c.dispose());geometries.forEach(g=>g.dispose());materials.forEach(m=>m.dispose());for(const t of new Set(liveTextures.values())){t.image?.close?.();t.dispose();}liveTextures.clear();}};
+ },dispose(retainedTextures=null,keepTextureMap=false){group.removeFromParent();cullers.forEach(c=>c.dispose());geometries.forEach(g=>g.dispose());materials.forEach(m=>m.dispose());for(const t of new Set(liveTextures.values())){if(retainedTextures?.has(t))continue;t.image?.close?.();t.dispose();}if(!keepTextureMap)liveTextures.clear();}};
  }finally{
   if(!completed){group.removeFromParent();cullers.forEach(c=>c.dispose());geometries.forEach(g=>g.dispose());materials.forEach(m=>m.dispose());}
  }
