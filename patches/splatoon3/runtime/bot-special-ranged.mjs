@@ -533,7 +533,7 @@ function hookAimedAtSurface(c,point) {
   return safeFloor(c,dropProbe);
 }
 
-export function driveRangedSpecial(c) {
+export function driveRangedSpecial(c, turfHint = false) {
   if(!RANGED.has(c.special))return false;
   captureNav(c);
   const {actor,intent:it}=c;
@@ -560,7 +560,10 @@ export function driveRangedSpecial(c) {
   const active=c.state?.id===c.special;
   if(!active){
     if(it)it.special=false;
-    const bTgt=c.special==='tentaMissiles'&&!c.enemy&&c.brain?.seeTimer>0&&c.brain?.target&&c.brain.target.team!==actor.team&&!c.brain.target.botBossTarget?c.brain.target:null;
+    const tracked=c.brain?.seeTimer>0?c.brain?.target:null;
+    const remembered=turfHint&&recentLockPoint(c,1.5)?m.rangedSeenTarget:null;
+    const candidate=tracked||remembered;
+    const bTgt=c.special==='tentaMissiles'&&!c.enemy&&candidate?.alive&&candidate.team!==actor.team&&!candidate.botBossTarget?candidate:null;
     const missilePos=bTgt?(recentLockPoint(c,2.5)||recentSighting(c,2.5)||(c.brain.hasLastSeen&&finitePoint(c.brain.lastSeenPos)?c.brain.lastSeenPos:(c.brain.seeTimer>0&&c.brain._trackedTarget&&finitePoint(c.brain._trackedTarget().pos)?c.brain._trackedTarget().pos:null))):null;
     if((!c.enemy&&!missilePos)||((c.special==='tentaMissiles'||c.special==='killerWail')&&c.enemy?.botBossTarget))return true;
     const [near,far,height]=LIMITS[c.special];

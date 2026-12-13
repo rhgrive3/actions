@@ -207,7 +207,7 @@ function covered(ctx, point) {
   }
   return false;
 }
-function choosePoint(ctx, active, noOffset = false) {
+function choosePoint(ctx, active, noOffset = false, turfHint = false) {
   const { actor, special, enemy, distance, visible, brain } = ctx;
   const goal = goalPoint(ctx), allies = localAllies(ctx);
   const seen = visible && finitePoint(enemy?.pos) ? enemy.pos : null;
@@ -220,7 +220,8 @@ function choosePoint(ctx, active, noOffset = false) {
     const ownDrink = actor.s3?.drink && actor.s3.drinkUntil > ctx.world.time + 4;
     const soloPush = !ownDrink && (seen ? distance >= 8 && distance <= 32 :
       !atSpawn && goalDistance >= 8 && goalDistance <= 32);
-    if (!active && ((!mate && !soloPush) || seen && distance < 6)) return null;
+    const pencilRecovery = turfHint && actor.weapon?.id === 's3-charger-pencil' && !seen && !ownDrink && !atSpawn && !actor.weaponRunner?.charging && !(actor.weaponRunner?.catalogState?.rounds > 0);
+    if (!active && ((!mate && !soloPush && !pencilRecovery) || seen && distance < 6)) return null;
     point = toward(ctx, mate?.pos || goal || actor.pos, 2.5);
   } else if (special === 'bubbler') {
     if (!active && (seen ? distance < 4 || distance > 26 :
@@ -386,7 +387,7 @@ function aimPlan(ctx, point) {
   return true;
 }
 
-export function driveSupportSpecial(ctx) {
+export function driveSupportSpecial(ctx, turfHint = false) {
   if (!IDS.has(ctx.special)) return false;
   captureNav(ctx);
   const { actor, intent, state, memory } = ctx;
@@ -453,7 +454,7 @@ export function driveSupportSpecial(ctx) {
     return true;
   }
   if (!pending && (!memory.point || memory.shot !== shot || memory.supportClock >= (memory.replanAt || 0))) {
-    memory.point = choosePoint(ctx, !!state);
+    memory.point = choosePoint(ctx, !!state, false, turfHint);
     memory.shot = shot; memory.replanAt = memory.supportClock + .25;
     memory.centerFallbackTried = false;
   }

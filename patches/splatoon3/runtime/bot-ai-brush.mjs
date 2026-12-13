@@ -61,7 +61,6 @@ export const BRUSH_ARCHETYPES = Object.freeze({
     maxReach: 7.0,
     preferredDist: 2.4,
     aimTolerance: 0.46, // Wide fan forgiveness
-    combatCadenceJitter: 0.012,
     preBufferCd: 0.05,
     zigzagFreq: 1.85,
     zigzagAmp: 1.08,
@@ -97,7 +96,6 @@ export const BRUSH_ARCHETYPES = Object.freeze({
     maxReach: 8.6,
     preferredDist: 3.5,
     aimTolerance: 0.48, // Widest horizontal spread in the game
-    combatCadenceJitter: 0.016,
     preBufferCd: 0.07,
     zigzagFreq: 1.25,
     zigzagAmp: 0.95,
@@ -133,7 +131,6 @@ export const BRUSH_ARCHETYPES = Object.freeze({
     maxReach: 11.4,
     preferredDist: 6.8,
     aimTolerance: 0.24, // Narrower fan than Inkbrush/Octobrush; avoid 23F whiff
-    combatCadenceJitter: 0.014,
     preBufferCd: 0.08,
     zigzagFreq: 0.92,
     zigzagAmp: 0.68,
@@ -215,7 +212,6 @@ function resetBrushTransientState(st, brain) {
   st.sweepPhase = 0;
   st.smoothSweepYaw = 0;
   st.smoothStrafeSign = 0;
-  st.combatPauseT = 0;
   st.combatChaining = false;
   st.combatRollT = 0;
   st.combatRollTransition = false;
@@ -239,7 +235,6 @@ function ensureBrushState(brain, actor) {
       smoothSweepYaw: 0,
       smoothStrafeSign: 0,
       // Combat state
-      combatPauseT: 0,
       combatChaining: false,
       combatRollT: 0,
       combatRollTransition: false,
@@ -449,7 +444,6 @@ export function applyBrushTurfPaint(brain, G, actor, dt, move, wantMove, baseYaw
   // Reset combat-only timers when in turf-paint mode
   st.combatChaining = false;
   st.combatRollT = 0;
-  st.combatPauseT = 0;
 
   if (st.paintPauseT > 0) {
     st.paintPauseT = Math.max(0, st.paintPauseT - stepDt);
@@ -973,9 +967,6 @@ export function applyBrushCombat(brain, G, actor, dt, move, ctx) {
   st.paintRecovering = false;
   st.emergeStuckFrames = 0;
 
-  if (st.combatPauseT > 0) {
-    st.combatPauseT = Math.max(0, st.combatPauseT - stepDt);
-  }
 
   // Single source of truth for sections 2/3/3b/5/6/8 below
   // (DUEL-20261211-BRUSH-EFFREACH: wired through
@@ -1212,19 +1203,11 @@ export function applyBrushCombat(brain, G, actor, dt, move, ctx) {
       return null;
     }
 
-    // Subtle human cadence micro-variation (zero delay when Painbrush is chaining or enemy is point-blank)
-    if (!inKillZone && !st.combatChaining && st.combatPauseT > EPS) {
-      it.fire = false;
-      it.squid = false;
-      return null;
-    }
 
     it.fire = true;
     it.squid = false;
     st.combatChaining = true;
 
-    const jitter01 = 0.5 + 0.5 * triWave(t * 3.3 + ph1 * 1.9);
-    st.combatPauseT = (inKillZone || inReach) ? 0 : jitter01 * arch.combatCadenceJitter;
 
     // Lobbing pitch assist when target is elevated (preserving ctx.wantYaw/wantPitch aimError verbatim!)
     if (dy > 0.65 && arch.elevPitchBias > 0) {
