@@ -2528,6 +2528,18 @@ function iwAdaptSwoop(rel, code) {
       p.y+=0.046*bridge*sstep(1.259,1.288,p.y)*(1-sstep(1.28,1.381,p.y));
       p.z+=0.010*bend;
       p.x-=0.010*bend;
+      // The inner rim turns outward above the eyelid before curling back.
+      // Preserve the lower lock and the graft on both sides of the roll.
+      const recess=sstep(.33,.57,az)*(1-sstep(.66,.88,az))*sstep(1.246,1.286,p.y)*(1-sstep(1.295,1.350,p.y));
+      const arch=sstep(1.265,1.296,p.y);
+      p.x+=(.016+.0082*arch)*recess;
+      p.z+=.016*(1-arch)*recess;
+      // Return the hidden seat of the hem into the scalp. Without it,
+      // the lift peels the inner row off the temple on the far side.
+      if(off<-.004) {
+        const seat=sstep(.12,.40,az)*(1-sstep(.67,.87,az))*sstep(1.205,1.251,p.y);
+        p.z-=.035*seat;
+      }
     }
     if (iwPony && D && D.lod!=='far' && p.z<-.009 && p.y>1.29) {
       // Gather the posterior hair surface towards the elastic. The forward
@@ -2687,7 +2699,7 @@ function iwBuildWaveNape(B,D) {
     // so no teal paint shows between the lifted lining and the forehead. It follows the
     // hairline's rise at the bare temple too, or that stripe of paint shows as a glossy plate.
     code = once(code, 'float hs = el - iwHairline(az) + 0.004;',
-      'float hs = el - iwHairline(az) - uIwBrowLift * 0.415 * smoothstep(0.0,0.75,az) * (1.0-smoothstep(0.56,0.91,az)) - uIwBrowLift * max(0.0, 0.18 * exp(-pow(az / 0.50, 2.0)) - 0.11 * exp(-pow((az - 0.48) / 0.70, 2.0)) - 0.012) - uIwBrowLift * 0.04 * smoothstep(-0.92, -0.40, az) * (1.0 - smoothstep(0.86, 0.96, az)) - uIwBrowLift * 0.07 * exp(-pow((az + 0.70) / 0.22, 2.0)) + 0.004;', 'Wave brow lift painted hairline');
+      'float hs = el - iwHairline(az) - uIwBrowLift * 0.16 * smoothstep(0.72,0.93,az) * (1.0-smoothstep(1.08,1.24,az)) - uIwBrowLift * 0.415 * smoothstep(0.0,0.75,az) * (1.0-smoothstep(0.56,0.91,az)) - uIwBrowLift * max(0.0, 0.18 * exp(-pow(az / 0.50, 2.0)) - 0.11 * exp(-pow((az - 0.48) / 0.70, 2.0)) - 0.012) - uIwBrowLift * 0.04 * smoothstep(-0.92, -0.40, az) * (1.0 - smoothstep(0.86, 0.96, az)) - uIwBrowLift * 0.07 * exp(-pow((az + 0.70) / 0.22, 2.0)) + 0.004;', 'Wave brow lift painted hairline');
     code = once(code, 'float capShadow = smoothstep(-0.09, 0.0, hs) * (1.0 - iwHairP);', 'float capShadow = smoothstep(-0.09 + 0.05 * uIwBrowLift, 0.0, hs) * (1.0 - iwHairP);', 'Wave brow lift narrow contact shadow');
     // Across the brow the hairline under the lifted fringe is the lining's own shaded edge,
     // not a thin teal line between the grey and the skin.
@@ -2776,7 +2788,8 @@ function iwBuildWaveNape(B,D) {
               // diagonal capped by a square corner. Distances in bind space.
               float browTurn=smoothstep(-0.32,0.13,ang)*(1.0-smoothstep(1.01,1.24,ang))*smoothstep(1.165,1.242,vBindPos.y);
               float ridgeX=(vBindPos.x-0.025)/0.096;
-              float arcY=1.370-0.050*ridgeX*ridgeX;
+              float outerBrow=smoothstep(0.072,0.115,vBindPos.x);
+              float arcY=1.370-0.050*ridgeX*ridgeX-0.012*outerBrow;
               float dy=(arcY-vBindPos.y)/sqrt(1.0+1.085*ridgeX*ridgeX);
               float dx=0.121-vBindPos.x-0.007*(1.0-smoothstep(1.22,1.31,vBindPos.y));
               float turn=clamp(0.5+0.5*(dy-dx)/0.033,0.0,1.0);
