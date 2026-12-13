@@ -101,6 +101,23 @@ export class NavGraph {
             const y = n.y + PLAYER.stepUp + PLAYER.radius;
             dropHit = this.physics?.segment?.(_p.set(n.x, y, n.z), _d.set(m.x, y, m.z), dropHit);
             if (dropHit?.hit) continue;
+            // Sweep the same lifted body capsule as the character controller.
+            // Inflating each sample by half the spacing covers intervening
+            // centre positions while preserving the capsule's vertical axis.
+            // This is graph-build work only, never an A* or per-Bot tick cost.
+            if (typeof this.physics?.bodyFits === 'function') {
+              const samples = Math.max(1, Math.ceil(flat / 0.10));
+              const pad = flat / samples * 0.5;
+              let blocked = false;
+              for (let k = 0; k <= samples; k++) {
+                const t = k / samples;
+                _p.set(n.x + (m.x - n.x) * t, n.y, n.z + (m.z - n.z) * t);
+                if (!this.physics.bodyFits(_p, PLAYER.radius + pad, PLAYER.stepUp - pad, PLAYER.height + pad, false, 0)) {
+                  blocked = true; break;
+                }
+              }
+              if (blocked) continue;
+            }
             n.nb.push({ to: mid, cost: flat + 0.8, type: 'drop' });
           }
         }
