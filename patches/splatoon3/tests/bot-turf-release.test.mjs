@@ -108,3 +108,27 @@ for (const id of triples) test(`${id}: finish the active burst when the lane fil
   assert.ok(wr.cooldown > 0);
   assert.equal(a.intent.squid, true);
 });
+
+for (const hz of [30, 60, 120]) {
+  test(`an allied cooler on another floor does not surface a travelling Bot at ${hz} Hz`, () => {
+    for (const height of [-4, 4, 0, 1.2]) {
+      const {a, b, tick, endPaint} = lane('shooter', hz);
+      const reachable = height === 0 || height === 1.2;
+      endPaint();
+      a.form = 'squid';
+      a.intent.squid = true;
+      const stand = {team: a.team, pos: a.pos.clone(), expires: 10, taken: new Set()};
+      stand.pos.y += height;
+      G.projectiles._s3SupportCoolers.push(stand);
+      let surfaced = false;
+      for (let i = 0; i < hz / 2; ++i) {
+        tick();
+        surfaced ||= a.form === 'kid';
+        G.projectiles.update(1 / hz);
+      }
+      assert.equal(stand.taken.has(a), reachable, `actual drink issued at offset ${height}m`);
+      assert.equal(surfaced, reachable, `surfaced for pickup at offset ${height}m`);
+      assert.equal(a.form, 'squid', 'resume swimming instead of holding kid form');
+    }
+  });
+}

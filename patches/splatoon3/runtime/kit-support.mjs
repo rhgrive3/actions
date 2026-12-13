@@ -7,7 +7,7 @@ import { POINT_SENSOR, POINT_SENSOR_SOURCE, pointSensorMarkFrames, pointSensorTh
 import { gearCurve } from './gear.mjs';
 import { buildSubModel, poseSubModel, isSharedGeometry } from './sub-models.mjs';
 import { createTacticooler, disposeSpecialModel } from './special-motion.mjs';
-import { TACTICOOLER, TACTICOOLER_SOURCE, tacticoolerStandFrames, tacticoolerDrinkFrames, drinkEligible, giveDrink, retireDrink } from './support-cooler.mjs';
+import { TACTICOOLER, TACTICOOLER_SOURCE, tacticoolerStandFrames, tacticoolerDrinkFrames, coolerDrinkReachable, drinkEligible, giveDrink, retireDrink } from './support-cooler.mjs';
 import { installTacticoolerGauge, startTacticoolerGauge, endTacticoolerGauge, clearSpecialGaugeLocks, startHeldSpecialGauge, startPendingSpecialGauge } from './tacticooler-gauge.mjs';
 import { installCoolerCollision } from './support-cooler-collision.mjs';
 import { createCoolerFlight, stepCoolerFlight } from './support-cooler-flight.mjs';
@@ -263,6 +263,9 @@ export function installSupportGameplay(api) {
   }
   installTacticoolerGauge({Actor,G});
   installCoolerCollision({Actor,Projectiles,G,THREE,Hit,Physics,PLAYER});
+  Projectiles.prototype.s3CanReachCoolerDrink=function(actor,stand){
+    return coolerDrinkReachable(actor,stand,G.time,PLAYER);
+  };
   const priorSubPrediction=Projectiles.prototype.s3PredictSubTrajectory;
   Projectiles.prototype.s3PredictSubTrajectory=function(actor,options={}){
     const id=options.id||options.kind||actor?.weapon?.sub;

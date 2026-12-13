@@ -204,11 +204,15 @@ function applyTransitChargeCap(actor, rawFamily) {
 function ensureLegalTransitFire(brain, actor, rawFamily, onEnemyInk, offOwnGround = false) {
   const it = actor.intent;
   const wr = actor.weaponRunner;
-  if (wr?.s3ReleaseHold || wr?.streaming || wr?.catalogState?.pending) {
+  const actorName = actor.weapon?.sourceMainActor || actor.weapon?.catalogRecord?.sourceActor || '';
+  // Undercover's continuous trigger keeps its shield open through pellet
+  // startup. A held input is not a new press; never synthesize a hold here.
+  const keepShield = rawFamily === 'brella' && actorName === 'WeaponShelterCompact'
+    && it.fire && actor._prevIntent?.fire && wr?.catalogState?.canopy;
+  if (wr?.s3ReleaseHold || wr?.streaming || (wr?.catalogState?.pending && !keepShield)) {
     it.fire = false;
     return;
   }
-  const actorName = actor.weapon?.sourceMainActor || actor.weapon?.catalogRecord?.sourceActor || '';
   if (rawFamily === 'brella' && actorName !== 'WeaponShelterCompact') {
     it.fire = readyPress(actor);
     return;

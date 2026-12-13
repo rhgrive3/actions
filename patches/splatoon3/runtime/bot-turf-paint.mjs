@@ -1343,6 +1343,22 @@ export function botTurfPitchReady(brain, actor, rawFamily, wantPitch) {
   return brain.aimPitch >= wantPitch - 0.26;
 }
 
+// Near an allied drink, surface only when the kid capsule can actually reach
+// its serving cylinder. The native predicate includes vertical reach and live
+// stand state; legacy contexts without an installed support kit keep the old rule.
+function botCoolerPickupPending(G, actor) {
+  const projectiles = G?.projectiles;
+  const stands = projectiles?._s3SupportCoolers;
+  if (!stands?.length || !actor.pos || actor.s3?.drink) return false;
+  for (let i = 0; i < stands.length; i++) {
+    const stand = stands[i];
+    if (!stand?.pos || stand.team !== actor.team || stand.taken?.has(actor) || !(stand.expires > (G.time || 0))) continue;
+    if (!(Math.hypot(stand.pos.x - actor.pos.x, stand.pos.z - actor.pos.z) < 6.8)) continue;
+    if (!projectiles.s3CanReachCoolerDrink || projectiles.s3CanReachCoolerDrink(actor, stand)) return true;
+  }
+  return false;
+}
+
 /**
  * Applies authentic Splatoon 3 weapon-handling & late-game Turf War mechanics in paint mode:
  * 1. カニ歩き塗り (Lateral strafe painting - MatchGuyのスプラ塾) for non-roller/non-brush weapons while shooting.
@@ -1371,21 +1387,8 @@ export function botApplyTurfPaintMechanics(brain, G, actor, dt, move, wantMove, 
   const cache = brain._turfMultiCache;
   const wr = actor.weaponRunner;
 
-  // 0. Allied available Tacticooler drink pickup: pop up to kid form when within pickup range (< 6.8m)
-  let coolerPending = false;
-  const coolers = G?.projectiles?._s3SupportCoolers;
-  if (coolers && coolers.length && !actor.s3?.drink) {
-    for (let i = 0; i < coolers.length; i++) {
-      const c = coolers[i];
-      if (c && c.pos && actor.pos && c.team === actor.team && !c.taken?.has(actor) && c.expires > (G.time || 0)) {
-        if (Math.hypot(c.pos.x - actor.pos.x, c.pos.z - actor.pos.z) < 6.8) {
-          it.squid = false;
-          coolerPending = true;
-          break;
-        }
-      }
-    }
-  }
+  const coolerPending = botCoolerPickupPending(G, actor);
+  if (coolerPending) it.squid = false;
   brain._coolerPickupPending = coolerPending;
 
   // 1. Suppress arbitrary long paintPause stalls from legacy bot logic when there is turf to paint!
@@ -1640,21 +1643,8 @@ export function botApplyTurfCombatPaint(brain, G, actor, dt, move, wantMove, wan
   const srcActor = actor?.weapon?.sourceMainActor || '';
   const tLeft = resolveMatchTimeLeft(G);
 
-  // 0. Allied available Tacticooler drink pickup: pop up to kid form when within pickup range (< 6.8m)
-  let coolerPending = false;
-  const coolers = G?.projectiles?._s3SupportCoolers;
-  if (coolers && coolers.length && !actor.s3?.drink) {
-    for (let i = 0; i < coolers.length; i++) {
-      const c = coolers[i];
-      if (c && c.pos && actor.pos && c.team === actor.team && !c.taken?.has(actor) && c.expires > (G.time || 0)) {
-        if (Math.hypot(c.pos.x - actor.pos.x, c.pos.z - actor.pos.z) < 6.8) {
-          it.squid = false;
-          coolerPending = true;
-          break;
-        }
-      }
-    }
-  }
+  const coolerPending = botCoolerPickupPending(G, actor);
+  if (coolerPending) it.squid = false;
   brain._coolerPickupPending = coolerPending;
 
   // 1. Buzzer-beater sub throw in combat approach (Curling, Burst, Fizzy)
@@ -2211,7 +2201,11 @@ export function botApplyRefillPuddle(brain, G, actor, dt, family, inkFrac, wantP
   }
 
   // RC-3: Never force dry-ground squid (resources.mjs gives rate=0 on dry squid)
-  it.squid = onOwnInk;
+  // A three-round trigger can cross the refill threshold on round one.
+  // The runner advances it only in kid form. Finish the remaining rounds
+  // before diving, without interrupting an already submerged bot.
+  const finishingBurst = actor.form === 'kid' && wr?.catalogState?.burst > 0;
+  it.squid = onOwnInk && !finishingBurst;
 
   if (onOwnInk) {
     brain._puddleHold = 0;
@@ -2272,7 +2266,7 @@ export function botApplyRefillPuddle(brain, G, actor, dt, family, inkFrac, wantP
   const cd = Number.isFinite(wr?.cooldown) ? wr.cooldown : 0;
   const prevFire = !!actor._prevIntent?.fire;
   const pending = !!(
-    wr?.s3ReleaseHold ||
+    finishingBurst || wr?.s3ReleaseHold ||
     wr?.catalogState?.pending ||
     wr?.catalogState?.melee ||
     (Number.isFinite(wr?.flick) && wr.flick >= 0) ||

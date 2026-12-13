@@ -2338,7 +2338,11 @@ export function applyChargerCombat(brain, G, actor, dt, move, ctx) {
 
     if (canKeepNow && lost > 0.04 && lost <= tuning.keepMaxLost && inkFrac > 0.12) {
       it.fire = true;
-      it.squid = true;
+      // The legacy Splat Charger drops its paid charge and applies a
+      // swim lock if we dive even one tick early. The 98% approach
+      // window is for finishing the charge, not for storing it. The
+      // Goo Tuber still admits partial charge and can dive immediately.
+      it.squid = archetype === 'keeper' || chargeVal >= 1 - 1e-6;
       // Goo Tuber extended keep: gently curve laterally around cover to re-open the sightline
       if (archetype === 'keeper' && move && typeof move.set === 'function') {
         const side = brain.strafeS || (((actor.id || 0) & 1) === 0 ? 0.8 : -0.8);
