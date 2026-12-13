@@ -21,6 +21,8 @@ import { performance } from 'node:perf_hooks';
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
+import { opportunityArm, newOpportunityStats, sampleOpportunity, noteOpportunityVolley, closeOpportunity } from './lib/bot-opportunity-experiment.mjs';
+const EXPERIMENT_ARM = opportunityArm(process.env.INKWAVE_OPPORTUNITY_ARM);
 
 if (!globalThis.crypto) globalThis.crypto = webcrypto;
 
@@ -111,7 +113,7 @@ function newSide() {
     subUses: 0, specialUses: 0,
     cpuMs: 0,
     squidTicksInLos: 0,
-    weaponIdsHit: {},
+    weaponIdsHit: {}, opportunity: newOpportunityStats(),
   };
 }
 
@@ -187,6 +189,7 @@ async function runMatch(task) {
       a.character.getMuzzle = (out) => out.copy(a.pos).add(new THREE.Vector3(0, 1.05, 0)).addScaledVector(a.aimDir, 0.3);
     }
     const b = new f.BotBrain(a, task.difficulty);
+    if (role === 'X' && EXPERIMENT_ARM !== 'base') b._opportunityArm = EXPERIMENT_ARM;
     a.bot = b;
     bots[role] = { role, a, b, team };
   }
@@ -252,7 +255,7 @@ async function runMatch(task) {
       // Group same-tick emissions (multi-arrow / multi-drop) into one volley.
       const prev = lastVolley[role];
       const cur = prev && prev.tick === tick && prev.weapon === ev.weapon ? prev : v;
-      if (cur === v) { volleys.push(v); lastVolley[role] = v; }
+      if (cur === v) { volleys.push(v); lastVolley[role] = v; noteOpportunityVolley(side[role].opportunity, tick); }
       // Some catalogue weapons (e.g. Explosher) push the projectile before emitting
       // weapon:fire in the same tick; bind those same-tick projectiles to this volley.
       const pend = pendingPush[role];
@@ -356,6 +359,17 @@ async function runMatch(task) {
         a.intent.special = false;
       }
     }
+    if (hooks) for (const role of order) {
+      const { a, b } = bots[role];
+      const opp = bots[other(role)].a;
+      const range = Math.max(weaponInfo[role].botRange || 0, weaponInfo[role].range || 0);
+      const visible = Boolean(a.alive && opp.alive && b.target === opp && b.seeTimer > 1 + 1e-9 && b._perception?.visible);
+      const near = visible && range > 0 && Math.hypot(a.pos.x - opp.pos.x, a.pos.z - opp.pos.z) <= range && Math.abs(a.pos.y - opp.pos.y) <= 2;
+      const wr = a.weaponRunner;
+      const busy = Boolean(wr?.charging || wr?.streaming || wr?.rolling || wr?.catalogState?.pending || wr?.s3ReleaseHold || (wr?.cooldown || 0) > 1e-6);
+      const ready = near && b.mode === 'fight' && b.react <= 0 && a.ink >= 20 && !busy && !a.intent.sub && !a.intent.special && !a.specialActive;
+      sampleOpportunity(side[role].opportunity, tick, near, ready, Boolean(a.intent.fire));
+    }
     for (const role of order) bots[role].a.update(STEP);
     G.projectiles.update(STEP);
     G.paint.advanceSimulation(STEP);
@@ -410,6 +424,7 @@ async function runMatch(task) {
     }
   }
 
+  for (const role of roles) closeOpportunity(side[role].opportunity, finalTick + 1);
   // ---- volley / engagement post-processing
   for (const v of volleys) {
     const s = side[v.role];
@@ -462,7 +477,7 @@ async function runMatch(task) {
     matchId: task.matchId, weapon: task.weapon, opponent: task.opponent, noSubSpecial: Boolean(task.noSubSpecial), stage: task.stage, seed: task.seed,
     // Full measurement condition, checked by --resume and bot-duel-compare (review finding, PR #2110).
     difficulty: task.difficulty, targetKills: task.targetKills, maxSeconds: task.maxSeconds, repoSha: task.repoSha ?? null,
-    subjectTeam: task.subjectTeam, winner, durationSec: r3((finalTick + 1) * STEP), timedOut: !winner,
+    opportunityArm: EXPERIMENT_ARM, subjectTeam: task.subjectTeam, winner, durationSec: r3((finalTick + 1) * STEP), timedOut: !winner,
     fingerprint, finalState: fp, weaponInfo, side, paint,
     engagements: engagements.map((e) => ({ ...e, firstVictimState: undefined, durSec: r3((e.lastTick - e.startTick) * STEP) })),
   };
@@ -625,7 +640,7 @@ async function main() {
         const { volleys, hits, timeline, timelineCols, ...rest } = JSON.parse(zlib.gunzipSync(fs.readFileSync(f)));
         // Reuse only a match recorded by the same commit under the same condition; anything else
         // (another checkout, opponent, stage, difficulty, kill target, time limit) is replayed.
-        const same = rest.repoSha === t.repoSha && rest.opponent === t.opponent && rest.stage === t.stage &&
+        const same = rest.opportunityArm === EXPERIMENT_ARM && rest.repoSha === t.repoSha && rest.opponent === t.opponent && rest.stage === t.stage &&
           rest.difficulty === t.difficulty && rest.targetKills === t.targetKills && rest.maxSeconds === t.maxSeconds &&
           Boolean(rest.noSubSpecial) === Boolean(t.noSubSpecial);
         if (same) reused.set(t.matchId, { ...rest, wallMs: 0 });
