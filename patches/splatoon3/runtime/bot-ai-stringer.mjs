@@ -836,6 +836,8 @@ export function applyStringerCombat(brain, G, actor, dt, move, ctx = EMPTY_CTX) 
     }
   }
 
+  const nearWater = w?.id === 's3-stringer-normal' && typeof ctx.triNearWater === 'boolean'
+    ? ctx.triNearWater : typeof brain?._nearWater === 'function' && brain._nearWater(actor, 1.6);
   if (triStringerLaneWatchWanted(brain, actor, ctx)) {
     it.fire = true;
     it.squid = false;
@@ -851,8 +853,6 @@ export function applyStringerCombat(brain, G, actor, dt, move, ctx = EMPTY_CTX) 
   }
 
   // 1. Distance management & organic kiting ("間合い管理・引き撃ち")
-  const nearWater = w?.id === 's3-stringer-normal' && typeof ctx.triNearWater === 'boolean'
-    ? ctx.triNearWater : typeof brain?._nearWater === 'function' && brain._nearWater(actor, 1.6);
   const rushBuffer = closingSpeed > 1.8 ? 0.8 : 0;
   const minSafeDist = (archetype === 'short' ? 9.5 : archetype === 'explosion' ? 11.5 : 11.5) + rushBuffer;
   const prefDist = archetype === 'short' ? range * 0.72 : archetype === 'explosion' ? range * 0.76 : range * 0.74;
