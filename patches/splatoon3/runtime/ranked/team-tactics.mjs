@@ -689,6 +689,7 @@ export function resolveRankedTeamGoal(brain, baseGoal, engine, frame, G) {
   let botMask = 0;
   let aliveCount = 0;
   let botCount = 0;
+  let rosterBotCount = 0;
   let enemyMask = 0;
   let enemyCount = 0;
   const enemyTeam = 1 - team;
@@ -696,20 +697,25 @@ export function resolveRankedTeamGoal(brain, baseGoal, engine, frame, G) {
   const canUseMask = actorsList.length <= 31;
   for (let i = 0; i < actorsList.length; i++) {
     const a = actorsList[i];
-    if (!a || !a.alive) continue;
+    if (!a) continue;
     if (a.team === team) {
+      const isBot = a === actor || a.bot || (a.bot === undefined && a.isLocal !== true && a.isBot !== false);
+      if (isBot) rosterBotCount++;
+      if (!a.alive) continue;
       aliveCount++;
       if (canUseMask) aliveMask |= (1 << i);
-      if (a === actor || a.bot || (a.bot === undefined && a.isLocal !== true && a.isBot !== false)) {
+      if (isBot) {
         botCount++;
         if (canUseMask) botMask |= (1 << i);
       }
-    } else if (a.team === enemyTeam) {
+    } else if (a.alive && a.team === enemyTeam) {
       enemyCount++;
       if (canUseMask) enemyMask |= (1 << i);
     }
   }
-  if (botCount < 2) return clearBrainRole(brain);
+  // Solo and two-bot setups keep standalone fallback; a temporarily depleted
+  // squad still needs a solo tactical plan from the same objective owner.
+  if (botCount === 0 || (botCount < 2 && rosterBotCount < 3)) return clearBrainRole(brain);
 
   const tickRev = Number.isFinite(engine.revision) ? engine.revision : 0;
   // Same simulation tick & roster (requires monotonic clock, non-follower, <=31 actors)

@@ -82,3 +82,19 @@ test('death and reset clear the sighting record',async()=>{
  assert.equal(s.b.hasLastSeen,false);
  assert.deepEqual([s.b.lastSeenPos.x,s.b.lastSeenPos.y,s.b.lastSeenPos.z],[0,0,0]);
 });
+
+test('a lost sighting on another floor is not reached by matching only X/Z', async () => {
+ const f=await setup();
+ for (const y of [3,-3]) {
+  const s=scenario(f,{enemyAt:[0,y,6]});
+  s.step(1); s.b.seeTimer=1; s.b.repath=0; s.paths.length=0;
+  s.a.pos.set(0,0,6);
+  s.e.pos.set(14,0,-10);
+  s.step(1);
+  assert.equal(s.b.target,s.e,'keep the bounded last-seen search on a different floor');
+  assert.deepEqual(s.paths.at(-1),[0,y,6],'route targets the saved floor, never the hidden live position');
+  assert.equal(s.a.intent.fire,false);
+  s.a.pos.set(0,y,6); s.step(1);
+  assert.equal(s.b.target,null,'give up after reaching that floor');
+ }
+});

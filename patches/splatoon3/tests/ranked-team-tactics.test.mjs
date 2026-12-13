@@ -1353,3 +1353,13 @@ test('tactical high-ground buckets and direct snaps exclude a one-way sink', () 
   assert.deepEqual(cache.nearestPlayable([6,3,0]),[6,0,0]);
   assert.deepEqual(nodes.map(n=>n.nb.length),[1,2,0],'read-only graph build');
 });
+
+test('last surviving bot of an actual ranked squad retains a tactical goal', () => {
+ const {allies,brains,engine,frame,G}=makeRankedSetup('zones');
+ const goal={pos:[0,0,0],action:'paint'};
+ assert.ok(resolveRankedTeamGoal(brains[0],goal,engine,frame,G));
+ for (const a of allies.slice(1)) a.alive=false;
+ const result=resolveRankedTeamGoal(brains[0],goal,engine,frame,G);
+ assert.ok(result?.goal,'loss of three teammates does not disable team tactics');
+ assert.notEqual(brains[0]._rankedRole,undefined);
+});

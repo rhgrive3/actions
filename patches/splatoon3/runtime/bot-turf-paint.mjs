@@ -1543,6 +1543,10 @@ export function botApplyTurfPaintMechanics(brain, G, actor, dt, move, wantMove, 
   if (isTurfMode) {
     const spId = actor.weapon?.special;
     const _isLact = actor.weapon?.id === 's3-stringer-short';
+    // Remember incoming intent: only this block's own speculative missile
+    // request may yield to Curling, never an already chosen special.
+    const canYieldMissiles = !it.special && spId === 'tentaMissiles' &&
+      !actor.isLocal && !actor.remote && actor.isBot !== false;
     const _isPencilCooler = actor.weapon?.id === 's3-charger-pencil' && spId === 'tacticooler';
     const isTurfPaintingSpecial = !spId || spId === 'reefslider' || spId === 'booyahBomb' || spId === 'tripleInkstrike' || spId === 'superChump' || spId === 'ultraStamp' || spId === 'storm' || spId === 'inkStorm' || spId === 'tripleSplashdown' || (_isLact && spId === 'tentaMissiles');
     if (_isPencilCooler && timeLeft > 0.5 && !actor.specialActive && typeof actor.specialReady === 'function' && actor.specialReady() && (wr?.catalogState?.rounds || 0) === 0 && !wr?.charging && (inkFrac < 0.42 || timeLeft <= 35)) {
@@ -1585,16 +1589,19 @@ export function botApplyTurfPaintMechanics(brain, G, actor, dt, move, wantMove, 
       inkFrac >= 0.85 &&
       (brain.bombCd || 0) <= 0 &&
       !it.sub &&
-      !it.special &&
+      (!it.special || canYieldMissiles) &&
       !wrBusyForSub &&
       specialAllowsSub(actor) &&
       actor.grounded === true &&
+      // Canonical missiles require a seen or tracked target. With none,
+      // the shared tail will discard the hint without activating anything.
       !brain.target &&
       (brain._s3Alert || 0) <= 0 &&
       cache?.multiActive &&
       cache.effOwn < 0.35 &&
       (typeof brain._pathRemaining === 'function' ? brain._pathRemaining() : 0) >= 10.0
     ) {
+      it.special = false;
       it.sub = true;
       it.squid = false;
       brain.bombCd = 6.0;

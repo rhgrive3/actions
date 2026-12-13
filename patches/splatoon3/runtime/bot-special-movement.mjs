@@ -10,6 +10,12 @@ const _lookOpts = { height: 0.7 };
 const finite = (n, fallback = 0) => Number.isFinite(n) ? n : fallback;
 const finitePoint = p => !!p && Number.isFinite(p.x) && Number.isFinite(p.y) && Number.isFinite(p.z);
 
+// Walk retries may run in the same tick as swim probes. Key both positive
+// and negative movement results by the actual support policy used by safePath.
+export function skipsSpecialGrates({ special, intent, actor }) {
+  return special === 'krakenRoyale' || (special !== 'crabTank' && !!intent?.squid) || actor.form === 'squid';
+}
+
 /** Returns true when no special blocks normal main-weapon usage (either no
  * special is active, Killer Wail 5.1 is past its 40F startup, or Zipcaster is
  * in its 'ready' ground/wall combat phase). */
@@ -59,10 +65,11 @@ export function followNav(ctx, scale = 1, { steerLook = true } = {}) {
   if (!move?.set || !finitePoint(actor?.pos) || length < 0.1 || !Number.isFinite(scale) || !(scale > 0) || typeof ctx.safePath !== 'function') return false;
   const ux = nav.x / length, uz = nav.z / length;
   const now = ctx.world?.time ?? ctx.world?.match?.time;
+  const skipGrates = skipsSpecialGrates(ctx);
   let mc = moveCache.get(actor);
   let canFollow = false;
   if (mc?.follow && Number.isFinite(now) && now >= mc.follow.t && now - mc.follow.t < 0.08 &&
-      mc.follow.level === ctx.world?.level && mc.follow.physics === ctx.world?.physics &&
+      mc.follow.skipGrates === skipGrates && mc.follow.level === ctx.world?.level && mc.follow.physics === ctx.world?.physics &&
       (actor.pos.x - mc.follow.ax) ** 2 + (actor.pos.z - mc.follow.az) ** 2 <= 0.0625 &&
       Math.abs(actor.pos.y - mc.follow.ay) <= 0.2 && ux * mc.follow.ux + uz * mc.follow.uz >= 0.985) {
     canFollow = mc.follow.ok;
@@ -76,7 +83,7 @@ export function followNav(ctx, scale = 1, { steerLook = true } = {}) {
     if (Number.isFinite(now)) {
       if (!mc) { mc = {}; moveCache.set(actor, mc); }
       const f = mc.follow || (mc.follow = {});
-      f.t = now; f.level = ctx.world?.level; f.physics = ctx.world?.physics;
+      f.t = now; f.skipGrates = skipGrates; f.level = ctx.world?.level; f.physics = ctx.world?.physics;
       f.ax = actor.pos.x; f.ay = actor.pos.y; f.az = actor.pos.z;
       f.ux = ux; f.uz = uz; f.ok = canFollow;
     }
@@ -120,10 +127,11 @@ export function strafe(ctx, point = ctx?.enemy?.pos, scale = 1, probe = null) {
   const preferred = memory?.strafeSide || ((finite(actor.slot, finite(actor.nid)) & 1) ? -1 : 1);
   const ux = dx / length, uz = dz / length;
   const now = ctx.world?.time ?? ctx.world?.match?.time;
+  const skipGrates = skipsSpecialGrates(ctx);
   let mc = moveCache.get(actor);
   const cst = mc?.[cacheSlot];
   if (cst && Number.isFinite(now) && now >= cst.t && now - cst.t < 0.08 &&
-      cst.level === ctx.world?.level && cst.physics === ctx.world?.physics &&
+      cst.skipGrates === skipGrates && cst.level === ctx.world?.level && cst.physics === ctx.world?.physics &&
       (actor.pos.x - cst.ax) ** 2 + (actor.pos.z - cst.az) ** 2 <= 0.0625 &&
       Math.abs(actor.pos.y - cst.ay) <= 0.2 && ux * cst.ux + uz * cst.uz >= 0.985 &&
       cst.pref === preferred) {
@@ -146,7 +154,7 @@ export function strafe(ctx, point = ctx?.enemy?.pos, scale = 1, probe = null) {
       if (Number.isFinite(now)) {
         if (!mc) { mc = {}; moveCache.set(actor, mc); }
         const st = mc[cacheSlot] || (mc[cacheSlot] = {});
-        st.t = now; st.level = ctx.world?.level; st.physics = ctx.world?.physics;
+        st.t = now; st.skipGrates = skipGrates; st.level = ctx.world?.level; st.physics = ctx.world?.physics;
         st.ax = actor.pos.x; st.ay = actor.pos.y; st.az = actor.pos.z;
         st.ux = ux; st.uz = uz; st.pref = preferred; st.side = side; st.ok = true;
       }
@@ -158,7 +166,7 @@ export function strafe(ctx, point = ctx?.enemy?.pos, scale = 1, probe = null) {
   if (Number.isFinite(now)) {
     if (!mc) { mc = {}; moveCache.set(actor, mc); }
     const st = mc[cacheSlot] || (mc[cacheSlot] = {});
-    st.t = now; st.level = ctx.world?.level; st.physics = ctx.world?.physics;
+    st.t = now; st.skipGrates = skipGrates; st.level = ctx.world?.level; st.physics = ctx.world?.physics;
     st.ax = actor.pos.x; st.ay = actor.pos.y; st.az = actor.pos.z;
     st.ux = ux; st.uz = uz; st.pref = preferred; st.side = 0; st.ok = false;
   }

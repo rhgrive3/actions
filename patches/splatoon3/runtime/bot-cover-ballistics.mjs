@@ -1185,6 +1185,11 @@ export function evaluateCoverBombTactic(brain, G, actor, snap, it, dt, preProfil
       pool.pitch = candPitch;
       pool.holdT = 0;
       pool.releaseT = 0;
+      // A previous grate timeout may have expired before the weapon booked
+      // it. Its forced-release budget must not consume this new throw.
+      pool.forcedRelease = false;
+      pool.forcedCalls = 0;
+      pool.cancelHeldT = 0;
       pool.phase = 'aim';
       pool.targetX = lx;
       pool.targetY = ly;
