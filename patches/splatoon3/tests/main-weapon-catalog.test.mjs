@@ -490,6 +490,7 @@ test('Tri-Stringer full draw reaches a stationary target at 16 and 22 source uni
     const hits=[];f.G.projectiles.applyHit=(owner,victim,damage)=>{if(owner===a&&victim===enemy)hits.push(damage);};
     for(const p of arrows)for(let t=0;t<40;t++)if(f.G.projectiles._step(p,1/60))break;
     console.log('Tri-Stringer fixed-target',distance,'pitch',pitch,'hits',hits.length,'damage',hits.reduce((a,b)=>a+b,0));
-    assert.ok(hits.length>0,'full draw must reach unobstructed stationary target at '+distance);
+    assert.equal(hits.length,3,'all three converged arrows must hit at '+distance);
+    assert.equal(hits.reduce((sum,dmg)=>sum+dmg,0),105);
   }
 });
