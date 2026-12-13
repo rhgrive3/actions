@@ -1192,15 +1192,20 @@ export function botEvaluateTurfPaint(brain, G, actor, move, wantMove, baseYaw, a
         cache.checkingFlank = true;
         // When aim re-enters a dormant sector, request a fresh probe before shooting.
         if (brain.t - cache.lastSampleT >= 0.18) return false;
-        // regionStats sees through walls. At most one line per side per sample,
-        // from shot height to just above that patch, not a body-width walk test.
+        // regionStats sees through walls. Reuse LOS only for the same ray.
+        // Moving the origin around a wall corner invalidates the cached answer.
         const key = sideYaw > 0 ? 'leftClear' : 'rightClear';
-        if (cache[key] === undefined && typeof G.physics?.los === 'function') {
+        const xKey = sideYaw > 0 ? 'leftClearX' : 'rightClearX';
+        const yKey = sideYaw > 0 ? 'leftClearY' : 'rightClearY';
+        const zKey = sideYaw > 0 ? 'leftClearZ' : 'rightClearZ';
+        if ((cache[key] === undefined || cache[xKey] !== actor.pos.x ||
+            cache[yKey] !== actor.pos.y || cache[zKey] !== actor.pos.z) && typeof G.physics?.los === 'function') {
           _wallProbeFrom.x = actor.pos.x; _wallProbeFrom.y = actor.pos.y + 1.05; _wallProbeFrom.z = actor.pos.z;
           _wallProbeTo.x = sideYaw > 0 ? cache.leftX : cache.rightX;
           _wallProbeTo.y = (sideYaw > 0 ? cache.leftY : cache.rightY) + 0.15;
           _wallProbeTo.z = sideYaw > 0 ? cache.leftZ : cache.rightZ;
           cache[key] = G.physics.los(_wallProbeFrom, _wallProbeTo);
+          cache[xKey] = actor.pos.x; cache[yKey] = actor.pos.y; cache[zKey] = actor.pos.z;
         }
         return cache[key] === true;
       }
