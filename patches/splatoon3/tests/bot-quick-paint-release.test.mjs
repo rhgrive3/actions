@@ -18,10 +18,9 @@ function paint(kind, runner, { need = true, step = 0, hz = 60 } = {}) {
   return { fire: actor.intent.fire, squid: actor.intent.squid, hold: brain._turfHoldKid };
 }
 
-test('Squiffer: a native paint pause must not turn a full paint release into Charge Keep', () => {
-  // A false hold with fire=false lets the turf adapter dive on a long own-ink path.
+for (const kind of ['quick', 'keeper']) test(`${kind}: a paint pause must not turn a full paint release into Charge Keep`, () => {
   for (const hz of [30, 60, 120]) {
-    assert.deepEqual(paint('quick', { charging: true, charge: 1 }, { hz }),
+    assert.deepEqual(paint(kind, { charging: true, charge: 1 }, { hz }),
       { fire: false, squid: false, hold: true });
   }
 });

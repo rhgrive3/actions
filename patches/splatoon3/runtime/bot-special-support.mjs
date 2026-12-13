@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { SUB, SPECIALS } from '../../../src/config.js';
-import { captureNav, followNav, strafe, noteSighting, recentSighting } from './bot-special-movement.mjs';
+import { captureNav, followNav, strafe, noteSighting, recentSighting, skipsSpecialGrates } from './bot-special-movement.mjs';
 import { specialDeviceFlight } from './special-device-flight.mjs';
 import { fidelityThrowVelocity } from './sub-special-fidelity.mjs';
 import { STORM_FLY_GRAVITY, STORM_FLY_AIR_RESIST } from './kit-subs.mjs';
@@ -476,7 +476,8 @@ export function driveSupportSpecial(ctx) {
   const vy = av && Number.isFinite(av.y) ? av.y : 0;
   const vz = av && Number.isFinite(av.z) ? av.z : 0;
   const checkVel = ctx.special !== 'waveBreaker' && ctx.special !== 'tacticooler';
-  const needAimPlan = !ac || ac.point !== point || ac.special !== ctx.special ||
+  const skipGrates = skipsSpecialGrates(ctx);
+  const needAimPlan = !ac || ac.skipGrates !== skipGrates || ac.point !== point || ac.special !== ctx.special ||
     ac.px !== point.x || ac.py !== point.y || ac.pz !== point.z ||
     (ap.x - ac.ax) * (ap.x - ac.ax) + (ap.y - ac.ay) * (ap.y - ac.ay) + (ap.z - ac.az) * (ap.z - ac.az) > 0.16 ||
     (checkVel && (vx - ac.vx) * (vx - ac.vx) + (vy - ac.vy) * (vy - ac.vy) + (vz - ac.vz) * (vz - ac.vz) > 0.25) ||
@@ -494,7 +495,7 @@ export function driveSupportSpecial(ctx) {
       }
     }
     if (!ac) ac = memory.aimCache = { point: null, special: '', px: 0, py: 0, pz: 0, ax: 0, ay: 0, az: 0, vx: 0, vy: 0, vz: 0, at: 0, ok: false, wantPitch: 0 };
-    ac.point = point; ac.special = ctx.special;
+    ac.point = point; ac.special = ctx.special; ac.skipGrates = skipGrates;
     ac.px = point.x; ac.py = point.y; ac.pz = point.z;
     ac.ax = ap.x; ac.ay = ap.y; ac.az = ap.z;
     ac.vx = vx; ac.vy = vy; ac.vz = vz;

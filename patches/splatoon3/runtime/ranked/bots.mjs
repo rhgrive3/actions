@@ -1093,14 +1093,14 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, tea
       (action === 'carry' && a.groundTeam !== 1) ||
       (action === 'defend' && !hasExplicitAim && !alreadyRiding)
     );
-    // A look-out point is not a target. Once posted on allied ink, keep
-    // watching the lane without starting a new firing cycle. Native duels,
-    // refill, transit and painting an uncaptured zone still own their inputs.
-    const watchingZone = engine.mode === 'zones' && action === 'defend' && hasExplicitAim
-      && engine.rule?.state?.controllingTeam === a.team && !brain.target
-      && a.grounded && a.groundTeam === 1 && !a.ground?.grate && move.lengthSq() <= 0.01
+    // A look-out point is not a target. Do not start a speculative shot
+    // cycle while defending an empty lane. Keep actual foot paint, active
+    // charge/stream cycles and the uncaptured zone's paint owner intact.
+    const watchingDefense = action === 'defend' && isLayer1 && !brain.target
+      && (engine.mode !== 'zones' || engine.rule?.state?.controllingTeam === a.team)
+      && a.groundTeam !== 2 && !nativeFootPaint
       && !a.weaponRunner?.charging && !a.weaponRunner?.streaming;
-    if (watchingZone) {
+    if (watchingDefense) {
       // A loaded R-PEN fires on release, not on press.
       it.fire = botHasLoadedPencilRounds(a) && Boolean(a.weaponRunner.catalogState.pressed ?? a._prevIntent?.fire);
       brain._rankedSafePrevFire = it.fire;
@@ -1270,6 +1270,7 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, tea
     if (move.lengthSq() > 0.01) wantYaw = Math.atan2(move.x, move.z);
   }
 
+  const prevMode = brain.mode;
   brain.mode = 'ranked';
   brain._bombAim = false;
   brain._releaseBomb = false;
@@ -1328,7 +1329,7 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, tea
   }
   if (alreadyRiding && !contestSearch) holdGroundedTowerRider(brain, a);
   if (engine.mode === 'clams' && (action === 'collect' || action === 'carry') && !waterBraked
-      && receivingClam(brain, teamPlan, engine, frame, G)) {
+      && receivingClam(brain, teamPlan, engine, frame, G, prevMode)) {
     it.move.set(0, 0, 0);
     brain.mvMag = 0;
     brain.noProg = 0;
@@ -1361,7 +1362,7 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, tea
 // A stationary teammate selected for a pass would immediately accelerate
 // away on its own collect order. Coordinate only actual bot-to-bot passes,
 // without loosening either the velocity check or the native aim gate.
-function receivingClam(brain, teamPlan, engine, frame, G) {
+function receivingClam(brain, teamPlan, engine, frame, G, prevMode) {
   const a = brain.a, state = engine.rule?.state, now = engine.elapsed;
   if (!Number.isFinite(now) || a.bot !== brain || a.isLocal || a.remote || !a.grounded
     || a.groundTeam !== 1 || a.climbing || a.specialActive || a.intent.special || a.intent.jump
@@ -1392,7 +1393,7 @@ function receivingClam(brain, teamPlan, engine, frame, G) {
     if (inv.small !== 7 || !source || source.power || !(source.small >= 1 && source.small <= 3)
         || donor.isLocal || !(a.lastDamage >= 1 && donor.lastDamage >= 1)
         || donor.bot._perception?.hasTarget || !donor.grounded || donor.climbing
-        || a.intent.fire || a.intent.sub || brain.mode === 'refill' || brain.mode === 'retreat'
+        || a.intent.fire || a.intent.sub || prevMode === 'refill' || prevMode === 'retreat'
         || (catchPlan && now >= catchPlan.start && now - catchPlan.start < 1.5)) return false;
     const d = horizontalDistance(donor.pos, a.pos);
     if (!(d >= 3 && d <= 10)) return false;

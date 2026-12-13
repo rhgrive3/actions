@@ -1042,7 +1042,7 @@ export function applyBlasterCombat(brain, G, actor, dt, move, ctx) {
     const offTol = isSblastCloseMode && arch.closeBlastAimOffTol
       ? arch.closeBlastAimOffTol
       : arch.blastAimOffTol;
-    const blastAimed = aimed || (safeDist >= Math.min(sweetMin, deadZone) && safeDist < blastReach && safeOff < offTol);
+    const blastAimed = aimed || (safeDist >= (isSblastCloseMode ? 0 : Math.min(sweetMin, deadZone)) && safeDist < blastReach && safeOff < offTol);
 
     if (postLocked) {
       it.fire = false;

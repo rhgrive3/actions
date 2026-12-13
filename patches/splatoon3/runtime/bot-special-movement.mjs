@@ -12,7 +12,10 @@ const finitePoint = p => !!p && Number.isFinite(p.x) && Number.isFinite(p.y) && 
 
 // Walk retries may run in the same tick as swim probes. Key both positive
 // and negative movement results by the actual support policy used by safePath.
-export function skipsSpecialGrates({ special, intent, actor }) {
+export function skipsSpecialGrates({ special, intent, actor, state }) {
+  // These admissions immediately force kid form; probe the actual
+  // post-activation support policy, not the preceding swim intent.
+  if (!state && (special === 'reefslider' || special === 'ultraStamp' || special === 'bubbler')) return false;
   return special === 'krakenRoyale' || (special !== 'crabTank' && !!intent?.squid) || actor.form === 'squid';
 }
 

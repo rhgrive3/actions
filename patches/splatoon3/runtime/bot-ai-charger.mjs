@@ -1393,8 +1393,8 @@ export function applyChargerTurfPaint(brain, G, actor, dt, move, wantMove, baseY
         it.fire = false;
         it.squid = false;
         // A native paint pause can clear wantPaintNow exactly on the release
-        // frame. Don't let the travel fallback store this full Squiffer shot.
-        if (archetype === 'quick' && ctx?.needPaint && chargeVal >= 1 - 1e-6) ctx.holdKid = true;
+        // frame. Don't let travel fallback store a full charge-keep shot.
+        if ((archetype === 'quick' || archetype === 'keeper') && ctx?.needPaint && chargeVal >= 1 - 1e-6) ctx.holdKid = true;
         brain.paintPause = isBamboo ? 0 : 0.015;
         brain._chargerFullHoldT = 0;
         brain._chargerAimWaitT = 0;
