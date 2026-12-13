@@ -823,6 +823,26 @@ function applyLegalSubCancelIntent(actor, it) {
   }
 }
 
+// Calls (resets, re-applies, aim holds) a forced release may span before the
+// weapon books it; past this the engine did not take it and the wrapper goes.
+const COVER_BOMB_FORCED_RELEASE_MAX_CALLS = 12;
+
+export function keepForcedCoverBombRelease(brain, actor, it) {
+  const active = brain?._coverBomb;
+  if (!active || active.phase !== 'release' || active.forcedRelease !== true) return false;
+  // Booked by the weapon: from here it is an ordinary committed release.
+  if (actor?.weaponRunner?.s3SubReady?.pending) { active.forcedRelease = false; return false; }
+  active.forcedCalls = (active.forcedCalls | 0) + 1;
+  if (active.forcedCalls > COVER_BOMB_FORCED_RELEASE_MAX_CALLS || !Number.isFinite(active.yaw) || !Number.isFinite(active.pitch)) {
+    brain._coverBomb = null;
+    return false;
+  }
+  brain.aimYaw = active.yaw; brain.aimPitch = active.pitch;
+  if (actor) { actor.aimYaw = active.yaw; actor.aimPitch = active.pitch; }
+  if (it) { it.sub = false; it.fire = false; it.squid = false; it.jump = false; }
+  return true;
+}
+
 export function cancelCoverBombHold(brain, actor, it, dt = 0) {
   const active = brain?._coverBomb;
   if (!active) return false;
@@ -830,12 +850,16 @@ export function cancelCoverBombHold(brain, actor, it, dt = 0) {
   const ready = targetActor?.weaponRunner?.s3SubReady;
   if (active.phase === 'release') {
     // Never abort or refund an already-committed release throw; let the engine finish it cleanly.
-    if (ready?.pending) return false;
+    if (ready?.pending) { active.forcedRelease = false; return false; }
     // Thrown and finished: only the wrapper is left.
     if (!ready) {
       brain._coverBomb = null;
       return false;
     }
+    // The grate last-resort release is sent before the weapon books it (the
+    // character update runs after the bot update). A later reset in the same
+    // update must keep that release, not turn it back into a hold.
+    if (keepForcedCoverBombRelease(brain, targetActor, it)) return false;
   }
   // A release the engine has not committed yet is cancelled like a hold: once the
   // wrapper is gone, ranked steering takes over the aim, and an uncancelled release
@@ -856,10 +880,10 @@ export function cancelCoverBombHold(brain, actor, it, dt = 0) {
       // validated arc instead of blocking the main weapon indefinitely.
       active.phase = 'release';
       active.releaseT = 0;
+      active.forcedRelease = true;
+      active.forcedCalls = 0;
       brain.bombCd = Math.max(brain.bombCd || 0, 5.5);
-      brain.aimYaw = active.yaw; brain.aimPitch = active.pitch;
-      targetActor.aimYaw = active.yaw; targetActor.aimPitch = active.pitch;
-      if (it) { it.sub = false; it.fire = false; it.squid = false; it.jump = false; }
+      keepForcedCoverBombRelease(brain, targetActor, it);
       return true;
     }
     if (it) { it.sub = true; it.fire = false; it.squid = false; it.jump = true; }
@@ -877,6 +901,7 @@ export function cancelCoverBombHold(brain, actor, it, dt = 0) {
  */
 export function botCoverReapplySubCancel(brain, it) {
   if (!brain || !it) return false;
+  if (keepForcedCoverBombRelease(brain, brain.a, it)) return true;
   if (brain._coverBomb?.phase === 'cancelHold') {
     it.sub = true; it.fire = false; it.squid = false; it.jump = true;
     return true;

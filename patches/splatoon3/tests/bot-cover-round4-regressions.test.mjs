@@ -7,6 +7,7 @@ import {
   botCoverRankedDuelParams,
   botCoverTailFireGuard,
   botCoverResetSteerState,
+  botCoverHoldCommittedBombAim,
   botCoverUpdatePerception,
 } from '../runtime/bot-cover-combat.mjs';
 import { evaluateCoverPeek } from '../runtime/bot-cover-peek.mjs';
@@ -2220,6 +2221,39 @@ test('a grate cancel hops to cancel in the air; the hold is bounded in seconds a
   const air = { sub: true, fire: false, squid: false, special: false };
   cancelCoverBombHold(brain, actor, air, 1 / 60);
   assert.equal(brain._coverBomb, null); assert.equal(air.sub, false); assert.equal(air.squid, true);
+});
+
+test('a grate last-resort release survives a reset and steering in the same update until the weapon books it', () => {
+  const ready = { pending: false, age: 0.1 };
+  const actor = { alive: true, grounded: true, groundTeam: 0, ground: { hit: true, grate: true }, aimYaw: 1, aimPitch: 0, weaponRunner: { s3SubReady: ready } };
+  const brain = { a: actor, bombCd: 0, aimYaw: 1, aimPitch: 0, _coverBomb: { phase: 'cancelHold', yaw: 0.4, pitch: 0.3, cancelHeldT: 1.49 } };
+  actor.intent = { sub: false, fire: true, squid: false, special: false, jump: true };
+  cancelCoverBombHold(brain, actor, actor.intent, 1 / 60);
+  assert.equal(brain._coverBomb?.phase, 'release');
+  // Ranked objective steering resets cover state in the same update (botCoverResetSteerState).
+  actor.intent.sub = true; actor.intent.squid = true; actor.intent.fire = true;
+  brain.aimYaw = 2; actor.aimYaw = 2;
+  assert.equal(cancelCoverBombHold(brain, actor, actor.intent, 1 / 60), false);
+  assert.equal(brain._coverBomb?.phase, 'release', 'the reset does not turn the release back into a hold');
+  assert.deepEqual([actor.intent.sub, actor.intent.squid, actor.intent.fire], [false, false, false]);
+  assert.equal(actor.aimYaw, 0.4);
+  actor.intent.sub = true; actor.intent.squid = true;
+  assert.equal(botCoverReapplySubCancel(brain, actor.intent), true);
+  assert.deepEqual([actor.intent.sub, actor.intent.squid], [false, false], 'steering keeps the release');
+  brain.aimYaw = 2; actor.aimYaw = 2;
+  assert.equal(botCoverHoldCommittedBombAim(brain, actor), true, 'aim held before the weapon books the throw');
+  assert.equal(actor.aimYaw, 0.4); assert.equal(actor.aimPitch, 0.3);
+  // The weapon books it: an ordinary committed release from here.
+  ready.pending = true;
+  assert.equal(cancelCoverBombHold(brain, actor, actor.intent, 1 / 60), false);
+  assert.equal(brain._coverBomb.forcedRelease, false);
+  assert.equal(botCoverHoldCommittedBombAim(brain, actor), true);
+  // If the weapon never books it, the wrapper is dropped after a bounded number of calls.
+  const stuck = { a: actor, _coverBomb: { phase: 'release', forcedRelease: true, forcedCalls: 0, yaw: 0.4, pitch: 0.3 } };
+  ready.pending = false;
+  let n = 0;
+  while (stuck._coverBomb && n < 100) { botCoverReapplySubCancel(stuck, { sub: true }); n++; }
+  assert.equal(stuck._coverBomb, null); assert.ok(n <= 13, `dropped after ${n} calls`);
 });
 
 test('ranked objective steering cannot undo a cover-bomb cancel (botCoverReapplySubCancel)', () => {

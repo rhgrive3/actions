@@ -22,6 +22,7 @@ import {
   canCatalogLobAtPitch,
   cancelCoverBombHold,
   botCoverReapplySubCancel,
+  keepForcedCoverBombRelease,
   evaluateCoverBombTactic,
   applyAntiJitterDamping,
   computeRankedDuelMaxDist,
@@ -100,7 +101,10 @@ export { botCoverReapplySubCancel };
 export function botCoverHoldCommittedBombAim(brain, actor) {
   const cb = brain?._coverBomb;
   if (!cb || cb.phase !== 'release' || !actor) return false;
-  if (!actor.weaponRunner?.s3SubReady?.pending) return false;
+  // A forced grate release keeps its aim from the update that sends it, before
+  // the weapon has booked it.
+  if (!actor.weaponRunner?.s3SubReady?.pending) return keepForcedCoverBombRelease(brain, actor, actor.intent);
+  cb.forcedRelease = false;
   if (!Number.isFinite(cb.yaw) || !Number.isFinite(cb.pitch)) return false;
   brain.aimYaw = cb.yaw; brain.aimPitch = cb.pitch;
   actor.aimYaw = cb.yaw; actor.aimPitch = cb.pitch;
