@@ -632,15 +632,21 @@ export function driveRangedSpecial(c) {
     if(enemy)keepDistance(c,14,30);
     else roam(c,.7);
     let lockTarget=null;
-    if(enemy){
+    const lockPreview=()=>{
       LOCK_API.Projectiles=c.world?.projectiles?.constructor;
       const preview=tentaMissilesLockPreview(LOCK_API,actor);
       LOCK_API.Projectiles=null;
-      lockTarget=preview?.targets?.includes(target)?target:(preview?.targets?.[0]||null);
+      return preview?.targets||null;
+    };
+    if(enemy){
+      const targets=lockPreview();
+      lockTarget=targets?.includes(target)?target:(targets?.[0]||null);
     }else{
       // A remembered target that has been splatted (public: the top-of-screen
-      // icons grey out) cannot be locked; prepareMissiles would launch nothing.
-      lockTarget=target&&target.alive!==false?target:null;
+      // icons grey out) cannot be locked. The aim stays on its last-seen spot,
+      // and the lock uses whatever the reticle can lock there, as the player's
+      // lock-on display shows it (review 4901464529).
+      lockTarget=target&&target.alive!==false?target:(lockPreview()?.[0]||null);
     }
     const locked=aimed(c,.13)&&!!lockTarget;
     if(m.rangedLockTarget!==lockTarget){m.rangedLockTarget=lockTarget;m.rangedLockTime=0;}

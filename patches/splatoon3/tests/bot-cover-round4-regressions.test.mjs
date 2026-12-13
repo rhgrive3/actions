@@ -12,7 +12,7 @@ import {
 import { evaluateCoverPeek } from '../runtime/bot-cover-peek.mjs';
 import { fidelityThrowVelocity } from '../runtime/sub-special-fidelity.mjs';
 import { evaluateElevationPosture, clampCombatMoveClearance, selectTacticalRetreatGoal } from '../runtime/bot-cover-terrain.mjs';
-import { deriveCombatBallistics, applyAntiJitterDamping, evaluateLobClearance, canCatalogLobAtPitch, evaluateCoverBombTactic, computeRankedDuelMaxDist } from '../runtime/bot-cover-ballistics.mjs';
+import { deriveCombatBallistics, applyAntiJitterDamping, evaluateLobClearance, canCatalogLobAtPitch, evaluateCoverBombTactic, computeRankedDuelMaxDist, cancelCoverBombHold } from '../runtime/bot-cover-ballistics.mjs';
 import { checkLiveMuzzleWallClip, updatePerceptionSnapshot, buildTrackedGhost } from '../runtime/bot-cover-perception.mjs';
 import { adaptBuildSource } from '../../../scripts/inkwave-source-composition.mjs';
 
@@ -2162,4 +2162,30 @@ test('R4-43: _bombHit scratch supports real Physics.raycast vector ops on wall h
   const itFizzy = { fire: false, sub: false, special: false, squid: false };
   const elevPitch = evaluateCoverBombTactic(bFizzy, gOpen, fizzyActor, snapElev, itFizzy, 1 / 60);
   assert.equal(elevPitch, 0.72, 'fizzy gravity-before-drag order must reach y=11.2m perch at pitch 0.72');
+});
+
+test('cover-bomb cancel on a grate keeps holding the sub until off the grate, then cancels with squid (review 4901475597)', () => {
+  const actor = { alive: true, grounded: true, groundTeam: 0, ground: { hit: true, grate: true }, weaponRunner: { s3SubReady: { pending: false, age: 0.1 } } };
+  const brain = { a: actor, _coverBomb: { phase: 'aim', yaw: 0, pitch: 0.3, holdT: 0.1 } };
+  let it = { sub: false, fire: true, squid: false, special: false };
+  assert.equal(cancelCoverBombHold(brain, actor, it), true);
+  assert.equal(it.squid, false, 'no squid form on a grate');
+  assert.equal(it.sub, true, 'the sub stays held so the release does not throw');
+  assert.equal(brain._coverBomb?.phase, 'cancelHold');
+  // Still on the grate next tick: keep holding.
+  it = { sub: false, fire: false, squid: false, special: false };
+  cancelCoverBombHold(brain, actor, it);
+  assert.equal(it.sub, true); assert.equal(it.squid, false);
+  // Off the grate: release with squid, which sub-ready treats as a cancel.
+  actor.ground = { hit: true, grate: false };
+  it = { sub: false, fire: false, squid: false, special: false };
+  assert.equal(cancelCoverBombHold(brain, actor, it), true);
+  assert.equal(brain._coverBomb, null);
+  assert.equal(it.sub, false); assert.equal(it.squid, true);
+  // In the air above a grate the squid cancel is immediate.
+  const air = { ...actor, grounded: false, ground: { hit: false, grate: true } };
+  const airBrain = { a: air, _coverBomb: { phase: 'aim', yaw: 0, pitch: 0.3, holdT: 0.1 } };
+  const airIt = { sub: false, fire: false, squid: false, special: false };
+  cancelCoverBombHold(airBrain, air, airIt);
+  assert.equal(airBrain._coverBomb, null); assert.equal(airIt.squid, true);
 });

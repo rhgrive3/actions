@@ -563,10 +563,6 @@ export function botTrySprinklerTurfThrow(brain, G, actor, inkFrac, cache) {
 }
 
 /**
- * Weapon-safe firing cadence for Ranked Layer 1 actions (barrier, tower riding, aimed defend)
- * where aim & movement stay owned by ranked/bots.mjs, preventing charge/brella/brush lockups.
- */
-/**
  * Ink fraction at or below which ranked objective fire stops (one refill-puddle
  * shot plus a margin): shared by the Layer 1 fire gate below and the Layer 2
  * paint gate in ranked/bots.mjs so the two cannot drift apart.
@@ -584,6 +580,10 @@ export function botHasLoadedPencilRounds(actor) {
   return rawFamily === 'charger' && actorName === 'WeaponChargerPencil' && (actor.weaponRunner?.catalogState?.rounds || 0) > 0;
 }
 
+/**
+ * Weapon-safe firing cadence for Ranked Layer 1 actions (barrier, tower riding, aimed defend)
+ * where aim & movement stay owned by ranked/bots.mjs, preventing charge/brella/brush lockups.
+ */
 export function botSafeRankedFire(brain, actor, dt, inkFrac) {
   if (!actor || !actor.intent) return;
   const it = actor.intent;

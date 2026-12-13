@@ -831,6 +831,15 @@ export function cancelCoverBombHold(brain, actor, it) {
   // wrapper is gone, ranked steering takes over the aim, and an uncancelled release
   // would throw the bomb along an arc nobody validated (review 4899729621).
   // bombCd is left as it is either way.
+  // Squid form on a grate drops through it (review 4901475597), and releasing
+  // without squid would throw: keep holding the sub until the bot is off the
+  // grate, then cancel with squid.
+  if (targetActor && targetActor.alive !== false && !targetActor.superJumpState && !it?.special
+      && targetActor.grounded !== false && targetActor.ground?.grate) {
+    active.phase = 'cancelHold';
+    if (it) { it.sub = true; it.fire = false; it.squid = false; }
+    return true;
+  }
   brain._coverBomb = null;
   applyLegalSubCancelIntent(targetActor, it);
   return true;
@@ -987,6 +996,10 @@ export function evaluateCoverBombTactic(brain, G, actor, snap, it, dt, preProfil
     if (actor.alive === false || actor.superJumpState || actor.climbing || it.special || !specialAllowsSub(actor)) {
       brain._coverBomb = null;
       it.sub = false;
+      return null;
+    }
+    if (active.phase === 'cancelHold') {
+      cancelCoverBombHold(brain, actor, it);
       return null;
     }
     if (active.phase === 'release') {

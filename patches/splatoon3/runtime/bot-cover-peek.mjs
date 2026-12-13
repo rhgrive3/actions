@@ -333,9 +333,8 @@ function fillPeekSide(out, side, clearance, cx, cz, rx, rz, tx, tz, E, backAlong
 
 /**
  * Throttled nearby cover search (<= 5Hz via scanCooldown, max 6 blocks, max 4 candidates).
- * Called ONLY when entering HIDE with no known occluder block. (A slot stagger
- * used to sit here; both callers arrive with hasHide false, so it never applied
- * and was removed: review 4898067648.)
+ * Called when entering HIDE without a usable hide spot: with no known occluder,
+ * or as the fallback when the known occluder's edges give none.
  */
 function findNearbyCoverSpot(st, G, actor, threatPos, opts) {
   const level = G?.level;

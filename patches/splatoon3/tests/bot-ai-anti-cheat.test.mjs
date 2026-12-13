@@ -618,7 +618,7 @@ test('Anti-cheat: static source hygiene gate covers bot-special-* and ranked bot
       // Only the alive read on this exact line is exempt.
       const isMissileLockAliveLine =
         path.basename(file) === 'bot-special-ranged.mjs' &&
-        line.trim() === 'lockTarget=target&&target.alive!==false?target:null;';
+        line.trim() === 'lockTarget=target&&target.alive!==false?target:(lockPreview()?.[0]||null);';
       // Perception-boundary read (db89940d7, nav-routes clause):
       // nav-routes reads brain.target.pos only under targetDirectlySeen
       // (mirrors _trackedTarget: live while seen or freshly acquired with
