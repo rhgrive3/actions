@@ -8446,3 +8446,10 @@ Inkipedia の画像を取得し、目で見た。マップ表示は斜め俯瞰�
 - 既存の薄い坂 `A_central_descent`（タイドウォーター）の下の空間から、水面がわずかに見える場所がある（既存の構造で、今回は未対応）。
 - ケルプラインのデッキ下の z=-12 の直線（38WU）は残っている。
 - 浅くした市場ホール下の梁（0.09）の見た目は、本番ビルドの画面では未確認。
+
+
+### 2026-12-14 Tri-Stringer Bot combat ablation (experiment only)
+
+- Reference: S3 11.3.0 Tri-Stringer (72F full draw, air draw penalty); LACT-450 (34F, no air draw penalty). Bot-specific decisions have no directly recovered retail equivalent.
+- INKWAVE: experiment-only flag on subject Bot; movement removes the redundant common 0.3 input scalar on visible direct combat, hop suppresses random hit-hop during draw/start/release, both combines these; charge separately selects full draw at >=17.5m (original 0.96 +/- noise). Preserve native path ownership, navigation jumps, weapon-specific vertical shot, weapon physics, and aim error. The charge experiment aligns distant retreat-readiness with release charge.
+- Reproduction: fixed-seed 1v1 vs N-ZAP85 and Splattershot, both teams, main only; compare per-arm K/D, hit/damage distance bands, first damage, and deaths. Unit and simulation tests pending; no browser/retail hardware verification or adoption claim. No changes on main.
