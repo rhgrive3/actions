@@ -18,6 +18,7 @@
 import { botRawWeaponFamily } from './bot-turf-paint.mjs';
 import {
   classifyStringerArchetype,
+  triStringerDirectLane,
   computeStringerCombatCharge,
   resolveStringerClusterChargeFrac,
   stringerCombatReleaseCharge,
@@ -161,6 +162,7 @@ export function botNextHitReady(actor, fam, dist = NaN, brain = null) {
     // the measured min(0.5, cluster) rule.
     if (!(wr.charging)) return false;
     const charge = wr.charge || 0;
+    if (triStringerDirectLane(brain, actor, dist)) return charge >= stringerCombatReleaseCharge(brain, actor, dist, 'normal');
     if (Number.isFinite(dist) && classifyStringerArchetype(actor.weapon) === 'explosion') {
       if (dist < STRINGER_CLUSTER_MAX_DIST) {
         const cluster = resolveStringerClusterChargeFrac(actor.weapon, 'explosion');
