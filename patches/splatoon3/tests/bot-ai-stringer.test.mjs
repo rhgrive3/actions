@@ -1125,7 +1125,8 @@ test('Tri-Stringer lane policy keeps visible long-range draw and cannot use hidd
   const brain = {_perception:snap};
   assert.equal(triStringerLaneCharge(brain,actor,16,0.7),1);
   assert.equal(triStringerLaneCharge(brain,actor,11,0.56),0.85);
-  assert.equal(triStringerLaneCharge(brain,actor,8,0.442),0.442);
+  assert.equal(triStringerLaneCharge(brain,actor,8,0.442),0.125);
+  assert.equal(triStringerLaneCharge(brain,actor,8.51,0.442),0.442);
   actor.hp=40; assert.equal(triStringerLaneCharge(brain,actor,11,0.56),0.56);
   actor.hp=100; snap.visible=false; assert.equal(triStringerLaneCharge(brain,actor,16,0.7),0.7);
   snap.visible=true; snap.muzzleClear=false; assert.equal(triStringerDirectLane(brain,actor,16),false);
