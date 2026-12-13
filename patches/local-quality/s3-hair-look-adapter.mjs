@@ -1822,21 +1822,37 @@ function iwAdaptCrest(rel, code) {
     pz-=0.010*hood*gauss(py-0.255,0.058);
     const rollFace=(1-sstep(0.026,0.057,Math.abs(px-0.006)))*gauss(py-0.142,0.041)*sstep(0.213,0.246,pz);
     pz-=rollFace*(0.003+0.19*(px-0.006));
+    // Roll the lip underneath, not forwards into a thin visor. Work in
+    // scalp space so the bowl remains rounded in both side silhouettes.
+    const liftAngle=el-line(az);
+    if(Math.abs(az)<0.55 && liftAngle>0.001 && liftAngle<0.52){
+      // A continuous half-ellipse, sampled from underside to crown. Its
+      // breadth narrows at each temple without removing the undercut.
+      const h=Math.max(0.0,liftAngle-0.016), phi=-1.50+6.45*h;
+      const blend=sstep(0.001,0.035,liftAngle)*(1-sstep(0.31,0.51,liftAngle))*(1-sstep(0.31,0.55,Math.abs(az)));
+      const lat=Math.sin(2.84*az), band=Math.cos(2.84*az);
+      px=lerp(px,0.102*lat,blend);
+      py=lerp(py,0.150+0.072*Math.sin(phi)*(0.23+0.77*band)+0.020*lat,blend);
+      pz=lerp(pz,0.168+0.117*Math.cos(phi)*band-0.016*sstep(0.23,0.34,h)*band,blend);
+    }
+    const pocket=Math.hypot((px-0.009)/0.060,(py-0.159)/0.062);
+    pz-=0.010*(1-sstep(0.36,1.16,pocket))*sstep(0.185,0.218,pz);
     // Round back the projecting lower snout, without moving the coil center
     // or the outer cup registrations in X/Y. The shell stays a continuous cap.
     if (D?.lod !== 'far') {
-      const nose=sstep(0.215,0.281,pz)*gauss(py-0.136,0.052)*(1-sstep(0.080,0.121,Math.abs(px-0.005)));
+      const nose=sstep(0.215,0.281,pz)*gauss(py-0.155,0.083)*(1-sstep(0.080,0.121,Math.abs(px-0.005)));
       const shoulder=sstep(0.210,0.246,pz)*gauss(py-0.196,0.021)*(1-sstep(0.051,0.096,Math.abs(px-0.005)));
-      pz+=0.005*shoulder-0.024*nose;
+      pz-=Math.min(0.024,0.013*shoulder+0.024*nose);
     }
+    // Hollow the front of the roll for its tucked return.
     const ux=(px-0.006)/0.048, uy=(py-0.140-0.03*(pz-0.263))/0.058;
     const coil=Math.hypot(ux,uy), k=sstep(0.198,0.236,pz)*sstep(0.012,0.040,lift);
-    const ridge=Math.pow(0.5+0.5*Math.cos(Math.atan2(uy,ux+1e-5)-8.4*coil),4)*sstep(0.10,0.30,coil)*(1-sstep(0.74,1.0,coil));
+
     const lip=sstep(0.53,0.75,coil)*(1-sstep(0.88,1.11,coil));
     const basin=1-sstep(0.36,0.88,coil);
-    const cup=Math.hypot((px-0.033)/0.020,(0.883*(py-0.267)-0.469*(pz-0.235))/0.023);
-    const knob=(0.0042*sstep(0.45,0.69,cup)*(1-sstep(0.85,1.12,cup))-0.0011*(1-sstep(0.23,0.66,cup)))*sstep(0.176,0.205,pz);
-    const relief=k*(0.0065*lip + 0.0018*ridge - 0.0035*basin)+knob;
+    const cup=Math.hypot((px-0.037)/0.022,(0.81*(py-0.236)-0.59*(pz-0.153))/0.023);
+    const knob=(0.0042*sstep(0.45,0.69,cup)*(1-sstep(0.85,1.12,cup))-0.0011*(1-sstep(0.23,0.66,cup)) )*sstep(0.162,0.193,pz)*sstep(0.186,0.210,py);
+    const relief=k*(0.0065*lip - 0.010*basin)+knob;
     p.set(HEAD_C.x+px+dx*relief-0.754*sideRelief,HEAD_C.y+py+dy*relief-0.657*sideRelief,HEAD_C.z+pz+dz*relief);
   };
   const rows = [], meta = [];
@@ -1847,83 +1863,96 @@ function iwAdaptCrest(rel, code) {
     if (capStart < 0 || capEnd < capStart) throw new Error('INKWAVE Crest cap scope');
     const cap = once(code.slice(capStart,capEnd), `const gd = ${S3_BUNDLES.depth} * sstep(50, 90, nA), dd = new V3();`, `const gd = crest ? 0 : ${S3_BUNDLES.depth} * sstep(50, 90, nA), dd = new V3();`, 'Crest uses envelope not cut grooves');
     code = code.slice(0,capStart)+cap+code.slice(capEnd);
-    code = once(code, 'if (crest) crestProfile(top);', 'if (crest) crestProfile(top,0,Math.PI/2);', 'Crest pole uses raised envelope');
+    code = once(code, 'if (crest) crestProfile(top);', `if (crest) {
+    // Retire alternate dense latitude rings immediately below the pole.
+    // Do not redistribute the brow, temples, rear folds or nape samples.
+    for(const offset of D.lod==='hero' ? [3,1] : D.lod==='game' ? [1] : []) {
+      rows.splice(rows.length-offset,1);
+      meta.splice(meta.length-offset,1);
+    }
+    crestProfile(top,0,Math.PI/2);
+  }`, 'Crest pole and scroll budget');
+
     code = once(code, ' : crest ? (i,j) => j < 4 && Math.abs(-Math.PI + (i+0.5)*TAU/nA) < 0.35 : null;', ' : null;', 'Crest keeps the front hairline closed');
     code = iwCrestRange(code, '  if (!crest) return { geo: g, col };\n', '\n}\n\n// ------------------------------------------------------------------------------------------------\n// Headgear (style.hat).', '  return { geo: g, col };', 'retire separate forehead flap');
     code = iwCrestRange(code, '    const crestWeights = flap ? (q,i) => {\n', '\n  }\n  // ---- brows:', `    const iwCrest = styleIdx === 5 && !hat.rim;
     B.add(geo, { bone:'head', weights:knotWeights, ex:-0.08, uv:true,
       color:(q,i)=>_c.setRGB(col[i*3],col[i*3+1],col[i*3+2]),
-      v3:(q,i)=>iwCrest?[-1,0,1]:[0.012,0,styleIdx===6?1:occ.ao(p.fromBufferAttribute(P,i),n.fromBufferAttribute(N,i))] });`, 'Crest scalp marker');
+      v3:(q,i)=>iwCrest?[-1,0,1]:[0.012,0,styleIdx===6?1:occ.ao(p.fromBufferAttribute(P,i),n.fromBufferAttribute(N,i))] });
+    if (iwCrest && D.lod!=='far') {
+      // Roll the free end through a full turn and back into the grey bed.
+      // This is a tapering tube, not a spiral in the pigment or normal map.
+      const hero=D.lod==='hero', steps=hero?24:13, sides=hero?9:6;
+      const point=(x,y,z)=>new V3(HEAD_C.x+x,HEAD_C.y+y,HEAD_C.z+z);
+      const roll=[], frames=[];
+      for(let j=0;j<steps;j++){
+        const t=j/(steps-1), angle=-0.28+9.14*t;
+        const radius=0.043-0.0375*t;
+        const x=0.014+radius*Math.cos(angle), y=0.145+radius*Math.sin(angle);
+        const z=0.185+0.044*sstep(0.01,0.19,t)+0.006*sstep(0.40,0.74,t)-0.003*sstep(0.87,1,t);
+        const width=0.0185-0.0141*t;
+        const depth=0.025-0.006*t-0.008*sstep(0.84,1,t);
+        const c=point(x,y,z);
+        frames.push(c);
+        roll.push(Array.from({length:sides},(_,i)=>{
+          const a=TAU*i/sides, w=width*Math.cos(a);
+          return point(x+w*Math.cos(angle),y+w*Math.sin(angle),z+depth*Math.sin(a));
+        }));
+      }
+      const root=frames[0].clone().add(new V3(-0.009,-0.004,-0.020));
+      const tip=frames[steps-1].clone().add(new V3(0.000,-0.004,-0.003));
+      const loft=gridGeo(roll,{poles:{start:root,end:tip},outward:HEAD_C});
+      B.add(loft,{bone:'head',ex:-0.08,uv:true,color:(q,i)=>_c.setRGB(0,loft.attributes.uv.getY(i),2),v3:[-1,0.5,1]});
+      // A soft shoulder runs up to a raised lip; the entire centre is a
+      // closed, recessed membrane. One on the crown, one under the flank.
+      const dish=(c,axis,radius)=>{
+        const n=axis.normalize(), u=new V3(0,0,1).cross(n).normalize(), v=n.clone().cross(u);
+        const offset=h=>c.clone().addScaledVector(n,h);
+        const profile=hero?[[0.69,-0.017],[0.92,0.000],[1.0,0.008],[0.87,0.012],[0.68,0.010],[0.48,0.006]]
+                          :[[0.70,-0.018],[1.0,0.006],[0.84,0.012],[0.54,0.007]];
+        const count=hero?14:7;
+        const shell=profile.map(([r,h])=>Array.from({length:count},(_,i)=>{
+          const a=TAU*i/count;
+          return offset(h).addScaledVector(u,r*radius*Math.cos(a)).addScaledVector(v,r*radius*Math.sin(a));
+        }));
+        const tissue=gridGeo(shell,{poles:{start:offset(-0.019),end:offset(0.005)},outward:c});
+        B.add(tissue,{bone:'head',ex:-0.08,uv:true,color:(q,i)=>_c.setRGB(0,i<shell.length*(count+1)?profile[Math.floor(i/(count+1))][0]:0,2),v3:[-1,1,1]});
+      };
+      dish(point(0.036,0.237,0.167),new V3(0.40,0.74,0.53),0.025);
+      dish(point(-0.090,0.129,0.193),new V3(-0.92,-0.30,0.15),0.017);
+    }`, 'Crest scalp marker');
     return once(code, 'const { geo, col, flap } = style.cap?.bob', 'const { geo, col } = style.cap?.bob', 'remove unused flap binding');
   }
   if (rel === 'src/game/character-mats.js') {
     code = iwCrestRange(code, '            if (vHair.x < -0.5) {\n', '            iwGumOn = 1.0; iwGumThin', `            if (vHair.x < -0.5) {
-              // One muted terminal roll, not pale disks down the forehead.
               vec3 q = vBindPos - vec3(0.0,1.214,0.012);
-              vec2 iwCurl = vec2(q.x-0.006,q.y-0.140-0.03*(q.z-0.263))/vec2(0.062,0.070);
-              float d = length(iwCurl);
-              float resolved = 1.0 - smoothstep(0.28,0.85,fwidth(d));
-              // Keep the coil on the forward face; the side walls of the roll stay ink-coloured.
-              vec3 iwFaceN = normalize(cross(dFdx(vBindPos), dFdy(vBindPos)));
-              float iwFront = smoothstep(0.22,0.62,abs(iwFaceN.z));
-              float tip = smoothstep(0.180,0.212,q.z)*smoothstep(0.106,0.126,q.y);
-              float disk=(1.0-smoothstep(0.93,0.99,d))*tip;
-              float rim=smoothstep(0.53,0.75,d)*(1.0-smoothstep(0.88,1.11,d))*tip;
-              float fold=pow(0.5+0.5*cos(atan(iwCurl.y,iwCurl.x+1e-5)-8.4*d),4.0)*smoothstep(0.10,0.30,d)*(1.0-smoothstep(0.74,1.0,d));
               vec3 plum=mix(vec3(0.150,0.100,0.290),tc,0.04);
-              vec3 gleam=mix(vec3(0.075,0.050,0.160),tc,0.04);
-              // The dark treatment follows the rounded flanks of the rolled end;
-              // do not stretch the planar spiral into side terrain.
-              vec2 leftBed=vec2((q.z-0.240)/0.046,(q.y-0.134)/0.045);
-              vec2 rightBed=vec2((q.z-0.241)/0.044,(q.y-0.142)/0.043);
-              float leftWrap=(1.0-smoothstep(0.65,1.13,length(leftBed)))*smoothstep(0.021,0.060,-q.x);
-              float rightWrap=(1.0-smoothstep(0.66,1.14,length(rightBed)))*smoothstep(0.016,0.051,q.x);
-              float wrap=max(leftWrap,rightWrap*0.96)*iwFront;
-              vec3 rind=mix(tc*0.72,vec3(0.360,0.290,0.500),0.30);
-              diffuseColor.rgb=mix(diffuseColor.rgb,rind,0.0*wrap);
-              float hoodD=length(vec2((q.x+0.008)/0.076,(q.y-0.122)/0.053));
-              float lipBelly=(1.0-smoothstep(0.66,1.14,hoodD))*smoothstep(0.201,0.234,q.z)*iwFront;
-              vec3 umber=mix(tc*0.74,vec3(0.400,0.320,0.560),0.40);
-              diffuseColor.rgb=mix(diffuseColor.rgb,umber,0.0*lipBelly);
-              float coreD=(1.0-smoothstep(0.25,0.74,d))*tip;
-              vec3 rimMud=mix(tc,vec3(0.430,0.380,0.600),0.94);
-              diffuseColor.rgb=mix(diffuseColor.rgb,vec3(0.11,0.075,0.17),0.92*disk);
-              float suckR=length(iwCurl*vec2(0.062,0.070))/0.022;
-              float sucker=smoothstep(0.55,0.75,suckR)*(1.0-smoothstep(0.92,1.10,suckR))*tip;
-              diffuseColor.rgb=mix(diffuseColor.rgb,vec3(0.56,0.53,0.64),0.90*sucker);
-              diffuseColor.rgb=mix(diffuseColor.rgb,vec3(0.12,0.08,0.20),0.80*(1.0-smoothstep(0.35,0.60,suckR))*tip);
-              diffuseColor.rgb=mix(diffuseColor.rgb,plum,0.75*coreD);
-              // The rolled end darkens to plum on its underside, below and around the disc.
-              float under=smoothstep(0.172,0.212,q.z)*(1.0-smoothstep(0.090,0.150,q.y))*(1.0-smoothstep(0.065,0.105,abs(q.x)));
-              diffuseColor.rgb=mix(diffuseColor.rgb,mix(vec3(0.20,0.15,0.34),vec3(0.36,0.29,0.52),smoothstep(0.06,0.12,q.y)),0.82*under*(1.0-disk));
-              float rolledEdge=smoothstep(0.53,0.66,d)*(1.0-smoothstep(0.91,1.13,d))*tip*resolved;
-              vec3 edgeAsh=mix(vec3(0.42,0.38,0.52),vec3(0.15,0.11,0.25),smoothstep(0.80,0.98,d));
-              diffuseColor.rgb=mix(diffuseColor.rgb,edgeAsh,0.0*rolledEdge);
-              diffuseColor.rgb=mix(diffuseColor.rgb,vec3(0.36,0.30,0.50),0.70*fold*disk*resolved*smoothstep(0.30,0.45,d));
-              float sx=q.x+0.084, sy=q.y-0.108;
-              vec2 sideUV=vec2((q.z-0.212)/0.016,(-0.657*sx+0.754*sy)/0.013);
-              float sideR=length(sideUV);
-              float sideSeat=(1.0-smoothstep(0.007,0.022,abs(-0.754*sx-0.657*sy)))*smoothstep(0.168,0.186,q.z);
-              float sideKeep=sideSeat*(1.0-smoothstep(0.34,0.86,fwidth(sideR)));
-              float sideRim=smoothstep(0.47,0.69,sideR)*(1.0-smoothstep(0.86,1.14,sideR))*sideKeep;
-              float sideCup=(1.0-smoothstep(0.27,0.88,sideR))*sideKeep;
-              vec3 sideTissue=mix(vec3(0.43,0.38,0.60),tc,0.04);
-              diffuseColor.rgb=mix(diffuseColor.rgb,sideTissue*(0.72+0.28*smoothstep(0.14,0.70,sideR)),0.78*sideCup);
-              diffuseColor.rgb=mix(diffuseColor.rgb,mix(sideTissue,vec3(0.24,0.20,0.29),0.53),0.66*sideRim);
-              iwSaucerLip = 0.23 * rim * resolved;
-              iwSaucerLip=max(iwSaucerLip,0.40*sideRim);
-              iwH+=0.00046*sideRim-0.00042*sideCup;
-              iwH += (0.0007*fold-0.00045)*disk*resolved;
-              iwAO *= 1.0-0.12*disk;
-              vec2 cupUV=vec2(q.x-0.033,0.883*(q.y-0.267)-0.469*(q.z-0.235))/vec2(0.027,0.031);
-              float cupR=min(length(cupUV),length(vec2(q.x+0.040,0.883*(q.y-0.214)-0.469*(q.z-0.200))/vec2(0.019,0.022)));
-              float keep=smoothstep(0.160,0.205,q.z)*(1.0-smoothstep(0.40,0.92,fwidth(cupR)));
-              float cupLip=smoothstep(0.45,0.69,cupR)*(1.0-smoothstep(0.85,1.12,cupR))*keep;
-              float cupDip=(1.0-smoothstep(0.23,0.66,cupR))*keep;
-              diffuseColor.rgb=mix(diffuseColor.rgb,mix(tc,vec3(0.430,0.380,0.600),0.94),0.92*max(cupLip,cupDip));
-              diffuseColor.rgb=mix(diffuseColor.rgb,plum,0.70*cupDip);
-              iwH += 0.0009*cupLip-0.00065*cupDip;
-              iwSaucerLip=max(iwSaucerLip,0.60*cupLip);
+              float t=vGearCol.g;
+              float resolved=1.0-smoothstep(0.20,0.58,fwidth(t));
+              if(vHair.y>0.75){
+                float rim=smoothstep(0.71,0.93,t);
+                vec3 flesh=mix(vec3(0.43,0.39,0.35),tc,0.035);
+                diffuseColor.rgb=mix(flesh*(0.89+0.11*smoothstep(0.12,0.49,t)),mix(tc,vec3(0.140,0.113,0.089),0.61),rim);
+                iwSaucerLip = 0.23 * rim * resolved;
+                iwH=0.0;
+                iwAO=1.0-0.13*rim;
+              }else if(vHair.y>0.25){
+                // Pigment follows the rolled strand from the exposed ash
+                // lining to its violet return, never the screen-space angle.
+                vec3 ash=mix(vec3(0.22,0.18,0.15),tc,0.045);
+                diffuseColor.rgb=mix(ash,vec3(0.115,0.068,0.19),smoothstep(0.34,0.50,t));
+                diffuseColor.rgb=mix(diffuseColor.rgb,ash*0.54,smoothstep(0.88,1.0,t));
+                iwH=0.0;
+                iwAO=0.90;
+              }else{
+                float hood=length(vec2((q.x-0.012)/0.056,(q.y-0.146)/0.056));
+                float forward=smoothstep(0.170,0.206,q.z);
+                float under=forward*(1.0-smoothstep(0.123,0.189,q.y+0.40*q.x))*(1.0-smoothstep(0.070,0.112,abs(q.x)));
+                diffuseColor.rgb=mix(diffuseColor.rgb,vec3(0.123,0.079,0.129),0.84*under);
+                float bed=forward*(1.0-smoothstep(0.85,1.13,hood));
+                diffuseColor.rgb=mix(diffuseColor.rgb,vec3(0.074,0.048,0.066),0.93*bed);
+                iwAO*=1.0-0.22*bed;
+              }
               float shaved=smoothstep(0.082,0.143,abs(q.x))*(1.0-smoothstep(0.094,0.158,q.y))
                            *smoothstep(-0.14,-0.07,q.z)*(1.0-smoothstep(0.080,0.150,q.z));
               float grain=(q.y+0.30*q.z+1.1*q.z*q.z)*510.0;
