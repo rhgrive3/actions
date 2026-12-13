@@ -34,6 +34,20 @@ export function adaptBotWeakWeaponCombat(rel, code, replaceOnce) {
     'bot critical retreat escape feasibility'
   );
 
+  // Tri-Stringer experiment: remove only the redundant common charge movement
+  // scalar on direct combat movement. The weapon controller and Actor still
+  // apply their existing movement limits; routes owned by navigation stay intact.
+  code = replaceOnce(code,
+    "if (a.weaponRunner.charging) move.multiplyScalar(0.3);",
+    "if (a.weaponRunner.charging && !(w.id === 's3-stringer-normal' && (this._triCombatExperiment === 'movement' || this._triCombatExperiment === 'both') && enemyVisible && (!this.path || this.pi >= this.path.length || this._combatDirectTarget === this.target))) move.multiplyScalar(0.3);",
+    'tri-stringer experiment direct movement');
+  // Suppress only the random hit-hop on charge start/draw/release. Do not
+  // touch the weapon controller's intentional vertical shot or traversal jumps.
+  code = replaceOnce(code,
+    "a.grounded && family !== 'charger' && Math.random() < 0.3",
+    "a.grounded && family !== 'charger' && !(w.id === 's3-stringer-normal' && (this._triCombatExperiment === 'hop' || this._triCombatExperiment === 'both') && enemyVisible && (a.weaponRunner.charging || it.fire) && !it.sub && !it.special) && Math.random() < 0.3",
+    'tri-stringer experiment charge hop');
+
   // Wire weak-weapon combat hook right after the fight-mode fire & cover-bomb block
   code = replaceOnce(
     code,
