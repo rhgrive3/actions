@@ -55,13 +55,15 @@ test('no shortened hold for contested paint, a pending action or an unsupported 
   for (const extra of [
     { groundTeam: 0 }, { groundTeam: -1 }, { grounded: false }, { ground: { grate: true } },
     { lastFire: .05, weapon: { inkRecoverStop: .2 } }, { fireBuffer: .01 },
-    { s3: { recoverStopRemaining: .1 } }, { s3: { chargerKeepRecover: .1 } },
+    { s3: { squidSpawn: {} } }, { s3: { recoverStopRemaining: .1 } }, { s3: { chargerKeepRecover: .1 } },
     { s3: { chargerInterruptRecover: .1 } }, { weaponRunner: { s3DodgeInkRemaining: .1 } },
     { bot: { mode: 'fight' } }, { bot: { mode: 'paint', _turfPaintNeedPaint: true } },
     { intent: { squid: true, jump: true } }, { intent: { squid: true, fire: true } },
     ...[{ cooldown: .01 }, { charging: true }, { streaming: true }, { s3Stored: true },
       { s3ReleaseHold: true }, { catalogState: { pending: {} } }, { catalogState: { rounds: 1 } },
-      { busy: () => true }].map(weaponRunner => ({ weaponRunner })),
+      { s3InkRecoverRemaining: .1 }, { catalogState: { stored: {} } },
+      { catalogState: { swingBuffer: .01 } }, { catalogState: { saberReserve: {} } },
+      { catalogState: { canopy: { open: true } } }, { busy: () => true }].map(weaponRunner => ({ weaponRunner })),
   ]) {
     const a = { ...actor(), ...extra };
     stabilizeBotForm(a, STEP);
@@ -71,4 +73,35 @@ test('no shortened hold for contested paint, a pending action or an unsupported 
   a._s3BotForm.t = 0;
   stabilizeBotForm(a, STEP);
   assert.equal(a.intent.squid, false, 'no one-frame re-dive');
+});
+
+test('H3: returning to owned ink must not pause a resumed burst at the 80 ms boundary', async () => {
+  const f = await makeBotSpecialFixture();
+  const { G, THREE } = f, dt = 1 / 50;
+  G.paint.splat(new THREE.Vector3(0, 0, 0), 2, 0, { seed: .5 });
+  for (let i = 0; i < 20; i++) G.paint.advanceSimulation(dt);
+  const id = 's3-shooter-triplemiddle';
+  const a = f.make(CANONICAL_KITS[id].special, 0, [0, 0, 0], id);
+  const b = f.brain(a);
+  a._probeGround();
+  assert.equal(a.groundTeam, 1);
+  a.ink = 10; a.special = 0; a.lastFire = 10;
+  b.mode = 'refill'; b.refillUntil = .84;
+  // First round, an interrupted burst, then four kid ticks. 80 ms is
+  // shorter than H3's 5/60 s between rounds even though recovery expired.
+  for (let frame = 0; frame <= 34; frame++) {
+    G.time = frame * dt;
+    a.intent.fire = frame === 0;
+    a.intent.squid = frame > 0 && (frame < 25 || frame >= 29);
+    stabilizeBotForm(a, dt, false, G);
+    a.update(dt);
+    if (frame === 28) {
+      assert.equal(a.weaponRunner.catalogState.burst, 2);
+      assert.equal(a.s3.recoverStopRemaining, 0);
+      assert.equal(a.weaponRunner.busy(), false);
+    }
+    if (frame === 29) assert.equal(f.rounds.length, 2);
+  }
+  assert.equal(f.rounds.length, 3);
+  assert.equal(a.weaponRunner.catalogState.burst, 0);
 });

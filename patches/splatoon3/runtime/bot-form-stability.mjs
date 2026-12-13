@@ -25,13 +25,16 @@ function safeOwnInkEntry(actor, it) {
       actor.specialActive || it.fire || it.jump || it.special || it.throw || actor.fireBuffer > 0 ||
       b.target || b._coolerPickupPending || b._turfHoldKid) return false;
   const s3 = actor.s3;
-  if (s3?.recoverStopRemaining > 0 || s3?.chargerInterruptRecover > 0 || s3?.chargerKeepRecover > 0 ||
+  if (s3?.squidSpawn || wr.s3InkRecoverRemaining > 0 || s3?.recoverStopRemaining > 0 || s3?.chargerInterruptRecover > 0 || s3?.chargerKeepRecover > 0 ||
       wr.s3DodgeInkRemaining > 0 || wr.s3SplatlingCancelRefillPending || wr.s3ChargerCancelRefillPending ||
       actor.lastFire < Math.max(actor.weapon?.inkRecoverStop ?? BOT_FORM_HOLD, s3?.inkRecoverStop || 0)) return false;
+  // busy() may deliberately allow a dive with a burst or a stored charge.
+  // A shorter travel hold must not take ownership of those transitions.
   const cs = wr.catalogState;
   if (wr.charging || wr.streaming || wr.rolling || wr.s3Stored || wr.s3ReleaseHold ||
       wr.cooldown > 0 || cs?.pending || cs?.melee || cs?.rounds > 0 || cs?.canopyOpen ||
-      wr.busy?.()) return false;
+      cs?.burst > 0 || cs?.stored || cs?.swingBuffer > 0 || cs?.saberReserve ||
+      (cs?.canopy?.open && !cs.canopy.launched) || wr.busy?.()) return false;
   if (b.mode === 'refill') return b.refillUntil > 0;
   // Only the clear-lane case of turf transit, never an upcoming paint sector.
   const c = b._turfMultiCache;
