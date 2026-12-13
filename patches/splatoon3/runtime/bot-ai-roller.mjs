@@ -1125,7 +1125,7 @@ export function applyRollerCombat(brain, G, actor, dt, move, ctx = {}) {
   // 6. Determine combat attack decision (horizontal 1-shot vs jump-vertical mid-range vs corner pre-flick)
   const rollStopLocked = isRollStopMainLocked(wr, G);
   const canBufferNormalHoriz =
-    arch.id === 'normal' &&
+    (arch.id === 'normal' || (brain._opportunityArm === 'buffer' && (arch.id === 'compact' || arch.id === 'hunter'))) &&
     !rollStopLocked &&
     cooldown > EPS &&
     cooldown <= 0.14 &&
@@ -1204,7 +1204,8 @@ export function applyRollerCombat(brain, G, actor, dt, move, ctx = {}) {
       // prefer angled squid approach over exposed standing flicks unless lined up dead-on.
       const normalVertOk = !onOwnInk
         ? vertAimOk
-        : (aimed && off < 0.08 && hpFrac >= 0.70 && dist <= 11.2);
+        : (aimed && off < 0.08 && dist <= 11.2 && (hpFrac >= 0.70 ||
+          (brain._opportunityArm === 'fast-attack' && actor.lastDamage < 0.25 && hpFrac >= 0.34)));
       if (inHorizKill && horizAimOk && canHorizFlick) {
         wantAttack = true;
         wantVertical = false;
@@ -1340,8 +1341,13 @@ export function applyRollerCombat(brain, G, actor, dt, move, ctx = {}) {
   if (dist > arch.preferredCombatDist + 1.2) {
     // Close distance on an angled vector instead of walking straight into gunfire
     const fastNormalClose = arch.id === 'normal' && onOwnInk && dist > arch.horizKillDist && dist <= 11.5;
-    const fwdWeight = dist > arch.vertMaxDist ? 0.86 : (fastNormalClose ? 0.82 : (arch.stealthApproach ? 0.70 : 0.74));
-    const sideWeight = dist > arch.vertMaxDist ? 0.50 : (fastNormalClose ? 0.68 : arch.approachSideBias);
+    // Experiment only: reduce lateral detour on a confirmed safe, direct approach.
+    const directApproach = brain._opportunityArm === 'position' &&
+      (arch.id === 'normal' || arch.id === 'compact') && onOwnInk && enemyVisible &&
+      brain.seeTimer > 1 + 1e-9 && brain._perception?.muzzleClear === true && !ctx.preserveMove &&
+      Math.abs(dy) < 0.9 && dist > arch.horizKillDist && hpFrac >= 0.70;
+    const fwdWeight = directApproach ? 0.95 : dist > arch.vertMaxDist ? 0.86 : (fastNormalClose ? 0.82 : (arch.stealthApproach ? 0.70 : 0.74));
+    const sideWeight = directApproach ? 0.35 : dist > arch.vertMaxDist ? 0.50 : (fastNormalClose ? 0.68 : arch.approachSideBias);
     const mvx = nx * fwdWeight - nz * side * sideWeight;
     const mvz = nz * fwdWeight + nx * side * sideWeight;
     const ml = Math.hypot(mvx, mvz);
