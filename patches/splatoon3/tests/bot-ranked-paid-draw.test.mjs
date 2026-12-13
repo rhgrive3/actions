@@ -1,0 +1,89 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { makeBotSpecialFixture } from './bot-special-fixture.mjs';
+import { stabilizeBotForm } from '../runtime/bot-form-stability.mjs';
+import { botSafeRankedFire } from '../runtime/bot-turf-paint.mjs';
+
+test('ranked tower: a partially paid draw still reaches the planned swing or volley before refilling', async () => {
+  const f = await makeBotSpecialFixture(), { G, THREE } = f;
+  for (const hz of [60, 30, 120]) {
+    for (const [id, start, projectiles] of [
+      ['s3-saber-normal', 16, 1], ['s3-saber-heavy', 16, 1],
+      ['s3-stringer-normal', 12, 3], ['s3-stringer-explosion', 14, 5],
+      ['s3-stringer-short', 12, 3],
+    ]) {
+      G.actors.length = 0; G.projectiles.clear(); f.rounds.length = 0;
+      const a = f.make(f.WEAPONS[id].special, 0, [0, 0, 0], id), b = f.brain(a);
+      a.nid = '0:0'; a.special = 0; a.ink = start;
+      Object.assign(a.ground, { hit: true, block: 0 });
+      f.aim(a, b, new THREE.Vector3(0, 0, 10));
+      G.match.rankedWorld = { towerBlockId: 0 };
+      G.match.mode = 'tower';
+      G.match.ranked = { mode: 'tower',
+        frame: { actors: [{ id: '0:0', team: 0, alive: true, pos: [0, 0, 0] }], inputs: {} },
+        rule: { state: { tower: { x: 0, y: 0, z: 0 } },
+          botGoal: () => ({ action: 'defend', pos: [0, 0, 0], aim: [0, .85, 10] }) } };
+      const dt = 1 / hz, wr = a.weaponRunner;
+      const label = id + ' ' + hz + 'Hz';
+      let released = 0;
+      for (let i = 0; i < 2 * hz && !f.rounds.length; ++i) {
+        G.time = i * dt;
+        b.update(dt);
+        stabilizeBotForm(a, dt, !!b._nativeTraversalHandled, G);
+        if (wr.charging && !a.intent.fire && !released) released = wr.charge;
+        a.update(dt);
+        G.projectiles.update(dt); G.paint.advanceSimulation(dt);
+      }
+      assert.equal(f.rounds.length, projectiles, label + ': exactly one volley');
+      if (projectiles === 1) {
+        assert.equal(wr.catalogState.saberSwing?.key, 'saber-vertical', label);
+      } else {
+        assert.ok(released >= b.chargeRelease, label + ': premature release ' + released);
+      }
+      assert.ok(a.ink > 2, label + ': retain objective reserve');
+    }
+  }
+});
+
+test('ranked draw exception cannot fund a new shot, borrow ink, or override urgent actions', () => {
+  const actor = () => ({
+    weapon: { id: 's3-saber-heavy', sourceMainActor: 'WeaponSaberHeavy', kind: 'splatana', inkFull: 13 },
+    weaponRunner: { charging: true, charge: .8, catalogState: { paid: 12 } },
+    intent: {}, ink: 4,
+  });
+  for (const [change, hold] of [
+    [() => {}, true],
+    [a => { a.weaponRunner.charging = false; }, false],
+    [a => { a.weaponRunner.catalogState.paid = 11; }, false],
+    [a => { a.weaponRunner.catalogState.paid = 9; a.s3 = { modifiers: { inkSaverMain: .8 } }; }, true],
+    [a => { a.weaponRunner.catalogState.pending = {}; }, false],
+    [a => { a.intent.squid = true; }, false],
+    [a => { a.intent.special = true; }, false],
+    [a => { a.intent.sub = true; }, false],
+    [a => { a.lastDamage = .1; }, false],
+    [a => { a.weapon.sourceMainActor = 'WeaponSaberLite'; }, false],
+  ]) {
+    const a = actor();
+    change(a);
+    botSafeRankedFire({ chargeRelease: .975 }, a, 1 / 60, a.ink / 100);
+    assert.equal(a.intent.fire, hold);
+  }
+});
+
+test('only the funded generic long swing needs the exact vertical threshold', () => {
+  const a = {
+    weapon: { id: 's3-saber-normal', sourceMainActor: 'WeaponSaberNormal', kind: 'splatana', inkFull: 11.7 },
+    weaponRunner: { charging: true, charge: .975, catalogState: { paid: 11 } },
+    intent: {}, ink: 60,
+  };
+  const b = { chargeRelease: .96 };
+  botSafeRankedFire(b, a, 1 / 120, .6);
+  assert.equal(a.intent.fire, true, 'finish the final half-frame');
+  a.weaponRunner.charge = 1;
+  botSafeRankedFire(b, a, 1 / 120, .6);
+  assert.equal(a.intent.fire, false, 'release immediately at full charge');
+  b.chargeRelease = .20;
+  a.weaponRunner.charge = .25;
+  botSafeRankedFire(b, a, 1 / 120, .6);
+  assert.equal(a.intent.fire, false, 'explicit short swing remains short');
+});

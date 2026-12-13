@@ -112,6 +112,7 @@ for (const id of triples) test(`${id}: finish the active burst when the lane fil
 for (const hz of [30, 60, 120]) {
   test(`an allied cooler on another floor does not surface a travelling Bot at ${hz} Hz`, () => {
     for (const height of [-4, 4, 0, 1.2]) {
+      G.projectiles.clear();
       const {a, b, tick, endPaint} = lane('shooter', hz);
       const reachable = height === 0 || height === 1.2;
       endPaint();

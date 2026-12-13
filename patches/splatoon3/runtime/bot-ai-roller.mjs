@@ -701,6 +701,12 @@ export function applyRollerTurfPaint(brain, G, actor, dt, move, wantMove, baseYa
     pState.timer = 0;
     if (!coolerPending && onOwnInk && !isSquidLocked(wr, G)) {
       it.squid = true;
+    } else if (arch.paintStyle === 'vert_flick' && ctx?.dryRefillReady && !enemyThreat &&
+        inkFrac >= arch.minHorizFlickInk && inkFrac < minPaintInk && cooldown <= EPS && !actor._prevIntent?.fire) {
+      // A grounded flick makes a refill patch without spending the vertical
+      // painting reserve or walking dry until the recovery latch clears.
+      it.fire = true;
+      it.squid = false;
     }
     return null;
   }

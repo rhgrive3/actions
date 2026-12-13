@@ -108,6 +108,8 @@ const _paintCtxScratch = {
   shapeRightYaw: NaN,
   shapeSpan: 0,
   highGroundDrop: false,
+  dryRefillBand: false,
+  dryRefillReady: false,
 };
 const _wallProbeFrom = { x: 0, y: 0, z: 0 };
 const _wallProbeTo = { x: 0, y: 0, z: 0 };
@@ -595,7 +597,16 @@ export function botSafeRankedFire(brain, actor, dt, inkFrac, move = actor?.inten
   const cd = wr.cooldown || 0;
   // R-PEN rounds already loaded fire without more ink (review 4899729623).
   const loadedPencil = botHasLoadedPencilRounds(actor);
-  if (!loadedPencil && (!Number.isFinite(inkFrac) || inkFrac <= botMinSafeInkFrac(w))) {
+  // The catalogue charges ink incrementally. Applying the start-of-shot
+  // floor to the remaining tank alone turns paid vertical swings into weak
+  // taps and releases long volleys before their first ring. Keep the >2
+  // point objective reserve used by steerRanked, even after a full charge.
+  const vertical = actorName === 'WeaponSaberNormal' || actorName === 'WeaponSaberHeavy';
+  const canFinishDraw = (vertical || rawFamily === 'stringer') && wr.charging && !pending &&
+    !it.squid && !it.special && !it.sub && (actor.lastDamage ?? Infinity) >= .25 &&
+    wr.catalogState?.paid > 0 && Number.isFinite(w.inkFull) &&
+    wr.catalogState.paid + actor.ink > 2 + w.inkFull * (actor.s3?.modifiers?.inkSaverMain ?? 1) / (w.inkTankScale || 1) + 1e-6;
+  if (!loadedPencil && (!Number.isFinite(inkFrac) || (!canFinishDraw && inkFrac <= botMinSafeInkFrac(w)))) {
     it.fire = false;
     return;
   }
@@ -630,7 +641,9 @@ export function botSafeRankedFire(brain, actor, dt, inkFrac, move = actor?.inten
     // Keep long shots charged; only wide, nearby barriers get the LACT fan,
     // even though every real BotBrain has a finite generic chargeRelease.
     const shortFan = actorName === 'WeaponStringerShort' && barrierDist <= 6.5;
-    const release = shortFan ? 0.16 : Number.isFinite(brain?.chargeRelease) ? brain.chargeRelease : 0.95;
+    const target = Number.isFinite(brain?.chargeRelease) ? brain.chargeRelease : 0.95;
+    // Even 99% is a horizontal swing, not a weaker vertical one.
+    const release = shortFan ? 0.16 : vertical && canFinishDraw && target >= .95 ? 1 : target;
     it.fire = !(wr.charging && (wr.charge || 0) >= release);
     brain._rankedSafePrevFire = !!it.fire;
     return;
@@ -1443,6 +1456,14 @@ export function botApplyTurfPaintMechanics(brain, G, actor, dt, move, wantMove, 
   _paintCtx.shapeRightYaw = shapeActive ? wrapAngle(baseYaw + (cache.shapeRightOff || 0)) : baseYaw;
   _paintCtx.shapeSpan = shapeActive ? (cache.shapeSpan || 0) : 0;
   _paintCtx.highGroundDrop = brain._turfHighGroundDrop === true;
+  // A single safe puddle can cost less than the normal painting reserve.
+  // Leave lower ink to the refill owner and never restart an active ink lock.
+  _paintCtx.dryRefillBand = (rawFamily === 'brush' || rawFamily === 'roller') &&
+    !_paintCtx.rankedMode && !_paintCtx.preserveAim && !brain.target && !coolerPending &&
+    actor.grounded === true && actor.groundTeam === 0 && !actor.ground?.grate && !it.jump &&
+    inkFrac >= botRefillThresholds(actor.weapon, rawFamily).enterFrac;
+  _paintCtx.dryRefillReady = _paintCtx.dryRefillBand &&
+    actor.lastFire >= Math.max(actor.weapon?.inkRecoverStop || 0, actor.s3?.inkRecoverStop || 0);
 
   let aimOut = null;
   if (rawFamily === 'charger') {

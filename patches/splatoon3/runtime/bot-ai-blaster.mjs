@@ -1006,19 +1006,6 @@ export function applyBlasterCombat(brain, G, actor, dt, move, ctx) {
     const mvz = -nz * backWeight + nx * side * strafeWeight;
     const ml = Math.hypot(mvx, mvz);
     if (ml > 0.01) setMoveXZ(move, mvx / ml, mvz / ml);
-
-    // S-BLAST '92/'91: jump-fire switches to short-range wide-blast mode when rushed
-    if (
-      isSblastCloseMode &&
-      enemyVisible &&
-      actor.grounded &&
-      st.combatJumpCd <= 0 &&
-      cooldown <= 0.08 &&
-      !isNearWaterSafe(brain, actor, 1.6)
-    ) {
-      it.jump = true;
-      st.combatJumpCd = 0.68 + 0.18 * (0.5 + 0.5 * breathWave);
-    }
   } else if (safeDist > sweetMax) {
     // Out of optimal airburst zone: swim in on own ink when not firing (追い撃ち)
     if (onOwnInk && !postLocked && (!it.fire || cooldown > arch.combatSwimCdMin)) {
@@ -1058,6 +1045,14 @@ export function applyBlasterCombat(brain, G, actor, dt, move, ctx) {
     } else if (canEngage && blastAimed) {
       it.fire = true;
       it.squid = false;
+      // S-BLAST selects the short shot at emission, after startup. Jumping
+      // on sight can spend the jump before a turning bot fires and lands.
+      // Use this branch's own trigger, not fire inherited from another layer.
+      if (isSblastCloseMode && actor.grounded && st.combatJumpCd <= 0 &&
+          cooldown <= 0.08 && !isNearWaterSafe(brain, actor, 1.6)) {
+        it.jump = true;
+        st.combatJumpCd = 0.68 + 0.18 * (0.5 + 0.5 * breathWave);
+      }
     } else if (!canEngage || safeDist >= blastReach) {
       it.fire = false;
     }
