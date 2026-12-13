@@ -873,6 +873,86 @@ test('ext7b: ranked Ink Vac at a water edge departs via the detour after droppin
   assert.ok(actor.pos.z > 1.5, `bot must depart along the detour (pos=${actor.pos.x.toFixed(2)},${actor.pos.z.toFixed(2)})`);
 });
 
+test('ext7b (cubic 2095): a replan from the next detour node still avoids the rejected segment further along', async () => {
+  const NavGraph = await loadExt7NavGraph();
+  const nodes = [
+    { x: 0, y: 0, z: 0, zone: -1, nb: [] },
+    { x: 3, y: 0, z: 0, zone: -1, nb: [] },
+    { x: 6, y: 0, z: 0, zone: -1, nb: [] },
+    { x: 9, y: 0, z: 0, zone: -1, nb: [] },
+    { x: 0, y: 0, z: 5, zone: -1, nb: [] },
+    // Far detour: from node 4 the shortest route runs back 4->0->1 (wet).
+    { x: 6, y: 0, z: 12, zone: -1, nb: [] },
+  ];
+  const link = (A, B) => {
+    const a = nodes[A], b = nodes[B], c = Math.hypot(a.x - b.x, a.z - b.z);
+    a.nb.push({ to: B, cost: c, type: 'walk' }); b.nb.push({ to: A, cost: c, type: 'walk' });
+  };
+  link(0, 1); link(1, 2); link(2, 3); link(0, 4); link(4, 5); link(5, 3);
+  const nav = Object.create(NavGraph.prototype);
+  nav.nodes = nodes;
+  // steerRanked's detour branch resolves nodes via G.nav.nearest; the
+  // hand-built graph above has no grid cells, so attach a brute-force
+  // nearest (same metric as _nearestNodeId) for this test graph.
+  nav.nearest = pos => {
+    let best = -1, bd = Infinity;
+    nodes.forEach((n, i) => { const d = (n.x - pos.x) ** 2 + (n.z - pos.z) ** 2; if (d < bd) { bd = d; best = i; } });
+    return best;
+  };
+  const actor = {
+    team: 0, slot: 1, nid: null, alive: true, grounded: true, remote: false,
+    superJumpState: false, form: 'human', groundTeam: 0, ink: 100, yaw: 0, aimYaw: 0, aimPitch: 0,
+    vel: new Vec(0, 0, 0), pos: new Vec(0, 0, 0), aimPoint: new Vec(0, 0, 0), netLife: 0,
+    weapon: { id: 'charger', kind: 'charger', weight: 'middle' }, specialReady: () => true, _resolve: () => {},
+  };
+  actor.intent = { move: new Vec(0, 0, 0), fire: false, sub: false, jump: false, squid: false, special: false, throw: false, booyah: false };
+  const engine = {
+    mode: 'zones',
+    frame: { actors: [{ id: '0:1', team: 0, pos: [0, 0, 0], alive: true, grounded: true, remote: false, weight: 'middle' }], inputs: {} },
+    stage: { tower: { halfSize: 1.4 } },
+    rule: { botGoal: () => ({ pos: [9, 0, 0], action: 'paint' }) },
+  };
+  const match = { ranked: engine, playing: () => true };
+  const G = { match, nav };
+  class LocalExt7cBrain extends Ext7Brain {}
+  installRankedBots({ G, BotBrain: LocalExt7cBrain, PLAYER: { jumpVel: 8.4, gravity: 25 } });
+  const brain = new LocalExt7cBrain(actor, nav);
+  const memory = {};
+  const state = { id: 'inkVac', phase: 'inhale', t: 0.2, fireHeld: false };
+  memory.rangedState = state; memory.rangedLife = actor.netLife;
+  const level = {}, physics = {};
+  // East shore: forward probes into the pond are unsafe, dry flanks fail
+  // the water check, the north detour direction is followNav-safe.
+  const safePath = pt => !(pt.x > 0.4 && Math.abs(pt.z) < 1.0);
+  brain._nearWater = probe => {
+    const p = probe.pos;
+    return (p.x > 0.4 && Math.abs(p.z) < 2.2) || (Math.abs(p.x) < 0.6 && Math.abs(p.z) >= 0.6 && Math.abs(p.z) <= 1.8);
+  };
+  const firstHops = [];
+  let tick = 0;
+  brain._makeCtx = () => ({
+    actor, intent: actor.intent, dt: 1 / 60, special: 'inkVac', state, memory,
+    enemy: null, visible: false, distance: Infinity, height: Infinity,
+    world: { time: tick / 60, level, physics }, move: actor.intent.move,
+    safePath, aimAt: () => {}, isAimed: () => false, moveToward: () => false, brain,
+  });
+  for (; tick < 150; tick++) {
+    state.t += 1 / 60;
+    brain.update(1 / 60);
+    const mv = actor.intent.move;
+    actor.pos.x += mv.x * 3.0 / 60;
+    actor.pos.z += mv.z * 3.0 / 60;
+    if (actor.pos.x > 1.0 && Math.abs(actor.pos.z) < 2.2) actor.pos.x = 1.0; // shore physics: pond blocks eastward walk
+    firstHops.push(brain.path && brain.path.length > 1 ? brain.path[1] : -1);
+  }
+  const firstDetour = firstHops.findIndex(h => h === 4);
+  assert.ok(firstHops.slice(0, 3).includes(1), `east route must be chosen first (hops=${firstHops.slice(0, 6).join(',')})`);
+  assert.ok(firstDetour >= 0, `ranked replan must switch to the detour after the wet-segment drop (hops=${firstHops.join(',')})`);
+  assert.ok(firstHops.slice(firstDetour).every(h => h === 4 || h === 5 || h === 3 || h === -1),
+    `a replan from node 4 must not route back over the rejected 0->1 segment (hops=${firstHops.slice(firstDetour).join(',')})`);
+  assert.ok(actor.pos.z > 3, `bot must keep walking the detour past node 0's radius (pos=${actor.pos.x.toFixed(2)},${actor.pos.z.toFixed(2)})`);
+});
+
 // --- ext10 (CodeRabbit 4870005046 / 4870005052) ---
 // 5046: the ext7b detour filter excluded EVERY edge into the rejected
 // node (`e.to !== badNode`). If the only safe route re-enters that node

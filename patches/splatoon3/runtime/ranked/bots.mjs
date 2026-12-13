@@ -810,8 +810,8 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, tea
       // A directed segment stays rejected for its whole TTL: the bot walking
       // the detour is re-planned every repath interval, still from the
       // segment's start node, and without the exclusion it turned back to the
-      // wet hop as soon as it was 1 m from the drop point. The path[0] check
-      // below limits the exclusion to routes that start on that segment.
+      // wet hop as soon as it was 1 m from the drop point. Only routes that
+      // take that directed segment are re-planned (see crossesBad below).
       // A record without `from` keeps the drop-point radius.
       if (blockedSeg.ttl > 0 && (hasFrom || nearX * nearX + nearZ * nearZ <= 1)) {
         badNode = blockedSeg.to;
@@ -821,8 +821,19 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, tea
     }
     let detourApplied = false;
     let planned = routed || brain._pathTo(target, maxUp);
-    if (planned && !foundTowerApproach && badNode >= 0 && Array.isArray(brain.path) && brain.path[1] === badNode
-      && (badFrom < 0 || brain.path[0] === badFrom)) {
+    // A record with `from` rejects that directed segment wherever the new
+    // route takes it: replanned from the next detour node, the shortest route
+    // can run back through the start node and over the wet hop further along.
+    let crossesBad = false;
+    if (planned && !foundTowerApproach && badNode >= 0 && Array.isArray(brain.path)) {
+      if (badFrom < 0) crossesBad = brain.path[1] === badNode;
+      else {
+        for (let i = 0; i + 1 < brain.path.length; i++) {
+          if (brain.path[i] === badFrom && brain.path[i + 1] === badNode) { crossesBad = true; break; }
+        }
+      }
+    }
+    if (crossesBad) {
       const detour = rankedDetourPath(G, a, target, maxUp, badNode, badFrom);
       if (detour) {
         // Same post-path state _pathTo installs on success (bots.js);
