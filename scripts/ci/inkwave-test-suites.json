@@ -203,6 +203,33 @@
           "patches/splatoon3/tests/bot-special-support.test.mjs",
           "patches/splatoon3/tests/bot-special-ai-fixes.test.mjs"
         ]
+      },
+      {
+        "program": "node",
+        "args": [
+          "--experimental-vm-modules",
+          "--test",
+          "patches/local-quality/tests/bob-temple-rim.test.mjs",
+          "patches/local-quality/tests/bob-upper-cuff.test.mjs",
+          "patches/local-quality/tests/knot-free-returns.test.mjs",
+          "patches/local-quality/tests/knot-ventral-seat.test.mjs",
+          "patches/local-quality/tests/s3-hair-bob-profile.test.mjs",
+          "patches/local-quality/tests/s3-hair-crest-cups.test.mjs",
+          "patches/local-quality/tests/s3-hair-knot-cups.test.mjs",
+          "patches/local-quality/tests/s3-hair-knot-form.test.mjs",
+          "patches/local-quality/tests/s3-hair-knot-material.test.mjs",
+          "patches/local-quality/tests/s3-hair-knot-temple.test.mjs",
+          "patches/local-quality/tests/s3-hair-knot-tie.test.mjs",
+          "patches/local-quality/tests/s3-hair-look.test.mjs",
+          "patches/local-quality/tests/s3-hair-orbit-variants.test.mjs",
+          "patches/local-quality/tests/s3-hair-spike-form.test.mjs",
+          "patches/local-quality/tests/s3-hair-swoop-clearance.test.mjs",
+          "patches/local-quality/tests/s3-hair-swoop-loft.test.mjs",
+          "patches/local-quality/tests/s3-hair-swoop-markings.test.mjs",
+          "patches/local-quality/tests/s3-hair-tide-geometry.test.mjs",
+          "patches/local-quality/tests/s3-hair-tide-profile.test.mjs",
+          "patches/local-quality/tests/s3-hair-twin-form.test.mjs"
+        ]
       }
     ]
   },

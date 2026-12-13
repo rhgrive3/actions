@@ -20,3 +20,6 @@ _site-native*/
 
 .account-build/
 dist/
+
+# Local hair optical comparison outputs (docs/inkwave-tide-hair-optical.md)
+.tmp-hair-optical/
