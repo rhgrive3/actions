@@ -623,7 +623,11 @@ export function applyStringerTurfPaint(brain, G, actor, dt, move, wantMove, base
   } else if (brain) {
     brain._stringerPitchHoldT = 0;
   }
-  if (archetype === 'explosion' && releasedThisTick) {
+  // Extend the existing Wellstring release protection only to a deliberate,
+  // funded, pitch-ready paint shot. Preserve normal/short transit aborts,
+  // low-ink emergency releases and the pitch-hold failsafe as before.
+  if (releasedThisTick && (archetype === 'explosion' ||
+    (needPaint && pitchReady && curCharge >= effectiveCap && inkFrac >= 0.15))) {
     it.squid = false;
     if (ctx && !Object.isFrozen(ctx)) ctx.holdKid = true;
   }
