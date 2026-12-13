@@ -61,7 +61,6 @@ export const BRELLA_ARCHETYPES = Object.freeze({
     paintPurgeMinInk: 1.0,
     paintPurgeMaxOwn: 0.0,
     paintPurgeCdS: 99,
-    paintSwimBetweenShots: false,
     paintInkFloor: 0.10,
     paintStrafeBias: 0.0,
     // Combat: preserve tap-fire DPS, add brief reactive post-hit guard + strafe shift (射線ずらし)
@@ -101,7 +100,6 @@ export const BRELLA_ARCHETYPES = Object.freeze({
     paintPurgeMinInk: 0.74,
     paintPurgeMaxOwn: 0.62,
     paintPurgeCdS: 6.5,
-    paintSwimBetweenShots: true,
     paintInkFloor: 0.11,
     paintStrafeBias: 0.0,
     // Combat: mid-range tent purge -> advance behind canopy -> close-range 119dmg 1-shot tap-fire
@@ -141,7 +139,6 @@ export const BRELLA_ARCHETYPES = Object.freeze({
     paintPurgeMinInk: 1.0,
     paintPurgeMaxOwn: 0.0,
     paintPurgeCdS: 99,
-    paintSwimBetweenShots: false,
     paintInkFloor: 0.22,
     paintStrafeBias: 0.0,
     // Combat: continuous shielded auto-fire while canopy intact; defensive kiting when canopy breaks
@@ -181,7 +178,6 @@ export const BRELLA_ARCHETYPES = Object.freeze({
     paintPurgeMinInk: 0.40,
     paintPurgeMaxOwn: 0.68,
     paintPurgeCdS: 1.8,
-    paintSwimBetweenShots: false,
     paintInkFloor: 0.11,
     paintStrafeBias: 0.0,
     // Combat: longer mid-range spacing (tight 3 deg spread, 90 dmg) + fast purge & brief guard
@@ -706,14 +702,10 @@ export function applyBrellaTurfPaint(brain, G, actor, dt, move, wantMove, baseYa
   if (wantPaintNow && pitchReady && safeInk > minPaintInk && cooldown <= EPS && !pending && !prevFire) {
     it.fire = true;
     it.squid = false;
-  } else if (prevFire) {
-    it.fire = false;
   } else {
+    // Release for the next tap. The transit adapter already swims on long
+    // own-ink paths; keep strafing on short paths during the 51F lockout.
     it.fire = false;
-    // Tenta Brella (wide): stay upright & strafing during 51F cadence instead of hitting 70F InkRecoverStop
-    if (arch.key !== 'wide' && arch.paintSwimBetweenShots && !coolerPending && onOwnInk && wantMove && !pending && cooldown > 0.18) {
-      it.squid = true;
-    }
   }
 
   // BREL-R2-3: Apply single lateral strafe across tap-fire cadence (including cooldown frames)
@@ -1119,7 +1111,7 @@ export function applyBrellaCombat(brain, G, actor, dt, move, ctx) {
       const ml = Math.hypot(mvx, mvz);
       if (ml > 0.01) setMoveXZ(move, mvx / ml, mvz / ml);
     }
-    if (!it.fire && !pending && cooldown > 0.28 && onOwnInk) {
+    if (arch.combatSwimBetweenShots && !it.fire && !pending && cooldown > 0.28 && onOwnInk) {
       it.squid = true;
       actor._s3BotFormIntentBypass = true;
     } else if (safeDist > safeRange * arch.combatSwimApproachFrac && !it.fire && !pending && onOwnInk) {
@@ -1131,9 +1123,6 @@ export function applyBrellaCombat(brain, G, actor, dt, move, ctx) {
     const mvz = -nz * 0.65 + nx * strafeDir * arch.combatStrafeWeight;
     const ml = Math.hypot(mvx, mvz);
     if (ml > 0.01) setMoveXZ(move, mvx / ml, mvz / ml);
-  } else if (arch.combatSwimBetweenShots && !it.fire && !pending && cooldown > 0.18 && onOwnInk) {
-    // Tenta Brella (wide): squid step between slow 51F shots
-    it.squid = true;
   } else if (safeDist > safeRange * arch.combatSwimApproachFrac && !it.fire && !pending && onOwnInk) {
     // Close distance in squid form on own ink (matches baseline Splat Brella approach)
     it.squid = true;

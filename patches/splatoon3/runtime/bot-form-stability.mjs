@@ -17,6 +17,29 @@ import { specialAllowsMain } from './bot-special-movement.mjs';
 export const BOT_FORM_HOLD = 0.3;
 export const BOT_FORM_BYPASS_COOLDOWN = 0.08;
 
+// Coming back onto an owned lane after a short dry strip is not a
+// firing pulse. Shorten only a requested re-entry, never initiate a dive.
+function safeOwnInkEntry(actor, it) {
+  const b = actor.bot, wr = actor.weaponRunner;
+  if (!b || !wr || !actor.grounded || actor.groundTeam !== 1 || actor.ground?.grate ||
+      actor.specialActive || it.fire || it.jump || it.special || it.throw || actor.fireBuffer > 0 ||
+      b.target || b._coolerPickupPending || b._turfHoldKid) return false;
+  const s3 = actor.s3;
+  if (s3?.recoverStopRemaining > 0 || s3?.chargerInterruptRecover > 0 || s3?.chargerKeepRecover > 0 ||
+      wr.s3DodgeInkRemaining > 0 || wr.s3SplatlingCancelRefillPending || wr.s3ChargerCancelRefillPending ||
+      actor.lastFire < Math.max(actor.weapon?.inkRecoverStop ?? BOT_FORM_HOLD, s3?.inkRecoverStop || 0)) return false;
+  const cs = wr.catalogState;
+  if (wr.charging || wr.streaming || wr.rolling || wr.s3Stored || wr.s3ReleaseHold ||
+      wr.cooldown > 0 || cs?.pending || cs?.melee || cs?.rounds > 0 || cs?.canopyOpen ||
+      wr.busy?.()) return false;
+  if (b.mode === 'refill') return b.refillUntil > 0;
+  // Only the clear-lane case of turf transit, never an upcoming paint sector.
+  const c = b._turfMultiCache;
+  return b.mode === 'paint' && b._turfPaintNeedPaint === false && c?.multiActive &&
+    c.nearOwn >= .72 && c.sampledMidOwn >= .68 && c.effEnemy < .04 &&
+    c.shapeActiveCount === 0 && b._pathRemaining?.() > 5;
+}
+
 export function stabilizeBotForm(actor, dt, traversal = false, G = null) {
   const it = actor?.intent;
   const coverCancel = actor?._s3BotCoverCancel;
@@ -54,7 +77,8 @@ export function stabilizeBotForm(actor, dt, traversal = false, G = null) {
   const action = !want && (it.fire || it.sub || it.special || it.throw);
   // Entering swim to cancel a held charge (Zipcaster target loss) must stay immediate.
   const cancelCharge = want && !it.fire && actor.specialActive?.id === 'zipcaster' && !!actor.weaponRunner?.charging;
-  if (action || cancelCharge || (tacticalBypass && s.t >= BOT_FORM_BYPASS_COOLDOWN) || s.t >= BOT_FORM_HOLD) {
+  if (action || cancelCharge || s.t >= BOT_FORM_HOLD ||
+      (s.t >= BOT_FORM_BYPASS_COOLDOWN && (tacticalBypass || (want && safeOwnInkEntry(actor, it))))) {
     s.squid = want; s.t = 0; return;
   }
   it.squid = s.squid;
