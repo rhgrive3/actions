@@ -534,9 +534,8 @@ test('Anti-cheat: static source hygiene gate covers bot-special-* and ranked bot
   const rankedFile = path.join(RUNTIME_DIR, 'ranked', 'bots.mjs');
   // nocover integration (db89940d7 adapted): the full ranked directory
   // (nav-*, team-tactics-*) joined the bot decision path, so the same
-  // forbidden-pattern gate must scan it too. The bot-cover-* part of
-  // db89940d7 is omitted -- bot-cover-* does not exist in this tree
-  // (cover-combat PRs excluded from this integration).
+  // forbidden-pattern gate must scan it too. The cover-combat runtime
+  // (bot-cover-*) is scanned as well.
   const coverFiles = fs.readdirSync(RUNTIME_DIR)
     .filter((f) => /^bot-cover-.*\.mjs$/.test(f))
     .map((f) => path.join(RUNTIME_DIR, f));
@@ -575,9 +574,28 @@ test('Anti-cheat: static source hygiene gate covers bot-special-* and ranked bot
   };
   const forbiddenPatterns = Object.values(RX);
 
+  // Line ranges of the two gated functions in bot-cover-perception.mjs; its
+  // exemptions apply only inside them (review 4899729272).
+  const gatedFunctionRanges = (lines, names) => {
+    const ranges = [];
+    for (let i = 0; i < lines.length; i++) {
+      const m = /^export function (\w+)\(/.exec(lines[i]);
+      if (!m || !names.includes(m[1])) continue;
+      let end = i + 1;
+      while (end < lines.length && !/^(?:export )?function \w+\(/.test(lines[end])) end++;
+      ranges.push([i, end]);
+    }
+    assert.equal(ranges.length, names.length, `gated functions ${names.join(', ')} must exist`);
+    return ranges;
+  };
+
   for (const file of files) {
     const src = fs.readFileSync(file, 'utf8');
     const lines = src.split('\n');
+    const coverPerceptionRanges = path.basename(file) === 'bot-cover-perception.mjs'
+      ? gatedFunctionRanges(lines, ['updatePerceptionSnapshot', 'buildTrackedGhost'])
+      : [];
+    const inGatedCoverFunction = (idx) => coverPerceptionRanges.some(([a, b]) => idx > a && idx < b);
     for (let i = 0; i < lines.length; i++) {
       if (/^\s*\*/.test(lines[i])) continue;
       const line = lines[i].replace(/\/\/.*$/, '');
@@ -592,13 +610,16 @@ test('Anti-cheat: static source hygiene gate covers bot-special-* and ranked bot
       // activation gate in bot-special-ranged may read bTgt.alive -- and
       // only that read, on that exact gate line. pos/vel/form true-state
       // reads of the remembered target stay forbidden everywhere.
-      // (nocover integration: of db89940d7's perception-boundary exemption
-      // only the nav-routes clause is carried over -- bot-cover-perception
-      // does not exist in this tree.)
       const isMissileAliveGateLine =
         path.basename(file) === 'bot-special-ranged.mjs' &&
         /aimed\(c,\.2\)&&it&&\(!bTgt\|\|bTgt\.alive\)/.test(line);
-      // Perception-boundary read (db89940d7, nav-routes clause only):
+      // Same HUD-public life/death fact: a remembered Tenta Missiles target
+      // that was splatted out of sight is not locked (review 4899729286).
+      // Only the alive read on this exact line is exempt.
+      const isMissileLockAliveLine =
+        path.basename(file) === 'bot-special-ranged.mjs' &&
+        line.trim() === 'lockTarget=target&&target.alive!==false?target:null;';
+      // Perception-boundary read (db89940d7, nav-routes clause):
       // nav-routes reads brain.target.pos only under targetDirectlySeen
       // (mirrors _trackedTarget: live while seen or freshly acquired with
       // no lastSeen memory, memory otherwise).
@@ -619,10 +640,10 @@ test('Anti-cheat: static source hygiene gate covers bot-special-* and ranked bot
       // only lines inside updatePerceptionSnapshot (gated on visible && perceivedNow)
       // and buildTrackedGhost (gated on fallbackPerceivedNow) plus HUD-public target.alive.
       const isCoverPerceptionAliveLine =
-        path.basename(file) === 'bot-cover-perception.mjs' &&
+        path.basename(file) === 'bot-cover-perception.mjs' && inGatedCoverFunction(i) &&
         /target\.alive/.test(line) && !/target\.pos|target\.vel|target\.form/.test(line);
       const isCoverPerceptionBoundaryLine =
-        path.basename(file) === 'bot-cover-perception.mjs' &&
+        path.basename(file) === 'bot-cover-perception.mjs' && inGatedCoverFunction(i) &&
         (
           /const tp = target\.pos;/.test(line) ||
           /const tv = target\.vel;/.test(line) ||
@@ -636,9 +657,11 @@ test('Anti-cheat: static source hygiene gate covers bot-special-* and ranked bot
         if (isPerceptionBoundaryLine && rx === RX.targetPosAlive) continue;
         if (isRainmakerCarrierAliveGuardLine && rx === RX.targetPosAlive) continue;
         if (isMissileAliveGateLine && rx === RX.bTgtTrueState) continue;
+        if (isMissileLockAliveLine && rx === RX.targetPosAlive) continue;
         if (isCoverPerceptionAliveLine && rx === RX.targetPosAlive) continue;
         if (isCoverPerceptionBoundaryLine && (rx === RX.targetPosAlive || rx === RX.targetVelForm)) continue;
-        if (path.basename(file) === 'rainmaker-device-contact.mjs' && rx === RX.wallClockNow) continue;
+        // Only the existing local clock helper is exempt (review 4899729274).
+        if (path.basename(file) === 'rainmaker-device-contact.mjs' && rx === RX.wallClockNow && line.trim() === 'const now = () => performance.now() / 1000;') continue;
         assert.equal(
           rx.test(line),
           false,

@@ -1,7 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import path from 'node:path';
 
 import {
   getActorMuzzlePos,
@@ -277,13 +275,6 @@ test('Follow-up 6: Ranked objective lock and duel/terrain exemptions across mode
   const moveObj = makeVec(0, 0, 1);
   const heldObj = evaluateElevationPosture({}, Gterrain, shooterActor, clearSnap, moveObj, 11, 12, 1 / 60, false, true, 'carry', 'shooter');
   assert.equal(heldObj, false, 'mid-range shooter on objective push must not be clamped to high ground');
-
-  // 6d. ranked/bots.mjs source invariants: carrier/barrier/throw clearance bypass, no diff mutation, retreatRejected guard
-  const rankedSrc = fs.readFileSync(path.resolve('patches/splatoon3/runtime/ranked/bots.mjs'), 'utf8');
-  assert.match(rankedSrc, /if \(!alreadyRiding && !rainmakerCarrier && action !== 'barrier' && action !== 'throw' && \(brain\.noProg \|\| 0\) > 0\.25\)/, 'Rainmaker carrier, barrier, and throw must bypass botCoverPreTailClearance');
-  assert.match(rankedSrc, /const retreatRejected = !retreating && this\.mode === 'retreat';/, 'retreatRejected must prevent double mode flip');
-  assert.match(rankedSrc, /const retreatAllowsDuel = !retreatRejected \|\| keepCharging;/, 'retreatRejected must block non-charging duel while letting active fast-release charge finish');
-  assert.match(rankedSrc, /const duel = this\.mode !== 'retreat' && retreatAllowsDuel &&/, 'must preserve R4-11 duel anchor and gate duel on retreatAllowsDuel');
 });
 
 test('Follow-up 7: Ranked Splatling HIDE damaged/rushed release, maxHold cap, and tail-guard release', () => {
@@ -771,6 +762,20 @@ test('Follow-up 17: botSafeRankedFire uses botRefillPuddleMinInkFrac so legacy s
   botSafeRankedFire({}, slosherActor, 1 / 60, 0.50);
   assert.equal(slosherActor.intent.fire, true, 'positive control: legacy slosher fires with 50% ink');
 
+  // R-PEN rounds already loaded fire without more ink, below the floor too.
+  const pencil = (rounds) => ({
+    weapon: { id: 's3-charger-pencil', kind: 'catalog', sourceMainActor: 'WeaponChargerPencil', behaviorKind: 'charger', catalogRecord: { family: 'charger' }, inkPerShot: 9 },
+    weaponRunner: { cooldown: 0, catalogState: { rounds, pending: false } },
+    intent: { fire: false, squid: false },
+  });
+  const loaded = pencil(3);
+  botSafeRankedFire({}, loaded, 1 / 60, 0.04);
+  assert.equal(loaded.intent.fire, true, 'loaded R-PEN fires its stored rounds at 4% ink');
+  const empty = pencil(0);
+  empty.intent.fire = true;
+  botSafeRankedFire({}, empty, 1 / 60, 0.04);
+  assert.equal(empty.intent.fire, false, 'an empty R-PEN still respects the ink floor');
+
   // applyRankedNavMovementPaint must also respect refTh.shotCost on enemy ink (legacy roller flickInk=9)
   const navRollerActor = {
     alive: true, team: 0, grounded: true, groundTeam: 2, ink: 8,
@@ -920,9 +925,9 @@ test('Follow-up 18: ranked/bots.mjs behavioral invariants (keepCharging release 
   b3.target = enemyA;
   b3._rankedDuelTargetRef = enemyA;
   b3._rankedDuelDwellT = 0.15;
-  // At 17.0m (base 16m + compact exit 1.5m = 17.5m), same target stays in duel via compact exit hysteresis
+  // At 17.0m (base 16m + compact exit 1.75m = 17.75m), same target stays in duel via compact exit hysteresis
   b3.update(1 / 60);
-  assert.equal(b3.mode, 'fight', 'compact exit hysteresis (+1.5m) retains fight mode for same target at 17.0m');
+  assert.equal(b3.mode, 'fight', 'compact exit hysteresis (+1.75m) retains fight mode for same target at 17.0m');
   assert.ok(b3._rankedDuelDwellT > 0, 'compact exit hysteresis decays positive dwell timer while still dueling');
   // Switching to a different target enemyB at 17.0m resets _rankedDuelDwellT and exits duel to ranked
   b3.mode = 'fight';

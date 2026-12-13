@@ -17,7 +17,7 @@ import {
   botResolveProbeGroundY,
   botRawWeaponFamily,
   botWeaponPaintProfile,
-  botRefillPuddleMinInkFrac,
+  botMinSafeInkFrac,
 } from '../bot-turf-paint.mjs';
 import { selectRankedRoute, resetRankedRouteState } from './nav-routes.mjs';
 import { applyRankedCoverDefense } from './cover-defense.mjs';
@@ -1068,7 +1068,7 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, tea
       } else {
         brain._rankedSafePrevFire = false;
       }
-    } else if (isLayer2 && inkFrac <= weaponMinSafeInkFrac(a.weapon)) {
+    } else if (isLayer2 && inkFrac <= botMinSafeInkFrac(a.weapon)) {
       it.fire = false;
       brain._rankedSafePrevFire = false;
     } else if (isLayer2) {
@@ -1300,10 +1300,6 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, tea
       a.pos.z + Math.cos(a.aimYaw) * cp * aimDist);
   }
   return true;
-}
-
-function weaponMinSafeInkFrac(weapon) {
-  return Math.min(0.25, Math.max(0.02, botRefillPuddleMinInkFrac(weapon) + 0.01));
 }
 
 function horizontalDistance(a, b) {

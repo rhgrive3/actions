@@ -739,7 +739,9 @@ export function checkLiveMuzzleWallClip(G, actor, brain, weapon, distToTarget, s
     lc && Number.isFinite(gTimeNow) && lc.t === gTimeNow && lc.g === G &&
     lc.vo === verticalWallOnly && lc.sv === snapVisKey && lc.ua === useAimPoint &&
     ((lc.ox - _liveMuzzle.x) * (lc.ox - _liveMuzzle.x) + (lc.oy - _liveMuzzle.y) * (lc.oy - _liveMuzzle.y) + (lc.oz - _liveMuzzle.z) * (lc.oz - _liveMuzzle.z)) < 1e-4 &&
-    (lc.dx * dirX + lc.dy * dirY + lc.dz * dirZ) >= 0.99995
+    // Same tick and (to float noise) the same ray only: 1 - 1e-7 is about 0.03 deg,
+    // under 5 mm at 10 m, so an aim that moves across a wall edge is checked again.
+    (lc.dx * dirX + lc.dy * dirY + lc.dz * dirZ) >= 1 - 1e-7
   ) {
     if (!lc.blocked && checkDist <= lc.cd) return false;
     if (lc.blocked && lc.hitDist < checkDist - 0.05) {

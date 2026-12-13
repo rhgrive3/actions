@@ -154,9 +154,19 @@ test('Round 1 regression: adaptBotCoverCombat uses G.match.ranked and closes !ha
   assert.ok(out.includes('Boolean(G.match?.ranked)'), 'must use G.match?.ranked (not rankedEngine)');
   assert.ok(!out.includes('rankedEngine'), 'must not reference nonexistent rankedEngine');
   assert.ok(out.includes('!this._coverBomb') && out.includes('catalogState?.rounds > 0'), 'must guard out-of-range swim for cover-bomb and loaded rounds');
+  // Assert on what the adapter generates (review 4898067658): the lastSeenFar line is
+  // input text and passes unmodified, so it cannot catch a regression here.
   assert.ok(
-    out.includes('const lastSeenFar = this.hasLastSeen && this.lastSeenPos.distanceTo(a.pos) > aw + 6;'),
-    '_perceive drop must never read live this.target.pos when !hasLastSeen'
+    out.includes('this._coverPerceivedThisTick = true;'),
+    'real _perceive() runs must bump the perceive sequence counter'
+  );
+  assert.ok(
+    out.includes('this._coverPerceiveSeq !== this._coverLastSyncedPerceiveSeq'),
+    'lastSeenPos must only sync from target.pos once per real _perceive()'
+  );
+  assert.ok(
+    out.includes('else if (!this.target) { this.hasLastSeen = false; }\n    botCoverUpdatePerception(this, G, a, dt);'),
+    'the perception snapshot must update right after the lastSeen sync'
   );
 });
 

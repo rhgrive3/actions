@@ -316,15 +316,15 @@ function fillPeekSide(out, side, clearance, cx, cz, rx, rz, tx, tz, E, backAlong
 }
 
 /**
- * Throttled nearby cover search (<= 5Hz staggered by actor.slot, max 6 blocks, max 4 candidates).
- * Called ONLY when entering HIDE with no known occluder block.
+ * Throttled nearby cover search (<= 5Hz via scanCooldown, max 6 blocks, max 4 candidates).
+ * Called ONLY when entering HIDE with no known occluder block. (A slot stagger
+ * used to sit here; both callers arrive with hasHide false, so it never applied
+ * and was removed: review 4898067648.)
  */
 function findNearbyCoverSpot(st, G, actor, threatPos, opts) {
   const level = G?.level;
   if (!level || typeof level.queryBlocks !== 'function') return false;
   if (st.scanCooldown > 0) return false;
-  const slotMod = (actor.slot || 0) % 12;
-  if (st.scanTick > 1 && (st.scanTick % 12) !== slotMod && st.hasHide) return false;
   st.scanCooldown = 0.20;
 
   const ax = actor.pos.x;

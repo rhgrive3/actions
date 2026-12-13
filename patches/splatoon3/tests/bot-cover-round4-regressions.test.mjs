@@ -1091,7 +1091,7 @@ test('R4-27: rankedUpdate clears stale _rankedAction/_rankedObjectiveCarry when 
   }
 });
 
-test('R4-28: aborting cover bomb hold explicitly cancels sub-ready state so airborne/timeout abort never triggers throw', () => {
+test('R4-28: aborting a cover bomb hold releases the sub with squid held so an airborne/timeout abort cancels instead of throwing', () => {
   const gWall = { physics: { segment: () => ({ hit: false, dist: Infinity }) } };
   let cancelCalls = 0;
   const actor = {
@@ -1120,7 +1120,9 @@ test('R4-28: aborting cover bomb hold explicitly cancels sub-ready state so airb
   botCoverPostCombat(brain, gWall, actor, 1 / 60, makeVec(), it, 0, 0, 10, 12, false);
   assert.equal(cancelCalls, 0, 'airborne abort must not call weaponRunner.cancelPendingInput()');
   assert.equal(it.sub, false);
-  assert.equal(it.squid, false, 'airborne abort must not force squid in mid-air');
+  // sub-ready.mjs cancels a held sub only when the release comes with squid input
+  // (S3: ZL while holding R, legal in mid-air); a bare release commits the throw.
+  assert.equal(it.squid, true, 'airborne abort releases the sub with squid held, so it cancels instead of throwing');
   assert.equal(brain._coverBomb, null);
   assert.equal(brain.bombCd, 0);
 });
@@ -1544,7 +1546,7 @@ test('R4-33: botCoverPostCombat adopts lower verified lobPitch, waits when curPi
   assert.equal(brain._lobAimWaitT, 0);
 });
 
-test('R4-34: uncommitted cover-bomb holds cancel s3SubReady on ranked reset, target loss, _footPaint, and aim-phase aborts while preserving confirmed release', () => {
+test('R4-34: uncommitted cover-bomb holds are cancelled by a squid-held release (intent only) on ranked reset, target loss, _footPaint, and aim-phase aborts while preserving confirmed release', () => {
   const makeState = (phase = 'aim', pending = false) => {
     let cancelCalls = 0;
     const intent = { fire: false, sub: true, special: false, squid: false };
@@ -1942,7 +1944,7 @@ test('R4-39: mid-charge-only Stringer checks actual firing curYaw clearance befo
   assert.equal(canCatalogLobAtPitch(gEdge, actor, targetPos, profile, 0.20, 0.10), false, 'offset curYaw=0.10 must be blocked by adjacent tall wall');
 });
 
-test('R4-40: botCoverResetSteerState cancels uncommitted release-phase cover bomb s3SubReady before steerRanked overwrites aim', () => {
+test('R4-40: botCoverResetSteerState cancels an uncommitted release-phase cover bomb (squid-held release) before steerRanked overwrites aim', () => {
   let cancelCalls = 0;
   const actor = {
     alive: true, grounded: true, ink: 100,
@@ -1964,10 +1966,29 @@ test('R4-40: botCoverResetSteerState cancels uncommitted release-phase cover bom
     _coverBomb: { phase: 'release', yaw: 0.1, pitch: 0.48, holdT: 0.12, releaseT: 0, targetX: 0, targetY: 0, targetZ: 12 },
   };
 
+  actor.intent.sub = true;
   botCoverResetSteerState(brain);
   assert.equal(cancelCalls, 0, 'ranked handoff must never call weaponRunner.cancelPendingInput() or abort committed release');
   assert.equal(brain._coverBomb, null, 'non-pending release wrapper is cleared cleanly');
-  assert.equal(brain.bombCd, 5.5, 'committed release must not refund bombCd');
+  assert.equal(actor.intent.sub, false);
+  assert.equal(actor.intent.squid, true, 'the uncommitted release is cancelled before ranked steering takes the aim');
+  assert.equal(brain.bombCd, 5.5, 'cancelling the release does not refund bombCd');
+
+  // A release the engine already committed is left to finish.
+  const committed = { ...actor, intent: { fire: false, sub: false, special: false, squid: false },
+    weaponRunner: { ...actor.weaponRunner, s3SubReady: { age: 0.2, pending: true, minimum: 0.1 } } };
+  const brain2 = { a: committed, bombCd: 5.5, _coverBomb: { phase: 'release', yaw: 0.1, pitch: 0.48, holdT: 0.12, releaseT: 0 } };
+  botCoverResetSteerState(brain2);
+  assert.notEqual(brain2._coverBomb, null, 'pending release keeps its wrapper');
+  assert.equal(committed.intent.squid, false, 'pending release is not cancelled');
+
+  // Thrown and finished (no sub-ready state): only the wrapper is cleared.
+  const done = { ...actor, intent: { fire: false, sub: false, special: false, squid: false },
+    weaponRunner: { ...actor.weaponRunner, s3SubReady: null } };
+  const brain3 = { a: done, bombCd: 5.5, _coverBomb: { phase: 'release', yaw: 0.1, pitch: 0.48, holdT: 0.12, releaseT: 0 } };
+  botCoverResetSteerState(brain3);
+  assert.equal(brain3._coverBomb, null);
+  assert.equal(done.intent.squid, false, 'no stray squid tap after the throw');
 });
 
 test('R4-41: S3 cover bomb applies per-sub speed/3-axis drag (fizzy/torpedo) and modifiers.subPower gear scaling', () => {

@@ -369,7 +369,7 @@ test('Muzzle-vs-eye occlusion, Dualies dual-hand corner clip, and aimRayClipsWal
   assert.equal(lagSnap.aimRayClipsWall, true, 'divergent actual aimDir hits side wall within 3.5m');
 });
 
-test('CPU throttling (15Hz normal, 30Hz PEEK_OUT, out-of-range skip) and zero-allocation object identity', () => {
+test('CPU throttling (15Hz normal, 30Hz PEEK_OUT, out-of-range skip) and snapshot object reuse', () => {
   const G = makeClearG();
   const actor = makeActor({ pos: [0, 0, 0], slot: 0, weapon: { family: 'shooter', range: 12 } });
   const target = makeTrappedTarget({ pos: [0, 0, 8], vel: [1, 0, 0], form: 'kid' });

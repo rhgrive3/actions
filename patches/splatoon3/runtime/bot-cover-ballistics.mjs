@@ -803,17 +803,12 @@ export function canCatalogLobAtPitch(G, actor, targetPos, profile, pitch, yawOve
 function applyLegalSubCancelIntent(actor, it) {
   if (!it) return;
   it.sub = false;
-  // Legal human sub-hold cancel: tap squid when grounded on solid non-enemy floor.
-  if (
-    actor &&
-    actor.alive !== false &&
-    actor.grounded !== false &&
-    actor.groundTeam !== 2 &&
-    !actor.ground?.grate &&
-    !actor.climbing &&
-    !actor.superJumpState &&
-    !it.special
-  ) {
+  // Legal human sub-hold cancel: release the sub button with the squid button
+  // held (S3: ZL while holding R), on any floor and in the air. sub-ready.mjs
+  // cancels a held sub only when the release comes with squid input; without it
+  // the release commits the throw (review 4899729267 / 4899729617).
+  // A Super Jump or a special start cancels the hold on its own.
+  if (actor && actor.alive !== false && !actor.superJumpState && !it.special) {
     it.squid = true;
   }
 }
@@ -822,11 +817,20 @@ export function cancelCoverBombHold(brain, actor, it) {
   const active = brain?._coverBomb;
   if (!active) return false;
   const targetActor = actor || brain.a;
-  // Never abort or refund an already-committed release throw; let the engine finish it cleanly.
+  const ready = targetActor?.weaponRunner?.s3SubReady;
   if (active.phase === 'release') {
-    if (!targetActor?.weaponRunner?.s3SubReady?.pending) brain._coverBomb = null;
-    return false;
+    // Never abort or refund an already-committed release throw; let the engine finish it cleanly.
+    if (ready?.pending) return false;
+    // Thrown and finished: only the wrapper is left.
+    if (!ready) {
+      brain._coverBomb = null;
+      return false;
+    }
   }
+  // A release the engine has not committed yet is cancelled like a hold: once the
+  // wrapper is gone, ranked steering takes over the aim, and an uncancelled release
+  // would throw the bomb along an arc nobody validated (review 4899729621).
+  // bombCd is left as it is either way.
   brain._coverBomb = null;
   applyLegalSubCancelIntent(targetActor, it);
   return true;

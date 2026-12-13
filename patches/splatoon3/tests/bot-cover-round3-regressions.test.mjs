@@ -16,7 +16,7 @@ function makeVec(x = 0, y = 0, z = 0) {
   };
 }
 
-test('R3-1: composed bots.js has no tautological Hook 11 wrapper and preserves bot-last-seen-tracking contract', () => {
+test('R3-1: composed bots.js has no tautological Hook 11 wrapper and wires the tail fire guard', () => {
   const raw = readFileSync(new URL('../../../inkwave-public/src/game/bots.js', import.meta.url), 'utf8');
   const composed = adaptBuildSource('src/game/bots.js', raw);
   assert.ok(!composed.includes('{ if (!this._targetHidden()) this._pathTo(this.target.pos, 0.6); }'));

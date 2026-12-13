@@ -318,18 +318,30 @@ test('Adversarial review regressions: Ballpoint/Nautilus PEEK_OUT streaming fire
         return out;
       },
     },
-    level: { groundHeight: () => 0, blocks: [{ x: 0, y: 0, z: 2.5, w: 1.6, h: 2.5, d: 1.0 }] },
+    level: {
+      groundHeight: () => 0,
+      // A real oriented block (the shape the cover helpers read) between the charger and the threat.
+      blocks: [{
+        solid: true,
+        center: { x: 0, y: 1.25, z: 2.5 },
+        half: { x: 0.8, y: 1.25, z: 0.5 },
+        axes: [{ x: 1, y: 0, z: 0 }, { x: 0, y: 1, z: 0 }, { x: 0, y: 0, z: 1 }],
+        aabbMin: { x: -0.8, y: 0, z: 2.0 },
+        aabbMax: { x: 0.8, y: 2.5, z: 3.0 },
+      }],
+      queryBlocks: (_x0, _z0, _x1, _z1, out) => { const ids = out || []; ids.length = 0; ids.push(0); return ids; },
+    },
     match: {},
   };
   const itLowHp = { fire: false, squid: false, sub: false, jump: false };
+  // LOS already broken at 40% HP: the recovery hide applies (hpFrac < 0.60).
   evaluateCoverPeek(
     lowHpBrain, openToHideG, lowHpCharger, 1 / 60, makeVec(0, 0, 1), itLowHp,
-    { hasTarget: true, visible: true, hidden: false, muzzleClear: true, occluderBlock: -1, pos: makeVec(0, 0, 12), lastSeenPos: makeVec(0, 0, 12), lastSeenAge: 0 },
+    { hasTarget: true, visible: false, hidden: true, muzzleClear: true, occluderBlock: 0, pos: makeVec(0, 0, 12), lastSeenPos: makeVec(0, 0, 12), lastSeenAge: 0.2 },
     deriveCombatBallistics(lowHpCharger.weapon), { isRanked: true },
   );
-  if (lowHpBrain._coverState.state === 'HIDE') {
-    assert.equal(itLowHp.fire, false, 'OPEN -> HIDE at low HP (< 0.55) must prioritize survival swim over starting a charge');
-  }
+  assert.equal(lowHpBrain._coverState.state, 'HIDE', 'the scenario reaches OPEN -> HIDE');
+  assert.equal(itLowHp.fire, false, 'OPEN -> HIDE at low HP (< 0.55) must prioritize survival swim over starting a charge');
 });
 
 test('Adversarial review R2 regressions: Snipewriter 5H loaded rounds never duck/squid-cancel, and evaluateCoverBombTactic clears it.squid on aim & release', () => {

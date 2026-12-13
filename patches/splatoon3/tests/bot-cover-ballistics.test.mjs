@@ -314,7 +314,14 @@ test('cover bomb can land on flat floor without ignoring a tall intervening wall
   assert.equal(run(3.2),null);
 });
 test('short weapon cannot enter long-range anchor mode using matchmaking range', () => {
-  const r=computeRankedDuelMaxDist(12,{family:'brush',effectiveRange:18},{visible:true,muzzleClear:true,dist:12.5},'paint',12.5);
+  // A charger family profile whose real (matchmaking) range is 9m while effectiveRange says 18m
+  // (review 4898067678): the realRange cap must keep it at baseDist.
+  const snap={visible:true,muzzleClear:true,dist:12.5};
+  const r=computeRankedDuelMaxDist(12,{family:'charger',effectiveRange:18,realRange:9},snap,'paint',12.5);
   assert.equal(r.maxDist,12);
   assert.equal(r.anchorHoldOnly,false);
+  // Positive control: the same profile with an 18m real range does anchor at 12.5m.
+  const long=computeRankedDuelMaxDist(12,{family:'charger',effectiveRange:18,realRange:18},snap,'paint',12.5);
+  assert.ok(long.maxDist>12);
+  assert.equal(long.anchorHoldOnly,true);
 });

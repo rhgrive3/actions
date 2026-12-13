@@ -638,7 +638,9 @@ export function driveRangedSpecial(c) {
       LOCK_API.Projectiles=null;
       lockTarget=preview?.targets?.includes(target)?target:(preview?.targets?.[0]||null);
     }else{
-      lockTarget=target;
+      // A remembered target that has been splatted (public: the top-of-screen
+      // icons grey out) cannot be locked; prepareMissiles would launch nothing.
+      lockTarget=target&&target.alive!==false?target:null;
     }
     const locked=aimed(c,.13)&&!!lockTarget;
     if(m.rangedLockTarget!==lockTarget){m.rangedLockTarget=lockTarget;m.rangedLockTime=0;}
