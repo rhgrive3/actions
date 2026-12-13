@@ -1,0 +1,100 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { fixture } from './source-fixture.mjs';
+
+const f = await fixture({
+  productionComposition: true, fullRuntime: true, includeCharacter: true, realProjectiles: true,
+  vmMathRandom: () => 0.5,
+  extraExports: "export {applySplatanaCombat} from './patches/splatoon3/runtime/bot-ai-splatana.mjs';",
+});
+
+function setup() {
+  const a = new f.Actor({team: 0, weapon: 's3-saber-lite', isLocal: false, name: 'combo-test', CharacterClass: f.Character, style: {hair: 0, skin: 2, outfit: 0, eyes: 0}});
+  assert.equal(a.weapon.id, 's3-saber-lite');
+  assert.equal(a.weapon.catalogRecord.sourceActor, 'WeaponSaberLite');
+  f.G.actors = [a];
+  f.G.time = 0;
+  f.G.projectiles.clear();
+  a.form = 'kid';
+  a.kidT = 10;
+  a.grounded = a.ground.hit = true;
+  a.groundTeam = 1;
+  a.lastDamage = 20;
+  const b = {react: 0, bombCd: 10};
+  return {
+    a, b, wr: a.weaponRunner,
+    ai(dt) {
+      const d = 9.6;
+      f.applySplatanaCombat(b, f.G, a, dt, new f.THREE.Vector3(), {
+        dist: d, range: 13, dx: 0, dz: d, enemyVisible: true,
+        aimed: true, off: 0, inkFrac: a.ink / 100, idealYaw: 0, wantYaw: 0, wantPitch: 0,
+      });
+    },
+    tick(dt) {
+      const fire = a.intent.fire;
+      f.G.time += dt;
+      a.weaponRunner.update(dt, {fire, sub: a.intent.sub, firePressed: fire && !a._prevIntent.fire});
+      a._prevIntent.fire = fire;
+    },
+    dispose() { f.G.projectiles.clear(); f.G.actors = []; a.character?.dispose(); },
+  };
+}
+
+for (const hz of [30,60,120]) {
+  const dt = 1 / hz;
+  test(`Drive counts both real reserved horizontal swings and leaves combo on time at ${hz}Hz`, () => {
+    const s = setup();
+    try {
+      let replays = 0;
+      for (let i = 0; i < hz * 2; ++i) {
+        s.ai(dt);
+        const state = s.wr.catalogState;
+        const serial = state?.saberSwing?.serial ?? 0;
+        const reserved = !!state?.saberReserve && !s.wr.charging && !s.a.intent.fire;
+        s.tick(dt);
+        const swing = state?.saberSwing;
+        if (reserved && swing?.serial > serial && swing.key === 'saber-horizontal') replays++;
+        if (swing?.serial === 3) break;
+      }
+      const swing = s.wr.catalogState?.saberSwing;
+      assert.equal(replays, 2, 'both horizontal swings are production buffered replays');
+      assert.equal(swing?.serial, 3);
+      assert.equal(swing.key, 'saber-horizontal');
+      s.ai(dt);
+      assert.equal(s.b._splatanaAI.comboSlashesLeft, 0, 'two accepted follow-ups exhaust the budget');
+      assert.equal(s.b._splatanaAI.comboFollowupT, 0);
+      assert.equal(s.b._splatanaAI.plan, 'charge_slash', 'outside horizontal comfort range, return to vertical');
+      let fourth;
+      for (let i = 0; i < hz; ++i) {
+        s.ai(dt);
+        s.tick(dt);
+        fourth = s.wr.catalogState?.saberSwing;
+        if (fourth?.serial === 4) break;
+      }
+      assert.equal(fourth?.serial, 4);
+      assert.equal(fourth.key, 'saber-vertical', 'do not buffer a third horizontal follow-up');
+    } finally { s.dispose(); }
+  });
+
+  test(`Sub-cancelled full charge does not create a ghost combo at ${hz}Hz`, () => {
+    const s = setup();
+    try {
+      for (let i = 0; i < hz; ++i) {
+        s.ai(dt);
+        s.tick(dt);
+        if (s.wr.charge >= 1) break;
+      }
+      assert.ok(s.wr.charge >= 1, 'production runner has reached a full charge');
+      s.ai(dt);
+      assert.equal(s.a.intent.fire, false);
+      s.a.intent.sub = true;
+      s.tick(dt);
+      assert.equal(s.wr.charging, false);
+      assert.equal(s.wr.catalogState.saberSwing, undefined, 'cancel emits no swing');
+      s.a.intent.sub = false;
+      s.ai(dt);
+      assert.equal(s.b._splatanaAI.comboFollowupT, 0);
+      assert.equal(s.b._splatanaAI.plan, 'charge_slash');
+    } finally { s.dispose(); }
+  });
+}

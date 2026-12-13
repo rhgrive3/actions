@@ -287,6 +287,7 @@ function resetSplatanaTransientState(st) {
   st.plan = 'idle';
   st.comboFollowupT = 0;
   st.comboSlashesLeft = 0;
+  st.lastCombatSwingSerial = undefined;
   st.chargeHoldT = 0;
   st.wasCharging = false;
   st.lastCharge = 0;
@@ -453,6 +454,7 @@ export function applySplatanaTurfPaint(brain, G, actor, dt, move, wantMove, base
   const profile = resolveSplatanaProfile(actor.weapon);
   const st = getSplatanaState(brain, actor.id);
   if (!syncSplatanaLife(st, actor)) return null;
+  st.lastCombatSwingSerial = undefined;
   if (actor.superJumpState || actor.climbing || !specialAllowsMain(actor) || it.special) {
     st.chargeHoldT = 0;
     st.turfPathCharge = false;
@@ -750,6 +752,14 @@ export function applySplatanaCombat(brain, G, actor, dt, move, ctx) {
   const profile = resolveSplatanaProfile(actor.weapon);
   const st = getSplatanaState(brain, actor.id);
   if (!syncSplatanaLife(st, actor)) return null;
+  // The real catalog also replays buffered horizontal swings without an
+  // observable charging tick. Only count releases the runner actually accepted.
+  const trackSwing = actor.weapon.id === 's3-saber-lite';
+  const swing = trackSwing ? wr.catalogState?.saberSwing : null;
+  const swingSerial = swing?.serial ?? 0;
+  const newSwing = trackSwing && st.lastCombatSwingSerial !== undefined &&
+    swingSerial > st.lastCombatSwingSerial;
+  if (trackSwing) st.lastCombatSwingSerial = swingSerial;
   if (actor.superJumpState || actor.climbing || !specialAllowsMain(actor) || it.special) {
     st.chargeHoldT = 0;
     st.turfPathCharge = false;
@@ -810,22 +820,24 @@ export function applySplatanaCombat(brain, G, actor, dt, move, ctx) {
     st.torpedoPushT = Math.max(0, st.torpedoPushT - safeDt);
   }
 
-  // Detect release transitions to drive natural combo flow & refresh per-swing human jitter
-  if (st.wasCharging && !wr.charging) {
-    if (st.lastCharge >= FULL_CHARGE - 0.05) {
-      // Full-charge vertical/charged slash released -> open cross-slash follow-up window!
-      st.comboFollowupT = profile.comboWindow;
-      st.comboSlashesLeft = profile.comboMaxSlashes;
-      st.chargeHoldT = 0;
-    } else if (st.plan === 'combo_followup' && st.comboSlashesLeft > 0) {
-      // Consumed one horizontal follow-up slash in the combo
-      st.comboSlashesLeft = Math.max(0, st.comboSlashesLeft - 1);
-      if (st.comboSlashesLeft === 0) {
-        st.comboFollowupT = 0;
-      }
-    }
-    st.swingJitter = nextRandSigned(st);
+  const endedCharge = st.wasCharging && !wr.charging;
+  const releasedVertical = trackSwing
+    ? newSwing && swing.key === 'saber-vertical'
+    : endedCharge && st.lastCharge >= FULL_CHARGE - 0.05;
+  const releasedFollowup = trackSwing
+    ? newSwing && swing.key === 'saber-horizontal'
+    : endedCharge && st.plan === 'combo_followup';
+  if (releasedVertical) {
+    st.comboFollowupT = profile.comboWindow;
+    st.comboSlashesLeft = profile.comboMaxSlashes;
+    st.chargeHoldT = 0;
+  } else if (releasedFollowup && st.comboSlashesLeft > 0) {
+    st.comboSlashesLeft--;
+    if (st.comboSlashesLeft === 0) st.comboFollowupT = 0;
   }
+  // Preserve the strafe RNG sequence; replays count toward the combo without
+  // consuming additional random numbers.
+  if (endedCharge) st.swingJitter = nextRandSigned(st);
 
   const cs = wr.catalogState;
   const canFight = Boolean(enemyVisible && (brain.react || 0) <= 0.08 && inkFrac > 0.04 && dist <= effVertRange * 1.06);
