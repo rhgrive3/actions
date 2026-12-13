@@ -224,7 +224,7 @@ test('Reefslider guards missing/NaN direction and non-finite dashT without crash
   assert.equal(t.a.intent.fire, true, 'non-finite dash direction fails closed by braking');
 });
 
-test('Reefslider rides out one airborne step on supported ground, not cliffs or a blocked rail', async () => {
+test('Reefslider rides out one airborne step on supported ground, not cliffs', async () => {
   const t = await setup('reefslider', 18);
   const { a, f, brain } = t;
   t.step();

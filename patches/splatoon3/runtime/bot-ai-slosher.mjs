@@ -691,8 +691,7 @@ export function applySlosherCombat(brain, G, actor, dt, move, ctx) {
     } else if (canEngage && sloshAimed && cooldown > EPS) {
       // Waiting on short cooldown: keep aiming on ballistic arc without holding dry fire
       it.fire = false;
-      // A close-in swim is useful during the long recovery, not just
-      // before an already lined-up swing. Keep explicit refill/escape owners.
+      // Surface before the lined-up swing so short cooldowns do not delay the next shot.
       if (cooldown <= arch.combatSwimCdMin) it.squid = false;
       outPitch = arch.key === 'explosher'
         ? explosherPitch

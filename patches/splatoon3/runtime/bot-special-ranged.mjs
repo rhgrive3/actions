@@ -563,7 +563,7 @@ export function driveRangedSpecial(c, turfHint = false) {
     const tracked=c.brain?.seeTimer>0?c.brain?.target:null;
     const remembered=turfHint&&recentLockPoint(c,1.5)?m.rangedSeenTarget:null;
     const candidate=tracked||remembered;
-    const bTgt=c.special==='tentaMissiles'&&!c.enemy&&candidate?.alive&&candidate.team!==actor.team&&!candidate.botBossTarget?candidate:null;
+    const bTgt=c.special==='tentaMissiles'&&!c.enemy&&candidate&&candidate.team!==actor.team&&!candidate.botBossTarget?candidate:null;
     const missilePos=bTgt?(recentLockPoint(c,2.5)||recentSighting(c,2.5)||(c.brain.hasLastSeen&&finitePoint(c.brain.lastSeenPos)?c.brain.lastSeenPos:(c.brain.seeTimer>0&&c.brain._trackedTarget&&finitePoint(c.brain._trackedTarget().pos)?c.brain._trackedTarget().pos:null))):null;
     if((!c.enemy&&!missilePos)||((c.special==='tentaMissiles'||c.special==='killerWail')&&c.enemy?.botBossTarget))return true;
     const [near,far,height]=LIMITS[c.special];

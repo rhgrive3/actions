@@ -10,9 +10,10 @@ import { getNavTopologyCache } from '../splatoon3/runtime/ranked/nav-reachabilit
 export function lastSeenFloorGoal(nav, start, goal, pos, team, maxUp) {
   const n = nav.nodes?.[goal];
   if (start < 0 || !n || !nav.cells || !(nav.step > 0) ||
-      Math.abs(n.y - pos.y) < 1.2) return goal;
+      Math.abs(n.y - pos.y) <= 0.5) return goal;
   const { mainSccMask, mainSccCount } = getNavTopologyCache(nav);
   if (!mainSccCount) return goal;
+  const restrictMain = !!mainSccMask[start];
   // The fallback endpoint must itself count as arrival. Keep the normal
   // upper bound and leave team restrictions and traversal to the same A*.
   const ix = Math.round((pos.x - nav.x0) / nav.step);
@@ -24,12 +25,12 @@ export function lastSeenFloorGoal(nav, start, goal, pos, team, maxUp) {
       const cell = nav.cells[z * nav.nx + x];
       if (!cell) continue;
       for (const id of cell) {
-        if (!mainSccMask[id] || !nav.valid[id]) continue;
+        if ((restrictMain && !mainSccMask[id]) || !nav.valid[id]) continue;
         const candidate = nav.nodes[id];
         if (candidate.zone >= 0 && candidate.zone !== team) continue;
         const dy = candidate.y - pos.y;
         const d2 = (candidate.x - pos.x) ** 2 + (candidate.z - pos.z) ** 2;
-        if (dy > maxUp || Math.abs(dy) >= 1.2 || d2 >= 2.2 ** 2) continue;
+        if (dy > maxUp || Math.abs(dy) > 0.5 || d2 >= 2.2 ** 2) continue;
         const cost = d2 + (dy * 2.5) ** 2;
         if (cost < score) { best = id; score = cost; }
       }
@@ -37,7 +38,7 @@ export function lastSeenFloorGoal(nav, start, goal, pos, team, maxUp) {
   }
   // No walkable sample at that height (e.g. last seen mid-jump): retain
   // the old approach only if it does not take us into a one-way sink.
-  return best >= 0 ? best : mainSccMask[goal] ? goal : -1;
+  return best >= 0 ? best : (!restrictMain || mainSccMask[goal]) ? goal : -1;
 }
 
 // All policy durations/distances are INKWAVE tuning, not measured Nintendo AI.

@@ -36,7 +36,7 @@ Team A must work identically when `teamPlan` is `null` or `undefined` (standalon
 
 ```ts
 interface RankedTeamPlanHint {
-  goal: { pos: number[] | Vec3; action: string; aim?: number[] | Vec3; _tacticalStandOff?: boolean };
+  goal: { pos: number[] | Vec3; action: string; aim?: number[] | Vec3; _tacticalStandOff?: boolean; _tacticalEvacuate?: boolean };
   role?: 'OBJECTIVE_PRIMARY' | 'VANGUARD_ESCORT' | 'FLANK_PRESSURE' | 'ANCHOR_DEFEND';
   focusMode?: boolean;               // true -> bias strongly toward shortest path (P0)
   laneHint?: 'left' | 'center' | 'right' | 'high' | null;

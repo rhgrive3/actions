@@ -7,8 +7,9 @@
 // travel rule, those conditions flip on consecutive ticks and the form
 // followed them, each switch playing the form sound and splash.
 //
-// After a form change the CPU keeps the new form for at least BOT_FORM_HOLD
-// seconds. Leaving squid form for an action that needs the humanoid (fire,
+// After a form change the CPU normally keeps the new form for BOT_FORM_HOLD
+// seconds; qualified own-ink re-entry and tactical bypass use the shorter
+// BOT_FORM_BYPASS_COOLDOWN. Leaving squid form for an action that needs the humanoid (fire,
 // sub, special) stays immediate, as does every frame owned by a native-stage
 // traversal (climb/drop/jump attach) and death, super jump and specials.
 // INKWAVE bot behaviour, not a Splatoon 3 measurement.

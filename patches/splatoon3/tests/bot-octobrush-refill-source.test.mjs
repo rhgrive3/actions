@@ -54,6 +54,7 @@ test('Octobrush actual paint, squid entry and ink fill on dry ground versus own 
   const [level, down, own] = results;
   t.diagnostic(JSON.stringify({ variant: 'candidate', level, down, own }));
   assert.ok(level.paint < level.dive && level.dive < level.gain && level.gain < level.target);
+  assert.ok([level.paint, level.dive, level.gain, level.target, down.gain, down.target].every(Number.isFinite));
   assert.ok(down.spends === 1 && down.gain < level.gain && down.target < level.target);
   assert.deepEqual(own, { paint:1, dive:1, gain:1, target:80, spends:0 });
 
@@ -72,6 +73,6 @@ test('Octobrush actual paint, squid entry and ink fill on dry ground versus own 
   assert.equal(beforeLevel.dive, null);
   assert.equal(beforeLevel.gain, null);
   assert.ok(beforeLevel.spends > 0);
-  assert.ok(down.target < beforeDown.target);
+  assert.ok(Number.isFinite(down.target) && Number.isFinite(beforeDown.target) && down.target < beforeDown.target);
   assert.deepEqual(await replay(old,{own:true,pitch:0}), own);
 });

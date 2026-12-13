@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import { makeBotSpecialFixture, STEP } from './bot-special-fixture.mjs';
 import { CANONICAL_KITS } from '../runtime/canonical-kits-data.mjs';
 import { stabilizeBotForm } from '../runtime/bot-form-stability.mjs';
@@ -25,7 +26,7 @@ export async function laneFixture() {
     const enemy = fight ? f.make('trizooka', 1, [0, 0, z + distance]) : null;
     if (enemy) enemy.special = 0;
     const brain = f.brain(a, enemy);
-    brain._pathTo(new THREE.Vector3(0, 0, z + distance), .6);
+    assert.ok(brain._pathTo(new THREE.Vector3(0, 0, z + distance), .6), 'lane must have a legal route');
     brain.repath = 100;
     let jumps = 0, submerged = 0;
     const ground = a.groundTeam;

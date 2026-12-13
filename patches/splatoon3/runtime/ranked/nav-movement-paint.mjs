@@ -550,7 +550,9 @@ export function applyRankedNavMovementPaint(brain, dt, move, target, goal, engin
 
   // 5b. Own ink underfoot but nothing to swim in just ahead (see blockSwimEntry):
   // walk across, slowly with water ahead, as the surfaced swim branch does.
-  // Keep the existing trigger state, including an already held shot.
+  // Preserve loaded R-PEN rounds in transit: neither start a new press nor
+  // release an existing one into an already-painted lane. Actual target
+  // and required paint branches own firing edges.
   if (loadedTransit || (blockSwimEntry && !needTransitPaint && !holdingCharge)) {
     it.fire = loadedTransit && Boolean(wr.catalogState.pressed ?? a._prevIntent?.fire);
     it.squid = false;

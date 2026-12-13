@@ -28,7 +28,7 @@ test('random attack sub rejects deployables, active draws, and occupied sub inpu
     a.weapon.sub=sub; assert.equal(botCanRandomAttackSub(a), false, sub);
   }
   a.weapon.sub='bomb';
-  for (const busy of ['charging','rolling','streaming','aimingSub']) {
+  for (const busy of ['charging','rolling','streaming','aimingSub','dodge','lockT']) {
     a.weaponRunner={[busy]:true}; assert.equal(botCanRandomAttackSub(a), false, busy);
   }
   a.weaponRunner={}; a.specialActive={id:'zipcaster'};
