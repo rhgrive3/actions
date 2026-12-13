@@ -163,7 +163,7 @@ export function getRainmakerPlan(ctx) {
           }
           // Evacuate outside 7m blast radius first without freezing in place to duel.
           return {
-            goal: { pos: safePos, action: 'defend', aim: rmPos.slice() },
+            goal: { pos: safePos, action: 'defend', aim: rmPos.slice(), _tacticalEvacuate: true },
             duelMaxDist: 0,
             suppressAdvanceDuel: false,
           };

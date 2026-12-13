@@ -585,6 +585,9 @@ test('R1 regression: Rainmaker enemyWinningBarrier evacuates bots inside blast r
   const rOutsideCharger = resolveRankedTeamGoal(makeBrain(team0[3]), null, engine, frame, G);
   assert.equal(rInsideCharger.duelMaxDist, 0, 'charger inside 7m blast radius must evacuate');
   assert.equal(rInsideCharger.suppressAdvanceDuel, false);
+  assert.equal(rInsideCharger.goal._tacticalEvacuate, true);
+  assert.equal(rInsideRoller.goal._tacticalEvacuate, true);
+  assert.equal(rOutsideCharger.goal._tacticalEvacuate, undefined);
   assert.equal(rInsideRoller.duelMaxDist, 0, 'roller inside 7m blast radius must evacuate');
   assert.equal(rOutsideCharger.goal.action, 'barrier', 'charger safely outside 8.2m can keep shooting barrier');
 });

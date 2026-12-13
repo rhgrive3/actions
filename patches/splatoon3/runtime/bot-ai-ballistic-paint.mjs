@@ -233,7 +233,15 @@ export function applyShooterTurfPaint(brain, G, actor, dt, move, wantMove, baseY
   if (profile.isBurstShooter) {
     // L3 / H3: trigger clean rising edge immediately when ready between 3-round bursts
     const wantBurst = Boolean(validated && ctx?.wantPaintNow && inkFrac > minInk);
-    if (!wantBurst) {
+    // The runner owns rounds two and three. Diving pauses the burst, and
+    // pulsing fire while it drains is not a new attack. Once it finishes,
+    // hold through the cooldown only if there is still a lane to paint.
+    const inBurst = (wr?.catalogState?.burst || 0) > 0;
+    if (inBurst || wantBurst) {
+      it.squid = false;
+      if (ctx && !Object.isFrozen(ctx)) ctx.holdKid = true;
+    }
+    if (inBurst || !wantBurst) {
       it.fire = false;
       return null;
     }

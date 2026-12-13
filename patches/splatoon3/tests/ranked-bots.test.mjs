@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { RainmakerRule } from '../runtime/ranked/rainmaker.mjs';
 import { installRankedBots } from '../runtime/ranked/bots.mjs';
 import { createRankedStage } from '../runtime/ranked/stages.mjs';
 import { getMap3Stage } from '../../../inkwave-public/src/world/stages/map3-data.js';
@@ -1055,3 +1056,62 @@ for (const hz of [30, 60, 120]) test(`Clam throws use the solved type-specific a
     assert.ok(actor.intent.move.x > 0, label);
   }
 });
+
+for (const hz of [30, 60, 120]) {
+  test(`Rainmaker carrier swims a clear lane but finishes a committed shot at ${hz} Hz`, () => {
+    const { brain, actor, engine, G } = setup('rainmaker', 'carry', [8, 0, 0], { groundTeam: 1 });
+    const shots = [];
+    engine.event = (kind, data) => { if (kind === 'rainmaker-shot') shots.push(data); };
+    const rule = new RainmakerRule(engine, { rainmaker: {
+      center: [0, 0, 0], goals: [[8, 0, 0], [-8, 0, 0]],
+      checkpoints: [[[5, 0, 0]], [[-5, 0, 0]]],
+    } });
+    const row = engine.frame.actors[0];
+    engine.rule = rule;
+    rule.state.carrier = row.id;
+    rule.state.carrierTeam = row.team;
+    rule.state.barrier.active = false;
+    brain._steer = () => new Vec3(1, 0, 0);
+    const tick = () => {
+      brain.update(1 / hz);
+      const { fire, squid } = actor.intent;
+      assert.ok(!(fire && squid));
+      row.swimming = squid;
+      rule._updateShot(1 / hz, row, { fire });
+      return [fire, squid];
+    };
+    for (let i = 0; i < hz; i++) assert.deepEqual(tick(), [false, true]);
+    assert.equal(rule.state.charge.firing, false);
+    assert.equal(shots.length, 0);
+    brain.target = { team: 1, alive: true, pos: new Vec3(5, 0, 0) };
+    brain.seeTimer = 1.2;
+    assert.deepEqual(tick(), [true, false]);
+    brain.target = null;
+    for (let i = 0; i < 2 * hz && rule.state.charge.seconds < 1; i++) {
+      assert.deepEqual(tick(), [true, false], 'windup and active charge survive losing sight');
+    }
+    assert.deepEqual(tick(), [false, false], 'release cannot be cancelled by diving');
+    for (let i = 0; i < hz; i++) assert.deepEqual(tick(), [false, true]);
+    assert.deepEqual(shots.map(s => s.charge), [1]);
+    G.paint = { regionStats: () => ({ own: 0, enemy: 0, empty: 1, n: 12 }) };
+    assert.deepEqual(tick(), [true, false], 'paint the dry path ahead');
+  });
+
+  test(`Rainmaker shield evacuation swims out, rather than shooting back at ${hz} Hz`, () => {
+    for (const own of [true, false]) {
+      const { actor, brain, engine, G, goal } = setup('rainmaker', 'defend', [0, 0, -9], {
+        pos: new Vec3(0, 0, -5), groundTeam: own ? 1 : 0, vel: new Vec3(),
+      });
+      goal.aim = [0, 0, 0];
+      goal._tacticalEvacuate = true;
+      engine.rule.state = { barrier: { active: true, team: 1, health: 200 } };
+      brain._steer = () => new Vec3(0, 0, -1);
+      G.paint = { regionStats: () => ({ own: +own, enemy: 0, empty: +!own, n: 12 }) };
+      brain.update(1 / hz);
+      assert.equal(actor.intent.squid, own);
+      assert.equal(actor.intent.fire, !own);
+      assert.ok(Math.cos(brain.tailCalls.at(-1).yaw) < -0.7, 'aim down the escape path');
+      assert.ok(actor.intent.move.z < 0);
+    }
+  });
+}

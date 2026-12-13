@@ -335,7 +335,7 @@ export function applyRankedNavMovementPaint(brain, dt, move, target, goal, engin
   const preOnOwnInk = a.grounded !== false && a.groundTeam === 1 && !a.ground?.grate;
   const preOnEnemyInk = a.grounded !== false && a.groundTeam === 2;
 
-  if (action === 'defend' && !preOnEnemyInk && horizontal <= Math.max(5.5, weaponRange * 0.75) && Boolean(goal?.aim)) {
+  if (action === 'defend' && !ctx.evacuating && !preOnEnemyInk && horizontal <= Math.max(5.5, weaponRange * 0.75) && Boolean(goal?.aim)) {
     brain._rkNavPrevState = 'none';
     return UNHANDLED;
   }

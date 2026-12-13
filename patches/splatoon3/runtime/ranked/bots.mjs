@@ -22,7 +22,7 @@ import {
 } from '../bot-turf-paint.mjs';
 import { selectRankedRoute, resetRankedRouteState } from './nav-routes.mjs';
 import { applyRankedCoverDefense } from './cover-defense.mjs';
-import { applyRankedNavMovementPaint, clearRankedTransitLatches } from './nav-movement-paint.mjs';
+import { applyRankedNavMovementPaint, clearRankedTransitLatches, ownInkJustAhead } from './nav-movement-paint.mjs';
 import { swimSpeedMultiplier } from '../swim-stealth.mjs';
 import { getWallClimbIndex, findWallClimbCandidate, updateRankedWallClimb, resetRankedWallClimbState } from './nav-wall-climb.mjs';
 import { getNavTopologyCache, consumeAstarBudget, towerApproachPathFast, computeTowerBoardMove, computeTowerPoleOrbit, isDropEdgeProgressSafe, guardWaterEdgeVelocity, isDualiesWeapon, isLedgeJumpSafe } from './nav-reachability.mjs';
@@ -953,7 +953,11 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, tea
   // ink keep the squid route below, matching the carry-style swim exception.
   const clamCollectFire = engine.mode === 'clams' && action === 'collect'
     && (a.groundTeam !== 1 || horizontal <= 3);
-  it.fire = (action === 'paint' || action === 'defend' || action === 'barrier' || action === 'carry' || clamCollectFire)
+  // The tactical escape and the failed stand-off search both use defend.
+  // The shield is a threat marker, not a request to fire back at it.
+  const evacuating = engine.mode === 'rainmaker' && action === 'defend'
+    && (goal._tacticalEvacuate === true || goal.action === 'barrier');
+  it.fire = !evacuating && (action === 'paint' || action === 'defend' || action === 'barrier' || action === 'carry' || clamCollectFire)
     && finite(a.ink, 0) > 2;
   it.sub = false;
   it.special = originalSpecial;
@@ -1018,9 +1022,17 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, tea
   const state = engine.rule?.state;
   const rainmakerCarrier = engine.mode === 'rainmaker' && state?.carrier === actorId(a);
   if (rainmakerCarrier) {
-    it.fire = finite(state.charge?.seconds) < 1 && finite(a.ink, 0) > 2;
     const trackedEnemy = typeof brain._trackedTarget === 'function' ? brain._trackedTarget() : brain.target;
-    if (trackedEnemy && brain.target?.alive && brain.target?.team !== a.team && brain.seeTimer > 0) {
+    const tracking = trackedEnemy && brain.target?.alive && brain.target.team !== a.team && brain.seeTimer > 0;
+    const visible = tracking && !botCoverIsTargetHidden(brain) && (!brain._perception || brain._perception.visible);
+    // Fire wins simultaneous presses. Swim the open lane instead of starting
+    // a shot, but never cancel a real windup, held charge or release by diving.
+    const seconds = finite(state.charge?.seconds);
+    it.squid = it.squid && !visible && !state.charge?.firing && seconds === 0
+      && !a.ground?.grate && (a.grounded !== false || a.form === 'squid')
+      && ownInkJustAhead(brain, a, G, move.lengthSq() > 0.01 ? Math.atan2(move.x, move.z) : wantYaw) === 'own';
+    it.fire = !it.squid && seconds < 1 && finite(a.ink, 0) > 2;
+    if (tracking) {
       const enemy = trackedEnemy;
       const lead = 0.08;
       const y = enemy.pos.y + (enemy.smoothY || 0) + (enemy.form === 'squid' ? 0.3 : 0.85);
@@ -1056,7 +1068,7 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, tea
       }
     }
     const transit = applyRankedNavMovementPaint(brain, dt, move, target, goal, engine, frame, G, {
-      action, horizontal, dy, wantYaw, wantPitch, alreadyRiding, rainmakerCarrier, clamThrow,
+      action, horizontal, dy, wantYaw, wantPitch, alreadyRiding, rainmakerCarrier, clamThrow, evacuating,
       towerHalfSize: halfSizeForTransit, barrierLosClear: barrierClear, weaponRange: wRangeTransit,
       swimTopSpeed: rankedSwimTopSpeed(a, PLAYER),
     });
