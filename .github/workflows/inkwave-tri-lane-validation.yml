@@ -15,12 +15,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 9168bcd0c8c0bcbc27fd51891268ca90af6e5bc6
+          ref: 323ed4b4cf30bbf91a6c0839a0357b62086aaad1
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: node --experimental-vm-modules --test patches/splatoon3/tests/bot-ai-stringer.test.mjs patches/splatoon3/tests/bot-weak-weapon-engagement.test.mjs patches/splatoon3/tests/main-weapon-catalog.test.mjs
+      - run: node --experimental-vm-modules --test patches/splatoon3/tests/bot-ai-stringer.test.mjs patches/splatoon3/tests/bot-weak-weapon-engagement.test.mjs patches/splatoon3/tests/main-weapon-catalog.test.mjs patches/splatoon3/tests/bot-ai-anti-cheat.test.mjs
   duel:
     needs: unit
     runs-on: ubuntu-latest
@@ -34,7 +34,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 9168bcd0c8c0bcbc27fd51891268ca90af6e5bc6
+          ref: 323ed4b4cf30bbf91a6c0839a0357b62086aaad1
           path: cand
           persist-credentials: false
       - uses: actions/checkout@v4
@@ -68,7 +68,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 9168bcd0c8c0bcbc27fd51891268ca90af6e5bc6
+          ref: 323ed4b4cf30bbf91a6c0839a0357b62086aaad1
           path: cand
           persist-credentials: false
       - uses: actions/checkout@v4
