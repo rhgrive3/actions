@@ -69,6 +69,10 @@ class OpticalToolTests(unittest.TestCase):
             self.assertFalse(m[5,6])
             with self.assertRaisesRegex(ValueError,"mismatch"):
                 mask_image(roi,{"mask_image":"id.png"},p)
+            with self.assertRaisesRegex(ValueError,"outside"):
+                mask_image(roi,{"mask_image":"id.png","mask_crop":[50,50,74,74]},p)
+            with self.assertRaisesRegex(ValueError,"four integers"):
+                mask_image(roi,{"mask_image":"id.png","mask_crop":[7,7,31]},p)
 
     def test_lobe_independent_bottom_envelope(self):
         p=np.zeros((100,100),bool)
@@ -93,6 +97,11 @@ class OpticalToolTests(unittest.TestCase):
             del v["projection_comparable"]
             r=compare({"views":[v]},p)["views"][0]
             self.assertAlmostEqual(r["pairwise_vs_reference"][0]["parts"]["left"]["silhouette_projection_iou_non_parity"],1)
+            # Degenerate alignment landmarks fail with a ValueError, not an IndexError or a division by zero.
+            for fit,lm in ((["x"],a["landmarks"]),(["x","y","nose"],{**a["landmarks"],"y":[8,10]})):
+                bad={**a,"landmarks":lm}
+                with self.assertRaisesRegex(ValueError,"landmarks"):
+                    compare({"views":[{"view":"x","align_landmarks":fit,"frames":[bad,{**bad,"label":"b"}]}]},p)
 
 if __name__=='__main__':
     unittest.main()

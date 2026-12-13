@@ -14,9 +14,20 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 
+def checked_crop(im, crop):
+    """Crops inside the image only: Pillow pads out-of-bounds crops with black."""
+    if crop is None:
+        return im
+    if len(crop) != 4 or any(not isinstance(v, int) for v in crop):
+        raise ValueError("crop must be four integers [left, top, right, bottom]")
+    left, top, right, bottom = crop
+    if not (0 <= left < right <= im.width and 0 <= top < bottom <= im.height):
+        raise ValueError(f"crop {list(crop)} lies outside the {im.width}x{im.height} image")
+    return im.crop(crop)
+
+
 def lookup_img(path, crop=None):
-    im = Image.open(path).convert("RGB")
-    return im.crop(crop) if crop is not None else im
+    return checked_crop(Image.open(path).convert("RGB"), crop)
 
 
 def raster_polygons(size, polygons):
@@ -110,7 +121,7 @@ def mask_image(im, spec, root):
     if "mask_image" in spec:
         mask_source = Image.open(root / spec["mask_image"]).convert("L")
         if "mask_crop" in spec:
-            mask_source = mask_source.crop(spec["mask_crop"])
+            mask_source = checked_crop(mask_source, spec["mask_crop"])
         mask = np.asarray(mask_source) > 127
         if mask.shape != arr.shape[:2]:
             raise ValueError("mask image-size mismatch")
@@ -235,8 +246,12 @@ def compare(manifest, root, output_overlays=None):
         if size[0]*size[1] > 16_000_000:
             raise ValueError("comparison_canvas too large")
         fit = case["align_landmarks"]
+        if len(fit) < 2:
+            raise ValueError("at least two shared distinct 2-D landmarks required")
         dst = np.array([ref["landmarks"][k] for k in fit])
         norm = float(np.linalg.norm(dst[0]-dst[1]))
+        if not norm > 0:
+            raise ValueError("degenerate landmarks: the first two alignment landmarks coincide")
         center = dst[:2].mean(axis=0)
         v = {
             "view": case["view"],

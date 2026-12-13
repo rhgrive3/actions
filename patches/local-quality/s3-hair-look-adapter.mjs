@@ -222,9 +222,9 @@ const EDITS = {
       '            // The side hair carries on down in front of the ear and darkens to violet at its rounded end.\n' +
       '            vec3 iwTq = vBindPos - vec3(0.0,1.214,0.012);\n' +
       '            float templeCap = (1.0 - smoothstep(-3.9,-3.6,vHair.y)) * smoothstep(0.105,0.125,abs(iwTq.x)) * smoothstep(0.010,0.030,iwTq.z);\n' +
-      '            diffuseColor.rgb = mix(diffuseColor.rgb, mix(tc*0.42,vec3(0.105,0.085,0.255),0.74), 0.92*templeCap*smoothstep(0.070,0.020,iwTq.y));\n' +
+      '            diffuseColor.rgb = mix(diffuseColor.rgb, mix(tc*0.42,vec3(0.105,0.085,0.255),0.74), 0.92*templeCap*(1.0-smoothstep(0.020,0.070,iwTq.y)));\n' +
       '            float templeSpot = iwNoise(vec3(iwTq.y*70.0, iwTq.z*70.0, abs(iwTq.x)*30.0));\n' +
-      '            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.30,0.27,0.52), 0.55*templeCap*smoothstep(0.66,0.76,templeSpot)*smoothstep(0.010,-0.030,iwTq.y));\n' +
+      '            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.30,0.27,0.52), 0.55*templeCap*smoothstep(0.66,0.76,templeSpot)*(1.0-smoothstep(-0.030,0.010,iwTq.y)));\n' +
       '            iwGumOn = 1.0; iwGumThin = 0.12; iwGumTrans = tsat;\n'],
     ['twin: render the same four shallow discs at low detail',
       '            if (vHair.y > -3.5 && vStrand.y > 0.75 && vStrand.x > 0.58 && vStrand.w < -0.15) {\n' +
@@ -235,12 +235,13 @@ const EDITS = {
       '              diffuseColor.rgb = mix(diffuseColor.rgb, light, iwSuck * 0.65);\n' +
       '              iwH += 0.00045 * iwSuck;\n' +
       '            }\n',
+      // The cup distance and its derivative are taken before the per-fragment branch.
+      `            float iwCupStation = (vStrand.x - ${TWIN_CUPS.first}) / ${TWIN_CUPS.step};\n` +
+      `            float iwCupD = length(vec2((iwCupStation - clamp(floor(iwCupStation + 0.5), 0.0, ${(TWIN_CUPS.count-1).toFixed(1)})) / 0.24, (vSinA - ${Math.sin(TWIN_CUPS.angle).toFixed(4)} * sign(vBindPos.x)) / 0.41));\n` +
+      '            float iwCupW = clamp(fwidth(iwCupD), 0.001, 0.33);\n' +
       '            if (vHair.y > -3.5 && vStrand.y > 0.75 && vStrand.w < -0.6) {\n' +
-      `              float station = (vStrand.x - ${TWIN_CUPS.first}) / ${TWIN_CUPS.step};\n` +
-      `              float along = (station - clamp(floor(station + 0.5), 0.0, ${(TWIN_CUPS.count-1).toFixed(1)})) / 0.24;\n` +
-      `              float lateral = (vSinA - ${Math.sin(TWIN_CUPS.angle).toFixed(4)} * sign(vBindPos.x)) / 0.41;\n` +
-      '              float d = length(vec2(along, lateral));\n' +
-      '              float w = clamp(fwidth(d), 0.001, 0.33);\n' +
+      '              float d = iwCupD;\n' +
+      '              float w = iwCupW;\n' +
       '              iwSuck = (1.0 - smoothstep(1.0-w, 1.0+w, d)) * smoothstep(0.6, 0.84, -vStrand.w);\n' +
       '              float dish = (1.0 - smoothstep(0.38, 0.73, d)) * iwSuck;\n' +
       '              float rim = smoothstep(0.55 - w, 0.79 + w, d) * iwSuck;\n' +
@@ -485,7 +486,7 @@ const EDITS = {
       '              }\n'],
     ['strands: pale inner face',
       '            diffuseColor.rgb = mix(diffuseColor.rgb, mix(base, light, 0.2), 0.22 * smoothstep(-0.3, -0.85, cs) * step(iwCup, 0.5));\n',
-      '            diffuseColor.rgb = mix(diffuseColor.rgb, mix(base, light, 0.2), 0.22 * smoothstep(-0.3, -0.85, cs) * step(iwCup, 0.5));\n' +
+      '            diffuseColor.rgb = mix(diffuseColor.rgb, mix(base, light, 0.2), 0.22 * (1.0-smoothstep(-0.85,-0.3, cs)) * step(iwCup, 0.5));\n' +
       '            // S3 read: ink outside, pale ink-tinted cream on the inner (scalp-facing) face; the change sits at the\n' +
       '            // ribbon edges, so every lock is outlined by a light band. Brows (dark tint) keep their colour.\n' +
       '            // The eyebrow stroke has the dedicated authored tint -0.25 and no section UV.\n' +
@@ -1900,8 +1901,8 @@ function iwAdaptCrest(rel, code) {
                            *smoothstep(-0.14,-0.07,q.z)*(1.0-smoothstep(0.080,0.150,q.z));
               float grain=(q.y+0.30*q.z+1.1*q.z*q.z)*510.0;
               diffuseColor.rgb*=1.0-0.10*shaved;
-              float napeTip=smoothstep(-0.080,-0.112,q.y)*smoothstep(0.040,0.080,-q.z);
-              diffuseColor.rgb=mix(diffuseColor.rgb,mix(vec3(0.46,0.38,0.60),vec3(0.70,0.66,0.80),smoothstep(-0.12,-0.168,q.y)),0.97*napeTip);
+              float napeTip=(1.0-smoothstep(-0.112,-0.080,q.y))*smoothstep(0.040,0.080,-q.z);
+              diffuseColor.rgb=mix(diffuseColor.rgb,mix(vec3(0.46,0.38,0.60),vec3(0.70,0.66,0.80),(1.0-smoothstep(-0.168,-0.12,q.y))),0.97*napeTip);
               iwAO=mix(iwAO,1.0,napeTip);
               iwH+=0.00010*shaved*cos(grain)*(1.0-smoothstep(0.8,2.1,fwidth(grain)));
               // Deepest parts of the three overlapping rear folds are in shade,
@@ -2632,7 +2633,11 @@ function iwBuildWaveNape(B,D) {
               // World direction in which dIn grows, for analytic edge normals.
               vec3 gEl=vec3(-sin(elev)*sin(ang),cos(elev),-sin(elev)*cos(ang));
               vec3 gAz=vec3(cos(ang),0.0,-sin(ang));
-              vec3 dTSdir=normalize(mix(normalize(mix(-gAz,vec3(mix(1.0,-1.0,capHf),0.0,0.0),lockW)),mix(-gEl,normalize(kT*gAz-gEl),dTh),dEh));
+              // At the cap's face/outer crossing the lock direction passes through zero;
+              // fall back to -gAz there so normalize never sees a zero vector.
+              vec3 lockDir=mix(-gAz,vec3(mix(1.0,-1.0,capHf),0.0,0.0),lockW);
+              lockDir=dot(lockDir,lockDir)>1e-8?lockDir:-gAz;
+              vec3 dTSdir=normalize(mix(normalize(lockDir),mix(-gEl,normalize(kT*gAz-gEl),dTh),dEh));
               iwSwoopEdgeDir=normalize(mix(gAz,mix(-gEl,dTSdir,dAh),dLh));
               float capOn=(1.0-smoothstep(1.22,1.26,ang))*(1.0-smoothstep(1.02,1.10,vGearCol.g))*smoothstep(-1.02,-0.94,ang);
               roll=smoothstep(-0.6*iwWpp,0.6*iwWpp,dIn)*capOn;
@@ -2711,6 +2716,8 @@ function iwBuildWaveNape(B,D) {
               // The side lock's lining is folded the same way along its outer rim.
               float tailEdgeOn=step(0.0,vBindPos.x)*smoothstep(.00,.06,swoopUV.x)*(1.0-smoothstep(.74,.84,swoopUV.x));
               if (tailEdgeOn>iwSwoopEdgeOn) { iwSwoopEdge=tailE; iwSwoopEdgeOn=tailEdgeOn; iwSwoopEdgeDir=normalize(mix(vec3(0.0,0.0,1.0),vec3(-1.0,0.0,0.0),tailHz)); }
+              // Derivative taken before the per-fragment edge branch.
+              float iwSwoopEPx=clamp(fwidth(iwSwoopEdge),iwWpp,4.0*iwWpp);
               if (iwSwoopEdgeOn>0.0) {
                 float e=iwSwoopEdge;
                 // Rounded teal bead just outside the fold, then the lining drops away under it.
@@ -2722,7 +2729,7 @@ function iwBuildWaveNape(B,D) {
                 iwSwoopTilt-=iwSwoopEdgeOn*clamp(slope,-1.6,1.6)*iwSwoopEdgeDir;
                 // Widths never drop under a few pixels, so where the fold is seen steeply
                 // the lip and crease still show instead of collapsing to a hairline.
-                float ePx=clamp(fwidth(e),iwWpp,4.0*iwWpp);
+                float ePx=iwSwoopEPx;
                 float inside=smoothstep(-0.6*ePx,0.6*ePx,e);
                 // Deep crease in the lining tucked under the bead; a lit crest on the bead.
                 // The lining sits in the fold's shade: a dark contact line, a lit sheen just under the lip,
