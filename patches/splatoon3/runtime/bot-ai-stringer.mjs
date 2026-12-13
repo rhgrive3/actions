@@ -623,7 +623,11 @@ export function applyStringerTurfPaint(brain, G, actor, dt, move, wantMove, base
   } else if (brain) {
     brain._stringerPitchHoldT = 0;
   }
-  if (archetype === 'explosion' && releasedThisTick) {
+  // A short tap remains a paid draw while the catalog completes its
+  // minimum frames. Diving before the volley clears that pending release.
+  const paidDraw = wr.charging && wr.catalogState?.paid > 0;
+  if ((releasedThisTick && (archetype === 'explosion' || paidDraw)) ||
+      (paidDraw && wr.catalogState.pending)) {
     it.squid = false;
     if (ctx && !Object.isFrozen(ctx)) ctx.holdKid = true;
   }

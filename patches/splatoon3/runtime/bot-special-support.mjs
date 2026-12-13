@@ -5,7 +5,7 @@ import { specialDeviceFlight } from './special-device-flight.mjs';
 import { fidelityThrowVelocity } from './sub-special-fidelity.mjs';
 import { STORM_FLY_GRAVITY, STORM_FLY_AIR_RESIST } from './kit-subs.mjs';
 import { TACTICOOLER_SOURCE } from './support-cooler.mjs';
-import { bigBubblerDomes, bigBubblerRemoteDomes } from './kit-big-bubbler.mjs';
+import { BIG_BUBBLER_CALIBRATION, bigBubblerDomes, bigBubblerRemoteDomes } from './kit-big-bubbler.mjs';
 
 // INKWAVE decisions, not Nintendo AI or source-measured engagement distances.
 // Each action still goes through Actor's ordinary special and throw inputs.
@@ -226,7 +226,10 @@ function choosePoint(ctx, active, noOffset = false) {
     if (!active && (seen ? distance < 4 || distance > 26 :
       atSpawn || !allies.length || goalDistance > 22 || brain?.mode === 'refill')) return null;
     if (!seen && !goal) return null;
-    point = (seen && distance < 10) ? actor.pos.clone() : toward(ctx, goal || allies[0]?.pos || actor.pos, 1.5);
+    // At close range keep the current facing. The dome is placed ahead
+    // of the owner, so aiming at the feet would instead snap yaw to zero.
+    const anchor = seen && distance < 10 ? actor.pos : (goal || allies[0]?.pos || actor.pos);
+    point = toward(ctx, anchor, BIG_BUBBLER_CALIBRATION.deployDistance);
   } else if (special === 'waveBreaker') {
     if (!active && (seen ? distance < 5 || distance > 23 || ctx.height > 2.7 || ctx.height < -5 :
       atSpawn || !allies.length || goalDistance > 16)) return null;
@@ -324,11 +327,14 @@ function flightTimeToDistance({ vel, airResist = 0 }, distance) {
   const rate = -60 * Math.log(1 - airResist), left = 1 - distance * rate / h;
   return left > 0 ? -Math.log(left) / rate : Infinity;
 }
+const BUBBLER_AIM = { height: 1.1 };
+function aimSupportPoint(ctx, point) {
+  ctx.aimAt(point, ctx.special === 'bubbler' ? BUBBLER_AIM : undefined);
+}
 function aimPlan(ctx, point) {
-  ctx.aimAt(point);
+  aimSupportPoint(ctx, point);
   if (!Number.isFinite(ctx.wantYaw) || !Number.isFinite(ctx.wantPitch)) return false;
   if (ctx.special === 'bubbler') {
-    ctx.aimAt(point, { height: 1.1 });
     if (ctx.safePath && !ctx.safePath(point, 3)) return false;
     _aimFrom.copy(ctx.actor.pos); _aimFrom.y += 1.1;
     _aimTo.copy(point); _aimTo.y += .2;
@@ -498,7 +504,7 @@ export function driveSupportSpecial(ctx) {
   } else {
     aimOk = ac.ok;
     if (aimOk) {
-      ctx.aimAt(point);
+      aimSupportPoint(ctx, point);
       if (ctx.special !== 'bubbler' && ctx.special !== 'superChump') ctx.wantPitch = ac.wantPitch;
     }
   }

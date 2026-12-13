@@ -10,6 +10,7 @@ import { botCoverBomb, BOT_COMBAT } from '../runtime/bot-combat-quality.mjs';
 import { stabilizeBotForm } from '../runtime/bot-form-stability.mjs';
 
 const EXTRA = `
+export { driveCanonicalBotSpecial } from './patches/splatoon3/runtime/canonical-kits.mjs';
 export { driveRangedSpecial } from './patches/splatoon3/runtime/bot-special-ranged.mjs';
 export { driveSupportSpecial } from './patches/splatoon3/runtime/bot-special-support.mjs';
 export { driveMeleeSpecial } from './patches/splatoon3/runtime/bot-special-melee.mjs';
@@ -797,4 +798,62 @@ test('safePath checks the flat prefix before a later ramp, including strict segm
   assert.equal(ctx.safePath(point), false, 'solid obstruction on flat prefix');
   h.world.level.groundHeight = () => 0;
   assert.equal(ctx.safePath(vec(0, 0, 2.5)), false, 'all-flat route retains strict segment checks');
+});
+
+test('Booyah aims and checks obstruction at the same hovering emitter, including alternate arcs', async () => {
+  const { driveRangedSpecial } = await getFx();
+  for (const obstacle of ['ceiling', 'lip']) {
+    const h = makeHarness('booyahBomb', { distance: 15, stateExtra: { phase: 'ready', charge: 1 } });
+    h.actor.pos.y = 3.75;
+    h.actor.grounded = false;
+    const c = h.makeCtx();
+    const starts = [];
+    h.world.physics.los = (from, to) => {
+      if (from.z === 0) starts.push(from.y);
+      return obstacle === 'ceiling' ? Math.max(from.y, to.y) < 7.5 : from.y > 5.1;
+    };
+    c.isAimed = () => true;
+    driveRangedSpecial(c);
+    assert.ok(starts.length >= (obstacle === 'lip' ? 2 : 1));
+    assert.ok(starts.every(y => Math.abs(y - 4.95) < 1e-8), JSON.stringify(starts));
+    assert.equal(h.intent.sub, obstacle === 'ceiling');
+  }
+});
+
+test('Bubbler holds a level aim on cache hits and keeps the actual forward direction at short range', async () => {
+  const { driveSupportSpecial } = await getFx();
+  for (const distance of [15, 7]) {
+    const h = makeHarness('bubbler', { distance, active: false });
+    const yaw = distance < 10 ? 1.6 : 0;
+    h.brain.aimYaw = h.actor.aimYaw = yaw;
+    let checks = 0;
+    for (let frame = 0; frame < 12; frame++) {
+      const c = h.makeCtx();
+      const path = c.safePath;
+      c.safePath = (...args) => { checks++; return path(...args); };
+      h.intent.special = false;
+      driveSupportSpecial(c);
+      assert.ok(Math.abs(c.wantYaw - yaw) < 1e-8, 'no snap to north on a close placement');
+      assert.ok(Math.abs(c.wantPitch) < 1e-8, 'cache hits must use the same aim height as a fresh plan');
+      assert.equal(h.intent.special, true);
+    }
+    assert.equal(checks, 2, 'both cache hits and plan refresh exercised');
+  }
+});
+
+test('canonical support driver clears ordinary fire when the active Super Chump plan is blocked', async () => {
+  const { driveCanonicalBotSpecial } = await getFx();
+  for (const blocked of ['floor', 'wall']) {
+    const h = makeHarness('superChump', { distance: 20 });
+    if (blocked === 'floor') h.world.level.groundHeight = () => -Infinity;
+    else h.world.physics.segment = () => ({ hit: true });
+    Object.assign(h.intent, { fire: true, squid: true, sub: true, jump: true });
+    const ctx = driveCanonicalBotSpecial(h.actor, h.intent, 1/60, h.enemy,
+      { brain: h.brain, world: h.world, move: h.intent.move }, true);
+    assert.equal(ctx.handled, true);
+    assert.equal(ctx.normalIntent.fire, true);
+    if (blocked === 'floor') assert.equal(ctx.memory.point, null);
+    else assert.equal(ctx.memory.aimCache.ok, false);
+    assert.deepEqual([h.intent.fire, h.intent.squid, h.intent.sub, h.intent.jump], [false, false, false, false]);
+  }
 });

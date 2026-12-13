@@ -1165,7 +1165,10 @@ export function botEvaluateTurfPaint(brain, G, actor, move, wantMove, baseYaw, a
   const _evalCovOwn = cache.multiActive ? cache.effOwn : aheadStats.own;
   const _forceKeepPaint =
     inkFrac > 0.12 && (
-      (_evalId === 's3-stringer-short' && _evalCovOwn < 0.78) ||
+      // LACT can finish a nearby patch or paint an open flank, but a
+      // clear transit lane with no active sector is not another volley.
+      (_evalId === 's3-stringer-short' && _evalCovOwn < 0.78 &&
+        (!transitSkip || cache.nearUnpainted || cache.shapeActiveCount > 0)) ||
       ((_evalId === 's3-brush-mini' || _evalId === 's3-brush-normal' || _evalId === 's3-brush-heavy' || _evalId === 's3-shelter-wide') && _evalCovOwn < 0.72)
     );
   const needPaint = _forceKeepPaint ? true : (transitSkip ? false : (enter || stay));

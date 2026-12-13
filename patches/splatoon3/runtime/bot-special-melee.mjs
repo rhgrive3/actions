@@ -36,7 +36,17 @@ registerBotSpecialReset(actor => { if (actor) _rushCache.delete(actor); });
 function safeRush(ctx, direction, length, stepSize = 0.6, halfWidth = .65) {
   if (!finiteDir(direction) || !Number.isFinite(length) || length <= 0) return false;
   const magnitude = Math.hypot(direction.x, direction.z);
-  if (!Number.isFinite(magnitude) || magnitude < .5 || !ctx.actor.grounded || ctx.actor.climbing) return false;
+  if (!Number.isFinite(magnitude) || magnitude < .5 || ctx.actor.climbing) return false;
+  if (!ctx.actor.grounded) {
+    // During a committed Reefslider dash, descending a step can briefly
+    // break contact. Recheck the floor under the rider AND the full rail,
+    // never reuse a grounded verdict or relax admission for a new rush.
+    if (ctx.special !== 'reefslider' || ctx.actor._s3AllSpecialState?.phase !== 'dash') return false;
+    const p = ctx.actor.pos;
+    const y = ctx.world?.level?.groundHeight?.(p.x, p.z, p.y + .1);
+    if (!Number.isFinite(y) || y < -1.45 || y < p.y - .55) return false;
+    return ctx.safePath(rushPoint(ctx, direction, length / magnitude), Infinity, halfWidth, stepSize);
+  }
   const ux = direction.x / magnitude, uz = direction.z / magnitude;
   const now = ctx.world?.time ?? ctx.world?.match?.time;
   const ap = ctx.actor.pos;

@@ -1051,3 +1051,20 @@ test('Dry ground just ahead surfaces a swimming bot inside the 0.4 s swim hold o
     assert.equal(actor.intent.squid, false, `${hz} Hz`);
   }
 });
+
+test('loaded R-PEN keeps refill and evacuation swims, but does not dive into a gap', () => {
+  for (const [evacuating, ink, near, swim] of [[true, 85, 1, true], [true, 4, 1, true], [true, 85, 0, false]]) {
+    const { actor, brain, G, setEntryPaintState } = makeFixture({
+      groundTeam: 1, fwdOwn: 1, ink,
+      weapon: { kind: 'charger', sourceMainActor: 'WeaponChargerPencil', range: 26, catalogRecord: { family: 'charger' } },
+      weaponRunner: { catalogState: { rounds: 4, pressed: false } },
+    });
+    setEntryPaintState(near);
+    const result = applyRankedNavMovementPaint(brain, 1 / 60, makeMove(), { x: 0, y: 0, z: 19 },
+      { action: 'defend', pos: [0, 0, 19], aim: [0, 0, -2] }, { mode: 'rainmaker' }, {}, G,
+      { horizontal: 19, weaponRange: 26, evacuating });
+    assert.ok(result.handled);
+    assert.equal(actor.intent.squid, swim);
+    assert.equal(actor.intent.fire, !swim);
+  }
+});

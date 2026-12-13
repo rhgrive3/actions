@@ -365,7 +365,9 @@ function aimBooyah(c, targetPos = c.enemy?.pos) {
     return false;
   }
   const dx=ep.x-ap.x,dz=ep.z-ap.z,d=Math.hypot(dx,dz);
-  const h=ap.y+1.2-ep.y;
+  // all-specials already raises actor.pos during the hover. Both the
+  // solver and obstruction probes start at the actual emitter above it.
+  const launchY=ap.y+1.2,h=launchY-ep.y;
   let bestError=Infinity,bestPitch=0,bestFrames=0;
   for(let pitch=-.6;pitch<=1.00001;pitch+=.04){
     const vy=Math.max(-24,60*Math.sin(pitch)),a=75.6/7200,b=a-vy/60;
@@ -379,9 +381,8 @@ function aimBooyah(c, targetPos = c.enemy?.pos) {
   if(ok&&physics?.los&&bestFrames>0){
     const midF=bestFrames*.5,midDist=d>1e-4?Math.cos(bestPitch)*.955*(1-Math.pow(.955,midF))/.045:0;
     const midT=d>1e-4?midDist/d:.5,vy0=Math.max(-24,60*Math.sin(bestPitch));
-    const launchH=c.state?.id==='booyahBomb'?4.5:1.2;
-    const midY=ap.y+launchH+(vy0/60)*midF-(75.6/7200)*midF*midF;
-    LOS_FROM.x=ap.x;LOS_FROM.y=ap.y+launchH;LOS_FROM.z=ap.z;
+    const midY=launchY+(vy0/60)*midF-(75.6/7200)*midF*midF;
+    LOS_FROM.x=ap.x;LOS_FROM.y=launchY;LOS_FROM.z=ap.z;
     LOS_TO.x=ap.x+dx*midT;LOS_TO.y=midY;LOS_TO.z=ap.z+dz*midT;
     let clear=physics.los(LOS_FROM,LOS_TO)===true;
     if(clear){
@@ -398,8 +399,8 @@ function aimBooyah(c, targetPos = c.enemy?.pos) {
         const tr=Math.cos(hp)*.955*(1-Math.pow(.955,fr))/.045;
         if(Math.abs(tr-d)>6.5)continue;
         const mf=fr*.5,md=d>1e-4?Math.cos(hp)*.955*(1-Math.pow(.955,mf))/.045:0,mt=d>1e-4?md/d:.5;
-        const my=ap.y+launchH+(vy/60)*mf-(75.6/7200)*mf*mf;
-        LOS_FROM.x=ap.x;LOS_FROM.y=ap.y+launchH;LOS_FROM.z=ap.z;
+        const my=launchY+(vy/60)*mf-(75.6/7200)*mf*mf;
+        LOS_FROM.x=ap.x;LOS_FROM.y=launchY;LOS_FROM.z=ap.z;
         LOS_TO.x=ap.x+dx*mt;LOS_TO.y=my;LOS_TO.z=ap.z+dz*mt;
         if(physics.los(LOS_FROM,LOS_TO)===true){
           LOS_FROM.x=LOS_TO.x;LOS_FROM.y=LOS_TO.y;LOS_FROM.z=LOS_TO.z;

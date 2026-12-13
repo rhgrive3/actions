@@ -401,7 +401,12 @@ function getBrellaTurfAimOut(brain, ctx, pitchReady, wantPaintNow, it, arch, bas
   } else if (!out) {
     out = _fallbackBrellaTurfAim;
   }
-  if (arch?.key === 'wide' && Number.isFinite(baseYaw)) {
+  // On a one-sided unpainted lane retain the sector sweep already
+  // computed in botStabilizeTurfAim instead of overwriting it with a sine.
+  const oneSide = !ctx?.rankedMode && ctx?.shapeActive && ctx.shapeActiveCount > 0 &&
+    (ctx.cache?.shapeLeftOff >= 0 || ctx.cache?.shapeRightOff <= 0) &&
+    brain?._brellaAiState?.mode === MODE_TAP;
+  if (arch?.key === 'wide' && Number.isFinite(baseYaw) && !oneSide) {
     const t = finite(brain?.t, 0);
     const id = finite(actor?.id, 0);
     out.wantYaw = baseYaw + Math.sin(t * 2.5 + id * 1.7) * 0.78;

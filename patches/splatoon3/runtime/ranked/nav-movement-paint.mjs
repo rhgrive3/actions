@@ -5,6 +5,7 @@ import { specialAllowsMain } from '../bot-special-movement.mjs';
 import { BOT_FORM_HOLD } from '../bot-form-stability.mjs';
 import {
   botApplyTurfPaintMechanics,
+  botHasLoadedPencilRounds,
   botRawWeaponFamily,
   botRefillThresholds,
   botResolveProbeGroundY,
@@ -470,11 +471,16 @@ export function applyRankedNavMovementPaint(brain, dt, move, target, goal, engin
     else if (near === 'dry') blockSwimEntry = true;
   }
 
+  // R-PEN's paid rounds fire on release and are discarded on a dive. An
+  // already inked lane doesn't warrant either, even during the paint dwell.
+  // An evacuation still needs the fast swim more than the remaining rounds.
+  const loadedTransit = onOwnInk && !needTransitPaint && (wr?.catalogState?.rounds || 0) > 0
+    && botHasLoadedPencilRounds(a);
   const minShotInkFrac = Math.min(0.25, Math.max(0.02, finite(refTh?.shotCost, 0.03) + 0.01));
   const minPaintInk = Math.max(onEnemyInk ? 0.03 : 0.08, minShotInkFrac);
   const inHoldWindow = nowT < finite(brain._rkNavStateHoldUntil, 0);
   const paintElapsed = nowT - finite(brain._rkNavPaintStartT, 0);
-  if (inHoldWindow) {
+  if (inHoldWindow && !loadedTransit) {
     if (brain._rkNavPrevState === 'paint' && (!alreadyOwnCorridor || paintElapsed < 0.28) && !airborne && inkFrac > minPaintInk) {
       needTransitPaint = true;
     } else if (brain._rkNavPrevState === 'swim' && (onOwnInk || airborne) && !onEnemyInk && !dryJustAhead && !(cache.fwdN > 0 && cache.fwdEnemy >= 0.25)) {
@@ -484,7 +490,8 @@ export function applyRankedNavMovementPaint(brain, dt, move, target, goal, engin
   brain._rkNavPaintLatch = needTransitPaint;
 
   const holdingCharge = Boolean(
-    wr && (wr.charging || wr.streaming || wr.s3ReleaseHold || wr.catalogState?.pending || (wr.catalogState?.rounds || 0) > 0)
+    wr && (wr.charging || wr.streaming || wr.s3ReleaseHold || wr.catalogState?.pending
+      || ((wr.catalogState?.rounds || 0) > 0 && !(loadedTransit && ctx.evacuating)))
   );
 
   // Dualies jump-edge guard: suppress transit fire right before/during a jump so tryDodge never fires off cliffs.
@@ -543,8 +550,9 @@ export function applyRankedNavMovementPaint(brain, dt, move, target, goal, engin
 
   // 5b. Own ink underfoot but nothing to swim in just ahead (see blockSwimEntry):
   // walk across, slowly with water ahead, as the surfaced swim branch does.
-  if (blockSwimEntry && !needTransitPaint && !holdingCharge) {
-    it.fire = false;
+  // Keep the existing trigger state, including an already held shot.
+  if (loadedTransit || (blockSwimEntry && !needTransitPaint && !holdingCharge)) {
+    it.fire = loadedTransit && Boolean(wr.catalogState.pressed ?? a._prevIntent?.fire);
     it.squid = false;
     // A hop on its way keeps the walking speed and the jump (see hopPending).
     if (waterAhead && !hopPending) move.set?.(move.x * 0.35, 0, move.z * 0.35);
