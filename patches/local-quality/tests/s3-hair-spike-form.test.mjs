@@ -5,7 +5,7 @@ import { adaptBuildSource } from '../../../scripts/inkwave-source-composition.mj
 
 const fixture = sourceLoadedActorFixture({
   sourceOnly: true,
-  extraExports: "export {getHairStyle, getKidShared, HEAD_C} from './src/game/character-geo.js';",
+  extraExports: "export {getHairStyle, getKidShared, HEAD_C} from './src/game/character-geo.js'; export { applyStyleUniforms } from './src/game/character-style.js'; export { makeCharUniforms } from './src/game/character-mats.js';",
 });
 
 // Collapse only coincident UV seam/pole copies, then independently check each
@@ -435,5 +435,37 @@ test('Spike side profile rises at the temple, falls behind the ear and joins abo
       assert.ok(mean(shoulder,1) > mean(end,1)+0.05 && mean(shoulder,2) > mean(end,2)+0.10,
         lod+' side leaf descends rearward below the raised blade');
     }
+  }
+});
+
+test('Spike front keeps a compact rounded lip above the brow at both near tiers', async () => {
+  const { getHairStyle, HEAD_C } = await fixture;
+  for (const lod of ['hero', 'game']) {
+    const { geo } = getHairStyle({hair:1, hat:0, brows:0}, lod);
+    const { position:p, aHair:tag, color } = geo.attributes;
+    const front = [...new Set(geo.index.array)].filter(i =>
+      tag.getY(i) === -4.875 && p.getZ(i) > HEAD_C.z + 0.05);
+    const center = front.filter(i => color.getY(i) < 0.5);
+    const height = center.map(i => p.getY(i) - HEAD_C.y);
+    assert.ok(center.length && Math.min(...height) > 0.115 && Math.max(...height) > 0.31,
+      lod + ' lifts the lower lip without flattening the upper roll');
+    assert.ok(Math.max(...center.map(i => p.getZ(i))) < HEAD_C.z + 0.16,
+      lod + ' retracts the center instead of hanging forward');
+    for (const side of [-1, 1]) {
+      const wing = front.filter(i => color.getY(i) > 0.5 && side*p.getX(i) > 0);
+      assert.ok(wing.length && Math.min(...wing.map(i => p.getY(i))) > HEAD_C.y + 0.11
+        && Math.max(...wing.map(i => side*p.getX(i))) > 0.175,
+        lod + ' keeps both temple lobes wide and clear of the brow');
+    }
+  }
+});
+
+test('Spike skin fringe follows the rimless hair and resets on changing style', async () => {
+  const { applyStyleUniforms, makeCharUniforms } = await fixture;
+  const u = makeCharUniforms();
+  for (const [hair,hat,lift] of [[1,0,1],[1,1,0],[1,8,1],[7,0,0],[1,10,1],[0,0,0]]) {
+    applyStyleUniforms(u,{hair,hat,outfit:0,eyes:0});
+    assert.equal(u.uIwSpikeLift.value,lift, 'Spike ' + hair + '/' + hat);
+    assert.equal(u.uIwBrowLift.value,hair===7 ? 1 : 0,'Swoop remains independent');
   }
 });

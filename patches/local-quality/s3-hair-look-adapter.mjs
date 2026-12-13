@@ -69,7 +69,7 @@ const EDITS = {
   'src/game/character-style.js': [
     ['swoop: the skin hairline follows the raised fringe',
       '  u.uIris.value.set(ir[0]); u.uIris2.value.set(ir[1]);\n}',
-      '  u.uIris.value.set(ir[0]); u.uIris2.value.set(ir[1]);\n  // Bare Swoop (style 7, no hat) lifts its fringe higher on the brow.\n  if (u.uIwBrowLift) u.uIwBrowLift.value = st.hair === 7 && !st.hat ? 1 : 0;\n}'],
+      '  u.uIris.value.set(ir[0]); u.uIris2.value.set(ir[1]);\n  // Bare Swoop (style 7, no hat) lifts its fringe higher on the brow.\n  if (u.uIwBrowLift) u.uIwBrowLift.value = st.hair === 7 && !st.hat ? 1 : 0;\n  if (u.uIwSpikeLift) u.uIwSpikeLift.value = st.hair === 1 && (!st.hat || st.hat === 8 || st.hat === 10) ? 1 : 0;\n}'],
   ],
   'src/game/character-mats.js': [
     // Swoop's corrective lining normals are authored in bind-pose space. Carry the
@@ -1114,14 +1114,18 @@ const EDITS = {
       "        // The crown curls up from the front seat, then flares back over the hinge.\n" +
       "        // Sample one shared section field for the pole, rings, winding and LODs.\n" +
       "        const raised=side\n" +
-      "          ? [0,0.021,0.043,0.058,0.058,0.061,0.047,0.020,0.002]\n" +
-      "          : [0,0.025,0.046,0.061,0.065,0.059,0.049,0.035,0.019];\n" +
+      "          ? [0,0.024,0.050,0.064,0.066,0.058,0.036,0.015,0.002]\n" +
+      "          : [0,0.022,0.040,0.054,0.058,0.054,0.048,0.035,0.019];\n" +
       "        const sweep=[0,-0.010,-0.013,-0.019,-0.016,-0.011,0.004,0.041,0.061];\n" +
       "        const roll=(q,u,c)=>{\n" +
       "          const end=sstep(side ? 0.69 : 0.90,1,u);\n" +
       "          const arch=lerp(side ? 0.5+0.5*c : (0.5+0.5*c)*sstep(-0.8,-0.1,c),1,end);\n" +
       "          q.y+=interpTable(stations,raised,u)*arch;\n" +
-      "          q.x+=side ? side*interpTable(stations,sweep,u)*arch : q.x*0.25*arch;\n" +
+      "          const brow=1-sstep(0.24,0.56,u);\n" +
+      "          q.z-=brow*(side?0.003:0.016);\n" +
+      "          q.y+=brow*(side?0.013:0.009)*(1-arch);\n" +
+      "          if (!side) q.x+=0.24*q.x*brow*(1-arch);\n" +
+      "          q.x+=side ? side*interpTable(stations,sweep,u)*arch : q.x*0.075*arch;\n" +
       "          if(side){\n" +
       "            const zone=sstep(0.15,0.36,u)*(1-sstep(0.67,0.85,u));\n" +
       "            q.y-=zone*side*(q.x-side*0.095)*0.12*arch;\n" +
@@ -1147,8 +1151,8 @@ const EDITS = {
       "            const a=i*TAU/radial, c=Math.cos(a), s=Math.sin(a);\n" +
       "            const belly=Math.max(0,-c), seatBlend=sstep(0.016,0.16,u)*(1-sstep(0.51,0.74,u));\n" +
       "            const breadth=foreWing(u);\n" +
-      "            const dx=s*(rx+0.026*breadth)*(1-0.065*belly*seatBlend), dy=c*ry*(1-0.28*thin*s*s);\n" +
-      "            const seatDrop=Math.min(0.052,Math.max(0,y+dy-0.305))*Math.pow(belly,1.1)*seatBlend;\n" +
+      "            const dx=s*(rx+0.034*breadth)*(1-0.065*belly*seatBlend), dy=c*ry*(1-0.28*thin*s*s);\n" +
+      "            const seatDrop=Math.min(0.012,Math.max(0,y+dy-0.350))*Math.pow(belly,1.1)*seatBlend;\n" +
       "            return roll(point(side*(x+0.019*breadth)+dx,y+dy+bank*dx+kick(u)-seatDrop-0.042*breadth,z-side*0.12*dx*thin),u,c);\n" +
       "          });\n" +
       "        });\n" +
@@ -1364,7 +1368,7 @@ const EDITS = {
       '  // (the far detail level has too few columns to carry the teeth and keeps the plain line)\n' +
       '  // round the sides and back the bundles end in rounded tips with notches cut up between them, on the same creases\n' +
       '  const iwPoleQ = new THREE.Quaternion().setFromUnitVectors(new V3(...(pole || [0, 1, 0])).normalize(), new V3(0, 1, 0));\n' +
-      '  const iwSpikeLine = az => hairline(az) + 0.048*sstep(1.10,0.70,Math.abs(az)) + 0.125*sstep(1.42,2.65,Math.abs(az));\n' +
+      '  const iwSpikeLine = az => hairline(az) + 0.048*sstep(1.10,0.70,Math.abs(az)) + (D?.lod===\'far\'?0:0.148*sstep(1.07,0.62,Math.abs(az))) + 0.125*sstep(1.42,2.65,Math.abs(az));\n' +
       '  const line = spike ? iwSpikeLine : foldedPigtails || crest || swoop && !hat?.rim || D && D.lod === \'far\' ? iwLine0 : (az) => iwLine0(az) - S3_TEETH.depth * sstep(S3_TEETH.reach, S3_TEETH.reach - 0.35, Math.abs(az)) * iwTooth((az + S3_TEETH.phase) / S3_TEETH.period) + S3_NAPE.depth * sstep(S3_NAPE.from, S3_NAPE.full, Math.abs(az)) * iwNotch(iwPoleQ, az, iwLine0(az));\n'],
     ['twin: shallow contour grooves on the unbroken folded crown',
       'surface(az, el, capOffset(az, el) - groove(az, el))',
@@ -2680,15 +2684,15 @@ function iwBuildWaveNape(B,D) {
     return code;
   }
   if (rel === 'src/game/character-mats.js') {
-    code = once(code, '    uFreckle: { value: 0 },\n', '    uFreckle: { value: 0 },\n    uIwBrowLift: { value: 0 },\n', 'Wave brow lift uniform');
+    code = once(code, '    uFreckle: { value: 0 },\n', '    uFreckle: { value: 0 },\n    uIwBrowLift: { value: 0 },\n    uIwSpikeLift: { value: 0 },\n', 'Wave brow lift uniform');
     code = once(code, "for (const k of ['uHurt', 'uHurtSeed', 'uFlash', 'uMouth', 'uTeam', 'uFreckle']) shader.uniforms[k] = u[k];",
-      "for (const k of ['uHurt', 'uHurtSeed', 'uFlash', 'uMouth', 'uTeam', 'uFreckle']) shader.uniforms[k] = u[k];\n    shader.uniforms.uIwBrowLift = u.uIwBrowLift || { value: 0 };", 'Wave brow lift skin uniform');
-    code = once(code, 'uniform float uFreckle; uniform float uSkinLum;', 'uniform float uFreckle; uniform float uSkinLum; uniform float uIwBrowLift;', 'Wave brow lift skin declaration');
+      "for (const k of ['uHurt', 'uHurtSeed', 'uFlash', 'uMouth', 'uTeam', 'uFreckle']) shader.uniforms[k] = u[k];\n    shader.uniforms.uIwBrowLift = u.uIwBrowLift || { value: 0 };\n    shader.uniforms.uIwSpikeLift = u.uIwSpikeLift || { value: 0 };", 'Wave brow lift skin uniform');
+    code = once(code, 'uniform float uFreckle; uniform float uSkinLum;', 'uniform float uFreckle; uniform float uSkinLum; uniform float uIwBrowLift; uniform float uIwSpikeLift;', 'Wave brow lift skin declaration');
     // The painted skin hairline sits just under the raised Swoop fringe edge,
     // so no teal paint shows between the lifted lining and the forehead. It follows the
     // hairline's rise at the bare temple too, or that stripe of paint shows as a glossy plate.
     code = once(code, 'float hs = el - iwHairline(az) + 0.004;',
-      'float hs = el - iwHairline(az) - uIwBrowLift * 0.16 * smoothstep(0.72,0.93,az) * (1.0-smoothstep(1.08,1.24,az)) - uIwBrowLift * 0.415 * smoothstep(0.0,0.75,az) * (1.0-smoothstep(0.56,0.91,az)) - uIwBrowLift * max(0.0, 0.18 * exp(-pow(az / 0.50, 2.0)) - 0.11 * exp(-pow((az - 0.48) / 0.70, 2.0)) - 0.012) - uIwBrowLift * 0.04 * smoothstep(-0.92, -0.40, az) * (1.0 - smoothstep(0.86, 0.96, az)) - uIwBrowLift * 0.07 * exp(-pow((az + 0.70) / 0.22, 2.0)) + 0.004;', 'Wave brow lift painted hairline');
+      'float hs = el - iwHairline(az) - uIwSpikeLift * 0.192 * (1.0-smoothstep(0.62,1.07,abs(az))) - uIwBrowLift * 0.16 * smoothstep(0.72,0.93,az) * (1.0-smoothstep(1.08,1.24,az)) - uIwBrowLift * 0.415 * smoothstep(0.0,0.75,az) * (1.0-smoothstep(0.56,0.91,az)) - uIwBrowLift * max(0.0, 0.18 * exp(-pow(az / 0.50, 2.0)) - 0.11 * exp(-pow((az - 0.48) / 0.70, 2.0)) - 0.012) - uIwBrowLift * 0.04 * smoothstep(-0.92, -0.40, az) * (1.0 - smoothstep(0.86, 0.96, az)) - uIwBrowLift * 0.07 * exp(-pow((az + 0.70) / 0.22, 2.0)) + 0.004;', 'Wave brow lift painted hairline');
     code = once(code, 'float capShadow = smoothstep(-0.09, 0.0, hs) * (1.0 - iwHairP);', 'float capShadow = smoothstep(-0.09 + 0.05 * uIwBrowLift, 0.0, hs) * (1.0 - iwHairP);', 'Wave brow lift narrow contact shadow');
     // Across the brow the hairline under the lifted fringe is the lining's own shaded edge,
     // not a thin teal line between the grey and the skin.
