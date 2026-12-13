@@ -16,6 +16,8 @@ import { spawnSync } from 'node:child_process';
 import { parseArgs as parseCliArgs } from 'node:util';
 import path from 'node:path';
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
+import { opportunityArm } from './lib/bot-opportunity-experiment.mjs';
+const EXPERIMENT_ARM = opportunityArm(process.env.INKWAVE_OPPORTUNITY_ARM);
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { performance } from 'node:perf_hooks';
 import { readNativePrebuiltStage, nativePrebuiltAdmission, loadNativeAdmission, loadNativeRuleStatus } from './lib/native-prebuilt-stage.mjs';
@@ -643,6 +645,7 @@ function setupMatchContext(f, level, physics, nav, task, paintInstance) {
           out.copy(a.pos).add(new THREE.Vector3(0, 1.05, 0)).addScaledVector(a.aimDir, 0.3);
       }
       const b = new f.BotBrain(a, 'normal');
+      if (team === 0 && EXPERIMENT_ARM !== 'base') b._opportunityArm = EXPERIMENT_ARM;
       a.bot = b;
       const family = a.weapon?.catalogRecord?.family || a.weapon?.family || a.weapon?.kind || 'shooter';
       bots.push({ a, b, team, slot, weaponId, name: a.weapon?.name || weaponId, family });
