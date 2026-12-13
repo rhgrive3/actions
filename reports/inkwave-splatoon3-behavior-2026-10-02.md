@@ -8446,3 +8446,10 @@ Inkipedia の画像を取得し、目で見た。マップ表示は斜め俯瞰�
 - 既存の薄い坂 `A_central_descent`（タイドウォーター）の下の空間から、水面がわずかに見える場所がある（既存の構造で、今回は未対応）。
 - ケルプラインのデッキ下の z=-12 の直線（38WU）は残っている。
 - 浅くした市場ホール下の梁（0.09）の見た目は、本番ビルドの画面では未確認。
+
+
+### 2026-12-14 Drive Wiper combat charge reservation candidate
+
+- Reference: Splatoon 3 11.3.0 WeaponSaberLite, ReserveAcceptFrame=14F. The released reservation replay is INKWAVE's interpretation, not a verified retail implementation.
+- 40 paired baseline duels (two shooter opponents, no subs/specials): confirmed fight-mode horizontal volleys at 12–16 WU 4/67 hit, 1.8 damage/volley; charged volleys 13/18 hit, 43.3 damage/volley. Attribution is observational (includes paint-to-fight transitions).
+- Controller previously lowered fire throughout cooldown even after choosing a charged slash; the native reserve runner replays a released reservation as a weak swing. Candidate holds input inside the existing 14F window for a confirmed visible distant target and a chosen vertical attack. No cooldown/ink/weapon physics change, no hidden target information. Unit and paired duel/turf verification pending; retail hardware not verified.
