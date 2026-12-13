@@ -9,7 +9,7 @@
 - **ベンチマーク計測時コード HEAD**: `6511a19e9b5e29969fc8be194db4e31c51598515`（ABBA CPU / holdout 計測実施）
 - **PR #2095 レビュー修正後（Round 2 専任修正）**: `R4-15`〜`R4-27` 追加・関連テスト全件合格（下記「7. PR #2095 レビュー指摘対応」参照）。**大規模計測（ABBA CPU / holdout 32 ペア/ルール）は本修正後 HEAD では未実施**。
 - **検証基盤ハッシュ (`harnessSha256`)**: `141cff166ca2e1cc687eb7f5095c594c1ca88ba67f73f0463907182ac100c422`
-- **実行環境**: Node `v22.23.5` (`/home/spark/node22/bin/node --experimental-vm-modules`), Linux x64, 2 vCPU
+- **実行環境**: Node `v22.23.5`（`node --experimental-vm-modules`。README の Node.js 22.12 以上）, Linux x64, 2 vCPU
 
 ## 2. 変更スコープ（#2094 所管のみ、#2090/#2092・`inkwave-public/` 非接触）
 - `patches/splatoon3/runtime/ranked/bots.mjs`
@@ -47,10 +47,11 @@
 ### 5.1 静穏単一ワーカー ABBA CPU 比較 (`main` vs `6511a19e9`)
 - コマンド:
   ```bash
-  /home/spark/node22/bin/node /tmp/inkwave-wt/pr2089/scripts/benchmarks/bot-validation-harness.mjs \
+  # --repo-a: cfd3aebd5 (main) のチェックアウト、--repo-b: 6511a19e9 のチェックアウト
+  node scripts/benchmarks/bot-validation-harness.mjs \
     --mode abba-cpu --cohort ranked --split dev --seconds 15 --workers 1 --abba-rounds 1 \
-    --repo-a /tmp/inkwave-wt/main --repo-b /working_dir/c_34f6372f0f4f787a/actions \
-    --out-json /tmp/abba-cpu-main-vs-cand.json
+    --repo-a <cfd3aebd5 のチェックアウト> --repo-b <6511a19e9 のチェックアウト> \
+    --out-json abba-cpu-main-vs-cand.json
   ```
 - 定常状態 (`stageCold` 除外、各 70 試合):
   - **`wallMsPerTick` 平均**: `8.8436 -> 5.8465 ms/tick` (**`-2.9971 ms`, `-33.89%`**)
@@ -67,11 +68,12 @@
 ### 5.2 未使用 `holdout` 90s 4v4 ペア比較 (`main` vs `6511a19e9`)
 - コマンド:
   ```bash
-  /home/spark/node22/bin/node /tmp/inkwave-wt/pr2089/scripts/benchmarks/bot-validation-harness.mjs \
+  # <REPO> は cfd3aebd5 (main) と 6511a19e9 のチェックアウトで各 1 回
+  node scripts/benchmarks/bot-validation-harness.mjs \
     --mode sweep --cohort ranked --split holdout --seconds 90 --workers 2 --trace \
     --repo <REPO> --out-json <OUT_JSON>
-  /home/spark/node22/bin/node /tmp/inkwave-wt/pr2089/scripts/benchmarks/bot-validation-ablation.mjs \
-    --mode compare --base /tmp/holdout-main-40.json --cand /tmp/holdout-cand-40.json
+  node scripts/benchmarks/bot-validation-ablation.mjs \
+    --mode compare --base holdout-main-40.json --cand holdout-cand-40.json
   ```
 - スケジュール・ショートフォール明記:
   - 全 5 ステージ (`cargo`, `halyard`, `kelpline`, `scorch`, `tidewater`) × 4 ガチルール (`zones`, `tower`, `rainmaker`, `clams`) × 2 flips = **20 ペア（40 試合/アーム、各ルール 5 ペア）**。
@@ -90,7 +92,7 @@
 
 ## 6. テスト・品質ゲート・互換性チェック
 - `npm run check:patches`: **PASS** (`INKWAVE quick checks OK: upstream compatible; reference 11.3.0`)
-- 回帰・契約テスト（`/home/spark/node22/bin/node --experimental-vm-modules --test`）: **145 / 145 PASS**（`6511a19e9` 時点 139/139 PASS ＋ PR #2095 レビュー修正後 `R4-15`〜`R4-20` 追加で 145/145 PASS）
+- 回帰・契約テスト（`node --experimental-vm-modules --test`）: **145 / 145 PASS**（`6511a19e9` 時点 139/139 PASS ＋ PR #2095 レビュー修正後 `R4-15`〜`R4-20` 追加で 145/145 PASS）
 - `#2091` (`36b919562`) / `#2093` (`1b4d655b7`) 読み取り専用 `git merge-tree --write-tree` 互換性確認:
   - `#2091`: `patches/splatoon3/runtime/ranked/bots.mjs` でコンフリクト（統合時の手動マージ要）
   - `#2093`: `patches/splatoon3/runtime/ranked/bots.mjs` と `reports/inkwave-splatoon3-behavior-2026-10-02.md` でコンフリクト（統合時の手動マージ要）
@@ -229,6 +231,8 @@ PR #2095 (`7318cb400`) で残存していた 3 つのトレードオフ（ガチ
 
 ## 2026-12-12 Strict 3-Reviewer Loop (Strict Code / Anti-Cheat / Holistic Cross-Metric) — Final Verified HEAD `947581003`
 
+> 注（2026-12-13）: この節の数値は `947581003` 時点のもの。その後の main 取り込み・レビュー修正・回帰修正と、`origin/main` `99fc15087` を基準にした再計測は末尾の「2026-12-13」節を参照。
+
 ### Independent 3-Reviewer Progression (Loop Until All 3 Independently Score 100/100)
 - **R1 (`cc41252e0`)**: Code `50/100`, Anti-Cheat `66/100`, Holistic `62/100`
 - **R2 (`2bc4a90b6`)**: Code `48/100`, Anti-Cheat `80/100`, Holistic `62/100`
@@ -253,3 +257,49 @@ PR #2095 (`7318cb400`) で残存していた 3 つのトレードオフ（ガチ
 - **Turf War `weak17` (`--cohort weak17 --appearances 8 --seconds 60`, 34 matches)**:
   - Weak17 K/D **`0.9035`** (`206/228`, `kdGeoMean 0.8303`, Mean Turf **`905.88`**); Anchor (`shooter`) K/D **`1.0520`** (`283/269`, Mean Turf **`1169.99`**).
   - `dryFireTicks` **`0`**, `blindTargetLeakTicks` **`0`**, `wastedChargeCancel` **`100`**, `wastedChargeDeath` **`40`**, `modeThrashEvents` **`73`**, CPU `msPerTick` **`2.864 / 2.229 / 9.679`**.
+
+## 2026-12-13 main 取り込み後のレビュー修正・回帰修正・軽量 A/B（runtime `5cd314221`, 基準 `origin/main` `99fc15087`）
+
+### 修正内容
+- **Turf スピナー回帰（CI `bot-splatling-charge`「turf Splatling bots paint lanes」）**: main 取り込み後の `a6511534` で平均塗り率が 0.838（下限 0.85）に落ちた。手元でも再現した（PR 63/0.838/下限割れ 16 件、main 58/0.889/5 件）。フック単位で二分探索し、`botCoverPostCombat` 内の `evaluateElevationPosture` を外すと main と同じ値（58/0.889/5）に戻ることを確認した。低い放出はすべて敵インク上の `_footPaint` だった。ナワバリのスピナーでは高所姿勢の評価を省いて修正し（`26f4cc295`）、テストは 58/0.889/5 で合格。
+- **レビュー指摘（`3578d3c`〜`5cd314221`）**:
+  - サブ取消は常にイカ入力で行う。グレーチング上ではイカになれないので、取消ホールドを保持する。
+  - 投擲確定後はボム照準を固定する。
+  - タイムアウトした PEEK_OUT が同じ遮蔽の端を再選択しない。
+  - 対象を見失ったテンタミサイルは、照準プレビューが捉えている生存中の敵へ発射する。
+  - ペンシルの装填済み弾は低インク時でも撃てる。
+  - デュアル左右手の予測を実装に合わせた。
+  - いずれも失敗→合格を確認した回帰テストを追加した。
+
+### 軽量 A/B（ロジック単独・ヘッドレス、Node 22）
+- **ナワバリ weak17**（8 出場・60 秒・`--workers 2`）:
+
+  | 構成 | 平均塗り | K/試合 | D/試合 | main より悪いブキ |
+  |---|---|---|---|---|
+  | main `99fc15087` | 876.0 | 1.26 | 1.65 | — |
+  | `a6511534` | 881.0 | 1.45 | 1.60 | 8/17 |
+  | スピナー修正後 | 878.6 | 1.37 | 1.71 | 8/17 |
+
+  ブキ別の標準偏差は約 200〜280 あり、差は判定不能（ノイズ範囲）。#2099 で記録した「8/17 ブキ悪化」はこの規模では解消・悪化とも確定できず、**未確定のまま残す**。
+- **ガチ 4 ルール**（kelpline / tidewater / native mako / native sturgeon、各 2 ペア、60 秒、計 64 試合ずつ）:
+  - 進行合計は main 3655、PR 3288。
+  - 内訳はエリア 850→905、ヤグラ 1336→1109、ホコ 695→638、アサリ 774→636。
+  - キルは 843→897（+6%）。
+  - 動作指標はほぼ同じか、わずかに良い。
+    - 反転 12.95→12.69 /分、イカ切替のチラつき 6.06→5.72 /分、平地ジャンプ 1.89→1.68 /分。
+    - 迷い 1.42→1.28%、ループ 0.79→0.62%。
+  - ただし PR 側はこの計測中にワークツリーが更新されており、ビルドが混在している。
+- **最終ビルドでの再計測（ヤグラ・アサリのみ、各 3 ペア、48 試合ずつ）**:
+  - ヤグラ: main 80.7±6.4、PR 74.3±6.1（−8%、約 0.7σ）。
+  - アサリ: main 45.1±4.4、PR 42.2±5.5（−6%、約 0.4σ）。
+  - キルは 622→638。
+  - 有意差はないが、2 回の計測で同じ向きなので、**ヤグラ・アサリのカウント進行がわずかに下がる傾向を未解消の追跡課題として残す**（戦闘寄りの判断がオブジェクト関与を減らしている可能性。未検証）。
+
+### 確認状態
+- ロジック単独測定は上記のとおり実施済み。
+- テスト:
+  - bot-cover / anti-cheat / hidden-truth / bot-special / bot-turf-paint の 307/307 が合格。
+  - `bot-splatling-charge` は 2/2 合格。
+- ブラウザ実動作は未確認。
+- 本家実機比較は対象外（Bot AI は INKWAVE 独自機能）。
+

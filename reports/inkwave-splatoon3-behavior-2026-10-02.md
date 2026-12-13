@@ -7988,7 +7988,7 @@ AI/ルールへの差分: 到達できる経路が旧6,000探索上限で14件�
   - `patches/splatoon3/runtime/bot-cover-combat.mjs` / `bot-cover-perception.mjs` / `bot-cover-ballistics.mjs`: Brella 傘展開スキーマ整合（`canopy?.open && !canopy.launched`）、チャージャー/スピナー/ストリンガーの `HIDE` 中プリチャージ維持とブロック時曲射ホールド `0.45s` 上限、ターゲット切替時 `_lobCache.tick = -999` 無効化、`earlyLedgeLip` 距離上限撤去、CQC (`< 3.5m`) バイパス時 `latSign = 0` リセット、敵インク足元クリア（`aimPitch <= -0.55`）と経路塗り保護、`evaluateLobClearance` 実弾道（`p1`）厳密検証。
   - `patches/splatoon3/runtime/bot-cover-peek.mjs` / `bot-cover-terrain.mjs`: `SHOOT` 状態での `lockT` リセット除去と再ピーク失敗・遠距離 `hidePos` 乖離時の `OPEN` 復帰、遮蔽ブロック切替・`selectPeekEdge` 失敗時の `hasPeek`/`hasHide` 無効化、ストリンガー `OPEN -> PEEK_OUT` フォールバック、ガチルール積極進行時（`paint`/`ride`/`carry`/`collect`/`barrier`/`throw`）の前線 `< 15.0m` 高台クランプ解除、戦術撤退時の自陣インク優先（`+8` / 敵陣 `-12`）。
 - **再現操作**:
-  - `npm run check:patches` および `/home/spark/node22/bin/node --experimental-vm-modules --test patches/splatoon3/tests/bot-cover-*.test.mjs patches/splatoon3/tests/ranked-bots.test.mjs patches/splatoon3/tests/ranked-tower*.test.mjs patches/splatoon3/tests/ranked-queue-equivalence.test.mjs patches/splatoon3/tests/bot-ai-anti-cheat.test.mjs patches/splatoon3/tests/ranked-planning-scope.test.mjs`
+  - `npm run check:patches` および `node --experimental-vm-modules --test patches/splatoon3/tests/bot-cover-*.test.mjs patches/splatoon3/tests/ranked-bots.test.mjs patches/splatoon3/tests/ranked-tower*.test.mjs patches/splatoon3/tests/ranked-queue-equivalence.test.mjs patches/splatoon3/tests/bot-ai-anti-cheat.test.mjs patches/splatoon3/tests/ranked-planning-scope.test.mjs`
   - 未使用 `holdout` 90s 4v4 検証（`#2089` ハーネス `--mode sweep --cohort ranked --split holdout --seconds 90 --trace`）および単一ワーカー ABBA CPU 比較（`--mode abba-cpu --cohort ranked --seconds 15 --workers 1`）。
 - **プレイへの影響**:
   - 単一ワーカー ABBA CPU で `wallMsPerTick` 平均 `8.8436 -> 5.8465 ms/tick (-33.89%)`、中央値 `6.5637 -> 5.6964 ms/tick (-13.21%)`、ヤグラ `cpuAuxMsPerTick` 平均 `8.953 -> 3.804 ms/tick (-57.51%)` と PR #2094 の CPU スパイクを解消。
@@ -8213,6 +8213,15 @@ node scripts/benchmarks/bot-duel-1v1.mjs --repo <checkout> --weapons <ids> \
 - **2026-12-12 (PR #2095 Follow-up `64f9abfc0` + `4531e5a5c`)**: Completed 15-PR compatibility audit (`#2100`/`#2104` competing; `#2101`/`#2103`/`#2105`/`#2108`/`#2119` + 8 zero-overlap PRs complementary with guardrails preserved). Recovered Rainmaker progress (`Mean Total Progress 26.25 -> 33.58`, `Mean Max Team Progress 23.75 -> 29.33` vs main `26.83`, Splatling `wastedChargeDeath 7 -> 2`, `dryFireTicks 36 -> 19`), improved Clam Blitz stalls (`280 -> 171`, -62.3% vs main `454`; Mean Total Progress `44.17` vs main `36.58`, +20.7%; Splatling `wastedChargeDeath 10 -> 6`), aligned Stringer `HIDE` `readyThresh` with `#2110`, and kept `bot-cover-*` CPU at `2.57%` of total sim CPU. All 212 bot/ranked/anti-cheat tests + `test:direct-source` (23/23) + `check:patches` + `audit:migration` pass with 0 upstream-lock diff.
 
 - **2026-12-12 (PR #2095 Strict 3-Reviewer Loop — Final HEAD `947581003`)**: Iterated through 8 rounds with 3 independent reviewers until all three independently awarded **`100/100 (PASS)`** (Strict Code `100/100`, Anti-Cheat `100/100`, Holistic Cross-Metric `100/100`). Hoisted non-charge ink-floor guard in `botCoverTailFireGuard` with full exemptions for `!specialAllowsMain`, Zipcaster, `_rankedCarrier`, active `charging`/`streaming`, Snipewriter `rounds`, open Brella `canopy`, and active Roller/Brush `rolling` (`<= 0.5` ink); tuned Ranked compact exit hysteresis (`0.30s` dwell, `+1.75m` margin, `seeTimer > 0.80`) and `!goal` active-target grace (`<= 0.40s`). Uncontended broad benchmarks (`947581003`): 4-mode Ranked (32 matches) `meanCombinedProgress 47.094`, `meanMaxTeamProgress 40.656`, `koCount 2` (Tower + Rainmaker), K/D `0.9932`, `wastedChargeCancel 230`, `wallPinEvents 6`, `modeThrashEvents 302`, `blindTargetLeakTicks 0`, `msPerTick 3.670/2.740/12.270`; Turf `weak17` (34 matches) Weak17 K/D `0.9035` (`geoMean 0.8303`), `dryFireTicks 0`, `blindTargetLeakTicks 0`, `msPerTick 2.864/2.229/9.679`. All 158/158 bot/ranked/anti-cheat tests + `test:direct-source` (23/23) + `check:patches` + `audit:migration` PASS.
+
+- **2026-12-13 (PR #2095 main 取り込み後の修正と軽量 A/B, runtime `5cd314221`, 基準 `origin/main` `99fc15087`)**:
+  - ナワバリのスピナーで高所姿勢評価が塗りを落とす回帰（CI の塗り率 0.838 < 0.85）を見つけ、ナワバリのスピナーでは評価を省いて修正した。
+  - サブ取消・投擲確定後の照準・PEEK 再選択・テンタミサイル・ペンシル低インクのレビュー指摘を修正した。
+  - 軽量 A/B（ロジック単独）:
+    - ナワバリ weak17 の平均塗りは 876.0→878.6 でノイズ範囲。#2099 の「8/17 ブキ悪化」は未確定のまま。
+    - ガチではキルが +2〜6% 増えた。
+    - ヤグラ（−8%）とアサリ（−6%）はカウント進行がわずかに下がる傾向がある（有意差なし、未解消）。
+  - 確認状態: ブラウザは未確認、本家実機比較は対象外（詳細は `reports/bot-cover-combat-20261209.md`）。
 
 ### 2026-12-12 — ガチマッチの Bot の平地での無駄ジャンプ（段差越え）
 
