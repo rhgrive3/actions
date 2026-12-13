@@ -1,0 +1,135 @@
+name: INKWAVE attack opportunity screening
+on:
+  push:
+    branches: [experiment/bot-attack-opportunities-20261214]
+    paths:
+      - '.github/workflows/inkwave-bot-opportunity-screen.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: bot-opportunity-screen-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  SCREEN_SEEDS: '30211,30427,30913'
+jobs:
+  preflight:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: cand
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 6e0051e987b00c20cd767c594ad7029b36989ce4
+          path: base
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Syntax and targeted unit regressions
+        working-directory: cand
+        run: |
+          set -euo pipefail
+          for f in patches/splatoon3/runtime/bot-ai-{roller,splatling,slosher}.mjs patches/splatoon3/runtime/bot-weak-weapon-combat.mjs patches/splatoon3/bot-weak-weapon-combat-adapter.mjs patches/local-quality/queue-bots-20261030-adapter.mjs scripts/benchmarks/bot-{duel-1v1,validation-harness,opportunity-report}.mjs; do node --check "$f"; done
+          node --experimental-vm-modules --test scripts/tests/bot-opportunity-experiment.test.mjs patches/splatoon3/tests/bot-ai-roller.test.mjs patches/splatoon3/tests/bot-ai-splatling.test.mjs patches/splatoon3/tests/bot-ai-slosher.test.mjs patches/splatoon3/tests/bot-weak-weapon-combat.test.mjs
+      - name: Baseline identity and non-invasive telemetry
+        run: |
+          set -euo pipefail
+          for v in base cand; do
+            node "$v/scripts/benchmarks/bot-duel-1v1.mjs" --repo "$v" --weapons roller,s3-spinner-hyper --seeds 30211 --sides 0,1 --max-seconds 45 --opponent s3-shooter-quickmiddle --no-sub-special --workers 2 --bare-check --out-json "$v.json"
+          done
+          node --input-type=module -e 'import fs from "node:fs"; import assert from "node:assert/strict"; const a=JSON.parse(fs.readFileSync("base.json")).results,b=JSON.parse(fs.readFileSync("cand.json")).results; assert.equal(a.length,b.length); for(let i=0;i<a.length;i++){assert.equal(a[i].matchId,b[i].matchId);assert.equal(a[i].fingerprint,b[i].fingerprint,a[i].matchId);} console.log("baseline identity PASS",a.length);'
+  duel:
+    needs: preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arm: base, shard: '0/4' }
+          - { arm: base, shard: '1/4' }
+          - { arm: base, shard: '2/4' }
+          - { arm: base, shard: '3/4' }
+          - { arm: position, shard: '0/1' }
+          - { arm: precharge, shard: '0/1' }
+          - { arm: fast-attack, shard: '0/1' }
+          - { arm: buffer, shard: '0/1' }
+          - { arm: protect, shard: '0/2' }
+          - { arm: protect, shard: '1/2' }
+          - { arm: retreat, shard: '0/4' }
+          - { arm: retreat, shard: '1/4' }
+          - { arm: retreat, shard: '2/4' }
+          - { arm: retreat, shard: '3/4' }
+          - { arm: downtime, shard: '0/1' }
+    env:
+      INKWAVE_OPPORTUNITY_ARM: ${{ matrix.arm }}
+      SHARD: ${{ matrix.shard }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Matched fixed-seed duel
+        run: |
+          set -euo pipefail
+          weapons=$(node --input-type=module -e 'import {MAIN_WEAPON_CATALOG as c} from "./patches/splatoon3/runtime/main-weapon-catalog-data.mjs"; const a=process.env.INKWAVE_OPPORTUNITY_ARM; const ids=c.records.filter(w=>a==="base"||a==="retreat"||a==="position"&&["roller","s3-roller-compact"].includes(w.id)||a==="fast-attack"&&w.id==="roller"||a==="buffer"&&["s3-roller-compact","s3-roller-hunter"].includes(w.id)||a==="precharge"&&w.family==="splatling"||a==="protect"&&["charger","splatling","stringer","splatana"].includes(w.family)||a==="downtime"&&w.family==="slosher").map(w=>w.id); if(!ids.length)throw Error("empty arm "+a); console.log(ids.join(","));')
+          mkdir -p out
+          node scripts/benchmarks/bot-duel-1v1.mjs --weapons "$weapons" --shard "$SHARD" --opponent s3-shooter-quickmiddle --no-sub-special --seeds "$SCREEN_SEEDS" --max-seconds 180 --workers 4 --bare-check --out-json out/duel.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: duel-${{ matrix.arm }}-${{ strategy.job-index }}
+          path: out/duel.json
+          retention-days: 14
+  turf:
+    needs: preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        arm: [base, position, precharge, fast-attack, buffer, target, protect, retreat, downtime]
+    env:
+      INKWAVE_OPPORTUNITY_ARM: ${{ matrix.arm }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Team-zero treatment, mirrored catalogue schedule
+        run: |
+          mkdir -p out
+          node scripts/benchmarks/bot-validation-harness.mjs --cohort catalog --split holdout --holdout-namespace opportunity-screen-20261214-v1 --appearances 4 --seconds 45 --workers 4 --out-json out/turf.json --out-csv out/turf.csv
+      - uses: actions/upload-artifact@v4
+        with:
+          name: turf-${{ matrix.arm }}
+          path: out/
+          retention-days: 14
+  report:
+    needs: [duel,turf]
+    if: success()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/download-artifact@v4
+        with:
+          path: art
+      - run: node scripts/benchmarks/bot-opportunity-report.mjs art | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: opportunity-report
+          path: opportunity-report.json
+          retention-days: 30
