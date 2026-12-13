@@ -1117,6 +1117,81 @@ for (const hz of [30, 60, 120]) {
   });
 }
 
+import { resolveRankedTeamGoal } from '../runtime/ranked/team-tactics.mjs';
+function zoneWatch(hz, team, hazard = '') {
+  const nodes = [];
+  const nearest = p => Math.round(p.x) + 20 + 41 * (Math.round(p.z) + 20);
+  for (let z = -20; z <= 20; z++) for (let x = -20; x <= 20; x++) {
+    const id = nodes.length;
+    const nb = [];
+    for (const [dx, dz] of [[1,0],[-1,0],[0,1],[0,-1]]) {
+      if (Math.abs(x+dx) > 20 || Math.abs(z+dz) > 20) continue;
+      if (hazard === 'one-way' && (dx > 0 || dz > 0)) continue;
+      nb.push({ to: id+dx+dz*41, cost: 1, type: hazard === 'drop' ? 'drop' : 'walk' });
+    }
+    nodes.push({ id, x, y: 0, z, nb, zone: -1 });
+  }
+  const nav = { nodes, nearest, path: () => null };
+  const squad = ['shooter','dualies','roller','charger'].map((kind,i) => ({
+    nid: i+1, team, slot: i, grounded: true, groundTeam: 1, alive: true, form: 'kid',
+    pos: new Vec3(), vel: new Vec3(), aimPoint: new Vec3(), ink:100, hp:100, yaw:0,
+    weapon:{kind,range:[12,9,6,24][i]},weaponRunner:{charging:false},
+    intent:{move:new Vec3(),fire:false,sub:false,jump:false,squid:false,special:false,throw:false},
+  }));
+  const stage = { zones: [{ center: [0,0,0], size: [8,8] }] };
+  const state = { controllingTeam:team, zones:[{team}], controlledSeconds:0 };
+  const engine = { mode:'zones', stage, elapsed:0, counts:[90,90], rule:{state, botGoal:()=>({pos:[0,0,0],action:'paint'})},
+    frame:{blocked:()=>false, floorAt:()=>0, actors: squad.map(a=>({ id:String(a.nid), team, alive:true, pos:[0,0,0] }))} };
+  const G = { nav, actors:squad, match:{ ranked:engine, playing:()=>true },
+    paint:{ regionStats:(_x,_y,_z,r)=>({ n:20, own: hazard==='dry' && r<1 ? 0 : 1, enemy:0, empty:0 }) } };
+  class InspectionBrain extends FakeBotBrain {}
+  installRankedBots({ G, BotBrain: InspectionBrain });
+  for (const a of squad) {
+    a.bot = new InspectionBrain(a); a.bot.routeWorks=false;
+    if (hazard==='hurt') a.lastDamage=0;
+  }
+  const targets = () => squad.map(a=>resolveRankedTeamGoal(a.bot, null, engine, engine.frame, G));
+  const initial = targets();
+  squad.forEach((a,i)=>a.pos.set(...initial[i].goal.pos));
+  const seen = new Set(), moved = new Set();
+  for (let tick=0;tick<7*hz;tick++) {
+    state.controlledSeconds = engine.elapsed = G.time = tick/hz;
+    const plans = targets();
+    let count = 0;
+    squad.forEach((a,i)=>{
+      const plan = plans[i], post = initial[i].goal.pos;
+      assert.equal(plan.role, initial[i].role);
+      assert.equal(plan.goal.action,'defend');
+      if (Math.hypot(plan.goal.pos[0]-post[0],plan.goal.pos[2]-post[2])>0) {
+        count++; seen.add(plan.role);
+        assert.equal(Math.hypot(plan.goal.pos[0]-post[0],plan.goal.pos[2]-post[2]), 3);
+        if (plan.role==='OBJECTIVE_PRIMARY') assert.ok(Math.max(Math.abs(plan.goal.pos[0]),Math.abs(plan.goal.pos[2]))<4);
+      }
+      if (!['OBJECTIVE_PRIMARY','FLANK_PRESSURE'].includes(plan.role)) return;
+      a.bot.update(1/hz);
+      if (a.intent.move.lengthSq()>0.01) {
+        moved.add(plan.role);
+        assert.equal(a.intent.fire,false,'owned inspection transit is not a new shot');
+        a.pos.x += 5*a.intent.move.x/hz; a.pos.z += 5*a.intent.move.z/hz;
+      }
+    });
+    assert.ok(count<=1,'guard the other post during inspection');
+  }
+  for (const a of squad) assert.ok(Math.hypot(a.pos.x-initial[a.slot].goal.pos[0],a.pos.z-initial[a.slot].goal.pos[2])<=0.81);
+  state.controllingTeam=-1; state.zones[0].team=-1;
+  engine.elapsed+=1/hz;
+  assert.ok(targets().some(p=>p.goal.action==='paint'),'neutralization immediately restores capture');
+  return [Array.from(seen), Array.from(moved)];
+}
+
+test('Zones: safe watch rotations alternate keeper and flank while anchor and escort keep their posts', () => {
+  const mobile = ['OBJECTIVE_PRIMARY','FLANK_PRESSURE'];
+  for (const hz of [30,60,120]) for (const team of [0,1]) {
+    assert.deepEqual(zoneWatch(hz,team),[mobile,mobile]);
+  }
+  for (const hazard of ['dry','hurt','drop','one-way']) assert.deepEqual(zoneWatch(30,0,hazard),[[],[]]);
+});
+
 test('Zones: controlled lookout points are not perpetual fire orders; native duels and recapture still fire', () => {
   for (const aim of [[0, 0.9, 9], [0, 0.8, 8]]) {
     const { actor, brain, engine, goal } = setup('zones', 'defend', [0, 0, 0], { groundTeam: 1 });
