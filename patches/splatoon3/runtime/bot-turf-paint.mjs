@@ -575,6 +575,15 @@ export function botMinSafeInkFrac(weapon) {
   return Math.min(0.25, Math.max(0.02, botRefillPuddleMinInkFrac(weapon) + 0.01));
 }
 
+/** R-PEN with rounds already loaded: those shots need no more ink. */
+export function botHasLoadedPencilRounds(actor) {
+  const w = actor?.weapon;
+  if (!w) return false;
+  const rawFamily = botRawWeaponFamily(w, w.behaviorKind || w.kind || 'shooter');
+  const actorName = w.sourceMainActor || w.catalogRecord?.sourceActor || w.catalogRecord?.sourceMainActor || '';
+  return rawFamily === 'charger' && actorName === 'WeaponChargerPencil' && (actor.weaponRunner?.catalogState?.rounds || 0) > 0;
+}
+
 export function botSafeRankedFire(brain, actor, dt, inkFrac) {
   if (!actor || !actor.intent) return;
   const it = actor.intent;
@@ -585,7 +594,7 @@ export function botSafeRankedFire(brain, actor, dt, inkFrac) {
   const pending = !!wr.catalogState?.pending;
   const cd = wr.cooldown || 0;
   // R-PEN rounds already loaded fire without more ink (review 4899729623).
-  const loadedPencil = rawFamily === 'charger' && actorName === 'WeaponChargerPencil' && (wr.catalogState?.rounds || 0) > 0;
+  const loadedPencil = botHasLoadedPencilRounds(actor);
   if (!loadedPencil && (!Number.isFinite(inkFrac) || inkFrac <= botMinSafeInkFrac(w))) {
     it.fire = false;
     return;

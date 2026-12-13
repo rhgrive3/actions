@@ -540,3 +540,52 @@ test('PR review regressions: low-HP off-ink charge hold in HIDE, LACT active cha
   assert.equal(dampedFwd, false, 'forward pursuit after 1.0s backpedal must not be damped');
   assert.ok(fwdMove.z > 0.9, 'forward pursuit vector must take effect immediately');
 });
+
+test('a timed-out ranked PEEK_OUT does not re-select the same cover edge straight from OPEN (review 4901421335)', () => {
+  const G = {
+    PLAYER: { hp: 100, inkMax: 100 },
+    physics: {
+      los: (a, _b) => a.x > 1.0,
+      segment: (_a, _b, out) => { out.hit = true; out.dist = 2.0; out.normal.set(0, 0, -1); out.point.set(0, 1.2, 2.0); out.block = 0; return out; },
+    },
+    level: {
+      groundHeight: () => 0,
+      blocks: [{
+        solid: true,
+        center: { x: 0, y: 1.25, z: 2.5 },
+        half: { x: 0.8, y: 1.25, z: 0.5 },
+        axes: [{ x: 1, y: 0, z: 0 }, { x: 0, y: 1, z: 0 }, { x: 0, y: 0, z: 1 }],
+        aabbMin: { x: -0.8, y: 0, z: 2.0 },
+        aabbMax: { x: 0.8, y: 2.5, z: 3.0 },
+      }],
+    },
+    match: {},
+  };
+  const shooter = () => ({
+    alive: true, grounded: true, groundTeam: 1, hp: 100, ink: 100, pos: makeVec(0, 0, 0),
+    weapon: { id: 's3-shooter-normal', family: 'shooter', range: 12 },
+    weaponRunner: { charging: false, streaming: false, charge: 0 },
+  });
+  const snap = { hasTarget: true, visible: false, hidden: true, muzzleClear: false, occluderBlock: 0, pos: makeVec(0, 0, 10), lastSeenPos: makeVec(0, 0, 10), lastSeenAge: 0.2 };
+  const tick = (brain, actor) => {
+    const it = { fire: true, squid: false, sub: false, jump: false };
+    evaluateCoverPeek(brain, G, actor, 1 / 60, makeVec(0, 0, 1), it, snap, deriveCombatBallistics(actor.weapon), { isRanked: true });
+    return brain._coverState.state;
+  };
+
+  // Positive control: from a fresh OPEN state the blocked shooter steps out to the edge.
+  const fresh = { mode: 'fight' };
+  assert.equal(tick(fresh, shooter()), 'PEEK_OUT');
+
+  // After 0.45s in PEEK_OUT without a clear line, it gives up ...
+  const timedOut = { mode: 'fight' };
+  const actor = shooter();
+  tick(timedOut, actor);
+  timedOut._coverState.stateT = 0.5;
+  assert.equal(tick(timedOut, actor), 'OPEN');
+  // ... and does not pick the same edge again on the next ticks.
+  for (let i = 0; i < 30; i++) assert.equal(tick(timedOut, actor), 'OPEN', `tick ${i} stays OPEN`);
+  // Once the retry window passes it may try the edge again.
+  for (let i = 0; i < 60 && timedOut._coverState.state === 'OPEN'; i++) tick(timedOut, actor);
+  assert.equal(timedOut._coverState.state, 'PEEK_OUT', 'the edge is retried after the cooldown');
+});

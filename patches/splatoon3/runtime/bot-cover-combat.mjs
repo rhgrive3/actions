@@ -88,6 +88,24 @@ export function botCoverResetSteerState(brain, preserveCooldowns = true) {
   brain._lobAimWaitT = 0;
 }
 
+/**
+ * A cover bomb whose throw is already committed (release sent, sub-ready
+ * pending) keeps the aim it was validated with until the bomb leaves the hand,
+ * even when ranked objective steering takes over (review 4899729621 /
+ * 4901422697). Returns true when it pinned the aim this tick.
+ */
+export function botCoverHoldCommittedBombAim(brain, actor) {
+  const cb = brain?._coverBomb;
+  if (!cb || cb.phase !== 'release' || !actor) return false;
+  if (!actor.weaponRunner?.s3SubReady?.pending) return false;
+  if (!Number.isFinite(cb.yaw) || !Number.isFinite(cb.pitch)) return false;
+  brain.aimYaw = cb.yaw; brain.aimPitch = cb.pitch;
+  actor.aimYaw = cb.yaw; actor.aimPitch = cb.pitch;
+  const it = actor.intent;
+  if (it) { it.sub = false; it.fire = false; it.squid = false; }
+  return true;
+}
+
 export function botCoverReset(brain) {
   if (!brain) return;
   botCoverResetSteerState(brain, false);
@@ -276,7 +294,10 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
   }
 
   // 4. Elevation posture & high-ground anchorY ledge-drop clamp (Role 4)
-  if (enTerrain) {
+  // Turf Splatlings skip the high-ground hold: it left them painting lanes from
+  // enemy ink with short floor bursts (bot-splatling-charge.test.mjs: lane
+  // releases 0.889 -> 0.838 mean charge, floor shots 5 -> 16 with the hold).
+  if (enTerrain && (isRanked || profile?.family !== 'splatling')) {
     evaluateElevationPosture(brain, G, actor, snap, move, dist, effRange, dt, isTowerRider, Boolean(isRanked), brain._rankedAction || null, profile?.family);
   } else {
     brain._terrainHoldHighGround = false;

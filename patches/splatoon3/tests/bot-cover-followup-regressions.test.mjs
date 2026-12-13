@@ -23,8 +23,9 @@ import {
   botCoverReset,
   botCoverRankedDuelParams,
   botCoverTailFireGuard,
+  botCoverHoldCommittedBombAim,
 } from '../runtime/bot-cover-combat.mjs';
-import { botSafeRankedFire } from '../runtime/bot-turf-paint.mjs';
+import { botSafeRankedFire, botHasLoadedPencilRounds } from '../runtime/bot-turf-paint.mjs';
 import { installRankedBots } from '../runtime/ranked/bots.mjs';
 import { applyRankedNavMovementPaint } from '../runtime/ranked/nav-movement-paint.mjs';
 
@@ -775,6 +776,10 @@ test('Follow-up 17: botSafeRankedFire uses botRefillPuddleMinInkFrac so legacy s
   empty.intent.fire = true;
   botSafeRankedFire({}, empty, 1 / 60, 0.04);
   assert.equal(empty.intent.fire, false, 'an empty R-PEN still respects the ink floor');
+  // The ranked Layer 2 paint gate uses the same check (review 4901422764).
+  assert.equal(botHasLoadedPencilRounds(loaded), true);
+  assert.equal(botHasLoadedPencilRounds(empty), false);
+  assert.equal(botHasLoadedPencilRounds(slosherActor), false);
 
   // applyRankedNavMovementPaint must also respect refTh.shotCost on enemy ink (legacy roller flickInk=9)
   const navRollerActor = {
@@ -1263,4 +1268,25 @@ test('Follow-up 20: !goal active-target grace, compact 0.30s dwell hysteresis, a
   const itNanInk = { fire: true, squid: false };
   botCoverTailFireGuard(brainInk, gInk, { alive: true, ink: NaN, pos: { x: 0, y: 0, z: 0 }, weapon: sloshWep, weaponRunner: {} }, itNanInk, 8, 1 / 60);
   assert.equal(itNanInk.fire, true, 'non-finite actor.ink is safely skipped');
+});
+
+test('a committed cover-bomb throw keeps its validated aim when ranked steering takes over (reviews 4899729621, 4901422697)', () => {
+  const mk = (pending) => ({
+    aimYaw: 1.2, aimPitch: -0.1,
+    intent: { sub: true, fire: true, squid: true },
+    weaponRunner: { s3SubReady: pending === undefined ? null : { pending, age: 0.2, minimum: 0.1, useStartup: 0.05 } },
+  });
+  const brain = { aimYaw: 1.2, aimPitch: -0.1, _coverBomb: { phase: 'release', yaw: 0.4, pitch: 0.35, releaseT: 0 } };
+  const actor = mk(true);
+  assert.equal(botCoverHoldCommittedBombAim(brain, actor), true);
+  assert.equal(actor.aimYaw, 0.4); assert.equal(actor.aimPitch, 0.35);
+  assert.equal(brain.aimYaw, 0.4); assert.equal(brain.aimPitch, 0.35);
+  assert.deepEqual(actor.intent, { sub: false, fire: false, squid: false });
+
+  // Not yet committed (still aiming) or already thrown: objective steering owns the aim.
+  for (const [cb, a] of [[{ phase: 'aim', yaw: 0.4, pitch: 0.35 }, mk(false)], [{ phase: 'release', yaw: 0.4, pitch: 0.35 }, mk(false)], [{ phase: 'release', yaw: 0.4, pitch: 0.35 }, mk()]]) {
+    const b = { aimYaw: 1.2, aimPitch: -0.1, _coverBomb: cb };
+    assert.equal(botCoverHoldCommittedBombAim(b, a), false);
+    assert.equal(a.aimYaw, 1.2);
+  }
 });

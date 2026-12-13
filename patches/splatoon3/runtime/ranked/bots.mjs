@@ -7,7 +7,7 @@ import { firstThreeFinite } from './coordinates.mjs';
 import { OWNED_RANKED_BLOCKED } from './frame-ownership.mjs';
 import { resolveRankedTeamGoal, revalidateClamPassGoal } from './team-tactics.mjs';
 import { specialAllowsMain } from '../bot-special-movement.mjs';
-import { botCoverRankedDuelParams, botCoverIsTargetHidden, botCoverPreTailClearance, botCoverResetSteerState } from '../bot-cover-combat.mjs';
+import { botCoverRankedDuelParams, botCoverIsTargetHidden, botCoverPreTailClearance, botCoverResetSteerState, botCoverHoldCommittedBombAim } from '../bot-cover-combat.mjs';
 import {
   botEvaluateTurfPaint,
   botStabilizeTurfAim,
@@ -18,6 +18,7 @@ import {
   botRawWeaponFamily,
   botWeaponPaintProfile,
   botMinSafeInkFrac,
+  botHasLoadedPencilRounds,
 } from '../bot-turf-paint.mjs';
 import { selectRankedRoute, resetRankedRouteState } from './nav-routes.mjs';
 import { applyRankedCoverDefense } from './cover-defense.mjs';
@@ -1069,8 +1070,13 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, tea
         brain._rankedSafePrevFire = false;
       }
     } else if (isLayer2 && inkFrac <= botMinSafeInkFrac(a.weapon)) {
-      it.fire = false;
-      brain._rankedSafePrevFire = false;
+      // Loaded R-PEN rounds still fire at low ink (review 4901422764).
+      if (botHasLoadedPencilRounds(a)) {
+        botSafeRankedFire(brain, a, dt, inkFrac);
+      } else {
+        it.fire = false;
+        brain._rankedSafePrevFire = false;
+      }
     } else if (isLayer2) {
       const rawFam = botRawWeaponFamily(a.weapon, a.weapon?.behaviorKind || a.weapon?.kind || 'shooter');
       const paintProfile = botWeaponPaintProfile(a.weapon, rawFam);
@@ -1766,6 +1772,8 @@ export function installRankedBots(api = {}) {
       oldTail.apply(this, nativeTail);
       if (fbWb) { actor.intent.move.set(nativeTail[1].x, 0, nativeTail[1].z); actor.intent.jump = false; }
     }
+    // Objective steering moves the bot but must not re-aim a committed cover bomb.
+    botCoverHoldCommittedBombAim(this, actor);
     return result;
   };
   proto.update = function (dt) {

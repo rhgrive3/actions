@@ -332,16 +332,17 @@ test('Muzzle-vs-eye occlusion, Dualies dual-hand corner clip, and aimRayClipsWal
       },
     },
   };
-  const dualActor = makeActor({ pos: [0, 0, 0], aimYaw: 0, aimDir: [0, 0, 1], weapon: { kind: 'dualies', family: 'dualies', range: 12 }, hand: 0 });
+  // The runner flips hand before each shot, so the snapshot checks the next hand (hand ^ 1).
+  const dualActor = makeActor({ pos: [0, 0, 0], aimYaw: 0, aimDir: [0, 0, 1], weapon: { kind: 'dualies', family: 'dualies', range: 12 }, hand: 1 });
   const dualBrain = { a: dualActor, target, seeTimer: 1.2, hasLastSeen: true, aimYaw: 0 };
 
-  // Hand 0 (x = -0.18) is clear of pillar at x >= +0.10
+  // Last shot from hand 1 -> next is hand 0 (x = -0.18), clear of pillar at x >= +0.10
   let dSnap = updatePerceptionSnapshot(dualBrain, cornerWallG, dualActor, 1 / 60, dualActor.weapon);
   assert.equal(dSnap.handChecked, 0);
   assert.equal(dSnap.muzzleClear, true);
 
-  // Hand 1 (x = +0.18) clips the corner pillar at x >= +0.10
-  dualActor.weaponRunner.hand = 1;
+  // Last shot from hand 0 -> next is hand 1 (x = +0.18), which clips the corner pillar
+  dualActor.weaponRunner.hand = 0;
   dSnap._forceProbe = true;
   dSnap = updatePerceptionSnapshot(dualBrain, cornerWallG, dualActor, 1 / 60, dualActor.weapon);
   assert.equal(dSnap.handChecked, 1);

@@ -491,7 +491,10 @@ export function updatePerceptionSnapshot(brain, G, actor, dt, weapon) {
   if (isDualies) {
     const wrHand = actor.weaponRunner?.hand;
     if (wrHand === 0 || wrHand === 1) {
-      hand = wrHand;
+      // WeaponRunner._dualies() flips hand before firing, so the next shot leaves
+      // from the other hand: judge cover from that muzzle, as the live check does
+      // (review 4901421329).
+      hand = wrHand ^ 1;
     } else {
       snap._dualHand ^= 1;
       hand = snap._dualHand;

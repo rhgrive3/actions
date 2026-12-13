@@ -82,6 +82,22 @@ function resetToOpen(st, clearLock = true, preserveCooldowns = false) {
   return st;
 }
 
+// A PEEK_OUT that times out without a clear line keeps the same occluder edge
+// from being re-selected straight from OPEN (review 4901421335): it is skipped
+// for 1.2s while the bot and the threat stay put, then may be tried again.
+const PEEK_TIMEOUT_RETRY_SEC = 1.2;
+function abandonTimedOutPeek(st, actor, threatPos) {
+  const block = st.occluderBlock;
+  const side = st.edgeSide || 0;
+  resetToOpen(st, false, true);
+  if (block >= 0) {
+    st.failCd = PEEK_TIMEOUT_RETRY_SEC; st.failBlock = block; st.failSide = side;
+    st.failX = actor.pos.x; st.failZ = actor.pos.z;
+    st.failTx = threatPos?.x || 0; st.failTz = threatPos?.z || 0;
+  }
+  return st;
+}
+
 export function resetCoverPeekState(brain, preserveCooldowns = false) {
   if (brain?._coverState) {
     resetToOpen(brain._coverState, true, preserveCooldowns);
@@ -723,10 +739,10 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
           steerToward(move, actor, st.peekX, st.peekZ, 0.20);
           if (it && chargeHoldProtected) it.fire = true;
         } else {
-          resetToOpen(st, false);
+          abandonTimedOutPeek(st, actor, threatPos);
         }
       } else {
-        resetToOpen(st, false);
+        abandonTimedOutPeek(st, actor, threatPos);
       }
     } else {
       if (st.hasPeek && !splatlingCloseKite) steerToward(move, actor, st.peekX, st.peekZ, 0.18);
