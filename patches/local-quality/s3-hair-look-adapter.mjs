@@ -86,10 +86,10 @@ const EDITS = {
       "'varying vec3 vIwB0; varying vec3 vIwB1; varying vec3 vIwB2; vec3 iwBindToView(vec3 d) { return mat3(normalize(vIwB0), normalize(vIwB1), normalize(vIwB2)) * d; } uniform vec3 uTeam; uniform vec3 uGlow; uniform vec3 uShirt; uniform vec3 uShorts; uniform vec3 uStrap; varying float vTint;"],
     ['swoop: the fringe lining faces down into the shell',
       "      fNormal: 'normal = iwBumpN(normal, iwH, -vViewPosition);',\n      fEmissive: 'totalEmissiveRadiance += uFlash + (1.0 - iwGear)",
-      "      fNormal: 'normal = iwBumpN(normal, iwH, -vViewPosition); if (iwSwoopUnder > 0.0) normal = normalize(normal - 0.10 * iwSwoopUnder * normalize(iwBindToView(vec3(0.0, 1.0, 0.0)))); if (dot(iwSwoopSmoothN, iwSwoopSmoothN) > 0.0) normal = normalize(mix(normal, normalize(iwBindToView(iwSwoopSmoothN)), min(length(iwSwoopSmoothN), 1.0))); if (dot(iwSwoopTilt, iwSwoopTilt) > 0.0) normal = normalize(normal + iwBindToView(iwSwoopTilt));',\n      fEmissive: 'totalEmissiveRadiance += iwSwoopGlint * vec3(0.80, 0.86, 0.84) + uFlash + (1.0 - iwGear)"],
+      "      fNormal: 'normal = iwBumpN(normal, iwH, -vViewPosition); if (iwSwoopUnder > 0.0) normal = normalize(normal - 0.10 * iwSwoopUnder * normalize(iwBindToView(vec3(0.0, 1.0, 0.0)))); if (dot(iwSwoopSmoothN, iwSwoopSmoothN) > 0.0) normal = normalize(mix(normal, normalize(iwBindToView(iwSwoopSmoothN)), min(length(iwSwoopSmoothN), 1.0))); if (dot(iwSwoopTilt, iwSwoopTilt) > 0.0) normal = normalize(normal + iwBindToView(iwSwoopTilt));',\n      fEmissive: 'totalEmissiveRadiance += uFlash + (1.0 - iwGear)"],
     ['saucers: isolate the moist lip from the underlying hair material',
       '        float iwSuck = 0.0; float iwGear = 0.0; float iwGearCls = 0.0; float iwH = 0.0; float iwTipK = 0.0; float iwAO = 1.0; float iwCup = 0.0;\n',
-      '        float iwSuck = 0.0; float iwGear = 0.0; float iwGearCls = 0.0; float iwH = 0.0; float iwTipK = 0.0; float iwAO = 1.0; float iwCup = 0.0; float iwSaucerLip = 0.0; float iwTideLining = 0.0; float iwTideCoat = 0.0; float iwTideNapeMatte = 0.0; float iwPonyWell = 0.0; float iwPonyDye = 0.0; float iwPonyBasin = 0.0; float iwSwoopCoat = 0.0; float iwBobWet = 0.0; float iwBobPlatedReturn = 0.0; float iwTwinTissue = 0.0; float iwSwoopUnder = 0.0; float iwSwoopEdge = 0.0; float iwSwoopEdgeOn = 0.0; vec3 iwSwoopTilt = vec3(0.0); vec3 iwSwoopSmoothN = vec3(0.0); vec3 iwSwoopEdgeDir = vec3(0.0); float iwSwoopGlint = 0.0;\n'],
+      '        float iwSuck = 0.0; float iwGear = 0.0; float iwGearCls = 0.0; float iwH = 0.0; float iwTipK = 0.0; float iwAO = 1.0; float iwCup = 0.0; float iwSaucerLip = 0.0; float iwTideLining = 0.0; float iwTideCoat = 0.0; float iwTideNapeMatte = 0.0; float iwPonyWell = 0.0; float iwPonyDye = 0.0; float iwPonyBasin = 0.0; float iwSwoopCoat = 0.0; float iwBobWet = 0.0; float iwBobPlatedReturn = 0.0; float iwTwinTissue = 0.0; float iwSwoopUnder = 0.0; float iwSwoopEdge = 0.0; float iwSwoopEdgeOn = 0.0; vec3 iwSwoopTilt = vec3(0.0); vec3 iwSwoopSmoothN = vec3(0.0); vec3 iwSwoopEdgeDir = vec3(0.0);\n'],
     ['shared: cream and cap rim masks',
       ' + EMBLEM + HAT_GLSL + GUMMY_PARS,\n',
       ' + EMBLEM + HAT_GLSL + GUMMY_PARS + /* glsl */`\n' +
@@ -2455,7 +2455,10 @@ function iwAdaptSwoop(rel, code) {
   // never dipping into the sideburn's notch, so it runs as one smooth line down the temple.
   // In front of the ear the hairline bends down into the sideburn along a wide arc, so the
   // teal's inner edge runs on from the brow into the sideburn with no corner.
-  const iwWaveNotch = (az) => az < -1.20 ? Math.exp(-(((az + 1.20) / 0.50) ** 2)) : Math.exp(-(((az + 1.20) / 0.24) ** 2));
+  // The short point rests in front of the ear. Lift the edge behind it
+  // rather than stretching the whole short side down around the jaw.
+  const iwWaveNotch = (az) => 0.344 * gauss(az + 1.16, az < -1.16 ? 0.186 : 0.246)
+    - 0.098 * gauss(az + 1.57, 0.192);
   const iwWaveTemple = (az) => 0.07 * gauss(az + 0.70, 0.22);
   const iwWavePeak = (az) => {
     const top = iwWaveTop(az), floor = line(az) - iwWaveTemple(az) + 0.80 * iwWaveNotch(az) + 0.092 * (0.25 + 0.75 / (1 + Math.exp(-(az + 0.85) / 0.10)));
@@ -2473,7 +2476,12 @@ function iwAdaptSwoop(rel, code) {
     // so the side shows a rounded roll instead of a step.
     const h = line(az), peak = iwWavePeak(az), u = clamp((el - h) / Math.max(peak - h, 0.08), 0, 1);
     const t = el < peak ? u * u * (3 - 2 * u) : Math.exp(-(((el - peak) / 0.40) ** 2));
-    return 0.046 * m * t;
+    // Press a tapering horizontal crease into the side of the same
+    // closed cap. The upper lip rounds over the recessed lining.
+    const toEar = sstep(-1.26,-0.99,az) * (1-sstep(-0.80,-0.48,az));
+    const ridge = el - (0.606 - 0.075 * (az + 0.91));
+    const tuck = 0.0030 * gauss(ridge - 0.054, 0.071) - 0.0046 * gauss(ridge + 0.030, 0.064);
+    return 0.046 * m * t + toEar * tuck * sstep(0,0.064,el-h);
   };
 `, 'Wave bare geometry owner');
     code = once(code,'(hat?.rim ? 0 : iwWaveNape(az)) - 0.22 * Math.exp(-(((az - 0.48) / 0.7) ** 2)) - 1.03 * Math.exp(-(((az - 1.27) / 0.5) ** 2))',
@@ -2654,7 +2662,7 @@ function iwBuildWaveNape(B,D) {
               float az0=atan(p.x,p.z);
               // Only the true forehead line rolls over. Do not paint the welded
               // edge behind the temple as a pale seam on the continuous panel.
-              iwRim*=1.0-smoothstep(.60,.80,az0);
+              iwRim*=smoothstep(-0.88,-0.58,az0)*(1.0-smoothstep(.60,.80,az0));
             }`, 'Wave join optically uninterrupted');
     const waveNext = [
       '            if (vHair.y > -0.37 && vHair.y < -0.33)',
@@ -2726,21 +2734,31 @@ function iwBuildWaveNape(B,D) {
               iwSwoopEdgeDir=normalize(mix(gAz,mix(-gEl,dTSdir,dAh),dLh));
               float capOn=(1.0-smoothstep(1.22,1.26,ang))*(1.0-smoothstep(1.02,1.10,vGearCol.g))*smoothstep(-1.05,-0.97,ang);
               roll=smoothstep(-0.6*iwWpp,0.6*iwWpp,dIn)*capOn;
-              // Screen-left, the grey ends along one smooth curve (fitted to the reference) instead of a
-              // straight cut, joins the top edge with a rounded corner, and runs on as a thin dark strip
-              // down to above the eye. The bead/lip follows that curve (dTC) down to the temple.
-              float cu=vBindPos.y-1.300, cuc=clamp(cu,-0.045,0.058); float xC=((63.205*cuc+10.228)*cuc+0.66037)*cuc-0.11995+-1.0*(cu-cuc); float xCd=(189.615*cuc+20.456)*cuc+0.66037; float dCut=(vBindPos.x-xC)/sqrt(1.0+xCd*xCd); float hC=clamp(0.5+0.5*(dCut-dTa)/0.003,0.0,1.0); float dInC=min(dIn,mix(dCut,dTa,hC)-0.003*hC*(1.0-hC)); float hT=clamp(0.5+0.5*(dCut-dTa)/0.020,0.0,1.0); float dTC=mix(dCut,dTa,hT)-0.020*hT*(1.0-hT); float leftK=step(vBindPos.x,0.0)*(1.0-smoothstep(-0.60,-0.45,ang)); float lipKeep=leftK*(1.0-smoothstep(0.004,0.012,abs(dTC)))*smoothstep(1.255,1.280,vBindPos.y); float cutK=step(vBindPos.x,0.0)*max(roll-smoothstep(-0.6*iwWpp,0.6*iwWpp,dInC)*capOn,0.0); float stripK=step(vBindPos.x,0.0)*smoothstep(-0.6*iwWpp,0.6*iwWpp,dCut)*(1.0-smoothstep(0.20,0.30,vGearCol.g))*(1.0-smoothstep(-0.55,-0.40,ang))*(1.0-smoothstep(1.330,1.330+0.012,vBindPos.y))*smoothstep(1.252,1.262,vBindPos.y)*(1.0-roll); roll=roll-cutK+stripK;
-              iwSwoopEdge=dIn>0.0?dIn:-length(vec3(min(dTS,0.0),min(dL,0.0),min(dA,0.0))); iwSwoopEdgeOn=capOn*smoothstep(-0.97,-0.90,ang)*mix(1.0,smoothstep(-0.98,-0.84,ang),step(vBindPos.x,0.0));
-              // Below the lining's tip the temple has no fold: the teal meets the skin directly.
-              iwSwoopEdgeOn*=mix(1.0,smoothstep(topEl-0.12,topEl-0.04,elev),1.0-smoothstep(-0.88,-0.76,ang));
-              iwSwoopEdgeOn*=mix(1.0,smoothstep(0.0,0.010,dCut),step(vBindPos.x,0.0)); iwSwoopEdgeOn*=mix(1.0,dAh,(1.0-smoothstep(-0.60,-0.45,ang))*(1.0-smoothstep(1.32,1.34,vBindPos.y)));
-              // At the temple the lining's tip lies flat against the band: no rolled bead there,
-              // only a thin pale line where the grey meets the teal.
-              float tipK=step(vBindPos.x,0.0)*(1.0-smoothstep(-0.98,-0.84,ang));
-              iwSwoopEdgeOn*=1.0-tipK;
-              // On the left the rolled lip follows the curved end of the grey instead of stopping partway.
-              iwSwoopEdge=mix(iwSwoopEdge,dTC,leftK); iwSwoopEdgeDir=normalize(mix(iwSwoopEdgeDir,normalize(mix(normalize(vec3(1.0,-xCd,0.0)),-gEl,hT)),leftK)); iwSwoopEdgeOn=mix(iwSwoopEdgeOn,smoothstep(1.255,1.280,vBindPos.y),leftK);
-              diffuseColor.rgb=mix(diffuseColor.rgb,vec3(2.15,1.60,1.13),0.96*roll); diffuseColor.rgb*=mix(vec3(1.0),vec3(0.36,0.42,0.48),stripK);
+              // Screen-left is the short temple. Define its two edge distances
+              // on the head, not in screen space: a tapered return runs back
+              // above the eye before the upper and lower surfaces rejoin.
+              float leftK=1.0-smoothstep(-0.66,-0.39,ang);
+              float reach=smoothstep(-1.19,-0.64,ang);
+              float seamY=1.328-0.013*(ang+0.89);
+              float halfLip=0.005*reach;
+              float wedge=min(halfLip-abs(vBindPos.y-seamY),(ang+1.18)*hr);
+              float returnY=seamY+halfLip+0.023*smoothstep(-0.83,-0.34,ang);
+              float edgeY=returnY-vBindPos.y;
+              float underCut=(ang+0.73)*hr-0.98*(seamY-vBindPos.y);
+              float junction=clamp(0.5+0.5*(wedge-min(edgeY,underCut))/0.007,0.0,1.0);
+              float intoFold=mix(min(edgeY,underCut),wedge,junction)+0.007*junction*(1.0-junction);
+              float shortMask=smoothstep(-0.75*iwWpp,0.75*iwWpp,intoFold);
+              // The return narrows into the crease, where the teal
+              // shoulder occludes ambient light on the inner tissue.
+              float pocket=1.0-smoothstep(-1.04,-0.74,ang);
+              shortMask*=smoothstep(-1.19,-1.06,ang);
+              roll=mix(roll,shortMask,leftK);
+              float lipKeep=leftK*smoothstep(-1.20,-0.93,ang)*(1.0-smoothstep(0.001,0.007,abs(intoFold)));
+              iwSwoopEdge=mix(dIn,intoFold,leftK);
+              iwSwoopEdgeDir=normalize(mix(iwSwoopEdgeDir,-gEl,leftK));
+              iwSwoopEdgeOn=mix(capOn*smoothstep(-0.97,-0.90,ang),reach,leftK);
+              vec3 foldLining=mix(vec3(2.15,1.60,1.13),vec3(0.67,0.56,0.48),pocket);
+              diffuseColor.rgb=mix(diffuseColor.rgb,foldLining,0.96*roll);
               // Deeper under the shell the lining falls into shade, measured from the smooth top line
               // so the shade runs as one gradient instead of following the coarse mesh.
               diffuseColor.rgb*=mix(1.0,mix(1.0,0.86,max(smoothstep(0.007,0.028,min(dTa,dL)),(1.0-smoothstep(-0.60,-0.45,ang))*(1.0-smoothstep(1.32,1.345,vBindPos.y)))),roll);
@@ -2765,30 +2783,38 @@ function iwBuildWaveNape(B,D) {
               if (swoopUV.x > .50 && inner < .36) {
                 // Small, uneven flecks on the outside cross-section, not an embossed cup
                 // or a white reflection. Dorsal UVs follow the closed loft through a turn.
-                vec2 wa=(swoopUV-vec2(.563,.680))*vec2(31.4,13.8); wa.x+=.18*wa.y;
-                vec2 wb=(swoopUV-vec2(.637,.420))*vec2(24.4,10.1); wb.y+=.19*wb.x;
-                vec2 wc=(swoopUV-vec2(.656,.640))*vec2(20.9,7.65); wc.x-=.08*wc.y;
-                vec2 wd=(swoopUV-vec2(.704,.871))*vec2(30.1,12.9);
-                vec2 we=(swoopUV-vec2(.741,.501))*vec2(21.4,10.5); we.y-=.17*we.x;
-                vec2 wf=(swoopUV-vec2(.758,.767))*vec2(20.5,8.95); wf.x-=.19*wf.y;
-                vec2 wg=(swoopUV-vec2(.827,.590))*vec2(25.5,10.2); wg.y+=.16*wg.x;
-                vec2 wh=(swoopUV-vec2(.850,.869))*vec2(29.6,12.2); wh.x+=.17*wh.y;
-                vec2 wi=(swoopUV-vec2(.910,.698))*vec2(23.1,9.75);
-                vec2 wj=(swoopUV-vec2(.925,.440))*vec2(28.3,12.1); wj.y-=.11*wj.x;
+                vec2 wa=(swoopUV-vec2(.564,.706))*vec2(31.4,13.8); wa.x+=.18*wa.y;
+                vec2 wb=(swoopUV-vec2(.631,.432))*vec2(24.4,10.1); wb.y+=.19*wb.x;
+                vec2 wc=(swoopUV-vec2(.667,.622))*vec2(20.9,7.65); wc.x-=.08*wc.y;
+                vec2 wd=(swoopUV-vec2(.695,.888))*vec2(30.1,12.9);
+                vec2 we=(swoopUV-vec2(.759,.484))*vec2(21.4,10.5); we.y-=.17*we.x;
+                vec2 wf=(swoopUV-vec2(.766,.757))*vec2(20.5,8.95); wf.x-=.19*wf.y;
+                vec2 wg=(swoopUV-vec2(.846,.563))*vec2(25.5,10.2); wg.y+=.16*wg.x;
+                vec2 wh=(swoopUV-vec2(.818,.905))*vec2(29.6,12.2); wh.x+=.17*wh.y;
+                vec2 wi=(swoopUV-vec2(.891,.760))*vec2(23.1,9.75);
+                vec2 wj=(swoopUV-vec2(.919,.442))*vec2(28.3,12.1); wj.y-=.11*wj.x;
+                // Unequal shears avoid a stamped grid; the dye follows the
+                // longitudinal and circumferential coordinates of this lobe.
+                wa.y+=.16*wa.x; wb.x+=.19*clamp(wb.y*wb.y,0.0,1.0);
+                wc.x+=.32*clamp(wc.y*wc.y,0.0,1.0); wc.y-=.22*wc.x;
+                wd.y+=.24*wd.x; wf.y+=.24*clamp(wf.x*wf.x,0.0,1.0);
+                wh.y-=.38*wh.x; wi.x+=.26*wi.y;
                 float waveD=min(min(min(dot(wa,wa),dot(wb,wb)),min(dot(wc,wc),dot(wd,wd))),
                   min(min(dot(we,we),dot(wf,wf)),min(min(dot(wg,wg),dot(wh,wh)),min(dot(wi,wi),dot(wj,wj)))));
                 float waveFoot=max(swoopFoot.x*24.4,swoopFoot.y*10.6);
                 float waveAA=clamp(.45*waveFoot,.018,.53);
-                float waveFleck=(1.0-smoothstep(.34-waveAA,.86+waveAA,waveD))*(1.0-smoothstep(.58,1.68,waveFoot));
-                vec3 waveAsh=mix(vec3(.395,.340,.545),tc*.30,.08);
-                vec3 waveLilac=mix(vec3(.455,.390,.615),tc*.30,.08);
+                float waveFleck=(1.0-smoothstep(.16-waveAA,1.14+waveAA,waveD))*(1.0-smoothstep(.58,1.68,waveFoot));
+                vec3 waveAsh=mix(vec3(.355,.390,.490),tc*.35,.20);
+                vec3 waveLilac=mix(vec3(.475,.460,.620),tc*.38,.14);
                 vec3 fleck=mix(waveAsh,waveLilac,smoothstep(.71,.88,swoopUV.x)*.71+.14);
                 // One broad, softly edged lavender mark is distinct from its quieter neighbors.
                 float primaryFleck=1.0-smoothstep(.22-waveAA,1.07+waveAA,dot(wc,wc));
-                vec3 primaryDye=mix(vec3(.505,.435,.660),tc*.30,.08);
+                vec3 primaryDye=mix(vec3(.425,.429,.515),tc*.30,.14);
                 fleck=mix(fleck,primaryDye,.67*primaryFleck);
                 float waveOuter=1.0-smoothstep(.04,.36,inner);
-                outside=mix(outside,fleck,.46*waveFleck*waveOuter*smoothstep(.50,.65,swoopUV.x));
+                // The broader patches carry more pigment but keep their soft fringes.
+                float dyeGain=mix(.21,.41,primaryFleck);
+                outside=mix(outside,fleck,dyeGain*waveFleck*waveOuter*smoothstep(.50,.64,swoopUV.x));
               }
               float tailZc=mix(0.058,0.010,smoothstep(0.78,0.98,vBindPos.y))+smoothstep(1.02,1.193,vBindPos.y)*0.063;
               diffuseColor.rgb=mix(outside,mix(liningTan,rind,0.39*smoothstep(.72,.96,swoopUV.x)),0.92*inner);
@@ -2851,7 +2877,8 @@ function iwBuildWaveNape(B,D) {
                 diffuseColor.rgb*=mix(1.0,mix(0.58,1.12,smoothstep(0.05,0.55,lipU)),lipOn);
                 // The gloss line is never thinner than about a pixel, so it stays one unbroken streak.
                 float glossW=max(0.11,1.1*ePx/lipW*(1.0-lockK));
-                float lipGloss=exp(-pow((lipU-0.60)/glossW,2.0))*sqrt(0.11/glossW);
+                float glossX=(lipU-0.60)/glossW;
+                float lipGloss=exp(-glossX*glossX)*sqrt(0.11/glossW)*(1.0-0.88*leftK);
                 diffuseColor.rgb+=vec3(0.30,0.36,0.34)*lipGloss*lipOn;
                 // Near the fold the shell is one smooth rolled tube: no surface ripple there.
                 float foldNear=iwSwoopEdgeOn*(1.0-smoothstep(0.012,0.040,abs(e)));
@@ -2860,7 +2887,6 @@ function iwBuildWaveNape(B,D) {
                 // The lining faces back under the fold: inward for the lock, down for the fringe.
                 iwSwoopTilt+=inside*iwSwoopEdgeOn*(vBindPos.x>0.0&&vGearCol.g>1.0?vec3(-0.40,0.0,-0.10):vec3(0.0,-0.10,0.0));
               }
-              diffuseColor.rgb=mix(diffuseColor.rgb,vec3(0.90,0.93,0.91),0.85*tipK*capOn*roll*exp(-pow((iwSwoopEdge+1.2*iwWpp)/max(0.0010,1.0*iwWpp),2.0)));
               // Over the lock's root the teal shell is one smooth rounded surface: its facets
               // showed through as a crumpled vertical fold with broken highlights from the side.
               float rootK=step(0.0,vBindPos.x)*smoothstep(0.42,0.66,ang)*(1.0-smoothstep(1.18,1.34,ang))*smoothstep(-0.40,-0.20,elev)*(1.0-iwSwoopUnder)*(1.0-smoothstep(1.02,1.10,vGearCol.g));
@@ -2880,7 +2906,7 @@ function iwBuildWaveNape(B,D) {
                 float faceD=min(dot(fa,fa),dot(fc,fc));
                 float faceAA=clamp(.45*max(swoopFoot.x*24.0,swoopFoot.y*10.0),.018,.53);
                 float faceSpot=1.0-smoothstep(.54-faceAA,1.20+faceAA,faceD);
-                diffuseColor.rgb=mix(diffuseColor.rgb,mix(vec3(.505,.445,.655),tc*.30,.08),.44*faceSpot);
+                diffuseColor.rgb=mix(diffuseColor.rgb,mix(vec3(.410,.380,.550),tc*.34,.15),.21*faceSpot);
               }
               float back=smoothstep(0.055,0.121,-vBindPos.z)*(1.0-smoothstep(1.055,1.181,vBindPos.y));
               diffuseColor.rgb=mix(diffuseColor.rgb,rind,back*0.18);
@@ -2892,43 +2918,15 @@ function iwBuildWaveNape(B,D) {
               iwAO=mix(iwAO,1.0,tailFront); iwH*=1.0-tailFront;
               if (tailFront>0.0) iwSwoopSmoothN=tailFront*normalize(vec3(vBindPos.x-tailCx-0.010,0.0,vBindPos.z-tailZc));
               if(vHair.y>=2.0) iwSwoopCoat=.80;
-              // Past the lining's tip the shell's cut face at the temple turns toward the viewer.
-              // It is the pale inner rim of the shell, a fine light strip along the teal's inner
-              // edge, as in the reference, and matte so it reads as the inside, not a gloss plate.
-              if (vBindPos.x<0.0) {
-                float cutTemple=1.0-smoothstep(-0.82,-0.66,ang);
-                float lowZone=iwSwoopUnder*(1.0-smoothstep(-0.50,-0.25,ang));
-                float nearFold=1.0-smoothstep(0.0025,0.0045,iwSwoopEdge);
-
-                float lowLine=lowZone*nearFold*(1.0-smoothstep(0.66,0.72,elev));
-
-                iwSwoopGlint=max(iwSwoopGlint,0.25*lowLine);
-                float rimRow=(1.0-smoothstep(0.0,0.07,vGearCol.g))*cutTemple, cutFace=rimRow*smoothstep(0.56,0.60,elev)*(1.0-smoothstep(0.63,0.67,elev));
-                // Below that strip the shell's thickness is the same teal as the band, so the band
-                // meets the skin directly instead of along a chrome-like edge.
-                float rimLow=rimRow*(1.0-roll);
-                diffuseColor.rgb=mix(diffuseColor.rgb,tc*0.97,rimLow);
-                // That thickness is shaded as the band's own outer surface, so the band reads as one
-                // even C down to the eye instead of a darker second strip along its inside edge.
-                iwSwoopSmoothN=mix(iwSwoopSmoothN,0.9*normalize(vec3(head.x,0.0,head.z)),rimLow);
-                iwSwoopTilt*=1.0-rimLow;
-                // Above the lining's tip the band's underside along its inner edge was shaded as a darker
-                // second strip between the band and the grey; it is the band's own rounded surface.
-                float lipIn=(1.0-smoothstep(-0.55,-0.35,ang))*smoothstep(0.0,0.04,vGearCol.g)*(1.0-smoothstep(0.25,0.45,vGearCol.g))*(1.0-iwSwoopUnder);
-                iwSwoopSmoothN=mix(iwSwoopSmoothN,0.9*normalize(vec3(head.x,0.35,head.z)),lipIn);
-                iwSwoopTilt*=1.0-0.7*lipIn;
-                iwSwoopCoat*=1.0-0.7*rimRow*(1.0-templeK);
-                // Seen at a grazing angle the shell's thickness mirrored the sky as a long silver
-                // band beside the eye; it is matte like the lining instead.
-                iwSwoopUnder=max(iwSwoopUnder*(1.0-rimLow),rimRow-rimLow);
-                // The jelly's see-through glow lit this thin edge as a long silver band whatever its
-                // colour; the shell's cut face is opaque.
-                iwGumOn*=1.0-rimRow;
-
-                iwSwoopCoat*=1.0-0.8*cutFace*(1.0-templeK);
-                diffuseColor.rgb=mix(diffuseColor.rgb,mix(tc,vec3(0.92,0.96,0.94),0.15),0.8*lipIn*(1.0-templeK));
-                iwSwoopSmoothN=mix(iwSwoopSmoothN,0.97*normalize(head),templeK); iwSwoopTilt*=1.0-templeK;
-                diffuseColor.rgb=mix(diffuseColor.rgb,tc*1.15,cutK*(1.0-lipKeep)); iwSwoopSmoothN=mix(iwSwoopSmoothN,0.9*normalize(vec3(head.x,0.8*head.y,head.z)),cutK*(1.0-lipKeep)); iwSwoopTilt*=1.0-cutK*(1.0-lipKeep); iwH*=1.0-cutK; iwSwoopUnder*=1.0-cutK; iwSwoopSmoothN=mix(iwSwoopSmoothN,0.97*normalize(head),stripK); iwSwoopTilt*=1.0-stripK; iwSwoopUnder=max(iwSwoopUnder,stripK); iwSwoopCoat*=1.0-stripK; iwSwoopEdgeOn*=1.0-stripK; iwSwoopGlint*=1.0-stripK;
+              // The tuck shares the outer ink and its light response. Keep
+              // the underside matte, with just a narrow turned shoulder.
+              if (leftK>0.0) {
+                float onSkin=leftK*(1.0-roll);
+                iwSwoopSmoothN=mix(iwSwoopSmoothN,0.92*normalize(head),onSkin*(1.0-0.18*lipKeep));
+                iwSwoopTilt*=1.0-0.90*onSkin;
+                iwSwoopUnder*=1.0-0.28*lipKeep;
+                iwSwoopCoat=max(iwSwoopCoat,0.34*lipKeep*(1.0-pocket));
+                iwH*=1.0-leftK;
               }
             }
 `, 'Wave authentic opaque lining and broad distal tissue');

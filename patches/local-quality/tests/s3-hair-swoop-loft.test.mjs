@@ -11,6 +11,23 @@ test('Bare Swoop closes its distal cross-section, keeps a waist and a lower padd
     const {position,normal,color,aHair,skinIndex,skinWeight} = geo.attributes;
     const isSide = i => color.getZ(i)===2 && color.getX(i)>1.01 && color.getX(i)<2.40;
     const station = i => isSide(i) ? color.getY(i)-1 : -1;
+    // In a frontal shot the short fringe is screen-left (negative bind X).
+    // Bound the physical lower edge, independent of ink, normals and camera.
+    const hem=(from,to)=>{
+      let low=Infinity;
+      for (let i=0;i<position.count;i++) {
+        if (!isSide(i) || color.getY(i)>0.003) continue;
+        const az=Math.atan2(position.getX(i),position.getZ(i)-0.012);
+        if (az>=from && az<=to) low=Math.min(low,position.getY(i));
+      }
+      assert.ok(Number.isFinite(low),lod+' has a sampled hem in '+from+'..'+to);
+      return low;
+    };
+    const point=hem(-1.35,-1.035);
+    assert.ok(point>1.20 && point<1.25,lod+' short temple ends beside the eye, not at the jaw: '+point);
+    assert.ok(hem(-0.94,-0.65)>point+0.030,lod+' short point rises back onto the brow');
+    if (lod!=='far') assert.ok(hem(-1.63,-1.425)>point+0.009,lod+' preserve the exposed notch above the ear');
+    assert.ok(geo.index.count/3<={hero:12540,game:4144,far:1014}[lod],lod+' retains the existing triangle budget');
     let inward=0, outward=0, distal=0;
     const width = bounds => {
       const z = [];
