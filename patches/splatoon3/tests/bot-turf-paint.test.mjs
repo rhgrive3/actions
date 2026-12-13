@@ -1671,3 +1671,117 @@ test('arriving at the capped look-ahead node consumes the nodes before it instea
   botAdvancePathAndTrackProgress(brain, { ...navG, nav: { nodes: upper } }, { pos: { x: 6, y: 0, z: 4.5 }, grounded: true, intent: {} }, 1 / 60, { x: 0, z: 1 }, 4, 6.0);
   assert.equal(brain.pi, 0);
 });
+
+test('side-only turf demand follows the actual sweep, honors priorities and expires after recolor', () => {
+  let painted = false, samples = 0, remaining = 4, rays = 0;
+  const G = {
+    match: { mode: 'turf' }, physics: { los() { rays++; return true; } }, level: { faces: Array(8) },
+    paint: { grid: new Uint8Array(1), regionStats(x, y, z, radius, team, out) {
+      samples++;
+      const left = x > 2 && !painted;
+      return Object.assign(out, { own: left ? 0 : 1, enemy: left ? 1 : 0, empty: 0, n: 10 });
+    } },
+  };
+  const a = { pos: { x: 0, y: 0, z: 0 }, team: 0, grounded: true, groundTeam: 1, weapon: { id: 'shooter', kind: 'shooter', range: 12 } };
+  const b = { t: 1, mode: 'paint', aimYaw: 0, _pathRemaining: () => remaining };
+  const decide = (ink = 1) => botEvaluateTurfPaint(b, G, a, null, true, 0, { n: 10, own: 1, enemy: 0, empty: 0 }, ink);
+  assert.equal(decide(), false, 'do not fire forward');
+  b.aimYaw = -0.48;
+  assert.equal(decide(), false, 'do not fire toward the opposite flank');
+  b.aimYaw = 0.48;
+  remaining = 7;
+  assert.equal(decide(), false, 'preserve fast transit at full ink');
+  remaining = 4;
+  assert.equal(decide(0.2), false, 'recover the ink reserve first');
+  b._s3Alert = 0.2;
+  assert.equal(decide(), false);
+  b._s3Alert = 0;
+  b.mode = 'refill';
+  assert.equal(decide(), false);
+  b.mode = 'paint';
+  G.match.mode = 'zones';
+  assert.equal(decide(), false, 'do not override ranked steering');
+  G.match.mode = 'turf';
+  a.specialActive = { id: 'trizooka' };
+  assert.equal(decide(), false);
+  a.specialActive = null;
+  assert.equal(botEvaluateTurfPaint(b, G, a, null, true, Math.PI, { n: 10, own: 1, enemy: 0, empty: 0 }, 1), false, 'ignore a stale flank during a sharp turn');
+  assert.equal(rays, 0);
+  assert.equal(decide(), true);
+  assert.equal(decide(), true);
+  assert.equal(rays, 1, 'only one line of sight per flank per sample');
+  assert.equal(b._turfPaintLatch, false, 'side fire must not latch forward fire');
+  assert.equal(samples, 3, 'reuse the existing three probes');
+  painted = true;
+  b.t += 0.20;
+  assert.equal(decide(), false, 'even without movement or a new perception epoch');
+  assert.equal(samples, 6);
+  assert.equal(decide(), false);
+  assert.equal(samples, 6);
+});
+
+test('composed shooter turns actual shots into new turf on either flank without stopping a long swim', async () => {
+  const { makeBotSpecialFixture, STEP } = await import('./bot-special-fixture.mjs');
+  const f = await makeBotSpecialFixture();
+  const { G, THREE } = f;
+  const shots = [];
+  const push = G.projectiles._push;
+  G.projectiles._push = function (p) {
+    shots.push({ yaw: p.owner.aimYaw, trajectory: Math.atan2(p.vel.x, p.vel.z) });
+    return push.call(this, p);
+  };
+  for (const [side, distance, color, wall] of [[1, 4, 2], [-1, 4, 0], [1, 25, 2], [1, 4, 2, 0.25], [1, 4, 2, 5]]) {
+    if (wall) {
+      G.level = new f.Level({ bounds: { minX: -25, maxX: 25, minZ: -15, maxZ: 45 },
+        spawnPads: [[-20, 0, -10], [20, 0, 40]], spawnBarrier: 0, half: [],
+        single: [{ kind: 'box', min: [-25, -1, -15], max: [25, 0, 45] },
+          { kind: 'box', min: [1.75, 0, -12], max: [2.25, wall, 43] }] });
+      G.physics = new f.Physics(G.level);
+      G.nav = new f.NavGraph(G.level, G.physics);
+    }
+    G.actors.length = 0;
+    G.time = 0;
+    G.projectiles.clear();
+    shots.length = 0;
+    const paint = G.paint = new G.paint.constructor(null, G.level, { atlasSize: 1024, maxDensity: 12, cell: 0.5 });
+    const actor = f.make('trizooka', 0, [0, 0, 0], 'shooter');
+    actor.special = 0;
+    actor.groundTeam = 1;
+    actor.grounded = true;
+    const brain = f.brain(actor);
+    // Isolate steering along the lane. Do not force aim, firing, actor updates or projectile landing.
+    brain._steer = () => new THREE.Vector3(0, 0, 1);
+    brain._pathRemaining = () => distance;
+    actor.aimYaw = brain.aimYaw = 0;
+    actor.aimPitch = brain.aimPitch = -0.10;
+    const edge = botMidProbeParams(actor.weapon, 'shooter').rMid;
+    for (const face of G.level.faces) {
+      if (!face.turf || !face.atlas) continue;
+      for (let j = 0; j < face.nv; j++) for (let i = 0; i < face.nu; i++) {
+        const k = face.grid + j * face.nu + i;
+        if (paint.dead[k]) continue;
+        const x = face.origin.x + face.u.x * (i + .5) * face.cu + face.v.x * (j + .5) * face.cv;
+        const z = face.origin.z + face.u.z * (i + .5) * face.cu + face.v.z * (j + .5) * face.cv;
+        const value = side * x >= edge && z >= 0 ? color : 1;
+        paint.grid[k] = value;
+        if (value) paint.counts[value - 1]++;
+      }
+    }
+    const before = paint.counts[0];
+    for (let i = 0; i < 90; i++) {
+      brain.update(STEP);
+      G.time += STEP;
+      actor.update(STEP);
+      G.projectiles.update(STEP);
+      paint.advanceSimulation(STEP);
+    }
+    if (distance === 25 || wall === 5) {
+      assert.equal(shots.length, 0);
+      assert.ok(actor.pos.z > 14);
+    } else {
+      assert.ok(shots.length > 0);
+      assert.ok(shots.every(s => side * s.yaw > 0.2 && side * s.trajectory > 0.2));
+      assert.ok(paint.counts[0] > before && actor.stats.turf > 0);
+    }
+  }
+});

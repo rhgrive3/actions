@@ -59,11 +59,13 @@ export class BotBrain {
     this.strafeS = 0; this.strafeAmp = 1;
     this.mvYaw = this.a.yaw; this.mvMag = 0;
     this.dodgeCd = 1 + Math.random() * 2;
+    this._needJump = false;
     this.retreatT = 0; this._firing = false;
   }
 
   update(dt) {
     const a = this.a;
+    if (this._jumpPath && (!a.alive || a.superJumpState)) this._needJump = false;
     const it = a.intent;
     if (!a.alive) { it.move.set(0, 0, 0); it.fire = it.squid = it.sub = it.jump = it.special = false; this.path = null; this.target = null; this.hasLastSeen = false; this._wasDead = true; this.mvMag = 0; return; }
     if (this._wasDead && G.match && G.match.playing()) {
@@ -569,7 +571,31 @@ export class BotBrain {
     return true;
   }
 
+  // A cooldown or a dualies shot can defer an input. It belongs to the
+  // directed edge which requested it, not to the next place we land.
+  set _needJump(requested) {
+    this._jumpPath = requested ? this.path : null;
+    this._jumpNav = requested ? G.nav : null;
+    this._jumpLevel = requested ? G.level : null;
+    if (this._jumpPath) {
+      this._jumpPi = this.pi;
+      this._jumpFrom = this.path[this.pi - 1];
+      this._jumpTo = this.path[this.pi];
+    }
+  }
+
+  get _needJump() {
+    const path = this._jumpPath, i = this.pi;
+    if (!path || !G.nav || !G.level || G.nav !== this._jumpNav || G.level !== this._jumpLevel ||
+        path !== this.path || i !== this._jumpPi || i <= 0 ||
+        path[i - 1] !== this._jumpFrom || path[i] !== this._jumpTo) return false;
+    const n = G.nav.nodes?.[this._jumpTo], p = this.a.pos;
+    return !!n && n.y - p.y > (G.level.manifest?.sourceNavigation?.highDrops ? PLAYER.stepUp : 0.4) &&
+      Math.hypot(n.x - p.x, n.z - p.z) < 1.6 && G.nav.edgeType(this._jumpFrom, this._jumpTo) === 'jump';
+  }
+
   _steer(dt) {
+    if (this._jumpPath && !this._needJump) this._needJump = false;
     const a = this.a, nav = G.nav, out = this._mv || (this._mv = new THREE.Vector3());
     out.set(0, 0, 0);
     if (!this.path || this.pi >= this.path.length) return out;

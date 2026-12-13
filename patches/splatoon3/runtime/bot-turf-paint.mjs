@@ -84,6 +84,9 @@ export const BOT_TURF_PAINT = Object.freeze({
   }),
 });
 
+// Only finish a nearby patch; leave longer swims to the existing transit logic.
+const PAINT_GOAL_FINISH_DISTANCE = 4.5;
+const FLANK_NEED_MIN = 0.70;
 const _probeScratch = { own: 0, enemy: 0, empty: 1, n: 0 };
 const _macroScratch = { own: 0, enemy: 0, empty: 1, n: 0 };
 const _profileScratch = { pitch: -0.10, sweepAmp: 0.50, strafe: 0.32, rollHold: 0.26, stringerChargeCap: 0.22 };
@@ -910,7 +913,7 @@ export function botEvaluateTurfPaint(brain, G, actor, move, wantMove, baseYaw, a
       nearOwn: 0, nearEnemy: 0, nearN: 0,
       midOwn: 0, midEnemy: 0, midN: 0,
       sampledMidOwn: 0, sampledMidEnemy: 0,
-      leftNeed: 0, rightNeed: 0, flankBias: 0,
+      leftNeed: 0, rightNeed: 0, flankBias: 0, checkingFlank: false,
       effOwn: 0, effEnemy: 0, totalN: 0,
       farNeed: 0, probeReach: 4, farUnpaintedDist: 0, nearUnpainted: false,
       shapeActiveCount: 0, shapeCenterOff: 0, shapeLeftOff: -0.5, shapeRightOff: 0.5, shapeSpan: 1.0,
@@ -966,8 +969,11 @@ export function botEvaluateTurfPaint(brain, G, actor, move, wantMove, baseYaw, a
     const sampleClock = Number.isFinite(brain.t) && brain.t > 0 ? brain.t : (typeof G?.time === 'number' && G.time > 0 ? G.time : 0);
     const liveTime = sampleClock > 0;
     const timeOk = !liveTime || (sampleClock - (cache.lastSampleT ?? -9)) >= 0.18;
+    // A stationary side sweep may recolor the only target without a new
+    // perception epoch. Refresh it on the existing sample clock, not per shot.
     const shouldResample =
-      hardInvalidate || emergency || (timeOk && (movedOrTurned || (cache.epoch !== epoch && (aheadDelta || slotMatch))));
+      hardInvalidate || emergency || (timeOk && (movedOrTurned || (liveTime && cache.checkingFlank) ||
+        (cache.epoch !== epoch && (aheadDelta || slotMatch))));
 
     if (shouldResample) {
       cache.epoch = epoch;
@@ -981,6 +987,8 @@ export function botEvaluateTurfPaint(brain, G, actor, move, wantMove, baseYaw, a
       cache.sampledMidOwn = aheadStats.own;
       cache.sampledMidEnemy = aheadStats.enemy;
       cache.multiActive = true;
+      cache.checkingFlank = false;
+      cache.leftClear = cache.rightClear = undefined;
 
       const probeP = botMidProbeParams(actor.weapon, botRawWeaponFamily(actor.weapon, null));
       const dNear = probeP.dNear;
@@ -1012,6 +1020,7 @@ export function botEvaluateTurfPaint(brain, G, actor, move, wantMove, baseYaw, a
       const leftX = actor.pos.x + Math.sin(leftYaw) * dFlank;
       const leftZ = actor.pos.z + Math.cos(leftYaw) * dFlank;
       const leftY = useGY ? botResolveProbeGroundY(G, leftX, leftZ, actor.pos.y) : actor.pos.y;
+      cache.leftX = leftX; cache.leftY = leftY; cache.leftZ = leftZ;
       const leftSt = paint.regionStats(
         leftX,
         leftY,
@@ -1028,6 +1037,7 @@ export function botEvaluateTurfPaint(brain, G, actor, move, wantMove, baseYaw, a
       const rightX = actor.pos.x + Math.sin(rightYaw) * dFlank;
       const rightZ = actor.pos.z + Math.cos(rightYaw) * dFlank;
       const rightY = useGY ? botResolveProbeGroundY(G, rightX, rightZ, actor.pos.y) : actor.pos.y;
+      cache.rightX = rightX; cache.rightY = rightY; cache.rightZ = rightZ;
       const rightSt = paint.regionStats(
         rightX,
         rightY,
@@ -1161,6 +1171,41 @@ export function botEvaluateTurfPaint(brain, G, actor, move, wantMove, baseYaw, a
     );
   const needPaint = _forceKeepPaint ? true : (transitSkip ? false : (enter || stay));
   brain._turfPaintLatch = needPaint;
+
+  // A fully covered lane dominates the weighted average even with an entirely
+  // hostile flank. Paint only while the existing sweep is actually on that
+  // side, never latch a side opportunity as a need to paint straight ahead.
+  if (!needPaint && !transitSkip && cache.multiActive && G.match?.mode === 'turf' &&
+      brain.mode === 'paint' && !brain.target && !(brain._s3Alert > 0) &&
+      (_tsFam === 'shooter' || _tsFam === 'dualies') &&
+      actor.grounded && actor.groundTeam === 1 && !(actor.lastDamage < 0.5) &&
+      !actor.climbing && !actor.superJumpState && specialAllowsMain(actor) &&
+      pathRem <= PAINT_GOAL_FINISH_DISTANCE && !(brain.paintPause > 0) &&
+      cache.nearN > 0 && cache.midN > 0 && Number.isFinite(brain.aimYaw) &&
+      inkFrac >= botRefillThresholds(actor.weapon, _tsFam).exitMin &&
+      !botWeaponPaintProfile(actor.weapon, _tsFam).isBottleHold) {
+    const sideYaw = wrapAngle(brain.aimYaw - cache.yaw);
+    const need = sideYaw > 0 ? cache.leftNeed : cache.rightNeed;
+    if (need >= FLANK_NEED_MIN && Math.abs(wrapAngle(baseYaw - cache.yaw)) <= 0.28) {
+      const { flankAngle } = botMidProbeParams(actor.weapon, _tsFam);
+      if (Math.abs(Math.abs(sideYaw) - flankAngle) <= flankAngle * 0.5) {
+        cache.checkingFlank = true;
+        // When aim re-enters a dormant sector, request a fresh probe before shooting.
+        if (brain.t - cache.lastSampleT >= 0.18) return false;
+        // regionStats sees through walls. At most one line per side per sample,
+        // from shot height to just above that patch, not a body-width walk test.
+        const key = sideYaw > 0 ? 'leftClear' : 'rightClear';
+        if (cache[key] === undefined && typeof G.physics?.los === 'function') {
+          _wallProbeFrom.x = actor.pos.x; _wallProbeFrom.y = actor.pos.y + 1.05; _wallProbeFrom.z = actor.pos.z;
+          _wallProbeTo.x = sideYaw > 0 ? cache.leftX : cache.rightX;
+          _wallProbeTo.y = (sideYaw > 0 ? cache.leftY : cache.rightY) + 0.15;
+          _wallProbeTo.z = sideYaw > 0 ? cache.leftZ : cache.rightZ;
+          cache[key] = G.physics.los(_wallProbeFrom, _wallProbeTo);
+        }
+        return cache[key] === true;
+      }
+    }
+  }
   return needPaint;
 }
 
@@ -1476,7 +1521,7 @@ export function botApplyTurfPaintMechanics(brain, G, actor, dt, move, wantMove, 
   const _cycleOwn = Number.isFinite(_mechOv?.earlyAdvanceOwn)
     ? _mechOv.earlyAdvanceOwn
     : ((_mechWid === 's3-charger-pencil' || _mechWid === 's3-charger-light') ? 0.56 : 0.72);
-  const _cycleDist = _mechWid === 's3-brush-mini' ? 5.5 : 4.5;
+  const _cycleDist = _mechWid === 's3-brush-mini' ? 5.5 : PAINT_GOAL_FINISH_DISTANCE;
   if (
     cache?.multiActive &&
     cache.effOwn >= _cycleOwn &&
