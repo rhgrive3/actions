@@ -1,4 +1,4 @@
-import { captureNav, followNav, navDirection, strafe, noteSighting, recentSighting, registerBotSpecialReset } from './bot-special-movement.mjs';
+import { captureNav, followNav, navDirection, strafe, noteSighting, recentSighting, registerBotSpecialReset, turfSpecialPaintPoint } from './bot-special-movement.mjs';
 import { trizookaState } from './kit-trizooka.mjs';
 import { inkVacState } from './kit-ink-vac.mjs';
 import { tentaMissilesLockPreview } from './all-specials.mjs';
@@ -565,10 +565,12 @@ export function driveRangedSpecial(c, turfHint = false) {
     const candidate=tracked||remembered;
     const bTgt=c.special==='tentaMissiles'&&!c.enemy&&candidate&&candidate.team!==actor.team&&!candidate.botBossTarget?candidate:null;
     const missilePos=bTgt?(recentLockPoint(c,2.5)||recentSighting(c,2.5)||(c.brain.hasLastSeen&&finitePoint(c.brain.lastSeenPos)?c.brain.lastSeenPos:(c.brain.seeTimer>0&&c.brain._trackedTarget&&finitePoint(c.brain._trackedTarget().pos)?c.brain._trackedTarget().pos:null))):null;
-    if((!c.enemy&&!missilePos)||((c.special==='tentaMissiles'||c.special==='killerWail')&&c.enemy?.botBossTarget))return true;
+    const paintPos=turfHint&&c.special==='booyahBomb'?turfSpecialPaintPoint(c,6,8,20,5):null;
+    const point=c.enemy?.pos||missilePos||paintPos;
+    if(!point||((c.special==='tentaMissiles'||c.special==='killerWail')&&c.enemy?.botBossTarget))return true;
     const [near,far,height]=LIMITS[c.special];
-    const dist=c.enemy?c.distance:Math.hypot(missilePos.x-actor.pos.x,missilePos.z-actor.pos.z);
-    const dy=c.enemy?c.height:missilePos.y-actor.pos.y;
+    const dist=c.enemy?c.distance:Math.hypot(point.x-actor.pos.x,point.z-actor.pos.z);
+    const dy=c.enemy?c.height:point.y-actor.pos.y;
     if(!(dist>=near&&dist<=far&&Math.abs(dy)<=height)||!actor.specialReady?.())return true;
     if((c.special==='inkjet'||c.special==='booyahBomb'||c.special==='zipcaster')&&(!actor.grounded||!safeFloor(c,actor.pos)))return true;
     if(c.special==='booyahBomb'&&c.world?.physics?.los){
@@ -585,13 +587,18 @@ export function driveRangedSpecial(c, turfHint = false) {
       if(c.world.physics.los(LOS_FROM,LOS_TO)!==true)return true;
     }
     if(c.special==='zipcaster'&&!hookPoint(c))return true;
-    aim(c,c.enemy?c.enemy.pos:missilePos,.7);
+    if(paintPos){
+      if(actor._prevIntent?.sub||actor.weaponRunner?.aimingSub||!safeFloor(c,paintPos)||!aimBooyah(c,paintPos))return true;
+    }else aim(c,point,.7);
     // ext8 (CodeRabbit 4868235953): the remembered target may have died out
     // of sight (the brain keeps it while seeTimer<=1). Its last seen point is
     // still used above to prepare aim, but never spend the special on it:
     // life/death of a remembered target is HUD-public information, so the
     // alive flag alone may gate activation (no pos/vel/form reads).
-    if(aimed(c,.2)&&it&&(!bTgt||bTgt.alive))it.special=true;
+    if(aimed(c,.2)&&it&&(!bTgt||bTgt.alive)){
+      it.special=true;
+      if(paintPos)it.fire=it.sub=it.jump=it.squid=false;
+    }
     return true;
   }
   inputsOff(c);

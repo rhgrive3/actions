@@ -90,4 +90,5 @@ test('a lost sighting at the lip of a raised deck routes to the deck, not the ce
   assert.equal(f.lastSeenFloorGoal(grid,0,0,{x:0,y:3,z:0},0,.6),3);
   assert.equal(f.lastSeenFloorGoal(grid,0,0,{x:0,y:3,z:0},1,.6),2);
   assert.equal(f.lastSeenFloorGoal(grid,0,0,{x:0,y:8,z:0},0,.6),0,'airborne sighting retains lower approach');
+  assert.equal(f.lastSeenFloorGoal(grid,1,0,{x:-.8,y:3,z:0},0,.6),1,'a bot already in an off-main sink retains its reachable floor');
 });

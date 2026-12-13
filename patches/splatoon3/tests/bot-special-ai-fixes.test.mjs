@@ -212,11 +212,11 @@ test('Tenta Missiles: roams when LOS breaks and strafes while locking instead of
   assert.ok(Math.abs(cLock.move.x) > 0.2, 'strafes gently while locking in [14, 30]');
 });
 
-test('Tenta Missiles: a remembered target that was splatted out of sight is not locked', async () => {
+test('Tenta Missiles: remembered actors alone cannot substitute for the real lock preview', async () => {
   const { driveRangedSpecial } = await getFx();
   const run = (alive) => {
     const h = makeHarness('tentaMissiles', { distance: 20, stateExtra: { phase: 'aim', t: 1 } });
-    // Seen once, then out of sight: the lock keeps the remembered target.
+    // This isolated harness has no registered real projectile lock preview.
     driveRangedSpecial(h.makeCtx());
     h.enemy.alive = alive;
     let fired = false;
@@ -228,7 +228,7 @@ test('Tenta Missiles: a remembered target that was splatted out of sight is not 
     }
     return fired;
   };
-  assert.equal(run(true), true, 'a live remembered target is locked and fired at');
+  assert.equal(run(true), false, 'a live memory without an actual preview must not pulse fire');
   assert.equal(run(false), false, 'a splatted remembered target never gets a lock-fire input');
 });
 
@@ -855,5 +855,28 @@ test('canonical support driver clears ordinary fire when the active Super Chump 
     if (blocked === 'floor') assert.equal(ctx.memory.point, null);
     else assert.equal(ctx.memory.aimCache.ok, false);
     assert.deepEqual([h.intent.fire, h.intent.squid, h.intent.sub, h.intent.jump], [false, false, false, false]);
+  }
+});
+
+
+test('late turf request reaches the appropriate special owner without forcing unsafe or useless activation',async()=>{
+  const {driveCanonicalBotSpecial}=await getFx();
+  for(const special of ['reefslider','ultraStamp','tripleSplashdown','booyahBomb']) {
+    for(const hz of [30,60,120]) for(const scene of ['paint','owned','unsafe','too-late']) {
+      const h=makeHarness(special,{active:false});
+      h.brain.mode='paint'; h.brain.target=null;h.brain.seeTimer=0;
+      h.world.match={mode:'turf',time:scene==='too-late'?.2:20};
+      h.world.nav.nodes[0]=vec(0,0,10);
+      if(scene==='owned')h.world.paint.regionStats=()=>({n:1,own:1,enemy:0,empty:0});
+      if(scene==='unsafe'){h.world.level.groundHeight=()=>-Infinity;h.brain._nearWater=()=>true;}
+      let activated=false;
+      for(let i=0;i<hz&&!activated;i++){
+        h.intent.special=true;h.intent.move.set(0,0,1);
+        const c=driveCanonicalBotSpecial(h.actor,h.intent,1/hz,null,{world:h.world,brain:h.brain,move:h.intent.move,wantYaw:h.brain.aimYaw,wantPitch:h.brain.aimPitch,aimDistance:10});
+        activated=h.intent.special;
+        h.actor.aimYaw=h.brain.aimYaw=c.wantYaw;h.actor.aimPitch=h.brain.aimPitch=c.wantPitch;
+      }
+      assert.equal(activated,scene==='paint',special+' '+hz+'Hz '+scene);
+    }
   }
 });

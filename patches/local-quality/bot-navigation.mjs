@@ -20,6 +20,7 @@ export function lastSeenFloorGoal(nav, start, goal, pos, team, maxUp) {
   const iz = Math.round((pos.z - nav.z0) / nav.step);
   const radius = Math.min(3, Math.ceil(2.2 / nav.step));
   let best = -1, score = Infinity;
+  const offMainCandidates = restrictMain ? null : [];
   for (let z = Math.max(0, iz - radius); z <= Math.min(iz + radius, nav.nz - 1); z++) {
     for (let x = Math.max(0, ix - radius); x <= Math.min(ix + radius, nav.nx - 1); x++) {
       const cell = nav.cells[z * nav.nx + x];
@@ -32,9 +33,19 @@ export function lastSeenFloorGoal(nav, start, goal, pos, team, maxUp) {
         const d2 = (candidate.x - pos.x) ** 2 + (candidate.z - pos.z) ** 2;
         if (dy > maxUp || Math.abs(dy) > 0.5 || d2 >= 2.2 ** 2) continue;
         const cost = d2 + (dy * 2.5) ** 2;
-        if (cost < score) { best = id; score = cost; }
+        if (offMainCandidates) {
+          offMainCandidates.push({ id, cost });
+          offMainCandidates.sort((a, b) => a.cost - b.cost);
+          if (offMainCandidates.length > 6) offMainCandidates.pop();
+        } else if (cost < score) { best = id; score = cost; }
       }
     }
+  }
+  if (offMainCandidates) {
+    for (const candidate of offMainCandidates) {
+      if (candidate.id === start || nav.path?.(start, candidate.id, team)) return candidate.id;
+    }
+    return goal === start || nav.path?.(start, goal, team) ? goal : -1;
   }
   // No walkable sample at that height (e.g. last seen mid-jump): retain
   // the old approach only if it does not take us into a one-way sink.

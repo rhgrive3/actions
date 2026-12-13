@@ -19,6 +19,28 @@ export function skipsSpecialGrates({ special, intent, actor, state }) {
   return special === 'krakenRoyale' || (special !== 'crabTank' && !!intent?.squid) || actor.form === 'squid';
 }
 
+// A turf hint is only actionable at a known, useful paint objective. It is
+// never an opponent lookup and never substitutes for the category's safety
+// checks. The caller supplies its own minimum action time and range.
+const _turfSpecialStats = { n: 0, own: 0, enemy: 0, empty: 0 };
+export function turfSpecialPaintPoint(ctx, minTime, minDistance, maxDistance, radius, local = false) {
+  const { actor, brain, world } = ctx;
+  const time = world?.match?.time ?? world?.timeLeft;
+  if (!actor?.grounded || actor.climbing || brain?.target || ctx.enemy ||
+      !Number.isFinite(time) || time < minTime || time > 30 || !finitePoint(actor.pos)) return null;
+  const spawn = world?.level?.spawnPads?.[actor.team];
+  if (finitePoint(spawn) && Math.hypot(spawn.x - actor.pos.x, spawn.z - actor.pos.z) < 9) return null;
+  const point = local ? actor.pos : world?.nav?.nodes?.[brain?.goal];
+  if (!finitePoint(point)) return null;
+  const distance = Math.hypot(point.x - actor.pos.x, point.z - actor.pos.z);
+  if (distance < minDistance || distance > maxDistance || Math.abs(point.y - actor.pos.y) > 2) return null;
+  const ground = world?.level?.groundHeight?.(point.x, point.z, point.y + .6);
+  if (!Number.isFinite(ground) || Math.abs(ground - point.y) > .5) return null;
+  _turfSpecialStats.n = _turfSpecialStats.own = _turfSpecialStats.enemy = _turfSpecialStats.empty = 0;
+  const stats = world?.paint?.regionStats?.(point.x, point.y, point.z, radius, actor.team, _turfSpecialStats);
+  return stats?.n > 0 && Number.isFinite(stats.own) && stats.own < .72 ? point : null;
+}
+
 /** Returns true when no special blocks normal main-weapon usage (either no
  * special is active, Killer Wail 5.1 is past its 40F startup, or Zipcaster is
  * in its 'ready' ground/wall combat phase). */

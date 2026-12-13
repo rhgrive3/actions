@@ -1,4 +1,4 @@
-import { captureNav, followNav, strafe, noteSighting, recentSighting, registerBotSpecialReset, skipsSpecialGrates } from './bot-special-movement.mjs';
+import { captureNav, followNav, strafe, noteSighting, recentSighting, registerBotSpecialReset, skipsSpecialGrates, turfSpecialPaintPoint } from './bot-special-movement.mjs';
 import { KRAKEN_MOVEMENT, reefsliderRawSpeed } from './all-specials.mjs';
 
 // INKWAVE AI heuristics in world units. These decision ranges are not retail
@@ -239,7 +239,7 @@ function aimStampThrow(ctx, state) {
   ctx.aimAt(point);
   return valid && ctx.isAimed(.065);
 }
-function stamp(ctx) {
+function stamp(ctx, turfHint) {
   const { actor, intent, memory } = ctx;
   const st = actor._s3AllSpecialState;
   const target = seen(ctx) && Math.abs(ctx.height) <= 3;
@@ -248,6 +248,10 @@ function stamp(ctx) {
     // the target on foot, not at throwing range (the bot then only threw).
     if (target && ctx.distance <= 11 && Math.abs(ctx.height) <= 1.2 && actor.grounded &&
         actor.specialReady?.() && aimEnemy(ctx, .2) && safeRush(ctx, facing(ctx), Math.min(ctx.distance, 2.5))) activate(ctx);
+    else if(turfHint&&!target&&actor.specialReady?.()&&!ctx.brain?._nearWater?.(actor,1.5)) {
+      const point=turfSpecialPaintPoint(ctx,3,5,12,4);
+      if(point){ctx.aimAt(point,{height:1.1});if(ctx.isAimed(.2)&&safeRush(ctx,facing(ctx),5))activate(ctx);}
+    }
     return;
   }
   stop(ctx);
@@ -343,11 +347,16 @@ function reefBrakeDistance(raw) {
   for (let i = 0; i < 16 && raw > 0; i++) { raw = reefsliderRawSpeed(raw, true); distance += raw; }
   return distance;
 }
-function reef(ctx) {
+function reef(ctx, turfHint) {
   const { actor, intent } = ctx;
   const st = actor._s3AllSpecialState;
   const target = seen(ctx) && Math.abs(ctx.height) <= 2;
   if (!ctx.state) {
+    if (!target && turfHint && actor.specialReady?.() && !ctx.brain?._nearWater?.(actor,1.5)) {
+      const point=turfSpecialPaintPoint(ctx,3,6,16,5);
+      if(point){ctx.aimAt(point,{height:1.1});if(ctx.isAimed(.1)&&safeRush(ctx,facing(ctx),16,.6,.85))activate(ctx);}
+      return;
+    }
     if (!target || ctx.distance < 4.5 || ctx.distance > 22 || !actor.grounded || !actor.specialReady?.()) return;
     if (!aimEnemy(ctx, .1)) return;
     if (safeRush(ctx, facing(ctx), Math.max(12.5, Math.min(16, ctx.distance + 1)), 0.6, 0.85)) activate(ctx);
@@ -373,9 +382,13 @@ function reef(ctx) {
   // remaining braking route approaches an edge/wall. Native 15F gate applies.
   if (!target || across > 7 || ahead <= brake + 4 || ctx.brain?._nearWater?.(actor, 2.0) || !safeRush(ctx, st.direction, brake + 3.5, 0.6)) intent.fire = true;
 }
-function splashdown(ctx) {
+function splashdown(ctx, turfHint) {
   if (ctx.state) { stop(ctx); return; }
   const legacy = ctx.special === 'slam';
+  if (!legacy && turfHint && !seen(ctx) && ctx.actor.specialReady?.() &&
+      !ctx.brain?._nearWater?.(ctx.actor,1.5) && turfSpecialPaintPoint(ctx,2,0,0,5,true)) {
+    activate(ctx); return;
+  }
   const maxDist = legacy ? 4.5 : 7.5;
   if (!seen(ctx) || ctx.distance > maxDist || Math.abs(ctx.height) > (legacy ? 2 : 3)) return;
   if (!ctx.actor.grounded || !ctx.actor.specialReady?.()) return;
@@ -388,15 +401,15 @@ function splashdown(ctx) {
   }
   if (aimEnemy(ctx, .16)) activate(ctx);
 }
-export function driveMeleeSpecial(ctx) {
+export function driveMeleeSpecial(ctx, turfHint = false) {
   if (!IDS.has(ctx.special)) return false;
   ctx.memory.meleeHop = Math.max(0, (Number.isFinite(ctx.memory.meleeHop) ? ctx.memory.meleeHop : 0) - ctx.dt);
   captureNav(ctx);
   if (ctx.state) quiet(ctx);
   noteSighting(ctx);
   if (ctx.special === 'krakenRoyale') kraken(ctx);
-  else if (ctx.special === 'ultraStamp') stamp(ctx);
-  else if (ctx.special === 'reefslider') reef(ctx);
-  else splashdown(ctx);
+  else if (ctx.special === 'ultraStamp') stamp(ctx,turfHint);
+  else if (ctx.special === 'reefslider') reef(ctx,turfHint);
+  else splashdown(ctx,turfHint);
   return true;
 }
