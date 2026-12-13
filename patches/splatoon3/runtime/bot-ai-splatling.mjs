@@ -1037,6 +1037,26 @@ export function applySplatlingCombat(brain, G, actor, dt, move, ctx) {
     return null;
   }
 
+  // Experiment only: start spin-up just outside the normal engagement band
+  // while already walking toward a visible enemy. No aim/charge-rate changes;
+  // charge-keep weapons and deliberate squid approaches keep their native policy.
+  if (brain?._opportunityArm === 'precharge' && !inThreatRange && !keepAllowed &&
+      enemyVisible && brain.seeTimer > 1 + 1e-9 && brain._perception?.muzzleClear === true &&
+      !onOwnInk && !ctx.preserveMove && actor.grounded && (actor.hp ?? 100) >= 70 &&
+      (brain.react || 0) <= 0 && inkFrac >= 0.25 && dist < range * 1.20 &&
+      !wr.streaming && !wr.catalogState?.pending && !wr.aimingSub &&
+      (wr.charging || (wr.cooldown || 0) <= EPS) &&
+      move && move.x * nx + move.z * nz > 0.35) {
+    it.fire = true;
+    it.squid = false;
+    if (arch.key === 'hyper' || arch.key === 'downpour' || arch.key === 'hypershort') {
+      brain.dodgeCd = Math.max(brain.dodgeCd || 0, 0.25);
+      brain._splatlingHopSuppressed = true;
+      it.jump = false;
+    }
+    return null;
+  }
+
   // 3. Active combat engagement: visible enemy within threat range
   if (enemyVisible && inThreatRange && inkFrac > 0.06) {
     const wave = humanCadenceWave(brain, actor);
