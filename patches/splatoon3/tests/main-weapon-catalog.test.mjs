@@ -472,3 +472,21 @@ test('live catalogue projectile delivers its exact attack row at the actor armor
   for(let i=0;i<20;i++)if(f.G.projectiles._step(p,1/60))break;
   assert.deepEqual(causes,['ChargerFull_Long']);assert.equal(a._s3AllSpecialDamageCause,undefined);
 });
+
+
+test('Drive Wiper reserved held input starts a charge after the native weak swing, not another weak swing',async()=>{
+  const f=await setup();
+  const a=f.make('s3-saber-lite');a.form='kid';a.ink=100;
+  a.intent.fire=true;f.tick(a);a.intent.fire=false;f.tick(a);
+  // Enter the existing reservation window, then keep pressing throughout
+  // recovery. The runtime, not the AI, owns the legal start time.
+  for(let i=0;i<30&&a.weaponRunner.cooldown>14/60+1e-6;i++)f.tick(a);
+  assert.ok(a.weaponRunner.cooldown>0);
+  a.intent.fire=true;f.tick(a,40);
+  assert.ok(a.weaponRunner.charging);
+  assert.equal(a.weaponRunner.charge,1);
+  a.intent.fire=false;f.tick(a,8);
+  const shots=f.G.projectiles.list.filter(p=>p.wid==='s3-saber-lite');
+  assert.ok(shots.some(p=>p.catalog.descriptor.key==='saber-vertical'));
+  assert.equal(shots.filter(p=>p.catalog.descriptor.key==='saber-horizontal').length,1);
+});

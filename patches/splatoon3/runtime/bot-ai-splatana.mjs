@@ -284,6 +284,9 @@ function initRuntimeFields(st, actorId) {
 }
 
 function resetSplatanaTransientState(st) {
+  st.driveChargeReservePending = false;
+  st.driveChargeReserveBefore = null;
+  st.driveChargeReserveOwned = null;
   st.plan = 'idle';
   st.comboFollowupT = 0;
   st.comboSlashesLeft = 0;
@@ -340,6 +343,23 @@ function getSplatanaState(brain, actorId) {
     initRuntimeFields(st, actorId);
   }
   return st;
+}
+
+// Only cancel a reservation object the native runner actually created for this
+// bot's previous vertical request. Don't erase a horizontal tap that was already
+// buffered, a paid charge, or a pending swing. The runner is unchanged.
+function settleDriveChargeReserve(st, cs, keep) {
+  const reserve = cs?.saberReserve;
+  if (st.driveChargeReservePending && reserve?.held && reserve !== st.driveChargeReserveBefore) {
+    st.driveChargeReserveOwned = reserve;
+  }
+  st.driveChargeReservePending = false;
+  st.driveChargeReserveBefore = null;
+  if (reserve !== st.driveChargeReserveOwned) st.driveChargeReserveOwned = null;
+  if (!keep && reserve && reserve === st.driveChargeReserveOwned) {
+    cs.saberReserve = null;
+    st.driveChargeReserveOwned = null;
+  }
 }
 
 function setMove2D(move, x, z) {
@@ -455,6 +475,10 @@ export function applySplatanaTurfPaint(brain, G, actor, dt, move, wantMove, base
   const st = getSplatanaState(brain, actor.id);
   if (!syncSplatanaLife(st, actor)) return null;
   st.lastCombatSwingSerial = undefined;
+  if (actor.isBot === true && actor.weapon.id === 's3-saber-lite' &&
+      (st.driveChargeReservePending || st.driveChargeReserveOwned)) {
+    settleDriveChargeReserve(st, wr.catalogState, false);
+  }
   if (actor.superJumpState || actor.climbing || !specialAllowsMain(actor) || it.special) {
     st.chargeHoldT = 0;
     st.turfPathCharge = false;
@@ -755,6 +779,11 @@ export function applySplatanaCombat(brain, G, actor, dt, move, ctx) {
   // The real catalog also replays buffered horizontal swings without an
   // observable charging tick. Only count releases the runner actually accepted.
   const trackSwing = actor.weapon.id === 's3-saber-lite';
+  const trackDriveReserve = trackSwing && actor.isBot === true;
+  if (trackDriveReserve && (st.driveChargeReservePending || st.driveChargeReserveOwned)) {
+    settleDriveChargeReserve(st, wr.catalogState, ctx.enemyVisible &&
+      brain._perception?.visible === true && (brain.seeTimer || 0) > 1 + EPS);
+  }
   const swing = trackSwing ? wr.catalogState?.saberSwing : null;
   const swingSerial = swing?.serial ?? 0;
   const newSwing = trackSwing && st.lastCombatSwingSerial !== undefined &&
@@ -1060,6 +1089,7 @@ export function applySplatanaCombat(brain, G, actor, dt, move, ctx) {
     st.chargeHoldT = 0;
     const horizTol = profile.archetype === 'lite' ? Math.max(0.24, Math.atan2(1.0, safeDist)) : 0.24;
     if (aimed || (off || 0) < horizTol) {
+      if (trackDriveReserve) st.driveChargeReserveOwned = null;
       driveHorizontalTap(actor, wr, it, profile.reserveWindow);
     } else {
       it.fire = false;
@@ -1069,15 +1099,28 @@ export function applySplatanaCombat(brain, G, actor, dt, move, ctx) {
     const holdMax = Math.max(0.08, baseHoldMax + st.swingJitter * profile.holdJitter);
     const tightReleaseTol = plan === 'step_slash' ? 0.22 : Math.max(0.08, Math.atan2(0.75, safeDist));
 
+    // A held reservation is interpreted by the native saber runner as the
+    // next charge, whereas a released reservation replays a weak swing.
+    // When a confirmed distant target calls for a vertical slash, keep the
+    // existing reservation held (or reserve inside the native window).
+    // Never touch cooldown, pending melee, paid ink, or player inputs.
+    const reserveCharge = actor.weapon?.id === 's3-saber-lite' &&
+      plan === 'charge_slash' && !wr.charging && dist > profile.preferHorizCloseDist + profile.horizHyst &&
+      brain._perception?.visible === true && (brain.seeTimer || 0) > 1 + EPS &&
+      (wr.cooldown || 0) > EPS && (wr.cooldown || 0) <= profile.reserveWindow + EPS;
+    if (reserveCharge && trackDriveReserve) {
+      st.driveChargeReservePending = true;
+      st.driveChargeReserveBefore = cs?.saberReserve;
+    }
     if (cs?.pending || cs?.melee) {
-      it.fire = false;
+      it.fire = reserveCharge;
     } else if (!wr.charging) {
       if ((wr.cooldown || 0) <= EPS) {
         // Pre-charge immediately even while finishing turn-in so charge finishes as aim settles
         it.fire = true;
         st.chargeHoldT = 0;
       } else {
-        it.fire = false;
+        it.fire = reserveCharge;
       }
     } else {
       if (curCharge < FULL_CHARGE) {

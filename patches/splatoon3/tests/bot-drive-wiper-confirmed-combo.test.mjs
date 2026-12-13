@@ -168,3 +168,45 @@ for (const hz of [30, 60, 120]) {
     }
   });
 }
+
+for (const hz of [30,60,120]) {
+  test(`combined Drive cancels only its unseen vertical reservation at ${hz}Hz`,()=>{
+    const dt=1/hz;
+    for (const scenario of ['lost','reacquired','still visible','ordinary horizontal','not a bot']) {
+      const s=setup();
+      try {
+        s.a.isBot=scenario!=='not a bot';
+        s.tick(dt);
+        assert.ok(s.wr.catalogState);
+        s.wr.cooldown=10/60;
+        s.b.target={};s.b._perception={visible:true};s.b.seeTimer=1.2;
+        const d=scenario==='ordinary horizontal'?8:13;
+        const view={dist:d,dz:d,dy:0,enemyVisible:true};
+        s.ai(dt,view);
+        assert.equal(s.a.intent.fire,true,`initial request ${scenario}`);
+        s.tick(dt);
+        assert.equal(s.wr.catalogState.saberReserve?.held,true);
+        if (scenario!=='still visible') {s.b._perception.visible=false;s.b.seeTimer=.8;}
+        let unchangedCooldown;
+        for(let n=0;n<hz;n++){
+          if(scenario==='reacquired' && n===2){s.b._perception.visible=true;s.b.seeTimer=1.2;}
+          unchangedCooldown=s.wr.cooldown;
+          s.ai(dt,view);
+          assert.equal(s.wr.cooldown,unchangedCooldown,'controller does not change native cooldown');
+          s.tick(dt);
+          if(s.wr.catalogState.saberSwing)break;
+        }
+        const swing=s.wr.catalogState?.saberSwing?.key;
+        if (scenario==='lost') {
+          assert.equal(swing,undefined);
+          assert.equal(s.a.ink,100);
+        } else if (scenario==='ordinary horizontal'||scenario==='not a bot'){
+          assert.equal(swing,'saber-horizontal',scenario);
+          assert.ok(Math.abs(s.a.ink-97)<.01);
+        } else {
+          assert.equal(swing,'saber-vertical',scenario);
+        }
+      } finally {s.dispose()}
+    }
+  });
+}

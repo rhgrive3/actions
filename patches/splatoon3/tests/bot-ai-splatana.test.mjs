@@ -853,3 +853,29 @@ test('Drive Wiper strafes through charge and follow-up instead of pushing into r
       'a deliberate lethal step at close range is unchanged');
   }
 });
+
+test('Drive Wiper preserves a held vertical reservation instead of replaying a stale horizontal tap', () => {
+  const actor=makeSplatanaActor('s3-saber-lite','WeaponSaberLite');
+  actor.weaponRunner.cooldown=10/60;
+  actor.weaponRunner.catalogState.pending=true;
+  actor.weaponRunner.catalogState.saberReserve={held:false};
+  const brain={react:0,seeTimer:1.2,_perception:{visible:true},bombCd:10,target:{vel:{x:0,z:0}}};
+  const ctx=makeCombatCtx({dist:13,range:13,dz:13});
+  applySplatanaCombat(brain,{},actor,1/60,makeMove(),ctx);
+  assert.equal(brain._splatanaAI.plan,'charge_slash');
+  assert.equal(actor.intent.fire,true,'hold the reservation for a charge');
+  assert.equal(actor.weaponRunner.cooldown,10/60,'must not skip native cooldown');
+  assert.equal(actor.weaponRunner.catalogState.saberReserve.held,false,'do not mutate native state');
+  actor.weaponRunner.cooldown=15/60;
+  applySplatanaCombat(brain,{},actor,1/60,makeMove(),ctx);
+  assert.equal(actor.intent.fire,false,'outside native 14F window');
+  actor.weaponRunner.cooldown=10/60; brain._perception.visible=false;
+  applySplatanaCombat(brain,{},actor,1/60,makeMove(),ctx);
+  assert.equal(actor.intent.fire,false,'no new reservation for unseen target');
+  brain._perception.visible=true; brain.seeTimer=0.9;
+  applySplatanaCombat(brain,{},actor,1/60,makeMove(),ctx);
+  assert.equal(actor.intent.fire,false,'expired perception does not reserve');
+  brain.seeTimer=1.2;actor.weapon.id='s3-saber-normal';actor.weapon.sourceMainActor='WeaponSaberNormal';
+  applySplatanaCombat(brain,{},actor,1/60,makeMove(),ctx);
+  assert.equal(actor.intent.fire,false,'other weapon retains existing behavior');
+});
