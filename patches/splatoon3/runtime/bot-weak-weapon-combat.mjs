@@ -324,9 +324,12 @@ export function botWeakWeaponCombat(brain, G, actor, dt, move, ctx) {
   const allowElevationOverride = Math.abs(dyVal) < 0.9 || canHoldHighGround;
   // Anchor chargers watching a lane (target just broke LOS) own their movement so
   // navigation does not walk them toward the last seen spot (see bot-ai-charger.mjs).
+  // Cache the edge check once for the Tri controller and movement ownership.
+  ctx.triNearWater = w?.id === 's3-stringer-normal'
+    ? Boolean(typeof brain._nearWater === 'function' && brain._nearWater(actor, 1.6)) : undefined;
   const managedInCombat = (isManagedCombat && allowElevationOverride && ctx.enemyVisible && ctx.dist <= effNavRange * 1.05) ||
-    (ctx.enemyVisible && triStringerDirectLane(brain, actor, ctx.dist) && ctx.dist < 24) ||
-    (allowElevationOverride && triStringerLaneWatchWanted(brain, actor, ctx)) ||
+    (ctx.triNearWater === false && allowElevationOverride && ctx.enemyVisible && triStringerDirectLane(brain, actor, ctx.dist) && ctx.dist < 24) ||
+    (ctx.triNearWater === false && allowElevationOverride && triStringerLaneWatchWanted(brain, actor, ctx)) ||
     (rawFamily === 'charger' && chargerAnchorHoldWanted(brain, actor, ctx));
 
   // The navigation owner has already checked floor, clearance and LOS.
