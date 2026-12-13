@@ -1093,7 +1093,18 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, tea
       (action === 'carry' && a.groundTeam !== 1) ||
       (action === 'defend' && !hasExplicitAim && !alreadyRiding)
     );
-    if (isLayer1 || !isLayer2) {
+    // A look-out point is not a target. Once posted on allied ink, keep
+    // watching the lane without starting a new firing cycle. Native duels,
+    // refill, transit and painting an uncaptured zone still own their inputs.
+    const watchingZone = engine.mode === 'zones' && action === 'defend' && hasExplicitAim
+      && engine.rule?.state?.controllingTeam === a.team && !brain.target
+      && a.grounded && a.groundTeam === 1 && !a.ground?.grate && move.lengthSq() <= 0.01
+      && !a.weaponRunner?.charging && !a.weaponRunner?.streaming;
+    if (watchingZone) {
+      // A loaded R-PEN fires on release, not on press.
+      it.fire = botHasLoadedPencilRounds(a) && Boolean(a.weaponRunner.catalogState.pressed ?? a._prevIntent?.fire);
+      brain._rankedSafePrevFire = it.fire;
+    } else if (isLayer1 || !isLayer2) {
       if (it.fire) {
         botSafeRankedFire(brain, a, dt, inkFrac, move, action === 'barrier' ? aimDist : Infinity);
       } else {

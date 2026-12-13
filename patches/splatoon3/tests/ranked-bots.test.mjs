@@ -1115,3 +1115,44 @@ for (const hz of [30, 60, 120]) {
     }
   });
 }
+
+test('Zones: controlled lookout points are not perpetual fire orders; native duels and recapture still fire', () => {
+  for (const aim of [[0, 0.9, 9], [0, 0.8, 8]]) {
+    const { actor, brain, engine, goal } = setup('zones', 'defend', [0, 0, 0], { groundTeam: 1 });
+    goal.aim = aim;
+    engine.rule.state = { controllingTeam: 0 };
+    for (let i = 0; i < 60; i++) {
+      brain.update(1 / 60);
+      assert.equal(actor.intent.fire, false);
+      assert.equal(brain.tailCalls.at(-1).pitch, Math.atan2(aim[1] - 1.1, aim[2]));
+    }
+    actor.groundTeam = 2;
+    brain.update(1 / 60);
+    assert.equal(actor.intent.fire, true, 'not posted on allied ink');
+    actor.groundTeam = 1;
+    engine.rule.state.controllingTeam = -1;
+    brain.update(1 / 60);
+    assert.equal(actor.intent.fire, true, 'zone lost');
+    engine.rule.state.controllingTeam = 0;
+    brain.nativeMode = 'fight';
+    brain.nativeInput = { fire: true };
+    brain.target = { team: 1, alive: true, pos: new Vec3(0, 0, 5) };
+    brain.seeTimer = 1;
+    brain.update(1 / 60);
+    assert.equal(brain.mode, 'fight');
+    assert.equal(actor.intent.fire, true);
+  }
+});
+
+test('Zones: a loaded round is neither pressed nor released by an idle watch goal', () => {
+  for (const pressed of [true, false]) {
+    const { actor, brain, engine, goal } = setup('zones', 'defend', [0, 0, 0], {
+      groundTeam: 1, weapon: { kind: 'charger', sourceMainActor: 'WeaponChargerPencil' },
+      weaponRunner: { catalogState: { rounds: 2, pressed } },
+    });
+    engine.rule.state = { controllingTeam: 0 };
+    goal.aim = [0, 0.9, 9];
+    brain.update(1 / 60);
+    assert.equal(actor.intent.fire, pressed);
+  }
+});
