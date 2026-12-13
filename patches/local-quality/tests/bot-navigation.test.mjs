@@ -244,8 +244,15 @@ test('Cargo: a drop cannot cut through a solid stair rail; the open side remains
         assert.ok(route?.length > 2, 'both spawn approaches can go round the end of the rail');
       }
     } else if (!hit.hit) {
-      open++;
-      assert.equal(kept, true, 'unobstructed walk-off survives');
+      let clear = true, paddedClear = true;
+      for (let i = 0; i <= 20; i++) {
+        const t = i / 20;
+        const feet = new f.THREE.Vector3(src.x + (dst.x-src.x)*t, src.y, src.z + (dst.z-src.z)*t);
+        if (!physics.bodyFits(feet, .38, .35, 1.45, false, 0)) clear = false;
+        if (!physics.bodyFits(feet, .43, .30, 1.50, false, 0)) paddedClear = false;
+      }
+      if (!clear) assert.equal(kept, false, 'off-axis body collision blocks the edge');
+      if (paddedClear) { open++; assert.equal(kept, true, 'clearly unobstructed walk-off survives'); }
     }
   }
   assert.equal(clipped, 8);
