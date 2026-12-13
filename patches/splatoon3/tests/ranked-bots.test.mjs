@@ -1126,10 +1126,12 @@ function zoneWatch(hz, team, hazard = '') {
     const nb = [];
     for (const [dx, dz] of [[1,0],[-1,0],[0,1],[0,-1]]) {
       if (Math.abs(x+dx) > 20 || Math.abs(z+dz) > 20) continue;
+      if (hazard === 'x-wall' && dx && Math.abs(z) < 4) continue;
       if (hazard === 'one-way' && (dx > 0 || dz > 0)) continue;
       nb.push({ to: id+dx+dz*41, cost: 1, type: hazard === 'drop' ? 'drop' : 'walk' });
     }
-    nodes.push({ id, x, y: 0, z, nb, zone: -1 });
+    const y = hazard === 'lip' && ((x + z) & 1) ? 0.3 : 0;
+    nodes.push({ id, x, y, z, nb, zone: -1 });
   }
   const nav = { nodes, nearest, path: () => null };
   const squad = ['shooter','dualies','roller','charger'].map((kind,i) => ({
@@ -1189,7 +1191,8 @@ test('Zones: safe watch rotations alternate keeper and flank while anchor and es
   for (const hz of [30,60,120]) for (const team of [0,1]) {
     assert.deepEqual(zoneWatch(hz,team),[mobile,mobile]);
   }
-  for (const hazard of ['dry','hurt','drop','one-way']) assert.deepEqual(zoneWatch(30,0,hazard),[[],[]]);
+  assert.ok(zoneWatch(30,0,'x-wall')[1].includes('OBJECTIVE_PRIMARY'), 'use the safe Z leg if X is blocked');
+  for (const hazard of ['dry','hurt','drop','one-way','lip']) assert.deepEqual(zoneWatch(30,0,hazard),[[],[]]);
 });
 
 test('Zones: controlled lookout points are not perpetual fire orders; native duels and recapture still fire', () => {
