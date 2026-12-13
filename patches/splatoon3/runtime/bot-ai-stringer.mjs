@@ -231,6 +231,24 @@ export function resolveStringerClusterChargeFrac(weapon, archetype = classifyStr
  * charge noise. Used by the low-HP readiness gate (bot-engagement.mjs botNextHitReady) so that "ready"
  * never comes before the combat code would actually release (PR #2110 review).
  */
+export function triStringerDirectLane(brain, actor, dist) {
+  const s = brain?._perception;
+  return actor?.weapon?.id === 's3-stringer-normal' && s?.visible === true &&
+    s.muzzleClear === true && s.pos && actor.pos && Number.isFinite(dist) &&
+    dist >= 1 && dist <= 25 && s.pos.y - actor.pos.y < 0.9;
+}
+
+// With a visible, clear lane, reserve a converged volley before a short-range
+// opponent enters its damage envelope. Close pressure retains the fast first
+// ring instead of forcing a fresh 72-frame charge in a losing brawl.
+export function triStringerLaneCharge(brain, actor, dist, nominal) {
+  if (!triStringerDirectLane(brain, actor, dist)) return nominal;
+  if (dist >= 13.5) return 1;
+  if (dist >= 10.5 && (actor.hp ?? 100) >= 70 && (actor.lastDamage ?? 99) >= 0.35)
+    return Math.max(nominal, 0.85);
+  return nominal;
+}
+
 export function stringerCombatReleaseCharge(brain, actor, dist, archetype = classifyStringerArchetype(actor?.weapon)) {
   const w = actor?.weapon;
   let closingSpeed = 0;
@@ -251,7 +269,7 @@ export function stringerCombatReleaseCharge(brain, actor, dist, archetype = clas
     }
   }
   const noise = stringerMicroNoise(resolveStringerSeed(brain, actor), brain?._stringerCombatShotIdx || 0, 23);
-  return computeStringerCombatCharge(w, dist, NaN, archetype, closingSpeed, latSpeed, noise);
+  return triStringerLaneCharge(brain, actor, dist, computeStringerCombatCharge(w, dist, NaN, archetype, closingSpeed, latSpeed, noise));
 }
 
 /**
@@ -816,6 +834,15 @@ export function applyStringerCombat(brain, G, actor, dt, move, ctx = EMPTY_CTX) 
       if (!wr.charging && dist < kiteSquidDist && actor.groundTeam === 1 && !it.fire) {
         it.squid = true;
       }
+    } else if (enemyVisible && triStringerDirectLane(brain, actor, dist) && dist < 24 && !nearWater) {
+      // Do not advance into the short-range opponent while a clear firing
+      // lane is available. Navigation/edge clearance still own unsafe routes.
+      const side = brain?.strafeS || 0.55;
+      const back = dist < 15.0 ? 0.55 : 0;
+      const mvx = -nx * back - nz * side;
+      const mvz = -nz * back + nx * side;
+      const ml = Math.hypot(mvx, mvz);
+      if (ml > 0.01) move.set(mvx / ml, 0, mvz / ml);
     } else if (enemyVisible && archetype === 'explosion' && dist < prefDist - 1.8) {
       // Wellstring V: gently backpedal & strafe inside 15.7m to stay outside shooter lethal range
       const baseSide = brain?.strafeS || 0.55;
@@ -830,9 +857,9 @@ export function applyStringerCombat(brain, G, actor, dt, move, ctx = EMPTY_CTX) 
 
   // 2. Visible enemy in engagement envelope
   if (enemyVisible && dist < range * 1.12 && inkFrac > 0.05) {
-    const wantCharge = computeStringerCombatCharge(
+    const wantCharge = triStringerLaneCharge(brain, actor, dist, computeStringerCombatCharge(
       w, dist, range, archetype, closingSpeed, latSpeed, chargeNoise,
-    );
+    ));
     const strafeTolBoost = latSpeed > 2.5 ? 1.18 : 1.0;
     const explTolBoost = archetype === 'explosion' ? 1.15 : 1.0;
     const releaseTol = Math.max(0.055, Math.atan2(0.55, Math.max(dist, 2.0))) * 1.65 * strafeTolBoost * explTolBoost;
@@ -863,7 +890,7 @@ export function applyStringerCombat(brain, G, actor, dt, move, ctx = EMPTY_CTX) 
         // DUEL-20261211-FLUIDV-REACT: Wellstring V never releases a held draw inside the
         // reaction window; the release uses the same react <= 0.12 gate as the charge start
         // above (a release before the modelled reaction delay would shorten reaction time).
-        const reactPending = archetype === 'explosion' && (brain?.react || 0) > 0.12;
+        const reactPending = (archetype === 'explosion' || triStringerDirectLane(brain, actor, dist)) && (brain?.react || 0) > 0.12;
         if (!reactPending && (aimed || off <= releaseTol || holdT >= maxHoldT)) {
           it.fire = false;
           if (brain) {
