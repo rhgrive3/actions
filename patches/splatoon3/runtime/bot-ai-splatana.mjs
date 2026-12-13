@@ -840,7 +840,13 @@ export function applySplatanaCombat(brain, G, actor, dt, move, ctx) {
   if (endedCharge) st.swingJitter = nextRandSigned(st);
 
   const cs = wr.catalogState;
-  const canFight = Boolean(enemyVisible && (brain.react || 0) <= 0.08 && inkFrac > 0.04 && dist <= effVertRange * 1.06);
+  // The native sight timer also covers remembered enemies. Its dedicated
+  // Drive handler was starting fresh attack swings at the memory point even
+  // after the common direct-shot check had already rejected the target.
+  const blindDriveFight = Boolean(trackSwing && enemyVisible && brain.target &&
+    brain.seeTimer <= 1 + EPS && dist <= effVertRange * 1.06);
+  const canFight = Boolean(enemyVisible && !blindDriveFight &&
+    (brain.react || 0) <= 0.08 && inkFrac > 0.04 && dist <= effVertRange * 1.06);
   const isCommittedCharge = Boolean(
     wr.charging &&
     curCharge >= 0.35 &&
@@ -864,6 +870,11 @@ export function applySplatanaCombat(brain, G, actor, dt, move, ctx) {
         // Keep brief pre-charge while closing in or reacquiring
         it.fire = curCharge < FULL_CHARGE;
       }
+    } else if (blindDriveFight) {
+      it.fire = false;
+      // Don't enter squid over a shot already accepted by the runner.
+      it.squid = actor.groundTeam === 1 && !cs?.pending && !cs?.melee &&
+        !cs?.saberReserve && !brain._coolerPickupPending;
     } else {
       it.fire = false;
       // Out of range: squid-swim on own ink, or path-paint on enemy/dry ink

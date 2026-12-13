@@ -23,11 +23,12 @@ function setup() {
   const b = {react: 0, bombCd: 10};
   return {
     a, b, wr: a.weaponRunner,
-    ai(dt) {
+    ai(dt, overrides = {}) {
       const d = 9.6;
       f.applySplatanaCombat(b, f.G, a, dt, new f.THREE.Vector3(), {
         dist: d, range: 13, dx: 0, dz: d, enemyVisible: true,
         aimed: true, off: 0, inkFrac: a.ink / 100, idealYaw: 0, wantYaw: 0, wantPitch: 0,
+        ...overrides,
       });
     },
     tick(dt) {
@@ -125,6 +126,45 @@ for (const hz of [30,60,120]) {
           assert.equal(s.wr.catalogState.saberSwing?.key, 'saber-vertical');
         }
       } finally { s.dispose(); }
+    }
+  });
+}
+for (const hz of [30, 60, 120]) {
+  test(`Drive holds new slashes at a remembered position, resumes on sight at ${hz}Hz`, () => {
+    const dt=1/hz, s=setup();
+    try {
+      s.b.target={};
+      s.b.seeTimer=.8;
+      for (let i=0;i<6;i++) {
+        s.ai(dt,{dist:6,dz:6,dy:0});
+        assert.equal(s.a.intent.fire,false);
+        assert.equal(s.a.intent.squid,true);
+        s.tick(dt);
+      }
+      assert.equal(s.wr.catalogState.saberSwing,undefined);
+      assert.equal(s.a.ink,100);
+      s.b.seeTimer=1.2;
+      for (let i=0;i<8;i++) {s.ai(dt,{dist:6,dz:6,dy:0});s.tick(dt);}
+      assert.equal(s.wr.catalogState.saberSwing?.key,'saber-horizontal');
+    } finally {s.dispose();}
+  });
+}
+
+for (const hz of [30, 60, 120]) {
+  test(`Drive does not swim before an accepted swing or buffered shot at ${hz}Hz`, () => {
+    for (const op of ['pending','melee','saberReserve','cooler','none']) {
+      const dt=1/hz,s=setup();
+      try {
+        s.b.target={};
+        s.b.seeTimer=.8;
+        s.a.intent.squid=true; // previous native distance shortcut
+        if (op==='cooler') s.b._coolerPickupPending=true;
+        else if (op!=='none') { s.tick(dt); s.wr.catalogState[op]={}; }
+        s.ai(dt,{dist:17,dz:17,dy:0,inkFrac:.9});
+        assert.equal(s.a.intent.fire,false);
+        assert.equal(s.a.intent.squid,op==='none',op);
+        if (op!=='cooler' && op!=='none') assert.ok(s.wr.catalogState[op],op);
+      } finally {s.dispose();}
     }
   });
 }
