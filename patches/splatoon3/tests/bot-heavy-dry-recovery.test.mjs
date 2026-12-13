@@ -66,3 +66,59 @@ test('dry seam: walk the last step to own ink instead of swinging into the refil
     }
   }
 });
+
+test('dry seam: skip a refill only on a walkable, unobstructed patch of the same floor', async () => {
+  const { makeBotSpecialFixture, STEP } = await import('./bot-special-fixture.mjs');
+  const { CANONICAL_KITS } = await import('../runtime/canonical-kits-data.mjs');
+  const { stabilizeBotForm } = await import('../runtime/bot-form-stability.mjs');
+  const f = await makeBotSpecialFixture();
+  const { G, THREE } = f;
+  const layout = G.level.layout;
+  for (const kind of ['flat', 'rail', 'grate', 'edge']) {
+    const single = [layout.single[0]];
+    if (kind === 'rail') single.push({ kind: 'box', rail: true, min: [-2, 0, .40], max: [2, 2, .48] });
+    if (kind === 'grate') single.push({ kind: 'box', grate: true, min: [-2, .14, .36], max: [2, .21, 3] });
+    if (kind === 'edge') single[0] = { kind: 'box', min: [-25, -1, -15], max: [25, 0, .75] };
+    G.level = new f.Level({ ...layout, single });
+    G.physics = new f.Physics(G.level);
+    // At the edge, deliberately leave a route continuing beyond the real floor.
+    if (kind !== 'edge') G.nav = new f.NavGraph(G.level, G.physics);
+    for (const id of ['s3-roller-hunter', 's3-brush-heavy']) {
+      G.actors.length = f.rounds.length = 0;
+      G.projectiles.clear();
+      G.time = 0;
+      G.paint = new G.paint.constructor(null, G.level, { atlasSize: 1024, maxDensity: 12, cell: .25 });
+      for (let x = -1; x <= 1; x++) for (let z = 1.2; z < 15; z++)
+        G.paint.splat(new THREE.Vector3(x, 0, z), .96, 0, { seed: .5 });
+      for (let i = 0; i < 20; i++) G.paint.advanceSimulation(STEP);
+      const a = f.make(CANONICAL_KITS[id].special, 0, [0, 0, 0], id);
+      a._probeGround();
+      a.special = a.id = 0;
+      a.ink = 12.5;
+      assert.equal(a.groundTeam, 0);
+      const b = f.brain(a);
+      b._pathTo(new THREE.Vector3(0, 0, 18), .6);
+      b.repath = 100;
+      let first = null, gain = null;
+      for (let i = 0; i < 60; i++) {
+        const before = a.ink;
+        G.time = i * STEP;
+        b.update(STEP);
+        stabilizeBotForm(a, STEP, !!b._nativeTraversalHandled, G);
+        a.update(STEP);
+        G.projectiles.update(STEP);
+        G.paint.advanceSimulation(STEP);
+        if (a.intent.fire) first ??= i;
+        if (a.submerged && a.ink > before) gain ??= i;
+      }
+      const detail = JSON.stringify({ id, kind, first, gain, ink: a.ink });
+      if (kind === 'flat') {
+        assert.equal(first, null, detail);
+        assert.ok(gain !== null && gain < 12 && a.pos.z > 4, detail);
+      } else {
+        assert.ok(first !== null && first <= 1, detail);
+        if (kind !== 'edge') assert.notEqual(gain, null, detail);
+      }
+    }
+  }
+});

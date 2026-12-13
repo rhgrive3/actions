@@ -963,8 +963,30 @@ export function rollerOwnExit(brain, G, actor, move, dist) {
 
 // A short dry seam is cheaper to walk across than to restart the refill
 // lock. Require a second own-ink sample beyond the first reachable cell.
+const dryLaneScratch = new WeakMap();
 export function dryRefillLaneAhead(brain, G, actor, move) {
-  return hasOwnInkRunout(brain, G, actor, move, 0.45, 2);
+  if (!hasOwnInkRunout(brain, G, actor, move, 0.45, 2)) return false;
+  const physics = G.physics, g = actor.ground, p = actor.pos;
+  if (!physics?.raycast || !physics.groundProbe || !p?.clone || !g.center || g.grate) return false;
+  let scratch = dryLaneScratch.get(actor);
+  if (!scratch) {
+    scratch = { from: p.clone(), dir: p.clone(), wall: {}, floor: { normal: p.clone() } };
+    dryLaneScratch.set(actor, scratch);
+  }
+  const { from, dir, wall, floor } = scratch;
+  dir.set(move.x, 0, move.z).normalize();
+  from.copy(p);
+  from.y += 0.4;
+  // Ink passes through railings but the walking actor does not. Unlike los(),
+  // this ray includes grates. A low overlay can also hide a painted floor.
+  if (physics.raycast(from, dir, 0.90, wall, false, null, true).hit) return false;
+  for (let i = 1; i <= 2; i++) {
+    const step = i * 0.45;
+    physics.groundProbe(p.x + dir.x * step, p.y, p.z + dir.z * step, 0.4, 0.35, 0.24, floor, false);
+    if (!floor.hit || !floor.center || floor.grate || floor.face !== g.face ||
+        G.paint.sample(floor.face, floor.u, floor.v) !== actor.team + 1) return false;
+  }
+  return true;
 }
 
 function hasOwnInkRunout(brain, G, actor, move, firstStep, samples) {
