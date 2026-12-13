@@ -800,6 +800,11 @@ export function canCatalogLobAtPitch(G, actor, targetPos, profile, pitch, yawOve
   return res;
 }
 
+// A grate cancel keeps the sub held until the bot steps off the grate. Past this
+// bound (cover ticks, about 0.8s) the hold is released and the throw commits: it
+// must not block the main weapon for as long as the bot stays on the grate.
+const COVER_BOMB_GRATE_HOLD_MAX_TICKS = 48;
+
 function applyLegalSubCancelIntent(actor, it) {
   if (!it) return;
   it.sub = false;
@@ -810,6 +815,10 @@ function applyLegalSubCancelIntent(actor, it) {
   // A Super Jump or a special start cancels the hold on its own.
   if (actor && actor.alive !== false && !actor.superJumpState && !it.special) {
     it.squid = true;
+    // Travel-form steering drops squid input near grates later in the same
+    // update, which would turn this cancel into a throw. Mark the tap so it
+    // keeps it unless the bot stands on the grate itself (bot-navigation.mjs).
+    it.subCancelTap = true;
   }
 }
 
@@ -836,7 +845,22 @@ export function cancelCoverBombHold(brain, actor, it) {
   // grate, then cancel with squid.
   if (targetActor && targetActor.alive !== false && !targetActor.superJumpState && !it?.special
       && targetActor.grounded !== false && targetActor.ground?.grate) {
-    active.phase = 'cancelHold';
+    const tick = brain._coverTick | 0;
+    if (active.phase !== 'cancelHold') {
+      active.phase = 'cancelHold';
+      active.cancelSinceTick = tick;
+      active.cancelCalls = 0;
+    }
+    active.cancelCalls++;
+    // Cover ticks advance once per combat update; the call count (a few calls a
+    // tick at most) still bounds the hold if those updates stop.
+    const held = Math.max(tick - active.cancelSinceTick, (active.cancelCalls - 1) / 4);
+    if (held >= COVER_BOMB_GRATE_HOLD_MAX_TICKS) {
+      brain._coverBomb = null;
+      brain.bombCd = Math.max(brain.bombCd || 0, 5.5);
+      if (it) { it.sub = false; it.squid = false; }
+      return true;
+    }
     if (it) { it.sub = true; it.fire = false; it.squid = false; }
     return true;
   }
@@ -1015,8 +1039,7 @@ export function evaluateCoverBombTactic(brain, G, actor, snap, it, dt, preProfil
     }
     active.holdT += stepDt;
     if (actor.grounded === false || active.holdT > 0.45) {
-      brain._coverBomb = null;
-      applyLegalSubCancelIntent(actor, it);
+      cancelCoverBombHold(brain, actor, it);
       return null;
     }
     const curYaw = Number.isFinite(brain.aimYaw) ? brain.aimYaw : (Number.isFinite(actor.aimYaw) ? actor.aimYaw : active.yaw);
@@ -1032,8 +1055,7 @@ export function evaluateCoverBombTactic(brain, G, actor, snap, it, dt, preProfil
         Number.isFinite(active.targetZ) &&
         !validateCoverBombArc(G, actor, curYaw, curPitch, active.targetX, active.targetY, active.targetZ)
       ) {
-        brain._coverBomb = null;
-        applyLegalSubCancelIntent(actor, it);
+        cancelCoverBombHold(brain, actor, it);
         return null;
       }
       it.sub = false;

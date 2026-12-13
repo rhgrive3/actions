@@ -294,9 +294,11 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
   }
 
   // 4. Elevation posture & high-ground anchorY ledge-drop clamp (Role 4)
-  // Turf Splatlings skip the high-ground hold: it left them painting lanes from
-  // enemy ink with short floor bursts (bot-splatling-charge.test.mjs: lane
-  // releases 0.889 -> 0.838 mean charge, floor shots 5 -> 16 with the hold).
+  // Turf Splatlings skip elevation posture entirely: holding or clamping to high
+  // ground left them firing short floor bursts from enemy ink instead of painting
+  // lanes (bot-splatling-charge.test.mjs). Gating only the hold inside
+  // evaluateElevationPosture is not enough, and its direct callers keep the
+  // Splatling ledge behaviour.
   if (enTerrain && (isRanked || profile?.family !== 'splatling')) {
     evaluateElevationPosture(brain, G, actor, snap, move, dist, effRange, dt, isTowerRider, Boolean(isRanked), brain._rankedAction || null, profile?.family);
   } else {

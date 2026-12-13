@@ -2182,6 +2182,7 @@ test('cover-bomb cancel on a grate keeps holding the sub until off the grate, th
   assert.equal(cancelCoverBombHold(brain, actor, it), true);
   assert.equal(brain._coverBomb, null);
   assert.equal(it.sub, false); assert.equal(it.squid, true);
+  assert.equal(it.subCancelTap, true, 'the squid tap is marked for travel-form steering');
   // In the air above a grate the squid cancel is immediate.
   const air = { ...actor, grounded: false, ground: { hit: false, grate: true } };
   const airBrain = { a: air, _coverBomb: { phase: 'aim', yaw: 0, pitch: 0.3, holdT: 0.1 } };
@@ -2189,3 +2190,38 @@ test('cover-bomb cancel on a grate keeps holding the sub until off the grate, th
   cancelCoverBombHold(airBrain, air, airIt);
   assert.equal(airBrain._coverBomb, null); assert.equal(airIt.squid, true);
 });
+
+test('a grate cancel hold is bounded: it releases (throws) instead of blocking the main weapon while the bot stays on the grate', () => {
+  const actor = { alive: true, grounded: true, groundTeam: 0, ground: { hit: true, grate: true }, weaponRunner: { s3SubReady: { pending: false, age: 0.1 } } };
+  const brain = { a: actor, _coverTick: 100, bombCd: 0, _coverBomb: { phase: 'aim', yaw: 0, pitch: 0.3, holdT: 0.1 } };
+  let it;
+  for (let t = 0; t < 48; t++) {
+    it = { sub: false, fire: true, squid: false, special: false };
+    cancelCoverBombHold(brain, actor, it);
+    assert.equal(brain._coverBomb?.phase, 'cancelHold', `tick ${t} still holding`);
+    assert.equal(it.sub, true); assert.equal(it.fire, false);
+    brain._coverTick++;
+  }
+  it = { sub: false, fire: true, squid: false, special: false };
+  cancelCoverBombHold(brain, actor, it);
+  assert.equal(brain._coverBomb, null, 'the hold ends at the bound');
+  assert.equal(it.sub, false); assert.equal(it.squid, false, 'no squid drop through the grate');
+  assert.ok(brain.bombCd >= 5.5, 'a released throw starts the bomb cooldown');
+  // Without advancing cover ticks the call count still bounds the hold.
+  const stalled = { a: actor, _coverTick: 7, _coverBomb: { phase: 'aim', yaw: 0, pitch: 0.3, holdT: 0.1 } };
+  let calls = 0;
+  while (stalled._coverBomb && calls < 1000) { cancelCoverBombHold(stalled, actor, { sub: false, fire: true, squid: false, special: false }); calls++; }
+  assert.ok(stalled._coverBomb === null && calls < 1000, 'bounded without cover ticks');
+});
+
+test('cover-bomb hold timeout on a grate goes through the grate-safe cancel (no squid drop)', () => {
+  const actor = { alive: true, grounded: true, groundTeam: 0, climbing: false, superJumpState: null, ground: { hit: true, grate: true },
+    pos: { x: 0, y: 0, z: 0 }, weapon: { sub: 'splatBomb', subInkCost: 70 }, ink: 100, weaponRunner: { aimingSub: true, s3SubReady: { pending: false, age: 0.1 } } };
+  const brain = { mode: 'fight', a: actor, bombCd: 0, _coverTick: 1, aimYaw: 2, aimPitch: 0, _coverBomb: { phase: 'aim', yaw: 0, pitch: 0.3, holdT: 0.5 } };
+  const it = { sub: true, fire: false, squid: false, special: false };
+  const gStub = { physics: { segment(_a, _b, out) { out.hit = false; out.dist = Infinity; return out; } } };
+  assert.equal(evaluateCoverBombTactic(brain, gStub, actor, { hidden: true, lastSeenPos: { x: 0, y: 0, z: 8 }, lastSeenAge: 0.2 }, it, 1 / 60), null);
+  assert.equal(brain._coverBomb?.phase, 'cancelHold', 'timeout on a grate holds instead of a squid cancel');
+  assert.equal(it.squid, false); assert.equal(it.sub, true);
+});
+

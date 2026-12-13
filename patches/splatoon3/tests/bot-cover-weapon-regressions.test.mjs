@@ -584,7 +584,8 @@ test('a timed-out ranked PEEK_OUT does not re-select the same cover edge straigh
   timedOut._coverState.stateT = 0.5;
   assert.equal(tick(timedOut, actor), 'OPEN');
   // ... and does not pick the same edge again on the next ticks.
-  for (let i = 0; i < 30; i++) assert.equal(tick(timedOut, actor), 'OPEN', `tick ${i} stays OPEN`);
+  // About 1.0s of the 1.2s retry cooldown, so a shorter cooldown fails here.
+  for (let i = 0; i < 60; i++) assert.equal(tick(timedOut, actor), 'OPEN', `tick ${i} stays OPEN`);
   // Once the retry window passes it may try the edge again.
   for (let i = 0; i < 60 && timedOut._coverState.state === 'OPEN'; i++) tick(timedOut, actor);
   assert.equal(timedOut._coverState.state, 'PEEK_OUT', 'the edge is retried after the cooldown');
