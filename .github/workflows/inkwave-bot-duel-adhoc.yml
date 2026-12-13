@@ -1,0 +1,173 @@
+name: INKWAVE bot duel ad-hoc A/B
+# On-demand paired 1v1 measurement of a candidate PATCH against a base commit, split by seed
+# over parallel runners (owner request 2026-12-11: run heavy measurements on Actions in parallel).
+# The candidate is the pushed commit on the measurement branch; .github/bot-duel-request.json names
+# base_ref, weapons, seeds, opponent, no_sub_special and label. Base and candidate use the
+# candidate's harness script, the same seeds, both team sides and the same condition.
+on:
+  # workflow_dispatch needs the file on the default branch, so runs are requested by pushing a
+  # candidate commit (with .github/bot-duel-request.json) to the dedicated measurement branch.
+  push:
+    branches:
+      - 'claude/bot-weapon-ai-20261211-measure'
+    paths:
+      - '.github/bot-duel-request.json'
+permissions:
+  contents: read
+concurrency:
+  group: bot-duel-adhoc-${{ github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  request:
+    runs-on: ubuntu-latest
+    outputs:
+      base: ${{ steps.r.outputs.base }}
+      weapons: ${{ steps.r.outputs.weapons }}
+      seeds: ${{ steps.r.outputs.seeds }}
+      opponent: ${{ steps.r.outputs.opponent }}
+      nss: ${{ steps.r.outputs.nss }}
+      label: ${{ steps.r.outputs.label }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: .github
+      - id: r
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          f=.github/bot-duel-request.json
+          for k in base_ref weapons seeds; do test -n "$(jq -r ".$k // empty" $f)"; done
+          # Resolve base_ref to one commit here (PR #2110 review): a branch name checked out by each
+          # shard would resolve separately, and a branch that moves mid-run would mix base commits.
+          ref=$(jq -r .base_ref $f)
+          sha=$(gh api "repos/${{ github.repository }}/commits/$ref" --jq .sha)
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "cannot resolve base_ref $ref"; exit 1; }
+          echo "base_ref $ref -> $sha"
+          {
+            echo "base=$sha"
+            echo "weapons=$(jq -r .weapons $f)"
+            echo "seeds=$(jq -r .seeds $f)"
+            echo "opponent=$(jq -r '.opponent // "s3-shooter-quickmiddle"' $f)"
+            echo "nss=$(jq -r 'if .no_sub_special == false then "false" else "true" end' $f)"
+            echo "label=$(jq -r '.label // ""' $f)"
+          } >> "$GITHUB_OUTPUT"
+          cat $f
+
+  duel:
+    needs: request
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.request.outputs.base }}
+          path: base
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/reports/
+            !/tools/
+      - uses: actions/checkout@v4
+        with:
+          path: cand
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/reports/
+            !/tools/
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check the checked-out commits
+        env:
+          BASE: ${{ needs.request.outputs.base }}
+        run: |
+          set -euo pipefail
+          test "$(git -C base rev-parse HEAD)" = "$BASE"
+          test "$(git -C cand rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: 1v1 duels for this shard (base then candidate)
+        env:
+          SHARD: ${{ matrix.shard }}
+          SEEDS: ${{ needs.request.outputs.seeds }}
+          WEAPONS: ${{ needs.request.outputs.weapons }}
+          OPP: ${{ needs.request.outputs.opponent }}
+          NSS: ${{ needs.request.outputs.nss }}
+        run: |
+          set -euo pipefail
+          seeds=$(printf '%s' "$SEEDS" | tr ',' '\n' | awk -v s="$SHARD" 'NF && (NR-1)%10==s' | paste -sd, -)
+          mkdir -p out/base out/cand
+          if [ -z "$seeds" ]; then echo "no seeds for shard $SHARD"; exit 0; fi
+          flag=""; [ "$NSS" = true ] && flag="--no-sub-special"
+          for v in base cand; do
+            node cand/scripts/benchmarks/bot-duel-1v1.mjs --repo "$v" --weapons "$WEAPONS" --seeds "$seeds" \
+              --opponent "$OPP" $flag --workers 4 --out-json "out/$v/duel-${SHARD}.json" | tail -n 12
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: adhoc-${{ matrix.shard }}
+          path: out
+          if-no-files-found: ignore
+          retention-days: 14
+
+  report:
+    needs: [request, duel]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: cand
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: adhoc-*
+          path: shards
+      - name: Merge, check coverage and compare
+        env:
+          LABEL: ${{ needs.request.outputs.label }}
+          BASE: ${{ needs.request.outputs.base }}
+          SEEDS: ${{ needs.request.outputs.seeds }}
+          WEAPONS: ${{ needs.request.outputs.weapons }}
+          NSS: ${{ needs.request.outputs.nss }}
+          DUEL_RESULT: ${{ needs.duel.result }}
+        run: |
+          set -uo pipefail
+          # The verdict table is published only when every shard succeeded and every requested
+          # weapon x seed x side is present for both commits (PR #2110 review): a timed-out shard
+          # drops its seeds from both variants, which pairing alone does not reveal.
+          flag=""; [ "$NSS" = true ] && flag="--no-sub-special"
+          # The step shell is bash -e; capture the exit code so the summary is still written.
+          rc=0
+          node cand/scripts/benchmarks/bot-duel-adhoc-report.mjs --shards shards --base-sha "$BASE" \
+            --cand-sha "$GITHUB_SHA" --weapons "$WEAPONS" --seeds "$SEEDS" $flag --md compare.md || rc=$?
+          [ -f compare.md ] || echo "# report script failed (exit $rc), no verdict" > compare.md
+          if [ "$DUEL_RESULT" != success ]; then
+            # Never show a verdict table next to a failed shard; keep only the missing-match list.
+            { echo "# INCOMPLETE: duel shards ended with '$DUEL_RESULT', no verdict"; echo
+              if [ "$rc" = 2 ]; then cat compare.md; fi; } > compare.tmp
+            mv compare.tmp compare.md
+            rc=1
+          fi
+          { echo "## ad-hoc A/B ${LABEL} (base ${BASE} vs ${GITHUB_SHA})"; echo; cat compare.md; } >> "$GITHUB_STEP_SUMMARY"
+          exit $rc
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: adhoc-report
+          path: |
+            base.json
+            cand.json
+            compare.md
+          retention-days: 14

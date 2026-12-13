@@ -1,7 +1,7 @@
 // Weak-weapon Bot combat AI adapter (2026-11-25).
 // Applied after adaptBotTurfPaint on src/game/bots.js; leaves strong families
 // (shooter, dualies, slosher) completely untouched except isolated Target 18 overrides.
-const IMPORT = "import { botWeakWeaponCombat, shouldAllowCommonRetreat } from '../../patches/splatoon3/runtime/bot-weak-weapon-combat.mjs';\nimport { applyInkbrushRetreatRoll } from '../../patches/splatoon3/runtime/bot-ai-brush.mjs';\n";
+const IMPORT = "import { botWeakWeaponCombat, shouldAllowCommonRetreat } from '../../patches/splatoon3/runtime/bot-weak-weapon-combat.mjs';\nimport { botLowHpRetreatWorthwhile } from '../../patches/splatoon3/runtime/bot-engagement.mjs';\nimport { applyInkbrushRetreatRoll } from '../../patches/splatoon3/runtime/bot-ai-brush.mjs';\n";
 
 export function adaptBotWeakWeaponCombat(rel, code, replaceOnce) {
   if (rel !== 'src/game/bots.js') return code;
@@ -21,6 +21,18 @@ export function adaptBotWeakWeaponCombat(rel, code, replaceOnce) {
     "((hpFrac < 0.34 && (family !== 'roller' || brush)) || (a.weapon?.id === 's3-charger-pencil' && hpFrac < 0.50 && (a.weaponRunner?.catalogState?.rounds || 0) > 0) || (a.weapon?.id === 's3-spinner-hypershort' && hpFrac < 0.45 && a.weaponRunner?.charging && (a.weaponRunner?.charge || 0) >= 0.45)) && a.lastDamage < 0.8 && shouldAllowCommonRetreat(this, a)",
     'bot brush allow retreat'
   );
+  // The critical-HP (< 20%) retreat used to bypass every check. It now also requires a
+  // feasible or necessary escape (enemy not confirmed in sight, outside its remembered
+  // reach, no ink to fight back, or the Bot's next hit not ready yet); shooter/dualies
+  // keep the original behaviour.
+  // Evidence: bot-engagement.mjs botLowHpRetreatWorthwhile; regression
+  // patches/splatoon3/tests/bot-weak-weapon-engagement.test.mjs.
+  code = replaceOnce(
+    code,
+    "&& shouldAllowCommonRetreat(this, a)) || hpFrac < 0.2) && Math.random()",
+    "&& shouldAllowCommonRetreat(this, a)) || (hpFrac < 0.2 && botLowHpRetreatWorthwhile(this, a))) && Math.random()",
+    'bot critical retreat escape feasibility'
+  );
 
   // Wire weak-weapon combat hook right after the fight-mode fire & cover-bomb block
   code = replaceOnce(
@@ -32,6 +44,19 @@ export function adaptBotWeakWeaponCombat(rel, code, replaceOnce) {
     "        const _weakAim = botWeakWeaponCombat(this, G, a, dt, move, _wctx);\n" +
     "        if (_weakAim) { wantYaw = _weakAim.wantYaw; wantPitch = _weakAim.wantPitch; }\n",
     'bot weak-weapon combat hook'
+  );
+
+  // Wide Roller: replace only the native fight/paint selection. Keep
+  // refill, retreat, target acquisition and the aim-error model untouched.
+  code = replaceOnce(code,
+    "    if (this.mode !== 'refill' && this.mode !== 'retreat') this.mode = this.target ? 'fight' : 'paint';",
+    "    if (this.mode !== 'refill' && this.mode !== 'retreat') { const _wideResumePaint = selectWideRollerPaintMode(this, G, a); this.mode = this.target && !_wideResumePaint ? 'fight' : 'paint'; } else this._widePaintDisengaged = false;",
+    'wide roller legal stale sighting paint recovery'
+  );
+  code = replaceOnce(code,
+    '    this._chargerDropGroundY = NaN;\n',
+    '    this._chargerDropGroundY = NaN; this._widePaintDisengaged = false;\n',
+    'wide roller paint recovery reset'
   );
 
   // Keep the existing retreat route and timing; only change Inkbrush locomotion.
@@ -50,5 +75,5 @@ export function adaptBotWeakWeaponCombat(rel, code, replaceOnce) {
     'bot charger/splatling paint sweep cadence'
   );
 
-  return IMPORT + code;
+  return "import { selectWideRollerPaintMode } from '../../patches/splatoon3/runtime/bot-ai-roller.mjs';\n" + IMPORT + code;
 }

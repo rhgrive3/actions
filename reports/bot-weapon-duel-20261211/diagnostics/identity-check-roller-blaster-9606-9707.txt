@@ -1,0 +1,10 @@
+# Identity check: local d124d8f (snap-g1) vs base 7a502bf, roller-wide / blaster-precision, seeds 9606 and 9707
+# Matches compare fingerprint field; IDENTICAL = same match result.
+s3-roller-wide__s9606_t0 IDENTICAL 84cb554a947b8524
+s3-roller-wide__s9606_t1 IDENTICAL 8140d4ddd97e06a4
+s3-roller-wide__s9707_t0 IDENTICAL 8d24bd664e6f5903
+s3-roller-wide__s9707_t1 IDENTICAL 23b7e8be98f9e6bc
+s3-blaster-precision__s9606_t0 IDENTICAL 865a49bd8920eb9b
+s3-blaster-precision__s9606_t1 IDENTICAL 90078dcdddd66684
+s3-blaster-precision__s9707_t0 IDENTICAL 0fb149a69c561cd3
+s3-blaster-precision__s9707_t1 IDENTICAL 8a3aa1924661fd11

@@ -1,4 +1,5 @@
-import { battleVerticalFov, BATTLE_HUMANOID_VERTICAL_FOV } from './battle-framing.mjs';
+import { presentIntroRoster, bindIntroLifetime } from './turf-intro-portrait.mjs';
+import { BATTLE_ASPECT, battleVerticalFov, BATTLE_HUMANOID_VERTICAL_FOV } from './battle-framing.mjs';
 import { beginIntroPresentation, advanceIntroPresentation } from './intro-presentation.mjs';
 
 // Observed source-video frames, zero-based, 60 fps. This is the official
@@ -9,6 +10,17 @@ export function turfIntroAiming(match) {
   return match?.state === 'intro' && !match.bossMode && match.local?.alive &&
     match.local.s3?.squidSpawn?.initial && match.local.s3.squidSpawn.phase === 'aim' &&
     match.stateT * 60 + 1e-8 >= TURF_INTRO_FRAMES.settle;
+}
+// During the fly-through only, let names exit with their projected heads.
+// Gameplay keeps the ordinary edge arrows, including the first frame of GO.
+export function turfIntroMarkerVisible(rig, match, v, width, height) {
+  const r = rig?._turfIntro;
+  if (match.state !== 'intro' || r?.match !== match || r.shot.name !== 'spawn' ||
+      match.mode !== 'turf' || match.bossMode || match.opts?.range) return true;
+  // Same 16:9 centre crop as battleFrame; keep the HUD's 20px inset.
+  return v.z >= -1 && v.z <= 1 &&
+    Math.abs(v.x) * width < Math.min(width, height * BATTLE_ASPECT) - 40 &&
+    Math.abs(v.y) * height < Math.min(height, width / BATTLE_ASPECT) - 40;
 }
 const clamp = x => Math.max(0, Math.min(1, x));
 const smooth = x => { x = clamp(x); return x * x * (3 - 2 * x); };
@@ -27,6 +39,7 @@ export function beginTurfIntro(game, G, THREE) {
   rig._turfIntro = { game, match, flow: game._matchFlow, team, shown: false, ready: false,
     shot: {}, axis: {}, own: {}, actors: [],
     center: new THREE.Vector3(), look: new THREE.Vector3(), start: new THREE.Vector3(), finish: new THREE.Vector3() };
+  bindIntroLifetime(G, match);
   beginIntroPresentation(game, match, [[TURF_INTRO_FRAMES.spawn / 60, 'show'], [TURF_INTRO_FRAMES.ready / 60, 'ready']]);
   rig._s3AimFrame = null;
   rig.mode = 'turfIntro'; rig.path = null;
@@ -74,12 +87,16 @@ export function updateTurfIntroCamera(rig, G, THREE, recordAimPose) {
     if (game.hud?._turfIntroLineup?.match === match) {
       game.hud._turfIntroLineup.el.remove(); game.hud._turfIntroLineup = null;
     }
+    presentIntroRoster(G, match, null);
     rig._turfIntro = null;
     if (game.match === match && match.state === 'playing' && local?.alive && rig.mode === 'follow') rig._startBlend(0.35);
     return false;
   }
   // Map controls retain the ordinary CameraRig/diorama owner during spawn aim.
-  if (openingAim && (r.mapUsed || rig.mapOpen || rig.mapK > 1e-4)) { r.mapUsed = true; return false; }
+  if (openingAim && (r.mapUsed || rig.mapOpen || rig.mapK > 1e-4)) {
+    presentIntroRoster(G, match, null);
+    r.mapUsed = true; return false;
+  }
   advanceIntroPresentation(game);
   // The cinematic is sampled from Match.stateT, never integrated with render dt.
   // Pausing, repeated frames and 30/60/120-Hz rendering therefore share one pose.
@@ -116,15 +133,25 @@ export function updateTurfIntroCamera(rig, G, THREE, recordAimPose) {
     cam.position.set(r.center.x + axis.x * distance + rightX * (distance * 0.24 + pan),
       r.center.y + 0.55, r.center.z + axis.z * distance + rightZ * (distance * 0.24 + pan));
     cam.lookAt(r.look); publish(rig, 35, false);
+    presentIntroRoster(G, match, shot, cam, r.center);
     actors.length = 0;
   } else {
-    const p = local?.pos || G.level.spawnPads[team], own = forward(G.level, team, r.own), e = smooth(shot.progress);
+    const p = local?.pos || G.level.spawnPads[team], own = forward(G.level, team, r.own);
+    // Rear reveal: drop to a shallow row, hold briefly, then pass above it.
+    // Return to the unchanged aim eye with zero velocity at settle.
+    const frame = shot.progress * (TURF_INTRO_FRAMES.settle - TURF_INTRO_FRAMES.spawn);
+    const staged = match.mode === 'turf' && !match.bossMode && !match.opts?.range &&
+      local?.alive && local.s3?.squidSpawn?.initial && local.s3.squidSpawn.phase === 'aim';
+    const reveal = staged ? 1 - smooth(frame / 13) : 0;
+    const e = staged ? smooth((frame - 21) / 36) : smooth(shot.progress);
+    presentIntroRoster(G, match, shot, own, p);
     // Move in front of the whole pod group, as in the reference's POV reveal;
     // leaving the lens behind the local pod keeps heads across the aim view.
     r.finish.set(p.x + own.x * 2.5, p.y + 2.2, p.z + own.z * 2.5);
-    r.start.set(p.x - own.x * 5.5, p.y + 3.4, p.z - own.z * 5.5);
+    if (staged) r.start.set(p.x - own.x * 4.1, p.y + 2.95 + 4.6 * reveal, p.z - own.z * 4.1);
+    else r.start.set(p.x - own.x * 5.5, p.y + 3.4, p.z - own.z * 5.5);
     cam.position.lerpVectors(r.start, r.finish, e);
-    const yaw = aim ? rig.yaw : Math.atan2(own.x, own.z), pitch = aim ? rig.pitch : -0.45;
+    const yaw = aim ? rig.yaw : Math.atan2(own.x, own.z), pitch = aim ? rig.pitch : staged ? -0.38 + 0.24 * reveal - 0.07 * e : -0.45;
     const cp = Math.cos(pitch);
     r.look.set(cam.position.x + Math.sin(yaw) * cp * 10, cam.position.y + Math.sin(pitch) * 10, cam.position.z + Math.cos(yaw) * cp * 10);
     cam.lookAt(r.look); publish(rig, BATTLE_HUMANOID_VERTICAL_FOV, true);

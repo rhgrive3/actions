@@ -49,7 +49,7 @@ function makeHarness(special, { distance = 18, enemyY = 0, active = true, stateE
   const enemy = { alive: true, team: 1, pos: vec(0, enemyY, distance), vel: vec(0, 0, 0), form: 'kid', hp: 100 };
   const intent = { move: vec(0, 0, 1), fire: true, sub: false, jump: false, squid: false, special: false, booyah: false };
   const brain = {
-    target: enemy, seeTimer: 1, aimYaw: 0, aimPitch: 0, mode: 'fight', goal: 0,
+    target: enemy, seeTimer: 1.2, aimYaw: 0, aimPitch: 0, mode: 'fight', goal: 0,
     _range: () => 14, _nearWater: () => false, _wet: () => false,
   };
   const world = {
@@ -76,7 +76,7 @@ function makeHarness(special, { distance = 18, enemyY = 0, active = true, stateE
   function makeCtx({ dt = 1 / 60, navMove = [0, 0, 1], target = enemy, see = true } = {}) {
     intent.move.set(navMove[0], navMove[1], navMove[2]);
     brain.target = target;
-    brain.seeTimer = see && target ? 1 : 0;
+    brain.seeTimer = see && target ? 1.2 : 0;
     const ctx = createBotSpecialContext(actor, intent, dt, target, {
       world, brain, move: intent.move, wantYaw: brain.aimYaw, wantPitch: brain.aimPitch, aimDistance: distance,
     });

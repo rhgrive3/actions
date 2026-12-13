@@ -9,7 +9,7 @@ function setup() {
   const actor={alive:true,isBot:true,team:0,pos:vector(),weapon:{special:'trizooka'},weaponId:'shooter',aimYaw:0,aimPitch:0};
   const enemy={alive:true,team:1,pos:vector(0,0,12),vel:vector(),form:'kid'};
   const intent={move:vector(),fire:true,sub:false,jump:false,squid:false};
-  const brain={target:enemy,seeTimer:1,aimYaw:0,aimPitch:0};
+  const brain={target:enemy,seeTimer:1.2,aimYaw:0,aimPitch:0};
   const world={physics:{los:()=>true,segment:()=>({hit:false})},level:{groundHeight:()=>0}};
   const options={world,brain,move:intent.move,wantYaw:0,wantPitch:0,aimDistance:6};
   return {actor,enemy,intent,brain,world,options,ctx:(dt=1/60)=>createBotSpecialContext(actor,intent,dt,enemy,options)};
@@ -18,7 +18,7 @@ function setup() {
 test('special context uses current recognized enemy and fails closed on lost perception or LOS',()=>{
   const f=setup();assert.equal(f.ctx().enemy,f.enemy);
   f.brain.seeTimer=0;assert.equal(f.ctx().enemy,null);
-  f.brain.seeTimer=1;f.world.physics.los=()=>false;assert.equal(f.ctx().enemy,null);
+  f.brain.seeTimer=1.2;f.world.physics.los=()=>false;assert.equal(f.ctx().enemy,null);
   f.world.physics.los=()=>true;f.enemy.team=0;assert.equal(f.ctx().enemy,null);
   f.enemy.team=1;f.enemy.alive=false;assert.equal(f.ctx().enemy,null);
   f.enemy.alive=true;f.enemy.pos.x=NaN;assert.equal(f.ctx().enemy,null);
@@ -162,12 +162,12 @@ test('movement helpers expire stale sightings across uncharged gaps and guard no
   noteSighting(ctx);
   assert.equal(recentSighting(ctx,2.5),null,'stale sighting from 30s ago expires');
   // New sighting then match reset (world.time decreases).
-  f.brain.seeTimer=1; ctx=f.ctx(1/60); noteSighting(ctx);
+  f.brain.seeTimer=1.2; ctx=f.ctx(1/60); noteSighting(ctx);
   assert.ok(recentSighting(ctx,2.5));
   f.world.time=1; f.brain.seeTimer=0; ctx=f.ctx(1/60); noteSighting(ctx);
   assert.equal(recentSighting(ctx,2.5),null,'sighting clears when world.time resets');
   // NaN / missing actor.pos and NaN scale guards in strafe and followNav.
-  f.brain.seeTimer=1; f.intent.move.set(0,0,1);
+  f.brain.seeTimer=1.2; f.intent.move.set(0,0,1);
   ctx=f.ctx(1/60); captureNav(ctx);
   assert.equal(strafe(ctx,f.enemy.pos,NaN),false);
   assert.equal(followNav(ctx,NaN),false);
@@ -177,4 +177,26 @@ test('movement helpers expire stale sightings across uncharged gaps and guard no
   // Stale nav from a prior ctx must not be reused on a new ctx without captureNav.
   const nextCtx=f.ctx(1/60);
   assert.equal(followNav(nextCtx,1),false);
+});
+
+// Anti-cheat (blindTargetPosReadTicks trace audit, 2026-12-11): seeTimer in (0, 1] is only the memory after
+// perception lost the target (bots.js _perceive: 1.2 on a sighting, -0.2 per missed tick). The special
+// context must not revive such a target through its own LOS ray, and must not read its live position.
+test('special context ignores a target perception has lost and never reads its live position', () => {
+  const f = setup();
+  let reads = 0;
+  const pos = f.enemy.pos;
+  Object.defineProperty(f.enemy, 'pos', { configurable: true, get() { reads++; return pos; } });
+  for (const seeTimer of [1, 0.6, 0.2]) {
+    f.brain.seeTimer = seeTimer;
+    reads = 0;
+    const ctx = f.ctx();
+    assert.equal(ctx.enemy, null, `seeTimer ${seeTimer}: not recognized`);
+    assert.equal(ctx.visible, false);
+    assert.equal(ctx.distance, Infinity);
+    ctx.isAimed();
+    assert.equal(reads, 0, `seeTimer ${seeTimer}: live position not read`);
+  }
+  f.brain.seeTimer = 1.2;
+  assert.equal(f.ctx().enemy, f.enemy, 'confirmed sighting is recognized');
 });

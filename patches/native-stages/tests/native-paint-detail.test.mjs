@@ -319,3 +319,22 @@ test('native detail replay uDetailWet flush invariant, wetUntil rebuild, and dry
   assert.equal(d._dryAcc, 0, '_dryAcc must reset to 0 when no wet ready slots remain');
   t.paint.dispose(); t.material.dispose();
 });
+
+test('experimental page mask retains derivative and exact position selection with fallback',async()=>{
+ const t=await setup(),d=t.detail;
+ const frag='uniform float uInkClock; void main() { }';
+ const original=d.decorate(frag);
+ d.vertexPageMask=true;
+ const candidate=d.decorate(frag);
+ const vertex=d.decoratePageMaskVertex('#include <common>\nvoid main(){vNativeDetailPlane = nativeDetailPlane;}');
+ const stencil=d.decoratePageMaskVertex('attribute float nativeDetailPlane;void main(){gl_Position=vec4(0.0);}',true);
+ assert.match(vertex,/flat varying highp uint vNativePageMask/);
+ assert.match(vertex,/iwSetPageMask\(nativeDetailPlane\)/);
+ assert.match(stencil,/iwSetPageMask\(nativeDetailPlane\)/);
+ assert.match(candidate,/vNativePageMask & \(1u<<uint\(i\)\)/);
+ assert.match(candidate,/else \{vec4 page=uNativeDetailPages\[i\]/);
+ for(const needle of ['vec3 worldDx=dFdx(vWPos),worldDy=dFdy(vWPos);','vec2 p=vec2(dot(vWPos,u.xyz)-u.w,dot(vWPos,v.xyz)-v.w);','if(p.x>=0.0&&p.x<8.0&&p.y>=0.0&&p.y<8.0)','iwPaintDx=vec2(dot(worldDx,bestU),dot(worldDx,bestV))*30.0/1024.0;'])
+  assert.ok(candidate.includes(needle)&&original.includes(needle),needle);
+ assert.match(d.decorate('uniform sampler2D uPaint; varying vec2 vPaintUv; varying vec3 vWPos; varying vec3 vWNorm;',true),/flat varying highp uint vNativePageMask/);
+ t.paint.dispose();t.material.dispose();
+});

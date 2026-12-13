@@ -14,12 +14,16 @@ parser.add_argument('reference', type=Path)
 parser.add_argument('candidate', type=Path)
 parser.add_argument('--out', type=Path, required=True)
 parser.add_argument('--min-speedup', type=float, default=1.3)
+parser.add_argument('--max-changed-fraction', type=float, default=None, help='Optional stricter per-view fraction of changed pixels')
+parser.add_argument('--max-channel-delta', type=int, default=None, help='Optional stricter maximum per-channel difference')
 parser.add_argument('--images-only', action='store_true', help='Validate RGB/alpha and final replay state without claiming FPS')
 args = parser.parse_args()
 
 before = json.loads((args.reference / 'result.json').read_text())
 after = json.loads((args.candidate / 'result.json').read_text())
 errors = []
+if after.get('perfExperiment') and not (after.get('nativePerfActivation') or {}).get('applied'):
+    errors.append('requested optimization did not activate: '+after['perfExperiment'])
 for label, result in [('reference', before), ('candidate', after)]:
     if result['status'] != 'passed':
         errors.append(f'{label}: replay did not pass')
@@ -82,6 +86,10 @@ for name in views:
                    'meanRgbDelta': mean, 'p99RgbDelta': p99, 'maxDelta': int(delta.max()),
                    'changedPixels': int(np.any(delta != 0, axis=2).sum()), 'maxAlphaDelta': alpha,
                    'sha256': [hashlib.sha256(f.read_bytes()).hexdigest() for f in files]})
+    if args.max_changed_fraction is not None and images[-1]['changedPixels'] / (a.shape[0] * a.shape[1]) > args.max_changed_fraction:
+        errors.append(f'{name}: changed pixel fraction exceeds {args.max_changed_fraction}')
+    if args.max_channel_delta is not None and images[-1]['maxDelta'] > args.max_channel_delta:
+        errors.append(f'{name}: max channel difference exceeds {args.max_channel_delta}')
     # Existing material-native image budget, in 8-bit output channel levels.
     if mean > 1.25 or p99 > 3 or alpha:
         errors.append(f'{name}: image difference exceeds mean<=1.25/p99<=3/alpha=0')
@@ -99,6 +107,8 @@ report = {'schema': 1, 'status': 'failed' if errors else 'passed', 'errors': err
           'environment': before['environment'], 'stage': before['stage'], 'quality': before['quality'],
           'referenceFps': reference_fps, 'candidateFps': candidate_fps, 'speedup': speedup,
           'fpsImprovementPercent': None if speedup is None else (speedup - 1) * 100, 'pairs': pairs, 'images': images,
+          'experiment':after.get('perfExperiment'), 'activation':after.get('nativePerfActivation'),
+          'referencePerfMetrics':before.get('nativePerfAfterTiming'), 'candidatePerfMetrics':after.get('nativePerfAfterTiming'),
           'referenceCompletedFrameMs':before.get('completedFrameMs'),
           'candidateCompletedFrameMs':after.get('completedFrameMs'),
           'limits': [before['measurement'], 'This is one matched replay with three timed windows, not a physical GPU or whole-device benchmark.']}

@@ -1,0 +1,1697 @@
+{
+ "baseSha": "7a502bf9a17aa3f3db3566200d01812b4e440ed3",
+ "candSha": "d124d8f072bcae8ce57944b66521c3f78fa70abc",
+ "unpaired": [],
+ "rows": [
+  {
+   "weapon": "s3-stringer-normal",
+   "pairs": 10,
+   "base": {
+    "kills": 9,
+    "deaths": 50,
+    "kd": 0.18,
+    "wins": 0,
+    "hitRate": 0.418,
+    "cpuMsPerTick": 0.1519
+   },
+   "cand": {
+    "kills": 9,
+    "deaths": 50,
+    "kd": 0.18,
+    "wins": 0,
+    "hitRate": 0.418,
+    "cpuMsPerTick": 0.1442
+   },
+   "deltaKd": 0,
+   "ci95": [
+    0,
+    0
+   ],
+   "verdict": "inconclusive"
+  },
+  {
+   "weapon": "s3-charger-pencil",
+   "pairs": 10,
+   "base": {
+    "kills": 10,
+    "deaths": 50,
+    "kd": 0.2,
+    "wins": 0,
+    "hitRate": 0.511,
+    "cpuMsPerTick": 0.1644
+   },
+   "cand": {
+    "kills": 18,
+    "deaths": 49,
+    "kd": 0.367,
+    "wins": 1,
+    "hitRate": 0.496,
+    "cpuMsPerTick": 0.1912
+   },
+   "deltaKd": 0.167,
+   "ci95": [
+    -0.02,
+    0.374
+   ],
+   "verdict": "inconclusive"
+  },
+  {
+   "weapon": "s3-charger-long",
+   "pairs": 10,
+   "base": {
+    "kills": 13,
+    "deaths": 50,
+    "kd": 0.26,
+    "wins": 0,
+    "hitRate": 0.516,
+    "cpuMsPerTick": 0.1295
+   },
+   "cand": {
+    "kills": 27,
+    "deaths": 47,
+    "kd": 0.574,
+    "wins": 2,
+    "hitRate": 0.525,
+    "cpuMsPerTick": 0.1349
+   },
+   "deltaKd": 0.314,
+   "ci95": [
+    0.152,
+    0.53
+   ],
+   "verdict": "improved"
+  },
+  {
+   "weapon": "s3-slosher-washtub",
+   "pairs": 10,
+   "base": {
+    "kills": 15,
+    "deaths": 47,
+    "kd": 0.319,
+    "wins": 0,
+    "hitRate": 0.549,
+    "cpuMsPerTick": 0.1278
+   },
+   "cand": {
+    "kills": 15,
+    "deaths": 47,
+    "kd": 0.319,
+    "wins": 0,
+    "hitRate": 0.449,
+    "cpuMsPerTick": 0.1295
+   },
+   "deltaKd": 0,
+   "ci95": [
+    -0.087,
+    0.085
+   ],
+   "verdict": "inconclusive"
+  },
+  {
+   "weapon": "s3-charger-normalscope",
+   "pairs": 10,
+   "base": {
+    "kills": 17,
+    "deaths": 50,
+    "kd": 0.34,
+    "wins": 0,
+    "hitRate": 0.538,
+    "cpuMsPerTick": 0.131
+   },
+   "cand": {
+    "kills": 26,
+    "deaths": 48,
+    "kd": 0.542,
+    "wins": 1,
+    "hitRate": 0.458,
+    "cpuMsPerTick": 0.1403
+   },
+   "deltaKd": 0.202,
+   "ci95": [
+    -0.08,
+    0.477
+   ],
+   "verdict": "inconclusive"
+  },
+  {
+   "weapon": "s3-charger-longscope",
+   "pairs": 10,
+   "base": {
+    "kills": 18,
+    "deaths": 50,
+    "kd": 0.36,
+    "wins": 0,
+    "hitRate": 0.54,
+    "cpuMsPerTick": 0.1344
+   },
+   "cand": {
+    "kills": 29,
+    "deaths": 45,
+    "kd": 0.644,
+    "wins": 3,
+    "hitRate": 0.534,
+    "cpuMsPerTick": 0.1542
+   },
+   "deltaKd": 0.284,
+   "ci95": [
+    -0.032,
+    0.663
+   ],
+   "verdict": "inconclusive"
+  },
+  {
+   "weapon": "s3-saber-normal",
+   "pairs": 10,
+   "base": {
+    "kills": 18,
+    "deaths": 50,
+    "kd": 0.36,
+    "wins": 0,
+    "hitRate": 0.402,
+    "cpuMsPerTick": 0.1875
+   },
+   "cand": {
+    "kills": 19,
+    "deaths": 50,
+    "kd": 0.38,
+    "wins": 0,
+    "hitRate": 0.41,
+    "cpuMsPerTick": 0.1872
+   },
+   "deltaKd": 0.02,
+   "ci95": [
+    -0.06,
+    0.1
+   ],
+   "verdict": "inconclusive"
+  },
+  {
+   "weapon": "s3-stringer-explosion",
+   "pairs": 10,
+   "base": {
+    "kills": 19,
+    "deaths": 49,
+    "kd": 0.388,
+    "wins": 1,
+    "hitRate": 0.575,
+    "cpuMsPerTick": 0.1607
+   },
+   "cand": {
+    "kills": 19,
+    "deaths": 49,
+    "kd": 0.388,
+    "wins": 1,
+    "hitRate": 0.575,
+    "cpuMsPerTick": 0.1649
+   },
+   "deltaKd": 0,
+   "ci95": [
+    0,
+    0
+   ],
+   "verdict": "inconclusive"
+  },
+  {
+   "weapon": "s3-charger-keeper",
+   "pairs": 10,
+   "base": {
+    "kills": 19,
+    "deaths": 48,
+    "kd": 0.396,
+    "wins": 1,
+    "hitRate": 0.579,
+    "cpuMsPerTick": 0.1602
+   },
+   "cand": {
+    "kills": 19,
+    "deaths": 48,
+    "kd": 0.396,
+    "wins": 1,
+    "hitRate": 0.579,
+    "cpuMsPerTick": 0.1579
+   },
+   "deltaKd": 0,
+   "ci95": [
+    0,
+    0
+   ],
+   "verdict": "inconclusive"
+  },
+  {
+   "weapon": "s3-stringer-short",
+   "pairs": 10,
+   "base": {
+    "kills": 23,
+    "deaths": 50,
+    "kd": 0.46,
+    "wins": 0,
+    "hitRate": 0.555,
+    "cpuMsPerTick": 0.1754
+   },
+   "cand": {
+    "kills": 23,
+    "deaths": 50,
+    "kd": 0.46,
+    "wins": 0,
+    "hitRate": 0.547,
+    "cpuMsPerTick": 0.1653
+   },
+   "deltaKd": 0,
+   "ci95": [
+    0,
+    0
+   ],
+   "verdict": "inconclusive"
+  },
+  {
+   "weapon": "s3-spinner-hypershort",
+   "pairs": 10,
+   "base": {
+    "kills": 22,
+    "deaths": 47,
+    "kd": 0.468,
+    "wins": 1,
+    "hitRate": 0.236,
+    "cpuMsPerTick": 0.1464
+   },
+   "cand": {
+    "kills": 18,
+    "deaths": 50,
+    "kd": 0.36,
+    "wins": 0,
+    "hitRate": 0.213,
+    "cpuMsPerTick": 0.1249
+   },
+   "deltaKd": -0.108,
+   "ci95": [
+    -0.287,
+    0
+   ],
+   "verdict": "inconclusive"
+  },
+  {
+   "weapon": "s3-spinner-downpour",
+   "pairs": 10,
+   "base": {
+    "kills": 23,
+    "deaths": 49,
+    "kd": 0.469,
+    "wins": 1,
+    "hitRate": 0.28,
+    "cpuMsPerTick": 0.1715
+   },
+   "cand": {
+    "kills": 25,
+    "deaths": 42,
+    "kd": 0.595,
+    "wins": 3,
+    "hitRate": 0.269,
+    "cpuMsPerTick": 0.1646
+   },
+   "deltaKd": 0.126,
+   "ci95": [
+    -0.208,
+    0.699
+   ],
+   "verdict": "inconclusive"
+  },
+  {
+   "weapon": "s3-saber-heavy",
+   "pairs": 10,
+   "base": {
+    "kills": 24,
+    "deaths": 50,
+    "kd": 0.48,
+    "wins": 0,
+    "hitRate": 0.551,
+    "cpuMsPerTick": 0.122
+   },
+   "cand": {
+    "kills": 28,
+    "deaths": 47,
+    "kd": 0.596,
+    "wins": 3,
+    "hitRate": 0.469,
+    "cpuMsPerTick": 0.1355
+   },
+   "deltaKd": 0.116,
+   "ci95": [
+    -0.093,
+    0.369
+   ],
+   "verdict": "inconclusive"
+  },
+  {
+   "weapon": "s3-saber-lite",
+   "pairs": 10,
+   "base": {
+    "kills": 25,
+    "deaths": 50,
+    "kd": 0.5,
+    "wins": 0,
+    "hitRate": 0.546,
+    "cpuMsPerTick": 0.1223
+   },
+   "cand": {
+    "kills": 33,
+    "deaths": 46,
+    "kd": 0.717,
+    "wins": 2,
+    "hitRate": 0.5,
+    "cpuMsPerTick": 0.1272
+   },
+   "deltaKd": 0.217,
+   "ci95": [
+    -0.1,
+    0.576
+   ],
+   "verdict": "inconclusive"
+  },
+  {
+   "weapon": "charger",
+   "pairs": 10,
+   "base": {
+    "kills": 27,
+    "deaths": 49,
+    "kd": 0.551,
+    "wins": 1,
+    "hitRate": 0.716,
+    "cpuMsPerTick": 0.2014
+   },
+   "cand": {
+    "kills": 25,
+    "deaths": 47,
+    "kd": 0.532,
+    "wins": 1,
+    "hitRate": 0.609,
+    "cpuMsPerTick": 0.1992
+   },
+   "deltaKd": -0.019,
+   "ci95": [
+    -0.249,
+    0.207
+   ],
+   "verdict": "inconclusive"
+  },
+  {
+   "weapon": "s3-shooter-long",
+   "pairs": 10,
+   "base": {
+    "kills": 28,
+    "deaths": 50,
+    "kd": 0.56,
+    "wins": 0,
+    "hitRate": 0.342,
+    "cpuMsPerTick": 0.1343
+   },
+   "cand": {
+    "kills": 28,
+    "deaths": 50,
+    "kd": 0.56,
+    "wins": 0,
+    "hitRate": 0.342,
+    "cpuMsPerTick": 0.1356
+   },
+   "deltaKd": 0,
+   "ci95": [
+    0,
+    0
+   ],
+   "verdict": "inconclusive"
+  },
+  {
+   "weapon": "s3-slosher-launcher",
+   "pairs": 10,
+   "base": {
+    "kills": 26,
+    "deaths": 46,
+    "kd": 0.565,
+    "wins": 1,
+    "hitRate": 0.681,
+    "cpuMsPerTick": 0.1279
+   },
+   "cand": {
+    "kills": 31,
+    "deaths": 43,
+    "kd": 0.721,
+    "wins": 3,
+    "hitRate": 0.672,
+    "cpuMsPerTick": 0.1311
+   },
+   "deltaKd": 0.156,
+   "ci95": [
+    -0.055,
+    0.43
+   ],
+   "verdict": "inconclusive"
+  },
+  {
+   "weapon": "s3-shelter-wide",
+   "pairs": 10,
+   "base": {
+    "kills": 29,
+    "deaths": 50,
+    "kd": 0.58,
+    "wins": 0,
+    "hitRate": 0.662,
+    "cpuMsPerTick": 0.1349
+   },
+   "cand": {
+    "kills": 26,
+    "deaths": 50,
+    "kd": 0.52,
+    "wins": 0,
+    "hitRate": 0.726,
+    "cpuMsPerTick": 0.1243
+   },
+   "deltaKd": -0.06,
+   "ci95": [
+    -0.18,
+    0.06
+   ],
+   "verdict": "inconclusive"
+  },
+  {
+   "weapon": "s3-spinner-serein",
+   "pairs": 10,
+   "base": {
+    "kills": 27,
+    "deaths": 46,
+    "kd": 0.587,
+    "wins": 2,
+    "hitRate": 0.289,
+    "cpuMsPerTick": 0.1353
+   },
+   "cand": {
+    "kills": 28,
+    "deaths": 42,
+    "kd": 0.667,
+    "wins": 2,
+    "hitRate": 0.292,
+    "cpuMsPerTick": 0.1383
+   },
+   "deltaKd": 0.08,
+   "ci95": [
+    -0.269,
+    0.493
+   ],
+   "verdict": "inconclusive"
+  },
+  {
+   "weapon": "s3-blaster-long",
+   "pairs": 10,
+   "base": {
+    "kills": 29,
+    "deaths": 49,
+    "kd": 0.592,
+    "wins": 1,
+    "hitRate": 0.458,
+    "cpuMsPerTick": 0.1647
+   },
+   "cand": {
+    "kills": 31,
+    "deaths": 50,
+    "kd": 0.62,
+    "wins": 0,
+    "hitRate": 0.518,
+    "cpuMsPerTick": 0.1716
+   },
+   "deltaKd": 0.028,
+   "ci95": [
+    -0.108,
+    0.18
+   ],
+   "verdict": "inconclusive"
+  },
+  {
+   "weapon": "s3-spinner-hyper",
+   "pairs": 10,
+   "base": {
+    "kills": 29,
+    "deaths": 49,
+    "kd": 0.592,
+    "wins": 1,
+    "hitRate": 0.294,
+    "cpuMsPerTick": 0.182
+   },
+   "cand": {
+    "kills": 29,
+    "deaths": 49,
+    "kd": 0.592,
+    "wins": 1,
+    "hitRate": 0.301,
+    "cpuMsPerTick": 0.1852
+   },
+   "deltaKd": 0,
+   "ci95": [
+    -0.122,
+    0.12
+   ],
+   "verdict": "inconclusive"
+  },
+  {
+   "weapon": "s3-blaster-lightlong",
+   "pairs": 10,
+   "base": {
+    "kills": 29,
+    "deaths": 48,
+    "kd": 0.604,
+    "wins": 1,
+    "hitRate": 0.577,
+    "cpuMsPerTick": 0.1339
+   },
+   "cand": {
+    "kills": 36,
+    "deaths": 44,
+    "kd": 0.818,
+    "wins": 4,
+    "hitRate": 0.585,
+    "cpuMsPerTick": 0.1271
+   },
+   "deltaKd": 0.214,
+   "ci95": [
+    -0.104,
+    0.554
+   ],
+   "verdict": "inconclusive"
+  },
+  {
+   "weapon": "s3-charger-quick",
+   "pairs": 10,
+   "base": {
+    "kills": 29,
+    "deaths": 48,
+    "kd": 0.604,
+    "wins": 2,
+    "hitRate": 0.6,
+    "cpuMsPerTick": 0.1847
+   },
+   "cand": {
+    "kills": 27,
+    "deaths": 49,
+    "kd": 0.551,
+    "wins": 1,
+    "hitRate": 0.597,
+    "cpuMsPerTick": 0.1757
+   },
+   "deltaKd": -0.053,
+   "ci95": [
+    -0.17,
+    0
+   ],
+   "verdict": "inconclusive"
+  },
+  {
+   "weapon": "s3-roller-heavy",
+   "pairs": 10,
+   "base": {
+    "kills": 29,
+    "deaths": 47,
+    "kd": 0.617,
+    "wins": 2,
+    "hitRate": 0.525,
+    "cpuMsPerTick": 0.1089
+   },
+   "cand": {
+    "kills": 30,
+    "deaths": 47,
+    "kd": 0.638,
+    "wins": 2,
+    "hitRate": 0.525,
+    "cpuMsPerTick": 0.111
+   },
+   "deltaKd": 0.021,
+   "ci95": [
+    -0.122,
+    0.191
+   ],
+   "verdict": "inconclusive"
+  },
+  {
+   "weapon": "s3-maneuver-dual",
+   "pairs": 10,
+   "base": {
+    "kills": 31,
+    "deaths": 49,
+    "kd": 0.633,
+    "wins": 1,
+    "hitRate": 0.437,
+    "cpuMsPerTick": 0.1617
+   },
+   "cand": {
+    "kills": 31,
+    "deaths": 49,
+    "kd": 0.633,
+    "wins": 1,
+    "hitRate": 0.437,
+    "cpuMsPerTick": 0.1587
+   },
+   "deltaKd": 0,
+   "ci95": [
+    0,
+    0
+   ],
+   "verdict": "inconclusive"
+  },
+  {
+   "weapon": "s3-slosher-bathtub",
+   "pairs": 10,
+   "base": {
+    "kills": 31,
+    "deaths": 48,
+    "kd": 0.646,
+    "wins": 2,
+    "hitRate": 0.55,
+    "cpuMsPerTick": 0.1453
+   },
+   "cand": {
+    "kills": 43,
+    "deaths": 46,
+    "kd": 0.935,
+    "wins": 4,
+    "hitRate": 0.547,
+    "cpuMsPerTick": 0.1395
+   },
+   "deltaKd": 0.289,
+   "ci95": [
+    0.125,
+    0.473
+   ],
+   "verdict": "improved"
+  },
+  {
+   "weapon": "s3-blaster-short",
+   "pairs": 10,
+   "base": {
+    "kills": 31,
+    "deaths": 48,
+    "kd": 0.646,
+    "wins": 1,
+    "hitRate": 0.677,
+    "cpuMsPerTick": 0.1925
+   },
+   "cand": {
+    "kills": 31,
+    "deaths": 45,
+    "kd": 0.689,
+    "wins": 3,
+    "hitRate": 0.697,
+    "cpuMsPerTick": 0.2019
+   },
+   "deltaKd": 0.043,
+   "ci95": [
+    -0.208,
+    0.344
+   ],
+   "verdict": "inconclusive"
+  },
+  {
+   "weapon": "s3-slosher-diffusion",
+   "pairs": 10,
+   "base": {
+    "kills": 31,
+    "deaths": 48,
+    "kd": 0.646,
+    "wins": 1,
+    "hitRate": 0.613,
+    "cpuMsPerTick": 0.1874
+   },
+   "cand": {
+    "kills": 33,
+    "deaths": 45,
+    "kd": 0.733,
+    "wins": 4,
+    "hitRate": 0.702,
+    "cpuMsPerTick": 0.1922
+   },
+   "deltaKd": 0.087,
+   "ci95": [
+    -0.146,
+    0.391
+   ],
+   "verdict": "inconclusive"
+  },
+  {
+   "weapon": "splatling",
+   "pairs": 10,
+   "base": {
+    "kills": 30,
+    "deaths": 45,
+    "kd": 0.667,
+    "wins": 2,
+    "hitRate": 0.246,
+    "cpuMsPerTick": 0.1894
+   },
+   "cand": {
+    "kills": 34,
+    "deaths": 48,
+    "kd": 0.708,
+    "wins": 1,
+    "hitRate": 0.245,
+    "cpuMsPerTick": 0.1863
+   },
+   "deltaKd": 0.042,
+   "ci95": [
+    -0.327,
+    0.312
+   ],
+   "verdict": "inconclusive"
+  },
+  {
+   "weapon": "s3-roller-wide",
+   "pairs": 10,
+   "base": {
+    "kills": 33,
+    "deaths": 48,
+    "kd": 0.688,
+    "wins": 2,
+    "hitRate": 0.679,
+    "cpuMsPerTick": 0.1357
+   },
+   "cand": {
+    "kills": 34,
+    "deaths": 47,
+    "kd": 0.723,
+    "wins": 2,
+    "hitRate": 0.685,
+    "cpuMsPerTick": 0.1375
+   },
+   "deltaKd": 0.036,
+   "ci95": [
+    -0.113,
+    0.182
+   ],
+   "verdict": "inconclusive"
+  },
+  {
+   "weapon": "s3-shelter-focus",
+   "pairs": 10,
+   "base": {
+    "kills": 34,
+    "deaths": 48,
+    "kd": 0.708,
+    "wins": 1,
+    "hitRate": 0.629,
+    "cpuMsPerTick": 0.1089
+   },
+   "cand": {
+    "kills": 38,
+    "deaths": 43,
+    "kd": 0.884,
+    "wins": 5,
+    "hitRate": 0.655,
+    "cpuMsPerTick": 0.1165
+   },
+   "deltaKd": 0.175,
+   "ci95": [
+    -0.034,
+    0.404
+   ],
+   "verdict": "inconclusive"
+  },
+  {
+   "weapon": "s3-shooter-first",
+   "pairs": 10,
+   "base": {
+    "kills": 32,
+    "deaths": 45,
+    "kd": 0.711,
+    "wins": 1,
+    "hitRate": 0.426,
+    "cpuMsPerTick": 0.1717
+   },
+   "cand": {
+    "kills": 32,
+    "deaths": 45,
+    "kd": 0.711,
+    "wins": 1,
+    "hitRate": 0.426,
+    "cpuMsPerTick": 0.1545
+   },
+   "deltaKd": 0,
+   "ci95": [
+    0,
+    0
+   ],
+   "verdict": "inconclusive"
+  },
+  {
+   "weapon": "s3-blaster-precision",
+   "pairs": 10,
+   "base": {
+    "kills": 33,
+    "deaths": 46,
+    "kd": 0.717,
+    "wins": 3,
+    "hitRate": 0.527,
+    "cpuMsPerTick": 0.1422
+   },
+   "cand": {
+    "kills": 33,
+    "deaths": 47,
+    "kd": 0.702,
+    "wins": 2,
+    "hitRate": 0.547,
+    "cpuMsPerTick": 0.1498
+   },
+   "deltaKd": -0.015,
+   "ci95": [
+    -0.231,
+    0.184
+   ],
+   "verdict": "inconclusive"
+  },
+  {
+   "weapon": "dualies",
+   "pairs": 10,
+   "base": {
+    "kills": 32,
+    "deaths": 44,
+    "kd": 0.727,
+    "wins": 2,
+    "hitRate": 0.579,
+    "cpuMsPerTick": 0.1184
+   },
+   "cand": {
+    "kills": 32,
+    "deaths": 44,
+    "kd": 0.727,
+    "wins": 2,
+    "hitRate": 0.579,
+    "cpuMsPerTick": 0.1185
+   },
+   "deltaKd": 0,
+   "ci95": [
+    0,
+    0
+   ],
+   "verdict": "inconclusive"
+  },
+  {
+   "weapon": "s3-blaster-light",
+   "pairs": 10,
+   "base": {
+    "kills": 35,
+    "deaths": 47,
+    "kd": 0.745,
+    "wins": 2,
+    "hitRate": 0.655,
+    "cpuMsPerTick": 0.1433
+   },
+   "cand": {
+    "kills": 36,
+    "deaths": 46,
+    "kd": 0.783,
+    "wins": 3,
+    "hitRate": 0.577,
+    "cpuMsPerTick": 0.1503
+   },
+   "deltaKd": 0.038,
+   "ci95": [
+    -0.106,
+    0.166
+   ],
+   "verdict": "inconclusive"
+  },
+  {
+   "weapon": "blaster",
+   "pairs": 10,
+   "base": {
+    "kills": 33,
+    "deaths": 44,
+    "kd": 0.75,
+    "wins": 3,
+    "hitRate": 0.628,
+    "cpuMsPerTick": 0.191
+   },
+   "cand": {
+    "kills": 41,
+    "deaths": 41,
+    "kd": 1,
+    "wins": 5,
+    "hitRate": 0.699,
+    "cpuMsPerTick": 0.2018
+   },
+   "deltaKd": 0.25,
+   "ci95": [
+    -0.003,
+    0.503
+   ],
+   "verdict": "inconclusive"
+  },
+  {
+   "weapon": "s3-shooter-heavy",
+   "pairs": 10,
+   "base": {
+    "kills": 36,
+    "deaths": 47,
+    "kd": 0.766,
+    "wins": 2,
+    "hitRate": 0.466,
+    "cpuMsPerTick": 0.1313
+   },
+   "cand": {
+    "kills": 36,
+    "deaths": 47,
+    "kd": 0.766,
+    "wins": 2,
+    "hitRate": 0.466,
+    "cpuMsPerTick": 0.1289
+   },
+   "deltaKd": 0,
+   "ci95": [
+    0,
+    0
+   ],
+   "verdict": "inconclusive"
+  },
+  {
+   "weapon": "s3-brush-heavy",
+   "pairs": 10,
+   "base": {
+    "kills": 34,
+    "deaths": 44,
+    "kd": 0.773,
+    "wins": 5,
+    "hitRate": 0.547,
+    "cpuMsPerTick": 0.1729
+   },
+   "cand": {
+    "kills": 34,
+    "deaths": 46,
+    "kd": 0.739,
+    "wins": 2,
+    "hitRate": 0.647,
+    "cpuMsPerTick": 0.1687
+   },
+   "deltaKd": -0.034,
+   "ci95": [
+    -0.355,
+    0.238
+   ],
+   "verdict": "inconclusive"
+  },
+  {
+   "weapon": "slosher",
+   "pairs": 10,
+   "base": {
+    "kills": 35,
+    "deaths": 45,
+    "kd": 0.778,
+    "wins": 3,
+    "hitRate": 0.579,
+    "cpuMsPerTick": 0.168
+   },
+   "cand": {
+    "kills": 34,
+    "deaths": 47,
+    "kd": 0.723,
+    "wins": 2,
+    "hitRate": 0.578,
+    "cpuMsPerTick": 0.1666
+   },
+   "deltaKd": -0.054,
+   "ci95": [
+    -0.267,
+    0.074
+   ],
+   "verdict": "inconclusive"
+  },
+  {
+   "weapon": "s3-maneuver-stepper",
+   "pairs": 10,
+   "base": {
+    "kills": 35,
+    "deaths": 45,
+    "kd": 0.778,
+    "wins": 4,
+    "hitRate": 0.49,
+    "cpuMsPerTick": 0.1773
+   },
+   "cand": {
+    "kills": 35,
+    "deaths": 45,
+    "kd": 0.778,
+    "wins": 4,
+    "hitRate": 0.49,
+    "cpuMsPerTick": 0.1773
+   },
+   "deltaKd": 0,
+   "ci95": [
+    0,
+    0
+   ],
+   "verdict": "inconclusive"
+  },
+  {
+   "weapon": "s3-maneuver-long",
+   "pairs": 10,
+   "base": {
+    "kills": 35,
+    "deaths": 45,
+    "kd": 0.778,
+    "wins": 4,
+    "hitRate": 0.383,
+    "cpuMsPerTick": 0.2153
+   },
+   "cand": {
+    "kills": 35,
+    "deaths": 45,
+    "kd": 0.778,
+    "wins": 4,
+    "hitRate": 0.383,
+    "cpuMsPerTick": 0.207
+   },
+   "deltaKd": 0,
+   "ci95": [
+    0,
+    0
+   ],
+   "verdict": "inconclusive"
+  },
+  {
+   "weapon": "s3-brush-mini",
+   "pairs": 10,
+   "base": {
+    "kills": 36,
+    "deaths": 46,
+    "kd": 0.783,
+    "wins": 2,
+    "hitRate": 0.542,
+    "cpuMsPerTick": 0.1325
+   },
+   "cand": {
+    "kills": 41,
+    "deaths": 48,
+    "kd": 0.854,
+    "wins": 2,
+    "hitRate": 0.608,
+    "cpuMsPerTick": 0.1337
+   },
+   "deltaKd": 0.072,
+   "ci95": [
+    -0.144,
+    0.292
+   ],
+   "verdict": "inconclusive"
+  },
+  {
+   "weapon": "s3-slosher-double",
+   "pairs": 10,
+   "base": {
+    "kills": 36,
+    "deaths": 46,
+    "kd": 0.783,
+    "wins": 3,
+    "hitRate": 0.727,
+    "cpuMsPerTick": 0.1223
+   },
+   "cand": {
+    "kills": 31,
+    "deaths": 47,
+    "kd": 0.66,
+    "wins": 2,
+    "hitRate": 0.724,
+    "cpuMsPerTick": 0.1216
+   },
+   "deltaKd": -0.123,
+   "ci95": [
+    -0.289,
+    0.047
+   ],
+   "verdict": "inconclusive"
+  },
+  {
+   "weapon": "s3-shooter-short",
+   "pairs": 10,
+   "base": {
+    "kills": 37,
+    "deaths": 47,
+    "kd": 0.787,
+    "wins": 3,
+    "hitRate": 0.497,
+    "cpuMsPerTick": 0.1389
+   },
+   "cand": {
+    "kills": 37,
+    "deaths": 47,
+    "kd": 0.787,
+    "wins": 3,
+    "hitRate": 0.497,
+    "cpuMsPerTick": 0.1383
+   },
+   "deltaKd": 0,
+   "ci95": [
+    0,
+    0
+   ],
+   "verdict": "inconclusive"
+  },
+  {
+   "weapon": "s3-roller-hunter",
+   "pairs": 10,
+   "base": {
+    "kills": 35,
+    "deaths": 44,
+    "kd": 0.795,
+    "wins": 3,
+    "hitRate": 0.594,
+    "cpuMsPerTick": 0.1287
+   },
+   "cand": {
+    "kills": 37,
+    "deaths": 39,
+    "kd": 0.949,
+    "wins": 4,
+    "hitRate": 0.609,
+    "cpuMsPerTick": 0.1138
+   },
+   "deltaKd": 0.153,
+   "ci95": [
+    0,
+    0.563
+   ],
+   "verdict": "inconclusive"
+  },
+  {
+   "weapon": "s3-shooter-quickmiddle",
+   "pairs": 10,
+   "base": {
+    "kills": 36,
+    "deaths": 45,
+    "kd": 0.8,
+    "wins": 4,
+    "hitRate": 0.452,
+    "cpuMsPerTick": 0.2038
+   },
+   "cand": {
+    "kills": 36,
+    "deaths": 45,
+    "kd": 0.8,
+    "wins": 4,
+    "hitRate": 0.452,
+    "cpuMsPerTick": 0.1996
+   },
+   "deltaKd": 0,
+   "ci95": [
+    0,
+    0
+   ],
+   "verdict": "inconclusive"
+  },
+  {
+   "weapon": "s3-shooter-precision",
+   "pairs": 10,
+   "base": {
+    "kills": 38,
+    "deaths": 46,
+    "kd": 0.826,
+    "wins": 3,
+    "hitRate": 0.571,
+    "cpuMsPerTick": 0.1407
+   },
+   "cand": {
+    "kills": 38,
+    "deaths": 46,
+    "kd": 0.826,
+    "wins": 3,
+    "hitRate": 0.571,
+    "cpuMsPerTick": 0.1308
+   },
+   "deltaKd": 0,
+   "ci95": [
+    0,
+    0
+   ],
+   "verdict": "inconclusive"
+  },
+  {
+   "weapon": "roller",
+   "pairs": 10,
+   "base": {
+    "kills": 38,
+    "deaths": 46,
+    "kd": 0.826,
+    "wins": 3,
+    "hitRate": 0.867,
+    "cpuMsPerTick": 0.1804
+   },
+   "cand": {
+    "kills": 36,
+    "deaths": 47,
+    "kd": 0.766,
+    "wins": 3,
+    "hitRate": 0.804,
+    "cpuMsPerTick": 0.1819
+   },
+   "deltaKd": -0.06,
+   "ci95": [
+    -0.369,
+    0.199
+   ],
+   "verdict": "inconclusive"
+  },
+  {
+   "weapon": "s3-blaster-lightshort",
+   "pairs": 10,
+   "base": {
+    "kills": 38,
+    "deaths": 45,
+    "kd": 0.844,
+    "wins": 4,
+    "hitRate": 0.636,
+    "cpuMsPerTick": 0.2138
+   },
+   "cand": {
+    "kills": 36,
+    "deaths": 46,
+    "kd": 0.783,
+    "wins": 3,
+    "hitRate": 0.622,
+    "cpuMsPerTick": 0.2145
+   },
+   "deltaKd": -0.062,
+   "ci95": [
+    -0.367,
+    0.199
+   ],
+   "verdict": "inconclusive"
+  },
+  {
+   "weapon": "s3-shooter-quicklong",
+   "pairs": 10,
+   "base": {
+    "kills": 39,
+    "deaths": 45,
+    "kd": 0.867,
+    "wins": 5,
+    "hitRate": 0.554,
+    "cpuMsPerTick": 0.1247
+   },
+   "cand": {
+    "kills": 39,
+    "deaths": 45,
+    "kd": 0.867,
+    "wins": 5,
+    "hitRate": 0.554,
+    "cpuMsPerTick": 0.1291
+   },
+   "deltaKd": 0,
+   "ci95": [
+    0,
+    0
+   ],
+   "verdict": "inconclusive"
+  },
+  {
+   "weapon": "s3-shooter-flash",
+   "pairs": 10,
+   "base": {
+    "kills": 40,
+    "deaths": 45,
+    "kd": 0.889,
+    "wins": 5,
+    "hitRate": 0.5,
+    "cpuMsPerTick": 0.1739
+   },
+   "cand": {
+    "kills": 40,
+    "deaths": 45,
+    "kd": 0.889,
+    "wins": 5,
+    "hitRate": 0.5,
+    "cpuMsPerTick": 0.1712
+   },
+   "deltaKd": 0,
+   "ci95": [
+    0,
+    0
+   ],
+   "verdict": "inconclusive"
+  },
+  {
+   "weapon": "s3-charger-light",
+   "pairs": 10,
+   "base": {
+    "kills": 40,
+    "deaths": 43,
+    "kd": 0.93,
+    "wins": 5,
+    "hitRate": 0.658,
+    "cpuMsPerTick": 0.1463
+   },
+   "cand": {
+    "kills": 40,
+    "deaths": 42,
+    "kd": 0.952,
+    "wins": 5,
+    "hitRate": 0.658,
+    "cpuMsPerTick": 0.1489
+   },
+   "deltaKd": 0.022,
+   "ci95": [
+    0,
+    0.091
+   ],
+   "verdict": "inconclusive"
+  },
+  {
+   "weapon": "s3-maneuver-short",
+   "pairs": 10,
+   "base": {
+    "kills": 41,
+    "deaths": 44,
+    "kd": 0.932,
+    "wins": 4,
+    "hitRate": 0.497,
+    "cpuMsPerTick": 0.1402
+   },
+   "cand": {
+    "kills": 41,
+    "deaths": 44,
+    "kd": 0.932,
+    "wins": 4,
+    "hitRate": 0.497,
+    "cpuMsPerTick": 0.1561
+   },
+   "deltaKd": 0,
+   "ci95": [
+    0,
+    0
+   ],
+   "verdict": "inconclusive"
+  },
+  {
+   "weapon": "s3-spinner-quick",
+   "pairs": 10,
+   "base": {
+    "kills": 41,
+    "deaths": 44,
+    "kd": 0.932,
+    "wins": 5,
+    "hitRate": 0.31,
+    "cpuMsPerTick": 0.1877
+   },
+   "cand": {
+    "kills": 37,
+    "deaths": 46,
+    "kd": 0.804,
+    "wins": 4,
+    "hitRate": 0.346,
+    "cpuMsPerTick": 0.177
+   },
+   "deltaKd": -0.127,
+   "ci95": [
+    -0.371,
+    0.106
+   ],
+   "verdict": "inconclusive"
+  },
+  {
+   "weapon": "s3-shooter-triplemiddle",
+   "pairs": 10,
+   "base": {
+    "kills": 42,
+    "deaths": 45,
+    "kd": 0.933,
+    "wins": 3,
+    "hitRate": 0.396,
+    "cpuMsPerTick": 0.1933
+   },
+   "cand": {
+    "kills": 42,
+    "deaths": 45,
+    "kd": 0.933,
+    "wins": 3,
+    "hitRate": 0.396,
+    "cpuMsPerTick": 0.1914
+   },
+   "deltaKd": 0,
+   "ci95": [
+    0,
+    0
+   ],
+   "verdict": "inconclusive"
+  },
+  {
+   "weapon": "s3-shooter-triplequick",
+   "pairs": 10,
+   "base": {
+    "kills": 39,
+    "deaths": 41,
+    "kd": 0.951,
+    "wins": 5,
+    "hitRate": 0.467,
+    "cpuMsPerTick": 0.1283
+   },
+   "cand": {
+    "kills": 39,
+    "deaths": 41,
+    "kd": 0.951,
+    "wins": 5,
+    "hitRate": 0.467,
+    "cpuMsPerTick": 0.1272
+   },
+   "deltaKd": 0,
+   "ci95": [
+    0,
+    0
+   ],
+   "verdict": "inconclusive"
+  },
+  {
+   "weapon": "s3-roller-compact",
+   "pairs": 10,
+   "base": {
+    "kills": 40,
+    "deaths": 41,
+    "kd": 0.976,
+    "wins": 5,
+    "hitRate": 0.654,
+    "cpuMsPerTick": 0.1867
+   },
+   "cand": {
+    "kills": 44,
+    "deaths": 39,
+    "kd": 1.128,
+    "wins": 6,
+    "hitRate": 0.717,
+    "cpuMsPerTick": 0.1776
+   },
+   "deltaKd": 0.153,
+   "ci95": [
+    -0.153,
+    0.445
+   ],
+   "verdict": "inconclusive"
+  },
+  {
+   "weapon": "s3-brush-normal",
+   "pairs": 10,
+   "base": {
+    "kills": 43,
+    "deaths": 41,
+    "kd": 1.049,
+    "wins": 5,
+    "hitRate": 0.674,
+    "cpuMsPerTick": 0.201
+   },
+   "cand": {
+    "kills": 43,
+    "deaths": 43,
+    "kd": 1,
+    "wins": 6,
+    "hitRate": 0.663,
+    "cpuMsPerTick": 0.1845
+   },
+   "deltaKd": -0.049,
+   "ci95": [
+    -0.432,
+    0.318
+   ],
+   "verdict": "inconclusive"
+  },
+  {
+   "weapon": "s3-shooter-blaze",
+   "pairs": 10,
+   "base": {
+    "kills": 44,
+    "deaths": 41,
+    "kd": 1.073,
+    "wins": 7,
+    "hitRate": 0.498,
+    "cpuMsPerTick": 0.2037
+   },
+   "cand": {
+    "kills": 44,
+    "deaths": 41,
+    "kd": 1.073,
+    "wins": 7,
+    "hitRate": 0.498,
+    "cpuMsPerTick": 0.1981
+   },
+   "deltaKd": 0,
+   "ci95": [
+    0,
+    0
+   ],
+   "verdict": "inconclusive"
+  },
+  {
+   "weapon": "s3-shelter-compact",
+   "pairs": 10,
+   "base": {
+    "kills": 42,
+    "deaths": 39,
+    "kd": 1.077,
+    "wins": 5,
+    "hitRate": 0.768,
+    "cpuMsPerTick": 0.1509
+   },
+   "cand": {
+    "kills": 37,
+    "deaths": 43,
+    "kd": 0.86,
+    "wins": 4,
+    "hitRate": 0.798,
+    "cpuMsPerTick": 0.1417
+   },
+   "deltaKd": -0.216,
+   "ci95": [
+    -0.576,
+    0.082
+   ],
+   "verdict": "inconclusive"
+  },
+  {
+   "weapon": "s3-shelter-normal",
+   "pairs": 10,
+   "base": {
+    "kills": 41,
+    "deaths": 38,
+    "kd": 1.079,
+    "wins": 5,
+    "hitRate": 0.76,
+    "cpuMsPerTick": 0.1666
+   },
+   "cand": {
+    "kills": 47,
+    "deaths": 39,
+    "kd": 1.205,
+    "wins": 7,
+    "hitRate": 0.865,
+    "cpuMsPerTick": 0.1575
+   },
+   "deltaKd": 0.126,
+   "ci95": [
+    -0.442,
+    0.542
+   ],
+   "verdict": "inconclusive"
+  },
+  {
+   "weapon": "s3-maneuver-gallon",
+   "pairs": 10,
+   "base": {
+    "kills": 41,
+    "deaths": 37,
+    "kd": 1.108,
+    "wins": 6,
+    "hitRate": 0.478,
+    "cpuMsPerTick": 0.1985
+   },
+   "cand": {
+    "kills": 41,
+    "deaths": 37,
+    "kd": 1.108,
+    "wins": 6,
+    "hitRate": 0.478,
+    "cpuMsPerTick": 0.1859
+   },
+   "deltaKd": 0,
+   "ci95": [
+    0,
+    0
+   ],
+   "verdict": "inconclusive"
+  },
+  {
+   "weapon": "s3-shooter-gravity",
+   "pairs": 10,
+   "base": {
+    "kills": 44,
+    "deaths": 38,
+    "kd": 1.158,
+    "wins": 6,
+    "hitRate": 0.558,
+    "cpuMsPerTick": 0.2073
+   },
+   "cand": {
+    "kills": 44,
+    "deaths": 38,
+    "kd": 1.158,
+    "wins": 6,
+    "hitRate": 0.558,
+    "cpuMsPerTick": 0.196
+   },
+   "deltaKd": 0,
+   "ci95": [
+    0,
+    0
+   ],
+   "verdict": "inconclusive"
+  },
+  {
+   "weapon": "s3-shooter-expert",
+   "pairs": 10,
+   "base": {
+    "kills": 44,
+    "deaths": 37,
+    "kd": 1.189,
+    "wins": 7,
+    "hitRate": 0.409,
+    "cpuMsPerTick": 0.1378
+   },
+   "cand": {
+    "kills": 44,
+    "deaths": 37,
+    "kd": 1.189,
+    "wins": 7,
+    "hitRate": 0.409,
+    "cpuMsPerTick": 0.1313
+   },
+   "deltaKd": 0,
+   "ci95": [
+    0,
+    0
+   ],
+   "verdict": "inconclusive"
+  },
+  {
+   "weapon": "shooter",
+   "pairs": 10,
+   "base": {
+    "kills": 44,
+    "deaths": 36,
+    "kd": 1.222,
+    "wins": 6,
+    "hitRate": 0.563,
+    "cpuMsPerTick": 0.2026
+   },
+   "cand": {
+    "kills": 44,
+    "deaths": 36,
+    "kd": 1.222,
+    "wins": 6,
+    "hitRate": 0.563,
+    "cpuMsPerTick": 0.1956
+   },
+   "deltaKd": 0,
+   "ci95": [
+    0,
+    0
+   ],
+   "verdict": "inconclusive"
+  }
+ ]
+}

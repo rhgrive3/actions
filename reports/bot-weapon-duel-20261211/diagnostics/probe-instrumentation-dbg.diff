@@ -1,0 +1,28 @@
+--- /home/user/snap-g1/patches/splatoon3/runtime/bot-ai-splatana.mjs	2026-12-11 01:32:11.353902670 +0000
++++ /home/user/probe3/patches/splatoon3/runtime/bot-ai-splatana.mjs	2026-12-11 01:34:33.711787347 +0000
+@@ -837,6 +837,7 @@
+   );
+ 
+   // Out-of-combat / target-lost handling
++  if (!canFight) brain._dbgS = { plan: 'nofight', vis: enemyVisible?1:0, react: Math.round((brain.react||0)*100)/100, ink: Math.round(inkFrac*100), dist: Math.round(dist*10)/10 };
+   if (!canFight) {
+     st.inStepBand = false;
+     st.inHorizBand = false;
+@@ -961,6 +962,7 @@
+   }
+ 
+   st.plan = plan;
++  brain._dbgS = { plan, react: Math.round((brain.react||0)*100)/100 };
+ 
+   if (profile.archetype === 'lite' && (wr.charging || plan === 'step_slash' || plan === 'charge_slash')) {
+     brain.dodgeCd = Math.max(Number.isFinite(brain.dodgeCd) ? brain.dodgeCd : 0, 0.25);
+--- /home/user/snap-g1/patches/splatoon3/runtime/bot-weak-weapon-combat.mjs	2026-12-11 01:32:11.355309154 +0000
++++ /home/user/probe3/patches/splatoon3/runtime/bot-weak-weapon-combat.mjs	2026-12-11 01:34:33.712219998 +0000
+@@ -335,6 +335,7 @@
+       Math.abs(dyVal) >= 0.9
+     );
+   ctx.preserveMove = navOwnsMove;
++  brain._dbgW = { nav: navOwnsMove ? 1 : 0, managed: managedInCombat ? 1 : 0, t: (brain._dbgTick = (brain._dbgTick||0)+1) };
+   let dispatchMove = move;
+   if (navOwnsMove && move) {
+     _scratchMove.x = move.x; _scratchMove.y = move.y; _scratchMove.z = move.z;

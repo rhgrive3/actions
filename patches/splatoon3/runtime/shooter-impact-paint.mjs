@@ -81,3 +81,21 @@ export function withShooterImpactPaint(game, projectile, hit, weapon, callback) 
   };
   try { return callback(); } finally { paint.splat = native; }
 }
+
+// Match the existing native InkFlight angle/height selector for source-backed
+// catalogue Shooter floor contacts. The 1.5/10 height defaults are the existing
+// INKWAVE model (inkFlight.js), not a newly established retail formula.
+export function catalogShooterFloorDepth(paint, angle, phase, dropHeight) {
+  const fields=[paint?.DepthScaleMax,paint?.DepthScaleMin,
+    paint?.DepthScaleMaxBreakFree,paint?.DepthScaleMinBreakFree];
+  if(!fields.every(v=>Number.isFinite(v)&&v>0) ||
+    !Number.isFinite(angle)||!Number.isFinite(dropHeight)||![0,1,2].includes(phase))return null;
+  const lo=paint.DegreeUseDepthScaleMax??SHOOTER_PARAMTABLE_DEFAULTS.degreeUseDepthScaleMax;
+  const hi=paint.DegreeUseDepthScaleMin??SHOOTER_PARAMTABLE_DEFAULTS.degreeUseDepthScaleMin;
+  const hLo=paint.HeightUseDepthScaleMaxBreakFree??1.5;
+  const hHi=paint.HeightUseDepthScaleMinBreakFree??10;
+  if(![lo,hi,hLo,hHi].every(Number.isFinite)||!(hi>lo)||!(hHi>hLo))return null;
+  const high=phase===0?fields[0]:fields[2];
+  const low=phase===0?fields[1]:lerp(fields[1],fields[3],clamp01((dropHeight-hLo)/(hHi-hLo)));
+  return lerp(high,low,clamp01((angle-lo)/(hi-lo)));
+}

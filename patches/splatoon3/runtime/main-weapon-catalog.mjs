@@ -13,6 +13,7 @@ import { constrainMuzzle } from './camera-aim-controls.mjs';
 import { showDetachedCanopy, retireDetachedCanopy } from './brella-canopy-visual.mjs';
 import { catalogSplashDropSpec, catalogPaintEllipse, catalogFractionalSplashCount, catalogSplashFirst, catalogSplashNearestSlot, catalogSplashRadius } from './catalog-splash-paint.mjs';
 import { paintSlosherNearest } from './slosher-nearest-paint.mjs';
+import { catalogShooterFloorDepth } from './shooter-impact-paint.mjs';
 import { slosherIntermediateSpec } from './slosher-intermediate-paint.mjs';
 import { catalogFieldUnitCanDamage, catalogFlickSourceDamage } from './catalog-flick-damage.mjs';
 import { catalogDepletionPayment, catalogDepletedUnitCount,
@@ -1249,7 +1250,7 @@ export function installMainWeaponCatalogRuntime(api, profile) {
     }
     return Math.max(0,amount);
   }
-  function impactPaint(p,hitNormal=null) {
+  function impactPaint(p,hitNormal=null,hitPoint=p.pos) {
     const d=p.catalog.descriptor;
     const q=(d.key==='slosh'&&p.catalog.index>0&&d.b.AfterPaintParam)?d.b.AfterPaintParam:(d.b.PaintParam||{});
     const distance=Math.hypot(p.pos.x-p.start.x,p.pos.z-p.start.z);
@@ -1268,6 +1269,19 @@ export function installMainWeaponCatalogRuntime(api, profile) {
         const sinA=hitNormal?Math.abs(p.vel.dot(hitNormal))/speed:Math.abs(p.vel.y)/speed;
         const deg=Math.asin(clamp(sinA,0,1))*180/Math.PI;
         depth=lerp(q.DepthScaleMax,q.DepthScaleMin,clamp(deg/q.PaintDegreeMax,0,1))*factor;
+      }
+    }
+    // Shooter PaintParam uses DegreeUseDepthScale* (often sparse/defaulted),
+    // not the unrelated PaintDegreeMax field used by the generic path above.
+    // Restrict this correction to source-backed floor impacts, preserving
+    // other weapon families, wall stamps, width, flight and splash counts.
+    if(p.catalog.r.family==='shooter'&&hitNormal?.y>=.5){
+      const speed=p.vel.length();
+      if(speed>EPS){
+        const angle=Math.asin(clamp(Math.abs(p.vel.dot(hitNormal))/speed))*180/Math.PI;
+        const height=Math.max(0,(p.catalog.peakY??p.start.y)-hitPoint.y);
+        const corrected=catalogShooterFloorDepth(q,angle,p.catalog.phase,height);
+        if(corrected!==null)depth=corrected*factor;
       }
     }
     const out=p.catalog.impactFootprint||=( {width:0,depth:0} );
@@ -1354,6 +1368,7 @@ export function installMainWeaponCatalogRuntime(api, profile) {
     let distance=p.prev.distanceTo(p.pos);
     s.travel+=distance;
     if(s.travel>s.range) { const f=clamp((s.range-before)/(s.travel-before));p.pos.lerpVectors(p.prev,p.pos,f);s.travel=s.range;distance=p.prev.distanceTo(p.pos); }
+    if(s.r.family==='shooter')s.peakY=Math.max(s.peakY??p.start.y,p.prev.y,p.pos.y);
     return distance;
   }
   // Decode all native catalogue projectile modes. The complete private
@@ -1464,7 +1479,7 @@ export function installMainWeaponCatalogRuntime(api, profile) {
       updateCatalogVisual(p);return false;
     }
     if(p.ghost)return true;
-    const footprint=impactPaint(p,h.normal);
+    const footprint=impactPaint(p,h.normal,at);
     paint(p.owner,at,footprint.width,footprint.depth,_impactHorizDir.copy(p.vel).setY(0).normalize(),h.face,mainInkFootprint(r));
     if((r.family==='roller'||r.family==='brush'||r.family==='slosher')&&
        (p.owner?.isLocal||!G.camera?.position||G.camera.position.distanceToSquared(at)<625))

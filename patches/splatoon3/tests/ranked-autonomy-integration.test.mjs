@@ -283,7 +283,10 @@ test('native Rainmaker bots charge, shoot, and reach a checkpoint on a clear lan
 
 for (const mapId of ['tidewater', 'kelpline']) test(`${mapId}: native Clam Blitz bots collect clams, form and throw a Power Clam, then score`, () => {
   const match = start('clams', { mapId }), seen = metrics();
-  step(match, 60 * 60, seen);
+  // A 60 s window was seed luck: on e475f0d, 5 of 24 seeds (12 per map) formed
+  // Power Clams yet threw none in 60 s, while all 24 threw and scored within
+  // 120 s. Stop as soon as the full collect -> throw -> score chain is observed.
+  step(match, 120 * 60, seen, state => state.clamThrows > 0 && state.clamScoringEvents > 0);
   const scoredPoints = match.ranked.rule.state.scoredPoints.reduce((sum, value) => sum + value, 0);
   const scoreCountsDropped = match.ranked.counts.some(value => value < 100);
   finish(match);

@@ -21,6 +21,7 @@
 import { specialAllowsMain } from './bot-special-movement.mjs';
 import { getWeaponTurfOverride } from './bot-ai-weapon-turf-overrides.mjs';
 import * as turfPaint from './bot-turf-paint.mjs';
+import { botNoteThreat, botThreatReach } from './bot-engagement.mjs';
 
 const GOLDEN_ANGLE = 2.399963229728653;
 
@@ -1686,6 +1687,80 @@ function writeAimOut(brain, idealYaw, idealPitch, wantYaw, wantPitch, blend) {
   return out;
 }
 
+// Anchor chargers (2026-12-11, weak-weapon combat follow-up): lane watch.
+// When the target breaks line of sight, bots.js walks to its last seen spot (path to
+// lastSeenPos) and the charger meets the enemy at the corner uncharged: in the 1v1
+// duel baseline (scripts/benchmarks/bot-duel-1v1.mjs, depot, main 7a502bf) these
+// weapons took a median 1.0-1.6 s from contact to their first shot (Splattershot
+// 0.1-0.3 s) and the opponent struck first in 27-28 of 30 deaths each. A charger
+// player instead keeps a charge on the lane and lets the enemy come into the line.
+// Component ablation (8 seeds x both sides, every other change kept): removing this
+// lane watch cost Splat Charger -0.17 and Splatterscope -0.13 K/D. The other anchor
+// ideas tried with it (forced full charges, reach-based break-off, scope-rush and
+// reaction-dive gating) did not help or hurt and were dropped; see
+// reports/inkwave-bot-weapon-duel-20261211.md.
+export const ANCHOR_CHARGER_IDS = Object.freeze(new Set([
+  'charger',
+  'charger_scope',
+  's3-charger-normalscope',
+  's3-charger-long',
+  's3-charger-longscope',
+  's3-charger-pencil',
+]));
+// The target stays assigned for 2.5 s after LOS breaks (bots.js _perceive).
+const ANCHOR_HOLD_MAX_LOST = 2.4;
+// Enough ink to finish a full charge (E-liter full charge costs 25%).
+const ANCHOR_HOLD_MIN_INK = 0.3;
+
+/**
+ * Lane watch: the target broke line of sight a moment ago. Hold (or build) a full
+ * charge aimed at the last seen spot instead of walking into the corner. Uses only
+ * lastSeenPos (ctx.dist/dx/dz come from the ghost), timers and own state.
+ */
+export function chargerAnchorHoldWanted(brain, actor, ctx) {
+  if (!brain || !actor || !ctx || !ANCHOR_CHARGER_IDS.has(actor.weapon?.id)) return false;
+  if (!brain.target || !brain.hasLastSeen) return false;
+  if ((brain.seeTimer || 0) > 1 + 1e-9) return false;
+  if ((brain.lostTimer || 0) > ANCHOR_HOLD_MAX_LOST) return false;
+  const wr = actor.weaponRunner;
+  if (!wr || actor.climbing || actor.alive === false) return false;
+  if ((wr.catalogState?.rounds || 0) > 0) return false;
+  const inkFrac = Number.isFinite(ctx.inkFrac) ? ctx.inkFrac : 0;
+  if (!wr.charging && inkFrac < ANCHOR_HOLD_MIN_INK) return false;
+  if (wr.charging && inkFrac <= 0.06) return false;
+  const dist = Number.isFinite(ctx.dist) ? ctx.dist : 0;
+  const reach = REAL_CHARGER_REACH[actor.weapon.id] || actor.weapon.rangeMax || 24;
+  return dist > 2.5 && dist <= reach * 1.05;
+}
+
+function applyChargerAnchorHold(brain, actor, dt, move, ctx, tuning) {
+  const it = actor.intent;
+  const wr = actor.weaponRunner;
+  it.squid = false;
+  it.fire = true;               // build the charge, then keep holding it
+  brain._weakChargeHold = 0;
+  const dist = Number.isFinite(ctx.dist) ? ctx.dist : 0;
+  const safeDist = Math.max(dist, 0.01);
+  const nx = (Number.isFinite(ctx.dx) ? ctx.dx : 0) / safeDist;
+  const nz = (Number.isFinite(ctx.dz) ? ctx.dz : 0) / safeDist;
+  if (move && typeof move.set === 'function') {
+    // Watch from outside the remembered weapon's reach; never step toward the corner.
+    const holdDist = Math.max(botThreatReach(brain) + 1.5, 8.0);
+    const nearWater = typeof brain._nearWater === 'function' && brain._nearWater(actor, 2.0);
+    const side = brain.strafeS || (((actor.id || 0) & 1) === 0 ? 0.4 : -0.4);
+    if (dist < holdDist && !nearWater) {
+      const mvx = -nx * 0.92 - nz * side * 0.3;
+      const mvz = -nz * 0.92 + nx * side * 0.3;
+      const ml = Math.hypot(mvx, mvz);
+      if (ml > 1e-4) move.set(mvx / ml, 0, mvz / ml);
+    } else {
+      move.set(-nz * side * 0.35, 0, nx * side * 0.35);
+    }
+    if (wr.charging && typeof move.multiplyScalar === 'function') move.multiplyScalar(Math.max(tuning.chargeMoveScale, 0.5));
+  }
+  return writeAimOut(brain, ctx.idealYaw, ctx.idealPitch, ctx.wantYaw, ctx.wantPitch, tuning.aimBlend);
+}
+
 /**
  * Charger-specific combat AI controller.
  * Drop-in compatible with `botWeakWeaponCombat` signature & contract.
@@ -1934,6 +2009,12 @@ export function applyChargerCombat(brain, G, actor, dt, move, ctx) {
   if (isPencil) { brain._pencilCombatHoldT = 0; brain._pencilCombatPaintPoint = null; brain._pencilCombatDischarged = false; }
 
   const clearLos = enemyVisible && (brain.seeTimer === undefined || brain.seeTimer > 1 + 1e-9);
+  const anchor = ANCHOR_CHARGER_IDS.has(w?.id);
+  // Remember the visible enemy weapon's reach for the lane watch (botThreatReach).
+  if (anchor) botNoteThreat(brain);
+  if (anchor && !clearLos && chargerAnchorHoldWanted(brain, actor, ctx)) {
+    return applyChargerAnchorHold(brain, actor, safeDt, move, ctx, tuning);
+  }
 
   // 2. Active engagement inside threat range
   if (clearLos && inThreatRange && inkFrac > 0.06) {
