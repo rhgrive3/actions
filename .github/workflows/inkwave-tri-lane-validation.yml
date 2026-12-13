@@ -1,0 +1,95 @@
+name: INKWAVE Tri-Stringer lane validation
+on:
+  push:
+    branches: [experiment/tri-stringer-lane-validation-20261214]
+    paths: ['.github/workflows/inkwave-tri-lane-validation.yml']
+permissions:
+  contents: read
+concurrency:
+  group: tri-lane-validation
+  cancel-in-progress: false
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 9168bcd0c8c0bcbc27fd51891268ca90af6e5bc6
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --experimental-vm-modules --test patches/splatoon3/tests/bot-ai-stringer.test.mjs patches/splatoon3/tests/bot-weak-weapon-engagement.test.mjs patches/splatoon3/tests/main-weapon-catalog.test.mjs
+  duel:
+    needs: unit
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        opponent: [s3-shooter-quickmiddle, shooter]
+    env:
+      OPPONENT: ${{ matrix.opponent }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 9168bcd0c8c0bcbc27fd51891268ca90af6e5bc6
+          path: cand
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 6e0051e987b00c20cd767c594ad7029b36989ce4
+          path: base
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Paired independent-seed duels and unchanged LACT/Drive controls
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          for leg in base cand; do
+            node "$leg/scripts/benchmarks/bot-duel-1v1.mjs" --repo "$leg" --weapons s3-stringer-normal,s3-stringer-short,s3-saber-lite --opponent "$OPPONENT" --no-sub-special --seeds 30211,30427,30913,42101,42703,42917,50113,50221,50639,50957 --max-seconds 180 --workers 4 --bare-check --out-json "out/$leg.json" --events-dir "out/events/$leg"
+          done
+          node cand/scripts/benchmarks/bot-duel-compare.mjs out/base.json out/cand.json --md out/compare.md --json out/compare.json
+          cat out/compare.md >> "$GITHUB_STEP_SUMMARY"
+          node --input-type=module -e 'import fs from "node:fs"; import assert from "node:assert/strict"; const a=JSON.parse(fs.readFileSync("out/base.json")).results,b=JSON.parse(fs.readFileSync("out/cand.json")).results; assert.equal(a.length,b.length);for(let i=0;i<a.length;i++){assert.equal(a[i].matchId,b[i].matchId);if(a[i].weapon!=="s3-stringer-normal")assert.equal(a[i].fingerprint,b[i].fingerprint,a[i].matchId);}console.log("non-target identity PASS");'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tri-lane-duel-${{ matrix.opponent }}
+          path: out/
+          retention-days: 14
+  turf:
+    needs: unit
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 9168bcd0c8c0bcbc27fd51891268ca90af6e5bc6
+          path: cand
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 6e0051e987b00c20cd767c594ad7029b36989ce4
+          path: base
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Mixed catalogue 4v4 same seed and roster
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          for leg in base cand; do
+            node "$leg/scripts/benchmarks/bot-validation-harness.mjs" --repo "$leg" --cohort catalog --split holdout --holdout-namespace tri-lane-validation-20261214 --appearances 8 --seconds 60 --workers 4 --out-json "out/$leg.json"
+          done
+          node --input-type=module -e 'import fs from "node:fs"; import assert from "node:assert/strict"; const a=JSON.parse(fs.readFileSync("out/base.json")).matches,b=JSON.parse(fs.readFileSync("out/cand.json")).matches;assert.equal(a.length,b.length); const stats=rows=>{let k=0,d=0,p=0,n=0;for(const m of rows)for(const x of m.actors){if(x.weaponId==="s3-stringer-normal"){k+=x.splats;d+=x.deaths;p+=x.engineStatsTurf;n++;}}assert.ok(n);return {n,k,d,kd:d?k/d:null,paint:p/n};};for(let i=0;i<a.length;i++)assert.deepEqual([a[i].taskId,a[i].seed,a[i].stageId,a[i].teams],[b[i].taskId,b[i].seed,b[i].stageId,b[i].teams]);const result={base:stats(a),candidate:stats(b)};fs.writeFileSync("out/compare.json",JSON.stringify(result,null,2));console.log(result);'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tri-lane-turf
+          path: out/
+          retention-days: 14
