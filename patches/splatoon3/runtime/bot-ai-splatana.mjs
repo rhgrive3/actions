@@ -1046,15 +1046,24 @@ export function applySplatanaCombat(brain, G, actor, dt, move, ctx) {
     const holdMax = Math.max(0.08, baseHoldMax + st.swingJitter * profile.holdJitter);
     const tightReleaseTol = plan === 'step_slash' ? 0.22 : Math.max(0.08, Math.atan2(0.75, safeDist));
 
+    // A held reservation is interpreted by the native saber runner as the
+    // next charge, whereas a released reservation replays a weak swing.
+    // When a confirmed distant target calls for a vertical slash, keep the
+    // existing reservation held (or reserve inside the native window).
+    // Never touch cooldown, pending melee, paid ink, or player inputs.
+    const reserveCharge = actor.weapon?.id === 's3-saber-lite' &&
+      plan === 'charge_slash' && !wr.charging && dist > profile.preferHorizCloseDist + profile.horizHyst &&
+      brain._perception?.visible === true && (brain.seeTimer || 0) > 1 + EPS &&
+      (wr.cooldown || 0) > EPS && (wr.cooldown || 0) <= profile.reserveWindow + EPS;
     if (cs?.pending || cs?.melee) {
-      it.fire = false;
+      it.fire = reserveCharge;
     } else if (!wr.charging) {
       if ((wr.cooldown || 0) <= EPS) {
         // Pre-charge immediately even while finishing turn-in so charge finishes as aim settles
         it.fire = true;
         st.chargeHoldT = 0;
       } else {
-        it.fire = false;
+        it.fire = reserveCharge;
       }
     } else {
       if (curCharge < FULL_CHARGE) {
