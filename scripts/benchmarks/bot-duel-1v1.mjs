@@ -187,6 +187,7 @@ async function runMatch(task) {
       a.character.getMuzzle = (out) => out.copy(a.pos).add(new THREE.Vector3(0, 1.05, 0)).addScaledVector(a.aimDir, 0.3);
     }
     const b = new f.BotBrain(a, task.difficulty);
+    if (role === 'X' && task.weapon === 's3-stringer-normal' && task.triExperiment !== 'base') b._triCombatExperiment = task.triExperiment;
     a.bot = b;
     bots[role] = { role, a, b, team };
   }
@@ -462,7 +463,7 @@ async function runMatch(task) {
     matchId: task.matchId, weapon: task.weapon, opponent: task.opponent, noSubSpecial: Boolean(task.noSubSpecial), stage: task.stage, seed: task.seed,
     // Full measurement condition, checked by --resume and bot-duel-compare (review finding, PR #2110).
     difficulty: task.difficulty, targetKills: task.targetKills, maxSeconds: task.maxSeconds, repoSha: task.repoSha ?? null,
-    subjectTeam: task.subjectTeam, winner, durationSec: r3((finalTick + 1) * STEP), timedOut: !winner,
+    triExperiment: task.triExperiment ?? 'base', subjectTeam: task.subjectTeam, winner, durationSec: r3((finalTick + 1) * STEP), timedOut: !winner,
     fingerprint, finalState: fp, weaponInfo, side, paint,
     engagements: engagements.map((e) => ({ ...e, firstVictimState: undefined, durSec: r3((e.lastTick - e.startTick) * STEP) })),
   };
@@ -584,8 +585,11 @@ async function main() {
       shard: { type: 'string', default: '' },
       // Main-weapon-only duel: no sub weapon and no special for either side (see the tick loop).
       'no-sub-special': { type: 'boolean', default: false },
+      'tri-experiment': { type: 'string', default: 'base' },
     },
   });
+  const triExperiment = values['tri-experiment'];
+  assert.ok(['base','movement','hop','both','charge'].includes(triExperiment), 'invalid tri experiment');
   const repoRoot = path.resolve(values.repo);
   let weapons = values.weapons.split(',').map((s) => s.trim()).filter(Boolean);
   if (weapons.length === 1 && weapons[0] === 'all') {
@@ -607,7 +611,7 @@ async function main() {
     tasks.push({
       // The condition is part of the id so --resume never mixes conditions in one events dir.
       matchId: `${weapon}__s${seed}_t${subjectTeam}${values['no-sub-special'] ? '_nss' : ''}`, repoRoot, weapon, opponent: values.opponent, stage: values.stage, seed, subjectTeam,
-      noSubSpecial: values['no-sub-special'],
+      noSubSpecial: values['no-sub-special'], triExperiment,
       repoSha: sha,
       targetKills: Number(values['target-kills']), maxSeconds: Number(values['max-seconds']), difficulty: values.difficulty,
       eventsDir: values['events-dir'] ? path.resolve(values['events-dir']) : '', timelineEvery: Number(values['timeline-every']), hooks: true,
@@ -625,7 +629,7 @@ async function main() {
         const { volleys, hits, timeline, timelineCols, ...rest } = JSON.parse(zlib.gunzipSync(fs.readFileSync(f)));
         // Reuse only a match recorded by the same commit under the same condition; anything else
         // (another checkout, opponent, stage, difficulty, kill target, time limit) is replayed.
-        const same = rest.repoSha === t.repoSha && rest.opponent === t.opponent && rest.stage === t.stage &&
+        const same = (rest.triExperiment ?? 'base') === t.triExperiment && rest.repoSha === t.repoSha && rest.opponent === t.opponent && rest.stage === t.stage &&
           rest.difficulty === t.difficulty && rest.targetKills === t.targetKills && rest.maxSeconds === t.maxSeconds &&
           Boolean(rest.noSubSpecial) === Boolean(t.noSubSpecial);
         if (same) reused.set(t.matchId, { ...rest, wallMs: 0 });
