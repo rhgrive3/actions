@@ -23,6 +23,12 @@ test('Bare Swoop closes its distal cross-section, keeps a waist and a lower padd
       assert.ok(Number.isFinite(low),lod+' has a sampled hem in '+from+'..'+to);
       return low;
     };
+    // The opposite (positive X) bridge spans the character's left brow.
+    // Its hem stays high and nearly level, then turns down at the eye.
+    const bridge=hem(0.28,0.38),corner=hem(0.59,0.62);
+    assert.ok(bridge>1.310 && bridge<1.330,lod+' brow is lifted on the long side: '+bridge);
+    assert.ok(corner<bridge-0.040 && corner>bridge-0.070,lod+' lock wraps beside the eye: '+corner);
+    if (lod!=='far') assert.ok(Math.abs(hem(0.43,0.54)-bridge)<0.012,lod+' fringe stays over the brow up to the turn');
     const point=hem(-1.35,-1.035);
     assert.ok(point>1.20 && point<1.25,lod+' short temple ends beside the eye, not at the jaw: '+point);
     assert.ok(hem(-0.94,-0.65)>point+0.030,lod+' short point rises back onto the brow');
