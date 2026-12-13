@@ -251,7 +251,7 @@ export function stringerCombatReleaseCharge(brain, actor, dist, archetype = clas
     }
   }
   const noise = stringerMicroNoise(resolveStringerSeed(brain, actor), brain?._stringerCombatShotIdx || 0, 23);
-  return computeStringerCombatCharge(w, dist, NaN, archetype, closingSpeed, latSpeed, noise);
+  return computeStringerCombatCharge(w, dist, NaN, archetype, closingSpeed, latSpeed, noise, brain?._triCombatExperiment === 'charge');
 }
 
 /**
@@ -270,6 +270,7 @@ export function computeStringerCombatCharge(
   closingSpeed = 0,
   latSpeed = 0,
   noise = 0,
+  triFullDraw = false,
 ) {
   dist = finite(dist, 0);
   closingSpeed = finite(closingSpeed, 0);
@@ -342,6 +343,10 @@ export function computeStringerCombatCharge(
     }
     return clamp(base + noise * 0.020, floor, 0.99);
   }
+
+  // Experiment: use the actual full-draw endpoint for distant direct shots.
+  // The original 0.96 +/- jitter never reaches zero angular separation.
+  if (triFullDraw && weapon?.id === 's3-stringer-normal' && dist >= 17.5) return 1;
 
   // Tri-Stringer (normal):
   // 1st ring (0.417) has SpawnSpeedMid=2.1 (~12.8m flat reach) and ArrowAngleMid=8 deg.
@@ -832,6 +837,7 @@ export function applyStringerCombat(brain, G, actor, dt, move, ctx = EMPTY_CTX) 
   if (enemyVisible && dist < range * 1.12 && inkFrac > 0.05) {
     const wantCharge = computeStringerCombatCharge(
       w, dist, range, archetype, closingSpeed, latSpeed, chargeNoise,
+      brain?._triCombatExperiment === 'charge',
     );
     const strafeTolBoost = latSpeed > 2.5 ? 1.18 : 1.0;
     const explTolBoost = archetype === 'explosion' ? 1.15 : 1.0;
