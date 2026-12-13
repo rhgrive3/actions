@@ -1,6 +1,6 @@
 // Weak-weapon Bot combat AI improvements (2026-11-25).
-// Strictly leaves non-target weapons untouched (TARGET_18_COMBAT_IDS + SWARM2_EXTRA_COMBAT_IDS
-// isolation for combat/nav overrides; strong families 'shooter', 'dualies' untouched
+// Tri-Stringer only opts into the close defensive movement override, not
+// TARGET_18_COMBAT_IDS / SWARM2_EXTRA_COMBAT_IDS. Strong families 'shooter', 'dualies' untouched
 // except existing isolated s3-shooter-heavy).
 // Delegates each of the 9 weapon families to its dedicated O(1) zero-allocation
 // module grounded in Splatoon 3 mechanics.
@@ -9,7 +9,7 @@ import { specialAllowsMain } from './bot-special-movement.mjs';
 import { applyChargerCombat, chargerAnchorHoldWanted } from './bot-ai-charger.mjs';
 import { applyBlasterCombat } from './bot-ai-blaster.mjs';
 import { applyRollerCombat } from './bot-ai-roller.mjs';
-import { applyStringerCombat } from './bot-ai-stringer.mjs';
+import { applyStringerCombat, TRI_KITE_DISTANCE } from './bot-ai-stringer.mjs';
 import { applySplatanaCombat } from './bot-ai-splatana.mjs';
 import { applyBrushCombat } from './bot-ai-brush.mjs';
 import { applySplatlingCombat } from './bot-ai-splatling.mjs';
@@ -322,9 +322,14 @@ export function botWeakWeaponCombat(brain, G, actor, dt, move, ctx) {
     (rawFamily === 'charger' || rawFamily === 'splatling' || rawFamily === 'stringer' ||
      w?.id === 's3-slosher-washtub' || w?.id === 's3-shooter-heavy');
   const allowElevationOverride = Math.abs(dyVal) < 0.9 || canHoldHighGround;
-  // Anchor chargers watching a lane (target just broke LOS) own their movement so
-  // navigation does not walk them toward the last seen spot (see bot-ai-charger.mjs).
-  const managedInCombat = (isManagedCombat && allowElevationOverride && ctx.enemyVisible && ctx.dist <= effNavRange * 1.05) ||
+  // Preserve the Tri's backpedal in the engagement band, including the
+  // last-seen position supplied by _trackedTarget() between sightings.
+  // Never override an active obstacle recovery or an ascent to another floor.
+  const triKite = w?.id === 's3-stringer-normal' && ctx.dist < TRI_KITE_DISTANCE &&
+    !(brain.noProg > 0.35) && !brain._needJump;
+  // Keep anchor chargers on the watched lane after LOS breaks (see bot-ai-charger.mjs).
+  const managedInCombat =
+    ((isManagedCombat || triKite) && allowElevationOverride && ctx.enemyVisible && ctx.dist <= effNavRange * 1.05) ||
     (rawFamily === 'charger' && chargerAnchorHoldWanted(brain, actor, ctx));
 
   // The navigation owner has already checked floor, clearance and LOS.

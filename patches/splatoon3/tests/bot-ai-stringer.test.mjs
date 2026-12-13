@@ -1114,3 +1114,60 @@ test('HT-10: stringer vertical jump ignores hidden live enemy form', () => {
   assert.equal(jumpWithLiveForm('squid'), true, 'hidden live squid form must not suppress the vertical jump');
   assert.equal(jumpWithLiveForm('kid'), true, 'control: hidden live kid form keeps the vertical jump');
 });
+
+test('Tri keeps a visible shooting lane instead of walking into the opponent along a path', async () => {
+  const { botWeakWeaponCombat } = await import('../runtime/bot-weak-weapon-combat.mjs');
+  function steering({ dist = 14, dy = 0, visible = true, blocked = false, jump = false, weapon = makeTriStringerWeapon() } = {}) {
+    const actor = {
+      weapon, intent: {}, groundTeam: 1, grounded: true, pos: { x: 0, y: 0, z: 0 },
+      weaponRunner: { charging: true, charge: 0.25, cooldown: 0 },
+    };
+    const target = { form: 'human', pos: { x: 0, y: dy, z: dist },
+      get vel() {
+        assert.ok(visible, 'never look at a hidden target velocity');
+        return { x: 0, z: 0 };
+      } };
+    const brain = { react: 0, seeTimer: visible ? 1.2 : 0.8, path: [2], pi: 0,
+      target, _combatDirectTarget: null, noProg: blocked ? 0.6 : 0, _needJump: jump };
+    const ctx = { dist, dy, range: weapon.range, dx: 0, dz: dist, enemyVisible: visible,
+      aimed: true, off: 0, inkFrac: 0.8, wantYaw: 0.05, wantPitch: 0 };
+    const move = makeMove();
+    botWeakWeaponCombat(brain, {}, actor, 1 / 60, move, ctx);
+    return { move, ctx, actor };
+  }
+  const { move, ctx, actor } = steering();
+  assert.equal(ctx.preserveMove, false);
+  assert.ok(move.z < -0.8, 'back up under draw, do not keep closing');
+  assert.equal(actor.intent.fire, true, 'do not lose the active draw');
+  for (const options of [{ visible: false }, { dy: 0.9 }, { dist: 20 }, { blocked: true }, { jump: true },
+    { weapon: { ...makeTriStringerWeapon(), id: 'other-stringer' } }]) {
+    const other = steering(options);
+    assert.equal(other.ctx.preserveMove, true, JSON.stringify(options));
+    assert.ok(other.move.z > 0, 'preserve the route direction');
+  }
+});
+
+test('Tri reopens distance on own ink only before a draw; vertical choice respects target form and terrain', () => {
+  function input({ charge = 0, groundTeam = 1, water = false, form = 'human', strafe = 0, closing = 3, navigate = false, hz = 60, weapon = makeTriStringerWeapon() } = {}) {
+    const actor = { weapon, intent: { fire: false, squid: false, jump: false }, grounded: true, groundTeam,
+      weaponRunner: { charging: charge > 0, charge, cooldown: 0 } };
+    const brain = { react: 0, seeTimer: 1.2, target: { form, vel: { x: strafe, z: -closing } }, _nearWater: () => water };
+    applyStringerCombat(brain, {}, actor, 1 / hz, makeMove(), {
+      dist: 8, range: weapon.range, dx: 0, dz: 8, dy: 0, enemyVisible: true,
+      aimed: true, off: 0, inkFrac: 0.8, wantYaw: 0.05, wantPitch: 0, preserveMove: navigate,
+    });
+    return actor.intent;
+  }
+  for (const hz of [30, 60, 120]) {
+    assert.deepEqual(input({ hz }), { fire: false, squid: true, jump: false });
+    assert.deepEqual(input({ hz, charge: 0.4 }), { fire: true, squid: false, jump: true });
+    assert.equal(input({ hz, charge: 0.5 }).fire, false);
+  }
+  for (const opts of [{ water: true }, { navigate: true }, { closing: 0 }, { groundTeam: 2 }]) {
+    assert.equal(input(opts).fire, true, 'draw instead of unsafe or needless swim');
+  }
+  for (const opts of [{ water: true }, { form: 'squid' }, { strafe: 4 },
+    { weapon: makeLactWeapon() }, { weapon: makeWellstringWeapon() }]) {
+    assert.equal(input({ ...opts, charge: 0.4 }).jump, false, 'do not force a vertical volley');
+  }
+});

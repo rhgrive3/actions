@@ -26,6 +26,7 @@ import { specialAllowsMain } from './bot-special-movement.mjs';
 import { getWeaponTurfOverride } from './bot-ai-weapon-turf-overrides.mjs';
 
 const EMPTY_CTX = Object.freeze({});
+export const TRI_KITE_DISTANCE = 16;
 const FALLBACK_AIM_OUT = { wantYaw: 0, wantPitch: 0 };
 const FALLBACK_TURF_OUT = { archetype: 'normal', cap: 0.09, fullSweep: false, wantYaw: NaN, wantPitch: NaN };
 const TWO_PI_10 = Math.PI * 20;
@@ -796,7 +797,10 @@ export function applyStringerCombat(brain, G, actor, dt, move, ctx = EMPTY_CTX) 
   // 1. Distance management & organic kiting ("間合い管理・引き撃ち")
   const nearWater = typeof brain?._nearWater === 'function' && brain._nearWater(actor, 1.6);
   const rushBuffer = closingSpeed > 1.8 ? 0.8 : 0;
-  const minSafeDist = (archetype === 'short' ? 9.5 : archetype === 'explosion' ? 11.5 : 11.5) + rushBuffer;
+  // A 30-frame first-ring draw needs room. Start retreating before the
+  // attacking shooter enters its effective reach, not after losing contact.
+  const tri = w?.id === 's3-stringer-normal';
+  const minSafeDist = (archetype === 'short' ? 9.5 : tri ? TRI_KITE_DISTANCE : 11.5) + rushBuffer;
   const prefDist = archetype === 'short' ? range * 0.72 : archetype === 'explosion' ? range * 0.76 : range * 0.74;
 
   if (move && typeof move.set === 'function') {
@@ -848,7 +852,14 @@ export function applyStringerCombat(brain, G, actor, dt, move, ctx = EMPTY_CTX) 
         (archetype === 'explosion' && dist < 8.5) ||
         (archetype === 'short' && dist < 7.0)
       );
-      if (!needReopen && (wr.cooldown || 0) <= 1e-6 && (brain?.react || 0) <= 0.12) {
+      // With no draw invested, swim back briefly rather than slowing for
+      // a new charge in front of a closing opponent. Leave path recovery
+      // to navigation and honour the existing water guard.
+      if (tri && actor.groundTeam === 1 && !nearWater && !ctx.preserveMove &&
+          dist < 9 && closingSpeed > 1 && !(brain?.noProg > 0.35)) {
+        it.fire = false;
+        it.squid = true;
+      } else if (!needReopen && (wr.cooldown || 0) <= 1e-6 && (brain?.react || 0) <= 0.12) {
         it.fire = true;
         it.squid = false;
         if (brain) brain._stringerHoldT = 0;
@@ -885,7 +896,7 @@ export function applyStringerCombat(brain, G, actor, dt, move, ctx = EMPTY_CTX) 
     const trackedTarget = typeof brain?._trackedTarget === 'function' ? brain._trackedTarget() : brain?.target;
     const targetHumanoid = trackedTarget?.form !== 'squid';
     const fastStrafer = latSpeed > (archetype === 'short' ? 3.0 : archetype === 'explosion' ? 2.5 : 2.8);
-    const verticalMinDist = archetype === 'short' ? 9.8 : archetype === 'explosion' ? 11.5 : 10.0;
+    const verticalMinDist = archetype === 'short' ? 9.8 : archetype === 'explosion' ? 11.5 : tri ? 4.0 : 10.0;
     const verticalMaxDist = archetype === 'explosion' ? 15.5 : range * 1.08;
     const jumpLeadWindow = archetype === 'short'
       ? (0.36 + jumpNoise * 0.07)     // 0.29..0.43: early midair full-charge without slowdown
@@ -932,7 +943,7 @@ export function applyStringerCombat(brain, G, actor, dt, move, ctx = EMPTY_CTX) 
           move.multiplyScalar(targetScale);
         }
       } else {
-        move.multiplyScalar(kiting ? 0.85 : 0.55);
+        move.multiplyScalar(kiting ? (tri ? 1 : 0.85) : 0.55);
       }
     }
 
