@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { stabilizeBotForm } from '../runtime/bot-form-stability.mjs';
 import { fixture } from './source-fixture.mjs';
 import { adaptBuildSource } from '../../../scripts/inkwave-source-composition.mjs';
 
@@ -16,7 +17,7 @@ G.match.mode = 'turf';
 G.match.time = 150;
 G.nav = { nodes: [] };
 
-function lane(id, hz) {
+function lane(id, hz, stabilize = false) {
   const a = f.make(id);
   G.actors = [a];
   G.projectiles._s3SupportCoolers = [];
@@ -38,6 +39,7 @@ function lane(id, hz) {
     G.time += 1 / hz;
     a.groundTeam = 1;
     b.update(1 / hz);
+    if (stabilize) stabilizeBotForm(a, 1 / hz, !!b._nativeTraversalHandled, G);
     a.update(1 / hz);
   }
   return { a, b, wr: a.weaponRunner, tick, endPaint: () => { own = 1; } };
@@ -68,23 +70,34 @@ for (const hz of [30, 60, 120]) {
     }
     assert.fail('no release');
   });
-  for (const id of triples) test(`${id} ${hz} Hz: one trigger per burst, swim permitted after painting`, () => {
-    const { a, b, tick, endPaint } = lane(id, hz);
-    let presses = 0, shots = 0;
-    for (let i = 0; i < 2 * hz && shots < 6; i++) {
-      const ink = a.ink;
-      tick();
-      if (a.intent.fire) presses++;
-      if (a.ink < ink) shots++;
-      assert.equal(a.intent.squid, false, 'no transit pulse between rounds or bursts');
-      assert.equal(a.form, 'kid');
+  for (const id of triples) test(`${id} ${hz} Hz: one trigger per burst, swim between bursts`, () => {
+    // Test both the paint decision itself and the production form hold. The
+    // latter can mask an early dive, but not a second press during emergence.
+    for (const stabilize of [false, true]) {
+      const { a, b, tick, endPaint } = lane(id, hz, stabilize);
+      const gap = Math.ceil(a.weapon.catalogRecord.parameters.WeaponParam.RepeatFrame * hz / 60);
+      const rounds = [];
+      let presses = 0, swam = false;
+      for (let i = 0; i < 2 * hz && rounds.length < 6; i++) {
+        const ink = a.ink;
+        tick();
+        if (a.intent.fire) presses++;
+        if (a.ink < ink) rounds.push(i);
+        const between = rounds.length === 3 && i > rounds[2] && presses === 1;
+        assert.equal(a.intent.squid, between, 'only the empty cooldown belongs to travel');
+        assert.equal(a.form, between ? 'squid' : 'kid');
+        if (between) swam = true;
+      }
+      assert.ok(swam, 'dive after the first three shots');
+      assert.equal(presses, 2);
+      assert.equal(rounds.length, 6);
+      const next = rounds[3];
+      assert.deepEqual(rounds, [0, gap, 2 * gap, next, next + gap, next + 2 * gap]);
+      endPaint();
+      for (let i = 0; i < hz && !a.intent.squid; i++) tick();
+      assert.equal(b._turfHoldKid, false);
+      assert.equal(a.intent.squid, true);
     }
-    assert.equal(presses, 2);
-    assert.equal(shots, 6);
-    endPaint();
-    for (let i = 0; i < hz && !a.intent.squid; i++) tick();
-    assert.equal(b._turfHoldKid, false);
-    assert.equal(a.intent.squid, true);
   });
 }
 

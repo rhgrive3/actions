@@ -62,7 +62,7 @@ test('paint Dualies clear a one-metre ledge without converting the navigation ho
   }
 });
 
-test('stationary tower defense pulses roller swings, but moving rolls and ink admission are preserved', async () => {
+test('empty tower defense saves ink, but deliberate moving rolls and ink admission are preserved', async () => {
   const f = await makeBotSpecialFixture(), { G } = f;
   let fires = 0;
   f.on('weapon:fire', () => fires++);
@@ -80,7 +80,7 @@ test('stationary tower defense pulses roller swings, but moving rolls and ink ad
       assert.equal(a.intent.move.lengthSq(), 0);
       assert.equal(a.weaponRunner.rolling, false);
     }
-    assert.ok(fires >= 3, id);
+    assert.equal(fires, 0, id);
     for (let i = 0; i < 3; i++) {
       botSafeRankedFire(b, a, STEP, 1, { x: 1, z: 0 });
       assert.equal(a.intent.fire, true);

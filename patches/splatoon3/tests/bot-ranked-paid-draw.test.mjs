@@ -25,8 +25,18 @@ test('ranked tower: a partially paid draw still reaches the planned swing or vol
           botGoal: () => ({ action: 'defend', pos: [0, 0, 0], aim: [0, .85, 10] }) } };
       const dt = 1 / hz, wr = a.weaponRunner;
       const label = id + ' ' + hz + 'Hz';
+      // An empty watch point must not start a shot. Exercise that policy
+      // first, then arrive here again with a real paid draw in progress.
+      G.time = 0;
+      b.update(dt);
+      assert.equal(a.intent.fire, false, label + ': no blind shot while watching');
+      a.update(dt);
+      G.time += dt;
+      a.intent.fire = true;
+      a.update(dt);
+      assert.ok(wr.charging && wr.catalogState.paid > 0, label + ': paid draw at handoff');
       let released = 0;
-      for (let i = 0; i < 2 * hz && !f.rounds.length; ++i) {
+      for (let i = 2; i < 2 * hz && !f.rounds.length; ++i) {
         G.time = i * dt;
         b.update(dt);
         stabilizeBotForm(a, dt, !!b._nativeTraversalHandled, G);

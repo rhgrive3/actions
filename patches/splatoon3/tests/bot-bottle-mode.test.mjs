@@ -68,9 +68,9 @@ test('Squeezer: cross-lane tracking, real wall occlusion and short-range boundar
   for (const hz of [30, 60, 120]) {
     const dt = 1 / hz, hide = Math.round(.6 * hz);
     let closeCost;
-    for (const trial of ['cross', 'cover', 'close', 'edge']) {
+    for (const trial of ['cross', 'cover', 'close', 'edge', 'far']) {
       const z = trial === 'cover' ? 13 : 0;
-      const dist = trial === 'cover' ? 15 : trial === 'cross' ? 17 : 11.18;
+      const dist = trial === 'cover' ? 15 : trial === 'cross' ? 17 : trial === 'far' ? 18 : 11.18;
       G.actors.length = f.rounds.length = 0;
       G.projectiles.clear();
       G.paint = new G.paint.constructor(null, G.level, { atlasSize: 1024, maxDensity: 12, cell: .5 });
@@ -86,7 +86,9 @@ test('Squeezer: cross-lane tracking, real wall occlusion and short-range boundar
       f.aim(a, b, e.pos);
       let preCover = 0;
       for (let i = 0; i < hz * (trial === 'cover' ? 1.2 : 2); i++) {
-        if (trial === 'cross') {
+        if (trial === 'far') {
+          a.pos.set(0, 0, 0); a.vel.set(0, 0, 0);
+        } else if (trial === 'cross') {
           e.pos.x = 3.5 * i * dt; e.vel.x = 3.5;
         } else if (trial === 'cover' && i === hide) {
           preCover = f.rounds.length;
@@ -107,6 +109,8 @@ test('Squeezer: cross-lane tracking, real wall occlusion and short-range boundar
       if (trial === 'cross') assert.ok(10000 - e.hp > 2 * 38, 'landing hits beyond the opening pair');
       if (trial === 'cover') assert.ok(preCover > 0 && f.rounds.length === preCover, 'stop when occluded');
       if (trial === 'close') closeCost = 100 - a.ink;
+      if (trial === 'far') assert.ok(100 - a.ink <= closeCost + 1e-6 && f.rounds.length > 2,
+        'do not buy repeated taps outside reliable reach');
       if (trial === 'edge') assert.ok(closeCost > 0 && Math.abs(100 - a.ink - closeCost) < 1e-6, 'avoid costly tap churn');
     }
   }

@@ -1307,7 +1307,7 @@ export function applyRollerCombat(brain, G, actor, dt, move, ctx = {}) {
     arch.id === 'normal' &&
     enemyVisible &&
     reactReady &&
-    !aimed &&
+    aimed &&
     actor.weapon?.sub === 'curling' &&
     dist >= 8.5 &&
     dist <= 14.0 &&

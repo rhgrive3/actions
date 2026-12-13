@@ -1,4 +1,4 @@
-import { captureNav, followNav, strafe, noteSighting, recentSighting, registerBotSpecialReset } from './bot-special-movement.mjs';
+import { captureNav, followNav, strafe, noteSighting, recentSighting, registerBotSpecialReset, skipsSpecialGrates } from './bot-special-movement.mjs';
 import { KRAKEN_MOVEMENT, reefsliderRawSpeed } from './all-specials.mjs';
 
 // INKWAVE AI heuristics in world units. These decision ranges are not retail
@@ -50,8 +50,9 @@ function safeRush(ctx, direction, length, stepSize = 0.6, halfWidth = .65) {
   const ux = direction.x / magnitude, uz = direction.z / magnitude;
   const now = ctx.world?.time ?? ctx.world?.match?.time;
   const ap = ctx.actor.pos;
+  const skipGrates = skipsSpecialGrates(ctx);
   let rc = _rushCache.get(ctx.actor);
-  if (rc && Number.isFinite(now) && now >= rc.t && now - rc.t < 0.08 &&
+  if (rc && rc.skipGrates === skipGrates && Number.isFinite(now) && now >= rc.t && now - rc.t < 0.08 &&
       rc.level === ctx.world?.level && rc.physics === ctx.world?.physics &&
       rc.len === length && rc.hw === halfWidth && rc.step === stepSize &&
       (ap.x - rc.ax) ** 2 + (ap.z - rc.az) ** 2 <= 0.0625 && Math.abs(ap.y - rc.ay) <= 0.2 &&
@@ -62,7 +63,7 @@ function safeRush(ctx, direction, length, stepSize = 0.6, halfWidth = .65) {
   const ok = ctx.safePath(end, Infinity, halfWidth, stepSize);
   if (Number.isFinite(now)) {
     if (!rc) { rc = {}; _rushCache.set(ctx.actor, rc); }
-    rc.t = now; rc.level = ctx.world?.level; rc.physics = ctx.world?.physics;
+    rc.t = now; rc.level = ctx.world?.level; rc.physics = ctx.world?.physics; rc.skipGrates = skipGrates;
     rc.len = length; rc.hw = halfWidth; rc.step = stepSize;
     rc.ax = ap.x; rc.ay = ap.y; rc.az = ap.z; rc.ux = ux; rc.uz = uz; rc.ok = ok;
   }
@@ -272,7 +273,7 @@ function stamp(ctx) {
     }
     // Keep stamping forward on the way back to the fight instead of
     // standing still with the hammer raised.
-    if (roam(ctx)) intent.fire = true;
+    if (roam(ctx) && !ctx.brain?._nearWater?.(actor, 1.5)) intent.fire = true;
     return;
   }
   const throwRange = ctx.distance >= 3 && ctx.distance <= 24 && Math.abs(ctx.height) <= 3;
@@ -317,7 +318,7 @@ function stamp(ctx) {
     return;
   }
   if (!aimed) {
-    if (st.stampHolding && !shouldThrow) intent.fire = true;
+    if (st.stampHolding && !shouldThrow && !ctx.brain?._nearWater?.(actor, 1.5)) intent.fire = true;
     if (!ctx.moveToward(ctx.enemy.pos, .8) && !strafe(ctx, ctx.enemy.pos, .8)) roam(ctx, .8);
     return;
   }

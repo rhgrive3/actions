@@ -1393,8 +1393,8 @@ export function applyChargerTurfPaint(brain, G, actor, dt, move, wantMove, baseY
         it.fire = false;
         it.squid = false;
         // A native paint pause can clear wantPaintNow exactly on the release
-        // frame. Don't let the travel fallback store this full Squiffer shot.
-        if (archetype === 'quick' && ctx?.needPaint && chargeVal >= 1 - 1e-6) ctx.holdKid = true;
+        // frame. Don't let travel fallback store a full charge-keep shot.
+        if ((archetype === 'quick' || archetype === 'keeper') && ctx?.needPaint && chargeVal >= 1 - 1e-6) ctx.holdKid = true;
         brain.paintPause = isBamboo ? 0 : 0.015;
         brain._chargerFullHoldT = 0;
         brain._chargerAimWaitT = 0;
@@ -1489,6 +1489,9 @@ export function applyChargerTurfPaint(brain, G, actor, dt, move, wantMove, baseY
   // 4. Snipewriter 5H loaded magazine: fluidly sweep all 5 rounds across optimal 5-ray fan
   //    Already-paid rounds cost 0 ink — fire unconditionally whenever pitchReady so 0 rounds are wasted!
   if (isPencil && loadedRounds > 0) {
+    // A trigger carried over from combat has no valid paint lane yet.
+    // Apply the same alignment gate as a changed lane before releasing.
+    const carriedPress = !brain._pencilQueueLen && wr.catalogState?.pressed;
     if (hasRealPaintGrid && ((brain._pencilQueueLen || 0) === 0 || !brain._pencilYaws)) {
       scanChargerBestCorridor(brain, G, actor, tuning, baseYaw, isRanked, true);
       brain._pencilLastRounds = loadedRounds;
@@ -1556,7 +1559,7 @@ export function applyChargerTurfPaint(brain, G, actor, dt, move, wantMove, baseY
     // turned to the new lane when this same tick presses fire, so the 5-shell fan
     // paints the OLD (already own-ink) lane. Hold the press (bounded 0.35 s) until
     // aimYaw aligns with the switched lane, then fire through the normal pulse path.
-    if (laneSwitched && Number.isFinite(queuedYaw)) {
+    if ((laneSwitched || (hasRealPaintGrid && carriedPress)) && Number.isFinite(queuedYaw)) {
       brain._pencilAimHoldYaw = queuedYaw;
       brain._pencilAimHoldT = 0;
     }
@@ -2014,10 +2017,12 @@ export function applyChargerCombat(brain, G, actor, dt, move, ctx) {
     }
     brain._pencilCombatHoldT = 0;
     brain._pencilCombatPaintPoint = null;
-    // Enemy briefly broke LOS while rounds are loaded: stay in kid form briefly so magazine isn't wasted
-    if (!pencilVisible && (brain.lostTimer || 0) <= tuning.loadedHoldLostMax) {
+    // A loaded R-PEN fires on release. Expiring the short stance hold is
+    // not permission to shoot at a remembered point. Keep the trigger
+    // unchanged until reacquisition or a new action owner.
+    if (!pencilVisible) {
       it.fire = Boolean(actor._prevIntent?.fire || wr.catalogState?.pressed);
-      it.squid = false;
+      if ((brain.lostTimer || 0) <= tuning.loadedHoldLostMax) it.squid = false;
     }
     return null;
   }

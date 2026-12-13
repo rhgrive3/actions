@@ -79,7 +79,8 @@ test('S-BLAST waits for the trigger on a close turn and actually emits the short
     const far = firstShot(hz, 14, 2.5);
     assert.equal(far.shot, 'normal');
     assert.equal(far.jump, -1);
-    const wall = firstShot(hz, 5, -.2, true);
+    // Start outside the close blast tolerance until the wall crosses the muzzle, even at 30 Hz.
+    const wall = firstShot(hz, 5, -.4, true);
     assert.equal(wall.shot, 'blaster-jump', JSON.stringify({ hz, wall }));
     assert.equal(wall.jump, wall.fire, 'spend the jump only after clearing the wall');
   }

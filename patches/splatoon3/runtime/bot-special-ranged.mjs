@@ -3,6 +3,7 @@ import { trizookaState } from './kit-trizooka.mjs';
 import { inkVacState } from './kit-ink-vac.mjs';
 import { tentaMissilesLockPreview } from './all-specials.mjs';
 import { crabTankMuzzle } from './crab-tank-aim.mjs';
+import { INKJET_RANGE, INKJET_SPEED } from './special-projectile-flight.mjs';
 
 // INKWAVE bot heuristics, not retail CPU behaviour or new weapon parameters.
 // Only admitted Actor inputs and the existing aim spring are driven here.
@@ -532,7 +533,7 @@ function hookAimedAtSurface(c,point) {
   return safeFloor(c,dropProbe);
 }
 
-export function driveRangedSpecial(c) {
+export function driveRangedSpecial(c, turfHint = false) {
   if(!RANGED.has(c.special))return false;
   captureNav(c);
   const {actor,intent:it}=c;
@@ -559,7 +560,10 @@ export function driveRangedSpecial(c) {
   const active=c.state?.id===c.special;
   if(!active){
     if(it)it.special=false;
-    const bTgt=c.special==='tentaMissiles'&&!c.enemy&&c.brain?.seeTimer>0&&c.brain?.target&&c.brain.target.team!==actor.team&&!c.brain.target.botBossTarget?c.brain.target:null;
+    const tracked=c.brain?.seeTimer>0?c.brain?.target:null;
+    const remembered=turfHint&&recentLockPoint(c,1.5)?m.rangedSeenTarget:null;
+    const candidate=tracked||remembered;
+    const bTgt=c.special==='tentaMissiles'&&!c.enemy&&candidate?.alive&&candidate.team!==actor.team&&!candidate.botBossTarget?candidate:null;
     const missilePos=bTgt?(recentLockPoint(c,2.5)||recentSighting(c,2.5)||(c.brain.hasLastSeen&&finitePoint(c.brain.lastSeenPos)?c.brain.lastSeenPos:(c.brain.seeTimer>0&&c.brain._trackedTarget&&finitePoint(c.brain._trackedTarget().pos)?c.brain._trackedTarget().pos:null))):null;
     if((!c.enemy&&!missilePos)||((c.special==='tentaMissiles'||c.special==='killerWail')&&c.enemy?.botBossTarget))return true;
     const [near,far,height]=LIMITS[c.special];
@@ -639,16 +643,10 @@ export function driveRangedSpecial(c) {
       LOCK_API.Projectiles=null;
       return preview?.targets||null;
     };
-    if(enemy){
-      const targets=lockPreview();
-      lockTarget=targets?.includes(target)?target:(targets?.[0]||null);
-    }else{
-      // A remembered target that has been splatted (public: the top-of-screen
-      // icons grey out) cannot be locked. The aim stays on its last-seen spot,
-      // and the lock uses whatever the reticle can lock there, as the player's
-      // lock-on display shows it (review 4901464529).
-      lockTarget=target&&target.alive!==false?target:(lockPreview()?.[0]||null);
-    }
+    // Last-seen position controls aim, but only the public lock preview
+    // can confirm that a missile target is still in the actual reticle.
+    const targets=lockPreview();
+    lockTarget=targets?.includes(target)?target:(targets?.[0]||null);
     const locked=aimed(c,.13)&&!!lockTarget;
     if(m.rangedLockTarget!==lockTarget){m.rangedLockTarget=lockTarget;m.rangedLockTime=0;}
     m.rangedLockTime=locked?(m.rangedLockTime||0)+c.dt:0;
@@ -782,7 +780,7 @@ export function driveRangedSpecial(c) {
   }
   if(c.special==='inkjet'){
     const dist3=Math.hypot(c.distance,c.height);
-    aim(c,enemy.pos,.65,Number.isFinite(dist3)?Math.min(.55,dist3/42):0);
+    aim(c,enemy.pos,.65,Number.isFinite(dist3)?Math.min(INKJET_RANGE/INKJET_SPEED,dist3/INKJET_SPEED):0);
     if(c.distance<16){if(!flyToward(c,enemy.pos,-1)&&!flyStrafe(c,enemy.pos,.55))flyToward(c,enemy.pos,.55);}
     else if(c.distance>24){if(!flyToward(c,enemy.pos,.65))flyStrafe(c,enemy.pos,.55);}
     else flyStrafe(c,enemy.pos,.55);

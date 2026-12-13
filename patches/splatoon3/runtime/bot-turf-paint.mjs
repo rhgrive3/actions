@@ -1697,7 +1697,12 @@ export function botApplyTurfCombatPaint(brain, G, actor, dt, move, wantMove, wan
   // shots outside that stream's range. The runner ticks cooldown first.
   if (srcActor === 'WeaponShooterFlash' && activeLosDuel && it.fire && !it.special && !it.squid &&
       dist <= range && dist > botFireReach(rawFamily, resolveEffectivePaintRange(actor.weapon, rawFamily), actor.weapon)) {
-    if (wr?.catalogState?.pressed || wr?.cooldown > dt + 1e-6) it.fire = false;
+    // The cached projectile guide includes grazing contact. Spend extra
+    // ink only where the whole round, not just its leading edge, can reach.
+    const reach = G?.projectiles?.s3ReticleReach?.(actor, actor.weapon);
+    const radius = actor.weapon.catalogRecord?.parameters?.CollisionParam?.InitRadiusForPlayer;
+    if (Number.isFinite(reach) && dist + 2 * radius <= reach &&
+        (wr?.catalogState?.pressed || wr?.cooldown > dt + 1e-6)) it.fire = false;
     return basePitch;
   }
   if (tLeft <= 6.5 && !activeLosDuel && specialAllowsMain(actor) && inkFrac > 0.14) {
