@@ -68,10 +68,14 @@
 ### 5.2 未使用 `holdout` 90s 4v4 ペア比較 (`main` vs `6511a19e9`)
 - コマンド:
   ```bash
-  # <REPO> は cfd3aebd5 (main) と 6511a19e9 のチェックアウトで各 1 回
+  # main (cfd3aebd5) のチェックアウトで holdout-main-40.json を作る
   node scripts/benchmarks/bot-validation-harness.mjs \
     --mode sweep --cohort ranked --split holdout --seconds 90 --workers 2 --trace \
-    --repo <REPO> --out-json <OUT_JSON>
+    --repo <cfd3aebd5 のチェックアウト> --out-json holdout-main-40.json
+  # 候補 (6511a19e9) のチェックアウトで holdout-cand-40.json を作る
+  node scripts/benchmarks/bot-validation-harness.mjs \
+    --mode sweep --cohort ranked --split holdout --seconds 90 --workers 2 --trace \
+    --repo <6511a19e9 のチェックアウト> --out-json holdout-cand-40.json
   node scripts/benchmarks/bot-validation-ablation.mjs \
     --mode compare --base holdout-main-40.json --cand holdout-cand-40.json
   ```
