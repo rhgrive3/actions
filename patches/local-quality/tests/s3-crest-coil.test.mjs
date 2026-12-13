@@ -42,6 +42,35 @@ test('Crest: the front winding and both recessed cups exist without pigment', as
       const centre=cup.at(-1), axis=centre.clone().sub(cup.at(-2)).normalize();
       const depth=Math.max(...cup.map(p=>p.clone().sub(centre).dot(axis)));
       assert.ok(depth>0.005 && depth<0.010,lod+' raised lip surrounds a recessed membrane');
+      // Raycast the actual scalp and cup along the dish axis. Checking
+      // vertex depth alone missed a scalp triangle piercing the membrane.
+      const u=vector().set(0,0,1).cross(axis).normalize(), v=axis.clone().cross(u);
+      const project=p=>{
+        const q=p.sub(centre);
+        return [q.dot(u),q.dot(v),q.dot(axis)];
+      };
+      const radius=Math.max(...cup.map(p=>vector().copy(p).sub(centre).cross(axis).length()));
+      assert.ok(cup===crown ? radius>0.028&&radius<0.033 : radius>0.019&&radius<0.023,
+        lod+' distinct crown and side seating radii');
+      const faces=[];
+      for (let j=0;j<geo.index.count;j+=3) {
+        const i=geo.index.getX(j);
+        if(aHair.getX(i)!==-1 || tag(i)===0.5) continue;
+        const [a,b,c]=[i,geo.index.getX(j+1),geo.index.getX(j+2)].map(id=>project(points(id)));
+        if ([0,1].some(k=>Math.min(a[k],b[k],c[k])>radius || Math.max(a[k],b[k],c[k])< -radius)) continue;
+        faces.push([a,b,c,tag(i)]);
+      }
+      for (const scale of [0,0.35,0.65]) for(let j=0;j<(scale?16:1);j++) {
+        const phi=j*Math.PI/8, x=scale*radius*Math.cos(phi), y=scale*radius*Math.sin(phi);
+        const z=[-Infinity,-Infinity];
+        for(const [a,b,c,layer] of faces) {
+          const dx=b[0]-a[0],dy=b[1]-a[1],ex=c[0]-a[0],ey=c[1]-a[1],det=dx*ey-dy*ex;
+          if(Math.abs(det)<1e-12)continue;
+          const m=((x-a[0])*ey-(y-a[1])*ex)/det, n=(dx*(y-a[1])-dy*(x-a[0]))/det;
+          if(m>=-1e-6&&n>=-1e-6&&m+n<=1.000001) z[layer]=Math.max(z[layer],a[2]+m*(b[2]-a[2])+n*(c[2]-a[2]));
+        }
+        assert.ok(z.every(Number.isFinite)&&z[1]-z[0]>0.001,lod+' exposed, supported membrane');
+      }
     }
     assert.ok(side.at(-1).x<-0.08 && crown.at(-1).y>0.22);
     for (let j=0;j<geo.index.count;j+=3) {

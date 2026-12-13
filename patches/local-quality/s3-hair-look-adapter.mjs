@@ -792,6 +792,12 @@ const EDITS = {
       '              material.clearcoatRoughness = mix(material.clearcoatRoughness,min(0.28+geometryRoughness,1.0),matteReturn);\n' +
       '            }\n' +
       '            // The narrow rolled rim reflects more sharply than the bowl; no paint/emission highlight.\n' +
+      '            if (vHair.x < -0.5 && vHair.y > 0.75) {\n' +
+      '              float softDish = (1.0 - iwHurtM) * (1.0 - 0.45 * smoothstep(0.72,0.98,vGearCol.g));\n' +
+      '              material.clearcoat *= 1.0 - 0.59 * softDish;\n' +
+      '              material.clearcoatRoughness = mix(material.clearcoatRoughness,min(0.225+geometryRoughness,1.0),softDish);\n' +
+      '              material.roughness = mix(material.roughness,min(0.445+geometryRoughness,1.0),softDish);\n' +
+      '            }\n' +
       '            float cupSpec = iwSaucerLip * (1.0 - iwHurtM);\n' +
       '            if (cupSpec > 0.001) {\n' +
       '              material.clearcoat = mix(material.clearcoat, 0.82 * mix(0.75, 1.0, iwAO), cupSpec);\n' +
@@ -1921,18 +1927,26 @@ function iwAdaptCrest(rel, code) {
       const dish=(c,axis,radius)=>{
         const n=axis.normalize(), u=new V3(0,0,1).cross(n).normalize(), v=n.clone().cross(u);
         const offset=h=>c.clone().addScaledVector(n,h);
-        const profile=hero?[[0.69,-0.017],[0.92,0.000],[1.0,0.008],[0.87,0.012],[0.68,0.010],[0.48,0.006]]
-                          :[[0.70,-0.018],[1.0,0.006],[0.84,0.012],[0.54,0.007]];
+        // The rim rolls out into a broad membrane. Recess the root so
+        // the lip grows out of the hair instead of sitting on a dark peg.
+        const profile=hero?[[0.78,-0.017],[0.95,-0.003],[1.0,0.004],[0.91,0.009],[0.76,0.007],[0.47,0.003]]
+                          :[[0.78,-0.018],[1.0,0.004],[0.89,0.009],[0.53,0.004]];
         const count=hero?14:7;
         const shell=profile.map(([r,h])=>Array.from({length:count},(_,i)=>{
           const a=TAU*i/count;
           return offset(h).addScaledVector(u,r*radius*Math.cos(a)).addScaledVector(v,r*radius*Math.sin(a));
         }));
-        const tissue=gridGeo(shell,{poles:{start:offset(-0.019),end:offset(0.005)},outward:c});
-        B.add(tissue,{bone:'head',ex:-0.08,uv:true,color:(q,i)=>_c.setRGB(0,i<shell.length*(count+1)?profile[Math.floor(i/(count+1))][0]:0,2),v3:[-1,1,1]});
+        const tissue=gridGeo(shell,{poles:{start:offset(-0.019),end:offset(0.002)},outward:c});
+        B.add(tissue,{bone:'head',ex:-0.08,uv:true,color:(q,i)=>{
+          const row=profile[Math.floor(i/(count+1))];
+          // Signed rim coordinate separates the inked shoulder from the
+          // recessed tissue even when both have the same geometric radius.
+          const radial=row ? (row[1]<=0.004 && row[0]>=0.75 ? 2-row[0] : row[0]) : 0;
+          return _c.setRGB(0,radial,2);
+        },v3:[-1,1,1]});
       };
-      dish(point(0.036,0.237,0.167),new V3(0.40,0.74,0.53),0.025);
-      dish(point(-0.090,0.129,0.193),new V3(-0.92,-0.30,0.15),0.017);
+      dish(point(0.036,0.237,0.167),new V3(0.40,0.74,0.53),0.0305);
+      dish(point(-0.095,0.1275,0.194),new V3(-0.92,-0.30,0.15),0.0205);
     }`, 'Crest scalp marker');
     return once(code, 'const { geo, col, flap } = style.cap?.bob', 'const { geo, col } = style.cap?.bob', 'remove unused flap binding');
   }
@@ -1943,12 +1957,20 @@ function iwAdaptCrest(rel, code) {
               float t=vGearCol.g;
               float resolved=1.0-smoothstep(0.20,0.58,fwidth(t));
               if(vHair.y>0.75){
-                float rim=smoothstep(0.71,0.93,t);
-                vec3 flesh=mix(vec3(0.43,0.39,0.35),tc,0.035);
-                diffuseColor.rgb=mix(flesh*(0.89+0.11*smoothstep(0.12,0.49,t)),mix(tc,vec3(0.140,0.113,0.089),0.61),rim);
+                // The underside receives less direct light. Keep the two
+                // membranes warm and satin; the outer lip takes the ink.
+                float flank=1.0-step(0.0,q.x);
+                float rim=smoothstep(0.72,0.93,t);
+                float centre=1.0-smoothstep(0.19,0.69,t);
+                vec3 tissue=mix(vec3(0.300,0.272,0.225),vec3(0.945,0.735,0.542),flank);
+                vec3 lip=mix(mix(tc,vec3(0.126,0.106,0.080),0.68),mix(tc,vec3(0.265,0.202,0.153),0.80),flank);
+                float crease=smoothstep(0.61,0.76,t)*(1.0-smoothstep(0.77,0.93,t));
+                diffuseColor.rgb=mix(tissue*(1.0+0.37*centre),lip,rim)*(1.0-0.29*crease);
+                float skirt=smoothstep(0.91,1.04,t);
+                diffuseColor.rgb=mix(diffuseColor.rgb,mix(tc,vec3(0.185,0.14,0.095),0.51),skirt);
                 iwSaucerLip = 0.23 * rim * resolved;
                 iwH=0.0;
-                iwAO=1.0-0.13*rim;
+                iwAO=1.0-0.064*rim;
               }else if(vHair.y>0.25){
                 // Pigment follows the rolled strand from the exposed ash
                 // lining to its violet return, never the screen-space angle.
