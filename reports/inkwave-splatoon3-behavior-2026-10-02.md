@@ -8446,3 +8446,9 @@ Inkipedia の画像を取得し、目で見た。マップ表示は斜め俯瞰�
 - 既存の薄い坂 `A_central_descent`（タイドウォーター）の下の空間から、水面がわずかに見える場所がある（既存の構造で、今回は未対応）。
 - ケルプラインのデッキ下の z=-12 の直線（38WU）は残っている。
 - 浅くした市場ホール下の梁（0.09）の見た目は、本番ビルドの画面では未確認。
+
+
+### 2026-12-14 Tri-Stringer direct-combat lane candidate
+
+- Replay audit (24 baseline duels, 2 shooter opponents): all 74 nominal in-range/LOS volleys at >=16m were paint-mode, not aimed combat shots. 133 fight-mode volleys at <16m averaged 8.68m and 0.49 draw. Earlier isolated movement/hop/full-draw variants were inconclusive; no claim that the weapon's ballistics are broken.
+- Candidate: same difficulty-scaled LOS/stealth checks as existing charger awareness, extended to Tri-Stringer; preserve visible clear lanes rather than advancing unnecessarily; complete converged volleys at >=13.5m; retain close pressure policy; synchronize release/readiness. No weapon physics or aim-error modifications. No hidden enemy data beyond the existing confirmed sighting snapshot. Unit and paired combat tests required; retail hardware behavior not verified.
