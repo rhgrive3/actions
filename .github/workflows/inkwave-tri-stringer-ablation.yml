@@ -1,0 +1,78 @@
+name: INKWAVE Tri-Stringer combat ablation
+on:
+  push:
+    branches: [experiment/tri-stringer-combat-20261214]
+    paths: ['.github/workflows/inkwave-tri-stringer-ablation.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: tri-stringer-ablation-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  preflight:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: cand
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 6e0051e987b00c20cd767c594ad7029b36989ce4
+          path: base
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Syntax and regression tests
+        working-directory: cand
+        run: |
+          node --check patches/splatoon3/bot-weak-weapon-combat-adapter.mjs
+          node --check scripts/benchmarks/bot-duel-1v1.mjs
+          node --experimental-vm-modules --test patches/splatoon3/tests/bot-ai-stringer.test.mjs patches/splatoon3/tests/bot-weak-weapon-engagement.test.mjs
+      - name: Baseline identity
+        run: |
+          set -euo pipefail
+          for v in base cand; do
+            node "$v/scripts/benchmarks/bot-duel-1v1.mjs" --repo "$v" --weapons s3-stringer-normal --seeds 30211 --sides 0,1 --max-seconds 180 --opponent s3-shooter-quickmiddle --no-sub-special --workers 2 --bare-check --out-json "$v.json"
+          done
+          node --input-type=module -e 'import fs from "node:fs"; import assert from "node:assert/strict";const a=JSON.parse(fs.readFileSync("base.json")).results,b=JSON.parse(fs.readFileSync("cand.json")).results;assert.equal(a.length,b.length);for(let i=0;i<a.length;i++){assert.equal(a[i].matchId,b[i].matchId);assert.equal(a[i].fingerprint,b[i].fingerprint);}console.log("baseline identity PASS",a.length);'
+  ablation:
+    needs: preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        opponent: [s3-shooter-quickmiddle, shooter]
+    env:
+      OPPONENT: ${{ matrix.opponent }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Paired combat ablations
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          for arm in base movement hop both charge; do
+            echo "::group::${arm}"
+            node scripts/benchmarks/bot-duel-1v1.mjs --weapons s3-stringer-normal --opponent "$OPPONENT" --no-sub-special --tri-experiment "$arm" --seeds 30211,30427,30913,42101,42703,42917 --sides 0,1 --max-seconds 180 --workers 4 --bare-check --out-json "out/$arm.json" --events-dir "out/events/$arm"
+            if [ "$arm" != base ]; then
+              node scripts/benchmarks/bot-duel-compare.mjs out/base.json "out/$arm.json" --md "out/$arm.md" --json "out/$arm-compare.json"
+              printf '\n## %s\n\n' "$arm" >> "$GITHUB_STEP_SUMMARY"
+              cat "out/$arm.md" >> "$GITHUB_STEP_SUMMARY"
+            fi
+            echo "::endgroup::"
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tri-stringer-${{ matrix.opponent }}
+          path: out/
+          retention-days: 14
