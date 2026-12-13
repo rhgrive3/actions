@@ -63,6 +63,19 @@ test('Tenta uses the runtime lock preview and never launches at an empty or unal
  assert.equal(y.a.intent.fire,false);assert.equal(y.events.filter(e=>e.action==='target').length,0);
 });
 
+test('Tenta: after the remembered target is splatted out of sight, a live enemy the reticle locks is still fired at (review 4901464529)',async()=>{
+ const run=async(withOther)=>{
+  const x=await setup('tentaMissiles');
+  for(let i=0;i<3;i++)x.drive();
+  x.enemy.alive=false;
+  if(withOther){const other=x.f.make();other.team=1;other.alive=true;other.pos.set(0.6,0,18.4);other.vel.set(0,0,0);}
+  for(let i=0;i<90&&x.a.specialActive;i++)x.drive({target:null,visible:false});
+  return x.events.filter(e=>e.action==='target').length;
+ };
+ assert.equal(await run(false),0,'only a splatted target in the reticle: no launch');
+ assert.equal(await run(true),1,'another live lockable enemy: launch');
+});
+
 test('Booyah self-charges using Nice edges, then throws by R release only after ready',async()=>{
  for(const hz of [30,120]){
   const x=await setup('booyahBomb',15);let sawReady=false;

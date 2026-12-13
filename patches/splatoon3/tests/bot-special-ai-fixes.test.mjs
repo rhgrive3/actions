@@ -211,6 +211,26 @@ test('Tenta Missiles: roams when LOS breaks and strafes while locking instead of
   assert.ok(Math.abs(cLock.move.x) > 0.2, 'strafes gently while locking in [14, 30]');
 });
 
+test('Tenta Missiles: a remembered target that was splatted out of sight is not locked', async () => {
+  const { driveRangedSpecial } = await getFx();
+  const run = (alive) => {
+    const h = makeHarness('tentaMissiles', { distance: 20, stateExtra: { phase: 'aim', t: 1 } });
+    // Seen once, then out of sight: the lock keeps the remembered target.
+    driveRangedSpecial(h.makeCtx());
+    h.enemy.alive = alive;
+    let fired = false;
+    for (let i = 0; i < 30; i++) {
+      const c = h.makeCtx({ target: h.enemy, see: false });
+      h.intent.fire = false;
+      driveRangedSpecial(c);
+      if (h.intent.fire) fired = true;
+    }
+    return fired;
+  };
+  assert.equal(run(true), true, 'a live remembered target is locked and fired at');
+  assert.equal(run(false), false, 'a splatted remembered target never gets a lock-fire input');
+});
+
 test('Killer Wail 5.1: post-40F allows turf painting/roaming and simultaneous-main modules', async () => {
   const { driveRangedSpecial } = await getFx();
   const h = makeHarness('killerWail', { distance: 20, stateExtra: { t: 1.0, beams: 3 } });

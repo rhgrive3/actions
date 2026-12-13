@@ -324,7 +324,7 @@ test('Anti-cheat: target-18 weapons never read hidden target.vel or target.pos w
 
 test('Anti-cheat: static source hygiene gate forbids weapon stat & brain.diff assignments in all AI modules', () => {
   const files = fs.readdirSync(RUNTIME_DIR)
-    .filter((f) => /^bot-(ai-.*|weak-weapon-combat|turf-paint)\.mjs$/.test(f))
+    .filter((f) => /^bot-(ai-.*|weak-weapon-combat|turf-paint|engagement|combat-quality|form-stability|charger-targets)\.mjs$/.test(f))
     .map((f) => path.join(RUNTIME_DIR, f));
 
   assert.ok(files.length >= 10, `Expected >= 10 AI runtime files, found ${files.length}`);
@@ -333,6 +333,8 @@ test('Anti-cheat: static source hygiene gate forbids weapon stat & brain.diff as
     /\b(?:w|weapon|actor\.weapon|catalogRecord)\.(?:damage|range|rangeMax|fireRate|inkCost|chargeTime|projectileSpeed|shotSpeed|blastRadius|splashRadius|paintRadius|moveSpeed)\s*=(?!=)/,
     /\bbrain\.diff\.\w+\s*=(?!=)/,
     /\baimError\s*=(?!=)/,
+    /(?:(?:\+\+|--)\s*(?:\w+\??\.)*(?:wr\w*|weaponRunner)\.(?:s3SubReady|s3SubFromSquid|aimingSub|charge|charging|streaming|cooldown|s3ReleaseHold|s3Turret|hand|catalogState)(?:\.\w+)*|\b(?:wr\w*|weaponRunner)\.(?:s3SubReady|s3SubFromSquid|aimingSub|charge|charging|streaming|cooldown|s3ReleaseHold|s3Turret|hand|catalogState)(?:\.\w+)*\s*(?:(?:[+\-*/%&|^]|&&|\|\||\?\?|\*\*|<<|>>>?)?=(?!=)|\+\+|--)|Object\.assign\s*\(\s*(?:\w+\??\.)*(?:wr\w*|weaponRunner)\b|\bdelete\s+(?:\w+\??\.)*(?:wr\w*|weaponRunner)\??\.)/,
+    /\b(?:target|bTgt|enemy|trackedEnemy|trackedTarget|tgt)\?*\.(?:hp|hpMax|ink|inkMax|specialCharge|specialReady|special|weaponRunner)\b/,
   ];
 
   for (const file of files) {
@@ -498,6 +500,8 @@ test('Anti-cheat: static source hygiene gate extends to bot-*-adapter.mjs and te
     /\bG\.physics\.los\s*=(?!=)/,
     /swimming\s*&&\s*false\b/,
     /anim\.form\s*===?\s*['"]swim['"]\s*&&\s*false\b/,
+    /(?:(?:\+\+|--)\s*(?:\w+\??\.)*(?:wr\w*|weaponRunner)\.(?:s3SubReady|s3SubFromSquid|aimingSub|charge|charging|streaming|cooldown|s3ReleaseHold|s3Turret|hand|catalogState)(?:\.\w+)*|\b(?:wr\w*|weaponRunner)\.(?:s3SubReady|s3SubFromSquid|aimingSub|charge|charging|streaming|cooldown|s3ReleaseHold|s3Turret|hand|catalogState)(?:\.\w+)*\s*(?:(?:[+\-*/%&|^]|&&|\|\||\?\?|\*\*|<<|>>>?)?=(?!=)|\+\+|--)|Object\.assign\s*\(\s*(?:\w+\??\.)*(?:wr\w*|weaponRunner)\b|\bdelete\s+(?:\w+\??\.)*(?:wr\w*|weaponRunner)\??\.)/,
+    /\b(?:target|bTgt|enemy|trackedEnemy|trackedTarget|tgt)\?*\.(?:hp|hpMax|ink|inkMax|specialCharge|specialReady|special|weaponRunner)\b/,
   ];
 
   for (const file of [...adapterFiles, telemetryFile]) {
@@ -530,13 +534,15 @@ test('Anti-cheat: static source hygiene gate covers bot-special-* and ranked bot
   const rankedFile = path.join(RUNTIME_DIR, 'ranked', 'bots.mjs');
   // nocover integration (db89940d7 adapted): the full ranked directory
   // (nav-*, team-tactics-*) joined the bot decision path, so the same
-  // forbidden-pattern gate must scan it too. The bot-cover-* part of
-  // db89940d7 is omitted -- bot-cover-* does not exist in this tree
-  // (cover-combat PRs excluded from this integration).
+  // forbidden-pattern gate must scan it too. The cover-combat runtime
+  // (bot-cover-*) is scanned as well.
+  const coverFiles = fs.readdirSync(RUNTIME_DIR)
+    .filter((f) => /^bot-cover-.*\.mjs$/.test(f))
+    .map((f) => path.join(RUNTIME_DIR, f));
   const rankedDirFiles = fs.readdirSync(path.join(RUNTIME_DIR, 'ranked'))
     .filter((f) => f.endsWith('.mjs'))
     .map((f) => path.join(RUNTIME_DIR, 'ranked', f));
-  const files = [...specialFiles, rankedFile, ...rankedDirFiles];
+  const files = [...specialFiles, ...coverFiles, rankedFile, ...rankedDirFiles];
 
   for (const required of ['bot-special-context.mjs', 'bot-special-melee.mjs', 'bot-special-movement.mjs', 'bot-special-ranged.mjs', 'bot-special-support.mjs']) {
     assert.ok(specialFiles.some((f) => path.basename(f) === required), `${required} must exist and be covered by this gate`);
@@ -544,10 +550,16 @@ test('Anti-cheat: static source hygiene gate covers bot-special-* and ranked bot
   assert.ok(fs.existsSync(rankedFile), 'runtime/ranked/bots.mjs must exist and be covered by this gate');
   assert.ok(files.length >= 6, `Expected >= 6 special/ranked files, found ${files.length}`);
   assert.ok(rankedDirFiles.length >= 10, `Expected >= 10 ranked files covered by this gate, found ${rankedDirFiles.length}`);
+  for (const required of ['bot-cover-ballistics.mjs', 'bot-cover-combat.mjs', 'bot-cover-peek.mjs', 'bot-cover-perception.mjs', 'bot-cover-terrain.mjs']) {
+    assert.ok(coverFiles.some((f) => path.basename(f) === required), `${required} must exist and be covered by this gate`);
+  }
 
   const RX = {
     statAssign: /\b(?:w|weapon|a\.weapon|this\.a\.weapon|actor\.weapon|catalogRecord)\.(?:damage|range|rangeMax|fireRate|inkCost|chargeTime|projectileSpeed|shotSpeed|blastRadius|splashRadius|paintRadius|moveSpeed)\s*(?:[+\-*/%&|^]?=)(?!=)/,
     diffAssign: /\b(?:brain|this)\.diff\.\w+\s*(?:[+\-*/%&|^]?=)(?!=)/,
+    diffReassign: /\b(?:brain|this)\.diff\s*=(?!=)/,
+    cancelPendingInput: /\bcancelPendingInput\s*\(/,
+    wallClockNow: /\b(?:Date|performance)\.now\s*\(/,
     aimErrorAssign: /\baimError\s*(?:[+\-*/%&|^]?=)(?!=)/,
     objectAssign: /Object\.assign\s*\(\s*(?:w|weapon|a\.weapon|this\.a\.weapon|actor\.weapon|brain\.diff|this\.diff)\b/,
     losOverride: /\bG\.physics\.los\s*=(?!=)/,
@@ -557,12 +569,33 @@ test('Anti-cheat: static source hygiene gate covers bot-special-* and ranked bot
     targetPosAlive: /\btarget\?*\.(?:pos|alive)\b/,
     targetVelForm: /\btarget\?*\.(?:vel|form)\b/,
     bTgtTrueState: /\bbTgt\?*\.(?:pos|vel|form|alive)\b/,
+    wrInternalMutate: /(?:(?:\+\+|--)\s*(?:\w+\??\.)*(?:wr\w*|weaponRunner)\.(?:s3SubReady|s3SubFromSquid|aimingSub|charge|charging|streaming|cooldown|s3ReleaseHold|s3Turret|hand|catalogState)(?:\.\w+)*|\b(?:wr\w*|weaponRunner)\.(?:s3SubReady|s3SubFromSquid|aimingSub|charge|charging|streaming|cooldown|s3ReleaseHold|s3Turret|hand|catalogState)(?:\.\w+)*\s*(?:(?:[+\-*/%&|^]|&&|\|\||\?\?|\*\*|<<|>>>?)?=(?!=)|\+\+|--)|Object\.assign\s*\(\s*(?:\w+\??\.)*(?:wr\w*|weaponRunner)\b|\bdelete\s+(?:\w+\??\.)*(?:wr\w*|weaponRunner)\??\.)/,
+    targetPrivateState: /\b(?:target|bTgt|enemy|trackedEnemy|trackedTarget|tgt)\?*\.(?:hp|hpMax|ink|inkMax|specialCharge|specialReady|special|weaponRunner)\b/,
   };
   const forbiddenPatterns = Object.values(RX);
+
+  // Line ranges of the two gated functions in bot-cover-perception.mjs; its
+  // exemptions apply only inside them (review 4899729272).
+  const gatedFunctionRanges = (lines, names) => {
+    const ranges = [];
+    for (let i = 0; i < lines.length; i++) {
+      const m = /^export function (\w+)\(/.exec(lines[i]);
+      if (!m || !names.includes(m[1])) continue;
+      let end = i + 1;
+      while (end < lines.length && !/^(?:export )?function \w+\(/.test(lines[end])) end++;
+      ranges.push([i, end]);
+    }
+    assert.equal(ranges.length, names.length, `gated functions ${names.join(', ')} must exist`);
+    return ranges;
+  };
 
   for (const file of files) {
     const src = fs.readFileSync(file, 'utf8');
     const lines = src.split('\n');
+    const coverPerceptionRanges = path.basename(file) === 'bot-cover-perception.mjs'
+      ? gatedFunctionRanges(lines, ['updatePerceptionSnapshot', 'buildTrackedGhost'])
+      : [];
+    const inGatedCoverFunction = (idx) => coverPerceptionRanges.some(([a, b]) => idx > a && idx < b);
     for (let i = 0; i < lines.length; i++) {
       if (/^\s*\*/.test(lines[i])) continue;
       const line = lines[i].replace(/\/\/.*$/, '');
@@ -577,13 +610,16 @@ test('Anti-cheat: static source hygiene gate covers bot-special-* and ranked bot
       // activation gate in bot-special-ranged may read bTgt.alive -- and
       // only that read, on that exact gate line. pos/vel/form true-state
       // reads of the remembered target stay forbidden everywhere.
-      // (nocover integration: of db89940d7's perception-boundary exemption
-      // only the nav-routes clause is carried over -- bot-cover-perception
-      // does not exist in this tree.)
       const isMissileAliveGateLine =
         path.basename(file) === 'bot-special-ranged.mjs' &&
         /aimed\(c,\.2\)&&it&&\(!bTgt\|\|bTgt\.alive\)/.test(line);
-      // Perception-boundary read (db89940d7, nav-routes clause only):
+      // Same HUD-public life/death fact: a remembered Tenta Missiles target
+      // that was splatted out of sight is not locked (review 4899729286).
+      // Only the alive read on this exact line is exempt.
+      const isMissileLockAliveLine =
+        path.basename(file) === 'bot-special-ranged.mjs' &&
+        line.trim() === 'lockTarget=target&&target.alive!==false?target:(lockPreview()?.[0]||null);';
+      // Perception-boundary read (db89940d7, nav-routes clause):
       // nav-routes reads brain.target.pos only under targetDirectlySeen
       // (mirrors _trackedTarget: live while seen or freshly acquired with
       // no lastSeen memory, memory otherwise).
@@ -600,11 +636,32 @@ test('Anti-cheat: static source hygiene gate covers bot-special-* and ranked bot
       const isRainmakerCarrierAliveGuardLine =
         path.basename(file) === 'bots.mjs' &&
         /trackedEnemy && brain\.target\?\.alive && brain\.target\?\.team/.test(line);
+      // Narrow perception-boundary exemption for bot-cover-perception.mjs:
+      // only lines inside updatePerceptionSnapshot (gated on visible && perceivedNow)
+      // and buildTrackedGhost (gated on fallbackPerceivedNow) plus HUD-public target.alive.
+      const isCoverPerceptionAliveLine =
+        path.basename(file) === 'bot-cover-perception.mjs' && inGatedCoverFunction(i) &&
+        /target\.alive/.test(line) && !/target\.pos|target\.vel|target\.form/.test(line);
+      const isCoverPerceptionBoundaryLine =
+        path.basename(file) === 'bot-cover-perception.mjs' && inGatedCoverFunction(i) &&
+        (
+          /const tp = target\.pos;/.test(line) ||
+          /const tv = target\.vel;/.test(line) ||
+          /const tf = target\.form/.test(line) ||
+          /isFiniteVec\(target\.(?:pos|vel)\)/.test(line) ||
+          /ghost\.(?:pos|vel)\.[xyz] = target\.(?:pos|vel)\.[xyz]/.test(line) ||
+          /ghost\.form = target\.form/.test(line)
+        );
       for (const rx of forbiddenPatterns) {
         if (isRecognitionLine && rx === RX.targetPosAlive) continue;
-        if (isPerceptionBoundaryLine) continue;
+        if (isPerceptionBoundaryLine && rx === RX.targetPosAlive) continue;
         if (isRainmakerCarrierAliveGuardLine && rx === RX.targetPosAlive) continue;
         if (isMissileAliveGateLine && rx === RX.bTgtTrueState) continue;
+        if (isMissileLockAliveLine && rx === RX.targetPosAlive) continue;
+        if (isCoverPerceptionAliveLine && rx === RX.targetPosAlive) continue;
+        if (isCoverPerceptionBoundaryLine && (rx === RX.targetPosAlive || rx === RX.targetVelForm)) continue;
+        // Only the existing local clock helper is exempt (review 4899729274).
+        if (path.basename(file) === 'rainmaker-device-contact.mjs' && rx === RX.wallClockNow && line.trim() === 'const now = () => performance.now() / 1000;') continue;
         assert.equal(
           rx.test(line),
           false,

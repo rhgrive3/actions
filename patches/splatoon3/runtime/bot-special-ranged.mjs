@@ -631,10 +631,23 @@ export function driveRangedSpecial(c) {
     aim(c,p,.7);
     if(enemy)keepDistance(c,14,30);
     else roam(c,.7);
-    LOCK_API.Projectiles=c.world?.projectiles?.constructor;
-    const preview=tentaMissilesLockPreview(LOCK_API,actor);
-    LOCK_API.Projectiles=null;
-    const lockTarget=target?(preview?.targets?.includes(target)?target:(preview?.targets?.[0]||null)):null;
+    let lockTarget=null;
+    const lockPreview=()=>{
+      LOCK_API.Projectiles=c.world?.projectiles?.constructor;
+      const preview=tentaMissilesLockPreview(LOCK_API,actor);
+      LOCK_API.Projectiles=null;
+      return preview?.targets||null;
+    };
+    if(enemy){
+      const targets=lockPreview();
+      lockTarget=targets?.includes(target)?target:(targets?.[0]||null);
+    }else{
+      // A remembered target that has been splatted (public: the top-of-screen
+      // icons grey out) cannot be locked. The aim stays on its last-seen spot,
+      // and the lock uses whatever the reticle can lock there, as the player's
+      // lock-on display shows it (review 4901464529).
+      lockTarget=target&&target.alive!==false?target:(lockPreview()?.[0]||null);
+    }
     const locked=aimed(c,.13)&&!!lockTarget;
     if(m.rangedLockTarget!==lockTarget){m.rangedLockTarget=lockTarget;m.rangedLockTime=0;}
     m.rangedLockTime=locked?(m.rangedLockTime||0)+c.dt:0;
@@ -792,7 +805,7 @@ export function driveRangedSpecial(c) {
       return true;
     }
     m.rangedCrabRolling=false;m.rangedCrabRollHold=0;
-    const cannon=c.distance<=9&&Math.abs(c.height)<=3&&enemy.hp<=50&&(s.t||0)>=(s.nextCannon||0);
+    const cannon=c.distance<=9&&Math.abs(c.height)<=3&&(s.t||0)>=(s.nextCannon||0);
     if(cannon&&aimCrabCannon(c))it.sub=aimed(c,.12)&&!s.held?.sub;
     keepDistance(c,16,26);
     const firing=s.fireStart!==null;

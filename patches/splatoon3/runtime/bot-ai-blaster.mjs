@@ -1114,6 +1114,7 @@ export function applyBlasterCombat(brain, G, actor, dt, move, ctx) {
         it.fire = true;
         it.squid = false;
         st.coverShots += 1;
+        brain._coverShotReservation = st;
         // S-BLAST uses short wide jump-blast for close cover corners, grounded long blast for far corners
         if (
           arch.combatJumpClose &&
