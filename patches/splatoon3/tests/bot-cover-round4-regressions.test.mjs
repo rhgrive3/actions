@@ -2254,6 +2254,13 @@ test('a grate last-resort release survives a reset and steering in the same upda
   let n = 0;
   while (stuck._coverBomb && n < 100) { botCoverReapplySubCancel(stuck, { sub: true }); n++; }
   assert.equal(stuck._coverBomb, null); assert.ok(n <= 13, `dropped after ${n} calls`);
+  // Expiry inside cancelCoverBombHold on a grate does not re-hold the sub without a wrapper.
+  const capped = { a: actor, _coverBomb: { phase: 'release', forcedRelease: true, forcedCalls: 12, yaw: 0.4, pitch: 0.3 } };
+  const capIt = { sub: false, fire: true, squid: false, special: false, jump: false };
+  assert.equal(cancelCoverBombHold(capped, actor, capIt, 1 / 60), false);
+  assert.equal(capped._coverBomb, null);
+  assert.deepEqual([capIt.sub, capIt.jump], [false, false], 'no orphaned grate hold');
+  assert.equal(cancelCoverBombHold(capped, actor, capIt, 1 / 60), false);
 });
 
 test('ranked objective steering cannot undo a cover-bomb cancel (botCoverReapplySubCancel)', () => {

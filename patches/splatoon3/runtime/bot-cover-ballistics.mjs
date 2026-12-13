@@ -860,6 +860,9 @@ export function cancelCoverBombHold(brain, actor, it, dt = 0) {
     // character update runs after the bot update). A later reset in the same
     // update must keep that release, not turn it back into a hold.
     if (keepForcedCoverBombRelease(brain, targetActor, it)) return false;
+    // A forced release the weapon never booked has been dropped: the sub was
+    // already released for every call, so there is nothing left to hold.
+    if (active.forcedRelease === true && brain._coverBomb !== active) return false;
   }
   // A release the engine has not committed yet is cancelled like a hold: once the
   // wrapper is gone, ranked steering takes over the aim, and an uncancelled release
