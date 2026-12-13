@@ -1114,3 +1114,17 @@ test('HT-10: stringer vertical jump ignores hidden live enemy form', () => {
   assert.equal(jumpWithLiveForm('squid'), true, 'hidden live squid form must not suppress the vertical jump');
   assert.equal(jumpWithLiveForm('kid'), true, 'control: hidden live kid form keeps the vertical jump');
 });
+
+
+test('Tri-Stringer full-draw experiment affects only distant direct charge targets', () => {
+  const tri = makeTriStringerWeapon();
+  const lact = makeLactWeapon();
+  const well = makeWellstringWeapon();
+  for (const noise of [-1, 0, 1]) {
+    assert.equal(computeStringerCombatCharge(tri, 17.5, 25, 'normal', 0, 0, noise, true), 1);
+    assert.ok(computeStringerCombatCharge(tri, 17.5, 25, 'normal', 0, 0, noise) < 1);
+    for (const [w, kind, dist] of [[tri,'normal',17.49],[tri,'normal',8],[lact,'short',18],[well,'explosion',18]]) {
+      assert.equal(computeStringerCombatCharge(w, dist, w.range, kind, 2, 1, noise, true), computeStringerCombatCharge(w, dist, w.range, kind, 2, 1, noise));
+    }
+  }
+});
