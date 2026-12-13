@@ -24,6 +24,7 @@
 //   chain swings once engaged, disengage if enemy escapes range, and use burst painting with ink recovery.
 
 import { specialAllowsMain } from './bot-special-movement.mjs';
+import { dryRefillLaneAhead } from './bot-ai-roller.mjs';
 import { resolvePathStrafeScale } from './bot-turf-paint.mjs';
 
 const EPS = 1e-6;
@@ -569,7 +570,7 @@ export function applyBrushTurfPaint(brain, G, actor, dt, move, wantMove, baseYaw
     } else if (inkFrac >= arch.minPaintInk || (arch.hasHeavyWindup && ctx?.dryRefillBand)) {
       // Painbrush's 16% reserve is for sustained painting, not a single
       // recovery swing. Otherwise the 12–16% dry band repeatedly drops the latch.
-      if (inkFrac < arch.minPaintInk && !ctx.dryRefillReady) {
+      if (inkFrac < arch.minPaintInk && (!ctx.dryRefillReady || (wantMove && dryRefillLaneAhead(brain, G, actor, move)))) {
         it.fire = false;
         it.squid = false;
         return null;

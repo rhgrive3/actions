@@ -702,7 +702,8 @@ export function applyRollerTurfPaint(brain, G, actor, dt, move, wantMove, baseYa
     if (!coolerPending && onOwnInk && !isSquidLocked(wr, G)) {
       it.squid = true;
     } else if (arch.paintStyle === 'vert_flick' && ctx?.dryRefillReady && !enemyThreat &&
-        inkFrac >= arch.minHorizFlickInk && inkFrac < minPaintInk && cooldown <= EPS && !actor._prevIntent?.fire) {
+        inkFrac >= arch.minHorizFlickInk && inkFrac < minPaintInk && cooldown <= EPS && !actor._prevIntent?.fire &&
+        !(wantMove && dryRefillLaneAhead(brain, G, actor, move))) {
       // A grounded flick makes a refill patch without spending the vertical
       // painting reserve or walking dry until the recovery latch clears.
       it.fire = true;
@@ -956,16 +957,26 @@ function computePaintYaw(baseYaw, cache, flickCount, seed, maxOffset, fanScale =
 // Both the family AI and generic approach painter must respect this.
 export function rollerOwnExit(brain, G, actor, move, dist) {
   if (actor.groundTeam !== 2 || !actor.grounded || actor.ground?.grate ||
-      brain.noProg > 0.35 || !(dist > resolveRollerArchetype(actor.weapon).vertMaxDist)) return false;
+      !(dist > resolveRollerArchetype(actor.weapon).vertMaxDist)) return false;
+  return hasOwnInkRunout(brain, G, actor, move, 0.20, 3);
+}
+
+// A short dry seam is cheaper to walk across than to restart the refill
+// lock. Require a second own-ink sample beyond the first reachable cell.
+export function dryRefillLaneAhead(brain, G, actor, move) {
+  return hasOwnInkRunout(brain, G, actor, move, 0.45, 2);
+}
+
+function hasOwnInkRunout(brain, G, actor, move, firstStep, samples) {
+  if (brain.noProg > 0.35) return false;
   const g = actor.ground, face = G?.level?.faces?.[g?.face];
   const speed = Math.hypot(move?.x, move?.z);
   if (!g?.hit || !face?.u || !face.v || !(speed > 0.1) || !G.paint?.sample) return false;
   const du = (move.x * face.u.x + move.z * face.u.z) / speed;
   const dv = (move.x * face.v.x + move.z * face.v.z) / speed;
-  // One short step (0.20m), then two more probes roughly a cell apart.
   // Never sample beyond the face edge: the paint sampler clamps its UVs.
-  for (let i = 0; i < 3; i++) {
-    const step = 0.20 + i * 0.45;
+  for (let i = 0; i < samples; i++) {
+    const step = firstStep + i * 0.45;
     const u = g.u + step * du, v = g.v + step * dv;
     if (!(u > 0 && u < face.su && v > 0 && v < face.sv) ||
         G.paint.sample(g.face, u, v) !== actor.team + 1) return false;

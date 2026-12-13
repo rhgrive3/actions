@@ -42,3 +42,27 @@ test('dry reserve gap: one legal swing, then submerged refill instead of waiting
     });
   }
 });
+
+test('dry seam: walk the last step to own ink instead of swinging into the refill lane', async () => {
+  const run = await laneFixture();
+  const prepare = splat => {
+    for (let x = -1; x <= 1; x++) {
+      for (let z = 2; z < 20; z++) splat(x, z, .95, 0);
+    }
+  };
+  for (const id of ['s3-brush-heavy', 's3-roller-hunter']) {
+    for (const hz of [30, 60, 120]) {
+      let gain = null, previous = 12.5;
+      const result = run(id, { prepare, z: .75, distance: 18, dt: 1 / hz, frames: hz / 2, ink: previous,
+        onStep(i, actor) {
+          assert.ok(!actor.intent.fire && actor.ink >= previous, id + ' spent ink on a brief dry gap at ' + hz + ' Hz');
+          if (actor.submerged && actor.ink > previous) gain ??= i;
+          previous = actor.ink;
+        },
+      });
+      assert.equal(result.ground, 0);
+      assert.equal(result.shots, 0);
+      assert.ok(gain !== null && gain < hz * .2 && result.ink > 25 && result.z > 4, JSON.stringify(result));
+    }
+  }
+});
