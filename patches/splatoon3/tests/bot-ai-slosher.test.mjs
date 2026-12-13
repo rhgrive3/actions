@@ -479,3 +479,20 @@ test('Explosher m6-r1 E1: paint refill latch resumes at 0.56 cap, not #2092 0.86
   assert.equal(actor.intent.fire, true, 'Explosher resumes paint fire at inkFrac 0.60 without waiting for 0.86');
   assert.equal(actor.intent.squid, false, 'Explosher does not stay in squid-refill at inkFrac 0.60');
 });
+
+test('Tri-Slosher closes in ink during a long recovery but does not dive right before an aimed swing', () => {
+  const actor = makeSlosherActor('WeaponSlosherDiffusion','s3-slosher-diffusion',11,0.057);
+  const brain = {react:0,strafeS:0.6,t:2,ph1:0.4};
+  const ctx = {family:'slosher',dist:9.5,range:11,dx:0,dz:9.5,enemyVisible:true,aimed:true,off:0.04,inkFrac:0.8,
+    idealYaw:0,idealPitch:-0.02,wantYaw:0,wantPitch:-0.02};
+  for (const [cd,squid,fire] of [[0.25,true,false],[0.10,false,false],[0,false,true]]) {
+    actor.weaponRunner.cooldown=cd;
+    actor.intent.fire=false;
+    actor.intent.squid=false;
+    const move=makeMove();
+    applySlosherCombat(brain,{},actor,1/60,move,ctx);
+    assert.equal(actor.intent.squid,squid,'own-ink stance at cooldown '+cd);
+    assert.equal(actor.intent.fire,fire,'shot at cooldown '+cd);
+    assert.ok(move.z>0.7,'continue closing the gap');
+  }
+});
