@@ -419,6 +419,29 @@ export function selectWideRollerPaintMode(brain, G, actor) {
   return resume;
 }
 
+// A short route alone is not evidence of a short paint lane. Only trade
+// the vertical cast for a ground fan if a tall wall blocks the whole sweep.
+function blockedFlingzaLane(G, pos, yaw) {
+  if (!pos || !Number.isFinite(yaw) || typeof G?.physics?.los !== 'function') return false;
+  const from = { x: pos.x, y: pos.y + 3, z: pos.z };
+  const end = { x: 0, y: from.y, z: 0 };
+  for (let side = -1; side <= 1; side++) {
+    const angle = yaw + side * 0.30;
+    end.x = pos.x + Math.sin(angle) * 4.5;
+    end.z = pos.z + Math.cos(angle) * 4.5;
+    if (G.physics.los(from, end) !== false) return false;
+  }
+  // Avoid mistaking a low ceiling or a suspended catwalk for a wall.
+  from.y = end.y = pos.y + 0.9;
+  end.x = pos.x + Math.sin(yaw) * 4.5;
+  end.z = pos.z + Math.cos(yaw) * 4.5;
+  if (G.physics.los(from, end) !== false) return false;
+  // At point blank the fan hits the wall too; keep the original cast.
+  end.x = pos.x + Math.sin(yaw) * 2;
+  end.z = pos.z + Math.cos(yaw) * 2;
+  return G.physics.los(from, end) === true;
+}
+
 export function applyRollerTurfPaint(brain, G, actor, dt, move, wantMove, baseYaw, inkFrac, ctx = {}) {
   const it = actor?.intent;
   if (!brain || !it) return null;
@@ -765,8 +788,10 @@ export function applyRollerTurfPaint(brain, G, actor, dt, move, wantMove, baseYa
       it.squid = false;
       return null;
     }
-    // Start jump-vertical flick
-    if (actor.grounded !== false) {
+    const blocked = actor.grounded && !it.jump && !isRankedMode && !preserveAim &&
+      !enemyThreat && !ctx?.highGroundDrop && pathRem > 0 && pathRem < 4.5 &&
+      blockedFlingzaLane(G, actor.pos, baseYaw);
+    if (actor.grounded !== false && !blocked) {
       it.jump = true;
       it.fire = false;
       it.squid = false;
