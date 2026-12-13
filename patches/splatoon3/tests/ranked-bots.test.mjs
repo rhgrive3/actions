@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { ClamsRule } from '../runtime/ranked/clams.mjs';
 import { RainmakerRule } from '../runtime/ranked/rainmaker.mjs';
 import { installRankedBots } from '../runtime/ranked/bots.mjs';
 import { createRankedStage } from '../runtime/ranked/stages.mjs';
@@ -1155,4 +1156,71 @@ test('Zones: a loaded round is neither pressed nor released by an idle watch goa
     brain.update(1 / 60);
     assert.equal(actor.intent.fire, pressed);
   }
+});
+
+function replayTeamPass(hz,reverse=false,variant='') {
+  const stage = {clams:{goals:[[0,0,24],[0,0,-24]],spawns:[]}};
+  const events=[];
+  const engine = {mode:'clams',stage,elapsed:0,time:300,counts:[100,100],event:(name,data)=>events.push([name,data])};
+  const rule=engine.rule=new ClamsRule(engine,stage);
+  const actor=(nid,z)=>({ nid,team:0,slot:nid-1,alive:true,grounded:true,groundTeam:1,remote:false,form:'kid',
+    ink:100,hp:100,yaw:0,pos:new Vec3(0,0,z),vel:new Vec3(),aimPoint:new Vec3(),
+    weapon:{weight:'middle',kind:'shooter',range:12},weaponRunner:{charging:false},
+    intent:{move:new Vec3(),fire:false,sub:false,jump:false,squid:false,special:false,throw:false} });
+  const sender=actor(1,0), receiver=actor(2,6);
+  const actors=reverse?[receiver,sender]:[sender,receiver];
+  const nav={nodes:[{id:0,x:0,y:0,z:0,nb:[]}],validIds:[0],nearest:()=>0,path:()=>[0]};
+  const G={match:{ranked:engine,playing:()=>true},nav,actors};
+  class LocalBotBrain extends FakeBotBrain {
+    _steer(){return this.a===receiver?new Vec3(1,0,0):new Vec3();}
+    _tail(dt,move,yaw,pitch,...args) {
+      super._tail(dt,move,yaw,pitch,...args);
+      this.aimYaw=yaw;
+      // Exercise a delayed pitch convergence through the real 0.05 rad gate.
+      this.aimPitch ??= 0;
+      this.aimPitchV ??= 0;
+      this.aimPitchV += (64 * (pitch - this.aimPitch) - 16 * this.aimPitchV) * dt;
+      this.aimPitch = variant === 'stuck' ? 1 : this.aimPitch + this.aimPitchV * dt;
+    }
+  }
+  installRankedBots({G,BotBrain:LocalBotBrain});
+  for(const a of actors)a.bot=new LocalBotBrain(a);
+  if(variant==='fast')receiver.vel.x=0.61;
+  if(variant==='human')receiver.isLocal=true;
+  if(variant==='threat')receiver.bot.target={pos:new Vec3(1,0,5),team:1,alive:true};
+  rule.state.inventories={'1':{team:0,power:false,small:1},'2':{team:0,power:false,small:7}};
+  rule.state.clams=[{id:'field',kind:'small',pos:[10,0,6],grounded:true,age:0,velocity:[0,0,0],expiresIn:null}];
+  const frame=engine.frame={actors:actors.map(a=>({id:String(a.nid),team:0,pos:[a.pos.x,0,a.pos.z],alive:true,grounded:true,slot:a.slot})),inputs:{},blocked:()=>variant==='wall',floorAt:()=>0,botGoalRoute:()=>true};
+  const dt=1/hz;let waits=0;
+  for(let i=0;i<hz*1.2;i++){
+    engine.elapsed+=dt;
+    if (variant === 'damage' && i === hz / 2) receiver.lastDamage = 0;
+    for(const a of actors)a.bot.update(dt);
+    if(!receiver.intent.move.x)waits++;
+    for(const a of actors){
+      a.vel.x=a.intent.move.x*5;
+      a.pos.x+=a.vel.x*dt;
+      frame.actors.find(x=>x.id===String(a.nid)).pos[0]=a.pos.x;
+      const cp=Math.cos(a.bot.aimPitch);
+      frame.inputs[a.nid]={throw:a.intent.throw,aim:[Math.sin(a.bot.aimYaw)*cp,Math.sin(a.bot.aimPitch),Math.cos(a.bot.aimYaw)*cp]};
+    }
+    rule.update(dt,frame);
+  }
+  return {waits,road:receiver.pos.x,events:events.map(e=>e[0]),power:rule.state.inventories[2].power};
+}
+
+test('Clam receiver waits for a real pass through alignment and flight in either update order', () => {
+  for(const hz of [30, 60, 120]) for(const reverse of [true,false]) {
+    const run = replayTeamPass(hz,reverse);
+    assert.equal(run.power,true);
+    assert.deepEqual(run.events,['clam-throw','clam-power-create','clam-pass']);
+    assert.ok(run.waits>0 && run.road>0,'receiver resumes after catch');
+  }
+});
+test('Clam receiver never waits through danger, forced local input or unreachable passes', () => {
+  for(const variant of ['fast','human','threat','wall']) assert.equal(replayTeamPass(60,false,variant).waits,0,variant);
+  assert.ok(replayTeamPass(60,false,'stuck').waits<=30,'an unaligned donor cannot freeze the collector');
+  const hit = replayTeamPass(60,false,'damage');
+  assert.equal(hit.waits,30,'a hit releases the collector immediately during flight');
+  assert.deepEqual(hit.events,['clam-throw']);
 });

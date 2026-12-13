@@ -620,6 +620,13 @@ function recomputeTeamCache(cache, engine, frame, G, allies, allAllies, team, en
     });
   }
 
+  if (engine.mode === 'clams') {
+    for (const [from, { goal }] of cache.assignmentsById) {
+      if (!goal?.pass || goal.passTo == null) continue;
+      const receiver = cache.assignmentsById.get(goal.passTo);
+      if (receiver && !receiver.incoming) receiver.incoming = { from, goal };
+    }
+  }
   cache.lastEvalTime = nowT;
   cache.sig = sig;
   cache.focusMode = Boolean(plan.focusMode);
@@ -804,6 +811,7 @@ export function resolveRankedTeamGoal(brain, baseGoal, engine, frame, G) {
   return {
     goal: resolvedGoal,
     role: entry.role,
+    incoming: entry.incoming,
     focusMode: entry.focusMode,
     duelMaxDist: entry.duelMaxDist,
     suppressAdvanceDuel: entry.suppressAdvanceDuel,

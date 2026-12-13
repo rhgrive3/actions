@@ -1327,6 +1327,12 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, tea
     if (!a.grounded || !allowWaterJump) a.intent.jump = false;
   }
   if (alreadyRiding && !contestSearch) holdGroundedTowerRider(brain, a);
+  if (engine.mode === 'clams' && (action === 'collect' || action === 'carry') && !waterBraked
+      && receivingClam(brain, teamPlan, engine, frame, G)) {
+    it.move.set(0, 0, 0);
+    brain.mvMag = 0;
+    brain.noProg = 0;
+  }
   // Preserve the native aim spring: a throw must not leave the hand until its
   // actual smoothed ray is lined up with the rule-owned ballistic target.
   // Otherwise the cooldown starts on a miss even though the bot was turning.
@@ -1350,6 +1356,40 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, tea
       a.pos.z + Math.cos(a.aimYaw) * cp * aimDist);
   }
   return true;
+}
+
+// A stationary teammate selected for a pass would immediately accelerate
+// away on its own collect order. Coordinate only actual bot-to-bot passes,
+// without loosening either the velocity check or the native aim gate.
+function receivingClam(brain, teamPlan, engine, frame, G) {
+  const a = brain.a, state = engine.rule?.state, now = engine.elapsed;
+  if (!Number.isFinite(now) || a.bot !== brain || a.isLocal || a.remote || !a.grounded
+    || a.groundTeam !== 1 || a.climbing || a.specialActive || a.intent.special || a.intent.jump
+    || brain.target || brain._perception?.hasTarget || a.lastDamage < 1
+    || !(Math.hypot(a.vel?.x, a.vel?.z) <= 0.6)) return false;
+  const id = actorId(a), inv = state?.inventories?.[id];
+  if (inv?.power || !(inv?.small === 6 || inv?.small === 7)
+    || state.baskets?.some(b => b?.barrierOpen || b?.pendingBreak)) return false;
+  const catchPlan = brain._rankedReceive;
+  if (catchPlan && now >= catchPlan.start && now - catchPlan.start < 1.5) {
+    // A thrown clam remains in flight beyond the team plan's 0.30s lifetime.
+    if (state.clams?.some(c => c?.kind === 'small' && !c.grounded && !c.bounces && c.pos && c.velocity
+        && c.ownerTeam === a.team && c.thrower === catchPlan.from && c.age <= Math.min(0.95, now - catchPlan.start + 1e-6)
+        && (a.pos.x - c.pos[0]) * c.velocity[0] + (a.pos.z - c.pos[2]) * c.velocity[2] > 0)) return true;
+    if (now - catchPlan.start >= 0.45) return false;
+  }
+  const pass = teamPlan?.incoming;
+  if (!pass || typeof frame?.blocked !== 'function') return false;
+  const donor = G.actors.find(other => other?.team === a.team && actorId(other) === pass.from);
+  if (!donor?.alive || donor.remote || donor.bot?.a !== donor || donor.specialActive || donor.superJumpState
+    || donor.bot.target || donor.bot.mode === 'refill' || donor.bot.mode === 'retreat'
+    || (donor.bot._rankedThrowCd > 0 && !donor.intent?.throw)) return false;
+  const goal = revalidateClamPassGoal(donor, pass.goal, null, engine, G);
+  if (!goal?.pass || !clamThrowAim(donor, goal, engine, frame)?.reachable) return false;
+  if (!catchPlan || now < catchPlan.start || now - catchPlan.start >= 1.5) {
+    brain._rankedReceive = { from: pass.from, start: now };
+  }
+  return brain._rankedReceive.from === pass.from;
 }
 
 function horizontalDistance(a, b) {
@@ -1383,6 +1423,7 @@ export function installRankedBots(api = {}) {
       this._rankedBarrierFailStart = -1;
       this._rankedGoalKey = null;
       this._rankedThrowCd = 0;
+      this._rankedReceive = null;
       this._rankedRetreatBlockT = 0;
       this._rankedRetreatHpThreshold = 0;
       this._rankedAction = null;
