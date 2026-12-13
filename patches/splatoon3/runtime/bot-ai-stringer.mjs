@@ -241,7 +241,7 @@ export function triStringerLaneWatchWanted(brain, actor, ctx) {
   const wr = actor?.weaponRunner;
   return actor?.weapon?.id === 's3-stringer-normal' && Boolean(brain.target) &&
     brain.hasLastSeen === true && snap?.visible === false && snap.pos &&
-    !ctx.enemyVisible && Number.isFinite(brain.lostTimer) && brain.lostTimer > 0 &&
+    Number.isFinite(brain.lostTimer) && brain.lostTimer > 0 &&
     brain.lostTimer <= 1.5 && ctx.dist >= 6.5 && ctx.dist <= 25 &&
     (actor.hp ?? 100) >= 60 && actor.groundTeam !== 2 && ctx.inkFrac >= 0.18 &&
     wr && !wr.catalogState?.pending && !wr.aimingSub;
@@ -836,6 +836,20 @@ export function applyStringerCombat(brain, G, actor, dt, move, ctx = EMPTY_CTX) 
     }
   }
 
+  if (triStringerLaneWatchWanted(brain, actor, ctx)) {
+    it.fire = true;
+    it.squid = false;
+    if (brain) brain._stringerHoldT = 0;
+    // Do not follow the hidden actor. Stay on the last visible lane; retreat
+    // from its remembered position when it was already too close.
+    if (move && typeof move.set === 'function') {
+      const back = dist < 12 && !nearWater ? 0.55 : 0;
+      const side = (brain.strafeS || 0.5) * 0.30;
+      move.set(-nx * back - nz * side, 0, -nz * back + nx * side);
+    }
+    return getAimOut(brain, wantYaw, clamp(wantPitch + computeStringerArcPitch(dist, 1, 'normal'), -1.05, 0.95));
+  }
+
   // 1. Distance management & organic kiting ("間合い管理・引き撃ち")
   const nearWater = w?.id === 's3-stringer-normal' && typeof ctx.triNearWater === 'boolean'
     ? ctx.triNearWater : typeof brain?._nearWater === 'function' && brain._nearWater(actor, 1.6);
@@ -1004,20 +1018,6 @@ export function applyStringerCombat(brain, G, actor, dt, move, ctx = EMPTY_CTX) 
       return getAimOut(brain, outYaw, clamp(wantPitch + arcPitch, -1.05, 0.95));
     }
     return null;
-  }
-
-  if (triStringerLaneWatchWanted(brain, actor, ctx)) {
-    it.fire = true;
-    it.squid = false;
-    if (brain) brain._stringerHoldT = 0;
-    // Do not follow the hidden actor. Stay on the last visible lane; retreat
-    // from its remembered position when it was already too close.
-    if (move && typeof move.set === 'function') {
-      const back = dist < 12 && !nearWater ? 0.55 : 0;
-      const side = (brain.strafeS || 0.5) * 0.30;
-      move.set(-nx * back - nz * side, 0, -nz * back + nx * side);
-    }
-    return getAimOut(brain, wantYaw, clamp(wantPitch + computeStringerArcPitch(dist, 1, 'normal'), -1.05, 0.95));
   }
 
   // 5. Target just ducked behind cover: lob an explosive bolt ("置き矢・曲射牽制") at lastSeenPos
