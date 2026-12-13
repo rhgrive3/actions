@@ -1144,5 +1144,18 @@ test('Tri-Stringer holds only a bounded remembered lane and cannot use hidden li
   brain.lostTimer=1.51;assert.ok(!triStringerLaneWatchWanted(brain,actor,ctx));
   brain.lostTimer=0.3;actor.groundTeam=2;assert.ok(!triStringerLaneWatchWanted(brain,actor,ctx));
   actor.groundTeam=1;ctx.inkFrac=0.1;assert.ok(!triStringerLaneWatchWanted(brain,actor,ctx));
-  ctx.inkFrac=0.7;ctx.enemyVisible=true;assert.ok(!triStringerLaneWatchWanted(brain,actor,ctx));
+  ctx.inkFrac=0.7;ctx.enemyVisible=true;assert.ok(triStringerLaneWatchWanted(brain,actor,ctx));
+  brain._perception.visible=true;assert.ok(!triStringerLaneWatchWanted(brain,actor,ctx));
+});
+
+
+test('Tri lane watch takes priority on first missed perception despite legacy visible timer', () => {
+  const actor={id:23,weapon:makeTriStringerWeapon(),hp:100,groundTeam:1,grounded:true,pos:{x:0,y:0,z:0},intent:{fire:false,squid:false},weaponRunner:{charging:true,charge:1,cooldown:0}};
+  const brain={target:new Proxy({}, {get(){throw Error('hidden live target read');}}),hasLastSeen:true,lostTimer:0.2,seeTimer:1,react:0,_perception:{visible:false,pos:{x:0,y:0,z:14}}};
+  const ctx={enemyVisible:true,dist:14,range:25,dx:0,dz:14,inkFrac:0.8,aimed:true,off:0,wantYaw:0,wantPitch:0};
+  applyStringerCombat(brain,{},actor,1/60,makeMove(),ctx);
+  assert.equal(actor.intent.fire,true,'retain full draw on first missed sighting');
+  brain.target={form:'kid',vel:{x:0,z:0}};brain.seeTimer=1.2;brain.lostTimer=0;brain._perception.visible=true;brain._perception.muzzleClear=true;
+  applyStringerCombat(brain,{},actor,1/60,makeMove(),ctx);
+  assert.equal(actor.intent.fire,false,'resume normal release on reacquisition');
 });
