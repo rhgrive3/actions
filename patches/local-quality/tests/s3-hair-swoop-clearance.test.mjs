@@ -29,6 +29,10 @@ test('Swoop front lock covers the eyelid at the positions that showed dark pinho
         ray.setFromCamera(new THREE.Vector2(2*x/640-1, 1-2*y/640), camera);
         const hits = ray.intersectObject(character.root, true).filter(({ object }) => object.visible && object.parent.visible);
         assert.ok(hits.length > 1 && hits[0].object.name === 'kid:hair:'+lod, `${lod} ray at ${x},${y} must hit the exterior hair first, got ${hits[0]?.object.name}`);
+        // The covered target is the eye/eyelid surface right behind the lock, not
+        // some other mesh farther back.
+        assert.ok(['kid:eyes:'+lod, 'kid:skin:'+lod].includes(hits[1].object.name), `${lod} ray at ${x},${y} must cover the eyelid, got ${hits[1].object.name}`);
+        assert.ok(hits[1].distance - hits[0].distance < 0.03, `${lod} ray at ${x},${y}: the lock sits right over the eyelid`);
       }
     }
   } finally { character.dispose(); }

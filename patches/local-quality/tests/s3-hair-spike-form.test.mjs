@@ -398,7 +398,7 @@ test('Slick lifts the back plate without folding either lower wedge back through
   }
 });
 
-test('Slick rear blade material is limited to bare near LODs, excluding no-rim accessories', async () => {
+test('Slick rear blade material is limited to near LODs without a hat rim; no-rim face accessories keep the bare hair', async () => {
   const { getHairStyle } = await fixture;
   for (const hat of [0, 1, 8, 10]) for (const lod of ['hero', 'game', 'far']) {
     const { geo } = getHairStyle({ hair: 1, hat, brows: 0 }, lod);
@@ -407,6 +407,6 @@ test('Slick rear blade material is limited to bare near LODs, excluding no-rim a
     for (let i = 0; i < aHair.count; i++) {
       if (aHair.getY(i) === -5 && aHair.getZ(i) > 1.25) tagged++;
     }
-    assert.equal(tagged > 0, hat === 0 && lod !== 'far', `${hat}/${lod}`);
+    assert.equal(tagged > 0, (hat === 0 || hat === 8 || hat === 10) && lod !== 'far', `${hat}/${lod}`);
   }
 });

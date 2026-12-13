@@ -22,4 +22,4 @@ IW_HAIR_STYLE=7 IW_HAIR_INK='#36bcb2' IW_HAIR_PROFILE=1 IW_CHROME=chromium \
   node scripts/capture-inkwave-hair-orbit.mjs _site .tmp-style7
 ```
 
-`IW_HAIR_HAT=1|2|3` exercises hats using the same rotation and pose. `IW_HAIR_LIGHT=side|opposite` moves the calibrated key without recoloring a raster. Compare the head and tip crop without stretching or mirroring. Record the real visible gap, folded leaf, seam or mark before consulting test thresholds. Render success, valid weights, and equal draw calls are prerequisites for review, not evidence of a perfect visual match.
+`IW_HAIR_HAT=1|2|3` (with `IW_HAIR_STYLE`) exercises hats using the same rotation and pose. `IW_HAIR_LIGHT=side|opposite` moves the calibrated key without recoloring a raster. Compare the head and tip crop without stretching or mirroring. Record the real visible gap, folded leaf, seam or mark before consulting test thresholds. Render success, valid weights, and equal draw calls are prerequisites for review, not evidence of a perfect visual match.

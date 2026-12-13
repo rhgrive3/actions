@@ -252,7 +252,7 @@ test('S3 hair look: the cap fringe retains points; bare Bob retains its offset s
   assert.match(geo, /return \(iwBobHaircut \|\| D && D\.lod === 'far' \? 0 : -S3_TEETH\.depth \* sstep\(0\.62, 0\.3, a\) \* iwTooth\(/);
   assert.match(geo, /const iwBobHaircut = bob && D\?\.lod !== "far" && !hat\?\.rim;/);
   const sstep = (a,b,v) => { const t = Math.min(1, Math.max(0, (v-a)/(b-a))); return t*t*(3-2*t); };
-  assert.match(geo, /const iwBobFront = iwBobHaircut && \(!hat \|\| hat === HAT_KINDS\[0\]\);/);
+  assert.match(geo, /const iwBobFront = iwBobHaircut && !hat\?\.rim;/);
   const makeBangs = new Function('sstep', 'iwBobFront', geo.match(/const iwBobBangs = [^;]+;/)[0] + '\nreturn iwBobBangs;');
   const bangs = makeBangs(sstep, true);
   const accessoryBangs = makeBangs(sstep, false);
@@ -328,9 +328,10 @@ test('S3 hair look: Bob lower tint only receives the connected Bob cap and never
   }
   for (const lod of ['hero', 'game']) for (const hat of [1, 2, 3, 8, 10]) {
     const { color } = getHairStyle({ hair: 3, hat, brows: 0 }, lod).geo.attributes;
-    for (let i = 0; i < color.count; ++i) {
-      assert.ok(color.getX(i) !== 3 || color.getZ(i) !== Math.fround(2.07), 'headgear retains the old coat');
-    }
+    let film = 0;
+    for (let i = 0; i < color.count; ++i) if (color.getX(i) === 3 && color.getZ(i) === Math.fround(2.07)) ++film;
+    // Rimmed hats keep the old coat; rimless face accessories (8, 10) preserve the bare hair exactly.
+    assert.equal(film > 0, hat === 8 || hat === 10, `${lod}/${hat}: headgear coat`);
   }
   const hair = hairBody(compose(MATS));
   assert.match(hair, /float capFilm = smoothstep\(2.001,2.069,vGearCol.b\) \* \(1.0 - iwHurtM\)/);

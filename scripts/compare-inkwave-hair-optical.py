@@ -8,7 +8,6 @@ import argparse
 import json
 import math
 import re
-from collections import deque
 from pathlib import Path
 
 import numpy as np
@@ -44,41 +43,70 @@ def select_rgb(pixels, rule):
 
 
 def keep_components(arr, seeds, minimum_area, largest_only):
-    """Connected foreground only. Seeds name components, never supply edges."""
+    """Connected (4-neighbour) foreground only. Seeds name components, never supply edges.
+
+    Run-length labelling: memory is one entry per horizontal run plus the output
+    mask, so a large canvas never materialises per-pixel point lists.
+    """
+    arr = np.asarray(arr, bool)
     H, W = arr.shape
-    seen = np.zeros_like(arr)
-    out = np.zeros_like(arr)
-    components = []
-    for y0, x0 in zip(*np.where(arr)):
-        if seen[y0, x0]:
-            continue
-        seen[y0, x0] = True
-        queue = deque([(int(y0), int(x0))])
-        pts = []
-        while queue:
-            y, x = queue.popleft()
-            pts.append((y, x))
-            for ny, nx in ((y-1, x), (y+1, x), (y, x-1), (y, x+1)):
-                if 0 <= ny < H and 0 <= nx < W and arr[ny, nx] and not seen[ny, nx]:
-                    seen[ny, nx] = True
-                    queue.append((ny, nx))
-        if len(pts) >= minimum_area:
-            components.append(pts)
+    padded = np.zeros((H, W + 2), np.int8)
+    padded[:, 1:-1] = arr
+    edges = np.diff(padded, axis=1)
+    run_y, run_x0 = np.nonzero(edges == 1)
+    _, run_x1 = np.nonzero(edges == -1)  # exclusive end; same row-major order as starts
+    parent = list(range(len(run_y)))
+
+    def find(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    row_start = np.searchsorted(run_y, np.arange(H + 1))
+    for y in range(1, H):
+        i, i_end = int(row_start[y - 1]), int(row_start[y])
+        j, j_end = i_end, int(row_start[y + 1])
+        while i < i_end and j < j_end:
+            if run_x0[i] < run_x1[j] and run_x0[j] < run_x1[i]:
+                ri, rj = find(i), find(j)
+                if ri != rj:
+                    parent[max(ri, rj)] = min(ri, rj)
+            if run_x1[i] < run_x1[j]:
+                i += 1
+            else:
+                j += 1
+    roots = np.fromiter((find(i) for i in range(len(parent))), np.int64, len(parent))
+    _, comp = np.unique(roots, return_inverse=True)
+    sizes = np.bincount(comp, weights=run_x1 - run_x0, minlength=comp.max() + 1 if len(comp) else 0)
+    keep = sizes >= minimum_area
     if seeds:
-        seed_yx = {(round(y), round(x)) for x, y in seeds}
-        components = [p for p in components if seed_yx.intersection(p)]
-        if not components:
+        seeded = np.zeros_like(keep)
+        for x, y in seeds:
+            sy, sx = round(y), round(x)
+            if 0 <= sy < H:
+                for r in range(int(row_start[sy]), int(row_start[sy + 1])):
+                    if run_x0[r] <= sx < run_x1[r]:
+                        seeded[comp[r]] = True
+        keep &= seeded
+        if not keep.any():
             raise ValueError(f"foreground component seed not found: {seeds}")
-    if components and largest_only:
-        components = [max(components, key=len)]
-    for p in components:
-        yy, xx = zip(*p)
-        out[yy, xx] = True
+    if keep.any() and largest_only:
+        best = int(np.argmax(np.where(keep, sizes, -1)))
+        keep = np.zeros_like(keep)
+        keep[best] = True
+    out = np.zeros((H, W), bool)
+    for r in np.nonzero(keep[comp])[0] if len(comp) else []:
+        out[run_y[r], run_x0[r]:run_x1[r]] = True
     return out
 
 
 def mask_image(im, spec, root):
     arr = np.asarray(im)
+    if "mask_image" in spec and "any_rgb" in spec:
+        raise ValueError("mask spec must use either mask_image or any_rgb, not both")
+    if "mask_crop" in spec and "mask_image" not in spec:
+        raise ValueError("mask_crop requires mask_image")
     if "mask_image" in spec:
         mask_source = Image.open(root / spec["mask_image"]).convert("L")
         if "mask_crop" in spec:

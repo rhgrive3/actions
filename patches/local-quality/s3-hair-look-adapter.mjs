@@ -926,7 +926,7 @@ const EDITS = {
       "          y+=0.010*sstep(0.72,0.99,t)*(1-sstep(-0.48,0.49,c)); // Lift only the residual hooked underside.\n" +
       "        }\n" +
       "      }\n" +
-      "      if (spike && hat===HAT_KINDS[0] && D.lod!=='far') {\n" +
+      "      if (spike && !hat?.rim && D.lod!=='far') {\n" +
       "        const blend=sstep(0.54,0.71,t), sn=tube.sn[i];\n" +
       "        const tipAngle=Math.max(0, Math.floor(i/radial)+1-tube.rings.length)*Math.PI/(2*D.tipSteps);\n" +
       "        const disk=Math.cos(tipAngle), reach=Math.sin(tipAngle);\n" +
@@ -1030,7 +1030,7 @@ const EDITS = {
       "    }\n"],
     ["spike: support the rear sweep on the natural scalp contour",
       "  const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));g.setAttribute('uv',new THREE.Float32BufferAttribute(uvs,2));g.setIndex(idx);g.computeVertexNormals();",
-      "  if (spike && hat===HAT_KINDS[0] && D.lod!=='far') {\n" +
+      "  if (spike && !hat?.rim && D.lod!=='far') {\n" +
       "    for (let i=0;i<meta.length;i++) {\n" +
       "      if (!meta[i].cap || meta[i].t>0.021) continue;\n" +
       "      const k=i*3,x=positions[k],y=positions[k+1],z=positions[k+2];\n" +
@@ -1126,7 +1126,7 @@ const EDITS = {
       "            q.x-=zone*side*0.008*(1-c*c);\n" +
       "          }\n" +
       "          if (side) q.z-=0.032*sstep(0.48,1,u);\n" +
-      "          if (side && hat===HAT_KINDS[0]) {\n" +
+      "          if (side && !hat?.rim) {\n" +
       "            const sweep=sstep(0.69,1,u)*sstep(0.103,0.12,Math.abs(q.x))*sstep(1.418,1.463,q.y)*sstep(-0.795,-0.25,c);\n" +
       "            q.z+=0.02*sweep;\n" +
       "            q.x+=side*0.007*sweep;\n" +
@@ -1264,7 +1264,7 @@ const EDITS = {
       'self: lk.occId, tint: lk.L.tint ?? 0, unified: !!sd.foldedRibbon, foldedRibbon: !!sd.foldedRibbon, ribbonLock: !!sd.foldedRibbon });'],
     ['twin: mark the two welded folded ribbons, not the protected cheek strands',
       'return m.cap?[0.012,spike?-6:-4,1]:[m.th,spike?-5:-3,1];',
-      'return m.cap?[0.012,spike?-6:-4,style.foldedPigtails ? -1 : 1]:[m.th,spike?-5:-3,style.foldedPigtails ? 1.1 + Math.abs(g.attributes.normal.getX(i)) : spike && hat===HAT_KINDS[0] && D.lod!=="far" && m.t>0.18 ? 1.5 : 1];'],
+      'return m.cap?[0.012,spike?-6:-4,style.foldedPigtails ? -1 : 1]:[m.th,spike?-5:-3,style.foldedPigtails ? 1.1 + Math.abs(g.attributes.normal.getX(i)) : spike && !hat?.rim && D.lod!=="far" && m.t>0.18 ? 1.5 : 1];'],
     ['twin: mark independent folds without touching old cheek and brim materials',
       'v3: (q, i) => o.unified ? [hA[i], -3, 1] :',
       'v3: (q, i) => o.unified ? [hA[i], -3, o.foldedRibbon ? (o.ribbonLock ? 2.25 : 1.1) + Math.abs(N.getX(i)) : o.twinCheek ? -1 : 1] :'],
@@ -1377,7 +1377,7 @@ const EDITS = {
     ['bob: pointed fringe edge',
       '  const line = bob ? (az) => { const a = Math.abs(az); return lerp(0.52 + 0.045 * Math.exp(-(((az + 0.18) / 0.13) ** 2)),',
       '  const iwBobHaircut = bob && D?.lod !== "far" && !hat?.rim;\n' +
-      '  const iwBobFront = iwBobHaircut && (!hat || hat === HAT_KINDS[0]);\n' +
+      '  const iwBobFront = iwBobHaircut && !hat?.rim;\n' +
       '  // One offset part and short temple shoulders; stop before the game cuff seam and its adjacent column.\n' +
       '  const iwBobBangs = (az) => 0.460 - 0.020 * az + 0.138 * sstep(-0.37, -0.21, az) * (1 - sstep(-0.21, -0.13, az)) + 0.028 * sstep(0.37, 0.52, az) + (iwBobFront ? (az < 0 ? 0.089 : 0.040) * sstep(0.416, 0.47, Math.abs(az)) * (1 - sstep(0.506, 0.548, Math.abs(az))) : 0);\n' +
       '  // Three cap-to-tip sectors per side, hand built from aggregate turntable proportions.\n' +
@@ -2116,7 +2116,10 @@ function iwAdaptPonyKnot(rel,code) {
     }
   }
 `, 'Knot return from bind-pose surface');
-    code = once(code, 'color: (q, i) => _c.setRGB(o.tm(tA[i]), o.suck, sA[i] * 0.5 + 0.5),', 'color: (q, i) => _c.setRGB(o.tm(tA[i]), o.tiedFinish === 2 ? -knotVentral(i) : returnMask ? returnMask[i] : o.tiedFinish === true ? -ponyReturn(i) : o.suck, sA[i] * 0.5 + 0.5),', 'Knot scoped ventral mask');
+    // The tube colour may already read its mapped coordinate through the cached
+    // mappedAt(i) helper (frozen geometry baselines); keep whichever form is present.
+    const tubeT = code.includes('color: (q, i) => _c.setRGB(mappedAt(i), o.suck,') ? 'mappedAt(i)' : 'o.tm(tA[i])';
+    code = once(code, `color: (q, i) => _c.setRGB(${tubeT}, o.suck, sA[i] * 0.5 + 0.5),`, `color: (q, i) => _c.setRGB(${tubeT}, o.tiedFinish === 2 ? -knotVentral(i) : returnMask ? returnMask[i] : o.tiedFinish === true ? -ponyReturn(i) : o.suck, sA[i] * 0.5 + 0.5),`, 'Knot scoped ventral mask');
     code = once(code, 'o.softEdge ? -2 : 0, ao[i]],', 'o.softEdge ? -2 : 0, o.tiedFinish === 2 ? lerp(ao[i],Math.max(ao[i],0.78),knotVentral(i)) : o.tiedFinish === true ? lerp(ao[i],Math.max(ao[i],0.85),returnAO ? returnAO[i] : ponyReturn(i)) : o.ponySculpt ? lerp(ao[i],Math.max(ao[i],0.96),-returnMask[i]) : ao[i]],', 'Knot underside retains contact shade at root');
 
     code = once(code,'  const profile = (t) => {\n    let r = lerp(sd.r0, sd.r1 * 0.92,', `  const profile = (t) => {
@@ -2585,8 +2588,8 @@ function iwBuildWaveNape(B,D) {
             vec2 swoopUV = vec2(max(0.0,vGearCol.g-1.0),clamp((vGearCol.r-1.40)/0.92,0.0,1.0));
             vec2 swoopFoot=fwidth(swoopUV);
             if (swoopCap) {
-              // gray is the lining albedo: warm and pale, it reads as the reference's pale silver under the lining's dim matte light.
-              vec3 gray=mix(vec3(0.85,0.71,0.54),tc,0.04);
+              // liningTan is the lining albedo: a warm pale tan that reads as the reference's pale underside under the lining's dim matte light.
+              vec3 liningTan=mix(vec3(0.85,0.71,0.54),tc,0.04);
               vec3 head=vBindPos-vec3(0.0,1.214,0.012);
               float ang=atan(head.x,head.z), elev=atan(head.y,length(head.xz));
               // The silver underside follows the hairline arch: a thin line at the far
@@ -2685,7 +2688,7 @@ function iwBuildWaveNape(B,D) {
                 outside=mix(outside,fleck,.46*waveFleck*waveOuter*smoothstep(.50,.65,swoopUV.x));
               }
               float tailZc=mix(0.058,0.010,smoothstep(0.78,0.98,vBindPos.y))+smoothstep(1.02,1.193,vBindPos.y)*0.063;
-              diffuseColor.rgb=mix(outside,mix(gray,rind,0.39*smoothstep(.72,.96,swoopUV.x)),0.92*inner);
+              diffuseColor.rgb=mix(outside,mix(liningTan,rind,0.39*smoothstep(.72,.96,swoopUV.x)),0.92*inner);
               // Only the front half of the lining shows silver; the back stays teal.
               float tailCx=0.166+0.016*(1.0-smoothstep(1.02,1.193,vBindPos.y))-0.024*(1.0-smoothstep(0.84,0.98,vBindPos.y));
               float tailCut=tailCx-0.018-0.008*smoothstep(0.98,1.08,vBindPos.y)+0.020*smoothstep(1.02,1.19,vBindPos.y)-0.010*smoothstep(1.04,1.11,vBindPos.y)-0.060*smoothstep(0.45,0.82,swoopUV.x);
@@ -2700,11 +2703,11 @@ function iwBuildWaveNape(B,D) {
               // rim only bounds its outer side.
               float tipIn=1.0-smoothstep(.74,.84,swoopUV.x);
               diffuseColor.rgb=mix(diffuseColor.rgb,outside,(1.0-tailSilver*tipIn)*step(0.0,vBindPos.x)*smoothstep(.04,.14,swoopUV.x));
-              // The face-side half of the lock stays silver down to the spotted bulb,
+              // The face-side half of the lock keeps the tan lining down to the spotted bulb,
               // continuing the band from the brow; only the outer rim is teal.
               float tailTopW=max(swoopFoot.x,1e-4);
               float tailFront=tailSilver*smoothstep(.004-tailTopW,.004+tailTopW,swoopUV.x)*tipIn*step(0.0,vBindPos.x);
-              diffuseColor.rgb=mix(diffuseColor.rgb,mix(gray,outside,0.55*smoothstep(.50,.80,swoopUV.x)),0.86*tailFront);
+              diffuseColor.rgb=mix(diffuseColor.rgb,mix(liningTan,outside,0.55*smoothstep(.50,.80,swoopUV.x)),0.86*tailFront);
               // The side lock's lining is folded the same way along its outer rim.
               float tailEdgeOn=step(0.0,vBindPos.x)*smoothstep(.00,.06,swoopUV.x)*(1.0-smoothstep(.74,.84,swoopUV.x));
               if (tailEdgeOn>iwSwoopEdgeOn) { iwSwoopEdge=tailE; iwSwoopEdgeOn=tailEdgeOn; iwSwoopEdgeDir=normalize(mix(vec3(0.0,0.0,1.0),vec3(-1.0,0.0,0.0),tailHz)); }

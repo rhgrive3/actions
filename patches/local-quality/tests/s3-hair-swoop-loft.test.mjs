@@ -42,9 +42,14 @@ test('Bare Swoop closes its distal cross-section, keeps a waist and a lower padd
       assert.ok([skinIndex.getX(i),skinIndex.getY(i),skinIndex.getZ(i),skinIndex.getW(i)].every(Number.isInteger));
     }
     assert.ok(edges.size>38 && distal>30 && inward>8 && outward>8,`physically useful two-sided section ${lod}`);
-    for(const hat of [1,2,3]){
+    // The loft marker is gated to rimless Swoop. Prove the predicate sees it on the
+    // bare mesh, so its absence under each rimmed hat is an observed gate, not a no-op.
+    const loftCount=hat=>{
       const c=getHairStyle({hair:7,hat,brows:0},lod).geo.attributes.color;
-      assert.ok(!Array.from({length:c.count},(_,i)=>i).some(i=>c.getZ(i)===2&&c.getY(i)>1&&c.getX(i)>1.01&&c.getX(i)<2.40),`hat ${hat} uses legacy cap geometry ${lod}`);
-    }
+      let n=0;for(let i=0;i<c.count;i++)if(c.getZ(i)===2&&c.getY(i)>1&&c.getX(i)>1.01&&c.getX(i)<2.40)n++;
+      return n;
+    };
+    assert.ok(loftCount(0)>0,`bare Swoop carries the loft marker ${lod}`);
+    for(const hat of [1,2,3])assert.equal(loftCount(hat),0,`hat ${hat} keeps the rim-cut cap instead of the bare loft ${lod}`);
   }
 });

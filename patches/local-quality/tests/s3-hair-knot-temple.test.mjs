@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {sourceLoadedActorFixture} from '../../splatoon3/tests/source-loaded-actor-fixture.mjs';
 
+// Measured shell-to-sample residual is about 2e-4; a gap exposing a deeper layer is far larger.
+const TEMPLE_HIT_TOLERANCE=0.003;
 const f=sourceLoadedActorFixture({sourceOnly:true,extraExports:
   "export {getHairStyle,headSurf,HEAD_C} from './src/game/character-geo.js'; export {hairline,buildFaceSkin} from './src/game/character-face.js';"});
 test('Bare Topknot temple lip falls narrowly in front of each ear, not over the cheek', async()=>{
@@ -62,8 +64,12 @@ test('Bare Topknot temple lip falls narrowly in front of each ear, not over the 
       const az=side*a;
       for(const delta of [-.07,-.035,0,.035,.07,.105,.14,.17]){
         headSurf(az,hairline(az)+delta,0,P);dir.copy(P).sub(HEAD_C).normalize();
-        assert.ok(tris.some(({a,b,c})=>ray.intersectTriangle(a,b,c,false,P)),
-          lod+' no missing scalp or skin near the temple '+az+','+delta);
+        // The covering hit must be the shell at the sampled boundary point, not a
+        // farther scalp/face layer behind a gap.
+        const target=P.distanceTo(HEAD_C), hit=new THREE.Vector3();
+        const gap=Math.min(...tris.map(({a,b,c})=>ray.intersectTriangle(a,b,c,false,hit)?Math.abs(hit.distanceTo(HEAD_C)-target):Infinity));
+        assert.ok(gap<TEMPLE_HIT_TOLERANCE,
+          lod+' no missing scalp or skin near the temple '+az+','+delta+' (hit '+gap.toFixed(4)+' from the sampled point)');
       }
     }
   }

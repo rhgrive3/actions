@@ -13,7 +13,7 @@ test('Swoop flecks sample the exterior loft and never sculpt the surface or pain
   assert.match(clip,/vec2 swoopFoot=fwidth\(swoopUV\);\s*if \(swoopCap\)/);
   assert.match(clip,/waveOuter=1\.0-smoothstep\(\.04,\.36,inner\)/);
   assert.match(clip,/outside=mix\(outside,fleck,[^\n]*waveFleck\*waveOuter/);
-  assert.match(clip,/diffuseColor\.rgb=mix\(outside,mix\(gray,rind,[^\n]+,0\.92\*inner\)/);
+  assert.match(clip,/diffuseColor\.rgb=mix\(outside,mix\(liningTan,rind,[^\n]+,0\.92\*inner\)/);
   assert.doesNotMatch(clip,/iwH\s*\+=|iwSaucerLip\s*=|Emissive|specularColor/i);
   const spots=Array.from(clip.matchAll(/swoopUV-vec2\(([.\d]+),([.\d]+)\)\)\*vec2\(([.\d]+),([.\d]+)\)/g),a=>a.slice(1).map(Number));
   assert.ok(spots.length>=8 && spots.length<=12);

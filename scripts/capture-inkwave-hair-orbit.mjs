@@ -22,6 +22,8 @@ const keys={standard:[2.5,4,3],side:[-4,1.2,2.1],opposite:[-4,2.4,-1.8]};
 if(!Object.hasOwn(keys,light)) throw Error("IW_HAIR_LIGHT must be standard, side or opposite");
 const capHat=process.env.IW_HAIR_HAT??"0";
 if(!/^[0-3]$/.test(capHat)) throw Error("IW_HAIR_HAT must be 0–3");
+// The default multi-style run uses its own fixed hat variants; a hat only applies to one selected style.
+if(process.env.IW_HAIR_HAT!==undefined&&singleStyle===null) throw Error("IW_HAIR_HAT requires IW_HAIR_STYLE");
 const variants=singleStyle===null ? [[0,0,true],[0,0,false],[0,1,false],[2,0,false],[3,0,false]]
  : [[singleStyle,Number(capHat),true],[singleStyle,Number(capHat),false]];
 const root=path.resolve(arg), manifest=JSON.parse(fs.readFileSync(path.join(root,'inkwave-build.json')));
@@ -114,7 +116,7 @@ try{
       if(minX>=region[0]&&maxX<region[1]&&minY>=region[2]&&maxY<region[3])largest=Math.max(largest,tail);
      }
      metrics[checkCrest?'crestForeheadHolePixels':'knotNapeHolePixels']=largest;
-     if(largest>=12)throw Error((checkCrest?'Crest forehead':'Knot nape')+' opens onto the background: '+largest+'px at '+angle+'°');
+     if(largest>=12)throw Error((checkCrest?'Crest forehead':'Knot nape')+' has an enclosed see-through hole: '+largest+'px at '+angle+'°');
     }
     return metrics;
    },{angle,size,checkCrest,checkKnot});

@@ -14,10 +14,12 @@ test('Bob has six closed terminal parts joined along the scalp arc, while hats a
     transform(rel, raw) {
       const s = adaptBuildSource(rel, raw);
       if (rel !== GEO) return s;
-      const old = s.replace(/const iwBobHaircut = bob[^;]+;/, 'const iwBobHaircut = false;')
-        .replace(/const iwBobProfile = bob[^;]+;/, 'const iwBobProfile = false;');
-      assert.notEqual(old, s, 'counterfactual disables bare near-geometry only');
-      return old;
+      // Each counterfactual anchor must match exactly once, so neither Bob path can
+      // silently drop out of the comparison when an anchor changes.
+      const haircut = /const iwBobHaircut = bob[^;]+;/g, profile = /const iwBobProfile = bob[^;]+;/g;
+      assert.equal(s.match(haircut)?.length, 1, 'one Bob haircut gate');
+      assert.equal(s.match(profile)?.length, 1, 'one Bob profile gate');
+      return s.replace(haircut, 'const iwBobHaircut = false;').replace(profile, 'const iwBobProfile = false;');
     },
   });
   for (const [hat, lod] of [[0,'hero'],[0,'game'],[0,'far'],[1,'hero'],[1,'game']]) {

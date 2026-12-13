@@ -130,7 +130,7 @@
           "image": "../.tmp-hair-optical/after/0-0-idle-20.png",
           "crop": [120, 205, 520, 640],
           "label": "after",
-          "source": "Updated independent production model",
+          "source": "977064c9; actual ID mask same camera/pose as V3",
           "landmarks": {
             "eye_left": [120, 131],
             "eye_right": [240, 132],
