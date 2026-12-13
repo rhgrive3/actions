@@ -637,7 +637,8 @@ test('PR2098-regression (#3, #15, #16, #17): installRankedBots carrier cd decay,
     let replanned = false;
     brain._tail = function (...args) {
       tail.apply(this, args);
-      this.path = [0, 1]; this.pi = 1; replanned = true;
+      // Mutate the same route object so edge identity, not merely array identity, revokes the hop.
+      this.path[0] = 1; this.path[1] = 0; this.pi = 1; replanned = true;
     };
     brain.update(1 / 60);
     assert.equal(replanned, true);
