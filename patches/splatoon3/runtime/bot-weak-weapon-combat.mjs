@@ -291,6 +291,17 @@ export function botWeakWeaponCombat(brain, G, actor, dt, move, ctx) {
     brain._bombAim = false;
     brain.bombCd = Math.max(brain.bombCd || 0, 1.5);
   }
+  // Experiment only: do not start a new sub action that discards an existing
+  // committed charge or loaded magazine in a confirmed, in-range encounter.
+  // Never interrupt an already aiming/releasing sub or an active special.
+  if (brain._opportunityArm === 'protect' && !it.special && !wr.aimingSub && !brain._releaseBomb &&
+      (it.sub || brain._bombAim) && ctx.enemyVisible && brain.seeTimer > 1 + 1e-9 &&
+      brain._perception?.muzzleClear === true && ctx.dist <= ctx.range * 1.05 &&
+      (rawFamily === 'charger' || rawFamily === 'splatling' || rawFamily === 'stringer' || rawFamily === 'splatana') &&
+      (wr.charging || (wr.catalogState?.rounds || 0) > 0)) {
+    it.sub = false;
+    brain._bombAim = false;
+  }
   const _allowSubSuppress =
     (w?.id === 's3-slosher-washtub' && w?.sub === 'pointSensor' && !wr.aimingSub && ctx.enemyVisible && ctx.dist < 17.0) ||
     (!wr.aimingSub && (
