@@ -1,3 +1,4 @@
+import { getNavTopologyCache } from './nav-reachability.mjs';
 import { botRawWeaponFamily } from '../bot-turf-paint.mjs';
 import { getZonesPlan, getTowerPlan } from './team-tactics-zones-tower.mjs';
 import { getRainmakerPlan, getClamsPlan, revalidateClamPassGoal } from './team-tactics-rainmaker-clams.mjs';
@@ -107,11 +108,16 @@ function buildNavCache(nav) {
   const validIds = Array.isArray(nav.validIds) && nav.validIds.length
     ? nav.validIds
     : nav.nodes.map((_, idx) => idx);
+  const topology = getNavTopologyCache(nav);
+  // Position-only fixtures and single-node graphs have no connected circuit.
+  // Real tactical destinations stay on the returnable graph, before thinning.
+  const mainMask = topology.mainSccCount > 1 ? topology.mainSccMask : null;
   const buckets = new Map();
   const cellSize = 2.5;
 
   for (let i = 0; i < validIds.length; i++) {
     const id = validIds[i];
+    if (mainMask && mainMask[id] !== 1) continue;
     const n = nav.nodes[id];
     if (!n || (n.zone !== undefined && n.zone >= 0)) continue;
     if (!Number.isFinite(n.x) || !Number.isFinite(n.y) || !Number.isFinite(n.z)) continue;
@@ -263,7 +269,7 @@ function buildNavCache(nav) {
       if (!p) return null;
       if (typeof nav.nearest === 'function') {
         const id = nav.nearest(p, 1.5);
-        if (id >= 0 && nav.nodes[id]) {
+        if (id >= 0 && nav.nodes[id] && (!mainMask || mainMask[id] === 1)) {
           const n = nav.nodes[id];
           if (n.zone === undefined || n.zone < 0) return [n.x, n.y, n.z];
         }

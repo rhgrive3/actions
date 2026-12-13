@@ -19,6 +19,8 @@ export const BOT_FORM_BYPASS_COOLDOWN = 0.08;
 
 export function stabilizeBotForm(actor, dt, traversal = false, G = null) {
   const it = actor?.intent;
+  const coverCancel = actor?._s3BotCoverCancel;
+  if (coverCancel) actor._s3BotCoverCancel = null;
   const tacticalBypass = !!actor?._s3BotFormIntentBypass;
   if (actor && '_s3BotFormIntentBypass' in actor) actor._s3BotFormIntentBypass = false;
   if (!it) return;
@@ -32,6 +34,14 @@ export function stabilizeBotForm(actor, dt, traversal = false, G = null) {
   s.t += Number.isFinite(dt) && dt > 0 ? dt : 0;
   if (!actor.alive || actor.superJumpState || !specialAllowsMain(actor) || actor.climbing || traversal) {
     s.squid = want; s.t = Infinity; return;
+  }
+  // Releasing a held sub with squid is a deliberate cancel, not travel.
+  // Accept only this hold's release edge. Do not extend a one-frame tap
+  // into a mandatory swim (especially when hopping off a grate).
+  if (coverCancel && coverCancel === actor.weaponRunner?.s3SubReady &&
+      !coverCancel.pending && actor._prevIntent?.sub && !it.sub && want &&
+      !(actor.grounded && actor.ground?.grate)) {
+    s.squid = true; s.t = Infinity; return;
   }
   // Keep humanoid form while aiming or releasing a sub weapon so squid intent
   // cannot silently drop sub aim or cancel subReleased on the following tick.

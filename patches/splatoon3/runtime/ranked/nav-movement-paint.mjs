@@ -299,6 +299,8 @@ export function applyRankedNavMovementPaint(brain, dt, move, target, goal, engin
   // 1. Objective Active & Protected-State Guards (delegate untouched to Layer 0 / 1 / Zone Layer 2)
   if (
     rainmakerCarrier ||
+    // The solver owns both clam types, elevation and pass obstructions.
+    // An unreachable throw is still transit, even near the basket.
     (action === 'throw' && Boolean(clamThrow?.reachable)) ||
     a.climbing ||
     brain._rankedWallClimbActive ||
@@ -332,11 +334,6 @@ export function applyRankedNavMovementPaint(brain, dt, move, target, goal, engin
 
   const preOnOwnInk = a.grounded !== false && a.groundTeam === 1 && !a.ground?.grate;
   const preOnEnemyInk = a.grounded !== false && a.groundTeam === 2;
-
-  if (action === 'throw' && horizontal <= 18.5) {
-    brain._rkNavPrevState = 'none';
-    return UNHANDLED;
-  }
 
   if (action === 'defend' && !preOnEnemyInk && horizontal <= Math.max(5.5, weaponRange * 0.75) && Boolean(goal?.aim)) {
     brain._rkNavPrevState = 'none';

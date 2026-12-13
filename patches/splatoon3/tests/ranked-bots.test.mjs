@@ -1038,3 +1038,20 @@ test('2102: a budget-denied urgent retreat resumes at the fifth candidate', () =
   assert.equal(brain._rankedBarrierRetreat?.x, 15);
   assert.equal(brain._rankedBarrierRetreatSearch, null);
 });
+
+for (const hz of [30, 60, 120]) test(`Clam throws use the solved type-specific arc, not a fixed transit radius at ${hz} Hz`, () => {
+  for (const [power, distance, reachable] of [
+    [true, 14, true], [true, 14.01, false], [true, 17.5, false],
+    [false, 17.5, true], [false, 18, true], [false, 18.01, false], [false, 18.5, false],
+  ]) {
+    const { actor, brain, engine } = setup('clams', 'throw', [distance, 0, 0]);
+    engine.rule.state = { inventories: { '0:1': { power } } };
+    brain._steer = () => new Vec3(1, 0, 0);
+    brain.update(1 / hz);
+    const label = `${power ? 'power' : 'small'} at ${distance} m`;
+    assert.equal(actor.intent.throw, reachable, label);
+    assert.equal(actor.intent.fire, !reachable, label);
+    assert.equal(actor.intent.squid, false, label);
+    assert.ok(actor.intent.move.x > 0, label);
+  }
+});

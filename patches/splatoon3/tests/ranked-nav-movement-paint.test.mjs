@@ -548,7 +548,7 @@ test('Airborne swim jump preserves squid momentum and roller on enemy ink with 3
   assert.ok(!rR.handled || fR.actor.intent.fire === true, 'roller on enemy ink with 8% ink must fire or delegate');
 });
 
-test('Roller paints unpainted ground (gt=0), Clams throw <=18.5m yields UNHANDLED, and Clams collect SAFE_REFILL keeps moving', () => {
+test('Roller paints unpainted ground (gt=0), reachable Clams throw yields UNHANDLED, and Clams collect SAFE_REFILL keeps moving', () => {
   // 1. Roller on unpainted ground (gt=0) must fire (prevents Zones nonOwnInkNoFireWalk)
   const fR = makeFixture({
     groundTeam: 0,
@@ -567,9 +567,9 @@ test('Roller paints unpainted ground (gt=0), Clams throw <=18.5m yields UNHANDLE
   // 2. Clams throw at 17.5m (within 18m throw reach) yields UNHANDLED without corrupting aim pitch
   const fT = makeFixture({ groundTeam: 0, fwdOwn: 0.0 });
   const rT = applyRankedNavMovementPaint(fT.brain, 1 / 60, makeMove(0, 1), { x: 0, y: 0, z: 17.5 }, { pos: [0, 0, 17.5], action: 'throw' }, { mode: 'clams' }, {}, fT.G, {
-    action: 'throw', horizontal: 17.5, clamThrow: { reachable: false }, weaponRange: 12,
+    action: 'throw', horizontal: 17.5, clamThrow: { reachable: true }, weaponRange: 12,
   });
-  assert.equal(rT.handled, false, 'Clams throw within 18.5m must delegate cleanly to ballistic throw aim');
+  assert.equal(rT.handled, false, 'Reachable Clams throw must delegate cleanly to ballistic throw aim');
 
   // 3. Clams collect SAFE_REFILL must not freeze movement to (0,0,0)
   const fC = makeFixture({ groundTeam: 1, fwdOwn: 0.1, fwdEnemy: 0.2, ink: 10 });
@@ -730,8 +730,6 @@ test('Water ahead next to an objective handoff (tower ride, clam collect/carry, 
 
 test('Water ahead on the way to a distant objective handoff: swims like ordinary travel', () => {
   for (const horizontal of [6.1, 30]) for (const [action, mode] of [['ride', 'tower'], ['collect', 'clams'], ['carry', 'clams'], ['throw', 'clams'], ['barrier', 'rainmaker']]) {
-    // Within 18.5 m a throw is left to the throw routine before this point.
-    if (action === 'throw' && horizontal <= 18.5) continue;
     const f = makeFixture({ groundTeam: 1, fwdOwn: 0.85, initSquid: true, weaponRunner: { moveSpeed: () => 6 } });
     f.brain._wet = (x, z) => z > 1.5;
     const move = makeMove(0, 1);

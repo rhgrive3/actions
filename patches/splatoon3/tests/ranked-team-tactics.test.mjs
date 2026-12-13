@@ -1337,3 +1337,16 @@ test('ext10 2728: findForwardNode honors a minimum distance from the center', ()
   const ncNone = getNavCache({ nodes: [{ id: 0, x: 6.5, y: 0, z: 0 }], validIds: [0] });
   assert.equal(ncNone.findForwardNode([0, 0, 0], [10, 0, 0], 8.2, null, 7.0), null, 'no qualifying node -> null, not a blast-radius node');
 });
+
+test('tactical high-ground buckets and direct snaps exclude a one-way sink', () => {
+  const nodes = [
+    {id:0,x:0,y:0,z:0,nb:[{to:1,cost:1,type:'walk'}]},
+    {id:1,x:6,y:0,z:0,nb:[{to:0,cost:1,type:'walk'},{to:2,cost:1,type:'drop'}]},
+    {id:2,x:6,y:3,z:0,nb:[]},
+  ];
+  // The highest/nearest sample is not a sustainable tactical position.
+  const cache = getNavCache({nodes, validIds:[0,1,2], nearest:()=>2});
+  assert.deepEqual(cache.findHighGround([0,0,0],4,10),[6,0,0]);
+  assert.deepEqual(cache.nearestPlayable([6,3,0]),[6,0,0]);
+  assert.deepEqual(nodes.map(n=>n.nb.length),[1,2,0],'read-only graph build');
+});

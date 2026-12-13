@@ -820,6 +820,10 @@ function applyLegalSubCancelIntent(actor, it) {
     // update, which would turn this cancel into a throw. Mark the tap so it
     // keeps it unless the bot stands on the grate itself (bot-navigation.mjs).
     it.subCancelTap = true;
+    // Travel steering consumes its tap before form stabilization. Preserve
+    // the identity of this uncommitted hold for that last input filter.
+    const ready = actor.weaponRunner?.s3SubReady;
+    if (ready && !ready.pending) actor._s3BotCoverCancel = ready;
   }
 }
 
