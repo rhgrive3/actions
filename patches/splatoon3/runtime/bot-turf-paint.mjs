@@ -1,6 +1,6 @@
 import { applyChargerTurfPaint } from './bot-ai-charger.mjs';
 import { applyBlasterTurfPaint } from './bot-ai-blaster.mjs';
-import { applyRollerTurfPaint } from './bot-ai-roller.mjs';
+import { applyRollerTurfPaint, rollerOwnExit } from './bot-ai-roller.mjs';
 import { applyStringerTurfPaint } from './bot-ai-stringer.mjs';
 import { applySplatanaTurfPaint } from './bot-ai-splatana.mjs';
 import { applyBrushTurfPaint } from './bot-ai-brush.mjs';
@@ -1708,6 +1708,8 @@ export function botApplyTurfCombatPaint(brain, G, actor, dt, move, wantMove, wan
       return -0.14;
     }
   }
+
+  if (rawFamily === 'roller' && wantMove && !it.fire && !wr?.rolling && !wr?.catalogState?.pending && rollerOwnExit(brain, G, actor, move, dist)) return basePitch;
 
   // 3. Combat approach path-painting ("道作り"): out of range (dist > range * 1.08)
   const _effCombatRange = (rawFamily === 'roller' || rawFamily === 'brush') ? Math.max(range, Number(actor.weapon?.range) || 9.0) : rawFamily === 'blaster' ? range + 4.0 : range;

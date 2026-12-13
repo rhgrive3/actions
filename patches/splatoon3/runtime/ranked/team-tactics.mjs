@@ -620,11 +620,44 @@ function recomputeTeamCache(cache, engine, frame, G, allies, allAllies, team, en
     });
   }
 
+  cache.brakePending = false;
   if (engine.mode === 'clams') {
     for (const [from, { goal }] of cache.assignmentsById) {
       if (!goal?.pass || goal.passTo == null) continue;
       const receiver = cache.assignmentsById.get(goal.passTo);
       if (receiver && !receiver.incoming) receiver.incoming = { from, goal };
+    }
+    // One collection cycle can be spent braking a moving Bot with seven
+    // clams. This is NOT a throw goal. Only a subsequent plan may select the
+    // now-stationary teammate through the normal pass checks.
+    if (!plan.focusMode && typeof frame?.blocked === 'function') {
+      const inv = state?.inventories;
+      for (const receiver of allies) {
+        const id = actorId(receiver), entry = cache.assignmentsById.get(id);
+        const action = entry?.goal?.action;
+        if (entry?.incoming || (action !== 'collect' && action !== 'carry')
+            || inv?.[id]?.small !== 7 || inv[id].power || receiver.bot?.a !== receiver
+            || receiver.isLocal || receiver.remote || !receiver.grounded || receiver.groundTeam !== 1
+            || !(Math.hypot(receiver.vel?.x, receiver.vel?.z) > 0.6)) continue;
+        let best = Infinity;
+        for (const donor of allies) {
+          const from = actorId(donor), source = cache.assignmentsById.get(from);
+          if (source?.goal?.action !== 'collect' || source.role === ROLES.ANCHOR_DEFEND
+              || source.offered || donor.bot?.a !== donor || donor.isLocal || donor.remote
+              || !(inv[from]?.small >= 1 && inv[from].small <= 3) || inv[from].power) continue;
+          const a = donor.pos, b = receiver.pos;
+          if (!a || !b) continue;
+          const d = Math.hypot(a.x - b.x, a.z - b.z);
+          if (d >= 4 && d <= 8 && d < best) {
+            entry.incoming = { from, brakeOnly: true };
+            best = d;
+          }
+        }
+        if (entry.incoming) {
+          cache.brakePending = true;
+          cache.assignmentsById.get(entry.incoming.from).offered = true;
+        }
+      }
     }
   }
   cache.lastEvalTime = nowT;
@@ -775,7 +808,13 @@ export function resolveRankedTeamGoal(brain, baseGoal, engine, frame, G) {
     const sigChanged = !cache.sig || cache.sig.key !== sig.key;
     const timerExpired = (nowT - cache.lastEvalTime) >= CACHE_INTERVAL_S;
 
-    if (!cache.valid || sigChanged || timerExpired) {
+    // An actual swim stop may land just after the periodic 0.30s plan.
+    // Re-evaluate once on crossing the native readiness gate, not a second
+    // full cycle later. Recompute consumes the offer; no per-frame replan.
+    const brakeReady = cache.brakePending && allies.some(a =>
+      cache.assignmentsById.get(actorId(a))?.incoming?.brakeOnly &&
+      Math.hypot(a.vel?.x, a.vel?.z) <= 0.6);
+    if (!cache.valid || sigChanged || timerExpired || brakeReady) {
       const reason = sigChanged ? classifySwitchReason(cache.sig, sig) : 'timer';
       const ok = recomputeTeamCache(cache, engine, frame, G, allies, allAllies, team, enemyAliveCount, sig, reason, nowT, actor, baseGoal);
       if (!ok) return clearBrainRole(brain);

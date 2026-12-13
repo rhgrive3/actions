@@ -419,12 +419,17 @@ export function selectWideRollerPaintMode(brain, G, actor) {
   return resume;
 }
 
+const _laneFrom = { x: 0, y: 0, z: 0 };
+const _laneEnd = { x: 0, y: 0, z: 0 };
+
 // A short route alone is not evidence of a short paint lane. Only trade
 // the vertical cast for a ground fan if a tall wall blocks the whole sweep.
 function blockedFlingzaLane(G, pos, yaw) {
   if (!pos || !Number.isFinite(yaw) || typeof G?.physics?.los !== 'function') return false;
-  const from = { x: pos.x, y: pos.y + 3, z: pos.z };
-  const end = { x: 0, y: from.y, z: 0 };
+  const from = _laneFrom, end = _laneEnd;
+  from.x = pos.x;
+  from.z = pos.z;
+  from.y = end.y = pos.y + 3;
   for (let side = -1; side <= 1; side++) {
     const angle = yaw + side * 0.30;
     end.x = pos.x + Math.sin(angle) * 4.5;
@@ -940,6 +945,28 @@ function computePaintYaw(baseYaw, cache, flickCount, seed, maxOffset, fanScale =
   return baseYaw + clampVal(fan, -maxOffset, maxOffset);
 }
 
+// A far-away target cannot justify a flick, but escaping a large enemy
+// puddle still can. Only skip if the next step and its runout are painted.
+// Both the family AI and generic approach painter must respect this.
+export function rollerOwnExit(brain, G, actor, move, dist) {
+  if (actor.groundTeam !== 2 || !actor.grounded || actor.ground?.grate ||
+      brain.noProg > 0.35 || !(dist > resolveRollerArchetype(actor.weapon).vertMaxDist)) return false;
+  const g = actor.ground, face = G?.level?.faces?.[g?.face];
+  const speed = Math.hypot(move?.x, move?.z);
+  if (!g?.hit || !face?.u || !face.v || !(speed > 0.1) || !G.paint?.sample) return false;
+  const du = (move.x * face.u.x + move.z * face.u.z) / speed;
+  const dv = (move.x * face.v.x + move.z * face.v.z) / speed;
+  // One short step (0.20m), then two more probes roughly a cell apart.
+  // Never sample beyond the face edge: the paint sampler clamps its UVs.
+  for (let i = 0; i < 3; i++) {
+    const step = 0.20 + i * 0.45;
+    const u = g.u + step * du, v = g.v + step * dv;
+    if (!(u > 0 && u < face.su && v > 0 && v < face.sv) ||
+        G.paint.sample(g.face, u, v) !== actor.team + 1) return false;
+  }
+  return true;
+}
+
 /**
  * Applies authentic Splatoon 3 Roller combat AI:
  * - Preserves Round 1 emergeDelay protection (commit_flick holds fire through emergeDelay without squid chatter).
@@ -1350,7 +1377,7 @@ export function applyRollerCombat(brain, G, actor, dt, move, ctx = {}) {
   }
 
   // 8b. Enemy ink underfoot while out of lethal range: clear feet instead of crawling in squid
-  if (onEnemyInk && canHorizFlick && dist > arch.horizKillDist) {
+  if (onEnemyInk && canHorizFlick && dist > arch.horizKillDist && !rollerOwnExit(brain, G, actor, move, dist)) {
     if (!actor._prevIntent?.fire) {
       it.fire = true;
       it.squid = false;

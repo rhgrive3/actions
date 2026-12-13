@@ -1247,6 +1247,13 @@ function replayTeamPass(hz,reverse=false,variant='') {
     intent:{move:new Vec3(),fire:false,sub:false,jump:false,squid:false,special:false,throw:false} });
   const sender=actor(1,0), receiver=actor(2,6);
   const actors=reverse?[receiver,sender]:[sender,receiver];
+  const extraDonor = variant === 'runTwo' || variant === 'two';
+  if (extraDonor) {
+    const other = actor(3,0);
+    other.pos.x = -1;
+    other.lastDamage = 3;
+    actors.push(other);
+  }
   const nav={nodes:[{id:0,x:0,y:0,z:0,nb:[]}],validIds:[0],nearest:()=>0,path:()=>[0]};
   const G={match:{ranked:engine,playing:()=>true},nav,actors};
   class LocalBotBrain extends FakeBotBrain {
@@ -1264,19 +1271,48 @@ function replayTeamPass(hz,reverse=false,variant='') {
   installRankedBots({G,BotBrain:LocalBotBrain});
   for(const a of actors)a.bot=new LocalBotBrain(a);
   if(variant==='fast')receiver.vel.x=0.61;
+  const running=variant.startsWith('run');
+  if (running) {
+    receiver.vel.x = variant === 'runLate' ? 11.52 : 5;
+    if (variant === 'runDry') receiver.groundTeam=0;
+    sender.lastDamage = receiver.lastDamage = 3;
+    if (variant==='runLocal') receiver.isLocal=true;
+    if (variant==='runDonorLocal') sender.isLocal=true;
+    if (variant==='runDonorRemote') sender.remote=true;
+    if (variant==='runDonorHit') sender.lastDamage=0;
+    if (variant==='runDonorTarget') sender.bot.target={pos:new Vec3(1,0,5),team:1,alive:true};
+    if (variant==='runRemote') receiver.remote=true;
+    if (variant==='runEnemyInk') receiver.groundTeam=2;
+    if (variant==='runThreat') receiver.bot.target={pos:new Vec3(1,0,5),team:1,alive:true};
+  }
   if(variant==='human')receiver.isLocal=true;
   if(variant==='threat')receiver.bot.target={pos:new Vec3(1,0,5),team:1,alive:true};
   rule.state.inventories={'1':{team:0,power:false,small:1},'2':{team:0,power:false,small:7}};
   rule.state.clams=[{id:'field',kind:'small',pos:[10,0,6],grounded:true,age:0,velocity:[0,0,0],expiresIn:null}];
-  const frame=engine.frame={actors:actors.map(a=>({id:String(a.nid),team:0,pos:[a.pos.x,0,a.pos.z],alive:true,grounded:true,slot:a.slot})),inputs:{},blocked:()=>variant==='wall',floorAt:()=>0,botGoalRoute:()=>true};
+  if (extraDonor) {
+    rule.state.inventories['3'] = {team:0,power:false,small:1};
+    for (let i=0;i<4;i++) rule.state.clams.push({id:'field'+i,kind:'small',pos:[16+i,0,12],grounded:true,age:0,velocity:[0,0,0],expiresIn:null});
+  }
+  const frame=engine.frame={actors:actors.map(a=>({id:String(a.nid),team:0,pos:[a.pos.x,0,a.pos.z],alive:true,grounded:true,slot:a.slot})),inputs:{},blocked:()=>variant==='wall'||variant==='runWall',floorAt:()=>0,botGoalRoute:()=>true};
   const dt=1/hz;let waits=0;
   for(let i=0;i<hz*1.2;i++){
     engine.elapsed+=dt;
     if (variant === 'damage' && i === hz / 2) receiver.lastDamage = 0;
+    if (i === hz/5) {
+      if (variant === 'runLateHit') sender.lastDamage = 0;
+      if (variant === 'runLateTarget') sender.bot._perception = {hasTarget:true,visible:false,pos:null};
+    }
     for(const a of actors)a.bot.update(dt);
     if(!receiver.intent.move.x)waits++;
+    if (running && sender.intent.throw) assert.ok(Math.abs(receiver.vel.x) <= 0.6, 'no throw while moving');
+    if(variant==='runDamaged' && i===Math.floor(hz/10)) receiver.lastDamage=0;
     for(const a of actors){
-      a.vel.x=a.intent.move.x*5;
+      if (running && a===receiver && !a.intent.move.x) {
+        // A late brake reaches <=0.6 just after the 300ms plan, but
+        // before the bounded 350ms timeout. Never alter throw admission.
+        const decel = variant === 'runLate' ? 35 : 40;
+        if (variant !== 'runLocked') a.vel.x = Math.max(0, a.vel.x - decel * dt);
+      } else a.vel.x=a.intent.move.x*5;
       a.pos.x+=a.vel.x*dt;
       frame.actors.find(x=>x.id===String(a.nid)).pos[0]=a.pos.x;
       const cp=Math.cos(a.bot.aimPitch);
@@ -1301,4 +1337,46 @@ test('Clam receiver never waits through danger, forced local input or unreachabl
   const hit = replayTeamPass(60,false,'damage');
   assert.equal(hit.waits,30,'a hit releases the collector immediately during flight');
   assert.deepEqual(hit.events,['clam-throw']);
+});
+
+test('A running collector can brake for a real pass before the next plan; throw speed gate stays intact', () => {
+  for(const hz of [30,60,120]) for(const reverse of [true,false]) {
+    for (const variant of ['run','runLate']) {
+      const run = replayTeamPass(hz,reverse,variant);
+      assert.deepEqual(run.events,['clam-throw','clam-power-create','clam-pass']);
+      assert.equal(run.power,true);
+      assert.ok(run.road > 0.35 && run.waits < hz * 1.2,'collector decelerates and resumes normally');
+    }
+  }
+});
+test('Bot collection brake is bounded and aborts on danger or invalid movement', () => {
+  for(const variant of ['runLocal','runRemote','runDry','runEnemyInk','runThreat','runWall',
+      'runDonorLocal','runDonorRemote','runDonorHit','runDonorTarget']) {
+    const run = replayTeamPass(60,false,variant);
+    assert.equal(run.waits,0,variant);
+    assert.deepEqual(run.events,[],variant);
+  }
+  const locked = replayTeamPass(60,false,'runLocked');
+  assert.ok(locked.waits > 0 && locked.waits <= 22);
+  assert.deepEqual(locked.events,[]);
+  const damaged = replayTeamPass(60,false,'runDamaged');
+  assert.equal(damaged.waits,7);
+  assert.deepEqual(damaged.events,[]);
+});
+
+test('A collector only gets a single pass even when two donors can align before the catch', () => {
+  for (const hz of [30,60,120]) for (const reverse of [true,false]) {
+    for (const variant of ['two','runTwo']) {
+      const run = replayTeamPass(hz,reverse,variant);
+      assert.deepEqual(run.events,['clam-throw','clam-power-create','clam-pass']);
+    }
+  }
+});
+
+test('A donor in danger after braking cancels the rendezvous before the throw', () => {
+  for (const variant of ['runLateHit','runLateTarget']) for (const reverse of [true,false]) {
+    const run = replayTeamPass(60,reverse,variant);
+    assert.equal(run.waits,12);
+    assert.deepEqual(run.events,[]);
+  }
 });

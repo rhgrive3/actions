@@ -619,6 +619,26 @@ function selectDistributedClam(actor, aPos, clams, team, claimedClams, usedPosit
   return null;
 }
 
+// Do not replace a donor while the receiver is aligning or an earlier
+// pass is still in flight. A moving recipient accepted a specific Bot's
+// offer; keep checking both participants even after the speed gate opens.
+function allowsClamRendezvous(donor, recipient, engine) {
+  const now = engine?.elapsed;
+  const receiving = recipient.bot?._rankedReceive;
+  if (receiving && now >= receiving.start && now - receiving.start < 1.5
+      && receiving.from !== actorId(donor)) return false;
+  const offer = recipient.bot?._rankedBrakeOffer;
+  if (!offer || !(now >= offer.start && now - offer.start < 1.5)) return true;
+  if (offer.from !== actorId(donor) || recipient.groundTeam !== 1) return false;
+  for (const a of [donor, recipient]) {
+    if (a.bot?.a !== a || a.remote || a.isLocal || !(a.lastDamage >= 1)
+        || !a.grounded || a.climbing || a.specialActive || a.superJumpState
+        || a.bot.target || a.bot._perception?.hasTarget
+        || a.bot.mode === 'refill' || a.bot.mode === 'retreat') return false;
+  }
+  return true;
+}
+
 export function revalidateClamPassGoal(actor, goal, baseGoal, engine, G) {
   if (!goal?.pass) return goal;
   const passPoint = pos3(goal.pos);
@@ -637,6 +657,7 @@ export function revalidateClamPassGoal(actor, goal, baseGoal, engine, G) {
   const dist = (rPos && aPos) ? distXZ(aPos, rPos) : Infinity;
   if (!selfInv || selfInv.power || finite(selfInv.small, 0) < 1 ||
       !recipient || recipient === actor || !inv || inv.power || inv.small < 6 || inv.small > 7 ||
+      !allowsClamRendezvous(actor, recipient, engine) ||
       !Number.isFinite(vx) || !Number.isFinite(vz) || Math.hypot(vx, vz) > 0.6 || dist < 3 || dist > 10) {
     if (baseGoal && !baseGoal.pass) return baseGoal;
     // Safe fallback instead of null when baseGoal is also a pass: move toward nearest grounded clam.
@@ -658,7 +679,7 @@ export function revalidateClamPassGoal(actor, goal, baseGoal, engine, G) {
   return { ...goal, pos: rPos, aim: rPos };
 }
 
-function findPassTarget(actor, aPos, smallCount, allies, inventories, frame) {
+function findPassTarget(actor, aPos, smallCount, allies, inventories, frame, engine, claimedReceivers) {
   if (smallCount < 1 || smallCount > 3) return null;
   const selfId = actorId(actor);
   let best = null;
@@ -666,13 +687,14 @@ function findPassTarget(actor, aPos, smallCount, allies, inventories, frame) {
   for (const ally of allies || []) {
     if (!ally || ally.alive === false) continue;
     const allyKey = actorId(ally);
-    if (allyKey === selfId) continue;
+    if (allyKey === selfId || claimedReceivers?.has(allyKey)) continue;
     const inv = inventories[allyKey];
     if (!inv || inv.power || inv.small < 6 || inv.small > 7) continue;
     const allyPos = pos3(ally.pos);
     if (!allyPos) continue;
     const d = distXZ(aPos, allyPos);
     if (d < 3.0 || d > 10.0) continue;
+    if (!allowsClamRendezvous(actor, ally, engine)) continue;
     // Only pass to an ally currently waiting; no speculative interception.
     const vel = ally.vel;
     if (!vel || !Number.isFinite(vel.x ?? vel[0]) || !Number.isFinite(vel.z ?? vel[2]) || Math.hypot(vel.x ?? vel[0],vel.z ?? vel[2]) > 0.6) continue;
@@ -883,8 +905,9 @@ export function getClamsPlan(ctx) {
 
       // 4. Legitimate pass logic: proactive safe pass from 1-3 clam holder to nearby 6-7 clam teammate
       if (slot.role !== ROLES.ANCHOR_DEFEND) {
-        const passTarget = findPassTarget(actor, aPos, small, allies, inventories, frame);
+        const passTarget = findPassTarget(actor, aPos, small, allies, inventories, frame, engine, planState.claimedReceivers);
         if (passTarget) {
+          (planState.claimedReceivers ||= new Set()).add(passTarget.id);
           actor._rankedClamId = null;
           return {
             goal: {

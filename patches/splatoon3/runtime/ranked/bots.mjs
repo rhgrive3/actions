@@ -1365,13 +1365,14 @@ function receivingClam(brain, teamPlan, engine, frame, G) {
   const a = brain.a, state = engine.rule?.state, now = engine.elapsed;
   if (!Number.isFinite(now) || a.bot !== brain || a.isLocal || a.remote || !a.grounded
     || a.groundTeam !== 1 || a.climbing || a.specialActive || a.intent.special || a.intent.jump
-    || brain.target || brain._perception?.hasTarget || a.lastDamage < 1
-    || !(Math.hypot(a.vel?.x, a.vel?.z) <= 0.6)) return false;
+    || brain.target || brain._perception?.hasTarget || a.lastDamage < 1) return false;
+  const speed = Math.hypot(a.vel?.x, a.vel?.z);
+  if (!Number.isFinite(speed) || (speed > 0.6 && !teamPlan?.incoming?.brakeOnly)) return false;
   const id = actorId(a), inv = state?.inventories?.[id];
   if (inv?.power || !(inv?.small === 6 || inv?.small === 7)
     || state.baskets?.some(b => b?.barrierOpen || b?.pendingBreak)) return false;
   const catchPlan = brain._rankedReceive;
-  if (catchPlan && now >= catchPlan.start && now - catchPlan.start < 1.5) {
+  if (speed <= 0.6 && catchPlan && now >= catchPlan.start && now - catchPlan.start < 1.5) {
     // A thrown clam remains in flight beyond the team plan's 0.30s lifetime.
     if (state.clams?.some(c => c?.kind === 'small' && !c.grounded && !c.bounces && c.pos && c.velocity
         && c.ownerTeam === a.team && c.thrower === catchPlan.from && c.age <= Math.min(0.95, now - catchPlan.start + 1e-6)
@@ -1384,6 +1385,31 @@ function receivingClam(brain, teamPlan, engine, frame, G) {
   if (!donor?.alive || donor.remote || donor.bot?.a !== donor || donor.specialActive || donor.superJumpState
     || donor.bot.target || donor.bot.mode === 'refill' || donor.bot.mode === 'retreat'
     || (donor.bot._rankedThrowCd > 0 && !donor.intent?.throw)) return false;
+  if (pass.brakeOnly) {
+    // Withhold ordinary movement input, never override velocity or send a
+    // throw request. Stop waiting if the donor cannot make the pass.
+    const source = state.inventories[pass.from];
+    if (inv.small !== 7 || !source || source.power || !(source.small >= 1 && source.small <= 3)
+        || donor.isLocal || !(a.lastDamage >= 1 && donor.lastDamage >= 1)
+        || donor.bot._perception?.hasTarget || !donor.grounded || donor.climbing
+        || a.intent.fire || a.intent.sub || brain.mode === 'refill' || brain.mode === 'retreat'
+        || (catchPlan && now >= catchPlan.start && now - catchPlan.start < 1.5)) return false;
+    const d = horizontalDistance(donor.pos, a.pos);
+    if (!(d >= 3 && d <= 10)) return false;
+    const previous = brain._rankedBrakeOffer;
+    if (previous && now >= previous.start && now - previous.start < 1.5
+        && (previous.from !== pass.from || now - previous.start >= 0.35)) return false;
+    const pos = [a.pos.x, a.pos.y, a.pos.z];
+    try {
+      if (frame.blocked([donor.pos.x, donor.pos.y + 1.15, donor.pos.z],
+          [a.pos.x, a.pos.y + 0.9, a.pos.z]) !== false) return false;
+    } catch { return false; }
+    if (!clamThrowAim(donor, { pos, pass: true }, engine, frame)?.reachable) return false;
+    if (!previous || now < previous.start || now - previous.start >= 1.5) {
+      brain._rankedBrakeOffer = { from: pass.from, start: now };
+    }
+    return true;
+  }
   const goal = revalidateClamPassGoal(donor, pass.goal, null, engine, G);
   if (!goal?.pass || !clamThrowAim(donor, goal, engine, frame)?.reachable) return false;
   if (!catchPlan || now < catchPlan.start || now - catchPlan.start >= 1.5) {
@@ -1424,6 +1450,7 @@ export function installRankedBots(api = {}) {
       this._rankedGoalKey = null;
       this._rankedThrowCd = 0;
       this._rankedReceive = null;
+      this._rankedBrakeOffer = null;
       this._rankedRetreatBlockT = 0;
       this._rankedRetreatHpThreshold = 0;
       this._rankedAction = null;

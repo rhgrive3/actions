@@ -700,6 +700,21 @@ export function applySlosherCombat(brain, G, actor, dt, move, ctx) {
       pitchAdjusted = true;
     } else {
       it.fire = false;
+      // At the outer edge we may already be turning into a swing. Don't
+      // start a one- or two-frame dive just to surface for that swing.
+      // Project only our own current turn, never change actual aim or fire.
+      if (canEngage && it.squid && actor.form === 'kid' && safeDist > sweetMax &&
+          cooldown <= arch.combatSwimCdMin && Number.isFinite(brain.aimYaw) &&
+          Number.isFinite(brain.aimPitch)) {
+        const horizon = Math.min(2 * safeDt, arch.combatSwimCdMin);
+        const yaw = brain.aimYaw + finite(brain.aimYawV, 0) * horizon;
+        const pitch = brain.aimPitch + finite(brain.aimPitchV, 0) * horizon;
+        const lob = arch.key === 'explosher';
+        const yawGap = angleDiff(yaw, lob ? safeWantYaw : finite(ctx.idealYaw, safeWantYaw));
+        if (Math.hypot(yawGap, pitch - (lob ? explosherPitch : safeIdealPitch)) < arch.sloshAimOffTol) {
+          it.squid = false;
+        }
+      }
       if (arch.key === 'explosher' && canEngage) {
         // Hold ballistic pitch while turning onto target so bots.js does not snap back to idealPitch
         outPitch = explosherPitch;
