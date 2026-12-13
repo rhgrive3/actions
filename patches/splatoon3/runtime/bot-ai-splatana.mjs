@@ -901,6 +901,10 @@ export function applySplatanaCombat(brain, G, actor, dt, move, ctx) {
       }
     } else if (blindDriveFight) {
       it.fire = false;
+      // Intentionally swim even in nominal combat range after losing direct sight:
+      // there is no visible enemy to fight, and own-ink transit can reopen a lane.
+      // Preserve accepted swings and cooler pickup; do not path-paint toward the
+      // memory point. Covered by the 30/60/120Hz blind-contact regression.
       // Don't enter squid over a shot already accepted by the runner.
       it.squid = actor.groundTeam === 1 && !cs?.pending && !cs?.melee &&
         !cs?.saberReserve && !brain._coolerPickupPending;
