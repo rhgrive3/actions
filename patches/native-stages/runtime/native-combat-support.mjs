@@ -48,6 +48,9 @@ export function nativeCombatWet(brain,G,x,z,y){
  * there must not replace an already qualified source route with a null path.
  * Replan to the same existing goal; do not create nodes or enter that zone. */
 export function nativeCombatPathGoal(brain,G,target,id){
+ // A remembered position is never the live actor's spawn goal. Don't even
+ // dereference the unseen opponent while planning this route.
+ if(target && target===brain.lastSeenPos)return id;
  const N=G.nav,a=brain.a,route=brain._nativeCombatPath;
  if(!G.level?.native||G.physics?.level!==G.level||N?.level!==G.level||N.physics!==G.physics||!a?.alive||!a.grounded||a.climbing||!groundedMoveIntent(a)||a.superJumpState||a.s3?.squidSpawn||brain.mode!=='fight'||!brain.target?.alive||brain.target.team!==1-a.team||target!==brain.target.pos||N.nodes[id]?.zone!==1-a.team)return id;
  if(route?.nav!==N||route.level!==G.level||route.physics!==G.physics||route.path!==brain.path||route.goal!==brain.goal||brain.path?.at(-1)!==route.goal)return id;

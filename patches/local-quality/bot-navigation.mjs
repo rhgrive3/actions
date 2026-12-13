@@ -2,6 +2,43 @@ import * as THREE from 'three';
 import { G } from '../../src/core/ctx.js';
 import { PLAYER } from '../../src/config.js';
 import { Hit } from '../../src/game/physics.js';
+import { getNavTopologyCache } from '../splatoon3/runtime/ranked/nav-reachability.mjs';
+
+// nearest() returns from the first occupied ring. Under a deck that can be
+// the bot's own floor even when a sample on the remembered floor is one cell
+// away. Correct only the remembered goal, never the start or graph edges.
+export function lastSeenFloorGoal(nav, start, goal, pos, team, maxUp) {
+  const n = nav.nodes?.[goal];
+  if (start < 0 || !n || !nav.cells || !(nav.step > 0) ||
+      Math.abs(n.y - pos.y) < 1.2) return goal;
+  const { mainSccMask, mainSccCount } = getNavTopologyCache(nav);
+  if (!mainSccCount) return goal;
+  // The fallback endpoint must itself count as arrival. Keep the normal
+  // upper bound and leave team restrictions and traversal to the same A*.
+  const ix = Math.round((pos.x - nav.x0) / nav.step);
+  const iz = Math.round((pos.z - nav.z0) / nav.step);
+  const radius = Math.min(3, Math.ceil(2.2 / nav.step));
+  let best = -1, score = Infinity;
+  for (let z = Math.max(0, iz - radius); z <= Math.min(iz + radius, nav.nz - 1); z++) {
+    for (let x = Math.max(0, ix - radius); x <= Math.min(ix + radius, nav.nx - 1); x++) {
+      const cell = nav.cells[z * nav.nx + x];
+      if (!cell) continue;
+      for (const id of cell) {
+        if (!mainSccMask[id] || !nav.valid[id]) continue;
+        const candidate = nav.nodes[id];
+        if (candidate.zone >= 0 && candidate.zone !== team) continue;
+        const dy = candidate.y - pos.y;
+        const d2 = (candidate.x - pos.x) ** 2 + (candidate.z - pos.z) ** 2;
+        if (dy > maxUp || Math.abs(dy) >= 1.2 || d2 >= 2.2 ** 2) continue;
+        const cost = d2 + (dy * 2.5) ** 2;
+        if (cost < score) { best = id; score = cost; }
+      }
+    }
+  }
+  // No walkable sample at that height (e.g. last seen mid-jump): retain
+  // the old approach only if it does not take us into a one-way sink.
+  return best >= 0 ? best : mainSccMask[goal] ? goal : -1;
+}
 
 // All policy durations/distances are INKWAVE tuning, not measured Nintendo AI.
 export function rememberBotGoalFailure(brain, nav, id) {

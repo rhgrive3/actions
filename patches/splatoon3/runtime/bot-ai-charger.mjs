@@ -368,6 +368,9 @@ function readyPress(actor) {
 
 function resetChargerLifeState(brain) {
   if (!brain) return;
+  brain._chargerPreHold = 0;
+  brain._chargerPreAborted = false;
+  brain._chargerPreTarget = undefined;
   brain._chargerMicroRefill = false;
   brain._bambooComboT = 0;
   brain._chargerJumpCd = 0;
@@ -1164,6 +1167,10 @@ export function applyChargerTurfPaint(brain, G, actor, dt, move, wantMove, baseY
   const hasRealPaintGrid = Boolean(G?.paint && typeof G.paint.regionStats === 'function' && G.paint.grid && actor?.pos);
   const useCorridorAim = hasRealPaintGrid && (isRanked || archetype !== 'keeper');
 
+  // Returning to paint breaks a prior engagement's out-of-reach hold.
+  brain._chargerPreHold = 0;
+  brain._chargerPreAborted = false;
+
   // Keep legacy paintPause minimal so rapid tap-paint cadence never stalls
   if ((brain.paintPause || 0) > 0.02) {
     brain.paintPause = 0.02;
@@ -1621,7 +1628,12 @@ export function applyChargerTurfPaint(brain, G, actor, dt, move, wantMove, baseY
   if (cd > 1e-6) {
     it.fire = false;
     const legacyPostShotLock = isStdPair && !w?.catalogRecord && (wr?.s3ChargerPostShot || 0) > 1e-6;
-    if (!legacyPostShotLock && cd >= tuning.postShotSwimMinCd && onOwnInk && wantMove && !coolerPending) {
+    // Keeper taps have a six-frame recovery: diving on an active paint
+    // lane only pays the emerge delay for the next tap. A real refill
+    // was already handled above; leave transit and existing dives alone.
+    const keeperTap = archetype === 'keeper' && wantPaintNow && pitchReady &&
+      actor.form === 'kid' && safeInk >= tuning.swimRefillFloor && cd <= 6 / 60 + 1e-6;
+    if (!legacyPostShotLock && !keeperTap && cd >= tuning.postShotSwimMinCd && onOwnInk && wantMove && !coolerPending) {
       it.squid = true;
     }
     return useCorridorAim ? makeChargerTurfAimOut(brain, brain._chargerTargetYaw, targetPitch) : null;
@@ -2012,6 +2024,14 @@ export function applyChargerCombat(brain, G, actor, dt, move, ctx) {
   if (isPencil) { brain._pencilCombatHoldT = 0; brain._pencilCombatPaintPoint = null; brain._pencilCombatDischarged = false; }
 
   const clearLos = enemyVisible && (brain.seeTimer === undefined || brain.seeTimer > 1 + 1e-9);
+  const preMax = isLongPair ? 1.05 : 1.16;
+  const preBand = (isV2Long || isLongPair) && clearLos && !inThreatRange &&
+    dist <= effRange * preMax && inkFrac > 0.20;
+  if (!preBand || brain._chargerPreTarget !== brain.target) {
+    brain._chargerPreHold = 0;
+    brain._chargerPreAborted = false;
+    brain._chargerPreTarget = preBand ? brain.target : undefined;
+  }
   const anchor = ANCHOR_CHARGER_IDS.has(w?.id);
   // Remember the visible enemy weapon's reach for the lane watch (botThreatReach).
   if (anchor) botNoteThreat(brain);
@@ -2238,14 +2258,23 @@ export function applyChargerCombat(brain, G, actor, dt, move, ctx) {
   }
 
   // 2-pre. V1 long-vision pre-charge: start charging just outside threat range (1.05x longPair, 1.16x stdPair)
-  const preMax = isLongPair ? 1.05 : 1.16;
-  if (
-    (isV2Long || isLongPair) &&
-    clearLos &&
-    !inThreatRange &&
-    dist <= effRange * preMax &&
-    inkFrac > 0.20
-  ) {
+  if (preBand) {
+    // A target can pace us just outside reach. Allow the original
+    // pre-charge, but never spend another tank on the same stale lane.
+    // Preserve the existing navigation vector and return the paid charge
+    // to native Charge Keep where possible (scopes cannot store).
+    if (wr.charging && chargeVal >= 1 - 1e-6) {
+      brain._chargerPreHold = (brain._chargerPreHold || 0) + safeDt;
+      if (brain._chargerPreHold >= tuning.maxHoldFar) brain._chargerPreAborted = true;
+    } else {
+      brain._chargerPreHold = 0;
+    }
+    if (brain._chargerPreAborted) {
+      const dive = onOwnInk && actor.grounded && !actor.ground?.grate && !it.jump;
+      it.squid = Boolean(dive);
+      it.fire = Boolean(dive && canKeep && wr.charging && chargeVal >= 1 - 1e-6);
+      return null;
+    }
     // Preserve the safe incoming navigation direction until within actual reach.
     // Suppressing approach here strands a fully charged scoped bot outside range.
     if (!wr.charging && (wr.cooldown || 0) <= 1e-6 && (brain.react || 0) <= 0.14) {
