@@ -74,7 +74,12 @@ class OpticalToolTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,"four finite numbers"):
                 mask_image(roi,{"mask_image":"id.png","mask_crop":[7,7,31]},p)
             # Fractional boxes inside the image are rounded like Pillow does.
-            self.assertEqual(mask_image(roi,{"mask_image":"id.png","mask_crop":[7.25,7.25,31.25,31.25]},p).sum(),16)
+            # 7.75 rounds to 8 (truncation would give 7), so the square starts one pixel earlier.
+            fractional=mask_image(roi,{"mask_image":"id.png","mask_crop":[7.75,7.75,31.75,31.75]},p)
+            self.assertEqual(fractional.sum(),16)
+            self.assertTrue(fractional[5,5])
+            self.assertFalse(fractional[4,5])
+            self.assertFalse(fractional[9,9])
 
     def test_lobe_independent_bottom_envelope(self):
         p=np.zeros((100,100),bool)
