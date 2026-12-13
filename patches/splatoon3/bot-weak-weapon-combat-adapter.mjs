@@ -34,6 +34,13 @@ export function adaptBotWeakWeaponCombat(rel, code, replaceOnce) {
     'bot critical retreat escape feasibility'
   );
 
+  // Tri-Stringer has a long-range charge weapon's acquisition envelope, but
+  // still uses the existing LOS, swim-stealth and difficulty checks.
+  code = replaceOnce(code,
+    "else if (_wid === 's3-charger-light') _wAw = 23.5;",
+    "else if (_wid === 's3-charger-light') _wAw = 23.5;\n      else if (_wid === 's3-stringer-normal') _wAw = 30.5;",
+    'tri-stringer visible target acquisition');
+
   // Wire weak-weapon combat hook right after the fight-mode fire & cover-bomb block
   code = replaceOnce(
     code,
