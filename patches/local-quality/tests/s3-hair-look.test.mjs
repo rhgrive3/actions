@@ -425,6 +425,40 @@ test('Pony uses one signed physical well in the visible outer-fold sector and no
   assert.match(hair,/clearcoat \*= mix\(1\.0,0\.49,iwPonyWell\)/);
 });
 
+test('Pony bind-space markings have dark centres on the actual skin at both detail levels',async()=>{
+  const hair=hairBody(compose(MATS));
+  const marks=[...hair.matchAll(/vec3 (back|crown|flank|lower|speck|fleckBack)=\(vBindPos-vec3\(([^)]+)\)\)\*vec3\(([^)]+)\)/g)];
+  assert.equal(new Set(marks.map(m=>m[1])).size,6);
+  const {getHairStyle,THREE}=await sourceLoadedActorFixture({extraExports:"export {getHairStyle} from './src/game/character-geo.js';"});
+  const triangle=new THREE.Triangle(),closest=new THREE.Vector3(),origin=new THREE.Vector3();
+  for (const lod of ['hero','game']) {
+    const g=getHairStyle({hair:4,hat:0,brows:0},lod).geo;
+    const {aHair,position}=g.attributes,ix=g.index.array;
+    for (const [,name,xyz,radii] of marks) {
+      const centre=new THREE.Vector3(...xyz.split(',').map(Number));
+      const scale=new THREE.Vector3(...radii.split(',').map(Number));
+      const marker=name==='back'||name==='crown' ? -2.1953125 : -2.265625;
+      // A centre offset from the surface can still produce a visible rim,
+      // but no fragment reaches the inner colour. Evaluate the ellipsoid
+      // against triangles, not just the nearest coarse LOD vertex.
+      let minD2=Infinity;
+      for(let k=0;k<ix.length;k+=3){
+        if(aHair.getY(ix[k])!==marker) continue;
+        triangle.a.fromBufferAttribute(position,ix[k]).sub(centre).multiply(scale);
+        triangle.b.fromBufferAttribute(position,ix[k+1]).sub(centre).multiply(scale);
+        triangle.c.fromBufferAttribute(position,ix[k+2]).sub(centre).multiply(scale);
+        const d2=triangle.closestPointToPoint(origin,closest).lengthSq();
+        if(Number.isFinite(d2))minD2=Math.min(minD2,d2);
+      }
+      assert.ok(minD2<.08,lod+' '+name+' lost the pigment core: '+minD2);
+    }
+  }
+  assert.equal((hair.match(/=iwPonyDish\(/g)||[]).length,2,'one physical stem dish and one scalp treatment');
+  const dish=hair.slice(hair.indexOf('vec3 iwPonyDish('),hair.indexOf('vec3 iwTideContrast('));
+  assert.match(dish,/return mix\(skin,albedo\*tissue,resolved/);
+  assert.doesNotMatch(dish,/cameraPosition|vViewPosition|emissive|gl_FragCoord|uTeam/i);
+});
+
 test('Pony near lobes take different directed return paths while the distant and hatted variants retain the original rig', async () => {
   const {getHairStyle}=await sourceLoadedActorFixture({extraExports:"export {getHairStyle} from './src/game/character-geo.js';"});
   const sample=(g,marker,from,to) => {
@@ -448,7 +482,14 @@ test('Pony near lobes take different directed return paths while the distant and
     const crown=points=>Math.max(...points.map(p=>p[1]));
     assert.ok(mean(outer,0)-mean(inner,0)>.055,'both crests fan out at the crown');
     assert.ok(crown(outer)>crown(inner)+.009,'outer crest sits above the long lobe');
-    assert.ok(mean(bulb,2)<mean(bulbBeforeTip,2)-.012,'the longer branch turns rearward before the tip');
+    // Both branches must enter the nape after the arch, not turn away
+    // from the head. Check a section, not the pole alone, at both LODs.
+    const spurBeforeTip=sample(g,-2.1953125,.76,.84);
+    for(const [end,mid] of [[bulb,bulbBeforeTip],[spur,spurBeforeTip]]) {
+      const reach=mean(end,2)-mean(mid,2);
+      assert.ok(reach>.004 && reach<.034,'inward return without a hooked tip: '+lod+' '+reach);
+      assert.ok(mean(end,0)<mean(mid,0)-.007,'free points gather across the arch');
+    }
     assert.ok(mean(spur,2)<mean(bulb,2)-.022,'the shorter tip separates sideways in real profile');
     assert.ok(mean(spur,1)>mean(bulb,1)+.010,'two different tip heights');
   }
@@ -478,6 +519,9 @@ test('Pony opposite points separate below the fold and share one rear projection
   // satisfied by painting the inside edge dark or filling it with scalp.
   cam.position.set(3.5,1.22,0);cam.lookAt(0,1.16,0);cam.updateMatrixWorld();
   const profile=world.map(p=>{const q=p.clone().project(cam);return [320+320*q.x,320-320*q.y];});
+  // The arch is forward of the old rearward sweep. Translate the fixed
+  // 28px aperture without changing its size or its required open air.
+  const probe=405,windowStart=392,windowEnd=windowStart+28;
   let openRows=0;
   for (let y=258;y<=267;y++) {
     const hits=[];
@@ -488,12 +532,42 @@ test('Pony opposite points separate below the fold and share one rear projection
         const a=profile[indices[j+k]],b=profile[indices[j+(k+1)%3]];
         if((a[1]>y)!==(b[1]>y))hits.push(a[0]+(y-a[1])*(b[0]-a[0])/(b[1]-a[1]));
       }
-      if(hits.length===at+2&&(hits[at]<414)!==(hits[at+1]<414))blocked=true;
+      if(hits.length===at+2&&(hits[at]<probe)!==(hits[at+1]<probe))blocked=true;
     }
-    const left=Math.max(...hits.filter(x=>x<414)), right=Math.min(...hits.filter(x=>x>=414));
-    if(!blocked&&left>380&&right<455&&Math.min(433,right)-Math.max(405,left)>=14) openRows++;
+    const left=Math.max(...hits.filter(x=>x<probe)), right=Math.min(...hits.filter(x=>x>=probe));
+    if(!blocked&&left>380&&right<455&&Math.min(windowEnd,right)-Math.max(windowStart,left)>=14) openRows++;
   }
   assert.ok(openRows>=8,'the side arch must have real open space between its two edges');
+  // Sample triangle cross-sections over the last 30 rendered rows.
+  // Keep the return gentle in profile; a mirrored pose is not the
+  // opposite point in a moving turntable shot.
+  for(const yaw of [90,270]) {
+    const a=yaw*Math.PI/180;
+    cam.position.set(3.5*Math.sin(a),1.22,3.5*Math.cos(a));
+    cam.lookAt(0,1.16,0); cam.updateMatrixWorld();
+    const screen=world.map(p=>{const q=p.clone().project(cam);return [320+320*q.x,320-320*q.y];});
+    for(const tag of [-2.265625,-2.1953125]) {
+      const tip=i=>aHair.getY(i)===tag&&color.getX(i)>.53;
+      const bottom=Math.max(...screen.filter((_,i)=>tip(i)).map(p=>p[1]));
+      const centres=[];
+      for(let row=0;row<30;row++) {
+        const y=bottom-29.5+row, xs=[];
+        for(let j=0;j<indices.length;j+=3) {
+          if(!tip(indices[j])||!tip(indices[j+1])||!tip(indices[j+2]))continue;
+          for(let k=0;k<3;k++) {
+            const p=screen[indices[j+k]],q=screen[indices[j+(k+1)%3]];
+            if((p[1]>y)!==(q[1]>y))xs.push(p[0]+(y-p[1])*(q[0]-p[0])/(q[1]-p[1]));
+          }
+        }
+        assert.ok(xs.length>=2,'both boundaries must remain visible in the lobe projection');
+        centres.push((Math.min(...xs)+Math.max(...xs))/2);
+      }
+      const avg=a=>a.reduce((s,v)=>s+v,0)/a.length;
+      const turn=avg(centres.slice(-6))-avg(centres.slice(0,6));
+      assert.ok(yaw===90 ? turn<0&&turn> -5 : Math.abs(turn)<1.75,
+        'bounded signed projection '+yaw+' '+tag+': '+turn);
+    }
+  }
   // Two neighbouring side views are the held-out production camera witnesses.
   // Deposit all actor-hair faces into the small depth window, so an overlapping
   // blade or its dark pigment cannot fool the genuinely unoccupied raster.
@@ -506,8 +580,20 @@ test('Pony opposite points separate below the fold and share one rear projection
     // two distinct owners under a single taper rather than a fused surface.
     const tipOwner=i=>aHair.getY(i)===-2.265625?1:aHair.getY(i)===-2.1953125?2:0;
     const tips=projected.map((_,i)=>i).filter(i=>tipOwner(i)&&color.getX(i)>.70);
-    const left=rear?310:168,right=rear?370:214;
-    const top=295,bottom=rear?320:319,width=right-left+1;
+    const center=owner=>{
+      const points=tips.filter(i=>tipOwner(i)===owner&&color.getX(i)>.94);
+      return points.reduce((sum,i)=>sum+projected[i][0],0)/points.length;
+    };
+    const inside=center(1),outside=center(2),mid=Math.round((inside+outside)/2);
+    if(!rear){
+      assert.ok(inside>=229&&inside<=243,'inner point must return toward the nape: '+inside);
+      assert.ok(outside>=198&&outside<=218,'outer point must stay on the free side: '+outside);
+      assert.ok(inside-outside>=20&&inside-outside<=32,'preserve the lateral parting: '+(inside-outside));
+    }
+    // Both tip tapers are visible in this band. The shorter branch
+    // terminates above the lower pole; a rear view follows the latter.
+    const left=rear?310:mid-23,right=rear?370:mid+23;
+    const top=rear?295:286,bottom=rear?320:310,width=right-left+1;
     const assess=(screen,progress=color)=>{
       // In the rear view the tips should overlap in projection, not be fused.
       const footprints=rear?new Uint8Array(width*(bottom-top+1)):null;
@@ -567,11 +653,7 @@ test('Pony opposite points separate below the fold and share one rear projection
     }else{
       // Mutation: put both point centrelines together without hiding either by
       // colour. Their fused silhouette must not pass the open-air check.
-      const center=owner=>{
-        const points=tips.filter(i=>tipOwner(i)===owner&&color.getX(i)>.94);
-        return points.reduce((sum,i)=>sum+projected[i][0],0)/points.length;
-      };
-      const dx=center(1)-center(2);
+      const dx=inside-outside;
       const fused=projected.map(([x,y,z],i)=>[x+(tipOwner(i)===2?dx:0),y,z]);
       const bad=assess(fused);
       assert.ok(bad.rows<rowsNeeded||bad.largest<gapNeeded,'fused tips must fail');
@@ -657,5 +739,35 @@ test('Pony elastic meets the gathered cap all the way around, not a long bare st
     };
     assert.ok(fits(0),'all eight sectors sit within .010 of the cap at '+lod);
     assert.ok(!fits(.035),'lifting the elastic must expose a detectable stem');
+  }
+});
+
+test('Pony cheek locks reach the jaw and taper toward the ears without replacing the tied lobes', async () => {
+  const {getHairStyle}=await sourceLoadedActorFixture({extraExports:"export {getHairStyle} from './src/game/character-geo.js';"});
+  const marker=-1.75;
+  for (const [lod,budget] of [['hero',15496],['game',7388],['far',2168]]) {
+    const {geo}=getHairStyle({hair:4,hat:0,brows:0},lod);
+    assert.ok(geo.index.count/3<=budget,lod+' cheek detail reuses the strand budget');
+    const {position:p,color:c,aHair:h}=geo.attributes;
+    for (const side of [-1,1]) {
+      const cheek=[],end=[];
+      for (let i=0;i<p.count;i++) {
+        if (h.getY(i)!==marker || Math.sign(p.getX(i))!==side) continue;
+        const t=c.getX(i);
+        if (t===1) end.push(i);
+        if (t>=.51 && t<=.72) cheek.push(i);
+      }
+      assert.ok(cheek.length>=6 && end.length>=6,lod+' resolves each cheek and free tip');
+      const low=Math.min(...end.map(i=>p.getY(i)));
+      const avgZ=g=>g.reduce((s,i)=>s+p.getZ(i),0)/g.length;
+      const width=g=>Math.max(...g.map(i=>p.getX(i)))-Math.min(...g.map(i=>p.getX(i)));
+      assert.ok(low>1.090 && low<1.127,lod+' falls to the jaw rather than mid-cheek');
+      assert.ok(avgZ(cheek)-avgZ(end)>.015,lod+' turns back toward the ear, not forward toward the nose');
+      assert.ok(width(cheek)>.015 && width(end)<.60*width(cheek),lod+' tapered cheek section');
+    }
+    for (const hat of [1,2,3]) {
+      const {aHair}=getHairStyle({hair:4,hat,brows:0},lod).geo.attributes;
+      for(let i=0;i<aHair.count;i++)assert.notEqual(aHair.getY(i),marker,lod+' leaves the brim-specific cut untouched');
+    }
   }
 });
