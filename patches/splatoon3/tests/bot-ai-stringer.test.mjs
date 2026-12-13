@@ -7,6 +7,8 @@ import {
   computeStringerCombatCharge,
   computeStringerArcPitch,
   stringerMicroNoise,
+  triStringerDirectLane,
+  triStringerLaneCharge,
 } from '../runtime/bot-ai-stringer.mjs';
 import { botWeaponPaintProfile } from '../runtime/bot-turf-paint.mjs';
 
@@ -1113,4 +1115,19 @@ test('HT-10: stringer vertical jump ignores hidden live enemy form', () => {
   };
   assert.equal(jumpWithLiveForm('squid'), true, 'hidden live squid form must not suppress the vertical jump');
   assert.equal(jumpWithLiveForm('kid'), true, 'control: hidden live kid form keeps the vertical jump');
+});
+
+
+test('Tri-Stringer lane policy keeps visible long-range draw and cannot use hidden targets', () => {
+  const actor = {weapon:makeTriStringerWeapon(),pos:{x:0,y:0,z:0},hp:100,lastDamage:1};
+  const snap = {visible:true,muzzleClear:true,pos:{x:0,y:0,z:16}};
+  const brain = {_perception:snap};
+  assert.equal(triStringerLaneCharge(brain,actor,16,0.7),1);
+  assert.equal(triStringerLaneCharge(brain,actor,11,0.56),0.85);
+  assert.equal(triStringerLaneCharge(brain,actor,8,0.442),0.442);
+  actor.hp=40; assert.equal(triStringerLaneCharge(brain,actor,11,0.56),0.56);
+  actor.hp=100; snap.visible=false; assert.equal(triStringerLaneCharge(brain,actor,16,0.7),0.7);
+  snap.visible=true; snap.muzzleClear=false; assert.equal(triStringerDirectLane(brain,actor,16),false);
+  snap.muzzleClear=true; snap.pos.y=2; assert.equal(triStringerDirectLane(brain,actor,16),false);
+  snap.pos.y=0; actor.weapon=makeLactWeapon(); assert.equal(triStringerLaneCharge(brain,actor,16,0.7),0.7);
 });
