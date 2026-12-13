@@ -34,6 +34,13 @@ export function adaptBotWeakWeaponCombat(rel, code, replaceOnce) {
     'bot critical retreat escape feasibility'
   );
 
+  // Experiment only: finish an already successful retreat when healthy, inked,
+  // not recently hit, and outside the remembered reach of the visible threat.
+  code = replaceOnce(code,
+    "if (hpFrac > 0.85 || this.retreatT <= 0 || (!this.target && hpFrac > 0.6))",
+    "if (hpFrac > 0.85 || this.retreatT <= 0 || (!this.target && hpFrac > 0.6) || (this._opportunityArm === 'retreat' && this.retreatT <= 1.7 && hpFrac >= 0.70 && inkFrac >= 0.60 && a.groundTeam === 1 && a.lastDamage >= 0.8 && this.target && this._threatTarget === this.target && Number.isFinite(this._threatReach) && this._perception?.visible && this._perception.pos && Math.hypot(this._perception.pos.x - a.pos.x, this._perception.pos.z - a.pos.z) > this._threatReach + 0.5))",
+    'opportunity experiment retreat exit');
+
   // Wire weak-weapon combat hook right after the fight-mode fire & cover-bomb block
   code = replaceOnce(
     code,
