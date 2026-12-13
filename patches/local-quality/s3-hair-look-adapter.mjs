@@ -149,13 +149,13 @@ const EDITS = {
       '            float quiff = smoothstep(-5.65, -5.15, vHair.y); float closeBlade = step(1.25,vHair.z) * (1.0-step(0.01,abs(vHair.y+5.0)));\n' +
       '            float t = vStrand.x;\n' +
       '            float swept = 1.0-step(0.035,abs(vHair.y+4.875));\n' +
-      '            float pigment = mix(quiff * smoothstep(mix(0.44,0.68,swept), mix(0.84,0.98,swept), t),smoothstep(mix(0.70,0.481,step(0.5,vStrand.y)),mix(0.88,0.720,step(0.5,vStrand.y)),t),closeBlade);\n' +
+      '            float pigment = mix(quiff * smoothstep(mix(0.44,0.68,swept), mix(0.84,0.98,swept), t),smoothstep(mix(0.43,0.235,step(0.5,vStrand.y)),mix(0.88,0.718,step(0.5,vStrand.y)),t),closeBlade);\n' +
       '            vec3 frontInk = mix(tc, core, 0.16);\n' +
       '            float browH = (vBindPos.y - 1.214)/0.352;\n' +
       '            float browRoll = (1.0-quiff) * smoothstep(0.073,0.154,vBindPos.z) * (1.0-smoothstep(0.055,0.132,abs(vBindPos.x))) * smoothstep(0.274,0.355,browH) * (1.0-smoothstep(0.423,0.525,browH));\n' +
       '            frontInk *= 1.0 + 0.18*browRoll + 0.16*swept*(1.0-smoothstep(-0.61,-0.16,vStrand.w))*(1.0-smoothstep(0.42,0.75,t)); // Local diffuse only; no emission, roof or rear tint change.\n' +
       '            if (closeBlade>0.5) {\n' +
-      '              float caughtShade = (1.0-step(0.5,vStrand.y))*smoothstep(0.40,0.50,t)*(1.0-smoothstep(0.57,0.75,t))*smoothstep(1.379,1.415,vBindPos.y)*(1.0-smoothstep(-0.75,-0.12,vStrand.w));\n' +
+      '              float caughtShade = (1.0-step(0.5,vStrand.y))*smoothstep(0.29,0.55,t)*(1.0-smoothstep(0.56,0.75,t))*(1.0-smoothstep(-0.75,0.22,vStrand.w));\n' +
       '              frontInk *= 1.0-0.75*caughtShade;\n' +
       '            }\n' +
       '            vec3 dusk = mix(tc * 0.40, mix(vec3(0.145,0.108,0.173),vec3(0.146,0.066,0.112),closeBlade), mix(0.61,0.76,closeBlade));\n' +
@@ -163,18 +163,27 @@ const EDITS = {
       '            float rolledSide = smoothstep(0.45,0.78,t) * (1.0-smoothstep(0.48,1.06,vStrand.w));\n' +
       '            float sideBlade = smoothstep(0.35,0.60,t) * (1.0-smoothstep(0.38,0.76,vStrand.w)) * step(0.66,vStrand.y);\n' +
       '            iwSpikeLining = quiff * max(0.88*sideBlade, max(under * smoothstep(0.20,0.51,t), 0.93*rolledSide + 0.33*smoothstep(0.54,0.84,t)*(1.0-rolledSide)));\n' +
-      '            float sweptRim = 0.69*smoothstep(0.62,0.97,t)*(1.0-smoothstep(-0.56,-0.11,vStrand.w));\n' +
-      '            iwSpikeLining = mix(iwSpikeLining, sweptRim, swept); if (closeBlade>0.5) iwSpikeLining = mix(smoothstep(0.607,0.720,t - 0.115*smoothstep(0.005,0.055,abs(vBindPos.x)))*(1.0-smoothstep(-0.14,0.20,vStrand.w)),smoothstep(0.641,0.747,t)*(1.0-smoothstep(1.438,1.455,vBindPos.y+0.66*abs(vBindPos.x)+0.013*vStrand.w+0.009*vSinA*sign(vBindPos.x))),step(0.5,vStrand.y) );\n' +
+      '            float sweptRim = 0.92*smoothstep(0.10,0.54,t)*(1.0-smoothstep(-0.36,0.11,vStrand.w));\n' +
+      '            iwSpikeLining = mix(iwSpikeLining, sweptRim, swept); if (closeBlade>0.5) iwSpikeLining = mix(smoothstep(0.435,0.76,t)*(1.0-smoothstep(-0.28,0.04,vStrand.w)),smoothstep(0.641,0.747,t)*(1.0-smoothstep(1.438,1.455,vBindPos.y+0.66*abs(vBindPos.x)+0.013*vStrand.w+0.009*vSinA*sign(vBindPos.x))),step(0.5,vStrand.y) );\n' +
       '            vec3 lining = mix(mix(vec3(0.247,0.226,0.166),vec3(0.54,0.51,0.44),closeBlade), mix(vec3(0.31,0.279,0.210),vec3(0.67,0.64,0.55),closeBlade), smoothstep(0.65,0.97,t));\n' +
-      '            lining = mix(lining, mix(vec3(0.173,0.158,0.204),vec3(0.325,0.297,0.264),closeBlade), mix(0.61,0.11,closeBlade)*sideBlade);\n' +
+      '            lining = mix(lining, mix(vec3(0.173,0.158,0.204),vec3(0.325,0.297,0.264),closeBlade), mix(0.61,0.11,closeBlade)*sideBlade); lining = mix(lining,vec3(0.57,0.55,0.49),swept);\n' +
       '            diffuseColor.rgb = mix(mix(frontInk, dusk, pigment), mix(lining*(1.0-0.17*pow(max(0.0,-vStrand.w),2.0)), tc, 0.028), iwSpikeLining);\n' +
       '            float p0 = length(vec2((t - 0.72) / 0.061, (vSinA + 0.28) / 0.21));\n' +
       '            float p1 = length(vec2((t - 0.82) / 0.052, (vSinA - 0.30) / 0.23));\n' +
       '            float p2 = length(vec2((t - 0.91) / 0.042, (vSinA + 0.13) / 0.17));\n' +
       '            float dotSDF = min(p0, min(p1,p2));\n' +
-      '            if (closeBlade>0.5 && vStrand.y>0.5) {                 vec2 foldCoord = vec2(t,vSinA*sign(vBindPos.x));                 float a = length((foldCoord-vec2(0.605,0.58))/vec2(0.070,0.34));                 float b = length((foldCoord-vec2(0.728,0.90))/vec2(0.062,0.29));                 float c = length((foldCoord-vec2(0.801,0.35))/vec2(0.057,0.24));                 dotSDF = min(min(a,b),c);               }               float aa = clamp(fwidth(dotSDF), 0.02, 0.45);\n' +
-      '            float spot = mix(pigment, quiff * smoothstep(0.56,0.69,t), closeBlade) * (1.0-iwSpikeLining) * (1.0-smoothstep(0.85-aa,1.05+aa,dotSDF));\n' +
-      '            diffuseColor.rgb = mix(diffuseColor.rgb, mix(dusk, mix(vec3(0.145,0.140,0.235),vec3(0.35,0.112,0.19),closeBlade), mix(0.72,0.88,closeBlade)), mix(0.65,0.88,closeBlade)*spot);\n' +
+      "            if (closeBlade>0.5 && vStrand.y>0.5) {\n" +
+      "              // Use arc length around the exposed side. Sin alone pinches\n" +
+      "              // both sides of a dot into a vertical stripe at the seam.\n" +
+      "              vec2 foldCoord=vec2(t,atan(vStrand.w,max(0.015,vSinA*sign(vBindPos.x))));\n" +
+      "              float a=length((foldCoord-vec2(0.46,0.25))/vec2(0.067,0.27));\n" +
+      "              float b=length((foldCoord-vec2(0.65,-0.15))/vec2(0.088,0.34));\n" +
+      "              float c=length((foldCoord-vec2(0.72,0.51))/vec2(0.060,0.27));\n" +
+      "              dotSDF=min(min(a,b),c);\n" +
+      "            }\n" +
+      "            float aa = clamp(fwidth(dotSDF), 0.02, 0.45);\n" +
+      '            float spot = mix(pigment, quiff * smoothstep(0.35,0.57,t), closeBlade) * (1.0-iwSpikeLining) * (1.0-smoothstep(0.85-aa,1.05+aa,dotSDF));\n' +
+      '            diffuseColor.rgb = mix(diffuseColor.rgb, mix(dusk, mix(vec3(0.145,0.140,0.235),vec3(0.35,0.112,0.19),closeBlade), mix(0.72,0.88,closeBlade)), mix(0.65,0.58,closeBlade)*spot);\n' +
       '            iwGumOn = 1.0; iwGumThin = mix(0.11, 0.20, pigment); iwGumTrans = tsat;\n' +
       '          } else if (vHair.y < -2.5) {\n'],
     ['twin: cream on the joined cap and tails without a sharp join',
@@ -921,7 +930,9 @@ const EDITS = {
       "    const target = specs[si].surf.curve.getPointAt(0.17); let best = Infinity, ii = 0, jj = 0;",
       "  for (let si = 0; si < (spike ? 3 : 2); si++) {\n" +
       "    const edge = spike ? (D.lod === 'far' ? 2 : 4) : D.lod === 'game' ? 6 : 8, half = edge / 2;\n" +
-      "    const target = specs[si].surf.curve.getPointAt(spike ? 0 : 0.17); let best = Infinity, ii = 0, jj = 0;"],
+      "    const target = specs[si].surf.curve.getPointAt(spike ? 0 : 0.17);\n" +
+      "    if (spike && D.lod !== 'far') target.set((si-1)*0.094,1.453,si===1?-0.062:-0.035);\n" +
+      "    let best = Infinity, ii = 0, jj = 0;"],
     ["spike: keep neighboring joins physically separate",
       "    for (let j = half + 3; j < rows - half - 1; j++) for (let i = half; i < nA - half; i++) {\n" +
       "      const d = vec.fromBufferAttribute(P, j * stride + i).distanceToSquared(target);",
@@ -940,6 +951,34 @@ const EDITS = {
       "    const joinRings = spike ? (D.lod === 'far' ? 1 : 4) : 5;\n" +
       "    for (let j = 1; j <= joinRings; j++) {\n" +
       "      const ring = [], a = j / (joinRings+1);"],
+    ["spike: keep the side hinge flush with the high crown",
+      "    const TP = tube.geo.attributes.position;\n",
+      "    const TP = tube.geo.attributes.position;\n" +
+      "    if (spike && si===1 && D.lod!=='far') {\n" +
+      "      // Seat the first two rings inside the crown, so the join uses the same\n" +
+      "      // section as the free blade rather than bridging to the old low nape.\n" +
+      "      for (let i=0; i<TP.count && tube.t[i]<0.30; i++) {\n" +
+      "        const t=tube.t[i], c=tube.cs[i], across=tube.sn[i];\n" +
+      "        const span=sstep(0.10,0.30,t);\n" +
+      "        TP.setXYZ(i,across*(0.025+0.047*span),1.456+0.019*sstep(0.15,0.46,t)+(0.020+0.022*span)*c+0.010*across*across,-0.051-0.259*t);\n" +
+      "      }\n" +
+      "    } else if (spike && D.lod!=='far') {\n" +
+      "      // Start on the high temple below the raised lip. Form the whole\n" +
+      "      // descending fan in one moving frame, including the cuff tangents.\n" +
+      "      const side=si===0?-1:1;\n" +
+      "      for (let i=0; i<TP.count; i++) {\n" +
+      "        const t=tube.t[i], c=tube.cs[i], outward=side*tube.sn[i];\n" +
+      "        const angle=Math.max(0,Math.floor(i/radial)+1-tube.rings.length)*Math.PI/(2*D.tipSteps);\n" +
+      "        const section=Math.cos(angle)*(0.07+0.93*(1-sstep(0.63,1,t)));\n" +
+      "        const arc=sstep(0.27,1,t);\n" +
+      "        const width=0.019+0.023*sstep(0.10,0.53,t);\n" +
+      "        const height=0.027+0.026*sstep(0.10,0.58,t);\n" +
+      "        const x=0.086+0.056*arc+section*(width*outward+0.002*c);\n" +
+      "        const y=1.432+0.021*sstep(0.1,0.54,t)-0.123*arc+section*(height*c-0.009*outward);\n" +
+      "        const z=0.013+0.213*t+0.004*Math.sin(angle);\n" +
+      "        TP.setXYZ(i,side*x,y,-z);\n" +
+      "      }\n" +
+      "    }\n" ],
     ["spike: a tall central rear plane that narrows to the same point",
       "    for (let i = 0; i < TP.count; i++) { positions.push(TP.getX(i), TP.getY(i), TP.getZ(i)); uvs.push(tube.t[i] * S.len, tube.cs[i]); meta.push({cap:false,si,t:tube.t[i],cs:tube.cs[i],sn:tube.sn[i],th:tube.thick[i]}); }\n",
       "    for (let i = 0; i < TP.count; i++) {\n" +
@@ -959,116 +998,32 @@ const EDITS = {
       "          y+=fold*(0.023*wing-0.009*(1-wing))*(1-0.45*sstep(0.18,0.92,c));\n" +
       "          z+=fold*(0.025*wing-0.001*(1-wing));\n" +
       "        }\n" +
-      "      } else if (spike) {\n" +
-      "        // Side blades narrow inward and turn down; the space below a straight tube is part of this panel.\n" +
+      "      } else if (spike && D.lod==='far') {\n" +
       "        const depth=(HEAD_C.z-TP.getZ(i))/0.352;\n" +
       "        const fall=0.024*sstep(0.32,0.51,depth)+0.024*sstep(0.60,0.70,depth);\n" +
       "        const underspan=0.031*sstep(0.32,0.50,depth)*(1-sstep(0.60,0.74,depth));\n" +
-      "        if (D.lod==='far') {\n" +
-      "          y-=Math.min(0.0105,0.20*fall+0.26*underspan*(1-sstep(-0.49,0.31,c)));\n" +
-      "          x-=Math.sign(x-HEAD_C.x)*0.003*sstep(0.37,0.67,depth);\n" +
-      "        } else {\n" +
-      "          const rise=-Math.sign(x-HEAD_C.x)*tube.sn[i];\n" +
-      "          y+=0.010*rise*sstep(0.35,0.62,depth)*(0.7+0.3*c);\n" +
-      "          y+=0.010*sstep(0.72,0.99,t)*(1-sstep(-0.48,0.49,c)); // Lift only the residual hooked underside.\n" +
-      "        }\n" +
+      "        y-=Math.min(0.0105,0.20*fall+0.26*underspan*(1-sstep(-0.49,0.31,c)));\n" +
+      "        x-=Math.sign(x-HEAD_C.x)*0.003*sstep(0.37,0.67,depth);\n" +
       "      }\n" +
       "      if (spike && !hat?.rim && D.lod!=='far') {\n" +
-      "        const blend=sstep(0.54,0.71,t), sn=tube.sn[i];\n" +
+      "        // The high side branches already follow their analytic sweep.\n" +
       "        const tipAngle=Math.max(0, Math.floor(i/radial)+1-tube.rings.length)*Math.PI/(2*D.tipSteps);\n" +
-      "        const disk=Math.cos(tipAngle), reach=Math.sin(tipAngle);\n" +
+      "        const reach=Math.sin(tipAngle);\n" +
       "        if (si===1) {\n" +
-      "          const d=-z, roof=sstep(1.349,1.424,y);\n" +
-      "          const extent=sstep(0.158,0.216-0.035*roof,d);\n" +
-      "          const tip=sstep(0.239,0.315,d), width=sstep(0.018,0.062,Math.abs(x));\n" +
-      "          const rise=0.132-0.021*tip-0.006*width;\n" +
-      "          const arch=1.31+rise+(y-1.31)*(0.39-0.07*tip);\n" +
-      "          const flare=sstep(0.36,0.475,t)*sstep(0.055,0.79,c);\n" +
-      "          const span=0.051+0.242*t+0.018*sstep(0.72,1,t)+0.003*reach;\n" +
-      "          z=lerp(z,-span,flare*(1-sstep(0.50,0.69,t)));\n" +
-      "\n" +
-      "          y=lerp(y,arch,Math.max(extent,flare*(1-sstep(0.56,0.67,t))));\n" +
-      "          const riseFold=sstep(0.155,0.205,d)*(1-sstep(0.209,0.284,d));\n" +
-      "          const baseFade=1-sstep(1.369,1.455,y);\n" +
-      "          x*=1+(0.42-0.96*baseFade)*riseFold;\n" +
-      "          z+=0.014*baseFade*riseFold;\n" +
-      "          const bow=sstep(0.36,0.63,t)*(1-sstep(0.60,0.84,t));\n" +
-      "          y+=0.031*sstep(-0.14,0.91,c)*bow;\n" +
-      "          const lift=sstep(0.482,0.537,t)*(1-sstep(0.59,0.755,t));\n" +
-      "          y+=0.085*(1-sstep(1.316,1.45,y))*lift;\n" +
-      "          z+=0.028*sstep(0.38,0.49,t)*(1-sstep(0.55,0.745,t))*sstep(0.68,0.94,c)*sstep(1.425,1.468,y);\n" +
-      "          y-=0.023*sstep(0.59,1,t);\n" +
-      "          y+=0.014*(c-0.39)*sstep(0.64,0.77,t)*(1-sstep(0.81,1,t));\n" +
-      "          x*=1-0.18*sstep(0.44,0.57,t)*(1-sstep(0.67,0.79,t))+0.20*sstep(0.68,0.82,t);\n" +
-      "          const mantle=sstep(0.029,0.048,Math.abs(x))*(1-sstep(0.053,0.073,Math.abs(x)))*sstep(0.355,0.423,t)*(1-sstep(0.433,0.556,t));\n" +
-      "          z+=0.028*mantle*sstep(1.413,1.455,y);\n" +
-      "          y+=0.024*mantle*sstep(1.425,1.463,y);\n" +
-      "          const roll=sstep(0.525,0.685,t)*(1-sstep(0.69,0.823,t));\n" +
-      "          y-=0.019*roll;\n" +
-      "          z-=0.004*roll;\n" +
-      "          x*=1-0.12*roll;\n" +
-      "          const apron=sstep(0.22,0.245,-z)*(1-sstep(0.267,0.306,-z));\n" +
-      "          x*=1+0.56*apron;\n" +
-      "        } else {\n" +
-      "          const out=Math.sign(x);\n" +
-      "          const stroke=sstep(0.42,1,t), r=(0.077+0.923*(1-sstep(0.73,1,t)))*disk;\n" +
-      "          const xx=0.102+0.039*stroke+(out*sn*0.036+c*0.009)*r;\n" +
-      "          const yy=1.464-0.100*stroke+(c*0.044-out*sn*0.014)*r;\n" +
-      "          const back=0.058+0.179*t+0.009*stroke+0.004*reach;\n" +
-      "          y=lerp(y,yy,blend);\n" +
-      "          x=lerp(x,out*xx,blend);\n" +
-      "          z=lerp(z,-back+(out*sn*0.008+c*0.004)*r,blend);\n" +
-      "          const side=sstep(0.082,0.105,Math.abs(x))*sstep(0.337,0.525,t)*(1-sstep(0.54,0.69,t));\n" +
-      "          y+=0.056*sstep(1.362,1.4,y)*side;\n" +
-      "          const wing=sstep(0.33,0.56,t)*sstep(0.093,0.119,Math.abs(x))*(1-sstep(0.56,0.85,t));\n" +
-      "          y+=0.025*wing*sstep(1.36,1.418,y);\n" +
-      "          const joint=sstep(0.36,0.487,t)*(1-sstep(0.50,0.68,t))*sstep(0.089,0.121,Math.abs(x));\n" +
-      "          y+=0.072*joint*(1-sstep(1.291,1.412,y));\n" +
-      "          x-=out*0.023*joint*(1-sstep(1.327,1.413,y));\n" +
-      "          const lip=sstep(0.53,0.68,t);\n" +
-      "          const turn=sstep(0.45,0.61,t)*(1-sstep(0.6,0.84,t))*sstep(0.089,0.111,Math.abs(x));\n" +
-      "          y+=0.052*turn*(1-sstep(1.324,1.435,y));\n" +
-      "          x+=out*(0.003*lip-0.011*sstep(0.55,0.72,t)*(1-sstep(0.725,1,t))*(1-sstep(1.381,1.432,y)));\n" +
-      "          y-=0.023*lip;\n" +
-      "          const lean=sstep(0.53,0.73,t)*(1-sstep(0.73,0.965,t))*sstep(1.314,1.46,y);\n" +
-      "          x-=out*0.035*lean;\n" +
-      "          y+=0.014*lean;\n" +
-      "          z+=0.017*sstep(0.59,1,t);\n" +
-      "          // Roll a flattened fan across the existing shoulder, then curl the inner face below it.\n" +
-      "          const plate=sstep(0.53,0.70,t), fan=sstep(0.68,1,t);\n" +
-      "          const distal=sstep(0.57,0.675,t), heel=sstep(0.57,0.62,t);\n" +
-      "          const flat=disk*(1-0.946*sstep(0.72,1,t));\n" +
-      "          const row=lerp(0.104-0.003*distal,0.141,fan)+(out*sn*0.031+0.003*c)*flat;\n" +
-      "          const arch=lerp(1.427-0.022*distal,1.383-0.053*distal,fan)+(c*(0.027+0.013*distal)-out*sn*(0.022+0.007*distal))*flat;\n" +
-      "          const track=0.050+0.187*t+distal*(0.015-0.010*t)+0.004*reach;\n" +
-      "          x=lerp(x,out*row,plate);\n" +
-      "          y=lerp(y,arch,plate);\n" +
-      "          z=lerp(z,-track,plate);\n" +
-      "          const under=1-sstep(-0.90,-0.15,c);\n" +
-      "          const roll=plate*(1-sstep(0.73,0.95,t));\n" +
-      "          x+=out*roll*(0.010*sstep(1.41,1.455,y)-(0.018-0.011*distal)*under);\n" +
-      "          y-=0.003*under*roll;\n" +
-      "          const jointReturn=sstep(0.51,0.585,t)*(1-sstep(0.608,0.715,t))*under;\n" +
-      "          y-=(0.052-0.030*heel)*jointReturn;\n" +
-      "          z-=(0.002+0.005*heel)*jointReturn;\n" +
-      "          y+=0.027*sstep(0.118,0.145,Math.abs(x))*sstep(0.35,0.47,t)*(1-sstep(0.47,0.62,t))*(1-sstep(1.38,1.44,y));\n" +
-      "          const fold=sstep(0.105,0.143,Math.abs(x))*sstep(0.385,0.515,t)*(1-sstep(0.52,0.675,t));\n" +
-      "          x+=out*0.008*fold;\n" +
-      "          y+=0.004*fold*(1-sstep(1.392,1.42,y));\n" +
-      "          const fillet=sstep(0.43,0.55,t)*(1-sstep(0.615,0.74,t));\n" +
-      "          y+=0.038*sstep(0.073,0.095,Math.abs(x))*fillet*(1-sstep(1.329,1.395,y));\n" +
-      "          // Sweep the low rim inward without moving the root or upper ridge.\n" +
-      "          const rim=sstep(0.665,0.835,t)*(1-sstep(0.875,0.991,t));\n" +
-      "          const inner=(1-sstep(-0.8,0.55,out*sn))*(1-sstep(-0.15,0.53,c));\n" +
-      "          x-=out*0.041*rim*inner;\n" +
-      "          y-=0.029*rim*inner;\n" +
-      "          // Open the space between the low rims while keeping their shared root ring still.\n" +
-      "          const rimBase=y+0.037*sstep(0.52,0.95,t);\n" +
-      "          const cleave=sstep(0.65,0.82,t)*(1-sstep(1.353,1.418,rimBase));\n" +
-      "          x+=out*0.77*cleave*Math.max(0,0.146-Math.abs(x));\n" +
+      "          // One section per station, so the lower and upper surfaces\n" +
+      "          // never have to double back through each other at the shoulder.\n" +
+      "          const ramp=sstep(0.11,0.30,t);\n" +
+      "          const arch=sstep(0.49,1,t);\n" +
+      "          const disk=Math.cos(tipAngle)*(0.055+0.945*(1-sstep(0.65,1,t)));\n" +
+      "          const across=tube.sn[i];\n" +
+      "          const centerY=1.456+0.019*sstep(0.15,0.46,t)-0.061*arch;\n" +
+      "          const radius=0.042-0.010*sstep(0.48,0.855,t);\n" +
+      "          x=lerp(x,across*0.072*disk,ramp);\n" +
+      "          y=lerp(y,centerY+(radius*c+0.010*across*across)*disk,ramp);\n" +
+      "          z=lerp(z,-0.051-0.259*t-0.004*reach,ramp);\n" +
       "        }\n" +
       "        // Carry the scalp's curvature across just the shoulder of the graft.\n" +
-      "        const weight=sstep(0.08,0.113,t)*(si===1 ? 1-sstep(1.399,1.454,y) : 1-sstep(0.48,0.68,t));\n" +
+      "        const weight=sstep(0.08,0.113,t)*(si===1 ? 1-sstep(1.399,1.454,y) : 1-sstep(0.1,0.30,t));\n" +
       "        if (weight>0) iwSpikeJoinNormals.push([tubeBase+i,new V3(x,y-1.214,z).normalize(),weight]);\n" +
       "      }\n" +
       "      // Refine only the late rear pitch. Keep the proven sagittal reach and shared bind pose.\n" +
@@ -1174,13 +1129,12 @@ const EDITS = {
       "          }\n" +
       "          if (side) q.z-=0.032*sstep(0.48,1,u);\n" +
       "          if (side && !hat?.rim) {\n" +
-      "            const sweep=sstep(0.69,1,u)*sstep(0.103,0.12,Math.abs(q.x))*sstep(1.418,1.463,q.y)*sstep(-0.795,-0.25,c);\n" +
-      "            q.z+=0.02*sweep;\n" +
-      "            q.x+=side*0.007*sweep;\n" +
-      "            q.y+=0.003*sweep;\n" +
-      "            const cheek=sstep(1.448,1.459,q.y)*sstep(0.48,0.705,u)*(1-sstep(0.84,1,u))*sstep(0.132,0.144,Math.abs(q.x))*(1-sstep(-0.32,0.31,c));\n" +
-      "            q.x+=side*0.020*cheek;\n" +
-      "            q.y-=0.022*cheek;\n" +
+      "            // A flared lip rolls up and away from the attached brow. Keep both\n" +
+      "            // banks on the same longitudinal section all the way to the tip.\n" +
+      "            const turn=sstep(0.34,1,u);\n" +
+      "            q.z+=0.058*turn;\n" +
+      "            q.x+=side*(-0.023*turn+0.005*turn*(1-c));\n" +
+      "            q.y+=0.028*turn+0.003*turn*c;\n" +
       "          }\n" +
       "          return q;\n" +
       "        };\n" +

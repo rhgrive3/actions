@@ -410,3 +410,30 @@ test('Slick rear blade material is limited to near LODs without a hat rim; no-ri
     assert.equal(tagged > 0, (hat === 0 || hat === 8 || hat === 10) && lod !== 'far', `${hat}/${lod}`);
   }
 });
+
+test('Spike side profile rises at the temple, falls behind the ear and joins above the nape', async () => {
+  const { G, getHairStyle, HEAD_C } = await fixture;
+  G.settings.quality = 'high';
+  for (const lod of ['hero', 'game']) {
+    const { geo } = getHairStyle({hair:1, hat:0, brows:0}, lod);
+    const { position:p, color, aHair:tag } = geo.attributes;
+    const indices = [...new Set(geo.index.array)];
+    const fan = indices.filter(i => tag.getY(i) === -5);
+    const root = fan.filter(i => color.getY(i) < 0.5 && color.getX(i) <= 0.11);
+    // A low central graft leaves a rectangular panel under the high rear blade.
+    assert.ok(root.length && root.every(i => p.getY(i) > HEAD_C.y + 0.20), lod+' seats the complete cuff above the nape');
+    for (const side of [-1, 1]) {
+      const onSide = i => side*(p.getX(i)-HEAD_C.x) > 0;
+      const blade = indices.filter(i => tag.getY(i) === -4.875 && color.getY(i) > 0.5 && onSide(i));
+      const tip = blade.reduce((a,b) => p.getZ(a) < p.getZ(b) ? a : b);
+      assert.ok(p.getY(tip) > HEAD_C.y + 0.28 && p.getZ(tip) > HEAD_C.z - 0.135,
+        lod+' temple lip turns up rather than extending straight back');
+      const outer = fan.filter(i => color.getY(i) > 0.5 && onSide(i));
+      const shoulder = outer.filter(i => color.getX(i) > 0.25 && color.getX(i) < 0.43);
+      const end = outer.filter(i => color.getX(i) > 0.94);
+      const mean = (ids, axis) => ids.reduce((sum,i) => sum + p.getComponent(i,axis), 0) / ids.length;
+      assert.ok(mean(shoulder,1) > mean(end,1)+0.05 && mean(shoulder,2) > mean(end,2)+0.10,
+        lod+' side leaf descends rearward below the raised blade');
+    }
+  }
+});
