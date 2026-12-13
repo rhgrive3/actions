@@ -344,7 +344,7 @@ test('later render owner reverses all 18 exact hunks and rejects missing, repeat
    const restoredCurrent=adoptReviewedCharacterShape(renderOwnerRaw,'raw');
    assert.equal(restoredCurrent,currentRaw,'complete reviewed current shape is preserved');
    assert.equal(candidate(rel,restoredCurrent),candidate(rel,currentRaw),'shape handoff recomposes the complete default production owner');
-   assert.equal(sha(historicalOwnerCandidate(rel,currentRaw)),'01d6aa5c20d0a1715950d8ef2bb049a43de5997c3d1b09b4057c9840a11d983d','integrated current owner (Pony shape and Swoop temple and crown)');
+   assert.equal(sha(historicalOwnerCandidate(rel,currentRaw)),'675c1a1dcfc6cd60b357bb11b34123d1749aea6a371871fddb944f0a82cfd650','integrated current owner (Pony shape and Swoop temple and crown)');
    for(const changed of [currentRaw+'\n',currentRaw.slice(1)])assert.throws(()=>restoreReviewedCharacterShape(changed,'raw'),/complete raw character shape input epoch/);
   }
   const frozenShape=rel==='src/game/character-geo.js';

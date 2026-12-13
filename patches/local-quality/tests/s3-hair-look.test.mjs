@@ -741,3 +741,33 @@ test('Pony elastic meets the gathered cap all the way around, not a long bare st
     assert.ok(!fits(.035),'lifting the elastic must expose a detectable stem');
   }
 });
+
+test('Pony cheek locks reach the jaw and taper toward the ears without replacing the tied lobes', async () => {
+  const {getHairStyle}=await sourceLoadedActorFixture({extraExports:"export {getHairStyle} from './src/game/character-geo.js';"});
+  const marker=-1.75;
+  for (const [lod,budget] of [['hero',15496],['game',7388],['far',2168]]) {
+    const {geo}=getHairStyle({hair:4,hat:0,brows:0},lod);
+    assert.ok(geo.index.count/3<=budget,lod+' cheek detail reuses the strand budget');
+    const {position:p,color:c,aHair:h}=geo.attributes;
+    for (const side of [-1,1]) {
+      const cheek=[],end=[];
+      for (let i=0;i<p.count;i++) {
+        if (h.getY(i)!==marker || Math.sign(p.getX(i))!==side) continue;
+        const t=c.getX(i);
+        if (t===1) end.push(i);
+        if (t>=.51 && t<=.72) cheek.push(i);
+      }
+      assert.ok(cheek.length>=6 && end.length>=6,lod+' resolves each cheek and free tip');
+      const low=Math.min(...end.map(i=>p.getY(i)));
+      const avgZ=g=>g.reduce((s,i)=>s+p.getZ(i),0)/g.length;
+      const width=g=>Math.max(...g.map(i=>p.getX(i)))-Math.min(...g.map(i=>p.getX(i)));
+      assert.ok(low>1.090 && low<1.127,lod+' falls to the jaw rather than mid-cheek');
+      assert.ok(avgZ(cheek)-avgZ(end)>.015,lod+' turns back toward the ear, not forward toward the nose');
+      assert.ok(width(cheek)>.015 && width(end)<.60*width(cheek),lod+' tapered cheek section');
+    }
+    for (const hat of [1,2,3]) {
+      const {aHair}=getHairStyle({hair:4,hat,brows:0},lod).geo.attributes;
+      for(let i=0;i<aHair.count;i++)assert.notEqual(aHair.getY(i),marker,lod+' leaves the brim-specific cut untouched');
+    }
+  }
+});
