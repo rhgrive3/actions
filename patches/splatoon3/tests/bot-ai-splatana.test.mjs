@@ -841,9 +841,11 @@ test('Drive Wiper strafes through charge and follow-up instead of pushing into r
     assert.equal(follow.plan, 'combo_followup');
     assert.equal(follow.actor.intent.fire, true);
     assert.ok(follow.move.z <= 0, 'follow-up need not turn into an automatic push');
+    assert.ok(Math.abs(follow.move.x) > 0.05, 'follow-up retains lateral dodge');
 
     const hit = run({ lastDamage: 0.2, groundTeam: 2 });
     assert.ok(hit.move.z <= 0, 'do not force a push when already taking damage');
+    assert.ok(Math.abs(hit.move.x) > 0.05, 'under fire retains lateral dodge');
     assert.equal(hit.actor.intent.fire, true, 'keep the attack instead of forcing retreat');
 
     assert.ok(run({ dist: 9 }).move.z >= 0.4, 'safe friendly-ink entry unchanged');
