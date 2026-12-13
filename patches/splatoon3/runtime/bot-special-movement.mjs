@@ -187,8 +187,8 @@ export function noteSighting(ctx) {
   } else {
     s.age += dt;
   }
-  const e = ctx.enemy;
-  if (e?.alive && e.team !== actor.team && ctx.visible === true && finitePoint(e.pos)) {
+  const e = ctx.visible === true ? ctx.enemy : null;
+  if (e?.alive && e.team !== actor.team && finitePoint(e.pos)) {
     s.x = e.pos.x; s.y = e.pos.y; s.z = e.pos.z; s.age = 0;
   }
 }

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { SUB, SPECIALS } from '../../../src/config.js';
-import { captureNav, followNav, strafe, recentSighting } from './bot-special-movement.mjs';
+import { captureNav, followNav, strafe, noteSighting, recentSighting } from './bot-special-movement.mjs';
 import { specialDeviceFlight } from './special-device-flight.mjs';
 import { fidelityThrowVelocity } from './sub-special-fidelity.mjs';
 import { STORM_FLY_GRAVITY, STORM_FLY_AIR_RESIST } from './kit-subs.mjs';
@@ -388,6 +388,10 @@ export function driveSupportSpecial(ctx) {
     if (memory) { memory.holding = false; memory.holdTime = 0; memory.activeHoldElapsed = 0; memory.fallbackStarted = false; memory.fallbackElapsed = 0; }
     return false;
   }
+  // The four ranged support plans consult recentSighting after a target
+  // disappears. Tick this on hidden frames too, before any aim/hold return.
+  if (ctx.special === 'storm' || ctx.special === 'tripleInkstrike' ||
+      ctx.special === 'superChump' || ctx.special === 'splattercolorScreen') noteSighting(ctx);
   if (memory.activeState !== state) {
     memory.activeState = state;
     memory.holding = false;

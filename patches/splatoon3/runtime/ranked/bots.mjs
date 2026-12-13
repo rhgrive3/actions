@@ -1095,7 +1095,7 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, tea
     );
     if (isLayer1 || !isLayer2) {
       if (it.fire) {
-        botSafeRankedFire(brain, a, dt, inkFrac);
+        botSafeRankedFire(brain, a, dt, inkFrac, move, action === 'barrier' ? aimDist : Infinity);
       } else {
         brain._rankedSafePrevFire = false;
       }

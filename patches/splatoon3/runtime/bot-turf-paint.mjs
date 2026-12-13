@@ -584,7 +584,7 @@ export function botHasLoadedPencilRounds(actor) {
  * Weapon-safe firing cadence for Ranked Layer 1 actions (barrier, tower riding, aimed defend)
  * where aim & movement stay owned by ranked/bots.mjs, preventing charge/brella/brush lockups.
  */
-export function botSafeRankedFire(brain, actor, dt, inkFrac) {
+export function botSafeRankedFire(brain, actor, dt, inkFrac, move = actor?.intent?.move, barrierDist = Infinity) {
   if (!actor || !actor.intent) return;
   const it = actor.intent;
   const w = actor.weapon;
@@ -627,11 +627,20 @@ export function botSafeRankedFire(brain, actor, dt, inkFrac) {
     return;
   }
   if (rawFamily === 'stringer' || rawFamily === 'splatana') {
-    const release = Number.isFinite(brain?.chargeRelease)
-      ? brain.chargeRelease
-      : (rawFamily === 'splatana' ? 0.95 : (actorName === 'WeaponStringerShort' ? 0.16 : 0.95));
+    // Keep long shots charged; only wide, nearby barriers get the LACT fan,
+    // even though every real BotBrain has a finite generic chargeRelease.
+    const shortFan = actorName === 'WeaponStringerShort' && barrierDist <= 6.5;
+    const release = shortFan ? 0.16 : Number.isFinite(brain?.chargeRelease) ? brain.chargeRelease : 0.95;
     it.fire = !(wr.charging && (wr.charge || 0) >= release);
     brain._rankedSafePrevFire = !!it.fire;
+    return;
+  }
+  // A lowered roller with no stick input cannot roll. Pulse only when
+  // stationary; preserve moving rolls and both wind-up implementations.
+  if (rawFamily === 'roller' && !(move && Math.hypot(move.x, move.z) > 0.01)) {
+    it.fire = !actor._prevIntent?.fire && !brain._rankedSafePrevFire &&
+      cd <= 1e-6 && !pending && !(wr.flick >= 0);
+    brain._rankedSafePrevFire = it.fire;
     return;
   }
   if (rawFamily === 'brush') {
