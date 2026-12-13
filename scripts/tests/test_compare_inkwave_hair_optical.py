@@ -71,6 +71,10 @@ class OpticalToolTests(unittest.TestCase):
                 mask_image(roi,{"mask_image":"id.png"},p)
             with self.assertRaisesRegex(ValueError,"outside"):
                 mask_image(roi,{"mask_image":"id.png","mask_crop":[50,50,74,74]},p)
+            with self.assertRaisesRegex(ValueError,"either mask_image or any_rgb"):
+                mask_image(roi,{"mask_image":"id.png","any_rgb":[{"g-r":[15,None]}]},p)
+            with self.assertRaisesRegex(ValueError,"mask_crop requires mask_image"):
+                mask_image(roi,{"any_rgb":[{"g-r":[15,None]}],"mask_crop":[7,7,31,31]},p)
             with self.assertRaisesRegex(ValueError,"four finite numbers"):
                 mask_image(roi,{"mask_image":"id.png","mask_crop":[7,7,31]},p)
             # Fractional boxes inside the image are rounded like Pillow does.
