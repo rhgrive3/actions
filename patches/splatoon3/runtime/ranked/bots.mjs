@@ -7,7 +7,7 @@ import { firstThreeFinite } from './coordinates.mjs';
 import { OWNED_RANKED_BLOCKED } from './frame-ownership.mjs';
 import { resolveRankedTeamGoal, revalidateClamPassGoal } from './team-tactics.mjs';
 import { specialAllowsMain } from '../bot-special-movement.mjs';
-import { botCoverRankedDuelParams, botCoverIsTargetHidden, botCoverPreTailClearance, botCoverResetSteerState, botCoverHoldCommittedBombAim } from '../bot-cover-combat.mjs';
+import { botCoverRankedDuelParams, botCoverIsTargetHidden, botCoverPreTailClearance, botCoverResetSteerState, botCoverHoldCommittedBombAim, botCoverReapplySubCancel } from '../bot-cover-combat.mjs';
 import {
   botEvaluateTurfPaint,
   botStabilizeTurfAim,
@@ -1269,6 +1269,9 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, tea
     brain._needJump = false;
     it.fire = false;
   }
+  // Objective steering above rewrites sub/squid/jump; keep this update's
+  // cover-bomb cancel so the held bomb is not thrown or dropped through a grate.
+  botCoverReapplySubCancel(brain, it);
   brain._tail(dt, move, wantYaw, wantPitch, aimDist, move.lengthSq() > 0.01);
   if (deferDualiesNeedJump) {
     brain._needJump = true;

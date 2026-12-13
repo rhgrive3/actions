@@ -800,10 +800,11 @@ export function canCatalogLobAtPitch(G, actor, targetPos, profile, pitch, yawOve
   return res;
 }
 
-// A grate cancel keeps the sub held until the bot steps off the grate. Past this
-// bound (cover ticks, about 0.8s) the hold is released and the throw commits: it
-// must not block the main weapon for as long as the bot stays on the grate.
-const COVER_BOMB_GRATE_HOLD_MAX_TICKS = 48;
+// On a grate a squid cancel would drop through it, so the bot keeps the sub held
+// and hops: the squid cancel happens in the air (a legal human input), and it is
+// human again before landing. If it still cannot leave the grate after this long
+// (seconds, frame-rate independent), it releases along the arc it committed to.
+const COVER_BOMB_GRATE_HOLD_MAX_SEC = 1.5;
 
 function applyLegalSubCancelIntent(actor, it) {
   if (!it) return;
@@ -822,7 +823,7 @@ function applyLegalSubCancelIntent(actor, it) {
   }
 }
 
-export function cancelCoverBombHold(brain, actor, it) {
+export function cancelCoverBombHold(brain, actor, it, dt = 0) {
   const active = brain?._coverBomb;
   if (!active) return false;
   const targetActor = actor || brain.a;
@@ -845,28 +846,46 @@ export function cancelCoverBombHold(brain, actor, it) {
   // grate, then cancel with squid.
   if (targetActor && targetActor.alive !== false && !targetActor.superJumpState && !it?.special
       && targetActor.grounded !== false && targetActor.ground?.grate) {
-    const tick = brain._coverTick | 0;
     if (active.phase !== 'cancelHold') {
       active.phase = 'cancelHold';
-      active.cancelSinceTick = tick;
-      active.cancelCalls = 0;
+      active.cancelHeldT = 0;
     }
-    active.cancelCalls++;
-    // Cover ticks advance once per combat update; the call count (a few calls a
-    // tick at most) still bounds the hold if those updates stop.
-    const held = Math.max(tick - active.cancelSinceTick, (active.cancelCalls - 1) / 4);
-    if (held >= COVER_BOMB_GRATE_HOLD_MAX_TICKS) {
-      brain._coverBomb = null;
+    active.cancelHeldT += Number.isFinite(dt) && dt > 0 ? dt : 0;
+    if (active.cancelHeldT >= COVER_BOMB_GRATE_HOLD_MAX_SEC - 1e-6 && Number.isFinite(active.yaw) && Number.isFinite(active.pitch)) {
+      // Last resort (the hop never left the grate): throw along the committed,
+      // validated arc instead of blocking the main weapon indefinitely.
+      active.phase = 'release';
+      active.releaseT = 0;
       brain.bombCd = Math.max(brain.bombCd || 0, 5.5);
-      if (it) { it.sub = false; it.squid = false; }
+      brain.aimYaw = active.yaw; brain.aimPitch = active.pitch;
+      targetActor.aimYaw = active.yaw; targetActor.aimPitch = active.pitch;
+      if (it) { it.sub = false; it.fire = false; it.squid = false; it.jump = false; }
       return true;
     }
-    if (it) { it.sub = true; it.fire = false; it.squid = false; }
+    if (it) { it.sub = true; it.fire = false; it.squid = false; it.jump = true; }
     return true;
   }
   brain._coverBomb = null;
   applyLegalSubCancelIntent(targetActor, it);
   return true;
+}
+
+/**
+ * Later steering in the same update (ranked objective following) rewrites
+ * sub/squid/jump input. Re-apply this update's cover-bomb cancel so the held
+ * bomb is neither thrown by accident nor dropped through a grate.
+ */
+export function botCoverReapplySubCancel(brain, it) {
+  if (!brain || !it) return false;
+  if (brain._coverBomb?.phase === 'cancelHold') {
+    it.sub = true; it.fire = false; it.squid = false; it.jump = true;
+    return true;
+  }
+  if (it.subCancelTap === true) {
+    it.sub = false; it.squid = true;
+    return true;
+  }
+  return false;
 }
 
 const _bombWpX = new Float64Array(48);
@@ -1023,7 +1042,7 @@ export function evaluateCoverBombTactic(brain, G, actor, snap, it, dt, preProfil
       return null;
     }
     if (active.phase === 'cancelHold') {
-      cancelCoverBombHold(brain, actor, it);
+      cancelCoverBombHold(brain, actor, it, stepDt);
       return null;
     }
     if (active.phase === 'release') {
@@ -1039,7 +1058,7 @@ export function evaluateCoverBombTactic(brain, G, actor, snap, it, dt, preProfil
     }
     active.holdT += stepDt;
     if (actor.grounded === false || active.holdT > 0.45) {
-      cancelCoverBombHold(brain, actor, it);
+      cancelCoverBombHold(brain, actor, it, stepDt);
       return null;
     }
     const curYaw = Number.isFinite(brain.aimYaw) ? brain.aimYaw : (Number.isFinite(actor.aimYaw) ? actor.aimYaw : active.yaw);
@@ -1055,7 +1074,7 @@ export function evaluateCoverBombTactic(brain, G, actor, snap, it, dt, preProfil
         Number.isFinite(active.targetZ) &&
         !validateCoverBombArc(G, actor, curYaw, curPitch, active.targetX, active.targetY, active.targetZ)
       ) {
-        cancelCoverBombHold(brain, actor, it);
+        cancelCoverBombHold(brain, actor, it, stepDt);
         return null;
       }
       it.sub = false;

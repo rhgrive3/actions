@@ -21,6 +21,7 @@ import {
   canStringerFullChargeLob,
   canCatalogLobAtPitch,
   cancelCoverBombHold,
+  botCoverReapplySubCancel,
   evaluateCoverBombTactic,
   applyAntiJitterDamping,
   computeRankedDuelMaxDist,
@@ -94,6 +95,8 @@ export function botCoverResetSteerState(brain, preserveCooldowns = true) {
  * even when ranked objective steering takes over (review 4899729621 /
  * 4901422697). Returns true when it pinned the aim this tick.
  */
+export { botCoverReapplySubCancel };
+
 export function botCoverHoldCommittedBombAim(brain, actor) {
   const cb = brain?._coverBomb;
   if (!cb || cb.phase !== 'release' || !actor) return false;
@@ -167,7 +170,7 @@ export function botCoverUpdatePerception(brain, G, actor, dt) {
   // Native perception and tail own the difficulty-dependent reaction timer.
   if (brain._coverTargetRef !== brain.target) {
     resetCoverPeekState(brain);
-    cancelCoverBombHold(brain, actor, actor?.intent);
+    cancelCoverBombHold(brain, actor, actor?.intent, dt);
     brain._terrainHoldHighGround = false;
     brain._duelMuzzleGraceT = 0;
     brain._rankedDuelDwellT = 0;
@@ -199,7 +202,7 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
   if (!snap || !snap.hasTarget || !snap.pos) {
     brain._terrainHoldHighGround = false;
     resetCoverPeekState(brain);
-    cancelCoverBombHold(brain, actor, it);
+    cancelCoverBombHold(brain, actor, it, dt);
     return null;
   }
 
@@ -421,7 +424,7 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
 export function botCoverPreTailClearance(brain, G, actor, dt, move, it, explicitTowerRider = false) {
   if (!brain || !G || !actor || !move || !it) return;
   if (brain._coverBomb && brain._coverBomb.phase !== 'release' && !it.sub) {
-    cancelCoverBombHold(brain, actor, it);
+    cancelCoverBombHold(brain, actor, it, dt);
   }
   const mode = brain.mode;
   if (mode === 'paint' || mode === 'refill') return;
