@@ -225,12 +225,6 @@ export function resolveStringerClusterChargeFrac(weapon, archetype = classifyStr
   return clamp(zeroFrames / fullF, 0.20, 0.85);
 }
 
-/**
- * The charge applyStringerCombat section 2 releases a visible target's volley at, from the same inputs:
- * distance, the confirmed-sighting closing/lateral speed (zero without seeTimer > 1) and this shot's
- * charge noise. Used by the low-HP readiness gate (bot-engagement.mjs botNextHitReady) so that "ready"
- * never comes before the combat code would actually release (PR #2110 review).
- */
 export function triStringerDirectLane(brain, actor, dist) {
   const s = brain?._perception;
   return actor?.weapon?.id === 's3-stringer-normal' && s?.visible === true &&
@@ -240,7 +234,8 @@ export function triStringerDirectLane(brain, actor, dist) {
 
 // Watch the last confirmed lane for a bounded period instead of pursuing a
 // swimming or occluded opponent at walking speed. Never query live hidden
-// actor state or release a blind direct volley from this branch.
+// actor state. On expiry the existing remembered-position explosive zoning
+// may release the held volley; that is not a shot at a hidden live actor.
 export function triStringerLaneWatchWanted(brain, actor, ctx) {
   const snap = brain?._perception;
   const wr = actor?.weaponRunner;
@@ -257,12 +252,23 @@ export function triStringerLaneWatchWanted(brain, actor, ctx) {
 // ring instead of forcing a fresh 72-frame charge in a losing brawl.
 export function triStringerLaneCharge(brain, actor, dist, nominal) {
   if (!triStringerDirectLane(brain, actor, dist)) return nominal;
+  // A first-ring shot still spreads 8 degrees and has the same muzzle speed
+  // as a minimum draw. Within 8.5m, prioritize the legal 9F tap cycle instead
+  // of spending another 21F for just 5 extra direct damage per arrow. A
+  // charge already beyond the first ring can still be released immediately.
+  if (dist <= 8.5) return resolveStringerFirstChargeFrac(actor.weapon, 'normal') * 0.3;
   if (dist >= 13.5) return 1;
   if (dist >= 10.5 && (actor.hp ?? 100) >= 70 && (actor.lastDamage ?? 99) >= 0.35)
     return Math.max(nominal, 0.85);
   return nominal;
 }
 
+/**
+ * The charge applyStringerCombat section 2 releases a visible target's volley at, from the same inputs:
+ * distance, the confirmed-sighting closing/lateral speed (zero without seeTimer > 1) and this shot's
+ * charge noise. Used by the low-HP readiness gate (bot-engagement.mjs botNextHitReady) so that "ready"
+ * never comes before the combat code would actually release (PR #2110 review).
+ */
 export function stringerCombatReleaseCharge(brain, actor, dist, archetype = classifyStringerArchetype(actor?.weapon)) {
   const w = actor?.weapon;
   let closingSpeed = 0;
@@ -826,7 +832,8 @@ export function applyStringerCombat(brain, G, actor, dt, move, ctx = EMPTY_CTX) 
   }
 
   // 1. Distance management & organic kiting ("間合い管理・引き撃ち")
-  const nearWater = typeof brain?._nearWater === 'function' && brain._nearWater(actor, 1.6);
+  const nearWater = w?.id === 's3-stringer-normal' && typeof ctx.triNearWater === 'boolean'
+    ? ctx.triNearWater : typeof brain?._nearWater === 'function' && brain._nearWater(actor, 1.6);
   const rushBuffer = closingSpeed > 1.8 ? 0.8 : 0;
   const minSafeDist = (archetype === 'short' ? 9.5 : archetype === 'explosion' ? 11.5 : 11.5) + rushBuffer;
   const prefDist = archetype === 'short' ? range * 0.72 : archetype === 'explosion' ? range * 0.76 : range * 0.74;
