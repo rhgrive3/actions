@@ -2766,7 +2766,9 @@ function iwBuildWaveNape(B,D) {
               // Screen-left is the short temple. Define its two edge distances
               // on the head, not in screen space: a tapered return runs back
               // above the eye before the upper and lower surfaces rejoin.
-              float leftK=1.0-smoothstep(-0.66,-0.39,ang);
+              // Fade out behind the ear: atan wraps at the nape, where
+              // neither side of the cap should inherit the temple normal.
+              float leftK=smoothstep(-2.10,-1.80,ang)*(1.0-smoothstep(-0.66,-0.39,ang));
               float reach=smoothstep(-1.19,-0.64,ang);
               float seamY=1.328-0.013*(ang+0.89);
               float halfLip=0.005*reach;

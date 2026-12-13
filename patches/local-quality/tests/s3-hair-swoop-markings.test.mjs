@@ -10,6 +10,13 @@ test('Swoop flecks sample the exterior loft and never sculpt the surface or pain
   const start=s.indexOf('vec2 swoopUV'),end=s.indexOf('iwSwoopCoat=',start);
   assert.ok(start>=0&&end>start);
   const clip=s.slice(start,end);
+  // atan(head.x,head.z) jumps from -pi to +pi on the nape. A one-sided
+  // temple mask there changes the normal and leaves a vertical highlight.
+  const temple=clip.match(/float leftK=smoothstep\(([-.\d]+),([-.\d]+),ang\)\*\(1\.0-smoothstep\(([-.\d]+),([-.\d]+),ang\)\);/);
+  assert.ok(temple,'the short fold fades out on both sides of the temple');
+  const [back,ear,brow,front]=temple.slice(1).map(Number);
+  assert.ok(-Math.PI<back && back<ear && ear<=-Math.PI/2 && -Math.PI/2<brow && brow<front && front<=0,
+    'the mask covers the short temple but not the rear wrap or the opposite side');
   assert.match(clip,/vec2 swoopFoot=fwidth\(swoopUV\);\s*if \(swoopCap\)/);
   assert.match(clip,/waveOuter=1\.0-smoothstep\(\.04,\.36,inner\)/);
   assert.match(clip,/outside=mix\(outside,fleck,[^\n]*waveFleck\*waveOuter/);
