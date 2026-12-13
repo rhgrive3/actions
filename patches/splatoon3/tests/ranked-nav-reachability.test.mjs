@@ -38,7 +38,7 @@ async function getEnv() {
   return cachedEnv;
 }
 
-test('getNavTopologyCache identifies cargo 50 sink traps, builds < 25ms (warm median), and does not mutate NavGraph across all 5 stages', async () => {
+test('getNavTopologyCache identifies cargo sink traps, builds < 25ms (warm median), and does not mutate NavGraph across all 5 stages', async () => {
   const f = await getEnv();
   const navs = {};
   for (const stageId of ALL_STAGES) {
@@ -80,7 +80,22 @@ test('getNavTopologyCache identifies cargo 50 sink traps, builds < 25ms (warm me
     assert.strictEqual(getNavTopologyCache(nav), topo, `${stageId}: WeakMap cache hit expected`);
 
     if (stageId === 'cargo') {
-      assert.ok(topo.sinkCount >= 50, `cargo must identify at least 50 unreachable-return sink nodes (got ${topo.sinkCount})`);
+      // Edge collision fixes can invalidate disconnected nodes; a historical
+      // raw count is not a topology invariant. Independently traverse the
+      // reversed valid graph from the main SCC and check the exact count.
+      const incoming = nav.nodes.map(() => []);
+      for (const node of nav.nodes) if (nav.valid[node.id]) {
+        for (const edge of node.nb) if (nav.valid[edge.to]) incoming[edge.to].push(node.id);
+      }
+      const reachable = new Uint8Array(nav.nodes.length);
+      const todo = [];
+      for (const id of nav.validIds) if (topo.mainSccMask[id]) { reachable[id] = 1; todo.push(id); }
+      for (let i = 0; i < todo.length; i++) for (const prev of incoming[todo[i]]) {
+        if (!reachable[prev]) { reachable[prev] = 1; todo.push(prev); }
+      }
+      const expectedSinks = nav.validIds.filter(id => !reachable[id]).length;
+      assert.ok(expectedSinks > 0, 'cargo still has return-unreachable valid nodes');
+      assert.equal(topo.sinkCount, expectedSinks, 'exact sink count on the corrected graph');
       // Verify known cargo sink-trap pockets have mainSccMask === 0
       for (const [x, y, z] of [[-10.5, 0, -23.5], [-22.5, 0, -15.5], [-20.5, 0, -12.5]]) {
         const nid = nav.nearest({ x, y, z }, 1.5);
