@@ -1,0 +1,69 @@
+name: INKWAVE Drive Wiper reservation validation
+on:
+  push:
+    branches: [experiment/drive-wiper-reserve-validation-20261214]
+    paths: ['.github/workflows/inkwave-drive-reserve-validation.yml']
+permissions:
+  contents: read
+concurrency:
+  group: drive-wiper-reserve-validation
+  cancel-in-progress: false
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 69f77eee4bcf6f82f7e94fb8bb95d32116384c03
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --experimental-vm-modules --test patches/splatoon3/tests/bot-ai-splatana.test.mjs patches/splatoon3/tests/main-weapon-catalog.test.mjs
+  duel:
+    needs: unit
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        opponent: [s3-shooter-quickmiddle, shooter]
+    env:
+      OPPONENT: ${{ matrix.opponent }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 69f77eee4bcf6f82f7e94fb8bb95d32116384c03
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          mkdir -p out
+          node scripts/benchmarks/bot-duel-1v1.mjs --weapons s3-saber-lite --opponent "$OPPONENT" --no-sub-special --seeds 30211,30427,30913,42101,42703,42917,50113,50221,50639,50957 --max-seconds 180 --workers 4 --bare-check --out-json out/cand.json --events-dir out/events
+      - uses: actions/upload-artifact@v4
+        with:
+          name: drive-reserve-duel-${{ matrix.opponent }}
+          path: out/
+          retention-days: 14
+  turf:
+    needs: unit
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 69f77eee4bcf6f82f7e94fb8bb95d32116384c03
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          mkdir -p out
+          node scripts/benchmarks/bot-validation-harness.mjs --cohort catalog --split holdout --holdout-namespace tri-lane-validation-20261214 --appearances 8 --seconds 60 --workers 4 --out-json out/cand.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: drive-reserve-turf
+          path: out/
+          retention-days: 14
