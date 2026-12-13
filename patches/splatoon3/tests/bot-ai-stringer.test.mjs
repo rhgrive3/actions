@@ -9,6 +9,7 @@ import {
   stringerMicroNoise,
   triStringerDirectLane,
   triStringerLaneCharge,
+  triStringerLaneWatchWanted,
 } from '../runtime/bot-ai-stringer.mjs';
 import { botWeaponPaintProfile } from '../runtime/bot-turf-paint.mjs';
 
@@ -1130,4 +1131,17 @@ test('Tri-Stringer lane policy keeps visible long-range draw and cannot use hidd
   snap.visible=true; snap.muzzleClear=false; assert.equal(triStringerDirectLane(brain,actor,16),false);
   snap.muzzleClear=true; snap.pos.y=2; assert.equal(triStringerDirectLane(brain,actor,16),false);
   snap.pos.y=0; actor.weapon=makeLactWeapon(); assert.equal(triStringerLaneCharge(brain,actor,16,0.7),0.7);
+});
+
+
+test('Tri-Stringer holds only a bounded remembered lane and cannot use hidden live coordinates', () => {
+  const actor={weapon:makeTriStringerWeapon(),hp:100,groundTeam:1,weaponRunner:{charging:true}};
+  const target=new Proxy({}, {get(){throw Error('hidden live target read')}});
+  const brain={target,hasLastSeen:true,lostTimer:0.3,_perception:{visible:false,pos:{x:0,y:0,z:12}}};
+  const ctx={enemyVisible:false,dist:12,inkFrac:0.7};
+  assert.ok(triStringerLaneWatchWanted(brain,actor,ctx));
+  brain.lostTimer=1.51;assert.ok(!triStringerLaneWatchWanted(brain,actor,ctx));
+  brain.lostTimer=0.3;actor.groundTeam=2;assert.ok(!triStringerLaneWatchWanted(brain,actor,ctx));
+  actor.groundTeam=1;ctx.inkFrac=0.1;assert.ok(!triStringerLaneWatchWanted(brain,actor,ctx));
+  ctx.inkFrac=0.7;ctx.enemyVisible=true;assert.ok(!triStringerLaneWatchWanted(brain,actor,ctx));
 });
