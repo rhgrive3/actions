@@ -8,9 +8,11 @@ export function adaptQueueBots20261030(rel,code){
       const score = d - (e === this.target ? 4 : 0);
       if (score >= bd) continue;`,
  `      // Neither a losing score nor a non-swimming actor needs swim speed.
-      const score = d - (e === this.target ? 4 : 0);
+      const score = d - (e === this.target ? 4 : 0) + (this._opportunityArm === 'target'
+        ? Math.max(0, Math.abs(e.pos.y - a.pos.y) - 0.9) * 1.5 + (e === this.target && d > _opportunityRange ? 3 : 0) : 0);
       if (score >= bd) continue;
       if (e.anim.form === 'swim' && d > 3 && !(d < 9 && Math.hypot(e.vel.x, e.vel.z) > 7)) continue;`,rel);
+ code=once(code,`    for (const e of G.actors) {`, `    const _opportunityRange = this._opportunityArm === 'target' ? this._range() : Infinity;\n    for (const e of G.actors) {`,rel);
  code=once(code,`    const choices = this._paintChoices || (this._paintChoices = []); choices.length = 0;
     const choicePool = this._paintChoicePool || (this._paintChoicePool = []);`,
  `    const nested = this._paintChoicesBusy === true;
