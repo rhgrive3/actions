@@ -691,6 +691,13 @@ export function applySlosherCombat(brain, G, actor, dt, move, ctx) {
     } else if (canEngage && sloshAimed && cooldown > EPS) {
       // Waiting on short cooldown: keep aiming on ballistic arc without holding dry fire
       it.fire = false;
+      // Experiment only: start emerging before the next legal shot, rather
+      // than paying emergence time after the cooldown has already ended.
+      if (brain._opportunityArm === 'downtime' && cooldown <= 0.12 && onOwnInk &&
+          actor.form === 'squid' && brain.seeTimer > 1 + 1e-9 && brain._perception?.muzzleClear === true) {
+        it.squid = false;
+        actor._s3BotFormIntentBypass = true;
+      }
       outPitch = arch.key === 'explosher'
         ? explosherPitch
         : computeSlosherCombatPitch(safeDist, safeRange, safeIdealPitch, safeWantPitch, arch, false);
