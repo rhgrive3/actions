@@ -795,9 +795,9 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, tea
     // ext7b (Devin 4867674806): an Ink Vac drop at a water edge records the
     // rejected segment on the brain (bot-special-ranged). Replanning the
     // same fixed goal deterministically returns that segment's node as the
-    // first hop, looping stop -> drop -> replan forever; exclude entering
-    // the rejected node while the actor stays at the drop point so the
-    // detour is chosen. No detour -> treat as plan failure below (stand
+    // first hop, looping stop -> drop -> replan forever; exclude that
+    // segment for its TTL (entering the rejected node, near the drop point,
+    // for a record without `from`) so the detour is chosen and kept. No detour -> treat as plan failure below (stand
     // still, retry on the normal interval).
     // (nocover port: grafted onto the routes/climb planning above instead
     // of the pre-routes `foundTowerApproach || _pathTo` shape.)
@@ -806,9 +806,16 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, tea
     const blockedSeg = brain._nvBlocked;
     if (blockedSeg && Number.isInteger(blockedSeg.to)) {
       const nearX = a.pos.x - blockedSeg.x, nearZ = a.pos.z - blockedSeg.z;
-      if (blockedSeg.ttl > 0 && nearX * nearX + nearZ * nearZ <= 1) {
+      const hasFrom = Number.isInteger(blockedSeg.from) && blockedSeg.from >= 0;
+      // A directed segment stays rejected for its whole TTL: the bot walking
+      // the detour is re-planned every repath interval, still from the
+      // segment's start node, and without the exclusion it turned back to the
+      // wet hop as soon as it was 1 m from the drop point. The path[0] check
+      // below limits the exclusion to routes that start on that segment.
+      // A record without `from` keeps the drop-point radius.
+      if (blockedSeg.ttl > 0 && (hasFrom || nearX * nearX + nearZ * nearZ <= 1)) {
         badNode = blockedSeg.to;
-        badFrom = Number.isInteger(blockedSeg.from) ? blockedSeg.from : -1;
+        badFrom = hasFrom ? blockedSeg.from : -1;
       }
       else brain._nvBlocked = null;
     }
