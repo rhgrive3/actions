@@ -142,7 +142,7 @@ function applyHeavyGalCombat(brain, actor, move, ctx) {
   if (actor.weapon?.sub === 'sprinkler' && (it.sub || brain._bombAim)) {
     it.sub = false;
     brain._bombAim = false;
-    brain.bombCd = Math.min(brain.bombCd || 0, 1.5);
+    brain.bombCd = Math.max(brain.bombCd || 0, 1.5);
   }
 
   // 2. Suppress bots.js post-hook dodge-hop (11.35 deg jump spread) during active engagement
