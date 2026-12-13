@@ -72,9 +72,21 @@ const EDITS = {
       '  u.uIris.value.set(ir[0]); u.uIris2.value.set(ir[1]);\n  // Bare Swoop (style 7, no hat) lifts its fringe higher on the brow.\n  if (u.uIwBrowLift) u.uIwBrowLift.value = st.hair === 7 && !st.hat ? 1 : 0;\n}'],
   ],
   'src/game/character-mats.js': [
+    // Swoop's corrective lining normals are authored in bind-pose space. Carry the
+    // vertex's model-view (and skinning) rotation so they turn with the character
+    // and its bones instead of staying in the camera's frame (review 4901431990).
+    ['swoop: bind-pose to view basis (vertex varyings)',
+      '        attribute vec3 aHair; varying vec3 vHair;',
+      '        attribute vec3 aHair; varying vec3 vHair; varying vec3 vIwB0; varying vec3 vIwB1; varying vec3 vIwB2;'],
+    ['swoop: bind-pose to view basis (vertex)',
+      "vGearCol = color; vHair = aHair;',",
+      "vGearCol = color; vHair = aHair; { mat3 iwB = mat3(modelViewMatrix);\\n#ifdef USE_SKINNING\\niwB = iwB * mat3(skinMatrix);\\n#endif\\nvIwB0 = iwB[0]; vIwB1 = iwB[1]; vIwB2 = iwB[2]; }',"],
+    ['swoop: bind-pose to view basis (fragment)',
+      "'uniform vec3 uTeam; uniform vec3 uGlow; uniform vec3 uShirt; uniform vec3 uShorts; uniform vec3 uStrap; varying float vTint;",
+      "'varying vec3 vIwB0; varying vec3 vIwB1; varying vec3 vIwB2; vec3 iwBindToView(vec3 d) { return mat3(normalize(vIwB0), normalize(vIwB1), normalize(vIwB2)) * d; } uniform vec3 uTeam; uniform vec3 uGlow; uniform vec3 uShirt; uniform vec3 uShorts; uniform vec3 uStrap; varying float vTint;"],
     ['swoop: the fringe lining faces down into the shell',
       "      fNormal: 'normal = iwBumpN(normal, iwH, -vViewPosition);',\n      fEmissive: 'totalEmissiveRadiance += uFlash + (1.0 - iwGear)",
-      "      fNormal: 'normal = iwBumpN(normal, iwH, -vViewPosition); if (iwSwoopUnder > 0.0) normal = normalize(normal - 0.10 * iwSwoopUnder * normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz)); if (dot(iwSwoopSmoothN, iwSwoopSmoothN) > 0.0) normal = normalize(mix(normal, normalize((viewMatrix * vec4(iwSwoopSmoothN, 0.0)).xyz), min(length(iwSwoopSmoothN), 1.0))); if (dot(iwSwoopTilt, iwSwoopTilt) > 0.0) normal = normalize(normal + (viewMatrix * vec4(iwSwoopTilt, 0.0)).xyz);',\n      fEmissive: 'totalEmissiveRadiance += uFlash + (1.0 - iwGear)"],
+      "      fNormal: 'normal = iwBumpN(normal, iwH, -vViewPosition); if (iwSwoopUnder > 0.0) normal = normalize(normal - 0.10 * iwSwoopUnder * normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz)); if (dot(iwSwoopSmoothN, iwSwoopSmoothN) > 0.0) normal = normalize(mix(normal, normalize(iwBindToView(iwSwoopSmoothN)), min(length(iwSwoopSmoothN), 1.0))); if (dot(iwSwoopTilt, iwSwoopTilt) > 0.0) normal = normalize(normal + iwBindToView(iwSwoopTilt));',\n      fEmissive: 'totalEmissiveRadiance += uFlash + (1.0 - iwGear)"],
     ['saucers: isolate the moist lip from the underlying hair material',
       '        float iwSuck = 0.0; float iwGear = 0.0; float iwGearCls = 0.0; float iwH = 0.0; float iwTipK = 0.0; float iwAO = 1.0; float iwCup = 0.0;\n',
       '        float iwSuck = 0.0; float iwGear = 0.0; float iwGearCls = 0.0; float iwH = 0.0; float iwTipK = 0.0; float iwAO = 1.0; float iwCup = 0.0; float iwSaucerLip = 0.0; float iwTideLining = 0.0; float iwTideCoat = 0.0; float iwTideNapeMatte = 0.0; float iwPonyWell = 0.0; float iwSwoopCoat = 0.0; float iwBobWet = 0.0; float iwBobPlatedReturn = 0.0; float iwTwinTissue = 0.0; float iwSwoopUnder = 0.0; float iwSwoopEdge = 0.0; float iwSwoopEdgeOn = 0.0; vec3 iwSwoopTilt = vec3(0.0); vec3 iwSwoopSmoothN = vec3(0.0); vec3 iwSwoopEdgeDir = vec3(0.0);\n'],
