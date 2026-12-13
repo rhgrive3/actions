@@ -1673,9 +1673,9 @@ test('arriving at the capped look-ahead node consumes the nodes before it instea
 });
 
 test('side-only turf demand follows the actual sweep, honors priorities and expires after recolor', () => {
-  let painted = false, samples = 0, remaining = 4, rays = 0;
+  let painted = false, samples = 0, remaining = 4, rays = 0, blocked = false;
   const G = {
-    match: { mode: 'turf' }, physics: { los() { rays++; return true; } }, level: { faces: Array(8) },
+    match: { mode: 'turf' }, physics: { los() { rays++; return !blocked; } }, level: { faces: Array(8) },
     paint: { grid: new Uint8Array(1), regionStats(x, y, z, radius, team, out) {
       samples++;
       const left = x > 2 && !painted;
@@ -1709,7 +1709,13 @@ test('side-only turf demand follows the actual sweep, honors priorities and expi
   assert.equal(rays, 0);
   assert.equal(decide(), true);
   assert.equal(decide(), true);
-  assert.equal(rays, 1, 'only one line of sight per flank per sample');
+  assert.equal(rays, 1, 'reuse the same origin ray');
+  a.pos.x = 0.01; blocked = true;
+  assert.equal(decide(), false, 'moving around an edge must recheck LOS even within the sample lifetime');
+  assert.equal(rays, 2);
+  a.pos.x = 0; blocked = false;
+  assert.equal(decide(), true);
+  assert.equal(rays, 3);
   assert.equal(b._turfPaintLatch, false, 'side fire must not latch forward fire');
   assert.equal(samples, 3, 'reuse the existing three probes');
   painted = true;
