@@ -18,12 +18,13 @@ def checked_crop(im, crop):
     """Crops inside the image only: Pillow pads out-of-bounds crops with black."""
     if crop is None:
         return im
-    if len(crop) != 4 or any(not isinstance(v, int) for v in crop):
-        raise ValueError("crop must be four integers [left, top, right, bottom]")
-    left, top, right, bottom = crop
+    if len(crop) != 4 or any(isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) for v in crop):
+        raise ValueError("crop must be four finite numbers [left, top, right, bottom]")
+    # Pillow rounds the box to whole pixels; check the box it will actually use.
+    left, top, right, bottom = (int(round(v)) for v in crop)
     if not (0 <= left < right <= im.width and 0 <= top < bottom <= im.height):
         raise ValueError(f"crop {list(crop)} lies outside the {im.width}x{im.height} image")
-    return im.crop(crop)
+    return im.crop((left, top, right, bottom))
 
 
 def lookup_img(path, crop=None):
