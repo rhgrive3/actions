@@ -5,7 +5,7 @@ import { fixture } from './source-fixture.mjs';
 const f = await fixture({
   productionComposition: true, fullRuntime: true, includeCharacter: true, realProjectiles: true,
   vmMathRandom: () => 0.5,
-  extraExports: "export {applySplatanaCombat} from './patches/splatoon3/runtime/bot-ai-splatana.mjs';",
+  extraExports: "export {applySplatanaCombat} from './patches/splatoon3/runtime/bot-ai-splatana.mjs'; export {botWeakWeaponCombat} from './patches/splatoon3/runtime/bot-weak-weapon-combat.mjs';",
 });
 
 function setup() {
@@ -96,5 +96,35 @@ for (const hz of [30,60,120]) {
       assert.equal(s.b._splatanaAI.comboFollowupT, 0);
       assert.equal(s.b._splatanaAI.plan, 'charge_slash');
     } finally { s.dispose(); }
+  });
+}
+
+for (const hz of [30,60,120]) {
+  test(`A newly requested Torpedo cannot steal a funded visible Drive vertical at ${hz}Hz`, () => {
+    const dt = 1 / hz;
+    for (const outcome of ['new request', 'already aiming', 'unconfirmed target']) {
+      const s = setup();
+      try {
+        for (let i = 0; i < hz && s.wr.charge < 1; i++) {
+          s.ai(dt);
+          s.tick(dt);
+        }
+        assert.ok(s.wr.charging && s.wr.charge >= 1 && s.wr.catalogState.paid > 0);
+        s.wr.aimingSub = outcome === 'already aiming';
+        s.a.intent.fire = false;
+        s.a.intent.sub = s.b._bombAim = true;
+        f.botWeakWeaponCombat(s.b, f.G, s.a, dt, new f.THREE.Vector3(), {
+          family: 'splatana', dist: 9.6, range: 13, dx: 0, dy: 0, dz: 9.6,
+          enemyVisible: outcome !== 'unconfirmed target', aimed: true, off: 0,
+          inkFrac: s.a.ink / 100, idealYaw: 0, wantYaw: 0, wantPitch: 0,
+        });
+        assert.equal(s.a.intent.sub, outcome !== 'new request', outcome);
+        assert.equal(s.b._bombAim, outcome !== 'new request', outcome);
+        if (outcome === 'new request') {
+          s.tick(dt);
+          assert.equal(s.wr.catalogState.saberSwing?.key, 'saber-vertical');
+        }
+      } finally { s.dispose(); }
+    }
   });
 }
