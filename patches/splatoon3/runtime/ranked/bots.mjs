@@ -7,6 +7,7 @@ import { firstThreeFinite } from './coordinates.mjs';
 import { OWNED_RANKED_BLOCKED } from './frame-ownership.mjs';
 import { resolveRankedTeamGoal, revalidateClamPassGoal } from './team-tactics.mjs';
 import { specialAllowsMain } from '../bot-special-movement.mjs';
+import { botCoverRankedDuelParams, botCoverIsTargetHidden, botCoverPreTailClearance, botCoverResetSteerState, botCoverHoldCommittedBombAim, botCoverReapplySubCancel } from '../bot-cover-combat.mjs';
 import {
   botEvaluateTurfPaint,
   botStabilizeTurfAim,
@@ -16,6 +17,8 @@ import {
   botResolveProbeGroundY,
   botRawWeaponFamily,
   botWeaponPaintProfile,
+  botMinSafeInkFrac,
+  botHasLoadedPencilRounds,
 } from '../bot-turf-paint.mjs';
 import { selectRankedRoute, resetRankedRouteState } from './nav-routes.mjs';
 import { applyRankedCoverDefense } from './cover-defense.mjs';
@@ -360,6 +363,7 @@ function towerApproachPath(brain, target, engine, G, frame, jumpHeight, nativeTo
     }
   }
   const scoredCandidates = [];
+  let order = 0;
   for (let ci = 0; ci < candidateIds.length; ci++) {
     const id = candidateIds[ci];
     const node = nav.nodes[id];
@@ -374,11 +378,12 @@ function towerApproachPath(brain, target, engine, G, frame, jumpHeight, nativeTo
     const bound = useMetricBound
       ? lowerScore + Math.hypot(node.x - startNode.x, node.z - startNode.z)
       : lowerScore + Math.hypot(node.x - actor.pos.x, node.z - actor.pos.z) * 0.35;
-    scoredCandidates.push({ id, node, toDeck, height, approachError, lowerScore, bound });
+    scoredCandidates.push({ id, node, toDeck, height, approachError, lowerScore, bound, order: order++ });
   }
   scoredCandidates.sort((a, b) => a.bound - b.bound);
   for (let ci = 0; ci < scoredCandidates.length; ci++) {
-    const { id, node, toDeck, height, approachError, lowerScore, bound } = scoredCandidates[ci];
+    const c = scoredCandidates[ci];
+    const { id, node, toDeck, height, approachError, lowerScore, bound } = c;
     if (best) {
       // Exact branch-and-bound: when edge costs satisfy Euclidean metric, remaining sorted bounds cannot beat best.score.
       if (useMetricBound && bound >= best.score + 1e-9) break;
@@ -399,8 +404,8 @@ function towerApproachPath(brain, target, engine, G, frame, jumpHeight, nativeTo
       const edge = nav.nodes[path[i - 1]].nb.find(item => item.to === path[i]);
       routeCost += edge?.cost ?? 1;
     }
-    const score = routeCost + approachError * 1.5 + Math.abs(height - 0.45) * 0.2;
-    if (!best || score < best.score) best = { path, node, score };
+    const score = routeCost + lowerScore;
+    if (!best || score < best.score || (score === best.score && c.order < best.order)) best = { path, node, score, order: c.order };
   }
   if (!best) return false;
   brain.path = best.path;
@@ -790,9 +795,9 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, tea
     // ext7b (Devin 4867674806): an Ink Vac drop at a water edge records the
     // rejected segment on the brain (bot-special-ranged). Replanning the
     // same fixed goal deterministically returns that segment's node as the
-    // first hop, looping stop -> drop -> replan forever; exclude entering
-    // the rejected node while the actor stays at the drop point so the
-    // detour is chosen. No detour -> treat as plan failure below (stand
+    // first hop, looping stop -> drop -> replan forever; exclude that
+    // segment for its TTL (entering the rejected node, near the drop point,
+    // for a record without `from`) so the detour is chosen and kept. No detour -> treat as plan failure below (stand
     // still, retry on the normal interval).
     // (nocover port: grafted onto the routes/climb planning above instead
     // of the pre-routes `foundTowerApproach || _pathTo` shape.)
@@ -801,16 +806,34 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, tea
     const blockedSeg = brain._nvBlocked;
     if (blockedSeg && Number.isInteger(blockedSeg.to)) {
       const nearX = a.pos.x - blockedSeg.x, nearZ = a.pos.z - blockedSeg.z;
-      if (blockedSeg.ttl > 0 && nearX * nearX + nearZ * nearZ <= 1) {
+      const hasFrom = Number.isInteger(blockedSeg.from) && blockedSeg.from >= 0;
+      // A directed segment stays rejected for its whole TTL: the bot walking
+      // the detour is re-planned every repath interval, still from the
+      // segment's start node, and without the exclusion it turned back to the
+      // wet hop as soon as it was 1 m from the drop point. Only routes that
+      // take that directed segment are re-planned (see crossesBad below).
+      // A record without `from` keeps the drop-point radius.
+      if (blockedSeg.ttl > 0 && (hasFrom || nearX * nearX + nearZ * nearZ <= 1)) {
         badNode = blockedSeg.to;
-        badFrom = Number.isInteger(blockedSeg.from) ? blockedSeg.from : -1;
+        badFrom = hasFrom ? blockedSeg.from : -1;
       }
       else brain._nvBlocked = null;
     }
     let detourApplied = false;
     let planned = routed || brain._pathTo(target, maxUp);
-    if (planned && !foundTowerApproach && badNode >= 0 && Array.isArray(brain.path) && brain.path[1] === badNode
-      && (badFrom < 0 || brain.path[0] === badFrom)) {
+    // A record with `from` rejects that directed segment wherever the new
+    // route takes it: replanned from the next detour node, the shortest route
+    // can run back through the start node and over the wet hop further along.
+    let crossesBad = false;
+    if (planned && !foundTowerApproach && badNode >= 0 && Array.isArray(brain.path)) {
+      if (badFrom < 0) crossesBad = brain.path[1] === badNode;
+      else {
+        for (let i = 0; i + 1 < brain.path.length; i++) {
+          if (brain.path[i] === badFrom && brain.path[i + 1] === badNode) { crossesBad = true; break; }
+        }
+      }
+    }
+    if (crossesBad) {
       const detour = rankedDetourPath(G, a, target, maxUp, badNode, badFrom);
       if (detour) {
         // Same post-path state _pathTo installs on success (bots.js);
@@ -1064,7 +1087,15 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, tea
       } else {
         brain._rankedSafePrevFire = false;
       }
-    } else if (isLayer2 && inkFrac > 0.02) {
+    } else if (isLayer2 && inkFrac <= botMinSafeInkFrac(a.weapon)) {
+      // Loaded R-PEN rounds still fire at low ink (review 4901422764).
+      if (botHasLoadedPencilRounds(a)) {
+        botSafeRankedFire(brain, a, dt, inkFrac);
+      } else {
+        it.fire = false;
+        brain._rankedSafePrevFire = false;
+      }
+    } else if (isLayer2) {
       const rawFam = botRawWeaponFamily(a.weapon, a.weapon?.behaviorKind || a.weapon?.kind || 'shooter');
       const paintProfile = botWeaponPaintProfile(a.weapon, rawFam);
       // Advance sweep phase in Ranked Layer 2 so aim never freezes on a single ray (RK-2)
@@ -1219,6 +1250,12 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, tea
   brain.mode = 'ranked';
   brain._bombAim = false;
   brain._releaseBomb = false;
+  if (!alreadyRiding && !rainmakerCarrier && action !== 'barrier' && action !== 'throw' && (brain.noProg || 0) > 0.25) {
+    botCoverPreTailClearance(brain, G, a, dt, move, it, alreadyRiding);
+  } else {
+    if (Number.isFinite(brain._wallHoldT) && brain._wallHoldT > 0) brain._wallHoldT = Math.max(0, brain._wallHoldT - dt);
+    if (Number.isFinite(brain._terrainStrafeFlipCd) && brain._terrainStrafeFlipCd > 0) brain._terrainStrafeFlipCd = Math.max(0, brain._terrainStrafeFlipCd - dt);
+  }
   let waterBraked = false;
   const allowWaterJump = Boolean(it.jump);
   const waterNowT = Number.isFinite(brain.t) ? brain.t : finite(G?.time, 0);
@@ -1250,6 +1287,9 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, tea
     brain._needJump = false;
     it.fire = false;
   }
+  // Objective steering above rewrites sub/squid/jump; keep this update's
+  // cover-bomb cancel so the held bomb is not thrown or dropped through a grate.
+  botCoverReapplySubCancel(brain, it);
   brain._tail(dt, move, wantYaw, wantPitch, aimDist, move.lengthSq() > 0.01);
   if (deferDualiesNeedJump) {
     brain._needJump = true;
@@ -1294,6 +1334,14 @@ function horizontalDistance(a, b) {
   return Math.hypot(a.x - b.x, a.z - b.z);
 }
 
+function retreatHpThreshold(actor) {
+  const wr = actor?.weaponRunner;
+  if ((wr?.catalogState?.rounds || 0) > 0) return 0.50;
+  const fam = actor?.weapon?.catalogRecord?.family || actor?.weapon?.kind;
+  if ((fam === 'splatling' || fam === 'spinner') && wr?.charging && (wr?.charge || 0) >= 0.45) return 0.45;
+  return 0.34;
+}
+
 export function installRankedBots(api = {}) {
   const { G, BotBrain } = api;
   const proto = BotBrain?.prototype;
@@ -1312,6 +1360,16 @@ export function installRankedBots(api = {}) {
       this._rankedBarrierFailStart = -1;
       this._rankedGoalKey = null;
       this._rankedThrowCd = 0;
+      this._rankedRetreatBlockT = 0;
+      this._rankedRetreatHpThreshold = 0;
+      this._rankedAction = null;
+      this._rankedCarrier = false;
+      this._rankedObjectiveCarry = false;
+      this._rankedBlockNativeRetreat = false;
+      this._duelMuzzleGraceT = 0;
+      this._rankedDuelDwellT = 0;
+      this._rankedNoGoalGraceT = 0;
+      this._rankedDuelTargetRef = null;
       this._rankedRole = undefined;
       this._rankedFocusMode = undefined;
       this._rankedRoleSwitchReason = undefined;
@@ -1328,6 +1386,7 @@ export function installRankedBots(api = {}) {
         clearRankedTransitLatches(this);
         resetRankedWallClimbState(this);
       }
+      if (!actor?.alive || actor.superJumpState) botCoverResetSteerState(this);
       return update.call(this, dt);
     }
     // Expire rejected Ink Vac edges once per ranked tick, including native-tail replay.
@@ -1343,7 +1402,7 @@ export function installRankedBots(api = {}) {
       const nativeGoal=engine.rule?.botGoal?.(frameActor(actor,boardingFrame),boardingFrame);
       const boardingGoal=resolveRankedTeamGoal(this,nativeGoal,engine,boardingFrame,G)?.goal || nativeGoal;
       if(!specialAllowsMain(actor) || boardingGoal?.action!=='ride')this._nativeTowerBoarding=null;
-      else if(api.nativeTower?.update?.(this,G,engine,dt))return;
+      else if(api.nativeTower?.update?.(this,G,engine,dt)){this._rankedDuelDwellT=0;return;}
     }
     const savedLastStepX = this._lastStepX;
     const savedLastStepZ = this._lastStepZ;
@@ -1362,7 +1421,58 @@ export function installRankedBots(api = {}) {
     const savedLaPi = this._laPi;
     const savedLaPath = this._laPath;
     const savedLaTi = this._laTi;
+    const savedRankedPath = this.path;
+    const savedRankedPi = this.pi;
+    const savedRankedGoal = this.goal;
+    const savedRankedRepath = this.repath;
+    const savedJumpCd = this.jumpCd;
+    const savedDodgeCd = this.dodgeCd;
+    const savedWallHoldT = this._wallHoldT;
+    const savedTerrainStrafeFlipCd = this._terrainStrafeFlipCd;
+    const savedTerrainFlipDecayTick = this._terrainFlipDecayTick;
 
+    const carrier = engine.mode === 'rainmaker' && engine.rule?.state?.carrier === actorId(actor);
+    this._rankedCarrier = carrier;
+    const preFrameNow = engine.frame || { actors: [], inputs: {} };
+    const preRowNow = frameActor(actor, preFrameNow);
+    const preGoalNow = engine.rule?.botGoal?.(preRowNow, preFrameNow);
+    const prevModeBeforeUpdate = this.mode;
+    const prevRankedAction = this._rankedAction;
+    this._rankedAction = preGoalNow?.action || null;
+    this._rankedObjectiveCarry = carrier || preGoalNow?.action === 'carry' || preGoalNow?.action === 'ride' || preGoalNow?.action === 'barrier';
+    const hpMaxPre = G?.PLAYER?.hp || 100;
+    const preHpFrac = (Number.isFinite(actor.hp) ? actor.hp : hpMaxPre) / hpMaxPre;
+    this._rankedRetreatBlockT = Math.max(0, (this._rankedRetreatBlockT || 0) - dt);
+    const rawPreRetreatHp = retreatHpThreshold(actor);
+    const preRetreatHp = this.mode === 'retreat'
+      ? Math.max(rawPreRetreatHp, this._rankedRetreatHpThreshold || 0)
+      : rawPreRetreatHp;
+    if (this.mode !== 'retreat') this._rankedRetreatHpThreshold = 0;
+    let blockNativeRetreat = false;
+    const retreatGateHp = Math.max(preRetreatHp, 0.34);
+    if (this.mode === 'retreat' || preHpFrac < retreatGateHp) {
+      const preGoal = preGoalNow;
+      const preObjLocked = Boolean(
+        (preGoal && (preGoal.action === 'carry' || preGoal.action === 'ride'
+          || preGoal.action === 'barrier' || (preGoal.action === 'paint' && preHpFrac >= 0.25)))
+        || (prevRankedAction === 'carry' || prevRankedAction === 'ride'
+          || prevRankedAction === 'barrier' || (prevRankedAction === 'paint' && preHpFrac >= 0.25))
+      );
+      const preCanRetreat = !carrier && !preObjLocked
+        && (!Number.isFinite(actor.hp) || (preHpFrac < preRetreatHp
+          && (actor.lastDamage ?? 99) < 0.8 && this.retreatT > 1.5
+          && Boolean(this.path && this.pi < this.path.length)));
+      if (this.mode === 'retreat' && !preCanRetreat) {
+        this.mode = this.target ? 'fight' : 'paint';
+        this.retreatT = 0;
+        this.path = null;
+        this._rankedRetreatHpThreshold = 0;
+        if (this._rankedRetreatBlockT <= 0) this._rankedRetreatBlockT = 1.5;
+      }
+      blockNativeRetreat = preHpFrac < retreatGateHp
+        && (carrier || preObjLocked || preHpFrac >= preRetreatHp || this._rankedRetreatBlockT > 0 || (actor.lastDamage ?? 99) >= 0.8);
+    }
+    this._rankedBlockNativeRetreat = blockNativeRetreat;
     let nativeTail = null;
     const hadOwnTail = Object.prototype.hasOwnProperty.call(this, '_tail');
     const oldTail = this._tail;
@@ -1372,16 +1482,21 @@ export function installRankedBots(api = {}) {
     // The existing scoped path memo shares duplicate endpoint searches safely.
     let result;
     try { result = update.call(this, dt); }
-    finally { if (hadOwnTail) this._tail = oldTail; else delete this._tail; }
+    finally {
+      this._rankedBlockNativeRetreat = false;
+      if (hadOwnTail) this._tail = oldTail; else delete this._tail;
+    }
     if (this._rankedTailReady) nativeTail = this._rankedTailArguments;
 
     // A screened native wall/drop transition owns ordinary inputs until actual
     // touchdown. Objective steering resumes after that physical transition.
-    if (G.level?.native && this._nativeTraversalHandled) return result;
+    if (G.level?.native && this._nativeTraversalHandled) { this._rankedDuelDwellT = 0; return result; }
     const _rkFlags = navTacticsFlags(G);
     const frame = engine.frame || { actors: [], inputs: {} };
     let rowForGoal;
-    const baseGoal = engine.rule?.botGoal?.((rowForGoal = frameActor(actor, frame)), frame);
+    const baseGoal = (frame === engine.frame && preFrameNow === engine.frame)
+      ? ((rowForGoal = preRowNow), preGoalNow)
+      : engine.rule?.botGoal?.((rowForGoal = frameActor(actor, frame)), frame);
     const teamPlan = resolveRankedTeamGoal(this, baseGoal, engine, frame, G);
     let goal = teamPlan ? teamPlan.goal : baseGoal;
     // Team assignments can remain cached for 0.30 s. A teammate who was
@@ -1392,6 +1507,28 @@ export function installRankedBots(api = {}) {
       goal = revalidateClamPassGoal(actor, goal, baseGoal, engine, G);
     }
     if (!goal) {
+      this._rankedDuelDwellT = 0;
+      let noGoalHoldRanked = false;
+      if (prevModeBeforeUpdate === 'ranked') {
+        if (!this.target && this.mode === 'paint') {
+          noGoalHoldRanked = true;
+        } else if (this.target && this.mode === 'fight') {
+          const ngEnemy = typeof this._trackedTarget === 'function' ? this._trackedTarget() : this.target;
+          const ngHidden = botCoverIsTargetHidden(this) || Boolean(this._perception && !this._perception.visible);
+          const ngPos = this._perception
+            ? (this._perception.hasTarget ? this._perception.pos : null)
+            : (ngHidden ? null : (ngEnemy?.pos || null));
+          const ngDist = ngPos ? Math.hypot(ngPos.x - actor.pos.x, ngPos.z - actor.pos.z) : Infinity;
+          if (ngHidden || ngDist > 12) noGoalHoldRanked = true;
+        }
+      }
+      if (noGoalHoldRanked) {
+        const ng = (this._rankedNoGoalGraceT || 0) + dt;
+        this._rankedNoGoalGraceT = ng;
+        if (ng <= 0.40) this.mode = 'ranked';
+      } else {
+        this._rankedNoGoalGraceT = 0;
+      }
       if (nativeTail && typeof oldTail === 'function') {
         const wb = _rkFlags.reachability && G?.level && nativeTail[1]
           && guardWaterEdgeVelocity(actor, nativeTail[1], G.level, finite(api.PLAYER?.fallDeathY, -1.5), { brain: this, nowT: Number.isFinite(this.t) ? this.t : finite(G?.time, 0) });
@@ -1401,19 +1538,24 @@ export function installRankedBots(api = {}) {
       }
       return result;
     }
+    this._rankedNoGoalGraceT = 0;
     // Ranked objective steering used to replace the native combat tail every
     // frame. That made nearby opponents invisible to the final action even
     // after BotBrain had acquired them, so every Rainmaker escort could keep
     // firing at the shield. Let the native combat controller own nearby,
     // genuinely visible duels and resume objective steering when they end.
     const enemy = typeof this._trackedTarget === 'function' ? this._trackedTarget() : this.target;
-    const carrier = engine.mode === 'rainmaker' && engine.rule?.state?.carrier === actorId(actor);
+    const enemyHidden = botCoverIsTargetHidden(this) || Boolean(this._perception && !this._perception.visible);
+    const enemyPos = this._perception
+      ? (this._perception.hasTarget ? this._perception.pos : null)
+      : (enemy?.pos || null);
+    const enemyDist = enemyPos ? Math.hypot(enemyPos.x - actor.pos.x, enemyPos.z - actor.pos.z) : Infinity;
     const rankedEscort = engine.mode === 'rainmaker'
       && !carrier
       && (teamPlan
-        ? (escortAction(goal?.action) || goal?.action === 'paint' || goal?.action === 'pickup' || goal?.action === 'carry')
+        ? (escortAction(goal?.action) || goal?.action === 'paint' || goal?.action === 'carry')
         : (escortAction(goal?.action)
-          && (actor.slot % 2 === 1 || (enemy?.pos && Math.hypot(enemy.pos.x - actor.pos.x, enemy.pos.z - actor.pos.z) <= 8.5))));
+          && (actor.slot % 2 === 1 || (!enemyHidden && enemyDist <= 8.5))));
     const towerCombat = engine.mode === 'tower' && (towerCombatAction(goal.action) || (teamPlan && goal.action === 'paint'));
     // A clam holder heading for the basket fights a visible enemy too, unless
     // the throw itself is already in reach.
@@ -1429,33 +1571,88 @@ export function installRankedBots(api = {}) {
     const clamCombat = engine.mode === 'clams' && (clamCombatAction(goal.action)
       || (teamPlan && goal.action === 'paint')
       || goal.action === 'throw' && !clamThrowReachable);
+    this._rankedAction = goal?.action || null;
+    this._rankedObjectiveCarry = carrier || goal?.action === 'carry' || goal?.action === 'ride' || goal?.action === 'barrier';
     // Refill owns its swim/paint cycle until the native controller releases it.
     // Replacing it with an objective fire input strands an empty tank on land.
     // Exception: a reachable throw that is ready for release owns the tick.
     const clamThrowReady = clamThrowReachable && this._rankedThrowCd <= 0
       && !actor.specialActive && !actor.intent?.special;
     const refill = !carrier && this.mode === 'refill' && !clamThrowReady;
+    const hpMax = G?.PLAYER?.hp || 100;
+    const hpFrac = (Number.isFinite(actor.hp) ? actor.hp : hpMax) / hpMax;
+    const objectiveLocked = goal.action === 'carry' || goal.action === 'ride' || goal.action === 'barrier'
+      || (goal.action === 'paint' && hpFrac >= 0.25);
+    const rawRetreatHp = retreatHpThreshold(actor);
+    const retreatHp = this.mode === 'retreat'
+      ? Math.max(rawRetreatHp, this._rankedRetreatHpThreshold || 0, preRetreatHp)
+      : rawRetreatHp;
+    const retreating = !carrier && !objectiveLocked && !clamThrowReachable && this.mode === 'retreat'
+      && (!Number.isFinite(actor.hp) || (hpFrac < retreatHp && (actor.lastDamage ?? 99) < 0.8
+        && this.retreatT > 1.5 && Boolean(this.path && this.pi < this.path.length)));
+    const retreatRejected = !retreating && this.mode === 'retreat';
+    const wrRet = actor.weaponRunner;
+    const famRet = actor.weapon?.catalogRecord?.family || actor.weapon?.kind;
+    const keepCharging = Boolean(retreatRejected && wrRet?.charging && ((famRet === 'charger' && (wrRet.charge || 0) >= 0.45) || (wrRet.charge || 0) >= 0.85));
+    if (retreating) {
+      this._rankedRetreatHpThreshold = retreatHp;
+    } else if (retreatRejected) {
+      this.mode = keepCharging ? 'fight' : 'ranked';
+      this.retreatT = 0;
+      if (!keepCharging) {
+        this.path = null;
+        this.pi = 0;
+      }
+      this._rankedRetreatHpThreshold = 0;
+      if (this._rankedRetreatBlockT <= 0) this._rankedRetreatBlockT = 1.5;
+    } else {
+      this._rankedRetreatHpThreshold = 0;
+    }
     const zonesCombat = engine.mode === 'zones' && (goal.action === 'paint' || goal.action === 'defend');
-    const duelMaxDist = Number.isFinite(teamPlan?.duelMaxDist)
+    const baseDuelMaxDist = Number.isFinite(teamPlan?.duelMaxDist)
       ? teamPlan.duelMaxDist
       : (zonesCombat ? 12 : 16);
-    // ext10 (4871355110): a strictly-hidden target (perception snapshot:
-    // last-seen record with seeTimer <= 1) must not seize the tick as a
-    // visible duel through the _trackedTarget() ghost; objective steering
-    // resumes and tracked positions remain for intentional remembered-
-    // sighting decisions. Brains without a last-seen record (HT-9 mocks)
-    // are not strictly hidden. The decision reads only the bot's own
-    // perception snapshot, never the hidden live state.
-    const enemyHidden = typeof this._targetHidden === 'function'
-      ? this._targetHidden() === true
-      : !!(this.target && this.hasLastSeen && finite(this.seeTimer, 0) <= 1 + 1e-9);
-    // Clam combat is exempt: the carrier/collector duel tail must survive
-    // brief occlusions or the Power Clam throw never launches (kelpline
-    // autonomy regression when this gate applied to clamCombat).
-    const ghostDuelBlocked = enemyHidden && !clamCombat;
-    const duel = (rankedEscort || towerCombat || clamCombat || zonesCombat) && enemy?.pos && this.target?.team !== actor.team && !ghostDuelBlocked && this.seeTimer > 0
-      && Math.hypot(enemy.pos.x - actor.pos.x, enemy.pos.z - actor.pos.z) <= duelMaxDist;
-    if ((refill || duel) && nativeTail
+    const duelActionForParams = (goal?.action === 'paint' && (engine.mode === 'rainmaker' || engine.mode === 'clams')) ? 'carry' : goal?.action;
+    const duelParams = botCoverRankedDuelParams(this, baseDuelMaxDist, duelActionForParams, actor, enemyDist, dt);
+    const towerContested = towerCombat
+      && Array.isArray(engine.rule?.state?.riders)
+      && engine.rule.state.riders[0] > 0
+      && engine.rule.state.riders[1] > 0
+      && groundedTowerRider(actor, rowForGoal, engine, match.rankedWorld);
+    if (this.target && this._rankedDuelTargetRef && this._rankedDuelTargetRef !== this.target) {
+      this._rankedDuelDwellT = 0;
+    }
+    if (this.target) this._rankedDuelTargetRef = this.target;
+    const allowDuelHysteresis = duelParams.duelMaxDist > 8
+      && goal?.action !== 'carry' && goal?.action !== 'throw'
+      && goal?.action !== 'barrier' && goal?.action !== 'collect'
+      && !(goal?.action === 'paint' && (engine.mode === 'rainmaker' || engine.mode === 'clams'));
+    const allowCompactExitHysteresis = !allowDuelHysteresis && duelParams.duelMaxDist > 0 && goal?.action !== 'throw';
+    const prevDuelDwell = (allowDuelHysteresis || allowCompactExitHysteresis) ? Math.max(0, (this._rankedDuelDwellT || 0) - dt) : 0;
+    const wasDueling = (allowDuelHysteresis || allowCompactExitHysteresis) && prevModeBeforeUpdate === 'fight' && prevDuelDwell > 0;
+    const duelExitMaxDist = wasDueling
+      ? (duelParams.duelMaxDist + (allowDuelHysteresis ? 2.0 : 1.75))
+      : duelParams.duelMaxDist;
+    const briefHiddenOk = wasDueling && (
+      (allowDuelHysteresis && this.seeTimer > 0.70)
+      || (allowCompactExitHysteresis && this.seeTimer > 0.80)
+    );
+    const ghostDuelBlocked = enemyHidden && !clamCombat && !towerContested && !briefHiddenOk;
+    const retreatAllowsDuel = !retreatRejected || keepCharging;
+    const duel = this.mode !== 'retreat' && retreatAllowsDuel && (rankedEscort || towerCombat || clamCombat || zonesCombat)
+      && enemy?.pos && this.target?.team !== actor.team
+      && ((!ghostDuelBlocked && this.seeTimer > 0 && enemyDist <= duelExitMaxDist)
+        || (duelParams.holdDuelLock && enemyDist <= duelExitMaxDist));
+    if (duel && (allowDuelHysteresis || allowCompactExitHysteresis) && !refill && !retreating) {
+      if (!enemyHidden && this.seeTimer > 0 && enemyDist <= duelParams.duelMaxDist) {
+        this._rankedDuelDwellT = allowDuelHysteresis ? 0.40 : 0.30;
+      } else {
+        this._rankedDuelDwellT = prevDuelDwell;
+      }
+    } else {
+      this._rankedDuelDwellT = 0;
+    }
+    if ((refill || retreating || duel) && nativeTail
       && typeof oldTail === 'function') {
       const row = rowForGoal;
       const riding = towerCombat && groundedTowerRider(actor, row, engine, match.rankedWorld);
@@ -1508,6 +1705,16 @@ export function installRankedBots(api = {}) {
         });
         if (duelWaterBraked) this._needJump = false;
       }
+      if (keepCharging && duel && !refill && !retreating && actor.intent) {
+        const releaseAt = Number.isFinite(this.chargeRelease) ? this.chargeRelease : 0.92;
+        if ((wrRet?.charge || 0) < releaseAt) actor.intent.fire = true;
+        actor.intent.squid = false;
+      }
+      if (!riding && duel && duelParams.anchorHoldOnly && engine.mode !== 'rainmaker' && !(engine.mode === 'clams' && (goal?.action === 'carry' || goal?.action === 'throw' || goal?.action === 'paint')) && !refill && !retreating) {
+        nativeTail[1].set(0, 0, 0);
+        nativeTail[5] = false;
+        this.mvMag = 0;
+      }
       oldTail.apply(this, nativeTail);
       if (duelWaterBraked) {
         actor.intent.move.set(nativeTail[1].x, 0, nativeTail[1].z);
@@ -1516,11 +1723,38 @@ export function installRankedBots(api = {}) {
       if (riding && !refill && !poleOrbiting) holdGroundedTowerRider(this, actor);
       return result;
     }
+    if (savedRankedPath && savedRankedPath === this._rankedPathRef) {
+      this.path = savedRankedPath;
+      this.pi = savedRankedPi;
+      this.goal = savedRankedGoal;
+      if (Number.isFinite(savedRankedRepath)) this.repath = savedRankedRepath - dt;
+    }
+    if (_rkFlags.reachability && savedDropUnsafe && this.path === savedDropPath && this.pi > savedDropPi) this.pi = savedDropPi;
     if (wallClimbSuppressed(actor, goal, engine, rowForGoal, match.rankedWorld, frame)) {
       decayAccidentalClimbCd(this, dt);
       resetRankedWallClimbState(this, true);
     } else if (_rkFlags.climb && !G.level?.native && updateRankedWallClimb(this, G, dt, api.PLAYER)) {
+      if (prevModeBeforeUpdate === 'ranked') this.mode = 'ranked';
       if (this._navClimbIntent) clearRankedTransitLatches(this);
+      botCoverResetSteerState(this);
+      return result;
+    }
+    if (!point(goal.pos)) {
+      if (nativeTail && typeof oldTail === 'function') {
+        const npWb = _rkFlags.reachability && G?.level && nativeTail[1]
+          && guardWaterEdgeVelocity(actor, nativeTail[1], G.level, finite(api.PLAYER?.fallDeathY, -1.5), { brain: this, nowT: Number.isFinite(this.t) ? this.t : finite(G?.time, 0) });
+        if (npWb) this._needJump = false;
+        oldTail.apply(this, nativeTail);
+        if (npWb) { actor.intent.move.set(nativeTail[1].x, 0, nativeTail[1].z); actor.intent.jump = false; }
+      }
+      return result;
+    }
+    const ridingTower = towerCombat && groundedTowerRider(actor, rowForGoal, engine, match.rankedWorld, goal.action === 'ride' ? point(goal.pos) : null);
+    const nativeJump = Boolean(nativeTail?.[6]?.jump ?? actor.intent?.jump);
+    const dodgedThisTick = !carrier && !ridingTower && nativeJump && Number.isFinite(this.dodgeCd) && Number.isFinite(savedDodgeCd) && this.dodgeCd > savedDodgeCd;
+    if (dodgedThisTick && nativeTail && typeof oldTail === 'function') {
+      if (prevModeBeforeUpdate === 'ranked') this.mode = 'ranked';
+      oldTail.apply(this, nativeTail);
       return result;
     }
     // Native perception and reaction timing still run; restore steer progress
@@ -1546,6 +1780,12 @@ export function installRankedBots(api = {}) {
     this._laPi = savedLaPi;
     this._laPath = savedLaPath;
     this._laTi = savedLaTi;
+    this.jumpCd = Number.isFinite(savedJumpCd) ? Math.max(0, savedJumpCd - dt) : savedJumpCd;
+    this._wallHoldT = savedWallHoldT;
+    this._terrainStrafeFlipCd = savedTerrainStrafeFlipCd;
+    this._terrainFlipDecayTick = savedTerrainFlipDecayTick;
+    if (actor.intent) actor.intent.jump = false;
+    botCoverResetSteerState(this);
     if (!steerRanked(this, dt, goal, engine, frame, G, api.PLAYER, api.nativeTower, teamPlan) && nativeTail && typeof oldTail === 'function') {
       const fbWb = _rkFlags.reachability && G?.level && nativeTail[1]
         && guardWaterEdgeVelocity(actor, nativeTail[1], G.level, finite(api.PLAYER?.fallDeathY, -1.5), { brain: this, nowT: Number.isFinite(this.t) ? this.t : finite(G?.time, 0) });
@@ -1553,6 +1793,8 @@ export function installRankedBots(api = {}) {
       oldTail.apply(this, nativeTail);
       if (fbWb) { actor.intent.move.set(nativeTail[1].x, 0, nativeTail[1].z); actor.intent.jump = false; }
     }
+    // Objective steering moves the bot but must not re-aim a committed cover bomb.
+    botCoverHoldCommittedBombAim(this, actor);
     return result;
   };
   proto.update = function (dt) {
@@ -1564,3 +1806,5 @@ export function installRankedBots(api = {}) {
   };
   return () => { proto.update = update; delete proto._rankedBotWrapped; };
 }
+
+export { towerApproachPath };

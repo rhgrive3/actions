@@ -77,7 +77,7 @@ export function shouldAllowCommonRetreat(brain, actor) {
 
   const wr = actor.weaponRunner;
   const hp = actor.hp ?? 100;
-  const hasLosDist = (brain.seeTimer || 0) > 1 + 1e-9 && brain.target?.pos && actor.pos;
+  const hasLosDist = (brain.seeTimer || 0) > 1 + 1e-9 && !(typeof brain._targetHidden === 'function' && brain._targetHidden()) && brain.target?.pos && actor.pos;
   const losDist = hasLosDist
     ? Math.hypot(brain.target.pos.x - actor.pos.x, brain.target.pos.z - actor.pos.z)
     : Infinity;

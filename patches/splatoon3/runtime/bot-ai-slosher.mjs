@@ -742,6 +742,7 @@ export function applySlosherCombat(brain, G, actor, dt, move, ctx) {
         it.fire = true;
         it.squid = false;
         st.coverShots += 1;
+        brain._coverShotReservation = st;
         outPitch = computeSlosherCombatPitch(safeDist, safeRange, safeIdealPitch, safeWantPitch, arch, true);
         pitchAdjusted = true;
       }

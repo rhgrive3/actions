@@ -236,7 +236,7 @@ export function stringerCombatReleaseCharge(brain, actor, dist, archetype = clas
   let closingSpeed = 0;
   let latSpeed = 0;
   const t = brain?.target;
-  const losConfirmed = brain?.seeTimer === undefined || brain.seeTimer > 1 + 1e-9;
+  const losConfirmed = (brain?.seeTimer === undefined || brain.seeTimer > 1 + 1e-9) && !(typeof brain?._targetHidden === 'function' && brain._targetHidden());
   if (losConfirmed && t?.vel && t.pos && actor?.pos) {
     const dx = t.pos.x - actor.pos.x;
     const dz = t.pos.z - actor.pos.z;

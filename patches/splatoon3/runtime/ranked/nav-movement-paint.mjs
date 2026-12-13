@@ -473,7 +473,8 @@ export function applyRankedNavMovementPaint(brain, dt, move, target, goal, engin
     else if (near === 'dry') blockSwimEntry = true;
   }
 
-  const minPaintInk = onEnemyInk ? 0.03 : 0.08;
+  const minShotInkFrac = Math.min(0.25, Math.max(0.02, finite(refTh?.shotCost, 0.03) + 0.01));
+  const minPaintInk = Math.max(onEnemyInk ? 0.03 : 0.08, minShotInkFrac);
   const inHoldWindow = nowT < finite(brain._rkNavStateHoldUntil, 0);
   const paintElapsed = nowT - finite(brain._rkNavPaintStartT, 0);
   if (inHoldWindow) {

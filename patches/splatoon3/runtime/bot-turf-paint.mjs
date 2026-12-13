@@ -563,22 +563,42 @@ export function botTrySprinklerTurfThrow(brain, G, actor, inkFrac, cache) {
 }
 
 /**
+ * Ink fraction at or below which ranked objective fire stops (one refill-puddle
+ * shot plus a margin): shared by the Layer 1 fire gate below and the Layer 2
+ * paint gate in ranked/bots.mjs so the two cannot drift apart.
+ */
+export function botMinSafeInkFrac(weapon) {
+  return Math.min(0.25, Math.max(0.02, botRefillPuddleMinInkFrac(weapon) + 0.01));
+}
+
+/** R-PEN with rounds already loaded: those shots need no more ink. */
+export function botHasLoadedPencilRounds(actor) {
+  const w = actor?.weapon;
+  if (!w) return false;
+  const rawFamily = botRawWeaponFamily(w, w.behaviorKind || w.kind || 'shooter');
+  const actorName = w.sourceMainActor || w.catalogRecord?.sourceActor || w.catalogRecord?.sourceMainActor || '';
+  return rawFamily === 'charger' && actorName === 'WeaponChargerPencil' && (actor.weaponRunner?.catalogState?.rounds || 0) > 0;
+}
+
+/**
  * Weapon-safe firing cadence for Ranked Layer 1 actions (barrier, tower riding, aimed defend)
  * where aim & movement stay owned by ranked/bots.mjs, preventing charge/brella/brush lockups.
  */
 export function botSafeRankedFire(brain, actor, dt, inkFrac) {
   if (!actor || !actor.intent) return;
   const it = actor.intent;
-  if (!Number.isFinite(inkFrac) || inkFrac <= 0.02) {
-    it.fire = false;
-    return;
-  }
   const w = actor.weapon;
   const wr = actor.weaponRunner || {};
   const rawFamily = botRawWeaponFamily(w, w?.behaviorKind || w?.kind || 'shooter');
   const actorName = w?.sourceMainActor || w?.catalogRecord?.sourceActor || w?.catalogRecord?.sourceMainActor || '';
   const pending = !!wr.catalogState?.pending;
   const cd = wr.cooldown || 0;
+  // R-PEN rounds already loaded fire without more ink (review 4899729623).
+  const loadedPencil = botHasLoadedPencilRounds(actor);
+  if (!loadedPencil && (!Number.isFinite(inkFrac) || inkFrac <= botMinSafeInkFrac(w))) {
+    it.fire = false;
+    return;
+  }
 
   if (rawFamily === 'brella' && actorName !== 'WeaponShelterCompact') {
     const prev = !!brain._rankedSafePrevFire;

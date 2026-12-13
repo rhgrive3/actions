@@ -134,6 +134,28 @@ test('legacy Kelpline grate bridge is crossed in human form using actual ground/
   assert(crossed && touchedGrate, 'walks over the real grate support');
 });
 
+test('a sub-hold cancel tap keeps squid next to a grate, but never on the grate itself', async () => {
+  const f = await world(LEGACY_KELPLINE_TRENCH), a = f.bot(); a.pos.set(14, 0, -5);
+  assert(a.bot._pathTo(new f.THREE.Vector3(14, 0, 5)));
+  let near = false;
+  for (let i = 0; i < 600 && !near; i++) {
+    f.step([a]);
+    if (a.ground.grate) break;
+    const tryTap = tap => { a.intent.squid = true; a.intent.subCancelTap = tap; a.intent.move.set(0, 0, 1); f.botTravelForm(a.bot); return a.intent.squid; };
+    if (a.grounded && !tryTap(false)) {
+      near = true;
+      assert.equal(tryTap(true), true, 'the cancel tap survives the grate look-ahead');
+      assert.equal(a.intent.subCancelTap, false, 'the tap is consumed by this update');
+      assert.equal(tryTap(false), false, 'ordinary squid travel still stays human before the grate');
+    }
+  }
+  assert(near, 'the scenario reached the grate look-ahead');
+  for (let i = 0; i < 600 && !a.ground.grate; i++) f.step([a]);
+  assert(a.ground.grate, 'reached the grate');
+  a.intent.squid = true; a.intent.subCancelTap = true; f.botTravelForm(a.bot);
+  assert.equal(a.intent.squid, false, 'standing on the grate still drops squid input');
+});
+
 for (const hz of [30, 60, 120]) test(`MAP3 Kelpline: actual BotBrain recovers from the grate landing and walks onto the optional grate at ${hz}Hz`, async () => {
   const f = await world('kelpline'), a = f.bot();
   const follow = async (from, to, requireGrate) => {
