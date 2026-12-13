@@ -256,7 +256,12 @@ export function triStringerLaneCharge(brain, actor, dist, nominal) {
   // as a minimum draw. Within 8.5m, prioritize the legal 9F tap cycle instead
   // of spending another 21F for just 5 extra direct damage per arrow. A
   // charge already beyond the first ring can still be released immediately.
-  if (dist <= 8.5) return resolveStringerFirstChargeFrac(actor.weapon, 'normal') * 0.3;
+  if (dist <= 8.5) {
+    const cp = actor.weapon.catalogRecord?.parameters?.spl__WeaponStringerParam?.ChargeParam;
+    const minF = finite(cp?.ChargeFrameMinCharge, 9);
+    const fullF = finite(cp?.ChargeFrameFullCharge, 72);
+    if (minF > 0 && fullF >= minF) return minF / fullF;
+  }
   if (dist >= 13.5) return 1;
   if (dist >= 10.5 && (actor.hp ?? 100) >= 70 && (actor.lastDamage ?? 99) >= 0.35)
     return Math.max(nominal, 0.85);
