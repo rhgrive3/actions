@@ -1462,6 +1462,9 @@ export function botApplyTurfPaintMechanics(brain, G, actor, dt, move, wantMove, 
     (_paintCtx.holdKid === true && !it.squid) ||
     (_isTargetChargeHold && !it.squid && (wr?.charging || wr?.streaming || wr?.catalogState?.pending)) ||
     (rawFamily === 'charger' && (wr?.catalogState?.rounds || 0) > 0 && !it.squid) ||
+    // The charger controller already requests kid form during release-hold for
+    // every archetype; do not let the outer transit rule overwrite that decision.
+    (rawFamily === 'charger' && wr?.s3ReleaseHold && !it.squid) ||
     (_isV3Charger && !it.squid && (wr?.charging || wr?.catalogState?.pending)) ||
     (_isTargetCharger7 && !it.squid && (wr?.charging || wr?.s3ReleaseHold || wr?.catalogState?.pending)) ||
     (wantPaintNow && !it.squid &&
@@ -1491,9 +1494,9 @@ export function botApplyTurfPaintMechanics(brain, G, actor, dt, move, wantMove, 
   // 3b. Post-sprinkler short squid recovery (96-3)
   if ((brain._sprinklerRecoverT || 0) > 0) {
     brain._sprinklerRecoverT = Math.max(0, brain._sprinklerRecoverT - (Number.isFinite(dt) && dt > 0 ? dt : 0));
-    const _blockSprinklerSquid = _isTargetCharger7 && (
+    const _blockSprinklerSquid = (rawFamily === 'charger' && wr?.s3ReleaseHold) || (_isTargetCharger7 && (
       brain._turfHoldKid || wr?.charging || (wr?.catalogState?.rounds || 0) > 0 || wr?.catalogState?.pending || wr?.s3ReleaseHold
-    );
+    ));
     if (actor.groundTeam === 1 && !it.fire && !coolerPending && !_blockSprinklerSquid) {
       it.squid = true;
     }
