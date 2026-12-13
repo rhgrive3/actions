@@ -1345,7 +1345,7 @@ export function applyRollerCombat(brain, G, actor, dt, move, ctx = {}) {
     const directApproach = brain._opportunityArm === 'position' &&
       (arch.id === 'normal' || arch.id === 'compact') && onOwnInk && enemyVisible &&
       brain.seeTimer > 1 + 1e-9 && brain._perception?.muzzleClear === true && !ctx.preserveMove &&
-      Math.abs(dy) < 0.9 && dist > arch.horizKillDist && hpFrac >= 0.70;
+      (!brain.path || brain._combatDirectTarget === brain.target) && Math.abs(dy) < 0.9 && dist > arch.horizKillDist && hpFrac >= 0.70;
     const fwdWeight = directApproach ? 0.95 : dist > arch.vertMaxDist ? 0.86 : (fastNormalClose ? 0.82 : (arch.stealthApproach ? 0.70 : 0.74));
     const sideWeight = directApproach ? 0.35 : dist > arch.vertMaxDist ? 0.50 : (fastNormalClose ? 0.68 : arch.approachSideBias);
     const mvx = nx * fwdWeight - nz * side * sideWeight;
