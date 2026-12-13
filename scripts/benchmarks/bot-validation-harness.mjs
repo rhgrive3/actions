@@ -1231,6 +1231,8 @@ function buildMeta(opts, totalWallSec, seedNamespace = null, extra = {}) {
     cpuCount: os.cpus().length,
     totalMemMB: Math.round(os.totalmem() / 1048576),
     mode: opts.mode,
+    opportunityArm: EXPERIMENT_ARM,
+    opportunityTeam: 0,
     cohort: opts.cohort,
     scheduleVersion: extra.scheduleVersion ?? null,
     excludedNativeRules: extra.excludedNativeRules ?? [],
