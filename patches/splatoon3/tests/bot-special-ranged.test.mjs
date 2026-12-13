@@ -357,3 +357,16 @@ test('Zipcaster and NaN guards handle non-finite aimPoint, origin, and actor.pos
  assert.equal(x.a.intent.sub,false);
  assert.equal(x.a.intent.special,false);
 });
+
+
+test('Tenta: a living remembered opponent outside the public reticle never pulses fire',async()=>{
+ const x=await setup('tentaMissiles',20);
+ for(let i=0;i<3;i++)x.drive();
+ x.enemy.pos.set(0,0,-40);
+ assert.equal(x.f.tentaMissilesLockPreview(x.f,x.a).targets.length,0);
+ for(let i=0;i<30;i++){
+  x.drive({target:null,visible:false,apply:false});
+  assert.equal(x.a.intent.fire,false);
+  assert.equal(x.memory.rangedLockTime,0);
+ }
+});

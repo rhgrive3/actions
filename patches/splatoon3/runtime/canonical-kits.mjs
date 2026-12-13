@@ -45,7 +45,12 @@ export function driveCanonicalBotSpecial(actor,intent,dt,target,options={},defer
   if(ctx.brain)ctx.brain._bombAim=ctx.brain._releaseBomb=false;
  }
  // Turf paint requests are advice, not an override of category admission.
- const turf=match?.mode==='turf'&&ctx.brain?.mode==='paint';
+ const world=ctx.world;
+ const turf=(match?.mode||world?.mode||'turf')==='turf'&&ctx.brain?.mode==='paint';
+ const timeLeft=match?.time??world?.timeLeft;
+ // Preserve the existing midgame reserve policy for unengaged turf painters.
+ // Explicit recovery requests and ongoing specials take precedence.
+ if(turf&&!ctx.state&&!turfHint&&!ctx.brain.target&&!ctx.enemy&&actor.weapon?.id!=='s3-stringer-short'&&timeLeft>30&&timeLeft<=50)return ctx;
  ctx.handled=driveMeleeSpecial(ctx)||driveRangedSpecial(ctx,turf&&turfHint)||driveSupportSpecial(ctx,turf&&turfHint);
  return ctx;
 }
