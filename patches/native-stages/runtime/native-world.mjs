@@ -144,10 +144,18 @@ export function buildNativeWorld(game,map,current){
   // Other source revisions/profiles retain the reference path. The explicit
   // opt-out is also used by A/B controls to avoid benchmarking a no-op.
   const search=globalThis.location?.search;
-  const renderOpt=typeof search==='string'?new URLSearchParams(search).get('nativeRenderOpt'):null;
-  const disabled=renderOpt!==null&&renderOpt!=='1';
-  const admitDisplay=(settingsQuality,mobile)=>!!nativeDisplay.optimizationAdmitted?.(map.id,data.manifest.sourceSha256,settingsQuality,mobile,disabled);
-  const optimization=admitDisplay(game.settings.quality,game.mobile);
+  const params=new URLSearchParams(typeof search==='string'?search:'');
+  const renderOpt=params.get('nativeRenderOpt');
+  const disabled=renderOpt!==null?renderOpt!=='1':params.has('nativeInkPageMask')||params.has('nativePerfExperiment');
+  const eligible=(settingsQuality,mobile)=>!!nativeDisplay.optimizationAdmitted?.(map.id,data.manifest.sourceSha256,settingsQuality,mobile,disabled);
+  const optimization=eligible(game.settings.quality,game.mobile);
+  // Geometry is independent of texture quality. With browser-converted
+  // inputs, latch the initial geometry for this world: switching textures
+  // must never trigger another OBJ/physics/paint conversion. Re-evaluate the
+  // high-only admission at the next stage activation. Only an authenticated
+  // prebuilt world supports a cheap display-only geometry transition.
+  const prebuiltGeometry=data.sourceMetrics?.prebuilt===true;
+  const admitDisplay=(settingsQuality,mobile)=>prebuiltGeometry?eligible(settingsQuality,mobile):optimization;
   const level=NativeLevel.create?await NativeLevel.create(data,{signal,current,optimization}):new NativeLevel(data,{optimization});
   if(signal.aborted||!current())throw new DOMException('Aborted','AbortError');
   const physics=new NativePhysics(level);

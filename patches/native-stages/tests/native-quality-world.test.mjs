@@ -8,9 +8,9 @@ import {fileURLToPath} from 'node:url';
 if(!vm.SourceTextModule){
  test('native quality/world lifecycle subprocess',()=>{const env={...process.env};delete env.NODE_TEST_CONTEXT;execFileSync(process.execPath,['--experimental-vm-modules','--test',fileURLToPath(import.meta.url)],{env,stdio:'pipe'});});
 }else{
-async function fixture({touch=true,initialQuality='high',maxTextureSize=4096,admission=false,search=''}={}){
+async function fixture({touch=true,initialQuality='high',maxTextureSize=4096,admission=false,search='',prebuilt=true}={}){
  const metrics={loads:0,displayDisposes:0,inkDisposes:0,materialDisposes:0,oldPaintDisposes:0};
- const data={manifest:{id:'test',sourceSha256:'fixture',geometry:{vertices:3,triangles:1},materials:{},objects:[]},id:'test'};
+ const data={manifest:{id:'test',sourceSha256:'fixture',geometry:{vertices:3,triangles:1},materials:{},objects:[]},id:'test',sourceMetrics:{prebuilt}};
  const caps={maxDimension:1024,perRole:{normal:512}};
  const G={teamColors:[],scene:{add(){},remove(){}},renderer:{capabilities:{maxTextureSize},getRenderTarget(){return null},setRenderTarget(){},compileAsync(){return Promise.resolve()}}};
  const game={settings:{quality:initialQuality},mobile:{touch},_shadowRoots(){},_setPalette(){},_pickPalette(){},_footprint(){return {}},nativeWorld:null};
@@ -77,7 +77,7 @@ test('world disposal attempts every sibling even when display cleanup fails',asy
 });
 
 test('ordinary URL admits eligible geometry; explicit opt-out stays off through quality changes',async()=>{
- for(const [search,expected] of [['',true],['?nativeRenderOpt=1',true],['?nativeRenderOpt=0',false],['?nativeRenderOpt=invalid',false]]){
+ for(const [search,expected] of [['',true],['?nativeRenderOpt=1',true],['?nativeRenderOpt=0',false],['?nativeRenderOpt=invalid',false],['?nativeInkPageMask=1',false],['?nativePerfExperiment=cache',false],['?nativePerfExperiment=cache&nativeRenderOpt=1',true]]){
   const f=await fixture({admission:true,search});
   assert.equal(f.game.nativeWorld.displayOptimization,expected,search);
   await f.quality.applyNativeQuality(f.game,{quality:'ultra'},f.game.mobile,f.deps);
@@ -85,6 +85,18 @@ test('ordinary URL admits eligible geometry; explicit opt-out stays off through 
   await f.quality.applyNativeQuality(f.game,{quality:'high'},f.game.mobile,f.deps);
   assert.equal(f.game.nativeWorld.displayOptimization,expected);
   f.world.releaseNativeWorld(f.game);
+ }
+});
+test('browser-converted world keeps initial geometry across quality changes without conversion',async()=>{
+ for(const initialQuality of ['high','low']){
+  const f=await fixture({admission:true,prebuilt:false,initialQuality}),w=f.game.nativeWorld,initial=w.display,expected=initialQuality==='high';
+  assert.equal(w.displayOptimization,expected);
+  for(const quality of ['ultra','low','high']){
+   await f.quality.applyNativeQuality(f.game,{quality},f.game.mobile,f.deps);
+   assert.equal(w.display,initial);assert.equal(w.displayOptimization,expected);
+   assert.equal(f.metrics.sourceLoads,1);assert.equal(f.metrics.displayDisposes,0);
+  }
+  f.world.releaseNativeWorld(f.game);assert.equal(f.metrics.displayDisposes,1);
  }
 });
 test('quality admission transitions replace display only; paint, collision and nav survive',async()=>{

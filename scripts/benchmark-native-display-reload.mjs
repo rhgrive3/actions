@@ -8,6 +8,8 @@ import vm from 'node:vm';
 import {Readable} from 'node:stream';
 import {createHash,webcrypto} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
+import {nativeStageCatalog,nativeBrowserStageIntegrity} from './lib/inkwave-native-stages.mjs';
+import {admitPrebuiltStages} from './lib/inkwave-native-prebuilt.mjs';
 const root=path.resolve('native-prebuilt'), id='mako', runtime=path.resolve('patches/native-stages/runtime');
 const hash=b=>createHash('sha256').update(b).digest('hex');
 const recordFile=path.join(root,id,'stage.json'), recordBytes=await fs.readFile(recordFile);
@@ -16,6 +18,15 @@ const pinned=pointer.match(/^oid sha256:([a-f0-9]{64})$/m),size=pointer.match(/^
 assert(pinned&&size,'expected pinned LFS record');
 assert.equal(recordBytes.length,Number(size[1]));assert.equal(hash(recordBytes),pinned[1]);
 const record=JSON.parse(recordBytes);
+const stage=nativeStageCatalog().stages.find(s=>s.id===id);
+assert(stage,'current Mako definition missing');
+const admission=admitPrebuiltStages([{...stage,integritySha256:nativeBrowserStageIntegrity(stage)}],root);
+const admitted=admission.admitted[id];
+const productionAdmitted=!!admitted;
+assert(productionAdmitted||process.argv.includes('--allow-unadmitted-record'),
+ 'record not admitted by production build; stale='+admission.stale.join(',')+' missing='+admission.missing.join(','));
+if(!productionAdmitted)console.warn('ARCHIVED PAYLOAD ONLY: production admission failed; no production reload claim');
+if(admitted)assert.deepEqual(admitted,{bytes:recordBytes.length,stageSha256:pinned[1]});
 const names=Object.keys(record.arrays), all=names.flatMap(k=>record.arrays[k].chunks.map(c=>c.file));
 const display=['vertices','indices'].flatMap(k=>record.arrays[k].chunks.map(c=>c.file));
 const bytes=files=>files.reduce((n,file)=>n+Object.values(record.arrays).flatMap(a=>a.chunks).find(c=>c.file===file).bytes,recordBytes.length);
@@ -62,5 +73,5 @@ for(let i=0;i<7;i++){const pair=i%2===0?[false,true]:[true,false], row={};for(co
  assert.equal(row.reference.vertices,row.candidate.vertices);assert.equal(row.reference.indices,row.candidate.indices);
  assert(row.candidate.bytes<row.reference.bytes);rows.push(row);}
 const median=a=>a.toSorted((x,y)=>x-y)[Math.floor(a.length/2)];
-const result={stage:id,measurement:'real pinned LFS bytes, local file stream + SHA256 + decode, alternating order; not browser/network/FPS',pairs:rows,referenceBytes:rows[0].reference.bytes,candidateBytes:rows[0].candidate.bytes,savedBytes:rows[0].reference.bytes-rows[0].candidate.bytes,referenceRequests:rows[0].reference.requests,candidateRequests:rows[0].candidate.requests,referenceMedianMs:median(rows.map(r=>r.reference.ms)),candidateMedianMs:median(rows.map(r=>r.candidate.ms))};
+const result={stage:id,productionAdmitted,admission:{stale:admission.stale,missing:admission.missing,currentConverter:admission.converter.sha256,recordConverter:record.converter?.sha256},measurement:'real pinned LFS bytes, local file stream + SHA256 + decode, alternating order; not browser/network/FPS',pairs:rows,referenceBytes:rows[0].reference.bytes,candidateBytes:rows[0].candidate.bytes,savedBytes:rows[0].reference.bytes-rows[0].candidate.bytes,referenceRequests:rows[0].reference.requests,candidateRequests:rows[0].candidate.requests,referenceMedianMs:median(rows.map(r=>r.reference.ms)),candidateMedianMs:median(rows.map(r=>r.candidate.ms))};
 console.log('NATIVE_DISPLAY_RELOAD_AB '+JSON.stringify(result));await fs.writeFile('native-display-reload-ab.json',JSON.stringify(result,null,2)+'\n');

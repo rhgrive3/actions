@@ -4,8 +4,11 @@ on:
     branches: [main]
     types: [opened, synchronize, reopened]
     paths:
-      - 'patches/native-stages/runtime/prebuilt-load.mjs'
-      - 'patches/native-stages/runtime/source-data.mjs'
+      - 'patches/native-stages/**'
+      - 'scripts/lib/inkwave-native-prebuilt.mjs'
+      - 'scripts/lib/inkwave-native-stages.mjs'
+      - 'native-prebuilt/mako/**'
+      - 'native-prebuilt/packs/**'
       - 'scripts/benchmark-native-display-reload.mjs'
       - '.github/workflows/native-display-reload-ab.yml'
 permissions:
@@ -27,8 +30,7 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           filter: blob:none
           sparse-checkout: |
-            patches/native-stages/runtime
-            patches/native-stages/tests
+            patches/native-stages
             scripts
             native-prebuilt/mako
       - uses: actions/setup-node@v4
@@ -42,7 +44,9 @@ jobs:
       - name: Verify actual loader and compare bytes and time
         run: |
           node --experimental-vm-modules --test patches/native-stages/tests/native-source-data-lifecycle.test.mjs
-          node --experimental-vm-modules scripts/benchmark-native-display-reload.mjs
+          # This is an archived-loader measurement if the current converter
+          # rejects the old record. The harness reports admission separately.
+          node --experimental-vm-modules scripts/benchmark-native-display-reload.mjs --allow-unadmitted-record
       - uses: actions/upload-artifact@v4
         if: always()
         with:
