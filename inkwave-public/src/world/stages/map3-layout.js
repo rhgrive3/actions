@@ -49,6 +49,14 @@ function obstacleLook(stage, obstacle, palette) {
   return { color: palette.cover, pattern: PATTERN.render };
 }
 
+// Use the existing finishes as materials, not as zone colours. The boarded
+// gangway reads as one assembly (both slopes and its landing); uninterrupted
+// passenger concrete retains the same tint across the underlying boxes.
+const KELPLINE_PASSENGER_CONCRETE = '#c8b8a3';
+const KELPLINE_GANGWAY_STEEL = '#99a2a5';
+const KELPLINE_FREIGHT_PAVEMENT = '#989fa1';
+const KELPLINE_SERVICE_PAVEMENT = '#a0a5a2';
+
 function floorStyle(stage, floor) {
   const p = PALETTES[stage.id];
   if (floor.material === 'grate') return { color: p.grate, pattern: PATTERN.grate, grate: true };
@@ -68,14 +76,15 @@ function floorStyle(stage, floor) {
     }
     if (/headhouse|rear_concourse/.test(floor.id)) return top('#e1c59a', PATTERN.tiles);
     if (floor.id === 'central_service') return top('#bdb8ad', PATTERN.concrete, 'freight');
-    if (/_boarding_(main|west|joint|rear|east_shoulder|signal_corner|signal_walk)$/.test(floor.id))
-      // Warm light concrete, not bare aluminium: under the cool sky fill the
-      // untinted gangway plank read lavender across the two largest decks.
-      return top('#d2ccbe', PATTERN.concrete, /_boarding_(main|rear|signal_corner|signal_walk)$/.test(floor.id) ? 'boarding' : 'continuous');
+    if (/_boarding_signal_walk$/.test(floor.id))
+      return top(KELPLINE_GANGWAY_STEEL, PATTERN.gangdeck, 'boarding');
+    if (/_boarding_(main|west|joint|rear|east_shoulder|signal_corner)$/.test(floor.id))
+      return top(KELPLINE_PASSENGER_CONCRETE, PATTERN.concrete,
+        /_boarding_(main|rear|signal_corner)$/.test(floor.id) ? 'boarding' : 'continuous');
     if (/terminal_lower_apron|freight_lower_street|freight_low_landing/.test(floor.id))
-      return top('#b4afa5', PATTERN.asphalt, 'freight');
-    if (/cargo/.test(floor.id)) return top('#bdbbb0', PATTERN.asphalt, 'freight');
-    if (/service|recovery_foot/.test(floor.id)) return top('#b0aba1', PATTERN.asphalt);
+      return top(KELPLINE_SERVICE_PAVEMENT, PATTERN.asphalt, 'freight');
+    if (/cargo/.test(floor.id)) return top(KELPLINE_FREIGHT_PAVEMENT, PATTERN.asphalt, 'freight');
+    if (/service|recovery_foot/.test(floor.id)) return top(KELPLINE_SERVICE_PAVEMENT, PATTERN.asphalt);
     if (/freight_quay_landing|ferry$/.test(floor.id)) return top('#c6c1ae', PATTERN.pavers, 'freight');
     if (/quay|outer_foot/.test(floor.id)) return top('#c6c1ae', PATTERN.concrete);
     if (/_high_gantry$/.test(floor.id)) return top('#b6b3ab', PATTERN.concrete, 'boarding');
@@ -109,8 +118,10 @@ function floorStyle(stage, floor) {
 // The three adjacent cargo-to-quay records form one loading incline; all
 // share one world-space bay grid, not three independent edge outlines.
 function kelplineRampStyle(id) {
+  if (/_boarding_signal_(?:north|south)_ramp$/.test(id))
+    return { color: KELPLINE_GANGWAY_STEEL, pattern: PATTERN.gangdeck, ...map3FloorFinish('continuous') };
   if (/cargo|freight|ferry_to_center/.test(id))
-    return { color: '#b9b5ab', pattern: PATTERN.concrete, ...map3FloorFinish('freight') };
+    return { color: KELPLINE_FREIGHT_PAVEMENT, pattern: PATTERN.asphalt, ...map3FloorFinish('freight') };
   if (/main_descent|gantry_to_boarding|boarding_recovery|concourse_loop_descent|departure_terrace_ramp/.test(id))
     return { color: '#cbc6b9', pattern: PATTERN.concrete, ...map3FloorFinish('boarding') };
   return { color: '#c8c6ac', pattern: PATTERN.concrete, ...map3FloorFinish('continuous') };
