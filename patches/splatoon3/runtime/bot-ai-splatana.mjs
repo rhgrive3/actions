@@ -301,7 +301,7 @@ function resetSplatanaTransientState(st) {
   st.inStepBand = false;
   st.inHorizBand = false;
   st.inkRecovering = false;
-  st.lastSwingSerial = 0;
+  st.lastSwingSerial = undefined;
   st.rankedAimReady = false;
   st.rankedAimT = NaN;
 }
@@ -460,6 +460,7 @@ export function applySplatanaTurfPaint(brain, G, actor, dt, move, wantMove, base
   const rankedPaint = ctx?.rankedMode === true && ctx.rankedLayer === 2;
   const st = getSplatanaState(brain, actor.id, rankedPaint);
   if (!syncSplatanaLife(st, actor)) return null;
+  if (rankedPaint && st.lastSwingSerial === undefined) st.lastSwingSerial = wr.catalogState?.saberSwing?.serial || 0;
   if (actor.superJumpState || actor.climbing || !specialAllowsMain(actor) || it.special) {
     st.chargeHoldT = 0;
     st.turfPathCharge = false;

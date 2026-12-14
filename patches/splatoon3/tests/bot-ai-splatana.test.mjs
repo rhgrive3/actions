@@ -111,25 +111,30 @@ test('ranked paint retains its target through native prepass and advances a sabe
     const brain = { t: 1, aimYaw: .23, aimPitch: -.035, _turfPaintLatch: true, _turfPaintValidated: true };
     const dt = 1 / hz, wr = actor.weaponRunner;
     const ctx = { rankedMode: true, rankedLayer: 2, needPaint: true, pitchReady: true };
+    wr.catalogState = { saberSwing: { serial: 4 } };
     const prior = applySplatanaTurfPaint(brain, {}, actor, dt, makeMove(), true, -1.3, .8, ctx);
     const yaw = prior.wantYaw, pitch = prior.wantPitch;
     const st = brain._splatanaRankedPaintAI, count = st.turfSwingCount, lane = st.laneIdx;
+    assert.equal(count, 0, 'a pre-existing swing does not advance the ranked lane');
+    assert.equal(st.lastSwingSerial, 4);
     assert.notEqual(yaw, brain.aimYaw, 'desired angle differs from smoothed aim');
     // A buffered press can admit a swing without the ranked controller ever
     // seeing charging=true. This tests the serial completion path itself.
     st.wasCharging = false;
     wr.charging = false; wr.charge = 0; wr.cooldown = .3;
-    wr.catalogState = { pending: { remaining: .1 }, saberSwing: { serial: 1 } };
+    wr.catalogState = { pending: { remaining: .1 }, saberSwing: { serial: 5 } };
     for (let i = 0; i < Math.ceil(.1 * hz); i++) {
       brain.t += dt;
-      // The native prepass runs first and may select a wholly different aim.
-      applySplatanaTurfPaint(brain, {}, actor, dt, makeMove(), true, 2.4, .8, { needPaint: true, pitchReady: true });
+      // Model only the native prepass's competing aim/intent writes, not a second weapon decision.
+      brain.aimYaw += .02; brain.aimPitch = -.8;
+      actor.intent.fire = true; actor.intent.squid = true;
+      brain._splatanaAI = { laneIdx: -1, aimOut: { wantYaw: 2.4, wantPitch: -.8 } };
       const out = applySplatanaTurfPaint(brain, {}, actor, dt, makeMove(), true, 1.5, .1, ctx);
       assert.equal(out.wantYaw, yaw);
       assert.equal(out.wantPitch, pitch);
       assert.equal(st.turfSwingCount, count);
       assert.equal(st.laneIdx, lane);
-      assert.equal(st.lastSwingSerial || 0, 0);
+      assert.equal(st.lastSwingSerial, 4);
       assert.equal(actor.intent.fire, false);
       assert.equal(actor.intent.squid, false);
       brain.aimYaw += (yaw - brain.aimYaw) * Math.min(1, dt * 8);
@@ -140,7 +145,7 @@ test('ranked paint retains its target through native prepass and advances a sabe
     applySplatanaTurfPaint(brain, {}, actor, dt, makeMove(), true, 1.5, .8, ctx);
     assert.equal(st.turfSwingCount, count + 1);
     assert.notEqual(st.laneIdx, lane);
-    assert.equal(st.lastSwingSerial, 1);
+    assert.equal(st.lastSwingSerial, 5);
     applySplatanaTurfPaint(brain, {}, actor, dt, makeMove(), true, 1.5, .8, ctx);
     assert.equal(st.turfSwingCount, count + 1);
   }
