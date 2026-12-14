@@ -7,9 +7,11 @@
 import * as THREE from 'three';
 import { G, clamp, angleDiff } from '../core/ctx.js';
 import { PLAYER, DIFFICULTY, SUB } from '../config.js';
+import { GroundHit } from './physics.js';
 
 const _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3();
 const _stats = { own: 0, enemy: 0, empty: 0, n: 0 };
+const _lastSeenGround = new GroundHit();
 // Pure per-tick aim wobble shared by ordinary and boss bot logic.
 const botAimWander = (x) => Math.sin(x) * 0.6 + Math.sin(x * 2.27 + 1.3) * 0.4;
 // Per-graph memo of the exact nearest() answer at a known node position.
@@ -468,11 +470,12 @@ export class BotBrain {
     if (!(Math.hypot(p.x - a.pos.x, p.z - a.pos.z) < 2.2)) return false;
     if (Math.abs(p.y - a.pos.y) <= 0.5) return true;
     if (!a.grounded || p.y <= a.pos.y + 0.5) return false;
-    // An airborne sighting can be above its navigable floor. Use the
-    // highest support below the sighting, never the actor's current deck
-    // blindly: a real upper platform must still be approached.
-    const floor = G.level?.groundHeight?.(p.x, p.z, p.y + 0.05);
-    return Number.isFinite(floor) && Math.abs(floor - a.pos.y) <= 0.5;
+    // Use the same footprint as Actor's feet, including ledge hold when
+    // the centre overhangs an upper deck. Search only down to our arrival
+    // band; a lower floor or an upper support cannot count as arrival.
+    const support = G.physics?.groundProbe?.(p.x, p.y, p.z, 0.05,
+      p.y - a.pos.y + 0.5, PLAYER.footRadius, _lastSeenGround, false);
+    return !!support?.hit && Math.abs(support.y - a.pos.y) <= 0.5;
   }
 
   _pathTo(pos, maxUp = 0.8, nodeId = -1) {

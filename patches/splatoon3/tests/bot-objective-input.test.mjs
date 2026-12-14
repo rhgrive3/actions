@@ -122,6 +122,13 @@ test('hidden airborne sightings finish on their support floor, not beneath a rea
   assert.equal(b._reachedLastSeen(), false, 'do not abandon a real upper platform from below');
   a.pos.set(0, 5, 29.5);
   assert.equal(b._reachedLastSeen(), true, 'airborne sighting above upper support');
+  // The centre is beyond the block edge but the real foot ring touches it.
+  b.lastSeenPos.set(0, 5.1, 28.9);
+  assert.equal(G.level.groundHeight(0, 28.9, 5.15), 0);
+  a.pos.set(0, 0, 28.8);
+  assert.equal(b._reachedLastSeen(), false, 'do not abandon an overhanging upper-deck sighting');
+  a.pos.set(0, 5, 28.9);
+  assert.equal(b._reachedLastSeen(), true, 'arrival at the same ledge support');
   a.pos.set(0, 0, 0);
   b.lastSeenPos.set(0, 1.2, 0);
   const enemy = f.make('trizooka', 1, [0, 1.2, 0]);
@@ -141,6 +148,10 @@ test('ranked shield steering admits paid R-PEN rounds at zero ink only while loa
   G.match.ranked = { mode: 'rainmaker', frame: { actors: [{ id: '0:0', team: 0, alive: true, pos: [0, 0, 0] }], inputs: {} },
     rule: { state: { barrier: { active: true, balance: 0, max: 1000 }, pos: [0, 0, 5], carrier: null },
       botGoal: () => ({ action: 'barrier', pos: [0, 0, 5], aim: [0, 0, 5] }) } };
+  // The catalog owner allocates its state on the first real runner update.
+  a.intent.fire = a.intent.sub = a.intent.squid = false;
+  a.update(STEP);
+  assert.ok(r.catalogState, 'real catalog state initialized');
   a.ink = 0;
   r.catalogState.rounds = 4;
   r.catalogState.pending = null;

@@ -162,7 +162,11 @@ test('ext8: missiles are not spent on a remembered target that died out of sight
 test('Tenta Missiles carries a recent turf sighting into reticle lock',async()=> {
  const x=await setup('tentaMissiles',18,false);
  x.drive({apply:false});
- x.drive({dt:1.0,target:null,visible:false,apply:false,turfHint:true});
+ const brain={seeTimer:1,target:x.enemy,hasLastSeen:true,lastSeenPos:x.enemy.pos.clone(),_range:()=>12,_nearWater:()=>false};
+ x.drive({dt:1.6,target:null,visible:false,apply:false,turfHint:true,brain});
+ assert.equal(x.a.intent.special,false,'tracked stale memory must not bypass the activation cutoff');
+ x.drive({apply:false}); // fresh observation
+ x.drive({dt:1.49,target:null,visible:false,apply:false,turfHint:true});
  assert.equal(x.a.intent.special,true,'recent sighting can activate without a current target');
  x.a._startSpecial();
  assert.ok(x.a.specialActive);
