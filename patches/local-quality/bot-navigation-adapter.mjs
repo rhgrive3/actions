@@ -1,7 +1,7 @@
 // Build-only policy changes. Leave the fetched public source and native traversal owners intact.
 export function adaptBotNavigation(rel, code, once) {
   if (rel !== 'src/game/bots.js') return code;
-  code = "import { botTravelForm, botGoalAllowed, rememberBotGoalFailure, lastSeenFloorGoal } from '../../patches/local-quality/bot-navigation.mjs';\nimport { nativeApproachEdgeAllowed as lastSeenEdgeAllowed } from '../../patches/native-stages/runtime/native-approach.mjs';\n" + code;
+  code = "import { botTravelForm, botGoalAllowed, rememberBotGoalFailure, lastSeenFloorGoal } from '../../patches/local-quality/bot-navigation.mjs';\nimport { nativeApproachEdgeAllowed as lastSeenEdgeAllowed } from '../../patches/native-stages/runtime/engine.mjs';\n" + code;
   const patch = (before, after, label) => { code = once(code, before, after, 'bot navigation: ' + label); };
   patch('    } else g = nav.nearest(pos, maxUp);',
     `    } else {
