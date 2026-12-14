@@ -507,6 +507,14 @@ export function botRecordPaintGoal(brain, G, node) {
 /**
  * Mobility-scaled minimum remaining path distance to trigger squid-swim transit (C1-3).
  */
+// Single owner for the outer paint-mode transit decision. Unit and composed
+// runtime use the same guard rather than duplicating the commitment policy.
+export function botApplyTurfTransit(brain, actor, rawFamily) {
+  if (!actor.intent.fire && !brain._coolerPickupPending && !brain._turfHoldKid &&
+      brain._pathRemaining() > botSwimTransitDist(actor.weapon, rawFamily) && actor.groundTeam === 1)
+    actor.intent.squid = true;
+}
+
 export function botSwimTransitDist(weapon, rawFamily) {
   const vFire = resolveFiringMoveSpeed(weapon, rawFamily);
   if (vFire <= 2.6) return 2.8;
@@ -1464,7 +1472,7 @@ export function botApplyTurfPaintMechanics(brain, G, actor, dt, move, wantMove, 
     (rawFamily === 'charger' && (wr?.catalogState?.rounds || 0) > 0 && !it.squid) ||
     // The charger controller already requests kid form during release-hold for
     // every archetype; do not let the outer transit rule overwrite that decision.
-    (rawFamily === 'charger' && wr?.s3ReleaseHold && !it.squid) ||
+    (rawFamily === 'charger' && (wr?.s3ReleaseHold || wr?.catalogState?.pending) && !it.squid) ||
     (_isV3Charger && !it.squid && (wr?.charging || wr?.catalogState?.pending)) ||
     (_isTargetCharger7 && !it.squid && (wr?.charging || wr?.s3ReleaseHold || wr?.catalogState?.pending)) ||
     (wantPaintNow && !it.squid &&
@@ -1494,7 +1502,8 @@ export function botApplyTurfPaintMechanics(brain, G, actor, dt, move, wantMove, 
   // 3b. Post-sprinkler short squid recovery (96-3)
   if ((brain._sprinklerRecoverT || 0) > 0) {
     brain._sprinklerRecoverT = Math.max(0, brain._sprinklerRecoverT - (Number.isFinite(dt) && dt > 0 ? dt : 0));
-    const _blockSprinklerSquid = (rawFamily === 'charger' && wr?.s3ReleaseHold) || (_isTargetCharger7 && (
+    const _blockSprinklerSquid = (rawFamily === 'charger' && (wr?.s3ReleaseHold || wr?.catalogState?.pending)) ||
+      (rawFamily === 'stringer' && _paintCtx.holdKid === true && !it.squid) || (_isTargetCharger7 && (
       brain._turfHoldKid || wr?.charging || (wr?.catalogState?.rounds || 0) > 0 || wr?.catalogState?.pending || wr?.s3ReleaseHold
     ));
     if (actor.groundTeam === 1 && !it.fire && !coolerPending && !_blockSprinklerSquid) {
