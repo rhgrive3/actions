@@ -1223,7 +1223,8 @@ export function botEvaluateTurfPaint(brain, G, actor, move, wantMove, baseYaw, a
     const need = sideYaw > 0 ? cache.leftNeed : cache.rightNeed;
     if (need >= FLANK_NEED_MIN && Math.abs(wrapAngle(baseYaw - cache.yaw)) <= 0.28) {
       const { flankAngle } = botMidProbeParams(actor.weapon, _tsFam);
-      if (Math.abs(Math.abs(sideYaw) - flankAngle) <= flankAngle * 0.5) {
+      if (Math.abs(Math.abs(sideYaw) - flankAngle) <= flankAngle * 0.5 &&
+          G.projectiles?.botFlankHeadSupported?.(actor) !== false) {
         cache.checkingFlank = true;
         // When aim re-enters a dormant sector, request a fresh probe before shooting.
         if (brain.t - cache.lastSampleT >= 0.18) return false;

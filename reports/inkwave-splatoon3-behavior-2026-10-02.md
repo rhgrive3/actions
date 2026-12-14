@@ -8463,3 +8463,8 @@ Inkipedia の画像を取得し、目で見た。マップ表示は斜め俯瞰�
 
 ### 2026-12-14 review follow-up for #2125
 - Drop candidates now additionally use the native lifted-body fit at conservative swept samples (graph build only), and side-paint LOS invalidates when the origin moves. The ranked topology test computes the exact sink count independently from the changed valid graph rather than enforcing the old raw count; the current largest SCC and historical pocket membership are checked against an independent Kosaraju traversal. Latest candidate CI pending; the earlier 1,850→0 receipt predates this follow-up. Retail and browser comparisons remain unverified.
+
+
+### 2026-12-14: Bot side-only turf follow-up (#2125)
+- The optional side-paint opportunity is not a retail mechanic. It now checks its actual nominal yaw, then the composed Actor checks current muzzle and native InkFlight terrain sweep before paying ink. Dualies uses the existing per-hand aim target and launch plan. This extra opportunity is restricted to source-guided InkFlight profiles; unsupported catalog flight keeps the baseline paint decisions.
+- Added the 0.65-unit low-wall regression to the composed projectile fixture alongside its traversable 0.25-unit lip and tall-wall controls. The nominal forecast does not guarantee stochastic spread/drop trajectories or retail-hardware FPS. Latest CI and physical-device comparison remain unconfirmed at this change.
