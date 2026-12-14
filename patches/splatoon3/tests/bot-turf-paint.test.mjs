@@ -1825,12 +1825,12 @@ test('composed shooter turns actual shots into new turf on either flank without 
     shots.push({ yaw: p.owner.aimYaw, trajectory: Math.atan2(p.vel.x, p.vel.z) });
     return push.call(this, p);
   };
-  for (const [side, distance, color, wall, realCharacter] of [[1, 4, 2], [-1, 4, 0], [1, 25, 2], [1, 4, 2, 0.25], [1, 4, 2, 0.65], [1, 4, 2, 5], [1, 4, 2, 0.35, true], [1, 4, 2, 0.42, true], [1, 4, 2, 0.65, true]]) {
+  for (const [side, distance, color, wall, realCharacter, wallEnd = 43] of [[1, 4, 2], [-1, 4, 0], [1, 25, 2], [1, 4, 2, 0.25], [1, 4, 2, 0.65], [1, 4, 2, 5], [1, 4, 2, 0.35, true], [1, 4, 2, 0.42, true], [1, 4, 2, 0.65, true], [1, 4, 2, 0.65, true, 5]]) {
     if (wall) {
       G.level = new f.Level({ bounds: { minX: -25, maxX: 25, minZ: -15, maxZ: 45 },
         spawnPads: [[-20, 0, -10], [20, 0, 40]], spawnBarrier: 0, half: [],
         single: [{ kind: 'box', min: [-25, -1, -15], max: [25, 0, 45] },
-          { kind: 'box', min: [1.75, 0, -12], max: [2.25, wall, 43] }] });
+          { kind: 'box', min: [1.75, 0, -12], max: [2.25, wall, wallEnd] }] });
       G.physics = new f.Physics(G.level);
       G.nav = new f.NavGraph(G.level, G.physics);
     }
@@ -1886,11 +1886,11 @@ test('composed shooter turns actual shots into new turf on either flank without 
       paint.advanceSimulation(STEP);
     }
     if (realCharacter) assert.ok(sawSwimPose, 'the real Character actually entered its swimming pose');
-    if (distance === 25 || wall === 5 || wall === 0.65) {
+    if (distance === 25 || wall === 5 || (wall === 0.65 && wallEnd === 43)) {
       assert.equal(shots.length, 0);
       assert.ok(actor.pos.z > 14, JSON.stringify({side,distance,wall,z:actor.pos.z,form:actor.form,ink:actor.ink}));
     } else {
-      assert.ok(shots.length > 0);
+      assert.ok(shots.length > 0, `clear flank or cleared wall end must be painted: wall=${wall}, end=${wallEnd}`);
       assert.ok(shots.every(s => side * s.yaw > 0.2 && side * s.trajectory > 0.2));
       assert.ok(paint.counts[0] > before && actor.stats.turf > 0);
     }

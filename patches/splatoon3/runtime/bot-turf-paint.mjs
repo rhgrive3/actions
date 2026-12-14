@@ -928,17 +928,24 @@ function flankShotClear(brain, G, actor, yaw, pitch) {
 // The real Character's submerged pose has no usable gun muzzle. Its
 // eventual shot origin is uncertain, so only the eye-ray gate is authoritative
 // until emergence. Fixtures without a Character.form keep their supplied muzzle.
-function flankMuzzlePreviewClear(G, actor, distance) {
+function flankMuzzlePreviewClear(brain, G, actor, distance, yaw, pitch) {
   const form = actor.character?.form;
-  const brain = actor.bot;
-  if (brain && brain.t < (brain._turfFlankRetryAt ?? -Infinity)) return false;
+  if (brain.t < (brain._turfFlankRetryAt ?? -Infinity)) {
+    // Reuse only the rejected lane, not a global lock on all side paint.
+    // The probe can permit a retry, never authorize an actual shot.
+    if (G.projectiles?.botFlankRetryStillBlocked?.(actor, distance, yaw, pitch, brain._turfFlankRetryProbe) !== false) return false;
+    brain._turfFlankRetryAt = -Infinity;
+    brain._turfFlankRetryProbe = null;
+  }
   if (typeof form === 'string' && form !== 'kid') return true;
-  const clear = G.projectiles?.botFlankHeadClear?.(actor, distance) !== false;
+  const popped = brain.t < (brain._turfFlankPopoutUntil ?? -Infinity);
+  const probe = popped ? {} : undefined;
+  const clear = G.projectiles?.botFlankHeadClear?.(actor, distance, probe) !== false;
   // The paint decision can withdraw fire before Actor's payment gate runs.
-  // Remember an admitted pop-out independently of the current fire intent.
-  if (!clear && brain && brain.t < (brain._turfFlankPopoutUntil ?? -Infinity)) {
+  if (!clear && popped) {
     brain._turfFlankPopoutUntil = -Infinity;
     brain._turfFlankRetryAt = brain.t + 1.5;
+    brain._turfFlankRetryProbe = probe;
   }
   return clear;
 }
@@ -950,7 +957,7 @@ export function botValidateFlankShot(brain, G, actor) {
   brain._turfFlankShot = false;
   const distance = botMidProbeParams(actor.weapon, botRawWeaponFamily(actor.weapon)).dFlank;
   if (!flankShotClear(brain, G, actor, actor.aimYaw, actor.aimPitch) ||
-      !flankMuzzlePreviewClear(G, actor, distance)) {
+      !flankMuzzlePreviewClear(brain, G, actor, distance, actor.aimYaw, actor.aimPitch)) {
     actor.intent.fire = false;
     // The optional shot lost admission after the normal transit decision.
     // Restore travel instead of standing out of ink with no shot to fire.
@@ -1270,7 +1277,7 @@ export function botEvaluateTurfPaint(brain, G, actor, move, wantMove, baseYaw, a
         // Exact-profile weapons only: avoid interrupting travel for an already blocked muzzle ray.
         const distance = botMidProbeParams(actor.weapon, _tsFam).dFlank;
         const clear = flankShotClear(brain, G, actor, brain.aimYaw, brain.aimPitch) &&
-          flankMuzzlePreviewClear(G, actor, distance);
+          flankMuzzlePreviewClear(brain, G, actor, distance, brain.aimYaw, brain.aimPitch);
         brain._turfFlankShot = clear;
         brain._turfFlankShotT = brain.t;
         return clear;
