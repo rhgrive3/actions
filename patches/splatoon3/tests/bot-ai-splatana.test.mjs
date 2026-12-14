@@ -105,6 +105,52 @@ test('turf paint drives fast horizontal tap-slashes with lateral crab-walk and r
   assert.equal(actor.intent.fire, true, 'uses saberReserve window for zero-gap turf slashing');
 });
 
+test('ranked paint retains its target through native prepass and advances a saber lane once after emission', () => {
+  for (const hz of [30, 60, 120]) {
+    const actor = makeSplatanaActor('s3-saber-normal', 'WeaponSaberNormal');
+    const brain = { t: 1, aimYaw: .23, aimPitch: -.035, _turfPaintLatch: true, _turfPaintValidated: true };
+    const dt = 1 / hz, wr = actor.weaponRunner;
+    const ctx = { rankedMode: true, rankedLayer: 2, needPaint: true, pitchReady: true };
+    wr.catalogState = { saberSwing: { serial: 4 } };
+    const prior = applySplatanaTurfPaint(brain, {}, actor, dt, makeMove(), true, -1.3, .8, ctx);
+    const yaw = prior.wantYaw, pitch = prior.wantPitch;
+    const st = brain._splatanaRankedPaintAI, count = st.turfSwingCount, lane = st.laneIdx;
+    assert.equal(count, 0, 'a pre-existing swing does not advance the ranked lane');
+    assert.equal(st.lastSwingSerial, 4);
+    assert.notEqual(yaw, brain.aimYaw, 'desired angle differs from smoothed aim');
+    // A buffered press can admit a swing without the ranked controller ever
+    // seeing charging=true. This tests the serial completion path itself.
+    st.wasCharging = false;
+    wr.charging = false; wr.charge = 0; wr.cooldown = .3;
+    wr.catalogState = { pending: { remaining: .1 }, saberSwing: { serial: 5 } };
+    for (let i = 0; i < Math.ceil(.1 * hz); i++) {
+      brain.t += dt;
+      // Model only the native prepass's competing aim/intent writes, not a second weapon decision.
+      brain.aimYaw += .02; brain.aimPitch = -.8;
+      actor.intent.fire = true; actor.intent.squid = true;
+      brain._splatanaAI = { laneIdx: -1, aimOut: { wantYaw: 2.4, wantPitch: -.8 } };
+      const out = applySplatanaTurfPaint(brain, {}, actor, dt, makeMove(), true, 1.5, .1, ctx);
+      assert.equal(out.wantYaw, yaw);
+      assert.equal(out.wantPitch, pitch);
+      assert.equal(st.turfSwingCount, count);
+      assert.equal(st.laneIdx, lane);
+      assert.equal(st.lastSwingSerial, 4);
+      assert.equal(actor.intent.fire, false);
+      assert.equal(actor.intent.squid, false);
+      brain.aimYaw += (yaw - brain.aimYaw) * Math.min(1, dt * 8);
+    }
+    assert.ok(Math.abs(brain.aimYaw - yaw) < Math.abs(.23 - yaw), 'aim continues settling toward the selected lane');
+    wr.catalogState.pending = null;
+    brain.t += dt;
+    applySplatanaTurfPaint(brain, {}, actor, dt, makeMove(), true, 1.5, .8, ctx);
+    assert.equal(st.turfSwingCount, count + 1);
+    assert.notEqual(st.laneIdx, lane);
+    assert.equal(st.lastSwingSerial, 5);
+    applySplatanaTurfPaint(brain, {}, actor, dt, makeMove(), true, 1.5, .8, ctx);
+    assert.equal(st.turfSwingCount, count + 1);
+  }
+});
+
 test('turf paint path-charge: Stamper hold/release cycle and Decavitator heavy wave gate (effOwn<0.45)', () => {
   const stamper = makeSplatanaActor('s3-saber-normal', 'WeaponSaberNormal', { groundTeam: 2 });
   const brain = {
@@ -914,4 +960,16 @@ test('Drive retains ownership of a queued vertical through a horizontal plan unt
       assert.equal(actor.intent.fire, false, 'no new attack at remembered location');
     }
   }
+});
+
+
+test('ranked pending Splatana accepts an immutable paint context', () => {
+  const a = makeSplatanaActor();
+  a.weaponRunner.catalogState.pending = {};
+  const ctx = Object.freeze({ rankedMode: true, rankedLayer: 2, currentWantYaw: .2, currentWantPitch: -.1 });
+  const out = applySplatanaTurfPaint({ t: 1 }, {}, a, 1 / 60, makeMove(), true, 0, .8, ctx);
+  assert.equal(a.intent.fire, false);
+  assert.equal(a.intent.squid, false);
+  assert.equal(out.wantYaw, .2);
+  assert.equal(out.wantPitch, -.1);
 });

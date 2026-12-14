@@ -19,6 +19,7 @@ import {
   botWeaponPaintProfile,
   botMinSafeInkFrac,
   botHasLoadedPencilRounds,
+  botCanFinishRankedDraw,
 } from '../bot-turf-paint.mjs';
 import { selectRankedRoute, resetRankedRouteState } from './nav-routes.mjs';
 import { applyRankedCoverDefense } from './cover-defense.mjs';
@@ -556,7 +557,29 @@ function rankedSwimTopSpeed(a, PLAYER) {
   return finite(PLAYER?.swimSpeed, 11.8) * mul;
 }
 
-function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, teamPlan) {
+// The native pass is speculative if Layer 2 takes ownership. Save only
+// Stringer paint state; leave perception, route selection and emergency
+// actions with the native controller. Reuse the per-brain scratch.
+const STRINGER_PAINT_FIELDS = Object.freeze([
+  '_stringerFullCommit', '_stringerPaintShort', '_stringerPaintShotIdx',
+  '_stringerLowPaintRun', '_stringerTileT', '_stringerTileDir',
+  '_stringerPitchHoldT', '_stringerTurfPitchBias', 'sweep',
+]);
+function saveRankedStringerPaint(brain, actor) {
+  if (botRawWeaponFamily(actor.weapon, actor.weapon?.behaviorKind || actor.weapon?.kind) !== 'stringer') return null;
+  const state = brain._rankedStringerPaintScratch || (brain._rankedStringerPaintScratch = []);
+  for (let i = 0; i < STRINGER_PAINT_FIELDS.length; i++) state[i] = brain[STRINGER_PAINT_FIELDS[i]];
+  state.life = actor.netLife;
+  state.paintLife = brain._stringerLife;
+  return state;
+}
+function restoreRankedStringerPaint(brain, actor, state) {
+  if (!state || state.life !== actor.netLife ||
+      (state.paintLife != null && state.paintLife !== actor.netLife)) return;
+  for (let i = 0; i < STRINGER_PAINT_FIELDS.length; i++) brain[STRINGER_PAINT_FIELDS[i]] = state[i];
+}
+
+function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, teamPlan, savedStringerPaint) {
   const a = brain.a, it = a.intent;
   // Native perception already decided this tick whether to shoot the enemy ink
   // underfoot (grounded on enemy ink, no visible enemy, not retreating, ink
@@ -1063,6 +1086,8 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, tea
   // - Layer 2 (zones paint / clamCollectFire / off-ink carry / unaimed defend): delegate to
   //   bot-turf-paint.mjs (9-arg unified contract) so all 11 weapon families paint properly.
   let rankedTransitHandled = false;
+  // Only the selected transit or objective paint input may establish a new plan.
+  let stringerPaintOwnsInput = false;
   if (navFlags.paint && !rainmakerCarrier && !dualiesLedgeFireSuppress && specialAllowsMain(a)) {
     const halfSizeForTransit = Math.max(0.8, finite(engine.stage?.tower?.halfSize, 1.4));
     const wRangeTransit = finite(typeof brain._range === 'function' ? brain._range() : a.weapon?.range, 10);
@@ -1078,9 +1103,11 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, tea
       action, horizontal, dy, wantYaw, wantPitch, alreadyRiding, rainmakerCarrier, clamThrow, evacuating,
       towerHalfSize: halfSizeForTransit, barrierLosClear: barrierClear, weaponRange: wRangeTransit,
       swimTopSpeed: rankedSwimTopSpeed(a, PLAYER),
+      savedStringerPaint, restoreStringerPaint: restoreRankedStringerPaint,
     });
     if (transit?.handled) {
       rankedTransitHandled = true;
+      stringerPaintOwnsInput = transit.stringerPaintOwnsInput === true;
       if (Number.isFinite(transit.wantYaw)) wantYaw = transit.wantYaw;
       if (Number.isFinite(transit.wantPitch)) wantPitch = transit.wantPitch;
     }
@@ -1107,7 +1134,20 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, tea
       && (engine.mode !== 'zones' || engine.rule?.state?.controllingTeam === a.team)
       && a.groundTeam !== 2 && !nativeFootPaint
       && !a.weaponRunner?.charging && !a.weaponRunner?.streaming;
-    if (watchingDefense) {
+    const pendingFamily = a.weapon?.catalogRecord?.family;
+    const paidWindup = (pendingFamily === 'splatana' || pendingFamily === 'stringer') &&
+      !!a.weaponRunner?.catalogState?.pending && !it.special && !it.sub;
+    // Read the admitted plan, not the speculative native pass's new latch.
+    const savedShortPaint = savedStringerPaint && savedStringerPaint.life === a.netLife &&
+      (savedStringerPaint.paintLife == null || savedStringerPaint.paintLife === a.netLife) &&
+      savedStringerPaint[1] === true;
+    const finishPaidPaintDraw = isLayer2 && !evacuating && !nativeFootPaint &&
+      inkFrac <= botMinSafeInkFrac(a.weapon) && botCanFinishRankedDraw(a, savedShortPaint);
+    if (paidWindup && !isLayer2) {
+      it.fire = false;
+      it.squid = false;
+      brain._rankedSafePrevFire = false;
+    } else if (watchingDefense) {
       // Idle watch must not spend loaded R-PEN ammunition. Preserve the
       // held trigger; a real target or required paint owns its release.
       it.fire = botHasLoadedPencilRounds(a) && Boolean(a.weaponRunner.catalogState.pressed ?? a._prevIntent?.fire);
@@ -1118,7 +1158,7 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, tea
       } else {
         brain._rankedSafePrevFire = false;
       }
-    } else if (isLayer2 && inkFrac <= botMinSafeInkFrac(a.weapon)) {
+    } else if (isLayer2 && !paidWindup && !finishPaidPaintDraw && inkFrac <= botMinSafeInkFrac(a.weapon)) {
       // Loaded R-PEN rounds still fire at low ink (review 4901422764).
       if (botHasLoadedPencilRounds(a)) {
         botSafeRankedFire(brain, a, dt, inkFrac);
@@ -1129,6 +1169,9 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, tea
     } else if (isLayer2) {
       const rawFam = botRawWeaponFamily(a.weapon, a.weapon?.behaviorKind || a.weapon?.kind || 'shooter');
       const paintProfile = botWeaponPaintProfile(a.weapon, rawFam);
+      if (rawFam === 'stringer' && !nativeFootPaint && !it.special && !it.sub && !a.weaponRunner?.aimingSub) {
+        restoreRankedStringerPaint(brain, a, savedStringerPaint);
+      }
       // Advance sweep phase in Ranked Layer 2 so aim never freezes on a single ray (RK-2)
       brain.sweep = (brain.sweep || 0) + dt * (rawFam === 'charger' ? 1.4 : 2.3);
       // RK-1: Prevent steep downward floor-look (-1.10 rad) when standing near zone goal.pos
@@ -1257,7 +1300,31 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, tea
       _rankedPaintOpts.suppressStrafe = alreadyRiding || action === 'carry';
       _rankedPaintOpts.preserveAim = false;
       _rankedPaintOpts.forcePaintLatch = action === 'paint' || clamCollectFire;
-      const mechAim = botApplyTurfPaintMechanics(brain, G, a, dt, move, wantMove, baseYaw, inkFrac, _rankedPaintOpts);
+      let mechAim = null;
+      // Keep the admitted paint plan, including Tri-Stringer short taps.
+      // An inherited draw without a paint plan keeps generic long cadence.
+      const stringerActor = a.weapon?.sourceMainActor || a.weapon?.catalogRecord?.sourceActor || a.weapon?.catalogRecord?.sourceMainActor;
+      const shortStringerDraw = rawFam === 'stringer' && (
+        brain._stringerPaintShort === true || stringerActor === 'WeaponStringerShort' || a.weapon?.id === 's3-stringer-short' ||
+        (stringerActor === 'WeaponStringerExplosion' || a.weapon?.id === 's3-stringer-explosion') && brain._stringerFullCommit === false);
+      if (finishPaidPaintDraw && !shortStringerDraw) {
+        // Preserve the objective's stabilized aim; only the active paid draw
+        // borrows the Layer 1 release policy, never a new low-ink shot.
+        botSafeRankedFire(brain, a, dt, inkFrac, move);
+        it.squid = false;
+        brain._turfHoldKid = true;
+      } else {
+        mechAim = botApplyTurfPaintMechanics(brain, G, a, dt, move, wantMove, baseYaw, inkFrac, _rankedPaintOpts);
+        stringerPaintOwnsInput = rawFam === 'stringer' && !nativeFootPaint && !it.special && !it.sub && !a.weaponRunner?.aimingSub;
+        if (finishPaidPaintDraw && shortStringerDraw && a.weaponRunner?.charging &&
+            !it.sub && !it.special && !a.weaponRunner.aimingSub) {
+          // A release request is not an acknowledgement from the runner.
+          // Keep the short plan through any remaining minimum-frame windup.
+          if (stringerActor === 'WeaponStringerExplosion' || a.weapon?.id === 's3-stringer-explosion') brain._stringerFullCommit = false;
+          it.squid = false;
+          brain._turfHoldKid = true;
+        }
+      }
       // Gate 1 [G1-BLK-1(5)]: Respect weapon-specific aimOut when provided
       if (mechAim) {
         if (Number.isFinite(mechAim.wantYaw)) wantYaw = mechAim.wantYaw;
@@ -1319,6 +1386,15 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, tea
     brain._needJump = false;
     it.fire = false;
   }
+  // Preserve Layer 2's paint aim and movement throughout an admitted swing,
+  // but never let the aim controller start a second shot or dive into ink.
+  const pendingPaintFamily = a.weapon?.catalogRecord?.family;
+  if ((pendingPaintFamily === 'splatana' || pendingPaintFamily === 'stringer') &&
+      a.weaponRunner?.catalogState?.pending && !it.special && !it.sub && !throwReady && !waterBraked) {
+    it.fire = false;
+    it.squid = false;
+    brain._rankedSafePrevFire = false;
+  }
   // Objective steering above rewrites sub/squid/jump; keep this update's
   // cover-bomb cancel so the held bomb is not thrown or dropped through a grate.
   botCoverReapplySubCancel(brain, it);
@@ -1336,6 +1412,12 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, tea
     if (!a.grounded || !allowWaterJump) a.intent.jump = false;
   }
   if (alreadyRiding && !contestSearch) holdGroundedTowerRider(brain, a);
+  const committedFamily = a.weapon?.catalogRecord?.family;
+  if ((committedFamily === 'splatana' || committedFamily === 'stringer') &&
+      a.weaponRunner?.catalogState?.pending && !it.special && !it.sub && !throwReady && !waterBraked) {
+    it.fire = false;
+    it.squid = false;
+  }
   if (engine.mode === 'clams' && (action === 'collect' || action === 'carry') && !waterBraked
       && receivingClam(brain, teamPlan, engine, frame, G, prevMode)) {
     it.move.set(0, 0, 0);
@@ -1352,6 +1434,21 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, tea
     if (Math.abs(yawError) <= 0.05 && Math.abs(wantPitch - actualPitch) <= 0.05) {
       it.throw = true;
       brain._rankedThrowCd = 0.9;
+    }
+  }
+  // The native pass may have proposed a short paint draw which the final
+  // ranked input did not adopt. Never attach that plan to a new aimed shot.
+  // An already charging draw keeps the plan from its actual admission.
+  if (savedStringerPaint) {
+    const activeDraw = a.weaponRunner?.charging || a.weaponRunner?.catalogState?.pending;
+    const validLife = savedStringerPaint.life === a.netLife &&
+      (savedStringerPaint.paintLife == null || savedStringerPaint.paintLife === a.netLife);
+    if (!stringerPaintOwnsInput) {
+      brain._stringerPaintShort = activeDraw && validLife ? savedStringerPaint[1] : null;
+      brain._stringerFullCommit = activeDraw && validLife ? savedStringerPaint[0] : null;
+    } else if (!activeDraw && (!it.fire || it.squid || it.sub || it.special || it.throw || a.weaponRunner?.aimingSub)) {
+      brain._stringerPaintShort = null;
+      brain._stringerFullCommit = null;
     }
   }
   // Ranked objectives use a fixed six-unit eye ray in BotBrain's generic tail,
@@ -1573,6 +1670,7 @@ export function installRankedBots(api = {}) {
         && (carrier || preObjLocked || preHpFrac >= preRetreatHp || this._rankedRetreatBlockT > 0 || (actor.lastDamage ?? 99) >= 0.8);
     }
     this._rankedBlockNativeRetreat = blockNativeRetreat;
+    const savedStringerPaint = saveRankedStringerPaint(this, actor);
     let nativeTail = null;
     const hadOwnTail = Object.prototype.hasOwnProperty.call(this, '_tail');
     const oldTail = this._tail;
@@ -1678,7 +1776,12 @@ export function installRankedBots(api = {}) {
     // Exception: a reachable throw that is ready for release owns the tick.
     const clamThrowReady = clamThrowReachable && this._rankedThrowCd <= 0
       && !actor.specialActive && !actor.intent?.special;
-    const refill = !carrier && this.mode === 'refill' && !clamThrowReady;
+    // A paid saber wind-up is no longer marked charging; it must retain its
+    // kid form until the already-admitted projectile is emitted.
+    const committedFamily = actor.weapon?.catalogRecord?.family;
+    const committedWindup = (committedFamily === 'splatana' || committedFamily === 'stringer') &&
+      !!actor.weaponRunner?.catalogState?.pending && !actor.intent?.special && !actor.intent?.sub;
+    const refill = !carrier && this.mode === 'refill' && !clamThrowReady && !committedWindup;
     const hpMax = G?.PLAYER?.hp || 100;
     const hpFrac = (Number.isFinite(actor.hp) ? actor.hp : hpMax) / hpMax;
     const objectiveLocked = goal.action === 'carry' || goal.action === 'ride' || goal.action === 'barrier'
@@ -1886,7 +1989,7 @@ export function installRankedBots(api = {}) {
     this._terrainFlipDecayTick = savedTerrainFlipDecayTick;
     if (actor.intent) actor.intent.jump = false;
     botCoverResetSteerState(this);
-    if (!steerRanked(this, dt, goal, engine, frame, G, api.PLAYER, api.nativeTower, teamPlan) && nativeTail && typeof oldTail === 'function') {
+    if (!steerRanked(this, dt, goal, engine, frame, G, api.PLAYER, api.nativeTower, teamPlan, savedStringerPaint) && nativeTail && typeof oldTail === 'function') {
       const fbWb = _rkFlags.reachability && G?.level && nativeTail[1]
         && guardWaterEdgeVelocity(actor, nativeTail[1], G.level, finite(api.PLAYER?.fallDeathY, -1.5), { brain: this, nowT: Number.isFinite(this.t) ? this.t : finite(G?.time, 0) });
       if (fbWb) this._needJump = false;

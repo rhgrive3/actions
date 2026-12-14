@@ -1068,3 +1068,52 @@ test('loaded R-PEN keeps refill and evacuation swims, but does not dive into a g
     assert.equal(actor.intent.fire, !swim);
   }
 });
+
+
+test('Wellstring transit only advances the paint sweep on the actual 0.20 release edge', () => {
+  for (const hz of [30, 60, 120]) {
+    const { actor, brain, G } = makeFixture({
+      weapon: { id: 's3-stringer-explosion', kind: 'stringer', behaviorKind: 'stringer',
+        sourceMainActor: 'WeaponStringerExplosion', range: 18, inkMin: 7, inkFull: 9,
+        catalogRecord: { family: 'stringer' } },
+      ink: 85, groundTeam: 0,
+      weaponRunner: { charging: true, charge: 0, catalogState: { paid: 7, pending: null } },
+    });
+    const dt = 1 / hz, wr = actor.weaponRunner;
+    Object.assign(brain, { _stringerPaintShotIdx: 0, _stringerLowPaintRun: 0,
+      _stringerTileT: .5, _stringerTileDir: 1, _stringerFullCommit: false,
+      _stringerPaintShort: true, sweep: 0,
+      _turfMultiCache: { multiActive: true, shapeActiveCount: 3, shapeLeftOff: -.6,
+        shapeRightOff: .6, shapeCenterOff: 0, shapeSpan: 1.2, effOwn: 0, effEnemy: 0 } });
+    const goal = { action: 'paint', pos: [0, 0, 20] };
+    const tick = charge => {
+      brain.t += dt; G.time += dt; wr.charge = charge;
+      const r = applyRankedNavMovementPaint(brain, dt, makeMove(), { x: 0, y: 0, z: 20 },
+        goal, { mode: 'zones' }, {}, G, { action: 'paint', horizontal: 20, weaponRange: 18 });
+      assert.equal(r.handled, true);
+      assert.equal(r.stringerPaintOwnsInput, true);
+    };
+    const step = 60 / hz;
+    for (let frame = step; frame < 16; frame += step) {
+      tick(frame / 80);
+      assert.equal(actor.intent.fire, true, hz + ': keep charging until transit cap');
+      assert.equal(brain._stringerPaintShotIdx, 0, hz + ': no speculative shot count');
+      assert.equal(brain._stringerLowPaintRun, 0);
+      assert.equal(brain._stringerTileT, .5);
+      assert.equal(brain._stringerTileDir, 1);
+    }
+    tick(.20);
+    assert.equal(actor.intent.fire, false, hz + ': actual release request');
+    assert.equal(brain._stringerPaintShotIdx, 1);
+    assert.equal(brain._stringerLowPaintRun, 1);
+    assert.ok(brain._stringerTileT > .5 && brain._stringerTileT <= 1);
+    const tile = brain._stringerTileT, dir = brain._stringerTileDir;
+    wr.catalogState.pending = {};
+    tick(.20);
+    assert.equal(actor.intent.fire, false);
+    assert.equal(brain._stringerPaintShotIdx, 1, hz + ': no duplicate count during pending');
+    assert.equal(brain._stringerLowPaintRun, 1);
+    assert.equal(brain._stringerTileT, tile);
+    assert.equal(brain._stringerTileDir, dir);
+  }
+});

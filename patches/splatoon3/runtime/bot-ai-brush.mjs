@@ -24,6 +24,7 @@
 //   chain swings once engaged, disengage if enemy escapes range, and use burst painting with ink recovery.
 
 import { specialAllowsMain } from './bot-special-movement.mjs';
+import { dryRefillLaneAhead } from './bot-ai-roller.mjs';
 import { resolvePathStrafeScale } from './bot-turf-paint.mjs';
 
 const EPS = 1e-6;
@@ -566,7 +567,14 @@ export function applyBrushTurfPaint(brain, G, actor, dt, move, wantMove, baseYaw
       // Slow drift for heavy/mini so they stay on own ink; Octobrush keeps swim mobility in contested mid
       if (arch.id !== 'normal' && pathRem <= 3.5 && move && typeof move.x === 'number') setMove(move, move.x * 0.20, move.z * 0.20);
       return null;
-    } else if (inkFrac >= arch.minPaintInk) {
+    } else if (inkFrac >= arch.minPaintInk || (arch.hasHeavyWindup && ctx?.dryRefillBand)) {
+      // Painbrush's 16% reserve is for sustained painting, not a single
+      // recovery swing. Otherwise the 12–16% dry band repeatedly drops the latch.
+      if (inkFrac < arch.minPaintInk && (!ctx.dryRefillReady || (wantMove && dryRefillLaneAhead(brain, G, actor, move)))) {
+        it.fire = false;
+        it.squid = false;
+        return null;
+      }
       // Sliding off the refill lane used to clear the Octobrush recovery
       // latch. Below the entry threshold that caused a no-action loop:
       // re-enter recovery on dry ground, immediately abandon it, repeat.

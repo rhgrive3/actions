@@ -13,6 +13,7 @@
 // - Respects ctx.rankedMode / ctx.suppressStrafe / ctx.preserveAim / ctx.forcePaintLatch
 
 import { getWeaponTurfOverride } from './bot-ai-weapon-turf-overrides.mjs';
+import { catalogDualiesTurret } from './catalog-dualies-motion.mjs';
 
 const _trackBProfileCache = new WeakMap();
 
@@ -283,6 +284,13 @@ export function applyDualiesTurfPaint(brain, G, actor, dt, move, wantMove, baseY
     return null;
   }
 
+  // A moving bot can leave turret stance well before its 2 s budget.
+  // Return it to ordinary paint control instead of overriding travel/fire.
+  if (profile.isGaen && brain._gaenTurretT > 0 &&
+      !wr?.catalogState?.roll && !catalogDualiesTurret(wr?.catalogState) && inkFrac > .20) {
+    brain._gaenTurretT = 0;
+  }
+
   // Gaen FF GA-4 active turret maintenance / exit
   if (profile.isGaen && (brain._gaenTurretT || 0) > 0) {
     brain._gaenTurretT = Math.max(0, brain._gaenTurretT - safeDt);
@@ -299,6 +307,12 @@ export function applyDualiesTurfPaint(brain, G, actor, dt, move, wantMove, baseY
       if (actor.groundTeam === 1 && !brain._coolerPickupPending) {
         it.squid = true;
       }
+      return null;
+    }
+    // The lane may have been covered by allies during the slide.
+    if (!validated || !ctx?.wantPaintNow) {
+      brain._gaenTurretT = 0;
+      it.fire = false;
       return null;
     }
     it.fire = true;
