@@ -1767,7 +1767,7 @@ test('composed shooter turns actual shots into new turf on either flank without 
     shots.push({ yaw: p.owner.aimYaw, trajectory: Math.atan2(p.vel.x, p.vel.z) });
     return push.call(this, p);
   };
-  for (const [side, distance, color, wall, realCharacter] of [[1, 4, 2], [-1, 4, 0], [1, 25, 2], [1, 4, 2, 0.25], [1, 4, 2, 0.65], [1, 4, 2, 5], [1, 4, 2, 0.35, true], [1, 4, 2, 0.65, true]]) {
+  for (const [side, distance, color, wall, realCharacter] of [[1, 4, 2], [-1, 4, 0], [1, 25, 2], [1, 4, 2, 0.25], [1, 4, 2, 0.65], [1, 4, 2, 5], [1, 4, 2, 0.35, true], [1, 4, 2, 0.42, true], [1, 4, 2, 0.65, true]]) {
     if (wall) {
       G.level = new f.Level({ bounds: { minX: -25, maxX: 25, minZ: -15, maxZ: 45 },
         spawnPads: [[-20, 0, -10], [20, 0, 40]], spawnBarrier: 0, half: [],

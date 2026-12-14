@@ -917,14 +917,17 @@ function flankShotClear(brain, G, actor, yaw, pitch) {
   return clear;
 }
 
-// Character.getMuzzle returns a squid head while submerged. Predict the
-// humanoid fallback muzzle before interrupting travel, then check the actual
-// weapon rig again at admission. Fixtures with pose-independent muzzles keep
-// their exact current muzzle rather than inventing a Character pose.
+// The real Character's submerged pose has no usable gun muzzle. Its
+// eventual shot origin is uncertain, so only the eye-ray gate is authoritative
+// until emergence. Fixtures without a Character.form keep their supplied muzzle.
 function flankMuzzlePreviewClear(G, actor, distance) {
   const form = actor.character?.form;
-  return G.projectiles?.botFlankHeadClear?.(actor, distance,
-    typeof form === 'string' && form !== 'kid') !== false;
+  if (typeof form === 'string' && form !== 'kid') {
+    // A rejected real shot must not cause repeated pop-outs on the same lane.
+    const brain = actor.bot;
+    return !brain || !(brain.t < (brain._turfFlankRetryAt ?? -Infinity));
+  }
+  return G.projectiles?.botFlankHeadClear?.(actor, distance) !== false;
 }
 
 // The aim spring runs after the paint decision, so recheck its final direction

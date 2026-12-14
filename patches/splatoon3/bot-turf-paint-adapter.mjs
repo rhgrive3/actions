@@ -216,7 +216,7 @@ export function adaptBotFlankEmission(rel, code, replaceOnce) {
   // integrator and terrain collision as the emitted shot. No random numbers,
   // ink payment, target-actor reads, projectiles or presentation side effects.
   botFlankHeadSupported(a) { return !!profileFor(a.weapon); }
-  botFlankHeadClear(a, distance, previewHumanoid = false) {
+  botFlankHeadClear(a, distance) {
     const w=a.weapon, runner=a.weaponRunner;
     if (!Number.isFinite(distance) || distance<=0 || !w) return false;
     const dualies=w.kind==='dualies'||w.catalogRecord?.family==='dualies';
@@ -229,12 +229,7 @@ export function adaptBotFlankEmission(rel, code, replaceOnce) {
     const p=_flankPreview, minFloorDistance=Math.max(0,distance-2.2);
     // Check both hands: the runner may emit several alternating rounds in a tick.
     for(let hand=0;hand<(dualies?2:1);hand++){
-      // While the real Character is submerged its rig exposes the squid head.
-      // Preview the existing native humanoid fallback muzzle (no pose mutation).
-      // At actual admission, both real weapon muzzles are checked as before.
-      const m=previewHumanoid?p.pos.copy(a.pos).addScaledVector(a.aimDir,.3)
-        :dualies?this._muzzleHand(a,hand,p.pos):this._muzzle(a,p.pos);
-      if(previewHumanoid)m.y+=1.05;
+      const m=dualies?this._muzzleHand(a,hand,p.pos):this._muzzle(a,p.pos);
       const target=dualies?fidelityDualiesAimTarget(this,a,m,hand):a.aimPoint;
       const dir=this._aimFrom(a,m,_flankDir,target);
       const plan=dualies?fidelityDualiesLaunchPlan(this,a,w,m,target,dir):null;
@@ -261,7 +256,7 @@ export function adaptBotFlankEmission(rel, code, replaceOnce) {
 
   fireShooter(a, w, spreadDeg) {`, 'flank projectile forecast');
   } else if (rel === 'src/game/actor.js') {
-    code = replaceOnce(code, "    this.weaponRunner.update(dt, { fire, firePressed: pressed, sub: intent.sub && !isSquid, subReleased: subReleased && !isSquid });", "    // Only opportunistic side-paint inputs are subject to this pre-payment gate.\n    // Movement and aim are now final for this tick, including actual muzzle pose.\n    const flankBot = !this.remote && this.bot?.a === this ? this.bot : null;\n    const currentFlankDistance = intent.fire && flankBot && Number.isFinite(flankBot._turfFlankEmitT) &&\n        flankBot._turfFlankEmitT === flankBot.t && flankBot.mode === 'paint' ? flankBot._turfFlankDistance : null;\n    const flankDistance = intent.fire ? currentFlankDistance : this._s3FlankBufferedDistance;\n    if (fire && Number.isFinite(flankDistance) &&\n        (currentFlankDistance !== flankDistance || G.projectiles.botFlankHeadClear?.(this, flankDistance) === false)) {\n      fire = pressed = intent.fire = false;\n      this.fireBuffer = 0;\n    }\n    this._s3FlankBufferedDistance = this.fireBuffer > 0 && Number.isFinite(flankDistance) ? flankDistance : null;\n    this.weaponRunner.s3InputFlankDistance = currentFlankDistance;\n    this.weaponRunner.update(dt, { fire, firePressed: pressed, sub: intent.sub && !isSquid, subReleased: subReleased && !isSquid });", 'flank pre-payment gate');
+    code = replaceOnce(code, "    this.weaponRunner.update(dt, { fire, firePressed: pressed, sub: intent.sub && !isSquid, subReleased: subReleased && !isSquid });", "    // Only opportunistic side-paint inputs are subject to this pre-payment gate.\n    // Movement and aim are now final for this tick, including actual muzzle pose.\n    const flankBot = !this.remote && this.bot?.a === this ? this.bot : null;\n    const currentFlankDistance = intent.fire && flankBot && Number.isFinite(flankBot._turfFlankEmitT) &&\n        flankBot._turfFlankEmitT === flankBot.t && flankBot.mode === 'paint' ? flankBot._turfFlankDistance : null;\n    const flankDistance = intent.fire ? currentFlankDistance : this._s3FlankBufferedDistance;\n    if (fire && Number.isFinite(flankDistance) &&\n        (currentFlankDistance !== flankDistance || G.projectiles.botFlankHeadClear?.(this, flankDistance) === false)) {\n      if (flankBot && Number.isFinite(currentFlankDistance)) {\n        flankBot._turfFlankRetryAt = flankBot.t + 0.75;\n        if (this.groundTeam === 1 && !intent.sub && !intent.special && !intent.jump) {\n          intent.squid = true;\n          if (this._s3BotForm) { this._s3BotForm.squid = true; this._s3BotForm.t = 0; }\n        }\n      }\n      fire = pressed = intent.fire = false;\n      this.fireBuffer = 0;\n    }\n    this._s3FlankBufferedDistance = this.fireBuffer > 0 && Number.isFinite(flankDistance) ? flankDistance : null;\n    this.weaponRunner.s3InputFlankDistance = intent.fire ? currentFlankDistance : null;\n    this.weaponRunner.update(dt, { fire, firePressed: pressed, sub: intent.sub && !isSquid, subReleased: subReleased && !isSquid });", 'flank pre-payment gate');
   }
   return code;
 }
