@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { makeBotSpecialFixture } from './bot-special-fixture.mjs';
 import { stabilizeBotForm } from '../runtime/bot-form-stability.mjs';
+import { applyStringerTurfPaint } from '../runtime/bot-ai-stringer.mjs';
 import { botSafeRankedFire, botMinSafeInkFrac } from '../runtime/bot-turf-paint.mjs';
 
 test('ranked tower: a partially paid draw still reaches the planned swing or volley before refilling', async () => {
@@ -137,18 +138,26 @@ test('ranked zones retain a funded long draw below the new-shot ink threshold', 
   }
 });
 
-test('ranked zones keep paid short Wellstring and LACT volleys short below the start floor', async () => {
+test('ranked zones preserve the admitted short paint plan and count each Stringer volley once', async () => {
   const f = await makeBotSpecialFixture(), { G } = f;
-  for (const hz of [30, 60, 120]) for (const id of ['s3-stringer-explosion', 's3-stringer-short']) {
+  for (const hz of [30, 60, 120]) for (const id of ['s3-stringer-explosion', 's3-stringer-short', 's3-stringer-normal']) {
     G.actors.length = 0; G.projectiles.clear(); f.rounds.length = 0; G.time = 0;
     const a = f.make(f.WEAPONS[id].special, 0, [0, 0, 0], id), b = f.brain(a);
     a.nid = '0:0'; a.special = 0; a.ink = a.weapon.inkFull + 3;
     const dt = 1 / hz, wr = a.weaponRunner, label = id + ' ' + hz;
-    a.intent.fire = true;
+    // Admit the shot through the actual weapon paint controller, not a
+    // manually injected trigger or a manufactured short-plan latch.
+    if (id === 's3-stringer-normal') a.ink = 11.4;
+    b._stringerPaintShotIdx = 0;
+    b._stringerLowPaintRun = 0;
+    b._stringerTileT = .5;
+    b._stringerTileDir = 1;
+    applyStringerTurfPaint(b, G, a, dt, a.intent.move, true, 0, a.ink / 100,
+      { needPaint: true, pitchReady: true, wantPaintNow: true });
+    assert.equal(a.intent.fire, true, label + ': paint admission');
+    assert.equal(b._stringerPaintShort, true, label + ': short paint plan');
     for (let i = 0; i < hz && (!wr.charging || a.ink / 100 > botMinSafeInkFrac(a.weapon)); i++) a.update(dt);
     assert.ok(wr.charging && wr.catalogState.paid > 0 && a.ink / 100 <= botMinSafeInkFrac(a.weapon), label);
-    // The weapon paint controller selected the short volley before payment.
-    if (id === 's3-stringer-explosion') b._stringerFullCommit = false;
     const row = { id: '0:0', team: 0, alive: true, grounded: true, pos: [0, 0, 0] };
     G.match.mode = 'zones';
     const ranked = G.match.ranked = { mode: 'zones', stage: {}, frame: { actors: [row], inputs: {} },
@@ -162,6 +171,11 @@ test('ranked zones keep paid short Wellstring and LACT volleys short below the s
     }
     assert.equal(f.rounds.length, id === 's3-stringer-explosion' ? 5 : 3, label + ': exactly one funded volley');
     assert.ok(released !== null && released <= .25, label + ': short release, got ' + released);
+    assert.equal(b._stringerPaintShotIdx, 1, label + ': exactly one paint count');
+    if (id === 's3-stringer-explosion') {
+      assert.equal(b._stringerLowPaintRun, 1, label + ': exactly one short volley');
+      assert.ok(b._stringerTileT >= .5 && b._stringerTileT <= 1, label + ': at most one forward tile advance');
+    }
     assert.ok(a.ink > 2, label + ': remaining reserve');
   }
 });

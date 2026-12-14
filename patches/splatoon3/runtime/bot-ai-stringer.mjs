@@ -58,6 +58,7 @@ function resetStringerTransientState(brain) {
   brain._stringerJumpCd = 0;
   brain._stringerLowPaintRun = 0;
   brain._stringerFullCommit = null;
+  brain._stringerPaintShort = null;
   brain._stringerTileT = 0.5;
   brain._stringerTileDir = 1;
   brain._stringerTurfPitchBias = 0;
@@ -492,6 +493,7 @@ export function applyStringerTurfPaint(brain, G, actor, dt, move, wantMove, base
       brain._stringerHoldT = 0;
       brain._stringerPitchHoldT = 0;
       brain._stringerFullCommit = null;
+      brain._stringerPaintShort = null;
       brain._stringerTurfPitchBias = 0;
     }
     return null;
@@ -503,6 +505,7 @@ export function applyStringerTurfPaint(brain, G, actor, dt, move, wantMove, base
       brain._stringerHoldT = 0;
       brain._stringerPitchHoldT = 0;
       brain._stringerFullCommit = null;
+      brain._stringerPaintShort = null;
       brain._stringerTurfPitchBias = 0;
     }
     return null;
@@ -513,6 +516,7 @@ export function applyStringerTurfPaint(brain, G, actor, dt, move, wantMove, base
   const curCharge = finite(wr.charge, 0);
   const w = actor.weapon;
   const archetype = classifyStringerArchetype(w);
+  if (brain && !wr.charging && !wr.catalogState?.pending) brain._stringerPaintShort = null;
   const cache = ctx.cache ?? brain?._turfMultiCache;
   const seed = resolveStringerSeed(brain, actor);
   const shotIdx = brain?._stringerPaintShotIdx || 0;
@@ -662,7 +666,10 @@ export function applyStringerTurfPaint(brain, G, actor, dt, move, wantMove, base
   } else if (wantPaintNow && (wr.cooldown || 0) <= 1e-6) {
     it.fire = true;
     it.squid = false;
-    if (brain) brain._stringerPitchHoldT = 0;
+    if (brain) {
+      brain._stringerPitchHoldT = 0;
+      brain._stringerPaintShort = !useWellstringFullSweep;
+    }
   } else if (brain) {
     brain._stringerPitchHoldT = 0;
   }
@@ -782,6 +789,7 @@ export function applyStringerCombat(brain, G, actor, dt, move, ctx = EMPTY_CTX) 
     return null;
   }
 
+  if (brain && !wr.charging) brain._stringerPaintShort = null;
   const w = actor.weapon;
   const archetype = classifyStringerArchetype(w);
   const defaultRange = archetype === 'short' ? 15 : archetype === 'explosion' ? 23 : 25;

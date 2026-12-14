@@ -557,7 +557,29 @@ function rankedSwimTopSpeed(a, PLAYER) {
   return finite(PLAYER?.swimSpeed, 11.8) * mul;
 }
 
-function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, teamPlan) {
+// The native pass is speculative if Layer 2 takes ownership. Save only
+// Stringer paint state; leave perception, route selection and emergency
+// actions with the native controller. Reuse the per-brain scratch.
+const STRINGER_PAINT_FIELDS = Object.freeze([
+  '_stringerFullCommit', '_stringerPaintShort', '_stringerPaintShotIdx',
+  '_stringerLowPaintRun', '_stringerTileT', '_stringerTileDir',
+  '_stringerPitchHoldT', '_stringerTurfPitchBias', 'sweep',
+]);
+function saveRankedStringerPaint(brain, actor) {
+  if (botRawWeaponFamily(actor.weapon, actor.weapon?.behaviorKind || actor.weapon?.kind) !== 'stringer') return null;
+  const state = brain._rankedStringerPaintScratch || (brain._rankedStringerPaintScratch = []);
+  for (let i = 0; i < STRINGER_PAINT_FIELDS.length; i++) state[i] = brain[STRINGER_PAINT_FIELDS[i]];
+  state.life = actor.netLife;
+  state.paintLife = brain._stringerLife;
+  return state;
+}
+function restoreRankedStringerPaint(brain, actor, state) {
+  if (!state || state.life !== actor.netLife ||
+      (state.paintLife != null && state.paintLife !== actor.netLife)) return;
+  for (let i = 0; i < STRINGER_PAINT_FIELDS.length; i++) brain[STRINGER_PAINT_FIELDS[i]] = state[i];
+}
+
+function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, teamPlan, savedStringerPaint) {
   const a = brain.a, it = a.intent;
   // Native perception already decided this tick whether to shoot the enemy ink
   // underfoot (grounded on enemy ink, no visible enemy, not retreating, ink
@@ -1139,6 +1161,9 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, tea
     } else if (isLayer2) {
       const rawFam = botRawWeaponFamily(a.weapon, a.weapon?.behaviorKind || a.weapon?.kind || 'shooter');
       const paintProfile = botWeaponPaintProfile(a.weapon, rawFam);
+      if (rawFam === 'stringer' && !nativeFootPaint && !it.special && !it.sub && !a.weaponRunner?.aimingSub) {
+        restoreRankedStringerPaint(brain, a, savedStringerPaint);
+      }
       // Advance sweep phase in Ranked Layer 2 so aim never freezes on a single ray (RK-2)
       brain.sweep = (brain.sweep || 0) + dt * (rawFam === 'charger' ? 1.4 : 2.3);
       // RK-1: Prevent steep downward floor-look (-1.10 rad) when standing near zone goal.pos
@@ -1268,11 +1293,11 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, tea
       _rankedPaintOpts.preserveAim = false;
       _rankedPaintOpts.forcePaintLatch = action === 'paint' || clamCollectFire;
       let mechAim = null;
-      // An explicitly short Wellstring paint draw already has a weapon-specific
-      // release policy. Keep that policy even below the new-shot ink floor.
+      // Keep the admitted paint plan, including Tri-Stringer short taps.
+      // An inherited draw without a paint plan keeps generic long cadence.
       const stringerActor = a.weapon?.sourceMainActor || a.weapon?.catalogRecord?.sourceActor || a.weapon?.catalogRecord?.sourceMainActor;
       const shortStringerDraw = rawFam === 'stringer' && (
-        stringerActor === 'WeaponStringerShort' || a.weapon?.id === 's3-stringer-short' ||
+        brain._stringerPaintShort === true || stringerActor === 'WeaponStringerShort' || a.weapon?.id === 's3-stringer-short' ||
         (stringerActor === 'WeaponStringerExplosion' || a.weapon?.id === 's3-stringer-explosion') && brain._stringerFullCommit === false);
       if (finishPaidPaintDraw && !shortStringerDraw) {
         // Preserve the objective's stabilized aim; only the active paid draw
@@ -1621,11 +1646,7 @@ export function installRankedBots(api = {}) {
         && (carrier || preObjLocked || preHpFrac >= preRetreatHp || this._rankedRetreatBlockT > 0 || (actor.lastDamage ?? 99) >= 0.8);
     }
     this._rankedBlockNativeRetreat = blockNativeRetreat;
-    // The native paint pass may request release and clear its latch even
-    // when the ranked controller ultimately owns this same paid draw.
-    const savedStringerPaintCommit = actor.weaponRunner?.charging &&
-      actor.weaponRunner.catalogState?.paid > 0 &&
-      typeof this._stringerFullCommit === 'boolean' ? this._stringerFullCommit : null;
+    const savedStringerPaint = saveRankedStringerPaint(this, actor);
     let nativeTail = null;
     const hadOwnTail = Object.prototype.hasOwnProperty.call(this, '_tail');
     const oldTail = this._tail;
@@ -1944,11 +1965,7 @@ export function installRankedBots(api = {}) {
     this._terrainFlipDecayTick = savedTerrainFlipDecayTick;
     if (actor.intent) actor.intent.jump = false;
     botCoverResetSteerState(this);
-    if (savedStringerPaintCommit !== null && actor.weaponRunner?.charging &&
-        !actor.intent?.sub && !actor.intent?.special && !actor.weaponRunner.aimingSub) {
-      this._stringerFullCommit = savedStringerPaintCommit;
-    }
-    if (!steerRanked(this, dt, goal, engine, frame, G, api.PLAYER, api.nativeTower, teamPlan) && nativeTail && typeof oldTail === 'function') {
+    if (!steerRanked(this, dt, goal, engine, frame, G, api.PLAYER, api.nativeTower, teamPlan, savedStringerPaint) && nativeTail && typeof oldTail === 'function') {
       const fbWb = _rkFlags.reachability && G?.level && nativeTail[1]
         && guardWaterEdgeVelocity(actor, nativeTail[1], G.level, finite(api.PLAYER?.fallDeathY, -1.5), { brain: this, nowT: Number.isFinite(this.t) ? this.t : finite(G?.time, 0) });
       if (fbWb) this._needJump = false;
