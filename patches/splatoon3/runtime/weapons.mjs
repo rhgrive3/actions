@@ -474,7 +474,7 @@ export function installWeapons(context, profile) {
     this.s3DualiesAccuracy = new DualiesAccuracy(profile.weaponsFidelityCompletion?.weapons?.dualies?.WeaponParam);
     this.s3ShooterMoveRemaining = 0;
     this.s3SwimFireQueued = false; this.s3SwimFireRemaining = 0; this.s3PostFireLockActive = false;
-    this.s3SwimFlankDistance = this.s3FirstFlankDistance = null;
+    this.s3InputFlankDistance = this.s3SwimFlankDistance = this.s3FirstFlankDistance = null;
     this.s3WasSquid = this.a?.form === 'squid'; this.s3WasGrounded = !!this.a?.grounded; this.s3JumpSpreadAge = null;
     return result;
   };
@@ -590,6 +590,9 @@ export function installWeapons(context, profile) {
   const runnerUpdate = WeaponRunner.prototype.update;
   WeaponRunner.prototype.update = function (dt, input) {
     const weapon = this.a.weapon;
+    const flankDistance = this.s3InputFlankDistance;
+    this.s3InputFlankDistance = null;
+    if (this.a.isBot && Number.isFinite(flankDistance)) input = { ...input, flankPaintDistance: flankDistance };
     if (weapon.kind === 'shooter') this.s3ShooterMoveRemaining = shooterMovementRemaining(this.s3ShooterMoveRemaining, dt);
     if (weapon?.kind === 'blaster') this.s3BlasterMoveRemaining = Math.max(0, (this.s3BlasterMoveRemaining || 0) - dt);
     else this.s3BlasterMoveRemaining = 0;
@@ -722,7 +725,7 @@ export function installWeapons(context, profile) {
     this.s3ShooterStreamActive = false; this.s3ShooterInterruptSub = 0; this.s3ShooterInterruptSquid = 0;
     this.s3ShooterInterruptJustArmed = false; this.s3ShooterCancelMain = false;
     this.s3SwimFireQueued = false; this.s3SwimFireRemaining = 0;
-    this.s3SwimFlankDistance = this.s3FirstFlankDistance = null;
+    this.s3InputFlankDistance = this.s3SwimFlankDistance = this.s3FirstFlankDistance = null;
     this.s3BlasterWindup = 0; this.s3BlasterFromSwim = false;
     this.s3SplatlingStartup = 0; this.s3SplatlingEmerging = false; this.s3SplatlingEmergeT = 0; this.s3SplatlingHeld = false;
     if (!this.s3SloshRecovery) this.slosh = -1;
