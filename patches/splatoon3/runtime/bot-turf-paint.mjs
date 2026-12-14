@@ -926,7 +926,7 @@ function flankShotClear(brain, G, actor, yaw, pitch) {
 // The aim spring runs after the paint decision, so recheck its final direction
 // before a side-only shot is handed to the weapon runner.
 export function botValidateFlankShot(brain, G, actor) {
-  if (!brain._turfFlankShot || brain.mode !== 'paint' || !actor.intent.fire) return;
+  if (!brain._turfFlankShot || brain._turfFlankShotT !== brain.t || brain.mode !== 'paint' || !actor.intent.fire) return;
   brain._turfFlankShot = false;
   if (!flankShotClear(brain, G, actor, actor.aimYaw, actor.aimPitch)) actor.intent.fire = false;
 }
@@ -1226,6 +1226,7 @@ export function botEvaluateTurfPaint(brain, G, actor, move, wantMove, baseYaw, a
         if (brain.t - cache.lastSampleT >= 0.18) return false;
         const clear = flankShotClear(brain, G, actor, brain.aimYaw, brain.aimPitch);
         brain._turfFlankShot = clear;
+        brain._turfFlankShotT = brain.t;
         return clear;
       }
     }

@@ -166,8 +166,6 @@ export function adaptBotTurfPaint(rel, code, replaceOnce) {
     'bot turf look-ahead progress and wall-slide'
   );
 
-  // Clear per-tick side-shot ownership even on paths that bypass turf evaluation.
-  code = replaceOnce(code, '    const it = a.intent;\n    if (!a.alive)', '    const it = a.intent; this._turfFlankShot = false;\n    if (!a.alive)', 'reset side shot ownership');
   code = replaceOnce(code, '    // ---------------- smooth the move command:', '    botValidateFlankShot(this, G, a);\n    // ---------------- smooth the move command:', 'validate final side shot ray');
   // 8. Wire 2-mode critically-damped aim spring + smooth reversal slew + ledge-only stuck jump in _tail()
   code = replaceOnce(
