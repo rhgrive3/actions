@@ -538,7 +538,7 @@ export function applySplatanaTurfPaint(brain, G, actor, dt, move, wantMove, base
   if (rankedPending) {
     it.fire = false;
     it.squid = false;
-    if (ctx) ctx.holdKid = true;
+    if (ctx && !Object.isFrozen(ctx)) ctx.holdKid = true;
     if (preserveAim) return null;
     const out = st.aimOut;
     // Keep the desired angle (not the actual smoothed angle) so the normal

@@ -1480,7 +1480,8 @@ export function botApplyTurfPaintMechanics(brain, G, actor, dt, move, wantMove, 
   // Leave lower ink to the refill owner and never restart an active ink lock.
   _paintCtx.dryRefillBand = (rawFamily === 'brush' || rawFamily === 'roller') &&
     !_paintCtx.rankedMode && !_paintCtx.preserveAim && !brain.target && !coolerPending &&
-    actor.grounded === true && actor.groundTeam === 0 && !actor.ground?.grate && !it.jump &&
+    actor.grounded === true && actor.groundTeam === 0 && !actor.ground?.grate &&
+    !G?.level?.blocks?.[actor.ground?.block]?.rail && !it.jump &&
     inkFrac >= botRefillThresholds(actor.weapon, rawFamily).enterFrac;
   _paintCtx.dryRefillReady = _paintCtx.dryRefillBand &&
     actor.lastFire >= Math.max(actor.weapon?.inkRecoverStop || 0, actor.s3?.inkRecoverStop || 0);

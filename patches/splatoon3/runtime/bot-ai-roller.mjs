@@ -970,7 +970,7 @@ export function dryRefillLaneAhead(brain, G, actor, move) {
   const face = G?.level?.faces?.[g?.face], n = g?.normal;
   const speed = Math.hypot(move?.x, move?.z);
   if (brain.noProg > 0.35 || !physics?.raycast || !physics.groundProbe ||
-      !p?.clone || !g?.hit || !g.center || g.grate || !face || !G.paint?.sample ||
+      !p?.clone || !g?.hit || g.grate || G.level?.blocks?.[g.block]?.rail || !face || !G.paint?.sample ||
       !(speed > 0.1) || !(n?.y >= 0.68) || !Number.isFinite(g.y)) return false;
   const dx = move.x / speed, dz = move.z / speed;
   const rise = -(n.x * dx + n.z * dz) / n.y;
@@ -982,12 +982,16 @@ export function dryRefillLaneAhead(brain, G, actor, move) {
     dryLaneScratch.set(actor, scratch);
   }
   const { from, dir, wall, floor } = scratch;
-  // Probe the current support plane, not a horizontal slice through a ramp.
-  // Same face, center support and actual UV bounds prevent stepping across
-  // a ledge, onto a grate, or onto an unrelated stacked floor.
+  // Re-probe center support without letting an uphill ring sample replace it.
+  // Actual center coverage is still mandatory, so ring-only ledge support
+  // cannot masquerade as a continuous ramp.
+  physics.groundProbe(p.x, g.y, p.z, 0.4, 0.35, 0.24, floor, false, Infinity);
+  if (!floor.hit || !floor.center || floor.grate || floor.face !== g.face ||
+      !(floor.u > 0 && floor.u < face.su && floor.v > 0 && floor.v < face.sv)) return false;
+  const centerY = floor.y;
   for (let i = 1; i <= 2; i++) {
-    const step = i * 0.45, expectedY = g.y + rise * step;
-    physics.groundProbe(p.x + dx * step, expectedY, p.z + dz * step, 0.4, 0.35, 0.24, floor, false);
+    const step = i * 0.45, expectedY = centerY + rise * step;
+    physics.groundProbe(p.x + dx * step, expectedY, p.z + dz * step, 0.4, 0.35, 0.24, floor, false, Infinity);
     if (!floor.hit || !floor.center || floor.grate || floor.face !== g.face ||
         Math.abs(floor.y - expectedY) > 0.05 ||
         !(floor.u > 0 && floor.u < face.su && floor.v > 0 && floor.v < face.sv) ||
@@ -995,7 +999,7 @@ export function dryRefillLaneAhead(brain, G, actor, move) {
   }
   // Ray follows the slope at body height and includes rails/grates.
   from.copy(p);
-  from.y = g.y + 0.4;
+  from.y = centerY + 0.4;
   dir.set(dx, rise, dz).normalize();
   if (physics.raycast(from, dir, 0.90 * Math.hypot(1, rise), wall, false, null, true).hit) return false;
   return true;

@@ -859,3 +859,15 @@ test('m5-leak: #2092 turf falling-edge holdKid block is heavy-only (no leak to l
   const heavyCtx = runChargingReleaseTick('s3-saber-heavy', 'WeaponSaberHeavy');
   assert.equal(heavyCtx.holdKid, true, 'heavy splatana keeps #2092 falling-edge holdKid');
 });
+
+
+test('ranked pending Splatana accepts an immutable paint context', () => {
+  const a = makeSplatanaActor();
+  a.weaponRunner.catalogState.pending = {};
+  const ctx = Object.freeze({ rankedMode: true, rankedLayer: 2, currentWantYaw: .2, currentWantPitch: -.1 });
+  const out = applySplatanaTurfPaint({ t: 1 }, {}, a, 1 / 60, makeMove(), true, 0, .8, ctx);
+  assert.equal(a.intent.fire, false);
+  assert.equal(a.intent.squid, false);
+  assert.equal(out.wantYaw, .2);
+  assert.equal(out.wantPitch, -.1);
+});

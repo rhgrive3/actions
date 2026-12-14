@@ -137,11 +137,10 @@ test('ranked zones retain a funded long draw below the new-shot ink threshold', 
   }
 });
 
-test('ranked zones keep a paid short Wellstring volley short below the start floor', async () => {
+test('ranked zones keep paid short Wellstring and LACT volleys short below the start floor', async () => {
   const f = await makeBotSpecialFixture(), { G } = f;
-  for (const hz of [30, 60, 120]) {
+  for (const hz of [30, 60, 120]) for (const id of ['s3-stringer-explosion', 's3-stringer-short']) {
     G.actors.length = 0; G.projectiles.clear(); f.rounds.length = 0; G.time = 0;
-    const id = 's3-stringer-explosion';
     const a = f.make(f.WEAPONS[id].special, 0, [0, 0, 0], id), b = f.brain(a);
     a.nid = '0:0'; a.special = 0; a.ink = a.weapon.inkFull + 3;
     const dt = 1 / hz, wr = a.weaponRunner, label = id + ' ' + hz;
@@ -149,7 +148,7 @@ test('ranked zones keep a paid short Wellstring volley short below the start flo
     for (let i = 0; i < hz && (!wr.charging || a.ink / 100 > botMinSafeInkFrac(a.weapon)); i++) a.update(dt);
     assert.ok(wr.charging && wr.catalogState.paid > 0 && a.ink / 100 <= botMinSafeInkFrac(a.weapon), label);
     // The weapon paint controller selected the short volley before payment.
-    b._stringerFullCommit = false;
+    if (id === 's3-stringer-explosion') b._stringerFullCommit = false;
     const row = { id: '0:0', team: 0, alive: true, grounded: true, pos: [0, 0, 0] };
     G.match.mode = 'zones';
     const ranked = G.match.ranked = { mode: 'zones', stage: {}, frame: { actors: [row], inputs: {} },
@@ -161,7 +160,7 @@ test('ranked zones keep a paid short Wellstring volley short below the start flo
       if (wr.charging && !a.intent.fire && released === null) released = wr.charge;
       a.update(dt); G.projectiles.update(dt); G.paint.advanceSimulation(dt);
     }
-    assert.equal(f.rounds.length, 5, label + ': exactly one funded volley');
+    assert.equal(f.rounds.length, id === 's3-stringer-explosion' ? 5 : 3, label + ': exactly one funded volley');
     assert.ok(released !== null && released <= .25, label + ': short release, got ' + released);
     assert.ok(a.ink > 2, label + ': remaining reserve');
   }

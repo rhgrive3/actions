@@ -1270,9 +1270,11 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, tea
       let mechAim = null;
       // An explicitly short Wellstring paint draw already has a weapon-specific
       // release policy. Keep that policy even below the new-shot ink floor.
-      const shortWellstringDraw = rawFam === 'stringer' &&
-        brain._stringerFullCommit === false;
-      if (finishPaidPaintDraw && !shortWellstringDraw) {
+      const stringerActor = a.weapon?.sourceMainActor || a.weapon?.catalogRecord?.sourceActor || a.weapon?.catalogRecord?.sourceMainActor;
+      const shortStringerDraw = rawFam === 'stringer' && (
+        stringerActor === 'WeaponStringerShort' || a.weapon?.id === 's3-stringer-short' ||
+        (stringerActor === 'WeaponStringerExplosion' || a.weapon?.id === 's3-stringer-explosion') && brain._stringerFullCommit === false);
+      if (finishPaidPaintDraw && !shortStringerDraw) {
         // Preserve the objective's stabilized aim; only the active paid draw
         // borrows the Layer 1 release policy, never a new low-ink shot.
         botSafeRankedFire(brain, a, dt, inkFrac, move);

@@ -164,5 +164,11 @@ test('dry seam follows a walkable ramp in both directions and still rejects obst
     G.paint = { sample: () => 1 };
     const actor = { pos: p, ground, team: 0 };
     assert.equal(dryRefillLaneAhead({ noProg: 0 }, G, actor, new THREE.Vector3(0, 0, sign)), kind === 'clear', sign + ' ' + kind);
+    if (kind === 'clear') {
+      // A wider native footprint selects uphill ring support on this ramp.
+      G.physics.groundProbe(p.x, p.y, p.z, .4, .35, .4, ground, false);
+      assert.ok(ground.hit && !ground.center, 'native uphill ring support');
+      assert.equal(dryRefillLaneAhead({ noProg: 0 }, G, actor, new THREE.Vector3(0, 0, sign)), true);
+    }
   }
 });

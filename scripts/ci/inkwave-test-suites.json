@@ -201,7 +201,11 @@
           "patches/local-quality/tests/bot-weapon-territory.test.mjs",
           "patches/splatoon3/tests/bot-splatling-charge.test.mjs",
           "patches/splatoon3/tests/bot-special-support.test.mjs",
-          "patches/splatoon3/tests/bot-special-ai-fixes.test.mjs"
+          "patches/splatoon3/tests/bot-special-ai-fixes.test.mjs",
+          "patches/splatoon3/tests/bot-ranked-paid-draw.test.mjs",
+          "patches/splatoon3/tests/bot-heavy-dry-recovery.test.mjs",
+          "patches/splatoon3/tests/bot-bottle-mode.test.mjs",
+          "patches/splatoon3/tests/bot-ai-splatana.test.mjs"
         ]
       },
       {
