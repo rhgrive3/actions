@@ -212,9 +212,51 @@ export function adaptBotFlankEmission(rel, code, replaceOnce) {
   if (rel === 'src/game/weapons.js') {
     // Existing weapons fidelity adapter already installs advanceInkFrame and INK_LENGTH_SCALE.
     code = replaceOnce(code, "const _chargerPlanar = new THREE.Vector3();", "const _chargerPlanar = new THREE.Vector3();\nconst _flankPreview = {pos:new THREE.Vector3(),vel:new THREE.Vector3(),inkFrame:0,inkPhase:0,age:0};\nconst _flankPrev = new THREE.Vector3(), _flankDir = new THREE.Vector3();\nconst _flankHit = new Hit();", 'flank prediction scratch');
-    code = replaceOnce(code, "  fireShooter(a, w, spreadDeg) {", "  // AI-only nominal head forecast. Same current muzzle, correction, fixed-tick\n  // integrator and terrain collision as the emitted shot. No random numbers,\n  // ink payment, target-actor reads, projectiles or presentation side effects.\n  botFlankHeadSupported(a) { return !!profileFor(a.weapon); }\n  botFlankHeadClear(a, distance) {\n    const w=a.weapon, runner=a.weaponRunner;\n    if (!Number.isFinite(distance) || distance<=0 || !w) return false;\n    const dualies=w.kind==='dualies'||w.catalogRecord?.family==='dualies';\n    const profile=profileFor(w), charge=(runner?.charge||0)*(w.chargeTime||0);\n    // The additional optional side shot is admitted only for an exact source\n    // InkFlight profile. Other catalog ballistic families retain baseline paint.\n    if (!profile) return false;\n    const speed=launchSpeed(profile,charge);\n    if (!(speed>0)) return false;\n    const p=_flankPreview, minFloorDistance=Math.max(0,distance-2.2);\n    // Check both hands: the runner may emit several alternating rounds in a tick.\n    for(let hand=0;hand<(dualies?2:1);hand++){\n      const m=dualies?this._muzzleHand(a,hand,p.pos):this._muzzle(a,p.pos);\n      const target=dualies?fidelityDualiesAimTarget(this,a,m,hand):a.aimPoint;\n      const dir=this._aimFrom(a,m,_flankDir,target);\n      const plan=dualies?fidelityDualiesLaunchPlan(this,a,w,m,target,dir):null;\n      if(!plan) correctInkAim(profile,m,dir,target,speed,Math.min(w.range,referenceReach(profile,charge)));\n      p.vel.copy(dir).multiplyScalar(plan?.speed??speed);p.inkFrame=p.inkPhase=p.age=0;\n      let reached=false;\n      for(let i=0;i<180;i++){\n        _flankPrev.copy(p.pos);\n        advanceInkFrame(p,profile);\n        const hit=this.inkFlight.world(_flankPrev,p.pos,profile.collision.field*INK_LENGTH_SCALE,_flankHit);\n        if(hit.hit){\n          // Landing on walkable floor in the sampled patch is desirable;\n          // an intervening wall or early floor landing is not.\n          reached=hit.normal.y>.65&&Math.hypot(hit.point.x-a.pos.x,hit.point.z-a.pos.z)>=minFloorDistance;\n          break;\n        }\n        if(Math.hypot(p.pos.x-a.pos.x,p.pos.z-a.pos.z)>=distance){reached=true;break;}\n        if(p.pos.y<PLAYER.waterY-1.8)break;\n      }\n      if(!reached)return false;\n    }\n    return true;\n  }\n\n  fireShooter(a, w, spreadDeg) {", 'flank projectile forecast');
+    code = replaceOnce(code, "  fireShooter(a, w, spreadDeg) {", `  // AI-only nominal head forecast. Same current muzzle, correction, fixed-tick
+  // integrator and terrain collision as the emitted shot. No random numbers,
+  // ink payment, target-actor reads, projectiles or presentation side effects.
+  botFlankHeadSupported(a) { return !!profileFor(a.weapon); }
+  botFlankHeadClear(a, distance) {
+    const w=a.weapon, runner=a.weaponRunner;
+    if (!Number.isFinite(distance) || distance<=0 || !w) return false;
+    const dualies=w.kind==='dualies'||w.catalogRecord?.family==='dualies';
+    const profile=profileFor(w), charge=(runner?.charge||0)*(w.chargeTime||0);
+    // The additional optional side shot is admitted only for an exact source
+    // InkFlight profile. Other catalog ballistic families retain baseline paint.
+    if (!profile) return false;
+    const speed=launchSpeed(profile,charge);
+    if (!(speed>0)) return false;
+    const p=_flankPreview, minFloorDistance=Math.max(0,distance-2.2);
+    // Check both hands: the runner may emit several alternating rounds in a tick.
+    for(let hand=0;hand<(dualies?2:1);hand++){
+      const m=dualies?this._muzzleHand(a,hand,p.pos):this._muzzle(a,p.pos);
+      const target=dualies?fidelityDualiesAimTarget(this,a,m,hand):a.aimPoint;
+      const dir=this._aimFrom(a,m,_flankDir,target);
+      const plan=dualies?fidelityDualiesLaunchPlan(this,a,w,m,target,dir):null;
+      if(!plan) correctInkAim(profile,m,dir,target,speed,Math.min(w.range,referenceReach(profile,charge)));
+      p.vel.copy(dir).multiplyScalar(plan?.speed??speed);p.inkFrame=p.inkPhase=p.age=0;
+      let reached=false;
+      for(let i=0;i<180;i++){
+        _flankPrev.copy(p.pos);
+        advanceInkFrame(p,profile);
+        const hit=this.inkFlight.world(_flankPrev,p.pos,profile.collision.field*INK_LENGTH_SCALE,_flankHit);
+        if(hit.hit){
+          // Landing on walkable floor in the sampled patch is desirable;
+          // an intervening wall or early floor landing is not.
+          reached=hit.normal.y>.65&&Math.hypot(hit.point.x-a.pos.x,hit.point.z-a.pos.z)>=minFloorDistance;
+          break;
+        }
+        if(Math.hypot(p.pos.x-a.pos.x,p.pos.z-a.pos.z)>=distance){reached=true;break;}
+        if(p.pos.y<PLAYER.waterY-1.8)break;
+      }
+      if(!reached)return false;
+    }
+    return true;
+  }
+
+  fireShooter(a, w, spreadDeg) {`, 'flank projectile forecast');
   } else if (rel === 'src/game/actor.js') {
-    code = replaceOnce(code, "    this.weaponRunner.update(dt, { fire, firePressed: pressed, sub: intent.sub && !isSquid, subReleased: subReleased && !isSquid });", "    // Only opportunistic side-paint inputs are subject to this pre-payment gate.\n    // Movement and aim are now final for this tick, including actual muzzle pose.\n    const flankBot = this.isBot && this.bot;\n    const flankDistance = intent.fire ? (flankBot && Number.isFinite(flankBot._turfFlankEmitT) &&\n        flankBot._turfFlankEmitT === flankBot.t && flankBot.mode === 'paint' ? flankBot._turfFlankDistance : null)\n        : this._s3FlankBufferedDistance;\n    if (fire && Number.isFinite(flankDistance) &&\n        G.projectiles.botFlankHeadClear?.(this, flankDistance) === false) {\n      fire = pressed = intent.fire = false;\n      this.fireBuffer = 0;\n    }\n    this._s3FlankBufferedDistance = this.fireBuffer > 0 && Number.isFinite(flankDistance) ? flankDistance : null;\n    this.weaponRunner.s3InputFlankDistance = flankDistance;\n    this.weaponRunner.update(dt, { fire, firePressed: pressed, sub: intent.sub && !isSquid, subReleased: subReleased && !isSquid });", 'flank pre-payment gate');
+    code = replaceOnce(code, "    this.weaponRunner.update(dt, { fire, firePressed: pressed, sub: intent.sub && !isSquid, subReleased: subReleased && !isSquid });", "    // Only opportunistic side-paint inputs are subject to this pre-payment gate.\n    // Movement and aim are now final for this tick, including actual muzzle pose.\n    const flankBot = !this.remote && this.bot?.a === this ? this.bot : null;\n    const currentFlankDistance = intent.fire && flankBot && Number.isFinite(flankBot._turfFlankEmitT) &&\n        flankBot._turfFlankEmitT === flankBot.t && flankBot.mode === 'paint' ? flankBot._turfFlankDistance : null;\n    const flankDistance = intent.fire ? currentFlankDistance : this._s3FlankBufferedDistance;\n    if (fire && Number.isFinite(flankDistance) &&\n        (currentFlankDistance !== flankDistance || G.projectiles.botFlankHeadClear?.(this, flankDistance) === false)) {\n      fire = pressed = intent.fire = false;\n      this.fireBuffer = 0;\n    }\n    this._s3FlankBufferedDistance = this.fireBuffer > 0 && Number.isFinite(flankDistance) ? flankDistance : null;\n    this.weaponRunner.s3InputFlankDistance = currentFlankDistance;\n    this.weaponRunner.update(dt, { fire, firePressed: pressed, sub: intent.sub && !isSquid, subReleased: subReleased && !isSquid });", 'flank pre-payment gate');
   }
   return code;
 }

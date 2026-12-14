@@ -1816,12 +1816,17 @@ test('delayed shooter flank reservations recheck before payment without cancelli
   const original = G.projectiles.botFlankHeadClear;
   let shots = 0;
   const fire = G.projectiles.fireShooter;
-  G.projectiles.botFlankHeadClear = () => false;
+  let clear = false;
+  G.projectiles.botFlankHeadClear = () => clear;
   G.projectiles.fireShooter = function (...args) { shots++; return fire.apply(this, args); };
   try {
-    for (const hz of [30, 60, 120]) for (const tagged of [true, false]) for (const phase of ['swim', 'first']) {
+    for (const hz of [30, 60, 120]) for (const phase of ['swim', 'first']) for (const autopilot of [false, true]) for (const scenario of ['ordinary', 'blocked', 'demand-lost', 'valid']) {
+      const tagged = scenario !== 'ordinary';
+      clear = scenario !== 'blocked';
       G.actors.length = 0; G.projectiles.clear(); shots = 0;
       const actor = f.make('trizooka', 0, [0, 0, 0], 'shooter');
+      f.brain(actor);
+      actor.isBot = !autopilot; actor.isLocal = autopilot;
       const runner = actor.weaponRunner, dt = 1 / hz, ink = actor.ink;
       actor.intent.fire = false; actor.kidT = 99;
       const distance = tagged ? 4 : null;
@@ -1832,9 +1837,13 @@ test('delayed shooter flank reservations recheck before payment without cancelli
         runner.s3ShooterPendingFirst = true; runner.s3ShooterFirstRemaining = dt;
         runner.s3FirstFlankDistance = distance;
       }
-      for (let i = 0; i < hz; i++) runner.update(dt, {fire:false, firePressed:false, sub:false, subReleased:false});
-      assert.equal(shots, tagged ? 0 : 1, phase + ' at ' + hz + ' Hz');
-      assert.equal(actor.ink < ink, !tagged, 'only the ordinary reservation may pay ink');
+      for (let i = 0; i < hz; i++) {
+        runner.s3InputFlankDistance = scenario === 'valid' || scenario === 'blocked' ? 4 : null;
+        runner.update(dt, {fire:false, firePressed:false, sub:false, subReleased:false});
+      }
+      const allowed = scenario === 'ordinary' || scenario === 'valid';
+      assert.equal(shots, allowed ? 1 : 0, phase + ' at ' + hz + ' Hz ' + scenario + ' autopilot=' + autopilot);
+      assert.equal(actor.ink < ink, allowed, 'only a currently authorized or ordinary reservation may pay ink');
     }
   } finally { G.projectiles.botFlankHeadClear = original; G.projectiles.fireShooter = fire; }
 });
