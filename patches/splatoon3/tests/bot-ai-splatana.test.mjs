@@ -816,18 +816,18 @@ test('m5-leak: #2092 turf falling-edge holdKid block is heavy-only (no leak to l
 
 test('Drive Wiper strafes through charge and follow-up instead of pushing into return fire', () => {
   for (const dt of [1 / 30, 1 / 60, 1 / 120]) {
-    const run = ({ dist = 10, id = 's3-saber-lite', groundTeam = 1, charging = false,
-      lastDamage = 1, combo = false, inkFrac = 0.8 } = {}) => {
-      const actor = makeSplatanaActor(id, 'WeaponSaberLite', { groundTeam, lastDamage });
+    const run = ({ dist = 10, id = 's3-saber-lite', sourceMainActor = 'WeaponSaberLite',
+      groundTeam = 1, charging = false, lastDamage = 1, combo = false, inkFrac = 0.8 } = {}) => {
+      const actor = makeSplatanaActor(id, sourceMainActor, { groundTeam, lastDamage });
       Object.assign(actor.weaponRunner, { charging, charge: charging ? 0.6 : 0 });
       const brain = { t: 1, react: 0, bombCd: 10, seeTimer: 1.2 };
       if (combo) {
-        applySplatanaCombat(brain, {}, actor, dt, makeMove(), makeCombatCtx({ dist, dz: dist, range: 13, inkFrac }));
+        applySplatanaCombat(brain, {}, actor, dt, makeMove(), makeCombatCtx({ dist, dz: dist, range: actor.weapon.range, inkFrac }));
         Object.assign(brain._splatanaAI, { plan: 'charge_slash', comboFollowupT: 0.6,
           comboSlashesLeft: 2, chargeHoldT: 0, wasCharging: false, lastCharge: 0 });
       }
       const move = makeMove();
-      applySplatanaCombat(brain, {}, actor, dt, move, makeCombatCtx({ dist, dz: dist, range: 13, inkFrac }));
+      applySplatanaCombat(brain, {}, actor, dt, move, makeCombatCtx({ dist, dz: dist, range: actor.weapon.range, inkFrac }));
       return { actor, move, plan: brain._splatanaAI.plan };
     };
 
@@ -852,8 +852,9 @@ test('Drive Wiper strafes through charge and follow-up instead of pushing into r
       assert.ok(run({...options,inkFrac:0.2}).move.z <= 0, 'low ink does not bypass forward suppression');
     }
     assert.ok(run({ dist: 9 }).move.z >= 0.4, 'safe friendly-ink entry unchanged');
-    assert.ok(run({ id: 's3-saber-lite-02', charging: true }).move.z > 0,
-      'other kits keep their authored movement');
+    const stamper = run({ id: 's3-saber-normal', sourceMainActor: 'WeaponSaberNormal', dist: 14.5, charging: true });
+    assert.equal(stamper.plan, 'charge_slash');
+    assert.ok(stamper.move.z > 0, 'Stamper keeps its authored forward spacing during charge');
     assert.ok(run({ dist: 4, charging: true }).move.z > 0.95,
       'a deliberate lethal step at close range is unchanged');
   }
@@ -883,4 +884,34 @@ test('Drive Wiper preserves a held vertical reservation instead of replaying a s
   brain.seeTimer=1.2;actor.weapon.id='s3-saber-normal';actor.weapon.sourceMainActor='WeaponSaberNormal';
   applySplatanaCombat(brain,{},actor,1/60,makeMove(),ctx);
   assert.equal(actor.intent.fire,false,'other weapon retains existing behavior');
+});
+
+test('Drive retains ownership of a queued vertical through a horizontal plan until sight is lost', () => {
+  for (const dt of [1 / 30, 1 / 60, 1 / 120]) {
+    for (const prior of [null, { held: false }]) {
+      const actor = makeSplatanaActor('s3-saber-lite', 'WeaponSaberLite', { isBot: true });
+      const wr = actor.weaponRunner;
+      const cs = wr.catalogState;
+      wr.cooldown = 10 / 60;
+      cs.pending = true;
+      cs.saberReserve = prior;
+      const brain = { react: 0, seeTimer: 1.2, _perception: { visible: true },
+        bombCd: 10, target: { vel: { x: 0, z: 0 } } };
+      const tick = dist => applySplatanaCombat(brain, {}, actor, dt, makeMove(),
+        makeCombatCtx({ dist, dz: dist, range: 13 }));
+      tick(13);
+      assert.equal(actor.intent.fire, true, 'request a vertical reservation');
+      // Emulate the native runner accepting the held edge during cooldown.
+      const owned = { held: true };
+      cs.saberReserve = owned;
+      tick(8);
+      assert.equal(brain._splatanaAI.plan, 'horiz_spam');
+      assert.equal(cs.saberReserve, owned, 'visible horizontal plan leaves the accepted reserve intact');
+      brain._perception.visible = false;
+      brain.seeTimer = 0.9;
+      tick(8);
+      assert.equal(cs.saberReserve, prior, 'cancel only the bot-owned reserve, preserving a prior tap');
+      assert.equal(actor.intent.fire, false, 'no new attack at remembered location');
+    }
+  }
 });

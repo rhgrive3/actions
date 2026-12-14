@@ -1104,7 +1104,9 @@ export function applySplatanaCombat(brain, G, actor, dt, move, ctx) {
     st.chargeHoldT = 0;
     const horizTol = profile.archetype === 'lite' ? Math.max(0.24, Math.atan2(1.0, safeDist)) : 0.24;
     if (aimed || (off || 0) < horizTol) {
-      if (trackDriveReserve) {
+      // A horizontal plan does not consume an already accepted vertical
+      // reservation. Keep its ownership until the runner consumes/replaces it.
+      if (trackDriveReserve && !cs?.saberReserve) {
         st.driveChargeReserveOwned = null;
         st.driveChargeReserveFallback = null;
       }
