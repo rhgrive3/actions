@@ -124,3 +124,19 @@ test('dry seam: skip a refill only on a walkable, unobstructed patch of the same
     }
   }
 });
+
+
+test('dry refill flick yields to a real navigation jump in the final bot tail', async () => {
+  const { makeBotSpecialFixture, STEP } = await import('./bot-special-fixture.mjs');
+  const { CANONICAL_KITS } = await import('../runtime/canonical-kits-data.mjs');
+  const f = await makeBotSpecialFixture(), id='s3-roller-hunter';
+  const a=f.make(CANONICAL_KITS[id].special,0,[0,0,0],id), b=f.brain(a);
+  a.special=0; a._probeGround(); a.ink=12.5; a.lastFire=10;
+  assert.equal(a.groundTeam,0);
+  b.jumpCd=0; b._needJump=true;
+  b.update(STEP);
+  assert.equal(b._dryRefillFlickAt,b.t,'the refill owner selected a horizontal flick');
+  assert.equal(a.intent.jump,true,'the real tail committed the queued path jump');
+  assert.equal(a.intent.fire,false,'no vertical refill swing');
+  const ink=a.ink; a.update(STEP); assert.equal(a.ink,ink);
+});

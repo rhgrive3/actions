@@ -195,6 +195,12 @@ export function adaptBotTurfPaint(rel, code, replaceOnce) {
 
 
 
+  // Recheck after the real tail adds navigation and stuck-recovery jumps.
+  code = replaceOnce(code,
+    '    if (this._needJump && this.jumpCd <= 0 && a.grounded) { it.jump = true; this.jumpCd = 0.6; this._needJump = false; }',
+    '    if (this._needJump && this.jumpCd <= 0 && a.grounded) { it.jump = true; this.jumpCd = 0.6; this._needJump = false; }\n    if (this._dryRefillFlickAt === this.t && it.jump) it.fire = false;',
+    'dry refill horizontal flick yields to path jump');
+
   // 9. Record paint goals in ring buffer to prevent 2-goal ping-pong
   code = replaceOnce(
     code,

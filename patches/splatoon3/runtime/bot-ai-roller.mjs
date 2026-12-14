@@ -706,6 +706,7 @@ export function applyRollerTurfPaint(brain, G, actor, dt, move, wantMove, baseYa
         !(wantMove && dryRefillLaneAhead(brain, G, actor, move))) {
       // A grounded flick makes a refill patch without spending the vertical
       // painting reserve or walking dry until the recovery latch clears.
+      brain._dryRefillFlickAt = brain.t;
       it.fire = true;
       it.squid = false;
     }
