@@ -14,7 +14,7 @@ function load(file) {
   if (cache.has(file)) return cache.get(file);
   const m = new vm.SourceTextModule(fs.readFileSync(file, 'utf8'), { context, identifier: file }); cache.set(file, m); return m;
 }
-const entry = new vm.SourceTextModule(`export * as THREE from 'three'; export {Level} from './src/world/level.js'; export * from './src/world/stages/map3-art.js'; export * from './src/world/stages/map3-layout.js'; export { MARKET_COFFER_DEPTH } from './src/world/stages/tidewater/map3-gallery-frame.js';`, { context, identifier: path.join(publicRoot, 'map3-art-entry.js') });
+const entry = new vm.SourceTextModule(`export * as THREE from 'three'; export {Level} from './src/world/level.js'; export * from './src/world/stages/map3-art.js'; export * from './src/world/stages/map3-layout.js'; export { washstandPlanter } from './src/world/stages/tidewater/map3-civic-fronts.js'; export { MARKET_COFFER_DEPTH, bridgeTransferFrame } from './src/world/stages/tidewater/map3-gallery-frame.js';`, { context, identifier: path.join(publicRoot, 'map3-art-entry.js') });
 await entry.link((specifier, importer) => load(specifier === 'three' ? path.join(publicRoot, 'vendor/three/build/three.module.js') : specifier.startsWith('three/addons/') ? path.join(publicRoot, 'vendor/three/jsm', specifier.slice('three/addons/'.length)) : path.resolve(path.dirname(importer.identifier), specifier).replace('/inkwave-public/patches/', '/patches/')));
 await entry.evaluate();
 const { THREE, Level, MAP3_LAYOUTS, MAP3_ART_SKIN_EPSILON, MARKET_COFFER_DEPTH, createMap3Art, map3ArtColliders } = entry.namespace;
@@ -132,6 +132,12 @@ for (const id of ['tidewater', 'kelpline']) {
       } else if (r.constraint === 'obstacle-skin') {
         const o = layout.map3Obstacles.find(o => o.id === r.id); assert.ok(o, r.id);
         inside(r, [o.rect[0], o.y0, o.rect[2]], [o.rect[1], o.y1, o.rect[3]]);
+      } else if (r.constraint === 'civic-terrace-skin') {
+        assert.equal(id, 'tidewater');
+        assert.match(r.id, /^[AB]_court_(east|west)_terrace$/);
+        const f = layout.map3Architecture.floors.find(f => f.id === r.id);
+        const z = f.rect[r.id.startsWith('A_') ? 3 : 2];
+        inside(r, [f.rect[0],f.bottom,z], [f.rect[1],f.y,z]);
       } else if (r.constraint === 'floor-skin') {
         const f = layout.map3Floors.find(f => f.id === r.id); assert.ok(f, r.id);
         inside(r, [f.rect[0], f.bottom, f.rect[2]], [f.rect[1], f.y, f.rect[3]]);
@@ -144,6 +150,8 @@ for (const id of ['tidewater', 'kelpline']) {
     }
     if (id==='tidewater') {
       const recs=art.group.userData.map3Art.records;
+      assert.deepEqual(Array.from(recs.filter(r => r.constraint === 'civic-terrace-skin'), r => r.id).sort(),
+        ['A_court_east_terrace','A_court_west_terrace','B_court_east_terrace','B_court_west_terrace']);
       assert.deepEqual(Array.from(recs.filter(r=>r.constraint==='tidewater-high-rig'),r=>r.id),['market-festoon']);
       assert.deepEqual(Array.from(recs.filter(r=>r.constraint==='tidewater-underdeck-rig'),r=>r.id).sort(),
         ['A_market_bridge:power','B_market_bridge:power']);
@@ -168,6 +176,47 @@ for (const id of ['tidewater', 'kelpline']) {
         assert.ok(gap > 0 && top > gap && lip > top+.004 && lip <= tolerance,
           o.id + ': shutter must slope out from its backing inside the skin');
         assert.equal(depth(-.86), 0, o.id + ': open wall area below pickup window');
+      }
+      // Ray-probe the merged steelwork on both faces of all four bridge
+      // piers. A rotated casting, a filled aperture or a false facade must
+      // fail even if the aggregate AABB fits its original wall.
+      const pierLevel = new Level(layout, map3ArtColliders(layout));
+      const piers = pierLevel.faces.filter(f => f.wall &&
+        /_bridge_street_wall_(front|rear)$/.test(pierLevel.blocks[f.block].tag));
+      assert.equal(piers.length, 16);
+      for (const f of piers) {
+        assert.ok(f.paintable);
+        if (f.su < 3) continue;
+        for (const end of [0,1]) {
+          const relief = (inset, drop) => {
+            const from = f.origin.clone().addScaledVector(f.u, end ? f.su-inset : inset)
+              .addScaledVector(f.v, f.sv-drop).addScaledVector(f.n, .05);
+            const ray = new THREE.Raycaster(from, f.n.clone().negate(), 0, .05);
+            return .05 - (ray.intersectObjects(art.group.children, false)[0]?.distance ?? .05);
+          };
+          const casting = relief(.15, .42);
+          assert.ok(casting > .02 && casting <= tolerance, 'raised steel bearing');
+          assert.equal(relief(.27, .42), 0, 'hole exposes underlying brick');
+          assert.equal(relief(1.31, 2.40), 0, 'inkable panel stays open');
+        }
+      }
+      // Near-plane centre -> pivot-depth samples from CameraRig at 60 Hz,
+      // yaw=(frame-10)*pi/60, jump on frame 30. A .70-deep haunch clips
+      // the first view; closing its web aperture clips the second. Probe
+      // both ways since the near plane itself can start inside the steel.
+      const steel = art.group.getObjectByName('map3:tidewater:metal');
+      for (const sign of [-1, 1]) for (const [a,b] of [
+        // (21.7,-1,5), pitch -0.90, frame 91
+        [[23.63592,3.55952,5.67360],[21.75440,.89848,4.71492]],
+        // (26,-1,4), pitch -0.65, frame 49
+        [[23.23016,3.98825,5.72556],[26.19937,1.45493,4.21267]],
+      ]) {
+        const point = ([x,y,z]) => new THREE.Vector3(x*sign,y,z*sign);
+        for (const [from,to] of [[a,b],[b,a]]) {
+          const delta = point(to).sub(point(from)), distance = delta.length();
+          const ray = new THREE.Raycaster(point(from),delta.normalize(),0,distance);
+          assert.equal(ray.intersectObject(steel,false).length,0,'underpass: clear camera centre at '+from);
+        }
       }
       const galleries = recs.filter(r => r.constraint === 'tidewater-gallery-frame');
       assert.deepEqual(Array.from(galleries,r=>r.id).sort(),
@@ -265,6 +314,46 @@ test('Tidewater market washstands use real inkable terrain faces, not substitute
     const index = level.blocks.findIndex(b => b.tag === id);
     assert.equal(level.blocks.filter(b => b.tag === id).length, 1);
     assert.equal(level.faces.filter(f => f.block === index && f.wall && f.paintable).length, 4);
+  }
+});
+
+test('Tidewater: transverse bridge ties stay flush above the underpass camera', () => {
+  const { bridgeTransferFrame } = entry.namespace;
+  const layout = MAP3_LAYOUTS.tidewater;
+  const bridges = layout.map3Floors.filter(f => /^[AB]_market_bridge$/.test(f.id));
+  assert.equal(bridges.length, 2);
+  for (const floor of bridges) {
+    const ties = [];
+    const width = floor.rect[3] - floor.rect[2];
+    bridgeTransferFrame({
+      scope(_id, _constraint, draw) { draw(); },
+      add() {},
+      box(_mat, _color, _x, y, _z, _w, height, depth) {
+        if (depth > width / 2) ties.push(floor.bottom - (y - height / 2));
+      },
+    }, floor);
+    assert.equal(ties.length, 12);
+    for (const drop of ties) assert.ok(drop > 0 && drop <= .06, floor.id + ': a cross-tie projects into the lens corridor');
+  }
+});
+
+test('Tidewater: both washstand crowns expose the outside of their closed leaves', () => {
+  const { map3ArtAssemblies, washstandPlanter } = entry.namespace;
+  const beds = map3ArtAssemblies(MAP3_LAYOUTS.tidewater).filter(a => /_mid_screen$/.test(a.owner));
+  assert.equal(beds.length, 2);
+  for (const bed of beds) {
+    const crown = bed.parts.find(p => p.kind === 'foliage');
+    let leaves = 0;
+    washstandPlanter({ add(material, geometry) {
+      if (material !== 'foliage') return;
+      const pos = geometry.attributes.position, indices = geometry.index.array;
+      const v = i => new THREE.Vector3().fromBufferAttribute(pos, indices[i]);
+      let volume6 = 0;
+      for (let i = 0; i < indices.length; i += 3) volume6 += v(i).dot(v(i+1).cross(v(i+2)));
+      assert.ok(volume6 > 0, bed.id + ': inward or degenerate leaf on a front-sided material');
+      leaves++;
+    } }, crown);
+    assert.ok(leaves > 0);
   }
 });
 

@@ -43,7 +43,7 @@ function obstacleLook(stage, obstacle, palette) {
   // The two market washstands are glazed brick. Keeping their masonry on
   // the original terrain mesh lets ink cover the broad, climbable faces.
   if (stage.id === 'tidewater' && /^(A|B)_mid_screen$/.test(obstacle.id)) {
-    return { color: '#bb8064', pattern: PATTERN.brick };
+    return { color: '#9ec6ba', pattern: PATTERN.brick };
   }
   return { color: palette.cover, pattern: PATTERN.render };
 }
@@ -233,6 +233,9 @@ export function createMap3Layout(stageOrId) {
       color: stage.id === 'tidewater' ? '#dcd5bf' : '#c9d2c9',
       pattern: stage.id === 'tidewater' ? PATTERN.render : PATTERN.concrete,
       ...wallLook(w.style, PALETTES[stage.id] || {}),
+      // Use the original wall material path under ink, not a second facade.
+      ...(stage.id === 'tidewater' && /_bridge_street_wall_(?:front|rear)$/.test(w.id)
+        ? { color: '#dfbc98', pattern: PATTERN.brick } : {}),
       ...(stage.id === 'tidewater' && /inner_market_party_wall$/.test(w.id)
         ? { mural: [{ n: [w.id.startsWith('A_') ? -1 : 1, 0, 0], id: 1 }] } : {}),
       ...(stage.id === 'tidewater' && /arrival_arcade_wall$/.test(w.id)

@@ -8,6 +8,8 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { createMap3SignAtlas, MAP3_SIGN_TILES } from './map3-sign-atlas.js';
 import { dressTidewaterLife, arcadeClerestorySide } from './map3-tidewater-life.js';
 import { dressKelplineLife, drawKelplinePortalMember } from './map3-kelpline-life.js';
+import { washstandFrame, washstandPlanter, civicBays } from './tidewater/map3-civic-fronts.js';
+import { marketArchRib, marketDeckEdge } from './tidewater/map3-gallery-frame.js';
 import { G } from '../../core/ctx.js';
 
 const TAU = Math.PI * 2;
@@ -176,8 +178,12 @@ function tidewaterCover(b, o, index) {
     }
     const low = h <= 1.4, middle = /mid_screen/.test(o.id), kiosk = /market|civic|east_screen/.test(o.id);
     const vendor = /market_screen|civic_screen|arrival_screen/.test(o.id);
-    band(b, o, 0.14, 0.18, p.dark, 'stone');
-    band(b, o, h - 0.15, 0.22, low ? p.stone : p.accent, low ? 'stone' : 'metal');
+    // The washstand has its own tiled foot and warning stripe. A second
+    // full-width trim under each would hide a section of the inkable face.
+    if (!middle) {
+      band(b, o, 0.14, 0.18, p.dark, 'stone');
+      band(b, o, h - 0.15, 0.22, low ? p.stone : p.accent, low ? 'stone' : 'metal');
+    }
     if (low) {
       // Ceramic planter/seat base: tile joints and glazed corner sleeves. The
       // original top stays inkable and supports standing exactly at its collider.
@@ -199,6 +205,7 @@ function tidewaterCover(b, o, index) {
       });
     } else {
       for (let side = 0; side < 4; side++) faceFrame(b, o, side, f => {
+        if (middle) return washstandFrame(b, f, side % 2 === 0, side === (o.id.startsWith('A_') ? 1 : 3));
         for (const x of [-f.width / 2 + 0.18, f.width / 2 - 0.18]) f.panel('metal', p.accent, x, h / 2, 0.13, h - 0.27);
         // Facade remains mostly neutral and writable with ink. Small hardware
         // clusters, original wave motif and roof-edge slats identify the object.
@@ -210,7 +217,7 @@ function tidewaterCover(b, o, index) {
             f.panel('metal', p.dark, 0, h * 0.57, Math.min(1.05, f.width * 0.42), 0.38);
             for (let j = -2; j <= 2; j++) roundBadge(b, f, j * 0.13, h * 0.57 + Math.sin(j * 1.4) * 0.06, 0.035, p.stone);
             f.panel('metal', p.metal, f.width / 2 - 0.4, h * 0.37, 0.07, 0.30);
-          } else if (!middle) roundBadge(b, f, 0, h * 0.69, 0.20, p.warm);
+          } else roundBadge(b, f, 0, h * 0.69, 0.20, p.warm);
         }
       });
     }
@@ -290,7 +297,9 @@ function floorArt(b, floor) {
       // Non-inkable safety trim on every ledge lip: it stays readable over
       // either team's ink, so drops and climbs are legible at a glance.
       b.box('metal', p.trim, cx, y - 0.085, cz, length, 0.16, 0.022, f.yaw);
-      if (raised) {
+      if (b.stage.id === 'tidewater' && /_market_bridge$/.test(floor.id)) {
+        marketDeckEdge(b, cx, cz, f.yaw, length, bottom);
+      } else if (raised) {
         b.box('metal', p.dark, cx, bottom + 0.10, cz, length, 0.13, 0.022, f.yaw);
         const n = Math.ceil(length / (b.stage.id === 'tidewater' ? 1.5 : 1.9));
         // Shallow arch / Warren web inside the real solid slab's vertical range.
@@ -516,6 +525,8 @@ function coverSkin(b, wall, tide) {
       corners(TAPE, 'metal', .1);
       for (let y = .6; y < h; y += .6) band(b, wall, Math.min(y, h - .04), .07, tide ? p.accent : p.dark, 'metal', .1);
     } else if (style === 'parapet') {
+      if (tide && /_arm_shelf_parapet$/.test(wall.id))
+        for (const side of longSides) faceFrame(b, wall, side, f => civicBays(b, f, false));
       // Ledge parapet: a stone coping and a dark base course.
       band(b, wall, h - .06, .12, p.stone, 'stone', 0);
       band(b, wall, .08, .14, p.dark, 'stone', .02);
@@ -595,6 +606,55 @@ function pierDressing(b, wall, f, h, side, seed) {
   void p;
 }
 
+// Four existing masonry abutments carry the two market spans. A punched
+// casting turns the corner stiles into arch springs, backed by the actual
+// inkable brick (including inside the aperture). Never cross the lane or
+// skin over the fish, electricity notice or tide board on the returns.
+function bridgePier(b, wall) {
+  const h = wall.y1 - wall.y0, steel = '#365962', copper = '#bd7149';
+  const haunch = new THREE.Shape([
+    [.04,.20],[1.68,.20],[1.68,.30],[1.16,.43],[.74,.66],
+    [.42,1.02],[.19,1.53],[.04,1.53],
+  ].map(([x,y]) => new THREE.Vector2(x,-y)));
+  haunch.holes.push(new THREE.Path([
+    [.23,.37],[.23,.96],[.33,.81],[.62,.51],[.88,.37],
+  ].map(([x,y]) => new THREE.Vector2(x,-y))));
+  const casting = new THREE.ExtrudeGeometry(haunch, { depth:.027, bevelEnabled:false });
+  // Rotate the opposite casting, rather than applying a negative scale:
+  // proper winding and normals on both halves of the static merged mesh.
+  casting.translate(0,0,-.0135);
+  b.scope(wall.id, 'architecture-skin', () => {
+    band(b, wall, .135, .22, '#44585c', 'stone', .04);
+    band(b, wall, h-.115, .19, steel, 'metal', .052);
+    for (let side = 0; side < 4; side++) faceFrame(b, wall, side, f => {
+      const broad = !(side % 2);
+      faceStrip(b,f,'metal','#ebc387',-.5*f.width+.04,h-.178,.5*f.width-.04,h-.178,.06,.024);
+      if (broad) faceStrip(b,f,'metal',copper,-1.96,.315,1.96,.315,.066,.024);
+      for (const s of [-1,1]) {
+        const edge = -s*f.width/2, x = u => edge+s*u;
+        // Stepped stone feet and copper shoes. Bound the wider base to the
+        // broad faces so the service shutter on the return stays readable.
+        const shoe = broad ? .52 : .16;
+        faceStrip(b,f,'stone','#756755',x(.04),.583,x(.04+shoe),.583,.40,.015);
+        faceStrip(b,f,'metal',copper,x(.04),.826,x(.04+shoe),.826,.117,.024);
+        if (!broad) continue;
+        faceStrip(b,f,'stone','#998366',x(.04),1.01,x(.355),1.01,.25,.015);
+        const foot = 1.135, spring = h-1.53;
+        f.panel('metal',steel,x(.132),(spring+foot)/2,.184,spring-foot);
+        b.add('metal',casting,steel,f.at(edge,h,.012),[1,1,1],[0, f.yaw + (s > 0 ? 0 : Math.PI), 0]);
+        // Folded lip traces the curved edge without filling the open web.
+        const rim = new THREE.ShapeGeometry(new THREE.Shape([
+          [.19,1.53],[.42,1.02],[.74,.66],[1.16,.43],[1.68,.30],
+          [1.68,.205],[1.12,.344],[.68,.585],[.34,.967],[.09,1.53],
+        ].map(([u,v]) => new THREE.Vector2(x(u), h-v))));
+        b.add('metal', rim, copper, f.at(0,0,.031), [1,1,1], [0,f.yaw,0]);
+        rim.dispose();
+      }
+    });
+  });
+  casting.dispose();
+}
+
 // Narrow architectural joinery belongs to the same real walls as collision and
 // ink. The large faces stay uncovered: these are street facades, not more props
 // on top of empty platforms. Existing material buckets/print atlas are reused.
@@ -604,6 +664,10 @@ function builtSpaceArt(b, layout) {
     // Rounded walls keep their own octagon/arc faces; rectangular joinery
     // would float off the curve, so they are left as clean paintable surfaces.
     if (wall.shape) continue;
+    if (tide && /_bridge_street_wall_(?:front|rear)$/.test(wall.id)) {
+      bridgePier(b, wall);
+      continue;
+    }
     // Cover that is not a building facade gets the edge reading the reviewed
     // Splatoon 3 cover has (Eeltail crates, Hammerhead cases, Undertow rims):
     // corner guards, a top cap and, for stacks, the seams between units.
@@ -617,6 +681,8 @@ function builtSpaceArt(b, layout) {
       const longSides = wall.rect[1] - wall.rect[0] >= wall.rect[3] - wall.rect[2] ? [0, 2] : [1, 3];
       for (const side of longSides) faceFrame(b, wall, side, f => {
         if (f.width < 1.2 || h < 1.8) return;
+        if (tide && /_inner_market_party_wall$/.test(wall.id) && side === (wall.id.startsWith('A_') ? 1 : 3))
+          return civicBays(b, f, true);
         if (!tide && f.width >= 5.5 && h >= 2.8) pierDressing(b, wall, f, h, side, wall.id.length);
         // A few full-height piers establish a building's bays. Their flush
         // projection stays inside MAP3_ART_SKIN_EPSILON and cannot snag actors.
@@ -665,6 +731,12 @@ export function createMap3Art(scene, level, { castShadow = true, quality } = {})
     assemblyArt(b, level.layout);
     (level.layout.map3Obstacles || stage.obstacles).forEach((o, i) => stage.id === 'tidewater' ? tidewaterCover(b, o, i) : kelplineCover(b, o, i));
     builtSpaceArt(b, level.layout);
+    if (stage.id === 'tidewater') for (const floor of level.layout.map3Architecture?.floors || []) {
+      if (!/_court_(east|west)_terrace$/.test(floor.id)) continue;
+      const face = { ...floor, y0: floor.bottom, y1: floor.y };
+      b.scope(floor.id, 'civic-terrace-skin', () =>
+        faceFrame(b, face, floor.id.startsWith('A_') ? 0 : 2, f => civicBays(b, f, false)));
+    }
     if (stage.id === 'tidewater') tidewaterExterior(b); else kelplineExterior(b);
     if (stage.id === 'tidewater') dressTidewaterLife(b, level.layout); else dressKelplineLife(b, level.layout);
     b.finish(group, materials, castShadow); scene.add(group);
@@ -771,8 +843,12 @@ function assemblyArt(b, layout) {
     for (const [partIndex, p] of a.parts.entries()) {
       b.scope(`${a.id}:${partIndex}`, 'assembly-part', () => {
         const [x, y, z] = p.center, [w, h, d] = p.size;
-        if (a.family === 'terminal-portal') {
+        if (a.family === 'planter' && /_mid_screen$/.test(o.id)) {
+          washstandPlanter(b, p);
+        } else if (a.family === 'terminal-portal') {
           drawKelplinePortalMember(b, p);
+        } else if (a.family === 'market-bridge') {
+          marketArchRib(b, p);
         } else if (p.kind === 'portal-beam') {
           b.add('metal', box, p.color, p.center, p.obb.size, [0, p.obb.rotY * Math.PI / 180, 0]);
         } else if (p.kind === 'roof-strip') {
@@ -910,6 +986,7 @@ function bridgeAssemblies(stage) {
           const a0 = [left + t0 * (right - left), f.y + 0.65 + Math.sin(t0 * Math.PI) * 2.35, z];
           const a1 = [left + t1 * (right - left), f.y + 0.65 + Math.sin(t1 * Math.PI) * 2.35, z];
           member(a, 'arch-rod', a0, a1, 0.15, p.accent, f.id);
+          a.parts[a.parts.length - 1].insetCap = i % 2 === (f.id.startsWith('A_') ? 0 : 1);
           if (i === 3 || i === 9) member(a, 'arch-rod', [a0[0], f.y + 1.20, z], a0, 0.045, p.metal, f.id, true);
         }
       }

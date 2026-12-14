@@ -3,7 +3,7 @@
 // arcade on masonry. No posts in lanes, prints on walls, or new floor surfaces.
 import * as THREE from 'three';
 
-const STEEL = '#526c69', WEB = '#73938a', EDGE = '#bcad85', BEARING = '#4a5756';
+const STEEL = '#526c69', WEB = '#73938a', BEARING = '#4a5756';
 const WOOD = '#a57e57', END = '#ca9d6d', JOIST = '#7f6955';
 
 // Coordinate frame starts at the outer approach on each mirrored half. u,v
@@ -31,39 +31,77 @@ function plate(b,F,mat,col,u,h,v,points,depth,holes=[]) {
   b.add(mat,g,col,[F.x(u),F.y(h),F.z(v)],[1,1,1],[0,F.s>0?0:Math.PI,0]);g.dispose();
 }
 
+const PETROL = '#365962', COPPER = '#bb704b', BRASS = '#e1b46e';
+
+// Give each existing bridge member a pleated, tapered steel section. The
+// low end of each casting points to its abutment on both banks. All folds
+// fit inside the existing member box; the windows and end drops stay open.
+export function marketArchRib(b, p) {
+  const [x, y, z] = p.center;
+  if (p.kind === 'post') {
+    b.box('metal', PETROL, x, y, z, .17, .69, .17);
+    b.box('metal', BRASS, x, p.a0[1]+.065, z, .188, .17, .188);
+    return;
+  }
+  if (p.rail) {
+    b.beam('metal', PETROL, p.a0, p.a1, p.radius*1.5);
+    return;
+  }
+  const [toe, head] = p.a0[1] < p.a1[1] ? [p.a0,p.a1] : [p.a1,p.a0];
+  const run = head[0]-toe[0], rise = head[1]-toe[1];
+  // Dark fin below a narrower cap. Vary the flange at the two hinges,
+  // not by world X, so either approach sees the same sequence of pieces.
+  if (rise > .18) {
+    const fin = shape([[0,0],[.30*run,-.048],[.52*run,.07*rise],
+      [run,rise-.038],[run,rise],[0,.04]]);
+    const g = new THREE.ExtrudeGeometry(fin, {depth:.097,bevelEnabled:false});
+    b.add('metal',g,PETROL,[toe[0],toe[1],z-.0485]);g.dispose();
+  }
+  // Alternate overlapping cap depths to avoid coplanar side faces.
+  const depth = p.insetCap ? .14 : .15;
+  b.beam('metal', rise < .18 ? BRASS : COPPER, toe, head, .15, depth);
+}
+
+// Recessed copper panels between the existing yellow lip and the new
+// running girder. All hardware stays on the 0.6-deep solid slab.
+export function marketDeckEdge(b, cx, cz, yaw, length, bottom) {
+  b.box('metal',PETROL,cx,bottom+.21,cz,length,.409,.022,yaw);
+  const n=Math.round(length/2), pitch=length/n;
+  for(let i=0;i<n;i++){
+    const t=(i+.5)*pitch-length/2;
+    const x=cx+t*Math.cos(yaw), z=cz-t*Math.sin(yaw);
+    b.box('metal',i===0 || i===n-1 ? BRASS : COPPER,x,bottom+.259,z,pitch-.13,.244,.038,yaw);
+  }
+}
+
 export function bridgeTransferFrame(b, f) {
-  const F=frame(f), len=F.w-.36, start=.18, pitch=len/6;
+  const F=frame(f), start=.30;
   b.scope(f.id+':transfer-frame','tidewater-gallery-frame',()=>{
     for(const v of [.26,F.d-.26]){
-      // Six pierced steel cells span towards the actual pair of concrete
-      // bearings below. Chamfered holes, a separate bottom flange and cross
-      // beams create a readable silhouette rather than a solid dark stripe.
-      const holes=[];
-      for(let i=0;i<6;i++){
-        const a=i*pitch+.20,e=(i+1)*pitch-.20,flip=i%2;
-        const l=a+(flip?.05:.26),r=e-(flip?.26:.05);
-        holes.push([[l+.14,-.16],[r-.15,-.16],[r,-.24],[e-.03,-.44],
-          [e-.18,-.50],[a+.17,-.50],[a+.04,-.43],[l,-.23]]);
-      }
-      plate(b,F,'metal',WEB,start,0,v,[[0,-.08],[len,-.08],[len,-.56],[0,-.56]],.17,holes);
-      box(b,F,'metal',STEEL,F.w/2,-.055,v,len,.11,.43);
-      box(b,F,'metal',EDGE,F.w/2,-.585,v,len,.088,.36);
-      // Bearings land on the existing central pier walls at u=8..12. Do
-      // not invent a support or paint over the fish on either broad face.
-      for(const u of [8.28,11.70]){
-        box(b,F,'metal',BEARING,u,-.54,v,.55,.36,.45);
-        box(b,F,'metal',STEEL,u,-.66,v,.69,.092,.47);
-      }
-      for(const u of [start+2*pitch,start+4*pitch]){
-        box(b,F,'metal',STEEL,u,-.31,v,.16,.49,.24);
+      // Separate spans, not a single ribbon through the pier. The long
+      // gallery and the short cantilever spring from opposite pier edges.
+      // Their lower flanges sweep up into the soffit at midspan, and the
+      // web openings follow the haunch so the water and sky show through.
+      for(const [from,to] of [[start,8.25],[11.75,F.w-start]]){
+        const len=to-from;
+        const chord=[[0,-.52],[.12,-.435],[.30,-.299],[.50,-.245],
+          [.70,-.299],[.88,-.435],[1,-.52]].map(([u,h])=>[u*len,h]);
+        const holes=[false,true].map(mirror=>[[.028,-.13],[.40,-.13],
+          [.36,-.195],[.037,-.409],[.028,-.395]].map(([u,h])=>[(mirror?1-u:u)*len,h]));
+        plate(b,F,'metal',PETROL,from,0,v,[[0,-.08],...chord,[len,-.08]],.115,holes);
+        const lip=chord.map(([u,h])=>[u,h+.070]).reverse();
+        plate(b,F,'metal',COPPER,from+.012,-.014,v,
+          [...chord,...lip].map(([u,h])=>[u*(1-.024/len),h]),.16);
+        box(b,F,'metal',PETROL,from+len*.5,-.058,v,len-.02,.115,.377);
+        box(b,F,'metal',BRASS,from+len*.5,-.153,v,.24,.25,.197);
       }
     }
-    for(let i=1;i<6;i++){
-      const u=start+i*pitch;
-      // Transverse floor beams terminate inside the two deep chords. Clear
-      // the pendant service run in the centre; no art spans the adjoining grate.
-      box(b,F,'metal',BEARING,u,-.13,F.d/2,.16,.26,F.d-.57);
-      box(b,F,'metal',WEB,u,-.245,F.d/2,.26,.065,F.d-.60);
+    // Keep the ties flush with the ceiling: on a steep downward view
+    // through a jump the camera can follow the ceiling over this lane.
+    // The central power run and adjoining grate remain uncovered.
+    for(const u of [1.2,4.21,7.2,12.24,13.78,15.30]){
+      box(b,F,'metal',PETROL,u,-.025,F.d/2,.245,.033,F.d-.54);
+      box(b,F,'metal',BRASS,u,-.049,F.d/2,.106,.019,F.d-.59);
     }
   });
 }
