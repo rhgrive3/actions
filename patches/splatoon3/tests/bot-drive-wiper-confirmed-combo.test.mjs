@@ -172,13 +172,14 @@ for (const hz of [30, 60, 120]) {
 for (const hz of [30,60,120]) {
   test(`combined Drive cancels only its unseen vertical reservation at ${hz}Hz`,()=>{
     const dt=1/hz;
-    for (const scenario of ['lost','reacquired','still visible','ordinary horizontal','not a bot']) {
+    for (const scenario of ['lost','lost-replaced-horizontal','reacquired','still visible','ordinary horizontal','not a bot']) {
       const s=setup();
       try {
         s.a.isBot=scenario!=='not a bot';
         s.tick(dt);
         assert.ok(s.wr.catalogState);
         s.wr.cooldown=10/60;
+        if (scenario==='lost-replaced-horizontal') s.wr.catalogState.saberReserve={held:false};
         s.b.target={};s.b._perception={visible:true};s.b.seeTimer=1.2;
         const d=scenario==='ordinary horizontal'?8:13;
         const view={dist:d,dz:d,dy:0,enemyVisible:true};
@@ -200,7 +201,7 @@ for (const hz of [30,60,120]) {
         if (scenario==='lost') {
           assert.equal(swing,undefined);
           assert.equal(s.a.ink,100);
-        } else if (scenario==='ordinary horizontal'||scenario==='not a bot'){
+        } else if (scenario==='ordinary horizontal'||scenario==='not a bot'||scenario==='lost-replaced-horizontal'){
           assert.equal(swing,'saber-horizontal',scenario);
           assert.ok(Math.abs(s.a.ink-97)<.01);
         } else {
@@ -210,3 +211,21 @@ for (const hz of [30,60,120]) {
     }
   });
 }
+
+
+for (const hz of [30,60,120]) test(`Drive Torpedo guard distinguishes accepted horizontal and vertical pending swings at ${hz}Hz`,()=>{
+  const dt=1/hz;
+  for (const vertical of [false,true]) {
+    const s=setup();
+    try {
+      const d=vertical?9.6:6;
+      for(let i=0;i<hz && !s.wr.catalogState?.saberSwing;i++) {s.ai(dt,{dist:d,dz:d});s.tick(dt);}
+      assert.equal(s.wr.catalogState.saberSwing?.key,vertical?'saber-vertical':'saber-horizontal');
+      assert.ok(s.wr.catalogState.pending,'test an admitted swing before projectile emission');
+      s.a.intent.sub=s.b._bombAim=true;
+      f.botWeakWeaponCombat(s.b,f.G,s.a,dt,new f.THREE.Vector3(),{family:'splatana',dist:d,range:13,dx:0,dy:0,dz:d,enemyVisible:true,aimed:true,off:0,inkFrac:s.a.ink/100,idealYaw:0,wantYaw:0,wantPitch:0});
+      assert.equal(s.a.intent.sub,!vertical);
+      assert.equal(s.b._bombAim,!vertical);
+    } finally {s.dispose();}
+  }
+});

@@ -296,7 +296,8 @@ export function botWeakWeaponCombat(brain, G, actor, dt, move, ctx) {
   // alone; the main is only taking precedence in a visible fight.
   if (w?.id === 's3-saber-lite' && w.sub === 'torpedo' && ctx.enemyVisible &&
       !wr.aimingSub && !brain._releaseBomb && (it.sub || brain._bombAim) &&
-      ((wr.charging && wr.charge >= 0.35) || wr.catalogState?.pending)) {
+      ((wr.charging && wr.charge >= 0.35) ||
+        (wr.catalogState?.pending && wr.catalogState.saberSwing?.key === 'saber-vertical'))) {
     it.sub = false;
     brain._bombAim = false;
   }

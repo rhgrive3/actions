@@ -817,17 +817,17 @@ test('m5-leak: #2092 turf falling-edge holdKid block is heavy-only (no leak to l
 test('Drive Wiper strafes through charge and follow-up instead of pushing into return fire', () => {
   for (const dt of [1 / 30, 1 / 60, 1 / 120]) {
     const run = ({ dist = 10, id = 's3-saber-lite', groundTeam = 1, charging = false,
-      lastDamage = 1, combo = false } = {}) => {
+      lastDamage = 1, combo = false, inkFrac = 0.8 } = {}) => {
       const actor = makeSplatanaActor(id, 'WeaponSaberLite', { groundTeam, lastDamage });
       Object.assign(actor.weaponRunner, { charging, charge: charging ? 0.6 : 0 });
       const brain = { t: 1, react: 0, bombCd: 10, seeTimer: 1.2 };
       if (combo) {
-        applySplatanaCombat(brain, {}, actor, dt, makeMove(), makeCombatCtx({ dist, dz: dist, range: 13 }));
+        applySplatanaCombat(brain, {}, actor, dt, makeMove(), makeCombatCtx({ dist, dz: dist, range: 13, inkFrac }));
         Object.assign(brain._splatanaAI, { plan: 'charge_slash', comboFollowupT: 0.6,
           comboSlashesLeft: 2, chargeHoldT: 0, wasCharging: false, lastCharge: 0 });
       }
       const move = makeMove();
-      applySplatanaCombat(brain, {}, actor, dt, move, makeCombatCtx({ dist, dz: dist, range: 13 }));
+      applySplatanaCombat(brain, {}, actor, dt, move, makeCombatCtx({ dist, dz: dist, range: 13, inkFrac }));
       return { actor, move, plan: brain._splatanaAI.plan };
     };
 
@@ -848,6 +848,9 @@ test('Drive Wiper strafes through charge and follow-up instead of pushing into r
     assert.ok(Math.abs(hit.move.x) > 0.05, 'under fire retains lateral dodge');
     assert.equal(hit.actor.intent.fire, true, 'keep the attack instead of forcing retreat');
 
+    for (const options of [{dist:12,charging:true},{dist:12,lastDamage:0.2},{dist:10.2,combo:true}]) {
+      assert.ok(run({...options,inkFrac:0.2}).move.z <= 0, 'low ink does not bypass forward suppression');
+    }
     assert.ok(run({ dist: 9 }).move.z >= 0.4, 'safe friendly-ink entry unchanged');
     assert.ok(run({ id: 's3-saber-lite-02', charging: true }).move.z > 0,
       'other kits keep their authored movement');

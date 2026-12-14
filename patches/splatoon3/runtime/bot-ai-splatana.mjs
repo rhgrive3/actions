@@ -287,6 +287,7 @@ function resetSplatanaTransientState(st) {
   st.driveChargeReservePending = false;
   st.driveChargeReserveBefore = null;
   st.driveChargeReserveOwned = null;
+  st.driveChargeReserveFallback = null;
   st.plan = 'idle';
   st.comboFollowupT = 0;
   st.comboSlashesLeft = 0;
@@ -351,14 +352,24 @@ function getSplatanaState(brain, actorId) {
 function settleDriveChargeReserve(st, cs, keep) {
   const reserve = cs?.saberReserve;
   if (st.driveChargeReservePending && reserve?.held && reserve !== st.driveChargeReserveBefore) {
+    const before = st.driveChargeReserveBefore;
+    // The runner replaces the object when it accepts a new edge. Retain
+    // an independently accepted horizontal tap until the replacement is used.
+    if (before !== st.driveChargeReserveOwned) {
+      st.driveChargeReserveFallback = before?.held === false ? before : null;
+    }
     st.driveChargeReserveOwned = reserve;
   }
   st.driveChargeReservePending = false;
   st.driveChargeReserveBefore = null;
-  if (reserve !== st.driveChargeReserveOwned) st.driveChargeReserveOwned = null;
-  if (!keep && reserve && reserve === st.driveChargeReserveOwned) {
-    cs.saberReserve = null;
+  if (reserve !== st.driveChargeReserveOwned) {
     st.driveChargeReserveOwned = null;
+    st.driveChargeReserveFallback = null;
+  }
+  if (!keep && reserve && reserve === st.driveChargeReserveOwned) {
+    cs.saberReserve = st.driveChargeReserveFallback ?? null;
+    st.driveChargeReserveOwned = null;
+    st.driveChargeReserveFallback = null;
   }
 }
 
@@ -1093,7 +1104,10 @@ export function applySplatanaCombat(brain, G, actor, dt, move, ctx) {
     st.chargeHoldT = 0;
     const horizTol = profile.archetype === 'lite' ? Math.max(0.24, Math.atan2(1.0, safeDist)) : 0.24;
     if (aimed || (off || 0) < horizTol) {
-      if (trackDriveReserve) st.driveChargeReserveOwned = null;
+      if (trackDriveReserve) {
+        st.driveChargeReserveOwned = null;
+        st.driveChargeReserveFallback = null;
+      }
       driveHorizontalTap(actor, wr, it, profile.reserveWindow);
     } else {
       it.fire = false;
@@ -1161,15 +1175,15 @@ export function applySplatanaCombat(brain, G, actor, dt, move, ctx) {
       // Stamper mid-range kiting charge slash ("中距離引きタメ斬り")
       const kiteT = clamp((profile.kiteChargeDist - dist) / 4.0, 0, 1);
       fwd = Math.min(fwd, profile.kiteBackBias * (0.45 + 0.55 * kiteT));
-    } else if (profile.archetype === 'lite' && dist > profile.preferHorizCloseDist && dist <= profile.agileCloseDist && inkFrac >= 0.25) {
+    } else if (profile.archetype === 'lite' && dist > profile.preferHorizCloseDist && dist <= profile.agileCloseDist) {
       // The base Wiper needs time for a third ranged hit. Keep strafing
       // during charge/follow-up instead of feeding the opponent a forward
       // push. Favor a quick entry when we have friendly ink to fall back into.
       if (actor.weapon.id !== 's3-saber-lite') {
-        fwd = Math.max(fwd, profile.agileFwdBias);
+        if (inkFrac >= 0.25) fwd = Math.max(fwd, profile.agileFwdBias);
       } else {
         const underFire = actor.lastDamage < 0.5;
-        if (actor.grounded && !nearWater && actor.groundTeam === 1 &&
+        if (inkFrac >= 0.25 && actor.grounded && !nearWater && actor.groundTeam === 1 &&
             !wr.charging && !cs?.pending && !cs?.melee && plan !== 'combo_followup' && !underFire) {
           fwd = Math.max(fwd, profile.agileFwdBias);
         } else if (wr.charging || plan === 'combo_followup' || underFire) {
