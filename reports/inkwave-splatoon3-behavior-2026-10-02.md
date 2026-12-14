@@ -8450,3 +8450,9 @@ Inkipedia の画像を取得し、目で見た。マップ表示は斜め俯瞰�
 ### 2026-12-14: Kelpline boarding-deck elevation
 
 Kelpline keeps its direct Y=3.6 route, with a mirrored Y=4.8 option reconnecting at each end. See [the signal walk verification](../docs/stage-redesign/map3/kelpline-signal-walk.md) for references, bounded-height measurements and production-composed movement cases. Native collision dimensions, match balance and real device performance are unverified.
+
+
+### 2026-12-14 Tri-Stringer direct-combat lane candidate
+
+- Replay audit (24 baseline duels, 2 shooter opponents): all 74 nominal in-range/LOS volleys at >=16m were paint-mode, not aimed combat shots. 133 fight-mode volleys at <16m averaged 8.68m and 0.49 draw. Earlier isolated movement/hop/full-draw variants were inconclusive; no claim that the weapon's ballistics are broken.
+- Candidate: same difficulty-scaled LOS/stealth checks as existing charger awareness, extended to Tri-Stringer; preserve visible clear lanes rather than advancing unnecessarily; complete converged volleys at >=13.5m; retain close pressure policy; synchronize release/readiness. No weapon physics or aim-error modifications. No hidden enemy data beyond the existing confirmed sighting snapshot. Unit and paired combat tests required; retail hardware behavior not verified.
