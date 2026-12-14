@@ -66,7 +66,7 @@ async function loadArray(id, spec, signal) {
   return new Type(buffer);
 }
 
-export async function loadPrebuiltSource(id, signal) {
+export async function loadPrebuiltSource(id, signal, {displayOnly = false} = {}) {
   const entry = prebuiltEntry(id);
   if (!entry) throw Error('No prebuilt stage: ' + id);
   const progress = phase => globalThis.dispatchEvent?.(new CustomEvent('inkwave:native-source-progress', {detail: {id, phase}}));
@@ -74,7 +74,11 @@ export async function loadPrebuiltSource(id, signal) {
   const record = JSON.parse(new TextDecoder().decode(await fetchVerified(id + '/stage.json', {bytes: entry.bytes, sha256: entry.stageSha256}, signal)));
   if (record.schema !== PREBUILT_SCHEMA || record.id !== id) throw Error('Unsupported prebuilt stage: ' + id);
   const data = {...record.extra, manifest: record.manifest};
-  const entries=Object.entries(record.arrays),smallBudget=8*1024*1024;
+  // A quality change rebuilds only the display. Keep the record and each
+  // requested chunk authenticated, without fetching live collision/paint again.
+  if (displayOnly && (record.arrays?.vertices?.type !== 'Float32Array' || record.arrays?.indices?.type !== 'Uint32Array'))
+    throw Error('Prebuilt display arrays incomplete: ' + id);
+  const entries=displayOnly ? ['vertices','indices'].map(name=>[name,record.arrays[name]]) : Object.entries(record.arrays),smallBudget=8*1024*1024;
   const peakChunk=spec=>spec.chunks.reduce((max,chunk)=>Math.max(max,chunk.bytes),0);
   for(let at=0;at<entries.length;){
     const wave=[entries[at++]];let bytes=peakChunk(wave[0][1]);
@@ -89,6 +93,12 @@ export async function loadPrebuiltSource(id, signal) {
       const failed=results.find(row=>row.status==='rejected');if(failed)throw firstError||failed.reason;
       for(let i=0;i<wave.length;i++)data[wave[i][0]]=results[i].value;
     }finally{signal?.removeEventListener?.('abort',abort);}
+  }
+  throwIfAborted(signal);
+  if (displayOnly) {
+    data.sourceMetrics = {cached: false, prebuilt: true, recipe: record.sourceRecipe, displayOnly: true};
+    progress('ready');
+    return data;
   }
   if (data.faceF64) {
     data.manifest.faces = await unpackFacesAsync(data.faceF64, data.faceI32, data.faceTriangleOffsets, data.faceTriangles,{signal});
