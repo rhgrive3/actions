@@ -33,20 +33,33 @@ jobs:
             patches/native-stages
             scripts
             native-prebuilt/mako
+            native-prebuilt/packs
       - uses: actions/setup-node@v4
         with:
           node-version: '24.19.0'
-      - name: Download only the selected stage arrays (not texture packs)
+      - name: Download selected stage and its referenced texture packs
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
           git lfs pull --include="native-prebuilt/mako/**" --exclude=""
+          packs=$(node --input-type=module - <<'JS'
+          import fs from 'node:fs';
+          import path from 'node:path';
+          const record=JSON.parse(fs.readFileSync('native-prebuilt/mako/stage.json','utf8'));
+          const entries=record.manifest.prebuiltTexturePacks||[];
+          for(const {file} of entries){
+            if(typeof file!=='string'||!file.startsWith('packs/')||file.split('/').some(x=>!x||x==='.'||x==='..')||!/^packs\/[a-zA-Z0-9_./-]+$/.test(file)||path.posix.normalize(file)!==file)throw Error('Unexpected pack path: '+file);
+          }
+          process.stdout.write([...new Set(entries.map(p=>'native-prebuilt/'+p.file))].join(','));
+          JS
+          )
+          if [[ -n "$packs" ]]; then git lfs pull --include="$packs" --exclude=""; fi
       - name: Verify actual loader and compare bytes and time
         run: |
           node --experimental-vm-modules --test patches/native-stages/tests/native-source-data-lifecycle.test.mjs
-          # This is an archived-loader measurement if the current converter
-          # rejects the old record. The harness reports admission separately.
-          node --experimental-vm-modules scripts/benchmark-native-display-reload.mjs --allow-unadmitted-record
+          # Require real production-build admission; texture packs are verified
+          # outside the timed loader run and do not count as geometry requests.
+          node --experimental-vm-modules scripts/benchmark-native-display-reload.mjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:
