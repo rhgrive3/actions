@@ -5,6 +5,7 @@
 // Never modifies weapon parameters, game physics, or bot-ai-*.mjs.
 
 import { specialAllowsSub } from './bot-special-movement.mjs';
+import { botMainAllowsSub } from './bot-combat-quality.mjs';
 import { resolveWeaponFamily } from './bot-cover-perception.mjs';
 
 const _profileCache = new WeakMap();
@@ -1133,9 +1134,7 @@ export function evaluateCoverBombTactic(brain, G, actor, snap, it, dt, preProfil
   if ((brain._coverBombFailCd || 0) > 0 && brain._coverBombFailTarget === brain.target) return null;
 
   const wr = actor.weaponRunner;
-  if (wr && (wr.rolling || wr.streaming || wr.aimingSub || wr.catalogState?.pending || (wr.catalogState?.canopy?.open && !wr.catalogState.canopy.launched))) {
-    return null;
-  }
+  if (brain._quickSubDelay || !botMainAllowsSub(wr)) return null;
 
   const subId = actor.weapon?.sub || 'bomb';
   if (NON_COVER_BOMB_SUBS.has(subId)) return null;

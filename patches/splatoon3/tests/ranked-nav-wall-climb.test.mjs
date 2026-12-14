@@ -629,6 +629,20 @@ test('PR2098-regression (#3, #15, #16, #17): installRankedBots carrier cd decay,
     brain.update(1 / 60);
     assert.equal(actor.intent.jump, true, 'dualies must execute preserved _needJump once firingT === 0');
     assert.equal(actor.intent.fire, false, 'dualies must keep intent.fire === false on jump tick');
+
+    actor.weaponRunner.firingT = .2;
+    actor.intent.jump = false;
+    brain._needJump = true;
+    const tail = brain._tail;
+    let replanned = false;
+    brain._tail = function (...args) {
+      tail.apply(this, args);
+      // Mutate the same route object so edge identity, not merely array identity, revokes the hop.
+      this.path[0] = 1; this.path[1] = 0; this.pi = 1; replanned = true;
+    };
+    brain.update(1 / 60);
+    assert.equal(replanned, true);
+    assert.equal(brain._needJump, false, 'tail replan cannot rebind a deferred hop to a new route');
   }
 
   // (#3) Far tower nodeOnly: when candidate #0 fails pathing, candidate #1 is chosen; when all fail, _rankedApproachNode is cleared

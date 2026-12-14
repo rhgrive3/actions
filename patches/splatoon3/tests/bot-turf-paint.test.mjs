@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {
   botEvaluateTurfPaint,
+  botValidateFlankShot,
   botStabilizeTurfAim,
   botTurfPitchReady,
   botApplyTurfPaintMechanics,
@@ -1728,4 +1729,318 @@ test('production composition delegates the outer turf transit decision to its sh
   const src = fs.readFileSync(new URL('../../../inkwave-public/src/game/bots.js', import.meta.url),'utf8');
   const composed = adaptBuildSource('src/game/bots.js',src);
   assert.ok(composed.includes('botApplyTurfTransit(this, a, _rawFam);'));
+});
+
+test('side-only turf demand follows the actual sweep, honors priorities and expires after recolor', () => {
+  let painted = false, samples = 0, remaining = 4, rays = 0, blocked = false;
+  const G = {
+    match: { mode: 'turf' }, physics: { los() { rays++; return !blocked; } }, level: { faces: Array(8) },
+    paint: { grid: new Uint8Array(1), regionStats(x, y, z, radius, team, out) {
+      samples++;
+      const left = x > 2 && !painted;
+      return Object.assign(out, { own: left ? 0 : 1, enemy: left ? 1 : 0, empty: 0, n: 10 });
+    } },
+  };
+  const a = { pos: { x: 0, y: 0, z: 0 }, team: 0, grounded: true, groundTeam: 1, weapon: { id: 'shooter', kind: 'shooter', range: 12 } };
+  const b = { t: 1, mode: 'paint', aimYaw: 0, _pathRemaining: () => remaining };
+  const decide = (ink = 1) => botEvaluateTurfPaint(b, G, a, null, true, 0, { n: 10, own: 1, enemy: 0, empty: 0 }, ink);
+  assert.equal(decide(), false, 'do not fire forward');
+  b.aimYaw = -0.48;
+  assert.equal(decide(), false, 'do not fire toward the opposite flank');
+  b.aimYaw = 0.48;
+  remaining = 7;
+  assert.equal(decide(), false, 'preserve fast transit at full ink');
+  remaining = 4;
+  assert.equal(decide(0.2), false, 'recover the ink reserve first');
+  b._s3Alert = 0.2;
+  assert.equal(decide(), false);
+  b._s3Alert = 0;
+  b.mode = 'refill';
+  assert.equal(decide(), false);
+  b.mode = 'paint';
+  G.match.mode = 'zones';
+  assert.equal(decide(), false, 'do not override ranked steering');
+  G.match.mode = 'turf';
+  a.specialActive = { id: 'trizooka' };
+  assert.equal(decide(), false);
+  a.specialActive = null;
+  assert.equal(botEvaluateTurfPaint(b, G, a, null, true, Math.PI, { n: 10, own: 1, enemy: 0, empty: 0 }, 1), false, 'ignore a stale flank during a sharp turn');
+  assert.equal(rays, 0);
+  assert.equal(decide(), true);
+  assert.equal(decide(), true);
+  assert.equal(rays, 1, 'reuse the same origin ray');
+  a.pos.x = 0.01; blocked = true;
+  assert.equal(decide(), false, 'moving around an edge must recheck LOS even within the sample lifetime');
+  assert.equal(rays, 2);
+  a.pos.x = 0; blocked = false;
+  assert.equal(decide(), true);
+  assert.equal(rays, 3);
+  // A real Character in squid/swim pose has no humanoid muzzle yet.
+  // Do not discard a clear eye-ray sector on that pre-emergence forecast.
+  let muzzleChecks = 0, sameBlockedLane = true;
+  G.projectiles = {
+    botFlankHeadSupported: () => true,
+    botFlankHeadClear(_actor, _distance, probe) {
+      muzzleChecks++;
+      if (probe) probe.testLane = true;
+      return false;
+    },
+    botFlankRetryStillBlocked(_actor, _distance, _yaw, _pitch, probe) {
+      assert.equal(probe.testLane, true, 'recheck the captured rejection');
+      return sameBlockedLane;
+    },
+  };
+  a.character = { form: 'swim' };
+  assert.equal(decide(), true);
+  a.aimYaw = b.aimYaw; a.aimPitch = -.1; a.intent = { fire: true };
+  botValidateFlankShot(b,G,a);
+  assert.equal(a.intent.fire, true);
+  assert.equal(muzzleChecks, 0, 'submerged decisions skip the muzzle forecast until emergence');
+  a.character.form = 'kid';
+  // A real actor has already left squid form, but its gun pose may still be
+  // transitioning. The pre-movement preview must not veto its admission.
+  a.form = 'kid'; a.kidT = 0;
+  assert.equal(decide(), true, 'pending real Actor admission owns the muzzle decision');
+  assert.equal(muzzleChecks, 0, 'do not reject the transitional pose');
+  a.intent.fire = true;
+  botValidateFlankShot(b,G,a);
+  assert.equal(a.intent.fire, true, 'final eye-ray remains valid until the real payment gate');
+  assert.equal(muzzleChecks, 0);
+  delete a.form; delete a.kidT;
+  assert.equal(decide(), false, 'reject blocked actual humanoid muzzle before interrupting travel');
+  assert.equal(muzzleChecks, 1);
+  a.character.form = 'swim';
+  assert.equal(decide(), false, 'do not repeat a rejected pop-out on the same lane');
+  assert.equal(muzzleChecks, 1);
+  sameBlockedLane = false;
+  assert.equal(decide(), true, 'an open lane permits a new pop-out before the retry expires');
+  assert.equal(muzzleChecks, 1, 'retry hint does not forecast from the submerged muzzle');
+  delete a.character; delete G.projectiles;
+  // A different final ray in the same sector must not reuse a clear answer.
+  b.aimYaw = 0.53;
+  assert.equal(decide(), true);
+  const oldLos = G.physics.los;
+  G.physics.los = (from,to) => Math.atan2(to.x-from.x,to.z-from.z) > 0.45;
+  a.aimYaw = 0.37; a.aimPitch = -.1; a.intent = {fire:true};
+  botValidateFlankShot(b,G,a);
+  assert.equal(a.intent.fire,false,'corner blocks actual shot despite clear sector centre');
+  G.physics.los = (from,to) => Math.atan2(to.x-from.x,to.z-from.z) < 0.45;
+  b.aimYaw = 0.37;
+  assert.equal(decide(),true,'clear actual ray is allowed even when centre is blocked');
+  a.intent.fire = true;
+  botValidateFlankShot(b,G,a);
+  assert.equal(a.intent.fire,true);
+  G.physics.los = oldLos;
+  assert.equal(b._turfPaintLatch, false, 'side fire must not latch forward fire');
+  assert.equal(samples, 3, 'reuse the existing three probes');
+  painted = true;
+  b.t += 0.20;
+  assert.equal(decide(), false, 'even without movement or a new perception epoch');
+  assert.equal(samples, 6);
+  assert.equal(decide(), false);
+  assert.equal(samples, 6);
+});
+
+test('composed shooter turns actual shots into new turf on either flank without stopping a long swim', async () => {
+  const { makeBotSpecialFixture, STEP } = await import('./bot-special-fixture.mjs');
+  const f = await makeBotSpecialFixture({ includeCharacter: true });
+  const { stabilizeBotForm } = await import('../runtime/bot-form-stability.mjs');
+  const { G, THREE } = f;
+  const shots = [];
+  const push = G.projectiles._push;
+  G.projectiles._push = function (p) {
+    shots.push({ yaw: p.owner.aimYaw, trajectory: Math.atan2(p.vel.x, p.vel.z) });
+    return push.call(this, p);
+  };
+  for (const [side, distance, color, wall, realCharacter, wallEnd = 43] of [[1, 4, 2], [-1, 4, 0], [1, 25, 2], [1, 4, 2, 0.25], [1, 4, 2, 0.65], [1, 4, 2, 5], [1, 4, 2, 0.35, true], [1, 4, 2, 0.42, true], [1, 4, 2, 0.65, true], [1, 4, 2, 0.65, true, 5]]) {
+    if (wall) {
+      G.level = new f.Level({ bounds: { minX: -25, maxX: 25, minZ: -15, maxZ: 45 },
+        spawnPads: [[-20, 0, -10], [20, 0, 40]], spawnBarrier: 0, half: [],
+        single: [{ kind: 'box', min: [-25, -1, -15], max: [25, 0, 45] },
+          { kind: 'box', min: [1.75, 0, -12], max: [2.25, wall, wallEnd] }] });
+      G.physics = new f.Physics(G.level);
+      G.nav = new f.NavGraph(G.level, G.physics);
+    }
+    G.actors.length = 0;
+    G.time = 0;
+    G.projectiles.clear();
+    shots.length = 0;
+    const paint = G.paint = new G.paint.constructor(null, G.level, { atlasSize: 1024, maxDensity: 12, cell: 0.5 });
+    const actor = realCharacter
+      ? new f.Actor({ team: 0, name: 'flank fixture', weapon: 'shooter', isBot: true, CharacterClass: f.Character,
+        style: { hair: 0, skin: 2, outfit: 0, eyes: 0 } })
+      : f.make('trizooka', 0, [0, 0, 0], 'shooter');
+    if (realCharacter) {
+      actor.character.actor = actor;
+      actor.character.onEvent = null;
+      actor._spawnBarrier = () => {};
+      G.scene.add(actor.character.root);
+      G.actors.push(actor);
+      actor.character.update(STEP, { form: 'kid', grounded: true, speed: 0,
+        localMove: { x: 0, z: 0 }, firing: false, charge: 0, ink: 1, hp: 1, vy: 0 });
+    }
+    actor.special = 0;
+    actor.groundTeam = 1;
+    actor.grounded = true;
+    const brain = f.brain(actor);
+    // Isolate steering along the lane. Do not force aim, firing, actor updates or projectile landing.
+    brain._steer = () => new THREE.Vector3(0, 0, 1);
+    brain._pathRemaining = () => distance;
+    actor.aimYaw = brain.aimYaw = 0;
+    actor.aimPitch = brain.aimPitch = -0.10;
+    const edge = botMidProbeParams(actor.weapon, 'shooter').rMid;
+    for (const face of G.level.faces) {
+      if (!face.turf || !face.atlas) continue;
+      for (let j = 0; j < face.nv; j++) for (let i = 0; i < face.nu; i++) {
+        const k = face.grid + j * face.nu + i;
+        if (paint.dead[k]) continue;
+        const x = face.origin.x + face.u.x * (i + .5) * face.cu + face.v.x * (j + .5) * face.cv;
+        const z = face.origin.z + face.u.z * (i + .5) * face.cu + face.v.z * (j + .5) * face.cv;
+        const value = side * x >= edge && z >= 0 ? color : 1;
+        paint.grid[k] = value;
+        if (value) paint.counts[value - 1]++;
+      }
+    }
+    const before = paint.counts[0];
+    let sawSwimPose = false;
+    const trace = {tagged:0, fireIntent:0, kid:0, retries:0, firstPending:0, swimPending:0};
+    for (let i = 0; i < 90; i++) {
+      brain.update(STEP);
+      if (brain._turfFlankEmitT === brain.t) trace.tagged++;
+      if (actor.intent.fire) trace.fireIntent++;
+      if (actor.form === 'kid') trace.kid++;
+      if (brain._turfFlankRetryAt > brain.t) trace.retries++;
+      if (actor.weaponRunner.s3ShooterPendingFirst) trace.firstPending++;
+      if (actor.weaponRunner.s3SwimFireQueued) trace.swimPending++;
+      if (realCharacter) stabilizeBotForm(actor, STEP, !!brain._nativeTraversalHandled, G);
+      G.time += STEP;
+      actor.update(STEP);
+      sawSwimPose ||= actor.character.form === 'swim' || actor.character.form === 'squid';
+      G.projectiles.update(STEP);
+      paint.advanceSimulation(STEP);
+    }
+    if (realCharacter) assert.ok(sawSwimPose, 'the real Character actually entered its swimming pose');
+    if (distance === 25 || wall === 5 || (wall === 0.65 && wallEnd === 43)) {
+      assert.equal(shots.length, 0);
+      assert.ok(actor.pos.z > 14, JSON.stringify({side,distance,wall,z:actor.pos.z,form:actor.form,ink:actor.ink}));
+    } else {
+      assert.ok(shots.length > 0, `clear flank or cleared wall end must be painted: wall=${wall}, end=${wallEnd}, trace=${JSON.stringify(trace)}`);
+      assert.ok(shots.every(s => side * s.yaw > 0.2 && side * s.trajectory > 0.2));
+      assert.ok(paint.counts[0] > before && actor.stats.turf > 0);
+    }
+  }
+});
+
+
+test('flank retry rechecks pitch against real terrain without authorizing a shot', async () => {
+  const { makeBotSpecialFixture } = await import('./bot-special-fixture.mjs');
+  const f = await makeBotSpecialFixture();
+  const { G } = f;
+  const actor = f.make(f.WEAPONS.shooter.special, 0, [0, 0, 0], 'shooter');
+  const distance = 4, radius = .03;
+  for (const yaw of [0, Math.PI / 2]) {
+    const sideways = yaw !== 0;
+    for (const wall of [.5, 2]) {
+      G.level = new f.Level({ bounds: { minX: -25, maxX: 25, minZ: -15, maxZ: 45 },
+        spawnPads: [[-20, 0, -10], [20, 0, 40]], spawnBarrier: 0, half: [],
+        single: [{ kind: 'box', min: [-25, -1, -15], max: [25, 0, 45] },
+          { kind: 'box', min: sideways ? [1.75, 0, -2] : [-2, 0, 1.75],
+            max: sideways ? [2.25, wall, 2] : [2, wall, 2.25] }] });
+      G.physics = new f.Physics(G.level);
+      const probe = { physics:G.physics, weapon:actor.weapon, distance, yaw, pitch:0,
+        ox:0, oy:0, oz:0, radius, from:sideways ? [1.4,.42,0] : [0,.42,1.4],
+        to:sideways ? [2.6,.42,0] : [0,.42,2.6] };
+      const blocked = pitch => G.projectiles.botFlankRetryStillBlocked(actor,distance,yaw,pitch,probe);
+      const ink = actor.ink, rounds = f.rounds.length;
+      assert.equal(blocked(0),true,'unchanged low ray is blocked');
+      assert.equal(blocked(-.10),true,'lowering aim cannot clear the wall');
+      assert.equal(blocked(.10),wall === 2,'raised aim clears only the low wall');
+      assert.equal(actor.ink,ink,'retry hint never spends ink');
+      assert.equal(f.rounds.length,rounds,'retry hint never emits a projectile');
+    }
+  }
+});
+
+test('actual Actor admission consumes the pending flank pop-out marker', async () => {
+  const { makeBotSpecialFixture, STEP } = await import('./bot-special-fixture.mjs');
+  const f = await makeBotSpecialFixture();
+  const { G } = f;
+  const original = G.projectiles.botFlankHeadClear;
+  try {
+    for (const clear of [true, false]) {
+      G.projectiles.clear();
+      G.actors.length = 0;
+      const actor = f.make(f.WEAPONS.shooter.special, 0, [0, 0, 0], 'shooter');
+      const brain = f.brain(actor);
+      actor.special = 0;
+      actor.form = 'kid';
+      actor.kidT = 99;
+      actor.intent.fire = true;
+      actor.intent.squid = false;
+      brain.mode = 'paint';
+      brain._turfFlankEmitT = brain.t;
+      brain._turfFlankDistance = 4;
+      brain._turfFlankPopoutUntil = brain.t + 0.75;
+      let checks = 0;
+      G.projectiles.botFlankHeadClear = (_actor, distance) => {
+        assert.equal(_actor, actor);
+        assert.equal(distance, 4);
+        checks++;
+        return clear;
+      };
+      G.time += STEP;
+      actor.update(STEP);
+      assert.ok(checks > 0, 'the actual Actor pre-payment gate must be exercised');
+      assert.equal(brain._turfFlankPopoutUntil, -Infinity, 'admission or rejection consumes the pending marker');
+      if (!clear) assert.equal(brain._turfFlankRetryAt, brain.t + 1.5);
+      else assert.ok(!(brain._turfFlankRetryAt > brain.t), 'accepted shot does not start retry cooldown');
+    }
+  } finally { G.projectiles.botFlankHeadClear = original; }
+});
+
+test('delayed shooter flank reservations recheck before payment without cancelling ordinary reservations', async () => {
+  const { makeBotSpecialFixture } = await import('./bot-special-fixture.mjs');
+  const f = await makeBotSpecialFixture();
+  const { G } = f;
+  const original = G.projectiles.botFlankHeadClear;
+  let shots = 0;
+  const fire = G.projectiles.fireShooter;
+  let clear = false, requiredDistance = null;
+  G.projectiles.botFlankHeadClear = (_actor, distance) => clear && (requiredDistance === null || distance === requiredDistance);
+  G.projectiles.fireShooter = function (...args) { shots++; return fire.apply(this, args); };
+  try {
+    for (const hz of [30, 60, 120]) for (const phase of ['swim', 'first']) for (const autopilot of [false, true]) for (const scenario of (phase === 'first' ? ['ordinary', 'blocked', 'demand-lost', 'valid', 'combat-replacement', 'fresh-flank', 'transient-loss'] : ['ordinary', 'blocked', 'demand-lost', 'valid', 'combat-replacement', 'fresh-flank'])) for (const id of ['shooter', 'support', 'shooter-01', 'shooter-02']) {
+      const tagged = scenario !== 'ordinary';
+      clear = scenario !== 'blocked';
+      requiredDistance = scenario === 'fresh-flank' ? 5 : null;
+      G.actors.length = 0; G.projectiles.clear(); shots = 0;
+      const actor = f.make(f.WEAPONS[id].special, 0, [0, 0, 0], id);
+      f.brain(actor);
+      actor.isBot = !autopilot; actor.isLocal = autopilot;
+      const runner = actor.weaponRunner, dt = 1 / hz, ink = actor.ink;
+      // A seeded swim queue must be at the actual emerge boundary; a 99s-old
+      // humanoid would legitimately have a new first-shot windup.
+      actor.intent.fire = false; actor.kidT = phase === 'swim' ? actor.weapon.swimFirstShotDelay : 99;
+      const distance = tagged ? 4 : null;
+      if (phase === 'swim') {
+        runner.s3WasSquid = false; runner.s3SwimFireQueued = true;
+        runner.s3SwimFireRemaining = dt; runner.s3SwimFlankDistance = distance;
+      } else {
+        runner.s3ShooterPendingFirst = true; runner.s3ShooterFirstRemaining = scenario === 'transient-loss' ? 2 * dt : dt;
+        runner.s3FirstFlankDistance = distance;
+      }
+      for (let i = 0; i < hz; i++) {
+        runner.s3InputFlankDistance = scenario === 'fresh-flank' ? 5 : scenario === 'valid' || scenario === 'blocked' || (scenario === 'transient-loss' && i === 1) ? 4 : null;
+        runner.update(dt, {fire:scenario === 'combat-replacement' && i === 0, firePressed:false, sub:false, subReleased:false});
+        if (i === 0 && scenario === 'transient-loss') {
+          assert.equal(shots, 0);
+          assert.equal(runner.s3ShooterPendingFirst, true, 'temporary loss preserves the elapsed wait');
+        }
+        if (i === 0 && scenario === 'combat-replacement') assert.equal(shots, 1, 'inherit the elapsed physical timer');
+      }
+      const allowed = ['ordinary','valid','combat-replacement','fresh-flank','transient-loss'].includes(scenario);
+      assert.equal(shots, allowed ? 1 : 0, phase + ' at ' + hz + ' Hz ' + scenario + ' autopilot=' + autopilot);
+      assert.equal(actor.ink < ink, allowed, 'only a currently authorized or ordinary reservation may pay ink');
+    }
+  } finally { G.projectiles.botFlankHeadClear = original; G.projectiles.fireShooter = fire; }
 });

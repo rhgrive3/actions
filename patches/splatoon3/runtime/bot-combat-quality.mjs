@@ -19,6 +19,44 @@
 //  - Cover bomb: a target that just broke line of sight within throwing range
 //    gets a lobbed bomb at its last seen position instead of nothing.
 import { specialAllowsSub } from './bot-special-movement.mjs';
+import { chargerPostShotBlocksSub } from './weapon-gates.mjs';
+import { canRequestWorldSub } from './all-subs.mjs';
+
+// Admission only: never interfere with an already committed throw.
+export function botMainAllowsSub(wr) {
+  if (!wr) return true;
+  const s = wr.catalogState;
+  if (wr.aimingSub || wr.s3SubReady || wr.charging || wr.streaming || wr.rolling ||
+      wr.s3Stored || wr.s3ReleaseHold || wr.dodge || wr.lockT > 0 || wr.flick >= 0 || wr.slosh >= 0 ||
+      s?.pending || s?.stored || s?.rounds > 0 || s?.burst > 0 || s?.roll || s?.melee ||
+      s?.lunge || s?.saberReserve || s?.swingBuffer > 0 ||
+      (s?.canopy && !s.canopy.launched && (s.canopy.open || s.canopy.preparing))) return false;
+  // catalogSplatanaThrowBlocked uses the post-wave stop clock only on
+  // Splatanas. Other families may legitimately use R during recovery.
+  if (s?.stop > 1e-10 && wr.a?.weapon?.catalogRecord?.family === 'splatana') return false;
+  if (wr.s3ShooterPendingFirst || (wr.s3ShooterHeld && wr.s3ShooterStreamActive) || wr.s3BlasterHeldRepeat || wr.s3BlasterWindup > 0 ||
+      chargerPostShotBlocksSub(wr) || wr.s3ChargerCancelSubRemaining > 0 ||
+      wr.s3FlickPostSub > 0 || wr.s3BlasterInterruptSub > 0 ||
+      wr.s3PostShotRemaining > 0 || wr.s3SloshPostShot > 0 || wr.s3ShooterInterruptSub > 0 ||
+      wr.s3DualiesHeld || wr.s3DualiesStart > 0 || wr.s3DualiesSwimStart != null ||
+      wr.s3DualiesPostShot > 0 || wr.s3DualiesInterruptSub > 0) return false;
+  return true;
+}
+
+// A random one-tick R tap is optional, unlike a deliberate weapon combo or
+// cover release. Don't send it through a paid main action or a known R gate.
+// Preserve the original RNG cadence by drawing the delay at the decision;
+// only the native paid release commits that delay (see the build adapter).
+export function botTryQuickSub(brain, world, delay) {
+  const a = brain.a, wr = a.weaponRunner;
+  if (!wr || brain.bombCd > 0 || brain._bombAim || brain._releaseBomb || brain._quickSubDelay ||
+      brain._coverBomb || a.intent.sub || a.intent.special || a.intent.squid ||
+      !a.alive || a.superJumpState || a.climbing || !specialAllowsSub(a)) return false;
+  if (!botMainAllowsSub(wr) || !canRequestWorldSub(a, world.projectiles, world.level)) return false;
+  brain._quickSubDelay = delay;
+  brain._bombAim = a.intent.sub = true;
+  return true;
+}
 
 export const BOT_COMBAT = Object.freeze({
   alertSeconds: 2.5, alertPitch: -0.12,
@@ -102,7 +140,7 @@ export function botCoverBomb(brain, actor, dist, ink, cost, dt, random = Math.ra
   if (actor.alive === false || !specialAllowsSub(actor) || actor.superJumpState || actor.climbing) return 0;
   if (actor.intent?.special || brain._bombAim || brain._releaseBomb) return 0;
   const wr = actor.weaponRunner;
-  if (wr && (wr.rolling || wr.streaming || wr.aimingSub || wr.catalogState?.pending || wr.catalogState?.canopyOpen)) return 0;
+  if (!botMainAllowsSub(wr) || wr?.catalogState?.canopyOpen || brain._quickSubDelay) return 0;
   const subId = actor.weapon?.sub;
   if (subId && NON_COVER_SUBS.has(subId)) return 0;
   if (brain.bombCd > 0 || !actor.grounded || brain.seeTimer > 1e-9 || !brain.target) return 0;

@@ -74,6 +74,8 @@ export class NavGraph {
     }
     // The eight grid offsets have only two horizontal lengths.
     const cardinalFlat = Math.hypot(1, 0) * this.step, diagonalFlat = Math.hypot(1, 1) * this.step;
+    // Keep one hit per build, not one allocation for each drop candidate.
+    let dropHit;
     // edges
     for (const n of this.nodes) {
       for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
@@ -92,6 +94,30 @@ export class NavGraph {
           } else if (dy > 0.5 && dy <= 1.25 && !(dx && dz)) {
             n.nb.push({ to: mid, cost: flat + 2.5, type: 'jump' });
           } else if (dy < -0.5 && dy >= -3.4 && !(dx && dz)) {
+            // The two support samples can straddle a thin barrier. Test the
+            // takeoff at the lifted body's lower sphere centre, not a line
+            // down to the landing (which would hit the ledge itself). Human
+            // movement collides with rails even when ink LOS passes through.
+            const y = n.y + PLAYER.stepUp + PLAYER.radius;
+            dropHit = this.physics?.segment?.(_p.set(n.x, y, n.z), _d.set(m.x, y, m.z), dropHit);
+            if (dropHit?.hit) continue;
+            // Sweep the same lifted body capsule as the character controller.
+            // Inflating each sample by half the spacing covers intervening
+            // centre positions while preserving the capsule's vertical axis.
+            // This is graph-build work only, never an A* or per-Bot tick cost.
+            if (typeof this.physics?.bodyFits === 'function') {
+              const samples = Math.max(1, Math.ceil(flat / 0.10));
+              const pad = flat / samples * 0.5;
+              let blocked = false;
+              for (let k = 0; k <= samples; k++) {
+                const t = k / samples;
+                _p.set(n.x + (m.x - n.x) * t, n.y, n.z + (m.z - n.z) * t);
+                if (!this.physics.bodyFits(_p, PLAYER.radius + pad, PLAYER.stepUp - pad, PLAYER.height + pad, false, 0)) {
+                  blocked = true; break;
+                }
+              }
+              if (blocked) continue;
+            }
             n.nb.push({ to: mid, cost: flat + 0.8, type: 'drop' });
           }
         }
