@@ -330,15 +330,6 @@ export class Actor {
       pressed = firePressed || buffered;
       this.fireBuffer = 0;
     }
-    // Only opportunistic side-paint inputs are subject to this pre-payment gate.
-    // Movement and aim are now final for this tick, including actual muzzle pose.
-    const flankBot = this.isBot && this.bot;
-    if (fire && flankBot && Number.isFinite(flankBot._turfFlankEmitT) &&
-        flankBot._turfFlankEmitT === flankBot.t && flankBot.mode === 'paint' &&
-        G.projectiles.botFlankHeadClear?.(this, flankBot._turfFlankDistance) === false) {
-      fire = pressed = intent.fire = false;
-      this.fireBuffer = 0;
-    }
     this.weaponRunner.update(dt, { fire, firePressed: pressed, sub: intent.sub && !isSquid, subReleased: subReleased && !isSquid });
 
     // ---- fall into the sea
