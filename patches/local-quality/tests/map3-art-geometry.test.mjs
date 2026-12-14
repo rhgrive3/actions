@@ -14,10 +14,10 @@ function load(file) {
   if (cache.has(file)) return cache.get(file);
   const m = new vm.SourceTextModule(fs.readFileSync(file, 'utf8'), { context, identifier: file }); cache.set(file, m); return m;
 }
-const entry = new vm.SourceTextModule(`export * as THREE from 'three'; export {Level} from './src/world/level.js'; export * from './src/world/stages/map3-art.js'; export * from './src/world/stages/map3-layout.js'; export { MARKET_COFFER_DEPTH } from './src/world/stages/tidewater/map3-gallery-frame.js';`, { context, identifier: path.join(publicRoot, 'map3-art-entry.js') });
+const entry = new vm.SourceTextModule(`export * as THREE from 'three'; export {Level} from './src/world/level.js'; export * from './src/world/stages/map3-art.js'; export * from './src/world/stages/map3-layout.js'; export { KELPLINE_QUAY_FRAME_DEPTH, drawKelplineQuayDeck } from './src/world/stages/map3-kelpline-life.js'; export { washstandPlanter } from './src/world/stages/tidewater/map3-civic-fronts.js'; export { MARKET_COFFER_DEPTH, bridgeTransferFrame } from './src/world/stages/tidewater/map3-gallery-frame.js';`, { context, identifier: path.join(publicRoot, 'map3-art-entry.js') });
 await entry.link((specifier, importer) => load(specifier === 'three' ? path.join(publicRoot, 'vendor/three/build/three.module.js') : specifier.startsWith('three/addons/') ? path.join(publicRoot, 'vendor/three/jsm', specifier.slice('three/addons/'.length)) : path.resolve(path.dirname(importer.identifier), specifier).replace('/inkwave-public/patches/', '/patches/')));
 await entry.evaluate();
-const { THREE, Level, MAP3_LAYOUTS, MAP3_ART_SKIN_EPSILON, MARKET_COFFER_DEPTH, createMap3Art, map3ArtColliders } = entry.namespace;
+const { THREE, Level, MAP3_LAYOUTS, MAP3_ART_SKIN_EPSILON, MARKET_COFFER_DEPTH, KELPLINE_QUAY_FRAME_DEPTH, createMap3Art, map3ArtColliders } = entry.namespace;
 const tolerance = MAP3_ART_SKIN_EPSILON + 2e-5;
 function inside(record, min, max) {
   for (let axis = 0; axis < 3; axis++) {
@@ -132,8 +132,14 @@ for (const id of ['tidewater', 'kelpline']) {
       } else if (r.constraint === 'obstacle-skin') {
         const o = layout.map3Obstacles.find(o => o.id === r.id); assert.ok(o, r.id);
         inside(r, [o.rect[0], o.y0, o.rect[2]], [o.rect[1], o.y1, o.rect[3]]);
+      } else if (r.constraint === 'civic-terrace-skin') {
+        assert.equal(id, 'tidewater');
+        assert.match(r.id, /^[AB]_court_(east|west)_terrace$/);
+        const f = layout.map3Architecture.floors.find(f => f.id === r.id);
+        const z = f.rect[r.id.startsWith('A_') ? 3 : 2];
+        inside(r, [f.rect[0],f.bottom,z], [f.rect[1],f.y,z]);
       } else if (r.constraint === 'floor-skin') {
-        const f = layout.map3Floors.find(f => f.id === r.id); assert.ok(f, r.id);
+        const f = (layout.map3Playable?.floors || layout.map3Floors).find(f => f.id === r.id); assert.ok(f, r.id);
         inside(r, [f.rect[0], f.bottom, f.rect[2]], [f.rect[1], f.y, f.rect[3]]);
       } else if (r.constraint === 'architecture-skin') {
         const wall = layout.map3Architecture.walls.find(wall => wall.id === r.id); assert.ok(wall, r.id);
@@ -144,6 +150,8 @@ for (const id of ['tidewater', 'kelpline']) {
     }
     if (id==='tidewater') {
       const recs=art.group.userData.map3Art.records;
+      assert.deepEqual(Array.from(recs.filter(r => r.constraint === 'civic-terrace-skin'), r => r.id).sort(),
+        ['A_court_east_terrace','A_court_west_terrace','B_court_east_terrace','B_court_west_terrace']);
       assert.deepEqual(Array.from(recs.filter(r=>r.constraint==='tidewater-high-rig'),r=>r.id),['market-festoon']);
       assert.deepEqual(Array.from(recs.filter(r=>r.constraint==='tidewater-underdeck-rig'),r=>r.id).sort(),
         ['A_market_bridge:power','B_market_bridge:power']);
@@ -151,6 +159,66 @@ for (const id of ['tidewater', 'kelpline']) {
         ['A_market_channel:fittings','B_market_channel:fittings']);
       assert.deepEqual(Array.from(recs.filter(r=>r.constraint==='tidewater-grate-frame'),r=>r.id).sort(),
         ['A_market_grate:brace','B_market_grate:brace']);
+      // Both side hatches of every market stall need depth, without adding
+      // a ledge. Probe the assembled colour mesh, not just its aggregate AABB.
+      const cloth = art.group.getObjectByName('map3:tidewater:canopy');
+      const shops = layout.map3Obstacles.filter(o => /_(market|arrival|civic)_screen$/.test(o.id));
+      assert.equal(shops.length, 6);
+      for (const o of shops) for (const sign of [-1, 1]) {
+        const [x0,x1,z0,z1] = o.rect, x = sign > 0 ? x1 : x0;
+        const z = (z0+z1)/2 + (o.id.startsWith('A_') ? -.37 : .37);
+        const depth = y => {
+          const from = new THREE.Vector3(x + sign*.05, o.y0+(o.y1-o.y0)*.625+y, z);
+          const ray = new THREE.Raycaster(from, new THREE.Vector3(-sign,0,0), 0, .05);
+          return .05 - (ray.intersectObject(cloth, false)[0]?.distance ?? .05);
+        };
+        const top = depth(.29), lip = depth(.21), gap = depth(.17);
+        assert.ok(gap > 0 && top > gap && lip > top+.004 && lip <= tolerance,
+          o.id + ': shutter must slope out from its backing inside the skin');
+        assert.equal(depth(-.86), 0, o.id + ': open wall area below pickup window');
+      }
+      // Ray-probe the merged steelwork on both faces of all four bridge
+      // piers. A rotated casting, a filled aperture or a false facade must
+      // fail even if the aggregate AABB fits its original wall.
+      const pierLevel = new Level(layout, map3ArtColliders(layout));
+      const piers = pierLevel.faces.filter(f => f.wall &&
+        /_bridge_street_wall_(front|rear)$/.test(pierLevel.blocks[f.block].tag));
+      assert.equal(piers.length, 16);
+      const reliefFaces = piers.filter(f => f.su >= 3);
+      assert.equal(reliefFaces.length, 8, 'two broad relief faces on each of four piers');
+      for (const f of piers) assert.ok(f.paintable);
+      for (const f of reliefFaces) {
+        for (const end of [0,1]) {
+          const relief = (inset, drop) => {
+            const from = f.origin.clone().addScaledVector(f.u, end ? f.su-inset : inset)
+              .addScaledVector(f.v, f.sv-drop).addScaledVector(f.n, .05);
+            const ray = new THREE.Raycaster(from, f.n.clone().negate(), 0, .05);
+            return .05 - (ray.intersectObjects(art.group.children, false)[0]?.distance ?? .05);
+          };
+          const casting = relief(.15, .42);
+          assert.ok(casting > .02 && casting <= tolerance, 'raised steel bearing');
+          assert.equal(relief(.27, .42), 0, 'hole exposes underlying brick');
+          assert.equal(relief(1.31, 2.40), 0, 'inkable panel stays open');
+        }
+      }
+      // Near-plane centre -> pivot-depth samples from CameraRig at 60 Hz,
+      // yaw=(frame-10)*pi/60, jump on frame 30. A .70-deep haunch clips
+      // the first view; closing its web aperture clips the second. Probe
+      // both ways since the near plane itself can start inside the steel.
+      const steel = art.group.getObjectByName('map3:tidewater:metal');
+      for (const sign of [-1, 1]) for (const [a,b] of [
+        // (21.7,-1,5), pitch -0.90, frame 91
+        [[23.63592,3.55952,5.67360],[21.75440,.89848,4.71492]],
+        // (26,-1,4), pitch -0.65, frame 49
+        [[23.23016,3.98825,5.72556],[26.19937,1.45493,4.21267]],
+      ]) {
+        const point = ([x,y,z]) => new THREE.Vector3(x*sign,y,z*sign);
+        for (const [from,to] of [[a,b],[b,a]]) {
+          const delta = point(to).sub(point(from)), distance = delta.length();
+          const ray = new THREE.Raycaster(point(from),delta.normalize(),0,distance);
+          assert.equal(ray.intersectObject(steel,false).length,0,'underpass: clear camera centre at '+from);
+        }
+      }
       const galleries = recs.filter(r => r.constraint === 'tidewater-gallery-frame');
       assert.deepEqual(Array.from(galleries,r=>r.id).sort(),
         ['A_market_bridge:transfer-frame','A_market_hall:coffer-frame','B_market_bridge:transfer-frame','B_market_hall:coffer-frame']);
@@ -170,6 +238,31 @@ for (const id of ['tidewater', 'kelpline']) {
       const overhead = art.group.userData.map3Art.records.filter(r => r.constraint === 'kelpline-overhead-rig');
       assert.deepEqual(Array.from(overhead, r => r.id).sort(), ['transfer-hoist:bridge', 'transfer-hoist:cradle']);
       for (const r of overhead) assert.ok(r.parts >= 20, r.id + ': joined volumes, not a single plate');
+      const steel = art.group.getObjectByName('map3:kelpline:metal');
+      const rayDepth = (from,dir,max) =>
+        new THREE.Raycaster(new THREE.Vector3(...from),new THREE.Vector3(...dir),0,max)
+          .intersectObject(steel,false)[0]?.distance ?? max;
+      for (const s of [-1,1]) {
+        for (const x of [-1.9,1.9]) {
+          assert.ok(rayDepth([x,14.421,s*2.0],[0,0,-s],.85) < .85,
+            'modelled diagonal stands in front of the open hoist bay');
+          assert.equal(rayDepth([x,15.0,s*2.0],[0,0,-s],1),1,
+            'unfilled aperture passes daylight');
+        }
+        assert.ok(rayDepth([0,13.86,s*1.38],[0,0,-s],.6) < .55,
+          'raised cover houses the winch motor on both faces');
+        const face = art.group.userData.map3Art.records.find(r =>
+          r.id === (s > 0 ? 'A' : 'B') + '_high_gantry' && r.constraint === 'floor-skin');
+        assert.ok(face.min[1] >= 5.4-KELPLINE_QUAY_FRAME_DEPTH-1e-5);
+        // Baffle relief and the shallower field are distinct in the merged
+        // mesh. Both probe points are underneath unsunk real deck bounds.
+        const rib = rayDepth([s*-23.78,5.28,s*-47],[0,1,0],.15);
+        const field = rayDepth([s*-25.10,5.28,s*-47],[0,1,0],.15);
+        assert.ok(rib < field-.015 && rib >= .12-KELPLINE_QUAY_FRAME_DEPTH-1e-5);
+        assert.equal(rayDepth([s*-19.95,5.78,s*-40],[-s,0,0],.06),.06,
+          'gantry fascia must not cross the landward ramp seam');
+      }
+
     }
     assert.ok(art.stats.draws <= 8, `material batching budget: ${art.stats.draws}`);
     assert.ok(art.stats.triangles < 150000, `triangle budget: ${art.stats.triangles}`);
@@ -250,6 +343,75 @@ test('Tidewater market washstands use real inkable terrain faces, not substitute
   }
 });
 
+test('Tidewater: transverse bridge ties stay flush above the underpass camera', () => {
+  const { bridgeTransferFrame } = entry.namespace;
+  const layout = MAP3_LAYOUTS.tidewater;
+  const bridges = layout.map3Floors.filter(f => /^[AB]_market_bridge$/.test(f.id));
+  assert.equal(bridges.length, 2);
+  for (const floor of bridges) {
+    const ties = [];
+    const width = floor.rect[3] - floor.rect[2];
+    bridgeTransferFrame({
+      scope(_id, _constraint, draw) { draw(); },
+      add() {},
+      box(_mat, _color, _x, y, _z, _w, height, depth) {
+        if (depth > width / 2) ties.push(floor.bottom - (y - height / 2));
+      },
+    }, floor);
+    assert.equal(ties.length, 12);
+    for (const drop of ties) assert.ok(drop > 0 && drop <= .06, floor.id + ': a cross-tie projects into the lens corridor');
+  }
+});
+
+test('Tidewater: both washstand crowns expose the outside of their closed leaves', () => {
+  const { map3ArtAssemblies, washstandPlanter } = entry.namespace;
+  const beds = map3ArtAssemblies(MAP3_LAYOUTS.tidewater).filter(a => /_mid_screen$/.test(a.owner));
+  assert.equal(beds.length, 2);
+  for (const bed of beds) {
+    const crown = bed.parts.find(p => p.kind === 'foliage');
+    let leaves = 0;
+    washstandPlanter({ add(material, geometry) {
+      if (material !== 'foliage') return;
+      const pos = geometry.attributes.position, indices = geometry.index.array;
+      const v = i => new THREE.Vector3().fromBufferAttribute(pos, indices[i]);
+      let volume6 = 0;
+      for (let i = 0; i < indices.length; i += 3) volume6 += v(i).dot(v(i+1).cross(v(i+2)));
+      assert.ok(volume6 > 0, bed.id + ': inward or degenerate leaf on a front-sided material');
+      leaves++;
+    } }, crown);
+    assert.ok(leaves > 0);
+  }
+});
+
+test('Kelpline: paired circular pump housings have relief below the painted island serial', () => {
+  const layout = MAP3_LAYOUTS.kelpline;
+  const island = layout.map3Architecture.walls.find(w => w.id === 'central_island');
+  const art = createMap3Art(new THREE.Scene(), { layout });
+  const metal = art.group.getObjectByName('map3:kelpline:metal');
+  const x = island.shape.radius * Math.cos(Math.PI / 8);
+  try {
+    for (const side of [-1,1]) {
+      const ray = new THREE.Raycaster(new THREE.Vector3(), new THREE.Vector3(-side,0,0), 0, .041);
+      const relief = (u,y) => {
+        ray.ray.origin.set(side*(x+.041),y,-side*u);
+        return .041 - (ray.intersectObject(metal,false)[0]?.distance ?? .041);
+      };
+      // Five radial ring samples, not just the front facing emblem.
+      for (const a of [-.8,.15,.51,1.71,2.28]) {
+        assert.ok(relief(-.76+.91*Math.cos(a),1.78+.91*Math.sin(a)) >= .027,
+          'the outer collar must remain visible');
+      }
+      assert.ok(relief(-.76,1.78) >= .030, 'a real raised louver in the sealed port');
+      assert.equal(relief(-.76,1.85),0, 'the real inkable wall remains visible between louvers');
+      for (const u of [-1.62,-.83,.09,.88,1.71]) {
+        for (const y of [2.94,3.33,3.66,4.08]) {
+          assert.equal(relief(u,y),0, 'nothing should be in front of the upper island stencil');
+        }
+      }
+    }
+  } finally { art.dispose(); }
+});
+
 test('material textures are shared by live stages and are released once after last dispose', () => {
   const scene = new THREE.Scene(), a = createMap3Art(scene, { layout: MAP3_LAYOUTS.tidewater }), b = createMap3Art(scene, { layout: MAP3_LAYOUTS.kelpline });
   const textures = new Map(a.group.children.filter(m => m.material.map).map(m => [m.material.map.name, m.material.map]));
@@ -298,5 +460,20 @@ test('baked AO agrees with real face layout, every hidden art collider and exact
     assert.equal(meta.pngSha256, crypto.createHash('sha256').update(png).digest('hex'));
     assert.equal(png.readUInt32BE(16), meta.size); assert.equal(png.readUInt32BE(20), meta.size);
     assert.equal(meta.structuralColliders, map3ArtColliders(layout).length);
+  }
+});
+
+
+test('Kelpline gantry keeps a shallow safety lip on both transverse ledge edges', () => {
+  const gantries = MAP3_LAYOUTS.kelpline.map3Floors.filter(f => /_high_gantry$/.test(f.id));
+  assert.deepEqual(Array.from(gantries, f => f.id).sort(), ['A_high_gantry', 'B_high_gantry']);
+  for (const floor of gantries) {
+    const boxes=[], trim='#f5c22b';
+    entry.namespace.drawKelplineQuayDeck({palette:{trim},scope(_id,_kind,fn){fn();},box(...args){boxes.push(args);}},floor);
+    const [x0,x1,z0,z1]=floor.rect;
+    const lips=boxes.filter(row=>row[1]===trim);
+    assert.equal(lips.length,2);
+    assert.deepEqual(lips.map(row=>row[4]),[z0-.012,z1+.012]);
+    for(const row of lips){assert.equal(row[2],(x0+x1)/2);assert.equal(row[3],floor.y-.085);assert.ok(row[3]+row[6]/2<floor.y);assert.equal(row[5],x1-x0-.12);assert.equal(row[7],.022);}
   }
 });

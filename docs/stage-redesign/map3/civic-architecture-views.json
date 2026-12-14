@@ -1,0 +1,10 @@
+{
+  "tidewater":[
+    {"id":"center","title":"Central court, original comparison camera","position":[9.8,5.9,-13.2],"look":[-1.2,1.65,3.2]},
+    {"id":"bridge","title":"The west bridge from across the lower court","position":[-19,6.8,-19.8],"look":[-16,3.6,-3.1]},
+    {"id":"low","title":"Market bridge from the lower route","position":[-26,2.15,-12.2],"look":[-22,2.35,-3.6]},
+    {"id":"opposite","title":"Opposite approach to central court","position":[-9.8,5.9,13.2],"look":[1.2,1.65,-3.2]},
+    {"id":"play","title":"Player view with ink","hud":true,"actor":[0,-0.98,-5],"yaw":0,"pitch":-0.3}
+  ],
+  "kelpline":[{"id":"control","position":[-6,7.9,-14],"look":[-13,5.8,-21]}]
+}

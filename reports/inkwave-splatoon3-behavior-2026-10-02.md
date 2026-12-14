@@ -8447,6 +8447,10 @@ Inkipedia の画像を取得し、目で見た。マップ表示は斜め俯瞰�
 - ケルプラインのデッキ下の z=-12 の直線（38WU）は残っている。
 - 浅くした市場ホール下の梁（0.09）の見た目は、本番ビルドの画面では未確認。
 
+### 2026-12-14: Kelpline boarding-deck elevation
+
+Kelpline keeps its direct Y=3.6 route, with a mirrored Y=4.8 option reconnecting at each end. See [the signal walk verification](../docs/stage-redesign/map3/kelpline-signal-walk.md) for references, bounded-height measurements and production-composed movement cases. Native collision dimensions, match balance and real device performance are unverified.
+
 
 ### 2026-12-14 Bot committed-shot protection (candidate)
 

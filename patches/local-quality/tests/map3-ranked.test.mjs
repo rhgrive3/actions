@@ -86,3 +86,22 @@ test('actual art and terrain clear the moving tower deck, mast and four rider ca
   }
   t.diagnostic(JSON.stringify({ samples, solidProbes, capsules, scope: 'composed Level/Physics and art colliders; not a human balance test' }));
 });
+
+test('Tower only admits the genuine retained portion of Kelpline’s split boarding deck', () => {
+  const layout = f.MAP_LAYOUTS.kelpline;
+  const tag = 'A_boarding_signal_corner';
+  const candidate = layout.map3Playable.floors.find(x => x.id === tag);
+  assert.equal(candidate.sourceSupport, 'A_boarding_main');
+  for (const invalid of [
+    { sourceSupport: undefined }, { sourceSupport: 'B_boarding_main' },
+    { y: candidate.y + .3 }, { bottom: candidate.bottom + .1 }, { material: 'grate' },
+    { rect: [-22.1, ...candidate.rect.slice(1)] },
+  ]) {
+    const forged = { ...layout, map3Playable: { ...layout.map3Playable,
+      floors: layout.map3Playable.floors.map(x => x.id === tag ? { ...x, ...invalid } : x) } };
+    // Leave the colliders intact: a mere matching tag/coordinate on the
+    // surface is not sufficient to admit forged support metadata.
+    const level = new f.Level(forged, f.map3ArtColliders(layout));
+    assert.throws(() => f.createRankedStage({ level }, 'tower'), /tower route lost authored support/);
+  }
+});
