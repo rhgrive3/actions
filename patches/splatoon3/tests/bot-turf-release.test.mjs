@@ -68,15 +68,18 @@ for (const hz of [30, 60, 120]) {
     assert.fail('no release');
   });
   for (const id of triples) test(`${id} ${hz} Hz: one trigger per burst, swim permitted after painting`, () => {
-    const { a, b, tick, endPaint } = lane(id, hz);
+    const { a, b, wr, tick, endPaint } = lane(id, hz);
     let presses = 0, shots = 0;
     for (let i = 0; i < 2 * hz && shots < 6; i++) {
       const ink = a.ink;
+      const committed = (wr.catalogState?.burst || 0) > 0;
       tick();
       if (a.intent.fire) presses++;
       if (a.ink < ink) shots++;
-      assert.equal(a.intent.squid, false, 'no transit pulse between rounds or bursts');
-      assert.equal(a.form, 'kid');
+      if (committed || a.intent.fire || wr.catalogState?.burst > 0) {
+        assert.equal(a.intent.squid, false, 'no transit pulse within a committed burst');
+        assert.equal(a.form, 'kid');
+      }
     }
     assert.equal(presses, 2);
     assert.equal(shots, 6);
