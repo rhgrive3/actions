@@ -235,7 +235,9 @@ export function applyShooterTurfPaint(brain, G, actor, dt, move, wantMove, baseY
     // Only a committed burst or a fresh trigger owns kid form. A completed
     // burst's cooldown is available for swimming, even with a paint lane.
     const inBurst = (wr?.catalogState?.burst || 0) > 0;
-    const pending = !!wr?.catalogState?.pending;
+    // After swimming, Actor buffers the first press through its emerge delay.
+    // Do not pulse a second trigger or dive again before the runner sees it.
+    const pending = !!wr?.catalogState?.pending || (wantBurst && actor.fireBuffer > 0);
     const cd = wr?.cooldown || 0;
     const prevFire = !!actor._prevIntent?.fire;
     const trigger = wantBurst && !inBurst && !pending && cd <= 1e-6 && !prevFire;
