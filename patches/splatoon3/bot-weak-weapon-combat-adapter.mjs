@@ -34,6 +34,20 @@ export function adaptBotWeakWeaponCombat(rel, code, replaceOnce) {
     'bot critical retreat escape feasibility'
   );
 
+  // Tri-Stringer has a long-range charge weapon's acquisition envelope, but
+  // still uses the existing LOS, swim-stealth and difficulty checks.
+  code = replaceOnce(code,
+    "else if (_wid === 's3-charger-light') _wAw = 23.5;",
+    "else if (_wid === 's3-charger-light') _wAw = 23.5;\n      else if (_wid === 's3-stringer-normal') _wAw = 30.5;",
+    'tri-stringer visible target acquisition');
+
+  // Tri's air draw penalty makes random damage-hop during a committed draw
+  // expensive. Preserve deliberate vertical shots and obstacle jumps.
+  code = replaceOnce(code,
+    "a.grounded && family !== 'charger' && Math.random() < 0.3",
+    "a.grounded && family !== 'charger' && !(w.id === 's3-stringer-normal' && enemyVisible && (a.weaponRunner.charging || it.fire) && !it.sub && !it.special) && Math.random() < 0.3",
+    'tri-stringer suppress interrupted charge hit-hop');
+
   // Wire weak-weapon combat hook right after the fight-mode fire & cover-bomb block
   code = replaceOnce(
     code,
