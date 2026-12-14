@@ -9,8 +9,9 @@ const crc32 = zlib.crc32 || fallbackCrc32;
 
 const known = Object.freeze({
   'cargo.png': '56de109b4c842372020605b718ef84bfbcb605fff2509ab8caf26fd3c1c0b874',
-  // Rebaked after joining the two boarding-floor seams; verified with Pillow.
-  'kelpline.png': '9ed378b948601997a9924b0dbe1dfc8c878701a6a424203062b7d24575941678',
+  // Signal walk AO rebake (64 rays per texel, documented face hash 6be1b7ab).
+  // Decoded source checksum recorded by CI 49245129867; keep exact pixel parity.
+  'kelpline.png': '84b7a0a78dd47754a37e49249212dbdf459dae9391f66206dea4710c931f1f25',
   // Rebaked for the lowered basin; source and built pixels verified independently with Pillow.
   'tidewater.png': '27330d2e7399a3989057e0ea668e44c84aa3939456e9c2c7208e5aab079738de',
   'halyard.png': '5452532be3a23c4dd0383f2ad3ff54cf1554cc348c5cf378ca5633433ecb11ef',
