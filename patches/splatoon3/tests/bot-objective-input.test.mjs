@@ -166,6 +166,34 @@ test('hidden pursuit uses the sighted form at a grate edge, not the live enemy f
   assert.equal(b._reachedLastSeen(), false, 'grate cannot count as squid support');
 });
 
+test('a confirmed sighting freezes position and form until another perception pass', async () => {
+  const f = await makeBotSpecialFixture(), { G } = f;
+  const a = spawn(f, 'shooter'), b = f.brain(a);
+  const enemy = f.make('trizooka', 1, [0, 0, 5]);
+  enemy.form = 'squid';
+  const los = G.physics.los.bind(G.physics);
+  G.physics.los = () => true;
+  b._perceive();
+  assert.equal(b.target, enemy);
+  assert.equal(b._lastSeenForm, 'squid');
+  assert.equal(b.lastSeenPos.z, 5);
+  enemy.form = 'kid';
+  enemy.pos.z = 6;
+  G.physics.los = () => false;
+  b.think = 100;
+  b.update(STEP);
+  assert.equal(b._lastSeenForm, 'squid', 'inter-perception form stays frozen');
+  assert.equal(b.lastSeenPos.z, 5, 'inter-perception position stays frozen');
+  b._perceive();
+  assert.equal(b._lastSeenForm, 'squid', 'failed LOS cannot overwrite form');
+  assert.equal(b.lastSeenPos.z, 5);
+  G.physics.los = () => true;
+  b._perceive();
+  assert.equal(b._lastSeenForm, 'kid', 'new visible sighting refreshes form');
+  assert.equal(b.lastSeenPos.z, 6);
+  G.physics.los = los;
+});
+
 test('ranked shield steering admits paid R-PEN rounds at zero ink only while loaded', async () => {
   const f = await makeBotSpecialFixture(), { G, THREE } = f;
   installRankedCombat(f.installedRuntime);

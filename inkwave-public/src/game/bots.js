@@ -101,8 +101,7 @@ export class BotBrain {
     // seeTimer is a 1.2 s memory of a sighting, but only a value above 1 means the latest perception tick had a line
     // of sight. Remember where the enemy was then; once it breaks cover the Bot works from that spot, not from the
     // enemy's live position behind the wall (no see-through aim, strafing or pursuit).
-    if (this.target && this.seeTimer > 1 + 1e-9) { this.lastSeenPos.copy(this.target.pos); this.hasLastSeen = true; this._lastSeenForm = this.target.form; }
-    else if (!this.target) this.hasLastSeen = false;
+    if (!this.target) this.hasLastSeen = false;
 
     // ---------------- mode selection (retreat = break line of sight and heal in own ink when losing a duel)
     const inkFrac = a.ink / PLAYER.inkMax;
@@ -453,6 +452,9 @@ export class BotBrain {
         // first look lands a little off (over- or under-shoot) and settles — like a human flick
         this.acqT = 0; this.acqSignY = (Math.random() < 0.5 ? -1 : 1) * (0.5 + Math.random() * 0.5); this.acqSignP = (Math.random() - 0.5) * 1.2;
       }
+      // Freeze the position and form only for the LOS-confirmed winner.
+      // Minimal method-only test doubles may omit the initialized vector.
+      if (this.lastSeenPos) { this.lastSeenPos.copy(best.pos); this.hasLastSeen = true; this._lastSeenForm = best.form; }
       this.seeTimer = 1.2;
       this.lostTimer = 0;
     } else {

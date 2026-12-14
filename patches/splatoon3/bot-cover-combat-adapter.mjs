@@ -24,23 +24,14 @@ export function adaptBotCoverCombat(rel, code, replaceOnce) {
     '    this._coverPerceiveSeq = ((this._coverPerceiveSeq | 0) + 1) | 0; this._coverPerceivedThisTick = true;\n    this.react -= 0.2;\n  }\n',
     'bot cover perceive sequence counter'
   );
+  // A real perception pass already froze the winner in the public BotBrain.
+  // Retain compatibility only for synthetic tests that never run _perceive.
   code = replaceOnce(
     code,
-    '    if (this.target && this.seeTimer > 1 + 1e-9) { this.lastSeenPos.copy(this.target.pos); this.hasLastSeen = true; this._lastSeenForm = this.target.form; }\n',
-    '    if (this.target && this.seeTimer > 1 + 1e-9) {\n' +
-    '      if (!(Number.isInteger(this._coverPerceiveSeq) && this._coverPerceiveSeq > 0) || this._coverPerceiveSeq !== this._coverLastSyncedPerceiveSeq) {\n' +
-    '        this.lastSeenPos.copy(this.target.pos); this.hasLastSeen = true; this._lastSeenForm = this.target.form;\n' +
-    '        this._coverLastSyncedPerceiveSeq = this._coverPerceiveSeq;\n' +
-    '      }\n' +
-    '    }\n',
-    'bot cover perceive-gated lastSeenPos sync'
-  );
-
-  // 1. Update zero-leak perception snapshot + per-frame react decay right after lastSeenPos sync
-  code = replaceOnce(
-    code,
-    '    else if (!this.target) this.hasLastSeen = false;\n',
-    '    else if (!this.target) { this.hasLastSeen = false; }\n' +
+    '    if (!this.target) this.hasLastSeen = false;\n',
+    '    if (this.target && this.seeTimer > 1 + 1e-9 && !(this._coverPerceiveSeq > 0)) {\n' +
+    '      this.lastSeenPos.copy(this.target.pos); this.hasLastSeen = true; this._lastSeenForm = this.target.form;\n' +
+    '    } else if (!this.target) { this.hasLastSeen = false; }\n' +
     '    botCoverUpdatePerception(this, G, a, dt);\n',
     'bot cover perception update'
   );
