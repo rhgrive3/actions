@@ -35,7 +35,15 @@ assert.ok(integrated||profile==='original','profile requires integrated mode');
 assert.ok(!integrated||!perfExperiment,'do not mix experiment and integration flags');
 const selected=integrated?profiles[profile].features:perfExperiment?[perfExperiment]:[];
 const compact=integrated&&profiles[profile].compact;
+const renderOpt=option('--render-opt',integrated||perfExperiment||process.argv.includes('--native-ink-page-mask')?(compact?'on':'off'):'default');
+assert.ok(['default','on','off'].includes(renderOpt),'unknown render-opt mode');
+assert.ok(!compact||renderOpt!=='off','compaction profile cannot be disabled');
 const pageMask=process.argv.includes('--native-ink-page-mask')||(integrated&&profiles[profile].page);
+const stageProfile=option('--stage-profile',integrated||perfExperiment||pageMask?'off':'default');
+assert.ok(['off','default'].includes(stageProfile));
+const defaultIntegrated=integrated&&stageProfile==='default';
+assert.ok(!defaultIntegrated||(stage==='robo'&&profile==='original'&&!perfExperiment),'only Robo original has a production default integrated profile');
+const explicitPage=pageMask&&!defaultIntegrated,explicitFeatures=defaultIntegrated?[]:selected;
 assert.ok(!compact||stage==='mako','only source-bound Mako compaction is admitted');
 assert.ok(['','occlusion','lighting','cache','framebuffer'].includes(perfExperiment));
 assert.ok(!imagesOnly||(!integrated&&!perfExperiment&&!pageMask),'Optimization admission requires timed active-play evidence; image-only is not supported for experimental profiles');
@@ -68,7 +76,7 @@ const server=http.createServer((req,res)=>{
 });
 await new Promise(r=>server.listen(0,'127.0.0.1',r));
 const result={schema:1,status:'running',stage,quality,setupFrames,warmup,frames,runs,contentHash:build.contentHash,
-  syncFrames,occlusionChecks,imagesOnly,activePreroll,pageMask,perfExperiment:integrated?'integrated':perfExperiment,selected,compact,integratedProfile:integrated?profile:null,
+  syncFrames,occlusionChecks,imagesOnly,activePreroll,pageMask,perfExperiment:integrated?'integrated':perfExperiment,selected,compact,renderOpt,stageProfile,integratedProfile:integrated?profile:null,
   sourceInputHash:hash(JSON.stringify(build.files)),revision:build.build.revision,
   environment:{cpu:os.cpus()[0]?.model,node:process.version,viewport:[viewport.width,viewport.height],browser:browserName,device,renderer:browserName==='chromium'?'SwiftShader':'WebKit GL'},windows:[],errors:[],
   measurement:'Fixed 60 Hz production simulation plus all ordinary render passes; wall time includes GPU completion. Not a physical-device or presentation-latency measurement.'};
@@ -94,7 +102,7 @@ try{
     window.nativeRenderSeed=step=>{seed=(24680+Math.imul(step,2654435761))>>>0;};
     Math.random=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296;};
   },{quality,device});
-  await page.goto('http://127.0.0.1:'+server.address().port+'/?map='+encodeURIComponent(stage)+(pageMask?'&nativeInkPageMask=1':'')+(selected.length?'&nativePerfExperiment='+encodeURIComponent(selected.join(',')):'')+(compact?'&nativeRenderOpt=1':''),{waitUntil:'domcontentloaded'});
+  await page.goto('http://127.0.0.1:'+server.address().port+'/?map='+encodeURIComponent(stage)+(explicitPage?'&nativeInkPageMask=1':'')+(explicitFeatures.length?'&nativePerfExperiment='+encodeURIComponent(explicitFeatures.join(',')):'')+(stageProfile==='off'?'&nativeStageRenderProfile=0':'')+(renderOpt==='default'?'':'&nativeRenderOpt='+(renderOpt==='on'?'1':'0')),{waitUntil:'domcontentloaded'});
   await page.waitForFunction(()=>window.__G?.game?.menus&&__G.mode!=='boot'||document.querySelector('#boot-error')?.textContent);
   result.setup=await page.evaluate(async ({stage,setupFrames})=>{
     const G=__G,g=G.game;g.debug.freeze();g._skipRender=true;g.menus.wipe.cancel();
@@ -122,13 +130,16 @@ try{
     g.debug.key('KeyW',true);g.debug.fire(true);
     return{native:G.level.native,actors:G.actors.length,bots:G.actors.filter(a=>a.bot).length,state:G.match.state,
       device:g.mobile,paused:G.match.paused,menu:g.menus.current||null,framebuffer:[gl.drawingBufferWidth,gl.drawingBufferHeight],coreDepth:!!g.levelMesh._coreDepth,
-      nativeRenderOptimization:g.nativeWorld.metrics.nativeRenderOptimization||null,nativeInkPageMask:!!g.levelMat.userData.nativePaintDetail?.vertexPageMask,nativeDetailReadyPages:g.levelMat.userData.nativePaintDetail?.uniforms.uNativeDetailCount.value??0,textureQuality:g.nativeWorld.metrics.quality,textureLimit:g.nativeWorld.metrics.textureLimit,textureCount:g.nativeWorld.metrics.textureCount,
+      nativeRenderOptimization:g.nativeWorld.metrics.nativeRenderOptimization||null,nativeStageRenderProfile:G.level.nativeRenderProfile||null,nativeInkPageMask:!!g.levelMat.userData.nativePaintDetail?.vertexPageMask,nativeDetailReadyPages:g.levelMat.userData.nativePaintDetail?.uniforms.uNativeDetailCount.value??0,textureQuality:g.nativeWorld.metrics.quality,textureLimit:g.nativeWorld.metrics.textureLimit,textureCount:g.nativeWorld.metrics.textureCount,
       idleTextureWorkersReleased:!!g.nativeWorld.display.currentTextures()._idleWorkersReleased,
       quality:g.R.q,atlas:G.paint.size,sourceSha256:G.level.manifest.sourceSha256,
       renderer:ext?gl.getParameter(ext.UNMASKED_RENDERER_WEBGL):gl.getParameter(gl.RENDERER)};
   },{stage,setupFrames});
-  if(compact)assert.ok(result.setup.nativeRenderOptimization?.compactedMeshes>0,'Mako compaction must activate');else assert.equal(result.setup.nativeRenderOptimization,null,'unexpected geometry compaction');
-  assert.equal(result.setup.nativeInkPageMask,pageMask,'requested native ink shader must be selected');
+  if(compact||renderOpt==='on')assert.ok(result.setup.nativeRenderOptimization?.compactedMeshes>0,'Mako compaction must activate');
+  else if(renderOpt==='off')assert.equal(result.setup.nativeRenderOptimization,null,'unexpected geometry compaction');
+  if(integrated||stageProfile==='off'||pageMask)assert.equal(result.setup.nativeInkPageMask,pageMask,'requested native ink shader must be selected');
+  if(defaultIntegrated)assert.ok(result.setup.nativeStageRenderProfile?.pageMask&&selected.every(k=>result.setup.nativeStageRenderProfile[k]===true),'ordinary URL must select every admitted stage feature');
+  else if(stageProfile==='off')assert.equal(result.setup.nativeStageRenderProfile,null,'baseline/explicit experiments must not inherit default stage profile');
   assert.equal(result.setup.native,true);assert.equal(result.setup.actors,8);assert.equal(result.setup.bots,7);assert.equal(result.setup.state,'playing');save();
   assert.ok(!result.setup.paused&&!result.setup.menu,'Replay must run an unobstructed active match');
   if(device==='ipad')assert.ok(result.setup.device.touch&&result.setup.device.ios&&result.setup.device.ipad,'iPad profile was not selected');

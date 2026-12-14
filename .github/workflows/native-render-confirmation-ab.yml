@@ -26,10 +26,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {stage: eeltail, profile: page-cache, browser: chromium, repeat: 2, order: forward}
-          - {stage: eeltail, profile: page-cache, browser: webkit, repeat: 2, order: reverse}
-          - {stage: mako, profile: cache-frame, browser: chromium, repeat: 2, order: forward}
-          - {stage: mako, profile: cache-frame, browser: webkit, repeat: 2, order: reverse}
           - {stage: robo, profile: original, browser: chromium, repeat: 2, order: forward}
           - {stage: robo, profile: original, browser: webkit, repeat: 2, order: reverse}
     env:
@@ -124,8 +120,8 @@ jobs:
             variants=(reference candidate)
             if [[ "$ORDER" == reverse && "$pair" == 1 || "$ORDER" == forward && "$pair" == 2 ]]; then variants=(candidate reference); fi
             for variant in "${variants[@]}"; do
-              flags=()
-              if [[ "$variant" == candidate ]]; then flags+=(--native-integrated --integrated-profile "$PROFILE"); fi
+              flags=(--stage-profile off --render-opt off)
+              if [[ "$variant" == candidate ]]; then flags=(--native-integrated --integrated-profile "$PROFILE" --stage-profile default --render-opt default); fi
               node scripts/benchmark-inkwave-native-render.mjs --site work/site --stage "$STAGE" --quality high --device ipad --browser "$BROWSER" --setup-frames 925 --active-preroll 60 --warmup 30 --frames 10 --runs 3 --sync-frames --occlusion-checks --profile-passes --out "work/evidence/pair-$pair/$variant" "${flags[@]}"
             done
           done

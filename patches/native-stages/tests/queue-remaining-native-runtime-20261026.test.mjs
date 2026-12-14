@@ -27,19 +27,28 @@ test('failed channel inference still clears every canvas backing and closes part
  const f=await pngFixture({failRead:true});await assert.rejects(f.load(f.make()),/readback/);assert.ok(f.canvases.length>0);assert.ok(f.canvases.every(c=>c.width===0&&c.height===0));assert.ok(f.images.every(i=>i.closed));assert.equal(f.size(),0);
 });
 
-async function preparedFixture({constrained=false,fail=false}={}){
+async function preparedFixture({constrained=false,fail=false,displayOnly=false}={}){
  const sha=b=>createHash('sha256').update(b).digest('hex'),buffers=new Map(),pin={};let active=0,peak=0,bodyRequests=0;const signals=[];
  const arrays={vertices:new Float32Array(24),indices:new Uint32Array([0,1,2]),collision:new Float32Array(9),normals:new Float32Array(3),flags:new Uint32Array(1),objects:new Uint32Array(1),bvh:new Float32Array(8),order:new Uint32Array(1),triangleFace:new Int32Array(1),mask:new Uint8Array(1)};
- const manifest={schema:1,id:'fixture',geometry:{collisionTriangles:1},gridCells:1};buffers.set('manifest.json',Buffer.from(JSON.stringify(manifest)));
+ const manifest={schema:1,id:'fixture',geometry:{vertices:3,triangles:1,collisionTriangles:1},gridCells:1};buffers.set('manifest.json',Buffer.from(JSON.stringify(manifest)));
  for(const[k,v]of Object.entries(arrays))buffers.set(k+'.bin',Buffer.from(v.buffer));for(const[k,v]of buffers)pin[k]={bytes:v.length,sha256:sha(v)};buffers.set('integrity.json',Buffer.from(JSON.stringify(pin)));
  const error=Error('binary fetch failed'),context=vm.createContext({console,AbortController,DOMException,TextEncoder,TextDecoder,crypto:webcrypto,fetch:async(file,{signal}={})=>{
   const bytes=buffers.get(file);assert.ok(bytes,file);if(file.endsWith('.bin')){bodyRequests++;signals.push(signal);active++;peak=Math.max(peak,active);try{await tick();if(fail&&file==='vertices.bin')throw error;if(signal.aborted)throw new DOMException('Aborted','AbortError');}finally{active--;}}
   return{ok:true,arrayBuffer:async()=>bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength)};
  }}),api=await loader(context,{'three':THREE,'./registry.mjs':{nativeStageURL:(_id,file)=>file},'./build-config.mjs':{nativeStageBuild:{mode:'local-prepared',stages:[{id:'fixture',integritySha256:sha(buffers.get('integrity.json'))}]}},'./source-data.mjs':{loadBrowserSource(){}},'./source-cache.mjs':{sourceBytes(){throw Error('unexpected source path');}}});
- const parent=new AbortController();return{error,parent,signals,get peak(){return peak;},get bodyRequests(){return bodyRequests;},load:()=>api.loadNativeData('fixture',parent.signal,{constrained})};
+ const parent=new AbortController();return{error,parent,signals,get peak(){return peak;},get bodyRequests(){return bodyRequests;},load:()=>api.loadNativeData('fixture',parent.signal,{constrained,displayOnly})};
 }
 test('prepared binary payloads retain exact arrays with at most two constrained or three desktop requests',async()=>{
  for(const constrained of [false,true]){const f=await preparedFixture({constrained}),data=await f.load();assert.equal(f.peak,constrained?2:3);assert.equal(f.bodyRequests,10);assert.equal(data.triangles.length,9);assert.deepEqual([...data.indices],[0,1,2]);assert.equal(f.parent.signal.aborted,false);}
+});
+test('prepared display reload verifies exactly two arrays without collision and paint',async()=>{
+ const f=await preparedFixture({constrained:true,displayOnly:true}),data=await f.load();
+ assert.equal(f.bodyRequests,2);assert.equal(f.peak,2);
+ assert.equal(data.sourceMetrics.prepared,true);assert.equal(data.sourceMetrics.displayOnly,true);
+ assert.equal(data.vertices.length,24);assert.deepEqual([...data.indices],[0,1,2]);
+ for(const k of ['triangles','normals','flags','objectIds','nodes','order','triangleFace','mask'])assert.equal(k in data,false,k);
+ const bad=await preparedFixture({displayOnly:true,fail:true});
+ await assert.rejects(bad.load(),e=>e===bad.error);assert.ok(bad.signals.every(s=>s.aborted));
 });
 test('prepared binary failure stops admission and preserves the first error while cancelling siblings',async()=>{
  const f=await preparedFixture({fail:true});await assert.rejects(f.load(),e=>e===f.error);assert.equal(f.bodyRequests,3);assert.equal(f.parent.signal.aborted,false);assert.ok(f.signals.every(s=>s.aborted));

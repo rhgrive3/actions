@@ -270,7 +270,7 @@ export class NativePaintDetail {
     };
     this.enabled = true;
     const search=globalThis.location?.search;
-    this.vertexPageMask=typeof search==='string'&&new URLSearchParams(search).get('nativeInkPageMask')==='1';
+    this.vertexPageMask=paint.level?.nativeRenderProfile?.pageMask===true||(typeof search==='string'&&new URLSearchParams(search).get('nativeInkPageMask')==='1');
     this.emit = paint._emitGrowth;
     const detail = this, release = paint._releaseSplatGrowth, clear = paint.clear, dispose = paint.dispose, flush = paint.flush;
     paint._emitGrowth = function(g, tn, dT, dripOnly, bodyOnly = false) {

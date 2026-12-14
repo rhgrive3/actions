@@ -6,7 +6,7 @@ import vm from 'node:vm';
 import * as THREE from '../../../inkwave-public/vendor/three/build/three.module.js';
 
 async function fixture(customData=null,options={}) {
-  const context = vm.createContext({ console });
+  const context = vm.createContext({ console, URLSearchParams });
   const make = values => new vm.SyntheticModule(Object.keys(values), function () {
     for (const [key, value] of Object.entries(values)) this.setExport(key, value);
   }, { context });
@@ -25,7 +25,7 @@ async function fixture(customData=null,options={}) {
   ]);
   const object = { active: true, material: 'concrete', vo: 0, vc: 3, io: 0, ic: 3, collidable: true };
   const data = { vertices, indices: new Uint32Array([0, 1, 2]), manifest: { materials: {}, objects: [object] } };
-  return { display: module.namespace.nativeDisplay(customData||data, new Map(), 'high',options), vertices, nativeRenderOptimizationAdmitted:module.namespace.nativeRenderOptimizationAdmitted,compactNativeDisplayGeometry:module.namespace.compactNativeDisplayGeometry,nativeOpaqueMaterialFingerprint:module.namespace.nativeOpaqueMaterialFingerprint, nativeOcclusionGrid:module.namespace.nativeOcclusionGrid,prepareNativeOcclusionTopology:module.namespace.prepareNativeOcclusionTopology,nativeTriangleOccludesBox:module.namespace.nativeTriangleOccludesBox,nativeCacheReorder:module.namespace.nativeCacheReorder,nativeCacheShareVertices:module.namespace.nativeCacheShareVertices,nativeCacheMisses:module.namespace.nativeCacheMisses,nativeReuseInkLighting:module.namespace.nativeReuseInkLighting,nativeNormalCones:module.namespace.nativeNormalCones, compactNativeIndices:module.namespace.compactNativeIndices, installNativeDisplayCulling:module.namespace.installNativeDisplayCulling, specializeNativeSourceAmbient:module.namespace.specializeNativeSourceAmbient };
+  return { display: module.namespace.nativeDisplay(customData||data, new Map(), 'high',options), vertices, nativeRenderOptimizationAdmitted:module.namespace.nativeRenderOptimizationAdmitted,nativeStageRenderProfile:module.namespace.nativeStageRenderProfile,compactNativeDisplayGeometry:module.namespace.compactNativeDisplayGeometry,nativeOpaqueMaterialFingerprint:module.namespace.nativeOpaqueMaterialFingerprint, nativeOcclusionGrid:module.namespace.nativeOcclusionGrid,prepareNativeOcclusionTopology:module.namespace.prepareNativeOcclusionTopology,nativeTriangleOccludesBox:module.namespace.nativeTriangleOccludesBox,nativeCacheReorder:module.namespace.nativeCacheReorder,nativeCacheShareVertices:module.namespace.nativeCacheShareVertices,nativeCacheMisses:module.namespace.nativeCacheMisses,nativeReuseInkLighting:module.namespace.nativeReuseInkLighting,nativeNormalCones:module.namespace.nativeNormalCones, compactNativeIndices:module.namespace.compactNativeIndices, installNativeDisplayCulling:module.namespace.installNativeDisplayCulling, specializeNativeSourceAmbient:module.namespace.specializeNativeSourceAmbient };
 }
 
 test('normal cones conservatively certify every incident triangle, including transformed views',async()=>{
@@ -424,4 +424,15 @@ test('narrow index compaction rejects WebGL2 restart sentinel before rewriting a
  for(const [name,size,offset] of [['position',3,0],['normal',3,3],['uv',2,6]])g.setAttribute(name,new THREE.InterleavedBufferAttribute(inter,size,offset));
  const index=new THREE.BufferAttribute(new Uint16Array([0,1,65535]),1);g.setIndex(index);
  assert.equal(compact(g),null);assert.equal(g.index,index);assert.equal(g.attributes.position.data,inter);g.dispose();
+});
+
+test('Robo production profile is stage/source/iPad High-bound and isolates all explicit experiments',async()=>{
+ const f=await fixture(),select=f.nativeStageRenderProfile;f.display.dispose();
+ const sha='8dacb74311fc9af52fbcebbb37038246871dfc7ad633830b16d62eb57d7e655e',mobile={ios:true,ipad:true,touch:true};
+ assert.equal(JSON.stringify(select('robo',sha,'high',mobile,'')),JSON.stringify({pageMask:true,cache:true,occlusion:true,lighting:true,framebuffer:true}));
+ assert.ok(Object.isFrozen(select('robo',sha,'high',mobile,'?map=robo')));
+ for(const q of ['low','medium','ultra'])assert.equal(select('robo',sha,q,mobile,''),null);
+ for(const key of ['ios','ipad','touch'])assert.equal(select('robo',sha,'high',{...mobile,[key]:false},''),null);
+ for(const search of ['?nativeStageRenderProfile=0','?nativeStageRenderProfile=invalid','?nativeInkPageMask=0','?nativeInkPageMask=1','?nativePerfExperiment=cache','?nativePerfExperiment='])assert.equal(select('robo',sha,'high',mobile,search),null);
+ assert.equal(select('eeltail',sha,'high',mobile,''),null);assert.equal(select('robo','wrong','high',mobile,''),null);
 });

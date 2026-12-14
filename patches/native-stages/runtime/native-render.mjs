@@ -104,8 +104,18 @@ export function specializeNativeInkSurface(fragment){
   .replace(gradient,'  vec2 gx = gNativeBaseDx, gy = gNativeBaseDy;');
 }
 
-// Experimental paths remain off unless explicitly selected for paired replay.
-function nativePerfExperiment(name){
+// Bound default selection to the exact measured source, initial device and
+// quality. Explicit experiment URLs must never inherit the default package.
+const ROBO_RENDER_PROFILE=Object.freeze({pageMask:true,cache:true,occlusion:true,lighting:true,framebuffer:true});
+export function nativeStageRenderProfile(stage,sha,quality,mobile,search=globalThis.location?.search){
+ if(stage!=='robo'||sha!=='8dacb74311fc9af52fbcebbb37038246871dfc7ad633830b16d62eb57d7e655e'||
+    quality!=='high'||mobile?.ios!==true||mobile?.ipad!==true||mobile?.touch!==true)return null;
+ const p=typeof search==='string'?new URLSearchParams(search):null;
+ if(p?.has('nativePerfExperiment')||p?.has('nativeInkPageMask')||(p?.has('nativeStageRenderProfile')&&p.get('nativeStageRenderProfile')!=='1'))return null;
+ return ROBO_RENDER_PROFILE;
+}
+function nativePerfExperiment(name,profile){
+ if(profile?.[name]===true)return true;
  const search=globalThis.location?.search;
  return typeof search==='string'&&new URLSearchParams(search).get('nativePerfExperiment')?.split(',').includes(name)===true;
 }
@@ -396,7 +406,7 @@ export function nativeReuseInkLighting(fragment){
 
 export function nativeInkMaterial(paint, murals, texlib){
  const detail=enableNativePaintDetail(paint);
- const reuseLighting=nativePerfExperiment('lighting');
+ const reuseLighting=nativePerfExperiment('lighting',paint.level?.nativeRenderProfile);
  const mat=createLevelMaterial(paint.texture,paint.size,murals,{paint,texlib,nativeInkOverlay:true});
  if(detail)mat.userData.nativePaintDetail=detail;
  mat.transparent=true;mat.depthWrite=false;mat.alphaToCoverage=false;mat.polygonOffset=true;mat.polygonOffsetFactor=-2;mat.polygonOffsetUnits=-2;
@@ -573,8 +583,9 @@ function* compactNativeDisplayGeometrySteps(g){
  return {before,after,verticesBefore:p.count,verticesAfter:count};
 }
 
-// Admission is evidence-bound. The other stages retain the original renderer
-// until their own strict A/B replays pass; a new source revision also falls back.
+// Admission is source/profile-bound. Mako iPad High passed semantic parity
+// with five locally differing RGB pixels in WebKit (owner-approved tolerance).
+// Unmeasured stages, device profiles and new source revisions fall back.
 export function nativeRenderOptimizationAdmitted(stage,sourceSha256,settingsQuality,mobile,disabled=false){
  return !disabled&&
   stage==='mako'&&sourceSha256==='27f6ed7271c652d7a2f6306ed7ebd9ea46076affd9edecb30d5a607ba4a520ad'&&
@@ -953,12 +964,13 @@ function splitUnderlayIndices(ib,mask){
 }
 export function nativeDisplay(data,textures,quality,options={}){return consumeNativeWork(nativeDisplaySteps(data,textures,quality,options));}
 nativeDisplay.optimizationAdmitted=nativeRenderOptimizationAdmitted;
+nativeDisplay.stageRenderProfile=nativeStageRenderProfile;
 nativeDisplay.create=(data,textures,quality,options)=>consumeNativeWorkAsync(nativeDisplaySteps(data,textures,quality,options),options);
-function* nativeDisplaySteps(data,textures,quality,{optimization=false}={}){
+function* nativeDisplaySteps(data,textures,quality,{optimization=false,renderProfile=null}={}){
  let liveTextures=textures;
  const {manifest:m,vertices,indices}=data,group=new THREE.Group(),geometries=[],materials=[],cullers=[],cache=new Map();group.name='native-source-display';
  const shadowFrustums=buildThemeShadowFrustums(m.bounds);
- const occlusion=nativePerfExperiment('occlusion'),cacheOrder=nativePerfExperiment('cache');
+ const occlusion=nativePerfExperiment('occlusion',renderProfile),cacheOrder=nativePerfExperiment('cache',renderProfile);
  const metrics=group.userData.nativePerfMetrics={occlusion,cacheOrder,occluders:0,occludedDraws:0,occludedIndices:0,reorderedMeshes:0,cacheMissesBefore:0,cacheMissesAfter:0};
  const optimizeIndex=function*(g,allowed){
   if(!cacheOrder||!allowed)return;
