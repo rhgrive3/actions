@@ -1236,12 +1236,15 @@ export function installWeapons(context, profile) {
       if (this.cooldown <= 1e-10) this.cooldown = 0;
       if (input.fire && this.cooldown <= 1e-10 && this.a.ink + 1e-10 < w.inkPerShot)
         this.s3ShooterStreamActive = false;
+      let checkedFlankDistance = null;
       if (this.s3ShooterPendingFirst && this.s3ShooterFirstRemaining <= dt + 1e-10 && Number.isFinite(this.s3FirstFlankDistance)) {
         const fresh = input.flankPaintDistance;
         // A current combat request inherits the elapsed physical first-shot wait.
         if (input.fire && !Number.isFinite(fresh)) this.s3FirstFlankDistance = null;
-        else if (Number.isFinite(fresh) && G.projectiles.botFlankHeadClear?.(this.a, fresh) !== false)
+        else if (Number.isFinite(fresh) && G.projectiles.botFlankHeadClear?.(this.a, fresh) !== false) {
           this.s3FirstFlankDistance = fresh;
+          checkedFlankDistance = fresh;
+        }
         else {
           this.s3ShooterPendingFirst = false; this.s3ShooterFirstRemaining = 0;
           this.s3FirstFlankDistance = null; this.s3ShooterHeld = false;
@@ -1266,7 +1269,7 @@ export function installWeapons(context, profile) {
         this.s3ShooterPendingFirst = false;
         const distance = this.s3FirstFlankDistance;
         this.s3FirstFlankDistance = null;
-        if (Number.isFinite(distance) && G.projectiles.botFlankHeadClear?.(this.a, distance) === false) {
+        if (Number.isFinite(distance) && distance !== checkedFlankDistance && G.projectiles.botFlankHeadClear?.(this.a, distance) === false) {
           this.s3ShooterHeld = false;
           return auto.call(this, dt, { ...input, fire: false, firePressed: false }, w);
         }

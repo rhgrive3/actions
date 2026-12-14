@@ -18,6 +18,7 @@ import {
   botMidProbeParams,
   botResolveProbeGroundY,
   botSwimTransitDist,
+  botApplyTurfTransit,
   botTrySprinklerTurfThrow,
   botSafeRankedFire,
   hasRealPaintArena,
@@ -1673,6 +1674,63 @@ test('arriving at the capped look-ahead node consumes the nodes before it instea
   assert.equal(brain.pi, 0);
 });
 
+
+test('deliberate funded stringer turf release survives an outer transit decision, but transit abort is unchanged', () => {
+  for (const id of ['s3-stringer-normal', 's3-stringer-short']) {
+    const rec = MAIN_WEAPON_CATALOG.records.find(r => r.id === id);
+    assert.ok(rec, id);
+    for (const needPaint of [true, false]) {
+      const brain = { _turfPaintNeedPaint: needPaint, _turfPaintPitchReady: true,
+        _turfPaintLatch: needPaint, paintPause: 0.01, _sprinklerRecoverT: .2, _pathRemaining: () => 12 };
+      const actor = {
+        team: 0, alive: true, grounded: true, groundTeam: 1,
+        pos: { x: 0, y: 0, z: 0 },
+        weapon: { id, sourceMainActor: rec.sourceActor, catalogRecord: rec },
+        weaponRunner: { charging: true, charge: 0.30, cooldown: 0 },
+        intent: { fire: true, squid: false, sub: false, special: false },
+      };
+      botApplyTurfPaintMechanics(brain, { match: { mode: 'turf', time: 100 } },
+        actor, 1 / 60, { x: 0, z: 1 }, true, 0, 0.8);
+      assert.equal(actor.intent.fire, false, id);
+      assert.equal(brain._turfHoldKid, needPaint, `${id}: only deliberate paint release holds kid`);
+      botApplyTurfTransit(brain, actor, botRawWeaponFamily(actor.weapon));
+      assert.equal(actor.intent.squid, !needPaint, `${id}: transit control swims; funded release stays kid`);
+    }
+  }
+});
+
+test('all charger release-hold states retain kid form against transit and sprinkler recovery', () => {
+  for (const id of ['s3-charger-quick', 's3-charger-keeper', 'charger']) {
+    const rec = MAIN_WEAPON_CATALOG.records.find(r => r.id === id);
+    assert.ok(rec, id);
+    const brain = { _turfPaintNeedPaint: false, _turfPaintPitchReady: true,
+      _turfPaintLatch: false, _sprinklerRecoverT: 0.2, _pathRemaining: () => 12 };
+    const actor = {
+      team: 0, alive: true, grounded: true, groundTeam: 1, pos: { x: 0, y: 0, z: 0 },
+      weapon: { id, sourceMainActor: rec.sourceActor, catalogRecord: rec },
+      weaponRunner: { charging: false, charge: 0, cooldown: 0, ...(id === 'charger' ? {s3ReleaseHold: true} : {catalogState:{pending:{}}}) },
+      intent: { fire: false, squid: false, sub: false, special: false },
+    };
+    const G = { match: { mode: 'turf', time: 100 } };
+    botApplyTurfPaintMechanics(brain, G, actor, 1 / 60, { x: 0, z: 1 }, true, 0, 0.8);
+    assert.equal(brain._turfHoldKid, true, id);
+    assert.equal(actor.intent.squid, false, id);
+    assert.equal(actor.intent.fire, false, id);
+    botApplyTurfTransit(brain,actor,'charger');
+    assert.equal(actor.intent.squid,false,'outer transit preserves pending shot');
+    actor.weaponRunner.s3ReleaseHold = false;
+    if (actor.weaponRunner.catalogState) actor.weaponRunner.catalogState.pending = null;
+    botApplyTurfPaintMechanics(brain, G, actor, 1 / 60, { x: 0, z: 1 }, true, 0, 0.8);
+    assert.equal(brain._turfHoldKid, false, `${id}: no stale hold after release`);
+  }
+});
+
+test('production composition delegates the outer turf transit decision to its shared owner', () => {
+  const src = fs.readFileSync(new URL('../../../inkwave-public/src/game/bots.js', import.meta.url),'utf8');
+  const composed = adaptBuildSource('src/game/bots.js',src);
+  assert.ok(composed.includes('botApplyTurfTransit(this, a, _rawFam);'));
+});
+
 test('side-only turf demand follows the actual sweep, honors priorities and expires after recolor', () => {
   let painted = false, samples = 0, remaining = 4, rays = 0, blocked = false;
   const G = {
@@ -1847,13 +1905,14 @@ test('delayed shooter flank reservations recheck before payment without cancelli
   const original = G.projectiles.botFlankHeadClear;
   let shots = 0;
   const fire = G.projectiles.fireShooter;
-  let clear = false;
-  G.projectiles.botFlankHeadClear = () => clear;
+  let clear = false, requiredDistance = null;
+  G.projectiles.botFlankHeadClear = (_actor, distance) => clear && (requiredDistance === null || distance === requiredDistance);
   G.projectiles.fireShooter = function (...args) { shots++; return fire.apply(this, args); };
   try {
     for (const hz of [30, 60, 120]) for (const phase of ['swim', 'first']) for (const autopilot of [false, true]) for (const scenario of (phase === 'first' ? ['ordinary', 'blocked', 'demand-lost', 'valid', 'combat-replacement', 'fresh-flank', 'transient-loss'] : ['ordinary', 'blocked', 'demand-lost', 'valid', 'combat-replacement', 'fresh-flank'])) for (const id of ['shooter', 'support', 'shooter-01', 'shooter-02']) {
       const tagged = scenario !== 'ordinary';
       clear = scenario !== 'blocked';
+      requiredDistance = scenario === 'fresh-flank' ? 5 : null;
       G.actors.length = 0; G.projectiles.clear(); shots = 0;
       const actor = f.make(f.WEAPONS[id].special, 0, [0, 0, 0], id);
       f.brain(actor);

@@ -8470,6 +8470,13 @@ Inkipedia の画像を取得し、目で見た。マップ表示は斜め俯瞰�
 - Added the 0.65-unit low-wall regression to the composed projectile fixture alongside its traversable 0.25-unit lip and tall-wall controls. The nominal forecast does not guarantee stochastic spread/drop trajectories or retail-hardware FPS. Latest CI and physical-device comparison remain unconfirmed at this change.
 
 
+### 2026-12-14 Bot committed-shot protection (candidate)
+
+- Reference: Splatoon 3 11.3.0 catalog and existing Wellstring V / charger release protection; no change to player weapon parameters, charge timing, perception, aim or reaction. Bot decisions have no direct retail equivalent.
+- INKWAVE: `bot-ai-stringer.mjs` extends the existing release-tick kid hold to deliberate funded pitch-ready paint releases of Tri-Stringer and LACT-450, leaving transit aborts and low-ink/pitch failsafes unchanged. `bot-turf-paint.mjs` preserves the charger controller's existing kid request during `s3ReleaseHold` for all charger archetypes, including Squiffer and Goo Tuber.
+- Reproduction: a paint shot is ready while paintPause is positive and the remaining own-ink path is long; or a charger enters release-hold while no further paint is needed. The outer transit rule must not overwrite the committed release. Regression assertions in `bot-turf-paint.test.mjs` cover release and no-hold controls. Logic/CI and same-seed match verification pending; browser and retail hardware comparison not performed.
+
+
 ### 2026-12-14 Tri-Stringer direct-combat lane candidate
 
 - Replay audit (24 baseline duels, 2 shooter opponents): all 74 nominal in-range/LOS volleys at >=16m were paint-mode, not aimed combat shots. 133 fight-mode volleys at <16m averaged 8.68m and 0.49 draw. Earlier isolated movement/hop/full-draw variants were inconclusive; no claim that the weapon's ballistics are broken.
