@@ -138,5 +138,8 @@ test('dry refill flick yields to a real navigation jump in the final bot tail', 
   assert.equal(b._dryRefillFlickAt,b.t,'the refill owner selected a horizontal flick');
   assert.equal(a.intent.jump,true,'the real tail committed the queued path jump');
   assert.equal(a.intent.fire,false,'no vertical refill swing');
-  const ink=a.ink; a.update(STEP); assert.equal(a.ink,ink);
+  const ink=a.ink, before=f.rounds.length; a.update(STEP);
+  assert.ok(a.ink >= ink, 'ordinary passive recovery may continue; no ink may be spent');
+  assert.equal(f.rounds.length, before, 'no projectile was emitted');
+  assert.ok(!a.weaponRunner.catalogState?.pending, 'no delayed flick was admitted');
 });

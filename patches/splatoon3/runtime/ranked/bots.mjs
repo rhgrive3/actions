@@ -1107,7 +1107,14 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, tea
       && (engine.mode !== 'zones' || engine.rule?.state?.controllingTeam === a.team)
       && a.groundTeam !== 2 && !nativeFootPaint
       && !a.weaponRunner?.charging && !a.weaponRunner?.streaming;
-    if (watchingDefense) {
+    const pendingFamily = a.weapon?.catalogRecord?.family;
+    const paidWindup = (pendingFamily === 'splatana' || pendingFamily === 'stringer') &&
+      !!a.weaponRunner?.catalogState?.pending && !it.special && !it.sub;
+    if (paidWindup) {
+      it.fire = false;
+      it.squid = false;
+      brain._rankedSafePrevFire = false;
+    } else if (watchingDefense) {
       // Idle watch must not spend loaded R-PEN ammunition. Preserve the
       // held trigger; a real target or required paint owns its release.
       it.fire = botHasLoadedPencilRounds(a) && Boolean(a.weaponRunner.catalogState.pressed ?? a._prevIntent?.fire);
@@ -1336,6 +1343,12 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, tea
     if (!a.grounded || !allowWaterJump) a.intent.jump = false;
   }
   if (alreadyRiding && !contestSearch) holdGroundedTowerRider(brain, a);
+  const committedFamily = a.weapon?.catalogRecord?.family;
+  if ((committedFamily === 'splatana' || committedFamily === 'stringer') &&
+      a.weaponRunner?.catalogState?.pending && !it.special && !it.sub && !throwReady && !waterBraked) {
+    it.fire = false;
+    it.squid = false;
+  }
   if (engine.mode === 'clams' && (action === 'collect' || action === 'carry') && !waterBraked
       && receivingClam(brain, teamPlan, engine, frame, G, prevMode)) {
     it.move.set(0, 0, 0);
@@ -1678,7 +1691,12 @@ export function installRankedBots(api = {}) {
     // Exception: a reachable throw that is ready for release owns the tick.
     const clamThrowReady = clamThrowReachable && this._rankedThrowCd <= 0
       && !actor.specialActive && !actor.intent?.special;
-    const refill = !carrier && this.mode === 'refill' && !clamThrowReady;
+    // A paid saber wind-up is no longer marked charging; it must retain its
+    // kid form until the already-admitted projectile is emitted.
+    const committedFamily = actor.weapon?.catalogRecord?.family;
+    const committedWindup = (committedFamily === 'splatana' || committedFamily === 'stringer') &&
+      !!actor.weaponRunner?.catalogState?.pending && !actor.intent?.special && !actor.intent?.sub;
+    const refill = !carrier && this.mode === 'refill' && !clamThrowReady && !committedWindup;
     const hpMax = G?.PLAYER?.hp || 100;
     const hpFrac = (Number.isFinite(actor.hp) ? actor.hp : hpMax) / hpMax;
     const objectiveLocked = goal.action === 'carry' || goal.action === 'ride' || goal.action === 'barrier'

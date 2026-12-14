@@ -2292,6 +2292,9 @@ export function installMainWeaponCatalogRuntime(api, profile) {
       :catalogAngularEnvelope('dualies',!!a.grounded,ground,finite(shot.Jump_DegSwerve,ground),s.jumpAge,a.s3?.modifiers?.actionAirSpread??0,shot);
     const old=runner.cooldown;auto(runner,r,input,s,dt);
     if(runner.cooldown>old+EPS&&catalogDualiesTurret(s))runner.cooldown=finite(weaponParam(r).LapOver_RepeatFrame,4)/HZ;
+    // The Bot timer follows the actual stance on the same tick it expires.
+    // No player inputs, physics, cadence or turret state are changed.
+    if(a.isBot&&a.bot?._gaenTurretT>0&&r.sourceActor==='WeaponManeuverLong'&&!s.roll&&!catalogDualiesTurret(s))a.bot._gaenTurretT=0;
   }
   // Catalogue Dualies keep the aiming stance through the roll, the post-roll
   // slide and the turret, exactly as the legacy runner does with dodge/lockT:
