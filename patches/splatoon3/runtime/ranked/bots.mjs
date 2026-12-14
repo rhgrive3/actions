@@ -1110,7 +1110,7 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, tea
     const pendingFamily = a.weapon?.catalogRecord?.family;
     const paidWindup = (pendingFamily === 'splatana' || pendingFamily === 'stringer') &&
       !!a.weaponRunner?.catalogState?.pending && !it.special && !it.sub;
-    if (paidWindup) {
+    if (paidWindup && !isLayer2) {
       it.fire = false;
       it.squid = false;
       brain._rankedSafePrevFire = false;
@@ -1125,7 +1125,7 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, tea
       } else {
         brain._rankedSafePrevFire = false;
       }
-    } else if (isLayer2 && inkFrac <= botMinSafeInkFrac(a.weapon)) {
+    } else if (isLayer2 && !paidWindup && inkFrac <= botMinSafeInkFrac(a.weapon)) {
       // Loaded R-PEN rounds still fire at low ink (review 4901422764).
       if (botHasLoadedPencilRounds(a)) {
         botSafeRankedFire(brain, a, dt, inkFrac);
@@ -1325,6 +1325,15 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, tea
   if (deferDualiesNeedJump) {
     brain._needJump = false;
     it.fire = false;
+  }
+  // Preserve Layer 2's paint aim and movement throughout an admitted swing,
+  // but never let the aim controller start a second shot or dive into ink.
+  const pendingPaintFamily = a.weapon?.catalogRecord?.family;
+  if ((pendingPaintFamily === 'splatana' || pendingPaintFamily === 'stringer') &&
+      a.weaponRunner?.catalogState?.pending && !it.special && !it.sub && !throwReady && !waterBraked) {
+    it.fire = false;
+    it.squid = false;
+    brain._rankedSafePrevFire = false;
   }
   // Objective steering above rewrites sub/squid/jump; keep this update's
   // cover-bomb cancel so the held bomb is not thrown or dropped through a grate.
