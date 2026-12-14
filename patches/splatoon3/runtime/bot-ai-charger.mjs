@@ -2053,7 +2053,7 @@ export function applyChargerCombat(brain, G, actor, dt, move, ctx) {
     dist > Math.max(tuning.closeDist, botThreatReach(brain)) && (actor.lastDamage ?? Infinity) >= 0.25 &&
     Number.isFinite(w.inkFull) &&
     (wr.catalogState?.paid || 0) + actor.ink + 1e-6 >=
-      w.inkFull * (actor.s3?.modifiers?.inkSaverMain ?? 1) / (w.inkTankScale || 1);
+      w.inkFull * (w.catalogRecord ? 1 : actor.s3?.modifiers?.inkSaverMain ?? 1) / (w.inkTankScale || 1);
 
   // 2. Active engagement inside threat range
   if (clearLos && inThreatRange && (inkFrac > 0.06 || canFinishPencil)) {

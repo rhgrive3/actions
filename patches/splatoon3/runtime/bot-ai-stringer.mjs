@@ -556,10 +556,17 @@ export function applyStringerTurfPaint(brain, G, actor, dt, move, wantMove, base
     ? ctx.wantPaintNow
     : Boolean(needPaint && pitchReady && inkFrac > 0.10 && (brain?.paintPause || 0) <= 0);
 
+  // Transit painting owns a fixed short release threshold. Do not let
+  // the turf cadence advance its shot/tile counters before that edge.
+  const transitCap = needPaint && Number.isFinite(ctx.stringerTransitCap)
+    ? ctx.stringerTransitCap : null;
+
   // Wellstring V: latch full-charge decision at charge start (or first charging tick if unset)
   // so mid-charge walking drift in effOwn/farNeed NEVER aborts into the worst 0.40-0.50 band.
   let useWellstringFullSweep = false;
-  if (archetype === 'explosion') {
+  if (archetype === 'explosion' && transitCap !== null) {
+    if (brain) brain._stringerFullCommit = false;
+  } else if (archetype === 'explosion') {
     if (wr.charging) {
       if (brain && typeof brain._stringerFullCommit === 'boolean') {
         useWellstringFullSweep = brain._stringerFullCommit;
@@ -581,9 +588,9 @@ export function applyStringerTurfPaint(brain, G, actor, dt, move, wantMove, base
   const _ovCap = (!useWellstringFullSweep && Number.isFinite(_strOv?.rapidTapCap) && (cache?.multiActive && (cache.effOwn ?? 0) < 0.80))
     ? _strOv.rapidTapCap
     : cap;
-  const effectiveCap = useWellstringFullSweep
+  const effectiveCap = transitCap ?? (useWellstringFullSweep
     ? clamp(0.955 + sweepNoise * 0.012, 0.94, 0.975)
-    : _ovCap;
+    : _ovCap);
 
   if (!needPaint && !wr.charging) {
     it.fire = false;
@@ -609,7 +616,7 @@ export function applyStringerTurfPaint(brain, G, actor, dt, move, wantMove, base
         brain._stringerPitchHoldT = 0;
         brain._stringerFullCommit = null;
       }
-    } else if (archetype === 'explosion' && !wantPaintNow && pitchReady && curCharge >= 0.14) {
+    } else if (transitCap === null && archetype === 'explosion' && !wantPaintNow && pitchReady && curCharge >= 0.14) {
       // Wellstring V: release already-funded charge into a paint volley instead of dropping it
       it.fire = false;
       it.squid = false;
@@ -623,7 +630,7 @@ export function applyStringerTurfPaint(brain, G, actor, dt, move, wantMove, base
           ? 0
           : ((typeof brain._stringerLowPaintRun === 'number' ? brain._stringerLowPaintRun : shotIdx) + 1);
       }
-    } else if (curCharge >= effectiveCap || inkFrac < 0.15) {
+    } else if (curCharge >= effectiveCap || (transitCap === null && inkFrac < 0.15)) {
       const pitchHoldT = finite(brain?._stringerPitchHoldT, 0);
       if (!pitchReady && inkFrac >= 0.15 && pitchHoldT < 0.35) {
         // Hold charge briefly while aim pitch climbs back from downward foot-paint (capped at 0.35s failsafe)

@@ -33,6 +33,7 @@ function applyWaterSwimScale(brain, a, move, walkFrac, swimTop, nowT, cap) {
   brain._rkNavWaterSwimRescale = { t: nowT, r: walkFrac / k };
 }
 const _probeScratch = { own: 0, enemy: 0, empty: 1, n: 0 };
+const STRINGER_TRANSIT_CAP = 0.20;
 const _transitPaintOpts = {
   currentWantYaw: 0,
   currentWantPitch: -0.14,
@@ -41,6 +42,7 @@ const _transitPaintOpts = {
   suppressStrafe: true,
   preserveAim: false,
   forcePaintLatch: false,
+  stringerTransitCap: STRINGER_TRANSIT_CAP,
 };
 
 const PROBE_TICK_INTERVAL = 6;
@@ -191,7 +193,7 @@ function applyTransitChargeCap(actor, rawFamily) {
       it.fire = false;
     }
   } else if (rawFamily === 'stringer') {
-    if (wr.charging && (wr.charge || 0) >= 0.20) {
+    if (wr.charging && (wr.charge || 0) >= STRINGER_TRANSIT_CAP) {
       it.fire = false;
     }
   } else if (rawFamily === 'splatana') {
@@ -241,7 +243,7 @@ function ensureLegalTransitFire(brain, actor, rawFamily, onEnemyInk, offOwnGroun
     return;
   }
   if (rawFamily === 'stringer' || rawFamily === 'splatana') {
-    const cap = rawFamily === 'stringer' ? 0.20 : 0.25;
+    const cap = rawFamily === 'stringer' ? STRINGER_TRANSIT_CAP : 0.25;
     if (wr?.charging) {
       it.fire = (wr.charge || 0) < cap;
     } else {
@@ -592,6 +594,10 @@ export function applyRankedNavMovementPaint(brain, dt, move, target, goal, engin
     _transitPaintOpts.suppressStrafe = true;
     _transitPaintOpts.preserveAim = false;
     _transitPaintOpts.forcePaintLatch = false;
+    // The weapon controller and the final legal-fire edge must agree on
+    // the release threshold. Otherwise a speculative release counts a
+    // volley that the transit controller keeps charging.
+    _transitPaintOpts.stringerTransitCap = needTransitPaint ? STRINGER_TRANSIT_CAP : null;
 
     // Like objective painting, transit replaces the speculative native paint pass.
     if (rawFamily === 'stringer') ctx.restoreStringerPaint?.(brain, a, ctx.savedStringerPaint);

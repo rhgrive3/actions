@@ -1476,6 +1476,7 @@ export function botApplyTurfPaintMechanics(brain, G, actor, dt, move, wantMove, 
   _paintCtx.suppressStrafe = options?.suppressStrafe === true;
   _paintCtx.preserveAim = options?.preserveAim === true;
   _paintCtx.forcePaintLatch = forceLatch;
+  _paintCtx.stringerTransitCap = options?.stringerTransitCap ?? null;
   _paintCtx.strafeHandled = false;
   _paintCtx.holdKid = false;
   const shapeActive = !!(cache?.multiActive && Number.isFinite(baseYaw));

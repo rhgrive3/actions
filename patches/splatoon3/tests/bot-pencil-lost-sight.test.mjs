@@ -108,3 +108,27 @@ test('R-PEN: neither start a fresh press nor force kid form after the brief hold
     assert.equal(actor.intent.squid, true);
   }
 });
+
+
+test('R-PEN combat uses already-scaled magazine cost with low remaining ink', () => {
+  for (const hz of [30, 60, 120]) for (const [paid, damage, dist, keep] of [
+    [20, 1, 20, false], // 25 < 28.125; old double scaling incorrectly continued
+    [24, 1, 20, true],  // 29 >= 28.125
+    [24, .1, 20, false], // emergency release after recent damage
+    [24, 1, 4, false], // emergency release near the opponent
+  ]) {
+    const actor = {
+      alive: true, grounded: true, groundTeam: 0, hp: 100, lastDamage: damage, ink: 5,
+      weapon: { id: 's3-charger-pencil', kind: 'charger', sourceMainActor: 'WeaponChargerPencil',
+        range: 26, rangeMax: 26, inkFull: 28.125, inkTankScale: 1,
+        catalogRecord: { family: 'charger' } },
+      s3: { modifiers: { inkSaverMain: .75 } },
+      intent: { fire: true, squid: false },
+      weaponRunner: { charging: true, charge: .7, cooldown: 0, catalogState: { paid, rounds: 0 } },
+    };
+    const brain = { seeTimer: 1.2, react: 0, target: { weapon: { range: 10 } } };
+    applyChargerCombat(brain, {}, actor, 1 / hz, null,
+      { enemyVisible: true, aimed: true, inkFrac: .05, range: 26, dist, dz: dist, off: 0 });
+    assert.equal(actor.intent.fire, keep, JSON.stringify({ hz, paid, damage, dist }));
+  }
+});
