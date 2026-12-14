@@ -357,11 +357,14 @@ function bombThreat(c) {
 function aimBooyah(c, targetPos = c.enemy?.pos, launchLift = 0) {
   if(!finitePoint(targetPos))return false;
   const m=c.memory,ap=c.actor.pos,ep=targetPos;
-  const useCache=launchLift===0&&!!c.enemy&&targetPos===c.enemy.pos;
+  const paintGoal=launchLift===0&&committedTurfSpecialPoint(c);
+  const fixedPaint=!!paintGoal&&targetPos===paintGoal;
+  const useCache=launchLift===0&&(fixedPaint||!!c.enemy&&targetPos===c.enemy.pos);
+  const cacheTarget=fixedPaint?paintGoal:c.enemy;
   const p=(m.rangedAimPoint ||= ap.clone());
   const clock=cacheClockSource(c),now=cacheClock(c,clock),clockOwner=cacheClockOwner(c,clock),level=c.world?.level||null,physics=c.world?.physics||null;
   let cache=m._booyahCache;
-  if(useCache&&cacheMatches(cache,now,clock,clockOwner,level,physics,c.enemy,ap,ep)){
+  if(useCache&&(!fixedPaint||(cache?.ax===ap.x&&cache?.ay===ap.y&&cache?.az===ap.z))&&cacheMatches(cache,now,clock,clockOwner,level,physics,cacheTarget,ap,ep)){
     if(cache.ok){p.set(cache.x,cache.y,cache.z);aim(c,p,0);return true;}
     return false;
   }
@@ -416,7 +419,7 @@ function aimBooyah(c, targetPos = c.enemy?.pos, launchLift = 0) {
   p.set(ep.x,ap.y+Math.tan(bestPitch)*d,ep.z);
   if(useCache&&Number.isFinite(now)){
     if(!cache)cache=m._booyahCache={};
-    cache.t=now;cache.lastTime=now;cache.clock=clock;cache.clockOwner=clockOwner;cache.level=level;cache.physics=physics;cache.enemy=c.enemy;
+    cache.t=now;cache.lastTime=now;cache.clock=clock;cache.clockOwner=clockOwner;cache.level=level;cache.physics=physics;cache.enemy=cacheTarget;
     cache.ax=ap.x;cache.ay=ap.y;cache.az=ap.z;cache.ex=ep.x;cache.ey=ep.y;cache.ez=ep.z;
     cache.ok=ok;cache.x=p.x;cache.y=p.y;cache.z=p.z;cache.pitch=bestPitch;
   }
