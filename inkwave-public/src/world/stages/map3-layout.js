@@ -7,6 +7,7 @@ import { MAP3_MINIMAP } from './map3-minimap.js';
 import { lowerTidewaterBasin } from './tidewater/map3-basin-level.js';
 import { map3FloorFinish } from './map3-floor-finish.js';
 import { getMap3Architecture, map3ShapeBlocks, map3RampSupportBoxes } from './map3-architecture.js';
+import { freightWallFinish } from './kelpline/map3-freight-materials.js';
 export { getMap3Stage };
 
 // Extension walls are not all building facades: wood and plastic crates,
@@ -233,6 +234,7 @@ export function createMap3Layout(stageOrId) {
       color: stage.id === 'tidewater' ? '#dcd5bf' : '#c9d2c9',
       pattern: stage.id === 'tidewater' ? PATTERN.render : PATTERN.concrete,
       ...wallLook(w.style, PALETTES[stage.id] || {}),
+      ...(stage.id === 'kelpline' ? freightWallFinish(w.id, PATTERN) : {}),
       // Use the original wall material path under ink, not a second facade.
       ...(stage.id === 'tidewater' && /_bridge_street_wall_(?:front|rear)$/.test(w.id)
         ? { color: '#dfbc98', pattern: PATTERN.brick } : {}),

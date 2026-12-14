@@ -14,10 +14,10 @@ function load(file) {
   if (cache.has(file)) return cache.get(file);
   const m = new vm.SourceTextModule(fs.readFileSync(file, 'utf8'), { context, identifier: file }); cache.set(file, m); return m;
 }
-const entry = new vm.SourceTextModule(`export * as THREE from 'three'; export {Level} from './src/world/level.js'; export * from './src/world/stages/map3-art.js'; export * from './src/world/stages/map3-layout.js'; export { washstandPlanter } from './src/world/stages/tidewater/map3-civic-fronts.js'; export { MARKET_COFFER_DEPTH, bridgeTransferFrame } from './src/world/stages/tidewater/map3-gallery-frame.js';`, { context, identifier: path.join(publicRoot, 'map3-art-entry.js') });
+const entry = new vm.SourceTextModule(`export * as THREE from 'three'; export {Level} from './src/world/level.js'; export * from './src/world/stages/map3-art.js'; export * from './src/world/stages/map3-layout.js'; export { KELPLINE_QUAY_FRAME_DEPTH } from './src/world/stages/map3-kelpline-life.js'; export { washstandPlanter } from './src/world/stages/tidewater/map3-civic-fronts.js'; export { MARKET_COFFER_DEPTH, bridgeTransferFrame } from './src/world/stages/tidewater/map3-gallery-frame.js';`, { context, identifier: path.join(publicRoot, 'map3-art-entry.js') });
 await entry.link((specifier, importer) => load(specifier === 'three' ? path.join(publicRoot, 'vendor/three/build/three.module.js') : specifier.startsWith('three/addons/') ? path.join(publicRoot, 'vendor/three/jsm', specifier.slice('three/addons/'.length)) : path.resolve(path.dirname(importer.identifier), specifier).replace('/inkwave-public/patches/', '/patches/')));
 await entry.evaluate();
-const { THREE, Level, MAP3_LAYOUTS, MAP3_ART_SKIN_EPSILON, MARKET_COFFER_DEPTH, createMap3Art, map3ArtColliders } = entry.namespace;
+const { THREE, Level, MAP3_LAYOUTS, MAP3_ART_SKIN_EPSILON, MARKET_COFFER_DEPTH, KELPLINE_QUAY_FRAME_DEPTH, createMap3Art, map3ArtColliders } = entry.namespace;
 const tolerance = MAP3_ART_SKIN_EPSILON + 2e-5;
 function inside(record, min, max) {
   for (let axis = 0; axis < 3; axis++) {
@@ -237,6 +237,31 @@ for (const id of ['tidewater', 'kelpline']) {
       const overhead = art.group.userData.map3Art.records.filter(r => r.constraint === 'kelpline-overhead-rig');
       assert.deepEqual(Array.from(overhead, r => r.id).sort(), ['transfer-hoist:bridge', 'transfer-hoist:cradle']);
       for (const r of overhead) assert.ok(r.parts >= 20, r.id + ': joined volumes, not a single plate');
+      const steel = art.group.getObjectByName('map3:kelpline:metal');
+      const rayDepth = (from,dir,max) =>
+        new THREE.Raycaster(new THREE.Vector3(...from),new THREE.Vector3(...dir),0,max)
+          .intersectObject(steel,false)[0]?.distance ?? max;
+      for (const s of [-1,1]) {
+        for (const x of [-1.9,1.9]) {
+          assert.ok(rayDepth([x,14.421,s*2.0],[0,0,-s],.85) < .85,
+            'modelled diagonal stands in front of the open hoist bay');
+          assert.equal(rayDepth([x,15.0,s*2.0],[0,0,-s],1),1,
+            'unfilled aperture passes daylight');
+        }
+        assert.ok(rayDepth([0,13.86,s*1.38],[0,0,-s],.6) < .55,
+          'raised cover houses the winch motor on both faces');
+        const face = art.group.userData.map3Art.records.find(r =>
+          r.id === (s > 0 ? 'A' : 'B') + '_high_gantry' && r.constraint === 'floor-skin');
+        assert.ok(face.min[1] >= 5.4-KELPLINE_QUAY_FRAME_DEPTH-1e-5);
+        // Baffle relief and the shallower field are distinct in the merged
+        // mesh. Both probe points are underneath unsunk real deck bounds.
+        const rib = rayDepth([s*-23.78,5.28,s*-47],[0,1,0],.15);
+        const field = rayDepth([s*-25.10,5.28,s*-47],[0,1,0],.15);
+        assert.ok(rib < field-.015 && rib >= .12-KELPLINE_QUAY_FRAME_DEPTH-1e-5);
+        assert.equal(rayDepth([s*-19.95,5.78,s*-40],[-s,0,0],.06),.06,
+          'gantry fascia must not cross the landward ramp seam');
+      }
+
     }
     assert.ok(art.stats.draws <= 8, `material batching budget: ${art.stats.draws}`);
     assert.ok(art.stats.triangles < 150000, `triangle budget: ${art.stats.triangles}`);
@@ -355,6 +380,35 @@ test('Tidewater: both washstand crowns expose the outside of their closed leaves
     } }, crown);
     assert.ok(leaves > 0);
   }
+});
+
+test('Kelpline: paired circular pump housings have relief below the painted island serial', () => {
+  const layout = MAP3_LAYOUTS.kelpline;
+  const island = layout.map3Architecture.walls.find(w => w.id === 'central_island');
+  const art = createMap3Art(new THREE.Scene(), { layout });
+  const metal = art.group.getObjectByName('map3:kelpline:metal');
+  const x = island.shape.radius * Math.cos(Math.PI / 8);
+  try {
+    for (const side of [-1,1]) {
+      const ray = new THREE.Raycaster(new THREE.Vector3(), new THREE.Vector3(-side,0,0), 0, .041);
+      const relief = (u,y) => {
+        ray.ray.origin.set(side*(x+.041),y,-side*u);
+        return .041 - (ray.intersectObject(metal,false)[0]?.distance ?? .041);
+      };
+      // Five radial ring samples, not just the front facing emblem.
+      for (const a of [-.8,.15,.51,1.71,2.28]) {
+        assert.ok(relief(-.76+.91*Math.cos(a),1.78+.91*Math.sin(a)) >= .027,
+          'the outer collar must remain visible');
+      }
+      assert.ok(relief(-.76,1.78) >= .030, 'a real raised louver in the sealed port');
+      assert.equal(relief(-.76,1.85),0, 'the real inkable wall remains visible between louvers');
+      for (const u of [-1.62,-.83,.09,.88,1.71]) {
+        for (const y of [2.94,3.33,3.66,4.08]) {
+          assert.equal(relief(u,y),0, 'nothing should be in front of the upper island stencil');
+        }
+      }
+    }
+  } finally { art.dispose(); }
 });
 
 test('material textures are shared by live stages and are released once after last dispose', () => {

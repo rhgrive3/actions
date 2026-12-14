@@ -7,9 +7,10 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { createMap3SignAtlas, MAP3_SIGN_TILES } from './map3-sign-atlas.js';
 import { dressTidewaterLife, arcadeClerestorySide } from './map3-tidewater-life.js';
-import { dressKelplineLife, drawKelplinePortalMember } from './map3-kelpline-life.js';
+import { dressKelplineLife, drawKelplinePortalMember, drawKelplineQuayDeck } from './map3-kelpline-life.js';
 import { washstandFrame, washstandPlanter, civicBays } from './tidewater/map3-civic-fronts.js';
 import { marketArchRib, marketDeckEdge } from './tidewater/map3-gallery-frame.js';
+import { dressFreightFace, kelplineFreightWall } from './kelpline/map3-freight-facades.js';
 import { G } from '../../core/ctx.js';
 
 const TAU = Math.PI * 2;
@@ -281,6 +282,7 @@ function kelplineCover(b, o, index) {
 function floorArt(b, floor) {
   const p = b.palette, [x0, x1, z0, z1] = floor.rect, y = floor.y, bottom = floor.bottom;
   if (floor.material === 'grate') return;
+  if (b.stage.id === 'kelpline' && /_high_gantry$/.test(floor.id)) return drawKelplineQuayDeck(b, floor);
   const raised = bottom > 0, depth = raised ? y - bottom : Math.min(0.62, y + 1.0);
   if (depth < 0.1) return;
   b.scope(floor.id, 'floor-skin', () => {
@@ -666,6 +668,12 @@ function builtSpaceArt(b, layout) {
     if (wall.shape) continue;
     if (tide && /_bridge_street_wall_(?:front|rear)$/.test(wall.id)) {
       bridgePier(b, wall);
+      continue;
+    }
+    if (!tide && kelplineFreightWall(wall.id)) {
+      const sides = wall.id.endsWith('_return') ? [0, 2] : [1, 3];
+      b.scope(wall.id, 'architecture-skin', () =>
+        sides.forEach(side => faceFrame(b, wall, side, f => dressFreightFace(b, f, wall))));
       continue;
     }
     // Cover that is not a building facade gets the edge reading the reviewed
