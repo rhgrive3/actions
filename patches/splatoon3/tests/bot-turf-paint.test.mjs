@@ -1752,7 +1752,7 @@ test('composed shooter turns actual shots into new turf on either flank without 
     shots.push({ yaw: p.owner.aimYaw, trajectory: Math.atan2(p.vel.x, p.vel.z) });
     return push.call(this, p);
   };
-  for (const [side, distance, color, wall] of [[1, 4, 2], [-1, 4, 0], [1, 25, 2], [1, 4, 2, 0.25], [1, 4, 2, 5]]) {
+  for (const [side, distance, color, wall] of [[1, 4, 2], [-1, 4, 0], [1, 25, 2], [1, 4, 2, 0.25], [1, 4, 2, 0.65], [1, 4, 2, 5]]) {
     if (wall) {
       G.level = new f.Level({ bounds: { minX: -25, maxX: 25, minZ: -15, maxZ: 45 },
         spawnPads: [[-20, 0, -10], [20, 0, 40]], spawnBarrier: 0, half: [],
@@ -1797,7 +1797,7 @@ test('composed shooter turns actual shots into new turf on either flank without 
       G.projectiles.update(STEP);
       paint.advanceSimulation(STEP);
     }
-    if (distance === 25 || wall === 5) {
+    if (distance === 25 || wall === 5 || wall === 0.65) {
       assert.equal(shots.length, 0);
       assert.ok(actor.pos.z > 14);
     } else {

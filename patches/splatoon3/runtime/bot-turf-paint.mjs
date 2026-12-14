@@ -894,12 +894,6 @@ function resolveMatchDuration(G) {
   return 180;
 }
 
-/**
- * Multi-point turf paint detector with per-epoch caching and Schmitt-trigger hysteresis.
- * Samples Near, Mid (from aheadStats), and Left/Right Flank probes once per perception epoch
- * on full multi-face stage levels, while preserving exact 1-call regionStats semantics on
- * minimal unit-test mocks.
- */
 // Check the actual yaw rather than the flank sample's centre. The latter is
 // a paint-demand observation, not proof that this particular ray is clear.
 function flankShotClear(brain, G, actor, yaw, pitch) {
@@ -928,11 +922,20 @@ function flankShotClear(brain, G, actor, yaw, pitch) {
 export function botValidateFlankShot(brain, G, actor) {
   if (!brain._turfFlankShot || brain._turfFlankShotT !== brain.t || brain.mode !== 'paint' || !actor.intent.fire) return;
   brain._turfFlankShot = false;
-  if (!flankShotClear(brain, G, actor, actor.aimYaw, actor.aimPitch)) actor.intent.fire = false;
+  if (!flankShotClear(brain, G, actor, actor.aimYaw, actor.aimPitch)) { actor.intent.fire = false; return; }
+  // The Actor rechecks the actual muzzle after movement, before any ink is paid.
+  brain._turfFlankEmitT = brain.t;
+  brain._turfFlankDistance = botMidProbeParams(actor.weapon, botRawWeaponFamily(actor.weapon)).dFlank;
 }
 
+/**
+ * Multi-point turf paint detector with per-epoch caching and Schmitt-trigger hysteresis.
+ * Samples Near, Mid (from aheadStats), and Left/Right Flank probes once per perception epoch
+ * on full multi-face stage levels, while preserving exact 1-call regionStats semantics on
+ * minimal unit-test mocks.
+ */
 export function botEvaluateTurfPaint(brain, G, actor, move, wantMove, baseYaw, aheadStats, inkFrac) {
-  if (brain) brain._turfFlankShot = false;
+  if (brain) { brain._turfFlankShot = false; brain._turfFlankEmitT = NaN; }
   if (brain?._disableTurfPaintPatch || actor?._disableTurfPaintPatch) {
     return (aheadStats?.n === 0) || ((aheadStats?.own ?? 0) < 0.75);
   }

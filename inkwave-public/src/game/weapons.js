@@ -11,7 +11,7 @@ import { WEAPONS, SUB, SPECIALS, PLAYER } from '../config.js';
 import { Physics, Hit } from './physics.js';
 import { InkFlightRuntime } from './inkFlightRuntime.js';
 import { chargerLineRadius, chargerLineSpacing, chargerLineStretch, chargerEndRadius, chargerFallTime, CHARGER_FALL_GRAVITY } from './chargerTuning.js';
-import { profileFor, launchSpeed, correctInkAim, referenceReach } from './inkFlight.js';
+import { profileFor, launchSpeed, correctInkAim, referenceReach, advanceInkFrame, INK_LENGTH_SCALE } from './inkFlight.js';
 
 // local-player gamepad rumble (subtle; no-op without a pad or with settings.rumble = 0)
 function rumble(a, strong, weak, ms) { if (a && a.isLocal && !a.isBot) G.input?.rumble?.(strong, weak, ms); }
@@ -23,6 +23,9 @@ const SIM_DT = 1 / 60;
 const _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3(), _dir = new THREE.Vector3(), _fwd = new THREE.Vector3(), _vh = new THREE.Vector3();
 const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _s = new THREE.Vector3(), _c = new THREE.Color();
 const _chargerPlanar = new THREE.Vector3();
+const _flankPreview = {pos:new THREE.Vector3(),vel:new THREE.Vector3(),inkFrame:0,inkPhase:0,age:0};
+const _flankPrev = new THREE.Vector3(), _flankDir = new THREE.Vector3();
+const _flankHit = new Hit();
 const UP = new THREE.Vector3(0, 1, 0), DOWN = new THREE.Vector3(0, -1, 0), ZAX = new THREE.Vector3(0, 0, 1);
 const _hit = new Hit(), _hit2 = new Hit();
 const _res = { t: 0, dist: 0 };
@@ -774,6 +777,49 @@ export class Projectiles {
     if (Math.abs(e1) > 0.25 || Math.abs(p1 - Math.atan2(dir.y, hdir)) > 0.35) return dir;   // unreachable: leave it
     const cp = Math.cos(p1);
     return dir.set((dir.x / hdir) * cp, Math.sin(p1), (dir.z / hdir) * cp);
+  }
+
+  // AI-only nominal head forecast. Same current muzzle, correction, fixed-tick
+  // integrator and terrain collision as the emitted shot. No random numbers,
+  // ink payment, target-actor reads, projectiles or presentation side effects.
+  botFlankHeadClear(a, distance) {
+    const w=a.weapon, runner=a.weaponRunner;
+    if (!Number.isFinite(distance) || distance<=0 || !w) return false;
+    const dualies=w.kind==='dualies'||w.catalogRecord?.family==='dualies';
+    const profile=profileFor(w), charge=(runner?.charge||0)*(w.chargeTime||0);
+    const speed=profile?launchSpeed(profile,charge):w.projSpeed;
+    if (!(speed>0)) return false;
+    const p=_flankPreview, minFloorDistance=Math.max(0,distance-2.2);
+    // Check both hands: the runner may emit several alternating rounds in a tick.
+    for(let hand=0;hand<(dualies?2:1);hand++){
+      const m=dualies?this._muzzleHand(a,hand,p.pos):this._muzzle(a,p.pos);
+      const dir=this._aimFrom(a,m,_flankDir);
+      if(profile) correctInkAim(profile,m,dir,a.aimPoint,speed,Math.min(w.range,referenceReach(profile,charge)));
+      else this._ballistic(m,dir,a.aimPoint,speed,w.straightTime,28,.8,w.range);
+      p.vel.copy(dir).multiplyScalar(speed);p.inkFrame=p.inkPhase=p.age=0;
+      let reached=false;
+      for(let i=0;i<(profile?180:72);i++){
+        _flankPrev.copy(p.pos);
+        if(profile) advanceInkFrame(p,profile);
+        else {
+          p.age+=SIM_DT;
+          if(p.age>w.straightTime){p.vel.y-=28*SIM_DT;p.vel.multiplyScalar(1-.8*SIM_DT);}
+          p.pos.addScaledVector(p.vel,SIM_DT);
+        }
+        const hit=profile?this.inkFlight.world(_flankPrev,p.pos,profile.collision.field*INK_LENGTH_SCALE,_flankHit):
+          G.physics.segment(_flankPrev,p.pos,_flankHit,true);
+        if(hit.hit){
+          // Landing on walkable floor in the sampled patch is desirable;
+          // an intervening wall or early floor landing is not.
+          reached=hit.normal.y>.65&&Math.hypot(hit.point.x-a.pos.x,hit.point.z-a.pos.z)>=minFloorDistance;
+          break;
+        }
+        if(Math.hypot(p.pos.x-a.pos.x,p.pos.z-a.pos.z)>=distance){reached=true;break;}
+        if(p.pos.y<PLAYER.waterY-1.8)break;
+      }
+      if(!reached)return false;
+    }
+    return true;
   }
 
   fireShooter(a, w, spreadDeg) {
