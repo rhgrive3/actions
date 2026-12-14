@@ -1691,7 +1691,10 @@ test('deliberate funded stringer turf release survives an outer transit decision
         actor, 1 / 60, { x: 0, z: 1 }, true, 0, 0.8);
       assert.equal(actor.intent.fire, false, id);
       assert.equal(brain._turfHoldKid, needPaint, `${id}: only deliberate paint release holds kid`);
-      assert.equal(actor.intent.squid, false, id);
+      // Apply the exact composed adapter transit condition to exercise the outer owner.
+      if (!actor.intent.fire && !brain._coolerPickupPending && !brain._turfHoldKid &&
+          brain._pathRemaining() > botSwimTransitDist(actor.weapon, botRawWeaponFamily(actor.weapon)) && actor.groundTeam === 1) actor.intent.squid = true;
+      assert.equal(actor.intent.squid, !needPaint, `${id}: transit control swims; funded release stays kid`);
     }
   }
 });

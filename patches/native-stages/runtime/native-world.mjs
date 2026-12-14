@@ -139,12 +139,23 @@ export function buildNativeWorld(game,map,current){
   // Constrained stages must not clone large derived arrays through IndexedDB during activation.
   const data=await nativeLoad.loadNativeData(map.id,signal,{constrained:!!game.mobile?.touch});if(!current())return;
   status.update('textures');
-  // Only the source/profile that passed the strict comparison is admitted.
-  // All rejected and unmeasured stages keep the exact original path.
+  // The measured Mako iPad High package is admitted by default: its sole
+  // reproducible visual difference was five RGB pixels (no alpha change).
+  // Other source revisions/profiles retain the reference path. The explicit
+  // opt-out is also used by A/B controls to avoid benchmarking a no-op.
   const search=globalThis.location?.search;
-  const disabled=typeof search!=='string'||new URLSearchParams(search).get('nativeRenderOpt')!=='1';
-  const admitDisplay=(settingsQuality,mobile)=>!!nativeDisplay.optimizationAdmitted?.(map.id,data.manifest.sourceSha256,settingsQuality,mobile,disabled);
-  const optimization=admitDisplay(game.settings.quality,game.mobile);
+  const params=typeof search==='string'?new URLSearchParams(search):null;
+  const renderOpt=params?.get('nativeRenderOpt')??null;
+  const disabled=renderOpt!==null?renderOpt!=='1':!!(params?.has('nativeInkPageMask')||params?.has('nativePerfExperiment'));
+  const eligible=(settingsQuality,mobile)=>!!nativeDisplay.optimizationAdmitted?.(map.id,data.manifest.sourceSha256,settingsQuality,mobile,disabled);
+  const optimization=eligible(game.settings.quality,game.mobile);
+  // Geometry is independent of texture quality. With browser-converted
+  // inputs, latch the initial geometry for this world: switching textures
+  // must never trigger another OBJ/physics/paint conversion. Re-evaluate the
+  // high-only admission at the next stage activation. Only an authenticated
+  // prebuilt world supports a cheap display-only geometry transition.
+  const prebuiltGeometry=data.sourceMetrics?.prebuilt===true||data.sourceMetrics?.prepared===true;
+  const admitDisplay=(settingsQuality,mobile)=>prebuiltGeometry?eligible(settingsQuality,mobile):optimization;
   const level=NativeLevel.create?await NativeLevel.create(data,{signal,current,optimization}):new NativeLevel(data,{optimization});
   if(signal.aborted||!current())throw new DOMException('Aborted','AbortError');
   const physics=new NativePhysics(level);
@@ -241,7 +252,7 @@ export function buildNativeWorld(game,map,current){
    async prepareDisplay(nextTextures,nextQuality,nextOptimization,work){
     // Re-read authenticated display inputs; never keep the large source
     // vertex buffers permanently alive merely for a possible quality switch.
-    const fresh=await nativeLoad.loadNativeData(map.id,work.signal,{constrained:!!game.mobile?.touch});
+    const fresh=await nativeLoad.loadNativeData(map.id,work.signal,{constrained:!!game.mobile?.touch,displayOnly:true});
     if(work.signal.aborted||!work.current())throw new DOMException('Aborted','AbortError');
     const a=data.manifest,b=fresh.manifest;
     if(a.id!==b.id||a.sourceSha256!==b.sourceSha256||a.geometry.vertices!==b.geometry.vertices||a.geometry.triangles!==b.geometry.triangles||
