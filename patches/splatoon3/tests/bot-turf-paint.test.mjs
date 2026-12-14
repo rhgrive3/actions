@@ -1717,6 +1717,20 @@ test('side-only turf demand follows the actual sweep, honors priorities and expi
   a.pos.x = 0; blocked = false;
   assert.equal(decide(), true);
   assert.equal(rays, 3);
+  // A real Character in squid/swim pose has no humanoid muzzle yet.
+  // Do not discard a clear eye-ray sector on that pre-emergence forecast.
+  let muzzleChecks = 0;
+  G.projectiles = { botFlankHeadSupported: () => true, botFlankHeadClear() { muzzleChecks++; return false; } };
+  a.character = { form: 'swim' };
+  assert.equal(decide(), true);
+  a.aimYaw = b.aimYaw; a.aimPitch = -.1; a.intent = { fire: true };
+  botValidateFlankShot(b,G,a);
+  assert.equal(a.intent.fire, true);
+  assert.equal(muzzleChecks, 0);
+  a.character.form = 'kid';
+  assert.equal(decide(), false, 'reject blocked actual humanoid muzzle before interrupting travel');
+  assert.equal(muzzleChecks, 1);
+  delete a.character; delete G.projectiles;
   // A different final ray in the same sector must not reuse a clear answer.
   b.aimYaw = 0.53;
   assert.equal(decide(), true);

@@ -921,7 +921,11 @@ function flankShotClear(brain, G, actor, yaw, pitch) {
 // muzzle forecast until the Actor/runner has emerged; the eye-ray check still
 // rejects obstructed sectors before the optional shot interrupts travel.
 function flankMuzzlePreviewClear(G, actor, distance) {
-  return actor.form === 'squid' || actor.character?.form === 'squid' ||
+  // Character distinguishes squid, swim and climb. A CPU fixture may use a
+  // pose-independent muzzle and omit Character.form entirely; that muzzle
+  // remains valid even if its Actor is swimming.
+  const form = actor.character?.form;
+  return (typeof form === 'string' && form !== 'kid') ||
     G.projectiles?.botFlankHeadClear?.(actor, distance) !== false;
 }
 
