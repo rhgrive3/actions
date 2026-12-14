@@ -12,6 +12,7 @@ test('a lost sighting at the lip of a raised deck routes to the deck, not the ce
     export { map3ArtColliders } from './inkwave-public/src/world/stages/map3-art.js';
     export { nativeCombatPathGoal } from './patches/native-stages/runtime/native-combat-support.mjs';
     export { lastSeenFloorGoal } from './patches/local-quality/bot-navigation.mjs';
+    export { nativeApproachEdgeAllowed } from './patches/native-stages/runtime/native-bots.mjs';
   ` });
   const { G } = f;
   const layout = f.MAP_LAYOUTS.kelpline;
@@ -100,6 +101,7 @@ test('a lost sighting at the lip of a raised deck routes to the deck, not the ce
   assert.equal(f.lastSeenFloorGoal(isolated,0,0,{x:0,y:3,z:0},0,.6),10);
   // Weapon-specific edge eligibility is shared with final route admission.
   const filtered = { ...isolated, nodes:isolated.nodes.map(n=>({...n,nb:n.nb.slice()})) };
-  filtered.nodes[0].nb=[{to:1,cost:1,type:'gap-jump'},{to:10,cost:2,type:'walk'}];
-  assert.equal(f.lastSeenFloorGoal(filtered,0,0,{x:0,y:3,z:0},0,.6,e=>e.type!=='gap-jump'),10);
+  filtered.nodes[0].nb=[{to:1,cost:1,type:'climb',climb:{kind:'gap-jump'}},{to:10,cost:2,type:'walk'}];
+  assert.equal(f.lastSeenFloorGoal(filtered,0,0,{x:0,y:3,z:0},0,.6,e=>f.nativeApproachEdgeAllowed({weaponId:'charger'},e)),10);
+  assert.equal(f.nativeApproachEdgeAllowed({weaponId:'shooter'},filtered.nodes[0].nb[0]),true);
 });
