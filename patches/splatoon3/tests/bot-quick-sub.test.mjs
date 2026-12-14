@@ -1,6 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fixture } from './source-fixture.mjs';
+import { readFileSync } from 'node:fs';
+import { adaptBuildSource } from '../../../scripts/inkwave-source-composition.mjs';
+
+test('production quick-sub composition preserves the attack eligibility and frame-scaled chance', () => {
+  const raw = readFileSync(new URL('../../../inkwave-public/src/game/bots.js', import.meta.url), 'utf8');
+  const composed = adaptBuildSource('src/game/bots.js', raw);
+  assert.ok(composed.includes('this.bombCd <= 0 && !this._quickSubDelay && botCanRandomAttackSub(a) && a.ink > selectedSubCost(a, SUB) + 8'));
+  assert.ok(composed.includes('this.bombCd <= 0 && !this._quickSubDelay && !T.crab && botCanRandomAttackSub(a) && a.ink > selectedSubCost(a, SUB) + 10'));
+  assert.ok(composed.includes('Math.random() < botFrameChance(0.02 * (1 + this.diff.fireDiscipline), dt)'));
+  assert.ok(composed.includes('Math.random() < botFrameChance(0.025, dt)'));
+});
 
 const dt = 1 / 60;
 async function setup(weapon = 'charger') {

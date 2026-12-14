@@ -20,8 +20,11 @@ export function adaptBotCombatQuality(rel, code, replaceOnce) {
       this._quickSubDelay = 0;
       this._bombAim = this._releaseBomb = false;
     }`, 'bot discard rejected quick sub without cooldown');
-  code = replaceOnce(code, 'this.bombCd <= 0 && a.ink > selectedSubCost(a, SUB) + 8',
-    'this.bombCd <= 0 && !this._quickSubDelay && a.ink > selectedSubCost(a, SUB) + 8', 'bot fight quick sub in flight');
+  // The kit-rescue pass owns the remaining attack-sub eligibility and
+  // frame-scaled chance. Insert the pending gate at the fight branch's
+  // stable cooldown prefix without replacing either of those conditions.
+  code = replaceOnce(code, '\n          if (this.bombCd <= 0 && ',
+    '\n          if (this.bombCd <= 0 && !this._quickSubDelay && ', 'bot fight quick sub in flight');
   code = replaceOnce(code, 'this.bombCd <= 0 && !T.crab',
     'this.bombCd <= 0 && !this._quickSubDelay && !T.crab', 'bot boss quick sub in flight');
   code = replaceOnce(code,
