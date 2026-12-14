@@ -1086,6 +1086,8 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, tea
   // - Layer 2 (zones paint / clamCollectFire / off-ink carry / unaimed defend): delegate to
   //   bot-turf-paint.mjs (9-arg unified contract) so all 11 weapon families paint properly.
   let rankedTransitHandled = false;
+  // Only a final Layer 2 paint input may establish a new paint plan.
+  let stringerPaintOwnsInput = false;
   if (navFlags.paint && !rainmakerCarrier && !dualiesLedgeFireSuppress && specialAllowsMain(a)) {
     const halfSizeForTransit = Math.max(0.8, finite(engine.stage?.tower?.halfSize, 1.4));
     const wRangeTransit = finite(typeof brain._range === 'function' ? brain._range() : a.weapon?.range, 10);
@@ -1307,6 +1309,7 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, tea
         brain._turfHoldKid = true;
       } else {
         mechAim = botApplyTurfPaintMechanics(brain, G, a, dt, move, wantMove, baseYaw, inkFrac, _rankedPaintOpts);
+        stringerPaintOwnsInput = rawFam === 'stringer' && !nativeFootPaint && !it.special && !it.sub && !a.weaponRunner?.aimingSub;
         if (finishPaidPaintDraw && shortStringerDraw && a.weaponRunner?.charging &&
             !it.sub && !it.special && !a.weaponRunner.aimingSub) {
           // A release request is not an acknowledgement from the runner.
@@ -1425,6 +1428,21 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, tea
     if (Math.abs(yawError) <= 0.05 && Math.abs(wantPitch - actualPitch) <= 0.05) {
       it.throw = true;
       brain._rankedThrowCd = 0.9;
+    }
+  }
+  // The native pass may have proposed a short paint draw which the final
+  // ranked input did not adopt. Never attach that plan to a new aimed shot.
+  // An already charging draw keeps the plan from its actual admission.
+  if (savedStringerPaint) {
+    const activeDraw = a.weaponRunner?.charging || a.weaponRunner?.catalogState?.pending;
+    const validLife = savedStringerPaint.life === a.netLife &&
+      (savedStringerPaint.paintLife == null || savedStringerPaint.paintLife === a.netLife);
+    if (!stringerPaintOwnsInput) {
+      brain._stringerPaintShort = activeDraw && validLife ? savedStringerPaint[1] : null;
+      brain._stringerFullCommit = activeDraw && validLife ? savedStringerPaint[0] : null;
+    } else if (!activeDraw && (!it.fire || it.squid || it.sub || it.special || it.throw || a.weaponRunner?.aimingSub)) {
+      brain._stringerPaintShort = null;
+      brain._stringerFullCommit = null;
     }
   }
   // Ranked objectives use a fixed six-unit eye ray in BotBrain's generic tail,

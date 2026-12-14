@@ -179,3 +179,36 @@ test('ranked zones preserve the admitted short paint plan and count each Stringe
     assert.ok(a.ink > 2, label + ': remaining reserve');
   }
 });
+
+
+test('ranked aimed defense cannot inherit a discarded short paint plan', async () => {
+  const f = await makeBotSpecialFixture(), { G } = f;
+  for (const hz of [30, 60, 120]) {
+    G.actors.length = 0; G.projectiles.clear(); f.rounds.length = 0; G.time = 0;
+    const id = 's3-stringer-normal';
+    const a = f.make(f.WEAPONS[id].special, 0, [0, 0, 0], id), b = f.brain(a);
+    a.nid = '0:0'; a.special = 0; a.ink = 12.1;
+    const dt = 1 / hz, wr = a.weaponRunner, label = id + ' ' + hz;
+    const row = { id: '0:0', team: 0, alive: true, grounded: true, pos: [0, 0, 0] };
+    let goal = { action: 'defend', pos: [0, 0, 0], aim: [0, 1, 10] };
+    G.match.mode = 'zones';
+    const ranked = G.match.ranked = { mode: 'zones', stage: {}, frame: { actors: [row], inputs: {} },
+      rule: { state: { controllingTeam: 1 }, botGoal: () => goal } };
+    let switched = false, released = null;
+    for (let i = 0; i < hz * 3 && !f.rounds.length; i++) {
+      ranked.elapsed = G.time = i * dt; row.pos = a.pos.toArray();
+      if (wr.charging && a.ink / 100 <= botMinSafeInkFrac(a.weapon)) {
+        switched = true;
+        goal = { action: 'paint', pos: [0, 0, 0] };
+      }
+      b.update(dt); stabilizeBotForm(a, dt, !!b._nativeTraversalHandled, G);
+      assert.notEqual(b._stringerPaintShort, true, label + ': no speculative short plan');
+      if (wr.charging && !a.intent.fire && released === null) released = wr.charge;
+      a.update(dt); G.projectiles.update(dt); G.paint.advanceSimulation(dt);
+    }
+    assert.equal(switched, true, label + ': crossed low-ink threshold during defense');
+    assert.equal(f.rounds.length, 3, label + ': exactly one volley');
+    assert.ok(released !== null && released >= b.chargeRelease, label + ': long release, got ' + released);
+    assert.ok(a.ink > 2, label + ': reserve');
+  }
+});
