@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {
   botEvaluateTurfPaint,
+  botValidateFlankShot,
   botStabilizeTurfAim,
   botTurfPitchReady,
   botApplyTurfPaintMechanics,
@@ -1716,6 +1717,21 @@ test('side-only turf demand follows the actual sweep, honors priorities and expi
   a.pos.x = 0; blocked = false;
   assert.equal(decide(), true);
   assert.equal(rays, 3);
+  // A different final ray in the same sector must not reuse a clear answer.
+  b.aimYaw = 0.53;
+  assert.equal(decide(), true);
+  const oldLos = G.physics.los;
+  G.physics.los = (from,to) => Math.atan2(to.x-from.x,to.z-from.z) > 0.45;
+  a.aimYaw = 0.37; a.aimPitch = -.1; a.intent = {fire:true};
+  botValidateFlankShot(b,G,a);
+  assert.equal(a.intent.fire,false,'corner blocks actual shot despite clear sector centre');
+  G.physics.los = (from,to) => Math.atan2(to.x-from.x,to.z-from.z) < 0.45;
+  b.aimYaw = 0.37;
+  assert.equal(decide(),true,'clear actual ray is allowed even when centre is blocked');
+  a.intent.fire = true;
+  botValidateFlankShot(b,G,a);
+  assert.equal(a.intent.fire,true);
+  G.physics.los = oldLos;
   assert.equal(b._turfPaintLatch, false, 'side fire must not latch forward fire');
   assert.equal(samples, 3, 'reuse the existing three probes');
   painted = true;

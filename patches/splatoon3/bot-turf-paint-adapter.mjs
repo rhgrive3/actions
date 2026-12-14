@@ -1,7 +1,7 @@
 // Bot Turf War painting & aim stabilization adapter (2026-11-08).
 // Applied after adaptBotPaintPitch on src/game/bots.js; preserves all upstream
 // and earlier adapter anchors.
-const IMPORT = "import { botEvaluateTurfPaint, botStabilizeTurfAim, botTurfPitchReady, botApplyTurfPaintMechanics, botApplyTurfCombatPaint, botRefillThresholds, botApplyRefillPuddle, botScorePaintCandidate, botRawWeaponFamily, botMidProbeParams, botResolveProbeGroundY, botSwimTransitDist, botAdvancePathAndTrackProgress, botRecordPaintGoal } from '../../patches/splatoon3/runtime/bot-turf-paint.mjs';\n";
+const IMPORT = "import { botEvaluateTurfPaint, botValidateFlankShot, botStabilizeTurfAim, botTurfPitchReady, botApplyTurfPaintMechanics, botApplyTurfCombatPaint, botRefillThresholds, botApplyRefillPuddle, botScorePaintCandidate, botRawWeaponFamily, botMidProbeParams, botResolveProbeGroundY, botSwimTransitDist, botAdvancePathAndTrackProgress, botRecordPaintGoal } from '../../patches/splatoon3/runtime/bot-turf-paint.mjs';\n";
 
 /**
  * Transforms src/game/bots.js with authentic Splatoon 3 Turf War painting,
@@ -166,6 +166,9 @@ export function adaptBotTurfPaint(rel, code, replaceOnce) {
     'bot turf look-ahead progress and wall-slide'
   );
 
+  // Clear per-tick side-shot ownership even on paths that bypass turf evaluation.
+  code = replaceOnce(code, '    const it = a.intent;\n    if (!a.alive)', '    const it = a.intent; this._turfFlankShot = false;\n    if (!a.alive)', 'reset side shot ownership');
+  code = replaceOnce(code, '    // ---------------- smooth the move command:', '    botValidateFlankShot(this, G, a);\n    // ---------------- smooth the move command:', 'validate final side shot ray');
   // 8. Wire 2-mode critically-damped aim spring + smooth reversal slew + ledge-only stuck jump in _tail()
   code = replaceOnce(
     code,

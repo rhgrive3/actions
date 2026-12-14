@@ -37,7 +37,9 @@ export function botMainAllowsSub(wr) {
   if (wr.s3ShooterPendingFirst || (wr.s3ShooterHeld && wr.s3ShooterStreamActive) || wr.s3BlasterHeldRepeat || wr.s3BlasterWindup > 0 ||
       chargerPostShotBlocksSub(wr) || wr.s3ChargerCancelSubRemaining > 0 ||
       wr.s3FlickPostSub > 0 || wr.s3BlasterInterruptSub > 0 ||
-      wr.s3PostShotRemaining > 0 || wr.s3SloshPostShot > 0 || wr.s3ShooterInterruptSub > 0) return false;
+      wr.s3PostShotRemaining > 0 || wr.s3SloshPostShot > 0 || wr.s3ShooterInterruptSub > 0 ||
+      wr.s3DualiesHeld || wr.s3DualiesStart > 0 || wr.s3DualiesSwimStart != null ||
+      wr.s3DualiesPostShot > 0 || wr.s3DualiesInterruptSub > 0) return false;
   return true;
 }
 

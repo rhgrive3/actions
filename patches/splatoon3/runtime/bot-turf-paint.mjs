@@ -900,7 +900,39 @@ function resolveMatchDuration(G) {
  * on full multi-face stage levels, while preserving exact 1-call regionStats semantics on
  * minimal unit-test mocks.
  */
+// Check the actual yaw rather than the flank sample's centre. The latter is
+// a paint-demand observation, not proof that this particular ray is clear.
+function flankShotClear(brain, G, actor, yaw, pitch) {
+  const cache = brain._turfMultiCache;
+  if (!cache || !Number.isFinite(yaw) || typeof G.physics?.los !== 'function') return false;
+  const sideYaw = wrapAngle(yaw - cache.yaw);
+  const {flankAngle, dFlank} = botMidProbeParams(actor.weapon, botRawWeaponFamily(actor.weapon));
+  if (Math.abs(Math.abs(sideYaw) - flankAngle) > flankAngle * .5) return false;
+  if ((sideYaw > 0 ? cache.leftNeed : cache.rightNeed) < FLANK_NEED_MIN) return false;
+  const p = actor.pos, x = p.x + Math.sin(yaw) * dFlank, z = p.z + Math.cos(yaw) * dFlank;
+  const ground = botResolveProbeGroundY(G, x, z, p.y);
+  // Clip to the intended patch rather than treating contact with its floor as a wall.
+  const y = Math.max(ground + .15, p.y + 1.1 + Math.tan(Number.isFinite(pitch) ? pitch : -.10) * dFlank);
+  const ray = cache.flankRay;
+  if (ray && ray.physics === G.physics && ray.ox === p.x && ray.oy === p.y && ray.oz === p.z &&
+      ray.x === x && ray.y === y && ray.z === z) return ray.clear;
+  _wallProbeFrom.x = p.x; _wallProbeFrom.y = p.y + 1.1; _wallProbeFrom.z = p.z;
+  _wallProbeTo.x = x; _wallProbeTo.y = y; _wallProbeTo.z = z;
+  const clear = G.physics.los(_wallProbeFrom, _wallProbeTo) === true;
+  cache.flankRay = {physics:G.physics, ox:p.x, oy:p.y, oz:p.z, x, y, z, clear};
+  return clear;
+}
+
+// The aim spring runs after the paint decision, so recheck its final direction
+// before a side-only shot is handed to the weapon runner.
+export function botValidateFlankShot(brain, G, actor) {
+  if (!brain._turfFlankShot || brain.mode !== 'paint' || !actor.intent.fire) return;
+  brain._turfFlankShot = false;
+  if (!flankShotClear(brain, G, actor, actor.aimYaw, actor.aimPitch)) actor.intent.fire = false;
+}
+
 export function botEvaluateTurfPaint(brain, G, actor, move, wantMove, baseYaw, aheadStats, inkFrac) {
+  if (brain) brain._turfFlankShot = false;
   if (brain?._disableTurfPaintPatch || actor?._disableTurfPaintPatch) {
     return (aheadStats?.n === 0) || ((aheadStats?.own ?? 0) < 0.75);
   }
@@ -988,7 +1020,7 @@ export function botEvaluateTurfPaint(brain, G, actor, move, wantMove, baseYaw, a
       cache.sampledMidEnemy = aheadStats.enemy;
       cache.multiActive = true;
       cache.checkingFlank = false;
-      cache.leftClear = cache.rightClear = undefined;
+      cache.flankRay = undefined;
 
       const probeP = botMidProbeParams(actor.weapon, botRawWeaponFamily(actor.weapon, null));
       const dNear = probeP.dNear;
@@ -1192,22 +1224,9 @@ export function botEvaluateTurfPaint(brain, G, actor, move, wantMove, baseYaw, a
         cache.checkingFlank = true;
         // When aim re-enters a dormant sector, request a fresh probe before shooting.
         if (brain.t - cache.lastSampleT >= 0.18) return false;
-        // regionStats sees through walls. Reuse LOS only for the same ray.
-        // Moving the origin around a wall corner invalidates the cached answer.
-        const key = sideYaw > 0 ? 'leftClear' : 'rightClear';
-        const xKey = sideYaw > 0 ? 'leftClearX' : 'rightClearX';
-        const yKey = sideYaw > 0 ? 'leftClearY' : 'rightClearY';
-        const zKey = sideYaw > 0 ? 'leftClearZ' : 'rightClearZ';
-        if ((cache[key] === undefined || cache[xKey] !== actor.pos.x ||
-            cache[yKey] !== actor.pos.y || cache[zKey] !== actor.pos.z) && typeof G.physics?.los === 'function') {
-          _wallProbeFrom.x = actor.pos.x; _wallProbeFrom.y = actor.pos.y + 1.05; _wallProbeFrom.z = actor.pos.z;
-          _wallProbeTo.x = sideYaw > 0 ? cache.leftX : cache.rightX;
-          _wallProbeTo.y = (sideYaw > 0 ? cache.leftY : cache.rightY) + 0.15;
-          _wallProbeTo.z = sideYaw > 0 ? cache.leftZ : cache.rightZ;
-          cache[key] = G.physics.los(_wallProbeFrom, _wallProbeTo);
-          cache[xKey] = actor.pos.x; cache[yKey] = actor.pos.y; cache[zKey] = actor.pos.z;
-        }
-        return cache[key] === true;
+        const clear = flankShotClear(brain, G, actor, brain.aimYaw, brain.aimPitch);
+        brain._turfFlankShot = clear;
+        return clear;
       }
     }
   }
