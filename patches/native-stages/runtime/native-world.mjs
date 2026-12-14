@@ -241,7 +241,7 @@ export function buildNativeWorld(game,map,current){
    async prepareDisplay(nextTextures,nextQuality,nextOptimization,work){
     // Re-read authenticated display inputs; never keep the large source
     // vertex buffers permanently alive merely for a possible quality switch.
-    const fresh=await nativeLoad.loadNativeData(map.id,work.signal,{constrained:!!game.mobile?.touch});
+    const fresh=await nativeLoad.loadNativeData(map.id,work.signal,{constrained:!!game.mobile?.touch,displayOnly:true});
     if(work.signal.aborted||!work.current())throw new DOMException('Aborted','AbortError');
     const a=data.manifest,b=fresh.manifest;
     if(a.id!==b.id||a.sourceSha256!==b.sourceSha256||a.geometry.vertices!==b.geometry.vertices||a.geometry.triangles!==b.geometry.triangles||

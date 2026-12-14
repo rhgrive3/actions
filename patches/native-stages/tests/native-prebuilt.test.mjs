@@ -99,16 +99,17 @@ if (!vm.SourceTextModule) {
     await format.link(() => { throw Error('unexpected'); }); await format.evaluate();
     return {fetched, files, context, make, format};
   }
-  async function load(env, stages, id) {
+  async function load(env, stages, id, options, signal) {
     const m = new vm.SourceTextModule(fs.readFileSync(new URL('../runtime/prebuilt-load.mjs', import.meta.url), 'utf8'), {context: env.context});
     await m.link(spec => spec === './prebuilt-format.mjs' ? env.format : env.make({nativeStageBuild: {prebuilt: {baseURL: '../../native-prebuilt/', stages}}}));
     await m.evaluate();
-    return m.namespace.loadPrebuiltSource(id);
+    return m.namespace.loadPrebuiltSource(id, signal, options);
   }
   function siteFiles(mutate = r => r) {
     const faces = [face(0), face(1)], p = pack(faces), base = 'https://game.test/native-prebuilt/s/', files = {}, arrays = {};
     const add = (name, typed) => { const b = Buffer.from(typed.buffer, typed.byteOffset, typed.byteLength); files[base + name + '.0.bin'] = b;
       arrays[name] = {type: typed.constructor.name, length: typed.length, chunks: [{file: name + '.0.bin', bytes: b.length, sha256: sha256(b)}]}; };
+    add('vertices', new Float32Array([1,2,3,0,1,0,0,0])); add('indices', new Uint32Array([0,0,0]));
     add('triangles', new Float32Array([1.5, 2.5, 3.5])); add('faceF64', p.f64); add('faceI32', p.i32); add('faceTriangleOffsets', p.offsets); add('faceTriangles', p.ids);
     // Two chunks: a split array is reassembled in order.
     const mask = Uint8Array.from([1, 2, 3, 4, 5]), a = Buffer.from(mask.subarray(0, 3)), b = Buffer.from(mask.subarray(3));
@@ -127,6 +128,26 @@ if (!vm.SourceTextModule) {
     for (const k of ['faceF64', 'faceI32', 'faceTriangleOffsets', 'faceTriangles']) assert.equal(k in data, false);
     assert.equal(data.sourceMetrics.prebuilt, true);
     assert.ok(env.fetched.every(u => u.startsWith('https://game.test/native-prebuilt/s/')));
+  });
+  test('display-only prebuilt reload authenticates only geometry, not live collision or paint', async () => {
+    const site = siteFiles(), env = await loader(site.files,{stream:true});
+    const data = await load(env, site.entry, 's', {displayOnly:true});
+    assert.deepEqual(Array.from(data.vertices), [1,2,3,0,1,0,0,0]);
+    assert.deepEqual(Array.from(data.indices), [0,0,0]);
+    assert.equal(data.manifest.faces,null);
+    assert.equal(data.sourceMetrics.displayOnly,true);
+    assert.equal('triangles' in data,false);
+    assert.equal('mask' in data,false);
+    assert.deepEqual(env.fetched.map(u=>u.split('/').pop()).sort(), ['indices.0.bin','stage.json','vertices.0.bin']);
+    const key = Object.keys(site.files).find(k=>k.endsWith('vertices.0.bin'));
+    site.files[key]=Buffer.alloc(site.files[key].length);
+    await assert.rejects(load(await loader(site.files),site.entry,'s',{displayOnly:true}),/integrity mismatch/);
+    const missing=siteFiles(r=>{delete r.arrays.indices;return r;});
+    await assert.rejects(load(await loader(missing.files),missing.entry,'s',{displayOnly:true}),/display arrays incomplete/);
+    const ctl=new AbortController();ctl.abort();
+    const aborted=await loader(site.files);
+    await assert.rejects(load(aborted,site.entry,'s',{displayOnly:true},ctl.signal),{name:'AbortError'});
+    assert.equal(aborted.fetched.length,0);
   });
   test('streamed ranges preserve byte boundaries and reject truncated or oversized bodies',async()=>{
     const site=siteFiles(),env=await loader(site.files,{stream:true}),data=await load(env,site.entry,'s');
