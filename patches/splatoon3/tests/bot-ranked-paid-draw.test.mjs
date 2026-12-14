@@ -136,3 +136,33 @@ test('ranked zones retain a funded long draw below the new-shot ink threshold', 
     assert.ok(a.ink > 2, label + ': remaining reserve');
   }
 });
+
+test('ranked zones keep a paid short Wellstring volley short below the start floor', async () => {
+  const f = await makeBotSpecialFixture(), { G } = f;
+  for (const hz of [30, 60, 120]) {
+    G.actors.length = 0; G.projectiles.clear(); f.rounds.length = 0; G.time = 0;
+    const id = 's3-stringer-explosion';
+    const a = f.make(f.WEAPONS[id].special, 0, [0, 0, 0], id), b = f.brain(a);
+    a.nid = '0:0'; a.special = 0; a.ink = a.weapon.inkFull + 3;
+    const dt = 1 / hz, wr = a.weaponRunner, label = id + ' ' + hz;
+    a.intent.fire = true;
+    for (let i = 0; i < hz && (!wr.charging || a.ink / 100 > botMinSafeInkFrac(a.weapon)); i++) a.update(dt);
+    assert.ok(wr.charging && wr.catalogState.paid > 0 && a.ink / 100 <= botMinSafeInkFrac(a.weapon), label);
+    // The weapon paint controller selected the short volley before payment.
+    b._stringerFullCommit = false;
+    const row = { id: '0:0', team: 0, alive: true, grounded: true, pos: [0, 0, 0] };
+    G.match.mode = 'zones';
+    const ranked = G.match.ranked = { mode: 'zones', stage: {}, frame: { actors: [row], inputs: {} },
+      rule: { state: {}, botGoal: () => ({ action: 'paint', pos: [0, 0, 0] }) } };
+    let released = null;
+    for (let i = 0; i < hz * 2 && !f.rounds.length; i++) {
+      ranked.elapsed = G.time = i * dt; row.pos = a.pos.toArray();
+      b.update(dt); stabilizeBotForm(a, dt, !!b._nativeTraversalHandled, G);
+      if (wr.charging && !a.intent.fire && released === null) released = wr.charge;
+      a.update(dt); G.projectiles.update(dt); G.paint.advanceSimulation(dt);
+    }
+    assert.equal(f.rounds.length, 5, label + ': exactly one funded volley');
+    assert.ok(released !== null && released <= .25, label + ': short release, got ' + released);
+    assert.ok(a.ink > 2, label + ': remaining reserve');
+  }
+});

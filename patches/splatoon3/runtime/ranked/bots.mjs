@@ -1268,7 +1268,11 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, tea
       _rankedPaintOpts.preserveAim = false;
       _rankedPaintOpts.forcePaintLatch = action === 'paint' || clamCollectFire;
       let mechAim = null;
-      if (finishPaidPaintDraw) {
+      // An explicitly short Wellstring paint draw already has a weapon-specific
+      // release policy. Keep that policy even below the new-shot ink floor.
+      const shortWellstringDraw = rawFam === 'stringer' &&
+        brain._stringerFullCommit === false;
+      if (finishPaidPaintDraw && !shortWellstringDraw) {
         // Preserve the objective's stabilized aim; only the active paid draw
         // borrows the Layer 1 release policy, never a new low-ink shot.
         botSafeRankedFire(brain, a, dt, inkFrac, move);
