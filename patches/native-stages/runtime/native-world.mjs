@@ -144,9 +144,9 @@ export function buildNativeWorld(game,map,current){
   // Other source revisions/profiles retain the reference path. The explicit
   // opt-out is also used by A/B controls to avoid benchmarking a no-op.
   const search=globalThis.location?.search;
-  const params=new URLSearchParams(typeof search==='string'?search:'');
-  const renderOpt=params.get('nativeRenderOpt');
-  const disabled=renderOpt!==null?renderOpt!=='1':params.has('nativeInkPageMask')||params.has('nativePerfExperiment');
+  const params=typeof search==='string'?new URLSearchParams(search):null;
+  const renderOpt=params?.get('nativeRenderOpt')??null;
+  const disabled=renderOpt!==null?renderOpt!=='1':!!(params?.has('nativeInkPageMask')||params?.has('nativePerfExperiment'));
   const eligible=(settingsQuality,mobile)=>!!nativeDisplay.optimizationAdmitted?.(map.id,data.manifest.sourceSha256,settingsQuality,mobile,disabled);
   const optimization=eligible(game.settings.quality,game.mobile);
   // Geometry is independent of texture quality. With browser-converted
