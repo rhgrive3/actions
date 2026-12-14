@@ -1777,8 +1777,19 @@ test('side-only turf demand follows the actual sweep, honors priorities and expi
   assert.equal(rays, 3);
   // A real Character in squid/swim pose has no humanoid muzzle yet.
   // Do not discard a clear eye-ray sector on that pre-emergence forecast.
-  let muzzleChecks = 0;
-  G.projectiles = { botFlankHeadSupported: () => true, botFlankHeadClear(_actor, _distance, preview) { muzzleChecks++; return preview === true; } };
+  let muzzleChecks = 0, sameBlockedLane = true;
+  G.projectiles = {
+    botFlankHeadSupported: () => true,
+    botFlankHeadClear(_actor, _distance, probe) {
+      muzzleChecks++;
+      if (probe) probe.testLane = true;
+      return false;
+    },
+    botFlankRetryStillBlocked(_actor, _distance, _yaw, _pitch, probe) {
+      assert.equal(probe.testLane, true, 'recheck the captured rejection');
+      return sameBlockedLane;
+    },
+  };
   a.character = { form: 'swim' };
   assert.equal(decide(), true);
   a.aimYaw = b.aimYaw; a.aimPitch = -.1; a.intent = { fire: true };
@@ -1788,6 +1799,12 @@ test('side-only turf demand follows the actual sweep, honors priorities and expi
   a.character.form = 'kid';
   assert.equal(decide(), false, 'reject blocked actual humanoid muzzle before interrupting travel');
   assert.equal(muzzleChecks, 1);
+  a.character.form = 'swim';
+  assert.equal(decide(), false, 'do not repeat a rejected pop-out on the same lane');
+  assert.equal(muzzleChecks, 1);
+  sameBlockedLane = false;
+  assert.equal(decide(), true, 'an open lane permits a new pop-out before the retry expires');
+  assert.equal(muzzleChecks, 1, 'retry hint does not forecast from the submerged muzzle');
   delete a.character; delete G.projectiles;
   // A different final ray in the same sector must not reuse a clear answer.
   b.aimYaw = 0.53;
