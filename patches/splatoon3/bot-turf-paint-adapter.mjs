@@ -1,7 +1,7 @@
 // Bot Turf War painting & aim stabilization adapter (2026-11-08).
 // Applied after adaptBotPaintPitch on src/game/bots.js; preserves all upstream
 // and earlier adapter anchors.
-const IMPORT = "import { botEvaluateTurfPaint, botStabilizeTurfAim, botTurfPitchReady, botApplyTurfPaintMechanics, botApplyTurfCombatPaint, botRefillThresholds, botApplyRefillPuddle, botScorePaintCandidate, botRawWeaponFamily, botMidProbeParams, botResolveProbeGroundY, botSwimTransitDist, botAdvancePathAndTrackProgress, botRecordPaintGoal } from '../../patches/splatoon3/runtime/bot-turf-paint.mjs';\n";
+const IMPORT = "import { botEvaluateTurfPaint, botStabilizeTurfAim, botTurfPitchReady, botApplyTurfPaintMechanics, botApplyTurfCombatPaint, botRefillThresholds, botApplyRefillPuddle, botScorePaintCandidate, botRawWeaponFamily, botMidProbeParams, botResolveProbeGroundY, botSwimTransitDist, botApplyTurfTransit, botAdvancePathAndTrackProgress, botRecordPaintGoal } from '../../patches/splatoon3/runtime/bot-turf-paint.mjs';\n";
 
 /**
  * Transforms src/game/bots.js with authentic Splatoon 3 Turf War painting,
@@ -65,7 +65,7 @@ export function adaptBotTurfPaint(rel, code, replaceOnce) {
     '      const _mechAim = botApplyTurfPaintMechanics(this, G, a, dt, move, wantMove, _basePaintYaw, inkFrac, _mechOpts);\n' +
     '      if (_mechAim) { if (Number.isFinite(_mechAim.wantYaw)) wantYaw = _mechAim.wantYaw; if (Number.isFinite(_mechAim.wantPitch)) wantPitch = _mechAim.wantPitch; }\n' +
     '      // travel as a squid through own ink when not painting\n' +
-    '      if (!it.fire && !this._coolerPickupPending && !this._turfHoldKid && this._pathRemaining() > botSwimTransitDist(w, _rawFam) && a.groundTeam === 1) it.squid = true;',
+    '      botApplyTurfTransit(this, a, _rawFam);',
     'bot turf paint mechanics hook'
   );
 
