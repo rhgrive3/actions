@@ -22,6 +22,9 @@ function verify(code){
  assert(code.includes('INKWAVE_BUILT_SITE="$PWD/_site" node --experimental-vm-modules --test --test-concurrency=1'));
  assert(code.includes('node tools/squid-heading-qa/compare.mjs .qa-evidence/squid-heading-baseline/result.json .qa-evidence/squid-heading-candidate/result.json "$SOURCE_SHA"'));
  assert(code.includes('timeout-minutes: 40'));
+ assert(code.includes('runs-on: ubuntu-22.04'));
+ assert(code.includes("- 'scripts/prepare-inkwave-ci-apt.py'"));
+ assert(code.includes('sudo python3 scripts/prepare-inkwave-ci-apt.py\n          npx playwright install --with-deps --only-shell chromium'));
  assert(code.includes('group: squid-heading-native-${{ github.ref }}\n  cancel-in-progress: true')); 
  assert.equal((code.match(/tools\/squid-heading-qa\/three-contract.test.mjs/g)||[]).length,2,'source and emitted export/guide tests');
 }
@@ -29,6 +32,8 @@ test('native heading workflow keeps one shallow checkout, exact local counterfac
  verify(workflow);
  for(const mutate of [
   s=>s.replace('lfs: false','lfs: true'),
+  s=>s.replace('runs-on: ubuntu-22.04','runs-on: ubuntu-latest'),
+  s=>s.replace('sudo python3 scripts/prepare-inkwave-ci-apt.py','true'),
   s=>s.replace('          lfs: false\n',''),
   s=>s.replace('GIT_LFS_SKIP_SMUDGE=1 ',''),
   s=>s.replace('GIT_LFS_SKIP_SMUDGE=1 ','GIT_LFS_SKIP_SMUDGE=0 '),

@@ -1807,3 +1807,34 @@ test('composed shooter turns actual shots into new turf on either flank without 
     }
   }
 });
+
+
+test('delayed shooter flank reservations recheck before payment without cancelling ordinary reservations', async () => {
+  const { makeBotSpecialFixture } = await import('./bot-special-fixture.mjs');
+  const f = await makeBotSpecialFixture();
+  const { G } = f;
+  const original = G.projectiles.botFlankHeadClear;
+  let shots = 0;
+  const fire = G.projectiles.fireShooter;
+  G.projectiles.botFlankHeadClear = () => false;
+  G.projectiles.fireShooter = function (...args) { shots++; return fire.apply(this, args); };
+  try {
+    for (const hz of [30, 60, 120]) for (const tagged of [true, false]) for (const phase of ['swim', 'first']) {
+      G.actors.length = 0; G.projectiles.clear(); shots = 0;
+      const actor = f.make('trizooka', 0, [0, 0, 0], 'shooter');
+      const runner = actor.weaponRunner, dt = 1 / hz, ink = actor.ink;
+      actor.intent.fire = false; actor.kidT = 99;
+      const distance = tagged ? 4 : null;
+      if (phase === 'swim') {
+        runner.s3WasSquid = false; runner.s3SwimFireQueued = true;
+        runner.s3SwimFireRemaining = dt; runner.s3SwimFlankDistance = distance;
+      } else {
+        runner.s3ShooterPendingFirst = true; runner.s3ShooterFirstRemaining = dt;
+        runner.s3FirstFlankDistance = distance;
+      }
+      for (let i = 0; i < hz; i++) runner.update(dt, {fire:false, firePressed:false, sub:false, subReleased:false});
+      assert.equal(shots, tagged ? 0 : 1, phase + ' at ' + hz + ' Hz');
+      assert.equal(actor.ink < ink, !tagged, 'only the ordinary reservation may pay ink');
+    }
+  } finally { G.projectiles.botFlankHeadClear = original; G.projectiles.fireShooter = fire; }
+});
