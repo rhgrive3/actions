@@ -105,6 +105,36 @@ test('turf paint drives fast horizontal tap-slashes with lateral crab-walk and r
   assert.equal(actor.intent.fire, true, 'uses saberReserve window for zero-gap turf slashing');
 });
 
+test('ranked paint advances a saber lane once only after its pending slash emits', () => {
+  for (const hz of [30, 60, 120]) {
+    const actor = makeSplatanaActor('s3-saber-normal', 'WeaponSaberNormal');
+    const brain = { t: 1, aimYaw: .23, aimPitch: -.035, _turfPaintLatch: true, _turfPaintValidated: true };
+    const dt = 1 / hz, wr = actor.weaponRunner;
+    const ctx = { rankedMode: true, rankedLayer: 2, needPaint: true, pitchReady: true };
+    applySplatanaTurfPaint(brain, {}, actor, dt, makeMove(), true, 0, .8, ctx);
+    const st = brain._splatanaAI, count = st.turfSwingCount, lane = st.laneIdx;
+    wr.charging = true; wr.charge = .05;
+    applySplatanaTurfPaint(brain, {}, actor, dt, makeMove(), true, 0, .8, ctx);
+    wr.charging = false; wr.charge = 0; wr.cooldown = .3;
+    wr.catalogState = { pending: { remaining: .1 }, saberSwing: { serial: 1 } };
+    for (let i = 0; i < Math.ceil(.1 * hz); i++) {
+      const out = applySplatanaTurfPaint(brain, {}, actor, dt, makeMove(), true, 1.5, .1, ctx);
+      assert.equal(out.wantYaw, .23);
+      assert.equal(out.wantPitch, -.035);
+      assert.equal(st.turfSwingCount, count);
+      assert.equal(st.laneIdx, lane);
+      assert.equal(actor.intent.fire, false);
+      assert.equal(actor.intent.squid, false);
+    }
+    wr.catalogState.pending = null;
+    applySplatanaTurfPaint(brain, {}, actor, dt, makeMove(), true, 1.5, .8, ctx);
+    assert.equal(st.turfSwingCount, count + 1);
+    assert.notEqual(st.laneIdx, lane);
+    applySplatanaTurfPaint(brain, {}, actor, dt, makeMove(), true, 1.5, .8, ctx);
+    assert.equal(st.turfSwingCount, count + 1);
+  }
+});
+
 test('turf paint path-charge: Stamper hold/release cycle and Decavitator heavy wave gate (effOwn<0.45)', () => {
   const stamper = makeSplatanaActor('s3-saber-normal', 'WeaponSaberNormal', { groundTeam: 2 });
   const brain = {
