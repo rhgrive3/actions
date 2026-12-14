@@ -917,6 +917,14 @@ function flankShotClear(brain, G, actor, yaw, pitch) {
   return clear;
 }
 
+// Character.getMuzzle returns a squid head while submerged. Defer the exact
+// muzzle forecast until the Actor/runner has emerged; the eye-ray check still
+// rejects obstructed sectors before the optional shot interrupts travel.
+function flankMuzzlePreviewClear(G, actor, distance) {
+  return actor.form === 'squid' || actor.character?.form === 'squid' ||
+    G.projectiles?.botFlankHeadClear?.(actor, distance) !== false;
+}
+
 // The aim spring runs after the paint decision, so recheck its final direction
 // before a side-only shot is handed to the weapon runner.
 export function botValidateFlankShot(brain, G, actor) {
@@ -924,7 +932,7 @@ export function botValidateFlankShot(brain, G, actor) {
   brain._turfFlankShot = false;
   const distance = botMidProbeParams(actor.weapon, botRawWeaponFamily(actor.weapon)).dFlank;
   if (!flankShotClear(brain, G, actor, actor.aimYaw, actor.aimPitch) ||
-      G.projectiles?.botFlankHeadClear?.(actor, distance) === false) {
+      !flankMuzzlePreviewClear(G, actor, distance)) {
     actor.intent.fire = false;
     // The optional shot lost admission after the normal transit decision.
     // Restore travel instead of standing out of ink with no shot to fire.
@@ -1241,7 +1249,7 @@ export function botEvaluateTurfPaint(brain, G, actor, move, wantMove, baseYaw, a
         // Exact-profile weapons only: avoid interrupting travel for an already blocked muzzle ray.
         const distance = botMidProbeParams(actor.weapon, _tsFam).dFlank;
         const clear = flankShotClear(brain, G, actor, brain.aimYaw, brain.aimPitch) &&
-          G.projectiles?.botFlankHeadClear?.(actor, distance) !== false;
+          flankMuzzlePreviewClear(G, actor, distance);
         brain._turfFlankShot = clear;
         brain._turfFlankShotT = brain.t;
         return clear;
