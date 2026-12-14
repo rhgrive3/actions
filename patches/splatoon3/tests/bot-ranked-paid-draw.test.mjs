@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { makeBotSpecialFixture } from './bot-special-fixture.mjs';
 import { stabilizeBotForm } from '../runtime/bot-form-stability.mjs';
-import { botSafeRankedFire } from '../runtime/bot-turf-paint.mjs';
+import { botSafeRankedFire, botMinSafeInkFrac } from '../runtime/bot-turf-paint.mjs';
 
 test('ranked tower: a partially paid draw still reaches the planned swing or volley before refilling', async () => {
   const f = await makeBotSpecialFixture(), { G, THREE } = f;
@@ -105,4 +105,34 @@ test('only the funded generic long swing needs the exact vertical threshold', ()
   a.weaponRunner.charge = .25;
   botSafeRankedFire(b, a, 1 / 120, .6);
   assert.equal(a.intent.fire, false, 'explicit short swing remains short');
+});
+
+// Real objective-paint handoff below the start threshold, rather than aimed defense.
+test('ranked zones retain a funded long draw below the new-shot ink threshold', async () => {
+  const f = await makeBotSpecialFixture(), { G } = f;
+  for (const hz of [30, 60, 120]) for (const id of ['s3-saber-normal', 's3-saber-heavy', 's3-stringer-normal', 's3-stringer-explosion']) {
+    G.actors.length = 0; G.projectiles.clear(); f.rounds.length = 0; G.time = 0;
+    const a = f.make(f.WEAPONS[id].special, 0, [0, 0, 0], id), b = f.brain(a);
+    a.nid = '0:0'; a.special = 0; a.ink = a.weapon.inkFull + 3;
+    const dt = 1 / hz, wr = a.weaponRunner, label = id + ' ' + hz;
+    a.intent.fire = true;
+    for (let i = 0; i < hz && (!wr.charging || a.ink / 100 > botMinSafeInkFrac(a.weapon)); i++) a.update(dt);
+    assert.ok(wr.charging && wr.catalogState.paid > 0 && a.ink / 100 <= botMinSafeInkFrac(a.weapon), label);
+    const row = { id: '0:0', team: 0, alive: true, grounded: true, pos: [0, 0, 0] };
+    G.match.mode = 'zones';
+    const ranked = G.match.ranked = { mode: 'zones', stage: {}, frame: { actors: [row], inputs: {} },
+      rule: { state: {}, botGoal: () => ({ action: 'paint', pos: [0, 0, 0] }) } };
+    let released = null;
+    for (let i = 0; i < hz * 2 && !f.rounds.length; i++) {
+      ranked.elapsed = G.time = i * dt; row.pos = a.pos.toArray();
+      b.update(dt); stabilizeBotForm(a, dt, !!b._nativeTraversalHandled, G);
+      assert.equal(a.intent.squid, false, label);
+      if (wr.charging && !a.intent.fire && released === null) released = wr.charge;
+      a.update(dt); G.projectiles.update(dt); G.paint.advanceSimulation(dt);
+    }
+    assert.ok(f.rounds.length > 0, label + ': actual projectile emission');
+    if (id.includes('saber')) assert.equal(wr.catalogState.saberSwing?.key, 'saber-vertical', label);
+    else assert.ok(released >= b.chargeRelease, label + ': premature release ' + released);
+    assert.ok(a.ink > 2, label + ': remaining reserve');
+  }
 });

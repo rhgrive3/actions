@@ -19,6 +19,7 @@ import {
   botWeaponPaintProfile,
   botMinSafeInkFrac,
   botHasLoadedPencilRounds,
+  botCanFinishRankedDraw,
 } from '../bot-turf-paint.mjs';
 import { selectRankedRoute, resetRankedRouteState } from './nav-routes.mjs';
 import { applyRankedCoverDefense } from './cover-defense.mjs';
@@ -1110,6 +1111,8 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, tea
     const pendingFamily = a.weapon?.catalogRecord?.family;
     const paidWindup = (pendingFamily === 'splatana' || pendingFamily === 'stringer') &&
       !!a.weaponRunner?.catalogState?.pending && !it.special && !it.sub;
+    const finishPaidPaintDraw = isLayer2 && !evacuating && !nativeFootPaint &&
+      inkFrac <= botMinSafeInkFrac(a.weapon) && botCanFinishRankedDraw(a);
     if (paidWindup && !isLayer2) {
       it.fire = false;
       it.squid = false;
@@ -1125,7 +1128,7 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, tea
       } else {
         brain._rankedSafePrevFire = false;
       }
-    } else if (isLayer2 && !paidWindup && inkFrac <= botMinSafeInkFrac(a.weapon)) {
+    } else if (isLayer2 && !paidWindup && !finishPaidPaintDraw && inkFrac <= botMinSafeInkFrac(a.weapon)) {
       // Loaded R-PEN rounds still fire at low ink (review 4901422764).
       if (botHasLoadedPencilRounds(a)) {
         botSafeRankedFire(brain, a, dt, inkFrac);
@@ -1264,7 +1267,16 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, tea
       _rankedPaintOpts.suppressStrafe = alreadyRiding || action === 'carry';
       _rankedPaintOpts.preserveAim = false;
       _rankedPaintOpts.forcePaintLatch = action === 'paint' || clamCollectFire;
-      const mechAim = botApplyTurfPaintMechanics(brain, G, a, dt, move, wantMove, baseYaw, inkFrac, _rankedPaintOpts);
+      let mechAim = null;
+      if (finishPaidPaintDraw) {
+        // Preserve the objective's stabilized aim; only the active paid draw
+        // borrows the Layer 1 release policy, never a new low-ink shot.
+        botSafeRankedFire(brain, a, dt, inkFrac, move);
+        it.squid = false;
+        brain._turfHoldKid = true;
+      } else {
+        mechAim = botApplyTurfPaintMechanics(brain, G, a, dt, move, wantMove, baseYaw, inkFrac, _rankedPaintOpts);
+      }
       // Gate 1 [G1-BLK-1(5)]: Respect weapon-specific aimOut when provided
       if (mechAim) {
         if (Number.isFinite(mechAim.wantYaw)) wantYaw = mechAim.wantYaw;

@@ -591,6 +591,24 @@ export function botHasLoadedPencilRounds(actor) {
   return rawFamily === 'charger' && actorName === 'WeaponChargerPencil' && (actor.weaponRunner?.catalogState?.rounds || 0) > 0;
 }
 
+/** An admitted long draw can spend its remaining ink without starting another shot. */
+export function botCanFinishRankedDraw(actor) {
+  const it = actor?.intent, w = actor?.weapon, wr = actor?.weaponRunner;
+  if (!it || !w || !wr) return false;
+  const rawFamily = botRawWeaponFamily(w, w.behaviorKind || w.kind || 'shooter');
+  const actorName = w.sourceMainActor || w.catalogRecord?.sourceActor || w.catalogRecord?.sourceMainActor || '';
+  const pending = !!wr.catalogState?.pending;
+  // The catalogue charges ink incrementally. Applying the start-of-shot
+  // floor to the remaining tank alone turns paid vertical swings into weak
+  // taps and releases long volleys before their first ring. Keep the >2
+  // point objective reserve used by steerRanked, even after a full charge.
+  const vertical = actorName === 'WeaponSaberNormal' || actorName === 'WeaponSaberHeavy';
+  return (vertical || rawFamily === 'stringer') && wr.charging && !pending &&
+    !it.squid && !it.special && !it.sub && !wr.aimingSub && (actor.lastDamage ?? Infinity) >= .25 &&
+    wr.catalogState?.paid > 0 && Number.isFinite(w.inkFull) &&
+    wr.catalogState.paid + actor.ink > 2 + w.inkFull * (actor.s3?.modifiers?.inkSaverMain ?? 1) / (w.inkTankScale || 1) + 1e-6;
+}
+
 /**
  * Weapon-safe firing cadence for Ranked Layer 1 actions (barrier, tower riding, aimed defend)
  * where aim & movement stay owned by ranked/bots.mjs, preventing charge/brella/brush lockups.
@@ -606,15 +624,8 @@ export function botSafeRankedFire(brain, actor, dt, inkFrac, move = actor?.inten
   const cd = wr.cooldown || 0;
   // R-PEN rounds already loaded fire without more ink (review 4899729623).
   const loadedPencil = botHasLoadedPencilRounds(actor);
-  // The catalogue charges ink incrementally. Applying the start-of-shot
-  // floor to the remaining tank alone turns paid vertical swings into weak
-  // taps and releases long volleys before their first ring. Keep the >2
-  // point objective reserve used by steerRanked, even after a full charge.
   const vertical = actorName === 'WeaponSaberNormal' || actorName === 'WeaponSaberHeavy';
-  const canFinishDraw = (vertical || rawFamily === 'stringer') && wr.charging && !pending &&
-    !it.squid && !it.special && !it.sub && (actor.lastDamage ?? Infinity) >= .25 &&
-    wr.catalogState?.paid > 0 && Number.isFinite(w.inkFull) &&
-    wr.catalogState.paid + actor.ink > 2 + w.inkFull * (actor.s3?.modifiers?.inkSaverMain ?? 1) / (w.inkTankScale || 1) + 1e-6;
+  const canFinishDraw = botCanFinishRankedDraw(actor);
   if (!loadedPencil && (!Number.isFinite(inkFrac) || (!canFinishDraw && inkFrac <= botMinSafeInkFrac(w)))) {
     it.fire = false;
     return;

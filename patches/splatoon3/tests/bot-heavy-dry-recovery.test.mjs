@@ -143,3 +143,26 @@ test('dry refill flick yields to a real navigation jump in the final bot tail', 
   assert.equal(f.rounds.length, before, 'no projectile was emitted');
   assert.ok(!a.weaponRunner.catalogState?.pending, 'no delayed flick was admitted');
 });
+
+// The same 2.6/5.4 slope as the reported Halyard gangway, using actual Level/Physics.
+test('dry seam follows a walkable ramp in both directions and still rejects obstructions', async () => {
+  const { makeBotSpecialFixture } = await import('./bot-special-fixture.mjs');
+  const { dryRefillLaneAhead } = await import('../runtime/bot-ai-roller.mjs');
+  const f = await makeBotSpecialFixture(), { G, THREE } = f;
+  const layout = G.level.layout, slope = 2.6 / 5.4;
+  for (const sign of [1, -1]) for (const kind of ['clear', 'rail', 'grate', 'other-face']) {
+    const z = 2.7, y = z * slope, blockZ = z + sign * .45, blockY = blockZ * slope;
+    const single = [{ kind: 'ramp', low: [0, 0, 0], high: [0, 2.6, 5.4], width: 4, thickness: .3 }];
+    if (kind === 'rail') single.push({ kind: 'box', rail: true, min: [-2, blockY, blockZ-.04], max: [2, blockY+1, blockZ+.04] });
+    if (kind === 'grate' || kind === 'other-face') single.push({ kind: 'box', grate: kind === 'grate',
+      min: [-2, blockY+.12, blockZ-.3], max: [2, blockY+.22, blockZ+.3] });
+    G.level = new f.Level({ ...layout, single }); G.physics = new f.Physics(G.level);
+    const p = new THREE.Vector3(0, y, z), ground = { normal: new THREE.Vector3() };
+    G.physics.groundProbe(p.x, p.y, p.z, .4, .35, .24, ground, false);
+    assert.ok(ground.hit && ground.center && !ground.grate, kind);
+    // All paintable support samples are friendly; only geometry is varied.
+    G.paint = { sample: () => 1 };
+    const actor = { pos: p, ground, team: 0 };
+    assert.equal(dryRefillLaneAhead({ noProg: 0 }, G, actor, new THREE.Vector3(0, 0, sign)), kind === 'clear', sign + ' ' + kind);
+  }
+});

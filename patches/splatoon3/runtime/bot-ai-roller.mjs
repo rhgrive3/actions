@@ -966,27 +966,38 @@ export function rollerOwnExit(brain, G, actor, move, dist) {
 // lock. Require a second own-ink sample beyond the first reachable cell.
 const dryLaneScratch = new WeakMap();
 export function dryRefillLaneAhead(brain, G, actor, move) {
-  if (!hasOwnInkRunout(brain, G, actor, move, 0.45, 2)) return false;
-  const physics = G.physics, g = actor.ground, p = actor.pos;
-  if (!physics?.raycast || !physics.groundProbe || !p?.clone || !g.center || g.grate) return false;
+  const physics = G?.physics, g = actor.ground, p = actor.pos;
+  const face = G?.level?.faces?.[g?.face], n = g?.normal;
+  const speed = Math.hypot(move?.x, move?.z);
+  if (brain.noProg > 0.35 || !physics?.raycast || !physics.groundProbe ||
+      !p?.clone || !g?.hit || !g.center || g.grate || !face || !G.paint?.sample ||
+      !(speed > 0.1) || !(n?.y >= 0.68) || !Number.isFinite(g.y)) return false;
+  const dx = move.x / speed, dz = move.z / speed;
+  const rise = -(n.x * dx + n.z * dz) / n.y;
+  if (!Number.isFinite(rise)) return false;
   let scratch = dryLaneScratch.get(actor);
   if (!scratch) {
-    scratch = { from: p.clone(), dir: p.clone(), wall: {}, floor: { normal: p.clone() } };
+    scratch = { from: p.clone(), dir: p.clone(),
+      wall: { point: p.clone(), normal: p.clone() }, floor: { normal: p.clone() } };
     dryLaneScratch.set(actor, scratch);
   }
   const { from, dir, wall, floor } = scratch;
-  dir.set(move.x, 0, move.z).normalize();
-  from.copy(p);
-  from.y += 0.4;
-  // Ink passes through railings but the walking actor does not. Unlike los(),
-  // this ray includes grates. A low overlay can also hide a painted floor.
-  if (physics.raycast(from, dir, 0.90, wall, false, null, true).hit) return false;
+  // Probe the current support plane, not a horizontal slice through a ramp.
+  // Same face, center support and actual UV bounds prevent stepping across
+  // a ledge, onto a grate, or onto an unrelated stacked floor.
   for (let i = 1; i <= 2; i++) {
-    const step = i * 0.45;
-    physics.groundProbe(p.x + dir.x * step, p.y, p.z + dir.z * step, 0.4, 0.35, 0.24, floor, false);
+    const step = i * 0.45, expectedY = g.y + rise * step;
+    physics.groundProbe(p.x + dx * step, expectedY, p.z + dz * step, 0.4, 0.35, 0.24, floor, false);
     if (!floor.hit || !floor.center || floor.grate || floor.face !== g.face ||
+        Math.abs(floor.y - expectedY) > 0.05 ||
+        !(floor.u > 0 && floor.u < face.su && floor.v > 0 && floor.v < face.sv) ||
         G.paint.sample(floor.face, floor.u, floor.v) !== actor.team + 1) return false;
   }
+  // Ray follows the slope at body height and includes rails/grates.
+  from.copy(p);
+  from.y = g.y + 0.4;
+  dir.set(dx, rise, dz).normalize();
+  if (physics.raycast(from, dir, 0.90 * Math.hypot(1, rise), wall, false, null, true).hit) return false;
   return true;
 }
 
