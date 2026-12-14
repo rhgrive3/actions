@@ -11,6 +11,7 @@ const overlap = (a, b) => Math.max(0, Math.min(a[1], b[1]) - Math.max(a[0], b[0]
 test('added ground replaces internal water, keeps real channels, and contains no duplicate coplanar floor', t => {
   for (const [id, architecture] of Object.entries(MAP3_ARCHITECTURE)) {
     const stage = MAP3_STAGES[id], base = [...stage.floors, ...stage.ramps];
+    const actual = createMap3Layout(id);
     const additions = [...architecture.floors, ...architecture.ramps];
     const [x0, x1, z0, z1] = stage.bounds;
     let oldArea = 0, addedArea = 0;
@@ -24,7 +25,7 @@ test('added ground replaces internal water, keeps real channels, and contains no
     assert.ok(oldWater - addedArea > 2000, `${id}: retains localized channels instead of one continuous base slab`);
     for (const [i, floor] of architecture.floors.entries()) {
       assert.ok(floor.rect[0] >= x0 && floor.rect[1] <= x1 && floor.rect[2] >= z0 && floor.rect[3] <= z1);
-      for (const other of [...stage.floors, ...architecture.floors.slice(0, i)]) {
+      for (const other of [...actual.map3Floors, ...architecture.floors.slice(0, i)]) {
         if (floor.y === other.y) assert.equal(overlap(floor.rect, other.rect), 0,
           `${id}/${floor.id}/${other.id}: duplicate coplanar paint surface`);
       }

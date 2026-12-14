@@ -2,10 +2,15 @@
 // on existing solid objects, or props on the separated exterior quay. Nothing
 // here changes the playable floor, colliders, navigation or paint surfaces.
 import * as THREE from 'three';
+import { islandWeatherBelt, pumpHousing } from './kelpline/map3-freight-facades.js';
 
 const TAU = Math.PI * 2;
 const INK = '#374f57', CREAM = '#ede4cf', TIMBER = '#b18762', RUST = '#ae775d';
 const HEADER_ASPECT = 222 / 34;
+const GANTRY = Object.freeze({
+  steel: '#b3472e', cap: '#cc5837', brace: '#a34835', collar: '#563b35',
+  dark: '#33444a', blue: '#4a777d', pale: '#ded4ad', zinc: '#8f9d97',
+});
 
 function face(o, side) {
   const [x0, x1, z0, z1] = o.rect, yaw = side * Math.PI / 2;
@@ -30,17 +35,16 @@ function label(b, f, tile, x, y, width, height) {
 export function drawKelplinePortalMember(b, part) {
   const [x, y, z] = part.center;
   const [w, h, d] = part.size;
-  // Vermilion and charcoal two-tone: the landmark reads from anywhere on
-  // the map and never blends into the neutral, inkable concrete around it.
-  const blue = '#d9512c', web = '#2e3236', shoe = '#25292c';
-  const yellow = '#f2b632', light = '#f4f1e6';
+  const { steel, collar } = GANTRY;
+  const web = '#2e3236', shoe = '#25292c';
+  const yellow = '#cf983d', light = GANTRY.pale;
   if (part.kind === 'post') {
     const bottom = y-h/2, r = w/2;
     // Duplex steel channel instead of a featureless mast. Flanges reach the
     // actual post edges; no change to gameplay's already square post bounds.
-    b.box('metal', web, x, y, z, w*.38, h, d*.81);
-    for (const s of [-1,1]) b.box('metal', blue, x, y, z+s*d*.405, w, h, d*.19);
-    for (const [dy, height, color] of [[.6,1.19,shoe],[1.32,.18,yellow],[3.0,.16,'#abb5a5'],[h-.32,.57,blue]]) {
+    b.box('metal', web, x, y, z, w*.38, h-.022, d*.81);
+    for (const s of [-1,1]) b.box('metal', steel, x, y, z+s*d*.405, w, h, d*.19);
+    for (const [dy, height, color] of [[.6,1.19,shoe],[1.32,.18,yellow],[3.0,.16,GANTRY.zinc],[h-.32,.57,collar]]) {
       b.box('metal', color, x, bottom+dy, z, w+.018, height, d+.018);
     }
     // Not an extra ladder: a factory stencil on the heel, visible from the
@@ -53,8 +57,8 @@ export function drawKelplinePortalMember(b, part) {
   // Small lateral ties are recessed I-sections, not another display sign.
   const longX = Math.abs(part.a0[0]-part.a1[0]) > Math.abs(part.a0[2]-part.a1[2]);
   const member = (col,yy,a,hh,ww) => b.box('metal',col,x,yy,z,longX?a:ww,hh,longX?ww:a);
-  member(web,y,length,section*.72,section*.55);
-  for (const s of [-1,1]) member(s>0?blue:shoe,y+s*section*.425,length,section*.15,section);
+  member(web,y,length-.026,section*.72,section*.55);
+  for (const s of [-1,1]) member(s>0?steel:shoe,y+s*section*.425,length,section*.15,section);
   if (!longX) return;
   const sign = Math.sign(z);
   // Front local X is viewer-right, including the reverse side. Web infills
@@ -63,7 +67,7 @@ export function drawKelplinePortalMember(b, part) {
   const zz = z+sign*(section*.5-.029), yaw = sign>0?0:Math.PI;
   const plate = (xx,yy,ww,hh,depth,col) => b.box('metal',col,x+sign*xx,y+yy,
     zz+sign*depth,ww,hh,.014);
-  plate(0,0,length-.14,section*.66,0,blue);
+  plate(0,0,length-.14,section*.66,0,steel);
   for (const xx of [-8.45,-3.2,3.1,8.45]) {
     plate(xx,0,.23,section*.91,.010,web);
     for (const yy of [-.12,.12]) plate(xx,yy,.057,.049,.022,light);
@@ -90,78 +94,144 @@ export function drawKelplinePortalMember(b, part) {
   if (sign > 0) transferHoist(b, x, y, length / 2, z);
 }
 
-// A rail-mounted overhead hoist, not a roof or an extra gameplay platform.
-// The crown is open between girders. All load paths terminate at the four
-// existing column heads; nothing dangles into the departure island.
+// Two rigid, open-web side trusses carry the trolley over the island. Move
+// visual weight from the old flat lintel and green wire-outline to the deep
+// red crown. The four authored steel feet and the complete collision envelope
+// are unchanged; the carrier is parked high up, not swinging above players.
 function transferHoist(b, cx, railY, halfSpan, halfGauge) {
-  const web='#447e81', flange='#2d5965', dark='#2b4951', seat='#809693';
-  const yellow='#dfa633', face='#f0c15c', motor='#5c7375';
+  const {steel, cap, brace, collar, dark, blue, pale, zinc} = GANTRY;
   const point=(x,dy,z)=>[cx+x,railY+dy,z];
   const strut=(color,a,c,w,h=w)=>b.beam('metal',color,point(...a),point(...c),w,h);
   const block=(color,x,dy,z,w,h,d)=>b.box('metal',color,...point(x,dy,z),w,h,d);
   const end=halfSpan, g=halfGauge;
+  const X = [-1,-.76,-.38,0,.38,.76,1].map(t=>t*end);
+  const H = [.12,2.08,2.52,2.52,2.52,2.08,.12];
   b.scope('transfer-hoist:bridge','kelpline-overhead-rig',()=>{
-    // A shallow haunch at each bent carries the load from the overhead runway
-    // into the existing upright. The web is open, with daylight behind it.
-    for(const side of [-1,1]) {
-      const z=side*g;
-      for(const dir of [-1,1]) {
-        block(seat,dir*end,-.13,z,.32,.50,.39);
-        strut(flange,[dir*end,-1.42,z],[dir*(end-1.55),-.10,z],.23,.20);
+    for (const side of [-1,1]) {
+      const z=side*(g-.025);
+      for (const dir of [-1,1]) {
+        // A cast knee takes the shortest route to each original upright.
+        block(collar,dir*(end-.04),-.08,z,.33,.55,.42);
+        strut(brace,[dir*(end-.04),-1.40,z],[dir*(end-1.91),.12,z],.32,.31);
+        // A cap closes the thick casting, not the open sightline behind it.
+        block(steel,dir*(end-.74),.22,z,1.16,.48,.36);
       }
-      // Pitched end panels and an open Warren web distinguish the girder
-      // from the long solid lintel. Blue chords carry across each node.
-      const X=[-end,-end*.75,-end*.25,end*.25,end*.75,end];
-      const H=[.22,1.76,2.35,2.35,1.76,.22];
-      for(let j=0;j<X.length-1;j++) {
-        strut(flange,[X[j],H[j],z],[X[j+1],H[j+1],z],.25,.31);
-        if(j===0 || j===X.length-2) continue;
-        const mid=(X[j]+X[j+1])/2;
-        strut(web,[X[j],H[j]-.03,z],[mid,.10,z],.19,.19);
-        strut(web,[mid,.10,z],[X[j+1],H[j+1]-.03,z],.19,.19);
+      for (let j=0;j<X.length-1;j++) {
+        const x0=X[j], x1=X[j+1];
+        const top0=[x0,H[j],z], top1=[x1,H[j+1],z];
+        // Stagger the depth slightly so mitres do not fight at the joints.
+        strut(j===0 || j===X.length-2 ? steel : cap,top0,top1,.40-j%2*.023,.418-j%2*.012);
+        if (j===0 || j===X.length-2) continue;
+        // Full-bay alternating diagonals give a recognizable saw silhouette
+        // from the ferry. At close range the joints are visibly pinned.
+        const up = j%2!==0, peak = up ? top1 : top0;
+        strut(steel,[up ? x0 : x1,.20,z-side*.027], [peak[0],peak[1]-.12,z-side*.027],.28,.278+j%2*.012);
+        const x = (x0+x1)/2;
+        block(dark,x,.31,z,x1-x0-.05,.24,.25);
       }
-      for(const j of [1,2,3,4]) {
-        block(seat,X[j],H[j]-.05,z,.37,.29,.36);
+      for (const j of [1,2,3,4,5]) {
+        block(collar,X[j],H[j]-.16,z,.49,.54,.458);
+        block(zinc,X[j],H[j]-.16,z+side*.234,.31,.34,.012);
+        for (const dx of [-.085,.085])
+          block(dark,X[j]+dx,H[j]-.16,z+side*.244,.045,.095,.01);
       }
+      // One larger knee brace over the approach from each team; visible at
+      // right angles as well as along the full span.
+      for (const dir of [-1,1])
+        strut(pale,[dir*(end-1.70),.61,z-side*.044],[dir*(end-2.32),1.29,z-side*.044],.095,.11);
     }
-    // Tie the side trusses into a genuine space frame. Leave the central
-    // trolley bay unroofed; one diagonal in each outer bay prevents racking.
-    for(const [fraction,dy] of [[-.75,1.76],[-.25,2.35],[.25,2.35],[.75,1.76]])
-      strut(web,[end*fraction,dy,-g],[end*fraction,dy,g],.19,.22);
-    for(const dir of [-1,1])
-      strut(seat,[dir*end*.75,1.74,-dir*g],[dir*end*.25,2.33,dir*g],.12);
+    // A 3D crane, not two flat trusses seen from one showcase camera.
+    for (const j of [1,2,4,5])
+      strut(dark,[X[j],H[j]-.124,-g],[X[j],H[j]-.124,g],.30,.31);
+    for (const dir of [-1,1]) {
+      strut(blue,[dir*end*.75,1.96,-dir*g],[dir*end*.39,2.39,dir*g],.23,.22);
+      strut(blue,[dir*end*.75,1.91,dir*g],[dir*end*.39,2.34,-dir*g],.22,.21);
+    }
   });
   b.scope('transfer-hoist:cradle','kelpline-overhead-rig',()=>{
-    // Transverse end carriages and wheel axles join the two real rails.
-    // The drum is stowed. A line or hook down to the island would falsely
-    // suggest that it intercepts the player's shots.
-    for(const dir of [-1,1]) {
-      const xx=dir*.78;
-      block(yellow,xx,-.01,0,.26,.35,2*g);
-      block(face,xx,.14,0,.32,.11,2*g-.15);
-      for(const side of [-1,1]) {
-        strut(yellow,[xx,-.03,side*(g-.12)],[xx,-.75,side*.88],.14,.17);
-        block(dark,xx,-.74,side*.84,.25,.22,.20);
+    const amber = '#d7a647', edge='#e5c56e';
+    for (const dir of [-1,1]) {
+      const x=dir*.94;
+      block(amber,x,-.01,0,.39,.40,2*g-.018);
+      block(edge,x,.19,0,.51,.12,2*g-.15);
+      for (const side of [-1,1]) {
+        strut(amber,[x,-.04,side*(g-.08)],[x,-.75,side*.88],.21,.21);
+        block(dark,x,-.76,side*.81,.33,.24,.28);
       }
-      block(flange,xx,-.72,0,.22,.16,1.82);
+      block(collar,x,-.74,0,.32,.155,1.79);
     }
-    // Actual coaxial flanges & cable layers, with a separate capped drive
-    // casing on one end. The ridged cylinder is readable from below.
-    const axle=[0,0,Math.PI/2], dy=-.68;
-    function drum(color,x,r,w) {
-      b.cylinder('metal',color,...point(x,dy,0),r,w,axle);
+    // A sheet-metal machine house reads as a real housed hoist from the
+    // elevated decks. The dark air slot is edged by deep, equal-depth
+    // louvres, while the drum and struts stay exposed underneath.
+    const houseWidth=2.51;
+    b.chamfer('metal',blue,cx,railY+.71,0,houseWidth,.96,1.82,.18);
+    b.chamfer('metal',dark,cx,railY+1.10,0,houseWidth+.08,.15,1.99,.18);
+    for (const side of [-1,1]) {
+      const z=side*.921;
+      block(dark,0,.73,z,1.63,.41,.05);
+      for (const k of [-3,-2,-1,0,1,2,3])
+        block(zinc,k*.185,.735,z+side*.037,.073,.284,.033);
+      for (const dir of [-1,1])
+        block(amber,dir*1.05,.71,side*.915,.19,.42,.052);
     }
-    drum(dark,0,.14,2.33);
-    drum(motor,0,.41,1.24);
-    for(const xx of [-.58,-.38,-.18,.02,.22,.42,.58]) drum(seat,xx,.44,.072);
-    for(const xx of [-.70,.70]) drum(yellow,xx,.60,.125);
-    drum(dark,1.0,.33,.32);
-    drum(yellow,1.24,.31,.25);
-    for(const xx of [1.15,1.31]) drum(face,xx,.34,.055);
-    // The dark, slotted cradle is raised against the drum, not floating.
-    for(const dir of [-1,1])
-      strut(flange,[dir*.78,-.73,.55],[dir*.53,-1.27,.12],.13,.10);
-    block(yellow,0,-1.24,.12,1.18,.17,.30);
+    for (const dir of [-1,1]) {
+      block(dark,dir*1.26,.71,0,.047,.57,1.05);
+      block(pale,dir*1.29,.73,0,.024,.35,.65);
+    }
+    const axle=[0,0,Math.PI/2], dy=-.69;
+    const drum=(color,x,r,w)=>b.cylinder('metal',color,...point(x,dy,0),r,w,axle);
+    drum(dark,0,.15,2.26);
+    drum(blue,0,.40,1.22);
+    for (const xx of [-.55,-.29,-.03,.23,.49]) drum(zinc,xx,.44,.06);
+    for (const dir of [-1,1]) {
+      drum(amber,dir*.7,.59,.13);
+      drum(collar,dir*1.03,.34,.24);
+      strut(collar,[dir*.94,-.74,dir*.53],[dir*.52,-1.29,dir*.12],.15,.13);
+    }
+    block(amber,0,-1.28,0,1.23,.18,.47);
+  });
+}
+
+export const KELPLINE_QUAY_FRAME_DEPTH = .033;
+
+/** Modelled fascia & folded bay plates, all on the real high-quay overhang. */
+export function drawKelplineQuayDeck(b, floor) {
+  const [x0,x1,z0,z1]=floor.rect, y=floor.y, bottom=floor.bottom;
+  const s=floor.id.startsWith('A_') ? 1 : -1;
+  const {steel, dark, blue, zinc, pale}=GANTRY;
+  const side=(x,z,u,h,n,color,span,thickness,depth)=>b.box('metal',color,x+s*n,y+h,z+s*u,depth,thickness,span);
+  const xOuter=s>0 ? x0 : x1, xInner=s>0 ? x1 : x0;
+  const z=(z0+z1)/2;
+  b.scope(floor.id, 'floor-skin', () => {
+    // The final eight units on the landward side meet a real ramp; no trim
+    // bar depends on players crossing an invisible divider at that seam.
+    for (const [x,zMid,span,out] of [[xOuter,z,z1-z0,-1],[xInner,z-s*4,z1-z0-8,1]]) {
+      side(x,zMid,0,-.09,out*.011,pale,span-.18,.125,.023);
+      const bays=Math.round(span/3);
+      for (let i=0;i<bays;i++) {
+        const u=(i+.5)*span/bays-span/2;
+        const width=span/bays;
+        side(x,zMid,u,-.365,out*.012,i%2?blue:dark,width-.058,.402,.020);
+        side(x,zMid,u,-.26,out*.025,i%2?zinc:steel,width-.21,.148,.012);
+        side(x,zMid,u+width*.40,-.405,out*.027,zinc,.095,.267,.005);
+      }
+    }
+    // Keep the authored safety lip at both transverse drop edges too.
+    // The x-facing landward ramp seam above remains open.
+    for (const zz of [z0 - .012, z1 + .012])
+      b.box('metal', b.palette.trim, (x0+x1)/2, y-.085, zz, x1-x0-.12, .16, .022);
+    // Recessed warm baffles and folded cross-members separate the loading
+    // bays at under-quay eye level. Only ~3 cm proud of the real slab.
+    const cc=(x0+x1)*.5;
+    const bays=6, seg=(z1-z0)/bays;
+    for (let i=0;i<bays;i++) {
+      const zz=z+s*((i+.5)*seg-(z1-z0)/2);
+      b.box('metal',i%2?dark:blue,cc,bottom-.003,zz,x1-x0-.18,.006,seg-.035);
+      for (const dx of [-.29,.29])
+        b.box('metal',steel,cc+dx*(x1-x0),bottom-.014,zz,.20,.026,seg-.20);
+      if (i+1<bays)
+        b.box('metal',zinc,cc,bottom-.020,zz+s*seg/2,x1-x0-.26,.026,.22);
+    }
   });
 }
 
@@ -420,6 +490,7 @@ function transferIsland(b, layout) {
   const { center: [cx, cz], radius } = island.shape;
   const apothem = radius * Math.cos(Math.PI / 8), half = radius * Math.sin(Math.PI / 8);
   b.scope(island.id, 'architecture-skin', () => {
+    islandWeatherBelt(b,{cx,cz},radius,apothem);
     for (let face = 0; face < 4; face++) {
       const yaw = face * Math.PI / 2, dx = Math.sin(yaw), dz = Math.cos(yaw);
       const on = (x, y, d) => [cx + x * dz + (apothem + d) * dx, y, cz - x * dx + (apothem + d) * dz];
@@ -442,7 +513,7 @@ function transferIsland(b, layout) {
             width, .062, .010, yaw);
         }
       } else {
-        airIntake(b, on, yaw, -.59, 2.17, 2.23, .78);
+        pumpHousing(b,on,yaw,-.76,1.78,.96);
         // Corrosion-resistant access panel: outline and latch only. The
         // centre is the real wall, so fresh ink can cross it unobscured.
         const x = 1.22, y = 1.80;
@@ -524,20 +595,17 @@ function harborShuttle(b, sign) {
 // different landmarks when the skyline is hidden. Print/trim, not extra cover.
 function concourseJoinery(b, layout) {
   for (const wall of layout.map3Architecture.walls) {
-    if (!/concourse_approach_facade|cargo_warehouse_side|terminal_ground_wall_(front|rear)/.test(wall.id)) continue;
-    const isService = /terminal_ground/.test(wall.id);
-    const freight = /cargo_warehouse/.test(wall.id);
+    if (!/_concourse_approach_facade$/.test(wall.id)) continue;
     const h = wall.y1 - wall.y0;
-    const style = isService ? '#477883' : freight ? '#9c644c' : '#467f81';
     b.scope(wall.id, 'architecture-skin', () => {
       for (const side of [1, 3]) {
         const f = face(wall, side);
-        b.box('metal', style, ...f.at(0, h - 0.41, 0.024), f.width - 0.14, .47, .008, f.yaw);
+        b.box('metal', '#467f81', ...f.at(0, h - 0.41, 0.024), f.width - 0.14, .47, .008, f.yaw);
         for (const direction of [-1, 1]) {
           b.box('metal', '#d7b65b', ...f.at(direction * (f.width / 2 - 0.26), h - .40, .031), .11, .34, .006, f.yaw);
         }
         const width = Math.min(1.42, f.width * .42);
-        b.decal(freight ? 'cargo' : isService ? 'service' : 'terminal', f.at(0, h - .41, .031),
+        b.decal('terminal', f.at(0, h - .41, .031),
           width, .36, [0, f.yaw, 0]);
       }
     });
@@ -574,7 +642,7 @@ function lowerPlantRoom(b, layout) {
       }
     });
   }
-  for (const deck of layout.map3.floors.filter(f => /_boarding_main$/.test(f.id))) {
+  for (const deck of (layout.map3Playable?.floors || layout.map3.floors).filter(f => /_boarding_(?:main|signal_corner)$/.test(f.id))) {
     const sign = deck.id.startsWith('A_') ? 1 : -1;
     b.scope(deck.id, 'floor-skin', () => {
       // Parallel marine strip lamps pick out the central exit as well as the
@@ -582,6 +650,8 @@ function lowerPlantRoom(b, layout) {
       // point lights or any per-frame work.
       for (const [x,z] of [[6.8,-12.1], [6.8,-20.2], [-5.8,-12.1], [-5.8,-20.2]]) {
         const wx = sign*x, wz = sign*z, y = deck.bottom;
+        const [x0,x1,z0,z1] = deck.rect;
+        if (wx < x0 || wx > x1 || wz < z0 || wz > z1) continue;
         b.box('metal', '#43575b', wx, y-.010, wz, 2.54, .012, .33);
         b.box('glow', '#e7d7ab', wx, y-.023, wz, 2.24, .008, .14);
         for (const dx of [-.94,0,.94]) b.box('metal', '#526c6c',

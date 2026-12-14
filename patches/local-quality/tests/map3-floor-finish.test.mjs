@@ -20,7 +20,7 @@ test('real MAP3 render finishes are on inkable floor tops, never walls, grates, 
     const upland = tags => level.faces.filter(f => f.n.y > .9 && tags.includes(level.blocks[f.block].tag));
     const pairs = id === 'tidewater'
       ? [[-3, ['A_lower_court', 'B_lower_court']], [-4, ['A_market_edge', 'B_market_edge']]]
-      : [[-5, ['A_boarding_main', 'B_boarding_main']], [-6, ['A_cargo_inner', 'B_cargo_inner']]];
+      : [[-5, ['A_boarding_main', 'B_boarding_main']], [-5, ['A_boarding_signal_walk', 'B_boarding_signal_walk']], [-6, ['A_cargo_inner', 'B_cargo_inner']]];
     for (const [mark, tags] of pairs) {
       const top = upland(tags);
       assert.equal(top.length, 2);
@@ -50,5 +50,28 @@ test('Tidewater wood plates meet flush with the same material and world tangent 
       const hit = physics.raycast(new THREE.Vector3(-35 * sign, 5.0, (-6 + offset) * sign), down, 0.3);
       assert.ok(hit.hit && Math.abs(hit.point.y - 4.8) < 1e-6);
     }
+  }
+});
+
+test('Tidewater approach runners stop at the six real descent tops; paired tide covers sit on inkable stone', async () => {
+  const { Level, MAP_LAYOUTS, map3ArtColliders, Physics, THREE } = await api;
+  const layout = MAP_LAYOUTS.tidewater, level = new Level(layout, map3ArtColliders(layout));
+  const ramps = level.faces.filter(f => f.mural === -3 && f.n.y < .995);
+  const tags = ['main_descent', 'east_court_descent', 'central_descent'];
+  assert.deepEqual(Array.from(ramps, f => level.blocks[f.block].tag).sort(),
+    tags.flatMap(tag => ['A_' + tag, 'B_' + tag]).sort());
+  for (const f of ramps) {
+    assert.ok(f.paintable && f.turf && f.su >= 6 && f.sv > 4);
+    assert.equal(Math.sign(f.v.y), level.blocks[f.block].tag.startsWith('A_') ? -1 : 1);
+  }
+  const quays = level.faces.filter(f => f.mural === -3 && f.n.y >= .995 && f.pattern === 3);
+  assert.deepEqual(Array.from(quays, f => level.blocks[f.block].tag).sort(), ['C_east_underpass', 'C_west_underpass']);
+  assert.ok(quays.every(f => f.su > f.sv && f.v.z === 1 && f.paintable && f.turf));
+  const physics = new Physics(level), down = new THREE.Vector3(0, -1, 0);
+  const basin = level.faces.find(f => f.mural === 13);
+  assert.ok(basin && basin.paintable && basin.turf && level.blocks[basin.block].tag === 'C_basin');
+  for (const side of [-1, 1]) for (const dx of [-1.1, 0, 1.1]) for (const dz of [-1.1, 0, 1.1]) {
+    const hit = physics.raycast(new THREE.Vector3(side * 2.75 + dx, 8, side * -4.75 + dz), down, 12);
+    assert.ok(hit.hit && Math.abs(hit.point.y - basin.origin.y) < 1e-6);
   }
 });

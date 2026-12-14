@@ -353,9 +353,17 @@ function recentLockPoint(c, maxAge = .8) {
 // target may use its own last-seen point, never another actor's memory.
 function missileMemoryPoint(c, target, maxAge) {
   if(!target)return null;
-  if(target===c.memory.rangedSeenTarget)return recentLockPoint(c,maxAge);
-  const b=c.brain;
-  return b?.target===target&&b.seeTimer>0&&b.hasLastSeen&&finitePoint(b.lastSeenPos)?b.lastSeenPos:null;
+  const s=rangedSeen.get(c.actor), b=c.brain;
+  const rangedAge=s&&s.life===c.actor.netLife&&s.target===target&&finitePoint(s.point)?s.age:Infinity;
+  const now=c.world?.time;
+  const nativeAge=b?.target===target&&b._lastSeenTarget===target&&b._lastSeenLife===c.actor.netLife&&
+    b.seeTimer>0&&b.hasLastSeen&&finitePoint(b.lastSeenPos)&&Number.isFinite(now)&&Number.isFinite(b._lastSeenAt)
+    ? now-b._lastSeenAt:Infinity;
+  // A gauge-not-ready interval may skip ranged observation. Prefer the newer
+  // confirmed native sighting, but never let an undated or future point bypass expiry.
+  if(nativeAge>=0&&nativeAge<=maxAge&&nativeAge<=rangedAge)return b.lastSeenPos;
+  if(rangedAge>=0&&rangedAge<=maxAge)return s.point;
+  return null;
 }
 function missileMemoryTarget(c, allowUntracked, maxAge) {
   const tracked=c.brain?.seeTimer>0?c.brain.target:null;

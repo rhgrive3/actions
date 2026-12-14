@@ -159,6 +159,23 @@ test('ext8: missiles are not spent on a remembered target that died out of sight
  assert.notEqual(deadDrive.wantYaw,undefined,'aim preparation toward the remembered point is kept');
 });
 
+test('Tenta Missiles prefers a fresh native sighting over expired same-target ranged memory',async()=>{
+ const x=await setup('tentaMissiles',18,false);
+ x.f.G.time=1;
+ x.drive({apply:false});
+ x.f.G.time=3;
+ const brain={seeTimer:1,target:x.enemy,hasLastSeen:true,lastSeenPos:x.enemy.pos.clone(),
+  _lastSeenTarget:x.enemy,_lastSeenLife:x.a.netLife,_lastSeenAt:2.8,_range:()=>12,_nearWater:()=>false};
+ x.drive({target:null,visible:false,apply:false,brain});
+ assert.equal(x.a.intent.special,true,'fresh confirmed native sighting wins over expired ranged record');
+ x.f.G.time=4.5;
+ x.drive({target:null,visible:false,apply:false,brain});
+ assert.equal(x.a.intent.special,false,'both records expired');
+ brain._lastSeenAt=4.4;brain._lastSeenTarget={};
+ x.drive({target:null,visible:false,apply:false,brain});
+ assert.equal(x.a.intent.special,false,'other target record cannot be borrowed');
+});
+
 test('Tenta Missiles carries a recent turf sighting into reticle lock',async()=> {
  const x=await setup('tentaMissiles',18,false);
  x.drive({apply:false});

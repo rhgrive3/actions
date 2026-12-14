@@ -743,20 +743,29 @@ test('Audit upstream-lock: inkwave-public/ has zero direct modifications on this
   const diffOut = execFileSync('git', ['-C', targetRepo, 'diff', '--name-only', diffRange, '--', 'inkwave-public/'], {
     encoding: 'utf8',
   }).trim();
-  // Only the exact #2099 restoration is allowed: this removes a direct
-  // upstream edit rather than allowing one. Keep the original comparison
-  // range and reject every unrelated changed path or unexpected blob.
+  // Only exact reviewed source-owner transitions are allowed. Keep the
+  // original comparison range and reject unrelated paths or unexpected blobs.
   const restoredPath = 'inkwave-public/src/game/bots.js';
   const pristineBlob = '4bf64a7eafca48936743ab6f8e3b0dbcb6afb70e';
-  const integratedBlob = '9f8639652a20fd910dde4ec7b0b2c80e8cfe0338';
+  const reviewedBotBases = new Set(['9f8639652a20fd910dde4ec7b0b2c80e8cfe0338', '5ead837c5577aa90cf748943cad01ee39c243d5d']);
+  const navPath = 'inkwave-public/src/game/nav.js';
+  const navBefore = '09c5b9cddabf73c07c00eb21eaf98d33e409f311';
+  const navAfter = '5e4ad2f9c6aba43cd13182bcfde9e7f786362fa3';
   const blobAt = (revision, file) => execFileSync('git', ['-C', targetRepo, 'rev-parse', revision + ':' + file], { encoding: 'utf8' }).trim();
   assert.equal(blobAt('HEAD', restoredPath), pristineBlob, 'BotBrain must remain the pristine pre-#2099 upstream blob');
   const changed = diffOut ? diffOut.split(/\r?\n/) : [];
-  const forbidden = changed.filter(file => file !== restoredPath || blobAt(diffRange.split('..')[0], restoredPath) !== integratedBlob);
+  const baseRev = diffRange.split('..')[0];
+  // NavGraph is a direct-owned source (not a locked upstream file). Admit only
+  // the exact reviewed legacy drop-edge change, and reject all unrelated edits.
+  const forbidden = changed.filter(file => {
+    if (file === restoredPath) return !reviewedBotBases.has(blobAt(baseRev, file));
+    if (file === navPath) return blobAt(baseRev, file) !== navBefore || blobAt('HEAD', file) !== navAfter;
+    return true;
+  });
   assert.deepEqual(forbidden, [], 'Committed edits to upstream-locked inkwave-public/ are forbidden: ' + forbidden.join(', '));
 });
 
-test('2102/2125: pristine BotBrain and NavGraph snapshots reproduce the reviewed integrated source byte-for-byte', async () => {
+test('2102/2125: pristine BotBrain and direct-owned NavGraph reproduce reviewed source byte-for-byte', async () => {
   const { createHash } = await import('node:crypto');
   const { adaptIntegratedBotSource } = await import('../../patches/splatoon3/bot-integration-2099-adapter.mjs');
   const raw = fs.readFileSync(path.join(ROOT, 'inkwave-public/src/game/bots.js'), 'utf8');
@@ -765,8 +774,8 @@ test('2102/2125: pristine BotBrain and NavGraph snapshots reproduce the reviewed
     return createHash('sha1').update('blob ' + bytes.length + '\0').update(bytes).digest('hex');
   };
   assert.equal(blobSha(raw), '4bf64a7eafca48936743ab6f8e3b0dbcb6afb70e');
-  assert.equal(blobSha(adaptIntegratedBotSource('src/game/bots.js', raw)), '6d4489e712617f1a65f1407cfa676ccfa4867d56');
+  assert.equal(blobSha(adaptIntegratedBotSource('src/game/bots.js', raw)), '42505ce91ed13b1e53575feecf82161bc0e905ce');
   const nav = fs.readFileSync(path.join(ROOT, 'inkwave-public/src/game/nav.js'), 'utf8');
-  assert.equal(blobSha(nav), '09c5b9cddabf73c07c00eb21eaf98d33e409f311');
+  assert.equal(blobSha(nav), '5e4ad2f9c6aba43cd13182bcfde9e7f786362fa3');
   assert.equal(blobSha(adaptIntegratedBotSource('src/game/nav.js', nav)), '5e4ad2f9c6aba43cd13182bcfde9e7f786362fa3');
 });

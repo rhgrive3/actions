@@ -80,6 +80,7 @@ function paired(records, kind) {
     id: record.id.replace(/^A_/, 'B_'),
     ...(record.rect ? { rect: rotateRect(record.rect) } : {}),
     ...(record.shape ? { shape: rotateShape(record.shape) } : {}),
+    ...(record.sourceSupport ? { sourceSupport: record.sourceSupport.replace(/^A_/, 'B_') } : {}),
     ...(kind === 'ramps' ? { y0: record.y1, y1: record.y0 } : {}),
     ...(record.points ? { team: 'B', points: record.points.map(rotatePoint) } : {}),
   })));
@@ -99,6 +100,10 @@ function architecture(id, spec) {
     sightlines: spec.sightlines,
     // Frozen source obstacles the owner asked to take out of play (both teams).
     removedObstacles: Object.freeze([...new Set((spec.removeObstacles || []).flatMap(id => [id, id.replace(/^A_/, 'B_')]))]),
+    // Restrict the retained inner deck without changing its authored tag:
+    // ranked route support and floor finishes still use that identity.
+    ...(spec.floorRectOverrides ? { floorRectOverrides: freeze(Object.fromEntries(Object.entries(spec.floorRectOverrides).flatMap(([id, rect]) =>
+      [[id, rect], [id.replace(/^A_/, 'B_'), rotateRect(rect).map(n => n + 0)]]))) } : {}),
     // Frozen floors the owner asked to rebuild: neither built nor dressed. The
     // source record is untouched and stays the audit reference.
     removedFloors: Object.freeze([...new Set((spec.removeFloors || []).flatMap(id => [id, id.replace(/^A_/, 'B_')]))]),
@@ -226,6 +231,7 @@ const tidewater = architecture('tidewater', {
 // open low junction. Octagon apothem and the diagonal ramp that lands on its
 // 45-degree face from the corner of each boarding deck (low end (10, 3.6, -10)).
 const ISLAND = Object.freeze({ center: [0, 0], radius: 6.5, top: 4.8 });
+const SIGNAL_SPLIT_X = -18.1; // 2.1 WU clear between the raised strip and the kiosk.
 const ISLAND_A = ISLAND.radius * Math.cos(Math.PI / 8), ISLAND_FACE = ISLAND_A / Math.SQRT2;
 const ISLAND_RAMP_RUN = 10 * Math.SQRT2 - ISLAND_A;
 const islandRamp = { kind: 'octramp', center: ISLAND.center, radius: ISLAND.radius, yLow: 3.6, yTop: ISLAND.top,
@@ -248,6 +254,7 @@ const kelpline = architecture('kelpline', {
   // boarding decks (3.6), reached by a diagonal ramp from each deck corner and
   // otherwise by ink-climbing its walls from the plaza.
   removeFloors: ['central_west', 'central_solid', 'central_east'],
+  floorRectOverrides: { A_boarding_main: [SIGNAL_SPLIT_X, 12, -32, -12.5] },
   centre: [{ id: 'central_island', rect: [-ISLAND_A, ISLAND_A, -ISLAND_A, ISLAND_A].map(n => Math.round(n * 1e6) / 1e6 + 0),
     y0: 0, y1: ISLAND.top, paint: true, walkable: true, style: 'island',
     role: 'round raised island in the open low plaza: the held centre, ink-climbable from the plaza',
@@ -274,6 +281,14 @@ const kelpline = architecture('kelpline', {
     // boarding court. Close only this isolated service joint, flush with the
     // real passenger deck, not the outside water or the marked west drop.
     floor('boarding_joint', [-22, -12, -34, -32], 3.6, 'transfer landing between gantry ramp and boarding court', 'slab'),
+    // Rebuild the boarding deck, not another floor atop it: the outer
+    // strip rises over the lower street and returns to the same deck on
+    // both ends. The unchanged inner deck carries the primary routes.
+    // Full-width at the exit: a lengthwise seam through the turning area
+    // can kick a decelerating squid into the water at the end of this deck.
+    { ...floor('boarding_signal_corner', [-22, 12, -12.5, -10], 3.6, 'turning landing above the original deck edge', 3.0),
+      sourceSupport: 'A_boarding_main' },
+    floor('boarding_signal_walk', [-22, SIGNAL_SPLIT_X, -24, -16], 4.8, 'raised quay signal walk above the outer boarding deck', 3.0),
     floor('boarding_east_shoulder', [8, 12, -50, -42], 3.6, 'continuous shoulder between main ramp and cargo approach'),
     floor('terminal_lower_apron', [0, 12, -28, -10], 0, 'real covered ground under the boarding deck'),
     floor('freight_lower_street', [12, 20, -24, -16], 0, 'low service street joins the covered terminal to loading ramps'),
@@ -286,6 +301,8 @@ const kelpline = architecture('kelpline', {
   ],
   ramps: [
     ramp('concourse_loop_descent', [-16, -10, -50, -44], 'z', 4.8, 3.6, 'six-wide concourse-to-boarding alternative'),
+    ramp('boarding_signal_north_ramp', [-22, SIGNAL_SPLIT_X, -32, -24], 'z', 3.6, 4.8, 'sloped entrance to the quay signal walk'),
+    ramp('boarding_signal_south_ramp', [-22, SIGNAL_SPLIT_X, -16, -12.5], 'z', 4.8, 3.6, 'sloped exit to the central end of the existing boarding deck'),
     ramp('freight_quay_descent', [20, 26, -24, -16], 'z', 2.4, 1.2, 'six-wide freight loop from cargo court to the ferry quay'),
     ramp('freight_service_return', [14, 20, -16, -10], 'x', 0, 1.2, 'six-wide recovery between service street and ferry quay'),
     // Closes the lethal two-wide water slot between the two parallel ferry
@@ -320,6 +337,7 @@ const kelpline = architecture('kelpline', {
   ],
   routes: [
     route('concourse_loop', [[-13,4.8,-53],[-13,4.8,-50],[-13,3.6,-44],[-10,3.6,-44],[-10,3.6,-40],[-6,3.6,-38]], 'new concourse descent reconnects to boarding and high flank'),
+    route('boarding_signal_walk', [[-19.6,3.6,-32.5],[-19.6,3.6,-32],[-19.6,4.8,-24],[-19.6,4.8,-16],[-19.6,3.6,-12.5],[-19.6,3.6,-11.2],[-16,3.6,-11.2]], 'quay signal walk alternative with a gradual entry and exit'),
     route('freight_service_loop', [[23,2.4,-29],[23,2.4,-24],[23,1.2,-16],[21,1.2,-13],[20,1.2,-13],[14,0,-13],[13,0,-13],[13,0,-16],[6,0,-16],[6,0,-8]], 'cargo to ferry quay to covered service street and low center'),
     route('loading_ramp_median', [[23,2.4,-31],[23,2.4,-26],[27,2.4,-25.2],[27,2.4,-24],[27,1.2,-16],[31,1.2,-13]], 'cargo court down the filled median to the ferry'),
     route('under_deck_pier', [[-24,0,-17],[-11,0,-17],[-4,0,-17],[-4,0,-9],[2,0,-9],[2,0,-16]], 'covered street past the pier to the low center and terminal apron'),

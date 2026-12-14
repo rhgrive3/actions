@@ -106,9 +106,11 @@ for (const scenario of [
   } finally { kit.dispose(); }
 });
 
+// Kelpline's outer strip is now a slope at z=-14. Cross the full-width
+// flat turning landing (z=-12.5..-10) before heading to the side balcony.
 const routes = [
   { stage: 'tidewater', label: 'terrace through market to bridge', points: [[-24, 2.4, -34], [-32, 2.4, -34], [-32, 2.4, -30], [-32, 4.8, -18], [-32, 4.8, -17.2], [-28, 4.8, -17.2], [-28, 4.8, -10], [-27, 4.8, -3], [-16, 4.8, -3]], grate: true },
-  { stage: 'kelpline', label: 'raised boarding route to side grate', points: [[0, 3.6, -38], [-6, 3.6, -38], [-6, 3.6, -14], [-20, 3.6, -14], [-26, 3.6, -16], [-26, 3.6, -25]], grate: true },
+  { stage: 'kelpline', label: 'raised boarding route to side grate', points: [[0, 3.6, -38], [-6, 3.6, -38], [-6, 3.6, -14], [-16, 3.6, -13], [-16, 3.6, -11.15], [-20, 3.6, -11.15], [-26, 3.6, -14], [-26, 3.6, -25]], grate: true },
   { stage: 'kelpline', label: 'covered lower service lane', points: [[-26, 1.2, -38], [-26, 1.2, -34], [-26, 0, -28], [-26, 0, -26], [-18, 0, -26], [-18, 0, -16], [-8, 0, -12], [-8, 0, -4]] },
 ];
 for (const route of routes) test(`${route.stage}: real Actor traverses ${route.label}`, async () => {
