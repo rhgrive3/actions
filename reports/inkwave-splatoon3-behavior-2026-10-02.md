@@ -8464,3 +8464,9 @@ Inkipedia の画像を取得し、目で見た。マップ表示は斜め俯瞰�
 - #2132 の縦斬り先行入力は視認中にだけ有効。敵を見失ったら、それによって新しく作られたBot自身の予約だけを破棄する。ダメージ、射程、照準、プレイヤー入力、すでに始まった斬撃、普通の横斬りの予約は変えない。これは INKWAVE 固有の Bot と入力予約の競合であり、本家挙動の再現判定ではない。
 - 30/60/120Hz の製品合成 Actor / WeaponRunner で、最後の視認を失った直後の横斬り1→0、インク消費3→0。視認を維持・取り直した条件では縦斬りが成立し、既存の横斬り予約は維持。Bot関連41件、ネイティブの縦斬り予約1件、追加の3更新頻度の回帰テストが合格。
 - ナワバリ4対4・同条件20戦: #2129単体 23K/43D・959.78p、単純統合 37K/37D・955.56p、統合修正 37K/37D・964.46p。2ステージ×3相手×8シード×両陣営のメイン限定1対1は各版96戦、交戦198→200、74K/102D→76K/99D。キル割合差+1.38pp（シード単位のペア再抽出による95%区間 −4.11〜+5.57pp）。1対1の強弱は判定保留。いずれも製品合成の60Hzヘッドレス実測で、対人・実ブラウザ未検証。
+
+
+### 2026-12-14 Tri-Stringer direct-combat lane candidate
+
+- Replay audit (24 baseline duels, 2 shooter opponents): all 74 nominal in-range/LOS volleys at >=16m were paint-mode, not aimed combat shots. 133 fight-mode volleys at <16m averaged 8.68m and 0.49 draw. Earlier isolated movement/hop/full-draw variants were inconclusive; no claim that the weapon's ballistics are broken.
+- Candidate: same difficulty-scaled LOS/stealth checks as existing charger awareness, extended to Tri-Stringer; preserve visible clear lanes rather than advancing unnecessarily; complete converged volleys at >=13.5m; retain close pressure policy; synchronize release/readiness. No weapon physics or aim-error modifications. No hidden enemy data beyond the existing confirmed sighting snapshot. Unit and paired combat tests required; retail hardware behavior not verified.
