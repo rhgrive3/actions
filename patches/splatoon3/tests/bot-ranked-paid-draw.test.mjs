@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { makeBotSpecialFixture } from './bot-special-fixture.mjs';
 import { stabilizeBotForm } from '../runtime/bot-form-stability.mjs';
 import { applyStringerTurfPaint } from '../runtime/bot-ai-stringer.mjs';
-import { botSafeRankedFire, botMinSafeInkFrac } from '../runtime/bot-turf-paint.mjs';
+import { botSafeRankedFire, botMinSafeInkFrac, botCanFinishRankedDraw } from '../runtime/bot-turf-paint.mjs';
+import { applyRankedNavMovementPaint } from '../runtime/ranked/nav-movement-paint.mjs';
 
 test('ranked tower: a partially paid draw still reaches the planned swing or volley before refilling', async () => {
   const f = await makeBotSpecialFixture(), { G, THREE } = f;
@@ -148,6 +149,10 @@ test('ranked zones preserve the admitted short paint plan and count each Stringe
     // Admit the shot through the actual weapon paint controller, not a
     // manually injected trigger or a manufactured short-plan latch.
     if (id === 's3-stringer-normal') a.ink = 11.4;
+    // LACT pays 3.5 for a tap and 6.5 for a full charge. Its 5-point
+    // start floor cannot be crossed by the initial debit while retaining
+    // enough for a full charge plus the reserve. Fund the actual short tap.
+    if (id === 's3-stringer-short') a.ink = 8.2;
     b._stringerPaintShotIdx = 0;
     b._stringerLowPaintRun = 0;
     b._stringerTileT = .5;
@@ -156,8 +161,14 @@ test('ranked zones preserve the admitted short paint plan and count each Stringe
       { needPaint: true, pitchReady: true, wantPaintNow: true });
     assert.equal(a.intent.fire, true, label + ': paint admission');
     assert.equal(b._stringerPaintShort, true, label + ': short paint plan');
-    for (let i = 0; i < hz && (!wr.charging || a.ink / 100 > botMinSafeInkFrac(a.weapon)); i++) a.update(dt);
-    assert.ok(wr.charging && wr.catalogState.paid > 0 && a.ink / 100 <= botMinSafeInkFrac(a.weapon), label);
+    // Handoff immediately on admission; never force a short draw to
+    // charge beyond its release cap just to manufacture a low tank.
+    for (let i = 0; i < hz && !wr.charging; i++) a.update(dt);
+    assert.ok(wr.charging && wr.catalogState.paid > 0, label + ': paid short draw');
+    assert.ok(wr.charge <= .25, label + ': handoff before short cap');
+    assert.ok(a.ink / 100 <= botMinSafeInkFrac(a.weapon), label + ': below start floor');
+    assert.ok(botCanFinishRankedDraw(a, true), label + ': prepaid short release plus reserve');
+    if (id === 's3-stringer-short') assert.equal(botCanFinishRankedDraw(a), false, label + ': not enough for long draw plus reserve');
     const row = { id: '0:0', team: 0, alive: true, grounded: true, pos: [0, 0, 0] };
     G.match.mode = 'zones';
     const ranked = G.match.ranked = { mode: 'zones', stage: {}, frame: { actors: [row], inputs: {} },
@@ -215,15 +226,16 @@ test('ranked aimed defense cannot inherit a discarded short paint plan', async (
 
 
 test('ranked transit admits a short Tri-Stringer draw and retains it at the objective', async () => {
-  const f = await makeBotSpecialFixture(), { G } = f;
-  for (const hz of [30, 60, 120]) {
+  const f = await makeBotSpecialFixture(), { G, THREE } = f;
+  for (const hz of [30, 60, 120]) for (const direct of [false, true]) {
     G.actors.length = 0; G.projectiles.clear(); f.rounds.length = 0; G.time = 0;
     const id = 's3-stringer-normal';
     const a = f.make(f.WEAPONS[id].special, 0, [0, 0, 0], id), b = f.brain(a);
-    // Initial payment is 5 ink; 11.4 leaves 6.4, below the 6.5
-    // new-shot floor while still funding 8.5 total plus the 2-point reserve.
-    a.nid = '0:0'; a.special = 0; a.ink = 11.4;
-    const dt = 1 / hz, wr = a.weaponRunner, label = id + ' transit ' + hz;
+    // Exercise both the full wrapper above native refill entry, and the
+    // transit controller's lower admission floor independently. In the
+    // latter case the first real payment crosses the objective start floor.
+    a.nid = '0:0'; a.special = 0; a.ink = direct ? 11.4 : 12.1;
+    const dt = 1 / hz, wr = a.weaponRunner, label = id + ' transit ' + hz + (direct ? ' low floor' : ' wrapper');
     assert.ok(a.ink / 100 > Math.max(.08, botMinSafeInkFrac(a.weapon)), label + ': can admit transit shot');
     assert.ok(a.ink > a.weapon.inkFull + 2, label + ': full-draw reserve');
     const row = { id: '0:0', team: 0, alive: true, grounded: true, pos: [0, 0, 0] };
@@ -234,11 +246,19 @@ test('ranked transit admits a short Tri-Stringer draw and retains it at the obje
     let admitted = false, switched = false, released = null;
     for (let i = 0; i < hz * 3 && !f.rounds.length; i++) {
       ranked.elapsed = G.time = i * dt; row.pos = a.pos.toArray();
-      if (admitted && wr.charging && a.ink / 100 <= botMinSafeInkFrac(a.weapon)) {
+      if (admitted && wr.charging && wr.catalogState.paid > 0) {
+        if (direct && !switched) assert.ok(a.ink / 100 <= botMinSafeInkFrac(a.weapon), label + ': below start floor');
         switched = true;
         goal = { action: 'paint', pos: row.pos.slice() };
       }
-      b.update(dt); stabilizeBotForm(a, dt, !!b._nativeTraversalHandled, G);
+      if (direct && i === 0) {
+        const transit = applyRankedNavMovementPaint(b, dt, new THREE.Vector3(0, 0, 1),
+          { x: 0, y: 0, z: 10 }, goal, ranked, ranked.frame, G,
+          { action: 'paint', horizontal: 10, dy: 0, weaponRange: a.weapon.range });
+        assert.equal(transit.handled, true, label + ': transit handled');
+        assert.equal(transit.stringerPaintOwnsInput, true, label + ': transit owns input');
+      } else b.update(dt);
+      stabilizeBotForm(a, dt, !!b._nativeTraversalHandled, G);
       if (!admitted && !wr.charging && a.intent.fire) {
         assert.equal(b._rkNavPrevState, 'paint', label + ': transit owns admission');
         assert.equal(b._stringerPaintShort, true, label + ': retained transit short plan');
@@ -247,7 +267,7 @@ test('ranked transit admits a short Tri-Stringer draw and retains it at the obje
       if (wr.charging && !a.intent.fire && released === null) released = wr.charge;
       a.update(dt); G.projectiles.update(dt); G.paint.advanceSimulation(dt);
     }
-    assert.ok(admitted && switched, label + ': transit-to-low-ink-objective handoff');
+    assert.ok(admitted && switched, label + ': paid transit-to-objective handoff');
     assert.equal(f.rounds.length, 3, label + ': exactly one volley');
     assert.ok(released !== null && released <= .25, label + ': short release, got ' + released);
     assert.ok(a.ink > 2, label + ': reserve');

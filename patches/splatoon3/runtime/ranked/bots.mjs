@@ -1137,8 +1137,12 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, tea
     const pendingFamily = a.weapon?.catalogRecord?.family;
     const paidWindup = (pendingFamily === 'splatana' || pendingFamily === 'stringer') &&
       !!a.weaponRunner?.catalogState?.pending && !it.special && !it.sub;
+    // Read the admitted plan, not the speculative native pass's new latch.
+    const savedShortPaint = savedStringerPaint && savedStringerPaint.life === a.netLife &&
+      (savedStringerPaint.paintLife == null || savedStringerPaint.paintLife === a.netLife) &&
+      savedStringerPaint[1] === true;
     const finishPaidPaintDraw = isLayer2 && !evacuating && !nativeFootPaint &&
-      inkFrac <= botMinSafeInkFrac(a.weapon) && botCanFinishRankedDraw(a);
+      inkFrac <= botMinSafeInkFrac(a.weapon) && botCanFinishRankedDraw(a, savedShortPaint);
     if (paidWindup && !isLayer2) {
       it.fire = false;
       it.squid = false;
