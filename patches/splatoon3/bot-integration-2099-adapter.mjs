@@ -1,9 +1,9 @@
 import { adaptBotDecision2125 } from './bot-decision-2125-adapter.mjs';
-// Reproduce the integrated #2099 BotBrain changes on the unchanged upstream file.
+// Compose the #2125 BotBrain decision fixes and integrated #2099 changes on the unchanged upstream file.
 // Each exact-context edit fails closed if the upstream source drifts.
 export function adaptIntegratedBotSource(rel, code) {
-  code = adaptBotDecision2125(rel, code);
   if (rel !== 'src/game/bots.js') return code;
+  code = adaptBotDecision2125(rel, code);
   const edits = [
   [
     "  return family; // Do not fold Stringer/Splatana into Charger: both release on Fire-up.\n};\n\nconst botReadyPress = a => a.weaponRunner.cooldown <= 1e-6 && !a.weaponRunner.catalogState?.pending && !a._prevIntent?.fire;\n\nexport class BotBrain {",
