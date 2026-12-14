@@ -22,21 +22,76 @@ function face(o, side) {
   };
 }
 
+// Shallow canvas hems and shutter hardware stay on the original solid walls.
+// The scallops stop above the serving window, leaving the broad stucco below
+// writable. Carry the roof colours down to player height on all approaches.
+function shopValance(b, f, dye) {
+  const span = f.width - .5, count = Math.max(3, Math.round(span / .52));
+  const w = span / count, top = f.height - .25;
+  for (let i = 0; i < count; i++) {
+    const x = i * w - span / 2;
+    const edge = [[0,.28],[.12,.34],[.3,.37],[.7,.37],[.88,.34],[1,.28]];
+    const hem = lift => edge.map(([u, v]) => [x + w * u, top - v + lift]);
+    wallMotif(b, f, 'canopy', i % 2 ? '#f1e6cb' : dye,
+      [[x,top], ...hem(0), [x+w,top]], .021);
+    wallMotif(b, f, 'canopy', i % 2 ? dye : '#f1e6cb',
+      [...hem(.036), ...hem(.067).reverse()], .026);
+  }
+  b.box('metal', b.palette.dark, ...f.at(0,top,.015), span, .045, .038, f.yaw);
+}
+
+// A side hatch has a glazed pickup window and a louvred sliding shutter.
+// Orient the shutter towards the approach on each side. The bottom slider is
+// solid joinery, not an extra ledge, and stays within the 35 mm skin budget.
+function pickupHatch(b, f, dye, hand) {
+  const span = Math.min(2.36, f.width - .72), y = f.height * .625;
+  const pane = (col, x, dy, w, h, depth) => {
+    const u = x * hand, r = w / 2, v = y + dy, t = h / 2;
+    wallMotif(b, f, 'canopy', col, [[u-r,v-t],[u+r,v-t],[u+r,v+t],[u-r,v+t]], depth);
+  };
+  b.box('wood', '#896345', ...f.at(0,y,.008), span, .83, .02, f.yaw);
+  pane('#1f3d43', 0, 0, span - .10, .72, .020);
+  // Upper reflection, a clockwork latch and folded blades. The paired
+  // highlight and shadow use actual tilted facets, not a stack of flat bars.
+  const x = span * .245, w = span * .46;
+  pane('#477272', -x, .215, w - .04, .22, .023);
+  for (let i = 0; i < 4; i++) {
+    const v = y + .322 - i * .165, left = x * hand - w / 2, right = left + w;
+    const g = new THREE.BufferGeometry();
+    const points = [f.at(left,v,.022), f.at(left,v-.136,.034), f.at(right,v-.136,.034), f.at(right,v,.022)];
+    g.setAttribute('position', new THREE.Float32BufferAttribute(points.flat(), 3));
+    g.setIndex([0,1,2,0,2,3]); g.computeVertexNormals();
+    b.add('canopy', g, dye); g.dispose();
+  }
+  b.box('metal', '#e9d6a8', ...f.at(0,y,.025), .053, .74, .018, f.yaw);
+  b.box('wood', '#be8758', ...f.at(0,y-.42,.016), span+.12, .078, .035, f.yaw);
+  b.box('metal', '#eca548', ...f.at(-.065*hand,y-.09,.027), .086, .13, .013, f.yaw);
+  return -x * hand;
+}
+
 function coverShop(b, o) {
   const tile = /civic/.test(o.id) ? 'drinks' : /market/.test(o.id) ? 'bakery' : 'market';
+  const dye = tile === 'market' ? '#d9a243' : tile === 'bakery' ? '#c6553a' : '#37897f';
+  const s = o.id.startsWith('B_') ? -1 : 1, [x0, x1, z0, z1] = o.rect;
   b.scope(o.id, 'obstacle-skin', () => {
-    for (const side of [0, 2]) {
-      const f = face(o, side), y = f.height * 0.65;
+    for (const side of [0, 1, 2, 3]) {
+      const f = face(o, side), end = side % 2 === 1;
+      shopValance(b, f, dye);
+      const pickup = end ? pickupHatch(b, f, dye, side === 1 ? s : -s) : 0;
+      const y = f.height * (end ? .625 : .65);
+      // The fish stall is only 2 m deep. Fit each tray between the outside
+      // frame and the centre pull on the sliding shutter.
+      const trayScale = end ? Math.min(1, (Math.abs(pickup) - .12) / .33) : 1;
       // Dress the pre-existing opaque shop window, not the inkable stucco.
       // Each trade has its own wares at player eye height: fish with forked
       // tails on ice, scored loaves in baskets, or narrow-necked glass bottles.
       const height = Math.min(.8, f.height * .25), width = f.width - .65;
-      for (let i = 0; i < 3; i++) {
-        const x = (i - 1) * width * .30, shelf = y - height * .33;
+      for (let i = 0; i < (end ? 1 : 3); i++) {
+        const x = end ? pickup : (i - 1) * width * .30, shelf = y - height * .33;
         const stock = (col, points, d = .028) =>
-          wallMotif(b, f, 'canopy', col, points.map(([xx, yy]) => [x + xx, shelf + yy]), d);
+          wallMotif(b, f, 'canopy', col, points.map(([xx, yy]) => [x + xx * trayScale, shelf + yy]), d);
         const slat = (col, xx, yy, w, h) =>
-          b.box('wood', col, ...f.at(x + xx, shelf + yy, .031), w, h, .004, f.yaw);
+          b.box('wood', col, ...f.at(x + xx * trayScale, shelf + yy, .031), w * trayScale, h, .004, f.yaw);
         if (tile === 'market') {
           // Tail, dark back and silvery belly share a horizontal silhouette.
           stock('#829d96', [[-.31,.25],[-.17,.18],[-.06,.28],[.13,.29],[.27,.21],[.33,.17],[.19,.10],[-.07,.11],[-.17,.16],[-.31,.06]]);
@@ -44,8 +99,22 @@ function coverShop(b, o) {
           slat('#354e4a',.17,.21,.035,.036);
           slat('#cabfa3',0,.055,.66,.065);
         } else if (tile === 'bakery') {
-          stock('#e2b871', [[-.3,.09],[-.28,.20],[-.20,.29],[-.02,.34],[.17,.30],[.27,.23],[.30,.09]]);
-          for (const k of [-1,0,1]) stock('#a56e43', [[k*.13-.045,.27],[k*.13-.018,.28],[k*.13+.035,.19],[k*.13+.008,.18]], .030);
+          if (!end && i === 0) {
+            // Two small rolls beside a country loaf and fresh baguettes.
+            for (const u of [-.155,.155]) {
+              stock('#ebc880', [[u-.14,.10],[u-.13,.19],[u-.07,.26],[u+.05,.27],[u+.13,.21],[u+.14,.10]]);
+              stock('#bf7a44', [[u-.045,.24],[u-.01,.25],[u+.05,.17],[u+.02,.16]], .030);
+            }
+          } else if (!end && i === 2) {
+            for (const u of [-.18,0,.18]) {
+              const top = u === 0 ? .55 : .45;
+              stock('#dc9856', [[u-.10,.11],[u-.03,top-.06],[u,top],[u+.08,top],[u+.11,top-.06],[u+.04,.11]]);
+              stock('#f5d497', [[u-.03,.28],[u+.08,.34],[u+.08,.31],[u-.03,.25]], .030);
+            }
+          } else {
+            stock('#e2b871', [[-.3,.09],[-.28,.22],[-.20,.35],[-.02,.41],[.17,.36],[.27,.25],[.30,.09]]);
+            for (const k of [-1,0,1]) stock('#a56e43', [[k*.13-.045,.32],[k*.13-.018,.33],[k*.13+.035,.21],[k*.13+.008,.20]], .030);
+          }
           slat('#ac7d50',0,.075,.66,.075);
         } else {
           for (const [j, tone] of ['#89b69e','#d99e5b'].entries()) {
@@ -56,11 +125,14 @@ function coverShop(b, o) {
           }
         }
       }
+      if (end) continue;
       // A small menu on the lower corner leaves the central paintable wall open.
       const menuX = -f.width * 0.27, menuY = f.height * 0.29;
       b.box('wood', b.palette.dark, ...f.at(menuX, menuY, 0.020), 0.84, 0.48, 0.012, f.yaw);
       b.decal(tile, f.at(menuX, menuY, 0.032), 0.77, 0.385, [0, f.yaw, 0]);
-      // Two paper delivery slips, placed as a cluster rather than uniform dirt.
+      // The bakery's outward face already has a round delivery seal here.
+      if (tile === 'bakery' && side === (s > 0 ? 2 : 0)) continue;
+      // A pinned delivery slip on the remaining shop fronts.
       const slipX = f.width * 0.34;
       b.box('stone', '#ede3cc', ...f.at(slipX, f.height * 0.28, 0.025), 0.22, 0.28, 0.009, f.yaw);
       b.box('wood', '#b98967', ...f.at(slipX, f.height * 0.34, 0.032), 0.13, 0.035, 0.004, f.yaw);
@@ -70,7 +142,13 @@ function coverShop(b, o) {
   // This is the actual vendor sign already present in map3ArtAssemblies:
   // eight roof strips + four posts put the sign at part index 12. Its silhouette
   // and collider stay unchanged; only its existing face gains a printed identity.
-  const s = o.id.startsWith('B_') ? -1 : 1, [x0, x1, z0, z1] = o.rect;
+  let post = 8;
+  for (const x of [x0+.18,x1-.18]) for (const z of [z0+.18,z1-.18]) {
+    b.scope(`${o.id}:vendor:${post++}`, 'assembly-part', () => {
+      b.box('metal', dye, x, o.y1+.105, z, .211, .20, .211);
+      b.box('metal', '#e9d6a8', x, o.y1+.716, z, .205, .09, .205);
+    });
+  }
   b.scope(`${o.id}:vendor:12`, 'assembly-part', () => {
     const x = (x0 + x1) / 2, y = o.y1 + 0.85 * 0.62, z = s > 0 ? z1 - 0.012 : z0 + 0.012;
     b.decal(tile, [x, y, z], Math.min(1.12, x1 - x0 - 0.8), 0.34, [0, s > 0 ? 0 : Math.PI, 0]);

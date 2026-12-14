@@ -26,28 +26,23 @@ function path(g, d, color, outline, weight=3) {
 function oval(g,x,y,rx,ry,color,turn=0) {
   g.beginPath();g.ellipse(x,y,rx,ry,turn,0,Math.PI*2);g.fillStyle=color;g.fill();
 }
-function stamp(g,x,y,r,colors) {
-  const [rim,field,mark]=colors;
-  oval(g,x,y,r,r,rim);oval(g,x,y,r*.79,r*.79,field);
-  oval(g,x,y,r*.53,r*.53,rim);oval(g,x,y,r*.32,r*.32,field);
-  oval(g,x,y,r*.14,r*.14,mark);
-}
 
-// Three little print runs stuck on a civic washstand at three different angles:
-// a bullseye, taped voltage lozenge and a ripped blue customs arrow.
+// Match the glazed brick of the public washstands: a pressed enamel
+// fountain tile, edged in brass, with a torn inspection ticket over one edge.
 function patchSet(g) {
-  g.save();g.translate(58,51);g.rotate(-.22);
-  path(g,'M -29 -24 L 24 -27 L 27 -15 L 31 19 L -25 29 L -30 18 Z',PAPER,INK,2);
-  stamp(g,0,0,19,[INK,'#e99672',PAPER]);
-  path(g,'M -20 20 L 2 17 M 9 16 L 18 15',null,INK,1.8);
-  g.restore();
-  g.save();g.translate(111,31);g.rotate(.19);
-  path(g,'M -4 -14 Q -1 -18 3 -13 L 20 11 Q 23 16 16 17 L -19 17 Q -23 15 -20 10 Z',HONEY,INK,3);
-  path(g,'M 0 -7 L -6 4 L -1 3 L -3 10 L 7 -1 L 2 0 L 5 -7 Z',INK);
-  g.restore();
-  g.save();g.translate(111,82);g.rotate(-.12);
-  path(g,'M -21 -10 L 13 -13 L 23 -4 L 18 -1 L 21 2 L 17 8 L -21 11 Z','#729cae',PAPER,3);
-  path(g,'M -13 0 L 4 -2 M 2 -6 L 9 -2 L 3 4',null,INK,3);
+  const teal='#275b5e', brass='#caa774';
+  const plate='M 16 28 L 29 15 L 114 15 L 128 29 L 128 79 L 115 92 L 29 92 L 16 79 Z';
+  path(g,plate,teal,INK,6);
+  path(g,plate,null,brass,3);
+  // Short and tall jets spring from the same stone bowl.
+  path(g,'M 65 29 Q 66 20 71 20 Q 78 21 77 29 L 72 47 Z',HONEY);
+  path(g,'M 39 49 Q 42 26 55 33 Q 65 36 69 51 Q 58 39 51 43 L 47 49 Z M 103 49 Q 100 26 87 33 Q 77 36 73 51 Q 84 39 91 43 L 95 49 Z',PAPER);
+  path(g,'M 32 54 L 110 54 Q 96 70 79 70 L 83 76 L 95 76 L 95 81 L 47 81 L 47 76 L 59 76 L 63 70 Q 46 70 32 54 Z',PAPER);
+  path(g,'M 46 60 Q 66 68 91 60',null,teal,3);
+  for(const x of [28,116])for(const y of [30,77])oval(g,x,y,2.3,2.3,brass);
+  g.save();g.translate(119,80);g.rotate(-.24);
+  path(g,'M -24 -9 L 21 -11 L 25 -3 L 21 -1 L 24 2 L 21 10 L -23 9 Z','#dc7556',PAPER,3);
+  path(g,'M -16 4 L -12 -3 L -8 2 L -2 -4 L 3 2 M 7 -3 L 15 -3 M 8 2 L 13 2',null,INK,3);
   g.restore();
 }
 
@@ -151,17 +146,24 @@ function basinStencil(g) {
 // crossed-out freight numbers and hand-marked labels. Blank gaps deliberately
 // let the concrete, and then player ink, continue between the separate prints.
 function servicePier(g) {
-  g.save();g.translate(50,38);g.rotate(-.08);
-  path(g,'M -18 -24 L 18 -24 L 18 24 L -18 24 Z','#c7c3a8','#605a4d',1.6);
-  path(g,'M -14 11 L 0 -17 L 15 11 Z','#edbb4c','#423e36',2.2);
-  path(g,'M 0 -11 L 0 -5 Q 5 -4 4 -1 Q 3 2 0 2 L -1 4 M -3 6 L 3 6',null,'#443c33',1.7);
-  path(g,'M -12 15 L 9 15 M -9 18 L 4 18',null,'#60584c',1.8);
-  for(const x of [-15,15])for(const y of [-21,21])oval(g,x,y,.92,.92,'#625d4f');
+  // Clipped corners, twin rivets and a suspended crate readable at street
+  // distance. Use a broad solid pictogram rather than fine lines in shadow.
+  const navy='#293c47', enamel='#f5dfac';
+  g.save();g.translate(48,45);g.rotate(-.045);
+  const panel='M -29 -33 L 29 -33 L 34 -28 L 34 28 L 29 33 L -29 33 L -34 28 L -34 -28 Z';
+  path(g,panel,enamel,navy,3);
+  path(g,'M -34 17 L 34 17 L 34 28 L 29 33 L -29 33 L -34 28 Z',navy);
+  path(g,'M -24 12 L 0 -28 L 24 12 Z',HONEY,navy,3);
+  path(g,'M 0 -17 L 0 -11 L -10 0 L 10 0 L 0 -11',null,navy,2.6);
+  path(g,'M -11 -1 L 11 -1 L 11 8 L -11 8 Z',navy);
+  path(g,'M -6 1 L -6 5 M 6 1 L 6 5',null,HONEY,2);
+  for (const x of [-23,-12,-1,10]) path(g,`M ${x} 28 L ${x+5} 22 L ${x+10} 22 L ${x+5} 28 Z`,enamel);
+  for (const x of [-28,28]) oval(g,x,-26,1.8,1.8,navy);
   g.restore();
   g.save();g.globalAlpha=.72;
-  path(g,'M 11 70 Q 20 56 29 66 Q 34 72 26 78 Q 19 81 19 76 Q 20 72 32 65 M 27 82 Q 43 70 37 62 M 37 77 L 45 70',null,'#746978',2.5);
-  path(g,'M 9 85 Q 25 79 43 80 M 12 88 L 23 86',null,'#7b6878',1.5);
-  path(g,'M 77 30 L 90 22 L 86 32 L 101 24 M 89 36 L 103 32',null,'#7797a0',2.2);
+  path(g,'M 11 86 Q 20 79 29 84 Q 34 90 26 94 Q 19 98 19 93 Q 20 89 32 82 M 27 96 Q 43 88 37 80 M 37 93 L 45 86',null,'#746978',2.5);
+  path(g,'M 9 100 Q 25 95 43 96 M 12 103 L 23 101',null,'#7b6878',1.5);
+  path(g,'M 88 30 L 101 22 L 97 32 L 112 24 M 100 36 L 114 32',null,'#7797a0',2.2);
   path(g,'M 120 27 L 123 18 L 126 24 L 132 17 M 119 31 L 132 29',null,'#927b65',1.8);
   g.restore();
   g.save();g.translate(90,67);g.rotate(.085);

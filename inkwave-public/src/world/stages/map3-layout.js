@@ -98,7 +98,8 @@ function floorStyle(stage, floor) {
   if (/east_forecourt/.test(floor.id)) return surface('#e2bf98', PATTERN.pavers);
   if (/court_cross|east_turn|court_arm_shelf/.test(floor.id)) return surface('#c3c4b8', PATTERN.concrete);
   if (/east_terrace/.test(floor.id)) return surface('#d3d6cc', PATTERN.concrete);
-  if (/market_ground_arcade|low_|underpass|central_arm/.test(floor.id)) return surface('#b0b8ad', PATTERN.concrete);
+  if (/^C_(west|east)_underpass$/.test(floor.id)) return surface('#b0b8ad', PATTERN.concrete, 'marketPavers');
+  if (/market_ground_arcade|low_|central_arm/.test(floor.id)) return surface('#b0b8ad', PATTERN.concrete);
   if (/civic|belvedere/.test(floor.id)) return surface('#dfdcc7', PATTERN.tiles);
   if (/west_terrace/.test(floor.id)) return surface('#cfb293', PATTERN.pavers);
   return surface('#d7cbb4', PATTERN.pavers);
@@ -135,7 +136,9 @@ function rampDefinition(stage, ramp) {
       // Ink is composited over the true slope; no extra quad or step.
       color: '#dbc7a6',
       ...(/_(market_west_rise|market_return|basin_dais_ramp)$/.test(ramp.id)
-        ? map3FloorFinish('marketTimber') : {}),
+        ? map3FloorFinish('marketTimber')
+        : /_(main_descent|central_descent|east_court_descent)$/.test(ramp.id)
+          ? map3FloorFinish('marketPavers') : {}),
       pattern: /market_west_rise|market_return|basin_dais_ramp/.test(ramp.id) ? PATTERN.rampboard
         : /low_street_entry|inner_market_descent/.test(ramp.id) ? PATTERN.gangdeck
         : /arrival_ramp|court_east_terrace_ramp|court_west_terrace_ramp/.test(ramp.id) ? PATTERN.stonestep

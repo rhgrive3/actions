@@ -151,6 +151,24 @@ for (const id of ['tidewater', 'kelpline']) {
         ['A_market_channel:fittings','B_market_channel:fittings']);
       assert.deepEqual(Array.from(recs.filter(r=>r.constraint==='tidewater-grate-frame'),r=>r.id).sort(),
         ['A_market_grate:brace','B_market_grate:brace']);
+      // Both side hatches of every market stall need depth, without adding
+      // a ledge. Probe the assembled colour mesh, not just its aggregate AABB.
+      const cloth = art.group.getObjectByName('map3:tidewater:canopy');
+      const shops = layout.map3Obstacles.filter(o => /_(market|arrival|civic)_screen$/.test(o.id));
+      assert.equal(shops.length, 6);
+      for (const o of shops) for (const sign of [-1, 1]) {
+        const [x0,x1,z0,z1] = o.rect, x = sign > 0 ? x1 : x0;
+        const z = (z0+z1)/2 + (o.id.startsWith('A_') ? -.37 : .37);
+        const depth = y => {
+          const from = new THREE.Vector3(x + sign*.05, o.y0+(o.y1-o.y0)*.625+y, z);
+          const ray = new THREE.Raycaster(from, new THREE.Vector3(-sign,0,0), 0, .05);
+          return .05 - (ray.intersectObject(cloth, false)[0]?.distance ?? .05);
+        };
+        const top = depth(.29), lip = depth(.21), gap = depth(.17);
+        assert.ok(gap > 0 && top > gap && lip > top+.004 && lip <= tolerance,
+          o.id + ': shutter must slope out from its backing inside the skin');
+        assert.equal(depth(-.86), 0, o.id + ': open wall area below pickup window');
+      }
       const galleries = recs.filter(r => r.constraint === 'tidewater-gallery-frame');
       assert.deepEqual(Array.from(galleries,r=>r.id).sort(),
         ['A_market_bridge:transfer-frame','A_market_hall:coffer-frame','B_market_bridge:transfer-frame','B_market_hall:coffer-frame']);

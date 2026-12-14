@@ -175,6 +175,7 @@ function tidewaterCover(b, o, index) {
       return;
     }
     const low = h <= 1.4, middle = /mid_screen/.test(o.id), kiosk = /market|civic|east_screen/.test(o.id);
+    const vendor = /market_screen|civic_screen|arrival_screen/.test(o.id);
     band(b, o, 0.14, 0.18, p.dark, 'stone');
     band(b, o, h - 0.15, 0.22, low ? p.stone : p.accent, low ? 'stone' : 'metal');
     if (low) {
@@ -201,7 +202,9 @@ function tidewaterCover(b, o, index) {
         for (const x of [-f.width / 2 + 0.18, f.width / 2 - 0.18]) f.panel('metal', p.accent, x, h / 2, 0.13, h - 0.27);
         // Facade remains mostly neutral and writable with ink. Small hardware
         // clusters, original wave motif and roof-edge slats identify the object.
-        if (f.width > 1.1) {
+        // Vendor shutters, pulls and canvas replace the generic dotted badge
+        // and cornice blocks; don't draw both sets on the same wall.
+        if (!vendor && f.width > 1.1) {
           for (let x = -f.width / 2 + 0.38; x < f.width / 2 - 0.25; x += 0.38) f.panel('wood', p.warm, x, h - 0.42, 0.20, 0.18);
           if (kiosk) {
             f.panel('metal', p.dark, 0, h * 0.57, Math.min(1.05, f.width * 0.42), 0.38);
@@ -216,18 +219,39 @@ function tidewaterCover(b, o, index) {
     b.box('metal', p.warm, cx, o.y1 + 0.009, cz, Math.min(0.55, x1 - x0 - 0.4), 0.018, Math.min(0.18, z1 - z0 - 0.3));
   });
 }
+// Passenger kiosks: the two broad faces carry the ticket windows. Keep the
+// narrow faces legible from the approach, with one enamel panel and a pair
+// of service vents rather than a bank of identical blinking instruments.
+function kioskFace(b, o, side, f) {
+  const p = b.palette, h = f.height, route = /boarding/.test(o.id) ? p.trim : '#ed744b';
+  if (side % 2 === 0) f.panel('metal', route, 0, h - 0.43, f.width - 0.55, 0.085);
+  for (const dir of [-1, 1]) {
+    const x = dir * (f.width / 2 - 0.85);
+    for (let i = -1; i <= 1; i++) f.panel('metal', p.dark, x, 0.47 + i * 0.085, 0.60, 0.04);
+  }
+  if (side % 2 === 0) return;
+  const width = Math.min(1.74, f.width * 0.365), y = h * 0.62;
+  f.panel('metal', p.dark, 0, y, width + 0.08, width / 2 + 0.08);
+  const timetable = side === (o.id.startsWith('B_') ? 3 : 1);
+  b.decal(timetable ? 'departures' : 'terminal', f.at(0, y, 0.029), width, width / 2, [0, f.yaw, 0]);
+  f.panel('metal', route, -width / 2 - 0.09, y, 0.065, width / 2 + 0.08);
+}
+
 function kelplineCover(b, o, index) {
   const p = b.palette, h = o.y1 - o.y0;
   b.scope(o.id, 'obstacle-skin', () => {
-    band(b, o, 0.15, 0.21, p.dark);
-    band(b, o, h - 0.15, 0.20, /kiosk|spawn/.test(o.id) ? p.accent : p.metal);
+    // Keep the timetable legible without covering more of the inkable skin.
+    const kiosk = /kiosk/.test(o.id);
+    band(b, o, 0.15, kiosk ? 0.14 : 0.21, p.dark);
+    band(b, o, h - 0.15, kiosk ? 0.14 : 0.20, kiosk || /spawn/.test(o.id) ? p.accent : p.metal);
     for (let side = 0; side < 4; side++) faceFrame(b, o, side, f => {
       for (const x of [-f.width / 2 + 0.17, f.width / 2 - 0.17]) {
         f.panel('metal', p.dark, x, h / 2, 0.14, h - 0.22);
         for (const y of [0.30, h - 0.30]) roundBadge(b, f, x, y, 0.045, p.metal);
       }
       if (f.width < 1.3) return;
-      if (/kiosk|spawn|bridge_edge/.test(o.id)) {
+      if (kiosk) return kioskFace(b, o, side, f);
+      if (/spawn|bridge_edge/.test(o.id)) {
         // Off-white service face with a limited inset blue instrument panel.
         const panelWidth = Math.min(1.6, f.width * 0.46);
         f.panel('metal', p.dark, 0, h * 0.67, panelWidth, 0.42);
@@ -722,6 +746,24 @@ export function map3ArtColliders(layout) {
     map3ArtSupport: `${a.id}:${index}`, map3ArtOwner: p.owner || a.owner, map3ArtKind: a.family,
   })))];
 }
+// Register the glazing hardware to each existing collision strip. Reuse
+// metal and glass batches: no extra material, lighting or per-frame work.
+function kioskCanopy(b, p, source) {
+  const { dark, metal, trim } = b.palette, z = p.center[2], d = p.size[2];
+  const [x0, x1] = source.rect, mid = (x0 + x1) / 2;
+  const accent = /boarding/.test(source.id) ? trim : '#ed744b';
+  for (const dir of [-1, 1]) {
+    // Outer fascia and two recessed steel arches under the glazed bays.
+    const edge = z + dir * (d / 2 - 0.05), inner = z + dir * d / 6;
+    b.beam('metal', dark, [p.left, p.yl, edge], [p.right, p.yr, edge], 0.20, 0.14);
+    b.beam('metal', metal, [p.left, p.yl, inner], [p.right, p.yr, inner], 0.17, 0.10);
+  }
+  // Cap only the outer eaves and the crest. Each joint has a single owner.
+  if (p.left - x0 < 0.12) b.box('metal', accent, p.left, p.yl, z, 0.13, 0.21, d);
+  if (x1 - p.right < 0.12) b.box('metal', accent, p.right, p.yr, z, 0.13, 0.21, d);
+  if (Math.abs(p.left - mid) < 1e-5) b.box('metal', dark, mid, p.yl, z, 0.13, 0.18, d);
+}
+
 function assemblyArt(b, layout) {
   const palette = b.palette;
   for (const a of map3ArtAssemblies(layout)) {
@@ -736,7 +778,12 @@ function assemblyArt(b, layout) {
         } else if (p.kind === 'roof-strip') {
           const length = Math.hypot(p.right - p.left, p.yr - p.yl), angle = Math.atan2(p.yr - p.yl, p.right - p.left);
           b.add(p.clear ? 'glass' : 'canopy', box, p.color, p.center, [length, 0.12, d], [0, 0, angle]);
-          for (const dz of [-d / 2 + 0.025, d / 2 - 0.025]) b.beam('metal', palette.dark, [p.left, p.yl, z + dz], [p.right, p.yr, z + dz], 0.07, 0.07);
+          if (a.family === 'terminal-kiosk') kioskCanopy(b, p, o);
+          else for (const dz of [-d / 2 + 0.025, d / 2 - 0.025]) b.beam('metal', palette.dark, [p.left, p.yl, z + dz], [p.right, p.yr, z + dz], 0.07, 0.07);
+        } else if (p.kind === 'post' && a.family === 'terminal-kiosk') {
+          b.box('metal', p.color, x, y, z, w, h, d);
+          b.box('metal', palette.metal, x, p.min[1] + 0.15, z, w + 0.04, 0.30, d + 0.04);
+          b.box('metal', palette.warm, x, p.max[1] - 0.12, z, w + 0.03, 0.17, d + 0.03);
         } else if (p.kind === 'post') b.cylinder('metal', p.color, x, y, z, w / 2, h);
         else if (p.kind === 'arch-rod') b.beam('metal', p.color, p.a0, p.a1, p.radius * 1.5, p.radius * 1.5);
         else if (p.kind === 'foliage') {
@@ -766,7 +813,7 @@ function assemblyArt(b, layout) {
               b.beam('wood', palette.stone, [p.min[0] + 0.12, p.min[1] + 0.2, z + dz], [p.max[0] - 0.12, p.max[1] - 0.2, z + dz], 0.07, 0.018);
             }
           }
-          if (p.kind === 'sign') for (let i = -3; i <= 3; i++) b.box('metal', palette.stone, x + i * Math.min(0.25, w / 9), y + Math.sin(i) * 0.025, (p.front > 0 ? p.max[2] - 0.004 : p.min[2] + 0.004), 0.12, i % 2 ? 0.19 : 0.13, 0.012);
+          if (p.kind === 'sign' && a.family !== 'terminal-kiosk') for (let i = -3; i <= 3; i++) b.box('metal', palette.stone, x + i * Math.min(0.25, w / 9), y + Math.sin(i) * 0.025, (p.front > 0 ? p.max[2] - 0.004 : p.min[2] + 0.004), 0.12, i % 2 ? 0.19 : 0.13, 0.012);
         }
       });
     }
@@ -777,7 +824,13 @@ function assemblyArt(b, layout) {
       if (a.family === 'vendor' || a.family === 'terminal-kiosk') {
         for (const side of [0, 2]) faceFrame(b, o, side, f => {
           f.panel('metal', palette.dark, 0, f.height * 0.65, f.width - 0.65, Math.min(0.8, f.height * 0.25));
-          for (let k = -1; k <= 1; k++) f.panel('metal', palette.metal, k * f.width * 0.22, f.height * 0.65, 0.055, Math.min(0.82, f.height * 0.26));
+          // Avoid coincident metal and window planes. Keep mullions clear
+          // of the kiosk timetable and route map printed on each side pane.
+          if (a.family === 'terminal-kiosk') {
+            for (const k of [-1, 0, 1]) b.box('metal', palette.metal, ...f.at(k * f.width * 0.35, f.height * 0.65, 0.024), 0.06, f.height * 0.26, 0.013, f.yaw);
+          } else {
+            for (let k = -1; k <= 1; k++) f.panel('metal', palette.metal, k * f.width * 0.22, f.height * 0.65, 0.055, Math.min(0.82, f.height * 0.26));
+          }
           f.panel('wood', palette.warm, 0, f.height * 0.49, f.width - 0.45, 0.15);
         });
       } else if (a.family === 'crates') {

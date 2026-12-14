@@ -684,7 +684,32 @@ float gWake = 0.0;`)
     float sideDistance = min(crossLane, widthLane - crossLane);
     float edgeAA = clamp(fwidth(crossLane), 0.005, 0.15);
     float wear = 0.70 + 0.30 * vnoise(wp * 2.1);
-    if (floorFinish < 3.5) {
+    if (floorFinish < 3.5 && slope) {
+      // Recessed edge runners on the market approaches. Measure from the
+      // uphill landing, excluding the 0.6 m toe buried under the next floor.
+      float run = (alongU ? fsz.x : fsz.y) - 0.6;
+      float grade = alongU ? vFaceTan.y : cross(vWNorm, vFaceTan).y;
+      float down = grade > 0.0 ? run + 0.6 - longitudinal : longitudinal;
+      float end = min(down, run - down);
+      float aa = max(fw.x, fw.y);
+      float band = 1.0 - smoothstep(0.19 - edgeAA, 0.19 + edgeAA, abs(sideDistance - 0.39));
+      float lip = 1.0 - smoothstep(0.035 - edgeAA, 0.035 + edgeAA, abs(sideDistance - 0.69));
+      float slat = abs(fract((end + sideDistance * 0.65) / 0.53) - 0.5) * 0.53;
+      float rake = (1.0 - smoothstep(0.095 - aa, 0.095 + aa, slat))
+                 * (1.0 - smoothstep(1.54, 1.64, end)) * (1.0 - smoothstep(0.06, 0.18, aa));
+      base = mix(base, mix(vec3(0.15, 0.18, 0.17), vec3(0.88, 0.61, 0.26), rake), band * wear);
+      base = mix(base, vec3(0.94, 0.84, 0.62), lip * wear);
+    } else if (floorFinish < 3.5 && abs(pattern - 3.0) < 0.5) {
+      // Flat market concrete: only the water-facing side of each underpass.
+      // Leave the flush join with the low street unmarked.
+      float quay = wp.x < 0.0 ? widthLane - crossLane : crossLane;
+      float channel = 1.0 - smoothstep(0.17 - edgeAA, 0.17 + edgeAA, abs(quay - 0.64));
+      float vent = abs(fract(wp.x / 0.29) - 0.5) * 0.29;
+      float grille = (1.0 - smoothstep(0.04 - fw.x, 0.04 + fw.x, vent))
+                   * (1.0 - smoothstep(0.04, 0.12, fw.x));
+      base = mix(base, vec3(0.19, 0.23, 0.21) * (1.0 - 0.52 * grille), channel * wear);
+      base = mix(base, vec3(0.83, 0.55, 0.19), (1.0 - smoothstep(0.25 - edgeAA, 0.25 + edgeAA, quay)) * wear);
+    } else if (floorFinish < 3.5) {
       // Market stone: staggered large repair bays and a paired brass channel
       // at the edges of the municipal paving. No black slit across the floor.
       float row = floor(wp.y / 3.6);
@@ -696,15 +721,40 @@ float gWake = 0.0;`)
                         min(abs(sideDistance - 0.48), abs(sideDistance - 0.64)));
       base *= 1.0 - 0.16 * seam;
       base = mix(base, vec3(0.67, 0.55, 0.36), drain * 0.46 * wear * smoothstep(2.4, 5.0, widthLane));
+      // Twin flush tide covers in the central paving only. Raised brass
+      // wave ribs, key slots and a dark joint, all beneath the paint pass.
+      if (marketFloorPrint) {
+        vec2 lid = (wp.y < 0.0 ? wp : -wp) - vec2(2.75, -4.75);
+        float r2 = dot(lid, lid);
+        if (r2 < 1.21) {
+          float r = sqrt(r2), aa = max(fw.x, fw.y);
+          float rim = 1.0 - smoothstep(0.048 - aa, 0.048 + aa, abs(r - 0.73));
+          float seat = 1.0 - smoothstep(0.025 - aa, 0.025 + aa, abs(r - 0.82));
+          float slot = max(abs(abs(lid.x) - 0.54) - 0.045, abs(lid.y) - 0.12);
+          float wave = lid.y + 0.13 - 0.52 * abs(abs(lid.x - 0.1) - 0.25);
+          float ribs = 1.0 - smoothstep(0.043 - aa, 0.043 + aa, min(abs(wave), abs(abs(wave) - 0.205)));
+          ribs *= 1.0 - smoothstep(0.405 - aa, 0.405 + aa, abs(lid.x));
+          vec3 metal = mix(vec3(0.165, 0.205, 0.19), vec3(0.69, 0.51, 0.29),
+                           max(rim, ribs) * (1.0 - smoothstep(0.05, 0.16, aa)));
+          metal *= 1.0 - 0.58 * max(seat, 1.0 - smoothstep(-aa, aa, slot));
+          base = mix(base, metal * wear, 1.0 - smoothstep(0.87 - aa, 0.87 + aa, r));
+        }
+      }
     } else if (floorFinish < 4.5) {
       // Timber gangway: inset end fixings and a darker edge board. The
       // fasteners are paint, not an unpaintable strip over the mesh.
       float inset = 0.0, bolt = 0.0;
       if (slope) {
-        inset = 1.0 - smoothstep(0.24, 0.24 + edgeAA, sideDistance);
+        // Refinish the worn timber and set its edge fasteners in a brass shoe.
+        // Clamp the bolt footprint rather than turning distant nails into dots.
+        base = mix(base, vec3(0.48, 0.31, 0.16), 0.20 * wear);
+        inset = 1.0 - smoothstep(0.42 - edgeAA, 0.42 + edgeAA, sideDistance);
+        float shoe = 1.0 - smoothstep(0.11 - edgeAA, 0.11 + edgeAA, abs(sideDistance - 0.29));
+        base = mix(base, vec3(0.62, 0.38, 0.13), shoe * wear);
         float boltRun = abs(fract(longitudinal / 0.72 + 0.5) - 0.5) * 0.72;
         float boltDist = length(vec2(boltRun, sideDistance - 0.29));
-        bolt = 1.0 - smoothstep(0.027, 0.027 + edgeAA, boltDist);
+        bolt = (1.0 - smoothstep(0.033 - edgeAA, 0.033 + edgeAA, boltDist))
+             * (1.0 - smoothstep(0.035, 0.095, max(fw.x, fw.y)));
       } else {
         // The same plate outline may be shared by separate deck pieces. No
         // dark per-piece border here; nail rows keep the plank's world phase.
