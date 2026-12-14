@@ -1172,7 +1172,7 @@ export function applyChargerTurfPaint(brain, G, actor, dt, move, wantMove, baseY
   // Respect release-hold, catalog tap-pending, and partial-charge squid-cancel recovery windows strictly
   const isTargetCharger7 = TARGET_CHARGER_7_IDS.has(w?.id);
   const isStdPair = archetype === 'standard' || archetype === 'standardScope';
-  if (wr?.s3ReleaseHold || (isTargetCharger7 && wr?.catalogState?.pending)) {
+  if (wr?.s3ReleaseHold || wr?.catalogState?.pending) {
     it.fire = false;
     it.squid = false;
     if (useCorridorAim) {
