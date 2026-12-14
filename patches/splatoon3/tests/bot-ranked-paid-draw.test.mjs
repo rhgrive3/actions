@@ -220,8 +220,12 @@ test('ranked transit admits a short Tri-Stringer draw and retains it at the obje
     G.actors.length = 0; G.projectiles.clear(); f.rounds.length = 0; G.time = 0;
     const id = 's3-stringer-normal';
     const a = f.make(f.WEAPONS[id].special, 0, [0, 0, 0], id), b = f.brain(a);
-    a.nid = '0:0'; a.special = 0; a.ink = 12.1;
+    // Initial payment is 5 ink; 11.4 leaves 6.4, below the 6.5
+    // new-shot floor while still funding 8.5 total plus the 2-point reserve.
+    a.nid = '0:0'; a.special = 0; a.ink = 11.4;
     const dt = 1 / hz, wr = a.weaponRunner, label = id + ' transit ' + hz;
+    assert.ok(a.ink / 100 > Math.max(.08, botMinSafeInkFrac(a.weapon)), label + ': can admit transit shot');
+    assert.ok(a.ink > a.weapon.inkFull + 2, label + ': full-draw reserve');
     const row = { id: '0:0', team: 0, alive: true, grounded: true, pos: [0, 0, 0] };
     let goal = { action: 'paint', pos: [0, 0, 10] };
     G.match.mode = 'zones';
