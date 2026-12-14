@@ -347,7 +347,7 @@ test('A1-5: 2nd full charge after micro-refill completes without 65% lowInk abor
   assert.equal(postActor.intent.squid, false, 'legacy charger suppresses post-shot squid while s3ChargerPostShot > 0');
 });
 
-test('A1-6: non-target s3-charger-quick and s3-charger-keeper remain strictly untouched', () => {
+test('A1-6: quick and keeper retain combat cancellation but protect an admitted pending paint shot', () => {
   assert.deepEqual(getWeaponTurfOverride({ id: 's3-charger-quick' }), { longLineInkMin: 0.58, strafeRatio: 0.54 });
   assert.deepEqual(getWeaponTurfOverride({ id: 's3-charger-keeper' }), { longLineInkMin: 0.66, strafeRatio: 0.58 });
 
@@ -370,7 +370,7 @@ test('A1-6: non-target s3-charger-quick and s3-charger-keeper remain strictly un
     botApplyTurfCombatPaint({ bombCd: 5 }, G, actor, 1 / 60, makeMove(), true, 0, 0, 17.5, 14.85, 0.75);
     assert.equal(actor.intent.fire, false, `${id} retains original botApplyTurfCombatPaint cancellation behavior`);
 
-    // _turfHoldKid does not gain pending bypass when wantPaintNow=false for non-target quick/keeper
+    // The controller already requests kid form for pending shots; transit must honor it.
     const pActor = {
       ...actor,
       weaponRunner: { charging: false, charge: 0, cooldown: 0, catalogState: { pending: { frames: 3 } } },
@@ -388,7 +388,11 @@ test('A1-6: non-target s3-charger-quick and s3-charger-keeper remain strictly un
       needPaint: false,
       pitchReady: true,
     });
-    assert.equal(pBrain._turfHoldKid, false, `${id} _turfHoldKid remains untouched when wantPaintNow=false`);
+    assert.equal(pBrain._turfHoldKid, true, `${id} pending paint shot survives transit`);
+    assert.equal(pActor.intent.squid, false);
+    pActor.weaponRunner.catalogState.pending = null;
+    botApplyTurfPaintMechanics(pBrain, G, pActor, 1 / 60, makeMove(), true, 0, 0.7, { needPaint: false, pitchReady: true });
+    assert.equal(pBrain._turfHoldKid, false, `${id} returns to ordinary transit after pending shot clears`);
   }
 });
 

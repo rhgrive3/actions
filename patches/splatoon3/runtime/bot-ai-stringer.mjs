@@ -666,10 +666,11 @@ export function applyStringerTurfPaint(brain, G, actor, dt, move, wantMove, base
   } else if (brain) {
     brain._stringerPitchHoldT = 0;
   }
-  // A short tap remains a paid draw while the catalog completes its
-  // minimum frames. Diving before the volley clears that pending release.
+  // Preserve deliberate funded releases from #2128 and the pending paid
+  // minimum-frame draw from #2126; neither owns an unfunded transit abort.
   const paidDraw = wr.charging && wr.catalogState?.paid > 0;
-  if ((releasedThisTick && (archetype === 'explosion' || paidDraw)) ||
+  if ((releasedThisTick && (archetype === 'explosion' || paidDraw ||
+      (needPaint && pitchReady && curCharge >= effectiveCap && inkFrac >= 0.15))) ||
       (paidDraw && wr.catalogState.pending)) {
     it.squid = false;
     if (ctx && !Object.isFrozen(ctx)) ctx.holdKid = true;
