@@ -18,6 +18,7 @@
 import { botRawWeaponFamily } from './bot-turf-paint.mjs';
 import {
   classifyStringerArchetype,
+  triStringerDirectLane,
   computeStringerCombatCharge,
   resolveStringerClusterChargeFrac,
   stringerCombatReleaseCharge,
@@ -158,9 +159,11 @@ export function botNextHitReady(actor, fam, dist = NaN, brain = null) {
     // applyStringerCombat releases at: with the brain, the same inputs it uses (confirmed-sighting
     // closing/lateral speed and this shot's noise; stringerCombatReleaseCharge); without one, the lowest
     // release over those inputs (largest closing-speed cut, noise -1). The cluster band (< 13.5 m) keeps
-    // the measured min(0.5, cluster) rule.
+    // the measured min(0.5, cluster) rule. Direct-lane Tri-Stringer below
+    // uses its own exact release policy (including its close-range tap).
     if (!(wr.charging)) return false;
     const charge = wr.charge || 0;
+    if (triStringerDirectLane(brain, actor, dist)) return charge >= stringerCombatReleaseCharge(brain, actor, dist, 'normal');
     if (Number.isFinite(dist) && classifyStringerArchetype(actor.weapon) === 'explosion') {
       if (dist < STRINGER_CLUSTER_MAX_DIST) {
         const cluster = resolveStringerClusterChargeFrac(actor.weapon, 'explosion');

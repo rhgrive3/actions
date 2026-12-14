@@ -8468,3 +8468,9 @@ Inkipedia の画像を取得し、目で見た。マップ表示は斜め俯瞰�
 ### 2026-12-14: Bot side-only turf follow-up (#2125)
 - The optional side-paint opportunity is not a retail mechanic. It now checks its actual nominal yaw, then the composed Actor checks current muzzle and native InkFlight terrain sweep before paying ink. Dualies uses the existing per-hand aim target and launch plan. This extra opportunity is restricted to source-guided InkFlight profiles; unsupported catalog flight keeps the baseline paint decisions.
 - Added the 0.65-unit low-wall regression to the composed projectile fixture alongside its traversable 0.25-unit lip and tall-wall controls. The nominal forecast does not guarantee stochastic spread/drop trajectories or retail-hardware FPS. Latest CI and physical-device comparison remain unconfirmed at this change.
+
+
+### 2026-12-14 Tri-Stringer direct-combat lane candidate
+
+- Replay audit (24 baseline duels, 2 shooter opponents): all 74 nominal in-range/LOS volleys at >=16m were paint-mode, not aimed combat shots. 133 fight-mode volleys at <16m averaged 8.68m and 0.49 draw. Earlier isolated movement/hop/full-draw variants were inconclusive; no claim that the weapon's ballistics are broken.
+- Candidate: same difficulty-scaled LOS/stealth checks as existing charger awareness, extended to Tri-Stringer; preserve visible clear lanes rather than advancing unnecessarily; complete converged volleys at >=13.5m; retain close pressure policy; synchronize release/readiness. No weapon physics or aim-error modifications. No hidden enemy data beyond the existing confirmed sighting snapshot. Unit and paired combat tests required; retail hardware behavior not verified.

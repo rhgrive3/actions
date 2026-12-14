@@ -9,7 +9,7 @@ import { specialAllowsMain } from './bot-special-movement.mjs';
 import { applyChargerCombat, chargerAnchorHoldWanted } from './bot-ai-charger.mjs';
 import { applyBlasterCombat } from './bot-ai-blaster.mjs';
 import { applyRollerCombat } from './bot-ai-roller.mjs';
-import { applyStringerCombat } from './bot-ai-stringer.mjs';
+import { applyStringerCombat, triStringerDirectLane, triStringerLaneWatchWanted } from './bot-ai-stringer.mjs';
 import { applySplatanaCombat } from './bot-ai-splatana.mjs';
 import { applyBrushCombat } from './bot-ai-brush.mjs';
 import { applySplatlingCombat } from './bot-ai-splatling.mjs';
@@ -324,7 +324,12 @@ export function botWeakWeaponCombat(brain, G, actor, dt, move, ctx) {
   const allowElevationOverride = Math.abs(dyVal) < 0.9 || canHoldHighGround;
   // Anchor chargers watching a lane (target just broke LOS) own their movement so
   // navigation does not walk them toward the last seen spot (see bot-ai-charger.mjs).
+  // Cache the edge check once for the Tri controller and movement ownership.
+  ctx.triNearWater = w?.id === 's3-stringer-normal'
+    ? Boolean(typeof brain._nearWater === 'function' && brain._nearWater(actor, 1.6)) : undefined;
   const managedInCombat = (isManagedCombat && allowElevationOverride && ctx.enemyVisible && ctx.dist <= effNavRange * 1.05) ||
+    (ctx.triNearWater === false && allowElevationOverride && ctx.enemyVisible && triStringerDirectLane(brain, actor, ctx.dist) && ctx.dist < 24) ||
+    (ctx.triNearWater === false && allowElevationOverride && triStringerLaneWatchWanted(brain, actor, ctx)) ||
     (rawFamily === 'charger' && chargerAnchorHoldWanted(brain, actor, ctx));
 
   // The navigation owner has already checked floor, clearance and LOS.
