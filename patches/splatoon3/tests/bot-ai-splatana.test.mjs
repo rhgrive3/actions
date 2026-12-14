@@ -105,31 +105,42 @@ test('turf paint drives fast horizontal tap-slashes with lateral crab-walk and r
   assert.equal(actor.intent.fire, true, 'uses saberReserve window for zero-gap turf slashing');
 });
 
-test('ranked paint advances a saber lane once only after its pending slash emits', () => {
+test('ranked paint retains its target through native prepass and advances a saber lane once after emission', () => {
   for (const hz of [30, 60, 120]) {
     const actor = makeSplatanaActor('s3-saber-normal', 'WeaponSaberNormal');
     const brain = { t: 1, aimYaw: .23, aimPitch: -.035, _turfPaintLatch: true, _turfPaintValidated: true };
     const dt = 1 / hz, wr = actor.weaponRunner;
     const ctx = { rankedMode: true, rankedLayer: 2, needPaint: true, pitchReady: true };
-    applySplatanaTurfPaint(brain, {}, actor, dt, makeMove(), true, 0, .8, ctx);
-    const st = brain._splatanaAI, count = st.turfSwingCount, lane = st.laneIdx;
-    wr.charging = true; wr.charge = .05;
-    applySplatanaTurfPaint(brain, {}, actor, dt, makeMove(), true, 0, .8, ctx);
+    const prior = applySplatanaTurfPaint(brain, {}, actor, dt, makeMove(), true, -1.3, .8, ctx);
+    const yaw = prior.wantYaw, pitch = prior.wantPitch;
+    const st = brain._splatanaRankedPaintAI, count = st.turfSwingCount, lane = st.laneIdx;
+    assert.notEqual(yaw, brain.aimYaw, 'desired angle differs from smoothed aim');
+    // A buffered press can admit a swing without the ranked controller ever
+    // seeing charging=true. This tests the serial completion path itself.
+    st.wasCharging = false;
     wr.charging = false; wr.charge = 0; wr.cooldown = .3;
     wr.catalogState = { pending: { remaining: .1 }, saberSwing: { serial: 1 } };
     for (let i = 0; i < Math.ceil(.1 * hz); i++) {
+      brain.t += dt;
+      // The native prepass runs first and may select a wholly different aim.
+      applySplatanaTurfPaint(brain, {}, actor, dt, makeMove(), true, 2.4, .8, { needPaint: true, pitchReady: true });
       const out = applySplatanaTurfPaint(brain, {}, actor, dt, makeMove(), true, 1.5, .1, ctx);
-      assert.equal(out.wantYaw, .23);
-      assert.equal(out.wantPitch, -.035);
+      assert.equal(out.wantYaw, yaw);
+      assert.equal(out.wantPitch, pitch);
       assert.equal(st.turfSwingCount, count);
       assert.equal(st.laneIdx, lane);
+      assert.equal(st.lastSwingSerial || 0, 0);
       assert.equal(actor.intent.fire, false);
       assert.equal(actor.intent.squid, false);
+      brain.aimYaw += (yaw - brain.aimYaw) * Math.min(1, dt * 8);
     }
+    assert.ok(Math.abs(brain.aimYaw - yaw) < Math.abs(.23 - yaw), 'aim continues settling toward the selected lane');
     wr.catalogState.pending = null;
+    brain.t += dt;
     applySplatanaTurfPaint(brain, {}, actor, dt, makeMove(), true, 1.5, .8, ctx);
     assert.equal(st.turfSwingCount, count + 1);
     assert.notEqual(st.laneIdx, lane);
+    assert.equal(st.lastSwingSerial, 1);
     applySplatanaTurfPaint(brain, {}, actor, dt, makeMove(), true, 1.5, .8, ctx);
     assert.equal(st.turfSwingCount, count + 1);
   }
