@@ -294,6 +294,16 @@ export function botWeakWeaponCombat(brain, G, actor, dt, move, ctx) {
     brain._bombAim = false;
     brain.bombCd = Math.max(brain.bombCd || 0, 1.5);
   }
+  // Don't let an opportunistic Torpedo steal a funded Wiper charge or
+  // either paid swing before projectile emission. The catalog charges ink
+  // before beginPending() and sub cancel() clears pending without a refund.
+  // Leave already-aiming Torpedoes and uncommitted openers alone.
+  if (w?.id === 's3-saber-lite' && w.sub === 'torpedo' && ctx.enemyVisible &&
+      !wr.aimingSub && !brain._releaseBomb && (it.sub || brain._bombAim) &&
+      ((wr.charging && wr.charge >= 0.35) || wr.catalogState?.pending)) {
+    it.sub = false;
+    brain._bombAim = false;
+  }
   const _allowSubSuppress =
     (w?.id === 's3-slosher-washtub' && w?.sub === 'pointSensor' && !wr.aimingSub && ctx.enemyVisible && ctx.dist < 17.0) ||
     (!wr.aimingSub && (

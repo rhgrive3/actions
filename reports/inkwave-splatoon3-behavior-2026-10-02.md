@@ -8453,6 +8453,17 @@ Inkipedia の画像を取得し、目で見た。マップ表示は斜め俯瞰�
 - Reference: Splatoon 3 11.3.0 catalog and existing Wellstring V / charger release protection; no change to player weapon parameters, charge timing, perception, aim or reaction. Bot decisions have no direct retail equivalent.
 - INKWAVE: `bot-ai-stringer.mjs` extends the existing release-tick kid hold to deliberate funded pitch-ready paint releases of Tri-Stringer and LACT-450, leaving transit aborts and low-ink/pitch failsafes unchanged. `bot-turf-paint.mjs` preserves the charger controller's existing kid request during `s3ReleaseHold` for all charger archetypes, including Squiffer and Goo Tuber.
 - Reproduction: a paint shot is ready while paintPause is positive and the remaining own-ink path is long; or a charger enters release-hold while no further paint is needed. The outer transit rule must not overwrite the committed release. Regression assertions in `bot-turf-paint.test.mjs` cover release and no-hold controls. Logic/CI and same-seed match verification pending; browser and retail hardware comparison not performed.
+### 2026-12-14 Drive Wiper combat charge reservation candidate
+
+- Reference: Splatoon 3 11.3.0 WeaponSaberLite, ReserveAcceptFrame=14F. The released reservation replay is INKWAVE's interpretation, not a verified retail implementation.
+- 40 paired baseline duels (two shooter opponents, no subs/specials): confirmed fight-mode horizontal volleys at 12–16 WU 4/67 hit, 1.8 damage/volley; charged volleys 13/18 hit, 43.3 damage/volley. Attribution is observational (includes paint-to-fight transitions).
+- Controller previously lowered fire throughout cooldown even after choosing a charged slash; the native reserve runner replays a released reservation as a weak swing. Candidate holds input inside the existing 14F window for a confirmed visible distant target and a chosen vertical attack. No cooldown/ink/weapon physics change, no hidden target information. Unit and paired duel/turf verification pending; retail hardware not verified.
+
+### 2026-12-14: #2129 / #2132 のドライブワイパー予約を統合
+
+- #2132 の縦斬り先行入力は視認中にだけ有効。敵を見失ったら、それによって新しく作られたBot自身の予約だけを破棄する。ダメージ、射程、照準、プレイヤー入力、すでに始まった斬撃、普通の横斬りの予約は変えない。これは INKWAVE 固有の Bot と入力予約の競合であり、本家挙動の再現判定ではない。
+- 30/60/120Hz の製品合成 Actor / WeaponRunner で、最後の視認を失った直後の横斬り1→0、インク消費3→0。視認を維持・取り直した条件では縦斬りが成立し、既存の横斬り予約は維持。Bot関連41件、ネイティブの縦斬り予約1件、追加の3更新頻度の回帰テストが合格。
+- ナワバリ4対4・同条件20戦: #2129単体 23K/43D・959.78p、単純統合 37K/37D・955.56p、統合修正 37K/37D・964.46p。2ステージ×3相手×8シード×両陣営のメイン限定1対1は各版96戦、交戦198→200、74K/102D→76K/99D。キル割合差+1.38pp（シード単位のペア再抽出による95%区間 −4.11〜+5.57pp）。1対1の強弱は判定保留。いずれも製品合成の60Hzヘッドレス実測で、対人・実ブラウザ未検証。
 
 
 ## 2026-12-14 — #2126 独立レビューの追補
