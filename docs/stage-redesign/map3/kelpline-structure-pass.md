@@ -29,7 +29,9 @@ equipment and wayfinding. No retail assets were imported.
 
 Use a clean baseline at `2566d83239e78a679ca09a5ede75d217d5118724`
 and the candidate. In each tree run `npm ci` and `npm run build`.
-Use the same inspection cameras on both minified builds:
+Run the capture commands from the candidate checkout (the views file was
+introduced there), pointing `--site` at each minified build. Run the tests
+from the respective source tree:
 
 ```sh
 CHROMIUM_PATH=/path/to/chromium node scripts/check-map3-liveliness.mjs \
@@ -47,6 +49,6 @@ composition evidence, not physical-device FPS data.
 
 ## Integrated verification
 
-The final composed client passed 62/62 targeted tests, including 192 ranked forward-launch cases (two stages, four rules, eight slots, 30/60/120 Hz). In the actual browser client, holding forward for three seconds after a local Splat Zones opening moved the player 16.87 world units on Kelpline. Nine matched-camera browser captures passed. The departure ramp's shape and the spawn path were not changed in this checkpoint.
+The documented targeted command passed 59/59 tests at this checkpoint, including 192 ranked forward-launch cases (two stages, four rules, eight slots, 30/60/120 Hz). In the actual browser client, holding forward for three seconds after a local Splat Zones opening moved the player 16.87 world units on Kelpline. Nine matched-camera browser captures passed. The departure ramp's shape and the spawn path were not changed in this checkpoint.
 
 Kelpline art batches remain 16; the mesh changed from 128,768 to 126,424 triangles at high quality and from 125,336 to 122,992 at low quality. The collision/paint grid (459,592 cells), paint-surface samples and navigation graph (11,616 nodes) matched the previous revision. Independent route and gameplay-camera checks found no new obstruction in 288 jump/turn trajectories (34,560 frames). This is not a device FPS or a production deployment measurement.

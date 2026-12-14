@@ -68,10 +68,10 @@ function floorStyle(stage, floor) {
     }
     if (/headhouse|rear_concourse/.test(floor.id)) return top('#e1c59a', PATTERN.tiles);
     if (floor.id === 'central_service') return top('#bdb8ad', PATTERN.concrete, 'freight');
-    if (/_boarding_(main|west|joint|rear|east_shoulder|signal_corner)$/.test(floor.id))
+    if (/_boarding_(main|west|joint|rear|east_shoulder|signal_corner|signal_walk)$/.test(floor.id))
       // Warm light concrete, not bare aluminium: under the cool sky fill the
       // untinted gangway plank read lavender across the two largest decks.
-      return top('#d2ccbe', PATTERN.concrete, /_boarding_(main|rear|signal_corner)$/.test(floor.id) ? 'boarding' : 'continuous');
+      return top('#d2ccbe', PATTERN.concrete, /_boarding_(main|rear|signal_corner|signal_walk)$/.test(floor.id) ? 'boarding' : 'continuous');
     if (/terminal_lower_apron|freight_lower_street|freight_low_landing/.test(floor.id))
       return top('#b4afa5', PATTERN.asphalt, 'freight');
     if (/cargo/.test(floor.id)) return top('#bdbbb0', PATTERN.asphalt, 'freight');

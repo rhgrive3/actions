@@ -20,7 +20,7 @@ test('real MAP3 render finishes are on inkable floor tops, never walls, grates, 
     const upland = tags => level.faces.filter(f => f.n.y > .9 && tags.includes(level.blocks[f.block].tag));
     const pairs = id === 'tidewater'
       ? [[-3, ['A_lower_court', 'B_lower_court']], [-4, ['A_market_edge', 'B_market_edge']]]
-      : [[-5, ['A_boarding_main', 'B_boarding_main']], [-6, ['A_cargo_inner', 'B_cargo_inner']]];
+      : [[-5, ['A_boarding_main', 'B_boarding_main']], [-5, ['A_boarding_signal_walk', 'B_boarding_signal_walk']], [-6, ['A_cargo_inner', 'B_cargo_inner']]];
     for (const [mark, tags] of pairs) {
       const top = upland(tags);
       assert.equal(top.length, 2);

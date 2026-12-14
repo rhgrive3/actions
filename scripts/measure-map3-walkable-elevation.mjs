@@ -1,7 +1,8 @@
 // Sample projected walkable terrain in the production-composed Level.
 import {pathToFileURL} from 'node:url';
 import path from 'node:path';
-const source=path.resolve(process.argv[2] || process.cwd()),spacing=+(process.argv[3]||.1);
+import { parseMap3Spacing, map3SampleGrid } from './lib/map3-elevation-grid.mjs';
+const source=path.resolve(process.argv[2] || process.cwd()),spacing=parseMap3Spacing(process.argv[3]);
 const {fixture}=await import(pathToFileURL(source+'/patches/splatoon3/tests/source-fixture.mjs'));
 const f=await fixture({productionComposition:true,fullRuntime:true,extraExports:`
  export { MAP_LAYOUTS } from './inkwave-public/src/world/maps.js';
@@ -18,8 +19,8 @@ function insert(a,c){a.n++;a.slope+=c.sloped;a.yMin=Math.min(a.yMin,c.y);a.yMax=
  a.means[0]+=c.y;a.means[1]+=c.y*c.y;
 }
 const r=n=>Number.isFinite(n)?+n.toFixed(4):null;
-function report(a){
- const area=c=>r(c*spacing*spacing),pc=c=>r(c/a.n*100);
+function report(a,cellArea){
+ const area=c=>r(c*cellArea),pc=c=>r(c/a.n*100);
  return {projectedWU2:area(a.n),yRange:[r(a.yMin),r(a.yMax)],flatWU2:area(a.n-a.slope),slopeWU2:area(a.slope),slopeYRange:[r(a.slopeMin),r(a.slopeMax)],maxPercentGrade:r(a.gradeMax),meanY:r(a.means[0]/a.n),sdY:r(Math.sqrt(a.means[1]/a.n-(a.means[0]/a.n)**2)),
  footprintWU2:area(a.xz),stackedFootprintWU2:area(a.stacks),
  bins:labels.map((label,i)=>({label,flatWU2:area(a.bins[i][0]),slopeWU2:area(a.bins[i][1]),percent:pc(a.bins[i][0]+a.bins[i][1])})),
@@ -31,9 +32,9 @@ for(const id of ['tidewater','kelpline']){
  const terrainTags=new Set([...layout.map3Playable.floors,...layout.map3Playable.ramps].map(f=>f.id));
  const {minX,maxX,minZ,maxZ}=level.bounds,ids=[],candidates=[],v=new THREE.Vector3();
  const a=acc(),main=acc(),center=acc(),top=acc();
- const countX=Math.round((maxX-minX)/spacing),countZ=Math.round((maxZ-minZ)/spacing);
+ const {countX,countZ,dx,dz,cellArea}=map3SampleGrid({minX,maxX,minZ,maxZ},spacing);
  for(let ix=0;ix<countX;ix++)for(let iz=0;iz<countZ;iz++){
-  const x=minX+(ix+.5)*spacing,z=minZ+(iz+.5)*spacing;
+  const x=minX+(ix+.5)*dx,z=minZ+(iz+.5)*dz;
   candidates.length=0;
   level.queryBlocks(x-.01,z-.01,x+.01,z+.01,ids);
   for(const j of ids){
@@ -80,6 +81,6 @@ for(const id of ['tidewater','kelpline']){
   return labels.map((label,i)=>{const ns=nav.validIds.filter(n=>bin(nav.nodes[n].y)===i);return{label,retained:ns.length,reachable:ns.filter(n=>fwd[n]).length,alsoReturn:ns.filter(n=>fwd[n]&&back[n]).length,walkEdgesOnly:ns.filter(n=>onFoot[n]).length};});
  });
  level.layoutLightmap();
- results.stages[id]={layoutHash:level.layoutHash,levelBlocks:level.blocks.length,faces:level.faces.length,allWalkable:report(a),terrain:report(main),centralTerrain:report(center),highestOnly:report(top),nav:{nodes:nav.nodes.length,retained:nav.validIds.length,teamNav}};
+ results.stages[id]={layoutHash:level.layoutHash,levelBlocks:level.blocks.length,faces:level.faces.length,samplingGrid:{countX,countZ,dx,dz,cellArea},allWalkable:report(a,cellArea),terrain:report(main,cellArea),centralTerrain:report(center,cellArea),highestOnly:report(top,cellArea),nav:{nodes:nav.nodes.length,retained:nav.validIds.length,teamNav}};
 }
 console.log(JSON.stringify(results,null,2));

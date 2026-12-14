@@ -573,8 +573,9 @@ function* compactNativeDisplayGeometrySteps(g){
  return {before,after,verticesBefore:p.count,verticesAfter:count};
 }
 
-// Admission is evidence-bound. The other stages retain the original renderer
-// until their own strict A/B replays pass; a new source revision also falls back.
+// Admission is source/profile-bound. Mako iPad High passed semantic parity
+// with five locally differing RGB pixels in WebKit (owner-approved tolerance).
+// Unmeasured stages, device profiles and new source revisions fall back.
 export function nativeRenderOptimizationAdmitted(stage,sourceSha256,settingsQuality,mobile,disabled=false){
  return !disabled&&
   stage==='mako'&&sourceSha256==='27f6ed7271c652d7a2f6306ed7ebd9ea46076affd9edecb30d5a607ba4a520ad'&&

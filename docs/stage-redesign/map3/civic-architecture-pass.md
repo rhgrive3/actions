@@ -8,8 +8,9 @@ not its layouts, artwork or dimensions.
 
 The approved basin height, approach grades, lower clearance, cover and shore
 are the gameplay baseline. This pass does not extend the exterior or change the
-walkable mesh. Surfaces that remain inkable must not trade paint visibility
-for a visually heavy structural overlay.
+walkable mesh. Keep broad inkable surfaces visually readable. Narrow non-inkable structural
+fittings may obscure part of the underlying brick; a matching paint-grid
+fingerprint alone does not establish visual paint coverage.
 
 ## Reproduction
 
@@ -45,10 +46,12 @@ phone FPS benchmark or parity with official gameplay.
   sculpted copper planters. Framed shallow bays dress the surrounding low
   walls and terrace sides without implying new openings. Visible base wall
   area improved on each measured washstand side. The structural fittings on
-  bridge piers hide some brick in the render but do not affect paint coverage
-  or climbing. Narrower plinth bands leave most of the center visibly inkable.
+  bridge piers hide some brick in the render. Logical paint-grid and climbing
+  geometry are unchanged; no pixel-level paint-visibility percentage was measured. Narrower plinth bands leave most of the center visibly inkable.
 - For the examined geometry, the production art batches contain 145,176 (+1,040)
-  triangles on high and 133,656 (+1,040) on low, still 15 art batches. Texture
+  triangles on high and 133,656 (+1,040) on low, still 15 art batches, relative
+  only to the intermediate baseline `5c5a1312` above (not the pre-PR state). The
+  raw measurement output was not retained; these are historical reported counts. Texture
   contents and exterior vertex/index/color/UV records match the baseline.
   This verifies draw structure, not physical-device FPS.
 - Collision geometry, map rules, navigable positions, checked A* routes and

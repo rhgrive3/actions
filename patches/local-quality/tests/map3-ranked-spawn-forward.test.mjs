@@ -39,9 +39,10 @@ for (const [id, { forbidden, runway }] of Object.entries(breach)) {
         m.setState('playing');
         for (const a of m.actors) {
           // Same real actor, untouched initial slot, body resolution, support
-          // and map data as the shipped build. Only input and rendering mocked.
+          // and map data as the shipped build. Retain real facing/yaw; skip
+          // only the animation and rendering continuation of _finishFrame.
           delete a._integrate;
-          a._finishFrame = () => {};
+          a._finishFrame = dt => a._face(dt, a.form === 'squid', Math.hypot(a.vel.x, a.vel.z));
           G.actors = [a];
           G.paint.sample = () => a.team + 1;
           const side = a.team === 0 ? 1 : -1, x0 = a.pos.x;

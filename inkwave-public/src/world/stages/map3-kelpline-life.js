@@ -216,6 +216,10 @@ export function drawKelplineQuayDeck(b, floor) {
         side(x,zMid,u+width*.40,-.405,out*.027,zinc,.095,.267,.005);
       }
     }
+    // Keep the authored safety lip at both transverse drop edges too.
+    // The x-facing landward ramp seam above remains open.
+    for (const zz of [z0 - .012, z1 + .012])
+      b.box('metal', b.palette.trim, (x0+x1)/2, y-.085, zz, x1-x0-.12, .16, .022);
     // Recessed warm baffles and folded cross-members separate the loading
     // bays at under-quay eye level. Only ~3 cm proud of the real slab.
     const cc=(x0+x1)*.5;

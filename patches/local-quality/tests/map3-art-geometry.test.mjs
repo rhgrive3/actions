@@ -14,7 +14,7 @@ function load(file) {
   if (cache.has(file)) return cache.get(file);
   const m = new vm.SourceTextModule(fs.readFileSync(file, 'utf8'), { context, identifier: file }); cache.set(file, m); return m;
 }
-const entry = new vm.SourceTextModule(`export * as THREE from 'three'; export {Level} from './src/world/level.js'; export * from './src/world/stages/map3-art.js'; export * from './src/world/stages/map3-layout.js'; export { KELPLINE_QUAY_FRAME_DEPTH } from './src/world/stages/map3-kelpline-life.js'; export { washstandPlanter } from './src/world/stages/tidewater/map3-civic-fronts.js'; export { MARKET_COFFER_DEPTH, bridgeTransferFrame } from './src/world/stages/tidewater/map3-gallery-frame.js';`, { context, identifier: path.join(publicRoot, 'map3-art-entry.js') });
+const entry = new vm.SourceTextModule(`export * as THREE from 'three'; export {Level} from './src/world/level.js'; export * from './src/world/stages/map3-art.js'; export * from './src/world/stages/map3-layout.js'; export { KELPLINE_QUAY_FRAME_DEPTH, drawKelplineQuayDeck } from './src/world/stages/map3-kelpline-life.js'; export { washstandPlanter } from './src/world/stages/tidewater/map3-civic-fronts.js'; export { MARKET_COFFER_DEPTH, bridgeTransferFrame } from './src/world/stages/tidewater/map3-gallery-frame.js';`, { context, identifier: path.join(publicRoot, 'map3-art-entry.js') });
 await entry.link((specifier, importer) => load(specifier === 'three' ? path.join(publicRoot, 'vendor/three/build/three.module.js') : specifier.startsWith('three/addons/') ? path.join(publicRoot, 'vendor/three/jsm', specifier.slice('three/addons/'.length)) : path.resolve(path.dirname(importer.identifier), specifier).replace('/inkwave-public/patches/', '/patches/')));
 await entry.evaluate();
 const { THREE, Level, MAP3_LAYOUTS, MAP3_ART_SKIN_EPSILON, MARKET_COFFER_DEPTH, KELPLINE_QUAY_FRAME_DEPTH, createMap3Art, map3ArtColliders } = entry.namespace;
@@ -459,5 +459,18 @@ test('baked AO agrees with real face layout, every hidden art collider and exact
     assert.equal(meta.pngSha256, crypto.createHash('sha256').update(png).digest('hex'));
     assert.equal(png.readUInt32BE(16), meta.size); assert.equal(png.readUInt32BE(20), meta.size);
     assert.equal(meta.structuralColliders, map3ArtColliders(layout).length);
+  }
+});
+
+
+test('Kelpline gantry keeps a shallow safety lip on both transverse ledge edges', () => {
+  for (const floor of MAP3_LAYOUTS.kelpline.map3Floors.filter(f => /_high_gantry$/.test(f.id))) {
+    const boxes=[], trim='#f5c22b';
+    entry.namespace.drawKelplineQuayDeck({palette:{trim},scope(_id,_kind,fn){fn();},box(...args){boxes.push(args);}},floor);
+    const [x0,x1,z0,z1]=floor.rect;
+    const lips=boxes.filter(row=>row[1]===trim);
+    assert.equal(lips.length,2);
+    assert.deepEqual(lips.map(row=>row[4]),[z0-.012,z1+.012]);
+    for(const row of lips){assert.equal(row[2],(x0+x1)/2);assert.equal(row[3],floor.y-.085);assert.ok(row[3]+row[6]/2<floor.y);assert.equal(row[5],x1-x0-.12);}
   }
 });
