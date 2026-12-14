@@ -42,6 +42,8 @@ test('CPU-4: bot-weak-weapon-combat-adapter reuses this._weakCombatCtx scratch a
     // Mirrors bots.js:119 including the critical-HP (< 0.2) clause, which the adapter now also
     // rewrites (anchor 'bot critical retreat escape feasibility', DUEL-20261211 low-HP retreat).
     "if (((hpFrac < 0.34 && family !== 'roller' && a.lastDamage < 0.8) || hpFrac < 0.2) && Math.random() < 1) {}",
+    "else if (_wid === 's3-charger-light') _wAw = 23.5;",
+    "a.grounded && family !== 'charger' && Math.random() < 0.3",
     "        if (!it.fire && !a.weaponRunner.charging) wantPitch += botCoverBomb(this, a, dist, a.ink, selectedSubCost(a, SUB), dt);",
     "        // retreat: swim away through own ink, keep eyes on the threat",
     "        it.squid = true;",
@@ -67,6 +69,8 @@ test('G5: retreat entry gate reflects R-PEN hp<50 / hypershort hp<45 valves (PR2
   const src = [
     // Same shape as bots.js:119 (see CPU-4). `Math.random() < 2` keeps the gate deterministic.
     "const RETREAT_OK = ((hpFrac < 0.34 && family !== 'roller' && a.lastDamage < 0.8) || hpFrac < 0.2) && Math.random() < 2;",
+    "else if (_wid === 's3-charger-light') _wAw = 23.5;",
+    "a.grounded && family !== 'charger' && Math.random() < 0.3",
     "        if (!it.fire && !a.weaponRunner.charging) wantPitch += botCoverBomb(this, a, dist, a.ink, selectedSubCost(a, SUB), dt);",
     "        // retreat: swim away through own ink, keep eyes on the threat",
     "        it.squid = true;",
