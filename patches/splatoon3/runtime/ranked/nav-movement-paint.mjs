@@ -593,6 +593,8 @@ export function applyRankedNavMovementPaint(brain, dt, move, target, goal, engin
     _transitPaintOpts.preserveAim = false;
     _transitPaintOpts.forcePaintLatch = false;
 
+    // Like objective painting, transit replaces the speculative native paint pass.
+    if (rawFamily === 'stringer') ctx.restoreStringerPaint?.(brain, a, ctx.savedStringerPaint);
     const mechAim = botApplyTurfPaintMechanics(brain, G, a, dt, move, true, moveYaw, inkFrac, _transitPaintOpts);
     // Prevent sub-module per-shot bypass spam during transit painting.
     a._s3BotFormIntentBypass = false;
@@ -633,7 +635,17 @@ export function applyRankedNavMovementPaint(brain, dt, move, target, goal, engin
       brain._rkNavPrevState = 'paint';
     }
 
-    return { handled: true, wantYaw: targetYaw, wantPitch: targetPitch };
+    const stringerPaintOwnsInput = rawFamily === 'stringer' && !it.squid &&
+      !it.special && !it.sub && !wr?.aimingSub;
+    if (stringerPaintOwnsInput && !wr?.charging && !wr?.catalogState?.pending && it.fire) {
+      // Transit caps all Stringer draws at a short volley, including the
+      // legal-fire fallback when the ordinary paint start gate declined.
+      brain._stringerPaintShort = true;
+      if (a.weapon?.sourceMainActor === 'WeaponStringerExplosion' || a.weapon?.id === 's3-stringer-explosion') {
+        brain._stringerFullCommit = false;
+      }
+    }
+    return { handled: true, wantYaw: targetYaw, wantPitch: targetPitch, stringerPaintOwnsInput };
   }
 
   // 7. Off own ink with very low ink (<= minPaintInk): never dry-ground squid; delegate to native fallback.

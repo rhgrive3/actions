@@ -212,3 +212,40 @@ test('ranked aimed defense cannot inherit a discarded short paint plan', async (
     assert.ok(a.ink > 2, label + ': reserve');
   }
 });
+
+
+test('ranked transit admits a short Tri-Stringer draw and retains it at the objective', async () => {
+  const f = await makeBotSpecialFixture(), { G } = f;
+  for (const hz of [30, 60, 120]) {
+    G.actors.length = 0; G.projectiles.clear(); f.rounds.length = 0; G.time = 0;
+    const id = 's3-stringer-normal';
+    const a = f.make(f.WEAPONS[id].special, 0, [0, 0, 0], id), b = f.brain(a);
+    a.nid = '0:0'; a.special = 0; a.ink = 12.1;
+    const dt = 1 / hz, wr = a.weaponRunner, label = id + ' transit ' + hz;
+    const row = { id: '0:0', team: 0, alive: true, grounded: true, pos: [0, 0, 0] };
+    let goal = { action: 'paint', pos: [0, 0, 10] };
+    G.match.mode = 'zones';
+    const ranked = G.match.ranked = { mode: 'zones', stage: {}, frame: { actors: [row], inputs: {} },
+      rule: { state: {}, botGoal: () => goal } };
+    let admitted = false, switched = false, released = null;
+    for (let i = 0; i < hz * 3 && !f.rounds.length; i++) {
+      ranked.elapsed = G.time = i * dt; row.pos = a.pos.toArray();
+      if (admitted && wr.charging && a.ink / 100 <= botMinSafeInkFrac(a.weapon)) {
+        switched = true;
+        goal = { action: 'paint', pos: row.pos.slice() };
+      }
+      b.update(dt); stabilizeBotForm(a, dt, !!b._nativeTraversalHandled, G);
+      if (!admitted && !wr.charging && a.intent.fire) {
+        assert.equal(b._rkNavPrevState, 'paint', label + ': transit owns admission');
+        assert.equal(b._stringerPaintShort, true, label + ': retained transit short plan');
+        admitted = true;
+      }
+      if (wr.charging && !a.intent.fire && released === null) released = wr.charge;
+      a.update(dt); G.projectiles.update(dt); G.paint.advanceSimulation(dt);
+    }
+    assert.ok(admitted && switched, label + ': transit-to-low-ink-objective handoff');
+    assert.equal(f.rounds.length, 3, label + ': exactly one volley');
+    assert.ok(released !== null && released <= .25, label + ': short release, got ' + released);
+    assert.ok(a.ink > 2, label + ': reserve');
+  }
+});

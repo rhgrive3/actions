@@ -1086,7 +1086,7 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, tea
   // - Layer 2 (zones paint / clamCollectFire / off-ink carry / unaimed defend): delegate to
   //   bot-turf-paint.mjs (9-arg unified contract) so all 11 weapon families paint properly.
   let rankedTransitHandled = false;
-  // Only a final Layer 2 paint input may establish a new paint plan.
+  // Only the selected transit or objective paint input may establish a new plan.
   let stringerPaintOwnsInput = false;
   if (navFlags.paint && !rainmakerCarrier && !dualiesLedgeFireSuppress && specialAllowsMain(a)) {
     const halfSizeForTransit = Math.max(0.8, finite(engine.stage?.tower?.halfSize, 1.4));
@@ -1103,9 +1103,11 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, tea
       action, horizontal, dy, wantYaw, wantPitch, alreadyRiding, rainmakerCarrier, clamThrow, evacuating,
       towerHalfSize: halfSizeForTransit, barrierLosClear: barrierClear, weaponRange: wRangeTransit,
       swimTopSpeed: rankedSwimTopSpeed(a, PLAYER),
+      savedStringerPaint, restoreStringerPaint: restoreRankedStringerPaint,
     });
     if (transit?.handled) {
       rankedTransitHandled = true;
+      stringerPaintOwnsInput = transit.stringerPaintOwnsInput === true;
       if (Number.isFinite(transit.wantYaw)) wantYaw = transit.wantYaw;
       if (Number.isFinite(transit.wantPitch)) wantPitch = transit.wantPitch;
     }
