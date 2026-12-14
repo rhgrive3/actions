@@ -184,9 +184,10 @@ for (const id of ['tidewater', 'kelpline']) {
       const piers = pierLevel.faces.filter(f => f.wall &&
         /_bridge_street_wall_(front|rear)$/.test(pierLevel.blocks[f.block].tag));
       assert.equal(piers.length, 16);
-      for (const f of piers) {
-        assert.ok(f.paintable);
-        if (f.su < 3) continue;
+      const reliefFaces = piers.filter(f => f.su >= 3);
+      assert.equal(reliefFaces.length, 8, 'two broad relief faces on each of four piers');
+      for (const f of piers) assert.ok(f.paintable);
+      for (const f of reliefFaces) {
         for (const end of [0,1]) {
           const relief = (inset, drop) => {
             const from = f.origin.clone().addScaledVector(f.u, end ? f.su-inset : inset)
@@ -464,7 +465,9 @@ test('baked AO agrees with real face layout, every hidden art collider and exact
 
 
 test('Kelpline gantry keeps a shallow safety lip on both transverse ledge edges', () => {
-  for (const floor of MAP3_LAYOUTS.kelpline.map3Floors.filter(f => /_high_gantry$/.test(f.id))) {
+  const gantries = MAP3_LAYOUTS.kelpline.map3Floors.filter(f => /_high_gantry$/.test(f.id));
+  assert.deepEqual(Array.from(gantries, f => f.id).sort(), ['A_high_gantry', 'B_high_gantry']);
+  for (const floor of gantries) {
     const boxes=[], trim='#f5c22b';
     entry.namespace.drawKelplineQuayDeck({palette:{trim},scope(_id,_kind,fn){fn();},box(...args){boxes.push(args);}},floor);
     const [x0,x1,z0,z1]=floor.rect;
