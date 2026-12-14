@@ -8467,3 +8467,9 @@ Inkipedia の画像を取得し、目で見た。マップ表示は斜め俯瞰�
 | 遮蔽ボム・重複コード: bot-combat-quality.mjs, bot-ai-brush.mjs, bot-ai-ballistic-paint.mjs, canonical-kits.mjs | 6回目の認知tickでの浮動小数点誤差、到達しない枝を整理 | INKWAVE独自ロジック、境界の独立検査合格。本家比較対象外 |
 
 元の18ナワバリ・8ガチの数値は提供された旧版の記録。今回の変更後試合を再測定した数値ではない。ブラウザ、本家実機、勝率改善は未確認。
+
+
+### 2026-12-14 Tri-Stringer direct-combat lane candidate
+
+- Replay audit (24 baseline duels, 2 shooter opponents): all 74 nominal in-range/LOS volleys at >=16m were paint-mode, not aimed combat shots. 133 fight-mode volleys at <16m averaged 8.68m and 0.49 draw. Earlier isolated movement/hop/full-draw variants were inconclusive; no claim that the weapon's ballistics are broken.
+- Candidate: same difficulty-scaled LOS/stealth checks as existing charger awareness, extended to Tri-Stringer; preserve visible clear lanes rather than advancing unnecessarily; complete converged volleys at >=13.5m; retain close pressure policy; synchronize release/readiness. No weapon physics or aim-error modifications. No hidden enemy data beyond the existing confirmed sighting snapshot. Unit and paired combat tests required; retail hardware behavior not verified.
