@@ -1799,7 +1799,7 @@ test('composed shooter turns actual shots into new turf on either flank without 
     }
     if (distance === 25 || wall === 5 || wall === 0.65) {
       assert.equal(shots.length, 0);
-      assert.ok(actor.pos.z > 14);
+      assert.ok(actor.pos.z > 14, JSON.stringify({side,distance,wall,z:actor.pos.z,form:actor.form,ink:actor.ink}));
     } else {
       assert.ok(shots.length > 0);
       assert.ok(shots.every(s => side * s.yaw > 0.2 && side * s.trajectory > 0.2));
@@ -1820,7 +1820,7 @@ test('delayed shooter flank reservations recheck before payment without cancelli
   G.projectiles.botFlankHeadClear = () => clear;
   G.projectiles.fireShooter = function (...args) { shots++; return fire.apply(this, args); };
   try {
-    for (const hz of [30, 60, 120]) for (const phase of ['swim', 'first']) for (const autopilot of [false, true]) for (const scenario of ['ordinary', 'blocked', 'demand-lost', 'valid']) {
+    for (const hz of [30, 60, 120]) for (const phase of ['swim', 'first']) for (const autopilot of [false, true]) for (const scenario of ['ordinary', 'blocked', 'demand-lost', 'valid', 'combat-replacement', 'fresh-flank']) {
       const tagged = scenario !== 'ordinary';
       clear = scenario !== 'blocked';
       G.actors.length = 0; G.projectiles.clear(); shots = 0;
@@ -1838,10 +1838,11 @@ test('delayed shooter flank reservations recheck before payment without cancelli
         runner.s3FirstFlankDistance = distance;
       }
       for (let i = 0; i < hz; i++) {
-        runner.s3InputFlankDistance = scenario === 'valid' || scenario === 'blocked' ? 4 : null;
-        runner.update(dt, {fire:false, firePressed:false, sub:false, subReleased:false});
+        runner.s3InputFlankDistance = scenario === 'fresh-flank' ? 5 : scenario === 'valid' || scenario === 'blocked' ? 4 : null;
+        runner.update(dt, {fire:scenario === 'combat-replacement' && i === 0, firePressed:false, sub:false, subReleased:false});
+        if (i === 0 && scenario === 'combat-replacement') assert.equal(shots, 1, 'inherit the elapsed physical timer');
       }
-      const allowed = scenario === 'ordinary' || scenario === 'valid';
+      const allowed = ['ordinary','valid','combat-replacement','fresh-flank'].includes(scenario);
       assert.equal(shots, allowed ? 1 : 0, phase + ' at ' + hz + ' Hz ' + scenario + ' autopilot=' + autopilot);
       assert.equal(actor.ink < ink, allowed, 'only a currently authorized or ordinary reservation may pay ink');
     }

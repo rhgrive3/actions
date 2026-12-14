@@ -644,8 +644,12 @@ export function installWeapons(context, profile) {
           const distance = this.s3SwimFlankDistance;
           // Recheck the actual muzzle before forcing delayed side-paint input.
           // An independent current input retains its own provenance.
-          if (!Number.isFinite(distance) || (next.flankPaintDistance === distance && G.projectiles.botFlankHeadClear?.(this.a, distance) !== false)) {
-            next = { ...next, fire: true, firePressed: true, flankPaintDistance: next.fire ? next.flankPaintDistance : distance };
+          const fresh = next.flankPaintDistance;
+          const authorized = Number.isFinite(fresh) && G.projectiles.botFlankHeadClear?.(this.a, fresh) !== false;
+          if (!Number.isFinite(distance) || authorized || (next.fire && !Number.isFinite(fresh))) {
+            next = { ...next, fire: true, firePressed: true, flankPaintDistance: Number.isFinite(fresh) ? fresh : null };
+          } else {
+            next = { ...next, fire: false, firePressed: false };
           }
           this.s3SwimFireQueued = false; this.s3SwimFireRemaining = 0; this.s3SwimFlankDistance = null;
         }
@@ -1232,11 +1236,17 @@ export function installWeapons(context, profile) {
       if (this.cooldown <= 1e-10) this.cooldown = 0;
       if (input.fire && this.cooldown <= 1e-10 && this.a.ink + 1e-10 < w.inkPerShot)
         this.s3ShooterStreamActive = false;
-      if (this.s3ShooterPendingFirst && this.s3ShooterFirstRemaining <= dt + 1e-10 &&
-          Number.isFinite(this.s3FirstFlankDistance) &&
-          (input.flankPaintDistance !== this.s3FirstFlankDistance || G.projectiles.botFlankHeadClear?.(this.a, this.s3FirstFlankDistance) === false)) {
-        this.s3ShooterPendingFirst = false; this.s3ShooterFirstRemaining = 0;
-        this.s3FirstFlankDistance = null; this.s3ShooterHeld = false;
+      if (this.s3ShooterPendingFirst && Number.isFinite(this.s3FirstFlankDistance)) {
+        const fresh = input.flankPaintDistance;
+        // A current combat request inherits the elapsed physical first-shot wait.
+        if (input.fire && !Number.isFinite(fresh)) this.s3FirstFlankDistance = null;
+        else if (Number.isFinite(fresh) && G.projectiles.botFlankHeadClear?.(this.a, fresh) !== false)
+          this.s3FirstFlankDistance = fresh;
+        else {
+          this.s3ShooterPendingFirst = false; this.s3ShooterFirstRemaining = 0;
+          this.s3FirstFlankDistance = null; this.s3ShooterHeld = false;
+          input = { ...input, fire: false, firePressed: false };
+        }
       }
       const pressed = !!input.fire && !this.s3ShooterHeld && !this.s3ShooterCancelMain;
       if (!input.fire) this.s3ShooterHeld = false;
@@ -1256,7 +1266,7 @@ export function installWeapons(context, profile) {
         this.s3ShooterPendingFirst = false;
         const distance = this.s3FirstFlankDistance;
         this.s3FirstFlankDistance = null;
-        if (Number.isFinite(distance) && (input.flankPaintDistance !== distance || G.projectiles.botFlankHeadClear?.(this.a, distance) === false)) {
+        if (Number.isFinite(distance) && G.projectiles.botFlankHeadClear?.(this.a, distance) === false) {
           this.s3ShooterHeld = false;
           return auto.call(this, dt, { ...input, fire: false, firePressed: false }, w);
         }

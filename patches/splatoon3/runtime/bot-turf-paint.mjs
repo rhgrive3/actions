@@ -922,7 +922,17 @@ function flankShotClear(brain, G, actor, yaw, pitch) {
 export function botValidateFlankShot(brain, G, actor) {
   if (!brain._turfFlankShot || brain._turfFlankShotT !== brain.t || brain.mode !== 'paint' || !actor.intent.fire) return;
   brain._turfFlankShot = false;
-  if (!flankShotClear(brain, G, actor, actor.aimYaw, actor.aimPitch)) { actor.intent.fire = false; return; }
+  const distance = botMidProbeParams(actor.weapon, botRawWeaponFamily(actor.weapon)).dFlank;
+  if (!flankShotClear(brain, G, actor, actor.aimYaw, actor.aimPitch) ||
+      G.projectiles?.botFlankHeadClear?.(actor, distance) === false) {
+    actor.intent.fire = false;
+    // The optional shot lost admission after the normal transit decision.
+    // Restore travel instead of standing out of ink with no shot to fire.
+    if (actor.groundTeam === 1 && !brain._coolerPickupPending && !brain._turfHoldKid &&
+        !actor.intent.sub && !actor.intent.special && !actor.intent.jump &&
+        brain._pathRemaining?.() > botSwimTransitDist(actor.weapon, botRawWeaponFamily(actor.weapon))) actor.intent.squid = true;
+    return;
+  }
   // The Actor rechecks the actual muzzle after movement, before any ink is paid.
   brain._turfFlankEmitT = brain.t;
   brain._turfFlankDistance = botMidProbeParams(actor.weapon, botRawWeaponFamily(actor.weapon)).dFlank;
@@ -1228,7 +1238,10 @@ export function botEvaluateTurfPaint(brain, G, actor, move, wantMove, baseYaw, a
         cache.checkingFlank = true;
         // When aim re-enters a dormant sector, request a fresh probe before shooting.
         if (brain.t - cache.lastSampleT >= 0.18) return false;
-        const clear = flankShotClear(brain, G, actor, brain.aimYaw, brain.aimPitch);
+        // Exact-profile weapons only: avoid interrupting travel for an already blocked muzzle ray.
+        const distance = botMidProbeParams(actor.weapon, _tsFam).dFlank;
+        const clear = flankShotClear(brain, G, actor, brain.aimYaw, brain.aimPitch) &&
+          G.projectiles?.botFlankHeadClear?.(actor, distance) !== false;
         brain._turfFlankShot = clear;
         brain._turfFlankShotT = brain.t;
         return clear;
