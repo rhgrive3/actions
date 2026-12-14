@@ -14,3 +14,13 @@ export function map3SampleGrid({minX,maxX,minZ,maxZ},spacing){
  const dx=w/countX,dz=h/countZ;
  return {countX,countZ,dx,dz,cellArea:dx*dz};
 }
+
+// Match the production humanoid terrain envelope, not its generic actor radius.
+export function map3HumanoidTerrainRadius(player){
+ const raw=player.s3HumanoidTerrainRadiusRaw,scale=player.s3TerrainDistanceScale;
+ if(!Number.isFinite(raw)||raw<=0||!Number.isFinite(scale)||scale<=0)throw new RangeError('missing humanoid terrain radius');
+ return raw*scale;
+}
+export function map3TerrainTags(playable){
+ return new Set([...playable.floors,...playable.ramps,...(playable.obstacles||[]).filter(o=>o.walkable===true)].map(f=>f.id));
+}

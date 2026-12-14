@@ -7,6 +7,8 @@ Keep the inner deck at Y=3.6 and replace only the outside 3.9-unit strip with an
 Horizontal projected walkable area in |Z| < 24, sampled on the same 0.1-unit grid with actor clearance. Overlapping but usable levels count independently. This is area, not match traffic, total paintable area, or a claim about the original game's floor proportions.
 Run `node --experimental-vm-modules scripts/measure-map3-walkable-elevation.mjs . 0.1` from the checkout to reproduce the bands.
 
+**Historical measurement — superseded:** the table below used the generic 0.38-WU actor radius and omitted explicitly walkable obstacle ramps. It is retained only as an audit record, not a current terrain-area result. The corrected sampler uses the production humanoid clearance and includes the island ramps. Re-run the same corrected script against both checkpoints before quoting a new comparison.
+
 | Y range (upper end excluded) | Before (WU²) | After (WU²) |
 | --- | ---: | ---: |
 | 0–0.6 | 2024.47 | 2024.47 |
