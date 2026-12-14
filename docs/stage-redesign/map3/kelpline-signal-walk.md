@@ -2,14 +2,14 @@
 
 Keep the inner deck at Y=3.6 and replace only the outside 3.9-unit strip with an optional 1.2-unit rise: 8 units up at 15%, eight at Y=4.8, 3.5 units down at 34.3%, then a 2.5-unit turning landing. The route rejoins the same deck. Its mirror on the other team is exact. The new route also links to the existing balcony and a grate to the lower passage. Spawn, the departure ramp, and ranked objectives are unchanged.
 
-## Central walkable surface by bounded height band
+## Historical central walkable surface by bounded height band (superseded)
 
 Horizontal projected walkable area in |Z| < 24, sampled on the same 0.1-unit grid with actor clearance. Overlapping but usable levels count independently. This is area, not match traffic, total paintable area, or a claim about the original game's floor proportions.
-Run `node --experimental-vm-modules scripts/measure-map3-walkable-elevation.mjs . 0.1` from the checkout to reproduce the bands.
+Run `node --experimental-vm-modules scripts/measure-map3-walkable-elevation.mjs . 0.1` from the checkout to calculate corrected bands; it does not reproduce the historical table.
 
 **Historical measurement — superseded:** the table below used the generic 0.38-WU actor radius and omitted explicitly walkable obstacle ramps. It is retained only as an audit record, not a current terrain-area result. The corrected sampler uses the production humanoid clearance and includes the island ramps. Re-run the same corrected script against both checkpoints before quoting a new comparison.
 
-| Y range (upper end excluded) | Before (WU²) | After (WU²) |
+| Historical Y range (upper end excluded) | Historical before (WU²) | Historical after (WU²) |
 | --- | ---: | ---: |
 | 0–0.6 | 2024.47 | 2024.47 |
 | 0.6–1.8 | 616.94 | 616.94 |

@@ -474,6 +474,6 @@ test('Kelpline gantry keeps a shallow safety lip on both transverse ledge edges'
     const lips=boxes.filter(row=>row[1]===trim);
     assert.equal(lips.length,2);
     assert.deepEqual(lips.map(row=>row[4]),[z0-.012,z1+.012]);
-    for(const row of lips){assert.equal(row[2],(x0+x1)/2);assert.equal(row[3],floor.y-.085);assert.ok(row[3]+row[6]/2<floor.y);assert.equal(row[5],x1-x0-.12);}
+    for(const row of lips){assert.equal(row[2],(x0+x1)/2);assert.equal(row[3],floor.y-.085);assert.ok(row[3]+row[6]/2<floor.y);assert.equal(row[5],x1-x0-.12);assert.equal(row[7],.022);}
   }
 });
