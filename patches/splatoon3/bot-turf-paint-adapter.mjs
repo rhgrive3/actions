@@ -272,11 +272,19 @@ export function adaptBotFlankEmission(rel, code, replaceOnce) {
     if(!probe||probe.physics!==G.physics||probe.weapon!==a.weapon||probe.distance!==distance)return false;
     const angle=yaw-probe.yaw;
     const delta=Math.atan2(Math.sin(angle),Math.cos(angle));
-    if(!Number.isFinite(delta)||Math.abs(delta)>.25||
-       Math.abs((pitch??probe.pitch)-probe.pitch)>.18||Math.abs(a.pos.y-probe.oy)>.4)return false;
+    const nextPitch=pitch??probe.pitch, pitchDelta=nextPitch-probe.pitch;
+    if(!Number.isFinite(delta)||!Number.isFinite(pitchDelta)||Math.abs(delta)>.25||
+       Math.abs(pitchDelta)>.18||Math.abs(a.pos.y-probe.oy)>.4)return false;
     if(!probe.from||!probe.to)return Math.hypot(a.pos.x-probe.ox,a.pos.z-probe.oz)<4;
     const c=Math.cos(delta),s=Math.sin(delta);
-    const set=(out,v)=>out.set(a.pos.x+v[0]*c+v[2]*s,a.pos.y+v[1],a.pos.z+v[2]*c-v[0]*s);
+    const forwardX=Math.sin(probe.yaw),forwardZ=Math.cos(probe.yaw);
+    // Estimate the vertical displacement at each old segment endpoint from
+    // the change in aim slope. This is only a retry hint, not a new ballistic
+    // forecast: a cleared segment permits emergence, never ink payment.
+    const slopeDelta=Math.tan(nextPitch)-Math.tan(probe.pitch);
+    if(!Number.isFinite(slopeDelta))return false;
+    const set=(out,v)=>out.set(a.pos.x+v[0]*c+v[2]*s,
+      a.pos.y+v[1]+(v[0]*forwardX+v[2]*forwardZ)*slopeDelta,a.pos.z+v[2]*c-v[0]*s);
     set(_flankPrev,probe.from);set(_flankDir,probe.to);
     return this.inkFlight.world(_flankPrev,_flankDir,probe.radius,_flankHit).hit;
   }

@@ -1932,6 +1932,35 @@ test('composed shooter turns actual shots into new turf on either flank without 
 });
 
 
+test('flank retry rechecks pitch against real terrain without authorizing a shot', async () => {
+  const { makeBotSpecialFixture } = await import('./bot-special-fixture.mjs');
+  const f = await makeBotSpecialFixture();
+  const { G } = f;
+  const actor = f.make(f.WEAPONS.shooter.special, 0, [0, 0, 0], 'shooter');
+  const distance = 4, radius = .03;
+  for (const yaw of [0, Math.PI / 2]) {
+    const sideways = yaw !== 0;
+    for (const wall of [.5, 2]) {
+      G.level = new f.Level({ bounds: { minX: -25, maxX: 25, minZ: -15, maxZ: 45 },
+        spawnPads: [[-20, 0, -10], [20, 0, 40]], spawnBarrier: 0, half: [],
+        single: [{ kind: 'box', min: [-25, -1, -15], max: [25, 0, 45] },
+          { kind: 'box', min: sideways ? [1.75, 0, -2] : [-2, 0, 1.75],
+            max: sideways ? [2.25, wall, 2] : [2, wall, 2.25] }] });
+      G.physics = new f.Physics(G.level);
+      const probe = { physics:G.physics, weapon:actor.weapon, distance, yaw, pitch:0,
+        ox:0, oy:0, oz:0, radius, from:sideways ? [1.4,.42,0] : [0,.42,1.4],
+        to:sideways ? [2.6,.42,0] : [0,.42,2.6] };
+      const blocked = pitch => G.projectiles.botFlankRetryStillBlocked(actor,distance,yaw,pitch,probe);
+      const ink = actor.ink, rounds = f.rounds.length;
+      assert.equal(blocked(0),true,'unchanged low ray is blocked');
+      assert.equal(blocked(-.10),true,'lowering aim cannot clear the wall');
+      assert.equal(blocked(.10),wall === 2,'raised aim clears only the low wall');
+      assert.equal(actor.ink,ink,'retry hint never spends ink');
+      assert.equal(f.rounds.length,rounds,'retry hint never emits a projectile');
+    }
+  }
+});
+
 test('actual Actor admission consumes the pending flank pop-out marker', async () => {
   const { makeBotSpecialFixture, STEP } = await import('./bot-special-fixture.mjs');
   const f = await makeBotSpecialFixture();
