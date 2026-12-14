@@ -939,6 +939,13 @@ function flankMuzzlePreviewClear(brain, G, actor, distance, yaw, pitch) {
   }
   if (typeof form === 'string' && form !== 'kid') return true;
   const popped = brain.t < (brain._turfFlankPopoutUntil ?? -Infinity);
+  // A real Actor can already be in kid form while the emergence/weapon
+  // windup is still pending. Its previous-frame Character muzzle can be
+  // lower than the muzzle used at actual admission. Do not cancel a
+  // requested pop-out from this speculative pre-movement pose: Actor's
+  // current-tag payment gate is the authoritative owner and records any
+  // rejected lane. The final eye-ray and demand checks still run every tick.
+  if (popped && actor.form === 'kid' && Number.isFinite(actor.kidT)) return true;
   const probe = popped ? {} : undefined;
   const clear = G.projectiles?.botFlankHeadClear?.(actor, distance, probe) !== false;
   // The paint decision can withdraw fire before Actor's payment gate runs.

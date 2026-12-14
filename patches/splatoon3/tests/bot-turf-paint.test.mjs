@@ -1797,6 +1797,16 @@ test('side-only turf demand follows the actual sweep, honors priorities and expi
   assert.equal(a.intent.fire, true);
   assert.equal(muzzleChecks, 0, 'submerged decisions skip the muzzle forecast until emergence');
   a.character.form = 'kid';
+  // A real actor has already left squid form, but its gun pose may still be
+  // transitioning. The pre-movement preview must not veto its admission.
+  a.form = 'kid'; a.kidT = 0;
+  assert.equal(decide(), true, 'pending real Actor admission owns the muzzle decision');
+  assert.equal(muzzleChecks, 0, 'do not reject the transitional pose');
+  a.intent.fire = true;
+  botValidateFlankShot(b,G,a);
+  assert.equal(a.intent.fire, true, 'final eye-ray remains valid until the real payment gate');
+  assert.equal(muzzleChecks, 0);
+  delete a.form; delete a.kidT;
   assert.equal(decide(), false, 'reject blocked actual humanoid muzzle before interrupting travel');
   assert.equal(muzzleChecks, 1);
   a.character.form = 'swim';
@@ -1893,8 +1903,15 @@ test('composed shooter turns actual shots into new turf on either flank without 
     }
     const before = paint.counts[0];
     let sawSwimPose = false;
+    const trace = {tagged:0, fireIntent:0, kid:0, retries:0, firstPending:0, swimPending:0};
     for (let i = 0; i < 90; i++) {
       brain.update(STEP);
+      if (brain._turfFlankEmitT === brain.t) trace.tagged++;
+      if (actor.intent.fire) trace.fireIntent++;
+      if (actor.form === 'kid') trace.kid++;
+      if (brain._turfFlankRetryAt > brain.t) trace.retries++;
+      if (actor.weaponRunner.s3ShooterPendingFirst) trace.firstPending++;
+      if (actor.weaponRunner.s3SwimFireQueued) trace.swimPending++;
       if (realCharacter) stabilizeBotForm(actor, STEP, !!brain._nativeTraversalHandled, G);
       G.time += STEP;
       actor.update(STEP);
@@ -1907,7 +1924,7 @@ test('composed shooter turns actual shots into new turf on either flank without 
       assert.equal(shots.length, 0);
       assert.ok(actor.pos.z > 14, JSON.stringify({side,distance,wall,z:actor.pos.z,form:actor.form,ink:actor.ink}));
     } else {
-      assert.ok(shots.length > 0, `clear flank or cleared wall end must be painted: wall=${wall}, end=${wallEnd}`);
+      assert.ok(shots.length > 0, `clear flank or cleared wall end must be painted: wall=${wall}, end=${wallEnd}, trace=${JSON.stringify(trace)}`);
       assert.ok(shots.every(s => side * s.yaw > 0.2 && side * s.trajectory > 0.2));
       assert.ok(paint.counts[0] > before && actor.stats.turf > 0);
     }
