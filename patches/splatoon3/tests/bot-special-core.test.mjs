@@ -200,3 +200,39 @@ test('special context ignores a target perception has lost and never reads its l
   f.brain.seeTimer = 1.2;
   assert.equal(f.ctx().enemy, f.enemy, 'confirmed sighting is recognized');
 });
+
+test('special movement caches separate swim and walk probes on the same grate, in both directions', () => {
+  for (const mode of ['toward', 'follow', 'strafe', 'strafeDry']) {
+    const f = setup();
+    f.world.time = 1;
+    let rays = 0, floors = 0;
+    f.world.physics.raycast = (_o, _d, _len, out, skip) => {
+      assert.equal(skip, true); rays++; out.hit = false; // grate over a drop
+    };
+    f.world.level.groundHeight = () => { floors++; return 0; };
+    const probe = (squid, form = 'kid', special = 'trizooka') => {
+      f.actor.form = form;
+      f.actor.weapon.special = special;
+      f.intent.squid = squid;
+      f.intent.move.set(0, 0, 1);
+      const ctx = f.ctx();
+      captureNav(ctx);
+      ctx.move.set(0, 0, 0);
+      if (mode === 'toward') return ctx.moveToward(f.enemy.pos);
+      if (mode === 'follow') return followNav(ctx);
+      return strafe(ctx, f.enemy.pos, 1, mode === 'strafeDry' ? { key: 'dry', safePath: ctx.safePath } : null);
+    };
+    assert.equal(probe(true), false, mode);
+    assert.equal(probe(false), true, mode + ' walk fallback must recheck ground');
+    const atWalk = floors;
+    assert.ok(atWalk > 0);
+    assert.equal(probe(false), true);
+    assert.equal(floors, atWalk, 'unchanged policy still hits cache');
+    assert.equal(probe(true), false, mode + ' cannot reuse walk path while swimming');
+    assert.equal(probe(false), true);
+    assert.equal(probe(false, 'squid'), false, 'actual squid still drops through');
+    assert.equal(probe(true, 'kid', 'crabTank'), true, 'tank roll stays supported');
+    assert.equal(probe(false, 'kid', 'krakenRoyale'), false, 'Kraken always skips grates');
+    assert.ok(rays > 0);
+  }
+});

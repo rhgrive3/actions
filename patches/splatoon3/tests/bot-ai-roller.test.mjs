@@ -741,16 +741,20 @@ test('Splat Roller (normal) combat protects 1-shot zone from dodge jump/retreat,
   });
   assert.equal(bufActor.intent.fire, true, 'pre-buffers follow-up horizontal flick in combat');
 
-  // 3. Mid-range (10m, !aimed, bombCd=0) -> throws curling bomb; when bombCd > 0 -> squid approach with _s3BotFormIntentBypass
+  // 3. Mid-range curling throw requires settled aim; a cooldown preserves squid approach.
   const curlActor = makeActor({
     groundTeam: 1,
     weapon: Object.freeze({ id: 'roller', sourceMainActor: 'WeaponRollerNormal', range: 11.8, sub: 'curling' }),
   });
   const curlBrain = { react: 0, strafeS: 0.5, bombCd: 0 };
   applyRollerCombat(curlBrain, G, curlActor, 1 / 60, move, {
-    dist: 10.0, dx: 0, dz: 10.0, dy: 0, enemyVisible: true, aimed: false, off: 0.35, inkFrac: 0.85,
+    dist: 12.0, dx: 0, dz: 12.0, dy: 0, enemyVisible: true, aimed: false, off: 0.35, inkFrac: 0.85,
   });
-  assert.equal(curlActor.intent.sub, true, 'throws curling bomb at mid-range when not aimed');
+  assert.equal(curlActor.intent.sub, false, 'never throws Curling while unaligned');
+  applyRollerCombat(curlBrain, G, curlActor, 1 / 60, move, {
+    dist: 12.0, dx: 0, dz: 12.0, dy: 0, enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.85,
+  });
+  assert.equal(curlActor.intent.sub, true, 'throws Curling when aligned and beyond main attack reach');
 
   const approachActor = makeActor({
     groundTeam: 1,

@@ -1,11 +1,11 @@
 import * as THREE from 'three';
 import { SUB, SPECIALS } from '../../../src/config.js';
-import { captureNav, followNav, strafe, recentSighting } from './bot-special-movement.mjs';
+import { captureNav, followNav, strafe, noteSighting, recentSighting, skipsSpecialGrates } from './bot-special-movement.mjs';
 import { specialDeviceFlight } from './special-device-flight.mjs';
 import { fidelityThrowVelocity } from './sub-special-fidelity.mjs';
 import { STORM_FLY_GRAVITY, STORM_FLY_AIR_RESIST } from './kit-subs.mjs';
 import { TACTICOOLER_SOURCE } from './support-cooler.mjs';
-import { bigBubblerDomes, bigBubblerRemoteDomes } from './kit-big-bubbler.mjs';
+import { BIG_BUBBLER_CALIBRATION, bigBubblerDomes, bigBubblerRemoteDomes } from './kit-big-bubbler.mjs';
 
 // INKWAVE decisions, not Nintendo AI or source-measured engagement distances.
 // Each action still goes through Actor's ordinary special and throw inputs.
@@ -207,7 +207,7 @@ function covered(ctx, point) {
   }
   return false;
 }
-function choosePoint(ctx, active, noOffset = false) {
+function choosePoint(ctx, active, noOffset = false, turfHint = false) {
   const { actor, special, enemy, distance, visible, brain } = ctx;
   const goal = goalPoint(ctx), allies = localAllies(ctx);
   const seen = visible && finitePoint(enemy?.pos) ? enemy.pos : null;
@@ -220,13 +220,17 @@ function choosePoint(ctx, active, noOffset = false) {
     const ownDrink = actor.s3?.drink && actor.s3.drinkUntil > ctx.world.time + 4;
     const soloPush = !ownDrink && (seen ? distance >= 8 && distance <= 32 :
       !atSpawn && goalDistance >= 8 && goalDistance <= 32);
-    if (!active && ((!mate && !soloPush) || seen && distance < 6)) return null;
+    const pencilRecovery = turfHint && actor.weapon?.id === 's3-charger-pencil' && !seen && !ownDrink && !atSpawn && !actor.weaponRunner?.charging && !(actor.weaponRunner?.catalogState?.rounds > 0);
+    if (!active && ((!mate && !soloPush && !pencilRecovery) || seen && distance < 6)) return null;
     point = toward(ctx, mate?.pos || goal || actor.pos, 2.5);
   } else if (special === 'bubbler') {
     if (!active && (seen ? distance < 4 || distance > 26 :
       atSpawn || !allies.length || goalDistance > 22 || brain?.mode === 'refill')) return null;
     if (!seen && !goal) return null;
-    point = (seen && distance < 10) ? actor.pos.clone() : toward(ctx, goal || allies[0]?.pos || actor.pos, 1.5);
+    // At close range keep the current facing. The dome is placed ahead
+    // of the owner, so aiming at the feet would instead snap yaw to zero.
+    const anchor = seen && distance < 10 ? actor.pos : (goal || allies[0]?.pos || actor.pos);
+    point = toward(ctx, anchor, BIG_BUBBLER_CALIBRATION.deployDistance);
   } else if (special === 'waveBreaker') {
     if (!active && (seen ? distance < 5 || distance > 23 || ctx.height > 2.7 || ctx.height < -5 :
       atSpawn || !allies.length || goalDistance > 16)) return null;
@@ -324,11 +328,14 @@ function flightTimeToDistance({ vel, airResist = 0 }, distance) {
   const rate = -60 * Math.log(1 - airResist), left = 1 - distance * rate / h;
   return left > 0 ? -Math.log(left) / rate : Infinity;
 }
+const BUBBLER_AIM = { height: 1.1 };
+function aimSupportPoint(ctx, point) {
+  ctx.aimAt(point, ctx.special === 'bubbler' ? BUBBLER_AIM : undefined);
+}
 function aimPlan(ctx, point) {
-  ctx.aimAt(point);
+  aimSupportPoint(ctx, point);
   if (!Number.isFinite(ctx.wantYaw) || !Number.isFinite(ctx.wantPitch)) return false;
   if (ctx.special === 'bubbler') {
-    ctx.aimAt(point, { height: 1.1 });
     if (ctx.safePath && !ctx.safePath(point, 3)) return false;
     _aimFrom.copy(ctx.actor.pos); _aimFrom.y += 1.1;
     _aimTo.copy(point); _aimTo.y += .2;
@@ -380,7 +387,7 @@ function aimPlan(ctx, point) {
   return true;
 }
 
-export function driveSupportSpecial(ctx) {
+export function driveSupportSpecial(ctx, turfHint = false) {
   if (!IDS.has(ctx.special)) return false;
   captureNav(ctx);
   const { actor, intent, state, memory } = ctx;
@@ -388,6 +395,10 @@ export function driveSupportSpecial(ctx) {
     if (memory) { memory.holding = false; memory.holdTime = 0; memory.activeHoldElapsed = 0; memory.fallbackStarted = false; memory.fallbackElapsed = 0; }
     return false;
   }
+  // The four ranged support plans consult recentSighting after a target
+  // disappears. Tick this on hidden frames too, before any aim/hold return.
+  if (ctx.special === 'storm' || ctx.special === 'tripleInkstrike' ||
+      ctx.special === 'superChump' || ctx.special === 'splattercolorScreen') noteSighting(ctx);
   if (memory.activeState !== state) {
     memory.activeState = state;
     memory.holding = false;
@@ -443,7 +454,7 @@ export function driveSupportSpecial(ctx) {
     return true;
   }
   if (!pending && (!memory.point || memory.shot !== shot || memory.supportClock >= (memory.replanAt || 0))) {
-    memory.point = choosePoint(ctx, !!state);
+    memory.point = choosePoint(ctx, !!state, false, turfHint);
     memory.shot = shot; memory.replanAt = memory.supportClock + .25;
     memory.centerFallbackTried = false;
   }
@@ -466,7 +477,8 @@ export function driveSupportSpecial(ctx) {
   const vy = av && Number.isFinite(av.y) ? av.y : 0;
   const vz = av && Number.isFinite(av.z) ? av.z : 0;
   const checkVel = ctx.special !== 'waveBreaker' && ctx.special !== 'tacticooler';
-  const needAimPlan = !ac || ac.point !== point || ac.special !== ctx.special ||
+  const skipGrates = skipsSpecialGrates(ctx);
+  const needAimPlan = !ac || ac.skipGrates !== skipGrates || ac.point !== point || ac.special !== ctx.special ||
     ac.px !== point.x || ac.py !== point.y || ac.pz !== point.z ||
     (ap.x - ac.ax) * (ap.x - ac.ax) + (ap.y - ac.ay) * (ap.y - ac.ay) + (ap.z - ac.az) * (ap.z - ac.az) > 0.16 ||
     (checkVel && (vx - ac.vx) * (vx - ac.vx) + (vy - ac.vy) * (vy - ac.vy) + (vz - ac.vz) * (vz - ac.vz) > 0.25) ||
@@ -484,7 +496,7 @@ export function driveSupportSpecial(ctx) {
       }
     }
     if (!ac) ac = memory.aimCache = { point: null, special: '', px: 0, py: 0, pz: 0, ax: 0, ay: 0, az: 0, vx: 0, vy: 0, vz: 0, at: 0, ok: false, wantPitch: 0 };
-    ac.point = point; ac.special = ctx.special;
+    ac.point = point; ac.special = ctx.special; ac.skipGrates = skipGrates;
     ac.px = point.x; ac.py = point.y; ac.pz = point.z;
     ac.ax = ap.x; ac.ay = ap.y; ac.az = ap.z;
     ac.vx = vx; ac.vy = vy; ac.vz = vz;
@@ -494,7 +506,7 @@ export function driveSupportSpecial(ctx) {
   } else {
     aimOk = ac.ok;
     if (aimOk) {
-      ctx.aimAt(point);
+      aimSupportPoint(ctx, point);
       if (ctx.special !== 'bubbler' && ctx.special !== 'superChump') ctx.wantPitch = ac.wantPitch;
     }
   }

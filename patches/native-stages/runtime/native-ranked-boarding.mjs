@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import {nativeTowerBoarding} from './native-tower-boarding.mjs';
 import {nativeSourceFootSupported} from './native-bot-support.mjs';
 import {nativeApproachEdgeAllowed} from './native-bots.mjs';
+import {botSafeRankedFire, botHasLoadedPencilRounds} from '../../splatoon3/runtime/bot-turf-paint.mjs';
 const _boardDir=new THREE.Vector3(),_boardPoint=new THREE.Vector3(),_boardOrigin=new THREE.Vector3(),_boardDown=new THREE.Vector3(0,-1,0),_boardAim=new THREE.Vector3();
 
 /** Use the source-screened static supports already selected with the vehicle
@@ -55,7 +56,10 @@ export function updateNativeTowerBoarding(brain,G,engine,dt){
   const hit=G.physics.raycast(_boardOrigin.set(point.x,a.pos.y+.2,point.z),_boardDown,.5);
   if(!hit.hit||hit.face<0){brain._nativeTowerBoarding=null;brain.repath=0;return false;}
   const aim=_boardAim.copy(hit.point).sub(a.pos);aim.y-=1.05;a.aimYaw=brain.aimYaw=Math.atan2(aim.x,aim.z);a.aimPitch=brain.aimPitch=Math.atan2(aim.y,Math.hypot(aim.x,aim.z));a.aimPoint.copy(hit.point);
-  it.fire=a.ink>15&&!a.weaponRunner?.s3ShooterCancelMain;return true;
+  if(!a.weaponRunner?.s3ShooterCancelMain&&(a.ink>15||botHasLoadedPencilRounds(a))) {
+   botSafeRankedFire(brain,a,dt,a.ink/100,it.move);
+  } else brain._rankedSafePrevFire=false;
+  return true;
  }
  it.move.copy(end).sub(a.pos).setY(0);if(it.move.length()<.1)it.move.set(0,0,0);else it.move.normalize();
  it.jump=p.jumping&&state.seconds<1.1;brain.mode='ranked';

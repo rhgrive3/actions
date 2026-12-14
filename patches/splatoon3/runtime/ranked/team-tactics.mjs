@@ -1,3 +1,4 @@
+import { getNavTopologyCache } from './nav-reachability.mjs';
 import { botRawWeaponFamily } from '../bot-turf-paint.mjs';
 import { getZonesPlan, getTowerPlan } from './team-tactics-zones-tower.mjs';
 import { getRainmakerPlan, getClamsPlan, revalidateClamPassGoal } from './team-tactics-rainmaker-clams.mjs';
@@ -107,11 +108,16 @@ function buildNavCache(nav) {
   const validIds = Array.isArray(nav.validIds) && nav.validIds.length
     ? nav.validIds
     : nav.nodes.map((_, idx) => idx);
+  const topology = getNavTopologyCache(nav);
+  // Position-only fixtures and single-node graphs have no connected circuit.
+  // Real tactical destinations stay on the returnable graph, before thinning.
+  const mainMask = topology.mainSccCount > 1 ? topology.mainSccMask : null;
   const buckets = new Map();
   const cellSize = 2.5;
 
   for (let i = 0; i < validIds.length; i++) {
     const id = validIds[i];
+    if (mainMask && mainMask[id] !== 1) continue;
     const n = nav.nodes[id];
     if (!n || (n.zone !== undefined && n.zone >= 0)) continue;
     if (!Number.isFinite(n.x) || !Number.isFinite(n.y) || !Number.isFinite(n.z)) continue;
@@ -263,7 +269,7 @@ function buildNavCache(nav) {
       if (!p) return null;
       if (typeof nav.nearest === 'function') {
         const id = nav.nearest(p, 1.5);
-        if (id >= 0 && nav.nodes[id]) {
+        if (id >= 0 && nav.nodes[id] && (!mainMask || mainMask[id] === 1)) {
           const n = nav.nodes[id];
           if (n.zone === undefined || n.zone < 0) return [n.x, n.y, n.z];
         }
@@ -614,6 +620,46 @@ function recomputeTeamCache(cache, engine, frame, G, allies, allAllies, team, en
     });
   }
 
+  cache.brakePending = false;
+  if (engine.mode === 'clams') {
+    for (const [from, { goal }] of cache.assignmentsById) {
+      if (!goal?.pass || goal.passTo == null) continue;
+      const receiver = cache.assignmentsById.get(goal.passTo);
+      if (receiver && !receiver.incoming) receiver.incoming = { from, goal };
+    }
+    // One collection cycle can be spent braking a moving Bot with seven
+    // clams. This is NOT a throw goal. Only a subsequent plan may select the
+    // now-stationary teammate through the normal pass checks.
+    if (!plan.focusMode && typeof frame?.blocked === 'function') {
+      const inv = state?.inventories;
+      for (const receiver of allies) {
+        const id = actorId(receiver), entry = cache.assignmentsById.get(id);
+        const action = entry?.goal?.action;
+        if (entry?.incoming || (action !== 'collect' && action !== 'carry')
+            || inv?.[id]?.small !== 7 || inv[id].power || receiver.bot?.a !== receiver
+            || receiver.isLocal || receiver.remote || !receiver.grounded || receiver.groundTeam !== 1
+            || !(Math.hypot(receiver.vel?.x, receiver.vel?.z) > 0.6)) continue;
+        let best = Infinity;
+        for (const donor of allies) {
+          const from = actorId(donor), source = cache.assignmentsById.get(from);
+          if (source?.goal?.action !== 'collect' || source.role === ROLES.ANCHOR_DEFEND
+              || source.offered || donor.bot?.a !== donor || donor.isLocal || donor.remote
+              || !(inv[from]?.small >= 1 && inv[from].small <= 3) || inv[from].power) continue;
+          const a = donor.pos, b = receiver.pos;
+          if (!a || !b) continue;
+          const d = Math.hypot(a.x - b.x, a.z - b.z);
+          if (d >= 4 && d <= 8 && d < best) {
+            entry.incoming = { from, brakeOnly: true };
+            best = d;
+          }
+        }
+        if (entry.incoming) {
+          cache.brakePending = true;
+          cache.assignmentsById.get(entry.incoming.from).offered = true;
+        }
+      }
+    }
+  }
   cache.lastEvalTime = nowT;
   cache.sig = sig;
   cache.focusMode = Boolean(plan.focusMode);
@@ -683,6 +729,7 @@ export function resolveRankedTeamGoal(brain, baseGoal, engine, frame, G) {
   let botMask = 0;
   let aliveCount = 0;
   let botCount = 0;
+  let rosterBotCount = 0;
   let enemyMask = 0;
   let enemyCount = 0;
   const enemyTeam = 1 - team;
@@ -690,20 +737,25 @@ export function resolveRankedTeamGoal(brain, baseGoal, engine, frame, G) {
   const canUseMask = actorsList.length <= 31;
   for (let i = 0; i < actorsList.length; i++) {
     const a = actorsList[i];
-    if (!a || !a.alive) continue;
+    if (!a) continue;
     if (a.team === team) {
+      const isBot = a === actor || a.bot || (a.bot === undefined && a.isLocal !== true && a.isBot !== false);
+      if (isBot) rosterBotCount++;
+      if (!a.alive) continue;
       aliveCount++;
       if (canUseMask) aliveMask |= (1 << i);
-      if (a === actor || a.bot || (a.bot === undefined && a.isLocal !== true && a.isBot !== false)) {
+      if (isBot) {
         botCount++;
         if (canUseMask) botMask |= (1 << i);
       }
-    } else if (a.team === enemyTeam) {
+    } else if (a.alive && a.team === enemyTeam) {
       enemyCount++;
       if (canUseMask) enemyMask |= (1 << i);
     }
   }
-  if (botCount < 2) return clearBrainRole(brain);
+  // Solo and two-bot setups keep standalone fallback; a temporarily depleted
+  // squad still needs a solo tactical plan from the same objective owner.
+  if (botCount === 0 || (botCount < 2 && rosterBotCount < 3)) return clearBrainRole(brain);
 
   const tickRev = Number.isFinite(engine.revision) ? engine.revision : 0;
   // Same simulation tick & roster (requires monotonic clock, non-follower, <=31 actors)
@@ -756,8 +808,14 @@ export function resolveRankedTeamGoal(brain, baseGoal, engine, frame, G) {
     const sigChanged = !cache.sig || cache.sig.key !== sig.key;
     const timerExpired = (nowT - cache.lastEvalTime) >= CACHE_INTERVAL_S;
 
-    if (!cache.valid || sigChanged || timerExpired) {
-      const reason = sigChanged ? classifySwitchReason(cache.sig, sig) : 'timer';
+    // An actual swim stop may land just after the periodic 0.30s plan.
+    // Re-evaluate once on crossing the native readiness gate, not a second
+    // full cycle later. Recompute consumes the offer; no per-frame replan.
+    const brakeReady = cache.brakePending && allies.some(a =>
+      cache.assignmentsById.get(actorId(a))?.incoming?.brakeOnly &&
+      Math.hypot(a.vel?.x, a.vel?.z) <= 0.6);
+    if (!cache.valid || sigChanged || timerExpired || brakeReady) {
+      const reason = sigChanged ? classifySwitchReason(cache.sig, sig) : brakeReady ? 'brake-ready' : 'timer';
       const ok = recomputeTeamCache(cache, engine, frame, G, allies, allAllies, team, enemyAliveCount, sig, reason, nowT, actor, baseGoal);
       if (!ok) return clearBrainRole(brain);
     }
@@ -792,6 +850,7 @@ export function resolveRankedTeamGoal(brain, baseGoal, engine, frame, G) {
   return {
     goal: resolvedGoal,
     role: entry.role,
+    incoming: entry.incoming,
     focusMode: entry.focusMode,
     duelMaxDist: entry.duelMaxDist,
     suppressAdvanceDuel: entry.suppressAdvanceDuel,

@@ -2,6 +2,57 @@ import * as THREE from 'three';
 import { G } from '../../src/core/ctx.js';
 import { PLAYER } from '../../src/config.js';
 import { Hit } from '../../src/game/physics.js';
+import { getNavTopologyCache } from '../splatoon3/runtime/ranked/nav-reachability.mjs';
+
+// nearest() returns from the first occupied ring. Under a deck that can be
+// the bot's own floor even when a sample on the remembered floor is one cell
+// away. Correct only the remembered goal, never the start or graph edges.
+export function lastSeenFloorGoal(nav, start, goal, pos, team, maxUp, acceptEdge = null) {
+  const n = nav.nodes?.[goal];
+  if (start < 0 || !nav.nodes[start] || !n || !nav.cells || !(nav.step > 0) ||
+      Math.abs(n.y - pos.y) <= 0.5) return goal;
+  const { mainSccMask, mainSccCount } = getNavTopologyCache(nav);
+  if (!mainSccCount) return goal;
+  const restrictMain = !!mainSccMask[start];
+  // The fallback endpoint must itself count as arrival. Keep the normal
+  // upper bound and leave team restrictions and traversal to the same A*.
+  const ix = Math.round((pos.x - nav.x0) / nav.step);
+  const iz = Math.round((pos.z - nav.z0) / nav.step);
+  const radius = Math.min(3, Math.ceil(2.2 / nav.step));
+  let best = -1, score = Infinity;
+  // Team and weapon permissions can further restrict the static largest SCC.
+  // Traverse once; the caller still owns the single actual A* route.
+  const reachable = new Uint8Array(nav.nodes.length);
+  if (reachable) {
+    const queue = [start]; reachable[start] = 1;
+    for (let i = 0; i < queue.length; i++) {
+      for (const e of nav.nodes[queue[i]].nb) {
+        const next = nav.nodes[e.to];
+        if (!next || !nav.valid[e.to] || reachable[e.to] || (next.zone >= 0 && next.zone !== team) || (acceptEdge && !acceptEdge(e))) continue;
+        reachable[e.to] = 1; queue.push(e.to);
+      }
+    }
+  }
+  for (let z = Math.max(0, iz - radius); z <= Math.min(iz + radius, nav.nz - 1); z++) {
+    for (let x = Math.max(0, ix - radius); x <= Math.min(ix + radius, nav.nx - 1); x++) {
+      const cell = nav.cells[z * nav.nx + x];
+      if (!cell) continue;
+      for (const id of cell) {
+        if ((restrictMain && !mainSccMask[id]) || (reachable && !reachable[id]) || !nav.valid[id]) continue;
+        const candidate = nav.nodes[id];
+        if (candidate.zone >= 0 && candidate.zone !== team) continue;
+        const dy = candidate.y - pos.y;
+        const d2 = (candidate.x - pos.x) ** 2 + (candidate.z - pos.z) ** 2;
+        if (dy > maxUp || Math.abs(dy) > 0.5 || d2 >= 2.2 ** 2) continue;
+        const cost = d2 + (dy * 2.5) ** 2;
+        if (cost < score) { best = id; score = cost; }
+      }
+    }
+  }
+  // An airborne sighting may retain its original approach, but never take a
+  // main-component start into a sink or return a weapon-inaccessible route.
+  return best >= 0 ? best : (reachable[goal] && (!restrictMain || mainSccMask[goal])) ? goal : -1;
+}
 
 // All policy durations/distances are INKWAVE tuning, not measured Nintendo AI.
 export function rememberBotGoalFailure(brain, nav, id) {

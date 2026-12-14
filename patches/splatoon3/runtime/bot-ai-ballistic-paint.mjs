@@ -15,7 +15,6 @@
 import { getWeaponTurfOverride } from './bot-ai-weapon-turf-overrides.mjs';
 
 const _trackBProfileCache = new WeakMap();
-const _trackBAimOut = { wantYaw: NaN, wantPitch: NaN };
 
 function clampVal(v, lo, hi) {
   return v < lo ? lo : v > hi ? hi : v;
@@ -233,18 +232,19 @@ export function applyShooterTurfPaint(brain, G, actor, dt, move, wantMove, baseY
   if (profile.isBurstShooter) {
     // L3 / H3: trigger clean rising edge immediately when ready between 3-round bursts
     const wantBurst = Boolean(validated && ctx?.wantPaintNow && inkFrac > minInk);
-    if (!wantBurst) {
-      it.fire = false;
-      return null;
-    }
-    const pending = !!wr?.catalogState?.pending;
+    // Only a committed burst or a fresh trigger owns kid form. A completed
+    // burst's cooldown is available for swimming, even with a paint lane.
+    const inBurst = (wr?.catalogState?.burst || 0) > 0;
+    // After swimming, Actor buffers the first press through its emerge delay.
+    // Do not pulse a second trigger or dive again before the runner sees it.
+    const pending = !!wr?.catalogState?.pending || (wantBurst && actor.fireBuffer > 0);
     const cd = wr?.cooldown || 0;
     const prevFire = !!actor._prevIntent?.fire;
-    if (!pending && cd <= 1e-6 && !prevFire) {
-      it.fire = true;
+    const trigger = wantBurst && !inBurst && !pending && cd <= 1e-6 && !prevFire;
+    it.fire = trigger;
+    if (inBurst || pending || trigger) {
       it.squid = false;
-    } else {
-      it.fire = false;
+      if (ctx && !Object.isFrozen(ctx)) ctx.holdKid = true;
     }
     return null;
   }
@@ -349,107 +349,4 @@ export function applyDualiesTurfPaint(brain, G, actor, dt, move, wantMove, baseY
     it.fire = true;
   }
   return null;
-}
-
-/**
- * Track B Slosher paint handler (6 weapons), 9-arg Track A contract.
- * - High-cost ink hysteresis (0.12 Tri .. 0.24 Explosher) with squid-refill recovery
- * - Dread Wringer (WeaponSlosherDouble): 8F delayed 2nd-wave V-split yaw kick (±12 deg)
- * - Tri-Slosher / Bloblobber / Dread Wringer mid-swing sweep unlocked via profile.allowMidSwingSweep
- */
-export function applySlosherTurfPaint(brain, G, actor, dt, move, wantMove, baseYaw, inkFrac, ctx) {
-  const it = actor.intent;
-  const wr = actor.weaponRunner;
-  const profile = ctx?.profile;
-  const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 0;
-  const forceLatch = ctx?.forcePaintLatch === true;
-  const validated = forceLatch || brain._turfPaintValidated === true;
-  const minInk = Number.isFinite(profile?.minPaintInk) ? profile.minPaintInk : 0.10;
-
-  if (!profile?.isTrackBCatalog) {
-    if (validated && ctx?.wantPaintNow && (wr?.cooldown || 0) <= 1e-6) {
-      it.fire = true;
-    }
-    return null;
-  }
-
-  // Dread Wringer (WeaponSlosherDouble) 8F (0.133s) delayed 2nd-wave V-split yaw kick
-  let aimOut = null;
-  if (profile.isMoprin) {
-    const cd = wr?.cooldown || 0;
-    const prevCd = brain._moprinPrevCd || 0;
-    if (cd > 0.10 && prevCd <= 0.05) {
-      brain._moprinWaveT = 0.15;
-      brain._moprinKickSign = -(brain._moprinKickSign || 1);
-    }
-    brain._moprinPrevCd = cd;
-    if ((brain._moprinWaveT || 0) > 0) {
-      brain._moprinWaveT = Math.max(0, brain._moprinWaveT - safeDt);
-      if (ctx?.preserveAim !== true && Number.isFinite(ctx?.currentWantYaw)) {
-        _trackBAimOut.wantYaw = ctx.currentWantYaw + (brain._moprinKickSign || 1) * 0.21;
-        _trackBAimOut.wantPitch = Number.isFinite(ctx.currentWantPitch) ? ctx.currentWantPitch : profile.pitch;
-        aimOut = _trackBAimOut;
-      }
-    }
-  }
-
-  // Standard Slosher (WeaponSlosherStrong) inter-swing 3-lane sector stepping:
-  // Because WeaponSlosherStrong has no mid-swing aim follow (NG-C4) and lockDamp=0.35 damps
-  // continuous sine sweep during its 29F cooldown, step aim between swings across [-1, 0, +1]
-  // lanes (±0.34 rad) so consecutive swings coat fresh turf instead of stacking overlap.
-  if (profile.isBucketStrong) {
-    const cd = wr?.cooldown || 0;
-    const prevCd = brain._slosherPrevCd || 0;
-    if (cd > 0.10 && prevCd <= 0.05) {
-      brain._slosherSectorIdx = ((brain._slosherSectorIdx || 0) + 1) % 4;
-    }
-    brain._slosherPrevCd = cd;
-    if (ctx?.preserveAim !== true && Number.isFinite(baseYaw)) {
-      const lanePattern = brain._slosherSectorIdx === 1 ? 1 : (brain._slosherSectorIdx === 3 ? -1 : 0);
-      const flankBias = ctx?.cache?.flankBias || 0;
-      _trackBAimOut.wantYaw = baseYaw + lanePattern * 0.54 + flankBias;
-      const baseP = Number.isFinite(ctx.currentWantPitch) ? ctx.currentWantPitch : profile.pitch;
-      // Keep high-ground downward guard intact; on flat ground use +0.02 side / -0.03 center
-      // so near-feet stay inked while maximizing horizontal reach.
-      _trackBAimOut.wantPitch = (baseP > -0.03 && lanePattern === 0) ? -0.03 : baseP;
-      aimOut = _trackBAimOut;
-    }
-  }
-
-  // High-cost ink hysteresis & planned squid-refill cycle on own ink (prevents mode='refill' soft-locks
-  // by topping up quickly on own ink before hitting the 0.10 dry threshold; never locks off own ink).
-  if (minInk >= 0.15) {
-    const resumeInk = forceLatch
-      ? Math.min(0.45, minInk + 0.10)
-      : clampVal(minInk * 2.4, 0.36, 0.56);
-    if (brain._slosherRefillLatch) {
-      if (inkFrac >= resumeInk || actor.groundTeam !== 1) {
-        brain._slosherRefillLatch = false;
-      } else {
-        it.fire = false;
-        if (!brain._coolerPickupPending) {
-          it.squid = true;
-        }
-        return aimOut;
-      }
-    } else if (inkFrac < minInk) {
-      if (actor.groundTeam === 1) {
-        brain._slosherRefillLatch = true;
-        it.fire = false;
-        if (!brain._coolerPickupPending) {
-          it.squid = true;
-        }
-        return aimOut;
-      }
-      if (inkFrac < minInk * 0.65) {
-        it.fire = false;
-        return aimOut;
-      }
-    }
-  }
-
-  if (validated && ctx?.wantPaintNow && (wr?.cooldown || 0) <= 1e-6) {
-    it.fire = true;
-  }
-  return aimOut;
 }

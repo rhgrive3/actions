@@ -29,6 +29,18 @@ export const BOT_COMBAT = Object.freeze({
 const LOB_FAMILIES = new Set(['slosher']);
 // Deployables and zero-gravity Angle Shooter cannot be lobbed over cover with coverBombLift.
 const NON_COVER_SUBS = new Set(['beakon', 'inkMine', 'splashWall', 'sprinkler', 'angleShooter']);
+const ATTACK_THROW_SUBS = new Set(['bomb', 'suction', 'burst', 'curling', 'autobomb', 'fizzy', 'torpedo']);
+export function botCanRandomAttackSub(actor) {
+  const wr = actor?.weaponRunner;
+  return !!actor && specialAllowsSub(actor) && ATTACK_THROW_SUBS.has(actor.weapon?.sub || 'bomb')
+    && !actor.intent?.special && !actor.intent?.sub && !actor._prevIntent?.sub
+    && !wr?.charging && !wr?.rolling && !wr?.streaming && !wr?.aimingSub
+    && !wr?.dodge && !(wr?.lockT > 0)
+    && !wr?.catalogState?.pending && !wr?.catalogState?.canopyOpen;
+}
+export function botFrameChance(p60, dt) {
+  return Number.isFinite(dt) && dt > 0 ? -Math.expm1(Math.log1p(-Math.min(1, Math.max(0, p60))) * dt * 60) : 0;
+}
 
 export function botNoteSighting(brain, target, now) {
   if (!brain || !target?.pos) return;
@@ -93,7 +105,7 @@ export function botCoverBomb(brain, actor, dist, ink, cost, dt, random = Math.ra
   if (wr && (wr.rolling || wr.streaming || wr.aimingSub || wr.catalogState?.pending || wr.catalogState?.canopyOpen)) return 0;
   const subId = actor.weapon?.sub;
   if (subId && NON_COVER_SUBS.has(subId)) return 0;
-  if (brain.bombCd > 0 || !actor.grounded || brain.seeTimer > 0 || !brain.target) return 0;
+  if (brain.bombCd > 0 || !actor.grounded || brain.seeTimer > 1e-9 || !brain.target) return 0;
   if (!(brain.lostTimer > 0 && brain.lostTimer < BOT_COMBAT.coverBombLost)) return 0;
   if (!(dist >= BOT_COMBAT.coverBombMin && dist <= BOT_COMBAT.coverBombMax)) return 0;
   if (!Number.isFinite(ink) || !Number.isFinite(cost) || !(ink > cost + 8)) return 0;

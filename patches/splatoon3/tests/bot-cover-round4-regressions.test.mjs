@@ -2289,3 +2289,34 @@ test('cover-bomb hold timeout on a grate goes through the grate-safe cancel (no 
   assert.equal(it.squid, false); assert.equal(it.sub, true); assert.equal(it.jump, true);
 });
 
+
+test('an expired forced release cannot invalidate a later pooled ordinary cover bomb', () => {
+  const G = { projectiles: { throwVelocity: (a, speed, out) => fidelityThrowVelocity(a, "bomb", out, speed) }, physics: { segment: () => ({ hit: false }) } };
+  const actor = { alive: true, grounded: true, ground: { grate: true }, ink: 100, s3: { modifiers: { subPower: 1 } },
+    pos: makeVec(), vel: makeVec(), weapon: { sub: 'bomb', subInkCost: 70 }, weaponRunner: {} };
+  const brain = { a: actor, bombCd: 0 };
+  const snap = { hidden: true, lastSeenAge: .4, lastSeenPos: makeVec(0, 0, 11.5), occluderBlock: 1 };
+  const it = {};
+  const tick = () => evaluateCoverBombTactic(brain, G, actor, snap, it, 1 / 60);
+  assert.ok(Number.isFinite(tick()));
+  const pool = brain._coverBomb;
+  cancelCoverBombHold(brain, actor, it, 1.5);
+  assert.equal(pool.forcedRelease, true);
+  for (let i = 0; i < 13; i++) botCoverReapplySubCancel(brain, it);
+  assert.equal(brain._coverBomb, null);
+  brain.bombCd = 0;
+  actor.ground.grate = false;
+  brain.aimPitch = tick();
+  assert.ok(Number.isFinite(brain.aimPitch));
+  assert.equal(brain._coverBomb, pool);
+  brain.aimYaw = pool.yaw;
+  actor.weaponRunner.aimingSub = true;
+  assert.ok(Number.isFinite(tick()));
+  assert.equal(pool.phase, 'release');
+  assert.equal(botCoverReapplySubCancel(brain, it), false);
+  assert.equal(brain._coverBomb, pool, 'ordinary release must survive until the weapon books it');
+  assert.equal(pool.forcedRelease, false);
+  assert.equal(pool.forcedCalls, 0);
+  actor.weaponRunner.s3SubReady = { pending: true };
+  assert.equal(botCoverHoldCommittedBombAim(brain, actor), true);
+});

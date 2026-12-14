@@ -609,16 +609,17 @@ export function evaluateLobClearance(G, actor, targetPos, profile, snap, nowTick
     const uz = dz * invHd;
 
     if (profile.ballisticKind === 'airburst') {
-      // Blaster airburst: test straight burst, over-cover top burst (+0.95m), and left/right edge splash offsets
+      // Blaster airburst: approximate straight travel along the admitted aim.
       const blastR = profile.blastRadius > 0 ? profile.blastRadius : 2.2;
       const maxReach = profile.effectiveRange + blastR * 0.85;
       if (hd <= maxReach) {
         const burstDist = Math.min(hd, profile.effectiveRange);
         if (Math.abs(hd - burstDist) <= blastR * 0.85) {
-          const basePitch = Math.atan2(dy + 0.35, Math.max(burstDist, 1.0));
-          const bx = ax + ux * burstDist;
+          const basePitch = clamp(Math.atan2(dy + 0.35, Math.max(burstDist, 1.0)), -0.45, 0.85);
+          const horizontal = Math.cos(basePitch) * burstDist;
+          const bx = ax + ux * horizontal;
           const by = muzzleY + Math.sin(basePitch) * burstDist;
-          const bz = az + uz * burstDist;
+          const bz = az + uz * horizontal;
           const dBurstToTgt = Math.hypot(targetPos.x - bx, targetY - by, targetPos.z - bz);
           if (dBurstToTgt <= blastR * 0.92) {
             _p0.x = ax; _p0.y = muzzleY; _p0.z = az;
@@ -628,7 +629,7 @@ export function evaluateLobClearance(G, actor, targetPos, profile, snap, nowTick
               _p1.x = targetPos.x; _p1.y = targetY; _p1.z = targetPos.z;
               if (isSegmentClear(G, _p0, _p1)) {
                 canLob = true;
-                lobPitch = clamp(basePitch, -0.45, 0.85);
+                lobPitch = basePitch;
               }
             }
           }
@@ -820,6 +821,10 @@ function applyLegalSubCancelIntent(actor, it) {
     // update, which would turn this cancel into a throw. Mark the tap so it
     // keeps it unless the bot stands on the grate itself (bot-navigation.mjs).
     it.subCancelTap = true;
+    // Travel steering consumes its tap before form stabilization. Preserve
+    // the identity of this uncommitted hold for that last input filter.
+    const ready = actor.weaponRunner?.s3SubReady;
+    if (ready && !ready.pending) actor._s3BotCoverCancel = ready;
   }
 }
 
@@ -1181,6 +1186,11 @@ export function evaluateCoverBombTactic(brain, G, actor, snap, it, dt, preProfil
       pool.pitch = candPitch;
       pool.holdT = 0;
       pool.releaseT = 0;
+      // A previous grate timeout may have expired before the weapon booked
+      // it. Its forced-release budget must not consume this new throw.
+      pool.forcedRelease = false;
+      pool.forcedCalls = 0;
+      pool.cancelHeldT = 0;
       pool.phase = 'aim';
       pool.targetX = lx;
       pool.targetY = ly;
