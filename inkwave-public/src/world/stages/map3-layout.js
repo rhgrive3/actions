@@ -174,6 +174,17 @@ const FACE_PRINTS = {
     ['departure_terrace', [1,0,0], 4], ['gantry_warehouse_side', [1,0,0], 6],
     ['cargo_warehouse_return', [0,0,1], 7], ['terminal_ground_wall_rear', [1,0,0], 8],
     ['service_kiosk_pier', [1,0,0], 9],
+    // At eye level on the passenger route, outside the window and route
+    // boards. The paper and spray live in the inkable wall, never above it.
+    ['concourse_kiosk', [0,0,-1], 9], ['boarding_kiosk', [0,0,1], 9],
+    ['boarding_kiosk', [1,0,0], 11], ['boarding_kiosk', [-1,0,0], 11],
+    ['departure_terrace', [-1,0,0], 10],
+    // Working quays and under-deck service passage; keep the access hatch,
+    // sight glass, straps and freight labels clear.
+    ['cargo_warehouse_side', [-1,0,0], 4], ['cargo_stack', [0,0,-1], 10],
+    ['gantry_cargo', [0,0,-1], 9], ['quay_cargo', [-1,0,0], 9],
+    ['service_cover', [-1,0,0], 9], ['ferry_cover', [-1,0,0], 9],
+    ['terminal_ground_wall_front', [1,0,0], 8], ['service_kiosk_pier', [-1,0,0], 8],
   ],
 };
 function applyMap3Prints(stageId, blocks) {
@@ -264,6 +275,15 @@ export function createMap3Layout(stageOrId) {
         parts[0].mural = [...style.mural, { n: [1,0,0], id: 12 }, { n: [-1,0,0], id: 12 }];
         parts[1].mural = [...style.mural, { n: [0,0,1], id: 5 }];
         parts[2].mural = [...style.mural, { n: [0,0,-1], id: 5 }];
+        // The two diagonals without a boarding ramp face the low plaza.
+        // Keep this on the true outward normal, not on an overlapping arm.
+        for (const slab of parts.slice(3)) {
+          const [x,,z] = slab.center;
+          if (x * z > 0) {
+            const d = Math.sign(x) * Math.SQRT1_2;
+            slab.mural = [...style.mural, { n: [d,0,d], id: 10 }];
+          }
+        }
       }
       return parts;
     }

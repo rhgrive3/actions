@@ -242,7 +242,7 @@ try {
     if (checkStickerAtlas) {
       assert.equal(state.decalAtlas.width, 2048);
       assert.equal(state.decalAtlas.height, 1280);
-      assert.deepEqual(state.decalAtlas.pixels.filter(r=>r.id>=4).map(r=>r.id),stage==='tidewater'?[4,5,6,7,8,9,10,11]:[4,5,6,7,8,9]);
+      assert.deepEqual(state.decalAtlas.pixels.filter(r=>r.id>=4).map(r=>r.id),[4,5,6,7,8,9,10,11]);
       if (checkChannelPrints) {
         const channel = state.decalAtlas.pixels.filter(r => (r.id===0 || r.id===3) && r.faceFitted).map(r=>r.id);
         assert.deepEqual(channel, stage==='tidewater'?[0,3]:[], 'only Tidewater remaps the two unused strips');

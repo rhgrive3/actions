@@ -38,7 +38,8 @@ function courier(g){
     ['Q',39,74,23,80],['L',36,65],['Z']];
   // Single-colour harbour mural, not another white-bordered die-cut: wide
   // lavender silhouette carries from across the lane, with darker wing cuts.
-  shape(g,bird,'#9385a4');
+  line(g,bird,'#514560',5);
+  shape(g,bird,'#b59ed2');
   shape(g,[['M',43,17],['Q',75,38,91,49],['L',82,56],['L',63,52],['Q',53,36,43,17],['Z']],'#625c77');
   poly(g,[[13,60],[45,52],[67,53],[50,61],[65,59],[45,68],[28,74],[38,62]],'#766985');
   poly(g,[[130,52],[147,55],[131,58]],'#bbabb4');circle(g,126,50,2.1,INK);
@@ -95,7 +96,15 @@ function spoolCrab(g){
     ['L',44,87],['L',30,89],['L',44,75],['L',32,77],['L',20,81],['L',28,68],['L',46,62],
     ['L',35,52],['Q',12,47,19,22],['Z']];
   // The night crew's faded two-ink graffiti (no frame or white backing).
-  shape(g,body,'#c78194');
+  const key='#573c53';
+  line(g,body,key,5);
+  for(const [x,y,length] of [[23,42,11],[49,65,22],[56,70,10],[93,77,16],[127,45,11]]) {
+    line(g,[['M',x,y],['L',x,y+length]],key,1.8);
+    circle(g,x,y+length,1.6,key);
+  }
+  shape(g,body,'#e28c8d');
+  line(g,[['M',63,35],['L',57,16],['L',74,25],['L',79,10],['L',87,25],['L',104,16],['L',98,34],['Z']],key,4);
+  poly(g,[[61,20],[74,29],[79,16],[87,28],[100,20],[96,33],[65,34]],SUN);
   shape(g,[['M',53,59],['Q',77,43,107,57],['Q',105,80,82,81],['Q',59,83,53,59],['Z']],'#8e596e');
   for(const x of [70,90]){circle(g,x,61,5.8,'#e0b2ba');circle(g,x+1.6,61,2.4,'#6c5364');}
   line(g,[['M',70,71],['Q',80,78,90,70]],'#e4bec1',2.6);
@@ -113,16 +122,76 @@ function express(g){
   poly(g,[[106,43],[119,41],[117,47],[104,49]],PLUM);
   poly(g,[[119,65],[139,55],[128,66],[138,65],[118,76],[125,68]],PAPER);
 }
-const kinds=[courier,ferry,freight,flags,spoolCrab,express];
+// 10 – the longshore crew's eel. Heavy, overlapping sweeps keep the silhouette
+// readable from the next platform. A dry overspray and a few hanging drips
+// distinguish a hand-sprayed mark from the paper cuts around the ticket office.
+function nightShift(g) {
+  const tar='#293347', wash='#6dc7b9', coral='#ef7158';
+  const eel=[['M',12,73],['Q',27,57,24,32],['L',42,44],['L',57,26],
+    ['Q',58,49,44,62],['C',64,63,64,39,84,30],['L',79,18],['L',106,25],
+    ['Q',132,18,149,40],['L',125,49],['L',140,59],['Q',121,75,98,61],
+    ['C',76,54,76,96,29,79],['L',36,71],['Z']];
+  g.save();
+  g.globalAlpha=.24;
+  line(g,eel,tar,12);
+  for (const [x,y,r] of [[11,55,2],[19,47,3],[10,80,2],[55,20,2],[78,32,3],
+    [135,18,1.5],[146,24,3],[147,69,2.5],[110,78,2],[82,88,2],[38,94,1.6]])
+    circle(g,x,y,r,tar);
+  g.restore();
+  for (const [x,y,h] of [[21,71,13],[36,72,16],[60,76,19],[66,72,11],[108,62,18],[133,60,14]]) {
+    line(g,[['M',x,y],['L',x,y+h]],tar,1.8);
+    circle(g,x,y+h,1.6,tar);
+  }
+  line(g,eel,tar,8); shape(g,eel,wash);
+  shape(g,[['M',93,32],['Q',124,19,146,39],['L',118,49],['L',136,59],
+    ['Q',117,69,102,58],['L',80,57],['Z']],coral);
+  poly(g,[[88,37],[97,24],[99,40],[108,29],[102,52],[89,52],[83,62],[81,46]],tar);
+  poly(g,[[97,30],[105,29],[94,47],[99,46],[83,64],[89,46],[85,47]],PAPER);
+  line(g,[['M',45,68],['C',65,72,65,52,80,42]],PAPER,4.1);
+  line(g,[['M',28,44],['L',34,56],['L',45,45]],SEA,3);
+  circle(g,119,38,8.4,tar); circle(g,121,38,4.6,PAPER); circle(g,123,38,2.4,tar);
+  poly(g,[[121,48],[130,45],[129,52],[136,47],[136,52],[145,50],[136,58]],PAPER);
+  line(g,[['M',77,85],['Q',100,71,144,77],['L',107,83]],tar,3);
+  line(g,[['M',89,91],['L',117,85]],coral,3.5);
+  line(g,[['M',65,30],['L',62,12],['M',70,26],['L',75,17]],coral,4);
+}
+
+// 11 – layers of ticket stubs, a dockworker's buoy patch and a hand-cut
+// flying fish. Rotate each print independently, not the whole cluster.
+function ticketSwap(g) {
+  g.save();g.translate(94,38);g.rotate(.24);
+  poly(g,[[-42,-18],[40,-18],[40,-3],[36,0],[40,3],[40,18],[-42,18]],RED,true);
+  for(let x=-35;x<1;x+=7) box(g,x,-11,3,21,PAPER);
+  poly(g,[[8,-10],[29,-10],[19,0],[28,0],[6,12],[12,3],[3,3]],PAPER);
+  g.restore();
+  circle(g,37,38,25,PAPER);circle(g,37,38,22,INK);circle(g,37,38,18,SUN);
+  circle(g,37,38,10,INK);
+  for (let i=0;i<4;i++) {
+    g.save();g.translate(37,38);g.rotate(i*TAU/4+.54);
+    box(g,-3,9,6,9,PAPER);g.restore();
+  }
+  g.save();g.translate(68,68);g.rotate(-.28);
+  poly(g,[[-51,-15],[-34,-7],[-19,-14],[-7,-28],[1,-15],[25,-15],[43,-1],
+    [27,12],[6,15],[-13,23],[-9,14],[-34,6],[-51,15],[-44,0]],SEA,true);
+  poly(g,[[-30,-4],[-13,-10],[-16,-4],[3,-6],[-19,5],[-16,-1]],FOAM);
+  circle(g,19,-3,7,PAPER);circle(g,21,-3,4.3,INK);
+  line(g,[['M',29,3],['L',38,0]],INK,3);
+  g.restore();
+  poly(g,[[113,72],[144,58],[150,78],[120,92]],PLUM,true);
+  line(g,[['M',122,79],['L',125,72],['L',134,78],['L',137,68],['L',142,72]],PAPER,3);
+}
+const kinds=[courier,ferry,freight,flags,spoolCrab,express,nightShift,ticketSwap];
 // Face-local metres, bottom-left + U right + V up; no relative positioning
 // guesses against the viewport. Pair A/B by a half-turn, never by UV flip.
 const placement=[
-  [.49,2.82,.37,1.90], // departure_terrace: A +X, B -X; 7.4 × 2.4
-  [.35,1.95,2.43,1.31], // central_island: OCT's outer +Z/-Z arms; 4.975 × 4.8
-  [4.65,2.05,.83,1.38], // gantry_warehouse_side: A +X, B -X; 14 × 3.6
-  [1.15,2.16,1.03,1.46], // cargo_warehouse_return: A +Z, B -Z; 6.5 × 4
-  [4.04,1.56,.97,1.05], // terminal_ground_wall_rear: A +X, B -X; 7 × 3
-  [1.35,1.85,.91,1.25], // service_kiosk_pier: A +X, B -X; 4 × 3
+  [.49,2.92,.35,1.90], // departure_terrace: A +X, B -X; 7.4 × 2.4
+  [.28,1.95,2.15,1.31], // central_island: OCT's outer +Z/-Z arms; 4.975 × 4.8
+  [11.62,2.05,1.92,1.38], // gantry_warehouse_side: A +X, B -X; 14 × 3.6
+  [.9,2.05,2,1.38], // cargo_warehouse_return: A +Z, B -Z; 6.5 × 4
+  [.57,2.86,.48,1.94], // terminal_ground_wall_rear: A +X, B -X; 7 × 3
+  [1.4,1.68,.24,.85], // ticket counter skirts and low freight cases
+  [.76,3.70,.44,1.83], // long wall, central island cheeks and cargo
+  [.31,1.74,.56,1.21], // beside the kiosk timetable, not on its glass
 ];
 
 export function drawKelplineStickers(g,region){
@@ -130,8 +199,8 @@ export function drawKelplineStickers(g,region){
   // gutter INSIDE each returned atlas rectangle as well as between cells.
   const {x,y,w,h}=region,results=[];
   for(let i=0;i<kinds.length;i++){
-    const left=x+Math.floor(i*w/6),right=x+Math.floor((i+1)*w/6);
-    const r={x:left+4,y:y+4,w:right-left-8,h:h-8};
+    const left=x+Math.floor(i*w/kinds.length),right=x+Math.floor((i+1)*w/kinds.length);
+    const r={x:left+4,y:y+4,w:right-left-8,h:Math.min(h-8, Math.ceil((right-left-8)*108/160))};
     g.save();
     try {
       g.beginPath();g.rect(r.x,r.y,r.w,r.h);g.clip();g.clearRect(r.x,r.y,r.w,r.h);
@@ -144,7 +213,7 @@ export function drawKelplineStickers(g,region){
       // Original cuts in the INK, not painted-on grey lines. The exposed
       // substrate changes with the real wall underneath. Fixed seed: no
       // shimmer, cross-team disagreement, animation or per-frame cost.
-      const flecks=[210,26,74,30,175,45][i];
+      const flecks=[210,26,74,30,175,45,280,54][i];
       let seed=(i+1)*29377;
       const rand=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296;};
       g.globalCompositeOperation='destination-out';

@@ -17,7 +17,7 @@ test('MAP3 artwork is assigned only to its paired real inkable surfaces and stay
   const region = { x:0, y:1040, w:2048, h:240 };
   const seenIds = new Map();
   for (const [id, draw, max] of [
-    ['tidewater', drawTidewaterStickers, 11], ['kelpline',drawKelplineStickers, 9],
+    ['tidewater', drawTidewaterStickers, 11], ['kelpline',drawKelplineStickers, 11],
   ]) {
     const layout = MAP_LAYOUTS[id], level = new Level(layout, map3ArtColliders(layout));
     const physics = new Physics(level), rows = draw(ctx, region);
@@ -30,9 +30,19 @@ test('MAP3 artwork is assigned only to its paired real inkable surfaces and stay
       const {place:[u,w,v,h]} = row;
       const mark = id === 'tidewater' && row.id === 11 ? 13 : row.id;
       const faces = level.faces.filter(f => f.mural === mark);
-      const expected = mark === 13 ? 1 : id === 'tidewater' && mark === 4 ? 4 : 2;
+      const expected = id === 'kelpline' ? ({4:4,5:2,6:2,7:2,8:6,9:14,10:6,11:4})[mark]
+        : mark === 13 ? 1 : mark === 4 ? 4 : 2;
       assert.equal(faces.length, expected, id + '/' + mark);
       for (const f of faces) {
+        if (id === 'kelpline') {
+          // A face count alone would let duplicate stickers on the same
+          // approach pass. Require the actual half-turn on the opposite deck.
+          const centre = q => q.origin.clone().addScaledVector(q.u,u+w/2).addScaledVector(q.v,v+h/2);
+          const flip = v => v.set(-v.x,v.y,-v.z);
+          const wanted = flip(centre(f)), normal = flip(f.n.clone());
+          assert.ok(faces.some(q => q !== f && q.n.dot(normal) > .99999 && centre(q).distanceTo(wanted) < 1e-5),
+            'missing paired Kelpline face: ' + level.blocks[f.block].tag + '/' + mark);
+        }
         assert.ok(f.paintable && (mark === 13 ? f.turf : f.wall), id + '/' + mark);
         const clear = [.25,.5,.75].flatMap(x => [.25,.5,.75].map(y => {
           const p = f.origin.clone().addScaledVector(f.u,u+w*x).addScaledVector(f.v,v+h*y);

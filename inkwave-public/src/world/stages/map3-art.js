@@ -917,13 +917,23 @@ function assemblyArt(b, layout) {
           }
           f.panel('wood', palette.warm, 0, f.height * 0.49, f.width - 0.45, 0.15);
         });
-      } else if (a.family === 'crates') {
+      } else if (a.family === 'crates' || a.family === 'machine') {
+        // Use the same face ownership as the level, including the half-turn
+        // on team B. Leave a printable panel between the actual fasteners:
+        // horizontal planks and vent louvers otherwise cut through the ink.
+        const prints = b.stage.id === 'kelpline' && layout.single.find(def => def.tag === o.id)?.mural;
         for (let side = 0; side < 4; side++) faceFrame(b, o, side, f => {
-          for (let y = 0.45; y < f.height - 0.3; y += 0.5) f.panel('wood', palette.warm, 0, y, f.width - 0.42, 0.12);
-        });
-      } else if (a.family === 'machine') {
-        for (let side = 0; side < 4; side++) faceFrame(b, o, side, f => {
-          for (let k = 0; k < 5; k++) f.panel('metal', palette.dark, 0, f.height * 0.42 + k * 0.12, Math.min(1.4, f.width - 0.55), 0.06);
+          const print = prints && prints.find(({n}) => n[0]*Math.sin(f.yaw) + n[2]*Math.cos(f.yaw) > .99);
+          if (a.family === 'crates') {
+            for (let y = .45; y < f.height - .3; y += .5) {
+              if (print && (print.id === 10 || y < 1.2)) continue;
+              f.panel('wood', palette.warm, 0, y, f.width - .42, .12);
+            }
+          } else {
+            const x = print ? -f.width / 2 + 1.25 : 0;
+            const w = print ? .56 : Math.min(1.4, f.width - .55);
+            for (let k = 0; k < 5; k++) f.panel('metal', palette.dark, x, f.height * .42 + k * .12, w, .06);
+          }
         });
       }
     });
