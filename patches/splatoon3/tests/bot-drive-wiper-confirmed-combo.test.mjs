@@ -213,7 +213,7 @@ for (const hz of [30,60,120]) {
 }
 
 
-for (const hz of [30,60,120]) test(`Drive Torpedo guard distinguishes accepted horizontal and vertical pending swings at ${hz}Hz`,()=>{
+for (const hz of [30,60,120]) test(`Drive Torpedo guard protects both paid pending swings at ${hz}Hz`,()=>{
   const dt=1/hz;
   for (const vertical of [false,true]) {
     const s=setup();
@@ -224,8 +224,26 @@ for (const hz of [30,60,120]) test(`Drive Torpedo guard distinguishes accepted h
       assert.ok(s.wr.catalogState.pending,'test an admitted swing before projectile emission');
       s.a.intent.sub=s.b._bombAim=true;
       f.botWeakWeaponCombat(s.b,f.G,s.a,dt,new f.THREE.Vector3(),{family:'splatana',dist:d,range:13,dx:0,dy:0,dz:d,enemyVisible:true,aimed:true,off:0,inkFrac:s.a.ink/100,idealYaw:0,wantYaw:0,wantPitch:0});
-      assert.equal(s.a.intent.sub,!vertical);
-      assert.equal(s.b._bombAim,!vertical);
+      assert.equal(s.a.intent.sub,false);
+      assert.equal(s.b._bombAim,false);
+      const paidInk=s.a.ink;
+      const key=vertical?'saber-vertical':'saber-horizontal';
+      assert.ok(!f.G.projectiles.list.some(p=>p.wid==='s3-saber-lite'&&p.catalog?.descriptor?.key===key),'bullet is still pending');
+      s.a.intent.fire=false;
+      for(let i=0;i<hz && !f.G.projectiles.list.some(p=>p.wid==='s3-saber-lite'&&p.catalog?.descriptor?.key===key);i++) s.tick(dt);
+      assert.equal(f.G.projectiles.list.filter(p=>p.wid==='s3-saber-lite'&&p.catalog?.descriptor?.key===key).length,1,'the paid swing actually emits');
+      assert.equal(s.a.ink,paidInk,'no duplicate payment');
     } finally {s.dispose();}
   }
+});
+
+
+test('Drive still admits an ordinary new Torpedo when no main is committed',()=>{
+  const s=setup();
+  try {
+    s.a.intent.sub=s.b._bombAim=true;
+    f.botWeakWeaponCombat(s.b,f.G,s.a,1/60,new f.THREE.Vector3(),{family:'splatana',dist:9.6,range:13,dx:0,dy:0,dz:9.6,enemyVisible:true,aimed:true,off:0,inkFrac:1,idealYaw:0,wantYaw:0,wantPitch:0});
+    assert.equal(s.a.intent.sub,true);
+    assert.equal(s.b._bombAim,true);
+  } finally {s.dispose();}
 });
