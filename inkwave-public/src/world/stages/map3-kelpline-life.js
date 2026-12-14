@@ -638,7 +638,7 @@ function lowerPlantRoom(b, layout) {
       }
     });
   }
-  for (const deck of layout.map3.floors.filter(f => /_boarding_main$/.test(f.id))) {
+  for (const deck of (layout.map3Playable?.floors || layout.map3.floors).filter(f => /_boarding_(?:main|signal_corner)$/.test(f.id))) {
     const sign = deck.id.startsWith('A_') ? 1 : -1;
     b.scope(deck.id, 'floor-skin', () => {
       // Parallel marine strip lamps pick out the central exit as well as the
@@ -646,6 +646,8 @@ function lowerPlantRoom(b, layout) {
       // point lights or any per-frame work.
       for (const [x,z] of [[6.8,-12.1], [6.8,-20.2], [-5.8,-12.1], [-5.8,-20.2]]) {
         const wx = sign*x, wz = sign*z, y = deck.bottom;
+        const [x0,x1,z0,z1] = deck.rect;
+        if (wx < x0 || wx > x1 || wz < z0 || wz > z1) continue;
         b.box('metal', '#43575b', wx, y-.010, wz, 2.54, .012, .33);
         b.box('glow', '#e7d7ab', wx, y-.023, wz, 2.24, .008, .14);
         for (const dx of [-.94,0,.94]) b.box('metal', '#526c6c',

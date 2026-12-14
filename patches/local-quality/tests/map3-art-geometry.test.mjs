@@ -139,7 +139,7 @@ for (const id of ['tidewater', 'kelpline']) {
         const z = f.rect[r.id.startsWith('A_') ? 3 : 2];
         inside(r, [f.rect[0],f.bottom,z], [f.rect[1],f.y,z]);
       } else if (r.constraint === 'floor-skin') {
-        const f = layout.map3Floors.find(f => f.id === r.id); assert.ok(f, r.id);
+        const f = (layout.map3Playable?.floors || layout.map3Floors).find(f => f.id === r.id); assert.ok(f, r.id);
         inside(r, [f.rect[0], f.bottom, f.rect[2]], [f.rect[1], f.y, f.rect[3]]);
       } else if (r.constraint === 'architecture-skin') {
         const wall = layout.map3Architecture.walls.find(wall => wall.id === r.id); assert.ok(wall, r.id);

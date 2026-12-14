@@ -145,8 +145,17 @@ function normalizeStage(level, id, spec, mode) {
 function map3TowerFloorSampler(level, source, playable = source) {
   // Authored support: the frozen floors and ramps the stage still builds, plus
   // walkable rebuilt terrain (the Kelpline centre island and its ramps).
-  const sourceFloorIds = new Set(source.floors.map(f => f.id));
-  const ids = new Set([...playable.floors.filter(f => sourceFloorIds.has(f.id)), ...source.ramps,
+  const sourceFloors = new Map(source.floors.map(f => [f.id, f]));
+  const hasAuthoredSupport = f => {
+    if (sourceFloors.has(f.id)) return true;
+    // Explicit portions of a rebuilt deck retain its original support.
+    // A marking alone cannot promote raised cover or expand the tower lane.
+    const original = sourceFloors.get(f.sourceSupport);
+    if (!original || f.y !== original.y || f.bottom !== original.bottom || f.material !== original.material) return false;
+    const [x0,x1,z0,z1] = f.rect, [sx0,sx1,sz0,sz1] = original.rect;
+    return x0 >= sx0 && x1 <= sx1 && z0 >= sz0 && z1 <= sz1;
+  };
+  const ids = new Set([...playable.floors.filter(hasAuthoredSupport), ...source.ramps,
     ...(playable.obstacles || []).filter(o => o.walkable)].map(part => part.id));
   const point = level.blocks[0].center.clone(), query = [];
   const sourceRampIds = new Set(source.ramps.map(r => r.id));

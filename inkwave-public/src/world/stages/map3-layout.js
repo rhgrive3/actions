@@ -68,10 +68,10 @@ function floorStyle(stage, floor) {
     }
     if (/headhouse|rear_concourse/.test(floor.id)) return top('#e1c59a', PATTERN.tiles);
     if (floor.id === 'central_service') return top('#bdb8ad', PATTERN.concrete, 'freight');
-    if (/_boarding_(main|west|joint|rear|east_shoulder)$/.test(floor.id))
+    if (/_boarding_(main|west|joint|rear|east_shoulder|signal_corner)$/.test(floor.id))
       // Warm light concrete, not bare aluminium: under the cool sky fill the
       // untinted gangway plank read lavender across the two largest decks.
-      return top('#d2ccbe', PATTERN.concrete, /_boarding_(main|rear)$/.test(floor.id) ? 'boarding' : 'continuous');
+      return top('#d2ccbe', PATTERN.concrete, /_boarding_(main|rear|signal_corner)$/.test(floor.id) ? 'boarding' : 'continuous');
     if (/terminal_lower_apron|freight_lower_street|freight_low_landing/.test(floor.id))
       return top('#b4afa5', PATTERN.asphalt, 'freight');
     if (/cargo/.test(floor.id)) return top('#bdbbb0', PATTERN.asphalt, 'freight');
@@ -196,7 +196,8 @@ export function createMap3Layout(stageOrId) {
   const obstacles = Object.freeze(stage.obstacles.filter(o => !removed.has(o.id)));
   // Owner-rebuilt frozen floors (the Kelpline bridge) are likewise not built.
   const removedFloors = new Set(architecture.removedFloors || []);
-  const floors = Object.freeze(stage.floors.filter(f => !removedFloors.has(f.id)));
+  const floors = Object.freeze(stage.floors.filter(f => !removedFloors.has(f.id))
+    .map(f => architecture.floorRectOverrides?.[f.id] ? Object.freeze({ ...f, rect: architecture.floorRectOverrides[f.id] }) : f));
   // Walkable shaped walls (the Kelpline island) are listed as playable floors
   // by their plan bounds and top, so HUD and objective queries see a floor.
   const walkable = architecture.walls.filter(w => w.walkable && w.shape?.kind === 'octagon')
@@ -266,6 +267,10 @@ export function createMap3Layout(stageOrId) {
     spawnBarrier: 4.2,
     waterY: stage.waterY,
     envBoats: false,
+    // Keep the 2K paint-texel density on the rebuilt boarding deck, but
+    // don't repack the previous Kelpline layout or any other stage.
+    ...(stage.id === 'kelpline' && architecture.floorRectOverrides?.A_boarding_main
+      ? { paintAtlasRetryPacking: true } : {}),
     // Multi-level remote flank routes can exceed the legacy 6,000 A* pops.
     // This opt-in is measured against both maps and does not affect other maps.
     navPathMaxIter: 12000,
