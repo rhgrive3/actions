@@ -40,7 +40,7 @@ export class BotBrain {
     this.path = null; this.pi = 0; this.goal = -1; this.repath = 0; this.goalTimer = 0;
     this.target = null; this.seeTimer = 0; this.react = 0; this.lostTimer = 0;
     // Where the current target was when the latest perception tick saw it (see _trackedTarget).
-    this.lastSeenPos = this.lastSeenPos ? this.lastSeenPos.set(0, 0, 0) : new THREE.Vector3(); this.hasLastSeen = false;
+    this.lastSeenPos = this.lastSeenPos ? this.lastSeenPos.set(0, 0, 0) : new THREE.Vector3(); this.hasLastSeen = false; this._lastSeenForm = 'kid';
     this.stuck = 0; this.lastPos = new THREE.Vector3(); this.jumpCd = 0; this.bestD = Infinity; this.noProg = 0;
     this.mode = 'paint';
     this.sweep = Math.random() * 10;
@@ -101,7 +101,7 @@ export class BotBrain {
     // seeTimer is a 1.2 s memory of a sighting, but only a value above 1 means the latest perception tick had a line
     // of sight. Remember where the enemy was then; once it breaks cover the Bot works from that spot, not from the
     // enemy's live position behind the wall (no see-through aim, strafing or pursuit).
-    if (this.target && this.seeTimer > 1 + 1e-9) { this.lastSeenPos.copy(this.target.pos); this.hasLastSeen = true; }
+    if (this.target && this.seeTimer > 1 + 1e-9) { this.lastSeenPos.copy(this.target.pos); this.hasLastSeen = true; this._lastSeenForm = this.target.form; }
     else if (!this.target) this.hasLastSeen = false;
 
     // ---------------- mode selection (retreat = break line of sight and heal in own ink when losing a duel)
@@ -474,7 +474,7 @@ export class BotBrain {
     // the centre overhangs an upper deck. Search only down to our arrival
     // band; a lower floor or an upper support cannot count as arrival.
     const support = G.physics?.groundProbe?.(p.x, p.y, p.z, 0.05,
-      p.y - a.pos.y + 0.5, PLAYER.footRadius, _lastSeenGround, false);
+      p.y - a.pos.y + 0.5, PLAYER.footRadius, _lastSeenGround, this._lastSeenForm === 'squid');
     return !!support?.hit && Math.abs(support.y - a.pos.y) <= 0.5;
   }
 

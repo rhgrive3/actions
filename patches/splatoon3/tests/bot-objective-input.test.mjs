@@ -127,6 +127,7 @@ test('hidden airborne sightings finish on their support floor, not beneath a rea
   assert.equal(G.level.groundHeight(0, 28.9, 5.15), 0);
   a.pos.set(0, 0, 28.8);
   assert.equal(b._reachedLastSeen(), false, 'do not abandon an overhanging upper-deck sighting');
+  b.lastSeenPos.set(0, 5.8, 28.9);
   a.pos.set(0, 5, 28.9);
   assert.equal(b._reachedLastSeen(), true, 'arrival at the same ledge support');
   a.pos.set(0, 0, 0);
@@ -136,6 +137,33 @@ test('hidden airborne sightings finish on their support floor, not beneath a rea
   b.update(STEP);
   assert.equal(b.target, null);
   assert.equal(b.mode, 'paint');
+});
+
+test('hidden pursuit uses the sighted form at a grate edge, not the live enemy form', async () => {
+  const f = await makeBotSpecialFixture(), { G } = f;
+  const a = spawn(f, 'shooter'), b = f.brain(a);
+  G.level = new f.Level({
+    bounds: { minX: -10, maxX: 10, minZ: -10, maxZ: 20 },
+    spawnPads: [[-8, 0, -8], [8, 0, 18]], spawnBarrier: 0, half: [],
+    single: [{ kind: 'box', min: [-10, -1, -10], max: [10, 0, 20] },
+      { kind: 'box', grate: true, min: [-3, 4.2, 1], max: [3, 4.8, 5] }],
+  });
+  G.physics = new f.Physics(G.level);
+  a.grounded = true;
+  a.pos.set(0, 0, .9);
+  b.lastSeenPos.set(0, 5.6, .9);
+  b.hasLastSeen = true; b.seeTimer = .8;
+  b.target = { get form() { throw new Error('hidden live form must not be read'); } };
+  assert.equal(G.level.groundHeight(0, .9, 5.65), 0);
+  b._lastSeenForm = 'kid';
+  assert.equal(b._reachedLastSeen(), false, 'human sighting can land on the grate');
+  b._lastSeenForm = 'squid';
+  assert.equal(b._reachedLastSeen(), true, 'squid sighting passes through the grate');
+  a.pos.set(0, 4.8, .9);
+  b._lastSeenForm = 'kid';
+  assert.equal(b._reachedLastSeen(), true, 'human arrival on the grate');
+  b._lastSeenForm = 'squid';
+  assert.equal(b._reachedLastSeen(), false, 'grate cannot count as squid support');
 });
 
 test('ranked shield steering admits paid R-PEN rounds at zero ink only while loaded', async () => {
