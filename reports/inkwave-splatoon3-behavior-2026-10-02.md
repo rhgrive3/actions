@@ -8448,6 +8448,13 @@ Inkipedia の画像を取得し、目で見た。マップ表示は斜め俯瞰�
 - 浅くした市場ホール下の梁（0.09）の見た目は、本番ビルドの画面では未確認。
 
 
+### 2026-12-14 Bot committed-shot protection (candidate)
+
+- Reference: Splatoon 3 11.3.0 catalog and existing Wellstring V / charger release protection; no change to player weapon parameters, charge timing, perception, aim or reaction. Bot decisions have no direct retail equivalent.
+- INKWAVE: `bot-ai-stringer.mjs` extends the existing release-tick kid hold to deliberate funded pitch-ready paint releases of Tri-Stringer and LACT-450, leaving transit aborts and low-ink/pitch failsafes unchanged. `bot-turf-paint.mjs` preserves the charger controller's existing kid request during `s3ReleaseHold` for all charger archetypes, including Squiffer and Goo Tuber.
+- Reproduction: a paint shot is ready while paintPause is positive and the remaining own-ink path is long; or a charger enters release-hold while no further paint is needed. The outer transit rule must not overwrite the committed release. Regression assertions in `bot-turf-paint.test.mjs` cover release and no-hold controls. Logic/CI and same-seed match verification pending; browser and retail hardware comparison not performed.
+
+
 ## 2026-12-14 — #2126 独立レビューの追補
 
 基準 INKWAVE ee42a8b、本家 Ver.11.3.0。Bot は INKWAVE 独自仕様であり、任天堂の [ブキ解説](https://splatoon.nintendo.com/en/weapons/) と [対戦ルール解説](https://splatoon.nintendo.com/en/news/beginner-basics-for-splatoon-3-the-ins-and-outs-of-playing-online/) は操作・ルールの比較資料であって、Bot の判断閾値や勝率の証拠ではない。ギア・弾性能・人間の入力は変更しない。個別の実装・再現条件・検証記録は [監査記録](inkwave-bot-input-audit-2026-12-13.md) を単一の詳細記録とする。
