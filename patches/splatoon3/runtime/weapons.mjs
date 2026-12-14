@@ -1236,7 +1236,7 @@ export function installWeapons(context, profile) {
       if (this.cooldown <= 1e-10) this.cooldown = 0;
       if (input.fire && this.cooldown <= 1e-10 && this.a.ink + 1e-10 < w.inkPerShot)
         this.s3ShooterStreamActive = false;
-      if (this.s3ShooterPendingFirst && Number.isFinite(this.s3FirstFlankDistance)) {
+      if (this.s3ShooterPendingFirst && this.s3ShooterFirstRemaining <= dt + 1e-10 && Number.isFinite(this.s3FirstFlankDistance)) {
         const fresh = input.flankPaintDistance;
         // A current combat request inherits the elapsed physical first-shot wait.
         if (input.fire && !Number.isFinite(fresh)) this.s3FirstFlankDistance = null;

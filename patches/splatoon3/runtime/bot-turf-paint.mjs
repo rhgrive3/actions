@@ -922,12 +922,17 @@ function flankShotClear(brain, G, actor, yaw, pitch) {
 // until emergence. Fixtures without a Character.form keep their supplied muzzle.
 function flankMuzzlePreviewClear(G, actor, distance) {
   const form = actor.character?.form;
-  if (typeof form === 'string' && form !== 'kid') {
-    // A rejected real shot must not cause repeated pop-outs on the same lane.
-    const brain = actor.bot;
-    return !brain || !(brain.t < (brain._turfFlankRetryAt ?? -Infinity));
+  const brain = actor.bot;
+  if (brain && brain.t < (brain._turfFlankRetryAt ?? -Infinity)) return false;
+  if (typeof form === 'string' && form !== 'kid') return true;
+  const clear = G.projectiles?.botFlankHeadClear?.(actor, distance) !== false;
+  // The paint decision can withdraw fire before Actor's payment gate runs.
+  // Remember an admitted pop-out independently of the current fire intent.
+  if (!clear && brain && brain.t < (brain._turfFlankPopoutUntil ?? -Infinity)) {
+    brain._turfFlankPopoutUntil = -Infinity;
+    brain._turfFlankRetryAt = brain.t + 1.5;
   }
-  return G.projectiles?.botFlankHeadClear?.(actor, distance) !== false;
+  return clear;
 }
 
 // The aim spring runs after the paint decision, so recheck its final direction
@@ -947,6 +952,9 @@ export function botValidateFlankShot(brain, G, actor) {
     return;
   }
   // The Actor rechecks the actual muzzle after movement, before any ink is paid.
+  if (actor.form === 'squid' || (typeof actor.character?.form === 'string' && actor.character.form !== 'kid')) {
+    brain._turfFlankPopoutUntil = brain.t + 0.75;
+  }
   brain._turfFlankEmitT = brain.t;
   brain._turfFlankDistance = botMidProbeParams(actor.weapon, botRawWeaponFamily(actor.weapon)).dFlank;
 }

@@ -1726,10 +1726,10 @@ test('side-only turf demand follows the actual sweep, honors priorities and expi
   a.aimYaw = b.aimYaw; a.aimPitch = -.1; a.intent = { fire: true };
   botValidateFlankShot(b,G,a);
   assert.equal(a.intent.fire, true);
-  assert.equal(muzzleChecks, 2, 'both pre-emergence decisions use the humanoid preview');
+  assert.equal(muzzleChecks, 0, 'submerged decisions skip the muzzle forecast until emergence');
   a.character.form = 'kid';
   assert.equal(decide(), false, 'reject blocked actual humanoid muzzle before interrupting travel');
-  assert.equal(muzzleChecks, 3);
+  assert.equal(muzzleChecks, 1);
   delete a.character; delete G.projectiles;
   // A different final ray in the same sector must not reuse a clear answer.
   b.aimYaw = 0.53;
@@ -1851,7 +1851,7 @@ test('delayed shooter flank reservations recheck before payment without cancelli
   G.projectiles.botFlankHeadClear = () => clear;
   G.projectiles.fireShooter = function (...args) { shots++; return fire.apply(this, args); };
   try {
-    for (const hz of [30, 60, 120]) for (const phase of ['swim', 'first']) for (const autopilot of [false, true]) for (const scenario of ['ordinary', 'blocked', 'demand-lost', 'valid', 'combat-replacement', 'fresh-flank']) for (const id of ['shooter', 'support', 'shooter-01', 'shooter-02']) {
+    for (const hz of [30, 60, 120]) for (const phase of ['swim', 'first']) for (const autopilot of [false, true]) for (const scenario of (phase === 'first' ? ['ordinary', 'blocked', 'demand-lost', 'valid', 'combat-replacement', 'fresh-flank', 'transient-loss'] : ['ordinary', 'blocked', 'demand-lost', 'valid', 'combat-replacement', 'fresh-flank'])) for (const id of ['shooter', 'support', 'shooter-01', 'shooter-02']) {
       const tagged = scenario !== 'ordinary';
       clear = scenario !== 'blocked';
       G.actors.length = 0; G.projectiles.clear(); shots = 0;
@@ -1867,15 +1867,19 @@ test('delayed shooter flank reservations recheck before payment without cancelli
         runner.s3WasSquid = false; runner.s3SwimFireQueued = true;
         runner.s3SwimFireRemaining = dt; runner.s3SwimFlankDistance = distance;
       } else {
-        runner.s3ShooterPendingFirst = true; runner.s3ShooterFirstRemaining = dt;
+        runner.s3ShooterPendingFirst = true; runner.s3ShooterFirstRemaining = scenario === 'transient-loss' ? 2 * dt : dt;
         runner.s3FirstFlankDistance = distance;
       }
       for (let i = 0; i < hz; i++) {
-        runner.s3InputFlankDistance = scenario === 'fresh-flank' ? 5 : scenario === 'valid' || scenario === 'blocked' ? 4 : null;
+        runner.s3InputFlankDistance = scenario === 'fresh-flank' ? 5 : scenario === 'valid' || scenario === 'blocked' || (scenario === 'transient-loss' && i === 1) ? 4 : null;
         runner.update(dt, {fire:scenario === 'combat-replacement' && i === 0, firePressed:false, sub:false, subReleased:false});
+        if (i === 0 && scenario === 'transient-loss') {
+          assert.equal(shots, 0);
+          assert.equal(runner.s3ShooterPendingFirst, true, 'temporary loss preserves the elapsed wait');
+        }
         if (i === 0 && scenario === 'combat-replacement') assert.equal(shots, 1, 'inherit the elapsed physical timer');
       }
-      const allowed = ['ordinary','valid','combat-replacement','fresh-flank'].includes(scenario);
+      const allowed = ['ordinary','valid','combat-replacement','fresh-flank','transient-loss'].includes(scenario);
       assert.equal(shots, allowed ? 1 : 0, phase + ' at ' + hz + ' Hz ' + scenario + ' autopilot=' + autopilot);
       assert.equal(actor.ink < ink, allowed, 'only a currently authorized or ordinary reservation may pay ink');
     }
