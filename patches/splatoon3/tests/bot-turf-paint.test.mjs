@@ -1915,6 +1915,43 @@ test('composed shooter turns actual shots into new turf on either flank without 
 });
 
 
+test('actual Actor admission consumes the pending flank pop-out marker', async () => {
+  const { makeBotSpecialFixture, STEP } = await import('./bot-special-fixture.mjs');
+  const f = await makeBotSpecialFixture();
+  const { G } = f;
+  const original = G.projectiles.botFlankHeadClear;
+  try {
+    for (const clear of [true, false]) {
+      G.projectiles.clear();
+      G.actors.length = 0;
+      const actor = f.make(f.WEAPONS.shooter.special, 0, [0, 0, 0], 'shooter');
+      const brain = f.brain(actor);
+      actor.special = 0;
+      actor.form = 'kid';
+      actor.kidT = 99;
+      actor.intent.fire = true;
+      actor.intent.squid = false;
+      brain.mode = 'paint';
+      brain._turfFlankEmitT = brain.t;
+      brain._turfFlankDistance = 4;
+      brain._turfFlankPopoutUntil = brain.t + 0.75;
+      let checks = 0;
+      G.projectiles.botFlankHeadClear = (_actor, distance) => {
+        assert.equal(_actor, actor);
+        assert.equal(distance, 4);
+        checks++;
+        return clear;
+      };
+      G.time += STEP;
+      actor.update(STEP);
+      assert.ok(checks > 0, 'the actual Actor pre-payment gate must be exercised');
+      assert.equal(brain._turfFlankPopoutUntil, -Infinity, 'admission or rejection consumes the pending marker');
+      if (!clear) assert.equal(brain._turfFlankRetryAt, brain.t + 1.5);
+      else assert.ok(!(brain._turfFlankRetryAt > brain.t), 'accepted shot does not start retry cooldown');
+    }
+  } finally { G.projectiles.botFlankHeadClear = original; }
+});
+
 test('delayed shooter flank reservations recheck before payment without cancelling ordinary reservations', async () => {
   const { makeBotSpecialFixture } = await import('./bot-special-fixture.mjs');
   const f = await makeBotSpecialFixture();
