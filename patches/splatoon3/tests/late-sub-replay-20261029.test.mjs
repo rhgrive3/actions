@@ -8,10 +8,23 @@ const evidence=path.dirname(fileURLToPath(import.meta.url)),root=path.resolve(pr
 const stage=process.env.INKWAVE_REVIEW_STAGE||root;
 const frozen=JSON.parse(fs.readFileSync(new URL('./fixtures/late-combat-before-20261029.json',import.meta.url),'utf8'));
 const beforeSource=rel=>frozen.sources[rel];
+const allSubsPath='patches/splatoon3/runtime/all-subs.mjs';
+// The frozen negative control predates the Bot-only read-only admission export.
+// Link the current Bot consumer without replacing the historical replay behavior.
+// Its three local helper dependencies already exist in the frozen module.
+function selectAllSubsSource(before){
+ const current=fs.readFileSync(path.join(stage,allSubsPath),'utf8');
+ if(!before)return current;
+ const historical=beforeSource(allSubsPath);
+ const bridge=current.match(/^export function canRequestWorldSub\(actor, projectiles, level\) \{\n[\s\S]*?^\}/m)?.[0];
+ assert.ok(bridge,'current Bot admission export must be available');
+ assert.ok(!/^export function canRequestWorldSub\(/m.test(historical),'historical compatibility export must not shadow frozen behavior');
+ return historical+'\n'+bridge+'\n';
+}
 const {fixture}=await import(pathToFileURL(path.join(root,'patches/splatoon3/tests/source-fixture.mjs')));
 const {adaptBuildSource}=await import(pathToFileURL(path.join(root,'scripts/inkwave-source-composition.mjs')));
 async function setup(before=false){
- const f=await fixture({fullRuntime:true,productionComposition:true,realProjectiles:true,adaptRuntime:(rel,source)=>adaptBuildSource(rel,rel==='patches/splatoon3/runtime/all-subs.mjs'?(before?beforeSource(rel):fs.readFileSync(path.join(stage,rel),'utf8')):source)});
+ const f=await fixture({fullRuntime:true,productionComposition:true,realProjectiles:true,adaptRuntime:(rel,source)=>adaptBuildSource(rel,rel===allSubsPath?selectAllSubsSource(before):source)});
  f.G.scene||=new f.THREE.Scene();f.G.time=10;
  const owner=f.make(),target=f.make();Object.assign(owner,{nid:1,owner:'a',remote:true,team:0,netLife:0});Object.assign(target,{nid:2,owner:'b',remote:false,team:1,netLife:0});owner.pos.set(0,0,0);target.pos.set(250,0,250);
  const match={state:'playing',mode:'turf',time:180,actors:[owner,target],playing:()=>true};
