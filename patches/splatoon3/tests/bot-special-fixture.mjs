@@ -15,8 +15,8 @@ export const SPECIALS = Object.keys(SPECIAL_SCENARIOS);
 
 // Real source BotBrain, Actor, Physics, navigation and projectile admission.
 // Only GPU upload and Character presentation are omitted from this CPU fixture.
-export async function makeBotSpecialFixture() {
-  const f = await fixture({ fullRuntime: true, productionComposition: true, realProjectiles: true,
+export async function makeBotSpecialFixture({ includeCharacter = false } = {}) {
+  const f = await fixture({ fullRuntime: true, productionComposition: true, realProjectiles: true, includeCharacter,
     vmMathRandom: () => .5,
     extraExports: `export { BotBrain } from './inkwave-public/src/game/bots.js';
       export { NavGraph } from './inkwave-public/src/game/nav.js';

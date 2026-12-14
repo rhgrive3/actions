@@ -1758,7 +1758,7 @@ test('side-only turf demand follows the actual sweep, honors priorities and expi
 
 test('composed shooter turns actual shots into new turf on either flank without stopping a long swim', async () => {
   const { makeBotSpecialFixture, STEP } = await import('./bot-special-fixture.mjs');
-  const f = await makeBotSpecialFixture();
+  const f = await makeBotSpecialFixture({ includeCharacter: true });
   const { G, THREE } = f;
   const shots = [];
   const push = G.projectiles._push;
@@ -1766,7 +1766,7 @@ test('composed shooter turns actual shots into new turf on either flank without 
     shots.push({ yaw: p.owner.aimYaw, trajectory: Math.atan2(p.vel.x, p.vel.z) });
     return push.call(this, p);
   };
-  for (const [side, distance, color, wall] of [[1, 4, 2], [-1, 4, 0], [1, 25, 2], [1, 4, 2, 0.25], [1, 4, 2, 0.65], [1, 4, 2, 5]]) {
+  for (const [side, distance, color, wall, realCharacter] of [[1, 4, 2], [-1, 4, 0], [1, 25, 2], [1, 4, 2, 0.25], [1, 4, 2, 0.65], [1, 4, 2, 5], [1, 4, 2, 0.35, true]]) {
     if (wall) {
       G.level = new f.Level({ bounds: { minX: -25, maxX: 25, minZ: -15, maxZ: 45 },
         spawnPads: [[-20, 0, -10], [20, 0, 40]], spawnBarrier: 0, half: [],
@@ -1780,7 +1780,19 @@ test('composed shooter turns actual shots into new turf on either flank without 
     G.projectiles.clear();
     shots.length = 0;
     const paint = G.paint = new G.paint.constructor(null, G.level, { atlasSize: 1024, maxDensity: 12, cell: 0.5 });
-    const actor = f.make('trizooka', 0, [0, 0, 0], 'shooter');
+    const actor = realCharacter
+      ? new f.Actor({ team: 0, name: 'flank fixture', weapon: 'shooter', isBot: true, CharacterClass: f.Character,
+        style: { hair: 0, skin: 2, outfit: 0, eyes: 0 } })
+      : f.make('trizooka', 0, [0, 0, 0], 'shooter');
+    if (realCharacter) {
+      actor.character.actor = actor;
+      actor.character.onEvent = null;
+      actor._spawnBarrier = () => {};
+      G.scene.add(actor.character.root);
+      G.actors.push(actor);
+      actor.character.update(STEP, { form: 'kid', grounded: true, speed: 0,
+        localMove: { x: 0, z: 0 }, firing: false, charge: 0, ink: 1, hp: 1, vy: 0 });
+    }
     actor.special = 0;
     actor.groundTeam = 1;
     actor.grounded = true;
@@ -1804,13 +1816,16 @@ test('composed shooter turns actual shots into new turf on either flank without 
       }
     }
     const before = paint.counts[0];
+    let sawSwimPose = false;
     for (let i = 0; i < 90; i++) {
       brain.update(STEP);
       G.time += STEP;
       actor.update(STEP);
+      sawSwimPose ||= actor.character.form === 'swim' || actor.character.form === 'squid';
       G.projectiles.update(STEP);
       paint.advanceSimulation(STEP);
     }
+    if (realCharacter) assert.ok(sawSwimPose, 'the real Character actually entered its swimming pose');
     if (distance === 25 || wall === 5 || wall === 0.65) {
       assert.equal(shots.length, 0);
       assert.ok(actor.pos.z > 14, JSON.stringify({side,distance,wall,z:actor.pos.z,form:actor.form,ink:actor.ink}));
@@ -1834,15 +1849,17 @@ test('delayed shooter flank reservations recheck before payment without cancelli
   G.projectiles.botFlankHeadClear = () => clear;
   G.projectiles.fireShooter = function (...args) { shots++; return fire.apply(this, args); };
   try {
-    for (const hz of [30, 60, 120]) for (const phase of ['swim', 'first']) for (const autopilot of [false, true]) for (const scenario of ['ordinary', 'blocked', 'demand-lost', 'valid', 'combat-replacement', 'fresh-flank']) {
+    for (const hz of [30, 60, 120]) for (const phase of ['swim', 'first']) for (const autopilot of [false, true]) for (const scenario of ['ordinary', 'blocked', 'demand-lost', 'valid', 'combat-replacement', 'fresh-flank']) for (const id of ['shooter', 'support', 'shooter-01', 'shooter-02']) {
       const tagged = scenario !== 'ordinary';
       clear = scenario !== 'blocked';
       G.actors.length = 0; G.projectiles.clear(); shots = 0;
-      const actor = f.make('trizooka', 0, [0, 0, 0], 'shooter');
+      const actor = f.make(f.WEAPONS[id].special, 0, [0, 0, 0], id);
       f.brain(actor);
       actor.isBot = !autopilot; actor.isLocal = autopilot;
       const runner = actor.weaponRunner, dt = 1 / hz, ink = actor.ink;
-      actor.intent.fire = false; actor.kidT = 99;
+      // A seeded swim queue must be at the actual emerge boundary; a 99s-old
+      // humanoid would legitimately have a new first-shot windup.
+      actor.intent.fire = false; actor.kidT = phase === 'swim' ? actor.weapon.swimFirstShotDelay : 99;
       const distance = tagged ? 4 : null;
       if (phase === 'swim') {
         runner.s3WasSquid = false; runner.s3SwimFireQueued = true;
