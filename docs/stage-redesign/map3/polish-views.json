@@ -1,0 +1,124 @@
+{
+  "tidewater": [
+    {
+      "id": "entrance",
+      "position": [
+        -32,
+        5.4,
+        -28
+      ],
+      "look": [
+        -31,
+        5.2,
+        -15
+      ]
+    },
+    {
+      "id": "center",
+      "position": [
+        9.8,
+        5.9,
+        -13.2
+      ],
+      "look": [
+        -1.2,
+        1.65,
+        3.2
+      ]
+    },
+    {
+      "id": "low",
+      "position": [
+        -26,
+        2.15,
+        -12.2
+      ],
+      "look": [
+        -22,
+        2.35,
+        -3.6
+      ]
+    },
+    {
+      "id": "play",
+      "title": "Central court (normal play)",
+      "actor": [
+        0,
+        -0.98,
+        -5
+      ],
+      "yaw": 0,
+      "pitch": -0.3,
+      "hud": true
+    },
+    {
+      "id": "floor",
+      "title": "Court paving and planter",
+      "position": [
+        2,
+        3.8,
+        -13
+      ],
+      "look": [
+        -1,
+        0.15,
+        1
+      ]
+    }
+  ],
+  "kelpline": [
+    {
+      "id": "entrance",
+      "position": [
+        5.4,
+        7.15,
+        -36.8
+      ],
+      "look": [
+        7.5,
+        4.7,
+        -21.8
+      ]
+    },
+    {
+      "id": "play",
+      "title": "Terminal centre (normal play)",
+      "actor": [
+        7,
+        3.62,
+        -14
+      ],
+      "yaw": 0,
+      "pitch": -0.3,
+      "hud": true
+    },
+    {
+      "id": "boarding",
+      "title": "Terminal boarding",
+      "position": [
+        -3,
+        7.2,
+        -13
+      ],
+      "look": [
+        -13,
+        5.3,
+        -21
+      ]
+    },
+    {
+      "id": "boarding-close",
+      "title": "Transfer from service lane",
+      "position": [
+        -6,
+        7.9,
+        -14
+      ],
+      "look": [
+        -13,
+        5.8,
+        -21
+      ]
+    }
+  ]
+}

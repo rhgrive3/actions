@@ -7,6 +7,7 @@ import { MAP3_MINIMAP } from './map3-minimap.js';
 import { lowerTidewaterBasin } from './tidewater/map3-basin-level.js';
 import { map3FloorFinish } from './map3-floor-finish.js';
 import { getMap3Architecture, map3ShapeBlocks, map3RampSupportBoxes } from './map3-architecture.js';
+import { freightWallFinish } from './kelpline/map3-freight-materials.js';
 export { getMap3Stage };
 
 // Extension walls are not all building facades: wood and plastic crates,
@@ -43,10 +44,18 @@ function obstacleLook(stage, obstacle, palette) {
   // The two market washstands are glazed brick. Keeping their masonry on
   // the original terrain mesh lets ink cover the broad, climbable faces.
   if (stage.id === 'tidewater' && /^(A|B)_mid_screen$/.test(obstacle.id)) {
-    return { color: '#bb8064', pattern: PATTERN.brick };
+    return { color: '#9ec6ba', pattern: PATTERN.brick };
   }
   return { color: palette.cover, pattern: PATTERN.render };
 }
+
+// Use the existing finishes as materials, not as zone colours. The boarded
+// gangway reads as one assembly (both slopes and its landing); uninterrupted
+// passenger concrete retains the same tint across the underlying boxes.
+const KELPLINE_PASSENGER_CONCRETE = '#c8b8a3';
+const KELPLINE_GANGWAY_STEEL = '#99a2a5';
+const KELPLINE_FREIGHT_PAVEMENT = '#989fa1';
+const KELPLINE_SERVICE_PAVEMENT = '#a0a5a2';
 
 function floorStyle(stage, floor) {
   const p = PALETTES[stage.id];
@@ -67,14 +76,15 @@ function floorStyle(stage, floor) {
     }
     if (/headhouse|rear_concourse/.test(floor.id)) return top('#e1c59a', PATTERN.tiles);
     if (floor.id === 'central_service') return top('#bdb8ad', PATTERN.concrete, 'freight');
-    if (/_boarding_(main|west|joint|rear|east_shoulder)$/.test(floor.id))
-      // Warm light concrete, not bare aluminium: under the cool sky fill the
-      // untinted gangway plank read lavender across the two largest decks.
-      return top('#d2ccbe', PATTERN.concrete, /_boarding_(main|rear)$/.test(floor.id) ? 'boarding' : 'continuous');
+    if (/_boarding_signal_walk$/.test(floor.id))
+      return top(KELPLINE_GANGWAY_STEEL, PATTERN.gangdeck, 'boarding');
+    if (/_boarding_(main|west|joint|rear|east_shoulder|signal_corner)$/.test(floor.id))
+      return top(KELPLINE_PASSENGER_CONCRETE, PATTERN.concrete,
+        /_boarding_(main|rear|signal_corner)$/.test(floor.id) ? 'boarding' : 'continuous');
     if (/terminal_lower_apron|freight_lower_street|freight_low_landing/.test(floor.id))
-      return top('#b4afa5', PATTERN.asphalt, 'freight');
-    if (/cargo/.test(floor.id)) return top('#bdbbb0', PATTERN.asphalt, 'freight');
-    if (/service|recovery_foot/.test(floor.id)) return top('#b0aba1', PATTERN.asphalt);
+      return top(KELPLINE_SERVICE_PAVEMENT, PATTERN.asphalt, 'freight');
+    if (/cargo/.test(floor.id)) return top(KELPLINE_FREIGHT_PAVEMENT, PATTERN.asphalt, 'freight');
+    if (/service|recovery_foot/.test(floor.id)) return top(KELPLINE_SERVICE_PAVEMENT, PATTERN.asphalt);
     if (/freight_quay_landing|ferry$/.test(floor.id)) return top('#c6c1ae', PATTERN.pavers, 'freight');
     if (/quay|outer_foot/.test(floor.id)) return top('#c6c1ae', PATTERN.concrete);
     if (/_high_gantry$/.test(floor.id)) return top('#b6b3ab', PATTERN.concrete, 'boarding');
@@ -98,7 +108,8 @@ function floorStyle(stage, floor) {
   if (/east_forecourt/.test(floor.id)) return surface('#e2bf98', PATTERN.pavers);
   if (/court_cross|east_turn|court_arm_shelf/.test(floor.id)) return surface('#c3c4b8', PATTERN.concrete);
   if (/east_terrace/.test(floor.id)) return surface('#d3d6cc', PATTERN.concrete);
-  if (/market_ground_arcade|low_|underpass|central_arm/.test(floor.id)) return surface('#b0b8ad', PATTERN.concrete);
+  if (/^C_(west|east)_underpass$/.test(floor.id)) return surface('#b0b8ad', PATTERN.concrete, 'marketPavers');
+  if (/market_ground_arcade|low_|central_arm/.test(floor.id)) return surface('#b0b8ad', PATTERN.concrete);
   if (/civic|belvedere/.test(floor.id)) return surface('#dfdcc7', PATTERN.tiles);
   if (/west_terrace/.test(floor.id)) return surface('#cfb293', PATTERN.pavers);
   return surface('#d7cbb4', PATTERN.pavers);
@@ -107,8 +118,10 @@ function floorStyle(stage, floor) {
 // The three adjacent cargo-to-quay records form one loading incline; all
 // share one world-space bay grid, not three independent edge outlines.
 function kelplineRampStyle(id) {
+  if (/_boarding_signal_(?:north|south)_ramp$/.test(id))
+    return { color: KELPLINE_GANGWAY_STEEL, pattern: PATTERN.gangdeck, ...map3FloorFinish('continuous') };
   if (/cargo|freight|ferry_to_center/.test(id))
-    return { color: '#b9b5ab', pattern: PATTERN.concrete, ...map3FloorFinish('freight') };
+    return { color: KELPLINE_FREIGHT_PAVEMENT, pattern: PATTERN.asphalt, ...map3FloorFinish('freight') };
   if (/main_descent|gantry_to_boarding|boarding_recovery|concourse_loop_descent|departure_terrace_ramp/.test(id))
     return { color: '#cbc6b9', pattern: PATTERN.concrete, ...map3FloorFinish('boarding') };
   return { color: '#c8c6ac', pattern: PATTERN.concrete, ...map3FloorFinish('continuous') };
@@ -135,7 +148,9 @@ function rampDefinition(stage, ramp) {
       // Ink is composited over the true slope; no extra quad or step.
       color: '#dbc7a6',
       ...(/_(market_west_rise|market_return|basin_dais_ramp)$/.test(ramp.id)
-        ? map3FloorFinish('marketTimber') : {}),
+        ? map3FloorFinish('marketTimber')
+        : /_(main_descent|central_descent|east_court_descent)$/.test(ramp.id)
+          ? map3FloorFinish('marketPavers') : {}),
       pattern: /market_west_rise|market_return|basin_dais_ramp/.test(ramp.id) ? PATTERN.rampboard
         : /low_street_entry|inner_market_descent/.test(ramp.id) ? PATTERN.gangdeck
         : /arrival_ramp|court_east_terrace_ramp|court_west_terrace_ramp/.test(ramp.id) ? PATTERN.stonestep
@@ -159,6 +174,17 @@ const FACE_PRINTS = {
     ['departure_terrace', [1,0,0], 4], ['gantry_warehouse_side', [1,0,0], 6],
     ['cargo_warehouse_return', [0,0,1], 7], ['terminal_ground_wall_rear', [1,0,0], 8],
     ['service_kiosk_pier', [1,0,0], 9],
+    // At eye level on the passenger route, outside the window and route
+    // boards. The paper and spray live in the inkable wall, never above it.
+    ['concourse_kiosk', [0,0,-1], 9], ['boarding_kiosk', [0,0,1], 9],
+    ['boarding_kiosk', [1,0,0], 11], ['boarding_kiosk', [-1,0,0], 11],
+    ['departure_terrace', [-1,0,0], 10],
+    // Working quays and under-deck service passage; keep the access hatch,
+    // sight glass, straps and freight labels clear.
+    ['cargo_warehouse_side', [-1,0,0], 4], ['cargo_stack', [0,0,-1], 10],
+    ['gantry_cargo', [0,0,-1], 9], ['quay_cargo', [-1,0,0], 9],
+    ['service_cover', [-1,0,0], 9], ['ferry_cover', [-1,0,0], 9],
+    ['terminal_ground_wall_front', [1,0,0], 8], ['service_kiosk_pier', [-1,0,0], 8],
   ],
 };
 function applyMap3Prints(stageId, blocks) {
@@ -192,7 +218,8 @@ export function createMap3Layout(stageOrId) {
   const obstacles = Object.freeze(stage.obstacles.filter(o => !removed.has(o.id)));
   // Owner-rebuilt frozen floors (the Kelpline bridge) are likewise not built.
   const removedFloors = new Set(architecture.removedFloors || []);
-  const floors = Object.freeze(stage.floors.filter(f => !removedFloors.has(f.id)));
+  const floors = Object.freeze(stage.floors.filter(f => !removedFloors.has(f.id))
+    .map(f => architecture.floorRectOverrides?.[f.id] ? Object.freeze({ ...f, rect: architecture.floorRectOverrides[f.id] }) : f));
   // Walkable shaped walls (the Kelpline island) are listed as playable floors
   // by their plan bounds and top, so HUD and objective queries see a floor.
   const walkable = architecture.walls.filter(w => w.walkable && w.shape?.kind === 'octagon')
@@ -230,6 +257,10 @@ export function createMap3Layout(stageOrId) {
       color: stage.id === 'tidewater' ? '#dcd5bf' : '#c9d2c9',
       pattern: stage.id === 'tidewater' ? PATTERN.render : PATTERN.concrete,
       ...wallLook(w.style, PALETTES[stage.id] || {}),
+      ...(stage.id === 'kelpline' ? freightWallFinish(w.id, PATTERN) : {}),
+      // Use the original wall material path under ink, not a second facade.
+      ...(stage.id === 'tidewater' && /_bridge_street_wall_(?:front|rear)$/.test(w.id)
+        ? { color: '#dfbc98', pattern: PATTERN.brick } : {}),
       ...(stage.id === 'tidewater' && /inner_market_party_wall$/.test(w.id)
         ? { mural: [{ n: [w.id.startsWith('A_') ? -1 : 1, 0, 0], id: 1 }] } : {}),
       ...(stage.id === 'tidewater' && /arrival_arcade_wall$/.test(w.id)
@@ -244,6 +275,15 @@ export function createMap3Layout(stageOrId) {
         parts[0].mural = [...style.mural, { n: [1,0,0], id: 12 }, { n: [-1,0,0], id: 12 }];
         parts[1].mural = [...style.mural, { n: [0,0,1], id: 5 }];
         parts[2].mural = [...style.mural, { n: [0,0,-1], id: 5 }];
+        // The two diagonals without a boarding ramp face the low plaza.
+        // Keep this on the true outward normal, not on an overlapping arm.
+        for (const slab of parts.slice(3)) {
+          const [x,,z] = slab.center;
+          if (x * z > 0) {
+            const d = Math.sign(x) * Math.SQRT1_2;
+            slab.mural = [...style.mural, { n: [d,0,d], id: 10 }];
+          }
+        }
       }
       return parts;
     }
@@ -258,6 +298,10 @@ export function createMap3Layout(stageOrId) {
     spawnBarrier: 4.2,
     waterY: stage.waterY,
     envBoats: false,
+    // Keep the 2K paint-texel density on the rebuilt boarding deck, but
+    // don't repack the previous Kelpline layout or any other stage.
+    ...(stage.id === 'kelpline' && architecture.floorRectOverrides?.A_boarding_main
+      ? { paintAtlasRetryPacking: true } : {}),
     // Multi-level remote flank routes can exceed the legacy 6,000 A* pops.
     // This opt-in is measured against both maps and does not affect other maps.
     navPathMaxIter: 12000,

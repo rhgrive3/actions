@@ -19,6 +19,11 @@ const out = path.resolve(value('--evidence-dir', 'docs/stage-redesign/map3/livel
 const label = value('--label', 'candidate');
 const onlyView = value('--only-view', null);
 const viewsFile = value('--views', null);
+// Software-rendered environments can hit the browser's memory limit when
+// starting two 4096-atlas battle worlds. Keep comparisons controlled, and
+// make this opt-in so ordinary high-quality evidence remains unchanged.
+const inspectionMedium = process.argv.includes('--inspection-medium');
+const inspectionSettings = inspectionMedium ? { quality:'medium', shadows:false, bloom:false, lang:'en' } : null;
 const checkChannelPrints = process.argv.includes('--check-channel-prints');
 const checkStickerAtlas = checkChannelPrints || process.argv.includes('--check-sticker-atlas');
 const sha256 = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
@@ -58,9 +63,10 @@ const previous = onlyView && fs.existsSync(resultPath) ? JSON.parse(fs.readFileS
 if (previous) {
   assert.equal(previous.buildManifestSha256, sha256(manifestBytes), 'Partial recapture must use the same production build');
   assert.equal(previous.label, label, 'Partial recapture must use the same evidence label');
+  assert.deepEqual(previous.inspectionSettings ?? null, inspectionSettings, 'Partial recapture must use the same inspection settings');
 }
 const result = previous || {
-  schema:1, status:'running', label, viewport:{ width:1440, height:900, deviceScaleFactor:1 },
+  schema:1, status:'running', label, inspectionSettings, viewport:{ width:1440, height:900, deviceScaleFactor:1 },
   buildRevision:manifest.build.revision, contentHash:manifest.contentHash,
   buildManifestSha256:sha256(manifestBytes),
   scope:'Matched day-time views of the minified production site in Chromium/SwiftShader. Controlled actor setup and manual detail cameras are recorded. No physical-device FPS or gameplay-equivalence claim.',
@@ -172,10 +178,11 @@ try {
   page = await browser.newPage({ viewport:{ width:1440, height:900 }, deviceScaleFactor:1 });
   // A fresh context and a fixed random seed reduce unrelated variation between
   // captures. This is test setup only; the production code is never patched.
-  await page.addInitScript(() => {
+  await page.addInitScript(settings => {
+    if (settings) localStorage.setItem('inkwave.settings', JSON.stringify(settings));
     let state = 1985;
     Math.random = () => { state = (Math.imul(state, 1664525) + 1013904223) >>> 0; return state / 4294967296; };
-  });
+  }, inspectionSettings);
   page.on('pageerror', error => result.errors.push(error.message));
   page.on('console', message => {
     if (message.type() === 'error') result.errors.push(message.text());
@@ -235,7 +242,7 @@ try {
     if (checkStickerAtlas) {
       assert.equal(state.decalAtlas.width, 2048);
       assert.equal(state.decalAtlas.height, 1280);
-      assert.deepEqual(state.decalAtlas.pixels.filter(r=>r.id>=4).map(r=>r.id),stage==='tidewater'?[4,5,6,7,8,9,10,11]:[4,5,6,7,8,9]);
+      assert.deepEqual(state.decalAtlas.pixels.filter(r=>r.id>=4).map(r=>r.id),[4,5,6,7,8,9,10,11]);
       if (checkChannelPrints) {
         const channel = state.decalAtlas.pixels.filter(r => (r.id===0 || r.id===3) && r.faceFitted).map(r=>r.id);
         assert.deepEqual(channel, stage==='tidewater'?[0,3]:[], 'only Tidewater remaps the two unused strips');

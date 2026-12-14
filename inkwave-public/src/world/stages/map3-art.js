@@ -7,7 +7,10 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { createMap3SignAtlas, MAP3_SIGN_TILES } from './map3-sign-atlas.js';
 import { dressTidewaterLife, arcadeClerestorySide } from './map3-tidewater-life.js';
-import { dressKelplineLife, drawKelplinePortalMember } from './map3-kelpline-life.js';
+import { dressKelplineLife, drawKelplinePortalMember, drawKelplineQuayDeck } from './map3-kelpline-life.js';
+import { washstandFrame, washstandPlanter, civicBays } from './tidewater/map3-civic-fronts.js';
+import { marketArchRib, marketDeckEdge } from './tidewater/map3-gallery-frame.js';
+import { dressFreightFace, kelplineFreightWall } from './kelpline/map3-freight-facades.js';
 import { G } from '../../core/ctx.js';
 
 const TAU = Math.PI * 2;
@@ -175,8 +178,13 @@ function tidewaterCover(b, o, index) {
       return;
     }
     const low = h <= 1.4, middle = /mid_screen/.test(o.id), kiosk = /market|civic|east_screen/.test(o.id);
-    band(b, o, 0.14, 0.18, p.dark, 'stone');
-    band(b, o, h - 0.15, 0.22, low ? p.stone : p.accent, low ? 'stone' : 'metal');
+    const vendor = /market_screen|civic_screen|arrival_screen/.test(o.id);
+    // The washstand has its own tiled foot and warning stripe. A second
+    // full-width trim under each would hide a section of the inkable face.
+    if (!middle) {
+      band(b, o, 0.14, 0.18, p.dark, 'stone');
+      band(b, o, h - 0.15, 0.22, low ? p.stone : p.accent, low ? 'stone' : 'metal');
+    }
     if (low) {
       // Ceramic planter/seat base: tile joints and glazed corner sleeves. The
       // original top stays inkable and supports standing exactly at its collider.
@@ -198,16 +206,19 @@ function tidewaterCover(b, o, index) {
       });
     } else {
       for (let side = 0; side < 4; side++) faceFrame(b, o, side, f => {
+        if (middle) return washstandFrame(b, f, side % 2 === 0, side === (o.id.startsWith('A_') ? 1 : 3));
         for (const x of [-f.width / 2 + 0.18, f.width / 2 - 0.18]) f.panel('metal', p.accent, x, h / 2, 0.13, h - 0.27);
         // Facade remains mostly neutral and writable with ink. Small hardware
         // clusters, original wave motif and roof-edge slats identify the object.
-        if (f.width > 1.1) {
+        // Vendor shutters, pulls and canvas replace the generic dotted badge
+        // and cornice blocks; don't draw both sets on the same wall.
+        if (!vendor && f.width > 1.1) {
           for (let x = -f.width / 2 + 0.38; x < f.width / 2 - 0.25; x += 0.38) f.panel('wood', p.warm, x, h - 0.42, 0.20, 0.18);
           if (kiosk) {
             f.panel('metal', p.dark, 0, h * 0.57, Math.min(1.05, f.width * 0.42), 0.38);
             for (let j = -2; j <= 2; j++) roundBadge(b, f, j * 0.13, h * 0.57 + Math.sin(j * 1.4) * 0.06, 0.035, p.stone);
             f.panel('metal', p.metal, f.width / 2 - 0.4, h * 0.37, 0.07, 0.30);
-          } else if (!middle) roundBadge(b, f, 0, h * 0.69, 0.20, p.warm);
+          } else roundBadge(b, f, 0, h * 0.69, 0.20, p.warm);
         }
       });
     }
@@ -216,18 +227,39 @@ function tidewaterCover(b, o, index) {
     b.box('metal', p.warm, cx, o.y1 + 0.009, cz, Math.min(0.55, x1 - x0 - 0.4), 0.018, Math.min(0.18, z1 - z0 - 0.3));
   });
 }
+// Passenger kiosks: the two broad faces carry the ticket windows. Keep the
+// narrow faces legible from the approach, with one enamel panel and a pair
+// of service vents rather than a bank of identical blinking instruments.
+function kioskFace(b, o, side, f) {
+  const p = b.palette, h = f.height, route = /boarding/.test(o.id) ? p.trim : '#ed744b';
+  if (side % 2 === 0) f.panel('metal', route, 0, h - 0.43, f.width - 0.55, 0.085);
+  for (const dir of [-1, 1]) {
+    const x = dir * (f.width / 2 - 0.85);
+    for (let i = -1; i <= 1; i++) f.panel('metal', p.dark, x, 0.47 + i * 0.085, 0.60, 0.04);
+  }
+  if (side % 2 === 0) return;
+  const width = Math.min(1.74, f.width * 0.365), y = h * 0.62;
+  f.panel('metal', p.dark, 0, y, width + 0.08, width / 2 + 0.08);
+  const timetable = side === (o.id.startsWith('B_') ? 3 : 1);
+  b.decal(timetable ? 'departures' : 'terminal', f.at(0, y, 0.029), width, width / 2, [0, f.yaw, 0]);
+  f.panel('metal', route, -width / 2 - 0.09, y, 0.065, width / 2 + 0.08);
+}
+
 function kelplineCover(b, o, index) {
   const p = b.palette, h = o.y1 - o.y0;
   b.scope(o.id, 'obstacle-skin', () => {
-    band(b, o, 0.15, 0.21, p.dark);
-    band(b, o, h - 0.15, 0.20, /kiosk|spawn/.test(o.id) ? p.accent : p.metal);
+    // Keep the timetable legible without covering more of the inkable skin.
+    const kiosk = /kiosk/.test(o.id);
+    band(b, o, 0.15, kiosk ? 0.14 : 0.21, p.dark);
+    band(b, o, h - 0.15, kiosk ? 0.14 : 0.20, kiosk || /spawn/.test(o.id) ? p.accent : p.metal);
     for (let side = 0; side < 4; side++) faceFrame(b, o, side, f => {
       for (const x of [-f.width / 2 + 0.17, f.width / 2 - 0.17]) {
         f.panel('metal', p.dark, x, h / 2, 0.14, h - 0.22);
         for (const y of [0.30, h - 0.30]) roundBadge(b, f, x, y, 0.045, p.metal);
       }
       if (f.width < 1.3) return;
-      if (/kiosk|spawn|bridge_edge/.test(o.id)) {
+      if (kiosk) return kioskFace(b, o, side, f);
+      if (/spawn|bridge_edge/.test(o.id)) {
         // Off-white service face with a limited inset blue instrument panel.
         const panelWidth = Math.min(1.6, f.width * 0.46);
         f.panel('metal', p.dark, 0, h * 0.67, panelWidth, 0.42);
@@ -250,6 +282,7 @@ function kelplineCover(b, o, index) {
 function floorArt(b, floor) {
   const p = b.palette, [x0, x1, z0, z1] = floor.rect, y = floor.y, bottom = floor.bottom;
   if (floor.material === 'grate') return;
+  if (b.stage.id === 'kelpline' && /_high_gantry$/.test(floor.id)) return drawKelplineQuayDeck(b, floor);
   const raised = bottom > 0, depth = raised ? y - bottom : Math.min(0.62, y + 1.0);
   if (depth < 0.1) return;
   b.scope(floor.id, 'floor-skin', () => {
@@ -266,7 +299,9 @@ function floorArt(b, floor) {
       // Non-inkable safety trim on every ledge lip: it stays readable over
       // either team's ink, so drops and climbs are legible at a glance.
       b.box('metal', p.trim, cx, y - 0.085, cz, length, 0.16, 0.022, f.yaw);
-      if (raised) {
+      if (b.stage.id === 'tidewater' && /_market_bridge$/.test(floor.id)) {
+        marketDeckEdge(b, cx, cz, f.yaw, length, bottom);
+      } else if (raised) {
         b.box('metal', p.dark, cx, bottom + 0.10, cz, length, 0.13, 0.022, f.yaw);
         const n = Math.ceil(length / (b.stage.id === 'tidewater' ? 1.5 : 1.9));
         // Shallow arch / Warren web inside the real solid slab's vertical range.
@@ -492,6 +527,8 @@ function coverSkin(b, wall, tide) {
       corners(TAPE, 'metal', .1);
       for (let y = .6; y < h; y += .6) band(b, wall, Math.min(y, h - .04), .07, tide ? p.accent : p.dark, 'metal', .1);
     } else if (style === 'parapet') {
+      if (tide && /_arm_shelf_parapet$/.test(wall.id))
+        for (const side of longSides) faceFrame(b, wall, side, f => civicBays(b, f, false));
       // Ledge parapet: a stone coping and a dark base course.
       band(b, wall, h - .06, .12, p.stone, 'stone', 0);
       band(b, wall, .08, .14, p.dark, 'stone', .02);
@@ -571,6 +608,55 @@ function pierDressing(b, wall, f, h, side, seed) {
   void p;
 }
 
+// Four existing masonry abutments carry the two market spans. A punched
+// casting turns the corner stiles into arch springs, backed by the actual
+// inkable brick (including inside the aperture). Never cross the lane or
+// skin over the fish, electricity notice or tide board on the returns.
+function bridgePier(b, wall) {
+  const h = wall.y1 - wall.y0, steel = '#365962', copper = '#bd7149';
+  const haunch = new THREE.Shape([
+    [.04,.20],[1.68,.20],[1.68,.30],[1.16,.43],[.74,.66],
+    [.42,1.02],[.19,1.53],[.04,1.53],
+  ].map(([x,y]) => new THREE.Vector2(x,-y)));
+  haunch.holes.push(new THREE.Path([
+    [.23,.37],[.23,.96],[.33,.81],[.62,.51],[.88,.37],
+  ].map(([x,y]) => new THREE.Vector2(x,-y))));
+  const casting = new THREE.ExtrudeGeometry(haunch, { depth:.027, bevelEnabled:false });
+  // Rotate the opposite casting, rather than applying a negative scale:
+  // proper winding and normals on both halves of the static merged mesh.
+  casting.translate(0,0,-.0135);
+  b.scope(wall.id, 'architecture-skin', () => {
+    band(b, wall, .135, .22, '#44585c', 'stone', .04);
+    band(b, wall, h-.115, .19, steel, 'metal', .052);
+    for (let side = 0; side < 4; side++) faceFrame(b, wall, side, f => {
+      const broad = !(side % 2);
+      faceStrip(b,f,'metal','#ebc387',-.5*f.width+.04,h-.178,.5*f.width-.04,h-.178,.06,.024);
+      if (broad) faceStrip(b,f,'metal',copper,-1.96,.315,1.96,.315,.066,.024);
+      for (const s of [-1,1]) {
+        const edge = -s*f.width/2, x = u => edge+s*u;
+        // Stepped stone feet and copper shoes. Bound the wider base to the
+        // broad faces so the service shutter on the return stays readable.
+        const shoe = broad ? .52 : .16;
+        faceStrip(b,f,'stone','#756755',x(.04),.583,x(.04+shoe),.583,.40,.015);
+        faceStrip(b,f,'metal',copper,x(.04),.826,x(.04+shoe),.826,.117,.024);
+        if (!broad) continue;
+        faceStrip(b,f,'stone','#998366',x(.04),1.01,x(.355),1.01,.25,.015);
+        const foot = 1.135, spring = h-1.53;
+        f.panel('metal',steel,x(.132),(spring+foot)/2,.184,spring-foot);
+        b.add('metal',casting,steel,f.at(edge,h,.012),[1,1,1],[0, f.yaw + (s > 0 ? 0 : Math.PI), 0]);
+        // Folded lip traces the curved edge without filling the open web.
+        const rim = new THREE.ShapeGeometry(new THREE.Shape([
+          [.19,1.53],[.42,1.02],[.74,.66],[1.16,.43],[1.68,.30],
+          [1.68,.205],[1.12,.344],[.68,.585],[.34,.967],[.09,1.53],
+        ].map(([u,v]) => new THREE.Vector2(x(u), h-v))));
+        b.add('metal', rim, copper, f.at(0,0,.031), [1,1,1], [0,f.yaw,0]);
+        rim.dispose();
+      }
+    });
+  });
+  casting.dispose();
+}
+
 // Narrow architectural joinery belongs to the same real walls as collision and
 // ink. The large faces stay uncovered: these are street facades, not more props
 // on top of empty platforms. Existing material buckets/print atlas are reused.
@@ -580,6 +666,16 @@ function builtSpaceArt(b, layout) {
     // Rounded walls keep their own octagon/arc faces; rectangular joinery
     // would float off the curve, so they are left as clean paintable surfaces.
     if (wall.shape) continue;
+    if (tide && /_bridge_street_wall_(?:front|rear)$/.test(wall.id)) {
+      bridgePier(b, wall);
+      continue;
+    }
+    if (!tide && kelplineFreightWall(wall.id)) {
+      const sides = wall.id.endsWith('_return') ? [0, 2] : [1, 3];
+      b.scope(wall.id, 'architecture-skin', () =>
+        sides.forEach(side => faceFrame(b, wall, side, f => dressFreightFace(b, f, wall))));
+      continue;
+    }
     // Cover that is not a building facade gets the edge reading the reviewed
     // Splatoon 3 cover has (Eeltail crates, Hammerhead cases, Undertow rims):
     // corner guards, a top cap and, for stacks, the seams between units.
@@ -593,6 +689,8 @@ function builtSpaceArt(b, layout) {
       const longSides = wall.rect[1] - wall.rect[0] >= wall.rect[3] - wall.rect[2] ? [0, 2] : [1, 3];
       for (const side of longSides) faceFrame(b, wall, side, f => {
         if (f.width < 1.2 || h < 1.8) return;
+        if (tide && /_inner_market_party_wall$/.test(wall.id) && side === (wall.id.startsWith('A_') ? 1 : 3))
+          return civicBays(b, f, true);
         if (!tide && f.width >= 5.5 && h >= 2.8) pierDressing(b, wall, f, h, side, wall.id.length);
         // A few full-height piers establish a building's bays. Their flush
         // projection stays inside MAP3_ART_SKIN_EPSILON and cannot snag actors.
@@ -641,6 +739,12 @@ export function createMap3Art(scene, level, { castShadow = true, quality } = {})
     assemblyArt(b, level.layout);
     (level.layout.map3Obstacles || stage.obstacles).forEach((o, i) => stage.id === 'tidewater' ? tidewaterCover(b, o, i) : kelplineCover(b, o, i));
     builtSpaceArt(b, level.layout);
+    if (stage.id === 'tidewater') for (const floor of level.layout.map3Architecture?.floors || []) {
+      if (!/_court_(east|west)_terrace$/.test(floor.id)) continue;
+      const face = { ...floor, y0: floor.bottom, y1: floor.y };
+      b.scope(floor.id, 'civic-terrace-skin', () =>
+        faceFrame(b, face, floor.id.startsWith('A_') ? 0 : 2, f => civicBays(b, f, false)));
+    }
     if (stage.id === 'tidewater') tidewaterExterior(b); else kelplineExterior(b);
     if (stage.id === 'tidewater') dressTidewaterLife(b, level.layout); else dressKelplineLife(b, level.layout);
     b.finish(group, materials, castShadow); scene.add(group);
@@ -722,6 +826,24 @@ export function map3ArtColliders(layout) {
     map3ArtSupport: `${a.id}:${index}`, map3ArtOwner: p.owner || a.owner, map3ArtKind: a.family,
   })))];
 }
+// Register the glazing hardware to each existing collision strip. Reuse
+// metal and glass batches: no extra material, lighting or per-frame work.
+function kioskCanopy(b, p, source) {
+  const { dark, metal, trim } = b.palette, z = p.center[2], d = p.size[2];
+  const [x0, x1] = source.rect, mid = (x0 + x1) / 2;
+  const accent = /boarding/.test(source.id) ? trim : '#ed744b';
+  for (const dir of [-1, 1]) {
+    // Outer fascia and two recessed steel arches under the glazed bays.
+    const edge = z + dir * (d / 2 - 0.05), inner = z + dir * d / 6;
+    b.beam('metal', dark, [p.left, p.yl, edge], [p.right, p.yr, edge], 0.20, 0.14);
+    b.beam('metal', metal, [p.left, p.yl, inner], [p.right, p.yr, inner], 0.17, 0.10);
+  }
+  // Cap only the outer eaves and the crest. Each joint has a single owner.
+  if (p.left - x0 < 0.12) b.box('metal', accent, p.left, p.yl, z, 0.13, 0.21, d);
+  if (x1 - p.right < 0.12) b.box('metal', accent, p.right, p.yr, z, 0.13, 0.21, d);
+  if (Math.abs(p.left - mid) < 1e-5) b.box('metal', dark, mid, p.yl, z, 0.13, 0.18, d);
+}
+
 function assemblyArt(b, layout) {
   const palette = b.palette;
   for (const a of map3ArtAssemblies(layout)) {
@@ -729,14 +851,23 @@ function assemblyArt(b, layout) {
     for (const [partIndex, p] of a.parts.entries()) {
       b.scope(`${a.id}:${partIndex}`, 'assembly-part', () => {
         const [x, y, z] = p.center, [w, h, d] = p.size;
-        if (a.family === 'terminal-portal') {
+        if (a.family === 'planter' && /_mid_screen$/.test(o.id)) {
+          washstandPlanter(b, p);
+        } else if (a.family === 'terminal-portal') {
           drawKelplinePortalMember(b, p);
+        } else if (a.family === 'market-bridge') {
+          marketArchRib(b, p);
         } else if (p.kind === 'portal-beam') {
           b.add('metal', box, p.color, p.center, p.obb.size, [0, p.obb.rotY * Math.PI / 180, 0]);
         } else if (p.kind === 'roof-strip') {
           const length = Math.hypot(p.right - p.left, p.yr - p.yl), angle = Math.atan2(p.yr - p.yl, p.right - p.left);
           b.add(p.clear ? 'glass' : 'canopy', box, p.color, p.center, [length, 0.12, d], [0, 0, angle]);
-          for (const dz of [-d / 2 + 0.025, d / 2 - 0.025]) b.beam('metal', palette.dark, [p.left, p.yl, z + dz], [p.right, p.yr, z + dz], 0.07, 0.07);
+          if (a.family === 'terminal-kiosk') kioskCanopy(b, p, o);
+          else for (const dz of [-d / 2 + 0.025, d / 2 - 0.025]) b.beam('metal', palette.dark, [p.left, p.yl, z + dz], [p.right, p.yr, z + dz], 0.07, 0.07);
+        } else if (p.kind === 'post' && a.family === 'terminal-kiosk') {
+          b.box('metal', p.color, x, y, z, w, h, d);
+          b.box('metal', palette.metal, x, p.min[1] + 0.15, z, w + 0.04, 0.30, d + 0.04);
+          b.box('metal', palette.warm, x, p.max[1] - 0.12, z, w + 0.03, 0.17, d + 0.03);
         } else if (p.kind === 'post') b.cylinder('metal', p.color, x, y, z, w / 2, h);
         else if (p.kind === 'arch-rod') b.beam('metal', p.color, p.a0, p.a1, p.radius * 1.5, p.radius * 1.5);
         else if (p.kind === 'foliage') {
@@ -766,7 +897,7 @@ function assemblyArt(b, layout) {
               b.beam('wood', palette.stone, [p.min[0] + 0.12, p.min[1] + 0.2, z + dz], [p.max[0] - 0.12, p.max[1] - 0.2, z + dz], 0.07, 0.018);
             }
           }
-          if (p.kind === 'sign') for (let i = -3; i <= 3; i++) b.box('metal', palette.stone, x + i * Math.min(0.25, w / 9), y + Math.sin(i) * 0.025, (p.front > 0 ? p.max[2] - 0.004 : p.min[2] + 0.004), 0.12, i % 2 ? 0.19 : 0.13, 0.012);
+          if (p.kind === 'sign' && a.family !== 'terminal-kiosk') for (let i = -3; i <= 3; i++) b.box('metal', palette.stone, x + i * Math.min(0.25, w / 9), y + Math.sin(i) * 0.025, (p.front > 0 ? p.max[2] - 0.004 : p.min[2] + 0.004), 0.12, i % 2 ? 0.19 : 0.13, 0.012);
         }
       });
     }
@@ -777,16 +908,32 @@ function assemblyArt(b, layout) {
       if (a.family === 'vendor' || a.family === 'terminal-kiosk') {
         for (const side of [0, 2]) faceFrame(b, o, side, f => {
           f.panel('metal', palette.dark, 0, f.height * 0.65, f.width - 0.65, Math.min(0.8, f.height * 0.25));
-          for (let k = -1; k <= 1; k++) f.panel('metal', palette.metal, k * f.width * 0.22, f.height * 0.65, 0.055, Math.min(0.82, f.height * 0.26));
+          // Avoid coincident metal and window planes. Keep mullions clear
+          // of the kiosk timetable and route map printed on each side pane.
+          if (a.family === 'terminal-kiosk') {
+            for (const k of [-1, 0, 1]) b.box('metal', palette.metal, ...f.at(k * f.width * 0.35, f.height * 0.65, 0.024), 0.06, f.height * 0.26, 0.013, f.yaw);
+          } else {
+            for (let k = -1; k <= 1; k++) f.panel('metal', palette.metal, k * f.width * 0.22, f.height * 0.65, 0.055, Math.min(0.82, f.height * 0.26));
+          }
           f.panel('wood', palette.warm, 0, f.height * 0.49, f.width - 0.45, 0.15);
         });
-      } else if (a.family === 'crates') {
+      } else if (a.family === 'crates' || a.family === 'machine') {
+        // Use the same face ownership as the level, including the half-turn
+        // on team B. Leave a printable panel between the actual fasteners:
+        // horizontal planks and vent louvers otherwise cut through the ink.
+        const prints = b.stage.id === 'kelpline' && layout.single.find(def => def.tag === o.id)?.mural;
         for (let side = 0; side < 4; side++) faceFrame(b, o, side, f => {
-          for (let y = 0.45; y < f.height - 0.3; y += 0.5) f.panel('wood', palette.warm, 0, y, f.width - 0.42, 0.12);
-        });
-      } else if (a.family === 'machine') {
-        for (let side = 0; side < 4; side++) faceFrame(b, o, side, f => {
-          for (let k = 0; k < 5; k++) f.panel('metal', palette.dark, 0, f.height * 0.42 + k * 0.12, Math.min(1.4, f.width - 0.55), 0.06);
+          const print = prints && prints.find(({n}) => n[0]*Math.sin(f.yaw) + n[2]*Math.cos(f.yaw) > .99);
+          if (a.family === 'crates') {
+            for (let y = .45; y < f.height - .3; y += .5) {
+              if (print && (print.id === 10 || y < 1.2)) continue;
+              f.panel('wood', palette.warm, 0, y, f.width - .42, .12);
+            }
+          } else {
+            const x = print ? -f.width / 2 + 1.25 : 0;
+            const w = print ? .56 : Math.min(1.4, f.width - .55);
+            for (let k = 0; k < 5; k++) f.panel('metal', palette.dark, x, f.height * .42 + k * .12, w, .06);
+          }
         });
       }
     });
@@ -857,6 +1004,7 @@ function bridgeAssemblies(stage) {
           const a0 = [left + t0 * (right - left), f.y + 0.65 + Math.sin(t0 * Math.PI) * 2.35, z];
           const a1 = [left + t1 * (right - left), f.y + 0.65 + Math.sin(t1 * Math.PI) * 2.35, z];
           member(a, 'arch-rod', a0, a1, 0.15, p.accent, f.id);
+          a.parts[a.parts.length - 1].insetCap = i % 2 === (f.id.startsWith('A_') ? 0 : 1);
           if (i === 3 || i === 9) member(a, 'arch-rod', [a0[0], f.y + 1.20, z], a0, 0.045, p.metal, f.id, true);
         }
       }

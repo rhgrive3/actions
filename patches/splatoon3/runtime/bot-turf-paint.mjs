@@ -606,13 +606,15 @@ export function botCanFinishRankedDraw(actor, shortPaint = false) {
   if (!(vertical || rawFamily === 'stringer') || !wr.charging || pending ||
       it.squid || it.special || it.sub || wr.aimingSub || (actor.lastDamage ?? Infinity) < .25 ||
       !(wr.catalogState?.paid > 0)) return false;
-  const modifier = (actor.s3?.modifiers?.inkSaverMain ?? 1) / (w.inkTankScale || 1);
+  // Catalogue weapon fields are already scaled by gear/custom-match rules.
+  // Legacy callers without a catalogue record may supply unscaled values.
+  const modifier = (w.catalogRecord ? 1 : actor.s3?.modifiers?.inkSaverMain ?? 1) / (w.inkTankScale || 1);
   const paid = wr.catalogState.paid;
   // An admitted short paint tap should not be forced to finance a full
   // charge. Only allow immediate release of an already funded minimum
   // volley; the normal reserve and emergency-action guards still apply.
   if (rawFamily === 'stringer' && shortPaint && Number.isFinite(w.inkMin)) {
-    return paid + 1e-6 >= w.inkMin * modifier && actor.ink > 2 + 1e-6;
+    return paid + 1e-6 >= w.inkMin / (w.inkTankScale || 1) && actor.ink > 2 + 1e-6;
   }
   return Number.isFinite(w.inkFull) && paid + actor.ink > 2 + w.inkFull * modifier + 1e-6;
 }

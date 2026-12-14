@@ -148,11 +148,11 @@ test('ranked zones preserve the admitted short paint plan and count each Stringe
     const dt = 1 / hz, wr = a.weaponRunner, label = id + ' ' + hz;
     // Admit the shot through the actual weapon paint controller, not a
     // manually injected trigger or a manufactured short-plan latch.
-    if (id === 's3-stringer-normal') a.ink = 11.4;
+    if (id === 's3-stringer-normal') a.ink = 11.0;
     // LACT pays 3.5 for a tap and 6.5 for a full charge. Its 5-point
     // start floor cannot be crossed by the initial debit while retaining
     // enough for a full charge plus the reserve. Fund the actual short tap.
-    if (id === 's3-stringer-short') a.ink = 8.2;
+    if (id === 's3-stringer-short') a.ink = 7.8;
     b._stringerPaintShotIdx = 0;
     b._stringerLowPaintRun = 0;
     b._stringerTileT = .5;
@@ -234,7 +234,7 @@ test('ranked transit admits a short Tri-Stringer draw and retains it at the obje
     // Exercise both the full wrapper above native refill entry, and the
     // transit controller's lower admission floor independently. In the
     // latter case the first real payment crosses the objective start floor.
-    a.nid = '0:0'; a.special = 0; a.ink = direct ? 11.4 : 12.1;
+    a.nid = '0:0'; a.special = 0; a.ink = direct ? 11.0 : 12.1;
     const dt = 1 / hz, wr = a.weaponRunner, label = id + ' transit ' + hz + (direct ? ' low floor' : ' wrapper');
     assert.ok(a.ink / 100 > Math.max(.08, botMinSafeInkFrac(a.weapon)), label + ': can admit transit shot');
     assert.ok(a.ink > a.weapon.inkFull + 2, label + ': full-draw reserve');
@@ -272,4 +272,26 @@ test('ranked transit admits a short Tri-Stringer draw and retains it at the obje
     assert.ok(released !== null && released <= .25, label + ': short release, got ' + released);
     assert.ok(a.ink > 2, label + ': reserve');
   }
+});
+
+
+test('paid ranked draws do not apply Ink Saver Main twice to catalogue costs', () => {
+  const a = {
+    weapon: { kind: 'stringer', sourceMainActor: 'WeaponStringerNormal',
+      catalogRecord: { family: 'stringer' }, inkMin: 4, inkFull: 6.8, inkTankScale: 1 },
+    s3: { modifiers: { inkSaverMain: .8 } },
+    weaponRunner: { charging: true, catalogState: { paid: 3.5 } },
+    intent: {}, ink: 3,
+  };
+  assert.equal(botCanFinishRankedDraw(a, true), false, 'underpaid minimum');
+  assert.equal(botCanFinishRankedDraw(a), false, 'underfunded full charge');
+  a.weaponRunner.catalogState.paid = 4;
+  assert.equal(botCanFinishRankedDraw(a, true), true, 'geared minimum paid once');
+  a.ink = 5;
+  assert.equal(botCanFinishRankedDraw(a), true, 'full charge plus reserve funded');
+  a.weapon.inkTankScale = 2;
+  a.weaponRunner.catalogState.paid = 1.9;
+  assert.equal(botCanFinishRankedDraw(a, true), false, 'tank scale does not double gear');
+  a.weaponRunner.catalogState.paid = 2;
+  assert.equal(botCanFinishRankedDraw(a, true), true, 'correct scaled minimum');
 });
