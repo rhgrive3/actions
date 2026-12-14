@@ -614,7 +614,7 @@ export function botCanFinishRankedDraw(actor, shortPaint = false) {
   // charge. Only allow immediate release of an already funded minimum
   // volley; the normal reserve and emergency-action guards still apply.
   if (rawFamily === 'stringer' && shortPaint && Number.isFinite(w.inkMin)) {
-    return paid + 1e-6 >= w.inkMin / (w.inkTankScale || 1) && actor.ink > 2 + 1e-6;
+    return paid + 1e-6 >= w.inkMin * modifier && actor.ink > 2 + 1e-6;
   }
   return Number.isFinite(w.inkFull) && paid + actor.ink > 2 + w.inkFull * modifier + 1e-6;
 }

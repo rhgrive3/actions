@@ -295,3 +295,25 @@ test('paid ranked draws do not apply Ink Saver Main twice to catalogue costs', (
   a.weaponRunner.catalogState.paid = 2;
   assert.equal(botCanFinishRankedDraw(a, true), true, 'correct scaled minimum');
 });
+
+test('legacy short Stringer draw applies gear and tank scale exactly once', () => {
+  const a = {
+    weapon: { kind: 'stringer', sourceMainActor: 'WeaponStringerNormal',
+      inkMin: 4, inkFull: 6.8, inkTankScale: 2 },
+    s3: { modifiers: { inkSaverMain: .8 } },
+    weaponRunner: { charging: true, catalogState: { paid: 1.59 } },
+    intent: {}, ink: 3,
+  };
+  assert.equal(botCanFinishRankedDraw(a, true), false, 'below geared scaled minimum');
+  a.weaponRunner.catalogState.paid = 1.6;
+  assert.equal(botCanFinishRankedDraw(a, true), true, 'exact geared scaled minimum');
+  a.ink = 2;
+  assert.equal(botCanFinishRankedDraw(a, true), false, 'objective reserve still required');
+  a.ink = 3;
+  a.s3.modifiers.inkSaverMain = 1.2;
+  a.weaponRunner.catalogState.paid = 2.1;
+  assert.equal(botCanFinishRankedDraw(a, true), false, 'higher cost cannot release underpaid');
+  a.weaponRunner.catalogState.paid = 2.4;
+  assert.equal(botCanFinishRankedDraw(a, true), true, 'higher exact cost funded');
+});
+
