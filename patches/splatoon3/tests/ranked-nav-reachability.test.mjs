@@ -96,11 +96,39 @@ test('getNavTopologyCache identifies cargo sink traps, builds < 25ms (warm media
       const expectedSinks = nav.validIds.filter(id => !reachable[id]).length;
       assert.ok(expectedSinks > 0, 'cargo still has return-unreachable valid nodes');
       assert.equal(topo.sinkCount, expectedSinks, 'exact sink count on the corrected graph');
-      // Verify known cargo sink-trap pockets have mainSccMask === 0
+      // Independently find all strongly connected components with iterative
+      // Kosaraju. Old coordinates may now resolve to a different valid node.
+      const visited = new Uint8Array(nav.nodes.length), order = [];
+      for (const seed of nav.validIds) {
+        if (visited[seed]) continue;
+        visited[seed] = 1;
+        const stack = [[seed, 0]];
+        while (stack.length) {
+          const frame = stack[stack.length - 1], edges = nav.nodes[frame[0]].nb;
+          if (frame[1] >= edges.length) { order.push(frame[0]); stack.pop(); continue; }
+          const next = edges[frame[1]++].to;
+          if (nav.valid[next] && !visited[next]) { visited[next] = 1; stack.push([next, 0]); }
+        }
+      }
+      visited.fill(0);
+      let largest = [];
+      for (let i = order.length - 1; i >= 0; i--) {
+        const seed = order[i];
+        if (visited[seed]) continue;
+        const component = [seed]; visited[seed] = 1;
+        for (let j = 0; j < component.length; j++) for (const prev of incoming[component[j]]) {
+          if (!visited[prev]) { visited[prev] = 1; component.push(prev); }
+        }
+        if (component.length > largest.length) largest = component;
+      }
+      assert.equal(topo.mainSccCount, largest.length, 'largest SCC verified independently');
+      const expectedMask = new Uint8Array(nav.nodes.length);
+      for (const id of largest) expectedMask[id] = 1;
+      assert.deepEqual(topo.mainSccMask, expectedMask, 'exact cargo largest SCC membership');
       for (const [x, y, z] of [[-10.5, 0, -23.5], [-22.5, 0, -15.5], [-20.5, 0, -12.5]]) {
         const nid = nav.nearest({ x, y, z }, 1.5);
-        assert.ok(nid >= 0, `cargo sink pocket (${x},${z}) must resolve to a node`);
-        assert.equal(topo.mainSccMask[nid], 0, `cargo sink pocket node ${nid} must be excluded from mainSccMask`);
+        assert.ok(nid >= 0, `cargo historical pocket (${x},${z}) must resolve to a node`);
+        assert.equal(topo.mainSccMask[nid], expectedMask[nid], `cargo historical pocket ${nid}: current graph membership`);
       }
     }
 

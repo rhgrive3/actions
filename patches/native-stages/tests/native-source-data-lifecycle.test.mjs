@@ -23,7 +23,7 @@ async function harness({prebuilt=true,load=async()=>({manifest:{id:'stage'},sour
  const module=new vm.SourceTextModule(runtime,{context,identifier:String(file),initializeImportMeta(meta){meta.url=String(file);},
   importModuleDynamically:async spec=>{
    assert.equal(spec,'./prebuilt-load.mjs');
-   const prebuilt=synthetic({loadPrebuiltSource:async(id,signal)=>{loads.push({id,signal});return load(id,signal);}});
+   const prebuilt=synthetic({loadPrebuiltSource:async(id,signal,options)=>{loads.push({id,signal,options});return load(id,signal,options);}});
    await prebuilt.link(()=>assert.fail('unexpected prebuilt dependency'));await prebuilt.evaluate();return prebuilt;
   },
  });
@@ -40,9 +40,16 @@ test('admitted prebuilt data is published directly without starting a converter 
  assert.equal(h.workers.length,0);assert.equal(h.warnings.length,0);
 });
 
+test('display-only option is forwarded only for an explicit quality reload',async()=>{
+ const h=await harness();
+ await h.run('stage');await h.run('stage',undefined,{displayOnly:true});
+ assert.deepEqual(h.loads.map(x=>x.options.displayOnly),[false,true]);
+ assert.equal(h.workers.length,0);
+});
 test('prebuilt fetch failure falls back to the unchanged worker protocol and constrained profile',async()=>{
  const h=await harness({load:async()=>{throw Error('verified chunk unavailable');}}),controller=new AbortController();
- const data=await h.run('stage',controller.signal,{constrained:true});assert.equal(data.manifest.id,'stage');
+ const data=await h.run('stage',controller.signal,{constrained:true,displayOnly:true});assert.equal(data.manifest.id,'stage');
+ assert.equal(h.loads[0].options.displayOnly,true);
  assert.equal(h.workers.length,1);const worker=h.workers[0];
  assert.equal(worker.url,new URL('./source-worker.mjs',file).href);assert.equal(worker.options.type,'module');
  assert.deepEqual(JSON.parse(JSON.stringify(worker.message)),{id:'stage',runtimeSha256:'runtime-pin',constrainedClient:true});
