@@ -1282,6 +1282,14 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, tea
         brain._turfHoldKid = true;
       } else {
         mechAim = botApplyTurfPaintMechanics(brain, G, a, dt, move, wantMove, baseYaw, inkFrac, _rankedPaintOpts);
+        if (finishPaidPaintDraw && shortStringerDraw && a.weaponRunner?.charging &&
+            !it.sub && !it.special && !a.weaponRunner.aimingSub) {
+          // A release request is not an acknowledgement from the runner.
+          // Keep the short plan through any remaining minimum-frame windup.
+          if (stringerActor === 'WeaponStringerExplosion' || a.weapon?.id === 's3-stringer-explosion') brain._stringerFullCommit = false;
+          it.squid = false;
+          brain._turfHoldKid = true;
+        }
       }
       // Gate 1 [G1-BLK-1(5)]: Respect weapon-specific aimOut when provided
       if (mechAim) {
@@ -1613,6 +1621,11 @@ export function installRankedBots(api = {}) {
         && (carrier || preObjLocked || preHpFrac >= preRetreatHp || this._rankedRetreatBlockT > 0 || (actor.lastDamage ?? 99) >= 0.8);
     }
     this._rankedBlockNativeRetreat = blockNativeRetreat;
+    // The native paint pass may request release and clear its latch even
+    // when the ranked controller ultimately owns this same paid draw.
+    const savedStringerPaintCommit = actor.weaponRunner?.charging &&
+      actor.weaponRunner.catalogState?.paid > 0 &&
+      typeof this._stringerFullCommit === 'boolean' ? this._stringerFullCommit : null;
     let nativeTail = null;
     const hadOwnTail = Object.prototype.hasOwnProperty.call(this, '_tail');
     const oldTail = this._tail;
@@ -1931,6 +1944,10 @@ export function installRankedBots(api = {}) {
     this._terrainFlipDecayTick = savedTerrainFlipDecayTick;
     if (actor.intent) actor.intent.jump = false;
     botCoverResetSteerState(this);
+    if (savedStringerPaintCommit !== null && actor.weaponRunner?.charging &&
+        !actor.intent?.sub && !actor.intent?.special && !actor.weaponRunner.aimingSub) {
+      this._stringerFullCommit = savedStringerPaintCommit;
+    }
     if (!steerRanked(this, dt, goal, engine, frame, G, api.PLAYER, api.nativeTower, teamPlan) && nativeTail && typeof oldTail === 'function') {
       const fbWb = _rkFlags.reachability && G?.level && nativeTail[1]
         && guardWaterEdgeVelocity(actor, nativeTail[1], G.level, finite(api.PLAYER?.fallDeathY, -1.5), { brain: this, nowT: Number.isFinite(this.t) ? this.t : finite(G?.time, 0) });
