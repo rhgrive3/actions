@@ -756,7 +756,7 @@ test('Audit upstream-lock: inkwave-public/ has zero direct modifications on this
   assert.deepEqual(forbidden, [], 'Committed edits to upstream-locked inkwave-public/ are forbidden: ' + forbidden.join(', '));
 });
 
-test('2102: migrated BotBrain patch reproduces the integrated raw source byte-for-byte', async () => {
+test('2102/2125: pristine BotBrain and NavGraph snapshots reproduce the reviewed integrated source byte-for-byte', async () => {
   const { createHash } = await import('node:crypto');
   const { adaptIntegratedBotSource } = await import('../../patches/splatoon3/bot-integration-2099-adapter.mjs');
   const raw = fs.readFileSync(path.join(ROOT, 'inkwave-public/src/game/bots.js'), 'utf8');
@@ -765,5 +765,8 @@ test('2102: migrated BotBrain patch reproduces the integrated raw source byte-fo
     return createHash('sha1').update('blob ' + bytes.length + '\0').update(bytes).digest('hex');
   };
   assert.equal(blobSha(raw), '4bf64a7eafca48936743ab6f8e3b0dbcb6afb70e');
-  assert.equal(blobSha(adaptIntegratedBotSource('src/game/bots.js', raw)), '9f8639652a20fd910dde4ec7b0b2c80e8cfe0338');
+  assert.equal(blobSha(adaptIntegratedBotSource('src/game/bots.js', raw)), '6d4489e712617f1a65f1407cfa676ccfa4867d56');
+  const nav = fs.readFileSync(path.join(ROOT, 'inkwave-public/src/game/nav.js'), 'utf8');
+  assert.equal(blobSha(nav), '09c5b9cddabf73c07c00eb21eaf98d33e409f311');
+  assert.equal(blobSha(adaptIntegratedBotSource('src/game/nav.js', nav)), '5e4ad2f9c6aba43cd13182bcfde9e7f786362fa3');
 });

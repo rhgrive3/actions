@@ -1,6 +1,8 @@
+import { adaptBotDecision2125 } from './bot-decision-2125-adapter.mjs';
 // Reproduce the integrated #2099 BotBrain changes on the unchanged upstream file.
 // Each exact-context edit fails closed if the upstream source drifts.
 export function adaptIntegratedBotSource(rel, code) {
+  code = adaptBotDecision2125(rel, code);
   if (rel !== 'src/game/bots.js') return code;
   const edits = [
   [

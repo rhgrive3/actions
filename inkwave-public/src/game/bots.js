@@ -7,11 +7,9 @@
 import * as THREE from 'three';
 import { G, clamp, angleDiff } from '../core/ctx.js';
 import { PLAYER, DIFFICULTY, SUB } from '../config.js';
-import { GroundHit } from './physics.js';
 
 const _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3();
 const _stats = { own: 0, enemy: 0, empty: 0, n: 0 };
-const _lastSeenGround = new GroundHit();
 // Pure per-tick aim wobble shared by ordinary and boss bot logic.
 const botAimWander = (x) => Math.sin(x) * 0.6 + Math.sin(x * 2.27 + 1.3) * 0.4;
 // Per-graph memo of the exact nearest() answer at a known node position.
@@ -40,7 +38,7 @@ export class BotBrain {
     this.path = null; this.pi = 0; this.goal = -1; this.repath = 0; this.goalTimer = 0;
     this.target = null; this.seeTimer = 0; this.react = 0; this.lostTimer = 0;
     // Where the current target was when the latest perception tick saw it (see _trackedTarget).
-    this.lastSeenPos = this.lastSeenPos ? this.lastSeenPos.set(0, 0, 0) : new THREE.Vector3(); this.hasLastSeen = false; this._lastSeenForm = 'kid';
+    this.lastSeenPos = this.lastSeenPos ? this.lastSeenPos.set(0, 0, 0) : new THREE.Vector3(); this.hasLastSeen = false;
     this.stuck = 0; this.lastPos = new THREE.Vector3(); this.jumpCd = 0; this.bestD = Infinity; this.noProg = 0;
     this.mode = 'paint';
     this.sweep = Math.random() * 10;
@@ -61,13 +59,11 @@ export class BotBrain {
     this.strafeS = 0; this.strafeAmp = 1;
     this.mvYaw = this.a.yaw; this.mvMag = 0;
     this.dodgeCd = 1 + Math.random() * 2;
-    this._needJump = false;
     this.retreatT = 0; this._firing = false;
   }
 
   update(dt) {
     const a = this.a;
-    if (this._jumpPath && (!a.alive || a.superJumpState)) this._needJump = false;
     const it = a.intent;
     if (!a.alive) { it.move.set(0, 0, 0); it.fire = it.squid = it.sub = it.jump = it.special = false; this.path = null; this.target = null; this.hasLastSeen = false; this._wasDead = true; this.mvMag = 0; return; }
     if (this._wasDead && G.match && G.match.playing()) {
@@ -101,7 +97,8 @@ export class BotBrain {
     // seeTimer is a 1.2 s memory of a sighting, but only a value above 1 means the latest perception tick had a line
     // of sight. Remember where the enemy was then; once it breaks cover the Bot works from that spot, not from the
     // enemy's live position behind the wall (no see-through aim, strafing or pursuit).
-    if (!this.target) this.hasLastSeen = false;
+    if (this.target && this.seeTimer > 1 + 1e-9) { this.lastSeenPos.copy(this.target.pos); this.hasLastSeen = true; }
+    else if (!this.target) this.hasLastSeen = false;
 
     // ---------------- mode selection (retreat = break line of sight and heal in own ink when losing a duel)
     const inkFrac = a.ink / PLAYER.inkMax;
@@ -129,7 +126,7 @@ export class BotBrain {
     this.goalTimer -= dt; this.repath -= dt;
     if (this.mode === 'fight' && this.target && this._targetHidden()) {
       // Lost behind cover: walk to the last seen spot and give up there if nobody is around.
-      if (this._reachedLastSeen()) {
+      if (Math.hypot(this.lastSeenPos.x - a.pos.x, this.lastSeenPos.z - a.pos.z) < 2.2) {
         this.target = null; this.seeTimer = 0; this.lostTimer = 0; this.hasLastSeen = false;
         this.mode = 'paint'; this.path = null; this.goalTimer = 0;
       } else if (this.repath <= 0) this._pathTo(this.lastSeenPos, 0.6);
@@ -452,9 +449,6 @@ export class BotBrain {
         // first look lands a little off (over- or under-shoot) and settles — like a human flick
         this.acqT = 0; this.acqSignY = (Math.random() < 0.5 ? -1 : 1) * (0.5 + Math.random() * 0.5); this.acqSignP = (Math.random() - 0.5) * 1.2;
       }
-      // Freeze the position and form only for the LOS-confirmed winner.
-      // Minimal method-only test doubles may omit the initialized vector.
-      if (this.lastSeenPos) { this.lastSeenPos.copy(best.pos); this.hasLastSeen = true; this._lastSeenForm = best.form; }
       this.seeTimer = 1.2;
       this.lostTimer = 0;
     } else {
@@ -465,19 +459,6 @@ export class BotBrain {
       }
     }
     this.react -= 0.2;
-  }
-
-  _reachedLastSeen() {
-    const p = this.lastSeenPos, a = this.a;
-    if (!(Math.hypot(p.x - a.pos.x, p.z - a.pos.z) < 2.2)) return false;
-    if (Math.abs(p.y - a.pos.y) <= 0.5) return true;
-    if (!a.grounded || p.y <= a.pos.y + 0.5) return false;
-    // Use the same footprint as Actor's feet, including ledge hold when
-    // the centre overhangs an upper deck. Search only down to our arrival
-    // band; a lower floor or an upper support cannot count as arrival.
-    const support = G.physics?.groundProbe?.(p.x, p.y, p.z, 0.05,
-      p.y - a.pos.y + 0.5, PLAYER.footRadius, _lastSeenGround, this._lastSeenForm === 'squid');
-    return !!support?.hit && Math.abs(support.y - a.pos.y) <= 0.5;
   }
 
   _pathTo(pos, maxUp = 0.8, nodeId = -1) {
@@ -588,31 +569,7 @@ export class BotBrain {
     return true;
   }
 
-  // A cooldown or a dualies shot can defer an input. It belongs to the
-  // directed edge which requested it, not to the next place we land.
-  set _needJump(requested) {
-    this._jumpPath = requested ? this.path : null;
-    this._jumpNav = requested ? G.nav : null;
-    this._jumpLevel = requested ? G.level : null;
-    if (this._jumpPath) {
-      this._jumpPi = this.pi;
-      this._jumpFrom = this.path[this.pi - 1];
-      this._jumpTo = this.path[this.pi];
-    }
-  }
-
-  get _needJump() {
-    const path = this._jumpPath, i = this.pi;
-    if (!path || !G.nav || !G.level || G.nav !== this._jumpNav || G.level !== this._jumpLevel ||
-        path !== this.path || i !== this._jumpPi || i <= 0 ||
-        path[i - 1] !== this._jumpFrom || path[i] !== this._jumpTo) return false;
-    const n = G.nav.nodes?.[this._jumpTo], p = this.a.pos;
-    return !!n && n.y - p.y > (G.level.manifest?.sourceNavigation?.highDrops ? PLAYER.stepUp : 0.4) &&
-      Math.hypot(n.x - p.x, n.z - p.z) < 1.6 && G.nav.edgeType(this._jumpFrom, this._jumpTo) === 'jump';
-  }
-
   _steer(dt) {
-    if (this._jumpPath && !this._needJump) this._needJump = false;
     const a = this.a, nav = G.nav, out = this._mv || (this._mv = new THREE.Vector3());
     out.set(0, 0, 0);
     if (!this.path || this.pi >= this.path.length) return out;
