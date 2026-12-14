@@ -965,7 +965,7 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, tea
   const evacuating = engine.mode === 'rainmaker' && action === 'defend'
     && (goal._tacticalEvacuate === true || goal.action === 'barrier');
   it.fire = !evacuating && (action === 'paint' || action === 'defend' || action === 'barrier' || action === 'carry' || clamCollectFire)
-    && finite(a.ink, 0) > 2;
+    && (finite(a.ink, 0) > 2 || (action === 'barrier' && botHasLoadedPencilRounds(a)));
   it.sub = false;
   it.special = originalSpecial;
   it.squid = a.groundTeam === 1 && horizontal > 3 && (!it.fire || action === 'carry') && !(brain._accidentalClimbCd > 0);

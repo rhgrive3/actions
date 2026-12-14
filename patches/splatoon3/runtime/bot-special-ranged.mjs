@@ -641,12 +641,17 @@ export function driveRangedSpecial(c, turfHint = false) {
   if(c.special==='tentaMissiles'){
     if(s.phase==='launching'){stop(c);m.rangedLockTime=0;m.rangedLockTarget=null;return true;}
     const bTgt=!enemy&&!(m.rangedSeenAge>1.5)&&c.brain?.seeTimer>0&&c.brain?.target&&c.brain.target.team!==actor.team&&!c.brain.target.botBossTarget?c.brain.target:null;
-    const p=enemy?.pos||recentLockPoint(c)||(bTgt&&c.brain.hasLastSeen&&finitePoint(c.brain.lastSeenPos)?c.brain.lastSeenPos:(bTgt&&c.brain._trackedTarget&&finitePoint(c.brain._trackedTarget().pos)?c.brain._trackedTarget().pos:null));
-    const target=enemy||m.rangedSeenTarget||bTgt;
+    // Match the activation memory window; do not discard the sighting at
+    // the activation boundary. The actual reticle still owns lock admission.
+    const rememberedPoint=recentLockPoint(c,1.5);
+    const p=enemy?.pos||rememberedPoint||(bTgt&&c.brain.hasLastSeen&&finitePoint(c.brain.lastSeenPos)?c.brain.lastSeenPos:(bTgt&&c.brain._trackedTarget&&finitePoint(c.brain._trackedTarget().pos)?c.brain._trackedTarget().pos:null));
+    const target=enemy||(rememberedPoint?m.rangedSeenTarget:null)||bTgt;
     if(!p||target?.botBossTarget){m.rangedLockTime=0;m.rangedLockTarget=null;roam(c,.85);return true;}
-    aim(c,p,.7);
     if(enemy)keepDistance(c,14,30);
     else roam(c,.7);
+    // Navigation may choose its own look direction; the remembered lock
+    // point owns aim on this tick, not the movement waypoint.
+    aim(c,p,.7);
     let lockTarget=null;
     const lockPreview=()=>{
       LOCK_API.Projectiles=c.world?.projectiles?.constructor;

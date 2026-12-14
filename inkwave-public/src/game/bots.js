@@ -128,8 +128,7 @@ export class BotBrain {
     this.goalTimer -= dt; this.repath -= dt;
     if (this.mode === 'fight' && this.target && this._targetHidden()) {
       // Lost behind cover: walk to the last seen spot and give up there if nobody is around.
-      if (Math.abs(this.lastSeenPos.y - a.pos.y) <= 0.5 &&
-          Math.hypot(this.lastSeenPos.x - a.pos.x, this.lastSeenPos.z - a.pos.z) < 2.2) {
+      if (this._reachedLastSeen()) {
         this.target = null; this.seeTimer = 0; this.lostTimer = 0; this.hasLastSeen = false;
         this.mode = 'paint'; this.path = null; this.goalTimer = 0;
       } else if (this.repath <= 0) this._pathTo(this.lastSeenPos, 0.6);
@@ -462,6 +461,18 @@ export class BotBrain {
       }
     }
     this.react -= 0.2;
+  }
+
+  _reachedLastSeen() {
+    const p = this.lastSeenPos, a = this.a;
+    if (!(Math.hypot(p.x - a.pos.x, p.z - a.pos.z) < 2.2)) return false;
+    if (Math.abs(p.y - a.pos.y) <= 0.5) return true;
+    if (!a.grounded || p.y <= a.pos.y + 0.5) return false;
+    // An airborne sighting can be above its navigable floor. Use the
+    // highest support below the sighting, never the actor's current deck
+    // blindly: a real upper platform must still be approached.
+    const floor = G.level?.groundHeight?.(p.x, p.z, p.y + 0.05);
+    return Number.isFinite(floor) && Math.abs(floor - a.pos.y) <= 0.5;
   }
 
   _pathTo(pos, maxUp = 0.8, nodeId = -1) {

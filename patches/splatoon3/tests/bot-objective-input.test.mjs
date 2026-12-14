@@ -109,3 +109,47 @@ test('LACT short fan reaches the nearby shield; far and single-target shots stil
     assert.equal(a.intent.fire, hold);
   }
 });
+
+
+test('hidden airborne sightings finish on their support floor, not beneath a real upper deck', async () => {
+  const f = await makeBotSpecialFixture(), { G } = f;
+  const a = spawn(f, 'shooter'), b = f.brain(a);
+  a.grounded = true;
+  b.lastSeenPos.set(0, 1.2, 0);
+  assert.equal(b._reachedLastSeen(), true, 'airborne sighting on flat floor');
+  b.lastSeenPos.set(0, 5.8, 29.5);
+  a.pos.set(0, 0, 28.8);
+  assert.equal(b._reachedLastSeen(), false, 'do not abandon a real upper platform from below');
+  a.pos.set(0, 5, 29.5);
+  assert.equal(b._reachedLastSeen(), true, 'airborne sighting above upper support');
+  a.pos.set(0, 0, 0);
+  b.lastSeenPos.set(0, 1.2, 0);
+  const enemy = f.make('trizooka', 1, [0, 1.2, 0]);
+  b.target = enemy; b.hasLastSeen = true; b.seeTimer = .8; b.think = 100;
+  b.update(STEP);
+  assert.equal(b.target, null);
+  assert.equal(b.mode, 'paint');
+});
+
+test('ranked shield steering admits paid R-PEN rounds at zero ink only while loaded', async () => {
+  const f = await makeBotSpecialFixture(), { G, THREE } = f;
+  installRankedCombat(f.installedRuntime);
+  const a = spawn(f, 's3-charger-pencil'), b = f.brain(a), r = a.weaponRunner;
+  f.aim(a, b, new THREE.Vector3(0, 0, 5));
+  G.match.mode = 'rainmaker';
+  G.match.rankedBarrierHits = [];
+  G.match.ranked = { mode: 'rainmaker', frame: { actors: [{ id: '0:0', team: 0, alive: true, pos: [0, 0, 0] }], inputs: {} },
+    rule: { state: { barrier: { active: true, balance: 0, max: 1000 }, pos: [0, 0, 5], carrier: null },
+      botGoal: () => ({ action: 'barrier', pos: [0, 0, 5], aim: [0, 0, 5] }) } };
+  a.ink = 0;
+  r.catalogState.rounds = 4;
+  r.catalogState.pending = null;
+  r.cooldown = 0;
+  b._rankedSafePrevFire = false;
+  b.update(STEP);
+  assert.equal(a.intent.fire, true, 'paid magazine can request a shot without ink');
+  r.catalogState.rounds = 0;
+  a.ink = 0;
+  b.update(STEP);
+  assert.equal(a.intent.fire, false, 'unloaded weapon cannot begin a new charge at zero ink');
+});
