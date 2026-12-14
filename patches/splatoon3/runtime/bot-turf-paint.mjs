@@ -914,12 +914,12 @@ function flankShotClear(brain, G, actor, yaw, pitch) {
   // Clip to the intended patch rather than treating contact with its floor as a wall.
   const y = Math.max(ground + .15, p.y + 1.1 + Math.tan(Number.isFinite(pitch) ? pitch : -.10) * dFlank);
   const ray = cache.flankRay;
-  if (ray && ray.physics === G.physics && ray.ox === p.x && ray.oy === p.y && ray.oz === p.z &&
+  if (ray && ray.physics === G.physics && ray.los === G.physics.los && ray.ox === p.x && ray.oy === p.y && ray.oz === p.z &&
       ray.x === x && ray.y === y && ray.z === z) return ray.clear;
   _wallProbeFrom.x = p.x; _wallProbeFrom.y = p.y + 1.1; _wallProbeFrom.z = p.z;
   _wallProbeTo.x = x; _wallProbeTo.y = y; _wallProbeTo.z = z;
   const clear = G.physics.los(_wallProbeFrom, _wallProbeTo) === true;
-  cache.flankRay = {physics:G.physics, ox:p.x, oy:p.y, oz:p.z, x, y, z, clear};
+  cache.flankRay = {physics:G.physics, los:G.physics.los, ox:p.x, oy:p.y, oz:p.z, x, y, z, clear};
   return clear;
 }
 

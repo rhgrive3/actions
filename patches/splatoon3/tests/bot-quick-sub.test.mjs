@@ -173,3 +173,18 @@ test('one-tick decisions never erase other paid or pending actions, but re-arm w
   a.weaponRunner = wr;
   assert.equal(attempt(), true);
 });
+
+test('native dualies opening shot is not erased by an optional sub', async () => {
+  const {f,a,wr,attempt} = await setup('dualies');
+  a.intent.fire = true;
+  f.tick(a);
+  assert.ok(wr.s3DualiesHeld && wr.s3DualiesStart > 0);
+  assert.equal(attempt(),false);
+  assert.equal(a.intent.sub,false);
+  const paid = a.ink;
+  for (let i=0;i<20 && a.ink===paid;i++) f.tick(a);
+  assert.ok(a.ink<paid,'the native first shot was paid');
+  a.intent.fire=false;
+  f.tick(a,30);
+  assert.equal(attempt(),true,'sub may resume after the held sequence and its locks');
+});
