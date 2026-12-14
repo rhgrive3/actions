@@ -284,9 +284,14 @@ function initRuntimeFields(st, actorId) {
 }
 
 function resetSplatanaTransientState(st) {
+  st.driveChargeReservePending = false;
+  st.driveChargeReserveBefore = null;
+  st.driveChargeReserveOwned = null;
+  st.driveChargeReserveFallback = null;
   st.plan = 'idle';
   st.comboFollowupT = 0;
   st.comboSlashesLeft = 0;
+  st.lastCombatSwingSerial = undefined;
   st.chargeHoldT = 0;
   st.wasCharging = false;
   st.lastCharge = 0;
@@ -345,6 +350,33 @@ function getSplatanaState(brain, actorId, rankedPaint = false) {
     initRuntimeFields(st, actorId);
   }
   return st;
+}
+
+// Only cancel a reservation object the native runner actually created for this
+// bot's previous vertical request. Don't erase a horizontal tap that was already
+// buffered, a paid charge, or a pending swing. The runner is unchanged.
+function settleDriveChargeReserve(st, cs, keep) {
+  const reserve = cs?.saberReserve;
+  if (st.driveChargeReservePending && reserve?.held && reserve !== st.driveChargeReserveBefore) {
+    const before = st.driveChargeReserveBefore;
+    // The runner replaces the object when it accepts a new edge. Retain
+    // an independently accepted horizontal tap until the replacement is used.
+    if (before !== st.driveChargeReserveOwned) {
+      st.driveChargeReserveFallback = before?.held === false ? before : null;
+    }
+    st.driveChargeReserveOwned = reserve;
+  }
+  st.driveChargeReservePending = false;
+  st.driveChargeReserveBefore = null;
+  if (reserve !== st.driveChargeReserveOwned) {
+    st.driveChargeReserveOwned = null;
+    st.driveChargeReserveFallback = null;
+  }
+  if (!keep && reserve && reserve === st.driveChargeReserveOwned) {
+    cs.saberReserve = st.driveChargeReserveFallback ?? null;
+    st.driveChargeReserveOwned = null;
+    st.driveChargeReserveFallback = null;
+  }
 }
 
 function setMove2D(move, x, z) {
@@ -460,6 +492,16 @@ export function applySplatanaTurfPaint(brain, G, actor, dt, move, wantMove, base
   const rankedPaint = ctx?.rankedMode === true && ctx.rankedLayer === 2;
   const st = getSplatanaState(brain, actor.id, rankedPaint);
   if (!syncSplatanaLife(st, actor)) return null;
+  // The combat reservation belongs to native state even when ranked paint
+  // uses its own lane state. Clear only the bot-owned reservation on handoff.
+  const nativeState = rankedPaint ? brain._splatanaAI : st;
+  if (nativeState) {
+    nativeState.lastCombatSwingSerial = undefined;
+    if (actor.isBot === true && actor.weapon.id === 's3-saber-lite' &&
+        (nativeState.driveChargeReservePending || nativeState.driveChargeReserveOwned)) {
+      settleDriveChargeReserve(nativeState, wr.catalogState, false);
+    }
+  }
   if (rankedPaint && st.lastSwingSerial === undefined) st.lastSwingSerial = wr.catalogState?.saberSwing?.serial || 0;
   if (actor.superJumpState || actor.climbing || !specialAllowsMain(actor) || it.special) {
     st.chargeHoldT = 0;
@@ -784,6 +826,19 @@ export function applySplatanaCombat(brain, G, actor, dt, move, ctx) {
   const profile = resolveSplatanaProfile(actor.weapon);
   const st = getSplatanaState(brain, actor.id);
   if (!syncSplatanaLife(st, actor)) return null;
+  // The real catalog also replays buffered horizontal swings without an
+  // observable charging tick. Only count releases the runner actually accepted.
+  const trackSwing = actor.weapon.id === 's3-saber-lite';
+  const trackDriveReserve = trackSwing && actor.isBot === true;
+  if (trackDriveReserve && (st.driveChargeReservePending || st.driveChargeReserveOwned)) {
+    settleDriveChargeReserve(st, wr.catalogState, ctx.enemyVisible &&
+      brain._perception?.visible === true && (brain.seeTimer || 0) > 1 + EPS);
+  }
+  const swing = trackSwing ? wr.catalogState?.saberSwing : null;
+  const swingSerial = swing?.serial ?? 0;
+  const newSwing = trackSwing && st.lastCombatSwingSerial !== undefined &&
+    swingSerial > st.lastCombatSwingSerial;
+  if (trackSwing) st.lastCombatSwingSerial = swingSerial;
   if (actor.superJumpState || actor.climbing || !specialAllowsMain(actor) || it.special) {
     st.chargeHoldT = 0;
     st.turfPathCharge = false;
@@ -844,25 +899,33 @@ export function applySplatanaCombat(brain, G, actor, dt, move, ctx) {
     st.torpedoPushT = Math.max(0, st.torpedoPushT - safeDt);
   }
 
-  // Detect release transitions to drive natural combo flow & refresh per-swing human jitter
-  if (st.wasCharging && !wr.charging) {
-    if (st.lastCharge >= FULL_CHARGE - 0.05) {
-      // Full-charge vertical/charged slash released -> open cross-slash follow-up window!
-      st.comboFollowupT = profile.comboWindow;
-      st.comboSlashesLeft = profile.comboMaxSlashes;
-      st.chargeHoldT = 0;
-    } else if (st.plan === 'combo_followup' && st.comboSlashesLeft > 0) {
-      // Consumed one horizontal follow-up slash in the combo
-      st.comboSlashesLeft = Math.max(0, st.comboSlashesLeft - 1);
-      if (st.comboSlashesLeft === 0) {
-        st.comboFollowupT = 0;
-      }
-    }
-    st.swingJitter = nextRandSigned(st);
+  const endedCharge = st.wasCharging && !wr.charging;
+  const releasedVertical = trackSwing
+    ? newSwing && swing.key === 'saber-vertical'
+    : endedCharge && st.lastCharge >= FULL_CHARGE - 0.05;
+  const releasedFollowup = trackSwing
+    ? newSwing && swing.key === 'saber-horizontal'
+    : endedCharge && st.plan === 'combo_followup';
+  if (releasedVertical) {
+    st.comboFollowupT = profile.comboWindow;
+    st.comboSlashesLeft = profile.comboMaxSlashes;
+    st.chargeHoldT = 0;
+  } else if (releasedFollowup && st.comboSlashesLeft > 0) {
+    st.comboSlashesLeft--;
+    if (st.comboSlashesLeft === 0) st.comboFollowupT = 0;
   }
+  // Preserve the strafe RNG sequence; replays count toward the combo without
+  // consuming additional random numbers.
+  if (endedCharge) st.swingJitter = nextRandSigned(st);
 
   const cs = wr.catalogState;
-  const canFight = Boolean(enemyVisible && (brain.react || 0) <= 0.08 && inkFrac > 0.04 && dist <= effVertRange * 1.06);
+  // The native sight timer also covers remembered enemies. Its dedicated
+  // Drive handler was starting fresh attack swings at the memory point even
+  // after the common direct-shot check had already rejected the target.
+  const blindDriveFight = Boolean(trackSwing && enemyVisible && brain.target &&
+    brain.seeTimer <= 1 + EPS && dist <= effVertRange * 1.06);
+  const canFight = Boolean(enemyVisible && !blindDriveFight &&
+    (brain.react || 0) <= 0.08 && inkFrac > 0.04 && dist <= effVertRange * 1.06);
   const isCommittedCharge = Boolean(
     wr.charging &&
     curCharge >= 0.35 &&
@@ -886,6 +949,15 @@ export function applySplatanaCombat(brain, G, actor, dt, move, ctx) {
         // Keep brief pre-charge while closing in or reacquiring
         it.fire = curCharge < FULL_CHARGE;
       }
+    } else if (blindDriveFight) {
+      it.fire = false;
+      // Intentionally swim even in nominal combat range after losing direct sight:
+      // there is no visible enemy to fight, and own-ink transit can reopen a lane.
+      // Preserve accepted swings and cooler pickup; do not path-paint toward the
+      // memory point. Covered by the 30/60/120Hz blind-contact regression.
+      // Don't enter squid over a shot already accepted by the runner.
+      it.squid = actor.groundTeam === 1 && !cs?.pending && !cs?.melee &&
+        !cs?.saberReserve && !brain._coolerPickupPending;
     } else {
       it.fire = false;
       // Out of range: squid-swim on own ink, or path-paint on enemy/dry ink
@@ -1071,6 +1143,12 @@ export function applySplatanaCombat(brain, G, actor, dt, move, ctx) {
     st.chargeHoldT = 0;
     const horizTol = profile.archetype === 'lite' ? Math.max(0.24, Math.atan2(1.0, safeDist)) : 0.24;
     if (aimed || (off || 0) < horizTol) {
+      // A horizontal plan does not consume an already accepted vertical
+      // reservation. Keep its ownership until the runner consumes/replaces it.
+      if (trackDriveReserve && !cs?.saberReserve) {
+        st.driveChargeReserveOwned = null;
+        st.driveChargeReserveFallback = null;
+      }
       driveHorizontalTap(actor, wr, it, profile.reserveWindow);
     } else {
       it.fire = false;
@@ -1080,15 +1158,28 @@ export function applySplatanaCombat(brain, G, actor, dt, move, ctx) {
     const holdMax = Math.max(0.08, baseHoldMax + st.swingJitter * profile.holdJitter);
     const tightReleaseTol = plan === 'step_slash' ? 0.22 : Math.max(0.08, Math.atan2(0.75, safeDist));
 
+    // A held reservation is interpreted by the native saber runner as the
+    // next charge, whereas a released reservation replays a weak swing.
+    // When a confirmed distant target calls for a vertical slash, keep the
+    // existing reservation held (or reserve inside the native window).
+    // Never touch cooldown, pending melee, paid ink, or player inputs.
+    const reserveCharge = actor.weapon?.id === 's3-saber-lite' &&
+      plan === 'charge_slash' && !wr.charging && dist > profile.preferHorizCloseDist + profile.horizHyst &&
+      brain._perception?.visible === true && (brain.seeTimer || 0) > 1 + EPS &&
+      (wr.cooldown || 0) > EPS && (wr.cooldown || 0) <= profile.reserveWindow + EPS;
+    if (reserveCharge && trackDriveReserve) {
+      st.driveChargeReservePending = true;
+      st.driveChargeReserveBefore = cs?.saberReserve;
+    }
     if (cs?.pending || cs?.melee) {
-      it.fire = false;
+      it.fire = reserveCharge;
     } else if (!wr.charging) {
       if ((wr.cooldown || 0) <= EPS) {
         // Pre-charge immediately even while finishing turn-in so charge finishes as aim settles
         it.fire = true;
         st.chargeHoldT = 0;
       } else {
-        it.fire = false;
+        it.fire = reserveCharge;
       }
     } else {
       if (curCharge < FULL_CHARGE) {
@@ -1125,9 +1216,21 @@ export function applySplatanaCombat(brain, G, actor, dt, move, ctx) {
       // Stamper mid-range kiting charge slash ("中距離引きタメ斬り")
       const kiteT = clamp((profile.kiteChargeDist - dist) / 4.0, 0, 1);
       fwd = Math.min(fwd, profile.kiteBackBias * (0.45 + 0.55 * kiteT));
-    } else if (profile.archetype === 'lite' && dist > profile.preferHorizCloseDist && dist <= profile.agileCloseDist && inkFrac >= 0.25) {
-      // Wiper agile closing-in ("軽快な詰め") into high-DPS horizontal skirmish band
-      fwd = Math.max(fwd, profile.agileFwdBias);
+    } else if (profile.archetype === 'lite' && dist > profile.preferHorizCloseDist && dist <= profile.agileCloseDist) {
+      // The base Wiper needs time for a third ranged hit. Keep strafing
+      // during charge/follow-up instead of feeding the opponent a forward
+      // push. Favor a quick entry when we have friendly ink to fall back into.
+      if (actor.weapon.id !== 's3-saber-lite') {
+        if (inkFrac >= 0.25) fwd = Math.max(fwd, profile.agileFwdBias);
+      } else {
+        const underFire = actor.lastDamage < 0.5;
+        if (inkFrac >= 0.25 && actor.grounded && !nearWater && actor.groundTeam === 1 &&
+            !wr.charging && !cs?.pending && !cs?.melee && plan !== 'combo_followup' && !underFire) {
+          fwd = Math.max(fwd, profile.agileFwdBias);
+        } else if (wr.charging || plan === 'combo_followup' || underFire) {
+          fwd = Math.min(fwd, 0);
+        }
+      }
     } else if (
       profile.archetype === 'heavy' &&
       dist >= profile.ambushCloseMin &&
