@@ -3,6 +3,24 @@
 // start an effect. Kept outside bot-special-context.mjs so the context's
 // observable shape and memory stay identical to its pinned parity baseline.
 const navigation = new WeakMap();
+const turfCommitments = new WeakMap();
+
+// The activation context is rebuilt when a special begins. Carry only the
+// already-admitted public paint coordinate across that boundary.
+export function clearTurfSpecialPoint(actor) { turfCommitments.delete(actor); }
+export function rememberTurfSpecialPoint(ctx, point) {
+  const a = ctx.actor;
+  turfCommitments.set(a, { point: {x:point.x,y:point.y,z:point.z}, special:ctx.special, weapon:a.weapon, weaponId:a.weaponId, life:a.netLife, state:null });
+}
+export function committedTurfSpecialPoint(ctx) {
+  const a = ctx.actor, c = turfCommitments.get(a);
+  if (!c) return null;
+  if (!a.alive || !ctx.state || c.special!==ctx.special || c.weapon!==a.weapon || c.weaponId!==a.weaponId || c.life!==a.netLife || (c.state && c.state!==ctx.state)) {
+    turfCommitments.delete(a); return null;
+  }
+  c.state = ctx.state;
+  return c.point;
+}
 const moveCache = new WeakMap();
 const _probe = { x: 0, y: 0, z: 0 };
 const _look = { x: 0, y: 0, z: 0 };
@@ -237,6 +255,7 @@ export function registerBotSpecialReset(fn) {
 export function resetBotSpecialMovement(actor) {
   if (!actor) return;
   navigation.delete(actor);
+  turfCommitments.delete(actor);
   moveCache.delete(actor);
   sightings.delete(actor);
   for (const fn of resetHooks) fn(actor);

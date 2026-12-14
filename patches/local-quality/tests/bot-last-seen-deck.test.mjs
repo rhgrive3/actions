@@ -36,7 +36,7 @@ test('a lost sighting at the lip of a raised deck routes to the deck, not the ce
   const dest = nav.nodes[b.goal];
   assert.equal(b.path[0],start);
   assert.equal(b.path.at(-1),dest.id);
-  assert.ok(Math.abs(dest.y-y)<1.2 && Math.hypot(dest.x-x,dest.z-z)<2.2);
+  assert.ok(Math.abs(dest.y-y)<=.5 && Math.hypot(dest.x-x,dest.z-z)<2.2);
   for(let i=1;i<b.path.length;i++) {
     const prev = nav.nodes[b.path[i-1]];
     assert.ok(prev.nb.some(e=>e.to===b.path[i]),'no invented transition');
@@ -62,7 +62,7 @@ test('a lost sighting at the lip of a raised deck routes to the deck, not the ce
         a.pos.set(lower.x,lower.y,lower.z);
         assert.ok(b._pathTo(b.lastSeenPos,.6));
         const end = nav.nodes[b.goal];
-        assert.ok(Math.abs(end.y-sy)<1.2 && Math.hypot(end.x-sx,end.z-sz)<2.2);
+        assert.ok(Math.abs(end.y-sy)<=.5 && Math.hypot(end.x-sx,end.z-sz)<2.2);
         checked++;
       }
     }
@@ -91,4 +91,11 @@ test('a lost sighting at the lip of a raised deck routes to the deck, not the ce
   assert.equal(f.lastSeenFloorGoal(grid,0,0,{x:0,y:3,z:0},1,.6),2);
   assert.equal(f.lastSeenFloorGoal(grid,0,0,{x:0,y:8,z:0},0,.6),0,'airborne sighting retains lower approach');
   assert.equal(f.lastSeenFloorGoal(grid,1,0,{x:-.8,y:3,z:0},0,.6),1,'a bot already in an off-main sink retains its reachable floor');
+  // Six closer candidates are unreachable from this isolated departure.
+  const isolated = { step:1, nx:1, nz:1, x0:0, z0:0, nodes:[], cells:[[]] };
+  isolated.nodes = Array.from({length:11}, (_,id)=>({id,x:id===10?1.5:0,y:id===0?0:3,z:0,zone:-1,nb:(id===0?[10]:id>=1&&id<=9?[id===9?1:id+1]:[]).map(to=>({to,cost:1}))}));
+  isolated.valid = new Uint8Array(11).fill(1); isolated.validIds = isolated.nodes.map(n=>n.id);
+  isolated.cells[0] = isolated.validIds;
+  isolated.path = ()=>{throw new Error('selection must not run A*');};
+  assert.equal(f.lastSeenFloorGoal(isolated,0,0,{x:0,y:3,z:0},0,.6),10);
 });

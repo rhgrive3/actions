@@ -1,4 +1,4 @@
-import { captureNav, followNav, strafe, noteSighting, recentSighting, registerBotSpecialReset, skipsSpecialGrates, turfSpecialPaintPoint } from './bot-special-movement.mjs';
+import { captureNav, followNav, strafe, noteSighting, recentSighting, registerBotSpecialReset, skipsSpecialGrates, turfSpecialPaintPoint, clearTurfSpecialPoint, rememberTurfSpecialPoint, committedTurfSpecialPoint } from './bot-special-movement.mjs';
 import { KRAKEN_MOVEMENT, reefsliderRawSpeed } from './all-specials.mjs';
 
 // INKWAVE AI heuristics in world units. These decision ranges are not retail
@@ -352,9 +352,10 @@ function reef(ctx, turfHint) {
   const st = actor._s3AllSpecialState;
   const target = seen(ctx) && Math.abs(ctx.height) <= 2;
   if (!ctx.state) {
+    clearTurfSpecialPoint(actor);
     if (!target && turfHint && actor.specialReady?.() && !ctx.brain?._nearWater?.(actor,1.5)) {
       const point=turfSpecialPaintPoint(ctx,3,6,16,5);
-      if(point){ctx.aimAt(point,{height:1.1});if(ctx.isAimed(.1)&&safeRush(ctx,facing(ctx),16,.6,.85))activate(ctx);}
+      if(point){ctx.aimAt(point,{height:1.1});if(ctx.isAimed(.1)&&safeRush(ctx,facing(ctx),16,.6,.85)){rememberTurfSpecialPoint(ctx,point);activate(ctx);}}
       return;
     }
     if (!target || ctx.distance < 4.5 || ctx.distance > 22 || !actor.grounded || !actor.specialReady?.()) return;
@@ -373,14 +374,15 @@ function reef(ctx, turfHint) {
   if (st.phase !== 'dash' || !Number.isFinite(st.dashT) || st.dashT + EPS < 15 / 60) return;
   if (!finiteDir(st.direction)) { intent.fire = true; return; }
   const brake = reefBrakeDistance(Number.isFinite(st.reefSpeedRaw) ? st.reefSpeedRaw : 0);
-  const dx = target ? ctx.enemy.pos.x - actor.pos.x : 0;
-  const dz = target ? ctx.enemy.pos.z - actor.pos.z : 0;
+  const goal = committedTurfSpecialPoint(ctx) || (target ? ctx.enemy.pos : null);
+  const dx = goal ? goal.x - actor.pos.x : 0;
+  const dz = goal ? goal.z - actor.pos.z : 0;
   const ahead = dx * st.direction.x + dz * st.direction.z;
   const across = Math.abs(dx * st.direction.z - dz * st.direction.x);
   // Release was false throughout startup, so this is a real fire-down edge.
   // Stop early when the target is lost, passed, leaving the rail, or the
   // remaining braking route approaches an edge/wall. Native 15F gate applies.
-  if (!target || across > 7 || ahead <= brake + 4 || ctx.brain?._nearWater?.(actor, 2.0) || !safeRush(ctx, st.direction, brake + 3.5, 0.6)) intent.fire = true;
+  if (!goal || across > 7 || ahead <= brake + 4 || ctx.brain?._nearWater?.(actor, 2.0) || !safeRush(ctx, st.direction, brake + 3.5, 0.6)) intent.fire = true;
 }
 function splashdown(ctx, turfHint) {
   if (ctx.state) { stop(ctx); return; }

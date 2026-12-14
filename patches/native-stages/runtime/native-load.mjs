@@ -61,10 +61,11 @@ export async function loadNativeData(id,signal,options={}){
  const manifest=JSON.parse(new TextDecoder().decode(await verified(id,'manifest.json',integrity,signal)));
  if(manifest.diagnosticOnly||manifest.placementReceipt)throw Error('Diagnostic placement data cannot be loaded as a playable stage: '+id);
  const names={vertices:Float32Array,indices:Uint32Array,triangles:Float32Array,normals:Float32Array,flags:Uint32Array,objectIds:Uint32Array,nodes:Float32Array,order:Uint32Array,triangleFace:Int32Array,mask:Uint8Array};
- const file={triangles:'collision',objectIds:'objects',nodes:'bvh'};const data={manifest,integrity};
+ const file={triangles:'collision',objectIds:'objects',nodes:'bvh'};
+ const displayOnly=options.displayOnly===true,data={manifest,integrity,sourceMetrics:{prepared:true,...(displayOnly?{displayOnly:true}:{})}};
  const controller=new AbortController(),abort=()=>controller.abort(signal?.reason);let next=0,failure=null;
  if(signal?.aborted)abort();else signal?.addEventListener?.('abort',abort,{once:true});
- const rows=Object.entries(names);
+ const rows=Object.entries(names).filter(([key])=>!displayOnly||key==='vertices'||key==='indices');
  const worker=async()=>{while(next<rows.length&&!failure){
   if(controller.signal.aborted)throw controller.signal.reason||new DOMException('Aborted','AbortError');
   const [key,Type]=rows[next++];
@@ -76,7 +77,10 @@ export async function loadNativeData(id,signal,options={}){
   const rejected=results.find(result=>result.status==='rejected');
   if(rejected||controller.signal.aborted)throw failure||rejected?.reason||controller.signal.reason||new DOMException('Aborted','AbortError');
  }finally{signal?.removeEventListener('abort',abort);}
- if(manifest.schema!==1||manifest.id!==id||data.triangles.length/9!==manifest.geometry.collisionTriangles||data.triangleFace.length!==manifest.geometry.collisionTriangles||data.mask.length!==manifest.gridCells)throw Error('Unsupported native asset schema: '+id);
+ if(manifest.schema!==1||manifest.id!==id||!manifest.geometry||
+    (displayOnly?(data.vertices.length/8!==manifest.geometry.vertices||data.indices.length/3!==manifest.geometry.triangles):
+      (data.triangles.length/9!==manifest.geometry.collisionTriangles||data.triangleFace.length!==manifest.geometry.collisionTriangles||data.mask.length!==manifest.gridCells)))
+  throw Error('Unsupported native asset schema: '+id);
  return data;
 }
 // Loaded only for stages that ship KTX2 textures. A loader is bound to one

@@ -1030,7 +1030,7 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, tea
   const rainmakerCarrier = engine.mode === 'rainmaker' && state?.carrier === actorId(a);
   if (rainmakerCarrier) {
     const trackedEnemy = typeof brain._trackedTarget === 'function' ? brain._trackedTarget() : brain.target;
-    const tracking = trackedEnemy && brain.target?.alive && brain.target.team !== a.team && brain.seeTimer > 0;
+    const tracking = trackedEnemy && brain.target?.alive && brain.target?.team !== a.team && brain.seeTimer > 0;
     const visible = tracking && !botCoverIsTargetHidden(brain) && (!brain._perception || brain._perception.visible);
     // Fire wins simultaneous presses. Swim the open lane instead of starting
     // a shot, but never cancel a real windup, held charge or release by diving.

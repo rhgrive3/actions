@@ -880,3 +880,30 @@ test('late turf request reaches the appropriate special owner without forcing un
     }
   }
 });
+
+
+test('paint specials retain the admitted goal across activation and use the future hover emitter',async()=>{
+  const {driveRangedSpecial,driveMeleeSpecial}=await getFx();
+  for(const special of ['booyahBomb','reefslider']){
+    const h=makeHarness(special,{active:false});
+    h.brain.mode='paint';h.world.match={mode:'turf',time:20};h.world.nav.nodes[0]=vec(0,0,special==='booyahBomb'?18:16);
+    const drive=special==='booyahBomb'?driveRangedSpecial:driveMeleeSpecial;
+    const ctx=()=>{const c=h.makeCtx({target:null,see:false});c.isAimed=()=>true;return c;};
+    if(special==='booyahBomb'){
+      h.world.physics.los=(a,b)=>!(Math.abs(a.y-4.95)<1e-8&&Math.hypot(a.x-b.x,a.z-b.z)>1);
+      drive(ctx(),true);assert.equal(h.intent.special,false,'blocked future launch prevents activation');
+      h.world.physics.los=()=>true;
+    }
+    drive(ctx(),true);assert.equal(h.intent.special,true,special+' admission');
+    h.actor.specialActive={id:special,t:1,duration:8,phase:special==='booyahBomb'?'ready':'dash'};
+    h.actor._s3AllSpecialState={...h.actor.specialActive,charge:1,held:{},dashT:.3,reefSpeedRaw:0,direction:vec(0,0,1)};
+    h.world.nav.nodes[0]=vec(18,0,0);h.intent.special=false;h.intent.fire=false;
+    if(special==='booyahBomb'){
+      h.actor.pos.y=3.75;h.actor.grounded=false;const c=ctx();drive(c);assert.ok(Math.abs(c.wantYaw)<1e-6,'aim retains original paint direction');
+      assert.equal(h.intent.sub,true);
+    }else{
+      drive(ctx());assert.equal(h.intent.fire,false,'do not brake immediately merely because no enemy is visible');
+      h.actor.pos.z=14;drive(ctx());assert.equal(h.intent.fire,true,'brake near committed paint target');
+    }
+  }
+});
