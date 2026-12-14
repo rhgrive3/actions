@@ -62,7 +62,7 @@ test('paint Dualies clear a one-metre ledge without converting the navigation ho
   }
 });
 
-test('empty tower defense saves ink, but deliberate moving rolls and ink admission are preserved', async () => {
+test('empty tower defense saves ink; moving fire intent and low-ink admission remain correct', async () => {
   const f = await makeBotSpecialFixture(), { G } = f;
   let fires = 0;
   f.on('weapon:fire', () => fires++);

@@ -35,13 +35,22 @@ test('ranked tower: a partially paid draw still reaches the planned swing or vol
       a.intent.fire = true;
       a.update(dt);
       assert.ok(wr.charging && wr.catalogState.paid > 0, label + ': paid draw at handoff');
-      let released = 0;
+      const paidState = wr.catalogState, initialPayment = paidState.paid;
+      let released = 0, previousInk = a.ink;
+      assert.ok(initialPayment > 0);
       for (let i = 2; i < 2 * hz && !f.rounds.length; ++i) {
         G.time = i * dt;
         b.update(dt);
         stabilizeBotForm(a, dt, !!b._nativeTraversalHandled, G);
-        if (wr.charging && !a.intent.fire && !released) released = wr.charge;
+        assert.strictEqual(wr.catalogState, paidState, label + ': original runner state');
+        assert.equal(a.intent.squid, false, label + ': no cancellation into refill');
+        if (!released) {
+          assert.ok(wr.charging && wr.catalogState.paid >= initialPayment - 1e-6, label + ': original funded draw survives');
+          if (!a.intent.fire) released = wr.charge;
+        }
         a.update(dt);
+        assert.ok(a.ink <= previousInk + 1e-6, label + ': no refill before projectile emission');
+        previousInk = a.ink;
         G.projectiles.update(dt); G.paint.advanceSimulation(dt);
       }
       assert.equal(f.rounds.length, projectiles, label + ': exactly one volley');

@@ -51,6 +51,6 @@ export function driveCanonicalBotSpecial(actor,intent,dt,target,options={},defer
  // Preserve the existing midgame reserve policy for unengaged turf painters.
  // Explicit recovery requests and ongoing specials take precedence.
  if(turf&&!ctx.state&&!turfHint&&!ctx.brain.target&&!ctx.enemy&&actor.weapon?.id!=='s3-stringer-short'&&timeLeft>30&&timeLeft<=50)return ctx;
- ctx.handled=driveMeleeSpecial(ctx)||driveRangedSpecial(ctx,turf&&turfHint)||driveSupportSpecial(ctx,turf&&turfHint);
+ ctx.handled=driveMeleeSpecial(ctx,turf&&turfHint)||driveRangedSpecial(ctx,turf&&turfHint)||driveSupportSpecial(ctx,turf&&turfHint);
  return ctx;
 }

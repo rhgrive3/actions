@@ -35,6 +35,7 @@ export function botCanRandomAttackSub(actor) {
   return !!actor && specialAllowsSub(actor) && ATTACK_THROW_SUBS.has(actor.weapon?.sub || 'bomb')
     && !actor.intent?.special && !actor.intent?.sub && !actor._prevIntent?.sub
     && !wr?.charging && !wr?.rolling && !wr?.streaming && !wr?.aimingSub
+    && !wr?.dodge && !(wr?.lockT > 0)
     && !wr?.catalogState?.pending && !wr?.catalogState?.canopyOpen;
 }
 export function botFrameChance(p60, dt) {

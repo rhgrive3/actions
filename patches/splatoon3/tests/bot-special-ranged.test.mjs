@@ -370,3 +370,12 @@ test('Tenta: a living remembered opponent outside the public reticle never pulse
   assert.equal(x.memory.rangedLockTime,0);
  }
 });
+
+
+test('Tenta: a living remembered opponent still inside the real public reticle launches normally',async()=>{
+ const x=await setup('tentaMissiles',20);
+ for(let i=0;i<3;i++)x.drive();
+ assert.equal(x.f.tentaMissilesLockPreview(x.f,x.a).targets.length,1);
+ for(let i=0;i<90&&x.a.specialActive;i++)x.drive({target:null,visible:false});
+ assert.equal(x.events.filter(e=>e.action==='target').length,1);
+});

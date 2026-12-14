@@ -8,19 +8,19 @@ import {fileURLToPath} from 'node:url';
 if(!vm.SourceTextModule){
  test('native quality/world lifecycle subprocess',()=>{const env={...process.env};delete env.NODE_TEST_CONTEXT;execFileSync(process.execPath,['--experimental-vm-modules','--test',fileURLToPath(import.meta.url)],{env,stdio:'pipe'});});
 }else{
-async function fixture({touch=true,initialQuality='high',maxTextureSize=4096,admission=false}={}){
+async function fixture({touch=true,initialQuality='high',maxTextureSize=4096,admission=false,search='',prebuilt=true,prepared=false}={}){
  const metrics={loads:0,displayDisposes:0,inkDisposes:0,materialDisposes:0,oldPaintDisposes:0};
- const data={manifest:{id:'test',sourceSha256:'fixture',geometry:{vertices:3,triangles:1},materials:{},objects:[]},id:'test'};
+ const data={manifest:{id:'test',sourceSha256:'fixture',geometry:{vertices:3,triangles:1},materials:{},objects:[]},id:'test',sourceMetrics:{prebuilt,prepared}};
  const caps={maxDimension:1024,perRole:{normal:512}};
  const G={teamColors:[],scene:{add(){},remove(){}},renderer:{capabilities:{maxTextureSize},getRenderTarget(){return null},setRenderTarget(){},compileAsync(){return Promise.resolve()}}};
  const game={settings:{quality:initialQuality},mobile:{touch},_shadowRoots(){},_setPalette(){},_pickPalette(){},_footprint(){return {}},nativeWorld:null};
  class Paint {constructor(_renderer,_level,options){metrics.paintOptions=options;this.texture={};this.dryMesh={visible:false};this.grid=new Uint8Array(4);this.size=options.atlasSize;this.ppm=options.maxDensity;}dispose(){metrics.oldPaintDisposes++;}}
  class Level {constructor(d){this.data=d;this.layout={id:'test'};this.bounds={minX:0,maxX:20,minZ:0,maxZ:20};this.faces=[];}releaseFaceUVIndex(){return {faces:0,bytes:0};}}
  class Mesh {bindPaint(){return this}dispose(){metrics.inkDisposes++;}}
- const loader={async loadNativeData(){metrics.sourceLoads=(metrics.sourceLoads||0)+1;return metrics.sourceLoads===1?data:{...data,manifest:{...data.manifest,objects:[]},vertices:new Float32Array(24),indices:new Uint32Array([0,1,2])}},async loadNativeTextures(){metrics.loads++;return new Map()}};
+ const loader={async loadNativeData(_id,_signal,options){metrics.sourceLoads=(metrics.sourceLoads||0)+1;(metrics.sourceOptions??=[]).push(options);return metrics.sourceLoads===1?data:{...data,manifest:{...data.manifest,objects:[]},vertices:new Float32Array(24),indices:new Uint32Array([0,1,2])}},async loadNativeTextures(){metrics.loads++;return new Map()}};
  const display=(d,textures,q,options={})=>({group:{},optimizationMetrics:options.optimization?{compactedMeshes:1}:null,currentTextures(){return textures},dispose(retained,keep){metrics.displayDisposes++;for(const v of textures.values())if(!retained?.has(v)){v.image?.close?.();v.dispose?.();}if(!keep)textures.clear()},updateTextures(){}});
- if(admission)display.optimizationAdmitted=(_id,_sha,q)=>q==='high';
- const context=vm.createContext({console,AbortController,DOMException,performance,requestAnimationFrame:fn=>fn()});
+ if(admission)display.optimizationAdmitted=(_id,_sha,q,_mobile,disabled)=>q==='high'&&!disabled;
+ const context=vm.createContext({console,AbortController,DOMException,URLSearchParams,location:{search},performance,requestAnimationFrame:fn=>fn()});
  const make=values=>new vm.SyntheticModule(Object.keys(values),function(){for(const [k,v]of Object.entries(values))this.setExport(k,v)},{context});
  const links={
   three:make({LinearFilter:1}),
@@ -76,6 +76,37 @@ test('world disposal attempts every sibling even when display cleanup fails',asy
  w.dispose();assert.equal(f.metrics.displayDisposes,1);
 });
 
+test('ordinary URL admits eligible geometry; explicit opt-out stays off through quality changes',async()=>{
+ for(const [search,expected] of [['',true],['?nativeRenderOpt=1',true],['?nativeRenderOpt=0',false],['?nativeRenderOpt=invalid',false],['?nativeInkPageMask=1',false],['?nativePerfExperiment=cache',false],['?nativePerfExperiment=cache&nativeRenderOpt=1',true]]){
+  const f=await fixture({admission:true,search});
+  assert.equal(f.game.nativeWorld.displayOptimization,expected,search);
+  await f.quality.applyNativeQuality(f.game,{quality:'ultra'},f.game.mobile,f.deps);
+  assert.equal(f.game.nativeWorld.displayOptimization,false);
+  await f.quality.applyNativeQuality(f.game,{quality:'high'},f.game.mobile,f.deps);
+  assert.equal(f.game.nativeWorld.displayOptimization,expected);
+  f.world.releaseNativeWorld(f.game);
+ }
+});
+test('browser-converted world keeps initial geometry across quality changes without conversion',async()=>{
+ for(const initialQuality of ['high','low']){
+  const f=await fixture({admission:true,prebuilt:false,initialQuality}),w=f.game.nativeWorld,initial=w.display,expected=initialQuality==='high';
+  assert.equal(w.displayOptimization,expected);
+  for(const quality of ['ultra','low','high']){
+   await f.quality.applyNativeQuality(f.game,{quality},f.game.mobile,f.deps);
+   assert.equal(w.display,initial);assert.equal(w.displayOptimization,expected);
+   assert.equal(f.metrics.sourceLoads,1);assert.equal(f.metrics.displayDisposes,0);
+  }
+  f.world.releaseNativeWorld(f.game);assert.equal(f.metrics.displayDisposes,1);
+ }
+});
+test('local-prepared world admits High from Low with display-only reload',async()=>{
+ const f=await fixture({admission:true,prebuilt:false,prepared:true,initialQuality:'low'}),w=f.game.nativeWorld;
+ assert.equal(w.displayOptimization,false);
+ await f.quality.applyNativeQuality(f.game,{quality:'high'},f.game.mobile,f.deps);
+ assert.equal(w.displayOptimization,true);
+ assert.deepEqual(f.metrics.sourceOptions.map(o=>o?.displayOnly===true),[false,true]);
+ f.world.releaseNativeWorld(f.game);
+});
 test('quality admission transitions replace display only; paint, collision and nav survive',async()=>{
  const f=await fixture({admission:true});
  const w=f.game.nativeWorld,owners=[f.G.level,f.G.physics,f.G.paint,f.G.nav,f.game.levelMesh,f.game.minimap];
@@ -87,6 +118,7 @@ test('quality admission transitions replace display only; paint, collision and n
  const baseline=w.display;
  await f.quality.applyNativeQuality(f.game,{quality:'high'},f.game.mobile,f.deps);
  assert.equal(w.displayOptimization,true);assert.notEqual(w.display,baseline);assert.equal(f.metrics.sourceLoads,3);assert.equal(f.metrics.displayDisposes,2);
+ assert.deepEqual(f.metrics.sourceOptions.map(o=>o?.displayOnly===true),[false,true,true]);
  assert.deepEqual([f.G.level,f.G.physics,f.G.paint,f.G.nav,f.game.levelMesh,f.game.minimap],owners);
  f.world.releaseNativeWorld(f.game);assert.equal(f.metrics.displayDisposes,3);
 });

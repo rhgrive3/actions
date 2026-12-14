@@ -8450,13 +8450,20 @@ Inkipedia の画像を取得し、目で見た。マップ表示は斜め俯瞰�
 
 ## 2026-12-14 — #2126 独立レビューの追補
 
-基準: ee42a8b。レビューのナワバリ18試合・ガチ8試合は提供された結果であり、この追補では再測定していない。人間の入力、武器性能、隠れた敵の座標利用は変更しない。
+基準 INKWAVE ee42a8b、本家 Ver.11.3.0。Bot は INKWAVE 独自仕様であり、任天堂の [ブキ解説](https://splatoon.nintendo.com/en/weapons/) と [対戦ルール解説](https://splatoon.nintendo.com/en/news/beginner-basics-for-splatoon-3-the-ins-and-outs-of-playing-online/) は操作・ルールの比較資料であって、Bot の判断閾値や勝率の証拠ではない。ギア・弾性能・人間の入力は変更しない。個別の実装・再現条件・検証記録は [監査記録](inkwave-bot-input-audit-2026-12-13.md) を単一の詳細記録とする。
 
-- 連射の拘束は連射中・保留入力・発射エッジに限定。ソイチューバーの放し入力、非戦闘マニューバーの段差ジャンプ、金網の発動前支持判定とキャッシュキーを修正。
-- 敵不在の防衛時は不要な Layer 1 射撃を停止し、足元塗り・未確保エリア・進行中の溜め等を保護する。アサリ受取のモード上書き前の値を使い、ネイティブヤグラの床塗りは武器別の安全な発射入力に統一。
-- ランダムサブは攻撃投擲系、使用可能状態、時間補正に限定。ボス戦のコストは既存の合成アダプタで既に selectedSubCost に変換されていたため、独立したコスト不具合とは数えない。
-- ローラーの照準条件、S-BLAST の近距離条件、ミサイルの実ロック確認、ハンコの水際、ジェットパックの弾速参照を修正。
-- ナワバリのスペシャル要求を安全なカテゴリ判定に伝達し、戦闘外の中盤温存を維持。R-PEN の回復目的、LACT の最近視認済み敵を考慮する。ロック対象のないミサイルの強制発動や危険な地形での発動は行わない。全スペシャルの能動塗り発動を完全に再設計したわけではない。
-- 浮動小数点境界を修正。未参照スロッシャー実装、常時ゼロのブラシ待ち、slam の到達不能フォールバックを削除。退避ヘルパーの高HP条件は実行時の入口では到達しないが、独立した関数テストがあるため契約を維持した。
+| 項目・実装箇所（patches/splatoon3/runtime/ 以下、例外を明記） | 再現・影響 | 根拠・確認状態 |
+| --- | --- | --- |
+| L3/H3: bot-ai-ballistic-paint.mjs | 自色で連射完了後に潜伏。硬直中の不要な姿勢維持を除去 | ブキ解説／提供トレース、独立30/60/120Hzテスト合格。本家実機未確認 |
+| ソイチューバー: bot-ai-charger.mjs | 自色上の満充電放し入力を保護 | ブキ解説／提供fixture、修正コードとテスト定義。本番再実測待ち |
+| マニューバー: patches/splatoon3/weapon-catalog-adapter.mjs | 非戦闘の段差ジャンプで誤スライド防止 | ブキ解説／提供fixture、合成再検証待ち |
+| 金網: bot-special-movement.mjs, bot-special-melee.mjs, bot-special-support.mjs | 発動直前の人型支持とキャッシュを区別 | 実装の支持判定、独立判定テスト合格。ブラウザ・実機未確認 |
+| 防衛・アサリ・ホコ: ranked/bots.mjs, ranked/nav-movement-paint.mjs | 敵不在の空撃ちを停止し、必要な塗り・バリア射撃・装填を維持 | 対戦ルール解説／提供fixture、ガチ合成再検証待ち |
+| ヤグラ床塗り: patches/native-stages/runtime/native-ranked-boarding.mjs | 敵色の乗車床に溜め武器の発射エッジを供給 | 対戦ルール解説／提供fixture、ネイティブ統合再検証待ち |
+| サブ: bot-combat-quality.mjs, patches/splatoon3/kit-rescue-adapter.mjs | 設置系・動作中の無駄な投擲抑制とdt補正 | ブキ解説／独立ガード・確率テスト合格。本番再実測待ち |
+| ローラー・S-BLAST: bot-ai-roller.mjs, bot-ai-blaster.mjs | 未照準のカーリング抑制、近距離爆風の照準範囲回復 | ブキ解説／提供fixture、修正後の合成再検証待ち |
+| ミサイル・ジェットパック: bot-special-ranged.mjs | 公開ロック確認、実弾速21WU/s参照 | 既存ロックAPI・special-projectile-flight.mjs、回帰テスト定義。本家速度比較は未確認 |
+| ハンコ・ナワバリSP: bot-special-melee.mjs, canonical-kits.mjs, bot-special-movement.mjs, bot-special-ranged.mjs, bot-special-support.mjs | 水際発動・前進を避け、塗り目標と温存条件をカテゴリに伝達 | ブキ解説／提供fixture、修正コードと30/60/120Hzテスト定義。実機・試合再計測待ち |
+| 遮蔽ボム・重複コード: bot-combat-quality.mjs, bot-ai-brush.mjs, bot-ai-ballistic-paint.mjs, canonical-kits.mjs | 6回目の認知tickでの浮動小数点誤差、到達しない枝を整理 | INKWAVE独自ロジック、境界の独立検査合格。本家比較対象外 |
 
-検証: コネクタから取得した変更後の実ソースを V8 で独立実行し、追加4テスト・66アサーション合格（依存 import を切り離した単体検査）。30/60/120Hz の連射と確率、サブの許可条件、浮動小数点境界、金網の発動前条件を確認。本番合成 fixture、CI、試合トレースの再計測は未確認。
+元の18ナワバリ・8ガチの数値は提供された旧版の記録。今回の変更後試合を再測定した数値ではない。ブラウザ、本家実機、勝率改善は未確認。

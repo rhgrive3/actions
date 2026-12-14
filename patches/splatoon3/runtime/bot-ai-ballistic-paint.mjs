@@ -286,8 +286,8 @@ export function applyDualiesTurfPaint(brain, G, actor, dt, move, wantMove, baseY
 
   // A moving bot can leave turret stance well before its 2 s budget.
   // Return it to ordinary paint control instead of overriding travel/fire.
-  if (profile.isGaen && brain._gaenTurretT > 0 && wr?.catalogState &&
-      !wr.catalogState.roll && !catalogDualiesTurret(wr.catalogState)) {
+  if (profile.isGaen && brain._gaenTurretT > 0 &&
+      !wr?.catalogState?.roll && !catalogDualiesTurret(wr?.catalogState)) {
     brain._gaenTurretT = 0;
   }
 

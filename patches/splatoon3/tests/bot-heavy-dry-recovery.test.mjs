@@ -5,7 +5,7 @@ import { laneFixture } from './bot-lane-fixture.mjs';
 test('dry reserve gap: one legal swing, then submerged refill instead of waiting for normal painting ink', async t => {
   const run = await laneFixture();
   const trace = (id, hz, ink, prepare) => {
-    let first = null, dive = null, gain = null, spent = 0, latch = false, flips = 0, previous = ink;
+    let first = null, dive = null, gain = null, spent = 0, latch = false, flips = 0, entries = 0, previous = ink;
     const result = run(id, { ink, dt: 1 / hz, frames: prepare ? hz / 2 : 3 * hz, distance: 18, prepare,
       onStep(i, a, b) {
         if (a.intent.fire) first ??= i;
@@ -15,10 +15,11 @@ test('dry reserve gap: one legal swing, then submerged refill instead of waiting
           if (a.ink > previous + 1e-6) gain ??= i;
         }
         previous = a.ink;
-        if (!!b._brushAI?.paintRecovering !== latch) { flips++; latch = !latch; }
+        const recovering = id === 's3-roller-hunter' ? !!b._rollerPaintState?.recoveringInk : !!b._brushAI?.paintRecovering;
+        if (recovering !== latch) { flips++; if (recovering) entries++; latch = recovering; }
       },
     });
-    const data = { id, hz, first, dive, gain, spent, flips, ...result };
+    const data = { id, hz, first, dive, gain, spent, flips, entries, ...result };
     t.diagnostic(JSON.stringify(data));
     return data;
   };
@@ -30,7 +31,8 @@ test('dry reserve gap: one legal swing, then submerged refill instead of waiting
         assert.ok(d.first !== null && d.first <= 1, JSON.stringify(d));
         assert.ok(d.dive > d.first && d.dive < hz * .6 && d.gain >= d.dive && d.ink >= 70);
         assert.equal(d.spent, 1, 'no repeat swing during ink lock');
-        assert.ok(d.flips <= 1);
+        assert.equal(d.entries, 1, 'observe the real recovery latch');
+        assert.ok(d.flips <= 2, 'at most one recovery entry and exit');
         assert.ok(d.shots > 0 && d.cells > 0);
       }
       const own = trace(weapon, 60, 12.5, splat => {

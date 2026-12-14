@@ -455,7 +455,7 @@ test('Tower boarding uses actual live collider rather than nearby floor or escor
   escort.brain.update(1 / 60);
   assert.deepEqual(escort.actor.intent.move, new Vec3(1, 0, 0), 'escort goal must not freeze navigation');
 });
-test('actual grounded Tower riders suppress late native jump requests without changing fire', () => {
+test('actual grounded Tower riders suppress late jumps and only shoot when a target exists', () => {
   for (const duel of [false, true]) {
     const { actor, brain, engine, match } = setup('tower', 'defend', [1, 1, 0], { pos: new Vec3(1, 1, 0) });
     engine.rule.state = { position: [1, 1, 0] };
@@ -476,7 +476,7 @@ test('actual grounded Tower riders suppress late native jump requests without ch
     brain.update(1 / 60);
     assert.equal(actor.intent.jump, false);
     assert.equal(brain._needJump, false);
-    assert.equal(actor.intent.fire, true);
+    assert.equal(actor.intent.fire, duel);
     assert.deepEqual(actor.intent.move, new Vec3());
   }
 });

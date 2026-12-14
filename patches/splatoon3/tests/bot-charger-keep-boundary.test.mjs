@@ -32,6 +32,7 @@ function keepAfterBreak(id, hz, threshold) {
   const start = wr.charge;
   const before = a.ink;
   let earlyDive = false;
+  const diveCharges = [];
   let lock = 0;
   for (let k = 0; k < 5; k++) {
     move.set(0, 0, 1);
@@ -40,11 +41,12 @@ function keepAfterBreak(id, hz, threshold) {
       dist: 16, range: 22, dx: 0, dz: 16, enemyVisible: false, aimed: false, off: 1, inkFrac: a.ink / 100,
     });
     if (k === 0) earlyDive = a.intent.squid;
+    if (a.intent.squid) diveCharges.push(wr.charge);
     step();
     lock = Math.max(lock, wr.s3ChargerCancelSwimRemaining || 0);
     if (wr.s3Stored || wr.catalogState?.stored) break;
   }
-  return { start, before, earlyDive, lock, swimming: a.form === 'squid', stored: !!(wr.s3Stored || wr.catalogState?.stored) };
+  return { start, before, earlyDive, diveCharges, lock, swimming: a.form === 'squid', stored: !!(wr.s3Stored || wr.catalogState?.stored) };
 }
 
 test('Splat Charger: complete the last 1–2 ticks before diving on broken sight', t => {
@@ -65,6 +67,8 @@ test('E-liter and Squiffer only store full charges; Goo Tuber keeps its partial 
       const partial = id === 's3-charger-keeper';
       const result = keepAfterBreak(id, hz, partial ? 0.5 : 0.98);
       assert.equal(result.earlyDive, partial || result.start >= 1 - 1e-6, id + ':' + hz);
+      assert.ok(result.diveCharges.length > 0, 'observed dive: '+id+':'+hz);
+      if (!partial) assert.ok(result.diveCharges.every(c=>c>=1-1e-6), 'every dive must preserve a full charge: '+id+':'+hz);
       assert.equal(result.stored, true, id + ':' + hz);
       assert.equal(result.swimming, true, id + ':' + hz);
     }

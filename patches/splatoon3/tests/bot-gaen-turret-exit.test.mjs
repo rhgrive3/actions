@@ -33,9 +33,10 @@ test('Gaen stops spending ink when the lane fills, including during turret recov
       G.time = tick * dt;
       b.update(dt);
       stabilizeBotForm(a, dt, !!b._nativeTraversalHandled, G);
-      const prior = a.weaponRunner.catalogState, before = f.rounds.length;
-      if (rolled && !prior?.roll && !catalogDualiesTurret(prior) && b._gaenTurretT > 0) stale++;
+      const before = f.rounds.length;
       a.update(dt);
+      const post = a.weaponRunner.catalogState;
+      if (rolled && !post?.roll && !catalogDualiesTurret(post) && b._gaenTurretT > 0) stale++;
       G.projectiles.update(dt);
       G.paint.advanceSimulation(dt);
       const cs = a.weaponRunner.catalogState;

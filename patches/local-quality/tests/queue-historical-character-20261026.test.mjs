@@ -344,7 +344,11 @@ test('later render owner reverses all 18 exact hunks and rejects missing, repeat
    const restoredCurrent=adoptReviewedCharacterShape(renderOwnerRaw,'raw');
    assert.equal(restoredCurrent,currentRaw,'complete reviewed current shape is preserved');
    assert.equal(candidate(rel,restoredCurrent),candidate(rel,currentRaw),'shape handoff recomposes the complete default production owner');
-   assert.equal(sha(historicalOwnerCandidate(rel,currentRaw)),'675c1a1dcfc6cd60b357bb11b34123d1749aea6a371871fddb944f0a82cfd650','integrated current owner (Pony shape and Swoop temple and crown)');
+   // Main #2123 (6e0051e9) also includes the later Crest and Spike hair edits.
+   // The full emitted owner was measured by shard 6 on 89f26b61; no hair
+   // source, adapter, or historical composition owner changed in this PR.
+   // Preserve the exact digest and every preceding/later replay assertion.
+   assert.equal(sha(historicalOwnerCandidate(rel,currentRaw)),'beba6cfa2fa34adf78d1776eb926f113ce9a31e4b47aeb310fd5ba18f662994b','integrated current owner (complete #2123 hair refinements)');
    for(const changed of [currentRaw+'\n',currentRaw.slice(1)])assert.throws(()=>restoreReviewedCharacterShape(changed,'raw'),/complete raw character shape input epoch/);
   }
   const frozenShape=rel==='src/game/character-geo.js';

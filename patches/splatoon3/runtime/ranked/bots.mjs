@@ -562,6 +562,13 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, tea
   // underfoot (grounded on enemy ink, no visible enemy, not retreating, ink
   // left; bounded 1.5 s with a 2 s rest) and set the family's fire input.
   const nativeFootPaint = !!brain._footPaint, nativeFootFire = !!it.fire;
+  const shield = engine.mode === 'rainmaker' ? engine.rule?.state?.barrier : null;
+  // A skirmish escort without a duel should contribute to the public shield,
+  // not waste ink on its look-out point. Never override emergency evacuation.
+  if (goal.action === 'defend' && !goal._tacticalEvacuate && !brain.target && shield?.active === true &&
+      !(shield.team === 1 - a.team && shield.health < 350) && point(engine.rule?.state?.pos)) {
+    goal = { ...goal, action: 'barrier', aim: engine.rule.state.pos, _tacticalStandOff: true };
+  }
   const objective = point(engine.mode === 'rainmaker' && goal.action === 'barrier' ? (goal.aim || goal.pos) : goal.pos);
   if (!objective) return false;
   let action = typeof goal.action === 'string' ? goal.action : 'paint';
@@ -1023,7 +1030,7 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, tea
   const rainmakerCarrier = engine.mode === 'rainmaker' && state?.carrier === actorId(a);
   if (rainmakerCarrier) {
     const trackedEnemy = typeof brain._trackedTarget === 'function' ? brain._trackedTarget() : brain.target;
-    const tracking = trackedEnemy && brain.target?.alive && brain.target.team !== a.team && brain.seeTimer > 0;
+    const tracking = trackedEnemy && brain.target?.alive && brain.target?.team !== a.team && brain.seeTimer > 0;
     const visible = tracking && !botCoverIsTargetHidden(brain) && (!brain._perception || brain._perception.visible);
     // Fire wins simultaneous presses. Swim the open lane instead of starting
     // a shot, but never cancel a real windup, held charge or release by diving.
@@ -1101,7 +1108,8 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, tea
       && a.groundTeam !== 2 && !nativeFootPaint
       && !a.weaponRunner?.charging && !a.weaponRunner?.streaming;
     if (watchingDefense) {
-      // A loaded R-PEN fires on release, not on press.
+      // Idle watch must not spend loaded R-PEN ammunition. Preserve the
+      // held trigger; a real target or required paint owns its release.
       it.fire = botHasLoadedPencilRounds(a) && Boolean(a.weaponRunner.catalogState.pressed ?? a._prevIntent?.fire);
       brain._rankedSafePrevFire = it.fire;
     } else if (isLayer1 || !isLayer2) {

@@ -7,7 +7,7 @@ export async function loadBrowserSource(id,signal,options={}){
  if(signal?.aborted)throw new DOMException('Aborted','AbortError');
  // Prebuilt records are the same conversion; a failed fetch falls back to it.
  if(nativeStageBuild?.prebuilt?.stages?.[id]){
-  try{const {loadPrebuiltSource}=await import('./prebuilt-load.mjs');if(signal?.aborted)throw new DOMException('Aborted','AbortError');return await loadPrebuiltSource(id,signal);}
+  try{const {loadPrebuiltSource}=await import('./prebuilt-load.mjs');if(signal?.aborted)throw new DOMException('Aborted','AbortError');return await loadPrebuiltSource(id,signal,{displayOnly:options.displayOnly===true});}
   catch(error){if(error?.name==='AbortError'||signal?.aborted)throw error;console.warn('[native] prebuilt stage unavailable, converting source: '+error.message);}
  }
  const data=await convertBrowserSource(id,signal,options);

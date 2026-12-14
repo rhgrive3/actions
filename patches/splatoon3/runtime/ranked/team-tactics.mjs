@@ -815,7 +815,7 @@ export function resolveRankedTeamGoal(brain, baseGoal, engine, frame, G) {
       cache.assignmentsById.get(actorId(a))?.incoming?.brakeOnly &&
       Math.hypot(a.vel?.x, a.vel?.z) <= 0.6);
     if (!cache.valid || sigChanged || timerExpired || brakeReady) {
-      const reason = sigChanged ? classifySwitchReason(cache.sig, sig) : 'timer';
+      const reason = sigChanged ? classifySwitchReason(cache.sig, sig) : brakeReady ? 'brake-ready' : 'timer';
       const ok = recomputeTeamCache(cache, engine, frame, G, allies, allAllies, team, enemyAliveCount, sig, reason, nowT, actor, baseGoal);
       if (!ok) return clearBrainRole(brain);
     }
