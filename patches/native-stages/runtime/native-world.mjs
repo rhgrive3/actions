@@ -154,7 +154,7 @@ export function buildNativeWorld(game,map,current){
   // must never trigger another OBJ/physics/paint conversion. Re-evaluate the
   // high-only admission at the next stage activation. Only an authenticated
   // prebuilt world supports a cheap display-only geometry transition.
-  const prebuiltGeometry=data.sourceMetrics?.prebuilt===true;
+  const prebuiltGeometry=data.sourceMetrics?.prebuilt===true||data.sourceMetrics?.prepared===true;
   const admitDisplay=(settingsQuality,mobile)=>prebuiltGeometry?eligible(settingsQuality,mobile):optimization;
   const level=NativeLevel.create?await NativeLevel.create(data,{signal,current,optimization}):new NativeLevel(data,{optimization});
   if(signal.aborted||!current())throw new DOMException('Aborted','AbortError');

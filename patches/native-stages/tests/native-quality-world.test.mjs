@@ -8,9 +8,9 @@ import {fileURLToPath} from 'node:url';
 if(!vm.SourceTextModule){
  test('native quality/world lifecycle subprocess',()=>{const env={...process.env};delete env.NODE_TEST_CONTEXT;execFileSync(process.execPath,['--experimental-vm-modules','--test',fileURLToPath(import.meta.url)],{env,stdio:'pipe'});});
 }else{
-async function fixture({touch=true,initialQuality='high',maxTextureSize=4096,admission=false,search='',prebuilt=true}={}){
+async function fixture({touch=true,initialQuality='high',maxTextureSize=4096,admission=false,search='',prebuilt=true,prepared=false}={}){
  const metrics={loads:0,displayDisposes:0,inkDisposes:0,materialDisposes:0,oldPaintDisposes:0};
- const data={manifest:{id:'test',sourceSha256:'fixture',geometry:{vertices:3,triangles:1},materials:{},objects:[]},id:'test',sourceMetrics:{prebuilt}};
+ const data={manifest:{id:'test',sourceSha256:'fixture',geometry:{vertices:3,triangles:1},materials:{},objects:[]},id:'test',sourceMetrics:{prebuilt,prepared}};
  const caps={maxDimension:1024,perRole:{normal:512}};
  const G={teamColors:[],scene:{add(){},remove(){}},renderer:{capabilities:{maxTextureSize},getRenderTarget(){return null},setRenderTarget(){},compileAsync(){return Promise.resolve()}}};
  const game={settings:{quality:initialQuality},mobile:{touch},_shadowRoots(){},_setPalette(){},_pickPalette(){},_footprint(){return {}},nativeWorld:null};
@@ -98,6 +98,14 @@ test('browser-converted world keeps initial geometry across quality changes with
   }
   f.world.releaseNativeWorld(f.game);assert.equal(f.metrics.displayDisposes,1);
  }
+});
+test('local-prepared world admits High from Low with display-only reload',async()=>{
+ const f=await fixture({admission:true,prebuilt:false,prepared:true,initialQuality:'low'}),w=f.game.nativeWorld;
+ assert.equal(w.displayOptimization,false);
+ await f.quality.applyNativeQuality(f.game,{quality:'high'},f.game.mobile,f.deps);
+ assert.equal(w.displayOptimization,true);
+ assert.deepEqual(f.metrics.sourceOptions.map(o=>o?.displayOnly===true),[false,true]);
+ f.world.releaseNativeWorld(f.game);
 });
 test('quality admission transitions replace display only; paint, collision and nav survive',async()=>{
  const f=await fixture({admission:true});
