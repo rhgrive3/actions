@@ -1,0 +1,51 @@
+name: Native display reload real-payload A/B
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+    paths:
+      - 'patches/native-stages/runtime/prebuilt-load.mjs'
+      - 'patches/native-stages/runtime/source-data.mjs'
+      - 'scripts/benchmark-native-display-reload.mjs'
+      - '.github/workflows/native-display-reload-ab.yml'
+permissions:
+  contents: read
+concurrency:
+  group: native-display-reload-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  replay:
+    if: github.head_ref == 'perf/native-display-only-reload-20261214' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      GIT_LFS_SKIP_SMUDGE: '1'
+      SOURCE_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          filter: blob:none
+          sparse-checkout: |
+            patches/native-stages/runtime
+            patches/native-stages/tests
+            scripts
+            native-prebuilt/mako
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.19.0'
+      - name: Download only the selected stage arrays (not texture packs)
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          git lfs pull --include="native-prebuilt/mako/**" --exclude=""
+      - name: Verify actual loader and compare bytes and time
+        run: |
+          node --experimental-vm-modules --test patches/native-stages/tests/native-source-data-lifecycle.test.mjs
+          node --experimental-vm-modules scripts/benchmark-native-display-reload.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-display-reload-ab
+          path: native-display-reload-ab.json
+          if-no-files-found: warn
