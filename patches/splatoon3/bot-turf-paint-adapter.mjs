@@ -216,7 +216,7 @@ export function adaptBotFlankEmission(rel, code, replaceOnce) {
   // integrator and terrain collision as the emitted shot. No random numbers,
   // ink payment, target-actor reads, projectiles or presentation side effects.
   botFlankHeadSupported(a) { return !!profileFor(a.weapon); }
-  botFlankHeadClear(a, distance) {
+  botFlankHeadClear(a, distance, previewHumanoid = false) {
     const w=a.weapon, runner=a.weaponRunner;
     if (!Number.isFinite(distance) || distance<=0 || !w) return false;
     const dualies=w.kind==='dualies'||w.catalogRecord?.family==='dualies';
@@ -229,7 +229,12 @@ export function adaptBotFlankEmission(rel, code, replaceOnce) {
     const p=_flankPreview, minFloorDistance=Math.max(0,distance-2.2);
     // Check both hands: the runner may emit several alternating rounds in a tick.
     for(let hand=0;hand<(dualies?2:1);hand++){
-      const m=dualies?this._muzzleHand(a,hand,p.pos):this._muzzle(a,p.pos);
+      // While the real Character is submerged its rig exposes the squid head.
+      // Preview the existing native humanoid fallback muzzle (no pose mutation).
+      // At actual admission, both real weapon muzzles are checked as before.
+      const m=previewHumanoid?p.pos.copy(a.pos).addScaledVector(a.aimDir,.3)
+        :dualies?this._muzzleHand(a,hand,p.pos):this._muzzle(a,p.pos);
+      if(previewHumanoid)m.y+=1.05;
       const target=dualies?fidelityDualiesAimTarget(this,a,m,hand):a.aimPoint;
       const dir=this._aimFrom(a,m,_flankDir,target);
       const plan=dualies?fidelityDualiesLaunchPlan(this,a,w,m,target,dir):null;

@@ -1720,16 +1720,16 @@ test('side-only turf demand follows the actual sweep, honors priorities and expi
   // A real Character in squid/swim pose has no humanoid muzzle yet.
   // Do not discard a clear eye-ray sector on that pre-emergence forecast.
   let muzzleChecks = 0;
-  G.projectiles = { botFlankHeadSupported: () => true, botFlankHeadClear() { muzzleChecks++; return false; } };
+  G.projectiles = { botFlankHeadSupported: () => true, botFlankHeadClear(_actor, _distance, preview) { muzzleChecks++; return preview === true; } };
   a.character = { form: 'swim' };
   assert.equal(decide(), true);
   a.aimYaw = b.aimYaw; a.aimPitch = -.1; a.intent = { fire: true };
   botValidateFlankShot(b,G,a);
   assert.equal(a.intent.fire, true);
-  assert.equal(muzzleChecks, 0);
+  assert.equal(muzzleChecks, 2, 'both pre-emergence decisions use the humanoid preview');
   a.character.form = 'kid';
   assert.equal(decide(), false, 'reject blocked actual humanoid muzzle before interrupting travel');
-  assert.equal(muzzleChecks, 1);
+  assert.equal(muzzleChecks, 3);
   delete a.character; delete G.projectiles;
   // A different final ray in the same sector must not reuse a clear answer.
   b.aimYaw = 0.53;
@@ -1759,6 +1759,7 @@ test('side-only turf demand follows the actual sweep, honors priorities and expi
 test('composed shooter turns actual shots into new turf on either flank without stopping a long swim', async () => {
   const { makeBotSpecialFixture, STEP } = await import('./bot-special-fixture.mjs');
   const f = await makeBotSpecialFixture({ includeCharacter: true });
+  const { stabilizeBotForm } = await import('../runtime/bot-form-stability.mjs');
   const { G, THREE } = f;
   const shots = [];
   const push = G.projectiles._push;
@@ -1766,7 +1767,7 @@ test('composed shooter turns actual shots into new turf on either flank without 
     shots.push({ yaw: p.owner.aimYaw, trajectory: Math.atan2(p.vel.x, p.vel.z) });
     return push.call(this, p);
   };
-  for (const [side, distance, color, wall, realCharacter] of [[1, 4, 2], [-1, 4, 0], [1, 25, 2], [1, 4, 2, 0.25], [1, 4, 2, 0.65], [1, 4, 2, 5], [1, 4, 2, 0.35, true]]) {
+  for (const [side, distance, color, wall, realCharacter] of [[1, 4, 2], [-1, 4, 0], [1, 25, 2], [1, 4, 2, 0.25], [1, 4, 2, 0.65], [1, 4, 2, 5], [1, 4, 2, 0.35, true], [1, 4, 2, 0.65, true]]) {
     if (wall) {
       G.level = new f.Level({ bounds: { minX: -25, maxX: 25, minZ: -15, maxZ: 45 },
         spawnPads: [[-20, 0, -10], [20, 0, 40]], spawnBarrier: 0, half: [],
@@ -1819,6 +1820,7 @@ test('composed shooter turns actual shots into new turf on either flank without 
     let sawSwimPose = false;
     for (let i = 0; i < 90; i++) {
       brain.update(STEP);
+      if (realCharacter) stabilizeBotForm(actor, STEP, !!brain._nativeTraversalHandled, G);
       G.time += STEP;
       actor.update(STEP);
       sawSwimPose ||= actor.character.form === 'swim' || actor.character.form === 'squid';

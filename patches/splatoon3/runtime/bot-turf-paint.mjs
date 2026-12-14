@@ -917,16 +917,14 @@ function flankShotClear(brain, G, actor, yaw, pitch) {
   return clear;
 }
 
-// Character.getMuzzle returns a squid head while submerged. Defer the exact
-// muzzle forecast until the Actor/runner has emerged; the eye-ray check still
-// rejects obstructed sectors before the optional shot interrupts travel.
+// Character.getMuzzle returns a squid head while submerged. Predict the
+// humanoid fallback muzzle before interrupting travel, then check the actual
+// weapon rig again at admission. Fixtures with pose-independent muzzles keep
+// their exact current muzzle rather than inventing a Character pose.
 function flankMuzzlePreviewClear(G, actor, distance) {
-  // Character distinguishes squid, swim and climb. A CPU fixture may use a
-  // pose-independent muzzle and omit Character.form entirely; that muzzle
-  // remains valid even if its Actor is swimming.
   const form = actor.character?.form;
-  return (typeof form === 'string' && form !== 'kid') ||
-    G.projectiles?.botFlankHeadClear?.(actor, distance) !== false;
+  return G.projectiles?.botFlankHeadClear?.(actor, distance,
+    typeof form === 'string' && form !== 'kid') !== false;
 }
 
 // The aim spring runs after the paint decision, so recheck its final direction
