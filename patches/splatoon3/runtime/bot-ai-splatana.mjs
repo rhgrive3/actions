@@ -522,6 +522,20 @@ export function applySplatanaTurfPaint(brain, G, actor, dt, move, wantMove, base
   const minPaintInk = profile.archetype === 'lite' ? 0.06 : 0.10;
   const wantPaintNow = Boolean(needPaint && pitchReady && inkFrac > minPaintInk);
 
+  // A serial is assigned on admission, before the delayed projectile exists.
+  // In ranked Layer 2 keep the previous paint aim through that wind-up;
+  // defer lane progression until the runner has actually released the shot.
+  const rankedPending = ctx?.rankedMode === true && ctx.rankedLayer === 2 && !!wr.catalogState?.pending;
+  if (rankedPending) {
+    it.fire = false;
+    it.squid = false;
+    if (ctx) ctx.holdKid = true;
+    if (preserveAim) return null;
+    const out = st.aimOut;
+    out.wantYaw = Number.isFinite(brain.aimYaw) ? brain.aimYaw : finite(actor.aimYaw, baseYaw);
+    out.wantPitch = Number.isFinite(brain.aimPitch) ? brain.aimPitch : finite(actor.aimPitch, profile.paintPitch);
+    return out;
+  }
   // Track completed swings (including saberReserve replays via catalogState.saberSwing.serial)
   const swingSerial = wr.catalogState?.saberSwing?.serial || 0;
   const serialAdvanced = swingSerial > (st.lastSwingSerial || 0);
