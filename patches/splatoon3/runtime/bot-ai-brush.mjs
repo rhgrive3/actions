@@ -61,7 +61,6 @@ export const BRUSH_ARCHETYPES = Object.freeze({
     maxReach: 7.0,
     preferredDist: 2.4,
     aimTolerance: 0.46, // Wide fan forgiveness
-    combatCadenceJitter: 0.012,
     preBufferCd: 0.05,
     zigzagFreq: 1.85,
     zigzagAmp: 1.08,
@@ -97,7 +96,6 @@ export const BRUSH_ARCHETYPES = Object.freeze({
     maxReach: 8.6,
     preferredDist: 3.5,
     aimTolerance: 0.48, // Widest horizontal spread in the game
-    combatCadenceJitter: 0.016,
     preBufferCd: 0.07,
     zigzagFreq: 1.25,
     zigzagAmp: 0.95,
@@ -133,7 +131,6 @@ export const BRUSH_ARCHETYPES = Object.freeze({
     maxReach: 11.4,
     preferredDist: 6.8,
     aimTolerance: 0.24, // Narrower fan than Inkbrush/Octobrush; avoid 23F whiff
-    combatCadenceJitter: 0.014,
     preBufferCd: 0.08,
     zigzagFreq: 0.92,
     zigzagAmp: 0.68,
@@ -215,7 +212,6 @@ function resetBrushTransientState(st, brain) {
   st.sweepPhase = 0;
   st.smoothSweepYaw = 0;
   st.smoothStrafeSign = 0;
-  st.combatPauseT = 0;
   st.combatChaining = false;
   st.combatRollT = 0;
   st.combatRollTransition = false;
@@ -239,7 +235,6 @@ function ensureBrushState(brain, actor) {
       smoothSweepYaw: 0,
       smoothStrafeSign: 0,
       // Combat state
-      combatPauseT: 0,
       combatChaining: false,
       combatRollT: 0,
       combatRollTransition: false,
@@ -449,7 +444,6 @@ export function applyBrushTurfPaint(brain, G, actor, dt, move, wantMove, baseYaw
   // Reset combat-only timers when in turf-paint mode
   st.combatChaining = false;
   st.combatRollT = 0;
-  st.combatPauseT = 0;
 
   if (st.paintPauseT > 0) {
     st.paintPauseT = Math.max(0, st.paintPauseT - stepDt);
@@ -572,8 +566,12 @@ export function applyBrushTurfPaint(brain, G, actor, dt, move, wantMove, baseYaw
       // Slow drift for heavy/mini so they stay on own ink; Octobrush keeps swim mobility in contested mid
       if (arch.id !== 'normal' && pathRem <= 3.5 && move && typeof move.x === 'number') setMove(move, move.x * 0.20, move.z * 0.20);
       return null;
-    } else if (arch.id !== 'normal' && inkFrac >= arch.minPaintInk) {
-      // Dry/uninked ground during recovery: 1 downward foot-puddle swing to create own ink for 33%/s squid refill
+    } else if (inkFrac >= arch.minPaintInk) {
+      // Sliding off the refill lane used to clear the Octobrush recovery
+      // latch. Below the entry threshold that caused a no-action loop:
+      // re-enter recovery on dry ground, immediately abandon it, repeat.
+      // Clear footing with a fresh swing. Octobrush keeps its route aim;
+      // the other two brushes keep their existing downward pitch.
       if (actor.form === 'squid') {
         actor._s3BotFormIntentBypass = true;
         it.fire = false;
@@ -583,7 +581,7 @@ export function applyBrushTurfPaint(brain, G, actor, dt, move, wantMove, baseYaw
       if (!prevFire && cooldown <= EPS) {
         it.fire = true;
         it.squid = false;
-        if (preserveAim) return null;
+        if (preserveAim || arch.id === 'normal') return null;
         const out = st.aimOut;
         out.wantYaw = safeBaseYaw;
         out.wantPitch = -0.35;
@@ -969,9 +967,6 @@ export function applyBrushCombat(brain, G, actor, dt, move, ctx) {
   st.paintRecovering = false;
   st.emergeStuckFrames = 0;
 
-  if (st.combatPauseT > 0) {
-    st.combatPauseT = Math.max(0, st.combatPauseT - stepDt);
-  }
 
   // Single source of truth for sections 2/3/3b/5/6/8 below
   // (DUEL-20261211-BRUSH-EFFREACH: wired through
@@ -1208,19 +1203,11 @@ export function applyBrushCombat(brain, G, actor, dt, move, ctx) {
       return null;
     }
 
-    // Subtle human cadence micro-variation (zero delay when Painbrush is chaining or enemy is point-blank)
-    if (!inKillZone && !st.combatChaining && st.combatPauseT > EPS) {
-      it.fire = false;
-      it.squid = false;
-      return null;
-    }
 
     it.fire = true;
     it.squid = false;
     st.combatChaining = true;
 
-    const jitter01 = 0.5 + 0.5 * triWave(t * 3.3 + ph1 * 1.9);
-    st.combatPauseT = (inKillZone || inReach) ? 0 : jitter01 * arch.combatCadenceJitter;
 
     // Lobbing pitch assist when target is elevated (preserving ctx.wantYaw/wantPitch aimError verbatim!)
     if (dy > 0.65 && arch.elevPitchBias > 0) {

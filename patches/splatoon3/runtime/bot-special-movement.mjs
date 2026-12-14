@@ -3,12 +3,61 @@
 // start an effect. Kept outside bot-special-context.mjs so the context's
 // observable shape and memory stay identical to its pinned parity baseline.
 const navigation = new WeakMap();
+const turfCommitments = new WeakMap();
+
+// The activation context is rebuilt when a special begins. Carry only the
+// already-admitted public paint coordinate across that boundary.
+export function clearTurfSpecialPoint(actor) { turfCommitments.delete(actor); }
+export function rememberTurfSpecialPoint(ctx, point) {
+  const a = ctx.actor;
+  turfCommitments.set(a, { point: {x:point.x,y:point.y,z:point.z}, special:ctx.special, weapon:a.weapon, weaponId:a.weaponId, life:a.netLife, state:null });
+}
+export function committedTurfSpecialPoint(ctx) {
+  const a = ctx.actor, c = turfCommitments.get(a);
+  if (!c) return null;
+  if (!a.alive || !ctx.state || c.special!==ctx.special || c.weapon!==a.weapon || c.weaponId!==a.weaponId || c.life!==a.netLife || (c.state && c.state!==ctx.state)) {
+    turfCommitments.delete(a); return null;
+  }
+  c.state = ctx.state;
+  return c.point;
+}
 const moveCache = new WeakMap();
 const _probe = { x: 0, y: 0, z: 0 };
 const _look = { x: 0, y: 0, z: 0 };
 const _lookOpts = { height: 0.7 };
 const finite = (n, fallback = 0) => Number.isFinite(n) ? n : fallback;
 const finitePoint = p => !!p && Number.isFinite(p.x) && Number.isFinite(p.y) && Number.isFinite(p.z);
+
+// Walk retries may run in the same tick as swim probes. Key both positive
+// and negative movement results by the actual support policy used by safePath.
+export function skipsSpecialGrates({ special, intent, actor, state }) {
+  // These admissions immediately force kid form; probe the actual
+  // post-activation support policy, not the preceding swim intent.
+  if (!state && (special === 'reefslider' || special === 'ultraStamp' || special === 'bubbler')) return false;
+  return special === 'krakenRoyale' || (special !== 'crabTank' && !!intent?.squid) || actor.form === 'squid';
+}
+
+// A turf hint is only actionable at a known, useful paint objective. It is
+// never an opponent lookup and never substitutes for the category's safety
+// checks. The caller supplies its own minimum action time and range.
+const _turfSpecialStats = { n: 0, own: 0, enemy: 0, empty: 0 };
+export function turfSpecialPaintPoint(ctx, minTime, minDistance, maxDistance, radius, local = false) {
+  const { actor, brain, world } = ctx;
+  const time = world?.match?.time ?? world?.timeLeft;
+  if (!actor?.grounded || actor.climbing || brain?.target || ctx.enemy ||
+      !Number.isFinite(time) || time < minTime || time > 30 || !finitePoint(actor.pos)) return null;
+  const spawn = world?.level?.spawnPads?.[actor.team];
+  if (finitePoint(spawn) && Math.hypot(spawn.x - actor.pos.x, spawn.z - actor.pos.z) < 9) return null;
+  const point = local ? actor.pos : world?.nav?.nodes?.[brain?.goal];
+  if (!finitePoint(point)) return null;
+  const distance = Math.hypot(point.x - actor.pos.x, point.z - actor.pos.z);
+  if (distance < minDistance || distance > maxDistance || Math.abs(point.y - actor.pos.y) > 2) return null;
+  const ground = world?.level?.groundHeight?.(point.x, point.z, point.y + .6);
+  if (!Number.isFinite(ground) || Math.abs(ground - point.y) > .5) return null;
+  _turfSpecialStats.n = _turfSpecialStats.own = _turfSpecialStats.enemy = _turfSpecialStats.empty = 0;
+  const stats = world?.paint?.regionStats?.(point.x, point.y, point.z, radius, actor.team, _turfSpecialStats);
+  return stats?.n > 0 && Number.isFinite(stats.own) && stats.own < .72 ? point : null;
+}
 
 /** Returns true when no special blocks normal main-weapon usage (either no
  * special is active, Killer Wail 5.1 is past its 40F startup, or Zipcaster is
@@ -59,10 +108,11 @@ export function followNav(ctx, scale = 1, { steerLook = true } = {}) {
   if (!move?.set || !finitePoint(actor?.pos) || length < 0.1 || !Number.isFinite(scale) || !(scale > 0) || typeof ctx.safePath !== 'function') return false;
   const ux = nav.x / length, uz = nav.z / length;
   const now = ctx.world?.time ?? ctx.world?.match?.time;
+  const skipGrates = skipsSpecialGrates(ctx);
   let mc = moveCache.get(actor);
   let canFollow = false;
   if (mc?.follow && Number.isFinite(now) && now >= mc.follow.t && now - mc.follow.t < 0.08 &&
-      mc.follow.level === ctx.world?.level && mc.follow.physics === ctx.world?.physics &&
+      mc.follow.skipGrates === skipGrates && mc.follow.level === ctx.world?.level && mc.follow.physics === ctx.world?.physics &&
       (actor.pos.x - mc.follow.ax) ** 2 + (actor.pos.z - mc.follow.az) ** 2 <= 0.0625 &&
       Math.abs(actor.pos.y - mc.follow.ay) <= 0.2 && ux * mc.follow.ux + uz * mc.follow.uz >= 0.985) {
     canFollow = mc.follow.ok;
@@ -76,7 +126,7 @@ export function followNav(ctx, scale = 1, { steerLook = true } = {}) {
     if (Number.isFinite(now)) {
       if (!mc) { mc = {}; moveCache.set(actor, mc); }
       const f = mc.follow || (mc.follow = {});
-      f.t = now; f.level = ctx.world?.level; f.physics = ctx.world?.physics;
+      f.t = now; f.skipGrates = skipGrates; f.level = ctx.world?.level; f.physics = ctx.world?.physics;
       f.ax = actor.pos.x; f.ay = actor.pos.y; f.az = actor.pos.z;
       f.ux = ux; f.uz = uz; f.ok = canFollow;
     }
@@ -120,10 +170,11 @@ export function strafe(ctx, point = ctx?.enemy?.pos, scale = 1, probe = null) {
   const preferred = memory?.strafeSide || ((finite(actor.slot, finite(actor.nid)) & 1) ? -1 : 1);
   const ux = dx / length, uz = dz / length;
   const now = ctx.world?.time ?? ctx.world?.match?.time;
+  const skipGrates = skipsSpecialGrates(ctx);
   let mc = moveCache.get(actor);
   const cst = mc?.[cacheSlot];
   if (cst && Number.isFinite(now) && now >= cst.t && now - cst.t < 0.08 &&
-      cst.level === ctx.world?.level && cst.physics === ctx.world?.physics &&
+      cst.skipGrates === skipGrates && cst.level === ctx.world?.level && cst.physics === ctx.world?.physics &&
       (actor.pos.x - cst.ax) ** 2 + (actor.pos.z - cst.az) ** 2 <= 0.0625 &&
       Math.abs(actor.pos.y - cst.ay) <= 0.2 && ux * cst.ux + uz * cst.uz >= 0.985 &&
       cst.pref === preferred) {
@@ -146,7 +197,7 @@ export function strafe(ctx, point = ctx?.enemy?.pos, scale = 1, probe = null) {
       if (Number.isFinite(now)) {
         if (!mc) { mc = {}; moveCache.set(actor, mc); }
         const st = mc[cacheSlot] || (mc[cacheSlot] = {});
-        st.t = now; st.level = ctx.world?.level; st.physics = ctx.world?.physics;
+        st.t = now; st.skipGrates = skipGrates; st.level = ctx.world?.level; st.physics = ctx.world?.physics;
         st.ax = actor.pos.x; st.ay = actor.pos.y; st.az = actor.pos.z;
         st.ux = ux; st.uz = uz; st.pref = preferred; st.side = side; st.ok = true;
       }
@@ -158,7 +209,7 @@ export function strafe(ctx, point = ctx?.enemy?.pos, scale = 1, probe = null) {
   if (Number.isFinite(now)) {
     if (!mc) { mc = {}; moveCache.set(actor, mc); }
     const st = mc[cacheSlot] || (mc[cacheSlot] = {});
-    st.t = now; st.level = ctx.world?.level; st.physics = ctx.world?.physics;
+    st.t = now; st.skipGrates = skipGrates; st.level = ctx.world?.level; st.physics = ctx.world?.physics;
     st.ax = actor.pos.x; st.ay = actor.pos.y; st.az = actor.pos.z;
     st.ux = ux; st.uz = uz; st.pref = preferred; st.side = 0; st.ok = false;
   }
@@ -187,8 +238,8 @@ export function noteSighting(ctx) {
   } else {
     s.age += dt;
   }
-  const e = ctx.enemy;
-  if (e?.alive && e.team !== actor.team && ctx.visible === true && finitePoint(e.pos)) {
+  const e = ctx.visible === true ? ctx.enemy : null;
+  if (e?.alive && e.team !== actor.team && finitePoint(e.pos)) {
     s.x = e.pos.x; s.y = e.pos.y; s.z = e.pos.z; s.age = 0;
   }
 }
@@ -204,6 +255,7 @@ export function registerBotSpecialReset(fn) {
 export function resetBotSpecialMovement(actor) {
   if (!actor) return;
   navigation.delete(actor);
+  turfCommitments.delete(actor);
   moveCache.delete(actor);
   sightings.delete(actor);
   for (const fn of resetHooks) fn(actor);

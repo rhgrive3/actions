@@ -65,10 +65,22 @@ export function adaptBotFamilyInput(rel, code, once) {
     "      wantPitch = family === 'charger' ? -0.12 : family === 'blaster' ? -0.28 : family === 'slosher'",
     `      wantPitch = brush ? ${BRUSH_PAINT_PITCH} : family === 'charger' ? -0.12 : family === 'blaster' ? -0.28 : family === 'slosher'`,
     'bot brush paint pitch');
+  // Boss refill still uses _puddleFire; normal turf has botApplyRefillPuddle.
+  // Budget two edge-triggered attempts per refill so a failed footprint
+  // (e.g. a grate) cannot turn repeated brush taps into an ink sink.
+  code = once(code,
+    "this.refillUntil = 0.8 + Math.random() * 0.15; this.path = null;",
+    "this.refillUntil = 0.8 + Math.random() * 0.15; this.path = null; this._puddleAttempts = 0; this._puddleLastShotT = -9;",
+    'reset boss puddle budget');
   code = once(code,
     "    if (k !== 'charger' && k !== 'splatling' && k !== 'stringer' && k !== 'splatana') return true;\n",
+    "    if (k === 'roller' || k === 'brush' || (k === 'charger' && this.a.weaponRunner.catalogState?.rounds > 0)) {\n" +
+    "      if (!botReadyPress(this.a) || this.a.weaponRunner.flick >= 0 || (this._puddleAttempts || 0) >= 2 || this.t - (this._puddleLastShotT ?? -9) < .25) return false;\n" +
+    "      this._puddleAttempts = (this._puddleAttempts || 0) + 1; this._puddleLastShotT = this.t;\n" +
+    "      return true;\n" +
+    "    }\n" +
     "    if (k !== 'charger' && k !== 'splatling' && k !== 'stringer' && k !== 'splatana')\n" +
     "      return this.a.weapon?.catalogRecord?.family !== 'brella' || botReadyPress(this.a);\n",
-    'bot brella puddle taps');
+    'bot edge-triggered puddle taps');
   return code;
 }

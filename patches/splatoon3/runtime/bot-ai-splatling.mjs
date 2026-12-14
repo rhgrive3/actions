@@ -616,7 +616,8 @@ export function applySplatlingTurfPaint(brain, G, actor, dt, move, wantMove, bas
   // 3. Active firing stream: human-like monotonic edge-to-edge sweep & lateral strafe
   if (wr.streaming) {
     it.squid = false;
-    if (brain) brain._coolerPickupPending = true;
+    // The stream owns humanoid form, not the unrelated support-drink latch.
+    if (ctx && !Object.isFrozen(ctx)) ctx.holdKid = true;
     const elapsed = resolveStreamElapsedSec(wr);
     const remFrac = resolveStreamRemainingFrac(wr);
 
@@ -777,7 +778,9 @@ export function applySplatlingTurfPaint(brain, G, actor, dt, move, wantMove, bas
       } else {
         it.fire = false;
         it.squid = false;
-        if (ctx && !Object.isFrozen(ctx) && (arch.key === 'hyper' || arch.key === 'hypershort')) ctx.holdKid = true;
+        // A Fire-off edge releases a paid spin. Diving on that same frame
+        // cancels the charge before the catalogue runner can start its stream.
+        if (ctx && !Object.isFrozen(ctx)) ctx.holdKid = true;
         if (brain) {
           brain._splatlingHold = 0;
           brain._splatlingPaintKeepCount = 0;

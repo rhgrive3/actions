@@ -197,7 +197,7 @@ test('TARGET_18_COMBAT_IDS isolates s3-shooter-heavy combat AI without touching 
     weaponRunner: { cooldown: 0, charging: false, charge: 0 },
     groundTeam: 1,
   };
-  const brain = { react: 0, dodgeCd: 0, _bombAim: true, strafeS: 0.5, path: [0, 1], pi: 0, _combatDirectTarget: null };
+  const brain = { react: 0, dodgeCd: 0, bombCd: 7, _bombAim: true, strafeS: 0.5, path: [0, 1], pi: 0, _combatDirectTarget: null };
   const target = { pos: { x: 0, y: 0, z: 8 } };
   brain.target = target;
   brain._combatDirectTarget = target;
@@ -212,6 +212,12 @@ test('TARGET_18_COMBAT_IDS isolates s3-shooter-heavy combat AI without touching 
   assert.ok(brain.dodgeCd >= 0.25, 's3-shooter-heavy sets dodgeCd >= 0.25 to block post-hook jump');
   assert.equal(heavy.intent.sub, false, 's3-shooter-heavy suppresses mid-duel sprinkler');
   assert.equal(brain._bombAim, false);
+  assert.equal(brain.bombCd, 7, 'suppression must not shorten an existing .96 Gal cooldown');
+  brain.bombCd = 0.2;
+  heavy.intent.sub = true;
+  botWeakWeaponCombat(brain, {}, heavy, 1 / 60, move, {family:'shooter',dist:8,range:18,dx:0,dz:8,enemyVisible:true,inkFrac:0.8});
+  assert.equal(heavy.intent.sub, false);
+  assert.equal(brain.bombCd, 1.5, 'rejected sprinkler cannot immediately re-enter the same attempt');
   assert.ok(move.z < -0.5, 's3-shooter-heavy kites back inside 12.2m');
 
   // Non-target shooter remains 100% untouched

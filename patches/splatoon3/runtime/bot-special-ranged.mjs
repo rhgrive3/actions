@@ -1,8 +1,9 @@
-import { captureNav, followNav, navDirection, strafe, noteSighting, recentSighting, registerBotSpecialReset } from './bot-special-movement.mjs';
+import { captureNav, followNav, navDirection, strafe, noteSighting, recentSighting, registerBotSpecialReset, turfSpecialPaintPoint, clearTurfSpecialPoint, rememberTurfSpecialPoint, committedTurfSpecialPoint } from './bot-special-movement.mjs';
 import { trizookaState } from './kit-trizooka.mjs';
 import { inkVacState } from './kit-ink-vac.mjs';
-import { tentaMissilesLockPreview } from './all-specials.mjs';
+import { tentaMissilesLockPreview, BOOYAH_HOVER_HEIGHT } from './all-specials.mjs';
 import { crabTankMuzzle } from './crab-tank-aim.mjs';
+import { INKJET_RANGE, INKJET_SPEED } from './special-projectile-flight.mjs';
 
 // INKWAVE bot heuristics, not retail CPU behaviour or new weapon parameters.
 // Only admitted Actor inputs and the existing aim spring are driven here.
@@ -353,19 +354,24 @@ function bombThreat(c) {
 }
 // Pick the low flight arc of the existing NiceBall source trajectory. This
 // compensates its horizontal drag; it does not modify the projectile itself.
-function aimBooyah(c, targetPos = c.enemy?.pos) {
+function aimBooyah(c, targetPos = c.enemy?.pos, launchLift = 0) {
   if(!finitePoint(targetPos))return false;
   const m=c.memory,ap=c.actor.pos,ep=targetPos;
-  const useCache=!!c.enemy&&targetPos===c.enemy.pos;
+  const paintGoal=launchLift===0&&committedTurfSpecialPoint(c);
+  const fixedPaint=!!paintGoal&&targetPos===paintGoal;
+  const useCache=launchLift===0&&(fixedPaint||!!c.enemy&&targetPos===c.enemy.pos);
+  const cacheTarget=fixedPaint?paintGoal:c.enemy;
   const p=(m.rangedAimPoint ||= ap.clone());
   const clock=cacheClockSource(c),now=cacheClock(c,clock),clockOwner=cacheClockOwner(c,clock),level=c.world?.level||null,physics=c.world?.physics||null;
   let cache=m._booyahCache;
-  if(useCache&&cacheMatches(cache,now,clock,clockOwner,level,physics,c.enemy,ap,ep)){
+  if(useCache&&(!fixedPaint||(cache?.ax===ap.x&&cache?.ay===ap.y&&cache?.az===ap.z))&&cacheMatches(cache,now,clock,clockOwner,level,physics,cacheTarget,ap,ep)){
     if(cache.ok){p.set(cache.x,cache.y,cache.z);aim(c,p,0);return true;}
     return false;
   }
   const dx=ep.x-ap.x,dz=ep.z-ap.z,d=Math.hypot(dx,dz);
-  const h=ap.y+1.2-ep.y;
+  // all-specials already raises actor.pos during the hover. Both the
+  // solver and obstruction probes start at the actual emitter above it.
+  const launchY=ap.y+launchLift+1.2,h=launchY-ep.y;
   let bestError=Infinity,bestPitch=0,bestFrames=0;
   for(let pitch=-.6;pitch<=1.00001;pitch+=.04){
     const vy=Math.max(-24,60*Math.sin(pitch)),a=75.6/7200,b=a-vy/60;
@@ -379,9 +385,8 @@ function aimBooyah(c, targetPos = c.enemy?.pos) {
   if(ok&&physics?.los&&bestFrames>0){
     const midF=bestFrames*.5,midDist=d>1e-4?Math.cos(bestPitch)*.955*(1-Math.pow(.955,midF))/.045:0;
     const midT=d>1e-4?midDist/d:.5,vy0=Math.max(-24,60*Math.sin(bestPitch));
-    const launchH=c.state?.id==='booyahBomb'?4.5:1.2;
-    const midY=ap.y+launchH+(vy0/60)*midF-(75.6/7200)*midF*midF;
-    LOS_FROM.x=ap.x;LOS_FROM.y=ap.y+launchH;LOS_FROM.z=ap.z;
+    const midY=launchY+(vy0/60)*midF-(75.6/7200)*midF*midF;
+    LOS_FROM.x=ap.x;LOS_FROM.y=launchY;LOS_FROM.z=ap.z;
     LOS_TO.x=ap.x+dx*midT;LOS_TO.y=midY;LOS_TO.z=ap.z+dz*midT;
     let clear=physics.los(LOS_FROM,LOS_TO)===true;
     if(clear){
@@ -398,8 +403,8 @@ function aimBooyah(c, targetPos = c.enemy?.pos) {
         const tr=Math.cos(hp)*.955*(1-Math.pow(.955,fr))/.045;
         if(Math.abs(tr-d)>6.5)continue;
         const mf=fr*.5,md=d>1e-4?Math.cos(hp)*.955*(1-Math.pow(.955,mf))/.045:0,mt=d>1e-4?md/d:.5;
-        const my=ap.y+launchH+(vy/60)*mf-(75.6/7200)*mf*mf;
-        LOS_FROM.x=ap.x;LOS_FROM.y=ap.y+launchH;LOS_FROM.z=ap.z;
+        const my=launchY+(vy/60)*mf-(75.6/7200)*mf*mf;
+        LOS_FROM.x=ap.x;LOS_FROM.y=launchY;LOS_FROM.z=ap.z;
         LOS_TO.x=ap.x+dx*mt;LOS_TO.y=my;LOS_TO.z=ap.z+dz*mt;
         if(physics.los(LOS_FROM,LOS_TO)===true){
           LOS_FROM.x=LOS_TO.x;LOS_FROM.y=LOS_TO.y;LOS_FROM.z=LOS_TO.z;
@@ -414,7 +419,7 @@ function aimBooyah(c, targetPos = c.enemy?.pos) {
   p.set(ep.x,ap.y+Math.tan(bestPitch)*d,ep.z);
   if(useCache&&Number.isFinite(now)){
     if(!cache)cache=m._booyahCache={};
-    cache.t=now;cache.lastTime=now;cache.clock=clock;cache.clockOwner=clockOwner;cache.level=level;cache.physics=physics;cache.enemy=c.enemy;
+    cache.t=now;cache.lastTime=now;cache.clock=clock;cache.clockOwner=clockOwner;cache.level=level;cache.physics=physics;cache.enemy=cacheTarget;
     cache.ax=ap.x;cache.ay=ap.y;cache.az=ap.z;cache.ex=ep.x;cache.ey=ep.y;cache.ez=ep.z;
     cache.ok=ok;cache.x=p.x;cache.y=p.y;cache.z=p.z;cache.pitch=bestPitch;
   }
@@ -531,7 +536,7 @@ function hookAimedAtSurface(c,point) {
   return safeFloor(c,dropProbe);
 }
 
-export function driveRangedSpecial(c) {
+export function driveRangedSpecial(c, turfHint = false) {
   if(!RANGED.has(c.special))return false;
   captureNav(c);
   const {actor,intent:it}=c;
@@ -557,13 +562,19 @@ export function driveRangedSpecial(c) {
   noteSighting(c);
   const active=c.state?.id===c.special;
   if(!active){
+    clearTurfSpecialPoint(actor);
     if(it)it.special=false;
-    const bTgt=c.special==='tentaMissiles'&&!c.enemy&&c.brain?.seeTimer>0&&c.brain?.target&&c.brain.target.team!==actor.team&&!c.brain.target.botBossTarget?c.brain.target:null;
+    const tracked=c.brain?.seeTimer>0?c.brain?.target:null;
+    const remembered=turfHint&&recentLockPoint(c,1.5)?m.rangedSeenTarget:null;
+    const candidate=tracked||remembered;
+    const bTgt=c.special==='tentaMissiles'&&!c.enemy&&candidate&&candidate.team!==actor.team&&!candidate.botBossTarget?candidate:null;
     const missilePos=bTgt?(recentLockPoint(c,2.5)||recentSighting(c,2.5)||(c.brain.hasLastSeen&&finitePoint(c.brain.lastSeenPos)?c.brain.lastSeenPos:(c.brain.seeTimer>0&&c.brain._trackedTarget&&finitePoint(c.brain._trackedTarget().pos)?c.brain._trackedTarget().pos:null))):null;
-    if((!c.enemy&&!missilePos)||((c.special==='tentaMissiles'||c.special==='killerWail')&&c.enemy?.botBossTarget))return true;
+    const paintPos=turfHint&&c.special==='booyahBomb'?turfSpecialPaintPoint(c,6,8,20,5):null;
+    const point=c.enemy?.pos||missilePos||paintPos;
+    if(!point||((c.special==='tentaMissiles'||c.special==='killerWail')&&c.enemy?.botBossTarget))return true;
     const [near,far,height]=LIMITS[c.special];
-    const dist=c.enemy?c.distance:Math.hypot(missilePos.x-actor.pos.x,missilePos.z-actor.pos.z);
-    const dy=c.enemy?c.height:missilePos.y-actor.pos.y;
+    const dist=c.enemy?c.distance:Math.hypot(point.x-actor.pos.x,point.z-actor.pos.z);
+    const dy=c.enemy?c.height:point.y-actor.pos.y;
     if(!(dist>=near&&dist<=far&&Math.abs(dy)<=height)||!actor.specialReady?.())return true;
     if((c.special==='inkjet'||c.special==='booyahBomb'||c.special==='zipcaster')&&(!actor.grounded||!safeFloor(c,actor.pos)))return true;
     if(c.special==='booyahBomb'&&c.world?.physics?.los){
@@ -580,13 +591,18 @@ export function driveRangedSpecial(c) {
       if(c.world.physics.los(LOS_FROM,LOS_TO)!==true)return true;
     }
     if(c.special==='zipcaster'&&!hookPoint(c))return true;
-    aim(c,c.enemy?c.enemy.pos:missilePos,.7);
+    if(paintPos){
+      if(actor._prevIntent?.sub||actor.weaponRunner?.aimingSub||!safeFloor(c,paintPos)||!aimBooyah(c,paintPos,BOOYAH_HOVER_HEIGHT))return true;
+    }else aim(c,point,.7);
     // ext8 (CodeRabbit 4868235953): the remembered target may have died out
     // of sight (the brain keeps it while seeTimer<=1). Its last seen point is
     // still used above to prepare aim, but never spend the special on it:
     // life/death of a remembered target is HUD-public information, so the
     // alive flag alone may gate activation (no pos/vel/form reads).
-    if(aimed(c,.2)&&it&&(!bTgt||bTgt.alive))it.special=true;
+    if(aimed(c,.2)&&it&&(!bTgt||bTgt.alive)){
+      it.special=true;
+      if(paintPos){rememberTurfSpecialPoint(c,paintPos);it.fire=it.sub=it.jump=it.squid=false;}
+    }
     return true;
   }
   inputsOff(c);
@@ -638,16 +654,10 @@ export function driveRangedSpecial(c) {
       LOCK_API.Projectiles=null;
       return preview?.targets||null;
     };
-    if(enemy){
-      const targets=lockPreview();
-      lockTarget=targets?.includes(target)?target:(targets?.[0]||null);
-    }else{
-      // A remembered target that has been splatted (public: the top-of-screen
-      // icons grey out) cannot be locked. The aim stays on its last-seen spot,
-      // and the lock uses whatever the reticle can lock there, as the player's
-      // lock-on display shows it (review 4901464529).
-      lockTarget=target&&target.alive!==false?target:(lockPreview()?.[0]||null);
-    }
+    // Last-seen position controls aim, but only the public lock preview
+    // can confirm that a missile target is still in the actual reticle.
+    const targets=lockPreview();
+    lockTarget=targets?.includes(target)?target:(targets?.[0]||null);
     const locked=aimed(c,.13)&&!!lockTarget;
     if(m.rangedLockTarget!==lockTarget){m.rangedLockTarget=lockTarget;m.rangedLockTime=0;}
     m.rangedLockTime=locked?(m.rangedLockTime||0)+c.dt:0;
@@ -655,13 +665,14 @@ export function driveRangedSpecial(c) {
   }
   if(c.special==='booyahBomb'){
     stop(c);
-    if(s.throwAt!==undefined){if(enemy)aimBooyah(c,enemy.pos);return true;}
+    const paintGoal=committedTurfSpecialPoint(c);
+    if(s.throwAt!==undefined){const p=paintGoal||enemy?.pos;if(p)aimBooyah(c,p);return true;}
     if((s.charge??0)<1&&s.phase!=='ready'){
       it.booyah=!s.held?.booyah&&(s.t||0)+c.dt>=Math.max(.5,s.nextCheer||0);
-      const p=enemy?.pos||recentSighting(c,2.5);
+      const p=paintGoal||enemy?.pos||recentSighting(c,2.5);
       if(p)aimBooyah(c,p);return true;
     }
-    let targetPos=enemy?.pos;
+    let targetPos=paintGoal||enemy?.pos;
     if(!targetPos){
       const seen=recentSighting(c,2.5);
       const navGoal=c.world?.nav?.nodes?.[c.brain?.goal];
@@ -677,7 +688,7 @@ export function driveRangedSpecial(c) {
     }
     const reachable=aimBooyah(c,targetPos);
     const timedOut=(s.t||0)>=Math.min(6.0,(s.duration||8)-1.5);
-    const ready=(reachable||timedOut)&&aimed(c,.15);
+    const ready=(reachable||(!paintGoal&&timedOut))&&aimed(c,.15);
     // A held R followed by release is the native throw, not a ZR pulse.
     it.sub=s.held?.sub?!ready:ready;return true;
   }
@@ -781,7 +792,7 @@ export function driveRangedSpecial(c) {
   }
   if(c.special==='inkjet'){
     const dist3=Math.hypot(c.distance,c.height);
-    aim(c,enemy.pos,.65,Number.isFinite(dist3)?Math.min(.55,dist3/42):0);
+    aim(c,enemy.pos,.65,Number.isFinite(dist3)?Math.min(INKJET_RANGE/INKJET_SPEED,dist3/INKJET_SPEED):0);
     if(c.distance<16){if(!flyToward(c,enemy.pos,-1)&&!flyStrafe(c,enemy.pos,.55))flyToward(c,enemy.pos,.55);}
     else if(c.distance>24){if(!flyToward(c,enemy.pos,.65))flyStrafe(c,enemy.pos,.55);}
     else flyStrafe(c,enemy.pos,.55);

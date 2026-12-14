@@ -666,11 +666,12 @@ export function applyStringerTurfPaint(brain, G, actor, dt, move, wantMove, base
   } else if (brain) {
     brain._stringerPitchHoldT = 0;
   }
-  // Extend the existing Wellstring release protection only to a deliberate,
-  // funded, pitch-ready paint shot. Preserve normal/short transit aborts,
-  // low-ink emergency releases and the pitch-hold failsafe as before.
-  if (releasedThisTick && (archetype === 'explosion' ||
-    (needPaint && pitchReady && curCharge >= effectiveCap && inkFrac >= 0.15))) {
+  // Preserve deliberate funded releases from #2128 and the pending paid
+  // minimum-frame draw from #2126; neither owns an unfunded transit abort.
+  const paidDraw = wr.charging && wr.catalogState?.paid > 0;
+  if ((releasedThisTick && (archetype === 'explosion' || paidDraw ||
+      (needPaint && pitchReady && curCharge >= effectiveCap && inkFrac >= 0.15))) ||
+      (paidDraw && wr.catalogState.pending)) {
     it.squid = false;
     if (ctx && !Object.isFrozen(ctx)) ctx.holdKid = true;
   }

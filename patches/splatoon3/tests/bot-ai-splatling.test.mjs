@@ -800,7 +800,7 @@ test('Hydra (s3-spinner-hyper) strictly holds 1.00 full-charge at mid combat for
   assert.equal(actor.intent.fire, true, 'Hydra preserves high charge across brief 0.85s LOS break');
 });
 
-test('D1/D2/D3 Turf Paint: Hydra & Heavy Edit set ctx.holdKid on release tick, Heavy Edit bounces forward sweep with overrides & strictly holds 1.00 full charge, non-targets untouched', () => {
+test('D1/D2/D3 Turf Paint: all spinners hold kid on release; Heavy Edit keeps its forward sweep and 1.00 charge', () => {
   const G = { match: { mode: 'turf', time: 100 } };
 
   // D1: Charge-release tick sets ctx.holdKid = true for hyper & hypershort so bots.js swim-transit cannot squid-cancel
@@ -822,7 +822,7 @@ test('D1/D2/D3 Turf Paint: Hydra & Heavy Edit set ctx.holdKid on release tick, H
     assert.equal(ctx.holdKid, true, `${weaponId} sets ctx.holdKid=true on release tick`);
   }
 
-  // Non-target isolation for D1: standard/quick/downpour/serein do NOT set ctx.holdKid
+  // All variants must protect the release edge, not ordinary charge ticks.
   for (const [weaponId, sourceMainActor, releaseChg] of [
     ['s3-spinner-quick', 'WeaponSpinnerQuick', 1.0],
     ['splatling', 'WeaponSpinnerStandard', 1.0],
@@ -838,7 +838,15 @@ test('D1/D2/D3 Turf Paint: Hydra & Heavy Edit set ctx.holdKid on release tick, H
     });
     const ctx = { pitchReady: true, wantPaintNow: true, holdKid: false };
     applySplatlingTurfPaint(brain, G, actor, 1 / 60, makeMove(0, 1), true, 0, 0.80, ctx);
-    assert.equal(ctx.holdKid, false, `non-target ${weaponId} must not set ctx.holdKid`);
+    assert.equal(actor.intent.fire, false, `${weaponId} releases at its own threshold`);
+    assert.equal(actor.intent.squid, false);
+    assert.equal(ctx.holdKid, true, `${weaponId} protects the release edge`);
+
+    const charging = { pitchReady: true, wantPaintNow: true, holdKid: false };
+    actor.weaponRunner.charge = 0.10;
+    applySplatlingTurfPaint(brain, G, actor, 1 / 60, makeMove(0, 1), true, 0, 0.80, charging);
+    assert.equal(actor.intent.fire, true, `${weaponId} still charges below its threshold`);
+    assert.equal(charging.holdKid, false, `${weaponId} does not claim a release while winding up`);
   }
 
   // D3: Heavy Edit strictly holds past 0.985 in turf paint so WeaponFullChargeParam (3F / 180F) always fires

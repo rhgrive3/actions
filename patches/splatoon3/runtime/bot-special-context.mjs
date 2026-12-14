@@ -1,6 +1,6 @@
 // INKWAVE policy helpers. Recognition, terrain and the admitted Actor inputs
 // stay authoritative; this module never starts an effect or spends/refills ink.
-import { resetBotSpecialMovement } from './bot-special-movement.mjs';
+import { resetBotSpecialMovement, skipsSpecialGrates } from './bot-special-movement.mjs';
 
 const memories = new WeakMap();
 const finitePoint = p => !!p && Number.isFinite(p.x) && Number.isFinite(p.y) && Number.isFinite(p.z);
@@ -180,7 +180,7 @@ export function completeBotSpecialContext(ctx, target, options = {}) {
     const width = Math.max(0, Math.min(1, finite(halfWidth, 0.34)));
     let ground = actor.pos.y;
     const start = _safeStart, end = _safeEnd;
-    const skipGrates = special === 'krakenRoyale' || (special !== 'crabTank' && !!ctx.intent?.squid) || actor.form === 'squid';
+    const skipGrates = skipsSpecialGrates(ctx);
     let origin = null, down = null, probe = null;
     if (skipGrates && typeof actor.pos.clone === 'function') {
       if (!_safeOrigin || _safeOrigin.constructor !== actor.pos.constructor) {
@@ -272,10 +272,11 @@ export function completeBotSpecialContext(ctx, target, options = {}) {
     if (length < 1e-5) { move.set(0, 0, 0); return false; }
     const ux = (direction.x - actor.pos.x) / length, uz = (direction.z - actor.pos.z) / length;
     const now = world?.time ?? world?.match?.time;
+    const skipGrates = skipsSpecialGrates(ctx);
     let mc = _moveTowardCache.get(actor);
     let ok = false;
     if (mc && Number.isFinite(now) && now >= mc.t && now - mc.t < 0.08 &&
-        mc.level === world?.level && mc.physics === world?.physics && mc.sp === special &&
+        mc.level === world?.level && mc.physics === world?.physics && mc.sp === special && mc.skipGrates === skipGrates &&
         (actor.pos.x - mc.ax) ** 2 + (actor.pos.z - mc.az) ** 2 <= 0.0625 &&
         Math.abs(actor.pos.y - mc.ay) <= 0.2 && ux * mc.ux + uz * mc.uz >= 0.985) {
       ok = mc.ok;
@@ -283,7 +284,7 @@ export function completeBotSpecialContext(ctx, target, options = {}) {
       ok = ctx.safePath(direction, 1.2) || ctx.safePath(direction, 0.65);
       if (Number.isFinite(now)) {
         if (!mc) { mc = {}; _moveTowardCache.set(actor, mc); }
-        mc.t = now; mc.level = world?.level; mc.physics = world?.physics; mc.sp = special;
+        mc.t = now; mc.level = world?.level; mc.physics = world?.physics; mc.sp = special; mc.skipGrates = skipGrates;
         mc.ax = actor.pos.x; mc.ay = actor.pos.y; mc.az = actor.pos.z;
         mc.ux = ux; mc.uz = uz; mc.ok = ok;
       }

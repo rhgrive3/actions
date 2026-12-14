@@ -24,6 +24,7 @@ export function driveCanonicalBotSpecial(actor,intent,dt,target,options={},defer
  else {ctx=createBotSpecialContext(actor,intent,dt,target,options);if(!ctx)return null;}
  // Activation has one owner in every mode. A native painting/duel decision
  // must not bypass the category's range, terrain, recognition or team checks.
+ const turfHint=!!intent.special;
  intent.special=false;
  // Rainmaker owns its carrier's weapon and Actor suppresses specials there.
  // Skip preparation too, so a full meter cannot redirect the carrier's shot.
@@ -43,12 +44,13 @@ export function driveCanonicalBotSpecial(actor,intent,dt,target,options={},defer
   intent.fire=intent.sub=intent.jump=intent.squid=intent.booyah=false;
   if(ctx.brain)ctx.brain._bombAim=ctx.brain._releaseBomb=false;
  }
- ctx.handled=driveMeleeSpecial(ctx)||driveRangedSpecial(ctx)||driveSupportSpecial(ctx);
- // The original story-mode slam is outside the 19 competitive specials.
- // Retain its short-range admission through the same perception gate.
- if(!ctx.handled&&ctx.special==='slam'){
-  ctx.handled=true;
-  if(!ctx.state&&ctx.visible&&ctx.distance<4.5&&Math.abs(ctx.height)<2&&actor.specialReady?.())intent.special=true;
- }
+ // Turf paint requests are advice, not an override of category admission.
+ const world=ctx.world;
+ const turf=(match?.mode||world?.mode||'turf')==='turf'&&ctx.brain?.mode==='paint';
+ const timeLeft=match?.time??world?.timeLeft;
+ // Preserve the existing midgame reserve policy for unengaged turf painters.
+ // Explicit recovery requests and ongoing specials take precedence.
+ if(turf&&!ctx.state&&!turfHint&&!ctx.brain.target&&!ctx.enemy&&actor.weapon?.id!=='s3-stringer-short'&&timeLeft>30&&timeLeft<=50)return ctx;
+ ctx.handled=driveMeleeSpecial(ctx,turf&&turfHint)||driveRangedSpecial(ctx,turf&&turfHint)||driveSupportSpecial(ctx,turf&&turfHint);
  return ctx;
 }

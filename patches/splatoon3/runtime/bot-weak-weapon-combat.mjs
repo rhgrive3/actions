@@ -66,6 +66,9 @@ const STRONG_FAMILIES = new Set(['shooter', 'dualies']);
  * loaded R-PEN magazines, active splatling streams, or Tenta Brella purge pushes
  * into a 2.2-3.6s retreat. Non-target weapons always return true (100% untouched).
  */
+// The production low-HP caller cannot reach all high-HP clauses below.
+// Preserve this exported predicate's independently tested behavior rather than
+// widening the retreat trigger merely to make those clauses reachable.
 export function shouldAllowCommonRetreat(brain, actor) {
   if (!brain || !actor) return true;
   // Escape feasibility first (bot-engagement.mjs): inside the visible enemy's reach a
@@ -142,7 +145,7 @@ function applyHeavyGalCombat(brain, actor, move, ctx) {
   if (actor.weapon?.sub === 'sprinkler' && (it.sub || brain._bombAim)) {
     it.sub = false;
     brain._bombAim = false;
-    brain.bombCd = Math.min(brain.bombCd || 0, 1.5);
+    brain.bombCd = Math.max(brain.bombCd || 0, 1.5);
   }
 
   // 2. Suppress bots.js post-hook dodge-hop (11.35 deg jump spread) during active engagement

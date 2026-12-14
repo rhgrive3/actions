@@ -19,10 +19,12 @@ export function adaptKitRescue(rel, code, replaceOnce) {
       'HUD sub identity');
     code="import { selectedSub, selectedSubCost } from '../../patches/splatoon3/runtime/kit-composition.mjs';\n"+code;
   } else if(rel==='src/game/bots.js'){
-    patch('a.ink > SUB.bomb.inkCost + 8','a.ink > selectedSubCost(a, SUB) + 8','bot sub turf');
-    patch('a.ink > SUB.bomb.inkCost + 10','a.ink > selectedSubCost(a, SUB) + 10','bot sub boss');
+    patch('a.ink > SUB.bomb.inkCost + 8','botCanRandomAttackSub(a) && a.ink > selectedSubCost(a, SUB) + 8','bot sub turf');
+    patch('a.ink > SUB.bomb.inkCost + 10','botCanRandomAttackSub(a) && a.ink > selectedSubCost(a, SUB) + 10','bot sub boss');
+    patch('Math.random() < 0.02 * (1 + this.diff.fireDiscipline)', 'Math.random() < botFrameChance(0.02 * (1 + this.diff.fireDiscipline), dt)', 'bot combat sub time scaling');
+    patch('dist < 13 && Math.random() < 0.025', 'dist < 13 && Math.random() < botFrameChance(0.025, dt)', 'bot boss sub time scaling');
     // All competitive special admission now belongs to the canonical tail.
-    code="import { selectedSubCost } from '../../patches/splatoon3/runtime/kit-composition.mjs';\n"+code;
+    code="import { selectedSubCost } from '../../patches/splatoon3/runtime/kit-composition.mjs';\nimport { botCanRandomAttackSub, botFrameChance } from '../../patches/splatoon3/runtime/bot-combat-quality.mjs';\n"+code;
   } else if(rel==='src/game/actor.js'){
     patch('    this.respawnTimer = PLAYER.respawnTime;','    setRespawnTimer(this, cause);','death-cause respawn');
     code="import { setRespawnTimer } from '../../patches/splatoon3/runtime/resources.mjs';\n"+code;

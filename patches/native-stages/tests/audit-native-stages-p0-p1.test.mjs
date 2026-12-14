@@ -155,6 +155,10 @@ if (!vm.SourceTextModule) {
       './native-tower-boarding.mjs': make({ nativeTowerBoarding }),
       './native-bot-support.mjs': make({ nativeSourceFootSupported: () => true }),
       './native-bots.mjs': make({ nativeApproachEdgeAllowed }),
+      '../../splatoon3/runtime/bot-turf-paint.mjs': make({
+        botSafeRankedFire: (_brain, actor) => { actor.intent.fire = true; },
+        botHasLoadedPencilRounds: () => false,
+      }),
     };
     const mod = new vm.SourceTextModule(
       fs.readFileSync(new URL('../runtime/native-ranked-boarding.mjs', import.meta.url), 'utf8'),

@@ -150,6 +150,60 @@ function pickZonesIndex(zones, stateZones, zoneCov, team, slotIdx, role = null) 
   return slotIdx % zones.length;
 }
 
+// Keep the anchor and forward lookout posted. The zone keeper and flanker
+// inspect a different lane in alternating windows, then return to their post.
+// Choose a short, reversible walk on the actual nav graph; never steer a bot
+// around the point by raw offsets across water, drops, walls or other floors.
+function zoneInspection(ctx, actor, post, zone, flank, exclude) {
+  const { state, engine, G, team } = ctx;
+  const nav = G?.nav;
+  const center = posArray(zone?.center);
+  const phase = (finite(state.controlledSeconds) + (flank ? 3 : 0)) % 6;
+  if (phase < 1 || phase >= 3 || engine.overtime
+    || !(ctx.allies?.length >= 2) || !Array.isArray(zone?.size) || !center
+    || !actor.grounded || actor.groundTeam !== 1 || actor.ground?.grate || actor.climbing
+    || actor.bot?.target || actor.lastDamage < 1 || actor.specialActive || actor.superJumpState
+    || actor.weaponRunner?.charging || actor.weaponRunner?.streaming || actor.ink < 25
+    || horizDist(actor, post) > 4.5 || Math.abs(actor.pos.y - post[1]) > 0.6
+    || !nav?.nodes || typeof nav.nearest !== 'function' || typeof G.paint?.regionStats !== 'function') return post;
+
+  const start = nav.nodes[nav.nearest({ x: post[0], y: post[1], z: post[2] }, 0.3)];
+  if (!start || horizDist(start, post) > 0.1 || Math.abs(start.y - post[1]) > 0.1) return post;
+  // Cross the keeper's quadrant towards the opposite side; the flank check
+  // runs inward rather than over-extending further towards the enemy spawn.
+  const [cx, , cz] = center;
+  const dx = cx - post[0], dz = cz - post[2];
+  const alongX = Math.abs(dx) >= Math.abs(dz);
+  // If the longer axis is blocked, try the other inward leg with identical checks.
+  return inspect(alongX) || inspect(!alongX) || post;
+
+  function inspect(useX) {
+    const ux = useX ? Math.sign(dx) : 0, uz = useX ? 0 : Math.sign(dz);
+    if (!ux && !uz) return null;
+    let node = start;
+    const probe = {};
+    for (let step = 0; step < 3; step++) {
+      const next = node.nb?.find(e => {
+        const n = nav.nodes[e.to];
+        return e.type === 'walk' && n && !(n.zone >= 0) && n.nativePaintable !== false
+          && Math.abs(n.y - node.y) <= 0.24 && Math.abs(n.y - post[1]) <= 0.45
+          && (n.x - node.x) * ux + (n.z - node.z) * uz > 0
+          && Math.abs((n.x - node.x) * uz - (n.z - node.z) * ux) < 0.05
+          && n.nb?.some(back => back.to === node.id && back.type === 'walk');
+      });
+      if (!next) return null;
+      node = nav.nodes[next.to];
+      if (!flank && (Math.abs(node.y - center[1]) > finite(zone.heightTolerance, Infinity)
+        || Math.abs(node.x - cx) > zone.size[0] / 2 - 0.38
+        || Math.abs(node.z - cz) > zone.size[1] / 2 - 0.38)) return null;
+      const paint = G.paint.regionStats(node.x, node.y, node.z, 0.6, team, probe);
+      if (!(paint?.n > 0 && paint.own >= 0.6 && paint.enemy < 0.08)) return null;
+    }
+    if (horizDist(node, post) > 3.5 || exclude.some(p => horizDist(node, p) < 2)) return null;
+    return [node.x, node.y, node.z];
+  }
+}
+
 export function getZonesPlan(ctx) {
   const { ROLES, weaponMeta } = ctx;
   const team = ctx.team === 1 ? 1 : 0;
@@ -325,8 +379,9 @@ export function getZonesPlan(ctx) {
           zoneCenter[2] + axis[2] * 4 + perpZ * 9,
         ], c);
       }
-      const pos = flank || zoneCenter.slice();
-      pushExclude(exclude, pos);
+      const post = flank || zoneCenter.slice();
+      pushExclude(exclude, post);
+      const pos = ownControlled ? zoneInspection(c, actor, post, targetZone, true, exclude) : post;
       return {
         goal: { pos, action: 'defend' },
         duelMaxDist: 13,
@@ -341,6 +396,7 @@ export function getZonesPlan(ctx) {
     }
     if (!pos) pos = posArray(baseGoal?.pos) || zoneCenter.slice();
     pushExclude(exclude, pos);
+    if (ownControlled) pos = zoneInspection(c, actor, pos, targetZone, false, exclude);
     const goal = {
       pos,
       action: ownControlled && !focusMode ? 'defend' : 'paint',

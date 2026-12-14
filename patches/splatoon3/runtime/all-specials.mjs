@@ -48,6 +48,7 @@ import { installSpecialTrajectory, specialTrajectoryAimReady } from './special-t
 
 const INSTALL = Symbol.for('inkwave.s3.all-specials.install.v1');
 const FPS = 60, MAX_STAMP_RADIUS = 3.74;
+export const BOOYAH_HOVER_HEIGHT = 3.75;
 // Ultra Stamp held-ZR advance (calibrated; see moveActor 'stamp').
 const STAMP_HOLD_FORWARD_RATE = 1, STAMP_HOLD_TURN_RATE = Math.PI;
 // Community verification: Wail aims at the target's position 0.5 seconds ago.
@@ -2095,7 +2096,7 @@ function activeStep(rt,actor,dt) {
   if(state.id==='booyahBomb'){
     // The user hovers at the activation point; only aim and Nice are live.
     actor.form='kid';actor.vel.set(0,0,0);actor.pos.x=state.origin.x;actor.pos.z=state.origin.z;
-    actor.pos.y=state.origin.y+3.75*Math.min(1,elapsed/.5);actor.grounded=false;
+    actor.pos.y=state.origin.y+BOOYAH_HOVER_HEIGHT*Math.min(1,elapsed/.5);actor.grounded=false;
     if(elapsed+1e-8>=.5){
       const ap=state.specialPowerAP,chargeDt=Math.max(0,elapsed-Math.max(.5,elapsed-dt));
       state.charge=Math.min(1,state.charge+gearCurve(ap,.002,.006,.01)*chargeDt*FPS);

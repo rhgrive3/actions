@@ -149,6 +149,15 @@ export function adaptWeaponCatalog(rel, code) {
       this._needJump = false;
       this.noProg = 0;
       if (move.lengthSq() < 1e-8) { it.move.set(0, 0, 0); this.mvMag = 0; }
+    } else if (['paint', 'ranked', 'refill'].includes(this.mode) && family === 'dualies' && a.grounded && it.jump && !specialJump && !a.specialActive) {
+      // A late route/unstick hop is not a dodge request. Catalogue rolls
+      // inspect this frame's fire; legacy Dualies also read firingT.
+      it.fire = false;
+      if (!w.catalogRecord && a.weaponRunner.firingT > 0) {
+        // Let _steer / stuck recovery revalidate the hop on the next tick.
+        it.jump = false;
+        this.jumpCd = 0;
+      }
     }`, 'preserve special jump and stop input after navigation');
   }
 

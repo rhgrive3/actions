@@ -1,6 +1,6 @@
 import { applyChargerTurfPaint } from './bot-ai-charger.mjs';
 import { applyBlasterTurfPaint } from './bot-ai-blaster.mjs';
-import { applyRollerTurfPaint } from './bot-ai-roller.mjs';
+import { applyRollerTurfPaint, rollerOwnExit } from './bot-ai-roller.mjs';
 import { applyStringerTurfPaint } from './bot-ai-stringer.mjs';
 import { applySplatanaTurfPaint } from './bot-ai-splatana.mjs';
 import { applyBrushTurfPaint } from './bot-ai-brush.mjs';
@@ -592,7 +592,7 @@ export function botHasLoadedPencilRounds(actor) {
  * Weapon-safe firing cadence for Ranked Layer 1 actions (barrier, tower riding, aimed defend)
  * where aim & movement stay owned by ranked/bots.mjs, preventing charge/brella/brush lockups.
  */
-export function botSafeRankedFire(brain, actor, dt, inkFrac) {
+export function botSafeRankedFire(brain, actor, dt, inkFrac, move = actor?.intent?.move, barrierDist = Infinity) {
   if (!actor || !actor.intent) return;
   const it = actor.intent;
   const w = actor.weapon;
@@ -635,11 +635,20 @@ export function botSafeRankedFire(brain, actor, dt, inkFrac) {
     return;
   }
   if (rawFamily === 'stringer' || rawFamily === 'splatana') {
-    const release = Number.isFinite(brain?.chargeRelease)
-      ? brain.chargeRelease
-      : (rawFamily === 'splatana' ? 0.95 : (actorName === 'WeaponStringerShort' ? 0.16 : 0.95));
+    // Keep long shots charged; only wide, nearby barriers get the LACT fan,
+    // even though every real BotBrain has a finite generic chargeRelease.
+    const shortFan = actorName === 'WeaponStringerShort' && barrierDist <= 6.5;
+    const release = shortFan ? 0.16 : Number.isFinite(brain?.chargeRelease) ? brain.chargeRelease : 0.95;
     it.fire = !(wr.charging && (wr.charge || 0) >= release);
     brain._rankedSafePrevFire = !!it.fire;
+    return;
+  }
+  // A lowered roller with no stick input cannot roll. Pulse only when
+  // stationary; preserve moving rolls and both wind-up implementations.
+  if (rawFamily === 'roller' && !(move && Math.hypot(move.x, move.z) > 0.01)) {
+    it.fire = !actor._prevIntent?.fire && !brain._rankedSafePrevFire &&
+      cd <= 1e-6 && !pending && !(wr.flick >= 0);
+    brain._rankedSafePrevFire = it.fire;
     return;
   }
   if (rawFamily === 'brush') {
@@ -1164,7 +1173,10 @@ export function botEvaluateTurfPaint(brain, G, actor, move, wantMove, baseYaw, a
   const _evalCovOwn = cache.multiActive ? cache.effOwn : aheadStats.own;
   const _forceKeepPaint =
     inkFrac > 0.12 && (
-      (_evalId === 's3-stringer-short' && _evalCovOwn < 0.78) ||
+      // LACT can finish a nearby patch or paint an open flank, but a
+      // clear transit lane with no active sector is not another volley.
+      (_evalId === 's3-stringer-short' && _evalCovOwn < 0.78 &&
+        (!transitSkip || cache.nearUnpainted || cache.shapeActiveCount > 0)) ||
       ((_evalId === 's3-brush-mini' || _evalId === 's3-brush-normal' || _evalId === 's3-brush-heavy' || _evalId === 's3-shelter-wide') && _evalCovOwn < 0.72)
     );
   const needPaint = _forceKeepPaint ? true : (transitSkip ? false : (enter || stay));
@@ -1546,6 +1558,10 @@ export function botApplyTurfPaintMechanics(brain, G, actor, dt, move, wantMove, 
   if (isTurfMode) {
     const spId = actor.weapon?.special;
     const _isLact = actor.weapon?.id === 's3-stringer-short';
+    // Remember incoming intent: only this block's own speculative missile
+    // request may yield to Curling, never an already chosen special.
+    const canYieldMissiles = !it.special && spId === 'tentaMissiles' &&
+      !actor.isLocal && !actor.remote && actor.isBot !== false;
     const _isPencilCooler = actor.weapon?.id === 's3-charger-pencil' && spId === 'tacticooler';
     const isTurfPaintingSpecial = !spId || spId === 'reefslider' || spId === 'booyahBomb' || spId === 'tripleInkstrike' || spId === 'superChump' || spId === 'ultraStamp' || spId === 'storm' || spId === 'inkStorm' || spId === 'tripleSplashdown' || (_isLact && spId === 'tentaMissiles');
     if (_isPencilCooler && timeLeft > 0.5 && !actor.specialActive && typeof actor.specialReady === 'function' && actor.specialReady() && (wr?.catalogState?.rounds || 0) === 0 && !wr?.charging && (inkFrac < 0.42 || timeLeft <= 35)) {
@@ -1588,16 +1604,19 @@ export function botApplyTurfPaintMechanics(brain, G, actor, dt, move, wantMove, 
       inkFrac >= 0.85 &&
       (brain.bombCd || 0) <= 0 &&
       !it.sub &&
-      !it.special &&
+      (!it.special || canYieldMissiles) &&
       !wrBusyForSub &&
       specialAllowsSub(actor) &&
       actor.grounded === true &&
+      // Canonical missiles require a seen or tracked target. With none,
+      // the shared tail will discard the hint without activating anything.
       !brain.target &&
       (brain._s3Alert || 0) <= 0 &&
       cache?.multiActive &&
       cache.effOwn < 0.35 &&
       (typeof brain._pathRemaining === 'function' ? brain._pathRemaining() : 0) >= 10.0
     ) {
+      it.special = false;
       it.sub = true;
       it.squid = false;
       brain.bombCd = 6.0;
@@ -1701,6 +1720,8 @@ export function botApplyTurfCombatPaint(brain, G, actor, dt, move, wantMove, wan
       return -0.14;
     }
   }
+
+  if (rawFamily === 'roller' && wantMove && !it.fire && !wr?.rolling && !wr?.catalogState?.pending && rollerOwnExit(brain, G, actor, move, dist)) return basePitch;
 
   // 3. Combat approach path-painting ("道作り"): out of range (dist > range * 1.08)
   const _effCombatRange = (rawFamily === 'roller' || rawFamily === 'brush') ? Math.max(range, Number(actor.weapon?.range) || 9.0) : rawFamily === 'blaster' ? range + 4.0 : range;
