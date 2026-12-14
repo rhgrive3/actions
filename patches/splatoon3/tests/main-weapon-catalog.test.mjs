@@ -504,7 +504,9 @@ test('Drive Wiper reserved held input starts a charge after the native weak swin
   // recovery. The runtime, not the AI, owns the legal start time.
   for(let i=0;i<30&&a.weaponRunner.cooldown>14/60+1e-6;i++)f.tick(a);
   assert.ok(a.weaponRunner.cooldown>0);
-  a.intent.fire=true;f.tick(a,40);
+  a.intent.fire=true;f.tick(a);
+  assert.equal(a.weaponRunner.catalogState.saberReserve?.held,true,'native runner must accept a held reservation inside the window');
+  f.tick(a,39);
   assert.ok(a.weaponRunner.charging);
   assert.equal(a.weaponRunner.charge,1);
   a.intent.fire=false;f.tick(a,8);
