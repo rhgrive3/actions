@@ -139,10 +139,13 @@ export function buildNativeWorld(game,map,current){
   // Constrained stages must not clone large derived arrays through IndexedDB during activation.
   const data=await nativeLoad.loadNativeData(map.id,signal,{constrained:!!game.mobile?.touch});if(!current())return;
   status.update('textures');
-  // Only the source/profile that passed the strict comparison is admitted.
-  // All rejected and unmeasured stages keep the exact original path.
+  // The measured Mako iPad High package is admitted by default: its sole
+  // reproducible visual difference was five RGB pixels (no alpha change).
+  // Other source revisions/profiles retain the reference path. The explicit
+  // opt-out is also used by A/B controls to avoid benchmarking a no-op.
   const search=globalThis.location?.search;
-  const disabled=typeof search!=='string'||new URLSearchParams(search).get('nativeRenderOpt')!=='1';
+  const renderOpt=typeof search==='string'?new URLSearchParams(search).get('nativeRenderOpt'):null;
+  const disabled=renderOpt!==null&&renderOpt!=='1';
   const admitDisplay=(settingsQuality,mobile)=>!!nativeDisplay.optimizationAdmitted?.(map.id,data.manifest.sourceSha256,settingsQuality,mobile,disabled);
   const optimization=admitDisplay(game.settings.quality,game.mobile);
   const level=NativeLevel.create?await NativeLevel.create(data,{signal,current,optimization}):new NativeLevel(data,{optimization});

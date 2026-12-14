@@ -8,7 +8,7 @@ import {fileURLToPath} from 'node:url';
 if(!vm.SourceTextModule){
  test('native quality/world lifecycle subprocess',()=>{const env={...process.env};delete env.NODE_TEST_CONTEXT;execFileSync(process.execPath,['--experimental-vm-modules','--test',fileURLToPath(import.meta.url)],{env,stdio:'pipe'});});
 }else{
-async function fixture({touch=true,initialQuality='high',maxTextureSize=4096,admission=false}={}){
+async function fixture({touch=true,initialQuality='high',maxTextureSize=4096,admission=false,search=''}={}){
  const metrics={loads:0,displayDisposes:0,inkDisposes:0,materialDisposes:0,oldPaintDisposes:0};
  const data={manifest:{id:'test',sourceSha256:'fixture',geometry:{vertices:3,triangles:1},materials:{},objects:[]},id:'test'};
  const caps={maxDimension:1024,perRole:{normal:512}};
@@ -19,8 +19,8 @@ async function fixture({touch=true,initialQuality='high',maxTextureSize=4096,adm
  class Mesh {bindPaint(){return this}dispose(){metrics.inkDisposes++;}}
  const loader={async loadNativeData(_id,_signal,options){metrics.sourceLoads=(metrics.sourceLoads||0)+1;(metrics.sourceOptions??=[]).push(options);return metrics.sourceLoads===1?data:{...data,manifest:{...data.manifest,objects:[]},vertices:new Float32Array(24),indices:new Uint32Array([0,1,2])}},async loadNativeTextures(){metrics.loads++;return new Map()}};
  const display=(d,textures,q,options={})=>({group:{},optimizationMetrics:options.optimization?{compactedMeshes:1}:null,currentTextures(){return textures},dispose(retained,keep){metrics.displayDisposes++;for(const v of textures.values())if(!retained?.has(v)){v.image?.close?.();v.dispose?.();}if(!keep)textures.clear()},updateTextures(){}});
- if(admission)display.optimizationAdmitted=(_id,_sha,q)=>q==='high';
- const context=vm.createContext({console,AbortController,DOMException,performance,requestAnimationFrame:fn=>fn()});
+ if(admission)display.optimizationAdmitted=(_id,_sha,q,_mobile,disabled)=>q==='high'&&!disabled;
+ const context=vm.createContext({console,AbortController,DOMException,URLSearchParams,location:{search},performance,requestAnimationFrame:fn=>fn()});
  const make=values=>new vm.SyntheticModule(Object.keys(values),function(){for(const [k,v]of Object.entries(values))this.setExport(k,v)},{context});
  const links={
   three:make({LinearFilter:1}),
@@ -76,6 +76,17 @@ test('world disposal attempts every sibling even when display cleanup fails',asy
  w.dispose();assert.equal(f.metrics.displayDisposes,1);
 });
 
+test('ordinary URL admits eligible geometry; explicit opt-out stays off through quality changes',async()=>{
+ for(const [search,expected] of [['',true],['?nativeRenderOpt=1',true],['?nativeRenderOpt=0',false],['?nativeRenderOpt=invalid',false]]){
+  const f=await fixture({admission:true,search});
+  assert.equal(f.game.nativeWorld.displayOptimization,expected,search);
+  await f.quality.applyNativeQuality(f.game,{quality:'ultra'},f.game.mobile,f.deps);
+  assert.equal(f.game.nativeWorld.displayOptimization,false);
+  await f.quality.applyNativeQuality(f.game,{quality:'high'},f.game.mobile,f.deps);
+  assert.equal(f.game.nativeWorld.displayOptimization,expected);
+  f.world.releaseNativeWorld(f.game);
+ }
+});
 test('quality admission transitions replace display only; paint, collision and nav survive',async()=>{
  const f=await fixture({admission:true});
  const w=f.game.nativeWorld,owners=[f.G.level,f.G.physics,f.G.paint,f.G.nav,f.game.levelMesh,f.game.minimap];

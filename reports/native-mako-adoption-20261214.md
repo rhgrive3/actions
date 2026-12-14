@@ -1,0 +1,9 @@
+# Mako native display adoption (2026-12-14)
+
+The owner approved visually negligible differences rather than exact RGB equality. Admit the existing Mako display package on ordinary URLs only for the pinned source SHA and iPad/touch/iOS High settings. Explicit nativeRenderOpt=0 (or invalid value) selects baseline. Other stages, source versions and settings are not admitted. Do not combine with unproven page mask / cache / framebuffer experiments.
+
+Evidence: [48952785689](https://github.com/rhgrive3/actions/actions/runs/48952785689), compact-only Chromium +1.0742%, WebKit +12.1409%; WebKit left view changed 5 of 786432 pixels (0.000636%), maximum channel delta 27, alpha unchanged, six other views exact. The page-compact variant had the same image diff and lower WebKit improvement (+11.2826%), so it is not selected. Actor/paint parity passed. Software-rendering throughput is not physical iPad FPS. Earlier Mako compaction experiment saved 3,329,721 display bytes and 848,016 derived UV bytes.
+
+New admission replay tests ordinary URL against explicit opt-out, two opposite-order pairs in both engines. Chromium retains exact pixel equality; Mako WebKit compact-only allows at most 0.001% changed pixels and channel delta <=32, alpha exact. No gameplay, activation or non-regression gates relaxed. Other experiments retain exact visual gates. New release validation must finish before merge.
+
+Separate reload improvement (#2134): [49216061431](https://github.com/rhgrive3/actions/actions/runs/49216061431) used actual pinned source arrays and seven alternating local-stream/hash/decode pairs. 44,725,819 -> 19,985,261 bytes (-24,740,558); 15 -> 3 requests; median 102.325819 -> 45.400031 ms; both display array hashes identical in every pair. This is not a network or full quality-transition timing. The change avoids unnecessary collision/paint reloads when toggling quality under the admitted package.
