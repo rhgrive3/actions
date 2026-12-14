@@ -22,7 +22,7 @@ import {
 } from '../bot-turf-paint.mjs';
 import { selectRankedRoute, resetRankedRouteState } from './nav-routes.mjs';
 import { applyRankedCoverDefense } from './cover-defense.mjs';
-import { applyRankedNavMovementPaint, clearRankedTransitLatches } from './nav-movement-paint.mjs';
+import { applyRankedNavMovementPaint, clearRankedTransitLatches, ownInkJustAhead } from './nav-movement-paint.mjs';
 import { swimSpeedMultiplier } from '../swim-stealth.mjs';
 import { getWallClimbIndex, findWallClimbCandidate, updateRankedWallClimb, resetRankedWallClimbState } from './nav-wall-climb.mjs';
 import { getNavTopologyCache, consumeAstarBudget, towerApproachPathFast, computeTowerBoardMove, computeTowerPoleOrbit, isDropEdgeProgressSafe, guardWaterEdgeVelocity, isDualiesWeapon, isLedgeJumpSafe } from './nav-reachability.mjs';
@@ -562,6 +562,13 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, tea
   // underfoot (grounded on enemy ink, no visible enemy, not retreating, ink
   // left; bounded 1.5 s with a 2 s rest) and set the family's fire input.
   const nativeFootPaint = !!brain._footPaint, nativeFootFire = !!it.fire;
+  const shield = engine.mode === 'rainmaker' ? engine.rule?.state?.barrier : null;
+  // A skirmish escort without a duel should contribute to the public shield,
+  // not waste ink on its look-out point. Never override emergency evacuation.
+  if (goal.action === 'defend' && !goal._tacticalEvacuate && !brain.target && shield?.active === true &&
+      !(shield.team === 1 - a.team && shield.health < 350) && point(engine.rule?.state?.pos)) {
+    goal = { ...goal, action: 'barrier', aim: engine.rule.state.pos, _tacticalStandOff: true };
+  }
   const objective = point(engine.mode === 'rainmaker' && goal.action === 'barrier' ? (goal.aim || goal.pos) : goal.pos);
   if (!objective) return false;
   let action = typeof goal.action === 'string' ? goal.action : 'paint';
@@ -953,7 +960,11 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, tea
   // ink keep the squid route below, matching the carry-style swim exception.
   const clamCollectFire = engine.mode === 'clams' && action === 'collect'
     && (a.groundTeam !== 1 || horizontal <= 3);
-  it.fire = (action === 'paint' || action === 'defend' || action === 'barrier' || action === 'carry' || clamCollectFire)
+  // The tactical escape and the failed stand-off search both use defend.
+  // The shield is a threat marker, not a request to fire back at it.
+  const evacuating = engine.mode === 'rainmaker' && action === 'defend'
+    && (goal._tacticalEvacuate === true || goal.action === 'barrier');
+  it.fire = !evacuating && (action === 'paint' || action === 'defend' || action === 'barrier' || action === 'carry' || clamCollectFire)
     && finite(a.ink, 0) > 2;
   it.sub = false;
   it.special = originalSpecial;
@@ -1018,9 +1029,17 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, tea
   const state = engine.rule?.state;
   const rainmakerCarrier = engine.mode === 'rainmaker' && state?.carrier === actorId(a);
   if (rainmakerCarrier) {
-    it.fire = finite(state.charge?.seconds) < 1 && finite(a.ink, 0) > 2;
     const trackedEnemy = typeof brain._trackedTarget === 'function' ? brain._trackedTarget() : brain.target;
-    if (trackedEnemy && brain.target?.alive && brain.target?.team !== a.team && brain.seeTimer > 0) {
+    const tracking = trackedEnemy && brain.target?.alive && brain.target?.team !== a.team && brain.seeTimer > 0;
+    const visible = tracking && !botCoverIsTargetHidden(brain) && (!brain._perception || brain._perception.visible);
+    // Fire wins simultaneous presses. Swim the open lane instead of starting
+    // a shot, but never cancel a real windup, held charge or release by diving.
+    const seconds = finite(state.charge?.seconds);
+    it.squid = it.squid && !visible && !state.charge?.firing && seconds === 0
+      && !a.ground?.grate && (a.grounded !== false || a.form === 'squid')
+      && ownInkJustAhead(brain, a, G, move.lengthSq() > 0.01 ? Math.atan2(move.x, move.z) : wantYaw) === 'own';
+    it.fire = !it.squid && seconds < 1 && finite(a.ink, 0) > 2;
+    if (tracking) {
       const enemy = trackedEnemy;
       const lead = 0.08;
       const y = enemy.pos.y + (enemy.smoothY || 0) + (enemy.form === 'squid' ? 0.3 : 0.85);
@@ -1056,7 +1075,7 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, tea
       }
     }
     const transit = applyRankedNavMovementPaint(brain, dt, move, target, goal, engine, frame, G, {
-      action, horizontal, dy, wantYaw, wantPitch, alreadyRiding, rainmakerCarrier, clamThrow,
+      action, horizontal, dy, wantYaw, wantPitch, alreadyRiding, rainmakerCarrier, clamThrow, evacuating,
       towerHalfSize: halfSizeForTransit, barrierLosClear: barrierClear, weaponRange: wRangeTransit,
       swimTopSpeed: rankedSwimTopSpeed(a, PLAYER),
     });
@@ -1081,9 +1100,21 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, tea
       (action === 'carry' && a.groundTeam !== 1) ||
       (action === 'defend' && !hasExplicitAim && !alreadyRiding)
     );
-    if (isLayer1 || !isLayer2) {
+    // A look-out point is not a target. Do not start a speculative shot
+    // cycle while defending an empty lane. Keep actual foot paint, active
+    // charge/stream cycles and the uncaptured zone's paint owner intact.
+    const watchingDefense = action === 'defend' && isLayer1 && !brain.target
+      && (engine.mode !== 'zones' || engine.rule?.state?.controllingTeam === a.team)
+      && a.groundTeam !== 2 && !nativeFootPaint
+      && !a.weaponRunner?.charging && !a.weaponRunner?.streaming;
+    if (watchingDefense) {
+      // Idle watch must not spend loaded R-PEN ammunition. Preserve the
+      // held trigger; a real target or required paint owns its release.
+      it.fire = botHasLoadedPencilRounds(a) && Boolean(a.weaponRunner.catalogState.pressed ?? a._prevIntent?.fire);
+      brain._rankedSafePrevFire = it.fire;
+    } else if (isLayer1 || !isLayer2) {
       if (it.fire) {
-        botSafeRankedFire(brain, a, dt, inkFrac);
+        botSafeRankedFire(brain, a, dt, inkFrac, move, action === 'barrier' ? aimDist : Infinity);
       } else {
         brain._rankedSafePrevFire = false;
       }
@@ -1247,6 +1278,7 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, tea
     if (move.lengthSq() > 0.01) wantYaw = Math.atan2(move.x, move.z);
   }
 
+  const prevMode = brain.mode;
   brain.mode = 'ranked';
   brain._bombAim = false;
   brain._releaseBomb = false;
@@ -1304,6 +1336,12 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, tea
     if (!a.grounded || !allowWaterJump) a.intent.jump = false;
   }
   if (alreadyRiding && !contestSearch) holdGroundedTowerRider(brain, a);
+  if (engine.mode === 'clams' && (action === 'collect' || action === 'carry') && !waterBraked
+      && receivingClam(brain, teamPlan, engine, frame, G, prevMode)) {
+    it.move.set(0, 0, 0);
+    brain.mvMag = 0;
+    brain.noProg = 0;
+  }
   // Preserve the native aim spring: a throw must not leave the hand until its
   // actual smoothed ray is lined up with the rule-owned ballistic target.
   // Otherwise the cooldown starts on a miss even though the bot was turning.
@@ -1327,6 +1365,66 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, tea
       a.pos.z + Math.cos(a.aimYaw) * cp * aimDist);
   }
   return true;
+}
+
+// A stationary teammate selected for a pass would immediately accelerate
+// away on its own collect order. Coordinate only actual bot-to-bot passes,
+// without loosening either the velocity check or the native aim gate.
+function receivingClam(brain, teamPlan, engine, frame, G, prevMode) {
+  const a = brain.a, state = engine.rule?.state, now = engine.elapsed;
+  if (!Number.isFinite(now) || a.bot !== brain || a.isLocal || a.remote || !a.grounded
+    || a.groundTeam !== 1 || a.climbing || a.specialActive || a.intent.special || a.intent.jump
+    || brain.target || brain._perception?.hasTarget || a.lastDamage < 1) return false;
+  const speed = Math.hypot(a.vel?.x, a.vel?.z);
+  if (!Number.isFinite(speed) || (speed > 0.6 && !teamPlan?.incoming?.brakeOnly)) return false;
+  const id = actorId(a), inv = state?.inventories?.[id];
+  if (inv?.power || !(inv?.small === 6 || inv?.small === 7)
+    || state.baskets?.some(b => b?.barrierOpen || b?.pendingBreak)) return false;
+  const catchPlan = brain._rankedReceive;
+  if (speed <= 0.6 && catchPlan && now >= catchPlan.start && now - catchPlan.start < 1.5) {
+    // A thrown clam remains in flight beyond the team plan's 0.30s lifetime.
+    if (state.clams?.some(c => c?.kind === 'small' && !c.grounded && !c.bounces && c.pos && c.velocity
+        && c.ownerTeam === a.team && c.thrower === catchPlan.from && c.age <= Math.min(0.95, now - catchPlan.start + 1e-6)
+        && (a.pos.x - c.pos[0]) * c.velocity[0] + (a.pos.z - c.pos[2]) * c.velocity[2] > 0)) return true;
+    if (now - catchPlan.start >= 0.45) return false;
+  }
+  const pass = teamPlan?.incoming;
+  if (!pass || typeof frame?.blocked !== 'function') return false;
+  const donor = G.actors.find(other => other?.team === a.team && actorId(other) === pass.from);
+  if (!donor?.alive || donor.remote || donor.bot?.a !== donor || donor.specialActive || donor.superJumpState
+    || donor.bot.target || donor.bot.mode === 'refill' || donor.bot.mode === 'retreat'
+    || (donor.bot._rankedThrowCd > 0 && !donor.intent?.throw)) return false;
+  if (pass.brakeOnly) {
+    // Withhold ordinary movement input, never override velocity or send a
+    // throw request. Stop waiting if the donor cannot make the pass.
+    const source = state.inventories[pass.from];
+    if (inv.small !== 7 || !source || source.power || !(source.small >= 1 && source.small <= 3)
+        || donor.isLocal || !(a.lastDamage >= 1 && donor.lastDamage >= 1)
+        || donor.bot._perception?.hasTarget || !donor.grounded || donor.climbing
+        || a.intent.fire || a.intent.sub || prevMode === 'refill' || prevMode === 'retreat'
+        || (catchPlan && now >= catchPlan.start && now - catchPlan.start < 1.5)) return false;
+    const d = horizontalDistance(donor.pos, a.pos);
+    if (!(d >= 3 && d <= 10)) return false;
+    const previous = brain._rankedBrakeOffer;
+    if (previous && now >= previous.start && now - previous.start < 1.5
+        && (previous.from !== pass.from || now - previous.start >= 0.35)) return false;
+    const pos = [a.pos.x, a.pos.y, a.pos.z];
+    try {
+      if (frame.blocked([donor.pos.x, donor.pos.y + 1.15, donor.pos.z],
+          [a.pos.x, a.pos.y + 0.9, a.pos.z]) !== false) return false;
+    } catch { return false; }
+    if (!clamThrowAim(donor, { pos, pass: true }, engine, frame)?.reachable) return false;
+    if (!previous || now < previous.start || now - previous.start >= 1.5) {
+      brain._rankedBrakeOffer = { from: pass.from, start: now };
+    }
+    return true;
+  }
+  const goal = revalidateClamPassGoal(donor, pass.goal, null, engine, G);
+  if (!goal?.pass || !clamThrowAim(donor, goal, engine, frame)?.reachable) return false;
+  if (!catchPlan || now < catchPlan.start || now - catchPlan.start >= 1.5) {
+    brain._rankedReceive = { from: pass.from, start: now };
+  }
+  return brain._rankedReceive.from === pass.from;
 }
 
 function horizontalDistance(a, b) {
@@ -1360,6 +1458,8 @@ export function installRankedBots(api = {}) {
       this._rankedBarrierFailStart = -1;
       this._rankedGoalKey = null;
       this._rankedThrowCd = 0;
+      this._rankedReceive = null;
+      this._rankedBrakeOffer = null;
       this._rankedRetreatBlockT = 0;
       this._rankedRetreatHpThreshold = 0;
       this._rankedAction = null;

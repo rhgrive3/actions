@@ -5,6 +5,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { ClamsRule } from '../runtime/ranked/clams.mjs';
+import { RainmakerRule } from '../runtime/ranked/rainmaker.mjs';
 import { installRankedBots } from '../runtime/ranked/bots.mjs';
 import { createRankedStage } from '../runtime/ranked/stages.mjs';
 import { getMap3Stage } from '../../../inkwave-public/src/world/stages/map3-data.js';
@@ -453,7 +455,7 @@ test('Tower boarding uses actual live collider rather than nearby floor or escor
   escort.brain.update(1 / 60);
   assert.deepEqual(escort.actor.intent.move, new Vec3(1, 0, 0), 'escort goal must not freeze navigation');
 });
-test('actual grounded Tower riders suppress late native jump requests without changing fire', () => {
+test('actual grounded Tower riders suppress late jumps and only shoot when a target exists', () => {
   for (const duel of [false, true]) {
     const { actor, brain, engine, match } = setup('tower', 'defend', [1, 1, 0], { pos: new Vec3(1, 1, 0) });
     engine.rule.state = { position: [1, 1, 0] };
@@ -474,7 +476,7 @@ test('actual grounded Tower riders suppress late native jump requests without ch
     brain.update(1 / 60);
     assert.equal(actor.intent.jump, false);
     assert.equal(brain._needJump, false);
-    assert.equal(actor.intent.fire, true);
+    assert.equal(actor.intent.fire, duel);
     assert.deepEqual(actor.intent.move, new Vec3());
   }
 });
@@ -1037,4 +1039,344 @@ test('2102: a budget-denied urgent retreat resumes at the fifth candidate', () =
   brain.update(1 / 60);
   assert.equal(brain._rankedBarrierRetreat?.x, 15);
   assert.equal(brain._rankedBarrierRetreatSearch, null);
+});
+
+for (const hz of [30, 60, 120]) test(`Clam throws use the solved type-specific arc, not a fixed transit radius at ${hz} Hz`, () => {
+  for (const [power, distance, reachable] of [
+    [true, 14, true], [true, 14.01, false], [true, 17.5, false],
+    [false, 17.5, true], [false, 18, true], [false, 18.01, false], [false, 18.5, false],
+  ]) {
+    const { actor, brain, engine } = setup('clams', 'throw', [distance, 0, 0]);
+    engine.rule.state = { inventories: { '0:1': { power } } };
+    brain._steer = () => new Vec3(1, 0, 0);
+    brain.update(1 / hz);
+    const label = `${power ? 'power' : 'small'} at ${distance} m`;
+    assert.equal(actor.intent.throw, reachable, label);
+    assert.equal(actor.intent.fire, !reachable, label);
+    assert.equal(actor.intent.squid, false, label);
+    assert.ok(actor.intent.move.x > 0, label);
+  }
+});
+
+for (const hz of [30, 60, 120]) {
+  test(`Rainmaker carrier swims a clear lane but finishes a committed shot at ${hz} Hz`, () => {
+    const { brain, actor, engine, G } = setup('rainmaker', 'carry', [8, 0, 0], { groundTeam: 1 });
+    const shots = [];
+    engine.event = (kind, data) => { if (kind === 'rainmaker-shot') shots.push(data); };
+    const rule = new RainmakerRule(engine, { rainmaker: {
+      center: [0, 0, 0], goals: [[8, 0, 0], [-8, 0, 0]],
+      checkpoints: [[[5, 0, 0]], [[-5, 0, 0]]],
+    } });
+    const row = engine.frame.actors[0];
+    engine.rule = rule;
+    rule.state.carrier = row.id;
+    rule.state.carrierTeam = row.team;
+    rule.state.barrier.active = false;
+    brain._steer = () => new Vec3(1, 0, 0);
+    const tick = () => {
+      brain.update(1 / hz);
+      const { fire, squid } = actor.intent;
+      assert.ok(!(fire && squid));
+      row.swimming = squid;
+      rule._updateShot(1 / hz, row, { fire });
+      return [fire, squid];
+    };
+    for (let i = 0; i < hz; i++) assert.deepEqual(tick(), [false, true]);
+    assert.equal(rule.state.charge.firing, false);
+    assert.equal(shots.length, 0);
+    brain.target = { team: 1, alive: true, pos: new Vec3(5, 0, 0) };
+    brain.seeTimer = 1.2;
+    assert.deepEqual(tick(), [true, false]);
+    brain.target = null;
+    for (let i = 0; i < 2 * hz && rule.state.charge.seconds < 1; i++) {
+      assert.deepEqual(tick(), [true, false], 'windup and active charge survive losing sight');
+    }
+    assert.deepEqual(tick(), [false, false], 'release cannot be cancelled by diving');
+    for (let i = 0; i < hz; i++) assert.deepEqual(tick(), [false, true]);
+    assert.deepEqual(shots.map(s => s.charge), [1]);
+    G.paint = { regionStats: () => ({ own: 0, enemy: 0, empty: 1, n: 12 }) };
+    assert.deepEqual(tick(), [true, false], 'paint the dry path ahead');
+  });
+
+  test(`Rainmaker shield evacuation swims out, rather than shooting back at ${hz} Hz`, () => {
+    for (const own of [true, false]) {
+      const { actor, brain, engine, G, goal } = setup('rainmaker', 'defend', [0, 0, -9], {
+        pos: new Vec3(0, 0, -5), groundTeam: own ? 1 : 0, vel: new Vec3(),
+      });
+      goal.aim = [0, 0, 0];
+      goal._tacticalEvacuate = true;
+      engine.rule.state = { barrier: { active: true, team: 1, health: 200 } };
+      brain._steer = () => new Vec3(0, 0, -1);
+      G.paint = { regionStats: () => ({ own: +own, enemy: 0, empty: +!own, n: 12 }) };
+      brain.update(1 / hz);
+      assert.equal(actor.intent.squid, own);
+      assert.equal(actor.intent.fire, !own);
+      assert.ok(Math.cos(brain.tailCalls.at(-1).yaw) < -0.7, 'aim down the escape path');
+      assert.ok(actor.intent.move.z < 0);
+    }
+  });
+}
+
+import { resolveRankedTeamGoal } from '../runtime/ranked/team-tactics.mjs';
+function zoneWatch(hz, team, hazard = '') {
+  const nodes = [];
+  const nearest = p => Math.round(p.x) + 20 + 41 * (Math.round(p.z) + 20);
+  for (let z = -20; z <= 20; z++) for (let x = -20; x <= 20; x++) {
+    const id = nodes.length;
+    const nb = [];
+    for (const [dx, dz] of [[1,0],[-1,0],[0,1],[0,-1]]) {
+      if (Math.abs(x+dx) > 20 || Math.abs(z+dz) > 20) continue;
+      if (hazard === 'x-wall' && dx && Math.abs(z) < 4) continue;
+      if (hazard === 'one-way' && (dx > 0 || dz > 0)) continue;
+      nb.push({ to: id+dx+dz*41, cost: 1, type: hazard === 'drop' ? 'drop' : 'walk' });
+    }
+    const y = hazard === 'lip' && ((x + z) & 1) ? 0.3 : 0;
+    nodes.push({ id, x, y, z, nb, zone: -1 });
+  }
+  const nav = { nodes, nearest, path: () => null };
+  const squad = ['shooter','dualies','roller','charger'].map((kind,i) => ({
+    nid: i+1, team, slot: i, grounded: true, groundTeam: 1, alive: true, form: 'kid',
+    pos: new Vec3(), vel: new Vec3(), aimPoint: new Vec3(), ink:100, hp:100, yaw:0,
+    weapon:{kind,range:[12,9,6,24][i]},weaponRunner:{charging:false},
+    intent:{move:new Vec3(),fire:false,sub:false,jump:false,squid:false,special:false,throw:false},
+  }));
+  const stage = { zones: [{ center: [0,0,0], size: [8,8] }] };
+  const state = { controllingTeam:team, zones:[{team}], controlledSeconds:0 };
+  const engine = { mode:'zones', stage, elapsed:0, counts:[90,90], rule:{state, botGoal:()=>({pos:[0,0,0],action:'paint'})},
+    frame:{blocked:()=>false, floorAt:()=>0, actors: squad.map(a=>({ id:String(a.nid), team, alive:true, pos:[0,0,0] }))} };
+  const G = { nav, actors:squad, match:{ ranked:engine, playing:()=>true },
+    paint:{ regionStats:(_x,_y,_z,r)=>({ n:20, own: hazard==='dry' && r<1 ? 0 : 1, enemy:0, empty:0 }) } };
+  class InspectionBrain extends FakeBotBrain {}
+  installRankedBots({ G, BotBrain: InspectionBrain });
+  for (const a of squad) {
+    a.bot = new InspectionBrain(a); a.bot.routeWorks=false;
+    if (hazard==='hurt') a.lastDamage=0;
+  }
+  const targets = () => squad.map(a=>resolveRankedTeamGoal(a.bot, null, engine, engine.frame, G));
+  const initial = targets();
+  squad.forEach((a,i)=>a.pos.set(...initial[i].goal.pos));
+  const seen = new Set(), moved = new Set();
+  for (let tick=0;tick<7*hz;tick++) {
+    state.controlledSeconds = engine.elapsed = G.time = tick/hz;
+    const plans = targets();
+    let count = 0;
+    squad.forEach((a,i)=>{
+      const plan = plans[i], post = initial[i].goal.pos;
+      assert.equal(plan.role, initial[i].role);
+      assert.equal(plan.goal.action,'defend');
+      if (Math.hypot(plan.goal.pos[0]-post[0],plan.goal.pos[2]-post[2])>0) {
+        count++; seen.add(plan.role);
+        assert.equal(Math.hypot(plan.goal.pos[0]-post[0],plan.goal.pos[2]-post[2]), 3);
+        if (plan.role==='OBJECTIVE_PRIMARY') assert.ok(Math.max(Math.abs(plan.goal.pos[0]),Math.abs(plan.goal.pos[2]))<4);
+      }
+      if (!['OBJECTIVE_PRIMARY','FLANK_PRESSURE'].includes(plan.role)) return;
+      a.bot.update(1/hz);
+      if (a.intent.move.lengthSq()>0.01) {
+        moved.add(plan.role);
+        assert.equal(a.intent.fire,false,'owned inspection transit is not a new shot');
+        a.pos.x += 5*a.intent.move.x/hz; a.pos.z += 5*a.intent.move.z/hz;
+      }
+    });
+    assert.ok(count<=1,'guard the other post during inspection');
+  }
+  for (const a of squad) assert.ok(Math.hypot(a.pos.x-initial[a.slot].goal.pos[0],a.pos.z-initial[a.slot].goal.pos[2])<=0.81);
+  state.controllingTeam=-1; state.zones[0].team=-1;
+  engine.elapsed+=1/hz;
+  assert.ok(targets().some(p=>p.goal.action==='paint'),'neutralization immediately restores capture');
+  return [Array.from(seen), Array.from(moved)];
+}
+
+test('Zones: safe watch rotations alternate keeper and flank while anchor and escort keep their posts', () => {
+  const mobile = ['OBJECTIVE_PRIMARY','FLANK_PRESSURE'];
+  for (const hz of [30,60,120]) for (const team of [0,1]) {
+    assert.deepEqual(zoneWatch(hz,team),[mobile,mobile]);
+  }
+  assert.ok(zoneWatch(30,0,'x-wall')[1].includes('OBJECTIVE_PRIMARY'), 'use the safe Z leg if X is blocked');
+  for (const hazard of ['dry','hurt','drop','one-way','lip']) assert.deepEqual(zoneWatch(30,0,hazard),[[],[]]);
+});
+
+test('Zones: controlled lookout points are not perpetual fire orders; native duels and recapture still fire', () => {
+  for (const aim of [[0, 0.9, 9], [0, 0.8, 8]]) {
+    const { actor, brain, engine, goal } = setup('zones', 'defend', [0, 0, 0], { groundTeam: 1 });
+    goal.aim = aim;
+    engine.rule.state = { controllingTeam: 0 };
+    for (let i = 0; i < 60; i++) {
+      brain.update(1 / 60);
+      assert.equal(actor.intent.fire, false);
+      assert.equal(brain.tailCalls.at(-1).pitch, Math.atan2(aim[1] - 1.1, aim[2]));
+    }
+    actor.groundTeam = 2;
+    brain.update(1 / 60);
+    assert.equal(actor.intent.fire, true, 'not posted on allied ink');
+    actor.groundTeam = 1;
+    engine.rule.state.controllingTeam = -1;
+    brain.update(1 / 60);
+    assert.equal(actor.intent.fire, true, 'zone lost');
+    engine.rule.state.controllingTeam = 0;
+    brain.nativeMode = 'fight';
+    brain.nativeInput = { fire: true };
+    brain.target = { team: 1, alive: true, pos: new Vec3(0, 0, 5) };
+    brain.seeTimer = 1;
+    brain.update(1 / 60);
+    assert.equal(brain.mode, 'fight');
+    assert.equal(actor.intent.fire, true);
+  }
+});
+
+test('Zones: a loaded round is neither pressed nor released by an idle watch goal', () => {
+  for (const pressed of [true, false]) {
+    const { actor, brain, engine, goal } = setup('zones', 'defend', [0, 0, 0], {
+      groundTeam: 1, weapon: { kind: 'charger', sourceMainActor: 'WeaponChargerPencil' },
+      weaponRunner: { catalogState: { rounds: 2, pressed } },
+    });
+    engine.rule.state = { controllingTeam: 0 };
+    goal.aim = [0, 0.9, 9];
+    brain.update(1 / 60);
+    assert.equal(actor.intent.fire, pressed);
+  }
+});
+
+function replayTeamPass(hz,reverse=false,variant='') {
+  const stage = {clams:{goals:[[0,0,24],[0,0,-24]],spawns:[]}};
+  const events=[];
+  const engine = {mode:'clams',stage,elapsed:0,time:300,counts:[100,100],event:(name,data)=>events.push([name,data])};
+  const rule=engine.rule=new ClamsRule(engine,stage);
+  const actor=(nid,z)=>({ nid,team:0,slot:nid-1,alive:true,grounded:true,groundTeam:1,remote:false,form:'kid',
+    ink:100,hp:100,yaw:0,pos:new Vec3(0,0,z),vel:new Vec3(),aimPoint:new Vec3(),
+    weapon:{weight:'middle',kind:'shooter',range:12},weaponRunner:{charging:false},
+    intent:{move:new Vec3(),fire:false,sub:false,jump:false,squid:false,special:false,throw:false} });
+  const sender=actor(1,0), receiver=actor(2,6);
+  const actors=reverse?[receiver,sender]:[sender,receiver];
+  const extraDonor = variant === 'runTwo' || variant === 'two';
+  if (extraDonor) {
+    const other = actor(3,0);
+    other.pos.x = -1;
+    other.lastDamage = 3;
+    actors.push(other);
+  }
+  const nav={nodes:[{id:0,x:0,y:0,z:0,nb:[]}],validIds:[0],nearest:()=>0,path:()=>[0]};
+  const G={match:{ranked:engine,playing:()=>true},nav,actors};
+  class LocalBotBrain extends FakeBotBrain {
+    _steer(){return this.a===receiver?new Vec3(1,0,0):new Vec3();}
+    _tail(dt,move,yaw,pitch,...args) {
+      super._tail(dt,move,yaw,pitch,...args);
+      this.aimYaw=yaw;
+      // Exercise a delayed pitch convergence through the real 0.05 rad gate.
+      this.aimPitch ??= 0;
+      this.aimPitchV ??= 0;
+      this.aimPitchV += (64 * (pitch - this.aimPitch) - 16 * this.aimPitchV) * dt;
+      this.aimPitch = variant === 'stuck' ? 1 : this.aimPitch + this.aimPitchV * dt;
+    }
+  }
+  installRankedBots({G,BotBrain:LocalBotBrain});
+  for(const a of actors)a.bot=new LocalBotBrain(a);
+  if(variant==='fast')receiver.vel.x=0.61;
+  const running=variant.startsWith('run');
+  if (running) {
+    receiver.vel.x = variant === 'runLate' ? 11.52 : 5;
+    if (variant === 'runDry') receiver.groundTeam=0;
+    sender.lastDamage = receiver.lastDamage = 3;
+    if (variant==='runLocal') receiver.isLocal=true;
+    if (variant==='runDonorLocal') sender.isLocal=true;
+    if (variant==='runDonorRemote') sender.remote=true;
+    if (variant==='runDonorHit') sender.lastDamage=0;
+    if (variant==='runDonorTarget') sender.bot.target={pos:new Vec3(1,0,5),team:1,alive:true};
+    if (variant==='runRemote') receiver.remote=true;
+    if (variant==='runEnemyInk') receiver.groundTeam=2;
+    if (variant==='runThreat') receiver.bot.target={pos:new Vec3(1,0,5),team:1,alive:true};
+  }
+  if(variant==='human')receiver.isLocal=true;
+  if(variant==='threat')receiver.bot.target={pos:new Vec3(1,0,5),team:1,alive:true};
+  rule.state.inventories={'1':{team:0,power:false,small:1},'2':{team:0,power:false,small:7}};
+  rule.state.clams=[{id:'field',kind:'small',pos:[10,0,6],grounded:true,age:0,velocity:[0,0,0],expiresIn:null}];
+  if (extraDonor) {
+    rule.state.inventories['3'] = {team:0,power:false,small:1};
+    for (let i=0;i<4;i++) rule.state.clams.push({id:'field'+i,kind:'small',pos:[16+i,0,12],grounded:true,age:0,velocity:[0,0,0],expiresIn:null});
+  }
+  const frame=engine.frame={actors:actors.map(a=>({id:String(a.nid),team:0,pos:[a.pos.x,0,a.pos.z],alive:true,grounded:true,slot:a.slot})),inputs:{},blocked:()=>variant==='wall'||variant==='runWall',floorAt:()=>0,botGoalRoute:()=>true};
+  const dt=1/hz;let waits=0;
+  for(let i=0;i<hz*1.2;i++){
+    engine.elapsed+=dt;
+    if (variant === 'damage' && i === hz / 2) receiver.lastDamage = 0;
+    if (i === hz/5) {
+      if (variant === 'runLateHit') sender.lastDamage = 0;
+      if (variant === 'runLateTarget') sender.bot._perception = {hasTarget:true,visible:false,pos:null};
+    }
+    for(const a of actors)a.bot.update(dt);
+    if(!receiver.intent.move.x)waits++;
+    if (running && sender.intent.throw) assert.ok(Math.abs(receiver.vel.x) <= 0.6, 'no throw while moving');
+    if(variant==='runDamaged' && i===Math.floor(hz/10)) receiver.lastDamage=0;
+    for(const a of actors){
+      if (running && a===receiver && !a.intent.move.x) {
+        // A late brake reaches <=0.6 just after the 300ms plan, but
+        // before the bounded 350ms timeout. Never alter throw admission.
+        const decel = variant === 'runLate' ? 35 : 40;
+        if (variant !== 'runLocked') a.vel.x = Math.max(0, a.vel.x - decel * dt);
+      } else a.vel.x=a.intent.move.x*5;
+      a.pos.x+=a.vel.x*dt;
+      frame.actors.find(x=>x.id===String(a.nid)).pos[0]=a.pos.x;
+      const cp=Math.cos(a.bot.aimPitch);
+      frame.inputs[a.nid]={throw:a.intent.throw,aim:[Math.sin(a.bot.aimYaw)*cp,Math.sin(a.bot.aimPitch),Math.cos(a.bot.aimYaw)*cp]};
+    }
+    rule.update(dt,frame);
+  }
+  return {waits,road:receiver.pos.x,events:events.map(e=>e[0]),power:rule.state.inventories[2].power};
+}
+
+test('Clam receiver waits for a real pass through alignment and flight in either update order', () => {
+  for(const hz of [30, 60, 120]) for(const reverse of [true,false]) {
+    const run = replayTeamPass(hz,reverse);
+    assert.equal(run.power,true);
+    assert.deepEqual(run.events,['clam-throw','clam-power-create','clam-pass']);
+    assert.ok(run.waits>0 && run.road>0,'receiver resumes after catch');
+  }
+});
+test('Clam receiver never waits through danger, forced local input or unreachable passes', () => {
+  for(const variant of ['fast','human','threat','wall']) assert.equal(replayTeamPass(60,false,variant).waits,0,variant);
+  assert.ok(replayTeamPass(60,false,'stuck').waits<=30,'an unaligned donor cannot freeze the collector');
+  const hit = replayTeamPass(60,false,'damage');
+  assert.equal(hit.waits,30,'a hit releases the collector immediately during flight');
+  assert.deepEqual(hit.events,['clam-throw']);
+});
+
+test('A running collector can brake for a real pass before the next plan; throw speed gate stays intact', () => {
+  for(const hz of [30,60,120]) for(const reverse of [true,false]) {
+    for (const variant of ['run','runLate']) {
+      const run = replayTeamPass(hz,reverse,variant);
+      assert.deepEqual(run.events,['clam-throw','clam-power-create','clam-pass']);
+      assert.equal(run.power,true);
+      assert.ok(run.road > 0.35 && run.waits < hz * 1.2,'collector decelerates and resumes normally');
+    }
+  }
+});
+test('Bot collection brake is bounded and aborts on danger or invalid movement', () => {
+  for(const variant of ['runLocal','runRemote','runDry','runEnemyInk','runThreat','runWall',
+      'runDonorLocal','runDonorRemote','runDonorHit','runDonorTarget']) {
+    const run = replayTeamPass(60,false,variant);
+    assert.equal(run.waits,0,variant);
+    assert.deepEqual(run.events,[],variant);
+  }
+  const locked = replayTeamPass(60,false,'runLocked');
+  assert.ok(locked.waits > 0 && locked.waits <= 22);
+  assert.deepEqual(locked.events,[]);
+  const damaged = replayTeamPass(60,false,'runDamaged');
+  assert.equal(damaged.waits,7);
+  assert.deepEqual(damaged.events,[]);
+});
+
+test('A collector only gets a single pass even when two donors can align before the catch', () => {
+  for (const hz of [30,60,120]) for (const reverse of [true,false]) {
+    for (const variant of ['two','runTwo']) {
+      const run = replayTeamPass(hz,reverse,variant);
+      assert.deepEqual(run.events,['clam-throw','clam-power-create','clam-pass']);
+    }
+  }
+});
+
+test('A donor in danger after braking cancels the rendezvous before the throw', () => {
+  for (const variant of ['runLateHit','runLateTarget']) for (const reverse of [true,false]) {
+    const run = replayTeamPass(60,reverse,variant);
+    assert.equal(run.waits,12);
+    assert.deepEqual(run.events,[]);
+  }
 });

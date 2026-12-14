@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fixture } from './source-fixture.mjs';
+import { applyRankedNavMovementPaint } from '../runtime/ranked/nav-movement-paint.mjs';
 import { adaptBuildSource } from '../../../scripts/inkwave-source-composition.mjs';
 
 const RANKED_EXPORTS = `
@@ -295,4 +296,43 @@ for (const mapId of ['tidewater', 'kelpline']) test(`${mapId}: native Clam Blitz
   assert.ok(seen.clamThrows > 0, `native bot throw inputs must launch a clam projectile: ${JSON.stringify([...seen.events])}`);
   assert.ok(seen.clamScoringEvents > 0 && scoredPoints > 0 && scoreCountsDropped,
     `a thrown clam must score and change the ranked count: ${JSON.stringify([...seen.events])}`);
+});
+
+test('R-PEN keeps both idle and held rounds in an inked transit lane, then paints a gap', async () => {
+  const run = await fixture({ fullRuntime: true, productionComposition: true, realProjectiles: true });
+  const { G } = run;
+  G.physics.segment = (_a, _b, h) => { h.hit = false; return h; };
+  for (const held of [false, true]) {
+    const a = run.make('s3-charger-pencil');
+    a.form = 'kid';
+    a.intent.fire = true;
+    run.tick(a, 72);
+    a.intent.fire = false;
+    run.tick(a, 16);
+    if (held) { a.intent.fire = true; run.tick(a); }
+    const before = G.projectiles.list.length;
+    const state = a.weaponRunner.catalogState;
+    assert.equal(state.rounds, 4);
+    assert.equal(state.pressed, held);
+    const brain = { a, _rkNavPrevState: 'paint', _rkNavPaintStartT: G.time, _rkNavStateHoldUntil: G.time + 0.35 };
+    const move = new run.THREE.Vector3(0, 0, 1);
+    const travel = () => {
+      a.groundTeam = 1;
+      a.grounded = true;
+      brain.t = G.time;
+      const result = applyRankedNavMovementPaint(brain, 1 / 60, move, { x: 0, y: 0, z: 19 },
+        { action: 'ride', pos: [0, 0, 19] }, { mode: 'tower' }, {}, G, { horizontal: 19, weaponRange: 26 });
+      assert.ok(result.handled);
+      run.tick(a);
+    };
+    G.paint.regionStats = () => ({ own: 1, enemy: 0, empty: 0, n: 12 });
+    for (let i = 0; i < 100; i++) travel();
+    assert.equal(state.rounds, 4);
+    assert.equal(state.pressed, held);
+    assert.equal(G.projectiles.list.length, before);
+    G.paint.regionStats = () => ({ own: 0, enemy: 0, empty: 1, n: 12 });
+    for (let i = 0; i < 12; i++) travel();
+    assert.equal(state.rounds, 3);
+    assert.equal(G.projectiles.list.length, before + 1);
+  }
 });

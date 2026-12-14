@@ -585,6 +585,9 @@ test('R1 regression: Rainmaker enemyWinningBarrier evacuates bots inside blast r
   const rOutsideCharger = resolveRankedTeamGoal(makeBrain(team0[3]), null, engine, frame, G);
   assert.equal(rInsideCharger.duelMaxDist, 0, 'charger inside 7m blast radius must evacuate');
   assert.equal(rInsideCharger.suppressAdvanceDuel, false);
+  assert.equal(rInsideCharger.goal._tacticalEvacuate, true);
+  assert.equal(rInsideRoller.goal._tacticalEvacuate, true);
+  assert.equal(rOutsideCharger.goal._tacticalEvacuate, undefined);
   assert.equal(rInsideRoller.duelMaxDist, 0, 'roller inside 7m blast radius must evacuate');
   assert.equal(rOutsideCharger.goal.action, 'barrier', 'charger safely outside 8.2m can keep shooting barrier');
 });
@@ -1336,4 +1339,27 @@ test('ext10 2728: findForwardNode honors a minimum distance from the center', ()
   assert.deepEqual(picked, [11, 0, 0]);
   const ncNone = getNavCache({ nodes: [{ id: 0, x: 6.5, y: 0, z: 0 }], validIds: [0] });
   assert.equal(ncNone.findForwardNode([0, 0, 0], [10, 0, 0], 8.2, null, 7.0), null, 'no qualifying node -> null, not a blast-radius node');
+});
+
+test('tactical high-ground buckets and direct snaps exclude a one-way sink', () => {
+  const nodes = [
+    {id:0,x:0,y:0,z:0,nb:[{to:1,cost:1,type:'walk'}]},
+    {id:1,x:6,y:0,z:0,nb:[{to:0,cost:1,type:'walk'},{to:2,cost:1,type:'drop'}]},
+    {id:2,x:6,y:3,z:0,nb:[]},
+  ];
+  // The highest/nearest sample is not a sustainable tactical position.
+  const cache = getNavCache({nodes, validIds:[0,1,2], nearest:()=>2});
+  assert.deepEqual(cache.findHighGround([0,0,0],4,10),[6,0,0]);
+  assert.deepEqual(cache.nearestPlayable([6,3,0]),[6,0,0]);
+  assert.deepEqual(nodes.map(n=>n.nb.length),[1,2,0],'read-only graph build');
+});
+
+test('last surviving bot of an actual ranked squad retains a tactical goal', () => {
+ const {allies,brains,engine,frame,G}=makeRankedSetup('zones');
+ const goal={pos:[0,0,0],action:'paint'};
+ assert.ok(resolveRankedTeamGoal(brains[0],goal,engine,frame,G));
+ for (const a of allies.slice(1)) a.alive=false;
+ const result=resolveRankedTeamGoal(brains[0],goal,engine,frame,G);
+ assert.ok(result?.goal,'loss of three teammates does not disable team tactics');
+ assert.notEqual(brains[0]._rankedRole,undefined);
 });

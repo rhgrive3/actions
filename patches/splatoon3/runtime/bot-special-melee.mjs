@@ -1,4 +1,4 @@
-import { captureNav, followNav, strafe, noteSighting, recentSighting, registerBotSpecialReset } from './bot-special-movement.mjs';
+import { captureNav, followNav, strafe, noteSighting, recentSighting, registerBotSpecialReset, skipsSpecialGrates, turfSpecialPaintPoint, clearTurfSpecialPoint, rememberTurfSpecialPoint, committedTurfSpecialPoint } from './bot-special-movement.mjs';
 import { KRAKEN_MOVEMENT, reefsliderRawSpeed } from './all-specials.mjs';
 
 // INKWAVE AI heuristics in world units. These decision ranges are not retail
@@ -36,12 +36,23 @@ registerBotSpecialReset(actor => { if (actor) _rushCache.delete(actor); });
 function safeRush(ctx, direction, length, stepSize = 0.6, halfWidth = .65) {
   if (!finiteDir(direction) || !Number.isFinite(length) || length <= 0) return false;
   const magnitude = Math.hypot(direction.x, direction.z);
-  if (!Number.isFinite(magnitude) || magnitude < .5 || !ctx.actor.grounded || ctx.actor.climbing) return false;
+  if (!Number.isFinite(magnitude) || magnitude < .5 || ctx.actor.climbing) return false;
+  if (!ctx.actor.grounded) {
+    // During a committed Reefslider dash, descending a step can briefly
+    // break contact. Recheck the floor under the rider AND the full rail,
+    // never reuse a grounded verdict or relax admission for a new rush.
+    if (ctx.special !== 'reefslider' || ctx.actor._s3AllSpecialState?.phase !== 'dash') return false;
+    const p = ctx.actor.pos;
+    const y = ctx.world?.level?.groundHeight?.(p.x, p.z, p.y + .1);
+    if (!Number.isFinite(y) || y < -1.45 || y < p.y - .55) return false;
+    return ctx.safePath(rushPoint(ctx, direction, length / magnitude), Infinity, halfWidth, stepSize);
+  }
   const ux = direction.x / magnitude, uz = direction.z / magnitude;
   const now = ctx.world?.time ?? ctx.world?.match?.time;
   const ap = ctx.actor.pos;
+  const skipGrates = skipsSpecialGrates(ctx);
   let rc = _rushCache.get(ctx.actor);
-  if (rc && Number.isFinite(now) && now >= rc.t && now - rc.t < 0.08 &&
+  if (rc && rc.skipGrates === skipGrates && Number.isFinite(now) && now >= rc.t && now - rc.t < 0.08 &&
       rc.level === ctx.world?.level && rc.physics === ctx.world?.physics &&
       rc.len === length && rc.hw === halfWidth && rc.step === stepSize &&
       (ap.x - rc.ax) ** 2 + (ap.z - rc.az) ** 2 <= 0.0625 && Math.abs(ap.y - rc.ay) <= 0.2 &&
@@ -52,7 +63,7 @@ function safeRush(ctx, direction, length, stepSize = 0.6, halfWidth = .65) {
   const ok = ctx.safePath(end, Infinity, halfWidth, stepSize);
   if (Number.isFinite(now)) {
     if (!rc) { rc = {}; _rushCache.set(ctx.actor, rc); }
-    rc.t = now; rc.level = ctx.world?.level; rc.physics = ctx.world?.physics;
+    rc.t = now; rc.level = ctx.world?.level; rc.physics = ctx.world?.physics; rc.skipGrates = skipGrates;
     rc.len = length; rc.hw = halfWidth; rc.step = stepSize;
     rc.ax = ap.x; rc.ay = ap.y; rc.az = ap.z; rc.ux = ux; rc.uz = uz; rc.ok = ok;
   }
@@ -228,7 +239,7 @@ function aimStampThrow(ctx, state) {
   ctx.aimAt(point);
   return valid && ctx.isAimed(.065);
 }
-function stamp(ctx) {
+function stamp(ctx, turfHint) {
   const { actor, intent, memory } = ctx;
   const st = actor._s3AllSpecialState;
   const target = seen(ctx) && Math.abs(ctx.height) <= 3;
@@ -237,6 +248,10 @@ function stamp(ctx) {
     // the target on foot, not at throwing range (the bot then only threw).
     if (target && ctx.distance <= 11 && Math.abs(ctx.height) <= 1.2 && actor.grounded &&
         actor.specialReady?.() && aimEnemy(ctx, .2) && safeRush(ctx, facing(ctx), Math.min(ctx.distance, 2.5))) activate(ctx);
+    else if(turfHint&&!target&&actor.specialReady?.()&&!ctx.brain?._nearWater?.(actor,1.5)) {
+      const point=turfSpecialPaintPoint(ctx,3,5,12,4);
+      if(point){ctx.aimAt(point,{height:1.1});if(ctx.isAimed(.2)&&safeRush(ctx,facing(ctx),5))activate(ctx);}
+    }
     return;
   }
   stop(ctx);
@@ -262,7 +277,7 @@ function stamp(ctx) {
     }
     // Keep stamping forward on the way back to the fight instead of
     // standing still with the hammer raised.
-    if (roam(ctx)) intent.fire = true;
+    if (roam(ctx) && !ctx.brain?._nearWater?.(actor, 1.5)) intent.fire = true;
     return;
   }
   const throwRange = ctx.distance >= 3 && ctx.distance <= 24 && Math.abs(ctx.height) <= 3;
@@ -307,7 +322,7 @@ function stamp(ctx) {
     return;
   }
   if (!aimed) {
-    if (st.stampHolding && !shouldThrow) intent.fire = true;
+    if (st.stampHolding && !shouldThrow && !ctx.brain?._nearWater?.(actor, 1.5)) intent.fire = true;
     if (!ctx.moveToward(ctx.enemy.pos, .8) && !strafe(ctx, ctx.enemy.pos, .8)) roam(ctx, .8);
     return;
   }
@@ -332,11 +347,17 @@ function reefBrakeDistance(raw) {
   for (let i = 0; i < 16 && raw > 0; i++) { raw = reefsliderRawSpeed(raw, true); distance += raw; }
   return distance;
 }
-function reef(ctx) {
+function reef(ctx, turfHint) {
   const { actor, intent } = ctx;
   const st = actor._s3AllSpecialState;
   const target = seen(ctx) && Math.abs(ctx.height) <= 2;
   if (!ctx.state) {
+    clearTurfSpecialPoint(actor);
+    if (!target && turfHint && actor.specialReady?.() && !ctx.brain?._nearWater?.(actor,1.5)) {
+      const point=turfSpecialPaintPoint(ctx,3,6,16,5);
+      if(point){ctx.aimAt(point,{height:1.1});if(ctx.isAimed(.1)&&safeRush(ctx,facing(ctx),16,.6,.85)){rememberTurfSpecialPoint(ctx,point);activate(ctx);}}
+      return;
+    }
     if (!target || ctx.distance < 4.5 || ctx.distance > 22 || !actor.grounded || !actor.specialReady?.()) return;
     if (!aimEnemy(ctx, .1)) return;
     if (safeRush(ctx, facing(ctx), Math.max(12.5, Math.min(16, ctx.distance + 1)), 0.6, 0.85)) activate(ctx);
@@ -353,18 +374,23 @@ function reef(ctx) {
   if (st.phase !== 'dash' || !Number.isFinite(st.dashT) || st.dashT + EPS < 15 / 60) return;
   if (!finiteDir(st.direction)) { intent.fire = true; return; }
   const brake = reefBrakeDistance(Number.isFinite(st.reefSpeedRaw) ? st.reefSpeedRaw : 0);
-  const dx = target ? ctx.enemy.pos.x - actor.pos.x : 0;
-  const dz = target ? ctx.enemy.pos.z - actor.pos.z : 0;
+  const goal = committedTurfSpecialPoint(ctx) || (target ? ctx.enemy.pos : null);
+  const dx = goal ? goal.x - actor.pos.x : 0;
+  const dz = goal ? goal.z - actor.pos.z : 0;
   const ahead = dx * st.direction.x + dz * st.direction.z;
   const across = Math.abs(dx * st.direction.z - dz * st.direction.x);
   // Release was false throughout startup, so this is a real fire-down edge.
   // Stop early when the target is lost, passed, leaving the rail, or the
   // remaining braking route approaches an edge/wall. Native 15F gate applies.
-  if (!target || across > 7 || ahead <= brake + 4 || ctx.brain?._nearWater?.(actor, 2.0) || !safeRush(ctx, st.direction, brake + 3.5, 0.6)) intent.fire = true;
+  if (!goal || across > 7 || ahead <= brake + 4 || ctx.brain?._nearWater?.(actor, 2.0) || !safeRush(ctx, st.direction, brake + 3.5, 0.6)) intent.fire = true;
 }
-function splashdown(ctx) {
+function splashdown(ctx, turfHint) {
   if (ctx.state) { stop(ctx); return; }
   const legacy = ctx.special === 'slam';
+  if (!legacy && turfHint && !seen(ctx) && ctx.actor.specialReady?.() &&
+      !ctx.brain?._nearWater?.(ctx.actor,1.5) && turfSpecialPaintPoint(ctx,2,0,0,5,true)) {
+    activate(ctx); return;
+  }
   const maxDist = legacy ? 4.5 : 7.5;
   if (!seen(ctx) || ctx.distance > maxDist || Math.abs(ctx.height) > (legacy ? 2 : 3)) return;
   if (!ctx.actor.grounded || !ctx.actor.specialReady?.()) return;
@@ -377,15 +403,15 @@ function splashdown(ctx) {
   }
   if (aimEnemy(ctx, .16)) activate(ctx);
 }
-export function driveMeleeSpecial(ctx) {
+export function driveMeleeSpecial(ctx, turfHint = false) {
   if (!IDS.has(ctx.special)) return false;
   ctx.memory.meleeHop = Math.max(0, (Number.isFinite(ctx.memory.meleeHop) ? ctx.memory.meleeHop : 0) - ctx.dt);
   captureNav(ctx);
   if (ctx.state) quiet(ctx);
   noteSighting(ctx);
   if (ctx.special === 'krakenRoyale') kraken(ctx);
-  else if (ctx.special === 'ultraStamp') stamp(ctx);
-  else if (ctx.special === 'reefslider') reef(ctx);
-  else splashdown(ctx);
+  else if (ctx.special === 'ultraStamp') stamp(ctx,turfHint);
+  else if (ctx.special === 'reefslider') reef(ctx,turfHint);
+  else splashdown(ctx,turfHint);
   return true;
 }

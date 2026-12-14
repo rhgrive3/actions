@@ -351,3 +351,36 @@ test('support aimCache invalidates on velocity change and guards NaN dt/yaw inpu
   assert.ok(Number.isFinite(nanCtx.wantPitch), 'wantPitch stays finite');
   assert.ok(Number.isFinite(memory.aimCache.wantPitch), 'cached wantPitch stays finite');
 });
+
+test('support replans against a recent visible point, never a hidden live actor or stale life', async () => {
+  const f = await setup('superChump');
+  const { G, a, brain, enemy } = f;
+  // Inspect the planned point before activation. The objective is east, the
+  // observation north. Every step is a fresh plan rather than a cached aim.
+  a.special = 0;
+  brain.target = null; brain.goal = 0; brain.mode = 'paint';
+  G.nav.nodes[0] = { x: 18, y: 0, z: 0 };
+  const hidden = new Proxy({}, { get(_, key) { throw Error('hidden target read: ' + String(key)); } });
+  function plan(special, time, visible) {
+    G.time = time;
+    const memory = {};
+    f.driveSupportSpecial({
+      actor: a, world: G, brain, state: null, intent: a.intent, move: a.intent.move,
+      memory, special, dt: 1 / 60, distance: visible ? 20 : Infinity, height: 0,
+      enemy: visible ? enemy : hidden, visible,
+    });
+    return memory.point;
+  }
+  for (const special of ['storm', 'superChump', 'tripleInkstrike', 'splattercolorScreen']) {
+    a.netLife = (a.netLife || 0) + 1;
+    assert.ok(plan(special, 1, false).x > 0);
+    enemy.pos.set(0, 0, 20);
+    assert.ok(plan(special, 2, true).z > 0);
+    enemy.pos.set(0, 0, -20);
+    assert.ok(plan(special, 2.5, false).z > 0, special + ' remembers the visible point, not a live reference');
+    assert.ok(plan(special, 5.1, false).x > 0, 'expired: back to objective');
+    plan(special, 6, true);
+    a.netLife++;
+    assert.ok(plan(special, 6.1, false).x > 0, 'new life forgets old target');
+  }
+});

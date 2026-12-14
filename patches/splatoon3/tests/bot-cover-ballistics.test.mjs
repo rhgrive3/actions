@@ -325,3 +325,22 @@ test('short weapon cannot enter long-range anchor mode using matchmaking range',
   assert.ok(long.maxDist>12);
   assert.equal(long.anchorHoldOnly,true);
 });
+
+test('airburst cover probes project the admitted pitch without extending diagonal range', () => {
+  const actor = { pos: { x: 0, y: 5, z: 0 } };
+  const profile = { isLobCapable: true, ballisticKind: 'airburst', effectiveRange: 10, blastRadius: 2, muzzleY: 1 };
+  const target = pitch => ({ x: 6, y: 6 + 10 * Math.tan(pitch) - 1.2, z: 8 });
+  for (const pitch of [-.4, 0, .4]) {
+    const probes = [];
+    const G = { physics: { los: (_a, b) => { probes.push({ ...b }); return true; } } };
+    const result = evaluateLobClearance(G, actor, target(pitch), profile, {}, 0, 0);
+    assert.equal(result.canLob, true);
+    const p = probes[0];
+    assert.ok(Math.abs(Math.hypot(p.x, p.y - 6, p.z) - 10) < 1e-8);
+    assert.ok(Math.abs(Math.atan2(p.y - 6, Math.hypot(p.x, p.z)) - result.lobPitch) < 1e-8);
+    G.physics.los = () => false;
+    assert.equal(evaluateLobClearance(G, actor, target(pitch), profile, {}, 0, 0).canLob, false);
+  }
+  assert.equal(evaluateLobClearance({}, actor, target(.65), profile, {}, 0, 0).canLob, false,
+    'an elevated target outside the splash radius cannot be reached via phantom horizontal travel');
+});

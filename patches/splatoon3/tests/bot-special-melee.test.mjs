@@ -223,3 +223,40 @@ test('Reefslider guards missing/NaN direction and non-finite dashT without crash
   assert.doesNotThrow(() => t.f.driveMeleeSpecial(ctxNanDir));
   assert.equal(t.a.intent.fire, true, 'non-finite dash direction fails closed by braking');
 });
+
+test('Reefslider rides out one airborne step on supported ground, not cliffs', async () => {
+  const t = await setup('reefslider', 18);
+  const { a, f, brain } = t;
+  t.step();
+  const st = a._s3AllSpecialState;
+  assert.ok(st);
+  Object.assign(st, { phase: 'dash', dashT: 20/60, reefSpeedRaw: .35 });
+  st.direction.set(0, 0, 1);
+  a.specialActive.phase = 'dash';
+  a.pos.y = .15;
+  a.grounded = false;
+  a.vel.y = -.3;
+  t.step();
+  assert.equal(a.intent.fire, false, 'a small descent must not issue a brake edge');
+  assert.equal(st.phase, 'dash', 'native update must stay on the rail');
+  assert.ok(a.pos.z > 0);
+  const probe = () => {
+    const ctx = f.createBotSpecialContext(a, a.intent, 1/60, brain.target, { brain, world: f.G });
+    f.driveMeleeSpecial(ctx);
+    return a.intent.fire;
+  };
+  a.pos.y = .15;
+  a.grounded = false;
+  const height = f.G.level.groundHeight;
+  f.G.level.groundHeight = (_x, z) => z <= a.pos.z + .1 ? -Infinity : 0;
+  assert.equal(probe(), true, 'unsupported at the current position');
+  f.G.level.groundHeight = (_x, z) => z > a.pos.z + 1 ? -Infinity : 0;
+  assert.equal(probe(), true, 'unsupported ahead despite a safe previous frame');
+  f.G.level.groundHeight = height;
+  a.pos.y = 1;
+  assert.equal(probe(), true, 'substantial drop');
+  a.pos.y = .15;
+  assert.equal(probe(), false, 'clear rail restored');
+  brain.target = null;
+  assert.equal(probe(), true, 'loss of sight still brakes');
+});

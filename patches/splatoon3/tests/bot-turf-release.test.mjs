@@ -1,0 +1,113 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { fixture } from './source-fixture.mjs';
+import { adaptBuildSource } from '../../../scripts/inkwave-source-composition.mjs';
+
+// Keep the production paint decision, travel fallback, Actor and WeaponRunner.
+// Freeze navigation and paint samples to reproduce a long route over own ink.
+const f = await fixture({
+  fullRuntime: true, productionComposition: true, adaptRuntime: adaptBuildSource,
+  realProjectiles: true, vmMathRandom: () => 0.5,
+  extraExports: "export { BotBrain } from './inkwave-public/src/game/bots.js';",
+});
+const { G } = f;
+G.match.mode = 'turf';
+G.match.time = 150;
+G.nav = { nodes: [] };
+
+function lane(id, hz) {
+  const a = f.make(id);
+  G.actors = [a];
+  G.projectiles._s3SupportCoolers = [];
+  G.time = 0;
+  a.isBot = true;
+  a.groundTeam = 1;
+  a.kidT = 5;
+  a.invuln = 0;
+  const b = a.bot = new f.BotBrain(a, 'normal');
+  b._pathRemaining = () => 18;
+  b._pickPaintGoal = () => {};
+  b._steer = () => new f.THREE.Vector3(0, 0, 1);
+  b._nearWater = () => false;
+  b._edgeGuard = () => {};
+  let own = 0;
+  G.paint.regionStats = (_x, _y, _z, _r, _t, out = {}) =>
+    Object.assign(out, { n: 20, own, empty: 1 - own, enemy: 0 });
+  function tick() {
+    G.time += 1 / hz;
+    a.groundTeam = 1;
+    b.update(1 / hz);
+    a.update(1 / hz);
+  }
+  return { a, b, wr: a.weaponRunner, tick, endPaint: () => { own = 1; } };
+}
+
+const spinners = ['splatling', 's3-spinner-downpour', 's3-spinner-quick',
+  's3-spinner-serein', 's3-spinner-hyper', 's3-spinner-hypershort'];
+const triples = ['s3-shooter-triplequick', 's3-shooter-triplemiddle'];
+for (const hz of [30, 60, 120]) {
+  for (const id of spinners) test(`${id} ${hz} Hz: paid spin becomes a stream, not a swim or a drink request`, () => {
+    const { a, b, wr, tick } = lane(id, hz);
+    for (let i = 0; i < 4 * hz; i++) {
+      const charging = wr.charging;
+      tick();
+      if (!charging || wr.charging) continue;
+      assert.equal(a.intent.fire, false);
+      assert.equal(a.intent.squid, false);
+      assert.equal(a.form, 'kid');
+      assert.ok(wr.streaming, 'first release entered a real stream');
+      tick();
+      assert.equal(b._coolerPickupPending, false);
+      assert.equal(a.intent.squid, false);
+      assert.ok(wr.streaming);
+      G.projectiles._s3SupportCoolers = [{ team: a.team, pos: a.pos.clone(), expires: G.time + 1 }];
+      tick();
+      assert.equal(b._coolerPickupPending, true, 'a live drink is still recognized');
+      return;
+    }
+    assert.fail('no release');
+  });
+  for (const id of triples) test(`${id} ${hz} Hz: one trigger per burst, swim permitted after painting`, () => {
+    const { a, b, wr, tick, endPaint } = lane(id, hz);
+    let presses = 0, shots = 0;
+    for (let i = 0; i < 2 * hz && shots < 6; i++) {
+      const ink = a.ink;
+      const committed = (wr.catalogState?.burst || 0) > 0;
+      tick();
+      if (a.intent.fire) presses++;
+      if (a.ink < ink) shots++;
+      if (committed || a.intent.fire || wr.catalogState?.burst > 0) {
+        assert.equal(a.intent.squid, false, 'no transit pulse within a committed burst');
+        assert.equal(a.form, 'kid');
+      }
+    }
+    assert.equal(presses, 2);
+    assert.equal(shots, 6);
+    endPaint();
+    for (let i = 0; i < hz && !a.intent.squid; i++) tick();
+    assert.equal(b._turfHoldKid, false);
+    assert.equal(a.intent.squid, true);
+  });
+}
+
+for (const id of triples) test(`${id}: finish the active burst when the lane fills, then dive during cooldown`, () => {
+  const { a, b, wr, tick, endPaint } = lane(id, 60);
+  tick();
+  assert.equal(wr.catalogState.burst, 2);
+  endPaint();
+  const interval = a.weapon.catalogRecord.parameters.WeaponParam.RepeatFrame;
+  const ticks = [0];
+  for (let i = 1; i <= interval * 2; i++) {
+    const ink = a.ink;
+    tick();
+    assert.equal(a.intent.fire, false);
+    assert.equal(a.form, 'kid');
+    if (a.ink < ink) ticks.push(i);
+  }
+  assert.deepEqual(ticks, [0, interval, 2 * interval]);
+  assert.equal(wr.catalogState.burst, 0);
+  assert.equal(b._turfPaintNeedPaint, false);
+  tick();
+  assert.ok(wr.cooldown > 0);
+  assert.equal(a.intent.squid, true);
+});
