@@ -7,6 +7,9 @@ import {
   computeStringerCombatCharge,
   computeStringerArcPitch,
   stringerMicroNoise,
+  triStringerDirectLane,
+  triStringerLaneCharge,
+  triStringerLaneWatchWanted,
 } from '../runtime/bot-ai-stringer.mjs';
 import { botWeaponPaintProfile } from '../runtime/bot-turf-paint.mjs';
 
@@ -1113,4 +1116,46 @@ test('HT-10: stringer vertical jump ignores hidden live enemy form', () => {
   };
   assert.equal(jumpWithLiveForm('squid'), true, 'hidden live squid form must not suppress the vertical jump');
   assert.equal(jumpWithLiveForm('kid'), true, 'control: hidden live kid form keeps the vertical jump');
+});
+
+
+test('Tri-Stringer lane policy keeps visible long-range draw and cannot use hidden targets', () => {
+  const actor = {weapon:makeTriStringerWeapon(),pos:{x:0,y:0,z:0},hp:100,lastDamage:1};
+  const snap = {visible:true,muzzleClear:true,pos:{x:0,y:0,z:16}};
+  const brain = {_perception:snap};
+  assert.equal(triStringerLaneCharge(brain,actor,16,0.7),1);
+  assert.equal(triStringerLaneCharge(brain,actor,11,0.56),0.85);
+  assert.equal(triStringerLaneCharge(brain,actor,8,0.442),0.125);
+  assert.equal(triStringerLaneCharge(brain,actor,8.51,0.442),0.442);
+  actor.hp=40; assert.equal(triStringerLaneCharge(brain,actor,11,0.56),0.56);
+  actor.hp=100; snap.visible=false; assert.equal(triStringerLaneCharge(brain,actor,16,0.7),0.7);
+  snap.visible=true; snap.muzzleClear=false; assert.equal(triStringerDirectLane(brain,actor,16),false);
+  snap.muzzleClear=true; snap.pos.y=2; assert.equal(triStringerDirectLane(brain,actor,16),false);
+  snap.pos.y=0; actor.weapon=makeLactWeapon(); assert.equal(triStringerLaneCharge(brain,actor,16,0.7),0.7);
+});
+
+
+test('Tri-Stringer holds only a bounded remembered lane and cannot use hidden live coordinates', () => {
+  const actor={weapon:makeTriStringerWeapon(),hp:100,groundTeam:1,weaponRunner:{charging:true}};
+  const target=new Proxy({}, {get(){throw Error('hidden live target read')}});
+  const brain={target,hasLastSeen:true,lostTimer:0.3,_perception:{visible:false,pos:{x:0,y:0,z:12}}};
+  const ctx={enemyVisible:false,dist:12,inkFrac:0.7};
+  assert.ok(triStringerLaneWatchWanted(brain,actor,ctx));
+  brain.lostTimer=1.51;assert.ok(!triStringerLaneWatchWanted(brain,actor,ctx));
+  brain.lostTimer=0.3;actor.groundTeam=2;assert.ok(!triStringerLaneWatchWanted(brain,actor,ctx));
+  actor.groundTeam=1;ctx.inkFrac=0.1;assert.ok(!triStringerLaneWatchWanted(brain,actor,ctx));
+  ctx.inkFrac=0.7;ctx.enemyVisible=true;assert.ok(triStringerLaneWatchWanted(brain,actor,ctx));
+  brain._perception.visible=true;assert.ok(!triStringerLaneWatchWanted(brain,actor,ctx));
+});
+
+
+test('Tri lane watch takes priority on first missed perception despite legacy visible timer', () => {
+  const actor={id:23,weapon:makeTriStringerWeapon(),hp:100,groundTeam:1,grounded:true,pos:{x:0,y:0,z:0},intent:{fire:false,squid:false},weaponRunner:{charging:true,charge:1,cooldown:0}};
+  const brain={target:new Proxy({}, {get(){throw Error('hidden live target read');}}),hasLastSeen:true,lostTimer:0.2,seeTimer:1,react:0,_perception:{visible:false,pos:{x:0,y:0,z:14}}};
+  const ctx={enemyVisible:true,dist:14,range:25,dx:0,dz:14,inkFrac:0.8,aimed:true,off:0,wantYaw:0,wantPitch:0};
+  applyStringerCombat(brain,{},actor,1/60,makeMove(),ctx);
+  assert.equal(actor.intent.fire,true,'retain full draw on first missed sighting');
+  brain.target={form:'kid',vel:{x:0,z:0}};brain.seeTimer=1.2;brain.lostTimer=0;brain._perception.visible=true;brain._perception.muzzleClear=true;
+  applyStringerCombat(brain,{},actor,1/60,makeMove(),ctx);
+  assert.equal(actor.intent.fire,false,'resume normal release on reacquisition');
 });

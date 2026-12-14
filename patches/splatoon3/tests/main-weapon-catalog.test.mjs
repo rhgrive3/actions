@@ -472,3 +472,25 @@ test('live catalogue projectile delivers its exact attack row at the actor armor
   for(let i=0;i<20;i++)if(f.G.projectiles._step(p,1/60))break;
   assert.deepEqual(causes,['ChargerFull_Long']);assert.equal(a._s3AllSpecialDamageCause,undefined);
 });
+
+
+// Real catalog projectiles, fixed targets, no Bot, no geometry obstructions.
+test('Tri-Stringer full draw reaches a stationary target at 16 and 22 source units',async()=>{
+  const f=await setup();
+  for(const [distance,pitch] of [[8,0],[16,0],[22,0.035]]) {
+    f.G.projectiles.clear();f.G.actors.length=0;
+    const a=f.make('s3-stringer-normal');a.form='kid';a.ink=100;a.pos.set(0,0,0);
+    a.character.root.position.copy(a.pos);a.aimYaw=0;a.aimPitch=pitch;
+    a.aimDir.set(0,Math.sin(pitch),Math.cos(pitch));
+    a.aimPoint.copy(a.aimDir).multiplyScalar(100);a.aimPoint.y+=1.05;
+    const enemy=f.make('shooter');enemy.team=1;enemy.form='kid';enemy.invuln=0;enemy.pos.set(0,0,distance);
+    a.intent.fire=true;f.tick(a,72);a.intent.fire=false;f.tick(a);
+    const arrows=f.G.projectiles.list.filter(p=>p.wid==='s3-stringer-normal');
+    assert.equal(arrows.length,3);assert.ok(arrows.every(p=>p.damage===35&&p.catalog.descriptor.charge===1));
+    const hits=[];f.G.projectiles.applyHit=(owner,victim,damage)=>{if(owner===a&&victim===enemy)hits.push(damage);};
+    for(const p of arrows)for(let t=0;t<40;t++)if(f.G.projectiles._step(p,1/60))break;
+    console.log('Tri-Stringer fixed-target',distance,'pitch',pitch,'hits',hits.length,'damage',hits.reduce((a,b)=>a+b,0));
+    assert.equal(hits.length,3,'all three converged arrows must hit at '+distance);
+    assert.equal(hits.reduce((sum,dmg)=>sum+dmg,0),105);
+  }
+});

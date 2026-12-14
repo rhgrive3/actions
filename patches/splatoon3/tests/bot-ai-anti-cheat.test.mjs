@@ -414,6 +414,7 @@ test('Anti-cheat & V1: per-weapon _perceive() vision enforces LOS, swim stealth,
     ['charger', 28.5],
     ['s3-spinner-hyper', 28.5],
     ['s3-charger-light', 23.5],
+    ['s3-stringer-normal', 30.5],
   ];
   // m5 L-1 (m9-r1fix): the expectation table must cover EVERY _wAw branch in
   // _perceive(). Parse the composed source so adding a weapon branch without
@@ -465,7 +466,8 @@ test('Anti-cheat & V1: per-weapon _perceive() vision enforces LOS, swim stealth,
     assert.equal(dropped.target, null, `${id} drops target beyond aw + 6 of last sighting`);
   }
 
-  // 2. Non-target isolation: ALL shooters, dualies, and ALL 22 UNTOUCHED_PARITY_WEAPON_IDS stay strictly at 21m with 0 extra LOS calls
+  // 2. Non-target isolation: shooters, dualies and turf-parity weapons without
+  // an explicit combat awareness policy remain at 21m with 0 extra LOS calls.
   const untouched = new Set(UNTOUCHED_PARITY_WEAPON_IDS);
   const nonTargetIds = new Set(UNTOUCHED_PARITY_WEAPON_IDS);
   for (const r of MAIN_WEAPON_CATALOG.records) {
@@ -474,6 +476,7 @@ test('Anti-cheat & V1: per-weapon _perceive() vision enforces LOS, swim stealth,
     }
   }
   for (const id of nonTargetIds) {
+    if (codeAw.has(id)) continue; // Explicit targets are exhaustively checked above.
     const weapon = deepFreeze({ id });
     const at2101 = runPerceive({ weapon, diffObj: DIFFICULTY.normal, enemyDist: 21.01 });
     assert.equal(at2101.target, null, `Non-target ${id} must remain strictly at 21m awareness`);
