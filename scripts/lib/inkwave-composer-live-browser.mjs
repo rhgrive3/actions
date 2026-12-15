@@ -48,7 +48,8 @@ export async function runComposerLive(prefix) {
         post.render();const first=image(),target=post.composer.renderTarget1;
         post.render();const repeat=image();
         const diff=difference(baseline,first),repeatDiff=difference(first,repeat),referenceDiff=difference(baseline,baselineRepeat);
-        const type=target.texture.type,correctType=type===(expectedHdr?THREE.HalfFloatType:THREE.UnsignedInt101111Type);
+        const expectedType=post._composerPostTargetSrgb8?THREE.UnsignedByteType:(expectedHdr?THREE.HalfFloatType:THREE.UnsignedInt101111Type);
+        const type=target.texture.type,correctType=type===expectedType&&!!post._composerPostTargetSrgb8===!!post._composerWantPostTargetSrgb8;
         const stableTarget=post.composer.renderTarget1===target;
         const preservedPasses=post.composer===composerBefore&&passesBefore.length===post.composer.passes.length&&passesBefore.every((p,i)=>p===post.composer.passes[i]);
         const preservedSceneTarget=sceneTargetBefore===null||sceneTargetBefore===post.composer.renderTarget2;
