@@ -178,12 +178,71 @@ export function adaptBobUpperCuff(rel,code,once) {
         }
       }
 `+skin,'Bob ear sweep');
-    code=once(code,skin+"\n        wrapU: true, poles: { end },", '      const skin = gridGeo(rows.map(row=>row.map(bezelledNape)), {\n        wrapU: true, poles: { end: bezelledNape(end) },','Bob shared bevel cant');
+    code=once(code,skin+"\n        wrapU: true, poles: { end },", `      let shellRows=rows, shellLevels=levels;
+      if(earCuff) {
+        // Replace the faceted lower envelope with a single swept cuff.
+        // The first two rings carry the welded scalp tangent. Shape the
+        // free meridians independently on the ear and nape sides.
+        const n=origin.length;
+        end.y-=0.0025;
+        for(let k=3;k<rows.length;k++) {
+          const u=levels[k-1];
+          for(let j=0;j<n;j++) {
+            const phase = (side>0 ? TAU*j/n : Math.PI-TAU*j/n)+0.35;
+            const c=Math.cos(phase);
+            const front=sstep(-0.25,1,c);
+            const back=sstep(0.0,0.98,-c);
+            const p=rows[k][j];
+            const rise=sstep(0.31,0.76,u);
+            p.z+=front*(0.012*rise*(1-0.70*sstep(0.923,1,u)));
+            p.z-=back*(0.0225*sstep(0.265,0.625,u)*(1-sstep(0.701,0.917,u))+(0.0055+0.007*sstep(0.93,1,u))*sstep(0.82,0.93,u));
+            p.x+=side*back*(0.014*sstep(0.30,0.67,u)*(1-sstep(0.79,0.99,u)));
+            p.y-=front*(0.006*sstep(0.55,0.899,u));
+            p.y-=0.0025*sstep(0.935,1.0,u);
+            p.y-=back*0.005*sstep(0.36,0.76,u)*(1-sstep(0.80,0.936,u));
+            p.x+=side*0.005*sstep(-0.03,0.88,Math.sin(phase))*sstep(0.26,0.58,u)*(1-sstep(0.66,0.954,u));
+          }
+          const row=rows[k];
+          rows[k]=row.map((p,j)=>p.clone().multiplyScalar(0.8).addScaledVector(row[(j+n-1)%n],0.1).addScaledVector(row[(j+1)%n],0.1));
+        }
+        // Closed cubic spans share first derivatives at each station.
+        // Continue each rail through the bottom along its opposite partner.
+        const last=rows.length-1;
+        const smooth=(a,b,c)=>b.clone().multiplyScalar(0.75).addScaledVector(a,0.125).addScaledVector(c,0.125);
+        shellRows=rows.slice(0,3); shellLevels=levels.slice(0,2);
+        for(let k=3;k<=last;k++){
+          const top=rows[k-1], mid=rows[k], low=rows[k+1];
+          if(k===3 && D.lod==="game") {
+            shellRows.push(mid.map((p,j)=>{
+              const shoulder=top[j].clone().lerp(p,0.70);
+              const a=(side>0 ? TAU*j/n : Math.PI-TAU*j/n)+0.35;
+              shoulder.y+=0.004*sstep(0.10,0.90,-Math.cos(a));
+              return shoulder;
+            }));
+            shellLevels.push(lerp(levels[k-2],levels[k-1],0.70));
+          } else if(k>3) {
+            shellRows.push(mid.map((p,j)=>top[j].clone().lerp(p,0.5)));
+            shellLevels.push((levels[k-2]+levels[k-1])*0.5);
+          }
+          shellRows.push(levels[k-1]<0.48 ? mid : mid.map((p,j)=>smooth(top[j],p,low?low[j]:end)));
+          shellLevels.push(levels[k-1]);
+        }
+        shellRows.push(rows[last].map((p,j)=>{
+          const q=rows[last][(j+n/2)%n];
+          return end.clone().addScaledVector(p.clone().sub(q),0.15)
+            .addScaledVector(p.clone().add(q).addScaledVector(end,-2),0.125);
+        }));
+        shellLevels.push(1);
+      }
+      const skin = gridGeo(shellRows.map(row=>row.map(bezelledNape)), {
+        wrapU: true, poles: { end: bezelledNape(end) },`,'Bob continuous cuff');
+    code=once(code,"(row === 0 ? 0 : levels[row-1] ?? 1)","(row === 0 ? 0 : shellLevels[row-1] ?? 1)",'Bob cuff paint depth');
+    code=once(code,"row > levels.length ? 0.25","row > shellLevels.length ? 0.25",'Bob cuff phase');
     const join = '      // Coincident outer boundary vertices share normals with the shell.';
     code=once(code,join,`      // Relax only the free walls of the two exposed cuffs, in rest
       // space. The scalp weld and angular fringe retain their own normals.
       if (cheekCuff || earCuff) {
-        const n = origin.length, lo = 1, hi = levels.length;
+        const n = origin.length, lo = 1, hi = shellLevels.length;
         const buf = new Float32Array(N.array.length);
         for (let pass=0;pass<3;pass++) {
           buf.set(N.array);
