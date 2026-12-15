@@ -28,6 +28,8 @@ const roll = `          if (Math.abs(az)<1.4 && (u===1 || (u>0.82 && D.lod==="he
             vv.y-=0.008*sstep(0.48,0.80,u)*(1-sstep(0.80,1,u));
             vv.x = lerp(vv.x,dest.x-side*0.015,taper);
             vv.z = lerp(vv.z,dest.z+0.006,0.70*taper);
+            const sweep=sstep(0.70,0.85,u)*(1-sstep(0.935,1.00,u))*(1-sstep(1.240,1.255,origin[j].y));
+            vv.z-=sweep*0.007*sstep(0.003,0.035,0.127-vv.z);
           } else if (earCuff) {
             const drop = Math.max(0,-vv.z-0.070)*sstep(0.22,0.64,u);
             vv.x-=side*0.015*sstep(0.43,0.92,u);
@@ -111,7 +113,23 @@ export function adaptBobUpperCuff(rel,code,once) {
           if (earCuff) target.y+=0.005*sstep(0.07,0.13,-target.z)*sstep(0.34,0.49,u)*(1-sstep(0.50,0.78,u));
           if (cheekCuff) target.y += (origin[j].y-center.y)*(1-u)*(1-sstep(0.28,0.78,u));`, 'Bob cuff profile');
     const skin='      const skin = gridGeo(rows, {';
-    code=once(code,skin,`      // Relax just the freestanding mid-rings. Preserve both welded cap
+    code=once(code,skin,`      if (cheekCuff) {
+        // Even out the shoulder along the outer meridians. Blending the
+        // steep temple directly to the oval once doubled back on itself at
+        // the middle ring. Keep the welded root, inner seam and tip locked.
+        for (let j=1; j<steps; j++) {
+          const a=rows[2][j], b=rows[5][j];
+          const strength=0.88*(1-sstep(1.190,1.203,a.y));
+          if (!strength) continue;
+          for (let k=3; k<5; k++) {
+            const t=(levels[k-1]-levels[1])/(levels[4]-levels[1]);
+            nn.copy(a).lerp(b,t);
+            nn.x+=side*0.0035*(4*t*(1-t));
+            rows[k][j].lerp(nn,strength);
+          }
+        }
+      }
+      // Relax just the freestanding mid-rings. Preserve both welded cap
       // tangents, each return and the angular parting cut.
       if (earCuff) {
         for(let pass=0;pass<3;pass++) {
@@ -192,7 +210,7 @@ export function adaptBobUpperCuff(rel,code,once) {
                   // curved edge stays locked to the rest surface as it sways.
                   vec2 lobe = (vBindPos.zy-vec2(-0.068,1.147))*vec2(18.9,16.5);
                   float back=smoothstep(0.011,0.076,-vBindPos.z);
-                  float fade=smoothstep(0.56,1.38,dot(lobe,lobe))*back;
+                  float fade=smoothstep(0.56,1.38,dot(lobe,lobe))*back*smoothstep(0.04,0.63,depth);
                   vec3 nape=mix(tc*0.38,gel,0.45);
                   diffuseColor.rgb=mix(diffuseColor.rgb,nape,fade*0.95);
                   iwBobPlatedReturn*=1.0-fade;
