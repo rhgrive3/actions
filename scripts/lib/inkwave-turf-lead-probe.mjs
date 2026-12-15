@@ -8,7 +8,9 @@ export function inspectTurfLeadScene({name,pair,viewer}) {
   if (!local) throw Error('Turf viewer fixture lacks an alive teammate');
   g.match.local = G.local = local;
   g.match.actors.forEach(a => a.isLocal = a === local);
-  turfLeadProof.pair = team === 1 ? pair.slice().reverse() : pair;
+  const nextPair = team === 1 ? pair.slice().reverse() : pair;
+  turfLeadProof.pair = nextPair;
+  G.paint.coverage = () => nextPair;
   g._updateHud(0);
   g.R.render(); // frozen fixture: redraw after resize without a simulation tick
   const expected = name === 'ahead' ? [1,-1] : name === 'behind' ? [-1,1] : [0,0];
@@ -76,7 +78,7 @@ export async function probeTurfLead(page, evidence) {
     const boundaries = await page.evaluate(() => {
       const G = globalThis.s3ProbeG, g = G.game, state = g.match.state, wasRange = g.hud.el.classList.contains('iw-hud--range');
       try {
-        turfLeadProof.pair = [.6,.2]; g._updateHud(0);
+        turfLeadProof.pair = [.6,.2]; G.paint.coverage = () => turfLeadProof.pair; g._updateHud(0);
         g.hud.el.classList.add('iw-hud--range');
         if (getComputedStyle(g.hud.top).display !== 'none') throw Error('Range combat-bar suppression changed');
         if (!wasRange) g.hud.el.classList.remove('iw-hud--range');

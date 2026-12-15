@@ -174,6 +174,9 @@ export function validateCatalogReceipts(manifest, receipts) {
     // core module. The implementation and install edge are required above via
     // render.mjs and install.mjs.
     if (file.endsWith('/patches/splatoon3/runtime/death-camera.mjs')) continue;
+    // bot-charger-telemetry.mjs is a test/audit-only helper pinned at RUNTIME_DIR
+    // by bot-ai-anti-cheat.test.mjs, not imported by the production browser graph.
+    if (file.endsWith('/patches/splatoon3/runtime/bot-charger-telemetry.mjs')) continue;
     // Source-only worker input: exact regeneration and loaded generated output checked above.
     if (file===workerInput) continue;
     if (!receipts.some(r => r.file === file && r.sha256 === manifest.artifacts[file])) fail('missing-module installed graph ' + file);
