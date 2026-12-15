@@ -117,12 +117,12 @@ test('bare Bob: cheek meridians descend without a hard shoulder fold', async () 
       let count=0;
       for(let j=1; j<(upper.length-1)/2; j++){
         const a=upper[j], b=middle[j], d=lower[j];
-        if (p.getY(a)>1.203) continue; // lower cheek only, not the high temple
+        if (p.getY(a)>1.240) continue; // lower cheek only, not the high temple
         const channels=['getX','getY','getZ'];
         const u=channels.map(k=>p[k](b)-p[k](a)), v=channels.map(k=>p[k](d)-p[k](b));
         assert.ok(u[1]<0 && v[1]<0, lod+' cheek doubles back');
         const dot=u.reduce((s,x,k)=>s+x*v[k],0);
-        assert.ok(dot>0.80*Math.hypot(...u)*Math.hypot(...v),lod+' abrupt shoulder turn');
+        assert.ok(dot>0.97*Math.hypot(...u)*Math.hypot(...v),lod+' abrupt shoulder turn');
         count++;
       }
       assert.ok(count>=4, lod+' insufficient exposed cheek meridians');
