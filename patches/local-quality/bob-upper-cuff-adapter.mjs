@@ -23,6 +23,12 @@ const roll = `          if (Math.abs(az)<1.4 && (u===1 || (u>0.82 && D.lod==="he
             }
           }
           if (cheekCuff) {
+            // Roll the existing inner meridian forward. The cheek face
+            // stays coloured; only an oblique view reveals the lining.
+            const innerArc = side>0 ? (j<=steps ? j/steps : j/steps-2) : 1-j/steps;
+            const ridge = (1-sstep(0.030,0.224,Math.abs(innerArc+0.11)))*sstep(0.79,0.94,u)*(1-sstep(0.9,1,u));
+            vv.z+=0.009*ridge;
+            vv.x+=side*0.004*ridge;
             const taper = 0.40*sstep(0.67,1,u)**1.04;
             vv.y+=0.001*sstep(0.91,1,u);
             vv.y-=0.008*sstep(0.48,0.80,u)*(1-sstep(0.80,1,u));
@@ -234,8 +240,9 @@ export function adaptBobUpperCuff(rel,code,once) {
 `+finish,'Bob gel finish');
     return once(code,shade,shade+`
                 if (vGearCol.b<2.10 && vGearCol.r>3.47) {
-                  float lining=underside*(1.0-smoothstep(1.102,1.128,vBindPos.y));
-                  diffuseColor.rgb=mix(diffuseColor.rgb,mix(vec3(0.24,0.243,0.252),tc,0.012),0.82*lining);
+                  float fillet=smoothstep(0.075,0.118,vBindPos.z)*smoothstep(3.5,3.537,vGearCol.r)*(1.0-smoothstep(1.148,1.178,vBindPos.y));
+                  float lining=max(fillet,underside*(1.0-smoothstep(1.102,1.128,vBindPos.y)));
+                  diffuseColor.rgb=mix(diffuseColor.rgb,mix(vec3(0.32,0.305,0.303),tc,0.009),0.96*lining);
                   iwBobPlatedReturn=max(iwBobPlatedReturn,lining);
                 }`,'Bob inner cheek finish');
   }
