@@ -178,3 +178,47 @@ test('bare Bob: the rolled cheek lining moves a real inner surface, never the fr
     }
   }
 });
+
+test('bare Bob: the rear bevel keeps welded triangles outward at both close LODs', async () => {
+  const opts={sourceOnly:true,extraExports:"export {getHairStyle} from './src/game/character-geo.js';"};
+  const current=await sourceLoadedActorFixture(opts);
+  const unshaped=await sourceLoadedActorFixture({...opts,transform(rel,raw){
+    const source=adaptBuildSource(rel,raw);
+    if(rel!==path)return source;
+    const bevel='if(!blend) return p;', tuck='vv.x+=side*0.0125*tuck;';
+    for(const anchor of [bevel,tuck])assert.equal(source.split(anchor).length,2);
+    return source.replace(bevel,'return p;').replace(tuck,'vv.x+=0*tuck;');
+  }});
+  const at=(attr,i)=>new current.THREE.Vector3().fromBufferAttribute(attr,i);
+  const outward=(p,[a,b,c])=>at(p,b).sub(at(p,a)).cross(at(p,c).sub(at(p,a)));
+  for(const lod of ['hero','game']){
+    const st={hair:3,hat:0,brows:0};
+    const [a,b]=[current,unshaped].map(f=>f.getHairStyle(st,lod).geo);
+    assert.deepEqual(bytes(a.index),bytes(b.index));
+    assert.deepEqual(bytes(a.attributes.color),bytes(b.attributes.color));
+    const p=a.attributes.position,q=b.attributes.position;
+    const moved=new Set(),bevelPeak=[0,0],tuckPeak=[0,0];
+    for(let i=0;i<p.count;i++){
+      const d=at(p,i).sub(at(q,i));
+      if(!d.lengthSq())continue;
+      assert.ok(q.getZ(i)<0.006 && q.getY(i)<1.19 && d.y===0 && d.length()<0.012,'only the lower rear moves');
+      const side=Number(p.getX(i)>0);
+      bevelPeak[side]=Math.max(bevelPeak[side],d.z);
+      tuckPeak[side]=Math.max(tuckPeak[side],Math.abs(d.x));
+      moved.add(i);
+    }
+    assert.ok(bevelPeak.every(z=>z>=0.005) && tuckPeak.every(x=>x>=0.005),'both sides are bevelled and tucked');
+    let checked=0;
+    const ids=a.index.array;
+    for(let i=0;i<ids.length;i+=3){
+      const tri=ids.subarray(i,i+3);
+      if(!tri.some(v=>moved.has(v)))continue;
+      const n=outward(p,tri),o=outward(q,tri),oldArea=o.length();
+      if(oldArea<1e-9)continue;
+      assert.ok(n.length()>=0.30*oldArea,'the fairing does not collapse a triangle');
+      assert.ok(n.normalize().dot(o.normalize())>0.60,'the fairing does not fold a triangle');
+      checked++;
+    }
+    assert.ok(checked>300,lod+' checks the actual bevel and tuck surface');
+  }
+});
