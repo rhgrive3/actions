@@ -43,6 +43,10 @@ const roll = `          if (Math.abs(az)<1.4 && (u===1 || (u>0.82 && D.lod==="he
             vv.z-=(0.56+0.36*sstep(0.62,0.83,u))*drop;
             vv.y-=(0.21+0.38*sstep(0.62,0.83,u))*drop;
             vv.y-=0.013*gauss(vv.z+0.090,0.035)*sstep(0.53,0.91,u)-0.006*sstep(0.094,0.147,-vv.z)*sstep(0.44,0.69,u);
+            // Tuck the face-side lower ear return behind the cheek.
+            // Keep the outer purple lobe and the roots where they are.
+            const tuck=sstep(0.58,0.87,u)*(1-sstep(0.120,0.143,Math.abs(vv.x)))*(1-sstep(1.114,1.134,vv.y));
+            vv.x+=side*0.0125*tuck;
           } else {
             const curl=sstep(0.03,0.9,u);
             vv.z+=0.57*Math.max(0,-vv.z-0.152)*curl;
@@ -118,6 +122,16 @@ export function adaptBobUpperCuff(rel,code,once) {
           target.z -= earSweep;
           if (earCuff) target.y+=0.005*sstep(0.07,0.13,-target.z)*sstep(0.34,0.49,u)*(1-sstep(0.50,0.78,u));
           if (cheekCuff) target.y += (origin[j].y-center.y)*(1-u)*(1-sstep(0.28,0.78,u));`, 'Bob cuff profile');
+    const cap = 'const g = gridGeo(bobRows, { wrapU: true, poles: under ? {} : { end: top }, skip: skipBob,';
+    code=once(code,cap,`const bezelledNape = p => {
+    // Same monotone rest-space bevel for the shell and welded cuff
+    // roots. Leave the curl tips and paint/weight phase domains intact.
+    const depth=Math.max(0.0,-p.z-0.143);
+    const blend=depth*(1-sstep(1.119,1.168,p.y))*0.57;
+    if(!blend) return p;
+    const result=p.clone(); result.z+=blend; return result;
+  };
+  const g = gridGeo(iwBobHaircut ? bobRows.map(row=>row.map(bezelledNape)) : bobRows, { wrapU: true, poles: under ? {} : { end: top }, skip: skipBob,`, 'Bob welded nape bevel');
     const skin='      const skin = gridGeo(rows, {';
     code=once(code,skin,`      if (cheekCuff) {
         // Even out the shoulder along the outer meridians. Blending the
@@ -164,6 +178,7 @@ export function adaptBobUpperCuff(rel,code,once) {
         }
       }
 `+skin,'Bob ear sweep');
+    code=once(code,skin+"\n        wrapU: true, poles: { end },", '      const skin = gridGeo(rows.map(row=>row.map(bezelledNape)), {\n        wrapU: true, poles: { end: bezelledNape(end) },','Bob shared bevel cant');
     const join = '      // Coincident outer boundary vertices share normals with the shell.';
     code=once(code,join,`      // Relax only the free walls of the two exposed cuffs, in rest
       // space. The scalp weld and angular fringe retain their own normals.
