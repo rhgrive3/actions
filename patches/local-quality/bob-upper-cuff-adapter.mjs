@@ -1,5 +1,5 @@
-// Turn the bottom loop of the bare cheek cuff inward, keeping the scalp,
-// face-contact rings, external joins and both posterior pairs untouched.
+// Sculpt the bare close Bob using the existing cap and six welded cuffs.
+// The final inward turn affects only the terminal rings of the cheek pair.
 const atPoint = '          line.push(vv.clone());\n        }\n        rows.push(line);\n      }\n      const end = dest.clone().addScaledVector(axis,Math.abs(az)<2.35 ? 0.006 : 0.010);';
 const roll = `          if (Math.abs(az)<1.4 && (u===1 || (u>0.82 && D.lod==="hero"))) {
             const phase = side>0 ? j/origin.length : (1.5-j/origin.length)%1;
@@ -22,6 +22,24 @@ const roll = `          if (Math.abs(az)<1.4 && (u===1 || (u>0.82 && D.lod==="he
               vv.z -= (0.001*terminal+0.024*turn*roll*(1-0.17*tipBlend)-0.004*outer*terminal);
             }
           }
+          if (cheekCuff) {
+            const taper = 0.40*sstep(0.67,1,u)**1.04;
+            vv.y+=0.001*sstep(0.91,1,u);
+            vv.y-=0.008*sstep(0.48,0.80,u)*(1-sstep(0.80,1,u));
+            vv.x = lerp(vv.x,dest.x-side*0.015,taper);
+            vv.z = lerp(vv.z,dest.z+0.006,0.70*taper);
+          } else if (earCuff) {
+            const drop = Math.max(0,-vv.z-0.070)*sstep(0.22,0.64,u);
+            vv.x-=side*0.015*sstep(0.43,0.92,u);
+            vv.x-=side*0.014*sstep(0.084,0.108,-vv.z)*sstep(0.16,0.65,u);
+            vv.z-=(0.56+0.36*sstep(0.62,0.83,u))*drop;
+            vv.y-=(0.21+0.38*sstep(0.62,0.83,u))*drop;
+            vv.y-=0.013*gauss(vv.z+0.090,0.035)*sstep(0.53,0.91,u)-0.006*sstep(0.094,0.147,-vv.z)*sstep(0.44,0.69,u);
+          } else {
+            const curl=sstep(0.03,0.9,u);
+            vv.z+=0.57*Math.max(0,-vv.z-0.152)*curl;
+            vv.y+=0.014*sstep(0.130,0.165,-vv.z)*sstep(0,0.48,u);
+          }
 `;
 const tip = '      if (rearOuter){end.y-=0.012;end.x+=side*0.007;end.z+=0.002;}';
 const shade = '                diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(0.34, 0.316, 0.301), tc, 0.09), 0.78 * underside);';
@@ -29,16 +47,190 @@ const underside='                float underside = smoothstep(3.537, 3.665, vGea
 export function adaptBobUpperCuff(rel,code,once) {
   if(rel==='src/game/character-geo.js') {
     code=once(code,atPoint,roll+atPoint,'Bob ventral roll');
-    return once(code,tip,tip+'\n      if (Math.abs(az)<1.4) {end.y-=0.015;end.x-=side*0.012;end.z+=D.lod==="game"?0.0025:0.004;}','Bob terminal');
+    // Seat the blunt cut and its asymmetric split on actual meridians at
+    // both close LODs. A raised bump at each temple reads as a sawtooth.
+    const azimuths = 'const azs = []; for (let i = 0; i < nA; i++) azs.push(-Math.PI + (i / nA) * TAU);';
+    const grid = azimuths+'\n  const iwBobProfile =';
+    code=once(code,grid,azimuths+`
+  if (iwBobHaircut) {
+    // The cheek sectors start at the outer corners of the fringe, never
+    // in front of the cut. Remap only front meridians, preserving the fold.
+    const start = Math.ceil(0.62*nA/TAU), stop = Math.floor(1.34*nA/TAU);
+    for (const sign of [-1,1]) {
+      const edge = sign<0 ? 0.836 : 0.728, step = sign<0 ? 0.736 : 0.634;
+      for (let j=1;j<stop;j++){
+        let a=j<start ? step*j/(start-1) : lerp(edge,stop*TAU/nA,(j-start)/(stop-start));
+        if (sign<0 && j<start-1) {
+          const part=Math.round(0.325*(start-1)/step);
+          if (j<part) a=0.247*j/(part-1);
+          else if(j===part) a=0.325;
+          else a=lerp(0.462,step,(j-part-1)/(start-part-2));
+        }
+        azs[nA/2+sign*j]=sign*a;
+      }
+    }
+  }
+  const iwBobProfile =`, 'Bob fringe columns');
+    const fringe = 'lerp(iwBobBangs(az), iwBobHem(a), sstep(0.58, 0.83, a))';
+    code=once(code,fringe,'iwBobCut(az,a)', 'Bob blunt cut');
+    const temple = 'const temple = 0.0066 * gauss(a - 0.79, 0.20) * gauss(el + 0.03, 0.28);';
+    code=once(code,temple,temple+'\n        const seal=(1-edge)*gauss(a-(az<0?0.836:0.728),0.055);\n        p.y-=0.019*seal; p.x+=Math.sign(az)*0.019*seal; p.z-=0.015*seal;\n        p.y += 0.005*sstep(2.39,2.62,a)*(1-sstep(2.80,2.985,a))*(1-sstep(1.13,1.21,p.y));\n        p.z += 0.010*sstep(2.74,3.13,a)*(1-sstep(1.13,1.21,p.y));','Bob nape taper');
+    const line = '  const line = bob ? (az) =>';
+    code=once(code,line,`  const iwBobCut = (az,a) => {
+    const temple = az<0 ? 0.836 : 0.728;
+    if (a>temple) return lerp(0.728,iwBobHem(a),sstep(temple,1.064,a))-0.13*gauss(a-2.36,0.26)-0.16*gauss(a-2.338,0.058);
+    if (az<-0.736) return lerp(0.728,0.594,(az+0.836)/0.100);
+    if (az<-0.462) return 0.594;
+    if (az<-0.325) return lerp(0.594,0.780,(az+0.462)/0.137);
+    if (az<-0.247) return lerp(0.780,0.627,(az+0.325)/0.078);
+    if (az<=0.634) return 0.627;
+    return lerp(0.627,0.728,sstep(0.634,0.728,az));
+  };
+`+line,'Bob fringe and temple');
+    // Put volume behind the ear rather than lengthening the central nape pair.
+    // This is the main profile, independent of the smaller terminal roll.
+    const dest = 'const dest = new V3(HEAD_C.x + side*x, HEAD_C.y+y, HEAD_C.z+z);';
+    code=once(code,dest,dest+`
+      const cheekCuff = Math.abs(az)<1.4;
+      const earCuff = Math.abs(az)>1.4 && Math.abs(az)<2.35;
+      if (cheekCuff) dest.z += 0.008;
+      else if (!earCuff) {dest.y -= 0.006;}
+      else {dest.z += 0.005;dest.x -= side*0.023;}`, 'Bob cheek sweep');
+    // Keep the first ring tangent, but let the next two follow a uniform
+    // downward sweep: the high-temple cap cannot fold over the cheek.
+    code=once(code,'const blend = sstep(0.08,0.59,u);',
+      'const blend = sstep(0.08,cheekCuff ? 0.615 : 0.59,u);','Bob cheek transition');
+    const radial = 'const r = radius * fullness *';
+    code=once(code,radial,`const cheekScale = cheekCuff ? 1+0.12*sstep(0.22,0.63,u)*(1-sstep(0.72,0.96,u)) : 1;
+        const earScale = earCuff ? 1+0.010*sstep(0.10,0.56,u)*(1-sstep(0.74,1,u)) : 1;
+        const earSweep = earCuff ? 0.024*sstep(0.12,0.57,u)*(1-sstep(0.70,1,u)) : 0;
+        const r = radius * fullness * earScale *`, 'Bob posterior shoulder');
+    code=once(code,'Math.cos(a)*r*flatten).addScaledVector(cross,Math.sin(a)*r);',
+      `Math.cos(a)*r*flatten*cheekScale).addScaledVector(cross,Math.sin(a)*r*cheekScale);
+          target.z -= earSweep;
+          if (earCuff) target.y+=0.005*sstep(0.07,0.13,-target.z)*sstep(0.34,0.49,u)*(1-sstep(0.50,0.78,u));
+          if (cheekCuff) target.y += (origin[j].y-center.y)*(1-u)*(1-sstep(0.28,0.78,u));`, 'Bob cuff profile');
+    const skin='      const skin = gridGeo(rows, {';
+    code=once(code,skin,`      // Relax just the freestanding mid-rings. Preserve both welded cap
+      // tangents, each return and the angular parting cut.
+      if (earCuff) {
+        for(let pass=0;pass<3;pass++) {
+          for (let j=0;j<origin.length;j++) {
+            nn.copy(rows[3][j]);
+            for (let k=4;k<rows.length-1;k++) {
+              const p=rows[k][j];
+              bs.copy(p);
+              nn.lerp(rows[k+1][j],0.5);
+              p.lerp(nn,0.23);
+              nn.copy(bs);
+            }
+          }
+        }
+      }
+`+skin,'Bob ear sweep');
+    const join = '      // Coincident outer boundary vertices share normals with the shell.';
+    code=once(code,join,`      // Relax only the free walls of the two exposed cuffs, in rest
+      // space. The scalp weld and angular fringe retain their own normals.
+      if (cheekCuff || earCuff) {
+        const n = origin.length, lo = 1, hi = levels.length;
+        const buf = new Float32Array(N.array.length);
+        for (let pass=0;pass<3;pass++) {
+          buf.set(N.array);
+          for (let k=lo;k<=hi;k++) for (let j=0;j<n;j++) {
+            const at=k*stride+j;
+            const shoulder = cheekCuff && j>0 && j<steps ? 1-sstep(1.253,1.264,
+              Math.max(P.getY(at-stride-1), P.getY(at-stride), P.getY(at-stride+1))) : 0;
+            const weight=0.71*Math.max(shoulder,1-sstep(1.185,1.214,P.getY(at)));
+            if (weight===0) continue;
+            const left=at+(j===0?n-1:-1), right=at+(j===n-1?1-n:1);
+            const down=k===hi?P.count-1:at+stride;
+            vv.fromArray(buf,at*3);
+            nn.fromArray(buf,left*3).add(bs.fromArray(buf,right*3)).multiplyScalar(1.38);
+            nn.add(bs.fromArray(buf,(at-stride)*3)).add(bs.fromArray(buf,down*3)).normalize();
+            if (vv.dot(nn)>0.2) vv.lerp(nn,weight).normalize();
+            if (cheekCuff && shoulder>0 && j<=steps) {
+              // Angularly fair the ridge where the temple unwraps into
+              // the rounded cheek lock; keep the unit surface normal.
+              const u=levels[k-1];
+              const blend=0.66*shoulder*(1-sstep(0.43,0.78,u));
+              const a=az + (j/steps-0.5)*2.67;
+              nn.set(Math.sin(a), 0.279*(1-sstep(0.22,0.65,u)), Math.cos(a)).normalize();
+              if (vv.dot(nn)>0.15) vv.lerp(nn,blend).normalize();
+            }
+            N.setXYZ(at,vv.x,vv.y,vv.z);
+            if (!j) N.setXYZ(at+n,vv.x,vv.y,vv.z);
+          }
+        }
+      }
+`+join,'Bob cuff normal continuity');
+    return once(code,tip,tip+'\n      if (earCuff) {end.x-=side*0.015;end.y-=0.005;}\n      if (Math.abs(az)>2.35) {end.z+=0.57*Math.max(0,-end.z-0.152);end.y+=0.014*sstep(0.130,0.165,-end.z);}\n      if (Math.abs(az)<1.4) {end.y-=0.012;end.x-=side*0.016;end.z-=0.003;}','Bob terminal');
   }
   if(rel==='src/game/character-mats.js') {
+    code=once(code,'vec3(0.118, 0.080, 0.170) + oppose * vec3(0.025, 0.015, 0.050)','(vGearCol.r>3.47 ? vec3(0.082,0.076,0.135) : vec3(0.118, 0.080, 0.170)) + oppose * vec3(0.025, 0.015, 0.050)','Bob darker lower dye');
     code=once(code,underside,underside+'\n                if (vGearCol.b<2.10 && vGearCol.r>3.47) {\n                  float inner = 1.0-smoothstep(0.136,0.160,abs(vBindPos.x));\n                  float roll = max(smoothstep(3.5,3.538,vGearCol.r),inner);\n                  underside = max(underside,(1.0-smoothstep(1.100,1.141,vBindPos.y))*roll);\n                }','Bob ventral lining');
+    // Match the underpaint to the raised bare fringe. Leaving it at the
+    // shared hairline fills both notches with an opaque band of ink.
+    code=once(code,'uIwSpikeLift: { value: 0 },','uIwSpikeLift: { value: 0 },\n    uIwBobLift: { value: 0 },','Bob skin uniform');
+    code=once(code,'shader.uniforms.uIwSpikeLift =','shader.uniforms.uIwBobLift = u.uIwBobLift || { value: 0 };\n    shader.uniforms.uIwSpikeLift =','Bob skin binding');
+    code=once(code,'uniform float uIwSpikeLift;', 'uniform float uIwSpikeLift; uniform float uIwBobLift;', 'Bob skin declaration');
+    code=once(code,'float hs = el - iwHairline(az)', 'float hs = el - iwHairline(az) - uIwBobLift * 0.225 * (1.0-smoothstep(0.76,0.98,abs(az)))', 'Bob skin underpaint');
+    // Blend the colour along the molded cheek, independent of view or motion.
+    code=once(code,'if (innerBobCuff) depth = min(depth, 1.0 - smoothstep(1.138, 1.175, vBindPos.y));',
+      'if (innerBobCuff) depth = min(depth, 1.0 - smoothstep(1.120, 1.176, vBindPos.y));\n              if (vGearCol.b<2.10 && vGearCol.r>3.47) depth = (1.0 - smoothstep(1.157, 1.246, vBindPos.y))*smoothstep(0.0,0.25,1.0-vGearCol.g);\n              if (vGearCol.b>2.12 && vGearCol.r>3.47) depth = (1.0-smoothstep(1.126,1.230,vBindPos.y))*smoothstep(0.0,0.56,1.0-vGearCol.g);','Bob ventral dye');
+    code=once(code,'(spotUV.x - 0.64) * 1.68, 1.0 - vGearCol.g',
+      '0.45 + 5.1*(abs(vBindPos.x)-0.16) - 5.65*(vBindPos.z-0.136), 0.70 - 4.2*(vBindPos.y-1.162)','Bob ventral spot placement');
+    code=once(code,'vec3(0.258,0.205,0.287)+tc*0.07',
+      '(vGearCol.r>3.47 ? vec3(0.21,0.209,0.386)+tc*0.015 : vec3(0.258,0.205,0.287)+tc*0.07)','Bob ventral spot tone');
+    code=once(code,'if (vGearCol.r > 3.43 && spotUV.x < 1.44)', 'if (vGearCol.r > 3.43 && vGearCol.b < 2.1)','Bob cheek pigment');
+    code=once(code,'float edge = mix(0.90,0.47+0.255*pointProfile,rearward);',
+      'float edge = mix(0.977,0.81+0.085*pointProfile,rearward);','Bob rear lining');
+    code=once(code,'vec2 p = vec2(phase,stem);',
+      'vec2 p = vec2(0.135-3.20*(vBindPos.z+0.066),0.45-5.90*(vBindPos.y-1.150));','Bob ear spot wrap');
+    const plum='                  diffuseColor.rgb = mix(diffuseColor.rgb, warmStone*polish, 0.92*iwBobPlatedReturn);';
+    code=once(code,plum,plum+`
+                  // The outer return recedes into the warmer nape. Its
+                  // curved edge stays locked to the rest surface as it sways.
+                  vec2 lobe = (vBindPos.zy-vec2(-0.068,1.147))*vec2(18.9,16.5);
+                  float back=smoothstep(0.011,0.076,-vBindPos.z);
+                  float fade=smoothstep(0.56,1.38,dot(lobe,lobe))*back;
+                  vec3 nape=mix(tc*0.38,gel,0.45);
+                  diffuseColor.rgb=mix(diffuseColor.rgb,nape,fade*0.95);
+                  iwBobPlatedReturn*=1.0-fade;
+                  iwBobWet*=1.0-0.51*fade;`, 'Bob ear shoulder');
+    // Keep the freckles beneath the dye rather than painting pale circles
+    // on the highlight. Their soft edge remains filtered at a distance.
+    code=once(code,'smoothstep(0.75-aa, 1.0+aa, dp)','smoothstep(0.25-aa, 1.56+aa, dp)','Bob cheek fleck diffusion');
+    code=once(code,'smoothstep(0.34-aa,1.04+aa,dp)','smoothstep(0.18-aa,1.76+aa,dp)','Bob ear fleck diffusion');
+    code=once(code,'0.88*rearPlumStrength','0.64*rearPlumStrength','Bob muted ear pigment');
+    code=once(code,'innerBobCuff ? 0.20 : 0.78','innerBobCuff ? 0.20 : 0.72','Bob muted cheek pigment');
+    const finish='            if (iwBobPlatedReturn > 0.0) {';
+    code=once(code,finish,`            // A broad dielectric lobe under a tighter moving film.
+            // Drive both from the actual cuff normals, not baked spots.
+            if (vGearCol.r>3.47 && vGearCol.r<3.73 && iwGear<0.5) {
+              float cuff=(1.0-smoothstep(1.223,1.248,vBindPos.y))*(1.0-iwHurtM)*(1.0-iwBobPlatedReturn);
+              float glaze=1.0-smoothstep(1.147,1.211,vBindPos.y);
+              material.roughness=mix(material.roughness,min(mix(0.468,0.351,glaze)+geometryRoughness,1.0),cuff);
+              material.clearcoat=mix(material.clearcoat,mix(0.455,0.92,glaze)*mix(0.61,1.0,iwAO),cuff);
+              material.clearcoatRoughness=mix(material.clearcoatRoughness,min(mix(0.246,0.169,glaze)+geometryRoughness,1.0),cuff);
+            }
+`+finish,'Bob gel finish');
     return once(code,shade,shade+`
                 if (vGearCol.b<2.10 && vGearCol.r>3.47) {
-                  float lining=underside*(1.0-smoothstep(1.108,1.137,vBindPos.y));
-                  diffuseColor.rgb=mix(diffuseColor.rgb,mix(vec3(0.24,0.235,0.225),tc,0.012),0.82*lining);
+                  float lining=underside*(1.0-smoothstep(1.102,1.128,vBindPos.y));
+                  diffuseColor.rgb=mix(diffuseColor.rgb,mix(vec3(0.24,0.243,0.252),tc,0.012),0.82*lining);
                   iwBobPlatedReturn=max(iwBobPlatedReturn,lining);
                 }`,'Bob inner cheek finish');
+  }
+  if (rel==='src/game/character.js') {
+    // Skin is shared between tiers. Swap its underpaint with the rigid props
+    // at the midpoint of a fade, and on every forced LOD change.
+    const tier = '  _tierProps(t) {';
+    return once(code,tier,tier+`
+    if (this.u?.uIwBobLift) this.u.uIwBobLift.value =
+      t !== T_FAR && this.style.hair === 3 && !this.style.hat ? 1 : 0;`, 'Bob tier underpaint');
+  }
+  if (rel==='src/game/character-style.js') {
+    return once(code,'if (u.uIwSpikeLift)', 'if (u.uIwBobLift) u.uIwBobLift.value = st.hair === 3 && !st.hat ? 1 : 0;\n  if (u.uIwSpikeLift)','Bob bare fringe');
   }
   return code;
 }
