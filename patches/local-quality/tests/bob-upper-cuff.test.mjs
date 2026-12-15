@@ -129,3 +129,41 @@ test('bare Bob: cheek meridians descend without a hard shoulder fold', async () 
     }
   }
 });
+
+test('bare Bob: the rolled cheek lining moves a real inner surface, never the fringe or root', async () => {
+  const opts={sourceOnly:true,extraExports:"export {getHairStyle} from './src/game/character-geo.js';"};
+  const current=await sourceLoadedActorFixture(opts);
+  const flat=await sourceLoadedActorFixture({...opts,transform(rel,raw){
+    const source=adaptBuildSource(rel,raw);
+    if(rel!==path)return source;
+    const ridge=/const ridge = [^;]*innerArc[^;]*;/g;
+    assert.equal(source.match(ridge)?.length,1);
+    return source.replace(ridge,'const ridge = 0;');
+  }});
+  const at=(p,i)=>new current.THREE.Vector3().fromBufferAttribute(p,i);
+  const cross=(p,[a,b,c])=>at(p,b).sub(at(p,a)).cross(at(p,c).sub(at(p,a)));
+  for(const lod of ['hero','game']){
+    const [currentGeo,flatGeo]=[current,flat].map(f=>f.getHairStyle({hair:3,hat:0,brows:0},lod).geo);
+    const {position:p,normal:n,color:c}=currentGeo.attributes, base=flatGeo.attributes;
+    assert.deepEqual(bytes(currentGeo.index),bytes(flatGeo.index));
+    const moved=new Set(), extent=[0,0];
+    for(let i=0;i<p.count;i++){
+      if(c.getX(i)===3)assert.ok(at(n,i).equals(at(base.normal,i)),'unchanged crown normal');
+      const d=at(p,i).sub(at(base.position,i));
+      if(!d.lengthSq()) continue;
+      assert.ok(c.getX(i)>=3.49 && c.getZ(i)===2 && p.getY(i)<1.15,'cheek tips only');
+      assert.ok(d.z>0 && d.x*p.getX(i)>0 && d.y===0,'lining rolls forward, away from the face');
+      const side=Number(p.getX(i)>0);
+      if(c.getX(i)>3.5)extent[side]=Math.max(extent[side],d.z);
+      moved.add(i);
+    }
+    assert.ok(extent.every(z=>z>0.002 && z<0.01),lod+' both inner walls have depth');
+    const ix=currentGeo.index.array;
+    for(let i=0;i<ix.length;i+=3){
+      const tri=ix.subarray(i,i+3);
+      if(!tri.some(v=>moved.has(v)))continue;
+      const a=cross(p,tri), b=cross(base.position,tri);
+      assert.ok(a.length()>0.55*b.length() && a.normalize().dot(b.normalize())>0.7,lod+' no folded triangles');
+    }
+  }
+});
