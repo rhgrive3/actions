@@ -240,14 +240,15 @@ export function adaptBobUpperCuff(rel,code,once) {
     code=once(code,'0.88*rearPlumStrength','0.64*rearPlumStrength','Bob muted ear pigment');
     code=once(code,'innerBobCuff ? 0.20 : 0.78','innerBobCuff ? 0.20 : 0.72','Bob muted cheek pigment');
     const finish='            if (iwBobPlatedReturn > 0.0) {';
-    code=once(code,finish,`            // A broad dielectric lobe under a tighter moving film.
-            // Drive both from the actual cuff normals, not baked spots.
+    code=once(code,finish,`            // Feather the cheek's clearcoat on its actual surface normal.
+            // Keep the base lobe and the gray return untouched.
             if (vGearCol.r>3.47 && vGearCol.r<3.73 && iwGear<0.5) {
               float cuff=(1.0-smoothstep(1.223,1.248,vBindPos.y))*(1.0-iwHurtM)*(1.0-iwBobPlatedReturn);
               float glaze=1.0-smoothstep(1.147,1.211,vBindPos.y);
+              bool cheek=vGearCol.b<2.10;
               material.roughness=mix(material.roughness,min(mix(0.468,0.351,glaze)+geometryRoughness,1.0),cuff);
-              material.clearcoat=mix(material.clearcoat,mix(0.455,0.92,glaze)*mix(0.61,1.0,iwAO),cuff);
-              material.clearcoatRoughness=mix(material.clearcoatRoughness,min(mix(0.246,0.169,glaze)+geometryRoughness,1.0),cuff);
+              material.clearcoat=mix(material.clearcoat,mix(0.455,0.92,glaze)*(cheek ? 0.85 : 1.0)*mix(0.61,1.0,iwAO),cuff);
+              material.clearcoatRoughness=mix(material.clearcoatRoughness,min(mix(0.246,0.169,glaze)+(cheek ? mix(0.016,0.023,glaze) : 0.0)+geometryRoughness,1.0),cuff);
             }
 `+finish,'Bob gel finish');
     return once(code,shade,shade+`
