@@ -171,6 +171,11 @@ export const BLASTER_ARCHETYPES = Object.freeze({
     minCombatAirburstPitch: -0.10,
     flatAirburstPitch: 0.005,
     burstDistM: 16.0,
+    // Turf paint: pick the yaw whose airburst footprint (measured flat burst
+    // 13.5 m, drop paint radius 3.14) covers the most unpainted/enemy floor,
+    // and hold fire when every candidate lands on own ink.
+    burstTargetScan: true,
+    burstSampleM: 13.5,
     tileStepRad: 0.30,
     tileHalfSpan: 0.40,
     kiteBackWeight: 0.90,
@@ -369,6 +374,9 @@ function resetBlasterState(st, life) {
   st.paintJumpCd = 0;
   st.tileYawOff = 0;
   st.lastShotYaw = NaN;
+  st.scanT = -9;
+  st.scanYaw = NaN;
+  st.scanNeed = -1;
 }
 
 function getBlasterState(brain, actor) {
@@ -387,6 +395,9 @@ function getBlasterState(brain, actor) {
       paintJumpCd: 0,
       tileYawOff: 0,
       lastShotYaw: NaN,
+      scanT: -9,
+      scanYaw: NaN,
+      scanNeed: -1,
       _aimOut: { wantYaw: 0, wantPitch: 0 },
     };
   } else if (actor && actor.netLife !== undefined && st.life !== actor.netLife) {
@@ -539,6 +550,60 @@ function isNearWaterSafe(brain, actor, radius) {
  * 5. S-BLAST '92/'91 short-range wide-blast jump painting with organic cadence on safe flat ground.
  * 6. Archetype-tuned lateral strafe painting ("カニ歩き塗り") with smooth sinusoidal flow.
  */
+const BURST_SCAN_OFFSETS = Object.freeze([0, -0.25, 0.25, -0.5, 0.5, -0.8, 0.8, -1.15, 1.15]);
+const _scanOrigin = { x: 0, y: 0, z: 0 };
+const _scanDir = { x: 0, y: 0, z: 0 };
+const _scanVec = () => ({ x: 0, y: 0, z: 0, copy(v) { this.x = v.x; this.y = v.y; this.z = v.z; return this; }, set(x, y, z) { this.x = x; this.y = y; this.z = z; return this; }, addScaledVector(v, k) { this.x += v.x * k; this.y += v.y * k; this.z += v.z * k; return this; }, multiplyScalar(k) { this.x *= k; this.y *= k; this.z *= k; return this; } });
+const _scanHit = { hit: false, dist: 0, block: -1, face: -1, point: _scanVec(), normal: _scanVec() };
+const _scanStats = { own: 0, enemy: 0, empty: 0, n: 0 };
+
+// Airburst paint target (turf mode, Range Blaster): sample the floor under the
+// burst point of each candidate yaw. A wall closer than the burst point turns
+// the shot into a collision burst (smaller paint), so that yaw samples the
+// floor in front of the wall and scores lower. Returns the best need in
+// [0, ~1.35] and writes st.scanYaw; -1 when the paint grid is unavailable.
+function scanBlasterBurstTarget(G, actor, st, arch, baseYaw) {
+  const paint = G?.paint;
+  if (!paint || typeof paint.regionStats !== 'function' || !actor?.pos || !Number.isFinite(baseYaw)) return -1;
+  const px = actor.pos.x, py = actor.pos.y || 0, pz = actor.pos.z;
+  const reach = arch.burstSampleM || arch.burstDistM || 12;
+  const rayOwner = typeof G?.physics?.raycast === 'function' ? G.physics : null;
+  const bounds = G?.level?.bounds;
+  const aimYaw = Number.isFinite(actor.aimYaw) ? actor.aimYaw : baseYaw;
+  let best = -1, bestYaw = NaN;
+  // Candidate -1 is the current aim: firing there costs no turn, so it wins near-ties.
+  for (let k = -1; k < BURST_SCAN_OFFSETS.length; k++) {
+    const off = k < 0 ? wrapBlasterAngle(aimYaw - baseYaw) : BURST_SCAN_OFFSETS[k];
+    if (k < 0 && Math.abs(off) > 1.3) continue;
+    const yaw = wrapBlasterAngle(baseYaw + off);
+    const sx = Math.sin(yaw), cz = Math.cos(yaw);
+    let wall = blasterWallClearance(actor.pos, yaw, bounds);
+    if (rayOwner) {
+      _scanOrigin.x = px; _scanOrigin.y = py + 1.05; _scanOrigin.z = pz;
+      _scanDir.x = sx; _scanDir.y = 0; _scanDir.z = cz;
+      _scanHit.hit = false;
+      const rc = rayOwner.raycast(_scanOrigin, _scanDir, reach + 1, _scanHit, true);
+      if (rc?.hit && Number.isFinite(rc.dist) && rc.dist < wall) wall = rc.dist;
+    }
+    const d = Math.max(2, Math.min(reach, wall - 1.2));
+    const tx = px + sx * d, tz = pz + cz * d;
+    let ty = py;
+    if (typeof G?.level?.groundHeight === 'function') {
+      const gy = G.level.groundHeight(tx, tz, py + 1.5);
+      if (Number.isFinite(gy) && gy > -1.45 && py - gy < 8) ty = gy;
+    }
+    const s = paint.regionStats(tx, ty, tz, 2.6, actor.team ?? 0, _scanStats);
+    if (!s || !(s.n > 0)) continue;
+    const empty = Number.isFinite(s.empty) ? s.empty : Math.max(0, 1 - s.own - s.enemy);
+    let need = empty + 1.35 * (s.enemy || 0);
+    if (wall < reach - 0.5) need *= 0.55;
+    need -= Math.abs(off) * 0.06 + Math.abs(wrapBlasterAngle(yaw - aimYaw)) * 0.10;
+    if (need > best) { best = need; bestYaw = yaw; }
+  }
+  st.scanYaw = bestYaw;
+  return best;
+}
+
 export function applyBlasterTurfPaint(brain, G, actor, dt, move, wantMove, baseYaw, inkFrac, ctx = {}) {
   if (!brain || !actor || !actor.intent) return;
   if (brain._disableTurfPaintPatch || actor._disableTurfPaintPatch) return;
@@ -712,6 +777,21 @@ export function applyBlasterTurfPaint(brain, G, actor, dt, move, wantMove, baseY
   const aimPitch = finite(brain.aimPitch, arch.minAirburstPitch);
   const floorRisk = !brain._footPaint && !onEnemyInk && aimPitch < -0.22;
 
+  // 2b. Airburst paint target (Range Blaster): choose the burst yaw over unpainted floor and
+  //     hold fire when the whole fan would land on own ink (the bot moves on instead of spending 11% ink).
+  const scanning = Boolean(arch.burstTargetScan) && !ctx?.preserveAim && !brain._footPaint && !onEnemyInk &&
+    ctx?.highGroundDrop !== true && Number.isFinite(baseYaw);
+  if (!scanning) {
+    st.scanNeed = -1;
+    st.scanYaw = NaN;
+  } else if (cooldown < 0.35 && t - st.scanT >= 0.15) {
+    st.scanT = t;
+    st.scanNeed = scanBlasterBurstTarget(G, actor, st, arch, baseYaw);
+  }
+  const scanBlocks = scanning && st.scanNeed >= 0 && st.scanNeed < 0.18 && !isEndgamePush;
+  const yawReady = !scanning || !Number.isFinite(st.scanYaw) || !Number.isFinite(actor.aimYaw) ||
+    Math.abs(wrapBlasterAngle(actor.aimYaw - st.scanYaw)) < 0.22;
+
   // 3. Shot cadence & between-shot squid swim (1発ごとのイカ移動キャンセル/飛沫ライン追従)
   if (postLocked) {
     // Release fire during post-shot lock so weapon-gates does not latch held-repeat cancel penalty
@@ -742,7 +822,7 @@ export function applyBlasterTurfPaint(brain, G, actor, dt, move, wantMove, baseY
       it.fire = wantPaintNow && !floorRisk && safeInk > Math.max(0.12, minPaintInk);
       if (it.fire) it.squid = false;
     }
-  } else if (wantPaintNow && pitchReady && !floorRisk && safeInk >= minPaintInk - EPS && safeInk > 0.10) {
+  } else if (wantPaintNow && pitchReady && !floorRisk && !scanBlocks && yawReady && safeInk >= minPaintInk - EPS && safeInk > 0.10) {
     // Ready to fire next airburst paint shell
     it.fire = true;
     it.squid = false;
@@ -771,7 +851,7 @@ export function applyBlasterTurfPaint(brain, G, actor, dt, move, wantMove, baseY
     }
   } else {
     it.fire = false;
-    if (!coolerPending && onOwnInk && wantMove && (!wantPaintNow || floorRisk)) {
+    if (!coolerPending && onOwnInk && wantMove && (!wantPaintNow || floorRisk || scanBlocks)) {
       it.squid = true;
     }
   }
@@ -824,7 +904,9 @@ export function applyBlasterTurfPaint(brain, G, actor, dt, move, wantMove, baseY
       : (Number.isFinite(_blOv?.flatAirburstPitch) ? _blOv.flatAirburstPitch : (Number.isFinite(arch.flatAirburstPitch) ? arch.flatAirburstPitch : (needsHorizontalAirburstPitch(actor.weapon, arch) ? 0.0 : -0.025)));
 
     let outYaw = NaN;
-    if (Number.isFinite(baseYaw)) {
+    if (scanning && Number.isFinite(st.scanYaw)) {
+      outYaw = st.scanYaw;
+    } else if (Number.isFinite(baseYaw)) {
       const clampedOff = clampBlaster(st.tileYawOff, winLeft, winRight);
       let candYaw = wrapBlasterAngle(baseYaw + clampedOff);
 

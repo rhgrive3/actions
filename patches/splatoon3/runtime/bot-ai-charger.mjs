@@ -685,7 +685,21 @@ function scanChargerBestCorridor(brain, G, actor, tuning, baseYaw, isRanked, isP
       const useStaggered = !isIsolatedNonTarget;
       const sampleR = useStaggered ? 1.15 : 0.55;
       let u = 0;
-      if (isTarget7) {
+      if (isV2Long && !isRanked) {
+        // Turf lane: a full-charge line paints its whole length, so score the
+        // unpainted share over the lane's far 60% (0.4-1.0 of its reach; the near part is
+        // usually the bot's own trail) in one wide sample. One regionStats per ray keeps the
+        // 5-call scan budget.
+        dMid = effReach * 0.7;
+        const tx = px + sx * dMid;
+        const tz = pz + cz * dMid;
+        sampleY = resolveProbeGroundY(G, tx, tz, py);
+        const st = paint.regionStats(tx, sampleY, tz, clampVal(effReach * 0.3, 1.15, 6.0), team, _scanStats);
+        u = st && (st.n ?? 1) > 0
+          ? clampVal((1 - (st.own || 0)) + (st.enemy || 0) * 0.35, 0, 1.35)
+          : 0;
+        _rayU[i] = u;
+      } else if (isTarget7) {
         if (i === 2) {
           // Dual-point (0.42 & 0.78) average unpainted evaluation on center corridor within strict <= 5 regionStats budget
           const dNear = effReach * 0.42;
@@ -1219,7 +1233,9 @@ export function applyChargerTurfPaint(brain, G, actor, dt, move, wantMove, baseY
   // 1. Micro-refill squid hysteresis on own ink:
   //    Exploit Charger's ultra-short 20F ink recovery lag to swim-regen between bursts
   //    instead of draining below 12% and stalling in forced refill mode.
-  const pencilCanMoveRefill = isPencil && onOwnInk && wantMove && cache?.multiActive === true && (cache.nearOwn || 0) >= 0.45;
+  // Squid regen does not need the bot to stand still: when own ink continues ahead on the route,
+  // every charger refills while swimming forward instead of parking (was Snipewriter only).
+  const pencilCanMoveRefill = onOwnInk && wantMove && cache?.multiActive === true && (cache.nearOwn || 0) >= (isPencil ? 0.45 : 0.55);
   if (brain._chargerMicroRefill) {
     if (safeInk >= tuning.swimRefillResume || !onOwnInk || coolerPending || wr?.charging || hasStoredCharge || loadedRounds > 0) {
       brain._chargerMicroRefill = false;
@@ -1468,7 +1484,9 @@ export function applyChargerTurfPaint(brain, G, actor, dt, move, wantMove, baseY
     if (it.fire && wantMove) {
       const hasNav = Array.isArray(brain.path) && brain.path.length > 1 && (G?.nav?.nodes?.length || 0) > 4;
       const pathScale = ctx?.suppressStrafe ? 0 : (hasNav ? getChargerPathStrafeScale(brain, G, actor, w, ctx) : 1.0);
-      const strafe = effStrafeRatio * pathScale;
+      // Turf charge walk is slow; a side strafe on top of it cancels the route progress
+      // (the bot weaves in place between lines), so walk the route while charging.
+      const strafe = (isV2Long && !isRanked) ? 0 : effStrafeRatio * pathScale;
       if (strafe > 0) applyChargerPaintStrafe(brain, actor, dt, move, baseYaw, strafe, cache);
       if (ctx) ctx.strafeHandled = true;
     } else if (ctx?.suppressStrafe && ctx) {
@@ -1660,6 +1678,26 @@ export function applyChargerTurfPaint(brain, G, actor, dt, move, wantMove, baseY
     it.fire = false;
     it.squid = true;
     return null;
+  }
+
+  // 5d. Lane advance (塗り進み): when the floor ahead on the route is already own ink, swim
+  //     through it to the paint frontier instead of starting the next charge in place, where
+  //     the charge walk keeps the bot in the territory its earlier lines already covered.
+  //     Capped so a fully painted route still gets a shot every ~1.6 s.
+  if ((brain._chargerAdvanceLockT || 0) > 0) brain._chargerAdvanceLockT = Math.max(0, brain._chargerAdvanceLockT - safeDt);
+  const aheadOwn = cache && Number.isFinite(cache.nearOwn) && cache.nearOwn >= 0.72;
+  if (!isPencil && !isRanked && !(G?.match?.time > 0 && G.match.time <= 6.5) && onOwnInk && wantMove && !coolerPending && loadedRounds === 0 &&
+      aheadOwn && (brain._chargerAdvanceLockT || 0) <= 0) {
+    brain._chargerAdvanceT = (brain._chargerAdvanceT || 0) + safeDt;
+    if (brain._chargerAdvanceT < 1.1) {
+      it.fire = false;
+      it.squid = true;
+      return useCorridorAim ? makeChargerTurfAimOut(brain, brain._chargerTargetYaw, targetPitch) : null;
+    }
+    brain._chargerAdvanceT = 0;
+    brain._chargerAdvanceLockT = 0.5;
+  } else if (!aheadOwn || !onOwnInk) {
+    brain._chargerAdvanceT = 0;
   }
 
   // 6. Start next paint charge cycle when pitch is validated and turf needs paint

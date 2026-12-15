@@ -87,7 +87,8 @@ export const SLOSHER_ARCHETYPES = Object.freeze({
     sweetStrafeWeight: 0.86,
     combatStrafeFreq: 1.95,
     pushBias: 0.04,
-    sloshAimOffTol: 0.21,
+    // Yaw tolerance against the re-led target (bucketLeadYaw); ~0.8 m at 10.7 m.
+    sloshAimOffTol: 0.075,
     swimBetweenShots: true,
     combatSwimCdMin: 0.14,
     secondWaveGuardS: 0,
@@ -227,6 +228,39 @@ function clampVal(v, lo, hi) {
 
 function clamp01(v) {
   return v < 0 ? 0 : v > 1 ? 1 : v;
+}
+
+// Bucket Slosher head-glob flight (frames from release) on flat ground, single-shot
+// probe of the production composition (reports/slosher-blaster-basic-20261215.md,
+// 5 deg column). Not retail frame data.
+const BUCKET_FLIGHT_KNOTS = Object.freeze([[0, 0], [6, 3], [10, 7], [12, 9], [14, 12], [15, 14], [16, 17]]);
+function bucketFlightSeconds(dist) {
+  const k = BUCKET_FLIGHT_KNOTS;
+  if (!(dist > 0)) return 0;
+  for (let i = 1; i < k.length; i++) {
+    if (dist <= k[i][0]) {
+      const u = (dist - k[i - 1][0]) / (k[i][0] - k[i - 1][0]);
+      return (k[i - 1][1] + (k[i][1] - k[i - 1][1]) * u) / 60;
+    }
+  }
+  return k[k.length - 1][1] / 60;
+}
+
+// bots.js leads a slosher target by windup + dist / (projSpeed 15 * 0.88), the legacy
+// lob speed: about 0.88 s at 9 m, while the composed bucket glob arrives ~0.32 s after
+// the press. Re-aim at the target moved for the real arrival time, keeping the bot's
+// own aim error (wantYaw - idealYaw). Returns NaN when the target is unknown.
+function bucketLeadYaw(brain, actor, ctx, dist) {
+  const tgt = typeof brain._trackedTarget === 'function' ? brain._trackedTarget() : brain.target;
+  if (!tgt?.pos || !actor?.pos) return NaN;
+  const windup = Number.isFinite(actor.weapon?.windup) ? actor.weapon.windup : 0.2;
+  const lead = windup + bucketFlightSeconds(dist);
+  const vx = Number.isFinite(tgt.vel?.x) ? tgt.vel.x : 0;
+  const vz = Number.isFinite(tgt.vel?.z) ? tgt.vel.z : 0;
+  const x = tgt.pos.x + vx * lead - actor.pos.x;
+  const z = tgt.pos.z + vz * lead - actor.pos.z;
+  if (!(Math.hypot(x, z) > 0.3)) return NaN;
+  return Math.atan2(x, z);
 }
 
 function angleDiff(a, b) {
@@ -643,6 +677,8 @@ export function applySlosherCombat(brain, G, actor, dt, move, ctx) {
 
   let outPitch = safeWantPitch;
   let pitchAdjusted = false;
+  let outYaw = safeWantYaw;
+  let yawOverride = false;
 
   // 3. Firing, between-shot squid-step, and ballistic arc pitch
   if (enemyVisible) {
@@ -656,7 +692,22 @@ export function applySlosherCombat(brain, G, actor, dt, move, ctx) {
       ? computeSlosherCombatPitch(safeDist, safeRange, safeIdealPitch, safeWantPitch, arch, false)
       : NaN;
     let sloshAimed;
-    if (arch.key === 'explosher' && Number.isFinite(brain.aimYaw) && Number.isFinite(brain.aimPitch)) {
+    const bucketYaw = arch.key === 'bucket' ? bucketLeadYaw(brain, actor, ctx, safeDist) : NaN;
+    if (Number.isFinite(bucketYaw) && Number.isFinite(ctx.idealYaw)) {
+      outYaw = bucketYaw + clampVal(angleDiff(safeWantYaw, ctx.idealYaw), -0.25, 0.25);
+      yawOverride = true;
+    }
+    const bucketArcPitch = yawOverride
+      ? computeSlosherCombatPitch(safeDist, safeRange, safeIdealPitch, safeIdealPitch, arch, false)
+      : NaN;
+    const bucketOnTarget = (yaw, pitch) =>
+      Math.abs(angleDiff(yaw, bucketYaw)) < Math.max(arch.sloshAimOffTol, Math.atan2(0.8, Math.max(safeDist, 1))) &&
+      Math.abs(pitch - bucketArcPitch) < 0.16;
+    if (yawOverride && Number.isFinite(brain.aimYaw) && Number.isFinite(brain.aimPitch)) {
+      // The glob is ~1 m wide: gate on yaw against the re-led point (the old 0.21 rad
+      // combined gate let 1.9 m lateral misses through at 9 m), pitch against the arc.
+      sloshAimed = safeDist < reach && bucketOnTarget(brain.aimYaw, brain.aimPitch);
+    } else if (arch.key === 'explosher' && Number.isFinite(brain.aimYaw) && Number.isFinite(brain.aimPitch)) {
       const yawErr = Math.abs(angleDiff(brain.aimYaw, safeWantYaw));
       const pitchErrAim = Math.abs(brain.aimPitch - explosherPitch);
       sloshAimed = aimed || (safeDist < reach && Math.hypot(yawErr, pitchErrAim) < arch.sloshAimOffTol);
@@ -710,7 +761,8 @@ export function applySlosherCombat(brain, G, actor, dt, move, ctx) {
         const pitch = brain.aimPitch + finite(brain.aimPitchV, 0) * horizon;
         const lob = arch.key === 'explosher';
         const yawGap = angleDiff(yaw, lob ? safeWantYaw : finite(ctx.idealYaw, safeWantYaw));
-        if (Math.hypot(yawGap, pitch - (lob ? explosherPitch : safeIdealPitch)) < arch.sloshAimOffTol) {
+        if (yawOverride ? bucketOnTarget(yaw, pitch)
+          : Math.hypot(yawGap, pitch - (lob ? explosherPitch : safeIdealPitch)) < arch.sloshAimOffTol) {
           it.squid = false;
         }
       }
@@ -768,8 +820,8 @@ export function applySlosherCombat(brain, G, actor, dt, move, ctx) {
     }
   }
 
-  if (pitchAdjusted) {
-    st._aimOut.wantYaw = safeWantYaw;
+  if (pitchAdjusted || yawOverride) {
+    st._aimOut.wantYaw = outYaw;
     st._aimOut.wantPitch = outPitch;
     return st._aimOut;
   }
