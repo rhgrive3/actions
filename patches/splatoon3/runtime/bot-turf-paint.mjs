@@ -85,6 +85,9 @@ export const BOT_TURF_PAINT = Object.freeze({
   }),
 });
 
+// Only finish a nearby patch; leave longer swims to the existing transit logic.
+const PAINT_GOAL_FINISH_DISTANCE = 4.5;
+const FLANK_NEED_MIN = 0.70;
 const _probeScratch = { own: 0, enemy: 0, empty: 1, n: 0 };
 const _macroScratch = { own: 0, enemy: 0, empty: 1, n: 0 };
 const _profileScratch = { pitch: -0.10, sweepAmp: 0.50, strafe: 0.32, rollHold: 0.26, stringerChargeCap: 0.22 };
@@ -943,6 +946,85 @@ function resolveMatchDuration(G) {
   return 180;
 }
 
+// Check the actual yaw rather than the flank sample's centre. The latter is
+// a paint-demand observation, not proof that this particular ray is clear.
+function flankShotClear(brain, G, actor, yaw, pitch) {
+  const cache = brain._turfMultiCache;
+  if (!cache || !Number.isFinite(yaw) || typeof G.physics?.los !== 'function') return false;
+  const sideYaw = wrapAngle(yaw - cache.yaw);
+  const {flankAngle, dFlank} = botMidProbeParams(actor.weapon, botRawWeaponFamily(actor.weapon));
+  if (Math.abs(Math.abs(sideYaw) - flankAngle) > flankAngle * .5) return false;
+  if ((sideYaw > 0 ? cache.leftNeed : cache.rightNeed) < FLANK_NEED_MIN) return false;
+  const p = actor.pos, x = p.x + Math.sin(yaw) * dFlank, z = p.z + Math.cos(yaw) * dFlank;
+  const ground = botResolveProbeGroundY(G, x, z, p.y);
+  // Clip to the intended patch rather than treating contact with its floor as a wall.
+  const y = Math.max(ground + .15, p.y + 1.1 + Math.tan(Number.isFinite(pitch) ? pitch : -.10) * dFlank);
+  const ray = cache.flankRay;
+  if (ray && ray.physics === G.physics && ray.los === G.physics.los && ray.ox === p.x && ray.oy === p.y && ray.oz === p.z &&
+      ray.x === x && ray.y === y && ray.z === z) return ray.clear;
+  _wallProbeFrom.x = p.x; _wallProbeFrom.y = p.y + 1.1; _wallProbeFrom.z = p.z;
+  _wallProbeTo.x = x; _wallProbeTo.y = y; _wallProbeTo.z = z;
+  const clear = G.physics.los(_wallProbeFrom, _wallProbeTo) === true;
+  cache.flankRay = {physics:G.physics, los:G.physics.los, ox:p.x, oy:p.y, oz:p.z, x, y, z, clear};
+  return clear;
+}
+
+// The real Character's submerged pose has no usable gun muzzle. Its
+// eventual shot origin is uncertain, so only the eye-ray gate is authoritative
+// until emergence. Fixtures without a Character.form keep their supplied muzzle.
+function flankMuzzlePreviewClear(brain, G, actor, distance, yaw, pitch) {
+  const form = actor.character?.form;
+  if (brain.t < (brain._turfFlankRetryAt ?? -Infinity)) {
+    // Reuse only the rejected lane, not a global lock on all side paint.
+    // The probe can permit a retry, never authorize an actual shot.
+    if (G.projectiles?.botFlankRetryStillBlocked?.(actor, distance, yaw, pitch, brain._turfFlankRetryProbe) !== false) return false;
+    brain._turfFlankRetryAt = -Infinity;
+    brain._turfFlankRetryProbe = null;
+  }
+  if (typeof form === 'string' && form !== 'kid') return true;
+  const popped = brain.t < (brain._turfFlankPopoutUntil ?? -Infinity);
+  // A real Actor can already be in kid form while the emergence/weapon
+  // windup is still pending. Its previous-frame Character muzzle can be
+  // lower than the muzzle used at actual admission. Do not cancel a
+  // requested pop-out from this speculative pre-movement pose: Actor's
+  // current-tag payment gate is the authoritative owner and records any
+  // rejected lane. The final eye-ray and demand checks still run every tick.
+  if (popped && actor.form === 'kid' && Number.isFinite(actor.kidT)) return true;
+  const probe = popped ? {} : undefined;
+  const clear = G.projectiles?.botFlankHeadClear?.(actor, distance, probe) !== false;
+  // The paint decision can withdraw fire before Actor's payment gate runs.
+  if (!clear && popped) {
+    brain._turfFlankPopoutUntil = -Infinity;
+    brain._turfFlankRetryAt = brain.t + 1.5;
+    brain._turfFlankRetryProbe = probe;
+  }
+  return clear;
+}
+
+// The aim spring runs after the paint decision, so recheck its final direction
+// before a side-only shot is handed to the weapon runner.
+export function botValidateFlankShot(brain, G, actor) {
+  if (!brain._turfFlankShot || brain._turfFlankShotT !== brain.t || brain.mode !== 'paint' || !actor.intent.fire) return;
+  brain._turfFlankShot = false;
+  const distance = botMidProbeParams(actor.weapon, botRawWeaponFamily(actor.weapon)).dFlank;
+  if (!flankShotClear(brain, G, actor, actor.aimYaw, actor.aimPitch) ||
+      !flankMuzzlePreviewClear(brain, G, actor, distance, actor.aimYaw, actor.aimPitch)) {
+    actor.intent.fire = false;
+    // The optional shot lost admission after the normal transit decision.
+    // Restore travel instead of standing out of ink with no shot to fire.
+    if (actor.groundTeam === 1 && !brain._coolerPickupPending && !brain._turfHoldKid &&
+        !actor.intent.sub && !actor.intent.special && !actor.intent.jump &&
+        brain._pathRemaining?.() > botSwimTransitDist(actor.weapon, botRawWeaponFamily(actor.weapon))) actor.intent.squid = true;
+    return;
+  }
+  // The Actor rechecks the actual muzzle after movement, before any ink is paid.
+  if (actor.form === 'squid' || (typeof actor.character?.form === 'string' && actor.character.form !== 'kid')) {
+    brain._turfFlankPopoutUntil = brain.t + 0.75;
+  }
+  brain._turfFlankEmitT = brain.t;
+  brain._turfFlankDistance = botMidProbeParams(actor.weapon, botRawWeaponFamily(actor.weapon)).dFlank;
+}
+
 /**
  * Multi-point turf paint detector with per-epoch caching and Schmitt-trigger hysteresis.
  * Samples Near, Mid (from aheadStats), and Left/Right Flank probes once per perception epoch
@@ -950,6 +1032,7 @@ function resolveMatchDuration(G) {
  * minimal unit-test mocks.
  */
 export function botEvaluateTurfPaint(brain, G, actor, move, wantMove, baseYaw, aheadStats, inkFrac) {
+  if (brain) { brain._turfFlankShot = false; brain._turfFlankEmitT = NaN; }
   if (brain?._disableTurfPaintPatch || actor?._disableTurfPaintPatch) {
     return (aheadStats?.n === 0) || ((aheadStats?.own ?? 0) < 0.75);
   }
@@ -962,7 +1045,7 @@ export function botEvaluateTurfPaint(brain, G, actor, move, wantMove, baseYaw, a
       nearOwn: 0, nearEnemy: 0, nearN: 0,
       midOwn: 0, midEnemy: 0, midN: 0,
       sampledMidOwn: 0, sampledMidEnemy: 0,
-      leftNeed: 0, rightNeed: 0, flankBias: 0,
+      leftNeed: 0, rightNeed: 0, flankBias: 0, checkingFlank: false,
       effOwn: 0, effEnemy: 0, totalN: 0,
       farNeed: 0, probeReach: 4, farUnpaintedDist: 0, nearUnpainted: false,
       shapeActiveCount: 0, shapeCenterOff: 0, shapeLeftOff: -0.5, shapeRightOff: 0.5, shapeSpan: 1.0,
@@ -1018,8 +1101,11 @@ export function botEvaluateTurfPaint(brain, G, actor, move, wantMove, baseYaw, a
     const sampleClock = Number.isFinite(brain.t) && brain.t > 0 ? brain.t : (typeof G?.time === 'number' && G.time > 0 ? G.time : 0);
     const liveTime = sampleClock > 0;
     const timeOk = !liveTime || (sampleClock - (cache.lastSampleT ?? -9)) >= 0.18;
+    // A stationary side sweep may recolor the only target without a new
+    // perception epoch. Refresh it on the existing sample clock, not per shot.
     const shouldResample =
-      hardInvalidate || emergency || (timeOk && (movedOrTurned || (cache.epoch !== epoch && (aheadDelta || slotMatch))));
+      hardInvalidate || emergency || (timeOk && (movedOrTurned || (liveTime && cache.checkingFlank) ||
+        (cache.epoch !== epoch && (aheadDelta || slotMatch))));
 
     if (shouldResample) {
       cache.epoch = epoch;
@@ -1033,6 +1119,8 @@ export function botEvaluateTurfPaint(brain, G, actor, move, wantMove, baseYaw, a
       cache.sampledMidOwn = aheadStats.own;
       cache.sampledMidEnemy = aheadStats.enemy;
       cache.multiActive = true;
+      cache.checkingFlank = false;
+      cache.flankRay = undefined;
 
       const probeP = botMidProbeParams(actor.weapon, botRawWeaponFamily(actor.weapon, null));
       const dNear = probeP.dNear;
@@ -1064,6 +1152,7 @@ export function botEvaluateTurfPaint(brain, G, actor, move, wantMove, baseYaw, a
       const leftX = actor.pos.x + Math.sin(leftYaw) * dFlank;
       const leftZ = actor.pos.z + Math.cos(leftYaw) * dFlank;
       const leftY = useGY ? botResolveProbeGroundY(G, leftX, leftZ, actor.pos.y) : actor.pos.y;
+      cache.leftX = leftX; cache.leftY = leftY; cache.leftZ = leftZ;
       const leftSt = paint.regionStats(
         leftX,
         leftY,
@@ -1080,6 +1169,7 @@ export function botEvaluateTurfPaint(brain, G, actor, move, wantMove, baseYaw, a
       const rightX = actor.pos.x + Math.sin(rightYaw) * dFlank;
       const rightZ = actor.pos.z + Math.cos(rightYaw) * dFlank;
       const rightY = useGY ? botResolveProbeGroundY(G, rightX, rightZ, actor.pos.y) : actor.pos.y;
+      cache.rightX = rightX; cache.rightY = rightY; cache.rightZ = rightZ;
       const rightSt = paint.regionStats(
         rightX,
         rightY,
@@ -1216,6 +1306,38 @@ export function botEvaluateTurfPaint(brain, G, actor, move, wantMove, baseYaw, a
     );
   const needPaint = _forceKeepPaint ? true : (transitSkip ? false : (enter || stay));
   brain._turfPaintLatch = needPaint;
+
+  // A fully covered lane dominates the weighted average even with an entirely
+  // hostile flank. Paint only while the existing sweep is actually on that
+  // side, never latch a side opportunity as a need to paint straight ahead.
+  if (!needPaint && !transitSkip && cache.multiActive && G.match?.mode === 'turf' &&
+      brain.mode === 'paint' && !brain.target && !(brain._s3Alert > 0) &&
+      (_tsFam === 'shooter' || _tsFam === 'dualies') &&
+      actor.grounded && actor.groundTeam === 1 && !(actor.lastDamage < 0.5) &&
+      !actor.climbing && !actor.superJumpState && specialAllowsMain(actor) &&
+      pathRem <= PAINT_GOAL_FINISH_DISTANCE && !(brain.paintPause > 0) &&
+      cache.nearN > 0 && cache.midN > 0 && Number.isFinite(brain.aimYaw) &&
+      inkFrac >= botRefillThresholds(actor.weapon, _tsFam).exitMin &&
+      !botWeaponPaintProfile(actor.weapon, _tsFam).isBottleHold) {
+    const sideYaw = wrapAngle(brain.aimYaw - cache.yaw);
+    const need = sideYaw > 0 ? cache.leftNeed : cache.rightNeed;
+    if (need >= FLANK_NEED_MIN && Math.abs(wrapAngle(baseYaw - cache.yaw)) <= 0.28) {
+      const { flankAngle } = botMidProbeParams(actor.weapon, _tsFam);
+      if (Math.abs(Math.abs(sideYaw) - flankAngle) <= flankAngle * 0.5 &&
+          G.projectiles?.botFlankHeadSupported?.(actor) !== false) {
+        cache.checkingFlank = true;
+        // When aim re-enters a dormant sector, request a fresh probe before shooting.
+        if (brain.t - cache.lastSampleT >= 0.18) return false;
+        // Exact-profile weapons only: avoid interrupting travel for an already blocked muzzle ray.
+        const distance = botMidProbeParams(actor.weapon, _tsFam).dFlank;
+        const clear = flankShotClear(brain, G, actor, brain.aimYaw, brain.aimPitch) &&
+          flankMuzzlePreviewClear(brain, G, actor, distance, brain.aimYaw, brain.aimPitch);
+        brain._turfFlankShot = clear;
+        brain._turfFlankShotT = brain.t;
+        return clear;
+      }
+    }
+  }
   return needPaint;
 }
 
@@ -1547,7 +1669,7 @@ export function botApplyTurfPaintMechanics(brain, G, actor, dt, move, wantMove, 
   const _cycleOwn = Number.isFinite(_mechOv?.earlyAdvanceOwn)
     ? _mechOv.earlyAdvanceOwn
     : ((_mechWid === 's3-charger-pencil' || _mechWid === 's3-charger-light') ? 0.56 : 0.72);
-  const _cycleDist = _mechWid === 's3-brush-mini' ? 5.5 : 4.5;
+  const _cycleDist = _mechWid === 's3-brush-mini' ? 5.5 : PAINT_GOAL_FINISH_DISTANCE;
   if (
     cache?.multiActive &&
     cache.effOwn >= _cycleOwn &&

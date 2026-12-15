@@ -188,12 +188,13 @@ test('reviewed native recovery engine exact epoch rejects old and tampered targe
  assert.equal(verifyMappedReference(root,row.source,row.ref,site).emittedVerified,true);
 }));
 
-// Legacy navigation preparation is now sliced; its native engine edge is unchanged.
-// Admit only that reviewed owner epoch, never the prior synchronous source proof.
-test('sliced navigation owner rejects its previous pin and unreviewed source bytes', () => fixture(root => {
+// Sliced navigation now rejects blocked drop takeoffs using the lifted body capsule.
+// Its native engine edge is unchanged. Admit only the current reviewed owner epoch,
+// never the previous sliced or historical synchronous source proofs.
+test('sliced navigation with guarded drop takeoffs rejects previous pins and unreviewed bytes', () => fixture(root => {
  const row=SOURCE_SITE_REFERENCES.find(r=>r.source==='inkwave-public/src/game/nav.js');
- const reviewed='d6fc1bd855d59dc4a459387c8b1e4b7dabb30443c89b47ac0d5f9b1ac8bdb97b';
- const previous=['c33f08bfdc7636ef98847ed0de23b128276830fc4039b6c4645a410dfad414bc','c2a2920e677fd69c6c11848881ffafda90bdd9ff2ba8662579713e5944fceb6a','4b38ce452c58b1ec60660cb90660603a4a156e2ce58a9d76f013135fa3ebe151'];
+ const reviewed='c74024c814873f4287e80a9c8032f62ad2f511350d7b7db63e85a4c7e8b8a2cd';
+ const previous=['d6fc1bd855d59dc4a459387c8b1e4b7dabb30443c89b47ac0d5f9b1ac8bdb97b','c33f08bfdc7636ef98847ed0de23b128276830fc4039b6c4645a410dfad414bc','c2a2920e677fd69c6c11848881ffafda90bdd9ff2ba8662579713e5944fceb6a','4b38ce452c58b1ec60660cb90660603a4a156e2ce58a9d76f013135fa3ebe151'];
  assert.equal(row.sourceSha256,reviewed);
  const current=fs.readFileSync(path.join(repo,row.source));assert.equal(sha(current),reviewed);
  assert.match(current.toString(),/import \{ runBuildSlices \} from '\.\.\/core\/buildSlices\.js'/);

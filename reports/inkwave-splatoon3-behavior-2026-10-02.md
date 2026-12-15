@@ -8452,6 +8452,29 @@ Inkipedia の画像を取得し、目で見た。マップ表示は斜め俯瞰�
 Kelpline keeps its direct Y=3.6 route, with a mirrored Y=4.8 option reconnecting at each end. See [the signal walk verification](../docs/stage-redesign/map3/kelpline-signal-walk.md) for references, bounded-height measurements and production-composed movement cases. Native collision dimensions, match balance and real device performance are unverified.
 
 
+## Botのサブ判断・移動・横塗りの回帰修正（2026-12-13）
+
+比較対象: 公開版 INKWAVE `6e0051e` と修正後の製品合成コード。本家『スプラトゥーン3』の[ルール別の公式ガイド](https://splatoon.nintendo.com/en/news/beginner-basics-for-splatoon-3-the-ins-and-outs-of-playing-online/)・[武器の公式説明](https://splatoon.nintendo.com/en/weapons/)は、敵インクの奪い返しと武器別の役割の参考。Botの意思決定はINKWAVE独自で、本家11.3.0の実機フレームや対人の塗り効率は未測定。今回は物理・武器性能の調整ではなく、Botの判断と経路の修正。
+
+| 問題 | 修正 | 製品合成コードでの確認 |
+| --- | --- | --- |
+| 共通のサブ判断が進行中のメインを取り消し、不成立の空中ビーコンや投げられない1Fサブを選んでいた | 発射予約・チャージ・ブキ固有の硬直を先に見る。設置できないサブを押さず、共通判断の再使用待ちは実際の消費時に開始する。人間の入力・武器パラメータは変更しない | インクボックス、同シードの1v1。キャンピングシェルターは消えていたメインが発射し3ヒット51ダメージ。スプラチャージャーは例の早いリセットを回避。正常な投げと地上設置も回帰テストで確認 |
+| カーゴの階段柵を横切る降下辺を選び直していた | 内蔵ステージの降下辺生成時だけ、移動に使う衝突判定を参照する。プレイヤーの当たり判定・ネイティブの降下生成は変更しない | 後続修正前の内蔵5ステージの比較でカーゴの8辺だけ除外。同時点のカーゴ同シード3試合では該当箇所の壁接触が合計1,850 Botティック（各Botの60Hz更新を合算）→0（後続修正後は未再計測）。通れる側の経路は維持 |
+| 経路用のジャンプ予約が残って平地で発動した | 予約を要求した有向辺・経路・ナビにひも付け、実際に跳ぶ時にも対象の高さと距離を検査。ランクの回避・移動中の正規の予約は維持 | タイドウォーターで前後の段差ジャンプを維持し、間の平地再ジャンプは消失。30/60/120Hzの合成Botとガチの経路差し替えも回帰テスト |
+| 正面が自色のとき、通路脇の敵色・未塗り床を素通りした | ナワバリのシューター／マニューバーで、近い塗り残しに照準を向け、見通しがある時だけ補完する。移動・補給・戦闘優先は維持し、正面を撃ち続けるフラグにはしない | シューターの水平な1.5秒の左右対照。実弾の塗りを取得し、インク20%・25mの移動・全面自色では0発のまま。壁越しへの追加射撃を止める |
+
+別の階の味方による候補減点は監査のみ。個別の再走では目標の選択は変わったものの途中で同じ経路に戻り、成績・塗りとも同じだったため、今回の修正には含めていない。
+
+
+### 2026-12-14 review follow-up for #2125
+- Drop candidates now additionally use the native lifted-body fit at conservative swept samples (graph build only), and side-paint LOS invalidates when the origin moves. The ranked topology test computes the exact sink count independently from the changed valid graph rather than enforcing the old raw count; the current largest SCC and historical pocket membership are checked against an independent Kosaraju traversal. Latest candidate CI pending; the earlier 1,850→0 receipt predates this follow-up. Retail and browser comparisons remain unverified.
+
+
+### 2026-12-14: Bot side-only turf follow-up (#2125)
+- The optional side-paint opportunity is not a retail mechanic. It now checks its actual nominal yaw, then the composed Actor checks current muzzle and native InkFlight terrain sweep before paying ink. Dualies uses the existing per-hand aim target and launch plan. This extra opportunity is restricted to source-guided InkFlight profiles; unsupported catalog flight keeps the baseline paint decisions.
+- Added the 0.65-unit low-wall regression to the composed projectile fixture alongside its traversable 0.25-unit lip and tall-wall controls. The nominal forecast does not guarantee stochastic spread/drop trajectories or retail-hardware FPS. Latest CI and physical-device comparison remain unconfirmed at this change.
+
+
 ### 2026-12-14 Bot committed-shot protection (candidate)
 
 - Reference: Splatoon 3 11.3.0 catalog and existing Wellstring V / charger release protection; no change to player weapon parameters, charge timing, perception, aim or reaction. Bot decisions have no direct retail equivalent.

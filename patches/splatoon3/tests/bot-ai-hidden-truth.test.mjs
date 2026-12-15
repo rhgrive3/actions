@@ -237,9 +237,10 @@ test('HT-5c: non-finite ctx.dy falls back to tracked y, not live y', () => {
 // remains lockable (control), so the gate is alive-specific.
 test('HT-6: hidden dead remembered target is not activated on, aim uses last sighting only', () => {
   const lastSeen = new THREE.Vector3(12, 0, 0);
+  const target = { alive: false, team: 1, botBossTarget: false, pos: new THREE.Vector3(40, 0, 0) };
   const brain = {
     seeTimer: 0.5, hasLastSeen: true, lastSeenPos: lastSeen,
-    target: { alive: false, team: 1, botBossTarget: false, pos: new THREE.Vector3(40, 0, 0) },
+    target, _lastSeenTarget: target, _lastSeenLife: 1, _lastSeenAt: 9.3,
     _trackedTarget: () => ({ pos: lastSeen }),
   };
   const intent = { special: false, fire: false };
@@ -251,7 +252,7 @@ test('HT-6: hidden dead remembered target is not activated on, aim uses last sig
   const c = {
     actor, brain, intent, special: 'tentaMissiles',
     state: { id: 'other' }, enemy: null, visible: false,
-    memory: {}, world: {}, distance: Infinity, height: Infinity, aligned: true, dt: 1 / 60,
+    memory: {}, world: { time: 10 }, distance: Infinity, height: Infinity, aligned: true, dt: 1 / 60,
     aimAt: (p) => aimedAt.push({ x: p.x, y: p.y, z: p.z }),
   };
   driveRangedSpecial(c);

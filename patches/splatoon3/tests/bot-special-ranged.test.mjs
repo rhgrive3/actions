@@ -16,7 +16,7 @@ async function setup(id,distance=18,active=true){
  Object.assign(a.intent,{fire:false,sub:false,squid:false,jump:false,booyah:false});
  const events=[];f.on('all:special',e=>events.push(e));
  const memory={};
- function drive({dt=1/60,visible=true,target=enemy,apply=true,align=true,brain}={}){
+ function drive({dt=1/60,visible=true,target=enemy,apply=true,align=true,brain,turfHint=false}={}){
   const c={actor:a,intent:a.intent,dt,special:id,state:a.specialActive,memory,enemy:target,visible,
    distance:target?Math.hypot(target.pos.x-a.pos.x,target.pos.z-a.pos.z):Infinity,height:target?target.pos.y-a.pos.y:Infinity,
    world:f.G,move:new f.THREE.Vector3(),normalIntent:{fire:true},wantYaw:a.aimYaw,wantPitch:a.aimPitch,aimDistance:distance,
@@ -24,7 +24,7 @@ async function setup(id,distance=18,active=true){
   c.aimAt=(p,{height=0,lead=0}={})=>{const dx=p.x+(target?.vel.x||0)*lead-a.pos.x,dz=p.z+(target?.vel.z||0)*lead-a.pos.z,dy=p.y+height-a.pos.y-1.1;c.wantYaw=Math.atan2(dx,dz);c.wantPitch=Math.atan2(dy,Math.hypot(dx,dz));c.aimDistance=Math.hypot(dx,dy,dz);};
   c.isAimed=(t=.13)=>align&&Math.hypot(Math.atan2(Math.sin(c.wantYaw-a.aimYaw),Math.cos(c.wantYaw-a.aimYaw)),c.wantPitch-a.aimPitch)<=t;
   c.moveToward=(p,scale=1)=>c.move.copy(p).sub(a.pos).setY(0).normalize().multiplyScalar(scale);
-  f.driveRangedSpecial(c);
+  f.driveRangedSpecial(c,turfHint);
   if(apply){a.aimYaw=c.wantYaw;a.aimPitch=c.wantPitch;const cp=Math.cos(c.wantPitch);a.aimDir.set(Math.sin(c.wantYaw)*cp,Math.sin(c.wantPitch),Math.cos(c.wantYaw)*cp);a.aimPoint.copy(a.pos).add(new f.THREE.Vector3(0,1.1,0)).addScaledVector(a.aimDir,c.aimDistance);a.intent.move.copy(c.move);f.G.time+=dt;a.update(dt);}
   return c;
  }
@@ -157,6 +157,43 @@ test('ext8: missiles are not spent on a remembered target that died out of sight
  const deadDrive=x.drive({target:null,visible:false,apply:false,brain});
  assert.equal(x.a.intent.special,false,'dead remembered target must not spend missiles');
  assert.notEqual(deadDrive.wantYaw,undefined,'aim preparation toward the remembered point is kept');
+});
+
+test('Tenta Missiles prefers a fresh native sighting over expired same-target ranged memory',async()=>{
+ const x=await setup('tentaMissiles',18,false);
+ x.f.G.time=1;
+ x.drive({apply:false});
+ x.f.G.time=3;
+ const brain={seeTimer:1,target:x.enemy,hasLastSeen:true,lastSeenPos:x.enemy.pos.clone(),
+  _lastSeenTarget:x.enemy,_lastSeenLife:x.a.netLife,_lastSeenAt:2.8,_range:()=>12,_nearWater:()=>false};
+ x.drive({target:null,visible:false,apply:false,brain});
+ assert.equal(x.a.intent.special,true,'fresh confirmed native sighting wins over expired ranged record');
+ x.f.G.time=4.5;
+ x.drive({target:null,visible:false,apply:false,brain});
+ assert.equal(x.a.intent.special,false,'both records expired');
+ brain._lastSeenAt=4.4;brain._lastSeenTarget={};
+ x.drive({target:null,visible:false,apply:false,brain});
+ assert.equal(x.a.intent.special,false,'other target record cannot be borrowed');
+});
+
+test('Tenta Missiles carries a recent turf sighting into reticle lock',async()=> {
+ const x=await setup('tentaMissiles',18,false);
+ x.drive({apply:false});
+ const brain={seeTimer:1,target:x.enemy,hasLastSeen:true,lastSeenPos:x.enemy.pos.clone(),_range:()=>12,_nearWater:()=>false};
+ x.drive({dt:1.6,target:null,visible:false,apply:false,turfHint:true,brain});
+ assert.equal(x.a.intent.special,false,'tracked stale memory must not bypass the activation cutoff');
+ x.drive({apply:false}); // fresh observation
+ x.drive({dt:1.49,target:null,visible:false,apply:false,turfHint:true});
+ assert.equal(x.a.intent.special,true,'recent sighting can activate without a current target');
+ x.a._startSpecial();
+ assert.ok(x.a.specialActive);
+ for(let i=0;i<9;i++)x.drive({target:null,visible:false,apply:false,turfHint:true});
+ assert.ok(x.memory.rangedLockTime>=.12,'activation sighting must reach real reticle lock');
+ assert.equal(x.a.intent.fire,true);
+ x.memory.rangedSeenAge=2;
+ x.drive({target:null,visible:false,apply:false,turfHint:true});
+ assert.equal(x.memory.rangedLockTime,0,'expired memory cannot sustain lock');
+ assert.equal(x.a.intent.fire,false);
 });
 
 test('Booyah eye-based aiming reaches the intended ground target with the real projectile step',async()=>{

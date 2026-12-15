@@ -1,8 +1,38 @@
 // Bot combat quality (runtime/bot-combat-quality.mjs). Applied after the other
 // bots.js passes; every anchor is the final composed text.
-const IMPORT = "import { botNoteSighting, botTickAlert, botAlertPitch, botClearShot, botBlasterAimPoint, botFireReach, botStrafePlan, botCoverBomb } from '../../patches/splatoon3/runtime/bot-combat-quality.mjs';\n";
+const IMPORT = "import { botNoteSighting, botTickAlert, botAlertPitch, botClearShot, botBlasterAimPoint, botFireReach, botStrafePlan, botCoverBomb, botTryQuickSub } from '../../patches/splatoon3/runtime/bot-combat-quality.mjs';\n";
 export function adaptBotCombatQuality(rel, code, replaceOnce) {
+  if (rel === 'src/game/weapons.js') {
+    // This is the single paid dispatch for thrown AND placed subs. No
+    // arbitration or input changes in the player/WeaponRunner path.
+    return replaceOnce(code, '        G.projectiles.throwBomb(a);',
+      '        G.projectiles.throwBomb(a);\n        if (a.bot?._quickSubDelay > 0 && a.bot.a === a && !a.remote) { a.bot.bombCd = a.bot._quickSubDelay; a.bot._quickSubDelay = 0; }',
+      'bot quick sub cooldown on paid dispatch');
+  }
   if (rel !== 'src/game/bots.js') return code;
+  code = replaceOnce(code, '    this.bombCd = 3 + Math.random() * 4;',
+    '    this.bombCd = 3 + Math.random() * 4; this._quickSubDelay = 0; this._bombAim = this._releaseBomb = false;',
+    'bot quick sub reset');
+  const lifecycle = '    if (!a.alive || a.superJumpState || !G.match?.playing()) resetBotSpecialMemory(a);';
+  code = replaceOnce(code, lifecycle, lifecycle + `
+    if (this._quickSubDelay && (!a.alive || a.superJumpState || !G.match?.playing() ||
+        (!a.weaponRunner.aimingSub && !a.weaponRunner.s3SubReady))) {
+      this._quickSubDelay = 0;
+      this._bombAim = this._releaseBomb = false;
+    }`, 'bot discard rejected quick sub without cooldown');
+  // The kit-rescue pass owns the remaining attack-sub eligibility and
+  // frame-scaled chance. Insert the pending gate at the fight branch's
+  // stable cooldown prefix without replacing either of those conditions.
+  code = replaceOnce(code, '\n          if (this.bombCd <= 0 && ',
+    '\n          if (this.bombCd <= 0 && !this._quickSubDelay && ', 'bot fight quick sub in flight');
+  code = replaceOnce(code, 'this.bombCd <= 0 && !T.crab',
+    'this.bombCd <= 0 && !this._quickSubDelay && !T.crab', 'bot boss quick sub in flight');
+  code = replaceOnce(code,
+    '            it.sub = true; this.bombCd = 5 + Math.random() * 6;\n            this._bombAim = true;',
+    '            botTryQuickSub(this, G, 5 + Math.random() * 6);', 'bot fight quick sub');
+  code = replaceOnce(code,
+    'it.sub = true; this.bombCd = 6 + Math.random() * 6; this._bombAim = true;',
+    'botTryQuickSub(this, G, 6 + Math.random() * 6);', 'bot boss quick sub');
   if (code.includes(IMPORT)) throw new Error('INKWAVE bot combat quality: repeated bots.js transform');
   code = replaceOnce(code, '    this.acqT += dt; this.t += dt;\n',
     '    this.acqT += dt; this.t += dt;\n    botTickAlert(this, dt);\n', 'bot alert clock');

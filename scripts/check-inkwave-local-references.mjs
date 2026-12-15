@@ -13,7 +13,7 @@ export const SOURCE_SITE_REFERENCES = Object.freeze([
     "target": "patches/native-stages/runtime/engine.mjs",
     "inputKey": "native-stages/runtime/engine.mjs",
     "sourceInputKey": "upstream/src/game/nav.js",
-    "sourceSha256": "d6fc1bd855d59dc4a459387c8b1e4b7dabb30443c89b47ac0d5f9b1ac8bdb97b",
+    "sourceSha256": "c74024c814873f4287e80a9c8032f62ad2f511350d7b7db63e85a4c7e8b8a2cd",
     "targetSha256": "7bf0190e65a7d84167ebf71c863071142033653c48f402e6b18715505798db26"
   },
   {

@@ -9,7 +9,7 @@ import { adaptChargerReticleSize } from '../patches/splatoon3/charger-reticle-si
 import { adaptCustomMatch } from '../patches/splatoon3/custom-match-adapter.mjs';
 import { adaptSmallTeamModes } from '../patches/splatoon3/small-team-modes-adapter.mjs';
 import { adaptBotPaintPitch } from '../patches/splatoon3/bot-paint-pitch-adapter.mjs';
-import { adaptBotTurfPaint } from '../patches/splatoon3/bot-turf-paint-adapter.mjs';
+import { adaptBotTurfPaint, adaptBotFlankEmission } from '../patches/splatoon3/bot-turf-paint-adapter.mjs';
 import { adaptBotWeakWeaponCombat } from '../patches/splatoon3/bot-weak-weapon-combat-adapter.mjs';
 import { adaptBotCoverCombat } from '../patches/splatoon3/bot-cover-combat-adapter.mjs';
 import { adaptDualiesStanceSpread } from '../patches/splatoon3/dualies-stance-spread-adapter.mjs';
@@ -143,6 +143,7 @@ export function adaptBuildSource(rel, code, options = {}) {
     "from '../../../patches/native-stages/runtime/native-projectile-sweep.mjs'",
     "from '../../patches/native-stages/runtime/native-projectile-sweep.mjs'",
     'native sweep source/site relocation');
+  code = adaptBotFlankEmission(rel, code, replaceOnce);
   code = adaptSource(rel, code);
   code = adaptTouchLayout(rel, code);
   code = adaptReliability(rel, code);

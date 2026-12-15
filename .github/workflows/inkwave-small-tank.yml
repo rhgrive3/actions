@@ -27,7 +27,9 @@ concurrency:
 jobs:
   browser:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # Chromium uses SwiftShader; DPR2 alone can take over 19 minutes.
+    # Keep the full two-DPR viewport/resize sequence and independent pass gate.
+    timeout-minutes: ${{ matrix.browser == 'chromium' && 60 || 30 }}
     strategy:
       fail-fast: false
       max-parallel: 2

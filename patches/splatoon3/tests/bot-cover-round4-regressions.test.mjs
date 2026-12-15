@@ -883,11 +883,25 @@ test('R4-24: cover bomb holds target yaw/pitch until spring settles, keeps aim d
   const actor = {
     alive: true, grounded: true, ink: 100, pos: { x: 0, y: 0, z: 0 },
     weapon: { id: 'shooter', sub: 'bomb', subInkCost: 70 },
-    weaponRunner: { rolling: false, streaming: false, aimingSub: false, s3SubReady: { pending: false }, catalogState: {} },
+    weaponRunner: { rolling: false, streaming: false, aimingSub: false, s3SubReady: null, catalogState: {} },
   };
   const snap = { hasTarget: true, visible: false, hidden: true, pos: { x: 0, y: 0, z: 10 }, lastSeenPos: { x: 0, y: 0, z: 10 }, lastSeenAge: 0.35, muzzleClear: false, occluderBlock: 3 };
   const brain = { mode: 'fight', bombCd: 0, aimYaw: 0, aimPitch: 0, _perception: snap };
   const it = { fire: false, sub: false, special: false, squid: false };
+
+  // The installed sub-ready owner uses null while idle and an object
+  // for an occupied preparation, including before pending release.
+  for (const pending of [false, true]) {
+    const existing = { age: 0.1, pending, minimum: 0.1, useStartup: null };
+    actor.weaponRunner.s3SubReady = existing;
+    assert.equal(evaluateCoverBombTactic(brain, gWall, actor, snap, it, 1 / 60), null,
+      'a separate sub preparation or release must not be replaced by cover aim');
+    assert.equal(actor.weaponRunner.s3SubReady, existing);
+    assert.equal(brain.bombCd, 0);
+    assert.equal(it.sub, false);
+    assert.ok(!brain._coverBomb);
+  }
+  actor.weaponRunner.s3SubReady = null;
 
   // Select frame: starts aim hold at 0.48 without setting _bombAim or consuming bombCd
   const a0 = botCoverPostCombat(brain, gWall, actor, 1 / 60, makeVec(), it, 0, 0, 10, 12, false);
@@ -898,6 +912,7 @@ test('R4-24: cover bomb holds target yaw/pitch until spring settles, keeps aim d
 
   // Unsettled frame: continues holding sub & target pitch
   actor.weaponRunner.aimingSub = true;
+  actor.weaponRunner.s3SubReady = { age: 0.1, pending: false, minimum: 0.1, useStartup: null };
   brain.aimPitch = 0.15;
   const a1 = botCoverPostCombat(brain, gWall, actor, 1 / 60, makeVec(), it, 0, 0, 10, 12, false);
   assert.ok(a1 && Math.abs(a1.wantPitch - 0.48) < 1e-6);
@@ -914,7 +929,7 @@ test('R4-24: cover bomb holds target yaw/pitch until spring settles, keeps aim d
 
   const a3 = botCoverPostCombat(brain, gWall, actor, 1 / 60, makeVec(), it, 0, 0, 10, 12, false);
   assert.ok(a3 && Math.abs(a3.wantPitch - 0.48) < 1e-6, 'must keep pitch while s3SubReady.pending is true');
-  actor.weaponRunner.s3SubReady.pending = false;
+  actor.weaponRunner.s3SubReady = null;
   actor.weaponRunner.aimingSub = false;
   botCoverPostCombat(brain, gWall, actor, 1 / 60, makeVec(), it, 0, 0, 10, 12, false);
   assert.equal(brain._coverBomb, null);

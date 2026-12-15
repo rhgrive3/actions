@@ -109,3 +109,114 @@ test('LACT short fan reaches the nearby shield; far and single-target shots stil
     assert.equal(a.intent.fire, hold);
   }
 });
+
+
+test('hidden airborne sightings finish on their support floor, not beneath a real upper deck', async () => {
+  const f = await makeBotSpecialFixture(), { G } = f;
+  const a = spawn(f, 'shooter'), b = f.brain(a);
+  a.grounded = true;
+  b.lastSeenPos.set(0, 1.2, 0);
+  assert.equal(b._reachedLastSeen(), true, 'airborne sighting on flat floor');
+  b.lastSeenPos.set(0, 5.8, 29.5);
+  a.pos.set(0, 0, 28.8);
+  assert.equal(b._reachedLastSeen(), false, 'do not abandon a real upper platform from below');
+  a.pos.set(0, 5, 29.5);
+  assert.equal(b._reachedLastSeen(), true, 'airborne sighting above upper support');
+  // The centre is beyond the block edge but the real foot ring touches it.
+  b.lastSeenPos.set(0, 5.1, 28.9);
+  assert.equal(G.level.groundHeight(0, 28.9, 5.15), 0);
+  a.pos.set(0, 0, 28.8);
+  assert.equal(b._reachedLastSeen(), false, 'do not abandon an overhanging upper-deck sighting');
+  b.lastSeenPos.set(0, 5.8, 28.9);
+  a.pos.set(0, 5, 28.9);
+  assert.equal(b._reachedLastSeen(), true, 'arrival at the same ledge support');
+  a.pos.set(0, 0, 0);
+  b.lastSeenPos.set(0, 1.2, 0);
+  const enemy = f.make('trizooka', 1, [0, 1.2, 0]);
+  b.target = enemy; b.hasLastSeen = true; b.seeTimer = .8; b.think = 100;
+  b.update(STEP);
+  assert.equal(b.target, null);
+  assert.equal(b.mode, 'paint');
+});
+
+test('hidden pursuit uses the sighted form at a grate edge, not the live enemy form', async () => {
+  const f = await makeBotSpecialFixture(), { G } = f;
+  const a = spawn(f, 'shooter'), b = f.brain(a);
+  G.level = new f.Level({
+    bounds: { minX: -10, maxX: 10, minZ: -10, maxZ: 20 },
+    spawnPads: [[-8, 0, -8], [8, 0, 18]], spawnBarrier: 0, half: [],
+    single: [{ kind: 'box', min: [-10, -1, -10], max: [10, 0, 20] },
+      { kind: 'box', grate: true, min: [-3, 4.2, 1], max: [3, 4.8, 5] }],
+  });
+  G.physics = new f.Physics(G.level);
+  a.grounded = true;
+  a.pos.set(0, 0, .9);
+  b.lastSeenPos.set(0, 5.6, .9);
+  b.hasLastSeen = true; b.seeTimer = .8;
+  b.target = { get form() { throw new Error('hidden live form must not be read'); } };
+  assert.equal(G.level.groundHeight(0, .9, 5.65), 0);
+  b._lastSeenForm = 'kid';
+  assert.equal(b._reachedLastSeen(), false, 'human sighting can land on the grate');
+  b._lastSeenForm = 'squid';
+  assert.equal(b._reachedLastSeen(), true, 'squid sighting passes through the grate');
+  a.pos.set(0, 4.8, .9);
+  b._lastSeenForm = 'kid';
+  assert.equal(b._reachedLastSeen(), true, 'human arrival on the grate');
+  b._lastSeenForm = 'squid';
+  assert.equal(b._reachedLastSeen(), false, 'grate cannot count as squid support');
+});
+
+test('a confirmed sighting freezes position and form until another perception pass', async () => {
+  const f = await makeBotSpecialFixture(), { G } = f;
+  const a = spawn(f, 'shooter'), b = f.brain(a);
+  const enemy = f.make('trizooka', 1, [0, 0, 5]);
+  enemy.form = 'squid';
+  const los = G.physics.los.bind(G.physics);
+  G.physics.los = () => true;
+  b._perceive();
+  assert.equal(b.target, enemy);
+  assert.equal(b._lastSeenForm, 'squid');
+  assert.equal(b.lastSeenPos.z, 5);
+  enemy.form = 'kid';
+  enemy.pos.z = 6;
+  G.physics.los = () => false;
+  b.think = 100;
+  b.update(STEP);
+  assert.equal(b._lastSeenForm, 'squid', 'inter-perception form stays frozen');
+  assert.equal(b.lastSeenPos.z, 5, 'inter-perception position stays frozen');
+  b._perceive();
+  assert.equal(b._lastSeenForm, 'squid', 'failed LOS cannot overwrite form');
+  assert.equal(b.lastSeenPos.z, 5);
+  G.physics.los = () => true;
+  b._perceive();
+  assert.equal(b._lastSeenForm, 'kid', 'new visible sighting refreshes form');
+  assert.equal(b.lastSeenPos.z, 6);
+  G.physics.los = los;
+});
+
+test('ranked shield steering admits paid R-PEN rounds at zero ink only while loaded', async () => {
+  const f = await makeBotSpecialFixture(), { G, THREE } = f;
+  installRankedCombat(f.installedRuntime);
+  const a = spawn(f, 's3-charger-pencil'), b = f.brain(a), r = a.weaponRunner;
+  f.aim(a, b, new THREE.Vector3(0, 0, 5));
+  G.match.mode = 'rainmaker';
+  G.match.rankedBarrierHits = [];
+  G.match.ranked = { mode: 'rainmaker', frame: { actors: [{ id: '0:0', team: 0, alive: true, pos: [0, 0, 0] }], inputs: {} },
+    rule: { state: { barrier: { active: true, balance: 0, max: 1000 }, pos: [0, 0, 5], carrier: null },
+      botGoal: () => ({ action: 'barrier', pos: [0, 0, 5], aim: [0, 0, 5] }) } };
+  // The catalog owner allocates its state on the first real runner update.
+  a.intent.fire = a.intent.sub = a.intent.squid = false;
+  a.update(STEP);
+  assert.ok(r.catalogState, 'real catalog state initialized');
+  a.ink = 0;
+  r.catalogState.rounds = 4;
+  r.catalogState.pending = null;
+  r.cooldown = 0;
+  b._rankedSafePrevFire = false;
+  b.update(STEP);
+  assert.equal(a.intent.fire, true, 'paid magazine can request a shot without ink');
+  r.catalogState.rounds = 0;
+  a.ink = 0;
+  b.update(STEP);
+  assert.equal(a.intent.fire, false, 'unloaded weapon cannot begin a new charge at zero ink');
+});

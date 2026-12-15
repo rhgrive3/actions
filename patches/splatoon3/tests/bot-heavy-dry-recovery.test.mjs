@@ -129,11 +129,23 @@ test('dry seam: skip a refill only on a walkable, unobstructed patch of the same
 test('dry refill flick yields to a real navigation jump in the final bot tail', async () => {
   const { makeBotSpecialFixture, STEP } = await import('./bot-special-fixture.mjs');
   const { CANONICAL_KITS } = await import('../runtime/canonical-kits-data.mjs');
-  const f = await makeBotSpecialFixture(), id='s3-roller-hunter';
-  const a=f.make(CANONICAL_KITS[id].special,0,[0,0,0],id), b=f.brain(a);
+  const f = await makeBotSpecialFixture(), { G } = f, id='s3-roller-hunter';
+  const layout = G.level.layout;
+  G.level = new f.Level({ ...layout, single: [layout.single[0], { kind: 'box', min: [-3, 0, 1.0], max: [3, 0.8, 4.0] }] });
+  G.physics = new f.Physics(G.level);
+  G.nav = new f.NavGraph(G.level, G.physics);
+  let from = -1, to = -1;
+  for (const nid of G.nav.validIds) {
+    const n = G.nav.nodes[nid];
+    const edge = n.nb.find(e => e.type === 'jump' && G.nav.nodes[e.to].y - n.y > 0.4 && Math.hypot(G.nav.nodes[e.to].x - n.x, G.nav.nodes[e.to].z - n.z) < 1.6);
+    if (edge) { from = nid; to = edge.to; break; }
+  }
+  assert.ok(from >= 0 && to >= 0, 'fixture must contain a real NavGraph jump edge');
+  const start = G.nav.nodes[from];
+  const a=f.make(CANONICAL_KITS[id].special,0,[start.x,start.y,start.z],id), b=f.brain(a);
   a.special=0; a._probeGround(); a.ink=12.5; a.lastFire=10;
   assert.equal(a.groundTeam,0);
-  b.jumpCd=0; b._needJump=true;
+  b.path=[from,to]; b.pi=1; b.repath=100; b.goalTimer=100; b.jumpCd=0; b._needJump=true;
   b.update(STEP);
   assert.equal(b._dryRefillFlickAt,b.t,'the refill owner selected a horizontal flick');
   assert.equal(a.intent.jump,true,'the real tail committed the queued path jump');

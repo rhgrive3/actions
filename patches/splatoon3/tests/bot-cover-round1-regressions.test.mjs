@@ -124,8 +124,7 @@ test('Round 1 regression: adaptBotCoverCombat uses G.match.ranked and closes !ha
   const fakeCode = [
     '    this.retreatT = 0; this._firing = false;',
     '      this._perceive();',
-    '    if (this.target && this.seeTimer > 1 + 1e-9) { this.lastSeenPos.copy(this.target.pos); this.hasLastSeen = true; this._lastSeenForm = this.target.form; }',
-    '    else if (!this.target) this.hasLastSeen = false;',
+    '    if (!this.target) this.hasLastSeen = false;',
     '        _wctx.enemyVisible = enemyVisible;',
     '        const _weakAim = botWeakWeaponCombat(this, G, a, dt, move, _wctx);',
     '        if (_weakAim) { wantYaw = _weakAim.wantYaw; wantPitch = _weakAim.wantPitch; }',
@@ -161,8 +160,8 @@ test('Round 1 regression: adaptBotCoverCombat uses G.match.ranked and closes !ha
     'real _perceive() runs must bump the perceive sequence counter'
   );
   assert.ok(
-    out.includes('this._coverPerceiveSeq !== this._coverLastSyncedPerceiveSeq'),
-    'lastSeenPos must only sync from target.pos once per real _perceive()'
+    out.includes('&& !(this._coverPerceiveSeq > 0)'),
+    'synthetic fallback must never re-read a target after real _perceive()'
   );
   assert.ok(
     out.includes('else if (!this.target) { this.hasLastSeen = false; }\n    botCoverUpdatePerception(this, G, a, dt);'),

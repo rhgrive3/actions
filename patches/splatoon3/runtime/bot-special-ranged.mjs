@@ -23,6 +23,10 @@ const NO_STEER_LOOK = {steerLook:false};
 const rangedSeen = new WeakMap();
 const WATER_PROBE = {pos:null};
 const LOCK_API = {Projectiles:null};
+const MISSILE_SIGHTING_MAX_AGE = 1.5;
+// A committed special needs time to settle its aim and accumulate 0.12s
+// of real reticle lock, including when activated just before expiry.
+const MISSILE_LOCK_GRACE = 0.25;
 const CACHE_TTL = 0.08;
 const CACHE_POS_SQ = 0.35 * 0.35;
 const LOS_FROM = { x: 0, y: 0, z: 0 };
@@ -345,6 +349,28 @@ function recentLockPoint(c, maxAge = .8) {
   const s=rangedSeen.get(c.actor);
   return s&&s.life===c.actor.netLife&&s.age<=maxAge&&s.target&&s.target.team!==c.actor.team?s.point:null;
 }
+// Keep target identity paired with the sighting. A different native
+// target may use its own last-seen point, never another actor's memory.
+function missileMemoryPoint(c, target, maxAge) {
+  if(!target)return null;
+  const s=rangedSeen.get(c.actor), b=c.brain;
+  const rangedAge=s&&s.life===c.actor.netLife&&s.target===target&&finitePoint(s.point)?s.age:Infinity;
+  const now=c.world?.time;
+  const nativeAge=b?.target===target&&b._lastSeenTarget===target&&b._lastSeenLife===c.actor.netLife&&
+    b.seeTimer>0&&b.hasLastSeen&&finitePoint(b.lastSeenPos)&&Number.isFinite(now)&&Number.isFinite(b._lastSeenAt)
+    ? now-b._lastSeenAt:Infinity;
+  // A gauge-not-ready interval may skip ranged observation. Prefer the newer
+  // confirmed native sighting, but never let an undated or future point bypass expiry.
+  if(nativeAge>=0&&nativeAge<=maxAge&&nativeAge<=rangedAge)return b.lastSeenPos;
+  if(rangedAge>=0&&rangedAge<=maxAge)return s.point;
+  return null;
+}
+function missileMemoryTarget(c, allowUntracked, maxAge) {
+  const tracked=c.brain?.seeTimer>0?c.brain.target:null;
+  if(tracked&&tracked.team!==c.actor.team&&!tracked.botBossTarget&&missileMemoryPoint(c,tracked,maxAge))return tracked;
+  const remembered=allowUntracked?c.memory.rangedSeenTarget:null;
+  return remembered&&remembered.team!==c.actor.team&&!remembered.botBossTarget&&missileMemoryPoint(c,remembered,maxAge)?remembered:null;
+}
 function bombThreat(c) {
   for(const bomb of c.world?.projectiles?.bombs||[]){
     if(bomb.dead||bomb.team===c.actor.team||!finitePoint(bomb.pos))continue;
@@ -564,11 +590,8 @@ export function driveRangedSpecial(c, turfHint = false) {
   if(!active){
     clearTurfSpecialPoint(actor);
     if(it)it.special=false;
-    const tracked=c.brain?.seeTimer>0?c.brain?.target:null;
-    const remembered=turfHint&&recentLockPoint(c,1.5)?m.rangedSeenTarget:null;
-    const candidate=tracked||remembered;
-    const bTgt=c.special==='tentaMissiles'&&!c.enemy&&candidate&&candidate.team!==actor.team&&!candidate.botBossTarget?candidate:null;
-    const missilePos=bTgt?(recentLockPoint(c,2.5)||recentSighting(c,2.5)||(c.brain.hasLastSeen&&finitePoint(c.brain.lastSeenPos)?c.brain.lastSeenPos:(c.brain.seeTimer>0&&c.brain._trackedTarget&&finitePoint(c.brain._trackedTarget().pos)?c.brain._trackedTarget().pos:null))):null;
+    const bTgt=c.special==='tentaMissiles'&&!c.enemy?missileMemoryTarget(c,turfHint,MISSILE_SIGHTING_MAX_AGE):null;
+    const missilePos=missileMemoryPoint(c,bTgt,MISSILE_SIGHTING_MAX_AGE);
     const paintPos=turfHint&&c.special==='booyahBomb'?turfSpecialPaintPoint(c,6,8,20,5):null;
     const point=c.enemy?.pos||missilePos||paintPos;
     if(!point||((c.special==='tentaMissiles'||c.special==='killerWail')&&c.enemy?.botBossTarget))return true;
@@ -640,13 +663,15 @@ export function driveRangedSpecial(c, turfHint = false) {
   }
   if(c.special==='tentaMissiles'){
     if(s.phase==='launching'){stop(c);m.rangedLockTime=0;m.rangedLockTarget=null;return true;}
-    const bTgt=!enemy&&!(m.rangedSeenAge>1.5)&&c.brain?.seeTimer>0&&c.brain?.target&&c.brain.target.team!==actor.team&&!c.brain.target.botBossTarget?c.brain.target:null;
-    const p=enemy?.pos||recentLockPoint(c)||(bTgt&&c.brain.hasLastSeen&&finitePoint(c.brain.lastSeenPos)?c.brain.lastSeenPos:(bTgt&&c.brain._trackedTarget&&finitePoint(c.brain._trackedTarget().pos)?c.brain._trackedTarget().pos:null));
-    const target=enemy||m.rangedSeenTarget||bTgt;
+    const maxAge=MISSILE_SIGHTING_MAX_AGE+MISSILE_LOCK_GRACE;
+    const target=enemy||missileMemoryTarget(c,true,maxAge);
+    const p=enemy?.pos||missileMemoryPoint(c,target,maxAge);
     if(!p||target?.botBossTarget){m.rangedLockTime=0;m.rangedLockTarget=null;roam(c,.85);return true;}
-    aim(c,p,.7);
     if(enemy)keepDistance(c,14,30);
     else roam(c,.7);
+    // Navigation may choose its own look direction; the remembered lock
+    // point owns aim on this tick, not the movement waypoint.
+    aim(c,p,.7);
     let lockTarget=null;
     const lockPreview=()=>{
       LOCK_API.Projectiles=c.world?.projectiles?.constructor;

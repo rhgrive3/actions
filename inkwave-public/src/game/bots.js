@@ -126,8 +126,7 @@ export class BotBrain {
     this.goalTimer -= dt; this.repath -= dt;
     if (this.mode === 'fight' && this.target && this._targetHidden()) {
       // Lost behind cover: walk to the last seen spot and give up there if nobody is around.
-      if (Math.abs(this.lastSeenPos.y - a.pos.y) <= 0.5 &&
-          Math.hypot(this.lastSeenPos.x - a.pos.x, this.lastSeenPos.z - a.pos.z) < 2.2) {
+      if (Math.hypot(this.lastSeenPos.x - a.pos.x, this.lastSeenPos.z - a.pos.z) < 2.2) {
         this.target = null; this.seeTimer = 0; this.lostTimer = 0; this.hasLastSeen = false;
         this.mode = 'paint'; this.path = null; this.goalTimer = 0;
       } else if (this.repath <= 0) this._pathTo(this.lastSeenPos, 0.6);

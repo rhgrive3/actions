@@ -988,7 +988,7 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, tea
   const evacuating = engine.mode === 'rainmaker' && action === 'defend'
     && (goal._tacticalEvacuate === true || goal.action === 'barrier');
   it.fire = !evacuating && (action === 'paint' || action === 'defend' || action === 'barrier' || action === 'carry' || clamCollectFire)
-    && finite(a.ink, 0) > 2;
+    && (finite(a.ink, 0) > 2 || (action === 'barrier' && botHasLoadedPencilRounds(a)));
   it.sub = false;
   it.special = originalSpecial;
   it.squid = a.groundTeam === 1 && horizontal > 3 && (!it.fire || action === 'carry') && !(brain._accidentalClimbCd > 0);
@@ -1382,6 +1382,10 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, tea
   if (alreadyRiding && !contestSearch) holdGroundedTowerRider(brain, a);
   const dualiesFiringWait = isDualiesWeapon(a) && finite(a.weaponRunner?.firingT) > 0;
   const deferDualiesNeedJump = dualiesFiringWait && Boolean(brain._needJump);
+  // Recovery in _tail may skip a waypoint or abandon the route. A deferred
+  // input must not become a fresh request on that replacement edge.
+  const jumpPath = deferDualiesNeedJump ? brain.path : null, jumpPi = brain.pi;
+  const jumpFrom = jumpPath?.[jumpPi - 1], jumpTo = jumpPath?.[jumpPi];
   if (deferDualiesNeedJump) {
     brain._needJump = false;
     it.fire = false;
@@ -1400,7 +1404,8 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, tea
   botCoverReapplySubCancel(brain, it);
   brain._tail(dt, move, wantYaw, wantPitch, aimDist, move.lengthSq() > 0.01);
   if (deferDualiesNeedJump) {
-    brain._needJump = true;
+    if (brain.path === jumpPath && brain.pi === jumpPi &&
+        jumpPath?.[jumpPi - 1] === jumpFrom && jumpPath?.[jumpPi] === jumpTo) brain._needJump = true;
     a.intent.fire = false;
   }
   if (a.intent.jump && isDualiesWeapon(a)) {

@@ -1,7 +1,7 @@
 // Bot Turf War painting & aim stabilization adapter (2026-11-08).
 // Applied after adaptBotPaintPitch on src/game/bots.js; preserves all upstream
 // and earlier adapter anchors.
-const IMPORT = "import { botEvaluateTurfPaint, botStabilizeTurfAim, botTurfPitchReady, botApplyTurfPaintMechanics, botApplyTurfCombatPaint, botRefillThresholds, botApplyRefillPuddle, botScorePaintCandidate, botRawWeaponFamily, botMidProbeParams, botResolveProbeGroundY, botSwimTransitDist, botApplyTurfTransit, botAdvancePathAndTrackProgress, botRecordPaintGoal } from '../../patches/splatoon3/runtime/bot-turf-paint.mjs';\n";
+const IMPORT = "import { botEvaluateTurfPaint, botValidateFlankShot, botStabilizeTurfAim, botTurfPitchReady, botApplyTurfPaintMechanics, botApplyTurfCombatPaint, botRefillThresholds, botApplyRefillPuddle, botScorePaintCandidate, botRawWeaponFamily, botMidProbeParams, botResolveProbeGroundY, botSwimTransitDist, botApplyTurfTransit, botAdvancePathAndTrackProgress, botRecordPaintGoal } from '../../patches/splatoon3/runtime/bot-turf-paint.mjs';\n";
 
 /**
  * Transforms src/game/bots.js with authentic Splatoon 3 Turf War painting,
@@ -166,6 +166,7 @@ export function adaptBotTurfPaint(rel, code, replaceOnce) {
     'bot turf look-ahead progress and wall-slide'
   );
 
+  code = replaceOnce(code, '    // ---------------- smooth the move command:', '    botValidateFlankShot(this, G, a);\n    // ---------------- smooth the move command:', 'validate final side shot ray');
   // 8. Wire 2-mode critically-damped aim spring + smooth reversal slew + ledge-only stuck jump in _tail()
   code = replaceOnce(
     code,
@@ -210,4 +211,93 @@ export function adaptBotTurfPaint(rel, code, replaceOnce) {
   );
 
   return IMPORT + code;
+}
+
+// Attach the bot-only pre-payment forecast to the reviewed native sources.
+export function adaptBotFlankEmission(rel, code, replaceOnce) {
+  if (rel === 'src/game/weapons.js') {
+    // Existing weapons fidelity adapter already installs advanceInkFrame and INK_LENGTH_SCALE.
+    code = replaceOnce(code, "const _chargerPlanar = new THREE.Vector3();", "const _chargerPlanar = new THREE.Vector3();\nconst _flankPreview = {pos:new THREE.Vector3(),vel:new THREE.Vector3(),inkFrame:0,inkPhase:0,age:0};\nconst _flankPrev = new THREE.Vector3(), _flankDir = new THREE.Vector3();\nconst _flankHit = new Hit();", 'flank prediction scratch');
+    code = replaceOnce(code, "  fireShooter(a, w, spreadDeg) {", `  // AI-only nominal head forecast. Same current muzzle, correction, fixed-tick
+  // integrator and terrain collision as the emitted shot. No random numbers,
+  // ink payment, target-actor reads, projectiles or presentation side effects.
+  botFlankHeadSupported(a) { return !!profileFor(a.weapon); }
+  botFlankHeadClear(a, distance, rejectedProbe) {
+    const w=a.weapon, runner=a.weaponRunner;
+    if (!Number.isFinite(distance) || distance<=0 || !w) return false;
+    const dualies=w.kind==='dualies'||w.catalogRecord?.family==='dualies';
+    const profile=profileFor(w), charge=(runner?.charge||0)*(w.chargeTime||0);
+    // The additional optional side shot is admitted only for an exact source
+    // InkFlight profile. Other catalog ballistic families retain baseline paint.
+    if (!profile) return false;
+    const speed=launchSpeed(profile,charge);
+    if (!(speed>0)) return false;
+    const p=_flankPreview, minFloorDistance=Math.max(0,distance-2.2);
+    if(rejectedProbe) Object.assign(rejectedProbe,{physics:G.physics,weapon:w,distance,yaw:a.aimYaw,pitch:a.aimPitch,ox:a.pos.x,oy:a.pos.y,oz:a.pos.z});
+    // Check both hands: the runner may emit several alternating rounds in a tick.
+    for(let hand=0;hand<(dualies?2:1);hand++){
+      const m=dualies?this._muzzleHand(a,hand,p.pos):this._muzzle(a,p.pos);
+      const target=dualies?fidelityDualiesAimTarget(this,a,m,hand):a.aimPoint;
+      const dir=this._aimFrom(a,m,_flankDir,target);
+      const plan=dualies?fidelityDualiesLaunchPlan(this,a,w,m,target,dir):null;
+      if(!plan) correctInkAim(profile,m,dir,target,speed,Math.min(w.range,referenceReach(profile,charge)));
+      p.vel.copy(dir).multiplyScalar(plan?.speed??speed);p.inkFrame=p.inkPhase=p.age=0;
+      let reached=false;
+      for(let i=0;i<180;i++){
+        _flankPrev.copy(p.pos);
+        advanceInkFrame(p,profile);
+        const hit=this.inkFlight.world(_flankPrev,p.pos,profile.collision.field*INK_LENGTH_SCALE,_flankHit);
+        if(hit.hit){
+          // Landing on walkable floor in the sampled patch is desirable;
+          // an intervening wall or early floor landing is not.
+          reached=hit.normal.y>.65&&Math.hypot(hit.point.x-a.pos.x,hit.point.z-a.pos.z)>=minFloorDistance;
+          if(!reached&&rejectedProbe){
+            // Retain only the failed terrain segment, not the humanoid pose.
+            // Pad along its direction so tiny pose changes at a wall do not
+            // make a continuous obstacle appear open.
+            const segX=p.pos.x-_flankPrev.x,segY=p.pos.y-_flankPrev.y,segZ=p.pos.z-_flankPrev.z;
+            const pad=.35/Math.max(1e-6,Math.hypot(segX,segY,segZ));
+            rejectedProbe.from=[_flankPrev.x-a.pos.x-segX*pad,_flankPrev.y-a.pos.y-segY*pad,_flankPrev.z-a.pos.z-segZ*pad];
+            rejectedProbe.to=[p.pos.x-a.pos.x+segX*pad,p.pos.y-a.pos.y+segY*pad,p.pos.z-a.pos.z+segZ*pad];
+            rejectedProbe.radius=profile.collision.field*INK_LENGTH_SCALE;
+          }
+          break;
+        }
+        if(Math.hypot(p.pos.x-a.pos.x,p.pos.z-a.pos.z)>=distance){reached=true;break;}
+        if(p.pos.y<PLAYER.waterY-1.8)break;
+      }
+      if(!reached)return false;
+    }
+    return true;
+  }
+
+  // A translated/rotated rejected segment is a cheap conservative retry
+  // hint even when the Character has no humanoid muzzle. Actual admission
+  // still uses botFlankHeadClear after emergence and before spending ink.
+  botFlankRetryStillBlocked(a,distance,yaw,pitch,probe){
+    if(!probe||probe.physics!==G.physics||probe.weapon!==a.weapon||probe.distance!==distance)return false;
+    const angle=yaw-probe.yaw;
+    const delta=Math.atan2(Math.sin(angle),Math.cos(angle));
+    const nextPitch=pitch??probe.pitch, pitchDelta=nextPitch-probe.pitch;
+    if(!Number.isFinite(delta)||!Number.isFinite(pitchDelta)||Math.abs(delta)>.25||
+       Math.abs(pitchDelta)>.18||Math.abs(a.pos.y-probe.oy)>.4)return false;
+    if(!probe.from||!probe.to)return Math.hypot(a.pos.x-probe.ox,a.pos.z-probe.oz)<4;
+    const c=Math.cos(delta),s=Math.sin(delta);
+    const forwardX=Math.sin(probe.yaw),forwardZ=Math.cos(probe.yaw);
+    // Estimate the vertical displacement at each old segment endpoint from
+    // the change in aim slope. This is only a retry hint, not a new ballistic
+    // forecast: a cleared segment permits emergence, never ink payment.
+    const slopeDelta=Math.tan(nextPitch)-Math.tan(probe.pitch);
+    if(!Number.isFinite(slopeDelta))return false;
+    const set=(out,v)=>out.set(a.pos.x+v[0]*c+v[2]*s,
+      a.pos.y+v[1]+(v[0]*forwardX+v[2]*forwardZ)*slopeDelta,a.pos.z+v[2]*c-v[0]*s);
+    set(_flankPrev,probe.from);set(_flankDir,probe.to);
+    return this.inkFlight.world(_flankPrev,_flankDir,probe.radius,_flankHit).hit;
+  }
+
+  fireShooter(a, w, spreadDeg) {`, 'flank projectile forecast');
+  } else if (rel === 'src/game/actor.js') {
+    code = replaceOnce(code, "    this.weaponRunner.update(dt, { fire, firePressed: pressed, sub: intent.sub && !isSquid, subReleased: subReleased && !isSquid });", "    // Only opportunistic side-paint inputs are subject to this pre-payment gate.\n    // Movement and aim are now final for this tick, including actual muzzle pose.\n    const flankBot = !this.remote && this.bot?.a === this ? this.bot : null;\n    const currentFlankDistance = intent.fire && flankBot && Number.isFinite(flankBot._turfFlankEmitT) &&\n        flankBot._turfFlankEmitT === flankBot.t && flankBot.mode === 'paint' ? flankBot._turfFlankDistance : null;\n    const flankDistance = intent.fire ? currentFlankDistance : this._s3FlankBufferedDistance;\n    const rejectedProbe = fire && Number.isFinite(currentFlankDistance) ? {} : undefined;\n    if (fire && Number.isFinite(flankDistance) &&\n        (currentFlankDistance !== flankDistance || G.projectiles.botFlankHeadClear?.(this, flankDistance, rejectedProbe) === false)) {\n      if (flankBot && Number.isFinite(currentFlankDistance)) {\n        flankBot._turfFlankRetryAt = flankBot.t + 1.5;\n        flankBot._turfFlankRetryProbe = rejectedProbe;\n        flankBot._turfFlankPopoutUntil = -Infinity;\n        if (this.groundTeam === 1 && !intent.sub && !intent.special && !intent.jump) {\n          intent.squid = true;\n          if (this._s3BotForm) { this._s3BotForm.squid = true; this._s3BotForm.t = 0; }\n        }\n      }\n      fire = pressed = intent.fire = false;\n      this.fireBuffer = 0;\n    }\n    // A successful current-tag admission consumes the pop-out marker.\n    // Later blocked previews are not a failed emergence of this shot.\n    if (fire && Number.isFinite(currentFlankDistance)) flankBot._turfFlankPopoutUntil = -Infinity;\n    this._s3FlankBufferedDistance = this.fireBuffer > 0 && Number.isFinite(flankDistance) ? flankDistance : null;\n    this.weaponRunner.s3InputFlankDistance = intent.fire ? currentFlankDistance : null;\n    this.weaponRunner.update(dt, { fire, firePressed: pressed, sub: intent.sub && !isSquid, subReleased: subReleased && !isSquid });", 'flank pre-payment gate');
+  }
+  return code;
 }

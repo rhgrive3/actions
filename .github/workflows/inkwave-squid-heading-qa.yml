@@ -17,6 +17,7 @@ on:
       - 'patches/splatoon3/runtime/install.mjs'
       - 'patches/splatoon3/runtime/swim-motion.mjs'
       - 'scripts/build-inkwave.mjs'
+      - 'scripts/prepare-inkwave-ci-apt.py'
       - 'scripts/check-inkwave-startup-budget.mjs'
       - 'scripts/inkwave-source-composition.mjs'
       - 'scripts/tests/inkwave-workflow-inputs.test.mjs'
@@ -37,7 +38,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   compare-heading:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     timeout-minutes: 40
     env:
       SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -55,6 +56,7 @@ jobs:
       - name: Install existing native QA tools
         run: |
           npm install --no-save --no-package-lock esbuild@0.28.2 playwright@1.62.1
+          sudo python3 scripts/prepare-inkwave-ci-apt.py
           npx playwright install --with-deps --only-shell chromium
       - name: Verify normal input and native QA contracts
         run: node --experimental-vm-modules --test --test-concurrency=1 patches/local-quality/tests/squid-heading-frame.test.mjs patches/local-quality/tests/squid-heading-boundary.test.mjs tools/squid-heading-qa/probe.test.mjs tools/squid-heading-qa/compare.test.mjs tools/squid-heading-qa/workflow.test.mjs tools/squid-heading-qa/three-contract.test.mjs tools/squid-heading-qa/reference.test.mjs tools/squid-heading-qa/bank-contract.test.mjs

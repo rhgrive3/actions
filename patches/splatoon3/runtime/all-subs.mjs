@@ -367,6 +367,19 @@ function canPlaceInkMine(projectiles,owner,level=null){
     o.pos.distanceToSquared(owner.pos)<=o.spec.sensorRadius**2);
 }
 
+// Read-only prediction for Bot decisions, before a sub input could cancel
+// the main. The runner still checks again at use time (e.g. walking off a ledge).
+export function canRequestWorldSub(actor, projectiles, level) {
+  const id = actor.weapon?.sub;
+  if (id === 'beakon') return !!actor.grounded && finite3(actor.pos);
+  if (id === 'inkMine') {
+    // entityList lazily registers a mine index. Don't create it on a preview.
+    return !!projectiles && canPlaceInkMine(projectiles._s3SubObjects ? projectiles : { _s3SubObjects: [] }, actor, level);
+  }
+  if (id === 'torpedo') return !projectiles?._s3SubObjects || !hasActiveTorpedo(projectiles, actor);
+  return true;
+}
+
 function emitEvent(api, object, phase, extra = {}) {
   if (!object || object.s3Prediction || object.ghost || !localOwner(object.owner)) return null;
   const p = object.pos;

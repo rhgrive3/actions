@@ -223,3 +223,75 @@ test('guarded transformer rejects partial/repeated inputs and composes with the 
   assert.match(composed, /nativePaintGoalIds\(this, G\)/);
   assert.throws(() => adaptBotNavigation('src/game/bots.js', composed, replaceOnce), /conflict/);
 });
+
+test('Cargo: a drop cannot cut through a solid stair rail; the open side remains reachable', async () => {
+  const f = await world('cargo'), { level, physics, nav } = f.G;
+  // LOS is for ink and skips grates. A human following an ordinary drop does not.
+  const unfiltered = new f.NavGraph(level, { los: physics.los.bind(physics) });
+  let clipped = 0, open = 0;
+  for (const src of unfiltered.nodes) for (const e of src.nb) {
+    if (e.type !== 'drop') continue;
+    const dst = nav.nodes[e.to];
+    const a = new f.THREE.Vector3(src.x, src.y + .55, src.z);
+    const b = new f.THREE.Vector3(dst.x, src.y + .55, dst.z);
+    const hit = physics.segment(a, b);
+    const kept = nav.nodes[src.id].nb.some(candidate => candidate.to === dst.id && candidate.type === 'drop');
+    if (level.blocks[hit.block]?.tag === 'stair-rail') {
+      clipped++;
+      assert.equal(kept, false, 'rail blocks a real body even when ink can pass');
+      if (Math.abs(src.x) === 24.5 && Math.abs(src.z) === 29.5) {
+        const route = nav.path(src.id, dst.id, 0);
+        assert.ok(route?.length > 2, 'both spawn approaches can go round the end of the rail');
+      }
+    } else if (!hit.hit) {
+      let clear = true, paddedClear = true;
+      for (let i = 0; i <= 20; i++) {
+        const t = i / 20;
+        const feet = new f.THREE.Vector3(src.x + (dst.x-src.x)*t, src.y, src.z + (dst.z-src.z)*t);
+        if (!physics.bodyFits(feet, .38, .35, 1.45, false, 0)) clear = false;
+        if (!physics.bodyFits(feet, .43, .30, 1.50, false, 0)) paddedClear = false;
+      }
+      if (!clear) assert.equal(kept, false, 'off-axis body collision blocks the edge');
+      if (paddedClear) { open++; assert.equal(kept, true, 'clearly unobstructed walk-off survives'); }
+    }
+  }
+  assert.equal(clipped, 8);
+  assert.ok(open > 0);
+});
+
+test('only the same live jump edge can consume a deferred navigation hop', async () => {
+  const f = await world('tidewater'), a = f.bot(), b = a.bot, { G } = f;
+  const nav = G.nav;
+  const low = nav.nodes.find(n => n.nb.some(e => e.type === 'jump' && nav.nodes[e.to].nb.some(o => o.type === 'walk')));
+  const high = nav.nodes[low.nb.find(e => e.type === 'jump' && nav.nodes[e.to].nb.some(o => o.type === 'walk')).to];
+  const next = high.nb.find(e => e.type === 'walk').to;
+  for (const hz of [30, 60, 120]) {
+    const step = () => {
+      const move = b._steer(1 / hz);
+      b._tail(1 / hz, move, 0, 0, 6, true);
+    };
+    const queue = () => {
+      b.reset(); b.path = [low.id, high.id, next]; b.pi = 1;
+      a.pos.set(low.x, low.y, low.z); a.grounded = true; a.intent.jump = false;
+      b.jumpCd = .2; step();
+      assert.equal(b._needJump, true); assert.equal(a.intent.jump, false);
+      b.jumpCd = 0;
+    };
+    queue(); step();
+    assert.equal(a.intent.jump, true, 'a still-needed hop survives cooldown');
+    assert.equal(b._needJump, false);
+    queue(); a.grounded = false; step();
+    a.pos.set(high.x, high.y, high.z); a.grounded = true; step();
+    assert.ok(b.pi > 1); assert.equal(a.intent.jump, false, 'landing on the upper walk must not hop again');
+    queue(); b.path = b.path.slice();
+    assert.equal(b._needJump, false, 'a replan cannot inherit a stale request');
+    queue(); b.path[0] = next;
+    assert.equal(b._needJump, false, 'changing the incoming edge revokes the hop');
+    queue(); G.nav = null;
+    assert.equal(b._needJump, false);
+    G.nav = { nodes: nav.nodes };
+    assert.equal(b._needJump, false, 'same IDs on a replacement graph are not the same route');
+    G.nav = nav;
+    queue(); b.reset(); assert.equal(b._needJump, false);
+  }
+});
