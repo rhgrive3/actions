@@ -35,6 +35,13 @@ test('S-BLAST waits for the trigger on a close turn and actually emits the short
       const tail = b._tail;
       b._tail = function (...args) {
         if (Math.round(G.time * hz) === navFrame) {
+          const from = G.nav.nodes.length, to = from + 1;
+          G.nav.nodes.push(
+            { id: from, x: a.pos.x, y: a.pos.y, z: a.pos.z, zone: -1, nb: [{ to, type: 'jump', cost: 1 }] },
+            { id: to, x: a.pos.x, y: a.pos.y + 0.8, z: a.pos.z + 0.8, zone: -1, nb: [] },
+          );
+          this.path = [from, to];
+          this.pi = 1;
           this._needJump = true;
           this.jumpCd = 0;
         }
