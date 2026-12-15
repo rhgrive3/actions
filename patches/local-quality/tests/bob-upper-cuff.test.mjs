@@ -96,3 +96,36 @@ test('bare Bob: both lower ear returns rise continuously into the nape at close 
     }
   }
 });
+
+test('bare Bob: cheek meridians descend without a hard shoulder fold', async () => {
+  const {getHairStyle} = await sourceLoadedActorFixture({
+    sourceOnly:true, extraExports:"export {getHairStyle} from './src/game/character-geo.js';",
+  });
+  for(const lod of ['game','hero']){
+    const {attributes:{position:p,color:c}} = getHairStyle({hair:3,hat:0,brows:0},lod).geo;
+    for (const side of [-1,1]){
+      // The green channel marks the longitudinal ring. Collect the
+      // connected cheek grid without assuming fixed vertex offsets.
+      const rings=[];
+      for(let i=0;i<p.count;i++){
+        if(side*p.getX(i)<=0 || c.getX(i)<3.47 || c.getZ(i)!==2)continue;
+        if (!rings.length || c.getY(i)!==c.getY(rings.at(-1)[0])) rings.push([]);
+        rings.at(-1).push(i);
+      }
+      const [, ,upper,middle,lower] = rings;
+      assert.ok(upper && upper.length===middle.length && middle.length===lower.length);
+      let count=0;
+      for(let j=1; j<(upper.length-1)/2; j++){
+        const a=upper[j], b=middle[j], d=lower[j];
+        if (p.getY(a)>1.203) continue; // lower cheek only, not the high temple
+        const channels=['getX','getY','getZ'];
+        const u=channels.map(k=>p[k](b)-p[k](a)), v=channels.map(k=>p[k](d)-p[k](b));
+        assert.ok(u[1]<0 && v[1]<0, lod+' cheek doubles back');
+        const dot=u.reduce((s,x,k)=>s+x*v[k],0);
+        assert.ok(dot>0.80*Math.hypot(...u)*Math.hypot(...v),lod+' abrupt shoulder turn');
+        count++;
+      }
+      assert.ok(count>=4, lod+' insufficient exposed cheek meridians');
+    }
+  }
+});
