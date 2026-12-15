@@ -119,7 +119,7 @@ export function adaptBobUpperCuff(rel,code,once) {
         // the middle ring. Keep the welded root, inner seam and tip locked.
         for (let j=1; j<steps; j++) {
           const a=rows[2][j], b=rows[5][j];
-          const strength=0.88*(1-sstep(1.190,1.203,a.y));
+          const strength=0.88*(1-sstep(1.227,1.245,a.y));
           if (!strength) continue;
           for (let k=3; k<5; k++) {
             const t=(levels[k-1]-levels[1])/(levels[4]-levels[1]);
