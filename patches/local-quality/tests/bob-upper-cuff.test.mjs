@@ -112,6 +112,17 @@ test('bare Bob: cheek meridians descend without a hard shoulder fold', async () 
         if (!rings.length || c.getY(i)!==c.getY(rings.at(-1)[0])) rings.push([]);
         rings.at(-1).push(i);
       }
+      // Check the taper from both sides, not just a frontal width. A
+      // pinched tip loses the curved return; excessive breadth flattens it.
+      for (const degrees of [30,40,50]) {
+        const angle=degrees*Math.PI/180;
+        const [belly, shoulder, tip]=rings.slice(-3).map(ring=>{
+          const x=ring.map(i=>side*p.getX(i)*Math.cos(angle)-p.getZ(i)*Math.sin(angle));
+          return Math.max(...x)-Math.min(...x);
+        });
+        assert.ok(shoulder>0.62*belly && shoulder<0.83*belly,lod+' rounded cheek shoulder');
+        assert.ok(tip>0.35*belly && tip<0.48*belly,lod+' tapered cheek tip');
+      }
       const [, ,upper,middle,lower] = rings;
       assert.ok(upper && upper.length===middle.length && middle.length===lower.length);
       let count=0;
