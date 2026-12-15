@@ -135,6 +135,18 @@ export function adaptBobUpperCuff(rel,code,once) {
           }
         }
       }
+      if (cheekCuff) {
+        // Broaden only the terminal pair along the cheek tangent. The
+        // shoulder, the root and the closing pole must not follow the roll.
+        for (let k=levels.length-1; k<=levels.length; k++) {
+          const extent=k===levels.length ? 0.64 : 1;
+          for (let j=0; j<origin.length; j++) {
+            const flank=side*Math.cos(Math.PI*j/steps)*extent;
+            rows[k][j].z+=flank*0.0075;
+            rows[k][j].x-=side*flank*0.0028;
+          }
+        }
+      }
       // Relax just the freestanding mid-rings. Preserve both welded cap
       // tangents, each return and the angular parting cut.
       if (earCuff) {
