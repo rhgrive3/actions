@@ -62,3 +62,37 @@ test('Bob cheek fold: exact outer joins, terminal-only edits and outward triangl
     assert.equal(count,lod==='game'?108:240);
   }
 });
+
+test('bare Bob: both lower ear returns rise continuously into the nape at close LODs', async () => {
+  const {getHairStyle} = await sourceLoadedActorFixture({
+    sourceOnly:true, extraExports:"export {getHairStyle} from './src/game/character-geo.js';",
+  });
+  for (const lod of ['game','hero']) {
+    const {attributes:{position:p,color:c},index} = getHairStyle({hair:3,hat:0,brows:0},lod).geo;
+    for (const side of [-1,1]) {
+      // Intersect the actual cuff triangles with vertical planes every 2mm.
+      // Measuring just the six pole positions misses a V-shaped split between cuffs.
+      const lower = Array(47).fill(Infinity); // 54..146mm behind the head origin
+      const cuff = i => side*p.getX(i)>0 && c.getX(i)>3.30 && c.getX(i)<3.70 && c.getZ(i)>=2;
+      for (let i=0; i<index.count; i+=3) {
+        const tri = [index.getX(i),index.getX(i+1),index.getX(i+2)];
+        if (!tri.every(cuff)) continue;
+        for (let k=0; k<3; k++) {
+          const a=tri[k], b=tri[(k+1)%3], za=p.getZ(a), zb=p.getZ(b);
+          if (za===zb) continue;
+          for (let j=0; j<lower.length; j++) {
+            const t=(-(54+2*j)/1000-za)/(zb-za);
+            if (t>=0 && t<=1) lower[j]=Math.min(lower[j],p.getY(a)+(p.getY(b)-p.getY(a))*t);
+          }
+        }
+      }
+      assert.ok(lower.every(Number.isFinite), lod+' continuous ear-to-nape coverage');
+      assert.ok(lower.at(-1)-lower[0]>0.016, lod+' nape sits above the outer lobe');
+      let high=lower[0];
+      for (const y of lower) {
+        high=Math.max(high,y);
+        assert.ok(high-y<0.003, lod+' second tip does not hook down behind the ear');
+      }
+    }
+  }
+});
