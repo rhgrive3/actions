@@ -245,10 +245,33 @@ export function adaptBobUpperCuff(rel,code,once) {
             if (vGearCol.r>3.47 && vGearCol.r<3.73 && iwGear<0.5) {
               float cuff=(1.0-smoothstep(1.223,1.248,vBindPos.y))*(1.0-iwHurtM)*(1.0-iwBobPlatedReturn);
               float glaze=1.0-smoothstep(1.147,1.211,vBindPos.y);
-              bool cheek=vGearCol.b<2.10;
-              material.roughness=mix(material.roughness,min(mix(0.468,0.351,glaze)+geometryRoughness,1.0),cuff);
-              material.clearcoat=mix(material.clearcoat,mix(0.455,0.92,glaze)*(cheek ? 0.85 : 1.0)*mix(0.61,1.0,iwAO),cuff);
-              material.clearcoatRoughness=mix(material.clearcoatRoughness,min(mix(0.246,0.169,glaze)+(cheek ? mix(0.016,0.023,glaze) : 0.0)+geometryRoughness,1.0),cuff);
+              if (vGearCol.b<2.10) {
+                // A broad tinted lobe beneath the narrow neutral dielectric
+                // film. F0 follows the ink/gel, not spots or the camera.
+                vec3 inkTone = uTeam / max(max(uTeam.r,max(uTeam.g,uTeam.b)),0.16);
+                vec3 gelTone = mix(vec3(0.23,0.28,1.0),inkTone,0.17);
+                vec3 bodyF0=mix(vec3(0.041)+0.025*inkTone,vec3(0.056)+0.049*gelTone,glaze);
+                material.specularColor=mix(material.specularColor,bodyF0,cuff);
+                material.specularColorBlended=mix(material.specularColorBlended,bodyF0,cuff);
+                material.roughness=mix(material.roughness,min(mix(0.464,0.413,glaze)+geometryRoughness,1.0),cuff);
+                material.clearcoat=mix(material.clearcoat,mix(0.432,0.91,glaze)*mix(0.61,1.0,iwAO),cuff);
+                material.clearcoatRoughness=mix(material.clearcoatRoughness,min(mix(0.255,0.149,glaze)+geometryRoughness,1.0),cuff);
+                // The outer skin's microscopic film follows the rounded cup
+                // instead of duplicating every small fold in the base normal.
+                float skinFilm = cuff * smoothstep(1.104,1.135,vBindPos.y) * (1.0-smoothstep(1.168,1.208,vBindPos.y));
+                vec3 shell = vec3(abs(vBindPos.x)-0.151, vBindPos.y-1.154, vBindPos.z-0.125);
+                shell *= vec3(sign(vBindPos.x),0.48,1.42);
+                vec3 smoothN=iwBindToView(shell);
+                vec3 shellN=smoothN*inversesqrt(max(dot(smoothN,smoothN),1e-8));
+                float fit = smoothstep(0.20,0.65,dot(clearcoatNormal,shellN));
+                vec3 viewDir = isOrthographic ? vec3(0.0,0.0,1.0) : normalize(vViewPosition);
+                float tangentGuard = smoothstep(0.12,0.54,dot(clearcoatNormal,viewDir));
+                clearcoatNormal=normalize(mix(clearcoatNormal,shellN,0.46*skinFilm*fit*tangentGuard));
+              } else {
+                material.roughness=mix(material.roughness,min(mix(0.468,0.351,glaze)+geometryRoughness,1.0),cuff);
+                material.clearcoat=mix(material.clearcoat,mix(0.455,0.92,glaze)*mix(0.61,1.0,iwAO),cuff);
+                material.clearcoatRoughness=mix(material.clearcoatRoughness,min(mix(0.246,0.169,glaze)+geometryRoughness,1.0),cuff);
+              }
             }
 `+finish,'Bob gel finish');
     return once(code,shade,shade+`
