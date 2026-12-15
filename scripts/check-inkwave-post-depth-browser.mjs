@@ -38,7 +38,7 @@ try{
    G.mobile={touch,ios:touch};G.settings={quality,shadows:false,bloom:false};G.env={grade:{uLift:0}};
    const R=new Renderer(document.querySelector('#host'),G.settings),r=R.renderer,gl=r.getContext(),live=new Set();let created=0,deleted=0,sceneDraws=0;
    const create=gl.createRenderbuffer.bind(gl),remove=gl.deleteRenderbuffer.bind(gl);gl.createRenderbuffer=()=>{const b=create();live.add(b);created++;return b;};gl.deleteRenderbuffer=b=>{if(live.delete(b))deleted++;return remove(b);};
-   const bind=r.setRenderTarget;r.setRenderTarget=function(target,...a){if(baseline&&target&&target===R.composer?.renderTarget1)target.depthBuffer=true;return bind.call(this,target,...a);};
+   const bind=r.setRenderTarget;r.setRenderTarget=function(target,...a){if(baseline&&target&&target===R.composer?.renderTarget1){target.depthBuffer=true;const want=!!(R._composerPackedCapable&&R._composerWantPostTargetSrgb8),packed=!!R._composerUsesPackedTarget,fmt=want?THREE.RGBAFormat:(packed?THREE.RGBFormat:THREE.RGBAFormat),typ=want?THREE.UnsignedByteType:(packed?THREE.UnsignedInt101111Type:THREE.HalfFloatType);if(target.texture.format!==fmt||target.texture.type!==typ){target.dispose();target.texture.format=fmt;target.texture.type=typ;}}return bind.call(this,target,...a);};
    const status=gl.checkFramebufferStatus.bind(gl);gl.checkFramebufferStatus=function(target){const bound=r.getRenderTarget();return rejectPacked&&bound?.width===1&&bound?.texture?.format===THREE.RGBFormat?gl.FRAMEBUFFER_UNSUPPORTED:status(target);};
    const scene=new THREE.Scene(),camera=new THREE.PerspectiveCamera(45,width/height,.1,100);camera.position.set(0,0,5);
    const frontMat=new THREE.MeshBasicMaterial({color:0xf32b19}),backMat=new THREE.MeshBasicMaterial({color:0x1769ed}),frontGeo=new THREE.PlaneGeometry(1.4,1.4),backGeo=new THREE.PlaneGeometry(5,4),front=new THREE.Mesh(frontGeo,frontMat),back=new THREE.Mesh(backGeo,backMat);
@@ -62,7 +62,7 @@ try{
    const expectedPacked=!b.flags.active&&(G.env?.grade?.uLift??0)>=0;
    const expectedSrgb8=b.flags.fxaa;
    const expectedPostType=expectedSrgb8?THREE.UnsignedByteType:(expectedPacked?THREE.UnsignedInt101111Type:THREE.HalfFloatType);
-   if(!a.flags.canPack||!b.flags.canPack||a.flags.packed!==expectedPacked||b.flags.packed!==expectedPacked||b.flags.srgb8!==expectedSrgb8||b.flags.wantSrgb8!==expectedSrgb8||a.flags.live!==2||b.flags.live!==1||b.flags.post!==false||b.flags.scene!==true||b.depth[0]!==gl.NONE||b.depth[1]!==gl.RENDERBUFFER||a.depth[0]!==gl.RENDERBUFFER||a.depth[1]!==gl.RENDERBUFFER||b.flags.sceneType!==THREE.HalfFloatType||b.flags.postType!==expectedPostType)throw Error(label+' unexpected mobile precision/depth roles');
+   if(!a.flags.canPack||!b.flags.canPack||a.flags.packed!==expectedPacked||b.flags.packed!==expectedPacked||b.flags.srgb8!==expectedSrgb8||b.flags.wantSrgb8!==expectedSrgb8||a.flags.postType!==expectedPostType||a.flags.live!==2||b.flags.live!==1||b.flags.post!==false||b.flags.scene!==true||b.depth[0]!==gl.NONE||b.depth[1]!==gl.RENDERBUFFER||a.depth[0]!==gl.RENDERBUFFER||a.depth[1]!==gl.RENDERBUFFER||b.flags.sceneType!==THREE.HalfFloatType||b.flags.postType!==expectedPostType)throw Error(label+' unexpected mobile precision/depth roles');
   };
   const digest=async pixels=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',pixels)),v=>v.toString(16).padStart(2,'0')).join('');
   for(const quality of ['low','medium','high']){
