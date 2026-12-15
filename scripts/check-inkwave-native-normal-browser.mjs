@@ -66,17 +66,25 @@ try{
    globalThis.fetch=(url,options)=>String(url).endsWith('/'+file)?Promise.resolve(new Response(bytes,{headers:{'content-type':'image/png'}})):nativeFetch(url,options);
    globalThis.OffscreenCanvas=class extends NativeCanvas{constructor(...a){super(...a);counts.canvas++;}getContext(...a){const c=super.getContext(...a),draw=c.drawImage,read=c.getImageData;c.drawImage=function(...args){counts.draw++;return draw.apply(this,args);};c.getImageData=function(...args){counts.reads++;counts.readRects.push(args);const p=read.apply(this,args);counts.pixelBytes+=p.data.byteLength;return p;};return c;}};
    globalThis.createImageBitmap=async(...args)=>{const bitmap=await nativeBitmap(...args),close=bitmap.close.bind(bitmap);counts.bitmaps++;bitmap.close=()=>{counts.closed++;close();};if(abort==='decode')controller.abort();return bitmap;};
+   const nativeInitTexture=renderer.initTexture.bind(renderer),ownInitTexture=Object.getOwnPropertyDescriptor(renderer,'initTexture'),captured=new WeakMap();
+   const readImage=t=>{
+    const img=t?.image;if(!img)return null;
+    if(img.data)return{width:img.width,height:img.height,imageBytes:new Uint8Array(img.data.buffer,img.data.byteOffset,img.data.byteLength).slice()};
+    if(img.width&&img.height){const c=new NativeCanvas(img.width,img.height),context=c.getContext('2d');context.drawImage(img,0,0);return{width:img.width,height:img.height,imageBytes:context.getImageData(0,0,c.width,c.height).data};}
+    return null;
+   };
+   renderer.initTexture=t=>{if(t&&!captured.has(t)){const snap=readImage(t);if(snap)captured.set(t,snap);}return nativeInitTexture(t);};
    const data={manifest:{sourceMode:'browser-direct',materials:{probe:{maps:{normal:file},normalEncoding:'unorm-rg',channels:{}}}},integrity:{[file]:{bytes:bytes.byteLength,sha256}}};
    let textures,error;
    try{textures=await module.loadNativeTextures('scorch',data,renderer,'high',controller.signal,limit||undefined);}catch(e){error=e.name;}
-   finally{globalThis.OffscreenCanvas=NativeCanvas;globalThis.createImageBitmap=nativeBitmap;globalThis.fetch=nativeFetch;}
+   finally{if(ownInitTexture)Object.defineProperty(renderer,'initTexture',ownInitTexture);else delete renderer.initTexture;globalThis.OffscreenCanvas=NativeCanvas;globalThis.createImageBitmap=nativeBitmap;globalThis.fetch=nativeFetch;}
    if(error)return{counts,error};
    const texture=textures.get(file);texture.addEventListener('dispose',()=>counts.disposed++);
-   // Dimensions are the decoded input. The candidate loader closes its
-   // ImageBitmap once uploaded, so read them before rendering.
-   let image=texture.image,imageBytes;const width=image.width,height=image.height;
-   if(image.data)imageBytes=image.data;
-   else{const c=new NativeCanvas(image.width,image.height),context=c.getContext('2d');context.drawImage(image,0,0);imageBytes=context.getImageData(0,0,c.width,c.height).data;}
+   // Dimensions and decoded bytes are captured before eager GPU upload
+   // (initTextureSafely -> onUpdate) releases CPU pixel data or closes ImageBitmap.
+   const image=texture.image,snap=captured.get(texture)||readImage(texture);
+   if(!snap)throw Error('Decoded normal-map image was not captured before upload');
+   const {width,height,imageBytes}=snap;
    const material=new THREE.MeshStandardMaterial({color:0xdddddd,normalMap:texture,roughness:.7}),mesh=new THREE.Mesh(geometry,material);scene.add(mesh);renderer.render(scene,camera);
    const rendered=new Uint8Array(64*64*4),gl=renderer.getContext();gl.readPixels(0,0,64,64,gl.RGBA,gl.UNSIGNED_BYTE,rendered);
    let renderedPixels=0;for(let i=0;i<rendered.length;i+=4)if(rendered[i]>16||rendered[i+1]>16||rendered[i+2]>16)renderedPixels++;
