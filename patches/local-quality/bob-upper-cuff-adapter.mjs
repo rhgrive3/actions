@@ -57,7 +57,67 @@ const tip = '      if (rearOuter){end.y-=0.012;end.x+=side*0.007;end.z+=0.002;}'
 const shade = '                diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(0.34, 0.316, 0.301), tc, 0.09), 0.78 * underside);';
 const underside='                float underside = smoothstep(3.537, 3.665, vGearCol.r) * smoothstep(0.36, 0.92, depth);';
 export function adaptBobUpperCuff(rel,code,once) {
+  if(rel==='src/game/character-face.js') {
+    code=once(code,"export function buildFaceSkin(lod = 'hero')","export function buildFaceSkin(lod = 'hero', bobNape = false)",'Optional Bob scalp carrier');
+    const finishNape="addEar(acc, 1, R); addEar(acc, -1, R);\n  return finishFace(acc);";
+    code=once(code,finishNape,`addEar(acc, 1, R); addEar(acc, -1, R);
+  // Add only formerly omitted carrier cells. Preserve all original
+  // vertex and face IDs, reusing border vertices on the existing skin.
+  const napeStart=acc.idx.length, napeVertices=acc.P.length;
+  if (bobNape) {
+    const grown=(a,e)=>e>hairline(a)+0.22+0.30*sstep(2.74,3.08,Math.abs(a));
+    for (let j=nLow;j<nRows-1;j++) for (let i=0;i<nAz;i++) {
+      const i1=(i+1)%nAz,e=rowEl(j),a=azs[i],b=azs[i1];
+      if (!skipQ(i,j) || hole(i,j) || (grown(a,e) && grown(b,e))) continue;
+      for (const [x,y] of [[i,j],[i1,j],[i1,j+1],[i,j+1]]) {
+        const at=y*nAz+x;
+        if (id[at]===-1) id[at]=carrierVertex(x,y);
+      }
+      if (a>=0) acc.quad(vid(i+1,j),vid(i+1,j+1),vid(i,j+1),vid(i,j));
+      else acc.quad(vid(i,j),vid(i+1,j),vid(i+1,j+1),vid(i,j+1));
+    }
+    acc.orient(napeStart, acc.idx.length, () => HEAD_C);
+  }
+  return { ...finishFace(acc,napeVertices,napeStart), napeStart };`, 'Bob continuous scalp strip');
+    code=once(code,"function finishFace(acc) {","function finishFace(acc, napeVertices, napeStart) {",'Bob isolated geometry AO');
+    code=once(code,"const ao = bakeAO(acc, g.attributes.normal);",
+      "const ao = bakeAO(acc, g.attributes.normal, napeVertices, napeStart);",'Bob AO domains');
+    code=once(code,"function bakeAO(acc, N) {","function bakeAO(acc, N, emitterEnd = acc.P.length, edgeEnd = acc.idx.length) {",'Bob AO baseline');
+    code=once(code,"const pts = acc.P.slice();","const pts = acc.P.slice(0, emitterEnd);",'Bob AO baseline emitters');
+    code=once(code,"(i < n ? stride : 1)","(i < emitterEnd ? stride : 1)",'Bob AO original emitter stride');
+    code=once(code,"for (let t = 0; t < I.length; t += 3) for (let e = 0; e < 3; e++)",
+      "for (let t = 0; t < edgeEnd; t += 3) for (let e = 0; e < 3; e++)",'Bob AO baseline adjacency');
+    code=once(code,"export function addHeadSkin(B, lod = 'hero')","export function addHeadSkin(B, lod = 'hero', bobNape = false)",'Bob scalp emitter');
+    code=once(code,"const { geo, acc, ao } = buildFaceSkin(lod);",`const { geo, acc, ao, napeStart } = buildFaceSkin(lod, bobNape);
+  const index=geo.index.array;
+  const nape=bobNape ? index.subarray(napeStart) : null;
+  if (nape?.length) geo.setIndex(new THREE.BufferAttribute(index.subarray(0,napeStart),1));`,'Bob nape head selection');
+    return once(code,"return { verts: acc.P.length, tris: acc.idx.length / 3 };",
+      "return { verts: acc.P.length, tris: napeStart / 3, nape };",'Bob nape suffix');
+  }
   if(rel==='src/game/character-geo.js') {
+    code=once(code,"function buildSkin(lod = 'hero')","function buildSkin(lod = 'hero', bobNape = false)",'Bob skin cache builder');
+    code=once(code,"addHeadSkin(B, lod);","const { nape } = addHeadSkin(B, lod, bobNape);",'Bob skin builder route');
+    code=once(code,"return B.build('aEx', 'aHead');",`if (nape?.length) for (const i of nape) B.idx.push(i);
+  const skin=B.build('aEx','aHead');
+  if (nape?.length) skin.setDrawRange(0,skin.index.count-nape.length);
+  return skin;`,'Bob skin suffix');
+    code=once(code,"skin: buildSkin(lod), cloth:","skin: buildSkin(lod,lod !== 'far'), cloth:",'Bob shared scalp attributes');
+    code=once(code,"export function getKidShared(lod = 'hero')","export function getKidShared(lod = 'hero', st = null)",'Bob skin dispatch');
+    const tail="  return sh;\n}\n/**\n * Hair-mesh key";
+    code=once(code,tail,`  // Both draw ranges share all vertex attributes and the index buffer.
+  // The other styles do not draw the small suffix of nape faces.
+  if (lod !== 'far' && st && st.hair === 3 && !st.hat) {
+    if (!sh.bobNape) {
+      const skin=new THREE.BufferGeometry();
+      for (const [name,attribute] of Object.entries(sh.skin.attributes)) skin.setAttribute(name,attribute);
+      skin.setIndex(sh.skin.index);
+      skin.boundingSphere=sh.skin.boundingSphere;
+      sh.bobNape={...sh,skin};
+    }
+    return sh.bobNape;
+  }
+`+tail,'Bob style-specific scalp cache');
     code=once(code,atPoint,roll+atPoint,'Bob ventral roll');
     // Seat the blunt cut and its asymmetric split on actual meridians at
     // both close LODs. A raised bump at each temple reads as a sawtooth.
@@ -214,9 +274,68 @@ export function adaptBobUpperCuff(rel,code,once) {
         }
       }
 `+join,'Bob cuff normal continuity');
-    return once(code,tip,tip+'\n      if (earCuff) {end.x-=side*0.015;end.y-=0.005;}\n      if (Math.abs(az)>2.35) {end.z+=0.57*Math.max(0,-end.z-0.152);end.y+=0.014*sstep(0.130,0.165,-end.z);}\n      if (Math.abs(az)<1.4) {end.y-=0.012;end.x-=side*0.016;end.z-=0.003;}','Bob terminal');
+    code=once(code,tip,tip+'\n      if (earCuff) {end.x-=side*0.015;end.y-=0.005;}\n      if (Math.abs(az)>2.35) {end.z+=0.57*Math.max(0,-end.z-0.152);end.y+=0.014*sstep(0.130,0.165,-end.z);}\n      if (Math.abs(az)<1.4) {end.y-=0.012;end.x-=side*0.016;end.z-=0.003;}','Bob terminal');
+    const merged = "return { geo: B.build('aTint', 'aHair'), rest, meta, name: style.name,";
+    return once(code,merged,`const geo = B.build('aTint', 'aHair');
+  if (styleIdx === 3 && D.lod !== 'far' && !hat.rim) {
+    // Wet locks and their original UVs are retained. Fit only the central
+    // nape rise to the visible rear silhouette: a broader 0.052 m half-width,
+    // a gentle rise between the two short nape locks.
+    // Use a shared rest-space deformation so duplicate root/return
+    // vertices stay coincident. Transform normals by inverse transpose.
+    const P=geo.attributes.position, N=geo.attributes.normal, C=geo.attributes.color;
+    const fade=(lo,hi,x)=>{const t=clamp((x-lo)/(hi-lo),0,1);return 1-t*t*(3-2*t);};
+    const slope=(lo,hi,x)=>{const t=clamp((x-lo)/(hi-lo),0,1);return -6*t*(1-t)/(hi-lo);};
+    // Preserve the signed clearance of the rear cap and the folded
+    // rim as they slide along the original anatomical skull surface.
+    // A vertical lift alone lets the old cap re-enter the wider scalp
+    // just above the notch. The small folded skin patch isn't an overlay.
+    const skull=new V3();
+    const rearZ=(x,y)=>{
+      let dx=x/0.168,dy=(y-HEAD_C.y)/0.175;
+      for (let j=0;j<4;j++) {
+        headShape(dx,dy,-Math.sqrt(Math.max(0,1-dx*dx-dy*dy)),skull);
+        dx+=(x-skull.x)/0.168;
+        dy+=(y-HEAD_C.y-skull.y)/0.175;
+      }
+      return headShape(dx,dy,-Math.sqrt(Math.max(0,1-dx*dx-dy*dy)),skull).z;
+    };
+    const advance=(x,y,z)=>.026*fade(.009,.052,Math.abs(x))*fade(1.119,1.215,y)*(1-fade(.092,.129,-z));
+    const travel=(x,y,z)=>{
+      const dy=advance(x,y,z);
+      return dy ? rearZ(x,y+dy)-rearZ(x,y) : 0;
+    };
+    const eps=1e-4, inv=1/(2*eps);
+    for (let i=0;i<P.count;i++) {
+      if (C.getX(i)<2.99 || C.getX(i)>3.72) continue;
+      const x=P.getX(i),y=P.getY(i),z=P.getZ(i),ax=Math.abs(x);
+      if (ax>=.052 || y>=1.215 || z>=-.092) continue;
+      const w=fade(.009,.052,ax), h=fade(1.119,1.215,y), d=1-fade(.092,.129,-z);
+      const rise=.026*w*h*d;
+      if (!rise) continue;
+      const fx=.026*slope(.009,.052,ax)*Math.sign(x)*h*d;
+      const fy=1+.026*w*slope(1.119,1.215,y)*d;
+      const fz=.026*w*h*slope(.092,.129,-z);
+      const gx=(travel(x+eps,y,z)-travel(x-eps,y,z))*inv;
+      const gy=(travel(x,y+eps,z)-travel(x,y-eps,z))*inv;
+      const gz=1+(travel(x,y,z+eps)-travel(x,y,z-eps))*inv;
+      const det=fy*gz-gy*fz;
+      const oy=N.getY(i),oz=N.getZ(i);
+      const ny=(gz*oy-gy*oz)/det, nz=(fy*oz-fz*oy)/det;
+      const nx=N.getX(i)-fx*ny-gx*nz;
+      const length=Math.hypot(nx,ny,nz)||1;
+      N.setXYZ(i,nx/length,ny/length,nz/length);
+      P.setXYZ(i,x,y+rise,z+travel(x,y,z));
+    }
+  }
+  return { geo, rest, meta, name: style.name,`, 'Bob central nape silhouette');
   }
   if(rel==='src/game/character-mats.js') {
+    const hairShadow='float hw = max(fwidth(hs), 1e-4);';
+    code=once(code,hairShadow,`// Advance the painted scalp edge with the measured, exposed neck.
+          // Hair-lock pigment and original forward hairline remain unchanged.
+          hs -= uIwBobLift * 0.386 * smoothstep(2.79,3.075,abs(az));
+          `+hairShadow,'Bob raised nape underpaint');
     code=once(code,'vec3(0.118, 0.080, 0.170) + oppose * vec3(0.025, 0.015, 0.050)','(vGearCol.r>3.47 ? vec3(0.082,0.076,0.135) : vec3(0.118, 0.080, 0.170)) + oppose * vec3(0.025, 0.015, 0.050)','Bob darker lower dye');
     code=once(code,underside,underside+'\n                if (vGearCol.b<2.10 && vGearCol.r>3.47) {\n                  float inner = 1.0-smoothstep(0.136,0.160,abs(vBindPos.x));\n                  float roll = max(smoothstep(3.5,3.538,vGearCol.r),inner);\n                  underside = max(underside,(1.0-smoothstep(1.100,1.141,vBindPos.y))*roll);\n                }','Bob ventral lining');
     // Match the underpaint to the raised bare fringe. Leaving it at the
@@ -304,6 +423,8 @@ export function adaptBobUpperCuff(rel,code,once) {
   if (rel==='src/game/character.js') {
     // Skin is shared between tiers. Swap its underpaint with the rigid props
     // at the midpoint of a fade, and on every forced LOD change.
+    code=once(code, "const K = getKidShared(tn), H = getHairStyle(this.style, tn);",
+      "const K = getKidShared(tn, this.style), H = getHairStyle(this.style, tn);", 'Bob nape tier routing');
     const tier = '  _tierProps(t) {';
     return once(code,tier,tier+`
     if (this.u?.uIwBobLift) this.u.uIwBobLift.value =
