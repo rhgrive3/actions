@@ -270,7 +270,11 @@ export function adaptBobUpperCuff(rel,code,once) {
                 material.specularColorBlended=mix(material.specularColorBlended,bodyF0,cuff);
                 material.roughness=mix(material.roughness,min(mix(0.464,0.413,glaze)+geometryRoughness,1.0),cuff);
                 material.clearcoat=mix(material.clearcoat,mix(0.432,0.91,glaze)*mix(0.61,1.0,iwAO),cuff);
-                material.clearcoatRoughness=mix(material.clearcoatRoughness,min(mix(0.255,0.149,glaze)+geometryRoughness,1.0),cuff);
+                // Micro-rough film across the cheek shoulder spreads the
+                // pinched upper glint; the purple tip retains its wet finish.
+                float shoulderFilm = smoothstep(1.178,1.204,vBindPos.y);
+                float filmRoughness = mix(0.255,0.149,glaze) + 0.108*shoulderFilm;
+                material.clearcoatRoughness=mix(material.clearcoatRoughness,min(filmRoughness+geometryRoughness,1.0),cuff);
                 // The outer skin's microscopic film follows the rounded cup
                 // instead of duplicating every small fold in the base normal.
                 float skinFilm = cuff * smoothstep(1.104,1.135,vBindPos.y) * (1.0-smoothstep(1.168,1.208,vBindPos.y));
