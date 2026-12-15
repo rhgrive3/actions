@@ -44,7 +44,7 @@ try{
    const frontMat=new THREE.MeshBasicMaterial({color:0xf32b19}),backMat=new THREE.MeshBasicMaterial({color:0x1769ed}),frontGeo=new THREE.PlaneGeometry(1.4,1.4),backGeo=new THREE.PlaneGeometry(5,4),front=new THREE.Mesh(frontGeo,frontMat),back=new THREE.Mesh(backGeo,backMat);
    front.position.z=1;back.renderOrder=1;scene.add(front,back);R.setScene(scene,camera);const fx=new ScreenFX(R,G);
    const render=r.render;r.render=function(s,...a){if(s===scene){sceneDraws++;if(R._composerPackedCapable&&r.getRenderTarget()!==R.composer.renderTarget2)throw Error('Scene drew into the color-only target');}return render.call(this,s,...a);};
-   const flags=()=>({post:R.composer.renderTarget1.depthBuffer,scene:R.composer.renderTarget2.depthBuffer,packed:R._composerUsesPackedTarget,canPack:R._composerPackedCapable,active:fx.pass.enabled,postType:R.composer.renderTarget1.texture.type,sceneType:R.composer.renderTarget2.texture.type,live:live.size,size:[R.composer.renderTarget1.width,R.composer.renderTarget1.height],created,deleted,sceneDraws});
+   const flags=()=>({post:R.composer.renderTarget1.depthBuffer,scene:R.composer.renderTarget2.depthBuffer,packed:R._composerUsesPackedTarget,canPack:R._composerPackedCapable,fxaa:!!R.fxaa?.enabled,srgb8:!!R._composerPostTargetSrgb8,wantSrgb8:!!R._composerWantPostTargetSrgb8,active:fx.pass.enabled,postType:R.composer.renderTarget1.texture.type,sceneType:R.composer.renderTarget2.texture.type,live:live.size,size:[R.composer.renderTarget1.width,R.composer.renderTarget1.height],created,deleted,sceneDraws});
    return {R,r,gl,fx,scene,camera,front,live,flags,dispose(){fx.dispose();R._disposeComposer();frontGeo.dispose();backGeo.dispose();frontMat.dispose();backMat.dispose();if(live.size)throw Error('Retained renderbuffers after disposal: '+live.size);r.dispose();/* Retire owned test contexts instead of depending on GC to stay below the browser context limit. */R._contextLost=true;r.forceContextLoss();r.domElement.remove();}};
   };
   const effects=[null,'damage','heart','swim','aura','flood','reveal','splat'];
@@ -60,7 +60,9 @@ try{
   const compare=(a,b,label)=>{if(a.pixels.length!==b.pixels.length)throw Error(label+' pixel lengths');let nonblank=0;for(let i=0;i<a.pixels.length;i++){if(a.pixels[i]!==b.pixels[i])throw Error(label+' changed channel '+i);if(i%4!==3&&a.pixels[i]>24)nonblank++;}if(nonblank<100)throw Error(label+' blank frame');};
   const mobileRoles=(a,b,label,gl)=>{
    const expectedPacked=!b.flags.active&&(G.env?.grade?.uLift??0)>=0;
-   if(!a.flags.canPack||!b.flags.canPack||a.flags.packed!==expectedPacked||b.flags.packed!==expectedPacked||a.flags.live!==2||b.flags.live!==1||b.flags.post!==false||b.flags.scene!==true||b.depth[0]!==gl.NONE||b.depth[1]!==gl.RENDERBUFFER||a.depth[0]!==gl.RENDERBUFFER||a.depth[1]!==gl.RENDERBUFFER||b.flags.sceneType!==THREE.HalfFloatType||b.flags.postType!==(expectedPacked?THREE.UnsignedInt101111Type:THREE.HalfFloatType))throw Error(label+' unexpected mobile precision/depth roles');
+   const expectedSrgb8=b.flags.fxaa;
+   const expectedPostType=expectedSrgb8?THREE.UnsignedByteType:(expectedPacked?THREE.UnsignedInt101111Type:THREE.HalfFloatType);
+   if(!a.flags.canPack||!b.flags.canPack||a.flags.packed!==expectedPacked||b.flags.packed!==expectedPacked||b.flags.srgb8!==expectedSrgb8||b.flags.wantSrgb8!==expectedSrgb8||a.flags.live!==2||b.flags.live!==1||b.flags.post!==false||b.flags.scene!==true||b.depth[0]!==gl.NONE||b.depth[1]!==gl.RENDERBUFFER||a.depth[0]!==gl.RENDERBUFFER||a.depth[1]!==gl.RENDERBUFFER||b.flags.sceneType!==THREE.HalfFloatType||b.flags.postType!==expectedPostType)throw Error(label+' unexpected mobile precision/depth roles');
   };
   const digest=async pixels=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',pixels)),v=>v.toString(16).padStart(2,'0')).join('');
   for(const quality of ['low','medium','high']){
