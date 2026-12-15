@@ -8524,3 +8524,11 @@ Kelpline keeps its direct Y=3.6 route, with a mirrored Y=4.8 option reconnecting
 - L3/H3は確定した3連射を完走し、初弾予約を維持してから潜伏する。スプラチャージャーとR-PENは合法な保持・放出を維持する。S-BLASTは成立した射撃にジャンプを結び付け、ガエンFF・ボトルガイザーは必要な射撃だけを選ぶ。スパイガジェットはガチ移動中の盾を維持する。
 - ジム・デンタル・弓は、ガチ目標塗りでも支払い済みのチャージが残量2超を確保して完了可能な場合だけ保持する。新規の低残量発射や緊急行動を優先する条件は変更しない。フィンセント・ヴァリアブルの補給経路は同じ歩行可能な坂に沿って確認し、柵・金網・別の床は除外する。
 - 再現条件、既存の製品合成測定、採用しなかった案は [詳細報告](inkwave-bot-weapon-followup-2026-12-14.md) を参照。目標塗り・坂の回帰テストはローカル測定とは別に品質CIスイートへ登録し、新HEADのCI結果は未確認。本家実機・対人勝率は未確認で、INKWAVEのBot固有判断との一致は主張しない。
+
+## 2026-12-15 — Bot の HP 低下時の撤退を止める
+
+- 変更: `patches/splatoon3/runtime/bot-engagement.mjs` に `BOT_LOW_HP_RETREAT = false` を追加し、`bot-weak-weapon-combat-adapter.mjs` で bots.js 唯一の `this.mode = 'retreat'` 入口の条件に `&& BOT_LOW_HP_RETREAT` を足した。`botLowHpRetreatWorthwhile` / `shouldAllowCommonRetreat` の判定ロジックは残しており、定数を true に戻せば従来どおり。
+- 本家との比較: スプラトゥーン3のプレイヤーは体力が減っても機械的に一定時間逃げるモードには入らない。従来の Bot は体力 34% 未満で 2.2〜3.6 秒、撃たずに自インクを泳いで下がっていた。
+- 計測（1v1 vs N-ZAP85、depot、normal、サブ・スペシャルなし、seeds 3001..22001 両陣営、11ブキ×40試合）: 勝ち 213 → 225、K-D 1609-1762 → 1667-1725、撤退入り 1577 → 0。改善: ボールドマーカー 25→30、スプラスピナー 25→30、スクイックリンα 5→9、ノヴァブラスター 17→20、ジムワイパー 8→10。悪化: バケットスロッシャー 16→12、パブロ 19→17、カーボンローラー 36→34（1ブキ40試合なので±3程度は誤差の範囲）。
+- 未確認: 4v4 で味方と合流するための後退の価値、ガチルール（`ranked/bots.mjs` の撤退抑制処理は入口自体が無効になるため実質不使用）。
+- テスト: `patches/splatoon3/tests/bot-weak-weapon-engagement.test.mjs`（合成後の bots.js で撤退入口が1つで、その条件に `BOT_LOW_HP_RETREAT` が入ることを確認）。

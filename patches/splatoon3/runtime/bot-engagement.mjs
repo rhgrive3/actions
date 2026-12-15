@@ -106,6 +106,13 @@ const ESCAPE_MIN_INK = 0.08;
 // opp-first engagements won 92 -> 84; CI 48735810729 dev -0.283 [-0.491, -0.077], holdout -0.16). The
 // measurements establish the effect; why brellas gain more from the escape than other families is not
 // established.
+// Low-HP retreat switch (2026-12-15). false: Bots no longer turn to 'retreat' at low HP;
+// they keep fighting or painting. 1v1 vs N-ZAP85 (no sub/special, depot, normal difficulty,
+// seeds 3001..22001 both sides, 11 weapons x 40 matches): wins 213 -> 225, K-D 1609-1762 ->
+// 1667-1725, retreat entries 1577 -> 0. botLowHpRetreatWorthwhile and shouldAllowCommonRetreat
+// keep their logic so the switch can be turned back on.
+export const BOT_LOW_HP_RETREAT = false;
+
 const RETREAT_UNCHANGED_FAMILIES = new Set(['shooter', 'dualies', 'roller', 'blaster', 'brella']);
 
 /** False when turning to retreat would only hand the visible enemy free hits. */

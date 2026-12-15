@@ -1,7 +1,7 @@
 // Weak-weapon Bot combat AI adapter (2026-11-25).
 // Applied after adaptBotTurfPaint on src/game/bots.js; leaves strong families
 // (shooter, dualies, slosher) completely untouched except isolated Target 18 overrides.
-const IMPORT = "import { botWeakWeaponCombat, shouldAllowCommonRetreat } from '../../patches/splatoon3/runtime/bot-weak-weapon-combat.mjs';\nimport { botLowHpRetreatWorthwhile } from '../../patches/splatoon3/runtime/bot-engagement.mjs';\nimport { applyInkbrushRetreatRoll } from '../../patches/splatoon3/runtime/bot-ai-brush.mjs';\n";
+const IMPORT = "import { botWeakWeaponCombat, shouldAllowCommonRetreat } from '../../patches/splatoon3/runtime/bot-weak-weapon-combat.mjs';\nimport { botLowHpRetreatWorthwhile, BOT_LOW_HP_RETREAT } from '../../patches/splatoon3/runtime/bot-engagement.mjs';\nimport { applyInkbrushRetreatRoll } from '../../patches/splatoon3/runtime/bot-ai-brush.mjs';\n";
 
 export function adaptBotWeakWeaponCombat(rel, code, replaceOnce) {
   if (rel !== 'src/game/bots.js') return code;
@@ -25,12 +25,13 @@ export function adaptBotWeakWeaponCombat(rel, code, replaceOnce) {
   // feasible or necessary escape (enemy not confirmed in sight, outside its remembered
   // reach, no ink to fight back, or the Bot's next hit not ready yet); shooter/dualies
   // keep the original behaviour.
+  // BOT_LOW_HP_RETREAT (bot-engagement.mjs) switches the whole low-HP retreat off.
   // Evidence: bot-engagement.mjs botLowHpRetreatWorthwhile; regression
   // patches/splatoon3/tests/bot-weak-weapon-engagement.test.mjs.
   code = replaceOnce(
     code,
     "&& shouldAllowCommonRetreat(this, a)) || hpFrac < 0.2) && Math.random()",
-    "&& shouldAllowCommonRetreat(this, a)) || (hpFrac < 0.2 && botLowHpRetreatWorthwhile(this, a))) && Math.random()",
+    "&& shouldAllowCommonRetreat(this, a)) || (hpFrac < 0.2 && botLowHpRetreatWorthwhile(this, a))) && BOT_LOW_HP_RETREAT && Math.random()",
     'bot critical retreat escape feasibility'
   );
 

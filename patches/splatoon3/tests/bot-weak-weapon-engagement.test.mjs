@@ -176,6 +176,24 @@ test('bots.js critical-HP retreat no longer bypasses the escape check (composed 
   const src = fs.readFileSync(fileURLToPath(new URL('../../../inkwave-public/src/game/bots.js', import.meta.url)), 'utf8');
   const composed = adaptBuildSource('src/game/bots.js', src);
   const out = typeof composed === 'string' ? composed : composed.code;
-  assert.match(out, /\|\| \(hpFrac < 0\.2 && botLowHpRetreatWorthwhile\(this, a\)\)\) && Math\.random\(\)/);
+  assert.match(out, /\|\| \(hpFrac < 0\.2 && botLowHpRetreatWorthwhile\(this, a\)\)\) && BOT_LOW_HP_RETREAT && Math\.random\(\)/);
   assert.doesNotMatch(out, /\|\| hpFrac < 0\.2\) && Math\.random\(\)/);
+});
+
+// 2026-12-15: the low-HP retreat is switched off (bot-engagement.mjs BOT_LOW_HP_RETREAT).
+// bots.js has one entry into 'retreat'; the composed source must gate it on the switch.
+test('low-HP retreat is switched off and gates the only retreat entry (composed source)', async () => {
+  const { BOT_LOW_HP_RETREAT } = await import('../runtime/bot-engagement.mjs');
+  assert.equal(BOT_LOW_HP_RETREAT, false);
+  const fs = await import('node:fs');
+  const { fileURLToPath } = await import('node:url');
+  const { adaptBuildSource } = await import('../../../scripts/inkwave-source-composition.mjs');
+  const src = fs.readFileSync(fileURLToPath(new URL('../../../inkwave-public/src/game/bots.js', import.meta.url)), 'utf8');
+  const composed = adaptBuildSource('src/game/bots.js', src);
+  const out = typeof composed === 'string' ? composed : composed.code;
+  const entries = out.split('\n').filter((l) => /this\.mode = 'retreat'/.test(l));
+  assert.equal(entries.length, 1, 'one retreat entry');
+  const idx = out.indexOf(entries[0]);
+  const guard = out.slice(Math.max(0, idx - 2000), idx);
+  assert.match(guard.slice(guard.lastIndexOf('else if')), /&& BOT_LOW_HP_RETREAT && Math\.random\(\)/);
 });
