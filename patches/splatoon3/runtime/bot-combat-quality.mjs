@@ -20,7 +20,26 @@
 //    gets a lobbed bomb at its last seen position instead of nothing.
 import { specialAllowsSub } from './bot-special-movement.mjs';
 import { chargerPostShotBlocksSub } from './weapon-gates.mjs';
-import { canRequestWorldSub } from './all-subs.mjs';
+const finite3 = p => p && Number.isFinite(p.x) && Number.isFinite(p.y) && Number.isFinite(p.z);
+
+// Read-only world sub admission kept decoupled from all-subs.mjs so
+// native-stages/runtime/engine.mjs never bundles runtime singletons (clock/movement).
+function canRequestWorldSub(actor, projectiles, level) {
+  const id = actor.weapon?.sub;
+  if (id === 'beakon') return !!actor.grounded && finite3(actor.pos);
+  if (id === 'inkMine') {
+    if (!projectiles || !actor?.grounded || !finite3(actor.pos)) return false;
+    if (level?.blocks?.[actor.ground?.block]?.grate) return false;
+    const list = projectiles._s3SubObjects;
+    return !list || !list.some(o => !o.dead && o.owner === actor && o.subId === 'inkMine' && o.phase === 'deployed' &&
+      o.pos.distanceToSquared(actor.pos) <= o.spec.sensorRadius ** 2);
+  }
+  if (id === 'torpedo') {
+    const list = projectiles?._s3SubObjects;
+    return !list || !list.some(o => !o.dead && o.owner === actor && o.subId === 'torpedo' && o.phase !== 'ghostWait');
+  }
+  return true;
+}
 
 // Admission only: never interfere with an already committed throw.
 export function botMainAllowsSub(wr) {
