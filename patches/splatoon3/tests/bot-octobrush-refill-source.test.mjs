@@ -63,9 +63,9 @@ test('Octobrush actual paint, squid entry and ink fill on dry ground versus own 
   if (process.env.INKWAVE_BUILT_SITE) return;
   const old = await fixture({ ...options, adaptRuntime(rel, source) {
     if (rel !== 'patches/splatoon3/runtime/bot-ai-brush.mjs') return source;
-    const gate = '} else if (inkFrac >= arch.minPaintInk) {';
+    const gate = '} else if (inkFrac >= arch.minPaintInk ||';
     assert.equal(source.split(gate).length, 2);
-    return source.replace(gate, "} else if (arch.id !== 'normal' && inkFrac >= arch.minPaintInk) {");
+    return source.replace(gate, "} else if ((arch.id !== 'normal' && inkFrac >= arch.minPaintInk) ||");
   } });
   const beforeLevel = await replay(old,{own:false,pitch:0});
   const beforeDown = await replay(old,{own:false,pitch:-0.35});

@@ -8518,3 +8518,9 @@ Kelpline keeps its direct Y=3.6 route, with a mirrored Y=4.8 option reconnecting
 
 - Replay audit (24 baseline duels, 2 shooter opponents): all 74 nominal in-range/LOS volleys at >=16m were paint-mode, not aimed combat shots. 133 fight-mode volleys at <16m averaged 8.68m and 0.49 draw. Earlier isolated movement/hop/full-draw variants were inconclusive; no claim that the weapon's ballistics are broken.
 - Candidate: same difficulty-scaled LOS/stealth checks as existing charger awareness, extended to Tri-Stringer; preserve visible clear lanes rather than advancing unnecessarily; complete converged volleys at >=13.5m; retain close pressure policy; synchronize release/readiness. No weapon physics or aim-error modifications. No hidden enemy data beyond the existing confirmed sighting snapshot. Unit and paired combat tests required; retail hardware behavior not verified.
+
+## 2026-12-14 — #2131 ブキ別入力・補給回帰の追補
+
+- L3/H3は確定した3連射を完走し、初弾予約を維持してから潜伏する。スプラチャージャーとR-PENは合法な保持・放出を維持する。S-BLASTは成立した射撃にジャンプを結び付け、ガエンFF・ボトルガイザーは必要な射撃だけを選ぶ。スパイガジェットはガチ移動中の盾を維持する。
+- ジム・デンタル・弓は、ガチ目標塗りでも支払い済みのチャージが残量2超を確保して完了可能な場合だけ保持する。新規の低残量発射や緊急行動を優先する条件は変更しない。フィンセント・ヴァリアブルの補給経路は同じ歩行可能な坂に沿って確認し、柵・金網・別の床は除外する。
+- 再現条件、既存の製品合成測定、採用しなかった案は [詳細報告](inkwave-bot-weapon-followup-2026-12-14.md) を参照。目標塗り・坂の回帰テストはローカル測定とは別に品質CIスイートへ登録し、新HEADのCI結果は未確認。本家実機・対人勝率は未確認で、INKWAVEのBot固有判断との一致は主張しない。

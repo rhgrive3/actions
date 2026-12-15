@@ -957,7 +957,7 @@ test('ext10-4869779114: resolved teamPlan is forwarded through steerRanked into 
   assert.match(routeOptsBlock, /teamPlan:\s*teamPlan\s*\|\|\s*null/,
     'routeOpts must carry teamPlan (null keeps the count-based fallback)');
 
-  assert.match(src, /steerRanked\(this, dt, goal, engine, frame, G, api\.PLAYER, api\.nativeTower, teamPlan\)/,
+  assert.match(src, /steerRanked\(this, dt, goal, engine, frame, G, api\.PLAYER, api\.nativeTower, teamPlan, savedStringerPaint\)/,
     'the ranked wrapper must pass its resolved teamPlan to steerRanked');
 });
 

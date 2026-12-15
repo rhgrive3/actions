@@ -1489,6 +1489,9 @@ export function applyChargerTurfPaint(brain, G, actor, dt, move, wantMove, baseY
   // 4. Snipewriter 5H loaded magazine: fluidly sweep all 5 rounds across optimal 5-ray fan
   //    Already-paid rounds cost 0 ink — fire unconditionally whenever pitchReady so 0 rounds are wasted!
   if (isPencil && loadedRounds > 0) {
+    // A trigger carried over from combat has no valid paint lane yet.
+    // Apply the same alignment gate as a changed lane before releasing.
+    const carriedPress = !brain._pencilQueueLen && wr.catalogState?.pressed;
     if (hasRealPaintGrid && ((brain._pencilQueueLen || 0) === 0 || !brain._pencilYaws)) {
       scanChargerBestCorridor(brain, G, actor, tuning, baseYaw, isRanked, true);
       brain._pencilLastRounds = loadedRounds;
@@ -1556,7 +1559,7 @@ export function applyChargerTurfPaint(brain, G, actor, dt, move, wantMove, baseY
     // turned to the new lane when this same tick presses fire, so the 5-shell fan
     // paints the OLD (already own-ink) lane. Hold the press (bounded 0.35 s) until
     // aimYaw aligns with the switched lane, then fire through the normal pulse path.
-    if (laneSwitched && Number.isFinite(queuedYaw)) {
+    if ((laneSwitched || (hasRealPaintGrid && carriedPress)) && Number.isFinite(queuedYaw)) {
       brain._pencilAimHoldYaw = queuedYaw;
       brain._pencilAimHoldT = 0;
     }
@@ -2014,10 +2017,12 @@ export function applyChargerCombat(brain, G, actor, dt, move, ctx) {
     }
     brain._pencilCombatHoldT = 0;
     brain._pencilCombatPaintPoint = null;
-    // Enemy briefly broke LOS while rounds are loaded: stay in kid form briefly so magazine isn't wasted
-    if (!pencilVisible && (brain.lostTimer || 0) <= tuning.loadedHoldLostMax) {
+    // A loaded R-PEN fires on release. Expiring the short stance hold is
+    // not permission to shoot at a remembered point. Keep the trigger
+    // unchanged until reacquisition or a new action owner.
+    if (!pencilVisible) {
       it.fire = Boolean(actor._prevIntent?.fire || wr.catalogState?.pressed);
-      it.squid = false;
+      if ((brain.lostTimer || 0) <= tuning.loadedHoldLostMax) it.squid = false;
     }
     return null;
   }
@@ -2048,7 +2053,7 @@ export function applyChargerCombat(brain, G, actor, dt, move, ctx) {
     dist > Math.max(tuning.closeDist, botThreatReach(brain)) && (actor.lastDamage ?? Infinity) >= 0.25 &&
     Number.isFinite(w.inkFull) &&
     (wr.catalogState?.paid || 0) + actor.ink + 1e-6 >=
-      w.inkFull * (actor.s3?.modifiers?.inkSaverMain ?? 1) / (w.inkTankScale || 1);
+      w.inkFull * (w.catalogRecord ? 1 : actor.s3?.modifiers?.inkSaverMain ?? 1) / (w.inkTankScale || 1);
 
   // 2. Active engagement inside threat range
   if (clearLos && inThreatRange && (inkFrac > 0.06 || canFinishPencil)) {
@@ -2338,7 +2343,11 @@ export function applyChargerCombat(brain, G, actor, dt, move, ctx) {
 
     if (canKeepNow && lost > 0.04 && lost <= tuning.keepMaxLost && inkFrac > 0.12) {
       it.fire = true;
-      it.squid = true;
+      // The legacy Splat Charger drops its paid charge and applies a
+      // swim lock if we dive even one tick early. The 98% approach
+      // window is for finishing the charge, not for storing it. The
+      // Goo Tuber still admits partial charge and can dive immediately.
+      it.squid = archetype === 'keeper' || chargeVal >= 1 - 1e-6;
       // Goo Tuber extended keep: gently curve laterally around cover to re-open the sightline
       if (archetype === 'keeper' && move && typeof move.set === 'function') {
         const side = brain.strafeS || (((actor.id || 0) & 1) === 0 ? 0.8 : -0.8);

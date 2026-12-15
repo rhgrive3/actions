@@ -34,7 +34,11 @@ export function tacticoolerDrinkFrames(ap, gearCurve) {
     : TACTICOOLER_SOURCE.powerUpFrames[0];
 }
 export function drinkEligible(actor, stand, now, player = null) {
-  if (!actor?.alive || actor.remote || actor.form !== 'kid' ||
+  return actor?.form === 'kid' && coolerDrinkReachable(actor, stand, now, player);
+}
+// Test the candidate kid capsule without changing the actor's current form.
+export function coolerDrinkReachable(actor, stand, now, player = null) {
+  if (!actor?.alive || actor.remote ||
       actor.team !== stand?.team || !actor.pos || !stand.pos ||
       !Number.isFinite(now) || !(stand.expires > now) ||
       stand.taken?.has(actor)) return false;

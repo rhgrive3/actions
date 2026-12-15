@@ -701,6 +701,14 @@ export function applyRollerTurfPaint(brain, G, actor, dt, move, wantMove, baseYa
     pState.timer = 0;
     if (!coolerPending && onOwnInk && !isSquidLocked(wr, G)) {
       it.squid = true;
+    } else if (arch.paintStyle === 'vert_flick' && ctx?.dryRefillReady && !enemyThreat &&
+        inkFrac >= arch.minHorizFlickInk && inkFrac < minPaintInk && cooldown <= EPS && !actor._prevIntent?.fire &&
+        !(wantMove && dryRefillLaneAhead(brain, G, actor, move))) {
+      // A grounded flick makes a refill patch without spending the vertical
+      // painting reserve or walking dry until the recovery latch clears.
+      brain._dryRefillFlickAt = brain.t;
+      it.fire = true;
+      it.squid = false;
     }
     return null;
   }
@@ -950,16 +958,63 @@ function computePaintYaw(baseYaw, cache, flickCount, seed, maxOffset, fanScale =
 // Both the family AI and generic approach painter must respect this.
 export function rollerOwnExit(brain, G, actor, move, dist) {
   if (actor.groundTeam !== 2 || !actor.grounded || actor.ground?.grate ||
-      brain.noProg > 0.35 || !(dist > resolveRollerArchetype(actor.weapon).vertMaxDist)) return false;
+      !(dist > resolveRollerArchetype(actor.weapon).vertMaxDist)) return false;
+  return hasOwnInkRunout(brain, G, actor, move, 0.20, 3);
+}
+
+// A short dry seam is cheaper to walk across than to restart the refill
+// lock. Require a second own-ink sample beyond the first reachable cell.
+const dryLaneScratch = new WeakMap();
+export function dryRefillLaneAhead(brain, G, actor, move) {
+  const physics = G?.physics, g = actor.ground, p = actor.pos;
+  const face = G?.level?.faces?.[g?.face], n = g?.normal;
+  const speed = Math.hypot(move?.x, move?.z);
+  if (brain.noProg > 0.35 || !physics?.raycast || !physics.groundProbe ||
+      !p?.clone || !g?.hit || g.grate || G.level?.blocks?.[g.block]?.rail || !face || !G.paint?.sample ||
+      !(speed > 0.1) || !(n?.y >= 0.68) || !Number.isFinite(g.y)) return false;
+  const dx = move.x / speed, dz = move.z / speed;
+  const rise = -(n.x * dx + n.z * dz) / n.y;
+  if (!Number.isFinite(rise)) return false;
+  let scratch = dryLaneScratch.get(actor);
+  if (!scratch) {
+    scratch = { from: p.clone(), dir: p.clone(),
+      wall: { point: p.clone(), normal: p.clone() }, floor: { normal: p.clone() } };
+    dryLaneScratch.set(actor, scratch);
+  }
+  const { from, dir, wall, floor } = scratch;
+  // Re-probe center support without letting an uphill ring sample replace it.
+  // Actual center coverage is still mandatory, so ring-only ledge support
+  // cannot masquerade as a continuous ramp.
+  physics.groundProbe(p.x, g.y, p.z, 0.4, 0.35, 0.24, floor, false, Infinity);
+  if (!floor.hit || !floor.center || floor.grate || floor.face !== g.face ||
+      !(floor.u > 0 && floor.u < face.su && floor.v > 0 && floor.v < face.sv)) return false;
+  const centerY = floor.y;
+  for (let i = 1; i <= 2; i++) {
+    const step = i * 0.45, expectedY = centerY + rise * step;
+    physics.groundProbe(p.x + dx * step, expectedY, p.z + dz * step, 0.4, 0.35, 0.24, floor, false, Infinity);
+    if (!floor.hit || !floor.center || floor.grate || floor.face !== g.face ||
+        Math.abs(floor.y - expectedY) > 0.05 ||
+        !(floor.u > 0 && floor.u < face.su && floor.v > 0 && floor.v < face.sv) ||
+        G.paint.sample(floor.face, floor.u, floor.v) !== actor.team + 1) return false;
+  }
+  // Ray follows the slope at body height and includes rails/grates.
+  from.copy(p);
+  from.y = centerY + 0.4;
+  dir.set(dx, rise, dz).normalize();
+  if (physics.raycast(from, dir, 0.90 * Math.hypot(1, rise), wall, false, null, true).hit) return false;
+  return true;
+}
+
+function hasOwnInkRunout(brain, G, actor, move, firstStep, samples) {
+  if (brain.noProg > 0.35) return false;
   const g = actor.ground, face = G?.level?.faces?.[g?.face];
   const speed = Math.hypot(move?.x, move?.z);
   if (!g?.hit || !face?.u || !face.v || !(speed > 0.1) || !G.paint?.sample) return false;
   const du = (move.x * face.u.x + move.z * face.u.z) / speed;
   const dv = (move.x * face.v.x + move.z * face.v.z) / speed;
-  // One short step (0.20m), then two more probes roughly a cell apart.
   // Never sample beyond the face edge: the paint sampler clamps its UVs.
-  for (let i = 0; i < 3; i++) {
-    const step = 0.20 + i * 0.45;
+  for (let i = 0; i < samples; i++) {
+    const step = firstStep + i * 0.45;
     const u = g.u + step * du, v = g.v + step * dv;
     if (!(u > 0 && u < face.su && v > 0 && v < face.sv) ||
         G.paint.sample(g.face, u, v) !== actor.team + 1) return false;

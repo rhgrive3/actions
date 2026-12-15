@@ -306,6 +306,9 @@ function resetSplatanaTransientState(st) {
   st.inStepBand = false;
   st.inHorizBand = false;
   st.inkRecovering = false;
+  st.lastSwingSerial = undefined;
+  st.rankedAimReady = false;
+  st.rankedAimT = NaN;
 }
 
 function syncSplatanaLife(st, actor) {
@@ -326,10 +329,13 @@ function syncSplatanaLife(st, actor) {
   return true;
 }
 
-function getSplatanaState(brain, actorId) {
-  let st = brain._splatanaAI;
+function getSplatanaState(brain, actorId, rankedPaint = false) {
+  // Ranked first runs native BotBrain and then overrides its steering.
+  // Keep the ranked paint lane/target independent of that native prepass.
+  const key = rankedPaint ? '_splatanaRankedPaintAI' : '_splatanaAI';
+  let st = brain[key];
   if (!st) {
-    st = brain._splatanaAI = {
+    st = brain[key] = {
       plan: 'idle',
       comboFollowupT: 0,
       chargeHoldT: 0,
@@ -483,13 +489,20 @@ export function applySplatanaTurfPaint(brain, G, actor, dt, move, wantMove, base
   if (!it || !wr) return null;
 
   const profile = resolveSplatanaProfile(actor.weapon);
-  const st = getSplatanaState(brain, actor.id);
+  const rankedPaint = ctx?.rankedMode === true && ctx.rankedLayer === 2;
+  const st = getSplatanaState(brain, actor.id, rankedPaint);
   if (!syncSplatanaLife(st, actor)) return null;
-  st.lastCombatSwingSerial = undefined;
-  if (actor.isBot === true && actor.weapon.id === 's3-saber-lite' &&
-      (st.driveChargeReservePending || st.driveChargeReserveOwned)) {
-    settleDriveChargeReserve(st, wr.catalogState, false);
+  // The combat reservation belongs to native state even when ranked paint
+  // uses its own lane state. Clear only the bot-owned reservation on handoff.
+  const nativeState = rankedPaint ? brain._splatanaAI : st;
+  if (nativeState) {
+    nativeState.lastCombatSwingSerial = undefined;
+    if (actor.isBot === true && actor.weapon.id === 's3-saber-lite' &&
+        (nativeState.driveChargeReservePending || nativeState.driveChargeReserveOwned)) {
+      settleDriveChargeReserve(nativeState, wr.catalogState, false);
+    }
   }
+  if (rankedPaint && st.lastSwingSerial === undefined) st.lastSwingSerial = wr.catalogState?.saberSwing?.serial || 0;
   if (actor.superJumpState || actor.climbing || !specialAllowsMain(actor) || it.special) {
     st.chargeHoldT = 0;
     st.turfPathCharge = false;
@@ -499,6 +512,7 @@ export function applySplatanaTurfPaint(brain, G, actor, dt, move, wantMove, base
     st.inHorizBand = false;
     st.inkRecovering = false;
     st.postPathSwimT = 0;
+    st.rankedAimReady = false;
     return null;
   }
   if (it.sub || brain._bombAim || wr.aimingSub) {
@@ -559,6 +573,29 @@ export function applySplatanaTurfPaint(brain, G, actor, dt, move, wantMove, base
   const minPaintInk = profile.archetype === 'lite' ? 0.06 : 0.10;
   const wantPaintNow = Boolean(needPaint && pitchReady && inkFrac > minPaintInk);
 
+  // A serial is assigned on admission, before the delayed projectile exists.
+  // In ranked Layer 2 keep the previous paint aim through that wind-up;
+  // defer lane progression until the runner has actually released the shot.
+  const rankedPending = rankedPaint && !!wr.catalogState?.pending;
+  if (rankedPending) {
+    it.fire = false;
+    it.squid = false;
+    if (ctx && !Object.isFrozen(ctx)) ctx.holdKid = true;
+    if (preserveAim) return null;
+    const out = st.aimOut;
+    // Keep the desired angle (not the actual smoothed angle) so the normal
+    // aim spring can finish turning. A pending shot inherited from another
+    // mode has no ranked target; use the current ranked steering once.
+    const recent = st.rankedAimReady && (!Number.isFinite(brain.t) ||
+      !Number.isFinite(st.rankedAimT) || Math.abs(brain.t - st.rankedAimT) <= Math.max(.1, safeDt * 2));
+    if (!recent) {
+      out.wantYaw = finite(ctx?.currentWantYaw, finite(brain.aimYaw, baseYaw));
+      out.wantPitch = finite(ctx?.currentWantPitch, finite(brain.aimPitch, profile.paintPitch));
+    }
+    st.rankedAimReady = true;
+    st.rankedAimT = brain.t;
+    return out;
+  }
   // Track completed swings (including saberReserve replays via catalogState.saberSwing.serial)
   const swingSerial = wr.catalogState?.saberSwing?.serial || 0;
   const serialAdvanced = swingSerial > (st.lastSwingSerial || 0);
@@ -725,6 +762,7 @@ export function applySplatanaTurfPaint(brain, G, actor, dt, move, wantMove, base
     const out = st.aimOut;
     out.wantYaw = baseYaw;
     out.wantPitch = -0.05;
+    if (rankedPaint) { st.rankedAimReady = true; st.rankedAimT = brain.t; }
     return out;
   }
 
@@ -765,6 +803,7 @@ export function applySplatanaTurfPaint(brain, G, actor, dt, move, wantMove, base
   const out = st.aimOut;
   out.wantYaw = wrapAngle(anchorYaw + st.smoothYawOff);
   out.wantPitch = profile.paintPitch;
+  if (rankedPaint) { st.rankedAimReady = true; st.rankedAimT = brain.t; }
   return out;
 }
 

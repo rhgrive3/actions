@@ -741,28 +741,26 @@ test('Splat Roller (normal) combat protects 1-shot zone from dodge jump/retreat,
   });
   assert.equal(bufActor.intent.fire, true, 'pre-buffers follow-up horizontal flick in combat');
 
-  // 3. Mid-range curling throw requires settled aim; a cooldown preserves squid approach.
-  const curlActor = makeActor({
-    groundTeam: 1,
-    weapon: Object.freeze({ id: 'roller', sourceMainActor: 'WeaponRollerNormal', range: 11.8, sub: 'curling' }),
-  });
+  // 3. At 12m on own ink the normal roller no longer prioritizes a
+  // dead-on vertical flick (<= 11.2m). Isolate aim and cooldown here.
+  const curlingWeapon = Object.freeze({ id: 'roller', sourceMainActor: 'WeaponRollerNormal', range: 11.8, sub: 'curling' });
+  const midRange = { dist: 12, dx: 0, dz: 12, dy: 0, enemyVisible: true, aimed: true, off: 0.05, inkFrac: 0.85 };
+  const curlActor = makeActor({ groundTeam: 1, weapon: curlingWeapon });
   const curlBrain = { react: 0, strafeS: 0.5, bombCd: 0 };
-  applyRollerCombat(curlBrain, G, curlActor, 1 / 60, move, {
-    dist: 12.0, dx: 0, dz: 12.0, dy: 0, enemyVisible: true, aimed: false, off: 0.35, inkFrac: 0.85,
-  });
-  assert.equal(curlActor.intent.sub, false, 'never throws Curling while unaligned');
-  applyRollerCombat(curlBrain, G, curlActor, 1 / 60, move, {
-    dist: 12.0, dx: 0, dz: 12.0, dy: 0, enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.85,
-  });
-  assert.equal(curlActor.intent.sub, true, 'throws Curling when aligned and beyond main attack reach');
+  applyRollerCombat(curlBrain, G, curlActor, 1 / 60, move, { ...midRange, aimed: false, off: 0.35 });
+  assert.equal(curlActor.intent.sub, false, 'do not throw before facing the target');
+  assert.equal(curlBrain.bombCd, 0, 'waiting for aim must not consume the cooldown');
+  assert.equal(curlActor.intent.squid, true, 'approach while lining up');
 
-  const approachActor = makeActor({
-    groundTeam: 1,
-    weapon: Object.freeze({ id: 'roller', sourceMainActor: 'WeaponRollerNormal', range: 11.8, sub: 'curling' }),
-  });
-  applyRollerCombat({ react: 0, strafeS: 0.5, bombCd: 4.0 }, G, approachActor, 1 / 60, move, {
-    dist: 10.0, dx: 0, dz: 10.0, dy: 0, enemyVisible: true, aimed: false, off: 0.35, inkFrac: 0.85,
-  });
+  applyRollerCombat(curlBrain, G, curlActor, 1 / 60, move, midRange);
+  assert.equal(curlActor.intent.sub, true, 'use curling once lined up');
+  assert.equal(curlActor.intent.squid, false);
+  assert.equal(curlActor.intent.fire, false);
+  assert.ok(curlBrain.bombCd > 0);
+
+  const approachActor = makeActor({ groundTeam: 1, weapon: curlingWeapon });
+  applyRollerCombat({ react: 0, strafeS: 0.5, bombCd: 4.0 }, G, approachActor, 1 / 60, move, midRange);
+  assert.equal(approachActor.intent.sub, false, 'even with aim, respect the cooldown');
   assert.equal(approachActor.intent.squid, true);
   assert.equal(approachActor._s3BotFormIntentBypass, true, 'sets _s3BotFormIntentBypass for immediate squid approach');
 });

@@ -33,6 +33,7 @@ function applyWaterSwimScale(brain, a, move, walkFrac, swimTop, nowT, cap) {
   brain._rkNavWaterSwimRescale = { t: nowT, r: walkFrac / k };
 }
 const _probeScratch = { own: 0, enemy: 0, empty: 1, n: 0 };
+const STRINGER_TRANSIT_CAP = 0.20;
 const _transitPaintOpts = {
   currentWantYaw: 0,
   currentWantPitch: -0.14,
@@ -41,6 +42,7 @@ const _transitPaintOpts = {
   suppressStrafe: true,
   preserveAim: false,
   forcePaintLatch: false,
+  stringerTransitCap: STRINGER_TRANSIT_CAP,
 };
 
 const PROBE_TICK_INTERVAL = 6;
@@ -191,7 +193,7 @@ function applyTransitChargeCap(actor, rawFamily) {
       it.fire = false;
     }
   } else if (rawFamily === 'stringer') {
-    if (wr.charging && (wr.charge || 0) >= 0.20) {
+    if (wr.charging && (wr.charge || 0) >= STRINGER_TRANSIT_CAP) {
       it.fire = false;
     }
   } else if (rawFamily === 'splatana') {
@@ -204,11 +206,15 @@ function applyTransitChargeCap(actor, rawFamily) {
 function ensureLegalTransitFire(brain, actor, rawFamily, onEnemyInk, offOwnGround = false) {
   const it = actor.intent;
   const wr = actor.weaponRunner;
-  if (wr?.s3ReleaseHold || wr?.streaming || wr?.catalogState?.pending) {
+  const actorName = actor.weapon?.sourceMainActor || actor.weapon?.catalogRecord?.sourceActor || '';
+  // Undercover's continuous trigger keeps its shield open through pellet
+  // startup. A held input is not a new press; never synthesize a hold here.
+  const keepShield = rawFamily === 'brella' && actorName === 'WeaponShelterCompact'
+    && it.fire && actor._prevIntent?.fire && wr?.catalogState?.canopy;
+  if (wr?.s3ReleaseHold || wr?.streaming || (wr?.catalogState?.pending && !keepShield)) {
     it.fire = false;
     return;
   }
-  const actorName = actor.weapon?.sourceMainActor || actor.weapon?.catalogRecord?.sourceActor || '';
   if (rawFamily === 'brella' && actorName !== 'WeaponShelterCompact') {
     it.fire = readyPress(actor);
     return;
@@ -237,7 +243,7 @@ function ensureLegalTransitFire(brain, actor, rawFamily, onEnemyInk, offOwnGroun
     return;
   }
   if (rawFamily === 'stringer' || rawFamily === 'splatana') {
-    const cap = rawFamily === 'stringer' ? 0.20 : 0.25;
+    const cap = rawFamily === 'stringer' ? STRINGER_TRANSIT_CAP : 0.25;
     if (wr?.charging) {
       it.fire = (wr.charge || 0) < cap;
     } else {
@@ -588,7 +594,13 @@ export function applyRankedNavMovementPaint(brain, dt, move, target, goal, engin
     _transitPaintOpts.suppressStrafe = true;
     _transitPaintOpts.preserveAim = false;
     _transitPaintOpts.forcePaintLatch = false;
+    // The weapon controller and the final legal-fire edge must agree on
+    // the release threshold. Otherwise a speculative release counts a
+    // volley that the transit controller keeps charging.
+    _transitPaintOpts.stringerTransitCap = needTransitPaint ? STRINGER_TRANSIT_CAP : null;
 
+    // Like objective painting, transit replaces the speculative native paint pass.
+    if (rawFamily === 'stringer') ctx.restoreStringerPaint?.(brain, a, ctx.savedStringerPaint);
     const mechAim = botApplyTurfPaintMechanics(brain, G, a, dt, move, true, moveYaw, inkFrac, _transitPaintOpts);
     // Prevent sub-module per-shot bypass spam during transit painting.
     a._s3BotFormIntentBypass = false;
@@ -629,7 +641,17 @@ export function applyRankedNavMovementPaint(brain, dt, move, target, goal, engin
       brain._rkNavPrevState = 'paint';
     }
 
-    return { handled: true, wantYaw: targetYaw, wantPitch: targetPitch };
+    const stringerPaintOwnsInput = rawFamily === 'stringer' && !it.squid &&
+      !it.special && !it.sub && !wr?.aimingSub;
+    if (stringerPaintOwnsInput && !wr?.charging && !wr?.catalogState?.pending && it.fire) {
+      // Transit caps all Stringer draws at a short volley, including the
+      // legal-fire fallback when the ordinary paint start gate declined.
+      brain._stringerPaintShort = true;
+      if (a.weapon?.sourceMainActor === 'WeaponStringerExplosion' || a.weapon?.id === 's3-stringer-explosion') {
+        brain._stringerFullCommit = false;
+      }
+    }
+    return { handled: true, wantYaw: targetYaw, wantPitch: targetPitch, stringerPaintOwnsInput };
   }
 
   // 7. Off own ink with very low ink (<= minPaintInk): never dry-ground squid; delegate to native fallback.

@@ -39,7 +39,7 @@ export function adaptBotCoverCombat(rel, code, replaceOnce) {
   // 2. Keep _wctx.enemyVisible aligned with bots.js (which already masks hidden targets via _trackedTarget())
   // so dedicated weapon AIs never split-brain with native charge/release during brief 0 < seeTimer <= 1 blinks.
 
-  code = replaceOnce(code, '        const _weakAim = botWeakWeaponCombat(this, G, a, dt, move, _wctx);\n', '        this._coverShotReservation = null;\n        const _weakAim = botWeakWeaponCombat(this, G, a, dt, move, _wctx);\n', 'cover shot reservation reset');
+  code = replaceOnce(code, '        const _weakAim = botWeakWeaponCombat(this, G, a, dt, move, _wctx);\n', '        this._coverShotReservation = null;\n        _wctx.deferSblastJump = true; _wctx.sblastJumpCd = 0;\n        const _weakAim = botWeakWeaponCombat(this, G, a, dt, move, _wctx);\n', 'cover shot reservation reset');
 
   // 3. Post-combat tactical hook (lob clearance, cover/peek-shoot-hide, cover-bomb, elevation clamp)
   code = replaceOnce(
@@ -47,6 +47,7 @@ export function adaptBotCoverCombat(rel, code, replaceOnce) {
     '        if (_weakAim) { wantYaw = _weakAim.wantYaw; wantPitch = _weakAim.wantPitch; }\n',
     '        if (_weakAim) { wantYaw = _weakAim.wantYaw; wantPitch = _weakAim.wantPitch; }\n' +
     '        const _covAim = botCoverPostCombat(this, G, a, dt, move, it, wantYaw, wantPitch, dist, range, Boolean(G.match?.ranked));\n' +
+    '        if (_wctx.sblastJumpCd > 0 && it.fire) { it.jump = true; this._blasterAiState.combatJumpCd = _wctx.sblastJumpCd; }\n' +
     '        if (_covAim) { wantYaw = _covAim.wantYaw; wantPitch = _covAim.wantPitch; }\n',
     'bot cover post-combat hook'
   );

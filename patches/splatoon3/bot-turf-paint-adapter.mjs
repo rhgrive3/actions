@@ -122,7 +122,7 @@ export function adaptBotTurfPaint(rel, code, replaceOnce) {
     "    if (this.mode === 'refill' && inkFrac >= this.refillUntil) { this.mode = 'paint'; this.goalTimer = 0; this.repath = 0; }",
     "    const _refTh = botRefillThresholds(w, botRawWeaponFamily(w, family));\n" +
     "    const _allowCombatLowInk = family !== 'roller' ? inkFrac > 0.05 : ((w?.brush || w?.catalogRecord?.family === 'brush') ? inkFrac > 0.05 : (w?.id === 'roller' && inkFrac > 0.085));\n" +
-    "    if (this.mode !== 'refill' && this.mode !== 'retreat' && inkFrac < _refTh.enterFrac && !(this.target && this.seeTimer > 0 && _allowCombatLowInk) && !(a.weaponRunner?.catalogState?.rounds > 0) && !a.weaponRunner?.charging) {\n" +
+    "    if (this.mode !== 'refill' && this.mode !== 'retreat' && inkFrac < _refTh.enterFrac && !(this.target && this.seeTimer > 0 && _allowCombatLowInk) && !(a.weaponRunner?.catalogState?.rounds > 0) && !a.weaponRunner?.charging && !((w?.catalogRecord?.family === 'splatana' || w?.catalogRecord?.family === 'stringer') && a.weaponRunner?.catalogState?.pending)) {\n" +
     "      this.mode = 'refill'; this.refillUntil = _refTh.exitMin + Math.random() * _refTh.exitSpan;\n" +
     "      this.path = null; this.repath = 0; this._refillElapsed = 0; this._refillProgressPath = null; this._refillProgressRemaining = undefined; this._puddleAttempts = 0; this._puddleLastShotT = -9;\n" +
     "    }\n" +
@@ -195,6 +195,12 @@ export function adaptBotTurfPaint(rel, code, replaceOnce) {
   );
 
 
+
+  // Recheck after the real tail adds navigation and stuck-recovery jumps.
+  code = replaceOnce(code,
+    '    if (this._needJump && this.jumpCd <= 0 && a.grounded) { it.jump = true; this.jumpCd = 0.6; this._needJump = false; }',
+    '    if (this._needJump && this.jumpCd <= 0 && a.grounded) { it.jump = true; this.jumpCd = 0.6; this._needJump = false; }\n    if (this._dryRefillFlickAt === this.t && it.jump) it.fire = false;',
+    'dry refill horizontal flick yields to path jump');
 
   // 9. Record paint goals in ring buffer to prevent 2-goal ping-pong
   code = replaceOnce(

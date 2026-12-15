@@ -7,7 +7,7 @@ import { stabilizeBotForm } from '../runtime/bot-form-stability.mjs';
 export async function laneFixture() {
   const f = await makeBotSpecialFixture();
   const { G, THREE } = f;
-  return function run(id, { z = 0, distance, frames = 72, prepare, fight = false }) {
+  return function run(id, { z = 0, distance, frames = 72, prepare, fight = false, ink = 70, dt = STEP, onStep }) {
     G.time = 0;
     G.actors.length = 0;
     G.projectiles.clear();
@@ -21,7 +21,7 @@ export async function laneFixture() {
     const a = f.make(CANONICAL_KITS[id].special, 0, [0, 0, z], id);
     a._probeGround();
     a.special = 0;
-    a.ink = 70;
+    a.ink = ink;
     a.id = 0;
     const enemy = fight ? f.make('trizooka', 1, [0, 0, z + distance]) : null;
     if (enemy) enemy.special = 0;
@@ -31,12 +31,13 @@ export async function laneFixture() {
     let jumps = 0, submerged = 0;
     const ground = a.groundTeam;
     for (let i = 0; i < frames; i++) {
-      G.time = i * STEP;
-      brain.update(STEP);
-      stabilizeBotForm(a, STEP, !!brain._nativeTraversalHandled, G);
-      a.update(STEP);
-      G.projectiles.update(STEP);
-      G.paint.advanceSimulation(STEP);
+      G.time = i * dt;
+      brain.update(dt);
+      stabilizeBotForm(a, dt, !!brain._nativeTraversalHandled, G);
+      a.update(dt);
+      G.projectiles.update(dt);
+      G.paint.advanceSimulation(dt);
+      onStep?.(i, a, brain);
       if (a.intent.jump) jumps++;
       if (a.submerged) submerged++;
     }

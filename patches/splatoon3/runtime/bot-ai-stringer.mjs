@@ -58,6 +58,7 @@ function resetStringerTransientState(brain) {
   brain._stringerJumpCd = 0;
   brain._stringerLowPaintRun = 0;
   brain._stringerFullCommit = null;
+  brain._stringerPaintShort = null;
   brain._stringerTileT = 0.5;
   brain._stringerTileDir = 1;
   brain._stringerTurfPitchBias = 0;
@@ -492,6 +493,7 @@ export function applyStringerTurfPaint(brain, G, actor, dt, move, wantMove, base
       brain._stringerHoldT = 0;
       brain._stringerPitchHoldT = 0;
       brain._stringerFullCommit = null;
+      brain._stringerPaintShort = null;
       brain._stringerTurfPitchBias = 0;
     }
     return null;
@@ -503,6 +505,7 @@ export function applyStringerTurfPaint(brain, G, actor, dt, move, wantMove, base
       brain._stringerHoldT = 0;
       brain._stringerPitchHoldT = 0;
       brain._stringerFullCommit = null;
+      brain._stringerPaintShort = null;
       brain._stringerTurfPitchBias = 0;
     }
     return null;
@@ -513,6 +516,7 @@ export function applyStringerTurfPaint(brain, G, actor, dt, move, wantMove, base
   const curCharge = finite(wr.charge, 0);
   const w = actor.weapon;
   const archetype = classifyStringerArchetype(w);
+  if (brain && !wr.charging && !wr.catalogState?.pending) brain._stringerPaintShort = null;
   const cache = ctx.cache ?? brain?._turfMultiCache;
   const seed = resolveStringerSeed(brain, actor);
   const shotIdx = brain?._stringerPaintShotIdx || 0;
@@ -552,10 +556,17 @@ export function applyStringerTurfPaint(brain, G, actor, dt, move, wantMove, base
     ? ctx.wantPaintNow
     : Boolean(needPaint && pitchReady && inkFrac > 0.10 && (brain?.paintPause || 0) <= 0);
 
+  // Transit painting owns a fixed short release threshold. Do not let
+  // the turf cadence advance its shot/tile counters before that edge.
+  const transitCap = needPaint && Number.isFinite(ctx.stringerTransitCap)
+    ? ctx.stringerTransitCap : null;
+
   // Wellstring V: latch full-charge decision at charge start (or first charging tick if unset)
   // so mid-charge walking drift in effOwn/farNeed NEVER aborts into the worst 0.40-0.50 band.
   let useWellstringFullSweep = false;
-  if (archetype === 'explosion') {
+  if (archetype === 'explosion' && transitCap !== null) {
+    if (brain) brain._stringerFullCommit = false;
+  } else if (archetype === 'explosion') {
     if (wr.charging) {
       if (brain && typeof brain._stringerFullCommit === 'boolean') {
         useWellstringFullSweep = brain._stringerFullCommit;
@@ -577,9 +588,9 @@ export function applyStringerTurfPaint(brain, G, actor, dt, move, wantMove, base
   const _ovCap = (!useWellstringFullSweep && Number.isFinite(_strOv?.rapidTapCap) && (cache?.multiActive && (cache.effOwn ?? 0) < 0.80))
     ? _strOv.rapidTapCap
     : cap;
-  const effectiveCap = useWellstringFullSweep
+  const effectiveCap = transitCap ?? (useWellstringFullSweep
     ? clamp(0.955 + sweepNoise * 0.012, 0.94, 0.975)
-    : _ovCap;
+    : _ovCap);
 
   if (!needPaint && !wr.charging) {
     it.fire = false;
@@ -605,7 +616,7 @@ export function applyStringerTurfPaint(brain, G, actor, dt, move, wantMove, base
         brain._stringerPitchHoldT = 0;
         brain._stringerFullCommit = null;
       }
-    } else if (archetype === 'explosion' && !wantPaintNow && pitchReady && curCharge >= 0.14) {
+    } else if (transitCap === null && archetype === 'explosion' && !wantPaintNow && pitchReady && curCharge >= 0.14) {
       // Wellstring V: release already-funded charge into a paint volley instead of dropping it
       it.fire = false;
       it.squid = false;
@@ -619,7 +630,7 @@ export function applyStringerTurfPaint(brain, G, actor, dt, move, wantMove, base
           ? 0
           : ((typeof brain._stringerLowPaintRun === 'number' ? brain._stringerLowPaintRun : shotIdx) + 1);
       }
-    } else if (curCharge >= effectiveCap || inkFrac < 0.15) {
+    } else if (curCharge >= effectiveCap || (transitCap === null && inkFrac < 0.15)) {
       const pitchHoldT = finite(brain?._stringerPitchHoldT, 0);
       if (!pitchReady && inkFrac >= 0.15 && pitchHoldT < 0.35) {
         // Hold charge briefly while aim pitch climbs back from downward foot-paint (capped at 0.35s failsafe)
@@ -662,7 +673,10 @@ export function applyStringerTurfPaint(brain, G, actor, dt, move, wantMove, base
   } else if (wantPaintNow && (wr.cooldown || 0) <= 1e-6) {
     it.fire = true;
     it.squid = false;
-    if (brain) brain._stringerPitchHoldT = 0;
+    if (brain) {
+      brain._stringerPitchHoldT = 0;
+      brain._stringerPaintShort = !useWellstringFullSweep;
+    }
   } else if (brain) {
     brain._stringerPitchHoldT = 0;
   }
@@ -782,6 +796,7 @@ export function applyStringerCombat(brain, G, actor, dt, move, ctx = EMPTY_CTX) 
     return null;
   }
 
+  if (brain && !wr.charging) brain._stringerPaintShort = null;
   const w = actor.weapon;
   const archetype = classifyStringerArchetype(w);
   const defaultRange = archetype === 'short' ? 15 : archetype === 'explosion' ? 23 : 25;
