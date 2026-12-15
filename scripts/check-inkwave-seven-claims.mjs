@@ -66,9 +66,9 @@ try {
       // otherwise switch only one context from GPU rasterization mid-test.
       const getContext=HTMLCanvasElement.prototype.getContext;
       HTMLCanvasElement.prototype.getContext=function(kind,opts){return getContext.call(this,kind,kind==='2d'?{...opts,willReadFrequently:true}:opts);};
-      const {createMuralTexture}=await import('/src/world/murals.js'),{createMuralTexture:original}=await import('/src/world/original-murals.js');
+      const {createMuralTexture}=await import('/src/world/murals.js'),{prepareStageData}=await import('/src/world/stages/data.js'),{createMuralTexture:original}=await import('/src/world/original-murals.js');
       const {createMuralTexture:unbranded}=await import('/src/world/unbranded-murals.js');
-      const atlas=await createMuralTexture('tidewater'),baseline=await original('tidewater'),oldBrand=await unbranded('tidewater');
+      const atlas=await createMuralTexture('shared'),baseline=await original('tidewater'),oldBrand=await unbranded('tidewater');
       const hash=(canvas,height=canvas.height)=>{const data=canvas.getContext('2d').getImageData(0,0,canvas.width,height).data;let h=2166136261;for(const byte of data)h=Math.imul(h^byte,16777619);return h>>>0;};
       const pixelDiff=(a,b,height)=>{
         const x=a.getContext('2d').getImageData(0,0,a.width,height).data,y=b.getContext('2d').getImageData(0,0,b.width,height).data;
@@ -83,10 +83,12 @@ try {
       oldBrand.dispose();
       const renderer=new THREE.WebGLRenderer({antialias:false});renderer.setSize(64,64);renderer.initTexture(atlas);check(renderer.info.memory.textures===1,'one texture');
       const sharedHash=hash(atlas.image,1024),stages=[];
-      for(const stage of ['halyard','tidewater','cargo','kelpline','range','tidewater','halyard','cargo','tidewater']){
+      for(const stage of ['halyard','tidewater','cargo','kelpline','range','shared','halyard','cargo','shared']){
+        await prepareStageData(stage);
         atlas.userData.setStage(stage);baseline.userData.setStage(stage);renderer.initTexture(atlas);
         check(renderer.info.memory.textures===1,'no retained GPU allocation '+stage);check(hash(atlas.image,1024)===sharedHash,'shared pixels survived '+stage);
         if(['halyard','cargo','range'].includes(stage)){check(atlas.image.height===2048,'stage allocation '+stage);check(pixelDiff(atlas.image,baseline.image,2048)===0,'full stage pixels '+stage);check(JSON.stringify(atlas.userData.murals)===JSON.stringify(baseline.userData.murals),'stage UV placement '+stage);}
+        else if(['tidewater','kelpline'].includes(stage)){check(atlas.image.height===1280,'compact stage allocation '+stage);check(atlas.userData.murals.length>4,'compact stage decals '+stage);}
         else {check(atlas.image.height===1024,'unused stage rows '+stage);check(atlas.userData.murals.length===4,'no fallback decals '+stage);}
         stages.push([stage,atlas.image.height,renderer.info.memory.textures]);
       }

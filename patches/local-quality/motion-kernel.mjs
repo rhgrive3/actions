@@ -108,7 +108,7 @@ function getEmptyQuatCb(q0) {
   if (cb !== undefined) return cb;
   const protoCb = proto._onChangeCallback;
   cb =
-    typeof protoCb === 'function' && /^[^{]*\{\s*\}$/.test(Function.prototype.toString.call(protoCb))
+    typeof protoCb === 'function' && /^[^{]*\{\s*\}$/.test((() => {}).toString.call(protoCb))
       ? protoCb
       : false;
   protoEmptyCb.set(proto, cb);

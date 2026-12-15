@@ -133,13 +133,16 @@ try {
       };
       const materialState = () => {
         const uniforms = new Set(), materials = new Set();
+        let fadedMaterials = 0;
         eachMaterial(actor.character.root, material => {
           materials.add(material);
+          if (String(material.customProgramCacheKey?.()).includes('iwLocalAimFade')) fadedMaterials++;
           const uniform = G.renderer.properties.get(material).uniforms?.uIwLocalAimOpacity;
           if (uniform) uniforms.add(uniform);
         });
         const values = [...uniforms].map(x => x.value);
-        return { opacity: values.length ? Math.min(...values) : null, uniformValues: values, materials: materials.size };
+        const opacity = values.length ? Math.min(...values) : (fadedMaterials === 0 && materials.size > 0 ? 1 : null);
+        return { opacity, fadedMaterials, uniformCount: uniforms.size, uniformValues: values, materials: materials.size };
       };
       const mark = (name, radius) => {
         const group = game.hud.ret.querySelector('[data-blaster="' + name + '"]');
@@ -307,7 +310,7 @@ try {
       const row = await page.evaluate(pose => window.__aimQA.pose(pose), pose);
       scenario.naturalSearch.push({ pose, ...row }); persist();
       validateReticle(row, viewport);
-      if (row.material.opacity < .75) { found = { pose, row }; if (row.material.opacity < .25) break; }
+      if (row.material.uniformCount > 0 && row.material.opacity < .75) { found = { pose, row }; if (row.material.opacity < .25) break; }
     }
     assert(found, 'Actual aim and camera collision must reproduce a visible local fade; no controlled guide fallback is permitted');
     naturalPose ||= found.pose;
@@ -358,7 +361,7 @@ try {
       assert(scenario.gtao.policy.touch, 'Touch context must use the native mobile renderer policy');
       assert.equal(scenario.gtao.policy.hasPass, false, 'Native touch policy intentionally omits GTAO');
       validateReticle(scenario.gtao.faded, viewport);
-      assert(scenario.gtao.faded.material.opacity < .75, 'Touch high quality still fades the real overlap');
+      assert(scenario.gtao.faded.material.uniformCount > 0 && scenario.gtao.faded.material.opacity < .75, 'Touch high quality still fades the real overlap');
       await shot('touch-high-fade');
       scenario.gtao.restored = await page.evaluate(() => window.__aimQA.pose({ position: [-14.6, .04, 0], yaw: 0, pitch: .3 }, 90));
       assert.equal(scenario.gtao.restored.material.opacity, 1, 'Touch high quality restores local opacity');
