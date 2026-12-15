@@ -1055,7 +1055,9 @@ test('W1/W2 Combat: maxHold deadlock escape releases stuck charge and 60+40 comb
     enemyVisible: true, aimed: false, off: 0.12, inkFrac: 0.8,
     idealYaw: 0, idealPitch: 0, wantYaw: 0.12, wantPitch: 0,
   };
-  for (let i = 0; i < 60; i++) {
+  // Lethal charges wait up to CHARGER_BODY_GATE_MAX_WAIT (0.9 s) for the aim to fit the
+  // body, then force-release 0.3 s later (1.2 s); 80 ticks covers that escape.
+  for (let i = 0; i < 80; i++) {
     applyChargerCombat(scopeBrain, {}, scopeActor, 1 / 60, makeMove(), ctxFar);
     if (!scopeActor.intent.fire) break;
   }

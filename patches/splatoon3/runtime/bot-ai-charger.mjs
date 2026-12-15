@@ -1877,13 +1877,16 @@ export function chargerShotFitsBody(brain, actor, ctx, dist) {
   const yawNow = Number.isFinite(brain?.aimYaw) ? brain.aimYaw : actor?.aimYaw;
   const pitchNow = Number.isFinite(brain?.aimPitch) ? brain.aimPitch : actor?.aimPitch;
   const idealYaw = ctx?.idealYaw, idealPitch = ctx?.idealPitch;
-  if (!Number.isFinite(yawNow) || !Number.isFinite(pitchNow) || !Number.isFinite(idealYaw) || !Number.isFinite(idealPitch)) return false;
   const tgt = typeof brain._trackedTarget === 'function' ? brain._trackedTarget() : brain.target;
   const squid = tgt?.form === 'squid';
   const hurtR = squid ? 0.675 : 0.35;
   const shotR = actor?.weapon?.catalogRecord?.parameters?.CollisionParam?.InitRadiusForPlayer;
   const hitR = hurtR + (Number.isFinite(shotR) ? shotR : 0.125);
-  const range3d = Math.max(dist, 1.0) / Math.max(0.3, Math.cos(idealPitch));
+  const range3d = Math.max(dist, 1.0) / Math.max(0.3, Math.cos(Number.isFinite(idealPitch) ? idealPitch : 0));
+  if (!Number.isFinite(yawNow) || !Number.isFinite(pitchNow) || !Number.isFinite(idealYaw) || !Number.isFinite(idealPitch)) {
+    // No live aim on the brain (stand-alone callers): judge the combined aim offset instead.
+    return Number.isFinite(ctx?.off) && ctx.off * range3d <= hitR * CHARGER_BODY_GATE_LATERAL_SCALE;
+  }
   const lateral = Math.abs(angleDiffRad(yawNow, idealYaw)) * range3d;
   const vertical = Math.abs(pitchNow - idealPitch) * range3d;
   return lateral <= hitR * CHARGER_BODY_GATE_LATERAL_SCALE && vertical <= (squid ? 0.5 : 0.7);
