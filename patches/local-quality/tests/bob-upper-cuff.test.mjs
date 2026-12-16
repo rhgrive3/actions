@@ -13,8 +13,8 @@ const bytes = ({array}) => Buffer.from(array.buffer,array.byteOffset,array.byteL
 test('Bob ventral roll fails closed and stays out of the runtime package', () => {
   assert.ok(BUILD_ONLY_PATCH_MODULES.has('patches/local-quality/'+marker));
   assert.match(qualityIdentity()[marker],/^[a-f0-9]{64}$/);
-  for (const file of [path,'src/game/character-mats.js'])
-    assert.throws(()=>adaptBobUpperCuff(file,'',replaceOnce),/Bob ventral/);
+  assert.throws(()=>adaptBobUpperCuff(path,'',replaceOnce),/Bob ventral roll/);
+  assert.throws(()=>adaptBobUpperCuff('src/game/character-mats.js','',replaceOnce),/Bob darker lower dye/);
   assert.equal(adaptBobUpperCuff('unrelated','same',replaceOnce),'same');
 });
 
@@ -220,5 +220,59 @@ test('bare Bob: the rear bevel keeps welded triangles outward at both close LODs
       checked++;
     }
     assert.ok(checked>300,lod+' checks the actual bevel and tuck surface');
+  }
+});
+
+test('bare Bob: the cheek bulb is rounded in profile and at the oblique return', async () => {
+  const {getHairStyle} = await sourceLoadedActorFixture({
+    sourceOnly:true, extraExports:"export {getHairStyle} from './src/game/character-geo.js';",
+  });
+  for (const lod of ['hero','game']) {
+    const {attributes:{position:p,color:c},index}=getHairStyle({hair:3,hat:0,brows:0},lod).geo;
+    for (const side of [-1,1]) {
+      // Intersect the projected triangle edges rather than the convex hull:
+      // the latter hides inward notches at the cheek-to-tip transition.
+      const cheek=i=>p.getX(i)*side>0 && c.getX(i)>3.47 && c.getZ(i)===2;
+      const edges=[];
+      for(let i=0;i<index.count;i+=3){
+        const a=index.getX(i), b=index.getX(i+1), d=index.getX(i+2);
+        if(cheek(a) && cheek(b) && cheek(d)) edges.push([a,b],[b,d],[d,a]);
+      }
+      assert.ok(edges.length>0, lod+' cheek mesh missing on side '+side);
+      for(const degrees of [0,65,90,112,145]){
+        const label=lod+' cheek '+side+' at '+degrees+' degrees';
+        // Cast from inside the bulb, mirroring the lateral offset on each side.
+        const yaw=degrees*Math.PI/180;
+        const project=i=>[(side*p.getX(i)-0.154)*Math.cos(yaw)-(p.getZ(i)-0.104)*Math.sin(yaw),1.138-p.getY(i)];
+        const lines=edges.map(([a,b])=>[project(a),project(b)]);
+        const rim=[];
+        // Ray-cast the actual section at ten-degree increments, not just the
+        // closing pole. A folded strip can have a perfectly centred pole.
+        for(let angle=-100;angle<=100;angle+=10){
+          const dx=Math.sin(angle*Math.PI/180),dy=Math.cos(angle*Math.PI/180);
+          let r=0;
+          for(const [[x,y],[X,Y]] of lines){
+            const vx=X-x,vy=Y-y,den=dx*vy-dy*vx;
+            if(Math.abs(den)<1e-12) continue;
+            const t=(dy*x-dx*y)/den;
+            if(t>=0 && t<=1) r=Math.max(r,(x*vy-y*vx)/den);
+          }
+          assert.ok(r>0 && Number.isFinite(r), label+' missing rim at '+angle);
+          rim.push([r*dx,r*dy]);
+        }
+        const turns=[];
+        for(let k=1;k+1<rim.length;k++){
+          const [[a,b],[x,y],[c,d]]=rim.slice(k-1,k+2);
+          turns.push(Math.atan2((y-b)*(c-x)-(x-a)*(d-y),(x-a)*(c-x)+(y-b)*(d-y))*180/Math.PI);
+        }
+        // A nearly straight edge can briefly turn back by a few degrees at
+        // the shoulder; large reversals or a sharp corner indicate a fold.
+        // The projected front and rear are narrower than the side profile.
+        const profile=degrees>=65 && degrees<=112;
+        const min=Math.min(...turns), max=Math.max(...turns);
+        assert.ok(min>=-6 && max<=(profile?25:35), label+' rim turns '+min+'..'+max);
+        assert.ok(rim[10][1]>0.050 && rim[10][1]<0.062, label+' tip depth '+rim[10][1]);
+      }
+    }
   }
 });
