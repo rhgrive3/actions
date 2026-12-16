@@ -610,7 +610,6 @@ export class ClamsRule {
   }
 
   _counterPower(team, position, frame = null) {
-    if (this.totalClams() >= FIELD_CAP) return null;
     const duplicate = this.state.clams.some(clam => clam.counterPower && clam.team === team && clam.persistent);
     if (duplicate) return null;
     const pos = vec(position);
@@ -887,10 +886,12 @@ export class ClamsRule {
     }
     if (overtime.mode !== 'comeback') return;
     const losingBasket = this.state.baskets[overtime.losingTeam];
+    const winningBasket = this.state.baskets[overtime.winningTeam];
+    const waitingForCounter = !!(losingBasket.tucked || winningBasket?.barrierOpen);
     if (losingBasket.barrierOpen) {
       overtime.waitingForOpen = false;
       overtime.opportunityTimer = null;
-    } else if (overtime.opportunityTimer != null) {
+    } else if (overtime.opportunityTimer != null && !waitingForCounter) {
       overtime.opportunityTimer = Math.max(0, overtime.opportunityTimer - dt);
       if (overtime.opportunityTimer <= EPS) {
         this._finish(overtime.winningTeam, 'clam-overtime-open-window-expired');
@@ -899,7 +900,7 @@ export class ClamsRule {
     }
     const hasPower = this._hasPower(overtime.losingTeam);
     if (hasPower) overtime.requiresPowerOpportunity = true;
-    if (overtime.waitingForOpen && overtime.requiresPowerOpportunity && !hasPower && !losingBasket.pendingBreak) {
+    if (overtime.waitingForOpen && overtime.requiresPowerOpportunity && !hasPower && !losingBasket.pendingBreak && !waitingForCounter) {
       this._finish(overtime.winningTeam, 'clam-overtime-power-clams-lost');
     }
   }

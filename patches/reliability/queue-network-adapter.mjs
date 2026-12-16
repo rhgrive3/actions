@@ -231,7 +231,7 @@ export function adaptQueueNetwork(rel, code) {
   }
   if (rel === 'src/net/netmatch.js') {
     code = once(code, '  _sendNow(d) { this.s.tr?.broadcast(d); }',
-      "  _sendNow(d) {\n    if (this._disposed || ('match' in this.s && this.s.match !== this)) return false;\n    if (d?.k === 'res' || d?.k === 'end') return sendCriticalControl(this.s, d.k === 'res' ? 'RESULT' : 'END', () => this.s.tr?.broadcast(d), G);\n    return this.s.tr?.broadcast(d);\n  }", rel);
+      "  _sendNow(d) {\n    if (this._disposed || ('match' in this.s && this.s.match !== this)) return false;\n    if (d?.k === 'res' || d?.k === 'end' || d?.k === 'nc' || d?.k === 'ncend') {\n      const kind = d.k === 'res' ? 'RESULT' : d.k === 'end' ? 'END' : d.k === 'nc' ? 'NO_CONTEST' : 'NO_CONTEST_END';\n      return sendCriticalControl(this.s, kind, () => this.s.tr?.broadcast(d), G);\n    }\n    return this.s.tr?.broadcast(d);\n  }", rel);
     code = once(code, "    this._sendNow({ k: 'res', cov:", "    return this._sendNow({ k: 'res', cov:", rel);
     code = once(code, "  sendEnd() { if (this.isHost) this._sendNow({ k: 'end' }); }",
       "  sendEnd() { return this.isHost ? this._sendNow({ k: 'end' }) : false; }", rel);

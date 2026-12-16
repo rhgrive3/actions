@@ -1,7 +1,7 @@
 import { MIST_RESISTANCE_CURVE } from './toxic-mist.mjs';
 import { weightSpeedCurve } from './weapon-weight.mjs';
 import { installThermalTracking } from './private-tracking.mjs';
-import { installHaunt } from './haunt.mjs';
+import { installHaunt, hauntBasicPenalty } from './haunt.mjs';
 import { installDryInk } from './dry-ink.mjs';
 import { CLOTHING_ABILITIES, SPLATFEST_TEE, clothingAbilityAllowed, deathGearPenalty } from './clothing-gear.mjs';
 import { drinkGearPoints } from './support-cooler.mjs';
@@ -386,7 +386,8 @@ export function installGear(api, tuning) {
   Actor.prototype.splat = function (...args) {
     const before = this.special, alive = this.alive;
     const [attacker, cause = 'weapon'] = args;
-    const penalty = deathGearPenalty(this, attacker, cause, tuning, conditionalPoints(this, abilityPoints(this.s3?.loadout), G.match, tuning.conditionalGear), gearCurve);
+    const hauntActive = !!hauntBasicPenalty(this, attacker, cause);
+    const penalty = deathGearPenalty(this, attacker, cause, tuning, conditionalPoints(this, abilityPoints(this.s3?.loadout), G.match, tuning.conditionalGear), gearCurve, { haunt: hauntActive });
     const enemyDeath = attacker && attacker !== this && attacker.team !== this.team &&
       !['water', 'fall', 'out', 'bounds', 'void'].includes(cause);
     // Rainmaker carrier timeout is a distinct objective death. It advances
@@ -395,14 +396,14 @@ export function installGear(api, tuning) {
     const result = splat.apply(this, args);
     if (alive && !this.alive) {
       clearDropRollerLife(this); equip(this, true);
-      this.special = before * Math.max(0, (penalty.incoming || penalty.cooler ? penalty.saver : this.s3?.modifiers?.specialSaver ?? 0.5) - penalty.loss);
+      this.special = before * Math.max(0, (penalty.incoming || penalty.haunt || penalty.cooler ? penalty.saver : this.s3?.modifiers?.specialSaver ?? 0.5) - penalty.loss);
       const history = this.s3.quickRespawnHistory;
       if (quickRespawnDeath) {
         // A Tacticooler drink supplies 57AP Quick Respawn on any enemy splat,
         // independently of the ordinary zero-splat eligibility condition.
-        // RP still adds its extra frames, but cannot negate the drink (#835).
+        // RP/Haunt still adds its extra frames, but cannot negate the drink (#835).
         if (penalty.cooler || (history.seenEnemyDeath && history.splats === 0))
-          this.respawnTimer = Math.max(0, this.respawnTimer - (penalty.incoming || penalty.cooler ? penalty.quickReduction : this.s3.modifiers.quickRespawnReduction));
+          this.respawnTimer = Math.max(0, this.respawnTimer - (penalty.incoming || penalty.haunt || penalty.cooler ? penalty.quickReduction : this.s3.modifiers.quickRespawnReduction));
         history.seenEnemyDeath = true; history.splats = 0;
         this.s3.splatsThisLife = 0;
       }

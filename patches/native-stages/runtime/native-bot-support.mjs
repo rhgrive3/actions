@@ -108,7 +108,7 @@ export function nativeSourceFootSupported(G,actor,node){
 /** Slow and plant through ordinary humanoid input before a source jump or
  * corner. The Actor retains its acceleration, braking and heading physics. */
 export function nativeSourceTravelInput(brain,G){
- const a=brain.a;if(!G.level?.native||brain.target||a.climbing)return;
+ const a=brain.a;if(!G.level?.native||brain.target||a.climbing||a.specialActive)return;
  let n=G.nav?.nodes[brain.path?.[brain.pi]];if(!n)return;
  // Consume an open-floor waypoint the bot already ran past (see
  // nativeOpenFloorPassed); the follower steers at the next one from the next tick.

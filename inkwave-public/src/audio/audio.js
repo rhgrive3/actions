@@ -102,11 +102,13 @@ export class AudioEngine {
   init() {
     if (this.ctx) { this.resume(); return this; }
     let ctx = this.opts.context;
+    const ownedCtx = !ctx;
     if (!ctx) {
       const AC = typeof window !== 'undefined' && (window.AudioContext || window.webkitAudioContext);
       if (!AC) return this;
       try { ctx = new AC({ latencyHint: 'interactive' }); } catch (e) { try { ctx = new AC(); } catch (e2) { return this; } }
     }
+    try {
     this.ctx = ctx;
     this.offline = typeof OfflineAudioContext !== 'undefined' && ctx instanceof OfflineAudioContext;
     const g = (v) => { const n = ctx.createGain(); n.gain.value = v; return n; };
@@ -126,6 +128,7 @@ export class AudioEngine {
     // master dynamics: gentle glue then a safety limiter
     // sub-sonic / DC safety high-pass on everything
     const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 25; hp.Q.value = 0.707;
+    this._initHp = hp;
     this.master.connect(hp);
     if (this.opts.raw) hp.connect(ctx.destination);
     else {
@@ -140,6 +143,20 @@ export class AudioEngine {
     if (this.opts.music !== false && this.music) this.music._init(ctx, this.musicBus, { offline: this.offline });
     if (!this.offline) { this._installUnlock(); this._warm(); this.resume(); }
     return this;
+    } catch (e) {
+      for (const node of [this.master, this.sfxBus, this.musicBus, this.duckG, this.sfxIn, this.revSend, this.conv, this.revRet, this._initHp, this._hp, this.glue, this.limiter, this.outputSafety]) {
+        try { node?.disconnect?.(); } catch {}
+      }
+      if (this.conv) { try { this.conv.buffer = null; } catch {} }
+      this.master = this.sfxBus = this.musicBus = this.duckG = this.sfxIn = this.revSend = this.conv = this.revRet = this._initHp = this._hp = this.glue = this.limiter = this.outputSafety = null;
+      this.ctx = null;
+      this.ready = false;
+      this.offline = false;
+      if (ownedCtx && ctx && typeof ctx.close === 'function') {
+        try { Promise.resolve(ctx.close()).catch(() => {}); } catch {}
+      }
+      return this;
+    }
   }
 
   resume() {
@@ -353,6 +370,7 @@ export class AudioEngine {
         stopped = true;
         eng.loops.delete(h);
         if (v.dead) return;
+        if (!eng.offline && typeof eng.ctx?.state === 'string' && eng.ctx.state !== 'running') { v.dispose(); return; }
         const now = eng.ctx.currentTime, f = Math.max(0.01, +fade || 0.01);
         fadeG.cancelScheduledValues(now); fadeG.setValueAtTime(fadeNow(now), now); fadeG.linearRampToValueAtTime(0, now + f);
         v.kill(now + f + 0.02);

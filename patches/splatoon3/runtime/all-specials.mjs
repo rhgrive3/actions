@@ -2268,6 +2268,11 @@ function activeStep(rt,actor,dt) {
   if(state.id==='crabTank'){
     const rolling=!!actor.intent.squid;
     state.armor=true;s.armor=false;s.armorHP=state.armorHP;
+    if(state.armorHP<=0){
+      crabBall(rt,actor,state,false);
+      endSpecial(rt,actor,'armorBreak');
+      return;
+    }
     if(state.phase==='finish'){
       crabBall(rt,actor,state,false);moveActor(rt,actor,dt,state,{speed:0,squid:false,jump:false});
       if(elapsed>=state.finishUntil)endSpecial(rt,actor,'duration');return;
@@ -2734,9 +2739,13 @@ function installRuntime(api) {
       state.armorHP=Math.max(0,shield-absorbed);
       if(this.specialActive)this.specialActive.armorHP=state.armorHP;
       api.emit?.('actor:armorhit',{actor:this,absorbed,broken:state.armorHP<=0,kind:state.id});
-      if(scale<=0)return false;
-      if(left<=0)return false;
-      return damage.call(this,left,attacker,source);
+      let damaged=false;
+      if(scale>0&&left>0)damaged=damage.call(this,left,attacker,source);
+      if(state.id==='crabTank'&&state.armorHP<=0&&actorStates.get(this)===state){
+        crabBall(rt,this,state,false);
+        endSpecial(rt,this,'armorBreak');
+      }
+      return damaged;
     }
     return damage.call(this,amount,attacker,source);
   };

@@ -693,7 +693,7 @@ export class Actor {
   }
 
   // ------------------------------------------------------------------ super jump
-  canSuperJump() { return this.alive && !this.superJumpState && !this.specialActive && G.match?.playing(); }
+  canSuperJump() { if (this.s3?.squidSpawn) return false; return this.alive && !this.superJumpState && !this.specialActive && G.match?.playing(); }
 
   // Launch toward an ally (or a fixed point). Charge in place as a glowing squid, then arc through the sky.
   superJump(target) {
@@ -815,7 +815,22 @@ export class Actor {
       this.vel.y = -34;
     }
     const py = this.pos.y;
-    this.pos.addScaledVector(this.vel, dt);
+    const drop = s.phase === 'fall' ? Math.max(0, -this.vel.y * dt) : 0;
+    if (drop > 0.2 && G.physics?.groundProbe && this.ground) {
+      const steps = Math.min(12, Math.ceil(drop / 0.2)), subDt = dt / steps;
+      for (let i = 0; i < steps; i++) {
+        const stepY = this.pos.y;
+        this.pos.addScaledVector(this.vel, subDt);
+        G.physics.groundProbe(this.pos.x, this.pos.y, this.pos.z, Math.max(0, stepY - this.pos.y) + 0.02, 0.02, PLAYER.footRadius, this.ground, false);
+        this._railFeet(this.ground, this.pos.y - 0.02, stepY + 0.02);
+        if (this.ground.hit && this.ground.y >= this.pos.y - 0.02 && this.ground.y <= stepY + 0.02) {
+          this.pos.y = this.ground.y;
+          break;
+        }
+      }
+    } else {
+      this.pos.addScaledVector(this.vel, dt);
+    }
     this.grounded = false;
     this._resolve(false, py, false);
     if (s.phase === 'fall' && (this.grounded || s.t > 1.2)) {
