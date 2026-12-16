@@ -1022,6 +1022,28 @@ function hasOwnInkRunout(brain, G, actor, move, firstStep, samples) {
   return true;
 }
 
+// Generic bots.js passes that run after this AI on the same tick (the
+// out-of-range auto-squid and the damage hop) must not break a committed
+// swing: a squid press during the jump-vertical take-off swallows the flick,
+// and a hop on the press frame, inside the buffered press or the provisional
+// grounded window or the post-swing delay turns a horizontal swing vertical
+// (Carbon, Dynamo, Flingza, Big Swing all admit an airborne press as a
+// vertical swing). Each stamp holds only for the brain tick it was written
+// on (brain.t). Named for the future LOCK_NO_AUTO_SQUID / LOCK_NO_HIT_HOP
+// entries of a shared lock set.
+function stampRollerCombatLocks(brain, actor, wr) {
+  const it = actor.intent, phase = brain._rollerCombatState?.phase;
+  const swinging = isRollerSwinging(wr);
+  const flick = phase === 'jump_vert' || phase === 'commit_flick';
+  const pressed = !!it.fire && !actor._prevIntent?.fire;
+  const buffered = (wr.catalogState?.swingBuffer || 0) > 0 || (wr.s3RollerFlickBuffer || 0) > 0;
+  // The post-swing delay is part of the swing cycle: a hop there leaves the
+  // next press airborne, which the runner admits as a vertical swing.
+  const recovering = (Number.isFinite(wr.cooldown) ? wr.cooldown : 0) > EPS;
+  brain._rollerLockNoAutoSquidT = swinging || flick ? brain.t : NaN;
+  brain._rollerLockNoHitHopT = swinging || phase === 'commit_flick' || pressed || buffered || recovering ? brain.t : NaN;
+}
+
 /**
  * Applies authentic Splatoon 3 Roller combat AI:
  * - Preserves Round 1 emergeDelay protection (commit_flick holds fire through emergeDelay without squid chatter).
@@ -1034,6 +1056,12 @@ function hasOwnInkRunout(brain, G, actor, move, firstStep, samples) {
  * - Uses lightweight O(1) phase modulation for human-like strafe/spacing rhythm while preserving full aimError.
  */
 export function applyRollerCombat(brain, G, actor, dt, move, ctx = {}) {
+  const res = rollerCombatStep(brain, G, actor, dt, move, ctx);
+  if (brain && actor?.intent && actor.weaponRunner) stampRollerCombatLocks(brain, actor, actor.weaponRunner);
+  return res;
+}
+
+function rollerCombatStep(brain, G, actor, dt, move, ctx) {
   const it = actor?.intent;
   const wr = actor?.weaponRunner;
   if (!brain || !it || !wr) return null;

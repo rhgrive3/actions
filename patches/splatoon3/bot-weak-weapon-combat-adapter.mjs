@@ -43,10 +43,12 @@ export function adaptBotWeakWeaponCombat(rel, code, replaceOnce) {
 
   // Tri's air draw penalty makes random damage-hop during a committed draw
   // expensive. Preserve deliberate vertical shots and obstacle jumps.
+  // A Roller's swing press / windup likewise yields: a hop there turns the
+  // horizontal swing vertical (bot-ai-roller.mjs stamps the tick).
   code = replaceOnce(code,
     "a.grounded && family !== 'charger' && Math.random() < 0.3",
-    "a.grounded && family !== 'charger' && !(w.id === 's3-stringer-normal' && enemyVisible && (a.weaponRunner.charging || it.fire) && !it.sub && !it.special) && Math.random() < 0.3",
-    'tri-stringer suppress interrupted charge hit-hop');
+    "a.grounded && family !== 'charger' && this._rollerLockNoHitHopT !== this.t && !(w.id === 's3-stringer-normal' && enemyVisible && (a.weaponRunner.charging || it.fire) && !it.sub && !it.special) && Math.random() < 0.3",
+    'tri-stringer and roller swing suppress hit-hop');
 
   // Wire weak-weapon combat hook right after the fight-mode fire & cover-bomb block
   code = replaceOnce(
