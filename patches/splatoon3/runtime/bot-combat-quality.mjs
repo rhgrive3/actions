@@ -172,3 +172,151 @@ export function botCoverBomb(brain, actor, dist, ink, cost, dt, random = Math.ra
   brain.bombCd = 5 + random() * 5;
   return BOT_COMBAT.coverBombLift;
 }
+
+// ---------------------------------------------------------------------------
+// Utility subs. botCanRandomAttackSub keeps deployables and markers out of
+// the random "throw at a body 5-14 m away" decision: a Splash Wall, Beakon or
+// Ink Mine thrown that way is wasted, and Angle Shooter / Point Sensor are
+// markers, not attacks. Each sub instead gets one small, low-frequency rule
+// here. Every rule reads only what the Bot legitimately knows: its own pose,
+// ink, recent damage and placed objects; a target in clear sight on the latest
+// perception tick (seeTimer > 1); its remembered last-seen spot (the tracked
+// distance while hidden); and the map's own spawn pads. The press goes through
+// botTryQuickSub, so the bomb cooldown (bombCd, booked only on the paid
+// release), the main-action locks and the world admission gates all apply.
+// Point Sensor at a target that just broke sight stays with botCoverBomb.
+// INKWAVE calibration, not a retail measurement.
+const pair = (base, span) => Object.freeze({ base, span });
+export const BOT_UTILITY = Object.freeze({
+  retryAfterAttempt: 1.5,   // seconds before another utility press is tried
+  kidHold: .3,              // a release in squid form cancels the throw
+  splashWall: Object.freeze({ min: 5, max: 16, recentDamage: 1.5, chance: .5, inkMargin: 15, delay: pair(8, 6) }),
+  angleShooter: Object.freeze({ min: 4, max: 22, chance: .35, inkMargin: 20, delay: pair(6, 5) }),
+  pointSensor: Object.freeze({ min: 11, max: 24, rangeShare: .9, chance: .4, inkMargin: 20, delay: pair(7, 6) }),
+  beakon: Object.freeze({ spacing: 14, padClear: 15, maxOwned: 3, chance: .15, inkMargin: 20, delay: pair(12, 8) }),
+  inkMine: Object.freeze({ spacing: 6, maxOwned: 2, retreatChance: .8, ambushChance: .3, ambushMin: 4, ambushMax: 14,
+    ambushLost: 2, inkMargin: 15, delay: pair(6, 6) }),
+  // Fizzy Bomb: S3 adds a pop at 40F and 40F+80F of held R (all-subs.mjs).
+  fizzyTwoPop: 41 / 60, fizzyThreePop: 121 / 60, fizzySlack: .25,
+  fizzyThreatDamage: 1, fizzyCalmDamage: 3, fizzyThreatDistance: 7,
+});
+const UTILITY_SUBS = new Set(['splashWall', 'angleShooter', 'pointSensor', 'beakon', 'inkMine']);
+const PLACED_AT_FEET = new Set(['beakon', 'inkMine']);
+const clearSight = brain => !!brain?.target && (brain.seeTimer ?? 0) > 1 + 1e-9;
+const wrapAngle = d => Math.atan2(Math.sin(d), Math.cos(d));
+function ownSubObjects(world, actor, id, near, radius) {
+  const list = world?.projectiles?._s3SubObjects;
+  let count = 0, close = false;
+  if (Array.isArray(list)) for (const o of list) {
+    if (!o || o.dead || o.owner !== actor || o.subId !== id) continue;
+    count++;
+    if (near && finite3(o.pos) && Math.hypot(o.pos.x - near.x, o.pos.z - near.z) < radius) close = true;
+  }
+  return { count, close };
+}
+function utilityWanted(brain, world, actor, id, dt, dist, range, idealYaw, idealPitch, random) {
+  const seen = clearSight(brain), fight = brain.mode === 'fight';
+  const off = Math.hypot(wrapAngle((brain.aimYaw ?? 0) - idealYaw), (brain.aimPitch ?? 0) - idealPitch);
+  const aimed = Number.isFinite(off) && dist > 0 && off < Math.max(.05, Math.atan2(.55, dist)) * 1.5;
+  if (id === 'splashWall') {
+    const r = BOT_UTILITY.splashWall;
+    // Trading at mid range: the wall lands along the aim, between the two.
+    if (!fight || !seen || !aimed || !(dist >= r.min && dist <= r.max)) return null;
+    if (!(actor.lastDamage < r.recentDamage) && !brain._firing) return null;
+    if (ownSubObjects(world, actor, id).count > 0) return null;
+    return random() < r.chance * dt ? r : null;
+  }
+  if (id === 'angleShooter' || id === 'pointSensor') {
+    const r = BOT_UTILITY[id];
+    const min = id === 'pointSensor' ? Math.max(r.min, (range || 0) * r.rangeShare) : r.min;
+    if (!fight || !seen || !aimed || !(dist >= min && dist <= r.max)) return null;
+    return random() < r.chance * dt ? r : null;
+  }
+  if (id === 'beakon') {
+    const r = BOT_UTILITY.beakon;
+    // Own turf with nobody around: a forward jump point for the team.
+    if (brain.mode !== 'paint' || brain.target || brain.hasLastSeen || actor.groundTeam !== 1) return null;
+    const pad = world?.level?.spawnPads?.[actor.team];
+    if (finite3(pad) && Math.hypot(pad.x - actor.pos.x, pad.z - actor.pos.z) < r.padClear) return null;
+    const own = ownSubObjects(world, actor, id, actor.pos, r.spacing);
+    if (own.close || own.count >= r.maxOwned) return null;
+    return random() < r.chance * dt ? r : null;
+  }
+  if (id === 'inkMine') {
+    const r = BOT_UTILITY.inkMine;
+    const own = ownSubObjects(world, actor, id, actor.pos, r.spacing);
+    if (own.close || own.count >= r.maxOwned) return null;
+    // Retreating from a threat, or covering the corner a target just left by.
+    if (brain.mode === 'retreat' && brain.target) return random() < r.retreatChance * dt ? r : null;
+    if (!fight || seen || !brain.hasLastSeen || !(brain.lostTimer > 0 && brain.lostTimer < r.ambushLost)) return null;
+    if (!(dist >= r.ambushMin && dist <= r.ambushMax)) return null;
+    return random() < r.ambushChance * dt ? r : null;
+  }
+  return null;
+}
+
+/**
+ * Utility sub decision, once per turf update after the mode branches.
+ * Returns the requested sub id, or '' when nothing was pressed.
+ */
+export function botUtilitySub(brain, world, actor, dt, dist, range, idealYaw, idealPitch, subCost, random = Math.random) {
+  if (!brain || !actor?.intent) return '';
+  const step = Number.isFinite(dt) && dt > 0 ? dt : 0;
+  const it = actor.intent, wr = actor.weaponRunner;
+  if (brain._utilKidT > 0) {
+    brain._utilKidT = Math.max(0, brain._utilKidT - step);
+    if (brain._bombAim || brain._releaseBomb || wr?.aimingSub || wr?.s3SubReady) it.squid = false;
+  }
+  brain._utilSubCd = Math.max(0, (brain._utilSubCd || 0) - step);
+  const id = actor.weapon?.sub;
+  if (!UTILITY_SUBS.has(id) || !(step > 0) || brain._utilSubCd > 0 || brain.bombCd > 0 || brain._footPaint) return '';
+  if (actor.alive === false || !actor.grounded || !finite3(actor.pos)) return '';
+  const rule = utilityWanted(brain, world, actor, id, step, Number.isFinite(dist) ? dist : 0,
+    range, Number.isFinite(idealYaw) ? idealYaw : 0, Number.isFinite(idealPitch) ? idealPitch : 0, random);
+  if (!rule) return '';
+  if (!Number.isFinite(actor.ink) || !Number.isFinite(subCost) || !(actor.ink > subCost + rule.inkMargin)) return '';
+  brain._utilSubCd = BOT_UTILITY.retryAfterAttempt;
+  // Placed subs stand up out of a swim; thrown ones wait for the next chance.
+  const squid = it.squid;
+  if (squid && PLACED_AT_FEET.has(id)) it.squid = false;
+  if (!botTryQuickSub(brain, world, rule.delay.base + random() * rule.delay.span)) { it.squid = squid; return ''; }
+  brain._utilKidT = BOT_UTILITY.kidHold;
+  return id;
+}
+
+/** Danger that makes a Fizzy Bomb go out at once instead of being shaken. */
+export function botFizzyThreat(brain, actor) {
+  if (Number.isFinite(actor?.lastDamage) && actor.lastDamage < BOT_UTILITY.fizzyThreatDamage) return true;
+  if (!clearSight(brain) || !brain.hasLastSeen || !finite3(brain.lastSeenPos) || !finite3(actor?.pos)) return false;
+  return Math.hypot(brain.lastSeenPos.x - actor.pos.x, brain.lastSeenPos.z - actor.pos.z) < BOT_UTILITY.fizzyThreatDistance;
+}
+/** Held-R seconds for this Fizzy throw: 0 (tap), two pops, or three when calm and unseen. */
+export function botFizzyHoldGoal(brain, actor) {
+  if (actor?.weapon?.sub !== 'fizzy' || botFizzyThreat(brain, actor)) return 0;
+  const calm = !clearSight(brain) && !(actor.lastDamage < BOT_UTILITY.fizzyCalmDamage);
+  return calm ? BOT_UTILITY.fizzyThreePop : BOT_UTILITY.fizzyTwoPop;
+}
+/**
+ * Called by _tail on the frames after a sub press. True keeps R held (Fizzy
+ * charge); false lets the ordinary one-frame release go out. The hold ends at
+ * the goal, on any threat, or when the runner is no longer aiming the sub.
+ */
+export function botSubHoldStep(brain, actor, dt) {
+  if (!brain || !actor) return false;
+  const wr = actor.weaponRunner;
+  if (!(brain._subHoldGoal > 0)) {
+    const goal = wr?.aimingSub ? botFizzyHoldGoal(brain, actor) : 0;
+    if (!(goal > 0)) return false;
+    brain._subHoldGoal = goal; brain._subHoldT = 0;
+  }
+  brain._subHoldT += Number.isFinite(dt) && dt > 0 ? dt : 0;
+  const held = Number.isFinite(wr?.s3SubHold) ? wr.s3SubHold : brain._subHoldT;
+  if (actor.alive === false || actor.superJumpState || actor.intent?.special || !wr?.aimingSub ||
+      actor.weapon?.sub !== 'fizzy' || held + 1e-9 >= brain._subHoldGoal ||
+      brain._subHoldT >= brain._subHoldGoal + BOT_UTILITY.fizzySlack || botFizzyThreat(brain, actor)) {
+    brain._subHoldGoal = 0; brain._subHoldT = 0;
+    return false;
+  }
+  if (actor.intent) actor.intent.squid = false;
+  return true;
+}
