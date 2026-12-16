@@ -93,6 +93,8 @@ export function botCanRandomAttackSub(actor) {
     && !actor.intent?.special && !actor.intent?.sub && !actor._prevIntent?.sub
     && !wr?.charging && !wr?.rolling && !wr?.streaming && !wr?.aimingSub
     && !wr?.dodge && !(wr?.lockT > 0)
+    // Catalogue Dualies keep the roll/turret in catalogState, not dodge/lockT.
+    && !wr?.catalogState?.roll && !(wr?.catalogState?.turret > 0)
     && !wr?.catalogState?.pending && !wr?.catalogState?.canopyOpen;
 }
 export function botFrameChance(p60, dt) {
