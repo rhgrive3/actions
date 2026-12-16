@@ -328,16 +328,15 @@ function getSlosherState(brain, actor) {
   }
   const life = typeof actor?.netLife === 'number' && Number.isFinite(actor.netLife) ? actor.netLife : null;
   if (life !== null) {
-    // m6-leak: #2092 life-reset was written for the target explosher only.
-    // Non-target sloshers (e.g. s3-slosher-double) must keep the pre-#2092
-    // behaviour where combat latch/edge state persists across lives.
-    if (st.life !== null && st.life !== life && resolveSlosherArchetype(actor?.weapon)?.key === 'explosher') {
-      // m6-r3fix (P4 R3 m3 L1): clear ALL explosher temporary state on life
-      // change, matching sibling adapters. The brain-attached turf state is
-      // reset here too because getSlosherState is the life-change detector
-      // reached from both the combat and turf entries. Non-target sloshers
-      // never enter this block, so their A behaviour is unchanged.
-      st.disengageT = 0;
+    if (st.life !== null && st.life !== life) {
+      // Clear per-life combat/turf state on life change for EVERY slosher.
+      // m6-leak originally scoped this to the #2092 target (explosher), but
+      // combatJumpCd / secondWaveT / prevCombatCd only decay while combat
+      // runs, so a non-explosher that evade-hopped just before dying kept up
+      // to evadeJumpCd (1.1-1.75 s) of hop lockout (and Dread Wringer its
+      // 2nd-wave squid block) into its next life. getSlosherState is the
+      // life-change detector reached from both the combat and turf entries,
+      // so the brain-attached turf state is reset here too.
       st.combatRefillLatch = false;
       st.prevCombatCd = 0;
       st.coverShots = 0;
@@ -347,6 +346,9 @@ function getSlosherState(brain, actor) {
       brain._slosherPrevCd = 0;
       brain._slosherSectorIdx = 0;
       brain._slosherRefillLatch = false;
+      // Explosher-only state (the emergency disengage latch is only ever set
+      // by the explosher branch) stays explosher-only.
+      if (resolveSlosherArchetype(actor?.weapon)?.key === 'explosher') st.disengageT = 0;
     }
     st.life = life;
   }
