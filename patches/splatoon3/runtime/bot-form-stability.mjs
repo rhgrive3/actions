@@ -50,6 +50,8 @@ export function stabilizeBotForm(actor, dt, traversal = false, G = null) {
   if (coverCancel) actor._s3BotCoverCancel = null;
   const tacticalBypass = !!actor?._s3BotFormIntentBypass;
   if (actor && '_s3BotFormIntentBypass' in actor) actor._s3BotFormIntentBypass = false;
+  const chargeCancel = !!actor?._s3BotChargeCancel;
+  if (actor && '_s3BotChargeCancel' in actor) actor._s3BotChargeCancel = false;
   if (!it) return;
   const match = (G || actor?.world)?.match;
   if (match && typeof match.playing === 'function' && !match.playing()) {
@@ -79,8 +81,11 @@ export function stabilizeBotForm(actor, dt, traversal = false, G = null) {
   }
   if (want === s.squid) return;
   const action = !want && (it.fire || it.sub || it.special || it.throw);
-  // Entering swim to cancel a held charge (Zipcaster target loss) must stay immediate.
-  const cancelCharge = want && !it.fire && actor.specialActive?.id === 'zipcaster' && !!actor.weaponRunner?.charging;
+  // Entering swim to cancel a held charge (Zipcaster target loss or explicit cover wall-clip/HIDE/retreat cancel) must stay immediate.
+  const cancelCharge = want && !it.fire && (
+    (actor.specialActive?.id === 'zipcaster' && !!actor.weaponRunner?.charging) ||
+    (chargeCancel && (!!actor.weaponRunner?.charging || !!actor.weaponRunner?.streaming || (actor.weaponRunner?.catalogState?.rounds > 0 && actor.weaponRunner?.catalogState?.pressed === true)) && !(actor.grounded && actor.ground?.grate))
+  );
   if (action || cancelCharge || s.t >= BOT_FORM_HOLD ||
       (s.t >= BOT_FORM_BYPASS_COOLDOWN && (tacticalBypass || (want && safeOwnInkEntry(actor, it))))) {
     s.squid = want; s.t = 0; return;

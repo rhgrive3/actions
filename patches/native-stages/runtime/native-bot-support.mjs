@@ -77,7 +77,7 @@ export function nativeSourceWaypointReached(G,actor,node){
  * instead of steering back to touch it. Narrow supports, jump/climb/drop
  * edges, the route end and fights keep the ordinary arrival rule. */
 export function nativeOpenFloorPassed(G,actor,node,brain=actor.bot){
- if(!G.level?.native||!actor.grounded||!brain||brain.target)return false;
+ if(!G.level?.native||!actor?.alive||!actor.grounded||!brain||brain.target||actor.specialActive||actor.superJumpState||actor.s3?.squidSpawn||brain._nativeTowerBoarding)return false;
  const N=G.nav,path=brain.path,pi=brain.pi;
  if(!N||!path||N.nodes[path[pi]]!==node)return false;
  const next=N.nodes[path[pi+1]];
@@ -108,7 +108,7 @@ export function nativeSourceFootSupported(G,actor,node){
 /** Slow and plant through ordinary humanoid input before a source jump or
  * corner. The Actor retains its acceleration, braking and heading physics. */
 export function nativeSourceTravelInput(brain,G){
- const a=brain.a;if(!G.level?.native||brain.target||a.climbing)return;
+ const a=brain.a;if(!G.level?.native||!a?.alive||brain.target||a.climbing||a.specialActive||a.superJumpState||a.s3?.squidSpawn||brain._nativeTowerBoarding)return;
  let n=G.nav?.nodes[brain.path?.[brain.pi]];if(!n)return;
  // Consume an open-floor waypoint the bot already ran past (see
  // nativeOpenFloorPassed); the follower steers at the next one from the next tick.

@@ -319,9 +319,16 @@ function computeSignature(engine, state, team, allies, enemyAliveCount, frame, G
   const overtime = engine.overtime ? 1 : 0;
   const controllingTeam = state?.controllingTeam ?? -1;
   let zoneOwnerMask = 0;
+  let zoneThreatMask = 0;
   if (engine.mode === 'zones' && Array.isArray(state?.zones)) {
+    const zCov = Array.isArray(frame?.zoneCoverage) ? frame.zoneCoverage : null;
     for (let i = 0; i < state.zones.length; i++) {
       zoneOwnerMask |= (((state.zones[i]?.team ?? -1) + 1) & 3) << (i * 2);
+      const c = zCov?.[i];
+      if (state.zones[i]?.team === team && Array.isArray(c)) {
+        const own = finite(c[team], 0), enm = finite(c[1 - team], 0);
+        if (own + enm > 0 && (enm >= 0.15 || own < 0.65)) zoneThreatMask |= (1 << i);
+      }
     }
   }
   const riders0 = state?.riders?.[0] ?? 0;
@@ -390,7 +397,7 @@ function computeSignature(engine, state, team, allies, enemyAliveCount, frame, G
   const ownBasketThreat = ownBasketObj ? ((!!ownBasketObj.barrierOpen || !!ownBasketObj.pendingBreak) && !ownBasketTucked) : false;
   const crisis = (enemyCountVal <= 25 || (engine.mode === 'clams' && (ownBasketThreat || enemyPowerThreat === 1))) ? 1 : 0;
   return {
-    key: `${allyIds}|${enemyAliveCount}|${overtime}|${controllingTeam}|${zoneOwnerMask}|${riders0}|${riders1}|${checkpointIndex}|${carrier}|${barrierActive}|${barrierDanger}|${barrierRespawning}|${pendingBreakMask}|${tuckedMask}|${checkpointInProgress}|${basketsOpenMask}|${teamPowerCount}|${smallClamMask}|${openSmallMask}|${enemyPowerThreat}|${crisis}`,
+    key: `${allyIds}|${enemyAliveCount}|${overtime}|${controllingTeam}|${zoneOwnerMask}|${zoneThreatMask}|${riders0}|${riders1}|${checkpointIndex}|${carrier}|${barrierActive}|${barrierDanger}|${barrierRespawning}|${pendingBreakMask}|${tuckedMask}|${checkpointInProgress}|${basketsOpenMask}|${teamPowerCount}|${smallClamMask}|${openSmallMask}|${enemyPowerThreat}|${crisis}`,
     allyIds,
     enemyAliveCount,
     overtime,

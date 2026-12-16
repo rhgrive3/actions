@@ -66,6 +66,14 @@ const RETREAT_ANGLES = Object.freeze([
 ]);
 const RETREAT_RADII = Object.freeze([3.5, 7.0, 9.5]);
 const RETREAT_RADII_LONG = Object.freeze([3.5, 7.0, 10.5]);
+const RETREAT_RADII_ENEMY_INK = Object.freeze([2.0, 3.5, 7.0, 9.5]);
+const RETREAT_RADII_ENEMY_INK_LONG = Object.freeze([2.0, 3.5, 7.0, 10.5]);
+const RETREAT_FALLBACK_ANGLES = Object.freeze([
+  0.52359878,  // +30°
+  -0.52359878, // -30°
+  0,           // 0°
+]);
+const RETREAT_FALLBACK_RADII = Object.freeze([2.5, 5.0]);
 
 export const TERRAIN_COMBAT = Object.freeze({
   highGroundMinDy: 0.85,
@@ -393,8 +401,38 @@ export function evaluateElevationPosture(brain, G, actor, snap, move, dist, effe
  *
  * @returns {boolean} true when a valid cover destination is written to `outPos`.
  */
-export function selectTacticalRetreatGoal(brain, G, actor, snap, outPos) {
-  if (!brain || !actor?.pos || typeof G?.level?.groundHeight !== 'function') return false;
+/**
+ * Zero-leak check for whether the bot is already safely hidden in own-ink cover
+ * and undisturbed (so 1.0s repathing should preserve healing instead of leaving cover).
+ * Strictly uses actor's own state and snap.lastSeenPos / snap.visible (never live hidden target.pos).
+ */
+export function isSafeRetreatCover(brain, G, actor, snap) {
+  if (!brain || !actor?.pos || !snap) return false;
+  if (actor.grounded === false || actor.groundTeam !== 1 || actor.ground?.grate) return false;
+  if (Number.isFinite(actor.lastDamage) && actor.lastDamage < 0.45) return false;
+  const threatPos = snap?.hasTarget === false ? null : (isFinitePos(snap?.lastSeenPos) ? snap.lastSeenPos : isFinitePos(snap?.pos) ? snap.pos : null);
+  if (!threatPos) return true;
+  if (snap?.visible === true) return false;
+  const ax = actor.pos.x;
+  const ay = actor.pos.y;
+  const az = actor.pos.z;
+  if (Math.hypot(threatPos.x - ax, threatPos.z - az) < 4.5) return false;
+  if (typeof G?.physics?.los === 'function') {
+    if (G.physics.los(_vA.set(ax, ay + 1.0, az), _vB.set(threatPos.x, threatPos.y + 1.0, threatPos.z))) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Ranks up to `maxCount` spatially distinct tactical retreat candidates in descending score order.
+ * Strictly zero-leak (uses only snap.lastSeenPos / snap.pos) and strictly deterministic.
+ *
+ * @returns {number} number of valid candidates written into `outList[0..count-1]`.
+ */
+export function selectTacticalRetreatCandidates(brain, G, actor, snap, outList, maxCount = 4, includeForwardFallback = false) {
+  if (!brain || !actor?.pos || typeof G?.level?.groundHeight !== 'function' || !Array.isArray(outList) || maxCount <= 0) return 0;
   const ax = actor.pos.x;
   const ay = actor.pos.y;
   const az = actor.pos.z;
@@ -415,18 +453,21 @@ export function selectTacticalRetreatGoal(brain, G, actor, snap, outPos) {
 
   const canLos = !!(threatPos && typeof G?.physics?.los === 'function');
   const canPaint = typeof G?.paint?.regionStats === 'function';
-  let found = false;
-  let bestScore = -Infinity;
-  let bestX = 0;
-  let bestY = 0;
-  let bestZ = 0;
+  const angles = includeForwardFallback ? RETREAT_FALLBACK_ANGLES : RETREAT_ANGLES;
+  const isLong = (actor?.weapon?.range || 12) >= 15;
+  const radii = includeForwardFallback
+    ? RETREAT_FALLBACK_RADII
+    : (actor.groundTeam === 2
+        ? (isLong ? RETREAT_RADII_ENEMY_INK_LONG : RETREAT_RADII_ENEMY_INK)
+        : (isLong ? RETREAT_RADII_LONG : RETREAT_RADII));
+  const ownWeight = actor.groundTeam !== 1 ? 12 : 8;
+  const cap = Math.min(maxCount, outList.length);
+  let count = 0;
 
-  for (let ai = 0; ai < RETREAT_ANGLES.length; ai++) {
-    const ang = baseAng + RETREAT_ANGLES[ai];
+  for (let ai = 0; ai < angles.length; ai++) {
+    const ang = baseAng + angles[ai];
     const ca = Math.cos(ang);
     const sa = Math.sin(ang);
-    const radii = (actor?.weapon?.range || 12) >= 15 ? RETREAT_RADII_LONG : RETREAT_RADII;
-    const ownWeight = actor.groundTeam !== 1 ? 12 : 8;
     for (let ri = 0; ri < radii.length; ri++) {
       const r = radii[ri];
       const cx = ax + ca * r;
@@ -461,15 +502,16 @@ export function selectTacticalRetreatGoal(brain, G, actor, snap, outPos) {
         clamp(away, -2, 10) * 1.0 +
         (gy - ay > 0.4 ? 2.0 : 0) -
         r * 0.08;
-      // Exact branch-and-bound pruning: max possible LOS bonus is 7 + 3.5 = 10.5.
-      if (canLos && baseScore + 10.5 <= bestScore) continue;
+      const floorScore = count >= cap ? outList[count - 1].score : -Infinity;
+      // Exact branch-and-bound pruning against the worst retained top-K score.
+      if (canLos && baseScore + 10.5 <= floorScore) continue;
       const endHidden = canLos
         ? (!G.physics.los(
             _vA.set(cx, gy + 1.0, cz),
             _vB.set(threatPos.x, threatPos.y + 1.0, threatPos.z)
           ) ? 1 : 0)
         : 0;
-      const midHidden = (canLos && baseScore + endHidden * 7 + 3.5 > bestScore)
+      const midHidden = (canLos && baseScore + endHidden * 7 + 3.5 > floorScore)
         ? (!G.physics.los(
             _vA.set(mx, my + 1.0, mz),
             _vB.set(threatPos.x, threatPos.y + 1.0, threatPos.z)
@@ -477,22 +519,61 @@ export function selectTacticalRetreatGoal(brain, G, actor, snap, outPos) {
         : 0;
 
       const score = baseScore + endHidden * 7 + midHidden * 3.5;
+      if (count >= cap && score <= floorScore) continue;
 
-      if (score > bestScore) {
-        bestScore = score;
-        bestX = cx;
-        bestY = gy;
-        bestZ = cz;
-        found = true;
+      // Keep top-K spatially distinct (>= 2.0m apart) so fallback tries genuine alternatives.
+      let nearIdx = -1;
+      for (let k = 0; k < count; k++) {
+        const dxk = outList[k].x - cx;
+        const dzk = outList[k].z - cz;
+        if (dxk * dxk + dzk * dzk < 4.0) {
+          nearIdx = k;
+          break;
+        }
+      }
+      if (nearIdx >= 0) {
+        if (score <= outList[nearIdx].score) continue;
+        outList[nearIdx].x = cx;
+        outList[nearIdx].y = gy;
+        outList[nearIdx].z = cz;
+        outList[nearIdx].score = score;
+        // Bubble up to maintain descending order.
+        let j = nearIdx;
+        while (j > 0 && outList[j].score > outList[j - 1].score) {
+          const tmp = outList[j - 1];
+          outList[j - 1] = outList[j];
+          outList[j] = tmp;
+          j--;
+        }
+        continue;
+      }
+
+      const ins = count < cap ? count++ : cap - 1;
+      outList[ins].x = cx;
+      outList[ins].y = gy;
+      outList[ins].z = cz;
+      outList[ins].score = score;
+      let j = ins;
+      while (j > 0 && outList[j].score > outList[j - 1].score) {
+        const tmp = outList[j - 1];
+        outList[j - 1] = outList[j];
+        outList[j] = tmp;
+        j--;
       }
     }
   }
+  return count;
+}
 
-  if (found) {
+const _singleCandidate = [{ x: 0, y: 0, z: 0, score: -Infinity }];
+
+export function selectTacticalRetreatGoal(brain, G, actor, snap, outPos) {
+  const count = selectTacticalRetreatCandidates(brain, G, actor, snap, _singleCandidate, 1, false);
+  if (count > 0) {
     if (outPos) {
-      outPos.x = bestX;
-      outPos.y = bestY;
-      outPos.z = bestZ;
+      outPos.x = _singleCandidate[0].x;
+      outPos.y = _singleCandidate[0].y;
+      outPos.z = _singleCandidate[0].z;
     }
     return true;
   }
@@ -521,7 +602,8 @@ export function clampCombatMoveClearance(brain, G, actor, move, it, stepDist, dt
 
   // Event-driven CPU gate: 0 raycasts during normal unobstructed movement.
   const isSlowCombatMove = Boolean(it?.fire || actor.groundTeam === 2 || actor.weaponRunner?.charging || actor.weaponRunner?.streaming);
-  const stallThresh = isSlowCombatMove ? 0.008 : TERRAIN_COMBAT.wallStallStep;
+  const dtScale = safeDt > 0 ? safeDt * 60 : 1;
+  const stallThresh = (isSlowCombatMove ? 0.008 : TERRAIN_COMBAT.wallStallStep) * dtScale;
   const stalled = Number.isFinite(stepDist) && stepDist < stallThresh;
   if (!stalled && !((brain._wallHoldT || 0) > 0)) return false;
   if (typeof G?.physics?.raycast !== 'function') return false;
