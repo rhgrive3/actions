@@ -1,0 +1,105 @@
+# Native Stage Display Mesh Optimization Proposal (V7.5 / V9)
+
+**Date**: 2026-12-17  
+**Status**: Proposal / Reviewer Sign-off (Prototype Only — Not Yet Wired Into Production `prebuild-native.mjs`)  
+**Scope**: Display mesh (`vertices.*.bin` / `indices.*.bin`) of the 23 native stages in `native-prebuilt/` only. Collision (`triangles.0.bin`, `normals.0.bin`, `nodes.0.bin`), paint faces (`faceF64`/`faceI32`/`mask`), and `inkwave-public/` are **untouched**.
+
+---
+
+## 1. Background & Baseline
+
+Current native stages preserve raw KiTrix OBJ display vertices and indices with zero mesh simplification or unseen-face culling inside `patches/native-stages/tools/prebuild-native.mjs`.
+
+| Category | Stage / Statistic | Display Triangles | Notes |
+| :--- | :--- | ---: | :--- |
+| Native (23 stages) | Min (`undertow`) | 139,248 | |
+| Native (23 stages) | **Median (`inkblot`)** | **205,075** | Primary median benchmark |
+| Native (23 stages) | Average | 234,324 | |
+| Native (23 stages) | **Max (`eeltail`)** | **436,528** | Primary worst-case benchmark |
+| Custom (`MAP_LAYOUTS`) | `kelpline` | 136,168 | Target reference zone |
+| Custom (`MAP_LAYOUTS`) | `tidewater` | 157,364 | |
+| Custom (`MAP_LAYOUTS`) | `cargo` / `halyard` | 452,048 / 573,246 | Prop-heavy outliers |
+
+**Goal**: Bring median native stages (`inkblot` ~205k) down toward Kelpline/Tidewater (~136k–157k) and cut heaviest stages (`eeltail` ~436k) by ~40%+ **without introducing visible gameplay-distance defects** (missing signs, broken wall shading, thinned foliage, or silhouette shrinkage).
+
+---
+
+## 2. Key Technical Findings From Local Lab (V1 → V9)
+
+1. **Why naive `meshoptimizer` failed (V1–V3)**:
+   - KiTrix OBJs split vertices 3–4× along hard edges and UV seams (`Kind_Locked` reduces only ~1.7%).
+   - Naive `Permissive` decimation hit -55.0% on `eeltail` (436k → 196k), but degraded textured PSNR to 25.9–27.5 dB with 3 visible regressions: diagonal shading splits on arena walls, `Flower00` petal thinning, and mid-distance roof chipping.
+2. **Hard-edge protection + closed-box collapse bug (V4–V6)**:
+   - Setting normal attribute weight `normalWeight >= 1.5 × maxError` (or `>= 2.5 × maxError` when `LockBorder` is relaxed) mathematically prevents 90° hard-edge collapse (`√2 × nw > maxError`), eliminating wall shading splits.
+   - Testing on `inkblot` exposed a subtle failure mode: thin closed boxes (the `5649/07` signboard, window blinds) and thin flower petals (`Flower00`) have no open border, so `Permissive` + `LockBorder` still collapsed them to **0 triangles**.
+3. **Connected-component protection (V7.5 — Zero-Defect Floor)**:
+   - Splitting each object into 1mm-quantized connected components (Union-Find) and strictly protecting `<= 14`-triangle components, `< 3 cm` thin sheets, and `alpha`/`grate`/`glass` inside the arena—plus a per-component bounding-box drift guard—completely eliminated sign/blind/flower regressions (**PSNR 40.7–51.5 dB**).
+   - However, pure mesh decimation under strict zero-defect protection caps out at **-11.5% (`inkblot`) to -20.0% (`eeltail`)**.
+4. **Playable-arena visibility culling + far-BG clutter culling (V9 — Recommended)**:
+   - `patches/native-stages/runtime/native-render.mjs` renders native stage materials with `side: THREE.DoubleSide`, so visibility culling **must not** use backface culling.
+   - Instead, `vis_cull.cpp` places ~300 realistic gameplay camera probes across walkable collision floors (`minY + 1.8m`, multi-level `maxY + 1.8m`, jump `maxY + 5.5m`, spawn pads, and Super Jump ceiling `maxY + 14m`) and renders 6-face cubemaps (`256×256`) using solid opaque triangles (`!alpha && !grate && !glass`) as conservative occluders (`z * 1.004 + 0.04m` bias so coplanar decals stay visible).
+   - Triangles with `maxPx == 0` across all ~1,800 views are 100% occluded from the entire playable arena and removed safely.
+   - Non-collidable, non-paintable background micro-clutter (`dist > 45m` with `maxDim < 1.5m` or `maxPx <= 1`; `dist > 22m` with `maxDim < 0.7m` or `maxPx <= 1`) is culled alongside stronger far-BG decimation (`>45m`), while preserving arena/near-BG V7.5 protection.
+
+---
+
+## 3. Benchmark Results (2× SSAA 1280×720 Textured Verification)
+
+| Stage | Variant | Display Triangles | Tri Δ | Vertices Δ | Geom Bytes (Before → After) | Textured PSNR | Visual QA Notes |
+| :--- | :--- | :--- | ---: | ---: | :--- | ---: | :--- |
+| `inkblot` (Median) | **V7.5** (Decimate only) | 205,075 → 181,591 | -11.5% | -14.7% | 11.50 → 9.89 MB (-14.0%) | 40.72 dB | Indistinguishable from baseline |
+| `inkblot` (Median) | **V9** (VisCull + FarBG + V7.5) | 205,075 → **152,425** | **-25.7%** | **-26.5%** | 11.50 → **8.47 MB (-26.4%)** | 33.44–51.86 dB | Arena, `5649/07` sign, glass, props 100% intact; tiny >45m tower antenna culled |
+| `eeltail` (Heaviest) | **V7.5** (Decimate only) | 436,528 → 349,156 | -20.0% | -19.2% | 24.58 → 19.82 MB (-19.4%) | 51.49 dB | `Flower00` & `WaterTank00` 100% intact |
+| `eeltail` (Heaviest) | **V9** (VisCull + FarBG + V7.5) | 436,528 → **249,682** | **-42.8%** | **-41.6%** | 24.58 → **14.30 MB (-41.8%)** | 36.99 dB | Arena, bridge, scaffolding, buildings intact; >45m AC/laundry micro-clutter culled |
+
+### V9 Per-Zone Breakdown
+
+- **`inkblot`**: `in` -15.0% (114,943 → 97,737) | `near` -25.4% (46,706 → 34,837) | `mid` -38.3% (16,040 → 9,896) | `far` -63.6% (27,386 → 9,955)
+- **`eeltail`**: `in` -21.6% (200,402 → 157,038) | `near` -8.9% (40,075 → 36,495) | `mid` -47.8% (79,672 → 41,583) | `far` -87.5% (116,379 → 14,566)
+
+---
+
+## 4. Phased Rollout Plan (進め方)
+
+### Phase 1: Design & Prototype Review (This PR)
+- Reviewers inspect the algorithm, prototype scripts (`patches/native-stages/tools/experimental/`), and quality/reduction trade-offs.
+- Zero impact on CI, `package.json`, `prebuild-native.mjs`, or `native-prebuilt/` LFS assets.
+
+### Phase 2: Opt-in `prebuild-native.mjs` Integration + Automated Guardrails
+- Add an opt-in flag (`--optimize-display-mesh=v9|v7.5|off`, default `off` initially) to `patches/native-stages/tools/prebuild-native.mjs`.
+- Re-emit standard per-object local indices (`0 .. obj.vc - 1`) and `obj.vo` / `obj.vc` / `obj.io` / `obj.ic` / `boundingSphere` / `bounds` / `stageIntegritySha256` without altering collision, BVH, or paint-face buffers.
+- Add automated regression checks:
+  - `validate-geometry.mjs` passes with zero NaN/degenerate/out-of-range indices.
+  - Small-component preservation assertion (`<= 14`-tri visible arena components never collapse to 0).
+  - Collision/paint hash invariance assertion (exact byte-for-byte identity of `triangles`, `normals`, `nodes`, `flags`, `mask`, `faceF64`, `faceI32`).
+
+### Phase 3: 2-Stage Canary Rebuild (`eeltail` + `inkblot`) & Browser Visual/GPU QA
+- Run the opt-in pipeline on `eeltail` and `inkblot` in a dedicated canary PR.
+- Capture real Playwright/WebGL screenshots across multiple gameplay viewpoints (spawn, mid, high perch, Super Jump) and compare against `main`.
+- Measure real GPU/CPU frame time and VRAM savings via `native-gpu-budget.mjs` / browser profiler.
+
+### Phase 4: Full 23-Stage Rollout
+- Once canary visual QA and GPU benchmarks pass, enable `--optimize-display-mesh` for all 23 native stages in a batch LFS rebuild PR with per-stage before/after triangle/byte/PSNR receipts.
+
+---
+
+## 5. Open Questions for Reviewers (レビュアーへの確認事項)
+
+1. **Preset Selection**: Should Phase 3 canary target **V9** (-26% to -43%, culls tiny >45m antenna/AC clutter) or a slightly softer **V9-safe** (e.g., protect tall vertical silhouette props like antennas even at >45m, trading ~1–2% triangles for cleaner skyline silhouettes)?
+2. **Dependency / Toolchain**: `optimize-display-mesh-v9.mjs` uses `meshoptimizer` (WASM) and a small C++17 OpenMP helper (`vis_cull.cpp`, ~24–49s per stage on 2 cores). Is adding `meshoptimizer` as a `devDependency` (or tools-only dependency) acceptable, and should `vis_cull.cpp` be compiled on demand by `prebuild-native.mjs` or fall back to JS-only V7.5 when `g++` is unavailable?
+3. **Rule-Layer Handling**: On `eeltail`, `Pnt` (`FldObj_District00_PackPnt_*`) adds 68,280 triangles alongside `base`. Should visibility culling keep all rule layers (`Pnt`, `Tcl`, `Var`, `Vcl`, `Vgl`, `Vlf`) strictly isolated as non-occluders of each other so switching modes never exposes a face occluded by a Turf-War-only prop? *(Recommended: yes — treat `ruleLayer !== null` objects as non-occluders in Pass 1.)*
+
+---
+
+## 6. Local Reproduction (Prototype Scripts)
+
+```bash
+# 1. Compile the visibility culler
+g++ -O3 -fopenmp -march=native patches/native-stages/tools/experimental/vis_cull.cpp -o /tmp/vis_cull
+
+# 2. Run V9 on a smudged stage directory (e.g., /tmp/stage-inkblot)
+node patches/native-stages/tools/experimental/optimize-display-mesh-v9.mjs \
+  --stage-dir /tmp/stage-inkblot \
+  --out-dir /tmp/stage-inkblot-v9 \
+  --vis-cull-bin /tmp/vis_cull
+```
