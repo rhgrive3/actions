@@ -427,6 +427,9 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
 
 export function botCoverPreTailClearance(brain, G, actor, dt, move, it, explicitTowerRider = false) {
   if (!brain || !G || !actor || !move || !it) return;
+  // One-tick request from the weapon AI (Splatana step-lunge snap) to keep its move.
+  const lockNoAntiJitter = brain._lockNoAntiJitter === true;
+  brain._lockNoAntiJitter = false;
   if (brain._coverBomb && brain._coverBomb.phase !== 'release' && !it.sub) {
     cancelCoverBombHold(brain, actor, it, dt);
   }
@@ -454,7 +457,10 @@ export function botCoverPreTailClearance(brain, G, actor, dt, move, it, explicit
   // Final anti-jitter strafe damper right before _tail(); preserves active wall/corner escapes & dodge rolls.
   if (mode === 'fight' && !isTowerRider && brain._perception?.hasTarget && !it.jump && !actor.weaponRunner?.rolling) {
     const isPathFollowing = Boolean(brain.path && brain.pi < brain.path.length && brain._combatDirectTarget !== brain.target);
-    if (!isPathFollowing && isEnabled('ballistics', flags)) {
+    if (lockNoAntiJitter) {
+      // Re-seed after the lunge instead of comparing against the pre-lunge heading.
+      if (brain._jitterState) brain._jitterState.hasPrev = false;
+    } else if (!isPathFollowing && isEnabled('ballistics', flags)) {
       applyAntiJitterDamping(brain, dt, move, brain._perception, actor, Boolean(wallAdjusted || brain._terrainHoldHighGround));
     }
   }

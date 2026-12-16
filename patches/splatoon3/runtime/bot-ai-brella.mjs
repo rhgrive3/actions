@@ -39,12 +39,24 @@ const MODE_GUARD = 1;
 const MODE_PURGE = 2;
 const MODE_RELEASE = 3;
 
+// Reactive guard hold. The catalog runner (main-weapon-catalog.mjs brella())
+// starts the canopy clock at -startup on the admitted press and opens it once
+// the held clock reaches +open, so the hold has to cover startup + open before
+// the canopy exists at all; the catch window is the time it then stays up.
+const GUARD_CATCH_S = 0.14;
+function withGuardHold(arch) {
+  return Object.freeze({
+    ...arch,
+    combatGuardHoldS: arch.combatUseGuard ? arch.startupS + arch.openS + GUARD_CATCH_S : 0,
+  });
+}
+
 const CTX_NONE = 0;
 const CTX_PAINT = 1;
 const CTX_COMBAT = 2;
 
 export const BRELLA_ARCHETYPES = Object.freeze({
-  normal: Object.freeze({
+  normal: withGuardHold({
     key: 'normal',
     weaponId: 's3-shelter-normal',
     sourceActor: 'WeaponShelterNormal',
@@ -65,7 +77,7 @@ export const BRELLA_ARCHETYPES = Object.freeze({
     paintStrafeBias: 0.0,
     // Combat: preserve tap-fire DPS, add brief reactive post-hit guard + strafe shift (射線ずらし)
     combatUseGuard: true,
-    combatGuardHoldS: 0.36,      // 0.217s open + ~0.14s shield catch; safely well below 2.0s purge
+    // combatGuardHoldS: (10 + 13) / 60 + 0.14 = 0.523s (withGuardHold); well below the 2.0s purge
     combatGuardMinInk: 0.32,
     combatGuardMinHp: 140,
     combatGuardCdS: 1.15,
@@ -161,7 +173,7 @@ export const BRELLA_ARCHETYPES = Object.freeze({
     combatStrafeWeight: 0.88,
     nakedRetreatHp: 58,
   }),
-  focus: Object.freeze({
+  focus: withGuardHold({
     key: 'focus',
     weaponId: 's3-shelter-focus',
     sourceActor: 'WeaponShelterFocus',
@@ -182,7 +194,7 @@ export const BRELLA_ARCHETYPES = Object.freeze({
     paintStrafeBias: 0.0,
     // Combat: longer mid-range spacing (tight 3 deg spread, 90 dmg) + fast purge & brief guard
     combatUseGuard: true,
-    combatGuardHoldS: 0.32,      // 0.183s open + ~0.13s instant catch
+    // combatGuardHoldS: (10 + 11) / 60 + 0.14 = 0.490s (withGuardHold); below the 0.80s launch
     combatGuardMinInk: 0.28,
     combatGuardMinHp: 60,
     combatGuardCdS: 0.95,
@@ -402,7 +414,11 @@ function getBrellaTurfAimOut(brain, ctx, pitchReady, wantPaintNow, it, arch, bas
   const oneSide = !ctx?.rankedMode && ctx?.shapeActive && ctx.shapeActiveCount > 0 &&
     (ctx.cache?.shapeLeftOff >= 0 || ctx.cache?.shapeRightOff <= 0) &&
     brain?._brellaAiState?.mode === MODE_TAP;
-  if (arch?.key === 'wide' && Number.isFinite(baseYaw) && !oneSide) {
+  if (arch?.key === 'wide' && Number.isFinite(baseYaw) && brain?._brellaAiState?.mode === MODE_PURGE) {
+    // The held canopy follows aimDir and launches along it: keep it on the lane
+    // that hasPurgeForwardClearance() checked instead of the +-0.78 rad sweep.
+    out.wantYaw = baseYaw;
+  } else if (arch?.key === 'wide' && Number.isFinite(baseYaw) && !oneSide) {
     const t = finite(brain?.t, 0);
     const id = finite(actor?.id, 0);
     out.wantYaw = baseYaw + Math.sin(t * 2.5 + id * 1.7) * 0.78;
@@ -531,6 +547,8 @@ export function applyBrellaTurfPaint(brain, G, actor, dt, move, wantMove, baseYa
     if (st.mode === MODE_GUARD || st.mode === MODE_PURGE) {
       enterRelease(st, it);
     }
+    // A combat canopy follow ends with the fight (shouldAllowCommonRetreat reads it).
+    st.combatFollowT = 0;
     st.lastCtx = CTX_PAINT;
   }
 
@@ -880,6 +898,12 @@ export function applyBrellaCombat(brain, G, actor, dt, move, ctx) {
   // 2. Non-continuous Brellas (normal / wide / focus):
   // Never hold canopy open when target is out of sight (no wall-hack & no stuck shield)
   if (!enemyVisible) {
+    // The follow window is wall-clock time; keep it running while sight is lost
+    // so a stale value cannot keep blocking the common retreat.
+    if (st.combatFollowT > 0) {
+      st.combatFollowT = Math.max(0, st.combatFollowT - safeDt);
+      st.purgeElapsed += safeDt;
+    }
     if (st.mode === MODE_GUARD || st.mode === MODE_PURGE) {
       enterRelease(st, it);
     } else if (st.mode === MODE_RELEASE) {

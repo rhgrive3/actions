@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import {
   BRELLA_ARCHETYPES,
   resolveBrellaArchetype,
@@ -390,7 +391,9 @@ test('Splat Brella (normal) combat uses brief reactive post-hit guard + strafe s
     syncPrevIntent(actor);
   }
 
-  assert.ok(holdTicks >= 18 && holdTicks <= 25, `reactive guard lasts ~0.36s (${holdTicks} ticks), never near 2.0s purge`);
+  const guardTicks = Math.round(BRELLA_ARCHETYPES.normal.combatGuardHoldS * 60);
+  assert.ok(holdTicks >= guardTicks - 2 && holdTicks <= guardTicks, `reactive guard lasts startup+open+catch (${holdTicks} ticks), never near 2.0s purge`);
+  assert.ok(holdTicks < 107, 'never reaches the 107F canopy launch');
   assert.equal(shiftedLaterally, true, 'performs lateral strafe shift (射線ずらし) while guarding');
 
   // After release pulse, immediately resumes crisp tap-fire
@@ -748,4 +751,91 @@ test('Tenta Brella (wide) turf paint uses rapid tap-shotgun sweep on short paths
     cache: { multiActive: true, effOwn: 0.20, flankBias: 0 },
   });
   assert.equal(longActor.intent.fire, true, 'holds purge on long unpainted corridor');
+});
+
+
+// The catalog runner (main-weapon-catalog.mjs brella()) sets canopy.age = -startup/60 on the
+// admitted press, adds dt on every later held tick and opens the canopy once
+// age * 60 + EPS >= open. Mirror that clock and drive it with the guard's own fire output.
+function brellaRunnerFrames(id) {
+  const src = readFileSync(new URL('../runtime/main-weapon-catalog.mjs', import.meta.url), 'utf8');
+  const row = src.match(new RegExp(id + ':\\s*\\{\\s*repeat:\\s*(\\d+),\\s*startup:\\s*(\\d+),\\s*open:\\s*(\\d+)'));
+  assert.ok(row, 'BRELLA_MEASURED row for ' + id);
+  return { repeat: +row[1], startup: +row[2], open: +row[3] };
+}
+
+for (const kind of ['normal', 'focus']) {
+  test(`${kind} brella reactive guard holds long enough for the catalog canopy to open (60/120 Hz)`, () => {
+    const arch = BRELLA_ARCHETYPES[kind];
+    const frames = brellaRunnerFrames(arch.sourceActor);
+    assert.equal(Math.round(arch.startupS * 60), frames.startup, 'AI startup mirrors BRELLA_MEASURED');
+    assert.equal(Math.round(arch.openS * 60), frames.open, 'AI open mirrors BRELLA_MEASURED');
+    assert.ok(arch.combatGuardHoldS > (frames.startup + frames.open) / 60, 'hold must exceed startup + open');
+
+    for (const hz of [60, 120]) {
+      const dt = 1 / hz;
+      const actor = makeActor(makeBrellaWeapon(kind), { lastDamage: 0.08 });
+      const brain = { react: 0, strafeS: 1 };
+      const move = makeMove(0, 1);
+      let age = null;
+      let openTicks = 0;
+      let heldTicks = 0;
+      for (let i = 0; i < hz; i++) {
+        applyBrellaCombat(brain, {}, actor, dt, move, {
+          family: 'brella', dist: 8.5, range: 12.5, dx: 0, dz: 8.5,
+          enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.7,
+          wantYaw: 0, wantPitch: 0,
+        });
+        const fire = actor.intent.fire;
+        const pressed = fire && !actor._prevIntent.fire;
+        if (age !== null) age = fire ? age + dt : 0;
+        if (pressed) age = -frames.startup / 60;
+        if (fire && age !== null && age * 60 + 1e-9 >= frames.open) openTicks += 1;
+        if (fire) heldTicks += 1;
+        syncPrevIntent(actor);
+        if (heldTicks > 0 && !fire) break;
+      }
+      const catchS = openTicks * dt;
+      assert.ok(catchS >= 0.12, `${kind} @${hz}Hz canopy is open for ${catchS.toFixed(3)}s of the guard (held ${heldTicks} ticks)`);
+    }
+  });
+}
+
+test('Tenta Brella (wide) turf purge keeps the canopy on the cleared lane instead of the +-45 deg sweep', () => {
+  const G = { match: { mode: 'turf', time: 100 } };
+  const actor = makeActor(makeBrellaWeapon('wide'));
+  const move = makeMove(0, 1);
+  const brain = { _turfPaintLatch: true, _turfPaintValidated: true, t: 0.63, _pathRemaining: () => 16.0 };
+  const ctx = { pitchReady: true, wantPaintNow: true, cache: { multiActive: true, effOwn: 0.20, flankBias: 0 } };
+  const baseYaw = 0.4;
+  for (let i = 0; i < 20; i++) {
+    brain.t = 0.63 + i / 60;
+    const aim = applyBrellaTurfPaint(brain, G, actor, 1 / 60, move, true, baseYaw, 0.82, ctx);
+    assert.equal(brain._brellaAiState.mode, 2, 'stays in the turf purge');
+    assert.equal(actor.intent.fire, true);
+    assert.ok(aim && Math.abs(aim.wantYaw - baseYaw) < 1e-9, `purge aim stays on baseYaw (got ${aim?.wantYaw})`);
+    syncPrevIntent(actor);
+  }
+});
+
+test('Tenta Brella (wide) combat follow window keeps running while sight is lost and ends with the fight', () => {
+  const actor = makeActor(makeBrellaWeapon('wide'));
+  const brain = { react: 0, strafeS: 1 };
+  const move = makeMove(0, 1);
+  applyBrellaCombat(brain, {}, actor, 1 / 60, move, {
+    family: 'brella', dist: 11, range: 15, dx: 0, dz: 11,
+    enemyVisible: false, aimed: false, off: 0.5, inkFrac: 0.8, wantYaw: 0, wantPitch: 0,
+  });
+  brain._brellaAiState.combatFollowT = 0.5;
+  for (let i = 0; i < 40; i++) {
+    applyBrellaCombat(brain, {}, actor, 1 / 60, move, {
+      family: 'brella', dist: 11, range: 15, dx: 0, dz: 11,
+      enemyVisible: false, aimed: false, off: 0.5, inkFrac: 0.8, wantYaw: 0, wantPitch: 0,
+    });
+  }
+  assert.equal(brain._brellaAiState.combatFollowT, 0, 'follow window expires while hidden');
+
+  brain._brellaAiState.combatFollowT = 1.5;
+  applyBrellaTurfPaint(brain, { match: { time: 100 } }, actor, 1 / 60, move, true, 0, 0.8, { pitchReady: true, wantPaintNow: true });
+  assert.equal(brain._brellaAiState.combatFollowT, 0, 'paint context ends the combat follow');
 });
