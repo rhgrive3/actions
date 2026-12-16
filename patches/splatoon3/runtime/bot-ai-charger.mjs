@@ -1873,23 +1873,36 @@ export const CHARGER_BODY_GATE_MIN_CHARGE = 0.7;
 export const CHARGER_BODY_GATE_MAX_WAIT = 0.9;
 const CHARGER_BODY_GATE_LATERAL_SCALE = 0.85;
 
+// Hurt shapes measured from the target's feet (profile.json): kid capsule r .35,
+// height 1.65; squid sphere r .675 (centre .675). bots.js aims at feet+.85 (kid)
+// and feet+.30 (squid), so the aim point is not the squid sphere's centre.
+const CHARGER_BODY_GATE_KID = { r: 0.35, h: 1.65, aimH: 0.85 };
+const CHARGER_BODY_GATE_SQUID = { r: 0.675, h: 1.35, aimH: 0.30 };
+
 export function chargerShotFitsBody(brain, actor, ctx, dist) {
   const yawNow = Number.isFinite(brain?.aimYaw) ? brain.aimYaw : actor?.aimYaw;
   const pitchNow = Number.isFinite(brain?.aimPitch) ? brain.aimPitch : actor?.aimPitch;
   const idealYaw = ctx?.idealYaw, idealPitch = ctx?.idealPitch;
   const tgt = typeof brain._trackedTarget === 'function' ? brain._trackedTarget() : brain.target;
-  const squid = tgt?.form === 'squid';
-  const hurtR = squid ? 0.675 : 0.35;
+  const body = tgt?.form === 'squid' ? CHARGER_BODY_GATE_SQUID : CHARGER_BODY_GATE_KID;
   const shotR = actor?.weapon?.catalogRecord?.parameters?.CollisionParam?.InitRadiusForPlayer;
-  const hitR = hurtR + (Number.isFinite(shotR) ? shotR : 0.125);
-  const range3d = Math.max(dist, 1.0) / Math.max(0.3, Math.cos(Number.isFinite(idealPitch) ? idealPitch : 0));
+  const hitR = (body.r + (Number.isFinite(shotR) ? shotR : 0.125)) * CHARGER_BODY_GATE_LATERAL_SCALE;
+  // dist is the horizontal distance to the target.
+  const flat = Math.max(Number.isFinite(dist) ? dist : 0, 1.0);
   if (!Number.isFinite(yawNow) || !Number.isFinite(pitchNow) || !Number.isFinite(idealYaw) || !Number.isFinite(idealPitch)) {
     // No live aim on the brain (stand-alone callers): judge the combined aim offset instead.
-    return Number.isFinite(ctx?.off) && ctx.off * range3d <= hitR * CHARGER_BODY_GATE_LATERAL_SCALE;
+    const range3d = flat / Math.max(0.3, Math.cos(Number.isFinite(idealPitch) ? idealPitch : 0));
+    return Number.isFinite(ctx?.off) && ctx.off * range3d <= hitR;
   }
-  const lateral = Math.abs(angleDiffRad(yawNow, idealYaw)) * range3d;
-  const vertical = Math.abs(pitchNow - idealPitch) * range3d;
-  return lateral <= hitR * CHARGER_BODY_GATE_LATERAL_SCALE && vertical <= (squid ? 0.5 : 0.7);
+  // Where the aim ray crosses the target's position: yaw error is horizontal, so it
+  // scales with the horizontal distance; the pitch error moves the ray's height.
+  const lateral = Math.abs(angleDiffRad(yawNow, idealYaw)) * flat;
+  const clampP = (v) => Math.max(-1.4, Math.min(1.4, v));
+  const rayH = body.aimH + (Math.tan(clampP(pitchNow)) - Math.tan(clampP(idealPitch))) * flat;
+  // Nearest point of the hurt shape's axis (feet+r .. feet+h-r) to the ray.
+  const axisLo = body.r, axisHi = Math.max(body.r, body.h - body.r);
+  const vertical = rayH - Math.max(axisLo, Math.min(axisHi, rayH));
+  return Math.hypot(lateral, vertical) <= hitR;
 }
 
 export function applyChargerCombat(brain, G, actor, dt, move, ctx) {
