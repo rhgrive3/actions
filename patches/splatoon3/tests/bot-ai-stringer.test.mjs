@@ -1159,3 +1159,50 @@ test('Tri lane watch takes priority on first missed perception despite legacy vi
   applyStringerCombat(brain,{},actor,1/60,makeMove(),ctx);
   assert.equal(actor.intent.fire,false,'resume normal release on reacquisition');
 });
+
+test('Tri-Stringer over-cover lob wins inside its window; lane watch keeps the hold outside it', () => {
+  const run = (lostTimer, charging, charge) => {
+    const actor = { id: 23, weapon: makeTriStringerWeapon(), hp: 100, groundTeam: 1, grounded: true, pos: { x: 0, y: 0, z: 0 },
+      intent: { fire: true, squid: false }, weaponRunner: { charging, charge, cooldown: 0 } };
+    const brain = { target: new Proxy({}, { get() { throw Error('hidden live target read'); } }), hasLastSeen: true,
+      lostTimer, seeTimer: 0, react: 0, strafeS: 0.5, _perception: { visible: false, pos: { x: 0, y: 0, z: 14 } } };
+    const ctx = { enemyVisible: false, dist: 14, range: 25, dx: 0, dz: 14, inkFrac: 0.8, aimed: false, off: 0.2, wantYaw: 0, wantPitch: 0 };
+    assert.ok(triStringerLaneWatchWanted(brain, actor, ctx));
+    const move = makeMove();
+    const out = applyStringerCombat(brain, {}, actor, 1 / 60, move, ctx);
+    return { actor, out, move };
+  };
+  // Drawn past the cover charge 0.3 s after the duck: section 5 releases the lob.
+  const lob = run(0.3, true, 0.9);
+  assert.equal(lob.actor.intent.fire, false, 'cover lob releases the drawn volley at lastSeenPos');
+  assert.ok(lob.out.wantPitch > computeStringerArcPitch(14, 1, 'normal') + 0.03, 'lob adds its extra arc over cover');
+  assert.ok(Math.abs(lob.move.z) < 1e-9 && Math.abs(lob.move.x) > 0, 'lane-watch movement still applies (no pursuit)');
+  // Below the cover charge: keep drawing for the lob.
+  assert.equal(run(0.3, true, 0.2).actor.intent.fire, true);
+  // Not drawing yet inside the window: the lane watch starts the draw.
+  assert.equal(run(0.3, false, 0).actor.intent.fire, true);
+  // Past the 0.85 s cover window (lane watch runs to 1.5 s): hold the full draw on the lane.
+  assert.equal(run(1.0, true, 1).actor.intent.fire, true, 'lane watch holds once the cover window has closed');
+});
+
+test('Wellstring V jump vertical shot fires right before a 1st-ring release (13.5..15.5 m)', () => {
+  const w = makeWellstringWeapon();
+  const want = computeStringerCombatCharge(w, 14.5, 23, 'explosion', 0, 0, stringerMicroNoise(12, 0, 23));
+  const actor = { id: 12, weapon: w, grounded: true, groundTeam: 1, intent: { fire: true, squid: false, jump: false },
+    weaponRunner: { charging: true, charge: want - 0.03, cooldown: 0 } };
+  applyStringerCombat({ react: 0, target: { form: 'kid' }, _stringerJumpCd: 0 }, {}, actor, 1 / 60, makeMove(), {
+    family: 'stringer', dist: 14.5, range: 23, dx: 0, dz: 14.5,
+    enemyVisible: true, aimed: false, off: 0.2, inkFrac: 0.8,
+    idealYaw: 0, idealPitch: 0, wantYaw: 0, wantPitch: 0,
+  });
+  assert.equal(actor.intent.fire, true, 'still drawing');
+  assert.equal(actor.intent.jump, true, 'hops for the vertical 5-arrow line just before release');
+  // Control: same draw against a squid stays grounded.
+  const squidActor = { ...actor, intent: { fire: true, squid: false, jump: false } };
+  applyStringerCombat({ react: 0, target: { form: 'squid' }, _stringerJumpCd: 0 }, {}, squidActor, 1 / 60, makeMove(), {
+    family: 'stringer', dist: 14.5, range: 23, dx: 0, dz: 14.5,
+    enemyVisible: true, aimed: false, off: 0.2, inkFrac: 0.8,
+    idealYaw: 0, idealPitch: 0, wantYaw: 0, wantPitch: 0,
+  });
+  assert.equal(squidActor.intent.jump, false);
+});
